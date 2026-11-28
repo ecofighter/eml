@@ -45,6 +45,15 @@ pub enum Item {
 pub struct Marked(Word);
 
 impl Marked {
+    /// 置いたタスクの閉包。`cells::Registry::start`は、`Post::place`を呼ぶ前にそれをタスクの論理的なIDへ`share`した。
+    ///
+    /// # Safety
+    /// `word`は`cells`が`Post::place`に渡した閉包で、呼ぶ側は知らせが持つ1つの参照を持つ (docs/spec/runtime.mdの「信頼
+    /// の一覧」のSM-6とSM-7)。
+    pub(crate) unsafe fn placed(word: Word) -> Marked {
+        Marked(word)
+    }
+
     pub fn into_word(self) -> Word {
         self.0
     }

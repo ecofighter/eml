@@ -1,4 +1,6 @@
+mod claims;
 mod drive;
+mod end;
 mod hooks;
 mod imports;
 mod layers;
@@ -8,3 +10,4 @@ mod root;
 mod scan;
 mod support;
 mod trust;
+mod workers;

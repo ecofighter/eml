@@ -189,7 +189,7 @@ extern の結果を1つの期待値の表に固定し、`eml_rt` の回帰を防
 - `eml_vm`は、検証していないコードから`eml_rt`の`unsafe fn`を呼ぶ。そのため、`crates/eml_vm/tests/miri.rs` (module `miri`) の小さい実行のテストを、`eml_rt`と同じ2つの設定で流す (`cargo miri test -p eml_vm --test integration miri::`)。直接の呼び出しと戻り、`con`と`switch`と`release`、部分適用 (即値の関数からとクロージャから) と余った引数、evidenceを作って引く基本操作、ヒープの文字列のextern、文字列を返すエントリの結果を写すこと (`run_shown`)、`par`のタスクの切り替え (seedの方針の横取りとjoin) を、両方のモードで通す。確かめるのはVMが核の操作の前提を守っていることで、信頼の一覧を確かめる`trusted`とは目的が違う。テストはメモリのHost (`capture_host`) だけを使い、実際のファイルを開かない。UIテストはMiriで流さない。`blocking`の呼び出しのテストは、Miriの下では前段の構文解析が動かないのでパイプラインの出力を写した`crates/eml_vm/tests/miri/blocking.lir`を読み、Prelude、std/Async、translate、最適化、LIRのパス、instanceの名前、表示のどれかでこのプログラムのパイプラインの出力が変われば、このfixtureを書き直す (期待値の変更)。`miri.rs`のテストは`cargo test`でも流れるので、同じプログラムと同じ確かめを`calls.rs`などに重ねて置かない
 - `eml_vm`の`counters.rs`の単体テスト (`counters::`) も、同じ2つの設定で流す (`cargo miri test -p eml_vm --lib -- counters::`)。`Counter`の表の塊を複数のスレッドから作って読み書きするテストを含む。
 - `eml_sched`の`cells.rs`の単体テストのうち、名前が`a_read`か`a_write`で始まるものも、同じ2つの設定で流す (`cargo miri test -p eml_sched --lib -- cells::a_read cells::a_write`)。選ぶのは名前の頭なので、この2つの頭は、読みの記録が空きを貸す道と書きの記録が`Bytes`の中身を貸す道を確かめるテストにだけ付ける。数は決めない。空きが足りないbufferの中身を新しい物体へ写して貸す所 (`lend_read_room`) と、行の読みがストリームの`Vec<u8>`の空きを貸す所 (`lend_line_room`) と、貸した空きに書かれたバイトを確定する所と、ストリームのbufferの残りを読みのbufferに写す所 (`serve_rest`) をMiriで通すのは、この`a_read`のテストだけである。行の読みを含むもの (`a_read_line_*`と`a_read_after_a_read_line_*`) では、stubのdriverの代わりにテストが貸した位置へ書き、貸し、書き、確定の一周を通す。`a_write`のテストは、参照が2つある`Bytes`を写さずに貸してstubのdriverが貸された記憶を読む所と、保留の書きの間にもう1つの参照で`Bytes.set`、`push`、`append`、`truncate`をしても写しになり、同じ物体への読みが空きを貸さず、driverが完了のときに読む中身が変わらないことを、両方のモードで通す。`miri.rs`の実行はテストのdriverの上でI/Oの操作を出さない。手で書いたLIRは`Std.Async`のエントリを持たず、`Std.Net`の行は`Async`の行なので、書きの貸しも`miri.rs`でなく`cells.rs`で確かめる
-- `eml_sched`の、スケジューラを動かすテストも、同じ2つの設定で流す (`cargo miri test -p eml_sched --test integration -- drive:: root:: jobs:: par:: end:: panics::`)。この行が名指すのは、runを動かすテストのmoduleである。置き場所、層、信頼のテストはソースのファイルを読むだけなので、この行に入れない。この行の予算は、どちらの設定でも`user`で120秒である
+- `eml_sched`の、スケジューラを動かすテストも、同じ2つの設定で流す (`cargo miri test -p eml_sched --test integration -- drive:: root:: jobs:: par:: end:: panics::`)。この行が名指すのは、runを動かすテストのmoduleである。置き場所、層、信頼のテストはソースのファイルを読むだけなので、この行に入れない。この行の予算は、どちらの設定でも`user`で120秒である。`end::a_start_failure_clears_end`はMiriでは`ignore`にする。MiriはどのOSも確保できないスタックの大きさでもスレッドを始めるからである。ふだんの実行とsanitizerがこれを流す
 
 ## `eml_steps`の検証
 
@@ -236,6 +236,7 @@ extern の結果を1つの期待値の表に固定し、`eml_rt` の回帰を防
 - 3つの取る側の横のメインのworkerで、2つ以上のpublishか、どれかの源
 - 止まるworkerと源。すべての源を上げた2つの取る側と3つのpublish、メインのworkerの横でどれかの源、3つの取る側でどれかの源
 - 境界を超えるもの。4つ以上の取る側、4つ以上のpublish、2回上げる源
+- 源を見たことの3つの事実が偽のループ。モデルのループは3つの事実を真にして始まり、`Inbox`を取るのは知らせ、中継したシグナル、準備のできた項があるときだけである。シェルは偽で始め、空の受け箱の上で`NOTICE`が立ったときと、項の後にmailを見るときに、何も見つけない`Inbox`を取る。事実はその後でまた偽になるので、workerは空きになる前にもう一度源を見る。知らせなしに、3つの事実が偽で始まるか偽に戻るループを探す境界はない
 
 モデル自身が外しているもの:
 
@@ -278,8 +279,9 @@ cargo nextest run -p eml_steps --release --run-ignored only -E 'test(/^explore::
 
 ### AddressSanitizer
 
-- `asan`のジョブは、`eml_io`のテストと、`eml_clink`のテストと、`fatal::`を除いた`eml_native`と`eml_nrt`のテスト (「`eml_native` の検証」と「`eml_nrt`の検証」) と、`eml_vm`の`api::`、`signal::`、`io::`、`workers::`、`ffi::`、`ffi_abandon::`、`seat::`、`pinned::` (本物のdriverに記憶を貸すVMの道と、ほかのworkerのdriverに記憶を貸す道、Cの関数に記憶を貸す道、メインのworkerのdriverに記憶を貸す道) を`-Zsanitizer=address`で流す。対象は`x86_64-unknown-linux-gnu`、`aarch64-unknown-linux-gnu`、`aarch64-apple-darwin`の3つである。RustのAddressSanitizerはWindowsのmsvcを対象にしない
-- `eml_clink` と `ffi::` を足したのは、橋渡しの Rust の関数が C に貸した配列や文字列の記憶を読み書きするためである。橋渡しの本体は Cranelift の JIT のコードで、計装されない。AddressSanitizer が見るのは、JIT のコードを呼ぶ Rust の側と、C に渡す前後の貸し借りの範囲である
+- `asan`のジョブは、`eml_io`のテストと、`eml_clink`のテストと、`fatal::`を除いた`eml_native`と`eml_nrt`のテスト (「`eml_native` の検証」と「`eml_nrt`の検証」) と、`eml_vm`の`api::`、`signal::`、`io::`、`workers::`、`ffi::`、`ffi_abandon::`、`seat::`、`pinned::` (本物のdriverに記憶を貸すVMの道と、ほかのworkerのdriverに記憶を貸す道、Cの関数に記憶を貸す道、メインのworkerのdriverに記憶を貸す道) と、`eml_sched`のテスト (libと結合テスト) を`-Zsanitizer=address`で流す。対象は`x86_64-unknown-linux-gnu`、`aarch64-unknown-linux-gnu`、`aarch64-apple-darwin`の3つである。RustのAddressSanitizerはWindowsのmsvcを対象にしない
+- `eml_sched`を入れたのは、runのスレッドがworkerのヒープを分け合うためである。タスクがほかのworkerと共有にした物体はそこで読まれて放され、panicしたworkerの共有の物体をほかのworkerが読み続ける (`panics::a_peer_keeps_reading_a_shared_object_of_the_panicked_worker`)
+- `eml_clink`と`ffi::`を足したのは、橋渡しのRustの関数がCに貸した配列や文字列の記憶を読み書きするためである。橋渡しの本体はCraneliftのJITのコードで、計装されない。AddressSanitizerが見るのは、JITのコードを呼ぶRustの側と、Cに渡す前後の貸し借りの範囲である
 - `eml_vm` の lib のテストは AddressSanitizer の下で流さない。そのため、worker 1 のタスクの操作の記録を run の終わりに worker 0 が掃く道 (`sched.rs` の `an_op_record_left_on_worker_1_is_swept`) を確かめるのは、検査モードの漏れの確かめだけである
 - `eml_vm`の`ffi_abandon::` (戻らない`blocking`の呼び出しを見捨てるrun) と、`seat.rs`と`pinned.rs`の`worker_panic::` (workerがpanicするrun) も、ほかのモジュールと同じくleakの検出を付けて流す。見捨てた呼び出しは仕事が持つ写しと、ページを留めた大きい引数だけを使い、留めたページはCが戻って留めを落としたときに返る。panicしたworkerのヒープもほかのヒープと同じく落とすので、どちらのrunも、終わった後にすべてのヒープを放す ([VM](../spec/vm.md)の「`blocking` の呼び出し」「タスクとスケジュール」)
 - nightlyはMiriと同じ`nix develop .#miri`のものを使い、`-Zbuild-std`でstdも計装し、`--target`をいつも書く。leakの検出は、どのstepでもAddressSanitizerの既定のままにする
@@ -288,7 +290,7 @@ cargo nextest run -p eml_steps --release --run-ignored only -E 'test(/^explore::
 
 ### ThreadSanitizer
 
-- `tsan`のジョブは、workerのスレッドの間で共有する記憶にdata raceがないことを`-Zsanitizer=thread`で確かめる。流すのは`eml_rt`の`trusted::`と、`eml_vm`の`workers::`、`signal::`、`io::`、`chan::`、`ffi::`、`ffi_abandon::`、`seat::`、`pinned::`、`eml_vm`のlibの`counters::`、`eml_io`のlibの`driver::tests::`の4手順で、対象は`x86_64-unknown-linux-gnu`だけである。Miriは複数のスレッドのinterleavingを網羅しないので、スレッドをまたぐ`unsafe`の核 (`eml_rt`のremote解放の経路と、`eml_vm`の起こしの語、runの表、ほかのworkerへの操作の転送、`Counter`のatomic、workerの間で共有する`CCall`と、`eml_sched`の`cells.rs`のrunの登録表とmail、workerをまたぐchannelと、`eml_io`のdriverのプールのスレッドが貸された記憶に書くファイルの仕事) は、実際に走るスレッドの上でThreadSanitizerが見る。`eml_sched`の核は、`eml_vm`の結合テストの中で走る
+- `tsan`のジョブは、workerのスレッドの間で共有する記憶にdata raceがないことを`-Zsanitizer=thread`で確かめる。流すのは`eml_rt`の`trusted::`と、`eml_vm`の`workers::`、`signal::`、`io::`、`chan::`、`ffi::`、`ffi_abandon::`、`seat::`、`pinned::`、`eml_vm`のlibの`counters::`、`eml_io`のlibの`driver::tests::`、`eml_sched`の結合テスト (フィルタなし) の5手順で、対象は`x86_64-unknown-linux-gnu`だけである。Miriは複数のスレッドのinterleavingを網羅しないので、スレッドをまたぐ`unsafe`の核 (`eml_rt`のremote解放の経路と、`eml_vm`の起こしの語、runの表、ほかのworkerへの操作の転送、`Counter`のatomic、workerの間で共有する`CCall`と、`eml_sched`の`cells.rs`のrunの登録表とmail、workerをまたぐchannelと、`eml_io`のdriverのプールのスレッドが貸された記憶に書くファイルの仕事) は、実際に走るスレッドの上でThreadSanitizerが見る。`eml_sched`のrunそのもの (workerの欄、空きの手順の数、門と始まりの柵、workerの間の知らせ) は自分の結合テストで走り、`cells.rs`の核は`eml_vm`の結合テストの中でも走る
 - `eml_io`の`mask.rs`の単体テスト (Appleの送り直し) は、この組に入れない。ThreadSanitizerはシグナルのハンドラを自分の選ぶ後の時点で動かし、`sigwait`と`sigpending`も横取りするので、テストのハンドラが期限の中で動かないためである。送り直しは、スレッドの間で共有する記憶を持たないので、ThreadSanitizerが見るものがない
 - nightly と `-Zbuild-std` の使い方は「AddressSanitizer」と同じである。`-Zbuild-std` で std も sanitizer つきで組み直し、std の `Mutex` と `Condvar` の同期も ThreadSanitizer に見せる。組み直さない std の同期は ThreadSanitizer に見えず、正しいコードでも race と報告されうるためである。`eml_rt` と `eml_vm` の3つの手順も、この形で流す
 - 合否は終了コードで決める。`TSAN_OPTIONS=halt_on_error=1` で、警告が1件でも出たらテストのプロセスが止まる。警告は抑制せず、`suppressions` も書かない。報告が出たら、コードの不具合か、`eml_rt` の `unsafe` が前提にしている順序の誤りとして直す

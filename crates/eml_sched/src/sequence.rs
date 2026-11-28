@@ -1,25 +1,28 @@
 //! runのただ1つの手順。workerを始め、どの道でもrunの終わりを受け持ち、ただ1つの`Control::clear_end`を持つ
 //! (docs/spec/runtime.mdの「runの手順」)。
 
+use std::cell::RefCell;
 use std::io::{self, Write};
 use std::mem::{self, ManuallyDrop};
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar};
+use std::thread::{self, Builder, Scope, ScopedJoinHandle};
 
 use eml_rt::{Control, HostRef, Owners};
 
 use crate::config::{RunConfig, Seat};
 use crate::core::WorkerCore;
 use crate::drive::drive;
-use crate::driver::Clock;
+use crate::driver::{self, Clock};
 use crate::error::RunFault;
 use crate::exec::{Env, Exec, Halt, Place, Workers};
-use crate::rank::Ranked;
+use crate::policy::{Point, ShellPoint};
+use crate::rank::{self, Ranked};
 use crate::run::{Cause, PANICKED, Run, Signs, Stopped};
 
-/// runを始めるときに渡すもの。runは`config`の`control`と`seat`を読む。workerの数は`config.control.limits().workers`
-/// である。hostは借りるので、それを落とすのはrunの中ではない。
+/// runを始めるときに渡すもの。runは`config`の`control`、`seat`、`clock`を読む。workerの数は
+/// `config.control.limits().workers`である。hostは借りるので、それを落とすのはrunの中ではない。
 pub struct Start<'s> {
     /// runのすべての`Ctx`の所有者の表。
     pub owners: &'s Owners,
@@ -33,12 +36,22 @@ pub struct Retiree<R> {
     pub retired: R,
 }
 
+/// runが数えるもの。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Counts {
+    /// 呼ぶスレッドのworkerのほかに、runが始めたworkerのスレッドの数。
+    pub workers: u64,
+    /// runが、始めたworkerとは別のworkerに置いたタスクの数。
+    pub placed_tasks: u64,
+}
+
 /// runの終わり方。`stop`は最初に記録した止まり、`exit`は`Control::exit_code`である。`retired`は、factoryを動かしたす
 /// べてのworkerを持ち、ループがpanicしたworkerも含む。そのヒープは操作の途中かもしれないので、呼ぶ側はその中の何もた
 /// どらず、確かめない。
 pub struct Outcome<R> {
     pub stop: Option<Stopped>,
     pub exit: Option<i64>,
+    pub counts: Counts,
     pub retired: Vec<Retiree<R>>,
 }
 
@@ -46,6 +59,7 @@ pub struct Outcome<R> {
 struct Settled {
     stop: Option<Stopped>,
     exit: Option<i64>,
+    counts: Counts,
 }
 
 /// runのcallbackと各workerの根元が分け合うもの。`run`のフレームの中にある。
@@ -53,13 +67,32 @@ struct Shell<'s> {
     control: &'s Arc<Control>,
     run: Arc<Run>,
     signs: Arc<Signs>,
-    /// 呼ぶスレッドのcallbackが始まったか。
-    entered: AtomicBool,
+    workers: usize,
+    /// workerごとに、そのcallbackが始まったか。
+    entered: Box<[AtomicBool]>,
+    /// 門を通ったほかのworkerの数。
+    started: AtomicUsize,
+    /// 始めたスレッドが待つ門。すべてのスレッドを始めるまでは`None`で、その後は始めるかどうかである。
+    gate: Ranked<Option<bool>>,
+    gate_ring: Condvar,
+    /// 始まりの柵。そこに着いたworkerと、`run`を呼ばずに去ったworkerの数。
+    arrived: Ranked<usize>,
+    barrier_ring: Condvar,
     settled: Ranked<Option<Settled>>,
 }
 
-/// runを終わりまで動かす。今は合わせた席で1つのworker、worker 0を動かし、呼ぶスレッドがworker 0である。workerの数がほ
-/// かの数のrunと、分かれた席のrunは、何も始めずに内部の誤りを返す。
+/// 始めたworkerのスレッド。`Retired`を返すか、門が始めないと言ったときは何も返さない。
+type Thread<'scope, R> = ScopedJoinHandle<'scope, Option<ManuallyDrop<R>>>;
+
+/// 呼ぶスレッドがjoinするスレッドと、joinして受け取った`Retired`で、どれも`ManuallyDrop`の中にある。届くのは呼ぶスレッ
+/// ドだけである。
+struct Joins<'scope, R> {
+    handles: RefCell<Vec<(u32, Thread<'scope, R>)>>,
+    retired: RefCell<Vec<(Place, ManuallyDrop<R>)>>,
+}
+
+/// runを終わりまで動かす。今は合わせた席で動き、呼ぶスレッドがworker 0で、ほかのworkerはそれぞれ自分のスレッドで
+/// 動く。分かれた席のrunは、何も始めずに内部の誤りを返す。
 ///
 /// # Safety
 /// `W`は`Exec`と`Workers`の約束を守る (docs/spec/runtime.mdの「信頼の一覧」のSM-5とSM-9)。runのエンジンが`WorkerCore`
@@ -74,37 +107,28 @@ pub unsafe fn run<W: Workers>(workers: &W, start: Start<'_>) -> Outcome<W::Retir
         config,
     } = start;
     let control = &config.control;
-    let one = control.limits().workers == 1 && config.seat == Seat::Merged;
+    let n = control.limits().workers;
+    let merged = config.seat == Seat::Merged;
     // 生き残るヒープの物体がほかのworkerのページにあると、後の回復がほかのヒープのページを読むことになる
-    if workers.session() && !one {
+    if workers.session() && !(n == 1 && merged) {
         return refused("a session run has one worker");
     }
-    if !one {
-        return refused("this run sequence runs one worker in the merged seat");
+    if !merged {
+        return refused("this run sequence runs the merged seat");
     }
-    control.begin_run();
-    let shell = Shell {
-        control,
-        run: Arc::new(Run::new(1, config.clock == Clock::Virtual)),
-        signs: Arc::new(Signs::new(1)),
-        entered: AtomicBool::new(false),
-        settled: Ranked::new(None),
+    // `Workers::stack`も`run`の外のfactoryのコードなので、そのpanicは準備のpanicと同じように中止する
+    let stacks = match catch(|| {
+        (1..n)
+            .map(|k| workers.stack(Place::Worker(k as u32)))
+            .collect::<Vec<_>>()
+    }) {
+        Some(stacks) => stacks,
+        None => set_up_panicked(),
     };
+    control.begin_run();
+    let shell = Shell::new(control, n, config.clock == Clock::Virtual);
     // SAFETY: この関数の`# Safety`による。ここは呼ぶスレッドで、合わせた席ではworker 0である。
-    let retired = unsafe { own_worker(workers, &shell, owners, host, 0) };
-    let _ = catch(|| {
-        if !shell.entered.load(Ordering::Relaxed) {
-            shell.left_without_running(0);
-        }
-    });
-    let settled = catch(|| shell.settled());
-    outcome(
-        settled,
-        vec![Retiree {
-            place: Place::Worker(0),
-            retired: ManuallyDrop::into_inner(retired),
-        }],
-    )
+    thread::scope(|scope| unsafe { calling_thread(workers, &shell, scope, owners, host, &stacks) })
 }
 
 /// 何も始めずに、`what`で終わるrun。
@@ -115,12 +139,123 @@ fn refused<R>(what: &'static str) -> Outcome<R> {
             cause: Cause::Fault(RunFault::Internal(what)),
         }),
         exit: None,
+        counts: Counts::default(),
         retired: Vec::new(),
     }
 }
 
+/// 呼ぶスレッド、つまりworker 0のrun。門の後ろでほかのすべてのスレッドを始め、worker 0のfactoryを動かし、`Outcome`を返
+/// す。始められないスレッドがあると、どのfactoryも動く前にrunは終わる。
+///
+/// # Safety
+/// `run`と同じ。ここは呼ぶスレッドである。
+unsafe fn calling_thread<'scope, 'env, W: Workers>(
+    workers: &'env W,
+    shell: &'env Shell<'env>,
+    scope: &'scope Scope<'scope, 'env>,
+    owners: &'env Owners,
+    host: &'env HostRef,
+    stacks: &[Option<usize>],
+) -> Outcome<W::Retired> {
+    let joins = Joins {
+        handles: RefCell::new(Vec::new()),
+        retired: RefCell::new(Vec::new()),
+    };
+    let started = catch(|| {
+        // SAFETY: この関数の`# Safety`による。
+        unsafe { start_threads(scope, workers, shell, owners, host, stacks, &joins) }
+    });
+    let Some(true) = started else {
+        return unstarted(shell, joins, started.is_none());
+    };
+    // SAFETY: この関数の`# Safety`による。
+    let retired = unsafe { own_worker(workers, shell, owners, host, 0, Some(&joins)) };
+    let _ = catch(|| {
+        if !shell.entered(0) {
+            shell.never_ran(0, &joins);
+        }
+    });
+    let settled = catch(|| shell.settled());
+    outcome(settled, Some(retired), joins)
+}
+
+/// 門の後ろでworker 1..N-1を始める。それぞれに名前とスタックの大きさを付け、2つのシグナルを塞ぐ。始められなかったら、そ
+/// の理由を記録し、「始めない」で門を開いてfalseを返す。
+///
+/// # Safety
+/// `run`と同じ。
+unsafe fn start_threads<'scope, 'env, W: Workers>(
+    scope: &'scope Scope<'scope, 'env>,
+    workers: &'env W,
+    shell: &'env Shell<'env>,
+    owners: &'env Owners,
+    host: &'env HostRef,
+    stacks: &[Option<usize>],
+    joins: &Joins<'scope, W::Retired>,
+) -> bool {
+    for (k, stack) in (1..shell.workers as u32).zip(stacks) {
+        let builder = Builder::new().name(format!("eml-worker-{k}"));
+        let builder = match *stack {
+            Some(size) => builder.stack_size(size),
+            None => builder,
+        };
+        // SAFETY: `run`の`# Safety`による。スレッドはworker `k`のもので、門が開くまでfactoryを呼ばない。
+        let spawned = driver::spawn_masked(scope, builder, move || unsafe {
+            peer(workers, shell, owners, host, k)
+        });
+        match spawned {
+            Ok(handle) => joins.handles.borrow_mut().push((k, handle)),
+            Err(error) => {
+                shell.run.record(
+                    k,
+                    Cause::Fault(RunFault::Driver(format!("cannot start a thread: {error}"))),
+                );
+                shell.open_gate(false);
+                return false;
+            }
+        }
+    }
+    shell.open_gate(true);
+    true
+}
+
+/// 始まらなかったrun。門は始めないと言い、始めたスレッドをすべてjoinし、どのfactoryも動かないまま`finish`がrunを終える
+/// 。
+fn unstarted<R>(shell: &Shell<'_>, joins: Joins<'_, R>, panicked: bool) -> Outcome<R> {
+    let _ = catch(|| shell.open_gate(false));
+    let joined = catch(|| joins.join(shell));
+    let _ = catch(|| shell.finish(0, panicked || joined.is_none()));
+    let settled = catch(|| shell.settled());
+    outcome(settled, None, joins)
+}
+
+/// 始めたworkerのスレッドの根元。門で待ち、workerのfactoryを動かし、その`Retired`を返す。`Retired`は`Outcome`が受け取る
+/// まで`ManuallyDrop`の中にある。
+///
+/// # Safety
+/// `run`と同じ。ここはworker `k`のスレッドである。
+unsafe fn peer<W: Workers>(
+    workers: &W,
+    shell: &Shell<'_>,
+    owners: &Owners,
+    host: &HostRef,
+    k: u32,
+) -> Option<ManuallyDrop<W::Retired>> {
+    let true = shell.pass_gate(k) else {
+        return None;
+    };
+    // SAFETY: この関数の`# Safety`による。
+    let retired = unsafe { own_worker(workers, shell, owners, host, k, None) };
+    let _ = catch(|| {
+        if !shell.entered(k) {
+            shell.left_without_running(k);
+        }
+    });
+    Some(retired)
+}
+
 /// worker `k`のfactoryをこのスレッドで動かす。その`Retired`は受け取る式から`ManuallyDrop`の中にあるので、巻き戻しはそ
-/// れをリークする。factoryから出る巻き戻しはプロセスを中止する。
+/// れをリークする。factoryから出る巻き戻しはプロセスを中止する。`joins`は呼ぶスレッドのworkerにだけある。
 ///
 /// # Safety
 /// `run`と同じ。ここはworker `k`のスレッドである。
@@ -130,10 +265,11 @@ unsafe fn own_worker<'s, W: Workers>(
     owners: &Owners,
     host: &HostRef,
     k: u32,
+    joins: Option<&Joins<'_, W::Retired>>,
 ) -> ManuallyDrop<W::Retired> {
     let place = Place::Worker(k);
     // SAFETY: `this`はfactoryが`run`に渡すポインタで (SM-9)、`run`の`# Safety`が成り立つ。
-    let run = |this| unsafe { callback(shell, k, this) };
+    let run = |this| unsafe { callback(shell, k, this, joins) };
     let core = || {
         WorkerCore::new(
             k,
@@ -155,40 +291,140 @@ unsafe fn own_worker<'s, W: Workers>(
 }
 
 /// worker `k`の`run`のcallback。各段階は自分のcatchの下にあるので、どれかのpanicは記録され、後の段階もそのまま動く。
-/// 段階は、ループ、ループの終わり、呼ぶスレッドでは`finish`である。
+/// 段階は、始まりの柵とループ、ループの終わり、呼ぶスレッドではほかのスレッドのjoinと`finish`である。
 ///
 /// # Safety
 /// `this`は、factoryがworker `k`のスレッドで`run`に渡したポインタで、`run`の`# Safety`が成り立つ。
-unsafe fn callback<E: Exec>(shell: &Shell<'_>, k: u32, this: *mut E) -> Result<(), Halt> {
+unsafe fn callback<E: Exec, R>(
+    shell: &Shell<'_>,
+    k: u32,
+    this: *mut E,
+    joins: Option<&Joins<'_, R>>,
+) -> Result<(), Halt> {
     let ran = catch(|| {
-        shell.entered.store(true, Ordering::Relaxed);
+        shell.arrive(k);
         // SAFETY: この関数の`# Safety`による (SM-5)。
         unsafe { drive(this) }
     });
-    let ended = catch(|| shell.end_of_loop(k, ran.is_none()));
-    let finished = catch(|| shell.finish(k, ended != Some(Some(()))));
-    catch(|| match (ran, ended, finished) {
-        (Some(ran), Some(Some(())), Some(Some(()))) => ran,
+    let ended = catch(|| {
+        // SAFETY: この関数の`# Safety`による。
+        unsafe { shell.end_of_loop(k, ran.is_none(), this) }
+    });
+    let joined = catch(|| joins.map(|joins| joins.join(shell)));
+    let finished =
+        catch(|| joins.map(|_| shell.finish(k, ended != Some(Some(())) || joined.is_none())));
+    catch(|| match (ran, ended, joined, finished) {
+        (Some(ran), Some(Some(())), Some(_), Some(None | Some(Some(())))) => ran,
         _ => Err(Halt::Panicked),
     })
     .unwrap_or(Err(Halt::Panicked))
 }
 
-impl Shell<'_> {
-    /// runを終わらせる出来事。理由によらず、worker `k`のループが戻った。ENDは記録のcatchの後で立てるので、記録がpanic
-    /// してもENDは立つ。記録がpanicしたら`None`を返す。
-    fn end_of_loop(&self, k: u32, panicked: bool) -> Option<()> {
+impl<'s> Shell<'s> {
+    fn new(control: &'s Arc<Control>, workers: usize, virtual_clock: bool) -> Shell<'s> {
+        Shell {
+            control,
+            run: Arc::new(Run::new(control.clone(), workers, virtual_clock)),
+            signs: Arc::new(Signs::new(workers)),
+            workers,
+            entered: (0..workers).map(|_| AtomicBool::new(false)).collect(),
+            started: AtomicUsize::new(0),
+            gate: Ranked::new(None),
+            gate_ring: Condvar::new(),
+            arrived: Ranked::new(0),
+            barrier_ring: Condvar::new(),
+            settled: Ranked::new(None),
+        }
+    }
+
+    fn entered(&self, k: u32) -> bool {
+        self.entered[k as usize].load(Ordering::Relaxed)
+    }
+
+    fn open_gate(&self, start: bool) {
+        let mut gate = self.gate.hold();
+        if gate.is_none() {
+            *gate = Some(start);
+        }
+        self.gate_ring.notify_all();
+    }
+
+    /// worker `k`のスレッドが門で待ち、始めるかどうかを返す。待ちがpanicしたら、それはfactoryが動かなかったときのrunを
+    /// 終わらせる出来事である。
+    fn pass_gate(&self, k: u32) -> bool {
+        match catch(|| self.wait_gate()) {
+            Some(start) => start,
+            None => {
+                let _ = catch(|| self.left_without_running(k));
+                false
+            }
+        }
+    }
+
+    fn wait_gate(&self) -> bool {
+        let mut gate = self.gate.hold();
+        let start = loop {
+            match *gate {
+                Some(start) => break start,
+                None => gate.wait(&self.gate_ring),
+            }
+        };
+        if start {
+            self.started.fetch_add(1, Ordering::Relaxed);
+        }
+        start
+    }
+
+    /// worker `k`のcallbackが始まった。runのすべてのworkerが着くか`run`を呼ばずに去るまで始まりの柵で待つので、すべての
+    /// `Ctx`ができる前に動く項はない。
+    fn arrive(&self, k: u32) {
+        self.entered[k as usize].store(true, Ordering::Relaxed);
+        let mut arrived = self.arrived.hold();
+        *arrived += 1;
+        self.barrier_ring.notify_all();
+        while *arrived < self.workers {
+            arrived.wait(&self.barrier_ring);
+        }
+    }
+
+    /// workerが`run`を呼ばずに去った。ほかのworkerが通れるように、柵で数える。
+    fn depart(&self) {
+        let mut arrived = self.arrived.hold();
+        *arrived += 1;
+        self.barrier_ring.notify_all();
+    }
+
+    /// runを終わらせる出来事。理由によらず、worker `k`のループが戻った。ループのpanicを記録し、方針に`Leave`を知らせ、
+    /// ENDを立て、すべてのworkerを起こし、`k`を`running`から抜く。ENDは記録と知らせのcatchの後で立てるので、そのどちら
+    /// がpanicしてもENDは立つ。どれかがpanicしたら`None`を返す。
+    ///
+    /// # Safety
+    /// `this`は`callback`が受け取ったポインタで、`callback`の`# Safety`が成り立つ。
+    unsafe fn end_of_loop<E: Exec>(&self, k: u32, panicked: bool, this: *mut E) -> Option<()> {
         let recorded = catch(|| {
             if panicked {
                 self.run.record(k, PANICKED);
             }
         });
+        let reported = catch(|| {
+            // SAFETY: この関数の`# Safety`による。`at`は借用を残さない (SM-5)。
+            unsafe { E::with(this, |core, _| core.at(Point::Shell(ShellPoint::Leave))) }
+        });
+        let noted = catch(|| {
+            if reported.is_none() {
+                self.run.record(k, PANICKED);
+            }
+        });
         self.control.end_run();
-        recorded
+        let woke = catch(|| {
+            self.run.wake_all();
+            self.run.leave(k);
+        });
+        recorded.and(reported).and(noted).and(woke)
     }
 
-    /// worker `k`のfactoryが`run`を呼ばずに戻った。それがrunを終わらせる出来事で、`finish`はここで動く。
-    fn left_without_running(&self, k: u32) {
+    /// worker `k`のfactoryが`run`を呼ばずに戻った。それがrunを終わらせる出来事である。どれかがpanicしたら`None`を返す。
+    fn left_without_running(&self, k: u32) -> Option<()> {
         let recorded = catch(|| {
             self.run.record(
                 k,
@@ -196,21 +432,37 @@ impl Shell<'_> {
             );
         });
         self.control.end_run();
-        self.finish(k, recorded.is_none());
+        let woke = catch(|| {
+            self.run.wake_all();
+            self.run.leave(k);
+            self.depart();
+        });
+        recorded.and(woke)
     }
 
-    /// 呼ぶスレッドでrunを確定させる。最初に記録した止まりが勝ち、終了コードは`Control::exit_code`である。確定はcatch
-    /// の
-    /// 下で動き、ENDはcatchが何を返してもその後で下ろすので、確定の中のpanicはENDを残さない。確定がpanicしたら`None`
-    /// を返す。
+    /// 呼ぶスレッドのfactoryが`run`を呼ばずに戻った。runを終わらせる出来事、join、`finish`は`sequence::run`から動く。
+    fn never_ran<R>(&self, k: u32, joins: &Joins<'_, R>) {
+        let left = catch(|| self.left_without_running(k));
+        let joined = catch(|| joins.join(self));
+        self.finish(k, left != Some(Some(())) || joined.is_none());
+    }
+
+    /// 呼ぶスレッドで、ほかのすべてのスレッドをjoinした後に、runを確定させる。最初に記録した止まりが勝ち、終了コードは
+    /// `Control::exit_code`である。確定はcatchの下で動き、ENDはcatchが何を返してもその後で下ろすので、確定の中のpanicは
+    /// ENDを残さない。確定がpanicしたら`None`を返す。
     fn finish(&self, k: u32, panicked: bool) -> Option<()> {
         let settled = catch(|| {
             if panicked {
                 self.run.record(k, PANICKED);
             }
+            let counts = Counts {
+                workers: self.started.load(Ordering::Relaxed) as u64,
+                placed_tasks: rank::registry(self.run.shared()).placed_tasks,
+            };
             let settled = Settled {
                 stop: self.run.take_stop(),
                 exit: self.control.exit_code(),
+                counts,
             };
             *self.settled.hold() = Some(settled);
         });
@@ -227,21 +479,57 @@ impl Shell<'_> {
                 cause: PANICKED,
             })),
             exit: self.control.exit_code(),
+            counts: Counts::default(),
         })
     }
 }
 
-fn outcome<R>(settled: Option<Settled>, retired: Vec<Retiree<R>>) -> Outcome<R> {
-    let Settled { stop, exit } = settled.unwrap_or(Settled {
+impl<R> Joins<'_, R> {
+    /// 始めたすべてのスレッドをjoinし、それぞれが返した`Retired`を持つ。panicしたスレッドは、根元の中止があるのでありえ
+    /// ないが、panicとして記録する。
+    fn join(&self, shell: &Shell<'_>) {
+        let handles = mem::take(&mut *self.handles.borrow_mut());
+        for (k, handle) in handles {
+            match handle.join() {
+                Ok(Some(retired)) => self.retired.borrow_mut().push((Place::Worker(k), retired)),
+                Ok(None) => {}
+                Err(payload) => {
+                    forget_payload(payload);
+                    shell.run.record(k, PANICKED);
+                }
+            }
+        }
+    }
+}
+
+/// すべての`Retired`を`ManuallyDrop`から出して`Outcome`に移す。worker 0のものが先で、その後にjoinしたものをworkerの順に
+/// 移す。
+fn outcome<R>(
+    settled: Option<Settled>,
+    first: Option<ManuallyDrop<R>>,
+    joins: Joins<'_, R>,
+) -> Outcome<R> {
+    let Settled { stop, exit, counts } = settled.unwrap_or(Settled {
         stop: Some(Stopped {
             worker: 0,
             cause: PANICKED,
         }),
         exit: None,
+        counts: Counts::default(),
     });
+    let retired = first
+        .map(|retired| (Place::Worker(0), retired))
+        .into_iter()
+        .chain(joins.retired.into_inner())
+        .map(|(place, retired)| Retiree {
+            place,
+            retired: ManuallyDrop::into_inner(retired),
+        })
+        .collect();
     Outcome {
         stop,
         exit,
+        counts,
         retired,
     }
 }
@@ -249,16 +537,20 @@ fn outcome<R>(settled: Option<Settled>, retired: Vec<Retiree<R>>) -> Outcome<R> 
 /// `f`を動かし、panicしたら`None`を返す。payloadの落とし方もpanicしうるので、payloadは自分のcatchの下で落とし、その2
 /// 度目のpanicのpayloadは忘れる。
 fn catch<R>(f: impl FnOnce() -> R) -> Option<R> {
-    // 捕まえたpanicの後でシェルが読むのは、順位の付いた2つの値 (止まりの記録と確定した終わり) とアトミックな値だけで
-    // ある。2つの値は、panicしても1回の代入が残すとおりに残る
+    // 捕まえたpanicの後でシェルが読むのは、順位の付いた値 (止まりの記録、確定した終わり、門と柵) とアトミックな値だけ
+    // である。どの値も、panicしても1回の代入が残すとおりに残る
     match panic::catch_unwind(AssertUnwindSafe(f)) {
         Ok(value) => Some(value),
         Err(payload) => {
-            if let Err(again) = panic::catch_unwind(AssertUnwindSafe(|| drop(payload))) {
-                mem::forget(again);
-            }
+            forget_payload(payload);
             None
         }
+    }
+}
+
+fn forget_payload(payload: Box<dyn std::any::Any + Send>) {
+    if let Err(again) = panic::catch_unwind(AssertUnwindSafe(|| drop(payload))) {
+        mem::forget(again);
     }
 }
 

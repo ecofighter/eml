@@ -1,13 +1,17 @@
-//! 1つのrunのworkerが分け合う状態 (docs/spec/runtime.mdの「もの」「runの手順」)。1つのrunの間だけある。
+//! 1つのrunのworkerが分け合う状態 (docs/spec/runtime.mdの「もの」「runの手順」「眠りと起こし」)。1つのrunの間だけ
+//! ある。
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::mem;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar};
 
 use eml_rt::{Control, Stop, Word};
+use eml_steps::sleepers::Sleepers;
 
 use crate::cells::{CellRef, Post, Registry, Shared, Woken};
 use crate::error::RunFault;
-use crate::rank::{self, Ranked};
+use crate::job::Marked;
+use crate::rank::{self, Held, Ranked};
 
 /// runが止まった理由と、それを最初に記録したworker。
 #[derive(Debug, PartialEq, Eq)]
@@ -31,7 +35,31 @@ pub(crate) const STOP_BITS: u32 =
 /// ループがpanicしたworkerが記録するもの。ループとrunのcallbackの両方が書く。
 pub(crate) const PANICKED: Cause = Cause::Fault(RunFault::Internal("a worker thread panicked"));
 
+// runのworkerのスレッドは`Run`を分け合い、知らせはその間を移る
+const _: () = {
+    const fn sync<T: Send + Sync>() {}
+    const fn send<T: Send>() {}
+    sync::<Run>();
+    send::<Notice>();
+};
+
+/// ほかのworkerから受け箱に届く知らせ。運ぶ語は`Marked`だけである (docs/spec/runtime.mdの「眠りと起こし」)。
+pub(crate) enum Notice {
+    /// `cells::Registry::start`がこのworkerを持ち主にしたタスク。`closure`はタスクの論理的なID `worker`に共有の印を
+    /// 付けた閉包で、知らせが参照を1つ持つ。
+    Place {
+        cell: CellRef,
+        worker: u32,
+        closure: Marked,
+    },
+    /// このworkerが持ち主のタスクの起こし。継続はセルにあり、受けたworkerが取り出す。
+    Wake(Woken),
+    /// このworkerが持ち主のタスクの取り消し。受けたworkerが待ちを外す。
+    Cancel(CellRef),
+}
+
 pub(crate) struct Run {
+    control: Arc<Control>,
     /// runの登録表とそのmail。
     shared: Arc<Shared>,
     /// 最初に記録した止まりが勝つ。
@@ -40,15 +68,78 @@ pub(crate) struct Run {
     recorded: Box<[AtomicBool]>,
     /// runの時計が仮想の時計か。runの間変わらない。
     virtual_clock: bool,
+    slots: Box<[Slot]>,
+    // 空きの手順の4つの数。カーネルのモデルは逐次一貫性を前提にするので、どのアクセスも`SeqCst`である (docs/spec/runtim
+    // e.mdの「信頼の一覧」のST-2)
+    /// 眠った形にないworkerの数。
+    running: AtomicUsize,
+    sleepers: AtomicUsize,
+    searching: AtomicUsize,
+    /// `running`を0にした`Park`のうち、まだ`WakeZero`をしていないものの数。
+    owed: AtomicUsize,
+    /// 起こしを渡す先の、眠りの集合。
+    set: Ranked<Sleepers>,
+}
+
+/// workerの欄。
+struct Slot {
+    state: Ranked<SlotState>,
+    /// 眠った形のworkerが待つ条件変数。
+    ring: Condvar,
+    /// 開いた一覧の仕事の数。
+    listed: AtomicUsize,
+}
+
+#[derive(Default)]
+struct SlotState {
+    inbox: Vec<Notice>,
+    /// workerが眠った形にあり、`running`に数えられていない。
+    sleeping: bool,
+    /// 誰かがこのworkerを起こした。workerは次の`Park`か`Sleep`の区間でこれを下ろす。
+    woken: bool,
+}
+
+/// `Park`の区間が読んだもの。
+pub(crate) struct Parked {
+    /// workerは眠った形になった。
+    pub(crate) quiet: bool,
+    /// それで`running`が0になった。
+    pub(crate) zero: bool,
+    /// 受け箱に知らせがあるか、止まりがある。
+    pub(crate) other: bool,
+}
+
+/// 判定の`Own`の区間が、worker 0の欄で読んだもの。
+pub(crate) struct Own {
+    pub(crate) inbox: bool,
+    pub(crate) woken: bool,
+    pub(crate) others_running: bool,
+    pub(crate) mail: bool,
+    pub(crate) notice: bool,
+    pub(crate) stop: bool,
+    pub(crate) owed: bool,
 }
 
 impl Run {
-    pub(crate) fn new(workers: usize, virtual_clock: bool) -> Run {
+    pub(crate) fn new(control: Arc<Control>, workers: usize, virtual_clock: bool) -> Run {
         Run {
+            control,
             shared: Arc::new(Shared::new(Registry::new(Vec::new(), workers))),
             stop: Ranked::new(None),
             recorded: (0..workers).map(|_| AtomicBool::new(false)).collect(),
             virtual_clock,
+            slots: (0..workers)
+                .map(|_| Slot {
+                    state: Ranked::new(SlotState::default()),
+                    ring: Condvar::new(),
+                    listed: AtomicUsize::new(0),
+                })
+                .collect(),
+            running: AtomicUsize::new(workers),
+            sleepers: AtomicUsize::new(0),
+            searching: AtomicUsize::new(0),
+            owed: AtomicUsize::new(0),
+            set: Ranked::new(Sleepers::new()),
         }
     }
 
@@ -95,6 +186,214 @@ impl Run {
     pub(crate) fn take_stop(&self) -> Option<Stopped> {
         self.stop.hold().take()
     }
+
+    /// worker `k`の止める語に止めるビットがあるか、`k`が止まりを記録した。
+    fn stopping(&self, k: usize) -> bool {
+        self.control.worker_bits(k) & STOP_BITS != 0 || self.stopped(k as u32)
+    }
+
+    fn state(&self, k: usize) -> Held<'_, SlotState> {
+        self.slots[k].state.hold()
+    }
+
+    /// worker `k`の受け箱に知らせがある。
+    pub(crate) fn has_notices(&self, k: u32) -> bool {
+        !self.state(k as usize).inbox.is_empty()
+    }
+
+    /// worker `k`の受け箱の知らせを、届いた順にすべて取る。
+    pub(crate) fn take_notices(&self, k: u32) -> Vec<Notice> {
+        mem::take(&mut self.state(k as usize).inbox)
+    }
+
+    /// worker `from`からworker `k`へ知らせを送る。積むことと起こしの決定は、相手の欄の1つの区間で行う。相手が眠った形
+    /// なら、`woken`を立て、形を終えて`running`に数える。`NOTICE`と条件変数を鳴らすのは区間の後である
+    /// (docs/spec/runtime.mdの「眠りと起こし」)。
+    fn send(&self, from: u32, k: u32, notice: Notice) {
+        let Some(slot) = self.slots.get(k as usize) else {
+            self.record(
+                from,
+                Cause::Fault(RunFault::Internal(
+                    "a notice is sent to a worker the run does not have",
+                )),
+            );
+            return;
+        };
+        let rang = {
+            let mut state = slot.state.hold();
+            state.inbox.push(notice);
+            let sleeping = state.sleeping;
+            if sleeping {
+                state.woken = true;
+                state.sleeping = false;
+                self.running.fetch_add(1, Ordering::SeqCst);
+            }
+            sleeping
+        };
+        self.control.notice(k as usize);
+        if rang {
+            slot.ring.notify_all();
+        }
+    }
+
+    /// worker `t`を起こす。相手の欄の1つの区間で`woken`を立て、相手が眠った形なら形を終えて`running`に数える。
+    pub(crate) fn wake(&self, t: u32) {
+        self.wake_in_section(t as usize, false);
+    }
+
+    /// `WakeZero`。`wake`と同じようにworker 0を起こし、同じ区間で`owed`を下げる。
+    pub(crate) fn wake_zero(&self) {
+        self.wake_in_section(0, true);
+    }
+
+    fn wake_in_section(&self, t: usize, owed: bool) {
+        let slot = &self.slots[t];
+        let rang = {
+            let mut state = slot.state.hold();
+            state.woken = true;
+            let sleeping = state.sleeping;
+            if sleeping {
+                state.sleeping = false;
+                self.running.fetch_add(1, Ordering::SeqCst);
+            }
+            if owed {
+                self.owed.fetch_sub(1, Ordering::SeqCst);
+            }
+            sleeping
+        };
+        if rang {
+            slot.ring.notify_all();
+        }
+    }
+
+    /// runのすべてのworkerを起こす。止めるビットを立てた後に呼ぶので、眠った形のworkerはどれも起きて止まりを読む。
+    pub(crate) fn wake_all(&self) {
+        for t in 0..self.slots.len() {
+            self.wake_in_section(t, false);
+        }
+    }
+
+    /// `Park`。worker `k`の欄の1つの区間で、受け箱、`woken`、止まりを読み直す。どれかがあれば`woken`を下ろして戻る。
+    /// どれも静かなら眠った形になり、`running`から抜ける。worker 0のほかのworkerは、`running`を減らす前に`owed`を上げ、
+    /// 減らしても0にならなかったら下げ直す。判定の`Own`は`running`、次に`owed`を読むので、減らした後に上げると、
+    /// `running`も`owed`も0で、worker 0がまだ起こされていない瞬間が残るからである (docs/spec/runtime.mdの「眠りと起こ
+    /// し」)。
+    pub(crate) fn park(&self, k: u32) -> Parked {
+        let k = k as usize;
+        let mut state = self.state(k);
+        if state.woken || !state.inbox.is_empty() || self.stopping(k) {
+            state.woken = false;
+            return Parked {
+                quiet: false,
+                zero: false,
+                other: !state.inbox.is_empty() || self.stopping(k),
+            };
+        }
+        state.sleeping = true;
+        if k != 0 {
+            self.owed.fetch_add(1, Ordering::SeqCst);
+        }
+        let zero = self.running.fetch_sub(1, Ordering::SeqCst) == 1;
+        if k != 0 && !zero {
+            self.owed.fetch_sub(1, Ordering::SeqCst);
+        }
+        Parked {
+            quiet: true,
+            zero,
+            other: false,
+        }
+    }
+
+    /// worker 0のほかのworkerの`Sleep`。眠った形が終わるまで欄の条件変数で待ち、同じ区間で`woken`を下ろして、受け箱に
+    /// 知らせがあるか止まりがあるかを返す。
+    pub(crate) fn sleep(&self, k: u32) -> bool {
+        let k = k as usize;
+        let mut state = self.state(k);
+        while state.sleeping {
+            state.wait(&self.slots[k].ring);
+        }
+        state.woken = false;
+        !state.inbox.is_empty() || self.stopping(k)
+    }
+
+    /// 判定の`Wait`。worker 0の眠った形が終わるまで、欄の条件変数で待つ。
+    pub(crate) fn wait(&self, k: u32) {
+        let k = k as usize;
+        let mut state = self.state(k);
+        while state.sleeping {
+            state.wait(&self.slots[k].ring);
+        }
+    }
+
+    /// 判定がループに戻る区間。worker `k`がまだ眠った形なら形を終えて`running`に数え、`woken`を下ろす。
+    pub(crate) fn wake_self(&self, k: u32) {
+        let mut state = self.state(k as usize);
+        if state.sleeping {
+            state.sleeping = false;
+            self.running.fetch_add(1, Ordering::SeqCst);
+        }
+        state.woken = false;
+    }
+
+    /// ループを出たworker `k`を`running`から抜く。眠った形なら、もう数えられていないので形を終えるだけである。
+    pub(crate) fn leave(&self, k: u32) {
+        let mut state = self.state(k as usize);
+        if state.sleeping {
+            state.sleeping = false;
+        } else {
+            self.running.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    /// 判定の`Count`。眠った形にないworkerがある。
+    pub(crate) fn running(&self) -> bool {
+        self.running.load(Ordering::SeqCst) != 0
+    }
+
+    /// 判定の`Lists`。どれかの欄の一覧に仕事がある。lockなしで読むのはここだけで、判定は`running`を読んだ後にだけこれ
+    /// を呼ぶ (docs/spec/runtime.mdの「信頼の一覧」のST-2)。
+    pub(crate) fn any_listed(&self) -> bool {
+        self.slots
+            .iter()
+            .any(|slot| slot.listed.load(Ordering::SeqCst) != 0)
+    }
+
+    /// 判定の`Own`。worker 0の欄の1つの区間で、自分の事実を読む。`owed`は`running`の後に読む。
+    pub(crate) fn own(&self) -> Own {
+        let state = self.state(0);
+        let others_running = self.running.load(Ordering::SeqCst) != 0;
+        let owed = self.owed.load(Ordering::SeqCst) != 0;
+        Own {
+            inbox: !state.inbox.is_empty(),
+            woken: state.woken,
+            others_running,
+            mail: self.shared.mail.pending(),
+            notice: self.control.worker_bits(0) & Control::NOTICE != 0,
+            stop: self.stopping(0),
+            owed,
+        }
+    }
+
+    pub(crate) fn raise_sleepers(&self) {
+        self.sleepers.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub(crate) fn lower_sleepers(&self) {
+        self.sleepers.fetch_sub(1, Ordering::SeqCst);
+    }
+
+    pub(crate) fn raise_searching(&self) {
+        self.searching.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub(crate) fn lower_searching(&self) {
+        self.searching.fetch_sub(1, Ordering::SeqCst);
+    }
+
+    /// 眠りの集合の区間。
+    pub(crate) fn sleepers_set(&self) -> Held<'_, Sleepers> {
+        self.set.hold()
+    }
 }
 
 /// `Signs::current`の、項を動かしていない値。セルの番号の即値は、使い切ったgenerationを持たないので、これにならない。
@@ -106,7 +405,7 @@ pub const NO_CELL: u64 = u64::MAX;
 pub enum Phase {
     /// 項かループを動かす。
     Run,
-    /// 空きで、眠った形にある。worker 0では判定である。
+    /// 空きのworkerのインタプリタを動かす。眠った形で待つ間も含む。worker 0では判定も含む。
     Idle,
     /// driverの操作を待つ。
     Io,
@@ -161,8 +460,8 @@ impl Signs {
     }
 }
 
-/// worker `from`の`Here`の宛先。`cells`は登録表を持ったまま、ほかのworkerに知らせを送るときにだけ呼ぶ。runのworker
-/// は1つなので、どの呼び出しも内部の誤りである。置く閉包の語には触れず、誤りで終わったrunの語として残す。
+/// worker `from`の`Here`の宛先。`cells`は登録表を持ったまま、ほかのworkerに知らせを送るときにだけ呼ぶ。どのメソッドも
+/// 順位1の印を付けるので、相手の欄のlockはその下の順位2のlockになる (docs/spec/runtime.mdの「lockの順位」)。
 pub(crate) struct Mailer {
     run: Arc<Run>,
     from: u32,
@@ -173,28 +472,43 @@ impl Mailer {
         Mailer { run, from }
     }
 
+    fn notify(&self, k: u32, notice: Notice) {
+        let _registry = rank::under_registry();
+        self.run.send(self.from, k, notice);
+    }
+
+    /// I/Oの受け持ちの知らせ。driverを受け持つworkerはまだないので、内部の誤りである。
     fn unsent(&self) {
         let _registry = rank::under_registry();
         self.run.record(
             self.from,
             Cause::Fault(RunFault::Internal(
-                "a notice is sent to another worker of a run of one worker",
+                "an operation is sent to another worker before any worker hosts I/O",
             )),
         );
     }
 }
 
 impl Post for Mailer {
-    fn wake(&self, _k: u32, _w: Woken) {
-        self.unsent();
+    fn wake(&self, k: u32, w: Woken) {
+        self.notify(k, Notice::Wake(w));
     }
 
-    fn cancel(&self, _k: u32, _cell: CellRef) {
-        self.unsent();
+    fn cancel(&self, k: u32, cell: CellRef) {
+        self.notify(k, Notice::Cancel(cell));
     }
 
-    fn place(&self, _k: u32, _cell: CellRef, _worker: u32, _closure: Word) {
-        self.unsent();
+    fn place(&self, k: u32, cell: CellRef, worker: u32, closure: Word) {
+        self.notify(
+            k,
+            Notice::Place {
+                cell,
+                worker,
+                // SAFETY: `Post::place`を呼ぶのは`cells`の関数だけで (SM-7)、`Registry::start`は渡す前に`closure`を
+                // タスクのID`worker`へ`share`した。知らせはその参照を1つ持つ (SM-6)。
+                closure: unsafe { Marked::placed(closure) },
+            },
+        );
     }
 
     fn submit(&self, _k: u32, _op: CellRef) {

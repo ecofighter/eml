@@ -5,6 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use std::thread::{Builder, Scope, ScopedJoinHandle};
+
 use eml_io::{RealDriver, TestDriver};
 use eml_rt::{Control, IoDriver};
 
@@ -140,6 +142,20 @@ pub fn floor_ms(d: Duration) -> u64 {
 /// 登録で読む今の時刻。切り上げるので、本物の時計で期限が `ms` より早く来ない (docs/spec/vm.md の「時計と driver」)。
 pub fn ceil_ms(d: Duration) -> u64 {
     d.as_millis() as u64 + u64::from(!d.subsec_nanos().is_multiple_of(1_000_000))
+}
+
+/// `body`が動く前にSIGINTとSIGTERMを塞いだrunのスレッドを始める。2つのシグナルが呼ぶスレッドに届くようにするためである
+/// (docs/spec/runtime.mdの「runの手順」)。
+pub(crate) fn spawn_masked<'scope, 'env, F, T>(
+    scope: &'scope Scope<'scope, 'env>,
+    builder: Builder,
+    body: F,
+) -> io::Result<ScopedJoinHandle<'scope, T>>
+where
+    F: FnOnce() -> T + Send + 'scope,
+    T: Send + 'scope,
+{
+    eml_io::spawn_scoped_masked(scope, builder, body)
 }
 
 /// driver を持たない worker が driver に触れようとした。

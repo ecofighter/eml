@@ -9,6 +9,7 @@ use eml_sched::policy::{Point, Policy};
 use eml_sched::run::{NO_CELL, Phase, Signs};
 use eml_sched::script::Scripts;
 use eml_steps::Label;
+use eml_steps::idle::Effect as Idle;
 use eml_steps::plan::Step;
 use eml_steps::verdict::Effect as Verdict;
 
@@ -195,11 +196,21 @@ fn every_effect_an_interpreter_performs_passes_through_at() {
         Label::Loop(Step::Foreign),
         Label::Loop(Step::Look),
         Label::Loop(Step::Idle),
+        // 空きの手順の中で、worker 0は眠った形になり、その眠りが判定である
+        Label::Idle(Idle::IncSleepers),
+        Label::Idle(Idle::Enlist),
+        Label::Idle(Idle::Scan),
+        Label::Idle(Idle::Park),
+        Label::Idle(Idle::Sleep),
         Label::Verdict(Verdict::Count),
         Label::Verdict(Verdict::Lists),
         Label::Verdict(Verdict::Registry),
         Label::Verdict(Verdict::Own),
         Label::Verdict(Verdict::RootClosed),
+        Label::Idle(Idle::Delist),
+        Label::Idle(Idle::DecSleepers),
+        Label::Idle(Idle::PassOn),
+        Label::Idle(Idle::Work),
         Label::Loop(Step::Root(R::Result)),
         Label::Loop(Step::Return),
     ];

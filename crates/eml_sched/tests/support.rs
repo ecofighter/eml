@@ -8,7 +8,7 @@
 
 use std::io;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 
 use eml_rt::{Buffering, Checked, Control, Ctx, HostRef, Limits, Mode, Owners, StdHost, Word};
 use eml_sched::cells::{self, CellRef, Outcome as Finish};
@@ -16,9 +16,10 @@ use eml_sched::config::RunConfig;
 use eml_sched::core::WorkerCore;
 use eml_sched::exec::{Halt, Workers};
 use eml_sched::job::Item;
-use eml_sched::policy::{InOrder, Policy};
+use eml_sched::policy::{InOrder, Point, Policy};
 use eml_sched::script::Scripts;
 use eml_sched::sequence::{self, Outcome, Start};
+use eml_steps::Label;
 
 /// 出力を捨てるhost。
 pub fn host() -> HostRef {
@@ -73,6 +74,90 @@ pub fn one<'a>(
     Scripts::new(|_| InOrder, vec![Box::new(enter)])
 }
 
+/// 項を動かす閉包。
+pub type Enter<'a, P> =
+    dyn Fn(&mut WorkerCore<P>, &mut Ctx<Checked>, Item) -> Result<(), Halt> + Send + Sync + 'a;
+
+/// どのworkerも方針`policy`の写しの下で、閉包`enter`で項を動かす、workerが`n`個の`Scripts`。
+pub fn many<'a, P: Policy + Clone + Sync + 'a>(
+    n: usize,
+    policy: P,
+    enter: &'a Enter<'a, P>,
+) -> Scripts<'a, Checked, P> {
+    let scripts = (0..n)
+        .map(|_| {
+            Box::new(
+                move |core: &mut WorkerCore<P>, ctx: &mut Ctx<Checked>, item: Item| {
+                    enter(core, ctx, item)
+                },
+            ) as Box<Enter<'a, P>>
+        })
+        .collect();
+    Scripts::new(move |_| policy.clone(), scripts)
+}
+
+/// 開くまで待たせる門。テストのスレッドの間の順を決める。
+#[derive(Default)]
+pub struct Latch {
+    open: Mutex<bool>,
+    ring: Condvar,
+}
+
+impl Latch {
+    pub fn open(&self) {
+        *self.open.lock().unwrap() = true;
+        self.ring.notify_all();
+    }
+
+    pub fn wait(&self) {
+        let mut open = self.open.lock().unwrap();
+        while !*open {
+            open = self.ring.wait(open).unwrap();
+        }
+    }
+}
+
+/// 地点をworkerごとに記録してから`then`を呼ぶ方針。テストは`then`の中で止まり、地点の順を決める。
+#[derive(Clone)]
+pub struct Hook<'a> {
+    seen: Arc<Mutex<Vec<(u32, Point)>>>,
+    then: Arc<dyn Fn(u32, Point) + Send + Sync + 'a>,
+}
+
+impl<'a> Hook<'a> {
+    pub fn new(then: impl Fn(u32, Point) + Send + Sync + 'a) -> Hook<'a> {
+        Hook {
+            seen: Arc::new(Mutex::new(Vec::new())),
+            then: Arc::new(then),
+        }
+    }
+
+    /// 何もしない、記録するだけの方針。
+    pub fn record() -> Hook<'a> {
+        Hook::new(|_, _| {})
+    }
+
+    /// worker `k`が知らせたカーネルの手順と効果。知らせた順である。
+    pub fn labels(&self, k: u32) -> Vec<Label> {
+        self.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|&(worker, point)| match point {
+                Point::Kernel(label) if worker == k => Some(label),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+impl Policy for Hook<'_> {
+    fn at(&self, worker: u32, point: Point) {
+        self.seen.lock().unwrap().push((worker, point));
+        (self.then)(worker, point);
+    }
+}
+
 /// 根のスコープを開き、runの根にする。`main`の項が呼ぶ。
 pub fn open_root<P: Policy>(core: &mut WorkerCore<P>) -> CellRef {
     let scope = core.shared().lock().open_root().unwrap();
@@ -118,6 +203,34 @@ pub fn spawn_with<M: Mode, P: Policy>(
         .expect("the scope is open")
     };
     core.schedule(start.expect("the task is this worker's"));
+    cell
+}
+
+/// `scope`に、worker `owner`が持つタスクを置く。持ち主がこのworkerなら始まりを準備のできた列に積み、ほかのworkerなら
+/// `cells`がその受け箱に`Place`を送る。閉包は即値である。
+pub fn spawn_on<M: Mode, P: Policy>(
+    core: &mut WorkerCore<P>,
+    ctx: &mut Ctx<M>,
+    scope: CellRef,
+    owner: u32,
+) -> CellRef {
+    ctx.reclaim_if_due();
+    let spawner = ctx.heap().worker();
+    let (cell, start) = {
+        // SAFETY: このファイルの頭の約束による。
+        let here = unsafe { core.here() };
+        // SAFETY: このファイルの頭の約束による。
+        unsafe {
+            core.shared()
+                .lock()
+                .start(ctx, &here, scope, spawner, owner, Word::UNIT, &[], false)
+        }
+        .unwrap()
+        .expect("the scope is open")
+    };
+    if let Some(start) = start {
+        core.schedule(start);
+    }
     cell
 }
 

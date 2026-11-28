@@ -7,12 +7,12 @@ use std::sync::Arc;
 
 use eml_rt::{Control, Ctx, Mode};
 
-use crate::cells::{self, CellRef, Here, Runnable, Shared};
+use crate::cells::{self, CellRef, Here, IoWork, Runnable, Shared};
 use crate::error::RunFault;
 use crate::job::{Entry, EntryKind};
 use crate::policy::{Point, Policy};
 use crate::rank;
-use crate::run::{Cause, Mailer, Run, Signs};
+use crate::run::{Cause, Mailer, Notice, Run, Signs};
 
 /// worker `k`の核。`Send`ではなく、workerのスレッドにとどまり、そこで落とす。
 pub struct WorkerCore<P> {
@@ -26,6 +26,8 @@ pub struct WorkerCore<P> {
     ready: VecDeque<Entry>,
     /// `main`の項が置いた根のスコープ。
     root: Option<CellRef>,
+    /// workerは前の受け箱の手順の後に項を動かしたので、mailを見る借りがある。
+    owes_mail: bool,
     on_its_thread: PhantomData<*const ()>,
 }
 
@@ -46,6 +48,7 @@ impl<P: Policy> WorkerCore<P> {
             signs,
             ready: VecDeque::new(),
             root: None,
+            owes_mail: false,
             on_its_thread: PhantomData,
         }
     }
@@ -145,15 +148,51 @@ impl<P: Policy> WorkerCore<P> {
         self.ready.pop_front()
     }
 
-    /// 受け箱の通り。`NOTICE`を下ろし、このworkerが取ってよいmailの項を処理し、それが再開するタスクを準備のできた列に
-    /// 積む。
+    /// 受け箱の手順。`NOTICE`を下ろし、このworkerの知らせを取って1つの登録表の区間で処理し、このworkerが取ってよいmail
+    /// の項を処理し、それらが再開するタスクを準備のできた列に積む。
     ///
     /// # Safety
     /// `ctx`はこのworkerのスレッドの`Ctx`で、`Exec::with`が貸したものである (docs/spec/runtime.mdの「信頼の一覧」の
     /// SM-5)。
-    pub(crate) unsafe fn take_mail<M: Mode>(&mut self, ctx: &mut Ctx<M>) -> Result<(), RunFault> {
+    pub(crate) unsafe fn take_inbox<M: Mode>(&mut self, ctx: &mut Ctx<M>) -> Result<(), RunFault> {
         self.control.take_notice(self.index as usize);
+        self.owes_mail = false;
         let mut out = Vec::new();
+        let notices = self.run.take_notices(self.index);
+        if !notices.is_empty() {
+            // SAFETY: `Here`は`cells`の関数にだけ渡す (SM-7)。
+            let here = unsafe { self.here() };
+            let mut work = IoWork::default();
+            {
+                let mut registry = rank::registry(self.shared());
+                let mut woken = Vec::new();
+                for notice in notices {
+                    match notice {
+                        Notice::Wake(w) => woken.push(w),
+                        Notice::Cancel(cell) => {
+                            registry.unpark(cell, &here, &mut woken, &mut work)?
+                        }
+                        Notice::Place {
+                            cell,
+                            worker,
+                            closure,
+                        } => {
+                            // 置く知らせより前に取った起こしは、届いた順に、タスクが始まる前に動く
+                            registry.route(&mut woken, &here, &mut out)?;
+                            registry.placed(cell, worker, self.index)?;
+                            out.push(Runnable::Start {
+                                cell,
+                                worker,
+                                closure: closure.into_word(),
+                            });
+                        }
+                    }
+                }
+                registry.route(&mut woken, &here, &mut out)?;
+            }
+            // まだdriverを持つworkerはないので、ここで操作の取り消しを求めることはない
+            work.cancel_on(None)?;
+        }
         // SAFETY: C1はこの関数の`# Safety`による。C3は`sequence::run`の`# Safety`による。driverは渡さないので、C4は貸す
         // 記憶を持たない。`Here`は`cells`の関数にだけ渡す (SM-7)。
         rank::cells(|| unsafe {
@@ -163,6 +202,19 @@ impl<P: Policy> WorkerCore<P> {
             self.schedule(run);
         }
         Ok(())
+    }
+
+    /// 項が、このworkerだけが取るmailの項を積むことがあるので、workerにはmailを見る借りができる。
+    pub(crate) fn opened_item(&mut self) {
+        self.owes_mail = true;
+    }
+
+    /// ループの受け箱の事実。止める語`bits`の`NOTICE`、このworkerの受け箱の知らせ、mailを見る借りがある間、つまり項を
+    /// 動かした後のmailの項のどれかである (docs/spec/runtime.mdの「workerのループ」)。
+    pub(crate) fn inbox(&self, bits: u32) -> bool {
+        bits & Control::NOTICE != 0
+            || (self.owes_mail && self.shared().mail.pending())
+            || self.run.has_notices(self.index)
     }
 
     /// `point`を方針に知らせる。lockは持たない (docs/spec/runtime.mdの「フック」)。

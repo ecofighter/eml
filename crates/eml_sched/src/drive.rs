@@ -1,7 +1,7 @@
 //! workerのループ。`eml_steps::plan::next`のただ1つのインタプリタで、`Exec::enter`を呼ぶただ1つのものである
 //! (docs/spec/runtime.mdの「workerのループ」)。
 
-use eml_rt::{Control, Ctx, Mode, Word};
+use eml_rt::{Ctx, Mode, Word};
 use eml_steps::Label;
 use eml_steps::plan::{self, Facts, RootState, Seat, Step};
 
@@ -47,8 +47,13 @@ pub(crate) unsafe fn drive<E: Exec>(this: *mut E) -> Result<(), Halt> {
             (core.index(), core.control().clone(), ctx.heap().worker())
         })
     };
+    // 根を動かすのはworker 0である。ほかのworkerでは根は初めから開いていて、ループは止まりでだけ出る
+    let (seat, root) = match k {
+        0 => (Seat::Worker0, RootState::Main),
+        _ => (Seat::Peer, RootState::Open),
+    };
     let mut pass = Pass {
-        root: RootState::Main,
+        root,
         scope: None,
         left: 0,
         detached: false,
@@ -61,10 +66,10 @@ pub(crate) unsafe fn drive<E: Exec>(this: *mut E) -> Result<(), Halt> {
         // SAFETY: この関数の`# Safety`による (SM-5)。
         let facts = unsafe {
             E::with(this, |core, _| Facts {
-                seat: Seat::Worker0,
+                seat,
                 stop: bits & STOP_BITS != 0 || core.run().stopped(k),
                 root: pass.root,
-                inbox: core.shared().mail.pending() || bits & Control::NOTICE != 0,
+                inbox: core.inbox(bits),
                 pass: pass.left,
                 ready_empty: core.ready_len() == 0,
                 own: false,
@@ -122,7 +127,7 @@ unsafe fn perform<E: Exec>(
             // SAFETY: `drive`の`# Safety`による。`ctx`は`with`が貸したこのworkerの`Ctx`である (SM-5)。
             unsafe {
                 E::with(this, |core, ctx| {
-                    if let Err(fault) = core.take_mail(ctx) {
+                    if let Err(fault) = core.take_inbox(ctx) {
                         core.run().record(k, Cause::Fault(fault));
                     }
                     pass.left = core.ready_len() as u64;
@@ -152,7 +157,7 @@ unsafe fn perform<E: Exec>(
                 }
             }
         }
-        // 仕事の一覧も、ほかのworkerも、driverもないので、見る源は空である
+        // まだ仕事を一覧に載せるworkerもdriverを持つworkerもないので、これらの手順が見る源は空である
         Step::Detached => {
             pass.detached = true;
             return Flow::Next;
@@ -166,22 +171,9 @@ unsafe fn perform<E: Exec>(
             return Flow::Next;
         }
         Step::Idle => {
-            let Some(scope) = pass.scope else {
-                // SAFETY: `drive`の`# Safety`による (SM-5)。
-                unsafe {
-                    E::with(this, |core, _| {
-                        core.run().record(
-                            k,
-                            Cause::Fault(RunFault::Internal(
-                                "the loop is idle without a root scope",
-                            )),
-                        )
-                    })
-                };
-                return Flow::Next;
-            };
+            let scope = pass.scope;
             // SAFETY: `drive`の`# Safety`による (SM-5)。
-            let verdict = unsafe { E::with(this, |core, _| idle::sleep(core, scope)) };
+            let verdict = unsafe { E::with(this, |core, _| idle::idle(core, scope)) };
             if let Verdict::RootClosed = verdict {
                 pass.root = RootState::Closed;
             }
@@ -210,7 +202,12 @@ unsafe fn run_item<E: Exec>(this: *mut E, k: u32, home: u32, item: Item) -> Resu
         Item::Entry(entry) => (entry.worker, entry.cell.encode() as u64),
     };
     // SAFETY: `drive`の`# Safety`による。`ctx`は`with`が貸したこのworkerの`Ctx`である (SM-5)。
-    unsafe { E::with(this, |core, ctx| open(core, ctx, id, current)) };
+    unsafe {
+        E::with(this, |core, ctx| {
+            core.opened_item();
+            open(core, ctx, id, current)
+        })
+    };
     // SAFETY: `drive`の`# Safety`による。呼び出しをまたいで、`this`から導いたものは持たない (SM-5)。
     let result = unsafe { E::enter(this, item) };
     match result {

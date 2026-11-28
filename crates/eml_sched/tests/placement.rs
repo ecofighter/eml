@@ -67,7 +67,9 @@ fn each_kernel_function_has_one_caller_module() {
         ("plan::", &["drive.rs"]),
         ("idle::step", &["idle.rs"]),
         ("verdict::step", &["idle.rs"]),
-        ("Sleepers", &["idle.rs"]),
+        // 眠りの集合は`Run`の欄で、その区間を開くのは`idle.rs`だけである
+        ("Sleepers", &["idle.rs", "run.rs"]),
+        ("sleepers_set(", &["idle.rs", "run.rs"]),
         ("push_join(", &["idle.rs"]),
         ("push_cell(", &["idle.rs"]),
         ("take_oldest(", &["idle.rs"]),
@@ -77,6 +79,21 @@ fn each_kernel_function_has_one_caller_module() {
     ];
     let sources = sources("eml_sched");
     assert!(count(&code_of(&sources, "drive.rs"), "plan::next(", false) > 0);
+    let run = code_of(&sources, "run.rs");
+    assert_eq!(
+        count(&run, "sleepers_set(", false),
+        count(&run, "fn sleepers_set(", false),
+        "run.rs opens the section of the sleeper set ({RUNTIME})"
+    );
+    assert_eq!(
+        count(&run, ".set.hold()", false),
+        1,
+        "run.rs locks the sleeper set only in sleepers_set ({RUNTIME})"
+    );
+    assert_eq!(
+        count(body_of(&run, "sleepers_set"), ".set.hold()", false),
+        1
+    );
     for (kernel, allowed) in kernels {
         let found = files_with(&sources, kernel, false);
         assert!(
@@ -322,24 +339,53 @@ fn a_retired_is_held_in_manually_drop() {
         );
     }
     // 呼ぶスレッドでは、factoryが戻った後の文は、`Retired`を`Outcome`に移すまでどれもcatchの下にある
-    assert_eq!(held_under_catches(body_of(&sequence, "run")), Ok(()));
+    assert_eq!(
+        held_under_catches(body_of(&sequence, "calling_thread"), "outcome("),
+        Ok(())
+    );
+    // ほかのworkerのスレッドの根元も同じで、`Retired`はjoinを通して呼ぶスレッドに渡る
+    assert_eq!(
+        held_under_catches(body_of(&sequence, "peer"), "Some(retired)"),
+        Ok(())
+    );
+    // `Retired`を`ManuallyDrop`から出すのは、`Outcome`を組む`outcome`だけである
+    assert_eq!(count(&sequence, "ManuallyDrop::into_inner(", false), 1);
+    assert_eq!(
+        count(
+            body_of(&sequence, "outcome"),
+            "ManuallyDrop::into_inner(",
+            false
+        ),
+        1
+    );
+    // factoryが動かなかった道も、`Outcome`を組むまでどの文もcatchの下にある
+    for function in ["unstarted", "never_ran"] {
+        let body = statements(body_of(&sequence, function));
+        for statement in &body[..body.len() - 1] {
+            assert!(
+                caught(statement),
+                "{function} runs {statement} outside a catch ({RUNTIME})"
+            );
+        }
+    }
     // `Retired`を移す文の前に貼り付いたブロックは、どのcatchの外でも動く
-    let glued = "let retired=unsafe{own_worker(w)};let _=catch(||a());if p{g()}outcome(s,vec![ManuallyDrop::into_inner(retired)])";
-    assert!(held_under_catches(glued).is_err());
+    let glued =
+        "let retired=unsafe{own_worker(w)};let _=catch(||a());if p{g()}outcome(s,Some(retired))";
+    assert!(held_under_catches(glued, "outcome(").is_err());
 }
 
-/// factoryが戻ってから`Retired`を`Outcome`に移すまで、`run`の本体`body`の文はどれもcatchの下にあり、移すのは`run`の最後
-/// の文`outcome(..)`である。
-fn held_under_catches(body: &str) -> Result<(), String> {
+/// factoryが戻ってから`Retired`を手放すまで、本体`body`の文はどれもcatchの下にあり、手放すのは`moves`で始まる最後の文で
+/// ある。
+fn held_under_catches(body: &str, moves: &str) -> Result<(), String> {
     let run = statements(body);
     let returned = run
         .iter()
         .position(|statement| statement.contains("own_worker("))
-        .ok_or("run calls own_worker")?;
+        .ok_or("the body calls own_worker")?;
     let moved = run
         .iter()
-        .position(|statement| statement.contains("ManuallyDrop::into_inner("))
-        .ok_or("run moves the Retired into the Outcome")?;
+        .rposition(|statement| statement.contains(moves) && statement.contains("retired"))
+        .ok_or("the body gives the Retired away")?;
     if returned >= moved {
         return Err("the Retired is moved before the factory returns".into());
     }
@@ -349,7 +395,7 @@ fn held_under_catches(body: &str) -> Result<(), String> {
             run[returned]
         ));
     }
-    if !run[moved].starts_with("outcome(") || moved != run.len() - 1 {
+    if !run[moved].starts_with(moves) || moved != run.len() - 1 {
         return Err(format!("the Retired is moved by {}", run[moved]));
     }
     for statement in &run[returned + 1..moved] {
@@ -546,6 +592,10 @@ fn the_hooks_decide_nothing() {
         count(body_of(&own, "unsent"), "rank::under_registry(", false),
         1
     );
+    assert_eq!(
+        count(body_of(&own, "notify"), "rank::under_registry(", false),
+        1
+    );
     let methods: Vec<&str> = post
         .match_indices("fn ")
         .map(|(at, _)| &post[at..])
@@ -553,9 +603,11 @@ fn the_hooks_decide_nothing() {
     assert_eq!(methods.len(), 6);
     for method in methods {
         let body = body_of(method, method[3..].split('(').next().unwrap());
-        assert_eq!(
-            body, "self.unsent();",
-            "a method of Mailer does not mark the registry"
+        let calls = statements(body);
+        assert!(
+            calls.len() == 1
+                && (calls[0].starts_with("self.notify(") || calls[0] == "self.unsent()"),
+            "a method of Mailer does not mark the registry: {body}"
         );
     }
 }
@@ -738,4 +790,89 @@ fn cells_is_entered_only_through_rank() {
         }
     }
     assert!(calls > 0);
+}
+
+/// 一覧の`listed`をlockなしで読むのは判定の`Lists`の効果だけで、それは`running`を読んだ後である。ほかの読み書きは欄の
+/// lockの下で行う (docs/spec/runtime.mdの「信頼の一覧」のST-2)。
+#[test]
+fn listed_is_read_only_by_the_verdict_and_under_its_lock() {
+    let files = new_files();
+    let named: Vec<String> = files_with(&files, ".listed", false);
+    assert_eq!(named, ["run.rs"], "listed is reached outside run.rs");
+    let run = code_of(&files, "run.rs");
+    let reads: Vec<usize> = run
+        .match_indices(".listed.load(")
+        .map(|(at, _)| at)
+        .collect();
+    assert!(!reads.is_empty());
+    let unlocked = body_of(&run, "any_listed");
+    assert_eq!(
+        count(unlocked, ".listed.load(", false),
+        reads.len(),
+        "listed is read outside any_listed ({RUNTIME})"
+    );
+    let callers: Vec<String> = files_with(&files, "any_listed(", false)
+        .into_iter()
+        .filter(|path| path != "run.rs")
+        .collect();
+    assert_eq!(callers, ["idle.rs"]);
+    let idle = code_of(&files, "idle.rs");
+    let arms: Vec<&str> = idle
+        .match_indices("any_listed(")
+        .map(|(at, _)| {
+            let arm = idle[..at].rfind("Effect::").expect("an arm of an effect");
+            &idle[arm..at]
+        })
+        .collect();
+    assert!(!arms.is_empty());
+    for arm in arms {
+        assert!(
+            arm.starts_with("Effect::Lists=>"),
+            "listed is read in {arm} ({RUNTIME})"
+        );
+    }
+}
+
+/// `code`の関数のうち、`.share(`を呼ぶ前に同じ本体で`.reclaim_if_due(`を呼ばないもの。
+fn shares_without_reclaim(code: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for (at, _) in code.match_indices(".share(") {
+        let start = code[..at].rfind("fn ").unwrap_or(0);
+        if !code[start..at].contains(".reclaim_if_due(") {
+            found.push(code[start..at].chars().take(40).collect());
+        }
+    }
+    found
+}
+
+/// 動いているrunの`Heap::share`の前には、同じ`Ctx`の`reclaim_if_due`がある (docs/spec/runtime.mdの「信頼の一覧」の
+/// SM-6)。
+#[test]
+fn share_follows_reclaim_if_due() {
+    for source in new_files() {
+        let found = shares_without_reclaim(&outside_tests(&source.code));
+        assert!(
+            found.is_empty(),
+            "{}: shares without reclaim_if_due: {found:?} ({RUNTIME})",
+            source.path
+        );
+    }
+    // 走査そのものの確かめ
+    let bad = "fn f(ctx:&mut C){ctx.reclaim_if_due();}fn g(h:&mut H){h.share(w,c);}";
+    assert_eq!(shares_without_reclaim(bad).len(), 1);
+    let good = "fn g(ctx:&mut C){ctx.reclaim_if_due();let h=ctx.heap_mut();h.share(w,c);}";
+    assert!(shares_without_reclaim(good).is_empty());
+}
+
+/// `eml_io`を名指すのは`driver.rs`だけである。driverの作り方と、塞いで始めるスレッドの作り方である
+/// (docs/spec/runtime.mdの「runの手順」)。
+#[test]
+fn eml_io_is_named_only_in_driver() {
+    let sources = sources("eml_sched");
+    assert_eq!(
+        files_with(&sources, "eml_io", true),
+        ["driver.rs"],
+        "eml_io is named outside driver.rs ({RUNTIME})"
+    );
+    assert!(count(&code_of(&sources, "driver.rs"), "spawn_scoped_masked", true) > 0);
 }

@@ -512,9 +512,9 @@ HIR への変換では、名前解決に加えて、名前の重複と未定義�
 - `idle.rs`: 空きのworkerのインタプリタ。判定 (`eml_steps::verdict`) を動かす
 - `drive.rs`: workerのループ
 - `script.rs`: `Script`と`Scripts`。項がRustの閉包であるエンジンで、テストはこれを通してスケジューラを動かす
-- `sequence.rs`: runの手順`sequence::run`と、その型`Start`、`Outcome`、`Retiree`
+- `sequence.rs`: runの手順`sequence::run`と、その型`Start`、`Outcome`、`Counts`、`Retiree`
 
-`tests/layers.rs`が、意味のあるimportの辺を固定する。スケジューラに属さないファイル (`cells`、`config`、`error`、`park`、`doorbell`、`driver`) はスケジューラのファイルをimportしないので、VMはスケジューラなしにそれらを使う。`rank`は`cells`だけをimportする。順位1のlockは登録表だからである。`sequence`と`script`をimportするものはない。runの手順はただ1つの入口で、`Script`はテストのエンジンだからである。`exec`は`drive`をimportしないので、エンジンの約束はループに依らない。スケジューラのファイルのimportの図に輪はない。`eml_steps::plan`を名指すのは`drive.rs`だけで、`eml_steps::verdict`を名指すのは`idle.rs`だけである (`tests/placement.rs`)。`Point`は`eml_steps::Label`を持つが、`eml_sched`はそれを再公開せず、呼ぶ側は`eml_steps`から名指す。
+`tests/layers.rs`が、意味のあるimportの辺を固定する。スケジューラに属さないファイル (`cells`、`config`、`error`、`park`、`doorbell`、`driver`) はスケジューラのファイルをimportしないので、VMはスケジューラなしにそれらを使う。`rank`は`cells`だけをimportする。順位1のlockは登録表だからである。`sequence`と`script`をimportするものはない。runの手順はただ1つの入口で、`Script`はテストのエンジンだからである。`exec`は`drive`をimportしないので、エンジンの約束はループに依らない。スケジューラのファイルのimportの図に輪はない。`eml_steps::plan`を名指すのは`drive.rs`だけ、`eml_steps::idle`と`eml_steps::verdict`を名指すのは`idle.rs`だけ、`eml_steps::sleepers::Sleepers`を名指すのは`run.rs`だけである (`tests/placement.rs`)。`Point`は`eml_steps::Label`を持つが、`eml_sched`はそれを再公開せず、呼ぶ側は`eml_steps`から名指す。
 
 ## `eml_gui`の内部
 

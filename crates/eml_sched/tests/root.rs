@@ -21,7 +21,8 @@ use eml_sched::script::Scripts;
 use eml_sched::sequence::{self, Start};
 
 use crate::support::{
-    control, finish, host, one, open_root, run, run_with, spawn, spawn_with, started,
+    Hook, control, finish, host, many, one, open_root, run, run_with, spawn, spawn_on, spawn_with,
+    started,
 };
 
 fn fault(fault: RunFault) -> Option<Stopped> {
@@ -293,7 +294,7 @@ fn a_task_placed_on_another_worker_of_a_run_of_one_is_an_internal_error() {
     assert_eq!(
         outcome.stop,
         fault(RunFault::Internal(
-            "a notice is sent to another worker of a run of one worker"
+            "a notice is sent to a worker the run does not have"
         ))
     );
     assert_eq!(entries.load(Ordering::Relaxed), 0);
@@ -602,4 +603,34 @@ fn a_session_run_with_two_workers_does_not_start() {
     assert!(outcome.retired.is_empty());
     assert_eq!(calls.load(Ordering::Relaxed), 0);
     assert_eq!(control.worker_bits(0) & Control::END, 0);
+}
+
+/// 根のスコープの最後のタスクがworker 1で終わると、worker 0の判定がスコープの閉じたことを読み、結果の項を動かしてrunを
+/// 終える。
+#[test]
+fn the_run_ends_when_the_last_task_ends_on_a_peer() {
+    let order = Mutex::new(Vec::new());
+    let enter = |core: &mut eml_sched::core::WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let scope = open_root(core);
+                spawn_on(core, ctx, scope, 1);
+            }
+            Item::Entry(entry) => {
+                started(core, entry.cell);
+                finish(core, ctx, entry.cell);
+                order.lock().unwrap().push(("task", core.index()));
+            }
+            Item::Root(Root::Result) => order.lock().unwrap().push(("result", core.index())),
+        }
+        Ok(())
+    };
+    let scripts = many(2, Hook::record(), &enter);
+    let control = control(2);
+    let outcome = run(&scripts, &control);
+    assert_eq!(outcome.stop, None);
+    assert_eq!(*order.lock().unwrap(), [("task", 1), ("result", 0)]);
+    for k in 0..2 {
+        assert_eq!(control.worker_bits(k) & Control::END, 0);
+    }
 }

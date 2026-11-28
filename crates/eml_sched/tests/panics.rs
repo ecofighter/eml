@@ -1,22 +1,35 @@
 //! runの中のpanicは値として戻り、`Retired`もすべて戻る (docs/spec/runtime.mdの「runの手順」)。
 
-// SAFETY: このファイルの`unsafe`の呼び出しは、`Watching::on_worker`が`Scripts::on_worker`に任せる呼び出しだけである。
-// `sequence::run`が渡した`Env`をそのスレッドで渡し、受け取ったcallbackは1回だけ包む。
-// これらのテストの閉包はヒープの操作の前にpanicするので、戻ってくる`Ctx`は落としてよい
-// (docs/spec/runtime.mdの「runの手順」)。
+// SAFETY: このファイルの`unsafe`の呼び出しは、`Watching::on_worker`が`Scripts::on_worker`に任せる呼び出しと、項の
+// `cells`の呼び出しと`WorkerCore::here`、項が自分の`Ctx`に行うヒープの操作である。`Watching`は`sequence::run`が渡した
+// `Env`をそのスレッドで渡し、受け取ったcallbackは1回だけ包む。項は`Here`を`cells`の関数にだけ渡し、置く語は即値だけ
+// である。`a_peer_keeps_reading_a_shared_object_of_the_panicked_worker`のタスクは、自分のヒープに確保した物体を
+// worker 0のIDへ`share`してから渡し、worker 0はそれを読んでちょうど1回放す。これらのテストの閉包はヒープの操作の
+// 前か後にpanicするので、戻ってくる`Ctx`は落としてよい (docs/spec/runtime.mdの「runの手順」)。
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::channel;
 
+use eml_rt::{Checked, Ctx, Word};
+use eml_sched::core::WorkerCore;
 use eml_sched::error::RunFault;
 use eml_sched::exec::{Env, Exec, Halt, Place, Workers};
 use eml_sched::job::{Item, Root};
+use eml_sched::policy::{Point, ShellPoint};
 use eml_sched::run::{Cause, Stopped};
 
-use crate::support::{control, one, open_root, run, spawn};
+use crate::support::{
+    Hook, Latch, control, finish, many, one, open_root, run, spawn, spawn_on, started,
+};
 
 fn panicked() -> Option<Stopped> {
+    panicked_on(0)
+}
+
+fn panicked_on(worker: u32) -> Option<Stopped> {
     Some(Stopped {
-        worker: 0,
+        worker,
         cause: Cause::Fault(RunFault::Internal("a worker thread panicked")),
     })
 }
@@ -100,4 +113,86 @@ fn a_panicked_halt_inside_a_task_leaves_the_ctx_under_the_tasks_id() {
     assert_eq!(outcome.stop, panicked());
     let ctx = outcome.retired.into_iter().next().unwrap().retired.unwrap();
     assert_eq!(Some(ctx.heap().worker()), *task.lock().unwrap());
+}
+
+/// worker 1のタスクの項がpanicすると、worker 1がその止まりを記録してループを出て、runが終わる。
+#[test]
+fn a_panic_on_a_peer_ends_the_run() {
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let scope = open_root(core);
+                spawn_on(core, ctx, scope, 1);
+            }
+            Item::Entry(_) => panic!("a task on worker 1 panics"),
+            Item::Root(Root::Result) => unreachable!("the task never finishes"),
+        }
+        Ok(())
+    };
+    let scripts = many(2, Hook::record(), &enter);
+    let control = control(2);
+    let outcome = run(&scripts, &control);
+    assert_eq!(outcome.stop, panicked_on(1));
+    assert_eq!(outcome.retired.len(), 2);
+    for k in 0..2 {
+        assert_eq!(control.worker_bits(k) & eml_rt::Control::END, 0);
+    }
+}
+
+/// worker 1のタスクが自分のヒープに作って共有にした物体を、worker 0が持つ。worker 1の次の項がpanicした後、runが終わる
+/// 前に、worker 0はその物体を読んで放す。panicしたworkerのヒープは、その間も生きている。
+#[test]
+fn a_peer_keeps_reading_a_shared_object_of_the_panicked_worker() {
+    let (send, received) = channel::<Word>();
+    let (send, received) = (Mutex::new(send), Mutex::new(received));
+    let (left, placed) = (Latch::default(), Latch::default());
+    let hook = Hook::new(|k, point| {
+        if (k, point) == (1, Point::Shell(ShellPoint::Leave)) {
+            left.open();
+        }
+    });
+    let read = Mutex::new(None);
+    let tasks = AtomicU32::new(0);
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let scope = open_root(core);
+                spawn_on(core, ctx, scope, 1);
+                let object = received.lock().unwrap().recv().unwrap();
+                spawn_on(core, ctx, scope, 1);
+                placed.open();
+                left.wait();
+                // SAFETY: このファイルの頭の約束による。物体は共有で、worker 0がその参照を1つ持つ。
+                unsafe {
+                    *read.lock().unwrap() = Some(ctx.heap().field(object, 0).unwrap());
+                    ctx.heap_mut().decref(object).unwrap();
+                }
+            }
+            Item::Entry(entry) => {
+                if tasks.fetch_add(1, Ordering::Relaxed) == 1 {
+                    panic!("the second task on worker 1 panics");
+                }
+                started(core, entry.cell);
+                // SAFETY: このファイルの頭の約束による。物体はこの項が作り、その唯一の参照を共有にしてworker 0に渡す。
+                let object = unsafe {
+                    let heap = ctx.heap_mut();
+                    let object = heap.alloc_data(0, 1, 0, false);
+                    heap.set_field(object, 0, Word::imm(7)).unwrap();
+                    heap.share(object, 0).unwrap();
+                    object
+                };
+                send.lock().unwrap().send(object).unwrap();
+                // 根のスコープは、2つ目のタスクを置くまで閉じない
+                placed.wait();
+                finish(core, ctx, entry.cell);
+            }
+            Item::Root(Root::Result) => unreachable!("the second task never finishes"),
+        }
+        Ok(())
+    };
+    let scripts = many(2, hook, &enter);
+    let outcome = run(&scripts, &control(2));
+    assert_eq!(outcome.stop, panicked_on(1));
+    assert_eq!(*read.lock().unwrap(), Some(Word::imm(7)));
+    assert_eq!(outcome.retired.len(), 2);
 }

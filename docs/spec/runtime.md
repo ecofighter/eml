@@ -6,7 +6,7 @@
 
 この文書は、`eml_sched`のスケジューラを定める。今は、このスケジューラを動かすエンジンはない。テストは、項がRustの閉包である`Exec`、`Script`を通してこれを動かす。VMは自分のスケジューラを動かし、それは[VM](vm.md)が定める。
 
-スケジューラの判断は`eml_steps`の関数で、Verusで証明してある ([アーキテクチャ](../implementation/architecture.md)の「`eml_steps`の内部」)。この文書は、スケジューラがそれをどう行うかを述べる。今のrunの手順は、合わせた席で1つのworker、worker 0を動かし、ループはそのworkerの上で`main`と根のスコープとそのタスクを動かす。各節は、今あるものを述べる。
+スケジューラの判断は`eml_steps`の関数で、Verusで証明してある ([アーキテクチャ](../implementation/architecture.md)の「`eml_steps`の内部」)。この文書は、スケジューラがそれをどう行うかを述べる。runの手順は、合わせた席でN個のworkerを動かす。呼ぶスレッドがworker 0で、`main`と根のスコープとそのタスクを動かし、ほかのworkerはそれぞれ自分のスレッドで、そこに置いたタスクを動かす。各節は、今あるものを述べる。
 
 ## もの
 
@@ -26,6 +26,8 @@
 - `WorkerCore`は、workerが自分で持つスケジューラの部分で、workerの番号、方針、準備のできた列、`main`が置いた根のスコープを持つ。`Send`ではなく、workerのスレッドだけが持つ。`Env`がfactoryに渡し、`Exec::with`が項の間に貸す。公開の作り方はない
 - `Entry`はタスクの項で、タスクのセル、タスクの論理的なID、始め方 (`EntryKind`。始める、再開する、操作の後に再開する)、項が参照を1つ持つ語 (閉包か継続) を持つ
 - `Signs`は、各workerのフックの値を持つ (「フック」)
+- `Run`は、1つのrunのworkerが分け合う状態で、workerごとの欄 (知らせの受け箱、眠った形、条件変数、一覧の仕事の数)、空きの手順の4つの数、眠りの集合、止まりの記録を持つ (「眠りと起こし」)。runのスレッドは`Arc`を通してこれを分け合う
+- `Notice`は、workerがほかのworkerに送る知らせで、`Place`、`Wake`、`Cancel`のどれかである (「眠りと起こし」)。運ぶ語は`Marked`だけである
 - `Exec`はエンジンの、1つのworkerの項を動かすものである。`Workers`はrunのworkerのfactoryである (「runの手順」)
 - `Halt`は、workerが止まる理由を表す (「runの手順」)
 
@@ -42,11 +44,13 @@ workerはループの始めに、自分のIDを1回だけ読む。ヒープの�
 - `Stop`: workerの止める語に止めるビット (`INTERRUPT`、`TERMINATE`、`MEMORY`、`END`のどれか。`NOTICE`は含まない) が立っているか、このworkerが止まりを記録した。項の`Halt`はすぐにループを出る。ループが続く間にこのworkerが記録したスケジューラの誤りは、次の手順であるこの手順でループを出る。止まりがまだ記録されていなければ、ループはこの手順のために読んだ語で、`INTERRUPT`、`TERMINATE`、`MEMORY`のうちこの順で最初に立っているものの`RunFault::Stopped`を記録し、戻る。ENDだけでは何も記録しない。ENDは理由にならない。立てた者が理由を記録したか、runが成功したかのどちらかだからである
 - `Root(Main)`: worker 0が`Item::Root(Root::Main)`に1回だけ入る。`main`が`WorkerCore::set_root`で根のスコープを置いていれば根は開き、置いていなければループは`main`の後で戻る。`enter`が`Err(halt)`を返すと、ループはそれを記録し (`Halt::Stopped`は`Cause::Halt`、`Halt::Panicked`は`Cause::Fault(Internal("a worker thread panicked"))`として)、同じ`halt`を返す。どの項でも同じである
 - `Root(Result)`: 判定が根のスコープの閉じたことを読んだ後、worker 0が`Item::Root(Root::Result)`に1回だけ入り、その後でループは戻る
-- `Inbox`: 通りが終わり、源を見た後で、mailに項があるか、知らせを集めるよう求められているか、準備のできた列が空でない。workerは`NOTICE`を下ろし、自分が取ってよいmailの項を処理し (`cells::drain`)、それが再開するタスクを準備のできた列に積み、そのときの列の項の数だけを動かす通りを始める。この手順は、源を見たことの3つの事実を消す
+- `Inbox`: 通りが終わり、源を見た後で、受け箱に知らせがあるか、知らせを集めるよう求められているか、前の`Inbox`の後に項を動かしていてmailに項があるか、準備のできた列が空でない。workerは`NOTICE`を下ろし、受け箱の知らせを取って届いた順に1つの登録表の区間で処理し、自分が取ってよいmailの項を処理し (`cells::drain`)、それらが再開するタスクを準備のできた列に積み、そのときの列の項の数だけを動かす通りを始める。この手順は、源を見たことの3つの事実を消す
 - `Ready`: 通りに項が残っている。workerは準備のできた列の頭の項を取り、動かす。通りの間に積んだ項は、次の通りで動く
-- `Detached`、`Foreign`、`Look`: workerは自分の切り離した仕事、ほかのworkerの仕事 (準備のできた列が空のときだけ)、自分のdriverを見る。開いた一覧も、ほかのworkerも、driverもない間は取るものがなく、どの手順も源を見たことを記録するだけである
-- `Idle`: 準備のできた項がなく、mailは空で、知らせを集めるよう求められておらず、どの源も見た。worker 0は判定を動かす (「判定」)
-- `Return`: 根が終わったか、`main`が根のスコープを置かず、worker 0のループが`Ok(())`を返す
+- `Detached`、`Foreign`、`Look`: workerは自分の切り離した仕事、ほかのworkerの仕事 (準備のできた列が空のときだけ)、自分のdriverを見る。仕事を一覧に載せるworkerもdriverもない間は取るものがなく、どの手順も源を見たことを記録するだけである
+- `Idle`: 準備のできた項がなく、受け箱は空で、mailを見る借りがなく、知らせを集めるよう求められておらず、どの源も見た。workerは空きの手順を動かす (「眠りと起こし」)。worker 0の眠りは判定である (「判定」)
+- `Return`: 根が終わったか、`main`が根のスコープを置かず、worker 0のループが`Ok(())`を返す。ほかのworkerのループは、`Stop`でだけ戻る
+
+workerがmailの旗を読むのは、項を動かした後だけである。ほかのworkerの`Cancel`は旗を立てたままにし、それを取るのは持ち主だけなので、毎回旗を読むworkerは、持ち主が項の中にいる間、空きにならない。1つのworkerだけが取ってよい項 (持ち主が自分の項から積む`Cancel`) と、どのworkerにも知らせない項 (workerのヒープが包みを落とす所で積む`HandleDropped`) は、項を開いてからそのworkerの次の`Inbox`までの間に、そのworkerのスレッドで積まれるので、積んだworkerが集める。`Park`はmailを読まず、判定の`Own`は旗そのものを読む。
 
 項を開くときは、どのビルドでも、`evv`が`()`であること、yieldの途中でないこと、置いた失敗がないことを確かめる。速いモードの`switch_task`は、`Ctx`の持つ語を新しいIDが持つことを求め、これらがそれを満たすからである。その後でループは、項を`current`に書き、phaseに`Run`を書き、`switch_task`で項のIDに切り替える。タスクのエントリはタスクのID (`Entry.worker`) の下で、根の項はworkerのIDの下で動く。`Ok`を返した項を閉じるときは、`evv`とyieldについて同じ2つを確かめ、`current`に`NO_CELL`を書き、workerのIDに戻り、ほかのスレッドから受けた解放を取り込む (`reclaim_if_due`)。`Halt`を返した項は閉じない。`Halt::Stopped`の後はヒープが操作の間にあるので、ループは`switch_task((), ID, 0)`でworkerのIDに戻り、戻ってくる語、つまり止まった項の`evv`を放さずに捨てる。タスクのIDの節をworkerのIDの下で放すと検査モードでは`WrongOwner`になり、止まったrunのヒープは回復が取り替えるか落とすからである。したがって、panicしなかったrunの後、workerの`Ctx`はループの始めのIDの下にあり、新しいヒープに古いヒープのworker IDを与える回復は、セッションのIDを保つ。`Halt::Panicked`の後は、ループは`Ctx`にもヒープにも触れない。
 
@@ -64,30 +68,50 @@ workerはループの始めに、自分のIDを1回だけ読む。ヒープの�
 - `Closed`: 判定の登録表の区間が、`Registry::closed`でスコープの閉じたことを読んだ。その後で結果の項`Item::Root(Root::Result)`が動く
 - `Done`: 結果の項が動き、worker 0のループは戻る
 
+ほかのworkerのループの根は初めから`Open`で、閉じない。`main`と結果の項を動かすのはworker 0だけだからである。
+
 閉じた根は、判定をほかの何よりも先に終わらせる。ほかのworkerが`running`に数えられておらず、一覧に何もなく、worker自身の事実が静かなとき、判定は期限、操作、シグナルを待つタスク、`holds`を見ずに`RootClosed`に決める。閉じた根は、静かでない自分の事実 (判定はやり直す) にも、止まりにも勝たない。
+
+## 眠りと起こし
+
+動かすもののないworkerは、空きの手順`eml_steps::idle::step`を行う。インタプリタは効果を行う前に、それを`Point::Kernel(Label::Idle(effect))`として方針に知らせ、それが動く間、phaseは`Idle`である。各効果は1回のアトミックな操作か1つのlockの区間で、インタプリタはそこで読んだものだけを返す。何も見つけなかったworkerは眠った形になる。眠りの集合に入り、走査し、`Park`する。worker 0の眠りは判定である (「判定」)。ほかのworkerの眠りは、誰かが起こすまで自分の欄の条件変数で待つ。
+
+各workerは、順位2のlockの下に欄を1つ持つ。知らせの受け箱、workerが眠った形にあるか (`sleeping`)、誰かが起こしたか (`woken`)、条件変数、開いた一覧の仕事の数 (`listed`) である。runは4つの数を持ち、どれも`SeqCst`で読み書きする (「信頼の一覧」のST-2)。眠った形にないworkerの数でNから始まる`running`、`sleepers`、`searching`、`running`を0にしてまだworker 0を起こしていない`Park`の数`owed`である。
+
+知らせ (`Notice`) は、タスクの持ち主のworkerに届く。`Place`は、`cells::Registry::start`がこのworkerを持ち主にしたタスクで、その閉包はタスクの論理的なIDへ共有にした`Marked`である (SM-6)。`Wake`は持ち主のタスクの起こし、`Cancel`は持ち主のタスクの取り消しで、受けたworkerがタスクを待ちから外す。`cells`は登録表を持ったまま`Mailer`を通してこれらを送るので、相手の欄のlockは登録表の下の順位2のlockである。持ち主は`Inbox`の手順でこれらを処理する。runにないworkerへの知らせは内部の誤りである。I/Oの受け持ちの知らせも、driverを受け持つworkerがまだないので内部の誤りである。
+
+4つの規則がこの手順を支える。
+
+- 送ることは、相手の欄の1つの区間である。知らせを積み、相手が眠った形なら`woken`を立て、形を終えて相手を`running`にまた数える。相手の`NOTICE`のビットと条件変数を鳴らすのは区間の後である。眠った形を終えるのは眠る側ではなく起こす側なので、起こされたworkerは、何かを動かす前の、起こされた瞬間から`running`に数えられる。眠りの集合の起こし (`Wake`) とworker 0の起こし (`WakeZero`) も同じ区間である
+- `Park`は、worker自身の欄の1つの区間である。受け箱、`woken`、止まりを読み直し、どれかがあれば`woken`を下ろして眠らない。そうでなければworkerは眠った形になり、`running`から抜ける。worker 0のほかのworkerは、`running`を減らす前に`owed`を上げ、減らしても0にならなかったら`owed`を下げ直す
+- `Park`で`running`を0にしたworkerはworker 0を起こし (`WakeZero`)、同じ区間で`owed`を下げる。判定の`Own`は`running`、次に`owed`を読むので、worker 0がまだ起こされていないのに両方が0であるのを見ることはない
+- 起きたworkerは眠りの集合から出て、起こしを渡す。眠りの集合からworkerを1つ取って起こし、起こされたworkerは仕事を探す。何も見つけなかったworkerはまた眠る
+
+止めるビットが立つと、すべてのworkerを起こす (`wake_all`) ので、眠った形のworkerは止まりを読んでループを出る。ループが戻ったworkerは`running`から抜ける。まだ仕事を一覧に載せるworkerも出すworkerもないので、`Scan`は何も見つけず、`Push`と`Probe`は内部の誤りである。monitorはまだない。
 
 ## 判定
 
-準備のできた項がないとき、worker 0は判定を動かす。判定は`eml_steps::verdict::step`のインタプリタである。worker 0の眠りは判定で、それが動く間、phaseは`Idle`である。インタプリタは効果を行う前に、それを`Point::Kernel(Label::Verdict(effect))`として方針に知らせる。各効果は1回のアトミックな読みか1つの区間で、インタプリタはそこで読んだものだけを返す。runがworkerを1つ持つ間は、`Own`が例外である。まだslotのlockがないので、mail、止める語、workerが記録した止まりを順に読む。止めるビットを立てるシグナルハンドラのほかに、それらを書くスレッドはない。runの時計 (仮想か本物か) はrunの間変わらず、最初の`pc`とともに入る。今のrunはworkerを1つ持つので、効果は次の事実を読む。
+準備のできた項がないとき、worker 0の眠りは判定である。判定は`eml_steps::verdict::step`のインタプリタで、それが動く間、phaseは`Idle`である。インタプリタは効果を行う前に、それを`Point::Kernel(Label::Verdict(effect))`として方針に知らせる。各効果は1回のアトミックな読みか1つの区間で、インタプリタはそこで読んだものだけを返す。runの時計 (仮想か本物か) はrunの間変わらず、最初の`pc`とともに入る。効果は次の事実を読む。
 
-- `Count`: ほかのworkerは`running`に数えられない。runにほかのworkerはないからである
-- `Lists`: 一覧に仕事はない。開いた一覧はないからである
+- `Count`: worker 0のほかのworkerが`running`に数えられているか
+- `Lists`: どれかの欄の開いた一覧に仕事があるか。`listed`をlockなしで読むのはここだけで、`Count`の後である (ST-2)。まだ仕事を一覧に載せるworkerはないので、偽である
 - `Registry`: 1つの登録表の区間で、根のスコープが閉じたか、期限で眠るタスクがあるか、進行中の操作があるか、中継するシグナルを待つタスクがあるかを読む
-- `Own`: mailに項があるか、`NOTICE`、止まり (止めるビットか、このworkerが記録した止まり)
+- `Own`: worker 0の欄の1つの区間。受け箱、`woken`、`running`とその後に`owed`、mailに項があるか、`NOTICE`、止まり (止めるビットか、このworkerが記録した止まり) を読む
 
-`holds`はまだ事実ではない。runにメインのworkerがないからである。判定の待ち (`Wait`、`WaitUntil`、`Advance`) はまだ書いていない。事実が待ちを求めたとき (期限で眠るタスク、driverの中の操作、中継するシグナルを待つタスク)、runは`Deadlock`ではなく`Internal("the verdict asked for a wait this scheduler does not have yet")`で終わる。そうでなければ判定は、`RootClosed` (根は`Closed`になる)、`Deadlock` (`RunFault::Deadlock`として記録する)、`Restart`か`Stop` (ループに戻る) で終わる。
+`holds`はまだ事実ではない。runにメインのworkerがないからである。判定の待ちのうち、書いたのは`Wait`である。仮想の時計でほかのworkerが動く間、判定はworker 0の眠った形が終わるまで、その欄の条件変数で待つ。`WaitUntil`と`Advance`はまだ書いていない。事実がそのどちらかを求めたとき (本物の時計でほかのworkerが動いているとき、期限で眠るタスク、driverの中の操作、中継するシグナルを待つタスク)、runは`Deadlock`ではなく`Internal("the verdict asked for a wait this scheduler does not have yet")`で終わる。そうでなければ判定は、`RootClosed` (根は`Closed`になる)、`Deadlock` (`RunFault::Deadlock`として記録する)、`Restart`か`Stop`で終わる。`Restart`と`RootClosed`は、worker 0がまだ眠った形ならその欄の1つの区間で形を終えて空きの手順に戻り、空きの手順が起こしを渡す。`Deadlock`と`Stop`ではループを出る。
 
 ## runの手順
 
-`sequence::run`は、runのただ1つの手順である。`drive`を呼ぶのはこれだけで、ただ1つの`Control::clear_end`を持つ。エンジンは、自分のworkerのfactory (`Workers`) と`Start`を渡してこれを呼ぶ。`Start`は、runのすべての`Ctx`の所有者の表、host、`RunConfig`で、`RunConfig`の`control`がrunの`Control`である。今は合わせた席で1つのworkerを動かし、呼ぶスレッドがworker 0である。`Control`のworkerの数がほかの数のrunと、席が分かれたrunは、何も始めず、`Internal("this run sequence runs one worker in the merged seat")`を返す。
+`sequence::run`は、runのただ1つの手順である。`drive`を呼ぶのはこれだけで、ただ1つの`Control::clear_end`を持つ。エンジンは、自分のworkerのfactory (`Workers`) と`Start`を渡してこれを呼ぶ。`Start`は、runのすべての`Ctx`の所有者の表、host、`RunConfig`で、`RunConfig`の`control`がrunの`Control`であり、workerの数Nはその`Control`のものである。runは合わせた席で動き、呼ぶスレッドがworker 0で、worker 1..N-1はrunが始めるスレッドで動く。席が分かれたrunは、何も始めず、`Internal("this run sequence runs the merged seat")`を返す。
 
 `Workers::session`が真のfactoryは、セッションの`Ctx`のように、runより長く生きる`Ctx`をworker 0に貸す。そのrunは、合わせた席でworkerを1つだけ持つ。ほかの数のworkerか分かれた席では、`sequence::run`は何も始めず、`Internal("a session run has one worker")`を返す。ほかのworkerを持つrunの後では、生き残るヒープの物体がほかのworkerのページにありうるので、後の`Ctx::recover`がそのページを読むことになるからである。そのとき`Start.owners`は、貸した`Ctx`のヒープの表である。止まったrunの後、貸す側は、もう一度貸す前に`Ctx`を回復するか落とす。worker 0で`Halt::Panicked`があった後の貸した`Ctx`は、貸す側が落とさず、たどらず、回復しないものである。
 
-1. `Control::begin_run`がrunの終わりの欄を開く
-2. runは呼ぶスレッドで、`Workers::policy`が返す方針でworker 0の`WorkerCore`を作り、runのcallbackと`Env`を渡して`Workers::on_worker`を呼ぶ。`Env`は核とrunの共有の部分を渡す。factoryは、runの所有者の表の上に`Ctx::for_worker`で`Ctx`を作り、自分の`Exec`を組み、それへのポインタでcallbackを1回呼び、核をそのスレッドで落とし、`Ctx`を切り離して持つ`Retired`を返す
-3. callbackがループを動かす。ループが戻ったときが、理由によらず、runを終わらせる出来事である。panicを記録し、`Control::end_run`がすべての止める語にENDを立てる。記録は自分のcatchの下で動き、ENDはその後で立てるので、記録がpanicしてもENDは立つ。callbackを呼ばずに戻ったfactoryも同じ出来事で、`Internal("a worker left without running")`として記録する
-4. `finish`が、呼ぶスレッドでrunを確定させる。最初に記録した止まりが勝ち、終了コードは`Control::exit_code`である。その後で`Control::clear_end`がENDを下ろす。確定がpanicしてもENDは下りる。確定は自分のcatchの下で動き、`clear_end`はcatchが何を返してもその後で動くからである。`finish`は、呼ぶスレッドのcallbackの終わりで動くか、そのcallbackが動かなかったときは、factoryが戻った後に`sequence::run`から動く
-5. `sequence::run`は`Outcome { stop, exit, retired }`を返す。`retired`は、すべてのworkerの`Retired`をその場所とともに持つ
+1. `Workers::stack`が、runが始める各スレッドのスタックの大きさを、どのスレッドも始まる前に呼ぶスレッドで返す。その後で`Control::begin_run`がrunの終わりの欄を開く
+2. 呼ぶスレッドは、`driver::spawn_masked`を通してworker 1..N-1を始める。どれも`eml-worker-k`という名前とそのスタックの大きさを持つ。この関数は、新しいスレッドの本体が動く前にそのスレッドでSIGINTとSIGTERMを塞ぐので、2つのシグナルは呼ぶスレッドに届く。各スレッドは、すべてのスレッドを始めるまで門で待つ。始められないスレッドがあると、runはそのworkerに`Driver("cannot start a thread: ...")`を記録し、「始めない」で門を開き、始めたスレッドをjoinし、どのfactoryも動かないまま`finish`がrunを終える
+3. 各workerのスレッドは、`Workers::policy`が返す方針でそのworkerの`WorkerCore`を作り、runのcallbackと`Env`を渡して`Workers::on_worker`を呼ぶ。`Env`は核とrunの共有の部分を渡す。factoryは、runの所有者の表の上に`Ctx::for_worker`で`Ctx`を作り、自分の`Exec`を組み、それへのポインタでcallbackを1回呼び、核をそのスレッドで落とし、`Ctx`を切り離して持つ`Retired`を返す
+4. callbackはまず、すべてのworkerが着くか、callbackを呼ばずに去るまで、始まりの柵で待つ。だから、すべての`Ctx`ができる前に動く項はない。その後でループを動かす。workerのループが戻ったときが、理由によらず、runを終わらせる出来事である。callbackはpanicを記録し、方針に`Point::Shell(ShellPoint::Leave)`を知らせ、`Control::end_run`がすべての止める語にENDを立て、すべてのworkerを起こし、自分を`running`から抜く。記録と知らせはそれぞれ自分のcatchの下で動き、ENDはその後で立てるので、どちらがpanicしてもENDは立つ。callbackを呼ばずに戻ったfactoryも同じ出来事で、`Internal("a worker left without running")`として記録し、柵で数える
+5. 呼ぶスレッドのcallbackは、ループが終わった後に、ほかのすべてのスレッドをjoinし、`finish`がrunを確定させる。最初に記録した止まりが勝ち、終了コードは`Control::exit_code`である。その後で`Control::clear_end`がENDを下ろす。確定がpanicしてもENDは下りる。確定は自分のcatchの下で動き、`clear_end`はcatchが何を返してもその後で動くからである。呼ぶスレッドのcallbackが動かなかったときは、runを終わらせる出来事、join、`finish`は、factoryが戻った後に`sequence::run`から動く
+6. `sequence::run`は`Outcome { stop, exit, counts, retired }`を返す。`counts`は、呼ぶスレッドのほかにrunが始めたスレッドの数 (`workers`) と、始めたworkerとは別のworkerに置いたタスクの数 (`placed_tasks`) である。`retired`は、factoryを動かしたすべてのworkerの`Retired`をその場所とともに持ち、worker 0のものが先である
 
 runの登録表 (`cells::Shared`) とそのmailは、runの中にある。runが終わると、登録表とすべての`WorkerCore`を落とし、それらが持つ語には触れない。
 
@@ -98,11 +122,11 @@ runの登録表 (`cells::Shared`) とそのmailは、runの中にある。runが
 ほかのworkerがまだ動きうる間は、どの巻き戻しも`Ctx`もヒープも落とさない。ほかのスレッドが共有の物体を持っているヒープは落としてはならないからである ([オブジェクトモデル](object-model.md)の「`share`」)。そのため次のようにする。
 
 - `Halt`は、受け取る側が何をしてよいかで定める。`Stopped`は、workerが止まり、そのヒープが操作の間にあることを表す。`Panicked`は、workerが止まり、そのヒープが操作の途中にあるかもしれないことを表す。受け取る側はそのヒープを切り離し、その中の何もたどらず、確かめない。`Exec::enter`はどちらを返してもよく、エントリがRustのpanicを捕まえたエンジンは`Panicked`を返す。ループはそれを変えずに渡す。3つ目の変種はない
-- runのcallbackは、すべての文がcatchの下にある1つの関数である。ループ、ループの終わり、`finish`はそれぞれ自分のcatchの下で動くので、そのどれかのpanicは`Internal("a worker thread panicked")`として記録され、後のものもそのまま動く。そのときcallbackは`Err(Halt::Panicked)`をfactoryに返す
+- runのcallbackは、すべての文がcatchの下にある1つの関数である。始まりの柵とループ、ループの終わり、呼ぶスレッドではjoinと`finish`がそれぞれ自分のcatchの下で動くので、そのどれかのpanicは`Internal("a worker thread panicked")`として記録され、後のものもそのまま動く。そのときcallbackは`Err(Halt::Panicked)`をfactoryに返す
 - `Err(Halt::Panicked)`のとき、factoryは`Ctx`を切り離して包むだけで、それでも`Retired`を返す。`Outcome.retired`はすべてのworkerを持ち、panicしたworkerのヒープをどうするかは、runの後に呼ぶ側が決める
 - `Ctx`を切り離すとは、それをどのスレッドのエンジンの状態からも外し、落とさずに`Retired`に入れることである。切り離した`Ctx`を落とすか、たどるか、回復するかは、runの後に呼ぶ側が決める。エンジンのエントリがヒープの操作の途中でpanicしうるときは、`Halt`が`Panicked`だったworkerについて、呼ぶ側はそのどれもしない。`Scripts`の項は閉包なので、`Halt::Panicked`の後のヒープが操作の途中にあるのは、閉包が操作の途中でpanicしたときだけである。そうしない閉包のテストは、戻ってきた`Ctx`を落としてよい
-- runが持つ`Retired`はどれも、それを受け取る式から`Outcome`に移すまで`ManuallyDrop`の中にあり、その間の手順はどれもcatchの下で動く。だからそのようなフレームの巻き戻しは、ヒープを落とさずにリークする
-- factoryはcallbackの外でpanicせず、フレームの巻き戻しが`Ctx`を落とさずにリークするように`Ctx`を持つ。それでもフレームが巻き戻ったら、`sequence::run`はスレッドの根元で巻き戻しを捕まえ、`eml: a worker's set-up panicked outside its loop; aborting`をstderrに書き、プロセスを中止する。巻き戻しは`Ctx`をリークしたので、中止の前にほかのスレッドが解放した記憶を読むことはなく、中止は定義された終わりである。同じくcallbackの外で動く`Workers::policy`と`Workers::session`のpanicも、同じように中止する
+- runが持つ`Retired`はどれも、それを受け取る式から`Outcome`に移すまで`ManuallyDrop`の中にあり、その間の手順はどれもcatchの下で動く。ほかのworkerの`Retired`も、スレッドの根元からjoinを通して呼ぶスレッドに渡る間、`ManuallyDrop`の中にある。だからそのようなフレームの巻き戻しは、ヒープを落とさずにリークする
+- factoryはcallbackの外でpanicせず、フレームの巻き戻しが`Ctx`を落とさずにリークするように`Ctx`を持つ。それでもフレームが巻き戻ったら、`sequence::run`はスレッドの根元で巻き戻しを捕まえ、`eml: a worker's set-up panicked outside its loop; aborting`をstderrに書き、プロセスを中止する。巻き戻しは`Ctx`をリークしたので、中止の前にほかのスレッドが解放した記憶を読むことはなく、中止は定義された終わりである。同じくcallbackの外で動く`Workers::policy`、`Workers::stack`、`Workers::session`のpanicも、同じように中止する
 - 捕まえたpanicのpayloadは、自分のcatchの下で落とす。その落とし方の中のpanicのpayloadは忘れる。どのpanicも`sequence::run`の外に出ない
 
 ## lockの順位
@@ -112,19 +136,19 @@ runの登録表 (`cells::Shared`) とそのmailは、runの中にある。runが
 | 順位 | lock |
 |---|---|
 | 1 | 登録表 (`cells::Shared`) |
-| 2 | スケジューラのほかのすべてのlock。今は止まりの記録、runの確定した終わり、`Scripts`が貸す`Ctx`である |
+| 2 | スケジューラのほかのすべてのlock。各workerの欄、眠りの集合、止まりの記録、runの確定した終わり、runの門と始まりの柵、`Scripts`が貸す`Ctx`である |
 
-順位2のlockは、ほかの順位2のlockを持たないときにだけ取り、順位2のlockを持つ間は登録表を取らない。だからスレッドが持つのは、多くても登録表と、その下の1つの順位2のlockである。登録表を中でlockする`cells`の関数を呼ぶことも、登録表を取ることに数える。デバッグのビルドでは、スレッドローカルな値がスレッドの持つlockを記録し、表明が違反を止める。同じ表明が、`Policy::at`をlockを持たずに呼ぶことを確かめる。リリースのビルドは何も記録しない。
+順位2のlockは、ほかの順位2のlockを持たないときにだけ取り、順位2のlockを持つ間は登録表を取らない。だからスレッドが持つのは、多くても登録表と、その下の1つの順位2のlockである。順位2のlockの下で条件変数を待つスレッドは、待つ間ほかのlockを取らないので、印はそのまま残る。登録表を中でlockする`cells`の関数を呼ぶことも、登録表を取ることに数える。デバッグのビルドでは、スレッドローカルな値がスレッドの持つlockを記録し、表明が違反を止める。同じ表明が、`Policy::at`をlockを持たずに呼ぶことを確かめる。リリースのビルドは何も記録しない。
 
 スケジューラのファイルは、登録表を`rank::registry`で取り、`&Shared`を取る`cells`の関数をどれも`rank::cells`を通して呼ぶ。どちらも、順位2のlockを持たず、登録表もまだ持たないことを表明する。`cells`は登録表を持ったまま`Mailer`のメソッドを呼ぶので、そのどれもが`rank::under_registry`で順位1の印を付ける。この印は真偽ではなく、guardが上げ下げする深さである。スケジューラのファイルの呼び出しは入れ子になり (`rank::cells`、`cells`、`Mailer`の順)、エンジンの行の呼び出しは`Mailer`で1回だけ印を付けるからである。`WorkerCore::shared`を通して登録表をlockするエンジンの行は、表明の外にある。それでよいのは、スケジューラのほかのlockが`eml_sched`の外に見えず、行はそのどれも持てないからである。`Mail`と`HostBin`のlockは`cells`の中にあって何も呼び返さないので、順位の外にある。
 
 ## フック
 
-`Policy::at(&self, worker, point)`は、その地点を行うworkerが、行う前に、lockを持たずに呼ぶ。`Point::Kernel(label)`は`eml_steps`のカーネルの手順か効果 (`eml_steps::Label`) で、それを行うインタプリタの頭にある1つの文が知らせる。`Point::Shell(point)`は、どのカーネルも決めない、シェルの4つの地点の1つである。`JoinWait` (`wait_join`が待つ前)、`Submit` (hostが操作を自分のdriverに出す前)、`HandBack` (hostが完了を持ち主に渡すために`cells`を呼ぶ前)、`Leave` (workerの最後の`wake_all`の前) である。今はループが自分の手順を、判定が自分の効果を知らせ、シェルの地点はまだ知らせない。
+`Policy::at(&self, worker, point)`は、その地点を行うworkerが、行う前に、lockを持たずに呼ぶ。`Point::Kernel(label)`は`eml_steps`のカーネルの手順か効果 (`eml_steps::Label`) で、それを行うインタプリタの頭にある1つの文が知らせる。`Point::Shell(point)`は、どのカーネルも決めない、シェルの4つの地点の1つである。`JoinWait` (`wait_join`が待つ前)、`Submit` (hostが操作を自分のdriverに出す前)、`HandBack` (hostが完了を持ち主に渡すために`cells`を呼ぶ前)、`Leave` (workerの最後の`wake_all`の前) である。今はループが自分の手順を、空きの手順と判定が自分の効果を知らせ、シェルの地点のうち知らせるのは`Leave`だけである。
 
 方針は、スケジューラが読むものを何も決めない。テストは、`at`の中でworkerを止めて、交互の順を強いる。`Sched::Normal`と`Sched::Sequential`の方針である`InOrder`は、何も見ない。
 
-`Signs`は各workerのフックの値を自分の`Arc`に持つので、runの後もそれを持つ読み手が届くのは、workerごとに2つのアトミックな値だけで、ヒープの語には届かない。`WorkerCore::signs`がそれを返す。`current`は、エントリが動いているタスクのセルの番号の即値か`NO_CELL`で、項を開くときと閉じるときに書く。phase (`Phase`) は、項を開いてから`Run`、worker 0が判定を動かす間は`Idle`、その後でまた`Run`である。`Phase::Io`は宣言してあり、何も書かない。スケジューラのどれも、どちらの値も読まない。
+`Signs`は各workerのフックの値を自分の`Arc`に持つので、runの後もそれを持つ読み手が届くのは、workerごとに2つのアトミックな値だけで、ヒープの語には届かない。`WorkerCore::signs`がそれを返す。`current`は、エントリが動いているタスクのセルの番号の即値か`NO_CELL`で、項を開くときと閉じるときに書く。phase (`Phase`) は、項を開いてから`Run`、workerが空きの手順を動かす間 (worker 0では判定も含む) は`Idle`、その後でまた`Run`である。`Phase::Io`は宣言してあり、何も書かない。スケジューラのどれも、どちらの値も読まない。
 
 ## 信頼の一覧
 
@@ -133,13 +157,13 @@ Verusが`eml_rt`と`eml_steps`について証明することのほかに、ス�
 A群、シェルによるカーネルの実行。
 
 - ST-1: カーネルが返す効果と手順はどれも、1回のアトミックな操作か1つのlockの区間として行い、返す事実はその区間の中で読む
-- ST-2: カーネルのモデルは逐次一貫性を前提にする。`sleepers`、`searching`、`running`、`owed`は`SeqCst`である。走査は一覧を、その欄のlockの下でだけ読む。`listed`をlockなしで読むのは判定だけで、`running`の後である。ST-2が名指す欄は、それを入れるコードとともに来て、この行はそのコードを縛る
+- ST-2: カーネルのモデルは逐次一貫性を前提にする。`sleepers`、`searching`、`running`、`owed`は`SeqCst`である。走査は一覧を、その欄のlockの下でだけ読む。`listed`をlockなしで読むのは判定の`Lists`だけで、`running`の後である
 - ST-3: `std::sync::Mutex`、`Condvar`、スレッドのparkは、文書のとおりに動く
 
 B群、スケジューラの境界の約束。
 
 - SM-5、`Exec`の約束: `with`は、このworkerのスレッドの核と`Ctx`を自分の閉包にだけ貸し、閉包が戻った後はどちらの借用も持たない。`enter`をまたいで、呼ぶ側は`Exec`のポインタから導いたものを何も持たない。`enter`はその`Ctx`の上で項を1つ動かし、panicを捕まえたときは`Halt::Panicked`を返す
-- SM-6、`Marked`の作り方: `cells`の外では、語は`Marked`としてだけworkerの間を移り、`Marked`の作り方はどれも、語を移せる形にした`share`を名指す。`Marked`の作り方はまだない
+- SM-6、`Marked`の作り方: `cells`の外では、語は`Marked`としてだけworkerの間を移り、`Marked`の作り方はどれも、語を移せる形にした`share`を名指す。今の作り方は`Marked::placed`だけで、`cells::Registry::start`が`Post::place`を呼ぶ前にタスクの論理的なIDへ`share`したタスクの閉包である
 - SM-7、`cells`の約束の広げ方と`here`: `sequence::run`を呼ぶ側は、`cells`のC3が登録表について請け負うように、エンジンがrunの`WorkerCore`を通して行うことをすべて請け負う。`schedule`で置く語と、`Here`とともに`cells`の関数に渡す語はC2を、渡す`Ctx`はC1を守り、登録表はC1からC4を守る呼ぶ側だけが動かす。`WorkerCore::here`は`unsafe fn`で、その結果は`cells`の関数にだけ渡す。だから`Here`の`post` (`Mailer`) を呼ぶのは`cells`の関数だけで、登録表を持ったまま呼ぶ
 - SM-8、`doorbell.rs`の`libc`の呼び出し: doorbellが持つ2つのfdへの`pipe`、`fcntl`、`write`、`poll`、`read`、`close`と、OSの場所を返す関数を通した`errno`である
-- SM-9、`Workers`の約束: `on_worker`は、workerの自分のスレッドで1回だけ動く。callbackを呼ぶ前に、そのスレッドで、runの所有者の表の上に`Ctx::for_worker`で`Ctx`を作る。callbackは多くても1回呼ぶ。callbackの外でpanicせず (`Workers::policy`と`Workers::session`も)、巻き戻しが`Ctx`をリークするように持つ。核をそのスレッドで落とし、`Ctx`を切り離して落とさずに`Retired`に入れて返す。ただし`Workers::session`が真なら、worker 0は呼ぶスレッドの、runより長く生きる`Ctx`を使ってよく、その`Ctx`は`Retired`に入れない。止まったrunの後、貸す側は、もう一度貸す前に`Ctx`を回復するか落とす。worker 0で`Halt::Panicked`があった後の貸した`Ctx`は、貸す側が落とさず、たどらず、回復しないものである
+- SM-9、`Workers`の約束: `on_worker`は、workerの自分のスレッドで1回だけ動く。callbackを呼ぶ前に、そのスレッドで、runの所有者の表の上に`Ctx::for_worker`で`Ctx`を作る。callbackは多くても1回呼ぶ。callbackの外でpanicせず (`Workers::policy`、`Workers::stack`、`Workers::session`も)、巻き戻しが`Ctx`をリークするように持つ。核をそのスレッドで落とし、`Ctx`を切り離して落とさずに`Retired`に入れて返す。ただし`Workers::session`が真なら、worker 0は呼ぶスレッドの、runより長く生きる`Ctx`を使ってよく、その`Ctx`は`Retired`に入れない。止まったrunの後、貸す側は、もう一度貸す前に`Ctx`を回復するか落とす。worker 0で`Halt::Panicked`があった後の貸した`Ctx`は、貸す側が落とさず、たどらず、回復しないものである

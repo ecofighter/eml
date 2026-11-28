@@ -105,7 +105,7 @@ pub trait Exec {
 /// 実装する側の約束 (docs/spec/runtime.mdの「信頼の一覧」のSM-9)。`on_worker`は`run`を多くても1回呼ぶ。渡すポインタの
 /// 先の`Exec`は、`env`から取った核と、このスレッドで`env.owners()`の上に止める語`k`で`Ctx::for_worker`が作った`Ctx`を
 /// 持つ。ただし`session()`が真なら、worker 0の`Exec`は、runより長く生きる呼ぶスレッドの`Ctx`を持ってよい。最初の項の
-/// 前に`Control`に対して確保するものは、どれも`run`を呼ぶ前に確保する。`run`の外でpanicせず (`policy`と`session`も)、フレームの
+/// 前に`Control`に対して確保するものは、どれも`run`を呼ぶ前に確保する。`run`の外でpanicせず (`policy`、`stack`、`session`も)、フレームの
 /// 巻き戻しが`Ctx`を落とさずにリークするように、たとえば普通に戻るまで`ManuallyDrop`に入れて持つ。核をこのスレッドで
 /// 落とし、`Ctx`を切り離して落とさずに持つ`Retired`を返す。`Retired`が持たない`Ctx`は、runより長く生きるworker 0の
 /// `Ctx`だけである。止まったrunの後、貸す側は、もう一度貸す前にその`Ctx`を回復するか落とす。worker 0で
@@ -119,6 +119,12 @@ pub trait Workers: Sync {
 
     /// `place`のworkerの方針。そのworkerのスレッドで作る。
     fn policy(&self, place: Place) -> <Self::Exec as Exec>::P;
+
+    /// runが始める、`place`のworkerのスレッドのスタックの大きさ。`None`はプラットフォームの既定である。どのスレッドも始
+    /// まる前に、呼ぶスレッドで呼ぶ。
+    fn stack(&self, _place: Place) -> Option<usize> {
+        None
+    }
 
     /// worker 0の`Ctx`がrunより長く生きるか。セッションの`Ctx`を貸すfactoryが真を返す。そのrunは、合わせた席でworker
     /// を1つだけ持つ (docs/spec/runtime.mdの「runの手順」)。

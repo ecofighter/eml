@@ -5,7 +5,7 @@
 
 use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use crate::cells::{Registry, Shared};
 
@@ -23,7 +23,8 @@ pub(crate) struct Ranked<T>(Mutex<T>);
 
 /// 持っている順位2のlock。
 pub(crate) struct Held<'a, T> {
-    guard: MutexGuard<'a, T>,
+    // `wait`の間だけ`None`になる
+    guard: Option<MutexGuard<'a, T>>,
 }
 
 impl<T> Ranked<T> {
@@ -39,7 +40,17 @@ impl<T> Ranked<T> {
             });
         }
         Held {
-            guard: self.0.lock().unwrap_or_else(PoisonError::into_inner),
+            guard: Some(self.0.lock().unwrap_or_else(PoisonError::into_inner)),
+        }
+    }
+}
+
+impl<T> Held<'_, T> {
+    /// lockを放して`ring`で起こされるまで待ち、また取る。待つ間このスレッドはほかのlockを取らないので、印はそのまま
+    /// 残す。
+    pub(crate) fn wait(&mut self, ring: &Condvar) {
+        if let Some(guard) = self.guard.take() {
+            self.guard = Some(ring.wait(guard).unwrap_or_else(PoisonError::into_inner));
         }
     }
 }
@@ -55,13 +66,13 @@ impl<T> Drop for Held<'_, T> {
 impl<T> Deref for Held<'_, T> {
     type Target = T;
     fn deref(&self) -> &T {
-        &self.guard
+        self.guard.as_ref().expect("the lock is held between waits")
     }
 }
 
 impl<T> DerefMut for Held<'_, T> {
     fn deref_mut(&mut self) -> &mut T {
-        &mut self.guard
+        self.guard.as_mut().expect("the lock is held between waits")
     }
 }
 

@@ -329,7 +329,7 @@ jobs:
         run: |
           nix develop .#miri -c cargo miri test -p eml_nrt --lib -- entries:: census:: constants::
 
-  # OSを呼ぶunsafe (eml_ioのsys/) と、VMが本物のdriverとCの関数に貸す記憶、eml_nativeのJITのコードとeml_clinkの橋渡し、eml_nrtのエントリのstubを
+  # OSを呼ぶunsafe (eml_ioのsys/) と、VMが本物のdriverとCの関数に貸す記憶、eml_nativeのJITのコードとeml_clinkの橋渡し、eml_nrtのエントリのstub、eml_schedのworkerのスレッドを
   # AddressSanitizerの下で流す。RustのASanはWindowsのmsvcを対象にしないので、3つの対象で流す
   # (docs/implementation/testing.md の「AddressSanitizer」)
   asan:
@@ -377,8 +377,12 @@ jobs:
         if: ${{ !cancelled() && steps.io.outcome != 'skipped' }}
         run: |
           nix develop .#miri -c cargo test -Zbuild-std --target ${{ matrix.target }} -p eml_nrt -- --skip fatal::
+      - name: "cargo test -p eml_sched"
+        if: ${{ !cancelled() && steps.io.outcome != 'skipped' }}
+        run: |
+          nix develop .#miri -c cargo test -Zbuild-std --target ${{ matrix.target }} -p eml_sched
 
-  # worker のスレッドの間で共有する記憶 (eml_rt の remote 解放、VM の起こしの語、run の表と登録表、mail、操作の転送、Counter の atomic、channel、CCall) と、
+  # workerのスレッドの間で共有する記憶 (eml_rtのremote解放、VMの起こしの語、runの表と登録表、mail、操作の転送、Counterのatomic、channel、CCall、eml_schedの欄と眠り) と、
   # driver のプールのスレッドが書く貸した記憶を ThreadSanitizer の下で流す。
   # 合否は終了コードで決める (docs/implementation/testing.md の「ThreadSanitizer」)
   tsan:
@@ -410,3 +414,7 @@ jobs:
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |
           nix develop .#miri -c cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p eml_io --lib -- driver::tests::
+      - name: "cargo test -p eml_sched --test integration"
+        if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
+        run: |
+          nix develop .#miri -c cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p eml_sched --test integration
