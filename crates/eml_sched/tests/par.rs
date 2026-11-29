@@ -14,7 +14,9 @@ use std::thread;
 use eml_rt::layout::data_first;
 use eml_rt::{Checked, Control, Ctx, Limits, Stop, Word};
 use eml_sched::cells::CellRef;
+use eml_sched::config::{self, RunConfig};
 use eml_sched::core::WorkerCore;
+use eml_sched::doorbell::Doorbell;
 use eml_sched::error::RunFault;
 use eml_sched::exec::{Halt, Place};
 use eml_sched::fork;
@@ -26,7 +28,7 @@ use eml_steps::Label;
 use eml_steps::idle::Effect as Idle;
 
 use crate::support::{
-    Hook, Latch, control, finish, many, one, open_root, run, separate, spawn, spawn_on,
+    Hook, Latch, control, finish, many, one, open_root, run, run_config, separate, spawn, spawn_on,
     spawn_placed, started,
 };
 
@@ -49,7 +51,7 @@ fn right_child(ctx: &mut Ctx<Checked>, g: Word, n: i64) -> Word {
 }
 
 /// 右の子の数を読み戻し、値を放す。
-fn number(ctx: &mut Ctx<Checked>, value: Word) -> i64 {
+pub fn number(ctx: &mut Ctx<Checked>, value: Word) -> i64 {
     // SAFETY: このファイルの頭の約束による。
     let heap = unsafe { ctx.heap_mut() };
     // SAFETY: このファイルの頭の約束による。
@@ -61,14 +63,14 @@ fn number(ctx: &mut Ctx<Checked>, value: Word) -> i64 {
 
 /// joinが右の値をどう得たか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Got {
+pub enum Got {
     InPlace,
     Taken,
 }
 
 /// fork `(id, serial)`のjoinを、エンジンと同じく行う。自分の仕事は子のIDの下で親のフレームで動かし、そうでなければ値を
 /// 待つ。その後で`join`がそれを移し戻し、IDを退かせる。joinした値を返す。
-fn join_of<P: Policy>(
+pub fn join_of<P: Policy>(
     core: &mut WorkerCore<P>,
     ctx: &mut Ctx<Checked>,
     (id, serial): (u32, u64),
@@ -105,14 +107,18 @@ fn join_of<P: Policy>(
 }
 
 /// 新しい閉包で右の子をforkする。取ったworkerは`site`で、1つのテストの仕事を見分ける。
-fn fork_at<P: Policy>(core: &mut WorkerCore<P>, ctx: &mut Ctx<Checked>, site: u64) -> (u32, u64) {
+pub fn fork_at<P: Policy>(
+    core: &mut WorkerCore<P>,
+    ctx: &mut Ctx<Checked>,
+    site: u64,
+) -> (u32, u64) {
     let g = closure(ctx);
     // SAFETY: このファイルの頭の約束による。
     unsafe { fork::fork(core, ctx, g, site) }.unwrap()
 }
 
 /// 取った子の項。仕事のIDの下で動くことを確かめ、閉包を放し、終わりを置く。
-fn take<P: Policy>(core: &mut WorkerCore<P>, ctx: &mut Ctx<Checked>, g: Word, id: u32, n: i64) {
+pub fn take<P: Policy>(core: &mut WorkerCore<P>, ctx: &mut Ctx<Checked>, g: Word, id: u32, n: i64) {
     assert_eq!(ctx.heap().worker(), id);
     let end = right_child(ctx, g, n);
     core.set_end(end);
@@ -122,7 +128,7 @@ fn take<P: Policy>(core: &mut WorkerCore<P>, ctx: &mut Ctx<Checked>, g: Word, id
 /// のは条件変数の待ちだけなので、その欄の後の区間は、`k`が待ち始めた後にだけ動く。worker `k`のそれより前のどの
 /// `wait_join`も戻った後にだけ呼ぶ。runでのworkerの最初の待ちではいつもそうで、今の呼ぶ側はどれもその最初の待ちを待つ。
 /// `wait_join`は`Join`と、それを終える`Run`を自分の欄の区間の中で書くので、そのとき読んだ`Join`は待つ待ちのものである。
-fn until_joining(signs: &Signs, k: u32) {
+pub fn until_joining(signs: &Signs, k: u32) {
     while signs.phase(k) != Phase::Join {
         thread::yield_now();
     }
@@ -260,20 +266,29 @@ fn a_waiter_on(
     max_bytes: usize,
     stop: &(dyn Fn(&mut Ctx<Checked>) + Sync),
 ) -> (Outcome<Option<Ctx<Checked>>>, Option<Stop>, Phase) {
-    let (waiter, _) = seat.workers();
+    let (waiter, taker) = seat.workers();
     let taken = Latch::default();
+    let taker_left = Latch::default();
     let got = Mutex::new(None);
     let signs = Mutex::new(None);
-    let wait_here = |core: &mut WorkerCore<InOrder>, ctx: &mut Ctx<Checked>| {
+    // 止めるビットに対する監視のスレッドの`wake_all`は、取ったworkerより先に待つworkerに記録させうる。そのため待つworkerの
+    // 項は、`wait_join`が戻った後で、取ったworkerがループを出るまで待つ
+    let hook = Hook::new(|k, point| {
+        if (k, point) == (taker, Point::Shell(ShellPoint::Leave)) {
+            taker_left.open();
+        }
+    });
+    let wait_here = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>| {
         *signs.lock().unwrap() = Some((core.signs().clone(), core.index()));
         let (_, serial) = fork_at(core, ctx, 0);
         taken.wait();
         assert!(fork::take_own(core, serial).unwrap().is_none());
         let left = fork::wait_join(core, serial).map(|_| ());
         *got.lock().unwrap() = Some(left);
+        taker_left.wait();
         Err(Halt::Stopped)
     };
-    let enter = |core: &mut WorkerCore<InOrder>, ctx: &mut Ctx<Checked>, item| {
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
         match item {
             Item::Root(Root::Main) => match seat {
                 Seat::Worker0 => return wait_here(core, ctx),
@@ -309,7 +324,7 @@ fn a_waiter_on(
         max_bytes,
         ..Limits::default()
     }));
-    let scripts = many(n + usize::from(seat == Seat::Main), InOrder, &enter);
+    let scripts = many(n + usize::from(seat == Seat::Main), hook, &enter);
     let outcome = match seat {
         Seat::Main => separate(&scripts, &control, None),
         Seat::Worker0 | Seat::Peer => run(&scripts, &control),
@@ -335,6 +350,122 @@ fn a_join_wait_sees_end() {
             outcome.stop,
             Some(Stopped {
                 worker: seat.workers().1,
+                cause: Cause::Halt,
+            }),
+            "the stop with the waiter on {seat:?}"
+        );
+    }
+}
+
+/// 席`seat`のworkerがforkし、ほかのworkerが右の子を持つ間にjoinで待つrun。取ったworkerは、待つworkerが待つまで待ち、
+/// その後で、runの外の書き手と同じく、`raise`で止めるビットを立てて呼び鈴を鳴らすが、誰も起こさない。待つworkerを起こせる
+/// のは監視のスレッドだけである。取ったworkerは、待つworkerのループが出るまで待ってから止まる。runの結果と、`wait_join`が
+/// 返したものを返す。
+fn a_waiter_woken_by_the_monitor(
+    seat: Seat,
+    raise: fn(&Control),
+) -> (Outcome<Option<Ctx<Checked>>>, Option<Stop>) {
+    let (waiter, _) = seat.workers();
+    let bell = Doorbell::new().unwrap();
+    let taken = Latch::default();
+    let left = Latch::default();
+    let got = Mutex::new(None);
+    let hook = Hook::new(|k, point| {
+        if (k, point) == (waiter, Point::Shell(ShellPoint::Leave)) {
+            left.open();
+        }
+    });
+    let wait_here = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>| {
+        let (_, serial) = fork_at(core, ctx, 0);
+        taken.wait();
+        assert!(fork::take_own(core, serial).unwrap().is_none());
+        *got.lock().unwrap() = Some(fork::wait_join(core, serial).map(|_| ()));
+        Err(Halt::Stopped)
+    };
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => match seat {
+                Seat::Worker0 => return wait_here(core, ctx),
+                Seat::Peer => {
+                    let scope = open_root(core);
+                    spawn_on(core, ctx, scope, 1);
+                }
+                Seat::Main => {
+                    let scope = open_root(core);
+                    spawn_placed(core, ctx, scope, true);
+                }
+            },
+            Item::Entry(entry) => {
+                started(core, entry.cell);
+                return wait_here(core, ctx);
+            }
+            Item::Job(_) => {
+                taken.open();
+                until_joining(core.signs(), waiter);
+                raise(core.control());
+                bell.ring();
+                left.wait();
+                return Err(Halt::Stopped);
+            }
+            Item::Root(Root::Result) => {}
+        }
+        Ok(())
+    };
+    let n = match seat {
+        Seat::Main => 1,
+        Seat::Worker0 | Seat::Peer => 2,
+    };
+    let control = control(n);
+    let scripts = many(n + usize::from(seat == Seat::Main), hook, &enter);
+    let config = RunConfig::default()
+        .with_control(control.clone())
+        .with_doorbell(bell.clone());
+    let config = match seat {
+        Seat::Main => config.with_seat(config::Seat::Separate),
+        Seat::Worker0 | Seat::Peer => config,
+    };
+    let outcome = run_config(&scripts, &config, None);
+    control.clear();
+    let got = got.lock().unwrap().take().expect("the waiter waited");
+    (outcome, got.err())
+}
+
+/// runの外で立てた`INTERRUPT`は、joinで待つworkerに、worker 0でも、worker 1..N-1のworkerでも、メインのworkerでも届く。
+/// 立てた者は誰も起こさないので、待ちを起こすのは監視のスレッドの`wake_all`である。
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "Miri does not support the doorbell's `fcntl` and `poll`"
+)]
+fn a_join_wait_sees_interrupt() {
+    for seat in SEATS {
+        let (outcome, got) = a_waiter_woken_by_the_monitor(seat, Control::interrupt);
+        assert_eq!(got, Some(Stop::Interrupted), "the waiter on {seat:?}");
+        assert_eq!(
+            outcome.stop,
+            Some(Stopped {
+                worker: seat.workers().0,
+                cause: Cause::Halt,
+            }),
+            "the stop with the waiter on {seat:?}"
+        );
+    }
+}
+
+/// `TERMINATE`も同じく、監視のスレッドがjoinで待つworkerに届ける。
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "Miri does not support the doorbell's `fcntl` and `poll`"
+)]
+fn a_join_wait_sees_terminate() {
+    for seat in SEATS {
+        let (outcome, got) = a_waiter_woken_by_the_monitor(seat, Control::terminate);
+        assert_eq!(got, Some(Stop::Terminated), "the waiter on {seat:?}");
+        assert_eq!(
+            outcome.stop,
+            Some(Stopped {
+                worker: seat.workers().0,
                 cause: Cause::Halt,
             }),
             "the stop with the waiter on {seat:?}"

@@ -199,7 +199,7 @@ extern の結果を1つの期待値の表に固定し、`eml_rt` の回帰を防
 
 `cargo verus verify -p eml_rt`と同じく、`cargo verus verify -p eml_steps`は0 errorsのほかに警告もtriggerの注記も出さない。`verus!`の中は`verusfmt --verus-only`で、外は`cargo fmt`で整える。Verusの書き方から出るclippyの警告は、`lib.rs`の頭で理由を書いて`allow`する。
 
-`tests/explore.rs` (module `explore`) はexplorerである。出荷する`plan::next`、`idle::step`、`verdict::step`、`Open`、`Sleepers`を呼ぶスケジューラのシェルのモデルについて、すべてのインターリーブを列挙し、たどり着いたすべての状態で表明 (1) から (5) を確かめ、幅優先の実行ではグラフ全体で (6) と (7) も確かめる。モデルは、workerごとにループと空きの状態、開いた仕事の一覧、`woken`、眠った形、joinの待ち、抜けたかを持ち、runとして`running`、`sleepers`、`searching`、眠りの集合、`owed`を持つ。さらに、worker 0の判定、`holds`を持つメインのworker (境界によっては持たない)、項目が上げてよい源 (タイマー、操作、監視のスレッドの2段の中継を伴うシグナルの待ち、根を閉じること) を持ち、源はそれぞれ届けた起こしか、自分で戻った待ちが下げる。遷移は、1つのworkerの1つの効果か手順、走査が1つの欄を訪れること (どの欄から始めるものも)、publish、`Joined`を送るか送らない仕事の終わり、環境の1つの手順である。各workerのループは、源を見た3つの事実が偽で始まる。境界の印`looks`を立てると、モデルは何も見つけない`Inbox`も持つ。項目の後、workerはmailを1回見て何も見つけないことがあり、送りは相手の`NOTICE`を送り手の次の遷移で立てるので、相手はもう知らせを取ったかもしれない。どちらでも、workerは空きになる前に何も見つけない`Inbox`を取り、3つの事実はまた偽になる。
+`tests/explore.rs` (module `explore`) はexplorerである。出荷する`plan::next`、`idle::step`、`verdict::step`、`Open`、`Sleepers`を呼ぶスケジューラのシェルのモデルについて、すべてのインターリーブを列挙し、たどり着いたすべての状態で表明 (1) から (5) を確かめ、幅優先の実行ではグラフ全体で (6) と (7) も確かめる。モデルは、workerごとにループと空きの状態、開いた仕事の一覧、`woken`、眠った形、joinの待ち、抜けたかを持ち、runとして`running`、`sleepers`、`searching`、眠りの集合、`owed`を持つ。さらに、worker 0の判定、`holds`を持つメインのworker (境界によっては持たない)、項目が上げてよい源 (タイマー、操作、監視のスレッドの2段の中継を伴うシグナルの待ち、根を閉じること) を持ち、源はそれぞれ届けた起こしか、自分で戻った待ちが下げる。遷移は、1つのworkerの1つの効果か手順、走査が1つの欄を訪れること (どの欄から始めるものも)、publish、`Joined`を送るか送らない仕事の終わり、環境の1つの手順である。各workerのループは、源を見た3つの事実が偽で始まる。`Bound`には中継の印がある。立てれば中継はすべてのworkerに`NOTICE`を立ててすべてのworkerを起こし、下ろせばworker 0だけを起こす。境界の印`looks`を立てると、モデルは何も見つけない`Inbox`も持つ。項目の後、workerはmailを1回見て何も見つけないことがあり、送りは相手の`NOTICE`を送り手の次の遷移で立てるので、相手はもう知らせを取ったかもしれない。どちらでも、workerは空きになる前に何も見つけない`Inbox`を取り、3つの事実はまた偽になる。
 
 - (1) 載った仕事があり、取る側のworkerがどれも眠り、届く途中の起こしがない状態はない
 - (2) 判定がrunを終えるか時計を進めるのは、載った仕事も流れている仕事もなく、届いていない`Joined`もなく、joinで待つworkerもいないときだけである
@@ -215,7 +215,9 @@ extern の結果を1つの期待値の表に固定し、`eml_rt` の回帰を防
 
 | テスト | 境界 | 状態の数 | 時間 |
 |---|---|---|---|
-| `exhaustive_the_end_stays_reachable` | W2 M0 P1 (すべての源)、幅優先、`looks` | 1,107,557 / 1,307,080 | 3.2 s (両方) |
+| `exhaustive_the_end_stays_reachable` | W2 M0 P1 (すべての源)、幅優先、`looks`、中継の印 | 3,180,557 / 3,332,662 | 8.6 s (両方) |
+| `exhaustive_the_relay_wakes_every_worker_{virtual,real}` | (a) W3 M0 P0 (シグナルの待ちと根)、中継の印 | 1,858,433 / 1,932,842 | 6.3 / 6.5 s |
+| | (b) W2 M1 P0 (シグナルの待ちと根)、中継の印 | 1,838,202 / 1,908,185 | |
 | `exhaustive_an_inbox_finds_nothing_{virtual,real}` | (a) W3 M0 P2 (源なし)、`looks` | 9,787,877 / 10,134,750 | 64 / 62 s |
 | | (b) W3 M0 P2 (源なし)、止まるworker、`looks` | 9,899,409 / 10,247,094 | |
 | | (c) W2 M0 P2 (すべての源)、`looks` | 12,046,300 / 13,395,446 | |
@@ -234,7 +236,7 @@ extern の結果を1つの期待値の表に固定し、`eml_rt` の回帰を防
 | `long_the_main_worker_keeps_progress` (手で) | W2 M1 P0 (すべての源)、幅優先、`looks` | 7,131,850 / 4,508,640 | 22 s (両方、1つで) |
 | `long_three_workers_three_publishes_look` (手で) | W3 M0 P3 (源なし)、`looks` | 143,593,375 / 147,748,615 | 480 s (両方、1つで) |
 
-行の全体は、開発機で`-j 4`で6.6分 (user 1,529秒) かかり、1つのテストのpeak RSSは2.3 GB以下である。手で流す`long_`の行は、1つで流して`long_the_main_worker_keeps_progress`が7.9 GB、`long_three_workers_three_publishes_look`が5.0 GBを使う。大きいテストでは、たどり着いた状態1つあたり40バイトほどである。
+行の全体は、開発機で`-j 4`で6.7分 (user 1,577秒) かかり、1つのテストのpeak RSSは2.8 GB以下である。手で流す`long_`の行は、1つで流して`long_the_main_worker_keeps_progress`が7.9 GB、`long_three_workers_three_publishes_look`が5.0 GBを使う。大きいテストでは、たどり着いた状態1つあたり40バイトほどである。
 
 次の組み合わせはどの境界も覆わず、それを要する欠陥はexplorerでは見つからない。
 
@@ -248,11 +250,12 @@ extern の結果を1つの期待値の表に固定し、`eml_rt` の回帰を防
 モデル自身が外しているもの:
 
 - (6) と (7) を確かめるのは、ふだんのテスト、W2 M0 P1すべての源、手で流すW2 M1 P0すべての源だけで、ほかの網羅のテストは (1) から (5) を確かめる
-- 区間はそれぞれ1つの遷移で、ほかのlockの区間に対してもそうなので、区間の中の共有の語の読み書きの順番 (`Park`と`Own`の`owed`と`running`) は探さない。中継の最初の手順 (待つタスクを取り、mailを置き、`NOTICE`を上げる) も1つの遷移である
+- 区間はそれぞれ1つの遷移で、ほかのlockの区間に対してもそうなので、区間の中の共有の語の読み書きの順番 (`Park`と`Own`の`owed`と`running`) は探さない。中継の最初の手順 (待つタスクを取り、mailを置き、`NOTICE`を上げる) も1つの遷移である。中継の印を立てた境界では、その`NOTICE`はすべてのworkerのものである
 - 止めるビットを上げるのは抜けるworkerだけで、すべてのworkerの起こしと一緒に上げる。外から上げ、後で監視のスレッドが起こす止めるビットは遷移にない
 - driverの待ちは`stalled`と答えない。`stalled`を立てて判定を流すのは (5) だけである
 - モデルは項目の終わりにだけ`empty`を上げるので、何も見つけない`Inbox`はいつもworkerが空きになる前に来る。シェルのmailへの借りは次の`Inbox`まで続くので、空きになる前にmailが空だったworkerは、眠りを抜けた後に何も見つけない`Inbox`を取ることがある。worker 0では、判定の`Restart`、何も見つけない`Inbox`、`Detached`、`Foreign`、`Look`、`Idle`が間に項目なしに続く。モデルがこの形にたどり着くのは、worker 0への遅れた`NOTICE`を通してだけである
 - シェルは静かでなかった`Park`の後と判定の`Restart`の後に集め、メインのworkerは起き上がった後と静かでなかった`main_park`の後に自分のdriverを見る。モデルは同じ完了を、自分で戻る待ちを通してだけ届ける
+- すべてのworkerを起こす中継、つまりどのworkerの`Inbox`もmailを取り、取ったworkerがシグナルを待ち手の持ち主へ渡すものは、ふだんの境界、W2 M0 P1すべての源、シグナルの待ちと根だけを源とするW3 M0 P0とW2 M1 P0で探す。ほかの網羅の境界と手で流す行では、モデルの中継はworker 0だけを起こし、mailを取るのもworker 0だけである。そこでは、中継に起こされた眠ったpeerと、mailを取るpeerは探さない。すべてを起こす中継では、すべての源の行は2倍から16倍に増えて予算を超える
 - モデルはいつも根を開くので、根のscopeのないrun (`RootState::None`) と、その中のworker 0の`Return`は探さない
 
 たどり着く状態が飛ばされるのは、2つの状態が128ビットのdigestを共有するときだけである。digestは異なる接頭辞の上の2つのSipHashの値で、独立な乱数の関数のように振る舞うなら、10^9個の状態でその確率は10^-20を下回る。`State::digest`は`State`とworkerの構造体を`..`なしで分解するので、どちらかに足したフィールドは、ハッシュに入れるまでエラーか、clippyが拒む使わない変数の警告になる。`Open`と`Sleepers`は読むための関数を通してハッシュする。`Open`の通し番号の数え手は、publishし積んだ仕事から決まるのでハッシュしない。どちらの型に足したフィールドも、手でハッシュに足す。
@@ -303,8 +306,8 @@ cargo test -p eml_steps --release --test integration -- --ignored explore::long_
 - `tsan`のジョブは、workerのスレッドの間で共有する記憶にdata raceがないことを`-Zsanitizer=thread`で確かめる。流すのは`eml_rt`の`trusted::`と、`eml_vm`の`workers::`、`signal::`、`io::`、`chan::`、`ffi::`、`ffi_abandon::`、`seat::`、`pinned::`、`eml_vm`のlibの`counters::`、`eml_io`のlibの`driver::tests::`、`eml_sched`の結合テスト (フィルタなし) の5手順で、対象は`x86_64-unknown-linux-gnu`だけである。Miriは複数のスレッドのinterleavingを網羅しないので、スレッドをまたぐ`unsafe`の核 (`eml_rt`のremote解放の経路と、`eml_vm`の起こしの語、runの表、ほかのworkerへの操作の転送、`Counter`のatomic、workerの間で共有する`CCall`と、`eml_sched`の`cells.rs`のrunの登録表とmail、workerをまたぐchannelと、`eml_io`のdriverのプールのスレッドが貸された記憶に書くファイルの仕事) は、実際に走るスレッドの上でThreadSanitizerが見る。`eml_sched`のrunそのもの (workerの欄、空きの手順の数、門と始まりの柵、workerの間の知らせ) は自分の結合テストで走り、`cells.rs`の核は`eml_vm`の結合テストの中でも走る
 - `eml_io`の`mask.rs`の単体テスト (Appleの送り直し) は、この組に入れない。ThreadSanitizerはシグナルのハンドラを自分の選ぶ後の時点で動かし、`sigwait`と`sigpending`も横取りするので、テストのハンドラが期限の中で動かないためである。送り直しは、スレッドの間で共有する記憶を持たないので、ThreadSanitizerが見るものがない
 - nightly と `-Zbuild-std` の使い方は「AddressSanitizer」と同じである。`-Zbuild-std` で std も sanitizer つきで組み直し、std の `Mutex` と `Condvar` の同期も ThreadSanitizer に見せる。組み直さない std の同期は ThreadSanitizer に見えず、正しいコードでも race と報告されうるためである。`eml_rt` と `eml_vm` の3つの手順も、この形で流す
-- 合否は終了コードで決める。`TSAN_OPTIONS=halt_on_error=1` で、警告が1件でも出たらテストのプロセスが止まる。警告は抑制せず、`suppressions` も書かない。報告が出たら、コードの不具合か、`eml_rt` の `unsafe` が前提にしている順序の誤りとして直す
-- 開発機では、buildの置き場所を`target/tsan`に分け、`--target`には「AddressSanitizer」と同じく開発機のhostのtargetを書く (「よく使うコマンド」)。CIが流すのはx86_64のLinuxだけだが、aarch64-darwinの開発機でも同じ手順で流せる
+- 合否は終了コードで決める。`TSAN_OPTIONS=halt_on_error=1` で、警告が1件でも出たらテストのプロセスが止まる。警告は抑制せず、`suppressions`も書かない。報告が出たら、コードの不具合か、`eml_rt`の`unsafe`が前提にしている順序の誤りとして直す (例外は、下の開発機の`eml_sched`の手順の1件だけである)
+- 開発機では、buildの置き場所を`target/tsan`に分け、`--target`には「AddressSanitizer」と同じく開発機のhostのtargetを書く (「よく使うコマンド」)。CIが流すのはx86_64のLinuxだけだが、aarch64-darwinの開発機でも同じ手順で流せる。aarch64-darwinの開発機では、`eml_sched`の手順を`--test-threads=1`で流す。並列に流すと、終わったスレッドの欄が使い直されるので、ThreadSanitizerは、同時に生きていなかった2つのスレッドの上の`Doorbell::ring`の`errno`の保存と戻しを報告することがある。1つずつ流せば、どのスレッドもjoinで順序が付く
 - 道具の不具合で緑にできないときは、「AddressSanitizer」と同じく、fenix と同じ日付に固めた rustup の nightly にする。それでも緑にならなければ、ジョブを外し、外したことをこの節とロードマップの「その後の項目」に書く
 
 ### 核の Miri
@@ -701,7 +704,7 @@ Core IR のテキストは `eml_core_ir::pretty` が書き、`eml_core_ir::parse
 
 CI の対象 (OS、CPU、AddressSanitizer の脚) を足して落ちたテストは、1件ずつ見てから次のどれかに分ける。前もって範囲で期待値の書き直しを許すことはしない。
 
-- コードの不具合: 直す。AddressSanitizer と ThreadSanitizer の報告はいつもこれに当たる
+- コードの不具合: 直す。AddressSanitizerとThreadSanitizerの報告はいつもこれに当たる (「ThreadSanitizer」の開発機の`eml_sched`の1件を除く)
 - 機械に依る値 (libm の最後のビットなど): 下の「印を付けずに直すもの」で直す
 - その OS にない振る舞い: 下の「Windows で流さないテスト」と同じ考えで `cfg` の印を付ける
 - 見張りの時間切れ: その runner で測り、「性能のテスト」の 10 倍の規則で見張りを延ばす

@@ -82,8 +82,8 @@ pub(crate) struct Run {
     /// 最初に記録した止まりが勝つ。
     stop: Ranked<Option<Stopped>>,
     /// workerごとの、そのworkerが止まりを記録したか。記録したworkerのループだけが、これを止める事実として読む。立てるの
-    /// はworker自身と、動いていないworker (そのスレッドが始まる前か、joinした後) では呼ぶスレッド、そして鳴らしたときに
-    /// そのworkerのwaker (`Park`のものかdriverのもの) がpanicしたスレッドである。
+    /// はworker自身と、動いていないworker (そのスレッドが始まる前か、joinした後) では呼ぶスレッド、鳴らしたときにその
+    /// workerのwaker (`Park`のものかdriverのもの) がpanicしたスレッド、そしてworker 0では、panicした監視のスレッドである。
     recorded: Box<[AtomicBool]>,
     /// workerごとの、その最後の取り出しが動くはずの知らせに会ったか (`Run::last_pass`)。
     left: Box<[AtomicBool]>,

@@ -7,7 +7,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 use std::time::Duration;
 
-use eml_rt::{Control, Ctx, IoDriver, Mode, Word};
+use eml_rt::{Control, Ctx, IoDriver, Mode, Stop, Word};
 
 use crate::cells::{self, CellRef, Here, IoWork, Runnable, Shared};
 use crate::driver::{RunClock, ceil_ms, floor_ms};
@@ -573,26 +573,44 @@ impl<P: Policy> WorkerCore<P> {
     }
 
     /// 自分の区画で、期限が切り捨てた今までのタイマーを、期限の順、同じ期限なら登録の順に外す。眠っていたタスクの再開
-    /// を`out`に積み、操作の待ちの期限ではdriverに取り消しを頼む。区画にタイマーがなければ時計を読まない
-    /// (docs/spec/runtime.mdの「時計」)。
+    /// を`out`に積み、操作の待ちの期限ではdriverに取り消しを頼む。区画にタイマーがなければ時計を読まない。同じ登録表の
+    /// 区間で、待ち手の列の今の形を見張りの語に写し、聞く者のいなかったシグナルを読む。予定のシグナルはどの集める地点でも
+    /// 満ちうるので、聞く者のいなかったシグナルが止まりになるのはここだけである (docs/spec/runtime.mdの「時計」
+    /// 「シグナルと監視のスレッド」)。
     fn expire(&self, out: &mut Vec<Runnable>) -> Result<(), RunFault> {
-        if self.own_deadline().is_none() {
-            return Ok(());
-        }
-        let now = self.now_floor()?;
+        // 時計は登録表の区間の前に読むので、渡されたdriverの`now`は登録表のlockの下で動かない
+        let now = match self.own_deadline() {
+            Some(_) => Some(self.now_floor()?),
+            None => None,
+        };
         let mut work = IoWork::default();
-        {
+        let unheard = {
             // SAFETY: `Here`は`cells`の関数にだけ渡す (SM-7)。
             let here = unsafe { self.here() };
             let mut registry = rank::registry(self.shared());
-            let mut woken = Vec::new();
-            registry.expire(now, self.index as usize, &here, &mut woken, &mut work)?;
-            registry.route(&mut woken, &here, out)?;
-        }
+            if let Some(now) = now {
+                let mut woken = Vec::new();
+                registry.expire(now, self.index as usize, &here, &mut woken, &mut work)?;
+                registry.route(&mut woken, &here, out)?;
+            }
+            registry.watch(&self.control);
+            registry.unheard
+        };
         // 取り消しを積むのは、その操作のhostであるこのworkerだけである。ほかのhostへの取り消しは`CancelIo`で送った
         let mut hosting = self.hosting()?;
         work.cancel_on(hosting.driver(&self.run, self.index, false)?)?;
-        Ok(())
+        match unheard {
+            0 => Ok(()),
+            bits => {
+                let stop = unheard_stop(bits);
+                // workerはビットを立てる前に止まりを記録する。ビットが起こすほかのworkerはその記録を読むので、記録される
+                // のはシグナルを見つけたworkerである
+                self.run
+                    .record(self.index, Cause::Fault(RunFault::Stopped(stop)));
+                raise_unheard(&self.control, bits);
+                Err(RunFault::Stopped(stop))
+            }
+        }
     }
 
     /// runの終わりの静止。このworkerのdriverを静止させ、返した完了を記録に置き、保留が残ればそれを書く。
@@ -630,6 +648,27 @@ impl<P: Policy> WorkerCore<P> {
     pub(crate) fn at(&self, point: Point) {
         rank::unlocked();
         self.policy.at(self.index, point);
+    }
+}
+
+/// 聞く者のいなかったシグナル`bits`の止まり。`INTERRUPT`があれば`Interrupted`、なければ`Terminated`である
+/// (docs/spec/runtime.mdの「シグナルと監視のスレッド」)。
+fn unheard_stop(bits: u32) -> Stop {
+    if bits & Control::INTERRUPT != 0 {
+        Stop::Interrupted
+    } else {
+        Stop::Terminated
+    }
+}
+
+/// 聞く者のいなかったシグナル`bits`を、すべてのworkerの止める語に立てる。ほかのworkerも止まり、`eml run`のシグナルの
+/// ハンドラは同じ種類の2回目のシグナルでプロセスを終える (docs/spec/runtime.mdの「シグナルと監視のスレッド」)。
+fn raise_unheard(control: &Control, bits: u32) {
+    if bits & Control::TERMINATE != 0 {
+        control.terminate();
+    }
+    if bits & Control::INTERRUPT != 0 {
+        control.interrupt();
     }
 }
 

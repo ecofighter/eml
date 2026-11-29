@@ -174,14 +174,26 @@ fn ended(seat: Seat, path: Path) -> Ended {
         Seat::Separate => 1,
     };
     let control = control(n);
-    // 止めるビットは、もう1つのworkerが眠った後にだけ立てる。そこに届くのはrunを終わらせる出来事の起こしだけなので、
-    // ビットを記録するのはworker 0だけである
+    // 止めるビットは、もう1つのworkerが眠った後にだけ立てる。そこにはrunを終わらせる出来事の起こしも、止めるビットに対する
+    // 監視のスレッドの`wake_all`も届くので、下の待たせがworker 0をビットを記録するworkerにする
     let asleep = Latch::default();
+    let slept = AtomicBool::new(false);
+    let worker_0_left = Latch::default();
+    // 止めるビットに対する監視のスレッドの`wake_all`は、worker 0が止まりを記録する前に、タスクの欄のworkerを起こしうる。
+    // そのためそのworkerは、眠った後、worker 0がループを出るまで次の地点で待たされる
     let hook = Hook::new(|k, point| {
-        if path == Path::AStopBit
-            && (k, point) == (TASK_SLOT, Point::Kernel(Label::Idle(Idle::Sleep)))
-        {
-            asleep.open();
+        if path != Path::AStopBit {
+            return;
+        }
+        match (k, point) {
+            (TASK_SLOT, Point::Kernel(Label::Idle(Idle::Sleep)))
+                if !slept.swap(true, Ordering::SeqCst) =>
+            {
+                asleep.open();
+            }
+            (TASK_SLOT, _) if slept.load(Ordering::SeqCst) => worker_0_left.wait(),
+            (0, Point::Shell(ShellPoint::Leave)) => worker_0_left.open(),
+            _ => {}
         }
     });
     let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| -> Result<(), Halt> {

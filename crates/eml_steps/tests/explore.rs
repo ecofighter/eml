@@ -28,6 +28,10 @@ struct Bound {
     /// `looks`: モデルは何も見つけない`Inbox`を持つ。項目の後と、相手が知らせを取った後に送りの`NOTICE`が立ったときで
     /// ある。ループが偽の事実で始まるのは、どの境界でも同じである。
     looks: bool,
+    /// `relay_all`: 中継はすべてのworkerに`NOTICE`を立ててすべてのworkerを起こし、メインのworkerのほかのどのworkerの
+    /// `Inbox`もmailを取り、取ったworkerが待ち手の持ち主へ届ける。下ろせば、中継はworker 0だけを起こし、mailを取るのも
+    /// worker 0だけである (docs/implementation/testing.mdの「`eml_steps`の検証」)。
+    relay_all: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -150,6 +154,8 @@ struct State {
     timer: Option<usize>,
     ops: Option<usize>,
     waiters: bool,
+    /// 待ち手の源を上げた項目のworker。中継したmailを取ったworkerは、そこへ届ける。
+    owner: u8,
     raised: u8,
     holds: bool,
     event: bool,
@@ -245,6 +251,7 @@ impl State {
             timer: None,
             ops: None,
             waiters: false,
+            owner: 0,
             raised: 0,
             holds: false,
             event: b.main,
@@ -273,6 +280,7 @@ impl State {
             timer,
             ops,
             waiters,
+            owner,
             raised,
             holds,
             event,
@@ -323,7 +331,7 @@ impl State {
             }
             i.hash(&mut h);
             (running, sleepers, searching).hash(&mut h);
-            (jobs, published, timer, ops, waiters).hash(&mut h);
+            (jobs, published, timer, ops, waiters, owner).hash(&mut h);
             (raised, holds, event, mail, notice).hash(&mut h);
             (relay, root, closed, stop, stopped, owed).hash(&mut h);
             *half = h.finish();
@@ -638,18 +646,31 @@ impl Explorer<'_> {
             self.worker(s, k)?;
         }
         self.party = s.w.len() as u8;
+        // 監視のスレッドの中継は2つの遷移である: mailとすべてのworkerの`NOTICE`、次にすべてのworkerの起こし
+        // (docs/spec/runtime.mdの「シグナルと監視のスレッド」)
         if s.waiters && !s.relay {
             let mut t = s.clone();
             t.waiters = false;
             t.mail = true;
             t.notice = true;
+            if self.b.relay_all {
+                for w in t.w[1..].iter_mut().filter(|w| w.ctl != Ctl::Gone) {
+                    w.empty = true;
+                }
+            }
             t.relay = true;
             self.push(t);
         }
         if s.relay {
             let mut t = s.clone();
             t.relay = false;
-            t.wake(0);
+            if self.b.relay_all {
+                for k in 0..t.w.len() {
+                    t.wake(k);
+                }
+            } else {
+                t.wake(0);
+            }
             self.push(t);
         }
         Ok(())
@@ -855,9 +876,16 @@ impl Explorer<'_> {
                 w.ready += w.places;
                 w.places = 0;
                 if k == 0 {
-                    w.ready += u8::from(t.mail);
-                    t.mail = false;
                     t.notice = false;
+                }
+                // メインのworkerのほかのどのworkerの`Inbox`もmailを取り、取ったworkerが待ち手の持ち主へ届ける
+                if t.mail && !main && (self.b.relay_all || k == 0) {
+                    t.mail = false;
+                    if self.b.relay_all {
+                        t.deliver(usize::from(t.owner), k, self.b.looks);
+                    } else {
+                        t.w[k].ready += 1;
+                    }
                 }
                 let w = &mut t.w[k];
                 w.empty = false;
@@ -959,7 +987,12 @@ impl Explorer<'_> {
                 match raise {
                     0 => t.timer = Some(k),
                     1 => t.ops = Some(k),
-                    _ => t.waiters = true,
+                    _ => {
+                        t.waiters = true;
+                        if b.relay_all {
+                            t.owner = k as u8;
+                        }
+                    }
                 }
                 self.push(t);
             }
@@ -1647,6 +1680,7 @@ fn bound(workers: usize, main: bool, publishes: u8, sources: u8) -> Bound {
         stop: false,
         kinds: None,
         looks: true,
+        relay_all: true,
     }
 }
 
@@ -1668,7 +1702,7 @@ fn breadth(b: Bound) -> usize {
 
 #[test]
 fn two_workers_with_every_source_virtual() {
-    assert_eq!(breadth(bound(2, false, 0, EVERY)), 27_860);
+    assert_eq!(breadth(bound(2, false, 0, EVERY)), 110_279);
 }
 
 #[test]
@@ -1677,7 +1711,7 @@ fn two_workers_with_every_source_real() {
         virtual_clock: false,
         ..bound(2, false, 0, EVERY)
     };
-    assert_eq!(breadth(b), 34_567);
+    assert_eq!(breadth(b), 122_758);
 }
 
 #[test]
@@ -1864,7 +1898,16 @@ fn exhaustive(rows: &[Bound], virtual_clock: bool, first: Option<Kind>) -> Vec<u
 fn plain(workers: usize, main: bool, publishes: u8, sources: u8) -> Bound {
     Bound {
         looks: false,
+        relay_all: false,
         ..bound(workers, main, publishes, sources)
+    }
+}
+
+/// 中継がworker 0だけを起こす、境界`b`。
+fn worker_0_relay(b: Bound) -> Bound {
+    Bound {
+        relay_all: false,
+        ..b
     }
 }
 
@@ -1877,7 +1920,7 @@ fn three_by_three() -> Vec<Bound> {
 }
 
 fn three_by_three_looking() -> Vec<Bound> {
-    vec![bound(3, false, 3, NONE)]
+    vec![worker_0_relay(bound(3, false, 3, NONE))]
 }
 
 fn three_by_three_stopping() -> Vec<Bound> {
@@ -1916,10 +1959,10 @@ fn main_with_every_source() -> Vec<Bound> {
 /// 何も見つけない`Inbox`を、ほかの網羅の行より小さい境界で探す行。
 fn inbox_finds_nothing() -> Vec<Bound> {
     vec![
-        bound(3, false, 2, NONE),
-        stopping(bound(3, false, 2, NONE)),
-        bound(2, false, 2, EVERY),
-        bound(2, true, 0, EVERY),
+        worker_0_relay(bound(3, false, 2, NONE)),
+        worker_0_relay(stopping(bound(3, false, 2, NONE))),
+        worker_0_relay(bound(2, false, 2, EVERY)),
+        worker_0_relay(bound(2, true, 0, EVERY)),
     ]
 }
 
@@ -1929,7 +1972,40 @@ fn inbox_finds_nothing() -> Vec<Bound> {
 fn exhaustive_the_end_stays_reachable() {
     assert_eq!(
         both_clocks(bound(2, false, 1, EVERY)),
-        [1_107_557, 1_307_080]
+        [3_180_557, 3_332_662]
+    );
+}
+
+/// すべてのworkerを起こす中継を小さい境界で探す行。3つの取る側と、メインのworkerの横の2つの取る側で、源はシグナルの
+/// 待ちと根だけである。
+fn the_relay_wakes_every_worker() -> Vec<Bound> {
+    vec![
+        Bound {
+            relay_all: true,
+            ..plain(3, false, 0, WAITERS | ROOT)
+        },
+        Bound {
+            relay_all: true,
+            ..plain(2, true, 0, WAITERS | ROOT)
+        },
+    ]
+}
+
+#[test]
+#[ignore = "exhaustive"]
+fn exhaustive_the_relay_wakes_every_worker_virtual() {
+    assert_eq!(
+        exhaustive(&the_relay_wakes_every_worker(), true, None),
+        [1_858_433, 1_838_202]
+    );
+}
+
+#[test]
+#[ignore = "exhaustive"]
+fn exhaustive_the_relay_wakes_every_worker_real() {
+    assert_eq!(
+        exhaustive(&the_relay_wakes_every_worker(), false, None),
+        [1_932_842, 1_908_185]
     );
 }
 
@@ -1938,7 +2014,7 @@ fn exhaustive_the_end_stays_reachable() {
 #[ignore = "long"]
 fn long_the_main_worker_keeps_progress() {
     assert_eq!(
-        both_clocks(bound(2, true, 0, EVERY)),
+        both_clocks(worker_0_relay(bound(2, true, 0, EVERY))),
         [7_131_850, 4_508_640]
     );
 }

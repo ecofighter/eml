@@ -14,10 +14,12 @@ use eml_rt::{Control, HostRef, IoDriver, IoWaker, Owners};
 use crate::cells::{self, CellFault};
 use crate::config::{RunConfig, Seat};
 use crate::core::WorkerCore;
+use crate::doorbell::Doorbell;
 use crate::drive::{Loop, drive};
 use crate::driver::{self, MaskGuard, RunClock};
 use crate::error::{KEPT_PENDING, RunFault};
 use crate::exec::{Env, Exec, Halt, Place, Workers};
+use crate::monitor::{self, Watch};
 use crate::park::{DefaultPark, Park};
 use crate::policy::{Point, ShellPoint};
 use crate::rank::{self, Ranked};
@@ -101,6 +103,8 @@ struct Shell<'s> {
     arrived: Ranked<usize>,
     barrier_ring: Condvar,
     settled: Ranked<Option<Settled>>,
+    /// runが監視のスレッドを持つなら、それと、それを止める側が分け合うもの。
+    monitor: Option<Arc<Watch>>,
 }
 
 /// 始めたworkerのスレッド。`Retired`を返すか、門が始めないと言ったときは何も返さない。
@@ -113,6 +117,32 @@ struct Joins<'scope, R> {
     retired: RefCell<Vec<(Place, ManuallyDrop<R>)>>,
     /// 分かれた席のrunで、runの間の呼ぶスレッドの2つのシグナルの塞ぎ。落とすと前の塞ぎに戻る。
     mask: RefCell<Option<MaskGuard>>,
+    monitor: RefCell<Option<Monitor<'scope>>>,
+}
+
+/// 始めた監視のスレッド。joinする前に落としたときも止めるので、`thread::scope`がそれを待ち続けることはない。
+struct Monitor<'scope> {
+    watch: Arc<Watch>,
+    control: &'scope Control,
+    thread: Option<ScopedJoinHandle<'scope, ()>>,
+}
+
+impl Monitor<'_> {
+    /// 監視のスレッドを止める。その前に見張りの語に0を書き、保留のシグナルを取るので、workerをjoinした後なら、
+    /// 終わったrunのためにシグナルが保留のまま残ることはない (docs/spec/runtime.mdの「シグナルと監視のスレッド」)。
+    fn stop(&self, thread: &ScopedJoinHandle<'_, ()>) {
+        self.control.set_watched(0);
+        self.control.take_pending();
+        self.watch.stop(thread.thread());
+    }
+}
+
+impl Drop for Monitor<'_> {
+    fn drop(&mut self) {
+        if let Some(thread) = &self.thread {
+            self.stop(thread);
+        }
+    }
 }
 
 /// メインのworkerのループが取るまでの、その`Park`。届くのは呼ぶスレッドだけである。
@@ -180,27 +210,34 @@ pub unsafe fn run<W: Workers>(workers: &W, start: Start<'_>) -> Outcome<W::Retir
         Some(_) => RunClock::Injected,
         None => config.clock.start(),
     };
+    // OSのシグナルを待つタスクへ中継するのは、本物の時計のrunだけである。テストのdriverと渡されたdriverのrunでは、見張り
+    // の語は0のままで、OSのシグナルは既定の動きをする (docs/spec/runtime.mdの「シグナルと監視のスレッド」)
+    let relays = matches!(clock, RunClock::Real { .. });
     let io = (clock, config.sched.seed(), config.job_budget);
     let (shell, parking, waker) = match park {
         None => (
-            Shell::new(control, n, io, config.seat, None),
+            Shell::new(control, n, io, config.seat, None, &config.doorbell),
             RefCell::new(None),
             None,
         ),
         Some((park, waker)) => (
-            Shell::new(control, n, io, config.seat, waker.clone()),
+            Shell::new(control, n, io, config.seat, waker.clone(), &config.doorbell),
             RefCell::new(Some(park)),
             waker,
         ),
     };
     // 予定は最初の項の前に、どのタイマーよりも先に載せるので、同じ期限ではプログラムのタイマーより先に満ちる
     // (docs/spec/runtime.mdの「時計」)
-    rank::registry(shell.run.shared()).schedule_signals(
-        config
-            .signals
-            .iter()
-            .map(|signal| (signal.at_ms, signal.signal.bit())),
-    );
+    {
+        let mut registry = rank::registry(shell.run.shared());
+        registry.schedule_signals(
+            config
+                .signals
+                .iter()
+                .map(|signal| (signal.at_ms, signal.signal.bit())),
+        );
+        registry.relay = relays;
+    }
     let injected = RefCell::new(injected);
     // SAFETY: この関数の`# Safety`による。ここは呼ぶスレッドである。
     let mut outcome = thread::scope(|scope| unsafe {
@@ -291,6 +328,7 @@ unsafe fn calling_thread<'scope, 'env, W: Workers>(
         handles: RefCell::new(Vec::new()),
         retired: RefCell::new(Vec::new()),
         mask: RefCell::new(None),
+        monitor: RefCell::new(None),
     };
     let started = catch(|| {
         // SAFETY: この関数の`# Safety`による。
@@ -323,10 +361,11 @@ unsafe fn calling_thread<'scope, 'env, W: Workers>(
     outcome(settled, k, Some((place, retired)), joins, &shell.run)
 }
 
-/// 呼ぶスレッドのほかの、runのすべてのスレッドを門の後ろで始める。分かれた席ではworker 0、次にworker 1..N-1で、それぞれ
-/// に名前とスタックの大きさを付ける。分かれた席のrunのworker 0は、呼ぶスレッドが2つのシグナルを塞ぐ前に始めるので、それ
-/// らを塞がない。その後で呼ぶスレッドはrunの残りの間それらを塞ぎ、worker 1..N-1は自分で塞ぐ。始められなかったら、その理
-/// 由を記録し、「始めない」で門を開いてfalseを返す。
+/// 呼ぶスレッドのほかの、runのすべてのスレッドを門の後ろで始める。分かれた席ではworker 0、次にworker 1..N-1、そして
+/// runが持つなら監視のスレッドで、それぞれに名前とスタックの大きさを付ける。分かれた席のrunのworker 0は、呼ぶスレッドが
+/// 2つのシグナルを塞ぐ前に始めるので、それらを塞がない。その後で呼ぶスレッドはrunの残りの間それらを塞ぎ、worker 1..N-1と
+/// 監視のスレッドは自分で塞ぐ。始められなかったら、その理由を記録し、「始めない」で門を開いてfalseを返す。始められない
+/// 監視のスレッドの理由は、worker 0に記録する。
 ///
 /// # Safety
 /// `run`と同じ。
@@ -358,18 +397,48 @@ unsafe fn start_threads<'scope, 'env, W: Workers>(
                     *joins.mask.borrow_mut() = Some(driver::mask_calling_thread());
                 }
             }
-            Err(error) => {
-                shell.run.record(
-                    k,
-                    Cause::Fault(RunFault::Driver(format!("cannot start a thread: {error}"))),
-                );
-                shell.open_gate(false);
-                return false;
+            Err(error) => return shell.cannot_start(k, error),
+        }
+    }
+    if let Some(watch) = &shell.monitor {
+        let builder = Builder::new()
+            .name("eml-monitor".to_string())
+            .stack_size(monitor::STACK);
+        match driver::spawn_masked(scope, builder, move || watched(shell)) {
+            Ok(thread) => {
+                *joins.monitor.borrow_mut() = Some(Monitor {
+                    watch: watch.clone(),
+                    control: shell.control,
+                    thread: Some(thread),
+                })
             }
+            Err(error) => return shell.cannot_start(0, error),
         }
     }
     shell.open_gate(true);
     true
+}
+
+/// 監視のスレッドの根元。門で待ち、runが始まれば止められるまで見張る。門の待ちか見張りがpanicしたら、それをworker 0に
+/// 記録してすべてのworkerを起こすので、worker 0は次の手順で、`wait_join`で待っていればそのjoinが戻った後で、ループを出て
+/// runを終える。監視のスレッドのないrunが眠ることはない (docs/spec/runtime.mdの「シグナルと監視のスレッド」)。
+fn watched(shell: &Shell<'_>) {
+    let Some(watch) = &shell.monitor else {
+        return;
+    };
+    let watched = match catch(|| shell.gate()) {
+        Some(false) => return,
+        Some(true) => catch(|| watch.watch(shell.control, &shell.run)),
+        None => None,
+    };
+    if watched.is_none() {
+        let _ = catch(|| {
+            // 記録は起こすより前に行う。起こしの区間の後にparkするworker 0は記録を読み、その前にparkしたworker 0は起こさ
+            // れる
+            shell.run.record(0, PANICKED);
+            shell.run.wake_all();
+        });
+    }
 }
 
 /// 始まらなかったrun。門は始めないと言い、始めたスレッドをすべてjoinし、どのfactoryも動かないまま`finish`がrunを終える
@@ -583,6 +652,7 @@ impl<'s> Shell<'s> {
         (clock, seed, job_budget): (RunClock, Option<u64>, std::time::Duration),
         seat: Seat,
         waker: Option<Arc<dyn IoWaker>>,
+        doorbell: &Option<Arc<Doorbell>>,
     ) -> Shell<'s> {
         let run = match seat {
             Seat::Merged => Run::new(control.clone(), n, clock),
@@ -590,6 +660,10 @@ impl<'s> Shell<'s> {
         }
         .with_io(seed, job_budget);
         let workers = run.workers() as usize;
+        // 監視のスレッドのないrunは、仮想の時計でworkerが1つの、合わせた席のrunだけである。そのworker 0は、外から止めるビッ
+        // トが届きうる間に眠ることがない (docs/spec/runtime.mdの「シグナルと監視のスレッド」)
+        let monitor =
+            (workers >= 2 || !run.virtual_clock()).then(|| Arc::new(Watch::new(doorbell.clone())));
         Shell {
             control,
             run: Arc::new(run),
@@ -602,6 +676,7 @@ impl<'s> Shell<'s> {
             arrived: Ranked::new(0),
             barrier_ring: Condvar::new(),
             settled: Ranked::new(None),
+            monitor,
         }
     }
 
@@ -646,17 +721,32 @@ impl<'s> Shell<'s> {
     }
 
     fn wait_gate(&self, k: u32) -> bool {
-        let mut gate = self.gate.hold();
-        let start = loop {
-            match *gate {
-                Some(start) => break start,
-                None => gate.wait(&self.gate_ring),
-            }
-        };
+        let start = self.gate();
         if start && k != 0 {
             self.started.fetch_add(1, Ordering::Relaxed);
         }
         start
+    }
+
+    /// 門が開くまで待ち、始めるかどうかを返す。
+    fn gate(&self) -> bool {
+        let mut gate = self.gate.hold();
+        loop {
+            match *gate {
+                Some(start) => return start,
+                None => gate.wait(&self.gate_ring),
+            }
+        }
+    }
+
+    /// スレッドを始められなかった。その理由をworker `k`に記録し、「始めない」で門を開く。falseを返す。
+    fn cannot_start(&self, k: u32, error: io::Error) -> bool {
+        self.run.record(
+            k,
+            Cause::Fault(RunFault::Driver(format!("cannot start a thread: {error}"))),
+        );
+        self.open_gate(false);
+        false
     }
 
     /// worker `k`のcallbackが始まった。runのすべてのworkerが着くか`run`を呼ばずに去るまで始まりの柵で待つので、すべての
@@ -846,6 +936,17 @@ impl<R> Joins<'_, R> {
                     forget_payload(payload);
                     shell.run.record(k, PANICKED);
                 }
+            }
+        }
+        // 監視のスレッドは、すべてのworkerが去った後に止める。最後の集める地点の後に保留になったシグナルは、runが終わること
+        // で消費する (docs/spec/runtime.mdの「シグナルと監視のスレッド」)
+        if let Some(mut monitor) = self.monitor.take()
+            && let Some(thread) = monitor.thread.take()
+        {
+            monitor.stop(&thread);
+            if let Err(payload) = thread.join() {
+                forget_payload(payload);
+                shell.run.record(0, PANICKED);
             }
         }
     }

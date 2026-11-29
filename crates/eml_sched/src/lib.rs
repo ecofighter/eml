@@ -13,6 +13,7 @@ pub mod fork;
 mod hosting;
 mod idle;
 pub mod job;
+mod monitor;
 pub mod park;
 pub mod policy;
 mod rank;
