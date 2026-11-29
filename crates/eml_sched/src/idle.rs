@@ -20,7 +20,8 @@ pub(crate) enum Verdict {
     /// ループに戻る。止まりを記録したなら、ループはそれを次の手順で読む。
     Again,
     /// 走査がworker `from`の一覧から`job`を取った。ループは次にそれを動かす。
-    Took { job: Job, from: u32 },
+    /// `serial`は、その一覧での仕事の通し番号である。
+    Took { job: Job, from: u32, serial: u64 },
 }
 
 /// worker 0の判定の終わり方。
@@ -125,7 +126,7 @@ pub(crate) fn idle<P: Policy>(core: &mut WorkerCore<P>, scope: Option<CellRef>) 
             IdleEffect::Sleep => seen.other = run.sleep(k),
             IdleEffect::Work => {
                 break match (taken.take(), closed) {
-                    (Some((job, from)), _) => Verdict::Took { job, from },
+                    (Some((job, from, serial)), _) => Verdict::Took { job, from, serial },
                     (None, true) => Verdict::RootClosed,
                     (None, false) => Verdict::Again,
                 };
@@ -224,6 +225,7 @@ pub(crate) fn publish<P: Policy>(core: &mut WorkerCore<P>, job: Job) -> Result<u
             IdleEffect::Push => {
                 let job = job.take().expect("a publish pushes once");
                 serial = match job.done {
+                    Done::Join { .. } => run.list(k, |open| open.push_join(job)),
                     Done::Cell(_) => {
                         core.set_own(true);
                         run.list(k, |open| open.push_cell(job))
@@ -259,18 +261,19 @@ pub(crate) fn detached<P: Policy>(core: &mut WorkerCore<P>) -> Option<Job> {
 }
 
 /// ループの`Foreign`。空きの手順の`Scan`と同じく、仕事のある最初のほかのworkerの一覧の最も古い仕事を取る。
-pub(crate) fn foreign<P: Policy>(core: &mut WorkerCore<P>) -> Option<(Job, u32)> {
+pub(crate) fn foreign<P: Policy>(core: &mut WorkerCore<P>) -> Option<(Job, u32, u64)> {
     let run = core.run().clone();
     scan(core, &run)
 }
 
 /// 次の始めの欄から、ほかのすべてのworkerの一覧をそれぞれその欄の1つの区間で1回ずつ訪れ、仕事のある最初の一覧の最も古い
 /// 仕事を取る。取ったものは`claims`に数える。
-fn scan<P: Policy>(core: &mut WorkerCore<P>, run: &Run) -> Option<(Job, u32)> {
+/// 仕事は、それを持っていた一覧のworkerと、そこでの通し番号とともに返る。
+fn scan<P: Policy>(core: &mut WorkerCore<P>, run: &Run) -> Option<(Job, u32, u64)> {
     for from in core.victims() {
-        if let Some(job) = run.list(from, |open| open.take_oldest()) {
+        if let Some((serial, job)) = run.list(from, |open| open.take_oldest()) {
             run.claimed();
-            return Some((job, from));
+            return Some((job, from, serial));
         }
     }
     None

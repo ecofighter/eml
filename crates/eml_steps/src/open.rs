@@ -199,7 +199,8 @@ impl<J> Open<J> {
         }
     }
 
-    pub fn take_oldest(&mut self) -> (r: Option<J>)
+    /// 2つの列の頭のうち通し番号の小さい方を、その通し番号とともに取る。
+    pub fn take_oldest(&mut self) -> (r: Option<(u64, J)>)
         requires
             old(self).wf(),
         ensures
@@ -209,7 +210,7 @@ impl<J> Open<J> {
                 Some(j) => {
                     ||| {
                         &&& old(self).joins().len() > 0
-                        &&& old(self).joins()[0].1 == j
+                        &&& old(self).joins()[0] == j
                         &&& old(self).cells().len() == 0 || old(self).joins()[0].0 < old(
                             self,
                         ).cells()[0].0
@@ -221,7 +222,7 @@ impl<J> Open<J> {
                     }
                     ||| {
                         &&& old(self).cells().len() > 0
-                        &&& old(self).cells()[0].1 == j
+                        &&& old(self).cells()[0] == j
                         &&& old(self).joins().len() == 0 || old(self).cells()[0].0 <= old(
                             self,
                         ).joins()[0].0
@@ -253,15 +254,9 @@ impl<J> Open<J> {
             self.joins[0].0 < self.cells[0].0
         };
         if from_joins {
-            match self.joins.pop_front() {
-                Some((_, j)) => Some(j),
-                None => None,
-            }
+            self.joins.pop_front()
         } else {
-            match self.cells.pop_front() {
-                Some((_, j)) => Some(j),
-                None => None,
-            }
+            self.cells.pop_front()
         }
     }
 
@@ -386,14 +381,14 @@ mod tests {
     #[test]
     fn the_oldest_of_both_lists_is_taken_first() {
         let mut open = Open::new();
-        open.push_join('a').unwrap();
-        open.push_cell('b').unwrap();
-        open.push_cell('c').unwrap();
-        open.push_join('d').unwrap();
-        assert_eq!(open.take_oldest(), Some('a'));
-        assert_eq!(open.take_oldest(), Some('b'));
-        assert_eq!(open.take_oldest(), Some('c'));
-        assert_eq!(open.take_oldest(), Some('d'));
+        let a = open.push_join('a').unwrap();
+        let b = open.push_cell('b').unwrap();
+        let c = open.push_cell('c').unwrap();
+        let d = open.push_join('d').unwrap();
+        assert_eq!(open.take_oldest(), Some((a, 'a')));
+        assert_eq!(open.take_oldest(), Some((b, 'b')));
+        assert_eq!(open.take_oldest(), Some((c, 'c')));
+        assert_eq!(open.take_oldest(), Some((d, 'd')));
         assert_eq!(open.take_oldest(), None);
     }
 
@@ -407,7 +402,7 @@ mod tests {
         assert_eq!(open.len(), 3);
         open.take_detached();
         assert_eq!(open.len(), 2);
-        open.take_oldest();
+        assert_eq!(open.take_oldest(), Some((0, 1)));
         assert_eq!(open.len(), 1);
     }
 }

@@ -74,6 +74,7 @@ fn each_kernel_function_has_one_caller_module() {
         ("push_cell(", &["idle.rs"]),
         ("take_oldest(", &["idle.rs"]),
         ("take_detached(", &["idle.rs"]),
+        ("take_own(", &["fork.rs"]),
         ("newest_join(", &["fork.rs"]),
         ("limit::", &[]),
     ];
@@ -1040,5 +1041,83 @@ fn the_pending_methods_are_one_catch() {
         forbidden(body_of(&main, "panicked")),
         Vec::<String>::new(),
         "({RUNTIME})"
+    );
+}
+
+/// 取られた仕事を閉じるとき、`run_item`は、終わりに印を付けて送る`deliver`の前に`close` (workerの自分のIDへの切り替えと
+/// `reclaim_if_due`) を呼び、`close`は切り替えの後に解放を取り込む。`eml_sched`で`deliver`を呼ぶ所は1つで、
+/// `fork::send_back`を呼ぶのは`deliver`だけである。メソッドの`deliver`は別のものである (docs/spec/runtime.mdの「`par`の
+/// forkとjoin」)。
+#[test]
+fn the_close_precedes_the_delivery() {
+    let drive = code_of(&new_files(), "drive.rs");
+    let body = body_of(&drive, "run_item");
+    let close = body
+        .find("close(core,ctx,home);")
+        .expect("run_item closes the item");
+    let deliver = body.find("deliver(").expect("run_item delivers the end");
+    assert!(
+        close < deliver,
+        "run_item delivers before it closes ({RUNTIME})"
+    );
+    let close = body_of(&drive, "close");
+    let switch = close
+        .find("switch_task(Word::UNIT,home,0)")
+        .expect("close switches to the worker's own ID");
+    let reclaim = close
+        .find(".reclaim_if_due(")
+        .expect("close takes in the frees");
+    assert!(
+        switch < reclaim,
+        "close takes in the frees before it switches back ({RUNTIME})"
+    );
+    let calls = |pattern: &str| {
+        sources("eml_sched")
+            .iter()
+            .map(|source| {
+                let code = &source.code;
+                let n = code
+                    .match_indices(pattern)
+                    .filter(|&(at, _)| {
+                        let before = &code[..at];
+                        !before
+                            .chars()
+                            .next_back()
+                            .is_some_and(|c| is_ident(c) || c == '.')
+                            && !before.ends_with("fn ")
+                    })
+                    .count();
+                (source.path.clone(), n)
+            })
+            .filter(|&(_, n)| n > 0)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        calls("deliver("),
+        [("drive.rs".to_string(), 1)],
+        "deliver is called once, in run_item ({RUNTIME})"
+    );
+    assert_eq!(
+        calls("send_back("),
+        [("drive.rs".to_string(), 1)],
+        "send_back is called once, in drive.rs ({RUNTIME})"
+    );
+    assert_eq!(count(body_of(&drive, "deliver"), "send_back(", false), 1);
+}
+
+/// `join`は、右の値を移し戻す前に解放を取り込み、子のIDを退かせる前にそれを移し戻す (docs/spec/runtime.mdの「`par`の
+/// forkとjoin」)。
+#[test]
+fn join_takes_in_before_it_moves_back() {
+    let fork = code_of(&new_files(), "fork.rs");
+    let body = body_of(&fork, "join");
+    let at = |call: &str| {
+        body.find(call)
+            .unwrap_or_else(|| panic!("join calls {call} ({RUNTIME})"))
+    };
+    assert!(
+        at(".reclaim_if_due(") < at(".transfer_back(")
+            && at(".transfer_back(") < at(".retire_worker("),
+        "join does not take in, move back and retire in that order ({RUNTIME})"
     );
 }

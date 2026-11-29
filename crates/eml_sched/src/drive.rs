@@ -11,6 +11,7 @@ use crate::cells::{self, CellRef};
 use crate::core::WorkerCore;
 use crate::error::RunFault;
 use crate::exec::{Exec, Halt};
+use crate::fork;
 use crate::idle::{self, Verdict};
 use crate::job::{Done, Item, Root};
 use crate::policy::{Point, Policy};
@@ -151,6 +152,8 @@ unsafe fn perform<E: Exec>(
 ) -> Flow {
     // SAFETY: `drive`の`# Safety`による。`at`は借用を残さない (SM-5)。
     unsafe { E::with(this, |core, _| core.at(Point::Kernel(Label::Loop(step)))) };
+    // 取った仕事の、それがあった一覧での通し番号。`take_detached`が返すのはセルの仕事だけで、それには要らない
+    let mut serial = None;
     let (item, current) = match step {
         Step::Stop => {
             // SAFETY: `drive`の`# Safety`による (SM-5)。
@@ -165,7 +168,7 @@ unsafe fn perform<E: Exec>(
         }
         Step::Root(plan::Root::Main) => {
             // SAFETY: `drive`の`# Safety`による。
-            let result = unsafe { run_item(this, k, home, Item::Root(Root::Main), NO_CELL) };
+            let result = unsafe { run_item(this, k, home, Item::Root(Root::Main), NO_CELL, None) };
             // `main`が根のスコープを置かなかったrunは、`main`で終わる
             // SAFETY: `drive`の`# Safety`による (SM-5)。
             pass.scope = unsafe { E::with(this, |core, _| core.root()) };
@@ -237,7 +240,10 @@ unsafe fn perform<E: Exec>(
             pass.foreign = true;
             // SAFETY: `drive`の`# Safety`による (SM-5)。
             match unsafe { E::with(this, |core, _| idle::foreign(core)) } {
-                Some((job, from)) => (Item::Job(job), JOB_TAG | u64::from(from)),
+                Some((job, from, taken)) => {
+                    serial = Some(taken);
+                    (Item::Job(job), JOB_TAG | u64::from(from))
+                }
                 None => return Flow::Next,
             }
         }
@@ -256,12 +262,19 @@ unsafe fn perform<E: Exec>(
                     return Flow::Next;
                 }
                 Verdict::Again => return Flow::Next,
-                Verdict::Took { job, from } => (Item::Job(job), JOB_TAG | u64::from(from)),
+                Verdict::Took {
+                    job,
+                    from,
+                    serial: taken,
+                } => {
+                    serial = Some(taken);
+                    (Item::Job(job), JOB_TAG | u64::from(from))
+                }
             }
         }
     };
     // SAFETY: `drive`の`# Safety`による。
-    leave_on_halt(unsafe { run_item(this, k, home, item, current) })
+    leave_on_halt(unsafe { run_item(this, k, home, item, current, serial) })
 }
 
 fn leave_on_halt(result: Result<(), Halt>) -> Flow {
@@ -273,6 +286,7 @@ fn leave_on_halt(result: Result<(), Halt>) -> Flow {
 
 /// 項を開き、`enter`で動かし、閉じる。`enter`の`Halt`は記録して返す。`Halt::Stopped`の後はworkerのIDに戻るだけで、
 /// `Halt::Panicked`の後は`Ctx`に触れない。`current`は項のフックの値である。
+/// `serial`は取った仕事の通し番号で、閉じるために`enter`をまたいで持つ。
 ///
 /// # Safety
 /// `drive`と同じ。
@@ -282,6 +296,7 @@ unsafe fn run_item<E: Exec>(
     home: u32,
     item: Item,
     current: u64,
+    serial: Option<u64>,
 ) -> Result<(), Halt> {
     let (id, done) = match &item {
         Item::Root(_) => (home, None),
@@ -298,15 +313,19 @@ unsafe fn run_item<E: Exec>(
     // SAFETY: `drive`の`# Safety`による。呼び出しをまたいで、`this`から導いたものは持たない (SM-5)。
     let result = unsafe { E::enter(this, item) };
     match result {
-        // SAFETY: `drive`の`# Safety`による。`ctx`は`with`が貸したこのworkerの`Ctx`である (SM-5)。
-        Ok(()) => unsafe {
-            E::with(this, |core, ctx| {
+        Ok(()) => {
+            let close_item = |core: &mut WorkerCore<E::P>, ctx: &mut Ctx<E::M>| {
                 close(core, ctx, home);
-                if let Err(fault) = deliver(core, done) {
+                // SAFETY: SM-5による。`ctx`は`with`が貸したもので、`Done::Join`の項の終わりはその上で`Heap::share`の
+                // `# Safety`を満たす。
+                let delivered = unsafe { deliver(core, ctx, done.map(|done| (done, id, serial))) };
+                if let Err(fault) = delivered {
                     core.run().record(k, Cause::Fault(fault));
                 }
-            })
-        },
+            };
+            // SAFETY: `drive`の`# Safety`による。`ctx`は`with`が貸したこのworkerの`Ctx`である (SM-5)。
+            unsafe { E::with(this, close_item) }
+        }
         Err(halt) => {
             let cause = match halt {
                 Halt::Stopped => Cause::Halt,
@@ -335,9 +354,19 @@ unsafe fn run_item<E: Exec>(
 /// 項を閉じた後、workerのIDの下で`reclaim_if_due`の後に、仕事の終わりを`Done`の言う所へ渡す (`Done::Cell`では
 /// `cells::finish_job`が仕事のセルに置き、起きるタスクは準備のできた列に入る)。終わりを置くのは仕事の項だけである
 /// (docs/spec/runtime.mdの「仕事の一覧」)。
-fn deliver<P: Policy>(core: &mut WorkerCore<P>, done: Option<Done>) -> Result<(), RunFault> {
+/// `Done::Join`の終わりには仕事のIDへの印を付け、仕事の通し番号とともに親のworkerに送る (docs/spec/runtime.mdの「`par`
+/// のforkとjoin」)。
+///
+/// # Safety
+/// `ctx`は`with`が貸したこのworkerの`Ctx`である (SM-5)。`job`は閉じた項の`Done`と、その仕事のIDと通し番号である。
+/// `Done::Join`の仕事の終わりは、SM-5により`fork::send_back`の`# Safety`が求めることを満たす。
+unsafe fn deliver<M: Mode, P: Policy>(
+    core: &mut WorkerCore<P>,
+    ctx: &mut Ctx<M>,
+    job: Option<(Done, u32, Option<u64>)>,
+) -> Result<(), RunFault> {
     let end = core.take_end();
-    let (cell, end) = match (done, end) {
+    let (cell, end) = match (job, end) {
         (None, None) => return Ok(()),
         (None, Some(_)) => {
             return Err(RunFault::Internal(
@@ -345,7 +374,18 @@ fn deliver<P: Policy>(core: &mut WorkerCore<P>, done: Option<Done>) -> Result<()
             ));
         }
         (Some(_), None) => return Err(RunFault::Internal("a job item returns without its end")),
-        (Some(Done::Cell(cell)), Some(end)) => (cell, end),
+        (Some((Done::Join { worker }, id, serial)), Some(end)) => {
+            let Some(serial) = serial else {
+                return Err(RunFault::Internal(
+                    "a join job reaches the loop without its serial",
+                ));
+            };
+            // SAFETY: この関数の`# Safety`による。`end`は項が`WorkerCore::set_end`で置いた語で、`sequence::run`の
+            // `# Safety`により、SM-5が述べるとおり`ctx`の上で`Heap::share`の`# Safety`を満たし、呼ぶ側はその1つの参照
+            // を持つ (SM-5、SM-7)。
+            return unsafe { fork::send_back(core, ctx, (end, id), (worker, serial)) };
+        }
+        (Some((Done::Cell(cell), _, _)), Some(end)) => (cell, end),
     };
     let mut out = Vec::new();
     rank::cells(|| {

@@ -4,20 +4,24 @@
 // SAFETY: このファイルの`unsafe`の呼び出しは、項が自分の`Ctx`で行うヒープの操作と、`support`の補助のものである。タスク
 // は仕事の閉包を自分の`Ctx`に割り当て、その1つの参照を`submit`に渡す。仕事の項はその参照を仕事のIDの下で1回放し、終わり
 // を自分の`Ctx`に割り当てて`WorkerCore::set_end`に渡す。出したタスクは`take_end`で終わりを取り戻し、1回放す。
+// joinの仕事の閉包は即値で、仕事はそれを終わりとして返し、`fork::join`がそれを移し戻す。
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use eml_rt::Word;
+use eml_rt::{Checked, Ctx, Word};
 use eml_sched::cells::{CellRef, WOKE};
+use eml_sched::core::WorkerCore;
 use eml_sched::error::RunFault;
-use eml_sched::job::{EntryKind, Item, Root};
+use eml_sched::fork;
+use eml_sched::job::{Done, EntryKind, Item, Root};
 use eml_sched::policy::Point;
 use eml_sched::run::{Cause, JOB_TAG, Stopped};
 use eml_steps::Label;
 use eml_steps::idle::Effect as Idle;
 use eml_steps::plan::Step;
 
+use crate::par::HoldScan;
 use crate::support::{
     Hook, Latch, control, finish, many, one, open_root, run, spawn, spawn_on, started, submit,
     take_end, wait_job,
@@ -414,4 +418,71 @@ fn an_end_that_does_not_match_its_item_is_an_internal_error() {
             })
         );
     }
+}
+
+/// タスクはjoinの仕事をforkし、その後でセルの仕事を出す。それはworkerの一覧でjoinの仕事の後ろにある。一覧を走査する
+/// workerは古いjoinの仕事を先に取り、セルの仕事もjoinの後に見つかって動く。
+#[test]
+fn a_cell_job_behind_a_join_job_is_found() {
+    let asleep = AtomicBool::new(false);
+    let (slept, listed, joined) = (Latch::default(), Latch::default(), Latch::default());
+    let submitted = Mutex::new(Submitted::default());
+    let ran = Mutex::new(Vec::new());
+    let enter = |core: &mut WorkerCore<HoldScan>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let scope = open_root(core);
+                submitted.lock().unwrap().task = Some(spawn(core, ctx, scope));
+            }
+            Item::Entry(entry) => match entry.kind {
+                EntryKind::Start => {
+                    started(core, entry.cell);
+                    slept.wait();
+                    // SAFETY: このファイルの頭の約束による。
+                    let (id, serial) = unsafe { fork::fork(core, ctx, Word::UNIT, 0) }.unwrap();
+                    let job = submit(core, ctx, entry.cell, Word::UNIT);
+                    submitted.lock().unwrap().job = Some(job);
+                    listed.open();
+                    joined.wait();
+                    assert!(fork::take_own(core, serial).unwrap().is_none());
+                    let right = fork::wait_join(core, serial).unwrap().into_word();
+                    // SAFETY: このファイルの頭の約束による。
+                    assert_eq!(unsafe { fork::join(ctx, right, id) }.unwrap(), Word::UNIT);
+                    wait_job(core, entry.cell, job, Word::imm(1));
+                }
+                EntryKind::Resume { wake } => {
+                    core.shared()
+                        .lock()
+                        .resumed(entry.cell, wake, false)
+                        .unwrap();
+                    let job = submitted.lock().unwrap().job();
+                    assert_eq!(take_end(core, ctx, entry.cell, job), Word::UNIT);
+                    finish(core, ctx, entry.cell);
+                }
+                EntryKind::ResumeIo { .. } => unreachable!("no task waits for an operation"),
+            },
+            Item::Job(job) => {
+                let kind = match job.done {
+                    Done::Join { .. } => "join",
+                    Done::Cell(_) => "cell",
+                };
+                ran.lock().unwrap().push(kind);
+                core.set_end(job.g.into_word());
+                if kind == "join" {
+                    joined.open();
+                }
+            }
+            Item::Root(Root::Result) => {}
+        }
+        Ok(())
+    };
+    let hook = HoldScan {
+        asleep: &asleep,
+        slept: &slept,
+        then: &listed,
+    };
+    let scripts = many(2, hook, &enter);
+    let outcome = run(&scripts, &control(2));
+    assert_eq!(outcome.stop, None);
+    assert_eq!(*ran.lock().unwrap(), ["join", "cell"]);
 }

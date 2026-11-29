@@ -22,7 +22,7 @@ use eml_sched::exec::{Halt, Workers};
 use eml_sched::fork;
 use eml_sched::job::Item;
 use eml_sched::park::{Park, ParkFactory, Pending, Progress};
-use eml_sched::policy::{InOrder, Point, Policy};
+use eml_sched::policy::{InOrder, Point, Policy, ShellPoint};
 use eml_sched::script::Scripts;
 use eml_sched::sequence::{self, Outcome, Start};
 use eml_steps::Label;
@@ -226,6 +226,21 @@ impl<'a> Hook<'a> {
             .iter()
             .filter_map(|&(worker, point)| match point {
                 Point::Kernel(label) if worker == k => Some(label),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+impl Hook<'_> {
+    /// worker `k`が知らせたシェルの地点。知らせた順である。
+    pub fn shell(&self, k: u32) -> Vec<ShellPoint> {
+        self.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|&(worker, point)| match point {
+                Point::Shell(shell) if worker == k => Some(shell),
                 _ => None,
             })
             .collect()

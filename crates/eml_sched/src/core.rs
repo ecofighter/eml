@@ -205,7 +205,8 @@ impl<P: Policy> WorkerCore<P> {
     }
 
     /// 動いている仕事の項の終わりを`end`にする。仕事の項は戻る前にこれを呼び、ループは項を閉じるときに終わりを移す
-    /// (docs/spec/runtime.mdの「仕事の一覧」)。
+    /// (docs/spec/runtime.mdの「仕事の一覧」)。`Done::Join`の項の終わりが満たすことは、docs/spec/runtime.mdの「信頼の
+    /// 一覧」のSM-5にある。
     pub fn set_end(&mut self, end: Word) {
         assert!(self.end.is_none(), "an item sets its end twice");
         self.end = Some(end);
@@ -287,6 +288,11 @@ impl<P: Policy> WorkerCore<P> {
                                 worker,
                                 closure: closure.into_word(),
                             });
+                        }
+                        // joinは値を項の中で取るので、ここの`Joined`は、joinせずに戻った項が残したものである。その語
+                        // は、失敗したrunとともに触れずに落とす
+                        Notice::Joined { .. } => {
+                            return Err(RunFault::Internal("a joined notice reaches the loop"));
                         }
                     }
                 }

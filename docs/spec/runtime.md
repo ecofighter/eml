@@ -19,16 +19,16 @@
 | 子 | 始めた仕事か、親のフレームの中で動く`par`の子 (左の子はいつも、右の子は誰も取らなかったとき) | 移らない |
 | 項 | `Exec::enter`が終わりか次の待ちまで動かすもの。`main` (`Item::Root(Root::Main)`)、タスクのエントリ (`Item::Entry`)、結果の項 (`Item::Root(Root::Result)`)、取った仕事である | 移らない |
 
-今のコードにあるのは、worker、タスク、`compute`の仕事、項 (`main`、タスクのエントリ、結果の項、取った仕事) である。ほかの行は、そのコードを入れるときにその節が定める。
+今のコードにあるのは、worker、タスク、仕事 (`compute`の仕事と`par`の右の子)、子、項 (`main`、タスクのエントリ、結果の項、取った仕事) である。ほかの行は、そのコードを入れるときにその節が定める。
 
 スケジューラ自身の型は次のとおりである。
 
 - `WorkerCore`は、workerが自分で持つスケジューラの部分で、workerの番号、方針、準備のできた列、`main`が置いた根のスコープ、動いている仕事の項が置いた終わりを持つ。`Send`ではなく、workerのスレッドだけが持つ。`Env`がfactoryに渡し、`Exec::with`が項の間に貸す。公開の作り方はない
 - `Entry`はタスクの項で、タスクのセル、タスクの論理的なID、始め方 (`EntryKind`。始める、再開する、操作の後に再開する)、項が参照を1つ持つ語 (閉包か継続) を持つ
-- `Job`は、まだ始めていない仕事である。閉包`g`を`Marked`として持ち、論理的なID、エンジンの`site`、ループが仕事の終わりをどうするかを表す`Done`を持つ。`fork::fork_cell`が作る (「仕事の一覧」)
+- `Job`は、まだ始めていない仕事である。閉包`g`を`Marked`として持ち、論理的なID、エンジンの`site`、ループが仕事の終わりをどうするかを表す`Done`を持つ。`fork::fork`と`fork::fork_cell`が作る (「仕事の一覧」「`par`のforkとjoin」)
 - `Signs`は、各workerのフックの値を持つ (「フック」)
-- `Run`は、1つのrunのworkerが分け合う状態で、workerごとの欄 (知らせの受け箱、開いた一覧、眠った形、条件変数、一覧の仕事の数)、空きの手順の4つの数、眠りの集合、止まりの記録を持つ (「眠りと起こし」)。分かれた席のrunでは、メインのworkerの欄と`holds`も持つ (「ゲート」)。runのスレッドは`Arc`を通してこれを分け合う
-- `Notice`は、workerがほかのworkerに送る知らせで、`Place`、`Wake`、`Cancel`のどれかである (「眠りと起こし」)。運ぶ語は`Marked`だけである
+- `Run`は、1つのrunのworkerが分け合う状態で、workerごとの欄 (知らせの受け箱、開いた一覧、眠った形、joinの待ち、条件変数、一覧の仕事の数)、空きの手順の4つの数、眠りの集合、止まりの記録を持つ (「眠りと起こし」)。分かれた席のrunでは、メインのworkerの欄と`holds`も持つ (「ゲート」)。runのスレッドは`Arc`を通してこれを分け合う
+- `Notice`は、workerがほかのworkerに送る知らせで、`Place`、`Wake`、`Cancel`、`Joined`のどれかである (「眠りと起こし」)。運ぶ語は`Marked`だけである
 - `Exec`はエンジンの、1つのworkerの項を動かすものである。`Workers`はrunのworkerのfactoryである (「runの手順」)
 - `Halt`は、workerが止まる理由を表す (「runの手順」)
 
@@ -45,7 +45,7 @@ workerはループの始めに、自分のIDを1回だけ読む。ヒープの�
 - `Stop`: workerの止める語に止めるビット (`INTERRUPT`、`TERMINATE`、`MEMORY`、`END`のどれか。`NOTICE`は含まない) が立っているか、このworkerが止まりを記録した。項の`Halt`はすぐにループを出る。ループが続く間にこのworkerが記録したスケジューラの誤りは、次の手順であるこの手順でループを出る。止まりがまだ記録されていなければ、ループはこの手順のために読んだ語で、`INTERRUPT`、`TERMINATE`、`MEMORY`のうちこの順で最初に立っているものの`RunFault::Stopped`を記録し、戻る。ENDだけでは何も記録しない。ENDは理由にならない。立てた者が理由を記録したか、runが成功したかのどちらかだからである
 - `Root(Main)`: worker 0が`Item::Root(Root::Main)`に1回だけ入る。`main`が`WorkerCore::set_root`で根のスコープを置いていれば根は開き、置いていなければループは`main`の後で戻る。`enter`が`Err(halt)`を返すと、ループはそれを記録し (`Halt::Stopped`は`Cause::Halt`、`Halt::Panicked`は`Cause::Fault(Internal("a worker thread panicked"))`として)、同じ`halt`を返す。どの項でも同じである
 - `Root(Result)`: 判定が根のスコープの閉じたことを読んだ後、worker 0が`Item::Root(Root::Result)`に1回だけ入り、その後でループは戻る
-- `Inbox`: 通りが終わり、源を見た後で、受け箱に知らせがあるか、知らせを集めるよう求められているか、前の`Inbox`の後に項を動かしていてmailに項があるか、準備のできた列が空でないか、何も取らなかった最後の`Detached`の後にセルの仕事を積んだ。workerは`NOTICE`を下ろし、受け箱の知らせを取って届いた順に1つの登録表の区間で処理し、自分が取ってよいmailの項を処理し (`cells::drain`)、それらが再開するタスクを準備のできた列に積み、そのときの列の項の数だけを動かす通りを始める。この手順は、源を見たことの3つの事実を消す
+- `Inbox`: 通りが終わり、源を見た後で、受け箱に知らせがあるか、知らせを集めるよう求められているか、前の`Inbox`の後に項を動かしていてmailに項があるか、準備のできた列が空でないか、何も取らなかった最後の`Detached`の後にセルの仕事を積んだ。workerは`NOTICE`を下ろし、受け箱の知らせを取って届いた順に1つの登録表の区間で処理し、自分が取ってよいmailの項を処理し (`cells::drain`)、それらが再開するタスクを準備のできた列に積み、そのときの列の項の数だけを動かす通りを始める。受け箱の`Joined`の知らせは内部の誤りである (「`par`のforkとjoin」)。この手順は、源を見たことの3つの事実を消す
 - `Ready`: 通りに項が残っている。workerは準備のできた列の頭の項を取り、動かす。通りの間に積んだ項は、次の通りで動く
 - `Detached`: workerは自分の一覧の仕事を取って動かす (「仕事の一覧」)。なければ、自分の一覧を見る借りはもうない
 - `Foreign`: 準備のできた列が空のときだけ、workerはほかのworkerの一覧の仕事を取って動かす (「仕事の一覧」)
@@ -79,13 +79,13 @@ workerがmailの旗を読むのは、項を動かした後だけである。ほ�
 
 動かすもののないworkerは、空きの手順`eml_steps::idle::step`を行う。インタプリタは効果を行う前に、それを`Point::Kernel(Label::Idle(effect))`として方針に知らせ、それが動く間、phaseは`Idle`である。各効果は1回のアトミックな操作か1つのlockの区間で、インタプリタはそこで読んだものだけを返す。何も見つけなかったworkerは眠った形になる。眠りの集合に入り、走査し、`Park`する。worker 0の眠りは判定である (「判定」)。worker 1..N-1の眠りは、誰かが起こすまで自分の欄の条件変数で待つ。メインのworkerの眠りは`Park`の待ちである (「メインのworkerの待ち」)。
 
-各workerは、順位2のlockの下に欄を1つ持つ。知らせの受け箱、workerが眠った形にあるか (`sleeping`)、誰かが起こしたか (`woken`)、条件変数、開いた一覧の仕事の数 (`listed`) である。runは4つの数を持ち、どれも`SeqCst`で読み書きする (「信頼の一覧」のST-2)。眠った形にないworkerの数で欄の数 (Nで、分かれた席のrunではN+1) から始まる`running`、`sleepers`、`searching`、`running`を0にしてまだworker 0を起こしていない`Park`の数`owed`である。`sleepers`と`searching`は1つのアトミックな語を分け合い、出す側の`Probe`は2つを1回の読みで読む。カーネルのモデルは2つを1つの遷移で読むからである。
+各workerは、順位2のlockの下に欄を1つ持つ。知らせの受け箱、workerが眠った形にあるか (`sleeping`)、誰かが起こしたか (`woken`)、`wait_join`で待つか (`joining`)、条件変数、開いた一覧の仕事の数 (`listed`) である。runは4つの数を持ち、どれも`SeqCst`で読み書きする (「信頼の一覧」のST-2)。眠った形にないworkerの数で欄の数 (Nで、分かれた席のrunではN+1) から始まる`running`、`sleepers`、`searching`、`running`を0にしてまだworker 0を起こしていない`Park`の数`owed`である。`sleepers`と`searching`は1つのアトミックな語を分け合い、出す側の`Probe`は2つを1回の読みで読む。カーネルのモデルは2つを1つの遷移で読むからである。
 
-知らせ (`Notice`) は、タスクの持ち主のworkerに届く。`Place`は、`cells::Registry::start`がこのworkerを持ち主にしたタスクで、その閉包はタスクの論理的なIDへ共有にした`Marked`である (SM-6)。`Wake`は持ち主のタスクの起こし、`Cancel`は持ち主のタスクの取り消しで、受けたworkerがタスクを待ちから外す。`cells`は登録表を持ったまま`Mailer`を通してこれらを送るので、相手の欄のlockは登録表の下の順位2のlockである。持ち主は`Inbox`の手順でこれらを処理する。runにないworkerへの知らせは内部の誤りである。I/Oの受け持ちの知らせも、driverを受け持つworkerがまだないので内部の誤りである。
+知らせ (`Notice`) は、タスクの持ち主のworkerに届く。`Place`は、`cells::Registry::start`がこのworkerを持ち主にしたタスクで、その閉包はタスクの論理的なIDへ共有にした`Marked`である (SM-6)。`Wake`は持ち主のタスクの起こし、`Cancel`は持ち主のタスクの取り消しで、受けたworkerがタスクを待ちから外す。`cells`は登録表を持ったまま`Mailer`を通してこれらを送るので、相手の欄のlockは登録表の下の順位2のlockである。持ち主は`Inbox`の手順でこれらを処理する。`Joined`は取られた右の子の値を親のworkerに運び、それを取るのは`wait_join`だけである (「`par`のforkとjoin」)。runにないworkerへの知らせは内部の誤りである。I/Oの受け持ちの知らせも、driverを受け持つworkerがまだないので内部の誤りである。
 
 4つの規則がこの手順を支える。
 
-- 送ることは、相手の欄の1つの区間である。知らせを積み、相手が眠った形なら`woken`を立て、形を終えて相手を`running`にまた数える。相手の`NOTICE`のビットと条件変数を鳴らすのは区間の後である。眠った形を終えるのは眠る側ではなく起こす側なので、起こされたworkerは、何かを動かす前の、起こされた瞬間から`running`に数えられる。眠りの集合の起こし (`Wake`) とworker 0の起こし (`WakeZero`) も同じ区間である
+- 送ることは、相手の欄の1つの区間である。知らせを積み、相手が眠った形なら`woken`を立て、形を終えて相手を`running`にまた数える。相手の`NOTICE`のビットと条件変数を鳴らすのは区間の後である。眠った形を終えるのは眠る側ではなく起こす側なので、起こされたworkerは、何かを動かす前の、起こされた瞬間から`running`に数えられる。眠りの集合の起こし (`Wake`) とworker 0の起こし (`WakeZero`) も同じ区間である。`wait_join`で待つworkerは眠った形になく、`running`に数えられたままである。送ることや起こしの相手がそのようなworker (`joining`) なら、区間の後にその欄の条件変数だけを鳴らし、何も数えない。送ることはその`woken`をそのままにし、起こしは、眠っていないどのworkerとも同じくそれを立てる
 - `Park`は、worker自身の欄の1つの区間である。受け箱、`woken`、止まりを読み直し、どれかがあれば`woken`を下ろして眠らない。そうでなければworkerは眠った形になり、`running`から抜ける。worker 0のほかのworkerは、`running`を減らす前に`owed`を上げ、減らしても0にならなかったら`owed`を下げ直す
 - `Park`で`running`を0にしたworkerはworker 0を起こし (`WakeZero`)、同じ区間で`owed`を下げる。判定の`Own`は`running`、次に`owed`を読むので、worker 0がまだ起こされていないのに両方が0であるのを見ることはない
 - 眠りを抜けたworkerは眠りの集合から自分を出し、そこでまだ集合にいたかを読む。起こしを渡す (眠りの集合からworkerを1つ取って起こす) のは、仕事を取ったときか、ほかのworkerの受け渡しが自分を集合から取り出していたときだけである。起こしを決めるのは出す側の`Probe`と仕事を取ったworkerだけで、集合から取り出されたworkerはその起こしを渡されている。知らせ、`WakeZero`、`wake_all`、自分で戻った待ちで起き、まだ集合にいたworkerは何も渡されておらず、何も渡さない。ほかの仕事なしに起きたworkerは仕事を探し、何も見つけなかったworkerはまた眠る。起こしは失われない。誰も取り出さなかった受け渡しは集合が空なのを見ており、集合の外のworkerはどれも、動いているか、受け渡しが決めた起こしが届く途中の眠りにあるか、`Park`する前に集合に入って走査する
@@ -94,14 +94,30 @@ workerがmailの旗を読むのは、項を動かした後だけである。ほ�
 
 ## 仕事の一覧
 
-`compute`の仕事は、それを出すタスクが自分のworkerの開いた一覧に出し、それを取ったworkerの上で項として動く。仕事を運ぶ知らせはない。仕事はworkerが取るまで開いた一覧の中にだけあり、`Job`は`Clone`でないので1回だけ動く。
+`compute`の仕事は、それを出すタスクが自分のworkerの開いた一覧に出し、それを取ったworkerの上で項として動く。`par`の右の子も、同じ一覧の仕事、joinの仕事である (「`par`のforkとjoin」)。仕事を運ぶ知らせはない。仕事はworkerが取るまで開いた一覧の中にだけあり、`Job`は`Clone`でないので1回だけ動く。
 
 - `fork::fork_cell`は、タスク`submitter`のために仕事を出す。タスクのIDの下で`Heap::fork_worker`から新しい論理的なID`c`を取り、閉包`g`に`c`への印を付け (`fork::mark`。`reclaim_if_due`の後に`Heap::share`)、`Registry::new_job`で`c`と出したタスクを仕事のセルに記録し、`Job { g, id: c, site, done: Done::Cell(cell) }`を出す。`site`は仕事を動かすコードをエンジンに伝えるもので、スケジューラは読まない
 - 各workerの欄は開いた一覧 (`eml_steps::open::Open`) を持ち、一覧は仕事を通し番号の順に持つ。一覧のどの操作もその欄のlockの1つの区間で、一覧の長さ`listed`は同じ区間で書く
 - 出すことは項の中で、`Publish`から始まる空きの手順として動く。`Push`は自分の欄の1つの区間で、仕事を積み、`listed`を書く。次に出す側の`Probe`が、眠ったworkerがいて探すworkerがいないかを1回のアトミックな読みで読む。そうなら、出す側は起こしを渡す (`PassOn`、次に`Wake`)。セルの仕事を積んだworkerは、何も取らない`Detached`まで、自分の一覧を見る借りがある (`plan::Facts.own`)
-- workerが仕事を取る所は3つある。`Detached`は自分の一覧の最も古いセルの仕事を取る。準備のできた列が空のときだけの`Foreign`と、空きの手順の`Scan`は、ほかのworkerの一覧の最も古い仕事を取る。どちらも、走査のたびに1つずつ進む始めの欄から、ほかのworkerの一覧をそれぞれその欄の1つの区間で1回ずつ訪れ、仕事のある最初の一覧から取る。ほかのworkerの一覧から取った仕事は数える (「runの手順」の`claims`)
-- 取った仕事は項`Item::Job(job)`である。ループはそれを`Job.id`の下で開き、`current`に仕事の印を書く (「フック」)。項は戻る前に、`WorkerCore::set_end`で終わりを置く。ループは項を閉じるとき、workerのIDに戻り、ほかのスレッドから受けた解放を取り込み (`reclaim_if_due`)、その後で終わりを渡す。`Done::Cell`では、`cells::finish_job`が終わりを仕事のセルに置き、終わりを待つ、仕事を出したタスクを起こす。終わりには印を付けない。終わりは移り、取ったworkerはその参照を持たないからである。出したタスクは、自分のIDの下で`Registry::take_job`、`Heap::transfer_back`、`Heap::retire_worker`によってそれを取り戻す。`set_end`は、終わりがまだ置かれていないことをどのビルドでも確かめる。終わりを置かずに戻った仕事の項と、終わりを置いたほかの項は、内部の誤りである。`Halt`の後、終わりは核に残り、放されないまま核とともに落ちる
+- workerが仕事を取る所は3つある。`Detached`は自分の一覧の最も古いセルの仕事を取る。準備のできた列が空のときだけの`Foreign`と、空きの手順の`Scan`は、ほかのworkerの一覧の最も古い仕事を取る。どちらも、走査のたびに1つずつ進む始めの欄から、ほかのworkerの一覧をそれぞれその欄の1つの区間で1回ずつ訪れ、仕事のある最初の一覧から取る。ほかのworkerの一覧から取った仕事は数える (「runの手順」の`claims`)。ほかのworkerの一覧から仕事を取ったworkerは、その一覧での仕事の通し番号も一緒に受け取る
+- 取った仕事は項`Item::Job(job)`である。ループはそれを`Job.id`の下で開き、`current`に仕事の印を書く (「フック」)。項は戻る前に、`WorkerCore::set_end`で終わりを置く。ループは項を閉じるとき、workerのIDに戻り、ほかのスレッドから受けた解放を取り込み (`reclaim_if_due`)、その後で終わりを渡す。`Done::Cell`では、`cells::finish_job`が終わりを仕事のセルに置き、終わりを待つ、仕事を出したタスクを起こす。終わりには印を付けない。終わりは移り、取ったworkerはその参照を持たないからである。出したタスクは、自分のIDの下で`Registry::take_job`、`Heap::transfer_back`、`Heap::retire_worker`によってそれを取り戻す。`Done::Join`の仕事の閉じ方は「`par`のforkとjoin」が定める。`set_end`は、終わりがまだ置かれていないことをどのビルドでも確かめる。終わりを置かずに戻った仕事の項と、終わりを置いたほかの項は、内部の誤りである。`Halt`の後、終わりは核に残り、放されないまま核とともに落ちる
 - runが終わると、一覧は仕事とともに落ち、その仕事の語には触れない
+
+## `par`のforkとjoin
+
+`par`の右の子は、親のworkerの開いた一覧にあるjoinの仕事である。`fork::fork`は、親の今のIDの下でそれをforkする。`Heap::fork_worker`から新しい論理的なID`c`を取り、閉包`g`に`c`への印を付け (`fork::mark`。`reclaim_if_due`の後に`Heap::share`)、`Job { g, id: c, site, done: Done::Join { worker } }`を出す。`worker`は親のworkerの番号で、値の宛先にだけ使う。`fork`は`c`と、一覧が仕事に与えた通し番号を返す。左の子は、親のフレームで親のIDの下で動く。
+
+joinはまず、自分の欄の1つの区間で、`fork::take_own(serial)`によって自分の仕事を取る。`Some(job)`は誰もそれを取らなかったことを表し、エンジンは右の子を親のフレームで`c`の下で動かし、その後で親のIDに戻る。`None`は、ほかのworkerがそれを取ったことを表す。workerのjoinは入れ子になるので、まだ一覧に載っている自分の仕事は最も新しいjoinの仕事である。その後ろに載ったより新しいjoinの仕事は、どのビルドでも`Internal("a join's own job is behind a newer one")`で、待ちではない。`None`の後、joinは`fork::wait_join(serial)`を呼ぶ。
+
+ほかのworkerは、どの仕事とも同じく`Foreign`か走査でjoinの仕事を取り、その仕事の通し番号も一緒に受け取る (`Open::take_oldest`)。`Detached`が取るのはセルの仕事だけである。取られた子は、`c`の下で項として動く。それを閉じるとき、ループはworkerの自分のIDに戻って解放を取り込み、その後で、項が`WorkerCore::set_end`で置いた終わりに`c`への印を付け、`Notice::Joined { serial, value }`を親のworkerに送る。受け手は子の自分のIDなので、所有は移らず、共有の印だけが付く。
+
+`wait_join`は`Point::Shell(ShellPoint::JoinWait)`を知らせ、その後で自分の欄の区間で待つ。各区間は、自分の通し番号の`Joined`の知らせが受け箱にあればそれを取って値を返し、なければ止める語の`NOTICE`のほかの止めるビットの止まりを返し、どちらでもなければ`joining`を立て、phaseに`Join`を書き、欄の条件変数で待つ。待ちを出る区間は`joining`を下ろし、phaseに`Run`を書く。待ちの条件は、その知らせが受け箱にあるか、`NOTICE`のほかの止めるビットが立っていることだけである。ほかの知らせと`woken`はそのままにする。子は`IO`を持たないので、待ちは何も動かさず、driverを見ない。
+
+`wait_join`の中のworkerは`running`に数えられたままなので、それが待つ間、判定は決まらず、仮想の時計も進まない。知らせを送ることと、`wake_all`を含むどの起こしも、区間の後でjoinで待つ相手の条件変数を鳴らす (「眠りと起こし」)。どの止まりも待ちに届く。runの終わりはENDを立ててからすべてのworkerを起こし、確保が立てたMEMORYのビットは、確保したworkerを止めてrunを終わらせる。`Counts.join_waits`は`wait_join`の呼び出しを数える。
+
+`fork::join(ctx, right, c)`は親のIDの下で動く。解放を取り込み、`right`を`c`から移し戻し (`Heap::transfer_back`)、`c`を退かせる (`Heap::retire_worker`)。`right`は、その場で動いた子の結果か、`wait_join`が返した`Marked`の語である。ヒープの誤りは`TransferLeak`も含めて返し、エンジンはそれでrunを止める。
+
+取られた子の実行時エラーはrunを終わらせる。その項が止まり、取ったworkerのループが止まりを記録してrunを終わらせ、親の待ちはその止まりで出る。ループの受け箱の手順が会った`Joined`の知らせは、joinせずに戻った項が残したもので、`Internal("a joined notice reaches the loop")`である。
 
 ## 判定
 
@@ -158,7 +174,7 @@ runは、runのどのスレッドも始まる前に呼ぶスレッドで、`RunC
 3. 各workerのスレッドは、`Workers::policy`が返す方針でそのworkerの`WorkerCore`を作り、runのcallbackと`Env`を渡して`Workers::on_worker`を呼ぶ。`Env`は核とrunの共有の部分を渡す。factoryは、runの所有者の表の上に`Ctx::for_worker`で`Ctx`を作り、自分の`Exec`を組み、それへのポインタでcallbackを1回呼び、核をそのスレッドで落とし、`Ctx`を切り離して持つ`Retired`を返す
 4. callbackはまず、すべてのworkerが着くか、callbackを呼ばずに去るまで、始まりの柵で待つ。だから、すべての`Ctx`ができる前に動く項はない。その後でループを動かす。workerのループが戻ったときが、理由によらず、runを終わらせる出来事である。callbackはpanicを記録し、方針に`Point::Shell(ShellPoint::Leave)`を知らせ、`Control::end_run`がすべての止める語にENDを立て、すべてのworkerを起こし、自分を`running`から抜く。記録と知らせはそれぞれ自分のcatchの下で動き、ENDはその後で立てるので、どちらがpanicしてもENDは立つ。callbackを呼ばずに戻ったfactoryも同じ出来事で、`Internal("a worker left without running")`として記録し、柵で数える
 5. 呼ぶスレッドのcallbackは、ループが終わった後に、ほかのすべてのスレッドを始めた順に (分かれた席ではworker 0、次にworker 1..N-1) joinし、`finish`がrunを確定させる。最初に記録した止まりが勝ち、終了コードは`Control::exit_code`である。その後で`Control::clear_end`がENDを下ろす。確定がpanicしてもENDは下りる。確定は自分のcatchの下で動き、`clear_end`はcatchが何を返してもその後で動くからである。呼ぶスレッドのcallbackが動かなかったときは、runを終わらせる出来事、join、`finish`は、factoryが戻った後に`sequence::run`から動く
-6. `sequence::run`は`Outcome { stop, exit, counts, retired }`を返す。`counts`は、runがworker 1..N-1のために始めたスレッドの数 (`workers`。分かれた席のworker 0のスレッドは数えない) と、始めたworkerとは別のworkerに置いたタスクの数 (`placed_tasks`)、ほかのworkerの一覧から取った仕事の数 (`claims`) である。`retired`は、factoryを動かしたすべてのworkerの`Retired`をその場所とともに欄の順に持ち、worker 0のものが先で、メインのworkerのものが最後である
+6. `sequence::run`は`Outcome { stop, exit, counts, retired }`を返す。`counts`は、runがworker 1..N-1のために始めたスレッドの数 (`workers`。分かれた席のworker 0のスレッドは数えない) と、始めたworkerとは別のworkerに置いたタスクの数 (`placed_tasks`)、ほかのworkerの一覧から取った仕事の数 (`claims`)、`wait_join`の呼び出しの数 (`join_waits`) である。`retired`は、factoryを動かしたすべてのworkerの`Retired`をその場所とともに欄の順に持ち、worker 0のものが先で、メインのworkerのものが最後である
 
 runの登録表 (`cells::Shared`) とそのmailは、runの中にある。runが終わると、登録表とすべての`WorkerCore`を落とし、それらが持つ語には触れない。
 
@@ -191,11 +207,11 @@ runの登録表 (`cells::Shared`) とそのmailは、runの中にある。runが
 
 ## フック
 
-`Policy::at(&self, worker, point)`は、その地点を行うworkerが、行う前に、lockを持たずに呼ぶ。`Point::Kernel(label)`は`eml_steps`のカーネルの手順か効果 (`eml_steps::Label`) で、それを行うインタプリタの頭にある1つの文が知らせる。`Point::Shell(point)`は、どのカーネルも決めない、シェルの4つの地点の1つである。`JoinWait` (`wait_join`が待つ前)、`Submit` (hostが操作を自分のdriverに出す前)、`HandBack` (hostが完了を持ち主に渡すために`cells`を呼ぶ前)、`Leave` (workerの最後の`wake_all`の前) である。今はループが自分の手順を、空きの手順と判定が自分の効果を知らせ、シェルの地点のうち知らせるのは`Leave`だけである。
+`Policy::at(&self, worker, point)`は、その地点を行うworkerが、行う前に、lockを持たずに呼ぶ。`Point::Kernel(label)`は`eml_steps`のカーネルの手順か効果 (`eml_steps::Label`) で、それを行うインタプリタの頭にある1つの文が知らせる。`Point::Shell(point)`は、どのカーネルも決めない、シェルの4つの地点の1つである。`JoinWait` (`wait_join`が待つ前)、`Submit` (hostが操作を自分のdriverに出す前)、`HandBack` (hostが完了を持ち主に渡すために`cells`を呼ぶ前)、`Leave` (workerの最後の`wake_all`の前) である。今はループが自分の手順を、空きの手順と判定が自分の効果を知らせ、シェルの地点のうち知らせるのは`JoinWait`と`Leave`だけである。
 
 方針は、スケジューラが読むものを何も決めない。テストは、`at`の中でworkerを止めて、交互の順を強いる。`Sched::Normal`と`Sched::Sequential`の方針である`InOrder`は、何も見ない。
 
-`Signs`は各workerのフックの値を自分の`Arc`に持つので、runの後もそれを持つ読み手が届くのは、workerごとに2つのアトミックな値だけで、ヒープの語には届かない。`WorkerCore::signs`がそれを返す。`current`は、エントリが動いているタスクのセルの番号の即値、仕事の項では`JOB_TAG`と仕事を取った一覧のworkerの番号の和、どちらでもなければ`NO_CELL`で、項を開くときと閉じるときに書く。phase (`Phase`) は、項を開いてから`Run`、workerが空きの手順を動かす間 (worker 0では判定も含む) は`Idle`、その後でまた`Run`である。メインのworkerのphaseは、`Park`で待ち、`Pending::run`の中にいない間は`Park`である。`Phase::Io`は宣言してあり、何も書かない。スケジューラのどれも、どちらの値も読まない。
+`Signs`は各workerのフックの値を自分の`Arc`に持つので、runの後もそれを持つ読み手が届くのは、workerごとに2つのアトミックな値だけで、ヒープの語には届かない。`WorkerCore::signs`がそれを返す。`current`は、エントリが動いているタスクのセルの番号の即値、仕事の項では`JOB_TAG`と仕事を取った一覧のworkerの番号の和、どちらでもなければ`NO_CELL`で、項を開くときと閉じるときに書く。phase (`Phase`) は、項を開いてから`Run`、workerが空きの手順を動かす間 (worker 0では判定も含む) は`Idle`、その後でまた`Run`である。workerが`wait_join`で待つ間、phaseは`Join`である。メインのworkerのphaseは、`Park`で待ち、`Pending::run`の中にいない間は`Park`である。`Phase::Io`は宣言してあり、何も書かない。スケジューラのどれも、どちらの値も読まない。
 
 ## 信頼の一覧
 
@@ -209,8 +225,8 @@ A群、シェルによるカーネルの実行。
 
 B群、スケジューラの境界の約束。
 
-- SM-5、`Exec`の約束: `with`は、このworkerのスレッドの核と`Ctx`を自分の閉包にだけ貸し、閉包が戻った後はどちらの借用も持たない。`enter`をまたいで、呼ぶ側は`Exec`のポインタから導いたものを何も持たない。`enter`はその`Ctx`の上で項を1つ動かし、panicを捕まえたときは`Halt::Panicked`を返す。仕事の項は、`enter`が`Ok`を返す前に、仕事のIDの下で参照を1つ持つ語を渡して`WorkerCore::set_end`を1回呼び、その後はその参照を持たない。ほかの項はこれを呼ばない
-- SM-6、`Marked`の作り方: `cells`の外では、語は`Marked`としてだけworkerの間を移り、`Marked`の作り方はどれも、語を移せる形にした`share`を名指す。作り方は2つある。`Marked::placed`は、`cells::Registry::start`が`Post::place`を呼ぶ前にタスクの論理的なIDへ`share`したタスクの閉包である。`fork::mark`は、送り手のスレッドで`reclaim_if_due`の後に受け手へ`share`した語で、`compute`の仕事の閉包である。`fork::mark`はそれを`Marked::shared`で作り、ほかにこれを呼ぶものはない
-- SM-7、`cells`の約束の広げ方と`here`: `sequence::run`を呼ぶ側は、`cells`のC3が登録表について請け負うように、エンジンがrunの`WorkerCore`を通して行うことをすべて請け負う。`schedule`と`set_end`で置く語と、`Here`とともに`cells`の関数に渡す語はC2を、渡す`Ctx`はC1を守り、登録表はC1からC4を守る呼ぶ側だけが動かす。`WorkerCore::here`は`unsafe fn`で、その結果は`cells`の関数にだけ渡す。だから`Here`の`post` (`Mailer`) を呼ぶのは`cells`の関数だけで、登録表を持ったまま呼ぶ
+- SM-5、`Exec`の約束: `with`は、このworkerのスレッドの核と`Ctx`を自分の閉包にだけ貸し、閉包が戻った後はどちらの借用も持たない。`enter`をまたいで、呼ぶ側は`Exec`のポインタから導いたものを何も持たない。`enter`はその`Ctx`の上で項を1つ動かし、panicを捕まえたときは`Halt::Panicked`を返す。仕事の項は、`enter`が`Ok`を返す前に、仕事のIDの下で参照を1つ持つ語を渡して`WorkerCore::set_end`を1回呼び、その後はその参照を持たない。`Done::Join`の仕事の項が`WorkerCore::set_end`で置く終わりは、そのworkerの`Ctx`の上で`Heap::share`の`# Safety`を満たし、`Ctx::heap_mut`の`# Safety`が`share`から外すどのオブジェクトにも届かない。ループは項を閉じるとき、それを仕事のIDへ`share`する。ほかの項は`set_end`を呼ばない
+- SM-6、`Marked`の作り方: `cells`の外では、語は`Marked`としてだけworkerの間を移り、`Marked`の作り方はどれも、語を移せる形にした`share`を名指す。作り方は2つある。`Marked::placed`は、`cells::Registry::start`が`Post::place`を呼ぶ前にタスクの論理的なIDへ`share`したタスクの閉包である。`fork::mark`は、送り手のスレッドで`reclaim_if_due`の後に受け手へ`share`した語で、`compute`の仕事の閉包、`par`の右の子の閉包、取られた右の子の結果である。最後のものの受け手は子の自分のIDである。`fork::mark`はそれを`Marked::shared`で作り、ほかにこれを呼ぶものはない
+- SM-7、`cells`の約束の広げ方と`here`: `sequence::run`を呼ぶ側は、`cells`のC3が登録表について請け負うように、エンジンがrunの`WorkerCore`を通して行うことをすべて請け負う。`schedule`と`set_end`で置く語と、`Here`とともに`cells`の関数に渡す語はC2を、渡す`Ctx`はC1を守り、`Done::Join`の項が`set_end`で置く終わりはSM-5が述べることも守り、登録表はC1からC4を守る呼ぶ側だけが動かす。`WorkerCore::here`は`unsafe fn`で、その結果は`cells`の関数にだけ渡す。だから`Here`の`post` (`Mailer`) を呼ぶのは`cells`の関数だけで、登録表を持ったまま呼ぶ
 - SM-8、`doorbell.rs`の`libc`の呼び出し: doorbellが持つ2つのfdへの`pipe`、`fcntl`、`write`、`poll`、`read`、`close`と、OSの場所を返す関数を通した`errno`である
 - SM-9、`Workers`の約束: `on_worker`は、workerの自分のスレッドで1回だけ動く。callbackを呼ぶ前に、そのスレッドで、runの所有者の表の上に`Ctx::for_worker`で`Ctx`を作る。callbackは多くても1回呼ぶ。callbackの外でpanicせず (`Workers::policy`、`Workers::stack`、`Workers::session`も)、巻き戻しが`Ctx`をリークするように持つ。核をそのスレッドで落とし、`Ctx`を切り離して落とさずに`Retired`に入れて返す。ただし`Workers::session`が真なら、worker 0は呼ぶスレッドの、runより長く生きる`Ctx`を使ってよく、その`Ctx`は`Retired`に入れない。止まったrunの後、貸す側は、もう一度貸す前に`Ctx`を回復するか落とす。worker 0で`Halt::Panicked`があった後の貸した`Ctx`は、貸す側が落とさず、たどらず、回復しないものである

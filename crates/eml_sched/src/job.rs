@@ -36,6 +36,9 @@ pub struct Entry {
 /// 仕事の項を閉じるときに、ループが仕事の終わりをどうするか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Done {
+    /// `par`の右の子。ループは終わりに仕事のIDへの印を付け、それを`Notice::Joined`として親のworkerである`worker`に送る
+    /// (docs/spec/runtime.mdの「`par`のforkとjoin」)。
+    Join { worker: u32 },
     /// `compute`の仕事。終わりは`cells::finish_job`でこの仕事のセルに行く。
     Cell(CellRef),
 }

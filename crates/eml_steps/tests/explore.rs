@@ -684,7 +684,7 @@ impl Explorer<'_> {
                 let others = s.others(k);
                 let slot = others[(start + done) % others.len()];
                 match t.w[slot].open.take_oldest() {
-                    Some(j) => {
+                    Some((_, j)) => {
                         t.w[k].taken = Some(j);
                         self.kernel(
                             &mut t,
@@ -712,7 +712,7 @@ impl Explorer<'_> {
                 let others = s.others(k);
                 let slot = others[(start + done) % others.len()];
                 match t.w[slot].open.take_oldest() {
-                    Some(j) => self.start_item(&mut t, k, Body::Job(j)),
+                    Some((_, j)) => self.start_item(&mut t, k, Body::Job(j)),
                     None if done + 1 == others.len() => t.w[k].ctl = Ctl::Loop,
                     None => {
                         t.w[k].ctl = Ctl::Foreign {

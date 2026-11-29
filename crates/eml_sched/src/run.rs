@@ -58,6 +58,9 @@ pub(crate) enum Notice {
     Wake(Woken),
     /// このworkerが持ち主のタスクの取り消し。受けたworkerが待ちを外す。
     Cancel(CellRef),
+    /// このworkerの一覧で通し番号`serial`を持っていた仕事の、取られた右の子の値で、子のIDへの印が付いている。これを取る
+    /// のは`wait_join`だけである。
+    Joined { serial: u64, value: Marked },
 }
 
 pub(crate) struct Run {
@@ -84,6 +87,8 @@ pub(crate) struct Run {
     set: Ranked<Sleepers>,
     /// workerがほかのworkerの開いた一覧から取った仕事。
     claims: AtomicU64,
+    /// `wait_join`の呼び出しの数。
+    join_waits: AtomicU64,
     /// 分かれた席のrunでの、メインのworkerの欄。worker 0..N-1の後の欄Nである。
     main: Option<u32>,
     /// メインのworkerの`Park`のwaker。メインのworkerの眠った形を終えるどの起こしでも、欄の条件変数と一緒に鳴らす。
@@ -112,6 +117,8 @@ struct SlotState {
     sleeping: bool,
     /// 誰かがこのworkerを起こした。workerは次の`Park`か`Sleep`の区間でこれを下ろす。
     woken: bool,
+    /// workerは`wait_join`の中で欄の条件変数を待つ。`running`には数えられたままである。
+    joining: bool,
 }
 
 /// `Park`の区間が読んだもの。
@@ -175,6 +182,7 @@ impl Run {
                         open: Open::new(),
                         sleeping: false,
                         woken: false,
+                        joining: false,
                     }),
                     ring: Condvar::new(),
                     listed: AtomicUsize::new(0),
@@ -185,6 +193,7 @@ impl Run {
             owed: AtomicUsize::new(0),
             set: Ranked::new(Sleepers::new()),
             claims: AtomicU64::new(0),
+            join_waits: AtomicU64::new(0),
             main: (seat == Seat::Separate).then(|| workers as u32 - 1),
             main_waker: waker,
             holds: AtomicBool::new(false),
@@ -220,16 +229,10 @@ impl Run {
     /// ENDだけでは何も記録しない。ENDは理由にならない。立てた者が理由を記録したか、runが成功したかのどちらかだからで
     /// ある (docs/spec/runtime.mdの「workerのループ」)。
     pub(crate) fn record_bits(&self, worker: u32, bits: u32) {
-        let stop = if bits & Control::INTERRUPT != 0 {
-            Stop::Interrupted
-        } else if bits & Control::TERMINATE != 0 {
-            Stop::Terminated
-        } else if bits & Control::MEMORY != 0 {
-            Stop::MemoryLimit
-        } else {
-            return;
-        };
-        self.record(worker, Cause::Fault(RunFault::Stopped(stop)));
+        match stop_of(bits) {
+            Some(Stop::Ended) | None => {}
+            Some(stop) => self.record(worker, Cause::Fault(RunFault::Stopped(stop))),
+        }
     }
 
     pub(crate) fn take_stop(&self) -> Option<Stopped> {
@@ -268,20 +271,33 @@ impl Run {
             );
             return;
         };
-        let rang = {
+        let ring = {
             let mut state = slot.state.hold();
             state.inbox.push(notice);
-            let sleeping = state.sleeping;
-            if sleeping {
+            let ring = Ring::of(&state);
+            if state.sleeping {
                 state.woken = true;
                 state.sleeping = false;
                 self.running.fetch_add(1, Ordering::SeqCst);
             }
-            sleeping
+            ring
         };
         self.control.notice(k as usize);
-        if rang {
-            self.ring(k as usize);
+        self.ring_after(k as usize, ring);
+    }
+
+    /// 取られた右の子の値を、`Notice::Joined`として親のworker `k`に送る。
+    pub(crate) fn joined(&self, from: u32, k: u32, serial: u64, value: Marked) {
+        self.send(from, k, Notice::Joined { serial, value });
+    }
+
+    /// worker `t`の欄の区間の後。眠った形から出したworkerは`ring`と同じく鳴らし、joinで待つworkerはその欄の条件変数だけ
+    /// を鳴らす。それが待つのは`Park`ではなくそこだからである。
+    fn ring_after(&self, t: usize, ring: Ring) {
+        match ring {
+            Ring::Sleeper => self.ring(t),
+            Ring::Joiner => self.slots[t].ring.notify_all(),
+            Ring::None => {}
         }
     }
 
@@ -316,22 +332,55 @@ impl Run {
 
     fn wake_in_section(&self, t: usize, owed: bool) {
         let slot = &self.slots[t];
-        let rang = {
+        let ring = {
             let mut state = slot.state.hold();
+            let ring = Ring::of(&state);
             state.woken = true;
-            let sleeping = state.sleeping;
-            if sleeping {
+            if state.sleeping {
                 state.sleeping = false;
                 self.running.fetch_add(1, Ordering::SeqCst);
             }
             if owed {
                 self.owed.fetch_sub(1, Ordering::SeqCst);
             }
-            sleeping
+            ring
         };
-        if rang {
-            self.ring(t);
+        self.ring_after(t, ring);
+    }
+
+    /// `wait_join`の、通し番号`serial`の値の待ち。worker `k`の欄の区間で行う。各区間は、その`Joined`の知らせが受け箱に
+    /// あれば取ってその値を返し、なければ止める語を読んで`NOTICE`のほかの止めるビットの止まりを返し、どちらでもなければ
+    /// workerにjoinで待つ印を付け、`Phase::Join`を書いて条件変数で待つ。lockを放すのはその待ちだけである。待ちを出る区
+    /// 間は印を下ろし、`Phase::Run`を書く。ほかの知らせと`woken`はそのままで、workerは`running`に数えられたままである (
+    /// docs/spec/runtime.mdの「`par`のforkとjoin」)。
+    pub(crate) fn join_wait(&self, k: u32, serial: u64, signs: &Signs) -> Result<Marked, Stop> {
+        self.join_waits.fetch_add(1, Ordering::Relaxed);
+        let mut state = self.state(k as usize);
+        loop {
+            let own = state.inbox.iter().position(
+                |notice| matches!(notice, Notice::Joined { serial: s, .. } if *s == serial),
+            );
+            if let Some(at) = own {
+                state.joining = false;
+                signs.set_phase(k, Phase::Run);
+                let Notice::Joined { value, .. } = state.inbox.remove(at) else {
+                    unreachable!("the position is a joined notice");
+                };
+                return Ok(value);
+            }
+            if let Some(stop) = stop_of(self.control.worker_bits(k as usize)) {
+                state.joining = false;
+                signs.set_phase(k, Phase::Run);
+                return Err(stop);
+            }
+            state.joining = true;
+            signs.set_phase(k, Phase::Join);
+            state.wait(&self.slots[k as usize].ring);
         }
+    }
+
+    pub(crate) fn join_waits(&self) -> u64 {
+        self.join_waits.load(Ordering::Relaxed)
     }
 
     /// runのすべてのworkerを起こす。止めるビットを立てた後に呼ぶので、眠った形のworkerはどれも起きて止まりを読む。
@@ -550,6 +599,45 @@ impl Run {
     }
 }
 
+/// 欄の区間の後にすること。
+#[derive(Clone, Copy)]
+enum Ring {
+    /// 区間がworkerを眠った形から出した。
+    Sleeper,
+    /// workerは`wait_join`で待つ。
+    Joiner,
+    None,
+}
+
+impl Ring {
+    /// 区間の中で、眠った形を変える前に読む。
+    fn of(state: &SlotState) -> Ring {
+        if state.sleeping {
+            Ring::Sleeper
+        } else if state.joining {
+            Ring::Joiner
+        } else {
+            Ring::None
+        }
+    }
+}
+
+/// `bits`の止めるビットの止まり。順は`eml_rt`のもの (`INTERRUPT`、`TERMINATE`、`MEMORY`、`END`) で、`NOTICE`は止まりで
+/// はない。
+fn stop_of(bits: u32) -> Option<Stop> {
+    if bits & Control::INTERRUPT != 0 {
+        Some(Stop::Interrupted)
+    } else if bits & Control::TERMINATE != 0 {
+        Some(Stop::Terminated)
+    } else if bits & Control::MEMORY != 0 {
+        Some(Stop::MemoryLimit)
+    } else if bits & Control::END != 0 {
+        Some(Stop::Ended)
+    } else {
+        None
+    }
+}
+
 /// `Signs::current`の、項を動かしていない値。セルの番号の即値は、使い切ったgenerationを持たないので、これにならない。
 pub const NO_CELL: u64 = u64::MAX;
 
@@ -570,6 +658,8 @@ pub enum Phase {
     Idle,
     /// driverの操作を待つ。
     Io,
+    /// joinで、取られた右の子の値を待つ。
+    Join,
     /// メインのworkerが`Park`で待つ。
     Park,
 }
@@ -608,6 +698,7 @@ impl Signs {
             0 => Phase::Run,
             1 => Phase::Idle,
             2 => Phase::Io,
+            3 => Phase::Join,
             _ => Phase::Park,
         }
     }

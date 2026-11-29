@@ -81,8 +81,10 @@ impl<'e, P> Env<'e, P> {
 /// 実装する側の約束 (docs/spec/runtime.mdの「信頼の一覧」のSM-5)。`with`は`f`に、このworkerのスレッドの核と`Ctx`を貸
 /// し、`f`が戻った後はどちらの借用も持たない。`enter`はその`Ctx`の上で項を1つ、終わりか次の待ちまで動かし、ヒープが操
 /// 作の途中にあるかもしれないところでpanicを捕まえたときは`Halt::Panicked`を返す。仕事の項は、`enter`が`Ok`を
-/// 返す前に、仕事のIDの下で参照を1つ持つ語を渡して`WorkerCore::set_end`を1回呼び、その後はその参照を持たない。ほ
-/// かの項はこれを呼ばない。
+/// 返す前に、仕事のIDの下で参照を1つ持つ語を渡して`WorkerCore::set_end`を1回呼び、その後はその参照を持たない。
+/// `Done::Join`の仕事の項が`WorkerCore::set_end`で置く終わりは、そのworkerの`Ctx`の上で`Heap::share`の`# Safety`を満
+/// たし、`Ctx::heap_mut`の`# Safety`が`share`から外すどのオブジェクトにも届かない。ループは項を閉じるとき、それを仕事
+/// のIDへ`share`する。ほかの項は`set_end`を呼ばない。
 pub trait Exec {
     type M: Mode;
     type P: Policy;

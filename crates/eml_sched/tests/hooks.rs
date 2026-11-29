@@ -1,13 +1,18 @@
 //! ほかのスレッドから読むフックの値と、方針に知らせる地点 (docs/spec/runtime.mdの「フック」)。
 
+// SAFETY: このファイルの`unsafe`の呼び出しは、joinのテストの`fork::fork`と`fork::join`で、その閉包と値は即値である。
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+use eml_rt::{Checked, Ctx, Word};
+use eml_sched::core::WorkerCore;
+use eml_sched::fork;
 use eml_sched::job::{Item, Root};
 use eml_sched::park::Progress;
-use eml_sched::policy::{Point, Policy};
+use eml_sched::policy::{InOrder, Point, Policy};
 use eml_sched::run::{NO_CELL, Phase, Signs};
 use eml_sched::script::Scripts;
 use eml_steps::Label;
@@ -124,7 +129,7 @@ fn phase_shows_run_and_idle_from_another_thread() {
         },
         vec![Box::new(
             |core: &mut eml_sched::core::WorkerCore<AskAtCount<'_>>,
-             ctx: &mut eml_rt::Ctx<eml_rt::Checked>,
+             ctx: &mut Ctx<Checked>,
              item: Item| {
                 *signs.lock().unwrap() = Some(core.signs().clone());
                 in_items.lock().unwrap().push(reader.read(core.signs()).1);
@@ -176,9 +181,7 @@ fn every_effect_an_interpreter_performs_passes_through_at() {
             move |_| labels.clone()
         },
         vec![Box::new(
-            |core: &mut eml_sched::core::WorkerCore<Record>,
-             ctx: &mut eml_rt::Ctx<eml_rt::Checked>,
-             item: Item| {
+            |core: &mut eml_sched::core::WorkerCore<Record>, ctx: &mut Ctx<Checked>, item: Item| {
                 match item {
                     Item::Root(Root::Main) => {
                         let scope = open_root(core);
@@ -258,9 +261,7 @@ fn phase_shows_park_from_another_thread() {
             }
         })
     };
-    let enter = |core: &mut eml_sched::core::WorkerCore<Hook>,
-                 ctx: &mut eml_rt::Ctx<eml_rt::Checked>,
-                 item| {
+    let enter = |core: &mut eml_sched::core::WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
         match item {
             Item::Root(Root::Main) => {
                 in_wait.wait();
@@ -286,4 +287,43 @@ fn phase_shows_park_from_another_thread() {
     drop(Arc::try_unwrap(reader).ok().expect("the park is gone"));
     thread.join().unwrap();
     assert_eq!(*read.lock().unwrap(), [Phase::Park, Phase::Park]);
+}
+
+/// workerがjoinで待つ間、ほかのスレッドはそのphaseを`Join`と読む。
+#[test]
+fn phase_shows_join_from_another_thread() {
+    let (reader, thread) = Reader::start();
+    let taken = Latch::default();
+    let read = Mutex::new(Vec::new());
+    let enter = |core: &mut WorkerCore<InOrder>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                // SAFETY: このファイルの頭の約束による。
+                let (id, serial) = unsafe { fork::fork(core, ctx, Word::UNIT, 0) }.unwrap();
+                taken.wait();
+                assert!(fork::take_own(core, serial).unwrap().is_none());
+                let right = fork::wait_join(core, serial).unwrap();
+                // SAFETY: このファイルの頭の約束による。
+                unsafe { fork::join(ctx, right.into_word(), id) }.unwrap();
+                read.lock().unwrap().push(reader.read(core.signs()).1);
+            }
+            Item::Job(job) => {
+                taken.open();
+                while core.signs().phase(0) != Phase::Join {
+                    thread::yield_now();
+                }
+                read.lock().unwrap().push(reader.read(core.signs()).1);
+                core.set_end(job.g.into_word());
+            }
+            Item::Entry(_) | Item::Root(Root::Result) => {}
+        }
+        Ok(())
+    };
+    let scripts = many(2, InOrder, &enter);
+    let outcome = run(&scripts, &control(2));
+    assert_eq!(outcome.stop, None);
+    drop(scripts);
+    drop(reader);
+    thread.join().unwrap();
+    assert_eq!(*read.lock().unwrap(), [Phase::Join, Phase::Run]);
 }
