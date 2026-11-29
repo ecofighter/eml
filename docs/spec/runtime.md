@@ -101,7 +101,7 @@ workerがmailの旗を読むのは、項を動かした後だけである。ほ�
 - 出すことは項の中で、`Publish`から始まる空きの手順として動く。`Push`は自分の欄の1つの区間で、仕事を積み、`listed`を書く。次に出す側の`Probe`が、眠ったworkerがいて探すworkerがいないかを1回のアトミックな読みで読む。そうなら、出す側は起こしを渡す (`PassOn`、次に`Wake`)。セルの仕事を積んだworkerは、何も取らない`Detached`まで、自分の一覧を見る借りがある (`plan::Facts.own`)
 - workerが仕事を取る所は3つある。`Detached`は自分の一覧の最も古いセルの仕事を取る。準備のできた列が空のときだけの`Foreign`と、空きの手順の`Scan`は、ほかのworkerの一覧の最も古い仕事を取る。どちらも、走査のたびに1つずつ進む始めの欄から、ほかのworkerの一覧をそれぞれその欄の1つの区間で1回ずつ訪れ、仕事のある最初の一覧から取る。ほかのworkerの一覧から取った仕事は数える (「runの手順」の`claims`)。ほかのworkerの一覧から仕事を取ったworkerは、その一覧での仕事の通し番号も一緒に受け取る
 - 取った仕事は項`Item::Job(job)`である。ループはそれを`Job.id`の下で開き、`current`に仕事の印を書く (「フック」)。項は戻る前に、`WorkerCore::set_end`で終わりを置く。ループは項を閉じるとき、workerのIDに戻り、ほかのスレッドから受けた解放を取り込み (`reclaim_if_due`)、その後で終わりを渡す。`Done::Cell`では、`cells::finish_job`が終わりを仕事のセルに置き、終わりを待つ、仕事を出したタスクを起こす。終わりには印を付けない。終わりは移り、取ったworkerはその参照を持たないからである。出したタスクは、自分のIDの下で`Registry::take_job`、`Heap::transfer_back`、`Heap::retire_worker`によってそれを取り戻す。`Done::Join`の仕事の閉じ方は「`par`のforkとjoin」が定める。`set_end`は、終わりがまだ置かれていないことをどのビルドでも確かめる。終わりを置かずに戻った仕事の項と、終わりを置いたほかの項は、内部の誤りである。`Halt`の後、終わりは核に残り、放されないまま核とともに落ちる
-- runが終わると、一覧は仕事とともに落ち、その仕事の語には触れない
+- runが終わると、一覧は仕事とともに落ち、その仕事の語には触れない。成功したrunの終わりに一覧に残った仕事は、内部の誤りである (「runの終わり」)
 
 ## `par`のforkとjoin
 
@@ -117,7 +117,7 @@ joinはまず、自分の欄の1つの区間で、`fork::take_own(serial)`によ
 
 `fork::join(ctx, right, c)`は親のIDの下で動く。解放を取り込み、`right`を`c`から移し戻し (`Heap::transfer_back`)、`c`を退かせる (`Heap::retire_worker`)。`right`は、その場で動いた子の結果か、`wait_join`が返した`Marked`の語である。ヒープの誤りは`TransferLeak`も含めて返し、エンジンはそれでrunを止める。
 
-取られた子の実行時エラーはrunを終わらせる。その項が止まり、取ったworkerのループが止まりを記録してrunを終わらせ、親の待ちはその止まりで出る。ループの受け箱の手順が会った`Joined`の知らせは、joinせずに戻った項が残したもので、`Internal("a joined notice reaches the loop")`である。
+取られた子の実行時エラーはrunを終わらせる。その項が止まり、取ったworkerのループが止まりを記録してrunを終わらせ、親の待ちはその止まりで出る。ループの受け箱の手順が会った`Joined`の知らせは、joinせずに戻った項が残したもので、`Internal("a joined notice reaches the loop")`である。ループの最後の`Inbox`の手順の後に届いた`Joined`の知らせは、ループの後の最後の取り出しとrunの終わりの確かめが扱う (「runの終わり」)。
 
 ## 判定
 
@@ -172,11 +172,11 @@ runは、runのどのスレッドも始まる前に呼ぶスレッドで、`RunC
 1. `Workers::stack`が、runが始める各スレッドのスタックの大きさを、どのスレッドも始まる前に呼ぶスレッドで返す。分かれた席のrunでは、次に`Park`を作る (「メインのworkerの待ち」)。その後で`Control::begin_run`がrunの終わりの欄を開く
 2. 呼ぶスレッドはrunのスレッドを始める。どれも`eml-worker-k`という名前とそのスタックの大きさを持つ。SIGINTとSIGTERMはworker 0に届く。合わせた席では呼ぶスレッドがworker 0で、`driver::spawn_masked`を通してworker 1..N-1を始める。この関数は、新しいスレッドの本体が動く前にそのスレッドで2つのシグナルを塞ぐ。分かれた席では、呼ぶスレッドはまずworker 0を塞がずに始めるので、worker 0は呼ぶスレッドの塞ぎを受け継ぐ。その後で呼ぶスレッドは自分で2つのシグナルを塞ぎ (`driver::mask_calling_thread`)、そのguardは`sequence::run`が戻るときに前の塞ぎに戻す。worker 1..N-1は塞いで始める。各スレッドは、すべてのスレッドを始めるまで門で待つ。始められないスレッドがあると、runはそのworkerに`Driver("cannot start a thread: ...")`を記録し、「始めない」で門を開き、始めたスレッドをjoinし、どのfactoryも動かないまま`finish`がrunを終える
 3. 各workerのスレッドは、`Workers::policy`が返す方針でそのworkerの`WorkerCore`を作り、runのcallbackと`Env`を渡して`Workers::on_worker`を呼ぶ。`Env`は核とrunの共有の部分を渡す。factoryは、runの所有者の表の上に`Ctx::for_worker`で`Ctx`を作り、自分の`Exec`を組み、それへのポインタでcallbackを1回呼び、核をそのスレッドで落とし、`Ctx`を切り離して持つ`Retired`を返す
-4. callbackはまず、すべてのworkerが着くか、callbackを呼ばずに去るまで、始まりの柵で待つ。だから、すべての`Ctx`ができる前に動く項はない。その後でループを動かす。workerのループが戻ったときが、理由によらず、runを終わらせる出来事である。callbackはpanicを記録し、方針に`Point::Shell(ShellPoint::Leave)`を知らせ、`Control::end_run`がすべての止める語にENDを立て、すべてのworkerを起こし、自分を`running`から抜く。記録と知らせはそれぞれ自分のcatchの下で動き、ENDはその後で立てるので、どちらがpanicしてもENDは立つ。callbackを呼ばずに戻ったfactoryも同じ出来事で、`Internal("a worker left without running")`として記録し、柵で数える
-5. 呼ぶスレッドのcallbackは、ループが終わった後に、ほかのすべてのスレッドを始めた順に (分かれた席ではworker 0、次にworker 1..N-1) joinし、`finish`がrunを確定させる。最初に記録した止まりが勝ち、終了コードは`Control::exit_code`である。その後で`Control::clear_end`がENDを下ろす。確定がpanicしてもENDは下りる。確定は自分のcatchの下で動き、`clear_end`はcatchが何を返してもその後で動くからである。呼ぶスレッドのcallbackが動かなかったときは、runを終わらせる出来事、join、`finish`は、factoryが戻った後に`sequence::run`から動く
+4. callbackはまず、すべてのworkerが着くか、callbackを呼ばずに去るまで、始まりの柵で待つ。だから、すべての`Ctx`ができる前に動く項はない。その後でループを動かす。workerのループが戻ったときが、理由によらず、runを終わらせる出来事である。callbackはpanicを記録し、方針に`Point::Shell(ShellPoint::Leave)`を知らせ、`Control::end_run`がすべての止める語にENDを立て、すべてのworkerを起こし、自分を`running`から抜く。記録と知らせはそれぞれ自分のcatchの下で動き、ENDはその後で立てるので、どちらがpanicしてもENDは立つ。柵の待ちがpanicしたら、それはそのworkerのpanicとして記録し、まだ数えていなかったworkerは去ったものとして数えるので、ほかのworkerが柵で待ち続けることはない。callbackを呼ばずに戻ったfactoryも同じ出来事で、`Internal("a worker left without running")`として記録し、柵で数える。その後のことは「runの終わり」が定める
+5. 呼ぶスレッドのcallbackは、ループが終わった後に、ほかのすべてのスレッドを始めた順に (分かれた席ではworker 0、次にworker 1..N-1) joinし、`finish`がrunを確定させる (「runの終わり」)。最初に記録した止まりが勝ち、終了コードは`Control::exit_code`である。その後で`Control::clear_end`がENDを下ろす。確定がpanicしてもENDは下りる。確定は自分のcatchの下で動き、`clear_end`はcatchが何を返してもその後で動くからである。呼ぶスレッドのcallbackが動かなかったときは、runを終わらせる出来事、join、`finish`は、factoryが戻った後に`sequence::run`から動く
 6. `sequence::run`は`Outcome { stop, exit, counts, retired }`を返す。`counts`は、runがworker 1..N-1のために始めたスレッドの数 (`workers`。分かれた席のworker 0のスレッドは数えない) と、始めたworkerとは別のworkerに置いたタスクの数 (`placed_tasks`)、ほかのworkerの一覧から取った仕事の数 (`claims`)、`wait_join`の呼び出しの数 (`join_waits`) である。`retired`は、factoryを動かしたすべてのworkerの`Retired`をその場所とともに欄の順に持ち、worker 0のものが先で、メインのworkerのものが最後である
 
-runの登録表 (`cells::Shared`) とそのmailは、runの中にある。runが終わると、登録表とすべての`WorkerCore`を落とし、それらが持つ語には触れない。
+runの登録表 (`cells::Shared`) とそのmailは、runの中にある。登録表を片付けるのは成功したrunだけである (「runの終わり」)。runが終わると、登録表とすべての`WorkerCore`を落とし、それらにまだ残る語には触れない。
 
 記録するのは`Stopped { worker, cause }`である。`cause`は、エンジンがそのworkerの`Retired`に誤りを持つときは`Cause::Halt`、スケジューラ自身の理由のときは`Cause::Fault(RunFault)`である。最初に書いたものが勝つ。
 
@@ -185,12 +185,23 @@ runの登録表 (`cells::Shared`) とそのmailは、runの中にある。runが
 ほかのworkerがまだ動きうる間は、どの巻き戻しも`Ctx`もヒープも落とさない。ほかのスレッドが共有の物体を持っているヒープは落としてはならないからである ([オブジェクトモデル](object-model.md)の「`share`」)。そのため次のようにする。
 
 - `Halt`は、受け取る側が何をしてよいかで定める。`Stopped`は、workerが止まり、そのヒープが操作の間にあることを表す。`Panicked`は、workerが止まり、そのヒープが操作の途中にあるかもしれないことを表す。受け取る側はそのヒープを切り離し、その中の何もたどらず、確かめない。`Exec::enter`はどちらを返してもよく、エントリがRustのpanicを捕まえたエンジンは`Panicked`を返す。ループはそれを変えずに渡す。3つ目の変種はない
-- runのcallbackは、すべての文がcatchの下にある1つの関数である。始まりの柵とループ、ループの終わり、呼ぶスレッドではjoinと`finish`がそれぞれ自分のcatchの下で動くので、そのどれかのpanicは`Internal("a worker thread panicked")`として記録され、後のものもそのまま動く。そのときcallbackは`Err(Halt::Panicked)`をfactoryに返す
+- runのcallbackは、すべての文がcatchの下にある1つの関数である。始まりの柵とループ、ループの終わり、最後の取り出し、呼ぶスレッドではjoinと`finish`がそれぞれ自分のcatchの下で動くので、そのどれかのpanicは`Internal("a worker thread panicked")`として記録され、後のものもそのまま動く。そのときcallbackは`Err(Halt::Panicked)`をfactoryに返す
 - `Err(Halt::Panicked)`のとき、factoryは`Ctx`を切り離して包むだけで、それでも`Retired`を返す。`Outcome.retired`はすべてのworkerを持ち、panicしたworkerのヒープをどうするかは、runの後に呼ぶ側が決める
 - `Ctx`を切り離すとは、それをどのスレッドのエンジンの状態からも外し、落とさずに`Retired`に入れることである。切り離した`Ctx`を落とすか、たどるか、回復するかは、runの後に呼ぶ側が決める。エンジンのエントリがヒープの操作の途中でpanicしうるときは、`Halt`が`Panicked`だったworkerについて、呼ぶ側はそのどれもしない。`Scripts`の項は閉包なので、`Halt::Panicked`の後のヒープが操作の途中にあるのは、閉包が操作の途中でpanicしたときだけである。そうしない閉包のテストは、戻ってきた`Ctx`を落としてよい
 - runが持つ`Retired`はどれも、それを受け取る式から`Outcome`に移すまで`ManuallyDrop`の中にあり、その間の手順はどれもcatchの下で動く。ほかのworkerの`Retired`も、スレッドの根元からjoinを通して呼ぶスレッドに渡る間、`ManuallyDrop`の中にある。だからそのようなフレームの巻き戻しは、ヒープを落とさずにリークする
 - factoryはcallbackの外でpanicせず、フレームの巻き戻しが`Ctx`を落とさずにリークするように`Ctx`を持つ。それでもフレームが巻き戻ったら、`sequence::run`はスレッドの根元で巻き戻しを捕まえ、`eml: a worker's set-up panicked outside its loop; aborting`をstderrに書き、プロセスを中止する。巻き戻しは`Ctx`をリークしたので、中止の前にほかのスレッドが解放した記憶を読むことはなく、中止は定義された終わりである。同じくcallbackの外で動く`Workers::policy`、`Workers::stack`、`Workers::session`のpanicも、同じように中止する
 - 捕まえたpanicのpayloadは、自分のcatchの下で落とす。その落とし方の中のpanicのpayloadは忘れる。どのpanicも`sequence::run`の外に出ない
+
+## runの終わり
+
+runは、どの道でも同じように終わる。成功、`exit`、どれかのworkerの`Halt`、止めるビット、panicである。
+
+1. runを終わらせる出来事は、理由によらず、workerのループが戻ったか、そのfactoryが`run`を呼ばずに戻ったことである。runの手順は、止まりがまだ記録されていなければその理由を記録し、`Control::end_run`ですべての止める語にENDを立て、`wake_all`ですべてのworkerを起こす (「runの手順」)。ENDを見たworkerは、次の手順でループを出る
+2. ループの後、callbackがfactoryに戻る前に、workerは受け箱をもう1回取り出す。これが最後の取り出しである。そこにある、動くはずの知らせ (`Place`、`Joined`、このworkerのタスクを再開する`Wake`) は、残ったものとして数える。worker 0でないworkerは、空でない実行待ちの列も残ったものとして数える。worker 0は数えない。そのループは根の規則で戻り、それが残したタスクはエンジンの登録表の確かめが見つけるからである。最後の取り出しは何も記録せず、知らせをその語に触れずに落とす。`Joined`を内部の誤りにするのはループ自身の`Inbox`の手順なので、`exit`で終わったrunに遅れて届いた`Joined`が、runを失敗にすることはない。どのworkerも、ループの終わりの手順と最後の取り出しのpanicを、自分のスレッドでそのworkerのpanicとして記録する。それは呼ぶスレッドのjoinより前なので、呼ぶスレッドの確定がその記録を読む。driverを持つworkerはまだないので、この手順は何も静止させない
+3. 呼ぶスレッドのworker (合わせた席ではworker 0、分かれた席ではメインのworker) は、ほかのすべてのスレッドをjoinし、その後で`finish`がrunを確定させる。最初に記録した止まりが勝ち、終了コードは`Control::exit_code`である。止まりが記録されておらず、終了コードもない成功したrunは、どのビルドでも確かめる。どれかのworkerの最後の取り出しが何かを残ったものとして数えていれば、runは`Internal("a task is left at the end")`で終わる。そうでなく、開いた一覧に仕事が残っていれば`Internal("an open job is left at the end")`で終わる。そうでなく、受け箱に動くはずの知らせがあれば、その中に`Joined`があるときは`Internal("a joined notice is left at the end")`で、ないときは`Internal("a task is left at the end")`で終わる。そのときにはすべてのスレッドをjoinしてあるので、後から届くものはなく、知らせはそのworkerの最後の取り出しの前に届いても後に届いても数える。どれも、それが名指すworkerに記録する。すべての確かめが通ると、runを片付ける。`cells::sweep_all(shared, ctx, 0)`が、呼ぶスレッドのworkerの`Ctx`の上で、登録表に残ったすべてのセルを放し、片付けの誤りはそのworkerに記録する。ほかのrunは何も片付けず、登録表はその語に触れずに落とす。その後で`Control::clear_end`がENDを下ろす。ENDを下ろすのはここだけで、runごとに1回である。確定、確かめ、片付けは1つのcatchの下で動き、`clear_end`はcatchが何を返してもその後で動く。呼ぶスレッドのcallbackが動かなかったとき (そのfactoryが`run`を呼ばなかったか、スレッドを始められなかった) は、`finish`はjoinの後に`sequence::run`から、片付けなしで動く。片付けに使う`Ctx`がなく、そのようなrunは成功ではないからである
+4. `sequence::run`は、すべてのworkerの`Retired`を持つ`Outcome`を返す。登録表とすべての`WorkerCore`は、それが戻る前に落とす。どの`Retiree`も`driver_kept`を持つ。それは、そのworkerのdriverが静止の後も操作を保留したまま残したか、そのdropがpanicしたときに真で、そのとき呼ぶ側はその`Retired`を漏らす。driverを持つworkerがない間は、どのworkerでも偽である
+
+片付けの`Ctx`は、どちらの席でも、workerがいくつでも、呼ぶスレッドのworkerのものである。それが落とす語は、物体がほかのworkerのヒープにありうるタスクと仕事のものである。`Discards::run`はそれぞれをそのIDの下で落とし、ほかのヒープのページの物体を空けることは、ふつうの別のスレッドからの解放である ([オブジェクトモデル](object-model.md)の「別のスレッドからの解放」)。ほかのworkerのスレッドはどれもjoinしてあり、そのヒープは`Retired`の中で生きている。そのため、`sequence::run`が戻った後、終わりのどの検査よりも前に、エンジンは`Outcome.retired`のすべてのヒープで別のスレッドからの解放を`Ctx::reclaim`で取り込み、呼ぶスレッドのヒープを最後にする。取り込んでいないヒープへの`Owners::check`は`NotQuiescent`を返す。
 
 ## lockの順位
 

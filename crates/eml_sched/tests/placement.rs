@@ -1121,3 +1121,97 @@ fn join_takes_in_before_it_moves_back() {
         "join does not take in, move back and retire in that order ({RUNTIME})"
     );
 }
+
+/// 成功したrunの終わりの確かめ (docs/spec/runtime.mdの「runの終わり」) は、どのビルドでも行う。`finish`は`end_checks`を
+/// 呼び、`end_checks`は3つの事実を読む。`end_checks`、3つの読み手、`finish`のどれも、debugのビルドの表明ではなく、
+/// `cfg(debug_assertions)`の下にもない。
+#[test]
+fn the_end_checks_are_not_debug_assertions() {
+    let files = new_files();
+    let sequence = code_of(&files, "sequence.rs");
+    let run = code_of(&files, "run.rs");
+    assert_eq!(
+        count(body_of(&sequence, "finish"), ".end_checks(", false),
+        1
+    );
+    let checks = body_of(&sequence, "end_checks");
+    for reader in ["counted_left", "open_left", "inbox_left"] {
+        assert_eq!(count(checks, &format!(".{reader}("), false), 1, "{reader}");
+    }
+    let functions = [
+        (&sequence, "finish"),
+        (&sequence, "end_checks"),
+        (&run, "counted_left"),
+        (&run, "open_left"),
+        (&run, "inbox_left"),
+    ];
+    for (code, name) in functions {
+        for debug in ["debug_assert", "debug_assertions"] {
+            assert!(
+                !body_of(code, name).contains(debug),
+                "{name} holds {debug} ({RUNTIME})"
+            );
+        }
+        let at = code.find(&format!("fn {name}(")).unwrap();
+        let item = code[..at].rfind(['}', ';']).map_or(0, |end| end + 1);
+        assert!(
+            !code[item..at].contains("cfg"),
+            "{name} is under {} ({RUNTIME})",
+            &code[item..at]
+        );
+    }
+    // 走査そのものの確かめ。関数のすぐ前の属性は見える
+    let bad = "fn a(){}#[cfg(debug_assertions)]fn end_checks(){}";
+    let at = bad.find("fn end_checks(").unwrap();
+    let item = bad[..at].rfind(['}', ';']).map_or(0, |end| end + 1);
+    assert!(bad[item..at].contains("cfg"));
+}
+
+/// 柵の待ちがworkerを数える前に巻き戻っても、そのworkerを去ったものとして数えるので、ほかのworkerは柵で待ち続けない
+/// (docs/spec/runtime.mdの「runの手順」)。数えたことは、数える代入のすぐ後に書く。待ちのpanicは公開の項目からは起こせ
+/// ないので、この形はここで確かめる。
+#[test]
+fn a_barrier_wait_that_unwinds_still_counts_the_worker() {
+    let sequence = code_of(&new_files(), "sequence.rs");
+    let arrive = body_of(&sequence, "arrive");
+    let waited = arrive
+        .find("catch(||self.meet(&counted))")
+        .expect("arrive waits at the barrier under a catch");
+    let counted = arrive
+        .find("if!counted.get(){let _=catch(||self.depart());}")
+        .expect("arrive counts a worker whose wait unwound before it was counted");
+    assert!(waited < counted);
+    assert!(
+        body_of(&sequence, "meet")
+            .starts_with("let mut arrived=self.arrived.hold();*arrived+=1;counted.set(true);"),
+        "meet notes the count right after it ({RUNTIME})"
+    );
+}
+
+/// どのworkerも、ループの終わりの手順と最後の取り出しのpanicを自分のスレッドで記録する (docs/spec/runtime.mdの「runの
+/// 終わり」)。`callback`では、条件が`ended`と`passed`を名指す`PANICKED`の記録が、`catch`の下の独立した文で、joinより
+/// 前にあり、`joins`に触れない。呼ぶスレッドでだけ動く`joins.map(`の閉包の中にも、`joins`で条件を付けた所にもない。そこでのpanicは公開の項目からは起こせないので、この
+/// 形はここで確かめる。
+#[test]
+fn every_worker_records_a_panic_of_its_end() {
+    let sequence = code_of(&new_files(), "sequence.rs");
+    let body = statements(body_of(&sequence, "callback"));
+    let records = |statement: &&str| {
+        statement.starts_with("let recorded=catch(||")
+            && statement.contains("ended!=Some(Some(()))||passed.is_none()")
+            && statement.contains("shell.run.record(k,PANICKED)")
+            && !statement.contains("joins")
+    };
+    let recorded = body
+        .iter()
+        .position(records)
+        .expect("callback records a panic of its end steps on every worker");
+    let joined = body
+        .iter()
+        .position(|statement| statement.contains("joins.join(shell)"))
+        .expect("callback joins the other threads");
+    assert!(
+        recorded < joined,
+        "the record comes before the joins ({RUNTIME})"
+    );
+}

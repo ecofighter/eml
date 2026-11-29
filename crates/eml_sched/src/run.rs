@@ -71,6 +71,8 @@ pub(crate) struct Run {
     stop: Ranked<Option<Stopped>>,
     /// workerごとの、そのworkerが止まりを記録したか。記録したworkerのループだけが、これを止める事実として読む。
     recorded: Box<[AtomicBool]>,
+    /// workerごとの、その最後の取り出しが動くはずの知らせに会ったか (`Run::last_pass`)。
+    left: Box<[AtomicBool]>,
     /// runの時計が仮想の時計か。runの間変わらない。
     virtual_clock: bool,
     slots: Box<[Slot]>,
@@ -174,6 +176,7 @@ impl Run {
             shared: Arc::new(Shared::new(Registry::new(Vec::new(), workers))),
             stop: Ranked::new(None),
             recorded: (0..workers).map(|_| AtomicBool::new(false)).collect(),
+            left: (0..workers).map(|_| AtomicBool::new(false)).collect(),
             virtual_clock,
             slots: (0..workers)
                 .map(|_| Slot {
@@ -237,6 +240,54 @@ impl Run {
 
     pub(crate) fn take_stop(&self) -> Option<Stopped> {
         self.stop.hold().take()
+    }
+
+    /// 止まりが記録されている。
+    pub(crate) fn has_stop(&self) -> bool {
+        self.stop.hold().is_some()
+    }
+
+    /// ループが戻った後の、worker `k`の最後の取り出し。受け箱を1回取り出し、そこに動くはずの知らせがあったか、`ready`
+    /// が成り立つ (worker 0でないworkerの実行待ちの列が空でない) かを書く。何も記録せず、知らせはその語に触れずに落とす
+    /// (docs/spec/runtime.mdの「runの終わり」)。
+    pub(crate) fn last_pass(&self, k: u32, ready: bool) {
+        let notices = self.take_notices(k);
+        let would_run = !notices.is_empty() && {
+            let mut registry = rank::registry(&self.shared);
+            notices.iter().any(|notice| runs(notice, &mut registry, k))
+        };
+        if ready || would_run {
+            self.left[k as usize].store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// 最後の取り出しが動くはずの知らせに会った最初のworker。
+    pub(crate) fn counted_left(&self) -> Option<u32> {
+        (0..self.workers()).find(|&k| self.left[k as usize].load(Ordering::Relaxed))
+    }
+
+    /// 開いた一覧にまだ仕事がある最初のworker。各一覧はその欄の区間で読む。
+    pub(crate) fn open_left(&self) -> Option<u32> {
+        (0..self.workers()).find(|&k| self.state(k as usize).open.len() != 0)
+    }
+
+    /// 受け箱に動くはずの知らせを持つ最初のworkerと、その中に`Joined`の知らせがあるか。知らせがそのworkerの最後の
+    /// 取り出しの前に届いたか後に届いたかは問わない。各受け箱は、登録表の下で、その欄の区間で読む。
+    pub(crate) fn inbox_left(&self) -> Option<(u32, bool)> {
+        let mut registry = rank::registry(&self.shared);
+        (0..self.workers()).find_map(|k| {
+            let state = self.state(k as usize);
+            let mut left = state
+                .inbox
+                .iter()
+                .filter(|notice| runs(notice, &mut registry, k))
+                .peekable();
+            left.peek()?;
+            Some((
+                k,
+                left.any(|notice| matches!(notice, Notice::Joined { .. })),
+            ))
+        })
     }
 
     /// worker `k`の止める語に止めるビットがあるか、`k`が止まりを記録した。
@@ -777,5 +828,15 @@ impl Post for Mailer {
 
     fn completion(&self, _k: u32, _op: CellRef) {
         self.unsent();
+    }
+}
+
+/// 受け箱の知らせ`notice`をworker `k`が受け取れば、動くはずか。`Place`と`Joined`は動き、`Wake`は`k`のタスクを再開す
+/// るときに動く (docs/spec/runtime.mdの「runの終わり」)。
+fn runs(notice: &Notice, registry: &mut Registry, k: u32) -> bool {
+    match notice {
+        Notice::Place { .. } | Notice::Joined { .. } => true,
+        Notice::Wake(w) => registry.would_run(w, k),
+        Notice::Cancel(_) => false,
     }
 }

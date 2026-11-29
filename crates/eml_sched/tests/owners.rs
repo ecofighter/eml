@@ -2,18 +2,23 @@
 //! docs/spec/runtime.mdの「`par`のforkとjoin」)。
 
 // SAFETY: このファイルの`unsafe`の呼び出しは、`fork::fork`と`fork::join`、項が自分の`Ctx`で行うヒープの操作で、`par.rs`
-// の頭が述べる約束の下にある。
+// の頭が述べる約束の下にある。`support`の`submit`に渡す閉包は即値である。
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use eml_rt::layout::data_first;
-use eml_rt::{Checked, Ctx, Word};
+use eml_rt::{Checked, Ctx, HeapError, Word};
+use eml_sched::config::Seat;
 use eml_sched::core::WorkerCore;
+use eml_sched::exec::Place;
 use eml_sched::fork;
 use eml_sched::job::{Item, Root};
 use eml_sched::policy::InOrder;
 
-use crate::support::{Latch, control, many, run};
+use crate::support::{
+    Latch, control, finish, many, open_root, run, separate, spawn, started, submit,
+};
 
 /// 取られた子の値で、そのオブジェクトを子のIDが持つ。`lin`のオブジェクトを持つ組である。
 fn owned_value(ctx: &mut Ctx<Checked>) -> Word {
@@ -66,4 +71,92 @@ fn a_retired_id_leaves_no_count() {
     assert!(child > 0, "the lin object stays the child's until the join");
     assert_eq!(child_after, 0);
     assert_eq!((child, parent_after - parent), (1, 2));
+}
+
+/// 検査モード、workerは2つ、2つの席。runのどのヒープもrunの1つの所有者の表で数え、呼ぶスレッドの片付けは、ほかの
+/// workerのヒープの物体を別のスレッドからの解放として空ける。worker 0のタスクは`compute`の仕事を出し、その終わりを取らず
+/// に終わる。worker 1は仕事を取り、worker 1のヒープに割り当てた終わりを仕事のセルに残し、runは成功する。テストがすべての
+/// `Retired`のヒープで、呼ぶスレッドのヒープを最後にして、別のスレッドからの解放を取り込むまでは、`Owners::check`はヒープ
+/// を断る。その後は通り、仕事のIDは何も数えない。
+#[test]
+fn every_heap_of_a_run_counts_in_one_table() {
+    for seat in [Seat::Merged, Seat::Separate] {
+        let inside = Latch::default();
+        let job = AtomicU32::new(0);
+        let enter = |core: &mut WorkerCore<InOrder>, ctx: &mut Ctx<Checked>, item| {
+            match item {
+                Item::Root(Root::Main) => {
+                    let scope = open_root(core);
+                    spawn(core, ctx, scope);
+                }
+                Item::Entry(entry) => {
+                    assert_eq!(core.index(), 0);
+                    started(core, entry.cell);
+                    submit(core, ctx, entry.cell, Word::UNIT);
+                    inside.wait();
+                    finish(core, ctx, entry.cell);
+                }
+                Item::Job(taken) => {
+                    assert_eq!(core.index(), 1);
+                    job.store(taken.id, Ordering::Relaxed);
+                    // SAFETY: このファイルの頭の約束による。オブジェクトはこの項が仕事のIDの下で作ったもので、その1つの
+                    // 参照は仕事のセルに渡る。
+                    let end = unsafe { ctx.heap_mut() }.alloc_data(0, 0, 1, false);
+                    core.set_end(end);
+                    inside.open();
+                }
+                Item::Root(Root::Result) => {}
+            }
+            Ok(())
+        };
+        let control = control(2);
+        let outcome = match seat {
+            Seat::Merged => run(&many(2, InOrder, &enter), &control),
+            Seat::Separate => separate(&many(3, InOrder, &enter), &control, None),
+        };
+        assert_eq!(outcome.stop, None, "{seat:?}");
+        let calling = match seat {
+            Seat::Merged => Place::Worker(0),
+            Seat::Separate => Place::Main,
+        };
+        let (mut last, mut others): (Vec<_>, Vec<_>) = outcome
+            .retired
+            .into_iter()
+            .map(|retiree| {
+                (
+                    retiree.place,
+                    retiree.retired.expect("every worker retires its ctx"),
+                )
+            })
+            .partition(|(place, _)| *place == calling);
+        let table = last[0].1.heap().owners();
+        {
+            let heaps: Vec<_> = others
+                .iter()
+                .chain(&last)
+                .map(|(_, ctx)| ctx.heap())
+                .collect();
+            assert_eq!(
+                table.check(&heaps),
+                Err(HeapError::NotQuiescent),
+                "{seat:?}"
+            );
+        }
+        for (_, ctx) in others.iter_mut().chain(&mut last) {
+            ctx.reclaim();
+        }
+        let heaps: Vec<_> = others
+            .iter()
+            .chain(&last)
+            .map(|(_, ctx)| ctx.heap())
+            .collect();
+        assert_eq!(table.check(&heaps), Ok(()), "{seat:?}");
+        let job = job.load(Ordering::Relaxed);
+        assert_ne!(job, 0);
+        assert_eq!(
+            heaps[0].owned_by(job),
+            0,
+            "{seat:?}: the sweep retires the job's ID"
+        );
+    }
 }

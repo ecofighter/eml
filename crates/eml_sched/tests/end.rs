@@ -1,12 +1,883 @@
-//! runの終わり。どの道でもENDを下ろす (docs/spec/runtime.mdの「runの手順」)。
+//! runの終わり。どの道でも、ENDはほかのすべてのworkerが去った後に1回だけ下り、最初に記録した止まりと終了コードがすべての
+//! `Retired`とともに戻り、確かめて片付けるのは成功したrunだけである (docs/spec/runtime.mdの「runの終わり」)。
 
-use eml_rt::Control;
+// SAFETY: このファイルの`unsafe`の呼び出しは、`fork::fork`、`support`を通した項の`cells`の呼び出しと`WorkerCore::here`、
+// `Ends`が`Scripts`に任せる`on_worker`、項が自分の`Ctx`で行うヒープの操作である。項は`Here`を、借りた核と`Ctx`の上の
+// `cells`の関数にだけ渡し、置く語は、即値か、項が自分の`Ctx`に割り当てて`submit`か`WorkerCore::set_end`に渡した
+// オブジェクトである。`Ends`は、`sequence::run`が渡した`Env`をそのスレッドで渡すか落とし、受け取ったcallbackは多くても
+// 1回包む。
+
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
+use eml_rt::{Checked, Control, Ctx, Stop, Word};
+use eml_sched::cells::{self, CellRef, WOKE, Woken};
+use eml_sched::config::Seat;
+use eml_sched::core::WorkerCore;
 use eml_sched::error::RunFault;
-use eml_sched::exec::Place;
-use eml_sched::run::Cause;
+use eml_sched::exec::{Env, Exec, Halt, Place, Workers};
+use eml_sched::fork;
+use eml_sched::job::EntryKind;
+use eml_sched::job::{Item, Root};
+use eml_sched::park::{Park, ParkFactory, Pending};
+use eml_sched::policy::{InOrder, Point, ShellPoint};
+use eml_sched::run::{Cause, Stopped};
+use eml_steps::Label;
+use eml_steps::idle::Effect as Idle;
+use eml_steps::plan::Step;
 
-use crate::support::{Hook, control, many, run};
+use crate::support::{
+    Hook, Latch, control, finish, many, one, run, run_then_wait, separate, spawn, spawn_on,
+    spawn_placed, started, submit, wait_gate,
+};
 use crate::workers::{UNSATISFIABLE, Wrapped};
+
+/// `W`に任せるfactory。callbackが戻った各workerについて、そのときそのworkerの止める語にENDが立っていたかを記録し、
+/// その後で`after`を呼ぶ。`runs`が断る場所のfactoryは、`run`を呼ばずに戻る。
+struct Ends<'a, W> {
+    inner: W,
+    control: Arc<Control>,
+    runs: fn(Place) -> bool,
+    after: &'a (dyn Fn(Place) + Sync),
+    seen: Mutex<Vec<(Place, bool)>>,
+}
+
+impl<'a, W> Ends<'a, W> {
+    fn new(inner: W, control: &Arc<Control>) -> Ends<'a, W> {
+        Ends {
+            inner,
+            control: control.clone(),
+            runs: |_| true,
+            after: &|_| {},
+            seen: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn seen(&self) -> Vec<(Place, bool)> {
+        self.seen.lock().unwrap().clone()
+    }
+}
+
+impl<W: Workers<Retired = Option<R>>, R: Send> Workers for Ends<'_, W> {
+    type Exec = W::Exec;
+    type Retired = W::Retired;
+
+    fn policy(&self, place: Place) -> <W::Exec as Exec>::P {
+        self.inner.policy(place)
+    }
+
+    unsafe fn on_worker(
+        &self,
+        env: Env<'_, <W::Exec as Exec>::P>,
+        run: impl FnOnce(*mut W::Exec) -> Result<(), Halt>,
+    ) -> W::Retired {
+        let place = env.place();
+        if !(self.runs)(place) {
+            return None;
+        }
+        let word = match place {
+            Place::Worker(k) => k as usize,
+            Place::Main => self.control.limits().workers,
+        };
+        // SAFETY: このファイルの頭の約束による。
+        unsafe {
+            self.inner.on_worker(env, |this| {
+                let returned = run(this);
+                let raised = self.control.worker_bits(word) & Control::END != 0;
+                self.seen.lock().unwrap().push((place, raised));
+                (self.after)(place);
+                returned
+            })
+        }
+    }
+}
+
+/// runが終わる道。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Path {
+    Success,
+    ExitFromMain,
+    ExitFromATask,
+    AHaltOnWorker0,
+    AHaltOnATask,
+    AStopBit,
+    APanic,
+    AFactoryThatNeverRuns,
+}
+
+const PATHS: [Path; 8] = [
+    Path::Success,
+    Path::ExitFromMain,
+    Path::ExitFromATask,
+    Path::AHaltOnWorker0,
+    Path::AHaltOnATask,
+    Path::AStopBit,
+    Path::APanic,
+    Path::AFactoryThatNeverRuns,
+];
+
+const SEATS: [Seat; 2] = [Seat::Merged, Seat::Separate];
+
+/// 呼ぶスレッドのworkerの場所。合わせた席ではworker 0、分かれた席ではメインのworkerである。
+fn calling(seat: Seat) -> Place {
+    match seat {
+        Seat::Merged => Place::Worker(0),
+        Seat::Separate => Place::Main,
+    }
+}
+
+/// タスクを動かすworkerの欄。合わせた席ではworker 1、分かれた席ではworkerが1つのrunのメインのworkerである。
+const TASK_SLOT: u32 = 1;
+
+/// メインのworkerを動かして待ち、落とすときにpanicする`Park`。
+struct PanicsOnDrop;
+
+impl Park for PanicsOnDrop {
+    fn wait(
+        &mut self,
+        _: Option<std::time::Duration>,
+        pending: &mut dyn Pending,
+    ) -> std::io::Result<()> {
+        run_then_wait(pending)
+    }
+
+    fn waker(&self) -> Option<Arc<dyn eml_rt::IoWaker>> {
+        None
+    }
+}
+
+impl Drop for PanicsOnDrop {
+    fn drop(&mut self) {
+        panic!("the toolkit panicked at its end");
+    }
+}
+
+/// 終わったrunが伝えること。
+struct Ended {
+    stop: Option<Stopped>,
+    exit: Option<i64>,
+    places: Vec<Place>,
+    /// callbackが戻ったworkerと、そのときその止める語にENDが立っていたか。
+    seen: Vec<(Place, bool)>,
+    /// `sequence::run`が戻った後の、runのすべての止める語。
+    words: Vec<u32>,
+    /// 退いた各workerの`driver_kept`。
+    kept: Vec<bool>,
+}
+
+/// 席`seat`の、道`path`で終わるrun。`main`はrunを自分で終わらせるか、根のスコープを開いてrunのもう1つのworkerに
+/// タスクを1つ始め、そのタスクがrunを終わらせる。
+fn ended(seat: Seat, path: Path) -> Ended {
+    let n = match seat {
+        Seat::Merged => 2,
+        Seat::Separate => 1,
+    };
+    let control = control(n);
+    // 止めるビットは、もう1つのworkerが眠った後にだけ立てる。そこに届くのはrunを終わらせる出来事の起こしだけなので、
+    // ビットを記録するのはworker 0だけである
+    let asleep = Latch::default();
+    let hook = Hook::new(|k, point| {
+        if path == Path::AStopBit
+            && (k, point) == (TASK_SLOT, Point::Kernel(Label::Idle(Idle::Sleep)))
+        {
+            asleep.open();
+        }
+    });
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| -> Result<(), Halt> {
+        match item {
+            Item::Root(Root::Main) => match path {
+                Path::ExitFromMain => {
+                    cells::end_with_exit(core.control(), 3);
+                    Ok(())
+                }
+                Path::AHaltOnWorker0 => Err(Halt::Stopped),
+                Path::AStopBit => {
+                    asleep.wait();
+                    core.control().interrupt();
+                    Ok(())
+                }
+                Path::AFactoryThatNeverRuns => Ok(()),
+                Path::Success | Path::ExitFromATask | Path::AHaltOnATask | Path::APanic => {
+                    let scope = crate::support::open_root(core);
+                    match seat {
+                        Seat::Merged => {
+                            spawn_on(core, ctx, scope, 1);
+                        }
+                        Seat::Separate => {
+                            spawn_placed(core, ctx, scope, true);
+                        }
+                    }
+                    Ok(())
+                }
+            },
+            Item::Entry(entry) => {
+                assert_eq!(core.index(), TASK_SLOT);
+                match path {
+                    Path::ExitFromATask => {
+                        started(core, entry.cell);
+                        cells::end_with_exit(core.control(), 4);
+                        Err(Halt::Stopped)
+                    }
+                    Path::AHaltOnATask => Err(Halt::Stopped),
+                    Path::APanic => panic!("a task panics"),
+                    _ => {
+                        started(core, entry.cell);
+                        finish(core, ctx, entry.cell);
+                        Ok(())
+                    }
+                }
+            }
+            Item::Root(Root::Result) => Ok(()),
+            Item::Job(_) => unreachable!("no job is listed"),
+        }
+    };
+    let mut scripts = Ends::new(many(n + 1, hook, &enter), &control);
+    if path == Path::AFactoryThatNeverRuns {
+        scripts.runs = match calling(seat) {
+            Place::Main => |place| place != Place::Main,
+            Place::Worker(_) => |place| place != Place::Worker(0),
+        };
+    }
+    let outcome = match seat {
+        Seat::Merged => run(&scripts, &control),
+        Seat::Separate => {
+            // 動かないメインのworkerのfactoryは、落とすときにpanicする`Park`を残す (docs/spec/runtime.mdの「メインの
+            // workerの待ち」)
+            let park: Option<ParkFactory> = (path == Path::AFactoryThatNeverRuns)
+                .then(|| Arc::new(|| Box::new(PanicsOnDrop) as Box<dyn Park>) as ParkFactory);
+            separate(&scripts, &control, park)
+        }
+    };
+    Ended {
+        stop: outcome.stop,
+        exit: outcome.exit,
+        places: outcome
+            .retired
+            .iter()
+            .map(|retiree| retiree.place)
+            .collect(),
+        seen: scripts.seen(),
+        words: (0..=n).map(|k| control.worker_bits(k)).collect(),
+        kept: outcome
+            .retired
+            .iter()
+            .map(|retiree| retiree.driver_kept)
+            .collect(),
+    }
+}
+
+fn stopped(worker: u32, cause: Cause) -> Option<Stopped> {
+    Some(Stopped { worker, cause })
+}
+
+fn internal(what: &'static str) -> Cause {
+    Cause::Fault(RunFault::Internal(what))
+}
+
+const PANICKED: &str = "a worker thread panicked";
+const NEVER_RAN: &str = "a worker left without running";
+
+/// どの道にも共通することを確かめる。すべてのworkerの`Retired`が欄の順に戻り、どの止める語でもENDは下りている。
+fn assert_ended(ended: &Ended, seat: Seat) {
+    let all = match seat {
+        Seat::Merged => vec![Place::Worker(0), Place::Worker(1)],
+        Seat::Separate => vec![Place::Worker(0), Place::Main],
+    };
+    assert_eq!(ended.places, all);
+    assert!(
+        ended.words.iter().all(|bits| bits & Control::END == 0),
+        "{:?}",
+        ended.words
+    );
+}
+
+mod merged {
+    use super::*;
+
+    fn ends(path: Path) -> Ended {
+        let ended = ended(Seat::Merged, path);
+        assert_ended(&ended, Seat::Merged);
+        ended
+    }
+
+    #[test]
+    fn success() {
+        let ended = ends(Path::Success);
+        assert_eq!((ended.stop, ended.exit), (None, None));
+        assert_eq!(ended.kept, [false, false]);
+    }
+
+    #[test]
+    fn exit_from_main() {
+        let ended = ends(Path::ExitFromMain);
+        assert_eq!((ended.stop, ended.exit), (None, Some(3)));
+    }
+
+    #[test]
+    fn exit_from_a_peer() {
+        let ended = ends(Path::ExitFromATask);
+        assert_eq!((ended.stop, ended.exit), (stopped(1, Cause::Halt), Some(4)));
+    }
+
+    #[test]
+    fn a_halt_on_worker_0() {
+        let ended = ends(Path::AHaltOnWorker0);
+        assert_eq!((ended.stop, ended.exit), (stopped(0, Cause::Halt), None));
+    }
+
+    #[test]
+    fn a_halt_on_a_peer() {
+        let ended = ends(Path::AHaltOnATask);
+        assert_eq!((ended.stop, ended.exit), (stopped(1, Cause::Halt), None));
+    }
+
+    #[test]
+    fn a_stop_bit() {
+        let ended = ends(Path::AStopBit);
+        let cause = Cause::Fault(RunFault::Stopped(Stop::Interrupted));
+        assert_eq!((ended.stop, ended.exit), (stopped(0, cause), None));
+    }
+
+    #[test]
+    fn a_panic() {
+        let ended = ends(Path::APanic);
+        assert_eq!(
+            (ended.stop, ended.exit),
+            (stopped(1, internal(PANICKED)), None)
+        );
+    }
+
+    #[test]
+    fn a_factory_that_never_runs() {
+        let ended = ends(Path::AFactoryThatNeverRuns);
+        assert_eq!(
+            (ended.stop, ended.exit),
+            (stopped(0, internal(NEVER_RAN)), None)
+        );
+    }
+}
+
+mod separate {
+    use super::*;
+
+    fn ends(path: Path) -> Ended {
+        let ended = ended(Seat::Separate, path);
+        assert_ended(&ended, Seat::Separate);
+        ended
+    }
+
+    #[test]
+    fn success() {
+        let ended = ends(Path::Success);
+        assert_eq!((ended.stop, ended.exit), (None, None));
+        assert_eq!(ended.kept, [false, false]);
+    }
+
+    #[test]
+    fn exit_from_main() {
+        let ended = ends(Path::ExitFromMain);
+        assert_eq!((ended.stop, ended.exit), (None, Some(3)));
+    }
+
+    #[test]
+    fn exit_from_a_pinned_task() {
+        let ended = ends(Path::ExitFromATask);
+        assert_eq!((ended.stop, ended.exit), (stopped(1, Cause::Halt), Some(4)));
+    }
+
+    #[test]
+    fn a_halt_on_worker_0() {
+        let ended = ends(Path::AHaltOnWorker0);
+        assert_eq!((ended.stop, ended.exit), (stopped(0, Cause::Halt), None));
+    }
+
+    #[test]
+    fn a_halt_on_the_main_worker() {
+        let ended = ends(Path::AHaltOnATask);
+        assert_eq!((ended.stop, ended.exit), (stopped(1, Cause::Halt), None));
+    }
+
+    #[test]
+    fn a_stop_bit() {
+        let ended = ends(Path::AStopBit);
+        let cause = Cause::Fault(RunFault::Stopped(Stop::Interrupted));
+        assert_eq!((ended.stop, ended.exit), (stopped(0, cause), None));
+    }
+
+    #[test]
+    fn a_panic() {
+        let ended = ends(Path::APanic);
+        assert_eq!(
+            (ended.stop, ended.exit),
+            (stopped(1, internal(PANICKED)), None)
+        );
+    }
+
+    /// メインのworkerのfactoryが、落とすときにpanicする`Park`の下で、`run`を呼ばずに戻る。止まりはそれでもfactoryの
+    /// もので、ENDは下り、`sequence::run`の外に出るpanicはない。
+    #[test]
+    fn a_factory_that_never_runs() {
+        let ended = ends(Path::AFactoryThatNeverRuns);
+        assert_eq!(
+            (ended.stop, ended.exit),
+            (stopped(1, internal(NEVER_RAN)), None)
+        );
+    }
+}
+
+/// どの道でも、ENDは、ほかの各workerのcallbackが戻るときには立っていて、呼ぶスレッドのcallbackが戻るときには下りてい
+/// て、`sequence::run`の後も下りたままである。だから、ENDはほかのすべてのworkerが去った後に、呼ぶスレッドで1回だけ
+/// 下りる。
+#[test]
+fn end_is_cleared_once_on_every_path() {
+    for seat in SEATS {
+        for path in PATHS {
+            let ended = ended(seat, path);
+            assert!(
+                ended.words.iter().all(|bits| bits & Control::END == 0),
+                "{seat:?} {path:?}: {:?}",
+                ended.words
+            );
+            let callbacks = if path == Path::AFactoryThatNeverRuns {
+                1
+            } else {
+                2
+            };
+            assert_eq!(ended.seen.len(), callbacks, "{seat:?} {path:?}");
+            for (place, raised) in ended.seen {
+                assert_eq!(
+                    raised,
+                    place != calling(seat),
+                    "{seat:?} {path:?} {place:?}"
+                );
+            }
+        }
+    }
+}
+
+/// 開いた一覧に仕事を残した成功したrunは、内部の誤りで終わる。`main`は、どのworkerも取らない右の子をforkし、joinせず
+/// に戻る。
+#[test]
+fn an_open_list_left_at_a_successful_end_is_an_error() {
+    let scripts = one(|core, ctx, item| {
+        if item == Item::Root(Root::Main) {
+            // SAFETY: このファイルの頭の約束による。閉包は即値である。
+            unsafe { fork::fork(core, ctx, Word::UNIT, 0) }.unwrap();
+        }
+        Ok(())
+    });
+    let outcome = run(&scripts, &control(1));
+    assert_eq!(
+        outcome.stop,
+        stopped(0, internal("an open job is left at the end"))
+    );
+}
+
+/// workerの最後の取り出しの後にその受け箱に届いた`Joined`の知らせは、成功したrunを内部の誤りで終わらせる。分かれた席で、
+/// workerは2つである。worker 0の`main`はforkし、joinせずに戻る。worker 1は子を取り、worker 0のcallbackが戻った後にだけ
+/// それを終えるので、その`Joined`はworker 0の最後の取り出しの後にその受け箱に届き、呼ぶスレッドの確かめがそれを見つける。
+#[test]
+fn a_joined_notice_left_at_a_successful_end_is_an_error() {
+    let (taken, left) = (Latch::default(), Latch::default());
+    let enter = |core: &mut WorkerCore<InOrder>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                // SAFETY: このファイルの頭の約束による。閉包は即値である。
+                unsafe { fork::fork(core, ctx, Word::UNIT, 0) }.unwrap();
+                taken.wait();
+            }
+            Item::Job(job) => {
+                assert_eq!(core.index(), 1);
+                taken.open();
+                left.wait();
+                core.set_end(job.g.into_word());
+            }
+            Item::Entry(_) | Item::Root(Root::Result) => {}
+        }
+        Ok(())
+    };
+    let control = control(2);
+    let after = |place: Place| {
+        if place == Place::Worker(0) {
+            left.open();
+        }
+    };
+    let mut scripts = Ends::new(many(3, InOrder, &enter), &control);
+    scripts.after = &after;
+    let outcome = separate(&scripts, &control, None);
+    assert_eq!(
+        outcome.stop,
+        stopped(0, internal("a joined notice is left at the end"))
+    );
+    assert_eq!(outcome.counts.claims, 1);
+}
+
+/// 動くはずの知らせが、workerの最後の`Inbox`の手順の後に届くと、その最後の取り出しが数え、それを数えた成功したrunは
+/// `a task is left at the end`で終わる。合わせた席で、workerは2つである。`main`の後でworker 0が`Leave`の地点で待つ間
+/// に、worker 1のタスクがworker 0にタスクを置き、worker 0はworker 1の次の地点の後にだけ先へ進む。
+#[test]
+fn a_notice_left_after_the_last_pass_is_counted() {
+    let (inside, leaving, sent) = (Latch::default(), Latch::default(), Latch::default());
+    let placed = AtomicBool::new(false);
+    let hook = Hook::new(|k, point| match (k, point) {
+        (0, Point::Shell(ShellPoint::Leave)) => {
+            leaving.open();
+            sent.wait();
+        }
+        (1, Point::Kernel(_)) if placed.load(Ordering::SeqCst) => sent.open(),
+        _ => {}
+    });
+    let scope = Mutex::new(None::<CellRef>);
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                // このスコープは根のスコープではないので、worker 0のループは`main`の後で戻る
+                let opened = core.shared().lock().open_root().unwrap();
+                *scope.lock().unwrap() = Some(opened);
+                spawn_on(core, ctx, opened, 1);
+                inside.wait();
+            }
+            Item::Entry(entry) => {
+                assert_eq!(core.index(), 1);
+                started(core, entry.cell);
+                inside.open();
+                leaving.wait();
+                let opened = scope.lock().unwrap().unwrap();
+                spawn_on(core, ctx, opened, 0);
+                finish(core, ctx, entry.cell);
+                placed.store(true, Ordering::SeqCst);
+            }
+            Item::Root(Root::Result) | Item::Job(_) => unreachable!("no root scope is set"),
+        }
+        Ok(())
+    };
+    let outcome = run(&many(2, hook, &enter), &control(2));
+    assert_eq!(
+        outcome.stop,
+        stopped(0, internal("a task is left at the end"))
+    );
+}
+
+/// `main`がforkしてjoinしない右の子をworker 1が取り、`main`の後でworker 0が`Leave`の地点で待つ間に、その`Joined`を送
+/// るrun。worker 0はworker 1の次の地点の後にだけ先へ進むので、その最後の取り出しが知らせに会う。`exit`なら、`main`は
+/// 先に5でexitする。
+fn a_late_joined(exit: bool) -> (Option<Stopped>, Option<i64>) {
+    let (taken, leaving, sent) = (Latch::default(), Latch::default(), Latch::default());
+    let closed = AtomicBool::new(false);
+    let hook = Hook::new(|k, point| match (k, point) {
+        (0, Point::Shell(ShellPoint::Leave)) => {
+            leaving.open();
+            sent.wait();
+        }
+        (1, Point::Kernel(_)) if closed.load(Ordering::SeqCst) => sent.open(),
+        _ => {}
+    });
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                // SAFETY: このファイルの頭の約束による。閉包は即値である。
+                unsafe { fork::fork(core, ctx, Word::UNIT, 0) }.unwrap();
+                taken.wait();
+                if exit {
+                    cells::end_with_exit(core.control(), 5);
+                }
+            }
+            Item::Job(job) => {
+                taken.open();
+                leaving.wait();
+                core.set_end(job.g.into_word());
+                closed.store(true, Ordering::SeqCst);
+            }
+            Item::Entry(_) | Item::Root(Root::Result) => unreachable!("no root scope is set"),
+        }
+        Ok(())
+    };
+    let outcome = run(&many(2, hook, &enter), &control(2));
+    (outcome.stop, outcome.exit)
+}
+
+/// 最後の取り出しは`Joined`の知らせを残ったものとして数えるので、最後の取り出しがそれに会った成功したrunは、ループの
+/// `a joined notice reaches the loop`ではなく、`a task is left at the end`で終わる。
+#[test]
+fn a_joined_notice_at_the_last_pass_is_counted() {
+    assert_eq!(
+        a_late_joined(false),
+        (stopped(0, internal("a task is left at the end")), None)
+    );
+}
+
+/// 最後の取り出しは何も記録しないので、`exit`で終わったrunに遅れて届いた`Joined`の知らせがあっても、runは終了コードを
+/// 持ち、止まりはない。
+#[test]
+fn a_late_joined_notice_does_not_fail_an_exit() {
+    assert_eq!(a_late_joined(true), (None, Some(5)));
+}
+
+/// 登録表を片付けるのは成功したrunだけである。タスクは`compute`の仕事を出し、その終わりを取らずに終わる。worker 0が仕事
+/// を動かし、その終わりは仕事のIDの下で仕事のセルに残る。成功したrunの後では、片付けが終わりを落としてIDを退かせてい
+/// る。結果の項が止まったrunの後でも、結果の項がexitしたrunの後でも、終わりはまだ数えられている。
+#[test]
+fn the_registry_is_swept_only_after_a_success() {
+    for end in [Swept::Success, Swept::Halt, Swept::Exit] {
+        let job = AtomicU32::new(0);
+        let scripts = one(|core, ctx, item| {
+            match item {
+                Item::Root(Root::Main) => {
+                    let scope = crate::support::open_root(core);
+                    spawn(core, ctx, scope);
+                }
+                Item::Entry(entry) => {
+                    started(core, entry.cell);
+                    submit(core, ctx, entry.cell, Word::UNIT);
+                    finish(core, ctx, entry.cell);
+                }
+                Item::Job(taken) => {
+                    job.store(taken.id, Ordering::Relaxed);
+                    // SAFETY: このファイルの頭の約束による。オブジェクトはこの項が仕事のIDの下で作ったもので、その1つの
+                    // 参照は仕事のセルに渡る。
+                    let end = unsafe { ctx.heap_mut() }.alloc_data(0, 0, 1, false);
+                    core.set_end(end);
+                }
+                Item::Root(Root::Result) => match end {
+                    Swept::Success => {}
+                    Swept::Halt => return Err(Halt::Stopped),
+                    Swept::Exit => {
+                        cells::end_with_exit(core.control(), 6);
+                    }
+                },
+            }
+            Ok(())
+        });
+        let outcome = run(&scripts, &control(1));
+        let expected = match end {
+            Swept::Success => (None, None),
+            Swept::Halt => (stopped(0, Cause::Halt), None),
+            Swept::Exit => (None, Some(6)),
+        };
+        assert_eq!((outcome.stop, outcome.exit), expected);
+        let ctx = outcome.retired.into_iter().next().unwrap().retired.unwrap();
+        let job = job.load(Ordering::Relaxed);
+        assert_ne!(job, 0);
+        let swept = end == Swept::Success;
+        assert_eq!(ctx.heap().owned_by(job), u64::from(!swept), "{end:?}");
+    }
+}
+
+/// `the_registry_is_swept_only_after_a_success`のrunの終わり方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Swept {
+    Success,
+    Halt,
+    Exit,
+}
+
+/// worker 0でないworkerは、最後の取り出しで空でない実行待ちの列を残ったものとして数える。分かれた席で、workerは2つ
+/// で、根のスコープはない。`main`はworker 1にタスクを2つ置き、worker 1のフックは両方が置かれるまでそれを`Inbox`の地点で
+/// 止めるので、1つの手順が両方を取る。最初のタスクはworker 0のcallbackが戻った後にだけ戻るので、ENDは立っていて、2つ
+/// 目はworker 1の実行待ちの列に残る。
+#[test]
+fn a_ready_entry_left_on_a_peer_is_counted() {
+    let (placed, running, ended) = (Latch::default(), Latch::default(), Latch::default());
+    let hook = Hook::new(|k, point| {
+        if (k, point) == (1, Point::Kernel(Label::Loop(Step::Inbox))) {
+            placed.wait();
+        }
+    });
+    let ran = AtomicU32::new(0);
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                // このスコープは根のスコープではないので、worker 0のループは`main`の後で戻る
+                let scope = core.shared().lock().open_root().unwrap();
+                spawn_on(core, ctx, scope, 1);
+                spawn_on(core, ctx, scope, 1);
+                placed.open();
+                running.wait();
+            }
+            Item::Entry(entry) => {
+                assert_eq!(core.index(), 1);
+                ran.fetch_add(1, Ordering::SeqCst);
+                started(core, entry.cell);
+                running.open();
+                ended.wait();
+                finish(core, ctx, entry.cell);
+            }
+            Item::Root(Root::Result) | Item::Job(_) => unreachable!("no root scope is set"),
+        }
+        Ok(())
+    };
+    let control = control(2);
+    let after = |place: Place| {
+        if place == Place::Worker(0) {
+            ended.open();
+        }
+    };
+    let mut scripts = Ends::new(many(3, hook, &enter), &control);
+    scripts.after = &after;
+    let outcome = separate(&scripts, &control, None);
+    assert_eq!(
+        outcome.stop,
+        stopped(1, internal("a task is left at the end"))
+    );
+    assert_eq!(ran.load(Ordering::SeqCst), 1);
+}
+
+/// 根のスコープがないとき、`main`はworker 0自身の実行待ちの列に項を置いて戻るので、worker 0のループはそれが実行待ちの
+/// ままで戻る。worker 0の実行待ちの列は残ったものとして数えないので、runは成功する。それが残したタスクは、エンジンの登録
+/// 表の確かめが見つける。合わせた席で、workerは1つと2つである。
+#[test]
+fn a_ready_entry_left_on_worker_0_is_not_counted() {
+    for n in [1, 2] {
+        let enter = |core: &mut WorkerCore<InOrder>, ctx: &mut Ctx<Checked>, item| {
+            match item {
+                Item::Root(Root::Main) => {
+                    // このスコープは根のスコープではないので、worker 0のループは`main`の後で戻る
+                    let scope = core.shared().lock().open_root().unwrap();
+                    spawn_on(core, ctx, scope, 0);
+                }
+                Item::Entry(_) | Item::Root(Root::Result) | Item::Job(_) => {
+                    unreachable!("worker 0 returns after main")
+                }
+            }
+            Ok(())
+        };
+        let outcome = run(&many(n, InOrder, &enter), &control(n));
+        assert_eq!(outcome.stop, None, "{n} workers");
+    }
+}
+
+/// 動くはずの知らせが、workerの最後の取り出しの後にその受け箱に届くと、確定の受け箱の確かめがそれを見つける。合わせた
+/// 席で、workerは3つで、根のスコープはない。worker 2のタスクは、worker 1のcallbackが戻るまで待ち、その後でworker 1に
+/// タスクを置く。
+#[test]
+fn a_notice_that_arrives_after_the_last_pass_is_counted() {
+    let (inside, gone) = (Latch::default(), Latch::default());
+    let scope = Mutex::new(None::<CellRef>);
+    let enter = |core: &mut WorkerCore<InOrder>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                // このスコープは根のスコープではないので、worker 0のループは`main`の後で戻る
+                let opened = core.shared().lock().open_root().unwrap();
+                *scope.lock().unwrap() = Some(opened);
+                spawn_on(core, ctx, opened, 2);
+                inside.wait();
+            }
+            Item::Entry(entry) => {
+                assert_eq!(core.index(), 2);
+                started(core, entry.cell);
+                inside.open();
+                gone.wait();
+                let opened = scope.lock().unwrap().unwrap();
+                spawn_on(core, ctx, opened, 1);
+                finish(core, ctx, entry.cell);
+            }
+            Item::Root(Root::Result) | Item::Job(_) => unreachable!("no root scope is set"),
+        }
+        Ok(())
+    };
+    let control = control(3);
+    let after = |place: Place| {
+        if place == Place::Worker(1) {
+            gone.open();
+        }
+    };
+    let mut scripts = Ends::new(many(3, InOrder, &enter), &control);
+    scripts.after = &after;
+    let outcome = run(&scripts, &control);
+    assert_eq!(
+        outcome.stop,
+        stopped(1, internal("a task is left at the end"))
+    );
+}
+
+/// worker 1が、ループの後の`Leave`の地点で止められている間に、worker 2のタスクが、worker 1でゲートを待つ
+/// タスクへ起こしを送るrun。worker 1はworker 2が`Leave`の地点に来た後にだけ先へ進むので、その最後の取り出しが起こしに会う。
+/// `runs`なら、起こしはゲートへの知らせで、タスクを動かす。そうでなければ、まだゲートを待つタスクへの起こしで、それは
+/// 動かない。
+fn a_wake_at_the_last_pass(runs: bool) -> Option<Stopped> {
+    let (inside, parked, leaving, sent) = (
+        Latch::default(),
+        Latch::default(),
+        Latch::default(),
+        Latch::default(),
+    );
+    let hook = Hook::new(|k, point| match (k, point) {
+        (1, Point::Shell(ShellPoint::Leave)) => {
+            leaving.open();
+            sent.wait();
+        }
+        (2, Point::Shell(ShellPoint::Leave)) => sent.open(),
+        _ => {}
+    });
+    let (gate, waiter) = (Mutex::new(None::<CellRef>), Mutex::new(None::<CellRef>));
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                // このスコープは根のスコープではないので、worker 0のループは`main`の後で戻る
+                let scope = core.shared().lock().open_root().unwrap();
+                *gate.lock().unwrap() = Some(core.shared().lock().open_gate());
+                spawn_on(core, ctx, scope, 2);
+                *waiter.lock().unwrap() = Some(spawn_on(core, ctx, scope, 1));
+                inside.wait();
+                parked.wait();
+            }
+            Item::Entry(entry) if core.index() == 2 => {
+                started(core, entry.cell);
+                inside.open();
+                leaving.wait();
+                let (gate, b) = (
+                    gate.lock().unwrap().unwrap(),
+                    waiter.lock().unwrap().unwrap(),
+                );
+                let mut woken = Vec::new();
+                if runs {
+                    core.shared()
+                        .lock()
+                        .poke_gate(gate.encode(), &mut woken)
+                        .unwrap();
+                } else {
+                    // まだゲートを待つタスクへの起こし。転送される起こしと同じく、持ち主へ送る
+                    woken.push(Woken::Task {
+                        cell: b,
+                        wake: WOKE,
+                        op: None,
+                    });
+                }
+                assert_eq!(woken.len(), 1);
+                {
+                    // SAFETY: このファイルの頭の約束による。
+                    let here = unsafe { core.here() };
+                    let mut out = Vec::new();
+                    let routed = core.shared().lock().route(&mut woken, &here, &mut out);
+                    routed.unwrap();
+                    assert!(out.is_empty(), "the task is worker 1's");
+                }
+                finish(core, ctx, entry.cell);
+            }
+            Item::Entry(entry) => {
+                assert_eq!(core.index(), 1);
+                assert!(matches!(entry.kind, EntryKind::Start));
+                started(core, entry.cell);
+                let gate = gate.lock().unwrap().unwrap();
+                wait_gate(core, entry.cell, gate.encode(), Word::imm(1));
+                parked.open();
+            }
+            Item::Root(Root::Result) | Item::Job(_) => unreachable!("no root scope is set"),
+        }
+        Ok(())
+    };
+    run(&many(3, hook, &enter), &control(3)).stop
+}
+
+/// 最後の取り出しは、そのworkerのタスクを再開する起こしを数え、そのような起こしだけを数える。
+#[test]
+fn a_wake_at_the_last_pass_is_counted() {
+    assert_eq!(
+        a_wake_at_the_last_pass(true),
+        stopped(1, internal("a task is left at the end"))
+    );
+    assert_eq!(a_wake_at_the_last_pass(false), None);
+}
 
 /// スレッドを始められなかったrunも、ENDを残さない。runの前に立っていたENDも、runの始めに下りたままである。
 #[test]

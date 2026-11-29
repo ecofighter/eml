@@ -1,7 +1,7 @@
 //! runのただ1つの手順。workerを始め、どの道でもrunの終わりを受け持ち、ただ1つの`Control::clear_end`を持つ
 //! (docs/spec/runtime.mdの「runの手順」)。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::io::{self, Write};
 use std::mem::{self, ManuallyDrop};
 use std::panic::{self, AssertUnwindSafe};
@@ -11,6 +11,7 @@ use std::thread::{self, Builder, Scope, ScopedJoinHandle};
 
 use eml_rt::{Control, HostRef, IoWaker, Owners};
 
+use crate::cells::{self, CellFault};
 use crate::config::{RunConfig, Seat};
 use crate::core::WorkerCore;
 use crate::drive::{Loop, drive};
@@ -37,6 +38,10 @@ pub struct Start<'s> {
 pub struct Retiree<R> {
     pub place: Place,
     pub retired: R,
+    /// そのworkerのdriverが静止の後も操作を保留したまま残したか、そのdropがpanicしたときに真である。そのヒープから貸し
+    /// た記憶にpoolやカーネルのスレッドがまだ書くかもしれないので、呼ぶ側はその`Retired`を漏らし、ヒープを落としも
+    /// 取り戻しもしない。driverを持つworkerがない間は、どのworkerでも偽である。
+    pub driver_kept: bool,
 }
 
 /// runが数えるもの。
@@ -55,6 +60,10 @@ pub struct Counts {
 /// runの終わり方。`stop`は最初に記録した止まり、`exit`は`Control::exit_code`である。`retired`は、factoryを動かした
 /// すべてのworkerを持ち、ループがpanicしたworkerも含む。並びは欄の順で、メインのworkerが最後である。そのヒープは操作
 /// の途中かもしれないので、呼ぶ側はその中の何もたどらず、確かめない。
+/// 成功したrunの片付けは、呼ぶスレッドで、どのヒープの物体も空けるので、`retired`のヒープは、まだ取り込んでいない、
+/// ほかのスレッドが空けたブロックを持ちうる。そのため呼ぶ側は、終わりのどの検査よりも前に、すべての`retired`のヒープで
+/// 別のスレッドからの解放を`Ctx::reclaim`で取り込み、呼ぶスレッドのヒープを最後にする。取り込んでいないヒープを、
+/// `Owners::check`は`NotQuiescent`で断る (docs/spec/runtime.mdの「runの終わり」)。
 pub struct Outcome<R> {
     pub stop: Option<Stopped>,
     pub exit: Option<i64>,
@@ -257,7 +266,7 @@ unsafe fn calling_thread<'scope, 'env, W: Workers>(
     });
     let _ = catch(|| drop(parking.take()));
     let settled = catch(|| shell.settled());
-    outcome(settled, Some((place, retired)), joins)
+    outcome(settled, k, Some((place, retired)), joins)
 }
 
 /// 呼ぶスレッドのほかの、runのすべてのスレッドを門の後ろで始める。分かれた席ではworker 0、次にworker 1..N-1で、それぞれ
@@ -320,9 +329,9 @@ fn unstarted<R>(
     let _ = catch(|| shell.open_gate(false));
     let joined = catch(|| joins.join(shell));
     let _ = catch(|| drop(parking.take()));
-    let _ = catch(|| shell.finish(shell.calling_place().0, panicked || joined.is_none()));
+    let _ = catch(|| shell.finish(shell.calling_place().0, panicked || joined.is_none(), None));
     let settled = catch(|| shell.settled());
-    outcome(settled, None, joins)
+    outcome(settled, shell.calling_place().0, None, joins)
 }
 
 /// 始めたworkerのスレッドの根元。門で待ち、workerのfactoryを動かし、その`Retired`を返す。`Retired`は`Outcome`が受け取る
@@ -390,7 +399,7 @@ unsafe fn own_worker<'s, W: Workers>(
 }
 
 /// worker `k`の`run`のcallback。各段階は自分のcatchの下にあるので、どれかのpanicは記録され、後の段階もそのまま動く。
-/// 段階は、始まりの柵とループ、ループの終わり、呼ぶスレッドではほかのスレッドのjoinと`finish`である。
+/// 段階は、始まりの柵とループ、ループの終わり、最後の取り出し、呼ぶスレッドではほかのスレッドのjoinと`finish`である。
 ///
 /// # Safety
 /// `this`は、factoryがworker `k`のスレッドで`run`に渡したポインタで、`run`の`# Safety`が成り立つ。
@@ -401,24 +410,60 @@ unsafe fn callback<E: Exec, R>(
     joins: Option<&Joins<'_, R>>,
     parking: &Parking,
 ) -> Result<(), Halt> {
-    let ran = catch(|| {
-        shell.arrive(k);
+    let ran = catch(|| match shell.arrive(k) {
         // SAFETY: この関数の`# Safety`による (SM-5)。
-        unsafe { work(this, parking) }
+        true => unsafe { work(this, parking) },
+        false => Err(Halt::Panicked),
     });
     let ended = catch(|| {
         // SAFETY: この関数の`# Safety`による。
         unsafe { shell.end_of_loop(k, ran.is_none(), this) }
     });
+    let passed = catch(|| {
+        // SAFETY: この関数の`# Safety`による。`ready_len`は借用を残さない (SM-5)。
+        let ready = k != 0 && unsafe { E::with(this, |core, _| core.ready_len() != 0) };
+        shell.run.last_pass(k, ready)
+    });
+    // どのworkerも、自分の終わりの手順のpanicをここで記録する。ほかのworkerは呼ぶスレッドのjoinより前に戻るので、呼ぶ
+    // スレッドの`finish`がその記録を読む
+    let recorded = catch(|| {
+        if ended != Some(Some(())) || passed.is_none() {
+            shell.run.record(k, PANICKED);
+        }
+    });
     let joined = catch(|| joins.map(|joins| joins.join(shell)));
-    let finished =
-        catch(|| joins.map(|_| shell.finish(k, ended != Some(Some(())) || joined.is_none())));
-    catch(|| match (ran, ended, joined, finished) {
-        (Some(ran), Some(Some(())), Some(_), Some(None | Some(Some(())))) => ran,
+    let finished = catch(|| {
+        joins.map(|_| {
+            let panicked = recorded.is_none() || joined.is_none();
+            let mut sweep = || {
+                // SAFETY: この関数の`# Safety`による。`with`が貸す`Ctx`は呼ぶスレッドのworkerのもので (SM-5)、C1を守る。
+                // ヒープは操作の間にある。片付けは、このworkerのループが`Ok`を返し、止まりが記録されていないrunでだけ動く。
+                // どのworkerもどの段階のpanicも記録するので、記録そのものが巻き戻らない限り、`Halt::Panicked`を返した
+                // workerはない。それは起こらない。`Run::record`が巻き戻るのはdebugのビルドの順位の表明を通してだけで、
+                // callbackは記録する所で順位のあるlockを持たない。
+                // C3は`run`の`# Safety`による。C4も守る。driverを持つworkerはないのでdriverに貸した記憶はなく、runのほかの
+                // スレッドはどれもjoinしてある。
+                unsafe {
+                    E::with(this, |core, ctx| {
+                        rank::cells(|| cells::sweep_all(core.shared(), ctx, 0))
+                    })
+                }
+            };
+            let sweep: Option<Sweep<'_>> = (ran == Some(Ok(()))).then_some(&mut sweep);
+            shell.finish(k, panicked, sweep)
+        })
+    });
+    catch(|| match (ran, ended, passed, recorded, joined, finished) {
+        (Some(ran), Some(Some(())), Some(()), Some(()), Some(_), Some(None | Some(Some(())))) => {
+            ran
+        }
         _ => Err(Halt::Panicked),
     })
     .unwrap_or(Err(Halt::Panicked))
 }
+
+/// 成功したrunの片付け。呼ぶスレッドのworkerの`Ctx`の上で動く (docs/spec/runtime.mdの「runの終わり」)。
+type Sweep<'a> = &'a mut dyn FnMut() -> Result<(), CellFault>;
 
 /// worker `this`のループ。`drive`か、メインのworkerでは`Park`を囲むループで、それは`parking`から`Park`を取る。
 ///
@@ -521,10 +566,26 @@ impl<'s> Shell<'s> {
 
     /// worker `k`のcallbackが始まった。runのすべてのworkerが着くか`run`を呼ばずに去るまで始まりの柵で待つので、すべての
     /// `Ctx`ができる前に動く項はない。
-    fn arrive(&self, k: u32) {
+    /// 待ちがpanicしたら、それをworkerのpanicとして記録し、偽を返す。workerを数える前に巻き戻ったときは、`pass_gate`が
+    /// 門でするのと同じく、workerを去ったものとして数えるので、ほかのworkerが柵で待ち続けることはない。
+    fn arrive(&self, k: u32) -> bool {
         self.entered[k as usize].store(true, Ordering::Relaxed);
+        let counted = Cell::new(false);
+        if catch(|| self.meet(&counted)).is_some() {
+            return true;
+        }
+        if !counted.get() {
+            let _ = catch(|| self.depart());
+        }
+        let _ = catch(|| self.run.record(k, PANICKED));
+        false
+    }
+
+    /// このworkerを柵で数え、runのすべてのworkerが着くか去るまで待つ。
+    fn meet(&self, counted: &Cell<bool>) {
         let mut arrived = self.arrived.hold();
         *arrived += 1;
+        counted.set(true);
         self.barrier_ring.notify_all();
         while *arrived < self.workers {
             arrived.wait(&self.barrier_ring);
@@ -588,13 +649,16 @@ impl<'s> Shell<'s> {
     fn never_ran<R>(&self, k: u32, joins: &Joins<'_, R>) {
         let left = catch(|| self.left_without_running(k));
         let joined = catch(|| joins.join(self));
-        self.finish(k, left != Some(Some(())) || joined.is_none());
+        self.finish(k, left != Some(Some(())) || joined.is_none(), None);
     }
 
     /// 呼ぶスレッドで、ほかのすべてのスレッドをjoinした後に、runを確定させる。最初に記録した止まりが勝ち、終了コードは
     /// `Control::exit_code`である。確定はcatchの下で動き、ENDはcatchが何を返してもその後で下ろすので、確定の中のpanicは
     /// ENDを残さない。確定がpanicしたら`None`を返す。
-    fn finish(&self, k: u32, panicked: bool) -> Option<()> {
+    /// 止まりが記録されておらず、終了コードもない成功したrunは、`end_checks`が確かめ、確かめが通れば`sweep`で片付ける。
+    /// 呼ぶスレッドのcallbackが動かなかったか、そのループが`Ok`を返さなかった所では`sweep`は`None`で、そのrunは片付
+    /// けない。
+    fn finish(&self, k: u32, panicked: bool, sweep: Option<Sweep<'_>>) -> Option<()> {
         let settled = catch(|| {
             if panicked {
                 self.run.record(k, PANICKED);
@@ -605,6 +669,9 @@ impl<'s> Shell<'s> {
                 claims: self.run.claims(),
                 join_waits: self.run.join_waits(),
             };
+            if !self.run.has_stop() && self.control.exit_code().is_none() {
+                self.end_checks(k, sweep);
+            }
             let settled = Settled {
                 stop: self.run.take_stop(),
                 exit: self.control.exit_code(),
@@ -616,12 +683,45 @@ impl<'s> Shell<'s> {
         settled
     }
 
+    /// 成功したrunの、どのビルドでも行う確かめ。どのworkerの最後の取り出しも何も残ったものとして数えず、どの開いた一覧
+    /// も空で、どの受け箱も動くはずの知らせを持たない。最初に通らなかった確かめは、それが名指すworkerの内部の誤りとして
+    /// 記録する。すべて通れば`sweep`が動き、その誤りは呼ぶスレッドのworker `k`に記録する (docs/spec/runtime.mdの
+    /// 「runの終わり」)。
+    fn end_checks(&self, k: u32, sweep: Option<Sweep<'_>>) {
+        let left = self
+            .run
+            .counted_left()
+            .map(|worker| (worker, "a task is left at the end"))
+            .or_else(|| {
+                self.run
+                    .open_left()
+                    .map(|worker| (worker, "an open job is left at the end"))
+            })
+            .or_else(|| {
+                self.run.inbox_left().map(|(worker, joined)| match joined {
+                    true => (worker, "a joined notice is left at the end"),
+                    false => (worker, "a task is left at the end"),
+                })
+            });
+        match (left, sweep) {
+            (Some((worker, what)), _) => self
+                .run
+                .record(worker, Cause::Fault(RunFault::Internal(what))),
+            (None, Some(sweep)) => {
+                if let Err(fault) = sweep() {
+                    self.run.record(k, Cause::Fault(fault.into()));
+                }
+            }
+            (None, None) => {}
+        }
+    }
+
     /// 確定した終わり。`finish`がそれを書けなかったときは、止まりの記録と`Control`にまだ残っているもの。
     fn settled(&self) -> Settled {
         let stored = self.settled.hold().take();
         stored.unwrap_or_else(|| Settled {
             stop: self.run.take_stop().or(Some(Stopped {
-                worker: 0,
+                worker: self.calling_place().0,
                 cause: PANICKED,
             })),
             exit: self.control.exit_code(),
@@ -649,15 +749,17 @@ impl<R> Joins<'_, R> {
 }
 
 /// すべての`Retired`を`ManuallyDrop`から出して`Outcome`に移す。欄の順で、worker 0のものとjoinしたものをworkerの順に、メ
-/// インのworkerのものを最後に移す。`own`は呼ぶスレッドのものである。
+/// インのworkerのものを最後に移す。`own`は呼ぶスレッドのものである。`settled`が`None`のときは、止まりを
+/// 呼ぶスレッドのworker `k`のものとする。
 fn outcome<R>(
     settled: Option<Settled>,
+    k: u32,
     own: Option<(Place, ManuallyDrop<R>)>,
     joins: Joins<'_, R>,
 ) -> Outcome<R> {
     let Settled { stop, exit, counts } = settled.unwrap_or(Settled {
         stop: Some(Stopped {
-            worker: 0,
+            worker: k,
             cause: PANICKED,
         }),
         exit: None,
@@ -674,6 +776,7 @@ fn outcome<R>(
         .map(|(place, retired)| Retiree {
             place,
             retired: ManuallyDrop::into_inner(retired),
+            driver_kept: false,
         })
         .collect();
     Outcome {

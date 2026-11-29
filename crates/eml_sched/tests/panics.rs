@@ -199,3 +199,42 @@ fn a_peer_keeps_reading_a_shared_object_of_the_panicked_worker() {
     assert_eq!(*read.lock().unwrap(), Some(Word::imm(7)));
     assert_eq!(outcome.retired.len(), 2);
 }
+
+/// 方針のフックはエンジンのコードで、そのpanicは項のpanicと同じくrunを終わらせ、ENDを残さない。workerが2つの3つのrun
+/// である。worker 1のどの地点でもpanicするフック、worker 0のどの地点でもpanicするので`main`が動かないフック、成功した
+/// `main`の後でworker 0の`Leave`の地点でだけpanicするフックで、最後のrunでも、眠っているworker 1は、runを終わらせる出
+/// 来事が立てたENDで起こされる。
+#[test]
+fn a_panicking_policy_hook_ends_the_run() {
+    for (worker, only_leave) in [(1, false), (0, false), (0, true)] {
+        let mains = AtomicU32::new(0);
+        let hook = Hook::new(move |k, point| {
+            if k == worker && (!only_leave || point == Point::Shell(ShellPoint::Leave)) {
+                panic!("a policy hook panics");
+            }
+        });
+        let enter = |_: &mut WorkerCore<Hook>, _: &mut Ctx<Checked>, item| {
+            if item == Item::Root(Root::Main) {
+                mains.fetch_add(1, Ordering::Relaxed);
+            }
+            Ok(())
+        };
+        let scripts = many(2, hook, &enter);
+        let control = control(2);
+        let outcome = run(&scripts, &control);
+        let case = (worker, only_leave);
+        assert_eq!(outcome.stop, panicked_on(worker), "{case:?}");
+        assert_eq!(outcome.retired.len(), 2, "{case:?}");
+        let ran = if (worker, only_leave) == (0, false) {
+            0
+        } else {
+            1
+        };
+        if worker == 0 {
+            assert_eq!(mains.load(Ordering::Relaxed), ran, "{case:?}");
+        }
+        for k in 0..3 {
+            assert_eq!(control.worker_bits(k) & eml_rt::Control::END, 0, "{case:?}");
+        }
+    }
+}

@@ -118,6 +118,10 @@ pub trait Exec {
 /// `Halt::Panicked`があった後の貸した`Ctx`は、貸す側が落とさず、たどらず、回復しないものである。`run`が
 /// `Err(Halt::Panicked)`を返したときは、`Ctx`を切り離して包むだけにする。それでも
 /// `on_worker`が巻き戻ったら、`sequence::run`はプロセスを中止する。
+///
+/// 成功したrunの片付けは、呼ぶスレッドで、どのヒープの物体も空ける。そのため呼ぶ側は、`sequence::run`が戻った後、
+/// 終わりのどの検査よりも前に、`Outcome.retired`のすべてのヒープで別のスレッドからの解放を`Ctx::reclaim`で取り込み、
+/// 呼ぶスレッドのヒープを最後にする (docs/spec/runtime.mdの「runの終わり」)。
 pub trait Workers: Sync {
     type Exec: Exec;
     /// workerのスレッドが終わるときに残すもの。切り離した`Ctx`である。`Send`で、核を持たない。
