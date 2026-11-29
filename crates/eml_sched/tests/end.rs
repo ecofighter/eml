@@ -961,7 +961,10 @@ fn a_completion_at_the_last_pass_is_counted() {
             Item::Root(Root::Main) => {
                 // このスコープは根のスコープではないので、worker 0のループは`main`の後で戻る
                 let scope = core.shared().lock().open_root().unwrap();
-                *waiter.lock().unwrap() = Some(spawn_on(core, ctx, scope, 1));
+                // `spawn_on`は戻る前に`Place`を送るので、タスクの項が`waiter`を読む前に入れておくよう、ロックを持ったまま始める
+                let mut first = waiter.lock().unwrap();
+                *first = Some(spawn_on(core, ctx, scope, 1));
+                drop(first);
                 spawn_on(core, ctx, scope, 1);
                 parked.wait();
                 inside.wait();
