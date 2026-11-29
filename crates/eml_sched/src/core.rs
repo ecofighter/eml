@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use eml_rt::{Control, Ctx, Mode};
+use eml_rt::{Control, Ctx, Mode, Word};
 
 use crate::cells::{self, CellRef, Here, IoWork, Runnable, Shared};
 use crate::error::RunFault;
@@ -28,6 +28,12 @@ pub struct WorkerCore<P> {
     root: Option<CellRef>,
     /// workerは前の受け箱の手順の後に項を動かしたので、mailを見る借りがある。
     owes_mail: bool,
+    /// 何も取らなかった最後の`Detached`の後に、このworkerがセルの仕事を積んだ (`plan::Facts.own`)。
+    own: bool,
+    /// ほかのworkerの一覧を次に走査するときの始めの欄。
+    victim: u32,
+    /// 動いている仕事の項が置いた終わり。
+    end: Option<Word>,
     on_its_thread: PhantomData<*const ()>,
 }
 
@@ -49,6 +55,9 @@ impl<P: Policy> WorkerCore<P> {
             ready: VecDeque::new(),
             root: None,
             owes_mail: false,
+            own: false,
+            victim: 0,
+            end: None,
             on_its_thread: PhantomData,
         }
     }
@@ -136,6 +145,40 @@ impl<P: Policy> WorkerCore<P> {
         self.root
     }
 
+    /// 動いている仕事の項の終わりを`end`にする。仕事の項は戻る前にこれを呼び、ループは項を閉じるときに終わりを移す
+    /// (docs/spec/runtime.mdの「仕事の一覧」)。
+    pub fn set_end(&mut self, end: Word) {
+        assert!(self.end.is_none(), "an item sets its end twice");
+        self.end = Some(end);
+    }
+
+    pub(crate) fn take_end(&mut self) -> Option<Word> {
+        self.end.take()
+    }
+
+    pub(crate) fn own(&self) -> bool {
+        self.own
+    }
+
+    pub(crate) fn set_own(&mut self, own: bool) {
+        self.own = own;
+    }
+
+    /// 次の走査が一覧を訪れる順のほかのworker。走査のたびに1つずつ進む始めの欄から並ぶ。
+    pub(crate) fn victims(&mut self) -> impl Iterator<Item = u32> + use<P> {
+        let (k, n) = (self.index, self.run.workers());
+        let others = n.saturating_sub(1);
+        let start = match others {
+            0 => 0,
+            _ => self.victim % others,
+        };
+        self.victim = self.victim.wrapping_add(1);
+        (0..others).map(move |i| {
+            let other = (start + i) % others;
+            if other < k { other } else { other + 1 }
+        })
+    }
+
     pub(crate) fn run(&self) -> &Arc<Run> {
         &self.run
     }
@@ -221,5 +264,30 @@ impl<P: Policy> WorkerCore<P> {
     pub(crate) fn at(&self, point: Point) {
         rank::unlocked();
         self.policy.at(self.index, point);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use eml_rt::{Control, Limits};
+
+    use super::WorkerCore;
+    use crate::policy::InOrder;
+    use crate::run::{Run, Signs};
+
+    /// ほかのworkerの一覧の走査は、それぞれ前の走査より1つ先のworkerから始まり、どの走査もほかのworkerを1回ずつ訪れる
+    /// (docs/spec/runtime.mdの「仕事の一覧」)。
+    #[test]
+    fn each_scan_starts_one_worker_further() {
+        let control = Arc::new(Control::new(Limits::default()));
+        let run = Arc::new(Run::new(control.clone(), 4, false));
+        let mut core = WorkerCore::new(1, InOrder, control, run, Arc::new(Signs::new(4)));
+        let scans: Vec<Vec<u32>> = (0..4).map(|_| core.victims().collect()).collect();
+        assert_eq!(
+            scans,
+            [vec![0, 2, 3], vec![2, 3, 0], vec![3, 0, 2], vec![0, 2, 3]]
+        );
     }
 }

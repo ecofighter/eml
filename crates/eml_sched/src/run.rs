@@ -6,11 +6,12 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar};
 
 use eml_rt::{Control, Stop, Word};
+use eml_steps::open::Open;
 use eml_steps::sleepers::Sleepers;
 
 use crate::cells::{CellRef, Post, Registry, Shared, Woken};
 use crate::error::RunFault;
-use crate::job::Marked;
+use crate::job::{Job, Marked};
 use crate::rank::{self, Held, Ranked};
 
 /// runが止まった理由と、それを最初に記録したworker。
@@ -73,12 +74,15 @@ pub(crate) struct Run {
     // e.mdの「信頼の一覧」のST-2)
     /// 眠った形にないworkerの数。
     running: AtomicUsize,
-    sleepers: AtomicUsize,
-    searching: AtomicUsize,
+    /// 上の32ビットが`sleepers`、下の32ビットが`searching`である。カーネルのモデルは2つを1つの遷移で読むので、出す側の
+    /// `Probe`は2つを1回のアトミックな読みで読む。
+    waiting: AtomicU64,
     /// `running`を0にした`Park`のうち、まだ`WakeZero`をしていないものの数。
     owed: AtomicUsize,
     /// 起こしを渡す先の、眠りの集合。
     set: Ranked<Sleepers>,
+    /// workerがほかのworkerの開いた一覧から取った仕事。
+    claims: AtomicU64,
 }
 
 /// workerの欄。
@@ -90,9 +94,10 @@ struct Slot {
     listed: AtomicUsize,
 }
 
-#[derive(Default)]
 struct SlotState {
     inbox: Vec<Notice>,
+    /// このworkerが出し、まだ誰も取っていない仕事。
+    open: Open<Job>,
     /// workerが眠った形にあり、`running`に数えられていない。
     sleeping: bool,
     /// 誰かがこのworkerを起こした。workerは次の`Park`か`Sleep`の区間でこれを下ろす。
@@ -130,16 +135,21 @@ impl Run {
             virtual_clock,
             slots: (0..workers)
                 .map(|_| Slot {
-                    state: Ranked::new(SlotState::default()),
+                    state: Ranked::new(SlotState {
+                        inbox: Vec::new(),
+                        open: Open::new(),
+                        sleeping: false,
+                        woken: false,
+                    }),
                     ring: Condvar::new(),
                     listed: AtomicUsize::new(0),
                 })
                 .collect(),
             running: AtomicUsize::new(workers),
-            sleepers: AtomicUsize::new(0),
-            searching: AtomicUsize::new(0),
+            waiting: AtomicU64::new(0),
             owed: AtomicUsize::new(0),
             set: Ranked::new(Sleepers::new()),
+            claims: AtomicU64::new(0),
         }
     }
 
@@ -375,19 +385,56 @@ impl Run {
     }
 
     pub(crate) fn raise_sleepers(&self) {
-        self.sleepers.fetch_add(1, Ordering::SeqCst);
+        self.waiting.fetch_add(SLEEPER, Ordering::SeqCst);
     }
 
     pub(crate) fn lower_sleepers(&self) {
-        self.sleepers.fetch_sub(1, Ordering::SeqCst);
+        let before = self.waiting.fetch_sub(SLEEPER, Ordering::SeqCst);
+        debug_assert!(before >= SLEEPER, "sleepers underflows");
     }
 
     pub(crate) fn raise_searching(&self) {
-        self.searching.fetch_add(1, Ordering::SeqCst);
+        self.waiting.fetch_add(1, Ordering::SeqCst);
     }
 
     pub(crate) fn lower_searching(&self) {
-        self.searching.fetch_sub(1, Ordering::SeqCst);
+        let before = self.waiting.fetch_sub(1, Ordering::SeqCst);
+        debug_assert!(
+            !before.is_multiple_of(SLEEPER),
+            "searching underflows into sleepers"
+        );
+    }
+
+    /// 出す側の`Probe`。眠ったworkerがいて探すworkerがいないかを、1回の読みで読む。
+    pub(crate) fn probe(&self) -> bool {
+        let waiting = self.waiting.load(Ordering::SeqCst);
+        let (sleepers, searching) = (waiting >> 32, waiting as u32);
+        sleepers != 0 && searching == 0
+    }
+
+    /// worker `k`の欄の、開いた一覧の上の1つの区間。`listed`は同じ区間で書くので、lockが空いているときはいつも一覧の長
+    /// さである (docs/spec/runtime.mdの「仕事の一覧」)。
+    pub(crate) fn list<R>(&self, k: u32, f: impl FnOnce(&mut Open<Job>) -> R) -> R {
+        let slot = &self.slots[k as usize];
+        let mut state = slot.state.hold();
+        let r = f(&mut state.open);
+        slot.listed
+            .store(state.open.len() as usize, Ordering::SeqCst);
+        r
+    }
+
+    /// runのworker。worker 0を含む。
+    pub(crate) fn workers(&self) -> u32 {
+        self.slots.len() as u32
+    }
+
+    /// workerがほかのworkerの一覧から仕事を取った。
+    pub(crate) fn claimed(&self) {
+        self.claims.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn claims(&self) -> u64 {
+        self.claims.load(Ordering::Relaxed)
     }
 
     /// 眠りの集合の区間。
@@ -398,6 +445,13 @@ impl Run {
 
 /// `Signs::current`の、項を動かしていない値。セルの番号の即値は、使い切ったgenerationを持たないので、これにならない。
 pub const NO_CELL: u64 = u64::MAX;
+
+/// 仕事が動く間の`Signs::current`の上半分。下半分は、仕事を取った一覧のworkerの番号である。セルの番号は使い切った世代を
+/// 持たず、workerの番号は`u32::MAX`より小さいので、この値はセルの番号でも`NO_CELL`でもない。
+pub const JOB_TAG: u64 = NO_CELL << 32;
+
+/// `waiting`の中の`sleepers`の単位。
+const SLEEPER: u64 = 1 << 32;
 
 /// workerが何をしているか (docs/spec/runtime.mdの「フック」)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -434,7 +488,8 @@ impl Signs {
         }
     }
 
-    /// worker `k`が動かしている項。タスクのセルの番号の即値か、`NO_CELL`である。
+    /// worker `k`が動かしている項。タスクのセルの番号の即値か、仕事では`JOB_TAG`と仕事を取った一覧のworkerの番号の和、
+    /// どちらでもなければ`NO_CELL`である。
     pub fn current(&self, k: u32) -> u64 {
         self.signs[k as usize].current.load(Ordering::Relaxed)
     }

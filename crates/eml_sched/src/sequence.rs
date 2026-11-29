@@ -43,6 +43,8 @@ pub struct Counts {
     pub workers: u64,
     /// runが、始めたworkerとは別のworkerに置いたタスクの数。
     pub placed_tasks: u64,
+    /// workerがほかのworkerの開いた一覧から取った仕事。
+    pub claims: u64,
 }
 
 /// runの終わり方。`stop`は最初に記録した止まり、`exit`は`Control::exit_code`である。`retired`は、factoryを動かしたす
@@ -458,6 +460,7 @@ impl<'s> Shell<'s> {
             let counts = Counts {
                 workers: self.started.load(Ordering::Relaxed) as u64,
                 placed_tasks: rank::registry(self.run.shared()).placed_tasks,
+                claims: self.run.claims(),
             };
             let settled = Settled {
                 stop: self.run.take_stop(),

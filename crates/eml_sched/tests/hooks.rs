@@ -64,6 +64,7 @@ fn current_names_the_running_item_from_another_thread() {
                 finish(core, ctx, entry.cell);
             }
             Item::Root(Root::Result) => seen.lock().unwrap().push((read, NO_CELL)),
+            Item::Job(_) => unreachable!("no job is listed"),
         }
         Ok(())
     });
@@ -127,6 +128,7 @@ fn phase_shows_run_and_idle_from_another_thread() {
                         finish(core, ctx, entry.cell);
                     }
                     Item::Root(Root::Result) => {}
+                    Item::Job(_) => unreachable!("no job is listed"),
                 }
                 Ok(())
             },
@@ -177,6 +179,7 @@ fn every_effect_an_interpreter_performs_passes_through_at() {
                         finish(core, ctx, entry.cell);
                     }
                     Item::Root(Root::Result) => {}
+                    Item::Job(_) => unreachable!("no job is listed"),
                 }
                 Ok(())
             },

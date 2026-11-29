@@ -10,6 +10,8 @@ const UNSAFE_FILES: &[&str] = &[
     "doorbell.rs",
     "drive.rs",
     "exec.rs",
+    "fork.rs",
+    "idle.rs",
     "job.rs",
     "run.rs",
     "script.rs",

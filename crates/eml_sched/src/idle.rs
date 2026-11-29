@@ -8,9 +8,10 @@ use eml_steps::verdict::{self, At, Effect, Pc, RootFact, Seen};
 use crate::cells::CellRef;
 use crate::core::WorkerCore;
 use crate::error::RunFault;
+use crate::job::{Done, Job};
 use crate::policy::{Point, Policy};
 use crate::rank;
-use crate::run::{Cause, Phase};
+use crate::run::{Cause, Phase, Run};
 
 /// 空きの終わり。
 pub(crate) enum Verdict {
@@ -18,6 +19,8 @@ pub(crate) enum Verdict {
     RootClosed,
     /// ループに戻る。止まりを記録したなら、ループはそれを次の手順で読む。
     Again,
+    /// 走査がworker `from`の一覧から`job`を取った。ループは次にそれを動かす。
+    Took { job: Job, from: u32 },
 }
 
 /// worker 0の判定の終わり方。
@@ -44,9 +47,9 @@ fn nothing() -> IdleSeen {
 
 /// worker `core`の空きの手順を、ループに戻るまで動かす。worker 0は眠りとして、根のスコープ`scope`の上で判定を動かす。ど
 /// の効果も、行う前に方針に知らせる。
-pub(crate) fn idle<P: Policy>(core: &WorkerCore<P>, scope: Option<CellRef>) -> Verdict {
+pub(crate) fn idle<P: Policy>(core: &mut WorkerCore<P>, scope: Option<CellRef>) -> Verdict {
     let k = core.index();
-    let run = core.run();
+    let run = core.run().clone();
     core.signs().set_phase(k, Phase::Idle);
     let mut pc = IdlePc {
         at: IdleAt::Idle,
@@ -54,6 +57,7 @@ pub(crate) fn idle<P: Policy>(core: &WorkerCore<P>, scope: Option<CellRef>) -> V
     };
     let mut seen = nothing();
     let mut target = None;
+    let mut taken = None;
     let mut closed = false;
     let end = loop {
         let (next, effect) = idle::step(pc, seen);
@@ -77,8 +81,10 @@ pub(crate) fn idle<P: Policy>(core: &WorkerCore<P>, scope: Option<CellRef>) -> V
                     run.wake(t);
                 }
             }
-            // まだ仕事を一覧に載せるworkerはないので、走査は何も見つけない
-            IdleEffect::Scan => {}
+            IdleEffect::Scan => {
+                taken = scan(core, &run);
+                seen.took = taken.is_some();
+            }
             IdleEffect::Park => {
                 let parked = run.park(k);
                 seen.quiet = parked.quiet;
@@ -94,7 +100,7 @@ pub(crate) fn idle<P: Policy>(core: &WorkerCore<P>, scope: Option<CellRef>) -> V
                     );
                     break Verdict::Again;
                 };
-                match judge(core, scope) {
+                match judge(core, &run, scope) {
                     Ended::Restart => seen.other = true,
                     Ended::RootClosed => {
                         closed = true;
@@ -105,13 +111,13 @@ pub(crate) fn idle<P: Policy>(core: &WorkerCore<P>, scope: Option<CellRef>) -> V
             }
             IdleEffect::Sleep => seen.other = run.sleep(k),
             IdleEffect::Work => {
-                break if closed {
-                    Verdict::RootClosed
-                } else {
-                    Verdict::Again
+                break match (taken.take(), closed) {
+                    (Some((job, from)), _) => Verdict::Took { job, from },
+                    (None, true) => Verdict::RootClosed,
+                    (None, false) => Verdict::Again,
                 };
             }
-            // `Publish`から入るのは出す側だけで、まだ出すworkerはない
+            // `Publish`から入るのは出す側だけである
             IdleEffect::Push | IdleEffect::Probe => {
                 run.record(
                     k,
@@ -128,18 +134,91 @@ pub(crate) fn idle<P: Policy>(core: &WorkerCore<P>, scope: Option<CellRef>) -> V
     end
 }
 
+/// worker `core`が、項の中から`job`を出す。自分の欄の1つの区間が仕事を積んで`listed`を上げ、次に出す側の`Probe`が、眠っ
+/// たworkerがいて探すworkerがいなければ起こしを渡す。仕事の通し番号を返す (docs/spec/runtime.mdの「仕事の一覧」)。
+pub(crate) fn publish<P: Policy>(core: &mut WorkerCore<P>, job: Job) -> Result<u64, RunFault> {
+    let k = core.index();
+    let run = core.run().clone();
+    let mut pc = IdlePc {
+        at: IdleAt::Publish,
+        worker_0: k == 0,
+    };
+    let mut job = Some(job);
+    let mut seen = nothing();
+    let mut serial = None;
+    let mut target = None;
+    loop {
+        let (next, effect) = idle::step(pc, seen);
+        core.at(Point::Kernel(Label::Idle(effect)));
+        seen = nothing();
+        match effect {
+            IdleEffect::Push => {
+                let job = job.take().expect("a publish pushes once");
+                serial = match job.done {
+                    Done::Cell(_) => {
+                        core.set_own(true);
+                        run.list(k, |open| open.push_cell(job))
+                    }
+                };
+            }
+            IdleEffect::Probe => seen.probe = run.probe(),
+            IdleEffect::PassOn => {
+                target = run.sleepers_set().pop();
+                seen.popped = target.is_some();
+            }
+            IdleEffect::Wake => {
+                if let Some(t) = target.take() {
+                    run.wake(t);
+                }
+            }
+            IdleEffect::Work => break,
+            _ => {
+                return Err(RunFault::Internal(
+                    "the idle kernel asked a publisher for another effect",
+                ));
+            }
+        }
+        pc = next;
+    }
+    serial.ok_or(RunFault::Internal("an open list ran out of serials"))
+}
+
+/// ループの`Detached`。workerの自分の一覧の最も古いセルの仕事を、その欄の1つの区間で取る。
+pub(crate) fn detached<P: Policy>(core: &mut WorkerCore<P>) -> Option<Job> {
+    let k = core.index();
+    core.run().list(k, |open| open.take_detached())
+}
+
+/// ループの`Foreign`。空きの手順の`Scan`と同じく、仕事のある最初のほかのworkerの一覧の最も古い仕事を取る。
+pub(crate) fn foreign<P: Policy>(core: &mut WorkerCore<P>) -> Option<(Job, u32)> {
+    let run = core.run().clone();
+    scan(core, &run)
+}
+
+/// 次の始めの欄から、ほかのすべてのworkerの一覧をそれぞれその欄の1つの区間で1回ずつ訪れ、仕事のある最初の一覧の最も古い
+/// 仕事を取る。取ったものは`claims`に数える。
+fn scan<P: Policy>(core: &mut WorkerCore<P>, run: &Run) -> Option<(Job, u32)> {
+    for from in core.victims() {
+        if let Some(job) = run.list(from, |open| open.take_oldest()) {
+            run.claimed();
+            return Some((job, from));
+        }
+    }
+    None
+}
+
 /// 根のスコープ`scope`の上で、worker 0の判定を終わりまで動かす。
-fn judge<P: Policy>(core: &WorkerCore<P>, scope: CellRef) -> Ended {
+fn judge<P: Policy>(core: &WorkerCore<P>, run: &Run, scope: CellRef) -> Ended {
     let mut pc = Pc {
         at: At::Start,
-        virtual_clock: core.run().virtual_clock(),
+        virtual_clock: run.virtual_clock(),
         stalled: false,
     };
     let mut seen = quiet();
     loop {
         let (next, effect) = verdict::step(pc, seen);
         core.at(Point::Kernel(Label::Verdict(effect)));
-        match perform(core, scope, effect) {
+        match perform(core, run, scope, effect) {
             Ok(read) => {
                 pc = next;
                 seen = read;
@@ -170,9 +249,13 @@ fn quiet() -> Seen {
 }
 
 /// 判定の効果を1つ行い、そこで読んだものか、判定の終わり方を返す。runにメインのworkerがないので、`holds`は定数である。
-fn perform<P: Policy>(core: &WorkerCore<P>, scope: CellRef, effect: Effect) -> Result<Seen, Ended> {
+fn perform<P: Policy>(
+    core: &WorkerCore<P>,
+    run: &Run,
+    scope: CellRef,
+    effect: Effect,
+) -> Result<Seen, Ended> {
     let k = core.index();
-    let run = core.run();
     let read = quiet();
     match effect {
         Effect::Count => Ok(Seen {
@@ -242,5 +325,48 @@ fn perform<P: Policy>(core: &WorkerCore<P>, scope: CellRef, effect: Effect) -> R
             );
             Err(Ended::Leave)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use eml_rt::{Control, Limits, Word};
+    use eml_steps::verdict::{Effect, Seen};
+
+    use super::perform;
+    use crate::cells::CellRef;
+    use crate::core::WorkerCore;
+    use crate::job::{Done, Job, Marked};
+    use crate::policy::InOrder;
+    use crate::run::{Run, Signs};
+
+    /// 判定の`Lists`は、ほかのworkerの一覧に載った仕事を読み、仕事が取られた後は何も読まない。このスケジューラのrunで
+    /// は、ほかのworkerが動いていないのに仕事が載っている形はまだ起きないので、この単体テストがその読みを固定する
+    /// (docs/spec/runtime.mdの「判定」)。
+    #[test]
+    fn the_verdict_reads_a_listed_job() {
+        let control = Arc::new(Control::new(Limits::default()));
+        let run = Arc::new(Run::new(control.clone(), 2, false));
+        let core = WorkerCore::new(0, InOrder, control, run.clone(), Arc::new(Signs::new(2)));
+        let scope = CellRef::decode(0);
+        let lists = || match perform(&core, &run, scope, Effect::Lists) {
+            Ok(Seen { listed, .. }) => listed,
+            Err(_) => panic!("`Lists` ends the verdict"),
+        };
+        let job = Job {
+            // SAFETY: 即値は`share`なしにworkerの間を渡り、参照を持たないので、この`Marked`はSM-6が守るものを何も持たな
+            // い。これはテストのコードで、保証の外である (docs/spec/lir.mdの「エンジンの約束」)。
+            g: unsafe { Marked::shared(Word::UNIT) },
+            id: 1,
+            site: 0,
+            done: Done::Cell(scope),
+        };
+        assert!(!lists());
+        assert!(run.list(1, |open| open.push_cell(job)).is_some());
+        assert!(lists());
+        assert!(run.list(1, |open| open.take_oldest()).is_some());
+        assert!(!lists());
     }
 }

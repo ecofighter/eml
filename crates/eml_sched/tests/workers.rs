@@ -20,7 +20,8 @@ use eml_steps::idle::Effect as Idle;
 use eml_steps::plan::Step;
 
 use crate::support::{
-    Hook, Latch, control, finish, many, open_root, run, spawn, spawn_on, started,
+    Hook, Latch, control, finish, many, open_root, run, spawn, spawn_on, started, submit, take_end,
+    wait_job,
 };
 
 /// ほかのworkerは、ループの始めに源を見て眠り、ENDで起きてループを出る。
@@ -88,6 +89,7 @@ fn a_task_placed_on_a_peer_runs_there() {
                 finish(core, ctx, entry.cell);
             }
             Item::Root(Root::Result) => assert_eq!(core.index(), 0),
+            Item::Job(_) => unreachable!("no job is listed"),
         }
         Ok(())
     };
@@ -139,6 +141,7 @@ fn a_wake_for_a_task_on_a_peer_is_forwarded() {
                 EntryKind::ResumeIo { .. } => unreachable!("no task waits for an operation"),
             },
             Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is listed"),
         }
         Ok(())
     };
@@ -202,6 +205,7 @@ fn a_cancel_reaches_its_owner() {
                 EntryKind::ResumeIo { .. } => unreachable!("no task waits for an operation"),
             },
             Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is listed"),
         }
         Ok(())
     };
@@ -259,6 +263,7 @@ fn the_run_counts_its_workers() {
                 finish(core, ctx, entry.cell);
             }
             Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is listed"),
         }
         Ok(())
     };
@@ -418,6 +423,7 @@ fn a_task_owned_by_worker_0_still_runs_there() {
                 finish(core, ctx, entry.cell);
             }
             Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is listed"),
         }
         Ok(())
     };
@@ -426,4 +432,98 @@ fn a_task_owned_by_worker_0_still_runs_there() {
     assert_eq!(outcome.stop, None);
     assert_eq!(*ran_on.lock().unwrap(), [0]);
     assert_eq!(outcome.counts.placed_tasks, 0);
+}
+
+/// worker 0の仕事が載っている間、worker 1のタスクはエントリのたびにyieldするので、タスクのエントリの間でworker 1の準備
+/// のできた列は空にならず、そのループはほかのworkerの仕事を見ない。タスクが終わると、worker 1は`Foreign`で仕事を取る。
+#[test]
+fn a_busy_worker_takes_no_foreign_job() {
+    let job = Mutex::new(None::<CellRef>);
+    let (inside, published, ran) = (Latch::default(), Latch::default(), Latch::default());
+    let busy = AtomicBool::new(false);
+    let offered_while_busy = AtomicBool::new(false);
+    let ran_on = Mutex::new(Vec::new());
+    let hook = Hook::new(|k, point| {
+        if (k, point) == (1, Point::Kernel(Label::Loop(Step::Foreign)))
+            && busy.load(Ordering::Relaxed)
+        {
+            offered_while_busy.store(true, Ordering::Relaxed);
+        }
+    });
+    let resumes = AtomicU32::new(0);
+    let enter = |core: &mut eml_sched::core::WorkerCore<Hook>, ctx: &mut _, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let scope = open_root(core);
+                spawn(core, ctx, scope);
+                spawn_on(core, ctx, scope, 1);
+            }
+            Item::Entry(entry) if core.index() == 1 => {
+                match entry.kind {
+                    EntryKind::Start => {
+                        started(core, entry.cell);
+                        busy.store(true, Ordering::Relaxed);
+                        inside.open();
+                        published.wait();
+                    }
+                    EntryKind::Resume { wake } => {
+                        core.shared()
+                            .lock()
+                            .resumed(entry.cell, wake, false)
+                            .unwrap();
+                        if resumes.fetch_add(1, Ordering::Relaxed) == 2 {
+                            busy.store(false, Ordering::Relaxed);
+                            finish(core, ctx, entry.cell);
+                            return Ok(());
+                        }
+                    }
+                    EntryKind::ResumeIo { .. } => unreachable!("no task waits for an operation"),
+                }
+                let yielded = core
+                    .shared()
+                    .lock()
+                    .ready(entry.cell, eml_rt::Word::imm(1))
+                    .unwrap();
+                core.schedule(yielded);
+            }
+            Item::Entry(entry) => match entry.kind {
+                EntryKind::Start => {
+                    started(core, entry.cell);
+                    inside.wait();
+                    let cell = submit(core, ctx, entry.cell, eml_rt::Word::UNIT);
+                    *job.lock().unwrap() = Some(cell);
+                    published.open();
+                    // 仕事が動くまでタスクは項の中にいるので、worker 0は自分の一覧からそれを取らない。
+                    ran.wait();
+                    wait_job(core, entry.cell, cell, eml_rt::Word::imm(1));
+                }
+                EntryKind::Resume { wake } => {
+                    core.shared()
+                        .lock()
+                        .resumed(entry.cell, wake, false)
+                        .unwrap();
+                    let cell = job.lock().unwrap().unwrap();
+                    assert_eq!(take_end(core, ctx, entry.cell, cell), eml_rt::Word::UNIT);
+                    finish(core, ctx, entry.cell);
+                }
+                EntryKind::ResumeIo { .. } => unreachable!("no task waits for an operation"),
+            },
+            Item::Job(job) => {
+                ran_on
+                    .lock()
+                    .unwrap()
+                    .push((core.index(), resumes.load(Ordering::Relaxed)));
+                core.set_end(job.g.into_word());
+                ran.open();
+            }
+            Item::Root(Root::Result) => {}
+        }
+        Ok(())
+    };
+    let scripts = many(2, hook, &enter);
+    let outcome = run(&scripts, &control(2));
+    assert_eq!(outcome.stop, None);
+    assert_eq!(*ran_on.lock().unwrap(), [(1, 3)]);
+    assert!(!offered_while_busy.load(Ordering::Relaxed));
+    assert_eq!(outcome.counts.claims, 1);
 }

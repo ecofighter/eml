@@ -240,6 +240,7 @@ fn the_ready_pass_runs_only_what_was_queued_at_its_start() {
                 finish(core, ctx, entry.cell);
             }
             Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is listed"),
         }
         Ok(())
     });
@@ -275,6 +276,7 @@ fn an_idle_worker_was_offered_every_source_first() {
                 finish(core, ctx, entry.cell);
             }
             Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is listed"),
         }
         Ok(())
     });

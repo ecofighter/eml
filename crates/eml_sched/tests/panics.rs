@@ -106,6 +106,7 @@ fn a_panicked_halt_inside_a_task_leaves_the_ctx_under_the_tasks_id() {
                 return Err(Halt::Panicked);
             }
             Item::Root(Root::Result) => unreachable!("the task never finishes"),
+            Item::Job(_) => unreachable!("no job is listed"),
         }
         Ok(())
     });
@@ -126,6 +127,7 @@ fn a_panic_on_a_peer_ends_the_run() {
             }
             Item::Entry(_) => panic!("a task on worker 1 panics"),
             Item::Root(Root::Result) => unreachable!("the task never finishes"),
+            Item::Job(_) => unreachable!("no job is listed"),
         }
         Ok(())
     };
@@ -187,6 +189,7 @@ fn a_peer_keeps_reading_a_shared_object_of_the_panicked_worker() {
                 finish(core, ctx, entry.cell);
             }
             Item::Root(Root::Result) => unreachable!("the second task never finishes"),
+            Item::Job(_) => unreachable!("no job is listed"),
         }
         Ok(())
     };

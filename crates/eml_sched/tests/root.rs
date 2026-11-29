@@ -49,6 +49,7 @@ fn the_run_ends_when_the_root_scope_closes() {
                 ran.fetch_add(1, Ordering::Relaxed);
             }
             Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is listed"),
         }
         Ok(())
     });
@@ -84,6 +85,7 @@ fn the_result_item_runs_after_the_scope_closes() {
                 assert!(core.shared().lock().closed(scope).unwrap());
                 order.lock().unwrap().push("result");
             }
+            Item::Job(_) => unreachable!("no job is listed"),
         }
         Ok(())
     });
@@ -115,6 +117,7 @@ fn a_task_started_by_main_runs_before_the_end() {
                 finish(core, ctx, entry.cell);
             }
             Item::Root(Root::Result) => order.lock().unwrap().push("result"),
+            Item::Job(_) => unreachable!("no job is listed"),
         }
         Ok(())
     });
@@ -161,6 +164,7 @@ fn a_resumed_task_gets_its_wake() {
                 }
             }
             Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is listed"),
         }
         Ok(())
     });
@@ -221,6 +225,7 @@ fn an_item_opens_with_an_empty_evidence_vector() {
                 started(core, entry.cell);
                 finish(core, ctx, entry.cell);
             }
+            Item::Job(_) => unreachable!("no job is listed"),
         }
         Ok(())
     });
@@ -249,6 +254,7 @@ fn every_task_waiting_is_a_deadlock() {
                 assert!(run.is_none(), "the scope is open");
             }
             Item::Root(Root::Result) => unreachable!("the scope never closes"),
+            Item::Job(_) => unreachable!("no job is listed"),
         }
         Ok(())
     });
@@ -318,6 +324,7 @@ fn session_main(
                 finish(core, ctx, entry.cell);
             }
             Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is listed"),
         }
         Ok(())
     }
@@ -442,6 +449,7 @@ fn a_task_parked_on_a_deadline_is_not_a_deadlock() {
                 }
             },
             Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is listed"),
         }
         Ok(())
     });
@@ -469,6 +477,7 @@ fn a_boxed_closure_is_released_by_its_item() {
                 finish(core, ctx, entry.cell);
             }
             Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is listed"),
         }
         Ok(())
     });
@@ -524,6 +533,7 @@ fn the_root_scope_is_read_once() {
                 finish(core, ctx, entry.cell);
             }
             Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is listed"),
         }
         Ok(())
     });
@@ -622,6 +632,7 @@ fn the_run_ends_when_the_last_task_ends_on_a_peer() {
                 order.lock().unwrap().push(("task", core.index()));
             }
             Item::Root(Root::Result) => order.lock().unwrap().push(("result", core.index())),
+            Item::Job(_) => unreachable!("no job is listed"),
         }
         Ok(())
     };

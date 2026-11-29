@@ -33,15 +33,38 @@ pub struct Entry {
     pub word: Word,
 }
 
+/// 仕事の項を閉じるときに、ループが仕事の終わりをどうするか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Done {
+    /// `compute`の仕事。終わりは`cells::finish_job`でこの仕事のセルに行く。
+    Cell(CellRef),
+}
+
+/// まだ始めていない仕事。開いた一覧の中にだけあり、workerがそこから取る。仕事を運ぶ知らせはない (docs/spec/runtime.mdの
+/// 「仕事の一覧」)。`Clone`でないので、1回だけ動く。
+#[derive(Debug, PartialEq, Eq)]
+pub struct Job {
+    /// 仕事の閉包で、`id`への印が付いている。仕事はその参照を1つ持つ。
+    pub g: Marked,
+    /// 仕事が動く論理的なID。
+    pub id: u32,
+    /// エンジンが仕事のコードを見つける所。スケジューラは読まない。
+    pub site: u64,
+    pub done: Done,
+}
+
 /// `Exec::enter`が終わりか次の待ちまで動かす、1つの項。
 #[derive(Debug, PartialEq, Eq)]
 pub enum Item {
     Root(Root),
     Entry(Entry),
+    /// workerが取った仕事。項は`Job.id`の下で動き、`WorkerCore::set_end`で終わりを置く。
+    Job(Job),
 }
 
 /// workerの間を移る語。作り方はどれも、語を渡せる形にした`share`を名指す (docs/spec/runtime.mdの「信頼の一覧」の
 /// SM-6)。
+#[derive(Debug, PartialEq, Eq)]
 pub struct Marked(Word);
 
 impl Marked {
@@ -51,6 +74,15 @@ impl Marked {
     /// `word`は`cells`が`Post::place`に渡した閉包で、呼ぶ側は知らせが持つ1つの参照を持つ (docs/spec/runtime.mdの「信頼
     /// の一覧」のSM-6とSM-7)。
     pub(crate) unsafe fn placed(word: Word) -> Marked {
+        Marked(word)
+    }
+
+    /// `fork::mark`が受け手へ`share`したばかりの語。
+    ///
+    /// # Safety
+    /// これを呼ぶのは`fork::mark`だけで、`word`の`share`が成功した直後であり、呼ぶ側は`word`の参照を1つ持つ
+    /// (docs/spec/runtime.mdの「信頼の一覧」のSM-6)。
+    pub(crate) unsafe fn shared(word: Word) -> Marked {
         Marked(word)
     }
 

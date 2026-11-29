@@ -66,6 +66,7 @@ const SAFE: &[(&str, Reason)] = &[
     ("eml_sched/src/cells.rs: finish_job", Stores),
     ("eml_sched/src/cells.rs: stream_on", Allocates),
     ("eml_sched/src/cells.rs: test_ctx", Allocates),
+    ("eml_sched/src/core.rs: WorkerCore::set_end", Stores),
     ("eml_sched/src/driver.rs: RunClock::driver", MakesDriver),
     ("eml_sched/src/driver.rs: RunClock::now", ReadsClock),
     ("eml_sched/src/job.rs: Marked::into_word", Stores),

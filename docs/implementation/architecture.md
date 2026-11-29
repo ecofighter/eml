@@ -504,17 +504,18 @@ HIR への変換では、名前解決に加えて、名前の重複と未定義�
 `eml_sched`は、タスクのセルの核の隣にスケジューラを持ち、その規則は[スケジューラ](../spec/runtime.md)が定める。スケジューラのファイルを、読む順に挙げる。
 
 - `rank.rs`: `Ranked<T>`とデバッグのビルドの表明。スケジューラのlockはどれもここで取る
-- `job.rs`: 項
+- `job.rs`: 項と仕事 (`Job`、`Done`)、`cells`の外で語がworkerの間を渡るただ1つの形`Marked`
 - `policy.rs`: `Policy`、`Point`、`ShellPoint`、`InOrder`
 - `run.rs`: 1つのrunのworkerが分け合うもの。`Stopped`と`Cause`を持つ止まりの記録などである。この2つを`sequence.rs`でなくここに置くのは、`Run`がそれを記録し、`sequence`をimportするものはないからである
 - `core.rs`: `WorkerCore`。workerが自分で持つスケジューラの部分である
 - `exec.rs`: エンジンがrunの手順に渡すもの (`Exec`、`Workers`、`Env`、`Halt`、`Place`)
-- `idle.rs`: 空きのworkerのインタプリタ。判定 (`eml_steps::verdict`) を動かす
+- `idle.rs`: 空きのworkerのインタプリタ。出すこと、走査、判定 (`eml_steps::verdict`) を動かす
+- `fork.rs`: `compute`の仕事を出すこと (`fork_cell`) と、受け手への語の印 (`mark`)
 - `drive.rs`: workerのループ
 - `script.rs`: `Script`と`Scripts`。項がRustの閉包であるエンジンで、テストはこれを通してスケジューラを動かす
 - `sequence.rs`: runの手順`sequence::run`と、その型`Start`、`Outcome`、`Counts`、`Retiree`
 
-`tests/layers.rs`が、意味のあるimportの辺を固定する。スケジューラに属さないファイル (`cells`、`config`、`error`、`park`、`doorbell`、`driver`) はスケジューラのファイルをimportしないので、VMはスケジューラなしにそれらを使う。`rank`は`cells`だけをimportする。順位1のlockは登録表だからである。`sequence`と`script`をimportするものはない。runの手順はただ1つの入口で、`Script`はテストのエンジンだからである。`exec`は`drive`をimportしないので、エンジンの約束はループに依らない。スケジューラのファイルのimportの図に輪はない。`eml_steps::plan`を名指すのは`drive.rs`だけ、`eml_steps::idle`と`eml_steps::verdict`を名指すのは`idle.rs`だけ、`eml_steps::sleepers::Sleepers`を名指すのは`run.rs`だけである (`tests/placement.rs`)。`Point`は`eml_steps::Label`を持つが、`eml_sched`はそれを再公開せず、呼ぶ側は`eml_steps`から名指す。
+`tests/layers.rs`が、意味のあるimportの辺を固定する。スケジューラに属さないファイル (`cells`、`config`、`error`、`park`、`doorbell`、`driver`) はスケジューラのファイルをimportしないので、VMはスケジューラなしにそれらを使う。`rank`は`cells`だけをimportする。順位1のlockは登録表だからである。`sequence`と`script`をimportするものはない。runの手順はただ1つの入口で、`Script`はテストのエンジンだからである。`exec`は`drive`をimportしないので、エンジンの約束はループに依らない。スケジューラのファイルのimportの図に輪はない。`eml_steps::plan`を名指すのは`drive.rs`だけ、`eml_steps::idle`と`eml_steps::verdict`を名指すのは`idle.rs`だけ、`eml_steps::sleepers::Sleepers`を名指すのは`run.rs`だけで、`eml_steps::open::Open`の、仕事を積む操作と取る操作を行うのは`idle.rs`だけである (`tests/placement.rs`)。`Point`は`eml_steps::Label`を持つが、`eml_sched`はそれを再公開せず、呼ぶ側は`eml_steps`から名指す。
 
 ## `eml_gui`の内部
 

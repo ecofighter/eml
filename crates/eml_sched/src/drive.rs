@@ -5,14 +5,15 @@ use eml_rt::{Ctx, Mode, Word};
 use eml_steps::Label;
 use eml_steps::plan::{self, Facts, RootState, Seat, Step};
 
-use crate::cells::CellRef;
+use crate::cells::{self, CellRef};
 use crate::core::WorkerCore;
 use crate::error::RunFault;
 use crate::exec::{Exec, Halt};
 use crate::idle::{self, Verdict};
-use crate::job::{Item, Root};
+use crate::job::{Done, Item, Root};
 use crate::policy::{Point, Policy};
-use crate::run::{Cause, NO_CELL, PANICKED, Phase, STOP_BITS};
+use crate::rank;
+use crate::run::{Cause, JOB_TAG, NO_CELL, PANICKED, Phase, STOP_BITS};
 
 /// ループが自分で持つ事実。どれも、ループが行った手順だけが書く。
 struct Pass {
@@ -72,7 +73,7 @@ pub(crate) unsafe fn drive<E: Exec>(this: *mut E) -> Result<(), Halt> {
                 inbox: core.inbox(bits),
                 pass: pass.left,
                 ready_empty: core.ready_len() == 0,
-                own: false,
+                own: core.own(),
                 detached: pass.detached,
                 foreign: pass.foreign,
                 looked: pass.looked,
@@ -100,7 +101,7 @@ unsafe fn perform<E: Exec>(
 ) -> Flow {
     // SAFETY: `drive`の`# Safety`による。`at`は借用を残さない (SM-5)。
     unsafe { E::with(this, |core, _| core.at(Point::Kernel(Label::Loop(step)))) };
-    let item = match step {
+    let (item, current) = match step {
         Step::Stop => {
             // SAFETY: `drive`の`# Safety`による (SM-5)。
             unsafe { E::with(this, |core, _| core.run().record_bits(k, bits)) };
@@ -109,7 +110,7 @@ unsafe fn perform<E: Exec>(
         Step::Return => return Flow::Leave(Ok(())),
         Step::Root(plan::Root::Main) => {
             // SAFETY: `drive`の`# Safety`による。
-            let result = unsafe { run_item(this, k, home, Item::Root(Root::Main)) };
+            let result = unsafe { run_item(this, k, home, Item::Root(Root::Main), NO_CELL) };
             // `main`が根のスコープを置かなかったrunは、`main`で終わる
             // SAFETY: `drive`の`# Safety`による (SM-5)。
             pass.scope = unsafe { E::with(this, |core, _| core.root()) };
@@ -121,7 +122,7 @@ unsafe fn perform<E: Exec>(
         }
         Step::Root(plan::Root::Result) => {
             pass.root = RootState::Done;
-            Item::Root(Root::Result)
+            (Item::Root(Root::Result), NO_CELL)
         }
         Step::Inbox => {
             // SAFETY: `drive`の`# Safety`による。`ctx`は`with`が貸したこのworkerの`Ctx`である (SM-5)。
@@ -142,7 +143,10 @@ unsafe fn perform<E: Exec>(
             pass.left -= 1;
             // SAFETY: `drive`の`# Safety`による (SM-5)。
             match unsafe { E::with(this, |core, _| core.take_ready()) } {
-                Some(entry) => Item::Entry(entry),
+                Some(entry) => {
+                    let current = entry.cell.encode() as u64;
+                    (Item::Entry(entry), current)
+                }
                 None => {
                     // SAFETY: `drive`の`# Safety`による (SM-5)。
                     unsafe {
@@ -157,15 +161,32 @@ unsafe fn perform<E: Exec>(
                 }
             }
         }
-        // まだ仕事を一覧に載せるworkerもdriverを持つworkerもないので、これらの手順が見る源は空である
         Step::Detached => {
             pass.detached = true;
-            return Flow::Next;
+            // SAFETY: `drive`の`# Safety`による (SM-5)。
+            let taken = unsafe {
+                E::with(this, |core, _| {
+                    let taken = idle::detached(core);
+                    if taken.is_none() {
+                        core.set_own(false);
+                    }
+                    taken
+                })
+            };
+            match taken {
+                Some(job) => (Item::Job(job), JOB_TAG | u64::from(k)),
+                None => return Flow::Next,
+            }
         }
         Step::Foreign => {
             pass.foreign = true;
-            return Flow::Next;
+            // SAFETY: `drive`の`# Safety`による (SM-5)。
+            match unsafe { E::with(this, |core, _| idle::foreign(core)) } {
+                Some((job, from)) => (Item::Job(job), JOB_TAG | u64::from(from)),
+                None => return Flow::Next,
+            }
         }
+        // まだdriverを持つworkerはないので、この手順が見る源は空である
         Step::Look => {
             pass.looked = true;
             return Flow::Next;
@@ -174,14 +195,18 @@ unsafe fn perform<E: Exec>(
             let scope = pass.scope;
             // SAFETY: `drive`の`# Safety`による (SM-5)。
             let verdict = unsafe { E::with(this, |core, _| idle::idle(core, scope)) };
-            if let Verdict::RootClosed = verdict {
-                pass.root = RootState::Closed;
+            match verdict {
+                Verdict::RootClosed => {
+                    pass.root = RootState::Closed;
+                    return Flow::Next;
+                }
+                Verdict::Again => return Flow::Next,
+                Verdict::Took { job, from } => (Item::Job(job), JOB_TAG | u64::from(from)),
             }
-            return Flow::Next;
         }
     };
     // SAFETY: `drive`の`# Safety`による。
-    leave_on_halt(unsafe { run_item(this, k, home, item) })
+    leave_on_halt(unsafe { run_item(this, k, home, item, current) })
 }
 
 fn leave_on_halt(result: Result<(), Halt>) -> Flow {
@@ -192,14 +217,21 @@ fn leave_on_halt(result: Result<(), Halt>) -> Flow {
 }
 
 /// 項を開き、`enter`で動かし、閉じる。`enter`の`Halt`は記録して返す。`Halt::Stopped`の後はworkerのIDに戻るだけで、
-/// `Halt::Panicked`の後は`Ctx`に触れない。
+/// `Halt::Panicked`の後は`Ctx`に触れない。`current`は項のフックの値である。
 ///
 /// # Safety
 /// `drive`と同じ。
-unsafe fn run_item<E: Exec>(this: *mut E, k: u32, home: u32, item: Item) -> Result<(), Halt> {
-    let (id, current) = match &item {
-        Item::Root(_) => (home, NO_CELL),
-        Item::Entry(entry) => (entry.worker, entry.cell.encode() as u64),
+unsafe fn run_item<E: Exec>(
+    this: *mut E,
+    k: u32,
+    home: u32,
+    item: Item,
+    current: u64,
+) -> Result<(), Halt> {
+    let (id, done) = match &item {
+        Item::Root(_) => (home, None),
+        Item::Entry(entry) => (entry.worker, None),
+        Item::Job(job) => (job.id, Some(job.done)),
     };
     // SAFETY: `drive`の`# Safety`による。`ctx`は`with`が貸したこのworkerの`Ctx`である (SM-5)。
     unsafe {
@@ -211,8 +243,15 @@ unsafe fn run_item<E: Exec>(this: *mut E, k: u32, home: u32, item: Item) -> Resu
     // SAFETY: `drive`の`# Safety`による。呼び出しをまたいで、`this`から導いたものは持たない (SM-5)。
     let result = unsafe { E::enter(this, item) };
     match result {
-        // SAFETY: `drive`の`# Safety`による (SM-5)。
-        Ok(()) => unsafe { E::with(this, |core, ctx| close(core, ctx, home)) },
+        // SAFETY: `drive`の`# Safety`による。`ctx`は`with`が貸したこのworkerの`Ctx`である (SM-5)。
+        Ok(()) => unsafe {
+            E::with(this, |core, ctx| {
+                close(core, ctx, home);
+                if let Err(fault) = deliver(core, done) {
+                    core.run().record(k, Cause::Fault(fault));
+                }
+            })
+        },
         Err(halt) => {
             let cause = match halt {
                 Halt::Stopped => Cause::Halt,
@@ -236,6 +275,34 @@ unsafe fn run_item<E: Exec>(this: *mut E, k: u32, home: u32, item: Item) -> Resu
         }
     }
     result
+}
+
+/// 項を閉じた後、workerのIDの下で`reclaim_if_due`の後に、仕事の終わりを`Done`の言う所へ渡す (`Done::Cell`では
+/// `cells::finish_job`が仕事のセルに置き、起きるタスクは準備のできた列に入る)。終わりを置くのは仕事の項だけである
+/// (docs/spec/runtime.mdの「仕事の一覧」)。
+fn deliver<P: Policy>(core: &mut WorkerCore<P>, done: Option<Done>) -> Result<(), RunFault> {
+    let end = core.take_end();
+    let (cell, end) = match (done, end) {
+        (None, None) => return Ok(()),
+        (None, Some(_)) => {
+            return Err(RunFault::Internal(
+                "an item that is not a job leaves an end",
+            ));
+        }
+        (Some(_), None) => return Err(RunFault::Internal("a job item returns without its end")),
+        (Some(Done::Cell(cell)), Some(end)) => (cell, end),
+    };
+    let mut out = Vec::new();
+    rank::cells(|| {
+        // SAFETY: `Here`は`cells`の関数にだけ渡る (SM-7)。`finish_job`は、エンジンが`WorkerCore::set_end`で置いた語
+        // `end`を、`sequence::run`の`# Safety`によるC2とC3の下で置く。
+        let here = unsafe { core.here() };
+        cells::finish_job(core.shared(), &here, cell, end, &mut out)
+    })?;
+    for run in out {
+        core.schedule(run);
+    }
+    Ok(())
 }
 
 /// 項の始め。項は空の`evv`で、yieldの途中でなく、置いた失敗なしに始まる。これはどのビルドでも確かめる。速いモードの

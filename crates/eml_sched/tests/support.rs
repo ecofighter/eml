@@ -1,10 +1,11 @@
 //! スケジューラのテストが分け合う道具。どのテストもrunを`sequence::run`で動かす (docs/spec/runtime.mdの「runの手
 //! 順」)。
 
-// SAFETY: このmoduleの`unsafe`の呼び出しは、`sequence::run`と、タスクの行の代わりに項が呼ぶ`cells`の関数と
-// `WorkerCore::here`である。渡す`Workers`は`Scripts`か`Scripts`に任せるテストの型である。`Start.owners`は、そのrunの
-// ために作った表か、貸す`Ctx`のヒープの表である。項は、自分が借りた核と`Ctx`の上で、`Here`を`cells`の関数にだけ渡し、
-// `WorkerCore`を通して置く語は即値か、項がその`Ctx`に確保して`spawn_with`に渡す物体である。
+// SAFETY: このmoduleの`unsafe`の呼び出しは、`sequence::run`、項がタスクの行の代わりに呼ぶ`cells`の関数と
+// `WorkerCore::here`、`fork::fork_cell`、項が自分の`Ctx`で行う取り戻しである。渡す`Workers`は`Scripts`か、`Scripts`に任
+// せるテストの型である。`Start.owners`はそのrunのために作った表か、貸した`Ctx`のヒープの表である。項は`Here`を、借りた
+// coreと`Ctx`の上で`cells`の関数にだけ渡し、`WorkerCore`を通して置く語は、即値か、項がその`Ctx`に割り当てて
+// `spawn_with`、`submit`、`WorkerCore::set_end`に渡したオブジェクトである。
 
 use std::io;
 use std::path::PathBuf;
@@ -15,6 +16,7 @@ use eml_sched::cells::{self, CellRef, Outcome as Finish};
 use eml_sched::config::RunConfig;
 use eml_sched::core::WorkerCore;
 use eml_sched::exec::{Halt, Workers};
+use eml_sched::fork;
 use eml_sched::job::Item;
 use eml_sched::policy::{InOrder, Point, Policy};
 use eml_sched::script::Scripts;
@@ -260,6 +262,42 @@ pub fn finish<M: Mode, P: Policy>(core: &mut WorkerCore<P>, ctx: &mut Ctx<M>, ce
         .unwrap();
     }
     for run in out {
+        core.schedule(run);
+    }
+}
+
+/// タスク`task`が、閉包`g`の`compute`の仕事を出す。仕事のセルを返す。
+pub fn submit<M: Mode, P: Policy>(
+    core: &mut WorkerCore<P>,
+    ctx: &mut Ctx<M>,
+    task: CellRef,
+    g: Word,
+) -> CellRef {
+    // SAFETY: このファイルの頭の約束による。
+    unsafe { fork::fork_cell(core, ctx, g, 0, task) }.unwrap()
+}
+
+/// タスク`task`が、終わった仕事`job`の終わりを取り、`compute`の終わりを取る行と同じく、今のIDに戻して仕事のIDを退かせ
+/// る。
+pub fn take_end<M: Mode, P: Policy>(
+    core: &mut WorkerCore<P>,
+    ctx: &mut Ctx<M>,
+    task: CellRef,
+    job: CellRef,
+) -> Word {
+    let (id, end) = core.shared().lock().take_job(job.encode(), task).unwrap();
+    // SAFETY: このファイルの頭の約束による。終わりは仕事のIDのオブジェクトで、この行がその参照を受けた。
+    let heap = unsafe { ctx.heap_mut() };
+    unsafe { heap.transfer_back(end, id) }.unwrap();
+    heap.retire_worker(id).unwrap();
+    end
+}
+
+/// タスク`task`が、継続`k`で仕事`job`の終わりを待つ。仕事がもう終わっていれば、タスクを再開する項は準備のできた列に入
+/// る。
+pub fn wait_job<P: Policy>(core: &mut WorkerCore<P>, task: CellRef, job: CellRef, k: Word) {
+    let run = core.shared().lock().park(job.encode(), task, k).unwrap();
+    if let Some(run) = run {
         core.schedule(run);
     }
 }

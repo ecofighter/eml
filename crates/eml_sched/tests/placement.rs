@@ -876,3 +876,29 @@ fn eml_io_is_named_only_in_driver() {
     );
     assert!(count(&code_of(&sources, "driver.rs"), "spawn_scoped_masked", true) > 0);
 }
+
+/// 仕事は取られるもので、送られることはない。どの`Notice`の形も`Job`を運ばず、仕事を持つファイルには`in_flight`というフ
+/// ィールドがない (docs/spec/runtime.mdの「仕事の一覧」)。
+#[test]
+fn no_notice_carries_a_job() {
+    let files = new_files();
+    let run = code_of(&files, "run.rs");
+    let at = run.find("enum Notice{").expect("Notice is in run.rs");
+    let open = at + run[at..].find('{').unwrap();
+    let body = &run[open..open + crate::scan::closing(&run[open..])];
+    assert!(count(body, "Place", true) > 0);
+    assert_eq!(
+        count(body, "Job", true),
+        0,
+        "a notice carries a job ({RUNTIME})"
+    );
+    for path in [
+        "run.rs", "core.rs", "job.rs", "fork.rs", "drive.rs", "idle.rs",
+    ] {
+        assert_eq!(
+            count(&code_of(&files, path), "in_flight", true),
+            0,
+            "{path} has in_flight ({RUNTIME})"
+        );
+    }
+}
