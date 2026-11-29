@@ -4,6 +4,7 @@
 
 use std::io;
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::catch;
 use crate::drive::{Left, Loop, drive};
@@ -122,8 +123,8 @@ impl<E: Exec> Main<'_, E> {
     }
 
     /// メインのworkerが起きているか。`Park`で眠っているときは、何かが起こしたか、受け箱に知らせがあるか、止まりの途中
-    /// か、準備のできた列が空でなければ (`Run::rise`)、眠りは終わり、空きの手順は`Work`に進む。そうでなければ眠りのまま
-    /// で、そのどれもなしに戻ったか`run`を呼んだ`Park`をまた待つ。
+    /// か、準備のできた列が空でないか、driverに集めるものがあれば (`Run::rise`)、眠りは終わり、空きの手順は`Work`に進む。
+    /// そうでなければ眠りのままで、そのどれもなしに戻ったか`run`を呼んだ`Park`をまた待つ。
     ///
     /// # Safety
     /// `run`と同じ。
@@ -132,10 +133,13 @@ impl<E: Exec> Main<'_, E> {
             return true;
         };
         let (k, run) = (self.k, self.run.clone());
+        // ここでは集めない。集めることは`in_flight`を下げ、判定は`running`を登録表の操作より先に読むので、まず眠りを終えて
+        // `running`に数えられてから、番の`Look`が集める (docs/spec/runtime.mdの「メインのworkerの待ち」)。driverに集める
+        // ものがあれば眠りを終え、何も準備ができなければ、番の後でまたparkする
         // SAFETY: この関数の`# Safety`による。閉包は借用を残さない (SM-5)。
         let risen = unsafe {
             E::with(self.this, |core, _| {
-                let risen = run.rise(k, core.ready_len() != 0);
+                let risen = run.rise(k, core.ready_len() != 0 || core.to_collect());
                 if risen {
                     idle::main_woke(core, pc);
                 }
@@ -144,6 +148,7 @@ impl<E: Exec> Main<'_, E> {
         };
         if risen {
             self.asleep = None;
+            self.state.look_again();
         }
         risen
     }
@@ -163,13 +168,22 @@ impl<E: Exec> Main<'_, E> {
             }
             // SAFETY: この関数の`# Safety`による。閉包は借用を残さない (SM-5)。
             match unsafe { E::with(self.this, |core, _| idle::main_park(core)) } {
-                Rested::Awake => {}
+                // 静かでなかったparkは`woken`を下ろしたので、binのためのただの起こしかもしれない。次のループが`Look`で
+                // 集める (docs/spec/runtime.mdの「I/Oの受け持ち」)
+                Rested::Awake => self.state.look_again(),
                 Rested::Asleep(pc) => {
                     self.asleep = Some(pc);
                     return None;
                 }
             }
         }
+    }
+
+    /// `Pending::run`が答える待ちの上限。OSの源を持たないdriverが保留の操作を持つときだけ10 msである
+    /// (docs/spec/runtime.mdの「メインのworkerの待ち」)。
+    fn cap(&self) -> Option<Duration> {
+        // SAFETY: `Main`を作った`run`の`# Safety`による。閉包は借用を残さない (SM-5)。
+        unsafe { E::with(self.this, |core, _| core.poll_cap()) }
     }
 
     /// `Park`が呼んだ`Pending`のメソッドの失敗。メインのworkerに記録し、この待ちの後の`run`はどれも`Stopping`を返す。
@@ -196,14 +210,14 @@ impl<E: Exec> Main<'_, E> {
         // SAFETY: この関数の`# Safety`による。
         if !unsafe { self.awake() } {
             self.guard = Guard::Parked;
-            return Progress::Wait(None);
+            return Progress::Wait(self.cap());
         }
         // SAFETY: この関数の`# Safety`による。
         match unsafe { self.turn() } {
             None => {
                 self.guard = Guard::Parked;
                 self.signs.set_phase(self.k, Phase::Park);
-                Progress::Wait(None)
+                Progress::Wait(self.cap())
             }
             Some(left) => {
                 self.left = Some(left);
@@ -242,7 +256,19 @@ impl<E: Exec> Pending for Main<'_, E> {
         if matches!(self.guard, Guard::Stopped(_)) {
             return Ok(());
         }
-        match catch(|| self.run.wait(self.k)) {
+        // driverを持てば、そのdriverで期限なしに待つ。保留がなくても戻らず、起こしはそのwakerを鳴らす。完了は、待ちの
+        // 後に眠りを終えたメインのworkerの番の`Look`が集める
+        let waited = catch(|| {
+            let (this, k, run) = (self.this, self.k, self.run.clone());
+            // SAFETY: `Main`を作った`run`の`# Safety`による。閉包は借用を残さない (SM-5)。
+            let waited = unsafe { E::with(this, |core, _| core.wait_in_driver(Some(u64::MAX))) };
+            match waited {
+                None => run.wait(k),
+                Some(Ok(_)) => {}
+                Some(Err(fault)) => self.fail(Cause::Fault(fault)),
+            }
+        });
+        match waited {
             Some(()) => {}
             None => self.panicked(),
         }
@@ -262,7 +288,9 @@ impl<E: Exec> Pending for Main<'_, E> {
     }
 
     fn io(&self) -> Option<PollSource> {
-        None
+        let this = self.this;
+        // SAFETY: `Main`を作った`run`の`# Safety`による。閉包は借用を残さない (SM-5)。
+        catch(|| unsafe { E::with(this, |core, _| core.poll()) })?
     }
 
     fn poke(&mut self, gate: i64) {

@@ -1,16 +1,21 @@
 //! workerが自分で持つスケジューラの部分 (docs/spec/runtime.mdの「もの」)。持つのはworkerのスレッドだけである。`Env`が
 //! factoryに渡し、`Exec::with`が項の間に貸す。
 
+use std::cell::{RefCell, RefMut};
 use std::collections::VecDeque;
 use std::marker::PhantomData;
 use std::sync::Arc;
+use std::time::Duration;
 
-use eml_rt::{Control, Ctx, Mode, Word};
+use eml_rt::{Control, Ctx, IoDriver, Mode, Word};
 
 use crate::cells::{self, CellRef, Here, IoWork, Runnable, Shared};
+use crate::driver::floor_ms;
 use crate::error::RunFault;
+use crate::hosting::Hosting;
 use crate::job::{Entry, EntryKind};
-use crate::policy::{Point, Policy};
+use crate::park::PollSource;
+use crate::policy::{Point, Policy, ShellPoint};
 use crate::rank;
 use crate::run::{Cause, Mailer, Notice, Run, Signs};
 
@@ -34,6 +39,9 @@ pub struct WorkerCore<P> {
     victim: u32,
     /// 動いている仕事の項が置いた終わり。
     end: Option<Word>,
+    /// このworkerのdriver。このworkerのスレッドで作り、落とす。エンジンの行が`here`と一緒に借りられるように、
+    /// `RefCell`に置く。
+    hosting: RefCell<Hosting>,
     on_its_thread: PhantomData<*const ()>,
 }
 
@@ -58,8 +66,15 @@ impl<P: Policy> WorkerCore<P> {
             own: false,
             victim: 0,
             end: None,
+            hosting: RefCell::new(Hosting::new(None)),
             on_its_thread: PhantomData,
         }
+    }
+
+    /// `sequence::run`に渡されたdriver `driver`を持つ核。そのrunのworkerはworker 0だけである。
+    pub(crate) fn with_driver(self, driver: Option<Box<dyn IoDriver>>) -> WorkerCore<P> {
+        *self.hosting.borrow_mut() = Hosting::new(driver);
+        self
     }
 
     /// workerの番号`k`。その欄と止める語を指す。論理的なworker IDではない。
@@ -89,10 +104,80 @@ impl<P: Policy> WorkerCore<P> {
     pub unsafe fn here(&self) -> Here<'_> {
         Here {
             me: self.index,
-            host: self.index,
+            host: self.host(),
             mail: &self.run.shared().mail,
             post: &self.mailer,
         }
+    }
+
+    /// このworkerのタスクが新しいハンドルを作る操作を受け付けるworker。本物の時計ではこのworker、ほかの時計ではworker 0
+    /// である。既にあるハンドルを引く操作は、ハンドルを縛ったworkerが受け付ける (docs/spec/runtime.mdの「I/Oの受け持ち」)。
+    pub fn host(&self) -> u32 {
+        self.run.io_worker(self.index)
+    }
+
+    /// このworkerのdriverを貸す。自分のhostであるworkerは、まだ持たなければ、runの時間の基準からこのスレッドで作る。
+    /// 仮想の時計のworker 0のほかのworkerは持たず、`None`を返す。渡されたdriverは`sequence::run`の`# Safety`のdriverの
+    /// 節が守る。貸したものを通して届くのはdriverの安全なメソッドだけで、記憶を貸すのは`unsafe fn RawBuf::new`が作る
+    /// `RawBuf`だけである。返した借用を持つ間にもう一度呼ぶと、内部の誤りを返す。作れなかったdriverは
+    /// `RunFault::Driver`である (docs/spec/runtime.mdの「I/Oの受け持ち」)。
+    pub fn own_driver(&self) -> Result<Option<RefMut<'_, dyn IoDriver + 'static>>, RunFault> {
+        let mut hosting = self.hosting()?;
+        if hosting.driver(&self.run, self.index, true)?.is_none() {
+            return Ok(None);
+        }
+        Ok(RefMut::filter_map(hosting, |hosting| {
+            hosting.completing().map(|(driver, _)| driver)
+        })
+        .ok())
+    }
+
+    /// このworkerのdriverの欄。エンジンが借用を持ったままなら、内部の誤りである。
+    pub(crate) fn hosting(&self) -> Result<RefMut<'_, Hosting>, RunFault> {
+        self.hosting
+            .try_borrow_mut()
+            .map_err(|_| RunFault::Internal("the worker's driver is lent twice"))
+    }
+
+    /// このworkerのdriverで`deadline`まで待つ (`IoDriver::wait`)。driverを持たなければ`None`で、ここではdriverを作らない。
+    /// 眠りの待ち、判定の待ち、メインのworkerの`default_wait`はどれもこれを通す。
+    pub(crate) fn wait_in_driver(&self, deadline: Option<u64>) -> Option<Result<bool, RunFault>> {
+        let mut hosting = match self.hosting() {
+            Ok(hosting) => hosting,
+            Err(fault) => return Some(Err(fault)),
+        };
+        match hosting.driver(&self.run, self.index, false) {
+            Ok(Some(driver)) => Some(
+                driver
+                    .wait(deadline)
+                    .map_err(|e| RunFault::Driver(e.to_string())),
+            ),
+            Ok(None) => None,
+            Err(fault) => Some(Err(fault)),
+        }
+    }
+
+    /// このworkerのdriverに集めるものがあるか。driverを貸している間は偽である。
+    pub(crate) fn to_collect(&self) -> bool {
+        self.hosting
+            .try_borrow()
+            .is_ok_and(|hosting| hosting.to_collect(&self.run, self.index))
+    }
+
+    /// メインのworkerのdriverが待つOSの源。
+    pub(crate) fn poll(&self) -> Option<PollSource> {
+        self.hosting
+            .try_borrow()
+            .ok()
+            .and_then(|hosting| hosting.poll())
+    }
+
+    /// メインのworkerの`Pending::run`が答える待ちの上限。
+    pub(crate) fn poll_cap(&self) -> Option<Duration> {
+        self.hosting
+            .try_borrow()
+            .ok()
+            .and_then(|hosting| hosting.poll_cap())
     }
 
     /// `cells`が返した仕事を、準備のできた列の後ろに積む。積んだ項は語の参照を持つ。
@@ -262,10 +347,13 @@ impl<P: Policy> WorkerCore<P> {
         self.owes_mail = false;
         let mut out = Vec::new();
         let notices = self.run.take_notices(self.index);
+        let mut hosting = self.hosting()?;
+        // SAFETY: `Here`は`cells`の関数にだけ渡す (SM-7)。
+        let here = unsafe { self.here() };
         if !notices.is_empty() {
-            // SAFETY: `Here`は`cells`の関数にだけ渡す (SM-7)。
-            let here = unsafe { self.here() };
             let mut work = IoWork::default();
+            // ほかのworkerのタスクの操作を受けたhostは、それを出すdriverを要る時に作る
+            let mut hosted = false;
             {
                 let mut registry = rank::registry(self.shared());
                 let mut woken = Vec::new();
@@ -294,22 +382,118 @@ impl<P: Policy> WorkerCore<P> {
                         Notice::Joined { .. } => {
                             return Err(RunFault::Internal("a joined notice reaches the loop"));
                         }
+                        Notice::Submit(op) => {
+                            hosted = true;
+                            registry.take_submit(op, self.index, &mut work)?;
+                        }
+                        Notice::CancelIo(op) => {
+                            hosted = true;
+                            registry.cancel_hosted(op, self.index, &mut work)?;
+                        }
+                        Notice::Completion(op) => {
+                            let woke =
+                                // SAFETY: C1はこの関数の`# Safety`による。C3は`sequence::run`の`# Safety`による。
+                                // `Here`は`cells`の関数にだけ渡す (SM-7)。
+                                unsafe { registry.take_completion(ctx, 0, op, &here, &mut work) }?;
+                            woken.extend(woke);
+                        }
                     }
                 }
                 registry.route(&mut woken, &here, &mut out)?;
             }
-            // まだdriverを持つworkerはないので、ここで操作の取り消しを求めることはない
-            work.cancel_on(None)?;
+            if hosted {
+                self.at(Point::Shell(ShellPoint::Submit));
+            }
+            let driver = hosting.driver(&self.run, self.index, hosted)?;
+            // SAFETY: C1はこの関数の`# Safety`による。C3とC4は`sequence::run`の`# Safety`による。`Here`は`cells`の
+            // 関数にだけ渡す (SM-7)。
+            rank::cells(|| unsafe {
+                cells::run_io(self.shared(), &here, ctx, driver, 0, &mut work, &mut out)
+            })?;
         }
-        // SAFETY: C1はこの関数の`# Safety`による。C3は`sequence::run`の`# Safety`による。driverは渡さないので、C4は貸す
-        // 記憶を持たない。`Here`は`cells`の関数にだけ渡す (SM-7)。
-        rank::cells(|| unsafe {
-            cells::drain(self.shared(), &self.here(), ctx, None, 0, &mut out)
-        })?;
+        let driver = hosting.driver(&self.run, self.index, false)?;
+        // SAFETY: C1はこの関数の`# Safety`による。C3とC4は`sequence::run`の`# Safety`による。`Here`は`cells`の関数に
+        // だけ渡す (SM-7)。
+        rank::cells(|| unsafe { cells::drain(self.shared(), &here, ctx, driver, 0, &mut out) })?;
+        drop(hosting);
         for run in out {
             self.schedule(run);
         }
+        self.run.ring_hosts(self.index);
         Ok(())
+    }
+
+    /// ループの`Look`と、driverの待ちの後の集め。このworkerがdriverを持ち、それに出した操作があれば、`look`ならまず
+    /// 今を期限にOSを1回見る。それから完了を記録に置き、自分が持ち主の記録は当てて、再開する仕事を準備のできた列に積む。
+    /// ほかのworkerが持ち主の記録は、その持ち主へ`Completion`を送る。最後に、このworkerが落としたハンドルを閉じさせる
+    /// hostを起こす (docs/spec/runtime.mdの「I/Oの受け持ち」)。
+    ///
+    /// # Safety
+    /// `take_inbox`と同じ。
+    pub(crate) unsafe fn collect<M: Mode>(
+        &mut self,
+        ctx: &mut Ctx<M>,
+        look: bool,
+    ) -> Result<(), RunFault> {
+        let k = self.index;
+        let mut out = Vec::new();
+        {
+            let mut hosting = self.hosting()?;
+            if hosting.driver(&self.run, k, false)?.is_none() {
+                // driverのないworkerも、ほかのhostのbinにハンドルを落とすことがある
+                drop(hosting);
+                self.run.ring_hosts(k);
+                return Ok(());
+            }
+            let closing = self.run.bin(k).is_some_and(|bin| bin.take_dropped());
+            let submitted = hosting.hosted(&self.run, k);
+            if submitted == 0 && !closing {
+                drop(hosting);
+                self.run.ring_hosts(k);
+                return Ok(());
+            }
+            let (driver, completed) = hosting
+                .completing()
+                .ok_or(RunFault::Internal("a worker without a driver"))?;
+            if look && submitted > 0 {
+                // 今以前の期限なので待たない。`completions`はOSを見ないので、先に1回見る
+                let now = floor_ms(self.run.clock().now(Some(&*driver))?);
+                driver
+                    .wait(Some(now))
+                    .map_err(|e| RunFault::Driver(e.to_string()))?;
+            }
+            self.at(Point::Shell(ShellPoint::HandBack));
+            // SAFETY: `here`は`cells`の関数にだけ渡す (SM-7)。
+            let here = unsafe { self.here() };
+            // SAFETY: C1はこの関数の`# Safety`による。C3とC4は`sequence::run`の`# Safety`による。
+            rank::cells(|| unsafe {
+                cells::complete(self.shared(), &here, ctx, driver, 0, completed, &mut out)
+            })?;
+        }
+        self.opened_item();
+        for run in out {
+            self.schedule(run);
+        }
+        self.run.ring_hosts(k);
+        Ok(())
+    }
+
+    /// runの終わりの静止。このworkerのdriverを静止させ、返した完了を記録に置き、保留が残ればそれを書く。
+    pub(crate) fn quiesce_driver(&self) {
+        match self.hosting() {
+            Ok(mut hosting) => hosting.quiesce(&self.run, self.index),
+            Err(fault) => {
+                self.run.keep(self.index);
+                self.run.record(self.index, Cause::Fault(fault));
+            }
+        }
+    }
+
+    /// runの終わりに、このworkerのdriverをこのスレッドで落とす。
+    pub(crate) fn retire_driver(&self) {
+        if let Ok(mut hosting) = self.hosting() {
+            hosting.retire();
+        }
     }
 
     /// 項が、このworkerだけが取るmailの項を積むことがあるので、workerにはmailを見る借りができる。
@@ -339,6 +523,7 @@ mod tests {
     use eml_rt::{Control, Limits};
 
     use super::WorkerCore;
+    use crate::driver::Clock;
     use crate::policy::InOrder;
     use crate::run::{Run, Signs};
 
@@ -347,7 +532,7 @@ mod tests {
     #[test]
     fn each_scan_starts_one_worker_further() {
         let control = Arc::new(Control::new(Limits::default()));
-        let run = Arc::new(Run::new(control.clone(), 4, false));
+        let run = Arc::new(Run::new(control.clone(), 4, Clock::Real.start()));
         let mut core = WorkerCore::new(1, InOrder, control, run, Arc::new(Signs::new(4)));
         let scans: Vec<Vec<u32>> = (0..4).map(|_| core.victims().collect()).collect();
         assert_eq!(

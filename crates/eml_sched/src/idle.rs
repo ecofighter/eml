@@ -1,6 +1,7 @@
 //! 空きのworkerのインタプリタ。`eml_steps::idle`を行い、worker 0の眠りとして`eml_steps::verdict`を行う (docs/spec/runti
 //! me.mdの「眠りと起こし」「判定」)。
 
+use eml_rt::{Ctx, Mode};
 use eml_steps::Label;
 use eml_steps::idle::{self, At as IdleAt, Effect as IdleEffect, Pc as IdlePc, Seen as IdleSeen};
 use eml_steps::verdict::{self, At, Effect, Pc, RootFact, Seen};
@@ -60,10 +61,21 @@ fn nothing() -> IdleSeen {
 }
 
 /// worker `core`の空きの手順を、ループに戻るまで動かす。worker 0は眠りとして、根のスコープ`scope`の上で判定を動かす。ど
-/// の効果も、行う前に方針に知らせる。
-pub(crate) fn idle<P: Policy>(core: &mut WorkerCore<P>, scope: Option<CellRef>) -> Verdict {
+/// の効果も、行う前に方針に知らせる。driverで待つworkerは、待ちが戻った後、カーネルの次の効果の前に`ctx`の上で集める。
+///
+/// # Safety
+/// `ctx`はこのworkerのスレッドの`Ctx`で、`Exec::with`が貸したものである (docs/spec/runtime.mdの「信頼の一覧」の
+/// SM-5)。
+pub(crate) unsafe fn idle<M: Mode, P: Policy>(
+    core: &mut WorkerCore<P>,
+    ctx: &mut Ctx<M>,
+    scope: Option<CellRef>,
+) -> Verdict {
     let k = core.index();
     let run = core.run().clone();
+    // workerは眠れるようになる前に、自分がbinを満たしたhostを起こす。空きの手順の`Scan`が取った仕事の後には`Look`も
+    // `Inbox`も来ないからである (docs/spec/runtime.mdの「I/Oの受け持ち」)
+    run.ring_hosts(k);
     core.signs().set_phase(k, Phase::Idle);
     let mut pc = IdlePc {
         at: IdleAt::Idle,
@@ -104,6 +116,10 @@ pub(crate) fn idle<P: Policy>(core: &mut WorkerCore<P>, scope: Option<CellRef>) 
                 seen.quiet = parked.quiet;
                 seen.zero = parked.zero;
                 seen.other = parked.other;
+                if !parked.quiet {
+                    // SAFETY: この関数の`# Safety`による。
+                    seen.other |= unsafe { collect_woken(core, ctx) };
+                }
             }
             IdleEffect::WakeZero => run.wake_zero(),
             IdleEffect::Sleep if k == 0 => {
@@ -116,8 +132,13 @@ pub(crate) fn idle<P: Policy>(core: &mut WorkerCore<P>, scope: Option<CellRef>) 
                     // ループは次の手順で出て、`Run::leave`が眠った形を終える
                     break Verdict::Again;
                 };
-                match judge(core, &run, scope) {
-                    Ended::Restart => seen.other = true,
+                // SAFETY: この関数の`# Safety`による。
+                match unsafe { judge(core, ctx, &run, scope) } {
+                    Ended::Restart => {
+                        // SAFETY: この関数の`# Safety`による。
+                        unsafe { collect_woken(core, ctx) };
+                        seen.other = true;
+                    }
                     Ended::RootClosed => {
                         closed = true;
                         seen.other = true;
@@ -126,7 +147,8 @@ pub(crate) fn idle<P: Policy>(core: &mut WorkerCore<P>, scope: Option<CellRef>) 
                     Ended::Leave => break Verdict::Again,
                 }
             }
-            IdleEffect::Sleep => seen.other = run.sleep(k),
+            // SAFETY: この関数の`# Safety`による。
+            IdleEffect::Sleep => seen.other = unsafe { sleep(core, ctx, &run) },
             IdleEffect::Work => {
                 break match (taken.take(), closed) {
                     (Some((job, from, serial)), _) => Verdict::Took { job, from, serial },
@@ -283,23 +305,137 @@ fn scan<P: Policy>(core: &mut WorkerCore<P>, run: &Run) -> Option<(Job, u32, u64
     None
 }
 
+/// `woken`を下ろした区間の後の集め。ただの起こしが運ぶのは`woken`だけである。driverは次の`wait`、`completions`、
+/// `quiesce`とdropのときにもbinのハンドルを閉じるので、driverの中で待ち続けるhostはそこで閉じる。この集めは、
+/// driverの外で眠るhost (判定の条件変数の`Wait`にいるworker 0) のためにそれを閉じる。
+/// `woken`を下ろした者は、また眠れるようになる前に集める。workerはそこで`running`に数えられている。集めた後で
+/// 準備のできた列が空でないか、ループの受け箱の事実が立つか、集めることが失敗して記録したかを返す
+/// (docs/spec/runtime.mdの「I/Oの受け持ち」)。
+///
+/// # Safety
+/// `idle`と同じ。
+unsafe fn collect_woken<M: Mode, P: Policy>(core: &mut WorkerCore<P>, ctx: &mut Ctx<M>) -> bool {
+    let k = core.index();
+    // SAFETY: この関数の`# Safety`による。
+    if let Err(fault) = unsafe { core.collect(ctx, false) } {
+        core.run().record(k, Cause::Fault(fault));
+        return true;
+    }
+    let bits = core.control().worker_bits(k as usize);
+    core.ready_len() != 0 || core.inbox(bits)
+}
+
+/// worker 0のほかのworkerの`Sleep`。自分のdriverを持つworker (本物の時計) はそのdriverで、ほかは欄の条件変数で、眠った
+/// 形が終わるまで待つ。driverの待ちが戻ったら、欄の区間で形を終え、カーネルの次の効果の前に集める。受け箱に知らせが
+/// あるか、止まりがあるか、待ちが自分で戻ったか、集めた後で準備のできた列が空でないかループの受け箱の事実が立つかを
+/// 返す (docs/spec/runtime.mdの「眠りと起こし」)。
+///
+/// # Safety
+/// `idle`と同じ。
+unsafe fn sleep<M: Mode, P: Policy>(core: &mut WorkerCore<P>, ctx: &mut Ctx<M>, run: &Run) -> bool {
+    let k = core.index();
+    // 期限なしで待ち、保留がなくても戻らない。起こしはdriverのwakerを鳴らす
+    let Some(waited) = core.wait_in_driver(Some(u64::MAX)) else {
+        return run.sleep(k);
+    };
+    let other = run.woke(k);
+    if let Err(fault) = waited {
+        run.record(k, Cause::Fault(fault));
+        return true;
+    }
+    // ほかのworkerのただの起こしで戻った待ちでも、集めた完了がタスクを積んだか、項を開いたmailの借りができていれば、
+    // ループにすることがある。`Park`はどちらも読まないので、ここで答えないとworkerはまた眠る
+    // SAFETY: この関数の`# Safety`による。
+    let collected = unsafe { collect_woken(core, ctx) };
+    other || collected
+}
+
 /// 根のスコープ`scope`の上で、worker 0の判定を終わりまで動かす。
-fn judge<P: Policy>(core: &WorkerCore<P>, run: &Run, scope: CellRef) -> Ended {
+///
+/// # Safety
+/// `idle`と同じ。
+unsafe fn judge<M: Mode, P: Policy>(
+    core: &mut WorkerCore<P>,
+    ctx: &mut Ctx<M>,
+    run: &Run,
+    scope: CellRef,
+) -> Ended {
     let mut pc = Pc {
         at: At::Start,
         virtual_clock: run.virtual_clock(),
         stalled: false,
     };
     let mut seen = quiet();
+    // 最後の`Registry`が期限を読んだか。期限まで待つのはまだ書いていない
+    let mut timer = false;
     loop {
         let (next, effect) = verdict::step(pc, seen);
         core.at(Point::Kernel(Label::Verdict(effect)));
-        match perform(core, run, scope, effect) {
+        let read = match effect {
+            // SAFETY: この関数の`# Safety`による。
+            Effect::WaitUntil | Effect::Advance if !timer => unsafe {
+                wait_driver(core, ctx, run, effect)
+            },
+            _ => perform(core, run, scope, effect),
+        };
+        if let (Effect::Registry, Ok(read)) = (effect, &read) {
+            timer = read.timer;
+        }
+        match read {
             Ok(read) => {
                 pc = next;
                 seen = read;
             }
             Err(ended) => return ended,
+        }
+    }
+}
+
+/// 期限のない判定の、driverの待ち。`WaitUntil`は、worker 0がdriverを持てばそれで、持たなければ欄の条件変数で待つ。
+/// `Advance`はdriverで期限なしに待つ。driverが`Ok(false)`で答えたら、眠った形はそのままで`stalled`を返す。ただし
+/// それを返すのは、worker 0のdriverがrunのすべての操作を持つとき (本物の時計ではworker 0がrunのただ1つの欄のとき)
+/// だけで、そうでないrunのworker 0は、保留がなくても戻らない期限なしの待ち (`u64::MAX`) で待つ。driverの待ちが
+/// 戻ったら、欄の区間で眠った形を終え、次の効果の前に集める (docs/spec/runtime.mdの「判定」)。
+///
+/// # Safety
+/// `idle`と同じ。
+unsafe fn wait_driver<M: Mode, P: Policy>(
+    core: &mut WorkerCore<P>,
+    ctx: &mut Ctx<M>,
+    run: &Run,
+    effect: Effect,
+) -> Result<Seen, Ended> {
+    let k = core.index();
+    let alone = !run.hosts_apart();
+    let deadline = match (effect, alone) {
+        (Effect::Advance, _) | (_, true) => None,
+        _ => Some(u64::MAX),
+    };
+    let waited = core.wait_in_driver(deadline);
+    let fail = |fault: RunFault| {
+        run.record(k, Cause::Fault(fault));
+        Err(Ended::Leave)
+    };
+    match waited {
+        None if effect == Effect::WaitUntil => {
+            run.wait(k);
+            Ok(quiet())
+        }
+        None => fail(RunFault::Internal(
+            "the verdict advances a clock without a driver",
+        )),
+        Some(Err(fault)) => fail(fault),
+        Some(Ok(false)) => Ok(Seen {
+            stalled: alone,
+            ..quiet()
+        }),
+        Some(Ok(true)) => {
+            run.woke(k);
+            // SAFETY: この関数の`# Safety`による。
+            match unsafe { core.collect(ctx, false) } {
+                Ok(()) => Ok(quiet()),
+                Err(fault) => fail(fault),
+            }
         }
     }
 }
@@ -392,7 +528,7 @@ fn perform<P: Policy>(
             Err(Ended::Leave)
         }
         Effect::Stop => Err(Ended::Leave),
-        // 事実は読むが、それが求めるdriverの待ちはまだ書いていない
+        // 期限まで待つdriverの待ちはまだ書いていない
         Effect::WaitUntil | Effect::Advance => {
             run.record(
                 k,
@@ -415,6 +551,7 @@ mod tests {
     use super::perform;
     use crate::cells::CellRef;
     use crate::core::WorkerCore;
+    use crate::driver::Clock;
     use crate::job::{Done, Job, Marked};
     use crate::policy::InOrder;
     use crate::run::{Run, Signs};
@@ -425,7 +562,7 @@ mod tests {
     #[test]
     fn the_verdict_reads_a_listed_job() {
         let control = Arc::new(Control::new(Limits::default()));
-        let run = Arc::new(Run::new(control.clone(), 2, false));
+        let run = Arc::new(Run::new(control.clone(), 2, Clock::Real.start()));
         let core = WorkerCore::new(0, InOrder, control, run.clone(), Arc::new(Signs::new(2)));
         let scope = CellRef::decode(0);
         let lists = || match perform(&core, &run, scope, Effect::Lists) {

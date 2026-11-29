@@ -1,0 +1,123 @@
+//! workerが自分で持つdriver (docs/spec/runtime.mdの「I/Oの受け持ち」)。driverは自分のworkerのスレッドで作り、使い、
+//! 落とすので、ほかのスレッドへ渡らない。
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use eml_rt::{Completion, IoDriver};
+
+use crate::cells::HostBin;
+use crate::error::RunFault;
+use crate::park::PollSource;
+use crate::rank;
+use crate::run::Run;
+
+/// driverを持つメインのworkerの`Pending::run`が答える待ちの上限。driverがOSの源を持たないとき、自分で`run`を呼ぶ
+/// `Park`が保留の操作の完了を拾うためにある (docs/spec/runtime.mdの「メインのworkerの待ち」)。
+pub(crate) const MAIN_POLL_CAP: Duration = Duration::from_millis(10);
+
+/// workerのdriverと、それが待つOSの源。
+pub(crate) struct Hosting {
+    driver: Option<Box<dyn IoDriver>>,
+    poll: Option<PollSource>,
+    /// driverのwakerとbinを欄と登録表に置いた。
+    published: bool,
+    /// `cells::complete`が使い回す完了の列。
+    completed: Vec<Completion>,
+}
+
+impl Hosting {
+    /// 渡されたdriver `injected`を持つか、まだdriverを持たない。
+    pub(crate) fn new(injected: Option<Box<dyn IoDriver>>) -> Hosting {
+        Hosting {
+            driver: injected,
+            poll: None,
+            published: false,
+            completed: Vec::new(),
+        }
+    }
+
+    /// worker `k`のdriver。`make`なら、自分のhostであるworkerはまだ持たないdriverを、runの時間の基準からこのスレッドで
+    /// 作る。最初に返す前に、そのwakerとbinを欄と登録表に置くので、そのworkerがdriverで待つより前に、起こしがその
+    /// wakerを鳴らし、ほかのworkerが落としたハンドルがそのbinに積まれる (docs/spec/runtime.mdの「I/Oの受け持ち」)。
+    pub(crate) fn driver(
+        &mut self,
+        run: &Run,
+        k: u32,
+        make: bool,
+    ) -> Result<Option<&mut (dyn IoDriver + 'static)>, RunFault> {
+        if self.driver.is_none() && make && run.io_worker(k) == k && run.makes_drivers() {
+            let (driver, poll) = run
+                .clock()
+                .driver(run.seed())
+                .map_err(|e| RunFault::Driver(e.to_string()))?;
+            self.driver = Some(driver);
+            self.poll = poll;
+        }
+        let Some(driver) = self.driver.as_deref_mut() else {
+            return Ok(None);
+        };
+        if !self.published {
+            self.published = true;
+            // binはhostのスレッドで作る。積むスレッドがhostかどうかを、それで見分けるためである
+            let bin = Arc::new(HostBin::new(driver.bin(), run.hosts_apart()));
+            run.publish(k, driver.waker(), Arc::clone(&bin));
+            rank::registry(run.shared()).set_bin(k as usize, bin);
+        }
+        Ok(Some(driver))
+    }
+
+    /// worker `k`がhostで、driverに出してまだ結果を受け取っていない操作の数。
+    pub(crate) fn hosted(&self, run: &Run, k: u32) -> usize {
+        rank::registry(run.shared()).in_flight(k as usize)
+    }
+
+    /// driverに集めるものがあるか、つまり出してまだ結果を受け取っていない操作があるか。ほかのworkerがbinに落とした
+    /// ハンドルは数えない。落とした側は`Run::ring_hosts`でこのworkerを起こすので、`woken`がそれを運ぶ。
+    pub(crate) fn to_collect(&self, run: &Run, k: u32) -> bool {
+        self.driver.is_some() && self.hosted(run, k) > 0
+    }
+
+    /// driverと、`cells::complete`に渡す完了の列。driverがなければ`None`である。
+    pub(crate) fn completing(
+        &mut self,
+    ) -> Option<(&mut (dyn IoDriver + 'static), &mut Vec<Completion>)> {
+        let driver = self.driver.as_deref_mut()?;
+        Some((driver, &mut self.completed))
+    }
+
+    /// driverが待つOSの源。driverを作る前、仮想の時計、Windowsでは`None`である。
+    pub(crate) fn poll(&self) -> Option<PollSource> {
+        self.poll
+    }
+
+    /// メインのworkerの`Pending::run`が答える待ちの上限。OSの源のないdriverが保留の操作を持つときだけある。
+    pub(crate) fn poll_cap(&self) -> Option<Duration> {
+        match &self.driver {
+            Some(driver) if self.poll.is_none() && driver.pending() > 0 => Some(MAIN_POLL_CAP),
+            _ => None,
+        }
+    }
+
+    /// runの終わりの静止。driverを静止させ、返した完了をhostの記録に置き (記録の欄だけで、誰も起こさない)、静止の後も
+    /// 保留が残れば`run`にそれを書く (docs/spec/runtime.mdの「runの終わり」)。
+    pub(crate) fn quiesce(&mut self, run: &Run, k: u32) {
+        let Some(driver) = self.driver.as_deref_mut() else {
+            return;
+        };
+        driver.quiesce(run.job_wait(driver.now()));
+        if rank::registry(run.shared()).in_flight(k as usize) > 0 {
+            driver.completions(&mut self.completed);
+            rank::registry(run.shared()).quiesced(k as usize, &mut self.completed);
+        }
+        if driver.pending() > 0 {
+            run.keep(k);
+        }
+    }
+
+    /// driverをこのスレッドで落とす。落とすときのpanicで残ったものは、もう落とさない。
+    pub(crate) fn retire(&mut self) {
+        self.poll = None;
+        drop(self.driver.take());
+    }
+}

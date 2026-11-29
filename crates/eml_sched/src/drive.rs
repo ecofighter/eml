@@ -18,7 +18,9 @@ use crate::policy::{Point, Policy};
 use crate::rank;
 use crate::run::{Cause, JOB_TAG, NO_CELL, Phase, STOP_BITS};
 
-/// ループが自分で持つ事実。どれも、ループが行った手順だけが書く。
+/// ループが自分で持つ事実。書くのはループが行った手順だけである。ただし、メインのworkerの待ちからの起き上がりと、静か
+/// でなかったそのparkは、`drive`の2回の呼び出しの間に`looked`を下ろす (`Loop::look_again`)。次の番が戻る前に自分の
+/// driverを見るためである。
 struct Pass {
     root: RootState,
     /// 根のスコープ。`main`が戻ったときに1回だけ読む。
@@ -95,6 +97,12 @@ impl Loop {
                 looked: false,
             },
         }
+    }
+
+    /// 次の呼び出しのループに、自分のdriverをもう一度見させる。眠りを終えたメインのworkerは、まだ集めていない完了を
+    /// 番の`Look`で集めるからである (docs/spec/runtime.mdの「メインのworkerの待ち」)。
+    pub(crate) fn look_again(&mut self) {
+        self.pass.looked = false;
     }
 }
 
@@ -247,15 +255,17 @@ unsafe fn perform<E: Exec>(
                 None => return Flow::Next,
             }
         }
-        // まだdriverを持つworkerはないので、この手順が見る源は空である
         Step::Look => {
             pass.looked = true;
+            // SAFETY: `drive`の`# Safety`による。`ctx`は`with`が貸したこのworkerの`Ctx`である (SM-5)。
+            unsafe { E::with(this, |core, ctx| looked(core, ctx)) };
             return Flow::Next;
         }
         Step::Idle => {
             let scope = pass.scope;
             // SAFETY: `drive`の`# Safety`による (SM-5)。
-            let verdict = unsafe { E::with(this, |core, _| idle::idle(core, scope)) };
+            // `ctx`は`with`が貸したこのworkerの`Ctx`である。
+            let verdict = unsafe { E::with(this, |core, ctx| idle::idle(core, ctx, scope)) };
             match verdict {
                 Verdict::RootClosed => {
                     pass.root = RootState::Closed;
@@ -275,6 +285,18 @@ unsafe fn perform<E: Exec>(
     };
     // SAFETY: `drive`の`# Safety`による。
     leave_on_halt(unsafe { run_item(this, k, home, item, current, serial) })
+}
+
+/// `Look`。自分のdriverをOSで1回見て、完了を集める。誤りは記録し、ループは次の手順でそれを読む。
+///
+/// # Safety
+/// `ctx`は`with`が貸したこのworkerの`Ctx`である (SM-5)。
+unsafe fn looked<M: Mode, P: Policy>(core: &mut WorkerCore<P>, ctx: &mut Ctx<M>) {
+    // SAFETY: この関数の`# Safety`による。
+    if let Err(fault) = unsafe { core.collect(ctx, true) } {
+        let k = core.index();
+        core.run().record(k, Cause::Fault(fault));
+    }
 }
 
 fn leave_on_halt(result: Result<(), Halt>) -> Flow {

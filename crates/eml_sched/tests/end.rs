@@ -11,10 +11,10 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use eml_rt::{Checked, Control, Ctx, Stop, Word};
-use eml_sched::cells::{self, CellRef, WOKE, Woken};
-use eml_sched::config::Seat;
+use eml_sched::cells::{self, CellRef, IoWork, WOKE, Woken};
+use eml_sched::config::{RunConfig, Seat};
 use eml_sched::core::WorkerCore;
-use eml_sched::error::RunFault;
+use eml_sched::error::{KEPT_PENDING, RunFault};
 use eml_sched::exec::{Env, Exec, Halt, Place, Workers};
 use eml_sched::fork;
 use eml_sched::job::EntryKind;
@@ -27,8 +27,9 @@ use eml_steps::idle::Effect as Idle;
 use eml_steps::plan::Step;
 
 use crate::support::{
-    Hook, Latch, control, finish, many, one, run, run_then_wait, separate, spawn, spawn_on,
-    spawn_placed, started, submit, wait_gate,
+    After, Behaviour, Fake, Hook, Latch, control, finish, job, many, one, open_root, park_op, run,
+    run_config, run_then_wait, separate, spawn, spawn_on, spawn_placed, started, submit,
+    submit_job, wait_gate,
 };
 use crate::workers::{UNSATISFIABLE, Wrapped};
 
@@ -900,4 +901,135 @@ fn a_start_failure_clears_end() {
     for k in 0..3 {
         assert_eq!(control.worker_bits(k) & Control::END, 0, "worker {k}");
     }
+}
+
+/// 静止の後も保留を残したdriverは、成功したrunを`RunFault::Driver`で終え、ループの後、factoryが`Retired`を作る前に、
+/// そのworkerのスレッドで落ちている。runは何も片付けず、`driver_kept`が立つ (docs/spec/runtime.mdの「runの終わり」)。
+#[test]
+fn a_driver_left_pending_is_dropped_before_the_heaps() {
+    let (driver, seen) = Fake::make(Behaviour {
+        keeps: true,
+        ..Behaviour::default()
+    });
+    let ran = Arc::new(AtomicBool::new(false));
+    let scripts = one(|core, ctx, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let scope = open_root(core);
+                spawn(core, ctx, scope);
+            }
+            Item::Entry(entry) => {
+                started(core, entry.cell);
+                submit_job(core, ctx, entry.cell, job(1, &ran));
+                finish(core, ctx, entry.cell);
+            }
+            Item::Root(Root::Result) | Item::Job(_) => {}
+        }
+        Ok(())
+    });
+    let dropped_before = AtomicBool::new(false);
+    let after = |_: Place| {
+        dropped_before.store(seen.dropped.load(Ordering::SeqCst), Ordering::SeqCst);
+    };
+    let wrapped = After {
+        inner: scripts,
+        after: &after,
+    };
+    let config = RunConfig::default().with_control(control(1));
+    let outcome = run_config(&wrapped, &config, Some(driver));
+    assert_eq!(
+        outcome.stop,
+        stopped(0, Cause::Fault(RunFault::Driver(KEPT_PENDING.to_string())))
+    );
+    assert!(dropped_before.load(Ordering::SeqCst));
+    assert!(outcome.retired[0].driver_kept);
+}
+
+/// 最後の取り出しは、そのworkerのタスクの操作の結果を当てさせる`Completion`を、動くはずの知らせとして数える。hostの
+/// worker 0は`main`の項の中で、エンジンの行と同じ`cells`の関数で操作を出して完了を集め、`main`が戻るとrunは終わる。
+/// worker 1は、worker 0のcallbackが戻るまで別のタスクの項の中にとどまるので、`Completion`を取らずに最後の取り出しに会う。
+#[test]
+fn a_completion_at_the_last_pass_is_counted() {
+    let (parked, inside, gone) = (Latch::default(), Latch::default(), Latch::default());
+    let token = Mutex::new(0);
+    let (waiter, ran) = (
+        Mutex::new(None::<CellRef>),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let enter = |core: &mut WorkerCore<InOrder>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                // このスコープは根のスコープではないので、worker 0のループは`main`の後で戻る
+                let scope = core.shared().lock().open_root().unwrap();
+                *waiter.lock().unwrap() = Some(spawn_on(core, ctx, scope, 1));
+                spawn_on(core, ctx, scope, 1);
+                parked.wait();
+                inside.wait();
+                let op = CellRef::decode(*token.lock().unwrap());
+                let mut work = IoWork::default();
+                core.shared().lock().take_submit(op, 0, &mut work).unwrap();
+                let mut out = Vec::new();
+                // SAFETY: このファイルの頭の約束による。
+                let here = unsafe { core.here() };
+                let mut driver = core.own_driver().unwrap().expect("worker 0 hosts");
+                // SAFETY: このファイルの頭の約束による。
+                unsafe {
+                    cells::run_io(
+                        core.shared(),
+                        &here,
+                        ctx,
+                        Some(&mut *driver),
+                        0,
+                        &mut work,
+                        &mut out,
+                    )
+                }
+                .unwrap();
+                assert!(driver.wait(None).unwrap());
+                // SAFETY: このファイルの頭の約束による。
+                unsafe {
+                    cells::complete(
+                        core.shared(),
+                        &here,
+                        ctx,
+                        &mut *driver,
+                        0,
+                        &mut Vec::new(),
+                        &mut out,
+                    )
+                }
+                .unwrap();
+                assert!(out.is_empty(), "the task is worker 1's");
+            }
+            Item::Entry(entry) => {
+                started(core, entry.cell);
+                if Some(entry.cell) == *waiter.lock().unwrap() {
+                    let t = submit_job(core, ctx, entry.cell, job(1, &ran));
+                    *token.lock().unwrap() = t;
+                    park_op(core, ctx, entry.cell, t);
+                    parked.open();
+                } else {
+                    inside.open();
+                    gone.wait();
+                    finish(core, ctx, entry.cell);
+                }
+            }
+            Item::Root(Root::Result) | Item::Job(_) => unreachable!("no root scope is set"),
+        }
+        Ok(())
+    };
+    let control = control(2);
+    let after = |place: Place| {
+        if place == Place::Worker(0) {
+            gone.open();
+        }
+    };
+    let mut scripts = Ends::new(many(3, InOrder, &enter), &control);
+    scripts.after = &after;
+    let outcome = separate(&scripts, &control, None);
+    assert!(ran.load(Ordering::SeqCst));
+    assert_eq!(
+        outcome.stop,
+        stopped(1, internal("a task is left at the end"))
+    );
 }

@@ -4,14 +4,16 @@
 use std::mem;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar};
+use std::sync::{Arc, Condvar, OnceLock};
+use std::time::Duration;
 
 use eml_rt::{Control, IoWaker, Stop, Word};
 use eml_steps::open::Open;
 use eml_steps::sleepers::Sleepers;
 
-use crate::cells::{CellRef, Post, Registry, Shared, Woken};
+use crate::cells::{CellRef, HostBin, Post, Registry, Shared, Woken};
 use crate::config::Seat;
+use crate::driver::{JOB_QUIESCE_LIMIT, RunClock};
 use crate::error::RunFault;
 use crate::job::{Job, Marked};
 use crate::rank::{self, Held, Ranked};
@@ -65,6 +67,12 @@ pub(crate) enum Notice {
     /// このworkerの一覧で通し番号`serial`を持っていた仕事の、取られた右の子の値で、子のIDへの印が付いている。これを取る
     /// のは`wait_join`だけである。
     Joined { serial: u64, value: Marked },
+    /// このworkerがhostの操作の記録。持ち主が置いた操作を、このworkerが自分のdriverに出す。
+    Submit(CellRef),
+    /// このworkerがhostの操作の記録。このworkerが自分のdriverに取り消しを頼む。
+    CancelIo(CellRef),
+    /// このworkerが持ち主の操作の記録。hostが置いた結果を、このworkerが当てる。
+    Completion(CellRef),
 }
 
 pub(crate) struct Run {
@@ -74,13 +82,21 @@ pub(crate) struct Run {
     /// 最初に記録した止まりが勝つ。
     stop: Ranked<Option<Stopped>>,
     /// workerごとの、そのworkerが止まりを記録したか。記録したworkerのループだけが、これを止める事実として読む。立てるの
-    /// はworker自身と、動いていないworker (そのスレッドが始まる前か、joinした後) では呼ぶスレッド、メインのworkerでは、
-    /// 鳴らしたときに`Park`のwakerがpanicしたスレッドである。
+    /// はworker自身と、動いていないworker (そのスレッドが始まる前か、joinした後) では呼ぶスレッド、そして鳴らしたときに
+    /// そのworkerのwaker (`Park`のものかdriverのもの) がpanicしたスレッドである。
     recorded: Box<[AtomicBool]>,
     /// workerごとの、その最後の取り出しが動くはずの知らせに会ったか (`Run::last_pass`)。
     left: Box<[AtomicBool]>,
-    /// runの時計が仮想の時計か。runの間変わらない。
-    virtual_clock: bool,
+    /// workerごとの、そのdriverが静止の後も保留を残したか、静止か落とすことがpanicしたか (`Retiree.driver_kept`)。
+    kept: Box<[AtomicBool]>,
+    /// runの時間の基準。runの間変わらない。
+    clock: RunClock,
+    /// テストのdriverに渡すseed。
+    seed: Option<u64>,
+    /// 静止が`Op::Job`を待つ予算。runのすべての静止が分け合う。
+    job_budget: Duration,
+    /// 最初の静止が決めた、仕事を待つ期限。
+    job_deadline: OnceLock<Duration>,
     slots: Box<[Slot]>,
     // 空きの手順の4つの数。カーネルのモデルは逐次一貫性を前提にするので、どのアクセスも`SeqCst`である (docs/spec/runtim
     // e.mdの「信頼の一覧」のST-2)
@@ -115,6 +131,11 @@ struct Slot {
     ring: Condvar,
     /// 開いた一覧の仕事の数。
     listed: AtomicUsize,
+    /// このworkerのdriverのwaker。driverを作ったworkerが1回だけ書く。lockなしで読むので、鳴らす所は順位2のlockを
+    /// 持たない (docs/spec/runtime.mdの「I/Oの受け持ち」)。
+    waker: OnceLock<Arc<dyn IoWaker>>,
+    /// このworkerのdriverが閉じるハンドルのbin。ほかのworkerはその印を見て、このworkerを起こす。
+    bin: OnceLock<Arc<HostBin>>,
 }
 
 struct SlotState {
@@ -152,9 +173,9 @@ pub(crate) struct Own {
 }
 
 impl Run {
-    /// `workers`個のworkerの、合わせた席のrunの状態。
-    pub(crate) fn new(control: Arc<Control>, workers: usize, virtual_clock: bool) -> Run {
-        Run::with_seat(control, workers, virtual_clock, Seat::Merged, None)
+    /// `workers`個のworkerの、合わせた席のrunの状態。時間の基準は`clock`である。
+    pub(crate) fn new(control: Arc<Control>, workers: usize, clock: RunClock) -> Run {
+        Run::with_seat(control, workers, clock, Seat::Merged, None)
     }
 
     /// `workers`個のworkerとメインのworkerの、分かれた席のrunの状態。メインのworkerの`Park`のwakerは`waker`である。メイ
@@ -162,10 +183,10 @@ impl Run {
     pub(crate) fn separate(
         control: Arc<Control>,
         workers: usize,
-        virtual_clock: bool,
+        clock: RunClock,
         waker: Option<Arc<dyn IoWaker>>,
     ) -> Run {
-        let run = Run::with_seat(control, workers + 1, virtual_clock, Seat::Separate, waker);
+        let run = Run::with_seat(control, workers + 1, clock, Seat::Separate, waker);
         run.shared.mail.set_main(workers as u32);
         run
     }
@@ -173,7 +194,7 @@ impl Run {
     fn with_seat(
         control: Arc<Control>,
         workers: usize,
-        virtual_clock: bool,
+        clock: RunClock,
         seat: Seat,
         waker: Option<Arc<dyn IoWaker>>,
     ) -> Run {
@@ -183,7 +204,11 @@ impl Run {
             stop: Ranked::new(None),
             recorded: (0..workers).map(|_| AtomicBool::new(false)).collect(),
             left: (0..workers).map(|_| AtomicBool::new(false)).collect(),
-            virtual_clock,
+            kept: (0..workers).map(|_| AtomicBool::new(false)).collect(),
+            clock,
+            seed: None,
+            job_budget: JOB_QUIESCE_LIMIT,
+            job_deadline: OnceLock::new(),
             slots: (0..workers)
                 .map(|_| Slot {
                     state: Ranked::new(SlotState {
@@ -195,6 +220,8 @@ impl Run {
                     }),
                     ring: Condvar::new(),
                     listed: AtomicUsize::new(0),
+                    waker: OnceLock::new(),
+                    bin: OnceLock::new(),
                 })
                 .collect(),
             running: AtomicUsize::new(workers),
@@ -210,15 +237,98 @@ impl Run {
         }
     }
 
+    /// テストのdriverのseed`seed`と、静止の仕事の予算`job_budget`を持つrun。
+    pub(crate) fn with_io(mut self, seed: Option<u64>, job_budget: Duration) -> Run {
+        self.seed = seed;
+        self.job_budget = job_budget;
+        self
+    }
+
+    /// 判定が仮想の時計の規則で動くか。渡されたdriverの時計は、眠るdriverとして本物の時計の規則で扱う。
     pub(crate) fn virtual_clock(&self) -> bool {
-        self.virtual_clock
+        matches!(self.clock, RunClock::Virtual(_))
+    }
+
+    pub(crate) fn clock(&self) -> &RunClock {
+        &self.clock
+    }
+
+    pub(crate) fn seed(&self) -> Option<u64> {
+        self.seed
+    }
+
+    /// runの時間の基準からdriverを作れるか。渡されたdriverのrunは、そのdriverのほかに作らない。
+    pub(crate) fn makes_drivers(&self) -> bool {
+        !matches!(self.clock, RunClock::Injected)
+    }
+
+    /// worker `k`のタスクが新しいハンドルを作る操作のhost。本物の時計ではworker自身、ほかの時計ではworker 0である
+    /// (docs/spec/runtime.mdの「I/Oの受け持ち」)。
+    pub(crate) fn io_worker(&self, k: u32) -> u32 {
+        match self.clock {
+            RunClock::Real { .. } => k,
+            RunClock::Virtual(_) | RunClock::Injected => 0,
+        }
+    }
+
+    /// 2つ以上の欄があり、各workerが自分のdriverのhostになるrunか。そのrunでは、worker 0のdriverがrunのすべての操作を
+    /// 持つとは限らない。
+    pub(crate) fn hosts_apart(&self) -> bool {
+        self.slots.len() > 1 && matches!(self.clock, RunClock::Real { .. })
+    }
+
+    /// worker `k`がdriverを作った。そのwakerとbinを欄に置く。runに1回だけ書く。
+    pub(crate) fn publish(&self, k: u32, waker: Arc<dyn IoWaker>, bin: Arc<HostBin>) {
+        let slot = &self.slots[k as usize];
+        let _ = slot.waker.set(waker);
+        let _ = slot.bin.set(bin);
+    }
+
+    /// worker `k`のdriverのbin。
+    pub(crate) fn bin(&self, k: u32) -> Option<&Arc<HostBin>> {
+        self.slots[k as usize].bin.get()
+    }
+
+    /// worker `k`が、ほかのhostのbinに積んだハンドルの印を見て、まだ誰も起こしていなければそのhostを起こす。hostは自分の
+    /// 集める地点でしかbinを空にしないためである。どのlockも持たずに呼ぶ (docs/spec/runtime.mdの「I/Oの受け持ち」)。
+    pub(crate) fn ring_hosts(&self, k: u32) {
+        for (h, slot) in self.slots.iter().enumerate() {
+            if h != k as usize
+                && let Some(bin) = slot.bin.get()
+                && bin.take_ring()
+            {
+                self.wake(h as u32);
+            }
+        }
+    }
+
+    /// 静止で仕事を待てる残り。runの最初の静止が期限を決め、ほかのworkerはそれを分け合う。
+    pub(crate) fn job_wait(&self, now: Duration) -> Duration {
+        self.job_deadline
+            .get_or_init(|| now.saturating_add(self.job_budget))
+            .saturating_sub(now)
+    }
+
+    /// worker `k`のdriverが保留を残したか、静止か落とすことがpanicした。
+    pub(crate) fn keep(&self, k: u32) {
+        self.kept[k as usize].store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn kept(&self, k: u32) -> bool {
+        self.kept[k as usize].load(Ordering::Relaxed)
+    }
+
+    /// driverが保留を残した最初のworker。
+    pub(crate) fn first_kept(&self) -> Option<u32> {
+        (0..self.workers()).find(|&k| self.kept(k))
     }
 
     pub(crate) fn shared(&self) -> &Arc<Shared> {
         &self.shared
     }
 
-    /// 止まりがまだ記録されていなければ、`cause`を記録する。
+    /// 止まりがまだ記録されていなければ、`cause`を記録する。どちらでも`worker`の`recorded`を立てる。止まりのlockの
+    /// ほかは取らないので、wakerのpanicを記録する`ring`のように、順位2のlockを持たない所から呼ぶ。
     pub(crate) fn record(&self, worker: u32, cause: Cause) {
         let mut stop = self.stop.hold();
         if stop.is_none() {
@@ -365,10 +475,12 @@ impl Run {
         }
     }
 
-    /// 区間が眠った形を終えた後に、worker `t`を鳴らす。その欄の条件変数と、メインのworkerではその`Park`のwakerである。
-    /// wakerはrunのlockを取らず、塞がないので、登録表の下で鳴らしてよい (docs/spec/runtime.mdの「メインのworkerの待
-    /// ち」)。wakerのpanicはここで捕まえ、メインのworkerに`RunFault::Park`として記録し、鳴らしたworkerはそのまま進む。
-    /// 記録が取るのは止まりの記録の順位2のlockだけで、`ring`を呼ぶ所はここで順位2のlockを持たない。
+    /// 区間が眠った形を終えた後に、worker `t`を鳴らす。その欄の条件変数、メインのworkerではその`Park`のwaker、driverを
+    /// 持つworkerではそのdriverのwakerである。wakerはrunのlockを取らず、塞がないので、登録表の下で鳴らしてよい
+    /// (docs/spec/runtime.mdの「メインのworkerの待ち」「I/Oの受け持ち」)。どちらのwakerも自分のcatchの下で鳴らし、
+    /// panicは`t`に記録する。`Park`のものは`RunFault::Park`、driverのものは`RunFault::Driver`である。鳴らしたworkerは
+    /// そのまま進む。記録は起こしではない。記録が取るのは止まりの記録の順位2のlockだけで、`ring`を呼ぶ所はここで順位2の
+    /// lockを持たず、driverのwakerはlockなしの欄から読む。
     fn ring(&self, t: usize) {
         self.slots[t].ring.notify_all();
         if self.main == Some(t as u32)
@@ -378,6 +490,14 @@ impl Run {
             self.record(
                 t as u32,
                 Cause::Fault(RunFault::Park("the park's waker panicked".to_string())),
+            );
+        }
+        if let Some(waker) = self.slots[t].waker.get()
+            && !rung(|| waker.wake())
+        {
+            self.record(
+                t as u32,
+                Cause::Fault(RunFault::Driver("the driver's waker panicked".to_string())),
             );
         }
     }
@@ -495,6 +615,21 @@ impl Run {
         !state.inbox.is_empty() || self.stopping(k)
     }
 
+    /// driverの待ちが戻った後の、worker `k`の欄の区間。まだ眠った形なら、待ちは自分で戻ったので、形を終えて`running`に
+    /// 数える。`woken`を下ろし、待ちが自分で戻ったか、受け箱に知らせがあるか、止まりがあるかを返す (docs/spec/runtime.md
+    /// の「眠りと起こし」)。
+    pub(crate) fn woke(&self, k: u32) -> bool {
+        let k = k as usize;
+        let mut state = self.state(k);
+        let by_itself = state.sleeping;
+        if by_itself {
+            state.sleeping = false;
+            self.running.fetch_add(1, Ordering::SeqCst);
+        }
+        state.woken = false;
+        by_itself || !state.inbox.is_empty() || self.stopping(k)
+    }
+
     /// 判定の`Wait`。worker 0の眠った形が終わるまで、欄の条件変数で待つ。
     pub(crate) fn wait(&self, k: u32) {
         let k = k as usize;
@@ -505,9 +640,9 @@ impl Run {
     }
 
     /// メインのworker `k`が、`Park`が戻った後か`Pending::run`を呼んだ後に、眠りが終わったかを読む区間。何かが起こした
-    /// か、受け箱に知らせがあるか、止まりの途中か、`ready` (準備のできた列が空でない) なら、眠った形にまだあれば形を終
-    /// えて自分を`running`に数え、`woken`を下ろし、答えは真である。そうでなければ眠りのままである (docs/spec/runtime.md
-    /// の「メインのworkerの待ち」)。
+    /// か、受け箱に知らせがあるか、止まりの途中か、`ready` (準備のできた列が空でないか、driverに出した操作がある) なら、
+    /// 眠った形にまだあれば形を終えて自分を`running`に数え、`woken`を下ろし、答えは真である。そうでなければ眠りのままで
+    /// ある (docs/spec/runtime.mdの「メインのworkerの待ち」)。
     pub(crate) fn rise(&self, k: u32, ready: bool) -> bool {
         let mut state = self.state(k as usize);
         let asleep = state.sleeping;
@@ -808,17 +943,6 @@ impl Mailer {
         let _registry = rank::under_registry();
         self.run.send(self.from, k, notice);
     }
-
-    /// I/Oの受け持ちの知らせ。driverを受け持つworkerはまだないので、内部の誤りである。
-    fn unsent(&self) {
-        let _registry = rank::under_registry();
-        self.run.record(
-            self.from,
-            Cause::Fault(RunFault::Internal(
-                "an operation is sent to another worker before any worker hosts I/O",
-            )),
-        );
-    }
 }
 
 impl Post for Mailer {
@@ -843,25 +967,96 @@ impl Post for Mailer {
         );
     }
 
-    fn submit(&self, _k: u32, _op: CellRef) {
-        self.unsent();
+    fn submit(&self, k: u32, op: CellRef) {
+        self.notify(k, Notice::Submit(op));
     }
 
-    fn cancel_io(&self, _k: u32, _op: CellRef) {
-        self.unsent();
+    fn cancel_io(&self, k: u32, op: CellRef) {
+        self.notify(k, Notice::CancelIo(op));
     }
 
-    fn completion(&self, _k: u32, _op: CellRef) {
-        self.unsent();
+    fn completion(&self, k: u32, op: CellRef) {
+        self.notify(k, Notice::Completion(op));
     }
 }
 
-/// 受け箱の知らせ`notice`をworker `k`が受け取れば、動くはずか。`Place`と`Joined`は動き、`Wake`は`k`のタスクを再開す
-/// るときに動く (docs/spec/runtime.mdの「runの終わり」)。
+/// 受け箱の知らせ`notice`をworker `k`が受け取れば、動くはずか。`Place`、`Joined`、`Completion`は動き、`Wake`は`k`の
+/// タスクを再開するときに動く。`Submit`と`CancelIo`はhostで何も動かさず、その操作を待つタスクは登録表の確かめが見つける
+/// (docs/spec/runtime.mdの「runの終わり」)。
 fn runs(notice: &Notice, registry: &mut Registry, k: u32) -> bool {
     match notice {
-        Notice::Place { .. } | Notice::Joined { .. } => true,
+        Notice::Place { .. } | Notice::Joined { .. } | Notice::Completion(_) => true,
         Notice::Wake(w) => registry.would_run(w, k),
-        Notice::Cancel(_) => false,
+        Notice::Cancel(_) | Notice::Submit(_) | Notice::CancelIo(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use eml_rt::{Control, IoWaker, Limits};
+
+    use super::{Cause, Run, Stopped};
+    use crate::cells::HostBin;
+    use crate::driver::Clock;
+    use crate::error::RunFault;
+
+    struct Panics;
+
+    impl IoWaker for Panics {
+        fn wake(&self) {
+            panic!("the waker panics");
+        }
+    }
+
+    #[derive(Default)]
+    struct Counts(AtomicU32);
+
+    impl IoWaker for Counts {
+        fn wake(&self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    fn bin() -> Arc<HostBin> {
+        Arc::new(HostBin::new(Arc::default(), false))
+    }
+
+    /// 眠った形を終えた起こしがdriverのwakerを鳴らし、それがpanicすると、鳴らしたスレッドはそのまま進み、wakerの
+    /// workerに`RunFault::Driver`を記録する。2つのwakerを持つメインのworkerでは、`Park`のwakerがpanicしてもdriverの
+    /// wakerは鳴る (docs/spec/runtime.mdの「I/Oの受け持ち」)。driverを持つworkerが2つ以上あるrunは渡されたdriverを
+    /// 持てないので、テストの書いたwakerを鳴らすのはこの単体テストである。
+    #[test]
+    fn a_driver_waker_that_panics_is_recorded() {
+        let control = Arc::new(Control::new(Limits {
+            workers: 1,
+            ..Limits::default()
+        }));
+        let run = Run::separate(control, 1, Clock::Real.start(), Some(Arc::new(Panics)));
+        let counts = Arc::new(Counts::default());
+        run.publish(0, Arc::new(Panics), bin());
+        run.publish(1, counts.clone(), bin());
+        assert!(run.park(0).quiet);
+        run.wake(0);
+        assert_eq!(
+            run.take_stop(),
+            Some(Stopped {
+                worker: 0,
+                cause: Cause::Fault(RunFault::Driver("the driver's waker panicked".to_string())),
+            })
+        );
+        assert!(run.stopped(0));
+        assert!(run.park(1).quiet);
+        run.wake(1);
+        assert_eq!(counts.0.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            run.take_stop(),
+            Some(Stopped {
+                worker: 1,
+                cause: Cause::Fault(RunFault::Park("the park's waker panicked".to_string())),
+            })
+        );
     }
 }

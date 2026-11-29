@@ -6,7 +6,7 @@
 // `a_boxed_closure_is_released_by_its_item`と`a_boxed_closure_left_by_a_halt_stays_counted`である。`main`はその
 // `Ctx`に確保した物体1つを閉包として置き、タスクの項がそれをちょうど1回放すか、誰も放さない。
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use eml_rt::{Checked, Control, Ctx, Word};
@@ -24,8 +24,9 @@ use eml_steps::idle::Effect as Idle;
 use eml_steps::verdict::Effect as Verdict;
 
 use crate::support::{
-    Hook, Latch, control, finish, host, many, one, open_root, park, run, run_then_wait, run_with,
-    separate, spawn, spawn_on, spawn_with, started,
+    Behaviour, Fake, Hook, Latch, control, finish, host, job, many, one, open_root, park, park_op,
+    run, run_config, run_then_wait, run_with, separate, spawn, spawn_on, spawn_with, started,
+    submit_job,
 };
 
 fn fault(fault: RunFault) -> Option<Stopped> {
@@ -606,6 +607,7 @@ fn a_session_run_with_two_workers_does_not_start() {
                 owners: &owners,
                 host: &host(),
                 config: &config,
+                driver: None,
             },
         )
     };
@@ -691,4 +693,43 @@ fn a_closed_root_ends_the_run_under_a_holding_park() {
         hook.labels(0)
             .contains(&Label::Verdict(Verdict::RootClosed))
     );
+}
+
+/// 閉じた根のスコープは、driverに操作が残っていてもrunを終える。判定は期限なしのdriverの待ちに入らない。渡したdriverは、
+/// OSを見る期限のほかの待ちを求められるとpanicする。
+#[test]
+fn a_closed_root_ends_the_run_with_an_operation_left_in_a_driver() {
+    let (driver, seen) = Fake::make(Behaviour {
+        polls_only: true,
+        ..Behaviour::default()
+    });
+    let ran = Arc::new(AtomicBool::new(false));
+    let waiter = Mutex::new(None::<CellRef>);
+    let scripts = one(|core, ctx, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                // 操作を待つタスクは根のスコープの外に置くので、根はそのタスクを待たずに閉じる
+                let other = core.shared().lock().open_root().unwrap();
+                *waiter.lock().unwrap() = Some(spawn(core, ctx, other));
+                let scope = open_root(core);
+                spawn(core, ctx, scope);
+            }
+            Item::Entry(entry) => {
+                started(core, entry.cell);
+                if Some(entry.cell) == *waiter.lock().unwrap() {
+                    let t = submit_job(core, ctx, entry.cell, job(1, &ran));
+                    park_op(core, ctx, entry.cell, t);
+                } else {
+                    finish(core, ctx, entry.cell);
+                }
+            }
+            Item::Root(Root::Result) | Item::Job(_) => {}
+        }
+        Ok(())
+    });
+    let config = RunConfig::default().with_control(control(1));
+    let outcome = run_config(&scripts, &config, Some(driver));
+    assert_eq!(outcome.stop, None);
+    assert_eq!(seen.submits.load(Ordering::SeqCst), 1);
+    assert!(!ran.load(Ordering::SeqCst));
 }

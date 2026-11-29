@@ -127,6 +127,10 @@ pub trait Exec {
 /// 成功したrunの片付けは、呼ぶスレッドで、どのヒープの物体も空ける。そのため呼ぶ側は、`sequence::run`が戻った後、
 /// 終わりのどの検査よりも前に、`Outcome.retired`のすべてのヒープで別のスレッドからの解放を`Ctx::reclaim`で取り込み、
 /// 呼ぶスレッドのヒープを最後にする (docs/spec/runtime.mdの「runの終わり」)。
+///
+/// runのどれかの`Retiree`の`driver_kept`が真なら、呼ぶ側はそのrunのすべての`Retired`を漏らし、そのどのヒープも
+/// 落とさず、回復せず、確かめない。hostのdriverは、ほかのworkerのヒープから貸した記憶を持ちうるからである
+/// (docs/spec/runtime.mdの「runの終わり」)。
 pub trait Workers: Sync {
     type Exec: Exec;
     /// workerのスレッドが終わるときに残すもの。切り離した`Ctx`である。`Send`で、核を持たない。`Outcome`は、どのヒープが

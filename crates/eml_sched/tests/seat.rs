@@ -3,22 +3,26 @@
 
 // SAFETY: このファイルの`unsafe`の呼び出しは、項の`cells`の呼び出しと`WorkerCore::here`、`fork::fork_cell`と項が自分の
 // `Ctx`で行う取り戻し、`Scripts`に渡すテストのfactoryの`on_worker`、呼ぶスレッドの塞ぎを局所の集合に読むだけの
-// `pthread_sigmask`である。項は`Here`を、借りた核と`Ctx`の上の`cells`の関数にだけ渡し、置く語は即値である。
+// `pthread_sigmask`である。項は`Here`を、借りた核と`Ctx`の上の`cells`の関数にだけ渡し、置く語は即値か、`cells`が
+// 項の`Ctx`に作り、項がその唯一の参照をタスクか仕事の閉包として渡した待ち受けである。
 
-use std::io;
+use std::io::{self, Write};
+use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, ThreadId};
 use std::time::Duration;
 
 use eml_rt::{Checked, Control, Ctx, IoWaker, Word};
-use eml_sched::cells::{CellRef, WOKE};
+use eml_sched::cells::{self, CellRef, Made, WOKE};
+use eml_sched::config::{RunConfig, Seat};
 use eml_sched::core::WorkerCore;
+use eml_sched::driver::Clock;
 use eml_sched::error::RunFault;
 use eml_sched::exec::{Halt, Place};
 use eml_sched::job::{EntryKind, Item, Root};
 use eml_sched::park::{Park, ParkFactory, Pending, Progress};
-use eml_sched::policy::Point;
+use eml_sched::policy::{Point, ShellPoint};
 use eml_sched::run::{Cause, Stopped};
 use eml_steps::Label;
 use eml_steps::idle::Effect as Idle;
@@ -26,8 +30,9 @@ use eml_steps::plan::Step;
 use eml_steps::verdict::Effect as Verdict;
 
 use crate::support::{
-    Hook, Latch, control, finish, many, open_root, park, park_with, run, run_then_wait, separate,
-    spawn, spawn_placed, started, submit, take_end, wait_gate, wait_job,
+    Hook, Latch, Opens, accept, control, finish, listen, many, open_root, park, park_op, park_with,
+    read, resume_io, run, run_config, run_then_wait, separate, spawn, spawn_on, spawn_on_with,
+    spawn_placed, started, submit, take_end, take_read, wait_gate, wait_job,
 };
 use crate::workers::{UNSATISFIABLE, Wrapped};
 
@@ -310,15 +315,18 @@ fn a_wake_before_the_main_worker_parks_keeps_it_awake() {
     let outcome = separate(&scripts, &control(1), None);
     assert_eq!(outcome.stop, None);
     assert_eq!(
-        hook.labels(1)[..6],
-        [
-            Label::Loop(Step::Look),
-            Label::Loop(Step::Return),
-            Label::Idle(Idle::Park),
-            Label::Idle(Idle::Work),
-            Label::Loop(Step::Return),
-            Label::Idle(Idle::Park),
-        ]
+        hook.labels(1).get(..7),
+        Some(
+            &[
+                Label::Loop(Step::Look),
+                Label::Loop(Step::Return),
+                Label::Idle(Idle::Park),
+                Label::Idle(Idle::Work),
+                Label::Loop(Step::Look),
+                Label::Loop(Step::Return),
+                Label::Idle(Idle::Park),
+            ][..]
+        )
     );
 }
 
@@ -1237,4 +1245,439 @@ fn a_panic_under_pending_run_does_not_cross_the_park() {
         returned.contains(&(Place::Main, Err(Halt::Panicked))),
         "{returned:?}"
     );
+}
+
+/// 本物の時計でも、`Park`が`holds`を立てている間にどのタスクも待つと知った判定は、決めずに期限なしの待ちに入る。
+/// worker 0はdriverを持たないので欄の条件変数で待ち、`Park`が`holds`を下ろすと起きて、デッドロックを見つける。
+/// 仮想の時計の`holds`のテストでは判定は`Wait`で待つので、本物の時計の待ち`WaitUntil`はここで確かめる。
+#[test]
+fn a_holding_park_defers_the_verdict_on_the_real_clock() {
+    let (owned, waiting) = (Arc::new(AtomicBool::new(false)), Arc::new(Latch::default()));
+    let factory = {
+        let waiting = waiting.clone();
+        let first = AtomicBool::new(true);
+        park(move |pending| {
+            if !first.swap(false, Ordering::SeqCst) {
+                return run_then_wait(pending);
+            }
+            pending.set_holds(true);
+            assert!(matches!(pending.run(), Progress::Wait(_)));
+            waiting.wait();
+            pending.set_holds(false);
+            run_then_wait(pending)
+        })
+    };
+    let hook = Hook::new({
+        let (owned, waiting) = (owned.clone(), waiting.clone());
+        move |k, point| match (k, point) {
+            (0, Point::Kernel(Label::Verdict(Verdict::Count))) => {
+                owned.store(false, Ordering::SeqCst)
+            }
+            (0, Point::Kernel(Label::Verdict(Verdict::Own))) => owned.store(true, Ordering::SeqCst),
+            (0, Point::Kernel(Label::Verdict(Verdict::WaitUntil)))
+                if owned.load(Ordering::SeqCst) =>
+            {
+                waiting.open()
+            }
+            _ => {}
+        }
+    });
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let scope = open_root(core);
+                spawn(core, ctx, scope);
+            }
+            Item::Entry(entry) => {
+                started(core, entry.cell);
+                let g = core.open_gate();
+                wait_gate(core, entry.cell, g, Word::imm(1));
+            }
+            Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is listed"),
+        }
+        Ok(())
+    };
+    let scripts = many(2, hook.clone(), &enter);
+    let config = RunConfig::default()
+        .with_control(control(1))
+        .with_clock(Clock::Real)
+        .with_seat(Seat::Separate)
+        .with_main_park(factory);
+    let outcome = run_config(&scripts, &config, None);
+    assert_eq!(outcome.stop, deadlock());
+    assert!(hook.labels(0).contains(&Label::Verdict(Verdict::WaitUntil)));
+}
+
+/// メインのworkerは、`Park`の待ちの後に自分のdriverの完了を集める前に、眠った形を終えて`running`に数えられる。集めることは
+/// 登録表の操作を下げ、判定は`running`を登録表より先に読むからである。`Park`は読みの準備ができてから`default_wait`で
+/// driverに待ち、その後のメインのworkerの地点では、`main_woke`が知らせる`Work`が`HandBack`より先に来る。読むのは1つの
+/// スレッドの自分の地点の順だけである。
+#[test]
+#[cfg_attr(miri, ignore = "the real driver makes OS calls Miri does not support")]
+fn the_main_worker_is_counted_before_it_collects() {
+    let (reading, written) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (connect, connected) = (Arc::new(Latch::default()), Arc::new(Latch::default()));
+    let port = Arc::new(Mutex::new(0u16));
+    let client = Arc::new(Mutex::new(None::<TcpStream>));
+    let factory = {
+        let (reading, written, connected, client) = (
+            reading.clone(),
+            written.clone(),
+            connected.clone(),
+            client.clone(),
+        );
+        park(move |pending| {
+            match pending.run() {
+                Progress::Wait(_) => {}
+                Progress::Stopping | Progress::Busy => return Ok(()),
+            }
+            if reading.load(Ordering::SeqCst) && !written.swap(true, Ordering::SeqCst) {
+                connected.wait();
+                let mut client = client.lock().unwrap();
+                client.as_mut().unwrap().write_all(b"x").unwrap();
+            }
+            pending.default_wait()
+        })
+    };
+    let after = Arc::new(Mutex::new(Vec::<Point>::new()));
+    let hook = Hook::new({
+        let (written, after) = (written.clone(), after.clone());
+        move |k, point| {
+            if k == 1 && written.load(Ordering::SeqCst) {
+                after.lock().unwrap().push(point);
+            }
+        }
+    });
+    let tokens = Mutex::new(Vec::<i64>::new());
+    let got = Mutex::new(Vec::<u8>::new());
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let scope = open_root(core);
+                spawn_on(core, ctx, scope, 1);
+            }
+            Item::Entry(entry) => {
+                let step = tokens.lock().unwrap().len();
+                match entry.kind {
+                    EntryKind::Start => {
+                        started(core, entry.cell);
+                        let t = listen(core, ctx, "127.0.0.1");
+                        tokens.lock().unwrap().push(t);
+                        park_op(core, ctx, entry.cell, t);
+                        return Ok(());
+                    }
+                    EntryKind::ResumeIo { wake, .. } => resume_io(core, entry.cell, wake),
+                    EntryKind::Resume { .. } => unreachable!("the task waits only for its ops"),
+                }
+                let last = *tokens.lock().unwrap().last().unwrap();
+                let next = match step {
+                    1 => {
+                        let (p, t) = accept(core, ctx, last);
+                        *port.lock().unwrap() = p;
+                        connect.open();
+                        t
+                    }
+                    2 => {
+                        let t = read(core, ctx, last);
+                        reading.store(true, Ordering::SeqCst);
+                        t
+                    }
+                    _ => {
+                        got.lock().unwrap().extend(take_read(core, ctx, last));
+                        finish(core, ctx, entry.cell);
+                        return Ok(());
+                    }
+                };
+                tokens.lock().unwrap().push(next);
+                park_op(core, ctx, entry.cell, next);
+            }
+            Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is listed"),
+        }
+        Ok(())
+    };
+    let scripts = many(2, hook.clone(), &enter);
+    let config = RunConfig::default()
+        .with_control(control(1))
+        .with_clock(Clock::Real)
+        .with_seat(Seat::Separate)
+        .with_main_park(factory);
+    // 接続はrunの外のスレッドが行う。runが接続の前に終わったら、ポートのないままそのスレッドを放す
+    let outcome = thread::scope(|s| {
+        s.spawn(|| {
+            connect.wait();
+            let port = *port.lock().unwrap();
+            if port != 0 {
+                *client.lock().unwrap() = TcpStream::connect(("127.0.0.1", port)).ok();
+            }
+            connected.open();
+        });
+        let outcome = run_config(&scripts, &config, None);
+        connect.open();
+        outcome
+    });
+    assert_eq!(outcome.stop, None);
+    assert_eq!(*got.lock().unwrap(), b"x");
+    let after = after.lock().unwrap();
+    let at = |wanted: Point| after.iter().position(|&point| point == wanted);
+    let work = at(Point::Kernel(Label::Idle(Idle::Work))).expect("the main worker rises");
+    let hand_back = at(Point::Shell(ShellPoint::HandBack)).expect("the main worker collects");
+    assert!(work < hand_back, "{after:?}");
+}
+
+/// 起きているメインのworkerに届いたbinのための起こしは、`woken`だけを運ぶ。それを下ろす静かでないparkの後、メインの
+/// workerの番は`Look`で集めるので、ほかのworkerが落としたハンドルは、メインのworkerが次に眠る前に閉じる。メインの
+/// workerの固定したタスクが待ち受けを作ってworker 0のタスクに渡し、メインのworkerのparkの地点で、worker 0がそれを
+/// 落として起こしを鳴らし終えるまで待つ。読むのはメインのworkerの自分の地点の順だけである。
+#[test]
+#[cfg_attr(miri, ignore = "the real driver makes OS calls Miri does not support")]
+fn a_handle_dropped_for_the_awake_main_worker_is_closed() {
+    let (armed, dropped, inboxed) = (
+        AtomicBool::new(false),
+        AtomicBool::new(false),
+        AtomicBool::new(false),
+    );
+    let (go, rung, slept) = (Latch::default(), Latch::default(), Latch::default());
+    let after = Mutex::new(Vec::<Point>::new());
+    let hook = Hook::new(|k, point| {
+        if k == 1 && dropped.load(Ordering::SeqCst) {
+            after.lock().unwrap().push(point);
+        }
+        match (k, point) {
+            (1, Point::Kernel(Label::Idle(Idle::Park))) if armed.swap(false, Ordering::SeqCst) => {
+                let _go = Opens::always(vec![&go]);
+                go.open();
+                rung.wait();
+            }
+            (1, Point::Kernel(Label::Idle(Idle::Sleep))) if dropped.load(Ordering::SeqCst) => {
+                slept.open()
+            }
+            (0, Point::Kernel(Label::Loop(Step::Inbox | Step::Look)))
+                if dropped.load(Ordering::SeqCst) =>
+            {
+                inboxed.store(true, Ordering::SeqCst);
+            }
+            // `Inbox`か`Look`の手順の後の最初の地点。その手順の`ring_hosts`は終わっている
+            (0, _) if inboxed.swap(false, Ordering::SeqCst) => rung.open(),
+            _ => {}
+        }
+    });
+    let scope = Mutex::new(None::<CellRef>);
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let root = open_root(core);
+                *scope.lock().unwrap() = Some(root);
+                spawn_on(core, ctx, root, 1);
+            }
+            Item::Entry(entry) if core.index() == 0 && entry.word == Word::UNIT => {
+                // 落とした後に置いたタスク。メインのworkerが次に眠るまで、根のスコープを開けておく
+                started(core, entry.cell);
+                slept.wait();
+                finish(core, ctx, entry.cell);
+            }
+            Item::Entry(entry) if core.index() == 0 => {
+                let _latches = Opens::on_panic(vec![&rung, &slept]);
+                started(core, entry.cell);
+                go.wait();
+                // SAFETY: このファイルの頭の約束による。閉包は始まりの項が持つ待ち受けの唯一の参照である。
+                unsafe { ctx.heap_mut().decref(entry.word) }.unwrap();
+                dropped.store(true, Ordering::SeqCst);
+                let root = scope.lock().unwrap().unwrap();
+                spawn(core, ctx, root);
+                finish(core, ctx, entry.cell);
+            }
+            Item::Entry(entry) => {
+                let _go = Opens::on_panic(vec![&go]);
+                let worker = ctx.heap().worker();
+                match entry.kind {
+                    EntryKind::Start => {
+                        started(core, entry.cell);
+                        let t = listen(core, ctx, "127.0.0.1");
+                        park_op(core, ctx, entry.cell, t);
+                    }
+                    EntryKind::ResumeIo { wake, op } => {
+                        resume_io(core, entry.cell, wake);
+                        // SAFETY: このファイルの頭の約束による。
+                        let l = unsafe {
+                            cells::take_made(core.shared(), ctx, op, worker, Made::Listener)
+                        }
+                        .unwrap();
+                        let root = scope.lock().unwrap().unwrap();
+                        spawn_on_with(core, ctx, root, 0, l);
+                        armed.store(true, Ordering::SeqCst);
+                        finish(core, ctx, entry.cell);
+                    }
+                    EntryKind::Resume { .. } => unreachable!("the task waits only for its ops"),
+                }
+            }
+            Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is listed"),
+        }
+        Ok(())
+    };
+    let scripts = many(2, hook.clone(), &enter);
+    let config = RunConfig::default()
+        .with_control(control(1))
+        .with_clock(Clock::Real)
+        .with_seat(Seat::Separate)
+        .with_main_park(park(run_then_wait));
+    let outcome = run_config(&scripts, &config, None);
+    let after = after.lock().unwrap();
+    let at = |wanted: Point| after.iter().position(|&point| point == wanted);
+    let hand_back = at(Point::Shell(ShellPoint::HandBack)).expect("the main worker collects");
+    let sleep = at(Point::Kernel(Label::Idle(Idle::Sleep))).expect("the main worker sleeps again");
+    assert!(hand_back < sleep, "{after:?}");
+    assert_eq!(outcome.stop, None);
+}
+
+/// workerは、空きの手順に入るとき、最初の地点の前に、自分がbinを満たしたhostを起こす。空きの手順の`Scan`が取った仕事の
+/// 後には`Look`も`Inbox`も来ないからである。メインのworkerのタスクが待ち受けを作り、その唯一の参照を閉包が持つ仕事を
+/// 一覧に出して、接続を待つ。worker 0は、メインのworkerが`Park`で眠るまで`Scan`の地点で待つ。その`Scan`が仕事を取り、
+/// 仕事は待ち受けを落とす。worker 0の次の空きの手順の最初の地点までに、`Park`のwakerはworker 0のスレッドで1回鳴る。
+#[test]
+#[cfg_attr(miri, ignore = "the real driver makes OS calls Miri does not support")]
+fn a_handle_dropped_in_a_scanned_job_rings_its_host() {
+    let rings = Arc::new(Rings::default());
+    let (accepting, slept) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let asleep = Arc::new(Latch::default());
+    let (held, read) = (Latch::default(), Latch::default());
+    let (holding, in_job) = (AtomicBool::new(true), AtomicBool::new(false));
+    let (baseline, stage) = (AtomicU32::new(0), AtomicU32::new(0));
+    let between = Mutex::new(Vec::<Point>::new());
+    let seen = Mutex::new(None::<(u32, Vec<Point>)>);
+    let port = Mutex::new(None::<u16>);
+    let factory = {
+        let (asleep, slept) = (asleep.clone(), slept.clone());
+        let waker: Arc<dyn IoWaker> = rings.clone();
+        park_with(
+            move |pending| match pending.run() {
+                Progress::Wait(_) => {
+                    if slept.swap(false, Ordering::SeqCst) {
+                        asleep.open();
+                    }
+                    pending.default_wait()
+                }
+                Progress::Stopping | Progress::Busy => Ok(()),
+            },
+            Some(waker),
+        )
+    };
+    let hook = Hook::new(|k, point| match (k, point) {
+        (0, Point::Kernel(Label::Idle(Idle::Scan))) if holding.swap(false, Ordering::SeqCst) => {
+            held.open();
+            asleep.wait();
+            baseline.store(rings.0.load(Ordering::SeqCst), Ordering::SeqCst);
+        }
+        (1, Point::Kernel(Label::Idle(Idle::Sleep))) if accepting.load(Ordering::SeqCst) => {
+            slept.store(true, Ordering::SeqCst)
+        }
+        (0, Point::Kernel(Label::Idle(Idle::IncSleepers)))
+            if in_job.swap(false, Ordering::SeqCst) =>
+        {
+            let difference = rings.0.load(Ordering::SeqCst) - baseline.load(Ordering::SeqCst);
+            let points = std::mem::take(&mut *between.lock().unwrap());
+            *seen.lock().unwrap() = Some((difference, points));
+            read.open();
+        }
+        (0, _) if in_job.load(Ordering::SeqCst) => between.lock().unwrap().push(point),
+        _ => {}
+    });
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let root = open_root(core);
+                spawn_on(core, ctx, root, 1);
+            }
+            Item::Entry(entry) => {
+                let _asleep = Opens::on_panic(vec![&*asleep]);
+                let worker = ctx.heap().worker();
+                match entry.kind {
+                    EntryKind::Start => {
+                        started(core, entry.cell);
+                        let t = listen(core, ctx, "127.0.0.1");
+                        park_op(core, ctx, entry.cell, t);
+                    }
+                    EntryKind::ResumeIo { wake, op } => {
+                        resume_io(core, entry.cell, wake);
+                        match stage.fetch_add(1, Ordering::SeqCst) {
+                            0 => {
+                                // SAFETY: このファイルの頭の約束による。
+                                let l = unsafe {
+                                    cells::take_made(core.shared(), ctx, op, worker, Made::Listener)
+                                }
+                                .unwrap();
+                                // worker 0が`Scan`の地点で待ってから出すので、worker 0のループのどの手順もそれを取らない
+                                held.wait();
+                                submit(core, ctx, entry.cell, l);
+                                let t = listen(core, ctx, "127.0.0.1");
+                                park_op(core, ctx, entry.cell, t);
+                            }
+                            1 => {
+                                let (p, t) = accept(core, ctx, op);
+                                *port.lock().unwrap() = Some(p);
+                                accepting.store(true, Ordering::SeqCst);
+                                park_op(core, ctx, entry.cell, t);
+                            }
+                            _ => {
+                                // SAFETY: このファイルの頭の約束による。
+                                let s = unsafe {
+                                    cells::take_made(core.shared(), ctx, op, worker, Made::Stream)
+                                }
+                                .unwrap();
+                                // SAFETY: このファイルの頭の約束による。ストリームはこの項が取った唯一の参照である。
+                                unsafe { ctx.heap_mut().decref(s) }.unwrap();
+                                finish(core, ctx, entry.cell);
+                            }
+                        }
+                    }
+                    EntryKind::Resume { .. } => unreachable!("the task waits only for its ops"),
+                }
+            }
+            Item::Job(job) => {
+                let _read = Opens::on_panic(vec![&read]);
+                in_job.store(true, Ordering::SeqCst);
+                // SAFETY: このファイルの頭の約束による。閉包は仕事が持つ待ち受けの唯一の参照である。
+                unsafe { ctx.heap_mut().decref(job.g.into_word()) }.unwrap();
+                core.set_end(Word::UNIT);
+            }
+            Item::Root(Root::Result) => {}
+        }
+        Ok(())
+    };
+    let scripts = many(2, hook, &enter);
+    let config = RunConfig::default()
+        .with_control(control(1))
+        .with_clock(Clock::Real)
+        .with_seat(Seat::Separate)
+        .with_main_park(factory);
+    let outcome = thread::scope(|s| {
+        s.spawn(|| {
+            read.wait();
+            if let Some(p) = *port.lock().unwrap() {
+                let _client = TcpStream::connect(("127.0.0.1", p)).ok();
+            }
+        });
+        let outcome = run_config(&scripts, &config, None);
+        read.open();
+        outcome
+    });
+    let (difference, between) = seen
+        .lock()
+        .unwrap()
+        .take()
+        .expect("worker 0 goes idle after the job");
+    let looked = between
+        .iter()
+        .any(|point| matches!(point, Point::Kernel(Label::Loop(Step::Look | Step::Inbox))));
+    assert!(!looked, "{between:?}");
+    assert_eq!(difference, 1, "{between:?}");
+    assert_eq!(outcome.stop, None);
 }

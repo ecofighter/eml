@@ -5,20 +5,24 @@
 // `WorkerCore::here`、`fork::fork_cell`、項が自分の`Ctx`で行う取り戻しである。渡す`Workers`は`Scripts`か、`Scripts`に任
 // せるテストの型である。`Start.owners`はそのrunのために作った表か、貸した`Ctx`のヒープの表である。項は`Here`を、借りた
 // coreと`Ctx`の上で`cells`の関数にだけ渡し、`WorkerCore`を通して置く語は、即値か、項がその`Ctx`に割り当てて
-// `spawn_with`、`submit`、`WorkerCore::set_end`に渡したオブジェクトである。
+// `spawn_with`、`submit`、`WorkerCore::set_end`に渡したオブジェクトである。本物のdriverに貸す記憶は`cells`が作る
+// `RawBuf`だけである。
 
+use std::any::Any;
 use std::io;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use eml_rt::{
-    Buffering, Checked, Control, Ctx, HostRef, IoWaker, Limits, Mode, Owners, StdHost, Word,
+    Buffering, Checked, Completion, Control, Ctx, Done, HandleBin, HostRef, IoDriver, IoHandle,
+    IoWaker, Limits, Mode, Op, OpKey, Owners, PipePair, RawResource, StdHost, Submit, Word,
 };
-use eml_sched::cells::{self, CellRef, Outcome as Finish};
+use eml_sched::cells::{self, CellRef, JobSource, Made, Outcome as Finish};
 use eml_sched::config::{RunConfig, Seat};
 use eml_sched::core::WorkerCore;
-use eml_sched::exec::{Halt, Workers};
+use eml_sched::exec::{Env, Exec, Halt, Place, Workers};
 use eml_sched::fork;
 use eml_sched::job::Item;
 use eml_sched::park::{Park, ParkFactory, Pending, Progress};
@@ -45,6 +49,27 @@ pub fn control(workers: usize) -> Arc<Control> {
     }))
 }
 
+/// 設定`config`のrunを、新しい所有者の表で動かす。`driver`はworker 0に渡すdriverである。
+pub fn run_config<W: Workers>(
+    workers: &W,
+    config: &RunConfig,
+    driver: Option<Box<dyn IoDriver>>,
+) -> Outcome<W::Retired> {
+    // SAFETY: このファイルの頭の約束による。渡すdriverは`Fake`で、受け付けた鍵に完了を高々1つ返し、記憶を貸す操作を
+    // 受けない。
+    unsafe {
+        sequence::run(
+            workers,
+            Start {
+                owners: &Owners::new(),
+                host: &host(),
+                config,
+                driver,
+            },
+        )
+    }
+}
+
 /// 合わせた席のrunを、新しい所有者の表で動かす。
 pub fn run<W: Workers>(workers: &W, control: &Arc<Control>) -> Outcome<W::Retired> {
     run_with(workers, control, &Owners::new())
@@ -65,6 +90,7 @@ pub fn run_with<W: Workers>(
                 owners,
                 host: &host(),
                 config: &config,
+                driver: None,
             },
         )
     }
@@ -92,6 +118,7 @@ pub fn separate<W: Workers>(
                 owners: &Owners::new(),
                 host: &host(),
                 config: &config,
+                driver: None,
             },
         )
     }
@@ -194,6 +221,39 @@ impl Latch {
         let mut open = self.open.lock().unwrap();
         while !*open {
             open = self.ring.wait(open).unwrap();
+        }
+    }
+}
+
+/// 落とすときに`latches`を開くguard。項かフックのどの出口でも、それを待つほかのworkerを放すためにある。`on_panic`の
+/// guardは、巻き戻しのときだけ開く。
+pub struct Opens<'a> {
+    latches: Vec<&'a Latch>,
+    on_panic: bool,
+}
+
+impl<'a> Opens<'a> {
+    pub fn always(latches: Vec<&'a Latch>) -> Opens<'a> {
+        Opens {
+            latches,
+            on_panic: false,
+        }
+    }
+
+    pub fn on_panic(latches: Vec<&'a Latch>) -> Opens<'a> {
+        Opens {
+            latches,
+            on_panic: true,
+        }
+    }
+}
+
+impl Drop for Opens<'_> {
+    fn drop(&mut self) {
+        if !self.on_panic || std::thread::panicking() {
+            for latch in &self.latches {
+                latch.open();
+            }
         }
     }
 }
@@ -310,6 +370,18 @@ pub fn spawn_on<M: Mode, P: Policy>(
     scope: CellRef,
     owner: u32,
 ) -> CellRef {
+    spawn_on_with(core, ctx, scope, owner, Word::UNIT)
+}
+
+/// `spawn_on`と同じだが、タスクの閉包は`closure`である。`closure`の参照は始まりの項に移り、`cells`はそれをタスクの
+/// 論理的なIDへ共有にする。
+pub fn spawn_on_with<M: Mode, P: Policy>(
+    core: &mut WorkerCore<P>,
+    ctx: &mut Ctx<M>,
+    scope: CellRef,
+    owner: u32,
+    closure: Word,
+) -> CellRef {
     ctx.reclaim_if_due();
     let spawner = ctx.heap().worker();
     let (cell, start) = {
@@ -319,7 +391,7 @@ pub fn spawn_on<M: Mode, P: Policy>(
         unsafe {
             core.shared()
                 .lock()
-                .start(ctx, &here, scope, spawner, owner, Word::UNIT, &[], false)
+                .start(ctx, &here, scope, spawner, owner, closure, &[], false)
         }
         .unwrap()
         .expect("the scope is open")
@@ -431,4 +503,361 @@ pub fn wait_job<P: Policy>(core: &mut WorkerCore<P>, task: CellRef, job: CellRef
     if let Some(run) = run {
         core.schedule(run);
     }
+}
+
+/// 走るときに`ran`を立て、答え`answer`を返すプールの仕事。
+pub fn job(answer: u64, ran: &Arc<AtomicBool>) -> Op {
+    let ran = ran.clone();
+    Op::Job(Box::new(move || {
+        ran.store(true, Ordering::SeqCst);
+        Box::new(answer) as Box<dyn Any + Send>
+    }))
+}
+
+/// タスク`task`が、プールの仕事`job`を、このworkerのタスクとして受け付けさせる。hostがこのworkerなら自分のdriverに
+/// 出し、ほかのworkerならそのhostに`Submit`を送る。tokenを返す。
+pub fn submit_job<M: Mode, P: Policy>(
+    core: &mut WorkerCore<P>,
+    ctx: &mut Ctx<M>,
+    task: CellRef,
+    job: Op,
+) -> i64 {
+    let worker = ctx.heap().worker();
+    // SAFETY: このファイルの頭の約束による。
+    let here = unsafe { core.here() };
+    let mut driver = core.own_driver().unwrap();
+    // SAFETY: このファイルの頭の約束による。仕事はヒープの記憶に触れない。
+    unsafe {
+        cells::submit_job(
+            core.shared(),
+            &here,
+            ctx,
+            driver.as_deref_mut(),
+            worker,
+            0,
+            task,
+            JobSource::Std(0),
+            job,
+        )
+    }
+    .unwrap()
+}
+
+/// タスク`task`が、継続`k`でtoken `token`の操作を待つ。操作がもう終わっていれば、再開する項は準備のできた列に入る。
+pub fn park_op<M: Mode, P: Policy>(
+    core: &mut WorkerCore<P>,
+    ctx: &mut Ctx<M>,
+    task: CellRef,
+    token: i64,
+) {
+    let run = {
+        // SAFETY: このファイルの頭の約束による。
+        let here = unsafe { core.here() };
+        let mut driver = core.own_driver().unwrap();
+        // SAFETY: このファイルの頭の約束による。
+        unsafe {
+            cells::park_io(
+                core.shared(),
+                &here,
+                ctx,
+                driver.as_deref_mut(),
+                0,
+                token,
+                task,
+                Word::imm(1),
+            )
+        }
+        .unwrap()
+    };
+    if let Some(run) = run {
+        core.schedule(run);
+    }
+}
+
+/// 終わったプールの仕事`token`の答えを取り出す。
+pub fn take_answer<M: Mode, P: Policy>(core: &WorkerCore<P>, ctx: &mut Ctx<M>, token: i64) -> u64 {
+    let worker = ctx.heap().worker();
+    // SAFETY: このファイルの頭の約束による。
+    let taken = unsafe { cells::take_job(core.shared(), ctx, token, worker) }.unwrap();
+    taken.answer::<u64>().unwrap().unwrap()
+}
+
+/// `Fake`のふるまい。
+#[derive(Clone, Copy, Default)]
+pub struct Behaviour {
+    /// 期限のある`wait`も期限のない`wait`も、受け付けた仕事を走らせて終える。
+    pub runs_jobs: bool,
+    /// `quiesce`は保留の仕事を捨てずに残す。
+    pub keeps: bool,
+    /// 今以前の期限でない`wait`は`Err`を返す。
+    pub fails_wait: bool,
+    /// 今以前の期限でない`wait`はpanicする。
+    pub polls_only: bool,
+    /// `quiesce`はpanicする。
+    pub quiesce_panics: bool,
+    /// 落とすときにpanicする。
+    pub drop_panics: bool,
+}
+
+/// `Fake`がしたこと。テストが読む。
+#[derive(Default)]
+pub struct FakeSeen {
+    /// `quiesce`が受け取った、仕事を待つ予算。
+    pub budget: Mutex<Option<Duration>>,
+    pub dropped: AtomicBool,
+    pub submits: AtomicU32,
+}
+
+/// テストが書いた、runに渡すdriver。仕事だけを受け付け、時刻はいつも0である。記憶を貸す操作は受けない。
+pub struct Fake {
+    how: Behaviour,
+    seen: Arc<FakeSeen>,
+    jobs: Vec<(OpKey, Op)>,
+    done: Vec<Completion>,
+    bin: Arc<HandleBin>,
+}
+
+impl Fake {
+    pub fn make(how: Behaviour) -> (Box<dyn IoDriver>, Arc<FakeSeen>) {
+        let seen = Arc::new(FakeSeen::default());
+        let fake = Fake {
+            how,
+            seen: seen.clone(),
+            jobs: Vec::new(),
+            done: Vec::new(),
+            bin: Arc::default(),
+        };
+        (Box::new(fake), seen)
+    }
+}
+
+impl Drop for Fake {
+    fn drop(&mut self) {
+        self.seen.dropped.store(true, Ordering::SeqCst);
+        if self.how.drop_panics {
+            panic!("the fake driver panics in its drop");
+        }
+    }
+}
+
+/// 何もしないwaker。
+struct Silent;
+
+impl IoWaker for Silent {
+    fn wake(&self) {}
+}
+
+impl IoDriver for Fake {
+    fn now(&self) -> Duration {
+        Duration::ZERO
+    }
+
+    fn wait(&mut self, deadline_ms: Option<u64>) -> io::Result<bool> {
+        let poll = deadline_ms == Some(0);
+        if !poll && self.how.polls_only {
+            panic!("the fake driver is asked to wait");
+        }
+        if !poll && self.how.fails_wait {
+            return Err(io::Error::other("the fake driver failed"));
+        }
+        if self.how.runs_jobs {
+            for (key, op) in self.jobs.drain(..) {
+                let Op::Job(job) = op else {
+                    unreachable!("the fake driver takes only jobs")
+                };
+                self.done.push(Completion {
+                    key,
+                    result: Ok(Done::Job(job())),
+                    cancelled: false,
+                });
+            }
+        }
+        Ok(!self.done.is_empty() || deadline_ms.is_some())
+    }
+
+    fn submit(&mut self, key: OpKey, op: Op) -> Submit {
+        assert!(matches!(op, Op::Job(_)), "the fake driver takes only jobs");
+        self.seen.submits.fetch_add(1, Ordering::SeqCst);
+        self.jobs.push((key, op));
+        Submit::Pending
+    }
+
+    fn cancel(&mut self, _key: OpKey) {}
+
+    fn completions(&mut self, out: &mut Vec<Completion>) {
+        out.append(&mut self.done);
+    }
+
+    fn pending(&self) -> usize {
+        self.jobs.len() + self.done.len()
+    }
+
+    fn waker(&self) -> Arc<dyn IoWaker> {
+        Arc::new(Silent)
+    }
+
+    fn bin(&self) -> Arc<HandleBin> {
+        self.bin.clone()
+    }
+
+    fn close(&mut self, _handle: IoHandle) {}
+
+    fn adopt(&mut self, _res: RawResource) -> io::Result<IoHandle> {
+        Err(io::Error::other("the fake driver adopts nothing"))
+    }
+
+    fn pipe(&mut self, _parent_reads: bool) -> io::Result<PipePair> {
+        Err(io::Error::other("the fake driver makes no pipes"))
+    }
+
+    fn quiesce(&mut self, jobs: Duration) {
+        *self.seen.budget.lock().unwrap() = Some(jobs);
+        if self.how.quiesce_panics {
+            panic!("the fake driver panics in quiesce");
+        }
+        if !self.how.keeps {
+            self.jobs.clear();
+            self.done.clear();
+        }
+    }
+}
+
+/// `W`に任せるfactory。callbackが戻った後、factoryが`Retired`を作る前に、その場所で`after`を呼ぶ。
+pub struct After<'a, W> {
+    pub inner: W,
+    pub after: &'a (dyn Fn(Place) + Sync),
+}
+
+impl<W: Workers> Workers for After<'_, W> {
+    type Exec = W::Exec;
+    type Retired = W::Retired;
+
+    fn policy(&self, place: Place) -> <W::Exec as Exec>::P {
+        self.inner.policy(place)
+    }
+
+    unsafe fn on_worker(
+        &self,
+        env: Env<'_, <W::Exec as Exec>::P>,
+        run: impl FnOnce(*mut W::Exec) -> Result<(), Halt>,
+    ) -> W::Retired {
+        let place = env.place();
+        // SAFETY: このファイルの頭の約束による。
+        unsafe {
+            self.inner.on_worker(env, |this| {
+                let returned = run(this);
+                (self.after)(place);
+                returned
+            })
+        }
+    }
+}
+
+/// 待っていた操作の項を`ResumeIo`として再開する。
+pub fn resume_io<P: Policy>(core: &mut WorkerCore<P>, entry_cell: CellRef, wake: i64) {
+    core.shared()
+        .lock()
+        .resumed(entry_cell, wake, true)
+        .unwrap();
+}
+
+/// このworkerのタスクとして`host`のポート0で待ち受ける操作を受け付けさせ、tokenを返す。
+pub fn listen<P: Policy>(core: &mut WorkerCore<P>, ctx: &mut Ctx<Checked>, host: &str) -> i64 {
+    let worker = ctx.heap().worker();
+    // SAFETY: このmoduleの頭の約束による。
+    let addr = unsafe { ctx.heap_mut() }.alloc_string(host);
+    // SAFETY: このmoduleの頭の約束による。
+    let here = unsafe { core.here() };
+    let mut driver = core.own_driver().unwrap();
+    // SAFETY: このmoduleの頭の約束による。
+    unsafe {
+        cells::submit_listen(
+            core.shared(),
+            &here,
+            ctx,
+            driver.as_deref_mut(),
+            worker,
+            0,
+            addr,
+            0,
+        )
+    }
+    .unwrap()
+    .unwrap()
+}
+
+/// 操作`listened`が作ったlistenerを取り、そのポートと、それで受ける操作のtokenを返す。
+pub fn accept<P: Policy>(
+    core: &mut WorkerCore<P>,
+    ctx: &mut Ctx<Checked>,
+    listened: i64,
+) -> (u16, i64) {
+    let worker = ctx.heap().worker();
+    // SAFETY: このmoduleの頭の約束による。
+    let l =
+        unsafe { cells::take_made(core.shared(), ctx, listened, worker, Made::Listener) }.unwrap();
+    // SAFETY: このmoduleの頭の約束による。
+    let port = unsafe { cells::local_port(ctx, l) }.unwrap() as u16;
+    // SAFETY: このmoduleの頭の約束による。
+    let here = unsafe { core.here() };
+    let mut driver = core.own_driver().unwrap();
+    // SAFETY: このmoduleの頭の約束による。
+    let t = unsafe {
+        cells::submit_accept(
+            core.shared(),
+            &here,
+            ctx,
+            driver.as_deref_mut(),
+            worker,
+            0,
+            l,
+        )
+    }
+    .unwrap();
+    (port, t)
+}
+
+/// 操作`accepted`が作ったストリームを取り、それから16バイトまで読む操作のtokenを返す。
+pub fn read<P: Policy>(core: &mut WorkerCore<P>, ctx: &mut Ctx<Checked>, accepted: i64) -> i64 {
+    let worker = ctx.heap().worker();
+    // SAFETY: このmoduleの頭の約束による。
+    let s =
+        unsafe { cells::take_made(core.shared(), ctx, accepted, worker, Made::Stream) }.unwrap();
+    // SAFETY: このmoduleの頭の約束による。
+    let buf = unsafe { ctx.heap_mut() }.alloc_bytes_room(16);
+    // SAFETY: このmoduleの頭の約束による。
+    let here = unsafe { core.here() };
+    let mut driver = core.own_driver().unwrap();
+    // SAFETY: このmoduleの頭の約束による。
+    unsafe {
+        cells::submit_read(
+            core.shared(),
+            &here,
+            ctx,
+            driver.as_deref_mut(),
+            worker,
+            0,
+            buf,
+            s,
+        )
+    }
+    .unwrap()
+}
+
+/// 操作`read`が読んだバイトを取って返す。
+pub fn take_read<P: Policy>(
+    core: &mut WorkerCore<P>,
+    ctx: &mut Ctx<Checked>,
+    read: i64,
+) -> Vec<u8> {
+    let worker = ctx.heap().worker();
+    // SAFETY: このmoduleの頭の約束による。
+    let bytes = unsafe { cells::take_bytes(core.shared(), ctx, read, worker) }.unwrap();
+    // SAFETY: このmoduleの頭の約束による。
+    let heap = unsafe { ctx.heap_mut() };
+    // SAFETY: このmoduleの頭の約束による。
+    let got = unsafe { &*heap.bytes(bytes).unwrap() }.to_vec();
+    // SAFETY: このmoduleの頭の約束による。
+    unsafe { heap.decref(bytes) }.unwrap();
+    got
 }

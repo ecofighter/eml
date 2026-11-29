@@ -7,11 +7,12 @@
 // worker 0のIDへ`share`してから渡し、worker 0はそれを読んでちょうど1回放す。これらのテストの閉包はヒープの操作の
 // 前か後にpanicするので、戻ってくる`Ctx`は落としてよい (docs/spec/runtime.mdの「runの手順」)。
 
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::channel;
+use std::sync::{Arc, Mutex};
 
 use eml_rt::{Checked, Ctx, Word};
+use eml_sched::config::RunConfig;
 use eml_sched::core::WorkerCore;
 use eml_sched::error::RunFault;
 use eml_sched::exec::{Env, Exec, Halt, Place, Workers};
@@ -20,7 +21,8 @@ use eml_sched::policy::{Point, ShellPoint};
 use eml_sched::run::{Cause, Stopped};
 
 use crate::support::{
-    Hook, Latch, control, finish, many, one, open_root, run, spawn, spawn_on, started,
+    After, Behaviour, Fake, Hook, Latch, control, finish, job, many, one, open_root, run,
+    run_config, spawn, spawn_on, started, submit_job,
 };
 
 fn panicked() -> Option<Stopped> {
@@ -249,4 +251,78 @@ fn a_panicking_policy_hook_ends_the_run() {
             assert_eq!(control.worker_bits(k) & eml_rt::Control::END, 0, "{case:?}");
         }
     }
+}
+
+/// 静止でpanicしたdriverも、次の段階でそのworkerのスレッドで落ちる。runはpanicを報告し、`Retired`は`driver_kept`を
+/// 立てて戻る (docs/spec/runtime.mdの「panic」)。
+#[test]
+fn a_driver_that_panics_at_quiesce_still_returns_its_retired() {
+    let (driver, seen) = Fake::make(Behaviour {
+        quiesce_panics: true,
+        ..Behaviour::default()
+    });
+    let ran = Arc::new(AtomicBool::new(false));
+    let scripts = one(|core, ctx, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let scope = open_root(core);
+                spawn(core, ctx, scope);
+            }
+            Item::Entry(entry) => {
+                started(core, entry.cell);
+                submit_job(core, ctx, entry.cell, job(1, &ran));
+                finish(core, ctx, entry.cell);
+            }
+            Item::Root(Root::Result) | Item::Job(_) => {}
+        }
+        Ok(())
+    });
+    let dropped_before = AtomicBool::new(false);
+    let after = |_: Place| {
+        dropped_before.store(seen.dropped.load(Ordering::SeqCst), Ordering::SeqCst);
+    };
+    let wrapped = After {
+        inner: scripts,
+        after: &after,
+    };
+    let config = RunConfig::default().with_control(control(1));
+    let outcome = run_config(&wrapped, &config, Some(driver));
+    assert_eq!(outcome.stop, panicked());
+    assert_eq!(outcome.retired.len(), 1);
+    assert!(outcome.retired[0].driver_kept);
+    assert!(dropped_before.load(Ordering::SeqCst));
+}
+
+/// 静止でpanicし、落とすときにもpanicするdriverでも、runは戻る。静止と落とすことはそれぞれ自分のcatchの下で動くので、
+/// 落とすことのpanicも捕まえ、driverが核に残ってfactoryのフレームで落ちることはない (docs/spec/runtime.mdの「runの
+/// 終わり」)。
+#[test]
+fn a_driver_that_panics_at_quiesce_and_in_its_drop_does_not_unwind_the_factory() {
+    let (driver, seen) = Fake::make(Behaviour {
+        quiesce_panics: true,
+        drop_panics: true,
+        ..Behaviour::default()
+    });
+    let ran = Arc::new(AtomicBool::new(false));
+    let scripts = one(|core, ctx, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let scope = open_root(core);
+                spawn(core, ctx, scope);
+            }
+            Item::Entry(entry) => {
+                started(core, entry.cell);
+                submit_job(core, ctx, entry.cell, job(1, &ran));
+                finish(core, ctx, entry.cell);
+            }
+            Item::Root(Root::Result) | Item::Job(_) => {}
+        }
+        Ok(())
+    });
+    let config = RunConfig::default().with_control(control(1));
+    let outcome = run_config(&scripts, &config, Some(driver));
+    assert_eq!(outcome.stop, panicked());
+    assert_eq!(outcome.retired.len(), 1);
+    assert!(outcome.retired[0].driver_kept);
+    assert!(seen.dropped.load(Ordering::SeqCst));
 }

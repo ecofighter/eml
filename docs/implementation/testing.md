@@ -252,6 +252,7 @@ extern の結果を1つの期待値の表に固定し、`eml_rt` の回帰を防
 - 止めるビットを上げるのは抜けるworkerだけで、すべてのworkerの起こしと一緒に上げる。外から上げ、後で監視のスレッドが起こす止めるビットは遷移にない
 - driverの待ちは`stalled`と答えない。`stalled`を立てて判定を流すのは (5) だけである
 - モデルは項目の終わりにだけ`empty`を上げるので、何も見つけない`Inbox`はいつもworkerが空きになる前に来る。シェルのmailへの借りは次の`Inbox`まで続くので、空きになる前にmailが空だったworkerは、眠りを抜けた後に何も見つけない`Inbox`を取ることがある。worker 0では、判定の`Restart`、何も見つけない`Inbox`、`Detached`、`Foreign`、`Look`、`Idle`が間に項目なしに続く。モデルがこの形にたどり着くのは、worker 0への遅れた`NOTICE`を通してだけである
+- シェルは静かでなかった`Park`の後と判定の`Restart`の後に集め、メインのworkerは起き上がった後と静かでなかった`main_park`の後に自分のdriverを見る。モデルは同じ完了を、自分で戻る待ちを通してだけ届ける
 - モデルはいつも根を開くので、根のscopeのないrun (`RootState::None`) と、その中のworker 0の`Return`は探さない
 
 たどり着く状態が飛ばされるのは、2つの状態が128ビットのdigestを共有するときだけである。digestは異なる接頭辞の上の2つのSipHashの値で、独立な乱数の関数のように振る舞うなら、10^9個の状態でその確率は10^-20を下回る。`State::digest`は`State`とworkerの構造体を`..`なしで分解するので、どちらかに足したフィールドは、ハッシュに入れるまでエラーか、clippyが拒む使わない変数の警告になる。`Open`と`Sleepers`は読むための関数を通してハッシュする。`Open`の通し番号の数え手は、publishし積んだ仕事から決まるのでハッシュしない。どちらの型に足したフィールドも、手でハッシュに足す。
@@ -646,7 +647,7 @@ Core IR のテキストは `eml_core_ir::pretty` が書き、`eml_core_ir::parse
 - `an_unsafe_function_states_its_promise`: 名前に`$`のない`pub unsafe fn`は、どれも上のdocコメントに`# Safety`を持つ
 - `the_scanner_sees_only_code`: 空白への置き換え、識別子全体の照らし方、項目の読み方を、書いた見本で確かめる
 
-新しい項は、`crates/`の下のファイル、`impl`のブロックの型、関数か欄を名指し、`Reason`を付ける。`Stores` (語を置くか返すだけで、語を通して記憶を読まない)、`Allocates` (物体を作るだけで、呼ぶ側の語を読まない)、`Address` (番地を返すか運ぶだけで、その先を読み書きしない)、`ReadsCtx` (`Ctx`の欄だけを読む)、`ReadsClock` (時計だけを読む。自分の時計か、渡されたdriverの時計である)、`CallsDriver` (呼ぶ側が渡したdriverの安全なメソッドだけを呼び、語を読まない)、`MakesDriver` (`eml_io`の自前のdriverを作る。そのdriverが読み書きするのは、出された`RawBuf`が貸す記憶だけである)、`Unrelated` (字句が同じ名前の別の型を名指す) のどれかである。今は`Unrelated`の理由の項はない。どの理由にも合わない項目は一覧に足さず、規則に従って`unsafe fn`か`pub(crate)`にする。
+新しい項は、`crates/`の下のファイル、`impl`のブロックの型、関数か欄を名指し、`Reason`を付ける。`Stores` (語を置くか返すだけで、語を通して記憶を読まない)、`Allocates` (物体を作るだけで、呼ぶ側の語を読まない)、`Address` (番地を返すか運ぶだけで、その先を読み書きしない)、`ReadsCtx` (`Ctx`の欄だけを読む)、`ReadsClock` (時計だけを読む。自分の時計か、渡されたdriverの時計である)、`CallsDriver` (呼ぶ側が渡したdriverの安全なメソッドだけを呼び、語を読まない)、`MakesDriver` (`eml_io`の自前のdriverを作るか、`sequence::run`の下でworkerのdriverを貸す。貸すのは`eml_io`の自前のものか、その関数を呼ぶ側が渡したもので、後者はその`# Safety`が覆う。どちらのdriverも、読み書きするのは出された`RawBuf`が貸す記憶だけである)、`Unrelated` (字句が同じ名前の別の型を名指す) のどれかである。今は`Unrelated`の理由の項はない。どの理由にも合わない項目は一覧に足さず、規則に従って`unsafe fn`か`pub(crate)`にする。
 
 このテストは、`pub`のtraitのメソッドとtraitの実装を見ない。docs/spec/lir.mdの「エンジンの約束」の一覧を見直すときに、走査するcrateの`pub`のtraitを手で読む。安全な関数がFFIを通して届く先も見ない。`eml_gui`のネイティブのbackendは、どの字句も名指さない安全なRustのシグネチャからC++とプラットフォームのtoolkitを呼ぶので、同じ見直しで手で読む。また、Rustの構文で書いた項目だけを読む。マクロが自分の構文から作る関数 (`eml_nrt`の`entries!`の`plain fn`と`shim fn`、可視性が`$v`の型板、`eml_rows`の`extern_rows!`の行の関数) は見ない。今は`entries!`のどの形も`unsafe extern "C" fn`に、`extern_rows!`の行は`pub unsafe fn`に展開する。安全な`pub fn`に展開する新しい形は、マクロを読んで確かめる。どの字句も名指さない`NonNull`、`usize`、包む型で運ぶ番地も見ないので、そういう項目も同じ見直しで手で読む。
 

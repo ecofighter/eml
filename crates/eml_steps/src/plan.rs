@@ -32,9 +32,11 @@ pub enum RootState {
     Done,
 }
 
-/// `pass`は今のパスがまだ流してよい準備のできた項目の数。`detached`、`foreign`、`looked`は、前の`Inbox`の後にその手順を
-/// 出したことを表す。`own`は、何も取らなかった前の`Detached`の後にこのworkerがセルの仕事を積んだことを表し、worker自身
-/// が持つので共有の語からは読まない。
+/// `pass`は今のパスがまだ流してよい準備のできた項目の数。`detached`、`foreign`、`looked`は、その旗を最後に下ろした後に
+/// その手順を出したことを表す。`Inbox`は3つとも下ろす。シェルは2つの手順の間にそのどれかを下ろしてもよい (メインの
+/// workerの待ちからの起き上がりと、静かでなかったそのparkが`looked`を下ろす)。下ろした旗は、`next`が`Idle`か`Return`
+/// の前にその手順をもう1回出すようにするだけである (`next_keeps_the_rules`)。`own`は、何も取らなかった前の
+/// `Detached`の後にこのworkerがセルの仕事を積んだことを表し、worker自身が持つので共有の語からは読まない。
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub struct Facts {
     pub seat: Seat,

@@ -554,7 +554,9 @@ fn no_crossing_type_has_a_word_field() {
             }
         }
     }
-    assert!(found.contains(&"Stopped") && found.contains(&"Signs"));
+    for name in ["Job", "Notice", "Stopped", "Signs"] {
+        assert!(found.contains(&name), "{name} is not found ({RUNTIME})");
+    }
     let job = code_of(&files, "job.rs");
     assert_eq!(count(&job, "pub struct Marked(Word)", false), 1);
 }
@@ -591,10 +593,6 @@ fn the_hooks_decide_nothing() {
         assert_eq!(count(body, ".at(", false), 0, "Mailer reports a point");
     }
     assert_eq!(
-        count(body_of(&own, "unsent"), "rank::under_registry(", false),
-        1
-    );
-    assert_eq!(
         count(body_of(&own, "notify"), "rank::under_registry(", false),
         1
     );
@@ -607,8 +605,7 @@ fn the_hooks_decide_nothing() {
         let body = body_of(method, method[3..].split('(').next().unwrap());
         let calls = statements(body);
         assert!(
-            calls.len() == 1
-                && (calls[0].starts_with("self.notify(") || calls[0] == "self.unsent()"),
+            calls.len() == 1 && calls[0].starts_with("self.notify("),
             "a method of Mailer does not mark the registry: {body}"
         );
     }

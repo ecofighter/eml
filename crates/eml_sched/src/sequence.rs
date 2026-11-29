@@ -9,14 +9,14 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar};
 use std::thread::{self, Builder, Scope, ScopedJoinHandle};
 
-use eml_rt::{Control, HostRef, IoWaker, Owners};
+use eml_rt::{Control, HostRef, IoDriver, IoWaker, Owners};
 
 use crate::cells::{self, CellFault};
 use crate::config::{RunConfig, Seat};
 use crate::core::WorkerCore;
 use crate::drive::{Loop, drive};
-use crate::driver::{self, Clock, MaskGuard};
-use crate::error::RunFault;
+use crate::driver::{self, MaskGuard, RunClock};
+use crate::error::{KEPT_PENDING, RunFault};
 use crate::exec::{Env, Exec, Halt, Place, Workers};
 use crate::park::{DefaultPark, Park};
 use crate::policy::{Point, ShellPoint};
@@ -25,22 +25,26 @@ use crate::run::{Cause, PANICKED, Run, Signs, Stopped};
 
 mod main_worker;
 
-/// runを始めるときに渡すもの。runは`config`の`control`、`seat`、`clock`を読む。workerの数は
-/// `config.control.limits().workers`である。hostは借りるので、それを落とすのはrunの中ではない。
+/// runを始めるときに渡すもの。runは`config`の`control`、`sched`、`clock`、`job_budget`、`seat`、`main_park`を読む。
+/// workerの数は`config.control.limits().workers`である。hostは借りるので、それを落とすのはrunの中ではない。
 pub struct Start<'s> {
     /// runのすべての`Ctx`の所有者の表。
     pub owners: &'s Owners,
     pub host: &'s HostRef,
     pub config: &'s RunConfig,
+    /// worker 0のdriver。渡すと`config.clock`は読まず、時刻はこのdriverに聞く。そのrunは、合わせた席でworkerを1つだけ
+    /// 持つ (docs/spec/runtime.mdの「I/Oの受け持ち」)。
+    pub driver: Option<Box<dyn IoDriver>>,
 }
 
 /// workerの`Retired`と、それが動いた場所。
 pub struct Retiree<R> {
     pub place: Place,
     pub retired: R,
-    /// そのworkerのdriverが静止の後も操作を保留したまま残したか、そのdropがpanicしたときに真である。そのヒープから貸し
-    /// た記憶にpoolやカーネルのスレッドがまだ書くかもしれないので、呼ぶ側はその`Retired`を漏らし、ヒープを落としも
-    /// 取り戻しもしない。driverを持つworkerがない間は、どのworkerでも偽である。
+    /// そのworkerのdriverが静止の後も操作を保留したまま残したか、静止か落とすことがpanicしたときに真である。hostの
+    /// driverはほかのworkerのヒープから貸した記憶も持ちうるので、poolやカーネルのスレッドがどのヒープにもまだ書くかも
+    /// しれない。そのため、runのどれかの`Retiree`でこれが真なら、呼ぶ側はそのrunのすべての`Retired`を漏らし、その
+    /// どのヒープも落とさず、回復せず、確かめない (docs/spec/runtime.mdの「runの終わり」)。
     pub driver_kept: bool,
 }
 
@@ -123,12 +127,16 @@ type Parking = RefCell<Option<Box<dyn Park>>>;
 /// `Heap::share`の`# Safety`を満たし、`Ctx::heap_mut`の`# Safety`が`share`から外すどのオブジェクトにも届かず (ループは
 /// 項を閉じるとき、それを仕事のIDへ`share`する)、runの登録表はC3を守る呼ぶ側だけが動かし、渡すdriverはC4を守る。
 /// `WorkerCore`に対するどの呼び出しもスケジューラの不変条件を守る。`start.owners`は、runのすべての`Ctx`の所有者の表で、
-/// 貸す`Ctx`の表も含む。このrunが動く間、ほかのrunは`start.config.control`を使わない。
+/// 貸す`Ctx`の表も含む。このrunが動く間、ほかのrunは`start.config.control`を使わない。`start.driver`は
+/// `Machine::with_driver`の約束 (R-3) を守る: 完了が報告するバイト数は書いたバイトで、受け付けた鍵には完了を高々1つ
+/// 返し、貸されたbufferに触れるのは、それを貸した`submit`からその操作の完了までの間だけである (docs/spec/lir.mdの
+/// 「エンジンの約束」)。
 pub unsafe fn run<W: Workers>(workers: &W, start: Start<'_>) -> Outcome<W::Retired> {
     let Start {
         owners,
         host,
         config,
+        driver: injected,
     } = start;
     let control = &config.control;
     let n = control.limits().workers;
@@ -141,7 +149,13 @@ pub unsafe fn run<W: Workers>(workers: &W, start: Start<'_>) -> Outcome<W::Retir
     };
     // 生き残るヒープの物体がほかのworkerのページにあると、後の回復がほかのヒープのページを読むことになる
     if session && !(n == 1 && merged) {
+        let _ = catch(|| drop(injected));
         return refused("a session run has one worker");
+    }
+    // 渡されたdriverは時刻を自分で答え、それを持つのはworker 0だけなので、ほかのworkerは時刻を読めない
+    if injected.is_some() && !(n == 1 && merged) {
+        let _ = catch(|| drop(injected));
+        return refused("an injected driver runs one worker");
     }
     let first = usize::from(merged);
     let stacks = match catch(|| {
@@ -161,23 +175,32 @@ pub unsafe fn run<W: Workers>(workers: &W, start: Start<'_>) -> Outcome<W::Retir
         },
     };
     control.begin_run();
-    let virtual_clock = config.clock == Clock::Virtual;
+    let clock = match injected {
+        Some(_) => RunClock::Injected,
+        None => config.clock.start(),
+    };
+    let io = (clock, config.sched.seed(), config.job_budget);
     let (shell, parking, waker) = match park {
         None => (
-            Shell::new(control, n, virtual_clock, config.seat, None),
+            Shell::new(control, n, io, config.seat, None),
             RefCell::new(None),
             None,
         ),
         Some((park, waker)) => (
-            Shell::new(control, n, virtual_clock, config.seat, waker.clone()),
+            Shell::new(control, n, io, config.seat, waker.clone()),
             RefCell::new(Some(park)),
             waker,
         ),
     };
+    let injected = RefCell::new(injected);
     // SAFETY: この関数の`# Safety`による。ここは呼ぶスレッドである。
     let mut outcome = thread::scope(|scope| unsafe {
-        calling_thread(workers, &shell, scope, owners, host, &stacks, &parking)
+        calling_thread(
+            workers, &shell, scope, owners, host, &stacks, &parking, &injected,
+        )
     });
+    // factoryが核を受け取らなかったら、渡されたdriverはまだここにある
+    let _ = catch(|| drop(injected.take()));
     // `Park`のwakerへのrunの最後の参照はこれで、`Shell`の後にcatchの下で落とすので、落とすときにpanicするwakerも
     // `sequence::run`の外に出ない
     drop(shell);
@@ -235,11 +258,16 @@ fn refused<R>(what: &'static str) -> Outcome<R> {
     }
 }
 
+/// 渡されたdriverの、worker 0の核が受け取るまでの置き場所。届くのは呼ぶスレッドだけである。
+type Injected = RefCell<Option<Box<dyn IoDriver>>>;
+
 /// 呼ぶスレッドのrun。合わせた席ではworker 0、分かれた席ではメインのworkerである。門の後ろでほかのすべてのスレッドを始
 /// め、自分のworkerのfactoryを動かし、`Outcome`を返す。始められないスレッドがあると、どのfactoryも動く前にrunは終わる。
+/// 渡されたdriver `injected`は、合わせた席のworker 0の核が持つ。
 ///
 /// # Safety
 /// `run`と同じ。ここは呼ぶスレッドである。
+#[allow(clippy::too_many_arguments)]
 unsafe fn calling_thread<'scope, 'env, W: Workers>(
     workers: &'env W,
     shell: &'env Shell<'env>,
@@ -248,6 +276,7 @@ unsafe fn calling_thread<'scope, 'env, W: Workers>(
     host: &'env HostRef,
     stacks: &[(u32, Option<usize>)],
     parking: &'env Parking,
+    injected: &Injected,
 ) -> Outcome<W::Retired> {
     let joins = Joins {
         handles: RefCell::new(Vec::new()),
@@ -263,7 +292,18 @@ unsafe fn calling_thread<'scope, 'env, W: Workers>(
     };
     let (k, place) = shell.calling_place();
     // SAFETY: この関数の`# Safety`による。
-    let retired = unsafe { own_worker(workers, shell, owners, host, place, Some(&joins), parking) };
+    let retired = unsafe {
+        own_worker(
+            workers,
+            shell,
+            owners,
+            host,
+            place,
+            Some(&joins),
+            parking,
+            injected,
+        )
+    };
     let _ = catch(|| {
         if !shell.entered(k) {
             shell.never_ran(k, &joins);
@@ -271,7 +311,7 @@ unsafe fn calling_thread<'scope, 'env, W: Workers>(
     });
     let _ = catch(|| drop(parking.take()));
     let settled = catch(|| shell.settled());
-    outcome(settled, k, Some((place, retired)), joins)
+    outcome(settled, k, Some((place, retired)), joins, &shell.run)
 }
 
 /// 呼ぶスレッドのほかの、runのすべてのスレッドを門の後ろで始める。分かれた席ではworker 0、次にworker 1..N-1で、それぞれ
@@ -336,7 +376,7 @@ fn unstarted<R>(
     let _ = catch(|| drop(parking.take()));
     let _ = catch(|| shell.finish(shell.calling_place().0, panicked || joined.is_none(), None));
     let settled = catch(|| shell.settled());
-    outcome(settled, shell.calling_place().0, None, joins)
+    outcome(settled, shell.calling_place().0, None, joins, &shell.run)
 }
 
 /// 始めたworkerのスレッドの根元。門で待ち、workerのfactoryを動かし、その`Retired`を返す。`Retired`は`Outcome`が受け取る
@@ -354,9 +394,10 @@ unsafe fn peer<W: Workers>(
     let true = shell.pass_gate(k) else {
         return None;
     };
-    let (place, parking) = (Place::Worker(k), RefCell::new(None));
-    // SAFETY: この関数の`# Safety`による。
-    let retired = unsafe { own_worker(workers, shell, owners, host, place, None, &parking) };
+    let (place, parking, injected) = (Place::Worker(k), RefCell::new(None), RefCell::new(None));
+    let retired =
+        // SAFETY: この関数の`# Safety`による。
+        unsafe { own_worker(workers, shell, owners, host, place, None, &parking, &injected) };
     let _ = catch(|| {
         if !shell.entered(k) {
             shell.left_without_running(k);
@@ -367,10 +408,11 @@ unsafe fn peer<W: Workers>(
 
 /// worker `k`のfactoryをこのスレッドで動かす。その`Retired`は受け取る式から`ManuallyDrop`の中にあるので、巻き戻しはそ
 /// れをリークする。factoryから出る巻き戻しはプロセスを中止する。`joins`は呼ぶスレッドのworkerにだけある。`parking`が
-/// `Park`を持つのはメインのworkerだけである。
+/// `Park`を持つのはメインのworkerだけで、`injected`が渡されたdriverを持つのは合わせた席のworker 0だけである。
 ///
 /// # Safety
 /// `run`と同じ。ここは`place`のworkerのスレッドである。
+#[allow(clippy::too_many_arguments)]
 unsafe fn own_worker<'s, W: Workers>(
     workers: &W,
     shell: &'s Shell<'s>,
@@ -379,6 +421,7 @@ unsafe fn own_worker<'s, W: Workers>(
     place: Place,
     joins: Option<&Joins<'_, W::Retired>>,
     parking: &Parking,
+    injected: &Injected,
 ) -> ManuallyDrop<W::Retired> {
     let k = shell.slot(place);
     // SAFETY: `this`はfactoryが`run`に渡すポインタで (SM-9)、`run`の`# Safety`が成り立つ。
@@ -398,7 +441,8 @@ unsafe fn own_worker<'s, W: Workers>(
                         shell.control.clone(),
                         shell.run.clone(),
                         shell.signs.clone(),
-                    ),
+                    )
+                    .with_driver(injected.take()),
                 ),
                 run,
             )
@@ -410,7 +454,9 @@ unsafe fn own_worker<'s, W: Workers>(
 }
 
 /// worker `k`の`run`のcallback。各段階は自分のcatchの下にあるので、どれかのpanicは記録され、後の段階もそのまま動く。
-/// 段階は、始まりの柵とループ、ループの終わり、最後の取り出し、呼ぶスレッドではほかのスレッドのjoinと`finish`である。
+/// 段階は、始まりの柵とループ、ループの終わり、最後の取り出し、driverの静止とそれを落とすこと、呼ぶスレッドではほかの
+/// スレッドのjoinと`finish`である。静止はほかのworkerを待たない。ループの後はどのworkerもdriverに何も出さないので、
+/// driverが持つのは自分のループが出したものだけである (docs/spec/runtime.mdの「runの終わり」)。
 ///
 /// # Safety
 /// `this`は、factoryがworker `k`のスレッドで`run`に渡したポインタで、`run`の`# Safety`が成り立つ。
@@ -435,10 +481,25 @@ unsafe fn callback<E: Exec, R>(
         let ready = k != 0 && unsafe { E::with(this, |core, _| core.ready_len() != 0) };
         shell.run.last_pass(k, ready)
     });
+    // 静止がpanicしても、driverは次の段階で落とす。どちらかがpanicしたdriverは、保留を残したものとして数える
+    // SAFETY: この関数の`# Safety`による。閉包は核だけに触れ、借用を残さない (SM-5)。
+    let quiesced = catch(|| unsafe { E::with(this, |core, _| core.quiesce_driver()) });
+    // SAFETY: この関数の`# Safety`による。閉包は核だけに触れ、借用を残さない (SM-5)。
+    let retired = catch(|| unsafe { E::with(this, |core, _| core.retire_driver()) });
+    let kept = catch(|| {
+        if quiesced.is_none() || retired.is_none() {
+            shell.run.keep(k);
+        }
+    });
     // どのworkerも、自分の終わりの手順のpanicをここで記録する。ほかのworkerは呼ぶスレッドのjoinより前に戻るので、呼ぶ
     // スレッドの`finish`がその記録を読む
     let recorded = catch(|| {
-        if ended != Some(Some(())) || passed.is_none() {
+        if ended != Some(Some(()))
+            || passed.is_none()
+            || quiesced.is_none()
+            || retired.is_none()
+            || kept.is_none()
+        {
             shell.run.record(k, PANICKED);
         }
     });
@@ -452,8 +513,8 @@ unsafe fn callback<E: Exec, R>(
                 // どのworkerもどの段階のpanicも記録するので、記録そのものが巻き戻らない限り、`Halt::Panicked`を返した
                 // workerはない。それは起こらない。`Run::record`が巻き戻るのはdebugのビルドの順位の表明を通してだけで、
                 // callbackは記録する所で順位のあるlockを持たない。
-                // C3は`run`の`# Safety`による。C4も守る。driverを持つworkerはないのでdriverに貸した記憶はなく、runのほかの
-                // スレッドはどれもjoinしてある。
+                // C3は`run`の`# Safety`による。C4も守る。どのworkerのdriverも、自分のcallbackの静止の後に落としてあり、
+                // 保留を残したdriverのあるrunは`end_checks`が片付けない。runのほかのスレッドはどれもjoinしてある。
                 unsafe {
                     E::with(this, |core, ctx| {
                         rank::cells(|| cells::sweep_all(core.shared(), ctx, 0))
@@ -464,11 +525,23 @@ unsafe fn callback<E: Exec, R>(
             shell.finish(k, panicked, sweep)
         })
     });
-    catch(|| match (ran, ended, passed, recorded, joined, finished) {
-        (Some(ran), Some(Some(())), Some(()), Some(()), Some(_), Some(None | Some(Some(())))) => {
-            ran
+    catch(|| {
+        match (
+            ran, ended, passed, quiesced, retired, kept, recorded, joined, finished,
+        ) {
+            (
+                Some(ran),
+                Some(Some(())),
+                Some(()),
+                Some(()),
+                Some(()),
+                Some(()),
+                Some(()),
+                Some(_),
+                Some(None | Some(Some(()))),
+            ) => ran,
+            _ => Err(Halt::Panicked),
         }
-        _ => Err(Halt::Panicked),
     })
     .unwrap_or(Err(Halt::Panicked))
 }
@@ -493,18 +566,20 @@ unsafe fn work<E: Exec>(this: *mut E, parking: &Parking) -> Result<(), Halt> {
 }
 
 impl<'s> Shell<'s> {
-    /// 分かれた席では、`waker`はメインのworkerの`Park`のwakerである。
+    /// 分かれた席では、`waker`はメインのworkerの`Park`のwakerである。`io`は、runの時間の基準、テストのdriverのseed、
+    /// 静止の仕事の予算である。
     fn new(
         control: &'s Arc<Control>,
         n: usize,
-        virtual_clock: bool,
+        (clock, seed, job_budget): (RunClock, Option<u64>, std::time::Duration),
         seat: Seat,
         waker: Option<Arc<dyn IoWaker>>,
     ) -> Shell<'s> {
         let run = match seat {
-            Seat::Merged => Run::new(control.clone(), n, virtual_clock),
-            Seat::Separate => Run::separate(control.clone(), n, virtual_clock, waker),
-        };
+            Seat::Merged => Run::new(control.clone(), n, clock),
+            Seat::Separate => Run::separate(control.clone(), n, clock, waker),
+        }
+        .with_io(seed, job_budget);
         let workers = run.workers() as usize;
         Shell {
             control,
@@ -694,11 +769,19 @@ impl<'s> Shell<'s> {
         settled
     }
 
-    /// 成功したrunの、どのビルドでも行う確かめ。どのworkerの最後の取り出しも何も残ったものとして数えず、どの開いた一覧
-    /// も空で、どの受け箱も動くはずの知らせを持たない。最初に通らなかった確かめは、それが名指すworkerの内部の誤りとして
-    /// 記録する。すべて通れば`sweep`が動き、その誤りは呼ぶスレッドのworker `k`に記録する (docs/spec/runtime.mdの
-    /// 「runの終わり」)。
+    /// 成功したrunの、どのビルドでも行う確かめ。保留を残したdriverはなく、どのworkerの最後の取り出しも何も残ったもの
+    /// として数えず、どの開いた一覧も空で、どの受け箱も動くはずの知らせを持たない。保留を残したdriverは
+    /// `RunFault::Driver`として、ほかの最初に通らなかった確かめは内部の誤りとして、それが名指すworkerに記録する。すべて
+    /// 通れば`sweep`が動き、その誤りは呼ぶスレッドのworker `k`に記録する (docs/spec/runtime.mdの「runの終わり」)。
     fn end_checks(&self, k: u32, sweep: Option<Sweep<'_>>) {
+        // 保留を残したdriverはまだヒープに書きうるので、片付けはどのヒープにも触れない
+        if let Some(worker) = self.run.first_kept() {
+            self.run.record(
+                worker,
+                Cause::Fault(RunFault::Driver(KEPT_PENDING.to_string())),
+            );
+            return;
+        }
         let left = self
             .run
             .counted_left()
@@ -767,6 +850,7 @@ fn outcome<R>(
     k: u32,
     own: Option<(Place, ManuallyDrop<R>)>,
     joins: Joins<'_, R>,
+    run: &Run,
 ) -> Outcome<R> {
     let Settled { stop, exit, counts } = settled.unwrap_or(Settled {
         stop: Some(Stopped {
@@ -787,7 +871,10 @@ fn outcome<R>(
         .map(|(place, retired)| Retiree {
             place,
             retired: ManuallyDrop::into_inner(retired),
-            driver_kept: false,
+            driver_kept: run.kept(match place {
+                Place::Worker(k) => k,
+                Place::Main => run.main_worker().unwrap_or(0),
+            }),
         })
         .collect();
     Outcome {
