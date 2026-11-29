@@ -59,6 +59,8 @@ workerがmailの旗を読むのは、項を動かした後だけである。ほ�
 
 準備のできた列は、積んだ順にエントリを持つ。`WorkerCore::schedule`は、`cells`の`Runnable`を`Entry`にする。`Runnable::Token`はtokenによる待ちで、スタックを持ったVMのエントリだけが作るので、`Internal("a token wait reached the native scheduler")`として記録する。スケジューラが渡す`depth_offset`の引数はどれも`0`である。エントリは語の参照を持ち、動かなかったエントリは語に触れずに`WorkerCore`と一緒に落とす。
 
+タスクの項を`cells`で開くのは、ループではなくエンジンである。`EntryKind::Start`では、`enter`は`Registry::started(entry.cell)`を呼び、それはこのタスクを始めたタスクの論理的なIDを返す。`enter`は閉包を動かす前に、タスクのIDの下で、`Heap::transfer_back`でそのIDから閉包を移し戻す。`EntryKind::Resume`と`ResumeIo`では、`enter`は`Registry::resumed(entry.cell, wake, io)`を呼び (`io`は`ResumeIo`で真)、その呼び出しが返す起こしをタスクに渡す。それはエントリのものと違うことがある (取り消したタスクは`Cancelled`を受ける)。
+
 `enter`をまたいで、ループは`Exec`のポインタから導いたものを何も持たない。核を読むのは項の間に`Exec::with`を通してだけである (「信頼の一覧」のSM-5)。
 
 ## 根
@@ -119,6 +121,8 @@ joinはまず、自分の欄の1つの区間で、`fork::take_own(serial)`によ
 
 取られた子の実行時エラーはrunを終わらせる。その項が止まり、取ったworkerのループが止まりを記録してrunを終わらせ、親の待ちはその止まりで出る。ループの受け箱の手順が会った`Joined`の知らせは、joinせずに戻った項が残したもので、`Internal("a joined notice reaches the loop")`である。ループの最後の`Inbox`の手順の後に届いた`Joined`の知らせは、ループの後の最後の取り出しとrunの終わりの確かめが扱う (「runの終わり」)。
 
+項は戻る前に自分のしたforkをどれもjoinするので、項の間のworkerの一覧にjoinの仕事はない。`Ok`を返した項を閉じるとき、ループはworkerの自分の一覧をその欄の1つの区間で読み、まだそこに載っているjoinの仕事は`Internal("an item returns with a fork it did not join")`である。閉じる前にほかのworkerが取った仕事は、`Joined`の規則が見つける。
+
 ## 判定
 
 準備のできた項がないとき、worker 0の眠りは判定である。判定は`eml_steps::verdict::step`のインタプリタで、それが動く間、phaseは`Idle`である。インタプリタは効果を行う前に、それを`Point::Kernel(Label::Verdict(effect))`として方針に知らせる。各効果は1回のアトミックな読みか1つの区間で、インタプリタはそこで読んだものだけを返す。runの時計 (仮想か本物か) はrunの間変わらず、最初の`pc`とともに入る。効果は次の事実を読む。
@@ -153,13 +157,13 @@ runは、runのどのスレッドも始まる前に呼ぶスレッドで、`RunC
 
 待ちの後と`run`の中で、メインのworkerが起きているのは、眠った形にないときか、何かが起こしたか、受け箱に知らせがあるか、止まりの途中か、準備のできた列が空でないときである。そのときは欄の1つの区間 (`Run::rise`) で、まだ眠った形なら形を終えて自分を`running`に数え、`woken`を下ろし、空きの手順は`Work`に進む。そうでなければ眠りのままで、`Park`をまた待つ。準備のできた列が空でなくなるのは`poke`がメインのworkerのタスクを起こした後だけで、`poke`はすぐに同じ区間を読む。
 
-メインのworkerの眠った形を終えるどの起こしも、区間の後で欄の条件変数と`Park`のwakerを鳴らす。そのため、wakerを待つ`Park`は、parkの区間の後で待ちの前に来た起こしを逃さない。wakerはスケジューラのlockを取らず、待たない。`Park`を落とした後も、`sequence::run`が戻るまではwakerが鳴らされることがあり、そのときの鳴らしは何もしない。
+メインのworkerの眠った形を終えるどの起こしも、区間の後で欄の条件変数と`Park`のwakerを鳴らす。そのため、wakerを待つ`Park`は、parkの区間の後で待ちの前に来た起こしを逃さない。wakerはスケジューラのlockを取らず、待たない。鳴らしたときのwakerのpanicは鳴らした所で捕まえ、メインのworkerに`RunFault::Park("the park's waker panicked")`として記録する。鳴らしたworkerはそのまま進む。メインのworkerのループは、`Park`が戻るか`run`を呼んだら、次の手順で出る。そのwakerだけを待つ`Park`はこの鳴らしでは起きず、runはそれが自分で戻るまで待つ。`Park`を落とした後も、`sequence::run`が戻るまではwakerが鳴らされることがあり、そのときの鳴らしは何もしない。
 
 `Park`の待ちが返す誤りとその中のpanicは、`RunFault::Park`とその文 (panicでは`"the park panicked"`) でループを終える。`Park::wait`の失敗は、その待ちの`run`が`Stopping`と答えた後でも記録し、最初に記録した止まりが勝つ。`Pending`のメソッドはどれも、失敗の記録も含めて仕事をcatchの下で行う。捕まえたpanicはworkerのpanicとして記録し、同じ待ちの後の`run`の呼び出しは`Stopping`を返す。そのため、`Park`のフレームを越えるpanicはない。メインのworkerが待ちの中にいて`run`の中にいない間、phaseは`Park`である (「フック」)。
 
 ## ゲート
 
-ゲートは、旗と高々1つの待ち手を持つ登録表のセルである。`WorkerCore::open_gate`はゲートを開いてその番号を返し、`WorkerCore::release_gate`はそれを放す。もう放したゲートはそのままにし、タスクが待つゲートを放すのは、runを止める内部の誤りである。`Pending::poke(gate)`は、ゲートで待つタスクを`Woke`で起こし、待つタスクがなければ旗を立てる。放したゲートはそのままにする。起こしたタスクがメインのworkerのものなら準備のできた列に積み、ほかのworkerのものなら持ち主に送る。`Pending::release_gate`は`WorkerCore::release_gate`と同じことをする。どちらの誤りもメインのworkerに記録し、その待ちの後の`run`の呼び出しは`Stopping`を返す。
+ゲートは、旗と高々1つの待ち手を持つ登録表のセルである。`WorkerCore::open_gate`はゲートを開いてその番号を返し、`WorkerCore::release_gate`はそれを放す。もう放したゲートはそのままにし、タスクが待つゲートを放すのは、runを止める内部の誤りである。`Pending::poke(gate)`は、ゲートで待つタスクを`Woke`で起こし、待つタスクがなければ旗を立てる。放したゲートはそのままにする。起こしたタスクがメインのworkerのものなら準備のできた列に積み、ほかのworkerのものなら持ち主に送る。メインのworkerのタスクを起こす`poke`は、同じ呼び出しの中でメインのworkerの眠った形を終え、wakerを鳴らさない。そのため`Park`は、`poke`の後、同じ待ちの中で`run`を呼ぶか戻る。`poke`の後でwakerを待つ`Park`は、起こすもののないままメインのworkerを`running`に数えたままにし、判定と仮想の時計はそれを待つ。`Pending::release_gate`は`WorkerCore::release_gate`と同じことをする。どちらの誤りもメインのworkerに記録し、その待ちの後の`run`の呼び出しは`Stopping`を返す。
 
 `holds`は、GUIのように`Park`がrunの外の待ちを持つことを表すrunの旗である。ゲートで待つタスクは判定のどの事実にも数えないので、`holds`が判定にデッドロックを決めさせない (「判定」)。判定の`Own`は`running`と`owed`の後にそれを読み、それへのどのアクセスも`SeqCst`である (「信頼の一覧」のST-2)。`Pending::set_holds`と`WorkerCore::swap_holds`がそれを書く。真から下ろした者はworker 0を起こす (`swap_holds`の後に`WorkerCore::wake(0)`) ので、それを待っていた判定はそれを読み直す。立てても誰も起こさない。`WorkerCore::holds`はそれを読み、`WorkerCore::wake(k)`は、受け渡しの起こしと同じく、worker `k`をその欄の1つの区間で起こす。
 
@@ -236,7 +240,7 @@ A群、シェルによるカーネルの実行。
 
 B群、スケジューラの境界の約束。
 
-- SM-5、`Exec`の約束: `with`は、このworkerのスレッドの核と`Ctx`を自分の閉包にだけ貸し、閉包が戻った後はどちらの借用も持たない。`enter`をまたいで、呼ぶ側は`Exec`のポインタから導いたものを何も持たない。`enter`はその`Ctx`の上で項を1つ動かし、panicを捕まえたときは`Halt::Panicked`を返す。仕事の項は、`enter`が`Ok`を返す前に、仕事のIDの下で参照を1つ持つ語を渡して`WorkerCore::set_end`を1回呼び、その後はその参照を持たない。`Done::Join`の仕事の項が`WorkerCore::set_end`で置く終わりは、そのworkerの`Ctx`の上で`Heap::share`の`# Safety`を満たし、`Ctx::heap_mut`の`# Safety`が`share`から外すどのオブジェクトにも届かない。ループは項を閉じるとき、それを仕事のIDへ`share`する。ほかの項は`set_end`を呼ばない
+- SM-5、`Exec`の約束: `with`は、このworkerのスレッドの核と`Ctx`を自分の閉包にだけ貸し、閉包が戻った後はどちらの借用も持たない。`enter`をまたいで、呼ぶ側は`Exec`のポインタから導いたものを何も持たない。`enter`はその`Ctx`の上で項を1つ動かし、panicを捕まえたときは`Halt::Panicked`を返す。`with`は、panicが`with`か`enter`から巻き戻った後と、`enter`が`Halt::Panicked`を返した後にもまた呼ばれうる。そのときスケジューラの閉包は核だけを読み書きする。ループの外で`Ctx`を借りる閉包は片付けのものだけで、それは`Ok`を返したループの後にだけ動く。仕事の項は、`enter`が`Ok`を返す前に、仕事のIDの下で参照を1つ持つ語を渡して`WorkerCore::set_end`を1回呼び、その後はその参照を持たない。`Done::Join`の仕事の項が`WorkerCore::set_end`で置く終わりは、そのworkerの`Ctx`の上で`Heap::share`の`# Safety`を満たし、`Ctx::heap_mut`の`# Safety`が`share`から外すどのオブジェクトにも届かない。ループは項を閉じるとき、それを仕事のIDへ`share`する。ほかの項は`set_end`を呼ばない
 - SM-6、`Marked`の作り方: `cells`の外では、語は`Marked`としてだけworkerの間を移り、`Marked`の作り方はどれも、語を移せる形にした`share`を名指す。作り方は2つある。`Marked::placed`は、`cells::Registry::start`が`Post::place`を呼ぶ前にタスクの論理的なIDへ`share`したタスクの閉包である。`fork::mark`は、送り手のスレッドで`reclaim_if_due`の後に受け手へ`share`した語で、`compute`の仕事の閉包、`par`の右の子の閉包、取られた右の子の結果である。最後のものの受け手は子の自分のIDである。`fork::mark`はそれを`Marked::shared`で作り、ほかにこれを呼ぶものはない
 - SM-7、`cells`の約束の広げ方と`here`: `sequence::run`を呼ぶ側は、`cells`のC3が登録表について請け負うように、エンジンがrunの`WorkerCore`を通して行うことをすべて請け負う。`schedule`と`set_end`で置く語と、`Here`とともに`cells`の関数に渡す語はC2を、渡す`Ctx`はC1を守り、`Done::Join`の項が`set_end`で置く終わりはSM-5が述べることも守り、登録表はC1からC4を守る呼ぶ側だけが動かす。`WorkerCore::here`は`unsafe fn`で、その結果は`cells`の関数にだけ渡す。だから`Here`の`post` (`Mailer`) を呼ぶのは`cells`の関数だけで、登録表を持ったまま呼ぶ
 - SM-8、`doorbell.rs`の`libc`の呼び出し: doorbellが持つ2つのfdへの`pipe`、`fcntl`、`write`、`poll`、`read`、`close`と、OSの場所を返す関数を通した`errno`である

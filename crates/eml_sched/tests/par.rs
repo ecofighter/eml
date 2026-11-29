@@ -781,3 +781,26 @@ fn a_joined_notice_that_reaches_the_loop_is_an_internal_error() {
         })
     );
 }
+
+/// joinしなかったforkを残して戻る項は、ループの内部の誤りで、項を閉じるときに見つかる。`main`は、どのworkerも取らない
+/// 右の子をforkし、joinせずに戻る。
+#[test]
+fn an_item_that_returns_with_an_unjoined_fork_is_an_internal_error() {
+    let scripts = one(|core, ctx, item| {
+        if item == Item::Root(Root::Main) {
+            // SAFETY: このファイルの頭の約束による。閉包は即値である。
+            unsafe { fork::fork(core, ctx, Word::UNIT, 0) }.unwrap();
+        }
+        Ok(())
+    });
+    let outcome = run(&scripts, &control(1));
+    assert_eq!(
+        outcome.stop,
+        Some(Stopped {
+            worker: 0,
+            cause: Cause::Fault(RunFault::Internal(
+                "an item returns with a fork it did not join"
+            )),
+        })
+    );
+}

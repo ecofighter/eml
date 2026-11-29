@@ -16,11 +16,14 @@ pub enum Root {
 /// タスクの項の始め方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryKind {
-    /// タスクを始める。項の語はタスクの閉包である。
+    /// タスクを始める。項の語はタスクの閉包である。エンジンは`Registry::started`を呼び、閉包を動かす前に、それが返すID
+    /// から閉包を移し戻す (docs/spec/runtime.mdの「workerのループ」)。
     Start,
-    /// 待っていたタスクを`wake`で再開する。項の語は継続である。
+    /// 待っていたタスクを`wake`で再開する。項の語は継続である。`wake`は`cells`が積んだ起こしである。エンジンはそれを
+    /// `Registry::resumed`に渡し、その呼び出しが返す起こしを届ける。
     Resume { wake: i64 },
-    /// driverの操作を待っていたタスクを、`wake`と記録の番号`op`で再開する。項の語は継続である。
+    /// driverの操作を待っていたタスクを、`wake`と記録の番号`op`で再開する。項の語は継続である。`wake`は`Resume`と同じ
+    /// く`Registry::resumed`に渡し、その呼び出しが返す起こしを届ける。
     ResumeIo { wake: i64, op: i64 },
 }
 

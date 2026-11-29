@@ -84,7 +84,9 @@ impl<'e, P> Env<'e, P> {
 /// 返す前に、仕事のIDの下で参照を1つ持つ語を渡して`WorkerCore::set_end`を1回呼び、その後はその参照を持たない。
 /// `Done::Join`の仕事の項が`WorkerCore::set_end`で置く終わりは、そのworkerの`Ctx`の上で`Heap::share`の`# Safety`を満
 /// たし、`Ctx::heap_mut`の`# Safety`が`share`から外すどのオブジェクトにも届かない。ループは項を閉じるとき、それを仕事
-/// のIDへ`share`する。ほかの項は`set_end`を呼ばない。
+/// のIDへ`share`する。ほかの項は`set_end`を呼ばない。`with`は、panicが`with`か`enter`から巻き戻った後と、`enter`が
+/// `Halt::Panicked`を返した後にもまた呼ばれうる。そのときスケジューラの閉包は核だけを読み書きする。ループの外で`Ctx`を
+/// 借りる閉包は片付けのものだけで、それは`Ok`を返したループの後にだけ動く。
 pub trait Exec {
     type M: Mode;
     type P: Policy;
@@ -124,7 +126,8 @@ pub trait Exec {
 /// 呼ぶスレッドのヒープを最後にする (docs/spec/runtime.mdの「runの終わり」)。
 pub trait Workers: Sync {
     type Exec: Exec;
-    /// workerのスレッドが終わるときに残すもの。切り離した`Ctx`である。`Send`で、核を持たない。
+    /// workerのスレッドが終わるときに残すもの。切り離した`Ctx`である。`Send`で、核を持たない。`Outcome`は、どのヒープが
+    /// 操作の途中かもしれないかを言わない。factoryは、`run`が返したものを自分の`Retired`に持つ。
     type Retired: Send;
 
     /// `place`のworkerの方針。そのworkerのスレッドで作る。

@@ -2,6 +2,7 @@
 //! ある。
 
 use std::mem;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar};
 
@@ -18,6 +19,8 @@ use crate::rank::{self, Held, Ranked};
 /// runが止まった理由と、それを最初に記録したworker。
 #[derive(Debug, PartialEq, Eq)]
 pub struct Stopped {
+    /// workerの番号で、`WorkerCore::index`が返すものである。worker `k`では`k`、メインのworkerではNである。これから自分
+    /// の`Retired`を見つける必要のあるfactoryは、その番号を`Retired`に持つ。
     pub worker: u32,
     pub cause: Cause,
 }
@@ -69,7 +72,9 @@ pub(crate) struct Run {
     shared: Arc<Shared>,
     /// 最初に記録した止まりが勝つ。
     stop: Ranked<Option<Stopped>>,
-    /// workerごとの、そのworkerが止まりを記録したか。記録したworkerのループだけが、これを止める事実として読む。
+    /// workerごとの、そのworkerが止まりを記録したか。記録したworkerのループだけが、これを止める事実として読む。立てるの
+    /// はworker自身と、動いていないworker (そのスレッドが始まる前か、joinした後) では呼ぶスレッド、メインのworkerでは、
+    /// 鳴らしたときに`Park`のwakerがpanicしたスレッドである。
     recorded: Box<[AtomicBool]>,
     /// workerごとの、その最後の取り出しが動くはずの知らせに会ったか (`Run::last_pass`)。
     left: Box<[AtomicBool]>,
@@ -361,13 +366,18 @@ impl Run {
 
     /// 区間が眠った形を終えた後に、worker `t`を鳴らす。その欄の条件変数と、メインのworkerではその`Park`のwakerである。
     /// wakerはrunのlockを取らず、塞がないので、登録表の下で鳴らしてよい (docs/spec/runtime.mdの「メインのworkerの待
-    /// ち」)。
+    /// ち」)。wakerのpanicはここで捕まえ、メインのworkerに`RunFault::Park`として記録し、鳴らしたworkerはそのまま進む。
+    /// 記録が取るのは止まりの記録の順位2のlockだけで、`ring`を呼ぶ所はここで順位2のlockを持たない。
     fn ring(&self, t: usize) {
         self.slots[t].ring.notify_all();
         if self.main == Some(t as u32)
             && let Some(waker) = &self.main_waker
+            && !rung(|| waker.wake())
         {
-            waker.wake();
+            self.record(
+                t as u32,
+                Cause::Fault(RunFault::Park("the park's waker panicked".to_string())),
+            );
         }
     }
 
@@ -669,6 +679,20 @@ impl Ring {
             Ring::Joiner
         } else {
             Ring::None
+        }
+    }
+}
+
+/// `wake`を動かし、panicせずに戻ったかを返す。panicのpayloadは自分のcatchの下で落とし、その2度目のpanicのpayloadは
+/// 忘れる。
+fn rung(wake: impl FnOnce()) -> bool {
+    match panic::catch_unwind(AssertUnwindSafe(wake)) {
+        Ok(()) => true,
+        Err(payload) => {
+            if let Err(again) = panic::catch_unwind(AssertUnwindSafe(|| drop(payload))) {
+                mem::forget(again);
+            }
+            false
         }
     }
 }

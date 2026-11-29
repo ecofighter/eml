@@ -11,7 +11,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, ThreadId};
 use std::time::Duration;
 
-use eml_rt::{Checked, Ctx, IoWaker, Word};
+use eml_rt::{Checked, Control, Ctx, IoWaker, Word};
 use eml_sched::cells::{CellRef, WOKE};
 use eml_sched::core::WorkerCore;
 use eml_sched::error::RunFault;
@@ -929,6 +929,79 @@ fn the_end_of_the_run_rings_the_parks_waker() {
     let scripts = many(2, Hook::record(), &enter);
     let outcome = separate(&scripts, &control(1), Some(bell_park(asleep.clone())));
     assert_eq!(outcome.stop, None);
+}
+
+/// テストが構えた後、初めて鳴らされたときにpanicするwaker。
+#[derive(Default)]
+struct Tripwire {
+    armed: AtomicBool,
+}
+
+impl IoWaker for Tripwire {
+    fn wake(&self) {
+        if self.armed.swap(false, Ordering::SeqCst) {
+            panic!("the toolkit's waker failed");
+        }
+    }
+}
+
+/// 眠っているメインのworkerに置いた固定したタスクが`Park`のwakerを鳴らし、wakerがpanicすると、そのpanicは鳴らした所で
+/// 捕まえ、メインのworkerに記録する。鳴らしたworkerはそのまま進み、runはENDで終わる。
+#[test]
+fn a_waker_that_panics_when_rung_is_recorded_and_the_ringer_goes_on() {
+    let asleep = Arc::new(Latch::default());
+    let tripwire = Arc::new(Tripwire::default());
+    let factory = {
+        let asleep = asleep.clone();
+        let first = AtomicBool::new(true);
+        let waker: Arc<dyn IoWaker> = tripwire.clone();
+        park_with(
+            move |pending| match pending.run() {
+                Progress::Wait(_) => {
+                    if first.swap(false, Ordering::SeqCst) {
+                        asleep.open();
+                    }
+                    pending.default_wait()
+                }
+                Progress::Stopping | Progress::Busy => Ok(()),
+            },
+            Some(waker),
+        )
+    };
+    let went_on = AtomicBool::new(false);
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                asleep.wait();
+                tripwire.armed.store(true, Ordering::SeqCst);
+                let root = open_root(core);
+                spawn_placed(core, ctx, root, true);
+                went_on.store(true, Ordering::SeqCst);
+            }
+            Item::Entry(entry) => {
+                started(core, entry.cell);
+                finish(core, ctx, entry.cell);
+            }
+            Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is listed"),
+        }
+        Ok(())
+    };
+    let control = control(1);
+    let scripts = many(2, Hook::record(), &enter);
+    let outcome = separate(&scripts, &control, Some(factory));
+    assert!(went_on.load(Ordering::SeqCst));
+    assert_eq!(
+        outcome.stop,
+        Some(Stopped {
+            worker: 1,
+            cause: Cause::Fault(RunFault::Park("the park's waker panicked".to_string())),
+        })
+    );
+    assert_eq!(outcome.retired.len(), 2);
+    for k in 0..2 {
+        assert_eq!(control.worker_bits(k) & Control::END, 0, "worker {k}");
+    }
 }
 
 /// 何も起きていないのにまた`run`を呼ぶ`Park`は、メインのworkerを眠らせたままにする。2回目の`run`は`Wait`と答え、メイン

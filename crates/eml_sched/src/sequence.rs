@@ -133,11 +133,16 @@ pub unsafe fn run<W: Workers>(workers: &W, start: Start<'_>) -> Outcome<W::Retir
     let control = &config.control;
     let n = control.limits().workers;
     let merged = config.seat == Seat::Merged;
+    // `Workers::session`と`Workers::stack`も`run`の外のfactoryのコードなので、そのpanicは準備のpanicと同じように
+    // 中止する
+    let session = match catch(|| workers.session()) {
+        Some(session) => session,
+        None => set_up_panicked(),
+    };
     // 生き残るヒープの物体がほかのworkerのページにあると、後の回復がほかのヒープのページを読むことになる
-    if workers.session() && !(n == 1 && merged) {
+    if session && !(n == 1 && merged) {
         return refused("a session run has one worker");
     }
-    // `Workers::stack`も`run`の外のfactoryのコードなので、そのpanicは準備のpanicと同じように中止する
     let first = usize::from(merged);
     let stacks = match catch(|| {
         (first..n)
@@ -378,19 +383,25 @@ unsafe fn own_worker<'s, W: Workers>(
     let k = shell.slot(place);
     // SAFETY: `this`はfactoryが`run`に渡すポインタで (SM-9)、`run`の`# Safety`が成り立つ。
     let run = |this| unsafe { callback(shell, k, this, joins, parking) };
-    let core = || {
-        WorkerCore::new(
-            k,
-            workers.policy(place),
-            shell.control.clone(),
-            shell.run.clone(),
-            shell.signs.clone(),
-        )
-    };
     match catch(|| {
         // SAFETY: `run`の`# Safety`による (SM-9)。ここはworker `k`のスレッドで、`sequence::run`はfactoryを1回呼ぶ。
         ManuallyDrop::new(unsafe {
-            workers.on_worker(Env::new(place, shell.control, owners, host, core()), run)
+            workers.on_worker(
+                Env::new(
+                    place,
+                    shell.control,
+                    owners,
+                    host,
+                    WorkerCore::new(
+                        k,
+                        workers.policy(place),
+                        shell.control.clone(),
+                        shell.run.clone(),
+                        shell.signs.clone(),
+                    ),
+                ),
+                run,
+            )
         })
     }) {
         Some(retired) => retired,

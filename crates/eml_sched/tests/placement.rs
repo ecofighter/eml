@@ -6,6 +6,7 @@ use crate::scan::{
 };
 
 const RUNTIME: &str = "docs/spec/runtime.md";
+const ARCHITECTURE: &str = "docs/implementation/architecture.md";
 
 fn code_of(sources: &[Source], path: &str) -> String {
     sources
@@ -1214,4 +1215,143 @@ fn every_worker_records_a_panic_of_its_end() {
         recorded < joined,
         "the record comes before the joins ({RUNTIME})"
     );
+}
+
+/// `run`の外で動くfactoryのコード (`Workers::session`、`Workers::stack`、`Workers::policy`) は、`None`の腕が中止する
+/// `catch`の閉包の中でだけ呼ぶので、そこでのpanicは準備のpanicと同じくプロセスを終える (docs/spec/runtime.mdの
+/// 「panic」)。
+#[test]
+fn the_factorys_calls_outside_run_are_caught() {
+    let files = new_files();
+    // 受け手の名前によらず、factoryのどの束縛を通した呼び出しも見る
+    for call in [".session(", ".stack(", ".policy("] {
+        let mut sites = 0;
+        for path in ["sequence.rs", "sequence/main_worker.rs"] {
+            let code = code_of(&files, path);
+            for (at, _) in code.match_indices(call) {
+                sites += 1;
+                assert!(
+                    under_aborting_catch(&code, at),
+                    "{path} calls {call} outside a catch that aborts ({RUNTIME})"
+                );
+            }
+        }
+        assert!(sites > 0, "sequence.rs calls {call}");
+    }
+    // 走査そのものの確かめ
+    let code = concat!(
+        "fn f(){if workers.session()&&x{}",
+        "let s=match catch(||workers.stack(p)){Some(s)=>s,None=>set_up_panicked(),};",
+        "let t=match catch(||{catch(||workers.policy(p))}){Some(t)=>t,None=>set_up_panicked(),};",
+        "let u=match catch(||workers.stack(q)){Some(u)=>u,None=>0,};}",
+    );
+    let at = |call: &str| code.find(call).unwrap();
+    assert!(!under_aborting_catch(code, at("workers.session(")));
+    assert!(under_aborting_catch(code, at("workers.stack(p")));
+    assert!(!under_aborting_catch(code, at("workers.policy(")));
+    assert!(!under_aborting_catch(code, at("workers.stack(q")));
+}
+
+/// `at`のコードが、それを囲む最も内側の`catch`の閉包の中にあり、その`catch`を`match`が読み、その`None`の腕が
+/// `set_up_panicked()`であるか。
+fn under_aborting_catch(code: &str, at: usize) -> bool {
+    let innermost = code
+        .match_indices("catch(")
+        .filter(|&(start, _)| !code[..start].chars().next_back().is_some_and(is_ident))
+        .map(|(start, pattern)| (start, start + pattern.len() - 1))
+        .filter(|&(_, open)| open < at && at < open + closing(&code[open..]))
+        .max_by_key(|&(start, _)| start);
+    let Some((start, open)) = innermost else {
+        return false;
+    };
+    let arms = &code[open + closing(&code[open..])..];
+    code[..start].ends_with("match ")
+        && arms.starts_with('{')
+        && arms[..closing(arms)].contains("None=>set_up_panicked()")
+}
+
+/// ループの外で、`Exec::with`に渡す閉包のうち`Ctx`を束縛するのは片付けのものだけで、それは`Ok`を返したループの後に
+/// だけ動く。`sequence.rs`と`sequence/main_worker.rs`のほかの閉包はどれも、`with`か`enter`から巻き戻ったpanicの後に
+/// 動きうるので、核だけを読み書きする (docs/spec/runtime.mdの「信頼の一覧」のSM-5)。
+#[test]
+fn only_the_sweep_borrows_the_ctx_outside_the_loop() {
+    let files = new_files();
+    let mut withs = Vec::new();
+    for path in ["sequence.rs", "sequence/main_worker.rs"] {
+        let code = code_of(&files, path);
+        for (at, pattern) in code.match_indices("E::with(") {
+            let open = at + pattern.len() - 1;
+            withs.push((path, code[open..open + closing(&code[open..])].to_string()));
+        }
+    }
+    assert!(withs.len() >= 2);
+    // `<E as Exec>::with(`のような別の綴りの`with`の呼び出しも見落とさない
+    for path in ["sequence.rs", "sequence/main_worker.rs"] {
+        let code = code_of(&files, path);
+        assert_eq!(
+            count(&code, "::with(", false),
+            count(&code, "E::with(", false),
+            "{path} calls with in another spelling ({RUNTIME})"
+        );
+    }
+    let borrowing: Vec<_> = withs.iter().filter(|(_, call)| binds_ctx(call)).collect();
+    assert_eq!(
+        borrowing.len(),
+        1,
+        "{borrowing:?} borrow the Ctx outside the loop ({RUNTIME})"
+    );
+    let (path, call) = borrowing[0];
+    assert_eq!(*path, "sequence.rs");
+    assert!(
+        call.contains("cells::sweep_all("),
+        "{call} borrows the Ctx outside the loop and is not the sweep ({RUNTIME})"
+    );
+    // 走査そのものの確かめ
+    assert!(binds_ctx("(this,|core,ctx|f(core,ctx))"));
+    assert!(binds_ctx("(this,|core,_ctx|core.ready_len())"));
+    assert!(!binds_ctx("(this,|core,_|core.ready_len())"));
+}
+
+/// `with`の呼び出し`call`の閉包が、2つ目の引数を束縛するか。
+fn binds_ctx(call: &str) -> bool {
+    let params = call.split('|').nth(1).expect("with takes a closure");
+    params
+        .split(',')
+        .nth(1)
+        .is_some_and(|ctx| ctx.trim() != "_")
+}
+
+/// 安全な関数 (`WorkerCore::set_end`、`WorkerCore::schedule`) で核に置いた語を取り出すのは、ループだけである。
+/// `take_end`と`take_ready`は`pub(crate)`で、それぞれ`sequence::run`の下の`drive.rs`の`unsafe fn` (`deliver`と
+/// `perform`) の中で1回だけ呼ぶ (docs/implementation/architecture.mdの「公開の面と`unsafe`」)。
+#[test]
+fn a_stored_word_leaves_the_core_only_under_the_loop() {
+    let sources = sources("eml_sched");
+    let core = code_of(&sources, "core.rs");
+    let drive = code_of(&sources, "drive.rs");
+    for (taker, function) in [("take_end", "deliver"), ("take_ready", "perform")] {
+        assert_eq!(
+            count(&core, &format!("pub(crate)fn {taker}("), false),
+            1,
+            "{taker} is pub(crate) ({ARCHITECTURE})"
+        );
+        // 呼び出しの形によらず名前を数える。定義と、ループの中の1つの呼び出しである
+        let named: usize = sources
+            .iter()
+            .map(|source| count(&source.code, taker, true))
+            .sum();
+        assert_eq!(
+            named, 2,
+            "{taker} is named outside its definition and the loop ({ARCHITECTURE})"
+        );
+        assert_eq!(
+            count(body_of(&drive, function), taker, true),
+            1,
+            "{taker} is called outside {function} ({ARCHITECTURE})"
+        );
+        assert!(
+            drive.contains(&format!("unsafe fn {function}<")),
+            "{function} is not an unsafe fn ({ARCHITECTURE})"
+        );
+    }
 }

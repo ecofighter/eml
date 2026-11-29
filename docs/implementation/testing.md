@@ -365,7 +365,7 @@ cargo test -p eml_steps --release --test integration -- --ignored explore::long_
 
 `eml_sched`のテストは、`cells.rs`と`rank.rs`の単体テストと、`tests/`の結合テストである。スケジューラのテストは、項がRustの閉包であるエンジン`Script`と`Scripts`を通してスケジューラを動かすので、エンジンのcrateを要らない ([スケジューラ](../spec/runtime.md)の「範囲」)。`tests/imports.rs`は、`cells.rs`が`std`と`eml_rt`だけをimportするように保つ。ネイティブのコードが同じ核をエントリから呼べるようにするためである ([VM](../spec/vm.md)の「`Async` のタスク」)。
 
-- `tests/placement.rs`、`tests/layers.rs`、`tests/trust.rs`は、crateのソースのファイルを読んで規則を確かめる。[スケジューラ](../spec/runtime.md)の置き場所の規則 (呼ぶ側の規則では`eml_nrt`のソースも読む)、[アーキテクチャ](architecture.md)の「`eml_sched`の内部」のimportの辺、`unsafe`を持ってよいファイルである。`crates/eml_cli/tests/surface.rs`はtraitのメソッドを読まないので、`Exec`と`Workers`のメソッドの`# Safety`は`trust.rs`が固定する
+- `tests/placement.rs`、`tests/layers.rs`、`tests/trust.rs`は、crateのソースのファイルを読んで規則を確かめる。[スケジューラ](../spec/runtime.md)の置き場所の規則 (呼ぶ側の規則では`eml_nrt`のソースも読む)、[アーキテクチャ](architecture.md)の「`eml_sched`の内部」のimportの辺、`unsafe`を持ってよいファイルである。[アーキテクチャ](architecture.md)の「公開の面と`unsafe`」の、`eml_sched`のどの安全な関数も置いた語を核から取り出さないという規則も確かめる。`crates/eml_cli/tests/surface.rs`はtraitのメソッドを読まないので、`Exec`と`Workers`のメソッドの`# Safety`は`trust.rs`が固定する
 - この3つの走査器`tests/scan.rs`は、わざと`crates/eml_native/tests/placement.rs`の走査器の2つ目の写しにしてある。共有の補助を置くと、このcrateのMiriのビルドにコンパイラを引き込むからである
 - `rank::tests`のうち表明のpanicを待つテストは、`#[cfg_attr(not(debug_assertions), ignore = "debug-build assertion")]`を付ける。リリースのビルドにはその表明がないからである。CIは`eml_sched`のテストをreleaseで流さないので、このテストは「CI」が挙げる`#[ignore]`の行に入らない
 - `eml_vm`と`eml_rows`の単体テストが使う`cells.rs`のテストの道具は、`cfg(any(test, feature = "testing"))`の下で組む。`testing`を有効にするのは`eml_vm`と`eml_rows`のdev-dependencyだけである ([アーキテクチャ](architecture.md)の「crate の依存関係」)

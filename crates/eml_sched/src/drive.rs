@@ -316,6 +316,16 @@ unsafe fn run_item<E: Exec>(
         Ok(()) => {
             let close_item = |core: &mut WorkerCore<E::P>, ctx: &mut Ctx<E::M>| {
                 close(core, ctx, home);
+                // 項を閉じるときまだ自分の一覧にあるjoinの仕事は、項がjoinしなかったforkである。それでも終わりは渡す
+                // (docs/spec/runtime.mdの「`par`のforkとjoin」)。
+                if fork::unjoined(core) {
+                    core.run().record(
+                        k,
+                        Cause::Fault(RunFault::Internal(
+                            "an item returns with a fork it did not join",
+                        )),
+                    );
+                }
                 // SAFETY: SM-5による。`ctx`は`with`が貸したもので、`Done::Join`の項の終わりはその上で`Heap::share`の
                 // `# Safety`を満たす。
                 let delivered = unsafe { deliver(core, ctx, done.map(|done| (done, id, serial))) };

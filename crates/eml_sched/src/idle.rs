@@ -112,6 +112,8 @@ pub(crate) fn idle<P: Policy>(core: &mut WorkerCore<P>, scope: Option<CellRef>) 
                         k,
                         Cause::Fault(RunFault::Internal("the loop is idle without a root scope")),
                     );
+                    // カーネルの`Delist`と`DecSleepers`はわざと飛ばす。ここで止まりを記録したか読んだので、
+                    // ループは次の手順で出て、`Run::leave`が眠った形を終える
                     break Verdict::Again;
                 };
                 match judge(core, &run, scope) {
@@ -120,6 +122,7 @@ pub(crate) fn idle<P: Policy>(core: &mut WorkerCore<P>, scope: Option<CellRef>) 
                         closed = true;
                         seen.other = true;
                     }
+                    // 根のスコープのない所と同じく、カーネルの`Delist`と`DecSleepers`はわざと飛ばす
                     Ended::Leave => break Verdict::Again,
                 }
             }
@@ -139,6 +142,7 @@ pub(crate) fn idle<P: Policy>(core: &mut WorkerCore<P>, scope: Option<CellRef>) 
                         "the idle kernel asked for a publish outside one",
                     )),
                 );
+                // 根のスコープのない所と同じく、カーネルの`Delist`と`DecSleepers`はわざと飛ばす
                 break Verdict::Again;
             }
         }

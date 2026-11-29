@@ -455,14 +455,15 @@ fn end_is_cleared_once_on_every_path() {
     }
 }
 
-/// 開いた一覧に仕事を残した成功したrunは、内部の誤りで終わる。`main`は、どのworkerも取らない右の子をforkし、joinせず
-/// に戻る。
+/// 開いた一覧に仕事を残した成功したrunは、内部の誤りで終わる。`main`は、根のスコープを置かずにタスクを始め (その始まり
+/// はworker 0の準備のできた列に残る)、そのタスクのために`compute`の仕事を出して戻る。
 #[test]
 fn an_open_list_left_at_a_successful_end_is_an_error() {
     let scripts = one(|core, ctx, item| {
         if item == Item::Root(Root::Main) {
-            // SAFETY: このファイルの頭の約束による。閉包は即値である。
-            unsafe { fork::fork(core, ctx, Word::UNIT, 0) }.unwrap();
+            let scope = core.shared().lock().open_root().unwrap();
+            let task = spawn(core, ctx, scope);
+            submit(core, ctx, task, Word::UNIT);
         }
         Ok(())
     });

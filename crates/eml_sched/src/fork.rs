@@ -58,6 +58,13 @@ pub fn take_own<P: Policy>(core: &mut WorkerCore<P>, serial: u64) -> Result<Opti
     })
 }
 
+/// このworkerの自分の一覧にまだjoinの仕事があるか。その欄の1つの区間で読む。項は戻る前に自分のしたforkをどれもjoinす
+/// るので、項の間にはjoinの仕事は載っていない (docs/spec/runtime.mdの「`par`のforkとjoin」)。
+pub(crate) fn unjoined<P: Policy>(core: &WorkerCore<P>) -> bool {
+    core.run()
+        .list(core.index(), |open| open.newest_join().is_some())
+}
+
 /// 通し番号`serial`の取られた右の子が値を送るまで待ってそれを返すか、`NOTICE`のほかの止めるビットが立つまで待ってその止
 /// まりを返す。待ちは何も動かさず、driverを見ない。workerは`running`に数えられたままである (docs/spec/runtime.mdの「
 /// `par`のforkとjoin」)。
