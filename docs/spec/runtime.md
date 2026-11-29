@@ -43,7 +43,7 @@ workerはループの始めに、自分のIDを1回だけ読む。ヒープの�
 ループの手順は次のとおりである。
 
 - `Stop`: workerの止める語に止めるビット (`INTERRUPT`、`TERMINATE`、`MEMORY`、`END`のどれか。`NOTICE`は含まない) が立っているか、このworkerが止まりを記録した。項の`Halt`はすぐにループを出る。ループが続く間にこのworkerが記録したスケジューラの誤りは、次の手順であるこの手順でループを出る。止まりがまだ記録されていなければ、ループはこの手順のために読んだ語で、`INTERRUPT`、`TERMINATE`、`MEMORY`のうちこの順で最初に立っているものの`RunFault::Stopped`を記録し、戻る。ENDだけでは何も記録しない。ENDは理由にならない。立てた者が理由を記録したか、runが成功したかのどちらかだからである
-- `Root(Main)`: worker 0が`Item::Root(Root::Main)`に1回だけ入る。`main`が`WorkerCore::set_root`で根のスコープを置いていれば根は開き、置いていなければループは`main`の後で戻る。`enter`が`Err(halt)`を返すと、ループはそれを記録し (`Halt::Stopped`は`Cause::Halt`、`Halt::Panicked`は`Cause::Fault(Internal("a worker thread panicked"))`として)、同じ`halt`を返す。どの項でも同じである
+- `Root(Main)`: worker 0が`Item::Root(Root::Main)`に1回だけ入る。`main`が`WorkerCore::set_root`で根のスコープを置いていれば根は開き、置いていなければループは`main`の後で戻る。`enter`が`Err(halt)`を返すと、ループはどの`Halt`でも`Cause::Halt`を記録し、同じ`halt`を返す。どの項でも同じである。`enter`が`Halt`を返すとき、エンジンはその誤りをそのworkerの`Retired`のために持つ
 - `Root(Result)`: 判定が根のスコープの閉じたことを読んだ後、worker 0が`Item::Root(Root::Result)`に1回だけ入り、その後でループは戻る
 - `Inbox`: 通りが終わり、源を見た後で、受け箱に知らせがあるか、知らせを集めるよう求められているか、前の`Inbox`の後に項を動かしていてmailに項があるか、準備のできた列が空でないか、何も取らなかった最後の`Detached`の後にセルの仕事を積んだ。workerは`NOTICE`を下ろし、受け箱の知らせを取って届いた順に1つの登録表の区間で処理し、自分が取ってよいmailの項を処理し (`cells::drain`)、それらが再開するタスクを準備のできた列に積み、そのときの列の項の数だけを動かす通りを始める。受け箱の`Joined`の知らせは内部の誤りである (「`par`のforkとjoin」)。この手順は、源を見たことの3つの事実を消す
 - `Ready`: 通りに項が残っている。workerは準備のできた列の頭の項を取り、動かす。通りの間に積んだ項は、次の通りで動く
@@ -182,13 +182,13 @@ runは、runのどのスレッドも始まる前に呼ぶスレッドで、`RunC
 
 runの登録表 (`cells::Shared`) とそのmailは、runの中にある。登録表を片付けるのは成功したrunだけである (「runの終わり」)。runが終わると、登録表とすべての`WorkerCore`を落とし、それらにまだ残る語には触れない。
 
-記録するのは`Stopped { worker, cause }`である。`cause`は、エンジンがそのworkerの`Retired`に誤りを持つときは`Cause::Halt`、スケジューラ自身の理由のときは`Cause::Fault(RunFault)`である。最初に書いたものが勝つ。
+記録するのは`Stopped { worker, cause }`である。`cause`は、エンジンの`enter`が`Halt` (`Stopped`か`Panicked`) を返したときは`Cause::Halt`で、誤りはそのworkerの`Retired`にある。スケジューラ自身の理由のときは`Cause::Fault(RunFault)`である。最初に書いたものが勝つ。
 
 ### panic
 
 ほかのworkerがまだ動きうる間は、どの巻き戻しも`Ctx`もヒープも落とさない。ほかのスレッドが共有の物体を持っているヒープは落としてはならないからである ([オブジェクトモデル](object-model.md)の「`share`」)。そのため次のようにする。
 
-- `Halt`は、受け取る側が何をしてよいかで定める。`Stopped`は、workerが止まり、そのヒープが操作の間にあることを表す。`Panicked`は、workerが止まり、そのヒープが操作の途中にあるかもしれないことを表す。受け取る側はそのヒープを切り離し、その中の何もたどらず、確かめない。`Exec::enter`はどちらを返してもよく、エントリがRustのpanicを捕まえたエンジンは`Panicked`を返す。ループはそれを変えずに渡す。3つ目の変種はない
+- `Halt`は、受け取る側が何をしてよいかで定める。`Stopped`は、workerが止まり、そのヒープが操作の間にあることを表す。`Panicked`は、workerが止まり、そのヒープが操作の途中にあるかもしれないことを表す。受け取る側はそのヒープを切り離し、その中の何もたどらず、確かめない。`Exec::enter`はどちらを返してもよく、エントリがRustのpanicを捕まえたエンジンは`Panicked`を返す。ループはそれを変えずに渡し、エンジンが誤りを持つので`Cause::Halt`として記録する。3つ目の変種はない
 - runのcallbackは、すべての文がcatchの下にある1つの関数である。始まりの柵とループ、ループの終わり、最後の取り出し、呼ぶスレッドではjoinと`finish`がそれぞれ自分のcatchの下で動くので、そのどれかのpanicは`Internal("a worker thread panicked")`として記録され、後のものもそのまま動く。そのときcallbackは`Err(Halt::Panicked)`をfactoryに返す
 - `Err(Halt::Panicked)`のとき、factoryは`Ctx`を切り離して包むだけで、それでも`Retired`を返す。`Outcome.retired`はすべてのworkerを持ち、panicしたworkerのヒープをどうするかは、runの後に呼ぶ側が決める
 - `Ctx`を切り離すとは、それをどのスレッドのエンジンの状態からも外し、落とさずに`Retired`に入れることである。切り離した`Ctx`を落とすか、たどるか、回復するかは、runの後に呼ぶ側が決める。エンジンのエントリがヒープの操作の途中でpanicしうるときは、`Halt`が`Panicked`だったworkerについて、呼ぶ側はそのどれもしない。`Scripts`の項は閉包なので、`Halt::Panicked`の後のヒープが操作の途中にあるのは、閉包が操作の途中でpanicしたときだけである。そうしない閉包のテストは、戻ってきた`Ctx`を落としてよい

@@ -16,7 +16,7 @@ use crate::idle::{self, Verdict};
 use crate::job::{Done, Item, Root};
 use crate::policy::{Point, Policy};
 use crate::rank;
-use crate::run::{Cause, JOB_TAG, NO_CELL, PANICKED, Phase, STOP_BITS};
+use crate::run::{Cause, JOB_TAG, NO_CELL, Phase, STOP_BITS};
 
 /// ループが自分で持つ事実。どれも、ループが行った手順だけが書く。
 struct Pass {
@@ -284,9 +284,9 @@ fn leave_on_halt(result: Result<(), Halt>) -> Flow {
     }
 }
 
-/// 項を開き、`enter`で動かし、閉じる。`enter`の`Halt`は記録して返す。`Halt::Stopped`の後はworkerのIDに戻るだけで、
-/// `Halt::Panicked`の後は`Ctx`に触れない。`current`は項のフックの値である。
-/// `serial`は取った仕事の通し番号で、閉じるために`enter`をまたいで持つ。
+/// 項を開き、`enter`で動かし、閉じる。`enter`の`Halt`は、どちらの変種でも`Cause::Halt`として記録して返す。
+/// `Halt::Stopped`の後はworkerのIDに戻るだけで、`Halt::Panicked`の後は`Ctx`に触れない。`current`は項のフックの値
+/// である。`serial`は取った仕事の通し番号で、閉じるために`enter`をまたいで持つ。
 ///
 /// # Safety
 /// `drive`と同じ。
@@ -337,10 +337,6 @@ unsafe fn run_item<E: Exec>(
             unsafe { E::with(this, close_item) }
         }
         Err(halt) => {
-            let cause = match halt {
-                Halt::Stopped => Cause::Halt,
-                Halt::Panicked => PANICKED,
-            };
             // SAFETY: `drive`の`# Safety`による (SM-5)。`Halt::Panicked`の後は核にだけ触れる。`Halt::Stopped`の後は
             // ヒープが操作の間にあるので (SM-5)、`Ctx`の不変条件が成り立つ。入れる語は即値である。`evv`が`()`なら、
             // 切り替えた文脈が求めるのはyieldの語だけで、それは不変条件がもう満たしており、どれもworkerを読まない。
@@ -350,7 +346,7 @@ unsafe fn run_item<E: Exec>(
             unsafe {
                 E::with(this, |core, ctx| {
                     core.signs().set_current(k, NO_CELL);
-                    core.run().record(k, cause);
+                    core.run().record(k, Cause::Halt);
                     if halt == Halt::Stopped {
                         let _abandoned = ctx.switch_task(Word::UNIT, home, 0);
                     }

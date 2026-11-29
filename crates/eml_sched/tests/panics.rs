@@ -86,7 +86,13 @@ fn a_panicked_halt_from_enter_is_passed_to_the_factory() {
         seen: Mutex::new(Vec::new()),
     };
     let outcome = run(&scripts, &control(1));
-    assert_eq!(outcome.stop, panicked());
+    assert_eq!(
+        outcome.stop,
+        Some(Stopped {
+            worker: 0,
+            cause: Cause::Halt,
+        })
+    );
     assert_eq!(*scripts.seen.lock().unwrap(), [Err(Halt::Panicked)]);
     assert_eq!(outcome.retired.len(), 1);
 }
@@ -111,7 +117,13 @@ fn a_panicked_halt_inside_a_task_leaves_the_ctx_under_the_tasks_id() {
         Ok(())
     });
     let outcome = run(&scripts, &control(1));
-    assert_eq!(outcome.stop, panicked());
+    assert_eq!(
+        outcome.stop,
+        Some(Stopped {
+            worker: 0,
+            cause: Cause::Halt,
+        })
+    );
     let ctx = outcome.retired.into_iter().next().unwrap().retired.unwrap();
     assert_eq!(Some(ctx.heap().worker()), *task.lock().unwrap());
 }

@@ -87,6 +87,9 @@ impl<'e, P> Env<'e, P> {
 /// のIDへ`share`する。ほかの項は`set_end`を呼ばない。`with`は、panicが`with`か`enter`から巻き戻った後と、`enter`が
 /// `Halt::Panicked`を返した後にもまた呼ばれうる。そのときスケジューラの閉包は核だけを読み書きする。ループの外で`Ctx`を
 /// 借りる閉包は片付けのものだけで、それは`Ok`を返したループの後にだけ動く。
+///
+/// `enter`が`Halt`を返すとき、エンジンはその誤りをそのworkerの`Retired`のために持ち、runは`Cause::Halt`だけを記録する。
+/// これは振る舞いの務めで、上の安全の約束の一部ではない。
 pub trait Exec {
     type M: Mode;
     type P: Policy;

@@ -27,7 +27,7 @@ pub struct Stopped {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Cause {
-    /// エンジンが`Halt::Stopped`を知らせた。誤りはそのworkerの`Retired`が持つ。
+    /// エンジンの`enter`が`Halt` (`Stopped`か`Panicked`) を返した。誤りはそのworkerの`Retired`にある。
     Halt,
     /// スケジューラ自身の理由。
     Fault(RunFault),
@@ -37,7 +37,8 @@ pub enum Cause {
 pub(crate) const STOP_BITS: u32 =
     Control::INTERRUPT | Control::TERMINATE | Control::MEMORY | Control::END;
 
-/// ループがpanicしたworkerが記録するもの。ループとrunのcallbackの両方が書く。
+/// スケジューラ自身が捕まえた巻き戻しについて記録するものと、記録を読めなかったrunの止まり。使うのはrunの手順だけで、
+/// `enter`が返した`Halt`は`Cause::Halt`として記録する。
 pub(crate) const PANICKED: Cause = Cause::Fault(RunFault::Internal("a worker thread panicked"));
 
 // runのworkerのスレッドは`Run`を分け合い、知らせはその間を移る
