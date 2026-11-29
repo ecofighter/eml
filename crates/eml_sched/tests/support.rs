@@ -10,14 +10,18 @@
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
-use eml_rt::{Buffering, Checked, Control, Ctx, HostRef, Limits, Mode, Owners, StdHost, Word};
+use eml_rt::{
+    Buffering, Checked, Control, Ctx, HostRef, IoWaker, Limits, Mode, Owners, StdHost, Word,
+};
 use eml_sched::cells::{self, CellRef, Outcome as Finish};
-use eml_sched::config::RunConfig;
+use eml_sched::config::{RunConfig, Seat};
 use eml_sched::core::WorkerCore;
 use eml_sched::exec::{Halt, Workers};
 use eml_sched::fork;
 use eml_sched::job::Item;
+use eml_sched::park::{Park, ParkFactory, Pending, Progress};
 use eml_sched::policy::{InOrder, Point, Policy};
 use eml_sched::script::Scripts;
 use eml_sched::sequence::{self, Outcome, Start};
@@ -63,6 +67,81 @@ pub fn run_with<W: Workers>(
                 config: &config,
             },
         )
+    }
+}
+
+/// 新しい所有者の表で、分かれた席のrunを動かす。worker 0..N-1は`Scripts`の最初のN個の閉包で項を動かし、メインのworkerは
+/// 最後の閉包で動かす。`park`はメインのworkerの`Park`を作り、`None`なら`DefaultPark`である。
+pub fn separate<W: Workers>(
+    workers: &W,
+    control: &Arc<Control>,
+    park: Option<ParkFactory>,
+) -> Outcome<W::Retired> {
+    let config = RunConfig::default()
+        .with_control(control.clone())
+        .with_seat(Seat::Separate);
+    let config = match park {
+        Some(park) => config.with_main_park(park),
+        None => config,
+    };
+    // SAFETY: このファイルの頭の約束による。
+    unsafe {
+        sequence::run(
+            workers,
+            Start {
+                owners: &Owners::new(),
+                host: &host(),
+                config: &config,
+            },
+        )
+    }
+}
+
+/// `TestPark`の待ち。
+type Wait = dyn Fn(&mut dyn Pending) -> io::Result<()> + Send + Sync;
+
+/// `wait`が閉包を呼ぶ`Park`。そのwakerは`waker`である。
+pub struct TestPark {
+    wait: Arc<Wait>,
+    waker: Option<Arc<dyn IoWaker>>,
+}
+
+impl Park for TestPark {
+    fn wait(&mut self, _: Option<Duration>, pending: &mut dyn Pending) -> io::Result<()> {
+        (self.wait)(pending)
+    }
+
+    fn waker(&self) -> Option<Arc<dyn IoWaker>> {
+        self.waker.clone()
+    }
+}
+
+/// どの待ちでも`wait`を呼ぶ`Park`を作る。
+pub fn park(
+    wait: impl Fn(&mut dyn Pending) -> io::Result<()> + Send + Sync + 'static,
+) -> ParkFactory {
+    park_with(wait, None)
+}
+
+/// `park`と同じだが、`Park`のwakerは`waker`である。
+pub fn park_with(
+    wait: impl Fn(&mut dyn Pending) -> io::Result<()> + Send + Sync + 'static,
+    waker: Option<Arc<dyn IoWaker>>,
+) -> ParkFactory {
+    let wait: Arc<Wait> = Arc::new(wait);
+    Arc::new(move || {
+        Box::new(TestPark {
+            wait: wait.clone(),
+            waker: waker.clone(),
+        }) as Box<dyn Park>
+    })
+}
+
+/// メインのworkerに動かせるものを動かさせ、その後で既定の待ちで待つ`Park::wait`。
+pub fn run_then_wait(pending: &mut dyn Pending) -> io::Result<()> {
+    match pending.run() {
+        Progress::Wait(_) => pending.default_wait(),
+        Progress::Stopping | Progress::Busy => Ok(()),
     }
 }
 
@@ -239,6 +318,43 @@ pub fn spawn_on<M: Mode, P: Policy>(
 /// 始める項のタスクを動かし始めた印を付ける。
 pub fn started<P: Policy>(core: &mut WorkerCore<P>, cell: CellRef) {
     core.shared().lock().started(cell).unwrap();
+}
+
+/// `WorkerCore::next_owner`が選ぶworkerを持ち主とするタスクを`scope`で始める。`pinned`ならタスクはメインのworkerに固定する。
+/// 持ち主がこのworkerなら、始める項は準備のできた列に入る。閉包は即値である。
+pub fn spawn_placed<M: Mode, P: Policy>(
+    core: &mut WorkerCore<P>,
+    ctx: &mut Ctx<M>,
+    scope: CellRef,
+    pinned: bool,
+) -> CellRef {
+    ctx.reclaim_if_due();
+    let spawner = ctx.heap().worker();
+    let owner = core.next_owner(pinned);
+    let (cell, start) = {
+        // SAFETY: このファイルの頭の約束による。
+        let here = unsafe { core.here() };
+        // SAFETY: このファイルの頭の約束による。
+        unsafe {
+            core.shared()
+                .lock()
+                .start(ctx, &here, scope, spawner, owner, Word::UNIT, &[], pinned)
+        }
+        .unwrap()
+        .expect("the scope is open")
+    };
+    if let Some(start) = start {
+        core.schedule(start);
+    }
+    cell
+}
+
+/// タスク`task`が、継続`k`でゲート`gate`を待つ。旗が立っていれば、タスクを再開する項は準備のできた列に入る。
+pub fn wait_gate<P: Policy>(core: &mut WorkerCore<P>, task: CellRef, gate: i64, k: Word) {
+    let run = core.shared().lock().park(gate, task, k).unwrap();
+    if let Some(run) = run {
+        core.schedule(run);
+    }
 }
 
 /// タスク`cell`を`()`で終え、それが起こすタスクを準備のできた列に積む。

@@ -128,8 +128,12 @@ impl<'a, M: Mode + 'a, P: Policy + 'a> Workers for Scripts<'a, M, P> {
         mut env: Env<'_, P>,
         run: impl FnOnce(*mut Script<'a, M, P>) -> Result<(), Halt>,
     ) -> Option<Ctx<M>> {
-        let Place::Worker(k) = env.place();
-        let enter = self.scripts[k as usize].clone();
+        // メインのworkerの止める語と筋書きは、worker 0..N-1の後にある
+        let k = match env.place() {
+            Place::Worker(k) => k as usize,
+            Place::Main => env.control().limits().workers,
+        };
+        let enter = self.scripts[k].clone();
         let core = env.take_core().expect("the core is taken once");
         if let Some(lent) = &self.lent {
             // 貸す`Ctx`は1回のrunにだけ貸す。2回目のrunのfactoryは`run`を呼ばずに戻る
@@ -145,12 +149,7 @@ impl<'a, M: Mode + 'a, P: Policy + 'a> Workers for Scripts<'a, M, P> {
             return None;
         }
         // `Ctx`はそのままscriptの`ManuallyDrop`に入るので、後のpanicがそれを落とすことはない
-        let ctx = Ctx::for_worker(
-            env.control().clone(),
-            env.owners(),
-            env.host().clone(),
-            k as usize,
-        );
+        let ctx = Ctx::for_worker(env.control().clone(), env.owners(), env.host().clone(), k);
         let mut script = Script::new(core, ctx, enter);
         let _ = run(&mut script);
         let Script { core, ctx, enter } = script;

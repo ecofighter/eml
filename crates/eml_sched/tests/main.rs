@@ -1,6 +1,7 @@
 mod claims;
 mod drive;
 mod end;
+mod gates;
 mod hooks;
 mod imports;
 mod jobs;
@@ -9,6 +10,7 @@ mod panics;
 mod placement;
 mod root;
 mod scan;
+mod seat;
 mod support;
 mod trust;
 mod workers;

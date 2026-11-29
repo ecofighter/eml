@@ -1,10 +1,12 @@
 //! ほかのスレッドから読むフックの値と、方針に知らせる地点 (docs/spec/runtime.mdの「フック」)。
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 use eml_sched::job::{Item, Root};
+use eml_sched::park::Progress;
 use eml_sched::policy::{Point, Policy};
 use eml_sched::run::{NO_CELL, Phase, Signs};
 use eml_sched::script::Scripts;
@@ -13,21 +15,24 @@ use eml_steps::idle::Effect as Idle;
 use eml_steps::plan::Step;
 use eml_steps::verdict::Effect as Verdict;
 
-use crate::support::{control, finish, open_root, run, spawn, started};
+use crate::support::{
+    Hook, Latch, control, finish, many, open_root, park, run, separate, spawn, spawn_placed,
+    started,
+};
 
-/// ほかのスレッドで、渡された`Signs`のworker 0の値を読んで返す読み手。
+/// ほかのスレッドで、渡された`Signs`のworkerの値を読んで返す読み手。
 struct Reader {
-    ask: Mutex<Sender<Arc<Signs>>>,
+    ask: Mutex<Sender<(Arc<Signs>, u32)>>,
     answer: Mutex<Receiver<(u64, Phase)>>,
 }
 
 impl Reader {
     fn start() -> (Reader, thread::JoinHandle<()>) {
-        let (ask, asked) = channel::<Arc<Signs>>();
+        let (ask, asked) = channel::<(Arc<Signs>, u32)>();
         let (answered, answer) = channel();
         let reader = thread::spawn(move || {
-            for signs in asked {
-                answered.send((signs.current(0), signs.phase(0))).unwrap();
+            for (signs, k) in asked {
+                answered.send((signs.current(k), signs.phase(k))).unwrap();
             }
         });
         let reader_end = Reader {
@@ -37,9 +42,14 @@ impl Reader {
         (reader_end, reader)
     }
 
-    /// 読み手に読ませ、その答えを待つ。
+    /// 読み手にworker 0の値を読ませ、その答えを待つ。
     fn read(&self, signs: &Arc<Signs>) -> (u64, Phase) {
-        self.ask.lock().unwrap().send(signs.clone()).unwrap();
+        self.read_of(signs, 0)
+    }
+
+    /// 読み手にworker `k`の値を読ませ、その答えを待つ。
+    fn read_of(&self, signs: &Arc<Signs>, k: u32) -> (u64, Phase) {
+        self.ask.lock().unwrap().send((signs.clone(), k)).unwrap();
         self.answer.lock().unwrap().recv().unwrap()
     }
 }
@@ -217,4 +227,63 @@ fn every_effect_an_interpreter_performs_passes_through_at() {
         Label::Loop(Step::Return),
     ];
     assert_eq!(*labels.0.lock().unwrap(), expected);
+}
+
+/// メインのworkerが`Park`で待つ間、ほかのスレッドはそのphaseを`Park`と読む。
+#[test]
+fn phase_shows_park_from_another_thread() {
+    let (reader, thread) = Reader::start();
+    let reader = Arc::new(reader);
+    let signs = Arc::new(Mutex::new(None::<Arc<Signs>>));
+    let read = Arc::new(Mutex::new(Vec::new()));
+    let (in_wait, read_once) = (Arc::new(Latch::default()), Arc::new(Latch::default()));
+    let factory = {
+        let (reader, signs, read) = (reader.clone(), signs.clone(), read.clone());
+        let (in_wait, read_once) = (in_wait.clone(), read_once.clone());
+        let first = AtomicBool::new(true);
+        park(move |pending| {
+            // 最初の待ちの中で、どの番よりも前に、worker 0がメインのworkerのphaseを読む
+            if first.swap(false, Ordering::SeqCst) {
+                in_wait.open();
+                read_once.wait();
+            }
+            let progress = pending.run();
+            let taken = signs.lock().unwrap().take();
+            if let Some(signs) = taken {
+                read.lock().unwrap().push(reader.read_of(&signs, 1).1);
+            }
+            match progress {
+                Progress::Wait(_) => pending.default_wait(),
+                Progress::Stopping | Progress::Busy => Ok(()),
+            }
+        })
+    };
+    let enter = |core: &mut eml_sched::core::WorkerCore<Hook>,
+                 ctx: &mut eml_rt::Ctx<eml_rt::Checked>,
+                 item| {
+        match item {
+            Item::Root(Root::Main) => {
+                in_wait.wait();
+                read.lock().unwrap().push(reader.read_of(core.signs(), 1).1);
+                read_once.open();
+                let scope = open_root(core);
+                spawn_placed(core, ctx, scope, true);
+            }
+            Item::Entry(entry) => {
+                *signs.lock().unwrap() = Some(core.signs().clone());
+                started(core, entry.cell);
+                finish(core, ctx, entry.cell);
+            }
+            Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is listed"),
+        }
+        Ok(())
+    };
+    let scripts = many(2, Hook::record(), &enter);
+    let outcome = separate(&scripts, &control(1), Some(factory));
+    assert_eq!(outcome.stop, None);
+    drop(scripts);
+    drop(Arc::try_unwrap(reader).ok().expect("the park is gone"));
+    thread.join().unwrap();
+    assert_eq!(*read.lock().unwrap(), [Phase::Park, Phase::Park]);
 }

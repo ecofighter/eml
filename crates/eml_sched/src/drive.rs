@@ -1,7 +1,9 @@
 //! workerのループ。`eml_steps::plan::next`のただ1つのインタプリタで、`Exec::enter`を呼ぶただ1つのものである
 //! (docs/spec/runtime.mdの「workerのループ」)。
 
-use eml_rt::{Ctx, Mode, Word};
+use std::sync::Arc;
+
+use eml_rt::{Control, Ctx, Mode, Word};
 use eml_steps::Label;
 use eml_steps::plan::{self, Facts, RootState, Seat, Step};
 
@@ -31,36 +33,85 @@ struct Pass {
 /// 手順の後にループがすること。
 enum Flow {
     Next,
-    Leave(Result<(), Halt>),
+    Leave(Result<Left, Halt>),
+}
+
+/// ループが`Halt`なしに戻った理由。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Left {
+    /// workerは終わった。止まりか、worker 0の根が終わった。
+    Done,
+    /// メインのworkerには準備のできたものがなく、`Park`へ行く。ループはその後、同じ状態から続く。
+    Parked,
+}
+
+/// workerのループ。始めに1回だけ読んだものと、ループが持つ事実である。メインのworkerのループは`Park`へ戻り、同じ状態か
+/// らまた続くので、事実は`drive`の1回の呼び出しより長く残る。
+pub(crate) struct Loop {
+    k: u32,
+    control: Arc<Control>,
+    home: u32,
+    seat: Seat,
+    pass: Pass,
+}
+
+impl Loop {
+    /// 始めのときの、worker `this`のループ。
+    ///
+    /// # Safety
+    /// `drive`と同じ。
+    pub(crate) unsafe fn start<E: Exec>(this: *mut E) -> Loop {
+        // workerは項の間をこのIDで過ごす。新しいヒープでは0で、貸した`Ctx`ではセッションの今のIDである
+        // SAFETY: この関数の`# Safety`による。閉包は借用を残さない (SM-5)。
+        let (k, control, home, main) = unsafe {
+            E::with(this, |core, ctx| {
+                (
+                    core.index(),
+                    core.control().clone(),
+                    ctx.heap().worker(),
+                    core.run().main_worker(),
+                )
+            })
+        };
+        // 根を動かすのはworker 0である。ほかのworkerでは根は初めから開いている。worker 1..N-1のループは止まりでだけ出
+        // て、メインのworkerのループは準備のできたものがないときにも`Park`へ戻る
+        let (seat, root) = match k {
+            0 => (Seat::Worker0, RootState::Main),
+            _ if main == Some(k) => (Seat::Main, RootState::Open),
+            _ => (Seat::Peer, RootState::Open),
+        };
+        Loop {
+            k,
+            control,
+            home,
+            seat,
+            pass: Pass {
+                root,
+                scope: None,
+                left: 0,
+                detached: false,
+                foreign: false,
+                looked: false,
+            },
+        }
+    }
 }
 
 /// worker `this`のループを、戻るまで動かす。`enter`の`Halt`は記録して、変えずに返す。止める事実で出るループは、止まり
-/// がまだ記録されていなければ、止めるビットのそれを記録する。
+/// がまだ記録されていなければ、止めるビットのそれを記録する。メインのworkerのループは、準備のできたものがないときにも
+/// `Left::Parked`で戻る。`state`は次の呼び出しのために事実を持つ。
 ///
 /// # Safety
 /// `this`はrunのcallbackが受け取ったポインタで、呼ぶのは`sequence::run`である。`Exec`の約束が成り立つ
-/// (docs/spec/runtime.mdの「信頼の一覧」のSM-5)。
-pub(crate) unsafe fn drive<E: Exec>(this: *mut E) -> Result<(), Halt> {
-    // workerは項の間をこのIDで過ごす。新しいヒープでは0で、貸した`Ctx`ではセッションの今のIDである
-    // SAFETY: この関数の`# Safety`による。閉包は借用を残さない (SM-5)。
-    let (k, control, home) = unsafe {
-        E::with(this, |core, ctx| {
-            (core.index(), core.control().clone(), ctx.heap().worker())
-        })
-    };
-    // 根を動かすのはworker 0である。ほかのworkerでは根は初めから開いていて、ループは止まりでだけ出る
-    let (seat, root) = match k {
-        0 => (Seat::Worker0, RootState::Main),
-        _ => (Seat::Peer, RootState::Open),
-    };
-    let mut pass = Pass {
-        root,
-        scope: None,
-        left: 0,
-        detached: false,
-        foreign: false,
-        looked: false,
-    };
+/// (docs/spec/runtime.mdの「信頼の一覧」のSM-5)。`state`は、同じ`this`で`Loop::start`が作った。
+pub(crate) unsafe fn drive<E: Exec>(this: *mut E, state: &mut Loop) -> Result<Left, Halt> {
+    let Loop {
+        k,
+        ref control,
+        home,
+        seat,
+        ref mut pass,
+    } = *state;
     loop {
         // 手順と、それが記録する止まりは、止める語のこの1回の読みから決める
         let bits = control.worker_bits(k as usize);
@@ -80,7 +131,7 @@ pub(crate) unsafe fn drive<E: Exec>(this: *mut E) -> Result<(), Halt> {
             })
         };
         // SAFETY: この関数の`# Safety`による。
-        match unsafe { perform(this, k, home, bits, plan::next(facts), &mut pass) } {
+        match unsafe { perform(this, (k, home, seat), bits, plan::next(facts), pass) } {
             Flow::Next => {}
             Flow::Leave(result) => return result,
         }
@@ -93,8 +144,7 @@ pub(crate) unsafe fn drive<E: Exec>(this: *mut E) -> Result<(), Halt> {
 /// `drive`と同じ。
 unsafe fn perform<E: Exec>(
     this: *mut E,
-    k: u32,
-    home: u32,
+    (k, home, seat): (u32, u32, Seat),
     bits: u32,
     step: Step,
     pass: &mut Pass,
@@ -105,9 +155,14 @@ unsafe fn perform<E: Exec>(
         Step::Stop => {
             // SAFETY: `drive`の`# Safety`による (SM-5)。
             unsafe { E::with(this, |core, _| core.run().record_bits(k, bits)) };
-            return Flow::Leave(Ok(()));
+            return Flow::Leave(Ok(Left::Done));
         }
-        Step::Return => return Flow::Leave(Ok(())),
+        Step::Return => {
+            return Flow::Leave(Ok(match seat {
+                Seat::Main => Left::Parked,
+                Seat::Worker0 | Seat::Peer => Left::Done,
+            }));
+        }
         Step::Root(plan::Root::Main) => {
             // SAFETY: `drive`の`# Safety`による。
             let result = unsafe { run_item(this, k, home, Item::Root(Root::Main), NO_CELL) };

@@ -6,8 +6,8 @@
 // `a_boxed_closure_is_released_by_its_item`と`a_boxed_closure_left_by_a_halt_stays_counted`である。`main`はその
 // `Ctx`に確保した物体1つを閉包として置き、タスクの項がそれをちょうど1回放すか、誰も放さない。
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 
 use eml_rt::{Checked, Control, Ctx, Word};
 use eml_sched::cells::{CellRef, Runnable, WOKE, WaitToken};
@@ -15,14 +15,17 @@ use eml_sched::config::RunConfig;
 use eml_sched::error::RunFault;
 use eml_sched::exec::Halt;
 use eml_sched::job::{EntryKind, Item, Root};
-use eml_sched::policy::InOrder;
+use eml_sched::policy::{InOrder, Point};
 use eml_sched::run::{Cause, Stopped};
 use eml_sched::script::Scripts;
 use eml_sched::sequence::{self, Start};
+use eml_steps::Label;
+use eml_steps::idle::Effect as Idle;
+use eml_steps::verdict::Effect as Verdict;
 
 use crate::support::{
-    Hook, control, finish, host, many, one, open_root, run, run_with, spawn, spawn_on, spawn_with,
-    started,
+    Hook, Latch, control, finish, host, many, one, open_root, park, run, run_then_wait, run_with,
+    separate, spawn, spawn_on, spawn_with, started,
 };
 
 fn fault(fault: RunFault) -> Option<Stopped> {
@@ -644,4 +647,48 @@ fn the_run_ends_when_the_last_task_ends_on_a_peer() {
     for k in 0..2 {
         assert_eq!(control.worker_bits(k) & Control::END, 0);
     }
+}
+
+/// メインのworkerの`Park`が`holds`を立てている間に閉じた根のスコープも、runを終える。判定は`holds`より先に閉じた根を決
+/// める。
+#[test]
+fn a_closed_root_ends_the_run_under_a_holding_park() {
+    let factory = {
+        let first = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        park(move |pending| {
+            if first.swap(false, Ordering::SeqCst) {
+                pending.set_holds(true);
+            }
+            run_then_wait(pending)
+        })
+    };
+    let asleep = Latch::default();
+    let hook = Hook::new(|k, point| {
+        if (k, point) == (1, Point::Kernel(Label::Idle(Idle::Sleep))) {
+            asleep.open();
+        }
+    });
+    let enter = |core: &mut eml_sched::core::WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let scope = open_root(core);
+                spawn(core, ctx, scope);
+            }
+            Item::Entry(entry) => {
+                started(core, entry.cell);
+                asleep.wait();
+                finish(core, ctx, entry.cell);
+            }
+            Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is listed"),
+        }
+        Ok(())
+    };
+    let scripts = many(2, hook.clone(), &enter);
+    let outcome = separate(&scripts, &control(1), Some(factory));
+    assert_eq!(outcome.stop, None);
+    assert!(
+        hook.labels(0)
+            .contains(&Label::Verdict(Verdict::RootClosed))
+    );
 }

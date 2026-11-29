@@ -5,11 +5,12 @@ use std::mem;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar};
 
-use eml_rt::{Control, Stop, Word};
+use eml_rt::{Control, IoWaker, Stop, Word};
 use eml_steps::open::Open;
 use eml_steps::sleepers::Sleepers;
 
 use crate::cells::{CellRef, Post, Registry, Shared, Woken};
+use crate::config::Seat;
 use crate::error::RunFault;
 use crate::job::{Job, Marked};
 use crate::rank::{self, Held, Ranked};
@@ -83,6 +84,15 @@ pub(crate) struct Run {
     set: Ranked<Sleepers>,
     /// workerがほかのworkerの開いた一覧から取った仕事。
     claims: AtomicU64,
+    /// 分かれた席のrunでの、メインのworkerの欄。worker 0..N-1の後の欄Nである。
+    main: Option<u32>,
+    /// メインのworkerの`Park`のwaker。メインのworkerの眠った形を終えるどの起こしでも、欄の条件変数と一緒に鳴らす。
+    main_waker: Option<Arc<dyn IoWaker>>,
+    /// メインのworkerの`Park`が、runの外の待ち (GUI) を持つ。判定の`Own`が`running`の後に読む。4つの数と同じく`SeqCst`
+    /// である (docs/spec/runtime.mdの「信頼の一覧」のST-2)。
+    holds: AtomicBool,
+    /// タスクを順番に置くための数。
+    next_place: AtomicU64,
 }
 
 /// workerの欄。
@@ -123,10 +133,35 @@ pub(crate) struct Own {
     pub(crate) notice: bool,
     pub(crate) stop: bool,
     pub(crate) owed: bool,
+    pub(crate) holds: bool,
 }
 
 impl Run {
+    /// `workers`個のworkerの、合わせた席のrunの状態。
     pub(crate) fn new(control: Arc<Control>, workers: usize, virtual_clock: bool) -> Run {
+        Run::with_seat(control, workers, virtual_clock, Seat::Merged, None)
+    }
+
+    /// `workers`個のworkerとメインのworkerの、分かれた席のrunの状態。メインのworkerの`Park`のwakerは`waker`である。メイ
+    /// ンのworkerは欄`workers`を取り、mailはそれに中継するシグナルを渡さない。
+    pub(crate) fn separate(
+        control: Arc<Control>,
+        workers: usize,
+        virtual_clock: bool,
+        waker: Option<Arc<dyn IoWaker>>,
+    ) -> Run {
+        let run = Run::with_seat(control, workers + 1, virtual_clock, Seat::Separate, waker);
+        run.shared.mail.set_main(workers as u32);
+        run
+    }
+
+    fn with_seat(
+        control: Arc<Control>,
+        workers: usize,
+        virtual_clock: bool,
+        seat: Seat,
+        waker: Option<Arc<dyn IoWaker>>,
+    ) -> Run {
         Run {
             control,
             shared: Arc::new(Shared::new(Registry::new(Vec::new(), workers))),
@@ -150,6 +185,10 @@ impl Run {
             owed: AtomicUsize::new(0),
             set: Ranked::new(Sleepers::new()),
             claims: AtomicU64::new(0),
+            main: (seat == Seat::Separate).then(|| workers as u32 - 1),
+            main_waker: waker,
+            holds: AtomicBool::new(false),
+            next_place: AtomicU64::new(0),
         }
     }
 
@@ -242,7 +281,26 @@ impl Run {
         };
         self.control.notice(k as usize);
         if rang {
-            slot.ring.notify_all();
+            self.ring(k as usize);
+        }
+    }
+
+    /// メインのworkerの眠った形を終える起こしと同じく、メインのworkerを鳴らす。
+    pub(crate) fn ring_main(&self) {
+        if let Some(k) = self.main {
+            self.ring(k as usize);
+        }
+    }
+
+    /// 区間が眠った形を終えた後に、worker `t`を鳴らす。その欄の条件変数と、メインのworkerではその`Park`のwakerである。
+    /// wakerはrunのlockを取らず、塞がないので、登録表の下で鳴らしてよい (docs/spec/runtime.mdの「メインのworkerの待
+    /// ち」)。
+    fn ring(&self, t: usize) {
+        self.slots[t].ring.notify_all();
+        if self.main == Some(t as u32)
+            && let Some(waker) = &self.main_waker
+        {
+            waker.wake();
         }
     }
 
@@ -272,7 +330,7 @@ impl Run {
             sleeping
         };
         if rang {
-            slot.ring.notify_all();
+            self.ring(t);
         }
     }
 
@@ -335,6 +393,25 @@ impl Run {
         }
     }
 
+    /// メインのworker `k`が、`Park`が戻った後か`Pending::run`を呼んだ後に、眠りが終わったかを読む区間。何かが起こした
+    /// か、受け箱に知らせがあるか、止まりの途中か、`ready` (準備のできた列が空でない) なら、眠った形にまだあれば形を終
+    /// えて自分を`running`に数え、`woken`を下ろし、答えは真である。そうでなければ眠りのままである (docs/spec/runtime.md
+    /// の「メインのworkerの待ち」)。
+    pub(crate) fn rise(&self, k: u32, ready: bool) -> bool {
+        let mut state = self.state(k as usize);
+        let asleep = state.sleeping;
+        if asleep && !state.woken && state.inbox.is_empty() && !ready && !self.stopping(k as usize)
+        {
+            return false;
+        }
+        if asleep {
+            state.sleeping = false;
+            self.running.fetch_add(1, Ordering::SeqCst);
+        }
+        state.woken = false;
+        true
+    }
+
     /// 判定がループに戻る区間。worker `k`がまだ眠った形なら形を終えて`running`に数え、`woken`を下ろす。
     pub(crate) fn wake_self(&self, k: u32) {
         let mut state = self.state(k as usize);
@@ -373,6 +450,7 @@ impl Run {
         let state = self.state(0);
         let others_running = self.running.load(Ordering::SeqCst) != 0;
         let owed = self.owed.load(Ordering::SeqCst) != 0;
+        let holds = self.holds.load(Ordering::SeqCst);
         Own {
             inbox: !state.inbox.is_empty(),
             woken: state.woken,
@@ -381,6 +459,35 @@ impl Run {
             notice: self.control.worker_bits(0) & Control::NOTICE != 0,
             stop: self.stopping(0),
             owed,
+            holds,
+        }
+    }
+
+    /// `holds`を`on`にし、前の値を返す。それを下ろす呼び出し側はworker 0を起こす (docs/spec/runtime.mdの「ゲート」)。
+    pub(crate) fn swap_holds(&self, on: bool) -> bool {
+        self.holds.swap(on, Ordering::SeqCst)
+    }
+
+    pub(crate) fn holds(&self) -> bool {
+        self.holds.load(Ordering::SeqCst)
+    }
+
+    /// 分かれた席のrunでの、メインのworkerの欄。
+    pub(crate) fn main_worker(&self) -> Option<u32> {
+        self.main
+    }
+
+    /// 今始めるタスクを持つworker。固定したタスクはメインのworkerに行き、それは合わせた席のrunではworker 0である。ほか
+    /// のタスクはworker 1..N-1に順番に行き、runにほかのworkerがなければworker 0に行く。メインのworkerには行かない
+    /// (docs/spec/runtime.mdの「メインのworker」)。
+    pub(crate) fn next_owner(&self, pinned: bool) -> u32 {
+        if pinned {
+            return self.main.unwrap_or(0);
+        }
+        let peers = self.main.unwrap_or(self.workers()) as u64;
+        match peers {
+            0 | 1 => 0,
+            _ => 1 + (self.next_place.fetch_add(1, Ordering::Relaxed) % (peers - 1)) as u32,
         }
     }
 
@@ -463,6 +570,8 @@ pub enum Phase {
     Idle,
     /// driverの操作を待つ。
     Io,
+    /// メインのworkerが`Park`で待つ。
+    Park,
 }
 
 /// workerごとのフックの値。runの外でも読めるように、自分の`Arc`に置く。読み手が届くのは、workerごとに2つのアトミックな
@@ -498,7 +607,8 @@ impl Signs {
         match self.signs[k as usize].phase.load(Ordering::Relaxed) {
             0 => Phase::Run,
             1 => Phase::Idle,
-            _ => Phase::Io,
+            2 => Phase::Io,
+            _ => Phase::Park,
         }
     }
 

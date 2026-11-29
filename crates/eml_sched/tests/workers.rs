@@ -288,6 +288,8 @@ pub struct Wrapped<'a, W> {
     pub before: &'a (dyn Fn(Place) + Sync),
     /// factoryが呼ばれた数。
     pub calls: AtomicU32,
+    /// runのcallbackが各factoryに返したもの。callbackが戻った順である。
+    pub returned: Mutex<Vec<(Place, Result<(), Halt>)>>,
 }
 
 impl<'a, W> Wrapped<'a, W> {
@@ -298,6 +300,7 @@ impl<'a, W> Wrapped<'a, W> {
             runs: |_| true,
             before: &|_| {},
             calls: AtomicU32::new(0),
+            returned: Mutex::new(Vec::new()),
         }
     }
 }
@@ -328,7 +331,9 @@ impl<W: Workers<Retired = Option<R>>, R: Send> Workers for Wrapped<'_, W> {
         unsafe {
             self.inner.on_worker(env, |this| {
                 (self.before)(place);
-                run(this)
+                let returned = run(this);
+                self.returned.lock().unwrap().push((place, returned));
+                returned
             })
         }
     }
@@ -397,9 +402,22 @@ fn every_ctx_exists_before_the_first_item() {
         }
         Ok(())
     };
+    // worker 1は旗を遅れて立てる。worker 0が動こうとした後で、さらに100回yieldした後である
+    let late = Latch::default();
     let before = |place: Place| {
-        let Place::Worker(k) = place;
+        let Place::Worker(k) = place else {
+            unreachable!("a merged run has no main worker")
+        };
+        if k == 1 {
+            late.wait();
+            for _ in 0..100 {
+                std::thread::yield_now();
+            }
+        }
         made[k as usize].store(true, Ordering::Relaxed);
+        if k == 0 {
+            late.open();
+        }
     };
     let mut scripts = Wrapped::new(many(2, Hook::record(), &enter));
     scripts.before = &before;

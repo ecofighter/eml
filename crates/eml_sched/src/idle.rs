@@ -33,6 +33,19 @@ enum Ended {
     Leave,
 }
 
+/// メインのworkerのparkがどこで止まったか。
+pub(crate) enum Rested {
+    /// `Park`の区間が静かでなかったか、誤りを記録した。メインのworkerはループに戻る。
+    Awake,
+    /// メインのworkerは眠った形にあり、カーネルは`Sleep`を求めた。これは`Park`の待ちである。待ちの後、`main_woke`がそこ
+    /// からカーネルを続ける。
+    Asleep(Sleeping),
+}
+
+/// 空きの手順が、メインのworkerの`Sleep`のどこで待つか。
+#[derive(Clone, Copy)]
+pub(crate) struct Sleeping(IdlePc);
+
 fn nothing() -> IdleSeen {
     IdleSeen {
         probe: false,
@@ -132,6 +145,62 @@ pub(crate) fn idle<P: Policy>(core: &mut WorkerCore<P>, scope: Option<CellRef>) 
     };
     core.signs().set_phase(k, Phase::Run);
     end
+}
+
+/// メインのworkerのpark。カーネルの入口`MainPark`から`Sleep`までで、`Park`の区間と、それが`running`を0にしたときの
+/// worker 0の起こしである。どの効果も、行う前に方針に知らせる。待ちそのものは呼び出し側が行う。`Park`の中からメインの
+/// workerのループをまた動かすからである (docs/spec/runtime.mdの「メインのworkerの待ち」)。
+pub(crate) fn main_park<P: Policy>(core: &mut WorkerCore<P>) -> Rested {
+    let k = core.index();
+    let run = core.run().clone();
+    core.signs().set_phase(k, Phase::Idle);
+    let mut pc = IdlePc {
+        at: IdleAt::MainPark,
+        worker_0: false,
+    };
+    let mut seen = nothing();
+    let rested = loop {
+        let (next, effect) = idle::step(pc, seen);
+        core.at(Point::Kernel(Label::Idle(effect)));
+        seen = nothing();
+        match effect {
+            IdleEffect::Park => {
+                let parked = run.park(k);
+                seen.quiet = parked.quiet;
+                seen.zero = parked.zero;
+                seen.other = parked.other;
+            }
+            IdleEffect::WakeZero => run.wake_zero(),
+            IdleEffect::Sleep => break Rested::Asleep(Sleeping(next)),
+            IdleEffect::Work => break Rested::Awake,
+            _ => {
+                run.record(
+                    k,
+                    Cause::Fault(RunFault::Internal(
+                        "the idle kernel asked the main worker for another effect",
+                    )),
+                );
+                break Rested::Awake;
+            }
+        }
+        pc = next;
+    };
+    core.signs().set_phase(k, Phase::Run);
+    rested
+}
+
+/// 待ちの後の、メインのworkerのparkの残り。`sleeping`から続くカーネルの`Work`で、先に方針に知らせる。
+pub(crate) fn main_woke<P: Policy>(core: &mut WorkerCore<P>, sleeping: Sleeping) {
+    let (_, effect) = idle::step(sleeping.0, nothing());
+    core.at(Point::Kernel(Label::Idle(effect)));
+    if effect != IdleEffect::Work {
+        core.run().record(
+            core.index(),
+            Cause::Fault(RunFault::Internal(
+                "the idle kernel asked the main worker for another effect",
+            )),
+        );
+    }
 }
 
 /// worker `core`が、項の中から`job`を出す。自分の欄の1つの区間が仕事を積んで`listed`を上げ、次に出す側の`Probe`が、眠っ
@@ -248,7 +317,7 @@ fn quiet() -> Seen {
     }
 }
 
-/// 判定の効果を1つ行い、そこで読んだものか、判定の終わり方を返す。runにメインのworkerがないので、`holds`は定数である。
+/// 判定の効果を1つ行い、そこで読んだものか、判定の終わり方を返す。
 fn perform<P: Policy>(
     core: &WorkerCore<P>,
     run: &Run,
@@ -295,6 +364,7 @@ fn perform<P: Policy>(
                 notice: own.notice,
                 stop: own.stop,
                 owed: own.owed,
+                holds: own.holds,
                 ..read
             })
         }

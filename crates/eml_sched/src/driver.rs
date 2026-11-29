@@ -158,6 +158,15 @@ where
     eml_io::spawn_scoped_masked(scope, builder, body)
 }
 
+/// 分かれた席のrunで、呼ぶスレッドがSIGINTとSIGTERMを塞ぐguard。落とすと、スレッドは前の塞ぎに戻る。
+pub(crate) type MaskGuard = eml_io::Masked;
+
+/// 分かれた席のrunで、worker 0のスレッドが始まった後に、呼ぶスレッドでSIGINTとSIGTERMを塞ぐ。そのため2つのシグナルは
+/// worker 0に届く (docs/spec/runtime.mdの「runの手順」)。
+pub(crate) fn mask_calling_thread() -> MaskGuard {
+    eml_io::Masked::new()
+}
+
 /// driver を持たない worker が driver に触れようとした。
 pub const NO_DRIVER: RunFault = RunFault::Internal("a worker without a driver");
 

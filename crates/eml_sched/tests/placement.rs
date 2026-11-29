@@ -1,8 +1,8 @@
 //! スケジューラの置き場所の規則 (docs/spec/runtime.mdの「runの手順」「lockの順位」「信頼の一覧」)。テスト1つが規則1つ
 //! をソースのファイルで確かめる。走査は`scan`が行う。
 use crate::scan::{
-    Source, body_of, count, crate_dir, files_with, new_files, outside_tests, sources, squeeze,
-    statements, walk,
+    Source, body_of, closing, count, crate_dir, files_with, is_ident, new_files, outside_tests,
+    sources, squeeze, statements, walk,
 };
 
 const RUNTIME: &str = "docs/spec/runtime.md";
@@ -901,4 +901,144 @@ fn no_notice_carries_a_job() {
             "{path} has in_flight ({RUNTIME})"
         );
     }
+}
+
+/// `code`が`drive`という名前の関数を呼ぶか。
+fn calls_drive(code: &str) -> bool {
+    code.match_indices("drive(")
+        .any(|(at, _)| !code[..at].chars().next_back().is_some_and(is_ident))
+}
+
+/// `drive`を呼ぶのはmodule `sequence`の中だけで、その非公開のsubmodule `main_worker`がメインのworkerのループを動かす。
+/// このmoduleには`sequence::run`を通してだけ届く (docs/spec/runtime.mdの「workerのループ」)。
+#[test]
+fn drive_is_called_only_by_the_sequence() {
+    let mut all = with_crate("eml_sched", sources("eml_sched"));
+    all.extend(with_crate("eml_nrt", sources("eml_nrt")));
+    let calling: Vec<&str> = all
+        .iter()
+        .filter(|(_, source)| calls_drive(&source.code))
+        .map(|(path, _)| path.as_str())
+        .collect();
+    assert_eq!(
+        calling,
+        ["eml_sched/sequence/main_worker.rs", "eml_sched/sequence.rs"],
+        "drive is called outside the module sequence ({RUNTIME})"
+    );
+    let declared: Vec<&str> = all
+        .iter()
+        .filter(|(_, source)| count(&source.code, "mod main_worker", true) > 0)
+        .map(|(path, _)| path.as_str())
+        .collect();
+    assert_eq!(declared, ["eml_sched/sequence.rs"]);
+    let sequence = code_of(&sources("eml_sched"), "sequence.rs");
+    let at = sequence.find("mod main_worker;").unwrap();
+    assert!(
+        !sequence[..at].ends_with("pub ") && !sequence[..at].ends_with(')'),
+        "main_worker is a private module"
+    );
+}
+
+/// `code`のうち、どの`catch(..)`の外でも動く呼び出し。catchをすべて除いた後に呼ばれているものの名前で、関数の定義
+/// は除く。
+fn uncaught_calls(code: &str) -> Vec<String> {
+    let mut rest = String::new();
+    let mut at = 0;
+    while let Some(found) = code[at..].find("catch(") {
+        let start = at + found;
+        if code[..start].chars().next_back().is_some_and(is_ident) {
+            rest.push_str(&code[at..start + 1]);
+            at = start + 1;
+            continue;
+        }
+        rest.push_str(&code[at..start]);
+        // この述語は型を見られない。catchの結果は文の終わりでcatchの外で落とすので、catchの下の文は、閉包の結果に
+        // panicしうる`Drop`を持たせない
+        at = start + "catch".len() + closing(&code[start + "catch".len()..]);
+    }
+    rest.push_str(&code[at..]);
+    let mut calls = Vec::new();
+    for (open, _) in rest.match_indices('(') {
+        let before = rest[..open].trim_end_matches('!');
+        let name: String = before
+            .chars()
+            .rev()
+            .take_while(|&c| is_ident(c))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        if name.is_empty() {
+            // 式を通した呼び出し (turbofish、括弧で囲んだ呼び出し先、添字を付けた呼び出し先) には、許せる単純な名前
+            // がない
+            if before.ends_with(['>', ')', ']']) {
+                calls.push(EXPRESSION.to_string());
+            }
+            continue;
+        }
+        if before[..before.len() - name.len()].ends_with("fn ") {
+            continue;
+        }
+        calls.push(name);
+    }
+    calls
+}
+
+/// 呼び出し先が式である呼び出しに`uncaught_calls`が付ける名前。
+const EXPRESSION: &str = "a call of an expression";
+
+/// メインのworkerの`Pending`のメソッドがcatchの外でしてよいこと。どれもrunのコードを動かさない。
+const UNCAUGHT: [&str; 8] = [
+    "matches",
+    "Some",
+    "Ok",
+    "Err",
+    "Stopped",
+    "Wait",
+    "get_or_insert",
+    "panicked",
+];
+
+/// `code`のcatchの外の呼び出しのうち、許した一覧にないもの。
+fn forbidden(code: &str) -> Vec<String> {
+    uncaught_calls(code)
+        .into_iter()
+        .filter(|name| !UNCAUGHT.contains(&name.as_str()))
+        .collect()
+}
+
+/// メインのworkerの`Pending`のメソッドはどれも仕事をcatchの下で行い、失敗の関数の記録も同じなので、`Park`のフレームを越
+/// えるpanicはない (docs/spec/runtime.mdの「メインのworkerの待ち」)。
+#[test]
+fn the_pending_methods_are_one_catch() {
+    assert_eq!(
+        forbidden(
+            "match catch(||x()){Some(())=>{}None=>self.panicked()};self.fail(Cause::Fault(f))"
+        ),
+        ["fail", "Fault"]
+    );
+    assert_eq!(
+        forbidden("match x{Ok(())=>{}Err(_)=>self.run.record(self.k,PANICKED)}"),
+        ["record"]
+    );
+    assert_eq!(
+        forbidden("self.guard.enter();let ran=catch(||y());"),
+        ["enter"]
+    );
+    for call in ["f::<T>(x)", "(f)(x)", "xs[i](x)"] {
+        assert_eq!(forbidden(call), [EXPRESSION], "{call}");
+    }
+    let main = code_of(&sources("eml_sched"), "sequence/main_worker.rs");
+    let at = main
+        .find("Pending for Main")
+        .expect("Main implements Pending");
+    let open = at + main[at..].find('{').unwrap();
+    let methods = &main[open..open + closing(&main[open..])];
+    assert!(count(methods, "catch(", false) >= 5);
+    assert_eq!(forbidden(methods), Vec::<String>::new(), "({RUNTIME})");
+    assert_eq!(
+        forbidden(body_of(&main, "panicked")),
+        Vec::<String>::new(),
+        "({RUNTIME})"
+    );
 }

@@ -145,6 +145,65 @@ impl<P: Policy> WorkerCore<P> {
         self.root
     }
 
+    /// このworkerが今始めるタスクを持つworker。固定したタスクではメインのworker、ほかではworker 1..N-1の次のものであ
+    /// る。固定しないタスクのための呼び出しはそのたびに順番を進めるので、`start`はタスクごとに1回これを呼ぶ
+    /// (docs/spec/runtime.mdの「メインのworker」)。
+    pub fn next_owner(&mut self, pinned: bool) -> u32 {
+        self.run.next_owner(pinned)
+    }
+
+    /// 登録表にゲートを開き、その番号を返す (docs/spec/runtime.mdの「ゲート」)。
+    pub fn open_gate(&mut self) -> i64 {
+        rank::registry(self.shared()).open_gate().encode()
+    }
+
+    /// ゲート`gate`を放す。もう放したゲートはそのままにする。タスクが待つゲートは、runを止める誤りである。
+    pub fn release_gate(&mut self, gate: i64) -> Result<(), RunFault> {
+        Ok(rank::registry(self.shared()).release_gate(gate)?)
+    }
+
+    /// ゲート`gate`に知らせる。待つタスクを起こすか、旗を立てる。放したゲートはそのままにする。起こしたタスクがこの
+    /// workerのものなら準備のできた列に積み、ほかのworkerのものならそのworkerに送る。
+    pub(crate) fn poke(&mut self, gate: i64) -> Result<(), RunFault> {
+        let mut out = Vec::new();
+        {
+            // SAFETY: `Here`は`cells`の関数にだけ渡す (SM-7)。
+            let here = unsafe { self.here() };
+            let mut registry = rank::registry(self.shared());
+            let mut woken = Vec::new();
+            registry.poke_gate(gate, &mut woken)?;
+            registry.route(&mut woken, &here, &mut out)?;
+        }
+        for run in out {
+            self.schedule(run);
+        }
+        Ok(())
+    }
+
+    /// runの`holds`を`on`にし、前の値を返す。それを下ろす呼び出し側はworker 0を起こし、判定はそれを読み直す
+    /// (docs/spec/runtime.mdの「ゲート」)。
+    pub fn swap_holds(&mut self, on: bool) -> bool {
+        self.run.swap_holds(on)
+    }
+
+    pub fn holds(&self) -> bool {
+        self.run.holds()
+    }
+
+    /// 受け渡しの起こしと同じく、worker `worker`をその欄の1つの区間で起こす。runにないworkerは内部の誤りである。
+    pub fn wake(&mut self, worker: u32) {
+        if worker >= self.run.workers() {
+            self.run.record(
+                self.index,
+                Cause::Fault(RunFault::Internal(
+                    "a worker the run does not have is woken",
+                )),
+            );
+            return;
+        }
+        self.run.wake(worker);
+    }
+
     /// 動いている仕事の項の終わりを`end`にする。仕事の項は戻る前にこれを呼び、ループは項を閉じるときに終わりを移す
     /// (docs/spec/runtime.mdの「仕事の一覧」)。
     pub fn set_end(&mut self, end: Word) {

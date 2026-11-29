@@ -15,6 +15,7 @@ const UNSAFE_FILES: &[&str] = &[
     "job.rs",
     "run.rs",
     "script.rs",
+    "sequence/main_worker.rs",
     "sequence.rs",
 ];
 

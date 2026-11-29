@@ -22,6 +22,8 @@ pub enum Halt {
 pub enum Place {
     /// worker `k`。止める語と欄が`k`番目である。
     Worker(u32),
+    /// 分かれた席のrunのメインのworkerで、呼ぶスレッドで動く。その止める語と欄は、worker 0..N-1の後のN番目である。
+    Main,
 }
 
 /// `sequence::run`が1つのworkerのfactoryに渡すもの。runの共有の部分と、1回だけ取り出せるworkerの核である。
