@@ -78,6 +78,11 @@ impl Hosting {
         self.driver.is_some() && self.hosted(run, k) > 0
     }
 
+    /// 持っているdriver。
+    pub(crate) fn existing(&self) -> Option<&dyn IoDriver> {
+        self.driver.as_deref().map(|driver| driver as &dyn IoDriver)
+    }
+
     /// driverと、`cells::complete`に渡す完了の列。driverがなければ`None`である。
     pub(crate) fn completing(
         &mut self,

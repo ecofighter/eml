@@ -76,6 +76,10 @@ pub(crate) unsafe fn idle<M: Mode, P: Policy>(
     // workerは眠れるようになる前に、自分がbinを満たしたhostを起こす。空きの手順の`Scan`が取った仕事の後には`Look`も
     // `Inbox`も来ないからである (docs/spec/runtime.mdの「I/Oの受け持ち」)
     run.ring_hosts(k);
+    if let Err(fault) = core.ready_for_deadline() {
+        run.record(k, Cause::Fault(fault));
+        return Verdict::Again;
+    }
     core.signs().set_phase(k, Phase::Idle);
     let mut pc = IdlePc {
         at: IdleAt::Idle,
@@ -180,6 +184,10 @@ pub(crate) unsafe fn idle<M: Mode, P: Policy>(
 pub(crate) fn main_park<P: Policy>(core: &mut WorkerCore<P>) -> Rested {
     let k = core.index();
     let run = core.run().clone();
+    if let Err(fault) = core.ready_for_deadline() {
+        run.record(k, Cause::Fault(fault));
+        return Rested::Awake;
+    }
     core.signs().set_phase(k, Phase::Idle);
     let mut pc = IdlePc {
         at: IdleAt::MainPark,
@@ -325,8 +333,9 @@ unsafe fn collect_woken<M: Mode, P: Policy>(core: &mut WorkerCore<P>, ctx: &mut 
     core.ready_len() != 0 || core.inbox(bits)
 }
 
-/// worker 0のほかのworkerの`Sleep`。自分のdriverを持つworker (本物の時計) はそのdriverで、ほかは欄の条件変数で、眠った
-/// 形が終わるまで待つ。driverの待ちが戻ったら、欄の区間で形を終え、カーネルの次の効果の前に集める。受け箱に知らせが
+/// worker 0のほかのworkerの`Sleep`。自分のdriverを持つworker (本物の時計) は、眠った形が終わるか自分の区画のいちばん
+/// 早い期限が来るまでそのdriverで、ほかは眠った形が終わるまで欄の条件変数で待つ。driverの待ちが戻ったら、欄の区間で形
+/// を終える。どちらでも、カーネルの次の効果の前に集める (docs/spec/runtime.mdの「時計」)。受け箱に知らせが
 /// あるか、止まりがあるか、待ちが自分で戻ったか、集めた後で準備のできた列が空でないかループの受け箱の事実が立つかを
 /// 返す (docs/spec/runtime.mdの「眠りと起こし」)。
 ///
@@ -334,9 +343,14 @@ unsafe fn collect_woken<M: Mode, P: Policy>(core: &mut WorkerCore<P>, ctx: &mut 
 /// `idle`と同じ。
 unsafe fn sleep<M: Mode, P: Policy>(core: &mut WorkerCore<P>, ctx: &mut Ctx<M>, run: &Run) -> bool {
     let k = core.index();
-    // 期限なしで待ち、保留がなくても戻らない。起こしはdriverのwakerを鳴らす
-    let Some(waited) = core.wait_in_driver(Some(u64::MAX)) else {
-        return run.sleep(k);
+    // 自分の区画の期限まで待つ。期限がなければ、保留がなくても戻らない。起こしはdriverのwakerを鳴らす
+    let deadline = core.own_deadline().unwrap_or(u64::MAX);
+    let Some(waited) = core.wait_in_driver(Some(deadline)) else {
+        let other = run.sleep(k);
+        // 仮想の時計のworkerの期限は、時計を進めたworker 0のただの起こしが運ぶ
+        // SAFETY: この関数の`# Safety`による。
+        let collected = unsafe { collect_woken(core, ctx) };
+        return other || collected;
     };
     let other = run.woke(k);
     if let Err(fault) = waited {
@@ -350,7 +364,8 @@ unsafe fn sleep<M: Mode, P: Policy>(core: &mut WorkerCore<P>, ctx: &mut Ctx<M>, 
     other || collected
 }
 
-/// 根のスコープ`scope`の上で、worker 0の判定を終わりまで動かす。
+/// 根のスコープ`scope`の上で、worker 0の判定を終わりまで動かす。行き詰まらなかったdriverの待ちの後は、次の効果の前に
+/// 集める (docs/spec/runtime.mdの「判定」)。
 ///
 /// # Safety
 /// `idle`と同じ。
@@ -360,26 +375,25 @@ unsafe fn judge<M: Mode, P: Policy>(
     run: &Run,
     scope: CellRef,
 ) -> Ended {
+    let k = core.index();
     let mut pc = Pc {
         at: At::Start,
         virtual_clock: run.virtual_clock(),
         stalled: false,
     };
     let mut seen = quiet();
-    // 最後の`Registry`が期限を読んだか。期限まで待つのはまだ書いていない
-    let mut timer = false;
     loop {
         let (next, effect) = verdict::step(pc, seen);
         core.at(Point::Kernel(Label::Verdict(effect)));
-        let read = match effect {
+        let read = perform(core, run, scope, effect);
+        if let (Effect::WaitUntil | Effect::Advance, Ok(read)) = (effect, &read)
+            && !read.stalled
+        {
             // SAFETY: この関数の`# Safety`による。
-            Effect::WaitUntil | Effect::Advance if !timer => unsafe {
-                wait_driver(core, ctx, run, effect)
-            },
-            _ => perform(core, run, scope, effect),
-        };
-        if let (Effect::Registry, Ok(read)) = (effect, &read) {
-            timer = read.timer;
+            if let Err(fault) = unsafe { core.collect(ctx, false) } {
+                run.record(k, Cause::Fault(fault));
+                return Ended::Leave;
+            }
         }
         match read {
             Ok(read) => {
@@ -391,53 +405,66 @@ unsafe fn judge<M: Mode, P: Policy>(
     }
 }
 
-/// 期限のない判定の、driverの待ち。`WaitUntil`は、worker 0がdriverを持てばそれで、持たなければ欄の条件変数で待つ。
-/// `Advance`はdriverで期限なしに待つ。driverが`Ok(false)`で答えたら、眠った形はそのままで`stalled`を返す。ただし
-/// それを返すのは、worker 0のdriverがrunのすべての操作を持つとき (本物の時計ではworker 0がrunのただ1つの欄のとき)
-/// だけで、そうでないrunのworker 0は、保留がなくても戻らない期限なしの待ち (`u64::MAX`) で待つ。driverの待ちが
-/// 戻ったら、欄の区間で眠った形を終え、次の効果の前に集める (docs/spec/runtime.mdの「判定」)。
-///
-/// # Safety
-/// `idle`と同じ。
-unsafe fn wait_driver<M: Mode, P: Policy>(
-    core: &mut WorkerCore<P>,
-    ctx: &mut Ctx<M>,
-    run: &Run,
-    effect: Effect,
-) -> Result<Seen, Ended> {
+/// 判定の2つのdriverの待ち。`WaitUntil`はworker 0自身の区画のいちばん早い期限まで、`Advance`はどの区画かのいちばん早い
+/// 期限まで待ち、仮想の時計を`Advance`はそこまで進める。期限がなければ、`Advance`と、worker 0のdriverがrunのすべての
+/// 操作を持つとき (`!Run::hosts_apart`) の`WaitUntil`は期限なしで待ち、driverが`Ok(false)`で答えたら眠った形はそのまま
+/// で`stalled`を返す。ほかのrunの`WaitUntil`は、保留がなくても戻らない期限なしの待ち (`u64::MAX`) で待つ。期限があれば
+/// driverを作ってから待つ。driverのない`WaitUntil`は欄の条件変数で待つ。driverの待ちが戻ったら、欄の区間で眠った形を
+/// 終え、仮想の時計では期限の来た区画の持ち主を起こす (docs/spec/runtime.mdの「判定」「時計」)。行き詰まったかを返す。
+fn wait<P: Policy>(core: &WorkerCore<P>, run: &Run, effect: Effect) -> Result<bool, RunFault> {
     let k = core.index();
+    let advance = effect == Effect::Advance;
     let alone = !run.hosts_apart();
-    let deadline = match (effect, alone) {
-        (Effect::Advance, _) | (_, true) => None,
-        _ => Some(u64::MAX),
+    let deadline = if advance {
+        core.first_deadline()
+    } else {
+        core.own_deadline()
     };
-    let waited = core.wait_in_driver(deadline);
-    let fail = |fault: RunFault| {
-        run.record(k, Cause::Fault(fault));
-        Err(Ended::Leave)
+    if deadline.is_some() || advance {
+        core.make_driver()?;
+    }
+    let deadline = match deadline {
+        None if !advance && !alone => Some(u64::MAX),
+        deadline => deadline,
     };
-    match waited {
-        None if effect == Effect::WaitUntil => {
+    match core.wait_in_driver(deadline) {
+        None if !advance => {
             run.wait(k);
-            Ok(quiet())
+            Ok(false)
         }
-        None => fail(RunFault::Internal(
+        None => Err(RunFault::Internal(
             "the verdict advances a clock without a driver",
         )),
-        Some(Err(fault)) => fail(fault),
-        Some(Ok(false)) => Ok(Seen {
-            stalled: alone,
-            ..quiet()
-        }),
+        Some(Err(fault)) => Err(fault),
+        // `stalled`として返さない`Ok(false)`は眠った形を終えるので、workerは集める前に数えられる
+        Some(Ok(false)) if alone => Ok(true),
+        Some(Ok(false)) => {
+            run.woke(k);
+            Ok(false)
+        }
         Some(Ok(true)) => {
             run.woke(k);
-            // SAFETY: この関数の`# Safety`による。
-            match unsafe { core.collect(ctx, false) } {
-                Ok(()) => Ok(quiet()),
-                Err(fault) => fail(fault),
+            if advance {
+                wake_due(core, run)?;
             }
+            Ok(false)
         }
     }
+}
+
+/// 仮想の時計を進めた後、期限が今までに来たほかの区画の持ち主を起こす。ほかのworkerは自分の区画のタイマー
+/// を、起きた後の集めで外す (docs/spec/runtime.mdの「時計」)。
+fn wake_due<P: Policy>(core: &WorkerCore<P>, run: &Run) -> Result<(), RunFault> {
+    let (k, now) = (core.index() as usize, core.now_floor()?);
+    let due: Vec<u32> = rank::registry(core.shared())
+        .deadlines()
+        .filter(|&(owner, deadline)| owner != k && deadline <= now)
+        .map(|(owner, _)| owner as u32)
+        .collect();
+    for owner in due {
+        run.wake(owner);
+    }
+    Ok(())
 }
 
 /// 何も読んでいない事実。判定の最初の効果は何も読まない。
@@ -489,13 +516,25 @@ fn perform<P: Policy>(
                     return Err(Ended::Leave);
                 }
             };
-            Ok(Seen {
+            let seen = Seen {
                 timer: registry.deadlines().next().is_some(),
                 ops: registry.in_flight_all() > 0,
                 signal_waiters: registry.relay && registry.signal_bits() != 0,
                 root,
                 ..read
-            })
+            };
+            drop(registry);
+            // ほかの区画の期限は空きの手順の入口の後にも載りうるので、仮想の時計のworker 0は期限を読んだここでもdriverを
+            // 作る。`Own`より前なので、`Own`の後の起こしはそのdriverのwakerを鳴らし、`Advance`に時計を進めさせない
+            // (docs/spec/runtime.mdの「時計」)
+            if seen.timer
+                && run.virtual_clock()
+                && let Err(fault) = core.make_driver()
+            {
+                run.record(k, Cause::Fault(fault));
+                return Err(Ended::Leave);
+            }
+            Ok(seen)
         }
         Effect::Own => {
             let own = run.own();
@@ -528,16 +567,13 @@ fn perform<P: Policy>(
             Err(Ended::Leave)
         }
         Effect::Stop => Err(Ended::Leave),
-        // 期限まで待つdriverの待ちはまだ書いていない
-        Effect::WaitUntil | Effect::Advance => {
-            run.record(
-                k,
-                Cause::Fault(RunFault::Internal(
-                    "the verdict asked for a wait this scheduler does not have yet",
-                )),
-            );
-            Err(Ended::Leave)
-        }
+        Effect::WaitUntil | Effect::Advance => match wait(core, run, effect) {
+            Ok(stalled) => Ok(Seen { stalled, ..read }),
+            Err(fault) => {
+                run.record(k, Cause::Fault(fault));
+                Err(Ended::Leave)
+            }
+        },
     }
 }
 

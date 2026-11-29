@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use eml_rt::{Checked, Control, Ctx, Word};
 use eml_sched::cells::{CellRef, Runnable, WOKE, WaitToken};
 use eml_sched::config::RunConfig;
+use eml_sched::driver::{Signal, VirtualSignal};
 use eml_sched::error::RunFault;
 use eml_sched::exec::Halt;
 use eml_sched::job::{EntryKind, Item, Root};
@@ -732,4 +733,40 @@ fn a_closed_root_ends_the_run_with_an_operation_left_in_a_driver() {
     assert_eq!(outcome.stop, None);
     assert_eq!(seen.submits.load(Ordering::SeqCst), 1);
     assert!(!ran.load(Ordering::SeqCst));
+}
+
+/// 閉じた根のスコープは、後にシグナルが予定されていてもrunを終える。判定は閉じた根を先に決めるので、時計はシグナルまで
+/// 進まず、runは聞く者のいなかったシグナルで失敗しない。
+#[test]
+fn a_closed_root_ends_the_run_with_a_later_signal_scheduled() {
+    let seen = Mutex::new(Vec::new());
+    let scripts = one(|core, ctx, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let scope = open_root(core);
+                spawn(core, ctx, scope);
+            }
+            Item::Entry(entry) => {
+                started(core, entry.cell);
+                finish(core, ctx, entry.cell);
+            }
+            Item::Root(Root::Result) => {
+                let deadline = core.shared().lock().next_deadline(0);
+                seen.lock()
+                    .unwrap()
+                    .push((core.now_floor().unwrap(), deadline));
+            }
+            Item::Job(_) => unreachable!("no job is listed"),
+        }
+        Ok(())
+    });
+    let config = RunConfig::default()
+        .with_control(control(1))
+        .with_signals(vec![VirtualSignal {
+            at_ms: 1000,
+            signal: Signal::Interrupt,
+        }]);
+    let outcome = run_config(&scripts, &config, None);
+    assert_eq!(outcome.stop, None);
+    assert_eq!(*seen.lock().unwrap(), [(0, Some(1000))]);
 }

@@ -1,4 +1,5 @@
 mod claims;
+mod clock;
 mod drive;
 mod end;
 mod gates;
@@ -14,6 +15,7 @@ mod placement;
 mod root;
 mod scan;
 mod seat;
+mod signals;
 mod support;
 mod trust;
 mod workers;

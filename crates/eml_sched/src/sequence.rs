@@ -25,7 +25,8 @@ use crate::run::{Cause, PANICKED, Run, Signs, Stopped};
 
 mod main_worker;
 
-/// runを始めるときに渡すもの。runは`config`の`control`、`sched`、`clock`、`job_budget`、`seat`、`main_park`を読む。
+/// runを始めるときに渡すもの。runは`config`の`control`、`sched`、`clock`、`signals`、`job_budget`、`seat`、`main_park`を
+/// 読む。
 /// workerの数は`config.control.limits().workers`である。hostは借りるので、それを落とすのはrunの中ではない。
 pub struct Start<'s> {
     /// runのすべての`Ctx`の所有者の表。
@@ -192,6 +193,14 @@ pub unsafe fn run<W: Workers>(workers: &W, start: Start<'_>) -> Outcome<W::Retir
             waker,
         ),
     };
+    // 予定は最初の項の前に、どのタイマーよりも先に載せるので、同じ期限ではプログラムのタイマーより先に満ちる
+    // (docs/spec/runtime.mdの「時計」)
+    rank::registry(shell.run.shared()).schedule_signals(
+        config
+            .signals
+            .iter()
+            .map(|signal| (signal.at_ms, signal.signal.bit())),
+    );
     let injected = RefCell::new(injected);
     // SAFETY: この関数の`# Safety`による。ここは呼ぶスレッドである。
     let mut outcome = thread::scope(|scope| unsafe {

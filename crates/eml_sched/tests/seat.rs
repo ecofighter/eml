@@ -8,10 +8,10 @@
 
 use std::io::{self, Write};
 use std::net::TcpStream;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, ThreadId};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eml_rt::{Checked, Control, Ctx, IoWaker, Word};
 use eml_sched::cells::{self, CellRef, Made, WOKE};
@@ -29,6 +29,7 @@ use eml_steps::idle::Effect as Idle;
 use eml_steps::plan::Step;
 use eml_steps::verdict::Effect as Verdict;
 
+use crate::clock::{resumed, sleep_for};
 use crate::support::{
     Hook, Latch, Opens, accept, control, finish, listen, many, open_root, park, park_op, park_with,
     read, resume_io, run, run_config, run_then_wait, separate, spawn, spawn_on, spawn_on_with,
@@ -853,6 +854,23 @@ impl Bell {
 
     fn clear(&self) {
         *self.rung.lock().unwrap() = false;
+    }
+
+    /// 鳴るか`timeout`が過ぎるまで待ち、旗を取る。`None`では鳴るまで待つ。
+    fn wait_for(&self, timeout: Option<Duration>) {
+        let Some(timeout) = timeout else {
+            return self.wait();
+        };
+        let until = Instant::now() + timeout;
+        let mut rung = self.rung.lock().unwrap();
+        while !*rung {
+            let now = Instant::now();
+            if now >= until {
+                return;
+            }
+            rung = self.ring.wait_timeout(rung, until - now).unwrap().0;
+        }
+        *rung = false;
     }
 }
 
@@ -1680,4 +1698,191 @@ fn a_handle_dropped_in_a_scanned_job_rings_its_host() {
     assert!(!looked, "{between:?}");
     assert_eq!(difference, 1, "{between:?}");
     assert_eq!(outcome.stop, None);
+}
+
+/// `Park`が続けて0の上限を受けてよい回数。期限の来たメインのworkerは、その次の待ちより前に起きる。
+const ZERO_LAPS: u32 = 8;
+
+/// 固定したタスクの最初の上限の限り。期限は切り上げた今から5 msなので、上限は6 msより長くない。
+const FIRST_CAP: Duration = Duration::from_millis(6);
+
+/// 本物の時計で、メインのworkerに固定したタスクが`park`の作る`Park` (`None`なら`DefaultPark`) の下で5 ms眠る。タスクが
+/// 眠る間、`sleeping`は真である。止まりと、各再開のworkerと切り捨てた今が期限に届いていたかを返す。
+fn a_pinned_task_sleeps(
+    park: Option<ParkFactory>,
+    sleeping: &AtomicBool,
+) -> (Option<Stopped>, Vec<(u32, bool)>) {
+    let deadline = AtomicU64::new(0);
+    let seen = Mutex::new(Vec::new());
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let scope = open_root(core);
+                spawn_placed(core, ctx, scope, true);
+            }
+            Item::Entry(entry) => match entry.kind {
+                EntryKind::Start => {
+                    started(core, entry.cell);
+                    deadline.store(core.now_ceil().unwrap() + 5, Ordering::SeqCst);
+                    sleep_for(core, entry.cell, 5, Word::imm(1));
+                    sleeping.store(true, Ordering::SeqCst);
+                }
+                EntryKind::Resume { wake } => {
+                    assert_eq!(resumed(core, entry.cell, wake), WOKE);
+                    sleeping.store(false, Ordering::SeqCst);
+                    let due = core.now_floor().unwrap() >= deadline.load(Ordering::SeqCst);
+                    seen.lock().unwrap().push((core.index(), due));
+                    finish(core, ctx, entry.cell);
+                }
+                EntryKind::ResumeIo { .. } => unreachable!("no task waits for an operation"),
+            },
+            Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is listed"),
+        }
+        Ok(())
+    };
+    let scripts = many(2, Hook::record(), &enter);
+    let config = RunConfig::default()
+        .with_control(control(1))
+        .with_clock(Clock::Real)
+        .with_seat(Seat::Separate);
+    let config = match park {
+        Some(park) => config.with_main_park(park),
+        None => config,
+    };
+    let outcome = run_config(&scripts, &config, None);
+    let seen = seen.lock().unwrap().clone();
+    (outcome.stop, seen)
+}
+
+/// 渡された`timeout`の間だけ自分のwakerで待って戻り、`run`も`default_wait`も呼ばない`Park`。固定したタスクが眠る間は
+/// 各`timeout`を記録し、`timeout`がないとき、0の`timeout`を`ZERO_LAPS`回より多く続けて受けたときにpanicする。
+struct Returns {
+    bell: Arc<Bell>,
+    sleeping: Arc<AtomicBool>,
+    timeouts: Arc<Mutex<Vec<Duration>>>,
+    zeros: u32,
+}
+
+impl Park for Returns {
+    fn wait(&mut self, timeout: Option<Duration>, _: &mut dyn Pending) -> io::Result<()> {
+        if self.sleeping.load(Ordering::SeqCst) {
+            let timeout = timeout.expect("the park gets no timeout while the pinned task sleeps");
+            self.timeouts.lock().unwrap().push(timeout);
+            self.zeros = if timeout.is_zero() { self.zeros + 1 } else { 0 };
+            assert!(
+                self.zeros <= ZERO_LAPS,
+                "the main worker does not rise for its due timer"
+            );
+        }
+        self.bell.wait_for(timeout);
+        Ok(())
+    }
+
+    fn waker(&self) -> Option<Arc<dyn IoWaker>> {
+        Some(self.bell.clone())
+    }
+}
+
+/// メインのworkerの期限は`Park::wait`の`timeout`に届くので、その長さだけ待って戻る`Park`の下でも、メインのworkerは期限
+/// の来たタイマーのために起きる。タスクが眠った後の最初の`timeout`は`FIRST_CAP`以下で、タスクはメインのworkerで期限
+/// 以後に再開する。テストは長さではなく、上限と順を確かめる。
+#[test]
+#[cfg_attr(miri, ignore = "the real driver makes OS calls Miri does not support")]
+fn a_returning_park_gets_the_main_workers_deadline() {
+    let sleeping = Arc::new(AtomicBool::new(false));
+    let timeouts = Arc::new(Mutex::new(Vec::new()));
+    let factory: ParkFactory = {
+        let (sleeping, timeouts) = (sleeping.clone(), timeouts.clone());
+        Arc::new(move || {
+            Box::new(Returns {
+                bell: Arc::default(),
+                sleeping: sleeping.clone(),
+                timeouts: timeouts.clone(),
+                zeros: 0,
+            }) as Box<dyn Park>
+        })
+    };
+    let (stop, seen) = a_pinned_task_sleeps(Some(factory), &sleeping);
+    assert_eq!(stop, None);
+    assert_eq!(seen, [(1, true)]);
+    let timeouts = timeouts.lock().unwrap();
+    assert!(
+        timeouts.first().is_some_and(|&first| first <= FIRST_CAP),
+        "{timeouts:?}"
+    );
+}
+
+/// `run`を呼び、答えた各`Wait`の上限の間だけ自分のwakerで待つ`Park`。固定したタスクが眠る間は各上限を記録し、答えに
+/// 上限がないとき、0の上限を`ZERO_LAPS`回より多く続けて受けたときにpanicする。
+struct Calls {
+    bell: Arc<Bell>,
+    sleeping: Arc<AtomicBool>,
+    caps: Arc<Mutex<Vec<Duration>>>,
+}
+
+impl Park for Calls {
+    fn wait(&mut self, _: Option<Duration>, pending: &mut dyn Pending) -> io::Result<()> {
+        let mut zeros = 0;
+        loop {
+            match pending.run() {
+                Progress::Wait(cap) => {
+                    if self.sleeping.load(Ordering::SeqCst) {
+                        let cap = cap.expect("run answers no cap while the pinned task sleeps");
+                        self.caps.lock().unwrap().push(cap);
+                        zeros = if cap.is_zero() { zeros + 1 } else { 0 };
+                        assert!(
+                            zeros <= ZERO_LAPS,
+                            "the main worker does not rise for its due timer"
+                        );
+                    }
+                    self.bell.wait_for(cap);
+                }
+                Progress::Stopping | Progress::Busy => return Ok(()),
+            }
+        }
+    }
+
+    fn waker(&self) -> Option<Arc<dyn IoWaker>> {
+        Some(self.bell.clone())
+    }
+}
+
+/// メインのworkerの期限は`Pending::run`の答える`Wait`に届くので、`run`を呼んでその上限だけ待つ`Park`の下で、メインの
+/// workerは期限の来たタイマーのために起きる。タスクが眠った後の最初の上限は`FIRST_CAP`以下で、タスクはメインのworker
+/// で期限以後に再開する。テストは長さではなく、上限と順を確かめる。
+#[test]
+#[cfg_attr(miri, ignore = "the real driver makes OS calls Miri does not support")]
+fn a_run_calling_park_gets_the_main_workers_deadline() {
+    let sleeping = Arc::new(AtomicBool::new(false));
+    let caps = Arc::new(Mutex::new(Vec::new()));
+    let factory: ParkFactory = {
+        let (sleeping, caps) = (sleeping.clone(), caps.clone());
+        Arc::new(move || {
+            Box::new(Calls {
+                bell: Arc::default(),
+                sleeping: sleeping.clone(),
+                caps: caps.clone(),
+            }) as Box<dyn Park>
+        })
+    };
+    let (stop, seen) = a_pinned_task_sleeps(Some(factory), &sleeping);
+    assert_eq!(stop, None);
+    assert_eq!(seen, [(1, true)]);
+    let caps = caps.lock().unwrap();
+    assert!(
+        caps.first().is_some_and(|&first| first <= FIRST_CAP),
+        "{caps:?}"
+    );
+}
+
+/// `DefaultPark`の下では、`default_wait`がメインのworkerのdriverの中で自分の期限まで待ち、タスクはメインのworkerで期限
+/// 以後に再開する。テストは長さではなく順を確かめる。
+#[test]
+#[cfg_attr(miri, ignore = "the real driver makes OS calls Miri does not support")]
+fn a_real_timer_fires_on_the_main_worker() {
+    let sleeping = AtomicBool::new(false);
+    let (stop, seen) = a_pinned_task_sleeps(None, &sleeping);
+    assert_eq!(stop, None);
+    assert_eq!(seen, [(1, true)]);
 }

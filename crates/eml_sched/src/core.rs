@@ -10,7 +10,7 @@ use std::time::Duration;
 use eml_rt::{Control, Ctx, IoDriver, Mode, Word};
 
 use crate::cells::{self, CellRef, Here, IoWork, Runnable, Shared};
-use crate::driver::floor_ms;
+use crate::driver::{RunClock, ceil_ms, floor_ms};
 use crate::error::RunFault;
 use crate::hosting::Hosting;
 use crate::job::{Entry, EntryKind};
@@ -132,6 +132,34 @@ impl<P: Policy> WorkerCore<P> {
         .ok())
     }
 
+    /// runの時間の基準の今を、切り捨てたミリ秒で読む。満期を判定し、期限と比べるときの今である
+    /// (docs/spec/runtime.mdの「時計」)。渡されたdriverでは時計はそのdriverのものなので、`own_driver`の借用を持つ間は
+    /// 内部の誤りである。エンジンの行は、driverを借りる前に時計を読む。
+    pub fn now_floor(&self) -> Result<u64, RunFault> {
+        self.now().map(floor_ms)
+    }
+
+    /// runの時間の基準の今を、切り上げたミリ秒で読む。タイマーを登録するときの今で、本物の時計では期限が早く来ない
+    /// (docs/spec/runtime.mdの「時計」)。渡されたdriverでは時計はそのdriverのものなので、`own_driver`の借用を持つ間は
+    /// 内部の誤りである。エンジンの行は、driverを借りる前に時計を読む。
+    pub fn now_ceil(&self) -> Result<u64, RunFault> {
+        self.now().map(ceil_ms)
+    }
+
+    /// runの時間の基準の今。渡されたdriverの時計だけは、そのdriverに聞く。
+    fn now(&self) -> Result<Duration, RunFault> {
+        match self.run.clock() {
+            RunClock::Injected => {
+                let hosting = self
+                    .hosting
+                    .try_borrow()
+                    .map_err(|_| RunFault::Internal("the worker's driver is lent twice"))?;
+                self.run.clock().now(hosting.existing())
+            }
+            clock => clock.now(None),
+        }
+    }
+
     /// このworkerのdriverの欄。エンジンが借用を持ったままなら、内部の誤りである。
     pub(crate) fn hosting(&self) -> Result<RefMut<'_, Hosting>, RunFault> {
         self.hosting
@@ -157,6 +185,47 @@ impl<P: Policy> WorkerCore<P> {
         }
     }
 
+    /// 自分のhostであるworkerが、まだdriverを持たなければこのスレッドで作る。作れないworkerでは何もしない。
+    pub(crate) fn make_driver(&self) -> Result<(), RunFault> {
+        self.hosting()?.driver(&self.run, self.index, true)?;
+        Ok(())
+    }
+
+    /// 眠った形になる前の用意。自分の区画に期限があれば、自分のhostであるworkerはdriverを作る。仮想の時計のworker 0は、
+    /// runのただ1つのdriverを持ち、判定がどの区画の期限へも時計を進めるので、どれかの区画に期限があれば、ここ (空きの
+    /// 手順の入口) と判定が期限を読む所 (`Registry`) で作る。wakerを置いてから眠るので、眠った後の起こしもdriverの期限
+    /// までの待ちを終わらせ、`Own`と`Advance`の間に来た起こしは時計を進めさせない (docs/spec/runtime.mdの「時計」)。
+    pub(crate) fn ready_for_deadline(&self) -> Result<(), RunFault> {
+        let deadline = if self.index == 0 && self.run.virtual_clock() {
+            self.first_deadline()
+        } else {
+            self.own_deadline()
+        };
+        if deadline.is_some() {
+            self.make_driver()?;
+        }
+        Ok(())
+    }
+
+    /// 自分の区画のいちばん早いタイマーの期限。
+    pub(crate) fn own_deadline(&self) -> Option<u64> {
+        rank::registry(self.shared()).next_deadline(self.index as usize)
+    }
+
+    /// どの区画かのいちばん早いタイマーの期限。仮想の時計はそこまで進む。
+    pub(crate) fn first_deadline(&self) -> Option<u64> {
+        rank::registry(self.shared())
+            .deadlines()
+            .map(|(_, deadline)| deadline)
+            .min()
+    }
+
+    /// 自分の区画のタイマーの期限が来たか。
+    pub(crate) fn timer_due(&self) -> bool {
+        self.own_deadline()
+            .is_some_and(|deadline| self.now_floor().is_ok_and(|now| now >= deadline))
+    }
+
     /// このworkerのdriverに集めるものがあるか。driverを貸している間は偽である。
     pub(crate) fn to_collect(&self) -> bool {
         self.hosting
@@ -172,12 +241,24 @@ impl<P: Policy> WorkerCore<P> {
             .and_then(|hosting| hosting.poll())
     }
 
-    /// メインのworkerの`Pending::run`が答える待ちの上限。
-    pub(crate) fn poll_cap(&self) -> Option<Duration> {
-        self.hosting
-            .try_borrow()
-            .ok()
-            .and_then(|hosting| hosting.poll_cap())
+    /// メインのworkerの`Pending::run`が答える待ちの上限。driverを持てば自分の区画のいちばん早い期限までで、OSの源のない
+    /// driverが保留の操作を持てば`MAIN_POLL_CAP`で切る (docs/spec/runtime.mdの「メインのworkerの待ち」)。driverを持たない
+    /// メインのworkerの期限は、worker 0が仮想の時計を進めて起こす。
+    pub(crate) fn wait_cap(&self) -> Option<Duration> {
+        let (driven, poll) = {
+            let hosting = self.hosting.try_borrow().ok()?;
+            (hosting.existing().is_some(), hosting.poll_cap())
+        };
+        let until = match self.own_deadline() {
+            Some(deadline) if driven => {
+                Some(Duration::from_millis(deadline).saturating_sub(self.now().ok()?))
+            }
+            _ => None,
+        };
+        match (until, poll) {
+            (Some(until), Some(poll)) => Some(until.min(poll)),
+            (until, poll) => until.or(poll),
+        }
     }
 
     /// `cells`が返した仕事を、準備のできた列の後ろに積む。積んだ項は語の参照を持つ。
@@ -437,44 +518,80 @@ impl<P: Policy> WorkerCore<P> {
     ) -> Result<(), RunFault> {
         let k = self.index;
         let mut out = Vec::new();
-        {
-            let mut hosting = self.hosting()?;
-            if hosting.driver(&self.run, k, false)?.is_none() {
-                // driverのないworkerも、ほかのhostのbinにハンドルを落とすことがある
-                drop(hosting);
-                self.run.ring_hosts(k);
-                return Ok(());
-            }
-            let closing = self.run.bin(k).is_some_and(|bin| bin.take_dropped());
-            let submitted = hosting.hosted(&self.run, k);
-            if submitted == 0 && !closing {
-                drop(hosting);
-                self.run.ring_hosts(k);
-                return Ok(());
-            }
-            let (driver, completed) = hosting
-                .completing()
-                .ok_or(RunFault::Internal("a worker without a driver"))?;
-            if look && submitted > 0 {
-                // 今以前の期限なので待たない。`completions`はOSを見ないので、先に1回見る
-                let now = floor_ms(self.run.clock().now(Some(&*driver))?);
-                driver
-                    .wait(Some(now))
-                    .map_err(|e| RunFault::Driver(e.to_string()))?;
-            }
-            self.at(Point::Shell(ShellPoint::HandBack));
-            // SAFETY: `here`は`cells`の関数にだけ渡す (SM-7)。
-            let here = unsafe { self.here() };
-            // SAFETY: C1はこの関数の`# Safety`による。C3とC4は`sequence::run`の`# Safety`による。
-            rank::cells(|| unsafe {
-                cells::complete(self.shared(), &here, ctx, driver, 0, completed, &mut out)
-            })?;
+        // SAFETY: この関数の`# Safety`による。
+        if unsafe { self.complete(ctx, look, &mut out) }? {
+            self.opened_item();
         }
-        self.opened_item();
+        self.expire(&mut out)?;
         for run in out {
             self.schedule(run);
         }
+        // driverのないworkerも、ほかのhostのbinにハンドルを落とすことがある
         self.run.ring_hosts(k);
+        Ok(())
+    }
+
+    /// `collect`のdriverの側。このworkerがdriverを持ち、それに出した操作があるか、binにハンドルが落ちていれば、完了を
+    /// 記録に置き、再開する仕事を`out`に積んで真を返す。
+    ///
+    /// # Safety
+    /// `take_inbox`と同じ。
+    unsafe fn complete<M: Mode>(
+        &self,
+        ctx: &mut Ctx<M>,
+        look: bool,
+        out: &mut Vec<Runnable>,
+    ) -> Result<bool, RunFault> {
+        let k = self.index;
+        let mut hosting = self.hosting()?;
+        if hosting.driver(&self.run, k, false)?.is_none() {
+            return Ok(false);
+        }
+        let closing = self.run.bin(k).is_some_and(|bin| bin.take_dropped());
+        let submitted = hosting.hosted(&self.run, k);
+        if submitted == 0 && !closing {
+            return Ok(false);
+        }
+        let (driver, completed) = hosting
+            .completing()
+            .ok_or(RunFault::Internal("a worker without a driver"))?;
+        if look && submitted > 0 {
+            // 今以前の期限なので待たない。`completions`はOSを見ないので、先に1回見る
+            let now = floor_ms(self.run.clock().now(Some(&*driver))?);
+            driver
+                .wait(Some(now))
+                .map_err(|e| RunFault::Driver(e.to_string()))?;
+        }
+        self.at(Point::Shell(ShellPoint::HandBack));
+        // SAFETY: `here`は`cells`の関数にだけ渡す (SM-7)。
+        let here = unsafe { self.here() };
+        // SAFETY: C1はこの関数の`# Safety`による。C3とC4は`sequence::run`の`# Safety`による。
+        rank::cells(|| unsafe {
+            cells::complete(self.shared(), &here, ctx, driver, 0, completed, out)
+        })?;
+        Ok(true)
+    }
+
+    /// 自分の区画で、期限が切り捨てた今までのタイマーを、期限の順、同じ期限なら登録の順に外す。眠っていたタスクの再開
+    /// を`out`に積み、操作の待ちの期限ではdriverに取り消しを頼む。区画にタイマーがなければ時計を読まない
+    /// (docs/spec/runtime.mdの「時計」)。
+    fn expire(&self, out: &mut Vec<Runnable>) -> Result<(), RunFault> {
+        if self.own_deadline().is_none() {
+            return Ok(());
+        }
+        let now = self.now_floor()?;
+        let mut work = IoWork::default();
+        {
+            // SAFETY: `Here`は`cells`の関数にだけ渡す (SM-7)。
+            let here = unsafe { self.here() };
+            let mut registry = rank::registry(self.shared());
+            let mut woken = Vec::new();
+            registry.expire(now, self.index as usize, &here, &mut woken, &mut work)?;
+            registry.route(&mut woken, &here, out)?;
+        }
+        // 取り消しを積むのは、その操作のhostであるこのworkerだけである。ほかのhostへの取り消しは`CancelIo`で送った
+        let mut hosting = self.hosting()?;
+        work.cancel_on(hosting.driver(&self.run, self.index, false)?)?;
         Ok(())
     }
 

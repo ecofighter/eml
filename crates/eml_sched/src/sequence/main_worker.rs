@@ -96,7 +96,10 @@ impl<E: Exec> Main<'_, E> {
         loop {
             self.guard = Guard::Parked;
             self.signs.set_phase(self.k, Phase::Park);
-            let waited = catch(|| park.wait(None, &mut *self));
+            // 戻るだけの`Park`も自分の期限を過ぎて戻れるよう、`Pending::run`の`Wait`と同じ上限を渡す
+            // (docs/spec/runtime.mdの「メインのworkerの待ち」)
+            let timeout = self.cap();
+            let waited = catch(|| park.wait(timeout, &mut *self));
             self.guard = Guard::Outside;
             self.signs.set_phase(self.k, Phase::Run);
             // `Park`の失敗は`Stopping`の後でも記録する。最初の記録が勝つので、先に記録した止まりは残る
@@ -123,7 +126,8 @@ impl<E: Exec> Main<'_, E> {
     }
 
     /// メインのworkerが起きているか。`Park`で眠っているときは、何かが起こしたか、受け箱に知らせがあるか、止まりの途中
-    /// か、準備のできた列が空でないか、driverに集めるものがあれば (`Run::rise`)、眠りは終わり、空きの手順は`Work`に進む。
+    /// か、準備のできた列が空でないか、driverに集めるものがあるか、自分の区画のタイマーの期限が来ていれば (`Run::rise`)、
+    /// 眠りは終わり、空きの手順は`Work`に進む。
     /// そうでなければ眠りのままで、そのどれもなしに戻ったか`run`を呼んだ`Park`をまた待つ。
     ///
     /// # Safety
@@ -135,11 +139,12 @@ impl<E: Exec> Main<'_, E> {
         let (k, run) = (self.k, self.run.clone());
         // ここでは集めない。集めることは`in_flight`を下げ、判定は`running`を登録表の操作より先に読むので、まず眠りを終えて
         // `running`に数えられてから、番の`Look`が集める (docs/spec/runtime.mdの「メインのworkerの待ち」)。driverに集める
-        // ものがあれば眠りを終え、何も準備ができなければ、番の後でまたparkする
+        // ものか期限の来たタイマーがあれば眠りを終え、何も準備ができなければ、番の後でまたparkする
         // SAFETY: この関数の`# Safety`による。閉包は借用を残さない (SM-5)。
         let risen = unsafe {
             E::with(self.this, |core, _| {
-                let risen = run.rise(k, core.ready_len() != 0 || core.to_collect());
+                let ready = core.ready_len() != 0 || core.to_collect() || core.timer_due();
+                let risen = run.rise(k, ready);
                 if risen {
                     idle::main_woke(core, pc);
                 }
@@ -179,11 +184,11 @@ impl<E: Exec> Main<'_, E> {
         }
     }
 
-    /// `Pending::run`が答える待ちの上限。OSの源を持たないdriverが保留の操作を持つときだけ10 msである
-    /// (docs/spec/runtime.mdの「メインのworkerの待ち」)。
+    /// `Pending::run`が答える待ちの上限。driverを持つメインのworkerでは自分の区画の期限までで、OSの源を持たないdriverが
+    /// 保留の操作を持てば10 msで切る (docs/spec/runtime.mdの「メインのworkerの待ち」)。
     fn cap(&self) -> Option<Duration> {
         // SAFETY: `Main`を作った`run`の`# Safety`による。閉包は借用を残さない (SM-5)。
-        unsafe { E::with(self.this, |core, _| core.poll_cap()) }
+        unsafe { E::with(self.this, |core, _| core.wait_cap()) }
     }
 
     /// `Park`が呼んだ`Pending`のメソッドの失敗。メインのworkerに記録し、この待ちの後の`run`はどれも`Stopping`を返す。
@@ -256,12 +261,17 @@ impl<E: Exec> Pending for Main<'_, E> {
         if matches!(self.guard, Guard::Stopped(_)) {
             return Ok(());
         }
-        // driverを持てば、そのdriverで期限なしに待つ。保留がなくても戻らず、起こしはそのwakerを鳴らす。完了は、待ちの
-        // 後に眠りを終えたメインのworkerの番の`Look`が集める
+        // driverを持てば、そのdriverで自分の区画の期限まで待つ。期限がなければ保留がなくても戻らず、起こしはそのwakerを
+        // 鳴らす。完了と期限の来たタイマーは、待ちの後に眠りを終えたメインのworkerの番の`Look`が集める
         let waited = catch(|| {
             let (this, k, run) = (self.this, self.k, self.run.clone());
             // SAFETY: `Main`を作った`run`の`# Safety`による。閉包は借用を残さない (SM-5)。
-            let waited = unsafe { E::with(this, |core, _| core.wait_in_driver(Some(u64::MAX))) };
+            let waited = unsafe {
+                E::with(this, |core, _| {
+                    let deadline = core.own_deadline().unwrap_or(u64::MAX);
+                    core.wait_in_driver(Some(deadline))
+                })
+            };
             match waited {
                 None => run.wait(k),
                 Some(Ok(_)) => {}
