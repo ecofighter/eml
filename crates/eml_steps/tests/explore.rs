@@ -1,6 +1,6 @@
 //! ループ、空き、判定のカーネルのexplorer (docs/implementation/testing.mdの「`eml_steps`の検証」)。出荷する`plan::next`
 //! 、`idle::step`、`verdict::step`、`Open`、`Sleepers`を呼ぶシェルのモデルのすべてのインターリーブを列挙し、たどり着い
-//! たすべての状態で表明 (1) から (5) を確かめる。幅優先の実行は、グラフ全体で (6) も確かめる。
+//! たすべての状態で表明 (1) から (5) を確かめる。幅優先の実行は、グラフ全体で (6) と (7) も確かめる。
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
@@ -25,6 +25,9 @@ struct Bound {
     stop: bool,
     /// 各publishの種類を前もって決める。`None`ならどちらでもよい。
     kinds: Option<[Kind; 3]>,
+    /// `looks`: モデルは何も見つけない`Inbox`を持つ。項目の後と、相手が知らせを取った後に送りの`NOTICE`が立ったときで
+    /// ある。ループが偽の事実で始まるのは、どの境界でも同じである。
+    looks: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -120,6 +123,11 @@ struct W {
     taken: Option<u8>,
     pushing: Option<u8>,
     target: Option<u32>,
+    /// `empty`: 次の`Inbox`は何も見つけない。項目の後 (workerはmailを1回見る) と、遅れて立った`NOTICE`が上げる。
+    empty: bool,
+    /// `ring`: このworkerが次の遷移で`NOTICE`を立てる相手。送りは区間の後でビットを立てるので、相手はもう知らせを取った
+    /// かもしれない。
+    ring: Option<usize>,
 }
 
 const TIMER: u8 = 1;
@@ -163,6 +171,7 @@ fn nothing() -> idle::Seen {
         quiet: false,
         zero: false,
         other: false,
+        present: false,
     }
 }
 
@@ -214,14 +223,16 @@ impl State {
             joined: 0,
             ready: 0,
             pass: 0,
-            detached: true,
-            foreign: true,
-            looked: true,
+            detached: false,
+            foreign: false,
+            looked: false,
             own: false,
             item: None,
             taken: None,
             pushing: None,
             target: None,
+            empty: false,
+            ring: None,
         };
         State {
             w: vec![w; slots],
@@ -296,12 +307,14 @@ impl State {
                     taken,
                     pushing,
                     target,
+                    empty,
+                    ring,
                 } = worker;
                 ctl.hash(&mut h);
                 hash_open(open, &mut h);
                 (sleeping, woken, places, joined, ready, pass).hash(&mut h);
                 (detached, foreign, looked, own).hash(&mut h);
-                (item, taken, pushing, target).hash(&mut h);
+                (item, taken, pushing, target, empty, ring).hash(&mut h);
             }
             let mut i = 0;
             while let Some(k) = set.nth(i) {
@@ -322,10 +335,12 @@ impl State {
         let mut out = String::new();
         for (k, w) in self.w.iter().enumerate() {
             out += &format!(
-                "  w{k} {:?} sl={} wk={} open={} ready={} pl={} jn={} item={:?}\n",
+                "  w{k} {:?} sl={} wk={} em={} ring={:?} open={} ready={} pl={} jn={} item={:?}\n",
                 w.ctl,
                 w.sleeping,
                 w.woken,
+                w.empty,
+                w.ring,
                 w.open.len(),
                 w.ready,
                 w.places,
@@ -372,8 +387,12 @@ impl State {
         }
     }
 
-    /// 知らせの送り: 積むことと起こしの決定を、相手の欄の1つの区間で行う。
-    fn notify(&mut self, t: usize, joined: Option<u8>) {
+    /// 知らせの送り: 積むことと起こしの決定を、相手の欄の1つの区間で行う。`ring`なら、送り手は次の遷移で相手の
+    /// `NOTICE`を立てる。
+    fn notify(&mut self, by: usize, t: usize, joined: Option<u8>, ring: bool) {
+        if ring {
+            self.w[by].ring = Some(t);
+        }
         match joined {
             Some(j) => self.w[t].joined |= 1 << j,
             None => self.w[t].places += 1,
@@ -386,11 +405,11 @@ impl State {
     }
 
     /// 持ち主に渡す完了。driverを持つworkerならその場で、そうでなければ知らせとして渡す。
-    fn deliver(&mut self, owner: usize, by: usize) {
+    fn deliver(&mut self, owner: usize, by: usize, ring: bool) {
         if owner == by {
             self.w[by].ready += 1;
         } else {
-            self.notify(owner, None);
+            self.notify(by, owner, None, ring);
         }
     }
 
@@ -410,6 +429,8 @@ impl State {
         w.taken = None;
         w.pushing = None;
         w.target = None;
+        w.empty = false;
+        w.ring = None;
         self.stop = true;
         for t in 0..self.w.len() {
             self.wake(t);
@@ -546,6 +567,9 @@ struct Explorer<'a> {
     verdict_step: VerdictStep,
     report: Report,
     out: Vec<State>,
+    /// `out`の各状態を作った当事者。`moves`が当事者ごとに立てる。
+    party: u8,
+    parties: Vec<u8>,
 }
 
 impl Explorer<'_> {
@@ -605,12 +629,15 @@ impl Explorer<'_> {
 
     fn push(&mut self, s: State) {
         self.out.push(s);
+        self.parties.push(self.party);
     }
 
     fn moves(&mut self, s: &State) -> Result<(), String> {
         for k in 0..s.w.len() {
+            self.party = k as u8 | if s.w[k].ctl == Ctl::Item { ITEM } else { 0 };
             self.worker(s, k)?;
         }
+        self.party = s.w.len() as u8;
         if s.waiters && !s.relay {
             let mut t = s.clone();
             t.waiters = false;
@@ -632,6 +659,21 @@ impl Explorer<'_> {
         let b = self.b;
         let main = b.main && k == b.workers;
         let w = &s.w[k];
+        if let Some(target) = w.ring {
+            // 送りは項目の外でだけ起こるので、この歩みが (7) の進みの辺になることはない
+            assert!(w.ctl != Ctl::Item, "a send from inside an item");
+            // 送り手は区間の後で相手の`NOTICE`を立てる。worker 0ではそれが`notice`の事実で、ほかのworkerでは何も見つけない
+            // `Inbox`になる
+            let mut t = s.clone();
+            t.w[k].ring = None;
+            if target == 0 {
+                t.notice = true;
+            } else if t.w[target].ctl != Ctl::Gone {
+                t.w[target].empty = true;
+            }
+            self.push(t);
+            return Ok(());
+        }
         match w.ctl {
             Ctl::Gone => {}
             Ctl::Loop => self.loop_step(s, k, main),
@@ -751,7 +793,7 @@ impl Explorer<'_> {
                         Source::Ops => t.ops = None,
                         Source::Event | Source::Holds => unreachable!(),
                     }
-                    t.deliver(owner, 0);
+                    t.deliver(owner, 0, self.b.looks);
                 }
                 self.verdict(&mut t, pc, no_reads(), idle)?;
                 self.push(t);
@@ -795,7 +837,7 @@ impl Explorer<'_> {
             seat,
             stop: s.stop,
             root: if k == 0 { s.root } else { RootState::Open },
-            inbox: s.inbox(k) || (k == 0 && (s.mail || s.notice)),
+            inbox: s.inbox(k) || (k == 0 && (s.mail || s.notice)) || w.empty,
             pass: u64::from(w.pass),
             ready_empty: w.ready == 0,
             own: w.own,
@@ -818,6 +860,7 @@ impl Explorer<'_> {
                     t.notice = false;
                 }
                 let w = &mut t.w[k];
+                w.empty = false;
                 w.pass = w.ready;
                 w.detached = false;
                 w.foreign = false;
@@ -857,7 +900,7 @@ impl Explorer<'_> {
                         && let Some(owner) = t.ops
                     {
                         t.ops = None;
-                        t.deliver(owner, 0);
+                        t.deliver(owner, 0, self.b.looks);
                     }
                 } else {
                     if t.timer == Some(k) {
@@ -957,13 +1000,19 @@ impl Explorer<'_> {
         } else {
             match item.task {
                 Body::Job(j) if t.jobs[usize::from(j)].1 == Kind::Join => {
-                    t.notify(t.jobs[usize::from(j)].0, Some(j));
+                    t.notify(k, t.jobs[usize::from(j)].0, Some(j), b.looks);
                 }
                 Body::Main => t.root = RootState::Open,
                 _ => {}
             }
             t.w[k].item = None;
             t.w[k].ctl = Ctl::Loop;
+            // 項目の後、workerはmailを1回見る。mailには、ほかのworkerだけが取る項目があるかもしれない
+            if b.looks {
+                let mut u = t.clone();
+                u.w[k].empty = true;
+                self.push(u);
+            }
         }
         self.push(t);
     }
@@ -1014,9 +1063,7 @@ impl Explorer<'_> {
             idle::Effect::Enlist => {
                 t.set.enlist(k as u32);
             }
-            idle::Effect::Delist => {
-                t.set.delist(k as u32);
-            }
+            idle::Effect::Delist => seen.present = t.set.delist(k as u32),
             idle::Effect::Scan => {
                 if s.w.len() == 1 {
                     self.kernel(&mut t, k, pc, nothing());
@@ -1246,12 +1293,17 @@ fn explore(
         verdict_step,
         report: Report::default(),
         out: Vec::new(),
+        party: 0,
+        parties: Vec::new(),
     };
     let start = State::new(&b);
     let mut visited = Visited::new();
     // 幅優先では状態の番号をdigestから引き、辺を (元, 先) の組で持つ。
     let mut index: HashMap<u128, u32, BuildHasherDefault<Low>> = HashMap::default();
     let mut edges: Vec<(u32, u32)> = Vec::new();
+    // 幅優先では、辺ごとにそれを進めた当事者を、状態ごとにそこで進める当事者の集合を持つ。
+    let mut by: Vec<u8> = Vec::new();
+    let mut enabled: Vec<u16> = Vec::new();
     match order {
         Order::Breadth => {
             index.insert(start.digest(), 0);
@@ -1300,6 +1352,7 @@ fn explore(
         };
         check_root(&s, &b, verdict_step).map_err(|e| fail(e, &all, &s))?;
         x.out.clear();
+        x.parties.clear();
         x.moves(&s).map_err(|e| fail(e, &all, &s))?;
         if x.out.is_empty() && s.w.iter().any(|w| w.ctl != Ctl::Gone) {
             return Err(fail(
@@ -1308,7 +1361,14 @@ fn explore(
                 &s,
             ));
         }
-        for t in std::mem::take(&mut x.out) {
+        if let Order::Breadth = order {
+            if enabled.len() <= at {
+                enabled.resize(at + 1, 0);
+            }
+            enabled[at] = x.parties.iter().fold(0, |m, &p| m | 1 << (p & !ITEM));
+        }
+        let parties = std::mem::take(&mut x.parties);
+        for (t, party) in std::mem::take(&mut x.out).into_iter().zip(parties) {
             if let Err(e) = check_state(&t, &b) {
                 return Err(format!("{}\n{}", fail(e, &all, &s), t.summary()));
             }
@@ -1321,6 +1381,7 @@ fn explore(
                         queue.push_back(all.len() - 1);
                     }
                     edges.push((at as u32, to));
+                    by.push(party);
                 }
                 Order::Depth => {
                     if visited.insert(&t) {
@@ -1332,10 +1393,24 @@ fn explore(
     }
     match order {
         Order::Breadth => {
-            if let Some(i) = cannot_end(&all, edges) {
+            let parties = all[0].0.w.len() + 1;
+            let graph = Graph::new(all.len(), &edges, &by);
+            if let Some(i) = cannot_end(&all, &graph) {
                 return Err(format!(
                     "{b:?}: (6) the run cannot end from a reached state\n{}",
                     path(&all, i)
+                ));
+            }
+            if let Some(cycle) = fair_cycle(&graph, &enabled, parties) {
+                let steps: Vec<String> = cycle
+                    .iter()
+                    .map(|&(v, party)| {
+                        format!("{}  by {}", all[v].0.summary(), party_name(party, parties))
+                    })
+                    .collect();
+                return Err(format!(
+                    "{b:?}: (7) a fair cycle in which no item steps; the shortest through its first state:\n{}",
+                    steps.join("\n")
                 ));
             }
             x.report.states = all.len();
@@ -1345,17 +1420,80 @@ fn explore(
     Ok(x.report)
 }
 
-/// 表明 (6): たどり着いたすべての状態から、すべてのworkerが抜けた状態にたどり着ける。終わりの状態から記録した辺を逆にたど
-/// って印を付け、印のない最初の状態を番号の順で返す。
-fn cannot_end(all: &[(State, usize)], mut edges: Vec<(u32, u32)>) -> Option<usize> {
-    edges.sort_unstable_by_key(|&(from, to)| (to, from));
-    edges.dedup();
-    let mut first = vec![0usize; all.len() + 1];
-    for &(_, to) in &edges {
-        first[to as usize + 1] += 1;
+/// 項目の手順の辺の印。その当事者が項目の中から進めた辺である。
+const ITEM: u8 = 0x80;
+
+fn party_name(party: u8, parties: usize) -> String {
+    let k = party & !ITEM;
+    if usize::from(k) + 1 == parties {
+        "the environment".into()
+    } else if party & ITEM != 0 {
+        format!("w{k} (item)")
+    } else {
+        format!("w{k}")
     }
-    for i in 0..all.len() {
-        first[i + 1] += first[i];
+}
+
+/// 幅優先で記録したグラフ。辺は元の番号の順に並べ、`first[v]..first[v + 1]`が`v`から出る辺である。
+struct Graph {
+    first: Vec<usize>,
+    from: Vec<u32>,
+    to: Vec<u32>,
+    by: Vec<u8>,
+}
+
+impl Graph {
+    fn new(n: usize, edges: &[(u32, u32)], by: &[u8]) -> Graph {
+        let mut first = vec![0usize; n + 1];
+        for &(from, _) in edges {
+            first[from as usize + 1] += 1;
+        }
+        for i in 0..n {
+            first[i + 1] += first[i];
+        }
+        let mut fill = first.clone();
+        let (mut from, mut to, mut party) = (
+            vec![0; edges.len()],
+            vec![0; edges.len()],
+            vec![0; edges.len()],
+        );
+        for (&(f, t), &p) in edges.iter().zip(by) {
+            let e = fill[f as usize];
+            fill[f as usize] += 1;
+            (from[e], to[e], party[e]) = (f, t, p);
+        }
+        Graph {
+            first,
+            from,
+            to,
+            by: party,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.first.len() - 1
+    }
+
+    fn out(&self, v: usize) -> std::ops::Range<usize> {
+        self.first[v]..self.first[v + 1]
+    }
+}
+
+/// 表明 (6): たどり着いたすべての状態から、すべてのworkerが抜けた状態にたどり着ける。終わりの状態から辺を逆にたどって
+/// 印を付け、印のない最初の状態を番号の順で返す。
+fn cannot_end(all: &[(State, usize)], graph: &Graph) -> Option<usize> {
+    let mut into = vec![0usize; graph.len() + 1];
+    for &to in &graph.to {
+        into[to as usize + 1] += 1;
+    }
+    for i in 0..graph.len() {
+        into[i + 1] += into[i];
+    }
+    let mut fill = into.clone();
+    let mut sources = vec![0u32; graph.to.len()];
+    for (&from, &to) in graph.from.iter().zip(&graph.to) {
+        sources[fill[to as usize]] = from;
+        fill[to as usize] += 1;
     }
     let mut marked = vec![false; all.len()];
     let mut work: Vec<usize> = Vec::new();
@@ -1366,7 +1504,7 @@ fn cannot_end(all: &[(State, usize)], mut edges: Vec<(u32, u32)>) -> Option<usiz
         }
     }
     while let Some(to) = work.pop() {
-        for &(from, _) in &edges[first[to]..first[to + 1]] {
+        for &from in &sources[into[to]..into[to + 1]] {
             if !marked[from as usize] {
                 marked[from as usize] = true;
                 work.push(from as usize);
@@ -1374,6 +1512,129 @@ fn cannot_end(all: &[(State, usize)], mut edges: Vec<(u32, u32)>) -> Option<usiz
         }
     }
     marked.iter().position(|&m| !m)
+}
+
+/// 表明 (7): どの項目も進まず、進めるままの当事者がどれも進み続ける終わらない実行はない。当事者は各workerの欄と環境で
+/// ある。項目の手順の辺を除いたグラフの強連結成分のうち、中に辺を持ち、どの当事者も成分の中の辺を進めるか、成分のどこか
+/// の状態で何も進められないものがあれば、その最初の状態を通る最短の輪を、各歩みの当事者とともに返す。極大の成分だけを
+/// 見れば、当事者についての弱い公平さには足りる。
+fn fair_cycle(graph: &Graph, enabled: &[u16], parties: usize) -> Option<Vec<(usize, u8)>> {
+    let n = graph.len();
+    let kept = |e: usize| graph.by[e] & ITEM == 0;
+    let comp = components(graph, &kept);
+    let comps = comp.iter().map(|&c| c as usize + 1).max().unwrap_or(0);
+    let mut stepped = vec![0u16; comps];
+    let mut inner = vec![false; comps];
+    let mut stuck = vec![0u16; comps];
+    let mut least = vec![usize::MAX; comps];
+    for v in 0..n {
+        let c = comp[v] as usize;
+        stuck[c] |= !enabled[v];
+        least[c] = least[c].min(v);
+        for e in graph.out(v) {
+            if kept(e) && comp[graph.to[e] as usize] as usize == c {
+                inner[c] = true;
+                stepped[c] |= 1 << graph.by[e];
+            }
+        }
+    }
+    let every = (1u16 << parties) - 1;
+    let c = (0..comps)
+        .filter(|&c| inner[c] && (stepped[c] | stuck[c]) & every == every)
+        .min_by_key(|&c| least[c])?;
+    let start = least[c];
+    let mut prev: Vec<Option<(usize, u8)>> = vec![None; n];
+    let mut queue = VecDeque::from([start]);
+    let mut last = None;
+    'search: while let Some(v) = queue.pop_front() {
+        for e in graph.out(v) {
+            let w = graph.to[e] as usize;
+            if !kept(e) || comp[w] as usize != c {
+                continue;
+            }
+            if w == start {
+                last = Some((v, graph.by[e]));
+                break 'search;
+            }
+            if prev[w].is_none() {
+                prev[w] = Some((v, graph.by[e]));
+                queue.push_back(w);
+            }
+        }
+    }
+    let mut cycle = Vec::new();
+    let (mut v, mut party) = last?;
+    loop {
+        cycle.push((v, party));
+        if v == start {
+            break;
+        }
+        (v, party) = prev[v]?;
+    }
+    cycle.reverse();
+    Some(cycle)
+}
+
+/// `kept`の辺だけのグラフの強連結成分の番号 (Tarjanの方法を、呼び出しのスタックを持って繰り返しで行う)。
+fn components(graph: &Graph, kept: &dyn Fn(usize) -> bool) -> Vec<u32> {
+    const NONE: u32 = u32::MAX;
+    let n = graph.len();
+    let mut index = vec![NONE; n];
+    let mut low = vec![0u32; n];
+    let mut comp = vec![NONE; n];
+    let mut on = vec![false; n];
+    let mut stack: Vec<u32> = Vec::new();
+    let mut call: Vec<(usize, usize)> = Vec::new();
+    let (mut next, mut comps) = (0u32, 0u32);
+    for root in 0..n {
+        if index[root] != NONE {
+            continue;
+        }
+        macro_rules! enter {
+            ($v:expr) => {{
+                let v = $v;
+                index[v] = next;
+                low[v] = next;
+                next += 1;
+                stack.push(v as u32);
+                on[v] = true;
+                call.push((v, graph.first[v]));
+            }};
+        }
+        enter!(root);
+        while let Some(&mut (v, ref mut e)) = call.last_mut() {
+            if *e < graph.first[v + 1] {
+                let edge = *e;
+                *e += 1;
+                if !kept(edge) {
+                    continue;
+                }
+                let w = graph.to[edge] as usize;
+                if index[w] == NONE {
+                    enter!(w);
+                } else if on[w] {
+                    low[v] = low[v].min(index[w]);
+                }
+            } else {
+                call.pop();
+                if let Some(&(u, _)) = call.last() {
+                    low[u] = low[u].min(low[v]);
+                }
+                if low[v] == index[v] {
+                    loop {
+                        let w = stack.pop().unwrap() as usize;
+                        on[w] = false;
+                        comp[w] = comps;
+                        if w == v {
+                            break;
+                        }
+                    }
+                    comps += 1;
+                }
+            }
+        }
+    }
+    comp
 }
 
 fn bound(workers: usize, main: bool, publishes: u8, sources: u8) -> Bound {
@@ -1385,6 +1646,7 @@ fn bound(workers: usize, main: bool, publishes: u8, sources: u8) -> Bound {
         virtual_clock: true,
         stop: false,
         kinds: None,
+        looks: true,
     }
 }
 
@@ -1395,7 +1657,7 @@ fn both_clocks(b: Bound) -> [usize; 2] {
 
 #[test]
 fn two_workers_two_publishes() {
-    assert_eq!(both_clocks(bound(2, false, 2, NONE)), [25_367, 26_454]);
+    assert_eq!(both_clocks(bound(2, false, 2, NONE)), [44_235, 45_770]);
 }
 
 fn breadth(b: Bound) -> usize {
@@ -1406,7 +1668,7 @@ fn breadth(b: Bound) -> usize {
 
 #[test]
 fn two_workers_with_every_source_virtual() {
-    assert_eq!(breadth(bound(2, false, 0, EVERY)), 77_611);
+    assert_eq!(breadth(bound(2, false, 0, EVERY)), 27_860);
 }
 
 #[test]
@@ -1415,12 +1677,12 @@ fn two_workers_with_every_source_real() {
         virtual_clock: false,
         ..bound(2, false, 0, EVERY)
     };
-    assert_eq!(breadth(b), 78_493);
+    assert_eq!(breadth(b), 34_567);
 }
 
 #[test]
 fn the_main_worker_parks_and_returns() {
-    assert_eq!(both_clocks(bound(2, true, 0, NONE)), [26_411, 27_555]);
+    assert_eq!(both_clocks(bound(2, true, 0, NONE)), [13_009, 13_537]);
 }
 
 #[test]
@@ -1429,7 +1691,7 @@ fn a_stopped_worker_with_a_listed_job() {
         stop: true,
         ..bound(2, false, 2, NONE)
     };
-    assert_eq!(both_clocks(b), [25_955, 27_044]);
+    assert_eq!(both_clocks(b), [45_315, 46_854]);
 }
 
 #[test]
@@ -1460,7 +1722,7 @@ fn the_labels_are_the_kernel_alphabet() {
     let missing: Vec<&Label> = Label::ALL.iter().filter(|l| !labels.contains(l)).collect();
     assert_eq!(missing, Vec::<&Label>::new());
     assert_eq!(labels.len(), Label::ALL.len());
-    assert_eq!(counts, [3_893, 4_099, 3_226, 4_426]);
+    assert_eq!(counts, [5_364, 5_602, 928, 6_345]);
 }
 
 /// 出す側の`Probe`を忘れるカーネルのシェル。publishしても起こしを渡さない。
@@ -1478,7 +1740,7 @@ fn a_dropped_probe_is_found() {
     // ほかの出す側はどれも眠る前に自分の仕事を取り戻すので、`Probe`に頼るのはメインのworkerのpublishだけである。
     let b = bound(1, true, 1, NONE);
     let shipped = explore(b, idle::step, verdict::step, Order::Breadth).unwrap();
-    assert_eq!(shipped.states, 4_284);
+    assert_eq!(shipped.states, 6_153);
     let found = explore(b, without_probe, verdict::step, Order::Breadth).unwrap_err();
     assert!(found.contains("(1)"), "{found}");
 }
@@ -1526,19 +1788,42 @@ fn never_waits(pc: verdict::Pc, seen: verdict::Seen) -> (verdict::Pc, verdict::E
 fn a_verdict_that_never_waits_is_found() {
     let b = Bound {
         virtual_clock: false,
-        ..bound(2, false, 0, TIMER)
+        ..bound(1, true, 1, TIMER)
     };
     let shipped = explore(b, idle::step, verdict::step, Order::Breadth).unwrap();
-    assert_eq!(shipped.states, 3_019);
+    assert_eq!(shipped.states, 20_409);
     let found = explore(b, idle::step, never_waits, Order::Breadth).unwrap_err();
     assert!(found.contains("(6)"), "{found}");
+}
+
+/// `Delist`で`present`を偽と読むカーネルのシェル。ほかの仕事を持って眠りを抜けたworkerは、いつも起こしを渡す。
+fn always_passes(pc: idle::Pc, seen: idle::Seen) -> (idle::Pc, idle::Effect) {
+    idle::step(
+        pc,
+        idle::Seen {
+            present: false,
+            ..seen
+        },
+    )
+}
+
+#[test]
+fn a_wake_passed_on_without_one_taken_is_found() {
+    let found = explore(
+        bound(2, false, 0, EVERY),
+        always_passes,
+        verdict::step,
+        Order::Breadth,
+    )
+    .unwrap_err();
+    assert!(found.contains("(7)"), "{found}");
 }
 
 #[test]
 fn the_main_worker_holds() {
     assert_eq!(
         both_clocks(bound(1, true, 0, HOLDS | ROOT | TIMER)),
-        [13_545, 11_848]
+        [19_384, 11_463]
     );
 }
 
@@ -1575,64 +1860,126 @@ fn exhaustive(rows: &[Bound], virtual_clock: bool, first: Option<Kind>) -> Vec<u
     counts
 }
 
+/// 何も見つけない`Inbox`を持たない境界 (`looks`を下ろす)。
+fn plain(workers: usize, main: bool, publishes: u8, sources: u8) -> Bound {
+    Bound {
+        looks: false,
+        ..bound(workers, main, publishes, sources)
+    }
+}
+
 fn stopping(b: Bound) -> Bound {
     Bound { stop: true, ..b }
 }
 
 fn three_by_three() -> Vec<Bound> {
+    vec![plain(3, false, 3, NONE)]
+}
+
+fn three_by_three_looking() -> Vec<Bound> {
     vec![bound(3, false, 3, NONE)]
 }
 
 fn three_by_three_stopping() -> Vec<Bound> {
-    vec![stopping(bound(3, false, 3, NONE))]
+    vec![stopping(plain(3, false, 3, NONE))]
 }
 
 fn main_publishes() -> Vec<Bound> {
     vec![
-        bound(2, true, 3, NONE),
-        stopping(bound(2, true, 3, NONE)),
-        bound(3, true, 1, NONE),
+        plain(2, true, 3, NONE),
+        stopping(plain(2, true, 3, NONE)),
+        plain(3, true, 1, NONE),
     ]
 }
 
 fn two_workers_every_source() -> Vec<Bound> {
     vec![
-        bound(2, false, 3, EVERY),
-        stopping(bound(2, false, 2, EVERY)),
+        plain(2, false, 3, EVERY),
+        stopping(plain(2, false, 2, EVERY)),
     ]
 }
 
 fn three_workers_every_source() -> Vec<Bound> {
-    vec![bound(3, false, 1, EVERY)]
+    vec![plain(3, false, 1, EVERY)]
 }
 
 fn main_with_every_source() -> Vec<Bound> {
     vec![
-        bound(2, true, 0, EVERY),
-        bound(2, true, 2, HOLDS | ROOT),
-        bound(2, true, 1, HOLDS | ROOT | TIMER),
-        bound(2, true, 1, HOLDS | ROOT | OPS),
-        bound(2, true, 1, HOLDS | ROOT | WAITERS),
+        plain(2, true, 0, EVERY),
+        plain(2, true, 2, HOLDS | ROOT),
+        plain(2, true, 1, HOLDS | ROOT | TIMER),
+        plain(2, true, 1, HOLDS | ROOT | OPS),
+        plain(2, true, 1, HOLDS | ROOT | WAITERS),
     ]
 }
 
-/// 中くらいの境界を幅優先に流し、publishがすべての源と出会うところでも (6) を確かめる。
+/// 何も見つけない`Inbox`を、ほかの網羅の行より小さい境界で探す行。
+fn inbox_finds_nothing() -> Vec<Bound> {
+    vec![
+        bound(3, false, 2, NONE),
+        stopping(bound(3, false, 2, NONE)),
+        bound(2, false, 2, EVERY),
+        bound(2, true, 0, EVERY),
+    ]
+}
+
+/// 中くらいの境界を幅優先に流し、publishがすべての源と出会うところでも (6) と (7) を確かめる。
 #[test]
 #[ignore = "exhaustive"]
 fn exhaustive_the_end_stays_reachable() {
-    assert_eq!(both_clocks(bound(2, false, 1, EVERY)), [986_642, 1_144_648]);
+    assert_eq!(
+        both_clocks(bound(2, false, 1, EVERY)),
+        [1_107_557, 1_307_080]
+    );
+}
+
+/// メインのworkerの横ですべての源を幅優先に流し、(6) と (7) も確かめる。8 GBほど要るので、手で流す。
+#[test]
+#[ignore = "long"]
+fn long_the_main_worker_keeps_progress() {
+    assert_eq!(
+        both_clocks(bound(2, true, 0, EVERY)),
+        [7_131_850, 4_508_640]
+    );
+}
+
+/// 源なしのW3 M0 P3を、何も見つけない`Inbox`とともに両方の時計で深さ優先に流す。時計ごとに4分ほどかかるので、手で流す。
+#[test]
+#[ignore = "long"]
+fn long_three_workers_three_publishes_look() {
+    let counts = [true, false]
+        .map(|virtual_clock| exhaustive(&three_by_three_looking(), virtual_clock, None));
+    assert_eq!(counts, [[143_593_375], [147_748_615]]);
+}
+
+#[test]
+#[ignore = "exhaustive"]
+fn exhaustive_an_inbox_finds_nothing_virtual() {
+    assert_eq!(
+        exhaustive(&inbox_finds_nothing(), true, None),
+        [9_787_877, 9_899_409, 12_046_300, 7_131_850]
+    );
+}
+
+#[test]
+#[ignore = "exhaustive"]
+fn exhaustive_an_inbox_finds_nothing_real() {
+    assert_eq!(
+        exhaustive(&inbox_finds_nothing(), false, None),
+        [10_134_750, 10_247_094, 13_395_446, 4_508_640]
+    );
 }
 
 #[test]
 #[ignore = "exhaustive"]
 fn exhaustive_three_workers_three_publishes_virtual() {
-    assert_eq!(exhaustive(&three_by_three(), true, None), [46_469_811]);
+    assert_eq!(exhaustive(&three_by_three(), true, None), [55_576_839]);
 }
 
 #[test]
 #[ignore = "exhaustive"]
 fn exhaustive_three_workers_three_publishes_real() {
-    assert_eq!(exhaustive(&three_by_three(), false, None), [48_063_507]);
+    assert_eq!(exhaustive(&three_by_three(), false, None), [57_394_164]);
 }
 
 #[test]
@@ -1640,7 +1987,7 @@ fn exhaustive_three_workers_three_publishes_real() {
 fn exhaustive_a_worker_stops_with_a_listed_job_virtual() {
     assert_eq!(
         exhaustive(&three_by_three_stopping(), true, None),
-        [47_057_583]
+        [56_706_905]
     );
 }
 
@@ -1649,7 +1996,7 @@ fn exhaustive_a_worker_stops_with_a_listed_job_virtual() {
 fn exhaustive_a_worker_stops_with_a_listed_job_real() {
     assert_eq!(
         exhaustive(&three_by_three_stopping(), false, None),
-        [48_656_625]
+        [58_535_746]
     );
 }
 
@@ -1659,8 +2006,8 @@ fn exhaustive_the_main_worker_publishes_virtual_join_first() {
     assert_eq!(
         exhaustive(&main_publishes(), true, Some(Kind::Join)),
         [
-            3_403_365, 4_056_529, 4_012_878, 4_767_495, 3_547_683, 4_217_904, 4_151_527, 4_923_029,
-            19_693_181
+            3_655_577, 4_280_423, 4_226_772, 4_959_131, 3_865_698, 4_506_257, 4_422_283, 5_171_048,
+            12_219_062
         ]
     );
 }
@@ -1671,8 +2018,8 @@ fn exhaustive_the_main_worker_publishes_virtual_cell_first() {
     assert_eq!(
         exhaustive(&main_publishes(), true, Some(Kind::Cell)),
         [
-            3_508_410, 4_188_535, 4_156_665, 4_881_324, 3_687_612, 4_384_526, 4_326_225, 5_066_549,
-            22_780_006
+            3_822_954, 4_470_088, 4_468_163, 5_167_837, 4_081_223, 4_740_536, 4_707_757, 5_419_262,
+            15_491_420
         ]
     );
 }
@@ -1683,8 +2030,8 @@ fn exhaustive_the_main_worker_publishes_real_join_first() {
     assert_eq!(
         exhaustive(&main_publishes(), false, Some(Kind::Join)),
         [
-            3_518_117, 4_184_188, 4_140_373, 4_907_705, 3_664_809, 4_347_977, 4_281_173, 5_065_479,
-            20_407_538
+            3_768_668, 4_406_287, 4_351_165, 5_096_247, 3_981_512, 4_634_969, 4_549_140, 5_310_791,
+            12_663_378
         ]
     );
 }
@@ -1695,8 +2042,8 @@ fn exhaustive_the_main_worker_publishes_real_cell_first() {
     assert_eq!(
         exhaustive(&main_publishes(), false, Some(Kind::Cell)),
         [
-            3_620_797, 4_313_207, 4_281_355, 5_017_326, 3_802_690, 4_511_878, 4_453_350, 5_205_023,
-            23_569_991
+            3_938_234, 4_596_658, 4_594_368, 5_304_804, 4_199_798, 4_870_430, 4_836_944, 5_559_276,
+            16_021_196
         ]
     );
 }
@@ -1706,7 +2053,7 @@ fn exhaustive_the_main_worker_publishes_real_cell_first() {
 fn exhaustive_two_workers_every_source_virtual() {
     assert_eq!(
         exhaustive(&two_workers_every_source(), true, None),
-        [54_421_327, 7_924_670]
+        [48_955_832, 6_309_952]
     );
 }
 
@@ -1715,7 +2062,7 @@ fn exhaustive_two_workers_every_source_virtual() {
 fn exhaustive_two_workers_every_source_real() {
     assert_eq!(
         exhaustive(&two_workers_every_source(), false, None),
-        [58_939_676, 8_623_750]
+        [55_830_799, 7_347_732]
     );
 }
 
@@ -1724,7 +2071,7 @@ fn exhaustive_two_workers_every_source_real() {
 fn exhaustive_three_workers_every_source_virtual_join_first() {
     assert_eq!(
         exhaustive(&three_workers_every_source(), true, Some(Kind::Join)),
-        [41_998_653]
+        [21_281_178]
     );
 }
 
@@ -1733,7 +2080,7 @@ fn exhaustive_three_workers_every_source_virtual_join_first() {
 fn exhaustive_three_workers_every_source_virtual_cell_first() {
     assert_eq!(
         exhaustive(&three_workers_every_source(), true, Some(Kind::Cell)),
-        [58_946_031]
+        [39_115_178]
     );
 }
 
@@ -1742,7 +2089,7 @@ fn exhaustive_three_workers_every_source_virtual_cell_first() {
 fn exhaustive_three_workers_every_source_real_join_first() {
     assert_eq!(
         exhaustive(&three_workers_every_source(), false, Some(Kind::Join)),
-        [62_893_255]
+        [32_383_778]
     );
 }
 
@@ -1751,7 +2098,7 @@ fn exhaustive_three_workers_every_source_real_join_first() {
 fn exhaustive_three_workers_every_source_real_cell_first() {
     assert_eq!(
         exhaustive(&three_workers_every_source(), false, Some(Kind::Cell)),
-        [67_014_739]
+        [46_891_864]
     );
 }
 
@@ -1760,7 +2107,7 @@ fn exhaustive_three_workers_every_source_real_cell_first() {
 fn exhaustive_the_main_worker_with_every_source_virtual() {
     assert_eq!(
         exhaustive(&main_with_every_source(), true, None),
-        [14_054_254, 17_878_000, 9_184_650, 9_189_397, 11_740_644]
+        [4_217_462, 18_011_541, 5_892_993, 6_965_256, 9_580_848]
     );
 }
 
@@ -1769,6 +2116,6 @@ fn exhaustive_the_main_worker_with_every_source_virtual() {
 fn exhaustive_the_main_worker_with_every_source_real() {
     assert_eq!(
         exhaustive(&main_with_every_source(), false, None),
-        [9_419_516, 18_501_656, 9_184_959, 9_184_959, 12_156_970]
+        [2_643_372, 18_605_046, 6_165_871, 6_165_871, 9_919_503]
     );
 }

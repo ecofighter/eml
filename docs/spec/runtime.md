@@ -85,7 +85,7 @@ workerがmailの旗を読むのは、項を動かした後だけである。ほ�
 - 送ることは、相手の欄の1つの区間である。知らせを積み、相手が眠った形なら`woken`を立て、形を終えて相手を`running`にまた数える。相手の`NOTICE`のビットと条件変数を鳴らすのは区間の後である。眠った形を終えるのは眠る側ではなく起こす側なので、起こされたworkerは、何かを動かす前の、起こされた瞬間から`running`に数えられる。眠りの集合の起こし (`Wake`) とworker 0の起こし (`WakeZero`) も同じ区間である
 - `Park`は、worker自身の欄の1つの区間である。受け箱、`woken`、止まりを読み直し、どれかがあれば`woken`を下ろして眠らない。そうでなければworkerは眠った形になり、`running`から抜ける。worker 0のほかのworkerは、`running`を減らす前に`owed`を上げ、減らしても0にならなかったら`owed`を下げ直す
 - `Park`で`running`を0にしたworkerはworker 0を起こし (`WakeZero`)、同じ区間で`owed`を下げる。判定の`Own`は`running`、次に`owed`を読むので、worker 0がまだ起こされていないのに両方が0であるのを見ることはない
-- 起きたworkerは眠りの集合から出て、起こしを渡す。眠りの集合からworkerを1つ取って起こし、起こされたworkerは仕事を探す。何も見つけなかったworkerはまた眠る
+- 眠りを抜けたworkerは眠りの集合から自分を出し、そこでまだ集合にいたかを読む。起こしを渡す (眠りの集合からworkerを1つ取って起こす) のは、仕事を取ったときか、ほかのworkerの受け渡しが自分を集合から取り出していたときだけである。起こしを決めるのは出す側の`Probe`と仕事を取ったworkerだけで、集合から取り出されたworkerはその起こしを渡されている。知らせ、`WakeZero`、`wake_all`、自分で戻った待ちで起き、まだ集合にいたworkerは何も渡されておらず、何も渡さない。ほかの仕事なしに起きたworkerは仕事を探し、何も見つけなかったworkerはまた眠る。起こしは失われない。誰も取り出さなかった受け渡しは集合が空なのを見ており、集合の外のworkerはどれも、動いているか、受け渡しが決めた起こしが届く途中の眠りにあるか、`Park`する前に集合に入って走査する
 
 止めるビットが立つと、すべてのworkerを起こす (`wake_all`) ので、眠った形のworkerは止まりを読んでループを出る。ループが戻ったworkerは`running`から抜ける。まだ仕事を一覧に載せるworkerも出すworkerもないので、`Scan`は何も見つけず、`Push`と`Probe`は内部の誤りである。monitorはまだない。
 
@@ -98,7 +98,7 @@ workerがmailの旗を読むのは、項を動かした後だけである。ほ�
 - `Registry`: 1つの登録表の区間で、根のスコープが閉じたか、期限で眠るタスクがあるか、進行中の操作があるか、中継するシグナルを待つタスクがあるかを読む
 - `Own`: worker 0の欄の1つの区間。受け箱、`woken`、`running`とその後に`owed`、mailに項があるか、`NOTICE`、止まり (止めるビットか、このworkerが記録した止まり) を読む
 
-`holds`はまだ事実ではない。runにメインのworkerがないからである。判定の待ちのうち、書いたのは`Wait`である。仮想の時計でほかのworkerが動く間、判定はworker 0の眠った形が終わるまで、その欄の条件変数で待つ。`WaitUntil`と`Advance`はまだ書いていない。事実がそのどちらかを求めたとき (本物の時計でほかのworkerが動いているとき、期限で眠るタスク、driverの中の操作、中継するシグナルを待つタスク)、runは`Deadlock`ではなく`Internal("the verdict asked for a wait this scheduler does not have yet")`で終わる。そうでなければ判定は、`RootClosed` (根は`Closed`になる)、`Deadlock` (`RunFault::Deadlock`として記録する)、`Restart`か`Stop`で終わる。`Restart`と`RootClosed`は、worker 0がまだ眠った形ならその欄の1つの区間で形を終えて空きの手順に戻り、空きの手順が起こしを渡す。`Deadlock`と`Stop`ではループを出る。
+`holds`はまだ事実ではない。runにメインのworkerがないからである。判定の待ちのうち、書いたのは`Wait`である。仮想の時計でほかのworkerが動く間、判定はworker 0の眠った形が終わるまで、その欄の条件変数で待つ。`WaitUntil`と`Advance`はまだ書いていない。事実がそのどちらかを求めたとき (本物の時計でほかのworkerが動いているとき、期限で眠るタスク、driverの中の操作、中継するシグナルを待つタスク)、runは`Deadlock`ではなく`Internal("the verdict asked for a wait this scheduler does not have yet")`で終わる。そうでなければ判定は、`RootClosed` (根は`Closed`になる)、`Deadlock` (`RunFault::Deadlock`として記録する)、`Restart`か`Stop`で終わる。`Restart`と`RootClosed`は、worker 0がまだ眠った形ならその欄の1つの区間で形を終えて空きの手順に戻る。空きの手順が起こしを渡すのは、受け渡しがworker 0を眠りの集合から取り出していたときだけである (「眠りと起こし」)。`Deadlock`と`Stop`ではループを出る。
 
 ## runの手順
 

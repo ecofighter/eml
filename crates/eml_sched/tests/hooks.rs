@@ -209,7 +209,6 @@ fn every_effect_an_interpreter_performs_passes_through_at() {
         Label::Verdict(Verdict::RootClosed),
         Label::Idle(Idle::Delist),
         Label::Idle(Idle::DecSleepers),
-        Label::Idle(Idle::PassOn),
         Label::Idle(Idle::Work),
         Label::Loop(Step::Root(R::Result)),
         Label::Loop(Step::Return),

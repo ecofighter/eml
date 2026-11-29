@@ -1,4 +1,4 @@
-//! 眠りと起こし。知らせで起きたworkerが起こしを渡すこと、判定が渡りかけの起こしを待つこと、最後に眠るworkerがworker 0
+//! 眠りと起こし。知らせで起きたworkerが誰も起こさないこと、判定が渡りかけの起こしを待つこと、最後に眠るworkerがworker 0
 //! を起こすこと (docs/spec/runtime.mdの「眠りと起こし」「判定」)。
 
 use std::sync::Mutex;
@@ -24,15 +24,14 @@ fn after(labels: &[Label], at: usize, label: Label) -> usize {
             .unwrap_or_else(|| panic!("no {label:?} after {at} in {labels:?}"))
 }
 
-/// 眠っていたworker 1は`Place`の知らせで起き、ほかに眠るworker 2に起こしを渡す。起こされたworker 2は仕事を探し、何も
-/// 見つけずにまた眠る。
+/// 眠っていたworker 1は`Place`の知らせで起き、ほかのworkerを起こさない。知らせはworkerを眠りの集合から出さないので、
+/// worker 1に渡す起こしはない。worker 2はENDまで眠ったままである。
 #[test]
-fn a_notice_woken_worker_passes_the_wake_on() {
-    let (one, two, worked) = (Latch::default(), Latch::default(), Latch::default());
+fn a_notice_woken_worker_wakes_nobody() {
+    let (one, two) = (Latch::default(), Latch::default());
     let hook = Hook::new(|k, point| match (k, point) {
         (1, Point::Kernel(Label::Idle(Idle::Sleep))) => one.open(),
         (2, Point::Kernel(Label::Idle(Idle::Sleep))) => two.open(),
-        (1, Point::Kernel(Label::Idle(Idle::Work))) => worked.open(),
         _ => {}
     });
     let enter = |core: &mut WorkerCore<Hook>, ctx: &mut _, item| {
@@ -42,8 +41,6 @@ fn a_notice_woken_worker_passes_the_wake_on() {
                 two.wait();
                 let scope = open_root(core);
                 spawn_on(core, ctx, scope, 1);
-                // worker 0が眠りの集合に入る前に、worker 1が起こしを渡し終える
-                worked.wait();
             }
             Item::Entry(entry) => {
                 started(core, entry.cell);
@@ -59,27 +56,24 @@ fn a_notice_woken_worker_passes_the_wake_on() {
     let first = hook.labels(1);
     let slept = after(&first, 0, Label::Idle(Idle::Sleep));
     assert_eq!(
-        first[slept + 1..slept + 6],
+        first[slept + 1..slept + 4],
         [
             Label::Idle(Idle::Delist),
             Label::Idle(Idle::DecSleepers),
-            Label::Idle(Idle::PassOn),
-            Label::Idle(Idle::Wake),
             Label::Idle(Idle::Work),
         ]
     );
     let second = hook.labels(2);
     let slept = after(&second, 0, Label::Idle(Idle::Sleep));
     assert_eq!(
-        second[slept + 1..slept + 5],
+        second[slept + 1..],
         [
             Label::Idle(Idle::Delist),
             Label::Idle(Idle::DecSleepers),
-            Label::Idle(Idle::IncSearching),
-            Label::Idle(Idle::Scan),
+            Label::Idle(Idle::Work),
+            Label::Loop(Step::Stop),
         ]
     );
-    after(&second, slept, Label::Idle(Idle::Sleep));
 }
 
 /// 知らせで起こされ、`running`に数えられたがまだ何もしていないworker 1がいる間、worker 0の判定は終わりを決めずに待つ。
@@ -167,6 +161,13 @@ fn the_last_sleeper_wakes_worker_0() {
     assert!(park > 0);
     let zero = hook.labels(0);
     assert!(zero.contains(&Label::Verdict(Verdict::RootClosed)));
+    // worker 0はworker 1の`WakeZero`で1回だけ眠りを抜ける。`PassOn`が眠りの集合から出したのではないので起こしを渡さず、
+    // 判定は1回だけ`Restart`する
+    let restarts = zero
+        .iter()
+        .filter(|&&l| l == Label::Verdict(Verdict::Restart))
+        .count();
+    assert_eq!(restarts, 1, "{zero:?}");
     assert_eq!(zero.last(), Some(&Label::Loop(Step::Return)));
 }
 

@@ -199,35 +199,42 @@ extern の結果を1つの期待値の表に固定し、`eml_rt` の回帰を防
 
 `cargo verus verify -p eml_rt`と同じく、`cargo verus verify -p eml_steps`は0 errorsのほかに警告もtriggerの注記も出さない。`verus!`の中は`verusfmt --verus-only`で、外は`cargo fmt`で整える。Verusの書き方から出るclippyの警告は、`lib.rs`の頭で理由を書いて`allow`する。
 
-`tests/explore.rs` (module `explore`) はexplorerである。出荷する`plan::next`、`idle::step`、`verdict::step`、`Open`、`Sleepers`を呼ぶスケジューラのシェルのモデルについて、すべてのインターリーブを列挙し、たどり着いたすべての状態で表明 (1) から (5) を確かめ、幅優先の実行ではグラフ全体で (6) も確かめる。モデルは、workerごとにループと空きの状態、開いた仕事の一覧、`woken`、眠った形、joinの待ち、抜けたかを持ち、runとして`running`、`sleepers`、`searching`、眠りの集合、`owed`を持つ。さらに、worker 0の判定、`holds`を持つメインのworker (境界によっては持たない)、項目が上げてよい源 (タイマー、操作、監視のスレッドの2段の中継を伴うシグナルの待ち、根を閉じること) を持ち、源はそれぞれ届けた起こしか、自分で戻った待ちが下げる。遷移は、1つのworkerの1つの効果か手順、走査が1つの欄を訪れること (どの欄から始めるものも)、publish、`Joined`を送るか送らない仕事の終わり、環境の1つの手順である。
+`tests/explore.rs` (module `explore`) はexplorerである。出荷する`plan::next`、`idle::step`、`verdict::step`、`Open`、`Sleepers`を呼ぶスケジューラのシェルのモデルについて、すべてのインターリーブを列挙し、たどり着いたすべての状態で表明 (1) から (5) を確かめ、幅優先の実行ではグラフ全体で (6) と (7) も確かめる。モデルは、workerごとにループと空きの状態、開いた仕事の一覧、`woken`、眠った形、joinの待ち、抜けたかを持ち、runとして`running`、`sleepers`、`searching`、眠りの集合、`owed`を持つ。さらに、worker 0の判定、`holds`を持つメインのworker (境界によっては持たない)、項目が上げてよい源 (タイマー、操作、監視のスレッドの2段の中継を伴うシグナルの待ち、根を閉じること) を持ち、源はそれぞれ届けた起こしか、自分で戻った待ちが下げる。遷移は、1つのworkerの1つの効果か手順、走査が1つの欄を訪れること (どの欄から始めるものも)、publish、`Joined`を送るか送らない仕事の終わり、環境の1つの手順である。各workerのループは、源を見た3つの事実が偽で始まる。境界の印`looks`を立てると、モデルは何も見つけない`Inbox`も持つ。項目の後、workerはmailを1回見て何も見つけないことがあり、送りは相手の`NOTICE`を送り手の次の遷移で立てるので、相手はもう知らせを取ったかもしれない。どちらでも、workerは空きになる前に何も見つけない`Inbox`を取り、3つの事実はまた偽になる。
 
 - (1) 載った仕事があり、取る側のworkerがどれも眠り、届く途中の起こしがない状態はない
 - (2) 判定がrunを終えるか時計を進めるのは、載った仕事も流れている仕事もなく、届いていない`Joined`もなく、joinで待つworkerもいないときだけである
 - (3) 動けない状態はどれもrunの終わりである
 - (4) `RootClosed`、`Deadlock`、`Advance`は、すべてのworkerが眠った形で、届く途中の起こしがないときにだけ来る。`Deadlock`では、読んだ事実だけでなくモデル自身の状態でもすべての源が静かである。届く途中の起こしは、取り出したがまだ起こしていないworker、まだ行っていない`WakeZero`、mailがまだ取られていない間の中継の起こしである
 - (5) 根が閉じてすべてのworkerが眠った状態から、worker 0の判定を単独で、`stalled`を下ろしても立てても流すと、源が何であっても`RootClosed`で終わる
-- (6) たどり着いたすべての状態から、すべてのworkerが抜けた状態にたどり着ける (ふだんのテストと`exhaustive_the_end_stays_reachable`だけ)。これは公平さを仮定しない到達の表明である。runが終われない状態は見つけるが、出口があってもシェルがそこを通らない輪は見つけない
+- (6) たどり着いたすべての状態から、すべてのworkerが抜けた状態にたどり着ける (ふだんのテスト、`exhaustive_the_end_stays_reachable`、`long_the_main_worker_keeps_progress`だけ)。これは公平さを仮定しない到達の表明である。runが終われない状態は見つけるが、runが通らなくてよい出口を持つ輪は見つけない。(7) がその輪を見つける
+- (7) どの項目も進まず、進めるままの当事者がどれも進み続ける終わらない実行はない ((6) と同じテストだけ)。当事者は各workerと環境である。項目の中のworkerの歩みは進みなので除き、残りのグラフの強連結成分のうち、中に辺を持ち、どの当事者もその中の辺を進むか、そのどこかの状態で遷移を持たないものがあれば落ちる。極大の成分だけを見れば、当事者についての弱い公平さには足りる。落ちたときは、その成分の最初の状態を通る最短の輪を、各歩みの当事者とともに出す
 
-ふだんのテストは小さい境界を幅優先で流し、それぞれdevプロファイルで250 ms以内に終わり、状態の数を確かめる。`a_dropped_probe_is_found`は出す側の`Probe`を飛ばすカーネルで、`an_ignored_owed_is_found`は`owed`を読まない判定で同じ列挙を流し、それぞれ (1) と (4) で落ちることを確かめる。explorerが落ちうることを示すためである。(1) が`Probe`に頼るのは、取る側でない出す側、つまりメインのworkerのpublishだけである。ほかの出す側はどれも、眠る前に自分の仕事を取り戻す。`the_labels_are_the_kernel_alphabet`は、その小さい境界で行われたラベルを合わせたものが`Label::ALL`に等しいことを確かめる。ふだんのテストはどれも (6) も確かめる。`a_verdict_that_never_waits_is_found`は、カーネルが`WaitUntil`で待つところでループに戻る判定を流し、(6) で落ちることを確かめる。`the_main_worker_holds`は、`holds`を持つただ1つのふだんの境界である。
+ふだんのテストは小さい境界を幅優先で流し、それぞれdevプロファイルで500 ms以内 (`cargo nextest run -j 1`) に終わり、状態の数を確かめる。`a_dropped_probe_is_found`は出す側の`Probe`を飛ばすカーネルで、`an_ignored_owed_is_found`は`owed`を読まない判定で同じ列挙を流し、それぞれ (1) と (4) で落ちることを確かめる。explorerが落ちうることを示すためである。(1) が`Probe`に頼るのは、取る側でない出す側、つまりメインのworkerのpublishだけである。ほかの出す側はどれも、眠る前に自分の仕事を取り戻す。`the_labels_are_the_kernel_alphabet`は、その小さい境界で行われたラベルを合わせたものが`Label::ALL`に等しいことを確かめる。ふだんのテストはどれも (6) と (7) も確かめる。`a_verdict_that_never_waits_is_found`は、カーネルが`WaitUntil`で待つところでループに戻る判定を流し、(6) で落ちることを確かめる。その境界は本物の時計のW1 M1 P1タイマーである。worker 0は`Look`の後の空きの走査でメインのworkerの仕事を取り、その仕事がworker 0のタイマーを上げるが、待たない判定はそれを集めない。`a_wake_passed_on_without_one_taken_is_found`は、`Delist`で`present`を偽と読むカーネルを流す。ほかの仕事を持って眠りを抜けたworkerがいつも起こしを渡すので、(7) で落ちることを確かめる。`the_main_worker_holds`は、`holds`を持つただ1つのふだんの境界である。
 
-名前が`exhaustive_`で始まるテストは`#[ignore = "exhaustive"]`を付け、CIの行 (「CI」) でreleaseで流す。digestとスタックだけを持って深さ優先で探し、時計ごとに、分けたものはpublishの種類の列ごとに状態の数を確かめるので、探す空間を狭める変更は落ちる。`exhaustive_the_end_stays_reachable`は例外で、W2 M0 P1すべての源を両方の時計で幅優先に流して (6) も確かめ、外すことはない。1つのテストは開発機で150秒と3 GB以内に収め、超えたら時計で分け、次に始めのpublishの種類で分ける。収まらない行は、`exhaustive_the_main_worker_publishes`の (c) のP2、その (b)、`exhaustive_three_workers_every_source`の (a) ((b) は残す)、`exhaustive_the_main_worker_with_every_source`の (c) の順にだけ外し、外したものをここに書く。今は外した行はない。分けずに流すと、この行はCIのrunnerで4つのCPUをすべて使って974秒かかったので、CIは2つの分割で流す。表のWは取る側 (worker 0とpeer) の数、Mはメインのworker、Pはpublishの数で、「源なし」はどの源も上げず、「すべての源」はタイマー、操作、シグナルの待ち、`holds`、根を閉じることを1回ずつ上げる。状態の数は仮想の時計 / 本物の時計の順で、分けたものは合計である。時間は、開発機 (10コア、32 GB) のreleaseで1つずつ、分けずに流した時計ごとの値で、W3 M0 P1すべての源だけは2つに分けて続けて流した値である。分けた列は、最後のpublishより前の状態を重ねて訪れるので、分けない行より状態が多い。
+名前が`exhaustive_`で始まるテストは`#[ignore = "exhaustive"]`を付け、CIの行 (「CI」) でreleaseで流す。digestとスタックだけを持って深さ優先で探し、時計ごとに、分けたものはpublishの種類の列ごとに状態の数を確かめるので、探す空間を狭める変更は落ちる。`exhaustive_the_end_stays_reachable`は例外で、W2 M0 P1すべての源を両方の時計で幅優先に流して (6) と (7) も確かめ、外すことはない。`looks`を立てるのは、ふだんのテスト、`exhaustive_the_end_stays_reachable`、`exhaustive_an_inbox_finds_nothing`の行、2つの`long_`の行だけで、ほかの網羅のテストは偽の事実で始まるループだけを探す。名前が`long_`で始まるテストは`#[ignore = "long"]`を付け、CIの行の外にあり、releaseで手で流す。`long_the_main_worker_keeps_progress`はW2 M1 P0すべての源を両方の時計で幅優先に流し、(6) と (7) も確かめる。`long_three_workers_three_publishes_look`は、`looks`を立てたW3 M0 P3源なしを両方の時計で深さ優先に流す。1つのテストは開発機で150秒と3 GB以内に収め、超えたら時計で分け、次に始めのpublishの種類で分ける。収まらない行は、`exhaustive_the_main_worker_publishes`の (c) のP2、その (b)、`exhaustive_three_workers_every_source`の (a) ((b) は残す)、`exhaustive_the_main_worker_with_every_source`の (c) の順にだけ外し、外したものをここに書く。今は外した行はない。分けずに流すと、この行はCIのrunnerで4つのCPUをすべて使って974秒かかったので、CIは2つの分割で流す。表のWは取る側 (worker 0とpeer) の数、Mはメインのworker、Pはpublishの数で、「源なし」はどの源も上げず、「すべての源」はタイマー、操作、シグナルの待ち、`holds`、根を閉じることを1回ずつ上げる。状態の数は仮想の時計 / 本物の時計の順で、分けたものは合計である。時間は、開発機 (10コア、32 GB) のreleaseで行の全体を`-j 4`で流したときの各テストの値で、1つずつ流せばこれより短い。分けたテストの行には時間をテストごとに並べ、いくつかの行を持つテストの時間はその最初の行に書く。分けた列は、最後のpublishより前の状態を重ねて訪れるので、分けない行より状態が多い。
 
 | テスト | 境界 | 状態の数 | 時間 |
 |---|---|---|---|
-| `exhaustive_the_end_stays_reachable` | W2 M0 P1 (すべての源)、幅優先 | 986,642 / 1,144,648 | 2.4 s (両方) |
-| `exhaustive_three_workers_three_publishes_{virtual,real}` | W3 M0 P3 (源なし) | 46,469,811 / 48,063,507 | 69 / 71 s |
-| `exhaustive_a_worker_stops_with_a_listed_job_{virtual,real}` | W3 M0 P3 (源なし)、止まるworker | 47,057,583 / 48,656,625 | 71 / 86 s |
-| `exhaustive_the_main_worker_publishes_{virtual,real}_{join,cell}_first` | (a) W2 M1 P3 (源なし) | 32,975,201 / 33,983,068 | 47 / 45 s |
-| | (b) W2 M1 P3 (源なし)、止まるworker | 34,305,055 / 35,332,379 | 46 / 47 s |
-| | (c) W3 M1 P1 (源なし) | 42,473,187 / 43,977,529 | 90 / 94 s |
-| `exhaustive_two_workers_every_source_{virtual,real}` | (a) W2 M0 P3 (すべての源) | 54,421,327 / 58,939,676 | 64 / 69 s |
-| | (b) W2 M0 P2 (すべての源)、止まるworker | 7,924,670 / 8,623,750 | 8 / 9 s |
-| `exhaustive_three_workers_every_source_{virtual,real}_{join,cell}_first` | (a) W3 M0 P1 (すべての源) | 100,944,684 / 129,907,994 | 167 / 230 s |
-| `exhaustive_the_main_worker_with_every_source_{virtual,real}` | (a) W2 M1 P0 (すべての源) | 14,054,254 / 9,419,516 | 22 / 16 s |
-| | (b) W2 M1 P2 `holds`と根 | 17,878,000 / 18,501,656 | 27 / 28 s |
-| | (c) W2 M1 P1 `holds`と根と、タイマー、操作、シグナルの待ちの1つ | 9,184,650 / 9,184,959、9,189,397 / 9,184,959、11,740,644 / 12,156,970 | 13 / 14、13 / 13、19 / 20 s |
+| `exhaustive_the_end_stays_reachable` | W2 M0 P1 (すべての源)、幅優先、`looks` | 1,107,557 / 1,307,080 | 3.2 s (両方) |
+| `exhaustive_an_inbox_finds_nothing_{virtual,real}` | (a) W3 M0 P2 (源なし)、`looks` | 9,787,877 / 10,134,750 | 64 / 62 s |
+| | (b) W3 M0 P2 (源なし)、止まるworker、`looks` | 9,899,409 / 10,247,094 | |
+| | (c) W2 M0 P2 (すべての源)、`looks` | 12,046,300 / 13,395,446 | |
+| | (d) W2 M1 P0 (すべての源)、`looks` | 7,131,850 / 4,508,640 | |
+| `exhaustive_three_workers_three_publishes_{virtual,real}` | W3 M0 P3 (源なし) | 55,576,839 / 57,394,164 | 97 / 102 s |
+| `exhaustive_a_worker_stops_with_a_listed_job_{virtual,real}` | W3 M0 P3 (源なし)、止まるworker | 56,706,905 / 58,535,746 | 104 / 107 s |
+| `exhaustive_the_main_worker_publishes_{virtual,real}_{join,cell}_first` | (a) W2 M1 P3 (源なし) | 35,050,945 / 36,056,431 | 92、102 / 94、106 s |
+| | (b) W2 M1 P3 (源なし)、止まるworker | 36,914,064 / 37,942,860 | |
+| | (c) W3 M1 P1 (源なし) | 27,710,482 / 28,684,574 | |
+| `exhaustive_two_workers_every_source_{virtual,real}` | (a) W2 M0 P3 (すべての源) | 48,955,832 / 55,830,799 | 71 / 84 s |
+| | (b) W2 M0 P2 (すべての源)、止まるworker | 6,309,952 / 7,347,732 | |
+| `exhaustive_three_workers_every_source_{virtual,real}_{join,cell}_first` | (a) W3 M0 P1 (すべての源) | 60,396,356 / 79,275,642 | 42、78 / 65、96 s |
+| `exhaustive_the_main_worker_with_every_source_{virtual,real}` | (a) W2 M1 P0 (すべての源) | 4,217,462 / 2,643,372 | 81 / 79 s |
+| | (b) W2 M1 P2 `holds`と根 | 18,011,541 / 18,605,046 | |
+| | (c) W2 M1 P1 `holds`と根と、タイマー、操作、シグナルの待ちの1つ | 5,892,993 / 6,165,871、6,965,256 / 6,165,871、9,580,848 / 9,919,503 | |
+| `long_the_main_worker_keeps_progress` (手で) | W2 M1 P0 (すべての源)、幅優先、`looks` | 7,131,850 / 4,508,640 | 22 s (両方、1つで) |
+| `long_three_workers_three_publishes_look` (手で) | W3 M0 P3 (源なし)、`looks` | 143,593,375 / 147,748,615 | 480 s (両方、1つで) |
 
-行の全体は、開発機で`-j 4`で6.8分 (user 1,582秒) かかり、1つのテストのpeak RSSは2.6 GB以下である。大きいテストでは、たどり着いた状態1つあたり40バイトほどである。
+行の全体は、開発機で`-j 4`で6.6分 (user 1,529秒) かかり、1つのテストのpeak RSSは2.3 GB以下である。手で流す`long_`の行は、1つで流して`long_the_main_worker_keeps_progress`が7.9 GB、`long_three_workers_three_publishes_look`が5.0 GBを使う。大きいテストでは、たどり着いた状態1つあたり40バイトほどである。
 
 次の組み合わせはどの境界も覆わず、それを要する欠陥はexplorerでは見つからない。
 
@@ -236,19 +243,20 @@ extern の結果を1つの期待値の表に固定し、`eml_rt` の回帰を防
 - 3つの取る側の横のメインのworkerで、2つ以上のpublishか、どれかの源
 - 止まるworkerと源。すべての源を上げた2つの取る側と3つのpublish、メインのworkerの横でどれかの源、3つの取る側でどれかの源
 - 境界を超えるもの。4つ以上の取る側、4つ以上のpublish、2回上げる源
-- 源を見たことの3つの事実が偽のループ。モデルのループは3つの事実を真にして始まり、`Inbox`を取るのは知らせ、中継したシグナル、準備のできた項があるときだけである。シェルは偽で始め、空の受け箱の上で`NOTICE`が立ったときと、項の後にmailを見るときに、何も見つけない`Inbox`を取る。事実はその後でまた偽になるので、workerは空きになる前にもう一度源を見る。知らせなしに、3つの事実が偽で始まるか偽に戻るループを探す境界はない
+- 何も見つけない`Inbox`と遅れた`NOTICE`は、ふだんの境界、W2 M0 P1すべての源、`an_inbox_finds_nothing`の行で探す。ほかの網羅の境界では偽の事実で始まるループだけを探し、それらを伴うW3 M0 P3は手で流す行である
 
 モデル自身が外しているもの:
 
-- (6) を確かめるのはふだんのテストとW2 M0 P1すべての源だけで、ほかの網羅のテストは (1) から (5) を確かめる
+- (6) と (7) を確かめるのは、ふだんのテスト、W2 M0 P1すべての源、手で流すW2 M1 P0すべての源だけで、ほかの網羅のテストは (1) から (5) を確かめる
 - 区間はそれぞれ1つの遷移で、ほかのlockの区間に対してもそうなので、区間の中の共有の語の読み書きの順番 (`Park`と`Own`の`owed`と`running`) は探さない。中継の最初の手順 (待つタスクを取り、mailを置き、`NOTICE`を上げる) も1つの遷移である
 - 止めるビットを上げるのは抜けるworkerだけで、すべてのworkerの起こしと一緒に上げる。外から上げ、後で監視のスレッドが起こす止めるビットは遷移にない
 - driverの待ちは`stalled`と答えない。`stalled`を立てて判定を流すのは (5) だけである
+- モデルは項目の終わりにだけ`empty`を上げるので、何も見つけない`Inbox`はいつもworkerが空きになる前に来る。シェルのmailへの借りは次の`Inbox`まで続くので、空きになる前にmailが空だったworkerは、眠りを抜けた後に何も見つけない`Inbox`を取ることがある。worker 0では、判定の`Restart`、何も見つけない`Inbox`、`Detached`、`Foreign`、`Look`、`Idle`が間に項目なしに続く。モデルがこの形にたどり着くのは、worker 0への遅れた`NOTICE`を通してだけである
 - モデルはいつも根を開くので、根のscopeのないrun (`RootState::None`) と、その中のworker 0の`Return`は探さない
 
 たどり着く状態が飛ばされるのは、2つの状態が128ビットのdigestを共有するときだけである。digestは異なる接頭辞の上の2つのSipHashの値で、独立な乱数の関数のように振る舞うなら、10^9個の状態でその確率は10^-20を下回る。`State::digest`は`State`とworkerの構造体を`..`なしで分解するので、どちらかに足したフィールドは、ハッシュに入れるまでエラーか、clippyが拒む使わない変数の警告になる。`Open`と`Sleepers`は読むための関数を通してハッシュする。`Open`の通し番号の数え手は、publishし積んだ仕事から決まるのでハッシュしない。どちらの型に足したフィールドも、手でハッシュに足す。
 
-`idle::step`、`verdict::step`、`plan::next`、`Open`、`Sleepers`を変えたら、ふだんのテストと網羅の行を流し直す。W3 M0 P2すべての源は開発機の1時間に収まらず、テストを持たない。
+`idle::step`、`verdict::step`、`plan::next`、`Open`、`Sleepers`を変えたら、ふだんのテスト、網羅の行、2つの`long_`の行を流し直す。W3 M0 P2すべての源は開発機の1時間に収まらず、テストを持たない。
 
 ```sh
 cargo verus verify -p eml_steps                                            # Verusの証明
@@ -256,6 +264,7 @@ verusfmt --verus-only --check $(git ls-files 'crates/eml_steps/src/*.rs')   # ve
 cargo test -p eml_steps                                                    # 単体テストと信頼の検査
 cargo clippy -p eml_steps --all-targets -- -D warnings
 cargo nextest run -p eml_steps --release --run-ignored only -E 'test(/^explore::exhaustive_/)'   # 網羅のexplorer
+cargo test -p eml_steps --release --test integration -- --ignored explore::long_   # 手で流すlong_の行
 ```
 
 ## `eml_io` の検証

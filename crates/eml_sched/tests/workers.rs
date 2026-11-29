@@ -57,10 +57,9 @@ fn peers_start_asleep_and_end_on_end() {
             Label::Idle(Idle::Scan),
             Label::Idle(Idle::Park),
             Label::Idle(Idle::Sleep),
-            // ENDとともに起こされ、眠りを抜けて、起こしを渡す相手を探してからループに戻る
+            // ENDとともに起こされ、眠りを抜けてループに戻る。誰も眠りの集合から取り出していないので、起こしを渡さない
             Label::Idle(Idle::Delist),
             Label::Idle(Idle::DecSleepers),
-            Label::Idle(Idle::PassOn),
             Label::Idle(Idle::Work),
             Label::Loop(Step::Stop),
         ]

@@ -22,7 +22,8 @@ pub(crate) enum Verdict {
 
 /// worker 0の判定の終わり方。
 enum Ended {
-    /// 判定は空きの手順に戻り、空きの手順は眠りを終えて起こしを渡す。
+    /// 判定は空きの手順に戻り、空きの手順は眠りを終える。起こしを渡すのは、`PassOn`がworker 0を眠りの集合から取り出した
+    /// ときだけである。
     Restart,
     RootClosed,
     /// workerは次の手順でループを出る。判定が止まりを記録したか、止まりを読んだ。
@@ -37,6 +38,7 @@ fn nothing() -> IdleSeen {
         quiet: false,
         zero: false,
         other: false,
+        present: false,
     }
 }
 
@@ -65,9 +67,7 @@ pub(crate) fn idle<P: Policy>(core: &WorkerCore<P>, scope: Option<CellRef>) -> V
             IdleEffect::Enlist => {
                 run.sleepers_set().enlist(k);
             }
-            IdleEffect::Delist => {
-                run.sleepers_set().delist(k);
-            }
+            IdleEffect::Delist => seen.present = run.sleepers_set().delist(k),
             IdleEffect::PassOn => {
                 target = run.sleepers_set().pop();
                 seen.popped = target.is_some();
