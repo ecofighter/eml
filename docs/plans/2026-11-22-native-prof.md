@@ -3,7 +3,7 @@
 - Created: 2026-11-22 (design-level plan).
 - Base: the `Close ir-origins` commit (00 UJ-19 (2)). Facts and line numbers in the design describe main @ 0f04d6a2; the refresh re-checks them.
 - Status: design-level. `Start native-prof` replaces this file with an executable plan.
-- Appendix: `docs/plans/2026-11-22-profiler/` (`design.md`, `prototype.patch`), shared with `ir-origins`; this stage is the last planned with it, and its Close deletes the directory. The design is `design.md` sections 2, 4 and 6, with sections 8.2, 8.3, 9, 10 and Appendix B (the soundness review of the sampler). Decisions: `docs/plans/2026-11-17-runtime/00-decisions.md` §D D-20.
+- Appendix: `docs/plans/2026-11-22-profiler/` (`design.md`, `prototype.patch`), shared with `ir-origins`; this stage is the last planned with it, and its Close deletes the directory. Its Close also deletes `docs/plans/2026-11-17-runtime/`, whose 00 this plan and `ir-origins`' read (00 UJ-21, §D D-2); before deleting it, check that no decision of its 00 or 01 lives only there (roadmap 「進め方」 step 8): every rule is in `docs/spec`, `docs/implementation` or the roadmap. The design is `design.md` sections 2, 4 and 6, with sections 8.2, 8.3, 9, 10 and Appendix B (the soundness review of the sampler). Decisions: `docs/plans/2026-11-17-runtime/00-decisions.md` §D D-20.
 
 ## 1. Goal and completion conditions
 
@@ -29,6 +29,7 @@
 - `jit-tasks`: every program runs natively at any worker count; the worker thread bodies; the frame chain test (H-1); the stack headroom of a worker.
 - `jit-repl`: the REPL's session thread and `NativeMachine::extend`, whose loads write their own tables.
 - `vm-retire`: one engine; the rows in `eml_nrt`; `Options.stack`.
+- `sched-proofs`: the proof over `eml_steps` (00 UJ-21); this stage adds nothing to `eml_steps`, and `cargo verus verify -p eml_steps` stays passing.
 - `native-checked`: the entry descriptor's `class` with fixed discriminants and names.
 
 ## 4. Decisions (design sections 2, 4 and 6)
@@ -70,7 +71,7 @@ docs/spec/runtime.md 「プロファイルの記録」 (new: the registry, the h
 - CLAUDE.md's gates on Linux and macOS; the Windows build still passes with `--prof` refused.
 - The completion conditions of section 1.
 - The soundness review of the sampler (design Appendix B) is re-read against the executable plan before NP-3; a change of mechanism goes back to a strong advisor (CLAUDE.md's rule on `unsafe` boundaries).
-- Roadmap: the `native-prof` entry is deleted; the later items it left are in 「その後の項目」; `docs/plans/2026-11-22-profiler/` is deleted.
+- Roadmap: the `native-prof` entry is deleted; the later items it left are in 「その後の項目」; `docs/plans/2026-11-22-profiler/` and `docs/plans/2026-11-17-runtime/` are deleted; `ls docs/plans` has no `2026-11-17-*` entry (the runtime group is finished).
 
 ## 9. Risks with defaults
 
