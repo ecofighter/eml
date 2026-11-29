@@ -1,9 +1,9 @@
 # Stage sched-proofs: the wake-up protocol and the verdict for every number of workers
 
 - Created: 2026-11-17 (design-level plan).
-- Base: the `Close native-prof` commit (the stage needs only `sched-core`; it runs last in the listed order, 00 UJ-19 (3)). Facts in 01 describe main @ 4a2954c1; the refresh re-checks them.
+- Base: the `Close jit-repl` commit (the stage needs only `sched-core`; it runs between `jit-repl` and `vm-retire`, so that the protocol is proved before the VM, the only other implementation, is deleted: 00 UJ-21). Facts in 01 describe main @ 4a2954c1; the refresh re-checks them.
 - Status: design-level. `Start sched-proofs` replaces this file with an executable plan in the model of `2026-11-17-engine-trust.md` (deleted at its Close; read it with `git show 97cd579c:docs/plans/2026-11-17-engine-trust.md`).
-- Appendices: `docs/plans/2026-11-17-runtime/`; 00 wins; the design is 01 §12.3 and §14.1 P-4b, with 01 §10 D-SC-7 (the three assertions), §14.3, §22 U-4. This is the group's last stage: its Close deletes `docs/plans/2026-11-17-runtime/` (00 §D D-2; roadmap 「進め方」 step 8).
+- Appendices: `docs/plans/2026-11-17-runtime/`; 00 wins; the design is 01 §12.3 and §14.1 P-4b, with 01 §10 D-SC-7 (the three assertions), §14.3, §22 U-4. This stage's Close deletes only its own plan file; `docs/plans/2026-11-17-runtime/` is deleted at `native-prof`'s Close (00 UJ-21, §D D-2).
 
 ## 1. Goal and completion conditions
 
@@ -17,13 +17,12 @@
 ## 2. Scope
 
 - In: `proto.rs`; the paper invariant; the proof.
-- Out: a refinement proof of the scheduler's shell (01 §14.4 "Not proposed"); `rt-concurrent-proofs` (deferred).
+- Out: a refinement proof of the scheduler's shell (01 §14.4 "Not proposed"); `rt-concurrent-proofs` (deferred); the later stages' kernels: `vm-retire`, `ir-origins` and `native-prof` are not expected to change them (`native-prof` adds the sampler, the monitor's tick and the `Io` phase guard, none of them in `eml_steps`), and a stage that changes a step function keeps `cargo verus verify -p eml_steps` passing.
 
 ## 3. Received from earlier stages
 
 - `sched-core`: `eml_steps` with `idle::step`, `verdict::step`, `Sleepers`, `Open` and their specs; the explorer.
-- `vm-retire`: one engine; no change to the kernels is expected.
-- `ir-origins`, `native-prof`: no change to the kernels is expected; `native-prof` adds the sampler, the monitor's tick and the `Io` phase guard, none of them in `eml_steps`.
+- `jit-tasks`, `jit-repl`: the kernels as these stages leave them; the proof is over the step functions at the base.
 
 ## 4. Decisions
 
@@ -34,7 +33,7 @@
 1. PR-1 `Start sched-proofs`: plan and the invariant on paper.
 2. PR-2: the model over `idle::step`, `verdict::step` and the publish steps.
 3. PR-3: the inductive proof.
-4. PR-4 `Close sched-proofs` (the roadmap item's wake-up half closed; the appendix directory deleted).
+4. PR-4 `Close sched-proofs` (the roadmap item's wake-up half closed; only this plan file deleted).
 
 ## 6. Test changes by kind (scope)
 
@@ -48,7 +47,7 @@ runtime.md 「信頼の一覧」 (what P-4b proves and what stays trusted); docs
 ## 8. Acceptance checks
 
 - `cargo verus verify -p eml_steps`; `verusfmt --verus-only --check` over `crates/eml_steps/src`; CLAUDE.md's gates.
-- `ls docs/plans` → no `2026-11-17-*` entry after the Close (the group is finished); before deleting the directory, check that no decision of 00 or 01 lives only there (roadmap 「進め方」 step 8): every rule is in `docs/spec`, `docs/implementation` or the roadmap.
+- `ls docs/plans` → no `2026-11-17-sched-proofs.md` after the Close; `docs/plans/2026-11-17-runtime/` and `2026-11-17-vm-retire.md` remain (00 UJ-21).
 
 ## 9. Risks with defaults
 
@@ -59,4 +58,4 @@ runtime.md 「信頼の一覧」 (what P-4b proves and what stays trusted); docs
 
 ## 10. Refresh at the stage's first commit
 
-Re-read `sched-core`'s kernels and specs as they are after `native-prof` (the base); record the Verus count.
+Re-read `sched-core`'s kernels and specs as they are after `jit-repl` (the base); record the Verus count.
