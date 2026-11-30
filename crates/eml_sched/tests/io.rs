@@ -419,22 +419,24 @@ fn a_forward_after_the_hosts_loop_is_never_lent() {
 fn each_worker_makes_its_driver_on_first_need() {
     let (port, accepting, asleep) = (Mutex::new(0u16), AtomicBool::new(false), Latch::default());
     let client = Mutex::new(None::<TcpStream>);
-    let hook = Hook::new(|k, point| match (k, point) {
-        (1, Point::Kernel(Label::Idle(Idle::Sleep))) if accepting.load(Ordering::SeqCst) => {
-            asleep.open();
-        }
-        (0, Point::Kernel(Label::Verdict(Verdict::WaitUntil))) => {
-            let mut client = client.lock().unwrap();
-            let port = *port.lock().unwrap();
-            if client.is_none() && port != 0 {
-                let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-                stream.write_all(b"x").unwrap();
-                *client = Some(stream);
-            }
-        }
-        _ => {}
-    });
     let (listener, peer) = (Mutex::new(0), Latch::default());
+    let hook = Hook::opening(vec![(1, vec![&peer, &asleep])], |k, point| {
+        match (k, point) {
+            (1, Point::Kernel(Label::Idle(Idle::Sleep))) if accepting.load(Ordering::SeqCst) => {
+                asleep.open();
+            }
+            (0, Point::Kernel(Label::Verdict(Verdict::WaitUntil))) => {
+                let mut client = client.lock().unwrap();
+                let port = *port.lock().unwrap();
+                if client.is_none() && port != 0 {
+                    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+                    stream.write_all(b"x").unwrap();
+                    *client = Some(stream);
+                }
+            }
+            _ => {}
+        }
+    });
     // 各workerが`own_driver`でdriverを得たか。項の中では確かめず、runの後に確かめる。項の中のpanicは、ほかのworkerを
     // latchで待たせたままにするからである
     let made = [AtomicBool::new(false), AtomicBool::new(false)];
@@ -453,6 +455,7 @@ fn each_worker_makes_its_driver_on_first_need() {
                 finish(core, ctx, entry.cell);
             }
             Item::Entry(entry) => {
+                let _latches = Opens::on_panic(vec![&peer, &asleep]);
                 let worker = ctx.heap().worker();
                 match entry.kind {
                     EntryKind::Start => {
@@ -552,13 +555,15 @@ fn an_accepted_stream_is_adopted_by_its_first_user() {
     let connect = Latch::default();
     let tokens = Mutex::new(Vec::<i64>::new());
     let got = Mutex::new(Vec::<u8>::new());
-    let enter = |core: &mut WorkerCore<InOrder>, ctx: &mut Ctx<Checked>, item| {
+    let hook = Hook::opening(vec![(1, vec![&connect])], |_, _| {});
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
         match item {
             Item::Root(Root::Main) => {
                 let scope = open_root(core);
                 spawn_on(core, ctx, scope, 1);
             }
             Item::Entry(entry) => {
+                let _connect = Opens::on_panic(vec![&connect]);
                 let worker = ctx.heap().worker();
                 let step = tokens.lock().unwrap().len();
                 match entry.kind {
@@ -651,7 +656,7 @@ fn an_accepted_stream_is_adopted_by_its_first_user() {
                 *client.lock().unwrap() = Some(c);
             }
         });
-        let outcome = run_config(&many(2, InOrder, &enter), &merged(2, Clock::Real), None);
+        let outcome = run_config(&many(2, hook, &enter), &merged(2, Clock::Real), None);
         connect.open();
         outcome
     });
@@ -672,7 +677,8 @@ fn a_completion_collected_after_a_plain_wake_is_run() {
     let client = Mutex::new(None::<TcpStream>);
     let got = Mutex::new(Vec::<u8>::new());
     let scope = Mutex::new(None::<CellRef>);
-    let hook = Hook::new(|k, point| {
+    let leaves = vec![(0, vec![&rung]), (1, vec![&go, &connect])];
+    let hook = Hook::opening(leaves, |k, point| {
         if (k, point) == (1, Point::Kernel(Label::Idle(Idle::Sleep)))
             && reading.swap(false, Ordering::SeqCst)
         {
@@ -703,7 +709,7 @@ fn a_completion_collected_after_a_plain_wake_is_run() {
                 finish(core, ctx, entry.cell);
             }
             Item::Entry(entry) => {
-                let _go = Opens::on_panic(vec![&go]);
+                let _latches = Opens::on_panic(vec![&go, &connect]);
                 let step = tokens.lock().unwrap().len();
                 match entry.kind {
                     EntryKind::Start => {
@@ -787,7 +793,7 @@ fn a_handle_dropped_for_an_awake_host_is_closed() {
     );
     let (go, rung) = (Latch::default(), Latch::default());
     let after = Mutex::new(Vec::<Point>::new());
-    let hook = Hook::new(|k, point| {
+    let hook = Hook::opening(vec![(0, vec![&rung]), (1, vec![&go])], |k, point| {
         if k == 1 && dropped.load(Ordering::SeqCst) {
             after.lock().unwrap().push(point);
         }
@@ -877,7 +883,7 @@ fn a_handle_dropped_during_the_verdict_is_closed() {
     );
     let (waiting, parked) = (Latch::default(), Latch::default());
     let after = Mutex::new(Vec::<Point>::new());
-    let hook = Hook::new(|k, point| {
+    let hook = Hook::opening(vec![(0, vec![&waiting, &parked])], |k, point| {
         if k == 0 && dropped.load(Ordering::SeqCst) {
             after.lock().unwrap().push(point);
         }

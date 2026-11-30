@@ -728,7 +728,8 @@ fn a_wake_before_the_advance_stops_it() {
         })
     };
     let first = AtomicBool::new(true);
-    let hook = Hook::new(|k, point| {
+    let leaves = vec![(0, vec![&*advancing]), (1, vec![&*poked])];
+    let hook = Hook::opening(leaves, |k, point| {
         bound.at(k, point);
         if (k, point) == (0, Point::Kernel(Label::Verdict(Verdict::Advance)))
             && first.swap(false, Ordering::SeqCst)

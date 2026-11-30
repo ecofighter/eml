@@ -1462,29 +1462,34 @@ fn a_handle_dropped_for_the_awake_main_worker_is_closed() {
     );
     let (go, rung, slept) = (Latch::default(), Latch::default(), Latch::default());
     let after = Mutex::new(Vec::<Point>::new());
-    let hook = Hook::new(|k, point| {
-        if k == 1 && dropped.load(Ordering::SeqCst) {
-            after.lock().unwrap().push(point);
-        }
-        match (k, point) {
-            (1, Point::Kernel(Label::Idle(Idle::Park))) if armed.swap(false, Ordering::SeqCst) => {
-                let _go = Opens::always(vec![&go]);
-                go.open();
-                rung.wait();
+    let hook = Hook::opening(
+        vec![(0, vec![&rung]), (1, vec![&go, &slept])],
+        |k, point| {
+            if k == 1 && dropped.load(Ordering::SeqCst) {
+                after.lock().unwrap().push(point);
             }
-            (1, Point::Kernel(Label::Idle(Idle::Sleep))) if dropped.load(Ordering::SeqCst) => {
-                slept.open()
+            match (k, point) {
+                (1, Point::Kernel(Label::Idle(Idle::Park)))
+                    if armed.swap(false, Ordering::SeqCst) =>
+                {
+                    let _go = Opens::always(vec![&go]);
+                    go.open();
+                    rung.wait();
+                }
+                (1, Point::Kernel(Label::Idle(Idle::Sleep))) if dropped.load(Ordering::SeqCst) => {
+                    slept.open()
+                }
+                (0, Point::Kernel(Label::Loop(Step::Inbox | Step::Look)))
+                    if dropped.load(Ordering::SeqCst) =>
+                {
+                    inboxed.store(true, Ordering::SeqCst);
+                }
+                // `Inbox`か`Look`の手順の後の最初の地点。その手順の`ring_hosts`は終わっている
+                (0, _) if inboxed.swap(false, Ordering::SeqCst) => rung.open(),
+                _ => {}
             }
-            (0, Point::Kernel(Label::Loop(Step::Inbox | Step::Look)))
-                if dropped.load(Ordering::SeqCst) =>
-            {
-                inboxed.store(true, Ordering::SeqCst);
-            }
-            // `Inbox`か`Look`の手順の後の最初の地点。その手順の`ring_hosts`は終わっている
-            (0, _) if inboxed.swap(false, Ordering::SeqCst) => rung.open(),
-            _ => {}
-        }
-    });
+        },
+    );
     let scope = Mutex::new(None::<CellRef>);
     let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
         match item {
@@ -1589,7 +1594,8 @@ fn a_handle_dropped_in_a_scanned_job_rings_its_host() {
             Some(waker),
         )
     };
-    let hook = Hook::new(|k, point| match (k, point) {
+    let leaves = vec![(0, vec![&held, &read]), (1, vec![&*asleep])];
+    let hook = Hook::opening(leaves, |k, point| match (k, point) {
         (0, Point::Kernel(Label::Idle(Idle::Scan))) if holding.swap(false, Ordering::SeqCst) => {
             held.open();
             asleep.wait();
@@ -1739,23 +1745,22 @@ fn a_handle_dropped_before_a_join_rings_its_host() {
             Some(waker),
         )
     };
-    let hook = Hook::new(|k, point| match (k, point) {
+    let leaves = vec![
+        (0, vec![&forked, &read]),
+        (1, vec![&held, &taken]),
+        (2, vec![&*asleep]),
+    ];
+    let hook = Hook::opening(leaves, |k, point| match (k, point) {
         (1, Point::Kernel(Label::Idle(Idle::Scan))) if holding.swap(false, Ordering::SeqCst) => {
             held.open();
             forked.wait();
         }
-        (1, Point::Shell(ShellPoint::Leave)) => held.open(),
         (2, Point::Kernel(Label::Idle(Idle::Sleep))) if accepting.load(Ordering::SeqCst) => {
             slept.store(true, Ordering::SeqCst)
         }
-        (2, Point::Shell(ShellPoint::Leave)) => asleep.open(),
         (0, Point::Shell(ShellPoint::JoinWait)) if dropped.swap(false, Ordering::SeqCst) => {
             let difference = rings.0.load(Ordering::SeqCst) - baseline.load(Ordering::SeqCst);
             *seen.lock().unwrap() = Some(difference);
-            read.open();
-        }
-        (0, Point::Shell(ShellPoint::Leave)) => {
-            forked.open();
             read.open();
         }
         _ => {}

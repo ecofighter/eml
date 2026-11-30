@@ -273,6 +273,23 @@ impl<'a> Hook<'a> {
         }
     }
 
+    /// `new`と同じだが、`leaves`の各worker `k`は、自分の`ShellPoint::Leave`でまず自分のlatchを開く。ループはworkerの
+    /// どの出口 (記録した止まり、`Halt`、panic、END) でも`Leave`を知らせるので、worker `k`が開くlatchは、`k`がテストの
+    /// 意味する地点より前に止まっても開き、それを待つworkerは取り残されない。
+    pub fn opening(
+        leaves: Vec<(u32, Vec<&'a Latch>)>,
+        then: impl Fn(u32, Point) + Send + Sync + 'a,
+    ) -> Hook<'a> {
+        Hook::new(move |k, point| {
+            if point == Point::Shell(ShellPoint::Leave) {
+                for (_, latches) in leaves.iter().filter(|(opener, _)| *opener == k) {
+                    latches.iter().for_each(|latch| latch.open());
+                }
+            }
+            then(k, point)
+        })
+    }
+
     /// 何もしない、記録するだけの方針。
     pub fn record() -> Hook<'a> {
         Hook::new(|_, _| {})
