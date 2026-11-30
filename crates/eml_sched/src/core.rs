@@ -15,7 +15,7 @@ use crate::error::RunFault;
 use crate::hosting::Hosting;
 use crate::job::{Entry, EntryKind};
 use crate::park::PollSource;
-use crate::policy::{Point, Policy, ShellPoint};
+use crate::policy::{FULL_BUDGET, Point, Policy, ShellPoint};
 use crate::rank;
 use crate::run::{Cause, Mailer, Notice, Run, Signs};
 
@@ -39,6 +39,8 @@ pub struct WorkerCore<P> {
     victim: u32,
     /// 動いている仕事の項が置いた終わり。
     end: Option<Word>,
+    /// 動いている項の操作の予算。タスクの項が開くときに方針から引き、ほかの項では`None`、つまり切れない予算である。
+    budget: Option<Budget>,
     /// このworkerのdriver。このworkerのスレッドで作り、落とす。エンジンの行が`here`と一緒に借りられるように、
     /// `RefCell`に置く。
     hosting: RefCell<Hosting>,
@@ -66,6 +68,7 @@ impl<P: Policy> WorkerCore<P> {
             own: false,
             victim: 0,
             end: None,
+            budget: None,
             hosting: RefCell::new(Hosting::new(None)),
             on_its_thread: PhantomData,
         }
@@ -413,8 +416,54 @@ impl<P: Policy> WorkerCore<P> {
         self.ready.len()
     }
 
-    pub(crate) fn take_ready(&mut self) -> Option<Entry> {
-        self.ready.pop_front()
+    /// 準備のできた列の今の通りに残る`left`個の項から、方針が選ぶ項を取る。頭でない選びは`reorders`に数える。通りの項
+    /// は列の前にあるので、通りの間に積んだ項は次の通りまで動かない (docs/spec/runtime.mdの「workerのループ」)。
+    pub(crate) fn take_ready(&mut self, left: usize) -> Result<Entry, RunFault> {
+        let len = left.min(self.ready.len());
+        if len == 0 {
+            return Err(RunFault::Internal("a ready pass outlives its queue"));
+        }
+        let at = self.policy.pick(len);
+        if at >= len {
+            return Err(RunFault::Internal("the policy picks past the ready pass"));
+        }
+        if at != 0 {
+            self.run.reordered();
+        }
+        self.ready
+            .remove(at)
+            .ok_or(RunFault::Internal("a ready pass outlives its queue"))
+    }
+
+    /// 項が開くときの予算。タスクの項は方針から引き、ほかの項の予算は切れない。
+    pub(crate) fn open_budget(&mut self, entry: bool) {
+        self.budget = if entry {
+            self.policy.budget().map(|drawn| Budget {
+                drawn: drawn.get(),
+                left: drawn.get(),
+            })
+        } else {
+            None
+        };
+    }
+
+    /// 項の予算から操作を1つ使い、予算が切れていれば真を返す。そのとき項は譲るべきである。切れた予算は、次の項が開くま
+    /// で切れたままである。`FULL_BUDGET`より短い予算が切れたときは、`reorders`に1つ数える。予算を使う行は、driverを借りる
+    /// 前にこれを呼ぶ (docs/spec/runtime.mdの「操作の予算」)。
+    pub fn spend(&mut self) -> bool {
+        let Some(budget) = self.budget.as_mut() else {
+            return false;
+        };
+        if budget.left > 0 {
+            budget.left -= 1;
+            if budget.left > 0 {
+                return false;
+            }
+            if budget.drawn < FULL_BUDGET {
+                self.run.reordered();
+            }
+        }
+        true
     }
 
     /// 受け箱の手順。`NOTICE`を下ろし、このworkerの知らせを取って1つの登録表の区間で処理し、このworkerが取ってよいmail
@@ -649,6 +698,13 @@ impl<P: Policy> WorkerCore<P> {
         rank::unlocked();
         self.policy.at(self.index, point);
     }
+}
+
+/// 項の操作の予算。`drawn`は項が開いたときに引いた予算で、`left`はその残りである。
+#[derive(Debug, Clone, Copy)]
+struct Budget {
+    drawn: u32,
+    left: u32,
 }
 
 /// 聞く者のいなかったシグナル`bits`の止まり。`INTERRUPT`があれば`Interrupted`、なければ`Terminated`である

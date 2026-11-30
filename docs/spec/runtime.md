@@ -46,7 +46,7 @@ workerはループの始めに、自分のIDを1回だけ読む。ヒープの�
 - `Root(Main)`: worker 0が`Item::Root(Root::Main)`に1回だけ入る。`main`が`WorkerCore::set_root`で根のスコープを置いていれば根は開き、置いていなければループは`main`の後で戻る。`enter`が`Err(halt)`を返すと、ループはどの`Halt`でも`Cause::Halt`を記録し、同じ`halt`を返す。どの項でも同じである。`enter`が`Halt`を返すとき、エンジンはその誤りをそのworkerの`Retired`のために持つ
 - `Root(Result)`: 判定が根のスコープの閉じたことを読んだ後、worker 0が`Item::Root(Root::Result)`に1回だけ入り、その後でループは戻る
 - `Inbox`: 通りが終わり、源を見た後で、受け箱に知らせがあるか、知らせを集めるよう求められているか、前の`Inbox`の後に項を動かしていてmailに項があるか、準備のできた列が空でないか、何も取らなかった最後の`Detached`の後にセルの仕事を積んだ。workerは`NOTICE`を下ろし、受け箱の知らせを取って届いた順に1つの登録表の区間で処理し、自分が取ってよいmailの項を処理し (`cells::drain`)、それらが再開するタスクを準備のできた列に積み、そのときの列の項の数だけを動かす通りを始める。受け箱の`Joined`の知らせは内部の誤りである (「`par`のforkとjoin」)。この手順は、源を見たことの3つの事実を消す
-- `Ready`: 通りに項が残っている。workerは準備のできた列の頭の項を取り、動かす。通りの間に積んだ項は、次の通りで動く
+- `Ready`: 通りに項が残っている。workerは、方針が通りに残る項から選ぶ項 (`Policy::pick`。`InOrder`では頭の項) を準備のできた列から取り、動かす。通りの間に積んだ項は、次の通りで動く。頭でない選びは`Counts.reorders`に数え、残る項の数以上の位置の選びは内部の誤り`the policy picks past the ready pass`である
 - `Detached`: workerは自分の一覧の仕事を取って動かす (「仕事の一覧」)。なければ、自分の一覧を見る借りはもうない
 - `Foreign`: 準備のできた列が空のときだけ、workerはほかのworkerの一覧の仕事を取って動かす (「仕事の一覧」)
 - `Look`: workerは自分のdriverを見る。driverに出した操作があるか、ほかのworkerがこのworkerのbinにハンドルを落としていれば、workerは完了を集める。操作があれば今の時刻を期限としてOSを1回見て、完了をその記録に置き、自分が持ち主のものを適用してそれが再開するタスクを準備のできた列に積み、ほかのworkerの記録は持ち主に`Completion`で知らせる。その後で、自分の区画の期限の来たタイマーを外す (「時計」)。最後に、このworkerがbinを満たしたhostを起こす (「I/Oの受け持ち」)。driverを持たないworkerは、期限の来たタイマーを外し、binを満たしたhostを起こすだけである
@@ -184,6 +184,20 @@ runは、panicが出てはならない所で、走らなかった仕事と答え
 
 runの終わりに、どのworkerもrunの仕事の予算で自分のdriverを静止させる (「runの終わり」)。予算を過ぎてまだ列にある仕事は、静止するworkerのスレッドで走らずに落ち、まだ走っている仕事は見捨てる。見捨てた仕事は保留に数えないので、runはほかと同じく終わり、その答えは後でプールのスレッドかdriverとともに落ちる。仮想の時計のdriverは、静止で列のどの仕事も最後まで走らせ、答えを落とす。
 
+## 操作の予算
+
+タスクの項は操作の予算を持つ。ループは`Item::Entry`を開くときに、workerの方針から予算を引く (`Policy::budget`)。ほかの項の予算は切れない。`InOrder`の予算は切れず、`Seeded`は`1 + r % 128`を引く。`r`はworkerの擬似乱数の列の次の値である。`WorkerCore::spend`は予算から操作を1つ使い、予算が切れていれば真を返す。そのときエントリは譲るべきである。切れた予算は、次の項が開くまで切れたままである。128より短い予算が切れると、`Counts.reorders`に1つ数え、128以上の予算は切れても数えない。予算は`NonZeroU32`なので、切れた予算で開くエントリはない。スケジューラはエントリの中で何も切り替えない。予算が切れたときにエントリが何をするかは、エンジンが決める。
+
+予算を使う行は、登録表のセルかchannelを読み書きするエントリの行のうち、`Std.Atomic`の4つの行を除いたものである。どの行も`spend`を1回呼ぶ。アトミックな操作は切り替える地点ではない。アトミックな行は譲れないので、そこで予算を使っても次に譲る位置が動くだけである。また、速いコードはアトミックな操作をインラインで行い、そこでは予算を使えないので、使えば速いコードと検査のコードが1つのseedの下で違うスケジュールで動く。行は、workerのdriverを借りる (`WorkerCore::own_driver`) 前に予算を使う。`spend`は`&mut self`を取り、借用は`&self`を持つので、行はdriverを持つ間は予算を使えない。
+
+この予算は、`cells`がタスクのセルに持つ操作の予算 ([標準ライブラリ](stdlib.md)の「操作の予算」) とは別で、`spend`はそちらに触れない。
+
+## `Std.Atomic`の数の表
+
+`counters.rs`は`Std.Atomic.Counter`の表を持つ。プロセスに1つの`static`の表で、どのrunとREPLの入力よりも長く生き、`Counter`を空けない。欄は`AtomicI64`で、`64 << b`個の欄を持つ26個の塊にある。塊は最初に要るときに1回だけ作り、動かさないので、欄の番地はプロセスが生きる間ずっと正しい。`Counter`は欄への参照を持ち、ネイティブのコードではその語は欄の番地である。
+
+`Counter`を作る関数は2つだけである。`counters::new(n)`は新しい欄に`n`を置く。表が満ちていれば内部の誤り`the counter table is full`である。`counters::find(word)`は、`new`が渡した語の`Counter`を返す。0、欄の頭を指さない塊の中の番地、どの`new`もまだ添字を取っていない欄の番地、どの塊にもない番地には`None`を返す。`new`がまだ終わっていない欄は見つかることがあるが、それはメモリの上で安全である。`add_and_load`、`load`、`store`は`SeqCst`のアトミックな操作である。`add_and_load`は64ビットで巻き戻り、足した後の値を返す。moduleは`unsafe`を持たない。
+
 ## メインのworker
 
 分かれた席のrun (`Seat::Separate`) は、その`Control`のNより1つ多いworker、メインのworkerを持つ。メインのworkerは呼ぶスレッドで動き、その欄と止める語は、worker 0..N-1の後のN番目である (`Place::Main`)。worker 0はrunが始めるスレッドで動き、合わせた席と同じく`main`、根、判定、ENDを持つ。メインのworkerは固定したタスクだけを動かす。`WorkerCore::next_owner(true)`はメインのworkerを名指し、それは合わせた席のrunではworker 0である。`WorkerCore::next_owner(false)`はworker 1..N-1の次のものを順に名指し、runにほかのworkerがなければworker 0を名指す。呼ぶたびに順番が進むので、タスクを始めるときに1回だけ呼ぶ。メインのworkerを名指すことはない。メインのworkerは一覧から仕事を取らず、mailはそれに中継するシグナルを渡さない。
@@ -217,7 +231,7 @@ runは、runのどのスレッドも始まる前に呼ぶスレッドで、`RunC
 
 ゲートは、旗と高々1つの待ち手を持つ登録表のセルである。`WorkerCore::open_gate`はゲートを開いてその番号を返し、`WorkerCore::release_gate`はそれを放す。もう放したゲートはそのままにし、タスクが待つゲートを放すのは、runを止める内部の誤りである。`Pending::poke(gate)`は、ゲートで待つタスクを`Woke`で起こし、待つタスクがなければ旗を立てる。放したゲートはそのままにする。起こしたタスクがメインのworkerのものなら準備のできた列に積み、ほかのworkerのものなら持ち主に送る。メインのworkerのタスクを起こす`poke`は、同じ呼び出しの中でメインのworkerの眠った形を終え、wakerを鳴らさない。そのため`Park`は、`poke`の後、同じ待ちの中で`run`を呼ぶか戻る。`poke`の後でwakerを待つ`Park`は、起こすもののないままメインのworkerを`running`に数えたままにし、判定と仮想の時計はそれを待つ。`Pending::release_gate`は`WorkerCore::release_gate`と同じことをする。どちらの誤りもメインのworkerに記録し、その待ちの後の`run`の呼び出しは`Stopping`を返す。
 
-`holds`は、GUIのように`Park`がrunの外の待ちを持つことを表すrunの旗である。ゲートで待つタスクは判定のどの事実にも数えないので、`holds`が判定にデッドロックを決めさせない (「判定」)。判定の`Own`は`running`と`owed`の後にそれを読み、それへのどのアクセスも`SeqCst`である (「信頼の一覧」のST-2)。`Pending::set_holds`と`WorkerCore::swap_holds`がそれを書く。真から下ろした者はworker 0を起こす (`swap_holds`の後に`WorkerCore::wake(0)`) ので、それを待っていた判定はそれを読み直す。立てても誰も起こさない。`WorkerCore::holds`はそれを読み、`WorkerCore::wake(k)`は、受け渡しの起こしと同じく、worker `k`をその欄の1つの区間で起こす。
+`holds`は、GUIのように`Park`がrunの外の待ちを持つことを表すrunの旗である。ゲートで待つタスクは判定のどの事実にも数えないので、`holds`が判定にデッドロックを決めさせない (「判定」)。判定の`Own`は`running`と`owed`の後にそれを読み、それへのどのアクセスも`SeqCst`である (「信頼の一覧」のST-2)。`Pending::set_holds`と`WorkerCore::swap_holds`がそれを書く。真から下ろした者はworker 0を起こす (`swap_holds`の後に`WorkerCore::wake(0)`) ので、それを待っていた判定はそれを読み直す。立てても誰も起こさない。`Counts.holds_raised`と`Counts.holds_lowered`は、`holds`を偽から真にした書き込みと、真から偽にした書き込みを数える。`WorkerCore::holds`はそれを読み、`WorkerCore::wake(k)`は、受け渡しの起こしと同じく、worker `k`をその欄の1つの区間で起こす。
 
 ## runの手順
 
@@ -230,7 +244,7 @@ runは、runのどのスレッドも始まる前に呼ぶスレッドで、`RunC
 3. 各workerのスレッドは、`Workers::policy`が返す方針でそのworkerの`WorkerCore`を作り、runのcallbackと`Env`を渡して`Workers::on_worker`を呼ぶ。`Env`は核とrunの共有の部分を渡す。factoryは、runの所有者の表の上に`Ctx::for_worker`で`Ctx`を作り、自分の`Exec`を組み、それへのポインタでcallbackを1回呼び、核をそのスレッドで落とし、`Ctx`を切り離して持つ`Retired`を返す
 4. callbackはまず、すべてのworkerが着くか、callbackを呼ばずに去るまで、始まりの柵で待つ。だから、すべての`Ctx`ができる前に動く項はない。その後でループを動かす。workerのループが戻ったときが、理由によらず、runを終わらせる出来事である。callbackはpanicを記録し、方針に`Point::Shell(ShellPoint::Leave)`を知らせ、`Control::end_run`がすべての止める語にENDを立て、すべてのworkerを起こし、自分を`running`から抜く。記録と知らせはそれぞれ自分のcatchの下で動き、ENDはその後で立てるので、どちらがpanicしてもENDは立つ。柵の待ちがpanicしたら、それはそのworkerのpanicとして記録し、まだ数えていなかったworkerは去ったものとして数えるので、ほかのworkerが柵で待ち続けることはない。callbackを呼ばずに戻ったfactoryも同じ出来事で、`Internal("a worker left without running")`として記録し、柵で数える。その後のことは「runの終わり」が定める
 5. 呼ぶスレッドのcallbackは、ループが終わった後に、ほかのすべてのスレッドを始めた順に (分かれた席ではworker 0、次にworker 1..N-1) joinし、その後で監視のスレッドを止めてjoinし (「シグナルと監視のスレッド」)、`finish`がrunを確定させる (「runの終わり」)。最初に記録した止まりが勝ち、終了コードは`Control::exit_code`である。その後で`Control::clear_end`がENDを下ろす。確定がpanicしてもENDは下りる。確定は自分のcatchの下で動き、`clear_end`はcatchが何を返してもその後で動くからである。呼ぶスレッドのcallbackが動かなかったときは、runを終わらせる出来事、join、`finish`は、factoryが戻った後に`sequence::run`から動く
-6. `sequence::run`は`Outcome { stop, exit, counts, retired }`を返す。`counts`は、runがworker 1..N-1のために始めたスレッドの数 (`workers`。分かれた席のworker 0のスレッドは数えない) と、始めたworkerとは別のworkerに置いたタスクの数 (`placed_tasks`)、ほかのworkerの一覧から取った仕事の数 (`claims`)、`wait_join`の呼び出しの数 (`join_waits`) である。`retired`は、factoryを動かしたすべてのworkerの`Retired`をその場所とともに欄の順に持ち、worker 0のものが先で、メインのworkerのものが最後である
+6. `sequence::run`は`Outcome { stop, exit, counts, retired }`を返す。`counts`は、runがworker 1..N-1のために始めたスレッドの数 (`workers`。分かれた席のworker 0のスレッドは数えない) と、始めたworkerとは別のworkerに置いたタスクの数 (`placed_tasks`)、ほかのworkerの一覧から取った仕事の数 (`claims`)、`wait_join`の呼び出しの数 (`join_waits`)、頭でない項の選びの数と128より短い予算が切れた数 (エントリごとに1回) の和 (`reorders`)、runが始めた固定したタスクの数 (`pinned_tasks`)、`holds`を立てた数と下ろした数 (`holds_raised`、`holds_lowered`) である。`retired`は、factoryを動かしたすべてのworkerの`Retired`をその場所とともに欄の順に持ち、worker 0のものが先で、メインのworkerのものが最後である
 
 runの登録表 (`cells::Shared`) とそのmailは、runの中にある。登録表を片付けるのは成功したrunだけである (「runの終わり」)。runが終わると、登録表とすべての`WorkerCore`を落とし、それらにまだ残る語には触れない。
 
@@ -277,7 +291,7 @@ runは、どの道でも同じように終わる。成功、`exit`、どれか�
 
 `Policy::at(&self, worker, point)`は、その地点を行うworkerが、行う前に、lockを持たずに呼ぶ。`Point::Kernel(label)`は`eml_steps`のカーネルの手順か効果 (`eml_steps::Label`) で、それを行うインタプリタの頭にある1つの文が知らせる。`Point::Shell(point)`は、どのカーネルも決めない、シェルの4つの地点の1つである。`JoinWait` (`wait_join`が待つ前)、`Submit` (hostが操作を自分のdriverに出す前)、`HandBack` (hostが完了を持ち主に渡すために`cells`を呼ぶ前)、`Leave` (workerの最後の`wake_all`の前) である。ループは自分の手順を、空きの手順と判定は自分の効果を知らせ、シェルは4つの地点をすべて知らせる。
 
-方針は、スケジューラが読むものを何も決めない。テストは、`at`の中でworkerを止めて、交互の順を強いる。`Sched::Normal`と`Sched::Sequential`の方針である`InOrder`は、何も見ない。
+`at`は、スケジューラが読むものを何も決めない。テストは、`at`の中でworkerを止めて、交互の順を強いる。方針の`pick`と`budget`は、次の項と項の予算を決める (「workerのループ」「操作の予算」)。`Sched::Normal`と`Sched::Sequential`はどちらも`InOrder`を選び、それは頭を選び、その予算は切れない。`Sched::Seeded(seed)`は`Seeded`を選ぶ。worker `k`の擬似乱数の列は`splitmix64(seed ^ k)`から始まるsplitmix64で、メインのworkerの`k`はNである。`Standard::of(sched, k)`は、`sched`がworker `k`のために選ぶ方針を作る。
 
 `Signs`は各workerのフックの値を自分の`Arc`に持つので、runの後もそれを持つ読み手が届くのは、workerごとに2つのアトミックな値だけで、ヒープの語には届かない。`WorkerCore::signs`がそれを返す。`current`は、エントリが動いているタスクのセルの番号の即値、仕事の項では`JOB_TAG`と仕事を取った一覧のworkerの番号の和、どちらでもなければ`NO_CELL`で、項を開くときと閉じるときに書く。phase (`Phase`) は、項を開いてから`Run`、workerが空きの手順を動かす間 (worker 0では判定も含む) は`Idle`、その後でまた`Run`である。workerが`wait_join`で待つ間、phaseは`Join`である。メインのworkerのphaseは、`Park`で待ち、`Pending::run`の中にいない間は`Park`である。`Phase::Io`は宣言してあり、何も書かない。スケジューラのどれも、どちらの値も読まない。
 

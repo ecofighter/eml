@@ -7,6 +7,7 @@
 // worker 0のIDへ`share`してから渡し、worker 0はそれを読んでちょうど1回放す。これらのテストの閉包はヒープの操作の
 // 前か後にpanicするので、戻ってくる`Ctx`は落としてよい (docs/spec/runtime.mdの「runの手順」)。
 
+use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
@@ -17,7 +18,7 @@ use eml_sched::core::WorkerCore;
 use eml_sched::error::RunFault;
 use eml_sched::exec::{Env, Exec, Halt, Place, Workers};
 use eml_sched::job::{Item, Root};
-use eml_sched::policy::{Point, ShellPoint};
+use eml_sched::policy::{Point, Policy, ShellPoint};
 use eml_sched::run::{Cause, Stopped};
 
 use crate::support::{
@@ -217,7 +218,7 @@ fn a_peer_keeps_reading_a_shared_object_of_the_panicked_worker() {
 /// 方針のフックはエンジンのコードで、そのpanicは項のpanicと同じくrunを終わらせ、ENDを残さない。workerが2つの3つのrun
 /// である。worker 1のどの地点でもpanicするフック、worker 0のどの地点でもpanicするので`main`が動かないフック、成功した
 /// `main`の後でworker 0の`Leave`の地点でだけpanicするフックで、最後のrunでも、眠っているworker 1は、runを終わらせる出
-/// 来事が立てたENDで起こされる。
+/// 来事が立てたENDで起こされる。`pick`でpanicする方針と`budget`でpanicする方針も、同じくrunを終わらせる。
 #[test]
 fn a_panicking_policy_hook_ends_the_run() {
     for (worker, only_leave) in [(1, false), (0, false), (0, true)] {
@@ -250,6 +251,54 @@ fn a_panicking_policy_hook_ends_the_run() {
         for k in 0..3 {
             assert_eq!(control.worker_bits(k) & eml_rt::Control::END, 0, "{case:?}");
         }
+    }
+    a_panicking_policy_ends_the_run(PanickingPick, "pick");
+    a_panicking_policy_ends_the_run(PanickingBudget, "budget");
+}
+
+/// `pick`でpanicする方針。
+#[derive(Clone)]
+struct PanickingPick;
+
+impl Policy for PanickingPick {
+    fn pick(&mut self, _len: usize) -> usize {
+        panic!("a policy's pick panics");
+    }
+}
+
+/// `budget`でpanicする方針。
+#[derive(Clone)]
+struct PanickingBudget;
+
+impl Policy for PanickingBudget {
+    fn budget(&mut self) -> Option<NonZeroU32> {
+        panic!("a policy's budget panics");
+    }
+}
+
+/// workerが2つのrunを`policy`の下で動かす。`main`がタスクを置くと、`policy`の`pick`か`budget`がworker 0でpanicする。
+/// runがworker 0のpanicで終わり、すべての`Retired`を返し、ENDを残さないことを確かめる。タスクは動かない。
+fn a_panicking_policy_ends_the_run<P: Policy + Clone + Sync>(policy: P, case: &str) {
+    let ran = AtomicBool::new(false);
+    let enter = |core: &mut WorkerCore<P>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let scope = open_root(core);
+                spawn(core, ctx, scope);
+            }
+            Item::Entry(_) => ran.store(true, Ordering::Relaxed),
+            Item::Root(Root::Result) | Item::Job(_) => {}
+        }
+        Ok(())
+    };
+    let scripts = many(2, policy, &enter);
+    let control = control(2);
+    let outcome = run(&scripts, &control);
+    assert_eq!(outcome.stop, panicked_on(0), "{case}");
+    assert_eq!(outcome.retired.len(), 2, "{case}");
+    assert!(!ran.load(Ordering::Relaxed), "{case}");
+    for k in 0..3 {
+        assert_eq!(control.worker_bits(k) & eml_rt::Control::END, 0, "{case}");
     }
 }
 

@@ -4,6 +4,7 @@
 pub mod cells;
 pub mod config;
 pub mod core;
+pub mod counters;
 pub mod doorbell;
 mod drive;
 pub mod driver;

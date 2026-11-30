@@ -181,7 +181,7 @@ extern の結果を1つの期待値の表に固定し、`eml_rt` の回帰を防
 - `Native`のポインタの欄 (T18) も、このmoduleで確かめる。`Ctx`を別のスレッドへ動かした後に`stop_word`から読む止める語が割り込みを見ること、`runtime`が置いたポインタを返すこと、置いた失敗をちょうど1回取り出せ、失敗を置いたまま落とした`Ctx`がそれを漏らさないことを流す ([オブジェクトモデル](../spec/object-model.md)の「置いた失敗」)
 - `dup`と`decref`の監査と本体も、このmoduleで確かめる。リストの最後の参照を`audit_decref`と`decref_body`で手放すと、全部のノードを解放すること
 - Miri は、nightly と `miri` と `rust-src` を持つ別の devShell `nix develop .#miri` で流す。flake は nightly を fenix の `complete` (すべての部品がそろう最新の日の nightly) から取る ([アーキテクチャ](architecture.md) の toolchain の項)
-- `cargo miri test -p eml_rt trusted::`を、`MIRIFLAGS="-Zmiri-strict-provenance"`で1回、`MIRIFLAGS="-Zmiri-strict-provenance -Zmiri-tree-borrows"`でもう1回流す。この2回と、下の`eml_vm`の4回と`eml_sched`の4回と、`eml_io`の核の2回と、`eml_nrt`の`entries::`、`census::`、`constants::`の2回 (「`eml_nrt`の検証」) を合わせた14の実行は互いに独立で、同時に流してよい
+- `cargo miri test -p eml_rt trusted::`を、`MIRIFLAGS="-Zmiri-strict-provenance"`で1回、`MIRIFLAGS="-Zmiri-strict-provenance -Zmiri-tree-borrows"`でもう1回流す。この2回と、下の`eml_vm`の4回と`eml_sched`の6回と、`eml_io`の核の2回と、`eml_nrt`の`entries::`、`census::`、`constants::`の2回 (「`eml_nrt`の検証」) を合わせた16の実行は互いに独立で、同時に流してよい
 - テストの大きさは `cfg!(miri)` で変えない。ページの大きさも Miri で変えない
 - Miriの予算はコマンド全体のCPU時間 (`/usr/bin/time -p`の`user`) で決める。ビルド済みの作業ツリーで測り、Miriのビルドの時間は数えない。`eml_rt`の`trusted::`はStacked Borrowsで280秒以内、Tree Borrowsで365秒以内、`eml_vm`の`miri::`はStacked Borrowsで300秒以内、Tree Borrowsで400秒以内にする。`cells.rs`の`a_read`と`a_write`は小さいので、予算を置かない。`eml_nrt`の`entries::`、`census::`、`constants::`も小さく、`user`はStacked Borrowsで3.53秒、Tree Borrowsで4.64秒 (aarch64のmacOSで測った) なので、予算を置かない。1つのテストは、それを足したときにコマンドの`user`が増える分で測り、両方のモードの合計で、Tree Borrowsの下で`trusted`が5秒以内、`miri.rs`が10秒以内に収める。そのテストだけを絞り込んで流した時間では測らない。絞り込んだ実行は、全体の実行で1回だけ払う費用を含み、小さいテストでも14秒ほどかかるためである。`miri.rs`の上限が緩いのは、LIRのテキストをMiriの下で読むためである。`miri.rs`の5つのテストは、この上限を超えることが分かっている ([ロードマップ](../future/roadmap.md)の「その後の項目」の「`miri.rs` のテストの1つあたりの Miri の費用」)。`eml_rt`の`trusted::`と`eml_vm`の`miri::`の予算は、ほかのビルドが走っていない4 CPUのLinuxのコンテナで測った時間の約3倍にしてある。2倍の退行では落ちず、数分かかるような大きさの誤りは落ちる。測った時間が予算の半分を超えたら、まずテストを削れないか見て、それでも超えるなら、ほかのビルドが走っていない機械で測り直して予算を約3倍に直す。測った数と機械はコミットのメッセージに書く。テストごとにプロセスを起こす`cargo miri nextest run`は使わない。1件あたり約2.3秒の起動の費用がかかり、CPU時間が約10倍になるのに、壁時計はほとんど縮まないためである
 - 大きい物体の長さは `trusted.rs` の `LARGE_BODY` (`MAX_SMALL_WORDS * 8` バイト。両方のモードで大きい物体になる、語に揃った長さ) と、それに語に揃わない小さい残りを足した長さ (`LARGE_BODY + 3` など) にする。大きい物体のページは物体の大きさちょうどなので、この長さでページの末尾まで届く。64 KiB を超える長さは、確かめるコードに 64 KiB の単位がある所 (小さいページ、Host の `READ_CHUNK` と `BUFFER_BYTES`) だけで使う。大きい入力の期待値はデータと一緒に書くか解析で出し、素朴な1要素ずつの比べを大きい本体に走らせない
@@ -190,6 +190,7 @@ extern の結果を1つの期待値の表に固定し、`eml_rt` の回帰を防
 - `eml_vm`の`counters.rs`の単体テスト (`counters::`) も、同じ2つの設定で流す (`cargo miri test -p eml_vm --lib -- counters::`)。`Counter`の表の塊を複数のスレッドから作って読み書きするテストを含む。
 - `eml_sched`の`cells.rs`の単体テストのうち、名前が`a_read`か`a_write`で始まるものも、同じ2つの設定で流す (`cargo miri test -p eml_sched --lib -- cells::a_read cells::a_write`)。選ぶのは名前の頭なので、この2つの頭は、読みの記録が空きを貸す道と書きの記録が`Bytes`の中身を貸す道を確かめるテストにだけ付ける。数は決めない。空きが足りないbufferの中身を新しい物体へ写して貸す所 (`lend_read_room`) と、行の読みがストリームの`Vec<u8>`の空きを貸す所 (`lend_line_room`) と、貸した空きに書かれたバイトを確定する所と、ストリームのbufferの残りを読みのbufferに写す所 (`serve_rest`) をMiriで通すのは、この`a_read`のテストだけである。行の読みを含むもの (`a_read_line_*`と`a_read_after_a_read_line_*`) では、stubのdriverの代わりにテストが貸した位置へ書き、貸し、書き、確定の一周を通す。`a_write`のテストは、参照が2つある`Bytes`を写さずに貸してstubのdriverが貸された記憶を読む所と、保留の書きの間にもう1つの参照で`Bytes.set`、`push`、`append`、`truncate`をしても写しになり、同じ物体への読みが空きを貸さず、driverが完了のときに読む中身が変わらないことを、両方のモードで通す。`miri.rs`の実行はテストのdriverの上でI/Oの操作を出さない。手で書いたLIRは`Std.Async`のエントリを持たず、`Std.Net`の行は`Async`の行なので、書きの貸しも`miri.rs`でなく`cells.rs`で確かめる
 - `eml_sched`の、スケジューラを動かすテストも、同じ2つの設定で流す (`cargo miri test -p eml_sched --test integration -- drive:: root:: jobs:: par:: end:: panics::`)。この行が名指すのは、runを動かすテストのmoduleである。置き場所、層、信頼のテストはソースのファイルを読むだけなので、この行に入れない。この行の予算は、どちらの設定でも`user`で120秒である。`end::a_start_failure_clears_end`はMiriでは`ignore`にする。MiriはどのOSも確保できないスタックの大きさでもスレッドを始めるからである。ふだんの実行とsanitizerがこれを流す
+- `eml_sched`の`counters.rs`の単体テスト (`counters::`) も、同じ2つの設定で流す (`cargo miri test -p eml_sched --lib -- counters::`)。`Counter`の表の塊を複数のスレッドから作って読み書きするテストを含む
 
 ## `eml_steps`の検証
 
@@ -303,11 +304,11 @@ cargo test -p eml_steps --release --test integration -- --ignored explore::long_
 
 ### ThreadSanitizer
 
-- `tsan`のジョブは、workerのスレッドの間で共有する記憶にdata raceがないことを`-Zsanitizer=thread`で確かめる。流すのは`eml_rt`の`trusted::`と、`eml_vm`の`workers::`、`signal::`、`io::`、`chan::`、`ffi::`、`ffi_abandon::`、`seat::`、`pinned::`、`eml_vm`のlibの`counters::`、`eml_io`のlibの`driver::tests::`、`eml_sched`の結合テスト (フィルタなし) の5手順で、対象は`x86_64-unknown-linux-gnu`だけである。Miriは複数のスレッドのinterleavingを網羅しないので、スレッドをまたぐ`unsafe`の核 (`eml_rt`のremote解放の経路と、`eml_vm`の起こしの語、runの表、ほかのworkerへの操作の転送、`Counter`のatomic、workerの間で共有する`CCall`と、`eml_sched`の`cells.rs`のrunの登録表とmail、workerをまたぐchannelと、`eml_io`のdriverのプールのスレッドが貸された記憶に書くファイルの仕事) は、実際に走るスレッドの上でThreadSanitizerが見る。`eml_sched`のrunそのもの (workerの欄、空きの手順の数、門と始まりの柵、workerの間の知らせ) は自分の結合テストで走り、`cells.rs`の核は`eml_vm`の結合テストの中でも走る
+- `tsan`のジョブは、workerのスレッドの間で共有する記憶にdata raceがないことを`-Zsanitizer=thread`で確かめる。流すのは`eml_rt`の`trusted::`と、`eml_vm`の`workers::`、`signal::`、`io::`、`chan::`、`ffi::`、`ffi_abandon::`、`seat::`、`pinned::`、`eml_vm`のlibの`counters::`、`eml_io`のlibの`driver::tests::`、`eml_sched`の結合テスト (フィルタなし)、`eml_sched`のlibの`counters::`の6手順で、対象は`x86_64-unknown-linux-gnu`だけである。Miriは複数のスレッドのinterleavingを網羅しないので、スレッドをまたぐ`unsafe`の核 (`eml_rt`のremote解放の経路と、`eml_vm`の起こしの語、runの表、ほかのworkerへの操作の転送、`Counter`のatomic、workerの間で共有する`CCall`と、`eml_sched`の`cells.rs`のrunの登録表とmail、workerをまたぐchannelと、`eml_sched`の`Counter`の表の欄と、`eml_io`のdriverのプールのスレッドが貸された記憶に書くファイルの仕事) は、実際に走るスレッドの上でThreadSanitizerが見る。`eml_sched`のrunそのもの (workerの欄、空きの手順の数、門と始まりの柵、workerの間の知らせ) は自分の結合テストで走り、`cells.rs`の核は`eml_vm`の結合テストの中でも走る
 - `eml_io`の`mask.rs`の単体テスト (Appleの送り直し) は、この組に入れない。ThreadSanitizerはシグナルのハンドラを自分の選ぶ後の時点で動かし、`sigwait`と`sigpending`も横取りするので、テストのハンドラが期限の中で動かないためである。送り直しは、スレッドの間で共有する記憶を持たないので、ThreadSanitizerが見るものがない
 - nightly と `-Zbuild-std` の使い方は「AddressSanitizer」と同じである。`-Zbuild-std` で std も sanitizer つきで組み直し、std の `Mutex` と `Condvar` の同期も ThreadSanitizer に見せる。組み直さない std の同期は ThreadSanitizer に見えず、正しいコードでも race と報告されうるためである。`eml_rt` と `eml_vm` の3つの手順も、この形で流す
 - 合否は終了コードで決める。`TSAN_OPTIONS=halt_on_error=1` で、警告が1件でも出たらテストのプロセスが止まる。警告は抑制せず、`suppressions`も書かない。報告が出たら、コードの不具合か、`eml_rt`の`unsafe`が前提にしている順序の誤りとして直す (例外は、下の開発機の`eml_sched`の手順の1件だけである)
-- 開発機では、buildの置き場所を`target/tsan`に分け、`--target`には「AddressSanitizer」と同じく開発機のhostのtargetを書く (「よく使うコマンド」)。CIが流すのはx86_64のLinuxだけだが、aarch64-darwinの開発機でも同じ手順で流せる。aarch64-darwinの開発機では、`eml_sched`の手順を`--test-threads=1`で流す。並列に流すと、終わったスレッドの欄が使い直されるので、ThreadSanitizerは、同時に生きていなかった2つのスレッドの上の`Doorbell::ring`の`errno`の保存と戻しを報告することがある。1つずつ流せば、どのスレッドもjoinで順序が付く
+- 開発機では、buildの置き場所を`target/tsan`に分け、`--target`には「AddressSanitizer」と同じく開発機のhostのtargetを書く (「よく使うコマンド」)。CIが流すのはx86_64のLinuxだけだが、aarch64-darwinの開発機でも同じ手順で流せる。aarch64-darwinの開発機では、`eml_sched`の結合テストの手順を`--test-threads=1`で流す。並列に流すと、終わったスレッドの欄が使い直されるので、ThreadSanitizerは、同時に生きていなかった2つのスレッドの上の`Doorbell::ring`の`errno`の保存と戻しを報告することがある。1つずつ流せば、どのスレッドもjoinで順序が付く
 - 道具の不具合で緑にできないときは、「AddressSanitizer」と同じく、fenix と同じ日付に固めた rustup の nightly にする。それでも緑にならなければ、ジョブを外し、外したことをこの節とロードマップの「その後の項目」に書く
 
 ### 核の Miri
@@ -367,7 +368,7 @@ cargo test -p eml_steps --release --test integration -- --ignored explore::long_
 
 ## `eml_sched`のテスト
 
-`eml_sched`のテストは、`cells.rs`と`rank.rs`の単体テストと、`tests/`の結合テストである。スケジューラのテストは、項がRustの閉包であるエンジン`Script`と`Scripts`を通してスケジューラを動かすので、エンジンのcrateを要らない ([スケジューラ](../spec/runtime.md)の「範囲」)。`tests/imports.rs`は、`cells.rs`が`std`と`eml_rt`だけをimportするように保つ。ネイティブのコードが同じ核をエントリから呼べるようにするためである ([VM](../spec/vm.md)の「`Async` のタスク」)。
+`eml_sched`のテストは、`cells.rs`、`rank.rs`、`counters.rs`の単体テストと、`tests/`の結合テストである。スケジューラのテストは、項がRustの閉包であるエンジン`Script`と`Scripts`を通してスケジューラを動かすので、エンジンのcrateを要らない ([スケジューラ](../spec/runtime.md)の「範囲」)。`tests/imports.rs`は、`cells.rs`が`std`と`eml_rt`だけをimportするように保つ。ネイティブのコードが同じ核をエントリから呼べるようにするためである ([VM](../spec/vm.md)の「`Async` のタスク」)。
 
 - `tests/placement.rs`、`tests/layers.rs`、`tests/trust.rs`は、crateのソースのファイルを読んで規則を確かめる。[スケジューラ](../spec/runtime.md)の置き場所の規則 (呼ぶ側の規則では`eml_nrt`のソースも読む)、[アーキテクチャ](architecture.md)の「`eml_sched`の内部」のimportの辺、`unsafe`を持ってよいファイルである。[アーキテクチャ](architecture.md)の「公開の面と`unsafe`」の、`eml_sched`のどの安全な関数も置いた語を核から取り出さないという規則も確かめる。`crates/eml_cli/tests/surface.rs`はtraitのメソッドを読まないので、`Exec`と`Workers`のメソッドの`# Safety`は`trust.rs`が固定する
 - この3つの走査器`tests/scan.rs`は、わざと`crates/eml_native/tests/placement.rs`の走査器の2つ目の写しにしてある。共有の補助を置くと、このcrateのMiriのビルドにコンパイラを引き込むからである
@@ -859,7 +860,7 @@ Windows 11では、Microsoftから入れたWindows App SDK 2のruntime (`Get-App
 - `fmt`: Linux で `cargo fmt --check` を流す
 - `verus`: Linuxで、ふだんのdevShellを通して`cargo verus verify -p eml_rt`と`cargo verus verify -p eml_steps`と、2つのcrateのverusfmtの検査を流す
 - `licenses`: Linuxで、devShell `.#base`を通して`nix/third-party-licenses.sh --check`を流し、コミットした`THIRD-PARTY-LICENSES.md`が生成した結果と同じことを確かめる ([コンパイラの構成](architecture.md)の「外部 crate」)。違えば、書き直すコマンドを出して落ちる
-- `miri`: Linuxで、MiriのdevShellを通して流す。借用の規則ごとにジョブを2つ立てて並べる。`eml_vm`の組は`eml_vm`の`miri::`とlibの`counters::`を、`rest`の組は`trusted::`、`eml_sched`の`cells::a_read`と`cells::a_write`とスケジューラの結合テスト、`eml_io`の`driver::tests::`、`eml_nrt`の`entries::`、`census::`、`constants::`を続けて流す。`miri::`が1つで最も長い段なので、ほかの段と分ける
+- `miri`: Linuxで、MiriのdevShellを通して流す。借用の規則ごとにジョブを2つ立てて並べる。`eml_vm`の組は`eml_vm`の`miri::`とlibの`counters::`を、`rest`の組は`trusted::`、`eml_sched`の`cells::a_read`と`cells::a_write`とスケジューラの結合テストとlibの`counters::`、`eml_io`の`driver::tests::`、`eml_nrt`の`entries::`、`census::`、`constants::`を続けて流す。`miri::`が1つで最も長い段なので、ほかの段と分ける
 - `asan`: x86_64のLinux、aarch64のLinux、aarch64のmacOSのそれぞれで、`eml_io`のテスト、`eml_clink`のテスト、`fatal::`を除いた`eml_native`と`eml_nrt`のテストと`eml_vm`の`api::`、`signal::`、`io::`、`workers::`、`ffi::`、`ffi_abandon::`、`seat::`、`pinned::`をAddressSanitizerの下で流す (下の「AddressSanitizer」)
 - `tsan`: x86_64のLinuxで、`eml_rt`の`trusted::`と、`eml_vm`の`workers::`、`signal::`、`io::`、`chan::`、`ffi::`、`ffi_abandon::`、`seat::`、`pinned::`、libの`counters::`と、`eml_io`のlibの`driver::tests::`をThreadSanitizerの下で流す (下の「ThreadSanitizer」)
 
@@ -943,6 +944,7 @@ nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -
 nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -p eml_vm --test integration miri::   # VM の Miri (同上)
 nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -p eml_sched --lib -- cells::a_read cells::a_write   # 読みと書きの記録が貸す記憶のMiri (同上)
 nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -p eml_vm --lib -- counters::   # Counterの表のMiri (同上)
+nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -p eml_sched --lib -- counters::   # eml_schedのCounterの表のMiri (同上)
 nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -p eml_io --lib -- driver::tests::   # eml_io の driver の核の Miri (同上。eml_io の検証)
 nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -p eml_nrt --lib -- entries:: census:: constants::   # eml_nrtのエントリのマクロ、census、読み込み時の値のMiri (同上。eml_nrtの検証)
 cargo verus verify -p eml_rt                                                                # Verus の証明

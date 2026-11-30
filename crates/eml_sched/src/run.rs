@@ -113,6 +113,11 @@ pub(crate) struct Run {
     claims: AtomicU64,
     /// `wait_join`の呼び出しの数。
     join_waits: AtomicU64,
+    /// 方針が準備のできた列の頭でない項を選んだ数と、`FULL_BUDGET`より短い予算が切れた数 (エントリごとに1回) の和。
+    reorders: AtomicU64,
+    /// `holds`が偽から真になった数と、真から偽になった数。
+    holds_raised: AtomicU64,
+    holds_lowered: AtomicU64,
     /// 分かれた席のrunでの、メインのworkerの欄。worker 0..N-1の後の欄Nである。
     main: Option<u32>,
     /// メインのworkerの`Park`のwaker。メインのworkerの眠った形を終えるどの起こしでも、欄の条件変数と一緒に鳴らす。
@@ -230,6 +235,9 @@ impl Run {
             set: Ranked::new(Sleepers::new()),
             claims: AtomicU64::new(0),
             join_waits: AtomicU64::new(0),
+            reorders: AtomicU64::new(0),
+            holds_raised: AtomicU64::new(0),
+            holds_lowered: AtomicU64::new(0),
             main: (seat == Seat::Separate).then(|| workers as u32 - 1),
             main_waker: waker,
             holds: AtomicBool::new(false),
@@ -565,6 +573,15 @@ impl Run {
         self.join_waits.load(Ordering::Relaxed)
     }
 
+    /// workerの方針が項の順を変えた。
+    pub(crate) fn reordered(&self) {
+        self.reorders.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn reorders(&self) -> u64 {
+        self.reorders.load(Ordering::Relaxed)
+    }
+
     /// runのすべてのworkerを起こす。止めるビットを立てた後に呼ぶので、眠った形のworkerはどれも起きて止まりを読む。
     pub(crate) fn wake_all(&self) {
         for t in 0..self.slots.len() {
@@ -711,7 +728,21 @@ impl Run {
 
     /// `holds`を`on`にし、前の値を返す。それを下ろす呼び出し側はworker 0を起こす (docs/spec/runtime.mdの「ゲート」)。
     pub(crate) fn swap_holds(&self, on: bool) -> bool {
-        self.holds.swap(on, Ordering::SeqCst)
+        let before = self.holds.swap(on, Ordering::SeqCst);
+        match (before, on) {
+            (false, true) => self.holds_raised.fetch_add(1, Ordering::Relaxed),
+            (true, false) => self.holds_lowered.fetch_add(1, Ordering::Relaxed),
+            _ => 0,
+        };
+        before
+    }
+
+    /// `holds`を立てた数と下ろした数。
+    pub(crate) fn holds_edges(&self) -> (u64, u64) {
+        (
+            self.holds_raised.load(Ordering::Relaxed),
+            self.holds_lowered.load(Ordering::Relaxed),
+        )
     }
 
     pub(crate) fn holds(&self) -> bool {

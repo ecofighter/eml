@@ -56,12 +56,20 @@ pub struct Retiree<R> {
 pub struct Counts {
     /// runがworker 1..N-1のために始めたスレッドの数。worker 0もメインのworkerも数えない。
     pub workers: u64,
-    /// runが、始めたworkerとは別のworkerに置いたタスクの数。
-    pub placed_tasks: u64,
     /// workerがほかのworkerの開いた一覧から取った仕事。
     pub claims: u64,
     /// `fork::wait_join`の呼び出し。右の子をほかのworkerが取ったjoinである。
     pub join_waits: u64,
+    /// 準備のできた列の頭でない項の選びの数と、128より短い予算が切れた数 (エントリごとに1回) の和 (docs/spec/runtime.mdの
+    /// 「操作の予算」)。
+    pub reorders: u64,
+    /// runが、始めたworkerとは別のworkerに置いたタスクの数。
+    pub placed_tasks: u64,
+    /// runが始めた固定したタスクの数。
+    pub pinned_tasks: u64,
+    /// `holds`が偽から真に、また真から偽になった数 (docs/spec/runtime.mdの「ゲート」)。
+    pub holds_raised: u64,
+    pub holds_lowered: u64,
 }
 
 /// runの終わり方。`stop`は最初に記録した止まり、`exit`は`Control::exit_code`である。`retired`は、factoryを動かした
@@ -850,11 +858,20 @@ impl<'s> Shell<'s> {
             if panicked {
                 self.run.record(k, PANICKED);
             }
+            let (placed_tasks, pinned_tasks) = {
+                let registry = rank::registry(self.run.shared());
+                (registry.placed_tasks, registry.pinned_tasks)
+            };
+            let (holds_raised, holds_lowered) = self.run.holds_edges();
             let counts = Counts {
                 workers: self.started.load(Ordering::Relaxed) as u64,
-                placed_tasks: rank::registry(self.run.shared()).placed_tasks,
                 claims: self.run.claims(),
                 join_waits: self.run.join_waits(),
+                reorders: self.run.reorders(),
+                placed_tasks,
+                pinned_tasks,
+                holds_raised,
+                holds_lowered,
             };
             if !self.run.has_stop() && self.control.exit_code().is_none() {
                 self.end_checks(k, sweep);

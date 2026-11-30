@@ -206,25 +206,21 @@ unsafe fn perform<E: Exec>(
             return Flow::Next;
         }
         Step::Ready => {
+            let left = pass.left as usize;
             pass.left -= 1;
             // SAFETY: `drive`の`# Safety`による (SM-5)。
-            match unsafe { E::with(this, |core, _| core.take_ready()) } {
-                Some(entry) => {
+            let taken = unsafe {
+                E::with(this, |core, _| {
+                    core.take_ready(left)
+                        .map_err(|fault| core.run().record(k, Cause::Fault(fault)))
+                })
+            };
+            match taken {
+                Ok(entry) => {
                     let current = entry.cell.encode() as u64;
                     (Item::Entry(entry), current)
                 }
-                None => {
-                    // SAFETY: `drive`の`# Safety`による (SM-5)。
-                    unsafe {
-                        E::with(this, |core, _| {
-                            core.run().record(
-                                k,
-                                Cause::Fault(RunFault::Internal("a ready pass outlives its queue")),
-                            )
-                        })
-                    };
-                    return Flow::Next;
-                }
+                Err(()) => return Flow::Next,
             }
         }
         Step::Detached => {
@@ -325,10 +321,12 @@ unsafe fn run_item<E: Exec>(
         Item::Entry(entry) => (entry.worker, None),
         Item::Job(job) => (job.id, Some(job.done)),
     };
+    let entry = matches!(item, Item::Entry(_));
     // SAFETY: `drive`の`# Safety`による。`ctx`は`with`が貸したこのworkerの`Ctx`である (SM-5)。
     unsafe {
         E::with(this, |core, ctx| {
             core.opened_item();
+            core.open_budget(entry);
             open(core, ctx, id, current)
         })
     };
