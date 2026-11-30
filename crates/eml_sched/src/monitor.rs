@@ -71,7 +71,8 @@ impl Watch {
 /// まだ中継していない保留のシグナルをmailに積み、すべてのworkerの止める語に`NOTICE`を立て、すべてのworkerを起こす。
 /// 項を積んでからビットを立てるので、ビットを見たworkerは集める地点で項を見つける。シグナルを届けるのは、集める地点に最初
 /// に着いたworkerである。worker 0はjoinを待っているか項の中にいて、mailを取らないことがあるので、起こすのはすべての
-/// workerである。止めるビットが立っていれば、眠った形のworkerが止まりを読むように、すべてのworkerを起こす。
+/// workerである。止めるビットが立っていれば、眠った形のworkerが止まりを読むように、すべてのworkerを起こす。ビットが
+/// 立っている間は刻みか呼び鈴のたびにまた起こし、runが終わるまで`Park`とdriverのwakerを鳴らすが、害はない。
 fn relay(control: &Control, run: &Run) {
     let new = control.claim_signals();
     if new != 0 {

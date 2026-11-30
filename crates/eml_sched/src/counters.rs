@@ -95,8 +95,8 @@ impl Table {
         Ok(&bucket[o])
     }
 
-    /// 番地が`word`の欄。作った塊の中にあり、語が欄の頭を指し、添字が渡した欄のものであるときだけ返す。`len`は欄を渡す
-    /// 前に進むので、渡した欄の添字はいつも`len`より小さい。
+    /// 番地が`word`の欄。作った塊の中にあり、語が欄の頭を指し、添字が`len`より小さいときだけ返す。`len`は`push`が添字を
+    /// 取ったとき、欄を渡す前に進むので、`push`が添字を取ってまだ戻っていない欄も見つかる。
     fn find(&self, word: u64) -> Option<&AtomicI64> {
         let word = usize::try_from(word).ok()?;
         let len = self.len.load(SeqCst);

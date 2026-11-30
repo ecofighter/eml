@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use eml_rt::{Checked, Control, Ctx, Stop, Word};
-use eml_sched::cells::{self, WOKE};
+use eml_sched::cells::{self, CellRef, WOKE};
 use eml_sched::config::{RunConfig, Seat};
 use eml_sched::core::WorkerCore;
 use eml_sched::doorbell::Doorbell;
@@ -16,7 +16,7 @@ use eml_sched::driver::{Clock, Signal, VirtualSignal};
 use eml_sched::error::RunFault;
 use eml_sched::exec::Halt;
 use eml_sched::job::{EntryKind, Item, Root};
-use eml_sched::policy::{Point, ShellPoint};
+use eml_sched::policy::{Point, Policy, ShellPoint};
 use eml_sched::run::{Cause, Stopped};
 use eml_sched::sequence::Outcome;
 use eml_steps::Label;
@@ -30,6 +30,16 @@ use crate::support::{
     Hook, Latch, Opens, control, finish, many, one, open_root, run_config, spawn, spawn_on,
     spawn_placed, started, wait_gate,
 };
+
+/// タスク`cell`を、シグナル`signal` (0が`Interrupt`、1が`Terminate`) の待ち手としてparkする。エンジンの行と同じく、
+/// 待ち手を載せる登録表の区間で見張りの語を書く (docs/spec/runtime.mdの「シグナルと監視のスレッド」)。シグナルがまだ
+/// 届いていないかを返す。
+fn wait_signal<P: Policy>(core: &WorkerCore<P>, signal: i64, cell: CellRef) -> bool {
+    let mut registry = core.shared().lock();
+    let run = registry.park_signal(signal, cell, Word::imm(1)).unwrap();
+    registry.watch(core.control());
+    run.is_none()
+}
 
 /// タスクが、5 msに予定した`Interrupt`を待つ。worker 0は時計をシグナルの期限まで進め、シグナルを届けてタスクを起こす。
 #[test]
@@ -46,12 +56,10 @@ fn a_virtual_signal_reaches_its_waiter() {
             Item::Entry(entry) => match entry.kind {
                 EntryKind::Start => {
                     started(core, entry.cell);
-                    let run = core
-                        .shared()
-                        .lock()
-                        .park_signal(0, entry.cell, Word::imm(1))
-                        .unwrap();
-                    assert!(run.is_none(), "the signal has not been delivered");
+                    assert!(
+                        wait_signal(core, 0, entry.cell),
+                        "the signal has not been delivered"
+                    );
                 }
                 EntryKind::Resume { wake } => {
                     assert_eq!(resumed(core, entry.cell, wake), WOKE);
@@ -140,12 +148,7 @@ fn relayed(exit: Option<i64>) -> Relayed {
             Item::Entry(entry) => match entry.kind {
                 EntryKind::Start => {
                     started(core, entry.cell);
-                    let run = core
-                        .shared()
-                        .lock()
-                        .park_signal(0, entry.cell, Word::imm(1))
-                        .unwrap();
-                    assert!(run.is_none(), "no signal is pending yet");
+                    assert!(wait_signal(core, 0, entry.cell), "no signal is pending yet");
                     waiting.wait();
                     // シグナルのハンドラと同じく、待つタスクのいる種類を保留にして呼び鈴を鳴らす
                     core.control().defer(Control::INTERRUPT);
@@ -294,12 +297,7 @@ fn an_interrupt_wakes_a_parked_worker_without_a_doorbell() {
             }
             Item::Entry(entry) => {
                 started(core, entry.cell);
-                let run = core
-                    .shared()
-                    .lock()
-                    .park_signal(1, entry.cell, Word::imm(1))
-                    .unwrap();
-                assert!(run.is_none(), "no signal is pending");
+                assert!(wait_signal(core, 1, entry.cell), "no signal is pending");
             }
             Item::Root(Root::Result) => unreachable!("the root never closes"),
             Item::Job(_) => unreachable!("no job is listed"),
@@ -354,12 +352,9 @@ fn a_signal_waiter_defers_the_verdict_on_the_real_clock() {
             Item::Entry(entry) => match entry.kind {
                 EntryKind::Start => {
                     started(core, entry.cell);
-                    let run = core
-                        .shared()
-                        .lock()
-                        .park_signal(0, entry.cell, Word::imm(1))
-                        .unwrap();
-                    assert!(run.is_none(), "no signal is pending");
+                    assert!(wait_signal(core, 0, entry.cell), "no signal is pending");
+                    // 行は待ち手と同じ区間で見張りの語を書いたので、どの集めより前にビットがある
+                    assert_eq!(core.control().watched(), Control::INTERRUPT);
                 }
                 EntryKind::Resume { wake } => {
                     assert_eq!(resumed(core, entry.cell, wake), WOKE);
@@ -440,12 +435,7 @@ fn a_relayed_signal_reaches_a_sleeping_owner_while_worker_0_joins() {
             Item::Entry(entry) => match entry.kind {
                 EntryKind::Start => {
                     started(core, entry.cell);
-                    let run = core
-                        .shared()
-                        .lock()
-                        .park_signal(0, entry.cell, Word::imm(1))
-                        .unwrap();
-                    assert!(run.is_none(), "no signal is pending");
+                    assert!(wait_signal(core, 0, entry.cell), "no signal is pending");
                     parked.store(true, Ordering::SeqCst);
                 }
                 EntryKind::Resume { wake } => {

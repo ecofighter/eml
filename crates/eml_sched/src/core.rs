@@ -90,7 +90,9 @@ impl<P: Policy> WorkerCore<P> {
     }
 
     /// runの登録表とそのmail。エンジンの行がこれで登録表をlockするのは、スケジューラのlockを1つも持たないときだけで
-    /// ある (docs/spec/runtime.mdの「lockの順位」)。
+    /// ある。そのlockを持つ間、行は登録表を取る核のメソッド (`own_driver`の最初の呼び出し、`open_gate`、
+    /// `release_gate`、タイマーのある区画の上の`now_floor`と`now_ceil`) を呼ばない。表明は行自身のlockを見ないので、
+    /// そうした呼び出しは自分で行き詰まる (docs/spec/runtime.mdの「lockの順位」)。
     pub fn shared(&self) -> &Arc<Shared> {
         self.run.shared()
     }

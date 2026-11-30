@@ -252,7 +252,8 @@ pub unsafe fn run<W: Workers>(workers: &W, start: Start<'_>) -> Outcome<W::Retir
             workers, &shell, scope, owners, host, &stacks, &parking, &injected,
         )
     });
-    // factoryが核を受け取らなかったら、渡されたdriverはまだここにある
+    // 渡されたdriverがまだここにあるのは、`own_worker`に届かなかった道だけである。`own_worker`はfactoryが核を受け取る
+    // かによらずそれを核に移し、`Env`を落とすfactoryは自分のフレームでdriverを落とす
     let _ = catch(|| drop(injected.take()));
     // runの状態はほかのコードの`Drop` (driverのwakerや仕事の値) に届きうるので、catchの下で落とし、そのpanicも
     // `sequence::run`の外に出ない。確定した`Outcome`はcatchの外にある

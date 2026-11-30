@@ -898,7 +898,8 @@ pub enum Phase {
     Run,
     /// 空きのworkerのインタプリタを動かす。眠った形で待つ間も含む。worker 0では判定も含む。
     Idle,
-    /// driverの操作を待つ。
+    /// driverの操作を待つ。ここで宣言し、書くのはこのスケジューラではなくプロファイラのguardである。自分のdriverで
+    /// 眠るworkerは`Idle`を示す。
     Io,
     /// joinで、取られた右の子の値を待つ。
     Join,
