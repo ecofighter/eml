@@ -85,3 +85,69 @@ fn relay(control: &Control, run: &Run) {
         run.wake_all();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use eml_rt::{Checked, Control, Heap, Limits};
+
+    use super::relay;
+    use crate::driver::Clock;
+    use crate::run::Run;
+
+    /// 2つのworkerのrunで、どちらのworkerも静かにparkして眠った形になったもの。
+    fn parked(control: &Arc<Control>) -> Run {
+        let run = Run::new(control.clone(), 2, Clock::Virtual.start());
+        for k in [1, 0] {
+            assert!(run.park(k).quiet);
+        }
+        assert!(!run.running());
+        run
+    }
+
+    fn control(max_bytes: usize) -> Arc<Control> {
+        Arc::new(Control::new(Limits {
+            workers: 2,
+            max_bytes,
+            ..Limits::default()
+        }))
+    }
+
+    /// 中継はworker 0だけでなく、眠ったすべてのworkerを起こす。worker 0はjoinを待つか項の中にいて、mailを取らないことが
+    /// ある。両方のworkerが静かにparkし、シグナルを保留にする。中継の後、worker 1の語には`NOTICE`があり、次のparkは
+    /// 静かでない。
+    #[test]
+    fn a_relay_wakes_every_sleeping_worker() {
+        let control = control(Limits::default().max_bytes);
+        let run = parked(&control);
+        control.defer(Control::INTERRUPT);
+        relay(&control, &run);
+        assert_ne!(control.worker_bits(1) & Control::NOTICE, 0);
+        assert!(!run.park(1).quiet);
+    }
+
+    /// 止めるビットは眠ったすべてのworkerを起こすので、眠った形のworkerは止まりを読む。両方のworkerが静かにparkし、
+    /// シグナルを保留にせずにビットを立てて中継すると、runはまたworkerを動いているものとして数える。
+    #[test]
+    fn a_stop_bit_wakes_every_sleeping_worker() {
+        let memory = |control: &Arc<Control>| {
+            // 最初のページが上限を超えるヒープは、すべての語に`MEMORY`を立てる
+            let mut heap = Heap::<Checked>::with_control(control.clone());
+            heap.alloc_data(0, 0, 1 << 18, false);
+        };
+        for bit in [Control::INTERRUPT, Control::TERMINATE, Control::MEMORY] {
+            let control = control(1);
+            let run = parked(&control);
+            match bit {
+                Control::INTERRUPT => control.interrupt(),
+                Control::TERMINATE => control.terminate(),
+                _ => memory(&control),
+            }
+            assert_ne!(control.stop_bits() & bit, 0);
+            relay(&control, &run);
+            assert!(run.running(), "{bit}");
+            assert!(!run.park(1).quiet, "{bit}");
+        }
+    }
+}
