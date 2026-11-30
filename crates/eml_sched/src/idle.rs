@@ -524,9 +524,8 @@ fn perform<P: Policy>(
                 ..read
             };
             drop(registry);
-            // ほかの区画の期限は空きの手順の入口の後にも載りうるので、仮想の時計のworker 0は期限を読んだここでもdriverを
-            // 作る。`Own`より前なので、`Own`の後の起こしはそのdriverのwakerを鳴らし、`Advance`に時計を進めさせない
-            // (docs/spec/runtime.mdの「時計」)
+            // 仮想の時計のworker 0は、どの区画の期限のためのdriverも、期限を読んだここで作る。`Own`より前なので、`Own`の
+            // 後の起こしはそのdriverのwakerを鳴らし、`Advance`に時計を進めさせない (docs/spec/runtime.mdの「時計」)
             if seen.timer
                 && run.virtual_clock()
                 && let Err(fault) = core.make_driver()

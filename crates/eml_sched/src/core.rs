@@ -194,17 +194,12 @@ impl<P: Policy> WorkerCore<P> {
         Ok(())
     }
 
-    /// 眠った形になる前の用意。自分の区画に期限があれば、自分のhostであるworkerはdriverを作る。仮想の時計のworker 0は、
-    /// runのただ1つのdriverを持ち、判定がどの区画の期限へも時計を進めるので、どれかの区画に期限があれば、ここ (空きの
-    /// 手順の入口) と判定が期限を読む所 (`Registry`) で作る。wakerを置いてから眠るので、眠った後の起こしもdriverの期限
-    /// までの待ちを終わらせ、`Own`と`Advance`の間に来た起こしは時計を進めさせない (docs/spec/runtime.mdの「時計」)。
+    /// 眠った形になる前の用意。自分の区画に期限があれば、自分のhostであるworkerはdriverを作る。wakerを置いてから眠る
+    /// ので、眠った後の起こしもdriverの期限までの待ちを終わらせる。仮想の時計のworker 0は、runのただ1つのdriverを持ち、
+    /// 判定がどの区画の期限へも時計を進めるので、ほかの区画の期限のためには判定が期限を読む所 (`Registry`) で作る (
+    /// docs/spec/runtime.mdの「時計」)。
     pub(crate) fn ready_for_deadline(&self) -> Result<(), RunFault> {
-        let deadline = if self.index == 0 && self.run.virtual_clock() {
-            self.first_deadline()
-        } else {
-            self.own_deadline()
-        };
-        if deadline.is_some() {
+        if self.own_deadline().is_some() {
             self.make_driver()?;
         }
         Ok(())

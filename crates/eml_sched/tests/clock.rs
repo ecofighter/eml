@@ -688,8 +688,8 @@ fn an_operation_with_a_deadline_times_out() {
 }
 
 /// worker 0が`Advance`の地点にいる間に、メインのworkerの`Park`がworker 0のタスクのゲートを知らせ、`holds`を下ろして
-/// worker 0を起こす。タイマーはメインのworkerの区画にあるが、worker 0は空きの手順の入口か、判定が期限を読んだ所で
-/// driverを作っているので、その起こしは時計を進めずに待ちを終わらせる。ゲートのタスクは0 msに再開し、固定したタスクはその後の`Advance`で5 msに
+/// worker 0を起こす。タイマーはメインのworkerの区画にあるが、worker 0は判定が期限を読んだ所でdriverを作っているので、
+/// その起こしは時計を進めずに待ちを終わらせる。ゲートのタスクは0 msに再開し、固定したタスクはその後の`Advance`で5 msに
 /// 再開する。
 #[test]
 fn a_wake_before_the_advance_stops_it() {
