@@ -30,6 +30,7 @@ use eml_steps::plan::Step;
 use eml_steps::verdict::Effect as Verdict;
 
 use crate::clock::{resumed, sleep_for};
+use crate::par::{Got, fork_at, join_of, number, take};
 use crate::support::{
     Hook, Latch, Opens, accept, control, finish, listen, many, open_root, park, park_op, park_with,
     read, resume_io, run, run_config, run_then_wait, separate, spawn, spawn_on, spawn_on_with,
@@ -1697,6 +1698,167 @@ fn a_handle_dropped_in_a_scanned_job_rings_its_host() {
         .any(|point| matches!(point, Point::Kernel(Label::Loop(Step::Look | Step::Inbox))));
     assert!(!looked, "{between:?}");
     assert_eq!(difference, 1, "{between:?}");
+    assert_eq!(outcome.stop, None);
+}
+
+/// workerは、joinで待つ前にも、自分がbinを満たしたhostを起こす。その待ちは取られた子が計算する間続くからである。メイン
+/// のworkerの固定したタスクが待ち受けを作ってworker 0のタスクに渡し、接続を待つ。worker 0のタスクは、メインのworkerが
+/// `Park`で眠るまで待ってから待ち受けを落とし、worker 1が取る右の子をforkしてそれをjoinする。worker 1はforkまで最初の
+/// `Scan`の地点で待つので、その`Scan`が子を取り、worker 0が数を読む前にworker 1はどのhostも起こさない。`JoinWait`の地点
+/// までに、`Park`のwakerはworker 0のスレッドで1回鳴る。
+#[test]
+#[cfg_attr(miri, ignore = "the real driver makes OS calls Miri does not support")]
+fn a_handle_dropped_before_a_join_rings_its_host() {
+    let rings = Arc::new(Rings::default());
+    let (accepting, slept) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let asleep = Arc::new(Latch::default());
+    let (held, forked) = (Latch::default(), Latch::default());
+    let (taken, read) = (Latch::default(), Latch::default());
+    let (holding, dropped) = (AtomicBool::new(true), AtomicBool::new(false));
+    let (baseline, stage) = (AtomicU32::new(0), AtomicU32::new(0));
+    let seen = Mutex::new(None::<u32>);
+    let joined = Mutex::new(None);
+    let port = Mutex::new(None::<u16>);
+    let scope = Mutex::new(None::<CellRef>);
+    let factory = {
+        let (asleep, slept) = (asleep.clone(), slept.clone());
+        let waker: Arc<dyn IoWaker> = rings.clone();
+        park_with(
+            move |pending| match pending.run() {
+                Progress::Wait(_) => {
+                    if slept.swap(false, Ordering::SeqCst) {
+                        asleep.open();
+                    }
+                    pending.default_wait()
+                }
+                Progress::Stopping | Progress::Busy => Ok(()),
+            },
+            Some(waker),
+        )
+    };
+    let hook = Hook::new(|k, point| match (k, point) {
+        (1, Point::Kernel(Label::Idle(Idle::Scan))) if holding.swap(false, Ordering::SeqCst) => {
+            held.open();
+            forked.wait();
+        }
+        (1, Point::Shell(ShellPoint::Leave)) => held.open(),
+        (2, Point::Kernel(Label::Idle(Idle::Sleep))) if accepting.load(Ordering::SeqCst) => {
+            slept.store(true, Ordering::SeqCst)
+        }
+        (2, Point::Shell(ShellPoint::Leave)) => asleep.open(),
+        (0, Point::Shell(ShellPoint::JoinWait)) if dropped.swap(false, Ordering::SeqCst) => {
+            let difference = rings.0.load(Ordering::SeqCst) - baseline.load(Ordering::SeqCst);
+            *seen.lock().unwrap() = Some(difference);
+            read.open();
+        }
+        (0, Point::Shell(ShellPoint::Leave)) => {
+            forked.open();
+            read.open();
+        }
+        _ => {}
+    });
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let root = open_root(core);
+                *scope.lock().unwrap() = Some(root);
+                spawn_on(core, ctx, root, 2);
+            }
+            Item::Entry(entry) if core.index() == 0 => {
+                let _latches = Opens::on_panic(vec![&forked, &read]);
+                started(core, entry.cell);
+                asleep.wait();
+                held.wait();
+                baseline.store(rings.0.load(Ordering::SeqCst), Ordering::SeqCst);
+                // SAFETY: このファイルの頭の約束による。閉包は始まりの項が持つ待ち受けの唯一の参照である。
+                unsafe { ctx.heap_mut().decref(entry.word) }.unwrap();
+                dropped.store(true, Ordering::SeqCst);
+                let fork = fork_at(core, ctx, 0);
+                forked.open();
+                taken.wait();
+                let (value, got) = join_of(core, ctx, fork, 5);
+                *joined.lock().unwrap() = Some((number(ctx, value), got));
+                finish(core, ctx, entry.cell);
+            }
+            Item::Entry(entry) => {
+                let _asleep = Opens::on_panic(vec![&*asleep]);
+                let worker = ctx.heap().worker();
+                match entry.kind {
+                    EntryKind::Start => {
+                        started(core, entry.cell);
+                        let t = listen(core, ctx, "127.0.0.1");
+                        park_op(core, ctx, entry.cell, t);
+                    }
+                    EntryKind::ResumeIo { wake, op } => {
+                        resume_io(core, entry.cell, wake);
+                        match stage.fetch_add(1, Ordering::SeqCst) {
+                            0 => {
+                                // SAFETY: このファイルの頭の約束による。
+                                let l = unsafe {
+                                    cells::take_made(core.shared(), ctx, op, worker, Made::Listener)
+                                }
+                                .unwrap();
+                                let root = scope.lock().unwrap().unwrap();
+                                spawn_on_with(core, ctx, root, 0, l);
+                                let t = listen(core, ctx, "127.0.0.1");
+                                park_op(core, ctx, entry.cell, t);
+                            }
+                            1 => {
+                                let (p, t) = accept(core, ctx, op);
+                                *port.lock().unwrap() = Some(p);
+                                accepting.store(true, Ordering::SeqCst);
+                                park_op(core, ctx, entry.cell, t);
+                            }
+                            _ => {
+                                // SAFETY: このファイルの頭の約束による。
+                                let s = unsafe {
+                                    cells::take_made(core.shared(), ctx, op, worker, Made::Stream)
+                                }
+                                .unwrap();
+                                // SAFETY: このファイルの頭の約束による。ストリームはこの項が取った唯一の参照である。
+                                unsafe { ctx.heap_mut().decref(s) }.unwrap();
+                                finish(core, ctx, entry.cell);
+                            }
+                        }
+                    }
+                    EntryKind::Resume { .. } => unreachable!("the task waits only for its ops"),
+                }
+            }
+            Item::Job(job) => {
+                let _taken = Opens::always(vec![&taken]);
+                taken.open();
+                assert_eq!(core.index(), 1);
+                // worker 1は仕事の後の`Look`か空きの手順の入口でhostを起こすので、仕事はworker 0が数を読むまでworker 1を
+                // 留める
+                read.wait();
+                take(core, ctx, job.g.into_word(), job.id, 5);
+            }
+            Item::Root(Root::Result) => {}
+        }
+        Ok(())
+    };
+    let scripts = many(3, hook, &enter);
+    let config = RunConfig::default()
+        .with_control(control(2))
+        .with_clock(Clock::Real)
+        .with_seat(Seat::Separate)
+        .with_main_park(factory);
+    let outcome = thread::scope(|s| {
+        s.spawn(|| {
+            read.wait();
+            if let Some(p) = *port.lock().unwrap() {
+                let _client = TcpStream::connect(("127.0.0.1", p)).ok();
+            }
+        });
+        let outcome = run_config(&scripts, &config, None);
+        read.open();
+        outcome
+    });
+    assert_eq!(*joined.lock().unwrap(), Some((5, Got::Taken)));
+    assert_eq!(*seen.lock().unwrap(), Some(1));
     assert_eq!(outcome.stop, None);
 }
 

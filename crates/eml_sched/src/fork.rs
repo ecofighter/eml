@@ -70,6 +70,9 @@ pub(crate) fn unjoined<P: Policy>(core: &WorkerCore<P>) -> bool {
 /// `par`のforkとjoin」)。
 pub fn wait_join<P: Policy>(core: &mut WorkerCore<P>, serial: u64) -> Result<Marked, Stop> {
     let k = core.index();
+    // 待ちは取られた子が計算する間続くので、眠る前と同じく、項が満たしたbinのhostをその前に起こす (
+    // docs/spec/runtime.mdの「I/Oの受け持ち」)
+    core.run().ring_hosts(k);
     core.at(Point::Shell(ShellPoint::JoinWait));
     core.run().join_wait(k, serial, core.signs())
 }
