@@ -726,7 +726,9 @@ impl<B: Backend> IoDriver for Driver<B> {
     }
 
     fn submit(&mut self, key: OpKey, op: Op) -> Submit {
-        debug_assert!(
+        // どのビルドでも断る。同じ鍵の2つ目の記録は、貸された記憶をまだ使うかもしれない操作を忘れさせる
+        // (docs/spec/lir.mdの「エンジンの約束」のR-3)
+        assert!(
             !self.slots.contains_key(&key) && self.done.iter().all(|c| c.key != key),
             "a pending key is submitted again"
         );

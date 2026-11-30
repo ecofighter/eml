@@ -274,9 +274,10 @@ pub trait IoDriver {
     /// waker が鳴れば `Ok(true)` で戻る。`Ok(false)` は外からの入力なしには何も進まないこと、`Err` は driver が
     /// 壊れたことを表す。
     fn wait(&mut self, deadline_ms: Option<u64>) -> io::Result<bool>;
-    /// 失敗せず、ブロックしない。出せなかった操作は `Submit::Done(Err(_))` で返す。壊れていない driver では
-    /// `Op::Job` はいつも `Pending` を返し、プールが満ちていても呼んだスレッドを止めない。壊れた driver は OS の資源も
-    /// 仕事も作らず、`Op::Job` も含めて `Submit::Done(Err(_))` を返す。保留の鍵と同じ鍵で呼んではならない。
+    /// 失敗せず、ブロックしない。出せなかった操作は`Submit::Done(Err(_))`で返す。壊れていないdriverでは`Op::Job`は
+    /// いつも`Pending`を返し、プールが満ちていても呼んだスレッドを止めない。壊れたdriverはOSの資源も仕事も作らず、
+    /// `Op::Job`も含めて`Submit::Done(Err(_))`を返す。保留の鍵か、完了をまだ集めていない鍵での呼び出しは断られる。
+    /// driverは何かを変える前にpanicし、新しい操作の何も貸さず、保留の操作は自分の完了と`pending()`の中の場所を保つ。
     fn submit(&mut self, key: OpKey, op: Op) -> Submit;
     /// 呼んだ時点で保留の鍵 `key` の操作だけを、できるだけ取り消す。保留でない鍵には何もしない。後で同じ鍵で
     /// 出した操作に効いてはならない (取り消しを後で OS に出す driver は、出す時点で同じ操作であることを確かめる)。

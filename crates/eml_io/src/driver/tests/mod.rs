@@ -316,6 +316,51 @@ fn a_retry_delivered_twice_completes_once() {
     assert_eq!(recvs, 2);
 }
 
+/// 保留の鍵か、完了をまだ集めていない鍵での`submit`は、どのビルドでも何かを変える前にpanicする。保留の操作は
+/// `pending()`に数えられたままで、その完了は1回届く。
+#[test]
+fn a_pending_key_is_refused_and_keeps_its_operation() {
+    let mut data = [0u8; 4];
+    let mut driver = driver();
+    let h = listen(&mut driver);
+    driver
+        .backend
+        .script(1, [Reply::Pending(Hold::None), Reply::Fill(b"hi".to_vec())]);
+    pending(driver.submit(
+        1,
+        Op::Read {
+            handle: h,
+            buf: buf(&mut data),
+        },
+    ));
+    let refused = |driver: &mut Driver<Fake>| {
+        let before = (driver.pending(), driver.backend.calls.len());
+        let again = panic::catch_unwind(AssertUnwindSafe(|| {
+            driver.submit(1, Op::Readable { handle: h })
+        }));
+        let message = again
+            .expect_err("the key is refused")
+            .downcast::<&str>()
+            .ok();
+        assert_eq!(
+            message.as_deref(),
+            Some(&"a pending key is submitted again")
+        );
+        assert_eq!((driver.pending(), driver.backend.calls.len()), before);
+    };
+    refused(&mut driver);
+    assert_eq!(driver.pending(), 1);
+    driver.backend.events.push(retry(1));
+    assert!(driver.wait(None).unwrap());
+    refused(&mut driver);
+    let done = completions(&mut driver);
+    assert_eq!(done.len(), 1);
+    assert_eq!(done[0].key, 1);
+    assert!(matches!(done[0].result, Ok(Done::Size(2))));
+    assert_eq!(&data[..2], b"hi");
+    assert_eq!(driver.pending(), 0);
+}
+
 #[test]
 fn a_cancel_done_completes_at_once() {
     let mut data = [0u8; 4];

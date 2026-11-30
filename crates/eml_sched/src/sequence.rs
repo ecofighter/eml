@@ -166,10 +166,9 @@ type Parking = RefCell<Option<Box<dyn Park>>>;
 /// `Heap::share`の`# Safety`を満たし、`Ctx::heap_mut`の`# Safety`が`share`から外すどのオブジェクトにも届かず (ループは
 /// 項を閉じるとき、それを仕事のIDへ`share`する)、runの登録表はC3を守る呼ぶ側だけが動かし、渡すdriverはC4を守る。
 /// `WorkerCore`に対するどの呼び出しもスケジューラの不変条件を守る。`start.owners`は、runのすべての`Ctx`の所有者の表で、
-/// 貸す`Ctx`の表も含む。このrunが動く間、ほかのrunは`start.config.control`を使わない。`start.driver`は
-/// `Machine::with_driver`の約束 (R-3) を守る: 完了が報告するバイト数は書いたバイトで、受け付けた鍵には完了を高々1つ
-/// 返し、貸されたbufferに触れるのは、それを貸した`submit`からその操作の完了までの間だけである (docs/spec/lir.mdの
-/// 「エンジンの約束」)。
+/// 貸す`Ctx`の表も含む。このrunが動く間、ほかのrunは`start.config.control`を使わない。`start.driver`は、渡されたなら、
+/// スケジューラが作っていないdriverで、R-3の全体 (docs/spec/lir.mdの「エンジンの約束」) を守る。報告すること、貸された
+/// bufferに触れてよい時、保留の鍵をどう扱うかである。
 pub unsafe fn run<W: Workers>(workers: &W, start: Start<'_>) -> Outcome<W::Retired> {
     let Start {
         owners,

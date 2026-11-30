@@ -121,8 +121,10 @@ impl<P: Policy> WorkerCore<P> {
 
     /// このworkerのdriverを貸す。自分のhostであるworkerは、まだ持たなければ、runの時間の基準からこのスレッドで作る。
     /// 仮想の時計のworker 0のほかのworkerは持たず、`None`を返す。渡されたdriverは`sequence::run`の`# Safety`のdriverの
-    /// 節が守る。貸したものを通して届くのはdriverの安全なメソッドだけで、記憶を貸すのは`unsafe fn RawBuf::new`が作る
-    /// `RawBuf`だけである。返した借用を持つ間にもう一度呼ぶと、内部の誤りを返す。作れなかったdriverは
+    /// 節が守る。借用を通して届くのはdriverの安全なメソッドで、そのどれもどう呼ばれても安全である。記憶を貸すのは
+    /// `unsafe fn RawBuf::new`だけが作る`RawBuf`としてだけで、driverは保留の鍵を断るので、どの呼び出しも、貸された
+    /// 記憶をまだ使う操作をdriverに忘れさせない (docs/spec/lir.mdの「エンジンの約束」のR-3とR-8)。返した借用を持つ間に
+    /// もう一度呼ぶと、内部の誤りを返す。作れなかったdriverは
     /// `RunFault::Driver`である (docs/spec/runtime.mdの「I/Oの受け持ち」)。
     pub fn own_driver(&self) -> Result<Option<RefMut<'_, dyn IoDriver + 'static>>, RunFault> {
         let mut hosting = self.hosting()?;

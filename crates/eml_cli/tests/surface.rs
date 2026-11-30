@@ -22,7 +22,7 @@ enum Reason {
     CallsDriver,
     /// `eml_io`の自前のdriverを作るか、`sequence::run`の下でworkerのdriverを貸す。貸すのは`eml_io`の自前のものか、その
     /// 関数を呼ぶ側が渡したもので、後者はその`# Safety`が覆う。どちらのdriverも、読み書きするのは出された`RawBuf`が
-    /// 貸す記憶だけである。
+    /// 貸す記憶だけで、どのビルドでも保留の鍵を断る。
     MakesDriver,
     /// 字句が同じ名前の別の型を名指し、項がその型を名指す。今はこの理由の項はない。
     #[expect(dead_code, reason = "no entry names another type of the same name now")]
