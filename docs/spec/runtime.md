@@ -170,6 +170,20 @@ OSのシグナルをタスクへ中継するのは、本物の時計のrunだけ
 
 監視のスレッドを持つrunは、そのrunのどの道でも、監視のスレッドを止めるときに見張りの語に0を書き、保留のシグナルを取る (`Control::take_pending`)。呼ぶスレッドがほかのすべてのworkerのスレッドをjoinした後か、監視のスレッドをjoinする前にrunが終わるときである。だから最後の集める地点の後に保留になったシグナルは、runが終わることで消費する。その後で監視のスレッドを止め (止める旗を立て、呼び鈴を鳴らし、スレッドをunparkする)、joinする。監視のスレッドのないrunは何も中継しない。その見張りの語はいつも0で、シグナルの語には触れない。監視のスレッドのpanicと、その門の待ちのpanicは、worker 0にrunのpanicとして記録し、監視のスレッドはその後ですべてのworkerを起こす。worker 0は次の手順で、`wait_join`で待っていればそのjoinが戻った後で、ループを出て、runは終わる。
 
+## プールの仕事
+
+プールの仕事は、エンジンの行がdriverのブロックする呼び出しのプールで走らせるRustの処理である。仕事は入力を持ち、結果を値で返すので、その記録はヒープの語を持たない。例外は留めを通して持つヒープの記憶で、仕事は、受け付けるworkerが受け付けの前にページを留めた大きい物体を、ほかの誰も書かず、仕事が書くならほかの誰も読まない限り、読み書きしてよい。runの終わりに見捨てた仕事は、プールのスレッドで走り続ける。保留には数えず、runはそのためにdriverを残さず、呼ぶ側はヒープを落としてよい。留めたページは、仕事が留めを落とすまで確保したままだからである ([オブジェクトモデル](object-model.md)の「ページの留め」)。走らなかった仕事は、落ちる所で留めとともに落ちる。取り消しの地点で登録表のlockの下に落ちるときも同じである。留めを落とすことが取るのは留めの表のlockだけで、それはほかのlockを取らない。
+
+`pool::submit`は、タスクのセル、仕事の出どころ (`JobSource`)、閉包`FnOnce() -> T + Send + 'static`を受け取る。呼ぶworkerが自分のhostで、まだdriverを持たなければ、それを作る。閉包をworkerのhost (`WorkerCore::host`) の`Op::Job`の記録として受け付け、記録のtokenを返す。受け付けは取り消しの地点で、タスクを取り消すなら、仕事を走らせずに落とし、記録は取り消しで終わる。本物の時計では、仕事はhostのdriverのプールのスレッドで走る。仮想の時計ではdriverが待つときにworker 0で走り、渡されたdriverのrunではそのdriverが走らせるときに走る。仕事がdriverにある間は、判定の`Registry`がそれを進行中の操作として読むので、判定はそれを待ち、デッドロックと決めない (「判定」)。
+
+仕事は、それを走らせるスレッドで`catch_unwind`の下で走るので、答えはいつも`Result<T, String>`で、中身は値かpanicの文言である。文言は、payloadが`&str`か`String`なら`a job panicked: {payload}`、ほかなら`a job panicked`である。payloadは自分のcatchの下で落とす。panicはその操作だけを失敗させ、runは続く。
+
+`pool::take`は記録を放し、記録の出どころが行のものであること、起こしが`Woke`か`Cancelled`であること、答えが行の型を持つことを、この順に確かめる。外れればそれぞれ内部の誤り`an op is taken by another function`、`an op is taken with another wake`、`an op completes with another kind of result`である。返すのは`Answer::Woke(T)`、`Answer::Failed(e)` (driverが仕事を走らせられなかったか、仕事がpanicした。panicの種類は`Other`)、`Answer::Cancelled`のどれかである。取り消しは、仕事を待つタスクの待ちを外さない。タスクは仕事が終わった後に`Cancelled`で再開し、取り出しは値をタスクのworkerで落とす。
+
+runは、panicが出てはならない所で、走らなかった仕事と答えを落とす。走らなかった仕事は、受け付けの取り消しの地点で登録表のlockの下か、driverの静止で落ちる。答えは、取り消された取り出し、成功したrunの片付け、ほかのrunで登録表を落とすとき、driverを落とした後に答えが届いたプールのスレッドで落ちる。そのため`pool::submit`は、閉包と答えを、落とすことがcatchの下で動き、panicのpayloadを忘れる包みに入れる。仕事の閉包が持つものか値の`Drop`のpanicは、登録表のlockからも、`sequence::run`からも、`Park`のフレームからも出ない。閉包と値は、留めた範囲のほかは自分の記憶を持ち、driverに何も貸さないので、どのスレッドでいつ落としても`cells`のC4を守る。その`Drop`は、runが終わった後も含めて、どのスレッドで走っても正しくなければならない (`pool::submit`の`# Safety`)。1つ目のpanicが巻き戻す間の2つ目のpanicはプロセスを中止するので (Rustの規則)、出ないと言えるのは1つのpanicである。仕事、答え、runの共有の状態の`Drop`のpanicは、起きた所で捕まえ、どこにも記録しない。共有の状態を落とす前に終わり方は確定し、どの`Retired`もできていて、そこで落とすものはもう誰のものでもなく、記憶を貸していないので、呼ぶ側がすることは何も変わらないからである。
+
+runの終わりに、どのworkerもrunの仕事の予算で自分のdriverを静止させる (「runの終わり」)。予算を過ぎてまだ列にある仕事は、静止するworkerのスレッドで走らずに落ち、まだ走っている仕事は見捨てる。見捨てた仕事は保留に数えないので、runはほかと同じく終わり、その答えは後でプールのスレッドかdriverとともに落ちる。仮想の時計のdriverは、静止で列のどの仕事も最後まで走らせ、答えを落とす。
+
 ## メインのworker
 
 分かれた席のrun (`Seat::Separate`) は、その`Control`のNより1つ多いworker、メインのworkerを持つ。メインのworkerは呼ぶスレッドで動き、その欄と止める語は、worker 0..N-1の後のN番目である (`Place::Main`)。worker 0はrunが始めるスレッドで動き、合わせた席と同じく`main`、根、判定、ENDを持つ。メインのworkerは固定したタスクだけを動かす。`WorkerCore::next_owner(true)`はメインのworkerを名指し、それは合わせた席のrunではworker 0である。`WorkerCore::next_owner(false)`はworker 1..N-1の次のものを順に名指し、runにほかのworkerがなければworker 0を名指す。呼ぶたびに順番が進むので、タスクを始めるときに1回だけ呼ぶ。メインのworkerを名指すことはない。メインのworkerは一覧から仕事を取らず、mailはそれに中継するシグナルを渡さない。
@@ -232,6 +246,7 @@ runの登録表 (`cells::Shared`) とそのmailは、runの中にある。登録
 - `Ctx`を切り離すとは、それをどのスレッドのエンジンの状態からも外し、落とさずに`Retired`に入れることである。切り離した`Ctx`を落とすか、たどるか、回復するかは、runの後に呼ぶ側が決める。エンジンのエントリがヒープの操作の途中でpanicしうるときは、`Halt`が`Panicked`だったworkerについて、呼ぶ側はそのどれもしない。`Scripts`の項は閉包なので、`Halt::Panicked`の後のヒープが操作の途中にあるのは、閉包が操作の途中でpanicしたときだけである。そうしない閉包のテストは、戻ってきた`Ctx`を落としてよい
 - runが持つ`Retired`はどれも、それを受け取る式から`Outcome`に移すまで`ManuallyDrop`の中にあり、その間の手順はどれもcatchの下で動く。ほかのworkerの`Retired`も、スレッドの根元からjoinを通して呼ぶスレッドに渡る間、`ManuallyDrop`の中にある。だからそのようなフレームの巻き戻しは、ヒープを落とさずにリークする
 - factoryはcallbackの外でpanicせず、フレームの巻き戻しが`Ctx`を落とさずにリークするように`Ctx`を持つ。それでもフレームが巻き戻ったら、`sequence::run`はスレッドの根元で巻き戻しを捕まえ、`eml: a worker's set-up panicked outside its loop; aborting`をstderrに書き、プロセスを中止する。巻き戻しは`Ctx`をリークしたので、中止の前にほかのスレッドが解放した記憶を読むことはなく、中止は定義された終わりである。同じくcallbackの外で動く`Workers::policy`、`Workers::stack`、`Workers::session`のpanicも、同じように中止する
+- `sequence::run`は、すべてのスレッドをjoinした後、runの共有の状態 (登録表を含む) を、確定した`Outcome`を持たない閉包のcatchの下で落とす。それが届く`Drop` (driverのwakerや仕事の値) のpanicは捕まえてpayloadを忘れ、runの終わり方は確定したとおりに残る
 - 捕まえたpanicのpayloadは、自分のcatchの下で落とす。その落とし方の中のpanicのpayloadは忘れる。どのpanicも`sequence::run`の外に出ない
 
 ## runの終わり
@@ -256,7 +271,7 @@ runは、どの道でも同じように終わる。成功、`exit`、どれか�
 
 順位2のlockは、ほかの順位2のlockを持たないときにだけ取り、順位2のlockを持つ間は登録表を取らない。だからスレッドが持つのは、多くても登録表と、その下の1つの順位2のlockである。順位2のlockの下で条件変数を待つスレッドは、待つ間ほかのlockを取らないので、印はそのまま残る。登録表を中でlockする`cells`の関数を呼ぶことも、登録表を取ることに数える。デバッグのビルドでは、スレッドローカルな値がスレッドの持つlockを記録し、表明が違反を止める。同じ表明が、`Policy::at`をlockを持たずに呼ぶことを確かめる。リリースのビルドは何も記録しない。
 
-スケジューラのファイルは、登録表を`rank::registry`で取り、`&Shared`を取る`cells`の関数をどれも`rank::cells`を通して呼ぶ。どちらも、順位2のlockを持たず、登録表もまだ持たないことを表明する。`cells`は登録表を持ったまま`Mailer`のメソッドを呼ぶので、そのどれもが`rank::under_registry`で順位1の印を付ける。この印は真偽ではなく、guardが上げ下げする深さである。スケジューラのファイルの呼び出しは入れ子になり (`rank::cells`、`cells`、`Mailer`の順)、エンジンの行の呼び出しは`Mailer`で1回だけ印を付けるからである。`WorkerCore::shared`を通して登録表をlockするエンジンの行は、表明の外にある。それでよいのは、スケジューラのほかのlockが`eml_sched`の外に見えず、行はそのどれも持てないからである。`Mail`と`HostBin`のlockは`cells`の中にあって何も呼び返さないので、順位の外にある。
+スケジューラのファイルは、登録表を`rank::registry`で取り、`&Shared`を取る`cells`の関数をどれも`rank::cells`を通して呼ぶ。どちらも、順位2のlockを持たず、登録表もまだ持たないことを表明する。`cells`は登録表を持ったまま`Mailer`のメソッドを呼ぶので、そのどれもが`rank::under_registry`で順位1の印を付ける。この印は真偽ではなく、guardが上げ下げする深さである。スケジューラのファイルの呼び出しは入れ子になり (`rank::cells`、`cells`、`Mailer`の順)、エンジンの行の呼び出しは`Mailer`で1回だけ印を付けるからである。`WorkerCore::shared`を通して登録表をlockするエンジンの行は、表明の外にある。それでよいのは、スケジューラのほかのlockが`eml_sched`の外に見えず、行はそのどれも持てないからである。`Mail`と`HostBin`のlockは`cells`の中にあって何も呼び返さないので、順位の外にある。`eml_rt`の留めの表のlockも、ほかのlockを取らない葉のlockなので、順位の外にある。
 
 ## フック
 
@@ -280,6 +295,6 @@ B群、スケジューラの境界の約束。
 
 - SM-5、`Exec`の約束: `with`は、このworkerのスレッドの核と`Ctx`を自分の閉包にだけ貸し、閉包が戻った後はどちらの借用も持たない。`enter`をまたいで、呼ぶ側は`Exec`のポインタから導いたものを何も持たない。`enter`はその`Ctx`の上で項を1つ動かし、panicを捕まえたときは`Halt::Panicked`を返す。`with`は、panicが`with`か`enter`から巻き戻った後と、`enter`が`Halt::Panicked`を返した後にもまた呼ばれうる。そのときスケジューラの閉包は核だけを読み書きする。ループの外で`Ctx`を借りる閉包は片付けのものだけで、それは`Ok`を返したループの後にだけ動く。仕事の項は、`enter`が`Ok`を返す前に、仕事のIDの下で参照を1つ持つ語を渡して`WorkerCore::set_end`を1回呼び、その後はその参照を持たない。`Done::Join`の仕事の項が`WorkerCore::set_end`で置く終わりは、そのworkerの`Ctx`の上で`Heap::share`の`# Safety`を満たし、`Ctx::heap_mut`の`# Safety`が`share`から外すどのオブジェクトにも届かない。ループは項を閉じるとき、それを仕事のIDへ`share`する。ほかの項は`set_end`を呼ばない
 - SM-6、`Marked`の作り方: `cells`の外では、語は`Marked`としてだけworkerの間を移り、`Marked`の作り方はどれも、語を移せる形にした`share`を名指す。作り方は2つある。`Marked::placed`は、`cells::Registry::start`が`Post::place`を呼ぶ前にタスクの論理的なIDへ`share`したタスクの閉包である。`fork::mark`は、送り手のスレッドで`reclaim_if_due`の後に受け手へ`share`した語で、`compute`の仕事の閉包、`par`の右の子の閉包、取られた右の子の結果である。最後のものの受け手は子の自分のIDである。`fork::mark`はそれを`Marked::shared`で作り、ほかにこれを呼ぶものはない
-- SM-7、`cells`の約束の広げ方と`here`: `sequence::run`を呼ぶ側は、`cells`のC3が登録表について請け負うように、エンジンがrunの`WorkerCore`を通して行うことをすべて請け負う。`schedule`と`set_end`で置く語と、`Here`とともに`cells`の関数に渡す語はC2を、渡す`Ctx`はC1を守り、`Done::Join`の項が`set_end`で置く終わりはSM-5が述べることも守り、登録表はC1からC4を守る呼ぶ側だけが動かす。`WorkerCore::here`は`unsafe fn`で、その結果は`cells`の関数にだけ渡す。だから`Here`の`post` (`Mailer`) を呼ぶのは`cells`の関数だけで、登録表を持ったまま呼ぶ
+- SM-7、`cells`の約束の広げ方と`here`: `sequence::run`を呼ぶ側は、`cells`のC3が登録表について請け負うように、エンジンがrunの`WorkerCore`を通して行うことをすべて請け負う。`schedule`と`set_end`で置く語と、`Here`とともに`cells`の関数に渡す語はC2を、渡す`Ctx`はC1を守り、`Done::Join`の項が`set_end`で置く終わりはSM-5が述べることも守り、登録表はC1からC4を守る呼ぶ側だけが動かす。`WorkerCore::here`は`unsafe fn`で、その結果は`cells`の関数にだけ渡す。だから`Here`の`post` (`Mailer`) を呼ぶのは`cells`の関数だけで、登録表を持ったまま呼ぶ。プールの仕事が留めを通して読み書きする範囲は、`eml_rt`のT17に拠る
 - SM-8、`doorbell.rs`の`libc`の呼び出し: doorbellが持つ2つのfdへの`pipe`、`fcntl`、`write`、`poll`、`read`、`close`と、OSの場所を返す関数を通した`errno`である
 - SM-9、`Workers`の約束: `on_worker`は、workerの自分のスレッドで1回だけ動く。callbackを呼ぶ前に、そのスレッドで、runの所有者の表の上に`Ctx::for_worker`で`Ctx`を作る。callbackは多くても1回呼ぶ。callbackの外でpanicせず (`Workers::policy`、`Workers::stack`、`Workers::session`も)、巻き戻しが`Ctx`をリークするように持つ。核をそのスレッドで落とし、`Ctx`を切り離して落とさずに`Retired`に入れて返す。ただし`Workers::session`が真なら、worker 0は呼ぶスレッドの、runより長く生きる`Ctx`を使ってよく、その`Ctx`は`Retired`に入れない。止まったrunの後、貸す側は、もう一度貸す前に`Ctx`を回復するか落とす。worker 0で`Halt::Panicked`があった後の貸した`Ctx`は、貸す側が落とさず、たどらず、回復しないものである

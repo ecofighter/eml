@@ -12,6 +12,7 @@ mod owners;
 mod panics;
 mod par;
 mod placement;
+mod pool;
 mod root;
 mod scan;
 mod seat;

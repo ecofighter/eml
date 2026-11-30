@@ -247,9 +247,11 @@ pub unsafe fn run<W: Workers>(workers: &W, start: Start<'_>) -> Outcome<W::Retir
     });
     // factoryが核を受け取らなかったら、渡されたdriverはまだここにある
     let _ = catch(|| drop(injected.take()));
+    // runの状態はほかのコードの`Drop` (driverのwakerや仕事の値) に届きうるので、catchの下で落とし、そのpanicも
+    // `sequence::run`の外に出ない。確定した`Outcome`はcatchの外にある
+    let _ = catch(|| drop(shell));
     // `Park`のwakerへのrunの最後の参照はこれで、`Shell`の後にcatchの下で落とすので、落とすときにpanicするwakerも
     // `sequence::run`の外に出ない
-    drop(shell);
     if catch(|| drop(waker)).is_none() && outcome.stop.is_none() {
         outcome.stop = Some(Stopped {
             worker: n as u32,

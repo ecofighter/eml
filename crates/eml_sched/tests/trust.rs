@@ -13,6 +13,7 @@ const UNSAFE_FILES: &[&str] = &[
     "fork.rs",
     "idle.rs",
     "job.rs",
+    "pool.rs",
     "run.rs",
     "script.rs",
     "sequence/main_worker.rs",

@@ -16,6 +16,7 @@ pub mod job;
 mod monitor;
 pub mod park;
 pub mod policy;
+pub mod pool;
 mod rank;
 pub mod run;
 pub mod script;
