@@ -24,6 +24,8 @@ pub(crate) struct Hosting {
     published: bool,
     /// `cells::complete`が使い回す完了の列。
     completed: Vec<Completion>,
+    /// `retire`の後である。driverはもう作らず、貸さない。
+    retired: bool,
 }
 
 impl Hosting {
@@ -34,6 +36,7 @@ impl Hosting {
             poll: None,
             published: false,
             completed: Vec::new(),
+            retired: false,
         }
     }
 
@@ -46,6 +49,11 @@ impl Hosting {
         k: u32,
         make: bool,
     ) -> Result<Option<&mut (dyn IoDriver + 'static)>, RunFault> {
+        // 落とした後に作ったdriverは、貸す元のヒープより長く生きうるので、`make`によらず断る
+        // (docs/spec/runtime.mdの「runの終わり」)
+        if self.retired {
+            return Err(RunFault::Internal("the worker's driver is retired"));
+        }
         if self.driver.is_none() && make && run.io_worker(k) == k && run.makes_drivers() {
             let (driver, poll) = run
                 .clock()
@@ -122,7 +130,35 @@ impl Hosting {
 
     /// driverをこのスレッドで落とす。落とすときのpanicで残ったものは、もう落とさない。
     pub(crate) fn retire(&mut self) {
+        self.retired = true;
         self.poll = None;
         drop(self.driver.take());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use eml_rt::{Control, Limits};
+
+    use super::Hosting;
+    use crate::driver::Clock;
+    use crate::error::RunFault;
+    use crate::run::Run;
+
+    /// 落としたhostingはdriverを作らない。`retire`の後、`make`の`driver`は内部の誤りで、driverはない。
+    #[test]
+    fn a_retired_hosting_makes_no_driver() {
+        let control = Arc::new(Control::new(Limits::default()));
+        let run = Run::new(control, 1, Clock::Virtual.start());
+        let mut hosting = Hosting::new(None);
+        assert!(hosting.driver(&run, 0, true).unwrap().is_some());
+        hosting.retire();
+        assert!(matches!(
+            hosting.driver(&run, 0, true),
+            Err(RunFault::Internal("the worker's driver is retired"))
+        ));
+        assert!(hosting.existing().is_none());
     }
 }
