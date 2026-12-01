@@ -226,3 +226,19 @@ sched-core, jit-tasks, jit-repl, vm-retire: plans docs/plans/2026-11-17-*.md; ea
 | jit-tasks | Critic re-check: ready for Start after user approves sec 11 and docs-trim merges; R-1..R-3 nits being applied |
 | pause | 23:00 JST: jit-tasks plan ready pending user approval of sec 11 + docs-trim merge; HANDOFF.md written |
 | docs-trim w2 | merged into main f1f843d2 and pushed (user approved); worktree and branch removed |
+| resume3 | 2026-12-01, second machine (Linux/WSL2): handoff restored (.git/nc-keep, memory); user approved jit-tasks sec 11 (all seven); Start jit-tasks |
+| start | team relaunched (fresh Fable Architect + Steward) on jt/start-questions.md (machine change F-1..F-6); Critic after; user asked the three Fable agents to rule the tasks |
+| decision | user: Japanese via natural-japanese skill, no PLaMo (F-1); relayed to Architect and Steward |
+| decision | user: bench scripts ported to Linux, this machine of record (restates D-21 (f)); Architect to design, Steward to amend |
+| start | Architect ruled F-1..F-6 (JT-architect.md "Start on the second machine"); Steward start-steward.md + JT-1-brief.md (A-1..A-9); Architect resumed on the Linux bench port design |
+| request | user: Architect deep-dives the jit-tasks design and says whether redesign is needed -> jt-plan/JT-architect-deepdive.md |
+| decision | user: Architect keeps direction, deliberates deeply, supervises Steward; Steward drives execution with Opus/Sonnet agents (memory fable-architect-steward updated) |
+| decision | user: deep-dive A-1 yes; bench port (valgrind Ir, Linux-only, JT-1b, 24/25) approved; Steward to fold Architect rulings into amendments, then Critic |
+| start | Steward final set start-steward.md (24 amendments), JT-1/JT-1b briefs; wrappers dev-miri, dev-cross, ja-lint created and tried OK; fresh Critic launched -> jt-plan/JT-start-critic.md |
+| decision | user: PR #41 may be closed after JT-1 push |
+| critic | JT-start-critic.md: ready once B-1 fixed; S-1..S-13; user approved conditional JT-3c split; Architect asked on B-1 + Critic findings |
+| start | Architect ruled Critic findings (JT-architect.md sec 7); Steward resumed as driver: answers, apply amendments, gates.md, JT-1, push, CI, close PR #41, JT-1b; returns after JT-1b |
+| start | Steward: answers to the start Critic (jt/start-steward-answers.md); final set applied to jt-plan/jit-tasks-plan.md (pre-amendment copy jit-tasks-plan.r2.md, jt/work/apply.py); briefs updated; jt/gates.md, jt/amendments.md written; sc/ja-space.sh path list widened (S-8); JT-1 part 1 implementer (Opus) started |
+| JT-1 | part 1 done (staged, 2 test files; pins with 10 mutants; (h), (i) written). **For the Architect before JT-2 (9.6): jt/JT-1-question-root.md** - the K1-b change fits crates/eml_vm/src/lib.rs alone, but vm.md lines 68, 716, 800, 870, 871 (817 borderline) say the entry function calls root_start / Std.Async.root and become false; JG-1 forbids editing vm.md. Part 2 (classification, matrix) started |
+| JT-1 | part 2 done (a-classification.md: 322 tests, 254 restated / 20 jit-repl / 48 not; b-matrix.md). **For the Architect (9.6, a reordering): jt/JT-1-question-order.md** - every program loading Std.Async holds ten park rows from five units, so no task UI file turns on before JT-13 and JT-6 cannot run std_atomic.em; proposal P1 moves eight park rows to JT-7. Blocks JT-6/JT-7, not JT-1. Part 3 started |
+| JT-1 | committed 7ec4d345 (3 Opus implementers, 3 Opus review passes, 2 fix rounds, gates green incl. whole-workspace timing run with no failure); pushed plan/jit-tasks; CI run 46693891755; PR #41 closed unmerged, branch handoff/jit-tasks kept; digest in jt/digest.md; open for the Architect: jt/JT-1-question-root.md (before JT-2), jt/JT-1-question-order.md (before JT-6), dev-deps and a feature for the restatements (before JT-10/JT-15) |

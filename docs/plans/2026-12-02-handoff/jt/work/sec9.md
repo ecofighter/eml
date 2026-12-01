@@ -1,0 +1,39 @@
+## 9. Execution flow (the Steward drives; the orchestrator relays)
+
+### 9.1 Per unit (the Steward drives)
+
+1. The Steward writes `.git/nc-keep/jt/JT-<n>-brief.md` from 7.2 (work, tests, docs, completion, the JG-n in force, section 6, the unit's soundness points of 7.5, "This machine"). A brief for a Fable-marked unit that differs from the plan's Work line in more than tooling goes to the Architect first. The Steward checks `ps` for cargo, `git status` and `git stash list`, then starts one implementer in the main working tree: `ecoskills:implementer` on Opus. One agent that builds at a time.
+2. The implementer works test-first, runs G items 1 to 3 and the unit's own lines, stages, and reports: the red step, commands with results, the mutation list, that the Japanese was written with the `natural-japanese` skill (and the lint's result), every place it wanted something `eml_sched` does not give, open questions. It does not commit.
+3. Gates: a gate runner (`general-purpose` on Sonnet; it runs and records, and fixes nothing) runs G in full and the standing checks. Its only source of commands is `.git/nc-keep/jt/gates.md`, which holds every line as the exact string that runs on this machine. It writes `.git/nc-keep/jt/JT-<n>-gates.md` (each command, its exit status and totals, and the party that ran it: this machine, or the CI job) and keeps each command's raw output beside it. The Steward reads it; a line that cannot run here is run by CI and named so, never waived.
+4. Review on the staged diff by a fresh agent that is given the diff, the plan sections and the brief, and not the Steward's conclusion: `ecoskills:reviewer` on Opus for 7.1's "Opus" units, `ecoskills:reviewer` on Fable for the Fable-marked units; then the Steward. No unit is reviewed only by the agent that drove it. Findings go to `.git/nc-keep/jt/JT-<n>-review.md`; the Steward judges each (accept, modify, reject with the reason). A soundness finding of any reviewer, accepted or rejected, goes to the Architect at once, and no fix for it is settled before a Fable advisor (`ecoskills:advisor` on Fable) or the Architect has answered. Accepted findings are fixed by a fresh implementer (Opus; Sonnet only when the fix is specified exactly and touches no `unsafe` code), and the fix is reviewed by a fresh reviewer of the unit's class, by Fable for a Fable-marked unit and for any fix to `unsafe` code or to a soundness finding. A soundness finding the Steward rejects stays in the file marked `rejected`; the Critic and the Architect read every such entry at the next checkpoint.
+5. The Steward commits (`git commit -F`, the session's trailers), adds the row to `log.md`, and pushes `plan/jit-tasks` after a Fable-marked unit, after one that 7.3.1 item 8 names, after JT-1, JT-1b and JT-10, then dispatches CI (`gh workflow run CI --ref plan/jit-tasks`) and reads its jobs. A dispatch waits for the previous run on the branch to end (CI cancels a run in progress on the same ref). The Steward never pushes or merges `main`.
+6. The Steward appends the unit's digest to `.git/nc-keep/jt/digest.md` (at most a page): the unit and its commit; the reviewer's findings with the verdict on each, every rejected one with its reason; every place the implementer wanted something `eml_sched` does not give; every new `unsafe` block's contract clause; files touched outside 5.4; the gates, by whom, with results; the count of unit commits against 25; what is owed (`owed.md`); the amendments applied since the last digest. The orchestrator relays it to the Architect, who answers "no objection" or a ruling before the next Fable-marked unit starts.
+
+Sonnet is used only for work a brief specifies exactly: gate runs, mechanical renames, a restatement checked against its original, table filling, applying an amendment's exact text. A unit of 7.1 is never implemented by Sonnet and never reviewed by Sonnet.
+
+The Steward's state is in files (`log.md`, `digest.md`, `owed.md`, `amendments.md`, the briefs, reviews and gate records), so a fresh Steward resumes from them and this plan.
+
+### 9.2 Checkpoints
+
+CP-0 after JT-8, CP-A after JT-15, CP-B after JT-17, the Close at JT-22. Order: fixes, the Critic, fixes, the full G and CI, then the Architect on that tip. The Steward prepares the tip and the record; the orchestrator launches the Critic and the Architect and relays their findings; the Steward answers each finding and has the accepted ones fixed as in 9.1. The full G of a checkpoint: `cargo nextest run --no-fail-fast` (alone on the machine; its time here is the one JT-1 records in `.git/nc-keep/jt/log.md`); every Miri line in both settings; every TSan and ASan line; `cargo verus verify` of `eml_rt` and `eml_steps` after `cargo clean -p` (a cached run prints only "Finished"); the stress line once it exists; the native gate against JT-1b; the ledger pass. Each writes `.git/nc-keep/jt/cp-<x>.md`, and `handoff/jit-tasks` is refreshed from `.git/nc-keep/`.
+
+### 9.3 Review cadence
+
+- Fresh Fable on the staged diff: the 14 Fable-marked units of 7.1 (15 if JT-3b is split).
+- Opus on the staged diff, then the Steward: JT-1, JT-1b, JT-3a, JT-5, JT-10, JT-18, JT-19, JT-20, JT-21.
+- The Critic: this plan's amendment set at Start, CP-0, CP-A, CP-B, JT-22 (whole branch).
+- The Architect: every digest; CP-0, CP-A, CP-B, JT-22; 9.6; its own sampling of the `unsafe` of JT-3b, JT-8 and one unit between each later pair of checkpoints.
+- Fable limit (user, Q-3 (a), with the Architect's detail; the Steward, the Critic and the Architect are all Fable). While the Steward is out, whoever carries on is an Opus session and follows these rules and no others:
+  - (i) "A unit whose review column has no Fable mark may be committed on its Opus review with the Steward's ruling owed. It is committed locally and not pushed; the owed ruling is a listed item; at most two units are outstanding that way; the Steward's findings land as follow-up commits. A unit marked Fable does not start." The list is `.git/nc-keep/jt/owed.md`.
+  - (ii) "Only the next unit in order runs. No unit runs ahead of an unfinished one, and no partial unit is left in the tree."
+  - (iii) "No checkpoint (CP-0, CP-A, CP-B, Close) passes while a ruling is owed or while its Critic or Architect is out, and no unit after a checkpoint starts before it has passed."
+  - Gate runs continue. Opus never reviews in place of Fable (CLAUDE.md's soundness rule). In practice the fallback covers JT-1b, JT-3a, JT-5, JT-10 and JT-18 to JT-21, each only when it is the next unit; no unit that reads the bench gate starts before JT-1b's owed ruling; a unit that 7.3.1 item 8 names is not followed by another unit while its CI run is owed.
+
+### 9.4 Mid-stage re-examination and amendments
+
+At CP-0 the Steward re-reads JT-9 to JT-15 against section 13 and what JT-3 to JT-8 built; at CP-A, JT-16 to JT-22. Every amendment to this plan is listed in `.git/nc-keep/jt/amendments.md` before it is applied: the section, the old and new text, and its class: (t) tooling or wording, (d) touching section 5, 7.4, 7.5 or a JG-n, (u) touching section 11 or 9.7. A (t) item is applied and listed; a (d) item is applied after the Architect's answer; a (u) item after the Architect's answer and the user's. A (t) item the Architect finds to be (d) is reverted until ruled.
+
+### 9.5 Artefacts
+
+Briefs, reviews, checkpoint records, gate outputs, the digest: `.git/nc-keep/jt/`. JT-1's tables are section 13 of this plan. Planning records stay in `.git/nc-keep/jt-plan/`; the copy of this plan there is kept `cmp`-equal to the committed file. The Steward runs `git stash list` and `git status` before starting the next agent and never starts two agents that build. One cargo, Miri, sanitizer, Verus, valgrind or bench process on the machine at a time; no `docs/` edit while a full run is going (tests read `docs/`). `git diff --no-ext-diff` always; `command ls`.
+

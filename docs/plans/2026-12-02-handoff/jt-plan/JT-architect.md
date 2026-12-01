@@ -236,3 +236,281 @@ RA-16 (the citation for the three words), RA-17 (the VM difference), a new RA-18
 
 - [V] the texts cited in sections 2 and 4; `root`, `root_start`, `root_result` in `std/Async.em`; D-10 (b)'s wording.
 - Not checked: the VM's run entry and its two root arms (JT-1's deliverable); translate's entry wrapper code; whether a test pins the VM's collect inside a task; Qt's and WinUI's threading rules (stated as defaults, to be checked by hand).
+
+---
+
+# Start on the second machine (2026-12-01)
+
+A fresh Architect, on the second machine (Linux, WSL2, x86_64); `main` = f1f843d2 = `<base>`. Input: `jt/start-questions.md` (F-1..F-6). Read: direction.md whole; this file; the plan's header, sections 3, 4, 7.2 (JT-1, JT-3b, the CLI unit), 7.3, 9, 10.1, 12; the handoff README; `.github/workflows/ci.yml` (jobs and runners); testing.md lines 684-690 and 919-920; 00 section D D-21 (f); benchmarks.md's head and 「ネイティブの数値」; the heads of `bench/*.sh`. No cargo run; nothing in the repository touched. Tags: [V] read by me today, [O] the orchestrator's fact, [I] inferred.
+
+No DIR or RA text changes. Plan texts below are for the Steward to apply (the plan is the Steward's); where a text replaces one of my own earlier conditions, it says so.
+
+## 1. F-1 Japanese without PLaMo: decided by the user; recorded
+
+**The user's decision (2026-12-01, relayed by the orchestrator, `execution-log.md` row "decision"):** the `natural-japanese:natural-japanese` skill is installed on this machine, and "Write Japanese with the natural-japanese skill, without plamo."
+
+**Ruling.** On this machine every Japanese sentence of the stage (`docs/`, code comments) is written by following that skill: it is invoked before writing and its rules are applied to everything written. No PLaMo call is made and none is owed later; text committed here is not re-translated when a PLaMo machine is available again. This is CLAUDE.md's own fallback clause ("Only where neither `plamo-translate` tool is available ... follow the `natural-japanese:natural-japanese` skill instead") [V: no `plamo-translate` on `PATH`; the skill is at `~/.claude/plugins/marketplaces/natural-japanese/skills/natural-japanese/`], so **no CLAUDE.md edit and no further user input** is needed. Direction has no language rule; nothing in direction.md changes.
+
+What stays in force from CLAUDE.md, and wins over the skill's own examples where they differ: the plain style of the documents and their vocabulary; no space between Japanese and Latin characters or inline code (the skill's own text writes such spaces; K-4 still decides); comments say why, not what, and cite `docs/` sections; a rule's `docs/spec/` text lands in the commit that implements it. The plan's `EN:` drafts are the source material: the skill's first rule (add nothing that is not in the source) applies to them, so a Japanese paragraph says what its `EN:` draft says and no more.
+
+One fact for the Steward's brief (F-7, [V: the agent type's tool list]): the implementer agent type (`ecoskills:implementer`) has no `Skill` tool. For such an agent "invoke the skill" means: read the skill's `SKILL.md` before writing, and run its `scripts/lint.py` on the Japanese it wrote, as the skill's quick mode asks. A reviewer with the `Skill` tool invokes it. The brief gives the path.
+
+**Plan text (replacements).**
+
+Header, the "Language" bullet:
+
+> - Language: this plan is English. `docs/`, code comments and CLAUDE.md prose are Japanese. On the second machine PLaMo is not available and the user decided (2026-12-01) that Japanese is written with the `natural-japanese:natural-japanese` skill and without PLaMo (CLAUDE.md's fallback): the skill is invoked before writing and its rules are applied to every Japanese sentence; an agent without the `Skill` tool reads the skill's `SKILL.md` and runs its `scripts/lint.py` on what it wrote. CLAUDE.md's other rules hold and win over the skill's examples: the plain style, the documents' vocabulary, no space between Japanese and Latin characters or inline code. Text marked `EN:` is the source of the Japanese paragraph, which says what the draft says and no more. A unit's report states that it used the skill, in place of the PLaMo calls.
+
+9.1 step 2, "the PLaMo calls" becomes "that the Japanese was written with the `natural-japanese` skill (and the lint's result)". The same replacement in the unit brief derived from `briefs/sched-core-unit-brief.md` (its lines on PLaMo and on the report).
+
+Where this file says "through PLaMo" (A-2's paragraph for runtime.md): read "written under the plan's Language rule".
+
+JT-1 writes no Japanese (the plan, 00 section D, three other plans and the tables in `.git/nc-keep/jt/` are English), so nothing of JT-1 depended on this.
+
+## 2. F-2 The records left on the first machine
+
+Missing here [V: `command ls`]: `sc/` other than `cp-a.md`, `cp-b.md` (so every `sc/*-architect*.md`, `sc/proto/`, the Steward's and the Critic's records), the whole of `sc-plan/` (A1 to A3, C1, `other-plan-edits.md`), and `vm-window-architect.md`. direction.md cites all three.
+
+**2.1 The prototype (`sc/proto/`): nothing changes; it is not needed and is not to be copied from.**
+
+- Its role ended at CP-A: it was the evidence that a consumer needs no change to `eml_sched`, and that evidence is in the freeze (`cp-a.md`, `cp-b.md`, restored) and in the log (`execution-log.md`, CP-A step 1: "no forced change; 11 desirable").
+- Its shape is the one my B-2 ruling forbids (the boxed `Worker` reached through its owner). Code taken from it would have to be rewritten under the pointer rule anyway. If the directory is ever restored, it is read for test ideas only.
+- JT-3b's tests are named in 5.3 and in the unit's Tests line; "the starting point" was a convenience, not a requirement.
+
+Plan text. Section 3, the fifth bullet:
+
+> - The consumer prototype of sched-core's CP-A built `NativeExec`, the factory, `settle`, three `par` shims and one task row with no forced change to `eml_sched` [the record: `.git/nc-keep/execution-log.md`, CP-A step 1; the prototype itself stayed on the first machine and is not used: its `Worker` shape is the one H-2 forbids].
+
+JT-3b, Work, last sentence: "Item kinds `Entry` and `Job` are implemented and tested with Rust stand-ins." (the parenthesis is deleted).
+
+**2.2 My earlier rulings (`sc/*architect*.md`, `sc-plan/A*.md`, `vm-window-architect.md`): no decision changes.**
+
+- What is in force is what direction.md states (DIR-n, RA-n, sections 4 and 5, the log) together with what the tree states (runtime.md, testing.md's gap list and matrix, the `# Safety` texts, the placement tests, the freeze records). Each ruling's result was written into those when it was made; the `sc/` paths in direction.md are provenance. A fresh Architect was always meant to start from direction.md alone (its first line).
+- A question whose answer would need the reasoning of a missing file comes to me as a new question (9.6) and is ruled from the tree. Nobody reconstructs a missing ruling from memory or from a summary and cites it as that ruling.
+- For jit-tasks the plan cites none of the missing files except the prototype [V: grep of the plan for `sc/`, `sc-plan/`, `vm-window`]; this file (JT-architect.md) carries every ruling of this stage.
+- Two places where the missing text would be wanted, neither in this stage's path: the K1-d fix for the Known VM item (direction.md section 5 gives its shape: an `owed` word in `Run`, read at (d) after `running`; if the item is ever seen, I rule the fix again from that line and the VM's code), and `sched-proofs` planning (the explorer's matrix and the reasons for its gaps; testing.md and the `explore::` tests state the matrix, the reasons are in SC-3, SC-6, SC-13).
+
+`sc-plan/other-plan-edits.md`: its items for jit-tasks were mirrored into this plan before the handoff (the re-examination's brief names it as an input; SC-17's fix brief mirrored the last ones). Nothing is owed from it.
+
+**For the user (a request, not a decision; it blocks nothing in jit-tasks):** when the first machine is reachable, copy its `.git/nc-keep/sc/`, `.git/nc-keep/sc-plan/` and `.git/nc-keep/vm-window-architect.md` here (through the `handoff/jit-tasks` branch or any other way). Wanted before `sched-proofs` is planned.
+
+**2.3 `sc/ja-space.sh` rewritten as a heuristic.** K-4's rule is CLAUDE.md's; the script is an aid. A hit on a Japanese line is fixed. A hit the orchestrator judges false (English prose that quotes Japanese) is dismissed in the gate record by file and line; the script is not weakened to silence it. The Steward's gate otherwise.
+
+## 3. F-4 Platform-bound confirmations and gates
+
+Principle: no gate is waived because this machine cannot run it. Each such gate is run by the party that can: CI's job for that OS, or the first machine. The gate record of a unit names which party ran which line. A number measured on one machine is never compared with a number measured on the other.
+
+**3.1 Code that this machine does not build (macOS, Windows).**
+
+- Facts: CI's `test` job runs on `ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-15`, `windows-2025`; `asan` has a `macos-15` row [V: `ci.yml`]. `.#cross` carries `rust-std` for `x86_64-pc-windows-msvc` and the two Linux targets only [V: testing.md 688]; it has no Apple target, because the development machine was the Mac. So from here macOS-only code gets no local check at all, and Windows-only code gets clippy only (as before).
+- Ruling: a unit whose diff adds or changes code under a `cfg` that this machine does not build is pushed, and CI's jobs for that OS are read green on that commit, before the unit counts as complete and before a later unit is committed on top of it. This extends 7.3.1 item 9 from the Fable-marked units to these (JT-3a is the first: `stack.rs`). A red job is fixed by a follow-up commit, never a retry (unchanged). Two rounds of CI that do not explain a failure seen on macOS only stop for the user (the first machine is then the debugger).
+- Under the Fable-limit fallback, a commit that 9.3 (i) holds unpushed owes its CI run together with its ruling.
+- Allowed, and I recommend it to the Steward, as a commit of its own before JT-3a: add `aarch64-apple-darwin` `rust-std` to `.#cross` with its clippy line (the Windows line's flags; no `gui-native` unless it checks without the SDK) and the sentence of testing.md and architecture.md 「リポジトリ」 that lists the targets. It gives macOS-only code a type check before the push. It is a tool change that touches no direction and no CLAUDE.md rule; if it does not work from Linux in one attempt, it is dropped and CI alone is the check. Plan section 4's "Tools" line follows whichever holds.
+
+7.3.1 item 8, replaced:
+
+> 8. From JT-3 on, when a file with per-OS code changed: CLAUDE.md's cross-target clippy lines through `.#cross` for every target that devShell carries; and the unit is pushed and CI's `test` jobs (and `asan` where the code is on its lines) for each OS this machine does not build are green on the commit before the next unit is committed.
+
+**3.2 [JT-1] item 7 (the macOS `-stack_size`).** The by-hand confirmation becomes a test that CI runs; it is a better holder than a reading taken once.
+
+- At JT-1, on paper: the value (default 64 MiB) and where the flag is set (default `crates/eml_cli/build.rs`, for the binary only). No run is needed for these.
+- "That `pthread_get_stacksize_np` reports it on the first thread" is confirmed at the CLI unit by `cli::native_runs_a_deep_pinned_task` **run on macOS too**: there the first thread keeps the run, so a pinned task that recurses past 8 MiB passes only if the flag took effect and the query reports the linked size. The test's depth is chosen above 8 MiB and well under the linked size less the margins of H-1. One test on every OS; no macOS-only test is added.
+- If CI's macOS job fails on it and the cause is that the flag or the query does not behave as Q-2 (d) assumed, the unit stops for the user (Q-2 is the user's).
+- The Windows first-thread default is for the docs only; it is taken from the linker's documentation, with no run.
+
+Plan text. 5.3 H-1, the bracket in the "started thread" bullet:
+
+> **[JT-1: the value, default 64 MiB; where the flag is set, default `crates/eml_cli/build.rs`. That `pthread_get_stacksize_np` reports it on the first thread is held by `cli::native_runs_a_deep_pinned_task` on macOS in CI, at the CLI unit]**
+
+The CLI unit's Tests, the parenthesis after `cli::native_runs_a_deep_pinned_task`:
+
+> (a pinned task recursing past 8 MiB and well under the macOS linked stack passes under `eml run --native --gui stub`: on Linux and Windows it takes the started thread in any build; on macOS the first thread keeps the run and the test holds the `-stack_size` flag and the stack query)
+
+10.1 item 7:
+
+> 7. The macOS `-stack_size` value and where the flag is set (on paper); the Windows first-thread default (for the docs only). That the query reports the linked size is a test of the CLI unit, run by CI on macOS.
+
+**3.3 The bench scripts and the native gate: a fact the questions did not list, and the one item of F-4 that needs the user.**
+
+- Fact [V]: `bench/native.sh`, `bench/rt.sh`, `bench/run.sh` and `bench/scripts.sh` exit at once unless `uname -s` is `Darwin`; they read `instructions retired` from macOS's `/usr/bin/time -l`. So on this machine none of these can run: JT-1's baseline item 5 (`bench/native.sh`, the `nrt_bench` rows), my R-1 condition on the swap (before and after, in the commit message), the native gate of 00 section D D-21 (f) (a user decision), `bench/rt-gate.sh`, and the Close's tables in benchmarks.md (CLAUDE.md's Close rule; benchmarks.md asks for the same machine).
+- What the user decision asks [V: D-21 (f)]: every *stage* that changes native code measures `bench/native.sh` against B, the stage's base, in alternating pairs of B and HEAD. B is a commit, so the baseline is not lost by not measuring it now, and the per-unit placement of the gate is the plan's, not the decision's.
+- Ruling, in force unless the user chooses otherwise:
+  1. The measure and the machine do not change. The native gate, the `nrt_bench` rows and the Close's tables are measured on the first machine, on a pushed commit of `plan/jit-tasks` against `<base>`. No number from this machine enters a commit message as a gate result or enters benchmarks.md.
+  2. Measure points: after JT-3b (the swap; this replaces my R-1 condition "in the commit message" by "recorded in `.git/nc-keep/jt/` and in the next checkpoint's record"), and at CP-0, CP-A, CP-B and the Close on the checkpoint's tip. A unit's "the native gate" line is owed to the next measure point and listed in `.git/nc-keep/jt/owed.md`.
+  3. No checkpoint passes with the gate unmeasured on its tip. Units between measure points proceed. A row that fails is bisected on the first machine over the units since the last measure, and its fix is a follow-up commit.
+  4. JT-1's baseline item 5 keeps what this machine can give (`cargo nextest run` totals, the two count snapshots, the Miri `user` time) and marks `bench/native.sh` and `nrt_bench` "first machine, at `<base>`, with the first measure".
+  5. JT-20's `bench/net` reading compares two readings from one machine, whichever machine that is.
+  6. `bench/rt-gate.sh` was already an escalation if needed; it then also needs the first machine.
+- Why not a port to Linux now: it changes the measure of a user-decided gate and the machine of every table and finding in benchmarks.md, it edits `bench/` inside a stage whose plan does not, and hardware instruction counters are often absent under WSL2 (not checked).
+
+**For the user (needs an answer before CP-0, and preferably before JT-3b is pushed):**
+
+> The benchmark scripts run on macOS only, so this machine cannot run the native gate you decided on 2026-11-28 (00 D-21 (f)), nor measure the bench tables the Close replaces.
+> - (a) The first machine measures: after the swap unit (JT-3b), at the three checkpoints and at the Close, each on the pushed branch against the stage's base; you (or a session there) run `bench/native.sh` and `bench/rt.sh` as the gate describes. Units go on in between; no checkpoint passes unmeasured. **Recommended**: the decision, the measure and the documented machine all stay as they are.
+> - (b) Port the scripts to Linux (`perf stat` instruction counts, if this machine exposes them) and make this machine the one of record: D-21 (f)'s measure is restated, every table of benchmarks.md is re-measured here at the Close, the findings there keep their old machine. Costs a unit outside the plan and may not be possible under WSL2.
+> - (c) Suspend the native gate until the work returns to a Mac. Changes your decision; a regression from the swap would be found a stage late. Not recommended.
+> Until answered: (a), with the first measure owed.
+
+**3.4 The rest of F-4.**
+
+- The standing rule "on macOS the `eml_sched` TSan step runs with `--test-threads=1`" is a rule of that machine; here the TSan lines run as testing.md writes them. If a line needs a different form here, the Steward records the form and the reason; that is not a direction matter.
+- The full run's time is measured at JT-1 and replaces "about 24 minutes" in 9.2.
+- The 1 s rule is independent of machine speed by its own text. A test that exists at `<base>` and exceeds it here is recorded with the time and goes to the Steward; it is not re-run to pass, and marking it `#[ignore]` is a kind 1 change (the user). A test this stage adds must meet the rule here and in CI.
+- The manual GUI check on Windows with the native backend was never the first machine's; unchanged (a failure stops for the user).
+
+## 4. F-3, F-5, F-6: as far as direction goes
+
+- F-3: the lines not yet checked on this machine (`.#miri`, `.#cross`, the TSan and ASan lines, Verus, `gh workflow run`) are checked at JT-1, each before the first unit that needs it. A line that cannot run here falls under section 3's principle (CI or the first machine runs it, the record says so); it is not dropped. If Verus cannot run here, no unit that changes `eml_rt` or `eml_steps` starts, which this stage does not plan anyway (an escalation by 9.6).
+- F-5: the handoff directory is not a stage plan and never reaches `main`; the README's "delete this handoff directory in the same branch" has no object on `plan/jit-tasks` and is void. JT-1's Completion does not mention it. `handoff/jit-tasks` is not merged. I ask that the branch be kept, not deleted, at least until `Close jit-tasks`: `.git/nc-keep/` is unversioned, and that branch is the only copy of direction.md and of this file outside this machine; refreshing it from `.git/nc-keep/` at each checkpoint (a push of a `handoff/*` branch is within the standing rules) keeps that true. Closing PR #41 unmerged is the user's to do or to allow; it changes nothing in the tree.
+- F-6: `<base>` = f1f843d2. Nothing to rule.
+
+## Items for the user
+
+1. **The native gate and the bench tables (3.3): a choice, (a) recommended**, fallback (a). Needs the first machine, or a decision to change D-21 (f).
+2. A request: copy `sc/`, `sc-plan/` and `vm-window-architect.md` from the first machine when it is reachable (2.2). Blocks nothing now.
+3. Told, not asked: F-1 is recorded as decided (no CLAUDE.md edit); macOS-only and Windows-only code is checked by CI before the next unit builds on it (3.1); the `-stack_size` confirmation is a CI test instead of a reading by hand (3.2); PR #41 stays unmerged and its branch is kept as the backup of `.git/nc-keep/` (section 4), and closing the PR is the user's.
+
+## Additional checks
+
+- [V] `ci.yml`'s runners per job; testing.md 684-690, 919-920; D-21 (f)'s text; the `Darwin` test at the head of the four bench scripts; benchmarks.md's head; that the plan cites no missing `sc/` file but the prototype; the skill's location; the implementer agent type's tools.
+- Not checked: whether `perf stat` counts instructions under this WSL2 kernel; whether `.#cross` can take an Apple target from Linux; whether `bench/net` runs on Linux; the first machine's availability; the plan's 5.3 H-1 beyond the lines quoted; the depth a pinned task needs for `native_runs_a_deep_pinned_task` against the margins.
+
+## 5. The bench port to Linux (the user's answer to 3.3: (b)); this replaces 3.3's ruling
+
+**The user's decision (2026-12-01, `jt-plan/JT-decisions.md` 「Benchmarks on Linux」):** port the scripts to Linux and make this machine the one of record; 00 section D D-21 (f) is restated and every benchmarks.md table is re-measured. 3.3's fallback (a) is withdrawn: nothing is measured on the first machine, and no gate is "owed" to it.
+
+Probes [V, today, read-only, one process at a time]:
+- `perf stat -e instructions:u` (nixpkgs `perf`): "The instructions:u event is not supported". `/sys/bus/event_source/devices/` has no `cpu` device (i7-13700K under WSL2 6.18.58.1). **`perf` cannot measure here.**
+- valgrind 3.27.1 (nixpkgs), `--tool=cachegrind --cache-sim=no`: runs; a shell loop gave the same `I refs` twice (501,223,188).
+- The same on the `eml` binary found in `target/debug` (an older build; it has `--native` and the 1 GiB run thread), `EML_WORKERS=1`, `bench/fib.em`, twice each: VM 184,263,649 and 184,263,649; `--native` 56,373,430 and 56,374,105 (0.0012 %); `--native --load-only` 42,949,255 and 42,947,801 (0.0034 %). So valgrind follows Cranelift's code and the large-stack thread, and the spread is two orders under the gate's bound.
+
+### 5.1 What measures
+
+- The count is valgrind's `Ir` (instructions executed, all threads of the process), read from cachegrind with cache and branch simulation off. callgrind gives the same number and is not used: nothing reads its call graph.
+- valgrind comes from the flake (the default devShell and `.#base`), so its version is pinned with the lock. The scripts print its version in the environment lines.
+- The real-time column is taken from runs without valgrind (a run under valgrind is tens of times slower and its time means nothing).
+- `EML_WORKERS=1` stays. valgrind runs one thread at a time, so the count is the sum over threads, as `instructions retired` was.
+- One caution, written into benchmarks.md: work a process does per unit of real time (a monitor's tick, a timer) is counted more often under valgrind because the run lasts longer. Today's spread says it does not matter; JT-3b, which gives every native run a worker thread and a monitor thread, reports the spread of three runs per row again, and a row whose spread passes 0.1 % comes back to me before the gate is read.
+
+### 5.2 macOS support is replaced, not kept beside
+
+The four scripts (`run.sh`, `rt.sh`, `native.sh`, `scripts.sh`) and `rt-gate.sh` run on Linux (x86_64 and aarch64) and exit with a message elsewhere. The `/usr/bin/time -l` leg is deleted.
+
+Why: benchmarks.md describes one measure and one machine; a second leg would produce numbers that may enter no table and no comparison, could not be run or reviewed here, and would be the compatibility path CLAUDE.md tells us not to keep. The deterministic count is also the better instrument (benchmarks.md already says callgrind was not used only because valgrind does not run on arm64 macOS). If work returns to a Mac, the scripts run there in a Linux VM or the leg is written then, by a ruling.
+
+The valgrind call, the parse of its count and the environment lines are written once (a file the scripts source), not four times.
+
+Told to the user, with a way to object: after this the bench scripts do not run on macOS natively.
+
+### 5.3 Where the port sits: a new unit JT-1b, directly after JT-1 and before JT-2
+
+- JT-1 must be the stage's first commit (the plan). JT-2 changes code (`eml_core_ir`, `eml_lir`, `eml_vm`). The port goes between them so that its commit has exactly the base's code: `git --no-pager diff --no-ext-diff --stat <base> <JT-1b> -- 'crates/*/src' std` is empty (JT-1 adds only plans and two test files).
+- **B for every bench comparison of this stage is JT-1b's commit**, not `<base>`: the scripts at `<base>` do not run on Linux, and `rt-gate.sh` runs the script of the commit it checks out. Because the code is the base's, this is D-21 (f)'s "B, the stage's base" in substance. From the next stage on B is the stage's base again.
+- JT-1b replaces **every** table of benchmarks.md 「今の数値」 (`bench/run.sh`, `bench/rt.sh`, `bench/scripts.sh`) and 「ネイティブの数値」 with what it measured on its own commit, with the machine, OS, rustc, valgrind and commit lines. benchmarks.md's rule "not replaced inside a stage" is about numbers of unfinished code; here the code is the last Close's, so the tables are the between-stage numbers on the new measure, and the document is true from that commit on (DIR-13). These tables are also JT-1's bench baseline (Work item 5).
+- After JT-1b the usual rules apply unchanged: the Close (JT-22) replaces `bench/rt.sh` and the native tables; the VM's two tables keep JT-1b's values until VR-8 (N-7), each naming its commit.
+- 「所見」 and 「ネットワークの計測」 are not re-measured: by benchmarks.md's own rule a finding is independent of the tables and states its machine and commit. JT-1b adds one sentence at the head of 「所見」: a finding states its machine and its measure, and an `instructions retired` value of the arm64 Mac is not compared with an `Ir` value of the tables. A finding that names no machine or measure gets them named (they are all the first machine's). JT-20's `bench/net` reading measures both sides here.
+- Unit: **JT-1b `Measure instructions with valgrind on Linux`**. Implementer: Opus (`ecoskills:implementer`). Review: Opus on the staged diff, then the Steward (no `unsafe`, no code under `crates/`; not Fable-marked). It is a row of 7.1, so it **counts** toward 9.7's 25: the stage has 24 unit commits with it. If the Steward makes my optional `.#cross` Apple-target commit (3.1) a row as well, that is 25, at the limit and not over it; I would rather it ride as a follow-up of JT-1b's flake change than use the last row.
+- Under the Fable-limit fallback JT-1b may be committed with the Steward's ruling owed, but no unit that reads the gate (JT-3b on) starts before that ruling.
+
+### 5.4 The thresholds and the gate procedures: unchanged
+
+- D-21 (f): 3 alternating pairs of B and HEAD, a row over +0.5 % on the median re-measured over 15 alternating rounds, fails if it stays over. Kept as written. With a count this stable the 15 rounds will almost always confirm the 3 pairs; that is no reason to change a user-decided bound in the unit that changes the instrument.
+- `bench/rt-gate.sh`: +0.1 %, 5 pairs, the list of rows it does not read (`empty`, `println-*`, `read-*`, `stdout-*`, the native rows). Kept. JT-1b reports each row's spread over three runs on one tree; whether the unread list can shrink is a question for the Close, not for this unit.
+- The plan's per-unit gate lines stand as written, measured here against JT-1b.
+
+### 5.5 Texts
+
+**00 section D, D-23 (JT-1 writes it with its other sentences):**
+
+> D-21 (f) is restated (user, 2026-12-01, the second machine). The native gate's measure is valgrind's instruction count (`Ir`, cachegrind without cache or branch simulation) on Linux, as `bench/native.sh` reads it, in place of macOS's `instructions retired`; the bench scripts run on Linux only. The machine of record of docs/implementation/benchmarks.md is the Linux x86_64 development machine, and every table of 「今の数値」 and 「ネイティブの数値」 is re-measured on it by `jit-tasks` JT-1b. In `jit-tasks`, B is JT-1b's commit, whose `crates/*/src` and `std/` are the stage base's; from the next stage on B is the stage's base. The pairs, the rounds and the +0.5 % bound stand, as do `bench/rt-gate.sh`'s.
+
+**Plan 7.1, a row after JT-1:** `| JT-1b | Measure instructions with valgrind on Linux | - | Opus, Steward |` (columns as the table has them).
+
+**Plan 7.2, after JT-1:**
+
+> #### JT-1b: `Measure instructions with valgrind on Linux`
+>
+> - Work: valgrind in the default devShell and `.#base`; one sourced file under `bench/` holds the count (`valgrind --tool=cachegrind --cache-sim=no`, the `I refs` line), the real time of a run without valgrind, and the environment lines (machine and CPU, kernel and distribution, `rustc -V`, `valgrind --version`, the commit with its dirty mark); `run.sh`, `rt.sh`, `native.sh`, `scripts.sh` use it and lose their macOS leg; they exit with a message unless the OS is Linux and valgrind is found; `rt-gate.sh` unchanged but for what follows from that. No file under `crates/` or `std/` changes. Every table of benchmarks.md 「今の数値」 and 「ネイティブの数値」 is measured on this commit's tree and replaced. The two alternating-pair procedures (D-21 (f)'s and `rt-gate.sh`'s) are run once with B = HEAD's parent as a dry run.
+> - Tests: none added (the scripts are not under test today). The report gives, per row of `native.sh` and `rt.sh`, the spread of three runs on one tree, and names every row over 0.05 %.
+> - Docs: benchmarks.md: the head (the count and the machine), 「測り方」, 「命令の数の測り方」 (valgrind, why not `perf`: no counter under WSL2; the per-real-time caution; the unread rows with their measured spread), 「スクリプトの計測」 where it names `time -l`, the four tables with their environment lines, the sentence at the head of 「所見」; roadmap.md where it names `instructions retired` or `time -l`; architecture.md 「リポジトリ」 (the devShell's contents); testing.md 「よく使うコマンド」 if it lists a bench line.
+> - Gates: G items 1 and 3 to 6; `git --no-pager diff --no-ext-diff --stat <base> HEAD -- 'crates/*/src' std` empty; `nix flake check` or the build of both devShells.
+> - Review: Opus, then the Steward: that one tree measured twice agrees within the report's spread; that no number of the first machine is left in a table; that the findings are untouched but for the named machine and measure. Completion: B for the stage's bench gates is this commit, written into `.git/nc-keep/jt/log.md`.
+
+**JT-1, Work item 5:** "`bench/native.sh`; the `nrt_bench` rows" becomes "(the bench tables are JT-1b's)".
+
+**7.3.3, the native gate row:** `| native gate | JT-3 on, units that change native code or a run path | 00 §D D-21 (f) as restated by D-23: `Ir` under valgrind, B = JT-1b's commit |`; the `eml_rt` gate row: "`bench/rt-gate.sh <JT-1b>`".
+
+**JT-3b, Gates:** after "`bench/native.sh` and `nrt_bench` before and after, in the commit message [A]" add "; the spread of three runs per row, a row over 0.1 % going to the Architect before the gate is read".
+
+**9.7:** "more than 25 unit commits (7.1's rows, 24 with JT-1b; ...)".
+
+**Section 11, a line under the user's decisions:** "Benchmarks (2026-12-01): the scripts are ported to Linux, this machine is the one of record, D-21 (f) is restated (D-23), every table is re-measured at JT-1b."
+
+**Section 8,** benchmarks.md's row: "the measure and all tables: JT-1b; 「ネイティブの数値」: JT-20, JT-22".
+
+Section 3.3 above: its "Ruling, in force unless the user chooses otherwise" (items 1 to 6) is void; item 5's rule (two readings of `bench/net` from one machine) stands.
+
+### 5.6 For the user
+
+Nothing is asked. Told: `perf` cannot count on this machine, so the measure is valgrind's instruction count; the scripts stop running on macOS natively (say so if a macOS leg should be kept: it could serve the gate there, never the tables); the tables are replaced once at JT-1b (the base's code) and again at the Close; the bounds of both gates are unchanged; the unit count is 24 of 25.
+
+Not checked: the scripts' running time under valgrind (expected minutes); `bench/scripts.sh`'s Python and Rust legs on this machine; valgrind on the `nrt_bench` rows (the entry stubs); that the devShell's valgrind build is the probe's version.
+
+Addendum to 5.5 (JT-1b, Work): `bench/scripts.sh` also reads the peak resident size from `/usr/bin/time -l` (roadmap.md's multicore item cites it); on Linux it is read from a run without valgrind (GNU `time -v`'s maximum resident set size, from the flake, or `getrusage` through the shell), and roadmap.md's sentence names that source.
+
+## 6. The deep dive and the supervision of the Steward
+
+Asked by the user after the bench ruling. Delivered as `jt-plan/JT-architect-deepdive.md`: no redesign needed; amendments A-1 (for the user) to A-5; how I supervise the Steward (its section 5).
+
+## 7. After the start Critic (`jt-plan/JT-start-critic.md`), 2026-12-02
+
+Read: the Critic's file whole; `std/Chan.em` 80-100 again. No cargo run. User facts since section 6: A-1 approved ("a spent budget also forces the yields std already has"); PR #41 is closed after JT-1 is pushed; the conditional split JT-3b / JT-3c is approved (25 of 25); the supervision chain is in `JT-decisions.md`.
+
+### 7.1 B-1: accepted; the sentence was mine and it was false
+
+[V] `send_loop` and `recv_loop` retry with `True` after `Async.yield_now ()` and with `False` only after a wake. I wrote the opposite in the deep dive's A-1 and drew "never twice in a row" from it. The Critic's replacement is the text, verbatim:
+
+> After answer 3 std yields and retries with `yields = true` in a new item, whose budget is drawn anew; the row can answer 3 again only if that item's budget is spent at its first `spend()`. The retry after a wake passes `yields = false` [std/Chan.em `send_loop`, `recv_loop`] and is never answered 3 for the item budget.
+
+It goes into 5.3 H-9 (the Steward's item 16) and replaces the clause in the JT-1 brief, deliverable (i), by "the `std/` lines where std turns answer 3 or answer 2 into a yield, and what `yields` each retry passes". The deep dive is corrected in place with a note. A repeated answer 3 is harmless: each yield ends the item and lets other items run, and the draws are a fixed sequence per seed. No test asserts "never twice in a row"; JT-11's test stays "a spent item budget answers 3 before the row reserves" with its mutant. What the user approved is unchanged.
+
+### 7.2 The three disagreements: the Steward is right in all three
+
+1. **JT-1b's dry run.** My "B = HEAD's parent" cannot run: `rt-gate.sh` runs the script of the commit it checks out, and the parent's script exits on Linux; a tree with changes is refused. The dry run takes the same commit on both sides, after the commit and before the push, one pair of each procedure (the Critic's S-6). The tables name JT-1's commit, whose `crates/*/src` and `std/` are what was measured, and the commit message says that this commit's scripts measured its parent's code (S-5); that satisfies benchmarks.md's rule, which is about the code measured. JT-1b is pushed after the dry run and the Steward's ruling, and "B is pushed" joins its Completion. B for the stage's gates is still JT-1b's commit.
+2. **The name.** `eml_rt` exports `Launch` [the Critic's V], so my suggestion broke my own condition. `Entrances` stands. The Steward may take `Ingress` instead (N-1) without asking; no further ruling.
+3. **The lint wrapper** through `nix shell nixpkgs#uv`: an aid, kept in `.git/nc-keep/`, never a gate, and no unit depends on it. Accepted.
+
+### 7.3 S-9, the gate's cost: the frequency and the user's procedure stay; each pass takes one count per row
+
+- The Critic's estimate: a pass of `native.sh` is about 492 valgrind runs, 15 to 20 minutes; D-21 (f)'s procedure is about 2 hours a unit and 35 to 40 hours over the stage.
+- A third of those runs is the scripts' own "three runs, take the median" inside one pass. That repetition was for a counter that moves by a percent; valgrind's count moves by a few thousandths of a percent [V: section 5's probe], and D-21 (f)'s three pairs already give three values per side, of which the gate takes the median.
+- Ruling (a detail of the port, JT-1b; it is not in D-21 (f)'s text): under valgrind a pass takes **one count per row**. The real-time column stays the median of three runs without valgrind, which cost seconds. The tables of benchmarks.md are likewise one count per row, and 「命令の数の測り方」 says so with the measured spread. JT-1b's spread report (three counts per row, once) is the evidence; if a row a gate reads spreads more than 0.05 % there, that row keeps three counts and the Steward tells me.
+- D-21 (f) is untouched: 3 alternating pairs, +0.5 % on the median, 15 rounds for a row that stays over; and the plan's per-unit gate lines stay as approved. Expected cost after this: about 40 minutes a gated unit, about 12 hours over the stage [I, a third of the Critic's totals]. That is acceptable against fourteen Fable reviews.
+- JT-1b's report states the pass time and the stage total as measured. If the total is still over a day, it comes back to me before JT-3b, and the options then (the gate at JT-3b and the checkpoints only, with a one-pass screen in between; or fewer pairs) go to the user, because the second changes D-21 (f) and the first changes when the approved plan reads it.
+- The 0.1 % stop of 5.1 applies only to rows a gate reads (`native.sh`'s native column, `rt.sh`'s gated rows); the unread rows are reported (the Critic's S-9, last sentence). Accepted.
+- For the Close, not now: with a deterministic count the alternation of D-21 (f) guards against nothing that one B and one HEAD pass would not show. I will put a restated procedure to the user at the Close with the stage's own numbers; until then the decision stands as written.
+
+### 7.4 S-10: the native gate's procedure is a script in the tree, written at JT-1b
+
+D-21 (f)'s pairs have no script today, and the Critic proposes one kept in `.git/nc-keep/jt/`. A gate the user decided must be runnable from the repository, and this stage has already lost unversioned records once (F-2). Ruling: JT-1b adds `bench/native-gate.sh` in `rt-gate.sh`'s shape (the checkouts, the trap that restores the branch, the medians, the +0.5 % bound, the 15-round re-measure of a row that is over), and benchmarks.md 「ネイティブの数値」 names it where it states the gate. The JT-1b brief's "no new script under `bench/`" gives way for this one file. Its first use is JT-1b's dry run. This is what makes the restated gate runnable here, so it is inside JT-1b's purpose.
+
+### 7.5 S-11: the Apple `.#cross` target stays a commit of its own, outside the rows, and the user is told
+
+I do not fold it into JT-1b: that unit's diff must be readable as "the measure changed and nothing else", its Completion proves the code is the base's, and the Apple target is tried once and dropped if it does not check, which should not put the bench unit at risk. So: one commit `Check macOS code from Linux` before JT-3a, reviewed as a tooling change by the Steward, not a row of 7.1. Section 6 of the plan gains the third kind of commit outside the rows by name ("a tooling commit the Architect ruled"), so the count's rule stays exact. **The user is told in one line**: with JT-1b and the approved JT-3c the stage has 25 unit commits, and beside them one tooling commit that lets this machine type-check macOS-only code. If the user wants it counted, it is folded into JT-1b after all; nothing else changes.
+
+### 7.6 The other findings, where they touch direction or the supervision chain
+
+- **S-1 accepted, and it is the chain's own rule**: JT-1 and JT-20 get a fresh Opus reviewer on the staged diff before the Steward, sampling the tables against the tree. A unit is never reviewed only by the agent that drove it; 7.1's column for both becomes "Opus, then Steward".
+- **S-3 accepted**: the whole-workspace `--profile timing -j 1` run at JT-1, its failures taken to the user before JT-2 (my 3.4: such a test is not re-run to pass, and `#[ignore]` is kind 1).
+- **S-7 accepted**: valgrind and GNU `time` enter the flake under the Linux guard only, so the macOS devShell still evaluates; section 5.1's "the default devShell and `.#base`" is read with that guard.
+- **S-12 accepted**: a CI dispatch waits for the previous run on the branch; under the fallback a unit with per-OS code is not followed by another unit while its CI run is owed. This tightens my 3.1.
+- **S-2, S-4, S-5, S-6, S-8, S-13 and the nits** are the Steward's and I have no objection. On N-2: a fix to `unsafe` code or to a soundness finding is reviewed by Fable whatever the unit's class, as CLAUDE.md asks. On N-6: for the units that are mostly Japanese prose, a pass by an agent that has the `Skill` tool is the plainer reading of the user's decision; the Steward adopts it.
+- No finding changes a DIR or an RA.
+
+### 7.7 For the user
+
+Nothing is asked. Told:
+1. The bench gate under valgrind: each pass takes one count per row (the count repeats to a few thousandths of a percent), which brings the gate to about 40 minutes a unit and about 12 hours over the stage by estimate; your gate's procedure and bound are unchanged. JT-1b reports the measured total, and a total over a day comes back to you with options.
+2. One tooling commit outside the 25 unit commits adds the macOS type check to `.#cross` (say so if it should be counted; it is then folded into JT-1b).
+3. A sentence of mine in the seed-budget amendment was false (which retry may yield again); it is corrected, and what you approved is unchanged.
+4. The native gate gets its own script in `bench/`, so it runs from the repository.
