@@ -341,6 +341,10 @@ impl<W: Workers<Retired = Option<R>>, R: Send> Workers for Wrapped<'_, W> {
 
 /// worker 1のスレッドを始められないrunは、どのfactoryも呼ばずに終わる。
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "Miri does not fail a spawn with an unsatisfiable stack size"
+)]
 fn a_peer_that_cannot_start_ends_the_run_before_it_begins() {
     let entered = AtomicU32::new(0);
     let enter = |_: &mut eml_sched::core::WorkerCore<Hook>, _: &mut _, _| {

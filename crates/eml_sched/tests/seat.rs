@@ -733,6 +733,10 @@ fn placement_never_picks_the_main_worker() {
 
 /// worker 0を始められない分かれた席のrunは、どのfactoryも呼ばず、始められなかった誤りで終わる。
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "Miri does not fail a spawn with an unsatisfiable stack size"
+)]
 fn worker_0_that_cannot_start_ends_the_run_before_it_begins() {
     let entered = AtomicU32::new(0);
     let enter = |_: &mut WorkerCore<Hook>, _: &mut _, _| {
