@@ -121,7 +121,7 @@ The crate-to-spec reading map is in `docs/README.md` (「読む順」). Topics t
 
 ## Testing
 
-The rules are in docs/implementation/testing.md.
+The rules are in docs/implementation/testing.md; where a new test goes is docs/implementation/testing.md の「テストの置き場所」, and the UI tests and their marks are docs/implementation/testing.md の「UI テスト」.
 
 - Work test-first (TDD). Snapshots use `insta`, mostly inline (`@"..."`).
 - Test changes come in three kinds (docs/implementation/testing.md の「テストの変更の運用」); approving the stage's plan is the agreement for the first two, and the reason goes in the plan and the commit message:
@@ -129,7 +129,7 @@ The rules are in docs/implementation/testing.md.
   - expected-value changes (UI output, diagnostics, stage-dump and `RunStats` snapshots) are described as a scope in the stage's plan;
   - mechanical follow-ups that keep every expected value byte-identical need no agreement; the commit message is the record.
 - Never bend the design to keep existing tests unchanged (no parallel enum variants, flags, test-only fields, or spec exceptions for that purpose). Put the test change in the stage's plan instead, stating its kind.
-- Every test in the ordinary run finishes within 1 s when run alone (`cargo nextest run -j 1`), except the nine that run a directory of files (1 s per file, 5 s in all); anything else gets `#[ignore = "<reason>"]` (docs/implementation/testing.md の「性能のテスト」).
+- Every test in the ordinary run is independent of machine speed and finishes within 1 s when run alone (`cargo nextest run -j 1`); the nine that run a directory of files get 1 s per file and 5 s in all; a test that cannot meet this gets `#[ignore = "<reason>"]` (docs/implementation/testing.md の「性能のテスト」).
 - Each crate's integration tests build into one binary, `integration` (`autotests = false`; `tests/main.rs` declares every file as a module). A file not declared there does not run.
 - `eml_test_support` (dev-only; stage features `hir` < `types` < `core` < `run`) wraps `eml_cli::Session` for integration tests. Use it only from `tests/`, never from `#[cfg(test)]` in `src/`: the crate under test would be linked twice.
 - When a stage that touched `eml_vm`, `eml_rt`, `eml_lir`, `eml_core_ir`, `std/` or `bench/` closes, replace the `bench/rt.sh` table in docs/implementation/benchmarks.md の「今の数値」, and at a native stage's Close also 「ネイティブの数値」, as docs/future/roadmap.md の「進め方」 says.

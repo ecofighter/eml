@@ -162,10 +162,10 @@ extern の結果を1つの期待値の表に固定し、`eml_rt` の回帰を防
 - 凍結した領域 (T0とT4) も、このmoduleで確かめる
 - バイト列の読み書き (T10) も、このmoduleで確かめる
 - バイト列の走査 (T13) も、このmoduleで確かめる。素朴なループと`windows`との比べは上の「単体テスト」のexternの項目に置く
-- ほかのヒープのページ (T14) も、このmoduleで確かめる。N個のヒープの回復も流す ([オブジェクトモデル](../spec/object-model.md) の「回復」)
-- 別のスレッドからの解放 (T14) も、このmoduleで確かめる ([オブジェクトモデル](../spec/object-model.md) の「別のスレッドからの解放」)。どのテストも、`Control`を分け合う2つのヒープを使い、受け手のヒープを作ったスレッドから別のスレッドへ動かす。`RemoteSink`の番地がヒープを動かしても変わらないことを通すためである
+- ほかのヒープのページ (T14) も、このmoduleで確かめる。N個のヒープの回復も流す ([オブジェクトモデル](../spec/object-model.md)の「回復」)
+- 別のスレッドからの解放 (T14) も、このmoduleで確かめる ([オブジェクトモデル](../spec/object-model.md)の「別のスレッドからの解放」)。どのテストも、`Control`を分け合う2つのヒープを使い、受け手のヒープを作ったスレッドから別のスレッドへ動かす。`RemoteSink`の番地がヒープを動かしても変わらないことを通すためである
 - ほかのヒープのページの物体を受け付けること (T14とT15) も、このmoduleで確かめる ([オブジェクトモデル](../spec/object-model.md) の「核の操作」と「ページの表」)
-- externのHostの境界 (T11) も、このmoduleで確かめる。Miriは本物のプロセスを起動できないので、子はメモリのHostの`MemoryHost::spawn`が代わりに作り、`kill`と`wait`を呼んだ回数を数える。`StdHost`と実際のファイルは使わない。Miriは分離を外さないと実際のファイルを開けず、テストを`cfg!(miri)`で小さくすることもしないためである
+- externのHostの境界 (T11) も、このmoduleで確かめる。Miriは本物のプロセスを起動できないので、子のプロセスはメモリのHostの`MemoryHost::spawn`が代わりに作り、`kill`と`wait`を呼んだ回数を数える。`StdHost`と実際のファイルは使わない。Miriは分離を外さないと実際のファイルを開けず、テストを`cfg!(miri)`で小さくすることもしないためである
 - 実行文脈と実行の制御も、このmoduleで確かめる。核の操作を1回ずつ通すT8のテストは、基本操作も1回ずつ通し、文字列と出力のexternも通す
 - `Native`のポインタの欄 (T18) も、このmoduleで確かめる ([オブジェクトモデル](../spec/object-model.md)の「置いた失敗」)
 - `dup`と`decref`の監査と本体も、このmoduleで確かめる
@@ -851,8 +851,8 @@ Windows 11では、Microsoftから入れたWindows App SDK 2のruntime (`Get-App
 - `verus`: Linuxで、ふだんのdevShellを通して`cargo verus verify -p eml_rt`と`cargo verus verify -p eml_steps`と、2つのcrateのverusfmtの検査を流す
 - `licenses`: Linuxで、devShell `.#base`を通して`nix/third-party-licenses.sh --check`を流し、コミットした`THIRD-PARTY-LICENSES.md`が生成した結果と同じことを確かめる ([コンパイラの構成](architecture.md)の「外部 crate」)。違えば、書き直すコマンドを出して落ちる
 - `miri`: Linuxで、MiriのdevShellを通して流す。借用の規則ごとにジョブを2つ立てて並べる。`eml_vm`の組は`eml_vm`の`miri::`とlibの`counters::`を、`rest`の組は`trusted::`、`eml_sched`の`cells::a_read`と`cells::a_write`とスケジューラの結合テストの2つの行 (「Miri」) とlibの`counters::`、`eml_io`の`driver::tests::`、`eml_nrt`の`entries::`、`census::`、`constants::`を続けて流す。`miri::`が1つで最も長い段なので、ほかの段と分ける
-- `asan`: x86_64のLinux、aarch64のLinux、aarch64のmacOSのそれぞれで、下の「AddressSanitizer」が挙げるテストをAddressSanitizerの下で流す
-- `tsan`: x86_64のLinuxで、下の「ThreadSanitizer」が挙げる手順をThreadSanitizerの下で流す
+- `asan`: x86_64のLinux、aarch64のLinux、aarch64のmacOSのそれぞれで、上の「AddressSanitizer」が挙げるテストをAddressSanitizerの下で流す
+- `tsan`: x86_64のLinuxで、上の「ThreadSanitizer」が挙げる手順をThreadSanitizerの下で流す
 
 CIが時間を見るのは、時間の検査 (「性能のテスト」) だけである。テストの1秒の条件とMiriのCPU時間の予算は開発機で確かめ、runnerの速さに合わせて緩めない。ほかの手順では、nextestがテストを止める60秒 (自分のoverrideを持つ網羅のexplorerの行のテストを除く。「性能のテスト」) が1秒の条件より十分に長い。落ちたテストは流し直さない。合否が速さや順序で変わるテストは、流し直しで隠さずに直す。CIが`#[ignore]`を付けたテストを流すのは、ここに挙げる行だけである。行ごとにコマンド、ジョブ、時間を書く: `eml_steps`の網羅のexplorer (`cargo nextest run -p eml_steps --release --run-ignored only -E 'test(/^explore::exhaustive_/)' --partition count:K/2`、Kは1と2。ubuntu-24.04の`explore`のジョブで、分割ごとに1つのrunner。開発機の`-j 4`で分けずに6.8分、CIのrunnerで1/2が8.0分、2/2が10.1分で、時間の上限は分割ごとに15分)。`bench/`の計測はCIで流さない。`nix/winui-bindings.sh`はメタデータとcrateをネットワークから取るので、CIで流さない。WinUIのbackendが使うAPIかメタデータの版を変えたときに手で流し、`--check`で比べる ([コンパイラの構成](architecture.md)の「`eml_gui`の内部」)。`nix build`は`nix-build`のジョブ (x86_64のLinux) でだけ流し、aarch64-darwinの`nix build`は手で確かめる。
 
@@ -907,6 +907,7 @@ cargo nextest run -p eml_syntax --test integration parser::empty_file    # 1つ�
 cargo nextest run -p eml_cli --test integration -E 'test(ui::)'          # UI テスト
 cargo nextest run -p eml_io -p eml_rows -E 'test(tls_off::) | test(gui_off::)'   # tlsとguiを外した振る舞い (ワークスペースの実行ではeml_cliの既定でtlsとguiが有効になる。「feature の組み合わせの確認」)
 cargo nextest run --features eml_cli/gui-native   # nativeのGUIのbackendを足して組む (CIのgui-nativeのジョブ。テストはstubで流れる)
+cargo build --features eml_cli/gui-native         # nativeのGUIのbackend (macOSはAppKit、LinuxはQt 6、WindowsはWinUI 3) を足して組む。既定に入らないので、既定のビルドはtoolkitの開発用のファイルを要らない。clippyとnextestも同じフラグを取り、テストはどれもstubで流れる
 EML_UI_FILTER=basics/hello.em cargo nextest run -p eml_cli --test integration -E 'test(ui::)'   # 1つの UI テストだけ流す
 EML_UI_FILTER=/par/ cargo nextest run -p eml_cli --test integration -E 'test(=ui::run) | test(=ui::run_fail)'   # par の UI テスト (逐次と2つの seed。seed で流す)
 EML_UI_FILTER=par/nested.em cargo nextest run -p eml_cli --test integration -E 'test(=ui::run)'   # seed の run の食い違いを再現する
@@ -930,7 +931,7 @@ cargo nextest run -p eml_native --test integration --run-ignored ignored-only ap
 cargo test -p eml_vm --test integration scaling::                              # VM の仕事の回数とスタックの語の数 (ふだんの実行にも入る)
 cargo test -p eml_vm --test integration bench::                                # 基準のプログラムの回数 (同上)
 bench/run.sh                                                                   # 基準のプログラムの命令の数 (macOS、release)
-bench/scripts.sh                                                               # スクリプトと、手元の TLS の server から `Std.Http` で本文を取る行 `https-get` と、数値計算のプログラムを Python と比べた実時間と常駐メモリ (大きさは eml で約 300 ms) と、大きい入力のスクリプトの Rust の実装との比 (macOS、release)
+bench/scripts.sh                                                               # スクリプトと、手元のTLSのserverから`Std.Http`で本文を取る行`https-get`と、数値計算のプログラムをPythonと比べた実時間と常駐メモリ (大きさは計測の基準の「大きさ」) と、大きい入力のスクリプトのRustの実装との比 (macOS、release)
 bench/net.sh LABEL=EML[@DIR] [LABEL=EML[@DIR]] [--only REGEX] [--stats] [--workers 1,2,4]   # Std.Net を本物の driver の上で流した CPU、syscall (strace、Linux)、RSS、RunStats (release)
 bench/async/scale.sh                                                           # Async のタスクと par と別プロセスの床と channel の往復を、worker の数 1、2、4 で比べた実時間 (release)
 bench/scripts/compare.sh --fixture wc                                          # スクリプトの UI テストの入力で、eml と Python の実装の出力を比べる (compare.sh --paths EML PY 引数... < 入力 でも比べる)
@@ -951,5 +952,5 @@ cargo nextest run -p eml_steps --release --run-ignored only -E 'test(/^explore::
 bench/rt.sh                                                                                 # eml_rtの速いモードの命令の数 (macOS、release)
 bench/rt-gate.sh [--allow 'ROW ROW...' --allow-bound PCT] BASE [PAIRS]   # eml_rtの変更のゲート (1つのきれいな作業ツリーでBASEとHEADを交互に置いてbench/rt.shを流し、ゲートのどの行も差の中央値が+0.1%以下なら0で終わる。macOS。計測の基準の「命令の数の測り方」)
 bench/native.sh                                                             # bench/のどのプログラムもVMと--nativeで流した命令の数と実時間、各エンジンのロード、実行の分のnative / VMの比。--nativeが断る行はrejected、標準出力が違う行はdiffers (macOS、release。記録でゲートではない。計測の基準の「ネイティブの数値」)
-cargo clippy -p eml_cli --no-default-features --features types -- -D warnings    # 既定でないfeature (なし、types、core、run (tlsなし)。eml_test_supportはhirも。eml_io、eml_rows、eml_vm、eml_nrtは--all-targetsでtlsなし、eml_rowsは--features tlsでも。eml_schedは--all-targetsでtestingなし)
+cargo clippy -p eml_cli --no-default-features --features types -- -D warnings    # 既定でないfeatureの組み合わせ (「feature の組み合わせの確認」の14個)
 ```

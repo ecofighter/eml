@@ -287,7 +287,7 @@
   - 見直す条件: 印付けがプロファイルで目立つとき。
 - ロックフリーの受け箱と channel
   - 後に回した理由: 既定の mutex は Miri で確かめられる。
-  - 見直す条件: Nが8以上で競合を測ったとき。`bench/async/chan_pingpong.em`はworker 4つで1つより遅い ([計測の基準](../implementation/benchmarks.md) の「worker の数と実時間」)。同じインターフェースの後ろで替える。
+  - 見直す条件: Nが8以上で競合を測ったとき。`bench/async/chan_pingpong.em`はworker 4つで1つより遅い ([計測の基準](../implementation/benchmarks.md)の「worker の数と実時間」)。同じインターフェースの後ろで替える。
 - タスクを置く worker を、実行待ちと待ちの集まりのいちばん短いものにすること
   - 後に回した理由: 既定は置ける worker を順に回す形である。32 本の接続の echo (`serve-self-32`) は、この置き方で worker 2 つと 4 つでも 1 つと差がなく、置き方が律速になる計測はない ([計測の基準](../implementation/benchmarks.md) の「worker の数と実時間」)。
   - 見直す条件: 偏りを測ったとき。
@@ -352,7 +352,7 @@
   - 見直す条件: N = 1でcutoffを2にした`pfib 30`をネイティブで計測し、forkのうちlockの占める割合が15 %を超えるとき。
 - `concat`での塊の移動: `Array.concat`は、数が1の塊の語を写さずに移す
   - 見直す条件: `par_map`の行が、ロードの後の実行で、ポインタの要素で測って`par_map_unboxed`の行の1.3倍を超えるとき。
-  - 即値の`Int`の要素では、比は1.26である (ロードの後の実行は`par_map`が1億5203万命令、`par_map_unboxed`が1億2051万命令)。ポインタの要素での測定は、ネイティブの行を測る`jit-tasks`が持つ。
+  - 即値の`Int`の要素での比は、[計測の基準](../implementation/benchmarks.md)の「今の数値」の`par_map`と`par_map_unboxed`の行にある。ポインタの要素での測定は、ネイティブの行を測る`jit-tasks`が持つ。
 - `Raw`のペイロードを`par`の木に貸すこと: `for_mut_unboxed`は、子に貸したペイロードを通してその場で書き換える
   - 見直す条件: 箱にしない`for_mut`の行 (`par_map_unboxed`) が、coreあたりで、その場で書き換える逐次のループの1.3倍を超えるとき。
 
