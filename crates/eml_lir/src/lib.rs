@@ -42,8 +42,12 @@ pub use verify::{verify, verify_borrowed, verify_flattened, verify_lowered, veri
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Program {
     pub functions: Vec<LirFn>,
-    /// 実行のエントリ。`main` を `()` で呼ぶ、引数のない関数 (docs/spec/core-ir.md)。
+    /// 実行のエントリ。`main`を`()`で呼ぶ関数で、始めの関数があればその結果を引数に1つ受け、なければ引数を取らない
+    /// (docs/spec/core-ir.mdの「変換の規則」)。
     pub entry: FnIdx,
+    /// 始めの関数。あれば、エンジンはエントリより先にこれを引数なしで呼び、その結果をエントリに渡す
+    /// (docs/spec/core-ir.mdの「変換の規則」、docs/spec/lir.mdの「エンジンの約束」)。
+    pub root: Option<FnIdx>,
     /// 文字列リテラルの定数表。`ConstString` と `CasePattern::String` が添字で引く。VM のコード生成は項目ごとに
     /// 凍結した領域の物体を1つ作り、`ConstString` はその物体の参照を1つ作る (docs/spec/vm.md の「値と定数」)。
     pub strings: Vec<String>,

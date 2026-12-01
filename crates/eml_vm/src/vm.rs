@@ -2391,8 +2391,8 @@ fn async_op<R: Exec>(
             }
         }
         Extern::AsyncRootStart => {
-            // 根はエントリの関数からだけ始まる。`root`はstdの外から呼べず、translateはエントリの関数からだけ呼ぶ
-            // (docs/spec/vm.mdの「`Async` のタスク」)
+            // 根はrunのエントリの`Task`からだけ始まる。`root`はstdの外から呼べず、translateは`root_start`を始めの関数から、
+            // `root`をREPLの入力のエントリの関数からだけ呼ぶ (docs/spec/vm.mdの「`Async` のタスク」)
             if task.cell.is_some() {
                 return Err(RunFault::Internal("a root starts inside a task"));
             }

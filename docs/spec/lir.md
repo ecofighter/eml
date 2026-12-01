@@ -24,7 +24,7 @@ EPの後のCore IRから写すLIRと、その実行の意味を定める。LIR�
   - エフェクトの命令 (`perform`、`handle`、`resume`) と、呼び出しの `mask` を持たない。LIR の型にないので、EP の後に残っていないことを verifier でなく型で保証する
   - RCの命令 (`dup`、`decref`、`release`)、`box`と`unbox`、末尾呼び出し`tail`を持つ。どれもLIRのパス (boxの挿入、縮約、借用のパス、Perceus) だけが入れる。複数の値の`let`と`return`は開くパスと借用のパスの降格だけが、構造体の`unbox`は開くパスだけが入れる (下の「開く」と「借用の推論」)。tokenの命令はreuseのパスだけが入れる (下の「reuse」)。変換の直後のLIRはこれらを持たず、`passes_until`のエントリのverifierがそれを確かめる (下の「パスの順番」)
 - 関数は、名前、内部の関数かどうかの印 (`internal`)、一様な位置の始まり (`split`)、yield しうるかの印 (`yields`)、エントリの関数の印 (`clause`)、変数の表、結果の並び (`rets`)、ブロックの列を持つ。印と `split` は Core IR と同じ意味である ([Core IR](core-ir.md) の「`yields` の印」、下の「関数の ABI」と「エントリの関数の印」)。box の挿入は `split` と `clause` を読み、`internal` は読まない。`internal` は ABI を決めない。VM は `yields` を読まない ([VM](vm.md) の「呼び出しと戻り」)
-- プログラムは、関数、エントリ、文字列の表、配置の表、構造体の形の表、エフェクトの表、ファイルの表、Cの関数の表、Cのハンドルの型の表を持つ。Core IRのプログラムと同じ欄である。LIRのパスはCの2つの表を変えずに写す。エフェクトの表は、`clause`のABI (操作のRepr) と、`evidence`のエントリの数と、`evv_mask`の項目のために持つ
+- プログラムは、関数、エントリ、始めの関数 (`root`。ないこともある。[Core IR](core-ir.md)の「変換の規則」)、文字列の表、配置の表、構造体の形の表、エフェクトの表、ファイルの表、Cの関数の表、Cのハンドルの型の表を持つ。Core IRのプログラムと同じ欄である。テキストの形では、Cの関数の行の後に`root <名前>`の行を書いて始めの関数を指す。テキストの形が名前で指すのは始めの関数で、エントリは指さない。エントリは`entry$main`という名前の関数で、なければ最初の関数である ([テスト戦略](../implementation/testing.md)の「LIR のテキストの形」)。LIRのパスはCの2つの表を変えずに写す。エフェクトの表は、`clause`のABI (操作のRepr) と、`evidence`のエントリの数と、`evv_mask`の項目のために持つ
 - `Call::Par { left, right, pair, at }` は `par` の fork と join である。テキストの形は `par (,) #0(f.1, g.2)` で、`extern` と同じく位置を後ろに書ける (`par (,) #0(f.1, g.2) @"main.em":3:5`)
   - `left` と `right` は `()` を受ける関数の値で、`apply` の呼ぶ値と同じく `tobj` の位置である。どちらも消費する
   - 結果は、2つの子の値を `pair` の構築子に入れた組で、`obj` である。`pair` は `tobj` のフィールドをちょうど2つ持つ構築子である
@@ -728,6 +728,7 @@ reuse のパスは、Perceus が手放す箱を token にし、同じ物理的�
   - エントリの段のほかの5つの段を、境界の段と呼ぶ。境界の検査 (下) は境界の段で走る
 - Kind の印の検査 (V1、V2、作る所の検査) は、下の「Kind の印の検査」にある。V2 と作る所の検査は Repr を比べる所と同じ所で、V1 は所有の段で走る
 - エフェクトの表の名前はどれも違う。この検査は6つの段のすべてで走る (`` the effect `E` is declared twice ``)。実行系はエフェクトに名前で番号を振り、ネイティブの読み込みは組み込みの`Panic`と`IO`の操作の形を名前で引いて確かめるので、同じ名前の2つ目のエフェクトはその確かめを逃れるためである ([ネイティブの実行系](native.md)の「関数の形」)
+- プログラムが`root`を持てば、`root`が指す関数は引数を取らずに`obj`を1つ返し、エントリは貸されない`obj`の引数をちょうど1つ取る (`the start function takes parameters`、`` the start function does not return one `obj` ``、`` the entry function does not take one `obj` from the start function ``、`the entry function borrows the result of the start function`)。この検査は6つの段のすべてで走る。`root`がなければ、verifierはエントリの引数に規則を持たない。エンジンが確かめる (下の「エンジンの約束」のR-17)
 - 着地の印 (上の「着地の印」) の検査は、6つの段のすべてで走る
   - 末尾呼び出しの印は、呼び出しの検査の最初に拒む (``a tail apply has a prompt marker, but a tail call leaves no frame to land on``)。エントリの段は `tail` そのものを拒むので、この文言はエントリの段のほかで出る
   - ほかの印は、呼び出しの検査 (範囲と所有を含む) の後に確かめる。印の変数vが見えること、vのReprが`ev`であること、vが呼び出しの直後で生きていることを、この順に確かめる (`` `ev.1` is the prompt marker of an apply, but it is tobj, not ev ``、`` `ev.1` is the prompt marker of an apply, but it is not used after the call ``)
@@ -972,6 +973,7 @@ VMのエントリ (`eml_vm::execute`、`Machine`、`AnyMachine`、`CodeBase`の`
 - R-9: 呼ぶ側の約束ではない。`eml_rows`、`eml_nrt`、`eml_cabi`の安全な公開の項目と、`eml_vm`が再び公開する項目は、未定義の振る舞いに届かない。実行時の記憶を名指すものは、物体を作るか、語か番地を置くか返すか、`Ctx`の欄を読むだけで、`crates/eml_cli/tests/surface.rs`がそれぞれを理由とともに並べる ([アーキテクチャ](../implementation/architecture.md)の「公開の面と`unsafe`」)
 - R-15: 呼ぶ側の約束ではない。`eml_gui`のQtのbackendは、どのビルドでも、`QApplication`が生きている間は作るのを断り (`NotAvailable`)、Qtに渡す長さをどれもQtのウィジェットが取る範囲に収め、使っているidと形の違うidを断る。WinUIのbackendは、どのビルドでも、XAMLの`Application`が動いていない間は、ウィジェットを作る呼び出しと値を変える呼び出し (`create_window`、`create`、`add_item`、`set`) を断り、測る、置く、見せる呼び出しは知らないウィジェットと同じに扱う。`destroy`は確かめない。ループの前にはウィジェットがなく、ループの後はWinUIを呼ばずに参照を手放すだけだからである。2つ目のAppKitかWinUIのbackendはtoolkitのシングルトンを共有して置き換えないので、どちらにも`QApplication`のような約束はない ([アーキテクチャ](../implementation/architecture.md)の「`eml_gui`の内部」)
 - R-16: `eml_rt`の`unsafe fn Heap::share`は、送り手のスレッドが値を公開する前に、そこから届く物体を共有にする。その約束は時点の規則も持つ。`share`を呼んでから、ほかのどのスレッドも共有にした物体の参照を手放し、その解放を終えるまで、持ち主はそのヒープでページを歩く操作 (`live_objects`、`check_invariants`、`leaks`、`freeze`、`recover`、`Owners::check`) を呼ばず、ヒープを落とさない。`Control`のどのヒープを検査モードで歩くのも、その`Control`のヒープの物体をどのスレッドも書かない間だけである。ページを歩く操作は安全な関数のままで、スレッドをまたぐ`share`が約束を負う ([オブジェクトモデル](object-model.md)の「別のスレッドからの解放」)
+- R-17: エンジンは、プログラムに`root`がなければエントリに引数を渡さず、あれば始めの関数の結果を渡す。VMは、どのビルドでも、プログラムのコードを実行する前にこれを確かめる。`root`がなければ、引数を取るエントリを内部の誤り`the entry function takes parameters`で断る。`root`があれば、引数を取る始めの関数と、引数がちょうど1つでないエントリを断る。ネイティブのコードは、エントリが引数を取るプログラムをすべて同じ誤りで断るので、`root`を持ち、verifierを通ったプログラムは実行しない。これはエンジンの確かめで、`Trusted::new`の前提ではない
 
 次のものは安全の約束ではない。破っても、未定義の振る舞いでなく、誤った結果、panic、止まったままのrunになる。それぞれのdocコメントが振る舞いを書く。
 

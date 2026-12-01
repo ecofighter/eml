@@ -1061,7 +1061,7 @@ main () = println (show (body ()))
 
 - `scope f`は子のスコープを開いて`f`を動かし、そのスコープのすべてのタスクが終わってから`f`の値か最初の失敗を返す(下の「スコープ」)
 - `start`と`spawn`は新しいタスクを、呼んだタスクの今のスコープに加える。今のスコープは、タスクが`scope`で開いたいちばん内側のスコープで、開いていなければタスクが加わったスコープである
-- rowに`Async`を持つ`main`とREPLの入力は、runの根のタスクである([型とKind](types.md)の「REPLの入力」)。エントリの関数は、`main`か入力の関数を`Std.Async`の`pub`でない関数`root : (Unit -> <IO, Panic, Async> a) -> <IO, Panic> a` (`root f = root_result (root_start (bottom f))`)に渡す。`root`を呼ぶのはエントリの関数だけである([Core IR](core-ir.md)の「変換の規則」)。`root`はrunの根のスコープを開き、渡された関数をその最初のタスクとして動かす
+- rowに`Async`を持つ`main`とREPLの入力は、runの根のタスクである([型とKind](types.md)の「REPLの入力」)。REPLの入力のエントリの関数は、入力の関数を`Std.Async`の`pub`でない関数`root : (Unit -> <IO, Panic, Async> a) -> <IO, Panic> a` (`root f = root_result (root_start (bottom f))`)に渡す。`root`を呼ぶのはREPLの入力のエントリの関数だけである。`main`の包みは、これを根を待つ所で分けた始めの関数とエントリである。始めの関数が`root_start (bottom main)`を呼んで根の`Task`を返し、エントリがそれを受けて`root_result`を呼ぶ。2つは合わせて`root`と同じに動く([Core IR](core-ir.md)の「変換の規則」)。`root_start`はrunの根のスコープを開き、渡された関数をその最初のタスクとして動かす
 - `root`と`scope`は、スコープのすべてのタスクが終わってから戻る。待ったタスクかどうかによらない。失敗がなければ本体の値を返す。失敗があれば、終わった順で最初の失敗を起こし直し、本体の値は捨てる。IOの失敗は種類と文言を保ち、Panicは文言を保つ。後の失敗は報告せず、1つずつ`RunStats.dropped_failures`に数える([VM](vm.md)の「`RunStats`」)。失敗したタスクを待ち、起こし直された失敗を捕まえなかったタスクも、失敗したタスクとして数える。失敗したタスクは同じスコープのほかのタスクを取り消す(下の「取り消し」)
 - 根のタスクの捕まえられなかった失敗 (根のタスクかほかのタスクで起きた、根のスコープの最初の失敗) は、位置を持たず、エントリの名前 (`main`。REPLでは`input$N`) を付けた実行時エラー (``panicked: boom in `main` ``など) でrunを終える。`eml run`の終了コードは1である。名前は、根の結果を取る命令が起こし直した失敗に付け、失敗した`Task`のエントリの関数の名前から`entry$`を除いたものである ([VM](vm.md)の「誤り、止めること、終わり」)
 - `Task a`は`Lin`で、`await t`が消費する。`await`はタスクの値を返すか、タスクの失敗を起こし直す。その失敗はスコープの失敗のままなので、`await`の周りで捕まえても`scope`と`root`は起こし直す。失敗をスコープから分けるには、タスクの中で`try_all`を使う

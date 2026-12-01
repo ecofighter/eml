@@ -5,13 +5,13 @@ use crate::Program;
 use eml_extern::RuntimeEntry;
 use eml_lir::FnIdx;
 
-/// `program.entry` と、ランタイムが名前で呼ぶ関数 (`RuntimeEntry`) から `Call::Direct`、`Rhs::MakeClosure`、
-/// `Atom::Fn` で届く関数だけを残し、元の順のまま `FnIdx` を振り直す。
+/// `program.entry`、`program.root`、ランタイムが名前で呼ぶ関数 (`RuntimeEntry`) から`Call::Direct`、`Rhs::MakeClosure`、
+/// `Atom::Fn`で届く関数だけを残し、元の順のまま`FnIdx`を振り直す。
 pub(crate) fn retain_reachable(program: &mut Program) {
     let count = program.functions.len();
     let mut reached = vec![false; count];
-    // エントリの関数は eml のコードから呼ばれないので、名前を根にして残す (docs/spec/core-ir.md の「最適化」)
-    let mut pending = vec![program.entry];
+    // エントリの関数と始めの関数はemlのコードから呼ばれないので、根にして残す (docs/spec/core-ir.mdの「最適化」)
+    let mut pending: Vec<FnIdx> = std::iter::once(program.entry).chain(program.root).collect();
     pending.extend(
         program
             .functions
@@ -48,6 +48,7 @@ pub(crate) fn retain_reachable(program: &mut Program) {
         reached[index - 1]
     });
     program.entry = renumber[program.entry.0 as usize];
+    program.root = program.root.map(|root| renumber[root.0 as usize]);
     for function in &mut program.functions {
         function.for_each_fn_ref_mut(|target| *target = renumber[target.0 as usize]);
     }

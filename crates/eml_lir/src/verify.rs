@@ -117,6 +117,7 @@ fn verify_at(
     record: bool,
 ) -> Result<Vec<Option<Unwinds>>, VerifyError> {
     distinct_effects(program)?;
+    root_abi(program)?;
     if level >= Level::Flattened {
         no_struct_layouts(program)?;
     }
@@ -208,10 +209,12 @@ fn verify_at(
     })
 }
 
-/// ランタイムがその関数に入るか。プログラムのエントリと`RuntimeEntry::ALL`の関数で、エンジンは名前でそれを探す。
+/// ランタイムがその関数に入るか。プログラムのエントリと始めの関数と`RuntimeEntry::ALL`の関数で、エンジンは名前でそれを探す。
 fn entered(program: &Program, index: FnIdx) -> bool {
     let name = program.functions[index.0 as usize].name.as_str();
-    index == program.entry || RuntimeEntry::ALL.iter().any(|entry| entry.name() == name)
+    index == program.entry
+        || program.root == Some(index)
+        || RuntimeEntry::ALL.iter().any(|entry| entry.name() == name)
 }
 
 /// 1つの関数の走査。ブロックの列の形を確かめ、本体を確かめる。`record`なら関数の巻き戻しの表も返す。
@@ -312,6 +315,41 @@ fn distinct_effects(program: &Program) -> Result<(), VerifyError> {
                 message: format!("the effect `{}` is declared twice", info.name),
             });
         }
+    }
+    Ok(())
+}
+
+/// `root`があれば、エンジンは始めの関数を引数なしで呼び、返った`obj`を1つエントリに渡す。エントリはその参照を持って
+/// 手放すので、引数は貸されない。`root`がなければエントリの引数に規則はなく、エンジンが走らせる前に確かめる
+/// (docs/spec/lir.mdの「verifier」「エンジンの約束」)。
+fn root_abi(program: &Program) -> Result<(), VerifyError> {
+    let Some(root) = program.root else {
+        return Ok(());
+    };
+    let fail = |function: &LirFn, message: &str| VerifyError {
+        function: function.name.clone(),
+        message: message.to_string(),
+    };
+    let start = program.function(root);
+    if !start.params().is_empty() {
+        return Err(fail(start, "the start function takes parameters"));
+    }
+    if !matches!(start.rets[..], [(Repr::Obj, _)]) {
+        return Err(fail(start, "the start function does not return one `obj`"));
+    }
+    let entry = program.function(program.entry);
+    let params = entry.params();
+    if params.len() != 1 || entry.repr(params[0]) != Repr::Obj {
+        return Err(fail(
+            entry,
+            "the entry function does not take one `obj` from the start function",
+        ));
+    }
+    if entry.block(BlockId::ENTRY).borrowed.contains(&params[0]) {
+        return Err(fail(
+            entry,
+            "the entry function borrows the result of the start function",
+        ));
     }
     Ok(())
 }

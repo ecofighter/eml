@@ -4919,3 +4919,74 @@ fn f(h.0: {repr}) -> tobj {{
         );
     }
 }
+
+/// 始めの関数`start`を`root`に書いたプログラム。エントリは`entry$main`である。
+fn rooted(start: &str, entry: &str) -> String {
+    format!("root start\n{start}{entry}")
+}
+
+const START: &str = "fn start() -> obj {\n  let s.0: obj = const \"t\"\n  return s.0\n}\n";
+const TAKES_THE_TASK: &str = "fn entry$main(t.0: obj) -> unit {\n  decref t.0\n  return ()\n}\n";
+
+/// `root`が名前を指す始めの関数は引数を取らず、`obj`を1つ返す。エンジンはそれを引数なしで呼び、結果をエントリに渡す
+/// ためである (docs/spec/lir.mdの「verifier」)。
+#[test]
+fn a_root_takes_no_parameter_and_returns_one_obj() {
+    assert_eq!(check(&rooted(START, TAKES_THE_TASK)), Ok(()));
+    let keeps_the_task = "fn entry$main(t.0: obj) -> unit {\n  return ()\n}\n";
+    assert_eq!(check_lowered(&rooted(START, keeps_the_task)), Ok(()));
+    let takes_one = "fn start(n.0: int) -> obj {\n  let s.1: obj = const \"t\"\n  return s.1\n}\n";
+    assert_eq!(
+        check(&rooted(takes_one, TAKES_THE_TASK)),
+        Err("the start function takes parameters in `start`".to_string())
+    );
+    assert_eq!(
+        check_lowered(&rooted(takes_one, TAKES_THE_TASK)),
+        Err("the start function takes parameters in `start`".to_string())
+    );
+    for ret in ["int", "tobj"] {
+        let start = format!("fn start() -> {ret} {{\n  return 1\n}}\n");
+        assert_eq!(
+            check_lowered(&rooted(&start, TAKES_THE_TASK)),
+            Err("the start function does not return one `obj` in `start`".to_string()),
+            "{ret}"
+        );
+    }
+}
+
+/// `root`を持つプログラムのエントリは、始めの関数の結果を受ける`obj`の引数をちょうど1つ取る (docs/spec/lir.mdの
+/// 「verifier」)。
+#[test]
+fn an_entry_with_a_root_takes_one_obj() {
+    for entry in [
+        "fn entry$main() -> unit {\n  return ()\n}\n",
+        "fn entry$main(t.0: int) -> unit {\n  return ()\n}\n",
+        "fn entry$main(t.0: obj, u.1: obj) -> unit {\n  decref t.0\n  decref u.1\n  return ()\n}\n",
+    ] {
+        assert_eq!(
+            check(&rooted(START, entry)),
+            Err("the entry function does not take one `obj` from the start function in `entry$main`"
+                .to_string()),
+            "{entry}"
+        );
+    }
+}
+
+/// `root`を持つプログラムのエントリは、受けた`Task`の参照を持つ。貸された引数なら、エンジンが渡した1つの参照を
+/// 手放す者がいない (docs/spec/lir.mdの「verifier」)。
+#[test]
+fn an_entry_with_a_root_is_not_borrowed() {
+    let borrows = "fn entry$main(borrowed t.0: obj) -> unit {\n  return ()\n}\n";
+    for checked in [
+        check(&rooted(START, borrows)),
+        check_borrowed(&rooted(START, borrows)),
+    ] {
+        assert_eq!(
+            checked,
+            Err(
+                "the entry function borrows the result of the start function in `entry$main`"
+                    .to_string()
+            )
+        );
+    }
+}

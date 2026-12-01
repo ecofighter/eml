@@ -3739,3 +3739,40 @@ fn a_struct_takes_its_mark_from_its_kind() {
     let shown = core_text(text, Pass::Translate);
     assert_eq!(repr_of(&shown, "measure", "d"), "(,){int, obj lin} lin");
 }
+
+/// rowに`Async`を持つ`main`の包みは、待つ所で2つに分かれる。始めの関数`root$main`は`main`を`bottom`で包んで根の
+/// タスクを始め、その`Task`を返す。エントリ`entry$main`はその`Task`を受けて根の結果を取る。`Program.root`は始めの関数を
+/// 指し、`Std.Async.root`のinstanceは作らない (docs/spec/core-ir.mdの「変換の規則」)。
+#[test]
+fn an_async_main_is_split_at_its_wait() {
+    let text = "import Async (Async)\nimport Async\n\nmain : Unit -> <IO, Async> Unit\nmain () = Async.spawn (fn () -> println \"child\")\n";
+    let shown = core_text(text, Pass::Translate);
+    insta::assert_snapshot!(function(&shown, "root$main"), @r#"
+    fn root$main() -> obj lin {
+      let c.0: tobj = closure "Std.Async.bottom@[Unit]"(&main)
+      let t.1: obj lin = extern Std.Async.root_start(c.0)
+      return t.1
+    }
+    "#);
+    insta::assert_snapshot!(function(&shown, "entry$main"), @r#"
+    fn entry$main(t.0: obj lin) -> unit {
+      let t.1: unit = extern Std.Async.root_result(t.0)
+      return t.1
+    }
+    "#);
+    assert!(shown.contains("\nroot root$main\n"), "{shown}");
+    assert!(!shown.contains("Std.Async.root@"), "{shown}");
+    // 等式に引数のない`main`では、始めの関数が`main`の返す関数値を`bottom`に渡す
+    let point_free = core_text(
+        "import Async (Async)\nimport Async\n\nmain : Unit -> <IO, Async> Unit\nmain = fn () -> println \"p\"\n",
+        Pass::Translate,
+    );
+    insta::assert_snapshot!(function(&point_free, "root$main"), @r#"
+    fn root$main() -> obj lin {
+      let f.0: tobj = call main()
+      let c.1: tobj = closure "Std.Async.bottom@[Unit]"(f.0)
+      let t.2: obj lin = extern Std.Async.root_start(c.1)
+      return t.2
+    }
+    "#);
+}

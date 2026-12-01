@@ -104,6 +104,8 @@ pub fn execute(
 pub struct Loaded {
     machine: u64,
     entry: u32,
+    /// プログラムが始めの関数を持てば、その`CodeBase`での番号。
+    root: Option<u32>,
 }
 
 impl Loaded {
@@ -319,7 +321,7 @@ impl<M: Mode> Machine<M> {
     pub fn load(&mut self, program: &Trusted, linked: &Linked) -> Result<Loaded, CompileError> {
         self.refuse_after_panic();
         let entry = self.code.load(program, linked)?;
-        Ok(self.loaded(entry))
+        Ok(self.loaded(program, entry))
     }
 
     /// コードを持つ`Machine`にプログラムを追記する。コードのない`Machine`では`load`と同じである
@@ -338,15 +340,20 @@ impl<M: Mode> Machine<M> {
         self.refuse_after_panic();
         // SAFETY: 呼ぶ側がP2を約束する
         let entry = unsafe { self.code.extend(program, linked) }?;
-        Ok(self.loaded(entry))
+        Ok(self.loaded(program, entry))
     }
 
-    /// 読み込んだ塊を付け替え、エントリの関数の番号にこの`Machine`の印を付ける。
-    fn loaded(&mut self, entry: u32) -> Loaded {
+    /// 読み込んだ塊を付け替え、エントリの関数と始めの関数の番号にこの`Machine`の印を付ける。始めの関数は名前で引く。
+    /// 読み込みはプログラムのどの関数にも名前で番号を振っている。
+    fn loaded(&mut self, program: &Trusted, entry: u32) -> Loaded {
         self.attach_region();
+        let root = program
+            .root
+            .map(|root| self.code.index.functions[program.function(root).name.as_str()]);
         Loaded {
             machine: self.id,
             entry,
+            root,
         }
     }
 
@@ -361,10 +368,11 @@ impl<M: Mode> Machine<M> {
     /// エントリの関数を`()`で実行する。統計は`Machine`を作ってからの積算で、`peak_stack`だけがこの実行の値である。
     /// 根は手放さず、次の実行に残す。続けられる誤りの後と`exit`が実行を捨てた後は、根から届く物体を新しいヒープに
     /// 写して古いヒープを捨て、元の誤りか`exit`の`Finished`を返す。回復が失敗したら`Unrecovered`を返す。
-    /// ほかの`Machine`が返した`loaded`は、何も実行せずに内部の誤りで断る。壊れた誤り (`is_broken`) の後も`Machine`は
-    /// 使えるが、失敗したrunの物体とほかのworkerのヒープを、落とすまで持つ。後のrunは失敗するか、壊れたdriverで
-    /// 止まったままになるか、検査モードで数とリークの誤りを返しうる。`close`はいつもどおり根を手放す。これは安全の約束
-    /// ではない (docs/spec/vm.mdの「追記」)。
+    /// ほかの`Machine`が返した`loaded`と、runが渡す引数と数の合わない関数のプログラムは、何も実行せずに内部の誤りで
+    /// 断る。始めの関数があれば、先にそれを実行し、同じrunのうちにその結果をエントリの関数に渡す。壊れた誤り
+    /// (`is_broken`) の後も`Machine`は使えるが、失敗したrunの物体とほかのworkerのヒープを、落とすまで持つ。後のrunは
+    /// 失敗するか、壊れたdriverで止まったままになるか、検査モードで数とリークの誤りを返しうる。`close`はいつもどおり
+    /// 根を手放す。これは安全の約束ではない (docs/spec/vm.mdの「追記」)。
     pub fn run(&mut self, loaded: Loaded) -> Result<Finished, RuntimeError> {
         self.run_recovering(loaded, None)
             .map(|(finished, _)| finished)
@@ -413,7 +421,31 @@ impl<M: Mode> Machine<M> {
                 at: None,
             });
         }
-        match self.run_entry(loaded.entry, shown) {
+        // runはエントリに、始めの関数がなければ引数を渡さず、あればその結果を1つ渡す。数の合わない関数を走らせると、
+        // 速いモードは引数のスロットの`()`を物体として読みうるので、どのビルドでも何かを実行する前に断る
+        // (docs/spec/lir.mdの「エンジンの約束」)
+        let arity = |index: u32| self.code.functions[index as usize].arity;
+        let refused = match loaded.root {
+            None if arity(loaded.entry) != 0 => {
+                Some((loaded.entry, "the entry function takes parameters"))
+            }
+            Some(start) if arity(start) != 0 => {
+                Some((start, "the start function takes parameters"))
+            }
+            Some(_) if arity(loaded.entry) != 1 => Some((
+                loaded.entry,
+                "the entry function does not take one parameter",
+            )),
+            _ => None,
+        };
+        if let Some((function, what)) = refused {
+            return Err(RuntimeError::Fault {
+                fault: RunFault::Internal(what),
+                function: self.code.functions[function as usize].name.clone(),
+                at: None,
+            });
+        }
+        match self.run_entry(loaded, shown) {
             Ok(Ran::Done(finished, text)) => Ok((finished, text)),
             // 捨てた run のヒープには片付けていないタスクの物体が残るので、誤りの後と同じく入れ替える。`Scheduler` と
             // 登録表は `run_scheduled` が返るときに捨ててあるので、古いヒープの語を持つものは回復の後に残らない
@@ -483,11 +515,26 @@ impl<M: Mode> Machine<M> {
         }
     }
 
-    fn run_entry(&mut self, entry: u32, shown: Option<usize>) -> Result<Ran, RuntimeError> {
+    fn run_entry(&mut self, loaded: Loaded, shown: Option<usize>) -> Result<Ran, RuntimeError> {
         // 終わりの欄は run ごとに開く (docs/spec/vm.md の「誤り、止めること、終わり」)
         self.ctx.heap().control().begin_run();
         let (code, ctx) = (&self.code, &mut self.ctx);
-        let mut task = Task::new(code, entry, self.max_depth);
+        let entry = loaded.entry;
+        // 始めの関数があれば、runはそれから始め、同じrunのうちにその結果をエントリに渡す
+        // (docs/spec/vm.mdの「追記」)
+        let (first, then) = match loaded.root {
+            None => (entry, None),
+            Some(start) => (
+                start,
+                Some(Then {
+                    entry,
+                    keep_result: shown.is_some(),
+                }),
+            ),
+        };
+        let mut task = Task::new(code, first, self.max_depth);
+        // 始めの関数の結果は根の`Task`で、`Finish`は手放さずにエントリへ残す
+        task.keep_result = then.is_some();
         // 実行の後の誤りは、最後に戻った関数の名前を付ける (docs/spec/vm.md の「誤り、止めること、終わり」)
         let after = |fault: RunFault, task: &Task| {
             code.error(
@@ -569,6 +616,7 @@ impl<M: Mode> Machine<M> {
             doorbell: self.doorbell.clone(),
             signals: std::mem::take(&mut self.signals),
             job_budget: self.job_budget,
+            then,
         };
         let sched = self.sched;
         let outcome = catch_unwind(AssertUnwindSafe(|| match sched {
@@ -867,6 +915,16 @@ struct Start {
     doorbell: Option<Arc<Doorbell>>,
     signals: Vec<VirtualSignal>,
     job_budget: Duration,
+    /// 始めの関数の後に動かすエントリ。
+    then: Option<Then>,
+}
+
+/// 始めの関数が`Finish`に着いた後に、同じrunで動かすエントリ (docs/spec/vm.mdの「追記」)。
+#[derive(Clone, Copy)]
+struct Then {
+    entry: u32,
+    /// エントリの結果を`Finish`が手放さずに残すか。`run_shown`が写すためである。
+    keep_result: bool,
 }
 
 /// run の結果と、合わせた run の後に `Machine` へ戻す driver。
@@ -922,6 +980,7 @@ fn run_scheduled<M: Mode, P: Policy>(
         // 根は REPL のコードだけが作るので、根に触れるコードを読み込んだ `Machine` は worker を作らない。成功した run の
         // 後に根が、落としたほかの worker のヒープを指しうるためである (docs/spec/vm.md の「タスクとスケジュール」)
         roots_free: !code.tables.uses_roots && ctx.roots().len() == 0,
+        then: start.then,
     };
     if !run.separate() {
         let (body, driver) = entry_body(code, ctx, task, policy, start.driver, args, counts);
@@ -1050,6 +1109,7 @@ struct EntryArgs {
     max_depth: usize,
     shared_roots: usize,
     roots_free: bool,
+    then: Option<Then>,
 }
 
 /// worker 0の本体がrunの終わりに残すもの。結果と、joinしたworkerの仕事である。分かれたrunでは`Machine`を
@@ -1159,6 +1219,7 @@ fn entry_body<M: Mode, P: Policy>(
         max_depth,
         shared_roots,
         roots_free,
+        then,
     } = args;
     let driver = match driver.map_or_else(|| run.entry_driver(seed), Ok) {
         Ok(driver) => driver,
@@ -1209,7 +1270,24 @@ fn entry_body<M: Mode, P: Policy>(
                 0 => Workers::Denied,
                 n => Workers::Started(n),
             };
-            let result = vm::run::<ExecWith<M, P>>(code, ctx, task, &mut sched, counts);
+            let mut result = vm::run::<ExecWith<M, P>>(code, ctx, task, &mut sched, counts);
+            // 始めの関数が`Finish`に着いたら、同じrunのうちに、間に命令も安全点も置かずにエントリへ移る。根の`Task`は
+            // `Finish`が残した、VMの持つ参照で、エントリの引数になる。誤りで終わればエントリには行かず、根の`Task`は
+            // ヒープとともに捨てる。始めの関数の`Task`で`exit`すれば、runは終わりの検査を経て、その終了コードで終わる。
+            // この`exit`は`root_start`が返る前のものなので、ハンドルはまだない (docs/spec/vm.mdの「追記」)
+            if let Some(then) = then
+                && result.is_ok()
+                && task.exit.is_none()
+            {
+                let handle = task.get(0);
+                sched.note_depth(task);
+                let mut next = Task::new(code, then.entry, max_depth);
+                next.worker = task.worker;
+                next.keep_result = then.keep_result;
+                next.set(0, handle);
+                *task = next;
+                result = vm::run::<ExecWith<M, P>>(code, ctx, task, &mut sched, counts);
+            }
             // worker 0は、ほかのworkerを止める前に自分の誤りを書く。後で失敗するworkerは欄が埋まっているのを見る。ここから
             // `settle`までは、書いた誤りの`Ok`は穴埋めなので、間で`result`を読まない (docs/spec/vm.mdの「子の誤り」)
             sched.run.record(result)

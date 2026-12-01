@@ -9,6 +9,7 @@ effect Std.Async.Async { await_cell(int) -> enum, reschedule(unit) -> enum, awai
 cfn "Main.publish" symbol "rs_publish" link [] (array, i64) -> i64
 cfn "Main.publish_blocking" symbol "rs_publish" blocking link [] (array, i64) -> i64
 cfn "Main.sub" symbol "rs_sub_i32" blocking link [] (i32, i32) -> i32
+root root$main
 fn Std.Async.start_task(f.0: tobj poly) -> unit {
   let c.1: tobj poly = closure Std.Async.start_task$handle0(f.0)
   let w.3: evv = prim evv_get()
@@ -139,10 +140,13 @@ internal uniform from 0 fn Std.Async.start_task$handle0$await_signal(s.5: tobj, 
 internal uniform from 0 fn Std.Async.start_task$handle0$return(p.0: unit, p.1: unit) -> unit {
   return ()
 }
-fn entry$main() -> unit {
+fn root$main() -> obj lin {
   let t.1: obj lin = extern Std.Async.root_start(&"Std.Async.bottom@[Unit]{0=main}")
-  let t.2: unit = extern Std.Async.root_result(t.1)
-  return t.2
+  return t.1
+}
+fn entry$main(t.0: obj lin) -> unit {
+  let t.1: unit = extern Std.Async.root_result(t.0)
+  return t.1
 }
 yields fn "Std.Async.bottom@[Unit]{0=main}"(p.1: unit) -> unit {
   let t.12: obj = call "Prelude.try_io@#03d00e2d575ca42f"()

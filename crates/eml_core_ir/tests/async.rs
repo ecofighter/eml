@@ -32,16 +32,16 @@ fn held_rows_lower_for_a_lin_instance() {
     );
 }
 
-/// rowに`Async`を持つ`main`のエントリの関数は、`main`の値を`Std.Async.root`に渡す。rowに`Async`を持たない`main`の
-/// プログラムには、`Std.Async`を読み込んでいても`root`のinstanceがない (docs/spec/core-ir.md の「変換の規則」)。
+/// rowに`Async`を持つ`main`のエントリの関数は、始めの関数が返した根の`Task`を受けて結果を取る。rowに`Async`を持たない
+/// `main`のプログラムには、`Std.Async`を読み込んでいても`root`のinstanceがない (docs/spec/core-ir.mdの「変換の規則」)。
 #[test]
-fn an_async_main_is_wrapped_in_root() {
+fn the_entry_of_an_async_main_takes_the_root_task() {
     let text = "import Async (Async)\nimport Async\n\nmain : Unit -> <IO, Async> Unit\nmain () = Async.spawn (fn () -> println \"child\")\n";
     let shown = core_text(text, Pass::Translate);
     insta::assert_snapshot!(function(&shown, "entry$main"), @r#"
-    fn entry$main() -> unit {
-      let t.0: unit = call "Std.Async.root@[Unit]"(&main)
-      return t.0
+    fn entry$main(t.0: obj lin) -> unit {
+      let t.1: unit = extern Std.Async.root_result(t.0)
+      return t.1
     }
     "#);
     let plain = core_text(

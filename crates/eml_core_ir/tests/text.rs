@@ -773,3 +773,25 @@ b1(borrowed y.1: obj):
     assert_eq!(label.line, 3);
     assert!(label.message.contains("borrowed"), "{label}");
 }
+
+/// `root`の行は始めの関数を名前で指す。エントリは名前で決まるので書かない (docs/spec/lir.mdの「LIR の命令」)。
+/// 行がなければ`root`はない。
+#[test]
+fn a_root_round_trips() {
+    let program = round_trip(
+        "\
+root start
+fn start() -> obj lin {
+  let s.0: obj lin = const \"t\"
+  return s.0
+}
+fn entry$main(t.0: obj lin) -> obj lin {
+  return t.0
+}
+",
+    );
+    assert_eq!(program.root, Some(eml_lir::FnIdx(0)));
+    assert_eq!(program.entry, eml_lir::FnIdx(1));
+    let program = round_trip("fn f() -> unit {\n  return ()\n}\n");
+    assert_eq!(program.root, None);
+}

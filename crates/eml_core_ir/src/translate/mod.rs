@@ -34,7 +34,9 @@ use expr::{ExternTarget, extern_target};
 use instances::{InstanceKind, Part, Target, wrapper_name};
 use names::NameTable;
 use pattern::{Known, MatchCtx, Occ, Scrutinee, destructures};
-use program::{EntryAfter, ProgramBuilder, ShowTarget, Shown, effect_table, recursive_types};
+use program::{
+    EntryAfter, EntryCall, ProgramBuilder, ShowTarget, Shown, effect_table, recursive_types,
+};
 use types::{StructTypes, mark, split_arrows};
 
 // extern の表の行と std の宣言を照らし合わせる結合テスト (tests/externs.rs) が、translate の箱の位置の Repr の規則で型の Repr を決める。
@@ -433,15 +435,33 @@ pub(crate) fn translate(
         .expect("every body is type-checked")
         .first_arrow_yield;
     let after = entry_after(hir, typed, entry, &instances, &indices);
+    let target = indices[instances.entry.0];
+    // `main`の包みは根の待つ所で2つに分かれる。始めの関数が根のタスクを始めて`Task`を返し、エンジンがそれをエントリに
+    // 渡す。REPLの入力のエントリは1つのまま`Std.Async.root`を呼ぶ (docs/spec/core-ir.mdの「変換の規則」)
+    let (call, root) = match (instances.root, hir[entry].kind) {
+        (None, _) => (EntryCall::Unit, None),
+        (Some(root), FunctionKind::Input(_)) => (EntryCall::Root(indices[root.0]), None),
+        (Some(bottom), _) => {
+            let start = builder.start(
+                hir,
+                store,
+                target,
+                entry,
+                entry_instance.signature,
+                indices[bottom.0],
+            );
+            (EntryCall::Task, Some(start))
+        }
+    };
     let entry_fn = builder.entry(
         hir,
         store,
-        indices[instances.entry.0],
+        target,
         entry,
         entry_instance.signature,
         instances::resolve(first_arrow, &entry_instance.bits),
         after,
-        instances.root.map(|root| indices[root.0]),
+        call,
     );
     Program {
         functions: builder
@@ -450,6 +470,7 @@ pub(crate) fn translate(
             .map(|function| function.expect("every reserved function is lowered"))
             .collect(),
         entry: entry_fn,
+        root,
         strings: builder.strings.values,
         layouts: builder.layouts,
         structs: builder.structs,

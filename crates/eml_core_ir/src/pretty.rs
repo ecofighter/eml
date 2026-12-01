@@ -49,6 +49,7 @@ impl<'p> Printer<'p> {
     fn program(&self) -> String {
         let mut out = String::new();
         self.writer.declarations(&mut out);
+        self.writer.root(self.program.root, &mut out);
         for function in &self.program.functions {
             self.function(function, &mut out);
         }

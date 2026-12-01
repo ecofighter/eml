@@ -700,11 +700,12 @@ impl ProgramBuilder {
         Atom::Var(builder.bind(pair, Rhs::Con { ctor, args: fields }))
     }
 
-    /// エントリの関数を `()` で呼ぶ関数を作る。名前は `entry$` にエントリの関数の名前を続ける。等式に引数のない
-    /// `main = fn () -> ...` は関数値を返すので、返った値に `()` を適用する (docs/spec/core-ir.md)。`yields` は、エントリの
-    /// 関数の宣言の型の最初の矢印が yield しうるかで、作る関数とその `apply` の印にする。`after` は、REPL の入力の
-    /// 結果を根に置くか、値を書いた文字列を返すかである。入力の関数は普通の関数のまま `T` を返し、入力ごとの扱いはここに置く。
-    /// `root`は、エントリが根のタスクとして動くときに呼ぶ`Std.Async.root`のinstanceで、エントリの関数の値をそれに渡す。
+    /// エントリの関数を`()`で呼ぶ関数を作る。名前は`entry$`にエントリの関数の名前を続ける。等式に引数のない
+    /// `main = fn () -> ...`は関数値を返すので、返った値に`()`を適用する (docs/spec/core-ir.md)。`yields`は、エントリの
+    /// 関数の宣言の型の最初の矢印がyieldしうるかで、作る関数とその`apply`の印にする。`after`は、REPLの入力の
+    /// 結果を根に置くか、値を書いた文字列を返すかである。入力の関数は普通の関数のまま`T`を返し、入力ごとの扱いはここに置く。
+    /// `call`は、エントリの関数の値を`()`で呼ぶか、`Std.Async.root`に渡すか、始めの関数が返した根の`Task`から
+    /// 結果を取るかである。
     #[expect(clippy::too_many_arguments, reason = "the parts of one entry function")]
     pub(super) fn entry(
         &mut self,
@@ -715,9 +716,9 @@ impl ProgramBuilder {
         target_type: TypeId,
         yields: bool,
         after: EntryAfter,
-        root: Option<FnIdx>,
+        call: EntryCall,
     ) -> FnIdx {
-        let function = self.reserve(0);
+        let function = self.reserve(usize::from(matches!(call, EntryCall::Task)));
         let name = format!(
             "entry${}",
             core_name(hir, target_id.module, &hir[target_id].name)
@@ -725,37 +726,37 @@ impl ProgramBuilder {
         // どちらの形でも、エントリの関数の型は `Unit -> ...` である
         let (_, result_type) = split_arrows(types, target_type, 1);
         let mut builder = FnBuilder::new();
-        let unit = vec![Atom::Unit];
-        let point_free = (self.arity(target) == 0).then(|| {
-            let info = self.var_info("f", hir, types, target_type);
-            let value = builder.var(info);
-            builder.emit(Stmt::Let {
-                var: value,
-                rhs: Rhs::call(Call::Direct(target, Vec::new())),
-            });
-            Atom::Var(value)
-        });
-        // 根のタスクとして動くエントリは、エントリの関数の値を`root`に渡す。`root`のrowはyieldするラベルを持たないので、
-        // エントリの関数はyieldしない (docs/spec/core-ir.md の「変換の規則」)
-        let yields = yields && root.is_none();
-        let call = match (root, point_free) {
-            (Some(root), point_free) => {
-                Call::Direct(root, vec![point_free.unwrap_or(Atom::Fn(target))])
+        // 根のタスクとして動くエントリは、エントリの関数の値を`root`に渡すか、根の`Task`から結果を取る。どちらの行も
+        // yieldするラベルを持たないので、エントリの関数はyieldしない (docs/spec/core-ir.mdの「変換の規則」)
+        let yields = yields && matches!(call, EntryCall::Unit);
+        let rhs = match call {
+            EntryCall::Task => {
+                let (repr, mark) = self.task_repr();
+                let task = builder.param(VarInfo::new("t", repr, mark));
+                Rhs::Extern {
+                    ext: Extern::AsyncRootResult.into(),
+                    args: vec![Atom::Var(task)],
+                    at: None,
+                }
             }
-            (None, Some(callee)) => Call::Apply {
-                callee,
-                args: unit,
-                yields,
-                prompt: None,
-            },
-            (None, None) => Call::Direct(target, unit),
+            EntryCall::Unit | EntryCall::Root(_) => {
+                let value = self.main_value(&mut builder, hir, types, target, target_type);
+                let call = match (call, value) {
+                    (EntryCall::Root(root), (value, _)) => Call::Direct(root, vec![value]),
+                    (_, (Atom::Fn(_), _)) => Call::Direct(target, vec![Atom::Unit]),
+                    (_, (callee, _)) => Call::Apply {
+                        callee,
+                        args: vec![Atom::Unit],
+                        yields,
+                        prompt: None,
+                    },
+                };
+                Rhs::call(call)
+            }
         };
         let info = self.var_info("t", hir, types, result_type);
         let result = builder.var(info);
-        builder.emit(Stmt::Let {
-            var: result,
-            rhs: Rhs::call(call),
-        });
+        builder.emit(Stmt::Let { var: result, rhs });
         let value = Atom::Var(result);
         let (returned, ret, ret_mark) = match after {
             // エントリの `ret` は値1つにする。構造体なら `obj` にし、box の挿入が箱に入れる
@@ -788,6 +789,76 @@ impl ProgramBuilder {
         let core = builder.finish(name, false, yields, ret, ret_mark);
         self.finish(function, core);
         function
+    }
+
+    /// 始めの関数`root$<名前>`を作る。エントリの関数の値を`Std.Async.bottom@[T]`の閉包に包んで`root_start`に渡し、
+    /// 返った根の`Task`を返す。`root_start`が根のスコープの閉じるのを待つ。エントリはその`Task`を受けて結果を取る
+    /// (docs/spec/core-ir.mdの「変換の規則」)。
+    pub(super) fn start(
+        &mut self,
+        hir: &HirProgram,
+        types: &TypeStore,
+        target: FnIdx,
+        target_id: FunctionId,
+        target_type: TypeId,
+        bottom: FnIdx,
+    ) -> FnIdx {
+        let function = self.reserve(0);
+        let name = format!(
+            "root${}",
+            core_name(hir, target_id.module, &hir[target_id].name)
+        );
+        let mut builder = FnBuilder::new();
+        let (value, mark) = self.main_value(&mut builder, hir, types, target, target_type);
+        let closure = builder.bind(
+            VarInfo::new("c", Repr::TObj, mark),
+            Rhs::MakeClosure(bottom, vec![value]),
+        );
+        let (repr, mark) = self.task_repr();
+        let task = builder.bind(
+            VarInfo::new("t", repr, mark),
+            Rhs::Extern {
+                ext: Extern::AsyncRootStart.into(),
+                args: vec![Atom::Var(closure)],
+                at: None,
+            },
+        );
+        builder.terminate(Term::Return(Atom::Var(task)));
+        // 始めの関数もエンジンが外から呼ぶので、内部の関数でない
+        let core = builder.finish(name, false, false, repr, mark);
+        self.finish(function, core);
+        function
+    }
+
+    /// エントリの関数の値と印。等式に引数のない`main`は、呼んで関数値を得る。
+    fn main_value(
+        &mut self,
+        builder: &mut FnBuilder,
+        hir: &HirProgram,
+        types: &TypeStore,
+        target: FnIdx,
+        target_type: TypeId,
+    ) -> (Atom, Mark) {
+        if self.arity(target) != 0 {
+            return (Atom::Fn(target), Mark::Unr);
+        }
+        let info = self.var_info("f", hir, types, target_type);
+        let mark = info.mark;
+        let value = builder.var(info);
+        builder.emit(Stmt::Let {
+            var: value,
+            rhs: Rhs::call(Call::Direct(target, Vec::new())),
+        });
+        (Atom::Var(value), mark)
+    }
+
+    /// 根の`Task`のReprと印。`root_start`の結果の型で、`root_result`の引数の型である。
+    fn task_repr(&self) -> (Repr, Mark) {
+        let row = self.row(Extern::AsyncRootStart.into());
+        let OpRet::Repr(repr) = row.ret else {
+            unreachable!("`root_start` returns a task");
+        };
+        (repr, row.ret_mark)
     }
 
     /// 表示関数 `display$N$0` で `value` を書き、書いた文字列を返す。予算は値全体の上限 (`BUDGET`) から、段と優先度は
@@ -840,6 +911,17 @@ impl ProgramBuilder {
         };
         builder.bind_string(rhs)
     }
+}
+
+/// エントリの関数が、エントリの関数の値をどう使うか (docs/spec/core-ir.mdの「変換の規則」)。
+#[derive(Clone, Copy)]
+pub(super) enum EntryCall {
+    /// `()`で呼ぶ。
+    Unit,
+    /// REPLの入力の関数の値を、この`Std.Async.root@[T]`に渡す。
+    Root(FnIdx),
+    /// 始めの関数が返した根の`Task`を引数に受け、`root_result`で結果を取る。
+    Task,
 }
 
 /// エントリの関数が、エントリの関数の結果をどう扱うか

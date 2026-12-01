@@ -393,6 +393,7 @@ pub struct EvidenceParts {
 /// 関数の並びのほかに、読み終えたプログラムが持つ表。
 pub struct Tables {
     pub entry: FnIdx,
+    pub root: Option<FnIdx>,
     pub strings: Vec<String>,
     pub layouts: Vec<Layout>,
     pub structs: Structs,
@@ -413,6 +414,8 @@ pub struct Reader<'t> {
     effects: Vec<EffectInfo>,
     effect_ids: FxHashMap<String, u32>,
     functions: FxHashMap<String, FnIdx>,
+    /// `root`の行が指す始めの関数。
+    root: Option<FnIdx>,
     strings: Vec<String>,
     string_ids: FxHashMap<String, u32>,
     files: Vec<String>,
@@ -432,6 +435,7 @@ impl<'t> Reader<'t> {
             effects: Vec::new(),
             effect_ids: FxHashMap::default(),
             functions: FxHashMap::default(),
+            root: None,
             strings: Vec::new(),
             string_ids: FxHashMap::default(),
             files: Vec::new(),
@@ -441,7 +445,7 @@ impl<'t> Reader<'t> {
         }
     }
 
-    /// 関数の前の、配置、エフェクト、C のハンドルの型と C の関数の宣言。続けて関数の名前に番号を振る。
+    /// 関数の前の、配置、エフェクト、Cのハンドルの型とCの関数の宣言と、`root`の行。続けて関数の名前に番号を振る。
     pub fn declarations(&mut self) -> Result<(), ParseError> {
         while self.at_word("layout") {
             self.layout()?;
@@ -455,7 +459,18 @@ impl<'t> Reader<'t> {
         while self.at_word("cfn") {
             self.c_function()?;
         }
-        self.declare_functions()
+        let root = if self.at_word("root") {
+            let line = self.expect_word("root")?;
+            Some((self.name()?, line))
+        } else {
+            None
+        };
+        self.declare_functions()?;
+        // `root`の行は関数より前にあるので、名前は関数に番号を振ってから引く
+        if let Some((name, line)) = root {
+            self.root = Some(self.resolve_function(&name, line)?);
+        }
+        Ok(())
     }
 
     pub fn at_end(&self) -> bool {
@@ -475,6 +490,7 @@ impl<'t> Reader<'t> {
             .unwrap_or(FnIdx(0));
         Ok(Tables {
             entry,
+            root: self.root,
             strings: self.strings,
             layouts: self.layouts,
             structs: self.structs,
@@ -1873,6 +1889,18 @@ impl<'p> Writer<'p> {
                 if function.blocking { " blocking" } else { "" },
                 c_links_text(&function.links),
                 params.join(", ")
+            )
+            .unwrap();
+        }
+    }
+
+    /// 始めの関数を指す`root`の行。エントリは名前で決まるので書かない (`Reader::finish`)。
+    pub fn root(&self, root: Option<FnIdx>, out: &mut String) {
+        if let Some(root) = root {
+            writeln!(
+                out,
+                "root {}",
+                function_name(self.functions[root.0 as usize])
             )
             .unwrap();
         }

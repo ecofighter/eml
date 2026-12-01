@@ -7,6 +7,7 @@ pub fn to_lir(program: Program) -> eml_lir::Program {
     let Program {
         functions,
         entry,
+        root,
         strings,
         layouts,
         structs,
@@ -18,6 +19,7 @@ pub fn to_lir(program: Program) -> eml_lir::Program {
     eml_lir::Program {
         functions: functions.into_iter().map(function).collect(),
         entry,
+        root,
         strings,
         layouts,
         structs,

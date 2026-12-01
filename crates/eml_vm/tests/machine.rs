@@ -1365,3 +1365,214 @@ main () = body ()
 ",
     );
 }
+
+/// `root`のないプログラムのエントリが引数を取れば、`run`はどちらのモードでも何も実行せずにネイティブのコードと同じ文言の
+/// 内部の誤りで断り、`Machine`はその後も使える。引数は貸された`obj`で、本体はそれを読まない。断りがなければ`()`の入った
+/// 引数を読まずに`println`を実行するので、誤りがなくなり出力が残る (docs/spec/lir.mdの「エンジンの約束」)。
+#[test]
+fn an_entry_with_parameters_is_refused_without_a_root() {
+    let text = format!(
+        "\
+fn main(borrowed s.0: obj) -> unit {{
+  let t.1: obj = const \"ran\"
+  tail call say(t.1)
+}}
+{SAY}"
+    );
+    let program = trusted(&text);
+    assert_eq!(program.root, None);
+    refused(&program, "the entry function takes parameters");
+}
+
+/// `root`を持つプログラムでは、引数を取る始めの関数と、引数がちょうど1つでないエントリを、`run`がどちらのモードでも
+/// 何も実行せずに断る。verifierも拒むので`Trusted::unverified`で包む。始めの2つのエントリの`t.0`は所有する値で、
+/// 本体が`decref`する。残りの引数 (始めの関数の`n.0`とエントリの`u.1`) は貸された値で、本体は読まない。3つ目の
+/// エントリは引数を取らず、ただ1つの変数を書いてから読む (docs/spec/lir.mdの「エンジンの約束」)。
+#[test]
+fn a_root_with_other_arities_is_refused() {
+    let start_takes_one = format!(
+        "\
+root start
+fn start(borrowed n.0: int) -> obj {{
+  let s.1: obj = const \"start\"
+  let u.2: unit = call say(s.1)
+  let t.3: obj = const \"handle\"
+  return t.3
+}}
+fn entry$main(t.0: obj) -> unit {{
+  decref t.0
+  let s.1: obj = const \"entry\"
+  tail call say(s.1)
+}}
+{SAY}"
+    );
+    refused(
+        &unverified(&start_takes_one),
+        "the start function takes parameters",
+    );
+    let entry_takes_two = format!(
+        "\
+root start
+fn start() -> obj {{
+  let s.0: obj = const \"start\"
+  let u.1: unit = call say(s.0)
+  let t.2: obj = const \"handle\"
+  return t.2
+}}
+fn entry$main(t.0: obj, borrowed u.1: obj) -> unit {{
+  decref t.0
+  let s.2: obj = const \"entry\"
+  tail call say(s.2)
+}}
+{SAY}"
+    );
+    refused(
+        &unverified(&entry_takes_two),
+        "the entry function does not take one parameter",
+    );
+    let entry_takes_none = format!(
+        "\
+root start
+fn start() -> obj {{
+  let s.0: obj = const \"start\"
+  let u.1: unit = call say(s.0)
+  let t.2: obj = const \"handle\"
+  return t.2
+}}
+fn entry$main() -> unit {{
+  let s.0: obj = const \"entry\"
+  tail call say(s.0)
+}}
+{SAY}"
+    );
+    refused(
+        &unverified(&entry_takes_none),
+        "the entry function does not take one parameter",
+    );
+}
+
+/// 始めの関数が`exit`すれば、runはその終了コードで終わり、エントリへは移らない。`exit`の後の底のスロットには根の`Task`
+/// でなく`()`が入っている。エントリは引数を`decref`して出力するだけで、`decref`は即値も受け付けるので、エントリへ
+/// 移ったrunは出力を残す (docs/spec/vm.mdの「追記」)。
+#[test]
+fn an_exit_in_the_start_function_skips_the_entry() {
+    let text = format!(
+        "\
+root start
+fn start() -> obj {{
+  let s.0: obj = const \"start\"
+  let u.1: unit = call say(s.0)
+  let x.2: tobj = extern Prelude.exit(3)
+  decref x.2
+  let t.3: obj = const \"handle\"
+  return t.3
+}}
+fn entry$main(t.0: obj) -> unit {{
+  decref t.0
+  let s.1: obj = const \"entry\"
+  tail call say(s.1)
+}}
+{SAY}"
+    );
+    let program = trusted(&text);
+    for debug_heap in [true, false] {
+        let (host, out) = capture_host(Default::default());
+        let config = RunConfig::default().with_debug_heap(debug_heap);
+        let mut machine = AnyMachine::new(&config, host);
+        let loaded = machine
+            .load(&program, &eml_vm::Linked::default())
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        let finished = machine
+            .run(loaded)
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(finished.exit, Some(3));
+        machine.close().unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(out.contents(), "start\n");
+    }
+}
+
+/// `program`を両方のモードで読み込み、`run`が何も実行せずに`message`の内部の誤りで断り、その後の`run`が動くことを
+/// 確かめる。
+fn refused(program: &eml_lir::Trusted, message: &str) {
+    for debug_heap in [true, false] {
+        let (host, out) = capture_host(Default::default());
+        let config = RunConfig::default().with_debug_heap(debug_heap);
+        let mut machine = AnyMachine::new(&config, host);
+        let loaded = machine
+            .load(program, &eml_vm::Linked::default())
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        let error = machine.run(loaded).unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                RuntimeError::Fault {
+                    fault: RunFault::Internal(what),
+                    ..
+                } if *what == message
+            ),
+            "{error:?}"
+        );
+        assert_eq!(out.contents(), "");
+        let again = format!(
+            "\
+fn again() -> unit {{
+  let s.0: obj = const \"again\"
+  tail call say(s.0)
+}}
+{SAY}"
+        );
+        // SAFETY: P2: 前に読み込んだプログラムと名前が同じ関数`say`は同じコードである。debugのビルドは比べて確かめる
+        let loaded = unsafe { machine.extend(&trusted(&again), &eml_vm::Linked::default()) }
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        machine
+            .run(loaded)
+            .unwrap_or_else(|error| panic!("{error}"));
+        machine.close().unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(out.contents(), "again\n");
+    }
+}
+
+/// 始めの関数の`Task`のスタックも`peak_stack`に数える。runはエントリへ移る前に、始めの関数の`Task`が使った語の数を
+/// 覚える (docs/spec/vm.mdの「`RunStats`」)。
+#[test]
+fn the_peak_stack_counts_the_start_function() {
+    let peak = |n: u32| {
+        let text = format!(
+            "\
+layout Bool {{ False, True }}
+root start
+fn start() -> obj {{
+  let u.0: unit = call depth({n})
+  let t.1: obj = const \"handle\"
+  return t.1
+}}
+fn depth(n.0: int) -> unit {{
+  let d.1: enum = extern \"Prelude.Eq Int.==\"(n.0, 0)
+  switch d.1 Bool {{ #0 -> b1, #1 -> b2 }}
+b1:
+  let m.2: int = extern \"Prelude.Num Int.-\"(n.0, 1)
+  let u.3: unit = call depth(m.2)
+  return u.3
+b2:
+  return ()
+}}
+fn entry$main(t.0: obj) -> unit {{
+  decref t.0
+  return ()
+}}
+"
+        );
+        let (host, _) = capture_host(Default::default());
+        // `peak_stack`は検査モードだけが数える
+        let mut machine = Machine::<Checked>::new(RunConfig::default().control, host);
+        let loaded = machine
+            .load(&trusted(&text), &eml_vm::Linked::default())
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        let finished = machine
+            .run(loaded)
+            .unwrap_or_else(|error| panic!("{error}"));
+        machine.close().unwrap_or_else(|error| panic!("{error}"));
+        finished.stats.peak_stack
+    };
+    assert!(peak(50) >= peak(0) + 50, "{} {}", peak(50), peak(0));
+}

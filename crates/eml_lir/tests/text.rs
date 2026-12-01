@@ -2124,3 +2124,30 @@ fn a_borrowed_without_a_binder_is_an_error() {
     let error = parse_error("fn f(borrowed) -> int {\n  return 0\n}\n");
     assert_eq!(error.line, 1);
 }
+
+/// `root`の行は始めの関数を名前で指す。エントリは名前で決まるので書かない (docs/spec/lir.mdの「LIR の命令」)。
+/// 行がなければ`root`はない。
+#[test]
+fn a_root_round_trips() {
+    let program = round_trip(
+        "\
+layout Prelude.Bool { False, True }
+root root$main
+fn root$main() -> obj {
+  let s.0: obj = const \"t\"
+  return s.0
+}
+fn entry$main(t.0: obj) -> unit {
+  decref t.0
+  return ()
+}
+",
+    );
+    assert_eq!(program.root, Some(FnIdx(0)));
+    assert_eq!(program.entry, FnIdx(1));
+    let program = round_trip("fn f() -> unit {\n  return ()\n}\n");
+    assert_eq!(program.root, None);
+    let error = parse_error("root g\nfn f() -> unit {\n  return ()\n}\n");
+    assert_eq!(error.line, 1);
+    assert_eq!(error.message, "unknown function `g`");
+}

@@ -30,7 +30,7 @@
 - `perform`、`handle`、`resume`、呼び出しの`mask`はtranslateだけが出し、evidence passing (EP) が基本操作と`evidence`と節の呼び出しに置き換える (下の「evidence passing」)。`clause`、`evidence`と、REPLの根の2つ (`root_get`、`root_set`) と`var`の節の空の配列 (`empty_mut_array`) を除く`prim`はEPだけが出す
 - LIR との違いは、RC の命令 (`dup`、`decref`、`release`)、`box` と `unbox`、末尾呼び出し `tail` を持たないことと、エフェクトの命令と `mask` を持つことである。RC の命令などは LIR のパスだけが入れる
 - `par` (`Call::Par`) はLIRと同じ命令で、テキストの形も同じである ([LIR](lir.md) の「LIRの命令」)。`call`、`apply`、`resume`と同じく`mask`を持てる (`mask [State] par (,) #0(f.1, g.2)`)。EPは`mask`のある`par`をほかの呼び出しと同じく包み、`mask`のない`par`はそのまま残す。子は値を返すか、`try_panic`が捕まえた`Panic`を返すだけで、`par`は継続を作らない。そのため`par`はyieldの地点にならない。最適化も、`par`をhandlerに触れない文として扱う (下の「handlerへの特殊化」)。その場で動く節の本体に`par`があれば、ほかの呼び出しと同じくunderの形にする (下の「`perform`と節の3つの形」)
-- 関数は、名前、内部の関数かどうかの印 (`internal`。[LIR](lir.md) の「関数の ABI」)、一様な位置の始まり (`split`。[LIR](lir.md) の「関数の ABI」)、yield しうるかの印 (`yields`。下の「`yields` の印」)、エントリの関数の印 (`clause`。[LIR](lir.md) の「エントリの関数の印」)、変数の表、`ret` と `ret_mark`、ブロックの列を持つ。プログラムは、関数、エントリ、文字列の表、配置の表、構造体の形の表、エフェクトの表、ファイルの表、C の関数の表、C のハンドルの型の表を持つ。extern の行は、`extern` 命令が持つ `ExternRef` と、プログラムの C の関数の表から引く (`Program::row`)。どちらも LIR と同じ欄で、LIR への変換がそのまま写す (下の「Core IR から LIR への変換」)
+- 関数は、名前、内部の関数かどうかの印 (`internal`。[LIR](lir.md)の「関数の ABI」)、一様な位置の始まり (`split`。[LIR](lir.md)の「関数の ABI」)、yieldしうるかの印 (`yields`。下の「`yields` の印」)、エントリの関数の印 (`clause`。[LIR](lir.md)の「エントリの関数の印」)、変数の表、`ret`と`ret_mark`、ブロックの列を持つ。プログラムは、関数、エントリ、始めの関数 (`root`。ないこともある。下の「変換の規則」)、文字列の表、配置の表、構造体の形の表、エフェクトの表、ファイルの表、Cの関数の表、Cのハンドルの型の表を持つ。externの行は、`extern`命令が持つ`ExternRef`と、プログラムのCの関数の表から引く (`Program::row`)。どちらもLIRと同じ欄で、LIRへの変換がそのまま写す (下の「Core IR から LIR への変換」)
 - ブロックの列の意味 (アトム、`con`、`jump`、`switch`、`unpack`、フィールドの束縛、消費と読む) は、LIR と同じである ([LIR](lir.md) の「ブロックの列」)。RC の命令、`box`、`unbox`、`tail` の項目は Core IR に当たらない。エフェクトの命令の引数は、ほかの呼び出しの引数と同じく消費である
 - Core IR は、[LIR](lir.md) の「構造の規則」のうち印のない部分に従う。R1〜R5、R6 の支配の半分、R7 と R8 のうち境界の検査でない部分である。下の「verifier」の引き継ぐ検査も受ける。境界の検査に従わないのは、translate と EP の出力が、box の挿入より前には境界に合わないためである
 - 値の表現、データの配置、構造体の形、位置の規則、関数の ABI、末尾の位置の呼び出しの定義は、LIR と同じである ([LIR](lir.md))。この文書は、translate がそれをどう決めるかを書く (下の「型の Repr」、「構造体にする型」、「translate の配置」)
@@ -324,7 +324,7 @@ Perceus は、`unr` でない変数に `decref` を置く所がある。V1 と�
   - 一様な位置の型引数は `Flexible` なので、大きくなる成分を通る型の大きさは有界になる。大きくなる成分の外の位置に流れ込む型も、有界な型と `Flexible` から作られるので有界である。そのため、instance を集める手順は止まる。instance の総数に上限は置かない ([実装の現在地](../implementation/status.md) の「コンパイルの時間と深さ」)
   - エントリの関数の鍵は、型変数を持たなければ空の列、持てばすべて `Flexible` である。その Kind は、一様な位置と同じく `uniform_kind` が決める。エントリは `main` とは限らず、変換の呼び出し側が選ぶ
   - ランタイムが名前で呼ぶ関数 (`Std.Async.start_task` と `Std.Async.resume_task`。[標準ライブラリ](stdlib.md) の「`Std.Async`」) も根にする。eml のコードは呼ばないので、エントリから届かないためである。そのモジュールを読み込んでいるときだけ、`モジュール名.関数名` で引ける関数を、型引数も row のビットも空の instance にする。どれも単相なので、名前は元の名前のままである
-  - エントリの宣言の型の最初の矢印のrowにラベル`Std.Async.Async`があれば、エントリの結果の型での`Std.Async.root`のinstance (`Std.Async.root@[T]`。rowのビットは空) も根にする。エントリの関数が呼び、emlのコードは呼ばないためである
+  - エントリの宣言の型の最初の矢印のrowにラベル`Std.Async.Async`があれば、エントリの結果の型での`Std.Async.bottom`のinstance (`Std.Async.bottom@[T]`。rowのビットは空) も根にする。始めの関数がそれでエントリの値を包み、emlのコードは呼ばないためである。REPLの入力のエントリでは、代わりに`Std.Async.root`のinstance (`Std.Async.root@[T]`) を根にし、エントリの関数がそれを呼ぶ
   - instance は、エントリの instance から始めて、見つけた順に処理する (FIFO)。各 instance の本体では、関数への参照を HIR の式の ID の順にたどり、まだない鍵を列の後ろに足す。すべて集めてから、instance を HIR の関数の順に並べ、同じ関数の instance は見つけた順に並べて、その順に関数の番号を振る。`TypeId` の値の順には並べない。後の段階が `TypeId` の値に意味を持たせないためである。型変数を持たない関数だけのプログラムでは、関数の並びは HIR の関数の順になる
   - 型変数を持つ関数の instance の名前は、元の名前 (モジュールの修飾を含む) に `@[型引数, …]` を付けた形である (`map@[Int, String]`、`Prelude.>>@[Int, Int, Int]`、`length@[List Int]`)。一様な位置の型引数 (`Flexible`) は `_` と書く (`depth@[_]`)。矢印の線形性は、`Lin` を `once a -> b`、`Poly` を `poly a -> b`、`Unr` を `a -> b` と書く ([型と Kind](types.md) の「Kind の書き出し」)。線形性だけが違う具体化は、別の instance として別の名前になる (`id@[once Int -> Int]` と `id@[Int -> Int]`)。一様な位置と操作ごとの型変数も Kind を書く (`_:poly`、`a:lin`。`Unr` は書かない)。Kind だけが違う鍵の名前を重ねないためである。名前は型引数だけで決まり、ほかの instance の有無や見つけた順によらない。REPL の追記が、名前が同じ関数はいつも同じコードになることに頼るためである ([VM](vm.md) の「追記」)
   - 型引数の型とクラスの名前は、名前のための表 (`NameTable`) で書く。診断の表示名は名前が重なるときだけ修飾するので、ほかのモジュールや後の入力が同じ名前を定義すると表示が変わり、名前が型引数だけで決まらなくなるためである。表は、Prelude の型とクラスを修飾しない (`Int`、`Show`)。Prelude は固定なので、修飾しなくても重なりは入力で変わらない。エントリのモジュールと REPL のセッションの型とクラスは中段の名前 (下の「REPL の入力」) で書き、Prelude の型かクラスと同じ名前のものは `Main.` で修飾する (`Main.Bool`)。ほかのモジュールの型とクラスは、モジュール名で修飾する (`Std.FileIn.FileIn`)
@@ -334,7 +334,7 @@ Perceus は、`unr` でない変数に `decref` を置く所がある。V1 と�
   - データの配置は、instance によらずスキームから作る。データの配置まで型ごとに分けると、一様な位置を通るコードと配置が食い違うためである (上の「translate の配置」)。`$op$`、`$con$`、`$cont$`、`$cont$state` は、参照か `k` の型ごとの instance である (`$op$read@[Int]`、`$cont$state@[Int, Int, Int]`)。型変数のないスキームでは名前に型引数を書かない
 - テキストの形 ([テスト戦略](../implementation/testing.md) の「Core IR のテキストの形」) は関数とエフェクトを名前で引くので、モジュールをまたいで名前が重なってはいけない。エントリ以外のモジュールでは、関数、操作を包む関数、コンストラクタを包む関数、エフェクトの表の名前に `モジュール名.` を付ける (`Report.Csv.parse`、`$con$Report.Csv.Row`)。標準ライブラリのモジュールもこの規則に含め、正式な名前を使う (`Prelude.not`、ラムダは `Prelude.>>$lambda0`)。エントリのモジュールの名前には付けない (`parse`、`$op$get`)。extern の呼び出し (`extern <正式な名前>(…)`) は、正式な名前をそのまま使う (`extern Std.FileIn.open`)。
 - 持ち上げた関数の番号 (`$lambdaN`、`$handleN`、`$externN` の N) は、外側の関数の本体の中で、HIR の式の ID の順に振る。変換の順に依らないようにするためである。ローカル関数の定義のラムダは `$lambdaN` の番号を使わない。
-- 変換は、`main`を`()`で呼ぶエントリの関数を作る。等式に引数のない`main`は関数値を返すので、エントリの関数が返った値に`()`を適用する。エントリの宣言の型の最初の矢印のrowに`Async`があれば、エントリの関数はエントリを`()`で呼ばず、エントリの値 (等式に引数のない`main`では、それが返す関数値) を`Std.Async.root@[T]`に渡し、`root`がそれをrunの根のタスクとして動かす ([標準ライブラリ](stdlib.md)の「`Std.Async`」)。エントリの関数が結果をどう扱うかは、どちらの形でも同じである。
+- 変換は、`main`を`()`で呼ぶエントリの関数を作る。等式に引数のない`main`は関数値を返すので、エントリの関数が返った値に`()`を適用する。エントリの宣言の型の最初の矢印のrowに`Async`があれば、この包みを根を待つ所で2つの関数に分ける。始めの関数`root$<名前>`は引数を取らず、エントリの値 (等式に引数のない`main`では、それが返す関数値) を`Std.Async.bottom@[T]`の閉包に包んで`root_start`に渡し、`root_start`が返す根の`Task`を返す (`root$main () = root_start (bottom main)`)。`Program.root`がこの関数を指す。エントリの関数`entry$<名前>`はその`Task`を1つの引数に受け、`root_result`で結果を取る (`entry$main t = <after> (root_result t)`)。VMは始めの関数を先に呼び、その結果を持って、同じrunのうちにエントリの関数へ渡す。ネイティブのコードは、このようなプログラムを実行しない ([LIR](lir.md)の「エンジンの約束」、[標準ライブラリ](stdlib.md)の「`Std.Async`」)。`entry$main`が引数を1つ取るのは`main`のrowに`Async`があるときだけで、それは`main`の型だけで決まる。名前が同じ関数は同じコードになるという規則 ([VM](vm.md)の「追記」) は、そのまま成り立つ。エントリの関数が結果をどう扱うかは、どの形でも同じである。
 - `handle`、`perform`、`resume` は、translate の出力では呼び出しの一種である。表面の構文に `resume` はなく、`resume` は変換が作る Core IR の内部の命令 (`Call::Resume`) である。EP がどれも基本操作と普通の呼び出しに置き換える (下の「evidence passing」)。
 - 呼び出し (`Rhs::Call` の `Call::Direct`、`Call::Apply`、`Call::Resume`、`Call::Par`) は `mask` を持つ ([エフェクトと handler](effects.md) の「handler の意味」)。`mask` は、呼び出しの間に飛ばす handler を表す項目の並びである。項目 (`eml_lir::MaskItem`) は、エフェクトの番号と、残す数 n と、飛ばす数 m を持つ。m は 1 以上である。項目はエフェクトの番号の真に昇順に並ぶので、同じエフェクトの項目は2つない。空なら `mask` なしである。extern のエフェクトは入れない。`Call::Handle` と `Call::Perform` は `mask` を持たない。LIR の呼び出しは `mask` を持たない。`handle` の本体の中の呼び出しは、持ち上げた本体の関数の中の呼び出しとして `mask` を持つ。
 - 変換は、型検査が呼び出しの矢印ごとに記録した `mask` の項目 ([型と Kind](types.md) の「推論」) を、エフェクトの番号に写して昇順に並べ、Core IR の呼び出しに付ける。型検査の項目は、エフェクトが rest に初めて現れた順に並ぶ。
@@ -433,7 +433,7 @@ row は「yield しうるか」だけで単相化する。handler を使わな�
 
 - translate は、関数の型の「引数の数番目の矢印」の row が yield しうるとき (`RowYield` をその instance のビットで解いて立つとき) に立てる。本体はその矢印の row で動くためである ([型と Kind](types.md) の「推論」)。`f : Int -> <State> (Int -> Int)` の `f x = …` では1番目の矢印である。引数のない値は純粋なので立てない
 - トップレベルの関数は宣言の型から、ラムダとローカル関数は外側の instance の代入をかけた自分の型から決める。row が閉じたローカル関数は、最後の矢印のラベルだけで決まる。末尾が開いたままのものは、ラムダと同じく外側の instance の row のビットで分類する
-- エントリの関数`entry$<名前>`の印と、その中の`apply f(())`の印は、エントリの関数の宣言の型の最初の矢印から決める。等式に引数のないエントリ (`main = fn () -> ..`) では、エントリの関数のinstanceの印 (引数の数が0なので立たない) が使えないためである。型検査が記録したその矢印の分類 (`BodyTypes::first_arrow_yield`、[型と Kind](types.md)の「row の具体化の記録」) を、エントリのinstanceのビットで解く。`Std.Async.root`を呼ぶエントリの関数は印を立てない。`root`のrowにyieldしうるラベルがないためである
+- エントリの関数`entry$<名前>`の印と、その中の`apply f(())`の印は、エントリの関数の宣言の型の最初の矢印から決める。等式に引数のないエントリ (`main = fn () -> ..`) では、エントリの関数のinstanceの印 (引数の数が0なので立たない) が使えないためである。型検査が記録したその矢印の分類 (`BodyTypes::first_arrow_yield`、[型とKind](types.md)の「row の具体化の記録」) を、エントリのinstanceのビットで解く。始めの関数と、`Std.Async.root`を呼ぶか根の`Task`を受けるエントリの関数は印を立てない。`root`、`root_start`、`root_result`のrowにyieldしうるラベルがないためである
 - handle の本体はいつも立てる。本体の row は扱うエフェクトのラベルを含むので、多くの場合は yield しうる。扱うエフェクトのすべての操作が `never` のとき (`Fail.to_result` の handle など) は、そのラベルは yield しうるラベルでなく ([型と Kind](types.md) の「row の具体化の記録」)、本体の row が yield しないこともあるが、それでも立てる。印が保守的なだけで、本体に置いた yield の確かめは yield を見つけないので、意味は変わらない (この節の最後の項)。費用は、そうした本体の末尾でない呼び出しに残る確かめと、本体の中で設けた handler の節が印を写して `yields` になることだけである。印は本体の row の分類では決めない
 - 操作の節と `return` の節は、handle を含む関数の印と同じにする。節は handle の外側の row で動き、その row は handle を含む関数が動いている row である
 - `$op$` は、その操作を呼ぶ形なので立てる。`$cont$` と `$cont$state` は、どの文脈からも呼ばれる補助の関数なので立てる。`$con$`、導出とタプルの生成器が作る関数、`tag$`、表示関数、`$externN` は立てない。`$externN` は行が `Effectful` でも立てない。`Effectful` の extern の呼び出しは yield の地点でないためである (下の「IO の extern」)
@@ -564,7 +564,7 @@ V2 は、`lin` の値を `unr` の受け手に渡すことだけを拒む。`unr
 
 REPLの入力から作る関数`input$N` (Nは入力の番号) は、`()`を1つ受ける関数である。`entry$input$N`は、`main`と同じくそれを`()`で呼ぶか、入力のrowに`Async`があれば`Std.Async.root@[T]`に渡す ([VM](vm.md)の「追記」)。入力の関数は普通の関数のまま入力の値を返し、入力の種類ごとの扱いは`entry$input$N`に置く。
 
-- 入力の関数の宣言の型のrowに`Async`があれば ([型と Kind](types.md)の「REPL の入力」)、`entry$input$N`は`main`のエントリの関数 (上の「変換の規則」) と同じく包む。`input$N`を`()`で呼ばずに`Std.Async.root@[T]`に渡し、その結果を下のとおり入力の種類ごとに扱う
+- 入力の関数の宣言の型のrowに`Async`があれば ([型とKind](types.md)の「REPL の入力」)、`entry$input$N`は`main`の包み (上の「変換の規則」) と違って2つに分けずに包む。`input$N`を`()`で呼ばずに`Std.Async.root@[T]`に渡し、その結果を下のとおり入力の種類ごとに扱う
 - 式の入力の `entry$input$N` は、型検査が記録した表示の仕方 ([型と Kind](types.md) の「REPL の入力」) に従う。`Unit` なら、結果をそのまま返す。`Value` と `Typed` なら、`println` を呼ばずに、値を書いた文字列 (型の ` : T` を含まない) を返す。`ret` は `obj` である。`Repl` がその文字列を整形し、`Typed` なら ` : T` を付けて書く ([REPL の端末](repl.md) の「結果の表示」)
   - 入力の値の型を構造で書くなら、表示関数 `display$N$0("", 300, 0, 0, v)` を呼び、結果の組の文字列を返す (下の「表示関数」)
   - `show_prec` で書く型なら、`show` を呼んだ結果を返す。`show` は補間の穴と同じく `LangItems` (`show_method`) で引くので、利用者が同じ名前を定義しても変わらない
@@ -605,7 +605,7 @@ REPLの入力から作る関数`input$N` (Nは入力の番号) は、`()`を1つ
 
 - 出力は translate の出力と同じ段の Core IR で、`handle`、`perform`、`resume`、`mask` を残す。基本操作、`clause`、`tail`、`box`、`unbox`、RC の命令は出さない (上の「パス」の後のパスの置き場所)
 - 既知の閉包への特殊化は、関数ごとの作業リストで動く。translate の関数を順に書き換え、途中で作った複製を後ろに足して、同じ規則で書き換える。複製は鍵ごとに1つなので、作業リストは止まる
-- 既知の閉包への特殊化 (`specialize`)、handler への特殊化 (`handlers`)、融合 (`fuse`) の順に動く。それぞれの後に `yields` の印を付け直し (下の「`yields` の付け直し」)、最後にエントリから届かない関数を落とす。ランタイムが名前で呼ぶ関数はエントリと並べて根にし、何も呼ばなくても残す。残った関数は元の順のまま番号を振り直す。
+- 既知の閉包への特殊化 (`specialize`)、handlerへの特殊化 (`handlers`)、融合 (`fuse`) の順に動く。それぞれの後に`yields`の印を付け直し (下の「`yields` の付け直し」)、最後にエントリから届かない関数を落とす。始めの関数とランタイムが名前で呼ぶ関数はエントリと並べて根にし、何も呼ばなくても残す。残った関数は元の順のまま番号を振り直す。
 
 #### 既知の閉包
 
@@ -1109,7 +1109,7 @@ b_fast:
 
 ## Core IR から LIR への変換
 
-- `to_lir(eml_core_ir::Program) -> eml_lir::Program` は、関数、ブロック、変数の表、配置の表、文字列の表、エフェクトの表、ファイルの表、C の関数とハンドルの型の表を、番号と名前を変えずに写す。エントリも同じ関数を指す。関数の印 (`internal`、`yields`、`clause`)、`split`、構造体の形の表と `extern` 命令の位置も写す。Core IR の `ret` と `ret_mark` は、LIR の値1つの `rets` になる
+- `to_lir(eml_core_ir::Program) -> eml_lir::Program`は、関数、ブロック、変数の表、配置の表、文字列の表、エフェクトの表、ファイルの表、Cの関数とハンドルの型の表を、番号と名前を変えずに写す。エントリと始めの関数も同じ関数を指す。関数の印 (`internal`、`yields`、`clause`)、`split`、構造体の形の表と`extern`命令の位置も写す。Core IRの`ret`と`ret_mark`は、LIRの値1つの`rets`になる
 - 写すだけで、命令を足しも消しもしない。`handle`、`perform`、`resume` か空でない `mask` が残っていれば、内部の誤りとしてパニックする。EP の段の verifier が先に拒む形なので、捨てて先へ進むことはしない
 - 配置の表は、変換で LIR に移る。変換の直後の LIR は、RC の命令、`box`、`unbox`、`tail` を持たない。LIR のパスがそれを入れる ([LIR](lir.md) の「パスの順番」)
 - 変数の名前と番号が変わらないので、EP の後の Core IR の表示と、それを写した LIR の表示は同じ文字列になる。2つのテキスト形式は、共通の命令を同じに書く ([テスト戦略](../implementation/testing.md) の「Core IR のテキストの形」)。`crates/eml_core_ir/tests/lowering.rs` が、UI テストのすべてのプログラムでこれを確かめる

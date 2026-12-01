@@ -68,6 +68,7 @@ fn verify_at(program: &Program, level: Level) -> Result<(), VerifyError> {
                     params.collect(),
                     vec![function.ret],
                     index == program.entry.0 as usize
+                        || program.root.is_some_and(|root| root.0 as usize == index)
                         || RuntimeEntry::ALL.iter().any(|entry| entry.name() == name),
                 )
             }),

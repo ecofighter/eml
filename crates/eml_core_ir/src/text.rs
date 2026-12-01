@@ -23,6 +23,7 @@ pub fn parse(text: &str) -> Result<Program, ParseError> {
     Ok(Program {
         functions,
         entry: tables.entry,
+        root: tables.root,
         strings: tables.strings,
         layouts: tables.layouts,
         structs: tables.structs,
