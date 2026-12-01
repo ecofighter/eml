@@ -37,8 +37,8 @@ D = `bash /home/arakaki/Projects/eml/.git/nc-keep/jt/dev.sh`, M = `bash /home/ar
 
 | ID | Line | Checked here |
 |---|---|---|
-| MIRI-nrt | `M env MIRIFLAGS=-Zmiri-strict-provenance cargo miri test -p eml_nrt --lib -- entries:: census:: constants::` | at JT-1 |
-| MIRI-nrt-tb | `M env MIRIFLAGS='-Zmiri-strict-provenance -Zmiri-tree-borrows' cargo miri test -p eml_nrt --lib -- entries:: census:: constants::` | at JT-1 |
+| MIRI-nrt | `M env MIRIFLAGS=-Zmiri-strict-provenance cargo miri test -p eml_nrt --lib -- entries:: census:: constants::` | yes (JT-1) |
+| MIRI-nrt-tb | `M env MIRIFLAGS='-Zmiri-strict-provenance -Zmiri-tree-borrows' cargo miri test -p eml_nrt --lib -- entries:: census:: constants::` | yes (JT-1) |
 | MIRI-exec (from JT-3) | as MIRI-nrt with `-- exec::` appended to the filter list | - |
 | MIRI-scripts (from JT-7) | `M env MIRIFLAGS=-Zmiri-strict-provenance cargo miri test -p eml_nrt --lib -- scripts::` (and the tree-borrows form) | - |
 
@@ -48,17 +48,17 @@ Record the `user` time of each Miri line: prefix the line with `bash -c 'time ..
 
 | ID | Line | Checked here |
 |---|---|---|
-| ASAN-nrt | `M bash -c 'RUSTFLAGS=-Zsanitizer=address CARGO_TARGET_DIR=target/asan cargo test -Zbuild-std --target $(rustc -vV \| sed -n "s/^host: //p") -p eml_nrt -- --skip fatal::'` (plain `|`) | probe after JT-1 |
+| ASAN-nrt | `M bash -c 'RUSTFLAGS=-Zsanitizer=address CARGO_TARGET_DIR=target/asan cargo test -Zbuild-std --target $(rustc -vV \| sed -n "s/^host: //p") -p eml_nrt -- --skip fatal::'` (plain `|`) | yes (probe, 2026-12-02) |
 | ASAN-native | the same with `-p eml_native -- --skip fatal::` | - |
 | ASAN-sched | the same with `-p eml_sched` and no `--` part | - |
-| TSAN-sched | `M bash -c 'RUSTFLAGS=-Zsanitizer=thread TSAN_OPTIONS=halt_on_error=1 CARGO_TARGET_DIR=target/tsan cargo test -Zbuild-std --target $(rustc -vV \| sed -n "s/^host: //p") -p eml_sched --test integration'` (plain `|`) | probe after JT-1 |
+| TSAN-sched | `M bash -c 'RUSTFLAGS=-Zsanitizer=thread TSAN_OPTIONS=halt_on_error=1 CARGO_TARGET_DIR=target/tsan cargo test -Zbuild-std --target $(rustc -vV \| sed -n "s/^host: //p") -p eml_sched --test integration'` (plain `|`) | yes (probe, 2026-12-02) |
 | TSAN-nrt (from JT-8/JT-10) | the same with `-p eml_nrt --test integration` | - |
 
 ## Cross-target clippy (testing.md 「よく使うコマンド」)
 
 | ID | Line | Checked here |
 |---|---|---|
-| X-win | `X cargo clippy --target x86_64-pc-windows-msvc --workspace --exclude eml_tls --all-targets --no-default-features --features eml_cli/run,eml_test_support/run -- -D warnings` | probe after JT-1 |
+| X-win | `X cargo clippy --target x86_64-pc-windows-msvc --workspace --exclude eml_tls --all-targets --no-default-features --features eml_cli/run,eml_test_support/run -- -D warnings` | yes (probe, 2026-12-02) |
 | X-win-gui | the same with `--features eml_cli/run,eml_test_support/run,eml_cli/gui-native` | - |
 | X-linux | X-win's line with `--target x86_64-unknown-linux-gnu` | - |
 | X-arm | X-win's line with `--target aarch64-unknown-linux-gnu` | - |

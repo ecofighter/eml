@@ -514,3 +514,74 @@ Nothing is asked. Told:
 2. One tooling commit outside the 25 unit commits adds the macOS type check to `.#cross` (say so if it should be counted; it is then folded into JT-1b).
 3. A sentence of mine in the seed-budget amendment was false (which retry may yield again); it is corrected, and what you approved is unchanged.
 4. The native gate gets its own script in `bench/`, so it runs from the repository.
+
+## 8. JT-1's questions and its digest (2026-12-02; tip 3033068c, JT-1 = 7ec4d345)
+
+Read: `jt/JT-1-question-root.md`, `jt/JT-1-question-order.md`, `jt/h-root-split.md` (to the kind-2 list), `jt/e-edges.md` (the dev-edges and the open point), `jt/digest.md`; vm.md lines 68, 716, 800, 817, 870, 871, 1135; 00's K1 (UJ-19 (4), D-21 (a)); `eml_rows/tests/gui.rs` 612-745; `git diff --stat f1f843d2 7ec4d345`. No cargo, nix or valgrind run.
+
+### 8.1 The root split and vm.md (before JT-2)
+
+**(a) "The run entry only": yes.** One file, `crates/eml_vm/src/lib.rs` (`Loaded`, `load` / `extend`, `run_recovering` / `run_entry`, `entry_body`), neither root arm, no other file: that is what my condition in H-11 meant. The question does not return.
+
+**(b) vm.md is corrected; my "vm.md is not edited" was wrong as a rule.** It rested on the one line the Critic checked (343). K1, the user's decision, freezes `crates/eml_vm`; it says nothing of vm.md. The rule on vm.md is DIR-13, mine, and its purpose was that no rule of the new scheduler is restated in the VM's document, not that the document may become false: CLAUDE.md makes `docs/` the source of truth, and vm.md is read for three more stages. DIR-13 is amended (direction.md): *until vm-retire vm.md is edited only to correct a sentence that a unit's change makes false, in that unit's commit and by the smallest edit, and no rule of this scheduler is written there.*
+
+For JT-2: the sentences at lines 68, 716, 800, 870 (its last sentence) and 871 are corrected; 817 only if the Steward reads it as false once the others name the start function (I read "the cell-less `Task` of the run" as still true). Each edit replaces "the entry function calls `root_start` / goes through `Std.Async.root`" by what is now so (the start function calls `root_start`; the entry calls `root_result` with the handle; `Machine::run` runs the start function first when the program has one), using core-ir.md's word for the start function. No sentence is added beyond that; line 343 stays.
+
+The same rule, later units: JT-16 corrects line 1135's "`--native`の断り (E0004)" when no form is refused any more; JT-3a adds `Finished`'s three fields to vm.md's list only if that list reads as complete (then with "the VM reports 0"), which replaces my earlier "not edited [A]" for that list.
+
+**(c) The stale comment in `vm.rs`** (the `AsyncRootStart` arm: "translate calls it only from the entry function") is corrected in JT-2, comment only. It is inside K1-b's subject (the call of the root start function); the K1 table gains the line, and JT-2's review checks that `vm.rs`'s diff has no code line. The user is told (K1's list is theirs); I do not read it as a change of the decision.
+
+**(d) H-11's wording.** The VM's token wait is in the `root_start` arm, and `root_result` takes without waiting [the implementer's V, `h-root-split.md`]. So after the split the wait sits inside the start function on the VM, and `root_result` behaves the same on both engines. The design and Y-15 (D-23's sentence) are unchanged and still true.
+
+Plan text:
+
+- 5.1 JG-1: "The VM is frozen: `crates/eml_vm` changes only as the K1 table (7.4.6) lists; vm.md is edited only to correct a sentence that a unit's change makes false, in that unit's commit and by the smallest edit | DIR-2, DIR-13 | S-15 at every unit".
+- 5.3 H-11, the VM bullet: "The VM (K1-b, and nothing wider): its run entry (`crates/eml_vm/src/lib.rs`: `Loaded`, `load` / `extend`, `run_recovering` / `run_entry`, `entry_body`) calls the start function, whose `root_start` arm waits for the root scope by token as today, and passes its result to the entry; `root_result` takes without waiting, as today and as natively. Both VM arms are unchanged."
+- 5.3 H-11, the docs bullet, last sentence: "vm.md: JT-2 corrects the sentences the split makes false (lines 68, 716, 800, 870, 871 at the base; 817 if it reads false), each by the smallest edit [A]; line 343 stays true [C]."
+- 7.4.6, K1-b: "`crates/eml_vm/src/lib.rs`; `crates/eml_vm/src/vm.rs`: one comment at the `AsyncRootStart` arm, no code line."
+- JT-2, Docs: "... as H-11 lists; vm.md: the sentences H-11 names." JT-2, Review, added: "the first `Finish`: `finish`'s end checks answer at the end of the start function as they do today at the end of the entry, and why; both `vm::run` calls are one run (one registry, the same workers, one `Finished`); `RunStats` unchanged, `peak_stack` included; an error or `exit` in the first part never reaches the entry; `Task.entry` is the entry in the second part (vm.md 343); `vm.rs`'s diff is one comment."
+- If JT-2 finds that the two `vm::run` calls cannot be one run without a change outside `lib.rs`, or that a `RunStats` value of a UI file changes, it stops and the question returns to me (the second would be kind 2 outside 7.4).
+
+### 8.2 The order of the park rows (before JT-6)
+
+**P1 is adopted, in the Steward's narrower form. JG-12 is not weakened.** `start_task`'s handler is one function and its clauses are the whole set of ways a task parks; "a task runs natively" is true of no compiled program until all of them lower. A predicate by reachability or by function would make acceptance depend on more than the rows a program holds, and a row that lowers to a trap would be a second acceptance state; neither is taken. That the matrix shows this before any row is written is what JT-1 was for.
+
+Plan text:
+
+- JT-7, Work, the row list becomes: "every row that `start_task`'s handler and `io_wait` hold: `AsyncPark`, `AsyncReady`, `AsyncParkTime`, `AsyncParkDrain`, `AsyncParkSend`, `AsyncParkRecv`, `AsyncParkIo`, `AsyncParkIoUntil`, `AsyncOpReady`, `AsyncParkSignal`; and of start, finish, take and the root (`AsyncStartRaw`, `AsyncStartInRaw`, `AsyncRootStart`, `AsyncRootResult`, `AsyncFinishOk`, `AsyncFinishIo`, `AsyncFinishPanic`, `AsyncTaskCell`, `AsyncTakeResult`, `AsyncDetach`) the rows that the eight UI files of 13.2 need; the others of that second list move to JT-9 (the Steward fixes the two lists from the matrix before JT-7's brief)."
+- JT-7, Tests, added: "each park row lands with a stand-in test in which the task parks, the matching `cells` call wakes it and the resume receives that wake; `AsyncParkSignal` calls `Registry::watch` in the registering section, with `tasks::the_watched_word_has_the_kind_after_a_signal_park` (moved from JT-13); `tests/ui/run/std/std_atomic.em` and `tests/ui/run/async/counter.em` natively, fast and checked (moved from JT-6)."
+- JT-7, Review, added: "the eight moved rows by the row checklist of 7.5, as code that lands here."
+- JT-9, JT-11, JT-12, JT-13, each: the park rows leave Work; added: "its park rows (written at JT-7) with real waits: the Miri row script, TSan where the unit has it, the restated tests and the UI files; the unit's Fable reviewer re-reads those rows against the group's rules, and a change to one of them is part of this unit's diff." JT-12 keeps A-1's question on `AsyncOpReady`'s answer 2. JT-9 gains `AsyncCancelRaw`.
+- JT-6: Tests lose "`std_atomic.em` natively"; added: "the four rows run in compiled fast and checked code in a program that loads no `Std.Async`, if `Std.Atomic` can be used without it (a test in `eml_native/tests`); if it cannot, the first compiled run of the rows is JT-7's and JT-6's Completion says so." JT-6 and JT-7 are not swapped: the verifier's window rule and `TypeRow.address` do not depend on tasks, and their review is better alone. S-13 (a criterion of the Close) is unchanged.
+- 13.2: P1 from `PROPOSED` to adopted, with the per-unit UI counts as the question gives them; the "101 rows -> unit" table follows.
+- CP-0 is unchanged in place and content; with P1 it examines task code that compiled programs have run, which is the point.
+
+Size. JT-7 is the stage's largest Fable-reviewed unit after this. Moving the unneeded start and take rows to JT-9 is the first relief. If the staged diff is still too large to review against the checklist, it is split as JT-3 may be: JT-7a `Run a task natively` (the rows, `enter`'s use of them, the stand-ins, the Miri line), JT-7b `Lower the task rows` (the lowering, the stubs reached by compiled code, the UI files). With JT-3c also used that is a 26th unit commit, over the user's limit: **the user is asked now, so that the stage does not stop for it later.**
+
+Nothing here touches 7.4's kinds (no test changes its expected value or its pass/fail; UI files turn on in other units than first listed) or section 11.
+
+### 8.3 The dev-dependencies and the feature (before JT-10 and JT-15)
+
+- **Dev-edges admitted:** `eml_native` dev -> `eml_sched` (JT-10 first), `eml_gui` (JT-15), `libc` on unix (JT-13 / JT-15), beside the plan's `eml_io` and `eml_rows` with `gui`. They point from an engine's tests down into the runtime closure and to an external crate; the strata rule forbids only the other direction, and `nix/crate-graph.sh` does not list dev-edges. Plan 7.2 JT-1 (e)'s list and 13's table follow; no further ruling.
+- **The feature is admitted:** `eml_native` declares `gui-native = ["eml_rows/gui-native"]` at JT-15, for the `cfg`s of its `tests/gui.rs` and nothing in `src/` (architecture.md's rule allows a feature for a `cfg` in a crate's own tests; DIR-7's ban is on feature-gated items in the new `src/` files). With it: the `FEATURES` row in `nix/crate-graph.sh`, the sentence of architecture.md that lists which crates declare features, and a line of CI's `gui-native` job that runs `eml_native`'s tests with the feature on the three OSes. All 21 `gui` tests are restated, as 13.1 has it. Why not leave the four on the VM: they would lose their home at VR-2, and the backend-creation path off the main thread is then tested by no engine. When `eml_rows` is merged into `eml_nrt` the feature forwards to `eml_nrt`'s.
+- No user decision is touched (features and edges change with their commit and the script's tables, as CLAUDE.md says).
+
+### 8.4 The smaller items
+
+`AsyncCancelRaw` at JT-9: yes (8.2). D-15's "four window messages" are three in the tree: H-10 and JT-6 say three and name them; 00's D-15 is not edited (D-23's sentence for Y-items is where the plan's corrections are recorded; the Steward adds half a sentence at the next 00 edit, JT-22 at the latest). The ten `placed` / `placed_jobs` restatements (F-1): the Steward's at CP-0 by my classification rule ("read `claims` and what the job did, or not restated"); any that would be dropped beyond 7.4.4's list is kind 1 and goes to the user.
+
+### 8.5 My digest check of JT-1
+
+- [V] `git diff --stat f1f843d2 7ec4d345`: two test files of `eml_native`, five plan files, one roadmap sentence; nothing under any `src/`, `std/`, `crates/eml_vm` or `crates/eml_sched`. DIR-2, DIR-3, DIR-4 and K-3 hold trivially.
+- Delegation as ruled: three Opus implementers in sequence, fresh Opus reviewers before the Steward (S-1), Sonnet for gate runs only. The Steward's note that the Sonnet runner's prose misreported the file list while its raw output was right is the right lesson: raw outputs are the record.
+- Amendments: `jt/amendments.md` holds the start set as one row. From now on it lists each amendment on its own line with its class, as my supervision section asks; the amendments of this section are class (d), ruled here.
+- Rejected findings. R-2 (the dominance pin does not check the store's offset or the written delta) and Q-1 (a memset-style helper inside `mem.rs` passes both placement tests): accepted as rejections for JT-1, whose task was to pin what holds today. They are not closed: both pins guard 01 section 11.8's rule that native code writes a count inline only to an object it has shown to be local, which is what keeps N workers free of data races on counts. JT-6 revisits both tests (13.10 item 13); I read the two pins against that rule myself at CP-0, before JT-17's stress test leans on them, and a pin that a wrong store can pass is then a finding for CP-0's fixes.
+- Gates owed before JT-3a (ASan, TSan, cross clippy, Verus on this machine): noted; no unit that needs one starts before it has run here or CI has run it.
+- No objection to JT-1. JT-1b's digest is read when it is written.
+
+### 8.6 For the user
+
+1. **Asked (a yes or no):** may JT-7 be two commits (rows, then lowering) if its diff is too large to review whole? It grew by eight rows that every task program needs before any can run. If the approved JT-3c split is also used, the stage would then have 26 unit commits against your limit of 25. On no, JT-7 stays one commit and its review takes the time it takes.
+2. Told: vm.md is corrected in the few sentences the root split makes false (my earlier rule that it is never edited was wrong: it would have left the VM's specification false until vm-retire), and one comment line in the VM's source is corrected with it; no VM code beyond the approved run-entry change.
+3. Told: the ten rows through which a task parks all land in the first task unit (JT-7), because the standard library's task handler holds them all; the later units keep their tests with real waits. No test changes its expected value.
+4. Told: `eml_native` gains test-only dependencies and a `gui-native` feature for its tests, so all 21 GUI tests are restated natively.

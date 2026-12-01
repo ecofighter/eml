@@ -18,3 +18,5 @@ Tree: `plan/jit-tasks` at f1f843d2 with JT-1's staged changes (parts 1 to 3: the
 | the same, `MIRIFLAGS="-Zmiri-strict-provenance -Zmiri-tree-borrows"` | 59 passed, 6 filtered out; `user` 12.075 s (real 12.256 s) |
 | bench tables | JT-1b's; nothing of `bench/` run here |
 | 2026-12-02 | JT-1 | committed 7ec4d345 `Start jit-tasks`; pushed; CI run 46693891755 dispatched; PR #41 closed unmerged (branch kept); full run here: 5593 passed / 45 skipped, about 53 s wall; timing -j 1: 73 s, no failure |
+| 2026-12-02 | probe | ASAN-nrt, TSAN-sched, X-win, X-linux, X-arm, V-steps all exit 0 on this machine (jt/probe-gates.md) |
+| 2026-12-02 | JT-1b | committed 3033068c `Measure instructions with valgrind on Linux`; dry run of rt-gate (225 s, rc 0) and native-gate (747 s, rc 0) with the commit on both sides; pushed; CI run 46713497677 dispatched. **B for the bench gates = 3033068c.** native gate: about 40 min a unit, about 14.1 h over the stage |
