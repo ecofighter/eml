@@ -133,7 +133,8 @@ pub(crate) unsafe fn idle<M: Mode, P: Policy>(
                         Cause::Fault(RunFault::Internal("the loop is idle without a root scope")),
                     );
                     // カーネルの`Delist`と`DecSleepers`はわざと飛ばす。ここで止まりを記録したか読んだので、
-                    // ループは次の手順で出て、`Run::leave`が眠った形を終える
+                    // ループは次の手順で出て、`Run::leave`が眠った形を終える。出す側は、抜けたworker 0をまだ眠りの
+                    // 集合から取り出し、その起こしを使うことがある。ENDが続いてすべてのworkerを起こすので、害はない
                     break Verdict::Again;
                 };
                 // SAFETY: この関数の`# Safety`による。
@@ -421,6 +422,8 @@ fn wait<P: Policy>(core: &WorkerCore<P>, run: &Run, effect: Effect) -> Result<bo
         core.own_deadline()
     };
     if deadline.is_some() || advance {
+        // 予備である。空きの手順に入るときの用意 (`WorkerCore::ready_for_deadline`) と判定の`Registry`の効果が先に
+        // driverを作るので、この呼び出しは、driverを持たずにここに届いた呼ぶ側でも待ちが失敗しないようにするだけである
         core.make_driver()?;
     }
     let deadline = match deadline {

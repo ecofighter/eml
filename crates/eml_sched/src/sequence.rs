@@ -221,6 +221,10 @@ pub unsafe fn run<W: Workers>(workers: &W, start: Start<'_>) -> Outcome<W::Retir
     // の語は0のままで、OSのシグナルは既定の動きをする (docs/spec/runtime.mdの「シグナルと監視のスレッド」)
     let relays = matches!(clock, RunClock::Real { .. });
     let io = (clock, config.sched.seed(), config.job_budget);
+    // `Shell::new`と`schedule_signals`はcatchの外で動く。どちらも、どの入力でもpanicしないからである。`Control::new`が
+    // もう語を作ったworkerの数だけrunの状態を確保し、使う添字はどれも範囲の中にあり (登録表には区画が1つはある)、タイ
+    // マーの通し番号は新しい区画で0から始まる。`rank::registry`が表明するのは、呼ぶスレッドがスケジューラのlockを持た
+    // ないことだけで、それらのlockは`eml_sched`の外に見えない
     let (shell, parking, waker) = match park {
         None => (
             Shell::new(control, n, io, config.seat, None, &config.doorbell),
