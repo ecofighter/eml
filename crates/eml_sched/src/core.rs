@@ -122,13 +122,18 @@ impl<P: Policy> WorkerCore<P> {
     }
 
     /// このworkerのdriverを貸す。自分のhostであるworkerは、まだ持たなければ、runの時間の基準からこのスレッドで作る。
-    /// 仮想の時計のworker 0のほかのworkerは持たず、`None`を返す。渡されたdriverは`sequence::run`の`# Safety`のdriverの
-    /// 節が守る。借用を通して届くのはdriverの安全なメソッドで、そのどれもどう呼ばれても安全である。記憶を貸すのは
-    /// `unsafe fn RawBuf::new`だけが作る`RawBuf`としてだけで、driverは保留の鍵を断るので、どの呼び出しも、貸された
-    /// 記憶をまだ使う操作をdriverに忘れさせない (docs/spec/lir.mdの「エンジンの約束」のR-3とR-8)。返した借用を持つ間に
-    /// もう一度呼ぶと、内部の誤りを返す。作れなかったdriverは
-    /// `RunFault::Driver`である (docs/spec/runtime.mdの「I/Oの受け持ち」)。
-    pub fn own_driver(&self) -> Result<Option<RefMut<'_, dyn IoDriver + 'static>>, RunFault> {
+    /// 仮想の時計のworker 0のほかのworkerは持たず、`None`を返す。返した借用を持つ間にもう一度呼ぶと、内部の誤りを
+    /// 返す。作れなかったdriverは`RunFault::Driver`である (docs/spec/runtime.mdの「I/Oの受け持ち」)。
+    ///
+    /// # Safety
+    /// 呼ぶ側は、driverの`submit`、`cancel`、`completions`、`wait`、`quiesce`に、借用を`cells`の関数に渡すことでだけ
+    /// 届く。そのモジュールの「呼ぶ側の約束」の下である。driverのほかのメソッドは自分で呼んでよい。どのworkerの記録も
+    /// 1つの鍵の空間を分け合い、本物の時計では各workerが自分のdriverを持つ。ほかの記録の鍵で手で出した操作はここで
+    /// 受け付けられ、その完了は、記録のhostがまだほかのdriverにbufferを貸している間に、その記録を終える (`cells`のC3、
+    /// docs/spec/runtime.mdの「信頼の一覧」のSM-7)。
+    pub unsafe fn own_driver(
+        &self,
+    ) -> Result<Option<RefMut<'_, dyn IoDriver + 'static>>, RunFault> {
         let mut hosting = self.hosting()?;
         if hosting.driver(&self.run, self.index, true)?.is_none() {
             return Ok(None);

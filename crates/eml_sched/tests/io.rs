@@ -196,13 +196,15 @@ fn the_virtual_driver_lives_on_worker_0() {
                 *host.lock().unwrap() = Some(thread::current().id());
                 let scope = open_root(core);
                 spawn_on(core, ctx, scope, 1);
-                assert!(core.own_driver().unwrap().is_some());
+                // SAFETY: 借用はすぐに落とし、driverのメソッドを呼ばない。
+                assert!(unsafe { core.own_driver() }.unwrap().is_some());
             }
             Item::Entry(entry) => match entry.kind {
                 EntryKind::Start => {
                     started(core, entry.cell);
                     assert_eq!((core.index(), core.host()), (1, 0));
-                    assert!(core.own_driver().unwrap().is_none());
+                    // SAFETY: 借用はすぐに落とし、driverのメソッドを呼ばない。
+                    assert!(unsafe { core.own_driver() }.unwrap().is_none());
                     let t = submit_job_on(core, ctx, entry.cell, &ran, &ran_on);
                     *token.lock().unwrap() = t;
                     park_op(core, ctx, entry.cell, t);
@@ -450,7 +452,11 @@ fn each_worker_makes_its_driver_on_first_need() {
             Item::Entry(entry) if core.index() == 0 => {
                 started(core, entry.cell);
                 peer.wait();
-                made[0].store(core.own_driver().unwrap().is_some(), Ordering::SeqCst);
+                // SAFETY: 借用はすぐに落とし、driverのメソッドを呼ばない。
+                made[0].store(
+                    unsafe { core.own_driver() }.unwrap().is_some(),
+                    Ordering::SeqCst,
+                );
                 asleep.wait();
                 finish(core, ctx, entry.cell);
             }
@@ -460,7 +466,8 @@ fn each_worker_makes_its_driver_on_first_need() {
                 match entry.kind {
                     EntryKind::Start => {
                         started(core, entry.cell);
-                        let has = core.own_driver().unwrap().is_some();
+                        // SAFETY: 借用はすぐに落とし、driverのメソッドを呼ばない。
+                        let has = unsafe { core.own_driver() }.unwrap().is_some();
                         made[1].store(has, Ordering::SeqCst);
                         if !has {
                             peer.open();
@@ -485,7 +492,8 @@ fn each_worker_makes_its_driver_on_first_need() {
                                 unsafe { cells::local_port(ctx, l) }.unwrap() as u16;
                             // SAFETY: このファイルの頭の約束による。
                             let here = unsafe { core.here() };
-                            let mut driver = core.own_driver().unwrap();
+                            // SAFETY: 借用は`cells`の関数にだけ渡す。
+                            let mut driver = unsafe { core.own_driver() }.unwrap();
                             let t = unsafe {
                                 cells::submit_accept(
                                     core.shared(),
@@ -589,7 +597,8 @@ fn an_accepted_stream_is_adopted_by_its_first_user() {
                         *port.lock().unwrap() =
                             unsafe { cells::local_port(ctx, l) }.unwrap() as u16;
                         connect.open();
-                        let mut driver = core.own_driver().unwrap();
+                        // SAFETY: 借用は`cells`の関数にだけ渡す。
+                        let mut driver = unsafe { core.own_driver() }.unwrap();
                         unsafe {
                             cells::submit_accept(
                                 core.shared(),
@@ -610,7 +619,8 @@ fn an_accepted_stream_is_adopted_by_its_first_user() {
                         .unwrap();
                         assert!(unsafe { cells::stream_unbound(ctx, s) }.unwrap());
                         let buf = unsafe { ctx.heap_mut() }.alloc_bytes_room(16);
-                        let mut driver = core.own_driver().unwrap();
+                        // SAFETY: 借用は`cells`の関数にだけ渡す。
+                        let mut driver = unsafe { core.own_driver() }.unwrap();
                         unsafe {
                             cells::submit_read(
                                 core.shared(),

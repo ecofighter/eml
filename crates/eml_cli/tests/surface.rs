@@ -20,9 +20,8 @@ enum Reason {
     ReadsClock,
     /// 呼ぶ側が渡したdriverの安全なメソッドだけを呼び、語を読まない。
     CallsDriver,
-    /// `eml_io`の自前のdriverを作るか、`sequence::run`の下でworkerのdriverを貸す。貸すのは`eml_io`の自前のものか、その
-    /// 関数を呼ぶ側が渡したもので、後者はその`# Safety`が覆う。どちらのdriverも、読み書きするのは出された`RawBuf`が
-    /// 貸す記憶だけで、どのビルドでも保留の鍵を断る。
+    /// `eml_io`の自前のdriverを作るか、呼ぶ側が作ったdriverを`sequence::run`に渡す。後者はその関数の`# Safety`が覆う。
+    /// どちらのdriverも、読み書きするのは出された`RawBuf`が貸す記憶だけで、どのビルドでも保留の鍵を断る。
     MakesDriver,
     /// 字句が同じ名前の別の型を名指し、項がその型を名指す。今はこの理由の項はない。
     #[expect(dead_code, reason = "no entry names another type of the same name now")]
@@ -68,7 +67,6 @@ const SAFE: &[(&str, Reason)] = &[
     ("eml_sched/src/cells.rs: finish_job", Stores),
     ("eml_sched/src/cells.rs: stream_on", Allocates),
     ("eml_sched/src/cells.rs: test_ctx", Allocates),
-    ("eml_sched/src/core.rs: WorkerCore::own_driver", MakesDriver),
     ("eml_sched/src/core.rs: WorkerCore::set_end", Stores),
     ("eml_sched/src/driver.rs: RunClock::driver", MakesDriver),
     ("eml_sched/src/driver.rs: RunClock::now", ReadsClock),

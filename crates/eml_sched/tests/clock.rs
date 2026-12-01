@@ -608,7 +608,8 @@ fn park_until<P: Policy>(
     let run = {
         // SAFETY: このファイルの頭の約束による。
         let here = unsafe { core.here() };
-        let mut driver = core.own_driver().unwrap();
+        // SAFETY: 借用は`cells`の関数にだけ渡す。
+        let mut driver = unsafe { core.own_driver() }.unwrap();
         // SAFETY: このファイルの頭の約束による。
         unsafe {
             cells::park_io_until(

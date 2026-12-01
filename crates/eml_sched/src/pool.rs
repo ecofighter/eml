@@ -49,7 +49,8 @@ pub unsafe fn submit<M: Mode, P: Policy, T: Send + 'static>(
     let job = Caught::new(job);
     let op = Op::Job(Box::new(move || answer(job)));
     let worker = ctx.heap().worker();
-    let mut driver = core.own_driver()?;
+    // SAFETY: 借用は`cells`の関数にだけ渡す (SM-7)。
+    let mut driver = unsafe { core.own_driver() }?;
     // SAFETY: `Here`は`cells`の関数にだけ渡す (SM-7)。
     let here = unsafe { core.here() };
     // SAFETY: C1はこの関数の`# Safety`により、C3とC4は`sequence::run`の`# Safety`による。仕事とその値がヒープの記憶を

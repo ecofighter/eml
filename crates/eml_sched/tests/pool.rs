@@ -517,7 +517,8 @@ fn a_panic_dropping_the_runs_state_does_not_leave_the_run() {
     });
     let scripts = one(|core, _, item| {
         assert!(matches!(item, Item::Root(Root::Main)));
-        assert!(core.own_driver().unwrap().is_some());
+        // SAFETY: 借用はすぐに落とし、driverのメソッドを呼ばない。
+        assert!(unsafe { core.own_driver() }.unwrap().is_some());
         Ok(())
     });
     let outcome = run_config(&scripts, &virtual_run(1), Some(driver));

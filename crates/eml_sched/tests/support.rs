@@ -542,7 +542,8 @@ pub fn submit_job<M: Mode, P: Policy>(
     let worker = ctx.heap().worker();
     // SAFETY: このファイルの頭の約束による。
     let here = unsafe { core.here() };
-    let mut driver = core.own_driver().unwrap();
+    // SAFETY: 借用は`cells`の関数にだけ渡す。
+    let mut driver = unsafe { core.own_driver() }.unwrap();
     // SAFETY: このファイルの頭の約束による。仕事はヒープの記憶に触れない。
     unsafe {
         cells::submit_job(
@@ -570,7 +571,8 @@ pub fn park_op<M: Mode, P: Policy>(
     let run = {
         // SAFETY: このファイルの頭の約束による。
         let here = unsafe { core.here() };
-        let mut driver = core.own_driver().unwrap();
+        // SAFETY: 借用は`cells`の関数にだけ渡す。
+        let mut driver = unsafe { core.own_driver() }.unwrap();
         // SAFETY: このファイルの頭の約束による。
         unsafe {
             cells::park_io(
@@ -785,7 +787,8 @@ pub fn listen<P: Policy>(core: &mut WorkerCore<P>, ctx: &mut Ctx<Checked>, host:
     let addr = unsafe { ctx.heap_mut() }.alloc_string(host);
     // SAFETY: このmoduleの頭の約束による。
     let here = unsafe { core.here() };
-    let mut driver = core.own_driver().unwrap();
+    // SAFETY: 借用は`cells`の関数にだけ渡す。
+    let mut driver = unsafe { core.own_driver() }.unwrap();
     // SAFETY: このmoduleの頭の約束による。
     unsafe {
         cells::submit_listen(
@@ -817,7 +820,8 @@ pub fn accept<P: Policy>(
     let port = unsafe { cells::local_port(ctx, l) }.unwrap() as u16;
     // SAFETY: このmoduleの頭の約束による。
     let here = unsafe { core.here() };
-    let mut driver = core.own_driver().unwrap();
+    // SAFETY: 借用は`cells`の関数にだけ渡す。
+    let mut driver = unsafe { core.own_driver() }.unwrap();
     // SAFETY: このmoduleの頭の約束による。
     let t = unsafe {
         cells::submit_accept(
@@ -844,7 +848,8 @@ pub fn read<P: Policy>(core: &mut WorkerCore<P>, ctx: &mut Ctx<Checked>, accepte
     let buf = unsafe { ctx.heap_mut() }.alloc_bytes_room(16);
     // SAFETY: このmoduleの頭の約束による。
     let here = unsafe { core.here() };
-    let mut driver = core.own_driver().unwrap();
+    // SAFETY: 借用は`cells`の関数にだけ渡す。
+    let mut driver = unsafe { core.own_driver() }.unwrap();
     // SAFETY: このmoduleの頭の約束による。
     unsafe {
         cells::submit_read(

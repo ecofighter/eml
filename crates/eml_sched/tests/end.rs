@@ -986,7 +986,11 @@ fn a_completion_at_the_last_pass_is_counted() {
                 let mut out = Vec::new();
                 // SAFETY: このファイルの頭の約束による。
                 let here = unsafe { core.here() };
-                let mut driver = core.own_driver().unwrap().expect("worker 0 hosts");
+                // SAFETY: 借用は`cells`の関数にだけ渡す。ただしテストはdriverの`wait`を自分で呼ぶ。ここではそれでよい。仮想の時計
+                // ではworker 0のdriverがrunの唯一のdriverで、`wait`は完了を取らず、それを取るのは`cells::complete`である。
+                let mut driver = unsafe { core.own_driver() }
+                    .unwrap()
+                    .expect("worker 0 hosts");
                 // SAFETY: このファイルの頭の約束による。
                 unsafe {
                     cells::run_io(
