@@ -19,7 +19,7 @@
 | 種類 | 何が変わるか | 合意と記録 |
 |---|---|---|
 | 成否の変更 | `run` / `run-fail` / `check-fail` の間でのテストの移動と、テストの削除 (UI テストと単体テスト) | 段の設計 (`docs/plans/`) に1件ずつ挙げる。設計の承認を合意とみなす |
-| 期待値の変更 | UI テストの出力、診断の番号と文言、各段階のダンプのスナップショット、成否を変えない UI テストの移動 | 段の設計に、変わるテストを範囲で書く (「E3005 を使う UI テストはすべて書き換える」「Core IR のダンプはすべて取り直す」など)。設計の承認を、その範囲の変更すべてへの合意とみなす |
+| 期待値の変更 | UIテストの出力、診断の番号と文言、各段階のダンプのスナップショット、`RunStats`のスナップショット、成否を変えないUIテストの移動 | 段の設計に、変わるテストを範囲で書く (「E3005を使うUIテストはすべて書き換える」「Core IRのダンプはすべて取り直す」など)。設計の承認を、その範囲の変更すべてへの合意とみなす |
 | 機械的な追随 | テストの組み立てだけが変わり、スナップショットの文字列と `assert` の値は1文字も変わらない | 合意は要らない。記録はコミットメッセージで足りる |
 
 - テストを変えないことを理由に設計を曲げない。テストの変更が要ると分かったら、上のどの種類に当たるかを示して、段の設計に書く
@@ -864,7 +864,7 @@ Claude Code のクラウドのセッションでは、外への通信が proxy �
 
 `nix/prefetch-inputs.sh` は、`flake.lock` の `github:` の input を、同じ rev のまま `git+https` で `nix flake prefetch` して store に置く。input の store の道は中身の narHash で決まる。そのため、置いた後の `nix develop` は archive を取りに行かず、この文書のコマンドがそのまま動く。取った中身の hash が `flake.lock` の `narHash` と違えば、スクリプトは誤りで止まる。
 
-クラウドの環境のsetup scriptには次を書く。`README.md`と`CLAUDE.md`の写しはこれに合わせる。setup scriptは、Claude Codeが起動する前にrootで動く。5分ほどで終われば、setup scriptが書いたファイルは環境のキャッシュに残り、後のセッションに引き継がれる。setup scriptはNixを入れ、mainをcloneして`nix/prefetch-inputs.sh`を走らせ、devShellを1回組む。コンテナにはsystemdがないので、Nixはdaemonを使わずrootだけが使う形で入れる。クラウドのセッションはリポジトリの`.claude/settings.json`の`enabledPlugins`を読まない。そのため、natural-japaneseとecoskillsのプラグインもここでuserのscopeに入れる。natural-japaneseは、クラウドのセッションのようにplamo-translateのない環境で`CLAUDE.md`が求めるプラグインである。
+クラウドの環境のsetup scriptには次を書く。`README.md`の写しはこれに合わせる。setup scriptは、Claude Codeが起動する前にrootで動く。5分ほどで終われば、setup scriptが書いたファイルは環境のキャッシュに残り、後のセッションに引き継がれる。setup scriptはNixを入れ、mainをcloneして`nix/prefetch-inputs.sh`を走らせ、devShellを1回組む。コンテナにはsystemdがないので、Nixはdaemonを使わずrootだけが使う形で入れる。クラウドのセッションはリポジトリの`.claude/settings.json`の`enabledPlugins`を読まない。そのため、natural-japaneseとecoskillsのプラグインもここでuserのscopeに入れる。natural-japaneseは、クラウドのセッションのようにplamo-translateのない環境で`CLAUDE.md`が求めるプラグインである。
 
 ```sh
 #!/bin/bash
