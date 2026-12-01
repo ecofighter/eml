@@ -1,0 +1,14 @@
+- [Guideline challenges: user decides on Fable](guideline-challenges-go-to-fable.md) — guideline flaws found in planning go to the user, who decides whether a Fable advisor redesigns or validates
+- [No spaces around Latin in Japanese](no-space-around-latin-in-japanese.md) — remove spaces between Japanese and Latin/inline code whenever spotted
+- [Fable redesigns when more elegant](aggressive-fable-redesign.md) — pre-authorized Fable redesign of existing designs in jit refreshes when more elegant
+- [Fable may audit the spec](fable-spec-audit.md) — Fable agents may verify docs/spec and plans and propose changes without a separate ask
+- [Fix soundness gaps in-stage](fix-soundness-now.md) — Fable revisits and fixes safety gaps now, not as later-stage notes
+- [Fable for final review](fable-final-review.md) — soundness-heavy stages and redesigned roadmaps get a fresh Fable review
+- [Cap memory of eml probes](cap-eml-memory-in-probes.md) — eml runs may take 80% RAM; run new .em under timeout + RSS watchdog, one at a time (OOM killed a session)
+- [ls is eza and can hang](ls-is-eza-can-hang.md) — use `command ls` in Bash/briefs; check for stuck eza when a process seems frozen
+- [No hacks to keep tests](no-hacks-to-keep-tests.md) — drop/move tests via plan amendment rather than adding test-only hooks or back doors
+- [VM will be removed](vm-will-be-removed.md) — native becomes the only engine (roadmap vm-retire); design for native, VM-only hooks are transitional
+- [Roadmap of 2026-11-28](roadmap-2026-11-28.md) — approved stage order to vm-retire, K1 freeze / K2 restate rules; run with orchestrated-execution + Fable
+- [Stage planning flow](stage-planning-flow.md) — each stage: orchestrated-planning with Fable re-exam (hard problems, health), then orchestrated-execution; full effort, thorough tests
+- [Fable Architect + Steward + Critic](fable-architect-steward.md) — Architect (direction.md, redesign), per-stage Steward (plan, reviews), fresh Critic (adversarial on both); protocol
+- [Fable limit fallback](fable-limit-fallback.md) — on the Fable limit: Opus does non-Fable units and gates; Fable-marked work waits
