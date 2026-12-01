@@ -316,14 +316,14 @@ jobs:
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |
           nix develop .#miri -c cargo miri test -p eml_sched --lib -- cells::a_read cells::a_write
-      - name: "cargo miri test -p eml_sched --test integration -- drive:: root:: jobs:: par:: end:: panics::"
+      - name: "cargo miri test -p eml_sched --test integration -- drive:: root:: jobs:: par::"
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |
-          nix develop .#miri -c cargo miri test -p eml_sched --test integration -- drive:: root:: jobs:: par:: end:: panics::
-      - name: "cargo miri test -p eml_sched --test integration -- pool:: policy:: io:: clock:: signals:: owners:: seat:: gates:: claims:: workers:: hooks::"
+          nix develop .#miri -c cargo miri test -p eml_sched --test integration -- drive:: root:: jobs:: par::
+      - name: "cargo miri test -p eml_sched --test integration -- pool:: policy:: io:: clock:: signals:: owners:: seat:: gates:: claims:: workers:: end:: panics:: hooks::"
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |
-          nix develop .#miri -c cargo miri test -p eml_sched --test integration -- pool:: policy:: io:: clock:: signals:: owners:: seat:: gates:: claims:: workers:: hooks::
+          nix develop .#miri -c cargo miri test -p eml_sched --test integration -- pool:: policy:: io:: clock:: signals:: owners:: seat:: gates:: claims:: workers:: end:: panics:: hooks::
       - name: "cargo miri test -p eml_sched --lib -- counters::"
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |

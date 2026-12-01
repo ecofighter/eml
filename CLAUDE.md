@@ -54,8 +54,8 @@ nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -
 nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -p eml_sched --lib -- cells::a_read cells::a_write   # Miri on the read and write lends in eml_sched's op records (same two settings)
 nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -p eml_vm --lib -- counters::   # Miri on eml_vm's Counter table (same two settings)
 nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -p eml_sched --lib -- counters::   # Miri on eml_sched's Counter table (same two settings)
-nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -p eml_sched --test integration -- drive:: root:: jobs:: par:: end:: panics::   # Miri on the scheduler's runs, first line (same two settings; 120 s user each)
-nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -p eml_sched --test integration -- pool:: policy:: io:: clock:: signals:: owners:: seat:: gates:: claims:: workers:: hooks::   # the second line (same; together the two lines name every module whose tests run a run)
+nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -p eml_sched --test integration -- drive:: root:: jobs:: par::   # Miri on the scheduler's runs, first line (same two settings; 120 s user each)
+nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -p eml_sched --test integration -- pool:: policy:: io:: clock:: signals:: owners:: seat:: gates:: claims:: workers:: end:: panics:: hooks::   # the second line (same; together the two lines name every module whose tests run a run)
 nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -p eml_io --lib -- driver::tests::   # Miri on eml_io's driver core over a fake backend (same two settings)
 nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -p eml_nrt --lib -- entries:: census:: constants::   # Miri on eml_nrt's entry macro, census and load-time values (same two settings)
 cargo verus verify -p eml_rt         # Verus proofs of eml_rt

@@ -508,8 +508,8 @@ The rule that code and docs cite no `docs/plans/` path is held by `citations::` 
 
 | Line | Added | Local command |
 |---|---|---|
-| Miri, `eml_sched` integration | SC-4 | `nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -p eml_sched --test integration -- drive:: root:: jobs:: par:: end:: panics::`, and once more with `-Zmiri-tree-borrows` |
-| Miri, `eml_sched` integration, second line | CP-B | the same with `-- pool:: policy:: io:: clock:: signals:: owners:: seat:: gates:: claims:: workers:: hooks::` (both settings; 120 s `user` each; `hooks::` only if it passes under Miri inside the budget) |
+| Miri, `eml_sched` integration | SC-4 | `nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -p eml_sched --test integration -- drive:: root:: jobs:: par::`, and once more with `-Zmiri-tree-borrows` |
+| Miri, `eml_sched` integration, second line | CP-B | the same with `-- pool:: policy:: io:: clock:: signals:: owners:: seat:: gates:: claims:: workers:: end:: panics:: hooks::` (both settings; 120 s `user` each; `hooks::` only if it passes under Miri inside the budget; `end::` and `panics::` moved here from the first line at SC-17, which had reached its budget under tree borrows) |
 | Miri, `counters::` | SC-15 | the same with `-p eml_sched --lib -- counters::` |
 | TSan, `eml_sched` | SC-6 | CLAUDE.md's TSan command with `-p eml_sched --test integration`; from SC-15 also `-p eml_sched --lib -- counters::` |
 | ASan, `eml_sched` | SC-6 | CLAUDE.md's ASan command with `-p eml_sched` |
