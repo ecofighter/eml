@@ -4,7 +4,7 @@
 // SAFETY: このファイルの`unsafe`の呼び出しは、`support`を通した項の`cells`の呼び出しと`WorkerCore::here`、項が自分の
 // `Ctx`で行うヒープの操作である。項は`Here`を、借りた核と`Ctx`の上の`cells`の関数にだけ渡し、渡す語は即値か、項が自分の
 // `Ctx`に割り当てて`cells`の関数に渡したオブジェクトか、`cells`が項の`Ctx`に作り、項がその唯一の参照をタスクの閉包と
-// して渡した待ち受けである。本物のdriverに貸す記憶は`cells`が作る`RawBuf`だけである。
+// して渡した待ち受けかストリームである。本物のdriverに貸す記憶は`cells`が作る`RawBuf`だけである。
 
 use std::io::Write;
 use std::net::TcpStream;
@@ -555,20 +555,80 @@ fn each_worker_makes_its_driver_on_first_need() {
 }
 
 /// 本物の時計で受けたストリームは、まだどのdriverにも縛られず、最初にそれを引く操作を受け付けたworkerのdriverが取り込む。
+/// worker 1のタスクが待ち受けて受け、ストリームを閉包としてworker 0のタスクに渡し、そのタスクがそれから読む。読みのhost
+/// はworker 0で、そのdriverがストリームを取り込んだ。相手は読みが出た後に書くので、読みは出たときには終わらない。
 #[test]
 #[cfg_attr(miri, ignore = "the real driver makes OS calls Miri does not support")]
 fn an_accepted_stream_is_adopted_by_its_first_user() {
     let port = Mutex::new(0u16);
     let client = Mutex::new(None::<TcpStream>);
-    let connect = Latch::default();
+    let (connect, write) = (Latch::default(), Latch::default());
     let tokens = Mutex::new(Vec::<i64>::new());
     let got = Mutex::new(Vec::<u8>::new());
-    let hook = Hook::opening(vec![(1, vec![&connect])], |_, _| {});
+    let scope = Mutex::new(None::<CellRef>);
+    // 読む前のストリームが縛られていなかったか、worker 0がdriverを持っていたか、読みを出した直後の区画0の`in_flight`。
+    // 項の中では確かめず、runの後に確かめる。項の中のpanicは、ほかのworkerをlatchで待たせたままにするからである
+    let seen = Mutex::new(None::<(bool, bool, usize)>);
+    let hook = Hook::opening(vec![(0, vec![&write]), (1, vec![&connect])], |_, _| {});
     let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
         match item {
             Item::Root(Root::Main) => {
-                let scope = open_root(core);
-                spawn_on(core, ctx, scope, 1);
+                let root = open_root(core);
+                *scope.lock().unwrap() = Some(root);
+                spawn_on(core, ctx, root, 1);
+            }
+            Item::Entry(entry) if core.index() == 0 => {
+                let _write = Opens::on_panic(vec![&write]);
+                let worker = ctx.heap().worker();
+                match entry.kind {
+                    EntryKind::Start => {
+                        started(core, entry.cell);
+                        let s = entry.word;
+                        // SAFETY: このファイルの頭の約束による。閉包は始まりの項が持つストリームの唯一の参照である。
+                        let unbound = unsafe { cells::stream_unbound(ctx, s) }.unwrap();
+                        // SAFETY: このファイルの頭の約束による。
+                        let buf = unsafe { ctx.heap_mut() }.alloc_bytes_room(16);
+                        // SAFETY: このファイルの頭の約束による。
+                        let here = unsafe { core.here() };
+                        // SAFETY: 借用は`cells`の関数にだけ渡す。
+                        let mut driver = unsafe { core.own_driver() }.unwrap();
+                        let made = driver.is_some();
+                        // SAFETY: このファイルの頭の約束による。
+                        let t = unsafe {
+                            cells::submit_read(
+                                core.shared(),
+                                &here,
+                                ctx,
+                                driver.as_deref_mut(),
+                                worker,
+                                0,
+                                buf,
+                                s,
+                            )
+                        }
+                        .unwrap();
+                        drop(driver);
+                        let hosted = core.shared().lock().in_flight(0);
+                        *seen.lock().unwrap() = Some((unbound, made, hosted));
+                        write.open();
+                        park_op(core, ctx, entry.cell, t);
+                    }
+                    EntryKind::ResumeIo { wake, op } => {
+                        resume_io(core, entry.cell, wake);
+                        // SAFETY: このファイルの頭の約束による。
+                        let bytes =
+                            unsafe { cells::take_bytes(core.shared(), ctx, op, worker) }.unwrap();
+                        // SAFETY: このファイルの頭の約束による。
+                        let heap = unsafe { ctx.heap_mut() };
+                        got.lock()
+                            .unwrap()
+                            .extend_from_slice(unsafe { &*heap.bytes(bytes).unwrap() });
+                        // SAFETY: このファイルの頭の約束による。
+                        unsafe { heap.decref(bytes) }.unwrap();
+                        finish(core, ctx, entry.cell);
+                    }
+                    EntryKind::Resume { .. } => unreachable!("the task waits only for its op"),
+                }
             }
             Item::Entry(entry) => {
                 let _connect = Opens::on_panic(vec![&connect]);
@@ -586,67 +646,40 @@ fn an_accepted_stream_is_adopted_by_its_first_user() {
                     EntryKind::Resume { .. } => unreachable!("the task waits only for its ops"),
                 }
                 let last = *tokens.lock().unwrap().last().unwrap();
+                if step == 2 {
+                    // SAFETY: このファイルの頭の約束による。
+                    let s =
+                        unsafe { cells::take_made(core.shared(), ctx, last, worker, Made::Stream) }
+                            .unwrap();
+                    let root = scope.lock().unwrap().unwrap();
+                    spawn_on_with(core, ctx, root, 0, s);
+                    finish(core, ctx, entry.cell);
+                    return Ok(());
+                }
+                // SAFETY: このファイルの頭の約束による。
+                let l =
+                    unsafe { cells::take_made(core.shared(), ctx, last, worker, Made::Listener) }
+                        .unwrap();
+                *port.lock().unwrap() = unsafe { cells::local_port(ctx, l) }.unwrap() as u16;
+                connect.open();
                 // SAFETY: このファイルの頭の約束による。
                 let here = unsafe { core.here() };
-                let next = match step {
-                    1 => {
-                        let l = unsafe {
-                            cells::take_made(core.shared(), ctx, last, worker, Made::Listener)
-                        }
-                        .unwrap();
-                        *port.lock().unwrap() =
-                            unsafe { cells::local_port(ctx, l) }.unwrap() as u16;
-                        connect.open();
-                        // SAFETY: 借用は`cells`の関数にだけ渡す。
-                        let mut driver = unsafe { core.own_driver() }.unwrap();
-                        unsafe {
-                            cells::submit_accept(
-                                core.shared(),
-                                &here,
-                                ctx,
-                                driver.as_deref_mut(),
-                                worker,
-                                0,
-                                l,
-                            )
-                        }
-                        .unwrap()
-                    }
-                    2 => {
-                        let s = unsafe {
-                            cells::take_made(core.shared(), ctx, last, worker, Made::Stream)
-                        }
-                        .unwrap();
-                        assert!(unsafe { cells::stream_unbound(ctx, s) }.unwrap());
-                        let buf = unsafe { ctx.heap_mut() }.alloc_bytes_room(16);
-                        // SAFETY: 借用は`cells`の関数にだけ渡す。
-                        let mut driver = unsafe { core.own_driver() }.unwrap();
-                        unsafe {
-                            cells::submit_read(
-                                core.shared(),
-                                &here,
-                                ctx,
-                                driver.as_deref_mut(),
-                                worker,
-                                0,
-                                buf,
-                                s,
-                            )
-                        }
-                        .unwrap()
-                    }
-                    _ => {
-                        let bytes =
-                            unsafe { cells::take_bytes(core.shared(), ctx, last, worker) }.unwrap();
-                        let heap = unsafe { ctx.heap_mut() };
-                        got.lock()
-                            .unwrap()
-                            .extend_from_slice(unsafe { &*heap.bytes(bytes).unwrap() });
-                        unsafe { heap.decref(bytes) }.unwrap();
-                        finish(core, ctx, entry.cell);
-                        return Ok(());
-                    }
-                };
+                // SAFETY: 借用は`cells`の関数にだけ渡す。
+                let mut driver = unsafe { core.own_driver() }.unwrap();
+                // SAFETY: このファイルの頭の約束による。
+                let next = unsafe {
+                    cells::submit_accept(
+                        core.shared(),
+                        &here,
+                        ctx,
+                        driver.as_deref_mut(),
+                        worker,
+                        0,
+                        l,
+                    )
+                }
+                .unwrap();
+                drop(driver);
                 tokens.lock().unwrap().push(next);
                 park_op(core, ctx, entry.cell, next);
             }
@@ -662,15 +695,21 @@ fn an_accepted_stream_is_adopted_by_its_first_user() {
             let port = *port.lock().unwrap();
             if port != 0 {
                 let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+                write.wait();
                 c.write_all(b"x").unwrap();
                 *client.lock().unwrap() = Some(c);
             }
         });
         let outcome = run_config(&many(2, hook, &enter), &merged(2, Clock::Real), None);
         connect.open();
+        write.open();
         outcome
     });
     assert_eq!(outcome.stop, None);
+    let (unbound, made, hosted) = seen.lock().unwrap().expect("worker 0's task read");
+    assert_eq!(hosted, 1, "worker 0 hosts the read");
+    assert!(made, "worker 0 has a driver for the read");
+    assert!(unbound, "the stream was unbound before the read");
     assert_eq!(*got.lock().unwrap(), b"x");
 }
 

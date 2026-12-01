@@ -55,8 +55,9 @@ pub fn run_config<W: Workers>(
     config: &RunConfig,
     driver: Option<Box<dyn IoDriver>>,
 ) -> Outcome<W::Retired> {
-    // SAFETY: このファイルの頭の約束による。渡すdriverは`Fake`で、受け付けた鍵に完了を高々1つ返し、記憶を貸す操作を
-    // 受けない。
+    // SAFETY: このファイルの頭の約束による。渡すdriverは`Fake`で、R-3の全体を守る。自分がしたことだけを報告し、受け付け
+    // た鍵に完了を高々1つ返し、記憶を貸す操作を受けず、保留の鍵か完了をまだ集めていない鍵の`submit`を断る
+    // (docs/spec/lir.mdの「エンジンの約束」)。
     unsafe {
         sequence::run(
             workers,
@@ -696,6 +697,11 @@ impl IoDriver for Fake {
 
     fn submit(&mut self, key: OpKey, op: Op) -> Submit {
         assert!(matches!(op, Op::Job(_)), "the fake driver takes only jobs");
+        // `eml_io`のdriverと同じく、保留の鍵か完了をまだ集めていない鍵をどのビルドでも断るので、テストのdriverもR-3を守る
+        assert!(
+            self.jobs.iter().all(|(k, _)| *k != key) && self.done.iter().all(|c| c.key != key),
+            "a pending key is submitted again"
+        );
         self.seen.submits.fetch_add(1, Ordering::SeqCst);
         self.jobs.push((key, op));
         Submit::Pending

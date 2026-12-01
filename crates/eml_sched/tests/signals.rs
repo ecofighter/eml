@@ -381,6 +381,80 @@ fn a_signal_waiter_defers_the_verdict_on_the_real_clock() {
     assert_eq!(control.pending_signals(), 0);
 }
 
+/// 本物の時計で、タスクがシグナルだけを待つ。フックは、シグナルのハンドラと同じく、シグナルを保留にして呼び鈴を鳴らし、
+/// 中継したシグナルがタスクを再開させる。そのとき待ち手の一覧は空だが、見張りの語はまだシグナルの種類を持つ。parkした
+/// 行がそれを書いたからである。それをまた書くのは集めだけなので、worker 0の次の`Look`の後の最初の地点で見張りの語は0
+/// であり、runはまだ続いている。
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "Miri does not support the doorbell's `fcntl` and `poll`"
+)]
+fn a_collect_keeps_the_watched_word_in_step() {
+    let bell = Doorbell::new().unwrap();
+    let control = control(1);
+    let (rung, resumed_once, looked) = (
+        AtomicBool::new(false),
+        AtomicBool::new(false),
+        AtomicBool::new(false),
+    );
+    let after = Mutex::new(None);
+    let hook = Hook::new(|k, point| {
+        if k != 0 {
+            return;
+        }
+        match point {
+            Point::Kernel(Label::Verdict(Verdict::WaitUntil))
+                if !rung.swap(true, Ordering::SeqCst) =>
+            {
+                // シグナルのハンドラと同じく、シグナルを保留にして呼び鈴を鳴らす
+                control.defer(Control::INTERRUPT);
+                bell.ring();
+            }
+            Point::Kernel(Label::Loop(Step::Look)) if resumed_once.load(Ordering::SeqCst) => {
+                looked.store(true, Ordering::SeqCst);
+            }
+            // 再開の後の`Look`に続く最初の地点。その手順の集めは終わっている
+            _ if looked.load(Ordering::SeqCst) => {
+                first(&after, control.watched());
+            }
+            _ => {}
+        }
+    });
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let scope = open_root(core);
+                spawn(core, ctx, scope);
+            }
+            Item::Entry(entry) => match entry.kind {
+                EntryKind::Start => {
+                    started(core, entry.cell);
+                    assert!(wait_signal(core, 0, entry.cell), "no signal is pending");
+                }
+                EntryKind::Resume { wake } => {
+                    assert_eq!(resumed(core, entry.cell, wake), WOKE);
+                    resumed_once.store(true, Ordering::SeqCst);
+                    finish(core, ctx, entry.cell);
+                }
+                EntryKind::ResumeIo { .. } => unreachable!("no task waits for an operation"),
+            },
+            Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is listed"),
+        }
+        Ok(())
+    };
+    let scripts = many(1, hook, &enter);
+    let config = RunConfig::default()
+        .with_control(control.clone())
+        .with_clock(Clock::Real)
+        .with_doorbell(bell.clone());
+    let outcome = run_config(&scripts, &config, None);
+    assert_eq!(outcome.stop, None);
+    assert!(resumed_once.load(Ordering::SeqCst), "the waiter resumed");
+    assert_eq!(*after.lock().unwrap(), Some(0));
+}
+
 /// worker 1か2が右の子を持つ間、worker 0はjoinで待ち、もう一方のworkerのタスクがシグナルを待って、そのworkerは眠る。
 /// 取ったworkerはシグナルを保留にして呼び鈴を鳴らす。joinにいるworker 0はmailを取らないので、中継は眠っている持ち主を
 /// 起こさなければならず、持ち主がシグナルを届ける。再開したタスクが、取ったworkerを先へ進ませる。runは止まらずに終わり、
@@ -481,7 +555,8 @@ fn the_monitor_stops_with_the_run() {
         if (k, point) == (1, Point::Shell(ShellPoint::Leave)) {
             control.set_watched(Control::INTERRUPT);
             control.defer(Control::INTERRUPT);
-            bell.ring();
+            // 呼び鈴は鳴らさない。監視のスレッドは、runが止めるまで待ちから出ず、止められると中継せずに戻るので、保留
+            // のシグナルを消せるのは終わりの取り出しだけである
         }
     });
     let scripts = many(2, hook, &|_, _, _| Ok(()));
