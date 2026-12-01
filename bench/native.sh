@@ -1,24 +1,21 @@
 #!/usr/bin/env bash
-# 基準のプログラムを release ビルドの `eml run` (VM) と `eml run --native` で、プロセス全体と `--load-only` (ロードだけ) の
-# 両方を3回ずつ走らせ、命令の数と実時間の中央値、native / VM の比 (実行の分どうし) を Markdown の表で出す
-# (docs/implementation/benchmarks.md の「ネイティブの数値」)。
-# 数は記録で、門ではない。ネイティブが断るプログラムは `rejected`、VM と標準出力が違うプログラムは `differs` と出す。
-# 命令の数は macOS の `/usr/bin/time -l` の `instructions retired` で測る (bench/run.sh と同じ)。
+# 基準のプログラムをreleaseビルドの`eml run` (VM) と`eml run --native`で、プロセス全体と`--load-only` (ロードだけ) の
+# 両方を走らせ、命令の数 (valgrindの`Ir`) と、valgrindを通さない3回の実時間の中央値、native / VMの比 (実行の分どうし) を
+# Markdownの表で出す (docs/implementation/benchmarks.mdの「ネイティブの数値」)。命令の数はbench/run.shと同じく1回だけ数える。
+# ネイティブが断るプログラムは`rejected`、VMと標準出力が違うプログラムは`differs`と出す。
 set -euo pipefail
 
-if [[ "$(uname -s)" != "Darwin" ]]; then
-  echo "bench/native.sh: macOS の /usr/bin/time -l の instructions retired を使うので、macOS でだけ動く" >&2
-  exit 1
-fi
-
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=bench/measure.sh
+source "$root/bench/measure.sh"
+bench_require bench/native.sh
 runs=3
 # 1回の実行の上限 (秒)。止まらないプログラムで表が出ないままになるのを防ぐ
 limit=60
 
 cargo build --release -p eml_cli --manifest-path "$root/Cargo.toml" >&2
 eml="$root/target/release/eml"
-# `instructions retired` はプロセスのすべてのスレッドを数える。ネイティブは worker が1つなので、VM も1つに揃える
+# valgrindはプロセスのすべてのスレッドの命令を足す。ネイティブはworkerが1つなので、VMも1つに揃える
 export EML_WORKERS=1
 # `--native` は EML_GUI が設定されていると断るので、両方の実行から外す
 unset EML_GUI
@@ -35,30 +32,26 @@ median() {
   printf '%s\n' "$@" | sort -n | sed -n "$(( (runs + 1) / 2 ))p"
 }
 
-# `$1` が空白で区切った `eml run` の引数 (空、`--native`、`--load-only`、`--native --load-only`。語に分けるため引用符なしで展開する)、`$2` がファイルのとき、命令の数と実時間の中央値を空白で区切って出す
+# `$1`が空白で区切った`eml run`の引数 (空、`--native`、`--load-only`、`--native --load-only`。語に分けるため引用符なしで展開する)、`$2`がファイルのとき、命令の数と実時間の中央値を空白で区切って出す
 measure() {
   local mode="$1" file="$2"
-  local name report count elapsed
-  local instructions=() seconds=()
+  local name
+  local seconds=()
   name="$(basename "$file" .em)"
+  # shellcheck disable=SC2086
+  if ! bench_count --limit "$limit" "$eml" run $mode "$file" >/dev/null; then
+    echo "bench/native.sh: $name ($mode) がvalgrindの下で失敗した" >&2
+    exit 1
+  fi
   for _ in $(seq "$runs"); do
     # shellcheck disable=SC2086
-    if ! report="$( { limited /usr/bin/time -l "$eml" run $mode "$file" >/dev/null; } 2>&1 )"; then
+    if ! bench_run --limit "$limit" "$eml" run $mode "$file" >/dev/null; then
       echo "bench/native.sh: $name ($mode) が失敗した" >&2
-      echo "$report" >&2
       exit 1
     fi
-    count="$(awk '/instructions retired/ { print $1 }' <<<"$report")"
-    elapsed="$(awk '/ real / { print $1 }' <<<"$report")"
-    if [[ ! "$count" =~ ^[0-9]+$ || ! "$elapsed" =~ ^[0-9]+\.[0-9]+$ ]]; then
-      echo "bench/native.sh: $name ($mode) の /usr/bin/time -l の出力から命令の数か実時間を読めなかった" >&2
-      echo "$report" >&2
-      exit 1
-    fi
-    instructions+=("$count")
-    seconds+=("$elapsed")
+    seconds+=("$BENCH_SECONDS")
   done
-  echo "$(median "${instructions[@]}") $(median "${seconds[@]}")"
+  echo "$BENCH_COUNT $(median "${seconds[@]}")"
 }
 
 # VM の `--stats` の仕事の数のうち、名前 `$2` の値 (`$1` は stats の行)
@@ -66,10 +59,7 @@ stat() {
   tr ' ' '\n' <<<"$1" | sed -n "s/^$2=//p"
 }
 
-echo "- 機種: $(sysctl -n hw.model) ($(sysctl -n machdep.cpu.brand_string))"
-echo "- OS: macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion))"
-echo "- rustc: $(rustc -V)"
-echo "- コミット: $(git -C "$root" describe --always --dirty --abbrev=7)"
+bench_environment
 echo
 echo "| プログラム | VM 命令 | native 命令 | VM ロード | native ロード | native / VM (実行) | VM 実時間 (s) | native 実時間 (s) | dup (VM) | decref (VM) | alloc (VM) | reuse (VM) |"
 echo "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
@@ -108,10 +98,17 @@ for file in "$root"/bench/*.em; do
     continue
   fi
 
-  read -r vm_count vm_seconds <<<"$(measure "" "$file")"
-  read -r native_count native_seconds <<<"$(measure --native "$file")"
-  read -r vm_load _ <<<"$(measure --load-only "$file")"
-  read -r native_load _ <<<"$(measure "--native --load-only" "$file")"
+  # 代入の形で受けるのは、`measure`が止まったときに`set -e`でこのスクリプトも止めるためである。here-stringの中の
+  # コマンド置換では、`measure`の`exit`はサブシェルだけを終え、`read`は空の行を読んで0を返す。そうなると空の数の行が出て、
+  # bench/native-gate.shはその行を判定できない
+  result="$(measure "" "$file")"
+  read -r vm_count vm_seconds <<<"$result"
+  result="$(measure --native "$file")"
+  read -r native_count native_seconds <<<"$result"
+  result="$(measure --load-only "$file")"
+  read -r vm_load _ <<<"$result"
+  result="$(measure "--native --load-only" "$file")"
+  read -r native_load _ <<<"$result"
   stats="$(limited "$eml" run --stats "$file" 2>&1 >/dev/null | grep '^stats:' || true)"
   vm_part=$(( vm_count - vm_load ))
   native_part=$(( native_count - native_load ))

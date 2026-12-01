@@ -1,18 +1,15 @@
 #!/usr/bin/env bash
-# eml_rt の速いモードの計測用プログラム (crates/eml_rt/examples/rt_bench.rs と、extern の rt_extern_bench.rs) と、
-# ネイティブの実行系のエントリの計測 (crates/eml_nrt/examples/nrt_bench.rs) を
-# release ビルドで3回ずつ走らせ、実行した命令の数と実時間の中央値を、プログラムごとに Markdown の表で出す
-# (docs/implementation/benchmarks.md)。測り方は bench/run.sh と同じで、
-# macOS の `/usr/bin/time -l` の `instructions retired` を使う。
+# eml_rtの速いモードの計測用プログラム (crates/eml_rt/examples/rt_bench.rsと、externのrt_extern_bench.rs) と、
+# ネイティブの実行系のエントリの計測 (crates/eml_nrt/examples/nrt_bench.rs) をreleaseビルドで走らせ、命令の数
+# (valgrindの`Ir`) と、valgrindを通さない3回の実時間の中央値を、プログラムごとにMarkdownの表で出す
+# (docs/implementation/benchmarks.md)。測り方はbench/run.shと同じである。
 set -euo pipefail
 
-if [[ "$(uname -s)" != "Darwin" ]]; then
-  echo "bench/rt.sh: macOS の /usr/bin/time -l の instructions retired を使うので、macOS でだけ動く" >&2
-  exit 1
-fi
-
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# 中央値を1つの値に決めるため、奇数にする
+# shellcheck source=bench/measure.sh
+source "$root/bench/measure.sh"
+bench_require bench/rt.sh
+# 実時間の中央値を1つの値に決めるため、奇数にする
 runs=3
 
 cargo build --release -p eml_rt -p eml_nrt --example rt_bench --example rt_extern_bench --example nrt_bench \
@@ -24,40 +21,32 @@ median() {
   printf '%s\n' "$@" | sort -n | sed -n "$(( (runs + 1) / 2 ))p"
 }
 
-# measure が出した行の中央値 ("計測 命令の数 実時間")。比の表が引く
+# measureが出した行 ("計測 命令の数 実時間の中央値")。比の表はこの行を読む
 results=""
 
-# measure <プログラム> <計測>…: 計測ごとに1行の表を出す
+# measure <プログラム> <計測>…: 計測ごとに1行の表を出す。命令の数は1回だけ数える (bench/run.shと同じ)
 measure() {
   local bin="$1"
   shift
-  echo "| 計測 | instructions retired | 実時間 (s) |"
+  echo "| 計測 | 命令の数 (Ir) | 実時間 (s) |"
   echo "|---|---:|---:|"
-  local case instructions seconds report count elapsed ins_median sec_median
+  local case seconds sec_median
   for case in "$@"; do
-    instructions=()
     seconds=()
+    if ! bench_count "$bin" "$case" >/dev/null; then
+      echo "bench/rt.sh: ${case}がvalgrindの下で失敗した" >&2
+      exit 1
+    fi
     for _ in $(seq "$runs"); do
-      if ! report="$( { /usr/bin/time -l "$bin" "$case" >/dev/null; } 2>&1 )"; then
+      if ! bench_run "$bin" "$case" >/dev/null; then
         echo "bench/rt.sh: $case が失敗した" >&2
-        echo "$report" >&2
         exit 1
       fi
-      count="$(awk '/instructions retired/ { print $1 }' <<<"$report")"
-      elapsed="$(awk '/ real / { print $1 }' <<<"$report")"
-      # 数を読めないと表に空の欄が混ざるので止める
-      if [[ ! "$count" =~ ^[0-9]+$ || ! "$elapsed" =~ ^[0-9]+\.[0-9]+$ ]]; then
-        echo "bench/rt.sh: $case の /usr/bin/time -l の出力から命令の数か実時間を読めなかった" >&2
-        echo "$report" >&2
-        exit 1
-      fi
-      instructions+=("$count")
-      seconds+=("$elapsed")
+      seconds+=("$BENCH_SECONDS")
     done
-    ins_median="$(median "${instructions[@]}")"
     sec_median="$(median "${seconds[@]}")"
-    results+="$case $ins_median $sec_median"$'\n'
-    echo "| \`$case\` | $ins_median | $sec_median |"
+    results+="$case $BENCH_COUNT $sec_median"$'\n'
+    echo "| \`$case\` | $BENCH_COUNT | $sec_median |"
   done
 }
 
@@ -82,10 +71,7 @@ ratios() {
   done
 }
 
-echo "- 機種: $(sysctl -n hw.model) ($(sysctl -n machdep.cpu.brand_string))"
-echo "- OS: macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion))"
-echo "- rustc: $(rustc -V)"
-echo "- コミット: $(git -C "$root" describe --always --dirty --abbrev=7)"
+bench_environment
 echo
 measure "$examples/rt_bench" \
   empty list box-list dup free map map-reuse append perform perform-deep handle yield mask poll

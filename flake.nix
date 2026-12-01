@@ -103,6 +103,10 @@
           ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
             pkgs.qt6.qtbase
             pkgs.pkg-config
+            # bench/のスクリプトは命令の数をvalgrindで、常駐メモリをGNUのtimeで測る。valgrindはaarch64-darwinで組めないので、Linuxにだけ入れる
+            # (docs/implementation/benchmarks.mdの「命令の数の測り方」)
+            pkgs.valgrind
+            pkgs.time
           ];
           # cargo は外部サブコマンドを PATH より先に $CARGO_HOME/bin から探す。rustup が入っていると
           # ~/.cargo/bin の cargo-clippy や cargo-miri (rustup のプロキシ) が fenix のものより先に当たるので、

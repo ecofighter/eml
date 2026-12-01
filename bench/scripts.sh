@@ -1,21 +1,19 @@
 #!/usr/bin/env bash
 # 行のラベルはMarkdownのコードの書き方そのものなので、逆引用符を単引用符の中に置く
 # shellcheck disable=SC2016
-# スクリプトと数値計算のプログラムを、release ビルドの `eml run` (VM の速いモード) と Python の実装の両方で3回ずつ
-# 走らせ、実時間と最大の常駐メモリの中央値を Markdown の表で出す (docs/implementation/benchmarks.md の「スクリプトの
+# スクリプトと数値計算のプログラムを、releaseビルドの`eml run` (VMの速いモード) とPythonの実装の両方で3回ずつ
+# 走らせ、実時間と最大の常駐メモリの中央値をMarkdownの表で出す (docs/implementation/benchmarks.mdの「スクリプトの
 # 計測」)。VMの行の大きさは、emlの実時間が約300 msになるように決めてあり、`(native)`の行はそのVMの行の大きさを使う。測る前に、両方の出力が一致することを
-# bench/scripts/compare.sh で確かめる。最後に、大きい入力 (log 100 MB、csv 51 MB) で Rust の実装と比べる表を出す。実時間の
-# 5回の中央値から空のプログラムの分を引いた比である (「C/Rust との比べ方」)。スクリプトの表の `https-get` は、手元の
-# TLS の server (`crates/eml_tls/examples/https_server.rs`) を裏で動かし、そこから本文を取る。macOS の
-# `/usr/bin/time -l` を使うので、macOS でだけ動く。
+# bench/scripts/compare.shで確かめる。最後に、大きい入力 (log 100 MB、csv 51 MB) でRustの実装と比べる表を出す。実時間の
+# 5回の中央値から空のプログラムの分を引いた比である (「C/Rustとの比べ方」)。スクリプトの表の`https-get`は、手元の
+# TLSのserver (`crates/eml_tls/examples/https_server.rs`) を裏で動かし、そこから本文を取る。実時間と常駐メモリは
+# bench/measure.shが測る。
 set -euo pipefail
 
-if [[ "$(uname -s)" != "Darwin" ]]; then
-  echo "bench/scripts.sh: macOS の /usr/bin/time -l を使うので、macOS でだけ動く" >&2
-  exit 1
-fi
-
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=bench/measure.sh
+source "$root/bench/measure.sh"
+bench_require bench/scripts.sh
 # 中央値を1つの値に決めるため、奇数にする
 runs=3
 data="$root/target/bench-scripts"
@@ -57,30 +55,20 @@ measure() {
   local input="$1"
   shift
   local count="${count:-$runs}"
-  local report elapsed rss
   local seconds=()
   local sizes=()
   for _ in $(seq "$count"); do
-    # 実行時エラーで止まったら、捕まえた出力を見せて止める。表の値が欠けたまま記録しないためである。プログラムの
-    # 標準エラーも `report` に入るが、読むのは `time -l` の行だけである
-    if ! report="$( { /usr/bin/time -l "$@" < "$input" > /dev/null; } 2>&1 )"; then
+    # 実行時エラーで失敗したら止める。値の欠けた表を記録しないためである
+    if ! bench_run "$@" < "$input" > /dev/null; then
       echo "bench/scripts.sh: $* が失敗した" >&2
-      echo "$report" >&2
       exit 1
     fi
-    elapsed="$(awk '/ real / { print $1 }' <<<"$report")"
-    rss="$(awk '/maximum resident set size/ { print $1 }' <<<"$report")"
-    if [[ ! "$elapsed" =~ ^[0-9]+\.[0-9]+$ || ! "$rss" =~ ^[0-9]+$ ]]; then
-      echo "bench/scripts.sh: /usr/bin/time -l の出力から実時間か常駐メモリを読めなかった" >&2
-      echo "$report" >&2
-      exit 1
-    fi
-    seconds+=("$elapsed")
-    sizes+=("$rss")
+    seconds+=("$BENCH_SECONDS")
+    sizes+=("$BENCH_RSS")
   done
   local sorted
   sorted="$(printf '%s\n' "${seconds[@]}" | sort -n)"
-  echo "$(median "${seconds[@]}") $(( $(median "${sizes[@]}") / 1024 / 1024 )) $(head -n 1 <<<"$sorted") $(tail -n 1 <<<"$sorted")"
+  echo "$(median "${seconds[@]}") $(( $(median "${sizes[@]}") / 1024 )) $(head -n 1 <<<"$sorted") $(tail -n 1 <<<"$sorted")"
 }
 
 # 計測 `$1` の大きさの欄 `$2` の行を出す。eml の実装 `$3` と Python の実装 `$4` を、標準入力 `$5` と引数 (`$6` 以降) で
@@ -143,11 +131,10 @@ numeric_row() {
   row "$label" "$size" "$root/bench/$program.em" "$root/bench/numeric/$py.py" /dev/null "$size"
 }
 
-# ディレクトリ `$1` に、2 日有効の CA (`ca.pem`) と、それが署名した 127.0.0.1 の leaf (`leaf.pem`、PKCS#8 の鍵
-# `leaf.key`) を作る。macOS 付属の LibreSSL で作れる形にしてある。leaf の AKI は、なければ Python 3.14 の既定の
-# context が鎖を拒むために付ける
+# ディレクトリ`$1`に、2日有効のCA (`ca.pem`) と、それが署名した127.0.0.1のleaf (`leaf.pem`、PKCS#8の鍵
+# `leaf.key`) を、PATHのopensslで作る。leafにはAKIを付ける。ないとPython 3.14の既定のcontextが鎖を拒む
 make_pki() {
-  local dir="$1" openssl=/usr/bin/openssl
+  local dir="$1" openssl=openssl
   cat > "$dir/ca.cnf" <<EXT
 [req]
 distinguished_name=dn
@@ -176,6 +163,20 @@ EXT
     -extfile "$dir/leaf.ext" -out "$dir/leaf.pem"
 }
 
+# プロセス`$1`のCPU時間 (ユーザーとカーネルの和、秒) を出す。Linuxの`ps -o time=`は1秒単位で、serverがemlの速さを
+# 抑えていないかを確かめるには粗すぎるので、`/proc/PID/stat`のutimeとstimeをclock tickで読む
+server_cpu() {
+  local stat fields
+  # 終わったserverのCPU時間を0秒と出さない。呼ぶ側は代入の形で受けるので、ここで失敗するとスクリプトが止まる
+  if ! stat="$(<"/proc/$1/stat")"; then
+    echo "bench/scripts.sh: https_serverが終わっていて、CPU時間を読めない" >&2
+    return 1
+  fi
+  # 2つ目の欄 (コマンドの名前) は空白を含みうるので、最後の`)`より後だけを分ける。fields[0]が3つ目の欄である
+  read -r -a fields <<<"${stat##*) }"
+  awk -v ticks="$(( fields[11] + fields[12] ))" -v hz="$(getconf CLK_TCK)" 'BEGIN { printf "%.2f", ticks / hz }'
+}
+
 # 行 `https-get`。`crates/eml_tls/examples/https_server.rs` を `$2` MiB の本文で裏で動かし、eml の `Http` と Python の
 # `urllib.request` が `https://127.0.0.1:PORT/` から取る。比べも計測も同じ server につなぐ。`eml_tls` の fixtures は
 # 固定した 2026 年 1 月の時刻でしか有効でなく、現実の時刻では期限切れなので、runごとに 2 日有効の CA と leaf を作る。
@@ -201,12 +202,12 @@ https_row() {
     echo "bench/scripts.sh: https_server がポートを出さなかった" >&2
     exit 1
   fi
-  cpu_before="$(ps -o time= -p "$server_pid")"
+  cpu_before="$(server_cpu "$server_pid")"
   row "$label" "$mib MiB" "$root/bench/scripts/https_get.em" "$root/bench/scripts/https_get.py" /dev/null \
     "$pki/ca.pem" "https://127.0.0.1:$port/"
   # server が eml の速さを抑えていないかを見るため、比べと計測の接続の分の CPU 時間を出す
-  cpu_after="$(ps -o time= -p "$server_pid")"
-  echo "bench/scripts.sh: https_server の CPU 時間 $cpu_before -> $cpu_after (接続 $((2 + 2 * runs)) 本)" >&2
+  cpu_after="$(server_cpu "$server_pid")"
+  echo "bench/scripts.sh: https_serverのCPU時間 ${cpu_before}秒 -> ${cpu_after}秒 (接続$((2 + 2 * runs))本)" >&2
   kill "$server_pid"
   wait "$server_pid" 2>/dev/null || true
   server_pid=""
@@ -278,11 +279,7 @@ header() {
   echo "|---|---:|---:|---:|---:|---:|---:|"
 }
 
-echo "- 機種: $(sysctl -n hw.model) ($(sysctl -n machdep.cpu.brand_string))"
-echo "- OS: macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion))"
-echo "- rustc: $(rustc -V)"
-echo "- Python: $(python3 -V)"
-echo "- コミット: $(git -C "$root" describe --always --dirty --abbrev=7)"
+bench_environment python
 echo "- 入力: スクリプトの入力は bench/scripts/gen.py が作る。大きさは表の「大きさ」の欄にある"
 echo
 echo "スクリプト"

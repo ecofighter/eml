@@ -930,8 +930,8 @@ cargo nextest run --release -p eml_lir --test integration --run-ignored ignored-
 cargo nextest run -p eml_native --test integration --run-ignored ignored-only apply::   # 引数が余る適用の補助の関数のスタックの確かめ (`eml_native` の検証)
 cargo test -p eml_vm --test integration scaling::                              # VM の仕事の回数とスタックの語の数 (ふだんの実行にも入る)
 cargo test -p eml_vm --test integration bench::                                # 基準のプログラムの回数 (同上)
-bench/run.sh                                                                   # 基準のプログラムの命令の数 (macOS、release)
-bench/scripts.sh                                                               # スクリプトと、手元のTLSのserverから`Std.Http`で本文を取る行`https-get`と、数値計算のプログラムをPythonと比べた実時間と常駐メモリ (大きさは計測の基準の「大きさ」) と、大きい入力のスクリプトのRustの実装との比 (macOS、release)
+bench/run.sh                                                                   # 基準のプログラムの命令の数 (Linux、valgrind、release)
+bench/scripts.sh                                                               # スクリプトと、手元のTLSのserverから`Std.Http`で本文を取る行`https-get`と、数値計算のプログラムをPythonと比べた実時間と常駐メモリ (大きさは計測の基準の「大きさ」) と、大きい入力のスクリプトのRustの実装との比 (Linux、release)
 bench/net.sh LABEL=EML[@DIR] [LABEL=EML[@DIR]] [--only REGEX] [--stats] [--workers 1,2,4]   # Std.Net を本物の driver の上で流した CPU、syscall (strace、Linux)、RSS、RunStats (release)
 bench/async/scale.sh                                                           # Async のタスクと par と別プロセスの床と channel の往復を、worker の数 1、2、4 で比べた実時間 (release)
 bench/scripts/compare.sh --fixture wc                                          # スクリプトの UI テストの入力で、eml と Python の実装の出力を比べる (compare.sh --paths EML PY 引数... < 入力 でも比べる)
@@ -949,8 +949,9 @@ verusfmt --verus-only --check $(git ls-files 'crates/eml_rt/src/*.rs')          
 cargo verus verify -p eml_steps                                                             # eml_stepsのVerusの証明
 verusfmt --verus-only --check $(git ls-files 'crates/eml_steps/src/*.rs')                      # eml_stepsのverus!の中の書式
 cargo nextest run -p eml_steps --release --run-ignored only -E 'test(/^explore::exhaustive_/)'   # eml_stepsの網羅のexplorer (CIが流す`#[ignore]`のテストの行)
-bench/rt.sh                                                                                 # eml_rtの速いモードの命令の数 (macOS、release)
-bench/rt-gate.sh [--allow 'ROW ROW...' --allow-bound PCT] BASE [PAIRS]   # eml_rtの変更のゲート (1つのきれいな作業ツリーでBASEとHEADを交互に置いてbench/rt.shを流し、ゲートのどの行も差の中央値が+0.1%以下なら0で終わる。macOS。計測の基準の「命令の数の測り方」)
-bench/native.sh                                                             # bench/のどのプログラムもVMと--nativeで流した命令の数と実時間、各エンジンのロード、実行の分のnative / VMの比。--nativeが断る行はrejected、標準出力が違う行はdiffers (macOS、release。記録でゲートではない。計測の基準の「ネイティブの数値」)
+bench/rt.sh                                                                                 # eml_rtの速いモードの命令の数 (Linux、valgrind、release)
+bench/rt-gate.sh [--allow 'ROW ROW...' --allow-bound PCT] BASE [PAIRS]   # eml_rtの変更のゲート (1つのきれいな作業ツリーでBASEとHEADを交互に置いてbench/rt.shを流し、ゲートのどの行も差の中央値が+0.1%以下なら0で終わる。Linux。計測の基準の「命令の数の測り方」)
+bench/native.sh                                                             # bench/のどのプログラムもVMと--nativeで流した命令の数と実時間、各エンジンのロード、実行の分のnative / VMの比。--nativeが断る行はrejected、標準出力が違う行はdiffers (Linux、valgrind、release。計測の基準の「ネイティブの数値」)
+bench/native-gate.sh BASE [PAIRS]                                           # ネイティブのコードの変更のゲート (1つのきれいな作業ツリーでBASEとHEADを交互に置いてbench/native.shを流し、どの行もプロセス全体のnativeの命令の数の差の中央値が+0.5%以下なら0で終わる。超えた行は15回の組で測り直す。rejectedかdiffersの行と片方の側にしかない行は表に出して判定せず、数のない行はゲートを落とす。Linux。計測の基準の「ネイティブの数値」)
 cargo clippy -p eml_cli --no-default-features --features types -- -D warnings    # 既定でないfeatureの組み合わせ (「feature の組み合わせの確認」の14個)
 ```
