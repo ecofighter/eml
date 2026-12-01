@@ -177,7 +177,7 @@
 - 書くファイルの buffer を確保量の上限に数えること: `FileOut` の 64 KiB の buffer ([オブジェクトモデル](../spec/object-model.md) の「出力のバッファ」) は Rust の側にあり、ヒープの確保量の上限 (`max_bytes`) に数えない
   - 後に回した理由: 読み手の 64 KiB と同じく、ヒープの外の決まった量である。
   - 見直す条件: 多くのファイルを同時に開くスクリプトが出て、上限の外の量が問題になったとき。
-- macOSでOSの証明書の検証器をリンクする起動の費用: `Std.Tls`がrustls-platform-verifierを使うので、macOSの`eml`はSecurity.frameworkとCoreFoundationをリンクする。`Std.Tls`を使わないプログラムでも、`eml run`は起動で約1180万命令多くかかり (`bench/run.sh`の`empty`の行は63,580,059から75,416,222になった)、peak RSSは3〜5 MB増える ([計測の基準](../implementation/benchmarks.md)の「今の数値」)。フレームワークを読み込むことが原因かは確かめていない
+- macOSでOSの証明書の検証器をリンクする起動の費用: `Std.Tls`がrustls-platform-verifierを使うので、macOSの`eml`はSecurity.frameworkとCoreFoundationをリンクする。`Std.Tls`を使わないプログラムでも、`eml run`は起動で約1180万命令多くかかり、peak RSSは3〜5 MB増える ([計測の基準](../implementation/benchmarks.md)の「今の数値」)。フレームワークを読み込むことが原因かは確かめていない
   - 後に回した理由: 費用はプロセスごとに決まった量で、プログラムとともに増えず、どのプログラムの実行の分も変わらない。最初のTLSの接続でフレームワークを遅れて読み込むには、rustls-platform-verifierがその形で動くかを確かめる必要がある。
   - 見直す条件: 計測で起動の費用が支配的になったとき。たとえば、`tests/ui/run/scripts/`のスクリプトが短く、`empty`の費用が時間の大きな割合を占めるとき。または、ネイティブのコードで起動のほかの部分が小さくなったとき。
 - 2つの IR の `Program` が持つ表を1つにすること: Core IR と LIR の `Program` は、文字列、配置、構造体の形、エフェクト、ファイルの表を重ねて持ち、LIR への変換とテキストの読み書きが欄ごとに写す
@@ -188,7 +188,6 @@
   - 見直す条件: コンパイルの時間の計測で、捕まえる変数の計算が目立ったとき。
 - インクリメンタル化: 各段階をクエリ (salsa など) に載せ替える。各段階を純粋な関数にしているのはこのため ([コンパイラの構成](../implementation/architecture.md))
 - LSP: 診断、hover (型と row の表示)、補完、code action。診断の構造体は、LSP の診断と code action に変換できる形にしてある ([診断](../spec/diagnostics.md))。前提: インクリメンタル化
-- ネイティブ化: LIRからCraneliftでネイティブのコードを出す。上の「段の列」のネイティブのコードの段で進め、設計は[ネイティブ化の設計](native.md)にある。利用者の`extern "C"`と`Std.Gui`はネイティブ化を待たずにVMの上で動き、設計は[FFI と拡張の設計](ffi.md)にある
 - `read_into`: Host の読みを、一意な `Bytes` の空きに直接書く extern。`FileIn` と標準入力の全部の読みが、`Vec` に読んでからヒープへ写す2回目の写しを省く ([オブジェクトモデル](../spec/object-model.md) の「読み手」)。約束は次のとおりにする。`read_into(h, cap, at, file, control) -> Result<usize, Failure>` は、窓 (`8*(cap-1) - at` バイト) を1回 0 で埋めてから読み、窓より大きい `n` を返す Host の読み手を断り (`Failure::Io(Other)`。そういう読み手の Miri のテストを置く)、読んだバイトで ghost の列を伸ばす。それを包む検証したループが、一意な物体を倍にして伸ばし (`eml_rt` の中だけの `bytes_grow`)、終わりか予算で止まる。信頼の一覧の T11 の行になる。C に buffer を埋めさせる FFI の行も、同じ下地 (一意な `Bytes` の空きを貸してから長さを書く) を使う
   - 後に回した理由: stable の Rust は `read_buf` を持たず、読む前に空きを 0 で埋めるので、ヒープへ直接読んでも得は 6〜10% に留まる。VM の `bench/rt.sh` の `read-all-bytes` は `read_to_end` の約2倍で、差は写しと 0 で埋める費用である ([計測の基準](../implementation/benchmarks.md) の「予算を超えた行の既知の差」)。
   - 見直す条件: ネイティブのコードで、`bench/rt.sh` の `read-all-bytes` が Rust の `read_to_end` の 1.3 倍を超えたとき。
@@ -288,7 +287,7 @@
   - 見直す条件: 印付けがプロファイルで目立つとき。
 - ロックフリーの受け箱と channel
   - 後に回した理由: 既定の mutex は Miri で確かめられる。
-  - 見直す条件: N が 8 以上で競合を測ったとき。`bench/async/chan_pingpong.em` は worker 4 つで 1 つより遅く、2回の計測で t(4) が t(1) の 12.4 倍と 12.8 倍だった ([計測の基準](../implementation/benchmarks.md) の「worker の数と実時間」)。同じインターフェースの後ろで替える。
+  - 見直す条件: Nが8以上で競合を測ったとき。`bench/async/chan_pingpong.em`はworker 4つで1つより遅い ([計測の基準](../implementation/benchmarks.md)の「worker の数と実時間」)。同じインターフェースの後ろで替える。
 - タスクを置く worker を、実行待ちと待ちの集まりのいちばん短いものにすること
   - 後に回した理由: 既定は置ける worker を順に回す形である。32 本の接続の echo (`serve-self-32`) は、この置き方で worker 2 つと 4 つでも 1 つと差がなく、置き方が律速になる計測はない ([計測の基準](../implementation/benchmarks.md) の「worker の数と実時間」)。
   - 見直す条件: 偏りを測ったとき。
@@ -353,7 +352,7 @@
   - 見直す条件: N = 1でcutoffを2にした`pfib 30`をネイティブで計測し、forkのうちlockの占める割合が15 %を超えるとき。
 - `concat`での塊の移動: `Array.concat`は、数が1の塊の語を写さずに移す
   - 見直す条件: `par_map`の行が、ロードの後の実行で、ポインタの要素で測って`par_map_unboxed`の行の1.3倍を超えるとき。
-  - 即値の`Int`の要素では、比は1.26である (ロードの後の実行は`par_map`が1億5203万命令、`par_map_unboxed`が1億2051万命令)。ポインタの要素での測定は、ネイティブの行を測る`jit-tasks`が持つ。
+  - 即値の`Int`の要素での比は、[計測の基準](../implementation/benchmarks.md)の「今の数値」の`par_map`と`par_map_unboxed`の行にある。ポインタの要素での測定は、ネイティブの行を測る`jit-tasks`が持つ。
 - `Raw`のペイロードを`par`の木に貸すこと: `for_mut_unboxed`は、子に貸したペイロードを通してその場で書き換える
   - 見直す条件: 箱にしない`for_mut`の行 (`par_map_unboxed`) が、coreあたりで、その場で書き換える逐次のループの1.3倍を超えるとき。
 
@@ -410,7 +409,7 @@
   - 後に回した理由: Network.framework は dispatch のキューのスレッドで完了の block を呼び、受けたデータを framework が確保した `dispatch_data_t` に入れる。そのため、操作が持つ一意な buffer へ写す手間が1回増え、送りで `RawBuf` を包むと driver のスレッドの外で読まれる (理由は [非同期の設計](async.md) の「ファイルとパイプ」の `dispatch_io` と同じ)。データを消費せずに読めるかを問う操作もなく、`Readable` の歩を作れない。速さは増えず、得られるのは system の proxy と VPN に沿った経路の選択、system の trust store を使う TLS、QUIC といった機能である。
   - 見直す条件: macOS で system の proxy か VPN に沿った接続、system の trust store を使う TLS、QUIC のどれかが要るとき。または iOS を対象にするとき。
 - Linux の io_uring の backend: Linux の backend は epoll で、io_uring を入れるなら、既定になる形 (作れなければ epoll) でだけ入れる。既定にならない backend は試されない `unsafe` のコードとして残り、io_uring を拒む環境 (Docker の seccomp、gVisor、`io_uring_disabled`) も多いので、epoll を基準の backend にする。`EML_IO_BACKEND` で backend を選べる実装を試して測った数字は、[計測の基準](../implementation/benchmarks.md) の「io_uring と epoll」にある
-  - 後に回した理由: 比べた5件 (many-self-1000、echo-self-fresh、echo-py-fresh、echo-py-reuse、bulk-1k) のどれでも、2回のセッションで続けて、CPU の比が 0.800 以下で判定が「差」にはならなかった (いちばん縮んだのは `io_uring_direct` の many-self-1000 で、1回目が 0.779 で四分位が重なり、2回目が 0.940)。貸した buffer を1つだけカーネルに渡す契約の下では、io_uring で省けるのは、登録、接続の確かめ、空振りの読みの syscall に限られる。
+  - 後に回した理由: 比べた5件 (many-self-1000、echo-self-fresh、echo-py-fresh、echo-py-reuse、bulk-1k) のどれでも、2回のセッションで続けて、CPUの比が0.800以下で判定が「差」にはならなかった。貸したbufferを1つだけカーネルに渡す契約の下では、io_uringで省けるのは、登録、接続の確かめ、空振りの読みのsyscallに限られる。
   - 見直す条件: ネイティブ化の後に many-self-1000 と echo-self-fresh を測り直し、減らせる syscall の分が CPU の2割に当たるとき。buffer の契約を変え、カーネルが選ぶ buffer を受け入れる設計をするとき。`Std.Stream` のファイルの仕事で、プールの費用が計測で目立ったとき。
 - musl で静的に結んだ Linux の配布物 (`x86_64-unknown-linux-musl`)
   - 後に回した理由: TLSとは別の配布の話である。aws-lc-sysのためにmuslを対象にするCのツールチェーンをflakeに足し、`nix build`の2つ目のパッケージとCIのジョブが要る。muslの名前の解決と確保の速さはglibcと違う。AOTの配布物は実行系の静的ライブラリを同梱して利用者の`cc`で結ぶので、muslの配布物にはmusl向けの静的ライブラリと結び方を別に用意する必要がある。静的な配布物も証明書をOSの検証器で確かめるので、OSの根のファイルか`SSL_CERT_FILE`、またはCAを渡すプログラムが要る。
