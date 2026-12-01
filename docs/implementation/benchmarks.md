@@ -173,7 +173,7 @@ bench/run.sh
 | `read-line-bytes-64mib-std` | 同じ 64 MiB を、64 KiB の `BufReader` の `read_until` で行ごとに新しい `Vec` に読んで落とす |
 | `stdout-write-line-10m` | 23 バイトの行を、`Stdout` のハンドルの `write_line` (`handle_write` の `Write::Line`) で、`io::sink` へまとめて書く `StdHost` に 10,000,000 回書く |
 
-`find-byte-1mib` と `find-bytes-1mib` は 1 MiB を走査する行で、比の目標は約2倍である。`find-byte` から `read-all-bytes` までの4組は、行ごとの処理の予算の行で、`bench/rt.sh` が eml の行と参照の行の命令の数の比と実時間の比を、組ごとに表にして出す。予算は次のとおりである。`find-byte` が 1.5 以下、`find-sub` が 1.6 以下、`slice-short` が 1.0 以下、`read-all-bytes` が 1.3 以下である。`find-byte` の予算は `grep -n` と `logstat` の行ごとの探索から、`find-sub` の予算は `grep -n` の行ごとの検査と測った SWAR の差から、`slice-short` の予算は `grep -n`、`logstat`、`csv2jsonl` の行ごとの確保の見積もりから、`read-all-bytes` の予算は読みの見込みから決めた。最後の `read-line-bytes-64mib` の組は、行の読みの費用を記録するだけで、予算を持たない。`stdout-write-line-10m` も、ハンドルの1回の書き込みの費用 (extern の呼び出し、`dyn Host` の呼び出し、競合しない lock、buffer への写し) を記録するだけの行で、参照の行と予算を持たない。
+`find-byte-1mib`と`find-bytes-1mib`は1 MiBを走査する行で、比の目標は約2倍である。`find-byte`から`read-all-bytes`までの4組は、行ごとの処理の予算の行で、`bench/rt.sh`がemlの行と参照の行の命令の数の比と実時間の比を、組ごとに表にして出す。予算は次のとおりである。`find-byte`が1.5以下、`find-sub`が1.6以下、`slice-short`が1.0以下、`read-all-bytes`が1.3以下である。このうち2行は、今の計測で予算を超えている (「予算を超えた行の既知の差」)。`find-byte`の予算は`grep -n`と`logstat`の行ごとの探索から、`find-sub`の予算は`grep -n`の行ごとの検査と測ったSWARの差から、`slice-short`の予算は`grep -n`、`logstat`、`csv2jsonl`の行ごとの確保の見積もりから、`read-all-bytes`の予算は読みの見込みから決めた。最後の`read-line-bytes-64mib`の組は、行の読みの費用を記録するだけで、予算を持たない。`stdout-write-line-10m`も、ハンドルの1回の書き込みの費用 (externの呼び出し、`dyn Host`の呼び出し、競合しないlock、bufferへの写し) を記録するだけの行で、参照の行と予算を持たない。
 
 `bench/rt.sh`の`empty`、`println-*`、`read-*`、`stdout-*`の行は、門の判定に使わない。OSとアロケータの状態で命令の数が動きうる行として外している。1つの木で`bench/rt.sh`を3回流すと、これらの行も含めて、どの行も3回とも同じ命令の数で、揺れは0だった。外したままにするかは、まだ決めていない。ビルドするディレクトリのパスは命令の数を変える。そこで`eml_rt`の変更の前と後を比べるときは、1つのworktreeで2つのcheckoutを交互にビルドして流し、何組かの差の中央値を行ごとに比べる。
 
@@ -209,7 +209,7 @@ bench/scripts.sh
 行ごとの大きさ (入力の KiB か、プログラムに渡す大きさ) は `bench/scripts.sh` が持ち、次の規則で決める。
 
 - 記録する機種で、eml の実時間 (3回の中央値) が、空のプログラムの eml の実時間 (「C/Rust との比」の表の「eml の空」の列) よりおよそ 250 ms 長くなる大きさにする。Python の実時間はその大きさでの値をそのまま記録する
-- 段を閉じる計測で、eml の実時間と空のプログラムの差が 100 ms より短いか 400 ms より長い行は、`bench/scripts.sh` の大きさを変えて、閉じるコミットの前の別のコミットにし、その後で3つの表を測り直す。表に載せるのは新しい大きさの値だけで、変えた行と前後の値は閉じるコミットのメッセージに書く
+- 段を閉じる計測で、emlの実時間と空のプログラムの差が100 msより短いか400 msより長い行は、`bench/scripts.sh`の大きさを変えて、閉じるコミットの前の別のコミットにし、その後で3つの表を測り直す。表に載せるのは新しい大きさの値だけで、変えた行と前後の値は閉じるコミットのメッセージに書く。「今の数値」の機種では、`https-get`の行のemlの実時間は0.45秒で、400 msの上限を超えている。この行の大きさは変えていない
 - 表の「大きさ」の欄に、どの大きさで測ったかを残す
 - 実時間は0.01秒の単位で出るので、250 msでは約4%の刻みになる。小さな差は命令の数で確かめる。Pythonの実時間が数十msの行 (`wc`) では、比が刻みの分だけ大きく揺れる
 - fannkuch-redux の大きさは順列の長さ n で、n が1つ増えると実時間が約9倍になる。空のプログラムとの差が 250 ms に近い n がないので、250 ms との比が最も小さい n にし、差が 100 ms から 400 ms の範囲を外れても決め直さない
