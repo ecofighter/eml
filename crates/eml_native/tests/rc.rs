@@ -5,7 +5,7 @@
 use eml_rt::rc::LOCAL_MAX;
 use eml_rt::{Ctx, Fast, Word, layout};
 
-use crate::common::native::{Visit, agree, call_visited, native, visit};
+use crate::common::native::{Visit, agree, call_visited, clif, clif_checked, native, visit};
 
 /// ヒープの遷移が区別する、数の類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -337,4 +337,169 @@ fn entry$main() -> unit {
 ";
     agree(text);
     assert_eq!(native(text), ("7\n".to_string(), Ok(None)));
+}
+
+/// CLIFの1つのブロック。名前と、`;`の後の注釈を除いた命令の行である。
+struct Block {
+    name: String,
+    lines: Vec<String>,
+}
+
+/// 関数1つのCLIFのブロック。
+fn blocks(clif: &str) -> Vec<Block> {
+    let mut out: Vec<Block> = Vec::new();
+    for line in clif.lines().map(str::trim) {
+        let line = line.split(';').next().unwrap_or("").trim();
+        if line.starts_with("block") && line.ends_with(':') {
+            let name = line.split(['(', ' ', ':']).next().unwrap_or("");
+            out.push(Block {
+                name: name.to_string(),
+                lines: Vec::new(),
+            });
+        } else if let Some(block) = out.last_mut()
+            && !line.is_empty()
+            && line != "}"
+        {
+            block.lines.push(line.to_string());
+        }
+    }
+    out
+}
+
+/// 行が名指すブロック。分岐の行では、書いた順の飛び先である。
+fn targets(line: &str) -> Vec<&str> {
+    line.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|word| {
+            word.strip_prefix("block")
+                .is_some_and(|n| n.parse::<u32>().is_ok())
+        })
+        .collect()
+}
+
+/// 値`v`を定める命令の、ブロックの添字と`=`の右辺。
+fn def<'a>(blocks: &'a [Block], v: &str) -> Option<(usize, &'a str)> {
+    let head = format!("{v} = ");
+    blocks.iter().enumerate().find_map(|(i, block)| {
+        block
+            .lines
+            .iter()
+            .find_map(|line| line.strip_prefix(head.as_str()))
+            .map(|rhs| (i, rhs))
+    })
+}
+
+/// 命令の右辺の被演算子の値。演算の名前と旗を除き、`v12+8`のずれも除く。
+fn operands(rhs: &str) -> Vec<&str> {
+    rhs.split([' ', ','])
+        .map(|word| word.split('+').next().unwrap_or(""))
+        .filter(|word| {
+            word.strip_prefix('v')
+                .is_some_and(|n| n.parse::<u32>().is_ok())
+        })
+        .collect()
+}
+
+/// `cond`が偽なら`None`である。`guarded`の確認を`?`でつなぐ。
+fn holds(cond: bool) -> Option<()> {
+    cond.then_some(())
+}
+
+/// 値`v`を定める`iconst.i32`の値。符号なしの32ビットの数として読む。
+fn constant(blocks: &[Block], v: &str) -> Option<u32> {
+    let (_, rhs) = def(blocks, v)?;
+    let digits = rhs.strip_prefix("iconst.i32 ")?.replace('_', "");
+    match digits.strip_prefix("0x") {
+        Some(hex) => u32::from_str_radix(hex, 16).ok(),
+        None => digits.parse::<i64>().ok().map(|n| n as u32),
+    }
+}
+
+/// ブロック`b`の`store`が、同じ物体から読んだ数の`icmp ult`の真の枝だけから入るブロックにあり、書く値がその数に
+/// 足したものなら`Some`である。比べるのは数から`bias`を引いた値と`span`で、この2つが局所の範囲を決める。偽の枝は
+/// ストアのブロックへ行かない。
+fn guarded(blocks: &[Block], b: usize, store: &str, (bias, span): (u32, u32)) -> Option<()> {
+    let name = blocks[b].name.as_str();
+    let predecessors: Vec<usize> = (0..blocks.len())
+        .filter(|&p| {
+            blocks[p]
+                .lines
+                .iter()
+                .any(|line| targets(line).contains(&name))
+        })
+        .collect();
+    let [p] = predecessors[..] else {
+        return None;
+    };
+    let branch = blocks[p].lines.last()?;
+    let [then, otherwise] = targets(branch)[..] else {
+        return None;
+    };
+    holds(branch.starts_with("brif") && then == name && otherwise != name)?;
+    let condition = *operands(branch.split_once(' ')?.1).first()?;
+    let (at, compare) = def(blocks, condition)?;
+    holds(at == p && compare.starts_with("icmp ult "))?;
+    let [compared, limit] = operands(compare)[..] else {
+        return None;
+    };
+    holds(constant(blocks, limit)? == span)?;
+    let (_, biased) = def(blocks, compared)?;
+    let [count, offset] = operands(biased)[..] else {
+        return None;
+    };
+    holds(biased.starts_with("iadd ") && constant(blocks, offset)? == bias.wrapping_neg())?;
+    let (at, load) = def(blocks, count)?;
+    let [value, address] = operands(store)[..] else {
+        return None;
+    };
+    let (_, written) = def(blocks, value)?;
+    holds(
+        at == p
+            && load.starts_with("load.i32 ")
+            && operands(load) == [address]
+            && written.starts_with("iadd")
+            && operands(written).first() == Some(&count),
+    )
+}
+
+/// CLIFの`store`のうち、`guarded`を満たさないもの。ストアのないCLIFは1行を返す。
+fn undominated_stores(clif: &str, range: (u32, u32)) -> Vec<String> {
+    let blocks = blocks(clif);
+    let mut bad = Vec::new();
+    let mut stores = 0;
+    for (b, block) in blocks.iter().enumerate() {
+        for store in block.lines.iter().filter(|line| line.starts_with("store ")) {
+            stores += 1;
+            if guarded(&blocks, b, store, range).is_none() {
+                bad.push(format!("{}: {store}", block.name));
+            }
+        }
+    }
+    if stores == 0 {
+        bad.push("no store".to_string());
+    }
+    bad
+}
+
+/// インラインの数のストアは、数が局所の数のときだけ書く。ストアのブロックに入る道は、ロードした数の符号なしの比較が
+/// 真の枝1つだけなので、どのストアもその比較に支配される。速いモードと検査モードの両方の下ろし方で確かめる
+/// (docs/spec/native.mdの「RC」、docs/spec/object-model.mdの「局所の速い道」)。共有の数と張り付いた数は、生成した
+/// コードからは書かない。
+#[test]
+fn the_inline_store_is_dominated_by_the_local_range_compare() {
+    // 局所の範囲は、`dup`が1以上`LOCAL_MAX`未満、`decref`が2以上`LOCAL_MAX`未満である
+    let max = LOCAL_MAX.unsigned_abs();
+    for (name, range) in [
+        ("dup_tobj", (1, max - 1)),
+        ("dup_obj", (1, max - 1)),
+        ("decref_tobj", (2, max - 2)),
+        ("decref_obj", (2, max - 2)),
+    ] {
+        for (mode, clif) in [
+            ("fast", clif(TEXT, name)),
+            ("checked", clif_checked(TEXT, name)),
+        ] {
+            let bad = undominated_stores(&clif, range);
+            assert!(bad.is_empty(), "{name} ({mode}): {bad:?}\n{clif}");
+        }
+    }
 }

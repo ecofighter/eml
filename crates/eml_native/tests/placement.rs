@@ -441,7 +441,8 @@ fn eml_native_has_no_edge_to_the_shared_runtime() {
 #[test]
 fn memory_is_touched_only_in_mem_and_thunk() {
     // Craneliftの命令のうち、メモリを読み書きするものの名前の頭。狭い幅の形 (`uload8`、`istore16`など)、アトミック、
-    // スタックの枠への読み書きを含む
+    // スタックの枠への読み書きを含む。`FunctionBuilder`のメモリの補助 (`emit_small_memset`、`call_memcpy`など) も
+    // メモリを読み書きするので、同じく数える
     let accesses = [
         "ins().load",
         "ins().store",
@@ -452,6 +453,8 @@ fn memory_is_touched_only_in_mem_and_thunk() {
         "ins().stack_load",
         "ins().stack_store",
         "ins().dynamic_stack_",
+        "emit_small_mem",
+        "call_mem",
     ];
     let sources = native();
     let mut found = Vec::new();
@@ -463,6 +466,130 @@ fn memory_is_touched_only_in_mem_and_thunk() {
     assert!(
         found.is_empty(),
         "memory is loaded or stored in {found:?} ({NATIVE})"
+    );
+}
+
+/// 関数`name`の本体。`fn name(`の後の最初の`{`から、対応する`}`までである。
+fn fn_body<'a>(code: &'a str, name: &str) -> &'a str {
+    let head = format!("fn {name}(");
+    let start = code.find(&head).unwrap_or_else(|| panic!("no fn {name}"));
+    let open = start + code[start..].find('{').expect("the fn has a body");
+    let mut depth = 0;
+    let close = code[open..]
+        .char_indices()
+        .find_map(|(k, c)| {
+            depth += i32::from(c == '{') - i32::from(c == '}');
+            (depth == 0).then_some(open + k + 1)
+        })
+        .expect("the braces of the body close");
+    &code[open..close]
+}
+
+/// 生成したコードがヒープの物体へ書く所は3つである。インラインの`dup`と`decref`の数のストア (`lower/rc.rs`)、
+/// 割り当てた直後の`con`とクロージャの欄のストア (`alloc_con`)、reuseした`con`の欄のストア (`lower/data.rs`) である
+/// (docs/spec/native.mdの「検査モード」)。ストアの命令の数と、それを出す補助を呼ぶ所の数を両方固定するので、
+/// 4つ目の所を足すとこのテストが落ちる。
+#[test]
+fn heap_stores_have_three_sites() {
+    let sources = native();
+    let code = |path: &str| {
+        &sources
+            .iter()
+            .find(|source| source.path == path)
+            .unwrap_or_else(|| panic!("no {path}"))
+            .code
+    };
+    // `spill`の`stack_store`はスタックの枠に書くので、ここでは数えない。アトミックは`mem.rs`の中でもヒープに書けるので数える
+    let stores = ["ins().store(", "ins().istore", "ins().atomic_"];
+    let found: Vec<(&str, usize)> = sources
+        .iter()
+        .map(|source| {
+            let n = stores
+                .iter()
+                .map(|store| count(&source.code, store, false))
+                .sum();
+            (source.path.as_str(), n)
+        })
+        .filter(|&(_, n)| n > 0)
+        .collect();
+    assert_eq!(
+        found,
+        [("mem.rs", 2), ("thunk.rs", 1)],
+        "store instructions are emitted in {found:?} ({NATIVE})"
+    );
+    for helper in ["store_field", "store_rc"] {
+        assert_eq!(
+            count(fn_body(code("mem.rs"), helper), "ins().store(", false),
+            1,
+            "mem::{helper} emits one store ({NATIVE})"
+        );
+    }
+    // thunkが書くのは、エントリのstubが渡した引数の列`argv`で、ヒープの物体ではない
+    assert_eq!(
+        count(code("thunk.rs"), "ins().store(flags,value,argv,", false),
+        1,
+        "thunk.rs stores only into argv ({NATIVE})"
+    );
+    let calls: Vec<(&str, usize, Vec<String>)> = ["mem::store_rc(", "mem::store_field("]
+        .into_iter()
+        .map(|call| {
+            (
+                call,
+                total(&sources, call),
+                files_with(&sources, call, false),
+            )
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("mem::store_rc(", 1, vec!["lower/rc.rs".to_string()]),
+            ("mem::store_field(", 1, vec!["lower/data.rs".to_string()])
+        ],
+        "the heap store helpers are called once each ({NATIVE})"
+    );
+    // 名前を語として数えるので、`mem.rs`に足した補助が`mem::`なしで呼ぶ所も、ほかのファイルが`use`で取り込んで
+    // 呼ぶ所も数に入る。どちらの補助も、名前が現れるのは定義と上の呼び出しの2回だけである
+    for (helper, caller) in [
+        ("store_rc", "lower/rc.rs"),
+        ("store_field", "lower/data.rs"),
+    ] {
+        let n: usize = sources
+            .iter()
+            .map(|source| count(&source.code, helper, true))
+            .sum();
+        assert_eq!(
+            (n, files_with(&sources, helper, true)),
+            (2, vec![caller.to_string(), "mem.rs".to_string()]),
+            "{helper} is named only by its definition and its one call ({NATIVE})"
+        );
+    }
+    // `lower/data.rs`の`store`は、監査の後に`mem::store_field`を呼ぶ補助である。割り当てた`con`とreuseした`con`の
+    // 2つの所が呼ぶ
+    assert_eq!(
+        count(
+            fn_body(code("lower/data.rs"), "store"),
+            "mem::store_field(",
+            false
+        ),
+        1
+    );
+    assert_eq!(
+        (
+            total(&sources, "self.store("),
+            files_with(&sources, "self.store(", false)
+        ),
+        (2, vec!["lower/data.rs".to_string()]),
+        "the field store is reached from two sites, in lower/data.rs ({NATIVE})"
+    );
+    assert_eq!(
+        count(
+            fn_body(code("lower/data.rs"), "alloc_con"),
+            "self.store(",
+            false
+        ),
+        1,
+        "one of the two field store sites is alloc_con ({NATIVE})"
     );
 }
 
