@@ -224,7 +224,8 @@ fn the_clock_does_not_advance_while_a_job_runs() {
     let advanced = AtomicBool::new(false);
     let advances = AtomicU32::new(0);
     let bound = bounded(&advances);
-    let hook = Hook::new(|k, point| match (k, point) {
+    let leaves = vec![(0, vec![&waiting]), (1, vec![&asleep, &inside])];
+    let hook = Hook::opening(leaves, |k, point| match (k, point) {
         (1, Point::Kernel(Label::Idle(Idle::Sleep))) => asleep.open(),
         (0, Point::Kernel(Label::Verdict(Verdict::Wait))) => waiting.open(),
         (0, Point::Kernel(Label::Verdict(Verdict::Advance))) => {

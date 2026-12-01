@@ -474,7 +474,9 @@ fn a_relayed_signal_reaches_a_sleeping_owner_while_worker_0_joins() {
     let asleep = Latch::default();
     let release = Latch::default();
     let order = Mutex::new(Vec::new());
-    let hook = Hook::new(|k, point| {
+    // 取るworkerと持ち主は1か2のどちらかで、どちらがどちらかは前もって決まらないので、両方の`Leave`で3つとも開く
+    let opened = vec![&taken, &asleep, &release];
+    let hook = Hook::opening(vec![(1, opened.clone()), (2, opened)], |k, point| {
         if k == owner.load(Ordering::SeqCst)
             && parked.load(Ordering::SeqCst)
             && point == Point::Kernel(Label::Idle(Idle::Sleep))

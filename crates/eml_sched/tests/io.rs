@@ -286,7 +286,7 @@ fn a_hosted_operation_completes_on_its_owner() {
 fn a_forwarded_cancel_reaches_the_host() {
     // worker 0が受けを出した後の最初の地点で開く
     let (submitted, submits) = (Latch::default(), AtomicU32::new(0));
-    let hook = Hook::new(|k, point| {
+    let hook = Hook::opening(vec![(0, vec![&submitted])], |k, point| {
         if k != 0 {
             return;
         }
@@ -398,10 +398,11 @@ fn a_forward_after_the_hosts_loop_is_never_lent() {
                 spawn_on(core, ctx, scope, 1);
             }
             Item::Entry(entry) => {
+                // worker 0は自分の`Leave`でこれを待つので、この項のどの出口でも開く
+                let _sent = Opens::always(vec![&sent]);
                 started(core, entry.cell);
                 leaving.wait();
                 submit_job(core, ctx, entry.cell, job(ANSWER, &ran));
-                sent.open();
             }
             Item::Root(Root::Result) | Item::Job(_) => unreachable!("no root scope is set"),
         }

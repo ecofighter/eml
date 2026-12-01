@@ -15,7 +15,7 @@ use eml_sched::core::WorkerCore;
 use eml_sched::error::RunFault;
 use eml_sched::exec::Place;
 use eml_sched::job::{EntryKind, Item, Root};
-use eml_sched::policy::{InOrder, Policy, Seeded, Standard};
+use eml_sched::policy::{InOrder, Point, Policy, Seeded, ShellPoint, Standard};
 use eml_sched::run::{Cause, Stopped};
 use eml_sched::script::Scripts;
 use eml_sched::sequence::Outcome;
@@ -319,6 +319,32 @@ fn both_plain_sched_variants_run_in_order() {
     assert_eq!(in_order.budget(), None);
 }
 
+/// workerに`Standard`が選ぶ方針。ただし`leaves`の各worker `k`は、`Hook::opening`と同じく、自分の`ShellPoint::Leave`で
+/// まず自分のlatchを開く。runの数のテストには`Seeded`の頭でない選びが要るので、`Hook`の下では動かせない。
+struct Opening<'a> {
+    inner: Standard,
+    leaves: &'a [(u32, Vec<&'a Latch>)],
+}
+
+impl Policy for Opening<'_> {
+    fn pick(&mut self, len: usize) -> usize {
+        self.inner.pick(len)
+    }
+
+    fn budget(&mut self) -> Option<NonZeroU32> {
+        self.inner.budget()
+    }
+
+    fn at(&self, worker: u32, point: Point) {
+        if point == Point::Shell(ShellPoint::Leave) {
+            for (_, latches) in self.leaves.iter().filter(|(opener, _)| *opener == worker) {
+                latches.iter().for_each(|latch| latch.open());
+            }
+        }
+        self.inner.at(worker, point)
+    }
+}
+
 /// runの数は、ほかのworkerの一覧から取った仕事、`wait_join`の待ち、頭でない選びを数える。worker 0は右の子をforkし、
 /// worker 1がそれを取り、worker 0はjoinで待つ。その後で`main`は根に`TASKS`個のタスクを置き、`Seeded`がその中から選ぶ。
 #[test]
@@ -327,7 +353,7 @@ fn the_counts_report_claims_join_waits_and_reorders() {
     let cells = Mutex::new(Vec::<CellRef>::new());
     let ran = Mutex::new(Vec::new());
     let joined = Mutex::new(None);
-    let enter = |core: &mut WorkerCore<Standard>, ctx: &mut Ctx<Checked>, item| {
+    let enter = |core: &mut WorkerCore<Opening>, ctx: &mut Ctx<Checked>, item| {
         match item {
             Item::Root(Root::Main) => {
                 let forked = fork_at(core, ctx, 0);
@@ -360,7 +386,19 @@ fn the_counts_report_claims_join_waits_and_reorders() {
         }
         Ok(())
     };
-    let scripts = standard(2, Sched::Seeded(7), &enter);
+    let leaves = [(1, vec![&taken])];
+    let scripts = Scripts::new(
+        |place| match place {
+            Place::Worker(k) => Opening {
+                inner: Standard::of(Sched::Seeded(7), k),
+                leaves: &leaves,
+            },
+            Place::Main => unreachable!("the seat is merged"),
+        },
+        (0..2)
+            .map(|_| Box::new(&enter) as Box<Enter<'_, Opening>>)
+            .collect(),
+    );
     let outcome = run(&scripts, &control(2));
     assert_eq!(outcome.stop, None);
     assert_eq!(*joined.lock().unwrap(), Some((5, Got::Taken)));
