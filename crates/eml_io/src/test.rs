@@ -363,8 +363,8 @@ impl IoDriver for TestDriver {
     }
 
     fn submit(&mut self, key: OpKey, op: Op) -> Submit {
-        // 渡していない完了の鍵もまだ保留である (`IoDriver::submit`)
-        debug_assert!(
+        // 渡していない完了の鍵もまだ保留である。どのビルドでも何かを変える前に断る (`IoDriver::submit`)
+        assert!(
             self.ops.iter().all(|pending| pending.key != key)
                 && self.done.iter().all(|c| c.key != key),
             "a pending key is submitted again"

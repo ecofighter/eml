@@ -734,7 +734,15 @@ version = "0.1.0"
 dependencies = [
  "eml_io",
  "eml_rt",
+ "eml_steps",
  "libc",
+]
+
+[[package]]
+name = "eml_steps"
+version = "0.1.0"
+dependencies = [
+ "vstd",
 ]
 
 [[package]]

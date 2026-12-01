@@ -2,7 +2,7 @@
 
 位置づけ: 将来の設計。
 
-VMとネイティブのランタイムで、複数のコアを使って実行するための設計をまとめる。workerとスレッドの模型、スケジューラ、スレッドをまたぐRC、`par`の意味、止める手順を書く。目標は1つの実行系で、ネイティブのコードは検査モードを得ていて、タスクと`par`、次にREPLを得た後に、VMを消す (下の決定6)。ネイティブのコードが動くスケジューラは`eml_sched`に新しく書き、VMは消すまで自分のスケジューラを変えずに持つ。今のVMがworker、`par`、`Async`のタスクをどう動かすかは、[VM](../spec/vm.md)の「タスクとスケジュール」と「`par`のforkとjoin」と「`Async`のタスク」にある。ネイティブのコードはまだタスクも`par`も動かさない。VMは、並列を広げられる制約を守る (下の「VMの並列化の備え」)。今の実装に入れてある備えは、rowのKindの束の`Never` ([型とKind](../spec/types.md))と、持ち越し規則の制約を`σ ≤ Once`と書くこと ([エフェクトとhandler](../spec/effects.md))のほかに、`eml_rt`の共有の印方式のRC (`share`、負のRC、共有した物体をreuseしないこと。下の「スレッドをまたぐRC」)、検査モードの所有者の検査、別のスレッドからの解放とほかのヒープの物体の受け付け (下の「別のスレッドからの解放」)、workerごとの止める語、`CodeBase<M>: Sync`と`Task: Send`の型のassert (下の「VMの並列化の備え」)である。
+VMとネイティブのランタイムで、複数のコアを使って実行するための設計をまとめる。workerとスレッドの模型、スケジューラ、スレッドをまたぐRC、`par`の意味、止める手順を書く。目標は1つの実行系で、ネイティブのコードは検査モードを得ていて、タスクと`par`、次にREPLを得た後に、VMを消す (下の決定6)。ネイティブのコードが動くスケジューラは`eml_sched`にあり ([スケジューラ](../spec/runtime.md))、まだどのエンジンもそれを動かさない。VMは消すまで自分のスケジューラを変えずに持つ。今のVMがworker、`par`、`Async`のタスクをどう動かすかは、[VM](../spec/vm.md)の「タスクとスケジュール」と「`par`のforkとjoin」と「`Async`のタスク」にある。ネイティブのコードはまだタスクも`par`も動かさない。VMは、並列を広げられる制約を守る (下の「VMの並列化の備え」)。今の実装に入れてある備えは、rowのKindの束の`Never` ([型とKind](../spec/types.md))と、持ち越し規則の制約を`σ ≤ Once`と書くこと ([エフェクトとhandler](../spec/effects.md))のほかに、`eml_rt`の共有の印方式のRC (`share`、負のRC、共有した物体をreuseしないこと。下の「スレッドをまたぐRC」)、検査モードの所有者の検査、別のスレッドからの解放とほかのヒープの物体の受け付け (下の「別のスレッドからの解放」)、workerごとの止める語、`CodeBase<M>: Sync`と`Task: Send`の型のassert (下の「VMの並列化の備え」)である。
 
 stdの`Async`の意味 (タスク、スコープ、取り消し、I/O、channel) は[非同期の設計](async.md)に、ネイティブのコードのfork / joinとエントリは[ネイティブ化の設計](native.md)の「並列の実行」に、GUIは[FFIと拡張の設計](ffi.md)の「GUI」にある。この文書はその下の仕組みを書く。
 
@@ -53,7 +53,7 @@ std:           Std.Par (par、both、集まりの関数)    Std.Async、Std.Chan
                ──────────────────────────────────────────────────────────────────────
 eml_cli        Session::run が実行系を組み立てる (worker の数、実行系、I/O の driver の時計と seed、GUI の Park)
 eml_native     コード生成器 (LIR → CLIF、JIT のホスト)。eml_nrt の上に立つ
-eml_vm         Exec を実装する (VM)                eml_nrt      Exec を実装する (ネイティブ)
+eml_vm         自分のスケジューラで動く (VM)       eml_nrt      Execを実装する (ネイティブ)
 eml_sched      スレッド、受け箱、タスクのセル、監視のスレッド、開いた仕事の一覧、眠りと起こし、Exec の trait
 eml_steps      スケジューラが決めることのステップの関数 (Verus)
 eml_rows       externの行の一覧と本体 (行の関数)、組み込みが持つ値を作る関数
@@ -62,8 +62,8 @@ eml_rt         語の単位の操作 (share、移し戻し)、Host、Sched、IoD
 型システム:     row の Kind による制限 + Lin による移動
 ```
 
-- 依存の順は`eml_rt` ← `eml_sched` ← `eml_rows` ← `eml_vm`と、`eml_rows` ← `eml_nrt` ← `eml_native`である (`eml_vm`と`eml_nrt`は`eml_sched`にも直に依存する)。`eml_sched`はworkerのループが呼ぶ`Exec`のtraitを持ち、`eml_vm`と`eml_nrt`がそれを実装する。`eml_rows`はexternの行の本体を持ち、VMとネイティブの実行系が同じ本体を呼ぶ。`eml_nrt`は、出すコードが呼ぶ実行系のエントリ、エントリのstub、runの駆動を持ち、Craneliftに依存しない。`eml_io`は`eml_rt`に依存して`IoDriver`を実装する ([非同期の設計](async.md)の「I/O の driver」)。コード生成器の`eml_native`は、`eml_nrt`、`eml_lir`、`eml_rt` (定数だけ)、`eml_extern`、`eml_cabi`、Cの関数をつなぐ`eml_clink`、Craneliftに依存し、`eml_sched`と`eml_rows`には直接依存しない。`eml_cli`はすべてに依存する
-- `eml_sched`は、タスクのセルの核と実行のインタフェース、時計の選び方、自己パイプ、メインのworkerの`Park`を持つ。externの行の一覧と本体は`eml_rows`にあり、ここには置かない。VMのスケジューラとworkerの表は`eml_vm`の`sched.rs`と`workers.rs`にあり ([VM](../spec/vm.md)の「タスクとスケジュール」)、移さない。ネイティブのコードが動くスケジューラ (worker、受け箱、開いた仕事の一覧、眠りと起こし、デッドロックの判定、監視のスレッド、workerのループが呼ぶ`Exec`のtrait)は`eml_sched`に新しく書き、VMは消すまで自分のものを持つ ([ロードマップ](roadmap.md)の「段の列」)
+- 依存の順は`eml_rt` ← `eml_sched` ← `eml_rows` ← `eml_vm`と、`eml_rows` ← `eml_nrt` ← `eml_native`である (`eml_vm`と`eml_nrt`は`eml_sched`にも直に依存する)。`eml_sched`はworkerのループが呼ぶ`Exec`のtraitを持ち、それを実装するのは`eml_nrt`で、まだしていない。VMは自分のスケジューラを持つので、それを実装しない。`eml_rows`はexternの行の本体を持ち、VMとネイティブの実行系が同じ本体を呼ぶ。`eml_nrt`は、出すコードが呼ぶ実行系のエントリ、エントリのstub、runの駆動を持ち、Craneliftに依存しない。`eml_io`は`eml_rt`に依存して`IoDriver`を実装する ([非同期の設計](async.md)の「I/O の driver」)。コード生成器の`eml_native`は、`eml_nrt`、`eml_lir`、`eml_rt` (定数だけ)、`eml_extern`、`eml_cabi`、Cの関数をつなぐ`eml_clink`、Craneliftに依存し、`eml_sched`と`eml_rows`には直接依存しない。`eml_cli`はすべてに依存する
+- `eml_sched`は、タスクのセルの核と実行のインタフェース、時計の選び方、自己パイプ、メインのworkerの`Park`を持つ。externの行の一覧と本体は`eml_rows`にあり、ここには置かない。VMのスケジューラとworkerの表は`eml_vm`の`sched.rs`と`workers.rs`にあり ([VM](../spec/vm.md)の「タスクとスケジュール」)、移さない。ネイティブのコードが動くスケジューラ (worker、受け箱、開いた仕事の一覧、眠りと起こし、デッドロックの判定、監視のスレッド、workerのループが呼ぶ`Exec`のtrait)は`eml_sched`にあり ([スケジューラ](../spec/runtime.md))、VMは消すまで自分のものを持つ ([ロードマップ](roadmap.md)の「段の列」)
 - `Session::run` が実行系を組み立てるので、`Session` は今と同じく唯一のパイプラインの駆動役である。`Host`、`Sched`、`IoDriver` の trait は `eml_rt` に置く。`Host` と `Sched` は `Ctx` を通して届く。`IoDriver` は、`eml_rt` の extern が要るまでは実行系が持ち、`Ctx` には入れない。`Session::run` は driver そのものでなく、`Copy + Send` の時計の選び方 (`Clock`) と seed を渡し、各 worker が自分のスレッドの上で driver を作る。driver はそのスレッドから動かない ([VM](../spec/vm.md) の「時計と driver」)
 - `eml_rt`はvstdだけに依存したままVerusで証明する。スケジューラが決めること (開いた仕事の一覧、workerのループの次の一歩、上限の表、眠りと起こしの手順、デッドロックの判定)は、crate `eml_steps`のステップの関数にする。`eml_steps`は`eml_rt`と同じくvstdだけに依存してVerusで証明し、`unsafe`を持たず、テストではステップの関数の上を探索器で網羅する。`eml_sched`にあるスケジューラの残りは、それらの関数が返す一歩を行う殻で、Verusの外に置き、MiriとTSanで確かめる (下の「テスト」)
 - スケジューラをエフェクトのライブラリとして書く形は採らない。監視、スレッドをまたぐ起こし、根の登録は、語の外のRustの構造を要るためである。ライブラリとして書いた協調的なスケジューラ`tests/ui/run/kinds/scheduler.em`は、継続を扱う言語のテストとして残す
@@ -521,7 +521,7 @@ worker が1つの VM でも、`par` と `Async` は協調的なマルチタス�
   - 眠りと起こし: `eml_steps`のテストの探索器が、3つのworkerと3つの公開について、空きの一歩、判定の一歩、公開の一歩のあらゆる交互の並びを挙げ、3つのことを確かめる。取り手がみな眠っていて、届く途中の起こしもない間に、一覧に仕事が残る状態がないこと。一覧に仕事があるか、仕事が動いているか、joinの知らせが届いていないか、joinで待つworkerがある間に、worker 0が判定を終えないこと。動ける一歩のない状態はどれも判定の終わりで、報告したデッドロックのほかに行き詰まる状態がないこと。同じことを、どのworkerの数と公開の数でも成り立つ帰納的な不変条件としてVerusで証明するのは、[ロードマップ](roadmap.md)の「段の列」の段である
   - Verus: 今の逐次の証明 (信頼の一覧のT0とT14)を並行の証明に置き換え、ほかのヒープの物体を証明の模型に入れて、印付けと公開、両側からの`dup`と`decref` (共有の側の2つの境目の並行の議論を含む)、最後の解放、joinの手順を証明する。vstdのatomicはSeqCstだけを扱うので、RelaxedとAcqRelの順序の正しさはVerusでは確かめられない。順序は文書の議論とMiriに任せる ([テスト戦略](../implementation/testing.md)の「Verus」)。スケジューラが決めることは`eml_steps`のステップの関数としてVerusで証明し、`eml_sched`の残りはVerusの外にある。協調的な配置 (持ち主を`start`で一度だけ決めること、知らせを持ち主へ送ること)の証明は、並行の証明とともに残す。置き換える時期は[ロードマップ](roadmap.md)の「マルチコア対応」にある
   - Miri: `eml_rt`の`trusted`のmoduleと`eml_sched`の並行のテスト (strict provenance、many-seeds)。遠隔の空きリストへの返却と取り込み、開いた仕事の受け渡し、受け箱の受け渡し、rcの裏返しを確かめる。`par`を使う小さいUIテストをVMごと走らせる。右の子をworker 1に置くrunは、1つのテストのMiriの費用の上限を超えるので、今は置いていない ([ロードマップ](roadmap.md)の「処理系」)
-  - TSan: CIの`tsan`のジョブが、`eml_rt`の`trusted::`と、`eml_vm`の`workers::`、`signal::`、`io::`、`chan::`、`seat::`、`pinned::`とlibの`counters::`を流す ([テスト戦略](../implementation/testing.md)の「ThreadSanitizer」)。RCの語の誤りは見えず、フィールドの競合として結果だけが見えることを前提にする
+  - TSan: CIの`tsan`のジョブが、`eml_rt`の`trusted::`と、`eml_vm`の`workers::`、`signal::`、`io::`、`chan::`、`seat::`、`pinned::`とlibの`counters::`と、`eml_sched`の結合テストとlibの`counters::`などを流す ([テスト戦略](../implementation/testing.md)の「ThreadSanitizer」)。RCの語の誤りは見えず、フィールドの競合として結果だけが見えることを前提にする
   - `eml_sched`のスケジューラは、エントリが閉包である`Exec`を通して実行系なしでテストし、方針の差し込み口 (`Policy::at`)で交互の並びを決める
   - 試験ごとに新しいプロセスとタイムアウトで動かすストレス試験
 - メインのworker: 固定したタスクが`Machine`を持つスレッドで動き (記録するHostで確かめる)、そこから動かないこと、`run()`を呼ばない`Park`でも`main`が同じ出力で終わること、外の待ちを抱えると知らせる`Park`が両方の時計でデッドロックの判定を遅らせることを確かめる

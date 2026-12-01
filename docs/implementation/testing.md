@@ -181,7 +181,7 @@ extern の結果を1つの期待値の表に固定し、`eml_rt` の回帰を防
 - `Native`のポインタの欄 (T18) も、このmoduleで確かめる。`Ctx`を別のスレッドへ動かした後に`stop_word`から読む止める語が割り込みを見ること、`runtime`が置いたポインタを返すこと、置いた失敗をちょうど1回取り出せ、失敗を置いたまま落とした`Ctx`がそれを漏らさないことを流す ([オブジェクトモデル](../spec/object-model.md)の「置いた失敗」)
 - `dup`と`decref`の監査と本体も、このmoduleで確かめる。リストの最後の参照を`audit_decref`と`decref_body`で手放すと、全部のノードを解放すること
 - Miri は、nightly と `miri` と `rust-src` を持つ別の devShell `nix develop .#miri` で流す。flake は nightly を fenix の `complete` (すべての部品がそろう最新の日の nightly) から取る ([アーキテクチャ](architecture.md) の toolchain の項)
-- `cargo miri test -p eml_rt trusted::`を、`MIRIFLAGS="-Zmiri-strict-provenance"`で1回、`MIRIFLAGS="-Zmiri-strict-provenance -Zmiri-tree-borrows"`でもう1回流す。この2回と、下の`eml_vm`の4回と`eml_sched`の2回と、`eml_io`の核の2回 (「`eml_io` の検証」の「核の Miri」) と、`eml_nrt`の`entries::`、`census::`、`constants::`の2回 (「`eml_nrt`の検証」) を合わせた12の実行は互いに独立で、同時に流してよい
+- `cargo miri test -p eml_rt trusted::`を、`MIRIFLAGS="-Zmiri-strict-provenance"`で1回、`MIRIFLAGS="-Zmiri-strict-provenance -Zmiri-tree-borrows"`でもう1回流す。この2回と、下の`eml_vm`の4回と`eml_sched`の8回と、`eml_io`の核の2回と、`eml_nrt`の`entries::`、`census::`、`constants::`の2回 (「`eml_nrt`の検証」) を合わせた18の実行は互いに独立で、同時に流してよい
 - テストの大きさは `cfg!(miri)` で変えない。ページの大きさも Miri で変えない
 - Miriの予算はコマンド全体のCPU時間 (`/usr/bin/time -p`の`user`) で決める。ビルド済みの作業ツリーで測り、Miriのビルドの時間は数えない。`eml_rt`の`trusted::`はStacked Borrowsで280秒以内、Tree Borrowsで365秒以内、`eml_vm`の`miri::`はStacked Borrowsで300秒以内、Tree Borrowsで400秒以内にする。`cells.rs`の`a_read`と`a_write`は小さいので、予算を置かない。`eml_nrt`の`entries::`、`census::`、`constants::`も小さく、`user`はStacked Borrowsで3.53秒、Tree Borrowsで4.64秒 (aarch64のmacOSで測った) なので、予算を置かない。1つのテストは、それを足したときにコマンドの`user`が増える分で測り、両方のモードの合計で、Tree Borrowsの下で`trusted`が5秒以内、`miri.rs`が10秒以内に収める。そのテストだけを絞り込んで流した時間では測らない。絞り込んだ実行は、全体の実行で1回だけ払う費用を含み、小さいテストでも14秒ほどかかるためである。`miri.rs`の上限が緩いのは、LIRのテキストをMiriの下で読むためである。`miri.rs`の5つのテストは、この上限を超えることが分かっている ([ロードマップ](../future/roadmap.md)の「その後の項目」の「`miri.rs` のテストの1つあたりの Miri の費用」)。`eml_rt`の`trusted::`と`eml_vm`の`miri::`の予算は、ほかのビルドが走っていない4 CPUのLinuxのコンテナで測った時間の約3倍にしてある。2倍の退行では落ちず、数分かかるような大きさの誤りは落ちる。測った時間が予算の半分を超えたら、まずテストを削れないか見て、それでも超えるなら、ほかのビルドが走っていない機械で測り直して予算を約3倍に直す。測った数と機械はコミットのメッセージに書く。テストごとにプロセスを起こす`cargo miri nextest run`は使わない。1件あたり約2.3秒の起動の費用がかかり、CPU時間が約10倍になるのに、壁時計はほとんど縮まないためである
 - 大きい物体の長さは `trusted.rs` の `LARGE_BODY` (`MAX_SMALL_WORDS * 8` バイト。両方のモードで大きい物体になる、語に揃った長さ) と、それに語に揃わない小さい残りを足した長さ (`LARGE_BODY + 3` など) にする。大きい物体のページは物体の大きさちょうどなので、この長さでページの末尾まで届く。64 KiB を超える長さは、確かめるコードに 64 KiB の単位がある所 (小さいページ、Host の `READ_CHUNK` と `BUFFER_BYTES`) だけで使う。大きい入力の期待値はデータと一緒に書くか解析で出し、素朴な1要素ずつの比べを大きい本体に走らせない
@@ -189,6 +189,89 @@ extern の結果を1つの期待値の表に固定し、`eml_rt` の回帰を防
 - `eml_vm`は、検証していないコードから`eml_rt`の`unsafe fn`を呼ぶ。そのため、`crates/eml_vm/tests/miri.rs` (module `miri`) の小さい実行のテストを、`eml_rt`と同じ2つの設定で流す (`cargo miri test -p eml_vm --test integration miri::`)。直接の呼び出しと戻り、`con`と`switch`と`release`、部分適用 (即値の関数からとクロージャから) と余った引数、evidenceを作って引く基本操作、ヒープの文字列のextern、文字列を返すエントリの結果を写すこと (`run_shown`)、`par`のタスクの切り替え (seedの方針の横取りとjoin) を、両方のモードで通す。確かめるのはVMが核の操作の前提を守っていることで、信頼の一覧を確かめる`trusted`とは目的が違う。テストはメモリのHost (`capture_host`) だけを使い、実際のファイルを開かない。UIテストはMiriで流さない。`blocking`の呼び出しのテストは、Miriの下では前段の構文解析が動かないのでパイプラインの出力を写した`crates/eml_vm/tests/miri/blocking.lir`を読み、Prelude、std/Async、translate、最適化、LIRのパス、instanceの名前、表示のどれかでこのプログラムのパイプラインの出力が変われば、このfixtureを書き直す (期待値の変更)。`miri.rs`のテストは`cargo test`でも流れるので、同じプログラムと同じ確かめを`calls.rs`などに重ねて置かない
 - `eml_vm`の`counters.rs`の単体テスト (`counters::`) も、同じ2つの設定で流す (`cargo miri test -p eml_vm --lib -- counters::`)。`Counter`の表の塊を複数のスレッドから作って読み書きするテストを含む。
 - `eml_sched`の`cells.rs`の単体テストのうち、名前が`a_read`か`a_write`で始まるものも、同じ2つの設定で流す (`cargo miri test -p eml_sched --lib -- cells::a_read cells::a_write`)。選ぶのは名前の頭なので、この2つの頭は、読みの記録が空きを貸す道と書きの記録が`Bytes`の中身を貸す道を確かめるテストにだけ付ける。数は決めない。空きが足りないbufferの中身を新しい物体へ写して貸す所 (`lend_read_room`) と、行の読みがストリームの`Vec<u8>`の空きを貸す所 (`lend_line_room`) と、貸した空きに書かれたバイトを確定する所と、ストリームのbufferの残りを読みのbufferに写す所 (`serve_rest`) をMiriで通すのは、この`a_read`のテストだけである。行の読みを含むもの (`a_read_line_*`と`a_read_after_a_read_line_*`) では、stubのdriverの代わりにテストが貸した位置へ書き、貸し、書き、確定の一周を通す。`a_write`のテストは、参照が2つある`Bytes`を写さずに貸してstubのdriverが貸された記憶を読む所と、保留の書きの間にもう1つの参照で`Bytes.set`、`push`、`append`、`truncate`をしても写しになり、同じ物体への読みが空きを貸さず、driverが完了のときに読む中身が変わらないことを、両方のモードで通す。`miri.rs`の実行はテストのdriverの上でI/Oの操作を出さない。手で書いたLIRは`Std.Async`のエントリを持たず、`Std.Net`の行は`Async`の行なので、書きの貸しも`miri.rs`でなく`cells.rs`で確かめる
+- `eml_sched`の、スケジューラを動かすテストも、同じ2つの設定で、2つの行で流す。1つ目の行は`cargo miri test -p eml_sched --test integration -- drive:: root:: jobs:: par::`で、2つ目の行は`cargo miri test -p eml_sched --test integration -- pool:: policy:: io:: clock:: signals:: owners:: seat:: gates:: claims:: workers:: end:: panics:: hooks::`である。どちらの行の予算も、どちらの設定でも`user`で120秒である。2つ目の行は、moduleを決まった順にどれも飛ばさずに取り、`hooks::`で終わる。この順は、1つ目の行が通らない道を持つmoduleを先に置く。その道は、仕事の答えの受け渡し、driverに貸す記憶、タイマー、聞く者のいなかったシグナルの止まり、ヒープをまたぐ所有者の表である。スケジューラを動かすテストのmoduleは、どれも2つの行のどちらかにある。どちらの行も、ソースのファイルを読むだけのmodule (`placement`、`layers`、`trust`、`scan`、`imports`) は名指さない。行が名指すmoduleでは、Miriで流せないテストに理由とともに`cfg_attr(miri, ignore = ...)`を付けるので、行はmoduleをまるごと名指す。どのOSも与えられないスタックでスレッドを始めるテスト (`end::a_start_failure_clears_end`、`seat::worker_0_that_cannot_start_ends_the_run_before_it_begins`、`workers::a_peer_that_cannot_start_ends_the_run_before_it_begins`)、Miriが支えないOSの呼び出しをする本物のdriverのテスト、Miriがその`fcntl`と`poll`を支えないdoorbellを作るテストである。ふだんの実行とsanitizerがこれらを流す
+- `eml_sched`の`counters.rs`の単体テスト (`counters::`) も、同じ2つの設定で流す (`cargo miri test -p eml_sched --lib -- counters::`)。`Counter`の表の塊を複数のスレッドから作って読み書きするテストを含む
+
+## `eml_steps`の検証
+
+`eml_steps` ([アーキテクチャ](architecture.md)の「`eml_steps`の内部」) は、Verus、単体テスト、信頼の検査で確かめる。証明は各操作の結果をすべて約束する。`Open`の操作は仕様が名指す仕事をそのまま返し、一覧をちょうどその仕事の分だけ変える。`limit::hit`はその仕様`hit_spec`に等しい。単体テストは規則の読み方を固定する例で、全域であることと仕様の節は証明が受け持つ。
+
+`src/trust.rs`は、`src/`のファイルがすべて一覧に載っていること、`verus!`の外のコードが`use`とmoduleの宣言だけであること、テストでないコードに`unsafe`がなく、Verusに確かめさせない項目を表す語もないことを確かめる。crateが信頼するのはVerusとvstdそのものだけである。
+
+`cargo verus verify -p eml_rt`と同じく、`cargo verus verify -p eml_steps`は0 errorsのほかに警告もtriggerの注記も出さない。`verus!`の中は`verusfmt --verus-only`で、外は`cargo fmt`で整える。Verusの書き方から出るclippyの警告は、`lib.rs`の頭で理由を書いて`allow`する。
+
+`tests/explore.rs` (module `explore`) はexplorerである。出荷する`plan::next`、`idle::step`、`verdict::step`、`Open`、`Sleepers`を呼ぶスケジューラのシェルのモデルについて、すべてのインターリーブを列挙し、たどり着いたすべての状態で表明 (1) から (5) を確かめ、幅優先の実行ではグラフ全体で (6) と (7) も確かめる。モデルは、workerごとにループと空きの状態、開いた仕事の一覧、`woken`、眠った形、joinの待ち、抜けたかを持ち、runとして`running`、`sleepers`、`searching`、眠りの集合、`owed`を持つ。さらに、worker 0の判定、`holds`を持つメインのworker (境界によっては持たない)、項目が上げてよい源 (タイマー、操作、監視のスレッドの2段の中継を伴うシグナルの待ち、根を閉じること) を持ち、源はそれぞれ届けた起こしか、自分で戻った待ちが下げる。遷移は、1つのworkerの1つの効果か手順、走査が1つの欄を訪れること (どの欄から始めるものも)、publish、`Joined`を送るか送らない仕事の終わり、環境の1つの手順である。各workerのループは、源を見た3つの事実が偽で始まる。`Bound`には中継の印がある。立てれば中継はすべてのworkerに`NOTICE`を立ててすべてのworkerを起こし、下ろせばworker 0だけを起こす。境界の印`looks`を立てると、モデルは何も見つけない`Inbox`も持つ。項目の後、workerはmailを1回見て何も見つけないことがあり、送りは相手の`NOTICE`を送り手の次の遷移で立てるので、相手はもう知らせを取ったかもしれない。どちらでも、workerは空きになる前に何も見つけない`Inbox`を取り、3つの事実はまた偽になる。
+
+- (1) 載った仕事があり、取る側のworkerがどれも眠り、届く途中の起こしがない状態はない
+- (2) 判定がrunを終えるか時計を進めるのは、載った仕事も流れている仕事もなく、届いていない`Joined`もなく、joinで待つworkerもいないときだけである
+- (3) 動けない状態はどれもrunの終わりである
+- (4) `RootClosed`、`Deadlock`、`Advance`は、すべてのworkerが眠った形で、届く途中の起こしがないときにだけ来る。`Deadlock`では、読んだ事実だけでなくモデル自身の状態でもすべての源が静かである。届く途中の起こしは、取り出したがまだ起こしていないworker、まだ行っていない`WakeZero`、mailがまだ取られていない間の中継の起こしである
+- (5) 根が閉じてすべてのworkerが眠った状態から、worker 0の判定を単独で、`stalled`を下ろしても立てても流すと、源が何であっても`RootClosed`で終わる
+- (6) たどり着いたすべての状態から、すべてのworkerが抜けた状態にたどり着ける (ふだんのテスト、`exhaustive_the_end_stays_reachable`、`long_the_main_worker_keeps_progress`だけ)。これは公平さを仮定しない到達の表明である。runが終われない状態は見つけるが、runが通らなくてよい出口を持つ輪は見つけない。(7) がその輪を見つける
+- (7) どの項目も進まず、進めるままの当事者がどれも進み続ける終わらない実行はない ((6) と同じテストだけ)。当事者は各workerと環境である。項目の中のworkerの歩みは進みなので除き、残りのグラフの強連結成分のうち、中に辺を持ち、どの当事者もその中の辺を進むか、そのどこかの状態で遷移を持たないものがあれば落ちる。極大の成分だけを見れば、当事者についての弱い公平さには足りる。落ちたときは、その成分の最初の状態を通る最短の輪を、各歩みの当事者とともに出す
+
+ふだんのテストは小さい境界を幅優先で流し、それぞれdevプロファイルで500 ms以内 (`cargo nextest run -j 1`) に終わり、状態の数を確かめる。`a_dropped_probe_is_found`は出す側の`Probe`を飛ばすカーネルで、`an_ignored_owed_is_found`は`owed`を読まない判定で同じ列挙を流し、それぞれ (1) と (4) で落ちることを確かめる。explorerが落ちうることを示すためである。(1) が`Probe`に頼るのは、取る側でない出す側、つまりメインのworkerのpublishだけである。ほかの出す側はどれも、眠る前に自分の仕事を取り戻す。`the_labels_are_the_kernel_alphabet`は、その小さい境界で行われたラベルを合わせたものが`Label::ALL`に等しいことを確かめる。ふだんのテストはどれも (6) と (7) も確かめる。`a_verdict_that_never_waits_is_found`は、カーネルが`WaitUntil`で待つところでループに戻る判定を流し、(6) で落ちることを確かめる。その境界は本物の時計のW1 M1 P1タイマーである。worker 0は`Look`の後の空きの走査でメインのworkerの仕事を取り、その仕事がworker 0のタイマーを上げるが、待たない判定はそれを集めない。`a_wake_passed_on_without_one_taken_is_found`は、`Delist`で`present`を偽と読むカーネルを流す。ほかの仕事を持って眠りを抜けたworkerがいつも起こしを渡すので、(7) で落ちることを確かめる。`the_main_worker_holds`は、`holds`を持つただ1つのふだんの境界である。
+
+名前が`exhaustive_`で始まるテストは`#[ignore = "exhaustive"]`を付け、CIの行 (「CI」) でreleaseで流す。digestとスタックだけを持って深さ優先で探し、時計ごとに、分けたものはpublishの種類の列ごとに状態の数を確かめるので、探す空間を狭める変更は落ちる。`exhaustive_the_end_stays_reachable`は例外で、W2 M0 P1すべての源を両方の時計で幅優先に流して (6) と (7) も確かめ、外すことはない。`looks`を立てるのは、ふだんのテスト、`exhaustive_the_end_stays_reachable`、`exhaustive_an_inbox_finds_nothing`の行、2つの`long_`の行だけで、ほかの網羅のテストは偽の事実で始まるループだけを探す。名前が`long_`で始まるテストは`#[ignore = "long"]`を付け、CIの行の外にあり、releaseで手で流す。`long_the_main_worker_keeps_progress`はW2 M1 P0すべての源を両方の時計で幅優先に流し、(6) と (7) も確かめる。`long_three_workers_three_publishes_look`は、`looks`を立てたW3 M0 P3源なしを両方の時計で深さ優先に流す。1つのテストは開発機で150秒と3 GB以内に収め、超えたら時計で分け、次に始めのpublishの種類で分ける。収まらない行は、`exhaustive_the_main_worker_publishes`の (c) のP2、その (b)、`exhaustive_three_workers_every_source`の (a) ((b) は残す)、`exhaustive_the_main_worker_with_every_source`の (c) の順にだけ外し、外したものをここに書く。今は外した行はない。分けずに流すと、この行はCIのrunnerで4つのCPUをすべて使って974秒かかったので、CIは2つの分割で流す。表のWは取る側 (worker 0とpeer) の数、Mはメインのworker、Pはpublishの数で、「源なし」はどの源も上げず、「すべての源」はタイマー、操作、シグナルの待ち、`holds`、根を閉じることを1回ずつ上げる。状態の数は仮想の時計 / 本物の時計の順で、分けたものは合計である。時間は、開発機 (10コア、32 GB) のreleaseで行の全体を`-j 4`で流したときの各テストの値で、1つずつ流せばこれより短い。分けたテストの行には時間をテストごとに並べ、いくつかの行を持つテストの時間はその最初の行に書く。分けた列は、最後のpublishより前の状態を重ねて訪れるので、分けない行より状態が多い。
+
+| テスト | 境界 | 状態の数 | 時間 |
+|---|---|---|---|
+| `exhaustive_the_end_stays_reachable` | W2 M0 P1 (すべての源)、幅優先、`looks`、中継の印 | 3,180,557 / 3,332,662 | 8.6 s (両方) |
+| `exhaustive_the_relay_wakes_every_worker_{virtual,real}` | (a) W3 M0 P0 (シグナルの待ちと根)、中継の印 | 1,858,433 / 1,932,842 | 6.3 / 6.5 s |
+| | (b) W2 M1 P0 (シグナルの待ちと根)、中継の印 | 1,838,202 / 1,908,185 | |
+| `exhaustive_an_inbox_finds_nothing_{virtual,real}` | (a) W3 M0 P2 (源なし)、`looks` | 9,787,877 / 10,134,750 | 64 / 62 s |
+| | (b) W3 M0 P2 (源なし)、止まるworker、`looks` | 9,899,409 / 10,247,094 | |
+| | (c) W2 M0 P2 (すべての源)、`looks` | 12,046,300 / 13,395,446 | |
+| | (d) W2 M1 P0 (すべての源)、`looks` | 7,131,850 / 4,508,640 | |
+| `exhaustive_three_workers_three_publishes_{virtual,real}` | W3 M0 P3 (源なし) | 55,576,839 / 57,394,164 | 97 / 102 s |
+| `exhaustive_a_worker_stops_with_a_listed_job_{virtual,real}` | W3 M0 P3 (源なし)、止まるworker | 56,706,905 / 58,535,746 | 104 / 107 s |
+| `exhaustive_the_main_worker_publishes_{virtual,real}_{join,cell}_first` | (a) W2 M1 P3 (源なし) | 35,050,945 / 36,056,431 | 92、102 / 94、106 s |
+| | (b) W2 M1 P3 (源なし)、止まるworker | 36,914,064 / 37,942,860 | |
+| | (c) W3 M1 P1 (源なし) | 27,710,482 / 28,684,574 | |
+| `exhaustive_two_workers_every_source_{virtual,real}` | (a) W2 M0 P3 (すべての源) | 48,955,832 / 55,830,799 | 71 / 84 s |
+| | (b) W2 M0 P2 (すべての源)、止まるworker | 6,309,952 / 7,347,732 | |
+| `exhaustive_three_workers_every_source_{virtual,real}_{join,cell}_first` | (a) W3 M0 P1 (すべての源) | 60,396,356 / 79,275,642 | 42、78 / 65、96 s |
+| `exhaustive_the_main_worker_with_every_source_{virtual,real}` | (a) W2 M1 P0 (すべての源) | 4,217,462 / 2,643,372 | 81 / 79 s |
+| | (b) W2 M1 P2 `holds`と根 | 18,011,541 / 18,605,046 | |
+| | (c) W2 M1 P1 `holds`と根と、タイマー、操作、シグナルの待ちの1つ | 5,892,993 / 6,165,871、6,965,256 / 6,165,871、9,580,848 / 9,919,503 | |
+| `long_the_main_worker_keeps_progress` (手で) | W2 M1 P0 (すべての源)、幅優先、`looks` | 7,131,850 / 4,508,640 | 22 s (両方、1つで) |
+| `long_three_workers_three_publishes_look` (手で) | W3 M0 P3 (源なし)、`looks` | 143,593,375 / 147,748,615 | 480 s (両方、1つで) |
+
+行の全体は、開発機で`-j 4`で6.7分 (user 1,577秒) かかり、1つのテストのpeak RSSは2.8 GB以下である。手で流す`long_`の行は、1つで流して`long_the_main_worker_keeps_progress`が7.9 GB、`long_three_workers_three_publishes_look`が5.0 GBを使う。大きいテストでは、たどり着いた状態1つあたり40バイトほどである。
+
+次の組み合わせはどの境界も覆わず、それを要する欠陥はexplorerでは見つからない。
+
+- 源を上げた3つの取る側と、2つ以上のpublish
+- 2つの取る側の横のメインのworkerで、どれかの源と3つのpublish。タイマー、操作、シグナルの待ちのどれかと2つのpublish。その3つのうち2つ以上を合わせたものと1つのpublish
+- 3つの取る側の横のメインのworkerで、2つ以上のpublishか、どれかの源
+- 止まるworkerと源。すべての源を上げた2つの取る側と3つのpublish、メインのworkerの横でどれかの源、3つの取る側でどれかの源
+- 境界を超えるもの。4つ以上の取る側、4つ以上のpublish、2回上げる源
+- 何も見つけない`Inbox`と遅れた`NOTICE`は、ふだんの境界、W2 M0 P1すべての源、`an_inbox_finds_nothing`の行で探す。ほかの網羅の境界では偽の事実で始まるループだけを探し、それらを伴うW3 M0 P3は手で流す行である
+
+モデル自身が外しているもの:
+
+- (6) と (7) を確かめるのは、ふだんのテスト、W2 M0 P1すべての源、手で流すW2 M1 P0すべての源だけで、ほかの網羅のテストは (1) から (5) を確かめる
+- 区間はそれぞれ1つの遷移で、ほかのlockの区間に対してもそうなので、区間の中の共有の語の読み書きの順番 (`Park`と`Own`の`owed`と`running`) は探さない。中継の最初の手順 (待つタスクを取り、mailを置き、`NOTICE`を上げる) も1つの遷移である。中継の印を立てた境界では、その`NOTICE`はすべてのworkerのものである
+- 止めるビットを上げるのは抜けるworkerだけで、すべてのworkerの起こしと一緒に上げる。外から上げ、後で監視のスレッドが起こす止めるビットは遷移にない
+- driverの待ちは`stalled`と答えない。`stalled`を立てて判定を流すのは (5) だけである
+- モデルは項目の終わりにだけ`empty`を上げるので、何も見つけない`Inbox`はいつもworkerが空きになる前に来る。シェルのmailへの借りは次の`Inbox`まで続くので、空きになる前にmailが空だったworkerは、眠りを抜けた後に何も見つけない`Inbox`を取ることがある。worker 0では、判定の`Restart`、何も見つけない`Inbox`、`Detached`、`Foreign`、`Look`、`Idle`が間に項目なしに続く。モデルがこの形にたどり着くのは、worker 0への遅れた`NOTICE`を通してだけである
+- シェルは静かでなかった`Park`の後と判定の`Restart`の後に集め、メインのworkerは起き上がった後と静かでなかった`main_park`の後に自分のdriverを見る。モデルは同じ完了を、自分で戻る待ちを通してだけ届ける
+- すべてのworkerを起こす中継、つまりどのworkerの`Inbox`もmailを取り、取ったworkerがシグナルを待ち手の持ち主へ渡すものは、ふだんの境界、W2 M0 P1すべての源、シグナルの待ちと根だけを源とするW3 M0 P0とW2 M1 P0で探す。ほかの網羅の境界と手で流す行では、モデルの中継はworker 0だけを起こし、mailを取るのもworker 0だけである。そこでは、中継に起こされた眠ったpeerと、mailを取るpeerは探さない。すべてを起こす中継では、すべての源の行は2倍から16倍に増えて予算を超える
+- 動いている項目は、ほかのworkerに知らせを送らない。モデルには、項目の中からほかのworkerにタスクを置くことも起こすことも、取り消しも、hostへ送る操作もなく、peerのただの起こしは、カーネルの`Wake`と`WakeZero`、中継、`holds`を下ろすことのほかにない。そのため本物の時計で、中継の印を下ろした行では、眠った形のworkerが知らせで起きることはない
+- モデルはいつも根を開くので、根のscopeのないrun (`RootState::None`) と、その中のworker 0の`Return`は探さない
+
+たどり着く状態が飛ばされるのは、2つの状態が128ビットのdigestを共有するときだけである。digestは異なる接頭辞の上の2つのSipHashの値で、独立な乱数の関数のように振る舞うなら、10^9個の状態でその確率は10^-20を下回る。`State::digest`は`State`とworkerの構造体を`..`なしで分解するので、どちらかに足したフィールドは、ハッシュに入れるまでエラーか、clippyが拒む使わない変数の警告になる。`Open`と`Sleepers`は読むための関数を通してハッシュする。`Open`の通し番号の数え手は、publishし積んだ仕事から決まるのでハッシュしない。どちらの型に足したフィールドも、手でハッシュに足す。
+
+`idle::step`、`verdict::step`、`plan::next`、`Open`、`Sleepers`を変えたら、ふだんのテスト、網羅の行、2つの`long_`の行を流し直す。W3 M0 P2すべての源は開発機の1時間に収まらず、テストを持たない。
+
+```sh
+cargo verus verify -p eml_steps                                            # Verusの証明
+verusfmt --verus-only --check $(git ls-files 'crates/eml_steps/src/*.rs')   # verus!の中の書式
+cargo test -p eml_steps                                                    # 単体テストと信頼の検査
+cargo clippy -p eml_steps --all-targets -- -D warnings
+cargo nextest run -p eml_steps --release --run-ignored only -E 'test(/^explore::exhaustive_/)'   # 網羅のexplorer
+cargo test -p eml_steps --release --test integration -- --ignored explore::long_   # 手で流すlong_の行
+```
 
 ## `eml_io` の検証
 
@@ -211,8 +294,9 @@ extern の結果を1つの期待値の表に固定し、`eml_rt` の回帰を防
 
 ### AddressSanitizer
 
-- `asan`のジョブは、`eml_io`のテストと、`eml_clink`のテストと、`fatal::`を除いた`eml_native`と`eml_nrt`のテスト (「`eml_native` の検証」と「`eml_nrt`の検証」) と、`eml_vm`の`api::`、`signal::`、`io::`、`workers::`、`ffi::`、`ffi_abandon::`、`seat::`、`pinned::` (本物のdriverに記憶を貸すVMの道と、ほかのworkerのdriverに記憶を貸す道、Cの関数に記憶を貸す道、メインのworkerのdriverに記憶を貸す道) を`-Zsanitizer=address`で流す。対象は`x86_64-unknown-linux-gnu`、`aarch64-unknown-linux-gnu`、`aarch64-apple-darwin`の3つである。RustのAddressSanitizerはWindowsのmsvcを対象にしない
-- `eml_clink` と `ffi::` を足したのは、橋渡しの Rust の関数が C に貸した配列や文字列の記憶を読み書きするためである。橋渡しの本体は Cranelift の JIT のコードで、計装されない。AddressSanitizer が見るのは、JIT のコードを呼ぶ Rust の側と、C に渡す前後の貸し借りの範囲である
+- `asan`のジョブは、`eml_io`のテストと、`eml_clink`のテストと、`fatal::`を除いた`eml_native`と`eml_nrt`のテスト (「`eml_native` の検証」と「`eml_nrt`の検証」) と、`eml_vm`の`api::`、`signal::`、`io::`、`workers::`、`ffi::`、`ffi_abandon::`、`seat::`、`pinned::` (本物のdriverに記憶を貸すVMの道と、ほかのworkerのdriverに記憶を貸す道、Cの関数に記憶を貸す道、メインのworkerのdriverに記憶を貸す道) と、`eml_sched`のテスト (libと結合テスト) を`-Zsanitizer=address`で流す。対象は`x86_64-unknown-linux-gnu`、`aarch64-unknown-linux-gnu`、`aarch64-apple-darwin`の3つである。RustのAddressSanitizerはWindowsのmsvcを対象にしない
+- `eml_sched`を入れたのは、runのスレッドがworkerのヒープを分け合うためである。タスクがほかのworkerと共有にした物体はそこで読まれて放され、panicしたworkerの共有の物体をほかのworkerが読み続ける (`panics::a_peer_keeps_reading_a_shared_object_of_the_panicked_worker`)
+- `eml_clink`と`ffi::`を足したのは、橋渡しのRustの関数がCに貸した配列や文字列の記憶を読み書きするためである。橋渡しの本体はCraneliftのJITのコードで、計装されない。AddressSanitizerが見るのは、JITのコードを呼ぶRustの側と、Cに渡す前後の貸し借りの範囲である
 - `eml_vm` の lib のテストは AddressSanitizer の下で流さない。そのため、worker 1 のタスクの操作の記録を run の終わりに worker 0 が掃く道 (`sched.rs` の `an_op_record_left_on_worker_1_is_swept`) を確かめるのは、検査モードの漏れの確かめだけである
 - `eml_vm`の`ffi_abandon::` (戻らない`blocking`の呼び出しを見捨てるrun) と、`seat.rs`と`pinned.rs`の`worker_panic::` (workerがpanicするrun) も、ほかのモジュールと同じくleakの検出を付けて流す。見捨てた呼び出しは仕事が持つ写しと、ページを留めた大きい引数だけを使い、留めたページはCが戻って留めを落としたときに返る。panicしたworkerのヒープもほかのヒープと同じく落とすので、どちらのrunも、終わった後にすべてのヒープを放す ([VM](../spec/vm.md)の「`blocking` の呼び出し」「タスクとスケジュール」)
 - nightlyはMiriと同じ`nix develop .#miri`のものを使い、`-Zbuild-std`でstdも計装し、`--target`をいつも書く。leakの検出は、どのstepでもAddressSanitizerの既定のままにする
@@ -221,11 +305,11 @@ extern の結果を1つの期待値の表に固定し、`eml_rt` の回帰を防
 
 ### ThreadSanitizer
 
-- `tsan`のジョブは、workerのスレッドの間で共有する記憶にdata raceがないことを`-Zsanitizer=thread`で確かめる。流すのは`eml_rt`の`trusted::`と、`eml_vm`の`workers::`、`signal::`、`io::`、`chan::`、`ffi::`、`ffi_abandon::`、`seat::`、`pinned::`、`eml_vm`のlibの`counters::`、`eml_io`のlibの`driver::tests::`の4手順で、対象は`x86_64-unknown-linux-gnu`だけである。Miriは複数のスレッドのinterleavingを網羅しないので、スレッドをまたぐ`unsafe`の核 (`eml_rt`のremote解放の経路と、`eml_vm`の起こしの語、runの表、ほかのworkerへの操作の転送、`Counter`のatomic、workerの間で共有する`CCall`と、`eml_sched`の`cells.rs`のrunの登録表とmail、workerをまたぐchannelと、`eml_io`のdriverのプールのスレッドが貸された記憶に書くファイルの仕事) は、実際に走るスレッドの上でThreadSanitizerが見る。`eml_sched`の核は、`eml_vm`の結合テストの中で走る
+- `tsan`のジョブは、workerのスレッドの間で共有する記憶にdata raceがないことを`-Zsanitizer=thread`で確かめる。流すのは`eml_rt`の`trusted::`と、`eml_vm`の`workers::`、`signal::`、`io::`、`chan::`、`ffi::`、`ffi_abandon::`、`seat::`、`pinned::`、`eml_vm`のlibの`counters::`、`eml_io`のlibの`driver::tests::`、`eml_sched`の結合テスト (フィルタなし)、`eml_sched`のlibの`counters::`の6手順で、対象は`x86_64-unknown-linux-gnu`だけである。Miriは複数のスレッドのinterleavingを網羅しないので、スレッドをまたぐ`unsafe`の核 (`eml_rt`のremote解放の経路と、`eml_vm`の起こしの語、runの表、ほかのworkerへの操作の転送、`Counter`のatomic、workerの間で共有する`CCall`と、`eml_sched`の`cells.rs`のrunの登録表とmail、workerをまたぐchannelと、`eml_sched`の`Counter`の表の欄と、`eml_io`のdriverのプールのスレッドが貸された記憶に書くファイルの仕事) は、実際に走るスレッドの上でThreadSanitizerが見る。`eml_sched`のrunそのもの (workerの欄、空きの手順の数、門と始まりの柵、workerの間の知らせ) は自分の結合テストで走り、`cells.rs`の核は`eml_vm`の結合テストの中でも走る
 - `eml_io`の`mask.rs`の単体テスト (Appleの送り直し) は、この組に入れない。ThreadSanitizerはシグナルのハンドラを自分の選ぶ後の時点で動かし、`sigwait`と`sigpending`も横取りするので、テストのハンドラが期限の中で動かないためである。送り直しは、スレッドの間で共有する記憶を持たないので、ThreadSanitizerが見るものがない
 - nightly と `-Zbuild-std` の使い方は「AddressSanitizer」と同じである。`-Zbuild-std` で std も sanitizer つきで組み直し、std の `Mutex` と `Condvar` の同期も ThreadSanitizer に見せる。組み直さない std の同期は ThreadSanitizer に見えず、正しいコードでも race と報告されうるためである。`eml_rt` と `eml_vm` の3つの手順も、この形で流す
-- 合否は終了コードで決める。`TSAN_OPTIONS=halt_on_error=1` で、警告が1件でも出たらテストのプロセスが止まる。警告は抑制せず、`suppressions` も書かない。報告が出たら、コードの不具合か、`eml_rt` の `unsafe` が前提にしている順序の誤りとして直す
-- 開発機では、buildの置き場所を`target/tsan`に分け、`--target`には「AddressSanitizer」と同じく開発機のhostのtargetを書く (「よく使うコマンド」)。CIが流すのはx86_64のLinuxだけだが、aarch64-darwinの開発機でも同じ手順で流せる
+- 合否は終了コードで決める。`TSAN_OPTIONS=halt_on_error=1` で、警告が1件でも出たらテストのプロセスが止まる。警告は抑制せず、`suppressions`も書かない。報告が出たら、コードの不具合か、`eml_rt`の`unsafe`が前提にしている順序の誤りとして直す (例外は、下の開発機の`eml_sched`の手順の1件だけである)
+- 開発機では、buildの置き場所を`target/tsan`に分け、`--target`には「AddressSanitizer」と同じく開発機のhostのtargetを書く (「よく使うコマンド」)。CIが流すのはx86_64のLinuxだけだが、aarch64-darwinの開発機でも同じ手順で流せる。aarch64-darwinの開発機では、`eml_sched`の結合テストの手順を`--test-threads=1`で流す。並列に流すと、終わったスレッドの欄が使い直されるので、ThreadSanitizerは、同時に生きていなかった2つのスレッドの上の`Doorbell::ring`の`errno`の保存と戻しを報告することがある。1つずつ流せば、どのスレッドもjoinで順序が付く
 - 道具の不具合で緑にできないときは、「AddressSanitizer」と同じく、fenix と同じ日付に固めた rustup の nightly にする。それでも緑にならなければ、ジョブを外し、外したことをこの節とロードマップの「その後の項目」に書く
 
 ### 核の Miri
@@ -285,8 +369,11 @@ extern の結果を1つの期待値の表に固定し、`eml_rt` の回帰を防
 
 ## `eml_sched`のテスト
 
-`eml_sched`のテストは、`cells.rs`の単体テストと結合テストの`tests/imports.rs`である。単体テストは、VMを通さずにタスクのセルの核 (登録表、スコープ、channel、操作の記録、仕事) を直接動かす。`imports.rs`は、`cells.rs`が`std`と`eml_rt`だけをimportすることを確かめる。ネイティブのコードが同じ核をエントリから呼べるようにするためである ([VM](../spec/vm.md)の「`Async` のタスク」)。
+`eml_sched`のテストは、`src/`の単体テスト (`cells.rs`、`rank.rs`、`counters.rs`のものと、非公開の項目を確かめる`core.rs`、`idle.rs`、`run.rs`、`monitor.rs`、`hosting.rs`などのもの) と、`tests/`の結合テストである。スケジューラのテストは、項がRustの閉包であるエンジン`Script`と`Scripts`を通してスケジューラを動かすので、エンジンのcrateを要らない ([スケジューラ](../spec/runtime.md)の「範囲」)。`tests/imports.rs`は、`cells.rs`が`std`と`eml_rt`だけをimportするように保つ。ネイティブのコードが同じ核をエントリから呼べるようにするためである ([VM](../spec/vm.md)の「`Async` のタスク」)。
 
+- `tests/placement.rs`、`tests/layers.rs`、`tests/trust.rs`は、crateのソースのファイルを読んで規則を確かめる。[スケジューラ](../spec/runtime.md)の置き場所の規則 (呼ぶ側の規則では`eml_nrt`のソースも読む)、[アーキテクチャ](architecture.md)の「`eml_sched`の内部」のimportの辺、`unsafe`を持ってよいファイルである。[アーキテクチャ](architecture.md)の「公開の面と`unsafe`」の、`eml_sched`のどの安全な関数も置いた語を核から取り出さないという規則も確かめる。`crates/eml_cli/tests/surface.rs`はtraitのメソッドを読まないので、`Exec`と`Workers`のメソッドの`# Safety`は`trust.rs`が固定する
+- この3つの走査器`tests/scan.rs`は、わざと`crates/eml_native/tests/placement.rs`の走査器の2つ目の写しにしてある。共有の補助を置くと、このcrateのMiriのビルドにコンパイラを引き込むからである
+- `rank::tests`のうち表明のpanicを待つテストは、`#[cfg_attr(not(debug_assertions), ignore = "debug-build assertion")]`を付ける。リリースのビルドにはその表明がないからである。CIは`eml_sched`のテストをreleaseで流さないので、このテストは「CI」が挙げる`#[ignore]`の行に入らない
 - `eml_vm`と`eml_rows`の単体テストが使う`cells.rs`のテストの道具は、`cfg(any(test, feature = "testing"))`の下で組む。`testing`を有効にするのは`eml_vm`と`eml_rows`のdev-dependencyだけである ([アーキテクチャ](architecture.md)の「crate の依存関係」)
 - `cells.rs`にただ1つある`cfg!(test)`の式 (`Registry::host_bin`) は、`cfg!(test)`のままにする。featureに広げると、`eml_vm`の結合テストとUIテストの下のライブラリが、releaseのビルドより甘くなるためである。`eml_vm`の単体テストは、代わりに道具からhostにbinを渡す
 
@@ -565,7 +652,7 @@ Core IR のテキストは `eml_core_ir::pretty` が書き、`eml_core_ir::parse
 - `an_unsafe_function_states_its_promise`: 名前に`$`のない`pub unsafe fn`は、どれも上のdocコメントに`# Safety`を持つ
 - `the_scanner_sees_only_code`: 空白への置き換え、識別子全体の照らし方、項目の読み方を、書いた見本で確かめる
 
-新しい項は、`crates/`の下のファイル、`impl`のブロックの型、関数か欄を名指し、`Reason`を付ける。`Stores` (語を置くか返すだけで、語を通して記憶を読まない)、`Allocates` (物体を作るだけで、呼ぶ側の語を読まない)、`Address` (番地を返すか運ぶだけで、その先を読み書きしない)、`ReadsCtx` (`Ctx`の欄だけを読む)、`ReadsClock` (時計だけを読む。自分の時計か、渡されたdriverの時計である)、`CallsDriver` (呼ぶ側が渡したdriverの安全なメソッドだけを呼び、語を読まない)、`MakesDriver` (`eml_io`の自前のdriverを作る。そのdriverが読み書きするのは、出された`RawBuf`が貸す記憶だけである)、`Unrelated` (字句が同じ名前の別の型を名指す) のどれかである。今は`Unrelated`の理由の項はない。どの理由にも合わない項目は一覧に足さず、規則に従って`unsafe fn`か`pub(crate)`にする。
+新しい項は、`crates/`の下のファイル、`impl`のブロックの型、関数か欄を名指し、`Reason`を付ける。`Stores` (語を置くか返すだけで、語を通して記憶を読まない)、`Allocates` (物体を作るだけで、呼ぶ側の語を読まない)、`Address` (番地を返すか運ぶだけで、その先を読み書きしない)、`ReadsCtx` (`Ctx`の欄だけを読む)、`ReadsClock` (時計だけを読む。自分の時計か、渡されたdriverの時計である)、`CallsDriver` (呼ぶ側が渡したdriverの安全なメソッドだけを呼び、語を読まない)、`MakesDriver` (`eml_io`の自前のdriverを作るか、`sequence::run`の下でworkerのdriverを貸す。貸すのは`eml_io`の自前のものか、その関数を呼ぶ側が渡したもので、後者はその`# Safety`が覆う。どちらのdriverも、読み書きするのは出された`RawBuf`が貸す記憶だけである)、`Unrelated` (字句が同じ名前の別の型を名指す) のどれかである。今は`Unrelated`の理由の項はない。どの理由にも合わない項目は一覧に足さず、規則に従って`unsafe fn`か`pub(crate)`にする。
 
 このテストは、`pub`のtraitのメソッドとtraitの実装を見ない。docs/spec/lir.mdの「エンジンの約束」の一覧を見直すときに、走査するcrateの`pub`のtraitを手で読む。安全な関数がFFIを通して届く先も見ない。`eml_gui`のネイティブのbackendは、どの字句も名指さない安全なRustのシグネチャからC++とプラットフォームのtoolkitを呼ぶので、同じ見直しで手で読む。また、Rustの構文で書いた項目だけを読む。マクロが自分の構文から作る関数 (`eml_nrt`の`entries!`の`plain fn`と`shim fn`、可視性が`$v`の型板、`eml_rows`の`extern_rows!`の行の関数) は見ない。今は`entries!`のどの形も`unsafe extern "C" fn`に、`extern_rows!`の行は`pub unsafe fn`に展開する。安全な`pub fn`に展開する新しい形は、マクロを読んで確かめる。どの字句も名指さない`NonNull`、`usize`、包む型で運ぶ番地も見ないので、そういう項目も同じ見直しで手で読む。
 
@@ -619,7 +706,7 @@ Core IR のテキストは `eml_core_ir::pretty` が書き、`eml_core_ir::parse
 
 CI の対象 (OS、CPU、AddressSanitizer の脚) を足して落ちたテストは、1件ずつ見てから次のどれかに分ける。前もって範囲で期待値の書き直しを許すことはしない。
 
-- コードの不具合: 直す。AddressSanitizer と ThreadSanitizer の報告はいつもこれに当たる
+- コードの不具合: 直す。AddressSanitizerとThreadSanitizerの報告はいつもこれに当たる (「ThreadSanitizer」の開発機の`eml_sched`の1件を除く)
 - 機械に依る値 (libm の最後のビットなど): 下の「印を付けずに直すもの」で直す
 - その OS にない振る舞い: 下の「Windows で流さないテスト」と同じ考えで `cfg` の印を付ける
 - 見張りの時間切れ: その runner で測り、「性能のテスト」の 10 倍の規則で見張りを延ばす
@@ -672,7 +759,7 @@ git grep -n -A1 -e 'cfg(unix)\]' -e 'cfg(all(test, unix))\]' -- 'crates/*/tests/
 
 ファイルを集めて流す9つのテスト (`ui::run`、`ui::run_fail`、`ui::check_fail`、`ui::run_native`、`ui::run_fail_native`、`ui::run_native_checked`、`ui::run_fail_native_checked`、`repl::transcripts`、`lowering::every_program_lowers_to_the_same_text`) は、1つのファイルが1秒以内で、テスト全体が5秒以内であればよい。この9つはテストの中でファイルを並べて流すので、`.config/nextest.toml`で単独で流し、ほかのテストとコアを取り合わないようにする。テストの中に壁時計の上限を置くのは、止まったことを見つけるためだけにする。上限は測った時間の10倍以上にする。2つの条件に当たらないテストには`#[ignore = "<理由>"]`を付ける。流すコマンドを「よく使うコマンド」に書き、流す時 (何を変えたときか) をそのテストを説明する節に書く。
 
-nextestは2秒を超えて走るテストを`SLOW`と表示し、60秒で止めて失敗にする。集めて流す9つのテストは10秒ごとに表示し、同じく60秒で止める。止めたテストの標準エラーは要約に出る。
+nextestは2秒を超えて走るテストを`SLOW`と表示し、60秒で止めて失敗にする。集めて流す9つのテストは10秒ごとに表示し、同じく60秒で止める。`eml_steps`の網羅のexplorerの行は`.config/nextest.toml`に自分のoverrideを持ち、テストを60秒ごとに`SLOW`と表示し、止まったときの備えとして行の上限の15分を過ぎてから止める。止めたテストの標準エラーは要約に出る。
 
 CIは、`.config/nextest.toml`の`timing`のprofileで、テストを1つずつ流す (`cargo nextest run --profile timing -j 1`)。このprofileは、`SLOW`と表示する時間 (2秒、集めて流す9つは10秒) を過ぎたテストを止めて失敗にする。条件を破ったテストが、誰も気づかないまま残るのを防ぐためである。時間は開発機での条件の2倍にし、runnerが開発機より遅くても、条件を守るテストは通るようにする。閾値を1つの速さのrunnerに合わせるため、流すのはx86_64のLinuxのrunnerだけにする。
 
@@ -765,21 +852,22 @@ Windows 11では、Microsoftから入れたWindows App SDK 2のruntime (`Get-App
 
 ## CI
 
-`.github/workflows/ci.yml`は、mainへのpush、pull request、手動の起動で、次の9つのジョブを流す。
+`.github/workflows/ci.yml`は、mainへのpush、pull request、手動の起動で、次の10のジョブを流す。
 
 - `test`: macOS (macos-15)、Linux (ubuntu-24.04と、aarch64のubuntu-24.04-arm)、Windows (windows-2025) のそれぞれで、`cargo nextest run`、`cargo clippy --all-targets -- -D warnings`、`tls`と`gui`を外した`tls_off::`と`gui_off::`のテスト、既定でないfeatureのclippy (「feature の組み合わせの確認」の14個) と、段「feature resolution of tls」、4つのOSで`eml_nrt`のTlsの実行時の閉包を組む段「cargo build of the Tls runtime closure」 (`cargo build -p eml_nrt --features eml_rows/tls`)、段「crate graph」、段「dependency edges of eml_gui」の検査を流す。段「crate graph」は`nix/crate-graph.sh --check`を流し、crate間の直接の辺とfeatureの表、crateの木の閉包を守る ([アーキテクチャ](architecture.md)の「crate の依存関係」)。段「dependency edges of eml_gui」は、`eml_gui`がワークスペースのどのcrateにも依存しないことと、`eml_cli`の既定の依存の木にnativeのtoolkitのcrate (`cxx`、`objc2`、`qt-build-utils`と、生成したWinUIのbindingだけが使う`windows-collections`、`windows-reference`、`windows-time`) が入らないことを`cargo tree`で守る。`gui-native`を足した木 (`--target all`) は1度書き出し、`cxx v`、`objc2 v`、WinUIの印の`windows-collections v`、`qt-build-utils v`がそれぞれ出ることを、crateごとの`grep -q`で確かめる。まとめて数えると、1つのtoolkitのcrateだけでも数が足りてしまうからである。toolchainはrustupが`rust-toolchain.toml`から入れ、`rustc -V`のバージョンが`channel`と同じことを確かめる。Windowsのtargetは`x86_64-pc-windows-msvc`だけで、ジョブはhostがそれであることを確かめる。cargo-nextestは、ワークフローに書いたバージョンを入れる。LinuxとmacOSでは、段「fast-only code has no checked symbol」が、`cargo build --release -p eml_nrt --example fast_only`で組んだ実行ファイルを`nm -C`で調べ、記号に`Checked`を含むものが1つもないことを確かめる (「`eml_nrt`の検証」)。ubuntu-24.04では、同じビルドで時間の検査 (「性能のテスト」) も流す
+- `explore`: Linux (ubuntu-24.04)で、`eml_steps`の網羅のexplorerの行 (「`eml_steps`の検証」) を2つの分割で流し、分割ごとに1つのrunnerを使う。`test`のジョブを待たないので、ふだんのテストが落ちてもexplorerは流れる
 - `gui-native`: macOS (macos-15)、Linux (ubuntu-24.04)、Windows (windows-2025) で、`eml_cli`の`gui-native`を足した`cargo clippy --all-targets -- -D warnings`と`cargo nextest run`を流す。nativeのGUIのbackendを組んでつなぐことを確かめるジョブで、テストはどれもstubで流れ、画面を開かない (「GUIの手での確認」)。テストは開発機と同じくプロセスのメインのスレッドで走らないので、AppKit、Qt、WinUIのbackendはテストの中では作れない。WindowsではWindows App SDKのファイルなしに組み、`eml_gui`のbootstrapのテストは、runnerにruntimeがなければ文言がMicrosoftの配布のページを示すことを確かめ、あれば`skipped: the Windows App SDK 2 runtime is installed`と書いて通る。Windowsでは、この行をログに出すため、別の段でこのテストだけを`--no-capture`でもう1度流す。全体の実行には`--no-capture`を付けない。nextestがテストを1つずつ流すようになるからである。Linuxでは、Qt 6の入ったdevShell `.#base`を通して流す。rustcはx86_64のLinuxで既定に自分のLLDでリンクし、nixのldのラッパーを通らないので、Qtとlibstdc++へのRUNPATHが付かない。そこでdevShellと`nix build`は`CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-Clinker-features=-lld`でラッパーのldに戻し、ラッパーがRUNPATHを付ける
 - `nix-build`: Linux (ubuntu-24.04) で`nix build -L`を流す。パッケージは`eml_cli`を`gui-native`を足したreleaseで組み、組み立ての中でテストを流す (「nix build の中で流さないテスト」)。10分を超えるので、ほかのジョブと並べて自分のジョブで流す。`-L`は組み立ての出力をログに出す。続けて、`result/bin/.eml-wrapped`が`libQt6Widgets.so.6`に動的にリンクすること (`readelf -d`) と、`result`に`libQt6*`、`*.dll`、`*.msix`のファイルがないことを確かめる
 - `fmt`: Linux で `cargo fmt --check` を流す
-- `verus`: Linux で、ふだんの devShell を通して `cargo verus verify -p eml_rt` と verusfmt の検査を流す
+- `verus`: Linuxで、ふだんのdevShellを通して`cargo verus verify -p eml_rt`と`cargo verus verify -p eml_steps`と、2つのcrateのverusfmtの検査を流す
 - `licenses`: Linuxで、devShell `.#base`を通して`nix/third-party-licenses.sh --check`を流し、コミットした`THIRD-PARTY-LICENSES.md`が生成した結果と同じことを確かめる ([コンパイラの構成](architecture.md)の「外部 crate」)。違えば、書き直すコマンドを出して落ちる
-- `miri`: Linuxで、MiriのdevShellを通して流す。借用の規則ごとにジョブを2つ立てて並べる。`eml_vm`の組は`eml_vm`の`miri::`とlibの`counters::`を、`rest`の組は`trusted::`、`eml_sched`の`cells::a_read`と`cells::a_write`、`eml_io`の`driver::tests::`、`eml_nrt`の`entries::`、`census::`、`constants::`を続けて流す。`miri::`が1つで最も長い段なので、ほかの段と分ける
-- `asan`: x86_64のLinux、aarch64のLinux、aarch64のmacOSのそれぞれで、`eml_io`のテスト、`eml_clink`のテスト、`fatal::`を除いた`eml_native`と`eml_nrt`のテストと`eml_vm`の`api::`、`signal::`、`io::`、`workers::`、`ffi::`、`ffi_abandon::`、`seat::`、`pinned::`をAddressSanitizerの下で流す (下の「AddressSanitizer」)
-- `tsan`: x86_64のLinuxで、`eml_rt`の`trusted::`と、`eml_vm`の`workers::`、`signal::`、`io::`、`chan::`、`ffi::`、`ffi_abandon::`、`seat::`、`pinned::`、libの`counters::`と、`eml_io`のlibの`driver::tests::`をThreadSanitizerの下で流す (下の「ThreadSanitizer」)
+- `miri`: Linuxで、MiriのdevShellを通して流す。借用の規則ごとにジョブを2つ立てて並べる。`eml_vm`の組は`eml_vm`の`miri::`とlibの`counters::`を、`rest`の組は`trusted::`、`eml_sched`の`cells::a_read`と`cells::a_write`とスケジューラの結合テストの2つの行 (「Miri」) とlibの`counters::`、`eml_io`の`driver::tests::`、`eml_nrt`の`entries::`、`census::`、`constants::`を続けて流す。`miri::`が1つで最も長い段なので、ほかの段と分ける
+- `asan`: x86_64のLinux、aarch64のLinux、aarch64のmacOSのそれぞれで、`eml_io`のテスト、`eml_clink`のテスト、`fatal::`を除いた`eml_native`と`eml_nrt`のテストと`eml_vm`の`api::`、`signal::`、`io::`、`workers::`、`ffi::`、`ffi_abandon::`、`seat::`、`pinned::`と、`eml_sched`のテスト (libと結合テスト) をAddressSanitizerの下で流す (下の「AddressSanitizer」)
+- `tsan`: x86_64のLinuxで、`eml_rt`の`trusted::`と、`eml_vm`の`workers::`、`signal::`、`io::`、`chan::`、`ffi::`、`ffi_abandon::`、`seat::`、`pinned::`、libの`counters::`と、`eml_io`のlibの`driver::tests::`と、`eml_sched`の結合テストとlibの`counters::`をThreadSanitizerの下で流す (下の「ThreadSanitizer」)
 
-CIが時間を見るのは、時間の検査 (「性能のテスト」) だけである。テストの1秒の条件とMiriのCPU時間の予算は開発機で確かめ、runnerの速さに合わせて緩めない。ほかの手順では、nextestがテストを止める60秒が1秒の条件より十分に長い。落ちたテストは流し直さない。合否が速さや順序で変わるテストは、流し直しで隠さずに直す。`#[ignore]`を付けたテストと`bench/`の計測は、CIで流さない。`nix/winui-bindings.sh`はメタデータとcrateをネットワークから取るので、CIで流さない。WinUIのbackendが使うAPIかメタデータの版を変えたときに手で流し、`--check`で比べる ([コンパイラの構成](architecture.md)の「`eml_gui`の内部」)。`nix build`は`nix-build`のジョブ (x86_64のLinux) でだけ流し、aarch64-darwinの`nix build`は手で確かめる。
+CIが時間を見るのは、時間の検査 (「性能のテスト」) だけである。テストの1秒の条件とMiriのCPU時間の予算は開発機で確かめ、runnerの速さに合わせて緩めない。ほかの手順では、nextestがテストを止める60秒 (自分のoverrideを持つ網羅のexplorerの行のテストを除く。「性能のテスト」) が1秒の条件より十分に長い。落ちたテストは流し直さない。合否が速さや順序で変わるテストは、流し直しで隠さずに直す。CIが`#[ignore]`を付けたテストを流すのは、ここに挙げる行だけである。行ごとにコマンド、ジョブ、時間を書く: `eml_steps`の網羅のexplorer (`cargo nextest run -p eml_steps --release --run-ignored only -E 'test(/^explore::exhaustive_/)' --partition count:K/2`、Kは1と2。ubuntu-24.04の`explore`のジョブで、分割ごとに1つのrunner。開発機の`-j 4`で分けずに6.8分、CIのrunnerで1/2が8.0分、2/2が10.1分で、時間の上限は分割ごとに15分)。`bench/`の計測はCIで流さない。`nix/winui-bindings.sh`はメタデータとcrateをネットワークから取るので、CIで流さない。WinUIのbackendが使うAPIかメタデータの版を変えたときに手で流し、`--check`で比べる ([コンパイラの構成](architecture.md)の「`eml_gui`の内部」)。`nix build`は`nix-build`のジョブ (x86_64のLinux) でだけ流し、aarch64-darwinの`nix build`は手で確かめる。
 
-アクションはcommitのSHAで固定し、バージョンの名前をコメントに書く。runnerのimageは名前で固定し、上げるのは手で行う。nixのストアはキャッシュしない。devShell `.#base`は、ふだんのdevShellからVerusとverusfmtを除いたものである。Verusのreleaseのzip (約490 MB) はflakeのinputで、それを使うshellに入るときだけ取るので、Verusを使わないジョブは`.#base`を通して取得を省く。install-nix-actionには`GITHUB_TOKEN`を渡し、`github:`のinputの取得が率の制限に当たらないようにする。tokenはnix.confに入ってジョブの中で動くものから読めるが、権限は`contents: read`だけで、ジョブとともに切れるので受け入れる。cargoの依存のビルドをキャッシュするのは、`test`のジョブと、devShellを通さない`gui-native`のジョブ (macOSとWindows) だけで、保存するのはmainの実行だけである。ワークフローは`CARGO_PROFILE_DEV_DEBUG=line-tables-only`を置き、devプロファイルのdebug情報を行の表だけにする。CIは変数の単位のdebug情報を使わず、ビルドの時間と`target`の大きさが減るからである。panicのbacktraceはファイルと行を保つ。ワークフローを変えたら、`nix shell nixpkgs#shellcheck -c nix run nixpkgs#actionlint -- .github/workflows/ci.yml`で検査する。
+アクションはcommitのSHAで固定し、バージョンの名前をコメントに書く。runnerのimageは名前で固定し、上げるのは手で行う。nixのストアはキャッシュしない。devShell `.#base`は、ふだんのdevShellからVerusとverusfmtを除いたものである。Verusのreleaseのzip (約490 MB) はflakeのinputで、それを使うshellに入るときだけ取るので、Verusを使わないジョブは`.#base`を通して取得を省く。install-nix-actionには`GITHUB_TOKEN`を渡し、`github:`のinputの取得が率の制限に当たらないようにする。tokenはnix.confに入ってジョブの中で動くものから読めるが、権限は`contents: read`だけで、ジョブとともに切れるので受け入れる。cargoの依存のビルドをキャッシュするのは、`test`と`explore`のジョブと、devShellを通さない`gui-native`のジョブ (macOSとWindows) だけで、保存するのはmainの実行だけである。ワークフローは`CARGO_PROFILE_DEV_DEBUG=line-tables-only`を置き、devプロファイルのdebug情報を行の表だけにする。CIは変数の単位のdebug情報を使わず、ビルドの時間と`target`の大きさが減るからである。panicのbacktraceはファイルと行を保つ。ワークフローを変えたら、`nix shell nixpkgs#shellcheck -c nix run nixpkgs#actionlint -- .github/workflows/ci.yml`で検査する。
 
 ## クラウドのセッション
 
@@ -818,7 +906,7 @@ claude plugin install ecoskills@ecoskills --scope user
 
 ## よく使うコマンド
 
-dev プロファイル (`cargo nextest run` と `cargo test` もこれを使う) は opt-level 1 で、debug assertions は有効である。`--release` は `bench/*.sh` と、`#[ignore]` を付けた時間のテストだけで使う。デバッガで局所変数が最適化で消えるときは、`CARGO_PROFILE_DEV_OPT_LEVEL=0 cargo test ...` で一度だけ opt-level 0 のビルドを作る。
+devプロファイル (`cargo nextest run`と`cargo test`もこれを使う) はopt-level 1で、debug assertionsは有効である。`--release`は`bench/*.sh`と、`#[ignore]`を付けた時間のテストと、`eml_steps`の網羅のexplorerの行だけで使う。デバッガで局所変数が最適化で消えるときは、`CARGO_PROFILE_DEV_OPT_LEVEL=0 cargo test ...`で一度だけopt-level 0のビルドを作る。
 
 ```sh
 cargo test --workspace -q                            # すべてのテスト (手元の全体の実行。1つのcrateの短いループではcargo test -p。性能のテスト)
@@ -839,8 +927,8 @@ nix shell nixpkgs#shellcheck -c nix run nixpkgs#actionlint -- .github/workflows/
 nix develop .#cross -c cargo clippy --target x86_64-pc-windows-msvc --workspace --exclude eml_tls --all-targets --no-default-features --features eml_cli/run,eml_test_support/run -- -D warnings   # Windows の target の clippy。C の暗号を組む eml_tls は除く (Linux は x86_64-unknown-linux-gnu と aarch64-unknown-linux-gnu で、フラグは同じ。OS ごとのテスト)
 nix develop .#cross -c cargo clippy --target x86_64-pc-windows-msvc --workspace --exclude eml_tls --all-targets --no-default-features --features eml_cli/run,eml_test_support/run,eml_cli/gui-native -- -D warnings   # WinUIのbackendも含めたWindowsのtargetのclippy (Windows App SDKのファイルは要らない。OS ごとのテスト)
 nix develop -c nix/winui-bindings.sh   # 固定したメタデータからWinUIのbindingを作り直す (--checkは比べる。ネットワークが要る。CI)
-nix develop .#miri -c env RUSTFLAGS=-Zsanitizer=address CARGO_TARGET_DIR=target/asan cargo test -Zbuild-std --target $(rustc -vV | sed -n 's/^host: //p') -p eml_io   # AddressSanitizer (eml_vmの api:: signal:: io:: workers:: ffi:: ffi_abandon:: seat:: pinned:: と-p eml_clink、-p eml_native -- --skip fatal::、-p eml_nrt -- --skip fatal:: も。eml_ioの検証)
-nix develop .#miri -c env RUSTFLAGS=-Zsanitizer=thread TSAN_OPTIONS=halt_on_error=1 CARGO_TARGET_DIR=target/tsan cargo test -Zbuild-std --target $(rustc -vV | sed -n 's/^host: //p') -p eml_rt trusted::   # ThreadSanitizer (eml_vm は -p eml_vm --test integration -- workers:: signal:: io:: chan:: ffi:: ffi_abandon:: seat:: pinned:: と -p eml_vm --lib counters::、eml_io は -p eml_io --lib -- driver::tests::。ThreadSanitizer)
+nix develop .#miri -c env RUSTFLAGS=-Zsanitizer=address CARGO_TARGET_DIR=target/asan cargo test -Zbuild-std --target $(rustc -vV | sed -n 's/^host: //p') -p eml_io   # AddressSanitizer (eml_vmのapi:: signal:: io:: workers:: ffi:: ffi_abandon:: seat:: pinned::と-p eml_clink、-p eml_native -- --skip fatal::、-p eml_nrt -- --skip fatal::、-p eml_schedも。eml_ioの検証)
+nix develop .#miri -c env RUSTFLAGS=-Zsanitizer=thread TSAN_OPTIONS=halt_on_error=1 CARGO_TARGET_DIR=target/tsan cargo test -Zbuild-std --target $(rustc -vV | sed -n 's/^host: //p') -p eml_rt trusted::   # ThreadSanitizer (eml_vmは-p eml_vm --test integration -- workers:: signal:: io:: chan:: ffi:: ffi_abandon:: seat:: pinned::と-p eml_vm --lib counters::、eml_ioは-p eml_io --lib -- driver::tests::、eml_schedは-p eml_sched --test integration (aarch64-darwinでは`-- --test-threads=1`) と-p eml_sched --lib -- counters::。ThreadSanitizer)
 cargo nextest run --release -p eml_types --test integration --run-ignored ignored-only scaling::   # 型検査の時間の伸び (性能のテスト)
 cargo nextest run --release -p eml_hir --test integration --run-ignored ignored-only scaling::     # 名前の表を作る時間の伸び (性能のテスト)
 cargo nextest run --release -p eml_core_ir --test integration --run-ignored ignored-only instances::lowering   # 単相化の lower の時間の伸び (性能のテスト)
@@ -857,10 +945,16 @@ nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -
 nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -p eml_vm --test integration miri::   # VM の Miri (同上)
 nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -p eml_sched --lib -- cells::a_read cells::a_write   # 読みと書きの記録が貸す記憶のMiri (同上)
 nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -p eml_vm --lib -- counters::   # Counterの表のMiri (同上)
+nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -p eml_sched --lib -- counters::   # eml_schedのCounterの表のMiri (同上)
+nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -p eml_sched --test integration -- drive:: root:: jobs:: par::   # eml_schedのスケジューラのMiriの1つ目の行 (同上)
+nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -p eml_sched --test integration -- pool:: policy:: io:: clock:: signals:: owners:: seat:: gates:: claims:: workers:: end:: panics:: hooks::   # 2つ目の行 (同上)
 nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -p eml_io --lib -- driver::tests::   # eml_io の driver の核の Miri (同上。eml_io の検証)
 nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -p eml_nrt --lib -- entries:: census:: constants::   # eml_nrtのエントリのマクロ、census、読み込み時の値のMiri (同上。eml_nrtの検証)
 cargo verus verify -p eml_rt                                                                # Verus の証明
 verusfmt --verus-only --check $(git ls-files 'crates/eml_rt/src/*.rs')                         # eml_rt の verus! の中の書式
+cargo verus verify -p eml_steps                                                             # eml_stepsのVerusの証明
+verusfmt --verus-only --check $(git ls-files 'crates/eml_steps/src/*.rs')                      # eml_stepsのverus!の中の書式
+cargo nextest run -p eml_steps --release --run-ignored only -E 'test(/^explore::exhaustive_/)'   # eml_stepsの網羅のexplorer (CIが流す`#[ignore]`のテストの行)
 bench/rt.sh                                                                                 # eml_rt の速いモードの命令の数 (macOS、release)
 cargo clippy -p eml_cli --no-default-features --features types -- -D warnings    # 既定でないfeature (なし、types、core、run (tlsなし)。eml_test_supportはhirも。eml_io、eml_rows、eml_vm、eml_nrtは--all-targetsでtlsなし、eml_rowsは--features tlsでも。eml_schedは--all-targetsでtestingなし)
 ```

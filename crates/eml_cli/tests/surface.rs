@@ -20,7 +20,8 @@ enum Reason {
     ReadsClock,
     /// 呼ぶ側が渡したdriverの安全なメソッドだけを呼び、語を読まない。
     CallsDriver,
-    /// `eml_io`の自前のdriverを作る。そのdriverが読み書きするのは、出された`RawBuf`が貸す記憶だけである。
+    /// `eml_io`の自前のdriverを作るか、呼ぶ側が作ったdriverを`sequence::run`に渡す。後者はその関数の`# Safety`が覆う。
+    /// どちらのdriverも、読み書きするのは出された`RawBuf`が貸す記憶だけで、どのビルドでも保留の鍵を断る。
     MakesDriver,
     /// 字句が同じ名前の別の型を名指し、項がその型を名指す。今はこの理由の項はない。
     #[expect(dead_code, reason = "no entry names another type of the same name now")]
@@ -66,8 +67,12 @@ const SAFE: &[(&str, Reason)] = &[
     ("eml_sched/src/cells.rs: finish_job", Stores),
     ("eml_sched/src/cells.rs: stream_on", Allocates),
     ("eml_sched/src/cells.rs: test_ctx", Allocates),
+    ("eml_sched/src/core.rs: WorkerCore::set_end", Stores),
     ("eml_sched/src/driver.rs: RunClock::driver", MakesDriver),
     ("eml_sched/src/driver.rs: RunClock::now", ReadsClock),
+    ("eml_sched/src/job.rs: Marked::into_word", Stores),
+    ("eml_sched/src/script.rs: Script::new", Stores),
+    ("eml_sched/src/script.rs: Scripts::new", Stores),
 ];
 
 /// 型が字句を名指す、構造体の`pub`の欄と`pub enum`の変種の欄。`<パス>: 型::欄`か`<パス>: enum::変種::欄`の形で書き、
@@ -100,6 +105,8 @@ const FIELDS: &[(&str, Reason)] = &[
     ("eml_sched/src/cells.rs: Runnable::Start::closure", Stores),
     ("eml_sched/src/cells.rs: Taken::buf", Stores),
     ("eml_sched/src/cells.rs: Taken::made", Stores),
+    ("eml_sched/src/job.rs: Entry::word", Stores),
+    ("eml_sched/src/sequence.rs: Start::driver", MakesDriver),
 ];
 
 /// 識別子全体として照らすので、`CommandWord`や`words`は当たらない。このほかに`*mut`と`*const`を照らす。

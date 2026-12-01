@@ -3,9 +3,24 @@
 
 pub mod cells;
 pub mod config;
+pub mod core;
+pub mod counters;
 pub mod doorbell;
+mod drive;
 pub mod driver;
 pub mod error;
+pub mod exec;
+pub mod fork;
+mod hosting;
+mod idle;
+pub mod job;
+mod monitor;
 pub mod park;
+pub mod policy;
+pub mod pool;
+mod rank;
+pub mod run;
+pub mod script;
+pub mod sequence;
 
 pub use eml_rt::{Control, HostRef, Limits, Stop};

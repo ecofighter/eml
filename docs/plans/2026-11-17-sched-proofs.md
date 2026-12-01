@@ -30,7 +30,7 @@
 
 ## 5. Units (in order)
 
-1. PR-1 `Start sched-proofs`: plan and the invariant on paper.
+1. PR-1 `Start sched-proofs`: plan and the invariant on paper. The invariant on paper states the send to a sleeping worker for every sender the shell has on either clock: a task placed or woken on another worker from inside an item, a cancel, a forwarded operation, the dropper's ring, `wake_due` and `WorkerCore::wake`. The explorer has no notice sent from inside an item (testing.md 「`eml_steps`の検証」, the list of what the model leaves out), so PR-2's model either has that transition or the proof covers it.
 2. PR-2: the model over `idle::step`, `verdict::step` and the publish steps.
 3. PR-3: the inductive proof.
 4. PR-4 `Close sched-proofs` (the roadmap item's wake-up half closed; only this plan file deleted).

@@ -2,6 +2,7 @@
 //! 決着の組は seed で順だけが変わる。
 
 use std::io::ErrorKind;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -430,6 +431,46 @@ fn a_cancel_after_completion_does_not_touch_the_next_op_of_the_key() {
     assert_eq!(keys(&done), [key]);
     assert!(!done[0].cancelled);
     assert!(matches!(done[0].result, Ok(Done::Size(2))));
+}
+
+/// 保留の鍵か、完了をまだ集めていない鍵での`submit`は、どのビルドでも何かを変える前にpanicする。保留の操作は
+/// `pending()`に数えられたままで、その完了は1回届く。
+#[test]
+fn a_pending_key_is_refused_and_keeps_its_operation() {
+    let mut driver = TestDriver::new(None);
+    let (a, b) = connection(&mut driver);
+    let key = pending(&mut driver, Op::Readable { handle: b });
+    let refused = |driver: &mut TestDriver| {
+        let before = driver.pending();
+        let again = panic::catch_unwind(AssertUnwindSafe(|| {
+            driver.submit(key, Op::Readable { handle: b })
+        }));
+        let message = again
+            .expect_err("the key is refused")
+            .downcast::<&str>()
+            .ok();
+        assert_eq!(
+            message.as_deref(),
+            Some(&"a pending key is submitted again")
+        );
+        assert_eq!(driver.pending(), before);
+    };
+    refused(&mut driver);
+    assert_eq!(driver.pending(), 1);
+    let mut data = *b"x";
+    run_op(
+        &mut driver,
+        Op::Write {
+            handle: a,
+            buf: raw(&mut data),
+        },
+    )
+    .unwrap();
+    let now = driver.now().as_millis() as u64;
+    assert!(driver.wait(Some(now)).unwrap());
+    refused(&mut driver);
+    assert_eq!(keys(&collect(&mut driver)), [key]);
+    assert_eq!(driver.pending(), 0);
 }
 
 #[cfg(debug_assertions)]
