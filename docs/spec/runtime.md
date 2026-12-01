@@ -19,8 +19,6 @@
 | 子 | 始めた仕事か、親のフレームの中で動く`par`の子 (左の子はいつも、右の子は誰も取らなかったとき) | 移らない |
 | 項 | `Exec::enter`が終わりか次の待ちまで動かすもの。`main` (`Item::Root(Root::Main)`)、タスクのエントリ (`Item::Entry`)、結果の項 (`Item::Root(Root::Result)`)、取った仕事である | 移らない |
 
-今のコードにあるのは、worker、タスク、仕事 (`compute`の仕事と`par`の右の子)、子、項 (`main`、タスクのエントリ、結果の項、取った仕事) である。ほかの行は、そのコードを入れるときにその節が定める。
-
 スケジューラ自身の型は次のとおりである。
 
 - `WorkerCore`は、workerが自分で持つスケジューラの部分で、workerの番号、方針、準備のできた列、`main`が置いた根のスコープ、動いている仕事の項が置いた終わりを持つ。workerのI/Oのdriverも持ち、workerはそれを自分のスレッドで作り、そこで落とす (「I/Oの受け持ち」)。`Send`ではなく、workerのスレッドだけが持つ。`Env`がfactoryに渡し、`Exec::with`が項の間に貸す。公開の作り方はない
@@ -125,7 +123,7 @@ joinはまず、自分の欄の1つの区間で、`fork::take_own(serial)`によ
 
 ## 判定
 
-準備のできた項がないとき、worker 0の眠りは判定である。判定は`eml_steps::verdict::step`のインタプリタで、それが動く間、phaseは`Idle`である。インタプリタは効果を行う前に、それを`Point::Kernel(Label::Verdict(effect))`として方針に知らせる。各効果は1回のアトミックな読みか1つの区間で、インタプリタはそこで読んだものだけを返す。runの時計 (仮想か本物か) はrunの間変わらず、最初の`pc`とともに入る。効果は次の事実を読む。
+準備のできた項がないとき、worker 0の眠りは判定である。判定は`eml_steps::verdict::step`のインタプリタで、それが動く間、phaseは`Idle`である。インタプリタは効果を行う前に、それを`Point::Kernel(Label::Verdict(effect))`として方針に知らせる。各効果は1回のアトミックな読みか1つの区間で、インタプリタはそこで読んだものだけを返す。例外は仮想の時計の`Registry`である。期限を読んだとき、worker 0は区間の後でdriverを作り、そのwakerとbinを置くので、登録表をもう1回取る (「時計」)。事実はそれでも1つの区間で読み、driverは`Own`より前に置くので、判定の決めることは変わらない。runの時計 (仮想か本物か) はrunの間変わらず、最初の`pc`とともに入る。効果は次の事実を読む。
 
 - `Count`: worker 0のほかのworkerが`running`に数えられているか
 - `Lists`: どれかの欄の開いた一覧に仕事があるか。`listed`をlockなしで読むのはここだけで、`Count`の後である (ST-2)
@@ -138,13 +136,13 @@ joinはまず、自分の欄の1つの区間で、`fork::take_own(serial)`によ
 
 workerのI/Oのdriverは、その`WorkerCore`の欄である。workerはそれを自分のスレッドで作り、そこで落とすので、driverがほかのスレッドへ移ることはない。操作のhostは、そのdriverが操作を動かすworkerである。新しいハンドルを作る操作 (listen、connect、仕事、ファイルを開くこと) のhostは`WorkerCore::host`で、本物の時計ではworker自身、仮想の時計と渡されたdriverのrunではworker 0である。既にあるハンドルへの操作のhostは、そのハンドルを結んだworkerである。listenerと接続したストリームは、それを作ったdriverに留まる。本物のdriverが受け入れたストリームは、最初の操作までどのdriverにも結ばれず、その操作を出したworkerのdriverがそれを引き取る。`Std.Stream`が開いたファイルは、開くときに結ぶ。
 
-`WorkerCore::own_driver`はworkerのdriverを貸す。自分の操作のhostで、まだdriverを持たないworkerは、そのときにrunの時間の基準 (`RunClock::driver`) から、自分のスレッドでdriverを作る。仮想の時計では、worker 0のほかのworkerはdriverを持たず、`own_driver`は`None`を返す。driverを初めて貸すか待つ前に、workerはそのwakerを自分の欄に、binを自分の欄と登録表に置く。だから起こしはdriverのwakerを鳴らし、ほかのworkerが落としたハンドルはbinに届く。借用は`RefMut`なので、エンジンの行はそれを`WorkerCore::here`と一緒に持ち、両方を`cells`の関数に渡す。持っている間にもう一度求めるのは内部の誤りである。借用を通して届くのはdriverの安全なメソッドだけで、それらはどう呼ばれても安全である。driverに記憶を貸すのは`RawBuf`としてだけで、driverは保留の鍵を断る。
+`WorkerCore::own_driver`はworkerのdriverを貸す。自分の操作のhostで、まだdriverを持たないworkerは、そのときにrunの時間の基準 (`RunClock::driver`) から、自分のスレッドでdriverを作る。仮想の時計では、worker 0のほかのworkerはdriverを持たず、`own_driver`は`None`を返す。driverを初めて貸すか待つ前に、workerはそのwakerを自分の欄に、binを自分の欄と登録表に置く。だから起こしはdriverのwakerを鳴らし、ほかのworkerが落としたハンドルはbinに届く。借用は`RefMut`なので、エンジンの行はそれを`WorkerCore::here`と一緒に持ち、両方を`cells`の関数に渡す。持っている間にもう一度求めるのは内部の誤りである。workerの終わりの手順がdriverを落とした後で、そのdriverを求めるのは内部の誤り`the worker's driver is retired`である。借用を通して届くのはdriverの安全なメソッドだけで、それらはどう呼ばれても安全である。driverに記憶を貸すのは`RawBuf`としてだけで、driverは保留の鍵を断る。
 
-ほかのworkerがhostである操作をタスクが出したworkerは、同じ登録表の区間でhostに`Submit`を送る。hostはそれを`Inbox`の手順で取り、`ShellPoint::Submit`を知らせた後で、操作を自分のdriverに出す。もうほかのworkerのdriverにある操作の取り消しはhostへの`CancelIo`で、hostは自分のdriverに取り消しを求める。ほかのworkerのタスクの記録に完了が届くと、hostは結果を記録に置き、タスクがそれを待つときだけ持ち主に`Completion`を送る。完了を渡すために`cells`を呼ぶ前に、hostは`ShellPoint::HandBack`を知らせる。持ち主は`Inbox`の手順で結果を適用する。workerがdriverの完了を集めるのは、`Look`の手順、行き詰まりを答えなかったdriverの待ちの後、静かでなかった`Park`の後と、判定の`Restart`の後である。binのための起こし (`Run::ring_hosts`) はただの起こしで、運ぶのは`woken`だけである。workerの`woken`を下ろす者 (`Park`の区間、driverの待ちの終わり、メインのworkerの起き上がり、判定の`Restart`) は、そのworkerにまた眠れるようになる前に集めさせ、workerはそのどれでも`running`に数えられている。workerは眠れるようになる前とjoinで待つ前に、自分がbinを満たしたhostを起こす。joinの待ちは取られた子が計算する間続くので、`fork::wait_join`は`ShellPoint::JoinWait`を知らせる前に`Run::ring_hosts`を呼ぶ。空きの手順の`Scan`が取った仕事の後には`Look`も`Inbox`も来ないので、worker 0とほかのworkerは、空きの手順に入るとき、最初の効果の前に`Run::ring_hosts`を呼ぶ。メインのworkerには自分の起こしは要らない。仕事を取らず、項を流した後にはいつも`Look`が来て、その集めが起こすからである。
+ほかのworkerがhostである操作をタスクが出したworkerは、同じ登録表の区間でhostに`Submit`を送る。hostはそれを`Inbox`の手順で取り、`ShellPoint::Submit`を知らせた後で、操作を自分のdriverに出す。もうほかのworkerのdriverにある操作の取り消しはhostへの`CancelIo`で、hostは自分のdriverに取り消しを求める。ほかのworkerのタスクの記録に完了が届くと、hostは結果を記録に置き、タスクがそれを待つときだけ持ち主に`Completion`を送る。完了を渡すために`cells`を呼ぶ前に、hostは`ShellPoint::HandBack`を知らせる。持ち主は`Inbox`の手順で結果を適用する。workerがdriverの完了を集めるのは、`Look`の手順、行き詰まりを答えなかったdriverの待ちの後、静かでなかった`Park`の後と、判定の`Restart`の後である。binのための起こし (`Run::ring_hosts`) はただの起こしで、運ぶのは`woken`だけである。workerの`woken`を下ろす者 (`Park`の区間、driverの待ちの終わり、メインのworkerの起き上がり、判定の`Restart`) は、そのworkerにまた眠れるようになる前に集めさせ、workerはそのどれでも`running`に数えられている。workerは眠れるようになる前とjoinで待つ前に、自分がbinを満たしたhostを起こす。失敗した集めと受け箱の取り出しは、hostを起こさない。失敗は止まりを記録し、workerはループを出て、どのhostもdriverを静止させるときにbinのハンドルを閉じるからである。joinの待ちは取られた子が計算する間続くので、`fork::wait_join`は`ShellPoint::JoinWait`を知らせる前に`Run::ring_hosts`を呼ぶ。空きの手順の`Scan`が取った仕事の後には`Look`も`Inbox`も来ないので、worker 0とほかのworkerは、空きの手順に入るとき、最初の効果の前に`Run::ring_hosts`を呼ぶ。メインのworkerには自分の起こしは要らない。仕事を取らず、項を流した後にはいつも`Look`が来て、その集めが起こすからである。
 
-渡されたdriver (`Start.driver`) はworker 0のもので、runは時刻をそれから読む。そのようなrunは、合わせた席でworkerを1つ持つ。Nが2以上か分かれた席では、`sequence::run`は何も始めず、driverを落とし、`Internal("an injected driver runs one worker")`を返す。時刻に答えるdriverを持つのはworker 0だけだからである。判定はそのようなrunを本物の時計の規則で扱う。渡されたdriverは`Machine::with_driver`の約束 (R-3) を守る。それは`sequence::run`の`# Safety`が呼ぶ側に求めることである。
+渡されたdriver (`Start.driver`) はworker 0のもので、runは時刻をそれから読む。そのようなrunは、合わせた席でworkerを1つ持つ。Nが2以上か分かれた席では、`sequence::run`は何も始めず、driverを落とし、`Internal("an injected driver runs one worker")`を返す。時刻に答えるdriverを持つのはworker 0だけだからである。判定はそのようなrunを本物の時計の規則で扱う。渡されたdriverはR-3の全体を守る ([LIR](lir.md)の「エンジンの約束」)。それは`sequence::run`の`# Safety`が呼ぶ側に求めることである。
 
-`Run::ring`が鳴らすwakerはどれも、欄の条件変数の後に、それぞれ自分のcatchの下で、順位2のlockを持たずに鳴らす。メインのworkerの`Park`のwakerと、driverを持つworkerのdriverのwakerである。driverのwakerのpanicは、そのdriverのworkerに`RunFault::Driver("the driver's waker panicked")`として記録し、鳴らしたスレッドはそのまま進む。記録は起こしではない。起きているworkerは、記録の後の次の手順で出る。鳴らすたびにwakerがpanicするdriverの中で眠るworkerは、ENDのものも含めてその鳴らしでは起きず、runはdriverの待ちが自分で戻るまで待つ。この記録だけを持つrunは、panicが終わりの`wake_all`で起きたときにも成功ではない。
+`Run::ring`は、wakerが鳴らしを覚えていること、つまり待ちの前の鳴らしが次の待ちを終わらせることに頼る。`eml_io`の3つのbackendとテストのdriverはこれを守り、渡されたdriverのwakerも守らなければならない。driverの待ちは、wakerが前に鳴っていたか、システムコールが割り込まれたので、理由なく戻ることがある。呼ぶ側は、どの待ちの後にも状態を読み直す。`Run::ring`が鳴らすwakerはどれも、欄の条件変数の後に、それぞれ自分のcatchの下で、順位2のlockを持たずに鳴らす。メインのworkerの`Park`のwakerと、driverを持つworkerのdriverのwakerである。driverのwakerのpanicは、そのdriverのworkerに`RunFault::Driver("the driver's waker panicked")`として記録し、鳴らしたスレッドはそのまま進む。記録は起こしではない。起きているworkerは、記録の後の次の手順で出る。鳴らすたびにwakerがpanicするdriverの中で眠るworkerは、ENDのものも含めてその鳴らしでは起きず、runはdriverの待ちが自分で戻るまで待つ。この記録だけを持つrunは、panicが終わりの`wake_all`で起きたときにも成功ではない。
 
 ## 時計
 
@@ -219,13 +217,15 @@ runは、runのどのスレッドも始まる前に呼ぶスレッドで、`RunC
 - `Pending::io`は、メインのworkerのdriverのOSの源を返す。driverを作る前、仮想の時計、Windowsでは`None`である
 - `Pending::set_holds`は`holds`を書き、下ろすとworker 0を起こす (「ゲート」)。`Pending::poke`と`Pending::release_gate`は「ゲート」が定める
 
-メインのworkerがdriverを持ち、自分の区画に期限があるとき、`Pending::run`が返す`Wait`と`Park::wait`の`timeout`はその期限までの残りを運ぶ。driverがOSの源を持たずに保留の操作を持つときは、高々10 msを運ぶ。そのため、自分で`run`を呼ぶ`Park`も、`timeout`まで待って戻るだけの`Park`も、そのタイマーを拾い、OSの源のないdriverではその完了も拾う。
+メインのworkerがdriverを持ち、自分の区画に期限があるとき、`Pending::run`が返す`Wait`と`Park::wait`の`timeout`はその期限までの残りを運ぶ。driverがOSの源を持たずに保留の操作を持つときは、高々10 msを運ぶ。そのため、自分で`run`を呼ぶ`Park`も、`timeout`まで待って戻るだけの`Park`も、そのタイマーを拾い、OSの源のないdriverではその完了も拾う。OSの源を持つdriverでは、戻るだけの`Park`は源を見張らないので、メインのworkerが完了を拾うのは、wakerが鳴るか期限が過ぎて`Park`が次に戻ったときである。
 
 待ちの後と`run`の中で、メインのworkerは`running`に数えられる前に自分のdriverの完了を集めない。集めることは登録表の操作を下げ、判定は`running`を登録表より先に読むので、眠った形のまま集めたメインのworkerは、タスクが準備できている間にworker 0にデッドロックを決めさせうるからである。そのためメインのworkerは、driverに出した操作があるときも、ほかの起きる理由と同じく眠った形を終え、その番のループが`Look`でそれを集める。何も準備ができなければ、メインのworkerは番の後にまたparkする。待ちの後と`run`の中で、メインのworkerが起きているのは、眠った形にないときか、何かが起こしたか、受け箱に知らせがあるか、止まりの途中か、準備のできた列が空でないか、driverに出した操作があるか、自分の区画のタイマーの期限が来ているときである。そのときは欄の1つの区間 (`Run::rise`) で、まだ眠った形なら形を終えて自分を`running`に数え、`woken`を下ろし、空きの手順は`Work`に進む。そうでなければ眠りのままで、`Park`をまた待つ。準備のできた列が空でなくなるのは`poke`がメインのworkerのタスクを起こした後だけで、`poke`はすぐに同じ区間を読む。
 
 メインのworkerの眠った形を終えるどの起こしも、区間の後で欄の条件変数と`Park`のwakerを鳴らし、メインのworkerがdriverを持てばそのwakerも鳴らす (「I/Oの受け持ち」)。そのため、wakerを待つ`Park`は、parkの区間の後で待ちの前に来た起こしを逃さない。wakerはスケジューラのlockを取らず、待たない。鳴らしたときのwakerのpanicは鳴らした所で捕まえ、メインのworkerに`RunFault::Park("the park's waker panicked")`として記録する。鳴らしたworkerはそのまま進む。メインのworkerのループは記録の後、`Park`が戻るか`run`を呼んだときに出る。driverのwakerと同じく、この記録だけを持つrunは成功ではない。そのwakerだけを待つ`Park`はこの鳴らしでは起きず、runはそれが自分で戻るまで待つ。`Park`を落とした後も、`sequence::run`が戻るまではwakerが鳴らされることがあり、そのときの鳴らしは何もしない。
 
 `Park`の待ちが返す誤りとその中のpanicは、`RunFault::Park`とその文 (panicでは`"the park panicked"`) でループを終える。`Park::wait`の失敗は、その待ちの`run`が`Stopping`と答えた後でも記録し、最初に記録した止まりが勝つ。`Pending`のメソッドはどれも、失敗の記録も含めて仕事をcatchの下で行う。捕まえたpanicはworkerのpanicとして記録し、同じ待ちの後の`run`の呼び出しは`Stopping`を返す。そのため、`Park`のフレームを越えるpanicはない。メインのworkerが待ちの中にいて`run`の中にいない間、phaseは`Park`である (「フック」)。
+
+`park.rs`のdoc commentは、VMが守る約束を述べる。それがこの節と違う所 (driverに出した操作があるまま`Park`が戻ると、メインのworkerがdriverを見ることと、`poke`の後に`Park`が`run`を呼ぶか戻ること) では、この節がこのスケジューラの規則である。
 
 ## ゲート
 
@@ -293,7 +293,7 @@ runは、どの道でも同じように終わる。成功、`exit`、どれか�
 
 `at`は、スケジューラが読むものを何も決めない。テストは、`at`の中でworkerを止めて、交互の順を強いる。方針の`pick`と`budget`は、次の項と項の予算を決める (「workerのループ」「操作の予算」)。`Sched::Normal`と`Sched::Sequential`はどちらも`InOrder`を選び、それは頭を選び、その予算は切れない。`Sched::Seeded(seed)`は`Seeded`を選ぶ。worker `k`の擬似乱数の列は`splitmix64(seed ^ k)`から始まるsplitmix64で、メインのworkerの`k`はNである。`Standard::of(sched, k)`は、`sched`がworker `k`のために選ぶ方針を作る。
 
-`Signs`は各workerのフックの値を自分の`Arc`に持つので、runの後もそれを持つ読み手が届くのは、workerごとに2つのアトミックな値だけで、ヒープの語には届かない。`WorkerCore::signs`がそれを返す。`current`は、エントリが動いているタスクのセルの番号の即値、仕事の項では`JOB_TAG`と仕事を取った一覧のworkerの番号の和、どちらでもなければ`NO_CELL`で、項を開くときと閉じるときに書く。phase (`Phase`) は、項を開いてから`Run`、workerが空きの手順を動かす間 (worker 0では判定も含む) は`Idle`、その後でまた`Run`である。workerが`wait_join`で待つ間、phaseは`Join`である。メインのworkerのphaseは、`Park`で待ち、`Pending::run`の中にいない間は`Park`である。`Phase::Io`は宣言してあり、何も書かない。スケジューラのどれも、どちらの値も読まない。
+`Signs`は各workerのフックの値を自分の`Arc`に持つので、runの後もそれを持つ読み手が届くのは、workerごとに2つのアトミックな値だけで、ヒープの語には届かない。`WorkerCore::signs`がそれを返す。`current`は、エントリが動いているタスクのセルの番号の即値、仕事の項では`JOB_TAG`と仕事を取った一覧のworkerの番号の和、どちらでもなければ`NO_CELL`で、項を開くときと閉じるときに書く。phase (`Phase`) は、項を開いてから`Run`、workerが空きの手順を動かす間 (worker 0では判定も含む) は`Idle`、その後でまた`Run`である。workerが`wait_join`で待つ間、phaseは`Join`である。メインのworkerのphaseは、`Park`で待ち、`Pending::run`の中にいない間は`Park`である。`Phase::Io`は宣言してあり、このスケジューラは書かない。空きの手順の間にdriverの中で眠るworkerは、`Idle`を示す。スケジューラのどれも、どちらの値も読まない。
 
 ## 信頼の一覧
 

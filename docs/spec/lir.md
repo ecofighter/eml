@@ -992,7 +992,7 @@ R-13: プログラムのCの宣言が正しいことは、プログラムを書�
 
 保証に入れないものは、テスト (`tests/`、`#[cfg(test)]`、`eml_test_support`) である。テストの補助の関数が、それぞれのテストに代わって約束する。検査モードも、任意のプログラムを安全に実行する囲いにはならない (上の「実行の前提」)。
 
-これを支えるのは次のことである。workerの`Ctx`を扱う`eml_sched`の関数は、1つの約束の下の`unsafe fn`である (R-7)。driverに貸す記憶は`RawBuf`で、作れるのは`unsafe fn RawBuf::new`だけである (R-8)。VMが作っていないdriverは、`unsafe fn Machine::with_driver`を通してだけ入る (R-3)。`eml_gui`のGUIのbackendは、どのビルドでもtoolkitの約束を確かめる (R-15)。新しい公開の項目をどう分けるかは、[アーキテクチャ](../implementation/architecture.md)の「公開の面と`unsafe`」にある。
+これを支えるのは次のことである。workerの`Ctx`を扱う`eml_sched`の関数は、1つの約束の下の`unsafe fn`である (R-7)。driverに貸す記憶は`RawBuf`で、作れるのは`unsafe fn RawBuf::new`だけである (R-8)。エンジンが作っていないdriverは、`unsafe fn`である`Machine::with_driver`か`sequence::run`の`Start.driver`を通してだけ入る (R-3)。`eml_gui`のGUIのbackendは、どのビルドでもtoolkitの約束を確かめる (R-15)。新しい公開の項目をどう分けるかは、[アーキテクチャ](../implementation/architecture.md)の「公開の面と`unsafe`」にある。
 
 ## 実行時エラー
 
