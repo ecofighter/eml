@@ -5,13 +5,6 @@ use crate::arch;
 
 /// 呼ぶスレッドのスタックの最も低いアドレス`base`と、今のスタックポインタ`top`の組。OSが答えないときと、`base`が`top`より
 /// 下にないときは`None`である。
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the native run reads it once it runs on the scheduler"
-    )
-)]
 pub(crate) fn caller() -> Option<(usize, usize)> {
     let top = arch::stack_pointer();
     let base = lowest(top)?;
@@ -110,6 +103,83 @@ mod tests {
         assert!(
             SIZE / 2 < width && width <= 4 * SIZE,
             "the pair is {width:#x} wide on a thread of {SIZE:#x}"
+        );
+    }
+
+    /// 代役の入口。呼ばれたら`argv[0]`に1を書く。
+    unsafe extern "C" fn mark(_ctx: *mut std::ffi::c_void, _entry: *const u8, argv: *mut u64) {
+        // SAFETY: `argv`はテストの語を指す
+        unsafe { *argv = 1 };
+    }
+
+    /// 合わせた席のrunを、4 MiBより小さいスタックの呼ぶスレッドから始める。runはどのコードも動かさずに断る。
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri does not run inline assembly")]
+    fn a_small_calling_thread_refuses_a_merged_run() {
+        use std::sync::Arc;
+
+        use eml_rt::{Buffering, Fast, HostRef, StdHost};
+        use eml_sched::config::RunConfig;
+        use eml_sched::error::{RunFault, RuntimeError};
+
+        use crate::image::{Door, Entrances, Image, NO_EFFECT, Options, Slice};
+        use crate::run::{TOO_SMALL, run};
+        use crate::worker::NATIVE_CODE;
+
+        // glibcは求めた大きさの4倍までのスタックを渡すので、1 MiBを求めれば4 MiBを超えない
+        const SIZE: usize = 1 << 20;
+        let (ran, result) = std::thread::Builder::new()
+            .stack_size(SIZE)
+            .spawn(|| {
+                let image = Image {
+                    functions: Slice::new(&[]),
+                    files: Slice::new(&[]),
+                    data: Slice::new(&[]),
+                    paps: Slice::new(&[]),
+                    entries: Slice::new(&[]),
+                    panic_effect: NO_EFFECT,
+                    io_effect: NO_EFFECT,
+                };
+                let mut argv = [0u64];
+                let entrances = Entrances {
+                    main: Door {
+                        thunk: mark,
+                        code: std::ptr::null(),
+                    },
+                    argv: argv.as_mut_ptr(),
+                    result_rc: false,
+                    root_result: None,
+                };
+                let host = HostRef::new(Arc::new(StdHost::new(
+                    Box::new(std::io::sink()),
+                    Box::new(std::io::sink()),
+                    std::path::PathBuf::new(),
+                    Buffering::Block,
+                )));
+                // SAFETY: `image`の表は空で、代役は`argv`だけを書く
+                let result = unsafe {
+                    run::<Fast>(
+                        &image,
+                        &entrances,
+                        &RunConfig::default(),
+                        host,
+                        Options::default(),
+                        None,
+                    )
+                };
+                (argv[0], result)
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(ran, 0, "the entry ran on a small calling thread");
+        assert_eq!(
+            result,
+            Err(RuntimeError::Fault {
+                fault: RunFault::Internal(TOO_SMALL),
+                function: NATIVE_CODE.to_string(),
+                at: None,
+            })
         );
     }
 }

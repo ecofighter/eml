@@ -10,6 +10,7 @@ mod constants;
 mod effects;
 mod enter;
 mod entries;
+mod exec;
 mod heap;
 pub mod image;
 pub mod mode;
@@ -25,11 +26,11 @@ pub use arch::{JmpBuf, SUPPORTED};
 #[doc(hidden)]
 pub use eml_rt as __rt;
 pub use eml_rt::HostRef;
-pub use eml_sched::config::{Finished, RunConfig, RunStats};
+pub use eml_sched::config::{Finished, RunConfig, RunStats, Seat};
 pub use eml_sched::error::{RunFault, RuntimeError};
 pub use enter::{
     FATAL_FAULT, FATAL_PANICKED, FATAL_RECORDED, Fatal, Raise, Thunk, detached, eml_enter,
-    eml_fatal, enter,
+    eml_fatal,
 };
 pub use entries::{Class, Entry, Kind};
 pub use services::{eml_nrt_failed, eml_nrt_safepoint};

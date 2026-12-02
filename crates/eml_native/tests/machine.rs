@@ -355,11 +355,17 @@ fn run_with(
 /// runを致命的な誤りで終えるテスト。`eml_fatal`のlongjmpが飛び越えたフレームにはAddressSanitizerのスタックの印が
 /// 残るので、そのジョブは`fatal::`を飛ばす (docs/implementation/testing.md の「`eml_native` の検証」)。
 mod fatal {
-    use eml_nrt::RunConfig;
+    use std::io::Write;
+    use std::sync::{Arc, Mutex};
+
+    use eml_cabi::Linked;
+    use eml_native::NativeMachine;
     use eml_nrt::image::Options;
+    use eml_nrt::{HostRef, RunConfig};
+    use eml_rt::{Buffering, Control, StdHost};
 
     use super::run_with;
-    use crate::common::native::native_options;
+    use crate::common::native::{native_options, program};
 
     #[test]
     fn deep_recursion_hits_the_stack_limit() {
@@ -389,8 +395,9 @@ fn entry$main() -> unit {
     }
 
     #[test]
-    fn a_stop_bit_stops_at_the_next_entry() {
-        // 止めるビットはrunの始めでも下りないので、入口の関数の安全点が、何かを表示する前にrunを止める
+    fn a_stop_bit_set_before_the_run_stops_it_before_any_code() {
+        // 止めるビットはrunの始めでも下りない。ループは根の項を開く前にそれを読んで止まりを記録するので、どのコードも
+        // 動かず、誤りはコードのアドレスを持たない`<native code>`を名指す (docs/spec/native.mdの「VMとの違い」)
         let text = "\
 fn entry$main() -> unit {
   let s.0: obj = extern \"Prelude.Show Int.show\"(1)
@@ -404,8 +411,66 @@ fn entry$main() -> unit {
             run_with(text, &config, native_options()),
             (
                 String::new(),
-                Err("interrupted in `entry$main`".to_string())
+                Err("interrupted in `<native code>`".to_string())
             )
         );
+    }
+
+    /// 書いたバイトを持ち、最初の書き込みでrunに割り込む出力。
+    struct Interrupting {
+        control: Arc<Control>,
+        out: Arc<Mutex<Vec<u8>>>,
+    }
+
+    impl Write for Interrupting {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.out.lock().unwrap().extend_from_slice(bytes);
+            self.control.interrupt();
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn an_interrupt_during_the_run_names_the_function_at_its_safepoint() {
+        // 表示の書き込みが割り込みを立てる。次の関数の入口の安全点がそれを読み、その関数を名指してrunを止める。
+        // `eml run --native`と同じ分かれた席で流す。メインのworkerのループが先に止まりを記録しても、誤りは安全点で
+        // 止まったworkerの関数を名指す (docs/spec/native.mdの「実行の始めと終わり」)
+        let text = "\
+fn entry$main() -> unit {
+  let s.0: obj = extern \"Prelude.Show Int.show\"(1)
+  let u.1: unit = extern Prelude.println(s.0)
+  let u.2: unit = call f()
+  return u.2
+}
+fn f() -> unit {
+  return ()
+}
+";
+        let config = RunConfig::default();
+        let out = Arc::new(Mutex::new(Vec::new()));
+        let host = HostRef::new(Arc::new(StdHost::new(
+            Box::new(Interrupting {
+                control: Arc::clone(&config.control),
+                out: Arc::clone(&out),
+            }),
+            Box::new(std::io::sink()),
+            std::path::PathBuf::new(),
+            Buffering::Line,
+        )));
+        let mut machine = NativeMachine::new(&config, host);
+        let loaded = machine
+            .load(&program(text), &Linked::default())
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        let finished = machine.run(loaded, native_options());
+        machine.close();
+        assert_eq!(
+            finished.map_err(|error| error.to_string()),
+            Err("interrupted in `f`".to_string())
+        );
+        assert_eq!(out.lock().unwrap().as_slice(), b"1\n");
     }
 }

@@ -19,4 +19,5 @@ pub use eml_nrt::image::Options;
 pub const SUPPORTED: bool = eml_nrt::SUPPORTED;
 pub use jit::{Arg, LoadError, Loaded, NativeMachine, Symbol, execute};
 pub use lower::rows;
+pub use mem::IoDriver;
 pub use unsupported::{Form, Unsupported, unsupported};

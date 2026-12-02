@@ -216,15 +216,19 @@ fn run_stand_in<V>(
         root_result: None,
     };
     let image = machine.image().expect("a program is loaded");
+    // 代役はマシンと同じ分かれた席で、runが始めるworker 0のスレッドで動く
+    let mut config = RunConfig::default();
+    config.seat = eml_nrt::Seat::Separate;
     // SAFETY: `trampoline`は代役を呼ぶだけで、代役は`StandIn`の約束を守る。`stand`はrunの間生きていて、`trampoline`
     // だけがそれを使う
     unsafe {
         eml_nrt::run::run::<eml_nrt::mode::Fast>(
             image,
             &entrances,
-            &RunConfig::default(),
+            &config,
             host(),
             native_options(),
+            None,
         )
     }
 }

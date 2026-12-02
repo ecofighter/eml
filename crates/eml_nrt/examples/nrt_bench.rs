@@ -2,7 +2,7 @@
 use std::hint::black_box;
 use std::sync::Arc;
 
-use eml_nrt::{Fatal, enter};
+use eml_nrt::{Fatal, eml_enter};
 use eml_rt::{Buffering, Control, Ctx, Fast, Heap, HostRef, Limits, StdHost};
 
 eml_nrt::entries! {
@@ -46,7 +46,13 @@ fn main() {
             let mut argv = [0u64];
             for _ in 0..10_000_000 {
                 unsafe {
-                    enter(raw, black_box(add_one), std::ptr::null(), argv.as_mut_ptr()).unwrap()
+                    Fatal::entered(eml_enter(
+                        raw.cast(),
+                        black_box(add_one),
+                        std::ptr::null(),
+                        argv.as_mut_ptr(),
+                    ))
+                    .unwrap()
                 };
             }
             x = argv[0] as i64;

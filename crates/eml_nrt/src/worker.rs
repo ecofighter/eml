@@ -2,7 +2,9 @@
 #![allow(unsafe_code)]
 
 use eml_rt::{Ctx, Fault, Mode, Word};
+use eml_sched::core::WorkerCore;
 use eml_sched::error::{RunFault, RuntimeError, SourceLocation};
+use eml_sched::policy::Standard;
 
 use crate::enter::{FATAL_RECORDED, Fatal};
 use crate::image::{FnRow, Image, NO_FILE};
@@ -10,16 +12,52 @@ use crate::image::{FnRow, Image, NO_FILE};
 /// コードの中の場所が分からない誤りの、関数の名前。
 pub(crate) const NATIVE_CODE: &str = "<native code>";
 
-/// emlのコードが動く間、runが`Ctx`の外に持つもの。`run`はエントリの間これを`ctx.runtime`の後ろに置き、エントリが
-/// 戻った後に読む。
-pub struct Worker {
-    image: *const Image,
+/// runの間変わらない、関数とPAPとエントリを引く表。runは`sequence::run`の前に1回作り、どのworkerもそれを読む
+/// (docs/spec/native.mdの「実行の始めと終わり」)。
+pub(crate) struct Tables<'i> {
+    image: &'i Image,
     /// `image.functions`の添字をコードのアドレスの順に並べたもの。アドレスから関数を探す冷たい道が使う。
     by_code: Vec<usize>,
     /// `image.paps`の添字を`rest`の順に並べたもの。部分適用がアダプタを探す。
     by_pap: Vec<usize>,
     /// `image.entries`を (アドレス, 署名の語) の組にして、アドレスの順に並べたもの。`code`の監査が、呼び出しの先をここで探す。
     by_entry: Vec<(usize, u64)>,
+}
+
+impl<'i> Tables<'i> {
+    /// # Safety
+    /// `image`の表は`'i`の間生きていて変わらない。
+    pub(crate) unsafe fn new(image: &'i Image) -> Tables<'i> {
+        // SAFETY: 呼ぶ側の約束
+        let functions = unsafe { image.functions.as_slice() };
+        let mut by_code: Vec<usize> = (0..functions.len()).collect();
+        by_code.sort_by_key(|&i| functions[i].code.addr());
+        // SAFETY: 呼ぶ側の約束
+        let paps = unsafe { image.paps.as_slice() };
+        let mut by_pap: Vec<usize> = (0..paps.len()).collect();
+        by_pap.sort_by_key(|&i| paps[i].rest);
+        // SAFETY: 呼ぶ側の約束
+        let rows = unsafe { image.entries.as_slice() };
+        let mut by_entry: Vec<(usize, u64)> =
+            rows.iter().map(|row| (row.code.addr(), row.sig)).collect();
+        by_entry.sort_unstable();
+        Tables {
+            image,
+            by_code,
+            by_pap,
+            by_entry,
+        }
+    }
+}
+
+/// 1つのworkerが、`Ctx`の外に持つもの。workerの核と、動いている項の冷たい状態である。`Ctx`はこれを持たず、これも
+/// `Ctx`を持たない。項の間は`ctx.runtime`の後ろにあり、エントリはそこから届く (docs/spec/native.mdの「`eml_enter`」)。
+pub struct Worker<'t> {
+    pub(crate) core: WorkerCore<Standard>,
+    tables: &'t Tables<'t>,
+    /// 根の`Task`。`Item::Root(Root::Main)`の始めの関数が返し、`Item::Root(Root::Result)`がエントリに渡す。workerの
+    /// 構造体がその参照を1つ持つ。
+    pub(crate) root: Option<Word>,
     pub(crate) exit: Option<i64>,
     /// 置いたpanicのメッセージの語。`Some(w)`なら、`w`は生きている文字列で、workerの構造体がその参照を1つ持つ。
     /// 書くのは`park_panic`だけで、取り出した者がその参照を持つ。
@@ -49,30 +87,12 @@ pub struct At {
     pub site: Option<u32>,
 }
 
-impl Worker {
-    /// # Safety
-    /// `image`の表は、workerが生きている間生きていて変わらない。
-    pub(crate) unsafe fn new(image: &Image) -> Worker {
-        // SAFETY: 呼ぶ側の約束
-        let functions = unsafe { image.functions.as_slice() };
-        let mut by_code: Vec<usize> = (0..functions.len()).collect();
-        by_code.sort_by_key(|&i| functions[i].code.addr());
-        // SAFETY: 呼ぶ側の約束
-        let paps = unsafe { image.paps.as_slice() };
-        let mut by_pap: Vec<usize> = (0..paps.len()).collect();
-        by_pap.sort_by_key(|&i| paps[i].rest);
+impl<'t> Worker<'t> {
+    pub(crate) fn new(core: WorkerCore<Standard>, tables: &'t Tables<'t>) -> Worker<'t> {
         Worker {
-            image,
-            by_code,
-            by_pap,
-            by_entry: {
-                // SAFETY: `new`の約束
-                let rows = unsafe { image.entries.as_slice() };
-                let mut rows: Vec<(usize, u64)> =
-                    rows.iter().map(|row| (row.code.addr(), row.sig)).collect();
-                rows.sort_unstable();
-                rows
-            },
+            core,
+            tables,
+            root: None,
             exit: None,
             panic: None,
             error: None,
@@ -81,40 +101,41 @@ impl Worker {
     }
 
     fn function(&self, address: usize) -> Option<&FnRow> {
-        // SAFETY: `new`の約束
-        let functions = unsafe { (*self.image).functions.as_slice() };
-        let after = self
+        let tables = self.tables;
+        // SAFETY: `Tables::new`の約束
+        let functions = unsafe { tables.image.functions.as_slice() };
+        let after = tables
             .by_code
             .partition_point(|&i| functions[i].code.addr() <= address);
-        let row = &functions[*self.by_code.get(after.checked_sub(1)?)?];
+        let row = &functions[*tables.by_code.get(after.checked_sub(1)?)?];
         (address - row.code.addr() < row.size as usize).then_some(row)
     }
 
     /// 組み込みの`Panic`と`IO`のマシンの番号 (`Image.panic_effect`、`Image.io_effect`)。
     pub(crate) fn raise_effects(&self) -> (u32, u32) {
-        // SAFETY: `new`の約束
-        let image = unsafe { &*self.image };
+        let image = self.tables.image;
         (image.panic_effect, image.io_effect)
     }
 
     /// `address`にあるエントリのコードの署名の語。imageにそのエントリがなければ`None`。
     pub(crate) fn entry_sig(&self, address: usize) -> Option<u64> {
-        let i = self
-            .by_entry
+        let by_entry = &self.tables.by_entry;
+        let i = by_entry
             .binary_search_by_key(&address, |&(code, _)| code)
             .ok()?;
-        Some(self.by_entry[i].1)
+        Some(by_entry[i].1)
     }
 
     /// `rest`個の引数を待つPAPのアダプタのコード。
     pub(crate) fn pap(&self, rest: u32) -> Option<*const u8> {
-        // SAFETY: `new`の約束
-        let paps = unsafe { (*self.image).paps.as_slice() };
-        let i = self
+        let tables = self.tables;
+        // SAFETY: `Tables::new`の約束
+        let paps = unsafe { tables.image.paps.as_slice() };
+        let i = tables
             .by_pap
             .binary_search_by_key(&rest, |&i| paps[i].rest)
             .ok()?;
-        Some(paps[self.by_pap[i]].code)
+        Some(paps[tables.by_pap[i]].code)
     }
 
     /// `at`での`fault`の誤り。関数の名前は、そのアドレスをコードに含む関数のものである。
@@ -126,17 +147,17 @@ impl Worker {
                 at: None,
             };
         };
-        // SAFETY: `new`の約束
-        let (image, name, sites) =
-            unsafe { (&*self.image, row.name.as_str(), row.sites.as_slice()) };
+        let image = self.tables.image;
+        // SAFETY: `Tables::new`の約束
+        let (name, sites) = unsafe { (row.name.as_str(), row.sites.as_slice()) };
         let site = at
             .and_then(|at| at.site)
             .and_then(|i| sites.get(i as usize));
         let at = site.filter(|s| s.file != NO_FILE).map(|s| {
-            // SAFETY: `new`の約束
+            // SAFETY: `Tables::new`の約束
             let files = unsafe { image.files.as_slice() };
             SourceLocation {
-                // SAFETY: `new`の約束
+                // SAFETY: `Tables::new`の約束
                 path: unsafe { files[s.file as usize].as_str() }.to_string(),
                 line: s.line,
                 column: s.column,
@@ -153,13 +174,14 @@ impl Worker {
 /// `ctx.runtime`の後ろのworker。
 ///
 /// # Safety
-/// `ctx.runtime()`は生きている`Worker`を指す。それは`Worker::new`で作り、その約束がまだ成り立つもので、書き込める
-/// ポインタを通して置いてある。返した借用が生きている間、ほかの誰もその`Worker`を読み書きしない。ほかの参照はなく、
-/// 持ち主もそれに触れない。`run`は、`enter`の間だけworkerを置き、それをまたいで`ctx`とworkerへの参照を持たないことで
-/// これを満たす。テストは、自分の`Worker`を同じように置いて満たす。`Ctx::set_runtime`は安全な関数で、ほかのコードも
-/// 任意のポインタを置けるので、この前提は型では守れない。
-pub(crate) unsafe fn of<M: Mode>(ctx: &mut Ctx<M>) -> &mut Worker {
-    let worker = ctx.runtime().cast::<Worker>();
+/// `ctx.runtime()`は生きている`Worker`を指す。それは`Worker::new`で作り、その`Tables`がまだ生きているもので、
+/// 書き込めるポインタを通して置いてある。返した借用が生きている間、ほかの誰もその`Worker`を読み書きしない。ほかの
+/// 参照はなく、持ち主もそれに触れない。呼ぶ側は、返した借用を通して`tables`を置き換えない。借用の寿命は呼ぶ側が
+/// 選ぶので、置き換えると、より短く生きる`Tables`を残しうる。`NativeExec`は、`run`の間だけworkerを置き、置いている間は持ち主への参照を
+/// 作らないことでこれを満たす (docs/spec/native.mdの「`eml_enter`」)。`Ctx::set_runtime`は安全な関数で、ほかの
+/// コードも任意のポインタを置けるので、この前提は型では守れない。
+pub(crate) unsafe fn of<'a, M: Mode>(ctx: &'a mut Ctx<M>) -> &'a mut Worker<'a> {
+    let worker = ctx.runtime().cast::<Worker<'a>>();
     assert!(!worker.is_null(), "no native run holds this context");
     // SAFETY: 呼ぶ側の約束。この借用は`ctx`の借用と一緒に終わるので、2つが同時にあることはない
     unsafe { &mut *worker }
@@ -197,4 +219,106 @@ pub unsafe fn park_panic<M: Mode>(ctx: &mut Ctx<M>, message: Word) {
     debug_assert!(previous.is_none(), "a panic was already parked");
     let previous = ctx.set_fault(Fault::Engine);
     debug_assert!(previous.is_none(), "a fault was already parked");
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicPtr, Ordering};
+
+    use eml_rt::{Buffering, Fast, HostRef, Owners, StdHost};
+    use eml_sched::config::{RunConfig, Seat};
+    use eml_sched::core::WorkerCore;
+    use eml_sched::exec::{Env, Halt, Place, Workers};
+    use eml_sched::policy::Standard;
+    use eml_sched::sequence::{self, Start};
+
+    use crate::exec::NativeExec;
+
+    /// 核を1つだけ貸すfactory。`body`は`Option<F>`を指し、`call`はその`F`の型の呼び方である。`run`を呼ばないので、
+    /// どの項も動かない。
+    struct Lend {
+        body: AtomicPtr<()>,
+        call: unsafe fn(*mut (), WorkerCore<Standard>),
+    }
+
+    /// `body`の`Option<F>`から`F`を取り出して`core`で呼ぶ。
+    ///
+    /// # Safety
+    /// `body`は、生きている`Option<F>`を指し、ほかに借りるものはない。
+    unsafe fn call<F: FnOnce(WorkerCore<Standard>)>(body: *mut (), core: WorkerCore<Standard>) {
+        // SAFETY: 呼ぶ側の約束
+        let f = unsafe { &mut *body.cast::<Option<F>>() }.take();
+        if let Some(f) = f {
+            f(core);
+        }
+    }
+
+    impl Workers for Lend {
+        type Exec = NativeExec<'static, Fast>;
+        type Retired = ();
+
+        fn policy(&self, place: Place) -> Standard {
+            Standard::of(Default::default(), matches!(place, Place::Main) as u32)
+        }
+
+        unsafe fn on_worker(
+            &self,
+            mut env: Env<'_, Standard>,
+            _run: impl FnOnce(*mut NativeExec<'static, Fast>) -> Result<(), Halt>,
+        ) {
+            let body = self.body.swap(std::ptr::null_mut(), Ordering::Relaxed);
+            if let Some(core) = env.take_core()
+                && !body.is_null()
+            {
+                // SAFETY: `with_core`は、`sequence::run`が戻るまで生きている`Option<F>`を置き、取り出すのはここの1回だけである
+                unsafe { (self.call)(body, core) };
+            }
+        }
+    }
+
+    /// runの手順から借りた核で`f`を呼ぶ。核は`sequence::run`の中でしか作れないので、エントリのテストはworkerの構造体を
+    /// これで作る。runは合わせた席でworkerを1つ持ち、どの項も動かさないので、`f`は呼ぶスレッドのfactoryの中で動く。
+    /// 核は`Send`でないので、`R: Send`は核を結果として返すことを断る。`f`が捕らえた場所に核を書き出すことは断らず、
+    /// 核とそれを持つworkerの構造体を`f`の中で落とすのは、使うテストの決まりである。
+    pub(crate) fn with_core<R: Send>(f: impl FnOnce(WorkerCore<Standard>) -> R) -> R {
+        let mut out = None;
+        let mut body = Some(|core: WorkerCore<Standard>| {
+            out = Some(catch_unwind(AssertUnwindSafe(|| f(core))));
+        });
+        let call = call_of(&body);
+        let lend = Lend {
+            body: AtomicPtr::new((&raw mut body).cast()),
+            call,
+        };
+        let mut config = RunConfig::default();
+        config.seat = Seat::Merged;
+        let host = HostRef::new(Arc::new(StdHost::new(
+            Box::new(std::io::sink()),
+            Box::new(std::io::sink()),
+            std::path::PathBuf::new(),
+            Buffering::Block,
+        )));
+        let owners = Owners::new();
+        let start = Start {
+            owners: &owners,
+            host: &host,
+            config: &config,
+            driver: None,
+        };
+        // SAFETY: factoryは`run`を呼ばず、`Exec`は動かない。`cells`に何も渡さない
+        let _ = unsafe { sequence::run(&lend, start) };
+        drop(body);
+        match out.expect("the run lends its core") {
+            Ok(r) => r,
+            Err(payload) => resume_unwind(payload),
+        }
+    }
+
+    fn call_of<F: FnOnce(WorkerCore<Standard>)>(
+        _: &Option<F>,
+    ) -> unsafe fn(*mut (), WorkerCore<Standard>) {
+        call::<F>
+    }
 }

@@ -74,9 +74,10 @@ run = ["core", "dep:eml_vm", "dep:eml_clink", "dep:eml_native", "dep:eml_nrt", "
 REEXPORTS='crates/eml_clink/src/lib.rs: pub use eml_cabi::Linked;
 crates/eml_lir/src/lib.rs: pub use eml_extern::{FloatBits, Mark, OpRet, Repr, StructId};
 crates/eml_native/src/lib.rs: pub use eml_nrt::image::Options;
+crates/eml_native/src/mem.rs: pub use eml_rt::IoDriver;
 crates/eml_nrt/src/lib.rs: pub use eml_rt as __rt;
 crates/eml_nrt/src/lib.rs: pub use eml_rt::HostRef;
-crates/eml_nrt/src/lib.rs: pub use eml_sched::config::{Finished, RunConfig, RunStats};
+crates/eml_nrt/src/lib.rs: pub use eml_sched::config::{Finished, RunConfig, RunStats, Seat};
 crates/eml_nrt/src/lib.rs: pub use eml_sched::error::{RunFault, RuntimeError};
 crates/eml_nrt/src/mode.rs: pub use eml_rt::{Checked, Fast};
 crates/eml_rows/src/ffi.rs: pub use eml_cabi::Dtor;

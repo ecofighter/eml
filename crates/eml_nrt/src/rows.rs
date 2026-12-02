@@ -149,9 +149,9 @@ mod fatal {
     use eml_rt::{Buffering, Control, Ctx, Fast, HostRef, Limits, Mode, StdHost, Word};
     use eml_sched::error::{RunFault, RuntimeError};
 
-    use crate::enter::{FATAL_RECORDED, Fatal, enter};
+    use crate::enter::{FATAL_RECORDED, Fatal, eml_enter};
     use crate::image::{Image, NO_EFFECT, Slice};
-    use crate::worker::{NATIVE_CODE, Worker};
+    use crate::worker::NATIVE_CODE;
 
     /// テストだけの行の関数。内部の類の誤りを返す。
     mod test_rows {
@@ -171,7 +171,7 @@ mod fatal {
 
     unsafe extern "C" fn call_row(ctx: *mut std::ffi::c_void, _entry: *const u8, argv: *mut u64) {
         let ctx = ctx.cast::<Ctx<Fast>>();
-        // SAFETY: `enter`は生きている`Ctx`を渡し、`argv`はテストの語を指す。エントリは戻らない
+        // SAFETY: `eml_enter`は生きている`Ctx`を渡し、`argv`はテストの語を指す。エントリは戻らない
         unsafe { *argv = IntShow(ctx, 5).bits() as u64 };
     }
 
@@ -196,30 +196,35 @@ mod fatal {
             io_effect: NO_EFFECT,
         };
         // SAFETY: `image`の表は空で、workerより長く生きる
-        let mut worker = unsafe { Worker::new(&image) };
-        ctx.set_runtime((&raw mut worker).cast());
-        let mut argv = [0u64];
-        let raw: *mut Ctx<Fast> = &mut *ctx;
-        // SAFETY: `runtime`は`run`と同じく、`enter`の間だけ生きているworkerの構造体を指す。`ctx`と`worker`への参照を
-        // エントリをまたいで持たないので、エントリの間ほかの誰もworkerに触れない。エントリは致命的な誤りの道を通るので、
-        // `enter`の中で呼ぶ
-        let entered = unsafe { enter(raw, call_row, std::ptr::null(), argv.as_mut_ptr()) };
-        ctx.set_runtime(std::ptr::null_mut());
-        assert_eq!(
-            entered,
-            Err(Fatal {
-                code: FATAL_RECORDED,
-                site: 0
-            })
-        );
-        assert_eq!(argv, [0]);
-        assert_eq!(
-            worker.error,
-            Some(RuntimeError::Fault {
-                fault: RunFault::Internal("a test row failed"),
-                function: NATIVE_CODE.to_string(),
-                at: None,
-            })
-        );
+        let tables = unsafe { crate::worker::Tables::new(&image) };
+        crate::worker::tests::with_core(|core| {
+            let mut worker = crate::worker::Worker::new(core, &tables);
+            ctx.set_runtime((&raw mut worker).cast());
+            let mut argv = [0u64];
+            let raw: *mut Ctx<Fast> = &mut *ctx;
+            // SAFETY: `runtime`は`run`と同じく、`eml_enter`の間だけ生きているworkerの構造体を指す。`ctx`と`worker`への参照を
+            // エントリをまたいで持たないので、エントリの間ほかの誰もworkerに触れない。エントリは致命的な誤りの道を通るので、
+            // `eml_enter`の中で呼ぶ
+            let entered = Fatal::entered(unsafe {
+                eml_enter(raw.cast(), call_row, std::ptr::null(), argv.as_mut_ptr())
+            });
+            ctx.set_runtime(std::ptr::null_mut());
+            assert_eq!(
+                entered,
+                Err(Fatal {
+                    code: FATAL_RECORDED,
+                    site: 0
+                })
+            );
+            assert_eq!(argv, [0]);
+            assert_eq!(
+                worker.error,
+                Some(RuntimeError::Fault {
+                    fault: RunFault::Internal("a test row failed"),
+                    function: NATIVE_CODE.to_string(),
+                    at: None,
+                })
+            );
+        })
     }
 }

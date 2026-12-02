@@ -1,5 +1,7 @@
 //! 実行の駆動がモードごとに変えること。runの終わりの検査と`RunStats`の数である (docs/spec/native.mdの「実行の始めと終わり」)。
 //! `Fast`と`Checked`を名指すのは、このcrateでこのmoduleだけである。
+use std::collections::BTreeMap;
+
 pub use eml_rt::{Checked, Fast};
 use eml_rt::{Ctx, Mode};
 use eml_sched::config::RunStats;
@@ -13,18 +15,24 @@ use crate::worker::{
 
 /// ネイティブのコードが走れるモード。
 pub trait Engine: Mode + Sized {
-    /// 成功したrunの後の検査。
-    fn end(ctx: &mut Ctx<Self>, census: Census) -> Result<(), RuntimeError>;
+    /// 成功したrunの後の検査。runのすべてのworkerのヒープの上で1回行う。どのヒープも、ほかのスレッドからの解放を取り込み
+    /// 終えている。
+    fn end(ctxs: &mut [&mut Ctx<Self>], census: Census) -> Result<(), RuntimeError>;
     /// runの数。速いモードは何も数えない。
     fn stats(ctx: &Ctx<Self>, worker: &Worker) -> RunStats;
 }
 
 impl Engine for Fast {
-    fn end(ctx: &mut Ctx<Fast>, option: Census) -> Result<(), RuntimeError> {
+    fn end(ctxs: &mut [&mut Ctx<Fast>], option: Census) -> Result<(), RuntimeError> {
         if option == Census::Check {
-            let left = census(ctx);
+            let mut left = BTreeMap::<String, u64>::new();
+            for ctx in ctxs.iter_mut() {
+                for (kind, n) in census(ctx) {
+                    *left.entry(kind).or_default() += n;
+                }
+            }
             if !left.is_empty() {
-                return Err(RuntimeError::Leak(left));
+                return Err(RuntimeError::Leak(left.into_iter().collect()));
             }
         }
         Ok(())
@@ -38,24 +46,29 @@ impl Engine for Fast {
 impl Engine for Checked {
     // インラインにして、検査モードを使うcrateにだけこのコードが現れるようにする
     #[inline]
-    fn end(ctx: &mut Ctx<Checked>, _census: Census) -> Result<(), RuntimeError> {
+    fn end(ctxs: &mut [&mut Ctx<Checked>], _census: Census) -> Result<(), RuntimeError> {
         let fault = |error: eml_rt::HeapError| RuntimeError::Fault {
             fault: RunFault::from(error),
             function: NATIVE_CODE.to_string(),
             at: None,
         };
-        ctx.check_invariants().map_err(fault)?;
-        ctx.heap().owners().check(&[ctx.heap()]).map_err(fault)?;
-        let leaks = ctx.leaks();
+        for ctx in ctxs.iter_mut() {
+            ctx.check_invariants().map_err(fault)?;
+        }
+        let heaps: Vec<_> = ctxs.iter().map(|ctx| ctx.heap()).collect();
+        if let Some(first) = heaps.first() {
+            first.owners().check(&heaps).map_err(fault)?;
+        }
+        let mut leaks = BTreeMap::<String, u64>::new();
+        for ctx in ctxs.iter_mut() {
+            for (name, n) in ctx.leaks() {
+                *leaks.entry(name.to_string()).or_default() += n;
+            }
+        }
         if leaks.is_empty() {
             Ok(())
         } else {
-            Err(RuntimeError::Leak(
-                leaks
-                    .into_iter()
-                    .map(|(name, n)| (name.to_string(), n))
-                    .collect(),
-            ))
+            Err(RuntimeError::Leak(leaks.into_iter().collect()))
         }
     }
 

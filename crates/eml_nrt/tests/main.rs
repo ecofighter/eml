@@ -1,4 +1,8 @@
 #[cfg(not(miri))]
+mod end;
+#[cfg(not(miri))]
+mod hooks;
+#[cfg(not(miri))]
 mod regs;
 #[cfg(not(miri))]
 mod run;

@@ -54,25 +54,18 @@ impl Raise for Fatal {
     }
 }
 
-/// `eml_enter`を呼び、結果の語を`Result`に直す。
-///
-/// # Safety
-/// `eml_enter`と同じ。`thunk`とそれが呼ぶエントリのモードは`M`である。
-pub unsafe fn enter<M: Mode>(
-    ctx: *mut Ctx<M>,
-    thunk: Thunk,
-    entry: *const u8,
-    argv: *mut u64,
-) -> Result<(), Fatal> {
-    // SAFETY: 呼ぶ側の約束
-    let packed = unsafe { eml_enter(ctx.cast(), thunk, entry, argv) };
-    if packed == 0 {
-        Ok(())
-    } else {
-        Err(Fatal {
-            code: (packed >> 32) as u32,
-            site: packed as u32,
-        })
+impl Fatal {
+    /// `eml_enter`が返した語を読む。0はthunkが戻ったことで`Ok(())`、ほかは`eml_fatal`が渡した符号とsiteである
+    /// (docs/spec/native.mdの「`eml_enter`」)。runと、runの外でエントリを試すテストが、同じこの関数で読む。
+    pub fn entered(packed: u64) -> Result<(), Fatal> {
+        if packed == 0 {
+            Ok(())
+        } else {
+            Err(Fatal {
+                code: (packed >> 32) as u32,
+                site: packed as u32,
+            })
+        }
     }
 }
 

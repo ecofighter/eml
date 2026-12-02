@@ -329,7 +329,8 @@ pub enum Engine {
     Native,
 }
 
-/// `program`を`engine`で1回流す。ネイティブは既定の`Options`に塞ぎのフックを足して流す。
+/// `program`を`engine`で1回流す。ネイティブは既定の`Options`で、分かれた席で流す。呼ぶスレッドはメインのworkerに
+/// なる (docs/implementation/architecture.mdの「CLI と lib API」)。
 #[cfg(feature = "run")]
 pub fn execute_on(
     engine: Engine,
@@ -340,22 +341,8 @@ pub fn execute_on(
 ) -> Result<Finished, RuntimeError> {
     match engine {
         Engine::Vm => execute(program, linked, config, host),
-        Engine::Native => {
-            let options = eml_native::Options {
-                masked: masked_run,
-                ..Default::default()
-            };
-            eml_native::execute(program, linked, config, host, options)
-        }
+        Engine::Native => eml_native::execute(program, linked, config, host, Default::default()),
     }
-}
-
-/// ネイティブのrunの間、`eml_vm::execute`と同じく呼んだスレッドでSIGINTとSIGTERMを塞ぐ (docs/spec/vm.md の
-/// 「上限と割り込み」)。
-#[cfg(feature = "run")]
-fn masked_run(body: &mut dyn FnMut()) {
-    let _blocked = Masked::new();
-    body();
 }
 
 /// `eml run` の既定の上限。深さは 2^27 語 (1 GiB 分のスタック) で、OCaml 5 のスタックの既定の上限と同じ量である。

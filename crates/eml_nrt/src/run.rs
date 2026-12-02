@@ -1,36 +1,43 @@
-//! 実行の駆動。workerのスレッド、実行の始めと終わり (docs/spec/native.md の「実行の始めと終わり」) と、スタックの形
-//! (docs/spec/native.md の「安全点」) を持つ。
+//! 実行の駆動。runの始めと終わり (docs/spec/native.mdの「実行の始めと終わり」)、workerのfactoryと、スタックの形
+//! (docs/spec/native.mdの「安全点」) を持つ。ループとworkerのスレッドは`eml_sched::sequence::run`のものである。
 #![allow(unsafe_code)]
 
-use std::panic::resume_unwind;
-use std::sync::{Arc, mpsc};
+use std::mem::ManuallyDrop;
+use std::sync::Arc;
 
-use eml_rt::{Control, Ctx, HostRef, Mode, Word};
-use eml_sched::config::{Finished, RunConfig};
-
-use crate::mode::Engine;
+use eml_rt::{Control, Ctx, Fault, Frozen, HostRef, IoDriver, Mode, Owners, Stop, Word};
+use eml_sched::config::{Finished, RunConfig, RunStats, Sched, Seat};
 use eml_sched::error::{RunFault, RuntimeError};
+use eml_sched::exec::{Env, Halt, Place, Workers};
+use eml_sched::policy::Standard;
+use eml_sched::run::{Cause, Stopped};
+use eml_sched::sequence::{self, Counts, Outcome, Start};
 
 use crate::arch;
 use crate::constants::{self, Datum};
-use crate::enter::{FATAL_FAULT, FATAL_PANICKED, FATAL_RECORDED, Fatal, detached, enter};
+use crate::enter::detached;
+use crate::exec::NativeExec;
 use crate::image::{
-    DATUM_BIG_INT, DATUM_EFFECT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT, DATUM_FN, DATUM_MASK,
+    Census, DATUM_BIG_INT, DATUM_EFFECT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT, DATUM_FN, DATUM_MASK,
     DATUM_SIG, DATUM_STRING, DatumRow, Entrances, Image, Options,
 };
-use crate::worker::{NATIVE_CODE, Worker};
+use crate::mode::Engine;
+use crate::stack;
+use crate::worker::{NATIVE_CODE, Tables, Worker};
 
 /// workerのスタックに予約するバイト数。予約するだけで、ページはスタックが伸びるにつれて確定する。
 pub const WORKER_STACK: usize = 1 << 30;
-/// スタックの最も低いアドレス (`base`) から`hard`までのバイト数。
+/// runが始めたスレッドで、スタックの最も低いアドレス (`base`) から`hard`までのバイト数。
 pub const STACK_HARD_MARGIN: usize = 1 << 20;
+/// 呼ぶスレッドで、`base`から`hard`までのバイト数。OSが報告する`base`の誤差を、始めたスレッドより広く取る
+/// (docs/spec/native.mdの「安全点」)。
+pub const CALLER_HARD_MARGIN: usize = 2 << 20;
 /// `hard`から、ふつうに動くときの上限`real`までのバイト数。VMの余白の2^18語をバイトにしたものである。
 pub const LIMIT_HEADROOM_BYTES: usize = 2 << 20;
-/// runの唯一のworkerの番号。止める語もこの番号のものを読む。検査モードでは、その`Ctx`のヒープは自分の所有者の表を
-/// 持つので、同じ`Control`の前のrunが何を残しても、runは0から数える (docs/spec/native.mdの「実行の始めと終わり」)。
-pub(crate) const WORKER: usize = 0;
-// `on_worker`はrunの`Ctx`を`Ctx::new`で作り、`Ctx::new`はworker 0の止める語を読む
-const _: () = assert!(WORKER == 0);
+/// 呼ぶスレッドのスタックが`base`と`top`の間にこれだけしか持たなければ、そのスレッドではコードを動かさない。
+pub(crate) const CALLER_LEAST: usize = 4 << 20;
+/// 呼ぶスレッドでコードを動かせないときの誤り (docs/spec/native.mdの「実行の始めと終わり」)。
+pub(crate) const TOO_SMALL: &str = "the calling thread's stack is too small for main-thread tasks";
 
 fn fault(fault: RunFault) -> RuntimeError {
     RuntimeError::Fault {
@@ -40,121 +47,324 @@ fn fault(fault: RunFault) -> RuntimeError {
     }
 }
 
-/// `image`のプログラムを、新しいworkerのスレッドで`entrances.main`から走らせ、終わるのを待つ。
+fn internal(what: &'static str) -> RuntimeError {
+    fault(RunFault::Internal(what))
+}
+
+/// `image`のプログラムを、スケジューラのrunの手順 (`eml_sched::sequence::run`) で走らせる。`config.seat`の席で動き、
+/// 合わせた席では呼ぶスレッドがworker 0である。`driver`は、渡せばworker 0のdriverになる。
+///
+/// `config.control`は、その間にほかのrunかスレッドが使うことがある (docs/spec/lir.mdの「エンジンの約束」のR-1)。
+/// このrunは、`Control`から読んだ値でどの`unsafe`の操作も守らず、ヒープを読むか落とすかは、`settle`が`Retired.ran`と
+/// `driver_kept`だけで決める。
 ///
 /// # Safety
 /// `image`の表は呼び出しの間生きていて変わらず、どの`Str`もUTF-8を持つ。どの`DatumRow.slot`も、ほかの誰も使わない
 /// 書ける領域で、8にそろい、`DATUM_MASK`の行では`mask_bytes(items.len)`バイト、ほかの行では1語である。`DATUM_MASK`の
 /// 行の`items`は、生きている行を指す。呼び出しは、同じ`image`のほかのrunと重ならない。
-/// `entrances.main.thunk`と、それが呼ぶエントリ (`entries::<M>()`) は、どれもモード`M`のものである。
+/// `entrances`のthunkと、それが呼ぶエントリ (`entries::<M>()`) は、どれもモード`M`のものである。
 /// `entrances.main.thunk`を`entrances.main.code`と`entrances.argv`で呼ぶことは、`image`のためにコンパイルしたemlの
-/// コードへの正しい呼び出しであるか、そのコードの規則を守る代役を走らせる。代役は`ctx`をworkerのスレッドの上で
-/// だけ使い、emlのコードかエントリの呼び出しをまたいでそれへの参照を持たない。panicで巻き戻らない。`eml_fatal`で
-/// 終わりうる呼び出しをまたいで、デストラクタを持つ値を生かしておかない。emlのコードが残しうる状態の`ctx`で戻る。
-/// `entrances.argv`は引数と結果の場所を持つ。
+/// コードへの正しい呼び出しであるか、そのコードの規則を守る代役を走らせる。`entrances.root_result`があれば、それを
+/// 根の`Task`を`argv[0]`に入れて呼ぶことも同じである。代役は`ctx`を呼ばれたスレッドの上でだけ使い、emlのコードか
+/// エントリの呼び出しをまたいでそれへの参照を持たない。panicで巻き戻らない。`eml_fatal`で終わりうる呼び出しをまたいで、
+/// デストラクタを持つ値を生かしておかない。emlのコードが残しうる状態の`ctx`で戻る。`entrances.argv`は引数と結果の
+/// 場所を持ち、エントリの結果の数によらず、少なくとも1語の、読めて初期化された場所を指す。`entrances.result_rc`が真なら、エントリ (`root_result`があればそれ、なければ`main`) が`argv[0]`に
+/// 置く結果は、runが持って手放す数える語である。`root_result`があれば、`main`が`argv[0]`に置く結果は、runが持つ
+/// 根の`Task`の参照である。
+/// `driver`は、渡すなら、R-3の全体を守る (docs/spec/lir.mdの「エンジンの約束」)。
 pub unsafe fn run<M: Engine>(
     image: &Image,
     entrances: &Entrances,
     config: &RunConfig,
     host: HostRef,
     options: Options,
+    driver: Option<Box<dyn IoDriver>>,
 ) -> Result<Finished, RuntimeError> {
-    let control = &config.control;
-    // 終わりの欄はrunごとに開く (docs/spec/vm.md の「誤り、止めること、終わり」)
-    control.begin_run();
-    std::thread::scope(|scope| {
-        // worker 0は、呼んだスレッドが`options.masked`の中で門を開けるまで何も動かさない (docs/spec/native.md の
-        // 「実行の始めと終わり」)
-        let (open, gate) = mpsc::channel::<()>();
-        let worker = std::thread::Builder::new()
-            .name("eml-worker-0".to_string())
-            .stack_size(options.stack)
-            .spawn_scoped(scope, move || {
-                if gate.recv().is_err() {
-                    return Err(fault(RunFault::Internal(
-                        "the run's hook did not start the worker",
-                    )));
-                }
-                // SAFETY: 呼ぶ側の約束
-                unsafe { on_worker::<M>(image, entrances, control, host, options) }
-            })
-            .map_err(|_| fault(RunFault::Internal("the worker thread cannot be started")))?;
-        let mut parts = Some((open, worker));
-        let mut joined = None;
-        (options.masked)(&mut || {
-            if let Some((open, worker)) = parts.take() {
-                let _ = open.send(());
-                joined = Some(worker.join());
-            }
-        });
-        // フックが`body`を呼ばなければ、ここで送り手を落とし、worker 0はコードを動かさずに終わる
-        drop(parts);
-        match joined {
-            Some(joined) => joined.unwrap_or_else(|payload| resume_unwind(payload)),
-            None => Err(fault(RunFault::Internal(
-                "the run's hook did not start the worker",
-            ))),
-        }
-    })
+    // 合わせた席では呼ぶスレッドでworker 0が動くので、どのスレッドも始まる前にそのスタックを1回だけ測る。分かれた
+    // 席ではここで測らない。メインのworkerは、測っていない上限ではコードを動かさない
+    // (docs/spec/native.mdの「実行の始めと終わり」)
+    let merged = config.seat == Seat::Merged;
+    let caller = if merged {
+        let Some(pair) = stack::caller().filter(|&(base, top)| top - base > CALLER_LEAST) else {
+            return Err(internal(TOO_SMALL));
+        };
+        Some(pair)
+    } else {
+        None
+    };
+    // 表と読み込み時の値は、どのfactoryより前に作る。factoryはrunの外で失敗しない
+    // SAFETY: 呼ぶ側の約束
+    let tables = unsafe { Tables::new(image) };
+    // SAFETY: 呼ぶ側の約束
+    let region = unsafe { fill_data::<M>(&config.control, image.data.as_slice()) }?;
+    let owners = Owners::new();
+    let workers = NativeWorkers {
+        entrances,
+        tables: &tables,
+        region,
+        options,
+        caller,
+        merged,
+        sched: config.sched,
+        n: config.control.limits().workers as u32,
+    };
+    let start = Start {
+        owners: &owners,
+        host: &host,
+        config,
+        driver,
+    };
+    // SAFETY: `NativeWorkers`と`NativeExec`はSM-5とSM-9を守り、エンジンは`WorkerCore`を通して`cells`に何も渡さない。
+    // `owners`はrunのすべての`Ctx`の表で、`driver`は呼ぶ側の約束によりR-3を守る。`config.control`は、その間にほかの
+    // runかスレッドが使うことがある (R-1)。このrunは、`Control`から読んだ値でどの`unsafe`の操作も守らず、ヒープを
+    // 読むか落とすかは、`settle`が`Retired.ran`と`driver_kept`だけで決める
+    let outcome = unsafe { sequence::run(&workers, start) };
+    settle(outcome, options.census, workers.calling(), workers.n, &host)
 }
 
-/// # Safety
-/// `run`と同じ。
-unsafe fn on_worker<M: Engine>(
-    image: &Image,
-    entrances: &Entrances,
-    control: &Arc<Control>,
-    host: HostRef,
+/// runのworkerのfactory。
+pub(crate) struct NativeWorkers<'r, M: Mode> {
+    entrances: &'r Entrances,
+    tables: &'r Tables<'r>,
+    /// 読み込み時の値の凍結した塊。どのworkerのヒープもコードを動かす前にこれを付ける。
+    region: Option<Arc<Frozen<M>>>,
     options: Options,
-) -> Result<Finished, RuntimeError> {
-    let top = arch::stack_pointer();
-    let mut ctx = Ctx::<M>::new(Arc::clone(control), host);
-    // スタックポインタから予約の大きさを引いた値は、本当の`base`より、この関数の上にあるフレームの分だけ低いことが
-    // ある。その差は余白に収まる。上限を置くのはここの1回だけである (docs/spec/native.md の「安全点」)
-    let base = top.saturating_sub(options.stack);
-    ctx.set_stack_limit(base + STACK_HARD_MARGIN + LIMIT_HEADROOM_BYTES);
-    // SAFETY: 呼ぶ側の約束
-    unsafe { fill_data(&mut ctx, control, image.data.as_slice()) }?;
-    // SAFETY: 呼ぶ側の約束
-    let mut worker = unsafe { Worker::new(image) };
-    ctx.set_runtime((&raw mut worker).cast());
-    let raw = &raw mut ctx;
-    // SAFETY: 呼ぶ側の約束。`ctx`と`worker`への参照をエントリをまたいで持たない
-    let entered = unsafe {
-        enter(
-            raw,
-            entrances.main.thunk,
-            entrances.main.code,
-            entrances.argv,
-        )
-    };
-    ctx.set_runtime(std::ptr::null_mut());
-    debug_assert!(detached(&ctx), "the context is still entered");
-    match entered {
-        // SAFETY: 呼ぶ側の約束
-        Ok(()) => unsafe { finish(&mut ctx, &mut worker, entrances, options) },
-        Err(fatal) => {
-            let error = fatal_error(&mut ctx, &mut worker, fatal);
-            // 失敗したrunも出力を書き出す。出力と誤りの順を保つためである
-            let _ = ctx.flush();
-            Err(error)
+    /// 合わせた席で測った、呼ぶスレッドのスタックの`base`と`top`。分かれた席では測らないので`None`である。
+    caller: Option<(usize, usize)>,
+    merged: bool,
+    sched: Sched,
+    /// workerの数N。メインのworkerの止める語と方針の番号である。
+    n: u32,
+}
+
+impl<M: Mode> NativeWorkers<'_, M> {
+    /// `place`の止める語の番号。
+    fn index(&self, place: Place) -> u32 {
+        slot(place, self.n)
+    }
+
+    /// 呼ぶスレッドで動くworkerの場所。
+    fn calling(&self) -> Place {
+        if self.merged {
+            Place::Worker(0)
+        } else {
+            Place::Main
+        }
+    }
+
+    /// `place`のworkerのスタックの上限`real`。始めたスレッドは`top`から予約の大きさを引いて`base`とし、合わせた席の
+    /// 呼ぶスレッドは測った`base`を使う。始めたスレッドの`top`は、本当のスタックの上端よりこのフレームまでの分だけ低いことがある。
+    /// その差は余白に収まる (docs/spec/native.mdの「安全点」)。
+    fn limit(&self, place: Place) -> usize {
+        if place == self.calling() {
+            // 分かれた席のメインのworkerは測っていない。この上限では、どの安全点も冷たいコードへ分岐して止まる
+            self.caller.map_or(usize::MAX, |(base, _)| {
+                base + CALLER_HARD_MARGIN + LIMIT_HEADROOM_BYTES
+            })
+        } else {
+            let base = arch::stack_pointer().saturating_sub(self.options.stack);
+            base + STACK_HARD_MARGIN + LIMIT_HEADROOM_BYTES
         }
     }
 }
 
-/// 読み込み時の値を作り、最初のエントリの前にどのslotも書く (docs/spec/native.mdの「`Image`」)。ヒープの種類の値は
+impl<'r, M: Engine> Workers for NativeWorkers<'r, M> {
+    type Exec = NativeExec<'r, M>;
+    type Retired = Retired<M>;
+
+    fn policy(&self, place: Place) -> Standard {
+        Standard::of(self.sched, self.index(place))
+    }
+
+    fn stack(&self, _place: Place) -> Option<usize> {
+        Some(self.options.stack)
+    }
+
+    unsafe fn on_worker(
+        &self,
+        mut env: Env<'_, Standard>,
+        run: impl FnOnce(*mut NativeExec<'r, M>) -> Result<(), Halt>,
+    ) -> Retired<M> {
+        let place = env.place();
+        // 作ったときから`ManuallyDrop`に入れる。`NativeExec`を組むまでの巻き戻しも、ほかのworkerが動く間にヒープを
+        // 落とさない (docs/spec/runtime.mdの「panic」)
+        let mut ctx = ManuallyDrop::new(Ctx::<M>::for_worker(
+            Arc::clone(env.control()),
+            env.owners(),
+            env.host().clone(),
+            self.index(place) as usize,
+        ));
+        // 上限を置くのはここの1回だけである (docs/spec/native.mdの「安全点」)
+        ctx.set_stack_limit(self.limit(place));
+        if let Some(region) = &self.region {
+            // SAFETY: 塊を付けても、`Ctx`の持つ語は変わらない
+            unsafe { ctx.heap_mut() }.attach(Arc::clone(region));
+        }
+        let Some(core) = env.take_core() else {
+            return Retired {
+                place,
+                ran: Err(Halt::Stopped),
+                error: Some(internal("the worker's core is taken twice")),
+                ctx,
+                stats: RunStats::default(),
+            };
+        };
+        drop(env);
+        let worker = Worker::new(core, self.tables);
+        // worker 0のほかのヒープは、作ったときの仕事を数えない。VMがほかのworkerのヒープを数えるのと同じである
+        // (docs/spec/native.mdの「実行の始めと終わり」)
+        let base = match place {
+            Place::Worker(0) => RunStats::default(),
+            _ => M::stats(&ctx, &worker),
+        };
+        let exec = NativeExec::new(ctx, worker, self.entrances);
+        let (ran, ctx, mut worker) = exec.run(run);
+        // `Ctx`は`Retired`に入って呼ぶスレッドへ移るので、どのエントリの外にもない (docs/spec/object-model.mdの
+        // 「`unsafe` の核」のT18)。panicしたworkerの`Ctx`は読まない
+        debug_assert!(
+            ran == Err(Halt::Panicked) || detached(&ctx),
+            "the context is still entered"
+        );
+        // panicしたworkerの`Ctx`は読まない (docs/spec/native.mdの「実行の始めと終わり」)
+        let stats = match ran {
+            Err(Halt::Panicked) => RunStats::default(),
+            _ => since(M::stats(&ctx, &worker), &base),
+        };
+        let error = worker.error.take();
+        // 核はこのスレッドで落とす
+        drop(worker);
+        Retired {
+            place,
+            ran,
+            error,
+            ctx,
+            stats,
+        }
+    }
+}
+
+/// 終わったworkerが残すもの。`Ctx`は切り離してあり、`ManuallyDrop`の中にあるので、誰かが落とすまで生きる。
+pub(crate) struct Retired<M: Mode> {
+    place: Place,
+    ran: Result<(), Halt>,
+    error: Option<RuntimeError>,
+    ctx: ManuallyDrop<Ctx<M>>,
+    stats: RunStats,
+}
+
+/// `outcome`からrunの結果を決める (docs/spec/native.mdの「実行の始めと終わり」の表)。最初に記録した止まりが決め、
+/// 止めるビットの止まりでは、コードの中で同じ止まりに当たったworkerのうち番号のいちばん小さいものが場所を名指す。
+/// ヒープを読むか落とすかは、`Retired.ran`と`driver_kept`だけで決める。driverが保留を残せばどの`Ctx`も漏らし、
+/// そうでなければpanicしたworkerの`Ctx`を漏らして、ほかを落とす。
+///
+/// どの行でも`host`を1回だけ書き出し、それに`Ctx`もヒープも使わない。成功の行は取り込みの後、終わりの検査の前に
+/// 書き出し、その誤りがrunの誤りになる。ほかの行は結果を決めた後、`Ctx`を落とす前に書き出し、その誤りは捨てる。
+/// 呼ぶのは`sequence::run`が戻った後、つまりどのworkerのスレッドもjoinした後で、`Host`のメソッドの中ではない。
+fn settle<M: Engine>(
+    outcome: Outcome<Retired<M>>,
+    census: Census,
+    calling: Place,
+    n: u32,
+    host: &HostRef,
+) -> Result<Finished, RuntimeError> {
+    let Outcome {
+        stop,
+        exit,
+        counts,
+        retired,
+    } = outcome;
+    let kept = retired.iter().any(|r| r.driver_kept);
+    let mut retired: Vec<Retired<M>> = retired.into_iter().map(|r| r.retired).collect();
+    // `Outcome`は、止まりがなければどのworkerもきれいに終わったとは約束しない。成功の行は自分でそれを確かめる
+    let clean = !kept && retired.iter().all(|r| r.ran == Ok(()));
+    let success = stop.is_none() && clean;
+    let result = match stop {
+        None if clean => finish(&mut retired, census, calling, exit, counts, host),
+        None => Err(internal(
+            "a run ended with no stop but not every worker ended cleanly",
+        )),
+        Some(Stopped {
+            worker,
+            cause: Cause::Halt,
+        }) => {
+            let halted = retired.iter().position(|r| slot(r.place, n) == worker);
+            let stop = halted.and_then(|k| retired[k].error.as_ref().and_then(stop_bit));
+            let error = match stop {
+                Some(stop) => lowest(stop, &mut retired, n),
+                None => halted.and_then(|k| retired[k].error.take()),
+            };
+            match (error, exit) {
+                (Some(error), _) => Err(error),
+                (None, Some(code)) => Ok(finished(&retired, Some(code), counts)),
+                (None, None) => Err(internal("a worker halted without an error")),
+            }
+        }
+        Some(Stopped {
+            cause: Cause::Fault(f),
+            ..
+        }) => {
+            let error = fault(f);
+            Err(match stop_bit(&error) {
+                Some(stop) => lowest(stop, &mut retired, n).unwrap_or(error),
+                None => error,
+            })
+        }
+    };
+    if !success {
+        // runの誤りか終了コードが残るので、書き出しの誤りは捨てる
+        let _ = host.flush();
+    }
+    for r in retired {
+        if kept || r.ran == Err(Halt::Panicked) {
+            continue;
+        }
+        drop(ManuallyDrop::into_inner(r.ctx));
+    }
+    result
+}
+
+/// 止めるビットの止まり`stop`で、コードの中で止まったworkerのうち番号のいちばん小さいもの (メインのworkerは最後) の
+/// 誤り。止めるビットはどのworkerの語にも同時に立つので、どのループかworkerが先に記録するかはスケジュールで決まる。
+/// 番号で選べば、それによらない (docs/spec/native.mdの「実行の始めと終わり」)。読むのは`Retired.error`だけで、
+/// ヒープは読まない。
+fn lowest<M: Mode>(stop: Stop, retired: &mut [Retired<M>], n: u32) -> Option<RuntimeError> {
+    retired
+        .iter_mut()
+        .filter(|r| r.error.as_ref().and_then(stop_bit) == Some(stop))
+        .min_by_key(|r| slot(r.place, n))
+        .and_then(|r| r.error.take())
+}
+
+/// `error`が止めるビットの止まり (割り込み、終了の求め、確保量の上限) なら、その止まり。`extern`の中で当たったものも
+/// 同じ止まりである。
+fn stop_bit(error: &RuntimeError) -> Option<Stop> {
+    match error {
+        RuntimeError::Fault {
+            fault: RunFault::Stopped(stop) | RunFault::Extern(Fault::Stopped(stop)),
+            ..
+        } if matches!(
+            stop,
+            Stop::Interrupted | Stop::Terminated | Stop::MemoryLimit
+        ) =>
+        {
+            Some(*stop)
+        }
+        _ => None,
+    }
+}
+
+/// 読み込み時の値を作り、`sequence::run`の前にどのslotも書く (docs/spec/native.mdの「`Image`」)。ヒープの種類の値は
 /// `constants::build`で物体にしてその語を書き、エフェクトは番号そのものを、マスクは項目を`MaskItem`として書く。
+/// 物体を持つ凍結した塊を返し、どのworkerのヒープもコードを動かす前にそれを付ける。
 ///
 /// # Safety
 /// `data`の文字列は正しく、どのslotも`run`の求めるとおりの、ほかの誰も使わない書ける領域である。これはrunごとに、その
-/// runの最初のエントリの前に走る。1つの`Image`のrunは重ならない (`run`の約束) ので、書く間にslotを読むコードはない。
-/// コードはslotと定数を同期なしに読むので、ネイティブのどのworkerのヒープも、コードを動かす前にそのrunでここが作る塊を
-/// 付ける。
+/// runのどのworkerのスレッドも始まる前に走る。1つの`Image`のrunは重ならない (`run`の約束) ので、書く間にslotを読む
+/// コードはない。workerのスレッドを始めることが、書いたslotをそのスレッドに見せる。
 unsafe fn fill_data<M: Mode>(
-    ctx: &mut Ctx<M>,
     control: &Arc<Control>,
     data: &[DatumRow],
-) -> Result<(), RuntimeError> {
+) -> Result<Option<Arc<Frozen<M>>>, RuntimeError> {
     let raw = |row: &&DatumRow| matches!(row.kind, DATUM_EFFECT | DATUM_SIG | DATUM_MASK);
     let data_of = |row: &&DatumRow| match row.kind {
         // SAFETY: 呼ぶ側の約束
@@ -175,12 +385,8 @@ unsafe fn fill_data<M: Mode>(
     };
     let objects: Vec<&DatumRow> = data.iter().filter(|row| !raw(row)).collect();
     let datums = objects.iter().map(data_of).collect::<Result<Vec<_>, _>>()?;
-    let built = constants::build(control, &datums)
+    let built = constants::build::<M>(control, &datums)
         .map_err(|_| fault(RunFault::Internal("the constants cannot be frozen")))?;
-    if let Some(region) = built.region {
-        // SAFETY: 塊を付けても、`Ctx`の持つ語は変わらない
-        unsafe { ctx.heap_mut() }.attach(region);
-    }
     for (row, w) in objects.into_iter().zip(built.words) {
         // SAFETY: 呼ぶ側の約束
         unsafe { row.slot.cast::<Word>().write(w) };
@@ -189,90 +395,685 @@ unsafe fn fill_data<M: Mode>(
         // SAFETY: 呼ぶ側の約束。行の種類は`DATUM_EFFECT`、`DATUM_SIG`、`DATUM_MASK`のどれかである
         unsafe { constants::write_raw(row) };
     }
-    Ok(())
+    Ok(built.region)
 }
 
-/// エントリが戻ったrunの終わり。`exit`の中断か結果の始末、出力、終わりの確かめ、censusを、VMの`Finish`の順で行う
-/// (docs/spec/native.md の「実行の始めと終わり」)。
-///
-/// # Safety
-/// `entrances.argv[0]`はエントリの結果を持つ。
-unsafe fn finish<M: Engine>(
-    ctx: &mut Ctx<M>,
-    worker: &mut Worker,
-    entrances: &Entrances,
-    options: Options,
+/// `place`の止める語の番号。メインのworkerはworker 0..N-1の後のN番目である。
+fn slot(place: Place, n: u32) -> u32 {
+    match place {
+        Place::Worker(k) => k,
+        Place::Main => n,
+    }
+}
+
+/// 止まりのない (成功か`exit`で終わった) runの終わり。どのヒープでもほかのスレッドからの解放を取り込み、呼ぶスレッドの
+/// ヒープを最後にする。`host`を書き出し、終わりの確かめとcensusをすべてのヒープの上で1回行う
+/// (docs/spec/runtime.mdの「runの終わり」)。
+fn finish<M: Engine>(
+    retired: &mut [Retired<M>],
+    census: Census,
+    calling: Place,
+    exit: Option<i64>,
+    counts: Counts,
+    host: &HostRef,
 ) -> Result<Finished, RuntimeError> {
-    if ctx.yielding() != 0 {
-        let Some(code) = worker.exit else {
-            return Err(fault(RunFault::Internal(
-                "an abort reached the bottom of the task",
-            )));
-        };
-        // 途中のフレームは巻き戻しで片付けてある。エントリの結果は仮の値なので手放さない。中断の途中の`evv`には意味が
-        // ないので、空に戻す (docs/spec/vm.md の「extern の中断」)
-        // SAFETY: 中断の途中で、`Ctx`がevidenceの列を持つ
-        unsafe {
-            ctx.yield_finish()
-                .and_then(|_| ctx.evv_set(Word::UNIT))
-                .map_err(|e| fault(e.into()))?;
+    for r in retired.iter_mut().filter(|r| r.place != calling) {
+        r.ctx.reclaim();
+    }
+    for r in retired.iter_mut().filter(|r| r.place == calling) {
+        r.ctx.reclaim();
+    }
+    host.flush().map_err(|f| fault(f.into()))?;
+    for r in retired.iter_mut() {
+        if !r.ctx.check_finished() {
+            return Err(internal("the evidence list or a yield is left at the end"));
         }
-        // 先に書いた者がいても、その終了コードが勝つだけなので、結果は見ない (docs/spec/vm.md の「`Async` のタスク」)
-        ctx.heap().control().exit(code);
-    } else if entrances.result_rc {
-        // SAFETY: 呼ぶ側の約束。結果はrunが持つ参照である
-        unsafe {
-            let result = entrances.argv.cast::<Word>().read();
-            ctx.heap_mut().decref(result).map_err(|e| fault(e.into()))?;
+        if r.ctx.take_fault().is_some() {
+            return Err(internal("a fault is left parked at the end"));
         }
     }
-    ctx.flush().map_err(|f| fault(f.into()))?;
-    if !ctx.check_finished() {
-        return Err(fault(RunFault::Internal(
-            "the evidence list or a yield is left at the end",
-        )));
-    }
-    let parked = ctx.take_fault();
-    debug_assert_eq!(
-        worker.panic.is_some(),
-        parked == Some(eml_rt::Fault::Engine),
-        "a parked panic and its marker go together"
-    );
-    if parked.is_some() {
-        return Err(fault(RunFault::Internal(
-            "a fault is left parked at the end",
-        )));
-    }
-    M::end(ctx, options.census)?;
-    Ok(Finished {
-        stats: M::stats(ctx, worker),
-        exit: ctx.heap().control().exit_code(),
-        preemptions: 0,
-        workers: 0,
-        placed: 0,
-        placed_tasks: 0,
-        pinned_tasks: 0,
-        placed_jobs: 0,
-        holds_raised: 0,
-        holds_lowered: 0,
-        claims: 0,
-        join_waits: 0,
-        reorders: 0,
-    })
+    let mut ctxs: Vec<&mut Ctx<M>> = retired.iter_mut().map(|r| &mut *r.ctx).collect();
+    M::end(&mut ctxs, census)?;
+    Ok(finished(retired, exit, counts))
 }
 
-/// `eml_fatal`で切ったrunの誤り。符号が決める場所から読む (docs/spec/native.md の「`eml_fatal`」)。
-fn fatal_error<M: Mode>(ctx: &mut Ctx<M>, worker: &mut Worker, fatal: Fatal) -> RuntimeError {
-    match fatal.code {
-        FATAL_RECORDED => worker
-            .error
-            .take()
-            .unwrap_or_else(|| fault(RunFault::Internal("a recorded error is missing"))),
-        FATAL_FAULT => match ctx.take_fault() {
-            Some(f) => fault(RunFault::Extern(f)),
-            None => fault(RunFault::Internal("a fatal fault is not parked")),
-        },
-        FATAL_PANICKED => fault(RunFault::Internal("a runtime entry panicked")),
-        _ => fault(RunFault::Internal("a fatal code is unknown")),
+/// workerの数を足した`Finished`。VMだけが数える欄は0である。
+fn finished<M: Mode>(retired: &[Retired<M>], exit: Option<i64>, counts: Counts) -> Finished {
+    let mut stats = RunStats::default();
+    for r in retired {
+        add(&mut stats, &r.stats);
+    }
+    Finished {
+        stats,
+        exit,
+        preemptions: 0,
+        workers: counts.workers as usize,
+        placed: 0,
+        placed_tasks: counts.placed_tasks,
+        pinned_tasks: counts.pinned_tasks,
+        placed_jobs: 0,
+        holds_raised: counts.holds_raised,
+        holds_lowered: counts.holds_lowered,
+        claims: counts.claims,
+        join_waits: counts.join_waits,
+        reorders: counts.reorders,
+    }
+}
+
+/// `other`の数を`stats`に足す。回数は足し、最大は大きい方を取る。
+fn add(stats: &mut RunStats, other: &RunStats) {
+    fold(stats, other, |a, b| a + b, u64::max);
+}
+
+/// `base`からの`now`の仕事。回数は引き、最大はそのまま残す。
+fn since(mut now: RunStats, base: &RunStats) -> RunStats {
+    fold(&mut now, base, |a, b| a - b, |a, _| a);
+    now
+}
+
+/// `stats`の各欄を、回数は`count`で、最大は`peak`で`other`と合わせる。
+fn fold(
+    stats: &mut RunStats,
+    other: &RunStats,
+    count: impl Fn(u64, u64) -> u64,
+    peak: impl Fn(u64, u64) -> u64,
+) {
+    let RunStats {
+        evidence_steps,
+        yields,
+        yield_frames,
+        unwound_frames,
+        string_bytes_copied,
+        rc_increments,
+        rc_decrements,
+        boxes,
+        unboxes,
+        allocations,
+        reuses,
+        peak_objects,
+        peak_stack,
+        tasks,
+        parks,
+        dropped_failures,
+        cancels,
+        timers,
+        shared_objects,
+        channel_ops,
+        channel_waits,
+        channels_swept,
+        completions,
+    } = *other;
+    let c = |field: &mut u64, value: u64| *field = count(*field, value);
+    c(&mut stats.evidence_steps, evidence_steps);
+    c(&mut stats.yields, yields);
+    c(&mut stats.yield_frames, yield_frames);
+    c(&mut stats.unwound_frames, unwound_frames);
+    c(&mut stats.string_bytes_copied, string_bytes_copied);
+    c(&mut stats.rc_increments, rc_increments);
+    c(&mut stats.rc_decrements, rc_decrements);
+    c(&mut stats.boxes, boxes);
+    c(&mut stats.unboxes, unboxes);
+    c(&mut stats.allocations, allocations);
+    c(&mut stats.reuses, reuses);
+    c(&mut stats.tasks, tasks);
+    c(&mut stats.parks, parks);
+    c(&mut stats.dropped_failures, dropped_failures);
+    c(&mut stats.cancels, cancels);
+    c(&mut stats.timers, timers);
+    c(&mut stats.shared_objects, shared_objects);
+    c(&mut stats.channel_ops, channel_ops);
+    c(&mut stats.channel_waits, channel_waits);
+    c(&mut stats.channels_swept, channels_swept);
+    c(&mut stats.completions, completions);
+    stats.peak_objects = peak(stats.peak_objects, peak_objects);
+    stats.peak_stack = peak(stats.peak_stack, peak_stack);
+}
+
+/// `settle`の中でだけ起こる、表の行と、ほかのworkerのヒープの漏れ (docs/spec/native.mdの「実行の始めと終わり」)。
+/// `Outcome`をテストが組むので、どのスレッドも始めない。
+#[cfg(test)]
+mod end {
+    use std::io;
+    use std::mem::ManuallyDrop;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    use eml_rt::{
+        Buffering, Checked, Control, Ctx, Fast, Fault, Host, HostRef, Limits, Opened, Owners,
+        StdHost, Stop, Stream,
+    };
+    use eml_sched::config::{Finished, RunStats};
+    use eml_sched::error::{RunFault, RuntimeError};
+    use eml_sched::exec::{Halt, Place};
+    use eml_sched::run::{Cause, Stopped};
+    use eml_sched::sequence::{Counts, Outcome, Retiree};
+
+    use super::{Retired, fault, settle};
+    use crate::image::Census;
+    use crate::mode::Engine;
+
+    fn host() -> HostRef {
+        HostRef::new(Arc::new(StdHost::new(
+            Box::new(io::sink()),
+            Box::new(io::sink()),
+            std::path::PathBuf::new(),
+            Buffering::Block,
+        )))
+    }
+
+    /// `n`個のworkerのrunの、worker 0..N-1とメインのworkerの`Ctx`を、1つの所有者の表の上に作る。
+    fn ctxs<M: Engine>(n: usize, host: &HostRef) -> Vec<Ctx<M>> {
+        let control = Arc::new(Control::new(Limits {
+            workers: n,
+            ..Limits::default()
+        }));
+        let owners = Owners::new();
+        (0..=n)
+            .map(|k| Ctx::<M>::for_worker(Arc::clone(&control), &owners, host.clone(), k))
+            .collect()
+    }
+
+    /// worker 0とメインのworkerの2つの`Ctx`。
+    fn two<M: Engine>() -> [Ctx<M>; 2] {
+        two_on(&host())
+    }
+
+    fn two_on<M: Engine>(host: &HostRef) -> [Ctx<M>; 2] {
+        let [zero, main] = <[Ctx<M>; 2]>::try_from(ctxs(1, host)).ok().unwrap();
+        [zero, main]
+    }
+
+    fn retired<M: Engine>(place: Place, ran: Result<(), Halt>, ctx: Ctx<M>) -> Retiree<Retired<M>> {
+        Retiree {
+            place,
+            retired: Retired {
+                place,
+                ran,
+                error: None,
+                ctx: ManuallyDrop::new(ctx),
+                stats: RunStats::default(),
+            },
+            driver_kept: false,
+        }
+    }
+
+    /// worker 0と、分かれた席のメインのworkerのrun。
+    fn outcome<M: Engine>(stop: Option<Stopped>, ctxs: [Ctx<M>; 2]) -> Outcome<Retired<M>> {
+        let [zero, main] = ctxs;
+        Outcome {
+            stop,
+            exit: None,
+            counts: Counts::default(),
+            retired: vec![
+                retired(Place::Worker(0), Ok(()), zero),
+                retired(Place::Main, Ok(()), main),
+            ],
+        }
+    }
+
+    /// メインのworkerのヒープに、数える物体を1つ残す。
+    fn leak_in_the_peer<M: Engine>(mut ctxs: [Ctx<M>; 2]) -> [Ctx<M>; 2] {
+        // SAFETY: 作った物体の参照は捨て、ヒープとともに落とす
+        let _ = unsafe { ctxs[1].heap_mut().alloc_data(0, 0, 0, false) };
+        ctxs
+    }
+
+    /// 分かれた席の1つのworkerのrunを、`host`の上で終える。
+    fn settled<M: Engine>(
+        outcome: Outcome<Retired<M>>,
+        host: &HostRef,
+    ) -> Result<Finished, RuntimeError> {
+        settle(outcome, Census::Check, Place::Main, 1, host)
+    }
+
+    /// 関数`function`で`stop`により止まったworkerの誤り。
+    fn stopped_in(function: &str, fault: RunFault) -> RuntimeError {
+        RuntimeError::Fault {
+            fault,
+            function: function.to_string(),
+            at: None,
+        }
+    }
+
+    /// 終わりの検査はrunのすべてのヒープを見るので、呼ぶスレッドでないworkerのヒープの漏れも報告する。
+    #[test]
+    fn a_leak_in_a_peers_heap_is_reported() {
+        let leak = || Err(RuntimeError::Leak(vec![("Data".to_string(), 1)]));
+        let fast = settled(outcome(None, leak_in_the_peer(two::<Fast>())), &host());
+        assert_eq!(fast, leak());
+        let checked = settled(outcome(None, leak_in_the_peer(two::<Checked>())), &host());
+        assert_eq!(checked, leak());
+        assert!(settled(outcome(None, two::<Fast>()), &host()).is_ok());
+    }
+
+    /// 誤りを持たずに止まったworkerと、終了コードのないrunは内部の誤りである。
+    #[test]
+    fn a_halt_without_an_error_is_internal() {
+        let stop = Stopped {
+            worker: 0,
+            cause: Cause::Halt,
+        };
+        assert_eq!(
+            settled(outcome(Some(stop), two::<Fast>()), &host()),
+            Err(fault(RunFault::Internal(
+                "a worker halted without an error"
+            )))
+        );
+    }
+
+    /// 2つのworkerとメインのworkerのrun。Outcomeには、workerの番号の順でない並びで入れる。
+    fn three(stop: Stopped, errors: [Option<RuntimeError>; 2]) -> Outcome<Retired<Fast>> {
+        let [zero, one, main] = <[Ctx<Fast>; 3]>::try_from(ctxs(2, &host())).ok().unwrap();
+        let [e0, e1] = errors;
+        let halted = |place, ctx, error: Option<RuntimeError>| {
+            let mut r = retired(place, Err(Halt::Stopped), ctx);
+            r.retired.error = error;
+            r
+        };
+        Outcome {
+            stop: Some(stop),
+            exit: None,
+            counts: Counts::default(),
+            retired: vec![
+                halted(Place::Worker(1), one, e1),
+                halted(Place::Worker(0), zero, e0),
+                retired(Place::Main, Ok(()), main),
+            ],
+        }
+    }
+
+    /// 2つのworkerとメインのworkerのrunを、捨てるhostの上で終える。
+    fn settled_three(outcome: Outcome<Retired<Fast>>) -> Result<Finished, RuntimeError> {
+        settle(outcome, Census::Check, Place::Main, 2, &host())
+    }
+
+    /// メインのworkerのループが割り込みを先に記録しても、コードの中で同じ止まりに当たったworkerのうち、番号のいちばん
+    /// 小さいものの誤りが場所を名指す (docs/spec/native.mdの「実行の始めと終わり」)。
+    #[test]
+    fn a_stop_bit_stop_names_the_lowest_worker_in_code() {
+        let interrupted = || RunFault::Stopped(Stop::Interrupted);
+        let stop = || Stopped {
+            worker: 2,
+            cause: Cause::Fault(interrupted()),
+        };
+        let errors = [
+            Some(stopped_in("f", interrupted())),
+            Some(stopped_in("g", interrupted())),
+        ];
+        assert_eq!(
+            settled_three(three(stop(), errors)),
+            Err(stopped_in("f", interrupted()))
+        );
+        // どのworkerもコードの中で同じ止まりに当たっていなければ、`<native code>`を名指す
+        let errors = [Some(stopped_in("f", RunFault::Stopped(Stop::Ended))), None];
+        assert_eq!(
+            settled_three(three(stop(), errors)),
+            Err(fault(interrupted()))
+        );
+        // 割り込みと終了の求めが一緒に立っても、ほかのビットで止まったworkerは、番号が小さくても名指さない
+        let terminated = || RunFault::Stopped(Stop::Terminated);
+        let errors = [
+            Some(stopped_in("f", terminated())),
+            Some(stopped_in("g", interrupted())),
+        ];
+        assert_eq!(
+            settled_three(three(stop(), errors)),
+            Err(stopped_in("g", interrupted()))
+        );
+        let first = Stopped {
+            worker: 2,
+            cause: Cause::Fault(terminated()),
+        };
+        let errors = [Some(stopped_in("f", interrupted())), None];
+        assert_eq!(
+            settled_three(three(first, errors)),
+            Err(fault(terminated()))
+        );
+        // 確保量の上限も同じである
+        let memory = || RunFault::Stopped(Stop::MemoryLimit);
+        let first = Stopped {
+            worker: 2,
+            cause: Cause::Fault(memory()),
+        };
+        let in_extern = || RunFault::Extern(Fault::Stopped(Stop::MemoryLimit));
+        let errors = [
+            Some(stopped_in("f", interrupted())),
+            Some(stopped_in("g", in_extern())),
+        ];
+        assert_eq!(
+            settled_three(three(first, errors)),
+            Err(stopped_in("g", in_extern()))
+        );
+    }
+
+    /// 最初の記録が、止めるビットで止まったworkerの`Halt`でも同じである。`extern`の中で当たった止まりも同じ止まりと
+    /// 数える。
+    #[test]
+    fn a_halt_on_a_stop_bit_names_the_lowest_worker_in_code() {
+        let stop = || Stopped {
+            worker: 1,
+            cause: Cause::Halt,
+        };
+        let in_extern = || RunFault::Extern(Fault::Stopped(Stop::Terminated));
+        let errors = [
+            Some(stopped_in("f", in_extern())),
+            Some(stopped_in("g", RunFault::Stopped(Stop::Terminated))),
+        ];
+        assert_eq!(
+            settled_three(three(stop(), errors)),
+            Err(stopped_in("f", in_extern()))
+        );
+        // 止めたworkerがいちばん小さい番号なら、その誤りのままである
+        let zero = Stopped {
+            worker: 0,
+            cause: Cause::Halt,
+        };
+        let errors = [
+            Some(stopped_in("f", in_extern())),
+            Some(stopped_in("g", RunFault::Stopped(Stop::Terminated))),
+        ];
+        assert_eq!(
+            settled_three(three(zero, errors)),
+            Err(stopped_in("f", in_extern()))
+        );
+        // ほかのビットで止まったworkerは、番号が小さくても名指さない
+        let errors = [
+            Some(stopped_in("f", RunFault::Stopped(Stop::Interrupted))),
+            Some(stopped_in("g", RunFault::Stopped(Stop::Terminated))),
+        ];
+        assert_eq!(
+            settled_three(three(stop(), errors)),
+            Err(stopped_in("g", RunFault::Stopped(Stop::Terminated)))
+        );
+        // 止めるビットの止まりでなければ、止めたworkerの誤りのままである
+        let depth = || RunFault::Stopped(Stop::DepthLimit);
+        let errors = [
+            Some(stopped_in("f", depth())),
+            Some(stopped_in("g", depth())),
+        ];
+        assert_eq!(
+            settled_three(three(stop(), errors)),
+            Err(stopped_in("g", depth()))
+        );
+    }
+
+    /// 書いたバイトを共有の列に足す`Write`。
+    struct Shared(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for Shared {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            // 失敗したテストの巻き戻しがhostを落として書き出すときも、もう1度panicしない
+            let mut out = self
+                .0
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            out.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// ループが記録した止まりで終わるrunでも、hostがまとめて持つ出力を、誤りを返す前に書き出す。
+    #[test]
+    fn a_fault_row_writes_the_output_before_its_error() {
+        let out = Arc::new(Mutex::new(Vec::new()));
+        let std_host = Arc::new(StdHost::new(
+            Box::new(Shared(Arc::clone(&out))),
+            Box::new(io::sink()),
+            std::path::PathBuf::new(),
+            Buffering::Block,
+        ));
+        let host = HostRef::new(Arc::clone(&std_host) as Arc<dyn Host>);
+        let ctxs = two_on::<Fast>(&host);
+        std_host.write(Stream::Out, b"out\n").unwrap();
+        assert!(out.lock().unwrap().is_empty());
+        let interrupted = || RunFault::Stopped(Stop::Interrupted);
+        let stop = Stopped {
+            worker: 1,
+            cause: Cause::Fault(interrupted()),
+        };
+        assert_eq!(
+            settled(outcome(Some(stop), ctxs), &host),
+            Err(fault(interrupted()))
+        );
+        assert_eq!(out.lock().unwrap().as_slice(), b"out\n");
+    }
+
+    /// 書いたものを`flush`まで持ち、`flush`の回数を数えるhost。`fails`なら、`flush`は何も書かずに誤りを返す。
+    #[derive(Default)]
+    struct Counting {
+        held: Mutex<Vec<u8>>,
+        written: Mutex<Vec<u8>>,
+        flushes: AtomicUsize,
+        fails: bool,
+    }
+
+    impl Counting {
+        fn failing() -> Arc<Counting> {
+            Arc::new(Counting {
+                fails: true,
+                ..Counting::default()
+            })
+        }
+
+        fn host(self: &Arc<Self>) -> HostRef {
+            HostRef::new(Arc::clone(self) as Arc<dyn Host>)
+        }
+
+        fn flushes(&self) -> usize {
+            self.flushes.load(Ordering::Relaxed)
+        }
+
+        fn written(&self) -> Vec<u8> {
+            self.written.lock().unwrap().clone()
+        }
+    }
+
+    impl Host for Counting {
+        fn write_line(&self, stream: Stream, line: &str) -> io::Result<()> {
+            self.write(stream, format!("{line}\n").as_bytes())
+        }
+
+        fn write(&self, _stream: Stream, bytes: &[u8]) -> io::Result<()> {
+            self.held.lock().unwrap().extend_from_slice(bytes);
+            Ok(())
+        }
+
+        fn flush(&self) -> io::Result<()> {
+            self.flushes.fetch_add(1, Ordering::Relaxed);
+            if self.fails {
+                return Err(io::Error::other("the output is full"));
+            }
+            let held = std::mem::take(&mut *self.held.lock().unwrap());
+            self.written.lock().unwrap().extend_from_slice(&held);
+            Ok(())
+        }
+
+        fn open(&self, _path: &str) -> io::Result<Opened> {
+            Err(io::ErrorKind::Unsupported.into())
+        }
+    }
+
+    /// 成功の行は、終わりの検査の前にhostを1回だけ書き出す。検査が漏れを報告するときも、出力は書かれる。
+    #[test]
+    fn the_success_row_flushes_the_host_once() {
+        let counting = Arc::new(Counting::default());
+        counting.write(Stream::Out, b"out\n").unwrap();
+        let finished = settled(
+            outcome(None, two_on::<Fast>(&counting.host())),
+            &counting.host(),
+        );
+        assert!(finished.is_ok());
+        assert_eq!(
+            (counting.flushes(), counting.written()),
+            (1, b"out\n".to_vec())
+        );
+        let counting = Arc::new(Counting::default());
+        counting.write(Stream::Out, b"out\n").unwrap();
+        let ctxs = leak_in_the_peer(two_on::<Fast>(&counting.host()));
+        assert_eq!(
+            settled(outcome(None, ctxs), &counting.host()),
+            Err(RuntimeError::Leak(vec![("Data".to_string(), 1)]))
+        );
+        assert_eq!(
+            (counting.flushes(), counting.written()),
+            (1, b"out\n".to_vec())
+        );
+    }
+
+    /// 書き出しの誤りがrunの誤りになるのは、成功の行だけである。ほかの行では、run自身の誤りか終了コードが残る。
+    #[test]
+    fn a_flush_error_is_the_runs_only_on_the_success_row() {
+        let failing = Counting::failing();
+        let on = || two_on::<Fast>(&failing.host());
+        assert_eq!(
+            settled(outcome(None, on()), &failing.host()),
+            Err(fault(Fault::Output("the output is full".into()).into()))
+        );
+        let interrupted = || RunFault::Stopped(Stop::Interrupted);
+        let stop = Stopped {
+            worker: 1,
+            cause: Cause::Fault(interrupted()),
+        };
+        assert_eq!(
+            settled(outcome(Some(stop), on()), &failing.host()),
+            Err(fault(interrupted()))
+        );
+        let halt = || Stopped {
+            worker: 0,
+            cause: Cause::Halt,
+        };
+        let depth = || stopped_in("f", RunFault::Stopped(Stop::DepthLimit));
+        let mut halted = outcome(Some(halt()), on());
+        halted.retired[0].retired.ran = Err(Halt::Stopped);
+        halted.retired[0].retired.error = Some(depth());
+        assert_eq!(settled(halted, &failing.host()), Err(depth()));
+        let mut exited = outcome(Some(halt()), on());
+        exited.retired[0].retired.ran = Err(Halt::Stopped);
+        exited.exit = Some(3);
+        assert_eq!(
+            settled(exited, &failing.host()).map(|finished| finished.exit),
+            Ok(Some(3))
+        );
+        assert_eq!(failing.flushes(), 4);
+    }
+
+    /// 漏らすヒープを持つテスト。LeakSanitizerを持つジョブは`fatal::`を飛ばす。
+    mod fatal {
+        use super::*;
+
+        /// 破棄処理で数を1つ増やす`Foreign`の値。
+        struct Counted(Arc<AtomicUsize>);
+
+        impl Drop for Counted {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        /// `Foreign`の物体を1つ持たせる。
+        fn leave_a_foreign(ctx: &mut Ctx<Fast>, drops: &Arc<AtomicUsize>) {
+            // SAFETY: 物体の参照は捨て、ヒープとともに残す
+            let _ = unsafe {
+                ctx.heap_mut()
+                    .alloc_foreign(Counted(Arc::clone(drops)), false)
+            };
+        }
+
+        /// driverを残したworkerがあるrunを、`counting`の上で組む。止まりは`stop`で、どのヒープにも`Foreign`の物体を
+        /// 1つ残す。
+        fn kept(
+            stop: Option<Stopped>,
+            counting: &Arc<Counting>,
+            drops: &Arc<AtomicUsize>,
+        ) -> Outcome<Retired<Fast>> {
+            let mut ctxs = two_on::<Fast>(&counting.host());
+            for ctx in &mut ctxs {
+                leave_a_foreign(ctx, drops);
+            }
+            let mut outcome = outcome(stop, ctxs);
+            outcome.retired[1].driver_kept = true;
+            outcome
+        }
+
+        fn driver_kept() -> RunFault {
+            RunFault::Driver("the driver kept pending ops after quiesce".to_string())
+        }
+
+        /// どれかのworkerがdriverを残したrunは、止まりのとおりに終わり、どのヒープも落とさない。
+        #[test]
+        fn a_kept_driver_leaks_every_heap() {
+            let drops = Arc::new(AtomicUsize::new(0));
+            let mut ctxs = two::<Fast>();
+            for ctx in &mut ctxs {
+                leave_a_foreign(ctx, &drops);
+            }
+            let stop = Stopped {
+                worker: 0,
+                cause: Cause::Fault(driver_kept()),
+            };
+            let mut outcome = outcome(Some(stop), ctxs);
+            outcome.retired[0].driver_kept = true;
+            assert_eq!(settled(outcome, &host()), Err(fault(driver_kept())));
+            assert_eq!(drops.load(Ordering::Relaxed), 0);
+        }
+
+        /// driverを残したworkerがあるrunは、止まりのとおりに終わってどのヒープも漏らすが、hostがまとめて持つ出力は
+        /// 1回の書き出しで書く。
+        #[test]
+        fn a_kept_driver_with_a_stop_writes_the_output() {
+            let (counting, drops) = (Arc::new(Counting::default()), Arc::new(AtomicUsize::new(0)));
+            counting.write(Stream::Out, b"out\n").unwrap();
+            let stop = Stopped {
+                worker: 0,
+                cause: Cause::Fault(driver_kept()),
+            };
+            let outcome = kept(Some(stop), &counting, &drops);
+            assert_eq!(
+                settled(outcome, &counting.host()),
+                Err(fault(driver_kept()))
+            );
+            assert_eq!(
+                (counting.flushes(), counting.written()),
+                (1, b"out\n".to_vec())
+            );
+            assert_eq!(drops.load(Ordering::Relaxed), 0);
+        }
+
+        const UNCLEAN: &str = "a run ended with no stop but not every worker ended cleanly";
+
+        /// 止まりがなくても、driverを残したworkerがあれば、runは内部の誤りで終わり、どのヒープも確かめず、落とさない。
+        /// hostは1回だけ書き出す。
+        #[test]
+        fn no_stop_with_a_kept_driver_reads_no_heap() {
+            let (counting, drops) = (Arc::new(Counting::default()), Arc::new(AtomicUsize::new(0)));
+            let outcome = kept(None, &counting, &drops);
+            assert_eq!(
+                settled(outcome, &counting.host()),
+                Err(fault(RunFault::Internal(UNCLEAN)))
+            );
+            assert_eq!(counting.flushes(), 1);
+            assert_eq!(drops.load(Ordering::Relaxed), 0);
+        }
+
+        /// 止まりがなくても、エントリがpanicしたworkerがあれば、runは内部の誤りで終わり、どのヒープも確かめない。
+        /// panicしたworkerのヒープは落とさない。hostは1回だけ書き出す。
+        #[test]
+        fn no_stop_with_a_panicked_worker_reads_no_heap() {
+            let (counting, drops) = (Arc::new(Counting::default()), Arc::new(AtomicUsize::new(0)));
+            let mut ctxs = two_on::<Fast>(&counting.host());
+            leave_a_foreign(&mut ctxs[0], &drops);
+            let mut outcome = outcome(None, ctxs);
+            outcome.retired[0].retired.ran = Err(Halt::Panicked);
+            assert_eq!(
+                settled(outcome, &counting.host()),
+                Err(fault(RunFault::Internal(UNCLEAN)))
+            );
+            assert_eq!(counting.flushes(), 1);
+            assert_eq!(drops.load(Ordering::Relaxed), 0);
+        }
     }
 }

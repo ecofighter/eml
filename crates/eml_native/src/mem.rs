@@ -7,6 +7,8 @@ use cranelift_codegen::ir::{
 };
 use cranelift_frontend::FunctionBuilder;
 use eml_lir::Shape;
+// `NativeMachine::with_driver`の公開のシグネチャの型。`eml_rt`を名指すのはこのmoduleだけである
+pub use eml_rt::IoDriver;
 use eml_rt::rc::{DECREF_FAST_BIAS, DECREF_FAST_SPAN, DUP_FAST_BIAS, DUP_FAST_SPAN};
 use eml_rt::{
     CTX_FAULT, CTX_STACK_LIMIT, CTX_STOP, CTX_YIELD_ABORT, CTX_YIELD_TARGET, Kind, Meta, Word,

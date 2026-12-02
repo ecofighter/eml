@@ -16,11 +16,12 @@ use eml_nrt::image::{
     PapRow, SiteRow, Slice, Str,
 };
 use eml_nrt::mode::{Checked, Engine, Fast};
-use eml_nrt::{Finished, HostRef, Kind, RunConfig, RunFault, RuntimeError, Thunk};
+use eml_nrt::{Finished, HostRef, Kind, RunConfig, RunFault, RuntimeError, Seat, Thunk};
 
 use crate::abi::{EntrySig, SigWords, jit_builder};
 use crate::lower::consts::Datum;
 use crate::lower::{self, names};
+use crate::mem::IoDriver;
 use crate::thunk::define_thunk;
 
 /// マシンが定義した関数かthunkと、そのコードの範囲`[address, address + size)`。
@@ -253,13 +254,39 @@ pub struct NativeMachine {
     thunks: HashMap<(Vec<Kind>, Vec<Kind>), Thunk>,
     clif: HashMap<String, String>,
     symbols: Vec<Symbol>,
+    /// `with_driver`が渡したworker 0のdriver。次のrunが持っていく。
+    driver: Option<Box<dyn IoDriver>>,
 }
 
 impl NativeMachine {
+    /// 分かれた席でrunするマシン。呼ぶスレッドはメインのworkerで、worker 0は`Options.stack`のスレッドで動く
+    /// (docs/spec/native.mdの「実行の始めと終わり」)。
     pub fn new(config: &RunConfig, host: HostRef) -> NativeMachine {
+        NativeMachine::make(config, host, None)
+    }
+
+    /// 次のrunでworker 0のdriverを`driver`にするマシン。そのrunは合わせた席でworkerを1つ持ち、呼ぶスレッドがworker 0で
+    /// ある。呼ぶスレッドのスタックは、`base`と`top`の間に4 MiBより多く持たなければならず、そうでなければrunは何も
+    /// 動かさずに誤りで終わる (docs/spec/native.mdの「実行の始めと終わり」)。driverを持っていったrunの後のrunは、そのrunが
+    /// 断られたとき (呼ぶスレッドが小さすぎるか、workerが2つ以上のとき) も、設定の時計で、分かれた席で流れる。
+    ///
+    /// # Safety
+    ///
+    /// `driver`はR-3の全体を守る。自分がしたことだけを報告し、貸されたbufferにはその操作の間だけ触れる
+    /// (docs/spec/lir.mdの「エンジンの約束」)。
+    pub unsafe fn with_driver(
+        config: &RunConfig,
+        host: HostRef,
+        driver: Box<dyn IoDriver>,
+    ) -> NativeMachine {
+        NativeMachine::make(config, host, Some(driver))
+    }
+
+    fn make(config: &RunConfig, host: HostRef, driver: Option<Box<dyn IoDriver>>) -> NativeMachine {
         NativeMachine {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             config: config.clone(),
+            driver,
             host,
             keep_clif: false,
             asked: false,
@@ -462,7 +489,8 @@ impl NativeMachine {
     /// 下ろす (`Control::clear`)。
     pub fn run(&mut self, loaded: Loaded, options: Options) -> Result<Finished, RuntimeError> {
         let (thunk, code, results, counted) = self.prepare(loaded)?;
-        let mut argv = vec![0u64; results];
+        // `eml_nrt::run::run`は、結果のない入口でも`argv`に1語を求める
+        let mut argv = vec![0u64; results.max(1)];
         self.enter(thunk, code, &mut argv, counted, options)
     }
 
@@ -526,7 +554,7 @@ impl NativeMachine {
             function.rets.clone(),
             function.counted,
         );
-        let mut argv = vec![0u64; params.len().max(rets.len())];
+        let mut argv = vec![0u64; params.len().max(rets.len()).max(1)];
         for (slot, arg) in argv.iter_mut().zip(args) {
             *slot = match *arg {
                 Arg::I64(n) => n as u64,
@@ -654,13 +682,20 @@ impl NativeMachine {
     }
 
     fn enter(
-        &self,
+        &mut self,
         thunk: Thunk,
         code: *const u8,
         argv: &mut [u64],
         result_rc: bool,
         options: Options,
     ) -> Result<Finished, RuntimeError> {
+        let driver = self.driver.take();
+        // 席を決めるただ1つの所。runごとに、そのrunが持っていくdriverで決め、渡された設定の席は使わない。`RunConfig`の
+        // 既定は合わせた席なので、driverのないrunも毎回分かれた席に置く (docs/spec/native.mdの「実行の始めと終わり」)
+        self.config.seat = match driver {
+            Some(_) => Seat::Merged,
+            None => Seat::Separate,
+        };
         let tables = self.tables.as_ref().expect("a program is loaded");
         let entrances = Entrances {
             main: Door { thunk, code },
@@ -674,7 +709,7 @@ impl NativeMachine {
         // 種類の並びのthunkである。その関数は`load`に渡した`Trusted`のプログラムからコンパイルしたもので、その前提は
         // `Trusted`を作った側が約束する (`Trusted::new`はverifierを通したうえでP1、`Trusted::unverified`はP6。
         // docs/spec/lir.mdの「エンジンの約束」)。`run`は入口を空の`evv`で動かし、`call`は呼び手がR-5で、空の`evv`と
-        // 渡した引数で関数が前提を満たすことを約束する。`argv`はその関数の引数と結果ごとにslotを持ち、引数を入れてある
+        // 渡した引数で関数が前提を満たすことを約束する。`argv`はその関数の引数と結果ごとにslotを持ち、少なくとも1語で、引数を入れてある
         unsafe {
             if self.checked() {
                 run_in::<Checked>(
@@ -683,6 +718,7 @@ impl NativeMachine {
                     &self.config,
                     self.host.clone(),
                     options,
+                    driver,
                 )
             } else {
                 run_in::<Fast>(
@@ -691,6 +727,7 @@ impl NativeMachine {
                     &self.config,
                     self.host.clone(),
                     options,
+                    driver,
                 )
             }
         }
@@ -723,9 +760,10 @@ unsafe fn run_in<M: Engine>(
     config: &RunConfig,
     host: HostRef,
     options: Options,
+    driver: Option<Box<dyn IoDriver>>,
 ) -> Result<Finished, RuntimeError> {
     // SAFETY: 呼ぶ側の約束
-    unsafe { eml_nrt::run::run::<M>(image, entrances, config, host, options) }
+    unsafe { eml_nrt::run::run::<M>(image, entrances, config, host, options, driver) }
 }
 
 /// `builder`に、モード`M`のどのエントリのアドレスも渡す。`M`は、マシンの下ろし方とrunのモードである。

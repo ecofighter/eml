@@ -723,7 +723,7 @@ mod tests {
     }
 
     /// `rows`を`entries`に持つimageのworkerを`ctx.runtime`の後ろに置いて`f`を呼ぶ (`with_paps`と同じ約束)。
-    fn with_entries<M: eml_rt::Mode, R>(
+    fn with_entries<M: eml_rt::Mode, R: Send>(
         ctx: *mut Ctx<M>,
         rows: &[crate::image::CodeRow],
         f: impl FnOnce() -> R,
@@ -734,13 +734,16 @@ mod tests {
             ..image_with(&[])
         };
         // SAFETY: `image`の表は`rows`と空の表で、workerより長く生きる
-        let mut worker = unsafe { crate::worker::Worker::new(&image) };
-        // SAFETY: テストは生きている`Ctx`を渡す
-        unsafe { (*ctx).set_runtime((&raw mut worker).cast()) };
-        let r = f();
-        // SAFETY: 上と同じ
-        unsafe { (*ctx).set_runtime(std::ptr::null_mut()) };
-        r
+        let tables = unsafe { crate::worker::Tables::new(&image) };
+        crate::worker::tests::with_core(|core| {
+            let mut worker = crate::worker::Worker::new(core, &tables);
+            // SAFETY: テストは生きている`Ctx`を渡す
+            unsafe { (*ctx).set_runtime((&raw mut worker).cast()) };
+            let r = f();
+            // SAFETY: 上と同じ
+            unsafe { (*ctx).set_runtime(std::ptr::null_mut()) };
+            r
+        })
     }
 
     #[test]
@@ -786,27 +789,33 @@ mod tests {
 
     /// `run`がエントリの間に置くのと同じ、関数のないworkerの構造体を`ctx.runtime`の後ろに置いて`f`を呼ぶ。workerは`f`の
     /// 間ずっと生きていて、置いている間は`f`に渡すポインタからだけ触れるので、workerの構造体を使うエントリの前提を満たす
-    /// (docs/spec/native.mdの「実行の始めと終わり」)。`enter`を通らないのでMiriでも流せる。
-    fn with_worker<R>(ctx: *mut Ctx<Fast>, f: impl FnOnce(*mut crate::worker::Worker) -> R) -> R {
+    /// (docs/spec/native.mdの「実行の始めと終わり」)。`eml_enter`を通らないのでMiriでも流せる。
+    fn with_worker<R: Send>(
+        ctx: *mut Ctx<Fast>,
+        f: impl FnOnce(*mut crate::worker::Worker) -> R,
+    ) -> R {
         with_paps(ctx, &[], f)
     }
 
     /// `with_worker`と同じだが、workerの`Image`は`paps`をPAPのアダプタの表に持つ。
-    fn with_paps<R>(
+    fn with_paps<R: Send>(
         ctx: *mut Ctx<Fast>,
         paps: &[crate::image::PapRow],
         f: impl FnOnce(*mut crate::worker::Worker) -> R,
     ) -> R {
         let image = image_with(paps);
         // SAFETY: `image`の表は`paps`と空の表で、workerより長く生きる
-        let mut worker = unsafe { crate::worker::Worker::new(&image) };
-        let raw: *mut crate::worker::Worker = &raw mut worker;
-        // SAFETY: テストは生きている`Ctx`を渡す
-        unsafe { (*ctx).set_runtime(raw.cast()) };
-        let r = f(raw);
-        // SAFETY: 上と同じ
-        unsafe { (*ctx).set_runtime(std::ptr::null_mut()) };
-        r
+        let tables = unsafe { crate::worker::Tables::new(&image) };
+        crate::worker::tests::with_core(|core| {
+            let mut worker = crate::worker::Worker::new(core, &tables);
+            let raw: *mut crate::worker::Worker = &raw mut worker;
+            // SAFETY: テストは生きている`Ctx`を渡す
+            unsafe { (*ctx).set_runtime(raw.cast()) };
+            let r = f(raw);
+            // SAFETY: 上と同じ
+            unsafe { (*ctx).set_runtime(std::ptr::null_mut()) };
+            r
+        })
     }
 
     /// `paps`だけを持つ`Image`。
@@ -885,7 +894,7 @@ mod tests {
         let mut ctx = ctx();
         let c: *mut Ctx<Fast> = &mut *ctx;
         // SAFETY: 上と同じ。workerの構造体は`with_paps`が置き、その前提を満たす。アダプタがあるので、呼び出しは
-        // 致命的な誤りの道を通らず、`enter`の中でなくてよい。呼び出しは`callee`と引数の参照を受け取り、PAPの参照を返す
+        // 致命的な誤りの道を通らず、`eml_enter`の中でなくてよい。呼び出しは`callee`と引数の参照を受け取り、PAPの参照を返す
         unsafe {
             let callee = closure(c, 3, true);
             let text = (*c).fresh_string("a");
@@ -965,9 +974,9 @@ mod tests {
 
         use super::{CODE, checked_ctx, closure, ctx, image_with};
         use crate::closures::eml_nrt_pap;
-        use crate::enter::{FATAL_FAULT, FATAL_RECORDED, Fatal, enter};
+        use crate::enter::{FATAL_FAULT, FATAL_RECORDED, Fatal, eml_enter};
         use crate::image::{CodeRow, Image, PapRow, Slice};
-        use crate::worker::{NATIVE_CODE, Worker};
+        use crate::worker::NATIVE_CODE;
 
         /// `argv`の語`[callee, m, a_1..]`で`eml_nrt_pap`を呼ぶ代役のthunk。
         unsafe extern "C" fn call_pap(
@@ -977,7 +986,7 @@ mod tests {
         ) {
             let ctx = ctx.cast::<Ctx<Fast>>();
             let words = argv.cast::<Word>();
-            // SAFETY: `enter`は生きている`Ctx`を渡し、`argv`はテストの語を指す。エントリは戻らない
+            // SAFETY: `eml_enter`は生きている`Ctx`を渡し、`argv`はテストの語を指す。エントリは戻らない
             unsafe {
                 let m = (*words.add(1)).bits() as i64;
                 *words = eml_nrt_pap(ctx, *words, words.add(2), m);
@@ -1000,24 +1009,33 @@ mod tests {
             let raw: *mut Ctx<Fast> = &mut *ctx;
             let image = image_with(paps);
             // SAFETY: `image`の表はworkerより長く生きる
-            let mut worker = unsafe { Worker::new(&image) };
-            ctx.set_runtime((&raw mut worker).cast());
-            let mut argv = vec![Word::UNIT; 2 + m];
-            argv[0] = callee(raw);
-            argv[1] = Word::from_bits(m);
-            // SAFETY: `runtime`は`run`と同じく、`enter`の間だけ生きているworkerの構造体を指す。`ctx`と`worker`への
-            // 参照をエントリをまたいで持たない。エントリは致命的な誤りの道を通るので、`enter`の中で呼ぶ
-            let entered =
-                unsafe { enter(raw, call_pap, std::ptr::null(), argv.as_mut_ptr().cast()) };
-            ctx.set_runtime(std::ptr::null_mut());
-            assert_eq!(
-                entered,
-                Err(Fatal {
-                    code: FATAL_RECORDED,
-                    site: 0
-                })
-            );
-            worker.error
+            let tables = unsafe { crate::worker::Tables::new(&image) };
+            crate::worker::tests::with_core(|core| {
+                let mut worker = crate::worker::Worker::new(core, &tables);
+                ctx.set_runtime((&raw mut worker).cast());
+                let mut argv = vec![Word::UNIT; 2 + m];
+                argv[0] = callee(raw);
+                argv[1] = Word::from_bits(m);
+                // SAFETY: `runtime`は`run`と同じく、`eml_enter`の間だけ生きているworkerの構造体を指す。`ctx`と`worker`への
+                // 参照をエントリをまたいで持たない。エントリは致命的な誤りの道を通るので、`eml_enter`の中で呼ぶ
+                let entered = Fatal::entered(unsafe {
+                    eml_enter(
+                        raw.cast(),
+                        call_pap,
+                        std::ptr::null(),
+                        argv.as_mut_ptr().cast(),
+                    )
+                });
+                ctx.set_runtime(std::ptr::null_mut());
+                assert_eq!(
+                    entered,
+                    Err(Fatal {
+                        code: FATAL_RECORDED,
+                        site: 0
+                    })
+                );
+                worker.error
+            })
         }
 
         fn not_a_function() -> Option<RuntimeError> {
@@ -1100,7 +1118,7 @@ mod tests {
             argv: *mut u64,
         ) {
             let ctx = ctx.cast::<Ctx<Fast>>();
-            // SAFETY: `enter`は生きている`Ctx`を渡す。エントリは戻らない
+            // SAFETY: `eml_enter`は生きている`Ctx`を渡す。エントリは戻らない
             unsafe {
                 let words = argv.cast::<Word>();
                 *words = crate::effects::ev_new(ctx, 65535, 0, Word::UNIT, Word::UNIT);
@@ -1112,15 +1130,15 @@ mod tests {
             let mut ctx = ctx();
             let raw: *mut Ctx<Fast> = &mut *ctx;
             let mut argv = [Word::UNIT];
-            // SAFETY: `enter`の間は`raw`だけを通す。エントリは致命的な誤りの道を通るので、`enter`の中で呼ぶ
-            let entered = unsafe {
-                enter(
-                    raw,
+            // SAFETY: `eml_enter`の間は`raw`だけを通す。エントリは致命的な誤りの道を通るので、`eml_enter`の中で呼ぶ
+            let entered = Fatal::entered(unsafe {
+                eml_enter(
+                    raw.cast(),
                     new_with_the_reserved_number,
                     std::ptr::null(),
                     argv.as_mut_ptr().cast(),
                 )
-            };
+            });
             assert_eq!(
                 entered,
                 Err(Fatal {
@@ -1154,7 +1172,7 @@ mod tests {
             use crate::worker::DATA_UNPACK;
             let ctx = ctx.cast::<Ctx<Checked>>();
             let words = argv.cast::<Word>();
-            // SAFETY: `enter`は生きている`Ctx`を渡し、`argv`はテストの4つの語を指す。エントリは致命的な誤りの道を通る
+            // SAFETY: `eml_enter`は生きている`Ctx`を渡し、`argv`はテストの4つの語を指す。エントリは致命的な誤りの道を通る
             unsafe {
                 let (which, w) = ((*words).bits(), *words.add(1));
                 let (a, b) = ((*words.add(2)).bits() as i64, (*words.add(3)).bits() as i64);
@@ -1187,20 +1205,29 @@ mod tests {
                 ..image_with(&[])
             };
             // SAFETY: `image`の表は`entries`と空の表で、workerより長く生きる
-            let mut worker = unsafe { Worker::new(&image) };
-            ctx.set_runtime((&raw mut worker).cast());
-            let mut argv = [
-                Word::from_bits(which),
-                build(raw),
-                Word::from_bits(a),
-                Word::from_bits(b),
-            ];
-            // SAFETY: `runtime`は`run`と同じく、`enter`の間だけ生きているworkerの構造体を指す。`ctx`と`worker`への参照を
-            // エントリをまたいで持たない。エントリは致命的な誤りの道を通るので、`enter`の中で呼ぶ
-            let entered =
-                unsafe { enter(raw, call_audit, std::ptr::null(), argv.as_mut_ptr().cast()) };
-            ctx.set_runtime(std::ptr::null_mut());
-            (entered, ctx.take_fault(), worker.error)
+            let tables = unsafe { crate::worker::Tables::new(&image) };
+            crate::worker::tests::with_core(|core| {
+                let mut worker = crate::worker::Worker::new(core, &tables);
+                ctx.set_runtime((&raw mut worker).cast());
+                let mut argv = [
+                    Word::from_bits(which),
+                    build(raw),
+                    Word::from_bits(a),
+                    Word::from_bits(b),
+                ];
+                // SAFETY: `runtime`は`run`と同じく、`eml_enter`の間だけ生きているworkerの構造体を指す。`ctx`と`worker`への参照を
+                // エントリをまたいで持たない。エントリは致命的な誤りの道を通るので、`eml_enter`の中で呼ぶ
+                let entered = Fatal::entered(unsafe {
+                    eml_enter(
+                        raw.cast(),
+                        call_audit,
+                        std::ptr::null(),
+                        argv.as_mut_ptr().cast(),
+                    )
+                });
+                ctx.set_runtime(std::ptr::null_mut());
+                (entered, ctx.take_fault(), worker.error)
+            })
         }
 
         const REFUSED: Result<(), Fatal> = Err(Fatal {
@@ -1483,7 +1510,7 @@ mod tests {
         let mut ctx = ctx();
         let c: *mut Ctx<Fast> = &mut *ctx;
         // SAFETY: 上と同じ。workerの構造体は`with_worker`が置き、その前提を満たす。`exit_abort`は速いモードで失敗せず、
-        // 呼び出しは致命的な誤りの道を通らないので、`enter`の中でなくてよい
+        // 呼び出しは致命的な誤りの道を通らないので、`eml_enter`の中でなくてよい
         unsafe {
             let exit = with_worker(c, |worker| {
                 Exit(c, 3);
@@ -1504,7 +1531,7 @@ mod tests {
         let mut ctx = ctx();
         let c: *mut Ctx<Fast> = &mut *ctx;
         // SAFETY: 上と同じ。workerの構造体は`with_worker`が置き、その前提を満たす。`park_panic`は失敗せず、呼び出しは
-        // 致命的な誤りの道を通らないので、`enter`の中でなくてよい。置いたメッセージの参照は取り出して手放す
+        // 致命的な誤りの道を通らないので、`eml_enter`の中でなくてよい。置いたメッセージの参照は取り出して手放す
         unsafe {
             let message = (*c).fresh_string("boom");
             let parked = with_worker(c, |worker| {
@@ -1541,7 +1568,7 @@ mod tests {
         let c: *mut Ctx<Fast> = &mut *ctx;
         let value = 1i64 << 40;
         // SAFETY: 上と同じ。workerの構造体は`with_worker`が置き、その前提を満たす。`park_panic`は失敗せず、呼び出しは
-        // 致命的な誤りの道を通らないので、`enter`の中でなくてよい。エントリは名前を借りるだけなので、テストが手放す
+        // 致命的な誤りの道を通らないので、`eml_enter`の中でなくてよい。エントリは名前を借りるだけなので、テストが手放す
         unsafe {
             let name = (*c).fresh_string("Lib.f");
             let parked = with_worker(c, |worker| {

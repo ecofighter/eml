@@ -159,6 +159,11 @@ type Parking = RefCell<Option<Box<dyn Park>>>;
 /// runを終わりまで動かす。合わせた席では呼ぶスレッドがworker 0で、分かれた席では呼ぶスレッドがメインのworkerで、worker
 /// 0は自分のスレッドで動く。ほかのworkerはそれぞれ自分のスレッドで動く。
 ///
+/// このrunが動く間に、ほかのrunかほかのスレッドが`start.config.control`を使うことはありうる (docs/spec/lir.mdの
+/// 「エンジンの約束」のR-1)。そのときは止まり、終了コード、END、`NOTICE`が狂い、runは早く終わるか、違う誤りで止まるか、
+/// 終わらないことがある。`Control`をそう使わせないのは呼ぶ側の振る舞いの務めで、安全の約束には入らない。スケジューラの
+/// どの`unsafe`の操作も、`Control`から読んだ値では守っていない。
+///
 /// # Safety
 /// `W`は`Exec`と`Workers`の約束を守る (docs/spec/runtime.mdの「信頼の一覧」のSM-5とSM-9)。runのエンジンが`WorkerCore`を
 /// 通して行うことはどれも`cells`の「呼ぶ側の約束」を守る (SM-7)。置く語と、`Here`とともに`cells`の関数に渡す語はC2を、
@@ -166,7 +171,7 @@ type Parking = RefCell<Option<Box<dyn Park>>>;
 /// `Heap::share`の`# Safety`を満たし、`Ctx::heap_mut`の`# Safety`が`share`から外すどのオブジェクトにも届かず (ループは
 /// 項を閉じるとき、それを仕事のIDへ`share`する)、runの登録表はC3を守る呼ぶ側だけが動かし、渡すdriverはC4を守る。
 /// `WorkerCore`に対するどの呼び出しもスケジューラの不変条件を守る。`start.owners`は、runのすべての`Ctx`の所有者の表で、
-/// 貸す`Ctx`の表も含む。このrunが動く間、ほかのrunは`start.config.control`を使わない。`start.driver`は、渡されたなら、
+/// 貸す`Ctx`の表も含む。`start.driver`は、渡されたなら、
 /// スケジューラが作っていないdriverで、R-3の全体 (docs/spec/lir.mdの「エンジンの約束」) を守る。報告すること、貸された
 /// bufferに触れてよい時、保留の鍵をどう扱うかである。
 pub unsafe fn run<W: Workers>(workers: &W, start: Start<'_>) -> Outcome<W::Retired> {

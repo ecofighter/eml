@@ -664,6 +664,147 @@ fn the_stack_limit_is_set_once() {
     );
 }
 
+/// `eml_nrt`の1つのファイルのテストでないコード。
+fn nrt_outside_tests(path: &str) -> String {
+    let sources = nrt();
+    let source = sources
+        .iter()
+        .find(|source| source.path == path)
+        .unwrap_or_else(|| panic!("eml_nrt has no {path}"));
+    outside_tests(source)
+}
+
+/// `Exec`を実装するファイルは、workerの持ち主への参照を作らない。持ち主にはrunのcallbackが受け取った生のポインタの
+/// 欄の場所を通してだけ届くので、エントリをまたぐ参照がないことを文字の検索で確かめられる (docs/spec/native.mdの
+/// 「`eml_enter`」)。
+#[test]
+fn the_exec_file_takes_no_reference_to_the_owner() {
+    let code = nrt_outside_tests("exec.rs");
+    assert!(count(&code, "&raw mut(*this).", false) > 0);
+    // 別の名前に写したポインタは走査から逃れるので、`this`を写すことも断る
+    let found: Vec<&str> = [
+        "&mut*this",
+        "&*this",
+        "&mut*(this)",
+        "&*(this)",
+        "&mut*{this}",
+        "&*{this}",
+        "&mut(*this))",
+        "&(*this))",
+        "this.as_mut(",
+        "this.as_ref(",
+        "as_mut(",
+        "as_ref(",
+        "=this;",
+        "=this,",
+        "=this as",
+    ]
+    .into_iter()
+    .filter(|pattern| count(&code, pattern, false) > 0)
+    .collect();
+    assert!(
+        found.is_empty(),
+        "exec.rs takes a reference to the owner: {found:?} ({NRT})"
+    );
+}
+
+/// `enter`は`eml_enter`をまたいで参照を持たない。`eml_enter`を呼ぶまでの`enter`のコードに`&`がなければ、またぐ参照も
+/// ない (docs/spec/native.mdの「`eml_enter`」)。
+#[test]
+fn enter_holds_no_reference_across_eml_enter() {
+    let code = nrt_outside_tests("exec.rs");
+    let start = code
+        .find("unsafe fn enter(")
+        .unwrap_or_else(|| panic!("exec.rs has no enter ({NRT})"));
+    let call = start
+        + code[start..]
+            .find("eml_enter(")
+            .unwrap_or_else(|| panic!("enter calls no eml_enter ({NRT})"));
+    assert!(
+        !code[start..call].contains('&'),
+        "enter makes a reference before eml_enter: {} ({NRT})",
+        &code[start..call]
+    );
+}
+
+/// `eml_enter`を呼ぶのは、テストでないコードでは`exec.rs`の1か所だけである (docs/spec/native.mdの「`eml_enter`」)。
+#[test]
+fn eml_enter_has_one_caller() {
+    let calls: Vec<(String, usize)> = nrt()
+        .iter()
+        .map(|source| {
+            let code = outside_tests(source);
+            let calls = count(&code, "eml_enter(", false) - count(&code, "fn eml_enter(", false);
+            (source.path.clone(), calls)
+        })
+        .filter(|&(_, calls)| calls > 0)
+        .collect();
+    assert_eq!(
+        calls,
+        [("exec.rs".to_string(), 1)],
+        "eml_enter is called once, in exec.rs ({NRT})"
+    );
+}
+
+/// `ctx.runtime`を置くのは`exec.rs`の1か所、下ろすのも`exec.rs`の1か所だけである (docs/spec/native.mdの「`eml_enter`」)。
+#[test]
+fn set_runtime_has_one_setter_and_one_clearing_site() {
+    let sources = nrt();
+    let sites: Vec<(String, usize)> = sources
+        .iter()
+        .map(|source| {
+            (
+                source.path.clone(),
+                count(&outside_tests(source), "set_runtime(", false),
+            )
+        })
+        .filter(|&(_, n)| n > 0)
+        .collect();
+    assert_eq!(
+        sites,
+        [("exec.rs".to_string(), 2)],
+        "set_runtime is called twice, in exec.rs ({NRT})"
+    );
+    let code = nrt_outside_tests("exec.rs");
+    assert_eq!(
+        count(&code, "set_runtime(std::ptr::null_mut())", false),
+        1,
+        "one of the two set_runtime calls clears it ({NRT})"
+    );
+}
+
+/// `eml_nrt`のrunはスレッドを始めず、ENDを下ろさない。どちらも`eml_sched`のrunの手順のものである (docs/spec/native.mdの
+/// 「実行の始めと終わり」)。テストのmoduleはスレッドを始めてよい。
+#[test]
+fn the_run_path_starts_no_thread() {
+    let patterns = [
+        "thread::Builder",
+        "thread::scope",
+        "thread::spawn",
+        "clear_end",
+    ];
+    assert!(count(&code_of("eml_sched", "src/sequence.rs"), "clear_end", false) > 0);
+    let sources = nrt();
+    // `stack.rs`のテストは自分の大きさのスレッドを始める。走査はそれを見て、テストのmoduleとして除く
+    let stack = sources.iter().find(|source| source.path == "stack.rs");
+    assert!(stack.is_some_and(|source| count(&source.code, "thread::Builder", false) > 0));
+    let found: Vec<(String, &str)> = sources
+        .iter()
+        .flat_map(|source| {
+            let code = outside_tests(source);
+            patterns
+                .iter()
+                .filter(move |pattern| count(&code, pattern, false) > 0)
+                .map(move |&pattern| (source.path.clone(), pattern))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(
+        found.is_empty(),
+        "eml_nrt starts a thread: {found:?} ({NRT})"
+    );
+}
+
 #[test]
 fn frame_pointers_are_set_only_in_abi() {
     // 設定の名前は文字列で書くので、文字列も見る

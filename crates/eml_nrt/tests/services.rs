@@ -1,6 +1,6 @@
 //! 実行系のサービスのテスト。生成したコードの代役はRustの`extern "C"`の関数で、`run`を通して呼ぶ。サービスは`run`が
-//! 入ったコードからだけ呼べるためである (docs/spec/native.md の「安全点」)。`enter`を通るので、Miriでは流さない
-//! (docs/implementation/testing.md の「`eml_nrt`の検証」)。
+//! 入ったコードからだけ呼べるためである (docs/spec/native.mdの「安全点」)。`eml_enter`を通るので、Miriでは流さない
+//! (docs/implementation/testing.mdの「`eml_nrt`の検証」)。
 #![cfg(not(miri))]
 use std::sync::Arc;
 
@@ -28,6 +28,20 @@ fn code() -> u64 {
 
 /// `sites`を地点に持つ関数`f`だけのプログラムを、`thunk`を入口にして走らせる。
 fn run_f(sites: &[SiteRow], thunk: Thunk, argv: &mut [u64]) -> Result<Finished, RuntimeError> {
+    crate::run::sized(|| run_f_here(sites, thunk, argv))
+}
+
+fn run_f_here(sites: &[SiteRow], thunk: Thunk, argv: &mut [u64]) -> Result<Finished, RuntimeError> {
+    run_f_seated(sites, thunk, argv, &RunConfig::default())
+}
+
+/// `run_f_here`を`config`の席で走らせる。
+fn run_f_seated(
+    sites: &[SiteRow],
+    thunk: Thunk,
+    argv: &mut [u64],
+    config: &RunConfig,
+) -> Result<Finished, RuntimeError> {
     let files = [Str::new("dir/file.em")];
     let functions = [FnRow {
         name: Str::new("f"),
@@ -56,15 +70,7 @@ fn run_f(sites: &[SiteRow], thunk: Thunk, argv: &mut [u64]) -> Result<Finished, 
     };
     let options = Options::default();
     // SAFETY: `image`の表はこの呼び出しの間生きていて、代役のthunkは`argv`の中だけを読み書きする
-    unsafe {
-        eml_nrt::run::run::<eml_rt::Fast>(
-            &image,
-            &entrances,
-            &RunConfig::default(),
-            host(),
-            options,
-        )
-    }
+    unsafe { eml_nrt::run::run::<eml_rt::Fast>(&image, &entrances, config, host(), options, None) }
 }
 
 fn control(ctx: *mut Ctx<Fast>) -> Arc<Control> {
@@ -97,8 +103,12 @@ fn a_notice_is_taken_and_the_run_continues() {
 mod fatal {
     use eml_nrt::image::{ENTRY_SITE, NO_FILE};
     use eml_nrt::worker::park_panic;
-    use eml_nrt::{FATAL_RECORDED, RunFault, eml_fatal, eml_nrt_failed, enter};
+    use eml_nrt::{FATAL_RECORDED, Fatal, RunFault, eml_enter, eml_fatal, eml_nrt_failed};
     use eml_rt::{ArithFault, CTX_FAULT, Fault};
+
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use eml_nrt::Seat;
 
     use super::*;
 
@@ -132,6 +142,58 @@ mod fatal {
         let error = run_f(&[], interrupt_then_safepoint, &mut [code()]).unwrap_err();
         assert_eq!(error.to_string(), "interrupted in `f`");
         assert!(error.interrupted());
+    }
+
+    /// `argv[1]`の`AtomicBool`を立ててから、止めるビットが立つまで安全点を回る。安全点は止めるビットを読むと、
+    /// 致命的な誤りで戻らない。
+    unsafe extern "C" fn spin_on_the_safepoint(
+        ctx: *mut std::ffi::c_void,
+        _entry: *const u8,
+        argv: *mut u64,
+    ) {
+        let ctx = ctx.cast::<Ctx<Fast>>();
+        unsafe {
+            let started = &*std::ptr::with_exposed_provenance::<AtomicBool>(*argv.add(1) as usize);
+            started.store(true, Ordering::Relaxed);
+            while eml_nrt_safepoint(ctx, *argv as i64, 0) == ACTION_CONTINUE {
+                std::hint::spin_loop();
+            }
+        }
+    }
+
+    /// 落とすときに、持っている`AtomicBool`を立てる。
+    struct Done<'a>(&'a AtomicBool);
+
+    impl Drop for Done<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// 分かれた席では、ほかのスレッドが立てた割り込みを、メインのworkerのループが先に記録しうる。それでも誤りは、
+    /// 安全点で止まったworker 0の関数を名指す (docs/spec/native.mdの「実行の始めと終わり」)。
+    #[test]
+    fn an_interrupt_in_a_separate_run_names_the_function() {
+        let mut config = RunConfig::default();
+        config.seat = Seat::Separate;
+        let (started, done) = (AtomicBool::new(false), AtomicBool::new(false));
+        let error = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !started.load(Ordering::Relaxed) {
+                    if done.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    std::hint::spin_loop();
+                }
+                config.control.interrupt();
+            });
+            // runがpanicで抜けたときも、割り込みを待つスレッドを終わらせる。そうしなければ、失敗は終わらない`thread::scope`として現れる
+            let _done = Done(&done);
+            let mut argv = [code(), (&raw const started).expose_provenance() as u64];
+            run_f_seated(&[], spin_on_the_safepoint, &mut argv, &config)
+        })
+        .unwrap_err();
+        assert_eq!(error.to_string(), "interrupted in `f`");
     }
 
     /// 0で割ったfaultを置き、`argv[0]`の関数の地点`argv[1]`で失敗を上げる。
@@ -199,7 +261,7 @@ mod fatal {
         }
     }
 
-    /// 入れ子の`enter`の中でpanicを上げ、戻った後のfaultの語を`argv[2]`に、生きている物体の数を`argv[5]`に書いてから、
+    /// 入れ子の`eml_enter`の中でpanicを上げ、戻った後のfaultの語を`argv[2]`に、生きている物体の数を`argv[5]`に書いてから、
     /// 同じ符号で投げ直す。サービスがメッセージの語をちょうど1回手放したことを、物体の数で確かめる。
     unsafe extern "C" fn raise_inside(
         ctx: *mut std::ffi::c_void,
@@ -208,7 +270,13 @@ mod fatal {
     ) {
         let ctx = ctx.cast::<Ctx<Fast>>();
         unsafe {
-            let fatal = enter(ctx, panic_and_raise, std::ptr::null(), argv).unwrap_err();
+            let fatal = Fatal::entered(eml_enter(
+                ctx.cast(),
+                panic_and_raise,
+                std::ptr::null(),
+                argv,
+            ))
+            .unwrap_err();
             *argv.add(2) = fault_word(ctx);
             *argv.add(3) = u64::from(fatal.code);
             *argv.add(5) = mortal_objects(ctx);

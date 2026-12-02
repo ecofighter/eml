@@ -9,7 +9,6 @@ use crate::enter::{Fatal, Raise};
 use crate::image::{
     ACTION_CONTINUE, ENTRY_SITE, NO_EFFECT, PURITY_EFFECTFUL, PURITY_PURE, RAISE_IO, RAISE_PANIC,
 };
-use crate::run::WORKER;
 use crate::worker::{self, At};
 
 crate::entries! {
@@ -28,10 +27,15 @@ crate::entries! {
         loop {
             match ctx.poll(0) {
                 Ok(()) => break,
-                // 知らせではrunを止めない。知らせが立っている間に立った止めるビットを見落とさないよう、もう1度確かめる
-                // 下ろすのは、runのworker (`WORKER`) の語である。`Heap::worker()`は論理的なworker IDで、止める語の
-                // 添字ではない (docs/spec/object-model.mdの「論理的なworker ID」)
-                Err(Stop::Notice) => ctx.heap().control().take_notice(WORKER),
+                // 知らせではrunを止めない。知らせが立っている間に立った止めるビットを見落とさないよう、もう1度確かめる。
+                // 下ろすのは、このworkerの核の番号の語である。`Heap::worker()`は論理的なworker IDで、止める語の添字では
+                // ない (docs/spec/object-model.mdの「論理的なworker ID」)。ここでは何も集めず、知らせは次の`Inbox`の
+                // 手順が受け取る (docs/spec/native.mdの「安全点」)
+                Err(Stop::Notice) => {
+                    // SAFETY: 呼ぶ側の約束。この借用はこの文で終わる
+                    let k = unsafe { worker::of(ctx) }.core.index();
+                    ctx.heap().control().take_notice(k as usize);
+                }
                 Err(stop) => {
                     // SAFETY: 呼ぶ側の約束。`ctx.runtime()`は`worker::of`の前提を満たす`Worker`を指す
                     return Err(unsafe { worker::record(ctx, RunFault::Stopped(stop), at) });

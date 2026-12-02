@@ -10,8 +10,22 @@ use cranelift_module::{DataDescription, FuncId, Linkage, Module, ModuleError};
 use eml_native::abi::{Import, JIT_REGION_BYTES, declare_import, jit_builder, tail_signature};
 use eml_native::thunk::define_thunk;
 use eml_nrt::Kind::{self, F64, I64};
-use eml_nrt::{Entry, Fatal, Thunk, detached, enter};
-use eml_rt::{Buffering, Control, Ctx, Fast, HostRef, Limits, StdHost};
+use eml_nrt::{Entry, Fatal, Thunk, detached, eml_enter};
+use eml_rt::{Buffering, Control, Ctx, Fast, HostRef, Limits, Mode, StdHost};
+
+/// `eml_enter`で`thunk`に入り、返った語を`Fatal::entered`で読む。
+///
+/// # Safety
+/// `eml_enter`と同じ。
+unsafe fn enter<M: Mode>(
+    ctx: *mut Ctx<M>,
+    thunk: Thunk,
+    entry: *const u8,
+    argv: *mut u64,
+) -> Result<(), Fatal> {
+    // SAFETY: 呼ぶ側の約束
+    Fatal::entered(unsafe { eml_enter(ctx.cast(), thunk, entry, argv) })
+}
 
 eml_nrt::entries! {
     const ECHO;

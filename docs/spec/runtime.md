@@ -4,7 +4,7 @@
 
 ## 範囲
 
-この文書は、`eml_sched`のスケジューラを定める。今は、このスケジューラを動かすエンジンはない。テストは、項がRustの閉包である`Exec`、`Script`を通してこれを動かす。VMは自分のスケジューラを動かし、それは[VM](vm.md)が定める。
+この文書は、`eml_sched`のスケジューラを定める。ネイティブのコードはこのスケジューラの上で動き、根の項にだけ入る ([ネイティブの実行系](native.md)の「実行の始めと終わり」)。テストは、項がRustの閉包である`Exec`、`Script`を通してこれを動かす。VMは自分のスケジューラを動かし、それは[VM](vm.md)が定める。
 
 スケジューラの判断は`eml_steps`の関数で、Verusで証明してある ([アーキテクチャ](../implementation/architecture.md)の「`eml_steps`の内部」)。この文書は、スケジューラがそれをどう行うかを述べる。runの手順は、2つの席でN個のworkerを動かす。合わせた席では呼ぶスレッドがworker 0で、`main`と根のスコープとそのタスクを動かし、ほかのworkerはそれぞれ自分のスレッドで、そこに置いたタスクと、取った仕事を動かす。分かれた席では呼ぶスレッドはメインのworkerで、固定したタスクを`Park`を通して動かし、worker 0は自分のスレッドで動く。各節は、今あるものを述べる。
 
@@ -52,6 +52,8 @@ workerはループの始めに、自分のIDを1回だけ読む。ヒープの�
 - `Return`: 根が終わったか、`main`が根のスコープを置かず、worker 0のループが`Ok(())`を返す。メインのworkerのループは、どの源も見た後で準備のできた列が空のときにも何も書かずに戻り、`Park`へ行く (「メインのworker」)。worker 1..N-1のループは、`Stop`でだけ戻る
 
 workerがmailの旗を読むのは、項を動かした後だけである。ほかのworkerの`Cancel`は旗を立てたままにし、それを取るのは持ち主だけなので、毎回旗を読むworkerは、持ち主が項の中にいる間、空きにならない。1つのworkerだけが取ってよい項 (持ち主が自分の項から積む`Cancel`) と、どのworkerにも知らせない項 (workerのヒープが包みを落とす所で積む`HandleDropped`) は、項を開いてからそのworkerの次の`Inbox`までの間に、そのworkerのスレッドで積まれるので、積んだworkerが集める。`Park`はmailを読まず、判定の`Own`は旗そのものを読む。
+
+項は安全点で自分のworkerの`NOTICE`を下ろしてよく、何も集めない。ループは項の後にこのビットを要らない。知らせはビットが立つ前に受け箱にあり、項を動かしたworkerはmailを見るからである。1つの項の中では、完了を集めず、ほかのworkerがこのworkerに回した操作をdriverに出さず、中継したシグナルをこのworkerは届けない。どれも、そのworkerの次の`Inbox`を待つ。だから長い項は、そのworkerが受け持つI/Oを遅らせる。
 
 項を開くときは、どのビルドでも、`evv`が`()`であること、yieldの途中でないこと、置いた失敗がないことを確かめる。速いモードの`switch_task`は、`Ctx`の持つ語を新しいIDが持つことを求め、これらがそれを満たすからである。その後でループは、項を`current`に書き、phaseに`Run`を書き、`switch_task`で項のIDに切り替える。タスクのエントリはタスクのID (`Entry.worker`) の下で、取った仕事は`Job.id`の下で、根の項はworkerのIDの下で動く。`Ok`を返した項を閉じるときは、`evv`とyieldについて同じ2つを確かめ、`current`に`NO_CELL`を書き、workerのIDに戻り、ほかのスレッドから受けた解放を取り込む (`reclaim_if_due`)。仕事の項なら、その後で仕事の終わりを渡す (「仕事の一覧」)。`Halt`を返した項は閉じない。`Halt::Stopped`の後はヒープが操作の間にあるので、ループは`switch_task((), ID, 0)`でworkerのIDに戻り、戻ってくる語、つまり止まった項の`evv`を放さずに捨てる。タスクのIDの節をworkerのIDの下で放すと検査モードでは`WrongOwner`になり、止まったrunのヒープは回復が取り替えるか落とすからである。したがって、panicしなかったrunの後、workerの`Ctx`はループの始めのIDの下にあり、新しいヒープに古いヒープのworker IDを与える回復は、セッションのIDを保つ。`Halt::Panicked`の後は、ループは`Ctx`にもヒープにも触れない。
 
@@ -235,7 +237,7 @@ runは、runのどのスレッドも始まる前に呼ぶスレッドで、`RunC
 
 ## runの手順
 
-`sequence::run`は、runのただ1つの手順である。`drive`を呼ぶのはmodule `sequence`の中だけで、このmoduleには`sequence::run`を通してだけ届く。`sequence::run`はただ1つの`Control::clear_end`を持つ。エンジンは、自分のworkerのfactory (`Workers`) と`Start`を渡してこれを呼ぶ。`Start`は、runのすべての`Ctx`の所有者の表、host、`RunConfig`で、`RunConfig`の`control`がrunの`Control`であり、workerの数Nはその`Control`のものである。合わせた席では呼ぶスレッドがworker 0である。分かれた席では呼ぶスレッドがメインのworkerで、worker 0はrunが始めるスレッドで動く (「メインのworker」)。worker 1..N-1は、runが始めるスレッドで動く。
+`sequence::run`は、runのただ1つの手順である。`drive`を呼ぶのはmodule `sequence`の中だけで、このmoduleには`sequence::run`を通してだけ届く。`sequence::run`はただ1つの`Control::clear_end`を持つ。エンジンは、自分のworkerのfactory (`Workers`) と`Start`を渡してこれを呼ぶ。`Start`は、runのすべての`Ctx`の所有者の表、host、`RunConfig`で、`RunConfig`の`control`がrunの`Control`であり、workerの数Nはその`Control`のものである。合わせた席では呼ぶスレッドがworker 0である。分かれた席では呼ぶスレッドがメインのworkerで、worker 0はrunが始めるスレッドで動く (「メインのworker」)。worker 1..N-1は、runが始めるスレッドで動く。runの間にほかのrunかスレッドがrunの`Control`を使うと、止まり、終了コード、END、`NOTICE`が狂うが、それを避けるのは呼ぶ側の振る舞いの務めで、スケジューラのどの`unsafe`の操作も`Control`から読んだ値では守らないので、`sequence::run`の安全の約束には入らない ([LIR](lir.md)の「エンジンの約束」のR-1)。
 
 `Workers::session`が真のfactoryは、セッションの`Ctx`のように、runより長く生きる`Ctx`をworker 0に貸す。そのrunは、合わせた席でworkerを1つだけ持つ。ほかの数のworkerか分かれた席では、`sequence::run`は何も始めず、`Internal("a session run has one worker")`を返す。ほかのworkerを持つrunの後では、生き残るヒープの物体がほかのworkerのページにありうるので、後の`Ctx::recover`がそのページを読むことになるからである。そのとき`Start.owners`は、貸した`Ctx`のヒープの表である。止まったrunの後、貸す側は、もう一度貸す前に`Ctx`を回復するか落とす。worker 0で`Halt::Panicked`があった後の貸した`Ctx`は、貸す側が落とさず、たどらず、回復しないものである。渡されたdriverを持つrunも、同じく合わせた席でworkerを1つ持つ (「I/Oの受け持ち」)。
 

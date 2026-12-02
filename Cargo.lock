@@ -688,6 +688,7 @@ dependencies = [
  "eml_cabi",
  "eml_clink",
  "eml_extern",
+ "eml_io",
  "eml_lir",
  "eml_nrt",
  "eml_rows",

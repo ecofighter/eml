@@ -8,9 +8,9 @@ use eml_nrt::image::{
     Entrances, FnRow, Image, MaskRow, NO_EFFECT, NO_FILE, Options, SiteRow, Slice, Str, mask_bytes,
 };
 use eml_nrt::mode::Checked;
-use eml_nrt::run::{LIMIT_HEADROOM_BYTES, STACK_HARD_MARGIN, run};
+use eml_nrt::run::{CALLER_HARD_MARGIN, LIMIT_HEADROOM_BYTES, STACK_HARD_MARGIN, run};
 use eml_nrt::worker::{COUNT_BOXES, COUNT_REUSES, COUNT_UNBOXES, COUNT_UNWOUND_FRAMES, park_panic};
-use eml_nrt::{Finished, HostRef, RunConfig, RunFault, RuntimeError, Thunk, entries};
+use eml_nrt::{Finished, HostRef, RunConfig, RunFault, RuntimeError, Seat, Thunk, entries};
 use eml_rt::{Buffering, Ctx, Fast, Kind, MaskItem, Mode, StdHost, Word, layout};
 use eml_sched::config::RunStats;
 
@@ -44,13 +44,50 @@ fn options(census: Census) -> Options {
     }
 }
 
-/// `thunk`を入口にして`image`を走らせる。`argv`は代役との受け渡しに使う。
+/// 呼ぶスレッドのスタックのバイト数。合わせた席のrunは、呼ぶスレッドでworker 0を動かす。
+pub(crate) const SIZED: usize = 64 << 20;
+
+/// `SIZED`のスタックを持つスレッドで`f`を動かす。テストのスレッドのスタックの大きさはテストの道具が決めるので、runを
+/// 呼ぶスレッドの大きさはここで決める。
+pub(crate) fn sized<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(SIZED)
+            .spawn_scoped(scope, f)
+            .expect("the calling thread starts")
+            .join()
+            .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+    })
+}
+
+/// `thunk`を入口にして`image`を、合わせた席で`SIZED`のスレッドから走らせる。`argv`は代役との受け渡しに使う。
 fn run_with(
     image: &Image,
     thunk: Thunk,
     argv: &mut [u64],
     result_rc: bool,
     options: Options,
+) -> Result<Finished, RuntimeError> {
+    sized(|| {
+        run_seated(
+            image,
+            thunk,
+            argv,
+            result_rc,
+            options,
+            &RunConfig::default(),
+        )
+    })
+}
+
+/// `thunk`を入口にして`image`を`config`の席で、呼んだスレッドから走らせる。
+fn run_seated(
+    image: &Image,
+    thunk: Thunk,
+    argv: &mut [u64],
+    result_rc: bool,
+    options: Options,
+    config: &RunConfig,
 ) -> Result<Finished, RuntimeError> {
     let entrances = Entrances {
         main: Door {
@@ -62,7 +99,7 @@ fn run_with(
         root_result: None,
     };
     // SAFETY: `image`の表はこの呼び出しの間生きていて、代役のthunkは`argv`の中だけを読み書きする
-    unsafe { run::<eml_rt::Fast>(image, &entrances, &RunConfig::default(), host(), options) }
+    unsafe { run::<eml_rt::Fast>(image, &entrances, config, host(), options, None) }
 }
 
 fn native_fault(fault: RunFault) -> RuntimeError {
@@ -93,6 +130,14 @@ fn returns_and_finishes() {
 
 /// 検査モードで`thunk`を入口にして`image`を走らせる。
 fn run_checked(thunk: Thunk, argv: &mut [u64], result_rc: bool) -> Result<Finished, RuntimeError> {
+    sized(|| run_checked_here(thunk, argv, result_rc))
+}
+
+fn run_checked_here(
+    thunk: Thunk,
+    argv: &mut [u64],
+    result_rc: bool,
+) -> Result<Finished, RuntimeError> {
     let entrances = Entrances {
         main: Door {
             thunk,
@@ -110,6 +155,7 @@ fn run_checked(thunk: Thunk, argv: &mut [u64], result_rc: bool) -> Result<Finish
             &RunConfig::default(),
             host(),
             Options::default(),
+            None,
         )
     }
 }
@@ -210,11 +256,19 @@ unsafe extern "C" fn note_stack(ctx: *mut std::ffi::c_void, _entry: *const u8, a
     }
 }
 
+/// 分かれた席の設定。worker 0はrunが始めるスレッドで動く。
+fn separate() -> RunConfig {
+    let mut config = RunConfig::default();
+    config.seat = Seat::Separate;
+    config
+}
+
+/// runが始めたスレッドのworkerの上限は、`base`の3 MiB上にある。
 #[test]
 fn the_stack_limit_is_three_mebibytes_above_the_base() {
     let mut argv = [0u64; 2];
     let options = Options::default();
-    run_with(&empty(), note_stack, &mut argv, false, options).unwrap();
+    run_seated(&empty(), note_stack, &mut argv, false, options, &separate()).unwrap();
     let (frame, limit) = (argv[0] as usize, argv[1] as usize);
     assert!(
         limit < frame,
@@ -232,6 +286,27 @@ fn the_stack_limit_is_three_mebibytes_above_the_base() {
         "the limit {limit:#x} is too close to the frame {frame:#x}"
     );
     assert_eq!(STACK_HARD_MARGIN + LIMIT_HEADROOM_BYTES, 3 << 20);
+}
+
+/// 呼ぶスレッドで動くworkerの上限は、測った`base`の4 MiB上にある。
+#[test]
+fn a_merged_run_takes_its_limit_from_the_calling_thread() {
+    let mut argv = [0u64; 2];
+    run_with(&empty(), note_stack, &mut argv, false, Options::default()).unwrap();
+    let (frame, limit) = (argv[0] as usize, argv[1] as usize);
+    assert_eq!(CALLER_HARD_MARGIN + LIMIT_HEADROOM_BYTES, 4 << 20);
+    assert!(
+        limit < frame,
+        "the limit {limit:#x} is not below the frame {frame:#x}"
+    );
+    // 上限は始めたスレッドのような1 GiBの予約からでなく、呼ぶスレッドの`SIZED`から決まる。glibcは終わったスレッドの
+    // スタックを使い回し、求めた大きさの4倍までのものを渡すので、上の限りは`4 * SIZED`である
+    let below = frame - limit + (4 << 20);
+    const SLACK: usize = 256 << 10;
+    assert!(
+        (SIZED - SLACK..=4 * SIZED).contains(&below),
+        "the limit {limit:#x} is {below:#x} below the frame with its margins"
+    );
 }
 
 unsafe extern "C" fn panic_and_return(
@@ -423,6 +498,7 @@ unsafe extern "C" fn recurse(_ctx: *mut std::ffi::c_void, _entry: *const u8, arg
 }
 
 /// 深く再帰するテストは、64 MiBのworkerのスタックを明示して流す。既定の1 GiBは、ほかのすべてのテストが予約する。
+/// worker 0は分かれた席のrunが始めるスレッドである。
 #[test]
 fn the_worker_stack_is_reserved() {
     let mut argv = [0u64];
@@ -430,7 +506,7 @@ fn the_worker_stack_is_reserved() {
         stack: 64 << 20,
         ..Options::default()
     };
-    run_with(&empty(), recurse, &mut argv, false, options).unwrap();
+    run_seated(&empty(), recurse, &mut argv, false, options, &separate()).unwrap();
     assert!(argv[0] >= 32 << 20, "recursed only {} bytes deep", argv[0]);
 }
 

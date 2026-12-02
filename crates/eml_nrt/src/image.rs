@@ -205,12 +205,13 @@ pub struct Image {
 /// `Image.panic_effect`と`Image.io_effect`で、エフェクトがプログラムにないことを表す値。
 pub const NO_EFFECT: u32 = u32::MAX;
 
-// SAFETY: 安全なAPIはどれも`Image`のポインタの先を読み書きしない。読み書きするのは`unsafe fn`の`run`だけで、呼ぶ側が
-// 待っている間に、workerのスレッドから読む。workerが書くのは`DatumRow.slot`を通してだけで、書くのはrunごとに、その
-// runの最初のエントリの前である。1つの`Image`のrunは重ならない (`run`の約束で、JITのホストの`run`と`call`は
-// `&mut self`を取る) ので、書く間にslotを読むコードはない。書く大きさは、ヒープの種類とエフェクトと署名の語では1語、
-// マスクでは`mask_bytes(items.len)`バイトである。ほかはどれも読むだけである。コードはslotとその指す定数を同期なしに読むので、
-// runのコードを動かすどのworkerのヒープも、コードを動かす前にそのrunの塊を付ける
+// SAFETY: 安全なAPIはどれも`Image`のポインタの先を読み書きしない。読み書きするのは`unsafe fn`の`run`だけである。
+// slotに`DatumRow.slot`を通して書くのは呼ぶスレッドで、runごとに1回、そのrunのどのworkerのスレッドも始まる前に書く。
+// その後、呼ぶ側が待っている間に、workerのスレッドが表とslotを読む。1つの`Image`のrunは重ならない (`run`の約束で、JITの
+// ホストの`run`と`call`は`&mut self`を取る) ので、書く間にslotを読むコードはなく、workerのスレッドを始めることが、書いた
+// slotをそのスレッドに見せる。書く大きさは、ヒープの種類とエフェクトと署名の語では1語、マスクでは`mask_bytes(items.len)`
+// バイトである。ほかはどれも読むだけである。コードはslotとその指す定数を同期なしに読むので、runのコードを動かすどの
+// workerのヒープも、コードを動かす前にそのrunの塊を付ける
 unsafe impl Sync for Image {}
 
 /// `eml_enter`が呼ぶ関数1つ。`thunk`を`code`と項ごとの`argv`で呼ぶ。
@@ -249,12 +250,6 @@ pub struct Options {
     /// 小さすぎる値は深さの誤りかガードページでの中止になり、大きすぎる値はworkerを作れない内部の誤りになる
     /// (docs/spec/lir.mdの「エンジンの約束」)。
     pub stack: usize,
-    /// 呼んだスレッドでSIGINTとSIGTERMを塞いだまま`body`を動かすフック。`body`を1回呼ぶ。既定は何も塞がない。
-    /// `run`はこの中でworker 0の門を開けてjoinするので、worker 0は呼んだスレッドが塞ぐまでコードを動かさない
-    /// (docs/spec/native.md の「実行の始めと終わり」)。塞ぐことは呼ぶ側に任せ、`eml_nrt`はOSのシグナルの関数を
-    /// 呼ばない。フックが`body`を呼ばなければrunは内部の誤りで終わり、2回目からの呼び出しは何もしない。これは安全の
-    /// 約束ではない。
-    pub masked: fn(&mut dyn FnMut()),
 }
 
 impl Default for Options {
@@ -262,13 +257,8 @@ impl Default for Options {
         Options {
             census: Census::Skip,
             stack: WORKER_STACK,
-            masked: unmasked,
         }
     }
-}
-
-fn unmasked(body: &mut dyn FnMut()) {
-    body();
 }
 
 pub const ACTION_CONTINUE: i64 = 0;
