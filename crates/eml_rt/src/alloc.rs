@@ -3159,6 +3159,9 @@ impl Pages {
                         (self.hdr(a).class as int) < CLASSES || self.hdr(a).class == LARGE,
                 ;
             }
+            // `Heap`を落とすときは、ページを1つずつ渡してこの列を埋める。`push`のたびに伸ばすと列をそのつど
+            // コピーするので、ページのブロックの数だけ先に確保する。
+            out.reserve((limit - FIRST_BLOCK) / block_bytes);
             while offset + block_bytes <= limit
                 invariant
                     self.wf(),
