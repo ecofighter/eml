@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use eml_rt::{
-    Buffering, Control, Ctx, Fast, Form, Handle, Host, HostRef, Limits, Open, Opened, ReadAmount,
-    StdHost, Stream, Word, Write,
+    Buffering, Control, Ctx, Fast, Form, Handle, Heap, Host, HostRef, Limits, Open, Opened,
+    ReadAmount, StdHost, Stream, Word, Write,
 };
 
 const LONG: usize = 64 * 1024;
@@ -55,6 +55,24 @@ fn main() {
         "stdout-write-line-10m" => stdout_write_line(),
         _ => panic!("an unknown case {case}"),
     }
+    pin_one_page();
+}
+
+/// 計測の後に、大きい物体のページを1回留めて外す。プログラムのどこにも留めがないと、コンパイラは大きい物体を
+/// 空ける道から留めの確かめを消すことがあり、計測は`eml`が実行しない解放を測る。計測の前に呼ぶと計測のループが
+/// 繰り返しごとに1命令変わったので、計測の後に呼ぶ
+/// (docs/implementation/benchmarks.mdの「計測のプログラムのページの留め」)。
+fn pin_one_page() {
+    let mut heap = Heap::<Fast>::new();
+    // 小さい物体の上限の128語を超える長さにして、大きい物体のページに置く
+    let w = heap.alloc_unboxed(1024, 0, false);
+    // SAFETY: wはこのヒープで確保した生きている物体である。
+    let pin = unsafe { heap.pin(w) }
+        .unwrap()
+        .expect("a large array is pinned");
+    // SAFETY: wの参照を1つ持っている。留めている間にページは取り置かれ、留めを落とすときにOSに返る。
+    unsafe { heap.decref(w) }.unwrap();
+    drop(pin);
 }
 
 fn ctx_with(host: impl Host + 'static) -> Ctx<Fast> {

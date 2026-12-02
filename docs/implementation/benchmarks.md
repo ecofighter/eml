@@ -114,7 +114,7 @@ bench/run.sh
 
 `bench/run.sh`は`EML_WORKERS=1`で走らせ、workerを1つに固める。`eml run`の既定のworkerの数はCPUの数で ([起動](../spec/stdlib.md)の「起動」)、valgrindはプロセスのすべてのスレッドの命令を足すので、固めないと`par_tree`の値が機械のCPUの数とスレッドの順で変わるためである。
 
-命令の数はvalgrindの`Ir` (実行した命令の数) で、`valgrind --tool=cachegrind --cache-sim=no --branch-sim=no`の`I refs`の行から読む。読むのは命令の数だけなので、キャッシュと分岐のシミュレーションは止める。callgrindも同じ数を出すが、呼び出しのグラフを読むものがないので使わない。`perf`は使わない。WSL2ではハードウェアのカウンタが使えず、`perf stat -e instructions:u`はそのイベントに対応していないと答える。valgrindはflakeのdevShellから取るので、バージョンは`flake.lock`で決まり (今は3.27.1)、表の環境の行に出る。valgrindはプロセスのスレッドを1つずつ動かし、すべてのスレッドの命令を足す。数えるのはユーザー空間の命令だけで、システムコールの中でカーネルが実行する命令は数に入らない。
+命令の数はvalgrindの`Ir` (実行した命令の数) で、`valgrind --tool=cachegrind --cache-sim=no --branch-sim=no`の`I refs`の行から読む。読むのは命令の数だけなので、キャッシュと分岐のシミュレーションは止める。callgrindもほぼ同じ数を出すが、関数によっては数が違う (測った例は下の「計測のプログラムのページの留め」)。呼び出しのグラフを読むものがないので、callgrindは使わない。`perf`は使わない。WSL2ではハードウェアのカウンタが使えず、`perf stat -e instructions:u`はそのイベントに対応していないと答える。valgrindはflakeのdevShellから取るので、バージョンは`flake.lock`で決まり (今は3.27.1)、表の環境の行に出る。valgrindはプロセスのスレッドを1つずつ動かし、すべてのスレッドの命令を足す。数えるのはユーザー空間の命令だけで、システムコールの中でカーネルが実行する命令は数に入らない。
 
 同じ木では、命令の数はほとんど動かない。1つの木で`bench/rt.sh`を3回流すと、どの行も3回とも同じ数だった。`bench/native.sh`を3回流すと、行ごとの揺れ (最大と最小の差を中央値で割った値) は、「native 命令」で最大0.0062% (`empty`)、「native ロード」で最大0.0074% (`fib`)、「VM 命令」で最大0.0005%、「VM ロード」で0だった。そこで、命令の数を数えるスクリプト (`bench/run.sh`、`bench/rt.sh`、`bench/native.sh`) は、valgrindの下では各行を1回だけ数える。実行の分は`empty`の命令の数とともに動くので、2つの木を比べるときは命令の数の全体も比べる。valgrindの下では実行が数十倍遅いので、実時間と常駐メモリはvalgrindを通さない実行から取る。実時間は3回の中央値である。
 
@@ -126,7 +126,7 @@ bench/run.sh
 
 | 計測 | 中身 |
 |---|---|
-| `empty` | 何もしない。起動の分 |
+| `empty` | 何もしない。起動と、計測の後のページの留め (約7,000命令) の分 |
 | `list` | 1,000,000 個の cons セルのリストを作って捨てることを、10回繰り返す |
 | `box-list` | 同じことを、`std::alloc` を使う `Box` のリストで行う。`list` と比べる基準である |
 | `dup` | 局所の物体の `dup` と `decref` の組を、10,000,000 回繰り返す |
@@ -1140,3 +1140,14 @@ bench/net.sh A=target/release/eml --workers 1,2,4 --no-strace \
 - 主張: `Std.Par`をimportするプログラムは`Std.Array`、`Std.MutArray`、`Std.MutUnboxedArray`、`Std.UnboxedArray`も読み込むので、データ並列の関数を呼ぶかどうかによらずロードが増える。ロードの後の実行は変わらない
 - 数値: Mac17,2 (Apple M5) で、`bench/pfib.em`を、releaseの`EML_WORKERS=1 /usr/bin/time -l target/release/eml run [--load-only] bench/pfib.em`で5回ずつ走らせた中央値である。`Std.Par`がデータ並列の関数を持つ前の975b8199では、`run --load-only`は9367万命令、実行の分 (全体からロードを引いた値) は1億6924万命令だった。1f56b1a2では、`run --load-only`が1億5238万命令に、実行の分が1億6957万命令になった。ロードは約5900万命令増え、実行の分の差は0.2%である
 - 根拠にしている所: [標準ライブラリ](../spec/stdlib.md)の「`Std.Par`」、[モジュールと名前解決](../spec/modules.md)の「標準ライブラリ」
+
+### 計測のプログラムのページの留め
+
+- 主張: 計測のプログラム (`crates/eml_rt/examples`の`rt_bench`と`rt_extern_bench`、`crates/eml_nrt/examples`の`nrt_bench`) は、計測の後に大きい物体のページを1回留めて外す。大きい物体を空ける道を、出荷する`eml`と同じ道にするためである。プログラムに留めがないと、コンパイラがその道から留めの確かめ (`return_page`の`PINNED`の読み) を消し、`free`を直に呼ぶことがある。`eml`はいつもこの確かめを持つ。留めのないプログラムでは、繰り返しごとに大きい物体を空ける行が、その道の上を何も変えていない変更で1回の解放あたり18命令動いた。確かめを消すかどうかは、コード生成単位の分け方で決まると推定する。`PINNED`、`return_page`、`release_large`を持つ単位は、ほかのモジュールから併せる関数が2つのコミットで違い、単位を1つにすると差が消えるためである。LLVMとThinLTOのどの判断で確かめが消えるかは分かっていない。留める呼び出しを計測の後に置くのは、`match`の前に置くと`find-byte`のループが繰り返しごとに1命令増えたためである
+- 数値: x86_64 (13th Gen Intel(R) Core(TM) i7-13700K)、Linux (WSL2)、rustc 1.99.1、valgrindの`Ir` (cachegrind) で測った
+  - 留めのないプログラムで、403a6d05と、繰り返しの道にない`Pages::blocks_in`に容量の確保を1行足した20bef471を比べた。`concat-copy`が+18,000,123、`show-string`と`show-string-dense`がどちらも+1,800,077で、どれも繰り返しごとに18命令である。差は、別の関数になった`return_page` (14命令) と`release_large` (+4命令) にあった。同じ所に`black_box(limit)`だけを足した試しでも、同じ+18だった。`CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1`では、どちらのコミットでも確かめが消え、`concat-copy`の差は58命令、`show-string`の差は35命令だった。`eml`のバイナリは、どちらのコミットでも確かめを持ち、`return_page`は別の関数である
+  - 20bef471のバイナリの`release_large`の1回の呼び出しを、cachegrindは35命令、callgrindは32命令と数える。403a6d05ではどちらも31命令である。2つの数え方が違う理由は分かっていない。`bench/rt-gate.sh`は比べる両方の木をcachegrindで数える
+  - 20bef471と、20bef471に計測の後で留める形を足した木を比べた。留めを足すと、`find-bytes-1mib-windows`は約676万命令 (+0.19%) 増える。増えた分はすべてlibcの`memcmp`にあり、`memcmp`を呼ぶ回数はどちらも104,856,100回で同じである。原因は分かっていない
+  - 403a6d05に`match`の前で留める形を足した試しの木 (コミットからは再現できない) では、403a6d05より`list`、`map`、`map-reuse`が約604万命令多かった。計測の後に留める形でも、差は同じ約604万命令だった。試しの木では、`Pages::blocks_in`の列を伸ばす`realloc`はどちらも3,677回で、そのうち中身を写した呼び出しが2回から735回に増えていた。20bef471の容量の確保でこの列は伸び直さなくなったので、この差は今は出ない。glibcが片方のバイナリでだけ写した理由は分かっていない
+  - 「今の数値」の`bench/rt.sh`の表は留めのない木で測った。そのため留めのある木の数より、`concat-copy`、`show-string`、`show-string-dense`は繰り返しごとに約18命令、`find-bytes-1mib-windows`は約676万命令少ない
+- 根拠にしている所: `crates/eml_rt/examples/rt_bench.rs`、`crates/eml_rt/examples/rt_extern_bench.rs`、`crates/eml_nrt/examples/nrt_bench.rs`の`pin_one_page`のコメント、[オブジェクトモデル](../spec/object-model.md)の「ページの留め」

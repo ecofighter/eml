@@ -3,7 +3,7 @@ use std::hint::black_box;
 use std::sync::Arc;
 
 use eml_nrt::{Fatal, enter};
-use eml_rt::{Buffering, Control, Ctx, Fast, HostRef, Limits, StdHost};
+use eml_rt::{Buffering, Control, Ctx, Fast, Heap, HostRef, Limits, StdHost};
 
 eml_nrt::entries! {
     const BENCH;
@@ -66,4 +66,22 @@ fn main() {
         other => panic!("a case: empty, enter, entry-plain, entry-shim; got {other:?}"),
     }
     println!("{x}");
+    pin_one_page();
+}
+
+/// 計測の後に、大きい物体のページを1回留めて外す。プログラムのどこにも留めがないと、コンパイラは大きい物体を
+/// 空ける道から留めの確かめを消すことがあり、計測は`eml`が実行しない解放を測る。計測の前に呼ぶと計測のループが
+/// 繰り返しごとに1命令変わったので、計測の後に呼ぶ
+/// (docs/implementation/benchmarks.mdの「計測のプログラムのページの留め」)。
+fn pin_one_page() {
+    let mut heap = Heap::<Fast>::new();
+    // 小さい物体の上限の128語を超える長さにして、大きい物体のページに置く
+    let w = heap.alloc_unboxed(1024, 0, false);
+    // SAFETY: wはこのヒープで確保した生きている物体である。
+    let pin = unsafe { heap.pin(w) }
+        .unwrap()
+        .expect("a large array is pinned");
+    // SAFETY: wの参照を1つ持っている。留めている間にページは取り置かれ、留めを落とすときにOSに返る。
+    unsafe { heap.decref(w) }.unwrap();
+    drop(pin);
 }
