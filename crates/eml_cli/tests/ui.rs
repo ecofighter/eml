@@ -588,6 +588,9 @@ fn stats_are_compared_by_cancellations_and_channels() {
                 placed_jobs: 0,
                 holds_raised: 0,
                 holds_lowered: 0,
+                claims: 0,
+                join_waits: 0,
+                reorders: 0,
             }
         });
         Ran {
@@ -638,6 +641,9 @@ fn stats_of_driver_runs_are_compared_without_the_work_counts() {
                 placed_jobs: 0,
                 holds_raised: 0,
                 holds_lowered: 0,
+                claims: 0,
+                join_waits: 0,
+                reorders: 0,
             }),
         }
     };
@@ -1901,6 +1907,9 @@ fn finished_with(stats: RunStats) -> Ran {
             placed_jobs: 0,
             holds_raised: 0,
             holds_lowered: 0,
+            claims: 0,
+            join_waits: 0,
+            reorders: 0,
         }),
     }
 }

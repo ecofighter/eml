@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use eml_nrt::image::{
-    Census, DATUM_BIG_INT, DATUM_EFFECT, DATUM_FLOAT, DATUM_MASK, DATUM_STRING, DatumRow, FnRow,
-    Image, MaskRow, NO_EFFECT, NO_FILE, Options, SiteRow, Slice, Start, Str, mask_bytes,
+    Census, DATUM_BIG_INT, DATUM_EFFECT, DATUM_FLOAT, DATUM_MASK, DATUM_STRING, DatumRow, Door,
+    Entrances, FnRow, Image, MaskRow, NO_EFFECT, NO_FILE, Options, SiteRow, Slice, Str, mask_bytes,
 };
 use eml_nrt::mode::Checked;
 use eml_nrt::run::{LIMIT_HEADROOM_BYTES, STACK_HARD_MARGIN, run};
@@ -52,14 +52,17 @@ fn run_with(
     result_rc: bool,
     options: Options,
 ) -> Result<Finished, RuntimeError> {
-    let start = Start {
-        thunk,
-        entry: std::ptr::null(),
+    let entrances = Entrances {
+        main: Door {
+            thunk,
+            code: std::ptr::null(),
+        },
         argv: argv.as_mut_ptr(),
         result_rc,
+        root_result: None,
     };
     // SAFETY: `image`の表はこの呼び出しの間生きていて、代役のthunkは`argv`の中だけを読み書きする
-    unsafe { run::<eml_rt::Fast>(image, &start, &RunConfig::default(), host(), options) }
+    unsafe { run::<eml_rt::Fast>(image, &entrances, &RunConfig::default(), host(), options) }
 }
 
 fn native_fault(fault: RunFault) -> RuntimeError {
@@ -90,17 +93,20 @@ fn returns_and_finishes() {
 
 /// 検査モードで`thunk`を入口にして`image`を走らせる。
 fn run_checked(thunk: Thunk, argv: &mut [u64], result_rc: bool) -> Result<Finished, RuntimeError> {
-    let start = Start {
-        thunk,
-        entry: std::ptr::null(),
+    let entrances = Entrances {
+        main: Door {
+            thunk,
+            code: std::ptr::null(),
+        },
         argv: argv.as_mut_ptr(),
         result_rc,
+        root_result: None,
     };
     // SAFETY: `image`の表はこの呼び出しの間生きていて、代役のthunkは`argv`の中だけを読み書きする
     unsafe {
         run::<Checked>(
             &empty(),
-            &start,
+            &entrances,
             &RunConfig::default(),
             host(),
             Options::default(),

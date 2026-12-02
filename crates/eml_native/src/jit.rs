@@ -12,8 +12,8 @@ use eml_extern::ExternEffect;
 use eml_lir::{OpRet, Program, Repr, Trusted};
 use eml_nrt::image::{
     CodeRow, DATUM_BIG_INT, DATUM_EFFECT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT, DATUM_FN, DATUM_MASK,
-    DATUM_SIG, DATUM_STRING, DatumRow, FnRow, Image, MaskRow, NO_EFFECT, Options, PapRow, SiteRow,
-    Slice, Start, Str,
+    DATUM_SIG, DATUM_STRING, DatumRow, Door, Entrances, FnRow, Image, MaskRow, NO_EFFECT, Options,
+    PapRow, SiteRow, Slice, Str,
 };
 use eml_nrt::mode::{Checked, Engine, Fast};
 use eml_nrt::{Finished, HostRef, Kind, RunConfig, RunFault, RuntimeError, Thunk};
@@ -662,11 +662,11 @@ impl NativeMachine {
         options: Options,
     ) -> Result<Finished, RuntimeError> {
         let tables = self.tables.as_ref().expect("a program is loaded");
-        let start = Start {
-            thunk,
-            entry: code,
+        let entrances = Entrances {
+            main: Door { thunk, code },
             argv: argv.as_mut_ptr(),
             result_rc,
+            root_result: None,
         };
         // SAFETY: `image`の表は`self`のもので、呼び出しの間生きていて変わらない。どの`Str`も`String`から作る。どの
         // データのslotも、moduleが値ごとに1つ定義した8バイトにそろえた書ける語で、領域はマシンが終わるまで返さない。
@@ -679,7 +679,7 @@ impl NativeMachine {
             if self.checked() {
                 run_in::<Checked>(
                     &tables.image,
-                    &start,
+                    &entrances,
                     &self.config,
                     self.host.clone(),
                     options,
@@ -687,7 +687,7 @@ impl NativeMachine {
             } else {
                 run_in::<Fast>(
                     &tables.image,
-                    &start,
+                    &entrances,
                     &self.config,
                     self.host.clone(),
                     options,
@@ -719,13 +719,13 @@ impl Drop for NativeMachine {
 /// `eml_nrt::run::run`と同じ。
 unsafe fn run_in<M: Engine>(
     image: &Image,
-    start: &Start,
+    entrances: &Entrances,
     config: &RunConfig,
     host: HostRef,
     options: Options,
 ) -> Result<Finished, RuntimeError> {
     // SAFETY: 呼ぶ側の約束
-    unsafe { eml_nrt::run::run::<M>(image, start, config, host, options) }
+    unsafe { eml_nrt::run::run::<M>(image, entrances, config, host, options) }
 }
 
 /// `builder`に、モード`M`のどのエントリのアドレスも渡す。`M`は、マシンの下ろし方とrunのモードである。

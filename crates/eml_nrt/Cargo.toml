@@ -16,6 +16,12 @@ eml_rows.workspace = true
 eml_rt.workspace = true
 eml_sched.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
 [[test]]
 name = "integration"
 path = "tests/main.rs"

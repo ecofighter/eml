@@ -1138,7 +1138,7 @@ VM の `Task` は `limit: Limit` を持つ。状態ごとに `Ctx` の深さの�
 
 ## `RunStats`
 
-`Machine::run`、`run_shown`、`eml_vm::execute`は、成功すると`Finished { stats, exit, preemptions, workers, placed, placed_tasks, pinned_tasks, placed_jobs }`を返す。`stats`は下の`RunStats`で、`exit`は`exit`で終わったときの終了コード (`Option<i64>`。終わりの欄から読む。「`exit`」)、`preemptions`は`Seeded`の`tick`が始めた切り替えの数、`workers`はそのrunが始めに作ったworkerの数 (メインのworkerは数えない)、`placed`はほかのworkerに置いた`par`の右の子の数、`placed_tasks`はほかのworkerに置いた`Async`のタスクの数、`pinned_tasks`は固定して始めたタスクの数 (「`Async`のタスク」)、`placed_jobs`はほかのworkerに置いた`compute`の仕事の数 (どれも「タスクとスケジュール」) である。
+`Machine::run`、`run_shown`、`eml_vm::execute`は、成功すると`Finished { stats, exit, preemptions, workers, placed, placed_tasks, pinned_tasks, placed_jobs, claims, join_waits, reorders }`を返す。`stats`は下の`RunStats`で、`exit`は`exit`で終わったときの終了コード (`Option<i64>`。終わりの欄から読む。「`exit`」)、`preemptions`は`Seeded`の`tick`が始めた切り替えの数、`workers`はそのrunが始めに作ったworkerの数 (メインのworkerは数えない)、`placed`はほかのworkerに置いた`par`の右の子の数、`placed_tasks`はほかのworkerに置いた`Async`のタスクの数、`pinned_tasks`は固定して始めたタスクの数 (「`Async`のタスク」)、`placed_jobs`はほかのworkerに置いた`compute`の仕事の数 (どれも「タスクとスケジュール」) である。`claims`、`join_waits`、`reorders`には、VMはどれも0を報告する。
 
 `RunStats` は、実行の仕事の回数と、同時に生きていたヒープの物体の数と、スタックの語の数の最大である。検査モードだけで数え、速いモードの欄は 0 のままである。実行時エラーとリークのときは返さない。欄は次の23で、`peak_objects` と `peak_stack` 以外が仕事の回数である。
 

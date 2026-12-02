@@ -117,6 +117,15 @@ pub struct Finished {
     /// (docs/spec/vm.mdの「GUIのPark」)。
     pub holds_raised: u64,
     pub holds_lowered: u64,
+    /// workerがほかのworkerの開いた一覧から取った仕事の数。スケジューラが`sequence::Counts`の`claims`に数えるもので、
+    /// VMは0を報告する (docs/spec/runtime.mdの「runの手順」)。
+    pub claims: u64,
+    /// `fork::wait_join`の呼び出しの数。スケジューラが`sequence::Counts`の`join_waits`に数えるもので、VMは0を報告する
+    /// (docs/spec/runtime.mdの「runの手順」)。
+    pub join_waits: u64,
+    /// 準備のできた列の頭でない項の選びの数と、128より短い予算が切れた数 (エントリごとに1回) の和。スケジューラが
+    /// `sequence::Counts`の`reorders`に数えるもので、VMは0を報告する (docs/spec/runtime.mdの「runの手順」)。
+    pub reorders: u64,
 }
 impl Finished {
     /// `load_only`の実行の結果。`main`を実行していないので、数はすべて0で`exit`はない。
@@ -132,6 +141,9 @@ impl Finished {
             placed_jobs: 0,
             holds_raised: 0,
             holds_lowered: 0,
+            claims: 0,
+            join_waits: 0,
+            reorders: 0,
         }
     }
 }

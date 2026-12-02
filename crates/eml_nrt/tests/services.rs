@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use eml_nrt::image::{
-    ACTION_CONTINUE, FnRow, Image, NO_EFFECT, Options, SiteRow, Slice, Start, Str,
+    ACTION_CONTINUE, Door, Entrances, FnRow, Image, NO_EFFECT, Options, SiteRow, Slice, Str,
 };
 use eml_nrt::{Finished, HostRef, RunConfig, RuntimeError, Thunk, eml_nrt_safepoint};
 use eml_rt::{Buffering, Control, Ctx, Fast, StdHost, Word};
@@ -45,16 +45,25 @@ fn run_f(sites: &[SiteRow], thunk: Thunk, argv: &mut [u64]) -> Result<Finished, 
         panic_effect: NO_EFFECT,
         io_effect: NO_EFFECT,
     };
-    let start = Start {
-        thunk,
-        entry: std::ptr::null(),
+    let entrances = Entrances {
+        main: Door {
+            thunk,
+            code: std::ptr::null(),
+        },
         argv: argv.as_mut_ptr(),
         result_rc: false,
+        root_result: None,
     };
     let options = Options::default();
     // SAFETY: `image`の表はこの呼び出しの間生きていて、代役のthunkは`argv`の中だけを読み書きする
     unsafe {
-        eml_nrt::run::run::<eml_rt::Fast>(&image, &start, &RunConfig::default(), host(), options)
+        eml_nrt::run::run::<eml_rt::Fast>(
+            &image,
+            &entrances,
+            &RunConfig::default(),
+            host(),
+            options,
+        )
     }
 }
 

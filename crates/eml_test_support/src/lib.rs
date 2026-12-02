@@ -482,7 +482,8 @@ pub fn execute_finished(
     }
 }
 
-/// ネイティブのテストの実行は、どれもこれを通る。
+/// ネイティブのテストの実行は、どれもこれを通る。runは`NATIVE_CALLER_STACK`のスタックを持つスレッドで呼ぶ。テストの
+/// スレッドのスタックの大きさはテストの道具が決めるので、呼ぶスレッドを使うrunが頼れる大きさをここで1つに決める。
 #[cfg(feature = "run")]
 pub fn execute_native(
     program: &eml_lir::Trusted,
@@ -490,8 +491,22 @@ pub fn execute_native(
     config: &RunConfig,
     host: HostRef,
 ) -> Result<Finished, RuntimeError> {
-    eml_native::execute(program, linked, config, host, native_options())
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("eml-native-caller".to_string())
+            .stack_size(NATIVE_CALLER_STACK)
+            .spawn_scoped(scope, || {
+                eml_native::execute(program, linked, config, host, native_options())
+            })
+            .expect("the thread of a native run starts")
+            .join()
+            .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+    })
 }
+
+/// `execute_native`がrunを呼ぶスレッドのスタックのバイト数。
+#[cfg(feature = "run")]
+const NATIVE_CALLER_STACK: usize = 16 << 20;
 
 /// テストのネイティブのrunの`Options`を決める唯一の所。どのrunも終わりにcensusで漏れを確かめる。
 #[cfg(feature = "run")]

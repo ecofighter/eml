@@ -4,7 +4,7 @@ use std::sync::Arc;
 use eml_cabi::Linked;
 use eml_lir::Trusted;
 use eml_native::{Arg, NativeMachine};
-use eml_nrt::image::Start;
+use eml_nrt::image::{Door, Entrances};
 use eml_nrt::{Finished, HostRef, RunConfig, RunStats, RuntimeError, Thunk};
 use eml_rt::{Buffering, Ctx, Fast, StdHost, Word};
 use eml_test_support::{Engine, capture, execute_finished};
@@ -184,13 +184,13 @@ pub struct Visits<R> {
 /// `entry_of`の約束を守る引数を渡す。
 pub type StandIn<V> = unsafe fn(*mut Ctx<Fast>, &mut V);
 
-/// runの入口のthunkが`Start.entry`として受け取るもの。
+/// runの入口のthunkが`Door.code`として受け取るもの。
 struct Stand<V> {
     visit: V,
     body: StandIn<V>,
 }
 
-/// どの代役にも共通の入口のthunk。`Start.entry`を`Stand<V>`に戻すのはここだけで、`V`は`run_stand_in`が置いたものと
+/// どの代役にも共通の入口のthunk。`Door.code`を`Stand<V>`に戻すのはここだけで、`V`は`run_stand_in`が置いたものと
 /// 型引数で同じになる。
 unsafe extern "C" fn trampoline<V>(ctx: *mut std::ffi::c_void, entry: *const u8, _argv: *mut u64) {
     let ctx = ctx.cast::<Ctx<Fast>>();
@@ -206,11 +206,14 @@ fn run_stand_in<V>(
     stand: &mut Stand<V>,
 ) -> Result<Finished, RuntimeError> {
     let mut argv = [0u64; 1];
-    let start = Start {
-        thunk: trampoline::<V>,
-        entry: (&raw mut *stand).cast(),
+    let entrances = Entrances {
+        main: Door {
+            thunk: trampoline::<V>,
+            code: (&raw mut *stand).cast(),
+        },
         argv: argv.as_mut_ptr(),
         result_rc: false,
+        root_result: None,
     };
     let image = machine.image().expect("a program is loaded");
     // SAFETY: `trampoline`は代役を呼ぶだけで、代役は`StandIn`の約束を守る。`stand`はrunの間生きていて、`trampoline`
@@ -218,7 +221,7 @@ fn run_stand_in<V>(
     unsafe {
         eml_nrt::run::run::<eml_nrt::mode::Fast>(
             image,
-            &start,
+            &entrances,
             &RunConfig::default(),
             host(),
             native_options(),

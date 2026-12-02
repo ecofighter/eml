@@ -739,6 +739,9 @@ impl<M: Mode> Machine<M> {
             placed_jobs: scheduled.placed_jobs,
             holds_raised: scheduled.holds_raised,
             holds_lowered: scheduled.holds_lowered,
+            claims: 0,
+            join_waits: 0,
+            reorders: 0,
         }
     }
 

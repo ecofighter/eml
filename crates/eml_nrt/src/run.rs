@@ -16,7 +16,7 @@ use crate::constants::{self, Datum};
 use crate::enter::{FATAL_FAULT, FATAL_PANICKED, FATAL_RECORDED, Fatal, detached, enter};
 use crate::image::{
     DATUM_BIG_INT, DATUM_EFFECT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT, DATUM_FN, DATUM_MASK,
-    DATUM_SIG, DATUM_STRING, DatumRow, Image, Options, Start,
+    DATUM_SIG, DATUM_STRING, DatumRow, Entrances, Image, Options,
 };
 use crate::worker::{NATIVE_CODE, Worker};
 
@@ -40,20 +40,21 @@ fn fault(fault: RunFault) -> RuntimeError {
     }
 }
 
-/// `image`のプログラムを、新しいworkerのスレッドで`start`から走らせ、終わるのを待つ。
+/// `image`のプログラムを、新しいworkerのスレッドで`entrances.main`から走らせ、終わるのを待つ。
 ///
 /// # Safety
 /// `image`の表は呼び出しの間生きていて変わらず、どの`Str`もUTF-8を持つ。どの`DatumRow.slot`も、ほかの誰も使わない
 /// 書ける領域で、8にそろい、`DATUM_MASK`の行では`mask_bytes(items.len)`バイト、ほかの行では1語である。`DATUM_MASK`の
 /// 行の`items`は、生きている行を指す。呼び出しは、同じ`image`のほかのrunと重ならない。
-/// `start.thunk`と、それが呼ぶエントリ (`entries::<M>()`) は、どれもモード`M`のものである。
-/// `start.thunk`を`start.entry`と`start.argv`で呼ぶことは、`image`のためにコンパイルしたemlのコードへの正しい呼び出しで
-/// あるか、そのコードの規則を守る代役を走らせる。代役は`ctx`をworkerのスレッドの上でだけ使い、emlのコードかエントリの
-/// 呼び出しをまたいでそれへの参照を持たない。panicで巻き戻らない。`eml_fatal`で終わりうる呼び出しをまたいで、デストラクタを
-/// 持つ値を生かしておかない。emlのコードが残しうる状態の`ctx`で戻る。`start.argv`は引数と結果の場所を持つ。
+/// `entrances.main.thunk`と、それが呼ぶエントリ (`entries::<M>()`) は、どれもモード`M`のものである。
+/// `entrances.main.thunk`を`entrances.main.code`と`entrances.argv`で呼ぶことは、`image`のためにコンパイルしたemlの
+/// コードへの正しい呼び出しであるか、そのコードの規則を守る代役を走らせる。代役は`ctx`をworkerのスレッドの上で
+/// だけ使い、emlのコードかエントリの呼び出しをまたいでそれへの参照を持たない。panicで巻き戻らない。`eml_fatal`で
+/// 終わりうる呼び出しをまたいで、デストラクタを持つ値を生かしておかない。emlのコードが残しうる状態の`ctx`で戻る。
+/// `entrances.argv`は引数と結果の場所を持つ。
 pub unsafe fn run<M: Engine>(
     image: &Image,
-    start: &Start,
+    entrances: &Entrances,
     config: &RunConfig,
     host: HostRef,
     options: Options,
@@ -75,7 +76,7 @@ pub unsafe fn run<M: Engine>(
                     )));
                 }
                 // SAFETY: 呼ぶ側の約束
-                unsafe { on_worker::<M>(image, start, control, host, options) }
+                unsafe { on_worker::<M>(image, entrances, control, host, options) }
             })
             .map_err(|_| fault(RunFault::Internal("the worker thread cannot be started")))?;
         let mut parts = Some((open, worker));
@@ -101,7 +102,7 @@ pub unsafe fn run<M: Engine>(
 /// `run`と同じ。
 unsafe fn on_worker<M: Engine>(
     image: &Image,
-    start: &Start,
+    entrances: &Entrances,
     control: &Arc<Control>,
     host: HostRef,
     options: Options,
@@ -119,12 +120,19 @@ unsafe fn on_worker<M: Engine>(
     ctx.set_runtime((&raw mut worker).cast());
     let raw = &raw mut ctx;
     // SAFETY: 呼ぶ側の約束。`ctx`と`worker`への参照をエントリをまたいで持たない
-    let entered = unsafe { enter(raw, start.thunk, start.entry, start.argv) };
+    let entered = unsafe {
+        enter(
+            raw,
+            entrances.main.thunk,
+            entrances.main.code,
+            entrances.argv,
+        )
+    };
     ctx.set_runtime(std::ptr::null_mut());
     debug_assert!(detached(&ctx), "the context is still entered");
     match entered {
         // SAFETY: 呼ぶ側の約束
-        Ok(()) => unsafe { finish(&mut ctx, &mut worker, start, options) },
+        Ok(()) => unsafe { finish(&mut ctx, &mut worker, entrances, options) },
         Err(fatal) => {
             let error = fatal_error(&mut ctx, &mut worker, fatal);
             // 失敗したrunも出力を書き出す。出力と誤りの順を保つためである
@@ -188,11 +196,11 @@ unsafe fn fill_data<M: Mode>(
 /// (docs/spec/native.md の「実行の始めと終わり」)。
 ///
 /// # Safety
-/// `start.argv[0]`はエントリの結果を持つ。
+/// `entrances.argv[0]`はエントリの結果を持つ。
 unsafe fn finish<M: Engine>(
     ctx: &mut Ctx<M>,
     worker: &mut Worker,
-    start: &Start,
+    entrances: &Entrances,
     options: Options,
 ) -> Result<Finished, RuntimeError> {
     if ctx.yielding() != 0 {
@@ -211,10 +219,10 @@ unsafe fn finish<M: Engine>(
         }
         // 先に書いた者がいても、その終了コードが勝つだけなので、結果は見ない (docs/spec/vm.md の「`Async` のタスク」)
         ctx.heap().control().exit(code);
-    } else if start.result_rc {
+    } else if entrances.result_rc {
         // SAFETY: 呼ぶ側の約束。結果はrunが持つ参照である
         unsafe {
-            let result = start.argv.cast::<Word>().read();
+            let result = entrances.argv.cast::<Word>().read();
             ctx.heap_mut().decref(result).map_err(|e| fault(e.into()))?;
         }
     }
@@ -247,6 +255,9 @@ unsafe fn finish<M: Engine>(
         placed_jobs: 0,
         holds_raised: 0,
         holds_lowered: 0,
+        claims: 0,
+        join_waits: 0,
+        reorders: 0,
     })
 }
 

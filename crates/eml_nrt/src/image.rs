@@ -213,18 +213,27 @@ pub const NO_EFFECT: u32 = u32::MAX;
 // runのコードを動かすどのworkerのヒープも、コードを動かす前にそのrunの塊を付ける
 unsafe impl Sync for Image {}
 
-/// runがコードに入る所。`eml_enter`の引数と、エントリの結果が数える語かどうかである。
+/// `eml_enter`が呼ぶ関数1つ。`thunk`を`code`と項ごとの`argv`で呼ぶ。
 #[derive(Debug, Clone, Copy)]
-pub struct Start {
+pub struct Door {
     pub thunk: Thunk,
-    pub entry: *const u8,
-    pub argv: *mut u64,
-    pub result_rc: bool,
+    pub code: *const u8,
 }
 
-// SAFETY: 安全なAPIはどれも`Start`のポインタの先を読み書きしない。ポインタを使うのは`unsafe fn`の`run`だけで、呼ぶ側が
-// 待っている間のworkerのスレッドから使う
-unsafe impl Sync for Start {}
+/// runがコードに入る所である (docs/spec/native.mdの「`Image`」)。`main`と`argv`は、runの`eml_enter`の引数である。
+/// `root_result`があれば、`main`は始めの関数で、`root_result`は根の`Task`を受け取るエントリである。
+#[derive(Debug, Clone, Copy)]
+pub struct Entrances {
+    pub main: Door,
+    pub argv: *mut u64,
+    /// エントリの結果が、runの手放す数える語かどうか。エントリは、`root_result`があればそれで、なければ`main`である。
+    pub result_rc: bool,
+    pub root_result: Option<Door>,
+}
+
+// SAFETY: 安全なAPIはどれも`Entrances`のポインタの先を読み書きしない。ポインタを使うのは`unsafe fn`の`run`だけで、
+// 呼ぶ側が待っている間のworkerのスレッドから使う
+unsafe impl Sync for Entrances {}
 
 /// 成功したrunの終わりに、ヒープに残った物体を数えるか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

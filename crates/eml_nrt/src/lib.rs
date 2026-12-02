@@ -16,6 +16,7 @@ pub mod mode;
 mod rows;
 pub mod run;
 mod services;
+mod stack;
 #[cfg(test)]
 mod trust;
 pub mod worker;
