@@ -94,6 +94,19 @@ pub(crate) fn host_flush(host: &HostRef) -> Result<(), Box<str>> {
     host.host.flush().map_err(|e| e.to_string().into_boxed_str())
 }
 
+impl HostRef {
+    /// Hostがまとめて持っている出力を書かせる。`Ctx`を通さないので、使える`Ctx`がないときもHostの出力を書き出せる。
+    pub fn flush(&self) -> (r: Result<(), Fault>)
+        ensures
+            r is Ok || (r matches Err(Fault::Output(_))),
+    {
+        match host_flush(self) {
+            Ok(()) => Ok(()),
+            Err(e) => Err(Fault::Output(e)),
+        }
+    }
+}
+
 /// 書くために開くときの、すでにあるファイルの扱い。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WriteMode {

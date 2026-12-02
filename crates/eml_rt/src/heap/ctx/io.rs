@@ -270,10 +270,7 @@ impl<M: Mode> Ctx<M> {
             *final(self) == *old(self),
             r is Ok || (r matches Err(Fault::Output(_))),
     {
-        match host_flush(&self.host) {
-            Ok(()) => Ok(()),
-            Err(e) => Err(Fault::Output(e)),
-        }
+        self.host.flush()
     }
 
     /// `FileIn.open`、`FileOut.create`、`FileOut.append`。パス `path` のファイルを `open` の向きで Host に開かせ、`lin`

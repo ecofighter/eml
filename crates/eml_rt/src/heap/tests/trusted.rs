@@ -1774,6 +1774,23 @@ fn println_goes_through_the_host<M: Mode>() {
     assert_eq!(mortal(&mut ctx), 0);
 }
 
+/// `HostRef`は、`Ctx`を通さずに、Hostがまとめて持っている出力を書かせる(T11、docs/spec/object-model.mdの
+/// 「`unsafe` の核」)。
+fn a_host_ref_flushes_its_host_without_a_ctx<M: Mode>() {
+    let memory = Arc::new(MemoryHost::default());
+    let host = host(&memory);
+    let mut ctx = Ctx::<M>::new(Arc::new(Control::new(Limits::default())), host.clone());
+    unsafe {
+        let a = ctx.heap_mut().alloc_string("日本");
+        ctx.println(crate::Stream::Out, a).unwrap();
+    }
+    assert_eq!(memory.flushes(), 0);
+    host.flush().unwrap();
+    assert_eq!(memory.flushes(), 1);
+    assert_eq!(memory.out(), "日本\n");
+    assert_eq!(mortal(&mut ctx), 0);
+}
+
 /// `handle_read` でハンドルを借りて読み、読んだ中身を写して手放す。
 unsafe fn read_borrowed<M: Mode>(
     ctx: &mut Ctx<M>,
@@ -3103,6 +3120,7 @@ both_modes!(
     a_lin_part_moves_to_another_thread_and_back,
     recovery_copies_from_another_heaps_pages,
     println_goes_through_the_host,
+    a_host_ref_flushes_its_host_without_a_ctx,
     borrowed_lines_cross_the_buffer,
     borrowed_reads_cross_the_buffer_and_fail,
     borrowed_bytes_go_through_the_host,
