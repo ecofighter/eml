@@ -1,0 +1,129 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+$ (on work) bench/native-gate.sh base
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 門 |
+|---|---:|---:|---|
+| `fib` | +0.000 | +0 | ok |
+| `loop` | +0.000 | +0 | ok |
+exit=0
+native.sh calls: 2 (base side: 1)
+branch after: work
+
+$ (on work) bench/native-gate.sh base 3
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 門 |
+|---|---:|---:|---|
+| `fib` | +0.000 | +0 | ok |
+| `loop` | +0.000 | +0 | ok |
+exit=0
+native.sh calls: 6 (base side: 3)
+branch after: work
+
+$ (on over-branch) bench/native-gate.sh base
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 門 |
+|---|---:|---:|---|
+| `fib` | +0.800 | +8000 | 超えた |
+| `loop` | +0.000 | +0 | ok |
+
++0.5%を超えた行を3回の交互の組で測り直す: fib 
+
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 門 |
+|---|---:|---:|---|
+| `fib` | +0.800 | +8000 | 超えた |
+
++0.5%を超えた行を15回の交互の組で測り直す: fib 
+
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 門 |
+|---|---:|---:|---|
+| `fib` | +0.800 | +8000 | 超えた |
+exit=1
+native.sh calls: 38 (base side: 19)
+branch after: over-branch
+
+$ (on over-branch) bench/native-gate.sh base 3
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 門 |
+|---|---:|---:|---|
+| `fib` | +0.800 | +8000 | 超えた |
+| `loop` | +0.000 | +0 | ok |
+
++0.5%を超えた行を15回の交互の組で測り直す: fib 
+
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 門 |
+|---|---:|---:|---|
+| `fib` | +0.800 | +8000 | 超えた |
+exit=1
+native.sh calls: 36 (base side: 18)
+branch after: over-branch
+
+$ (on over-branch) bench/native-gate.sh --displaced fib=8000 base
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 配置の差 (命令) | 判定した差の中央値 (%) | 判定した差の中央値 (命令) | 門 |
+|---|---:|---:|---:|---:|---:|---|
+| `fib` | +0.800 | +8000 | 8000 | +0.000 | +0 | ok |
+| `loop` | +0.000 | +0 | | | | ok |
+exit=0
+native.sh calls: 2 (base side: 1)
+branch after: over-branch
+
+$ (on over-branch) bench/native-gate.sh --displaced fibx=1 base
+bench/native-gate.sh: --displacedの行`fibx`は表にない
+exit=2
+native.sh calls: 2 (base side: 1)
+branch after: over-branch
+
+$ (on over-branch) bench/native-gate.sh --displaced fib=10000 base
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 配置の差 (命令) | 判定した差の中央値 (%) | 判定した差の中央値 (命令) | 門 |
+|---|---:|---:|---:|---:|---:|---|
+| `fib` | +0.800 | +8000 | 10000 | -0.200 | -2000 | ok |
+| `loop` | +0.000 | +0 | | | | ok |
+
+`fib`の配置の差10000命令は測った差の中央値+8000命令より大きい
+exit=0
+native.sh calls: 2 (base side: 1)
+branch after: over-branch
+
+$ (on over-branch) bench/native-gate.sh --displaced fib=10001 base
+bench/native-gate.sh: `fib`の配置の差10001命令はBASEの命令の数1000000の1.0%を超える
+exit=2
+native.sh calls: 2 (base side: 1)
+branch after: over-branch
+
+$ (on over-branch) bench/native-gate.sh --displaced fib=5000 base
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 配置の差 (命令) | 判定した差の中央値 (%) | 判定した差の中央値 (命令) | 門 |
+|---|---:|---:|---:|---:|---:|---|
+| `fib` | +0.800 | +8000 | 5000 | +0.300 | +3000 | ok |
+| `loop` | +0.000 | +0 | | | | ok |
+exit=0
+native.sh calls: 2 (base side: 1)
+branch after: over-branch
+
+$ (on over-branch) bench/native-gate.sh --displaced fib=1000 base
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 配置の差 (命令) | 判定した差の中央値 (%) | 判定した差の中央値 (命令) | 門 |
+|---|---:|---:|---:|---:|---:|---|
+| `fib` | +0.800 | +8000 | 1000 | +0.700 | +7000 | 超えた |
+| `loop` | +0.000 | +0 | | | | ok |
+
++0.5%を超えた行を3回の交互の組で測り直す: fib 
+
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 配置の差 (命令) | 判定した差の中央値 (%) | 判定した差の中央値 (命令) | 門 |
+|---|---:|---:|---:|---:|---:|---|
+| `fib` | +0.800 | +8000 | 1000 | +0.700 | +7000 | 超えた |
+
++0.5%を超えた行を15回の交互の組で測り直す: fib 
+
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 配置の差 (命令) | 判定した差の中央値 (%) | 判定した差の中央値 (命令) | 門 |
+|---|---:|---:|---:|---:|---:|---|
+| `fib` | +0.800 | +8000 | 1000 | +0.700 | +7000 | 超えた |
+exit=1
+native.sh calls: 38 (base side: 19)
+branch after: over-branch
+
+$ (on over-branch) bench/native-gate.sh --displaced fib base
+使い方: bench/native-gate.sh [--displaced '行=命令 行=命令…'] BASE [組の数]。BASEはコミット、組の数は1以上の整数、命令は0以上の整数
+exit=2
+native.sh calls: 0 (base side: 0)
+branch after: over-branch
+
+$ (on over-branch) bench/native-gate.sh --bogus x base
+使い方: bench/native-gate.sh [--displaced '行=命令 行=命令…'] BASE [組の数]。BASEはコミット、組の数は1以上の整数、命令は0以上の整数
+exit=2
+native.sh calls: 0 (base side: 0)
+branch after: over-branch
+

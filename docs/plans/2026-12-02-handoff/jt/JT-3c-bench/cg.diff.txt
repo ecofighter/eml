@@ -1,0 +1,406 @@
+--------------------------------------------------------------------------------
+-- Metadata
+--------------------------------------------------------------------------------
+Invocation:       /nix/store/4298593522xgrr28874w20cvvs742r51-valgrind-3.27.1/bin/cg_annotate --diff .git/nc-keep/jt/JT-3c-bench/cg.base.out .git/nc-keep/jt/JT-3c-bench/cg.head.out
+Command 1:        target/release/eml run --native bench/empty.em
+Command 2:        (same as Command 1)
+Events recorded:  Ir
+Events shown:     Ir
+Event sort order: Ir
+Threshold:        0.1%
+Annotation:       on
+
+--------------------------------------------------------------------------------
+-- Summary
+--------------------------------------------------------------------------------
+Ir______________ 
+
+609,121 (100.0%)  PROGRAM TOTALS
+
+--------------------------------------------------------------------------------
+-- File:function summary
+--------------------------------------------------------------------------------
+  Ir______________________  file:function
+
+< 609,121 (100.0%, 100.0%)  ???:
+   75,488  (12.4%)            <regalloc2::ion::data_structures::Env<cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>>::init
+   39,618   (6.5%)            <regalloc2::ion::data_structures::Env<cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>>::run
+   33,330   (5.5%)            __memcpy_avx_unaligned_erms
+   25,277   (4.1%)            _int_malloc
+   20,900   (3.4%)            free
+   18,558   (3.0%)            <alloc::vec::Vec<regalloc2::ion::data_structures::PRegData>>::resize
+   18,262   (3.0%)            malloc
+   14,868   (2.4%)            <alloc::raw_vec::RawVecInner>::finish_grow
+   13,760   (2.3%)            <alloc::collections::btree::map::BTreeMap<u32, u64> as core::ops::drop::Drop>::drop
+   12,807   (2.1%)            <regalloc2::ion::data_structures::Env<cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>>::try_to_allocate_bundle_to_reg
+   12,370   (2.0%)            core::ptr::drop_glue::<regalloc2::ion::data_structures::Ctx>
+   12,185   (2.0%)            _int_free_merge_chunk
+   11,972   (2.0%)            <regalloc2::ion::reg_traversal::RegTraversalIter>::new
+   10,771   (1.8%)            <cranelift_codegen::egraph::elaborate::Elaborator>::elaborate
+   10,067   (1.7%)            _int_free_create_chunk
+    7,923   (1.3%)            <cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::emit
+    7,544   (1.2%)            <regalloc2::ion::data_structures::Env<cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>>::recompute_bundle_properties
+    7,412   (1.2%)            <cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst> as regalloc2::Function>::inst_operands
+    7,160   (1.2%)            <regalloc2::ion::data_structures::Env<cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>>::split_and_requeue_bundle
+    6,372   (1.0%)            <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>
+    5,802   (1.0%)            <cranelift_codegen::machinst::lower::Lower<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::lower::<cranelift_codegen::isa::x64::X64Backend>
+    5,800   (1.0%)            <cranelift_codegen::machinst::lower::Lower<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::new
+    5,599   (0.9%)            _int_realloc
+    5,479   (0.9%)            <regalloc2::ion::redundant_moves::RedundantMoveEliminator>::clear_alloc
+    5,405   (0.9%)            <alloc::collections::btree::map::BTreeMap<regalloc2::ion::data_structures::LiveRangeKey, regalloc2::ion::data_structures::LiveRangeIndex>>::insert
+    5,335   (0.9%)            realloc
+    4,554   (0.7%)            <cranelift_codegen::isa::x64::abi::X64ABIMachineSpec as cranelift_codegen::machinst::abi::ABIMachineSpec>::compute_arg_locs
+    4,533   (0.7%)            unlink_chunk.isra.0
+    4,382   (0.7%)            <regalloc2::ion::data_structures::Env<cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>>::compute_requirement
+    4,376   (0.7%)            <cranelift_codegen::ir::dfg::DataFlowGraph>::value_def
+    4,189   (0.7%)            cranelift_codegen::isa::x64::inst::emit::emit
+    4,119   (0.7%)            <regalloc2::ion::data_structures::Env<cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>>::insert_use_into_liverange
+    4,047   (0.7%)            <cranelift_codegen::egraph::EgraphPass>::run
+   -3,690  (-0.6%)            <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&&str>
+    3,678   (0.6%)            <cranelift_codegen::timing::enabled::DefaultTimingToken as core::ops::drop::Drop>::drop
+    3,546   (0.6%)            <alloc::collections::btree::map::BTreeMap<regalloc2::ion::data_structures::LiveRangeKey, regalloc2::ion::data_structures::LiveRangeIndex>>::range::<regalloc2::ion::data_structures::LiveRangeKey, core::ops::range::RangeFrom<regalloc2::ion::data_structures::LiveRangeKey>>
+    3,454   (0.6%)            <cranelift_codegen::machinst::reg::OperandCollector<<cranelift_codegen::machinst::vcode::VCodeBuilder<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::collect_operands::{closure#0}> as cranelift_codegen::machinst::reg::OperandVisitor>::add_operand
+    3,313   (0.5%)            <hashbrown::raw::RawTable<(regalloc2::Allocation, regalloc2::ion::redundant_moves::RedundantMoveState)>>::remove_entry::<hashbrown::map::equivalent_key<regalloc2::Allocation, regalloc2::Allocation, regalloc2::ion::redundant_moves::RedundantMoveState>::{closure#0}>
+    3,172   (0.5%)            <alloc::collections::binary_heap::BinaryHeap<regalloc2::ion::data_structures::PrioQueueEntry>>::pop
+    2,916   (0.5%)            getenv
+    2,784   (0.5%)            cranelift_codegen::alias_analysis::classify
+    2,692   (0.4%)            <cranelift_codegen::alias_analysis::AliasAnalysis>::new
+    2,349   (0.4%)            <cranelift_codegen::machinst::vcode::VRegAllocator<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::alloc
+    2,313   (0.4%)            <cranelift_codegen::machinst::vcode::VCodeBuilder<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::build
+    2,311   (0.4%)            <hashbrown::raw::RawTableInner>::fallible_with_capacity::<alloc::alloc::Global>
+    2,276   (0.4%)            <core::iter::adapters::chain::Chain<core::iter::adapters::chain::Chain<core::iter::adapters::copied::Copied<core::slice::iter::Iter<cranelift_codegen::ir::entities::Value>>, core::iter::adapters::flatten::FlatMap<core::slice::iter::Iter<cranelift_codegen::ir::instructions::BlockCall>, core::iter::adapters::filter_map::FilterMap<core::iter::adapters::map::Map<core::slice::iter::Iter<cranelift_codegen::ir::entities::Value>, <cranelift_codegen::ir::instructions::BlockCall>::args::{closure#0}>, <cranelift_codegen::ir::dfg::DataFlowGraph>::inst_values::{closure#0}::{closure#0}>, <cranelift_codegen::ir::dfg::DataFlowGraph>::inst_values::{closure#0}>>, core::iter::adapters::flatten::FlatMap<core::option::IntoIter<cranelift_codegen::ir::entities::ExceptionTable>, core::iter::adapters::filter_map::FilterMap<core::slice::iter::Iter<cranelift_codegen::ir::exception_table::InternalExceptionTableItem>, <cranelift_codegen::ir::exception_table::ExceptionTableData>::contexts::{closure#0}>, <cranelift_codegen::ir::dfg::DataFlowGraph>::inst_values::{closure#1}>> as core::iter::traits::iterator::Iterator>::next
+    2,232   (0.4%)            __libc_malloc2
+    2,028   (0.3%)            <cranelift_codegen::timing::DefaultProfiler as cranelift_codegen::timing::Profiler>::start_pass
+    2,012   (0.3%)            <alloc::collections::btree::node::Handle<alloc::collections::btree::node::NodeRef<alloc::collections::btree::node::marker::Mut, regalloc2::ion::data_structures::LiveRangeKey, regalloc2::ion::data_structures::LiveRangeIndex, alloc::collections::btree::node::marker::Leaf>, alloc::collections::btree::node::marker::Edge>>::insert_recursing::<alloc::alloc::Global, <alloc::collections::btree::map::entry::VacantEntry<regalloc2::ion::data_structures::LiveRangeKey, regalloc2::ion::data_structures::LiveRangeIndex>>::insert_entry::{closure#0}>
+    1,950   (0.3%)            __memset_avx2_unaligned_erms
+    1,914   (0.3%)            <regalloc2::ion::data_structures::Env<cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>>::add_liverange_to_vreg
+    1,891   (0.3%)            <cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::emit::{closure#0}
+    1,869   (0.3%)            <cranelift_codegen::dominator_tree::DominatorTree>::compute
+    1,811   (0.3%)            cranelift_codegen::isa::x64::lower::isle::generated_code::constructor_lower::<cranelift_codegen::machinst::isle::IsleContext<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst, cranelift_codegen::isa::x64::X64Backend>>
+    1,803   (0.3%)            <cranelift_frontend::frontend::FuncInstBuilder as cranelift_codegen::ir::builder::InstBuilderBase>::build
+    1,792   (0.3%)            _int_free_chunk
+    1,792   (0.3%)            <regalloc2::ion::reg_traversal::RegTraversalIter as core::iter::traits::iterator::Iterator>::next
+    1,782   (0.3%)            <hashbrown::map::HashMap<regalloc2::ion::data_structures::LiveBundleIndex, (), core::hash::BuildHasherDefault<rustc_hash::FxHasher>>>::insert
+    1,756   (0.3%)            <cranelift_codegen::alias_analysis::AliasAnalysis>::process_inst
+    1,722   (0.3%)            <alloc::vec::Vec<cranelift_codegen::machinst::reg::Writable<cranelift_codegen::machinst::reg::RealReg>> as alloc::vec::spec_from_iter::SpecFromIter<cranelift_codegen::machinst::reg::Writable<cranelift_codegen::machinst::reg::RealReg>, core::iter::adapters::map::Map<regalloc2::PRegSetIter, <cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::compute_clobbers_and_function_calls::{closure#0}>>>::from_iter
+    1,711   (0.3%)            eml_native::thunk::define_stub::<cranelift_jit::backend::JITModule>
+    1,583   (0.3%)            cranelift_codegen::remove_constant_phis::do_remove_constant_phis
+    1,582   (0.3%)            <cranelift_codegen::ir::dfg::DataFlowGraph>::resolve_all_aliases
+    1,568   (0.3%)            <std::sys::sync::mutex::futex::Mutex>::lock_contended
+    1,488   (0.2%)            <cranelift_entity::map::SecondaryMap<cranelift_codegen::ir::entities::Value, cranelift_codegen::ir::entities::Value>>::resize_for_index_mut
+    1,434   (0.2%)            <cranelift_codegen::ir::dfg::DataFlowGraph>::make_inst_results
+    1,426   (0.2%)            <cranelift_assembler_x64::inst::movq_mr<cranelift_codegen::isa::x64::inst::external::CraneliftRegisters>>::encode::<cranelift_codegen::isa::x64::inst::external::AsmCodeSink>
+    1,404   (0.2%)            <std::sys::pal::unix::time::Timespec>::sub_timespec
+    1,287   (0.2%)            <cranelift_codegen::machinst::abi::Callee<cranelift_codegen::isa::x64::abi::X64ABIMachineSpec>>::gen_call_args
+    1,248   (0.2%)            clock_gettime@@GLIBC_2.17
+    1,248   (0.2%)            <std::sys::pal::unix::time::Timespec>::now
+    1,188   (0.2%)            <smallvec::SmallVec<[cranelift_codegen::isa::x64::lower::isle::generated_code::MInst; 4]> as core::iter::traits::collect::Extend<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::extend::<smallvec::SmallVec<[cranelift_codegen::isa::x64::lower::isle::generated_code::MInst; 4]>>
+    1,182   (0.2%)            core::ptr::drop_glue::<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>
+    1,176   (0.2%)            <cranelift_codegen::ir::dfg::DataFlowGraph>::overwrite_inst_values::<alloc::vec::drain::Drain<cranelift_codegen::ir::entities::Value>>
+   -1,146  (-0.2%)            __vfscanf_internal
+    1,128   (0.2%)            <cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::new
+    1,090   (0.2%)            <regalloc2::ion::redundant_moves::RedundantMoveEliminator>::process_move
+    1,053   (0.2%)            <cranelift_codegen::isa::x64::X64Backend as cranelift_codegen::isa::TargetIsa>::compile_function
+      990   (0.2%)            <cranelift_codegen::ir::dfg::DataFlowGraph>::map_inst_values::<<cranelift_codegen::egraph::EgraphPass>::remove_pure_and_optimize::{closure#1}>
+      972   (0.2%)            <cranelift_entity::list::EntityList<cranelift_codegen::ir::entities::Value>>::push
+      969   (0.2%)            <smallvec::SmallVec<[cranelift_codegen::isa::x64::lower::isle::generated_code::MInst; 4]> as core::iter::traits::collect::Extend<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::extend::<smallvec::SmallVec<[cranelift_codegen::isa::x64::lower::isle::generated_code::MInst; 16]>>
+      969   (0.2%)            <regalloc2::cfg::CFGInfo>::init::<cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>
+      963   (0.2%)            cranelift_codegen::isa::x64::inst::x64_get_operands::<cranelift_codegen::machinst::reg::OperandCollector<<cranelift_codegen::machinst::vcode::VCodeBuilder<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::collect_operands::{closure#0}>>
+      960   (0.2%)            <cranelift_codegen::isa::x64::lower::isle::generated_code::MInst as cranelift_codegen::machinst::MachInst>::rc_for_type
+      959   (0.2%)            <hashbrown::map::HashMap<cranelift_codegen::alias_analysis::MemoryLoc, cranelift_codegen::alias_analysis::KnownValue, rustc_hash::FxBuildHasher>>::insert
+      954   (0.2%)            <cranelift_codegen::machinst::abi::Callee<cranelift_codegen::isa::x64::abi::X64ABIMachineSpec>>::gen_copy_arg_to_regs
+      951   (0.2%)            <cranelift_codegen::machinst::blockorder::BlockLoweringOrder>::new
+      942   (0.2%)            <alloc::vec::Vec<(<cranelift_codegen::egraph::elaborate::Elaborator>::topo_sorted_values::Event, cranelift_codegen::ir::entities::Value)>>::extend_desugared::<core::iter::adapters::map::Map<core::iter::adapters::filter::Filter<core::iter::adapters::rev::Rev<core::iter::adapters::chain::Chain<core::iter::adapters::chain::Chain<core::iter::adapters::copied::Copied<core::slice::iter::Iter<cranelift_codegen::ir::entities::Value>>, core::iter::adapters::flatten::FlatMap<core::slice::iter::Iter<cranelift_codegen::ir::instructions::BlockCall>, core::iter::adapters::filter_map::FilterMap<core::iter::adapters::map::Map<core::slice::iter::Iter<cranelift_codegen::ir::entities::Value>, <cranelift_codegen::ir::instructions::BlockCall>::args::{closure#0}>, <cranelift_codegen::ir::dfg::DataFlowGraph>::inst_values::{closure#0}::{closure#0}>, <cranelift_codegen::ir::dfg::DataFlowGraph>::inst_values::{closure#0}>>, core::iter::adapters::flatten::FlatMap<core::option::IntoIter<cranelift_codegen::ir::entities::ExceptionTable>, core::iter::adapters::filter_map::FilterMap<core::slice::iter::Iter<cranelift_codegen::ir::exception_table::InternalExceptionTableItem>, <cranelift_codegen::ir::exception_table::ExceptionTableData>::contexts::{closure#0}>, <cranelift_codegen::ir::dfg::DataFlowGraph>::inst_values::{closure#1}>>>, <cranelift_codegen::egraph::elaborate::Elaborator>::topo_sorted_values::{closure#1}>, <cranelift_codegen::egraph::elaborate::Elaborator>::topo_sorted_values::{closure#2}>>
+      918   (0.2%)            regalloc2::run_with_ctx::<cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>
+      912   (0.1%)            <smallvec::SmallVec<[cranelift_codegen::ir::types::Type; 16]> as core::iter::traits::collect::Extend<cranelift_codegen::ir::types::Type>>::extend::<<cranelift_codegen::ir::dfg::DataFlowGraph>::inst_result_types::InstResultTypes>
+      910   (0.1%)            cranelift_assembler_x64::mem::emit_modrm_sib_disp::<cranelift_codegen::isa::x64::inst::args::Gpr, cranelift_codegen::isa::x64::inst::external::AsmCodeSink>
+      886   (0.1%)            <cranelift_bitset::compound::CompoundBitSet>::try_ensure_capacity
+      870   (0.1%)            <regalloc2::moves::ParallelMoves<core::option::Option<regalloc2::VReg>>>::resolve
+      858   (0.1%)            <cranelift_codegen::ir::dfg::DataFlowGraph>::inst_args
+      858   (0.1%)            <bumpalo::Bump>::alloc_layout_slow
+      855   (0.1%)            <cranelift_codegen::machinst::isle::IsleContext<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst, cranelift_codegen::isa::x64::X64Backend> as cranelift_codegen::isa::x64::lower::isle::generated_code::Context>::emit
+      822   (0.1%)            <cranelift_codegen::machinst::abi::SigSet>::from_func_sig::<cranelift_codegen::isa::x64::abi::X64ABIMachineSpec>
+      812   (0.1%)            <hashbrown::map::HashMap<alloc::string::String, cranelift_jit::backend::SendWrapper<*const u8>, std::hash::random::RandomState>>::insert
+      805   (0.1%)            <hashbrown::map::HashMap<regalloc2::Allocation, regalloc2::ion::redundant_moves::RedundantMoveState, core::hash::BuildHasherDefault<rustc_hash::FxHasher>>>::insert
+      792   (0.1%)            <cranelift_codegen::machinst::abi::Callee<cranelift_codegen::isa::x64::abi::X64ABIMachineSpec>>::new
+      792   (0.1%)            <alloc::raw_vec::RawVec<u32>>::grow_one
+      758   (0.1%)            cranelift_codegen::inst_predicates::is_pure_for_egraph
+      755   (0.1%)            <cranelift_codegen::ir::layout::Layout>::assign_inst_seq
+      740   (0.1%)            <cranelift_codegen::machinst::lower::Lower<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::put_value_in_regs
+      679   (0.1%)            <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&cranelift_codegen::ir::memflags::MemFlagsData>
+      678   (0.1%)            <cranelift_entity::map::SecondaryMap<cranelift_codegen::ir::entities::Value, cranelift_codegen::machinst::valueregs::ValueRegs<cranelift_codegen::machinst::reg::Reg>>>::resize_for_index_mut
+      666   (0.1%)            <cranelift_codegen::machinst::vcode::VCodeBuilder<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::push
+      663   (0.1%)            cranelift_codegen::isa::x64::inst::x64_get_operands::<<cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::emit::{closure#3}>
+      658   (0.1%)            <cranelift_assembler_x64::mem::GprMem<cranelift_codegen::machinst::reg::Writable<cranelift_codegen::isa::x64::inst::args::Gpr>, cranelift_codegen::isa::x64::inst::args::Gpr>>::as_rex_prefix
+      657   (0.1%)            <hashbrown::map::HashMap<regalloc2::VReg, regalloc2::VReg, rustc_hash::FxBuildHasher>>::insert
+      654   (0.1%)            <cranelift_codegen::ir::layout::Layout>::append_inst
+      654   (0.1%)            <cranelift_assembler_x64::inst::Inst<cranelift_codegen::isa::x64::inst::external::CraneliftRegisters>>::encode::<cranelift_codegen::isa::x64::inst::external::AsmCodeSink>
+      648   (0.1%)            <cranelift_codegen::ir::instructions::InstructionData>::branch_destination
+      642   (0.1%)            <alloc::vec::Vec<cranelift_codegen::machinst::reg::Writable<cranelift_codegen::machinst::reg::RealReg>> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<cranelift_codegen::machinst::reg::Writable<cranelift_codegen::machinst::reg::RealReg>, core::iter::adapters::filter::Filter<core::iter::adapters::cloned::Cloned<core::slice::iter::Iter<cranelift_codegen::machinst::reg::Writable<cranelift_codegen::machinst::reg::RealReg>>>, <cranelift_codegen::isa::x64::abi::X64ABIMachineSpec as cranelift_codegen::machinst::abi::ABIMachineSpec>::compute_frame_layout::{closure#0}>>>::from_iter
+      639   (0.1%)            <core::iter::adapters::chain::Chain<core::iter::adapters::chain::Chain<core::iter::adapters::copied::Copied<core::slice::iter::Iter<cranelift_codegen::ir::entities::Value>>, core::iter::adapters::flatten::FlatMap<core::slice::iter::Iter<cranelift_codegen::ir::instructions::BlockCall>, core::iter::adapters::filter_map::FilterMap<core::iter::adapters::map::Map<core::slice::iter::Iter<cranelift_codegen::ir::entities::Value>, <cranelift_codegen::ir::instructions::BlockCall>::args::{closure#0}>, <cranelift_codegen::ir::dfg::DataFlowGraph>::inst_values::{closure#0}::{closure#0}>, <cranelift_codegen::ir::dfg::DataFlowGraph>::inst_values::{closure#0}>>, core::iter::adapters::flatten::FlatMap<core::option::IntoIter<cranelift_codegen::ir::entities::ExceptionTable>, core::iter::adapters::filter_map::FilterMap<core::slice::iter::Iter<cranelift_codegen::ir::exception_table::InternalExceptionTableItem>, <cranelift_codegen::ir::exception_table::ExceptionTableData>::contexts::{closure#0}>, <cranelift_codegen::ir::dfg::DataFlowGraph>::inst_values::{closure#1}>> as core::iter::traits::iterator::Iterator>::size_hint
+      633   (0.1%)            <smallvec::SmallVec<[cranelift_codegen::machinst::valueregs::ValueRegs<cranelift_codegen::machinst::reg::Reg>; 2]> as core::iter::traits::collect::Extend<cranelift_codegen::machinst::valueregs::ValueRegs<cranelift_codegen::machinst::reg::Reg>>>::extend::<core::iter::adapters::map::Map<core::ops::range::Range<usize>, <cranelift_codegen::machinst::isle::IsleContext<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst, cranelift_codegen::isa::x64::X64Backend> as cranelift_codegen::isa::x64::lower::isle::generated_code::Context>::put_in_regs_vec::{closure#0}>>
+      628   (0.1%)            <cranelift_codegen::egraph::OptimizeCtx>::insert_pure_enode
+      621   (0.1%)            <cranelift_entity::map::SecondaryMap<cranelift_codegen::ir::entities::Inst, cranelift_codegen::ir::layout::InstNode>>::resize_for_index_mut
+      612   (0.1%)            <smallvec::SmallVec<[cranelift_codegen::isa::x64::lower::isle::generated_code::MInst; 4]> as core::ops::drop::Drop>::drop
+      612   (0.1%)            <cranelift_codegen::machinst::abi::Callee<cranelift_codegen::isa::x64::abi::X64ABIMachineSpec>>::gen_call_rets
+      612   (0.1%)            <cranelift_codegen::dominator_tree::DominatorTree>::compute_domtree_preorder
+
+--------------------------------------------------------------------------------
+-- Function:file summary
+--------------------------------------------------------------------------------
+  Ir___________________  function:file
+
+> 75,488 (12.4%, 12.4%)  <regalloc2::ion::data_structures::Env<cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>>::init:???
+
+> 39,618  (6.5%, 18.9%)  <regalloc2::ion::data_structures::Env<cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>>::run:???
+
+> 33,330  (5.5%, 24.4%)  __memcpy_avx_unaligned_erms:???
+
+> 25,277  (4.1%, 28.5%)  _int_malloc:???
+
+> 20,900  (3.4%, 31.9%)  free:???
+
+> 18,558  (3.0%, 35.0%)  <alloc::vec::Vec<regalloc2::ion::data_structures::PRegData>>::resize:???
+
+> 18,262  (3.0%, 38.0%)  malloc:???
+
+> 14,868  (2.4%, 40.4%)  <alloc::raw_vec::RawVecInner>::finish_grow:???
+
+> 13,760  (2.3%, 42.7%)  <alloc::collections::btree::map::BTreeMap<u32, u64> as core::ops::drop::Drop>::drop:???
+
+> 12,807  (2.1%, 44.8%)  <regalloc2::ion::data_structures::Env<cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>>::try_to_allocate_bundle_to_reg:???
+
+> 12,370  (2.0%, 46.8%)  core::ptr::drop_glue::<regalloc2::ion::data_structures::Ctx>:???
+
+> 12,185  (2.0%, 48.8%)  _int_free_merge_chunk:???
+
+> 11,972  (2.0%, 50.8%)  <regalloc2::ion::reg_traversal::RegTraversalIter>::new:???
+
+> 10,771  (1.8%, 52.6%)  <cranelift_codegen::egraph::elaborate::Elaborator>::elaborate:???
+
+> 10,067  (1.7%, 54.2%)  _int_free_create_chunk:???
+
+>  7,923  (1.3%, 55.5%)  <cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::emit:???
+
+>  7,544  (1.2%, 56.8%)  <regalloc2::ion::data_structures::Env<cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>>::recompute_bundle_properties:???
+
+>  7,412  (1.2%, 58.0%)  <cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst> as regalloc2::Function>::inst_operands:???
+
+>  7,160  (1.2%, 59.1%)  <regalloc2::ion::data_structures::Env<cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>>::split_and_requeue_bundle:???
+
+>  6,372  (1.0%, 60.2%)  <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>:???
+
+>  5,802  (1.0%, 61.1%)  <cranelift_codegen::machinst::lower::Lower<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::lower::<cranelift_codegen::isa::x64::X64Backend>:???
+
+>  5,800  (1.0%, 62.1%)  <cranelift_codegen::machinst::lower::Lower<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::new:???
+
+>  5,599  (0.9%, 63.0%)  _int_realloc:???
+
+>  5,479  (0.9%, 63.9%)  <regalloc2::ion::redundant_moves::RedundantMoveEliminator>::clear_alloc:???
+
+>  5,405  (0.9%, 64.8%)  <alloc::collections::btree::map::BTreeMap<regalloc2::ion::data_structures::LiveRangeKey, regalloc2::ion::data_structures::LiveRangeIndex>>::insert:???
+
+>  5,335  (0.9%, 65.7%)  realloc:???
+
+>  4,554  (0.7%, 66.4%)  <cranelift_codegen::isa::x64::abi::X64ABIMachineSpec as cranelift_codegen::machinst::abi::ABIMachineSpec>::compute_arg_locs:???
+
+>  4,533  (0.7%, 67.2%)  unlink_chunk.isra.0:???
+
+>  4,382  (0.7%, 67.9%)  <regalloc2::ion::data_structures::Env<cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>>::compute_requirement:???
+
+>  4,376  (0.7%, 68.6%)  <cranelift_codegen::ir::dfg::DataFlowGraph>::value_def:???
+
+>  4,189  (0.7%, 69.3%)  cranelift_codegen::isa::x64::inst::emit::emit:???
+
+>  4,119  (0.7%, 70.0%)  <regalloc2::ion::data_structures::Env<cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>>::insert_use_into_liverange:???
+
+>  4,047  (0.7%, 70.6%)  <cranelift_codegen::egraph::EgraphPass>::run:???
+
+> -3,690 (-0.6%, 70.0%)  <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&&str>:???
+
+>  3,678  (0.6%, 70.6%)  <cranelift_codegen::timing::enabled::DefaultTimingToken as core::ops::drop::Drop>::drop:???
+
+>  3,546  (0.6%, 71.2%)  <alloc::collections::btree::map::BTreeMap<regalloc2::ion::data_structures::LiveRangeKey, regalloc2::ion::data_structures::LiveRangeIndex>>::range::<regalloc2::ion::data_structures::LiveRangeKey, core::ops::range::RangeFrom<regalloc2::ion::data_structures::LiveRangeKey>>:???
+
+>  3,454  (0.6%, 71.8%)  <cranelift_codegen::machinst::reg::OperandCollector<<cranelift_codegen::machinst::vcode::VCodeBuilder<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::collect_operands::{closure#0}> as cranelift_codegen::machinst::reg::OperandVisitor>::add_operand:???
+
+>  3,313  (0.5%, 72.3%)  <hashbrown::raw::RawTable<(regalloc2::Allocation, regalloc2::ion::redundant_moves::RedundantMoveState)>>::remove_entry::<hashbrown::map::equivalent_key<regalloc2::Allocation, regalloc2::Allocation, regalloc2::ion::redundant_moves::RedundantMoveState>::{closure#0}>:???
+
+>  3,172  (0.5%, 72.8%)  <alloc::collections::binary_heap::BinaryHeap<regalloc2::ion::data_structures::PrioQueueEntry>>::pop:???
+
+>  2,916  (0.5%, 73.3%)  getenv:???
+
+>  2,784  (0.5%, 73.8%)  cranelift_codegen::alias_analysis::classify:???
+
+>  2,692  (0.4%, 74.2%)  <cranelift_codegen::alias_analysis::AliasAnalysis>::new:???
+
+>  2,349  (0.4%, 74.6%)  <cranelift_codegen::machinst::vcode::VRegAllocator<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::alloc:???
+
+>  2,313  (0.4%, 75.0%)  <cranelift_codegen::machinst::vcode::VCodeBuilder<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::build:???
+
+>  2,311  (0.4%, 75.4%)  <hashbrown::raw::RawTableInner>::fallible_with_capacity::<alloc::alloc::Global>:???
+
+>  2,276  (0.4%, 75.7%)  <core::iter::adapters::chain::Chain<core::iter::adapters::chain::Chain<core::iter::adapters::copied::Copied<core::slice::iter::Iter<cranelift_codegen::ir::entities::Value>>, core::iter::adapters::flatten::FlatMap<core::slice::iter::Iter<cranelift_codegen::ir::instructions::BlockCall>, core::iter::adapters::filter_map::FilterMap<core::iter::adapters::map::Map<core::slice::iter::Iter<cranelift_codegen::ir::entities::Value>, <cranelift_codegen::ir::instructions::BlockCall>::args::{closure#0}>, <cranelift_codegen::ir::dfg::DataFlowGraph>::inst_values::{closure#0}::{closure#0}>, <cranelift_codegen::ir::dfg::DataFlowGraph>::inst_values::{closure#0}>>, core::iter::adapters::flatten::FlatMap<core::option::IntoIter<cranelift_codegen::ir::entities::ExceptionTable>, core::iter::adapters::filter_map::FilterMap<core::slice::iter::Iter<cranelift_codegen::ir::exception_table::InternalExceptionTableItem>, <cranelift_codegen::ir::exception_table::ExceptionTableData>::contexts::{closure#0}>, <cranelift_codegen::ir::dfg::DataFlowGraph>::inst_values::{closure#1}>> as core::iter::traits::iterator::Iterator>::next:???
+
+>  2,232  (0.4%, 76.1%)  __libc_malloc2:???
+
+>  2,028  (0.3%, 76.4%)  <cranelift_codegen::timing::DefaultProfiler as cranelift_codegen::timing::Profiler>::start_pass:???
+
+>  2,012  (0.3%, 76.8%)  <alloc::collections::btree::node::Handle<alloc::collections::btree::node::NodeRef<alloc::collections::btree::node::marker::Mut, regalloc2::ion::data_structures::LiveRangeKey, regalloc2::ion::data_structures::LiveRangeIndex, alloc::collections::btree::node::marker::Leaf>, alloc::collections::btree::node::marker::Edge>>::insert_recursing::<alloc::alloc::Global, <alloc::collections::btree::map::entry::VacantEntry<regalloc2::ion::data_structures::LiveRangeKey, regalloc2::ion::data_structures::LiveRangeIndex>>::insert_entry::{closure#0}>:???
+
+>  1,950  (0.3%, 77.1%)  __memset_avx2_unaligned_erms:???
+
+>  1,914  (0.3%, 77.4%)  <regalloc2::ion::data_structures::Env<cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>>::add_liverange_to_vreg:???
+
+>  1,891  (0.3%, 77.7%)  <cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::emit::{closure#0}:???
+
+>  1,869  (0.3%, 78.0%)  <cranelift_codegen::dominator_tree::DominatorTree>::compute:???
+
+>  1,811  (0.3%, 78.3%)  cranelift_codegen::isa::x64::lower::isle::generated_code::constructor_lower::<cranelift_codegen::machinst::isle::IsleContext<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst, cranelift_codegen::isa::x64::X64Backend>>:???
+
+>  1,803  (0.3%, 78.6%)  <cranelift_frontend::frontend::FuncInstBuilder as cranelift_codegen::ir::builder::InstBuilderBase>::build:???
+
+>  1,792  (0.3%, 78.9%)  _int_free_chunk:???
+
+>  1,792  (0.3%, 79.2%)  <regalloc2::ion::reg_traversal::RegTraversalIter as core::iter::traits::iterator::Iterator>::next:???
+
+>  1,782  (0.3%, 79.5%)  <hashbrown::map::HashMap<regalloc2::ion::data_structures::LiveBundleIndex, (), core::hash::BuildHasherDefault<rustc_hash::FxHasher>>>::insert:???
+
+>  1,756  (0.3%, 79.8%)  <cranelift_codegen::alias_analysis::AliasAnalysis>::process_inst:???
+
+>  1,722  (0.3%, 80.1%)  <alloc::vec::Vec<cranelift_codegen::machinst::reg::Writable<cranelift_codegen::machinst::reg::RealReg>> as alloc::vec::spec_from_iter::SpecFromIter<cranelift_codegen::machinst::reg::Writable<cranelift_codegen::machinst::reg::RealReg>, core::iter::adapters::map::Map<regalloc2::PRegSetIter, <cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::compute_clobbers_and_function_calls::{closure#0}>>>::from_iter:???
+
+>  1,711  (0.3%, 80.4%)  eml_native::thunk::define_stub::<cranelift_jit::backend::JITModule>:???
+
+>  1,583  (0.3%, 80.6%)  cranelift_codegen::remove_constant_phis::do_remove_constant_phis:???
+
+>  1,582  (0.3%, 80.9%)  <cranelift_codegen::ir::dfg::DataFlowGraph>::resolve_all_aliases:???
+
+>  1,568  (0.3%, 81.1%)  <std::sys::sync::mutex::futex::Mutex>::lock_contended:???
+
+>  1,488  (0.2%, 81.4%)  <cranelift_entity::map::SecondaryMap<cranelift_codegen::ir::entities::Value, cranelift_codegen::ir::entities::Value>>::resize_for_index_mut:???
+
+>  1,434  (0.2%, 81.6%)  <cranelift_codegen::ir::dfg::DataFlowGraph>::make_inst_results:???
+
+>  1,426  (0.2%, 81.8%)  <cranelift_assembler_x64::inst::movq_mr<cranelift_codegen::isa::x64::inst::external::CraneliftRegisters>>::encode::<cranelift_codegen::isa::x64::inst::external::AsmCodeSink>:???
+
+>  1,404  (0.2%, 82.1%)  <std::sys::pal::unix::time::Timespec>::sub_timespec:???
+
+>  1,287  (0.2%, 82.3%)  <cranelift_codegen::machinst::abi::Callee<cranelift_codegen::isa::x64::abi::X64ABIMachineSpec>>::gen_call_args:???
+
+>  1,248  (0.2%, 82.5%)  clock_gettime@@GLIBC_2.17:???
+
+>  1,248  (0.2%, 82.7%)  <std::sys::pal::unix::time::Timespec>::now:???
+
+>  1,188  (0.2%, 82.9%)  <smallvec::SmallVec<[cranelift_codegen::isa::x64::lower::isle::generated_code::MInst; 4]> as core::iter::traits::collect::Extend<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::extend::<smallvec::SmallVec<[cranelift_codegen::isa::x64::lower::isle::generated_code::MInst; 4]>>:???
+
+>  1,182  (0.2%, 83.1%)  core::ptr::drop_glue::<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>:???
+
+>  1,176  (0.2%, 83.3%)  <cranelift_codegen::ir::dfg::DataFlowGraph>::overwrite_inst_values::<alloc::vec::drain::Drain<cranelift_codegen::ir::entities::Value>>:???
+
+> -1,146 (-0.2%, 83.1%)  __vfscanf_internal:???
+
+>  1,128  (0.2%, 83.3%)  <cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::new:???
+
+>  1,090  (0.2%, 83.5%)  <regalloc2::ion::redundant_moves::RedundantMoveEliminator>::process_move:???
+
+>  1,053  (0.2%, 83.6%)  <cranelift_codegen::isa::x64::X64Backend as cranelift_codegen::isa::TargetIsa>::compile_function:???
+
+>    990  (0.2%, 83.8%)  <cranelift_codegen::ir::dfg::DataFlowGraph>::map_inst_values::<<cranelift_codegen::egraph::EgraphPass>::remove_pure_and_optimize::{closure#1}>:???
+
+>    972  (0.2%, 83.9%)  <cranelift_entity::list::EntityList<cranelift_codegen::ir::entities::Value>>::push:???
+
+>    969  (0.2%, 84.1%)  <smallvec::SmallVec<[cranelift_codegen::isa::x64::lower::isle::generated_code::MInst; 4]> as core::iter::traits::collect::Extend<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::extend::<smallvec::SmallVec<[cranelift_codegen::isa::x64::lower::isle::generated_code::MInst; 16]>>:???
+
+>    969  (0.2%, 84.3%)  <regalloc2::cfg::CFGInfo>::init::<cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>:???
+
+>    963  (0.2%, 84.4%)  cranelift_codegen::isa::x64::inst::x64_get_operands::<cranelift_codegen::machinst::reg::OperandCollector<<cranelift_codegen::machinst::vcode::VCodeBuilder<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::collect_operands::{closure#0}>>:???
+
+>    960  (0.2%, 84.6%)  <cranelift_codegen::isa::x64::lower::isle::generated_code::MInst as cranelift_codegen::machinst::MachInst>::rc_for_type:???
+
+>    959  (0.2%, 84.7%)  <hashbrown::map::HashMap<cranelift_codegen::alias_analysis::MemoryLoc, cranelift_codegen::alias_analysis::KnownValue, rustc_hash::FxBuildHasher>>::insert:???
+
+>    954  (0.2%, 84.9%)  <cranelift_codegen::machinst::abi::Callee<cranelift_codegen::isa::x64::abi::X64ABIMachineSpec>>::gen_copy_arg_to_regs:???
+
+>    951  (0.2%, 85.1%)  <cranelift_codegen::machinst::blockorder::BlockLoweringOrder>::new:???
+
+>    942  (0.2%, 85.2%)  <alloc::vec::Vec<(<cranelift_codegen::egraph::elaborate::Elaborator>::topo_sorted_values::Event, cranelift_codegen::ir::entities::Value)>>::extend_desugared::<core::iter::adapters::map::Map<core::iter::adapters::filter::Filter<core::iter::adapters::rev::Rev<core::iter::adapters::chain::Chain<core::iter::adapters::chain::Chain<core::iter::adapters::copied::Copied<core::slice::iter::Iter<cranelift_codegen::ir::entities::Value>>, core::iter::adapters::flatten::FlatMap<core::slice::iter::Iter<cranelift_codegen::ir::instructions::BlockCall>, core::iter::adapters::filter_map::FilterMap<core::iter::adapters::map::Map<core::slice::iter::Iter<cranelift_codegen::ir::entities::Value>, <cranelift_codegen::ir::instructions::BlockCall>::args::{closure#0}>, <cranelift_codegen::ir::dfg::DataFlowGraph>::inst_values::{closure#0}::{closure#0}>, <cranelift_codegen::ir::dfg::DataFlowGraph>::inst_values::{closure#0}>>, core::iter::adapters::flatten::FlatMap<core::option::IntoIter<cranelift_codegen::ir::entities::ExceptionTable>, core::iter::adapters::filter_map::FilterMap<core::slice::iter::Iter<cranelift_codegen::ir::exception_table::InternalExceptionTableItem>, <cranelift_codegen::ir::exception_table::ExceptionTableData>::contexts::{closure#0}>, <cranelift_codegen::ir::dfg::DataFlowGraph>::inst_values::{closure#1}>>>, <cranelift_codegen::egraph::elaborate::Elaborator>::topo_sorted_values::{closure#1}>, <cranelift_codegen::egraph::elaborate::Elaborator>::topo_sorted_values::{closure#2}>>:???
+
+>    918  (0.2%, 85.4%)  regalloc2::run_with_ctx::<cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>:???
+
+>    912  (0.1%, 85.5%)  <smallvec::SmallVec<[cranelift_codegen::ir::types::Type; 16]> as core::iter::traits::collect::Extend<cranelift_codegen::ir::types::Type>>::extend::<<cranelift_codegen::ir::dfg::DataFlowGraph>::inst_result_types::InstResultTypes>:???
+
+>    910  (0.1%, 85.7%)  cranelift_assembler_x64::mem::emit_modrm_sib_disp::<cranelift_codegen::isa::x64::inst::args::Gpr, cranelift_codegen::isa::x64::inst::external::AsmCodeSink>:???
+
+>    886  (0.1%, 85.8%)  <cranelift_bitset::compound::CompoundBitSet>::try_ensure_capacity:???
+
+>    870  (0.1%, 85.9%)  <regalloc2::moves::ParallelMoves<core::option::Option<regalloc2::VReg>>>::resolve:???
+
+>    858  (0.1%, 86.1%)  <cranelift_codegen::ir::dfg::DataFlowGraph>::inst_args:???
+
+>    858  (0.1%, 86.2%)  <bumpalo::Bump>::alloc_layout_slow:???
+
+>    855  (0.1%, 86.4%)  <cranelift_codegen::machinst::isle::IsleContext<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst, cranelift_codegen::isa::x64::X64Backend> as cranelift_codegen::isa::x64::lower::isle::generated_code::Context>::emit:???
+
+>    822  (0.1%, 86.5%)  <cranelift_codegen::machinst::abi::SigSet>::from_func_sig::<cranelift_codegen::isa::x64::abi::X64ABIMachineSpec>:???
+
+>    812  (0.1%, 86.6%)  <hashbrown::map::HashMap<alloc::string::String, cranelift_jit::backend::SendWrapper<*const u8>, std::hash::random::RandomState>>::insert:???
+
+>    805  (0.1%, 86.8%)  <hashbrown::map::HashMap<regalloc2::Allocation, regalloc2::ion::redundant_moves::RedundantMoveState, core::hash::BuildHasherDefault<rustc_hash::FxHasher>>>::insert:???
+
+>    792  (0.1%, 86.9%)  <cranelift_codegen::machinst::abi::Callee<cranelift_codegen::isa::x64::abi::X64ABIMachineSpec>>::new:???
+
+>    792  (0.1%, 87.0%)  <alloc::raw_vec::RawVec<u32>>::grow_one:???
+
+>    758  (0.1%, 87.2%)  cranelift_codegen::inst_predicates::is_pure_for_egraph:???
+
+>    755  (0.1%, 87.3%)  <cranelift_codegen::ir::layout::Layout>::assign_inst_seq:???
+
+>    740  (0.1%, 87.4%)  <cranelift_codegen::machinst::lower::Lower<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::put_value_in_regs:???
+
+>    679  (0.1%, 87.5%)  <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&cranelift_codegen::ir::memflags::MemFlagsData>:???
+
+>    678  (0.1%, 87.6%)  <cranelift_entity::map::SecondaryMap<cranelift_codegen::ir::entities::Value, cranelift_codegen::machinst::valueregs::ValueRegs<cranelift_codegen::machinst::reg::Reg>>>::resize_for_index_mut:???
+
+>    666  (0.1%, 87.7%)  <cranelift_codegen::machinst::vcode::VCodeBuilder<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::push:???
+
+>    663  (0.1%, 87.8%)  cranelift_codegen::isa::x64::inst::x64_get_operands::<<cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::emit::{closure#3}>:???
+
+>    658  (0.1%, 87.9%)  <cranelift_assembler_x64::mem::GprMem<cranelift_codegen::machinst::reg::Writable<cranelift_codegen::isa::x64::inst::args::Gpr>, cranelift_codegen::isa::x64::inst::args::Gpr>>::as_rex_prefix:???
+
+>    657  (0.1%, 88.1%)  <hashbrown::map::HashMap<regalloc2::VReg, regalloc2::VReg, rustc_hash::FxBuildHasher>>::insert:???
+
+>    654  (0.1%, 88.2%)  <cranelift_codegen::ir::layout::Layout>::append_inst:???
+
+>    654  (0.1%, 88.3%)  <cranelift_assembler_x64::inst::Inst<cranelift_codegen::isa::x64::inst::external::CraneliftRegisters>>::encode::<cranelift_codegen::isa::x64::inst::external::AsmCodeSink>:???
+
+>    648  (0.1%, 88.4%)  <cranelift_codegen::ir::instructions::InstructionData>::branch_destination:???
+
+>    642  (0.1%, 88.5%)  <alloc::vec::Vec<cranelift_codegen::machinst::reg::Writable<cranelift_codegen::machinst::reg::RealReg>> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<cranelift_codegen::machinst::reg::Writable<cranelift_codegen::machinst::reg::RealReg>, core::iter::adapters::filter::Filter<core::iter::adapters::cloned::Cloned<core::slice::iter::Iter<cranelift_codegen::machinst::reg::Writable<cranelift_codegen::machinst::reg::RealReg>>>, <cranelift_codegen::isa::x64::abi::X64ABIMachineSpec as cranelift_codegen::machinst::abi::ABIMachineSpec>::compute_frame_layout::{closure#0}>>>::from_iter:???
+
+>    639  (0.1%, 88.6%)  <core::iter::adapters::chain::Chain<core::iter::adapters::chain::Chain<core::iter::adapters::copied::Copied<core::slice::iter::Iter<cranelift_codegen::ir::entities::Value>>, core::iter::adapters::flatten::FlatMap<core::slice::iter::Iter<cranelift_codegen::ir::instructions::BlockCall>, core::iter::adapters::filter_map::FilterMap<core::iter::adapters::map::Map<core::slice::iter::Iter<cranelift_codegen::ir::entities::Value>, <cranelift_codegen::ir::instructions::BlockCall>::args::{closure#0}>, <cranelift_codegen::ir::dfg::DataFlowGraph>::inst_values::{closure#0}::{closure#0}>, <cranelift_codegen::ir::dfg::DataFlowGraph>::inst_values::{closure#0}>>, core::iter::adapters::flatten::FlatMap<core::option::IntoIter<cranelift_codegen::ir::entities::ExceptionTable>, core::iter::adapters::filter_map::FilterMap<core::slice::iter::Iter<cranelift_codegen::ir::exception_table::InternalExceptionTableItem>, <cranelift_codegen::ir::exception_table::ExceptionTableData>::contexts::{closure#0}>, <cranelift_codegen::ir::dfg::DataFlowGraph>::inst_values::{closure#1}>> as core::iter::traits::iterator::Iterator>::size_hint:???
+
+>    633  (0.1%, 88.7%)  <smallvec::SmallVec<[cranelift_codegen::machinst::valueregs::ValueRegs<cranelift_codegen::machinst::reg::Reg>; 2]> as core::iter::traits::collect::Extend<cranelift_codegen::machinst::valueregs::ValueRegs<cranelift_codegen::machinst::reg::Reg>>>::extend::<core::iter::adapters::map::Map<core::ops::range::Range<usize>, <cranelift_codegen::machinst::isle::IsleContext<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst, cranelift_codegen::isa::x64::X64Backend> as cranelift_codegen::isa::x64::lower::isle::generated_code::Context>::put_in_regs_vec::{closure#0}>>:???
+
+>    628  (0.1%, 88.8%)  <cranelift_codegen::egraph::OptimizeCtx>::insert_pure_enode:???
+
+>    621  (0.1%, 88.9%)  <cranelift_entity::map::SecondaryMap<cranelift_codegen::ir::entities::Inst, cranelift_codegen::ir::layout::InstNode>>::resize_for_index_mut:???
+
+>    612  (0.1%, 89.0%)  <smallvec::SmallVec<[cranelift_codegen::isa::x64::lower::isle::generated_code::MInst; 4]> as core::ops::drop::Drop>::drop:???
+
+>    612  (0.1%, 89.1%)  <cranelift_codegen::machinst::abi::Callee<cranelift_codegen::isa::x64::abi::X64ABIMachineSpec>>::gen_call_rets:???
+
+>    612  (0.1%, 89.2%)  <cranelift_codegen::dominator_tree::DominatorTree>::compute_domtree_preorder:???
+
+--------------------------------------------------------------------------------
+-- Annotation summary
+--------------------------------------------------------------------------------
+Ir______________ 
+
+      0             annotated: files known & above threshold & readable, line numbers known
+      0             annotated: files known & above threshold & readable, line numbers unknown
+      0           unannotated: files known & above threshold & two or more non-identical
+      0           unannotated: files known & above threshold & unreadable 
+      0           unannotated: files known & below threshold
+609,121 (100.0%)  unannotated: files unknown
+

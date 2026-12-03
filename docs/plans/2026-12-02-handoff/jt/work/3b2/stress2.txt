@@ -1,0 +1,5 @@
+fails=0
+
+real	0m10.020s
+user	0m10.304s
+sys	0m5.532s

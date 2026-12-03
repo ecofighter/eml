@@ -1,0 +1,29 @@
+=== MUTANT P6-a-helper-in-mem-calls-store_rc-bare (crates/eml_native/src/mem.rs crates/eml_native/src/lower/rc.rs)
++    mem::store_rc_again(b, w, next);
++pub fn store_rc_again(b: &mut FunctionBuilder, obj: Value, rc: Value) {
++    store_rc(b, obj, rc);
++}
+        PASS [   0.006s] (1/1) eml_native::integration placement::heap_stores_have_three_sites
+     Summary [   0.007s] 1 test run: 1 passed, 245 skipped
+=== MUTANT P7-store_field-imported-and-called-bare (crates/eml_native/src/lower/rc.rs)
++use crate::mem::store_field;
++    store_field(b, w, 0, 0, next);
+        PASS [   0.006s] (1/1) eml_native::integration placement::heap_stores_have_three_sites
+     Summary [   0.007s] 1 test run: 1 passed, 245 skipped
+=== MUTANT D6-the-span-widened (crates/eml_native/src/mem.rs)
+-        .icmp_imm_u(IntCC::UnsignedLessThan, biased, i64::from(span))
++        .icmp_imm_u(IntCC::UnsignedLessThan, biased, i64::from(u32::MAX))
+        PASS [   0.015s] (1/1) eml_native::integration rc::the_inline_store_is_dominated_by_the_local_range_compare
+     Summary [   0.016s] 1 test run: 1 passed, 245 skipped
+=== MUTANT D7-the-bias-zero (crates/eml_native/src/mem.rs)
+-    let biased = b.ins().iadd_imm_s(rc, -i64::from(bias));
++    let biased = b.ins().iadd_imm_s(rc, 0 * i64::from(bias));
+        PASS [   0.015s] (1/1) eml_native::integration rc::the_inline_store_is_dominated_by_the_local_range_compare
+     Summary [   0.016s] 1 test run: 1 passed, 245 skipped
+=== MUTANT D8-both-edges-to-the-store (crates/eml_native/src/lower/rc.rs)
+-    b.ins().brif(is_local, fast, &[], other, &[]);
++    b.ins().brif(is_local, fast, &[], fast, &[]);
+        PASS [   0.015s] (1/1) eml_native::integration rc::the_inline_store_is_dominated_by_the_local_range_compare
+     Summary [   0.016s] 1 test run: 1 passed, 245 skipped
+=== src:
+(end)

@@ -1,0 +1,65 @@
+Enter task and job items
+
+NativeExec answered an internal error for every item but the root's.
+It now opens task and job items as the scheduler's loop hands them
+over: a started task, a resumed one and a compute or par job each
+enter code through a door of their own in Entrances. No compiled
+program reaches them yet, since native code still refuses task rows
+and par when compiling, and the machine supplies no such door;
+stand-in doors test every arm.
+
+- exec.rs: enter by item. A task item is started or resumed through
+  the cells of the scheduler, entered, and finished with the value
+  the stub left, or with the failure when the code ended in a panic;
+  a job item is entered and its result is set as the end. An exit
+  inside either ends the run with its code. The words an item is
+  entered with are a local array in enter's own frame, whose address
+  is taken once without making a reference; Entrances.argv is the
+  root items' only. One argv for the whole run would be written by
+  every worker at once: a data race.
+- worker.rs: Current says what the worker runs (the root, a task
+  with its cell, a job) and how the item ended.
+- image.rs: Entrances gains the doors start, resume and job, each an
+  Option<Door>. A door is present only when the program holds the
+  code it enters, as root_result already is; enter refuses an item
+  whose door is absent with an internal error, before any use of the
+  cells or the heap. The code generator emits no stub: a stub that
+  applied the closure or the continuation directly would run a
+  started task under no Async handler and hand a continuation the
+  raw Wake tag where it takes a boxed word, and compiling three of
+  them cost every load about 600,000 instructions. The doors come
+  with the rows that first make their items reachable.
+- run.rs: run's Safety states what every door and every item's code
+  must keep (K-1 to K-4: how the cells and the core are used and
+  which Runnable may be scheduled, what a door leaves in argv, the
+  end a task leaves, a job's result), and each unsafe call in enter
+  names the clause or the engine's own state that discharges it.
+  ctx_of, worker_of, fatal and stop are unsafe fns. NativeExec holds
+  its Entrances by value.
+
+Tests: every arm with stand-in doors (a task started, resumed, failed
+and exiting; a job's result as the end; an exit inside a task and
+inside a job; the argv layout of an item resumed by I/O; each
+absent door); two workers
+inside task items at once, each with words of its own, which fails on
+one shared argv without any sanitizer; a seed reaches the policy; a
+flush error wins over a leak in a peer's heap. No expected value
+changes.
+
+CI: a seventh ThreadSanitizer step runs eml_nrt's lib tests
+exec::tasks::; with the shared argv restored it reports the race.
+
+Docs: native.md (the image's doors and when each is present, the
+items' words, the contract of a run), testing.md (the seven steps). The plan takes the
+amendments S-41 to S-44.
+
+@@BENCH@@
+
+Gates on this machine: cargo nextest run 5660 passed, 45 skipped;
+clippy, fmt, crate graph, surface and citations; the timing run;
+Miri on eml_nrt's lib in both borrow models; ASan on eml_nrt,
+eml_native and eml_sched; TSan on eml_sched, on eml_nrt and on the
+new line; clippy for the Windows, the two Linux and the macOS
+targets.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

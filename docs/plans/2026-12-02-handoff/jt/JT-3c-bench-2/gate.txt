@@ -1,0 +1,72 @@
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 29.93s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 30.62s
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 門 |
+|---|---:|---:|---|
+| `apply_float` | +0.032 | +26499 | ok |
+| `apply_int` | +0.049 | +27396 | ok |
+| `byte_loop` | +0.025 | +24007 | ok |
+| `bytes_loop` | +0.049 | +26824 | ok |
+| `char_loop` | +0.023 | +24124 | ok |
+| `empty` | +0.138 | +32949 | ok |
+| `ep_float` | +0.019 | +23754 | ok |
+| `fannkuch_by_hand` | +0.029 | +26934 | ok |
+| `fannkuch_var` | +0.010 | +18582 | ok |
+| `fib` | +0.085 | +33614 | ok |
+| `fold_state` | +0.056 | +27236 | ok |
+| `iter_generate` | +0.049 | +27514 | ok |
+| `iter_pipeline` | +0.028 | +28803 | ok |
+| `iter_pipeline_by_hand` | +0.028 | +29226 | ok |
+| `list` | -0.141 | -104914 | ok |
+| `loop` | +0.063 | +33567 | ok |
+| `mandelbrot` | +0.015 | +19631 | ok |
+| `nbody` | +0.004 | +7438 | ok |
+| `orders` | -0.217 | -269051 | ok |
+| `orders_by_hand` | -0.215 | -268327 | ok |
+| `par_map` | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_map_unboxed` | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_reduce` | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_tabulate_float` | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_tabulate_int` | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_tree` | | | 見ない (BASE rejected、HEAD rejected) |
+| `pfib` | | | 見ない (BASE rejected、HEAD rejected) |
+| `push_fold` | +0.063 | +29184 | ok |
+| `push_fold_by_hand` | +0.057 | +26536 | ok |
+| `rbtree` | +0.015 | +14233 | ok |
+| `records` | +0.067 | +27035 | ok |
+| `records_wide` | +0.065 | +31718 | ok |
+| `sieve_by_hand` | +0.043 | +26747 | ok |
+| `sieve_var` | +0.020 | +21009 | ok |
+| `spectral_norm` | +0.011 | +20196 | ok |
+| `state` | +0.106 | +33690 | ok |
+| `state_loop` | +0.091 | +31101 | ok |
+| `state_loop_by_hand` | +0.103 | +33678 | ok |
+| `state_nested` | +0.080 | +30025 | ok |
+| `std_list` | +0.005 | +4014 | ok |
+| `std_map` | +0.010 | +17095 | ok |
+| `sum_loop` | +0.104 | +32764 | ok |
+| `tree` | +0.001 | +905 | ok |
+| `tree_by_hand` | +0.003 | +1889 | ok |
+| `tree_map` | +0.031 | +18613 | ok |
+| `upsert` | +0.011 | +16513 | ok |
+| `upsert_by_hand` | +0.009 | +13612 | ok |
+| `words_loop` | +0.028 | +25675 | ok |

@@ -1,0 +1,9 @@
+M  crates/eml_native/tests/placement.rs
+M  crates/eml_native/tests/rc.rs
+M  docs/future/roadmap.md
+M  docs/plans/2026-11-17-jit-repl.md
+M  docs/plans/2026-11-17-jit-tasks.md
+M  docs/plans/2026-11-17-runtime/00-decisions.md
+M  docs/plans/2026-11-17-runtime/02-ledger.md
+M  docs/plans/2026-11-17-vm-retire.md
+M  docs/plans/2026-11-22-native-prof.md

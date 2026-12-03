@@ -1,0 +1,33 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+    Finished `test` profile [optimized + debuginfo] target(s) in 2.59s
+────────────
+ Nextest run ID bf5bcc8a-d898-4a57-8085-b473eb779571 with nextest profile: default
+    Starting 3 tests across 1 binary (80 tests skipped)
+        PASS [   0.002s] (1/3) eml_nrt run::end::a_leak_in_a_peers_heap_is_reported
+        PASS [   0.003s] (2/3) eml_nrt run::end::a_halt_without_an_error_is_internal
+        FAIL [   0.003s] (3/3) eml_nrt run::end::fatal::a_kept_driver_leaks_every_heap
+  stdout ───
+
+    running 1 test
+    test run::end::fatal::a_kept_driver_leaks_every_heap ... FAILED
+
+    failures:
+
+    failures:
+        run::end::fatal::a_kept_driver_leaks_every_heap
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 82 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'run::end::fatal::a_kept_driver_leaks_every_heap' (1549353) panicked at crates/eml_nrt/src/run.rs:593:13:
+    assertion `left == right` failed
+      left: 2
+     right: 0
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+────────────
+     Summary [   0.003s] 3 tests run: 2 passed, 1 failed, 80 skipped
+        FAIL [   0.003s] (3/3) eml_nrt run::end::fatal::a_kept_driver_leaks_every_heap
+error: test run failed

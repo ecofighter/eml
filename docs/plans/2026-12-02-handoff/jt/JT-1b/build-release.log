@@ -1,0 +1,144 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling libc v0.2.191
+   Compiling find-msvc-tools v0.1.15
+   Compiling shlex v2.0.1
+   Compiling pkg-config v0.3.34
+   Compiling dunce v1.0.5
+   Compiling fs_extra v1.3.0
+   Compiling foldhash v0.2.0
+   Compiling log v0.4.34
+   Compiling libm v0.2.16
+   Compiling cranelift-srcgen v0.137.1
+   Compiling zeroize v1.9.1
+   Compiling aws-lc-rs v1.19.0
+   Compiling smallvec v1.16.4
+   Compiling rustc-hash v2.1.3
+   Compiling wasmtime-internal-core v50.0.1
+   Compiling verus_prettyplease v0.0.0-2026-09-06-0133
+   Compiling heck v0.5.0
+   Compiling cranelift-isle v0.137.1
+   Compiling hashbrown v0.17.1
+   Compiling equivalent v1.0.3
+   Compiling eml_extern v0.1.0 (/home/arakaki/Projects/eml/crates/eml_extern)
+   Compiling rustls-pki-types v1.15.1
+   Compiling rustls v0.23.46
+   Compiling convert_case v0.4.0
+   Compiling untrusted v0.9.0
+   Compiling vstd v0.0.0-2026-10-25-0158
+   Compiling cranelift-codegen-shared v0.137.1
+   Compiling once_cell v1.21.4
+   Compiling verus_builtin v0.0.0-2026-10-11-0230
+   Compiling version_check v0.9.5
+   Compiling subtle v2.6.1
+   Compiling openssl-probe v0.2.2
+   Compiling cranelift-assembler-x64-meta v0.137.1
+   Compiling indexmap v2.14.2
+   Compiling memchr v2.8.3
+   Compiling target-lexicon v0.13.5
+   Compiling allocator-api2 v0.2.21
+   Compiling arbitrary v1.5.0
+   Compiling hashbrown v0.16.1
+   Compiling regex-syntax v0.8.11
+   Compiling slotmap v1.1.1
+   Compiling rustls-native-certs v0.8.5
+   Compiling autocfg v1.5.1
+   Compiling bumpalo v3.20.3
+   Compiling fnv v1.0.7
+   Compiling aho-corasick v1.1.5
+   Compiling unicode-width v0.2.2
+   Compiling memoffset v0.9.1
+   Compiling yansi v1.0.1
+   Compiling eml_gui v0.1.0 (/home/arakaki/Projects/eml/crates/eml_gui)
+   Compiling anyhow v1.0.104
+   Compiling regalloc2 v0.15.2
+   Compiling text-size v1.1.1
+   Compiling eml_cabi v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cabi)
+   Compiling hashbrown v0.14.5
+   Compiling utf8parse v0.2.2
+   Compiling countme v3.0.1
+   Compiling cfg-if v1.0.5
+   Compiling rustc-hash v1.1.0
+   Compiling bitflags v1.3.2
+   Compiling cranelift-codegen-meta v0.137.1
+   Compiling cfg_aliases v0.2.2
+   Compiling anstyle-parse v1.0.0
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling nix v0.31.3
+   Compiling cranelift-control v0.137.1
+   Compiling anstyle v1.0.14
+   Compiling la-arena v0.3.1
+   Compiling ariadne v0.6.0
+   Compiling colorchoice v1.0.5
+   Compiling anstyle-query v1.1.5
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling libloading v0.9.0
+   Compiling strsim v0.11.1
+   Compiling anstream v1.0.0
+   Compiling bitflags v2.13.2
+   Compiling gimli v0.33.0
+   Compiling eml_diagnostics v0.1.0 (/home/arakaki/Projects/eml/crates/eml_diagnostics)
+   Compiling clap_lex v1.1.1
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+   Compiling taffy v0.15.1
+   Compiling rowan v0.17.0
+   Compiling unicode-segmentation v1.13.3
+   Compiling buffer-redux v1.1.0
+   Compiling syn v2.0.119
+   Compiling verus_syn v0.0.0-2026-09-06-0133
+   Compiling syn v3.0.9
+   Compiling clap_builder v4.6.7
+   Compiling jobserver v0.1.35
+   Compiling regex-automata v0.4.18
+   Compiling cc v1.10.0
+   Compiling cranelift-assembler-x64 v0.137.1
+   Compiling cranelift-bitset v0.137.1
+   Compiling wasmtime-internal-jit-icache-coherence v50.0.1
+   Compiling cranelift-entity v0.137.1
+   Compiling region v3.0.2
+   Compiling memmap2 v0.9.12
+   Compiling cranelift-codegen v0.137.1
+   Compiling cranelift-bforest v0.137.1
+   Compiling cmake v0.1.58
+   Compiling aws-lc-sys v0.47.0
+   Compiling clap_derive v4.6.7
+   Compiling rustyline v19.0.0
+   Compiling synstructure v0.13.2
+   Compiling logos-codegen v0.16.1
+   Compiling logos-derive v0.16.1
+   Compiling clap v4.6.7
+   Compiling verus_state_machines_macros v0.0.0-2026-10-25-0158
+   Compiling verus_builtin_macros v0.0.0-2026-10-25-0158
+   Compiling logos v0.16.1
+   Compiling eml_syntax v0.1.0 (/home/arakaki/Projects/eml/crates/eml_syntax)
+   Compiling eml_hir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_hir)
+   Compiling eml_types v0.1.0 (/home/arakaki/Projects/eml/crates/eml_types)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_steps v0.1.0 (/home/arakaki/Projects/eml/crates/eml_steps)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling cranelift-module v0.137.1
+   Compiling cranelift-native v0.137.1
+   Compiling cranelift-frontend v0.137.1
+   Compiling cranelift-jit v0.137.1
+   Compiling rustls-webpki v0.103.16
+   Compiling eml_clink v0.1.0 (/home/arakaki/Projects/eml/crates/eml_clink)
+   Compiling rustls-platform-verifier v0.7.1
+   Compiling eml_tls v0.1.0 (/home/arakaki/Projects/eml/crates/eml_tls)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+    Finished `release` profile [optimized] target(s) in 51.80s
+   Compiling libc v0.2.191
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+    Finished `release` profile [optimized] target(s) in 4.71s
+   Compiling eml_tls v0.1.0 (/home/arakaki/Projects/eml/crates/eml_tls)
+    Finished `release` profile [optimized] target(s) in 2.33s

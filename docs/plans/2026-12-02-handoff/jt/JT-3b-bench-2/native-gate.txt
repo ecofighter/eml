@@ -1,0 +1,50 @@
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 門 |
+|---|---:|---:|---|
+| `apply_float` | +0.040 | +33453 | ok |
+| `apply_int` | +0.057 | +32186 | ok |
+| `byte_loop` | +0.032 | +30423 | ok |
+| `bytes_loop` | +0.058 | +32128 | ok |
+| `char_loop` | +0.029 | +29962 | ok |
+| `empty` | +0.162 | +38620 | ok |
+| `ep_float` | +0.025 | +30912 | ok |
+| `fannkuch_by_hand` | +0.035 | +32269 | ok |
+| `fannkuch_var` | +0.013 | +25087 | ok |
+| `fib` | +0.096 | +38015 | ok |
+| `fold_state` | +0.077 | +37427 | ok |
+| `iter_generate` | +0.056 | +31641 | ok |
+| `iter_pipeline` | +0.033 | +33294 | ok |
+| `iter_pipeline_by_hand` | +0.032 | +32751 | ok |
+| `list` | -0.136 | -101185 | ok |
+| `loop` | +0.068 | +36587 | ok |
+| `mandelbrot` | +0.019 | +25649 | ok |
+| `nbody` | +0.004 | +8754 | ok |
+| `orders` | -0.210 | -261136 | ok |
+| `orders_by_hand` | -0.210 | -262260 | ok |
+| `par_map` | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_map_unboxed` | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_reduce` | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_tabulate_float` | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_tabulate_int` | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_tree` | | | 見ない (BASE rejected、HEAD rejected) |
+| `pfib` | | | 見ない (BASE rejected、HEAD rejected) |
+| `push_fold` | +0.077 | +35854 | ok |
+| `push_fold_by_hand` | +0.076 | +35413 | ok |
+| `rbtree` | +0.015 | +14234 | ok |
+| `records` | +0.088 | +35492 | ok |
+| `records_wide` | +0.073 | +35314 | ok |
+| `sieve_by_hand` | +0.055 | +33999 | ok |
+| `sieve_var` | +0.022 | +23918 | ok |
+| `spectral_norm` | +0.013 | +24207 | ok |
+| `state` | +0.120 | +38122 | ok |
+| `state_loop` | +0.113 | +38682 | ok |
+| `state_loop_by_hand` | +0.118 | +38666 | ok |
+| `state_nested` | +0.093 | +34848 | ok |
+| `std_list` | +0.013 | +10226 | ok |
+| `std_map` | +0.008 | +13771 | ok |
+| `sum_loop` | +0.122 | +38533 | ok |
+| `tree` | +0.010 | +6926 | ok |
+| `tree_by_hand` | +0.012 | +8099 | ok |
+| `tree_map` | +0.041 | +24664 | ok |
+| `upsert` | +0.013 | +18802 | ok |
+| `upsert_by_hand` | +0.012 | +17806 | ok |
+| `words_loop` | +0.032 | +29739 | ok |

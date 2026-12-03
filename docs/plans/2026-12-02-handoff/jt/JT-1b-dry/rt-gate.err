@@ -1,0 +1,5 @@
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+    Finished `release` profile [optimized] target(s) in 4.05s
+    Finished `release` profile [optimized] target(s) in 0.07s

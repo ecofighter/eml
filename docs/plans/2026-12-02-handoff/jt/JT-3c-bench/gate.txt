@@ -1,0 +1,439 @@
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 30.19s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 28.84s
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 門 |
+|---|---:|---:|---|
+| `apply_float` | +0.761 | +639071 | 超えた |
+| `apply_int` | +1.132 | +636901 | 超えた |
+| `byte_loop` | +0.662 | +629794 | 超えた |
+| `bytes_loop` | +1.147 | +633146 | 超えた |
+| `char_loop` | +0.608 | +630741 | 超えた |
+| `empty` | +2.690 | +643065 | 超えた |
+| `ep_float` | +0.521 | +637613 | 超えた |
+| `fannkuch_by_hand` | +0.693 | +635552 | 超えた |
+| `fannkuch_var` | +0.325 | +626825 | ok |
+| `fib` | +1.611 | +639006 | 超えた |
+| `fold_state` | +1.307 | +637964 | 超えた |
+| `iter_generate` | +1.138 | +637894 | 超えた |
+| `iter_pipeline` | +0.625 | +638158 | 超えた |
+| `iter_pipeline_by_hand` | +0.614 | +632208 | 超えた |
+| `list` | +0.671 | +497676 | 超えた |
+| `loop` | +1.194 | +638132 | 超えた |
+| `mandelbrot` | +0.474 | +626076 | ok |
+| `nbody` | +0.299 | +612502 | ok |
+| `orders` | +0.274 | +340259 | ok |
+| `orders_by_hand` | +0.276 | +344578 | ok |
+| `par_map` | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_map_unboxed` | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_reduce` | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_tabulate_float` | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_tabulate_int` | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_tree` | | | 見ない (BASE rejected、HEAD rejected) |
+| `pfib` | | | 見ない (BASE rejected、HEAD rejected) |
+| `push_fold` | +1.363 | +635076 | 超えた |
+| `push_fold_by_hand` | +1.356 | +635097 | 超えた |
+| `rbtree` | +0.651 | +616993 | 超えた |
+| `records` | +1.569 | +634870 | 超えた |
+| `records_wide` | +1.321 | +639891 | 超えた |
+| `sieve_by_hand` | +1.024 | +632568 | 超えた |
+| `sieve_var` | +0.585 | +626802 | 超えた |
+| `spectral_norm` | +0.343 | +622293 | ok |
+| `state` | +2.009 | +638516 | 超えた |
+| `state_loop` | +1.874 | +639372 | 超えた |
+| `state_loop_by_hand` | +1.957 | +639479 | 超えた |
+| `state_nested` | +1.700 | +635930 | 超えた |
+| `std_list` | +0.805 | +609938 | 超えた |
+| `std_map` | +0.360 | +629591 | ok |
+| `sum_loop` | +2.027 | +640248 | 超えた |
+| `tree` | +0.890 | +611936 | 超えた |
+| `tree_by_hand` | +0.892 | +609542 | 超えた |
+| `tree_map` | +1.043 | +623947 | 超えた |
+| `upsert` | +0.415 | +621834 | ok |
+| `upsert_by_hand` | +0.422 | +627686 | ok |
+| `words_loop` | +0.686 | +634839 | 超えた |
+
++0.5%を超えた行を15回の交互の組で測り直す: apply_float apply_int byte_loop bytes_loop char_loop empty ep_float fannkuch_by_hand fib fold_state iter_generate iter_pipeline iter_pipeline_by_hand list loop push_fold push_fold_by_hand rbtree records records_wide sieve_by_hand sieve_var state state_loop state_loop_by_hand state_nested std_list sum_loop tree tree_by_hand tree_map words_loop 
+
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 28.19s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 28.72s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 29.14s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 29.11s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 29.28s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 29.79s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 29.36s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 29.35s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 29.22s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 29.09s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 29.31s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 29.69s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 29.51s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 29.45s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 29.04s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 28.19s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 28.32s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 28.20s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 29.33s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 29.50s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 29.81s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 29.33s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 29.48s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 29.26s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 29.21s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 29.15s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 29.65s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 29.43s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 29.21s
+   Compiling eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+   Compiling eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Finished `release` profile [optimized] target(s) in 29.50s
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 門 |
+|---|---:|---:|---|
+| `apply_float` | +0.761 | +638530 | 超えた |
+| `apply_int` | +1.133 | +637296 | 超えた |
+| `byte_loop` | +0.664 | +630870 | 超えた |
+| `bytes_loop` | +1.148 | +633463 | 超えた |
+| `char_loop` | +0.610 | +632146 | 超えた |
+| `empty` | +2.690 | +642849 | 超えた |
+| `ep_float` | +0.520 | +636350 | 超えた |
+| `fannkuch_by_hand` | +0.692 | +634808 | 超えた |
+| `fib` | +1.615 | +640571 | 超えた |
+| `fold_state` | +1.308 | +638199 | 超えた |
+| `iter_generate` | +1.138 | +637856 | 超えた |
+| `iter_pipeline` | +0.621 | +634121 | 超えた |
+| `iter_pipeline_by_hand` | +0.615 | +632970 | 超えた |
+| `list` | +0.676 | +500959 | 超えた |
+| `loop` | +1.196 | +639398 | 超えた |
+| `push_fold` | +1.361 | +634101 | 超えた |
+| `push_fold_by_hand` | +1.354 | +634188 | 超えた |
+| `rbtree` | +0.650 | +616532 | 超えた |
+| `records` | +1.571 | +635957 | 超えた |
+| `records_wide` | +1.316 | +637156 | 超えた |
+| `sieve_by_hand` | +1.026 | +633385 | 超えた |
+| `sieve_var` | +0.585 | +627144 | 超えた |
+| `state` | +2.003 | +636784 | 超えた |
+| `state_loop` | +1.879 | +640790 | 超えた |
+| `state_loop_by_hand` | +1.956 | +639307 | 超えた |
+| `state_nested` | +1.702 | +636915 | 超えた |
+| `std_list` | +0.804 | +609822 | 超えた |
+| `sum_loop` | +2.027 | +640352 | 超えた |
+| `tree` | +0.888 | +610911 | 超えた |
+| `tree_by_hand` | +0.895 | +611816 | 超えた |
+| `tree_map` | +1.043 | +624274 | 超えた |
+| `words_loop` | +0.686 | +634372 | 超えた |

@@ -1,0 +1,43 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+    Finished `release` profile [optimized] target(s) in 0.34s
+    Finished `release` profile [optimized] target(s) in 0.02s
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+Certificate request self-signature ok
+subject=CN=127.0.0.1
+bench/scripts.sh: https_server の CPU 時間 1.96 -> 3.47 秒 (接続 8 本)
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed
+logstat: line 2206: malformed

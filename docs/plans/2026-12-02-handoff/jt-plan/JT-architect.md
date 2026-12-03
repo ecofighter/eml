@@ -585,3 +585,624 @@ Nothing here touches 7.4's kinds (no test changes its expected value or its pass
 2. Told: vm.md is corrected in the few sentences the root split makes false (my earlier rule that it is never edited was wrong: it would have left the VM's specification false until vm-retire), and one comment line in the VM's source is corrected with it; no VM code beyond the approved run-entry change.
 3. Told: the ten rows through which a task parks all land in the first task unit (JT-7), because the standard library's task handler holds them all; the later units keep their tests with real waits. No test changes its expected value.
 4. Told: `eml_native` gains test-only dependencies and a `gui-native` feature for its tests, so all 21 GUI tests are restated natively.
+
+## 9. JT-2's stop: the entry's parameters, an old soundness gap, and JT-1b's bench items (2026-12-02; tip 11a5f318)
+
+Read: `jt/JT-2-question-entry.md`; the Fable advisor's `jt/JT-2-advice.md` whole; the digests of JT-1b, the tooling commit and JT-2's stop; and, to check the advice's evidence myself: `eml_native/src/jit.rs` 476-490 (the refusal `the entry function takes parameters`), `eml_vm/src/vm.rs` `Task::new` (every slot starts as `Word::UNIT`) and `Op::SwitchObj` (`Heap::meta` on the word, under a comment that the word is a pointer), `eml_vm/src/lib.rs` 402-416 (`run_recovering`'s refusal of another machine's `Loaded`, whose comment names this very hazard); 00 section D D-21 (a)'s K1-d. No cargo run. This is a soundness matter: a Fable advisor examined it and this is my ruling, as CLAUDE.md asks.
+
+### 9.1 The gap, and the course: the advisor's option E
+
+**The gap is real and old [V].** The VM runs an entry with `()` in every parameter slot; an `obj` parameter read as an object is then a read through address 1 in fast mode. It is behind `unsafe fn Trusted::new`, whose premises (lir.md 「実行の前提」) do not say what the entry's parameters hold, so it is an unstated precondition with undefined behaviour behind it. Translate never emits such an entry; only hand-written texts could, and no existing test runs one. Native code refuses. It is the state at the base; this stage did not make it.
+
+**My rule for H-11 was wrong in its second half.** "Without `root` the entry has no parameter" as a verifier rule judges, in 372 texts, a first function that is never an entry in any run: the text form cannot say "this program has no entry". What I wanted (the engine and the entry agree on the arguments) is a property of running a program, and it belongs where a program is run. Native code already has it there.
+
+**Ruling: option E.**
+
+1. The verifier keeps only the half that holds when `root` is set, with the advisor's addition that the entry's parameter is owned.
+2. Both engines refuse, in every build and before any code of the program runs, a program whose entry or start function does not take what the engine passes. The VM gains that refusal in `run_recovering`, beside the refusal of another machine's `Loaded`, with native code's words.
+3. With that, `Trusted::new` needs no new premise: the hole is closed by a check, not by a promise of the caller.
+
+Not taken: A (leave the gap as a premise on paper: a found gap is closed, and the check costs one comparison); B and C (hundreds of texts changed to state a rule about functions that are not entries); D1 (unsound), D2 (still breaks most texts).
+
+### 9.2 Texts
+
+**5.3 H-11, the LIR bullet, replaced:**
+
+> "LIR: `Program.root` in the text form (the text form names the root and not the entry: the entry is `entry$main`, else the first function). Verifier rule: when `root` is set it names a function of no parameter whose result is one `obj`, and the entry has exactly one `obj` parameter, which is not borrowed. The verifier has no rule on the parameters of an entry when `root` is not set. Engines: each refuses, in every build and before any code of the program runs, a program whose entry or start function does not take what the engine passes: without `root` the entry takes no parameter; with `root` the start function takes none and the entry takes one."
+
+**lir.md 「エンジンの約束」, a new promise (the Steward numbers it), `EN:`**
+
+> An engine passes the entry no argument when the program has no `root`, and the result of the start function when it has one. Each engine checks this before it runs any code of the program, in every build: without `root`, an entry that takes a parameter is refused with the internal error `the entry function takes parameters`; with `root`, a start function that takes a parameter or an entry that does not take exactly one is refused. This is the engine's check and not a premise of `Trusted::new`.
+
+lir.md's verifier section gets the one-sided rule and the sentence on the text form; 「実行の前提」 is not changed. core-ir.md says that `entry$main` has one parameter exactly when `main`'s row has `Async`, which depends on `main`'s type only (so "same name, same code" holds). vm.md 「追記」 (line 68, already edited by 8.1) says what `Machine::run` refuses.
+
+**The tests of JT-2:**
+
+- `verify::an_entry_without_a_root_takes_none` leaves the list (it was never written; no kind applies).
+- `verify::an_entry_with_a_root_is_not_borrowed` joins `verify::an_entry_with_a_root_takes_one_obj` and `verify::a_root_takes_no_parameter_and_returns_one_obj`.
+- `machine::an_entry_with_parameters_is_refused_without_a_root`, in the existing `crates/eml_vm/tests/machine.rs`, fast and checked: the program is refused with native code's message, nothing ran, and the machine is usable afterwards. **The test program's entry takes an `obj` parameter and its body does not read it as an object**, so the mutant "the refusal removed" runs a harmless body and fails the assertion; no mutant of this test may execute the undefined behaviour it guards against. The unit report shows the mutant.
+- `machine::a_root_with_other_arities_is_refused`, on a program built with `Trusted::unverified` (a start function with a parameter; an entry with two), if the VM's test helpers can build one; else the Steward says why not in the digest. Same care with the mutant.
+- Native code's existing refusal keeps its tests. JT-7, Work, gains: "where `NativeExec` builds `Root(Main)` and `Root(Result)` it makes the same check for a program with `root`, in every build, with a stand-in test".
+
+**7.4.6, a K1-d row:** "`crates/eml_vm/src/lib.rs` (`run_recovering`: the refusal of an entry whose parameters are not what the run passes; a soundness gap behind `Trusted::new`, found at JT-2, decided by a Fable advisor and the Architect) and `crates/eml_vm/tests/machine.rs` (its regression tests), JT-2."
+
+### 9.3 K1: K1-d covers it; the user is told, not asked
+
+K1-d, in the user's own list, is "to fix a defect of the VM (a wrong result, a hang, a soundness gap), with its regression test where the defect shows: a UI file or a transcript, else a test in an existing VM file" [V: 00 D-21 (a)]. This is a soundness gap of the VM, its fix is one refusal in the file K1-b already opens, and its test is in an existing VM file because no UI file can show it (translate never emits the shape). DIR-2's condition for K1-d (a memory-safety or soundness gap) is met, and the user's standing rule is that a soundness gap is fixed in the stage that finds it. So no decision of the user changes. The K1 table gains the row above and the user is told what was found.
+
+### 9.4 The three flags for JT-2's review: what stops, what is allowed
+
+The rule for all three is CLAUDE.md's: the design is not bent to keep an expected value. JT-2 writes the split as designed; if a value moves, that is a stop with the measured scope, not something to compensate for in code.
+
+1. **A fault in the first part named `root$main` where today's output names `entry$main` or `Std.Async.root`.**
+   - Stop: any UI output, transcript or test value that changes. The stop brings me the list of files and the old and new name.
+   - Not allowed: any device that prints another name than the function the fault is in (making `root$main` display as `entry$main`, keeping the fault's `pc` attributed to the entry, naming the start function so that a prefix is stripped).
+   - Allowed without asking: nothing changes if no existing output names the function, which is the expected case for the deadlock (unnamed) and for a failure `root_result` re-raises (named from the entry in the second part).
+   - My view if it stops: the honest name is the right output, and the changed files go to the user as a kind 2 scope ("a fault raised while the entry waits for the root is named by the start function").
+2. **`RunStats` counters moving** (one call of `Std.Async.root` fewer, one engine entry more).
+   - Stop: any counter of any UI file or test that changes, `peak_stack` included. The implementer's baseline over the 145 files is the check; the stop brings me the fields and the differences.
+   - Not allowed: keeping a call or a frame only so that a counter stays (for instance still routing through `Std.Async.root`'s shape).
+   - If it stops and the differences are one constant per field over the files with an `Async` main, that is one kind 2 scope for the user, and I will recommend it.
+3. **The second `vm::run`.**
+   - Required: it sits directly after the first, inside the same `catch_unwind` closure and before `sched.run.record`, so that the run has one scheduler, one registry, the same workers, one `record`, one settle and one `Finished`; no instruction and no safepoint runs between the two calls; the order is the advisor's (read the handle from slot 0; `note_depth`; `Task::new` on the entry; copy `worker`; set `keep_result` to what the caller asked; write the handle into the entry's slot 0; replace the task); the second part is skipped when the first returned an error or `task.exit` is set.
+   - Stop: a need to change anything in `vm.rs` other than the one comment (for instance making `ROOT_BASE` or `header` visible), or anything after `record`.
+   - The reviewer also checks the advisor's points 4 to 7 (the first `finish`'s checks; every pass that special-cases `program.entry` also carries and renumbers `root`, and none removes or rewrites `root$main`; the text form's asymmetry stated in lir.md).
+4. One more, from my reading of `jit.rs`: native code's `prepare` checks the entry's parameters before it calls `supported`. From JT-2 until JT-7 an `Async` main has an entry with one parameter. If any native test or UI count reaches `prepare` with such a program, its error changes from the refusal of the form to `the entry function takes parameters`. Expected: none does, because those programs are refused when compiled. If one does, it is a stop like the others; the order of the two checks in `prepare` is not swapped to hide it.
+
+### 9.5 JT-1b's bench items
+
+- **`slice-short` 1.91 against a budget of 1.0 (0.77 on the old measure) and `read-all-bytes` 24.81 against 1.3 (2.00 on the old measure, so already over).** No code changed, so neither is a regression of this stage, and no gate reads these budgets (`rt-gate.sh` compares B and HEAD). But a ratio 19 times its budget is not accepted on the argument "the measure changed" without looking. Two things can produce it and they call for opposite answers: valgrind counts user-space instructions only (a row whose reference does its work in the kernel loses its denominator) and counts a repeated string instruction once per repetition; or the x86_64 code of these paths is really that much worse than the reference.
+  - Now, as a follow-up commit to JT-1b (`Fix ... (JT-1b review)`; not a unit): benchmarks.md says, at the sentence that states the two budgets, that both rows are over on the present measure and that the cause is not yet examined, and at 「大きさ」 that `https-get` takes 0.45 s on this machine. A document that states a budget beside a number 19 times over it, without a word, is false by omission (DIR-13).
+  - At JT-20 (the bench unit), added to its Work: the two rows are examined on this machine (the real-time ratio against the reference without valgrind, and where the instructions are). The result comes to me. Then either the budget is restated for the measure with the reason written into benchmarks.md, or the cost is real and becomes a roadmap item with its number. No budget is changed before that.
+- **`https-get` 0.45 s against the 400 ms ceiling of 「大きさ」:** not resized. N-7 (the user's) makes no resize commit before VR-8; the sentence above records it, and VR-8 resizes on the machine of record.
+- **The comment at `crates/eml_vm/src/vm.rs:1537`** (a figure with no machine or commit): left. K1; it goes with the VM.
+- **The unread rows of `rt-gate.sh`, and D-21 (f)'s alternation:** JT-1b measured a spread of 0 on `rt.sh` and at most 0.0062 % on `native.sh`'s native column, and a gate at about 40 minutes a unit, 14.1 hours over the stage. I said I would put a restated procedure to the user at the Close. With these numbers the sensible point is earlier: **after JT-3b**, whose report repeats the spread once every native run has a worker thread and a monitor thread. If the spread is still under 0.05 %, I put to the user then: one pass of B and one of HEAD (about 13 minutes a unit), the bound unchanged, a row over the bound re-measured in three alternating pairs. Until the user answers, D-21 (f) runs as written.
+
+### 9.6 My digest check of JT-1b and the tooling commit
+
+- JT-1b: no objection. The blocking finding B1 (a failed measurement made `native-gate.sh` skip the row and pass) is exactly the kind of defect a gate script must not have; fixed before the commit. The diff has no file under `crates/*/src` or `std/` (the unit's own gate). Two files outside its first list were edited under amendment S-25: one sentence of native.md and the platform note of `crates/eml_rt/CLAUDE.md`. A CLAUDE.md file changed, so the user is told: the note says where the `eml_rt` gate runs, which the port changed; no rule changed. The two rejected nits (pinning Python; SIGTERM to the gate's PID alone) are reasonable rejections.
+- The tooling commit 11a5f318: as ruled; the Apple target checks from Linux, with `eml_cli/gui-native` too. From JT-3a on, macOS-only code is type-checked here before the push.
+- `jt/amendments.md` now lists amendments singly with their class; S-26 to S-28 are mine (section 8), S-29 the user's. This section's texts are class (d), ruled here.
+- Unit commits: 2 of 26. The gates owed before JT-3a (ASan, TSan, Verus on this machine) are still owed.
+
+### 9.7 For the user
+
+Nothing is asked. Told:
+1. **A soundness gap of the VM, old, found at JT-2 and fixed there:** the VM would run a program whose entry function takes parameters with `()` in their place, which is undefined behaviour in fast mode if such a parameter is read as an object. Only a hand-written LIR text passed through an `unsafe` constructor could reach it; the compiler never emits it and no test does. The VM now refuses such a program, as native code already does. This uses K1-d of your list (a soundness gap of the VM, with its regression test); a Fable advisor and I decided the fix.
+2. My rule for the root split's verifier was wrong in one half and is restated; no existing test changes.
+3. JT-2 may still stop once more: if splitting the entry changes a function name in an error message or a `RunStats` count of an existing test, that is an expected-value change outside the approved list and comes to you with its scope. Nothing is bent to hide it.
+4. Two rows of `bench/rt.sh` are far over their stated budgets on the new measure (no code changed); the document says so now and they are examined at JT-20. `https-get` is over its 400 ms sizing ceiling on this machine and is not resized before VR-8.
+5. After JT-3b I expect to ask you for a shorter native gate (one pass each side, about 13 minutes instead of 40), since the count repeats to a few thousandths of a percent.
+6. `crates/eml_rt/CLAUDE.md`'s note on where the `eml_rt` gate runs was updated with the port (a pointer, not a rule).
+
+## 10. JT-3b's stop, my read of the `unsafe` code, and JT-2's notes (2026-12-02; HEAD 403a6d05, the first half staged)
+
+Read: `jt/JT-3b-question.md`; the Fable advisor's `jt/JT-3b-advice.md` whole; the digests of JT-2, JT-3a and the stop; amendments S-30 to S-33; and, as my own read: `crates/eml_nrt/src/stack.rs` whole (committed, 403a6d05), the staged `crates/eml_nrt/src/exec.rs` (everything outside its tests) and the staged `run.rs` (`run`, `NativeWorkers`, `on_worker`, `Retired`, `settle`, `fill_data`). No cargo run. Soundness items here were examined by a Fable advisor first and are ruled by me (CLAUDE.md).
+
+### 10.1 H-2's Miri test (item 1)
+
+**My mutant was the wrong one.** At B-2 I asked that "`with` implemented as a reborrow through the owner" fail under Miri. What I had in mind was the first shape, where `with` reached the `Worker` through the owning value (a `Box`, or the struct by name). In the code as built, `with` has only the raw pointer, and `&mut *this` used and ended between two entries is legal in both borrow models [the advisor's M1, run]. So that mutant can never fail, and a sentence that says it does would be a false claim in the plan.
+
+**Ruling.** H-2's five points stand as written: they are the discipline. What they protect is stated beside them, as the advisor classifies it: sound in both models requires (a) one raw pointer, with `ctx.runtime` set from a raw place of it (point 1); (b) nothing derived from it used across an entry, and the owner not named while published (the real content of points 2 and 3); (c) `Worker` and `Ctx` not containing each other (point 4). "No `&mut *this` at all" and the placement test are how (b) is made checkable by grep; the plan says so instead of claiming Miri catches it.
+
+**The mutants the test must kill, both under both models** (the advisor ran them): A, `Published::new` publishes a pointer made through a reference; B, `run` takes `this` from `&mut self` and writes the owner by name while published. B is my B-2 intent in the built shape. The test's `with` closures write a core byte (`set_end`) so that A is caught under Tree Borrows too. The variant of B with `&raw mut self` fails under Stacked Borrows only and is recorded as such in the report; it is not a required kill, and the code does not lean on Tree Borrows accepting it.
+
+**`enter`'s side** (nothing held across `eml_enter`) is not reachable by Miri, which cannot run the stub. It is held by the placement test and by the Fable review of `exec.rs`, and the plan says that. No `cfg(miri)` or test-only stand-in for `eml_enter` is added.
+
+H-2, the Tests sentence, replaced (the advisor's text, accepted verbatim):
+
+> "Miri (both models) `exec::with_then_an_entry_then_with` on a real `NativeExec`: `with` (the closure writes the core), a `plain` entry and a `shim` (both write the `Worker` through `ctx.runtime`), `with` again (writes the core), a second entry. Two mutants fail under both models and the unit report shows them: `Published::new` publishes a pointer made through a reference; `run` takes `this` from `&mut self` and writes the owner by name while published. A reborrow of `this` that ends inside `with` is not undefined behaviour in either model; it is forbidden by the placement test so that 'no reference across an entry' can be checked by grep. `enter`'s side of point 3 is held by the placement test and review; Miri does not run `eml_enter`."
+
+**The `ManuallyDrop` fix in `on_worker`: accepted, in this unit.** I read the staged `on_worker`: the `Ctx` is a bare local from `Ctx::for_worker` through `set_stack_limit`, `attach`, `take_core`, `Worker::new` and `M::stats`; an unwind there would drop a heap while other workers run, which SM-9 forbids. The `Ctx` is wrapped at creation and `NativeExec::new` takes the wrapped value. `worker::of`'s `# Safety` gains "the caller does not replace `tables`"; `Worker.tables` as `&Tables` (not `*const`) is accepted.
+
+### 10.2 The kind 2 change (item 2): for the user, with my recommendation to accept
+
+`eml_native` `machine::fatal::a_stop_bit_stops_at_the_next_entry` expects `interrupted in entry$main` and now gets `interrupted in <native code>`.
+
+Why the new value is the design's: the stop bit is set before the run; the scheduler's loop reads it before it opens the root item, so no code of the program ran; native.md names a function only where the runtime knows a code address (a safepoint, an arithmetic fault) and names `<native code>` for errors the run itself makes. Before the swap the run entered `entry$main` first and its entry safepoint saw the bit. Keeping the old value would need `settle` to invent the entry as the place of a fault it did not have, a special case that exists for one test. CLAUDE.md rules that out.
+
+**Recommendation: accept.** Plan text, a new row of 7.4.2 (kind 2):
+
+> | 9c | `eml_native` `machine::fatal::a_stop_bit_stops_at_the_next_entry` | `crates/eml_native/tests/machine.rs` | JT-3b | the expected message `interrupted in entry$main` becomes `interrupted in <native code>`, and the test is renamed `a_stop_bit_set_before_the_run_stops_it_before_any_code`: the loop takes a stop before it opens the root item, no code has run, and native code names a function only where it knows a code address (native.md 「VMとの違い」 item 4). Approved by the user on <date>. |
+
+With it, in JT-3b:
+- native.md 「VMとの違い」 item 4's sentence on what names `<native code>` gains "and a stop the loop reads before it opens an item".
+- A new test keeps what the old one also covered, with compiled code: `machine::fatal::an_interrupt_during_the_run_names_the_function_at_its_safepoint`. The program prints and then calls a function; the test's host raises the interrupt from its write (no timing); the next function-entry safepoint stops the run and the message names that function. If the test helpers cannot inject a host that way, the Steward says so and the service-level test of `eml_nrt/tests/services.rs` stays the only cover.
+
+The question for the user, as I would put it:
+
+> One native test changes its expected message, outside the approved list. A stop requested before the run starts used to be reported as `interrupted in entry$main`; with the scheduler's loop in charge it is seen before any code runs and is reported as `interrupted in <native code>`. (a) Accept the new message and rename the test; a new test covers an interrupt that arrives while code runs, which still names its function. **Recommended.** (b) Keep the old message: the run would have to pretend the stop happened inside the entry function; not recommended.
+
+Until answered the test stays failing in the staged tree and JT-3b is not committed.
+
+### 10.3 A panicked worker's `Ctx` is leaked (item 3): accepted
+
+`Heap`'s drop reclaims, walks every block and runs `Foreign` destructors, and requires a well-formed heap [the advisor's V]. H-6's "dropped only after every thread joined" was the VM's rule, which rests on object-model.md T7's list of places a panic may come from. A native shim catches a panic wherever the entry body raised it, so the engine cannot know the heap is well formed; runtime.md 「panic」 and `Halt::Panicked`'s own doc already say such a heap is not dropped, followed or recovered. Leaking is sound without conditions. The cost (that heap's memory and its `Foreign` destructors: unflushed buffers, unreaped children) falls on a run that already ends in the internal error `a runtime entry panicked`.
+
+I also considered leaking every worker's `Ctx` when any worker panicked, as for `driver_kept`. Not taken: another worker's heap is written from the panicking thread only by single atomic steps (a shared object's count, a push onto the remote sink) [I, from the advisor's reading of `Heap::drop` and the DIR-10 rules], so a panic on one thread leaves the other heaps between operations; and dropping them runs their destructors, which is what the user wants from a failed run. The staged `settle` does exactly this [V].
+
+Texts (the advisor's, accepted verbatim):
+- 5.3 H-6: "After `Halt::Panicked`: the `Ctx` is detached and wrapped and then leaked by `settle`: never flushed, read, checked, recovered or dropped (docs/spec/runtime.md 「panic」: a shim catches a panic wherever the entry body raised it, so the heap may be mid-operation, and dropping a heap walks it). Every other worker's `Ctx` is dropped by `settle` after `sequence::run` returned, that is after every thread joined."
+- 7.5 P-6: "a panicked worker's heap is never read or dropped | `end::fatal::an_entry_panic_reads_nothing` (nothing is flushed, and a `Foreign` object left in that heap never has its destructor run)". The destructor count is what kills the mutant "`settle` drops it".
+- native.md 「実行の始めと終わり」, `EN:` "A worker whose entry panicked leaves its `Ctx` to the run's end, which leaks it: it does not drop it, follow it or check it, because dropping a heap walks its blocks and the panic may have stopped a heap operation halfway (docs/spec/runtime.md 「panic」). The destructors of the `Foreign` objects in that heap do not run, and its memory stays until the process ends. The other workers' heaps are dropped after every thread joined."
+- object-model.md's sentence on the VM (a panicked worker's `Ctx` dropped after the join) is true of the VM and is not edited.
+
+### 10.4 The public `enter` wrapper (item 4): deleted
+
+No objection; it is what the plan's rule asks. After the swap its only callers are tests and the bench, and a `pub` item kept for tests is not kept. Its callers call `eml_enter` (already public, with the same `# Safety`); the decode of the packed word is one safe function the run path uses too (`Fatal::of(packed) -> Option<Fatal>` or the Steward's name). `placement::eml_enter_has_one_caller` states the literal rule: one call site in `crates/eml_nrt/src` outside test modules, in `exec.rs`. The test edits keep every expected value: kind 3. `surface.rs` follows.
+
+### 10.5 S-32 and S-33 (item 5)
+
+- **S-32, the content: accepted, with one requirement.** DIR-4's check on `eml_nrt` is about the run path; a sized thread in a `#[cfg(test)]` module of `stack.rs` starts no production thread, and the test needs `caller`, which must stay `pub(crate)`. But "the grep does not count lines inside `#[cfg(test)]` modules" is not a grep any more, and a criterion nobody can run is not a check. So S-5's line for `eml_nrt` becomes a placement test of `eml_nrt` that scans `src/` as `trust.rs` does and skips test modules (`placement::the_run_path_starts_no_thread`: no `thread::Builder`, `thread::scope`, `thread::spawn`, `clear_end`), added in JT-3b. direction.md DIR-4's check is reworded to match.
+- **S-32, the procedure.** It is class (d) and was applied before I had ruled, "at the coordinator's word". The coordinator relays; it does not rule. When a (d) item is needed and I have not answered, the unit waits, or the work is shaped so that the rule as written holds (here: the test could have waited one unit). No harm was done this time; the rule of my supervision section stands.
+- **S-33: accepted.** Stub fields as `Option<Door>` in JT-3a would have been a shape that exists only for the interim; they arrive as plain `Door` with the stubs. With the split below that is JT-3c. `Door { thunk, code }` is a good name.
+
+### 10.6 The split (item 6): no objection
+
+JT-3b `Run native code on the scheduler's run sequence`: the swap with root items only, as staged, plus this section's fixes; every existing native test green but the one of 10.2; the bench gate and the spread of three passes per row (my 5.1: a gated row over 0.1 % comes to me before the gate is read). JT-3c `Enter task and job items`: the `Entry` and `Job` arms, the three stubs as `Door`s, the RA-16 mutation tests, `run::a_seed_reaches_the_policy`. Both Fable. JT-3b's docs describe what is true at its commit: native code runs root items on the scheduler and refuses task and job items when compiling, as before. This is the split the user approved; the count is 26 at most.
+
+After JT-3b's spread report I put the shorter gate to the user (9.5).
+
+### 10.7 The test helper that builds a `Worker` (item 7)
+
+`worker::tests::with_core` (a one-worker `sequence::run` whose factory takes the core and never calls `run`) is accepted for now, on two conditions I ask the Fable reviewer of JT-3b to confirm: the test body runs inside `on_worker` and the core is dropped there, so no `WorkerCore` leaves `sequence::run` (DIR-6: a core is handed out only under it); and the helper is in `#[cfg(test)]` modules only, with nothing `pub` and no `unsafe impl`. Its Miri time is measured in JT-3b and, if it breaks the line's budget, comes to me. At CP-0 I decide whether `eml_sched` should offer anything; my leaning is that it should not, and that tests which only need the cold part of a `Worker` should not need a core at all (a question about `Worker`'s shape, for CP-0).
+
+### 10.8 My read of the `unsafe` code
+
+**`stack.rs` (403a6d05).** No soundness finding. Every FFI call has only local out-pointers or the thread's own handle; `pthread_getattr_np`'s attribute is read only after success and destroyed once on both paths; `caller` is rightly a safe function (class 1). A wrong pair cannot make native code memory-unsafe by itself: the pair only places the limits, and a limit placed too low turns a depth error into the OS's stack fault at the guard, provided no single frame steps over the guard. That last proviso is not new (every worker thread has relied on it since native code existed) but nobody states it; JT-3b's Fable reviewer states, in native.md 「安全点」 or the review, what bounds a native frame and a runtime entry's frame against the guard (Rust's probes; Cranelift's setting [not checked by me]).
+
+The Linux first thread:
+- glibc computes the size as the rlimit less what lies above the initial stack pointer, then cuts it at the previous mapping; with an unlimited rlimit that gives a base far below anything usable, and one that may lie inside the kernel's guard gap [I, from glibc's source as I recall it; the Steward's "28 TB" agrees]. `base.max(top - 8 MiB)` is safe in every case I can construct: a finite rlimit below 8 MiB wins through `max`; a default rlimit gives the reported base; an unlimited or larger rlimit is cut to 8 MiB below the stack pointer at the run's start.
+- What it gives up: a user who raises `ulimit -s` above 8 MiB gets no more depth for pinned tasks on the first thread. Accepted (it is H-1's formula, and Q-2 already says the first thread has the smaller stack), and native.md 「安全点」 says it in JT-3b: "on Linux the first thread's range is at most 8 MiB below the stack pointer at the run's start, whatever the limit".
+- The margin: the calling thread's `hard` is `base + 2 MiB`, above the default guard gap of 1 MiB. On a kernel with larger pages the gap is larger, but the reported base is used only when it is above `top - 8 MiB`, that is when the rlimit is finite and no mapping was cut into; there the base is exact. So the margin holds [I].
+- **The branch has no test, and it gets one, at JT-18** (the CLI unit), where a first thread that keeps the run exists in a test: in the `gui-native` job on Linux, `cli::native_clamps_the_first_thread_under_an_unlimited_stack`: `sh -c 'ulimit -s unlimited; exec eml run --native <file>'` with a pinned task that recurses past 8 MiB ends with the depth error's exit code and message, not with a signal. Until JT-15 no code runs on the calling thread in a separate run, and no test thread is a first thread, so the scratch check stands until then. JT-18's Tests line gains it; if the job cannot run it (no shell limit change allowed on the runner), the Steward tells me.
+- macOS and Windows arms: read, no finding; they ran green in CI.
+
+**The staged `exec.rs` and `run.rs`.** No soundness finding beyond the advisor's `ManuallyDrop` note, which I confirm from the code. What I checked: `run` takes `&raw mut self` and does not name `self` until the guard has dropped; `Published::new` derives the runtime pointer from a raw place; `with` makes two borrows of disjoint fields that end with the closure; `enter` copies `Entrances` out by a raw place, holds nothing across `eml_enter`, and re-derives every borrow after it; `fatal` writes only the `Worker` for `FATAL_PANICKED`; on an unwind out of `run(this)` the guard clears `runtime`, the `Ctx` is leaked and the core is dropped on its thread. `settle` drops a `Ctx` only when no driver was kept and that worker did not panic. `limit` for a started thread takes the stack pointer inside `on_worker` less the requested size, which is below the real base by the frames above and inside the margin. I will read the two files again as committed (JT-3b) and `enter`'s new arms at JT-3c; this is the first of my two sampled reads before CP-0, and JT-8's is the second.
+
+### 10.9 JT-2's four notes
+
+1. *lir.md's promise narrowed to what is true now* (the VM checks both; native code refuses every entry with a parameter): right; a document states the present. JT-7 adds the native check for a program with `root` and restores the wording (already in JT-7's Work, 9.2). Between now and then an unverified rooted program with a zero-parameter entry would run natively without its start function: wrong, not unsound, behind `unsafe`. Accepted for that window.
+2. *H-11 inexact for an `exit` in the start function.* Correct the sentence in 5.3 H-11: "On every path on which the start function returned the handle and the entry is not reached (a stop, a failure) the handle is abandoned with the heap, like every other word of a failed run; no end check runs on those paths. An `exit` inside the start function ends the run before a handle exists." That the VM's `finish` now also runs its registry checks at the end of the start function when the root failed is a fact of the VM's two-part entry, stated in vm.md by JT-2; no output moved. No further change.
+3. *`LirFn::pinned()` does not list a rooted entry.* No change. Two independent guards hold the property: the parameter is a `Task`, a `lin` value, which borrow inference does not lend, and the verifier refuses a borrowed entry parameter. `pinned()` sees one function and cannot know which is the entry; teaching it would add a program-level input to a per-function rule for a case already closed.
+4. *A fault while the start function's `Task` is current is named `root$main`.* Accepted as it is: that is the function the fault is in, no expectation prints it, and the VM gets no new test for it (K1). Natively no function is current during that wait, and JT-7's faults there are named by native.md's rule.
+
+### 10.10 For the user
+
+- **Asked:** the kind 2 change of 10.2 (`interrupted in <native code>` for a stop requested before the run starts; (a) accept and rename the test, recommended).
+- **Told:**
+  1. A worker whose runtime entry panicked now has its heap leaked instead of dropped at the end of the run; dropping would walk a heap that may be half-way through an operation. It only happens on a run that already ends in an internal error.
+  2. The plan's Miri test for the pointer rule named a mutant that cannot fail; it is replaced by two that do, under both borrow models. The rule itself is unchanged.
+  3. JT-3 is split as you approved (the swap, then the task and job items).
+  4. A public wrapper kept only for tests (`enter`) is deleted; tests call the stub directly. No expected value changes.
+  5. On Linux the first thread's stack is taken as at most 8 MiB below the run's start, even under a larger `ulimit -s`; this branch gets its test at the CLI unit.
+
+## 11. JT-3b's second stop: the `Control` clause, `settle`'s success row, which stop names the fault (2026-12-02; JT-3b staged whole on 403a6d05)
+
+The user's standing rule from now on (`JT-decisions.md`, 2026-12-02): after a thorough examination, an item I would put to the user is decided by my recommended option; I mark it **adopted per the user's standing rule**, and the coordinator records it and tells the user afterwards. Merges and pushes of `main`, force-pushes and anything outside the stage still go to the user.
+
+Read: `jt/JT-3b-question-2.md`; the Fable advisor's `jt/JT-3b-advice-2.md` whole; finding 9 of `jt/JT-3b-review.md`; and myself: `eml_sched/src/sequence.rs` (`run`'s `# Safety`; the callback's sweep with its `SAFETY` comment; `Shell::finish`; `end_checks`), `eml_sched/src/run.rs` (`last_pass`, `counted_left`, `open_left`, `inbox_left`), `eml_sched/src/cells.rs` (`Registry::sweep_all` whole, `free_task`, the free function `sweep_all` with its `# Safety`), vm.md lines 348 to 360 (the VM's flush rule). No cargo run. The soundness items were examined by a Fable advisor first.
+
+### 11.1 The `Control` clause of `sequence::run`: restated as a behavioural duty
+
+**Ruling: the advisor's option (c).** The sentence "while this run is in flight no other run uses `start.config.control`" cannot be a safety clause. Every write a second run can make to a shared `Control` is also a safe public method of `Control`, callable by any thread that holds the `Arc`, with one run and no second machine; lir.md R-1 says engines must not rely on exclusive use. A clause that safe code can break with nothing `unsafe` protects nothing. A lock would not change that (the same writes stay reachable through the safe methods) and would turn R-1's listed case into an error.
+
+**The condition the advisor left open, checked by me: `cells::sweep_all` after a run that a foreign END ended early.** The state: every loop left between items with no stop recorded; tasks may still be suspended; worker 0's ready queue may hold items.
+- The sweep's preconditions are C1, C3 and C4 (its `# Safety`), and the `SAFETY` comment at its one call argues from: the calling worker's loop returned `Ok`, no stop is recorded, every other thread is joined, every driver was quiesced and none kept operations [V]. None of them is "the root finished". A foreign END changes none of them: a worker that reads END inside an item records a halt (a stop: no sweep); a worker between items leaves cleanly.
+- Before the sweep, `end_checks` refuses a kept driver, a worker whose last pass met a notice that would run or (for workers other than 0) a non-empty ready queue, a non-empty open list, and a left inbox [V]. What can remain when it sweeps: suspended tasks, and worker 0's ready items.
+- `Registry::sweep_all` is written for that: it frees operation records first, then every task, scope, channel, job and gate cell, and its own comment says runs end with sleeping tasks left [V]. It moves words into `Discards` and frees slots; the words are then dropped under their IDs on the calling worker's `Ctx`, which C1 covers. A task ID that is retired while objects of that ID remain gives a heap error (`TransferLeak`), which the callback records as a fault [V for the comment on `free_task`; I for `Discards::run`'s path, which I did not read]. So the worst a foreign END does at the sweep is an error or a leak that the checked mode reports. I found no path to undefined behaviour. Not read by me: `free_chan`, `free_job`, `Discards::run`.
+- One more reader of the `Control` in `finish`: the end checks are skipped when the `Control` holds an exit code. That only makes the scheduler sweep less; the consequence on the engine's side is 11.2.
+
+So the statement "no `unsafe` operation of the scheduler is guarded by a value read from the `Control`" holds as far as I and the advisor have read. To turn the remaining [I] into a test: **`eml_sched/tests` gains, before CP-0 passes (JT-3c if the `Script` helpers allow it, else a CP-0 fix), a `Script` test at two workers in which a test thread raises END through the `Control` at a `Policy::at` point while a task is suspended, and one in which it writes an exit code; each asserts the outcome (an error or a clean end, never a hang: the test raises END, it does not clear it) and runs in the Miri and TSan lines.** A foreign `clear_end` can make a run hang; that is R-1's "wrong behaviour" and gets no test.
+
+**Texts.**
+
+- `crates/eml_sched/src/sequence.rs`, `run`'s doc: the sentence leaves the `# Safety` list and becomes, outside it (`EN:`; the advisor's, accepted):
+
+  > "While this run is in flight another run or another thread may use `start.config.control` (docs/spec/lir.md R-1). The stops, the exit code, END and NOTICE then go wrong: the run may end early, stop with the wrong error, or not end. This is a behavioural duty of the caller, not part of the safety contract: no `unsafe` operation of the scheduler is guarded by a value read from the `Control`."
+
+  This is a doc-comment change in a frozen file. It removes an obligation from every caller, so no caller breaks; the freeze record's `# Safety` of `sequence::run` is amended by this ruling. K-3's expected diff of `crates/eml_sched/src` gains "`sequence.rs`: the doc comment of `run`, no code line", checked by JT-3b's reviewer. It lands in JT-3b's commit.
+- runtime.md 「runの手順」 gains the same statement in one sentence, in JT-3b.
+- `eml_nrt::run`'s `SAFETY` comment at the call and `run`'s doc (not its `# Safety`), `EN:` (the advisor's, accepted): "`config.control` may be used by another run or thread meanwhile (R-1): this run guards no `unsafe` operation by a value read from the `Control`, and `settle` decides whether a heap is read or dropped from `Retired.ran` and `driver_kept` only."
+- direction.md: no DIR changes; the log records the amendment of the freeze.
+
+### 11.2 `settle`'s success row: amended; must be fixed in this commit
+
+The reviewer and the advisor are right, and the defect is in my table (A-4, H-6), not in the code that followed it. `Outcome` does not promise a recorded stop whenever a driver was kept: with an exit code in the `Control` (another thread's `exit(n)` is enough) `finish` skips the end checks, and `{ stop: None, exit: Some, driver_kept: true }` reaches `settle`, whose success row then reclaims, flushes and checks heaps that the `Workers` contract says must not be read. H-6's last row ("any `driver_kept`: as above, and every `Retired` leaked") prescribed exactly that read.
+
+H-6's table, the first row replaced by two and the last row reworded (the advisor's, accepted):
+
+| `Outcome.stop` | that worker's `Retired.error` | `Outcome.exit` | Result |
+|---|---|---|---|
+| `None`, no `driver_kept`, every `Retired.ran == Ok(())` | - | any | `Ok(Finished)`: `Ctx::reclaim` on every retired heap (the calling thread's last), `Engine::end` over every heap in one call, stats summed |
+| `None`, otherwise | - | any | `Err(Internal("a run ended with no stop but not every worker ended cleanly"))`; no heap reclaimed, flushed or checked |
+| any `driver_kept` | - | - | the row's result, taken without reading any heap, and every `Retired` leaked |
+
+The other rows stand. The engine decides whether a heap is read or dropped from `Retired.ran` and `driver_kept` alone, never from `Outcome.stop` or `Outcome.exit` alone. The exit code is not kept in the new row (under `stop: None` it may be another run's). Tests: two stand-in cases on `settle` (`stop: None` with one `driver_kept`; `stop: None` with one `ran: Err(Halt::Panicked)`), each asserting the internal error, that nothing was flushed and that no `Foreign` destructor ran. native.md 「実行の始めと終わり」 carries the same rows.
+
+### 11.3 Which stop names the fault: the place of a stop-bit stop is the lowest worker that stopped in code. **Adopted per the user's standing rule**
+
+This rewords a sentence of my A-4 that the plan quotes ("the first recorded stop decides: an error another worker records later is not reported") and it decides what a user reads after Ctrl-C, so I treat it as an item for the user and decide it under the standing rule.
+
+What I weighed:
+- Under the sentence as written, the message of an interrupt, a terminate or a memory-limit stop depends on which thread recorded first: a worker at a safepoint (`interrupted in <function>`) or a loop that was idle (`interrupted in <native code>`). In the separate seat, the seat every `eml run` has, the main worker's loop is always idle, so it will usually win, and the user would usually lose the function name.
+- The VM is deterministic here: stop-bit errors are quiet on workers 1..N-1 and worker 0 names the stop where it was [the advisor's V]. vm.md's readers and every restated `signal` test expect that name. Option (i) (document the dependence, accept two messages in tests) would be a sixth item of 「VMとの違い」 against S-4's five, would put a two-valued expectation into every signal test in the seat users get, and would make the output parity of interrupted programs a matter of chance.
+- Option (ii) needs no new state: a stop bit is raised on every worker's word and stays up, both readers rank the stop bits above END, so a worker that was in code reads the same stop at its next safepoint and keeps its own error in its `Retired` whatever was recorded first [the advisor's V]. `settle` reads only `Retired.error`, no heap, so 11.2 is untouched.
+- What stays dependent on timing is inherent: where worker 0 happened to be when the signal arrived, two different stop bits raised at once, and a worker that finished its item before its next safepoint (then no code was running there, and `<native code>` is true).
+- The kind 2 change of 10.2 is consistent with it: a stop set before the run finds no worker in code, so `<native code>`.
+
+**Ruling: (ii).** H-6's sentence becomes (the advisor's, accepted):
+
+> "The first recorded stop decides which stop ends the run: an error another worker records later is not reported, and an error recorded earlier wins over a later `exit`. One exception names the place only: when that stop is a stop-bit stop (interrupted, terminated, the memory limit), the reported error is that of the lowest-numbered worker that halted in code on the same stop (the main worker last), and `<native code>` when none did."
+
+The rule covers both shapes of the first record (`Cause::Fault(Stopped(s))`, and `Cause::Halt` whose worker's error is `Stopped(s)` or its `Extern` form), so that two workers in code do not race for the name. Rows 2 and 5 of the table gain "for a stop-bit stop, the place as the sentence says". native.md 「実行の始めと終わり」 has the sentence; item 4 of 「VMとの違い」 says `<native code>` names a stop-bit stop only when no worker was in code. Tests: a separate-seat run in which a stand-in spins on the safepoint until the bit, expecting exactly the function's name; a case on `settle` with `Cause::Fault(Stopped(Interrupted))` from the main worker and errors on workers 1 and 0, expecting worker 0's. direction.md's log notes that A-4's sentence is amended.
+
+### 11.4 The Steward's other fixes: no objection, with one change
+
+- Finding 3 (the seat chosen per run from the driver that run takes, and set on every run): yes. It is H-1's sentence read per run, and it is still one place.
+- Finding 5 (the test sizes its thread as `stack.rs` does): yes.
+- Nit 7: yes, both ends: `run`'s `# Safety` asks for one readable, initialised word at `argv`, `returned`'s `# Safety` states what its `decref` needs, and the two allocations in `jit.rs` are `.max(1)`.
+- Nits 6, 8, 10, 11, 12: yes. Nit 10's scan (no `&` between `unsafe fn enter(` and `eml_enter(`) is a good mechanical hold of the point Miri cannot reach.
+- **Nit 9 is not settled by a sentence in native.md: the run flushes.** The VM flushes on every end of a run, an error included, "so that output and error keep their order under `> out 2>&1`" [V: vm.md 348], and the native run before this unit flushed on every failure. A run stopped while its workers were between items would now lose buffered output; that is a behaviour the user sees and a difference from the VM that 「VMとの違い」 does not list (S-4). So: on every row but success, `settle` flushes each `Ctx` it is about to drop (not a panicked worker's, not any when a driver was kept), ignoring a flush error, since the run's own error stands; the success row flushes as it does. P-6's probe is unchanged (the panicked worker's `Ctx` is never flushed). A test on `settle`: a `Cause::Fault` row with buffered output on a worker that did not halt; the output is written before the error is returned. native.md's flush rule says "every worker's output is flushed at the end of a run, except a worker whose entry panicked and every worker when a driver kept operations".
+
+### 11.5 The two earlier items, under the standing rule
+
+- **10.2, the kind 2 change** (`interrupted in <native code>` for a stop requested before the run starts; the test renamed; a new test for an interrupt during the run): option (a). **Adopted per the user's standing rule.** Row 9c of 7.4.2 is applied with today's date; the new test of 10.2 expects the function's name, which 11.3 makes deterministic in either seat.
+- **The shorter native gate** (9.5; approved by the user in advance): in force from the first gate after JT-3b's own, if JT-3b's report shows no gated row spreading more than 0.05 % over three passes with the worker and monitor threads in place. The gate is then one pass of B and one of HEAD; a row over +0.5 % is re-measured in three alternating pairs, and if its median stays over, over the 15 rounds of D-21 (f), failing if it stays over. JT-3b's own gate runs as D-21 (f) is written (it is the unit the gate was made for). **Adopted per the user's standing rule.** Texts: D-23 gains at the next edit of 00 "D-21 (f)'s procedure is shortened (user, 2026-12-02): one pass of B and one of HEAD; the three pairs and the 15 rounds only for a row over the bound"; 7.3.3's native gate row and `bench/native-gate.sh`'s default follow in JT-3c's commit (a change under `bench/` that touches no measured code; its doc sentence in benchmarks.md 「ネイティブの数値」 with it). If the spread condition fails, the gate stays as written and I am told.
+
+### 11.6 After this ruling
+
+One fix round, a fresh Fable review of the fixes (11.1 to 11.4 are all soundness-adjacent: the reviewer is Fable), the gates, the commit, the bench gate with the spread report, the push and CI. My second read of `exec.rs` and `run.rs` is on the commit.
+
+### 11.7 For the user (all told; nothing is asked)
+
+1. **Adopted per the standing rule:** after an interrupt, a terminate or the memory limit, the error names the function of the lowest-numbered worker that was running code, as the VM does, and `<native code>` only when no worker was in code. Without this the message would have depended on which thread noticed first.
+2. **Adopted per the standing rule:** the one changed test message (`interrupted in <native code>` when the stop is requested before the run starts), with the test renamed and a new test for an interrupt during the run.
+3. **Adopted per the standing rule:** the shorter native gate (one pass each side, the longer procedure only for a row over the bound), from the unit after JT-3b if its spread report allows.
+4. A sentence of the scheduler's safety contract (no other run uses the same `Control`) was not enforceable and protected nothing; it is restated as a behavioural duty, in a frozen file, comment only, after I checked the one path the advisor had left open. Sharing a `Control` between runs can still make a run end early, report the wrong stop or hang, as lir.md already says.
+5. My settle table (H-6) told the engine to read heaps in a case where a driver might still hold their memory; found by the Fable review before the commit and corrected.
+6. A run that ends with an error flushes its output as the VM does; the staged code had lost that on one path.
+
+## 12. JT-3b's native gate failed: what the constant is, and what is done about it (2026-12-03; 0ffd62cb local, not pushed)
+
+Read: `jt/JT-3b-question-3.md`; the researcher's `jt/JT-3b-bench/diagnosis.md` whole; and myself: `crates/eml_rt/src/alloc.rs` `Pages::blocks_in` (its `requires` / `ensures`, the loop), `crates/eml_rt/src/heap/walk.rs` `finalize_all`, `crates/eml_rt/CLAUDE.md` (the crate's gate), the committed `crates/eml_nrt/src/run.rs` (`limit`, `on_worker`, `settle`'s flush lines), 00 D-21 (f) again. No cargo run.
+
+### 12.1 How the result is to be read
+
+The gate did its job. D-21 (f) measures the whole process on purpose, and it found two costs that no reviewer saw, neither of them in a per-operation path [the diagnosis: the allocation, release and reuse entries, the safepoint and the generated code have identical counts at B and HEAD].
+
+**Is a per-run constant judged differently from a per-operation cost?** Not by the gate, and I do not change that. A constant is paid by every `eml run`; on programs as small as the bench rows it is exactly what the user's whole-process measure was chosen to see. What differs is the remedy. A per-operation regression is a defect of the lowering or the runtime path and is fixed there. A per-run constant has two parts that must be told apart before anything else is decided:
+- what the run does that nothing needs: removed;
+- what the design needs (here: the run sequence, a monitor thread, the main worker's `Ctx`): stated in absolute instructions, kept, and watched against the bound. Only if this second part alone crosses the bound does the question of an allowance arise, and that question is the user's gate (mine to recommend under the standing rule), never a reason to weaken the design or to move B.
+
+Here the first part is about 129,000 of the 160,000 and all of the extra in the three allocation-heavy rows. So: **no allowance, no new B, no change to the gate. Both avoidable causes are removed and the gate is run again as D-21 (f) is written.**
+
+The second part is about 30,000 to 40,000 instructions per run [the diagnosis: 22,000 the sequence's setup and teardown, 9,000 the second started thread, 9,000 two workers' state], about +0.15 % of `empty`, the smallest row. The bound on `empty` is about 120,000 instructions over B for the whole stage. Later units add to it by design (JT-18's large-stack calling thread is one more thread). So that it is seen before it trips: **each digest of a gated unit states the `empty` row's difference from B in instructions**, and a unit that would take it past 90,000 tells me before its gate is read.
+
+### 12.2 The stack query: measured only when a worker runs code on the calling thread (option (a))
+
+`stack::caller` runs once per run on the process's first thread, where glibc's `pthread_getattr_np` reads `/proc/self/maps`: about 129,000 instructions. In a separate run the value only places the main worker's limit, and the main worker runs code only for a pinned task. Every `eml run --native` is a separate run, and most programs have no pinned task. Computing it eagerly is work for nothing, with or without a gate.
+
+I weighed the others:
+- (b) keep and accept: the constant would then need an allowance for a value nothing reads. No.
+- (c) another source for the bounds on the first thread: new per-OS `unsafe` reasoning to save a call that (a) removes entirely. No.
+- That the cost will fall away by itself at JT-18 (on Linux and Windows the run then starts on a thread the `eml` binary makes, where the query costs about 1,000): true for the default build, not for a build with the native Qt backend, where the first thread keeps the run. (a) is right in both.
+
+**Ruling.** `eml_nrt::run` measures the calling thread before `sequence::run` only in the merged seat, where worker 0 runs there and "too small" refuses the run, as now. In the separate seat nothing is measured at the start: the main worker's `Ctx` gets the limit under which no code runs (today's value for an unmeasurable thread), and the pair is measured on the main worker's own thread when it first opens an item, that is at its first pinned task (JT-15), where a too-small thread is SC-4's error, as H-1 already says. A program with pinned tasks pays the query once per run; a program without pays nothing.
+
+Soundness: nothing changes. `caller` is a safe function measuring the thread it is called on; the main worker is the calling thread, so the later measurement is of the same stack. `top` is then a little lower than at the run's start, which moves the Linux first-thread clamp down by the same few frames; the margins cover it. No code runs on the main worker before its limit is set, because the placeholder limit sends every safepoint to the cold path.
+
+Texts:
+- 5.3 H-1, the third quoted rule, replaced: "In the merged seat the calling thread is worker 0: `eml_nrt::run` measures the calling thread's stack before it calls `sequence::run`, gives that worker its limit from the measured pair, and refuses a too-small thread. In the separate seat the calling thread is the main worker, which runs code only for a pinned task: its limit is the one under which no code runs until it opens its first item, where it measures its own thread once and takes its limit from that pair; a too-small thread is then SC-4's error at that pinned start. A run that starts no pinned task never measures."
+- H-1's "Too small" bullet: unchanged in meaning; "the query" for the separate seat reads "at the main worker's first item".
+- JT-3b: the separate seat passes no pair; `NativeWorkers::limit` for `Place::Main` is the placeholder. JT-4: `limits.rs` holds the main worker's pair as "not yet measured"; `WorkerCore::set_stack` is called for it when it is measured, so `Signs::stack` reads "not set" until then (A-1's form already has that). JT-15: the measurement at the main worker's first item, with `stack::a_small_calling_thread_refuses_a_pinned_start`. JT-18's clamp test is unchanged.
+- native.md 「安全点」 and 「実行の始めと終わり」 say when the calling thread is measured. direction.md RA-17 is reworded.
+- For `jit-repl` (a note, not this stage's work): a session runs merged on one thread for its whole life; it measures once per session, not per input.
+
+### 12.3 The heap's drop: `eml_rt` reserves a page's block list once (option (d)), admitted as its own commit
+
+What happens [the diagnosis, V by callgrind; the code read by me]: `Heap::drop` runs `finalize_all`, which asks `Pages::blocks_in` for one page's blocks at a time; `blocks_in` starts from `Vec::new()` and pushes each block, about ten growths per page. Before the swap each heap was dropped on its worker's thread; now `settle` drops every heap on the calling thread, as H-6 requires, and there each growth copies (about four times the instructions for the same number of calls; why the calling thread's allocator copies more is the researcher's inference and I do not need it). The VM has always paid this.
+
+- (e) drop each `Ctx` on its own thread: no. The end checks read every heap after the join (DIR-11 R2), and H-6's order is a soundness rule, not a convenience.
+- (f) accept, record, and give three rows an allowance: no. It is not a cost of the design; it is a list grown the slow way, in a place every run of either engine passes.
+- (d): the block count of a page is known before the loop pushes (the limit less the first block, over the block size, which the loop already computes). Reserving it makes one allocation per page whatever allocator the thread has.
+
+**Ruling: (d). A change to `eml_rt` is admitted in this stage for this one function**, which the plan's 9.6 makes my decision ("a need to change `eml_rt`"). Conditions:
+1. Its own commit, `Reserve a page's block list before filling it`, placed **before** JT-3b in the branch (both are unpushed; JT-3b is re-applied on top), so that it is measured against its own parent and JT-3b passes its gate at its own commit. It is a fix the gate found: not a row of 7.1, not counted in the 26.
+2. `blocks_in`'s `requires` and `ensures` do not change; `finalize_all` does not change. No new trust item: no `external_body`, `assume`, `admit` or `assume_specification`, and no row added to T0..T18. If Verus has no specification for the call that reserves, or the capacity's arithmetic needs an assumption, the unit stops and comes back to me (the fallback is then (f), decided under the standing rule).
+3. `eml_rt`'s own gate in full (`crates/eml_rt/CLAUDE.md`): `cargo verus verify -p eml_rt` after `cargo clean -p eml_rt`, `verusfmt --check`, the full `cargo nextest run` (an `eml_rt` change), clippy, fmt, the Miri `trusted::` line in both models (the path is the `Drop` boundary), and `bench/rt-gate.sh 403a6d05` on a clean tree. I expect the gated rows of `rt.sh` to fall or stay; a row over the bound stops the unit.
+4. Review: Fable (verified code of the runtime core). Implementer: Opus.
+5. No expected value changes: `RunStats` counts heap objects, not Rust allocations. If one does, it is a stop.
+6. K-standing checks: the stage's expected diff gains "`crates/eml_rt/src/alloc.rs`: `Pages::blocks_in`, one reservation"; benchmarks.md is not edited now (the tables are replaced at the Close; the VM's two tables keep JT-1b's values under N-7 and will then be a little high for allocation-heavy rows, which their commit line already explains).
+
+Plan text: 7.3.3's `eml_rt` gate row: "once: `Reserve a page's block list before filling it`, before JT-3b [A, section 12]; otherwise never expected". 9.6's "a need to change `eml_rt`" stays an escalation for anything else.
+
+### 12.4 JT-3b after this
+
+- 0ffd62cb is amended (it is unpushed) with 12.2 and 12.5, re-applied on the `eml_rt` commit, reviewed by Fable on the difference, gated, and its native gate is run again **as D-21 (f) is written** against 3033068c. Expected: every row +30,000 to +40,000, the three allocation rows at or below B. If a row is still over, it comes back to me with the new diagnosis; nothing is allowed without that.
+- The spread report stands (largest 0.0136 %, under 0.05 %): **the shorter gate is in force from JT-3c**, as adopted in 11.5.
+- Then the push and CI. No unit starts on JT-3b before its gate has passed.
+
+### 12.5 The two notes from JT-3b's last reviews
+
+1. *The flush rule against the row "`None`, otherwise".* My 11.4 and 11.2 did disagree, and resolving toward "use no `Ctx`" was the safe reading. But the purpose of 11.4 was that a run's output is written at every end, as the VM does, and the committed code flushes only when a stop is recorded and no driver was kept [V: `let flush = stop.is_some() && !kept`]. When a driver was kept every `Ctx` is leaked, each holds the host, so the host is never dropped and its buffered output is never written: a run that ends with the driver error loses what the program printed. The Steward states that a flush goes to the run's one shared host and reads no heap. If that is so, the rule needs no `Ctx` at all: **`eml_nrt::run` flushes its host once at every end of a run, through the `HostRef` it owns, after `settle` has decided the result and whatever the row** (success, any stop, a kept driver, a panicked worker, "not every worker clean"); a flush error is the run's error only on the success row. No heap and no `Ctx` is read for it, so 11.2's rows stand with "no heap reclaimed or checked, no `Ctx` used". The two `settle` tests that expect no flush on the unclean rows expect one host flush; P-6's probe stays the `Foreign` destructor count. If `Ctx::flush` also holds output of its own that the host does not (I did not find its body), the Steward tells me before applying this, and the rule is then the host flush on every row plus each non-panicked, non-leaked `Ctx`'s own flush.
+2. *The sentence on a panicked worker's output*, reworded to what the code does (its `Ctx` is never used; its buffered output is in the shared host and is written by the run's flush): right, and with (1) the sentence is simply "the run flushes its host at every end; a panicked worker's `Ctx` is never used". The three wording nits may ride in JT-3c.
+
+### 12.6 For the user (all told; nothing is asked, nothing needed the standing rule)
+
+1. The native bench gate failed at JT-3b and is **not** relaxed. It found two real costs outside any per-operation path: a stack query whose result nothing used (about 129,000 instructions on every run), and the runtime's end-of-run walk growing a list the slow way (about 1 to 1.5 million instructions on three allocation-heavy programs once heaps are dropped on the calling thread). Both are removed; the gate is run again unchanged.
+2. The second fix is a small change inside the verified runtime core (`eml_rt`), which the plan did not expect to touch: admitted as its own commit under that crate's full gate (Verus, Miri, its bench gate), Fable-reviewed, with no new trusted assumption. It also makes the VM's end of run cheaper.
+3. What the new run structure costs by design is about 30,000 to 40,000 instructions per run (a monitor thread, the main worker's state, the run sequence), about 0.15 % of the smallest bench program; it is under the bound and is now reported at every gated unit.
+4. The shorter gate you approved is in force from JT-3c (the count repeats to 0.014 % with the threads in place).
+5. A run now flushes its output at every kind of end, including the driver-error path, where the committed code would have lost it.
+
+## 13. The `eml_rt` commit's own gate fails on one row: the bench measured a fold the shipped binary never had (2026-12-03; 20bef471 local)
+
+Read: `jt/JT-3b-question-4.md`; the researcher's `jt/RT-reserve-bench/diagnosis.md` whole (reproduction, the per-function diffs, the symbol tables, the candidate table, the one-unit experiment, the probe); `crates/eml_rt/CLAUDE.md` again. No cargo run. Confirmed by the Steward since section 12: `Ctx::flush` holds no output of its own, so 12.5's flush rule applies as written.
+
+### 13.1 What the row says
+
+- The change is what 12.3 asked for: one `reserve` in `Pages::blocks_in`, `requires` / `ensures` unchanged, vstd's own specification, no proof line and no trust item, 1,276 verified before and after, Miri and the full run green, a clean Fable review. Its saving is there: `list`, `map`, `map-reuse` about -1.3 M each in `rt.sh`; on the VM `list.em` -1.05 M and `orders.em` -1.77 M.
+- `concat-copy` rose by 18 instructions per iteration (and `show-string`, `show-string-dense` by the same 18 on a tenth of the iterations). `blocks_in` runs twice in that whole run. The 18 are on the path that frees a large object: `release_large` → `return_page`, which tests whether any page is pinned. In the three bench binaries at the parent that test did not exist: they never pin, the compiler proved the counter is never written, deleted the test and the pin table, and called `free` directly. At 20bef471 the units fall differently and the test is back. A probe that adds only `black_box(limit)` to `blocks_in` gives the same +18. With one code-generation unit both commits fold and the difference is 58 instructions in all [all the researcher's V].
+- The shipped `eml` binary has the test, out of line, at both commits [V: `nm`, `objdump`]. So nothing a user runs got slower. The row moved because the bench binary at the parent was measuring code that `eml` never contains.
+
+So the instrument was wrong at the parent, by a known mechanism that benchmarks.md already calls fragile in two other places, and any later edit near `alloc.rs` could flip it again in either direction.
+
+### 13.2 Ruling: option (2). The bench keeps the pin path live, as its own commit before the reservation. **Adopted per the user's standing rule**
+
+I treat this as an item for the user because it decides how `eml_rt`'s bench gate (a rule of `crates/eml_rt/CLAUDE.md`) is read for one commit, and decide it under the standing rule.
+
+What I weighed:
+- (1) pass 20bef471 by ruling and record the cause. It leaves the instrument wrong: every later change to `eml_rt` or to a module that shares its unit can lose or regain the fold, each time a failed or a falsely improved gate and a diagnosis like this one. A gate passed by exception is also the first step to a gate nobody trusts. No.
+- (3) withdraw the reservation and allow three native rows about +1.3 % to +1.5 %: gives up a real saving on both engines and relaxes the user's native gate because a bench binary was mis-built. No.
+- An inlining attribute on `return_page` to chase the fold: no, and not only because it is trust item T17. It would tune shipped code to a bench artefact.
+- Building the benches with one code-generation unit: stable, but then the bench is not built as `eml` is.
+- (2) make the bench contain what the shipped binary contains. It removes the cause, costs a few lines of bench code, and after it both gates are read as written with no exception.
+
+**The commit** `Keep the pin path live in the runtime benches`, on 403a6d05, before the reservation:
+1. Each of the three bench programs (`rt_bench`, `rt_extern_bench`, `nrt_bench`) pins and unpins one real large object through `eml_rt`'s public API before its measured case, in one small function with a comment that cites the finding below. It is a real call on a real object: no `black_box`, no dead branch. If the compiler still deletes the pin test (checked by `nm`: `return_page` and the pin counter must be present in all three binaries), the pin becomes a measured case selected by the program's argument instead, and the Steward tells me.
+2. No file under `crates/eml_rt/src` changes. Verus, Miri and the test runs are not affected; the usual G still runs.
+3. benchmarks.md 「所見」 gains one finding (title by the Steward, in the document's vocabulary) with what a finding must have: the claim (the runtime benches keep a page pinned once so that the path that frees a large object is the shipped one; without it the compiler deletes the pin test in a bench binary, and the row then moves by 18 instructions per large free with any change that re-splits the units); the numbers and their machine and commits (403a6d05 and 20bef471, `concat-copy` +18,000,123, the probe, the one-unit experiment); what cites it (the comment in the three programs). The `rt.sh` table is not replaced inside the stage; the finding says that its `concat-copy`, `show-string` and `show-string-dense` values predate this and by how much.
+4. **How its own gate run is read.** This commit changes the instrument, so for the rows the instrument changes, the comparison with its parent is a description, not a verdict. `bench/rt-gate.sh 403a6d05` is run and its output kept. Acceptance: (i) the rows that free a large object per iteration rise by about 18 instructions per iteration (`concat-copy` about +18.0 M, `show-string` and `show-string-dense` about +1.8 M each); (ii) every other gated row is within the bound (+0.1 %), the one-off cost of the pin at start included; (iii) the symbols as in point 1. A gated row outside (i) that is over the bound stops the unit and comes to me. The script is not changed and `crates/eml_rt/CLAUDE.md` is not edited: the rule there is about a change to the runtime, and this is the one commit that changes what the gate measures.
+5. Implementer Opus; review Opus, then the Steward (bench code and one finding; no `unsafe`, no runtime code). It is a fix a gate found: not a row of 7.1, not counted in the 26.
+
+**Then** 20bef471 is re-applied on that commit, unchanged, and `bench/rt-gate.sh <that commit>` is run **as written**: every gated row within +0.1 %, with the saving on `list`, `map`, `map-reuse`. If a row is over, it comes back to me; I do not expect one, since with the pin test always present the fold can no longer differ between the two sides. Then JT-3b as section 12.4 says, and the native gate against 3033068c as D-21 (f) is written.
+
+The native gate is not touched by any of this: it runs `eml`, which always had the test.
+
+### 13.3 Two notes that are not this stage's work
+
+- The shipped path pays for the pin test on every large-object free with an out-of-line call whose frame is large because the pin table's lookup is inlined into it. The researcher's form E3 (`park` kept out of line, plain Rust outside `verus!`, no trust item) made that path 7 instructions shorter per free in the bench. That is a possible small gain in `eml_rt`, measurable honestly once the bench keeps the path live. Not done here: a roadmap note at the Close, with the number.
+- The diagnosis could not say why cachegrind counts 35 where callgrind counts 32 for the same function. The gate's tool is cachegrind on both sides, so the comparison holds; the difference between the tools is noted in the finding and not pursued.
+
+### 13.4 For the user (told; one item adopted per the standing rule)
+
+1. **Adopted per the standing rule:** the small fix in the verified runtime core failed its own bench gate on one row, and the cause is the bench, not the fix. The bench programs never pin a page, so the compiler had deleted a pin check from them that the real `eml` binary always executes; the row moved when that deletion stopped happening. The bench programs now pin one page so that they measure the code that ships; that commit is read as a change of the instrument for the three affected rows, and after it the runtime fix passes its gate as written. No gate, bound or rule is changed, and nothing a user runs got slower.
+2. The savings of the runtime fix are confirmed: about 1.05 M instructions on `list` and 1.77 M on `orders` on the VM, and the same on native code once heaps are dropped on the calling thread.
+3. The flush rule of section 12 stands as written (confirmed: a `Ctx` holds no output of its own).
+
+## 14. A durable rule for reading a failed bench gate; the order of the two bench commits (2026-12-03)
+
+Read: `jt/JT-3b-question-5.md`; `jt/RT-reserve-bench/pin-variants.md` (the method, the symbol tables, the 35-row table of six variants); sections 12 and 13 again against what happened. No cargo run. The coordinator's observation is right: JT-3b has stopped three times on the bench gates and each stop was a fresh ruling. This section replaces case-by-case rulings with one rule, corrects my order of section 13, and says what stays strict.
+
+### 14.1 What the three stops were
+
+| Stop | What moved | What it was |
+|---|---|---|
+| 12 | every native row +160 k; three rows +1 M more | **work**: a function called that was not called before (`stack::caller`); more bytes copied by `realloc` because the heaps moved to another thread. Real, avoidable, fixed |
+| 13 | `concat-copy` +18 per large free | **displacement**: the same source, entered the same number of times, compiled differently (a fold lost when the units split otherwise). Reproduced by a change that does nothing; gone with one code-generation unit |
+| now | with the pin first: `list` / `map` / `map-reuse` +6 M; `find-byte` +1 per iteration; `find-bytes-1mib-windows` +0.19 % | the first is **work caused by allocator luck** (the same number of `realloc` calls, 735 of them copying instead of 2) on a list that the reservation stops growing; the second is the bench program's own code compiled differently; the third is in libc's `memcmp`, cause not determined |
+
+Two things follow. First, the gates must stay strict on work: the two findings of section 12 were worth the stop, and a rule that waved through "the difference is in libc" would have hidden one of them. Second, a count that repeats to a few thousandths of a percent also sees every re-split of the compiler's units and every change of alignment, and with a bound of +0.1 % or +0.5 % each of those is a hard failure. Before the port the old counter's noise covered them; the user's own D-21 (f) was decided after five such rows had been "accepted as noise". They will keep coming: JT-3c to JT-17 add code to `eml_nrt` and `eml_native` in every unit.
+
+My section 13 made this worse: I put a commit that changes the instrument in front of the fix and wrote an acceptance for it that its side effects could not meet. With the rule below neither special reading is needed.
+
+### 14.2 The rule: how a failed bench gate is read (G-R). **Adopted per the user's standing rule**
+
+It refines "fails the gate if it stays over" of D-21 (f) and the reading of `eml_rt`'s bench gate, so it is an item for the user; I decide it under the standing rule after weighing it against keeping every gate literal (14.1) and against the alternatives in 14.5.
+
+0. The scripts, the rows and the bounds do not change. A gate that passes has passed. The rule applies only to a row that is over the bound.
+1. **Attribute.** For each such row: the per-function difference of instructions between the two sides (builds with line tables, clones of equal path length, as the researchers did), and, for every function that accounts for more than 1 % of the row's difference, how often its body is entered on each side (callgrind; a body inlined on one side is counted by its nearest caller that is a function on both sides). The files are kept under `.git/nc-keep/jt/` and summarised in the commit message.
+2. **Classify each function's difference.** It is **displacement** only if all of these hold:
+   - (a) no commit between the two sides changes its source, a caller of it on the measured path, or a type whose layout it reads;
+   - (b) its body is entered the same number of times on both sides;
+   - (c) if it is a libc routine that copies, compares or allocates, its callers also call it the same number of times (no more copying, comparing or allocating was asked for; a `realloc` that starts to copy shows as more calls of the copy routine and is therefore not displacement);
+   - (d) one independent sign: the difference is reproduced by a change that does nothing, or it disappears when the build has one code-generation unit, or it lies wholly in libc or in the bench program's own code.
+   Anything else is **work**. If more than 5 % of the row's difference is unattributed, or a criterion cannot be shown, it is work.
+3. **Verdict.** The row is judged on its work: the measured difference less its displacement, against the bound.
+4. **Who decides.** The Steward, on the evidence, without waiting for me. Each digest lists every displaced row with its amount, the functions, the sign under (d) and the evidence files; I read that list at the digest, and a classification I do not accept is reopened. Work over the bound is a stop for me, as before.
+5. **Limits.** On the native gate (the shipped binary, compared with B over the whole stage) a row carries at most +1.0 % of displacement; every carried row is attributed again at each checkpoint and at the Close and leaves the list when its displacement is gone; a row over the cap comes to me. On `bench/rt-gate.sh` (compared with the parent) nothing is carried.
+6. **Record.** The plan's appendix gains the list "displaced rows" (row, gate, amount, functions, commit, evidence). The Close's message gives the whole stage's measured table beside that list, so the user sees what the shipped binary does, displaced or not. A displacement whose mechanism is worth citing becomes a finding in benchmarks.md 「所見」.
+7. **Exposure.** When the attribution shows work in libc that depends on the allocator's or the layout's luck (a list regrown push by push, a copy that `realloc` may or may not make), the remedy is to remove the exposure in our code, as the reservation does. It is not classified away.
+8. **The scripts** gain an option that subtracts a named displacement per row and prints it (`--displaced 'row=instructions ...'`, in `rt-gate.sh` and `native-gate.sh`), so that the reading is a command and not arithmetic by hand. It lands with JT-3c's change of `native-gate.sh` (the shorter gate, 11.5); until then the Steward subtracts by hand and shows the numbers.
+
+Texts: benchmarks.md 「命令の数の測り方」 gains a paragraph with points 1 to 7 in the document's words, in JT-3c's commit with the script option (both CLAUDE.md files already point to that section, so neither is edited); 7.3.3 gains "a row over the bound is read by G-R (the Architect's section 14)"; 00 D-23 gains at its next edit "a row over the bound of D-21 (f) or of `rt-gate.sh` is judged on the work attributed to it; displacement (the same source entered the same number of times, compiled or aligned differently) is recorded and capped at +1.0 % per row on the native gate (user's standing rule, 2026-12-03)".
+
+### 14.3 The two bench commits: the reservation first, then the pin, each read by G-R
+
+Section 13's order (the pin first) and its acceptance are withdrawn. The order is:
+
+1. **`Reserve a page's block list before filling it`, 20bef471, as committed, on 403a6d05.** Its gate output exists. `concat-copy` (+18,000,123) is displacement by the evidence already in hand: the whole difference is in `return_page` and `release_large`, whose sources no commit changed (a); `release_large` is entered once per iteration on both sides, and `return_page` is its inlined body on one side (b); it is reproduced by a `black_box` that allocates nothing and disappears with one code-generation unit (d). `show-string` and `show-string-dense` are under the bound. The work of the commit is the saving on `list`, `map`, `map-reuse`. **The gate passes under G-R**; the Steward records the row. No further measurement is needed for it.
+2. **`Keep the pin path live in the runtime benches`, on top of it, with the pin called after the measured case** (the researcher's variant D; this changes "before its measured case" of 13.2, because a call before the `match` changes the bench program's own loop by one instruction per iteration in `find-byte`). By the table (D against R) its gate will show: a one-off of about 6,000 on every row (the pin itself: work, far under the bound); `find-bytes-1mib-windows` +6.76 M (+0.19 %), over the bound. That row is displacement **if** callgrind shows `memcmp` entered the same number of times on both sides and its caller unchanged, which is one run on each side and not an hour of research: (a) holds (no source on that path changes), (d) holds (it lies wholly in libc). If the call counts differ it is work and comes to me. The symbols must be present in all three binaries, as now.
+   - Why keep this commit at all, now that G-R would handle a fold flip: it is written, it makes the benches contain what `eml` contains, and it stops the same three rows from flipping at every later change near `alloc.rs`. Its finding in 「所見」 is as 13.2 point 3 says, plus the `memcmp` row and the two things that were not determined.
+   - It is still not a row of 7.1.
+3. **JT-3b**, amended as section 12 says, on top; its native gate against 3033068c as D-21 (f) is written, read by G-R if a row is over.
+
+The `list` / `map` / `map-reuse` rise of the pin-first order never occurs in this order; it is recorded in the finding as an instance of point 7 (the list that the reservation stops growing).
+
+### 14.4 What stays strict
+
+- Work is judged against the same bounds as before, on both gates, and a row of work over the bound stops the unit for me. Sections 12's two findings are work under this rule: a function called that was not called, and more calls of the copy routine.
+- No gate is passed without a per-function attribution in a file. "It is probably layout" is not a classification.
+- Displacement on the shipped binary is capped, re-checked at every checkpoint and shown to the user at the Close beside the measured table.
+
+### 14.5 What I considered instead
+
+- *Every gate literal, each artefact a ruling* (as until now): a day per unit for effects no source change causes, and the pressure it creates is to perturb code until the compiler falls back the other way, which is the kind of change this project forbids.
+- *Wider bounds*: hides work of the same size as the displacement. No.
+- *Build the gate's binaries with one code-generation unit*, so that the split cannot differ between the two sides: it removed the fold in the diagnosis (+58 instructions in all), and it may be the better instrument: the gate would then compare what the source says, while benchmarks.md's tables keep measuring the build that ships. But it does not remove alignment or allocator effects, the build is slower by an amount nobody measured, and I will not change the instrument a second time on an untested expectation. **Asked of CP-0**: one measurement (an Opus researcher): both gates between 3033068c and JT-3b's tip with one unit against the default, the build times, and whether the differences then equal the work that G-R attributes. If they do, I propose gate builds with one unit and G-R remains for what is left.
+- *Compare each unit with the previous unit instead of with B*: loses the stage's cumulative bound, which is the user's protection against creep.
+
+### 14.6 For the user (told; one item adopted per the standing rule)
+
+1. **Adopted per the standing rule: how a failed bench gate is read from now on.** A row over the bound is first attributed function by function. Instructions that come from the same code being entered the same number of times but compiled or aligned differently ("displacement") are recorded and not counted; everything else ("work") is judged against the unchanged bounds and still stops the unit. On the gate that measures the shipped `eml`, displacement is capped at +1.0 % per row, re-checked at every checkpoint, and the Close shows you the whole stage's measured numbers beside the list. The gate scripts, rows and bounds are unchanged. Reason: the new counter repeats so exactly that every re-split of the compiler's units trips a bound of a tenth of a percent, and three such stops had held one unit for a day; the two stops that found real costs would still have stopped under this rule.
+2. The order of the two small bench-related commits is corrected (my earlier order made the first one show side effects the second removes): first the runtime fix, then the bench change that makes the bench programs contain the code that ships.
+3. At CP-0 one measurement decides whether the gates should build with a single code-generation unit, which may remove most of these effects at the root.
+
+## 15. The run's flush needs a door `eml_rt` does not have: a verified `HostRef::flush` (2026-12-03)
+
+Read: `jt/JT-3b-question-6.md`; `crates/eml_rt/src/host.rs` (`HostRef`, its `Clone` and `Drop`, `HostRef::new`, the `Host` trait's `flush`, `StdHost::flush`); `crates/eml_native/src/jit.rs` (who holds the host: `NativeMachine` holds a `HostRef` and passes clones to `eml_nrt::run`). No cargo run.
+
+State accepted: 20bef471 and 6b0540e6 pass `rt-gate.sh` under G-R with the evidence the rule asks for (the `memcmp` row: entered 104,856,100 times on both sides, caller unchanged, wholly in libc); JT-3b at 7020126b passes the native gate as D-21 (f) is written with no row over, `empty` +38,620 (+0.162 %), the three allocation rows below B. That is what section 12 predicted, and the constant is the design's part.
+
+### 15.1 The native.md deviation: right
+
+native.md says that only the merged seat measures and that the separate seat does not; it does not say "at the main worker's first item", because no code does that before JT-15. Documents state the present (DIR-13). My 12.2 sentence for the separate seat is written at JT-15 with the code.
+
+### 15.2 The flush: option (a), as a verified method with no new trust item; (b) is the fallback, decided now
+
+What the rule is for (12.5): a run's buffered output is written at every end, as the VM's is, including the rows on which every `Ctx` is leaked, where the host is otherwise never dropped and never flushed.
+
+Weighed:
+- **(d)** keep the committed behaviour: loses the program's output on the driver-error row. No.
+- **(c)** hand `eml_nrt::run` the host itself: a second way to name the same host on the engine's public surface, for one call. No. (The caller that made the `Arc<dyn Host>` can always flush its own copy, and `eml` is saved today by the order of drops; but "the run flushes at its end" is the engine's promise on the VM, and a caller of `NativeMachine` should not have to know that it must do it itself.)
+- **(b)** flush through one sound `Ctx`: no change to `eml_rt`, and sound (`Ctx::flush` is `host_flush(&self.host)`, proved to change nothing of the `Ctx`; a `&mut Ctx` covers the struct, not the pages a kept driver may still write). But it leaves the row on which every worker panicked without a flush, and it makes the kept-driver row call a method on a retired `Ctx`, which the `Workers` contract words as "not read". It is a workaround for a missing door.
+- **(a)** give `HostRef` the door. The Steward expects it to be `external_body` with a new trust row. It need not be: `host_flush` is already the `external_body` function of trust item T11, with its specification, and `Ctx::flush` is ordinary verified code that calls it. `HostRef::flush(&self)` can be the same: a `pub fn` inside `verus!` whose body is the call of `host_flush(self)`. That adds no `external_body`, no trust row and no FFI boundary; it makes an existing verified call reachable without a `Ctx`. It is also what `jit-repl` will need when a session ends a failed run whose `Ctx` it must not touch.
+
+**Ruling: (a) in that form, as its own commit before JT-3b; if it cannot be written in that form, (b), with no further ruling.**
+
+The commit `Let a HostRef flush its host`, on 6b0540e6:
+1. `HostRef::flush(&self) -> <the result type of `Ctx::flush`>`, verified code calling `host_flush(self)`, with the `ensures` that `Ctx::flush` has as far as it applies (nothing of a heap is named). `Ctx::flush` may call it instead of `host_flush` directly if that is not a larger diff; otherwise it is left alone.
+2. No `external_body`, `assume`, `admit` or `assume_specification` is added and `src/trust.rs`'s list does not change. **If the method can only be written with one of them, the unit stops there, the commit is dropped, and JT-3b takes (b)**: one `Ctx::flush` on one `Ctx` that is not a panicked worker's, before anything is leaked or dropped, on every row; the row on which every worker panicked writes nothing; native.md says exactly that; and the door is a roadmap note for the unit that next opens `eml_rt`.
+3. One Miri test in `src/heap/tests/trusted.rs` (it crosses the Host boundary): a `HostRef` flushes a host whose every `Ctx` has been forgotten.
+4. `eml_rt`'s full gate (`crates/eml_rt/CLAUDE.md`): Verus after a clean, verusfmt, the full run, clippy, fmt, Miri `trusted::` in both models, `bench/rt-gate.sh 6b0540e6`, read by G-R if a row is over. The public surface test follows (`surface::`): a safe method that names no runtime memory.
+5. Implementer Opus; review Fable (the runtime core's public surface). Not a row of 7.1, not counted in the 26. This is the second and last change to `eml_rt` I admit in this stage for JT-3b; 7.3.3's `eml_rt` row names both.
+
+JT-3b then, with it: `eml_nrt::run` flushes once at every end through the `HostRef` it owns, as 12.5 says: on the success row where the code flushes now (its error is the run's error, as the VM's is), on every other row after the result is decided and with its error ignored; no `Ctx` is used for a flush on any row, and the per-`Ctx` flushes of the committed code go. The two `settle` tests on the unclean rows expect one host flush; a test on the kept-driver row and one on the all-panicked row (a merged worker whose entry panicked) expect the buffered output written. native.md's flush rule is one sentence: "the run flushes its host once at every end; a panicked worker's `Ctx` is never used". The three wording nits ride with it.
+
+The native gate on the final tree: the full procedure has passed on 7020126b and the change adds one call per run, so **one pass of each side is enough** for the final tree (the shorter form, a unit early); a row over is read by G-R.
+
+Then the Fable review of the whole difference, the full sanitizer and Miri lines, the push and CI.
+
+### 15.3 For the user (told; nothing is asked, nothing needed the standing rule)
+
+1. JT-3b's native bench gate now passes as written, with no row over and no rule applied: the run structure costs about 38,600 instructions per run (0.16 % of the smallest program), and the three allocation-heavy programs are now cheaper than before the stage.
+2. One more small change in the verified runtime core is admitted, the last for this unit: a `HostRef` can flush its host. It is verified code over an existing trusted function, with no new trusted assumption; if it turns out to need one, it is dropped and the flush goes through a `Ctx` instead, with one stated gap (a run in which every worker's runtime entry panicked writes no buffered output).
+3. With it, a native run writes its buffered output at every kind of end, as the VM does.
+
+## 16. JT-3b as pushed: my read and the digest check (2026-12-03; d1e1da51 on 20bef471, 6b0540e6, 4b463c56)
+
+Read: `git show d1e1da51:crates/eml_nrt/src/exec.rs` (everything outside its tests) and `run.rs` (`run`, `NativeWorkers`, `on_worker`, `Retired`, `settle`, `lowest`, `stop_bit`); architecture.md 「公開の面と`unsafe`」 (the classification rule); the digests from 20bef471 to d1e1da51. No cargo run. This is the first of my two sampled reads before CP-0 (the second is JT-8).
+
+### 16.1 The read
+
+**No memory-safety finding.** The code is what sections 10 to 15 ruled: `run` takes `&raw mut self` and does not name `self` until the guard has dropped; `Published::new` publishes from a raw place; `with` borrows two disjoint fields for the closure only; `enter` copies `Entrances` by a raw place, holds nothing across `eml_enter`, and re-derives each borrow afterwards; `on_worker` keeps the `Ctx` in `ManuallyDrop` from its creation; the separate seat measures nothing and gives the main worker the limit under which no code runs; `settle` takes the success row only when no driver was kept and every worker returned `Ok`, names a stop-bit stop by the lowest worker that halted in code, flushes the host once through the `HostRef` on every row, and drops a `Ctx` only when no driver was kept and that worker did not panic.
+
+**One finding, a classification, to be fixed in JT-3c (no hold): four private functions of `exec.rs` are safe and must be `unsafe fn`.** `ctx_of`, `worker_of`, `fatal` and `stop` take the raw `*mut NativeExec` and, inside an `unsafe` block, project a field place from it (`&raw mut (*this).ctx`) or dereference it. That is sound only if `this` is the live pointer of the run, a fact only the caller knows. architecture.md's rule is explicit for this case: "a private function too is an `unsafe fn` when its `unsafe` operation relies on a fact only the caller checks". Even the two that "only make a place" rely on it: projecting a field from a pointer that is not inside a live object is undefined behaviour whether or not the place is read. All call sites today pass the right pointer, so nothing is wrong at run time; the defect is that the four signatures promise more than they can keep, and the next arm written in this file (JT-3c adds two) could call them from a context where the promise does not hold without writing `unsafe`.
+- Fix: the four become `unsafe fn` with a `# Safety` line ("`this` is the pointer the run's callback received, as for `Exec::enter`, and no reference derived from it is live" for `fatal` and `stop`; "`this` points into a live `NativeExec`" for the two place functions), and their call sites say `unsafe` with the clause they rely on. No behaviour changes; the placement tests are unaffected.
+- Four Fable passes did not report it. The reviewers' checklist for every unit that adds `unsafe` gains one line: "each function, private ones included, whose `unsafe` block relies on a parameter or on state the caller sets up is an `unsafe fn` (architecture.md 「公開の面と`unsafe`」)". I will look for the same shape in `par.rs` at JT-8.
+
+Two smaller observations, no action: a halting item flushes through its `Ctx` and `settle` then flushes the host again (harmless, and the item's flush keeps the order of output and error when the halt is not the last thing the run does); a host whose `flush` panics unwinds out of `eml_nrt::run` with every `Ctx` still in `ManuallyDrop`, so they leak and nothing is dropped mid-unwind (sound, as the digest says).
+
+### 16.2 The digest
+
+- **The two G-R classifications: accepted.** `concat-copy` at 20bef471: the difference is in two functions no commit changed, entered the same number of times (one of them as an inlined body), reproduced by a change that does nothing and reduced to 58 instructions with one code-generation unit: all four criteria. `find-bytes-1mib-windows` at 6b0540e6: libc's `memcmp` entered 104,856,100 times on both sides, its caller unchanged, wholly in libc; the remaining 6,118 is the pin's own work, far under the bound. Both are recorded in the plan's 13.11 with their evidence. Nothing is carried (they are `rt-gate.sh` rows), and the native gate carries none.
+- **The native gate:** no row over on the final tree, `empty` +37,859 (+0.158 %) against the 90,000 mark; the allocation rows below B. Accepted.
+- **Rejected findings: none.** The carried wordings (N1 to N3, D1 to D5) and the assertion that a flush error wins over a leak report on the success row go into JT-3c, in the paragraphs and tests they belong to. Agreed.
+- **Files outside 5.4's map:** all are ones a ruling admitted (the `sequence.rs` doc comment, the two `eml_rt` commits, the bench programs) or tests and CI lines. K1: `spawns.rs` only. Agreed.
+- **JT-3c's load is too mixed.** Beside its own work (the `Entry` and `Job` arms, the three stubs as `Door`s, the RA-16 tests, the seed test, and now 16.1's fix) the digest gives it the gate scripts' short default and `--displaced`, the G-R paragraph of benchmarks.md and D-23's two sentences. Those are tooling and a document about the instrument; they do not belong in a Fable-reviewed diff of the engine's `enter`. **They go into a commit of their own**, `Read a failed bench gate by attribution` (the two scripts' option and default, benchmarks.md's paragraph), Opus with the Steward's review, not a row of 7.1, before or after JT-3c as is convenient; JT-3c's own gate needs neither (one pair of each side is an argument the scripts already take). D-23's sentences ride with whichever commit next edits 00.
+- **The `Script` tests of a foreign END and exit code** stay "JT-3c if the helpers allow, else a CP-0 fix": if they would add a second subject to JT-3c's review, they are a CP-0 fix.
+- **JT-2's and JT-3a's notes:** ruled in 10.9. JT-3a's note that vm.md's `Finished` pattern already lacked two fields before this stage: not this stage's to correct (DIR-13 as amended covers sentences a unit makes false), and vm.md goes at vm-retire.
+- **Delegation:** as ruled. Opus implementers; Fable on every review of the unit and of `eml_rt`'s public surface; Opus then the Steward on bench code; Sonnet nowhere near a judgement. Three advisors were consulted before three rulings of mine, which is what CLAUDE.md asks for soundness questions.
+
+### 16.3 For the user (told; nothing is asked)
+
+1. JT-3b is pushed. My own read of its `unsafe` code found no memory-safety defect. It found one thing to correct in the next unit: four small private functions take a raw pointer and are written as safe functions although only their caller can know the pointer is valid; by the project's rule they must be `unsafe fn`. Nothing misbehaves today; the fix makes the next person who calls them state why it is allowed.
+2. The Steward's two classifications under the new gate-reading rule are accepted; the native gate carries no displacement.
+
+## 17. JT-3c's stop: one `argv` shared by every worker, and the contract of `run` (2026-12-03; staged on d1e1da51). The last ruling of this arrangement
+
+Read: `jt/JT-3c-question.md`; the Fable advisor's `jt/JT-3c-advice.md` (sections 1 to 3 in full: the confirmation, the reachability, the comparison of fixes, the fatal path, the tests, the clauses K-1 to K-4 with their table, `ResumeIo`). No cargo run. A soundness matter: a Fable advisor first, then this ruling. Items I would have put to the user are decided under the standing rule, which ends with this section.
+
+### 17.1 F-1: accepted, blocking. A task or job item is entered with words in `enter`'s own frame
+
+The defect is real: one `Entrances`, so one `argv`, reaches every worker; root items on worker 0 and task or job items on any worker read and write the same words with no ordering. It is a data race on plain words, it can hand worker 0 another task's closure as the root's `Task`, and it breaks DIR-10. It is reachable by a caller who meets `run`'s `# Safety` as written (the staged two-worker test is one), so the public contract was insufficient; no compiled program reaches it at this commit.
+
+**The fix is the advisor's (i):** `enter` has a local `[u64; ARGV_WORDS]`, takes its address once with `&raw mut` and never names it again; task and job items are called with it; `entrances.argv` is used by root items only, which run only on worker 0. I checked the reasoning I can check from here: the pointer is not derived from `this` and is no reference, so H-2's five points are untouched; `eml_enter` passes `argv` in a register and stores it nowhere, and the fatal path returns into `enter`, whose frame is never cut, so the words outlive every use; `enter` is not re-entered on a worker (a join runs in native frames or blocks, it does not call `enter`). Rejected with the advisor: the words as a field of `Worker` (an entry's `&mut Worker` would cover memory a stub reaches by raw pointer); one `argv` per worker from the factory (a third thing to own, for nothing). Root items keep the caller's `argv`: its length is the caller's and the caller reads results from it after the run.
+
+Texts (the advisor's, accepted verbatim): the replacement sentences of `run`'s `# Safety` on `entrances.argv` (root items only, worker 0's thread only, at least one readable word; a task or job item's `argv` is the worker's own for that one call, and `start`, `resume`, `job` keep no pointer to it); `ARGV_WORDS` private to `exec.rs`; `Entrances`' doc; native.md 「`Image`」 and 「実行の始めと終わり」; plan 5.3 H-2 gains "`Entrances.argv` is the root items' only; a task or job item is entered with words in `enter`'s own frame."
+
+Tests, all in this commit: `exec::tasks::two_workers_enter_task_items_at_once` (two barriers; each item reads its own closure and its own markers; the two addresses differ from each other and from the run's `argv`; it fails on the staged tree without a sanitizer); the root's word recorded by a `root_result` stand-in; the job item's `argv` asserted not to be the run's. **A seventh TSan step is admitted now**, in CI and testing.md: `-p eml_nrt --lib -- exec::tasks::` (with `--skip fatal::` only if the implementer shows it is needed, and says so). testing.md's sentence that only one worker runs code is rewritten.
+
+Why no gate saw it, and the rule that follows: the tests that run two workers through `enter` are lib tests, and no Miri or TSan line ran them. The plan's own R-7 says each sanitizer line arrives in the unit that adds its tests; 7.3.3 had scheduled the native TSan line for JT-10. **From now on a unit that adds a test with more than one worker adds, in the same commit, the sanitizer line that runs that test**, and its report names the line. 7.3.3's TSan row is amended to say so.
+
+### 17.2 F-2: the written contract. Accepted as the advisor wrote it
+
+- `run`'s `# Safety` gains K-1 to K-4 (the thunks' use of `cells` and the core under SM-7 and C1 to C3; who takes the one reference in `argv[0]`; the end a task leaves, worded without the crate-private `Current`; the job's end with SM-5's `share` clause).
+- The `SAFETY` comment at the call of `sequence::run` is replaced by the advisor's text (the four things the engine does through the `WorkerCore`; everything else is the caller's thunks' promise).
+- The table "call in the new arms, discharged by" goes into the unit's report and the review; `returned`'s and `run_stands`' `# Safety` cite K-1 to K-4.
+- One point is left to the unit that writes the rows (JT-7), in its Review line: whether a value a `finish_ok` row deposits must already be shared to the task's ID (the reviewer's stronger reading) is the depositing row's duty under JG-6 and is settled there, not in `enter`.
+
+### 17.3 F-3: `ResumeIo`. Accepted: the truth stated now, the door decided at JT-7
+
+`enter` stays as it is (it cannot tell the machine's stub from a stand-in, and the arm must be testable). The emitted `resume` stub is documented as the entrance of `Resume` items only (`image.rs`, `thunk.rs`, `jit.rs`, native.md); a stand-in test pins the `ResumeIo` arm's `argv` layout. JT-7, which first makes a `ResumeIo` item reachable, gains a Work and a Review line: how the continuation of a `ResumeIo` item receives the pair. My direction for that unit: **two doors, `resume` and `resume_io`, each with one contract**, the second calling the compiled `Std.Async.resume_io` as the VM does, so that no door serves an item kind it is wrong for; one stub that reads the kind is the alternative the unit may argue for. Until then `NativeMachine` discharges `run`'s contract for `ResumeIo` by unreachability, and `jit.rs` says that in so many words.
+
+### 17.4 The smaller fixes and tests: accepted
+
+`opened`'s `# Safety` (the provenance of the entry and the job, the `argv` clause); `enter` cites SM-5 and `sequence::run` for what it relies on; `Current` leaves `run`'s public contract; tests of `exit` inside a task item and inside a job item; the `ResumeIo` layout test. The implementer's note that no limit class is set for task and job items until JT-4 is right as stated (the state is the conservative one and no compiled code reaches such an item).
+
+### 17.5 The kind 2 row: accepted. **Adopted per the user's standing rule**
+
+`eml_native` `machine::symbols_cover_adapters_and_helpers` expects three more names (`eml$stub$job`, `eml$stub$resume`, `eml$stub$start`). `symbols()` exists to name every code address the machine defines; the machine defines the stubs at every load; leaving them out to keep the expectation would bend the design to a test. Plan 7.4.2 gains: "`machine::symbols_cover_adapters_and_helpers`: the helpers' list gains the three stubs (`eml$stub$job`, `eml$stub$resume`, `eml$stub$start`), JT-3c; the machine names every code address it defines."
+
+### 17.6 After this
+
+One Opus fix round, a fresh Fable review of the fixes, the gates with the new TSan step, the commit, the shorter native gate against 3033068c with `empty`'s difference reported (the stubs add code to every load; the mark is 90,000), the push and CI; then `Read a failed bench gate by attribution`. At that point the arrangement of Architect, Steward and Critic ends by the user's decision. What a successor needs from me is in `.git/nc-keep/jt/handoff-architect.md`.
+
+### 17.7 For the user
+
+1. A blocking soundness defect was found by the Fable review of JT-3c before the commit: all workers shared one argument buffer, a data race once task items run on more than one worker. Fixed by giving each task or job item its own words in the entering function's frame; a two-worker test and a new ThreadSanitizer step now cover it. No shipped behaviour was affected (no compiled program can reach a task item yet).
+2. The contract of the engine's `run` now states what a caller's entry code must uphold for tasks and jobs.
+3. **Adopted per the standing rule:** one test's expected list gains the three new stub names.
+4. A rule added from this: a unit that adds a multi-worker test adds the sanitizer line that runs it in the same commit.
+
+## 18. JT-3c's native gate fails on work: no stub is emitted before a row needs its door (2026-12-03; a8ec6254 local). The last ruling
+
+Read: `jt/JT-3c-question-2.md`; `jt/JT-3c-advice-2.md` section 1 (G-1: what the engine writes, what the emitted stubs pass, the Reprs, the VM's path); amendment S-43; `std/Async.em` 49-64, 101-108, 355-356 (`start_task`, `resume_task`, `resume_io`, `start`). No cargo run. Items I would have put to the user are decided under the standing rule, which ends after this section.
+
+### 18.1 The gate: option A. **Adopted per the user's standing rule**
+
+The reading is right: `empty` +642,849, every row +500,000 to +641,000, all of it Cranelift compiling three functions on every load. That is work under G-R (new bodies entered), far past the mark, and by 12.1's own test it is the part that nothing needs: no compiled program can make a task or job item at this commit.
+
+- **C** (accept about 600,000 per run until JT-7) would carry known work through four units' gates and hide anything smaller. No.
+- **B** (emit only where reachable) is A with more code today, and keeps stubs that are wrong (18.2).
+- **A**: the machine emits no stub. `Entrances.start`, `.resume`, `.job` are `Option<Door>`; `NativeMachine` passes `None`; `enter` answers an internal error for an item whose door is absent. `eml_nrt` keeps what JT-3c is for: the `Entry` and `Job` arms, the item's own `argv`, K-1 to K-4, the stand-in tests, the two-worker test, the TSan step. Removed: `Stub` and `define_stub`, the stub part of `jit.rs`, `clif::the_task_and_job_stubs`.
+
+**`Option<Door>` is not an interim shape, and S-33's objection does not apply to it.** In JT-3a an optional field would have existed only until the stubs came. Here "absent" is a state the finished design has for good: a door enters compiled code that exists only in a program that loads `Std.Async` (or uses `par` / `compute`), exactly as `root_result` is already `Option<Door>` for a program whose `main` has no `Async`. A program without tasks has no task door and pays nothing for one. The engine's check ("an item whose door is absent is an internal error") is the same kind as the arity check of a rooted program.
+
+Texts:
+- 5.3 H-2, the `Entrances` bullet: "`Entrances { main, argv, result_rc, root_result: Option<Door>, start: Option<Door>, resume: Option<Door>, job: Option<Door> }`. A door is present only when the program holds the code it enters; `enter` refuses an item whose door is absent with an internal error. The code generator emits no stub of its own: each door is a thunk over a compiled function, supplied by the unit that first makes its item reachable (JT-7: the task doors; JT-8: the job door). `Entrances.argv` is the root items' only; a task or job item is entered with words in `enter`'s own frame."
+- JT-3c's unit text: "the three stubs emitted by the code generator" leaves; "`Entrances`' three task and job doors as `Option<Door>`, absent from the machine" enters. S-33's "plain `Door`" is superseded by this ruling.
+- **7.4.2 row 9d is withdrawn** (and with it my adoption in 17.5): `machine::symbols_cover_adapters_and_helpers` keeps its expectation, since no stub is defined.
+- native.md 「`Image`」: the doors and when they are present; no sentence about emitted stubs.
+- One Opus fix round, a Fable pass on the difference, the gates, the shorter native gate again: I expect `empty` back at JT-3b's value (about +38,000). Then the push and CI, then `Read a failed bench gate by attribution`.
+
+### 18.2 G-1 and S-43: the stub shape of H-2 was wrong, and the doors are the standard library's own entries
+
+Confirmed from the advisor's evidence and from std [V: `std/Async.em`]: `Std.Async` already has the three functions "the runtime calls by name", kept monomorphic so that their names fix their ABI: `start_task f` (installs the `Async` handler and runs `f ()`), `resume_task k w = k w`, `resume_io k w op = k (w, op)`. The VM enters tasks through them. The stubs H-2 described applied the closure or the continuation directly: a started closure would run under no `Async` handler, and a continuation would receive the raw `Wake` tag where it expects a boxed value (`Woke` would be read through address 0, `Cancelled` as `Woke`). So H-2's stub shape was a correct entrance of no compiled task item. The error was in the design the plan carried (and I approved); it was caught by the second Fable review before anything could reach it, and under A the wrong stubs never land.
+
+**S-43: accepted in content.** It was applied on the advisor's text without my review, on the belief that the arrangement had ended; it had not, but the text is right. With A its sentence "the emitted `start` and `resume` stubs are a correct entrance of no compiled task item" becomes "no stub is emitted"; its JT-7 Work and Review lines and its JT-8 Review clause stand, sharpened as follows.
+
+**Direction for JT-7 (replaces 17.3's "two doors" sentence with the full statement):**
+- The task doors are thunks over the compiled functions `Std.Async.start_task` (door `start`: `argv[0]` the closure the start row passed), `Std.Async.resume_task` (door `resume`: `argv[0]` the continuation, `argv[1]` the wake) and `Std.Async.resume_io` (a third door `resume_io`: `argv[0]`, `argv[1]`, `argv[2]` the operation number). `enter` routes `Resume` to `resume` and `ResumeIo` to `resume_io`; no door serves an item kind it is wrong for.
+- Each word of `argv` reaches compiled code in the Repr of the parameter that receives it: the thunk is made for the function's signature, so the raw `Wake` tag meets an `enum` parameter and the raw operation number an `int` parameter, as on the VM. Nothing in `eml_nrt` boxes them.
+- The three functions are in a program exactly when it loads `Std.Async`; the `Image` names their code only then, and the doors are `None` otherwise.
+- Tests the unit must have beside S-43's compiled cancelled-resume test: a compiled task whose first operation is an `Async` operation (it fails without the handler); a compiled `ResumeIo` whose continuation reads the operation number.
+- Cost to watch: a thunk is a function Cranelift compiles (about 200,000 instructions each on this instrument). Three per load of a program with tasks is what the design needs and is stated in the unit's record; the unit should make one thunk per signature per machine, not per item kind, and may consider whether these three fixed signatures need generated thunks at all. `empty` loads no `Std.Async` and must not move.
+
+**Direction for JT-8:** the job door is decided there with the same test: what compiled code a job's closure is entered through, with the argument and result in the Reprs that code expects (S-43's Review clause). If that is an application of a closure to `()`, the unit says which compiled function performs it; it does not bring back a hand-emitted stub without showing its Reprs against a compiled job.
+
+### 18.3 For the user
+
+1. **Adopted per the standing rule:** the native bench gate failed at JT-3c on real work (about 600,000 instructions per run: three small helper functions compiled at every program load that no program can use yet). They are not emitted; the engine's side of the unit stays. The test-list change of 17.5 is withdrawn with them.
+2. Those helpers would also have been wrong: the approved design had them call a task's code directly, bypassing the standard library's entry functions that install the task's effect handler and box the wake-up value. The second Fable review caught it before any program could reach them. The unit that first runs a compiled task (JT-7) enters tasks through the standard library's own entry functions, as the VM does, with tests for exactly the two failures.

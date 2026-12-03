@@ -1,0 +1,257 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+    Finished `test` profile [optimized + debuginfo] target(s) in 0.05s
+────────────
+ Nextest run ID 7c385dce-a326-416b-93f0-3e29b75fdc7f with nextest profile: default
+    Starting 250 tests across 2 binaries (1 test skipped)
+        PASS [   0.005s] (  1/250) eml_native trust::the_scanner_skips_comments_and_strings
+        PASS [   0.006s] (  2/250) eml_native::integration abi::a_full_region_is_an_error
+        PASS [   0.006s] (  3/250) eml_native abi::tests::a_wide_signature_gets_an_image_local_word
+        PASS [   0.006s] (  4/250) eml_native::integration abi::a_second_round_reaches_the_first
+        PASS [   0.009s] (  5/250) eml_native::integration abi::the_code_generator_features_run
+        PASS [   0.009s] (  6/250) eml_native mem::tests::the_words_are_the_runtime_words
+        PASS [   0.009s] (  7/250) eml_native::integration abi::the_verifier_runs_only_with_debug_assertions
+        PASS [   0.009s] (  8/250) eml_native::integration abi::an_import_gives_its_address
+        PASS [   0.010s] (  9/250) eml_native trust::unsafe_stays_in_the_listed_files
+        PASS [   0.010s] ( 10/250) eml_native trust::every_source_file_is_listed
+        PASS [   0.009s] ( 11/250) eml_native::integration abi::fatal::a_fatal_cuts_through_tail_frames
+        PASS [   0.010s] ( 12/250) eml_native::integration abort::exit_in_the_entry_gives_its_code
+        PASS [   0.012s] ( 13/250) eml_native::integration abi::mixed_int_and_float_arguments_reach_an_entry
+        PASS [   0.016s] ( 14/250) eml_native::integration abort::exit_unwinds_two_frames_holding_owned_values_and_a_token
+        PASS [   0.020s] ( 15/250) eml_native::integration abort::exit_inside_an_over_application_releases_the_last_argument
+        PASS [   0.011s] ( 16/250) eml_native::integration apply::an_apply_result_is_checked_for_an_abort
+        PASS [   0.017s] ( 17/250) eml_native::integration apply::a_shared_closure_dups_its_captures
+        PASS [   0.021s] ( 18/250) eml_native::integration abort::exit_drops_what_the_frame_owns
+        PASS [   0.015s] ( 19/250) eml_native::integration c::a_handle_round_trip_runs_the_dtor_once
+        PASS [   0.019s] ( 20/250) eml_native::integration apply::a_static_function_value_takes_no_rc
+        PASS [   0.017s] ( 21/250) eml_native::integration c::a_negative_size_t_panics
+        PASS [   0.018s] ( 22/250) eml_native::integration c::a_linked_of_another_program_is_refused
+        PASS [   0.028s] ( 23/250) eml_native::integration abi::tail_calls_and_multiple_results_run
+        PASS [   0.029s] ( 24/250) eml_native::integration apply::a_partial_application_of_a_partial_application
+        PASS [   0.020s] ( 25/250) eml_native::integration apply::raw_captures_keep_their_bits
+        PASS [   0.022s] ( 26/250) eml_native::integration c::a_null_handle_panics
+        PASS [   0.023s] ( 27/250) eml_native::integration c::a_pure_row_that_does_not_fit_panics
+        PASS [   0.019s] ( 28/250) eml_native::integration c::a_text_argument
+        PASS [   0.015s] ( 29/250) eml_native::integration c::an_int32_result_is_sign_extended
+        PASS [   0.028s] ( 30/250) eml_native::integration apply::an_excess_application_applies_the_result
+        PASS [   0.016s] ( 31/250) eml_native::integration c::an_int32_argument_that_does_not_fit_panics
+        PASS [   0.008s] ( 32/250) eml_native::integration calls::a_tail_call_to_a_callee_with_more_stack_arguments
+        PASS [   0.037s] ( 33/250) eml_native::integration abort::fatal::an_uncaught_panic_reports_the_message
+        PASS [   0.020s] ( 34/250) eml_native::integration c::an_int32_argument_that_fits
+        PASS [   0.016s] ( 35/250) eml_native::integration c::twelve_mixed_arguments
+        PASS [   0.014s] ( 36/250) eml_native::integration calls::a_function_with_calls_has_the_same_code_in_two_programs
+        PASS [   0.016s] ( 37/250) eml_native::integration calls::a_direct_call_returns_its_result
+        PASS [   0.034s] ( 38/250) eml_native::integration apply::an_abort_inside_an_excess_application_drops_the_rest
+        PASS [   0.043s] ( 39/250) eml_native::integration apply::a_lin_closure_stays_lin_through_a_partial_application
+        PASS [   0.009s] ( 40/250) eml_native::integration calls::float_parameters_and_results
+        PASS [   0.009s] ( 41/250) eml_native::integration checked::a_clause_call_passes_its_audit
+        PASS [   0.014s] ( 42/250) eml_native::integration calls::an_exit_below_a_tail_call
+        PASS [   0.011s] ( 43/250) eml_native::integration calls::an_exit_in_a_callee_releases_a_value_held_twice
+        PASS [   0.018s] ( 44/250) eml_native::integration calls::a_self_tail_call_runs_in_constant_stack
+        PASS [   0.047s] ( 45/250) eml_native::integration apply::a_closure_is_freed_on_its_last_use
+        PASS [   0.011s] ( 46/250) eml_native::integration calls::an_exit_two_frames_down
+        PASS [   0.013s] ( 47/250) eml_native::integration calls::an_exit_in_a_callee_unwinds_the_caller
+        PASS [   0.014s] ( 48/250) eml_native::integration calls::an_exit_in_a_callee_that_borrows_an_argument
+        PASS [   0.026s] ( 49/250) eml_native::integration c::an_unboxed_array_argument
+        PASS [   0.010s] ( 50/250) eml_native::integration checked::a_leak
+        PASS [   0.015s] ( 51/250) eml_native::integration calls::many_values_come_back
+        PASS [   0.009s] ( 52/250) eml_native::integration checked::fatal::a_dup_of_a_lin_object
+        PASS [   0.033s] ( 53/250) eml_native::integration c::a_void_function_writes_through_a_lent_array
+        PASS [   0.009s] ( 54/250) eml_native::integration checked::fatal::a_float_unbox_of_an_int_box
+        PASS [   0.013s] ( 55/250) eml_native::integration checked::a_run_after_a_leak_reports_its_own_leak
+        PASS [   0.010s] ( 56/250) eml_native::integration checked::fatal::a_second_decref
+        PASS [   0.008s] ( 57/250) eml_native::integration checked::fatal::an_apply_of_a_box_whose_first_field_is_a_box
+        PASS [   0.015s] ( 58/250) eml_native::integration checked::a_wide_clause_call_passes_its_audit
+        PASS [   0.008s] ( 59/250) eml_native::integration checked::fatal::an_apply_of_a_box_whose_first_field_is_an_integer
+        PASS [   0.007s] ( 60/250) eml_native::integration checked::fatal::an_unpack_of_a_freed_box
+        PASS [   0.012s] ( 61/250) eml_native::integration checked::fatal::a_release_that_names_another_constructor
+        PASS [   0.012s] ( 62/250) eml_native::integration checked::fatal::a_switch_on_a_freed_box
+        PASS [   0.008s] ( 63/250) eml_native::integration checked::fatal::an_apply_of_a_clause_closure
+        PASS [   0.015s] ( 64/250) eml_native::integration checked::an_abort_through_a_refused_frame_releases_nothing
+        PASS [   0.060s] ( 65/250) eml_native::integration apply::a_partial_application_waits_for_the_rest
+        PASS [   0.013s] ( 66/250) eml_native::integration checked::fatal::a_wide_clause_call_to_another_wide_signature
+        PASS [   0.010s] ( 67/250) eml_native::integration checked::the_counters_follow_the_statements
+        PASS [   0.020s] ( 68/250) eml_native::integration checked::an_abort_through_a_marked_apply_of_a_refused_frame_releases_nothing
+        PASS [   0.065s] ( 69/250) eml_native::integration apply::a_function_value_waits_for_at_most_65535_arguments
+        PASS [   0.024s] ( 70/250) eml_native::integration checked::fatal::a_run_after_a_fatal_error_counts_from_zero
+        PASS [   0.025s] ( 71/250) eml_native::integration clif::a_faulting_row
+        PASS [   0.028s] ( 72/250) eml_native::integration clif::a_c_row
+        PASS [   0.027s] ( 73/250) eml_native::integration clif::a_call_and_its_unwind_check
+        PASS [   0.024s] ( 74/250) eml_native::integration clif::a_yield_point_call
+        PASS [   0.032s] ( 75/250) eml_native::integration clif::a_box_and_an_unbox
+        PASS [   0.026s] ( 76/250) eml_native::integration clif::a_tag_switch
+        PASS [   0.026s] ( 77/250) eml_native::integration clif::an_apply_site
+        PASS [   0.030s] ( 78/250) eml_native::integration clif::a_landing_point
+        PASS [   0.029s] ( 79/250) eml_native::integration clif::a_release
+        PASS [   0.027s] ( 80/250) eml_native::integration clif::an_effect_lookup
+        PASS [   0.030s] ( 81/250) eml_native::integration clif::a_struct_unbox
+        PASS [   0.032s] ( 82/250) eml_native::integration clif::a_never_row
+        PASS [   0.036s] ( 83/250) eml_native::integration clif::a_con
+        PASS [   0.029s] ( 84/250) eml_native::integration clif::an_over_application
+        PASS [   0.091s] ( 85/250) eml_native::integration apply::a_tail_apply_runs_in_constant_stack
+        PASS [   0.031s] ( 86/250) eml_native::integration clif::an_unpack
+        PASS [   0.042s] ( 87/250) eml_native::integration clif::a_reused_con
+        PASS [   0.011s] ( 88/250) eml_native::integration clif::keep_bytes_are_read_only_and_not_loaded
+        PASS [   0.048s] ( 89/250) eml_native::integration clif::a_closure_entry_and_a_pap_adapter
+        PASS [   0.013s] ( 90/250) eml_native::integration data::a_big_int_constant_and_a_float_box_constant
+        PASS [   0.036s] ( 91/250) eml_native::integration clif::checked::a_landing_point
+        PASS [   0.011s] ( 92/250) eml_native::integration data::a_constructor_carries_the_mark_of_its_variable
+        PASS [   0.049s] ( 93/250) eml_native::integration clif::an_arith_row
+        PASS [   0.052s] ( 94/250) eml_native::integration clif::a_row_that_does_not_fault
+        PASS [   0.025s] ( 95/250) eml_native::integration clif::checked::inline_dup_and_decref
+        PASS [   0.029s] ( 96/250) eml_native::integration clif::checked::a_yield_point_call
+        PASS [   0.026s] ( 97/250) eml_native::integration clif::checked::an_over_application
+        PASS [   0.028s] ( 98/250) eml_native::integration clif::checked::an_effect_lookup
+        PASS [   0.024s] ( 99/250) eml_native::integration clif::the_entry_safepoint
+        PASS [   0.033s] (100/250) eml_native::integration clif::checked::a_tag_switch
+        PASS [   0.028s] (101/250) eml_native::integration clif::checked::the_raise_helper
+        PASS [   0.034s] (102/250) eml_native::integration clif::checked::a_wide_clause_call
+        PASS [   0.026s] (103/250) eml_native::integration clif::inline_dup_and_decref
+        PASS [   0.016s] (104/250) eml_native::integration data::a_function_with_constants_has_the_same_code_in_two_programs
+        PASS [   0.035s] (105/250) eml_native::integration clif::checked::a_release
+        PASS [   0.010s] (106/250) eml_native::integration data::boxing_an_int_agrees_with_the_heap
+        PASS [   0.032s] (107/250) eml_native::integration clif::checked::an_apply_site
+        PASS [   0.019s] (108/250) eml_native::integration data::a_string_switch_compares_in_order
+        PASS [   0.017s] (109/250) eml_native::integration data::an_empty_mut_array_is_one_immortal_datum
+        PASS [   0.028s] (110/250) eml_native::integration clif::the_raise_helper
+        PASS [   0.023s] (111/250) eml_native::integration data::a_constructor_with_255_scanned_fields
+        PASS [   0.010s] (112/250) eml_native::integration effects::a_mask_datum_holds_its_items_in_lir_order
+        PASS [   0.021s] (113/250) eml_native::integration data::box_and_unbox_int_float_enum
+        PASS [   0.012s] (114/250) eml_native::integration effects::a_handler_is_installed_and_found
+        PASS [   0.012s] (115/250) eml_native::integration effects::a_clause_with_a_float_operand
+        PASS [   0.011s] (116/250) eml_native::integration effects::a_static_clause_closure_has_tag_0
+        PASS [   0.020s] (117/250) eml_native::integration data::con_and_unpack_round_trip_every_field_kind
+        PASS [   0.106s] (118/250) eml_native::integration c::the_lending_window_holds_only_lending_entries
+        PASS [   0.018s] (119/250) eml_native::integration effects::a_clause_finds_its_evidence
+        PASS [   0.014s] (120/250) eml_native::integration effects::a_tail_clause_call
+        PASS [   0.017s] (121/250) eml_native::integration effects::a_never_clause_bound_to_a_float
+        PASS [   0.014s] (122/250) eml_native::integration effects::a_tail_never_clause_in_a_float_function
+        PASS [   0.014s] (123/250) eml_native::integration effects::a_tail_never_clause_in_a_function_returning_two_leaves
+        PASS [   0.027s] (124/250) eml_native::integration data::equal_constants_share_a_symbol
+        PASS [   0.007s] (125/250) eml_native::integration effects::every_prim_entry_is_named_after_its_prim
+        PASS [   0.012s] (126/250) eml_native::integration effects::an_in_place_clause_returns_its_value
+        PASS [   0.011s] (127/250) eml_native::integration effects::an_under_clause_runs_with_its_handlers_evv
+        PASS [   0.006s] (128/250) eml_native::integration effects::root_set_then_root_get_round_trips
+        PASS [   0.017s] (129/250) eml_native::integration effects::an_abort_through_a_handler_frame_releases_its_state
+        PASS [   0.008s] (130/250) eml_native::integration effects::root_set_of_a_set_root_ends_with_the_vm_error
+        PASS [   0.013s] (131/250) eml_native::integration effects::root_get_of_an_empty_root_ends_with_the_vm_error
+        PASS [   0.031s] (132/250) eml_native::integration effects::a_mask_skips_the_named_evidence
+        PASS [   0.009s] (133/250) eml_native::integration evidence::a_program_that_ends_during_a_yield_is_an_error
+        PASS [   0.012s] (134/250) eml_native::integration effects::yielding_is_one_while_a_yield_is_in_flight
+        PASS [   0.010s] (135/250) eml_native::integration evidence::a_dummy_passes_through_box_unbox_dup_and_decref
+        PASS [   0.014s] (136/250) eml_native::integration effects::yield_status_reads_as_the_runtime_does
+        PASS [   0.037s] (137/250) eml_native::integration data::switch_on_enum_obj_and_tobj
+        PASS [   0.035s] (138/250) eml_native::integration effects::a_handler_leaves_no_object_behind
+        PASS [   0.011s] (139/250) eml_native::integration evidence::a_program_that_ends_with_a_nonempty_evidence_list_is_an_error
+        PASS [   0.037s] (140/250) eml_native::integration effects::a_resumable_yield_passes_three_frames
+        PASS [   0.015s] (141/250) eml_native::integration evidence::a_renewed_evidence_has_its_own_state_and_the_current_evv_outside
+        PASS [   0.040s] (142/250) eml_native::integration effects::a_masked_perform_skips_the_inner_handler
+        PASS [   0.007s] (143/250) eml_native::integration machine::a_function_without_calls_agrees_with_the_vm
+        PASS [   0.007s] (144/250) eml_native::integration machine::a_jump_passes_block_arguments
+        PASS [   0.035s] (145/250) eml_native::integration effects::an_abort_lands_and_the_clause_returns
+        PASS [   0.008s] (146/250) eml_native::integration machine::a_loaded_of_another_machine_is_refused
+        PASS [   0.031s] (147/250) eml_native::integration effects::an_abort_through_a_never_clause_entry_across_a_never_clause_call
+        PASS [   0.010s] (148/250) eml_native::integration evidence::fatal::a_yield_does_not_start_during_another_yield
+        PASS [   0.012s] (149/250) eml_native::integration evidence::fatal::a_lookup_without_evidence_is_an_error
+        PASS [   0.044s] (150/250) eml_native::integration effects::a_multi_shot_continuation
+        PASS [   0.048s] (151/250) eml_native::integration data::the_yielding_struct_program_releases_the_dummy
+        PASS [   0.006s] (152/250) eml_native::integration machine::an_entry_with_two_results_is_refused
+        PASS [   0.006s] (153/250) eml_native::integration machine::fatal::a_stop_bit_stops_at_the_next_entry
+        PASS [   0.015s] (154/250) eml_native::integration evidence::retiring_a_shared_evidence_copies_it
+        PASS [   0.016s] (155/250) eml_native::integration machine::a_function_returns_its_argument
+        PASS [   0.023s] (156/250) eml_native::integration evidence::a_yield_reaches_the_status_of_its_target
+        PASS [   0.021s] (157/250) eml_native::integration evidence::evv_mask_keeps_the_innermost_evidence_and_skips_the_next
+        PASS [   0.039s] (158/250) eml_native::integration effects::effect_numbers_come_from_the_machine_table
+        PASS [   0.041s] (159/250) eml_native::integration effects::an_abort_unwinds_three_frames_and_lands
+        PASS [   0.013s] (160/250) eml_native::integration machine::a_lowered_function_without_calls_agrees_with_the_vm
+        PASS [   0.021s] (161/250) eml_native::integration evidence::evv_mask_skips_the_innermost_evidence_of_an_effect
+        PASS [   0.013s] (162/250) eml_native::integration machine::a_second_load_is_refused
+        PASS [   0.012s] (163/250) eml_native::integration machine::symbols_cover_adapters_and_helpers
+        PASS [   0.016s] (164/250) eml_native::integration machine::many_values_return_in_order
+        PASS [   0.017s] (165/250) eml_native::integration placement::code_cites_only_spec_and_implementation
+        PASS [   0.019s] (166/250) eml_native::integration placement::checked_mode_is_named_only_where_the_mode_is_chosen
+        PASS [   0.013s] (167/250) eml_native::integration placement::entries_are_imported_only_in_abi
+        PASS [   0.011s] (168/250) eml_native::integration placement::flags_are_built_only_in_abi
+        PASS [   0.015s] (169/250) eml_native::integration placement::eml_fatal_is_called_only_by_the_entry_macro_and_enter
+        PASS [   0.016s] (170/250) eml_native::integration placement::ctx_and_heap_are_not_named
+        PASS [   0.013s] (171/250) eml_native::integration placement::every_inline_access_has_its_audit
+        PASS [   0.011s] (172/250) eml_native::integration placement::indirect_calls_are_only_in_apply_and_thunk
+        PASS [   0.021s] (173/250) eml_native::integration machine::symbols_cover_every_function
+        PASS [   0.016s] (174/250) eml_native::integration placement::eml_native_has_no_edge_to_the_shared_runtime
+        PASS [   0.011s] (175/250) eml_native::integration placement::memory_is_touched_only_in_mem_and_thunk
+        PASS [   0.012s] (176/250) eml_native::integration placement::jit_module_is_named_only_in_jit
+        PASS [   0.018s] (177/250) eml_native::integration placement::ctx_offsets_are_defined_only_in_eml_rt
+        PASS [   0.013s] (178/250) eml_native::integration placement::frame_pointers_are_set_only_in_abi
+        PASS [   0.014s] (179/250) eml_native::integration placement::heap_stores_have_three_sites
+        PASS [   0.012s] (180/250) eml_native::integration placement::only_mem_names_eml_rt
+        PASS [   0.008s] (181/250) eml_native::integration placement::the_scanner_sees_only_code
+        PASS [   0.007s] (182/250) eml_native::integration raise::prelude_whose_panicked_takes_two_objects_is_refused
+        PASS [   0.031s] (183/250) eml_native::integration machine::an_int_switch_takes_the_default
+        PASS [   0.007s] (184/250) eml_native::integration raise::prelude_with_two_panic_operations_is_refused
+        PASS [   0.007s] (185/250) eml_native::integration raise::prelude_whose_panicked_returns_a_value_is_refused
+        PASS [   0.009s] (186/250) eml_native::integration raise::an_overflow_without_prelude_panic_ends_with_the_vm_text
+        PASS [   0.011s] (187/250) eml_native::integration placement::the_tail_convention_is_named_only_in_abi
+        PASS [   0.048s] (188/250) eml_native::integration evidence::an_inner_handle_returns_through_each_resumption_of_an_outer_multi_operation
+        PASS [   0.011s] (189/250) eml_native::integration placement::the_stack_limit_is_set_once
+        PASS [   0.012s] (190/250) eml_native::integration placement::the_slow_count_entries_are_named_only_by_step_slow
+        PASS [   0.037s] (191/250) eml_native::integration machine::fatal::deep_recursion_hits_the_stack_limit
+        PASS [   0.024s] (192/250) eml_native::integration placement::no_thread_locals
+        PASS [   0.011s] (193/250) eml_native::integration rc::a_last_decref_frees
+        PASS [   0.014s] (194/250) eml_native::integration rc::drop_releases_one_reference
+        PASS [   0.015s] (195/250) eml_native::integration reuse::a_live_token_is_dropped_on_exit
+        PASS [   0.015s] (196/250) eml_native::integration reuse::a_big_int_box_counts_as_the_dummy
+        PASS [   0.028s] (197/250) eml_native::integration raise::an_effectful_rows_panic_fault_is_caught_by_try_panic
+        PASS [   0.017s] (198/250) eml_native::integration reuse::a_shared_box_gives_an_empty_token
+        PASS [   0.019s] (199/250) eml_native::integration rc::inline_dup_and_decref_agree_with_the_heap
+        PASS [   0.019s] (200/250) eml_native::integration reuse::a_skipped_field_keeps_its_value
+        PASS [   0.008s] (201/250) eml_native::integration reuse::an_in_place_reuse_calls_no_entry
+        PASS [   0.019s] (202/250) eml_native::integration reuse::a_token_is_reused_in_place
+        PASS [   0.080s] (203/250) eml_native::integration evidence::a_mask_skips_outer_handlers_only
+        PASS [   0.018s] (204/250) eml_native::integration reuse::a_token_of_another_constructor_is_rewritten
+        PASS [   0.028s] (205/250) eml_native::integration reuse::a_skipped_field_is_written_when_the_token_is_empty
+        PASS [   0.010s] (206/250) eml_native::integration reuse::inline_token_moves_agree_with_the_heap
+        PASS [   0.014s] (207/250) eml_native::integration reuse::an_empty_token_allocates
+        PASS [   0.031s] (208/250) eml_native::integration rc::the_inline_store_is_dominated_by_the_local_range_compare
+        PASS [   0.020s] (209/250) eml_native::integration reuse::a_unique_box_is_reused
+        PASS [   0.013s] (210/250) eml_native::integration reuse::release_of_a_shared_value_dups_the_kept_fields
+        PASS [   0.020s] (211/250) eml_native::integration reuse::drop_token_frees_the_box
+        PASS [   0.020s] (212/250) eml_native::integration reuse::another_constructor_rewrites_the_header
+        PASS [   0.014s] (213/250) eml_native::integration reuse::release_of_a_shared_or_stuck_value_gives_an_empty_token
+        PASS [   0.018s] (214/250) eml_native::integration reuse::release_frees_a_last_reference_and_drops_children
+        PASS [   0.052s] (215/250) eml_native::integration raise::no_handler_gives_the_vm_text
+        PASS [   0.015s] (216/250) eml_native::integration reuse::skipped_fields_keep_their_words
+        PASS [   0.014s] (217/250) eml_native::integration reuse::unbox_struct_reads_leaves
+        PASS [   0.052s] (218/250) eml_native::integration raise::try_panic_catches_a_c_row_narrowing_panic
+        PASS [   0.018s] (219/250) eml_native::integration reuse::release_unboxed_releases
+        PASS [   0.051s] (220/250) eml_native::integration raise::try_panic_catches_inline_overflow
+        PASS [   0.005s] (221/250) eml_native::integration rows::the_rows_are_partitioned
+        PASS [   0.052s] (222/250) eml_native::integration raise::try_panic_catches_the_panic_row
+        PASS [   0.010s] (223/250) eml_native::integration rows::float_show_and_float_mod
+        PASS [   0.063s] (224/250) eml_native::integration raise::a_stop_is_never_caught
+        PASS [   0.010s] (225/250) eml_native::integration rows::println_of_a_shown_int
+        PASS [   0.028s] (226/250) eml_native::integration reuse::std_list_map_reuses_its_cells
+        PASS [   0.013s] (227/250) eml_native::integration rows::the_same_function_has_the_same_code_in_two_programs
+        PASS [   0.005s] (228/250) eml_native::integration unsupported::the_first_function_and_row_are_reported
+        PASS [   0.068s] (229/250) eml_native::integration raise::try_io_catches_a_failing_open
+        PASS [   0.017s] (230/250) eml_native::integration rows::string_rows_borrow_their_arguments
+        PASS [   0.025s] (231/250) eml_native::integration rows::fatal::a_write_failure_is_fatal_with_its_text
+        PASS [   0.010s] (232/250) eml_native::integration unsupported::every_row_with_a_held_argument_is_rejected
+        PASS [   0.006s] (233/250) eml_native::integration unsupported::the_inline_table_is_the_vm_arithmetic_list_without_float_mod
+        PASS [   0.067s] (234/250) eml_native::integration raise::try_panic_catches_an_index_row
+        PASS [   0.012s] (235/250) eml_native::integration unsupported::inline_and_called_rows_are_supported
+        PASS [   0.028s] (236/250) eml_native::integration rows::fatal::an_overflow_reports_its_position
+        PASS [   0.075s] (237/250) eml_native::integration raise::try_io_sees_the_vm_kind_for_not_found_and_permission_denied
+        PASS [   0.029s] (238/250) eml_native::integration rows::fatal::an_overflow_drops_what_the_frame_owns
+        PASS [   0.022s] (239/250) eml_native::integration unsupported::async_row_is_rejected
+        PASS [   0.037s] (240/250) eml_native::integration rows::fatal::a_fault_without_a_position_names_the_function
+        PASS [   0.083s] (241/250) eml_native::integration raise::cleanups_run_after_raise_returns
+        PASS [   0.025s] (242/250) eml_native::integration unsupported::blocking_c_is_rejected
+        PASS [   0.035s] (243/250) eml_native::integration unsupported::par_is_rejected
+        PASS [   0.036s] (244/250) eml_native::integration unsupported::forms_are_sorted_and_distinct
+        PASS [   0.064s] (245/250) eml_native::integration reuse::the_unwinding_ui_tests_reuse_boxes
+        PASS [   0.062s] (246/250) eml_native::integration rows::fatal::every_failing_pair_gives_the_fault_text
+        PASS [   0.296s] (247/250) eml_native::integration apply::a_closure_with_255_captures
+        PASS [   0.215s] (248/250) eml_native::integration data::keep_patterns_up_to_64_fields_agree_with_the_vm
+        PASS [   0.422s] (249/250) eml_native::integration apply::a_wide_over_application_checks_the_stack
+        PASS [   0.636s] (250/250) eml_native::integration rows::every_inline_row_agrees_with_its_shared_function
+────────────
+     Summary [   0.855s] 250 tests run: 250 passed, 1 skipped

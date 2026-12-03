@@ -1,0 +1,457 @@
+//! 実行の駆動。runの始めと終わり (docs/spec/native.md の「実行の始めと終わり」)、workerのfactoryと、スタックの形
+//! (docs/spec/native.md の「安全点」) を持つ。ループとworkerのスレッドは`eml_sched::sequence::run`のものである。
+#![allow(unsafe_code)]
+
+use std::mem::ManuallyDrop;
+use std::sync::Arc;
+
+use eml_rt::{Control, Ctx, Frozen, HostRef, IoDriver, Mode, Owners, Word};
+use eml_sched::config::{Finished, RunConfig, RunStats, Sched, Seat};
+use eml_sched::error::{RunFault, RuntimeError};
+use eml_sched::exec::{Env, Halt, Place, Workers};
+use eml_sched::policy::Standard;
+use eml_sched::run::{Cause, Stopped};
+use eml_sched::sequence::{self, Counts, Outcome, Start};
+
+use crate::arch;
+use crate::constants::{self, Datum};
+use crate::exec::NativeExec;
+use crate::image::{
+    Census, DATUM_BIG_INT, DATUM_EFFECT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT, DATUM_FN, DATUM_MASK,
+    DATUM_SIG, DATUM_STRING, DatumRow, Entrances, Image, Options,
+};
+use crate::mode::Engine;
+use crate::stack;
+use crate::worker::{NATIVE_CODE, Tables, Worker};
+
+/// workerのスタックに予約するバイト数。予約するだけで、ページはスタックが伸びるにつれて確定する。
+pub const WORKER_STACK: usize = 1 << 30;
+/// runが始めたスレッドで、スタックの最も低いアドレス (`base`) から`hard`までのバイト数。
+pub const STACK_HARD_MARGIN: usize = 1 << 20;
+/// 呼ぶスレッドで、`base`から`hard`までのバイト数。OSが報告する`base`の誤差を、始めたスレッドより広く取る
+/// (docs/spec/native.mdの「安全点」)。
+pub const CALLER_HARD_MARGIN: usize = 2 << 20;
+/// `hard`から、ふつうに動くときの上限`real`までのバイト数。VMの余白の2^18語をバイトにしたものである。
+pub const LIMIT_HEADROOM_BYTES: usize = 2 << 20;
+/// 呼ぶスレッドのスタックが`base`と`top`の間にこれだけしか持たなければ、そのスレッドではコードを動かさない。
+pub const CALLER_LEAST: usize = 4 << 20;
+/// 呼ぶスレッドでコードを動かせないときの誤り (docs/spec/native.mdの「実行の始めと終わり」)。
+pub const TOO_SMALL: &str = "the calling thread's stack is too small for main-thread tasks";
+
+fn fault(fault: RunFault) -> RuntimeError {
+    RuntimeError::Fault {
+        fault,
+        function: NATIVE_CODE.to_string(),
+        at: None,
+    }
+}
+
+fn internal(what: &'static str) -> RuntimeError {
+    fault(RunFault::Internal(what))
+}
+
+/// `image`のプログラムを、スケジューラのrunの手順 (`eml_sched::sequence::run`) で走らせる。`config.seat`の席で動き、
+/// 合わせた席では呼ぶスレッドがworker 0である。`driver`は、渡せばworker 0のdriverになる。
+///
+/// # Safety
+/// `image`の表は呼び出しの間生きていて変わらず、どの`Str`もUTF-8を持つ。どの`DatumRow.slot`も、ほかの誰も使わない
+/// 書ける領域で、8にそろい、`DATUM_MASK`の行では`mask_bytes(items.len)`バイト、ほかの行では1語である。`DATUM_MASK`の
+/// 行の`items`は、生きている行を指す。呼び出しは、同じ`image`のほかのrunと重ならない。
+/// `entrances`のthunkと、それが呼ぶエントリ (`entries::<M>()`) は、どれもモード`M`のものである。
+/// `entrances.main.thunk`を`entrances.main.code`と`entrances.argv`で呼ぶことは、`image`のためにコンパイルしたemlの
+/// コードへの正しい呼び出しであるか、そのコードの規則を守る代役を走らせる。`entrances.root_result`があれば、それを
+/// 根の`Task`を`argv[0]`に入れて呼ぶことも同じである。代役は`ctx`を呼ばれたスレッドの上でだけ使い、emlのコードか
+/// エントリの呼び出しをまたいでそれへの参照を持たない。panicで巻き戻らない。`eml_fatal`で終わりうる呼び出しをまたいで、
+/// デストラクタを持つ値を生かしておかない。emlのコードが残しうる状態の`ctx`で戻る。`entrances.argv`は引数と結果の
+/// 場所を持つ。`entrances.result_rc`が真なら、エントリ (`root_result`があればそれ、なければ`main`) が`argv[0]`に
+/// 置く結果は、runが持って手放す数える語である。`root_result`があれば、`main`が`argv[0]`に置く結果は、runが持つ
+/// 根の`Task`の参照である。
+/// `driver`は、渡すなら、R-3の全体を守る (docs/spec/lir.mdの「エンジンの約束」)。
+pub unsafe fn run<M: Engine>(
+    image: &Image,
+    entrances: &Entrances,
+    config: &RunConfig,
+    host: HostRef,
+    options: Options,
+    driver: Option<Box<dyn IoDriver>>,
+) -> Result<Finished, RuntimeError> {
+    // 呼ぶスレッドのスタックを、どのスレッドも始まる前に1回だけ測る。合わせた席ではそこでworker 0が動き、分かれた
+    // 席ではメインのworkerが動く (docs/spec/native.mdの「実行の始めと終わり」)
+    let caller = stack::caller().filter(|&(base, top)| top - base > CALLER_LEAST);
+    let merged = config.seat == Seat::Merged;
+    if merged && caller.is_none() {
+        return Err(internal(TOO_SMALL));
+    }
+    // 表と読み込み時の値は、どのfactoryより前に作る。factoryはrunの外で失敗しない
+    // SAFETY: 呼ぶ側の約束
+    let tables = unsafe { Tables::new(image) };
+    // SAFETY: 呼ぶ側の約束
+    let region = unsafe { fill_data::<M>(&config.control, image.data.as_slice()) }?;
+    let owners = Owners::new();
+    let workers = NativeWorkers {
+        entrances,
+        tables: &tables,
+        region,
+        options,
+        caller,
+        merged,
+        sched: config.sched,
+        n: config.control.limits().workers as u32,
+    };
+    let start = Start {
+        owners: &owners,
+        host: &host,
+        config,
+        driver,
+    };
+    // SAFETY: `NativeWorkers`と`NativeExec`はSM-5とSM-9を守り、エンジンは`WorkerCore`を通して`cells`に何も渡さない。
+    // `owners`はrunのすべての`Ctx`の表で、`driver`は呼ぶ側の約束によりR-3を守る
+    let outcome = unsafe { sequence::run(&workers, start) };
+    settle(outcome, options.census, workers.calling(), workers.n)
+}
+
+/// runのworkerのfactory。
+pub(crate) struct NativeWorkers<'r, M: Mode> {
+    entrances: &'r Entrances,
+    tables: &'r Tables<'r>,
+    /// 読み込み時の値の凍結した塊。どのworkerのヒープもコードを動かす前にこれを付ける。
+    region: Option<Arc<Frozen<M>>>,
+    options: Options,
+    /// 呼ぶスレッドのスタックの`base`と`top`。測れないか小さすぎれば`None`である。
+    caller: Option<(usize, usize)>,
+    merged: bool,
+    sched: Sched,
+    /// workerの数N。メインのworkerの止める語と方針の番号である。
+    n: u32,
+}
+
+impl<M: Mode> NativeWorkers<'_, M> {
+    /// `place`の止める語の番号。
+    fn index(&self, place: Place) -> u32 {
+        slot(place, self.n)
+    }
+
+    /// 呼ぶスレッドで動くworkerの場所。
+    fn calling(&self) -> Place {
+        if self.merged {
+            Place::Worker(0)
+        } else {
+            Place::Main
+        }
+    }
+
+    /// `place`のworkerのスタックの上限`real`。始めたスレッドは`top`から予約の大きさを引いて`base`とし、呼ぶスレッドは
+    /// 測った`base`を使う。始めたスレッドの`top`は、本当のスタックの上端よりこのフレームまでの分だけ低いことがある。
+    /// その差は余白に収まる (docs/spec/native.md の「安全点」)。
+    fn limit(&self, place: Place) -> usize {
+        if place == self.calling() {
+            // 呼ぶスレッドを測れなかった分かれた席では、メインのworkerはどのコードも上限の上で動かせない
+            self.caller.map_or(usize::MAX, |(base, _)| {
+                base + CALLER_HARD_MARGIN + LIMIT_HEADROOM_BYTES
+            })
+        } else {
+            let base = arch::stack_pointer().saturating_sub(self.options.stack);
+            base + STACK_HARD_MARGIN + LIMIT_HEADROOM_BYTES
+        }
+    }
+}
+
+impl<'r, M: Engine> Workers for NativeWorkers<'r, M> {
+    type Exec = NativeExec<'r, M>;
+    type Retired = Retired<M>;
+
+    fn policy(&self, place: Place) -> Standard {
+        Standard::of(self.sched, self.index(place))
+    }
+
+    fn stack(&self, _place: Place) -> Option<usize> {
+        Some(self.options.stack)
+    }
+
+    unsafe fn on_worker(
+        &self,
+        mut env: Env<'_, Standard>,
+        run: impl FnOnce(*mut NativeExec<'r, M>) -> Result<(), Halt>,
+    ) -> Retired<M> {
+        let place = env.place();
+        // 作ったときから`ManuallyDrop`に入れる。`NativeExec`を組むまでの巻き戻しも、ほかのworkerが動く間にヒープを
+        // 落とさない (docs/spec/runtime.mdの「panic」)
+        let mut ctx = ManuallyDrop::new(Ctx::<M>::for_worker(
+            Arc::clone(env.control()),
+            env.owners(),
+            env.host().clone(),
+            self.index(place) as usize,
+        ));
+        // 上限を置くのはここの1回だけである (docs/spec/native.md の「安全点」)
+        ctx.set_stack_limit(self.limit(place));
+        if let Some(region) = &self.region {
+            // SAFETY: 塊を付けても、`Ctx`の持つ語は変わらない
+            unsafe { ctx.heap_mut() }.attach(Arc::clone(region));
+        }
+        let Some(core) = env.take_core() else {
+            return Retired {
+                place,
+                ran: Err(Halt::Stopped),
+                error: Some(internal("the worker's core is taken twice")),
+                ctx,
+                stats: RunStats::default(),
+            };
+        };
+        drop(env);
+        let worker = Worker::new(core, self.tables);
+        // worker 0のほかのヒープは、作ったときの仕事を数えない。VMがほかのworkerのヒープを数えるのと同じである
+        // (docs/spec/native.mdの「実行の始めと終わり」)
+        let base = match place {
+            Place::Worker(0) => RunStats::default(),
+            _ => M::stats(&ctx, &worker),
+        };
+        let exec = NativeExec::new(ctx, worker, self.entrances);
+        let (ran, ctx, mut worker) = exec.run(run);
+        // panicしたworkerの`Ctx`は読まない (docs/spec/native.mdの「実行の始めと終わり」)
+        let stats = match ran {
+            Err(Halt::Panicked) => RunStats::default(),
+            _ => since(M::stats(&ctx, &worker), &base),
+        };
+        let error = worker.error.take();
+        // 核はこのスレッドで落とす
+        drop(worker);
+        Retired {
+            place,
+            ran,
+            error,
+            ctx,
+            stats,
+        }
+    }
+}
+
+/// 終わったworkerが残すもの。`Ctx`は切り離してあり、`ManuallyDrop`の中にあるので、誰かが落とすまで生きる。
+pub(crate) struct Retired<M: Mode> {
+    place: Place,
+    ran: Result<(), Halt>,
+    error: Option<RuntimeError>,
+    ctx: ManuallyDrop<Ctx<M>>,
+    stats: RunStats,
+}
+
+/// `outcome`からrunの結果を決める (docs/spec/native.mdの「実行の始めと終わり」の表)。最初に記録した止まりが決める。
+/// その後、どのworkerもpanicしておらず、どのdriverも保留を残していなければ、どの`Ctx`も落とす。そうでなければ
+/// panicしたworkerの`Ctx`か、すべての`Ctx`を漏らす。
+fn settle<M: Engine>(
+    outcome: Outcome<Retired<M>>,
+    census: Census,
+    calling: Place,
+    n: u32,
+) -> Result<Finished, RuntimeError> {
+    let Outcome {
+        stop,
+        exit,
+        counts,
+        retired,
+    } = outcome;
+    let kept = retired.iter().any(|r| r.driver_kept);
+    let mut retired: Vec<Retired<M>> = retired.into_iter().map(|r| r.retired).collect();
+    let result = match stop {
+        None => finish(&mut retired, census, calling, exit, counts),
+        Some(Stopped {
+            worker,
+            cause: Cause::Halt,
+        }) => {
+            let error = retired
+                .iter_mut()
+                .find(|r| slot(r.place, n) == worker)
+                .and_then(|r| r.error.take());
+            match (error, exit) {
+                (Some(error), _) => Err(error),
+                (None, Some(code)) => Ok(finished(&retired, Some(code), counts)),
+                (None, None) => Err(internal("a worker halted without an error")),
+            }
+        }
+        Some(Stopped {
+            cause: Cause::Fault(f),
+            ..
+        }) => Err(fault(f)),
+    };
+    for r in retired {
+        if !kept && r.ran != Err(Halt::Panicked) {
+            drop(ManuallyDrop::into_inner(r.ctx));
+        }
+    }
+    result
+}
+/// 読み込み時の値を作り、`sequence::run`の前にどのslotも書く (docs/spec/native.mdの「`Image`」)。ヒープの種類の値は
+/// `constants::build`で物体にしてその語を書き、エフェクトは番号そのものを、マスクは項目を`MaskItem`として書く。
+/// 物体を持つ凍結した塊を返し、どのworkerのヒープもコードを動かす前にそれを付ける。
+///
+/// # Safety
+/// `data`の文字列は正しく、どのslotも`run`の求めるとおりの、ほかの誰も使わない書ける領域である。これはrunごとに、その
+/// runのどのworkerのスレッドも始まる前に走る。1つの`Image`のrunは重ならない (`run`の約束) ので、書く間にslotを読む
+/// コードはない。workerのスレッドを始めることが、書いたslotをそのスレッドに見せる。
+unsafe fn fill_data<M: Mode>(
+    control: &Arc<Control>,
+    data: &[DatumRow],
+) -> Result<Option<Arc<Frozen<M>>>, RuntimeError> {
+    let raw = |row: &&DatumRow| matches!(row.kind, DATUM_EFFECT | DATUM_SIG | DATUM_MASK);
+    let data_of = |row: &&DatumRow| match row.kind {
+        // SAFETY: 呼ぶ側の約束
+        DATUM_STRING => Ok(Datum::String(unsafe { row.text.as_str() })),
+        DATUM_BIG_INT => Ok(Datum::BigInt(row.bits as i64)),
+        DATUM_FLOAT => Ok(Datum::Float(row.bits)),
+        DATUM_EMPTY_MUT_ARRAY => Ok(Datum::EmptyMutArray),
+        DATUM_FN => match u16::try_from(row.bits) {
+            Ok(arity) => Ok(Datum::Fn {
+                arity,
+                code: row.code,
+            }),
+            _ => Err(fault(RunFault::Internal(
+                "a function value has an arity out of range",
+            ))),
+        },
+        _ => Err(fault(RunFault::Internal("a datum has an unknown kind"))),
+    };
+    let objects: Vec<&DatumRow> = data.iter().filter(|row| !raw(row)).collect();
+    let datums = objects.iter().map(data_of).collect::<Result<Vec<_>, _>>()?;
+    let built = constants::build::<M>(control, &datums)
+        .map_err(|_| fault(RunFault::Internal("the constants cannot be frozen")))?;
+    for (row, w) in objects.into_iter().zip(built.words) {
+        // SAFETY: 呼ぶ側の約束
+        unsafe { row.slot.cast::<Word>().write(w) };
+    }
+    for row in data.iter().filter(raw) {
+        // SAFETY: 呼ぶ側の約束。行の種類は`DATUM_EFFECT`、`DATUM_SIG`、`DATUM_MASK`のどれかである
+        unsafe { constants::write_raw(row) };
+    }
+    Ok(built.region)
+}
+
+/// `place`の止める語の番号。メインのworkerはworker 0..N-1の後のN番目である。
+fn slot(place: Place, n: u32) -> u32 {
+    match place {
+        Place::Worker(k) => k,
+        Place::Main => n,
+    }
+}
+
+/// 止まりのない (成功か`exit`で終わった) runの終わり。どのヒープでもほかのスレッドからの解放を取り込み、呼ぶスレッドの
+/// ヒープを最後にする。出力を書き出し、終わりの確かめとcensusをすべてのヒープの上で1回行う
+/// (docs/spec/runtime.mdの「runの終わり」)。
+fn finish<M: Engine>(
+    retired: &mut [Retired<M>],
+    census: Census,
+    calling: Place,
+    exit: Option<i64>,
+    counts: Counts,
+) -> Result<Finished, RuntimeError> {
+    for r in retired.iter_mut().filter(|r| r.place != calling) {
+        r.ctx.reclaim();
+    }
+    for r in retired.iter_mut().filter(|r| r.place == calling) {
+        r.ctx.reclaim();
+    }
+    for r in retired.iter_mut() {
+        r.ctx.flush().map_err(|f| fault(f.into()))?;
+    }
+    for r in retired.iter_mut() {
+        if !r.ctx.check_finished() {
+            return Err(internal("the evidence list or a yield is left at the end"));
+        }
+        if r.ctx.take_fault().is_some() {
+            return Err(internal("a fault is left parked at the end"));
+        }
+    }
+    let mut ctxs: Vec<&mut Ctx<M>> = retired.iter_mut().map(|r| &mut *r.ctx).collect();
+    M::end(&mut ctxs, census)?;
+    Ok(finished(retired, exit, counts))
+}
+
+/// workerの数を足した`Finished`。VMだけが数える欄は0である。
+fn finished<M: Mode>(retired: &[Retired<M>], exit: Option<i64>, counts: Counts) -> Finished {
+    let mut stats = RunStats::default();
+    for r in retired {
+        add(&mut stats, &r.stats);
+    }
+    Finished {
+        stats,
+        exit,
+        preemptions: 0,
+        workers: counts.workers as usize,
+        placed: 0,
+        placed_tasks: counts.placed_tasks,
+        pinned_tasks: counts.pinned_tasks,
+        placed_jobs: 0,
+        holds_raised: counts.holds_raised,
+        holds_lowered: counts.holds_lowered,
+        claims: counts.claims,
+        join_waits: counts.join_waits,
+        reorders: counts.reorders,
+    }
+}
+
+/// `other`の数を`stats`に足す。回数は足し、最大は大きい方を取る。
+fn add(stats: &mut RunStats, other: &RunStats) {
+    fold(stats, other, |a, b| a + b, u64::max);
+}
+
+/// `base`からの`now`の仕事。回数は引き、最大はそのまま残す。
+fn since(mut now: RunStats, base: &RunStats) -> RunStats {
+    fold(&mut now, base, |a, b| a - b, |a, _| a);
+    now
+}
+
+/// `stats`の各欄を、回数は`count`で、最大は`peak`で`other`と合わせる。
+fn fold(
+    stats: &mut RunStats,
+    other: &RunStats,
+    count: impl Fn(u64, u64) -> u64,
+    peak: impl Fn(u64, u64) -> u64,
+) {
+    let RunStats {
+        evidence_steps,
+        yields,
+        yield_frames,
+        unwound_frames,
+        string_bytes_copied,
+        rc_increments,
+        rc_decrements,
+        boxes,
+        unboxes,
+        allocations,
+        reuses,
+        peak_objects,
+        peak_stack,
+        tasks,
+        parks,
+        dropped_failures,
+        cancels,
+        timers,
+        shared_objects,
+        channel_ops,
+        channel_waits,
+        channels_swept,
+        completions,
+    } = *other;
+    let c = |field: &mut u64, value: u64| *field = count(*field, value);
+    c(&mut stats.evidence_steps, evidence_steps);
+    c(&mut stats.yields, yields);
+    c(&mut stats.yield_frames, yield_frames);
+    c(&mut stats.unwound_frames, unwound_frames);
+    c(&mut stats.string_bytes_copied, string_bytes_copied);
+    c(&mut stats.rc_increments, rc_increments);
+    c(&mut stats.rc_decrements, rc_decrements);
+    c(&mut stats.boxes, boxes);
+    c(&mut stats.unboxes, unboxes);
+    c(&mut stats.allocations, allocations);
+    c(&mut stats.reuses, reuses);
+    c(&mut stats.tasks, tasks);
+    c(&mut stats.parks, parks);
+    c(&mut stats.dropped_failures, dropped_failures);
+    c(&mut stats.cancels, cancels);
+    c(&mut stats.timers, timers);
+    c(&mut stats.shared_objects, shared_objects);
+    c(&mut stats.channel_ops, channel_ops);
+    c(&mut stats.channel_waits, channel_waits);
+    c(&mut stats.channels_swept, channels_swept);
+    c(&mut stats.completions, completions);
+    stats.peak_objects = peak(stats.peak_objects, peak_objects);
+    stats.peak_stack = peak(stats.peak_stack, peak_stack);
+}

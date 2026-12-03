@@ -1,0 +1,27 @@
+G1 rc=0 4s 
+G2-full rc=0 16s      Summary [  15.065s] 5638 tests run: 5638 passed (1 slow), 45 skipped
+G3a rc=0 0s 
+G3b rc=0 1s 
+G4 rc=0 2s 
+G5 rc=0 0s      Summary [   0.163s] 8 tests run: 8 passed, 263 skipped
+G6 snaps: 0
+G7 rc=0 29s      Summary [   9.143s] 1704 tests run: 1704 passed, 2 skipped
+MIRI-nrt rc=0 10s test result: ok. 60 passed; 0 failed; 2 ignored; 0 measured; 17 filtered out; finished in 19.65s
+MIRI-nrt-tb rc=0 13s test result: ok. 60 passed; 0 failed; 2 ignored; 0 measured; 17 filtered out; finished in 19.44s
+ASAN-nrt rc=0 0s test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; finished in 0.02s
+ASAN-native rc=0 5s test result: ok. 231 passed; 0 failed; 1 ignored; 0 measured; 23 filtered out; finished in 4.07s
+ASAN-sched rc=0 10s test result: ok. 254 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+TSAN-sched rc=0 2s test result: ok. 254 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.90s
+TSAN-nrt rc=0 0s test result: ok. 38 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+X-x86_64-pc-windows-msvc rc=0 0s 
+X-x86_64-unknown-linux-gnu rc=0 0s 
+X-aarch64-unknown-linux-gnu rc=0 0s 
+X-aarch64-apple-darwin rc=0 0s 
+K1 eml_vm: 
+K1 eml_vm: crates/eml_vm/src/lib.rs crates/eml_vm/src/vm.rs crates/eml_vm/tests/machine.rs crates/eml_vm/tests/miri/blocking.lir crates/eml_vm/tests/spawns.rs 
+K3 eml_sched/src: crates/eml_sched/src/config.rs crates/eml_sched/src/sequence.rs 
+K2a: 0 K2b: 2 K2c: 0
+K4:
+unstaged: 0  cmp plan: same
+staged files: 5
+DONE

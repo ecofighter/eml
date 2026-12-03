@@ -1,5 +1,7 @@
 # Handoff to another machine (2026-12-02)
 
+> **Update 2026-12-04: start from `jt/handoff.md`.** jit-tasks is under way on `plan/jit-tasks` (6 of 26 unit commits, up to JT-3c, d6ff5eae). The Architect / Steward / Critic setup described below ended at that break by the user's decision; the stage now runs as plain orchestrated-execution. `jt/handoff.md` names the files to read (`jt/handoff-steward.md`, `jt/handoff-architect.md`). Everything of `.git/nc-keep/` is copied here except raw logs over 1 MB (`jt/JT-2-probe-entry-none.txt`, `jt/JT-3c-gates/STRESS.txt`, `jt/JT-3c-fix/stress.txt`, `jt/work/p2/matrix-raw.txt`) and `*.done` markers. To restore: `cp -R docs/plans/2026-12-02-handoff/. .git/nc-keep/` minus this README and `memory/`.
+
 This directory carries the working state that lived only in `.git/nc-keep/` and in the local Claude Code memory of the first machine. It is not a stage plan: delete it (in its own commit) once `Start jit-tasks` has committed the plan and the next session has restored what it needs. Paths inside the copied files are absolute paths of the first machine (`/Users/arakaki/Projects/eml/...`); read `.git/nc-keep/` there as this directory, or restore it as below.
 
 ## Where things stand

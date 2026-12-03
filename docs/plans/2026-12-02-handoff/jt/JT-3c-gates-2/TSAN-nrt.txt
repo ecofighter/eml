@@ -1,0 +1,69 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+warning: unreachable expression
+   --> crates/eml_rows/src/rows.rs:163:9
+    |
+142 | / macro_rules! value_of {
+143 | |     (obj, $v:ident) => {
+144 | |         Ok(Value::Word($v))
+145 | |     };
+...   |
+163 | |         match $v {}
+    | |         ^^^^^^^^^^^ unreachable expression
+164 | |     };
+165 | | }
+    | |_- this warning originates in the macro `value_of` which comes from the expansion of the macro `extern_rows`
+...
+775 |                           let value = unsafe { $first::<M>(ctx $(, $arg)*) }?;
+    |                                                                             - any code following this expression is unreachable
+...
+787 |   extern_rows!(defs);
+    |   ------------------ in this macro invocation
+    |
+    = note: `#[warn(unreachable_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `eml_rows` (lib) generated 1 warning
+    Finished `test` profile [optimized + debuginfo] target(s) in 0.05s
+     Running tests/main.rs (target/tsan/x86_64-unknown-linux-gnu/debug/build/eml_nrt/4b1517d97554d369/out/integration-4b1517d97554d369)
+
+running 38 tests
+test end::a_stop_of_the_scheduler_names_native_code ... ok
+test end::an_exit_ends_the_run_without_a_check ... ok
+test end::fatal::a_run_whose_every_worker_panicked_writes_its_output ... ok
+test end::fatal::an_entry_panic_reads_nothing ... ok
+test end::fatal::the_halting_workers_error_is_the_runs ... ok
+test end::fatal::a_panicked_workers_output_is_written_by_the_runs_flush ... ok
+test run::a_checked_run_reports_a_leak ... ok
+test run::a_fast_run_counts_nothing ... ok
+test run::a_merged_run_takes_its_limit_from_the_calling_thread ... ok
+test run::an_abort_without_exit_is_an_internal_error ... ok
+test run::a_checked_run_returns_the_counters ... ok
+test run::a_parked_panic_left_at_the_end_is_reported ... ok
+test hooks::the_frame_chain_reaches_eml_enter ... ok
+test end::a_run_without_a_stop_checks_its_heaps ... ok
+test run::data_slots_hold_immortal_objects ... ok
+test run::fatal::a_heap_error_comes_back_as_its_fault ... ok
+test run::fatal::an_entry_panic_is_an_internal_error ... ok
+test run::returns_and_finishes ... ok
+test run::the_census_reports_a_counted_object ... ok
+test services::a_notice_is_taken_and_the_run_continues ... ok
+test run::the_stack_limit_is_three_mebibytes_above_the_base ... ok
+test services::fatal::a_parked_fault_is_reported_at_its_site ... ok
+test services::fatal::a_parked_panic_reports_its_text ... ok
+test run::fatal::a_recorded_error_comes_back ... ok
+test services::fatal::a_raise_with_nothing_parked_is_an_internal_error ... ok
+test services::fatal::a_stop_bit_is_fatal_with_the_function ... ok
+test stub::a_thunk_returns_through_enter ... ok
+test services::fatal::a_site_without_a_position_names_the_function ... ok
+test services::fatal::an_interrupt_in_a_separate_run_names_the_function ... ok
+test stub::fatal::a_fatal_from_a_deep_frame_returns_from_enter ... ok
+test run::fatal::a_code_address_finds_its_function ... ok
+test stub::fatal::a_heap_error_is_parked_before_the_cut ... ok
+test stub::fatal::a_shim_cuts_to_enter_on_an_error_and_on_a_panic ... ok
+test stub::fatal::callee_saved_registers_survive_a_fatal ... ok
+test stub::fatal::enters_nest_and_unlink ... ok
+test stub::the_stub_keeps_the_frame_record_chain ... ok
+test stub::a_thread_with_the_worker_stack_recurses ... ok
+test run::the_worker_stack_is_reserved ... ok
+
+test result: ok. 38 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+

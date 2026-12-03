@@ -1,0 +1,7 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+    Finished `dev` profile [optimized + debuginfo] target(s) in 3.40s
+clippy=1
+fmt=0
+graph=0
+     Summary [   0.180s] 8 tests run: 8 passed, 263 skipped
+     Summary [  12.222s] 1331 tests run: 1331 passed (1 slow), 2 skipped

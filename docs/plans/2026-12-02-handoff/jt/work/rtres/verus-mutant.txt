@@ -1,0 +1,78 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+     Removed 11 files, 18.7MiB total
+    Checking eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+note: recommendation not met
+    --> crates/eml_rt/src/alloc.rs:3109:61
+     |
+3109 |                     self.pages@.contains_key(a) && 0 <= k < self.count@[a]
+     |                                                             ^^^^^^^^^^^^^^
+     |
+    ::: /home/arakaki/.cache/eml-cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/vstd-0.0.0-2026-10-25-0158/map.rs:87:13
+     |
+  87 |             self.dom().contains(key),
+     |             ------------------------ recommendation not met
+
+note: recommendation not met
+    --> crates/eml_rt/src/alloc.rs:3118:46
+     |
+3118 |                     lo <= j < pi && 0 <= k < self.count@[self.list@[j]@.addr] ==> pos.contains_key(
+     |                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+    ::: /home/arakaki/.cache/eml-cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/vstd-0.0.0-2026-10-25-0158/map.rs:87:13
+     |
+  87 |             self.dom().contains(key),
+     |             ------------------------ recommendation not met
+
+note: recommendation not met
+    --> crates/eml_rt/src/alloc.rs:3146:27
+     |
+3146 |             let ghost n = self.count@[a] as int;
+     |                           ^^^^^^^^^^^^^^
+     |
+    ::: /home/arakaki/.cache/eml-cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/vstd-0.0.0-2026-10-25-0158/map.rs:87:13
+     |
+  87 |             self.dom().contains(key),
+     |             ------------------------ recommendation not met
+
+error: possible arithmetic underflow/overflow
+    --> crates/eml_rt/src/alloc.rs:3164:25
+     |
+3164 |             out.reserve((FIRST_BLOCK - limit) / block_bytes);
+     |                         ^^^^^^^^^^^^^^^^^^^^^
+
+note: recommendation not met
+    --> crates/eml_rt/src/alloc.rs:3170:65
+     |
+3170 |                         self.pages@.contains_key(a) && 0 <= k < self.count@[a]
+     |                                                                 ^^^^^^^^^^^^^^
+     |
+    ::: /home/arakaki/.cache/eml-cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/vstd-0.0.0-2026-10-25-0158/map.rs:87:13
+     |
+  87 |             self.dom().contains(key),
+     |             ------------------------ recommendation not met
+
+note: recommendation not met
+    --> crates/eml_rt/src/alloc.rs:3187:26
+     |
+3187 |                     n == self.count@[a],
+     |                          ^^^^^^^^^^^^^^
+     |
+    ::: /home/arakaki/.cache/eml-cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/vstd-0.0.0-2026-10-25-0158/map.rs:87:13
+     |
+  87 |             self.dom().contains(key),
+     |             ------------------------ recommendation not met
+
+note: recommendation not met
+    --> crates/eml_rt/src/alloc.rs:3194:51
+     |
+3194 |                         lo <= j < pi && 0 <= kk < self.count@[self.list@[j]@.addr]
+     |                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+    ::: /home/arakaki/.cache/eml-cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/vstd-0.0.0-2026-10-25-0158/map.rs:87:13
+     |
+  87 |             self.dom().contains(key),
+     |             ------------------------ recommendation not met
+
+verification results:: 1275 verified, 1 errors
+error: could not compile `eml_rt` (lib) due to 1 previous error
+exit 101

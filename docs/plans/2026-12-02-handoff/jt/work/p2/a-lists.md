@@ -1,0 +1,159 @@
+### Real-time tests (84)
+
+- `api::an_interrupt_wakes_a_sleeping_worker` (restated)
+- `api::a_real_run_with_a_doorbell_has_a_monitor_from_its_start` (restated)
+- `api::a_real_connection_is_accepted` (restated)
+- `api::a_real_connection_carries_bytes_between_tasks` (restated)
+- `api::a_real_read_after_a_finished_probe_does_not_wait` (restated)
+- `api::a_real_read_chunk_within_keeps_the_stream` (restated)
+- `api::a_real_read_line_reads_lines_split_across_writes` (restated)
+- `api::a_real_write_of_8_mib_arrives_whole` (restated)
+- `api::an_interrupt_stops_a_run_blocked_in_a_real_accept` (restated)
+- `api::an_interrupt_stops_a_run_waiting_on_a_lookup` (restated)
+- `api::a_timeout_around_a_slow_lookup_returns_none` (restated)
+- `api::a_real_file_is_written_and_read_back` (restated)
+- `api::a_stream_open_of_a_fifo_or_a_socket_fails_at_once` (restated)
+- `api::a_stream_open_of_a_device_fails_at_once` (restated)
+- `io::a_stream_closed_on_worker_1_reaches_its_peer` (restated)
+- `io::a_stream_accepted_and_closed_on_worker_1_reaches_its_peer` (restated)
+- `io::a_stream_closed_by_its_busy_host_reaches_its_peer_on_worker_1` (restated)
+- `io::an_echo_between_two_workers_completes` (restated)
+- `io::an_accepted_stream_is_used_on_the_worker_of_its_first_task` (restated)
+- `io::a_stream_bound_on_worker_0_and_closed_on_worker_1_wakes_its_host` (restated)
+- `io::an_accepted_stream_closed_before_any_op_reaches_its_peer` (restated)
+- `io::an_accepted_stream_left_at_an_exit_is_closed` (restated)
+- `io::child_main` (restated)
+- `io::a_child_pipe_is_adopted_by_another_worker` (restated)
+- `io::a_wait_from_a_task_placed_on_worker_2_ends` (restated)
+- `io::a_cancelled_exec_wait_kills_the_child` (restated)
+- `signal::a_relayed_signal_without_a_waiter_stops_the_run` (restated)
+- `signal::a_pending_signal_reaches_a_waiter_through_the_monitor` (restated)
+- `signal::a_waiter_keeps_an_otherwise_idle_run_alive` (restated)
+- `signal::an_unheard_scheduled_terminate_stops_the_run` (restated)
+- `signal::a_busy_worker_collects_a_signal_and_a_second_one_stops_it` (not restated)
+- `signal::an_injected_driver_does_not_listen_for_os_signals` (restated)
+- `signal::a_pending_signal_reaches_a_waiter_on_two_workers` (restated)
+- `signal::a_pending_signal_reaches_a_waiter_on_worker_1` (restated)
+- `signal::a_second_terminate_stops_a_run_on_two_workers` (restated)
+- `signal::an_interrupt_stops_a_run_on_two_workers` (restated)
+- `signal::the_memory_limit_wakes_a_worker_sleeping_on_a_long_deadline` (restated)
+- `pinned::a_pinned_timer_fires_on_the_real_clock` (restated)
+- `pinned::a_pinned_listener_serves_a_worker_0_client` (restated)
+- `pinned::a_socket_moves_from_a_pinned_task_to_worker_0` (restated)
+- `pinned::an_error_in_main_ends_a_run_with_a_pinned_read_in_flight` (restated)
+- `pinned::a_pinned_task_closing_a_socket_wakes_a_sleeping_worker_0` (restated)
+- `pinned::a_main_park_runs_on_the_caller_thread` (restated)
+- `pinned::a_holding_park_defers_the_deadlock_verdict` (restated)
+- `pinned::a_park_that_never_runs_pending_still_ends_main` (restated)
+- `pinned::a_park_that_returns_at_its_timeout_collects_a_pinned_timer` (restated)
+- `pinned::an_interrupt_reaches_a_main_worker_in_a_custom_park` (restated)
+- `pinned::a_pinned_socket_read_completes_under_the_default_park` (restated)
+- `pinned::io_source::a_park_waiting_on_the_io_source_finishes_a_pinned_exchange` (restated)
+- `pinned::io_source::a_wake_with_nothing_in_flight_does_not_leave_the_source_ready` (restated)
+- `seat::a_separate_machine_runs_twice` (restated)
+- `ffi::a_blocking_call_copies_mixed_object_arguments_on_the_pool` (restated)
+- `ffi::a_blocking_call_writes_an_array_on_the_pool` (restated)
+- `ffi::another_task_runs_during_a_blocking_call` (restated)
+- `ffi::a_blocking_call_runs_on_the_driver_of_worker_one` (restated)
+- `ffi::a_cancelled_blocking_call_resumes_after_its_job` (restated)
+- `ffi::a_failing_scope_waits_for_its_cancelled_blocking_call` (restated)
+- `ffi::a_cancelled_blocking_call_writes_its_array_back` (restated)
+- `ffi::a_blocking_call_receives_a_large_array_itself` (restated)
+- `ffi::a_blocking_call_receives_a_copy_of_a_small_array` (restated)
+- `ffi::a_blocking_call_fills_a_large_array_on_the_pool` (restated)
+- `ffi::another_task_allocates_while_a_blocking_call_writes_a_large_array` (restated)
+- `ffi::a_blocking_call_reads_a_large_string_shared_with_another_worker` (restated)
+- `ffi::a_blocking_call_reads_a_large_constant_string` (restated)
+- `ffi_abandon::an_exit_during_a_blocking_call_keeps_its_code` (restated)
+- `ffi_abandon::an_exit_during_a_blocking_call_keeps_its_code_on_worker_one` (restated)
+- `ffi_abandon::two_hung_workers_share_one_budget` (restated)
+- `ffi_abandon::an_interrupt_during_a_blocking_call_recovers` (restated)
+- `ffi_abandon::an_interrupt_during_a_blocking_call_recovers_on_worker_one` (restated)
+- `ffi_abandon::a_machine_that_abandoned_a_job_runs_again` (jit-repl)
+- `ffi_abandon::a_handle_lent_to_an_abandoned_call_is_destroyed_after_it_returns` (restated)
+- `ffi_abandon::an_array_lent_to_an_abandoned_call_is_written_to_a_copy` (restated)
+- `ffi_abandon::execute_keeps_the_exit_code_of_a_run_that_abandoned_a_job` (restated)
+- `ffi_abandon::a_large_array_lent_to_an_abandoned_call_keeps_its_page` (restated)
+- `ffi_abandon::a_large_array_lent_on_worker_one_keeps_its_page` (restated)
+- `ffi_abandon::a_large_string_lent_to_an_abandoned_call_is_read_after_recovery` (jit-repl)
+- `workers::an_interrupt_ends_a_run_with_idle_workers` (restated)
+- `workers::an_interrupt_stops_a_child_on_another_worker` (restated)
+- `workers::an_interrupt_reaches_worker_0_parked_in_join_wait` (restated)
+- `workers::an_interrupt_reaches_a_parked_worker_without_a_doorbell` (restated)
+- `workers::a_timer_on_worker_1_fires_on_the_real_clock` (restated)
+- `workers::tasks_on_other_workers_run_while_main_blocks_in_an_extern` (restated)
+- `gui::quit_after_the_run_returned_interrupts_the_program` (restated)
+- `gui::pinned_net_io_completes_inside_a_gui_run_on_the_real_clock` (restated)
+
+### Restated at N > 1 (70, all JT-17)
+
+- `api::a_real_file_is_written_and_read_back`
+- `chan::producers_on_both_workers_feed_the_root_task`
+- `chan::parked_receivers_on_both_workers_are_woken_by_the_root`
+- `chan::lin_items_cross_workers_and_come_back`
+- `chan::receivers_cancelled_on_both_workers_leave_the_queue`
+- `chan::every_item_reaches_one_receiver_on_eight_workers`
+- `chan::counters_add_atomically_across_workers`
+- `io::a_forwarded_submit_is_settled_by_its_host`
+- `io::a_shutdown_on_worker_1_is_done_by_its_host`
+- `io::a_forwarded_control_in_a_cancelled_scope_completes`
+- `io::a_stream_closed_on_worker_1_reaches_its_peer`
+- `io::a_stream_accepted_and_closed_on_worker_1_reaches_its_peer`
+- `io::a_stream_closed_by_its_busy_host_reaches_its_peer_on_worker_1`
+- `io::an_echo_between_two_workers_completes`
+- `io::an_accepted_stream_is_used_on_the_worker_of_its_first_task`
+- `io::a_stream_bound_on_worker_0_and_closed_on_worker_1_wakes_its_host`
+- `io::an_accepted_stream_closed_before_any_op_reaches_its_peer`
+- `io::an_accepted_stream_left_at_an_exit_is_closed` (`fatal::`)
+- `io::a_child_pipe_is_adopted_by_another_worker`
+- `io::a_wait_from_a_task_placed_on_worker_2_ends`
+- `io::a_cancelled_exec_wait_kills_the_child`
+- `signal::a_pending_signal_reaches_a_waiter_on_two_workers`
+- `signal::a_pending_signal_reaches_a_waiter_on_worker_1`
+- `signal::a_second_terminate_stops_a_run_on_two_workers` (`fatal::`)
+- `signal::an_interrupt_stops_a_run_on_two_workers` (`fatal::`)
+- `signal::the_memory_limit_wakes_a_worker_sleeping_on_a_long_deadline` (`fatal::`)
+- `pinned::children_of_a_pinned_task_stay_on_the_main_worker`
+- `pinned::par_in_a_pinned_task_is_placed_on_a_worker`
+- `pinned::compute_in_a_pinned_task_is_placed_on_a_worker`
+- `pinned::pinned_tasks_are_counted`
+- `pinned::spawn_off_main_from_a_pinned_task_runs_on_a_worker`
+- `pinned::closing_a_pinned_scope_waits_for_an_unpinned_child`
+- `pinned::cancelling_a_pinned_scope_reaches_an_unpinned_child`
+- `pinned::a_park_that_never_runs_pending_still_ends_main`
+- `pinned::an_interrupt_reaches_a_main_worker_in_a_custom_park` (`fatal::`)
+- `pinned::worker_panic::a_park_whose_drop_panics_ends_the_run`
+- `ffi::c_calls_on_two_workers`
+- `ffi::a_blocking_call_runs_on_the_driver_of_worker_one`
+- `ffi::a_blocking_call_reads_a_large_string_shared_with_another_worker`
+- `ffi_abandon::an_exit_during_a_blocking_call_keeps_its_code_on_worker_one` (`fatal::`)
+- `ffi_abandon::two_hung_workers_share_one_budget` (`fatal::`)
+- `ffi_abandon::an_interrupt_during_a_blocking_call_recovers_on_worker_one` (`fatal::`)
+- `ffi_abandon::a_large_array_lent_on_worker_one_keeps_its_page` (`fatal::`)
+- `workers::a_run_with_workers_starts_them_at_the_start`
+- `workers::the_workers_exist_before_the_first_fork`
+- `workers::an_interrupt_ends_a_run_with_idle_workers` (`fatal::`)
+- `workers::a_child_runs_on_another_worker`
+- `workers::stats_at_two_workers_equal_one_worker`
+- `workers::an_interrupt_stops_a_child_on_another_worker` (`fatal::`)
+- `workers::an_interrupt_reaches_worker_0_parked_in_join_wait` (`fatal::`)
+- `workers::an_interrupt_reaches_a_parked_worker_without_a_doorbell` (`fatal::`)
+- `workers::exit_abandons_a_child_on_another_worker` (`fatal::`)
+- `workers::a_job_is_placed_on_an_idle_worker`
+- `workers::exit_abandons_a_job_on_another_worker` (`fatal::`)
+- `workers::a_cancelled_job_on_another_worker_counts_one_cancel`
+- `workers::a_timer_task_and_a_child_on_other_workers_agree`
+- `workers::the_first_start_places_on_worker_1`
+- `workers::exit_in_a_task_on_another_worker` (`fatal::`)
+- `workers::a_timer_on_worker_1_advances_the_virtual_clock`
+- `workers::a_timer_on_worker_1_fires_on_the_real_clock`
+- `workers::handles_dropped_on_every_worker_are_freed_once`
+- `workers::the_fast_mode_runs_tasks_on_four_workers`
+- `workers::a_try_send_loop_takes_in_the_frees_of_its_receiver`
+- `workers::a_spawn_loop_takes_in_the_frees_of_its_tasks`
+- `workers::the_fast_mode_runs_the_data_parallel_functions_on_four_workers`
+- `workers::tasks_on_other_workers_run_while_main_blocks_in_an_extern`
+- `gui::a_program_without_a_gui_runs_as_under_the_default_park`
+- `gui::posts_from_other_tasks_wait_for_room_and_all_arrive`
+- `gui::quit_after_the_run_returned_interrupts_the_program` (`fatal::`)
+- `gui::progress_posts_from_off_main_work`

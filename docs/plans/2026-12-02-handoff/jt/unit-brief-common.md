@@ -1,0 +1,32 @@
+# Common rules for every unit of stage jit-tasks (read with your unit's brief)
+
+## Where and how
+
+- Repository `/home/arakaki/Projects/eml` (Linux, WSL2, x86_64, 24 cores). Work in the main working tree on branch `plan/jit-tasks`. No worktrees, no branch switch, no stash. You stage your work (`git add -A`) and DO NOT COMMIT: gates are re-run, a fresh reviewer and the Steward review the staged diff, and the Steward commits.
+- Before starting: `git status --short` shows only what your prompt says is already staged; `git stash list` is empty; `pgrep -x cargo; pgrep -x cargo-nextest; pgrep -x rustc` print nothing. One cargo, nextest, Miri, sanitizer, Verus, valgrind or bench process on the machine at a time; never two test binaries at once; kill a stuck test binary before anything else.
+- No direnv. Every cargo command runs through a wrapper (each `cd`s to the repository): `bash /home/arakaki/Projects/eml/.git/nc-keep/jt/dev.sh <command...>` (default devShell: cargo, nextest, clippy, insta, Verus, valgrind, awk), `.../jt/dev-miri.sh <command...>` (`.#miri`: Miri, the sanitizers), `.../jt/dev-cross.sh <command...>` (`.#cross`: cross-target clippy). The exact gate lines for this machine are in `/home/arakaki/Projects/eml/.git/nc-keep/jt/gates.md`; a pipeline, an environment variable or a `$(...)` that must be evaluated inside the shell goes in `<wrapper> bash -c '...'`.
+- Outside the wrappers there is no `awk`. In Bash use `command ls` (bare `ls` can hang), `git --no-pager diff --no-ext-diff`, GNU `sed -i`.
+- Run any eml program (`eml run`, `cargo run -p eml_cli -- run`, a probe) under `timeout 20`, one at a time, with small inputs. Do not use `ulimit -v` (a run reserves 1 GiB of address space per worker stack). A Bash call that exceeds its timeout is moved to the background, not killed: run long commands with `run_in_background` on purpose and wait for them; leave nothing running when you finish.
+- No `docs/` edit while a test run is going (tests read `docs/`).
+- macOS-only and Windows-only code cannot be run here. Windows and macOS code gets a clippy type check through the cross lines of `gates.md`; CI runs it after the push. Write such code with that in mind and say in your report which lines no local run covered.
+
+## Read first
+
+`CLAUDE.md` (and `crates/eml_rt/CLAUDE.md` if you touch `eml_rt`); the plan `docs/plans/2026-11-17-jit-tasks.md`: the header, "This machine", sections 1 to 6, your unit in 7.2, 7.3, the rows of 7.4 and 7.5 for your unit, section 8's rows for your unit's docs, 9.6, 9.7, section 10, and the parts of section 13 your brief names; the program direction `/home/arakaki/Projects/eml/.git/nc-keep/direction.md` (DIR-n, RA-n; the plan's JG-n carry them). The plan's line numbers are hints; code is addressed by item names and docs by section names.
+
+## How to work
+
+- Test-first: write the unit's tests, show them fail (the red step), then implement. For each new rule, try mutants and name the test that kills each (a kill that is only a hang is marked).
+- Implement only your unit. No edit outside the files your unit names (the plan's 5.4 and your brief); no test change beyond 7.4's rows for your unit (a test you add beyond the listed names is fine: name it). Never add a test-only hook, back door, `pub` item for a test, or a design contortion to make a test reachable. No test is re-run to pass.
+- A changed snapshot or `.snap.new` outside 7.4's list is a finding: stop and report.
+- Stop and report (staged or not, uncommitted) rather than guess, and stop at once on anything the plan's 9.6 (the Architect) or 9.7 (the user) lists. A soundness question (an `unsafe` boundary safe code can reach, a precondition safe code can break, aliasing, a lifetime across the fatal path or a thread) is never settled by you: stop and report it.
+- Every `unsafe` block has a `// SAFETY:` comment naming a contract clause or a trust row. Code comments are Japanese, say why and not what, cite `docs/` sections, and name no stage, unit or `docs/plans/` path. Docs state what is true now and name no stage, unit or date; a spec section is written in the unit that implements the rule.
+- Japanese (`docs/`, code comments): written under the `natural-japanese:natural-japanese` skill, with no PLaMo. Before writing any Japanese: invoke the skill with the Skill tool if you have it, else Read `/home/arakaki/.claude/plugins/cache/natural-japanese/natural-japanese/2.0.0/skills/natural-japanese/SKILL.md` in full and follow it. Draft each paragraph in English first (the plan's `EN:` texts are such drafts): the Japanese says what the draft says and no more. Plain style, the document's own vocabulary, identifiers and section names as they are, no space between Japanese and Latin characters or inline code (remove such spaces from any paragraph you edit). CLAUDE.md's rules win over the skill's examples. Then run the lint, an aid only: `bash /home/arakaki/Projects/eml/.git/nc-keep/jt/ja-lint.sh <file>` (for comments, a scratch file under `.git/nc-keep/jt/work/`).
+
+## Completion (every unit, after `git add -A`; G of the plan's 7.3.1)
+
+Run through the wrappers and report the actual result of each: `cargo build`; `cargo nextest run` of the crates you touched and every crate that depends on them (the full `cargo nextest run --no-fail-fast` if you changed `eml_sched`, `eml_rt`, `eml_extern`, `eml_lir` or `eml_core_ir`); `cargo clippy --all-targets -- -D warnings`; `cargo fmt --check`; `bash nix/crate-graph.sh --check`; `cargo nextest run -p eml_cli --test integration -E 'test(/^surface::/) | test(/^citations::/)'`; `git status --porcelain | grep '\.snap'` (only the snapshots 7.4 names for your unit); `cargo nextest run --profile timing -j 1` on the test binaries you added tests to; `bash /home/arakaki/Projects/eml/.git/nc-keep/sc/ja-space.sh` (explain every line it prints); your unit's own lines. Then `git --no-pager diff --no-ext-diff --cached --name-status | cat`.
+
+## Report
+
+Write it to the file your prompt names and return a short summary. Contents: anything for the Architect or the user first; the red step; every command with its result; the mutants per new rule and the test that kills each; every new `unsafe` block with its contract clause; every place you wanted something `eml_sched` does not give; that the Japanese was written under the skill (how loaded), the lint's result and the sentences with their English drafts; the files changed; lines no local run covered; deviations; open questions; that no background task or cargo process is left.

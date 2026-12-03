@@ -1,0 +1,10 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+    Finished `test` profile [optimized + debuginfo] target(s) in 2.28s
+────────────
+ Nextest run ID beffc64d-9884-4592-906b-36df4bbb47ba with nextest profile: timing
+    Starting 2 tests across 1 binary (244 tests skipped)
+        PASS [   0.006s] (1/2) eml_native::integration placement::heap_stores_have_three_sites
+        PASS [   0.016s] (2/2) eml_native::integration rc::the_inline_store_is_dominated_by_the_local_range_compare
+────────────
+     Summary [   0.023s] 2 tests run: 2 passed, 244 skipped

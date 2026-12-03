@@ -1,0 +1,9 @@
+base sb exit=0
+base tb exit=0
+A sb exit=1
+A tb exit=1
+B sb exit=1
+B tb exit=1
+Bsb sb exit=1
+Bsb tb exit=0
+restored

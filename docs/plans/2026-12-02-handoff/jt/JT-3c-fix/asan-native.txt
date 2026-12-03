@@ -1,0 +1,280 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+warning: unreachable expression
+   --> crates/eml_rows/src/rows.rs:163:9
+    |
+142 | / macro_rules! value_of {
+143 | |     (obj, $v:ident) => {
+144 | |         Ok(Value::Word($v))
+145 | |     };
+...   |
+163 | |         match $v {}
+    | |         ^^^^^^^^^^^ unreachable expression
+164 | |     };
+165 | | }
+    | |_- this warning originates in the macro `value_of` which comes from the expansion of the macro `extern_rows`
+...
+775 |                           let value = unsafe { $first::<M>(ctx $(, $arg)*) }?;
+    |                                                                             - any code following this expression is unreachable
+...
+787 |   extern_rows!(defs);
+    |   ------------------ in this macro invocation
+    |
+    = note: `#[warn(unreachable_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `eml_rows` (lib) generated 1 warning
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+   Compiling eml_test_support v0.1.0 (/home/arakaki/Projects/eml/crates/eml_test_support)
+    Finished `test` profile [optimized + debuginfo] target(s) in 8.32s
+     Running unittests src/lib.rs (target/asan/x86_64-unknown-linux-gnu/debug/build/eml_native/1df13f5cbb72cd9a/out/eml_native-1df13f5cbb72cd9a)
+
+running 5 tests
+test mem::tests::the_words_are_the_runtime_words ... ok
+test abi::tests::a_wide_signature_gets_an_image_local_word ... ok
+test trust::every_source_file_is_listed ... ok
+test trust::the_scanner_skips_comments_and_strings ... ok
+test trust::unsafe_stays_in_the_listed_files ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/main.rs (target/asan/x86_64-unknown-linux-gnu/debug/build/eml_native/dcb16752230a536f/out/integration-dcb16752230a536f)
+
+running 233 tests
+test abi::the_verifier_runs_only_with_debug_assertions ... ok
+test abi::a_full_region_is_an_error ... ok
+test apply::a_very_wide_over_application_stops_with_the_depth_error ... ignored, an apply of 600 arguments makes 600 helpers, which take longer than 1 s to compile
+test abi::a_second_round_reaches_the_first ... ok
+test abi::an_import_gives_its_address ... ok
+test abi::the_code_generator_features_run ... ok
+test abi::tail_calls_and_multiple_results_run ... ok
+test abi::mixed_int_and_float_arguments_reach_an_entry ... ok
+test abort::exit_in_the_entry_gives_its_code ... ok
+test abort::exit_drops_what_the_frame_owns ... ok
+test apply::an_apply_result_is_checked_for_an_abort ... ok
+test abort::exit_inside_an_over_application_releases_the_last_argument ... ok
+test abort::exit_unwinds_two_frames_holding_owned_values_and_a_token ... ok
+test apply::a_shared_closure_dups_its_captures ... ok
+test apply::raw_captures_keep_their_bits ... ok
+test c::a_handle_round_trip_runs_the_dtor_once ... ok
+test c::a_negative_size_t_panics ... ok
+test apply::a_static_function_value_takes_no_rc ... ok
+test c::a_null_handle_panics ... ok
+test c::a_linked_of_another_program_is_refused ... ok
+test c::a_pure_row_that_does_not_fit_panics ... ok
+test c::a_text_argument ... ok
+test calls::a_tail_call_to_a_callee_with_more_stack_arguments ... ok
+test calls::a_self_tail_call_runs_in_constant_stack ... ok
+test c::an_int32_argument_that_does_not_fit_panics ... ok
+test calls::a_function_with_calls_has_the_same_code_in_two_programs ... ok
+test c::an_int32_argument_that_fits ... ok
+test c::an_int32_result_is_sign_extended ... ok
+test apply::an_excess_application_applies_the_result ... ok
+test apply::an_abort_inside_an_excess_application_drops_the_rest ... ok
+test apply::a_partial_application_of_a_partial_application ... ok
+test calls::an_exit_in_a_callee_releases_a_value_held_twice ... ok
+test c::a_void_function_writes_through_a_lent_array ... ok
+test calls::an_exit_below_a_tail_call ... ok
+test calls::float_parameters_and_results ... ok
+test c::twelve_mixed_arguments ... ok
+test calls::an_exit_in_a_callee_that_borrows_an_argument ... ok
+test checked::a_leak ... ok
+test apply::a_tail_apply_runs_in_constant_stack ... ok
+test checked::a_clause_call_passes_its_audit ... ok
+test calls::a_direct_call_returns_its_result ... ok
+test calls::an_exit_in_a_callee_unwinds_the_caller ... ok
+test checked::a_run_after_a_leak_reports_its_own_leak ... ok
+test c::an_unboxed_array_argument ... ok
+test calls::an_exit_two_frames_down ... ok
+test apply::a_function_value_waits_for_at_most_65535_arguments - should panic ... ok
+test apply::a_lin_closure_stays_lin_through_a_partial_application ... ok
+test checked::the_counters_follow_the_statements ... ok
+test clif::a_call_and_its_unwind_check ... ok
+test clif::a_c_row ... ok
+test clif::a_faulting_row ... ok
+test clif::a_never_row ... ok
+test clif::a_landing_point ... ok
+test calls::many_values_come_back ... ok
+test clif::a_row_that_does_not_fault ... ok
+test checked::an_abort_through_a_marked_apply_of_a_refused_frame_releases_nothing ... ok
+test clif::an_apply_site ... ok
+test clif::an_effect_lookup ... ok
+test clif::a_tag_switch ... ok
+test clif::a_con ... ok
+test clif::a_yield_point_call ... ok
+test clif::an_over_application ... ok
+test checked::an_abort_through_a_refused_frame_releases_nothing ... ok
+test clif::a_release ... ok
+test checked::a_wide_clause_call_passes_its_audit ... ok
+test clif::an_arith_row ... ok
+test apply::a_closure_is_freed_on_its_last_use ... ok
+test clif::a_box_and_an_unbox ... ok
+test clif::a_struct_unbox ... ok
+test clif::the_raise_helper ... ok
+test clif::the_entry_safepoint ... ok
+test clif::checked::a_landing_point ... ok
+test clif::checked::a_tag_switch ... ok
+test clif::keep_bytes_are_read_only_and_not_loaded ... ok
+test clif::an_unpack ... ok
+test clif::inline_dup_and_decref ... ok
+test clif::checked::an_apply_site ... ok
+test clif::checked::the_raise_helper ... ok
+test clif::checked::a_wide_clause_call ... ok
+test clif::checked::inline_dup_and_decref ... ok
+test clif::checked::an_over_application ... ok
+test clif::checked::a_yield_point_call ... ok
+test clif::the_task_and_job_stubs ... ok
+test clif::checked::an_effect_lookup ... ok
+test data::a_constructor_carries_the_mark_of_its_variable ... ok
+test clif::a_closure_entry_and_a_pap_adapter ... ok
+test data::a_big_int_constant_and_a_float_box_constant ... ok
+test data::boxing_an_int_agrees_with_the_heap ... ok
+test clif::checked::a_release ... ok
+test clif::a_reused_con ... ok
+test data::a_function_with_constants_has_the_same_code_in_two_programs ... ok
+test effects::a_clause_with_a_float_operand ... ok
+test data::a_constructor_with_255_scanned_fields ... ok
+test effects::a_handler_is_installed_and_found ... ok
+test effects::a_mask_datum_holds_its_items_in_lir_order ... ok
+test effects::a_static_clause_closure_has_tag_0 ... ok
+test data::an_empty_mut_array_is_one_immortal_datum ... ok
+test data::a_string_switch_compares_in_order ... ok
+test data::equal_constants_share_a_symbol ... ok
+test effects::a_tail_clause_call ... ok
+test effects::a_clause_finds_its_evidence ... ok
+test data::con_and_unpack_round_trip_every_field_kind ... ok
+test effects::every_prim_entry_is_named_after_its_prim ... ok
+test data::box_and_unbox_int_float_enum ... ok
+test apply::a_partial_application_waits_for_the_rest ... ok
+test effects::a_never_clause_bound_to_a_float ... ok
+test effects::a_mask_skips_the_named_evidence ... ok
+test effects::root_set_then_root_get_round_trips ... ok
+test effects::a_tail_never_clause_in_a_float_function ... ok
+test effects::an_in_place_clause_returns_its_value ... ok
+test effects::an_under_clause_runs_with_its_handlers_evv ... ok
+test effects::a_tail_never_clause_in_a_function_returning_two_leaves ... ok
+test effects::a_handler_leaves_no_object_behind ... ok
+test effects::root_get_of_an_empty_root_ends_with_the_vm_error ... ok
+test effects::an_abort_through_a_handler_frame_releases_its_state ... ok
+test effects::root_set_of_a_set_root_ends_with_the_vm_error ... ok
+test effects::yielding_is_one_while_a_yield_is_in_flight ... ok
+test effects::yield_status_reads_as_the_runtime_does ... ok
+test evidence::a_program_that_ends_with_a_nonempty_evidence_list_is_an_error ... ok
+test evidence::a_program_that_ends_during_a_yield_is_an_error ... ok
+test machine::a_jump_passes_block_arguments ... ok
+test machine::a_function_without_calls_agrees_with_the_vm ... ok
+test evidence::a_dummy_passes_through_box_unbox_dup_and_decref ... ok
+test data::switch_on_enum_obj_and_tobj ... ok
+test machine::an_entry_with_two_results_is_refused ... ok
+test machine::a_lowered_function_without_calls_agrees_with_the_vm ... ok
+test effects::effect_numbers_come_from_the_machine_table ... ok
+test effects::a_multi_shot_continuation ... ok
+test effects::an_abort_through_a_never_clause_entry_across_a_never_clause_call ... ok
+test effects::an_abort_lands_and_the_clause_returns ... ok
+test machine::a_second_load_is_refused ... ok
+test evidence::a_renewed_evidence_has_its_own_state_and_the_current_evv_outside ... ok
+test machine::a_loaded_of_another_machine_is_refused ... ok
+test effects::an_abort_unwinds_three_frames_and_lands ... ok
+test evidence::retiring_a_shared_evidence_copies_it ... ok
+test machine::a_function_returns_its_argument ... ok
+test effects::a_resumable_yield_passes_three_frames ... ok
+test evidence::evv_mask_skips_the_innermost_evidence_of_an_effect ... ok
+test effects::a_masked_perform_skips_the_inner_handler ... ok
+test machine::symbols_cover_adapters_and_helpers ... ok
+test data::the_yielding_struct_program_releases_the_dummy ... ok
+test evidence::a_yield_reaches_the_status_of_its_target ... ok
+test evidence::evv_mask_keeps_the_innermost_evidence_and_skips_the_next ... ok
+test placement::code_cites_only_spec_and_implementation ... ok
+test placement::every_inline_access_has_its_audit ... ok
+test machine::symbols_cover_every_function ... ok
+test placement::flags_are_built_only_in_abi ... ok
+test machine::many_values_return_in_order ... ok
+test placement::enter_holds_no_reference_across_eml_enter ... ok
+test placement::eml_fatal_is_called_only_by_the_entry_macro_and_enter ... ok
+test placement::ctx_and_heap_are_not_named ... ok
+test placement::heap_stores_have_three_sites ... ok
+test placement::the_scanner_sees_only_code ... ok
+test placement::eml_enter_has_one_caller ... ok
+test placement::indirect_calls_are_only_in_apply_and_thunk ... ok
+test placement::entries_are_imported_only_in_abi ... ok
+test placement::memory_is_touched_only_in_mem_and_thunk ... ok
+test placement::checked_mode_is_named_only_where_the_mode_is_chosen ... ok
+test placement::jit_module_is_named_only_in_jit ... ok
+test raise::prelude_whose_panicked_returns_a_value_is_refused ... ok
+test raise::prelude_whose_panicked_takes_two_objects_is_refused ... ok
+test placement::frame_pointers_are_set_only_in_abi ... ok
+test placement::eml_native_has_no_edge_to_the_shared_runtime ... ok
+test raise::prelude_with_two_panic_operations_is_refused ... ok
+test placement::the_slow_count_entries_are_named_only_by_step_slow ... ok
+test placement::the_tail_convention_is_named_only_in_abi ... ok
+test placement::only_mem_names_eml_rt ... ok
+test placement::the_run_path_starts_no_thread ... ok
+test placement::the_exec_file_takes_no_reference_to_the_owner ... ok
+test placement::the_stack_limit_is_set_once ... ok
+test placement::ctx_offsets_are_defined_only_in_eml_rt ... ok
+test raise::an_overflow_without_prelude_panic_ends_with_the_vm_text ... ok
+test placement::no_thread_locals ... ok
+test placement::set_runtime_has_one_setter_and_one_clearing_site ... ok
+test machine::an_int_switch_takes_the_default ... ok
+test rc::a_last_decref_frees ... ok
+test evidence::an_inner_handle_returns_through_each_resumption_of_an_outer_multi_operation ... ok
+test reuse::a_big_int_box_counts_as_the_dummy ... ok
+test reuse::a_live_token_is_dropped_on_exit ... ok
+test rc::drop_releases_one_reference ... ok
+test c::the_lending_window_holds_only_lending_entries ... ok
+test raise::an_effectful_rows_panic_fault_is_caught_by_try_panic ... ok
+test rc::inline_dup_and_decref_agree_with_the_heap ... ok
+test evidence::a_mask_skips_outer_handlers_only ... ok
+test reuse::an_in_place_reuse_calls_no_entry ... ok
+test reuse::inline_token_moves_agree_with_the_heap ... ok
+test reuse::a_token_of_another_constructor_is_rewritten ... ok
+test reuse::a_shared_box_gives_an_empty_token ... ok
+test rc::the_inline_store_is_dominated_by_the_local_range_compare ... ok
+test reuse::a_token_is_reused_in_place ... ok
+test reuse::an_empty_token_allocates ... ok
+test reuse::release_of_a_shared_or_stuck_value_gives_an_empty_token ... ok
+test reuse::a_skipped_field_keeps_its_value ... ok
+test reuse::release_of_a_shared_value_dups_the_kept_fields ... ok
+test reuse::a_skipped_field_is_written_when_the_token_is_empty ... ok
+test reuse::drop_token_frees_the_box ... ok
+test reuse::a_unique_box_is_reused ... ok
+test rows::the_rows_are_partitioned ... ok
+test rows::println_of_a_shown_int ... ok
+test reuse::release_unboxed_releases ... ok
+test rows::float_show_and_float_mod ... ok
+test reuse::release_frees_a_last_reference_and_drops_children ... ok
+test reuse::another_constructor_rewrites_the_header ... ok
+test reuse::unbox_struct_reads_leaves ... ok
+test rows::string_rows_borrow_their_arguments ... ok
+test reuse::skipped_fields_keep_their_words ... ok
+test run::a_run_after_the_driver_is_spent_is_separate ... ok
+test unsupported::every_row_with_a_held_argument_is_rejected ... ok
+test run::an_injected_driver_at_two_workers_is_refused ... ok
+test unsupported::the_first_function_and_row_are_reported ... ok
+test unsupported::the_inline_table_is_the_vm_arithmetic_list_without_float_mod ... ok
+test raise::try_panic_catches_a_c_row_narrowing_panic ... ok
+test raise::try_panic_catches_inline_overflow ... ok
+test rows::the_same_function_has_the_same_code_in_two_programs ... ok
+test raise::try_panic_catches_the_panic_row ... ok
+test raise::no_handler_gives_the_vm_text ... ok
+test run::an_injected_driver_runs_one_merged_worker ... ok
+test unsupported::inline_and_called_rows_are_supported ... ok
+test raise::a_stop_is_never_caught ... ok
+test reuse::std_list_map_reuses_its_cells ... ok
+test raise::try_panic_catches_an_index_row ... ok
+test unsupported::blocking_c_is_rejected ... ok
+test raise::try_io_catches_a_failing_open ... ok
+test unsupported::async_row_is_rejected ... ok
+test unsupported::par_is_rejected ... ok
+test unsupported::forms_are_sorted_and_distinct ... ok
+test raise::try_io_sees_the_vm_kind_for_not_found_and_permission_denied ... ok
+test raise::cleanups_run_after_raise_returns ... ok
+test reuse::the_unwinding_ui_tests_reuse_boxes ... ok
+test apply::a_closure_with_255_captures ... ok
+test data::keep_patterns_up_to_64_fields_agree_with_the_vm ... ok
+test apply::a_wide_over_application_checks_the_stack ... ok
+test rows::every_inline_row_agrees_with_its_shared_function ... ok
+
+test result: ok. 232 passed; 0 failed; 1 ignored; 0 measured; 23 filtered out; finished in 4.06s
+
+exit=0

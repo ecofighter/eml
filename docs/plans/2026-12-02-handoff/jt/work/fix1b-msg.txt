@@ -1,0 +1,9 @@
+Fix the stated budgets and sizes against the present tables (JT-1b review)
+
+benchmarks.md stated the budgets of the rt.sh rows without saying
+that two of them are over on the present measure, and the sizing rule
+without saying that https-get takes 0.45 s, above its 400 ms ceiling.
+Say both where the rules are stated. No number, budget or size
+changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

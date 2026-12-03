@@ -1,0 +1,6 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+     Removed 5 files, 17.5MiB total
+    Checking eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+verification results:: 1276 verified, 0 errors
+    Finished `dev` profile [optimized + debuginfo] target(s) in 35.72s
+exit 0

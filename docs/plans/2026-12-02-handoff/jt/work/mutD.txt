@@ -1,0 +1,38 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+    Finished `test` profile [optimized + debuginfo] target(s) in 2.64s
+────────────
+ Nextest run ID 9827a8c0-d82c-431d-a29b-c8d5d8752431 with nextest profile: default
+    Starting 8 tests across 1 binary (80 tests skipped)
+        PASS [   0.003s] (1/8) eml_nrt run::end::fatal::no_stop_with_a_kept_driver_reads_no_heap
+        PASS [   0.003s] (2/8) eml_nrt run::end::a_stop_bit_stop_names_the_lowest_worker_in_code
+        PASS [   0.003s] (3/8) eml_nrt run::end::a_leak_in_a_peers_heap_is_reported
+        PASS [   0.003s] (4/8) eml_nrt run::end::a_halt_without_an_error_is_internal
+        PASS [   0.003s] (5/8) eml_nrt run::end::fatal::a_kept_driver_leaks_every_heap
+        PASS [   0.003s] (6/8) eml_nrt run::end::fatal::no_stop_with_a_panicked_worker_reads_no_heap
+        FAIL [   0.003s] (7/8) eml_nrt run::end::a_halt_on_a_stop_bit_names_the_lowest_worker_in_code
+  stdout ───
+
+    running 1 test
+    test run::end::a_halt_on_a_stop_bit_names_the_lowest_worker_in_code ... FAILED
+
+    failures:
+
+    failures:
+        run::end::a_halt_on_a_stop_bit_names_the_lowest_worker_in_code
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'run::end::a_halt_on_a_stop_bit_names_the_lowest_worker_in_code' (2016851) panicked at crates/eml_nrt/src/run.rs:719:9:
+    assertion `left == right` failed
+      left: Err(Fault { fault: Stopped(Terminated), function: "g", at: None })
+     right: Err(Fault { fault: Extern(Stopped(Terminated)), function: "f", at: None })
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.004s] (8/8) eml_nrt run::end::a_fault_row_writes_the_output_before_its_error
+────────────
+     Summary [   0.004s] 8 tests run: 7 passed, 1 failed, 80 skipped
+        FAIL [   0.003s] (7/8) eml_nrt run::end::a_halt_on_a_stop_bit_names_the_lowest_worker_in_code
+error: test run failed

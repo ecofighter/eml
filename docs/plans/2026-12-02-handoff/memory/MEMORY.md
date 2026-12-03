@@ -10,5 +10,8 @@
 - [VM will be removed](vm-will-be-removed.md) — native becomes the only engine (roadmap vm-retire); design for native, VM-only hooks are transitional
 - [Roadmap of 2026-11-28](roadmap-2026-11-28.md) — approved stage order to vm-retire, K1 freeze / K2 restate rules; run with orchestrated-execution + Fable
 - [Stage planning flow](stage-planning-flow.md) — each stage: orchestrated-planning with Fable re-exam (hard problems, health), then orchestrated-execution; full effort, thorough tests
-- [Fable Architect + Steward + Critic](fable-architect-steward.md) — Architect (direction.md, redesign), per-stage Steward (plan, reviews), fresh Critic (adversarial on both); protocol
+- [Fable Architect + Steward + Critic](fable-architect-steward.md) — ENDED 2026-12-04; Architect (direction.md, redesign), per-stage Steward (plan, reviews), fresh Critic (adversarial on both); protocol
 - [Fable limit fallback](fable-limit-fallback.md) — on the Fable limit: Opus does non-Fable units and gates; Fable-marked work waits
+- [Japanese via natural-japanese](japanese-via-natural-japanese.md) — on the Linux machine, natural-japanese skill instead of PLaMo
+- [Architect recommendations adopted](architect-recommendations-adopted.md) — ENDED 2026-12-04; jit-tasks: Architect deep-dives, its recommendations decide user-level items; main/force-push still asked
+- [Orchestrated-execution after the trio](orchestrated-execution-after-trio.md) — from 2026-12-04 no Fable trio; plain skill flow; jit-tasks handoff at .git/nc-keep/jt/handoff.md

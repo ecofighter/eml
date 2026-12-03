@@ -1,0 +1,11 @@
+Worked. Staged, not committed (title `Check macOS code from Linux`). Staged: M flake.nix (`"aarch64-apple-darwin"` added to the crossToolchain rust-std list; flake.lock unchanged), M docs/implementation/testing.md. architecture.md is unchanged: its sentence on `.#cross` names no targets, and no doc says macOS code is checked only on a Mac or only by CI.
+Both lines pass through dev-cross.sh (EXIT 0, no warnings, no exclusion beyond eml_tls, no SDK needed). The first entry downloaded rust-std-1.99.1-aarch64-apple-darwin.
+  1. cargo clippy --target aarch64-apple-darwin --workspace --exclude eml_tls --all-targets --no-default-features --features eml_cli/run,eml_test_support/run -- -D warnings
+  2. the same with --features eml_cli/run,eml_test_support/run,eml_cli/gui-native: kept. objc2, objc2-foundation, objc2-app-kit and eml_gui were checked.
+Checks: cargo build ok; nextest surface::|citations:: 8 passed; cargo fmt --check exit 0; the windows-msvc, x86_64-linux-gnu and aarch64-linux-gnu cross lines all EXIT 0. ja-lint: 0 findings, paragraph check: none. ja-space flags only the two comment lines that cite the heading 「OS ごとのテスト」, whose space is in the heading itself (the untouched Windows gui-native line has the same citation).
+JA (EN draft -> text):
+- "Code not built on the dev OS (the cfg(windows), cfg(unix), cfg(target_os = "macos") parts) ... plus rust-std of ...windows-msvc, ...linux-gnu x2, aarch64-apple-darwin" -> 開発機のOSで組まれないコード (`cfg(windows)`、`cfg(unix)`、`cfg(target_os = "macos")`の部分) は、… `aarch64-unknown-linux-gnu`、`aarch64-apple-darwin`の`rust-std`を足したものである。The spaces were removed from this whole paragraph.
+- "The two Linux targets and the macOS target use the same flags." -> Linuxの2つのtargetとmacOSのtargetも同じフラグである。
+- "Adding eml_cli/gui-native to the macOS clippy type-checks the AppKit backend too. No Apple SDK is needed." -> macOSのclippyに`eml_cli/gui-native`を足すと、AppKitのbackendも型を検査する。AppleのSDKは要らない。
+- Commands: the Windows line's comment now also names macOS (…、macOSはaarch64-apple-darwinで、フラグは同じ。OS ごとのテスト); its spaces were removed. A new gui-native line was added: # AppKitのbackendも含めたmacOSのtargetのclippy (AppleのSDKは要らない。OS ごとのテスト)
+No cargo or rustc process is left running.

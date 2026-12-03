@@ -1,0 +1,6 @@
+bench/run.sh: valgrindが見つからない。flakeのdevShell (nix develop) の中で動かす
+no-valgrind exit=1
+bench/native.sh: 命令の数をvalgrindで数えるので、Linuxでだけ動く
+darwin exit=1
+bench/scripts.sh: flakeのGNUのtimeが見つからない。flakeのdevShell (nix develop) の中で動かす
+no-gnu-time exit=1

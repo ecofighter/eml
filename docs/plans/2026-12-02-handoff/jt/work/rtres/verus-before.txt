@@ -1,0 +1,5 @@
+     Removed 1478 files, 681.9MiB total
+    Checking eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+verification results:: 1276 verified, 0 errors
+    Finished `dev` profile [optimized + debuginfo] target(s) in 37.22s
+exit 0

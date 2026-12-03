@@ -1,0 +1,27 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+    Finished `test` profile [optimized + debuginfo] target(s) in 0.04s
+────────────
+ Nextest run ID 35abc415-21ab-4de5-bb55-95993f579f6c with nextest profile: timing
+    Starting 20 tests across 1 binary (226 tests skipped)
+        PASS [   0.009s] ( 1/20) eml_native::integration placement::checked_mode_is_named_only_where_the_mode_is_chosen
+        PASS [   0.006s] ( 2/20) eml_native::integration placement::code_cites_only_spec_and_implementation
+        PASS [   0.011s] ( 3/20) eml_native::integration placement::ctx_and_heap_are_not_named
+        PASS [   0.010s] ( 4/20) eml_native::integration placement::ctx_offsets_are_defined_only_in_eml_rt
+        PASS [   0.006s] ( 5/20) eml_native::integration placement::eml_fatal_is_called_only_by_the_entry_macro_and_enter
+        PASS [   0.009s] ( 6/20) eml_native::integration placement::eml_native_has_no_edge_to_the_shared_runtime
+        PASS [   0.006s] ( 7/20) eml_native::integration placement::entries_are_imported_only_in_abi
+        PASS [   0.006s] ( 8/20) eml_native::integration placement::every_inline_access_has_its_audit
+        PASS [   0.006s] ( 9/20) eml_native::integration placement::flags_are_built_only_in_abi
+        PASS [   0.006s] (10/20) eml_native::integration placement::frame_pointers_are_set_only_in_abi
+        PASS [   0.006s] (11/20) eml_native::integration placement::heap_stores_have_three_sites
+        PASS [   0.006s] (12/20) eml_native::integration placement::indirect_calls_are_only_in_apply_and_thunk
+        PASS [   0.006s] (13/20) eml_native::integration placement::jit_module_is_named_only_in_jit
+        PASS [   0.006s] (14/20) eml_native::integration placement::memory_is_touched_only_in_mem_and_thunk
+        PASS [   0.009s] (15/20) eml_native::integration placement::no_thread_locals
+        PASS [   0.006s] (16/20) eml_native::integration placement::only_mem_names_eml_rt
+        PASS [   0.003s] (17/20) eml_native::integration placement::the_scanner_sees_only_code
+        PASS [   0.006s] (18/20) eml_native::integration placement::the_slow_count_entries_are_named_only_by_step_slow
+        PASS [   0.006s] (19/20) eml_native::integration placement::the_stack_limit_is_set_once
+        PASS [   0.006s] (20/20) eml_native::integration placement::the_tail_convention_is_named_only_in_abi
+────────────
+     Summary [   0.139s] 20 tests run: 20 passed, 226 skipped

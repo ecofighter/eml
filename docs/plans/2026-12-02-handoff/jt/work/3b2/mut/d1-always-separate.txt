@@ -1,0 +1,35 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+   Compiling eml_test_support v0.1.0 (/home/arakaki/Projects/eml/crates/eml_test_support)
+    Finished `test` profile [optimized + debuginfo] target(s) in 4.35s
+────────────
+ Nextest run ID c228c740-4fd7-4230-aa33-5c7190d7f93d with nextest profile: default
+    Starting 2 tests across 1 binary (251 tests skipped)
+        PASS [   0.004s] (1/2) eml_native::integration run::an_injected_driver_at_two_workers_is_refused
+        FAIL [   0.004s] (2/2) eml_native::integration run::an_injected_driver_runs_one_merged_worker
+  stdout ───
+
+    running 1 test
+    test run::an_injected_driver_runs_one_merged_worker ... FAILED
+
+    failures:
+
+    failures:
+        run::an_injected_driver_runs_one_merged_worker
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 252 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'run::an_injected_driver_runs_one_merged_worker' (1549992) panicked at crates/eml_native/tests/run.rs:71:5:
+    assertion `left == right` failed
+      left: ""
+     right: "1\n"
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+────────────
+     Summary [   0.005s] 2 tests run: 1 passed, 1 failed, 251 skipped
+        FAIL [   0.004s] (2/2) eml_native::integration run::an_injected_driver_runs_one_merged_worker
+error: test run failed

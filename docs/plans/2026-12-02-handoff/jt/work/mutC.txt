@@ -1,0 +1,90 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+    Finished `test` profile [optimized + debuginfo] target(s) in 4.02s
+────────────
+ Nextest run ID 2641e2bf-126d-4f75-aeb5-28b8bcb795df with nextest profile: default
+    Starting 13 tests across 2 binaries (111 tests skipped)
+        PASS [   0.003s] ( 1/13) eml_nrt::integration end::fatal::the_halting_workers_error_is_the_runs
+        PASS [   0.003s] ( 2/13) eml_nrt run::end::fatal::no_stop_with_a_kept_driver_reads_no_heap
+        PASS [   0.003s] ( 3/13) eml_nrt run::end::a_halt_without_an_error_is_internal
+        PASS [   0.004s] ( 4/13) eml_nrt run::end::a_leak_in_a_peers_heap_is_reported
+        PASS [   0.004s] ( 5/13) eml_nrt run::end::fatal::no_stop_with_a_panicked_worker_reads_no_heap
+        FAIL [   0.003s] ( 6/13) eml_nrt run::end::a_stop_bit_stop_names_the_lowest_worker_in_code
+  stdout ───
+
+    running 1 test
+    test run::end::a_stop_bit_stop_names_the_lowest_worker_in_code ... FAILED
+
+    failures:
+
+    failures:
+        run::end::a_stop_bit_stop_names_the_lowest_worker_in_code
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'run::end::a_stop_bit_stop_names_the_lowest_worker_in_code' (2016335) panicked at crates/eml_nrt/src/run.rs:684:9:
+    assertion `left == right` failed
+      left: Err(Fault { fault: Stopped(Interrupted), function: "g", at: None })
+     right: Err(Fault { fault: Stopped(Interrupted), function: "f", at: None })
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.003s] ( 7/13) eml_nrt::integration end::an_exit_ends_the_run_without_a_check
+        PASS [   0.004s] ( 8/13) eml_nrt::integration end::a_run_without_a_stop_checks_its_heaps
+        PASS [   0.005s] ( 9/13) eml_nrt run::end::a_fault_row_writes_the_output_before_its_error
+        PASS [   0.005s] (10/13) eml_nrt run::end::fatal::a_kept_driver_leaks_every_heap
+        FAIL [   0.005s] (11/13) eml_nrt run::end::a_halt_on_a_stop_bit_names_the_lowest_worker_in_code
+  stdout ───
+
+    running 1 test
+    test run::end::a_halt_on_a_stop_bit_names_the_lowest_worker_in_code ... FAILED
+
+    failures:
+
+    failures:
+        run::end::a_halt_on_a_stop_bit_names_the_lowest_worker_in_code
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'run::end::a_halt_on_a_stop_bit_names_the_lowest_worker_in_code' (2016353) panicked at crates/eml_nrt/src/run.rs:709:9:
+    assertion `left == right` failed
+      left: Err(Fault { fault: Stopped(Terminated), function: "g", at: None })
+     right: Err(Fault { fault: Extern(Stopped(Terminated)), function: "f", at: None })
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.005s] (12/13) eml_nrt::integration end::fatal::an_entry_panic_reads_nothing
+  stdout ───
+
+    running 1 test
+    test end::fatal::an_entry_panic_reads_nothing ... FAILED
+
+    failures:
+
+    failures:
+        end::fatal::an_entry_panic_reads_nothing
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 35 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread '<unnamed>' (2016354) panicked at crates/eml_nrt/tests/end.rs:153:17:
+    a test entry panics
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+    thread 'end::fatal::an_entry_panic_reads_nothing' (2016352) panicked at crates/eml_nrt/tests/end.rs:240:9:
+    assertion `left == right` failed
+      left: 1
+     right: 0
+
+        PASS [   0.005s] (13/13) eml_nrt::integration end::a_stop_of_the_scheduler_names_native_code
+────────────
+     Summary [   0.006s] 13 tests run: 10 passed, 3 failed, 111 skipped
+        FAIL [   0.003s] ( 6/13) eml_nrt run::end::a_stop_bit_stop_names_the_lowest_worker_in_code
+        FAIL [   0.005s] (11/13) eml_nrt run::end::a_halt_on_a_stop_bit_names_the_lowest_worker_in_code
+        FAIL [   0.005s] (12/13) eml_nrt::integration end::fatal::an_entry_panic_reads_nothing
+error: test run failed

@@ -1,0 +1,10 @@
+Check macOS code from Linux
+
+The cross devShell carried rust-std for the Windows target and the
+two Linux targets, so on a Linux development machine macOS-only code
+was first compiled by CI. Add aarch64-apple-darwin to it: clippy for
+that target now runs from Linux with the Windows line's flags, and
+with eml_cli/gui-native it also type-checks the AppKit backend (no
+Apple SDK is needed). testing.md lists the target and the two lines.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

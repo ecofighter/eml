@@ -1,0 +1,27 @@
+$ bench/rt-gate.sh 
+使い方: bench/rt-gate.sh [--allow '行 行…' --allow-bound 上限] [--displaced '行=命令 行=命令…'] BASE [組の数 (既定5)]。BASEはコミット、組の数は1以上の整数、命令は0以上の整数
+exit=2
+$ bench/rt-gate.sh --displaced
+使い方: bench/rt-gate.sh [--allow '行 行…' --allow-bound 上限] [--displaced '行=命令 行=命令…'] BASE [組の数 (既定5)]。BASEはコミット、組の数は1以上の整数、命令は0以上の整数
+exit=2
+$ bench/rt-gate.sh --displaced x HEAD
+使い方: bench/rt-gate.sh [--allow '行 行…' --allow-bound 上限] [--displaced '行=命令 行=命令…'] BASE [組の数 (既定5)]。BASEはコミット、組の数は1以上の整数、命令は0以上の整数
+exit=2
+$ bench/rt-gate.sh --displaced list=-5 HEAD
+使い方: bench/rt-gate.sh [--allow '行 行…' --allow-bound 上限] [--displaced '行=命令 行=命令…'] BASE [組の数 (既定5)]。BASEはコミット、組の数は1以上の整数、命令は0以上の整数
+exit=2
+$ bench/rt-gate.sh --bogus x HEAD
+使い方: bench/rt-gate.sh [--allow '行 行…' --allow-bound 上限] [--displaced '行=命令 行=命令…'] BASE [組の数 (既定5)]。BASEはコミット、組の数は1以上の整数、命令は0以上の整数
+exit=2
+$ bench/rt-gate.sh nosuchcommit
+使い方: bench/rt-gate.sh [--allow '行 行…' --allow-bound 上限] [--displaced '行=命令 行=命令…'] BASE [組の数 (既定5)]。BASEはコミット、組の数は1以上の整数、命令は0以上の整数
+exit=2
+$ bench/rt-gate.sh HEAD 0
+使い方: bench/rt-gate.sh [--allow '行 行…' --allow-bound 上限] [--displaced '行=命令 行=命令…'] BASE [組の数 (既定5)]。BASEはコミット、組の数は1以上の整数、命令は0以上の整数
+exit=2
+$ bench/rt-gate.sh HEAD 1 2
+使い方: bench/rt-gate.sh [--allow '行 行…' --allow-bound 上限] [--displaced '行=命令 行=命令…'] BASE [組の数 (既定5)]。BASEはコミット、組の数は1以上の整数、命令は0以上の整数
+exit=2
+$ bench/rt-gate.sh --displaced list=5 HEAD
+bench/rt-gate.sh: 作業ツリーに変更がある
+exit=1

@@ -1,0 +1,133 @@
+=== MUTANT P6-a-helper-in-mem-calls-store_rc-bare (crates/eml_native/src/mem.rs crates/eml_native/src/lower/rc.rs)
++    mem::store_rc_again(b, w, next);
++pub fn store_rc_again(b: &mut FunctionBuilder, obj: Value, rc: Value) {
++    store_rc(b, obj, rc);
++}
+        FAIL [   0.006s] (1/1) eml_native::integration placement::heap_stores_have_three_sites
+    thread 'placement::heap_stores_have_three_sites' (249504) panicked at crates/eml_native/tests/placement.rs:558:9:
+    assertion `left == right` failed: store_rc is named only by its definition and its one call (docs/implementation/architecture.md の「`eml_native` の内部」)
+     Summary [   0.007s] 1 test run: 0 passed, 1 failed, 245 skipped
+        FAIL [   0.006s] (1/1) eml_native::integration placement::heap_stores_have_three_sites
+error: test run failed
+=== MUTANT P7-store_field-imported-and-called-bare (crates/eml_native/src/lower/rc.rs)
++use crate::mem::store_field;
++    store_field(b, w, 0, 0, next);
+        FAIL [   0.006s] (1/1) eml_native::integration placement::heap_stores_have_three_sites
+    thread 'placement::heap_stores_have_three_sites' (250098) panicked at crates/eml_native/tests/placement.rs:558:9:
+    assertion `left == right` failed: store_field is named only by its definition and its one call (docs/implementation/architecture.md の「`eml_native` の内部」)
+     Summary [   0.007s] 1 test run: 0 passed, 1 failed, 245 skipped
+        FAIL [   0.006s] (1/1) eml_native::integration placement::heap_stores_have_three_sites
+error: test run failed
+=== MUTANT D6-the-span-widened (crates/eml_native/src/mem.rs)
+-        .icmp_imm_u(IntCC::UnsignedLessThan, biased, i64::from(span))
++        .icmp_imm_u(IntCC::UnsignedLessThan, biased, i64::from(u32::MAX))
+        FAIL [   0.006s] (1/1) eml_native::integration rc::the_inline_store_is_dominated_by_the_local_range_compare
+    thread 'rc::the_inline_store_is_dominated_by_the_local_range_compare' (250685) panicked at crates/eml_native/tests/rc.rs:502:13:
+     Summary [   0.007s] 1 test run: 0 passed, 1 failed, 245 skipped
+        FAIL [   0.006s] (1/1) eml_native::integration rc::the_inline_store_is_dominated_by_the_local_range_compare
+error: test run failed
+=== MUTANT D7-the-bias-zero (crates/eml_native/src/mem.rs)
+-    let biased = b.ins().iadd_imm_s(rc, -i64::from(bias));
++    let biased = b.ins().iadd_imm_s(rc, 0 * i64::from(bias));
+        FAIL [   0.006s] (1/1) eml_native::integration rc::the_inline_store_is_dominated_by_the_local_range_compare
+    thread 'rc::the_inline_store_is_dominated_by_the_local_range_compare' (251270) panicked at crates/eml_native/tests/rc.rs:502:13:
+     Summary [   0.007s] 1 test run: 0 passed, 1 failed, 245 skipped
+        FAIL [   0.006s] (1/1) eml_native::integration rc::the_inline_store_is_dominated_by_the_local_range_compare
+error: test run failed
+=== MUTANT D8-both-edges-to-the-store (crates/eml_native/src/lower/rc.rs)
+-    b.ins().brif(is_local, fast, &[], other, &[]);
++    b.ins().brif(is_local, fast, &[], fast, &[]);
+        FAIL [   0.006s] (1/1) eml_native::integration rc::the_inline_store_is_dominated_by_the_local_range_compare
+    thread 'rc::the_inline_store_is_dominated_by_the_local_range_compare' (251864) panicked at crates/eml_native/tests/rc.rs:502:13:
+     Summary [   0.007s] 1 test run: 0 passed, 1 failed, 245 skipped
+        FAIL [   0.006s] (1/1) eml_native::integration rc::the_inline_store_is_dominated_by_the_local_range_compare
+error: test run failed
+=== MUTANT D1-store-on-the-false-edge (crates/eml_native/src/lower/rc.rs)
+-    b.ins().brif(is_local, fast, &[], other, &[]);
++    b.ins().brif(is_local, other, &[], fast, &[]);
+        FAIL [   0.006s] (1/1) eml_native::integration rc::the_inline_store_is_dominated_by_the_local_range_compare
+    thread 'rc::the_inline_store_is_dominated_by_the_local_range_compare' (252449) panicked at crates/eml_native/tests/rc.rs:502:13:
+     Summary [   0.007s] 1 test run: 0 passed, 1 failed, 245 skipped
+        FAIL [   0.006s] (1/1) eml_native::integration rc::the_inline_store_is_dominated_by_the_local_range_compare
+error: test run failed
+=== MUTANT D2-store-reached-from-the-slow-branch (crates/eml_native/src/lower/rc.rs)
+-    b.ins().brif(rc, call, &[], done, &[]);
++    b.ins().brif(rc, call, &[], fast, &[]);
+        FAIL [   0.007s] (1/1) eml_native::integration rc::the_inline_store_is_dominated_by_the_local_range_compare
+    thread 'rc::the_inline_store_is_dominated_by_the_local_range_compare' (253034) panicked at crates/eml_native/tests/rc.rs:502:13:
+     Summary [   0.008s] 1 test run: 0 passed, 1 failed, 245 skipped
+        FAIL [   0.007s] (1/1) eml_native::integration rc::the_inline_store_is_dominated_by_the_local_range_compare
+error: test run failed
+=== MUTANT D3-signed-compare (crates/eml_native/src/mem.rs)
+-        .icmp_imm_u(IntCC::UnsignedLessThan, biased, i64::from(span))
++        .icmp_imm_u(IntCC::SignedLessThan, biased, i64::from(span))
+        FAIL [   0.006s] (1/1) eml_native::integration rc::the_inline_store_is_dominated_by_the_local_range_compare
+    thread 'rc::the_inline_store_is_dominated_by_the_local_range_compare' (253620) panicked at crates/eml_native/tests/rc.rs:502:13:
+     Summary [   0.007s] 1 test run: 0 passed, 1 failed, 245 skipped
+        FAIL [   0.006s] (1/1) eml_native::integration rc::the_inline_store_is_dominated_by_the_local_range_compare
+error: test run failed
+=== MUTANT D4-store-a-constant (crates/eml_native/src/lower/rc.rs)
+-    mem::store_rc(b, w, next);
++    let k = b.ins().iconst(cranelift_codegen::ir::types::I32, 1);
++    mem::store_rc(b, w, k);
+        FAIL [   0.006s] (1/1) eml_native::integration rc::the_inline_store_is_dominated_by_the_local_range_compare
+    thread 'rc::the_inline_store_is_dominated_by_the_local_range_compare' (254213) panicked at crates/eml_native/tests/rc.rs:502:13:
+     Summary [   0.007s] 1 test run: 0 passed, 1 failed, 245 skipped
+        FAIL [   0.006s] (1/1) eml_native::integration rc::the_inline_store_is_dominated_by_the_local_range_compare
+error: test run failed
+=== MUTANT D5-store-before-the-compare (crates/eml_native/src/lower/rc.rs)
++    let early = b.ins().iadd_imm_s(rc, delta);
++    mem::store_rc(b, w, early);
+        FAIL [   0.006s] (1/1) eml_native::integration rc::the_inline_store_is_dominated_by_the_local_range_compare
+    thread 'rc::the_inline_store_is_dominated_by_the_local_range_compare' (254798) panicked at crates/eml_native/tests/rc.rs:502:13:
+     Summary [   0.007s] 1 test run: 0 passed, 1 failed, 245 skipped
+        FAIL [   0.006s] (1/1) eml_native::integration rc::the_inline_store_is_dominated_by_the_local_range_compare
+error: test run failed
+=== MUTANT P1-a-fourth-field-store-site (crates/eml_native/src/lower/data.rs)
++            self.store(w, shape.scanned, position, value);
+        FAIL [   0.007s] (1/1) eml_native::integration placement::heap_stores_have_three_sites
+    thread 'placement::heap_stores_have_three_sites' (255388) panicked at crates/eml_native/tests/placement.rs:574:5:
+    assertion `left == right` failed: the field store is reached from two sites, in lower/data.rs (docs/implementation/architecture.md の「`eml_native` の内部」)
+     Summary [   0.008s] 1 test run: 0 passed, 1 failed, 245 skipped
+        FAIL [   0.007s] (1/1) eml_native::integration placement::heap_stores_have_three_sites
+error: test run failed
+=== MUTANT P2-a-new-store-helper-in-mem (crates/eml_native/src/mem.rs)
++pub fn store_meta(b: &mut FunctionBuilder, obj: Value, v: Value) {
++    b.ins().store(MemFlagsData::trusted(), v, obj, 0);
++}
+        FAIL [   0.006s] (1/1) eml_native::integration placement::heap_stores_have_three_sites
+    thread 'placement::heap_stores_have_three_sites' (255985) panicked at crates/eml_native/tests/placement.rs:512:5:
+    assertion `left == right` failed: store instructions are emitted in [("mem.rs", 3), ("thunk.rs", 1)] (docs/implementation/architecture.md の「`eml_native` の内部」)
+     Summary [   0.007s] 1 test run: 0 passed, 1 failed, 245 skipped
+        FAIL [   0.006s] (1/1) eml_native::integration placement::heap_stores_have_three_sites
+error: test run failed
+=== MUTANT P3-a-second-count-store-call (crates/eml_native/src/lower/rc.rs)
++    mem::store_rc(b, w, next);
+        FAIL [   0.006s] (1/1) eml_native::integration placement::heap_stores_have_three_sites
+    thread 'placement::heap_stores_have_three_sites' (256573) panicked at crates/eml_native/tests/placement.rs:540:5:
+    assertion `left == right` failed: the heap store helpers are called once each (docs/implementation/architecture.md の「`eml_native` の内部」)
+     Summary [   0.007s] 1 test run: 0 passed, 1 failed, 245 skipped
+        FAIL [   0.006s] (1/1) eml_native::integration placement::heap_stores_have_three_sites
+error: test run failed
+=== MUTANT P4-thunk-stores-outside-argv (crates/eml_native/src/thunk.rs)
+-        b.ins().store(flags, value, argv, 8 * i as i32);
++        b.ins().store(flags, value, entry, 8 * i as i32);
+        FAIL [   0.006s] (1/1) eml_native::integration placement::heap_stores_have_three_sites
+    thread 'placement::heap_stores_have_three_sites' (257159) panicked at crates/eml_native/tests/placement.rs:525:5:
+    assertion `left == right` failed: thunk.rs stores only into argv (docs/implementation/architecture.md の「`eml_native` の内部」)
+     Summary [   0.007s] 1 test run: 0 passed, 1 failed, 245 skipped
+        FAIL [   0.006s] (1/1) eml_native::integration placement::heap_stores_have_three_sites
+error: test run failed
+=== MUTANT P5-the-reuse-site-removed (crates/eml_native/src/lower/data.rs)
+-            if !skip {
+-                self.store(at, shape.scanned, position, value);
+-            }
++            let _ = (skip, at, position, value);
+        FAIL [   0.007s] (1/1) eml_native::integration placement::heap_stores_have_three_sites
+    thread 'placement::heap_stores_have_three_sites' (257756) panicked at crates/eml_native/tests/placement.rs:574:5:
+    assertion `left == right` failed: the field store is reached from two sites, in lower/data.rs (docs/implementation/architecture.md の「`eml_native` の内部」)
+     Summary [   0.008s] 1 test run: 0 passed, 1 failed, 245 skipped
+        FAIL [   0.007s] (1/1) eml_native::integration placement::heap_stores_have_three_sites
+error: test run failed
+=== src after all mutants:
+(end)

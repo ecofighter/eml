@@ -1,0 +1,50 @@
+Split the root entry at its wait
+
+The wrapper of a main whose row has Async called Std.Async.root, which
+starts the root task and waits for it inside one function. Split it
+at the wait: the start function root$main () = root_start (bottom
+main) returns the root's Task, and the entry entry$main t = <after>
+(root_result t) takes it. Program.root names the start function in
+Core IR and LIR (a `root <name>` line in both text forms). The engine
+calls the start function, owns the handle between the two calls, and
+passes it to the entry. The rows, std/, the extern table and the
+entries of REPL inputs do not change.
+
+- eml_core_ir: translate emits the pair; reach, the verifier's
+  entered set, to_lir and the text form carry root.
+- eml_lir: Program.root; the verifier rule holds when root is set: it
+  names a function of no parameter whose result is one obj, and the
+  entry has exactly one obj parameter, not borrowed.
+- eml_vm (K1-b, lib.rs only; one corrected comment in vm.rs): the run
+  entry starts the Task on the start function and, when it ended
+  without an error or exit, runs the entry on a new Task with the
+  handle in its parameter, inside the same run. RunStats and every
+  output are unchanged.
+- eml_vm (K1-d, a soundness gap that was there before): the VM ran an
+  entry that takes parameters with () in their slots, which an obj
+  parameter read as an object turns into undefined behaviour in fast
+  mode behind Trusted::new. Machine::run now refuses, in every build
+  and before any code of the program, an entry or start function that
+  does not take what the run passes, as native code refuses an entry
+  with parameters. Decided by a Fable advisor and the Architect.
+
+Tests: the split in translate; the root line's round trip in both
+text forms; three verifier tests; in machine.rs the two refusals, the
+exit of a start function, and the peak stack over the start function
+(fast and checked; their mutants run only harmless bodies). Expected
+values changed (kind 2, listed in the plan): the Core IR text of an
+Async main's entry (the test is renamed
+the_entry_of_an_async_main_takes_the_root_task) and
+tests/miri/blocking.lir.
+
+Docs: core-ir.md, lir.md (the rule, the text form, a promise on what
+an engine passes to the entry), stdlib.md, and in vm.md,
+architecture.md, testing.md and future/async.md the sentences the
+split made false. The plan takes the amendments S-25 to S-31.
+
+Gates on this machine: cargo nextest run 5603 passed, 45 skipped;
+clippy, fmt, crate graph, surface and citations; the timing run of
+eml_core_ir, eml_lir and eml_vm; Miri on the VM's miri:: tests in
+both borrow models; RunStats of 145 UI files compared with the base.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

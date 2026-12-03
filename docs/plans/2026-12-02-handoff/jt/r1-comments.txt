@@ -1,0 +1,3 @@
+Craneliftの命令のうち、メモリを読み書きするものの名前の頭。狭い幅の形 (`uload8`、`istore16`など)、アトミック、スタックの枠への読み書きを含む。`FunctionBuilder`のメモリの補助 (`emit_small_memset`、`call_memcpy`など) もメモリを読み書きするので、同じく数える
+
+`spill`の`stack_store`はスタックの枠に書くので、ここでは数えない。アトミックは`mem.rs`の中でもヒープに書けるので数える

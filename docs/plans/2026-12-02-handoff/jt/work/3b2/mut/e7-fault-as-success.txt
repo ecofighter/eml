@@ -1,0 +1,35 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+    Finished `test` profile [optimized + debuginfo] target(s) in 1.36s
+────────────
+ Nextest run ID b84bb5bd-cadc-45a2-af07-a4bb9999489f with nextest profile: default
+    Starting 5 tests across 1 binary (30 tests skipped)
+        PASS [   0.003s] (1/5) eml_nrt::integration end::fatal::the_halting_workers_error_is_the_runs
+        PASS [   0.003s] (2/5) eml_nrt::integration end::fatal::an_entry_panic_reads_nothing
+        PASS [   0.003s] (3/5) eml_nrt::integration end::an_exit_ends_the_run_without_a_check
+        FAIL [   0.003s] (4/5) eml_nrt::integration end::a_stop_of_the_scheduler_names_native_code
+  stdout ───
+
+    running 1 test
+    test end::a_stop_of_the_scheduler_names_native_code ... FAILED
+
+    failures:
+
+    failures:
+        end::a_stop_of_the_scheduler_names_native_code
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 34 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'end::a_stop_of_the_scheduler_names_native_code' (1548862) panicked at crates/eml_nrt/tests/end.rs:129:5:
+    assertion `left == right` failed
+      left: Ok(Finished { stats: RunStats { evidence_steps: 0, yields: 0, yield_frames: 0, unwound_frames: 0, string_bytes_copied: 0, rc_increments: 0, rc_decrements: 0, boxes: 0, unboxes: 0, allocations: 0, reuses: 0, peak_objects: 0, peak_stack: 0, tasks: 0, parks: 0, dropped_failures: 0, cancels: 0, timers: 0, shared_objects: 0, channel_ops: 0, channel_waits: 0, channels_swept: 0, completions: 0 }, exit: None, preemptions: 0, workers: 0, placed: 0, placed_tasks: 0, pinned_tasks: 0, placed_jobs: 0, holds_raised: 0, holds_lowered: 0, claims: 0, join_waits: 0, reorders: 0 })
+     right: Err(Fault { fault: Stopped(Interrupted), function: "<native code>", at: None })
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.003s] (5/5) eml_nrt::integration end::a_run_without_a_stop_checks_its_heaps
+────────────
+     Summary [   0.003s] 5 tests run: 4 passed, 1 failed, 30 skipped
+        FAIL [   0.003s] (4/5) eml_nrt::integration end::a_stop_of_the_scheduler_names_native_code
+error: test run failed

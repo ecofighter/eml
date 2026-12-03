@@ -1,0 +1,17 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+   Compiling aws-lc-sys v0.47.0
+   Compiling eml_steps v0.1.0 (/home/arakaki/Projects/eml/crates/eml_steps)
+   Compiling aws-lc-rs v1.19.0
+   Compiling rustls v0.23.46
+   Compiling rustls-webpki v0.103.16
+   Compiling rustls-platform-verifier v0.7.1
+   Compiling eml_tls v0.1.0 (/home/arakaki/Projects/eml/crates/eml_tls)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+   Compiling eml_test_support v0.1.0 (/home/arakaki/Projects/eml/crates/eml_test_support)
+    Finished `dev` profile [optimized + debuginfo] target(s) in 17.61s

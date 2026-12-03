@@ -1,0 +1,39 @@
+Measure instructions with valgrind on Linux
+
+The bench scripts counted instructions with macOS's /usr/bin/time -l
+(instructions retired). They now count valgrind's Ir (cachegrind
+without cache or branch simulation) on Linux, and the Linux x86_64
+development machine is the machine of record of benchmarks.md
+(00 section D D-23 restates D-21 (f); the user's decision).
+
+- flake.nix: valgrind and GNU time in the default devShell and .#base,
+  on Linux only.
+- bench/measure.sh (new, sourced): the count, the real time and the
+  peak resident size of a run without valgrind, the environment lines,
+  and the check that the OS is Linux and valgrind is there.
+- run.sh, rt.sh, native.sh, scripts.sh use it and lose the macOS leg.
+  Under valgrind a pass takes one count per row: three passes on one
+  tree gave the same count on all 44 rows of rt.sh, and at most
+  0.0062 % apart in native.sh's native column. Real time stays the
+  median of three runs without valgrind. native.sh stops when a
+  measurement fails. scripts.sh reads the https-get server's CPU time
+  from /proc.
+- bench/native-gate.sh (new): the native gate of D-21 (f) in
+  rt-gate.sh's shape: alternating pairs of BASE and HEAD, the median
+  per row of the native whole-process count, +0.5 %, fifteen rounds
+  for a row that is over; a row without a count fails the gate.
+- benchmarks.md: the measure, and all four tables measured again by
+  this commit's scripts on the code of its parent (7ec4d34: crates/
+  and std/ are unchanged here). Findings keep their numbers and name
+  their machine, measure and commit. Sentences elsewhere that cite a
+  table take its present number (roadmap.md, native.md, testing.md,
+  architecture.md, crates/eml_rt/CLAUDE.md).
+
+No file under crates/*/src or std/ changes. B for the bench gates of
+jit-tasks is this commit.
+
+Gates on this machine: cargo build, cargo nextest run (5593 passed,
+45 skipped), clippy, fmt, crate graph, surface and citations; one
+pass alone takes about 6 min for native.sh and 2 min for rt.sh.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

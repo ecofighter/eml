@@ -1,0 +1,255 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+   Compiling eml_test_support v0.1.0 (/home/arakaki/Projects/eml/crates/eml_test_support)
+    Finished `test` profile [optimized + debuginfo] target(s) in 6.21s
+────────────
+ Nextest run ID 04612b75-9c9e-4728-bebe-16f799e0a1fc with nextest profile: default
+    Starting 58 tests across 4 binaries (326 tests skipped)
+        PASS [   0.005s] ( 1/58) eml_native::integration placement::the_scanner_sees_only_code
+        FAIL [   0.008s] ( 2/58) eml_native::integration machine::fatal::an_interrupt_during_the_run_names_the_function_at_its_safepoint
+  stdout ───
+
+    running 1 test
+    test machine::fatal::an_interrupt_during_the_run_names_the_function_at_its_safepoint ... FAILED
+
+    failures:
+
+    failures:
+        machine::fatal::an_interrupt_during_the_run_names_the_function_at_its_safepoint
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'machine::fatal::an_interrupt_during_the_run_names_the_function_at_its_safepoint' (2012953) panicked at crates/eml_native/tests/machine.rs:470:9:
+    assertion `left == right` failed
+      left: Err("internal error: the calling thread's stack is too small for main-thread tasks in `<native code>`")
+     right: Err("interrupted in `f`")
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.009s] ( 3/58) eml_native::integration placement::code_cites_only_spec_and_implementation
+        PASS [   0.013s] ( 4/58) eml_native::integration placement::eml_fatal_is_called_only_by_the_entry_macro_and_enter
+        PASS [   0.013s] ( 5/58) eml_native::integration placement::only_mem_names_eml_rt
+        PASS [   0.013s] ( 6/58) eml_native::integration placement::heap_stores_have_three_sites
+        PASS [   0.014s] ( 7/58) eml_native::integration placement::frame_pointers_are_set_only_in_abi
+        PASS [   0.014s] ( 8/58) eml_native::integration placement::indirect_calls_are_only_in_apply_and_thunk
+        PASS [   0.014s] ( 9/58) eml_native::integration placement::flags_are_built_only_in_abi
+        PASS [   0.015s] (10/58) eml_native::integration placement::every_inline_access_has_its_audit
+        FAIL [   0.015s] (11/58) eml_native::integration placement::enter_holds_no_reference_across_eml_enter
+  stdout ───
+
+    running 1 test
+    test placement::enter_holds_no_reference_across_eml_enter ... FAILED
+
+    failures:
+
+    failures:
+        placement::enter_holds_no_reference_across_eml_enter
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 0.01s
+
+  stderr ───
+
+    thread 'placement::enter_holds_no_reference_across_eml_enter' (2012961) panicked at crates/eml_native/tests/placement.rs:723:5:
+    enter makes a reference before eml_enter: unsafe fn enter(this:*mut Self,item:Item)->Result<(),Halt>{let entrances=unsafe{*(*this).entrances};let door=match item{Item::Root(Root::Main)=>entrances.main,Item::Root(Root::Result)=>{let root=unsafe{(*worker_of(this)).root.take()};match(entrances.root_result,root){(Some(door),Some(root))=>{unsafe{entrances.argv.cast::<Word>().write(root)};door}_=>return stop(this,internal()),}}Item::Entry(_)|Item::Job(_)=>{return stop(this,internal());}};let Door{thunk,code}=door;let _seen=&entrances;let packed=unsafe{ (docs/implementation/architecture.md の「`eml_nrt`の内部」)
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.017s] (12/58) eml_native::integration placement::ctx_and_heap_are_not_named
+        PASS [   0.016s] (13/58) eml_native::integration placement::the_run_path_starts_no_thread
+        PASS [   0.016s] (14/58) eml_native::integration placement::entries_are_imported_only_in_abi
+        FAIL [   0.016s] (15/58) eml_native::integration placement::the_exec_file_takes_no_reference_to_the_owner
+  stdout ───
+
+    running 1 test
+    test placement::the_exec_file_takes_no_reference_to_the_owner ... FAILED
+
+    failures:
+
+    failures:
+        placement::the_exec_file_takes_no_reference_to_the_owner
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 0.01s
+
+  stderr ───
+
+    thread 'placement::the_exec_file_takes_no_reference_to_the_owner' (2012970) panicked at crates/eml_native/tests/placement.rs:705:5:
+    exec.rs takes a reference to the owner: ["=this;"] (docs/implementation/architecture.md の「`eml_nrt`の内部」)
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.008s] (16/58) eml_native::integration run::a_run_after_the_driver_is_spent_is_separate
+  stdout ───
+
+    running 1 test
+    test run::a_run_after_the_driver_is_spent_is_separate ... FAILED
+
+    failures:
+
+    failures:
+        run::a_run_after_the_driver_is_spent_is_separate
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'run::a_run_after_the_driver_is_spent_is_separate' (2012979) panicked at crates/eml_native/tests/run.rs:121:5:
+    assertion `left == right` failed
+      left: ("", [Err("internal error: the calling thread's stack is too small for main-thread tasks in `<native code>`"), Err("internal error: the calling thread's stack is too small for main-thread tasks in `<native code>`")])
+     right: ("1\n", [Err("internal error: the calling thread's stack is too small for main-thread tasks in `<native code>`"), Ok(None)])
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.017s] (17/58) eml_native::integration placement::memory_is_touched_only_in_mem_and_thunk
+        PASS [   0.017s] (18/58) eml_native::integration placement::the_slow_count_entries_are_named_only_by_step_slow
+        PASS [   0.019s] (19/58) eml_native::integration placement::ctx_offsets_are_defined_only_in_eml_rt
+        PASS [   0.004s] (20/58) eml_nrt run::end::a_fault_row_writes_the_output_before_its_error
+        FAIL [   0.005s] (21/58) eml_nrt run::end::a_halt_on_a_stop_bit_names_the_lowest_worker_in_code
+  stdout ───
+
+    running 1 test
+    test run::end::a_halt_on_a_stop_bit_names_the_lowest_worker_in_code ... FAILED
+
+    failures:
+
+    failures:
+        run::end::a_halt_on_a_stop_bit_names_the_lowest_worker_in_code
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'run::end::a_halt_on_a_stop_bit_names_the_lowest_worker_in_code' (2012998) panicked at crates/eml_nrt/src/run.rs:703:9:
+    assertion `left == right` failed
+      left: Err(Fault { fault: Stopped(Terminated), function: "g", at: None })
+     right: Err(Fault { fault: Extern(Stopped(Terminated)), function: "f", at: None })
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.007s] (22/58) eml_native::integration run::an_injected_driver_at_two_workers_is_refused
+        PASS [   0.004s] (23/58) eml_nrt run::end::a_halt_without_an_error_is_internal
+        PASS [   0.019s] (24/58) eml_native::integration placement::jit_module_is_named_only_in_jit
+        PASS [   0.019s] (25/58) eml_native::integration placement::checked_mode_is_named_only_where_the_mode_is_chosen
+        PASS [   0.019s] (26/58) eml_native::integration placement::eml_enter_has_one_caller
+        FAIL [   0.005s] (27/58) eml_nrt run::end::a_stop_bit_stop_names_the_lowest_worker_in_code
+  stdout ───
+
+    running 1 test
+    test run::end::a_stop_bit_stop_names_the_lowest_worker_in_code ... FAILED
+
+    failures:
+
+    failures:
+        run::end::a_stop_bit_stop_names_the_lowest_worker_in_code
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'run::end::a_stop_bit_stop_names_the_lowest_worker_in_code' (2013003) panicked at crates/eml_nrt/src/run.rs:678:9:
+    assertion `left == right` failed
+      left: Err(Fault { fault: Stopped(Interrupted), function: "<native code>", at: None })
+     right: Err(Fault { fault: Stopped(Interrupted), function: "f", at: None })
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.005s] (28/58) eml_nrt run::end::fatal::a_kept_driver_leaks_every_heap
+        PASS [   0.006s] (29/58) eml_nrt run::end::a_leak_in_a_peers_heap_is_reported
+        FAIL [   0.004s] (30/58) eml_nrt run::end::fatal::no_stop_with_a_panicked_worker_reads_no_heap
+  stdout ───
+
+    running 1 test
+    test run::end::fatal::no_stop_with_a_panicked_worker_reads_no_heap ... FAILED
+
+    failures:
+
+    failures:
+        run::end::fatal::no_stop_with_a_panicked_worker_reads_no_heap
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'run::end::fatal::no_stop_with_a_panicked_worker_reads_no_heap' (2013013) panicked at crates/eml_nrt/src/run.rs:852:13:
+    assertion `left == right` failed
+      left: Err(Leak([("Foreign", 1)]))
+     right: Err(Fault { fault: Internal("a run ended with no stop but not every worker ended cleanly"), function: "<native code>", at: None })
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.012s] (31/58) eml_native::integration placement::the_tail_convention_is_named_only_in_abi
+        PASS [   0.004s] (32/58) eml_nrt::integration end::fatal::the_halting_workers_error_is_the_runs
+        PASS [   0.005s] (33/58) eml_nrt::integration end::a_stop_of_the_scheduler_names_native_code
+        FAIL [   0.006s] (34/58) eml_nrt run::end::fatal::no_stop_with_a_kept_driver_reads_no_heap
+  stdout ───
+
+    running 1 test
+    test run::end::fatal::no_stop_with_a_kept_driver_reads_no_heap ... FAILED
+
+    failures:
+
+    failures:
+        run::end::fatal::no_stop_with_a_kept_driver_reads_no_heap
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'run::end::fatal::no_stop_with_a_kept_driver_reads_no_heap' (2013024) panicked at crates/eml_nrt/src/run.rs:838:13:
+    assertion `left == right` failed
+      left: Err(Leak([("Foreign", 2)]))
+     right: Err(Fault { fault: Internal("a run ended with no stop but not every worker ended cleanly"), function: "<native code>", at: None })
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.005s] (35/58) eml_nrt::integration end::fatal::an_entry_panic_reads_nothing
+        PASS [   0.005s] (36/58) eml_nrt::integration end::an_exit_ends_the_run_without_a_check
+        PASS [   0.018s] (37/58) eml_native::integration placement::the_stack_limit_is_set_once
+        PASS [   0.022s] (38/58) eml_native::integration placement::set_runtime_has_one_setter_and_one_clearing_site
+        PASS [   0.004s] (39/58) eml_nrt::integration run::a_checked_run_reports_a_leak
+        PASS [   0.023s] (40/58) eml_native::integration placement::eml_native_has_no_edge_to_the_shared_runtime
+        PASS [   0.006s] (41/58) eml_nrt::integration run::a_checked_run_returns_the_counters
+        FAIL [   0.011s] (42/58) eml_native::integration run::an_injected_driver_runs_one_merged_worker
+  stdout ───
+
+    running 1 test
+    test run::an_injected_driver_runs_one_merged_worker ... FAILED
+
+    failures:
+
+    failures:
+        run::an_injected_driver_runs_one_merged_worker
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 0.01s
+
+  stderr ───
+
+    thread 'run::an_injected_driver_runs_one_merged_worker' (2012993) panicked at crates/eml_native/tests/run.rs:106:5:
+    assertion `left == right` failed
+      left: ("", Err(Fault { fault: Internal("the calling thread's stack is too small for main-thread tasks"), function: "<native code>", at: None }))
+     right: ("1\n", Ok(None))
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.005s] (43/58) eml_nrt::integration run::a_parked_panic_left_at_the_end_is_reported
+        PASS [   0.005s] (44/58) eml_nrt::integration run::fatal::a_code_address_finds_its_function
+        PASS [   0.005s] (45/58) eml_nrt::integration run::a_merged_run_takes_its_limit_from_the_calling_thread
+        PASS [   0.004s] (46/58) eml_nrt::integration run::fatal::an_entry_panic_is_an_internal_error
+        PASS [   0.005s] (47/58) eml_nrt::integration run::an_abort_without_exit_is_an_internal_error
+        PASS [   0.025s] (48/58) eml_native::integration placement::no_thread_locals
+        PASS [   0.006s] (49/58) eml_nrt::integration run::data_slots_hold_immortal_objects
+        PASS [   0.005s] (50/58) eml_nrt::integration run::a_fast_run_counts_nothing
+        PASS [   0.004s] (51/58) eml_nrt::integration run::returns_and_finishes
+        PASS [   0.005s] (52/58) eml_nrt::integration run::fatal::a_heap_error_comes_back_as_its_fault
+        PASS [   0.009s] (53/58) eml_nrt::integration end::a_run_without_a_stop_checks_its_heaps
+        PASS [   0.004s] (54/58) eml_nrt::integration run::the_census_reports_a_counted_object
+        PASS [   0.004s] (55/58) eml_nrt::integration run::the_stack_limit_is_three_mebibytes_above_the_base
+        PASS [   0.005s] (56/58) eml_nrt::integration run::fatal::a_recorded_error_comes_back
+        PASS [   0.004s] (57/58) eml_nrt::integration services::fatal::an_interrupt_in_a_separate_run_names_the_function
+        PASS [   0.012s] (58/58) eml_nrt::integration run::the_worker_stack_is_reserved
+────────────
+     Summary [   0.036s] 58 tests run: 49 passed, 9 failed, 326 skipped
+        FAIL [   0.008s] ( 2/58) eml_native::integration machine::fatal::an_interrupt_during_the_run_names_the_function_at_its_safepoint
+        FAIL [   0.015s] (11/58) eml_native::integration placement::enter_holds_no_reference_across_eml_enter
+        FAIL [   0.016s] (15/58) eml_native::integration placement::the_exec_file_takes_no_reference_to_the_owner
+        FAIL [   0.008s] (16/58) eml_native::integration run::a_run_after_the_driver_is_spent_is_separate
+        FAIL [   0.005s] (21/58) eml_nrt run::end::a_halt_on_a_stop_bit_names_the_lowest_worker_in_code
+        FAIL [   0.005s] (27/58) eml_nrt run::end::a_stop_bit_stop_names_the_lowest_worker_in_code
+        FAIL [   0.004s] (30/58) eml_nrt run::end::fatal::no_stop_with_a_panicked_worker_reads_no_heap
+        FAIL [   0.006s] (34/58) eml_nrt run::end::fatal::no_stop_with_a_kept_driver_reads_no_heap
+        FAIL [   0.011s] (42/58) eml_native::integration run::an_injected_driver_runs_one_merged_worker
+error: test run failed

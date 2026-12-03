@@ -1,0 +1,3 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+     Summary [   0.316s] 118 tests run: 118 passed, 0 skipped
+     Summary [   4.161s] 252 tests run: 252 passed, 1 skipped

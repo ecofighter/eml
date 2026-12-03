@@ -1,0 +1,48 @@
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 門 |
+|---|---:|---:|---|
+| `empty` | +0.000 | +0 | 見ない |
+| `list` | +0.000 | +0 | ok |
+| `box-list` | +0.000 | +0 | ok |
+| `dup` | +0.000 | +0 | ok |
+| `free` | +0.000 | +0 | ok |
+| `map` | +0.000 | +0 | ok |
+| `map-reuse` | +0.000 | +0 | ok |
+| `append` | +0.000 | +0 | ok |
+| `perform` | +0.000 | +0 | ok |
+| `perform-deep` | +0.000 | +0 | ok |
+| `handle` | +0.000 | +0 | ok |
+| `yield` | +0.000 | +0 | ok |
+| `mask` | +0.000 | +0 | ok |
+| `poll` | +0.000 | +0 | ok |
+| `string-eq` | +0.000 | +0 | ok |
+| `string-eq-early` | +0.000 | +0 | ok |
+| `compare` | +0.000 | +0 | ok |
+| `concat-copy` | +0.000 | +0 | ok |
+| `show-int` | +0.000 | +0 | ok |
+| `show-int-long` | +0.000 | +0 | ok |
+| `show-string` | +0.000 | +0 | ok |
+| `show-string-dense` | +0.000 | +0 | ok |
+| `println-block` | +0.000 | +0 | 見ない |
+| `println-line` | +0.000 | +0 | 見ない |
+| `read-all` | +0.000 | +0 | 見ない |
+| `read-all-unsized` | +0.000 | +0 | 見ない |
+| `find-byte-1mib` | +0.000 | +0 | ok |
+| `find-byte-1mib-position` | +0.000 | +0 | ok |
+| `find-bytes-1mib` | +0.000 | +0 | ok |
+| `find-bytes-1mib-windows` | +0.000 | +0 | ok |
+| `find-byte` | +0.000 | +0 | ok |
+| `find-byte-swar` | +0.000 | +0 | ok |
+| `find-sub` | +0.000 | +0 | ok |
+| `find-sub-contains` | +0.000 | +0 | ok |
+| `slice-short` | +0.000 | +0 | ok |
+| `slice-short-box` | +0.000 | +0 | ok |
+| `read-all-bytes` | +0.000 | +0 | 見ない |
+| `read-all-bytes-std` | +0.000 | +0 | 見ない |
+| `read-line-bytes-64mib` | +0.000 | +0 | 見ない |
+| `read-line-bytes-64mib-std` | +0.000 | +0 | 見ない |
+| `stdout-write-line-10m` | +0.000 | +0 | 見ない |
+| `enter` | +0.000 | +0 | 見ない |
+| `entry-plain` | +0.000 | +0 | 見ない |
+| `entry-shim` | +0.000 | +0 | 見ない |
+
+門の行の差の和: +0 命令

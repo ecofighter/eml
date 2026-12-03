@@ -1,0 +1,35 @@
+Start jit-tasks
+
+Replace the design-level plan of jit-tasks with the executable plan
+(revision 2 with the amendments for the second machine): 22 units and
+JT-1b, checkpoints after JT-8, JT-15 and JT-17, section 9 with the
+Steward driving the execution, and the tables later units read as
+section 13 (the classification of the 322 VM tests, the matrix of the
+183 refused UI files, the 101 task rows by unit, the frozen items of
+eml_sched with their consumers, the K1-b files, the open points).
+
+00 section D gains D-23: the restatements Y-1 to Y-17 of 01 and of
+the design-level plan, the user's decisions of section 11, and D-21
+(f) restated for valgrind's instruction count on Linux. The ledger
+names this plan's units, and the plans of jit-repl, vm-retire and
+native-prof take the edits of section 12. The roadmap's jit-tasks
+item says five differences from the VM, as the plan's Y-14 does.
+
+Two pins of what holds today, with no change under src/:
+placement::heap_stores_have_three_sites (generated code stores to the
+heap at three sites; store_rc and store_field have one caller each;
+no atomic store; Cranelift's memory helpers stay in mem.rs and the
+thunk) and rc::the_inline_store_is_dominated_by_the_local_range_compare
+(fast and checked lowering). Seventeen mutants fail them.
+
+Open for the Architect (section 13.10): the vm.md sentences the root
+split makes false, and the ten park rows every program that loads
+Std.Async holds, which keep task programs from running natively
+before JT-13 in the plan's order.
+
+Gates on this machine (Linux x86_64): cargo nextest run 5593 passed,
+45 skipped; the whole-workspace timing run at -j 1 without a failure;
+clippy, fmt, crate graph, surface and citations; Miri on eml_nrt's lib
+in both borrow models.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

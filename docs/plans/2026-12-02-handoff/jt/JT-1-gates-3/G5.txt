@@ -1,0 +1,18 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+   Compiling eml_test_support v0.1.0 (/home/arakaki/Projects/eml/crates/eml_test_support)
+    Finished `test` profile [optimized + debuginfo] target(s) in 3.75s
+────────────
+ Nextest run ID 44824b56-5c69-414e-a07b-7ddc8c43d2b7 with nextest profile: default
+    Starting 8 tests across 1 binary (263 tests skipped)
+        PASS [   0.003s] (1/8) eml_cli::integration citations::unclosed_code_is_an_error
+        PASS [   0.004s] (2/8) eml_cli::integration surface::the_scanner_sees_only_code
+        PASS [   0.021s] (3/8) eml_cli::integration citations::every_linked_document_exists
+        PASS [   0.122s] (4/8) eml_cli::integration citations::no_citation_points_into_reports
+        PASS [   0.127s] (5/8) eml_cli::integration citations::every_cited_heading_exists
+        PASS [   0.163s] (6/8) eml_cli::integration surface::a_public_field_that_names_runtime_memory_is_listed
+        PASS [   0.169s] (7/8) eml_cli::integration surface::a_safe_function_that_names_runtime_memory_is_listed
+        PASS [   0.176s] (8/8) eml_cli::integration surface::an_unsafe_function_states_its_promise
+────────────
+     Summary [   0.177s] 8 tests run: 8 passed, 263 skipped

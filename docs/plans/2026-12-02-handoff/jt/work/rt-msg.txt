@@ -1,0 +1,20 @@
+Reserve a page's block list before filling it
+
+Heap's drop asks Pages::blocks_in for one page's blocks at a time,
+and blocks_in filled a list that started empty, growing it push by
+push: about ten growths a page, each of which may copy the list. On
+the calling thread of a run, where native code now drops its heaps
+as the VM does, that cost about a million instructions at the end of
+an allocation-heavy program (the native bench gate found it).
+
+blocks_in now reserves the page's block count once before the loop.
+Its requires and ensures are unchanged, the reservation's arithmetic
+is proved from facts already in scope, and Vec::reserve's
+specification is vstd's: no trust item is added.
+
+Gate of eml_rt on this machine: cargo verus verify after a clean
+(1276 verified, 0 errors, before and after); verusfmt; cargo nextest
+run 5604 passed, 45 skipped; clippy, fmt, crate graph; Miri on
+trusted:: in both borrow models (186 passed).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

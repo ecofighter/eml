@@ -1,0 +1,18 @@
+Let a HostRef flush its host
+
+The only flush reachable from outside eml_rt was Ctx::flush, so a
+run whose every Ctx is leaked (a driver kept operations, or every
+worker's entry panicked) could not write the output its host had
+buffered.
+
+HostRef::flush is verified code over host_flush, the trusted function
+of T11, as Ctx::flush is; Ctx::flush now calls it. No trust item is
+added and no specification changes. A trusted test flushes the memory
+host through a HostRef, without a Ctx.
+
+Gate of eml_rt on this machine: cargo verus verify after a clean
+(1276 verified before, 1277 after, 0 errors); verusfmt; cargo nextest
+run 5606 passed, 45 skipped; clippy, fmt, crate graph, surface and
+citations; Miri on trusted:: in both borrow models (188 passed).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

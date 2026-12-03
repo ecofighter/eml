@@ -1,0 +1,62 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+    Finished `test` profile [optimized + debuginfo] target(s) in 0.04s
+────────────
+ Nextest run ID f0837d37-4599-400f-9467-456df493b5b3 with nextest profile: default
+    Starting 55 tests across 1 binary (216 tests skipped)
+        PASS [   0.005s] ( 1/55) eml_cli::integration ui::a_signal_mark_in_a_module_file_panics
+        PASS [   0.005s] ( 2/55) eml_cli::integration ui::a_malformed_signal_mark_panics
+        PASS [   0.005s] ( 3/55) eml_cli::integration ui::a_clock_mark_with_signals_fails
+        PASS [   0.006s] ( 4/55) eml_cli::integration ui::a_file_right_under_the_top_directory_fails
+        PASS [   0.005s] ( 5/55) eml_cli::integration ui::a_clock_mark_in_a_transcript_fails
+        PASS [   0.005s] ( 6/55) eml_cli::integration ui::a_native_mark_outside_a_run_entry_panics
+        PASS [   0.005s] ( 7/55) eml_cli::integration ui::a_seeded_mismatch_names_the_seed
+        PASS [   0.006s] ( 8/55) eml_cli::integration ui::a_max_bytes_mark_in_a_transcript_panics
+        PASS [   0.005s] ( 9/55) eml_cli::integration ui::a_signal_mark_in_a_transcript_panics
+        PASS [   0.006s] (10/55) eml_cli::integration ui::a_clock_mark_outside_async_fails
+        PASS [   0.007s] (11/55) eml_cli::integration ui::a_gui_mark_is_parsed
+        PASS [   0.007s] (12/55) eml_cli::integration ui::a_malformed_gui_mark_is_an_error
+        PASS [   0.007s] (13/55) eml_cli::integration ui::a_native_mark_is_read
+        PASS [   0.006s] (14/55) eml_cli::integration ui::a_gui_mark_in_a_transcript_panics
+        PASS [   0.007s] (15/55) eml_cli::integration ui::a_module_without_main_fails
+        PASS [   0.007s] (16/55) eml_cli::integration ui::a_real_clock_file_has_no_seed_or_workers_runs
+        PASS [   0.007s] (17/55) eml_cli::integration ui::a_malformed_max_bytes_mark_panics
+        PASS [   0.007s] (18/55) eml_cli::integration ui::a_malformed_max_depth_mark_panics
+        PASS [   0.008s] (19/55) eml_cli::integration ui::a_max_depth_mark_in_a_transcript_panics
+        PASS [   0.008s] (20/55) eml_cli::integration ui::a_native_stats_mark_is_read
+        PASS [   0.009s] (21/55) eml_cli::integration ui::a_repeated_max_depth_or_max_bytes_mark_panics
+        PASS [   0.010s] (22/55) eml_cli::integration ui::a_filter_that_matches_nothing_fails
+        PASS [   0.005s] (23/55) eml_cli::integration ui::a_workers_mark_in_a_transcript_fails
+        PASS [   0.006s] (24/55) eml_cli::integration ui::a_single_file_test_may_use_the_standard_library
+        PASS [   0.005s] (25/55) eml_cli::integration ui::a_stats_difference_between_the_engines_fails
+        PASS [   0.005s] (26/55) eml_cli::integration ui::a_workers_mark_in_another_run_fail_category_fails_before_running
+        PASS [   0.006s] (27/55) eml_cli::integration ui::a_single_file_test_that_imports_a_module_fails
+        PASS [   0.006s] (28/55) eml_cli::integration ui::a_workers_mark_outside_par_and_async_fails
+        PASS [   0.007s] (29/55) eml_cli::integration ui::a_windows_mark_and_signal_marks_can_share_the_leading_lines
+        PASS [   0.012s] (30/55) eml_cli::integration ui::a_par_file_that_is_never_preempted_fails
+        PASS [   0.019s] (31/55) eml_cli::integration ui::a_real_clock_file_does_not_wait_on_time
+        PASS [   0.016s] (32/55) eml_cli::integration ui::an_async_file_that_places_no_task_fails
+        PASS [   0.126s] (33/55) eml_cli::integration ui::check_fail
+        PASS [   0.004s] (34/55) eml_cli::integration ui::native_stats_are_compared_without_peak_stack
+        PASS [   0.004s] (35/55) eml_cli::integration ui::gui_files_have_no_seed_or_workers_runs
+        PASS [   0.004s] (36/55) eml_cli::integration ui::main_right_under_a_category_fails
+        PASS [   0.004s] (37/55) eml_cli::integration ui::every_failing_file_is_reported
+        PASS [   0.009s] (38/55) eml_cli::integration ui::fixture_ids_are_disjoint_across_files
+        PASS [   2.104s] (39/55) eml_cli::integration ui::run
+        PASS [   0.360s] (40/55) eml_cli::integration ui::run_fail
+        PASS [   0.361s] (41/55) eml_cli::integration ui::run_fail_native
+        PASS [   0.306s] (42/55) eml_cli::integration ui::run_fail_native_checked
+        PASS [   2.204s] (43/55) eml_cli::integration ui::run_native
+        PASS [   2.718s] (44/55) eml_cli::integration ui::run_native_checked
+        PASS [   0.004s] (45/55) eml_cli::integration ui::seeded_runs_cover_par_and_async
+        PASS [   0.004s] (46/55) eml_cli::integration ui::signal_marks_are_parsed_in_order
+        PASS [   0.003s] (47/55) eml_cli::integration ui::the_layout_decides_what_each_file_is
+        PASS [   0.003s] (48/55) eml_cli::integration ui::the_windows_mark_is_the_first_line
+        PASS [   0.004s] (49/55) eml_cli::integration ui::stats_are_compared_by_cancellations_and_channels
+        PASS [   0.005s] (50/55) eml_cli::integration ui::stats_of_driver_runs_are_compared_without_the_work_counts
+        PASS [   0.005s] (51/55) eml_cli::integration ui::workers_runs_cover_par_and_async
+        PASS [   0.005s] (52/55) eml_cli::integration ui::the_workers_mark_needs_a_reason
+        PASS [   0.005s] (53/55) eml_cli::integration ui::the_clock_mark_needs_a_reason
+        PASS [   0.012s] (54/55) eml_cli::integration ui::the_max_depth_mark_sets_the_limit
+        PASS [   0.205s] (55/55) eml_cli::integration ui::the_max_bytes_mark_sets_the_limit
+────────────
+     Summary [   8.416s] 55 tests run: 55 passed, 216 skipped

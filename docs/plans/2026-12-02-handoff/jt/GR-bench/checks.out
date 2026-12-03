@@ -1,0 +1,552 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+=== native-gate.sh compare ===
+$ bash /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/native-compare.sh /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/native-over 1  
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 門 |
+|---|---:|---:|---|
+| `apply_float` | +0.000 | +0 | ok |
+| `apply_int` | +0.000 | +0 | ok |
+| `byte_loop` | +0.000 | +0 | ok |
+| `bytes_loop` | +0.000 | +0 | ok |
+| `char_loop` | +0.000 | +0 | ok |
+| `empty` | +0.000 | +0 | ok |
+| `ep_float` | +0.000 | +0 | ok |
+| `fannkuch_by_hand` | +0.000 | +0 | ok |
+| `fannkuch_var` | +0.000 | +0 | ok |
+| `fib` | +0.800 | +317290 | 超えた |
+| `fold_state` | +0.000 | +0 | ok |
+| `iter_generate` | +0.000 | +0 | ok |
+| `iter_pipeline` | +0.000 | +0 | ok |
+| `iter_pipeline_by_hand` | +0.000 | +0 | ok |
+| `list` | +0.000 | +0 | ok |
+| `loop` | +0.000 | +0 | ok |
+| `mandelbrot` | +0.000 | +0 | ok |
+| `nbody` | +0.000 | +0 | ok |
+| `orders` | +0.000 | +0 | ok |
+| `orders_by_hand` | +0.000 | +0 | ok |
+| `par_map` | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_map_unboxed` | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_reduce` | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_tabulate_float` | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_tabulate_int` | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_tree` | | | 見ない (BASE rejected、HEAD rejected) |
+| `pfib` | | | 見ない (BASE rejected、HEAD rejected) |
+| `push_fold` | +0.000 | +0 | ok |
+| `push_fold_by_hand` | +0.000 | +0 | ok |
+| `rbtree` | +0.000 | +0 | ok |
+| `records` | +0.000 | +0 | ok |
+| `records_wide` | +0.000 | +0 | ok |
+| `sieve_by_hand` | +0.000 | +0 | ok |
+| `sieve_var` | +0.000 | +0 | ok |
+| `spectral_norm` | +0.000 | +0 | ok |
+| `state` | +0.000 | +0 | ok |
+| `state_loop` | +0.000 | +0 | ok |
+| `state_loop_by_hand` | +0.000 | +0 | ok |
+| `state_nested` | +0.000 | +0 | ok |
+| `std_list` | +0.000 | +0 | ok |
+| `std_map` | +0.000 | +0 | ok |
+| `sum_loop` | +0.000 | +0 | ok |
+| `tree` | +0.000 | +0 | ok |
+| `tree_by_hand` | +0.000 | +0 | ok |
+| `tree_map` | +0.000 | +0 | ok |
+| `upsert` | +0.000 | +0 | ok |
+| `upsert_by_hand` | +0.000 | +0 | ok |
+| `words_loop` | +0.000 | +0 | ok |
+exit=1
+
+$ bash /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/native-compare.sh /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/native-over 1  fib=300000
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 配置の差 (命令) | 判定した差の中央値 (%) | 判定した差の中央値 (命令) | 門 |
+|---|---:|---:|---:|---:|---:|---|
+| `apply_float` | +0.000 | +0 | | | | ok |
+| `apply_int` | +0.000 | +0 | | | | ok |
+| `byte_loop` | +0.000 | +0 | | | | ok |
+| `bytes_loop` | +0.000 | +0 | | | | ok |
+| `char_loop` | +0.000 | +0 | | | | ok |
+| `empty` | +0.000 | +0 | | | | ok |
+| `ep_float` | +0.000 | +0 | | | | ok |
+| `fannkuch_by_hand` | +0.000 | +0 | | | | ok |
+| `fannkuch_var` | +0.000 | +0 | | | | ok |
+| `fib` | +0.800 | +317290 | 300000 | +0.044 | +17290 | ok |
+| `fold_state` | +0.000 | +0 | | | | ok |
+| `iter_generate` | +0.000 | +0 | | | | ok |
+| `iter_pipeline` | +0.000 | +0 | | | | ok |
+| `iter_pipeline_by_hand` | +0.000 | +0 | | | | ok |
+| `list` | +0.000 | +0 | | | | ok |
+| `loop` | +0.000 | +0 | | | | ok |
+| `mandelbrot` | +0.000 | +0 | | | | ok |
+| `nbody` | +0.000 | +0 | | | | ok |
+| `orders` | +0.000 | +0 | | | | ok |
+| `orders_by_hand` | +0.000 | +0 | | | | ok |
+| `par_map` | | | | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_map_unboxed` | | | | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_reduce` | | | | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_tabulate_float` | | | | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_tabulate_int` | | | | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_tree` | | | | | | 見ない (BASE rejected、HEAD rejected) |
+| `pfib` | | | | | | 見ない (BASE rejected、HEAD rejected) |
+| `push_fold` | +0.000 | +0 | | | | ok |
+| `push_fold_by_hand` | +0.000 | +0 | | | | ok |
+| `rbtree` | +0.000 | +0 | | | | ok |
+| `records` | +0.000 | +0 | | | | ok |
+| `records_wide` | +0.000 | +0 | | | | ok |
+| `sieve_by_hand` | +0.000 | +0 | | | | ok |
+| `sieve_var` | +0.000 | +0 | | | | ok |
+| `spectral_norm` | +0.000 | +0 | | | | ok |
+| `state` | +0.000 | +0 | | | | ok |
+| `state_loop` | +0.000 | +0 | | | | ok |
+| `state_loop_by_hand` | +0.000 | +0 | | | | ok |
+| `state_nested` | +0.000 | +0 | | | | ok |
+| `std_list` | +0.000 | +0 | | | | ok |
+| `std_map` | +0.000 | +0 | | | | ok |
+| `sum_loop` | +0.000 | +0 | | | | ok |
+| `tree` | +0.000 | +0 | | | | ok |
+| `tree_by_hand` | +0.000 | +0 | | | | ok |
+| `tree_map` | +0.000 | +0 | | | | ok |
+| `upsert` | +0.000 | +0 | | | | ok |
+| `upsert_by_hand` | +0.000 | +0 | | | | ok |
+| `words_loop` | +0.000 | +0 | | | | ok |
+exit=0
+
+$ bash /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/native-compare.sh /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/native-over 1  fib=350000 loop=1000
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 配置の差 (命令) | 判定した差の中央値 (%) | 判定した差の中央値 (命令) | 門 |
+|---|---:|---:|---:|---:|---:|---|
+| `apply_float` | +0.000 | +0 | | | | ok |
+| `apply_int` | +0.000 | +0 | | | | ok |
+| `byte_loop` | +0.000 | +0 | | | | ok |
+| `bytes_loop` | +0.000 | +0 | | | | ok |
+| `char_loop` | +0.000 | +0 | | | | ok |
+| `empty` | +0.000 | +0 | | | | ok |
+| `ep_float` | +0.000 | +0 | | | | ok |
+| `fannkuch_by_hand` | +0.000 | +0 | | | | ok |
+| `fannkuch_var` | +0.000 | +0 | | | | ok |
+| `fib` | +0.800 | +317290 | 350000 | -0.082 | -32710 | ok |
+| `fold_state` | +0.000 | +0 | | | | ok |
+| `iter_generate` | +0.000 | +0 | | | | ok |
+| `iter_pipeline` | +0.000 | +0 | | | | ok |
+| `iter_pipeline_by_hand` | +0.000 | +0 | | | | ok |
+| `list` | +0.000 | +0 | | | | ok |
+| `loop` | +0.000 | +0 | 1000 | -0.002 | -1000 | ok |
+| `mandelbrot` | +0.000 | +0 | | | | ok |
+| `nbody` | +0.000 | +0 | | | | ok |
+| `orders` | +0.000 | +0 | | | | ok |
+| `orders_by_hand` | +0.000 | +0 | | | | ok |
+| `par_map` | | | | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_map_unboxed` | | | | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_reduce` | | | | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_tabulate_float` | | | | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_tabulate_int` | | | | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_tree` | | | | | | 見ない (BASE rejected、HEAD rejected) |
+| `pfib` | | | | | | 見ない (BASE rejected、HEAD rejected) |
+| `push_fold` | +0.000 | +0 | | | | ok |
+| `push_fold_by_hand` | +0.000 | +0 | | | | ok |
+| `rbtree` | +0.000 | +0 | | | | ok |
+| `records` | +0.000 | +0 | | | | ok |
+| `records_wide` | +0.000 | +0 | | | | ok |
+| `sieve_by_hand` | +0.000 | +0 | | | | ok |
+| `sieve_var` | +0.000 | +0 | | | | ok |
+| `spectral_norm` | +0.000 | +0 | | | | ok |
+| `state` | +0.000 | +0 | | | | ok |
+| `state_loop` | +0.000 | +0 | | | | ok |
+| `state_loop_by_hand` | +0.000 | +0 | | | | ok |
+| `state_nested` | +0.000 | +0 | | | | ok |
+| `std_list` | +0.000 | +0 | | | | ok |
+| `std_map` | +0.000 | +0 | | | | ok |
+| `sum_loop` | +0.000 | +0 | | | | ok |
+| `tree` | +0.000 | +0 | | | | ok |
+| `tree_by_hand` | +0.000 | +0 | | | | ok |
+| `tree_map` | +0.000 | +0 | | | | ok |
+| `upsert` | +0.000 | +0 | | | | ok |
+| `upsert_by_hand` | +0.000 | +0 | | | | ok |
+| `words_loop` | +0.000 | +0 | | | | ok |
+
+`fib`の配置の差350000命令は測った差の中央値+317290命令より大きい
+`loop`の配置の差1000命令は測った差の中央値+0命令より大きい
+exit=0
+
+$ bash /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/native-compare.sh /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/native-over 1  fib=400000
+bench/native-gate.sh: `fib`の配置の差400000命令はBASEの命令の数39661197の1.0%を超える
+exit=3
+
+$ bash /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/native-compare.sh /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/native-over 1  fib=396611
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 配置の差 (命令) | 判定した差の中央値 (%) | 判定した差の中央値 (命令) | 門 |
+|---|---:|---:|---:|---:|---:|---|
+| `apply_float` | +0.000 | +0 | | | | ok |
+| `apply_int` | +0.000 | +0 | | | | ok |
+| `byte_loop` | +0.000 | +0 | | | | ok |
+| `bytes_loop` | +0.000 | +0 | | | | ok |
+| `char_loop` | +0.000 | +0 | | | | ok |
+| `empty` | +0.000 | +0 | | | | ok |
+| `ep_float` | +0.000 | +0 | | | | ok |
+| `fannkuch_by_hand` | +0.000 | +0 | | | | ok |
+| `fannkuch_var` | +0.000 | +0 | | | | ok |
+| `fib` | +0.800 | +317290 | 396611 | -0.200 | -79321 | ok |
+| `fold_state` | +0.000 | +0 | | | | ok |
+| `iter_generate` | +0.000 | +0 | | | | ok |
+| `iter_pipeline` | +0.000 | +0 | | | | ok |
+| `iter_pipeline_by_hand` | +0.000 | +0 | | | | ok |
+| `list` | +0.000 | +0 | | | | ok |
+| `loop` | +0.000 | +0 | | | | ok |
+| `mandelbrot` | +0.000 | +0 | | | | ok |
+| `nbody` | +0.000 | +0 | | | | ok |
+| `orders` | +0.000 | +0 | | | | ok |
+| `orders_by_hand` | +0.000 | +0 | | | | ok |
+| `par_map` | | | | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_map_unboxed` | | | | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_reduce` | | | | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_tabulate_float` | | | | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_tabulate_int` | | | | | | 見ない (BASE rejected、HEAD rejected) |
+| `par_tree` | | | | | | 見ない (BASE rejected、HEAD rejected) |
+| `pfib` | | | | | | 見ない (BASE rejected、HEAD rejected) |
+| `push_fold` | +0.000 | +0 | | | | ok |
+| `push_fold_by_hand` | +0.000 | +0 | | | | ok |
+| `rbtree` | +0.000 | +0 | | | | ok |
+| `records` | +0.000 | +0 | | | | ok |
+| `records_wide` | +0.000 | +0 | | | | ok |
+| `sieve_by_hand` | +0.000 | +0 | | | | ok |
+| `sieve_var` | +0.000 | +0 | | | | ok |
+| `spectral_norm` | +0.000 | +0 | | | | ok |
+| `state` | +0.000 | +0 | | | | ok |
+| `state_loop` | +0.000 | +0 | | | | ok |
+| `state_loop_by_hand` | +0.000 | +0 | | | | ok |
+| `state_nested` | +0.000 | +0 | | | | ok |
+| `std_list` | +0.000 | +0 | | | | ok |
+| `std_map` | +0.000 | +0 | | | | ok |
+| `sum_loop` | +0.000 | +0 | | | | ok |
+| `tree` | +0.000 | +0 | | | | ok |
+| `tree_by_hand` | +0.000 | +0 | | | | ok |
+| `tree_map` | +0.000 | +0 | | | | ok |
+| `upsert` | +0.000 | +0 | | | | ok |
+| `upsert_by_hand` | +0.000 | +0 | | | | ok |
+| `words_loop` | +0.000 | +0 | | | | ok |
+
+`fib`の配置の差396611命令は測った差の中央値+317290命令より大きい
+exit=0
+
+$ bash /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/native-compare.sh /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/native-over 1  fibb=1
+bench/native-gate.sh: --displacedの行`fibb`は表にない
+exit=3
+
+$ bash /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/native-compare.sh /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/native-over 1 fib fib=300000
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 配置の差 (命令) | 判定した差の中央値 (%) | 判定した差の中央値 (命令) | 門 |
+|---|---:|---:|---:|---:|---:|---|
+| `fib` | +0.800 | +317290 | 300000 | +0.044 | +17290 | ok |
+exit=0
+
+=== rt-gate.sh compare ===
+$ bash /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/rt-compare.sh /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/rt-over 1  0.1 
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 門 |
+|---|---:|---:|---|
+| `empty` | +0.000 | +0 | 見ない |
+| `list` | +0.000 | +0 | ok |
+| `box-list` | +0.000 | +0 | ok |
+| `dup` | +0.000 | +0 | ok |
+| `free` | +0.000 | +0 | ok |
+| `map` | +0.000 | +0 | ok |
+| `map-reuse` | +0.000 | +0 | ok |
+| `append` | +0.000 | +0 | ok |
+| `perform` | +0.000 | +0 | ok |
+| `perform-deep` | +0.000 | +0 | ok |
+| `handle` | +0.000 | +0 | ok |
+| `yield` | +0.000 | +0 | ok |
+| `mask` | +0.000 | +0 | ok |
+| `poll` | +0.000 | +0 | ok |
+| `string-eq` | +0.000 | +0 | ok |
+| `string-eq-early` | +0.000 | +0 | ok |
+| `compare` | +0.000 | +0 | ok |
+| `concat-copy` | +1.580 | +18000123 | 超えた |
+| `show-int` | +0.000 | +0 | ok |
+| `show-int-long` | +0.000 | +0 | ok |
+| `show-string` | +0.000 | +0 | ok |
+| `show-string-dense` | +0.000 | +0 | ok |
+| `println-block` | +0.000 | +0 | 見ない |
+| `println-line` | +0.000 | +0 | 見ない |
+| `read-all` | +0.000 | +0 | 見ない |
+| `read-all-unsized` | +0.000 | +0 | 見ない |
+| `find-byte-1mib` | +0.000 | +0 | ok |
+| `find-byte-1mib-position` | +0.000 | +0 | ok |
+| `find-bytes-1mib` | +0.000 | +0 | ok |
+| `find-bytes-1mib-windows` | +0.000 | +0 | ok |
+| `find-byte` | +0.000 | +0 | ok |
+| `find-byte-swar` | +0.000 | +0 | ok |
+| `find-sub` | +0.000 | +0 | ok |
+| `find-sub-contains` | +0.000 | +0 | ok |
+| `slice-short` | +0.000 | +0 | ok |
+| `slice-short-box` | +0.000 | +0 | ok |
+| `read-all-bytes` | +0.000 | +0 | 見ない |
+| `read-all-bytes-std` | +0.000 | +0 | 見ない |
+| `read-line-bytes-64mib` | +0.000 | +0 | 見ない |
+| `read-line-bytes-64mib-std` | +0.000 | +0 | 見ない |
+| `stdout-write-line-10m` | +0.000 | +0 | 見ない |
+| `enter` | +0.000 | +0 | 見ない |
+| `entry-plain` | +0.000 | +0 | 見ない |
+| `entry-shim` | +0.000 | +0 | 見ない |
+
+門の行の差の和: +18000123命令
+exit=1
+
+$ bash /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/rt-compare.sh /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/rt-over 1  0.1 concat-copy=18000123
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 配置の差 (命令) | 判定した差の中央値 (%) | 判定した差の中央値 (命令) | 門 |
+|---|---:|---:|---:|---:|---:|---|
+| `empty` | +0.000 | +0 | | | | 見ない |
+| `list` | +0.000 | +0 | | | | ok |
+| `box-list` | +0.000 | +0 | | | | ok |
+| `dup` | +0.000 | +0 | | | | ok |
+| `free` | +0.000 | +0 | | | | ok |
+| `map` | +0.000 | +0 | | | | ok |
+| `map-reuse` | +0.000 | +0 | | | | ok |
+| `append` | +0.000 | +0 | | | | ok |
+| `perform` | +0.000 | +0 | | | | ok |
+| `perform-deep` | +0.000 | +0 | | | | ok |
+| `handle` | +0.000 | +0 | | | | ok |
+| `yield` | +0.000 | +0 | | | | ok |
+| `mask` | +0.000 | +0 | | | | ok |
+| `poll` | +0.000 | +0 | | | | ok |
+| `string-eq` | +0.000 | +0 | | | | ok |
+| `string-eq-early` | +0.000 | +0 | | | | ok |
+| `compare` | +0.000 | +0 | | | | ok |
+| `concat-copy` | +1.580 | +18000123 | 18000123 | +0.000 | +0 | ok |
+| `show-int` | +0.000 | +0 | | | | ok |
+| `show-int-long` | +0.000 | +0 | | | | ok |
+| `show-string` | +0.000 | +0 | | | | ok |
+| `show-string-dense` | +0.000 | +0 | | | | ok |
+| `println-block` | +0.000 | +0 | | | | 見ない |
+| `println-line` | +0.000 | +0 | | | | 見ない |
+| `read-all` | +0.000 | +0 | | | | 見ない |
+| `read-all-unsized` | +0.000 | +0 | | | | 見ない |
+| `find-byte-1mib` | +0.000 | +0 | | | | ok |
+| `find-byte-1mib-position` | +0.000 | +0 | | | | ok |
+| `find-bytes-1mib` | +0.000 | +0 | | | | ok |
+| `find-bytes-1mib-windows` | +0.000 | +0 | | | | ok |
+| `find-byte` | +0.000 | +0 | | | | ok |
+| `find-byte-swar` | +0.000 | +0 | | | | ok |
+| `find-sub` | +0.000 | +0 | | | | ok |
+| `find-sub-contains` | +0.000 | +0 | | | | ok |
+| `slice-short` | +0.000 | +0 | | | | ok |
+| `slice-short-box` | +0.000 | +0 | | | | ok |
+| `read-all-bytes` | +0.000 | +0 | | | | 見ない |
+| `read-all-bytes-std` | +0.000 | +0 | | | | 見ない |
+| `read-line-bytes-64mib` | +0.000 | +0 | | | | 見ない |
+| `read-line-bytes-64mib-std` | +0.000 | +0 | | | | 見ない |
+| `stdout-write-line-10m` | +0.000 | +0 | | | | 見ない |
+| `enter` | +0.000 | +0 | | | | 見ない |
+| `entry-plain` | +0.000 | +0 | | | | 見ない |
+| `entry-shim` | +0.000 | +0 | | | | 見ない |
+
+門の行の測った差の和: +18000123命令
+門の行の判定した差の和: +0命令
+exit=0
+
+$ bash /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/rt-compare.sh /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/rt-over 1  0.1 concat-copy=18000000
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 配置の差 (命令) | 判定した差の中央値 (%) | 判定した差の中央値 (命令) | 門 |
+|---|---:|---:|---:|---:|---:|---|
+| `empty` | +0.000 | +0 | | | | 見ない |
+| `list` | +0.000 | +0 | | | | ok |
+| `box-list` | +0.000 | +0 | | | | ok |
+| `dup` | +0.000 | +0 | | | | ok |
+| `free` | +0.000 | +0 | | | | ok |
+| `map` | +0.000 | +0 | | | | ok |
+| `map-reuse` | +0.000 | +0 | | | | ok |
+| `append` | +0.000 | +0 | | | | ok |
+| `perform` | +0.000 | +0 | | | | ok |
+| `perform-deep` | +0.000 | +0 | | | | ok |
+| `handle` | +0.000 | +0 | | | | ok |
+| `yield` | +0.000 | +0 | | | | ok |
+| `mask` | +0.000 | +0 | | | | ok |
+| `poll` | +0.000 | +0 | | | | ok |
+| `string-eq` | +0.000 | +0 | | | | ok |
+| `string-eq-early` | +0.000 | +0 | | | | ok |
+| `compare` | +0.000 | +0 | | | | ok |
+| `concat-copy` | +1.580 | +18000123 | 18000000 | +0.000 | +123 | ok |
+| `show-int` | +0.000 | +0 | | | | ok |
+| `show-int-long` | +0.000 | +0 | | | | ok |
+| `show-string` | +0.000 | +0 | | | | ok |
+| `show-string-dense` | +0.000 | +0 | | | | ok |
+| `println-block` | +0.000 | +0 | | | | 見ない |
+| `println-line` | +0.000 | +0 | | | | 見ない |
+| `read-all` | +0.000 | +0 | | | | 見ない |
+| `read-all-unsized` | +0.000 | +0 | | | | 見ない |
+| `find-byte-1mib` | +0.000 | +0 | | | | ok |
+| `find-byte-1mib-position` | +0.000 | +0 | | | | ok |
+| `find-bytes-1mib` | +0.000 | +0 | | | | ok |
+| `find-bytes-1mib-windows` | +0.000 | +0 | | | | ok |
+| `find-byte` | +0.000 | +0 | | | | ok |
+| `find-byte-swar` | +0.000 | +0 | | | | ok |
+| `find-sub` | +0.000 | +0 | | | | ok |
+| `find-sub-contains` | +0.000 | +0 | | | | ok |
+| `slice-short` | +0.000 | +0 | | | | ok |
+| `slice-short-box` | +0.000 | +0 | | | | ok |
+| `read-all-bytes` | +0.000 | +0 | | | | 見ない |
+| `read-all-bytes-std` | +0.000 | +0 | | | | 見ない |
+| `read-line-bytes-64mib` | +0.000 | +0 | | | | 見ない |
+| `read-line-bytes-64mib-std` | +0.000 | +0 | | | | 見ない |
+| `stdout-write-line-10m` | +0.000 | +0 | | | | 見ない |
+| `enter` | +0.000 | +0 | | | | 見ない |
+| `entry-plain` | +0.000 | +0 | | | | 見ない |
+| `entry-shim` | +0.000 | +0 | | | | 見ない |
+
+門の行の測った差の和: +18000123命令
+門の行の判定した差の和: +123命令
+exit=0
+
+$ bash /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/rt-compare.sh /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/rt-over 1  0.1 concat-copy=30000000
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 配置の差 (命令) | 判定した差の中央値 (%) | 判定した差の中央値 (命令) | 門 |
+|---|---:|---:|---:|---:|---:|---|
+| `empty` | +0.000 | +0 | | | | 見ない |
+| `list` | +0.000 | +0 | | | | ok |
+| `box-list` | +0.000 | +0 | | | | ok |
+| `dup` | +0.000 | +0 | | | | ok |
+| `free` | +0.000 | +0 | | | | ok |
+| `map` | +0.000 | +0 | | | | ok |
+| `map-reuse` | +0.000 | +0 | | | | ok |
+| `append` | +0.000 | +0 | | | | ok |
+| `perform` | +0.000 | +0 | | | | ok |
+| `perform-deep` | +0.000 | +0 | | | | ok |
+| `handle` | +0.000 | +0 | | | | ok |
+| `yield` | +0.000 | +0 | | | | ok |
+| `mask` | +0.000 | +0 | | | | ok |
+| `poll` | +0.000 | +0 | | | | ok |
+| `string-eq` | +0.000 | +0 | | | | ok |
+| `string-eq-early` | +0.000 | +0 | | | | ok |
+| `compare` | +0.000 | +0 | | | | ok |
+| `concat-copy` | +1.580 | +18000123 | 30000000 | -1.053 | -11999877 | ok |
+| `show-int` | +0.000 | +0 | | | | ok |
+| `show-int-long` | +0.000 | +0 | | | | ok |
+| `show-string` | +0.000 | +0 | | | | ok |
+| `show-string-dense` | +0.000 | +0 | | | | ok |
+| `println-block` | +0.000 | +0 | | | | 見ない |
+| `println-line` | +0.000 | +0 | | | | 見ない |
+| `read-all` | +0.000 | +0 | | | | 見ない |
+| `read-all-unsized` | +0.000 | +0 | | | | 見ない |
+| `find-byte-1mib` | +0.000 | +0 | | | | ok |
+| `find-byte-1mib-position` | +0.000 | +0 | | | | ok |
+| `find-bytes-1mib` | +0.000 | +0 | | | | ok |
+| `find-bytes-1mib-windows` | +0.000 | +0 | | | | ok |
+| `find-byte` | +0.000 | +0 | | | | ok |
+| `find-byte-swar` | +0.000 | +0 | | | | ok |
+| `find-sub` | +0.000 | +0 | | | | ok |
+| `find-sub-contains` | +0.000 | +0 | | | | ok |
+| `slice-short` | +0.000 | +0 | | | | ok |
+| `slice-short-box` | +0.000 | +0 | | | | ok |
+| `read-all-bytes` | +0.000 | +0 | | | | 見ない |
+| `read-all-bytes-std` | +0.000 | +0 | | | | 見ない |
+| `read-line-bytes-64mib` | +0.000 | +0 | | | | 見ない |
+| `read-line-bytes-64mib-std` | +0.000 | +0 | | | | 見ない |
+| `stdout-write-line-10m` | +0.000 | +0 | | | | 見ない |
+| `enter` | +0.000 | +0 | | | | 見ない |
+| `entry-plain` | +0.000 | +0 | | | | 見ない |
+| `entry-shim` | +0.000 | +0 | | | | 見ない |
+
+`concat-copy`の配置の差30000000命令は測った差の中央値+18000123命令より大きい
+
+門の行の測った差の和: +18000123命令
+門の行の判定した差の和: -11999877命令
+exit=0
+
+$ bash /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/rt-compare.sh /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/rt-over 1  0.1 concat-cop=1
+bench/rt-gate.sh: --displacedの行`concat-cop`は表にない
+exit=2
+
+$ bash /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/rt-compare.sh /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/rt-over 1 concat-copy list 2.0 
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 門 |
+|---|---:|---:|---|
+| `empty` | +0.000 | +0 | 見ない |
+| `list` | +0.000 | +0 | ok |
+| `box-list` | +0.000 | +0 | ok |
+| `dup` | +0.000 | +0 | ok |
+| `free` | +0.000 | +0 | ok |
+| `map` | +0.000 | +0 | ok |
+| `map-reuse` | +0.000 | +0 | ok |
+| `append` | +0.000 | +0 | ok |
+| `perform` | +0.000 | +0 | ok |
+| `perform-deep` | +0.000 | +0 | ok |
+| `handle` | +0.000 | +0 | ok |
+| `yield` | +0.000 | +0 | ok |
+| `mask` | +0.000 | +0 | ok |
+| `poll` | +0.000 | +0 | ok |
+| `string-eq` | +0.000 | +0 | ok |
+| `string-eq-early` | +0.000 | +0 | ok |
+| `compare` | +0.000 | +0 | ok |
+| `concat-copy` | +1.580 | +18000123 | 許した |
+| `show-int` | +0.000 | +0 | ok |
+| `show-int-long` | +0.000 | +0 | ok |
+| `show-string` | +0.000 | +0 | ok |
+| `show-string-dense` | +0.000 | +0 | ok |
+| `println-block` | +0.000 | +0 | 見ない |
+| `println-line` | +0.000 | +0 | 見ない |
+| `read-all` | +0.000 | +0 | 見ない |
+| `read-all-unsized` | +0.000 | +0 | 見ない |
+| `find-byte-1mib` | +0.000 | +0 | ok |
+| `find-byte-1mib-position` | +0.000 | +0 | ok |
+| `find-bytes-1mib` | +0.000 | +0 | ok |
+| `find-bytes-1mib-windows` | +0.000 | +0 | ok |
+| `find-byte` | +0.000 | +0 | ok |
+| `find-byte-swar` | +0.000 | +0 | ok |
+| `find-sub` | +0.000 | +0 | ok |
+| `find-sub-contains` | +0.000 | +0 | ok |
+| `slice-short` | +0.000 | +0 | ok |
+| `slice-short-box` | +0.000 | +0 | ok |
+| `read-all-bytes` | +0.000 | +0 | 見ない |
+| `read-all-bytes-std` | +0.000 | +0 | 見ない |
+| `read-line-bytes-64mib` | +0.000 | +0 | 見ない |
+| `read-line-bytes-64mib-std` | +0.000 | +0 | 見ない |
+| `stdout-write-line-10m` | +0.000 | +0 | 見ない |
+| `enter` | +0.000 | +0 | 見ない |
+| `entry-plain` | +0.000 | +0 | 見ない |
+| `entry-shim` | +0.000 | +0 | 見ない |
+
+門の行の差の和: +18000123命令
+和が負でない
+exit=1
+
+$ bash /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/rt-compare.sh /home/arakaki/Projects/eml/.git/nc-keep/jt/GR-bench/rt-over 1 concat-copy 2.0 concat-copy=18000123
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 配置の差 (命令) | 判定した差の中央値 (%) | 判定した差の中央値 (命令) | 門 |
+|---|---:|---:|---:|---:|---:|---|
+| `empty` | +0.000 | +0 | | | | 見ない |
+| `list` | +0.000 | +0 | | | | ok |
+| `box-list` | +0.000 | +0 | | | | ok |
+| `dup` | +0.000 | +0 | | | | ok |
+| `free` | +0.000 | +0 | | | | ok |
+| `map` | +0.000 | +0 | | | | ok |
+| `map-reuse` | +0.000 | +0 | | | | ok |
+| `append` | +0.000 | +0 | | | | ok |
+| `perform` | +0.000 | +0 | | | | ok |
+| `perform-deep` | +0.000 | +0 | | | | ok |
+| `handle` | +0.000 | +0 | | | | ok |
+| `yield` | +0.000 | +0 | | | | ok |
+| `mask` | +0.000 | +0 | | | | ok |
+| `poll` | +0.000 | +0 | | | | ok |
+| `string-eq` | +0.000 | +0 | | | | ok |
+| `string-eq-early` | +0.000 | +0 | | | | ok |
+| `compare` | +0.000 | +0 | | | | ok |
+| `concat-copy` | +1.580 | +18000123 | 18000123 | +0.000 | +0 | ok |
+| `show-int` | +0.000 | +0 | | | | ok |
+| `show-int-long` | +0.000 | +0 | | | | ok |
+| `show-string` | +0.000 | +0 | | | | ok |
+| `show-string-dense` | +0.000 | +0 | | | | ok |
+| `println-block` | +0.000 | +0 | | | | 見ない |
+| `println-line` | +0.000 | +0 | | | | 見ない |
+| `read-all` | +0.000 | +0 | | | | 見ない |
+| `read-all-unsized` | +0.000 | +0 | | | | 見ない |
+| `find-byte-1mib` | +0.000 | +0 | | | | ok |
+| `find-byte-1mib-position` | +0.000 | +0 | | | | ok |
+| `find-bytes-1mib` | +0.000 | +0 | | | | ok |
+| `find-bytes-1mib-windows` | +0.000 | +0 | | | | ok |
+| `find-byte` | +0.000 | +0 | | | | ok |
+| `find-byte-swar` | +0.000 | +0 | | | | ok |
+| `find-sub` | +0.000 | +0 | | | | ok |
+| `find-sub-contains` | +0.000 | +0 | | | | ok |
+| `slice-short` | +0.000 | +0 | | | | ok |
+| `slice-short-box` | +0.000 | +0 | | | | ok |
+| `read-all-bytes` | +0.000 | +0 | | | | 見ない |
+| `read-all-bytes-std` | +0.000 | +0 | | | | 見ない |
+| `read-line-bytes-64mib` | +0.000 | +0 | | | | 見ない |
+| `read-line-bytes-64mib-std` | +0.000 | +0 | | | | 見ない |
+| `stdout-write-line-10m` | +0.000 | +0 | | | | 見ない |
+| `enter` | +0.000 | +0 | | | | 見ない |
+| `entry-plain` | +0.000 | +0 | | | | 見ない |
+| `entry-shim` | +0.000 | +0 | | | | 見ない |
+
+門の行の測った差の和: +18000123命令
+門の行の判定した差の和: +0命令
+和が負でない
+exit=1
+

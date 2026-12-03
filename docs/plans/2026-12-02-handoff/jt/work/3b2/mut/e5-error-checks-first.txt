@@ -1,0 +1,59 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+    Finished `test` profile [optimized + debuginfo] target(s) in 1.31s
+────────────
+ Nextest run ID 46ce1aaa-dda1-4590-bd87-e2b422fdc02e with nextest profile: default
+    Starting 5 tests across 1 binary (30 tests skipped)
+        PASS [   0.003s] (1/5) eml_nrt::integration end::an_exit_ends_the_run_without_a_check
+        PASS [   0.003s] (2/5) eml_nrt::integration end::a_stop_of_the_scheduler_names_native_code
+        FAIL [   0.003s] (3/5) eml_nrt::integration end::fatal::the_halting_workers_error_is_the_runs
+  stdout ───
+
+    running 1 test
+    test end::fatal::the_halting_workers_error_is_the_runs ... FAILED
+
+    failures:
+
+    failures:
+        end::fatal::the_halting_workers_error_is_the_runs
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 34 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'end::fatal::the_halting_workers_error_is_the_runs' (1548000) panicked at crates/eml_nrt/tests/end.rs:174:9:
+    assertion `left == right` failed
+      left: Err(Fault { fault: Internal("the evidence list or a yield is left at the end"), function: "<native code>", at: None })
+     right: Err(Fault { fault: Internal("an abort reached the bottom of the task"), function: "<native code>", at: None })
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] (4/5) eml_nrt::integration end::fatal::an_entry_panic_reads_nothing
+  stdout ───
+
+    running 1 test
+    test end::fatal::an_entry_panic_reads_nothing ... FAILED
+
+    failures:
+
+    failures:
+        end::fatal::an_entry_panic_reads_nothing
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 34 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread '<unnamed>' (1548002) panicked at crates/eml_nrt/tests/end.rs:152:17:
+    a test entry panics
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+    thread 'end::fatal::an_entry_panic_reads_nothing' (1548001) panicked at crates/eml_nrt/tests/end.rs:235:9:
+    assertion `left == right` failed
+      left: Err(Leak([("Foreign", 1)]))
+     right: Err(Fault { fault: Internal("a runtime entry panicked"), function: "<native code>", at: None })
+
+        PASS [   0.003s] (5/5) eml_nrt::integration end::a_run_without_a_stop_checks_its_heaps
+────────────
+     Summary [   0.004s] 5 tests run: 3 passed, 2 failed, 30 skipped
+        FAIL [   0.003s] (3/5) eml_nrt::integration end::fatal::the_halting_workers_error_is_the_runs
+        FAIL [   0.003s] (4/5) eml_nrt::integration end::fatal::an_entry_panic_reads_nothing
+error: test run failed

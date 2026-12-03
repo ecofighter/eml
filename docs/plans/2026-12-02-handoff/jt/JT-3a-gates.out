@@ -1,0 +1,23 @@
+G1 rc=0 2s 
+G2-full rc=0 15s      Summary [  15.055s] 5604 tests run: 5604 passed, 45 skipped
+G3a rc=0 1s 
+G3b rc=0 1s 
+G4 rc=0 2s 
+G5 rc=0 0s      Summary [   0.163s] 8 tests run: 8 passed, 263 skipped
+G6 snaps: 0
+G7 rc=0 18s      Summary [   1.722s] 477 tests run: 477 passed, 0 skipped
+MIRI-nrt rc=0 10s test result: ok. 59 passed; 0 failed; 1 ignored; 0 measured; 6 filtered out; finished in 18.76s
+MIRI-nrt-tb rc=0 12s test result: ok. 59 passed; 0 failed; 1 ignored; 0 measured; 6 filtered out; finished in 18.69s
+ASAN-nrt rc=0 0s test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.02s
+X-x86_64-pc-windows-msvc rc=0 1s 
+X-x86_64-unknown-linux-gnu rc=0 0s 
+X-aarch64-unknown-linux-gnu rc=0 1s 
+X-aarch64-apple-darwin rc=0 0s 
+K1 eml_vm: 
+K1 eml_vm: crates/eml_vm/src/lib.rs crates/eml_vm/src/vm.rs crates/eml_vm/tests/machine.rs crates/eml_vm/tests/miri/blocking.lir 
+K3 eml_sched/src: crates/eml_sched/src/config.rs 
+K2a: 0 K2b: 3 K2c: 0
+K4:
+unstaged: 0  cmp plan: same
+staged files: 20
+DONE

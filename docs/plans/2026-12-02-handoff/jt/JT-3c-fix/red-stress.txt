@@ -1,0 +1,3358 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+    Finished `test` profile [optimized + debuginfo] target(s) in 0.02s
+────────────
+ Nextest run ID 67114585-0e24-4e81-ad81-576880df92af with nextest profile: default
+    Starting 3 tests across 1 binary (107 tests skipped)
+────────────
+ Stress test iteration 1/50 (00:00:00 elapsed so far, 50 iterations remaining)
+        FAIL [   0.003s] [ 1/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3909627) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 135596366356016
+     right: 135596366356016
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [ 1/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3909626) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x73ef205fde20 and 0x73ef205fde20, the run's is 0x73ef205fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [ 1/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3909625) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.004s] iteration 1/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 2/50 (00:00:00 elapsed so far, 49 iterations remaining)
+        FAIL [   0.003s] [ 2/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3909639) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 137696827661872
+     right: 137696827661872
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [ 2/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3909640) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [ 2/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3909641) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x7713d97fde20 and 0x7713d97fde20, the run's is 0x7713d97fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 2/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 3/50 (00:00:00 elapsed so far, 48 iterations remaining)
+        FAIL [   0.003s] [ 3/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3909653) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 139649248910896
+     right: 139649248910896
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [ 3/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3909656) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x71d5731fde20 and 0x71d5731fde20, the run's is 0x71d5731fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [ 3/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3909657) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 3/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 4/50 (00:00:00 elapsed so far, 47 iterations remaining)
+        FAIL [   0.003s] [ 4/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3909667) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 138537192119856
+     right: 138537192119856
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [ 4/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3909669) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x7aba057fde20 and 0x7aba057fde20, the run's is 0x7aba057fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [ 4/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3909668) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 4/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 5/50 (00:00:00 elapsed so far, 46 iterations remaining)
+        FAIL [   0.003s] [ 5/50] (1/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3909683) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x717e763fde20 and 0x717e763fde20, the run's is 0x717e763fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [ 5/50] (2/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3909682) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 135374955327024
+     right: 135374955327024
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [ 5/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3909681) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 5/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 6/50 (00:00:00 elapsed so far, 45 iterations remaining)
+        FAIL [   0.003s] [ 6/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3909696) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 131763057712688
+     right: 131763057712688
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [ 6/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3909697) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [ 6/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3909695) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x7de8887fde20 and 0x7de8887fde20, the run's is 0x7de8887fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 6/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 7/50 (00:00:00 elapsed so far, 44 iterations remaining)
+        FAIL [   0.003s] [ 7/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3909709) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 132234774306352
+     right: 132234774306352
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [ 7/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3909711) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x703cfcbfde20 and 0x703cfcbfde20, the run's is 0x703cfcbfde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [ 7/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3909710) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.004s] iteration 7/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 8/50 (00:00:00 elapsed so far, 43 iterations remaining)
+        FAIL [   0.003s] [ 8/50] (1/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3909723) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x7573167fde20 and 0x7573167fde20, the run's is 0x7573167fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [ 8/50] (2/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3909725) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 131386314841648
+     right: 131386314841648
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [ 8/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3909728) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 8/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 9/50 (00:00:00 elapsed so far, 42 iterations remaining)
+        FAIL [   0.003s] [ 9/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3909738) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 128838071737904
+     right: 128838071737904
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [ 9/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3909737) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x78bcb91fde20 and 0x78bcb91fde20, the run's is 0x78bcb91fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [ 9/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3909744) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 9/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 10/50 (00:00:00 elapsed so far, 41 iterations remaining)
+        FAIL [   0.003s] [10/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3909752) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 125210944593456
+     right: 125210944593456
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [10/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3909751) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [10/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3909753) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x716f72dfde20 and 0x716f72dfde20, the run's is 0x716f72dfde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 10/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 11/50 (00:00:00 elapsed so far, 40 iterations remaining)
+        FAIL [   0.003s] [11/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3909766) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 129838186749488
+     right: 129838186749488
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [11/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3909765) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x7c70cbffde20 and 0x7c70cbffde20, the run's is 0x7c70cbffde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [11/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3909767) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 11/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 12/50 (00:00:00 elapsed so far, 39 iterations remaining)
+        FAIL [   0.003s] [12/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3909781) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 127522108857904
+     right: 127522108857904
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [12/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3909780) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [12/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3909779) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x71f193ffde20 and 0x71f193ffde20, the run's is 0x71f193ffde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 12/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 13/50 (00:00:00 elapsed so far, 38 iterations remaining)
+        FAIL [   0.003s] [13/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3909796) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 129015612431920
+     right: 129015612431920
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [13/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3909793) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [13/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3909795) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x7d6b9c5fde20 and 0x7d6b9c5fde20, the run's is 0x7d6b9c5fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 13/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 14/50 (00:00:00 elapsed so far, 37 iterations remaining)
+        FAIL [   0.003s] [14/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3909807) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 134728124456496
+     right: 134728124456496
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [14/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3909808) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [14/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3909812) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x7a35af1fde20 and 0x7a35af1fde20, the run's is 0x7a35af1fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 14/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 15/50 (00:00:00 elapsed so far, 36 iterations remaining)
+        FAIL [   0.003s] [15/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3909821) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 125645258481200
+     right: 125645258481200
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [15/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3909822) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x757ed8ffde20 and 0x757ed8ffde20, the run's is 0x757ed8ffde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [15/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3909824) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 15/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 16/50 (00:00:00 elapsed so far, 35 iterations remaining)
+        FAIL [   0.003s] [16/50] (1/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3909835) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x7ebe869fde20 and 0x7ebe869fde20, the run's is 0x7ebe869fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [16/50] (2/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3909838) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 132670499577392
+     right: 132670499577392
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [16/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3909837) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 16/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 17/50 (00:00:00 elapsed so far, 34 iterations remaining)
+        FAIL [   0.003s] [17/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3909851) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 127094205963824
+     right: 127094205963824
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [17/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3909849) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [17/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3909850) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x725a5a1fde20 and 0x725a5a1fde20, the run's is 0x725a5a1fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 17/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 18/50 (00:00:00 elapsed so far, 33 iterations remaining)
+        FAIL [   0.003s] [18/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3909864) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 129730076466736
+     right: 129730076466736
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [18/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3909865) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x793549bfde20 and 0x793549bfde20, the run's is 0x793549bfde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [18/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3909863) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 18/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 19/50 (00:00:00 elapsed so far, 32 iterations remaining)
+        FAIL [   0.003s] [19/50] (1/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3909877) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [19/50] (2/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3909882) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 125165618847280
+     right: 125165618847280
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [19/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3909878) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x7763971fde20 and 0x7763971fde20, the run's is 0x7763971fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 19/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 20/50 (00:00:00 elapsed so far, 31 iterations remaining)
+        FAIL [   0.003s] [20/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3909892) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 123382695714352
+     right: 123382695714352
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [20/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3909893) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x725ec4ffde20 and 0x725ec4ffde20, the run's is 0x725ec4ffde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [20/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3909891) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 20/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 21/50 (00:00:00 elapsed so far, 30 iterations remaining)
+        FAIL [   0.003s] [21/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3909905) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 136339135651376
+     right: 136339135651376
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [21/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3909907) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [21/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3909906) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x7b8d997fde20 and 0x7b8d997fde20, the run's is 0x7b8d997fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 21/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 22/50 (00:00:00 elapsed so far, 29 iterations remaining)
+        FAIL [   0.003s] [22/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3909919) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 136286908177968
+     right: 136286908177968
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [22/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3909920) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x71e29f5fde20 and 0x71e29f5fde20, the run's is 0x71e29f5fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [22/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3909921) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 22/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 23/50 (00:00:00 elapsed so far, 28 iterations remaining)
+        FAIL [   0.003s] [23/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3909933) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 130436550352432
+     right: 130436550352432
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [23/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3909934) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [23/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3909935) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x72aa161fde20 and 0x72aa161fde20, the run's is 0x72aa161fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 23/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 24/50 (00:00:00 elapsed so far, 27 iterations remaining)
+        FAIL [   0.003s] [24/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3909949) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 124246686686768
+     right: 124246686686768
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [24/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3909947) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x73496e7fde20 and 0x73496e7fde20, the run's is 0x73496e7fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [24/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3909952) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 24/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 25/50 (00:00:00 elapsed so far, 26 iterations remaining)
+        FAIL [   0.003s] [25/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3909961) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 123899964546608
+     right: 123899964546608
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [25/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3909963) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x7587115fbe20 and 0x7587115fbe20, the run's is 0x7587115fbe20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [25/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3909962) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 25/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 26/50 (00:00:00 elapsed so far, 25 iterations remaining)
+        FAIL [   0.003s] [26/50] (1/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3909975) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [26/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3909979) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x7e9d899fde20 and 0x7e9d899fde20, the run's is 0x7e9d899fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.004s] [26/50] (3/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3909983) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 125295883443760
+     right: 125295883443760
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.004s] iteration 26/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 27/50 (00:00:00 elapsed so far, 24 iterations remaining)
+        FAIL [   0.003s] [27/50] (1/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3909991) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [27/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3909989) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x7738a21fde20 and 0x7738a21fde20, the run's is 0x7738a21fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [27/50] (3/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3909990) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 133210994368048
+     right: 133210994368048
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 27/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 28/50 (00:00:00 elapsed so far, 23 iterations remaining)
+        FAIL [   0.003s] [28/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3910005) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 139881300876848
+     right: 139881300876848
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [28/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3910003) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [28/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3910004) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x7cdb6cbfde20 and 0x7cdb6cbfde20, the run's is 0x7cdb6cbfde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 28/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 29/50 (00:00:00 elapsed so far, 22 iterations remaining)
+        FAIL [   0.003s] [29/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3910017) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 134316151529008
+     right: 134316151529008
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [29/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3910019) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x787620dfde20 and 0x787620dfde20, the run's is 0x787620dfde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [29/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3910021) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 29/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 30/50 (00:00:00 elapsed so far, 21 iterations remaining)
+        FAIL [   0.003s] [30/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3910031) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 126742480018992
+     right: 126742480018992
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [30/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3910032) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x7f14f93fde20 and 0x7f14f93fde20, the run's is 0x7f14f93fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [30/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3910035) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 30/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 31/50 (00:00:00 elapsed so far, 20 iterations remaining)
+        FAIL [   0.003s] [31/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3910046) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 125635701759536
+     right: 125635701759536
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [31/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3910048) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [31/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3910045) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x73bf311fde20 and 0x73bf311fde20, the run's is 0x73bf311fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 31/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 32/50 (00:00:00 elapsed so far, 19 iterations remaining)
+        FAIL [   0.003s] [32/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3910060) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 139306618314288
+     right: 139306618314288
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [32/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3910059) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [32/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3910061) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x7a0519bfde20 and 0x7a0519bfde20, the run's is 0x7a0519bfde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 32/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 33/50 (00:00:00 elapsed so far, 18 iterations remaining)
+        FAIL [   0.003s] [33/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3910073) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 136376659992112
+     right: 136376659992112
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [33/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3910075) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [33/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3910074) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x7f14033fde20 and 0x7f14033fde20, the run's is 0x7f14033fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 33/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 34/50 (00:00:00 elapsed so far, 17 iterations remaining)
+        FAIL [   0.003s] [34/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3910092) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 138480711622192
+     right: 138480711622192
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [34/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3910087) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x79018a5fde20 and 0x79018a5fde20, the run's is 0x79018a5fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [34/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3910089) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 34/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 35/50 (00:00:00 elapsed so far, 16 iterations remaining)
+        FAIL [   0.003s] [35/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3910102) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 140363329166896
+     right: 140363329166896
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [35/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3910101) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [35/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3910104) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x767da35fde20 and 0x767da35fde20, the run's is 0x767da35fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 35/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 36/50 (00:00:00 elapsed so far, 15 iterations remaining)
+        FAIL [   0.003s] [36/50] (1/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3910115) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x7d0fdadfde20 and 0x7d0fdadfde20, the run's is 0x7d0fdadfde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [36/50] (2/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3910119) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 125939975446064
+     right: 125939975446064
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [36/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3910118) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 36/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 37/50 (00:00:00 elapsed so far, 14 iterations remaining)
+        FAIL [   0.003s] [37/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3910131) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 135562614791728
+     right: 135562614791728
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [37/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3910130) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [37/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3910129) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x741232bfde20 and 0x741232bfde20, the run's is 0x741232bfde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 37/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 38/50 (00:00:00 elapsed so far, 13 iterations remaining)
+        FAIL [   0.003s] [38/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3910145) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 139668737744432
+     right: 139668737744432
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [38/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3910144) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x7ae27d1fde20 and 0x7ae27d1fde20, the run's is 0x7ae27d1fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [38/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3910143) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.004s] iteration 38/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 39/50 (00:00:00 elapsed so far, 12 iterations remaining)
+        FAIL [   0.003s] [39/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3910157) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 125519118982704
+     right: 125519118982704
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [39/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3910158) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [39/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3910161) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x7378231fde20 and 0x7378231fde20, the run's is 0x7378231fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 39/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 40/50 (00:00:00 elapsed so far, 11 iterations remaining)
+        FAIL [   0.003s] [40/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3910171) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 124604293045808
+     right: 124604293045808
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [40/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3910172) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [40/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3910174) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x76bf32bfde20 and 0x76bf32bfde20, the run's is 0x76bf32bfde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 40/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 41/50 (00:00:00 elapsed so far, 10 iterations remaining)
+        FAIL [   0.003s] [41/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3910185) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 137520572522032
+     right: 137520572522032
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [41/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3910187) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [41/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3910186) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x715e43bfde20 and 0x715e43bfde20, the run's is 0x715e43bfde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 41/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 42/50 (00:00:00 elapsed so far, 9 iterations remaining)
+        FAIL [   0.003s] [42/50] (1/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3910199) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x7d07255fde20 and 0x7d07255fde20, the run's is 0x7d07255fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [42/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3910200) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [42/50] (3/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3910204) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 137296382778928
+     right: 137296382778928
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 42/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 43/50 (00:00:00 elapsed so far, 8 iterations remaining)
+        FAIL [   0.003s] [43/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3910213) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 125755046485552
+     right: 125755046485552
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [43/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3910214) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [43/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3910215) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x7c8b68dfde20 and 0x7c8b68dfde20, the run's is 0x7c8b68dfde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 43/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 44/50 (00:00:00 elapsed so far, 7 iterations remaining)
+        FAIL [   0.003s] [44/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3910229) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 138424298233392
+     right: 138424298233392
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [44/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3910228) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [44/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3910227) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x74bf9bbfde20 and 0x74bf9bbfde20, the run's is 0x74bf9bbfde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 44/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 45/50 (00:00:00 elapsed so far, 6 iterations remaining)
+        FAIL [   0.003s] [45/50] (1/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3910241) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [45/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3910242) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x7db28c1fde20 and 0x7db28c1fde20, the run's is 0x7db28c1fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [45/50] (3/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3910249) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 131252361354800
+     right: 131252361354800
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.004s] iteration 45/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 46/50 (00:00:00 elapsed so far, 5 iterations remaining)
+        FAIL [   0.003s] [46/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3910256) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 125420917743152
+     right: 125420917743152
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [46/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3910255) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x7ae32f7fde20 and 0x7ae32f7fde20, the run's is 0x7ae32f7fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [46/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3910257) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 46/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 47/50 (00:00:00 elapsed so far, 4 iterations remaining)
+        FAIL [   0.003s] [47/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3910270) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 137651944414768
+     right: 137651944414768
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [47/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3910269) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x7322c3dfde20 and 0x7322c3dfde20, the run's is 0x7322c3dfde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [47/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3910275) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 47/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 48/50 (00:00:00 elapsed so far, 3 iterations remaining)
+        FAIL [   0.003s] [48/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3910286) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 131385232703024
+     right: 131385232703024
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [48/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3910283) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [48/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3910284) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x7e69c95fde20 and 0x7e69c95fde20, the run's is 0x7e69c95fde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 48/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 49/50 (00:00:00 elapsed so far, 2 iterations remaining)
+        FAIL [   0.003s] [49/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3910298) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 127079406362160
+     right: 127079406362160
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [49/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3910297) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [49/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3910302) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x7d22b5bfde20 and 0x7d22b5bfde20, the run's is 0x7d22b5bfde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 49/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+ Stress test iteration 50/50 (00:00:00 elapsed so far, 1 iteration remaining)
+        FAIL [   0.003s] [50/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_job_item_leaves_its_result_as_the_end ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_job_item_leaves_its_result_as_the_end
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_job_item_leaves_its_result_as_the_end' (3910311) panicked at crates/eml_nrt/src/exec.rs:1206:9:
+    assertion `left != right` failed: the job item is entered with the run's argv
+      left: 123795440393776
+     right: 123795440393776
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [50/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+  stdout ───
+
+    running 1 test
+    test exec::tasks::two_workers_enter_task_items_at_once ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::two_workers_enter_task_items_at_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::two_workers_enter_task_items_at_once' (3910313) panicked at crates/eml_nrt/src/exec.rs:1265:9:
+    the argvs are 0x793ec3dfde20 and 0x793ec3dfde20, the run's is 0x793ec3dfde20
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] [50/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+  stdout ───
+
+    running 1 test
+    test exec::tasks::a_task_on_another_worker_leaves_the_roots_word ... FAILED
+
+    failures:
+
+    failures:
+        exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'exec::tasks::a_task_on_another_worker_leaves_the_roots_word' (3910312) panicked at crates/eml_nrt/src/exec.rs:1315:9:
+    assertion `left == right` failed
+      left: [Word::imm(5)]
+     right: [Word::imm(77)]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+ Stress test [   0.003s] iteration 50/50: 3 tests run: 0 passed, 3 failed, 107 skipped
+────────────
+     Summary [   0.164s] 50/50 stress run iterations: 0 passed, 50 failed
+        FAIL [   0.003s] [ 1/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [ 1/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [ 1/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [ 2/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [ 2/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [ 2/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [ 3/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [ 3/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [ 3/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [ 4/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [ 4/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [ 4/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [ 5/50] (1/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [ 5/50] (2/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [ 5/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [ 6/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [ 6/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [ 6/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [ 7/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [ 7/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [ 7/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [ 8/50] (1/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [ 8/50] (2/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [ 8/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [ 9/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [ 9/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [ 9/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [10/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [10/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [10/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [11/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [11/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [11/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [12/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [12/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [12/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [13/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [13/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [13/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [14/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [14/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [14/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [15/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [15/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [15/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [16/50] (1/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [16/50] (2/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [16/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [17/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [17/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [17/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [18/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [18/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [18/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [19/50] (1/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [19/50] (2/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [19/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [20/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [20/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [20/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [21/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [21/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [21/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [22/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [22/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [22/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [23/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [23/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [23/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [24/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [24/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [24/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [25/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [25/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [25/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [26/50] (1/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [26/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.004s] [26/50] (3/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [27/50] (1/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [27/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [27/50] (3/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [28/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [28/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [28/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [29/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [29/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [29/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [30/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [30/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [30/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [31/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [31/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [31/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [32/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [32/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [32/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [33/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [33/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [33/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [34/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [34/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [34/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [35/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [35/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [35/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [36/50] (1/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [36/50] (2/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [36/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [37/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [37/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [37/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [38/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [38/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [38/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [39/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [39/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [39/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [40/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [40/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [40/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [41/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [41/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [41/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [42/50] (1/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [42/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [42/50] (3/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [43/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [43/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [43/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [44/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [44/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [44/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [45/50] (1/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [45/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [45/50] (3/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [46/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [46/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [46/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [47/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [47/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [47/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [48/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [48/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [48/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [49/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [49/50] (2/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+        FAIL [   0.003s] [49/50] (3/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [50/50] (1/3) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        FAIL [   0.003s] [50/50] (2/3) eml_nrt exec::tasks::two_workers_enter_task_items_at_once
+        FAIL [   0.003s] [50/50] (3/3) eml_nrt exec::tasks::a_task_on_another_worker_leaves_the_roots_word
+error: test run failed

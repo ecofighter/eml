@@ -1,0 +1,45 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+warning: unreachable expression
+   --> crates/eml_rows/src/rows.rs:163:9
+    |
+142 | / macro_rules! value_of {
+143 | |     (obj, $v:ident) => {
+144 | |         Ok(Value::Word($v))
+145 | |     };
+...   |
+163 | |         match $v {}
+    | |         ^^^^^^^^^^^ unreachable expression
+164 | |     };
+165 | | }
+    | |_- this warning originates in the macro `value_of` which comes from the expansion of the macro `extern_rows`
+...
+775 |                           let value = unsafe { $first::<M>(ctx $(, $arg)*) }?;
+    |                                                                             - any code following this expression is unreachable
+...
+787 |   extern_rows!(defs);
+    |   ------------------ in this macro invocation
+    |
+    = note: `#[warn(unreachable_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `eml_rows` (lib) generated 1 warning
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+    Finished `test` profile [optimized + debuginfo] target(s) in 7.40s
+     Running unittests src/lib.rs (target/tsan/x86_64-unknown-linux-gnu/debug/build/eml_nrt/a9695479e3747583/out/eml_nrt-a9695479e3747583)
+
+running 12 tests
+test exec::tasks::a_cancelled_task_resumed_from_the_queue_receives_cancelled ... ok
+test exec::tasks::a_finished_task_wakes_its_waiter ... ok
+test exec::tasks::a_job_item_leaves_its_result_as_the_end ... ok
+test exec::tasks::a_resumed_task_receives_its_wake ... ok
+test exec::tasks::a_started_closure_is_not_left_shared ... ok
+test exec::tasks::a_task_without_an_outcome_is_not_finished ... ok
+test exec::tasks::a_closure_placed_on_another_worker_is_moved_back ... ok
+test exec::tasks::fatal::a_recorded_error_in_a_task_stops_the_run ... ok
+test exec::tasks::fatal::a_task_that_resumes_without_waiting_stops_the_run ... ok
+test exec::tasks::fatal::a_recorded_error_in_a_job_stops_the_run ... ok
+test exec::tasks::fatal::a_task_that_starts_twice_stops_the_run ... ok
+test run::policy::a_seed_reaches_the_policy ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 93 filtered out; finished in 0.01s
+
+exit=0

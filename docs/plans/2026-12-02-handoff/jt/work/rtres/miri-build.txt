@@ -1,0 +1,5 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+   Compiling eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+    Finished `test` profile [optimized + debuginfo] target(s) in 2.24s
+  Executable unittests src/lib.rs (target/miri/x86_64-unknown-linux-gnu/debug/build/eml_rt/6d5407a7aaab7059/out/eml_rt-6d5407a7aaab7059)
+exit 0

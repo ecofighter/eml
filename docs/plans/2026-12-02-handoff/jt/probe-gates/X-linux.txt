@@ -1,0 +1,99 @@
+   Compiling libc v0.2.191
+    Checking verus_builtin v0.0.0-2026-10-11-0230
+    Checking eml_extern v0.1.0 (/home/arakaki/Projects/eml/crates/eml_extern)
+    Checking foldhash v0.2.0
+    Checking rustc-hash v2.1.3
+    Checking smallvec v1.16.4
+    Checking cfg-if v1.0.5
+    Checking log v0.4.34
+    Checking equivalent v1.0.3
+   Compiling vstd v0.0.0-2026-10-25-0158
+   Compiling libm v0.2.16
+   Compiling wasmtime-internal-core v50.0.1
+    Checking allocator-api2 v0.2.21
+   Compiling target-lexicon v0.13.5
+    Checking hashbrown v0.16.1
+    Checking fnv v1.0.7
+    Checking arbitrary v1.5.0
+    Checking cranelift-codegen-shared v0.137.1
+   Compiling cranelift-assembler-x64 v0.137.1
+    Checking unicode-width v0.2.2
+   Compiling cranelift-codegen v0.137.1
+   Compiling anyhow v1.0.104
+    Checking bitflags v2.13.2
+    Checking text-size v1.1.1
+    Checking yansi v1.0.1
+   Compiling memoffset v0.9.1
+    Checking bitflags v1.3.2
+    Checking countme v3.0.1
+    Checking utf8parse v0.2.2
+    Checking rustc-hash v1.1.0
+    Checking hashbrown v0.14.5
+    Checking logos v0.16.1
+    Checking hashbrown v0.17.1
+    Checking libloading v0.9.0
+   Compiling cfg_aliases v0.2.2
+    Checking anstyle-parse v1.0.0
+    Checking colorchoice v1.0.5
+    Checking la-arena v0.3.1
+    Checking is_terminal_polyfill v1.70.2
+    Checking anstyle-query v1.1.5
+    Checking anstyle v1.0.14
+   Compiling nix v0.31.3
+    Checking strsim v0.11.1
+    Checking clap_lex v1.1.1
+    Checking memchr v2.8.3
+    Checking unicode-segmentation v1.13.3
+   Compiling rustix v1.1.6
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+   Compiling getrandom v0.4.3
+    Checking linux-raw-sys v0.12.1
+    Checking fastrand v2.5.0
+    Checking once_cell v1.21.4
+    Checking bumpalo v3.20.3
+    Checking similar v2.7.0
+   Compiling slotmap v1.1.1
+   Compiling eml_gui v0.1.0 (/home/arakaki/Projects/eml/crates/eml_gui)
+    Checking anstream v1.0.0
+    Checking ariadne v0.6.0
+    Checking eml_cabi v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cabi)
+    Checking eml_lir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_lir)
+    Checking clap_builder v4.6.7
+    Checking cranelift-control v0.137.1
+    Checking buffer-redux v1.1.0
+    Checking eml_diagnostics v0.1.0 (/home/arakaki/Projects/eml/crates/eml_diagnostics)
+    Checking rowan v0.17.0
+    Checking indexmap v2.14.2
+    Checking regalloc2 v0.15.2
+    Checking taffy v0.15.1
+    Checking eml_syntax v0.1.0 (/home/arakaki/Projects/eml/crates/eml_syntax)
+    Checking gimli v0.33.0
+    Checking cranelift-bitset v0.137.1
+    Checking wasmtime-internal-jit-icache-coherence v50.0.1
+    Checking cranelift-entity v0.137.1
+    Checking cranelift-bforest v0.137.1
+    Checking clap v4.6.7
+    Checking memmap2 v0.9.12
+    Checking region v3.0.2
+    Checking console v0.16.6
+    Checking eml_hir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_hir)
+    Checking tempfile v3.27.0
+    Checking insta v1.49.0
+    Checking eml_rt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rt)
+    Checking eml_steps v0.1.0 (/home/arakaki/Projects/eml/crates/eml_steps)
+    Checking rustyline v19.0.0
+    Checking eml_types v0.1.0 (/home/arakaki/Projects/eml/crates/eml_types)
+    Checking eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+    Checking eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+    Checking eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+    Checking eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+    Checking eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+    Checking eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+    Checking cranelift-module v0.137.1
+    Checking cranelift-native v0.137.1
+    Checking cranelift-frontend v0.137.1
+    Checking cranelift-jit v0.137.1
+    Checking eml_clink v0.1.0 (/home/arakaki/Projects/eml/crates/eml_clink)
+    Checking eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+    Checking eml_test_support v0.1.0 (/home/arakaki/Projects/eml/crates/eml_test_support)
+    Finished `dev` profile [optimized + debuginfo] target(s) in 12.79s

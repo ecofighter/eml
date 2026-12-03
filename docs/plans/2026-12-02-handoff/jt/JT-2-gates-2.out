@@ -1,0 +1,15 @@
+G1 rc=0 2s 
+G2-full rc=0 15s      Summary [  14.517s] 5603 tests run: 5603 passed, 45 skipped
+G3a rc=0 0s 
+G3b rc=0 2s 
+G4 rc=0 1s 
+G5 rc=0 1s      Summary [   0.166s] 8 tests run: 8 passed, 263 skipped
+G6 snaps: 0
+G7 rc=0 32s      Summary [  26.407s] 1681 tests run: 1681 passed, 4 skipped
+K1 eml_vm: 
+K1 eml_vm: crates/eml_vm/src/lib.rs crates/eml_vm/src/vm.rs crates/eml_vm/tests/machine.rs crates/eml_vm/tests/miri/blocking.lir 
+K3 eml_sched/src: 
+K2a: 0 K2b: 2 K2c: 0
+K4:
+unstaged: 0  cmp plan: same
+staged files: 31

@@ -1,0 +1,26 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+   Compiling rustls v0.23.46
+   Compiling rustls-platform-verifier v0.7.1
+   Compiling eml_tls v0.1.0 (/home/arakaki/Projects/eml/crates/eml_tls)
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+   Compiling eml_test_support v0.1.0 (/home/arakaki/Projects/eml/crates/eml_test_support)
+    Finished `test` profile [optimized + debuginfo] target(s) in 9.17s
+────────────
+ Nextest run ID 2c8068f8-429a-4ae1-8a98-98ffcb718782 with nextest profile: default
+    Starting 8 tests across 1 binary (263 tests skipped)
+        PASS [   0.004s] (1/8) eml_cli::integration citations::unclosed_code_is_an_error
+        PASS [   0.006s] (2/8) eml_cli::integration surface::the_scanner_sees_only_code
+        PASS [   0.020s] (3/8) eml_cli::integration citations::every_linked_document_exists
+        PASS [   0.125s] (4/8) eml_cli::integration citations::every_cited_heading_exists
+        PASS [   0.125s] (5/8) eml_cli::integration citations::no_citation_points_into_reports
+        PASS [   0.154s] (6/8) eml_cli::integration surface::a_public_field_that_names_runtime_memory_is_listed
+        PASS [   0.168s] (7/8) eml_cli::integration surface::a_safe_function_that_names_runtime_memory_is_listed
+        PASS [   0.169s] (8/8) eml_cli::integration surface::an_unsafe_function_states_its_promise
+────────────
+     Summary [   0.170s] 8 tests run: 8 passed, 263 skipped

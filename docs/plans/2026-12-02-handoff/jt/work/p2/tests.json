@@ -1,0 +1,3706 @@
+[
+{
+"crate": "eml_vm",
+"file": "run",
+"test": "run::hello_prints_a_line",
+"line": 12,
+"end": 18,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "run",
+"test": "run::a_call_returns_its_result_to_the_caller",
+"line": 24,
+"end": 31,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "run",
+"test": "run::an_int_wider_than_the_immediate_is_a_constant",
+"line": 41,
+"end": 48,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "run",
+"test": "run::a_tail_call_reuses_the_frame_header",
+"line": 54,
+"end": 59,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "run",
+"test": "run::a_division_by_zero_carries_the_position_of_the_extern",
+"line": 69,
+"end": 76,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "run",
+"test": "run::output_before_an_error_is_flushed",
+"line": 96,
+"end": 105,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "run",
+"test": "run::an_entry_that_returns_an_object_does_not_leak",
+"line": 116,
+"end": 121,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "run",
+"test": "run::a_forgotten_object_is_a_leak",
+"line": 128,
+"end": 133,
+"attrs": [],
+"doc": "verifier は手放さない値を拒むので、通さずに実行して検査モードのリークの検査を確かめる。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "run",
+"test": "run::an_abort_through_a_refused_frame_releases_nothing",
+"line": 246,
+"end": 254,
+"attrs": [],
+"doc": "verifierが拒む関数のフレームは、中断が通っても何も手放さない (docs/spec/vm.mdの「巻き戻しの表」)。中断は正しい 呼ぶ側のhandlerに着地し、フレームが所有していた文字列がrunのリークになる。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "run",
+"test": "run::an_abort_through_a_marked_apply_of_a_refused_frame_releases_nothing",
+"line": 273,
+"end": 283,
+"attrs": [],
+"doc": "拒まれる関数の印のある`apply`を通っても同じである。中断はその着地の地点を通り、その行は着地の印を持ち、 何も手放さない。リークは、文字列と、フレームのevidenceとそれが届く物体 (5つの`Data`の物体) である。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "run",
+"test": "run::an_unused_call_result_does_not_overwrite_a_live_value",
+"line": 307,
+"end": 315,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "run",
+"test": "run::swapped_block_arguments_arrive_swapped",
+"line": 324,
+"end": 335,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "run",
+"test": "run::a_call_resumes_at_the_next_statement_of_its_block",
+"line": 341,
+"end": 350,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "run",
+"test": "run::a_fault_outside_an_extern_has_no_position",
+"line": 372,
+"end": 383,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "run",
+"test": "run::a_heap_fault_inside_an_extern_with_a_position_carries_it",
+"line": 397,
+"end": 406,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "run",
+"test": "run::a_dup_of_a_file_is_a_runtime_error",
+"line": 426,
+"end": 463,
+"attrs": [],
+"doc": "",
+"flags": [
+"Err"
+]
+},
+{
+"crate": "eml_vm",
+"file": "run",
+"test": "run::leaks_are_displayed_with_the_object_counts",
+"line": 467,
+"end": 473,
+"attrs": [],
+"doc": "種類が2つ以上のリークは、種類ごとの数を `, ` でつないで表示する。",
+"flags": [
+"Err"
+]
+},
+{
+"crate": "eml_vm",
+"file": "run",
+"test": "run::boxed_float_survives_a_list",
+"line": 489,
+"end": 519,
+"attrs": [],
+"doc": "`box 1.5` を1要素のリストに入れて取り出し、`unbox` して `box` し直し、もう一度 `unbox` してビット列を表示する。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "run",
+"test": "run::zero_and_negative_zero_constants_stay_distinct",
+"line": 524,
+"end": 555,
+"attrs": [],
+"doc": "`0.0` と `-0.0` は `==` で等しいが、ビット列が違う。定数の表はビット列で引くので、2つを1つにまとめない。箱の定数と 生の定数の両方で確かめる。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "run",
+"test": "run::thaw_copies_only_shared_arrays",
+"line": 560,
+"end": 578,
+"attrs": [],
+"doc": "`thaw` は共有された配列だけを写す (docs/spec/object-model.md の「配列」)。写しは確保が 1 つ増えるので、 配列を後で使うプログラムと使わないプログラムの `allocations` の差はちょうど 1 になる。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::a_code_base_is_shared_and_a_task_moves",
+"line": 24,
+"end": 31,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::a_finished_moves",
+"line": 35,
+"end": 37,
+"attrs": [],
+"doc": "run の結果は worker 0 のスレッドから host に渡る (docs/spec/vm.md の「タスクとスケジュール」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::a_policy_moves_and_a_sched_is_shared",
+"line": 42,
+"end": 49,
+"attrs": [],
+"doc": "方針の値はスレッドをまたいで読み、方針が並べる実行待ちの項は欄の lock の下でスレッドをまたぐ (docs/spec/vm.md の「タスクとスケジュール」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::the_default_config_is_fast_with_a_fresh_unbounded_control",
+"line": 52,
+"end": 59,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::with_debug_heap_sets_the_flag",
+"line": 62,
+"end": 70,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::the_default_sched_is_sequential",
+"line": 73,
+"end": 82,
+"attrs": [],
+"doc": "",
+"flags": [
+"Seeded"
+]
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::the_default_clock_is_virtual",
+"line": 86,
+"end": 92,
+"attrs": [],
+"doc": "ライブラリの既定の時計は、すべてのタスクが待つときにだけ進む仮想の時計である (docs/spec/vm.md の「時計と driver」)。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::with_control_replaces_the_control",
+"line": 95,
+"end": 104,
+"attrs": [],
+"doc": "",
+"flags": [
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::a_cloned_config_shares_its_control",
+"line": 109,
+"end": 119,
+"attrs": [],
+"doc": "止める理由のビットは `Control::clear` でしか下りないので、`clone` した設定で続けて流すと前の実行の割り込みで止まる。 実行ごとに新しい設定を作るのはこのためである。",
+"flags": [
+"interrupt"
+]
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::a_seeded_run_of_one_task_does_not_preempt",
+"line": 139,
+"end": 150,
+"attrs": [],
+"doc": "タスクが1つだけなら、seed の方針の予算が尽きても切り替える先がなく、横取りは起きない。仕事の回数も逐次と同じである。",
+"flags": [
+"preempt",
+"Seeded"
+]
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::an_interrupted_control_stops_at_the_first_safepoint",
+"line": 154,
+"end": 167,
+"attrs": [],
+"doc": "実行の前に割り込まれた `Control` では、最初の安全点で止まる。",
+"flags": [
+"interrupt"
+]
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::an_interrupt_inside_read_all_is_an_interrupt",
+"line": 171,
+"end": 183,
+"attrs": [],
+"doc": "安全点を通らずに `FileIn.read_all` に着くプログラムは、読みの中で止まる。止めたのは extern なので `Extern` の誤りになる。",
+"flags": [
+"interrupt"
+]
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::only_an_interrupt_is_interrupted",
+"line": 218,
+"end": 228,
+"attrs": [],
+"doc": "割り込みだけが真になる。上限で止めたことも、終了の求めも、ほかの誤りも、リークも割り込みではない。",
+"flags": [
+"interrupt",
+"Err"
+]
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::only_a_terminate_is_terminated",
+"line": 233,
+"end": 242,
+"attrs": [],
+"doc": "終了の求めだけが真になる。安全点で止めたときも、ハンドルの読みの中で止めたときも真で、割り込みや上限では偽である (docs/spec/vm.md の「上限と割り込み」)。",
+"flags": [
+"interrupt",
+"Err"
+]
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::an_exit_is_written_to_the_end_field",
+"line": 254,
+"end": 266,
+"attrs": [],
+"doc": "`main` の底は `exit` の終了コードを `Control` の終わりの欄に書き、`Finished.exit` はそこから来る (docs/spec/vm.md の「`exit`」)。",
+"flags": [
+"exit"
+]
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::a_machine_runs_again_after_an_exit",
+"line": 271,
+"end": 275,
+"attrs": [],
+"doc": "終わりの欄は run ごとに開くので、`exit` で終わった `Machine` の次の run は `exit` を報告しない (docs/spec/vm.md の「誤り、止めること、終わり」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::an_exit_from_a_task_recovers_and_reports_the_code",
+"line": 295,
+"end": 318,
+"attrs": [],
+"doc": "本体が`FileIn`を持ち、別のタスクが中の`Async.scope`で待つ間に、タスク`t`が`exit 3`を呼ぶ。タスクの底の`exit`は ほかのタスクを動かさずにrunを捨て、回復がヒープを入れ替えるので、`close`はリークを報告せず、同じ`Machine`の次の runも動く (docs/spec/vm.mdの「誤り、止めること、終わり」)。",
+"flags": [
+"recover",
+"exit"
+]
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::an_interrupt_wakes_a_sleeping_worker",
+"line": 342,
+"end": 368,
+"attrs": [],
+"doc": "すべてのタスクが本物の時計で眠る run は、空きのループが毎回割り込みを読むので、別のスレッドの割り込みで止まる (docs/spec/vm.md の「時計と driver」)。2 秒は止まりの見張りで、本物の眠り (100 秒) よりずっと短い。",
+"flags": [
+"real",
+"interrupt",
+"spawn"
+]
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::an_injected_driver_waits_until_its_deadline",
+"line": 438,
+"end": 460,
+"attrs": [],
+"doc": "`with_driver` で渡した driver の run も監視のスレッドを持つので、空きのループは1回の待ちを切らず、タイマーの期限まで 待つ (docs/spec/vm.md の「時計と driver」)。driver の時計で確かめ、実時間は測らない。",
+"flags": [
+"Machine::new",
+"with_driver"
+]
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::a_real_run_with_a_doorbell_has_a_monitor_from_its_start",
+"line": 467,
+"end": 515,
+"attrs": [
+"#[cfg(target_os = \"linux\")]"
+],
+"doc": "自己パイプのある本物の driver の run は、タスクが1つでも run の始めから監視のスレッドを持ち、割り込みは自己パイプ から監視のスレッドの waker を通って眠る worker に届く (docs/spec/vm.md の「タスクとスケジュール」)。`cargo test` は1つのプロセスでテストを並べるので、ほかのテストの監視のスレッドを見つけて偽に通りうる。nextest の結果で確かめる。",
+"flags": [
+"Machine::new",
+"real",
+"interrupt",
+"spawn"
+]
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::a_real_connection_is_accepted",
+"line": 580,
+"end": 611,
+"attrs": [],
+"doc": "本物の driver で、`listen` のポート 0 が選んだポートへの `connect` を、別のタスクの `accept` が受ける。2つの ストリームの相手の番地は、互いのポートを持つ (docs/spec/stdlib.md の「`Std.Net`」)。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::a_real_connection_carries_bytes_between_tasks",
+"line": 636,
+"end": 651,
+"attrs": [],
+"doc": "本物の driver の接続で、片方のストリームに書いたバイトを別のタスクが読む (docs/spec/stdlib.md の「`Std.Net`」)。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::a_real_read_after_a_finished_probe_does_not_wait",
+"line": 739,
+"end": 779,
+"attrs": [],
+"doc": "本物の driver で、読めるようになるのを待つ操作が終わった後 (受け付けか、その鍵の完了で) に同じ鍵で出す読みは、 受け付けで終わり、その後に driver を待たない。OS が約束しない「書いた直後の読みがその場で終わる」ことは確かめない (docs/spec/vm.md の「時計と driver」)。`with_driver` の driver には中継がないが、この run は空きのループに入る前に 終わる。",
+"flags": [
+"workers",
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::a_real_read_chunk_within_keeps_the_stream",
+"line": 784,
+"end": 805,
+"attrs": [],
+"doc": "本物の driver で、データのないストリームの `read_chunk_within` は期限で `None` を返し、ストリームは続けて使える。後で 相手のタスクが書いたバイトは、次の `read_chunk` が返す (docs/spec/stdlib.md の「`Std.Net`」)。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::a_real_read_line_reads_lines_split_across_writes",
+"line": 811,
+"end": 852,
+"attrs": [],
+"doc": "本物の driver の `read_line` は、間を置いた2回の書きにまたがる行を1行にし、1回の書きに入った2行を分け、改行のない 最後の行と EOF の `None` を返す。2本目の接続では、`read_line` が読みすぎたバイトを次の `read_chunk` が返す (docs/spec/stdlib.md の「`Std.Net`」)。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::a_real_write_of_8_mib_arrives_whole",
+"line": 857,
+"end": 878,
+"attrs": [],
+"doc": "本物の driver の 8 MiB の `write_bytes` は、送りの buffer を超えて短く終わる送りを driver が出し直し、1つの完了で 終わる。相手のタスクが EOF まで読んだバイトの数は、書いた数と同じである (docs/spec/vm.md の「時計と driver」)。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::an_interrupt_stops_a_run_blocked_in_a_real_accept",
+"line": 884,
+"end": 906,
+"attrs": [],
+"doc": "接続の来ないリスナーで受けを待つ run は、空きのループが割り込みを読むので、別のスレッドの割り込みで止まる。止める ときに受けの操作を取り消して待ちきるので、検査モードの漏れの検査も通る (docs/spec/vm.md の「時計と driver」)。 割り込みは `waiting` が出てから送るので、受けの待ちの間に届く。",
+"flags": [
+"real",
+"interrupt"
+]
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::an_interrupt_stops_a_run_waiting_on_a_lookup",
+"line": 917,
+"end": 938,
+"attrs": [],
+"doc": "名前の解決を待つ run も、割り込みで止まる。止めるときの `quiesce` は解決を手放し、終わりを待たない (docs/spec/vm.md の「時計と driver」)。",
+"flags": [
+"workers",
+"real",
+"interrupt"
+]
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::a_timeout_around_a_slow_lookup_returns_none",
+"line": 943,
+"end": 961,
+"attrs": [],
+"doc": "名前の解決を待つ `connect` を `timeout` で囲むと、期限の取り消しが解決を手放し、`timeout` は `None` を返す (docs/spec/stdlib.md の「`Std.Net`」)。",
+"flags": [
+"workers",
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::a_real_file_is_written_and_read_back",
+"line": 1003,
+"end": 1035,
+"attrs": [],
+"doc": "本物の driver で、ほかの worker に置いたタスクが `Std.Stream` で本物のファイルを書き、読み直す。読みと書きは 開いたタスクの I/O の host の driver のプールの仕事で、貸した記憶にプールのスレッドが読み書きする (docs/spec/vm.md の「時計と driver」)。",
+"flags": [
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::a_stream_open_of_a_fifo_or_a_socket_fails_at_once",
+"line": 1042,
+"end": 1072,
+"attrs": [
+"#[cfg(unix)]"
+],
+"doc": "FIFO は読むために開いても止まらず (`O_NONBLOCK`)、書くために開けば読み手がないので開く前に断られる。ソケットの ファイルは開けない。どれも通常のファイルでないので、どの向きでもプールの仕事を出す前に同じ失敗になる (docs/spec/stdlib.md の「`Std.Stream`」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::a_stream_open_of_a_device_fails_at_once",
+"line": 1078,
+"end": 1094,
+"attrs": [
+"#[cfg(windows)]"
+],
+"doc": "Windows のデバイスは、std の metadata が通常のファイルと見ても見なくても、プールの仕事を出す前に同じ失敗になる (docs/spec/stdlib.md の「`Std.Stream`」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "api",
+"test": "api::the_stats_fields_follow_the_declaration",
+"line": 1097,
+"end": 1112,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::scope_returns_the_value_of_its_body",
+"line": 19,
+"end": 26,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::main_is_the_root_task",
+"line": 30,
+"end": 56,
+"attrs": [],
+"doc": "rowに`Async`を持つ`main`は、runの根のタスクとして動く。runは、待たれていない子が終わるまで終わらない。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::a_root_failure_names_main",
+"line": 61,
+"end": 88,
+"attrs": [],
+"doc": "根のタスクの失敗は、`main`の中で起きても子のタスクで起きても、位置を持たず`main`の名前を付けて報告する (docs/spec/vm.md の「誤り、止めること、終わり」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::run_waits_for_the_tasks_started_in_its_scope",
+"line": 103,
+"end": 105,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::the_seeded_runs_agree_with_the_sequential_run",
+"line": 109,
+"end": 124,
+"attrs": [],
+"doc": "seed の方針でも、出力とスケジュールによらない `RunStats` は逐次と同じである。",
+"flags": [
+"Seeded"
+]
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::await_returns_the_value_before_and_after_the_task_ends",
+"line": 128,
+"end": 140,
+"attrs": [],
+"doc": "相手が終わる前の `await` は継続だけになって待ち、終わった後の `await` もいつも継続を渡してから再開する。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::yield_now_takes_turns",
+"line": 144,
+"end": 161,
+"attrs": [],
+"doc": "`yield_now` は実行待ちの列の後ろへ回るので、逐次の方針では3つのタスクが順に1行ずつ出力する。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::await_raises_the_panic_of_the_task_again",
+"line": 166,
+"end": 196,
+"attrs": [],
+"doc": "子の`panic`は`await`が文言のまま起こし直す。捕まえなければ根のタスクの失敗になって`main`の名前で報告され、 `await`を`try_panic`で囲めば捕まえられる。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::an_unawaited_lin_result_does_not_leak",
+"line": 200,
+"end": 210,
+"attrs": [],
+"doc": "待たないタスクの `MutArray` の結果は、ハンドルを落とした知らせでセルを放すときに落ちる。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::await_returns_a_lin_result",
+"line": 214,
+"end": 227,
+"attrs": [],
+"doc": "`Lin` の結果は thunk に包まず、値のまま預かる行を通って `await` に届く。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::a_task_result_is_marked_before_it_is_deposited",
+"line": 231,
+"end": 253,
+"attrs": [],
+"doc": "タスクの結果は `finish_ok` が預ける前に印を付ける。`Int` は即値で印が要らず、`String` の物体は1つ印を付ける。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::the_second_failure_of_a_scope_is_counted_as_dropped",
+"line": 257,
+"end": 275,
+"attrs": [],
+"doc": "スコープの最初の失敗より後の失敗だけを `dropped_failures` に数える。失敗する子が2つなら、1つが残らない。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::the_task_counts_do_not_depend_on_the_schedule",
+"line": 280,
+"end": 312,
+"attrs": [],
+"doc": "本体が2つの子を始めて両方を待つと、タスクは3つ、継続を渡す待ちは2つである。`shared_objects` は、始めるときの `share` が数える。4つの欄は seed によらない。",
+"flags": [
+"Seeded"
+]
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::a_dropped_handle_cancels_a_parked_task",
+"line": 317,
+"end": 339,
+"attrs": [],
+"doc": "落としたハンドルのタスクが継続で待っていれば、受け箱の処理が待ちを外して `Cancelled` で再開する。実行待ちの列に いる `yield_now` のタスクは、再開するときに `Cancelled` を受ける。逐次の方針の数を固定する。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::the_budget_yields_once_every_128_checks",
+"line": 343,
+"end": 365,
+"attrs": [],
+"doc": "`check_cancelled` は 128 回目の呼び出しで予算を使い切り、1回だけ `yield_now` でほかのタスクに worker を渡す。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::a_task_sleeps_and_prints",
+"line": 369,
+"end": 381,
+"attrs": [],
+"doc": "仮想の時計では、すべてのタスクが待つときだけ時間が進むので、眠りは待たずに終わる (docs/spec/vm.md の「時間の待ち」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::sleeps_registered_together_end_in_the_order_of_their_lengths",
+"line": 385,
+"end": 420,
+"attrs": [],
+"doc": "同じ忙しい期間に登録した眠りは、どのスケジュールでも長さの順に満ちる。",
+"flags": [
+"Seeded"
+]
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::a_sleep_of_zero_or_less_yields",
+"line": 424,
+"end": 438,
+"attrs": [],
+"doc": "0 以下の眠りは、輪に載らずに列の後ろへ回るだけである。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::a_dropped_handle_cancels_a_sleeping_task",
+"line": 442,
+"end": 459,
+"attrs": [],
+"doc": "眠るタスクのハンドルを落とすと、受け箱の処理が輪の項ごと待ちを外し、タスクは眠り切らずに `Cancelled` で終わる。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::a_shielded_sleep_is_not_cancelled",
+"line": 463,
+"end": 480,
+"attrs": [],
+"doc": "`shield` の中の眠りは取り消しで外れず、眠り切った後の最初の取り消しの地点でタスクが `Cancelled` で終わる。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::the_longest_sleeps_saturate",
+"line": 484,
+"end": 496,
+"attrs": [],
+"doc": "期限は飽和するので、どんな長さの眠りも誤りにならない。仮想の時計が端に着いた後の眠りは、次の空きで満ちる。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::a_long_sleep_on_the_virtual_clock_does_not_wait",
+"line": 500,
+"end": 509,
+"attrs": [],
+"doc": "仮想の時計は 60 秒の眠りを待たない。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::timeout_runs_the_body_in_the_calling_task",
+"line": 513,
+"end": 546,
+"attrs": [],
+"doc": "`timeout` は本体を呼んだタスクで動かし、期限のタスクを1つだけ始める。数え方は docs/spec/stdlib.md の「時間」のとおり。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::race_decides_the_winner_in_one_claim",
+"line": 550,
+"end": 577,
+"attrs": [],
+"doc": "`race` は腕のタスクを2つ始め、勝ちを `claim_scope` の1行で決める。数え方は docs/spec/stdlib.md の「時間」のとおり。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::drain_within_waits_until_the_scope_has_no_task",
+"line": 582,
+"end": 610,
+"attrs": [],
+"doc": "`drain_within` は `s` に属するタスクがなくなるのを待ち、その待ちを `timeout` で区切る。数え方は docs/spec/stdlib.md の「時間」のとおり。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::a_task_parked_on_a_job_lets_the_worker_run_other_tasks",
+"line": 615,
+"end": 628,
+"attrs": [],
+"doc": "`compute` で待つタスクは継続だけになって park し、その間に worker はほかのタスクと仕事を動かす。`compute` 1回で `parks` が1つ増え、`tasks` は増えない (docs/spec/vm.md の「`RunStats`」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::a_cancel_reaches_a_task_parked_on_a_job_only_after_the_job",
+"line": 633,
+"end": 655,
+"attrs": [],
+"doc": "仕事を待つタスクへの取り消しは、仕事が終わってから届く。`drop_job` は終わった仕事の `Lin` の結果を落とすので、 検査モードで漏れが出ない (docs/spec/vm.md の「取り消しの届け方」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::a_cancelled_compute_counts_one_park_and_one_cancel_under_every_schedule",
+"line": 660,
+"end": 706,
+"attrs": [],
+"doc": "自分のスコープを取り消してから `compute` を呼ぶと、仕事は最後まで動き、仕事の後で取り消しが1回だけ届く。どの スケジュールでも出力と `parks` は逐次と同じである。",
+"flags": [
+"Seeded"
+]
+},
+{
+"crate": "eml_vm",
+"file": "tasks",
+"test": "tasks::exit_abandons_a_queued_job",
+"line": 710,
+"end": 727,
+"attrs": [],
+"doc": "実行待ちに積んだままの仕事があっても、`exit` は run を捨てて終わる。",
+"flags": [
+"exit"
+]
+},
+{
+"crate": "eml_vm",
+"file": "roots",
+"test": "roots::a_value_set_in_a_root_is_read_back",
+"line": 13,
+"end": 28,
+"attrs": [],
+"doc": "根に置いた文字列と整数を読み直して表示する。整数は `tobj` に box して置き、文字列はそのまま `obj` で読む。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "roots",
+"test": "roots::reading_an_empty_root_is_an_error",
+"line": 35,
+"end": 41,
+"attrs": [],
+"doc": "空の根は、どちらのモードでも読めない。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "roots",
+"test": "roots::root_primitives_name_their_root",
+"line": 54,
+"end": 62,
+"attrs": [],
+"doc": "",
+"flags": [
+"disasm"
+]
+},
+{
+"crate": "eml_vm",
+"file": "roots",
+"test": "roots::a_right_child_reads_a_root",
+"line": 207,
+"end": 212,
+"attrs": [],
+"doc": "前の入力が根に置いた組を、`par` の右の子が読める。fork が根に共有の印を付けるので、検査モードは子の ID での 読み込みを `WrongOwner` で断らない。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "roots",
+"test": "roots::a_par_after_a_child_error_reads_the_roots_again",
+"line": 217,
+"end": 229,
+"attrs": [],
+"doc": "子の誤りの後の回復は、共有の印の付いた根を main の ID の局所の物体として写す。次の入力の fork がまた印を付ける ので、同じ `Machine` の `par` の子がまた根を読める。",
+"flags": [
+"Err"
+]
+},
+{
+"crate": "eml_vm",
+"file": "roots",
+"test": "roots::a_root_shared_by_an_earlier_fork_is_read_again",
+"line": 233,
+"end": 238,
+"attrs": [],
+"doc": "印の付いた根は、次の入力の fork でも共有のままである。印を付け直さなくても、右の子が読める。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "roots",
+"test": "roots::a_nested_right_child_reads_a_root",
+"line": 242,
+"end": 247,
+"attrs": [],
+"doc": "右の子の中の fork でも、根は共有のままなので、内側の右の子が読める。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "roots",
+"test": "roots::a_root_set_below_the_shared_ones_is_shared_at_the_next_fork",
+"line": 251,
+"end": 259,
+"attrs": [],
+"doc": "印を付け終えた根より前の番号に後から置いた根にも、次の fork が印を付ける。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "par",
+"test": "par::both_children_return_values",
+"line": 265,
+"end": 271,
+"attrs": [],
+"doc": "両方の子が値を返すと、join は2つの値の組を作る。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "par",
+"test": "par::a_child_panic_is_caught_by_the_child_try_panic",
+"line": 280,
+"end": 297,
+"attrs": [],
+"doc": "子の中の`try_panic`は、子の中の`panic`を捕まえる。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "par",
+"test": "par::an_uncaught_child_panic_is_a_runtime_error",
+"line": 301,
+"end": 318,
+"attrs": [],
+"doc": "子の中で捕まえられない`panic`はrunの実行時エラーで、子の関数の名前を持つ。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "par",
+"test": "par::a_child_does_not_reach_the_handler_of_its_parent",
+"line": 322,
+"end": 343,
+"attrs": [],
+"doc": "子の`evv`は空である。子が行う操作は、親のhandlerに届かない。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "par",
+"test": "par::nested_pars_return_nested_pairs",
+"line": 347,
+"end": 358,
+"attrs": [],
+"doc": "入れ子の `par`。左の子の左の子は親のスタックの上で、右の子の右の子は右の子のタスクから作るタスクで動く。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "par",
+"test": "par::a_right_depth_error_ends_the_run",
+"line": 401,
+"end": 407,
+"attrs": [],
+"doc": "右の子の誤りはrunを終わらせる。ここでは短い左の子が、右の子が走る前に出力を終える。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "par",
+"test": "par::a_left_depth_error_stops_at_once",
+"line": 419,
+"end": 425,
+"attrs": [],
+"doc": "左の子の誤りはすぐに評価を止める。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "par",
+"test": "par::one_of_two_failing_children_ends_the_run",
+"line": 438,
+"end": 466,
+"attrs": [],
+"doc": "両方の子が1つのworkerで誤りで止まる。最初の誤りがrunを終わらせるので、2つ目は起きない。逐次の方針では左の子が 先に走る。seedの下では、スケジュールが先に失敗させた方の子である。",
+"flags": [
+"Seeded"
+]
+},
+{
+"crate": "eml_vm",
+"file": "par",
+"test": "par::a_right_child_error_ends_the_run_with_its_own_child_unrun",
+"line": 471,
+"end": 477,
+"attrs": [],
+"doc": "右の子の中の`par`の左の子の誤りは、右の子の誤りでrunを終わらせる。右の子が作った右の子は走らない。ここでは短い 左の子が、右の子が走る前に出力を終える。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "par",
+"test": "par::recursion_through_par_hits_the_depth_limit",
+"line": 493,
+"end": 513,
+"attrs": [],
+"doc": "右の子の深さは fork のときの親の深さから数えるので、`par` を通る再帰はどちらの子の側でも深さの上限で止まる。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "par",
+"test": "par::an_interrupt_stops_the_run_before_the_right_child_runs",
+"line": 517,
+"end": 523,
+"attrs": [],
+"doc": "割り込みは子の中でもすぐに実行を止める。`par` の後の安全点で、右の子が始まる前に止まる。",
+"flags": [
+"interrupt"
+]
+},
+{
+"crate": "eml_vm",
+"file": "par",
+"test": "par::a_transferred_mut_array_is_written_by_both",
+"line": 547,
+"end": 565,
+"attrs": [],
+"doc": "右の子の閉包が捕まえた `MutArray` は、fork で子へ移り、子がその場で書き換える。join で親の局所に戻るので、親もその 場で書き換えられる。印付けか移し戻しを外すと、検査モードが `WrongOwner` を返す。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "par",
+"test": "par::a_captured_value_the_parent_keeps_is_marked_and_shared",
+"line": 581,
+"end": 594,
+"attrs": [],
+"doc": "右の閉包が捕まえた `lin` でない組は親も持つので (rc 2)、fork はそれに共有の印を付けて、所有を移さない。右の子は 組を読んで新しい組を返し、親は join の後で同じ組を読んで手放す。印付けを外すと、検査モードは子の読み込みを `WrongOwner` で断る。共有にした組の rc を親と子が別々に減らしても、漏れも誤りもない。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "par",
+"test": "par::a_lin_result_moves_back_to_the_parent",
+"line": 611,
+"end": 628,
+"attrs": [],
+"doc": "右の子が返した `lin` の値は、移し戻しで親の局所の物体になるので、親が手放せる。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "par",
+"test": "par::a_child_that_leaks_fails_at_its_join",
+"line": 645,
+"end": 652,
+"attrs": [],
+"doc": "右の子が手放し忘れた物体は、join で右の子の ID を退かせるときに `TransferLeak` になる。`par` がなければ、同じ漏れは 実行の終わりの `Leak` まで見つからない。verifier はこの IR を断るので、VM 自身の見張りとして検査モードだけで流す。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "par",
+"test": "par::seeds_preempt_long_children_and_sequential_never_preempts",
+"line": 707,
+"end": 720,
+"attrs": [],
+"doc": "seed の方針は長く走る子を横取りする。逐次の方針は横取りしない。どちらでも出力とスケジュールによらない `RunStats` は同じである (`run_par_lir`)。",
+"flags": [
+"preempt",
+"Seeded"
+]
+},
+{
+"crate": "eml_vm",
+"file": "par",
+"test": "par::a_seed_reruns_the_same_schedule",
+"line": 724,
+"end": 731,
+"attrs": [],
+"doc": "同じ seed は同じスケジュールを繰り返す。",
+"flags": [
+"Seeded"
+]
+},
+{
+"crate": "eml_vm",
+"file": "par",
+"test": "par::the_run_stats_do_not_depend_on_the_schedule",
+"line": 736,
+"end": 750,
+"attrs": [],
+"doc": "方針によらず`RunStats`が同じになるのは、切り替えがRCに触れず、forkとjoinの仕事が子の値だけで 決まるためである。同時に生きている物体の数だけは、子が交互に進む順で変わる。",
+"flags": [
+"Seeded"
+]
+},
+{
+"crate": "eml_vm",
+"file": "par",
+"test": "par::source::a_left_panic_does_not_rescue_a_right_error",
+"line": 788,
+"end": 797,
+"attrs": [],
+"doc": "左の子の`Panic`は、右の子の誤りを救わない。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "chan",
+"test": "chan::send_waits_for_room_and_recv_waits_for_items",
+"line": 26,
+"end": 61,
+"attrs": [],
+"doc": "容量 1 の channel では、送り手は1つ積むごとに枠を待ち、受け手は1つ取るごとに品物を待つ。待つたびに継続を `park_send` か `park_recv` に渡すので、`channel_waits` は `parks` にも数える。閉じて取り切った channel はその場で 放すので、run の終わりに放す channel はない。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "chan",
+"test": "chan::waiting_senders_are_woken_in_order",
+"line": 65,
+"end": 80,
+"attrs": [],
+"doc": "待っている送り手は、待ち始めた順に起こす。容量 0 の channel で、受け手が待つたびに先頭の送り手を1つ起こす。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "chan",
+"test": "chan::waiting_receivers_are_woken_in_order",
+"line": 84,
+"end": 99,
+"attrs": [],
+"doc": "待っている受け手も、待ち始めた順に起こす。積むたびに先頭の受け手を1つ起こす。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "chan",
+"test": "chan::close_wakes_every_waiter",
+"line": 104,
+"end": 126,
+"attrs": [],
+"doc": "`close` は待っている受け手と送り手をすべて起こす。起こされた受け手は閉じて空の channel で `None` を、送り手は値を `Rejected` で受け取る。3つの待ち手は `yield_now` の間に待ち始めるので、`channel_waits` は 3 である。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "chan",
+"test": "chan::a_cancelled_waiting_sender_leaves_the_queue_and_frees_its_value",
+"line": 131,
+"end": 161,
+"attrs": [],
+"doc": "待っている送り手を取り消すと、送り手は送り手の列から外れ、送るはずだった `MutArray` は巻き戻しが落とす。後から 来た受け手は、取り消された送り手を起こさずに待つ (docs/spec/stdlib.md の「取り消し」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "chan",
+"test": "chan::a_woken_receiver_waits_again_when_the_item_was_taken",
+"line": 166,
+"end": 186,
+"attrs": [],
+"doc": "起こされた受け手より先に、速い道の受け手が品物を取ることがある。起こされた受け手はやり直しで空の channel を見て 待ち直し、次の品物で起こされる。待ちは2回になる (docs/spec/stdlib.md の「`Std.Chan`」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "chan",
+"test": "chan::a_sender_woken_for_a_cancelled_receiver_waits_again",
+"line": 192,
+"end": 214,
+"attrs": [],
+"doc": "受け手が待つと容量 0 の channel に枠が1つ開き、待っている送り手を起こす。起こされた送り手が動く前にその受け手が 取り消されると、送り手は速い道をやり直して枠のないことを知り、待ち直す。品物は積まれず、次に来た受け手が送り手を 起こし直す (docs/spec/stdlib.md の「取り消し」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "chan",
+"test": "chan::a_woken_receiver_receives_before_its_cancellation_is_raised",
+"line": 219,
+"end": 239,
+"attrs": [],
+"doc": "品物を積んで起こした受け手は、動く前に取り消されても、まず受け取りをやり直して品物を受け取る。取り消しは次の 取り消しの地点が投げる (docs/spec/stdlib.md の「取り消し」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "chan",
+"test": "chan::a_refused_value_is_not_marked",
+"line": 244,
+"end": 266,
+"attrs": [],
+"doc": "枠がなくて断られた値は channel に入らないので、印を付けない。断られる `try_send` を足しても `shared_objects` は 変わらない (docs/spec/object-model.md の「`share`」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "chan",
+"test": "chan::the_fast_paths_spend_the_budget",
+"line": 271,
+"end": 303,
+"attrs": [],
+"doc": "速い道は予算を1つずつ使う。`try_send` は使い切っても譲らず、次に予算を見る `recv` が1回譲る。`send` は使い切った 所で譲り、再開した後のやり直しでもう1つ使う (docs/spec/stdlib.md の「操作の予算」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "chan",
+"test": "chan::the_channels_left_at_the_end_are_swept",
+"line": 308,
+"end": 333,
+"attrs": [],
+"doc": "run の終わりには、閉じていない channel と、閉じても品物の残った channel を放し、残った品物をそのとき落とす。 閉じて取り切った channel はその場で放したので数えない。`Lin` の品物も漏れない。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "chan",
+"test": "chan::producers_on_both_workers_feed_the_root_task",
+"line": 381,
+"end": 410,
+"attrs": [],
+"doc": "2つの worker の送り手が、1つの容量 1 の channel に送る。根のタスクは 200 個を受けて足す。",
+"flags": [
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "chan",
+"test": "chan::parked_receivers_on_both_workers_are_woken_by_the_root",
+"line": 415,
+"end": 435,
+"attrs": [],
+"doc": "worker 1と2で待つ受け手を、根のタスクの送りが起こす。`sleep_ms`はどのworkerも眠ったときにだけ戻るので、 送る前に2つとも待っている。",
+"flags": [
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "chan",
+"test": "chan::lin_items_cross_workers_and_come_back",
+"line": 440,
+"end": 484,
+"attrs": [],
+"doc": "`Lin` の品物は送り手の worker から受け手の worker へ移り、書き込んで送り返しても漏れない。閉じない channel に 残した品物は、run の終わりに worker 0 が落とす (docs/spec/vm.md の「channel」)。",
+"flags": [
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "chan",
+"test": "chan::receivers_cancelled_on_both_workers_leave_the_queue",
+"line": 489,
+"end": 513,
+"attrs": [],
+"doc": "worker 1と2で待つ受け手をスコープごと取り消すと、どちらも待ち手の列から外れる。その後の`try_send`は受け手が いないので`Full`を返す (docs/spec/vm.mdの「取り消しの届け方」)。",
+"flags": [
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "chan",
+"test": "chan::every_item_reaches_one_receiver_on_eight_workers",
+"line": 518,
+"end": 556,
+"attrs": [],
+"doc": "8つの worker で、3つの送り手の 300 個の品物は、3つの受け手のどれか1つにだけ届く。受け手は受けるたびに `Counter` を1つ足す。",
+"flags": [
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "chan",
+"test": "chan::counters_add_atomically_across_workers",
+"line": 561,
+"end": 591,
+"attrs": [],
+"doc": "4つの worker のタスクが、譲らずに同じ `Counter` に 1000 回ずつ足し、それぞれ 50 個の `Counter` を作る。足した数は 失われず、作った `Counter` はどれも初めの値を返す (docs/spec/stdlib.md の「`Std.Atomic`」)。",
+"flags": [
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_write_counts_one_completion",
+"line": 52,
+"end": 62,
+"attrs": [],
+"doc": "書きは driver の操作を1つ出し、完了を1つ受けて、待っていたタスクを再開する。待ちは継続を1つ渡す。つなぐまでの 完了3つと待ち4回を合わせて数える。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_read_at_the_peer_eof_returns_the_buffer_unchanged",
+"line": 67,
+"end": 77,
+"attrs": [],
+"doc": "相手が閉じたストリームの読みは、読めるようになった後の読みが 0 バイトで終わり、buffer の中身を変えずに返す。足した 空きは中身に出ない (docs/spec/stdlib.md の「`Std.Net`」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_listen_counts_one_completion",
+"line": 82,
+"end": 99,
+"attrs": [],
+"doc": "`Net.listen` は driver の操作を1つ出し、完了を1つ受けて、待っていたタスクを再開する。リスナーは完了の中身から 集める地点で作る (docs/spec/vm.md の「操作の記録」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::an_accept_and_a_connect_count_three_completions",
+"line": 104,
+"end": 130,
+"attrs": [],
+"doc": "待ち受け、受け、接続はどれも1つの操作で、完了を1つずつ受ける。継続を渡す待ちは、3つの操作と `await` の4回である (docs/spec/vm.md の「操作の記録」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_net_write_and_read_count_three_more_completions_than_setup",
+"line": 135,
+"end": 158,
+"attrs": [],
+"doc": "`Net.write` は driver の操作を1つ出して完了を1つ受け、`Net.read_chunk` は、ストリームが読めるようになるのを待つ 操作と、buffer を貸して読む操作の2つの完了を受ける。待ちはどちらも1回である (docs/spec/vm.md の「`RunStats`」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_timed_out_net_read_counts_one_completion_and_one_timer",
+"line": 164,
+"end": 189,
+"attrs": [],
+"doc": "書き手のない `Net` のストリームの期限付きの読みは、期限が、読めるようになるのを待つ操作に当たり、その取り消しの 完了1つで終わる。buffer を貸す操作は出さない。期限は時間の輪に1つ載り、再開は取り消しでなく `None` である (docs/spec/vm.md の「`RunStats`」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_buffered_read_line_counts_no_completion",
+"line": 194,
+"end": 222,
+"attrs": [],
+"doc": "ストリームの buffer にもう1行ある `Net.read_line` は、driver の操作を出さずに受け付けの時点で終わるので、完了を 受けない。待ちは、すぐ再開する待ちとして1回数える (docs/spec/vm.md の「`RunStats`」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_read_line_that_is_not_utf8_raises_not_utf8",
+"line": 228,
+"end": 243,
+"attrs": [],
+"doc": "UTF-8 でない行の `Net.read_line` は、種類 `NotUtf8` の IO の失敗 `cannot read the stream: the line is not valid UTF-8` を投げる。投げるのは `take_line` で、包みのストリームは巻き戻しが落とすので、検査モードの漏れの検査も通る (docs/spec/stdlib.md の「`Std.Net`」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_cancelled_net_write_wait_raises_cancelled",
+"line": 353,
+"end": 397,
+"attrs": [],
+"doc": "`Net.write` を待つタスクを取り消すと、待ちは driver の取り消しの完了まで続き、`Cancelled` で再開して種類 `Cancelled` の失敗を投げる。`finish` は取り消した操作の誤りを投げず、記録の buffer を落とし、 ストリームは包みが落とすので、検査モードの漏れの検査も通る (docs/spec/stdlib.md の「`Std.Net`」)。",
+"flags": [
+"Machine::new",
+"with_driver"
+]
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_read_cancelled_during_its_transfer_raises_cancelled",
+"line": 403,
+"end": 449,
+"attrs": [],
+"doc": "貸した記憶へ読んでいる間に取り消された読みは、取り消しが間に合わずにバイトを読んでいても、タスクを `Cancelled` で 再開して種類 `Cancelled` の失敗を投げる。取り出しの行は読んだバイトを確定した buffer を返し、包みが落とすので、 検査モードの漏れの検査も通る (docs/spec/stdlib.md の「`Std.Net`」)。",
+"flags": [
+"Machine::new",
+"with_driver"
+]
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::an_op_record_left_at_an_exit_does_not_leak",
+"line": 455,
+"end": 485,
+"attrs": [],
+"doc": "受けの記録がリスナーを持ったまま、本体の `exit` で run が終わる。`main` の終わりの `sweep_all` が、残った 記録を放してリスナーを落とすので、検査モードの漏れの検査が通る。接続する者はいないので、`took` は出ない (docs/spec/vm.md の「操作の記録」)。",
+"flags": [
+"Machine::new",
+"exit"
+]
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::one_task_of_finished_ops_never_waits_on_the_driver",
+"line": 583,
+"end": 625,
+"attrs": [],
+"doc": "1つのタスクが自分で待ち受け、接続し、受け、書いて読む。テストの driver はどれも受け付けの時点で終えるので、 待ちはどれも速い道で続け、driver の `wait` も `completions` も呼ばない。`parks` は `io_wait` の呼び出しの数で、 `completions` は終わった操作の数である。読みは buffer に空きがあるので、その空きを貸す読みを1つだけ出す (docs/spec/vm.md の「`RunStats`」)。",
+"flags": [
+"Machine::new",
+"with_driver"
+]
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_shutdown_and_nodelay_are_ops_that_end_at_submit",
+"line": 631,
+"end": 687,
+"attrs": [],
+"doc": "`shutdown_write` と `set_nodelay` は、ほかの操作と同じく `submit` で driver に出す操作で、受け付けで終わる。持ち主が host なら待たずに取り出すので、`io_wait` を通らず、待ちも予算も数えず、取り消しの地点にもならない。取り消した スコープの中でも投げずに終わり、相手は EOF を読む (docs/spec/stdlib.md の「`Std.Net`」)。",
+"flags": [
+"Machine::new",
+"with_driver"
+]
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::many_controls_spend_no_budget",
+"line": 693,
+"end": 729,
+"attrs": [],
+"doc": "持ち主が host の `set_nodelay` は、予算を使わず、`parks` も数えず、譲らない。予算 (128) を超える数を続けても、 呼ばないプログラムと `parks` と `yields` が同じで、`completions` だけが呼んだ数だけ増える (docs/spec/stdlib.md の「操作の予算」)。",
+"flags": [
+"Machine::new"
+]
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::write_bytes_returns_the_same_buffer",
+"line": 737,
+"end": 786,
+"attrs": [],
+"doc": "`write_bytes` は渡した buffer を写さずにそのまま返す。echo を2つの形で流す。一意の形は、返った buffer を次の往復の 書きに渡す。共有の形は、返った buffer を捨て、引数で持ち続ける同じ buffer を毎回書くので、書く buffer にはいつも もう1つの参照がある。書きは一意を求めないので、往復ごとの確保の数と写したバイトの数は2つの形で同じになる。書きが 一意でない buffer を写すと、共有の形だけ往復ごとに確保と写しが増える。読みの buffer は `Bytes.with_capacity` で作り、 4 バイトの返事を1回の読みで受ける (docs/spec/stdlib.md の「`Std.Net`」、docs/spec/vm.md の「操作の記録」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::echo_counts_do_not_depend_on_the_seed",
+"line": 791,
+"end": 842,
+"attrs": [],
+"doc": "2つのタスクが 20 往復の echo をする。操作が受け付けで終わるかは順で変わるが、`parks` は `io_wait` の呼び出しの数、 `completions` は終わった操作の数なので、どの seed でも同じである (docs/spec/vm.md の「`RunStats`」)。",
+"flags": [
+"Seeded"
+]
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_fast_path_loop_yields_to_another_task_under_sequential",
+"line": 875,
+"end": 887,
+"attrs": [],
+"doc": "`Sequential` で、終わった操作だけを 300 回待つループも、操作の予算を使い切るとほかのタスクに worker を渡す。先に 始めたタスクは、ループの終わりより前に動く (docs/spec/stdlib.md の「操作の予算」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_cancelled_fast_path_loop_stops_at_its_next_wait",
+"line": 893,
+"end": 910,
+"attrs": [],
+"doc": "速い道だけで回るタスクも、取り消すと次の `io_wait` で止まる。タスクは予算の 128 回の `io_wait` (64 周) で譲り、 その間に取り消される。譲った後は待っていた読みの結果を受け取って周を終え、次の書きの前の取り消しの地点で投げる。 取り消しの後に終える操作は高々1つである (docs/spec/vm.md の「取り消しの届け方」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::the_budget_runs_out_at_the_same_point_in_every_schedule",
+"line": 918,
+"end": 969,
+"attrs": [],
+"doc": "2つ目の受けは、始めたタスクの接続が先に走ったかで、受け付けで終わるか待つかが変わる。その後のループは、操作の 予算を越えるまで書き、`check_cancelled`、読みを繰り返す。`io_wait` はどの道でも待ちを1つだけ数えるので、予算の切れる 位置は `check_cancelled` が譲る `yield_now` の待ちの数に表れる。予算は操作が終わっていたかによらず待ちごとに使い、 戻す時点もプログラムで決まるので、その数も `parks` も逐次と seed の run で同じである。書きを1つ足して待ちの数の偶奇を 変えた形と、ループの書きを予算を2つ使う 1000 バイトにした形も流す (docs/spec/stdlib.md の「操作の予算」)。",
+"flags": [
+"Seeded"
+]
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_spent_budget_looks_at_the_os_and_goes_on_alone",
+"line": 976,
+"end": 1023,
+"attrs": [],
+"doc": "操作の予算を使い切った終わった操作の待ちは、保留の操作があれば OS を1回見る。走れるタスクがなければ譲らずに 続け、待ちは譲るときと同じく1つ数える。受けを待つタスクが保留の操作を持つ間に、本体が速い道だけで `n` 周回る。 63 周の待ちは 126 回で予算が残り、64 周の 128 回目で使い切る。64 周の run だけ `wait` が1回多く、`parks` は 1周につき2つずつ増える (docs/spec/stdlib.md の「操作の予算」、docs/spec/vm.md の「時計と driver」)。",
+"flags": [
+"Machine::new",
+"with_driver"
+]
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_read_into_room_does_not_probe",
+"line": 1091,
+"end": 1100,
+"attrs": [],
+"doc": "一意で空きが 8 バイト以上ある buffer の読みは、読めるようになるのを待つ操作を出さず、空きを貸す読みだけを出す。 速いモードでは貸す道が検査の誤りでなく前提に頼るので、両方のモードで流す (docs/spec/vm.md の「操作の記録」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_read_into_word_slack_probes_first",
+"line": 1105,
+"end": 1110,
+"attrs": [],
+"doc": "`Bytes.of_string \"> \"` の空きは、確保器が長さを語に切り上げた 8 バイトより少ない余りだけである。そのため読みは、 読めるようになるのを待ってから、広げた buffer の 65 536 バイトを貸す (docs/spec/vm.md の「操作の記録」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_read_into_empty_bytes_probes_first",
+"line": 1114,
+"end": 1118,
+"attrs": [],
+"doc": "空の `Bytes` の読みは、読めるようになるのを待ってから読む (docs/spec/vm.md の「操作の記録」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_probe_done_at_submit_reads_at_once",
+"line": 1123,
+"end": 1129,
+"attrs": [],
+"doc": "相手が書いた後の読みでは、読めるようになるのを待つ操作が受け付けで終わり、その場で続けて出した読みも受け付けで 終わる。driver を待たずにバイトが返る (docs/spec/vm.md の「操作の記録」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_forwarded_submit_is_settled_by_its_host",
+"line": 1153,
+"end": 1180,
+"attrs": [],
+"doc": "worker 1 に置いたタスクの受けと読みは、driver を持つ worker 0 が受け付けて結果を置き、持ち主の worker 1 が当てる。 仮想の時計の run の driver は worker 0 だけが持つので、読めたことが転送の道を通ったことを示す (docs/spec/vm.md の「時計と driver」)。",
+"flags": [
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_shutdown_on_worker_1_is_done_by_its_host",
+"line": 1185,
+"end": 1213,
+"attrs": [],
+"doc": "worker 1 に置いたタスクの `set_nodelay` と `shutdown_write` も、ほかの操作と同じく host の worker 0 が driver に出す。 書いたバイトの後に、worker 0 の相手が EOF を読む (docs/spec/stdlib.md の「`Std.Net`」)。",
+"flags": [
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_forwarded_control_in_a_cancelled_scope_completes",
+"line": 1218,
+"end": 1244,
+"attrs": [],
+"doc": "別の worker の driver に回した設定の操作は、host が受け付けるまで取り消しを見ずに待つ。取り消したスコープの中でも 投げずに終わり、相手は EOF を読む (docs/spec/stdlib.md の「`Std.Net`」)。",
+"flags": [
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_stream_closed_on_worker_1_reaches_its_peer",
+"line": 1250,
+"end": 1291,
+"attrs": [],
+"doc": "本物の時計で、worker 1 に置いたクライアントが自分の driver で接続し、書いて閉じたストリームを、worker 0 のサーバーが EOF まで読む。落とした worker 1 はそのストリームの host なので、空きで自分の driver に眠るときに閉じる (docs/spec/vm.md の「時計と driver」)。3 秒は止まりの見張りで、時間は確かめない。",
+"flags": [
+"workers",
+"real",
+"spawn"
+]
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_stream_accepted_and_closed_on_worker_1_reaches_its_peer",
+"line": 1298,
+"end": 1338,
+"attrs": [],
+"doc": "本物の時計で、worker 1 に置いたタスクが worker 0 のリスナーで受けたストリームは、最初に書いた worker 1 の driver に 縛られ、worker 1 が書いて閉じると、worker 0 の相手が EOF まで読む (docs/spec/vm.md の「操作の記録」)。落とした worker が host でないときの起こしは `a_stream_bound_on_worker_0_and_closed_on_worker_1_wakes_its_host` が確かめる。 3 秒は止まりの見張りで、時間は確かめない。",
+"flags": [
+"workers",
+"real",
+"spawn"
+]
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_stream_closed_by_its_busy_host_reaches_its_peer_on_worker_1",
+"line": 1345,
+"end": 1407,
+"attrs": [],
+"doc": "本物の時計で、worker 0の根のタスク(`main`)が接続して書き、自分で閉じたストリームを、worker 1に置いたサーバーが EOFまで読む。閉じた後の根は待たずに計算し、回るたびに`Async.yield_now`を呼ぶので、worker 0はdriverで眠らない。 閉じたことはhostの次の切り替えの集める地点で相手に届く (docs/spec/vm.mdの「時計と driver」)。計算を終わらせる旗は サーバーが立てる。3秒は止まりの見張りで、時間は確かめない。",
+"flags": [
+"workers",
+"real",
+"spawn"
+]
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::an_echo_between_two_workers_completes",
+"line": 1413,
+"end": 1458,
+"attrs": [],
+"doc": "本物の時計で、worker 1 に置いたクライアントが自分の driver で接続し、worker 0 の `main` が受けて返したバイトを読む。 各 worker が自分の driver を持つので、クライアントの接続と読み書きは worker 1 が、受けと読み書きは worker 0 が driver に 出す (docs/spec/vm.md の「時計と driver」)。3 秒は止まりの見張りで、時間は確かめない。",
+"flags": [
+"workers",
+"real",
+"spawn"
+]
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::an_accepted_stream_is_used_on_the_worker_of_its_first_task",
+"line": 1465,
+"end": 1510,
+"attrs": [],
+"doc": "本物の時計で、worker 0 のリスナーで受けたストリームを worker 1 に置いたタスクが読んで返す。受けたストリームは縛らずに 渡り、最初に読んだ worker 1 の driver に取り込まれるので、読み書きは worker 1 が自分の driver に出す (docs/spec/vm.md の「操作の記録」)。どの worker が host かは `cells` の単体テストが確かめる。3 秒は止まりの見張りで、 時間は確かめない。",
+"flags": [
+"workers",
+"real",
+"spawn"
+]
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_stream_bound_on_worker_0_and_closed_on_worker_1_wakes_its_host",
+"line": 1517,
+"end": 1558,
+"attrs": [],
+"doc": "本物の時計で、worker 0が受けて設定したストリームはworker 0のdriverに縛られる。それを持たせてworker 1に置いた タスクが書いて閉じると、worker 0の相手がEOFまで読む。ハンドルを落としたworker 1が、driverの待ちで眠るhostの worker 0を起こすためである (docs/spec/vm.mdの「操作の記録」)。普通の方針で流す。閉じるのは、 落としたworkerの次の集める地点まで遅れうる。3秒は止まりの見張りで、時間は確かめない。",
+"flags": [
+"workers",
+"real",
+"spawn"
+]
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::an_accepted_stream_closed_before_any_op_reaches_its_peer",
+"line": 1564,
+"end": 1606,
+"attrs": [],
+"doc": "本物の時計で、受けたストリームを操作を出さずに閉じると、まだどの driver にも取り込んでいないソケットをその場で閉じ、 相手が EOF を読む。worker 1 に置いたタスクが受けて閉じる (docs/spec/vm.md の「操作の記録」)。3 秒は止まりの 見張りで、時間は確かめない。",
+"flags": [
+"workers",
+"real",
+"spawn"
+]
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::an_accepted_stream_left_at_an_exit_is_closed",
+"line": 1612,
+"end": 1674,
+"attrs": [],
+"doc": "本物の時計で、受けたまま操作を出していないストリームを持ったまま `exit` で run が終わっても、ヒープを落とすときに ソケットを閉じ、外の相手が EOF を読む (docs/spec/vm.md の「操作の記録」)。相手はテストのスレッドの std のストリーム で、待ち受けはポート 0 で行い、プログラムが標準エラーに書いたポートへ繋ぐ。3 秒は止まりの見張りで、時間は確かめない。",
+"flags": [
+"workers",
+"real",
+"exit",
+"spawn"
+]
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::an_open_cancelled_while_it_waits_closes_its_file",
+"line": 1810,
+"end": 1834,
+"attrs": [],
+"doc": "`Stream.create` の `io_wait` で待つ間に取り消されたタスクの記録も、取り込みの完了からストリームを作る。包みの `finish` がそれを落とし、ファイルは bin を通して閉じるので、`quiesce` の後のテストの driver にファイルは残らない (docs/spec/vm.md の「操作の記録」、docs/spec/stdlib.md の「`Std.Stream`」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_cancelled_reopening_task_leaves_no_file_open",
+"line": 1839,
+"end": 1863,
+"attrs": [],
+"doc": "取り込みが受け付けで終わる driver でも、開いては閉じるのを続けるタスクを取り消した run は、`quiesce` の後の テストの driver にファイルを残さない (docs/spec/stdlib.md の「`Std.Stream`」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::child_main",
+"line": 1871,
+"end": 1893,
+"attrs": [],
+"doc": "`Std.Exec` のテストの子。テストのバイナリをこのテストだけで起こし直して使う。変数がなければすぐ戻る。libtest は 子の標準出力に自分の行も書くので、親は子の書いた行だけを探す。",
+"flags": [
+"real",
+"exit"
+]
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_child_pipe_is_adopted_by_another_worker",
+"line": 1942,
+"end": 1974,
+"attrs": [],
+"doc": "worker 0 が起動した子の pipe の端を、ほかの worker に置いたタスクが使う。端は縛らずに子が持ち、最初に操作を出した worker の driver が取り込む (docs/spec/vm.md の「時計と driver」)。",
+"flags": [
+"exit"
+]
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_wait_from_a_task_placed_on_worker_2_ends",
+"line": 1979,
+"end": 1997,
+"attrs": [],
+"doc": "worker 2に置いたタスクが子を待つ。タスクは自分のworkerから動かないので、`Wait`の記録の持ち主はhostのままである (docs/spec/vm.mdの「`Async`のタスク」)。",
+"flags": [
+"exit"
+]
+},
+{
+"crate": "eml_vm",
+"file": "io",
+"test": "io::a_cancelled_exec_wait_kills_the_child",
+"line": 2002,
+"end": 2034,
+"attrs": [],
+"doc": "子を待つタスクを取り消すと、driver の待ちを取り消し、巻き戻しが落とす子を kill して待つ。子は 10 秒眠るので、 kill しなければ run は 10 秒かかる (docs/spec/stdlib.md の「`Std.Exec`」)。",
+"flags": [
+"workers",
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "signal",
+"test": "signal::a_relayed_signal_without_a_waiter_stops_the_run",
+"line": 19,
+"end": 56,
+"attrs": [],
+"doc": "保留のシグナルは監視のスレッドが中継し、待つタスクがいなければ集める地点で run を止める。自己パイプがないので、 監視のスレッドは刻みで保留を見に行く。",
+"flags": [
+"real",
+"interrupt",
+"Err",
+"spawn"
+]
+},
+{
+"crate": "eml_vm",
+"file": "signal",
+"test": "signal::a_pending_signal_reaches_a_waiter_through_the_monitor",
+"line": 184,
+"end": 203,
+"attrs": [],
+"doc": "保留のシグナルは、監視のスレッドの中継を通って待つタスクに届く。本物の時計のrunでは、監視のスレッドは方針に よらずrunの始めに始まる (docs/spec/vm.mdの「タスクとスケジュール」)。",
+"flags": [
+"Seeded",
+"real",
+"interrupt"
+]
+},
+{
+"crate": "eml_vm",
+"file": "signal",
+"test": "signal::a_waiter_keeps_an_otherwise_idle_run_alive",
+"line": 208,
+"end": 231,
+"attrs": [],
+"doc": "シグナルを待つタスクだけが残る run は、本物の driver ではデッドロックにならず、シグナルが来るまで眠る (docs/spec/vm.md の「時計と driver」)。",
+"flags": [
+"real",
+"interrupt"
+]
+},
+{
+"crate": "eml_vm",
+"file": "signal",
+"test": "signal::an_unheard_scheduled_terminate_stops_the_run",
+"line": 236,
+"end": 251,
+"attrs": [],
+"doc": "待つタスクのいない予定の`Terminate`は、本物のdriverでも時間の輪から満ちてrunを止める。経過時間は下限だけを 確かめる (docs/spec/vm.mdの「時間の待ち」)。",
+"flags": [
+"real",
+"interrupt"
+]
+},
+{
+"crate": "eml_vm",
+"file": "signal",
+"test": "signal::a_busy_worker_collects_a_signal_and_a_second_one_stops_it",
+"line": 256,
+"end": 288,
+"attrs": [],
+"doc": "yieldせずに回るworkerも、`NOTICE`で次の安全点にシグナルを集めて届ける。届けた後は待つタスクが いないので、次のシグナルはハンドラが止める語に立て、runが止まる (docs/spec/vm.mdの「上限と割り込み」)。",
+"flags": [
+"real",
+"interrupt"
+]
+},
+{
+"crate": "eml_vm",
+"file": "signal",
+"test": "signal::an_injected_driver_does_not_listen_for_os_signals",
+"line": 293,
+"end": 331,
+"attrs": [],
+"doc": "`with_driver` で渡した driver の run は、時計の欄が `Clock::Real` でも OS のシグナルを中継しない。そのため、 シグナルだけを待つ run は待ち続けずにデッドロックで止まる (docs/spec/vm.md の「時計と driver」)。",
+"flags": [
+"Machine::new",
+"with_driver",
+"real",
+"interrupt",
+"Err",
+"spawn"
+]
+},
+{
+"crate": "eml_vm",
+"file": "signal",
+"test": "signal::a_pending_signal_reaches_a_waiter_on_two_workers",
+"line": 336,
+"end": 358,
+"attrs": [],
+"doc": "worker が2つの run でも、保留のシグナルは待つタスクに届く。先に `par` で worker を作り、右の子は worker 1 で動く。 待つタスクは、置く最初のタスクなので worker 1 に置く。",
+"flags": [
+"Seeded",
+"workers",
+"real",
+"interrupt"
+]
+},
+{
+"crate": "eml_vm",
+"file": "signal",
+"test": "signal::a_pending_signal_reaches_a_waiter_on_worker_1",
+"line": 363,
+"end": 389,
+"attrs": [],
+"doc": "runの始めに作ったworkerでも、保留のシグナルはworker 1に置いた待つタスクに届く。集めたworkerがmailの シグナルを届け、待ち手の持ち主のworker 1が再開する (docs/spec/vm.mdの「上限と割り込み」)。",
+"flags": [
+"Seeded",
+"workers",
+"real",
+"interrupt"
+]
+},
+{
+"crate": "eml_vm",
+"file": "signal",
+"test": "signal::a_second_terminate_stops_a_run_on_two_workers",
+"line": 394,
+"end": 428,
+"attrs": [],
+"doc": "worker が2つの run で、届けた後の2つ目の `Terminate` が run を止める。`a_busy_worker_collects_a_signal_and_a_second_one_stops_it` の前に `par` を置いて worker を作る。",
+"flags": [
+"workers",
+"real",
+"interrupt"
+]
+},
+{
+"crate": "eml_vm",
+"file": "signal",
+"test": "signal::an_interrupt_stops_a_run_on_two_workers",
+"line": 433,
+"end": 454,
+"attrs": [],
+"doc": "worker が2つの run で、右の子が worker 1 で回り続け、worker 0 は join で眠る。割り込みは worker 1 が自分の語で 読んで抜け、worker 0 も止まる。worker 0 を起こすのは、止めるビットを見た監視のスレッドか、抜ける worker 1 である。",
+"flags": [
+"workers",
+"real",
+"interrupt"
+]
+},
+{
+"crate": "eml_vm",
+"file": "signal",
+"test": "signal::the_memory_limit_wakes_a_worker_sleeping_on_a_long_deadline",
+"line": 460,
+"end": 501,
+"attrs": [],
+"doc": "1つのworkerが立てたメモリの上限は、長い期限で眠るworkerにも届く。自己パイプのある監視のスレッドは鳴るまで眠るので、 眠るworkerを起こすのは、立てたworkerが抜けるときの`wake_all`だけで、runは期限よりずっと前に終わる (docs/spec/vm.mdの「タスクとスケジュール」)。タスクはworker 1に置き、`main`はworker 0で眠る。",
+"flags": [
+"workers",
+"real",
+"Err"
+]
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::run_on_main_runs_on_the_caller_thread",
+"line": 74,
+"end": 89,
+"attrs": [],
+"doc": "固定したタスクは`execute`を呼んだスレッドで動き、`main`はworker 0のスレッドで動く。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::children_of_a_pinned_task_stay_on_the_main_worker",
+"line": 93,
+"end": 117,
+"attrs": [],
+"doc": "固定したタスクが始めるタスクも、その中の`Async.scope`が始めるタスクも固定する。どれもメインのworkerで動く。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::par_in_a_pinned_task_is_placed_on_a_worker",
+"line": 121,
+"end": 136,
+"attrs": [],
+"doc": "固定したタスクの`par`の右の子は、空いたworkerに置く。worker 1は始めから空いている。",
+"flags": [
+"placed"
+]
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::compute_in_a_pinned_task_is_placed_on_a_worker",
+"line": 140,
+"end": 152,
+"attrs": [],
+"doc": "固定したタスクの`compute`の仕事も、空いたworkerに置く。`main`は待っていて、worker 1は始めから空いている。",
+"flags": [
+"placed"
+]
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::exit_in_a_pinned_task_ends_the_run",
+"line": 156,
+"end": 168,
+"attrs": [],
+"doc": "固定したタスクの`exit`は、ほかのworkerのタスクと同じくrunを捨て、runはその終了コードで終わる。",
+"flags": [
+"exit"
+]
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::exit_in_main_ends_a_run_with_a_sleeping_pinned_task",
+"line": 172,
+"end": 187,
+"attrs": [],
+"doc": "固定したタスクが眠っている間の`main`の`exit`も、runを終わらせる。メインのworkerは`END`で起きて抜ける。",
+"flags": [
+"exit"
+]
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::a_fatal_error_on_worker_1_ends_a_run_with_a_sleeping_pinned_task",
+"line": 192,
+"end": 220,
+"attrs": [],
+"doc": "worker 1の致命的な誤り (`compute`の仕事の深さの上限) も、固定したタスクが眠っているrunを終わらせる。誤りは その誤りのままで、メインのworkerのヒープを畳み込んでも検査モードの確かめが別の誤りに替えない。",
+"flags": [
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::run_on_main_in_a_merged_machine_runs_on_worker_0",
+"line": 224,
+"end": 244,
+"attrs": [],
+"doc": "合わせた`Machine`ではworker 0がメインのworkerを兼ねるので、固定したタスクも`main`も呼んだスレッドで動く。",
+"flags": [
+"Machine::new"
+]
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::a_pinned_timer_advances_the_virtual_clock",
+"line": 249,
+"end": 265,
+"attrs": [],
+"doc": "固定したタスクのタイマーも仮想の時計を進める。期限の順に満ちるので、`main`の期限10が先で、固定したタスクの 期限20が後である (docs/spec/vm.mdの「時計とdriver」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::a_pinned_timer_fires_on_the_real_clock",
+"line": 269,
+"end": 282,
+"attrs": [],
+"doc": "本物の時計でも固定したタスクのタイマーは満ちる。メインのworkerは自分のdriverで期限まで待つ。時間は確かめない。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::a_pinned_listener_serves_a_worker_0_client",
+"line": 286,
+"end": 313,
+"attrs": [],
+"doc": "固定したタスクが作ったリスナーはメインのworkerのdriverにあり、固定したタスクがworker 0のクライアントを受ける。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::a_socket_moves_from_a_pinned_task_to_worker_0",
+"line": 318,
+"end": 342,
+"attrs": [],
+"doc": "固定したタスクが接続したストリームは、worker 0に渡っても作ったメインのworkerのdriverに残り、worker 0の書き込みは メインのworkerが出す (docs/spec/vm.mdの「時計とdriver」)。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::an_error_in_main_ends_a_run_with_a_pinned_read_in_flight",
+"line": 347,
+"end": 391,
+"attrs": [],
+"doc": "固定したタスクの読みがdriverに出ている間に`main`のタスクが誤りで止まっても、runはその誤りで終わる。メインの workerは`END`で起き、自分のスレッドでdriverを静止させてから戻り、呼んだスレッドはその後にworker 0をjoinして畳み込む。",
+"flags": [
+"workers",
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::a_pinned_task_closing_a_socket_wakes_a_sleeping_worker_0",
+"line": 396,
+"end": 420,
+"attrs": [],
+"doc": "固定したタスクが落としたストリームは、メインのworkerが自分のdriverの待ちで閉じる。worker 0のタスクの読みは EOFで戻り、眠っていたworker 0は起きる (docs/spec/vm.mdの「時計とdriver」)。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::pinned_tasks_are_counted",
+"line": 425,
+"end": 443,
+"attrs": [],
+"doc": "`Finished.pinned_tasks`は固定して始めたタスクを数える。固定したタスクが始めたタスクも数え、ほかのタスクは数えない。 workerの数によらない。",
+"flags": [
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::spawn_off_main_from_a_pinned_task_runs_on_a_worker",
+"line": 448,
+"end": 469,
+"attrs": [],
+"doc": "`start_off_main`は固定したタスクからでも、新しいタスクをworkerの輪に置く。別のworkerのスレッドで動き、 `Finished.pinned_tasks`は固定した親の1つだけを数える (docs/spec/stdlib.mdの「メインのworker」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::closing_a_pinned_scope_waits_for_an_unpinned_child",
+"line": 473,
+"end": 491,
+"attrs": [],
+"doc": "固定したスコープを閉じるときは、輪に置いた固定しない子の終わりも待つ。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::cancelling_a_pinned_scope_reaches_an_unpinned_child",
+"line": 495,
+"end": 516,
+"attrs": [],
+"doc": "固定したスコープを取り消すと、輪に置いた固定しない子にも届き、スコープはその終わりを待って閉じる。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::a_main_park_runs_on_the_caller_thread",
+"line": 637,
+"end": 662,
+"attrs": [],
+"doc": "替えた`Park`も`execute`を呼んだスレッドで作って待ち、`Pending::run`で動かす固定したタスクもそこで動く。どちらの 時計でも同じである。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::a_park_that_returns_at_once_changes_nothing",
+"line": 667,
+"end": 692,
+"attrs": [],
+"doc": "何も動かさずにすぐ戻る`Park`の後では、メインのworkerは積まれた仕事を`Park`の代わりに動かし、なければ眠った形の ままでいる。出力もrunの数も既定の`Park`と同じである。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::a_holding_park_defers_the_deadlock_verdict",
+"line": 736,
+"end": 738,
+"attrs": [],
+"doc": "`Park`がrunの外の待ちを抱えている間、worker 0はデッドロックと決めず、抱えるのをやめた後にrunはデッドロックで 終わる。本物の時計の判定は保留の操作のない場合である。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::a_holding_park_defers_the_deadlock_verdict_on_the_virtual_clock",
+"line": 742,
+"end": 745,
+"attrs": [],
+"doc": "仮想の時計でも同じである。channelの待ちは保留の操作のない判定で、`accept`は終わりえない操作が残る判定である。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::a_park_that_raises_holds_once_a_window_is_open_defers_the_verdict",
+"line": 795,
+"end": 838,
+"attrs": [],
+"doc": "固定したタスクが「窓」を開いたのを見ると、`Park`はタスクを動かさせる前か戻る前に`set_holds(true)`を書き、後で 下ろす。窓は`run`の中で開くので、`Park`は`run`の後にも見て、戻る前に抱える。戻った後にメインのworkerが、起こされた タスクを代わりに動かしうるためである。固定したタスクは窓を開いた後に仮想の時計で眠り、それから届かないchannelを 待つ。runはデッドロックで終わるが、判定は`Park`が下ろした後である。",
+"flags": [
+"Err"
+]
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::a_park_that_raises_holds_before_run_defers_the_verdict",
+"line": 898,
+"end": 942,
+"attrs": [],
+"doc": "`run`がrunの外の待ちを始めうる`Park`は、`run`の前に`set_holds(true)`を立て、何も始まらなければ後で下ろす。固定した タスクは窓を開くとすぐに届かないchannelを待ち、そのときタイマーは残っていない。`run`が最後に眠らせたメインの workerがworker 0を起こしても、判定は`run`の前に立てた真を読むので、runは`Park`が下ろした後にデッドロックで終わる。 先頭の`sleep_ms 1`で、窓は最初の`run`でなく後の`run`で開く。最初の`run`で開く形は `a_window_opened_by_the_first_pinned_task_is_held`が確かめる。",
+"flags": [
+"Err"
+]
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::a_window_opened_by_the_first_pinned_task_is_held",
+"line": 985,
+"end": 1045,
+"attrs": [],
+"doc": "最初の固定したタスクがすぐに窓を開き、そのまま届かないchannelを待つ。固定したタスクは`Park`が制御を受け取った 後にだけ動くので、`run`を呼ぶ`Park`も戻る`Park`も、タスクを動かす前に立てた真で判定を止め、下ろした後にだけ runはデッドロックで終わる。この試験は約束を記すものである。最初の待ちの前の`drive`を戻しても、その`drive`は たいていタスクが置かれる前に動くので、タイミングの差し込みなしには落ちない。",
+"flags": [
+"Err"
+]
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::a_park_that_never_runs_pending_still_ends_main",
+"line": 1052,
+"end": 1076,
+"attrs": [],
+"doc": "`run`を一度も呼ばない`Park`でも`main`は止まらない。時計、判定、`END`はworker 0にあり、runはどちらの時計でも いつもの出力で終わる。メインのworkerの繰り返しはいつも`Park`の待ちから始まるので、`Park`は必ず呼ばれる。固定した タスクは、`Park`が戻った後にメインのworkerが代わりに動かす。`Park`を抜けるのは、起こされたときか期限を過ぎた ときだけである。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::a_park_that_returns_at_its_timeout_collects_a_pinned_timer",
+"line": 1081,
+"end": 1100,
+"attrs": [],
+"doc": "本物の時計で、`run`を呼ばずに`timeout`が過ぎたら戻る`Park`の下でも、固定したタスクのタイマーは満ちる。期限を 過ぎるとメインのworkerは待ちを抜け、`drive`がタイマーを拾う。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::an_interrupt_reaches_a_main_worker_in_a_custom_park",
+"line": 1105,
+"end": 1131,
+"attrs": [],
+"doc": "固定したタスクのタイマーを待つメインのworkerの`Park`のwakerを、割り込みが鳴らし、runは割り込みで終わる。割り込みを 送るのは、`Park`がそのタイマーの期限で待った後である。",
+"flags": [
+"real",
+"interrupt",
+"spawn"
+]
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::a_pinned_socket_read_completes_under_the_default_park",
+"line": 1135,
+"end": 1167,
+"attrs": [],
+"doc": "既定の`Park`では、メインのworkerは自分のdriverで待つので、固定したタスクのソケットの読みが終わる。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::worker_panic::a_park_that_ignores_stopping_fails_in_debug_builds",
+"line": 1179,
+"end": 1192,
+"attrs": [
+"#[cfg(debug_assertions)]",
+"#[should_panic(expected = \"Park::wait ignored Progress::Stopping\")]"
+],
+"doc": "`Stopping`の後も`run`を呼び続ける`Park`は、メインのworkerのdebugの確かめで落ち、`execute`はそのpanicで戻る。 メインのworkerの繰り返しはいつも`Park`の待ちから始まるので、runがすぐに終わっても`Park`に入る。",
+"flags": [
+"should_panic"
+]
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::worker_panic::a_park_whose_drop_panics_ends_the_run",
+"line": 1220,
+"end": 1243,
+"attrs": [],
+"doc": "`Drop`でpanicする`Park`は、メインのworkerのpanicと同じくrunを終える。`execute`は呼んだスレッドでそのpanicを同じ 中身のまま起こし直し、次の`execute`はいつもどおり動く。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::io_source::a_park_waiting_on_the_io_source_finishes_a_pinned_exchange",
+"line": 1340,
+"end": 1380,
+"attrs": [],
+"doc": "`pending.io()`のfdを待って`run`を呼ぶ`Park`の下で、固定したタスクのソケットの読みが本物のdriverで終わる。 完了を知らせるのはOSの源だけで、`Park`のwakerは鳴らない。`Park`が呼ぶ`run`は始めに1回、待たずにdriverに問い、 続く集める地点がその完了を渡す。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::io_source::a_wake_with_nothing_in_flight_does_not_leave_the_source_ready",
+"line": 1385,
+"end": 1420,
+"attrs": [],
+"doc": "メインのworkerのdriverができ、保留の操作がなくなった後に、メインのworkerを起こしても源は読めるままにならない。 固定したタスクが眠る間、`Park`は回り続けず、`run`を数回だけ呼ぶ。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "pinned",
+"test": "pinned::an_error_of_the_park_stops_the_run_as_a_park_failure",
+"line": 1439,
+"end": 1457,
+"attrs": [],
+"doc": "`Pending::default_wait`のものでない`Park::wait`の誤りは、`Park`の誤りとしてrunを止め、`Machine`は壊れない (docs/spec/vm.mdの「メインのworkerの待ち」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "seat",
+"test": "seat::a_separate_run_refuses_session_roots",
+"line": 38,
+"end": 45,
+"attrs": [],
+"doc": "セッションの根に触れるコードは、メインのworkerを別のスレッドに置くrunでは動かない。根が、落としたメインのworkerの ヒープを指しうるためである (docs/spec/vm.mdの「誤り、止めること、終わり」)。",
+"flags": [
+"session"
+]
+},
+{
+"crate": "eml_vm",
+"file": "seat",
+"test": "seat::a_separate_machine_refuses_an_injected_driver",
+"line": 61,
+"end": 77,
+"attrs": [],
+"doc": "渡されたdriverは作ったスレッドを離れられないので、分かれたrunは拒む。driverはworker 0が自分で作る (docs/spec/vm.mdの「時計と driver」)。",
+"flags": [
+"Machine::new",
+"with_driver",
+"Seat"
+]
+},
+{
+"crate": "eml_vm",
+"file": "seat",
+"test": "seat::a_separate_machine_runs_twice",
+"line": 94,
+"end": 118,
+"attrs": [],
+"doc": "分かれた`Machine`は続けてrunできる。どちらのrunもworker 0を作り直し、driverをそのスレッドで作って落とす。 本物の時計では両方のrunが終わることを確かめる。時刻を読むライブラリの関数はないので、時間の基準が続くことは 仮想の時計の予定のシグナルで見る。予定の期限は基準の始まりから数えるので、1回目のrunが時計を10まで進めた後の 2回目のrunでは、期限15のシグナルが2回目の`sleep_ms 10` (期限20) の前に届いて割り込む。基準を作り直していれば、 2回目のrunは期限15の前に終わる (docs/spec/vm.mdの「時計と driver」)。",
+"flags": [
+"Machine::new",
+"Seat",
+"real",
+"interrupt"
+]
+},
+{
+"crate": "eml_vm",
+"file": "seat",
+"test": "seat::worker_0_is_a_spawned_thread_in_a_separate_run",
+"line": 122,
+"end": 135,
+"attrs": [],
+"doc": "`execute`の`main`は、呼んだスレッドでなく、runが作るworker 0のスレッドで動く。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "seat",
+"test": "seat::worker_panic::a_panic_on_worker_0_ends_a_separate_run",
+"line": 145,
+"end": 183,
+"attrs": [],
+"doc": "worker 0のpanicは、呼んだスレッドで同じ中身のまま起こし直す。メインのworkerは`END`で起き、scopeは戻る。その後の `execute`は新しい`Machine`で動く。",
+"flags": [
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "seat",
+"test": "seat::worker_panic::a_machine_refuses_use_after_a_run_panicked",
+"line": 189,
+"end": 206,
+"attrs": [
+"#[should_panic(expected = \"a Machine is used after a run panicked\")]"
+],
+"doc": "worker 0でrunがpanicした合わせた`Machine`は、runのタスクとセルを途中のまま残しているので、後の`run`はそれらを 使わずにpanicする (docs/spec/vm.mdの「タスクとスケジュール」)。",
+"flags": [
+"Machine::new",
+"should_panic"
+]
+},
+{
+"crate": "eml_vm",
+"file": "seat",
+"test": "seat::worker_panic::a_panic_on_worker_1_reaches_the_caller_of_a_merged_run",
+"line": 212,
+"end": 236,
+"attrs": [
+"#[should_panic(expected = \"a Machine is used after a run panicked\")]"
+],
+"doc": "worker 1に置いたタスクがHostの中でpanicした合わせた`Machine`は、そのpanicを同じ中身のまま起こし直し、後の 使用を拒む (docs/spec/vm.mdの「タスクとスケジュール」)。",
+"flags": [
+"Machine::new",
+"workers",
+"should_panic"
+]
+},
+{
+"crate": "eml_vm",
+"file": "seat",
+"test": "seat::worker_panic::a_panicked_heap_runs_its_finalizers_when_the_machine_drops",
+"line": 241,
+"end": 253,
+"attrs": [],
+"doc": "panicしたworkerのヒープは、`Machine`を落とすときに破棄処理を呼ぶ。panicしたrunが開いたままにした`Stdin`の ハンドルは閉じるので、同じHostの後のrunはまた標準入力を開ける (docs/spec/vm.mdの「タスクとスケジュール」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "seat",
+"test": "seat::worker_panic::a_panicked_heap_on_worker_1_runs_its_finalizers_when_the_machine_drops",
+"line": 258,
+"end": 273,
+"attrs": [],
+"doc": "workerが2つのときも同じである。worker 1に置いたタスクが標準入力を開いてpanicし、そのヒープはworker 1が返す `Ctx`を通って`Machine`に届く。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::a_c_function_returns_an_int_in_both_modes",
+"line": 83,
+"end": 91,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::an_i32_argument_is_range_checked_before_the_call",
+"line": 94,
+"end": 114,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::an_uncaught_range_panic_is_a_runtime_error_at_the_call",
+"line": 117,
+"end": 136,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::a_null_handle_raises_panic_and_allocates_nothing",
+"line": 139,
+"end": 160,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::a_handle_runs_its_dtor_once_when_dropped",
+"line": 163,
+"end": 177,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::a_c_function_reads_and_writes_raw_arrays",
+"line": 180,
+"end": 201,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::strings_and_bytes_pass_their_payload_pointer",
+"line": 204,
+"end": 220,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::loading_the_same_c_function_twice_keeps_one_entry",
+"line": 245,
+"end": 265,
+"attrs": [],
+"doc": "",
+"flags": [
+"Machine::new",
+"extend",
+"disasm"
+]
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::a_redeclared_c_function_with_another_signature_is_a_mismatch",
+"line": 268,
+"end": 276,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::a_misaligned_linked_table_is_a_programming_error",
+"line": 325,
+"end": 374,
+"attrs": [
+"#[should_panic(expected = \"line up with the C tables\")]"
+],
+"doc": "",
+"flags": [
+"should_panic"
+]
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::c_calls_on_two_workers",
+"line": 377,
+"end": 408,
+"attrs": [],
+"doc": "",
+"flags": [
+"placed",
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::the_disassembly_names_the_c_function",
+"line": 411,
+"end": 426,
+"attrs": [],
+"doc": "",
+"flags": [
+"disasm"
+]
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::a_blocking_call_is_submitted_as_a_job",
+"line": 540,
+"end": 546,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::a_cancelled_task_submits_no_job",
+"line": 551,
+"end": 566,
+"attrs": [],
+"doc": "取り消しの地点で投げるタスクは仕事を出さず、`io_wait` が `Cancelled` で再開し、取り出しが取り消しの IO の失敗を 起こす (docs/spec/vm.md の「`blocking` の呼び出し」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::a_cancelled_blocking_call_destroys_its_handle_result",
+"line": 571,
+"end": 590,
+"attrs": [],
+"doc": "仕事を出した後に取り消されたタスクは、仕事が終わってから `Cancelled` で再開する。返ったハンドルは取り出しが その場で dtor に渡す (docs/spec/vm.md の「`blocking` の呼び出し」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::a_blocking_call_whose_job_cannot_run_fails_with_io",
+"line": 593,
+"end": 608,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::a_blocking_range_panic_creates_no_record",
+"line": 612,
+"end": 625,
+"attrs": [],
+"doc": "範囲の外の引数は、記録も仕事も作らずに `Panic` を上げる。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::a_blocking_null_handle_panics",
+"line": 629,
+"end": 647,
+"attrs": [],
+"doc": "null のハンドルは取り出しで `Panic` を上げ、物体を作らないので dtor は走らない。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::two_loads_of_a_blocking_row_compare_equal",
+"line": 652,
+"end": 683,
+"attrs": [],
+"doc": "`blocking` の行の受け付けと取り出しの見え方は宣言から決まるので、同じプログラムを同じ `Linked` でもう一度読み込んでも 宣言は同じに比べられる。C が書いた配列は、取り出しの後の組で受け取り直す同じ配列である。",
+"flags": [
+"Machine::new",
+"extend"
+]
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::a_blocking_call_copies_mixed_object_arguments",
+"line": 735,
+"end": 737,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::a_blocking_call_copies_mixed_object_arguments_on_the_pool",
+"line": 740,
+"end": 742,
+"attrs": [],
+"doc": "",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::a_blocking_call_writes_an_array_on_the_pool",
+"line": 755,
+"end": 773,
+"attrs": [],
+"doc": "プールのスレッドで C が書いた配列は、取り出しの後に呼び手が読む同じ配列である (docs/spec/vm.md の「時計と driver」)。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::another_task_runs_during_a_blocking_call",
+"line": 777,
+"end": 794,
+"attrs": [],
+"doc": "`a` の呼び出しは `b` が鍵を開けるまで戻らないので、`a` が待つ間に同じ worker の `b` が動いている。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::a_blocking_call_runs_on_the_driver_of_worker_one",
+"line": 799,
+"end": 815,
+"attrs": [],
+"doc": "最初に`start`したタスクはworker 1に置かれ、そのworkerのdriverのプールで仕事が走る (docs/spec/vm.mdの 「`Async`のタスク」)。タスクは置いたworkerから動かないので、worker 1で動き続ける。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::a_cancelled_blocking_call_resumes_after_its_job",
+"line": 821,
+"end": 854,
+"attrs": [],
+"doc": "仕事を出した後に取り消されたタスクは、仕事が終わってから `Cancelled` で再開し、貸したハンドルを落とす。`gate_open` と仕事の受け付けの間には何もないので、`body` が `a` を取り消すのは `a` が仕事を出した後である (docs/spec/vm.md の「`blocking` の呼び出し」)。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::a_failing_scope_waits_for_its_cancelled_blocking_call",
+"line": 860,
+"end": 914,
+"attrs": [],
+"doc": "`b`の`Panic`でスコープが失敗すると、`run`は`a`を取り消し、`a`の仕事が終わるまで待ってから`Panic`を起こし直す。 runは止まらないので静止にも予算にも届かない。鍵を外から開けなければ、このrunは終わらない (docs/spec/declarations.mdの「`extern \"C\"`」)。取り消しと完了のどちらが先に当たっても、ハンドルは1回だけ壊れる。",
+"flags": [
+"Machine::new",
+"real",
+"interrupt",
+"spawn"
+]
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::a_cancelled_blocking_call_writes_its_array_back",
+"line": 921,
+"end": 949,
+"attrs": [],
+"doc": "走っている仕事の後に取り消されたタスクでも、Cは写しに書き終え、取り出しは写しを配列に書き戻してから取り消しの IOの失敗を起こす。配列は巻き戻しで放されるので、書き戻した値はemlから見えない。検査モードの取り出しと終わりの 検査、それにAddressSanitizerが、書き戻しが生きた一意な配列に収まることを確かめる (docs/spec/vm.md の 「`blocking` の呼び出し」)。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::a_blocking_call_receives_a_large_array_itself",
+"line": 1001,
+"end": 1005,
+"attrs": [],
+"doc": "大きい物体のページにある配列は、写さずにその位置を貸す (docs/spec/vm.mdの「`blocking` の呼び出し」)。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::a_blocking_call_receives_a_copy_of_a_small_array",
+"line": 1009,
+"end": 1013,
+"attrs": [],
+"doc": "小さい物体のページにある配列は、写しを渡す (docs/spec/vm.mdの「`blocking` の呼び出し」)。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::a_blocking_call_fills_a_large_array_on_the_pool",
+"line": 1017,
+"end": 1035,
+"attrs": [],
+"doc": "プールのスレッドでCが貸した大きい配列に書いた値は、取り出しの後に呼び手が読む同じ配列にある。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::another_task_allocates_while_a_blocking_call_writes_a_large_array",
+"line": 1040,
+"end": 1084,
+"attrs": [],
+"doc": "Cに貸した大きい配列のページを留めている間に、同じworkerのほかのタスクが文字列と配列を確保して落とし、それから Cに書かせる。Cが書いた値は、取り出しの後に呼び手が読む同じ配列にあり、検査モードの終わりの検査も通る。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::a_blocking_call_reads_a_large_string_shared_with_another_worker",
+"line": 1109,
+"end": 1122,
+"attrs": [],
+"doc": "ほかのworkerのタスクに渡した大きい文字列も、そのページを留めて貸す。物体はworker 0のヒープにあり、留めは worker 1が取る (docs/spec/object-model.mdの「ページの留め」)。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::a_blocking_call_reads_a_large_constant_string",
+"line": 1126,
+"end": 1136,
+"attrs": [],
+"doc": "大きい定数の文字列は凍結した塊にあり、そのページを留めて貸す (docs/spec/object-model.mdの「ページの留め」)。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "ffi",
+"test": "ffi::a_job_dropped_at_the_cancellation_point_releases_its_pin",
+"line": 1141,
+"end": 1175,
+"attrs": [],
+"doc": "受け付けの取り消しの地点で投げるタスクは、大きい配列のページを留めた仕事を走らせずに落とす。留めはそのとき 落ちるので、runが終わってヒープを放した後、ページは取り置かれていない (docs/spec/vm.mdの「`blocking` の呼び出し」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "ffi_abandon",
+"test": "ffi_abandon::an_exit_during_a_blocking_call_keeps_its_code",
+"line": 115,
+"end": 117,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "ffi_abandon",
+"test": "ffi_abandon::an_exit_during_a_blocking_call_keeps_its_code_on_worker_one",
+"line": 120,
+"end": 122,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "ffi_abandon",
+"test": "ffi_abandon::two_hung_workers_share_one_budget",
+"line": 127,
+"end": 147,
+"attrs": [],
+"doc": "戻らない呼び出しを2つのタスクに置く。`x`はworker 1、`z`はworker 2に置かれ、どちらのworkerの静止も、runの 1つの期限の残りを受け取る。",
+"flags": [
+"workers",
+"exit"
+]
+},
+{
+"crate": "eml_vm",
+"file": "ffi_abandon",
+"test": "ffi_abandon::an_interrupt_during_a_blocking_call_recovers",
+"line": 170,
+"end": 172,
+"attrs": [],
+"doc": "",
+"flags": [
+"recover",
+"interrupt"
+]
+},
+{
+"crate": "eml_vm",
+"file": "ffi_abandon",
+"test": "ffi_abandon::an_interrupt_during_a_blocking_call_recovers_on_worker_one",
+"line": 175,
+"end": 177,
+"attrs": [],
+"doc": "",
+"flags": [
+"recover",
+"interrupt"
+]
+},
+{
+"crate": "eml_vm",
+"file": "ffi_abandon",
+"test": "ffi_abandon::a_machine_that_abandoned_a_job_runs_again",
+"line": 182,
+"end": 205,
+"attrs": [],
+"doc": "仕事を見捨てたrunの後も`Machine`は回復するので、誤りはrun自身のもので、`Unrecovered`にならない。その後の`load`と `run`はふつうに動く。runを割り込みで止めるのは`hangs`と同じ理由である。",
+"flags": [
+"recover",
+"interrupt",
+"Err"
+]
+},
+{
+"crate": "eml_vm",
+"file": "ffi_abandon",
+"test": "ffi_abandon::a_handle_lent_to_an_abandoned_call_is_destroyed_after_it_returns",
+"line": 221,
+"end": 263,
+"attrs": [],
+"doc": "仕事は貸されたハンドルの`Arc`を持つ。runの後に回復と`close`が物体を放しても、dtorは呼び出しが戻ったときに プールのスレッドで1回だけ走る (docs/spec/vm.mdの「`blocking` の呼び出し」)。",
+"flags": [
+"exit"
+]
+},
+{
+"crate": "eml_vm",
+"file": "ffi_abandon",
+"test": "ffi_abandon::an_array_lent_to_an_abandoned_call_is_written_to_a_copy",
+"line": 268,
+"end": 304,
+"attrs": [],
+"doc": "呼び出しは配列の写しにだけ書く。ヒープの位置を通して書けば、回復か`close`が放した記憶に当たり、 AddressSanitizerがそれを報告する (docs/spec/vm.mdの「`blocking` の呼び出し」)。",
+"flags": [
+"exit"
+]
+},
+{
+"crate": "eml_vm",
+"file": "ffi_abandon",
+"test": "ffi_abandon::execute_keeps_the_exit_code_of_a_run_that_abandoned_a_job",
+"line": 308,
+"end": 318,
+"attrs": [],
+"doc": "`execute`は仕事を見捨てたrunの後にも`Machine`を閉じ、`exit`の終了コードがそのまま届く。",
+"flags": [
+"real",
+"exit"
+]
+},
+{
+"crate": "eml_vm",
+"file": "ffi_abandon",
+"test": "ffi_abandon::a_large_array_lent_to_an_abandoned_call_keeps_its_page",
+"line": 368,
+"end": 370,
+"attrs": [],
+"doc": "",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "ffi_abandon",
+"test": "ffi_abandon::a_large_array_lent_on_worker_one_keeps_its_page",
+"line": 374,
+"end": 376,
+"attrs": [],
+"doc": "貸すタスクはworker 1に置かれ、配列はworker 1のヒープにある。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "ffi_abandon",
+"test": "ffi_abandon::a_large_string_lent_to_an_abandoned_call_is_read_after_recovery",
+"line": 381,
+"end": 407,
+"attrs": [],
+"doc": "割り込みで止めたrunが見捨てた呼び出しに貸した大きい文字列は、回復と次のrunの後も取り置かれ、Cはそれから 読む。読んだバイトの和は元の文字列のものである。",
+"flags": [
+"recover",
+"interrupt"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::a_run_with_workers_starts_them_at_the_start",
+"line": 105,
+"end": 113,
+"attrs": [],
+"doc": "",
+"flags": [
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::the_workers_exist_before_the_first_fork",
+"line": 117,
+"end": 124,
+"attrs": [],
+"doc": "worker 1..N-1は最初のforkの前にすべてある。出力はworkerが1つのrunと同じである。",
+"flags": [
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::code_with_roots_starts_no_worker",
+"line": 129,
+"end": 151,
+"attrs": [],
+"doc": "根に触れるコードを読み込んだ `Machine` は、根がまだなくても worker を作らない。前の run が worker を作った `Machine` でも、根に触れるコードを足した後の run は作らない。",
+"flags": [
+"Machine::new",
+"extend",
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::an_interrupt_ends_a_run_with_idle_workers",
+"line": 157,
+"end": 170,
+"attrs": [],
+"doc": "worker を作った後で worker 0 が回り続ける run を、別のスレッドの割り込みが止める。眠っている worker も 起こされて抜けるので、run は終わる。同じ上限で `forever` の前までを流した run が worker を作るので、止めた run も worker を作っている。",
+"flags": [
+"workers",
+"interrupt"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::a_child_runs_on_another_worker",
+"line": 175,
+"end": 202,
+"attrs": [],
+"doc": "右の子がリストを作り、親が join の後にたどって和を表示する。worker が2つの run では右の子をほかの worker に 置き、その子が確保した物体を親が別のスレッドから手放す。出力は worker が1つの run と同じである。",
+"flags": [
+"placed",
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::stats_at_two_workers_equal_one_worker",
+"line": 208,
+"end": 232,
+"attrs": [],
+"doc": "右の子をほかの worker に置いても、`RunStats` の数はすべての worker の和で、worker が1つの run と同じになる。 山は最大を取るので、`peak_stack` も同じである。少なくとも1つの子をほかの worker に置いたこと (`placed`) を 確かめるので、その worker の仕事を足し漏らしていれば数が減る。どの worker に置くかはスレッドの順で決まる。",
+"flags": [
+"placed",
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::a_shown_result_from_a_child_is_released_before_the_checks",
+"line": 237,
+"end": 262,
+"attrs": [],
+"doc": "表示する run でも worker を作る。結果の文字列は右の子が worker 1 のヒープに作ったもので、写して手放すと worker 1 のヒープに解放が積まれる。終わりの検査の前にそれを取り込むので、検査モードの確かめは通る。",
+"flags": [
+"Machine::new",
+"placed",
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::an_interrupt_stops_a_child_on_another_worker",
+"line": 266,
+"end": 276,
+"attrs": [],
+"doc": "両方の子が回り続ける。worker 1 の右の子も自分の語で割り込みを読んで抜ける。",
+"flags": [
+"interrupt"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::an_interrupt_reaches_worker_0_parked_in_join_wait",
+"line": 281,
+"end": 291,
+"attrs": [],
+"doc": "左の子はすぐに終わり、worker 0 は join で右の子を待って眠る。割り込みで worker 1 が抜け、眠っている worker 0 も 止まる。worker 0 を起こすのは、止めるビットを見た監視のスレッドか、抜ける worker 1 で、このテストはどちらかを区別しない。",
+"flags": [
+"interrupt"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::an_interrupt_reaches_a_parked_worker_without_a_doorbell",
+"line": 296,
+"end": 307,
+"attrs": [],
+"doc": "本物の時計で自己パイプのない run。worker 0 は driver の待ちで、worker 1 は空きの待ちで眠る。割り込みを立てた 者は誰も起こさないので、刻みごとに起きる監視のスレッドがすべての worker を起こす。",
+"flags": [
+"real",
+"interrupt"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::exit_abandons_a_child_on_another_worker",
+"line": 313,
+"end": 332,
+"attrs": [],
+"doc": "worker 1 に置いたタスクとその `par` の子が動く間に、別のタスクの `exit` が run を捨てる。worker 1 は `END` を読んで 抜け、run は `exit` の終了コードで終わる。置いたタスクも、それが fork した子も捨てる。捨てた run のヒープは2つとも 回復が片付けるので、検査モードの確かめも通る。",
+"flags": [
+"workers",
+"exit"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::a_heap_error_in_a_placed_child_ends_the_run",
+"line": 337,
+"end": 370,
+"attrs": [],
+"doc": "置いた右の子が同じ物体を2回手放す。検査モードのヒープの誤りは worker 1 の上で起き、run の致命的な誤りの欄に 書かれて worker 0 の結果より優先する。",
+"flags": [
+"Err"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::a_depth_error_in_a_placed_child_ends_the_run",
+"line": 374,
+"end": 397,
+"attrs": [],
+"doc": "置いた右の子の深さの上限は、致命的な誤りの欄を通ってrunを終わらせる。文言はworkerが1つのrunと同じである。",
+"flags": [
+"placed",
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::a_depth_error_in_a_job_stops_the_run",
+"line": 402,
+"end": 435,
+"attrs": [],
+"doc": "`compute` の仕事の深さの上限は、`Panic` でない実行時エラーなので、その場で run を止める。文言は worker の数によらない (docs/spec/vm.md の「`compute` の仕事」)。",
+"flags": [
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::a_job_is_placed_on_an_idle_worker",
+"line": 443,
+"end": 474,
+"attrs": [],
+"doc": "`compute`の仕事は`par`の右の子と同じく空いたworkerに置く。何もしないタスクをworker 1に置いて待ち、続く `sleep_ms`はどのworkerも眠ったときにだけ戻るので、`fork_job`のときにはworker 1が空いている。 仕事はworker 1のヒープにリストを作って返し、出したタスクがworker 0でたどってから手放す。検査モードは、 `take_job`が受け取った物体の持ち主の取り違えと漏れを見つける。仕事は`par`の右の子でないので`placed`は増えず、 `placed_jobs`だけが増える (docs/spec/vm.mdの「`compute` の仕事」)。",
+"flags": [
+"placed",
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::exit_abandons_a_job_on_another_worker",
+"line": 482,
+"end": 503,
+"attrs": [],
+"doc": "止まらない仕事がほかのworkerで動いているrunも`exit`で終わる。3つのworkerでは、置く順によりタスクAをworker 1に、 何もしないタスクをworker 2に、Aが始める`exit`のタスクをworker 1に置く。Aは先に眠る。`sleep_ms`はどのworkerも 眠ったときにだけ戻るので、worker 2はタスクを終えて空いたままであり、Aがforkする仕事はほかの空いたworkerに置く。 `exit`のタスクはforkの前にworker 1の列に入っているので、仕事をどのworkerが取っても、Aが待つ間にworker 1がそれを 動かす。仕事と待つタスクは捨て、回復がヒープを片付ける。",
+"flags": [
+"placed",
+"workers",
+"exit"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::a_cancelled_job_on_another_worker_counts_one_cancel",
+"line": 510,
+"end": 537,
+"attrs": [],
+"doc": "ほかのworkerに置いた仕事でも、取り消しは仕事が終わってから出したタスクに1回だけ届く。3つのworkerでは、置く順に より何もしないタスクをworker 1に、出したタスクをworker 2に置く。`sleep_ms`はどのworkerも眠ったときにだけ戻るので、 `fork_job`のときにはworker 1が空いていて、仕事はほかの空いたworkerに置く。仕事の終わりは、出したタスクのいる worker 2へ起こしを送る (docs/spec/vm.md の「取り消しの届け方」)。",
+"flags": [
+"placed"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::recovery_after_an_error_drops_n_heaps",
+"line": 543,
+"end": 564,
+"attrs": [],
+"doc": "右の子の`Panic`は子の中で捕まえられ、worker 0でstdが上げ直してrunを終わらせる。その後`Machine`は2つの ヒープを回復して続ける。worker 1のヒープは回復の後に落ちる。同じ`Machine`の次のrunもworkerを作り、閉じるときの リークの確かめも通る。",
+"flags": [
+"Machine::new",
+"recover"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::recovery_after_a_child_error_on_another_worker",
+"line": 569,
+"end": 600,
+"attrs": [],
+"doc": "置いた右の子がworker 1で深さの上限により失敗し、誤りは致命的な誤りの欄を通る。`Machine`は回復し、次のrunも同じ 誤りで終わる。",
+"flags": [
+"Machine::new",
+"recover",
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::a_child_error_ends_the_run_while_the_other_child_runs",
+"line": 605,
+"end": 639,
+"attrs": [],
+"doc": "一方の子の実行時エラーは、もう一方の子が走り続けていてもrunを終わらせる。右の子はworker 1で走る。戻らなければ 止まらないので、見張りが2秒後に割り込む。",
+"flags": [
+"workers",
+"interrupt",
+"Err",
+"spawn"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::two_failing_children_on_two_workers_report_the_first_error",
+"line": 644,
+"end": 684,
+"attrs": [],
+"doc": "両方の子が失敗する。左はworker 0で、右はworker 1で。runは2つの誤りのうち最初に書かれた方で終わる。止まらず、 中断も報告しない。",
+"flags": [
+"workers",
+"interrupt",
+"Err",
+"spawn"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::the_first_error_written_wins_on_either_worker",
+"line": 739,
+"end": 796,
+"attrs": [],
+"doc": "一方の子は、もう一方がgateに入ってから深さで失敗し、もう一方はrunが止まりつつあるときまでgateで待ち、その後で 割り算で失敗する。間に安全点はない。最初に書かれた誤りが報告され、どのworkerが書いたかによらない。左の子が早い 方ならworker 0の誤り、右の子が早い方ならworker 1の誤りである。  行(\"deep\", \"late\", 1)は、`entry_body`で`sched.run.record(result)`をworkerのjoinの後ろへ動かす変更を捕まえる。 worker 0が先に書かず、止められたworker 1の`late`の誤りが先に書かれるからである。行(\"late\", \"deep\", 0)は、 `record`を消す変更を捕まえる。worker 0の`late`の誤りが残り、worker 1の先に書かれた誤りを上書きするからである。 早い子はgateに入るまで待つので、どちらの行もタイミングに頼らない。",
+"flags": [
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::a_timer_task_and_a_child_on_other_workers_agree",
+"line": 803,
+"end": 829,
+"attrs": [],
+"doc": "worker 1..N-1のタスクのタイマーと右の子。仮想の時計は、どのworkerも動かないときだけ進むので、子が終わるまで タイマーは満ちない。出力はworkerが1つのrunと同じである。何もしないタスクはworker 1に、タイマーのタスクはworker 2に 置く。間の`sleep_ms`は、どのworkerも眠ったときにだけ戻るので、forkのときにはworker 1が空いていて、右の子は 空いたworkerに置く。",
+"flags": [
+"placed",
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::nested_children_place_on_eight_workers",
+"line": 834,
+"end": 850,
+"attrs": [],
+"doc": "深さ 3 の `par` の木は 7 回 fork する。worker が8つあれば、空いている worker はいつも残るので、どの fork も 右の子をほかの worker に置く。入れ子の子は worker 1..N-1 の fork も置く。",
+"flags": [
+"placed",
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::the_first_start_places_on_worker_1",
+"line": 855,
+"end": 871,
+"attrs": [],
+"doc": "workerは最初の`start`の前にあり、最初に置くタスクはworker 1に置くので、タスクを1つしか始めないプログラムでも ほかのworkerで動く。出力はworkerが1つのrunと同じである。",
+"flags": [
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::exit_in_a_task_on_another_worker",
+"line": 876,
+"end": 890,
+"attrs": [],
+"doc": "worker 1 に置いたタスクの `exit` は、run を捨てて `END` を立て、すべての worker を起こす。`await` で眠る worker 0 も止まり、run は `exit` の終了コードで終わる (docs/spec/vm.md の「誤り、止めること、終わり」)。",
+"flags": [
+"workers",
+"exit"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::a_timer_on_worker_1_advances_the_virtual_clock",
+"line": 895,
+"end": 911,
+"attrs": [],
+"doc": "worker 1 のタスクのタイマーも仮想の時計を進める。時計を進めるのは worker 0 で、すべての worker が眠ったときに、 すべての区画のいちばん早い期限まで進めて、期限の来た区画の持ち主を起こす (docs/spec/vm.md の「時計と driver」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::a_timer_on_worker_1_fires_on_the_real_clock",
+"line": 916,
+"end": 943,
+"attrs": [],
+"doc": "本物の時計でも、worker 1 のタスクのタイマーは満ちる。worker 1 は自分の区画のいちばん早い期限に自分で起き、 worker 0 は自分の区画の期限でしか起きない (docs/spec/vm.md の「時計と driver」)。時間は確かめない。",
+"flags": [
+"real"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::handles_dropped_on_every_worker_are_freed_once",
+"line": 949,
+"end": 985,
+"attrs": [],
+"doc": "4つの worker に置いた親のタスクが、子のハンドルを1つはすぐに、1つは譲った後に落とす。落としたハンドルは mail に 積まれ、最初に集めた worker が処理するので、どの worker が処理しても子のセルを1回だけ放す。子の `Lin` の結果も 落とすので、検査モードの漏れの検査が通る (docs/spec/vm.md の「タスクとスケジュール」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::the_fast_mode_runs_tasks_on_four_workers",
+"line": 991,
+"end": 1021,
+"attrs": [],
+"doc": "速いモードの普通の方針で、4つの worker にタスクを置く。どのプログラムも、検査モードの worker が1つの逐次の run と 同じ出力で終わり、少なくとも1つのタスクをほかの worker に置く。速いモードは UI テストを N = 2 以上で流さないので、 ここで確かめる。",
+"flags": [
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::a_try_send_loop_takes_in_the_frees_of_its_receiver",
+"line": 1043,
+"end": 1089,
+"attrs": [],
+"doc": "`Chan.try_send`で要素を渡すタスクは切り替わらない。もう一方のworkerの受け手は要素を捨ててから数え、送り手は次の要素の前に その数を待つので、次の受け渡しの時点でどの解放も届いている。送り手は次の要素に印を付ける前にそれらを取り込むので、ページは 要素の数に応じて増えない (docs/spec/object-model.mdの「別のスレッドからの解放」)。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::a_spawn_loop_takes_in_the_frees_of_its_tasks",
+"line": 1093,
+"end": 1126,
+"attrs": [],
+"doc": "`Async.spawn`でも同じである。各タスクは、クロージャが持つ配列を捨ててから数える。",
+"flags": []
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::the_fast_mode_runs_the_data_parallel_functions_on_four_workers",
+"line": 1132,
+"end": 1148,
+"attrs": [],
+"doc": "速いモードで、大きな物体を作る子を4つの worker に置く。`Std.Par` の関数は子で配列を作るので、持ち主が、別の worker の空けた大きな物体のページを取り戻す (docs/spec/object-model.md の「別のスレッドからの解放」)。出力は検査 モードの worker が1つの run と同じで、少なくとも1つの子をほかの worker に置く。",
+"flags": [
+"placed",
+"workers"
+]
+},
+{
+"crate": "eml_vm",
+"file": "workers",
+"test": "workers::tasks_on_other_workers_run_while_main_blocks_in_an_extern",
+"line": 1197,
+"end": 1225,
+"attrs": [],
+"doc": "worker 1に置いたタスクは、`main`がworker 0をexternの中で止めている間も動く。根のタスクの`println \"a\"`はタスクが \"b\"を書くまで止まるので、\"b\"が先に出る (docs/spec/vm.mdの「`Async`のタスク」)。",
+"flags": [
+"workers"
+]
+},
+{
+"crate": "eml_rows",
+"file": "gui",
+"test": "gui::counter",
+"line": 115,
+"end": 174,
+"attrs": [],
+"doc": "筋書きのクリックで数を変え、閉じる要求で終わる。ループは1回だけで、印は1回立てて1回下ろす。",
+"flags": []
+},
+{
+"crate": "eml_rows",
+"file": "gui",
+"test": "gui::a_program_without_a_gui_runs_as_under_the_default_park",
+"line": 178,
+"end": 205,
+"attrs": [],
+"doc": "GUIを求めないプログラムでは、GUIの`Park`は`DefaultPark`と同じである。backendを作らず、数も変わらない。",
+"flags": []
+},
+{
+"crate": "eml_rows",
+"file": "gui",
+"test": "gui::two_sequential_runs_share_one_loop_and_one_holds_period",
+"line": 238,
+"end": 258,
+"attrs": [],
+"doc": "1つの固定したタスクが続けて2回`Gui.run`する。2回目の`want_gui_raw`は1回目の`Ui`の回収より先に同じ`run`の中で 動くので、回収は印を下ろさず、2つのGUIは1つの期間になる (docs/spec/vm.mdの「GUIのPark」)。`main`から別々に 呼ぶと回収が先になりうるので、この形で数を決める。",
+"flags": []
+},
+{
+"crate": "eml_rows",
+"file": "gui",
+"test": "gui::a_widget_from_an_earlier_gui_run_fails_not_found",
+"line": 263,
+"end": 300,
+"attrs": [],
+"doc": "ウィンドウの番号はrunを通して数えるので、前の`Gui.run`のウィジェットのidは次の`Gui.run`のどのウィジェットも 指さず、`NotFound`で失敗する。",
+"flags": []
+},
+{
+"crate": "eml_rows",
+"file": "gui",
+"test": "gui::a_post_from_the_gui_task_fails_when_the_queue_is_full",
+"line": 305,
+"end": 340,
+"attrs": [],
+"doc": "GUIのタスクは自分のchannelのただ1つの受け手なので、そのタスクの`Gui.post`は待たない。容量の64を超えた65個目は `ResourceLimit`で失敗し、それまでに送ったメッセージは`wait`で取り出せる。",
+"flags": []
+},
+{
+"crate": "eml_rows",
+"file": "gui",
+"test": "gui::posts_from_other_tasks_wait_for_room_and_all_arrive",
+"line": 345,
+"end": 377,
+"attrs": [],
+"doc": "GUIのタスクでないタスクの`Gui.post`は、固定したタスクでもメインのworkerの外のタスクでも、channelが満ちていれば 空くまで待つので、どのメッセージも落ちずに届く。",
+"flags": []
+},
+{
+"crate": "eml_rows",
+"file": "gui",
+"test": "gui::a_panicking_run_is_reaped_and_a_later_deadlock_is_reported",
+"line": 381,
+"end": 407,
+"attrs": [],
+"doc": "本体のpanicも`Ui`を手放すので、回収がウィンドウを閉じて印を下ろす。後のデッドロックはまた判定される。",
+"flags": [
+"Err"
+]
+},
+{
+"crate": "eml_rows",
+"file": "gui",
+"test": "gui::a_cancelled_run_is_reaped_and_a_later_deadlock_is_reported",
+"line": 411,
+"end": 432,
+"attrs": [],
+"doc": "`Async.timeout`の取り消しは`Gui.wait`の待ちに届き、回収が閉じる。後のデッドロックはまた判定される。",
+"flags": [
+"Err"
+]
+},
+{
+"crate": "eml_rows",
+"file": "gui",
+"test": "gui::a_run_cancelled_before_the_open_leaves_the_gui_usable",
+"line": 437,
+"end": 455,
+"attrs": [],
+"doc": "開く前に取り消された`Gui.run`は`abandon_raw`でゲートを放し、印を下ろす。backendは作らず、次の`Gui.run`は開ける。 求めた期間と開いた期間で、印は2回立てて2回下ろす。",
+"flags": []
+},
+{
+"crate": "eml_rows",
+"file": "gui",
+"test": "gui::native_events_come_before_posted_messages",
+"line": 461,
+"end": 486,
+"attrs": [],
+"doc": "送ったメッセージより、待つ間に届いたネイティブのイベントが先に返る。次の`wait`は、ゲートに着く前にchannelから 送ったメッセージを取る。取り出しと眠りの間の知らせがゲートの旗に残ることは、登録表の単体テスト (`cells::a_poke_before_a_park_sets_the_flag`)が確かめる。",
+"flags": []
+},
+{
+"crate": "eml_rows",
+"file": "gui",
+"test": "gui::a_virtual_interrupt_ends_a_run_with_an_open_ui",
+"line": 490,
+"end": 524,
+"attrs": [],
+"doc": "仮想のシグナルの割り込みは、`Ui`を開いたまま待つrunも終わらせる。ループは`Stop`で戻る。",
+"flags": [
+"interrupt",
+"Err"
+]
+},
+{
+"crate": "eml_rows",
+"file": "gui",
+"test": "gui::quit_with_an_open_ui_requests_every_window_to_close",
+"line": 528,
+"end": 539,
+"attrs": [],
+"doc": "`Ui`が開いていれば、OSの終了の操作はウィンドウごとの閉じる要求になる。",
+"flags": []
+},
+{
+"crate": "eml_rows",
+"file": "gui",
+"test": "gui::quit_after_the_run_returned_interrupts_the_program",
+"line": 543,
+"end": 565,
+"attrs": [],
+"doc": "`Gui.run`が戻った後のOSの終了の操作は、runの割り込みになる。",
+"flags": [
+"real",
+"interrupt",
+"Err"
+]
+},
+{
+"crate": "eml_rows",
+"file": "gui",
+"test": "gui::a_second_concurrent_run_fails",
+"line": 569,
+"end": 597,
+"attrs": [],
+"doc": "開きかけか開いたGUIがあるうちの2つ目の`Gui.run`は失敗する。",
+"flags": []
+},
+{
+"crate": "eml_rows",
+"file": "gui",
+"test": "gui::without_the_gui_park_the_gui_is_not_available",
+"line": 601,
+"end": 619,
+"attrs": [],
+"doc": "GUIの`Park`のないrunでは、`Gui.run`は`NotAvailable`で失敗する。",
+"flags": []
+},
+{
+"crate": "eml_rows",
+"file": "gui",
+"test": "gui::a_failed_backend_creation_fails_each_run_and_lowers_the_holds",
+"line": 628,
+"end": 668,
+"attrs": [],
+"doc": "",
+"flags": [
+"interrupt",
+"Err"
+]
+},
+{
+"crate": "eml_rows",
+"file": "gui",
+"test": "gui::the_appkit_backend_is_made_only_when_a_run_asks_for_a_gui",
+"line": 723,
+"end": 727,
+"attrs": [
+"#[cfg(all(feature = \"gui-native\", target_os = \"macos\"))]"
+],
+"doc": "AppKitのbackendはメインのスレッドでしか作れず、テストはメインのスレッドで走らない。",
+"flags": []
+},
+{
+"crate": "eml_rows",
+"file": "gui",
+"test": "gui::the_qt_backend_is_made_only_when_a_run_asks_for_a_gui",
+"line": 732,
+"end": 736,
+"attrs": [
+"#[cfg(all(feature = \"gui-native\", target_os = \"linux\"))]"
+],
+"doc": "Qtのbackendもメインのスレッドでしか作らないので、テストの中ではQApplicationを作らず、画面を開かない。",
+"flags": []
+},
+{
+"crate": "eml_rows",
+"file": "gui",
+"test": "gui::the_winui_backend_is_made_only_when_a_run_asks_for_a_gui",
+"line": 741,
+"end": 745,
+"attrs": [
+"#[cfg(all(feature = \"gui-native\", windows))]"
+],
+"doc": "WinUIのbackendもメインのスレッドでしか作らないので、テストの中ではWindows App SDKのruntimeを読み込まず、画面を開かない。",
+"flags": []
+},
+{
+"crate": "eml_rows",
+"file": "gui",
+"test": "gui::progress_posts_from_off_main_work",
+"line": 801,
+"end": 807,
+"attrs": [],
+"doc": "重い仕事はメインのworkerの外で動き、結果は`Gui.post`で戻る。",
+"flags": []
+},
+{
+"crate": "eml_rows",
+"file": "gui",
+"test": "gui::pinned_net_io_completes_inside_a_gui_run_on_the_real_clock",
+"line": 812,
+"end": 861,
+"attrs": [],
+"doc": "本物の時計では、`want_gui_raw`がメインのworkerのdriverを作るので、ループは始めからその源を受け取り、固定した タスクの`Std.Net`のやりとりが終わる。源がなければ、stubはdriverの完了で起こされない。",
+"flags": [
+"real"
+]
+}
+]

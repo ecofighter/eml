@@ -1,0 +1,1995 @@
+diff --git a/crates/eml_native/src/jit.rs b/crates/eml_native/src/jit.rs
+index 2fc6dd21..923cd405 100644
+--- a/crates/eml_native/src/jit.rs
++++ b/crates/eml_native/src/jit.rs
+@@ -11,9 +11,9 @@ use eml_cabi::Linked;
+ use eml_extern::ExternEffect;
+ use eml_lir::{OpRet, Program, Repr, Trusted};
+ use eml_nrt::image::{
+-    CodeRow, DATUM_BIG_INT, DATUM_EFFECT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT, DATUM_FN, DATUM_MASK,
+-    DATUM_SIG, DATUM_STRING, DatumRow, Door, Entrances, FnRow, Image, MaskRow, NO_EFFECT, Options,
+-    PapRow, SiteRow, Slice, Str,
++    ARGV_WORDS, CodeRow, DATUM_BIG_INT, DATUM_EFFECT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT, DATUM_FN,
++    DATUM_MASK, DATUM_SIG, DATUM_STRING, DatumRow, Door, Entrances, FnRow, Image, MaskRow,
++    NO_EFFECT, Options, PapRow, SiteRow, Slice, Str,
+ };
+ use eml_nrt::mode::{Checked, Engine, Fast};
+ use eml_nrt::{Finished, HostRef, Kind, RunConfig, RunFault, RuntimeError, Seat, Thunk};
+@@ -22,7 +22,7 @@ use crate::abi::{EntrySig, SigWords, jit_builder};
+ use crate::lower::consts::Datum;
+ use crate::lower::{self, names};
+ use crate::mem::IoDriver;
+-use crate::thunk::define_thunk;
++use crate::thunk::{Stub, define_stub, define_thunk};
+ 
+ /// マシンが定義した関数かthunkと、そのコードの範囲`[address, address + size)`。
+ #[derive(Debug, Clone)]
+@@ -256,6 +256,16 @@ pub struct NativeMachine {
+     symbols: Vec<Symbol>,
+     /// `with_driver`が渡したworker 0のdriver。次のrunが持っていく。
+     driver: Option<Box<dyn IoDriver>>,
++    /// タスクと仕事のstub。`load`が定義する。
++    stubs: Option<Stubs>,
++}
++
++/// タスクの項と仕事の項に入る`Door`。thunkは`thunk::define_stub`のstubで、コードは`eml$apply$1`である。
++#[derive(Clone, Copy)]
++struct Stubs {
++    start: Door,
++    resume: Door,
++    job: Door,
+ }
+ 
+ impl NativeMachine {
+@@ -297,6 +307,7 @@ impl NativeMachine {
+             thunks: HashMap::new(),
+             clif: HashMap::new(),
+             symbols: Vec::new(),
++            stubs: None,
+         }
+     }
+ 
+@@ -354,15 +365,43 @@ impl NativeMachine {
+         }
+         let module = self.module.insert(JITModule::new(builder));
+         let lowering = lower::Lowering { checked };
+-        let defined = lower::program(module, program, self.keep_clif, lowering)
+-            .and_then(|defined| Ok(module.finalize_definitions().map(|()| defined)?));
+-        let lowered = match defined {
+-            Ok(lowered) => lowered,
++        let keep_clif = self.keep_clif;
++        // タスクと仕事のstubは、プログラムと同じmoduleに1回だけ定義し、1回のfinalizeで一緒にコンパイルする
++        let defined = lower::program(module, program, keep_clif, lowering).and_then(|defined| {
++            let stubs = Stub::ALL
++                .into_iter()
++                .map(|stub| define_stub(module, stub, keep_clif).map(|built| (stub, built)))
++                .collect::<Result<Vec<_>, _>>()?;
++            module.finalize_definitions()?;
++            Ok((defined, stubs))
++        });
++        let (lowered, stubs) = match defined {
++            Ok(defined) => defined,
+             Err(error) => {
+                 self.spent = true;
+                 return Err(module_error(*error));
+             }
+         };
++        // どのmoduleも`eml$apply$1`を定義する。stubはそれを`Door.code`として受け取る
++        let apply = module.get_finalized_function(lowered.applies[0].id);
++        let mut doors = Vec::with_capacity(stubs.len());
++        for (stub, (id, size, clif)) in stubs {
++            let address = module.get_finalized_function(id);
++            if let Some(clif) = clif {
++                self.clif.insert(stub.name().to_string(), clif);
++            }
++            self.symbols.push(Symbol {
++                name: stub.name().to_string(),
++                address,
++                size,
++            });
++            // SAFETY: `define_stub`は`address`を、既定の呼び出し規約で引数`(ctx, entry, argv)`を取り結果を持たない
++            // 関数、つまり型`Thunk`の関数として定義し、moduleはfinalizeしてある
++            let thunk = unsafe { std::mem::transmute::<*const u8, Thunk>(address) };
++            doors.push(Door { thunk, code: apply });
++        }
++        let [start, resume, job] = <[Door; 3]>::try_from(doors).expect("three stubs are defined");
++        self.stubs = Some(Stubs { start, resume, job });
+         if let Some(clif) = lowered.raise.clif {
+             self.clif.insert(names::RAISE.to_string(), clif);
+         }
+@@ -489,8 +528,8 @@ impl NativeMachine {
+     /// 下ろす (`Control::clear`)。
+     pub fn run(&mut self, loaded: Loaded, options: Options) -> Result<Finished, RuntimeError> {
+         let (thunk, code, results, counted) = self.prepare(loaded)?;
+-        // `eml_nrt::run::run`は、結果のない入口でも`argv`に1語を求める
+-        let mut argv = vec![0u64; results.max(1)];
++        // `eml_nrt::run::run`は、結果のない入口でも`argv`に1語を、タスクを再開するrunでは`ARGV_WORDS`語を求める
++        let mut argv = vec![0u64; results.max(ARGV_WORDS)];
+         self.enter(thunk, code, &mut argv, counted, options)
+     }
+ 
+@@ -554,7 +593,7 @@ impl NativeMachine {
+             function.rets.clone(),
+             function.counted,
+         );
+-        let mut argv = vec![0u64; params.len().max(rets.len()).max(1)];
++        let mut argv = vec![0u64; params.len().max(rets.len()).max(ARGV_WORDS)];
+         for (slot, arg) in argv.iter_mut().zip(args) {
+             *slot = match *arg {
+                 Arg::I64(n) => n as u64,
+@@ -697,11 +736,15 @@ impl NativeMachine {
+             None => Seat::Separate,
+         };
+         let tables = self.tables.as_ref().expect("a program is loaded");
++        let stubs = self.stubs.expect("a program is loaded");
+         let entrances = Entrances {
+             main: Door { thunk, code },
+             argv: argv.as_mut_ptr(),
+             result_rc,
+             root_result: None,
++            start: stubs.start,
++            resume: stubs.resume,
++            job: stubs.job,
+         };
+         // SAFETY: `image`の表は`self`のもので、呼び出しの間生きていて変わらない。どの`Str`も`String`から作る。どの
+         // データのslotも、moduleが値ごとに1つ定義した8バイトにそろえた書ける語で、領域はマシンが終わるまで返さない。
+@@ -709,7 +752,9 @@ impl NativeMachine {
+         // 種類の並びのthunkである。その関数は`load`に渡した`Trusted`のプログラムからコンパイルしたもので、その前提は
+         // `Trusted`を作った側が約束する (`Trusted::new`はverifierを通したうえでP1、`Trusted::unverified`はP6。
+         // docs/spec/lir.mdの「エンジンの約束」)。`run`は入口を空の`evv`で動かし、`call`は呼び手がR-5で、空の`evv`と
+-        // 渡した引数で関数が前提を満たすことを約束する。`argv`はその関数の引数と結果ごとにslotを持ち、少なくとも1語で、引数を入れてある
++        // 渡した引数で関数が前提を満たすことを約束する。`argv`はその関数の引数と結果ごとにslotを持ち、少なくとも
++        // `ARGV_WORDS`語で、引数を入れてある。stubは`load`がこのmoduleに定義した`define_stub`のもので、コードはこの
++        // moduleの`eml$apply$1`である。stubを呼ぶ項は、まだ下ろしたコードからは生まれない (docs/spec/native.mdの「断る形」)
+         unsafe {
+             if self.checked() {
+                 run_in::<Checked>(
+diff --git a/crates/eml_native/src/thunk.rs b/crates/eml_native/src/thunk.rs
+index ae93ab84..4809e6d0 100644
+--- a/crates/eml_native/src/thunk.rs
++++ b/crates/eml_native/src/thunk.rs
+@@ -1,10 +1,11 @@
+ //! エントリのstubが呼ぶthunk (docs/spec/native.md の「`eml_enter`」)。emlのコードは`tail`の規約で、stubはそれを直接呼べない。
+-use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlagsData, Signature, types};
++use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlagsData, Signature, Value, types};
+ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
+ use cranelift_module::{FuncId, Linkage, Module};
+ use eml_nrt::Kind;
+ 
+ use crate::abi::{Built, clif, tail_signature};
++use crate::mem::UNIT;
+ 
+ /// `thunk(ctx, entry, argv)`。引数を`argv`から読み、`tail`の関数`entry`を呼び、結果を`argv`に書く。thunkは引数の数ごとで
+ /// なく、種類の並びごとに1つ作る。JITのホストの記号の表のために、thunkのコードのバイト数も返す。
+@@ -39,9 +40,7 @@ pub fn define_thunk<M: Module>(
+     let callee = b.import_signature(tail_signature(params, rets));
+     let call = b.ins().call_indirect(callee, entry, &args);
+     let results = b.inst_results(call).to_vec();
+-    for (i, value) in results.into_iter().enumerate() {
+-        b.ins().store(flags, value, argv, 8 * i as i32);
+-    }
++    write_results(&mut b, argv, results);
+     b.ins().return_(&[]);
+     b.seal_all_blocks();
+     b.finalize(module.target_config());
+@@ -57,3 +56,89 @@ pub fn define_thunk<M: Module>(
+         u32::try_from(size).expect("a thunk's code fits in 4 GiB"),
+     ))
+ }
++
++/// タスクの項と仕事の項に入るstub。どれも型`Thunk`の関数で、`Door.code`として`eml$apply$1`を受け取る
++/// (docs/spec/native.mdの「`Image`」)。
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Stub {
++    /// `argv[0]`のタスクの閉包を`()`に適用する。
++    Start,
++    /// `argv[0]`の継続を、`argv[1]`の起こしに適用する。
++    Resume,
++    /// `argv[0]`の仕事の閉包を`()`に適用し、結果を`argv[0]`に書く。
++    Job,
++}
++
++impl Stub {
++    pub const ALL: [Stub; 3] = [Stub::Start, Stub::Resume, Stub::Job];
++
++    /// moduleの記号の名前。
++    pub fn name(self) -> &'static str {
++        match self {
++            Stub::Start => "eml$stub$start",
++            Stub::Resume => "eml$stub$resume",
++            Stub::Job => "eml$stub$job",
++        }
++    }
++}
++
++/// `stub(ctx, apply, argv)`。`argv[0]`の値を、`Stub::Resume`では`argv[1]`に、ほかでは`()`に、`tail`の関数`apply`
++/// (`eml$apply$1`) で適用し、結果を`argv[0]`に書く。マシンは3つを1回ずつ、プログラムと同じmoduleに定義する。
++/// `define_thunk`と同じく、コードのバイト数も返す。`clif`なら、コンパイルの前のCLIFも返す。
++pub fn define_stub<M: Module>(
++    module: &mut M,
++    stub: Stub,
++    clif: bool,
++) -> Built<(FuncId, u32, Option<String>)> {
++    let mut sig = Signature::new(module.isa().default_call_conv());
++    for _ in 0..3 {
++        sig.params.push(AbiParam::new(types::I64));
++    }
++    let id = module.declare_function(stub.name(), Linkage::Local, &sig)?;
++    let mut ctx = module.make_context();
++    ctx.func.signature = sig;
++    let mut fctx = FunctionBuilderContext::new();
++    let mut b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
++    let block = b.create_block();
++    b.append_block_params_for_function_params(block);
++    b.switch_to_block(block);
++    let (c, apply, argv) = (
++        b.block_params(block)[0],
++        b.block_params(block)[1],
++        b.block_params(block)[2],
++    );
++    let flags = MemFlagsData::trusted();
++    let value = b.ins().load(types::I64, flags, argv, 0);
++    let arg = match stub {
++        Stub::Resume => b.ins().load(types::I64, flags, argv, 8),
++        Stub::Start | Stub::Job => b.ins().iconst(types::I64, UNIT),
++    };
++    let callee = b.import_signature(tail_signature(&[Kind::I64, Kind::I64], &[Kind::I64]));
++    let call = b.ins().call_indirect(callee, apply, &[c, value, arg]);
++    let results = b.inst_results(call).to_vec();
++    write_results(&mut b, argv, results);
++    b.ins().return_(&[]);
++    b.seal_all_blocks();
++    b.finalize(module.target_config());
++    let text = clif.then(|| ctx.func.display().to_string());
++    module.define_function(id, &mut ctx)?;
++    let size = ctx
++        .compiled_code()
++        .expect("a defined stub has its code")
++        .code_buffer()
++        .len();
++    module.clear_context(&mut ctx);
++    Ok((
++        id,
++        u32::try_from(size).expect("a stub's code fits in 4 GiB"),
++        text,
++    ))
++}
++
++/// 結果`i`を`argv[i]`に書く。thunkとstubが書くのは、エントリのstubが渡した引数の列`argv`だけである。
++fn write_results(b: &mut FunctionBuilder, argv: Value, results: Vec<Value>) {
++    let flags = MemFlagsData::trusted();
++    for (i, value) in results.into_iter().enumerate() {
++        b.ins().store(flags, value, argv, 8 * i as i32);
++    }
++}
+diff --git a/crates/eml_native/tests/clif.rs b/crates/eml_native/tests/clif.rs
+index 5c78e237..8ca68767 100644
+--- a/crates/eml_native/tests/clif.rs
++++ b/crates/eml_native/tests/clif.rs
+@@ -4864,3 +4864,51 @@ fn f({}, x.48: float) -> tobj {{
+         ");
+     }
+ }
++
++/// タスクと仕事のstub。マシンはどのプログラムでも3つを定義する。どれも`argv[0]`の値を`eml$apply$1`で適用し、結果を
++/// `argv[0]`に書く。適用の引数は、`resume`では`argv[1]`の起こしで、ほかでは`()`の即値である。下ろしたコードはまだ
++/// stubを呼ばないので、形はここで固定する (docs/spec/native.mdの「`Image`」)。
++#[test]
++fn the_task_and_job_stubs() {
++    let text = "\
++fn entry$main() -> unit {
++  return ()
++}
++";
++    insta::assert_snapshot!(clif(text, "eml$stub$start"), @"
++    function u0:0(i64, i64, i64) c {
++        sig0 = (i64, i64, i64) -> i64 tail
++
++    block0(v0: i64, v1: i64, v2: i64):
++        v3 = load.i64 notrap aligned v2
++        v4 = iconst.i64 1
++        v5 = call_indirect sig0, v1(v0, v3, v4)  ; v4 = 1
++        store notrap aligned v5, v2
++        return
++    }
++    ");
++    insta::assert_snapshot!(clif(text, "eml$stub$resume"), @"
++    function u0:0(i64, i64, i64) c {
++        sig0 = (i64, i64, i64) -> i64 tail
++
++    block0(v0: i64, v1: i64, v2: i64):
++        v3 = load.i64 notrap aligned v2
++        v4 = load.i64 notrap aligned v2+8
++        v5 = call_indirect sig0, v1(v0, v3, v4)
++        store notrap aligned v5, v2
++        return
++    }
++    ");
++    insta::assert_snapshot!(clif(text, "eml$stub$job"), @"
++    function u0:0(i64, i64, i64) c {
++        sig0 = (i64, i64, i64) -> i64 tail
++
++    block0(v0: i64, v1: i64, v2: i64):
++        v3 = load.i64 notrap aligned v2
++        v4 = iconst.i64 1
++        v5 = call_indirect sig0, v1(v0, v3, v4)  ; v4 = 1
++        store notrap aligned v5, v2
++        return
++    }
++    ");
++}
+diff --git a/crates/eml_native/tests/common/native.rs b/crates/eml_native/tests/common/native.rs
+index 59a30e2d..d2e987a0 100644
+--- a/crates/eml_native/tests/common/native.rs
++++ b/crates/eml_native/tests/common/native.rs
+@@ -214,6 +214,18 @@ fn run_stand_in<V>(
+         argv: argv.as_mut_ptr(),
+         result_rc: false,
+         root_result: None,
++        start: Door {
++            thunk: trampoline::<V>,
++            code: (&raw mut *stand).cast(),
++        },
++        resume: Door {
++            thunk: trampoline::<V>,
++            code: (&raw mut *stand).cast(),
++        },
++        job: Door {
++            thunk: trampoline::<V>,
++            code: (&raw mut *stand).cast(),
++        },
+     };
+     let image = machine.image().expect("a program is loaded");
+     // 代役はマシンと同じ分かれた席で、runが始めるworker 0のスレッドで動く
+diff --git a/crates/eml_native/tests/machine.rs b/crates/eml_native/tests/machine.rs
+index 84d8cce1..079da7bb 100644
+--- a/crates/eml_native/tests/machine.rs
++++ b/crates/eml_native/tests/machine.rs
+@@ -252,7 +252,16 @@ fn entry$main() -> unit {
+     // プログラムの関数、thunk、`eml$raise`のほかに定義する記号。後のエントリと補助の関数も、ここに名前を足す
+     let adapters = [(0, "make"), (0, "add"), (1, "add")];
+     // 関数の値が待つ引数の数の最大は`&add`の2なので、PAPのアダプタは`eml$pap$1`だけである
+-    let helpers = ["eml$apply$1", "eml$apply$2", "eml$apply$3", "eml$pap$1"];
++    // タスクと仕事のstubは、どのプログラムでも3つ定義する
++    let helpers = [
++        "eml$apply$1",
++        "eml$apply$2",
++        "eml$apply$3",
++        "eml$pap$1",
++        "eml$stub$job",
++        "eml$stub$resume",
++        "eml$stub$start",
++    ];
+     let mut expected: Vec<String> = adapters
+         .iter()
+         .map(|(captures, name)| format!("c{captures}:{name}"))
+diff --git a/crates/eml_nrt/src/exec.rs b/crates/eml_nrt/src/exec.rs
+index 42cffb23..6d1ad623 100644
+--- a/crates/eml_nrt/src/exec.rs
++++ b/crates/eml_nrt/src/exec.rs
+@@ -8,17 +8,18 @@
+ use std::mem::ManuallyDrop;
+ 
+ use eml_rt::{Ctx, Word};
++use eml_sched::cells;
+ use eml_sched::core::WorkerCore;
+ use eml_sched::error::{RunFault, RuntimeError};
+ use eml_sched::exec::{Exec, Halt};
+-use eml_sched::job::{Item, Root};
++use eml_sched::job::{Entry, EntryKind, Item, Root};
+ use eml_sched::policy::Standard;
+ 
+ use crate::arch::eml_enter;
+ use crate::enter::{FATAL_FAULT, FATAL_PANICKED, FATAL_RECORDED, Fatal};
+ use crate::image::{Door, Entrances};
+ use crate::mode::Engine;
+-use crate::worker::{NATIVE_CODE, Worker};
++use crate::worker::{Current, NATIVE_CODE, Running, Worker};
+ 
+ /// 1つのworkerの`Exec`。factoryのフレームの中にあり、runの間は動かない。`Worker`は`Ctx`を持たず、`Ctx`も`Worker`を
+ /// 持たないので、エントリが`ctx.runtime`から作る`&mut Worker`と、エントリの`&mut Ctx`は重ならない。
+@@ -68,9 +69,10 @@ impl<M: Engine> Published<M> {
+     /// # Safety
+     /// `this`は生きている`NativeExec`を指し、これを落とすまで動かず落ちない。その間、持ち主はそれへの参照を作らない。
+     unsafe fn new(this: *mut NativeExec<'_, M>) -> Published<M> {
+-        let ctx = ctx_of(this);
++        // SAFETY: 呼ぶ側の約束。`this`は生きていて動かない
++        let ctx = unsafe { ctx_of(this) };
+         // SAFETY: 呼ぶ側の約束。workerの場所は`this`から導き、参照を通らない
+-        unsafe { (*ctx).set_runtime((&raw mut (*this).worker).cast()) };
++        unsafe { (*ctx).set_runtime(worker_of(this).cast()) };
+         Published { ctx }
+     }
+ }
+@@ -83,15 +85,23 @@ impl<M: Engine> Drop for Published<M> {
+     }
+ }
+ 
+-/// `this`の`Ctx`の場所。`ManuallyDrop`は`#[repr(transparent)]`なので、その場所は`Ctx`の場所でもある。
+-fn ctx_of<M: Engine>(this: *mut NativeExec<'_, M>) -> *mut Ctx<M> {
+-    // SAFETY: 場所を作るだけで、読み書きしない
++/// `this`の`Ctx`の場所。`ManuallyDrop`は`#[repr(transparent)]`なので、その場所は`Ctx`の場所でもある。場所を作るだけで、
++/// 読み書きしない。
++///
++/// # Safety
++/// `this`は、runのcallbackが受け取った`*mut NativeExec`か、それから導いたポインタで、生きている`NativeExec`をその場所の
++/// まま指す。
++unsafe fn ctx_of<M: Engine>(this: *mut NativeExec<'_, M>) -> *mut Ctx<M> {
++    // SAFETY: 呼ぶ側の約束。欄の場所を作るだけである
+     unsafe { (&raw mut (*this).ctx).cast() }
+ }
+ 
+-/// `this`のworkerの場所。
+-fn worker_of<'t, M: Engine>(this: *mut NativeExec<'t, M>) -> *mut Worker<'t> {
+-    // SAFETY: 場所を作るだけで、読み書きしない
++/// `this`のworkerの場所。場所を作るだけで、読み書きしない。
++///
++/// # Safety
++/// `ctx_of`と同じ。
++unsafe fn worker_of<'t, M: Engine>(this: *mut NativeExec<'t, M>) -> *mut Worker<'t> {
++    // SAFETY: 呼ぶ側の約束。欄の場所を作るだけである
+     unsafe { &raw mut (*this).worker }
+ }
+ 
+@@ -111,35 +121,23 @@ impl<'t, M: Engine> Exec for NativeExec<'t, M> {
+     unsafe fn enter(this: *mut Self, item: Item) -> Result<(), Halt> {
+         // SAFETY: `Exec::enter`の約束。`entrances`はrunの間生きている
+         let entrances = unsafe { *(*this).entrances };
+-        let door = match item {
+-            Item::Root(Root::Main) => entrances.main,
+-            Item::Root(Root::Result) => {
+-                // SAFETY: 上と同じ。この借用はこの文で終わる
+-                let root = unsafe { (*worker_of(this)).root.take() };
+-                match (entrances.root_result, root) {
+-                    (Some(door), Some(root)) => {
+-                        // SAFETY: `argv`は根の項の引数と結果の場所で、根の項はworker 0だけが動かす
+-                        unsafe { entrances.argv.cast::<Word>().write(root) };
+-                        door
+-                    }
+-                    _ => return stop(this, internal("the root's result has no entry")),
+-                }
+-            }
+-            // 語の参照は、失敗したrunのヒープとともに捨てる
+-            Item::Entry(_) | Item::Job(_) => {
+-                return stop(this, internal("native code runs no task or job item"));
+-            }
++        // SAFETY: `Exec::enter`の約束。`opened`が作る借用は、それが戻るときに終わる
++        let door = match unsafe { opened(this, entrances, item) } {
++            Ok(door) => door,
++            // SAFETY: `Exec::enter`の約束。`this`から導いた借用はどれも生きていない
++            Err(error) => return unsafe { stop(this, error) },
+         };
+         let Door { thunk, code } = door;
+         // SAFETY: `run`の約束。`ctx`は`this`から導いた場所で、この呼び出しをまたいで参照を持たない
+         let packed = unsafe { eml_enter(ctx_of(this).cast(), thunk, code, entrances.argv) };
+         if let Err(Fatal { code, .. }) = Fatal::entered(packed) {
+-            return fatal(this, code);
++            // SAFETY: `Exec::enter`の約束。エントリは戻り、`this`から導いた借用はどれも生きていない
++            return unsafe { fatal(this, code) };
+         }
+-        // SAFETY: エントリは戻り、`this`から導いた借用はどれも生きていない。この借用は`ended`の間だけである
++        // SAFETY: エントリは戻り、`this`から導いた借用はどれも生きていない。この借用は`returned`の間だけである
+         let ended = unsafe {
+             let (ctx, worker) = (&mut *ctx_of(this), &mut *worker_of(this));
+-            returned(ctx, worker, &entrances, item_is_main(&item))
++            returned(ctx, worker, &entrances)
+         };
+         match ended {
+             Ok(()) => Ok(()),
+@@ -148,13 +146,103 @@ impl<'t, M: Engine> Exec for NativeExec<'t, M> {
+                 let _ = unsafe { (*ctx_of(this)).flush() };
+                 Err(Halt::Stopped)
+             }
+-            Err(Ended::Error(error)) => stop(this, error),
++            // SAFETY: 上と同じ
++            Err(Ended::Error(error)) => unsafe { stop(this, error) },
+         }
+     }
+ }
+ 
+-fn item_is_main(item: &Item) -> bool {
+-    matches!(item, Item::Root(Root::Main))
++/// 項を開く。`Current`に項を書き、`argv`に引数を置き、エントリを返す。タスクの項は`cells`で開く。始めるタスクでは
++/// 閉包を始めたタスクのIDから移し戻し、再開するタスクでは`Registry::resumed`が返す起こしを渡す
++/// (docs/spec/runtime.mdの「workerのループ」)。
++///
++/// # Safety
++/// `this`は`Exec::enter`が受け取ったポインタで、`this`から導いた借用はどれも生きていない。ループは`item`を、その項の
++/// IDの下で開いた。`entrances`は`run`に渡したもので、`argv`は少なくとも1語の書ける場所を指し、タスクを再開する項
++/// では`ARGV_WORDS`語を指す (`run`の約束)。
++unsafe fn opened<M: Engine>(
++    this: *mut NativeExec<'_, M>,
++    entrances: Entrances,
++    item: Item,
++) -> Result<Door, RuntimeError> {
++    // SAFETY: 呼ぶ側の約束。この2つの借用は、この関数が戻ると終わる
++    let (ctx, worker) = unsafe { (&mut *ctx_of(this), &mut *worker_of(this)) };
++    let argv = entrances.argv.cast::<Word>();
++    let (kind, door) = match item {
++        Item::Root(Root::Main) => (Running::Root(Root::Main), entrances.main),
++        Item::Root(Root::Result) => match (entrances.root_result, worker.root.take()) {
++            (Some(door), Some(root)) => {
++                // SAFETY: `argv`は根の項の引数と結果の場所で、根の項はworker 0だけが動かす
++                unsafe { argv.write(root) };
++                (Running::Root(Root::Result), door)
++            }
++            _ => return Err(internal("the root's result has no entry")),
++        },
++        Item::Entry(entry) => {
++            let cell = entry.cell;
++            // SAFETY: 呼ぶ側の約束
++            let door = unsafe { opened_entry(ctx, worker, argv, &entrances, entry) }?;
++            (Running::Task(cell), door)
++        }
++        Item::Job(job) => {
++            // 仕事の閉包は仕事のIDへの印を持ち、項はそのIDの下で動くので、移し戻さない。`Job.site`は読まない
++            // SAFETY: 呼ぶ側の約束。仕事はその参照を1つ持ち、それをstubに渡す
++            unsafe { argv.write(job.g.into_word()) };
++            (Running::Job, entrances.job)
++        }
++    };
++    worker.cur = Current {
++        kind,
++        outcome: None,
++    };
++    Ok(door)
++}
++
++/// タスクの項を`cells`で開き、stubの引数を`argv`に置く。
++///
++/// # Safety
++/// `ctx`と`worker`は`Exec::enter`の`this`から導いたこのworkerのものである。ループは`entry`を、タスクのID
++/// (`entry.worker`) の下で開いた。`entry`は`WorkerCore::schedule`が`cells`の`Runnable`から作ったもので、その語の参照を
++/// 1つ持つ。`argv`は`opened`の約束のとおりである。
++unsafe fn opened_entry<M: Engine>(
++    ctx: &mut Ctx<M>,
++    worker: &mut Worker<'_>,
++    argv: *mut Word,
++    entrances: &Entrances,
++    entry: Entry,
++) -> Result<Door, RuntimeError> {
++    let Entry {
++        cell, kind, word, ..
++    } = entry;
++    let registry = worker.core.shared();
++    let (wake, op) = match kind {
++        EntryKind::Start => {
++            // 登録表のlockは、この文が終わると放す。lockを持つ間は核のメソッドを呼ばない
++            let spawner = registry.lock().started(cell).map_err(cell_fault)?;
++            // 閉包は、始めたタスクが`Registry::start`でこのタスクのIDへ`share`した参照で、この項だけが持つ。動かす前に
++            // 今のID、つまりこのタスクのIDの局所の値に戻す (docs/spec/runtime.mdの「workerのループ」)
++            // SAFETY: `heap_mut`と`transfer_back`の約束は、呼ぶ側の約束とC2による。`word`は`cells`が置いた閉包で、
++            // 項がその参照を1つ持ち、そこから届く物体は生きている。裏返すrc -1の物体を指す参照は、この閉包の中にしかない
++            unsafe { ctx.heap_mut().transfer_back(word, spawner) }.map_err(|e| fault(e.into()))?;
++            // SAFETY: 呼ぶ側の約束
++            unsafe { argv.write(word) };
++            return Ok(entrances.start);
++        }
++        EntryKind::Resume { wake } => (registry.lock().resumed(cell, wake, false), Word::UNIT),
++        EntryKind::ResumeIo { wake, op } => (
++            registry.lock().resumed(cell, wake, true),
++            Word::from_bits(op as usize),
++        ),
++    };
++    // 取り消したタスクの起こしは`CANCELLED`に替わるので、エントリの起こしでなく、`resumed`が返したものを渡す
++    let wake = wake.map_err(cell_fault)?;
++    // SAFETY: 呼ぶ側の約束。継続はその参照を1つ持ち、それをstubに渡す
++    unsafe {
++        argv.write(word);
++        argv.add(1).write(Word::from_bits(wake as usize));
++        argv.add(2).write(op);
++    }
++    Ok(entrances.resume)
+ }
+ 
+ /// エントリが戻った後の終わり方。
+@@ -163,17 +251,20 @@ enum Ended {
+     Error(RuntimeError),
+ }
+ 
+-/// 根の項のエントリが戻った後。`exit`の中断か、結果の始末である (docs/spec/native.mdの「実行の始めと終わり」)。
++/// エントリが戻った後。`exit`の中断か、項の種類ごとの始末である。根の項は結果を始末し、タスクの項は預けた終わり方を
++/// `cells::finish`に渡してそれが起こすタスクを積み、仕事の項は結果を`WorkerCore::set_end`で置く
++/// (docs/spec/native.mdの「実行の始めと終わり」)。
+ ///
+ /// # Safety
++/// `ctx`と`worker`は`Exec::enter`の`this`から導いたこのworkerのもので、ループが開いた項の中にある。
+ /// `entrances.argv[0]`は読めて初期化された語で、エントリの結果を持つ。`main`の結果を根の`Task`として持つときを除き、
+-/// `entrances.result_rc`が真なら、その語は`decref`の`# Safety`を満たす。つまり即値か、`ctx`のヒープか付けた塊の
+-/// 生きている物体を指す数える語で、runがその参照を1つ持つ (`run`の約束)。
++/// `entrances.result_rc`が真なら、根の項の結果は`decref`の`# Safety`を満たす。つまり即値か、`ctx`のヒープか付けた塊の
++/// 生きている物体を指す数える語で、runがその参照を1つ持つ (`run`の約束)。仕事の項の結果は、`run`の約束により、仕事の
++/// IDの物体か即値で、項がその参照を1つ持つ。タスクの項の預けた終わり方は、タスクの行がC2の下で預けたものである。
+ unsafe fn returned<M: Engine>(
+     ctx: &mut Ctx<M>,
+     worker: &mut Worker<'_>,
+     entrances: &Entrances,
+-    main: bool,
+ ) -> Result<(), Ended> {
+     if ctx.yielding() != 0 {
+         let Some(code) = worker.exit else {
+@@ -193,14 +284,20 @@ unsafe fn returned<M: Engine>(
+         ctx.heap().control().exit(code);
+         return Err(Ended::Exit);
+     }
++    let kind = worker.cur.kind;
+     // SAFETY: 呼ぶ側の約束
+     let result = unsafe { entrances.argv.cast::<Word>().read() };
+-    if main && entrances.root_result.is_some() {
+-        // 始めの関数の結果は根の`Task`で、workerの構造体が結果の項まで持つ (docs/spec/native.mdの「実行の始めと終わり」)
+-        worker.root = Some(result);
+-    } else if entrances.result_rc {
+-        // SAFETY: 呼ぶ側の約束。結果はrunが持つ参照である
+-        unsafe { ctx.heap_mut().decref(result) }.map_err(|e| Ended::Error(fault(e.into())))?;
++    match kind {
++        Running::Root(Root::Main) if entrances.root_result.is_some() => {
++            // 始めの関数の結果は根の`Task`で、workerの構造体が結果の項まで持つ (docs/spec/native.mdの「実行の始めと終わり」)
++            worker.root = Some(result);
++        }
++        Running::Root(_) if entrances.result_rc => {
++            // SAFETY: 呼ぶ側の約束。結果はrunが持つ参照である
++            unsafe { ctx.heap_mut().decref(result) }.map_err(|e| Ended::Error(fault(e.into())))?;
++        }
++        // タスクのstubの結果は`()`で、終わり方は行が`Current`に預けてある
++        Running::Root(_) | Running::Task(_) | Running::Job => {}
+     }
+     // ループは`evv`が空でyieldの途中でない項だけを閉じるので、そうでない終わりはここで誤りにする
+     if !ctx.check_finished() {
+@@ -208,12 +305,59 @@ unsafe fn returned<M: Engine>(
+             "the evidence list or a yield is left at the end",
+         )));
+     }
++    match kind {
++        Running::Task(cell) => {
++            // SAFETY: 呼ぶ側の約束
++            unsafe { finished_task(ctx, worker, cell) }.map_err(Ended::Error)
++        }
++        Running::Job => {
++            // `Done::Join`の仕事の終わりは値で、退いたevidenceにしか届かないので、ループが仕事のIDへ`share`できる
++            // (docs/spec/object-model.mdの「evidence の3つの物体」)。項は参照を1つ核へ渡し、その後は持たない
++            worker.core.set_end(result);
++            Ok(())
++        }
++        Running::Root(_) => Ok(()),
++    }
++}
++
++/// 戻ったタスクの項の始末。行が預けた終わり方があれば、それで`cells::finish`を呼び、起こしたタスクを準備のできた列に
++/// 積む。なければ、タスクは待ちに入って戻った。
++///
++/// # Safety
++/// `returned`と同じ。`cell`は動いている項のタスクのセルで、`ctx`はまだそのタスクのIDの下にある。
++unsafe fn finished_task<M: Engine>(
++    ctx: &mut Ctx<M>,
++    worker: &mut Worker<'_>,
++    cell: cells::CellRef,
++) -> Result<(), RuntimeError> {
++    let Some(outcome) = worker.cur.outcome.take() else {
++        return Ok(());
++    };
++    let core = &mut worker.core;
++    let mut out = Vec::new();
++    {
++        // SAFETY: `Here`は`cells::finish`にだけ渡す (SM-7)
++        let here = unsafe { core.here() };
++        // SAFETY: C1: `ctx`はこのworkerのスレッドの`Ctx`で、`here`はこのworkerの核のもので、ヒープの今のworkerは
++        // タスクのIDである。C2: 終わり方の語は、タスクの行が預けたときに参照を1つ渡したものである。C3: 登録表は
++        // このrunのもので、`cells`の関数と、C1からC4を守る呼び手だけが動かしてきた。登録表のlockは`finish`の中で
++        // 取って放し、その間に核のメソッドを呼ばない
++        unsafe { cells::finish(core.shared(), &here, ctx, cell, outcome, 0, &mut out) }
++            .map_err(cell_fault)?;
++    }
++    for run in out {
++        core.schedule(run);
++    }
+     Ok(())
+ }
+ 
+ /// `eml_fatal`で切った項。`FATAL_PANICKED`では`Ctx`から何も読まない。
+-fn fatal<M: Engine>(this: *mut NativeExec<'_, M>, code: u32) -> Result<(), Halt> {
+-    // SAFETY: エントリは戻り、`this`から導いた借用はどれも生きていない。この借用はこの文で終わる
++///
++/// # Safety
++/// `this`は`Exec::enter`が受け取ったポインタで、エントリは戻り、`this`から導いた借用はどれも生きていない。この
++/// workerのスレッドで呼ぶ。`FATAL_FAULT`のときだけ`Ctx`の置いた失敗を取り、ほかの符号では`Ctx`を読まない。
++unsafe fn fatal<M: Engine>(this: *mut NativeExec<'_, M>, code: u32) -> Result<(), Halt> {
++    // SAFETY: 呼ぶ側の約束。この借用はこの文で終わる
+     let worker = unsafe { &mut *worker_of(this) };
+     let error = match code {
+         FATAL_PANICKED => {
+@@ -225,7 +369,7 @@ fn fatal<M: Engine>(this: *mut NativeExec<'_, M>, code: u32) -> Result<(), Halt>
+             .take()
+             .unwrap_or_else(|| internal("a recorded error is missing")),
+         FATAL_FAULT => {
+-            // SAFETY: 上と同じ
++            // SAFETY: 呼ぶ側の約束
+             match unsafe { (*ctx_of(this)).take_fault() } {
+                 Some(f) => fault(RunFault::Extern(f)),
+                 None => internal("a fatal fault is not parked"),
+@@ -233,12 +377,17 @@ fn fatal<M: Engine>(this: *mut NativeExec<'_, M>, code: u32) -> Result<(), Halt>
+         }
+         _ => internal("a fatal code is unknown"),
+     };
+-    stop(this, error)
++    // SAFETY: 呼ぶ側の約束
++    unsafe { stop(this, error) }
+ }
+ 
+ /// 項を`error`で止める。誤りはworkerの構造体に持ち、出力を書き出す。失敗したrunも出力と誤りの順を保つためである。
+-fn stop<M: Engine>(this: *mut NativeExec<'_, M>, error: RuntimeError) -> Result<(), Halt> {
+-    // SAFETY: `enter`の中で、`this`から導いた借用はどれも生きていない。どちらの借用もこの文で終わる
++///
++/// # Safety
++/// `this`は`Exec::enter`が受け取ったポインタで、`this`から導いた借用はどれも生きていない。このworkerのスレッドで
++/// 呼び、項は`Halt::Panicked`で終わっていない。`Worker.error`に書き、`Ctx`を書き出す。
++unsafe fn stop<M: Engine>(this: *mut NativeExec<'_, M>, error: RuntimeError) -> Result<(), Halt> {
++    // SAFETY: 呼ぶ側の約束。どちらの借用もこの文で終わる
+     unsafe {
+         (*worker_of(this)).error = Some(error);
+         let _ = (*ctx_of(this)).flush();
+@@ -246,6 +395,10 @@ fn stop<M: Engine>(this: *mut NativeExec<'_, M>, error: RuntimeError) -> Result<
+     Err(Halt::Stopped)
+ }
+ 
++fn cell_fault(f: cells::CellFault) -> RuntimeError {
++    fault(f.into())
++}
++
+ fn fault(fault: RunFault) -> RuntimeError {
+     RuntimeError::Fault {
+         fault,
+@@ -264,12 +417,13 @@ mod tests {
+     use std::sync::Arc;
+ 
+     use eml_rt::{Buffering, Checked, Control, Ctx, HostRef, Limits, StdHost, Word};
+-    use eml_sched::cells::CellRef;
++    use eml_sched::cells::{CellRef, Outcome, Runnable};
+     use eml_sched::exec::Exec;
++    use eml_sched::job::{Entry, EntryKind, Item};
+ 
+-    use super::{NativeExec, ctx_of};
++    use super::{NativeExec, Running, ctx_of, opened, returned, worker_of};
+     use crate::Fatal;
+-    use crate::image::{Door, Entrances, Image, NO_EFFECT, Slice};
++    use crate::image::{ARGV_WORDS, Door, Entrances, Image, NO_EFFECT, Slice};
+     use crate::worker::tests::with_core;
+     use crate::worker::{Tables, Worker};
+ 
+@@ -327,15 +481,19 @@ mod tests {
+         let tables = unsafe { Tables::new(&image) };
+         with_core(|core| {
+             let ctx = Ctx::<Checked>::new(Arc::new(Control::new(Limits::default())), host());
+-            let mut argv = [0u64];
++            let mut argv = [0u64; ARGV_WORDS];
++            let door = Door {
++                thunk: nothing,
++                code: std::ptr::null(),
++            };
+             let entrances = Entrances {
+-                main: Door {
+-                    thunk: nothing,
+-                    code: std::ptr::null(),
+-                },
++                main: door,
+                 argv: argv.as_mut_ptr(),
+                 result_rc: false,
+                 root_result: None,
++                start: door,
++                resume: door,
++                job: door,
+             };
+             let exec = NativeExec::new(
+                 ManuallyDrop::new(ctx),
+@@ -369,4 +527,752 @@ mod tests {
+             drop(ManuallyDrop::into_inner(ctx));
+         });
+     }
++
++    /// タスクの項の`cells`の務めを、stubなしで本物の`NativeExec`の上で行う。ループの代わりに`with`でタスクを置いて
++    /// そのIDに切り替え、`opened`が`Registry::started`と閉包の`transfer_back`を行い、stubの代わりに閉包を手放して
++    /// 終わり方を預け、`returned`が`cells::finish`を呼ぶ。どれも`run`のcallbackが受け取ったポインタから導いた場所を
++    /// 通るので、Miriがどちらの借用のモデルでも見る (docs/spec/native.mdの「`eml_enter`」)。
++    #[test]
++    fn an_entry_is_opened_and_finished_through_cells() {
++        let image = Image {
++            functions: Slice::new(&[]),
++            files: Slice::new(&[]),
++            data: Slice::new(&[]),
++            paps: Slice::new(&[]),
++            entries: Slice::new(&[]),
++            panic_effect: NO_EFFECT,
++            io_effect: NO_EFFECT,
++        };
++        // SAFETY: `image`の表は空で、テストの間生きている
++        let tables = unsafe { Tables::new(&image) };
++        with_core(|core| {
++            let ctx = Ctx::<Checked>::new(Arc::new(Control::new(Limits::default())), host());
++            let mut argv = [0u64; ARGV_WORDS];
++            let door = Door {
++                thunk: nothing,
++                code: std::ptr::null(),
++            };
++            let entrances = Entrances {
++                main: door,
++                argv: argv.as_mut_ptr(),
++                result_rc: false,
++                root_result: None,
++                start: door,
++                resume: door,
++                job: door,
++            };
++            let exec = NativeExec::new(
++                ManuallyDrop::new(ctx),
++                Worker::new(core, &tables),
++                &entrances,
++            );
++            let (ran, ctx, worker) = exec.run(|this| {
++                // SAFETY: `this`はrunのcallbackが受け取ったポインタで、呼び出しをまたいでそれから導いた参照を持たない。
++                // `cells`には`with`が貸した核と`Ctx`だけを渡し、閉包はその`Ctx`に作った物体である
++                unsafe {
++                    let (home, scope, entry) = NativeExec::with(this, |core, ctx| {
++                        let scope = core.shared().lock().open_root().unwrap();
++                        core.set_root(scope);
++                        let home = ctx.heap().worker();
++                        let g = ctx.heap_mut().alloc_data(0, 0, 0, false);
++                        ctx.reclaim_if_due();
++                        let here = core.here();
++                        let (cell, run) = core
++                            .shared()
++                            .lock()
++                            .start(ctx, &here, scope, home, core.index(), g, &[], false)
++                            .unwrap()
++                            .unwrap();
++                        let Some(Runnable::Start {
++                            worker, closure, ..
++                        }) = run
++                        else {
++                            panic!("the task is this worker's");
++                        };
++                        let _ = ctx.switch_task(Word::UNIT, worker, 0);
++                        let entry = Entry {
++                            cell,
++                            worker,
++                            kind: EntryKind::Start,
++                            word: closure,
++                        };
++                        (home, scope, entry)
++                    });
++                    let cell = entry.cell;
++                    let opened = opened(this, entrances, Item::Entry(entry));
++                    assert!(matches!(opened, Ok(Door { .. })));
++                    let (c, w) = (ctx_of(this), worker_of(this));
++                    assert_eq!((*w).cur.kind, Running::Task(cell));
++                    let g = entrances.argv.cast::<Word>().read();
++                    assert_eq!((*c).heap().is_unique(g), Ok(true));
++                    (*c).heap_mut().decref(g).unwrap();
++                    (*w).cur.outcome = Some(Outcome::Value(Word::UNIT));
++                    assert!(returned(&mut *c, &mut *w, &entrances).is_ok());
++                    NativeExec::with(this, |core, ctx| {
++                        let _ = ctx.switch_task(Word::UNIT, home, 0);
++                        assert!(core.shared().lock().closed(scope).unwrap());
++                    });
++                }
++                Ok(())
++            });
++            assert_eq!(ran, Ok(()));
++            assert!(worker.cur.outcome.is_none());
++            drop(worker);
++            drop(ManuallyDrop::into_inner(ctx));
++        });
++    }
++}
++
++/// タスクの項と仕事の項を、代役のstubで`run`に通すテスト。代役はRustの関数で、`Door.code`が指す閉包を、項の`Ctx`と、
++/// `ctx.runtime`の後ろのworkerの構造体で呼ぶ。タスクを始め、待ち、終わり方を預けることは、タスクの行の代わりに代役が
++/// `cells`を呼んで行う。`eml_enter`を通るので、Miriでは流さない (docs/implementation/testing.mdの「`eml_nrt`の検証」)。
++#[cfg(all(test, not(miri)))]
++pub(crate) mod tasks {
++    use std::panic::{AssertUnwindSafe, catch_unwind};
++    use std::sync::{Arc, Mutex};
++
++    use eml_rt::{Buffering, Checked, Control, Ctx, HostRef, Limits, StdHost, Word};
++    use eml_sched::cells::{CANCELLED, CellRef, Outcome, Runnable, WOKE};
++    use eml_sched::config::{Finished, RunConfig, Sched, Seat};
++    use eml_sched::error::{RunFault, RuntimeError};
++    use eml_sched::fork;
++
++    use crate::Thunk;
++    use crate::image::{ARGV_WORDS, Census, Door, Entrances, Image, NO_EFFECT, Options, Slice};
++    use crate::worker::Worker;
++
++    /// 代役の本体。項の`Ctx`、workerの構造体、`argv`を受け取る。
++    pub(crate) type Body<'a> = dyn Fn(&mut Ctx<Checked>, &mut Worker<'_>, *mut Word) + Sync + 'a;
++
++    /// 代役1つと、それがpanicしたときのメッセージ。panicは`extern "C"`の境を越えないので、ここで捕まえて残す。
++    pub(crate) struct Stand<'a> {
++        body: Box<Body<'a>>,
++        panicked: Mutex<Option<String>>,
++    }
++
++    impl<'a> Stand<'a> {
++        pub(crate) fn new(
++            body: impl Fn(&mut Ctx<Checked>, &mut Worker<'_>, *mut Word) + Sync + 'a,
++        ) -> Stand<'a> {
++            Stand {
++                body: Box::new(body),
++                panicked: Mutex::new(None),
++            }
++        }
++
++        /// 何もしない代役。
++        pub(crate) fn idle() -> Stand<'a> {
++            Stand::new(|_, _, _| {})
++        }
++
++        fn door(&self) -> Door {
++            Door {
++                thunk: trampoline,
++                code: (&raw const *self).cast(),
++            }
++        }
++    }
++
++    /// `entry`の`Stand`を、runの`Ctx`とworkerの構造体で呼ぶ。
++    unsafe extern "C" fn trampoline(ctx: *mut std::ffi::c_void, entry: *const u8, argv: *mut u64) {
++        let ctx = ctx.cast::<Ctx<Checked>>();
++        // SAFETY: `Stand::door`が`entry`に`Stand`を置き、runの間それは生きている。`ctx`はrunが`eml_enter`に渡した
++        // `Ctx`で、その`runtime`はこのworkerの構造体を指す。2つは重ならない (docs/spec/native.mdの「`eml_enter`」)
++        let (stand, ctx, worker) = unsafe {
++            (
++                &*entry.cast::<Stand<'_>>(),
++                &mut *ctx,
++                &mut *(*ctx).runtime().cast::<Worker<'_>>(),
++            )
++        };
++        let ran = catch_unwind(AssertUnwindSafe(|| (stand.body)(ctx, worker, argv.cast())));
++        if let Err(payload) = ran {
++            let message = payload
++                .downcast_ref::<&str>()
++                .map(|s| s.to_string())
++                .or_else(|| payload.downcast_ref::<String>().cloned())
++                .unwrap_or_default();
++            *stand.panicked.lock().unwrap() = Some(message);
++        }
++    }
++
++    /// runの5つの入口の代役。
++    pub(crate) struct Stands<'a> {
++        pub(crate) main: Stand<'a>,
++        pub(crate) start: Stand<'a>,
++        pub(crate) resume: Stand<'a>,
++        pub(crate) job: Stand<'a>,
++    }
++
++    impl Stands<'_> {
++        fn panicked(&self) -> Vec<String> {
++            [&self.main, &self.start, &self.resume, &self.job]
++                .into_iter()
++                .filter_map(|stand| stand.panicked.lock().unwrap().clone())
++                .collect()
++        }
++    }
++
++    fn host() -> HostRef {
++        HostRef::new(Arc::new(StdHost::new(
++            Box::new(std::io::sink()),
++            Box::new(std::io::sink()),
++            std::path::PathBuf::new(),
++            Buffering::Block,
++        )))
++    }
++
++    unsafe extern "C" fn result_unit(
++        _ctx: *mut std::ffi::c_void,
++        _entry: *const u8,
++        argv: *mut u64,
++    ) {
++        // SAFETY: runの`argv`は少なくとも1語である
++        unsafe { argv.write(Word::UNIT.bits() as u64) };
++    }
++
++    /// 分かれた席で`workers`個のworkerのrunを、`sched`の方針で流す。`result`の代役は何もしない。runはcensusで終わる。
++    /// 代役がpanicしたら、そのメッセージで失敗する。
++    ///
++    /// # Safety
++    /// 代役はタスクの行の規則を守る。`cells`と`WorkerCore`には、自分の項の`Ctx`と核と、C2を満たす語だけを渡し、
++    /// `argv`は`Entrances`の文書のとおりに読み書きする (`run`の約束)。
++    pub(crate) unsafe fn run_stands(
++        stands: &Stands<'_>,
++        workers: usize,
++        sched: Sched,
++    ) -> Result<Finished, RuntimeError> {
++        // SAFETY: 呼ぶ側の約束。`trampoline`は代役を呼ぶだけである
++        unsafe {
++            run_doors(
++                [
++                    stands.main.door(),
++                    stands.start.door(),
++                    stands.resume.door(),
++                    stands.job.door(),
++                ],
++                workers,
++                sched,
++            )
++        }
++        .inspect(|_| assert_eq!(stands.panicked(), Vec::<String>::new()))
++    }
++
++    /// `run_stands`と同じだが、入口は`doors`の`[main, start, resume, job]`である。
++    ///
++    /// # Safety
++    /// どの`Door`も、`run_stands`の代役の約束を守るthunkとそのコードである。
++    pub(crate) unsafe fn run_doors(
++        doors: [Door; 4],
++        workers: usize,
++        sched: Sched,
++    ) -> Result<Finished, RuntimeError> {
++        let [main, start, resume, job] = doors;
++        let image = Image {
++            functions: Slice::new(&[]),
++            files: Slice::new(&[]),
++            data: Slice::new(&[]),
++            paps: Slice::new(&[]),
++            entries: Slice::new(&[]),
++            panic_effect: NO_EFFECT,
++            io_effect: NO_EFFECT,
++        };
++        let mut argv = [0u64; ARGV_WORDS];
++        let entrances = Entrances {
++            main,
++            argv: argv.as_mut_ptr(),
++            result_rc: false,
++            root_result: Some(Door {
++                thunk: result_unit,
++                code: std::ptr::null(),
++            }),
++            start,
++            resume,
++            job,
++        };
++        let mut config = RunConfig::default().with_control(Arc::new(Control::new(Limits {
++            workers,
++            ..Limits::default()
++        })));
++        config.seat = Seat::Separate;
++        config.sched = sched;
++        let options = Options {
++            census: Census::Check,
++            ..Options::default()
++        };
++        // SAFETY: `image`の表は空でこの呼び出しの間生きている。代役は呼ぶ側の約束によりタスクの行の規則を守る。`argv`は
++        // `ARGV_WORDS`語である
++        unsafe { crate::run::run::<Checked>(&image, &entrances, &config, host(), options, None) }
++    }
++
++    /// 根のスコープを開いて核に置き、`main`の結果の根の`Task`として即値を置く。スコープを返す。
++    ///
++    /// # Safety
++    /// `main`の代役の中で呼び、`argv`はrunの`argv`である。
++    pub(crate) unsafe fn open_root(worker: &mut Worker<'_>, argv: *mut Word) -> CellRef {
++        let scope = worker.core.shared().lock().open_root().unwrap();
++        worker.core.set_root(scope);
++        // SAFETY: runの`argv`は少なくとも1語である
++        unsafe { argv.write(Word::UNIT) };
++        scope
++    }
++
++    /// `scope`に、このworkerが持つタスクを閉包`closure`で置き、その始まりを準備のできた列に積む。タスクの行と同じく、
++    /// `Registry::start`の前に解放を取り込む。
++    ///
++    /// # Safety
++    /// 代役の中で呼び、`ctx`と`worker`はその項のものである。`closure`は即値か`ctx`のヒープの生きている物体で、呼ぶ側は
++    /// その参照を1つ渡す。
++    pub(crate) unsafe fn spawn(
++        ctx: &mut Ctx<Checked>,
++        worker: &mut Worker<'_>,
++        scope: CellRef,
++        closure: Word,
++    ) -> CellRef {
++        let owner = worker.core.index();
++        // SAFETY: 呼ぶ側の約束
++        unsafe { spawn_on(ctx, worker, scope, closure, owner) }
++    }
++
++    /// `spawn`と同じだが、タスクの持ち主はworker `owner`である。ほかのworkerなら、`cells`がその受け箱に`Place`を送る。
++    ///
++    /// # Safety
++    /// `spawn`と同じ。
++    pub(crate) unsafe fn spawn_on(
++        ctx: &mut Ctx<Checked>,
++        worker: &mut Worker<'_>,
++        scope: CellRef,
++        closure: Word,
++        owner: u32,
++    ) -> CellRef {
++        ctx.reclaim_if_due();
++        let spawner = ctx.heap().worker();
++        let core = &mut worker.core;
++        let (cell, start) = {
++            // SAFETY: `here`は`Registry::start`にだけ渡す
++            let here = unsafe { core.here() };
++            // SAFETY: 呼ぶ側の約束によりC1からC3が成り立つ。`ctx`はこのworkerの項の`Ctx`で、`closure`はC2の下で渡す
++            unsafe {
++                core.shared()
++                    .lock()
++                    .start(ctx, &here, scope, spawner, owner, closure, &[], false)
++            }
++            .unwrap()
++            .expect("the scope is open")
++        };
++        if let Some(start) = start {
++            core.schedule(start);
++        }
++        cell
++    }
++
++    /// 動いているタスクの終わり方を`()`の値として預ける。タスクの行の`finish_ok`の代わりである。
++    pub(crate) fn deposit(worker: &mut Worker<'_>) {
++        assert!(worker.cur.outcome.is_none(), "a task finishes twice");
++        worker.cur.outcome = Some(Outcome::Value(Word::UNIT));
++    }
++
++    /// 動いているタスクのセル。
++    pub(crate) fn current(worker: &Worker<'_>) -> CellRef {
++        match worker.cur.kind {
++            super::Running::Task(cell) => cell,
++            kind => panic!("not a task item: {kind:?}"),
++        }
++    }
++
++    /// `main`が根のスコープを開き、閉包`closure`のタスクを1つ置く代役。
++    fn one_task<'a>(closure: impl Fn(&mut Ctx<Checked>) -> Word + Sync + 'a) -> Stand<'a> {
++        Stand::new(move |ctx, worker, argv| {
++            // SAFETY: `main`の代役の中で、`argv`はrunのものである
++            let scope = unsafe { open_root(worker, argv) };
++            let g = closure(ctx);
++            // SAFETY: 代役の中で、`ctx`と`worker`はその項のものである。閉包は即値か`ctx`に作った物体である
++            unsafe { spawn(ctx, worker, scope, g) };
++        })
++    }
++
++    /// 始めたタスクの閉包は、エンジンが`Registry::started`の返すIDから移し戻すので、rcが1のタスクの局所の値として
++    /// 届く。代役はそれを手放し、censusは何も残っていないことを確かめる (docs/spec/runtime.mdの「workerのループ」)。
++    #[test]
++    fn a_started_closure_is_not_left_shared() {
++        let released = Mutex::new(Vec::new());
++        let stands = Stands {
++            main: one_task(|ctx| {
++                // SAFETY: 作った物体の参照はタスクの閉包として渡す
++                unsafe { ctx.heap_mut() }.alloc_data(0, 0, 0, false)
++            }),
++            start: Stand::new(|ctx, worker, argv| {
++                // SAFETY: `start`のstubの`argv[0]`はタスクの閉包で、項がその参照を1つ持つ
++                let g = unsafe { argv.read() };
++                // SAFETY: 閉包はこのタスクのIDの局所の物体で、その参照を手放す。共有のままなら`is_unique`は偽を返す
++                let (unique, dropped) = unsafe {
++                    let heap = ctx.heap_mut();
++                    (heap.is_unique(g), heap.decref(g))
++                };
++                released.lock().unwrap().push((unique, dropped.is_ok()));
++                deposit(worker);
++            }),
++            resume: Stand::idle(),
++            job: Stand::idle(),
++        };
++        // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値か自分が作った物体だけを渡す
++        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
++        assert_eq!(*released.lock().unwrap(), [(Ok(true), true)]);
++        assert!(finished.is_ok(), "{finished:?}");
++    }
++
++    /// ほかのworkerに置いたタスクの閉包も、そのworkerのエンジンが始めたタスクのIDから移し戻すので、rcが1の局所の値と
++    /// して届く。閉包は、置いたworker 0のヒープの物体である。
++    #[test]
++    fn a_closure_placed_on_another_worker_is_moved_back() {
++        let released = Mutex::new(Vec::new());
++        let stands = Stands {
++            main: Stand::new(|ctx, worker, argv| {
++                // SAFETY: `main`の代役の中で、`argv`はrunのものである
++                let scope = unsafe { open_root(worker, argv) };
++                // SAFETY: 作った物体の参照はタスクの閉包として渡す
++                let g = unsafe { ctx.heap_mut() }.alloc_data(0, 0, 0, false);
++                // SAFETY: 代役の中で、`ctx`と`worker`はその項のものである。閉包は即値か`ctx`に作った物体である
++                unsafe { spawn_on(ctx, worker, scope, g, 1) };
++            }),
++            start: Stand::new(|ctx, worker, argv| {
++                // SAFETY: `start`のstubの`argv[0]`はタスクの閉包で、項がその参照を1つ持つ。共有のままなら`is_unique`は
++                // 偽を返す
++                let (unique, dropped) = unsafe {
++                    let g = argv.read();
++                    let heap = ctx.heap_mut();
++                    (heap.is_unique(g), heap.decref(g))
++                };
++                released
++                    .lock()
++                    .unwrap()
++                    .push((worker.core.index(), unique, dropped.is_ok()));
++                deposit(worker);
++            }),
++            resume: Stand::idle(),
++            job: Stand::idle(),
++        };
++        // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値か自分が作った物体だけを渡す
++        let finished = unsafe { run_stands(&stands, 2, Sched::Sequential) };
++        assert_eq!(*released.lock().unwrap(), [(1, Ok(true), true)]);
++        assert!(finished.is_ok(), "{finished:?}");
++    }
++
++    /// 取り消したタスクが実行待ちの列から再開するとき、エンジンはエントリの起こしでなく、`Registry::resumed`が返した
++    /// `CANCELLED`を継続に渡す (docs/spec/runtime.mdの「workerのループ」)。
++    #[test]
++    fn a_cancelled_task_resumed_from_the_queue_receives_cancelled() {
++        let scope = Mutex::new(None);
++        let wakes = Mutex::new(Vec::new());
++        let stands = Stands {
++            main: Stand::new(|ctx, worker, argv| {
++                // SAFETY: `main`の代役の中で、`argv`はrunのものである
++                let root = unsafe { open_root(worker, argv) };
++                *scope.lock().unwrap() = Some(root);
++                // SAFETY: 代役の中で、`ctx`と`worker`はその項のものである。閉包は即値か`ctx`に作った物体である
++                unsafe { spawn(ctx, worker, root, Word::UNIT) };
++            }),
++            start: Stand::new(|_, worker, _| {
++                let me = current(worker);
++                let core = &mut worker.core;
++                let run = core.shared().lock().ready(me, Word::imm(7)).unwrap();
++                core.schedule(run);
++                // SAFETY: `here`は`cancel_scope`にだけ渡す
++                let here = unsafe { core.here() };
++                let root = scope.lock().unwrap().unwrap();
++                core.shared()
++                    .lock()
++                    .cancel_scope(&here, root.encode())
++                    .unwrap();
++            }),
++            resume: Stand::new(|_, worker, argv| {
++                // SAFETY: `resume`のstubの`argv`は、継続と起こしを持つ
++                let (k, wake) = unsafe { (argv.read(), argv.add(1).read()) };
++                wakes.lock().unwrap().push((k, wake.bits() as i64));
++                deposit(worker);
++            }),
++            job: Stand::idle(),
++        };
++        // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値か自分が作った物体だけを渡す
++        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
++        assert!(finished.is_ok(), "{finished:?}");
++        assert_eq!(*wakes.lock().unwrap(), [(Word::imm(7), CANCELLED)]);
++    }
++
++    /// 待っていたタスクを再開する項は、継続と`cells`が積んだ起こしをstubに渡す。
++    #[test]
++    fn a_resumed_task_receives_its_wake() {
++        let wakes = Mutex::new(Vec::new());
++        let stands = Stands {
++            main: one_task(|_| Word::UNIT),
++            start: Stand::new(|_, worker, _| {
++                let me = current(worker);
++                let run = worker.core.shared().lock().ready(me, Word::imm(7)).unwrap();
++                worker.core.schedule(run);
++            }),
++            resume: Stand::new(|_, worker, argv| {
++                // SAFETY: `resume`のstubの`argv`は、継続と起こしを持つ
++                let (k, wake) = unsafe { (argv.read(), argv.add(1).read()) };
++                wakes.lock().unwrap().push((k, wake.bits() as i64));
++                deposit(worker);
++            }),
++            job: Stand::idle(),
++        };
++        // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値か自分が作った物体だけを渡す
++        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
++        assert!(finished.is_ok(), "{finished:?}");
++        assert_eq!(*wakes.lock().unwrap(), [(Word::imm(7), WOKE)]);
++    }
++
++    /// 預けた終わり方は`cells::finish`に届き、それが起こしたタスクは準備のできた列に入る。`a`は`b`が終わるのを待ち、
++    /// `b`が終わると再開する。
++    #[test]
++    fn a_finished_task_wakes_its_waiter() {
++        let tasks = Mutex::new(Vec::new());
++        let order = Mutex::new(Vec::new());
++        let stands = Stands {
++            main: Stand::new(|ctx, worker, argv| {
++                // SAFETY: `main`の代役の中で、`argv`はrunのものである
++                let scope = unsafe { open_root(worker, argv) };
++                // SAFETY: 代役の中で、`ctx`と`worker`はその項のものである。閉包は即値か`ctx`に作った物体である
++                let a = unsafe { spawn(ctx, worker, scope, Word::imm(1)) };
++                // SAFETY: 代役の中で、`ctx`と`worker`はその項のものである。閉包は即値か`ctx`に作った物体である
++                let b = unsafe { spawn(ctx, worker, scope, Word::imm(2)) };
++                tasks.lock().unwrap().extend([a, b]);
++            }),
++            start: Stand::new(|_, worker, argv| {
++                // SAFETY: `start`のstubの`argv[0]`はタスクの閉包で、即値である
++                let g = unsafe { argv.read() };
++                order.lock().unwrap().push(("start", g.imm_value()));
++                if g == Word::imm(1) {
++                    let [a, b] = <[CellRef; 2]>::try_from(tasks.lock().unwrap().clone()).unwrap();
++                    let run = worker
++                        .core
++                        .shared()
++                        .lock()
++                        .park(b.encode(), a, Word::imm(3));
++                    assert!(run.unwrap().is_none(), "b has not finished");
++                } else {
++                    deposit(worker);
++                }
++            }),
++            resume: Stand::new(|_, worker, argv| {
++                // SAFETY: `resume`のstubの`argv[0]`は継続で、即値である
++                let k = unsafe { argv.read() };
++                order.lock().unwrap().push(("resume", k.imm_value()));
++                deposit(worker);
++            }),
++            job: Stand::idle(),
++        };
++        // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値か自分が作った物体だけを渡す
++        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
++        assert!(finished.is_ok(), "{finished:?}");
++        assert_eq!(
++            *order.lock().unwrap(),
++            [("start", 1), ("start", 2), ("resume", 3)]
++        );
++    }
++
++    /// 仕事の項はstubに仕事の閉包を渡し、stubの結果を`WorkerCore::set_end`で置く。出したタスクは、終わりを待って再開し、
++    /// その終わりを取り戻す。
++    #[test]
++    fn a_job_item_leaves_its_result_as_the_end() {
++        let job = Mutex::new(None);
++        let ends = Mutex::new(Vec::new());
++        let stands = Stands {
++            main: one_task(|_| Word::UNIT),
++            start: Stand::new(|ctx, worker, _| {
++                let me = current(worker);
++                // SAFETY: `ctx`はこのworkerの項の`Ctx`で、出すタスクのIDの下にある。閉包は即値である
++                let cell =
++                    unsafe { fork::fork_cell(&mut worker.core, ctx, Word::imm(5), 0, me) }.unwrap();
++                *job.lock().unwrap() = Some(cell);
++                let run = worker
++                    .core
++                    .shared()
++                    .lock()
++                    .park(cell.encode(), me, Word::UNIT);
++                assert!(run.unwrap().is_none(), "the job has not run");
++            }),
++            resume: Stand::new(|ctx, worker, _| {
++                let me = current(worker);
++                let cell = job.lock().unwrap().unwrap();
++                let (id, end) = worker
++                    .core
++                    .shared()
++                    .lock()
++                    .take_job(cell.encode(), me)
++                    .unwrap();
++                // SAFETY: 終わりは仕事のIDの物体で、この行がその参照を受けた
++                unsafe {
++                    let heap = ctx.heap_mut();
++                    heap.transfer_back(end, id).unwrap();
++                    heap.retire_worker(id).unwrap();
++                    ends.lock().unwrap().push(heap.decref(end).is_ok());
++                }
++                deposit(worker);
++            }),
++            job: Stand::new(|ctx, _, argv| {
++                // SAFETY: `job`のstubの`argv[0]`は仕事の閉包で、結果をそこに書く
++                unsafe {
++                    assert_eq!(argv.read(), Word::imm(5));
++                    argv.write(ctx.heap_mut().alloc_data(0, 0, 0, false));
++                }
++            }),
++        };
++        // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値か自分が作った物体だけを渡す
++        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
++        assert!(finished.is_ok(), "{finished:?}");
++        assert_eq!(*ends.lock().unwrap(), [true]);
++    }
++
++    /// 終わりを置かずに預けた終わり方のないタスクの項は待ちに入ったので、`cells::finish`を呼ばない。根のスコープは
++    /// 閉じず、判定がrunを止める。
++    #[test]
++    fn a_task_without_an_outcome_is_not_finished() {
++        let stands = Stands {
++            main: one_task(|_| Word::UNIT),
++            start: Stand::new(|_, worker, _| {
++                let me = current(worker);
++                let gate = worker.core.open_gate();
++                let run = worker.core.shared().lock().park(gate, me, Word::UNIT);
++                assert!(run.unwrap().is_none(), "the gate is closed");
++            }),
++            resume: Stand::idle(),
++            job: Stand::idle(),
++        };
++        // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値か自分が作った物体だけを渡す
++        let error = unsafe { run_stands(&stands, 1, Sched::Sequential).unwrap_err() };
++        assert!(error.to_string().contains("deadlock"), "{error}");
++    }
++
++    /// エントリが戻った後に誤りで終わるrun。
++    mod fatal {
++        use super::*;
++
++        crate::entries! {
++            #[allow(dead_code)]
++            const RECORD;
++
++            /// 内部の誤りを記録して`eml_fatal`へ進む。
++            shim[Service] fn eml_t_record(ctx) -> i64 {
++                // SAFETY: runの`eml_enter`の中で、`ctx.runtime`はworkerの構造体を指す
++                Err::<i64, crate::Fatal>(unsafe {
++                    crate::worker::record(ctx, RunFault::Internal("a recorded stand-in error"), None)
++                })
++            }
++        }
++
++        /// `eml_t_record`を呼ぶstub。
++        unsafe extern "C" fn records(
++            ctx: *mut std::ffi::c_void,
++            _entry: *const u8,
++            _argv: *mut u64,
++        ) {
++            // SAFETY: runの`eml_enter`の中である
++            unsafe { eml_t_record::<Checked>(ctx.cast()) };
++        }
++
++        fn recorded() -> RuntimeError {
++            super::super::internal("a recorded stand-in error")
++        }
++
++        /// 始めたタスクのstubが`eml_fatal`で切られたら、runはその誤りで止まる。
++        #[test]
++        fn a_recorded_error_in_a_task_stops_the_run() {
++            let main = one_task(|_| Word::UNIT);
++            let idle = Stand::idle();
++            let start = Door {
++                thunk: records as Thunk,
++                code: std::ptr::null(),
++            };
++            let doors = [main.door(), start, idle.door(), idle.door()];
++            // SAFETY: `records`は`eml_enter`の中で記録の行を呼ぶだけである
++            let ran = unsafe { run_doors(doors, 1, Sched::Sequential) };
++            assert_eq!(ran, Err(recorded()));
++        }
++
++        /// 仕事のstubが`eml_fatal`で切られたら、runはその誤りで止まる。
++        #[test]
++        fn a_recorded_error_in_a_job_stops_the_run() {
++            let main = one_task(|_| Word::UNIT);
++            let start = Stand::new(|ctx, worker, _| {
++                let me = current(worker);
++                // SAFETY: `ctx`はこのworkerの項の`Ctx`で、出すタスクのIDの下にある。閉包は即値である
++                let cell =
++                    unsafe { fork::fork_cell(&mut worker.core, ctx, Word::UNIT, 0, me) }.unwrap();
++                let run = worker
++                    .core
++                    .shared()
++                    .lock()
++                    .park(cell.encode(), me, Word::UNIT);
++                assert!(run.unwrap().is_none(), "the job has not run");
++            });
++            let idle = Stand::idle();
++            let job = Door {
++                thunk: records as Thunk,
++                code: std::ptr::null(),
++            };
++            let doors = [main.door(), start.door(), idle.door(), job];
++            // SAFETY: `records`は`eml_enter`の中で記録の行を呼ぶだけである
++            let ran = unsafe { run_doors(doors, 1, Sched::Sequential) };
++            assert_eq!(ran, Err(recorded()));
++        }
++
++        /// 始まっていないタスクの始まりは`Registry::started`が断り、runは内部の誤りで止まる。始めたタスクが自分の始まりを
++        /// もう1度積む。
++        #[test]
++        fn a_task_that_starts_twice_stops_the_run() {
++            let stands = Stands {
++                main: one_task(|_| Word::UNIT),
++                start: Stand::new(|ctx, worker, _| {
++                    let me = current(worker);
++                    let worker_id = ctx.heap().worker();
++                    worker.core.schedule(Runnable::Start {
++                        cell: me,
++                        worker: worker_id,
++                        closure: Word::UNIT,
++                    });
++                }),
++                resume: Stand::idle(),
++                job: Stand::idle(),
++            };
++            // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値だけを渡す
++            let ran = unsafe { run_stands(&stands, 1, Sched::Sequential) };
++            assert_eq!(
++                ran,
++                Err(super::super::fault(RunFault::Internal(
++                    "a task starts twice"
++                )))
++            );
++        }
++
++        /// 待っていないタスクの再開は`Registry::resumed`が断り、runは内部の誤りで止まる。
++        #[test]
++        fn a_task_that_resumes_without_waiting_stops_the_run() {
++            let stands = Stands {
++                main: one_task(|_| Word::UNIT),
++                start: Stand::new(|ctx, worker, _| {
++                    let me = current(worker);
++                    let id = ctx.heap().worker();
++                    worker.core.schedule(Runnable::Resume {
++                        cell: me,
++                        worker: id,
++                        k: Word::UNIT,
++                        wake: WOKE,
++                    });
++                }),
++                resume: Stand::idle(),
++                job: Stand::idle(),
++            };
++            // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値だけを渡す
++            let ran = unsafe { run_stands(&stands, 1, Sched::Sequential) };
++            assert_eq!(
++                ran,
++                Err(super::super::fault(RunFault::Internal(
++                    "a task resumes without waiting"
++                )))
++            );
++        }
++    }
+ }
+diff --git a/crates/eml_nrt/src/image.rs b/crates/eml_nrt/src/image.rs
+index 943d5b1f..966f6973 100644
+--- a/crates/eml_nrt/src/image.rs
++++ b/crates/eml_nrt/src/image.rs
+@@ -222,7 +222,8 @@ pub struct Door {
+ }
+ 
+ /// runがコードに入る所である (docs/spec/native.mdの「`Image`」)。`main`と`argv`は、runの`eml_enter`の引数である。
+-/// `root_result`があれば、`main`は始めの関数で、`root_result`は根の`Task`を受け取るエントリである。
++/// `root_result`があれば、`main`は始めの関数で、`root_result`は根の`Task`を受け取るエントリである。`start`、`resume`、
++/// `job`は、タスクの項と仕事の項に入るstubである。
+ #[derive(Debug, Clone, Copy)]
+ pub struct Entrances {
+     pub main: Door,
+@@ -230,8 +231,17 @@ pub struct Entrances {
+     /// エントリの結果が、runの手放す数える語かどうか。エントリは、`root_result`があればそれで、なければ`main`である。
+     pub result_rc: bool,
+     pub root_result: Option<Door>,
++    /// タスクを始めるstub。`argv[0]`のタスクの閉包を`()`に適用する。
++    pub start: Door,
++    /// 待っていたタスクを再開するstub。`argv[0]`の継続を、`argv[1]`の起こしで再開する。`argv[2]`は操作の番号である。
++    pub resume: Door,
++    /// 仕事を動かすstub。`argv[0]`の仕事の閉包を`()`に適用し、結果を`argv[0]`に書く。
++    pub job: Door,
+ }
+ 
++/// `Entrances.argv`が少なくとも持つ語の数。`resume`のstubが3語を読むためである。
++pub const ARGV_WORDS: usize = 3;
++
+ // SAFETY: 安全なAPIはどれも`Entrances`のポインタの先を読み書きしない。ポインタを使うのは`unsafe fn`の`run`だけで、
+ // 呼ぶ側が待っている間のworkerのスレッドから使う
+ unsafe impl Sync for Entrances {}
+diff --git a/crates/eml_nrt/src/run.rs b/crates/eml_nrt/src/run.rs
+index 1322709b..232304db 100644
+--- a/crates/eml_nrt/src/run.rs
++++ b/crates/eml_nrt/src/run.rs
+@@ -67,10 +67,13 @@ fn internal(what: &'static str) -> RuntimeError {
+ /// コードへの正しい呼び出しであるか、そのコードの規則を守る代役を走らせる。`entrances.root_result`があれば、それを
+ /// 根の`Task`を`argv[0]`に入れて呼ぶことも同じである。代役は`ctx`を呼ばれたスレッドの上でだけ使い、emlのコードか
+ /// エントリの呼び出しをまたいでそれへの参照を持たない。panicで巻き戻らない。`eml_fatal`で終わりうる呼び出しをまたいで、
+-/// デストラクタを持つ値を生かしておかない。emlのコードが残しうる状態の`ctx`で戻る。`entrances.argv`は引数と結果の
+-/// 場所を持ち、エントリの結果の数によらず、少なくとも1語の、読めて初期化された場所を指す。`entrances.result_rc`が真なら、エントリ (`root_result`があればそれ、なければ`main`) が`argv[0]`に
+-/// 置く結果は、runが持って手放す数える語である。`root_result`があれば、`main`が`argv[0]`に置く結果は、runが持つ
+-/// 根の`Task`の参照である。
++/// デストラクタを持つ値を生かしておかない。emlのコードが残しうる状態の`ctx`で戻る。`entrances.start`、`resume`、
++/// `job`を、`Entrances`の文書のとおりの`argv`で、タスクの項か仕事の項のIDの下で呼ぶことも同じである。`start`と
++/// `resume`は、タスクが終わるなら、その終わり方を`Current`に預けて戻る。`job`が`argv[0]`に置く結果は、仕事のIDの物体か
++/// 即値で、その参照を1つ持つ。`entrances.argv`は引数と結果の場所を持ち、エントリの結果の数によらず、少なくとも1語の、
++/// 読めて初期化された場所を指す。タスクを再開するrunでは、少なくとも`ARGV_WORDS`語を指す。`entrances.result_rc`が真
++/// なら、エントリ (`root_result`があればそれ、なければ`main`) が`argv[0]`に置く結果は、runが持って手放す数える語で
++/// ある。`root_result`があれば、`main`が`argv[0]`に置く結果は、runが持つ根の`Task`の参照である。
+ /// `driver`は、渡すなら、R-3の全体を守る (docs/spec/lir.mdの「エンジンの約束」)。
+ pub unsafe fn run<M: Engine>(
+     image: &Image,
+@@ -961,6 +964,19 @@ mod end {
+         assert_eq!(failing.flushes(), 4);
+     }
+ 
++    /// 成功の行では、書き出しの誤りが、ほかのworkerのヒープの漏れより先に報告される。書き出しは終わりの検査の前に
++    /// あるからである。
++    #[test]
++    fn a_flush_error_wins_over_a_leak_in_a_peers_heap() {
++        let failing = Counting::failing();
++        let ctxs = leak_in_the_peer(two_on::<Fast>(&failing.host()));
++        assert_eq!(
++            settled(outcome(None, ctxs), &failing.host()),
++            Err(fault(Fault::Output("the output is full".into()).into()))
++        );
++        assert_eq!(failing.flushes(), 1);
++    }
++
+     /// 漏らすヒープを持つテスト。LeakSanitizerを持つジョブは`fatal::`を飛ばす。
+     mod fatal {
+         use super::*;
+@@ -1077,3 +1093,54 @@ mod end {
+         }
+     }
+ }
++
++/// workerの方針が`RunConfig.sched`から来ること。`eml_enter`を通るので、Miriでは流さない
++/// (docs/implementation/testing.mdの「`eml_nrt`の検証」)。
++#[cfg(all(test, not(miri)))]
++mod policy {
++    use std::sync::Mutex;
++
++    use eml_rt::Word;
++    use eml_sched::config::Sched;
++    use eml_sched::policy::{Policy, Seeded};
++
++    use crate::exec::tasks::{Stand, Stands, deposit, open_root, run_stands, spawn};
++
++    /// seedのrunでは、worker 0は準備のできた2つのタスクを、`Standard::of`がそのseedで作る方針の順に取る。最初の
++    /// 取り出しはworker 0の方針の最初の引きなので、同じseedの`Seeded`から言える。
++    #[test]
++    fn a_seed_reaches_the_policy() {
++        let mut firsts = Vec::new();
++        for seed in 0..8 {
++            let started = Mutex::new(Vec::new());
++            let stands = Stands {
++                main: Stand::new(|ctx, worker, argv| {
++                    // SAFETY: `main`の代役の中で、`argv`はrunのものである
++                    let scope = unsafe { open_root(worker, argv) };
++                    // SAFETY: 代役の中で、`ctx`と`worker`はその項のものである。閉包は即値か`ctx`に作った物体である
++                    unsafe { spawn(ctx, worker, scope, Word::imm(0)) };
++                    // SAFETY: 代役の中で、`ctx`と`worker`はその項のものである。閉包は即値か`ctx`に作った物体である
++                    unsafe { spawn(ctx, worker, scope, Word::imm(1)) };
++                }),
++                start: Stand::new(|_, worker, argv| {
++                    // SAFETY: `start`のstubの`argv[0]`はタスクの閉包で、即値である
++                    started
++                        .lock()
++                        .unwrap()
++                        .push(unsafe { argv.read() }.imm_value());
++                    deposit(worker);
++                }),
++                resume: Stand::idle(),
++                job: Stand::idle(),
++            };
++            // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値か自分が作った物体だけを渡す
++            let finished = unsafe { run_stands(&stands, 1, Sched::Seeded(seed)).unwrap() };
++            let first = Seeded::new(seed, 0).pick(2) as i64;
++            assert_eq!(*started.lock().unwrap(), [first, 1 - first], "seed {seed}");
++            assert_eq!(finished.reorders, first as u64, "seed {seed}");
++            firsts.push(first);
++        }
++        // 調べたseedには、どちらの順もある
++        assert!(firsts.contains(&0) && firsts.contains(&1), "{firsts:?}");
++    }
++}
+diff --git a/crates/eml_nrt/src/stack.rs b/crates/eml_nrt/src/stack.rs
+index f60c50d0..b9c991df 100644
+--- a/crates/eml_nrt/src/stack.rs
++++ b/crates/eml_nrt/src/stack.rs
+@@ -149,6 +149,18 @@ mod tests {
+                     argv: argv.as_mut_ptr(),
+                     result_rc: false,
+                     root_result: None,
++                    start: Door {
++                        thunk: mark,
++                        code: std::ptr::null(),
++                    },
++                    resume: Door {
++                        thunk: mark,
++                        code: std::ptr::null(),
++                    },
++                    job: Door {
++                        thunk: mark,
++                        code: std::ptr::null(),
++                    },
+                 };
+                 let host = HostRef::new(Arc::new(StdHost::new(
+                     Box::new(std::io::sink()),
+diff --git a/crates/eml_nrt/src/worker.rs b/crates/eml_nrt/src/worker.rs
+index 4b1030c4..e04aaf5f 100644
+--- a/crates/eml_nrt/src/worker.rs
++++ b/crates/eml_nrt/src/worker.rs
+@@ -2,8 +2,10 @@
+ #![allow(unsafe_code)]
+ 
+ use eml_rt::{Ctx, Fault, Mode, Word};
++use eml_sched::cells::{CellRef, Outcome};
+ use eml_sched::core::WorkerCore;
+ use eml_sched::error::{RunFault, RuntimeError, SourceLocation};
++use eml_sched::job::Root;
+ use eml_sched::policy::Standard;
+ 
+ use crate::enter::{FATAL_RECORDED, Fatal};
+@@ -58,6 +60,8 @@ pub struct Worker<'t> {
+     /// 根の`Task`。`Item::Root(Root::Main)`の始めの関数が返し、`Item::Root(Root::Result)`がエントリに渡す。workerの
+     /// 構造体がその参照を1つ持つ。
+     pub(crate) root: Option<Word>,
++    /// 動いている項の冷たい状態。`NativeExec::enter`が項を開くときに書く。
++    pub(crate) cur: Current,
+     pub(crate) exit: Option<i64>,
+     /// 置いたpanicのメッセージの語。`Some(w)`なら、`w`は生きている文字列で、workerの構造体がその参照を1つ持つ。
+     /// 書くのは`park_panic`だけで、取り出した者がその参照を持つ。
+@@ -67,6 +71,24 @@ pub struct Worker<'t> {
+     pub(crate) counts: [u64; COUNTS],
+ }
+ 
++/// 動いている項の冷たい状態。項の種類と、タスクの項ではそのセルと、タスクの行が預けた終わり方である
++/// (docs/spec/native.mdの「`eml_enter`」)。
++pub(crate) struct Current {
++    pub(crate) kind: Running,
++    /// タスクの行が預けた終わり方。`enter`はエントリが戻った後にそれを取り、`cells::finish`に渡す。`None`のまま戻った
++    /// タスクの項は、待ちに入ったタスクである。
++    pub(crate) outcome: Option<Outcome>,
++}
++
++/// 動いている項の種類。
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub(crate) enum Running {
++    Root(Root),
++    /// タスクの項と、そのタスクのセルである。
++    Task(CellRef),
++    Job,
++}
++
+ /// `eml_rt_audit_count`の`which`の語。
+ pub const COUNT_BOXES: i64 = 0;
+ pub const COUNT_UNBOXES: i64 = 1;
+@@ -93,6 +115,10 @@ impl<'t> Worker<'t> {
+             core,
+             tables,
+             root: None,
++            cur: Current {
++                kind: Running::Root(Root::Main),
++                outcome: None,
++            },
+             exit: None,
+             panic: None,
+             error: None,
+diff --git a/crates/eml_nrt/tests/end.rs b/crates/eml_nrt/tests/end.rs
+index f5eb87b8..8bc12d58 100644
+--- a/crates/eml_nrt/tests/end.rs
++++ b/crates/eml_nrt/tests/end.rs
+@@ -44,6 +44,18 @@ fn run_on(thunk: Thunk, config: &RunConfig, host: HostRef) -> Result<Finished, R
+             argv: argv.as_mut_ptr(),
+             result_rc: false,
+             root_result: None,
++            start: Door {
++                thunk,
++                code: std::ptr::null(),
++            },
++            resume: Door {
++                thunk,
++                code: std::ptr::null(),
++            },
++            job: Door {
++                thunk,
++                code: std::ptr::null(),
++            },
+         };
+         let options = Options {
+             census: Census::Check,
+diff --git a/crates/eml_nrt/tests/hooks.rs b/crates/eml_nrt/tests/hooks.rs
+index fc0c8f84..ed18f43d 100644
+--- a/crates/eml_nrt/tests/hooks.rs
++++ b/crates/eml_nrt/tests/hooks.rs
+@@ -92,6 +92,18 @@ fn frame_of_a_run(seat: Seat) -> [u64; 3] {
+             argv: argv.as_mut_ptr(),
+             result_rc: false,
+             root_result: None,
++            start: Door {
++                thunk: imp::fp_thunk,
++                code: std::ptr::null(),
++            },
++            resume: Door {
++                thunk: imp::fp_thunk,
++                code: std::ptr::null(),
++            },
++            job: Door {
++                thunk: imp::fp_thunk,
++                code: std::ptr::null(),
++            },
+         };
+         // SAFETY: `image`の表は空でこの呼び出しの間生きていて、代役のthunkは`argv`の3語だけを書く
+         unsafe { run::<Fast>(&image, &entrances, &config, host, Options::default(), None) }
+diff --git a/crates/eml_nrt/tests/run.rs b/crates/eml_nrt/tests/run.rs
+index 155d7b3e..97b1b13c 100644
+--- a/crates/eml_nrt/tests/run.rs
++++ b/crates/eml_nrt/tests/run.rs
+@@ -97,6 +97,18 @@ fn run_seated(
+         argv: argv.as_mut_ptr(),
+         result_rc,
+         root_result: None,
++        start: Door {
++            thunk,
++            code: std::ptr::null(),
++        },
++        resume: Door {
++            thunk,
++            code: std::ptr::null(),
++        },
++        job: Door {
++            thunk,
++            code: std::ptr::null(),
++        },
+     };
+     // SAFETY: `image`の表はこの呼び出しの間生きていて、代役のthunkは`argv`の中だけを読み書きする
+     unsafe { run::<eml_rt::Fast>(image, &entrances, config, host(), options, None) }
+@@ -146,6 +158,18 @@ fn run_checked_here(
+         argv: argv.as_mut_ptr(),
+         result_rc,
+         root_result: None,
++        start: Door {
++            thunk,
++            code: std::ptr::null(),
++        },
++        resume: Door {
++            thunk,
++            code: std::ptr::null(),
++        },
++        job: Door {
++            thunk,
++            code: std::ptr::null(),
++        },
+     };
+     // SAFETY: `image`の表はこの呼び出しの間生きていて、代役のthunkは`argv`の中だけを読み書きする
+     unsafe {
+diff --git a/crates/eml_nrt/tests/services.rs b/crates/eml_nrt/tests/services.rs
+index 05ac5969..993a96de 100644
+--- a/crates/eml_nrt/tests/services.rs
++++ b/crates/eml_nrt/tests/services.rs
+@@ -67,6 +67,18 @@ fn run_f_seated(
+         argv: argv.as_mut_ptr(),
+         result_rc: false,
+         root_result: None,
++        start: Door {
++            thunk,
++            code: std::ptr::null(),
++        },
++        resume: Door {
++            thunk,
++            code: std::ptr::null(),
++        },
++        job: Door {
++            thunk,
++            code: std::ptr::null(),
++        },
+     };
+     let options = Options::default();
+     // SAFETY: `image`の表はこの呼び出しの間生きていて、代役のthunkは`argv`の中だけを読み書きする
+diff --git a/docs/implementation/testing.md b/docs/implementation/testing.md
+index 447c04f1..a7733fa3 100644
+--- a/docs/implementation/testing.md
++++ b/docs/implementation/testing.md
+@@ -349,13 +349,14 @@ cargo test -p eml_steps --release --test integration -- --ignored explore::long_
+ - `src/rows.rs`のmodule `fatal`の`a_row_error_of_the_internal_class_is_recorded`は、内部の類の誤りを返すテストだけの行を、展開の`@table`の形で接頭辞`eml_t_`の表`TEST_ROWS`のエントリにし、`eml_enter`がそれを`FATAL_RECORDED`で終えて、誤りがworkerの構造体に記録されることを確かめる。`eml_enter`を通るので、Miriでは流さない
+ - `src/census.rs`の単体テスト`census::tests`と`src/constants.rs`の単体テスト`constants::tests`もstubを通らないので、`entries::`と一緒にMiriで流す (`cargo miri test -p eml_nrt --lib -- entries:: census:: constants:: stack:: exec::`)。`stack::`のテストはOSを呼ぶので、Miriの下では無視する
+ - `src/exec.rs`の単体テスト`exec::with_then_an_entry_then_with`は、本物の`NativeExec`の上で、ループの`with`、`eml_enter`が渡すのと同じ`Ctx`のポインタでの2つのエントリ (`plain`と`shim`)、また`with`、もう1つのエントリを順に動かす。`with`の閉包は核に書き、エントリは`ctx.runtime`から届いたworkerの構造体に書く。ポインタの規則 ([ネイティブの実行系](../spec/native.md)の「`eml_enter`」) を破る2つの変異は、どちらの借用のモデルでもMiriが未定義の動作として止める。参照を通して作ったポインタを`ctx.runtime`に置くことと、`&mut self`から作ったポインタを渡し、置いている間に持ち主を名前で書くことである。Miriは`eml_enter`を動かせないので、テストはstubを通さずにエントリを呼ぶ。stubの代わりをMiriのためだけに置くことはしない
++- `src/exec.rs`の単体テスト`exec::an_entry_is_opened_and_finished_through_cells`は、タスクの項の`cells`の務めを、本物の`NativeExec`の上でstubなしに行う。`with`がタスクを置いてそのIDに切り替え、`opened`が`Registry::started`を呼んで閉包を移し戻し、テストがstubの代わりに閉包を手放して終わり方を預け、`returned`が`cells::finish`を呼ぶ。Miriは`exec::`の行でこれを両方のモデルで流す。module `exec::tasks`は、タスクの項と仕事の項を、代役のstubで`run`に通す。代役は、タスクの行の代わりに`cells`を呼ぶRustの関数である。`eml_enter`を通るので、Miriでは流さない。`a_started_closure_is_not_left_shared`は、`enter`が閉包を移し戻さなければ落ち、`a_cancelled_task_resumed_from_the_queue_receives_cancelled`は、`enter`が`Registry::resumed`の返す起こしでなく項の起こしを渡せば落ちる。`run::policy::a_seed_reaches_the_policy`は、seedのrunで、worker 0が準備のできた2つのタスクを、`Standard::of`がそのseedで作る方針の順に取ることを確かめる
+ - `src/run.rs`のテストのmodule `end`は、runの結果を決める表のうち`settle`の中でだけ起こる行 (誤りのない`Halt`、残したdriver) と、呼ぶスレッドでないworkerのヒープの漏れを、テストが組んだ`Outcome`で確かめる。ヒープを漏らすテストはmodule `fatal`に置くので、LeakSanitizerを持つAddressSanitizerのジョブはそれを飛ばす
+ - `tests/run.rs` (module `run`) は、実行の駆動を流す ([ネイティブの実行系](../spec/native.md)の「実行の始めと終わり」)。thunkとエントリの代役はRustの`extern "C"`の関数で、`eml_enter`を通るので、Miriでは流さない。深く再帰する`the_worker_stack_is_reserved`は64 MiBのworkerのスタックを明示して流し、32 MiBのフレームを再帰して戻る。`the_worker_stack_is_reserved`と`the_stack_limit_is_three_mebibytes_above_the_base`は分かれた席で、runが始めたworker 0のスレッドを見る。ほかのテストは合わせた席で、64 MiBのスタックを持つ呼ぶスレッドをworker 0にして流す
+ - `tests/stub.rs`は、ホストのABIのstubを流す。`the_stub_keeps_the_frame_record_chain`は、thunkの見るフレームポインタから記録をたどると、3つ以内で`eml_enter`を呼んだときのフレームポインタに着くことを確かめる。記録ごとに見るのは保存したフレームポインタだけで、戻り番地の欄は確かめない。`a_thread_with_the_worker_stack_recurses`は、1 GiBを予約したスレッドが16 MiBの深さまで再帰して戻ることを確かめる。ネイティブの実行系のworkerのスタックの配置を、CIのどの対象でも確かめるためである
+ - `tests/regs.rs`は、ABIごとに4つのnakedの補助を持つ。`enter_with_patterns`は呼ばれる側が保存するレジスタのすべてに決まった値を入れて`eml_enter`を呼び、戻った後に違っていたレジスタのビットを返す。`clobber_thunk`はそのレジスタをすべて壊してから`eml_fatal(ctx, 7, 9)`へ飛ぶ。`enter_noting_fp`はフレームポインタのレジスタを書いてから`eml_enter`へ飛び、`fp_thunk`は自分のフレームポインタを`walk_frames`に渡す。Rustの局所変数が残るかではなく、レジスタの値そのものを比べる。ただしWin64では、xmm6〜xmm15の下位64ビットだけを比べる。上位の半分だけを壊す保存のずれは、このテストでは見つからない
+ - 同じファイルの`stack_pointer`と`deepest_frame`は、スタックの深さをスタックポインタで測る。`run.rs`と`stub.rs`の深さのテストが使う。局所変数のアドレスは、AddressSanitizerの`detect_stack_use_after_return`の下で偽のスタックに移りうるので、深さを測るのに使わない
+ - 例`examples/fast_only.rs`は、速いモードのエントリすべてと速いモードの実行の駆動を名指し、検査モードのものは何も名指さない。CIはそのreleaseの実行ファイルを`nm`で調べ、検査モードの記号がないことを確かめる (「CI」)
+-- `tests/end.rs` (module `end`) は、runの結果を決める表の残りの行を代役のrunで確かめる ([ネイティブの実行系](../spec/native.md)の「実行の始めと終わり」)。`end::fatal::an_entry_panic_reads_nothing`は、エントリがpanicしたworkerについて、runがその`Ctx`を使わずにHostを1回だけ書き出し、そのヒープの`Foreign`の物体の破棄処理を走らせないことを数で確かめる。`tests/hooks.rs`の`the_frame_chain_reaches_eml_enter`は、どちらの席でも、thunkの位置のフレームポインタが、`ctx.jmp`の指すバッファのすぐ上かその中にある`eml_enter`のフレームの記録を指すことを確かめる
++- `tests/end.rs` (module `end`) は、runの結果を決める表の残りの行を代役のrunで確かめる ([ネイティブの実行系](../spec/native.md)の「実行の始めと終わり」)。`end::fatal::an_entry_panic_reads_nothing`は、エントリがpanicしたworkerについて、runがHostを1回だけ書き出し、そのヒープの`Foreign`の物体の破棄処理を走らせないことを数で確かめる。`tests/hooks.rs`の`the_frame_chain_reaches_eml_enter`は、どちらの席でも、thunkの位置のフレームポインタが、`ctx.jmp`の指すバッファのすぐ上かその中にある`eml_enter`のフレームの記録を指すことを確かめる
+ - ThreadSanitizerの下でも、`tests/`の結合テストは`fatal::`を含めて通る (`-p eml_nrt --test integration`をLinuxのx86_64の開発機で流した。「よく使うコマンド」のThreadSanitizerの行)。だから、runの結果を決める表の行は、ThreadSanitizerの下でも流れる。コードを動かすのは1つのworkerだけなので、Nのworkerを`eml_fatal`で止める道を通るテストはない
+ - `tests/main.rs`は、Miriのほかではどの対象でも`end`、`hooks`、`regs`、`run`、`services`、`stub`を組む。stubのない対象 (`SUPPORTED`が偽の対象) ではこのテストは組めないが、CIの4つの対象はどれもstubを持つ
+ - 致命的な誤りの道のテストは`fatal`という名のmoduleに置く。AddressSanitizerのジョブは`-- --skip fatal::`でこれを飛ばし、ほかのテストを流す。longjmpが飛び越えたフレームには、AddressSanitizerのスタックの印が残るためである
+diff --git a/docs/plans/2026-11-17-jit-tasks.md b/docs/plans/2026-11-17-jit-tasks.md
+index e80da2e4..6c73dda8 100644
+--- a/docs/plans/2026-11-17-jit-tasks.md
++++ b/docs/plans/2026-11-17-jit-tasks.md
+@@ -359,7 +359,7 @@ Check against A-6 [V]: every item whose consumer is this stage has a production
+ 
+ ## 6. Constraints and conventions
+ 
+-- One unit = one commit on the branch `plan/jit-tasks`; each passes G (7.3.1) and the standing checks. A pushed commit is never amended; a review fix after a push is a follow-up commit `Fix <what> (JT-n review)`. Commits outside 7.1's rows are of four kinds only: such review fixes, checkpoint follow-ups, a tooling commit the Architect ruled (one: `Check macOS code from Linux`, 7.2), and a fix the bench gate found that the Architect admitted (three: `Reserve a page's block list before filling it` and `Let a HostRef flush its host`, in `eml_rt`, and `Keep the pin path live in the runtime benches`, in the bench programs; 7.3.3).
++- One unit = one commit on the branch `plan/jit-tasks`; each passes G (7.3.1) and the standing checks. A pushed commit is never amended; a review fix after a push is a follow-up commit `Fix <what> (JT-n review)`. Commits outside 7.1's rows are of four kinds only: such review fixes, checkpoint follow-ups, a tooling commit the Architect ruled (one: `Check macOS code from Linux`, 7.2), and a fix the bench gate found that the Architect admitted (four: `Reserve a page's block list before filling it` and `Let a HostRef flush its host`, in `eml_rt`; `Keep the pin path live in the runtime benches`, in the bench programs; `Read a failed bench gate by attribution`, in the gate scripts and benchmarks.md; 7.3.2, 7.3.3).
+ - Test-first: a unit's tests are written first and fail before the code; the implementer's report shows the red step.
+ - Code comments are Japanese, say why, cite `docs/` sections, name no stage and no `docs/plans/` path. Every `unsafe` block has a `// SAFETY:` comment naming a contract clause (C1..C4, the `# Safety` of its caller) or a trust row.
+ - A spec section is written in the unit that implements the rule.
+@@ -630,7 +630,7 @@ Full G; the Critic, adversarial on concurrency and the end of a run at N workers
+ - K-2: S-2's and S-5's greps (from JT-3), S-7's grep.
+ - K-3: `git --no-pager diff --no-ext-diff --stat <base> -- crates/eml_sched/src` lists nothing before JT-3, `config.rs` from JT-3, `sequence.rs` from JT-3b (the doc comment of `run`, no code line [A 11.1]), and `config.rs`, `sequence.rs`, `core.rs`, `run.rs` from JT-4.
+ - K-4: on the staged diff, no added Japanese line has a space between Japanese and Latin text or inline code (`.git/nc-keep/sc/ja-space.sh`); a hit judged false is dismissed in the gate record by file and line.
+-- G-R [A 14.2, adopted per the user's standing rule]: how a row over a bench gate's bound is read. The scripts, the rows and the bounds do not change, and a gate that passes has passed. For a row over the bound: (1) attribute: the per-function difference of instructions between the two sides (builds with line tables, clones of equal path length), and for every function that accounts for more than 1 % of the row's difference how often its body is entered on each side (callgrind); the files are kept under `.git/nc-keep/jt/` and summarised in the commit message. (2) A function's difference is **displacement** only if all hold: (a) no commit between the two sides changes its source, a caller of it on the measured path, or a type whose layout it reads; (b) its body is entered the same number of times on both sides; (c) if it is a libc routine that copies, compares or allocates, its callers also call it the same number of times; (d) one independent sign: the difference is reproduced by a change that does nothing, or it disappears with one code-generation unit, or it lies wholly in libc or in the bench program's own code. Anything else is **work**; if more than 5 % of the row's difference is unattributed, or a criterion cannot be shown, it is work. (3) The row is judged on its work (the measured difference less its displacement) against the unchanged bound. (4) The Steward classifies on the evidence without waiting; each digest lists every displaced row with its amount, the functions, the sign under (d) and the evidence files; work over the bound is a stop for the Architect. (5) On the native gate a row carries at most +1.0 % of displacement, every carried row is attributed again at each checkpoint and at the Close, and a row over the cap goes to the Architect; on `bench/rt-gate.sh` nothing is carried. (6) Section 13.11 lists the displaced rows; the Close's message gives the stage's measured table beside that list. (7) Work in libc that depends on the allocator's or the layout's luck is not classified away: the exposure is removed in our code. (8) `rt-gate.sh` and `native-gate.sh` gain `--displaced 'row=instructions ...'` in JT-3c's commit, with the paragraph of benchmarks.md 「命令の数の測り方」; until then the Steward subtracts by hand and shows the numbers.
++- G-R [A 14.2, adopted per the user's standing rule]: how a row over a bench gate's bound is read. The scripts, the rows and the bounds do not change, and a gate that passes has passed. For a row over the bound: (1) attribute: the per-function difference of instructions between the two sides (builds with line tables, clones of equal path length), and for every function that accounts for more than 1 % of the row's difference how often its body is entered on each side (callgrind); the files are kept under `.git/nc-keep/jt/` and summarised in the commit message. (2) A function's difference is **displacement** only if all hold: (a) no commit between the two sides changes its source, a caller of it on the measured path, or a type whose layout it reads; (b) its body is entered the same number of times on both sides; (c) if it is a libc routine that copies, compares or allocates, its callers also call it the same number of times; (d) one independent sign: the difference is reproduced by a change that does nothing, or it disappears with one code-generation unit, or it lies wholly in libc or in the bench program's own code. Anything else is **work**; if more than 5 % of the row's difference is unattributed, or a criterion cannot be shown, it is work. (3) The row is judged on its work (the measured difference less its displacement) against the unchanged bound. (4) The Steward classifies on the evidence without waiting; each digest lists every displaced row with its amount, the functions, the sign under (d) and the evidence files; work over the bound is a stop for the Architect. (5) On the native gate a row carries at most +1.0 % of displacement, every carried row is attributed again at each checkpoint and at the Close, and a row over the cap goes to the Architect; on `bench/rt-gate.sh` nothing is carried. (6) Section 13.11 lists the displaced rows; the Close's message gives the stage's measured table beside that list. (7) Work in libc that depends on the allocator's or the layout's luck is not classified away: the exposure is removed in our code. (8) `rt-gate.sh` and `native-gate.sh` gain `--displaced 'row=instructions ...'`, `native-gate.sh` its shorter default, and benchmarks.md 「命令の数の測り方」 the paragraph of this rule, in a commit of their own, `Read a failed bench gate by attribution` (bench scripts and one document; Opus implementer, the Steward's review; not a row of 7.1; before or after JT-3c) [A 16]; until then the Steward subtracts by hand and shows the numbers. D-23's sentences on G-R and on the shorter gate ride with the next commit that edits 00.
+ - K-6 [A 12.1]: every digest of a gated unit states the `empty` row's difference from B (3033068c) in instructions; a unit that would take it past 90,000 tells the Architect before its gate is read (the bound on `empty` is about 120,000 over B for the whole stage; the design's own part after JT-3b is about 30,000 to 40,000: the run sequence, the monitor thread, the main worker's state). The gate is never relaxed and B is never moved to pass.
+ - K-5: the mutation list: the implementer's report names the mutants tried per new rule and the test that kills each; a hang-only kill is marked.
+ 
+@@ -643,7 +643,7 @@ Full G; the Critic, adversarial on concurrency and the end of a run at N workers
+ | ASan, native task tests | JT-10 | CLAUDE.md's ASan command, `-p eml_native -- --skip fatal::` (existing) and `-p eml_nrt -- --skip fatal::` |
+ | TSan, native task tests | JT-10 (JT-8 by hand on the stand-ins) | CLAUDE.md's TSan command with `-p eml_nrt --test integration` and the `eml_native` task modules **[JT-1: the module filter, after JT-3's probe]** |
+ | stress | JT-17 | `cargo nextest run -p eml_cli --release --run-ignored only -E 'test(stress::par_at_eight_workers_checked)'` **[JT-1: the crate that holds it]** |
+-| native gate | JT-3 on, units that change native code or a run path | `bench/native-gate.sh <JT-1b>`: 00 §D D-21 (f) as restated by D-23, `Ir` under valgrind, B = JT-1b's commit. JT-3b's own gate runs as D-21 (f) is written. From the next gate on, if JT-3b's report shows no gated row spreading over 0.05 % in three passes: one pass of B and one of HEAD; a row over +0.5 % is re-measured in three alternating pairs, and if its median stays over, over the 15 rounds, failing if it stays over (approved by the user in advance, 2026-12-02; D-23's sentence, this row and `bench/native-gate.sh`'s default follow in JT-3c's commit, with benchmarks.md 「ネイティブの数値」) [A 11.5] |
++| native gate | JT-3 on, units that change native code or a run path | `bench/native-gate.sh <JT-1b>`: 00 §D D-21 (f) as restated by D-23, `Ir` under valgrind, B = JT-1b's commit. JT-3b's own gate runs as D-21 (f) is written. From the next gate on, if JT-3b's report shows no gated row spreading over 0.05 % in three passes: one pass of B and one of HEAD; a row over +0.5 % is re-measured in three alternating pairs, and if its median stays over, over the 15 rounds, failing if it stays over (approved by the user in advance, 2026-12-02; in force from JT-3c; `bench/native-gate.sh`'s default and benchmarks.md follow in `Read a failed bench gate by attribution`; until that commit the Steward passes `1` as the pair count) [A 11.5, 16] |
+ | `eml_rt` gate | once: `Reserve a page's block list before filling it`, its own commit before JT-3b, followed by `Keep the pin path live in the runtime benches` (the three runtime bench programs pin one page after the measured case, so that they contain the large-object free path that `eml` ships; bench code and one finding of benchmarks.md 「所見」; Opus review) [A 13, 14.3: the reservation first, then the pin; each gate read by G-R], and by `Let a HostRef flush its host` (the second and last change to `eml_rt` admitted for JT-3b) [A 15.2]; none is a row of 7.1 (`Pages::blocks_in` reserves once; no change to its `requires` / `ensures`, no new trust item; `eml_rt`'s full gate; Fable review) [A 12.3]; otherwise never expected: a need is an escalation | `bench/rt-gate.sh <the commit before the change>` |
+ 
+ ### 7.4 Test changes by kind
+@@ -759,6 +759,8 @@ K2's stop rule (00 §D D-21 (b)): a restated test that needs another expected va
+ | P-11 | isolation across workers | checked-mode audits; the stress test. TSan and ASan do not see generated code (testing.md says so) |
+ | P-12 | the N-worker stop path through `eml_fatal` | plain runs; TSan only if JT-3's probe passes |
+ 
++Review checklist for every unit that adds `unsafe` [A 16]: each function, private ones included, whose `unsafe` block relies on a parameter or on state the caller sets up is an `unsafe fn` with a `# Safety` section, and each of its call sites names the clause it relies on.
++
+ Test health rules: T-1 every wait on another thread is on a latch opened on every exit path. T-2 forced interleavings use stand-in thunks with latches, or the `Signs::phase == Join` spin; no test policy. T-3 refused in review: asserting which worker ran a job; `claims > 0` on a compiled program; a default worker count; a real-clock timer near scheduling noise. T-4 a test over 1 s at `-j 1` is split. T-7 stress before commit: new stand-in multi-threaded tests 2,000 times; compiled multi-worker restatements 100 times per wave, queued as one process.
+ 
+ ## 8. Docs: file by file
+diff --git a/docs/spec/native.md b/docs/spec/native.md
+index 21233221..e5bf6350 100644
+--- a/docs/spec/native.md
++++ b/docs/spec/native.md
+@@ -102,7 +102,7 @@
+ - ポインタの規則: スケジューラのループは、workerの`NativeExec` (`crates/eml_nrt/src/exec.rs`) に、runのcallbackが受け取った1つの生のポインタを通してだけ届く。`Exec::with`も`Exec::enter`もどのエントリも、workerの構造体、その核、`Ctx`に、そのポインタから導いたポインタを通して届く。規則は次の5つである
+   1. `ctx.runtime`は、そのポインタの欄の場所 (`&raw mut`) から作ったポインタで、最初の項の前に1回だけ置く。ループが戻るときには、巻き戻るときも含めて、guardがそれを下ろす
+   2. 置いている間、持ち主への参照はない。`&mut NativeExec`を作らず、`NativeExec::run`は持ち主を名前で読み書きしない
+-  3. `with`は、核と`Ctx`への2つの`&mut`を欄の場所から作り、2つは閉包が戻ると終わる。`enter`は`eml_enter`をまたいで参照を持たない
++  3. `with`は、核と`Ctx`への2つの`&mut`を欄の場所から作り、2つは閉包が戻ると終わる。`enter`は`eml_enter`をまたいで参照を持たない。タスクの項を開く`cells`の呼び出しは`eml_enter`の前に、`cells::finish`と`WorkerCore::set_end`は後に、それぞれ別に作った借用で行う
+   4. workerの構造体は`Ctx`を持たず、`Ctx`もworkerの構造体を持たない。だから、エントリが`ctx.runtime`から作るworkerの構造体への`&mut`と、エントリの`&mut Ctx`は重ならない
+   5. `exec.rs`のテストでないコードに`&mut *this`と`&*this`はない。`eml_nrt`のテストでないコードで`eml_enter`を呼ぶのは`exec.rs`の1か所だけで、`set_runtime`で置く所と下ろす所も`exec.rs`に1か所ずつである (`crates/eml_native/tests/placement.rs`)
+ - ポインタの規則が守るもの: エントリは`ctx.runtime`からworkerの構造体全体への`&mut`を作る。だから、持ち主から作った参照とエントリをまたいで持った参照は、その後で使うとRustのどちらの借用のモデルでも未定義の動作になる。参照を通して作ったポインタを`ctx.runtime`に置いたときも同じである。Miriは`exec::with_then_an_entry_then_with`を両方のモデルで流す ([テスト戦略](../implementation/testing.md)の「`eml_nrt`の検証」)。`with`の中で`this`から作って`with`の中で終わる借用は、どちらのモデルでも未定義の動作ではない。それでも5は、エントリをまたぐ参照がないことを文字の検索で確かめられるように、それを禁じる。Miriは`eml_enter`を動かせないので、`enter`の側の3はplacementのテストとレビューが守る。`Halt::Panicked`の後は`Ctx`を読まず、guardが`ctx.runtime`を下ろすことが、それへのただ1つの書き込みである
+@@ -147,19 +147,20 @@
+ - `PapRow { rest, code }`は、`rest`個の引数を待つPAPのアダプタ1つのコードである (「関数の値」)
+ - `CodeRow { code, sig }`は、このimageが作りうる関数の値のエントリのコード1つである。`entries`は、そのすべて、つまりクロージャのエントリ`c<k>:<f>`とPAPのアダプタを、署名の語`sig`と一緒に持つ。語は`sig_word`のもの (クロージャの後の引数の数に、`F64`の結果なら1ビット、`F64`の引数ごとに1ビットを足したもの) である。`sig_word`が書けない署名 (添字47以降に`F64`の引数を持つもの、引数が65535個より多いもの、引数が65535個でそのどれかか結果が`F64`のもの) は、このimageだけの語を持つ。その下の16ビットはすべて1で、上のビットも立ち、`sig_word`の書く語ともタグとも等しくない。ホストは読み込みのときに、その語を1つの表から`entries`の行と、データの記号`w:`のslot (`DATUM_SIG`の行。runは`bits`をそのまま書く) に入れる。`entries`は、検査モードのマシンが埋め、速いモードのマシンは空のままにする (速いモードのimageは`DATUM_SIG`の行も持たない)。読むのは`code`の監査だけである (「ヒープのエントリ」)
+ - slotを書いた後、`Image`は読むだけになる。だから`Image`は`Sync`で、呼ぶ側が待っている間にworkerのスレッドがそれを読む。slotと定数を書くのは、runごとに、そのrunの最初のエントリの前である。1つの`Image`のrunは重ならない (`run`の約束で、`NativeMachine`の`run`と`call`は`&mut self`を取る) ので、書く間にslotを読むコードはない。コードはslotと、それが指す定数を同期なしに読むので、runのコードを動かすネイティブのどのworkerのヒープも、コードを動かす前にそのrunの塊を付ける。runは`sequence::run`の前にslotを書いて塊を作り、どのworkerのfactoryも、自分のヒープにそれを付けてからループを動かす。どの項も、すべてのworkerの`Ctx`ができるまで始まらない ([スケジューラ](runtime.md)の「runの手順」の始まりの柵)
+-- `Entrances { main, argv, result_rc, root_result }`は、runがコードに入る所である。`Door { thunk, code }`は`eml_enter`が呼ぶ関数1つで、`thunk`を`code`と項の`argv`で呼ぶ。`main`と`argv`はrunの`eml_enter`の引数で、`result_rc`はエントリの結果がrunの手放す数える語かどうかである。そのエントリは、`root_result`があればそれで、なければ`main`である。`root_result`があれば、`main`は始めの関数で、`root_result`は根の`Task`を受け取るエントリである。runは、`root_result`があれば、`main`の後の結果の項でそれを呼ぶ。`NativeMachine`は`root_result`に`None`を渡す
++- `Entrances { main, argv, result_rc, root_result, start, resume, job }`は、runがコードに入る所である。`Door { thunk, code }`は`eml_enter`が呼ぶ関数1つで、`thunk`を`code`と項の`argv`で呼ぶ。`main`と`argv`はrunの`eml_enter`の引数で、`result_rc`はエントリの結果がrunの手放す数える語かどうかである。そのエントリは、`root_result`があればそれで、なければ`main`である。`root_result`があれば、`main`は始めの関数で、`root_result`は根の`Task`を受け取るエントリである。runは、`root_result`があれば、`main`の後の結果の項でそれを呼ぶ。`NativeMachine`は`root_result`に`None`を渡す。`start`、`resume`、`job`は、タスクの項と仕事の項に入るstubである。`start`は`argv[0]`のタスクの閉包を`()`に適用し、`resume`は`argv[0]`の継続を`argv[1]`の起こしに適用する。`ResumeIo`の項では、`argv[2]`に操作の番号がある。`job`は`argv[0]`の仕事の閉包を`()`に適用し、結果を`argv[0]`に書く。タスクを再開するrunの`argv`は、少なくとも`ARGV_WORDS` (3) 語を持つ。`NativeMachine`は3つのstubを、マシンごとに1回、プログラムのmoduleに定義する (`thunk::define_stub`)。どれも型`Thunk`の関数で、`code`はそのmoduleの`eml$apply$1`である
+ - `Options { census, stack }`。`census`は`Census::Skip`か`Census::Check`で、`stack`はrunが始めるworkerのスレッドのスタックに予約するバイト数である。既定は`Skip`と`WORKER_STACK`である。`eml_nrt`は自分ではOSのシグナルの関数を呼ばない。どのスレッドがSIGINTとSIGTERMを塞ぐかは、`eml_sched`のrunの手順が決める ([スケジューラ](runtime.md)の「runの手順」)
+ 
+ ## 実行の始めと終わり
+ 
+-`eml_nrt::run::run::<M>(image, entrances, config, host, options, driver) -> Result<Finished, RuntimeError>`がプログラムをモード`M` (`eml_nrt::mode::Engine`を実装する`Fast`か`Checked`) で、スケジューラのrunの手順 (`eml_sched::sequence::run`。[スケジューラ](runtime.md)の「runの手順」) の上で走らせる。これは`unsafe fn`で、呼ぶ側は、`entrances`のthunkとそれが呼ぶエントリ (`entries::<M>()`) がどれもモード`M`のものであること、`image`の表が呼び出しの間生きていること、どのslotもほかの誰も使わない、その種類の大きさの書ける領域であること (同じ`image`のほかのrunと重ならないことを含む)、`entrances.main`を`entrances.argv`で呼ぶことが`image`のためにコンパイルしたコードへの正しい呼び出しであること、`entrances.argv`がエントリの結果の数によらず少なくとも1語の、読めて初期化された場所を指すこと、`driver`を渡すならそれがR-3の全体を守ること ([LIR](lir.md)の「エンジンの約束」) を約束する。手順は次のとおりである。
++`eml_nrt::run::run::<M>(image, entrances, config, host, options, driver) -> Result<Finished, RuntimeError>`がプログラムをモード`M` (`eml_nrt::mode::Engine`を実装する`Fast`か`Checked`) で、スケジューラのrunの手順 (`eml_sched::sequence::run`。[スケジューラ](runtime.md)の「runの手順」) の上で走らせる。これは`unsafe fn`で、呼ぶ側は、`entrances`のthunkとそれが呼ぶエントリ (`entries::<M>()`) がどれもモード`M`のものであること、`image`の表が呼び出しの間生きていること、どのslotもほかの誰も使わない、その種類の大きさの書ける領域であること (同じ`image`のほかのrunと重ならないことを含む)、`entrances.main`を`entrances.argv`で呼ぶことが`image`のためにコンパイルしたコードへの正しい呼び出しであること、`start`、`resume`、`job`を「`Image`」の`argv`で項のIDの下で呼ぶことも同じであること、`entrances.argv`がエントリの結果の数によらず少なくとも1語の、読めて初期化された場所を指し、タスクを再開するrunでは`ARGV_WORDS`語を指すこと、`driver`を渡すならそれがR-3の全体を守ること ([LIR](lir.md)の「エンジンの約束」) を約束する。手順は次のとおりである。
+ 
+ 1. どのスレッドも始まる前に、合わせた席なら呼ぶスレッドのスタックを1回だけ測り (`stack::caller`。下の「安全点」)、`image`を引く表 (コードのアドレスから関数を、`rest`からPAPのアダプタを、アドレスからエントリの署名の語を引く表) を作り、読み込み時の値を作ってslotを書く (上の「`Image`」)。だからworkerのfactoryは、項のループの外で失敗することをしない
+-2. 席は`config.seat`で、runはなぜその席かで分かれない。`NativeMachine`は、runごとに、そのrunが持っていくdriverで席を決め、渡された設定の席は使わない。driverを持っていかないrunは分かれた席で、呼ぶスレッドがメインのworkerで、worker 0は`options.stack`を予約したrunのスレッドで動く。`NativeMachine::with_driver`に渡したdriverを持っていく次のrunは合わせた席で、呼ぶスレッドがworker 0で、そのdriverがworker 0のdriverになる。そのマシンのその後のrunは、設定の時計で分かれた席で流れる。合わせた席のrunはworkerを1つ持ち、Nが2以上なら、`sequence::run`が何も始めずに内部の誤り`an injected driver runs one worker`で断る。合わせた席のrunは、呼ぶスレッドのスタックが`base`と`top`の間に4 MiBより多くを持たないか、それを測れなければ、`sequence::run`の前に内部の誤り`the calling thread's stack is too small for main-thread tasks`で終わる。こうして断られたrunもdriverを持っていくので、その後のrunは分かれた席で流れる。分かれた席では呼ぶスレッドを測らない。メインのworkerがコードを動かすのは固定したタスクのためだけで、ネイティブのコードはタスクの項を動かさない (下の4) ためである。メインのworkerの上限は、どのコードも動かさない値のまま (下の「安全点」) で、runは呼ぶスレッドが小さくても流れる
++2. 席は`config.seat`で、runはなぜその席かで分かれない。`NativeMachine`は、runごとに、そのrunが持っていくdriverで席を決め、渡された設定の席は使わない。driverを持っていかないrunは分かれた席で、呼ぶスレッドがメインのworkerで、worker 0は`options.stack`を予約したrunのスレッドで動く。`NativeMachine::with_driver`に渡したdriverを持っていく次のrunは合わせた席で、呼ぶスレッドがworker 0で、そのdriverがworker 0のdriverになる。そのマシンのその後のrunは、設定の時計で分かれた席で流れる。合わせた席のrunはworkerを1つ持ち、Nが2以上なら、`sequence::run`が何も始めずに内部の誤り`an injected driver runs one worker`で断る。合わせた席のrunは、呼ぶスレッドのスタックが`base`と`top`の間に4 MiBより多くを持たないか、それを測れなければ、`sequence::run`の前に内部の誤り`the calling thread's stack is too small for main-thread tasks`で終わる。こうして断られたrunもdriverを持っていくので、その後のrunは分かれた席で流れる。分かれた席では呼ぶスレッドを測らない。メインのworkerがコードを動かすのは固定したタスクのためだけで、コード生成器はタスクの行をコンパイルのときに断る (「断る形」) ので、下ろしたコードはタスクを作らないためである。メインのworkerの上限は、どのコードも動かさない値のまま (下の「安全点」) で、runは呼ぶスレッドが小さくても流れる
+ 3. 各workerのスレッドで、factory (`NativeWorkers::on_worker`) は、runの所有者の表の上に`Ctx::for_worker`で`Ctx`を作り、作ったときから`ManuallyDrop`に入れて持つ。巻き戻しが、ほかのworkerの動く間にヒープを落とさないためである ([スケジューラ](runtime.md)の「panic」)。`stack_limit`を1回だけ置き (下の「安全点」)、読み込み時の値の塊をヒープに付け、workerの核を取ってworkerの構造体を作り、`NativeExec`でループを動かす (「`eml_enter`」)。検査モードでは、runごとに新しい所有者の表を作るので、同じ`Control`の前のrunが所有者の数に何を残しても、0から数える ([オブジェクトモデル](object-model.md)の「論理的なworker ID」)。リークか失敗の手順で終わったrunの後でも、`NativeMachine::run`と`call`はもう一度呼んでよく、`RunConfig`の写しで別のrunを流してもよい。そうしたrunが立てたままにした止めるビットは、呼ぶ側が下ろす (`Control::clear`)
+-4. ループが入るのは根の項だけである。タスクと仕事の項は、コード生成器がコンパイルのときに断る (「断る形」) ので現れない。`NativeExec`はそれに内部の誤りで答える。`Item::Root(Root::Main)`は`entrances.main`を呼ぶ。`entrances.root_result`があれば`main`は始めの関数で、その結果の根の`Task`はworker 0のworkerの構造体が持ち、`Item::Root(Root::Result)`がそれを`argv[0]`に入れて`root_result`を呼ぶ。エントリがふつうに戻ったときは次のとおりである
+-   - 中断の途中 (`ctx.yielding() != 0`) で、workerの構造体が`exit`の終了コードを持っていれば、巻き戻しがどのフレームも片付けてある。`yield_finish`で中断を終え、`evv`を空に戻し、`control.exit(code)`で終了コードを書き、workerを`Halt::Stopped`で止める。先に書いた者がいれば、その終了コードが勝つ (VMと同じ)。終了コードのない中断は内部の誤り`an abort reached the bottom of the task`である。中断の途中でなく、`entrances.result_rc`が真なら、エントリの結果 (`argv[0]`) を手放す
++4. `NativeExec::enter`は項をその種類で開き、入口を1つ呼ぶ (「`eml_enter`」)。`Item::Root(Root::Main)`は`entrances.main`を呼ぶ。`entrances.root_result`があれば`main`は始めの関数で、その結果の根の`Task`はworker 0のworkerの構造体が持ち、`Item::Root(Root::Result)`がそれを`argv[0]`に入れて`root_result`を呼ぶ。タスクの項 (`Item::Entry`) は`cells`で開く ([スケジューラ](runtime.md)の「workerのループ」)。`EntryKind::Start`では、`enter`は`Registry::started`を呼び、その呼び出しが返すIDから、タスクのIDの下で閉包を移し戻して (`Heap::transfer_back`) から、`start`を呼ぶ。再開では`Registry::resumed`を呼び、その呼び出しが返す起こしを`resume`に渡す。取り消したタスクでは、それは項の起こしと違う。仕事の項 (`Item::Job`) は、仕事の閉包を`job`に渡す。`Job.site`は読まない。下ろしたコードは、まだタスクの項も仕事の項も作らない。コード生成器がタスクの行と`par`をコンパイルのときに断る (「断る形」) からで、stubを呼ぶのは代役のテストだけである。エントリがふつうに戻ったときは次のとおりである
++   - 中断の途中 (`ctx.yielding() != 0`) で、workerの構造体が`exit`の終了コードを持っていれば、巻き戻しがどのフレームも片付けてある。`yield_finish`で中断を終え、`evv`を空に戻し、`control.exit(code)`で終了コードを書き、workerを`Halt::Stopped`で止める。先に書いた者がいれば、その終了コードが勝つ (VMと同じ)。終了コードのない中断は内部の誤り`an abort reached the bottom of the task`である。中断の途中でなく、根の項で`entrances.result_rc`が真なら、エントリの結果 (`argv[0]`) を手放す
+    - 続けて`check_finished`が偽なら、項を内部の誤り`the evidence list or a yield is left at the end`で止める
++   - タスクの項は、タスクの行がworkerの構造体の`Current`に預けた終わり方を`cells::finish`に渡し、それが起こすタスクを`WorkerCore::schedule`で準備のできた列に積む。何も預けずに戻ったタスクの項は、待ちに入ったので終えない。仕事の項は、`argv[0]`の結果を`WorkerCore::set_end`で仕事の終わりとして置く
+ 5. エントリが`eml_fatal`で切られたときは、誤りを符号が決める場所から読み (「`eml_fatal`」の表)、workerを`Halt::Stopped`で止める。`FATAL_RECORDED`ならworkerの構造体に記録した誤り、`FATAL_FAULT`なら`ctx.take_fault()`のfaultを持つ`RunFault::Extern(fault)`である。`FATAL_PANICKED`なら内部の誤り`a runtime entry panicked`をworkerの構造体に記録し、`Ctx`から何も読まずに`Halt::Panicked`を返す
+ 
+ 書き出しの規則: `Halt::Stopped`でworkerを止める項は、戻る前にそのworkerの出力を書き出し、書き出しの誤りは捨てる。失敗したrunでも、出力と誤りの順を保つためである。エントリがpanicしたworkerの項は、その`Ctx`を使わないので書き出さない。
+@@ -169,7 +170,7 @@
+ | `Outcome.stop` | 止めたworkerの誤り | `Outcome.exit` | 結果 |
+ |---|---|---|---|
+ | なし。どのworkerも`ran == Ok(())`で、どのdriverも保留を残していない | - | どれでも | 成功 (下)。終わりの確かめをする |
+-| なし。それ以外 | - | どれでも | 内部の誤り`a run ended with no stop but not every worker ended cleanly`。どのヒープでも解放を取り込まず、確かめず、`Ctx`を使わない |
++| なし。それ以外 | - | どれでも | 内部の誤り`a run ended with no stop but not every worker ended cleanly`。どのヒープでも解放を取り込まず、確かめず、どの`Ctx`も読まず、書き出さない |
+ | `Cause::Halt` | あり | どれでも | その誤り (止めるビットの止まりなら、場所は下の文のとおり)。確かめはしない |
+ | `Cause::Halt` | なし | `Some(n)` | `Finished { exit: Some(n), .. }`。終わりの確かめも片付けもしない |
+ | `Cause::Halt` | なし | `None` | 内部の誤り`a worker halted without an error` |
+@@ -179,7 +180,7 @@
+ 
+ どれかのworkerの`Retiree.driver_kept`が真なら、結果はヒープを読まずに決めた表の行のとおりで、runはすべての`Ctx`を漏らす ([スケジューラ](runtime.md)の「runの終わり」)。ヒープを読むか落とすかは、`Retired.ran`と`driver_kept`だけで決め、`Outcome.stop`や`Outcome.exit`だけからは決めない。
+ 
+-runはどの終わり方でもHostを1回だけ書き出し、書き出しの誤りは成功の行でだけrunの誤りになり、エントリがpanicしたworkerの`Ctx`は使わない。
++`sequence::run`を呼んだrunは、どの終わり方でもHostを1回だけ書き出し、書き出しの誤りは成功の行でだけrunの誤りになり、エントリがpanicしたworkerの`Ctx`は使わない。合わせた席で呼ぶスレッドが小さすぎるときと、読み込み時の値を作れなかったときは、`sequence::run`の前にrunを断る。そのrunは何も動かしていないので、何も書き出さない。
+ 
+ 止まりのないrunは、どのヒープでもほかのスレッドから受けた解放を取り込み (`Ctx::reclaim`。呼ぶスレッドのworkerのヒープを最後にする)、次の順で終わりを確かめる。Hostを1回書き出し (`HostRef::flush`。誤りはそのfaultになる)、どのヒープでも`check_finished` (偽なら内部の誤り`the evidence list or a yield is left at the end`)、置いたままのfaultの確かめ (置いたpanicも含む。あれば内部の誤り`a fault is left parked at the end`) をし、最後にすべてのヒープの上で1回、モードごとの終わりの検査 (`Engine::end`) をする。速いモードでは`Census::Check`ならcensus、検査モードでは各ヒープの`Ctx::check_invariants`、runのすべてのヒープについての`Owners::check`、`Ctx::leaks`で、`Ctx::leaks`が空でなければ`RuntimeError::Leak`である。
+ 
+@@ -189,8 +190,9 @@ runはどの終わり方でもHostを1回だけ書き出し、書き出しの誤
+ 
+ 駆動が自分で作る誤りは、関数の名前を`<native code>`とし、位置を持たない。
+ 
+-workerの構造体 (`eml_nrt::worker::Worker`) は、workerが`Ctx`の外に持つものである。workerの核 (`WorkerCore<Standard>`)、根の`Task`、`exit`の終了コード、エンジンが持つpanicのメッセージの語、記録した誤り、検査モードの数、runの表への参照を持つ。`eml_nrt`の中で`ctx.runtime`を置くのは`NativeExec`だけで、置くのはworkerのループの間である。
++workerの構造体 (`eml_nrt::worker::Worker`) は、workerが`Ctx`の外に持つものである。workerの核 (`WorkerCore<Standard>`)、根の`Task`、動いている項の冷たい状態 (`Current`)、`exit`の終了コード、エンジンが持つpanicのメッセージの語、記録した誤り、検査モードの数、runの表への参照を持つ。`eml_nrt`の中で`ctx.runtime`を置くのは`NativeExec`だけで、置くのはworkerのループの間である。
+ 
++- `Current`は、項の種類と、タスクの項ではそのセルと、タスクの行が預けた終わり方を持つ。`enter`は項を開くときにそれを書き、エントリが戻った後に終わり方を取る
+ - `worker::record`、`worker::park_panic`と、`ctx.runtime`からworkerの構造体を得る関数は`unsafe fn`である。前提は、`ctx.runtime()`が生きている`Worker`を指し、呼び出しの間ほかの誰もそれを読み書きしないことである。`Ctx::set_runtime`は安全な関数で、ほかのコードも任意のポインタを置けるので、この前提は型では守れない。`NativeExec`は、ループの間だけworkerを置き、ポインタの規則 (「`eml_enter`」) を守ることで、この前提を満たす
+ - `worker::record(ctx, fault, at) -> Fatal`は`RuntimeError::Fault`を作る。関数の名前は、`at.function`をコードの範囲に含む`FnRow`から、位置はその地点`at.site`から取る。位置のない地点なら位置はなく、`at`がないか、アドレスがどの行にもなければ、関数は`<native code>`である。作った誤りをworkerの構造体へ移し、`Fatal { code: FATAL_RECORDED, site: 0 }`を返す。誤りは`Err`が`shim`に届く前に移す。致命的な誤りのlongjmpは、デストラクタを持つ値を持たないフレームしかまたがないためである
+ - workerの構造体を使うエントリ (`eml_nrt_*`のサービスと、`worker::of`、`worker::record`、`worker::park_panic`のどれかを呼ぶ行) は、この前提が成り立つ間だけ呼べる。runの中では、それはちょうど`NativeExec::enter`が`eml_enter`で入ったコードである。致命的な誤りの道を通りうるエントリは、さらに`ctx.jmp`が置いてあること、つまり`eml_enter`の中で呼ぶことを要する (「`eml_fatal`」)。テストは、自分の`Worker`を`ctx.runtime`の後ろに置いて、そうしたエントリを呼んでよい。呼び出しが致命的な誤りの道を通りえなければ直接呼び、通りうるなら`eml_enter`を通して呼ぶ。`runtime`にほかのものを置くテストは、これらのエントリに届いてはならない
+@@ -243,7 +245,7 @@ censusは、速いモードのrunの、参照の数の安全網である。検
+ ## 安全点
+ 
+ - workerのスタックは、`Options.stack`がほかの値を決めなければ`WORKER_STACK` (1 GiB) を予約する。ページはスタックが伸びるにつれて確定する
+-- runが始めたスレッドでは、スタックの最も低いアドレス`base`を、スレッドの始めのスタックポインタから予約の大きさを引いた値とし、`hard = base + STACK_HARD_MARGIN` (1 MiB) とする。合わせた席のworker 0は呼ぶスレッドで動き、`base`はrunの始めに`stack::caller`が測った値で、`hard = base + CALLER_HARD_MARGIN` (2 MiB) とする。どちらも`real = hard + LIMIT_HEADROOM_BYTES` (2 MiB。VMの余白の2^18語をバイトにしたもの) である。分かれた席のメインのworkerも呼ぶスレッドで動くが、その`stack_limit`は測らずに`usize::MAX`とする。どのスタックポインタもそれより下にあるので、どの安全点も冷たいコードへ分岐し、深さの上限の誤りでrunを止める。4つの定数は`crates/eml_nrt/src/run.rs`で1回だけ定める。始めたスレッドのスタックポインタはスタックの最も高い所より少し下にあるので、求めた`base`は本当の値より、その上にあるフレームの分だけ低いことがある。その差は余白に収まる。局所変数のアドレスでなくスタックポインタを読むのは、アドレスを外に出す局所変数がAddressSanitizerの偽のスタックに移りうるためで、安全点が比べるのも同じスタックポインタである
++- runが始めたスレッドでは、スタックの最も低いアドレス`base`を、スレッドの始めのスタックポインタから予約の大きさを引いた値とし、`hard = base + STACK_HARD_MARGIN` (1 MiB) とする。合わせた席のworker 0は呼ぶスレッドで動き、`base`はrunの始めに`stack::caller`が測った値で、`hard = base + CALLER_HARD_MARGIN` (2 MiB) とする。どちらも`real = hard + LIMIT_HEADROOM_BYTES` (2 MiB。VMの余白の2^18語をバイトにしたもの) である。分かれた席のメインのworkerも呼ぶスレッドで動くが、その`stack_limit`は測らずに`usize::MAX`とする。どのスタックポインタもそれより下にあるので、どの安全点も冷たいコードへ分岐し、runを止める。サービスは先に止める語を見るので、待っている止まりがあればその止まりを報告し、なければ深さの上限の誤りになる。4つの定数は`crates/eml_nrt/src/run.rs`で1回だけ定める。始めたスレッドのスタックポインタはスタックの最も高い所より少し下にあるので、求めた`base`は本当の値より、その上にあるフレームの分だけ低いことがある。その差は余白に収まる。局所変数のアドレスでなくスタックポインタを読むのは、アドレスを外に出す局所変数がAddressSanitizerの偽のスタックに移りうるためで、安全点が比べるのも同じスタックポインタである
+ - `stack::caller`は、スタックポインタを`top`とし、`base`をOSに尋ねる。Linuxでは`pthread_getattr_np`、macOSでは`pthread_get_stackaddr_np`と`pthread_get_stacksize_np`、Windowsでは`GetCurrentThreadStackLimits`である。報告された`base`が低すぎると、溢れは深さの誤りにならずにガードページでの中止になり、高すぎると、偽の深さの誤りになる。呼ぶスレッドの`hard`の余白が広いのはこのためである。glibcはプロセスの最初のスレッドの`base`をrlimitから求めるので、それはカーネルのガードの隙間の中にありうる。`ulimit -s unlimited`ではずっと下になるので、最初のスレッドでは`base = max(報告, top - 8 MiB)`とする。だからLinuxでは、limitによらず、最初のスレッドの範囲はrunの始めのスタックポインタから下へ多くても8 MiBである。Windowsが報告する低い端は、ガードページを含む予約の底である。macOSの最初のスレッドの大きさは、リンクのフラグが決める
+ - factoryはworkerのスレッドの始めに`stack_limit`を1回だけ置き、その後`eml_nrt`のどこもこれを書かない。置く値は、分かれた席のメインのworkerでは上の`usize::MAX`で、ほかのworkerでは`real`である。`real`より下には少なくとも3 MiBがあり、emlのフレーム1つと、実行系のどのエントリもそこに収まる。`apply`の補助の関数は自分のフレームを作ってから上限を確かめる (`n < m`の腕) か、確かめない (ほかの腕) ので、`real`より下には`eml$apply$m`のフレーム1つ (およそ`24·m`バイトで、`m`が65535でも1.5 MBほど) も来うるが、それも同じ3 MiBに収まる。`eml$apply$m`の`n < m`の腕は、入れ子にする前に、入口の安全点と同じくスタックポインタを`stack_limit`と比べ、下なら自分のコードのアドレスで`eml_nrt_safepoint`を呼ぶ。結果が`ACTION_CONTINUE`でなければtrapする。そこで補助の関数は`callee`と引数を所有し、後始末の道を持たないためである。サービスはほかの行動を返さないので、これは起こらない。入れ子の補助の関数のフレームは`m`の2乗で増え (`eml$apply$k`のフレームはおよそ`24·k`バイト)、いちばん内側に入るまでどのemlの関数もスタックを確かめないので、この確かめがなければ、上限の近くのとても幅の広い引数が余る適用は`base`を越えうる (測ると、引数がおよそ510の適用が`base`を越えてプロセスを止めた)。確かめるので、そういう適用は深さの上限の誤りでrunを終える。補助の関数は`Image.functions`に行を持たないので、誤りは`<native code>`を名指す。サービスは止める語も読むので、待っている割り込みや止める要求も、ここで`<native code>`の誤りになりうる。`hard`より下にはいつも1 MiBがある
+ - ネイティブのコードは`Limits.max_depth`を読まない。深さの上限はworkerのスタックである (「VMとの違い」の1)

@@ -1,0 +1,98 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+warning: unreachable expression
+   --> crates/eml_rows/src/rows.rs:163:9
+    |
+142 | / macro_rules! value_of {
+143 | |     (obj, $v:ident) => {
+144 | |         Ok(Value::Word($v))
+145 | |     };
+...   |
+163 | |         match $v {}
+    | |         ^^^^^^^^^^^ unreachable expression
+164 | |     };
+165 | | }
+    | |_- this warning originates in the macro `value_of` which comes from the expansion of the macro `extern_rows`
+...
+775 |                           let value = unsafe { $first::<M>(ctx $(, $arg)*) }?;
+    |                                                                             - any code following this expression is unreachable
+...
+787 |   extern_rows!(defs);
+    |   ------------------ in this macro invocation
+    |
+    = note: `#[warn(unreachable_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `eml_rows` (lib) generated 1 warning
+    Finished `test` profile [optimized + debuginfo] target(s) in 0.02s
+     Running unittests src/lib.rs (target/miri/x86_64-unknown-linux-gnu/debug/build/eml_nrt/664ff778a3ca41ee/out/eml_nrt-664ff778a3ca41ee)
+warning: Miri does not support optimizations: the opt-level is ignored. The only effect of selecting a Cargo profile that enables optimizations (such as --release) is to apply its remaining settings, such as whether debug assertions and overflow checks are enabled.
+
+
+running 63 tests
+test census::tests::a_fresh_context_has_nothing_to_report ... ok
+test census::tests::counted_objects_are_reported_by_kind ... ok
+test census::tests::immortal_objects_are_not_counted ... ok
+test constants::tests::an_empty_mut_array_datum_is_immortal ... ok
+test constants::tests::each_datum_becomes_its_object ... ok
+test constants::tests::no_data_builds_no_region ... ok
+test constants::tests::raw_rows_are_written_in_place ... ok
+test entries::tests::a_static_closure_is_immortal_with_its_arity_tag ... ok
+test entries::tests::entries_run_and_describe_themselves ... ok
+test entries::tests::entries_take_a_dtor_kind ... ok
+test entries::tests::every_entry_has_its_class ... ok
+test entries::tests::every_row_entry_is_named_after_its_variant ... ok
+test entries::tests::heap_a_token_goes_through_into_token_and_reuse_in_place ... ok
+test entries::tests::heap_alloc_data_gives_a_data_object ... ok
+test entries::tests::heap_alloc_float_boxes_the_bits ... ok
+test entries::tests::heap_alloc_int_boxes_a_value_that_does_not_fit ... ok
+test entries::tests::heap_audit_code_passes_an_entry_of_the_image_with_its_signature ... ok
+test entries::tests::heap_audit_decref_and_decref_slow_free_the_last_reference ... ok
+test entries::tests::heap_audit_dup_and_dup_slow_count_once ... ok
+test entries::tests::heap_con_at_allocates_for_an_empty_token ... ok
+test entries::tests::heap_con_at_rewrites_the_header ... ok
+test entries::tests::heap_decref_frees_the_last_reference_and_its_children ... ok
+test entries::tests::heap_drop_token_frees_an_unused_block ... ok
+test entries::tests::heap_dup_slow_adds_a_reference ... ok
+test entries::tests::heap_fault_arith_parks ... ok
+test entries::tests::heap_free_block_frees_a_block_whose_children_are_done ... ok
+test entries::tests::heap_is_last_tells_a_unique_reference ... ok
+test entries::tests::pap_holds_the_callee_and_arguments ... ok
+test entries::tests::release::a_box_without_scanned_words_reads_no_keep_byte ... ok
+test entries::tests::release::a_local_count_of_two_dups_the_kept_child ... ok
+test entries::tests::release::a_shared_box_that_is_not_the_last_dups_the_kept_child ... ok
+test entries::tests::release::a_stuck_count_stays_and_dups_the_kept_child ... ok
+test entries::tests::release::an_immortal_box_in_an_attached_region_is_left_alone ... ok
+test entries::tests::release::immediate_children_are_neither_counted_nor_followed ... ok
+test entries::tests::release::past_the_count_word_a_shared_box_dups_scanned_words ... ok
+test entries::tests::release::past_the_count_word_the_last_reference_reads_scanned_words ... ok
+test entries::tests::release::the_last_reference_to_a_shared_box_does_not_dup_a_kept_lin_child ... ok
+test entries::tests::release::the_last_reference_to_a_shared_box_drops_children_in_order ... ok
+test entries::tests::release::the_last_reference_to_a_shared_box_frees_it ... ok
+test entries::tests::rt_text_payload_points_at_the_bytes ... ok
+test entries::tests::rt_unboxed_ptr_mut_points_at_the_elements ... ok
+test entries::tests::rt_unboxed_ptr_points_at_the_elements ... ok
+test entries::tests::the_classes_have_fixed_numbers_and_names ... ok
+test entries::tests::the_effect_entries_install_and_find_a_handler ... ok
+test entries::tests::the_table_has_only_named_prefixes ... ok
+test entries::tests::the_two_tables_describe_the_same_entries ... ok
+test entries::tests::x_c_handle_new_of_null_parks_the_null_handle_panic ... ok
+test entries::tests::x_c_handle_new_runs_the_dtor_once ... ok
+test entries::tests::x_c_handle_ptr_reads_the_pointer ... ok
+test entries::tests::x_c_narrow_parks_the_narrowing_panic ... ok
+test entries::tests::x_exit_starts_the_abort_and_returns ... ok
+test entries::tests::x_fail_io_parks_the_raised_failure ... ok
+test entries::tests::x_float_infinity_takes_unit ... ok
+test entries::tests::x_float_mod ... ok
+test entries::tests::x_int_add_parks_an_overflow ... ok
+test entries::tests::x_panic_parks_the_message_and_returns ... ok
+test entries::tests::x_println_parks_a_write_failure ... ok
+test entries::tests::x_str_concat_returns ... ok
+test entries::tests::x_str_eq_returns_an_enum ... ok
+test exec::tests::an_entry_is_opened_and_finished_through_cells ... ok
+test exec::tests::with_then_an_entry_then_with ... ok
+test stack::tests::a_small_calling_thread_refuses_a_merged_run ... ignored, Miri does not run inline assembly
+test stack::tests::the_caller_pair_brackets_the_stack_pointer ... ignored, Miri does not run inline assembly
+
+test result: ok. 61 passed; 0 failed; 2 ignored; 0 measured; 18 filtered out; finished in 19.97s
+
+warning: 1 warning emitted
+

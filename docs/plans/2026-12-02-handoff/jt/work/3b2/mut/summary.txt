@@ -1,0 +1,78 @@
+e1-settle-drops-panicked exit=100
+  PASS [   0.003s] (1/5) eml_nrt::integration end::a_stop_of_the_scheduler_names_native_code
+  PASS [   0.003s] (2/5) eml_nrt::integration end::an_exit_ends_the_run_without_a_check
+  PASS [   0.003s] (3/5) eml_nrt::integration end::fatal::the_halting_workers_error_is_the_runs
+  FAIL [   0.003s] (4/5) eml_nrt::integration end::fatal::an_entry_panic_reads_nothing
+  PASS [   0.003s] (5/5) eml_nrt::integration end::a_run_without_a_stop_checks_its_heaps
+  Summary [   0.004s] 5 tests run: 4 passed, 1 failed, 30 skipped
+  FAIL [   0.003s] (4/5) eml_nrt::integration end::fatal::an_entry_panic_reads_nothing
+e2-panic-flushes exit=100
+  PASS [   0.003s] (1/5) eml_nrt::integration end::fatal::the_halting_workers_error_is_the_runs
+  PASS [   0.003s] (2/5) eml_nrt::integration end::a_stop_of_the_scheduler_names_native_code
+  PASS [   0.003s] (3/5) eml_nrt::integration end::an_exit_ends_the_run_without_a_check
+  PASS [   0.003s] (4/5) eml_nrt::integration end::a_run_without_a_stop_checks_its_heaps
+  FAIL [   0.003s] (5/5) eml_nrt::integration end::fatal::an_entry_panic_reads_nothing
+  Summary [   0.004s] 5 tests run: 4 passed, 1 failed, 30 skipped
+  FAIL [   0.003s] (5/5) eml_nrt::integration end::fatal::an_entry_panic_reads_nothing
+e3-end-sees-first-heap exit=100
+  PASS [   0.003s] (1/3) eml_nrt run::end::fatal::a_kept_driver_leaks_every_heap
+  FAIL [   0.003s] (2/3) eml_nrt run::end::a_leak_in_a_peers_heap_is_reported
+  PASS [   0.003s] (3/3) eml_nrt run::end::a_halt_without_an_error_is_internal
+  Summary [   0.003s] 3 tests run: 2 passed, 1 failed, 80 skipped
+  FAIL [   0.003s] (2/3) eml_nrt run::end::a_leak_in_a_peers_heap_is_reported
+e9-end-sees-calling-heap exit=100
+  PASS [   0.003s] (1/5) eml_nrt::integration end::an_exit_ends_the_run_without_a_check
+  PASS [   0.003s] (2/5) eml_nrt::integration end::a_stop_of_the_scheduler_names_native_code
+  PASS [   0.003s] (3/5) eml_nrt::integration end::fatal::the_halting_workers_error_is_the_runs
+  PASS [   0.003s] (4/5) eml_nrt::integration end::fatal::an_entry_panic_reads_nothing
+  FAIL [   0.003s] (5/5) eml_nrt::integration end::a_run_without_a_stop_checks_its_heaps
+  Summary [   0.004s] 5 tests run: 4 passed, 1 failed, 30 skipped
+  FAIL [   0.003s] (5/5) eml_nrt::integration end::a_run_without_a_stop_checks_its_heaps
+e4-exit-checks exit=100
+  PASS [   0.003s] (1/5) eml_nrt::integration end::a_stop_of_the_scheduler_names_native_code
+  PASS [   0.003s] (2/5) eml_nrt::integration end::fatal::the_halting_workers_error_is_the_runs
+  PASS [   0.003s] (3/5) eml_nrt::integration end::fatal::an_entry_panic_reads_nothing
+  FAIL [   0.003s] (4/5) eml_nrt::integration end::an_exit_ends_the_run_without_a_check
+  PASS [   0.003s] (5/5) eml_nrt::integration end::a_run_without_a_stop_checks_its_heaps
+  Summary [   0.003s] 5 tests run: 4 passed, 1 failed, 30 skipped
+  FAIL [   0.003s] (4/5) eml_nrt::integration end::an_exit_ends_the_run_without_a_check
+e5-error-checks-first exit=100
+  PASS [   0.003s] (1/5) eml_nrt::integration end::an_exit_ends_the_run_without_a_check
+  PASS [   0.003s] (2/5) eml_nrt::integration end::a_stop_of_the_scheduler_names_native_code
+  FAIL [   0.003s] (3/5) eml_nrt::integration end::fatal::the_halting_workers_error_is_the_runs
+  FAIL [   0.003s] (4/5) eml_nrt::integration end::fatal::an_entry_panic_reads_nothing
+  PASS [   0.003s] (5/5) eml_nrt::integration end::a_run_without_a_stop_checks_its_heaps
+  Summary [   0.004s] 5 tests run: 3 passed, 2 failed, 30 skipped
+  FAIL [   0.003s] (3/5) eml_nrt::integration end::fatal::the_halting_workers_error_is_the_runs
+  FAIL [   0.003s] (4/5) eml_nrt::integration end::fatal::an_entry_panic_reads_nothing
+e6-halt-without-error-ok exit=100
+  PASS [   0.003s] (1/3) eml_nrt run::end::fatal::a_kept_driver_leaks_every_heap
+  PASS [   0.003s] (2/3) eml_nrt run::end::a_leak_in_a_peers_heap_is_reported
+  FAIL [   0.003s] (3/3) eml_nrt run::end::a_halt_without_an_error_is_internal
+  Summary [   0.003s] 3 tests run: 2 passed, 1 failed, 80 skipped
+  FAIL [   0.003s] (3/3) eml_nrt run::end::a_halt_without_an_error_is_internal
+e7-fault-as-success exit=100
+  PASS [   0.003s] (1/5) eml_nrt::integration end::fatal::the_halting_workers_error_is_the_runs
+  PASS [   0.003s] (2/5) eml_nrt::integration end::fatal::an_entry_panic_reads_nothing
+  PASS [   0.003s] (3/5) eml_nrt::integration end::an_exit_ends_the_run_without_a_check
+  FAIL [   0.003s] (4/5) eml_nrt::integration end::a_stop_of_the_scheduler_names_native_code
+  PASS [   0.003s] (5/5) eml_nrt::integration end::a_run_without_a_stop_checks_its_heaps
+  Summary [   0.003s] 5 tests run: 4 passed, 1 failed, 30 skipped
+  FAIL [   0.003s] (4/5) eml_nrt::integration end::a_stop_of_the_scheduler_names_native_code
+e8-kept-ignored exit=100
+  PASS [   0.002s] (1/3) eml_nrt run::end::a_leak_in_a_peers_heap_is_reported
+  PASS [   0.003s] (2/3) eml_nrt run::end::a_halt_without_an_error_is_internal
+  FAIL [   0.003s] (3/3) eml_nrt run::end::fatal::a_kept_driver_leaks_every_heap
+  Summary [   0.003s] 3 tests run: 2 passed, 1 failed, 80 skipped
+  FAIL [   0.003s] (3/3) eml_nrt run::end::fatal::a_kept_driver_leaks_every_heap
+d1-always-separate exit=100
+  PASS [   0.004s] (1/2) eml_native::integration run::an_injected_driver_at_two_workers_is_refused
+  FAIL [   0.004s] (2/2) eml_native::integration run::an_injected_driver_runs_one_merged_worker
+  Summary [   0.005s] 2 tests run: 1 passed, 1 failed, 251 skipped
+  FAIL [   0.004s] (2/2) eml_native::integration run::an_injected_driver_runs_one_merged_worker
+d2-driver-dropped exit=100
+  FAIL [   0.005s] (1/2) eml_native::integration run::an_injected_driver_at_two_workers_is_refused
+  PASS [   0.007s] (2/2) eml_native::integration run::an_injected_driver_runs_one_merged_worker
+  Summary [   0.007s] 2 tests run: 1 passed, 1 failed, 251 skipped
+  FAIL [   0.005s] (1/2) eml_native::integration run::an_injected_driver_at_two_workers_is_refused
+done

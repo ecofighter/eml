@@ -1,0 +1,1719 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+   Compiling eml_io v0.1.0 (/home/arakaki/Projects/eml/crates/eml_io)
+   Compiling eml_sched v0.1.0 (/home/arakaki/Projects/eml/crates/eml_sched)
+   Compiling eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+   Compiling eml_test_support v0.1.0 (/home/arakaki/Projects/eml/crates/eml_test_support)
+    Finished `test` profile [optimized + debuginfo] target(s) in 19.01s
+────────────
+ Nextest run ID 4285d4bb-8c52-4c4f-917b-3d4286e5cf5b with nextest profile: timing
+    Starting 1704 tests across 8 binaries (2 tests skipped)
+        PASS [   0.002s] (   1/1704) eml_native abi::tests::a_wide_signature_gets_an_image_local_word
+        PASS [   0.002s] (   2/1704) eml_native mem::tests::the_words_are_the_runtime_words
+        PASS [   0.002s] (   3/1704) eml_native trust::every_source_file_is_listed
+        PASS [   0.002s] (   4/1704) eml_native trust::the_scanner_skips_comments_and_strings
+        PASS [   0.005s] (   5/1704) eml_native trust::unsafe_stays_in_the_listed_files
+        PASS [   0.003s] (   6/1704) eml_native::integration abi::a_full_region_is_an_error
+        PASS [   0.003s] (   7/1704) eml_native::integration abi::a_second_round_reaches_the_first
+        PASS [   0.003s] (   8/1704) eml_native::integration abi::an_import_gives_its_address
+        PASS [   0.003s] (   9/1704) eml_native::integration abi::fatal::a_fatal_cuts_through_tail_frames
+        PASS [   0.005s] (  10/1704) eml_native::integration abi::mixed_int_and_float_arguments_reach_an_entry
+        PASS [   0.013s] (  11/1704) eml_native::integration abi::tail_calls_and_multiple_results_run
+        PASS [   0.004s] (  12/1704) eml_native::integration abi::the_code_generator_features_run
+        PASS [   0.003s] (  13/1704) eml_native::integration abi::the_verifier_runs_only_with_debug_assertions
+        PASS [   0.005s] (  14/1704) eml_native::integration abort::exit_drops_what_the_frame_owns
+        PASS [   0.005s] (  15/1704) eml_native::integration abort::exit_in_the_entry_gives_its_code
+        PASS [   0.006s] (  16/1704) eml_native::integration abort::exit_inside_an_over_application_releases_the_last_argument
+        PASS [   0.007s] (  17/1704) eml_native::integration abort::exit_unwinds_two_frames_holding_owned_values_and_a_token
+        PASS [   0.015s] (  18/1704) eml_native::integration abort::fatal::an_uncaught_panic_reports_the_message
+        PASS [   0.018s] (  19/1704) eml_native::integration apply::a_closure_is_freed_on_its_last_use
+        PASS [   0.154s] (  20/1704) eml_native::integration apply::a_closure_with_255_captures
+        PASS [   0.031s] (  21/1704) eml_native::integration apply::a_function_value_waits_for_at_most_65535_arguments
+        PASS [   0.021s] (  22/1704) eml_native::integration apply::a_lin_closure_stays_lin_through_a_partial_application
+        PASS [   0.015s] (  23/1704) eml_native::integration apply::a_partial_application_of_a_partial_application
+        PASS [   0.028s] (  24/1704) eml_native::integration apply::a_partial_application_waits_for_the_rest
+        PASS [   0.008s] (  25/1704) eml_native::integration apply::a_shared_closure_dups_its_captures
+        PASS [   0.009s] (  26/1704) eml_native::integration apply::a_static_function_value_takes_no_rc
+        PASS [   0.039s] (  27/1704) eml_native::integration apply::a_tail_apply_runs_in_constant_stack
+        PASS [   0.271s] (  28/1704) eml_native::integration apply::a_wide_over_application_checks_the_stack
+        PASS [   0.015s] (  29/1704) eml_native::integration apply::an_abort_inside_an_excess_application_drops_the_rest
+        PASS [   0.007s] (  30/1704) eml_native::integration apply::an_apply_result_is_checked_for_an_abort
+        PASS [   0.014s] (  31/1704) eml_native::integration apply::an_excess_application_applies_the_result
+        PASS [   0.010s] (  32/1704) eml_native::integration apply::raw_captures_keep_their_bits
+        PASS [   0.008s] (  33/1704) eml_native::integration c::a_handle_round_trip_runs_the_dtor_once
+        PASS [   0.009s] (  34/1704) eml_native::integration c::a_linked_of_another_program_is_refused
+        PASS [   0.008s] (  35/1704) eml_native::integration c::a_negative_size_t_panics
+        PASS [   0.008s] (  36/1704) eml_native::integration c::a_null_handle_panics
+        PASS [   0.008s] (  37/1704) eml_native::integration c::a_pure_row_that_does_not_fit_panics
+        PASS [   0.009s] (  38/1704) eml_native::integration c::a_text_argument
+        PASS [   0.012s] (  39/1704) eml_native::integration c::a_void_function_writes_through_a_lent_array
+        PASS [   0.008s] (  40/1704) eml_native::integration c::an_int32_argument_that_does_not_fit_panics
+        PASS [   0.008s] (  41/1704) eml_native::integration c::an_int32_argument_that_fits
+        PASS [   0.008s] (  42/1704) eml_native::integration c::an_int32_result_is_sign_extended
+        PASS [   0.012s] (  43/1704) eml_native::integration c::an_unboxed_array_argument
+        PASS [   0.055s] (  44/1704) eml_native::integration c::the_lending_window_holds_only_lending_entries
+        PASS [   0.009s] (  45/1704) eml_native::integration c::twelve_mixed_arguments
+        PASS [   0.010s] (  46/1704) eml_native::integration calls::a_direct_call_returns_its_result
+        PASS [   0.006s] (  47/1704) eml_native::integration calls::a_function_with_calls_has_the_same_code_in_two_programs
+        PASS [   0.006s] (  48/1704) eml_native::integration calls::a_self_tail_call_runs_in_constant_stack
+        PASS [   0.004s] (  49/1704) eml_native::integration calls::a_tail_call_to_a_callee_with_more_stack_arguments
+        PASS [   0.006s] (  50/1704) eml_native::integration calls::an_exit_below_a_tail_call
+        PASS [   0.006s] (  51/1704) eml_native::integration calls::an_exit_in_a_callee_releases_a_value_held_twice
+        PASS [   0.006s] (  52/1704) eml_native::integration calls::an_exit_in_a_callee_that_borrows_an_argument
+        PASS [   0.006s] (  53/1704) eml_native::integration calls::an_exit_in_a_callee_unwinds_the_caller
+        PASS [   0.006s] (  54/1704) eml_native::integration calls::an_exit_two_frames_down
+        PASS [   0.005s] (  55/1704) eml_native::integration calls::float_parameters_and_results
+        PASS [   0.007s] (  56/1704) eml_native::integration calls::many_values_come_back
+        PASS [   0.005s] (  57/1704) eml_native::integration checked::a_clause_call_passes_its_audit
+        PASS [   0.004s] (  58/1704) eml_native::integration checked::a_leak
+        PASS [   0.006s] (  59/1704) eml_native::integration checked::a_run_after_a_leak_reports_its_own_leak
+        PASS [   0.008s] (  60/1704) eml_native::integration checked::a_wide_clause_call_passes_its_audit
+        PASS [   0.009s] (  61/1704) eml_native::integration checked::an_abort_through_a_marked_apply_of_a_refused_frame_releases_nothing
+        PASS [   0.008s] (  62/1704) eml_native::integration checked::an_abort_through_a_refused_frame_releases_nothing
+        PASS [   0.004s] (  63/1704) eml_native::integration checked::fatal::a_dup_of_a_lin_object
+        PASS [   0.004s] (  64/1704) eml_native::integration checked::fatal::a_float_unbox_of_an_int_box
+        PASS [   0.004s] (  65/1704) eml_native::integration checked::fatal::a_release_that_names_another_constructor
+        PASS [   0.006s] (  66/1704) eml_native::integration checked::fatal::a_run_after_a_fatal_error_counts_from_zero
+        PASS [   0.004s] (  67/1704) eml_native::integration checked::fatal::a_second_decref
+        PASS [   0.004s] (  68/1704) eml_native::integration checked::fatal::a_switch_on_a_freed_box
+        PASS [   0.006s] (  69/1704) eml_native::integration checked::fatal::a_wide_clause_call_to_another_wide_signature
+        PASS [   0.005s] (  70/1704) eml_native::integration checked::fatal::an_apply_of_a_box_whose_first_field_is_a_box
+        PASS [   0.005s] (  71/1704) eml_native::integration checked::fatal::an_apply_of_a_box_whose_first_field_is_an_integer
+        PASS [   0.005s] (  72/1704) eml_native::integration checked::fatal::an_apply_of_a_clause_closure
+        PASS [   0.004s] (  73/1704) eml_native::integration checked::fatal::an_unpack_of_a_freed_box
+        PASS [   0.006s] (  74/1704) eml_native::integration checked::the_counters_follow_the_statements
+        PASS [   0.016s] (  75/1704) eml_native::integration clif::a_box_and_an_unbox
+        PASS [   0.014s] (  76/1704) eml_native::integration clif::a_c_row
+        PASS [   0.014s] (  77/1704) eml_native::integration clif::a_call_and_its_unwind_check
+        PASS [   0.022s] (  78/1704) eml_native::integration clif::a_closure_entry_and_a_pap_adapter
+        PASS [   0.015s] (  79/1704) eml_native::integration clif::a_con
+        PASS [   0.013s] (  80/1704) eml_native::integration clif::a_faulting_row
+        PASS [   0.014s] (  81/1704) eml_native::integration clif::a_landing_point
+        PASS [   0.013s] (  82/1704) eml_native::integration clif::a_never_row
+        PASS [   0.015s] (  83/1704) eml_native::integration clif::a_release
+        PASS [   0.023s] (  84/1704) eml_native::integration clif::a_reused_con
+        PASS [   0.014s] (  85/1704) eml_native::integration clif::a_row_that_does_not_fault
+        PASS [   0.016s] (  86/1704) eml_native::integration clif::a_struct_unbox
+        PASS [   0.013s] (  87/1704) eml_native::integration clif::a_tag_switch
+        PASS [   0.014s] (  88/1704) eml_native::integration clif::a_yield_point_call
+        PASS [   0.014s] (  89/1704) eml_native::integration clif::an_apply_site
+        PASS [   0.014s] (  90/1704) eml_native::integration clif::an_arith_row
+        PASS [   0.014s] (  91/1704) eml_native::integration clif::an_effect_lookup
+        PASS [   0.014s] (  92/1704) eml_native::integration clif::an_over_application
+        PASS [   0.015s] (  93/1704) eml_native::integration clif::an_unpack
+        PASS [   0.016s] (  94/1704) eml_native::integration clif::checked::a_landing_point
+        PASS [   0.018s] (  95/1704) eml_native::integration clif::checked::a_release
+        PASS [   0.014s] (  96/1704) eml_native::integration clif::checked::a_tag_switch
+        PASS [   0.015s] (  97/1704) eml_native::integration clif::checked::a_wide_clause_call
+        PASS [   0.015s] (  98/1704) eml_native::integration clif::checked::a_yield_point_call
+        PASS [   0.015s] (  99/1704) eml_native::integration clif::checked::an_apply_site
+        PASS [   0.015s] ( 100/1704) eml_native::integration clif::checked::an_effect_lookup
+        PASS [   0.015s] ( 101/1704) eml_native::integration clif::checked::an_over_application
+        PASS [   0.015s] ( 102/1704) eml_native::integration clif::checked::inline_dup_and_decref
+        PASS [   0.014s] ( 103/1704) eml_native::integration clif::checked::the_raise_helper
+        PASS [   0.013s] ( 104/1704) eml_native::integration clif::inline_dup_and_decref
+        PASS [   0.005s] ( 105/1704) eml_native::integration clif::keep_bytes_are_read_only_and_not_loaded
+        PASS [   0.014s] ( 106/1704) eml_native::integration clif::the_entry_safepoint
+        PASS [   0.014s] ( 107/1704) eml_native::integration clif::the_raise_helper
+        PASS [   0.006s] ( 108/1704) eml_native::integration data::a_big_int_constant_and_a_float_box_constant
+        PASS [   0.006s] ( 109/1704) eml_native::integration data::a_constructor_carries_the_mark_of_its_variable
+        PASS [   0.008s] ( 110/1704) eml_native::integration data::a_constructor_with_255_scanned_fields
+        PASS [   0.008s] ( 111/1704) eml_native::integration data::a_function_with_constants_has_the_same_code_in_two_programs
+        PASS [   0.009s] ( 112/1704) eml_native::integration data::a_string_switch_compares_in_order
+        PASS [   0.008s] ( 113/1704) eml_native::integration data::an_empty_mut_array_is_one_immortal_datum
+        PASS [   0.011s] ( 114/1704) eml_native::integration data::box_and_unbox_int_float_enum
+        PASS [   0.004s] ( 115/1704) eml_native::integration data::boxing_an_int_agrees_with_the_heap
+        PASS [   0.010s] ( 116/1704) eml_native::integration data::con_and_unpack_round_trip_every_field_kind
+        PASS [   0.011s] ( 117/1704) eml_native::integration data::equal_constants_share_a_symbol
+        PASS [   0.125s] ( 118/1704) eml_native::integration data::keep_patterns_up_to_64_fields_agree_with_the_vm
+        PASS [   0.018s] ( 119/1704) eml_native::integration data::switch_on_enum_obj_and_tobj
+        PASS [   0.025s] ( 120/1704) eml_native::integration data::the_yielding_struct_program_releases_the_dummy
+        PASS [   0.010s] ( 121/1704) eml_native::integration effects::a_clause_finds_its_evidence
+        PASS [   0.006s] ( 122/1704) eml_native::integration effects::a_clause_with_a_float_operand
+        PASS [   0.006s] ( 123/1704) eml_native::integration effects::a_handler_is_installed_and_found
+        PASS [   0.016s] ( 124/1704) eml_native::integration effects::a_handler_leaves_no_object_behind
+        PASS [   0.005s] ( 125/1704) eml_native::integration effects::a_mask_datum_holds_its_items_in_lir_order
+        PASS [   0.010s] ( 126/1704) eml_native::integration effects::a_mask_skips_the_named_evidence
+        PASS [   0.022s] ( 127/1704) eml_native::integration effects::a_masked_perform_skips_the_inner_handler
+        PASS [   0.020s] ( 128/1704) eml_native::integration effects::a_multi_shot_continuation
+        PASS [   0.008s] ( 129/1704) eml_native::integration effects::a_never_clause_bound_to_a_float
+        PASS [   0.019s] ( 130/1704) eml_native::integration effects::a_resumable_yield_passes_three_frames
+        PASS [   0.006s] ( 131/1704) eml_native::integration effects::a_static_clause_closure_has_tag_0
+        PASS [   0.006s] ( 132/1704) eml_native::integration effects::a_tail_clause_call
+        PASS [   0.007s] ( 133/1704) eml_native::integration effects::a_tail_never_clause_in_a_float_function
+        PASS [   0.007s] ( 134/1704) eml_native::integration effects::a_tail_never_clause_in_a_function_returning_two_leaves
+        PASS [   0.016s] ( 135/1704) eml_native::integration effects::an_abort_lands_and_the_clause_returns
+        PASS [   0.009s] ( 136/1704) eml_native::integration effects::an_abort_through_a_handler_frame_releases_its_state
+        PASS [   0.015s] ( 137/1704) eml_native::integration effects::an_abort_through_a_never_clause_entry_across_a_never_clause_call
+        PASS [   0.015s] ( 138/1704) eml_native::integration effects::an_abort_unwinds_three_frames_and_lands
+        PASS [   0.006s] ( 139/1704) eml_native::integration effects::an_in_place_clause_returns_its_value
+        PASS [   0.006s] ( 140/1704) eml_native::integration effects::an_under_clause_runs_with_its_handlers_evv
+        PASS [   0.015s] ( 141/1704) eml_native::integration effects::effect_numbers_come_from_the_machine_table
+        PASS [   0.003s] ( 142/1704) eml_native::integration effects::every_prim_entry_is_named_after_its_prim
+        PASS [   0.006s] ( 143/1704) eml_native::integration effects::root_get_of_an_empty_root_ends_with_the_vm_error
+        PASS [   0.005s] ( 144/1704) eml_native::integration effects::root_set_of_a_set_root_ends_with_the_vm_error
+        PASS [   0.004s] ( 145/1704) eml_native::integration effects::root_set_then_root_get_round_trips
+        PASS [   0.007s] ( 146/1704) eml_native::integration effects::yield_status_reads_as_the_runtime_does
+        PASS [   0.006s] ( 147/1704) eml_native::integration effects::yielding_is_one_while_a_yield_is_in_flight
+        PASS [   0.006s] ( 148/1704) eml_native::integration evidence::a_dummy_passes_through_box_unbox_dup_and_decref
+        PASS [   0.041s] ( 149/1704) eml_native::integration evidence::a_mask_skips_outer_handlers_only
+        PASS [   0.005s] ( 150/1704) eml_native::integration evidence::a_program_that_ends_during_a_yield_is_an_error
+        PASS [   0.005s] ( 151/1704) eml_native::integration evidence::a_program_that_ends_with_a_nonempty_evidence_list_is_an_error
+        PASS [   0.008s] ( 152/1704) eml_native::integration evidence::a_renewed_evidence_has_its_own_state_and_the_current_evv_outside
+        PASS [   0.011s] ( 153/1704) eml_native::integration evidence::a_yield_reaches_the_status_of_its_target
+        PASS [   0.023s] ( 154/1704) eml_native::integration evidence::an_inner_handle_returns_through_each_resumption_of_an_outer_multi_operation
+        PASS [   0.009s] ( 155/1704) eml_native::integration evidence::evv_mask_keeps_the_innermost_evidence_and_skips_the_next
+        PASS [   0.009s] ( 156/1704) eml_native::integration evidence::evv_mask_skips_the_innermost_evidence_of_an_effect
+        PASS [   0.004s] ( 157/1704) eml_native::integration evidence::fatal::a_lookup_without_evidence_is_an_error
+        PASS [   0.005s] ( 158/1704) eml_native::integration evidence::fatal::a_yield_does_not_start_during_another_yield
+        PASS [   0.008s] ( 159/1704) eml_native::integration evidence::retiring_a_shared_evidence_copies_it
+        PASS [   0.009s] ( 160/1704) eml_native::integration machine::a_function_returns_its_argument
+        PASS [   0.004s] ( 161/1704) eml_native::integration machine::a_function_without_calls_agrees_with_the_vm
+        PASS [   0.004s] ( 162/1704) eml_native::integration machine::a_jump_passes_block_arguments
+        PASS [   0.004s] ( 163/1704) eml_native::integration machine::a_loaded_of_another_machine_is_refused
+        PASS [   0.004s] ( 164/1704) eml_native::integration machine::a_lowered_function_without_calls_agrees_with_the_vm
+        PASS [   0.004s] ( 165/1704) eml_native::integration machine::a_second_load_is_refused
+        PASS [   0.003s] ( 166/1704) eml_native::integration machine::an_entry_with_two_results_is_refused
+        PASS [   0.014s] ( 167/1704) eml_native::integration machine::an_int_switch_takes_the_default
+        PASS [   0.004s] ( 168/1704) eml_native::integration machine::fatal::a_stop_bit_set_before_the_run_stops_it_before_any_code
+        PASS [   0.004s] ( 169/1704) eml_native::integration machine::fatal::an_interrupt_during_the_run_names_the_function_at_its_safepoint
+        PASS [   0.022s] ( 170/1704) eml_native::integration machine::fatal::deep_recursion_hits_the_stack_limit
+        PASS [   0.007s] ( 171/1704) eml_native::integration machine::many_values_return_in_order
+        PASS [   0.006s] ( 172/1704) eml_native::integration machine::symbols_cover_adapters_and_helpers
+        PASS [   0.006s] ( 173/1704) eml_native::integration machine::symbols_cover_every_function
+        PASS [   0.009s] ( 174/1704) eml_native::integration placement::checked_mode_is_named_only_where_the_mode_is_chosen
+        PASS [   0.006s] ( 175/1704) eml_native::integration placement::code_cites_only_spec_and_implementation
+        PASS [   0.009s] ( 176/1704) eml_native::integration placement::ctx_and_heap_are_not_named
+        PASS [   0.010s] ( 177/1704) eml_native::integration placement::ctx_offsets_are_defined_only_in_eml_rt
+        PASS [   0.007s] ( 178/1704) eml_native::integration placement::eml_enter_has_one_caller
+        PASS [   0.006s] ( 179/1704) eml_native::integration placement::eml_fatal_is_called_only_by_the_entry_macro_and_enter
+        PASS [   0.008s] ( 180/1704) eml_native::integration placement::eml_native_has_no_edge_to_the_shared_runtime
+        PASS [   0.006s] ( 181/1704) eml_native::integration placement::enter_holds_no_reference_across_eml_enter
+        PASS [   0.006s] ( 182/1704) eml_native::integration placement::entries_are_imported_only_in_abi
+        PASS [   0.006s] ( 183/1704) eml_native::integration placement::every_inline_access_has_its_audit
+        PASS [   0.006s] ( 184/1704) eml_native::integration placement::flags_are_built_only_in_abi
+        PASS [   0.006s] ( 185/1704) eml_native::integration placement::frame_pointers_are_set_only_in_abi
+        PASS [   0.006s] ( 186/1704) eml_native::integration placement::heap_stores_have_three_sites
+        PASS [   0.006s] ( 187/1704) eml_native::integration placement::indirect_calls_are_only_in_apply_and_thunk
+        PASS [   0.005s] ( 188/1704) eml_native::integration placement::jit_module_is_named_only_in_jit
+        PASS [   0.006s] ( 189/1704) eml_native::integration placement::memory_is_touched_only_in_mem_and_thunk
+        PASS [   0.009s] ( 190/1704) eml_native::integration placement::no_thread_locals
+        PASS [   0.005s] ( 191/1704) eml_native::integration placement::only_mem_names_eml_rt
+        PASS [   0.010s] ( 192/1704) eml_native::integration placement::set_runtime_has_one_setter_and_one_clearing_site
+        PASS [   0.007s] ( 193/1704) eml_native::integration placement::the_exec_file_takes_no_reference_to_the_owner
+        PASS [   0.007s] ( 194/1704) eml_native::integration placement::the_run_path_starts_no_thread
+        PASS [   0.003s] ( 195/1704) eml_native::integration placement::the_scanner_sees_only_code
+        PASS [   0.006s] ( 196/1704) eml_native::integration placement::the_slow_count_entries_are_named_only_by_step_slow
+        PASS [   0.006s] ( 197/1704) eml_native::integration placement::the_stack_limit_is_set_once
+        PASS [   0.005s] ( 198/1704) eml_native::integration placement::the_tail_convention_is_named_only_in_abi
+        PASS [   0.029s] ( 199/1704) eml_native::integration raise::a_stop_is_never_caught
+        PASS [   0.013s] ( 200/1704) eml_native::integration raise::an_effectful_rows_panic_fault_is_caught_by_try_panic
+        PASS [   0.004s] ( 201/1704) eml_native::integration raise::an_overflow_without_prelude_panic_ends_with_the_vm_text
+        PASS [   0.045s] ( 202/1704) eml_native::integration raise::cleanups_run_after_raise_returns
+        PASS [   0.024s] ( 203/1704) eml_native::integration raise::no_handler_gives_the_vm_text
+        PASS [   0.003s] ( 204/1704) eml_native::integration raise::prelude_whose_panicked_returns_a_value_is_refused
+        PASS [   0.003s] ( 205/1704) eml_native::integration raise::prelude_whose_panicked_takes_two_objects_is_refused
+        PASS [   0.003s] ( 206/1704) eml_native::integration raise::prelude_with_two_panic_operations_is_refused
+        PASS [   0.033s] ( 207/1704) eml_native::integration raise::try_io_catches_a_failing_open
+        PASS [   0.038s] ( 208/1704) eml_native::integration raise::try_io_sees_the_vm_kind_for_not_found_and_permission_denied
+        PASS [   0.025s] ( 209/1704) eml_native::integration raise::try_panic_catches_a_c_row_narrowing_panic
+        PASS [   0.032s] ( 210/1704) eml_native::integration raise::try_panic_catches_an_index_row
+        PASS [   0.022s] ( 211/1704) eml_native::integration raise::try_panic_catches_inline_overflow
+        PASS [   0.025s] ( 212/1704) eml_native::integration raise::try_panic_catches_the_panic_row
+        PASS [   0.006s] ( 213/1704) eml_native::integration rc::a_last_decref_frees
+        PASS [   0.005s] ( 214/1704) eml_native::integration rc::drop_releases_one_reference
+        PASS [   0.009s] ( 215/1704) eml_native::integration rc::inline_dup_and_decref_agree_with_the_heap
+        PASS [   0.015s] ( 216/1704) eml_native::integration rc::the_inline_store_is_dominated_by_the_local_range_compare
+        PASS [   0.006s] ( 217/1704) eml_native::integration reuse::a_big_int_box_counts_as_the_dummy
+        PASS [   0.006s] ( 218/1704) eml_native::integration reuse::a_live_token_is_dropped_on_exit
+        PASS [   0.010s] ( 219/1704) eml_native::integration reuse::a_shared_box_gives_an_empty_token
+        PASS [   0.010s] ( 220/1704) eml_native::integration reuse::a_skipped_field_is_written_when_the_token_is_empty
+        PASS [   0.009s] ( 221/1704) eml_native::integration reuse::a_skipped_field_keeps_its_value
+        PASS [   0.007s] ( 222/1704) eml_native::integration reuse::a_token_is_reused_in_place
+        PASS [   0.008s] ( 223/1704) eml_native::integration reuse::a_token_of_another_constructor_is_rewritten
+        PASS [   0.009s] ( 224/1704) eml_native::integration reuse::a_unique_box_is_reused
+        PASS [   0.007s] ( 225/1704) eml_native::integration reuse::an_empty_token_allocates
+        PASS [   0.004s] ( 226/1704) eml_native::integration reuse::an_in_place_reuse_calls_no_entry
+        PASS [   0.009s] ( 227/1704) eml_native::integration reuse::another_constructor_rewrites_the_header
+        PASS [   0.008s] ( 228/1704) eml_native::integration reuse::drop_token_frees_the_box
+        PASS [   0.005s] ( 229/1704) eml_native::integration reuse::inline_token_moves_agree_with_the_heap
+        PASS [   0.009s] ( 230/1704) eml_native::integration reuse::release_frees_a_last_reference_and_drops_children
+        PASS [   0.005s] ( 231/1704) eml_native::integration reuse::release_of_a_shared_or_stuck_value_gives_an_empty_token
+        PASS [   0.005s] ( 232/1704) eml_native::integration reuse::release_of_a_shared_value_dups_the_kept_fields
+        PASS [   0.007s] ( 233/1704) eml_native::integration reuse::release_unboxed_releases
+        PASS [   0.008s] ( 234/1704) eml_native::integration reuse::skipped_fields_keep_their_words
+        PASS [   0.015s] ( 235/1704) eml_native::integration reuse::std_list_map_reuses_its_cells
+        PASS [   0.039s] ( 236/1704) eml_native::integration reuse::the_unwinding_ui_tests_reuse_boxes
+        PASS [   0.007s] ( 237/1704) eml_native::integration reuse::unbox_struct_reads_leaves
+        PASS [   0.895s] ( 238/1704) eml_native::integration rows::every_inline_row_agrees_with_its_shared_function
+        PASS [   0.016s] ( 239/1704) eml_native::integration rows::fatal::a_fault_without_a_position_names_the_function
+        PASS [   0.014s] ( 240/1704) eml_native::integration rows::fatal::a_write_failure_is_fatal_with_its_text
+        PASS [   0.016s] ( 241/1704) eml_native::integration rows::fatal::an_overflow_drops_what_the_frame_owns
+        PASS [   0.015s] ( 242/1704) eml_native::integration rows::fatal::an_overflow_reports_its_position
+        PASS [   0.043s] ( 243/1704) eml_native::integration rows::fatal::every_failing_pair_gives_the_fault_text
+        PASS [   0.005s] ( 244/1704) eml_native::integration rows::float_show_and_float_mod
+        PASS [   0.004s] ( 245/1704) eml_native::integration rows::println_of_a_shown_int
+        PASS [   0.005s] ( 246/1704) eml_native::integration rows::string_rows_borrow_their_arguments
+        PASS [   0.003s] ( 247/1704) eml_native::integration rows::the_rows_are_partitioned
+        PASS [   0.007s] ( 248/1704) eml_native::integration rows::the_same_function_has_the_same_code_in_two_programs
+        PASS [   0.004s] ( 249/1704) eml_native::integration run::a_run_after_the_driver_is_spent_is_separate
+        PASS [   0.004s] ( 250/1704) eml_native::integration run::an_injected_driver_at_two_workers_is_refused
+        PASS [   0.006s] ( 251/1704) eml_native::integration run::an_injected_driver_runs_one_merged_worker
+        PASS [   0.012s] ( 252/1704) eml_native::integration unsupported::async_row_is_rejected
+        PASS [   0.011s] ( 253/1704) eml_native::integration unsupported::blocking_c_is_rejected
+        PASS [   0.003s] ( 254/1704) eml_native::integration unsupported::every_row_with_a_held_argument_is_rejected
+        PASS [   0.013s] ( 255/1704) eml_native::integration unsupported::forms_are_sorted_and_distinct
+        PASS [   0.007s] ( 256/1704) eml_native::integration unsupported::inline_and_called_rows_are_supported
+        PASS [   0.013s] ( 257/1704) eml_native::integration unsupported::par_is_rejected
+        PASS [   0.003s] ( 258/1704) eml_native::integration unsupported::the_first_function_and_row_are_reported
+        PASS [   0.003s] ( 259/1704) eml_native::integration unsupported::the_inline_table_is_the_vm_arithmetic_list_without_float_mod
+        PASS [   0.002s] ( 260/1704) eml_nrt census::tests::a_fresh_context_has_nothing_to_report
+        PASS [   0.002s] ( 261/1704) eml_nrt census::tests::counted_objects_are_reported_by_kind
+        PASS [   0.002s] ( 262/1704) eml_nrt census::tests::immortal_objects_are_not_counted
+        PASS [   0.002s] ( 263/1704) eml_nrt constants::tests::an_empty_mut_array_datum_is_immortal
+        PASS [   0.002s] ( 264/1704) eml_nrt constants::tests::each_datum_becomes_its_object
+        PASS [   0.002s] ( 265/1704) eml_nrt constants::tests::no_data_builds_no_region
+        PASS [   0.002s] ( 266/1704) eml_nrt constants::tests::raw_rows_are_written_in_place
+        PASS [   0.002s] ( 267/1704) eml_nrt entries::tests::a_static_closure_is_immortal_with_its_arity_tag
+        PASS [   0.002s] ( 268/1704) eml_nrt entries::tests::entries_run_and_describe_themselves
+        PASS [   0.002s] ( 269/1704) eml_nrt entries::tests::entries_take_a_dtor_kind
+        PASS [   0.002s] ( 270/1704) eml_nrt entries::tests::every_entry_has_its_class
+        PASS [   0.002s] ( 271/1704) eml_nrt entries::tests::every_row_entry_is_named_after_its_variant
+        PASS [   0.003s] ( 272/1704) eml_nrt entries::tests::fatal::a_box_audit_refuses_a_word_that_is_neither_an_immediate_nor_a_pointer
+        PASS [   0.002s] ( 273/1704) eml_nrt entries::tests::fatal::a_chain_without_one_of_its_adapters_is_fatal
+        PASS [   0.002s] ( 274/1704) eml_nrt entries::tests::fatal::a_code_audit_refuses_a_word_that_is_no_entry
+        PASS [   0.002s] ( 275/1704) eml_nrt entries::tests::fatal::a_data_audit_reports_the_internal_error
+        PASS [   0.002s] ( 276/1704) eml_nrt entries::tests::fatal::a_failing_audit_ends_the_run
+        PASS [   0.002s] ( 277/1704) eml_nrt entries::tests::fatal::an_audit_of_a_word_that_is_not_a_pointer_ends_the_run
+        PASS [   0.002s] ( 278/1704) eml_nrt entries::tests::fatal::an_effect_number_of_65535_is_refused
+        PASS [   0.003s] ( 279/1704) eml_nrt entries::tests::fatal::pap_of_a_saturated_callee_is_fatal
+        PASS [   0.002s] ( 280/1704) eml_nrt entries::tests::fatal::pap_of_an_immediate_is_fatal
+        PASS [   0.002s] ( 281/1704) eml_nrt entries::tests::fatal::pap_of_an_object_that_is_not_data_is_fatal
+        PASS [   0.002s] ( 282/1704) eml_nrt entries::tests::fatal::pap_without_an_adapter_is_fatal
+        PASS [   0.002s] ( 283/1704) eml_nrt entries::tests::heap_a_token_goes_through_into_token_and_reuse_in_place
+        PASS [   0.002s] ( 284/1704) eml_nrt entries::tests::heap_alloc_data_gives_a_data_object
+        PASS [   0.002s] ( 285/1704) eml_nrt entries::tests::heap_alloc_float_boxes_the_bits
+        PASS [   0.002s] ( 286/1704) eml_nrt entries::tests::heap_alloc_int_boxes_a_value_that_does_not_fit
+        PASS [   0.002s] ( 287/1704) eml_nrt entries::tests::heap_audit_code_passes_an_entry_of_the_image_with_its_signature
+        PASS [   0.002s] ( 288/1704) eml_nrt entries::tests::heap_audit_decref_and_decref_slow_free_the_last_reference
+        PASS [   0.002s] ( 289/1704) eml_nrt entries::tests::heap_audit_dup_and_dup_slow_count_once
+        PASS [   0.002s] ( 290/1704) eml_nrt entries::tests::heap_con_at_allocates_for_an_empty_token
+        PASS [   0.002s] ( 291/1704) eml_nrt entries::tests::heap_con_at_rewrites_the_header
+        PASS [   0.002s] ( 292/1704) eml_nrt entries::tests::heap_decref_frees_the_last_reference_and_its_children
+        PASS [   0.002s] ( 293/1704) eml_nrt entries::tests::heap_drop_token_frees_an_unused_block
+        PASS [   0.002s] ( 294/1704) eml_nrt entries::tests::heap_dup_slow_adds_a_reference
+        PASS [   0.002s] ( 295/1704) eml_nrt entries::tests::heap_fault_arith_parks
+        PASS [   0.002s] ( 296/1704) eml_nrt entries::tests::heap_free_block_frees_a_block_whose_children_are_done
+        PASS [   0.002s] ( 297/1704) eml_nrt entries::tests::heap_is_last_tells_a_unique_reference
+        PASS [   0.002s] ( 298/1704) eml_nrt entries::tests::pap_holds_the_callee_and_arguments
+        PASS [   0.002s] ( 299/1704) eml_nrt entries::tests::release::a_box_without_scanned_words_reads_no_keep_byte
+        PASS [   0.002s] ( 300/1704) eml_nrt entries::tests::release::a_local_count_of_two_dups_the_kept_child
+        PASS [   0.002s] ( 301/1704) eml_nrt entries::tests::release::a_shared_box_that_is_not_the_last_dups_the_kept_child
+        PASS [   0.002s] ( 302/1704) eml_nrt entries::tests::release::a_stuck_count_stays_and_dups_the_kept_child
+        PASS [   0.002s] ( 303/1704) eml_nrt entries::tests::release::an_immortal_box_in_an_attached_region_is_left_alone
+        PASS [   0.002s] ( 304/1704) eml_nrt entries::tests::release::immediate_children_are_neither_counted_nor_followed
+        PASS [   0.003s] ( 305/1704) eml_nrt entries::tests::release::past_the_count_word_a_shared_box_dups_scanned_words
+        PASS [   0.002s] ( 306/1704) eml_nrt entries::tests::release::past_the_count_word_the_last_reference_reads_scanned_words
+        PASS [   0.002s] ( 307/1704) eml_nrt entries::tests::release::the_last_reference_to_a_shared_box_does_not_dup_a_kept_lin_child
+        PASS [   0.002s] ( 308/1704) eml_nrt entries::tests::release::the_last_reference_to_a_shared_box_drops_children_in_order
+        PASS [   0.002s] ( 309/1704) eml_nrt entries::tests::release::the_last_reference_to_a_shared_box_frees_it
+        PASS [   0.002s] ( 310/1704) eml_nrt entries::tests::rt_text_payload_points_at_the_bytes
+        PASS [   0.002s] ( 311/1704) eml_nrt entries::tests::rt_unboxed_ptr_mut_points_at_the_elements
+        PASS [   0.002s] ( 312/1704) eml_nrt entries::tests::rt_unboxed_ptr_points_at_the_elements
+        PASS [   0.002s] ( 313/1704) eml_nrt entries::tests::the_classes_have_fixed_numbers_and_names
+        PASS [   0.002s] ( 314/1704) eml_nrt entries::tests::the_effect_entries_install_and_find_a_handler
+        PASS [   0.002s] ( 315/1704) eml_nrt entries::tests::the_table_has_only_named_prefixes
+        PASS [   0.002s] ( 316/1704) eml_nrt entries::tests::the_two_tables_describe_the_same_entries
+        PASS [   0.002s] ( 317/1704) eml_nrt entries::tests::x_c_handle_new_of_null_parks_the_null_handle_panic
+        PASS [   0.002s] ( 318/1704) eml_nrt entries::tests::x_c_handle_new_runs_the_dtor_once
+        PASS [   0.002s] ( 319/1704) eml_nrt entries::tests::x_c_handle_ptr_reads_the_pointer
+        PASS [   0.003s] ( 320/1704) eml_nrt entries::tests::x_c_narrow_parks_the_narrowing_panic
+        PASS [   0.002s] ( 321/1704) eml_nrt entries::tests::x_exit_starts_the_abort_and_returns
+        PASS [   0.002s] ( 322/1704) eml_nrt entries::tests::x_fail_io_parks_the_raised_failure
+        PASS [   0.002s] ( 323/1704) eml_nrt entries::tests::x_float_infinity_takes_unit
+        PASS [   0.002s] ( 324/1704) eml_nrt entries::tests::x_float_mod
+        PASS [   0.002s] ( 325/1704) eml_nrt entries::tests::x_int_add_parks_an_overflow
+        PASS [   0.002s] ( 326/1704) eml_nrt entries::tests::x_panic_parks_the_message_and_returns
+        PASS [   0.002s] ( 327/1704) eml_nrt entries::tests::x_println_parks_a_write_failure
+        PASS [   0.002s] ( 328/1704) eml_nrt entries::tests::x_str_concat_returns
+        PASS [   0.002s] ( 329/1704) eml_nrt entries::tests::x_str_eq_returns_an_enum
+        PASS [   0.002s] ( 330/1704) eml_nrt exec::tests::with_then_an_entry_then_with
+        PASS [   0.002s] ( 331/1704) eml_nrt image::tests::the_signature_word_tells_signatures_apart
+        PASS [   0.002s] ( 332/1704) eml_nrt image::tests::the_uniform_signature_of_65535_parameters_has_a_word
+        PASS [   0.002s] ( 333/1704) eml_nrt rows::fatal::a_row_error_of_the_internal_class_is_recorded
+        PASS [   0.002s] ( 334/1704) eml_nrt run::end::a_fault_row_writes_the_output_before_its_error
+        PASS [   0.002s] ( 335/1704) eml_nrt run::end::a_flush_error_is_the_runs_only_on_the_success_row
+        PASS [   0.002s] ( 336/1704) eml_nrt run::end::a_halt_on_a_stop_bit_names_the_lowest_worker_in_code
+        PASS [   0.002s] ( 337/1704) eml_nrt run::end::a_halt_without_an_error_is_internal
+        PASS [   0.003s] ( 338/1704) eml_nrt run::end::a_leak_in_a_peers_heap_is_reported
+        PASS [   0.003s] ( 339/1704) eml_nrt run::end::a_stop_bit_stop_names_the_lowest_worker_in_code
+        PASS [   0.002s] ( 340/1704) eml_nrt run::end::fatal::a_kept_driver_leaks_every_heap
+        PASS [   0.002s] ( 341/1704) eml_nrt run::end::fatal::a_kept_driver_with_a_stop_writes_the_output
+        PASS [   0.002s] ( 342/1704) eml_nrt run::end::fatal::no_stop_with_a_kept_driver_reads_no_heap
+        PASS [   0.002s] ( 343/1704) eml_nrt run::end::fatal::no_stop_with_a_panicked_worker_reads_no_heap
+        PASS [   0.002s] ( 344/1704) eml_nrt run::end::the_success_row_flushes_the_host_once
+        PASS [   0.002s] ( 345/1704) eml_nrt services::tests::a_pure_rows_fault_is_not_caught
+        PASS [   0.002s] ( 346/1704) eml_nrt stack::tests::a_small_calling_thread_refuses_a_merged_run
+        PASS [   0.003s] ( 347/1704) eml_nrt stack::tests::the_caller_pair_brackets_the_stack_pointer
+        PASS [   0.003s] ( 348/1704) eml_nrt trust::every_source_file_is_listed
+        PASS [   0.003s] ( 349/1704) eml_nrt trust::the_scanner_skips_comments_and_strings
+        PASS [   0.006s] ( 350/1704) eml_nrt trust::unsafe_stays_in_the_listed_files
+        PASS [   0.003s] ( 351/1704) eml_nrt::integration end::a_run_without_a_stop_checks_its_heaps
+        PASS [   0.002s] ( 352/1704) eml_nrt::integration end::a_stop_of_the_scheduler_names_native_code
+        PASS [   0.003s] ( 353/1704) eml_nrt::integration end::an_exit_ends_the_run_without_a_check
+        PASS [   0.003s] ( 354/1704) eml_nrt::integration end::fatal::a_panicked_workers_output_is_written_by_the_runs_flush
+        PASS [   0.003s] ( 355/1704) eml_nrt::integration end::fatal::a_run_whose_every_worker_panicked_writes_its_output
+        PASS [   0.002s] ( 356/1704) eml_nrt::integration end::fatal::an_entry_panic_reads_nothing
+        PASS [   0.003s] ( 357/1704) eml_nrt::integration end::fatal::the_halting_workers_error_is_the_runs
+        PASS [   0.003s] ( 358/1704) eml_nrt::integration hooks::the_frame_chain_reaches_eml_enter
+        PASS [   0.003s] ( 359/1704) eml_nrt::integration run::a_checked_run_reports_a_leak
+        PASS [   0.003s] ( 360/1704) eml_nrt::integration run::a_checked_run_returns_the_counters
+        PASS [   0.002s] ( 361/1704) eml_nrt::integration run::a_fast_run_counts_nothing
+        PASS [   0.003s] ( 362/1704) eml_nrt::integration run::a_merged_run_takes_its_limit_from_the_calling_thread
+        PASS [   0.003s] ( 363/1704) eml_nrt::integration run::a_parked_panic_left_at_the_end_is_reported
+        PASS [   0.002s] ( 364/1704) eml_nrt::integration run::an_abort_without_exit_is_an_internal_error
+        PASS [   0.003s] ( 365/1704) eml_nrt::integration run::data_slots_hold_immortal_objects
+        PASS [   0.003s] ( 366/1704) eml_nrt::integration run::fatal::a_code_address_finds_its_function
+        PASS [   0.003s] ( 367/1704) eml_nrt::integration run::fatal::a_heap_error_comes_back_as_its_fault
+        PASS [   0.003s] ( 368/1704) eml_nrt::integration run::fatal::a_recorded_error_comes_back
+        PASS [   0.003s] ( 369/1704) eml_nrt::integration run::fatal::an_entry_panic_is_an_internal_error
+        PASS [   0.003s] ( 370/1704) eml_nrt::integration run::returns_and_finishes
+        PASS [   0.003s] ( 371/1704) eml_nrt::integration run::the_census_reports_a_counted_object
+        PASS [   0.003s] ( 372/1704) eml_nrt::integration run::the_stack_limit_is_three_mebibytes_above_the_base
+        PASS [   0.012s] ( 373/1704) eml_nrt::integration run::the_worker_stack_is_reserved
+        PASS [   0.003s] ( 374/1704) eml_nrt::integration services::a_notice_is_taken_and_the_run_continues
+        PASS [   0.003s] ( 375/1704) eml_nrt::integration services::fatal::a_parked_fault_is_reported_at_its_site
+        PASS [   0.003s] ( 376/1704) eml_nrt::integration services::fatal::a_parked_panic_reports_its_text
+        PASS [   0.002s] ( 377/1704) eml_nrt::integration services::fatal::a_raise_with_nothing_parked_is_an_internal_error
+        PASS [   0.003s] ( 378/1704) eml_nrt::integration services::fatal::a_site_without_a_position_names_the_function
+        PASS [   0.002s] ( 379/1704) eml_nrt::integration services::fatal::a_stop_bit_is_fatal_with_the_function
+        PASS [   0.003s] ( 380/1704) eml_nrt::integration services::fatal::an_interrupt_in_a_separate_run_names_the_function
+        PASS [   0.007s] ( 381/1704) eml_nrt::integration stub::a_thread_with_the_worker_stack_recurses
+        PASS [   0.003s] ( 382/1704) eml_nrt::integration stub::a_thunk_returns_through_enter
+        PASS [   0.002s] ( 383/1704) eml_nrt::integration stub::fatal::a_fatal_from_a_deep_frame_returns_from_enter
+        PASS [   0.002s] ( 384/1704) eml_nrt::integration stub::fatal::a_heap_error_is_parked_before_the_cut
+        PASS [   0.002s] ( 385/1704) eml_nrt::integration stub::fatal::a_shim_cuts_to_enter_on_an_error_and_on_a_panic
+        PASS [   0.002s] ( 386/1704) eml_nrt::integration stub::fatal::callee_saved_registers_survive_a_fatal
+        PASS [   0.003s] ( 387/1704) eml_nrt::integration stub::fatal::enters_nest_and_unlink
+        PASS [   0.002s] ( 388/1704) eml_nrt::integration stub::the_stub_keeps_the_frame_record_chain
+        PASS [   0.003s] ( 389/1704) eml_rt alloc::tests::a_freed_block_is_marked_free_and_reused_first
+        PASS [   0.003s] ( 390/1704) eml_rt alloc::tests::a_large_object_gets_its_own_page_and_is_returned_at_once
+        PASS [   0.003s] ( 391/1704) eml_rt alloc::tests::a_new_page_writes_back_where_the_old_one_stopped
+        PASS [   0.003s] ( 392/1704) eml_rt alloc::tests::a_wrapping_size_panics_in_the_token_check
+        PASS [   0.002s] ( 393/1704) eml_rt alloc::tests::blocks_of_one_class_are_carved_back_to_back
+        PASS [   0.003s] ( 394/1704) eml_rt alloc::tests::the_class_table_rounds_up_to_the_next_class
+        PASS [   0.003s] ( 395/1704) eml_rt alloc::tests::the_prefix_shifts_the_header_and_the_class
+        PASS [   0.002s] ( 396/1704) eml_rt cell::tests::is_last_is_true_only_at_one_and_minus_one
+        PASS [   0.002s] ( 397/1704) eml_rt cell::tests::shared_counts_move_atomically_and_find_the_last_reference
+        PASS [   0.002s] ( 398/1704) eml_rt heap::tests::arrays::checked::arrays_always_carry_the_count_word
+        PASS [   0.003s] ( 399/1704) eml_rt heap::tests::arrays::checked::checked_mode_refuses_a_lin_element_before_allocating
+        PASS [   0.002s] ( 400/1704) eml_rt heap::tests::arrays::checked::checked_mode_rejects_a_lin_dup_of_a_mut_array
+        PASS [   0.003s] ( 401/1704) eml_rt heap::tests::arrays::checked::elements_are_counted_references
+        PASS [   0.002s] ( 402/1704) eml_rt heap::tests::arrays::checked::empty_and_zero_length_arrays
+        PASS [   0.003s] ( 403/1704) eml_rt heap::tests::arrays::checked::extended_arrays_index_past_the_count_word
+        PASS [   0.002s] ( 404/1704) eml_rt heap::tests::arrays::checked::freeze_and_thaw_flip_the_lin_bit
+        PASS [   0.002s] ( 405/1704) eml_rt heap::tests::arrays::checked::freezing_a_shared_array
+        PASS [   0.002s] ( 406/1704) eml_rt heap::tests::arrays::checked::make_get_set_round_trip
+        PASS [   0.002s] ( 407/1704) eml_rt heap::tests::arrays::checked::make_one_stores_x_without_a_dup
+        PASS [   0.003s] ( 408/1704) eml_rt heap::tests::arrays::checked::out_of_range_and_negative_length_fault
+        PASS [   0.002s] ( 409/1704) eml_rt heap::tests::arrays::checked::oversized_make_stops_before_allocating
+        PASS [   0.002s] ( 410/1704) eml_rt heap::tests::arrays::checked::relin_copies_of_extended_arrays
+        PASS [   0.002s] ( 411/1704) eml_rt heap::tests::arrays::checked::set_copies_a_shared_array
+        PASS [   0.002s] ( 412/1704) eml_rt heap::tests::arrays::fast::arrays_always_carry_the_count_word
+        PASS [   0.002s] ( 413/1704) eml_rt heap::tests::arrays::fast::checked_mode_refuses_a_lin_element_before_allocating
+        PASS [   0.002s] ( 414/1704) eml_rt heap::tests::arrays::fast::checked_mode_rejects_a_lin_dup_of_a_mut_array
+        PASS [   0.002s] ( 415/1704) eml_rt heap::tests::arrays::fast::elements_are_counted_references
+        PASS [   0.003s] ( 416/1704) eml_rt heap::tests::arrays::fast::empty_and_zero_length_arrays
+        PASS [   0.002s] ( 417/1704) eml_rt heap::tests::arrays::fast::extended_arrays_index_past_the_count_word
+        PASS [   0.002s] ( 418/1704) eml_rt heap::tests::arrays::fast::freeze_and_thaw_flip_the_lin_bit
+        PASS [   0.002s] ( 419/1704) eml_rt heap::tests::arrays::fast::freezing_a_shared_array
+        PASS [   0.002s] ( 420/1704) eml_rt heap::tests::arrays::fast::make_get_set_round_trip
+        PASS [   0.002s] ( 421/1704) eml_rt heap::tests::arrays::fast::make_one_stores_x_without_a_dup
+        PASS [   0.002s] ( 422/1704) eml_rt heap::tests::arrays::fast::out_of_range_and_negative_length_fault
+        PASS [   0.003s] ( 423/1704) eml_rt heap::tests::arrays::fast::oversized_make_stops_before_allocating
+        PASS [   0.002s] ( 424/1704) eml_rt heap::tests::arrays::fast::relin_copies_of_extended_arrays
+        PASS [   0.002s] ( 425/1704) eml_rt heap::tests::arrays::fast::set_copies_a_shared_array
+        PASS [   0.002s] ( 426/1704) eml_rt heap::tests::audit::checked::a_failing_audit_changes_nothing
+        PASS [   0.002s] ( 427/1704) eml_rt heap::tests::audit::checked::an_audit_and_a_body_are_a_decref
+        PASS [   0.002s] ( 428/1704) eml_rt heap::tests::audit::checked::an_audit_and_a_body_are_a_dup
+        PASS [   0.002s] ( 429/1704) eml_rt heap::tests::audit::checked::an_audit_finishes_an_immortal_object
+        PASS [   0.002s] ( 430/1704) eml_rt heap::tests::audit::fast::a_failing_audit_changes_nothing
+        PASS [   0.003s] ( 431/1704) eml_rt heap::tests::audit::fast::an_audit_and_a_body_are_a_decref
+        PASS [   0.003s] ( 432/1704) eml_rt heap::tests::audit::fast::an_audit_and_a_body_are_a_dup
+        PASS [   0.002s] ( 433/1704) eml_rt heap::tests::audit::fast::an_audit_finishes_an_immortal_object
+        PASS [   0.002s] ( 434/1704) eml_rt heap::tests::basics::checked::a_big_int_is_boxed_only_outside_63_bits
+        PASS [   0.003s] ( 435/1704) eml_rt heap::tests::basics::checked::a_cons_list_is_freed_by_one_decref
+        PASS [   0.007s] ( 436/1704) eml_rt heap::tests::basics::checked::a_deep_chain_does_not_overflow_the_stack
+        PASS [   0.003s] ( 437/1704) eml_rt heap::tests::basics::checked::a_dupped_object_survives_one_decref
+        PASS [   0.003s] ( 438/1704) eml_rt heap::tests::basics::checked::a_foreign_value_is_finalized_exactly_once
+        PASS [   0.012s] ( 439/1704) eml_rt heap::tests::basics::checked::a_long_list_with_boxed_elements_frees_with_a_short_worklist
+        PASS [   0.003s] ( 440/1704) eml_rt heap::tests::basics::checked::a_panicking_finalizer_runs_once
+        PASS [   0.003s] ( 441/1704) eml_rt heap::tests::basics::checked::a_wrapping_size_panics_before_allocating
+        PASS [   0.002s] ( 442/1704) eml_rt heap::tests::basics::checked::a_zero_sized_foreign_value_fits
+        PASS [   0.003s] ( 443/1704) eml_rt heap::tests::basics::checked::an_extended_scan_object_frees_all_its_children
+        PASS [   0.002s] ( 444/1704) eml_rt heap::tests::basics::checked::an_immortal_object_is_told_from_a_counted_one
+        PASS [   0.003s] ( 445/1704) eml_rt heap::tests::basics::checked::bytes_in_use_come_back_after_a_large_object_dies
+        PASS [   0.002s] ( 446/1704) eml_rt heap::tests::basics::checked::dropping_the_heap_finalizes_live_foreign_values
+        PASS [   0.002s] ( 447/1704) eml_rt heap::tests::basics::checked::float_box_round_trips
+        PASS [   0.002s] ( 448/1704) eml_rt heap::tests::basics::checked::immortal_objects_are_never_freed
+        PASS [   0.002s] ( 449/1704) eml_rt heap::tests::basics::checked::is_last_and_free_block_free_a_known_shape
+        PASS [   0.005s] ( 450/1704) eml_rt heap::tests::basics::checked::mixed_sizes_keep_the_free_lists_apart
+        PASS [   0.002s] ( 451/1704) eml_rt heap::tests::basics::checked::the_boundary_between_small_and_large_works_in_both_modes
+        PASS [   0.003s] ( 452/1704) eml_rt heap::tests::basics::checked::the_box_value_sits_at_the_layout_word
+        PASS [   0.003s] ( 453/1704) eml_rt heap::tests::basics::checked::the_dummy_ignores_dup_and_decref_and_unboxes_to_zero
+        PASS [   0.002s] ( 454/1704) eml_rt heap::tests::basics::checked::the_raw_words_of_new_data_read_zero
+        PASS [   0.003s] ( 455/1704) eml_rt heap::tests::basics::checked::unbox_float_accepts_the_dummy
+        PASS [   0.003s] ( 456/1704) eml_rt heap::tests::basics::checked::walking_counts_objects_across_pages
+        PASS [   0.002s] ( 457/1704) eml_rt heap::tests::basics::fast::a_big_int_is_boxed_only_outside_63_bits
+        PASS [   0.002s] ( 458/1704) eml_rt heap::tests::basics::fast::a_cons_list_is_freed_by_one_decref
+        PASS [   0.005s] ( 459/1704) eml_rt heap::tests::basics::fast::a_deep_chain_does_not_overflow_the_stack
+        PASS [   0.002s] ( 460/1704) eml_rt heap::tests::basics::fast::a_dupped_object_survives_one_decref
+        PASS [   0.002s] ( 461/1704) eml_rt heap::tests::basics::fast::a_foreign_value_is_finalized_exactly_once
+        PASS [   0.008s] ( 462/1704) eml_rt heap::tests::basics::fast::a_long_list_with_boxed_elements_frees_with_a_short_worklist
+        PASS [   0.003s] ( 463/1704) eml_rt heap::tests::basics::fast::a_panicking_finalizer_runs_once
+        PASS [   0.003s] ( 464/1704) eml_rt heap::tests::basics::fast::a_wrapping_size_panics_before_allocating
+        PASS [   0.003s] ( 465/1704) eml_rt heap::tests::basics::fast::a_zero_sized_foreign_value_fits
+        PASS [   0.002s] ( 466/1704) eml_rt heap::tests::basics::fast::an_extended_scan_object_frees_all_its_children
+        PASS [   0.002s] ( 467/1704) eml_rt heap::tests::basics::fast::an_immortal_object_is_told_from_a_counted_one
+        PASS [   0.003s] ( 468/1704) eml_rt heap::tests::basics::fast::bytes_in_use_come_back_after_a_large_object_dies
+        PASS [   0.002s] ( 469/1704) eml_rt heap::tests::basics::fast::dropping_the_heap_finalizes_live_foreign_values
+        PASS [   0.002s] ( 470/1704) eml_rt heap::tests::basics::fast::float_box_round_trips
+        PASS [   0.002s] ( 471/1704) eml_rt heap::tests::basics::fast::immortal_objects_are_never_freed
+        PASS [   0.002s] ( 472/1704) eml_rt heap::tests::basics::fast::is_last_and_free_block_free_a_known_shape
+        PASS [   0.004s] ( 473/1704) eml_rt heap::tests::basics::fast::mixed_sizes_keep_the_free_lists_apart
+        PASS [   0.002s] ( 474/1704) eml_rt heap::tests::basics::fast::the_boundary_between_small_and_large_works_in_both_modes
+        PASS [   0.002s] ( 475/1704) eml_rt heap::tests::basics::fast::the_box_value_sits_at_the_layout_word
+        PASS [   0.002s] ( 476/1704) eml_rt heap::tests::basics::fast::the_dummy_ignores_dup_and_decref_and_unboxes_to_zero
+        PASS [   0.003s] ( 477/1704) eml_rt heap::tests::basics::fast::the_raw_words_of_new_data_read_zero
+        PASS [   0.002s] ( 478/1704) eml_rt heap::tests::basics::fast::unbox_float_accepts_the_dummy
+        PASS [   0.003s] ( 479/1704) eml_rt heap::tests::basics::fast::walking_counts_objects_across_pages
+        PASS [   0.002s] ( 480/1704) eml_rt heap::tests::basics::the_fast_heap_reuses_a_freed_block
+        PASS [   0.002s] ( 481/1704) eml_rt heap::tests::bytes::checked::a_room_bytes_object_starts_empty
+        PASS [   0.003s] ( 482/1704) eml_rt heap::tests::bytes::checked::an_empty_bytes_ignores_the_request_budget
+        PASS [   0.002s] ( 483/1704) eml_rt heap::tests::bytes::checked::appending_a_part_of_itself_needs_two_references
+        PASS [   0.002s] ( 484/1704) eml_rt heap::tests::bytes::checked::bytes_are_appended
+        PASS [   0.003s] ( 485/1704) eml_rt heap::tests::bytes::checked::bytes_are_compared_in_byte_order
+        PASS [   0.002s] ( 486/1704) eml_rt heap::tests::bytes::checked::bytes_are_made_of_one_byte
+        PASS [   0.003s] ( 487/1704) eml_rt heap::tests::bytes::checked::bytes_are_read_by_position
+        PASS [   0.002s] ( 488/1704) eml_rt heap::tests::bytes::checked::bytes_copies_are_counted
+        PASS [   0.002s] ( 489/1704) eml_rt heap::tests::bytes::checked::bytes_decode_to_strings
+        PASS [   0.002s] ( 490/1704) eml_rt heap::tests::bytes::checked::bytes_externs_refuse_a_string
+        PASS [   0.003s] ( 491/1704) eml_rt heap::tests::bytes::checked::bytes_hold_their_body
+        PASS [   0.003s] ( 492/1704) eml_rt heap::tests::bytes::checked::bytes_with_capacity_lend_their_room
+        PASS [   0.003s] ( 493/1704) eml_rt heap::tests::bytes::checked::conversions_are_counted
+        PASS [   0.002s] ( 494/1704) eml_rt heap::tests::bytes::checked::conversions_refuse_the_wrong_kind
+        PASS [   0.002s] ( 495/1704) eml_rt heap::tests::bytes::checked::empty_bytes_and_a_search
+        PASS [   0.002s] ( 496/1704) eml_rt heap::tests::bytes::checked::immortal_bytes_are_frozen
+        PASS [   0.002s] ( 497/1704) eml_rt heap::tests::bytes::checked::invalid_bytes_do_not_decode
+        PASS [   0.002s] ( 498/1704) eml_rt heap::tests::bytes::checked::leaks_are_named_bytes
+        PASS [   0.002s] ( 499/1704) eml_rt heap::tests::bytes::checked::out_of_range_writes_release_their_argument
+        PASS [   0.002s] ( 500/1704) eml_rt heap::tests::bytes::checked::parts_of_bytes_are_appended
+        PASS [   0.002s] ( 501/1704) eml_rt heap::tests::bytes::checked::raw_words_of_bytes_are_refused
+        PASS [   0.002s] ( 502/1704) eml_rt heap::tests::bytes::checked::recovery_copies_bytes
+        PASS [   0.003s] ( 503/1704) eml_rt heap::tests::bytes::checked::shared_bytes_are_copied
+        PASS [   0.002s] ( 504/1704) eml_rt heap::tests::bytes::checked::strings_and_bytes_are_not_read_as_each_other
+        PASS [   0.003s] ( 505/1704) eml_rt heap::tests::bytes::checked::strings_become_bytes
+        PASS [   0.003s] ( 506/1704) eml_rt heap::tests::bytes::checked::unique_bytes_are_changed_in_place
+        PASS [   0.003s] ( 507/1704) eml_rt heap::tests::bytes::checked::unique_conversions_rewrite_the_kind
+        PASS [   0.003s] ( 508/1704) eml_rt heap::tests::bytes::fast::a_room_bytes_object_starts_empty
+        PASS [   0.003s] ( 509/1704) eml_rt heap::tests::bytes::fast::an_empty_bytes_ignores_the_request_budget
+        PASS [   0.002s] ( 510/1704) eml_rt heap::tests::bytes::fast::appending_a_part_of_itself_needs_two_references
+        PASS [   0.002s] ( 511/1704) eml_rt heap::tests::bytes::fast::bytes_are_appended
+        PASS [   0.003s] ( 512/1704) eml_rt heap::tests::bytes::fast::bytes_are_compared_in_byte_order
+        PASS [   0.002s] ( 513/1704) eml_rt heap::tests::bytes::fast::bytes_are_made_of_one_byte
+        PASS [   0.002s] ( 514/1704) eml_rt heap::tests::bytes::fast::bytes_are_read_by_position
+        PASS [   0.002s] ( 515/1704) eml_rt heap::tests::bytes::fast::bytes_copies_are_counted
+        PASS [   0.002s] ( 516/1704) eml_rt heap::tests::bytes::fast::bytes_decode_to_strings
+        PASS [   0.002s] ( 517/1704) eml_rt heap::tests::bytes::fast::bytes_externs_refuse_a_string
+        PASS [   0.002s] ( 518/1704) eml_rt heap::tests::bytes::fast::bytes_hold_their_body
+        PASS [   0.002s] ( 519/1704) eml_rt heap::tests::bytes::fast::bytes_with_capacity_lend_their_room
+        PASS [   0.002s] ( 520/1704) eml_rt heap::tests::bytes::fast::conversions_are_counted
+        PASS [   0.002s] ( 521/1704) eml_rt heap::tests::bytes::fast::conversions_refuse_the_wrong_kind
+        PASS [   0.002s] ( 522/1704) eml_rt heap::tests::bytes::fast::empty_bytes_and_a_search
+        PASS [   0.003s] ( 523/1704) eml_rt heap::tests::bytes::fast::immortal_bytes_are_frozen
+        PASS [   0.002s] ( 524/1704) eml_rt heap::tests::bytes::fast::invalid_bytes_do_not_decode
+        PASS [   0.002s] ( 525/1704) eml_rt heap::tests::bytes::fast::leaks_are_named_bytes
+        PASS [   0.002s] ( 526/1704) eml_rt heap::tests::bytes::fast::out_of_range_writes_release_their_argument
+        PASS [   0.002s] ( 527/1704) eml_rt heap::tests::bytes::fast::parts_of_bytes_are_appended
+        PASS [   0.002s] ( 528/1704) eml_rt heap::tests::bytes::fast::raw_words_of_bytes_are_refused
+        PASS [   0.003s] ( 529/1704) eml_rt heap::tests::bytes::fast::recovery_copies_bytes
+        PASS [   0.003s] ( 530/1704) eml_rt heap::tests::bytes::fast::shared_bytes_are_copied
+        PASS [   0.003s] ( 531/1704) eml_rt heap::tests::bytes::fast::strings_and_bytes_are_not_read_as_each_other
+        PASS [   0.003s] ( 532/1704) eml_rt heap::tests::bytes::fast::strings_become_bytes
+        PASS [   0.003s] ( 533/1704) eml_rt heap::tests::bytes::fast::unique_bytes_are_changed_in_place
+        PASS [   0.003s] ( 534/1704) eml_rt heap::tests::bytes::fast::unique_conversions_rewrite_the_kind
+        PASS [   0.002s] ( 535/1704) eml_rt heap::tests::checked::a_borrowed_child_of_an_immortal_object_can_be_dupped
+        PASS [   0.003s] ( 536/1704) eml_rt heap::tests::checked::a_child_reached_twice_is_freed_once
+        PASS [   0.002s] ( 537/1704) eml_rt heap::tests::checked::a_field_index_past_the_block_is_an_error
+        PASS [   0.003s] ( 538/1704) eml_rt heap::tests::checked::a_freed_word_is_reported_by_every_operation
+        PASS [   0.003s] ( 539/1704) eml_rt heap::tests::checked::acquire_on_a_mortal_object_is_an_error
+        PASS [   0.002s] ( 540/1704) eml_rt heap::tests::checked::an_immortal_object_counts_its_outside_references
+        PASS [   0.002s] ( 541/1704) eml_rt heap::tests::checked::another_worker_cannot_touch_a_local_object
+        PASS [   0.003s] ( 542/1704) eml_rt heap::tests::checked::array_operations_refuse_a_raw_object
+        PASS [   0.002s] ( 543/1704) eml_rt heap::tests::checked::array_operations_refuse_data_without_the_count_word
+        PASS [   0.002s] ( 544/1704) eml_rt heap::tests::checked::dupping_a_lin_object_is_an_error
+        PASS [   0.002s] ( 545/1704) eml_rt heap::tests::checked::free_block_refuses_a_finalizer_and_a_shared_count
+        PASS [   0.002s] ( 546/1704) eml_rt heap::tests::checked::freezing_a_constant_that_holds_a_freed_object_is_an_error
+        PASS [   0.002s] ( 547/1704) eml_rt heap::tests::checked::leaks_are_counted_by_kind
+        PASS [   0.002s] ( 548/1704) eml_rt heap::tests::checked::raw_and_scanned_words_are_not_mixed_up
+        PASS [   0.003s] ( 549/1704) eml_rt heap::tests::checked::raw_leaks_are_counted_by_kind
+        PASS [   0.002s] ( 550/1704) eml_rt heap::tests::checked::raw_objects_and_other_kinds_are_not_mixed_up
+        PASS [   0.002s] ( 551/1704) eml_rt heap::tests::checked::set_lin_refuses_a_shared_raw_object_and_other_kinds
+        PASS [   0.003s] ( 552/1704) eml_rt heap::tests::checked::stats_count_rc_operations_and_live_boxes
+        PASS [   0.002s] ( 553/1704) eml_rt heap::tests::checked::the_checked_heap_never_reuses_a_freed_block
+        PASS [   0.002s] ( 554/1704) eml_rt heap::tests::checked::the_dummy_is_never_a_leak
+        PASS [   0.002s] ( 555/1704) eml_rt heap::tests::checked::using_a_freed_object_is_an_error
+        PASS [   0.002s] ( 556/1704) eml_rt heap::tests::checked::writing_a_region_constant_is_an_error
+        PASS [   0.003s] ( 557/1704) eml_rt heap::tests::checked::writing_a_shared_object_is_an_error
+        PASS [   0.002s] ( 558/1704) eml_rt heap::tests::checked::writing_a_shared_raw_object_is_an_error
+        PASS [   0.002s] ( 559/1704) eml_rt heap::tests::checked::writing_an_own_immortal_after_it_is_built_is_an_error
+        PASS [   0.002s] ( 560/1704) eml_rt heap::tests::control::a_claimed_signal_is_returned_once_until_it_is_settled
+        PASS [   0.002s] ( 561/1704) eml_rt heap::tests::control::a_notice_reaches_only_its_word
+        PASS [   0.002s] ( 562/1704) eml_rt heap::tests::control::begin_run_lowers_notice_but_keeps_the_signals
+        PASS [   0.002s] ( 563/1704) eml_rt heap::tests::control::begin_run_reopens_the_end
+        PASS [   0.002s] ( 564/1704) eml_rt heap::tests::control::checked::frozen_chunks_stay_counted_until_dropped
+        PASS [   0.002s] ( 565/1704) eml_rt heap::tests::control::checked::heaps_of_one_session_add_up_their_pages
+        PASS [   0.003s] ( 566/1704) eml_rt heap::tests::control::checked::memory_limit_sets_the_stop_bit
+        PASS [   0.003s] ( 567/1704) eml_rt heap::tests::control::checked::reaching_the_memory_limit_exactly_sets_no_bit
+        PASS [   0.003s] ( 568/1704) eml_rt heap::tests::control::clear_lowers_every_bit_and_the_exit
+        PASS [   0.002s] ( 569/1704) eml_rt heap::tests::control::clear_lowers_the_signals_and_the_watched_bits
+        PASS [   0.003s] ( 570/1704) eml_rt heap::tests::control::control_keeps_a_word_for_the_main_worker
+        PASS [   0.003s] ( 571/1704) eml_rt heap::tests::control::end_run_sets_end_in_every_word_and_stop_stays_clear
+        PASS [   0.003s] ( 572/1704) eml_rt heap::tests::control::every_word_sees_interrupt
+        PASS [   0.002s] ( 573/1704) eml_rt heap::tests::control::fast::frozen_chunks_stay_counted_until_dropped
+        PASS [   0.002s] ( 574/1704) eml_rt heap::tests::control::fast::heaps_of_one_session_add_up_their_pages
+        PASS [   0.002s] ( 575/1704) eml_rt heap::tests::control::fast::memory_limit_sets_the_stop_bit
+        PASS [   0.002s] ( 576/1704) eml_rt heap::tests::control::fast::reaching_the_memory_limit_exactly_sets_no_bit
+        PASS [   0.003s] ( 577/1704) eml_rt heap::tests::control::interrupt_and_clear
+        PASS [   0.002s] ( 578/1704) eml_rt heap::tests::control::notice_reaches_only_the_worker_word
+        PASS [   0.002s] ( 579/1704) eml_rt heap::tests::control::stop_reason_puts_end_below_memory
+        PASS [   0.002s] ( 580/1704) eml_rt heap::tests::control::stop_reason_puts_notice_after_the_stops
+        PASS [   0.002s] ( 581/1704) eml_rt heap::tests::control::stop_reason_without_a_bit_is_the_depth_limit
+        PASS [   0.002s] ( 582/1704) eml_rt heap::tests::control::take_pending_empties_the_signal_word
+        PASS [   0.002s] ( 583/1704) eml_rt heap::tests::control::the_first_exit_is_kept
+        PASS [   0.002s] ( 584/1704) eml_rt heap::tests::control::the_memory_limit_reaches_the_worker_word
+        PASS [   0.003s] ( 585/1704) eml_rt heap::tests::control::watched_keeps_the_last_bits
+        PASS [   0.003s] ( 586/1704) eml_rt heap::tests::ctx::checked::a_cyclic_evv_stops_at_the_limit
+        PASS [   0.002s] ( 587/1704) eml_rt heap::tests::ctx::checked::a_mask_keeps_the_first_matches_before_it_skips
+        PASS [   0.002s] ( 588/1704) eml_rt heap::tests::ctx::checked::a_mask_skips_the_first_matches_of_each_item
+        PASS [   0.003s] ( 589/1704) eml_rt heap::tests::ctx::checked::a_mask_that_keeps_and_skips_more_evidence_than_the_list_holds
+        PASS [   0.002s] ( 590/1704) eml_rt heap::tests::ctx::checked::a_mask_that_skips_more_evidence_than_the_list_holds
+        PASS [   0.002s] ( 591/1704) eml_rt heap::tests::ctx::checked::a_new_ctx_is_finished
+        PASS [   0.003s] ( 592/1704) eml_rt heap::tests::ctx::checked::a_push_past_the_evv_limit_is_bad_evidence
+        PASS [   0.003s] ( 593/1704) eml_rt heap::tests::ctx::checked::a_refused_push_keeps_its_arguments
+        PASS [   0.003s] ( 594/1704) eml_rt heap::tests::ctx::checked::a_refused_yield_operation_keeps_the_state
+        PASS [   0.002s] ( 595/1704) eml_rt heap::tests::ctx::checked::a_second_item_of_the_same_effect_is_ignored
+        PASS [   0.002s] ( 596/1704) eml_rt heap::tests::ctx::checked::a_yield_to_a_non_object_is_misuse
+        PASS [   0.002s] ( 597/1704) eml_rt heap::tests::ctx::checked::an_engine_held_failure_is_parked_and_taken
+        PASS [   0.003s] ( 598/1704) eml_rt heap::tests::ctx::checked::bad_evidence_is_reported_in_checked_mode
+        PASS [   0.002s] ( 599/1704) eml_rt heap::tests::ctx::checked::clauses_states_and_outer_lists
+        PASS [   0.002s] ( 600/1704) eml_rt heap::tests::ctx::checked::dropping_a_ctx_mid_yield
+        PASS [   0.002s] ( 601/1704) eml_rt heap::tests::ctx::checked::entry_tables_with_a_count_word
+        PASS [   0.002s] ( 602/1704) eml_rt heap::tests::ctx::checked::ev_retire_copies_a_shared_evidence
+        PASS [   0.002s] ( 603/1704) eml_rt heap::tests::ctx::checked::ev_retire_refuses_a_state_or_an_outer_list
+        PASS [   0.002s] ( 604/1704) eml_rt heap::tests::ctx::checked::ev_retire_returns_a_unique_evidence_itself
+        PASS [   0.002s] ( 605/1704) eml_rt heap::tests::ctx::checked::evv_enter_keeps_the_callers_reference
+        PASS [   0.002s] ( 606/1704) eml_rt heap::tests::ctx::checked::evv_get_and_set_swap_the_list
+        PASS [   0.002s] ( 607/1704) eml_rt heap::tests::ctx::checked::evv_word_reads_the_list_without_rc_work
+        PASS [   0.002s] ( 608/1704) eml_rt heap::tests::ctx::checked::exit_abort_targets_the_dummy
+        PASS [   0.002s] ( 609/1704) eml_rt heap::tests::ctx::checked::find_returns_the_innermost_evidence_or_none
+        PASS [   0.002s] ( 610/1704) eml_rt heap::tests::ctx::checked::lookup_finds_the_innermost_evidence
+        PASS [   0.002s] ( 611/1704) eml_rt heap::tests::ctx::checked::lookups_and_masks_count_the_list_nodes_they_visit
+        PASS [   0.002s] ( 612/1704) eml_rt heap::tests::ctx::checked::misused_yields_are_reported_in_checked_mode
+        PASS [   0.002s] ( 613/1704) eml_rt heap::tests::ctx::checked::perform_in_place
+        PASS [   0.002s] ( 614/1704) eml_rt heap::tests::ctx::checked::poll_reports_a_terminate
+        PASS [   0.002s] ( 615/1704) eml_rt heap::tests::ctx::checked::poll_reports_each_stop
+        PASS [   0.002s] ( 616/1704) eml_rt heap::tests::ctx::checked::replacing_a_state_that_reaches_its_evidence
+        PASS [   0.002s] ( 617/1704) eml_rt heap::tests::ctx::checked::switch_task_exchanges_lists_and_workers_without_rc_work
+        PASS [   0.002s] ( 618/1704) eml_rt heap::tests::ctx::checked::switch_task_rebases_the_depth_limit
+        PASS [   0.003s] ( 619/1704) eml_rt heap::tests::ctx::checked::taking_the_outer_list_leaves_a_retired_evidence
+        PASS [   0.003s] ( 620/1704) eml_rt heap::tests::ctx::checked::the_outer_list_of_a_shared_evidence_is_not_writable
+        PASS [   0.003s] ( 621/1704) eml_rt heap::tests::ctx::checked::the_state_of_a_shared_evidence_is_not_writable
+        PASS [   0.002s] ( 622/1704) eml_rt heap::tests::ctx::checked::yield_abort_leaves_no_continuation
+        PASS [   0.002s] ( 623/1704) eml_rt heap::tests::ctx::checked::yield_and_resume_once
+        PASS [   0.003s] ( 624/1704) eml_rt heap::tests::ctx::checked::yield_status_tells_targets_apart
+        PASS [   0.002s] ( 625/1704) eml_rt heap::tests::ctx::checked::yields_and_continuation_frames_are_counted
+        PASS [   0.002s] ( 626/1704) eml_rt heap::tests::ctx::fast::a_cyclic_evv_stops_at_the_limit
+        PASS [   0.003s] ( 627/1704) eml_rt heap::tests::ctx::fast::a_mask_keeps_the_first_matches_before_it_skips
+        PASS [   0.003s] ( 628/1704) eml_rt heap::tests::ctx::fast::a_mask_skips_the_first_matches_of_each_item
+        PASS [   0.002s] ( 629/1704) eml_rt heap::tests::ctx::fast::a_mask_that_keeps_and_skips_more_evidence_than_the_list_holds
+        PASS [   0.003s] ( 630/1704) eml_rt heap::tests::ctx::fast::a_mask_that_skips_more_evidence_than_the_list_holds
+        PASS [   0.002s] ( 631/1704) eml_rt heap::tests::ctx::fast::a_new_ctx_is_finished
+        PASS [   0.003s] ( 632/1704) eml_rt heap::tests::ctx::fast::a_push_past_the_evv_limit_is_bad_evidence
+        PASS [   0.002s] ( 633/1704) eml_rt heap::tests::ctx::fast::a_refused_push_keeps_its_arguments
+        PASS [   0.002s] ( 634/1704) eml_rt heap::tests::ctx::fast::a_refused_yield_operation_keeps_the_state
+        PASS [   0.002s] ( 635/1704) eml_rt heap::tests::ctx::fast::a_second_item_of_the_same_effect_is_ignored
+        PASS [   0.002s] ( 636/1704) eml_rt heap::tests::ctx::fast::a_yield_to_a_non_object_is_misuse
+        PASS [   0.002s] ( 637/1704) eml_rt heap::tests::ctx::fast::an_engine_held_failure_is_parked_and_taken
+        PASS [   0.002s] ( 638/1704) eml_rt heap::tests::ctx::fast::bad_evidence_is_reported_in_checked_mode
+        PASS [   0.002s] ( 639/1704) eml_rt heap::tests::ctx::fast::clauses_states_and_outer_lists
+        PASS [   0.002s] ( 640/1704) eml_rt heap::tests::ctx::fast::dropping_a_ctx_mid_yield
+        PASS [   0.002s] ( 641/1704) eml_rt heap::tests::ctx::fast::entry_tables_with_a_count_word
+        PASS [   0.003s] ( 642/1704) eml_rt heap::tests::ctx::fast::ev_retire_copies_a_shared_evidence
+        PASS [   0.002s] ( 643/1704) eml_rt heap::tests::ctx::fast::ev_retire_refuses_a_state_or_an_outer_list
+        PASS [   0.002s] ( 644/1704) eml_rt heap::tests::ctx::fast::ev_retire_returns_a_unique_evidence_itself
+        PASS [   0.003s] ( 645/1704) eml_rt heap::tests::ctx::fast::evv_enter_keeps_the_callers_reference
+        PASS [   0.002s] ( 646/1704) eml_rt heap::tests::ctx::fast::evv_get_and_set_swap_the_list
+        PASS [   0.003s] ( 647/1704) eml_rt heap::tests::ctx::fast::evv_word_reads_the_list_without_rc_work
+        PASS [   0.003s] ( 648/1704) eml_rt heap::tests::ctx::fast::exit_abort_targets_the_dummy
+        PASS [   0.002s] ( 649/1704) eml_rt heap::tests::ctx::fast::find_returns_the_innermost_evidence_or_none
+        PASS [   0.002s] ( 650/1704) eml_rt heap::tests::ctx::fast::lookup_finds_the_innermost_evidence
+        PASS [   0.003s] ( 651/1704) eml_rt heap::tests::ctx::fast::lookups_and_masks_count_the_list_nodes_they_visit
+        PASS [   0.002s] ( 652/1704) eml_rt heap::tests::ctx::fast::misused_yields_are_reported_in_checked_mode
+        PASS [   0.002s] ( 653/1704) eml_rt heap::tests::ctx::fast::perform_in_place
+        PASS [   0.003s] ( 654/1704) eml_rt heap::tests::ctx::fast::poll_reports_a_terminate
+        PASS [   0.002s] ( 655/1704) eml_rt heap::tests::ctx::fast::poll_reports_each_stop
+        PASS [   0.002s] ( 656/1704) eml_rt heap::tests::ctx::fast::replacing_a_state_that_reaches_its_evidence
+        PASS [   0.002s] ( 657/1704) eml_rt heap::tests::ctx::fast::switch_task_exchanges_lists_and_workers_without_rc_work
+        PASS [   0.002s] ( 658/1704) eml_rt heap::tests::ctx::fast::switch_task_rebases_the_depth_limit
+        PASS [   0.002s] ( 659/1704) eml_rt heap::tests::ctx::fast::taking_the_outer_list_leaves_a_retired_evidence
+        PASS [   0.002s] ( 660/1704) eml_rt heap::tests::ctx::fast::the_outer_list_of_a_shared_evidence_is_not_writable
+        PASS [   0.002s] ( 661/1704) eml_rt heap::tests::ctx::fast::the_state_of_a_shared_evidence_is_not_writable
+        PASS [   0.002s] ( 662/1704) eml_rt heap::tests::ctx::fast::yield_abort_leaves_no_continuation
+        PASS [   0.002s] ( 663/1704) eml_rt heap::tests::ctx::fast::yield_and_resume_once
+        PASS [   0.003s] ( 664/1704) eml_rt heap::tests::ctx::fast::yield_status_tells_targets_apart
+        PASS [   0.002s] ( 665/1704) eml_rt heap::tests::ctx::fast::yields_and_continuation_frames_are_counted
+        PASS [   0.002s] ( 666/1704) eml_rt heap::tests::ctx::the_native_offsets_are_pinned
+        PASS [   0.003s] ( 667/1704) eml_rt heap::tests::externs::a_failed_wait_is_shown_as_waiting
+        PASS [   0.002s] ( 668/1704) eml_rt heap::tests::externs::an_engine_held_failure_is_neither_a_panic_nor_an_io_error
+        PASS [   0.002s] ( 669/1704) eml_rt heap::tests::externs::arithmetic_matches_checked_rust
+        PASS [   0.002s] ( 670/1704) eml_rt heap::tests::externs::bits_match_plain_rust
+        PASS [   0.002s] ( 671/1704) eml_rt heap::tests::externs::bools_compare_by_tag
+        PASS [   0.002s] ( 672/1704) eml_rt heap::tests::externs::check_index_accepts_only_positions_inside_the_length
+        PASS [   0.003s] ( 673/1704) eml_rt heap::tests::externs::checked::a_borrowed_file_is_read_in_byte_lines
+        PASS [   0.002s] ( 674/1704) eml_rt heap::tests::externs::checked::a_borrowed_file_is_read_line_by_line
+        PASS [   0.002s] ( 675/1704) eml_rt heap::tests::externs::checked::a_borrowed_file_is_read_whole_and_closed
+        PASS [   0.002s] ( 676/1704) eml_rt heap::tests::externs::checked::a_borrowed_file_is_read_whole_as_bytes
+        PASS [   0.007s] ( 677/1704) eml_rt heap::tests::externs::checked::a_borrowed_read_past_the_memory_limit_stops
+        PASS [   0.003s] ( 678/1704) eml_rt heap::tests::externs::checked::a_borrowed_read_refuses_a_non_file_or_a_shared_file
+        PASS [   0.003s] ( 679/1704) eml_rt heap::tests::externs::checked::a_borrowed_read_stops_on_an_interrupt
+        PASS [   0.003s] ( 680/1704) eml_rt heap::tests::externs::checked::a_failed_borrowed_line_read_keeps_the_file
+        PASS [   0.002s] ( 681/1704) eml_rt heap::tests::externs::checked::a_failed_borrowed_read_keeps_the_file
+        PASS [   0.002s] ( 682/1704) eml_rt heap::tests::externs::checked::a_failed_byte_line_read_releases_the_partial_line
+        PASS [   0.003s] ( 683/1704) eml_rt heap::tests::externs::checked::a_failed_chunk_read_releases_the_bytes
+        PASS [   0.003s] ( 684/1704) eml_rt heap::tests::externs::checked::a_failed_write_still_releases_the_text
+        PASS [   0.003s] ( 685/1704) eml_rt heap::tests::externs::checked::a_long_unsized_borrowed_file_is_read_in_chunks
+        PASS [   0.003s] ( 686/1704) eml_rt heap::tests::externs::checked::a_missing_file_is_a_fault_naming_its_path
+        PASS [   0.002s] ( 687/1704) eml_rt heap::tests::externs::checked::a_slice_counts_the_bytes_it_copies
+        PASS [   0.003s] ( 688/1704) eml_rt heap::tests::externs::checked::a_string_extern_refuses_a_non_string
+        PASS [   0.002s] ( 689/1704) eml_rt heap::tests::externs::checked::an_empty_borrowed_file_reads_as_an_empty_string
+        PASS [   0.002s] ( 690/1704) eml_rt heap::tests::externs::checked::an_interrupted_borrowed_read_is_retried
+        PASS [   0.003s] ( 691/1704) eml_rt heap::tests::externs::checked::an_interrupted_borrowed_read_stops_when_the_stop_word_is_set
+        PASS [   0.003s] ( 692/1704) eml_rt heap::tests::externs::checked::appending_counts_the_bytes_it_copies
+        PASS [   0.002s] ( 693/1704) eml_rt heap::tests::externs::checked::char_at_and_push_refuse_a_non_string
+        PASS [   0.002s] ( 694/1704) eml_rt heap::tests::externs::checked::char_at_reads_a_char_at_a_byte_position
+        PASS [   0.003s] ( 695/1704) eml_rt heap::tests::externs::checked::chars_display_as_utf8
+        PASS [   0.003s] ( 696/1704) eml_rt heap::tests::externs::checked::chunks_are_appended_to_the_given_bytes
+        PASS [   0.002s] ( 697/1704) eml_rt heap::tests::externs::checked::copy_string_copies_up_to_a_number_of_chars
+        PASS [   0.002s] ( 698/1704) eml_rt heap::tests::externs::checked::copy_string_reads_a_region_string
+        PASS [   0.002s] ( 699/1704) eml_rt heap::tests::externs::checked::copy_string_refuses_a_non_string
+        PASS [   0.002s] ( 700/1704) eml_rt heap::tests::externs::checked::ints_show_in_decimal
+        PASS [   0.002s] ( 701/1704) eml_rt heap::tests::externs::checked::print_line_writes_and_flushes
+        PASS [   0.002s] ( 702/1704) eml_rt heap::tests::externs::checked::println_refuses_a_non_string
+        PASS [   0.002s] ( 703/1704) eml_rt heap::tests::externs::checked::println_writes_a_line_and_releases_its_text
+        PASS [   0.002s] ( 704/1704) eml_rt heap::tests::externs::checked::push_appends_the_utf8_of_a_char
+        PASS [   0.002s] ( 705/1704) eml_rt heap::tests::externs::checked::shows_count_the_bytes_they_write
+        PASS [   0.002s] ( 706/1704) eml_rt heap::tests::externs::checked::strings_compare_by_bytes
+        PASS [   0.002s] ( 707/1704) eml_rt heap::tests::externs::checked::strings_show_with_their_escapes
+        PASS [   0.033s] ( 708/1704) eml_rt heap::tests::externs::checked::the_externs_match_the_table
+        PASS [   0.003s] ( 709/1704) eml_rt heap::tests::externs::checked::the_same_string_on_both_sides
+        PASS [   0.003s] ( 710/1704) eml_rt heap::tests::externs::checked::the_string_core_reads_by_byte_positions
+        PASS [   0.003s] ( 711/1704) eml_rt heap::tests::externs::checked::the_string_core_refuses_a_non_string
+        PASS [   0.003s] ( 712/1704) eml_rt heap::tests::externs::child_faults_are_shown_and_caught
+        PASS [   0.005s] ( 713/1704) eml_rt heap::tests::externs::every_power_of_two_shows_and_reads_back
+        PASS [   0.003s] ( 714/1704) eml_rt heap::tests::externs::fast::a_borrowed_file_is_read_in_byte_lines
+        PASS [   0.003s] ( 715/1704) eml_rt heap::tests::externs::fast::a_borrowed_file_is_read_line_by_line
+        PASS [   0.003s] ( 716/1704) eml_rt heap::tests::externs::fast::a_borrowed_file_is_read_whole_and_closed
+        PASS [   0.003s] ( 717/1704) eml_rt heap::tests::externs::fast::a_borrowed_file_is_read_whole_as_bytes
+        PASS [   0.006s] ( 718/1704) eml_rt heap::tests::externs::fast::a_borrowed_read_past_the_memory_limit_stops
+        PASS [   0.003s] ( 719/1704) eml_rt heap::tests::externs::fast::a_borrowed_read_refuses_a_non_file_or_a_shared_file
+        PASS [   0.003s] ( 720/1704) eml_rt heap::tests::externs::fast::a_borrowed_read_stops_on_an_interrupt
+        PASS [   0.002s] ( 721/1704) eml_rt heap::tests::externs::fast::a_failed_borrowed_line_read_keeps_the_file
+        PASS [   0.002s] ( 722/1704) eml_rt heap::tests::externs::fast::a_failed_borrowed_read_keeps_the_file
+        PASS [   0.003s] ( 723/1704) eml_rt heap::tests::externs::fast::a_failed_byte_line_read_releases_the_partial_line
+        PASS [   0.003s] ( 724/1704) eml_rt heap::tests::externs::fast::a_failed_chunk_read_releases_the_bytes
+        PASS [   0.002s] ( 725/1704) eml_rt heap::tests::externs::fast::a_failed_write_still_releases_the_text
+        PASS [   0.003s] ( 726/1704) eml_rt heap::tests::externs::fast::a_long_unsized_borrowed_file_is_read_in_chunks
+        PASS [   0.003s] ( 727/1704) eml_rt heap::tests::externs::fast::a_missing_file_is_a_fault_naming_its_path
+        PASS [   0.003s] ( 728/1704) eml_rt heap::tests::externs::fast::a_slice_counts_the_bytes_it_copies
+        PASS [   0.002s] ( 729/1704) eml_rt heap::tests::externs::fast::a_string_extern_refuses_a_non_string
+        PASS [   0.002s] ( 730/1704) eml_rt heap::tests::externs::fast::an_empty_borrowed_file_reads_as_an_empty_string
+        PASS [   0.003s] ( 731/1704) eml_rt heap::tests::externs::fast::an_interrupted_borrowed_read_is_retried
+        PASS [   0.003s] ( 732/1704) eml_rt heap::tests::externs::fast::an_interrupted_borrowed_read_stops_when_the_stop_word_is_set
+        PASS [   0.002s] ( 733/1704) eml_rt heap::tests::externs::fast::appending_counts_the_bytes_it_copies
+        PASS [   0.002s] ( 734/1704) eml_rt heap::tests::externs::fast::char_at_and_push_refuse_a_non_string
+        PASS [   0.002s] ( 735/1704) eml_rt heap::tests::externs::fast::char_at_reads_a_char_at_a_byte_position
+        PASS [   0.002s] ( 736/1704) eml_rt heap::tests::externs::fast::chars_display_as_utf8
+        PASS [   0.003s] ( 737/1704) eml_rt heap::tests::externs::fast::chunks_are_appended_to_the_given_bytes
+        PASS [   0.002s] ( 738/1704) eml_rt heap::tests::externs::fast::copy_string_copies_up_to_a_number_of_chars
+        PASS [   0.002s] ( 739/1704) eml_rt heap::tests::externs::fast::copy_string_reads_a_region_string
+        PASS [   0.002s] ( 740/1704) eml_rt heap::tests::externs::fast::copy_string_refuses_a_non_string
+        PASS [   0.002s] ( 741/1704) eml_rt heap::tests::externs::fast::ints_show_in_decimal
+        PASS [   0.003s] ( 742/1704) eml_rt heap::tests::externs::fast::print_line_writes_and_flushes
+        PASS [   0.002s] ( 743/1704) eml_rt heap::tests::externs::fast::println_refuses_a_non_string
+        PASS [   0.002s] ( 744/1704) eml_rt heap::tests::externs::fast::println_writes_a_line_and_releases_its_text
+        PASS [   0.003s] ( 745/1704) eml_rt heap::tests::externs::fast::push_appends_the_utf8_of_a_char
+        PASS [   0.002s] ( 746/1704) eml_rt heap::tests::externs::fast::shows_count_the_bytes_they_write
+        PASS [   0.002s] ( 747/1704) eml_rt heap::tests::externs::fast::strings_compare_by_bytes
+        PASS [   0.003s] ( 748/1704) eml_rt heap::tests::externs::fast::strings_show_with_their_escapes
+        PASS [   0.026s] ( 749/1704) eml_rt heap::tests::externs::fast::the_externs_match_the_table
+        PASS [   0.003s] ( 750/1704) eml_rt heap::tests::externs::fast::the_same_string_on_both_sides
+        PASS [   0.003s] ( 751/1704) eml_rt heap::tests::externs::fast::the_string_core_reads_by_byte_positions
+        PASS [   0.003s] ( 752/1704) eml_rt heap::tests::externs::fast::the_string_core_refuses_a_non_string
+        PASS [   0.002s] ( 753/1704) eml_rt heap::tests::externs::faults_print_their_listed_texts
+        PASS [   0.002s] ( 754/1704) eml_rt heap::tests::externs::faults_stay_small
+        PASS [   0.003s] ( 755/1704) eml_rt heap::tests::externs::find_byte_matches_a_naive_loop
+        PASS [   0.003s] ( 756/1704) eml_rt heap::tests::externs::find_byte_under_find_bytes_matches_windows
+        PASS [   0.002s] ( 757/1704) eml_rt heap::tests::externs::float_conversions_and_formats_match_rust
+        PASS [   0.002s] ( 758/1704) eml_rt heap::tests::externs::float_operations_match_rust
+        PASS [   0.002s] ( 759/1704) eml_rt heap::tests::externs::invalid_utf8_faults_panic
+        PASS [   0.002s] ( 760/1704) eml_rt heap::tests::externs::io_faults_map_to_their_kinds
+        PASS [   0.003s] ( 761/1704) eml_rt heap::tests::externs::only_value_faults_and_second_opens_panic
+        PASS [   0.002s] ( 762/1704) eml_rt heap::tests::externs::raised_is_shown_and_caught_as_io
+        PASS [   0.003s] ( 763/1704) eml_rt heap::tests::frozen::attaching_a_non_descendant_panics_checked
+        PASS [   0.002s] ( 764/1704) eml_rt heap::tests::frozen::attaching_a_non_descendant_panics_fast
+        PASS [   0.003s] ( 765/1704) eml_rt heap::tests::frozen::attaching_an_ancestor_panics_checked
+        PASS [   0.003s] ( 766/1704) eml_rt heap::tests::frozen::attaching_an_ancestor_panics_fast
+        PASS [   0.002s] ( 767/1704) eml_rt heap::tests::frozen::checked::attach_moves_to_a_descendant
+        PASS [   0.002s] ( 768/1704) eml_rt heap::tests::frozen::checked::chains_hold_constants_that_point_into_ancestors
+        PASS [   0.002s] ( 769/1704) eml_rt heap::tests::frozen::checked::drop_order_does_not_matter
+        PASS [   0.002s] ( 770/1704) eml_rt heap::tests::frozen::checked::freezing_a_foreign_object_is_refused
+        PASS [   0.002s] ( 771/1704) eml_rt heap::tests::frozen::checked::freezing_a_mortal_object_is_refused
+        PASS [   0.002s] ( 772/1704) eml_rt heap::tests::frozen::checked::freezing_a_token_is_refused
+        PASS [   0.002s] ( 773/1704) eml_rt heap::tests::frozen::checked::freezing_after_freeing_keeps_only_live_blocks
+        PASS [   0.002s] ( 774/1704) eml_rt heap::tests::frozen::checked::freezing_immortal_constants_succeeds
+        PASS [   0.002s] ( 775/1704) eml_rt heap::tests::frozen::checked::frozen_empty_arrays_carry_the_count_word
+        PASS [   0.078s] ( 776/1704) eml_rt heap::tests::frozen::checked::long_chains_drop_without_recursion
+        PASS [   0.003s] ( 777/1704) eml_rt heap::tests::frozen::checked::own_objects_hold_region_words
+        PASS [   0.003s] ( 778/1704) eml_rt heap::tests::frozen::checked::region_objects_are_not_counted
+        PASS [   0.003s] ( 779/1704) eml_rt heap::tests::frozen::checked::region_words_go_through_every_operation
+        PASS [   0.003s] ( 780/1704) eml_rt heap::tests::frozen::fast::attach_moves_to_a_descendant
+        PASS [   0.003s] ( 781/1704) eml_rt heap::tests::frozen::fast::chains_hold_constants_that_point_into_ancestors
+        PASS [   0.002s] ( 782/1704) eml_rt heap::tests::frozen::fast::drop_order_does_not_matter
+        PASS [   0.002s] ( 783/1704) eml_rt heap::tests::frozen::fast::freezing_a_foreign_object_is_refused
+        PASS [   0.002s] ( 784/1704) eml_rt heap::tests::frozen::fast::freezing_a_mortal_object_is_refused
+        PASS [   0.002s] ( 785/1704) eml_rt heap::tests::frozen::fast::freezing_a_token_is_refused
+        PASS [   0.002s] ( 786/1704) eml_rt heap::tests::frozen::fast::freezing_after_freeing_keeps_only_live_blocks
+        PASS [   0.003s] ( 787/1704) eml_rt heap::tests::frozen::fast::freezing_immortal_constants_succeeds
+        PASS [   0.002s] ( 788/1704) eml_rt heap::tests::frozen::fast::frozen_empty_arrays_carry_the_count_word
+        PASS [   0.052s] ( 789/1704) eml_rt heap::tests::frozen::fast::long_chains_drop_without_recursion
+        PASS [   0.003s] ( 790/1704) eml_rt heap::tests::frozen::fast::own_objects_hold_region_words
+        PASS [   0.003s] ( 791/1704) eml_rt heap::tests::frozen::fast::region_objects_are_not_counted
+        PASS [   0.002s] ( 792/1704) eml_rt heap::tests::frozen::fast::region_words_go_through_every_operation
+        PASS [   0.002s] ( 793/1704) eml_rt heap::tests::host::std_host::a_block_host_holds_writes_until_flush
+        PASS [   0.002s] ( 794/1704) eml_rt heap::tests::host::std_host::a_block_host_writes_on_flush
+        PASS [   0.002s] ( 795/1704) eml_rt heap::tests::host::std_host::a_directory_does_not_open
+        PASS [   0.002s] ( 796/1704) eml_rt heap::tests::host::std_host::a_dropped_block_host_writes_what_it_holds
+        PASS [   0.051s] ( 797/1704) eml_rt heap::tests::host::std_host::a_failed_stage_kills_the_stages_before_it
+        PASS [   0.108s] ( 798/1704) eml_rt heap::tests::host::std_host::a_failed_stage_names_its_program
+        PASS [   0.003s] ( 799/1704) eml_rt heap::tests::host::std_host::a_file_is_opened_for_writing_under_the_root
+        PASS [   0.003s] ( 800/1704) eml_rt heap::tests::host::std_host::a_here_file_reads_back_its_bytes_and_has_no_name
+        PASS [   0.003s] ( 801/1704) eml_rt heap::tests::host::std_host::a_host_without_a_standard_input_refuses_to_read_it
+        PASS [   0.003s] ( 802/1704) eml_rt heap::tests::host::std_host::a_launch_error_names_the_file_it_could_not_open
+        PASS [   0.002s] ( 803/1704) eml_rt heap::tests::host::std_host::a_line_host_flushes_a_write_with_a_newline
+        PASS [   0.002s] ( 804/1704) eml_rt heap::tests::host::std_host::a_line_host_writes_each_line_at_once
+        PASS [   0.003s] ( 805/1704) eml_rt heap::tests::host::std_host::a_poisoned_lock_is_recovered
+        PASS [   0.003s] ( 806/1704) eml_rt heap::tests::host::std_host::a_raw_open_of_a_missing_file_is_not_found
+        PASS [   0.002s] ( 807/1704) eml_rt heap::tests::host::std_host::a_raw_open_refuses_a_directory_as_not_a_regular_file
+        PASS [   0.005s] ( 808/1704) eml_rt heap::tests::host::std_host::a_spawned_child_runs_in_its_directory
+        PASS [   0.077s] ( 809/1704) eml_rt heap::tests::host::std_host::a_spawned_child_talks_through_pipes
+        PASS [   0.004s] ( 810/1704) eml_rt heap::tests::host::std_host::a_stderr_pipe_is_given_to_the_last_stage_only
+        PASS [   0.003s] ( 811/1704) eml_rt heap::tests::host::std_host::an_impossible_variable_name_is_unset
+        PASS [   0.003s] ( 812/1704) eml_rt heap::tests::host::std_host::files_open_under_the_root_or_by_absolute_path
+        PASS [   0.003s] ( 813/1704) eml_rt heap::tests::host::std_host::the_error_stream_flushes_every_write
+        PASS [   0.003s] ( 814/1704) eml_rt heap::tests::host::std_host::the_error_stream_is_written_by_line
+        PASS [   0.004s] ( 815/1704) eml_rt heap::tests::host::std_host::the_spawn_hook_wraps_each_stage
+        PASS [   0.003s] ( 816/1704) eml_rt heap::tests::recover::a_refused_recovery_leaves_the_table_as_it_was
+        PASS [   0.003s] ( 817/1704) eml_rt heap::tests::recover::checked::recovery_copies_floats
+        PASS [   0.003s] ( 818/1704) eml_rt heap::tests::recover::checked::recovery_copies_shared_objects_as_local
+        PASS [   0.003s] ( 819/1704) eml_rt heap::tests::recover::checked::recovery_copies_shared_strings_and_bytes_of_another_worker
+        PASS [   0.003s] ( 820/1704) eml_rt heap::tests::recover::checked::recovery_copies_unboxed_arrays
+        PASS [   0.003s] ( 821/1704) eml_rt heap::tests::recover::checked::recovery_empties_the_evv_and_the_yield_state
+        PASS [   0.003s] ( 822/1704) eml_rt heap::tests::recover::checked::recovery_keeps_only_what_the_roots_reach
+        PASS [   0.003s] ( 823/1704) eml_rt heap::tests::recover::checked::recovery_keeps_the_count_word_of_short_arrays
+        PASS [   0.061s] ( 824/1704) eml_rt heap::tests::recover::checked::recovery_needs_no_memory_in_proportion_to_the_old_heap
+        PASS [   0.003s] ( 825/1704) eml_rt heap::tests::recover::checked::recovery_refuses_a_lin_unboxed_array
+        PASS [   0.003s] ( 826/1704) eml_rt heap::tests::recover::checked::recovery_refuses_what_it_cannot_copy
+        PASS [   0.003s] ( 827/1704) eml_rt heap::tests::recover::checked::recovery_still_refuses_a_lin_object_at_a_negative_rc
+        PASS [   0.002s] ( 828/1704) eml_rt heap::tests::recover::checked_recovery_counts_its_copies
+        PASS [   0.003s] ( 829/1704) eml_rt heap::tests::recover::checked_recovery_counts_shared_strings_of_another_worker_as_its_own
+        PASS [   0.002s] ( 830/1704) eml_rt heap::tests::recover::checked_recovery_refuses_a_root_on_an_unregistered_page
+        PASS [   0.003s] ( 831/1704) eml_rt heap::tests::recover::checked_recovery_refuses_freed_objects_and_token_boxes
+        PASS [   0.002s] ( 832/1704) eml_rt heap::tests::recover::fast::recovery_copies_floats
+        PASS [   0.002s] ( 833/1704) eml_rt heap::tests::recover::fast::recovery_copies_shared_objects_as_local
+        PASS [   0.003s] ( 834/1704) eml_rt heap::tests::recover::fast::recovery_copies_shared_strings_and_bytes_of_another_worker
+        PASS [   0.003s] ( 835/1704) eml_rt heap::tests::recover::fast::recovery_copies_unboxed_arrays
+        PASS [   0.003s] ( 836/1704) eml_rt heap::tests::recover::fast::recovery_empties_the_evv_and_the_yield_state
+        PASS [   0.003s] ( 837/1704) eml_rt heap::tests::recover::fast::recovery_keeps_only_what_the_roots_reach
+        PASS [   0.003s] ( 838/1704) eml_rt heap::tests::recover::fast::recovery_keeps_the_count_word_of_short_arrays
+        PASS [   0.030s] ( 839/1704) eml_rt heap::tests::recover::fast::recovery_needs_no_memory_in_proportion_to_the_old_heap
+        PASS [   0.003s] ( 840/1704) eml_rt heap::tests::recover::fast::recovery_refuses_a_lin_unboxed_array
+        PASS [   0.003s] ( 841/1704) eml_rt heap::tests::recover::fast::recovery_refuses_what_it_cannot_copy
+        PASS [   0.003s] ( 842/1704) eml_rt heap::tests::recover::fast::recovery_still_refuses_a_lin_object_at_a_negative_rc
+        PASS [   0.003s] ( 843/1704) eml_rt heap::tests::remote::a_check_refuses_a_heap_with_pending_frees
+        PASS [   0.003s] ( 844/1704) eml_rt heap::tests::remote::checked::large_frees_do_not_count_toward_the_walk
+        PASS [   0.003s] ( 845/1704) eml_rt heap::tests::remote::checked::reclaim_changes_no_work_counter
+        PASS [   0.003s] ( 846/1704) eml_rt heap::tests::remote::checked::reclaim_if_due_waits_for_enough_frees
+        PASS [   0.003s] ( 847/1704) eml_rt heap::tests::remote::fast::large_frees_do_not_count_toward_the_walk
+        PASS [   0.003s] ( 848/1704) eml_rt heap::tests::remote::fast::reclaim_changes_no_work_counter
+        PASS [   0.003s] ( 849/1704) eml_rt heap::tests::remote::fast::reclaim_if_due_waits_for_enough_frees
+        PASS [   0.003s] ( 850/1704) eml_rt heap::tests::remote::walks_reclaim_first
+        PASS [   0.003s] ( 851/1704) eml_rt heap::tests::reuse::a_token_cannot_be_used_twice_even_after_its_box_is_a_token_again
+        PASS [   0.003s] ( 852/1704) eml_rt heap::tests::reuse::a_token_of_another_class_is_an_error
+        PASS [   0.003s] ( 853/1704) eml_rt heap::tests::reuse::an_unused_token_is_a_leak
+        PASS [   0.003s] ( 854/1704) eml_rt heap::tests::reuse::another_worker_cannot_take_a_token
+        PASS [   0.003s] ( 855/1704) eml_rt heap::tests::reuse::checked::a_box_moves_to_another_type_of_the_same_size
+        PASS [   0.003s] ( 856/1704) eml_rt heap::tests::reuse::checked::a_heap_dropped_with_an_outstanding_token_and_large_objects_is_clean
+        PASS [   0.003s] ( 857/1704) eml_rt heap::tests::reuse::checked::a_shared_marked_object_is_never_a_token
+        PASS [   0.003s] ( 858/1704) eml_rt heap::tests::reuse::checked::a_shared_object_is_never_a_token
+        PASS [   0.003s] ( 859/1704) eml_rt heap::tests::reuse::checked::a_unique_cell_is_reused_in_place_without_writing_fields
+        PASS [   0.003s] ( 860/1704) eml_rt heap::tests::reuse::checked::drop_token_frees_the_box
+        PASS [   0.003s] ( 861/1704) eml_rt heap::tests::reuse::checked::kept_fields_return_to_edges_after_con_at
+        PASS [   0.003s] ( 862/1704) eml_rt heap::tests::reuse::fast::a_box_moves_to_another_type_of_the_same_size
+        PASS [   0.003s] ( 863/1704) eml_rt heap::tests::reuse::fast::a_heap_dropped_with_an_outstanding_token_and_large_objects_is_clean
+        PASS [   0.003s] ( 864/1704) eml_rt heap::tests::reuse::fast::a_shared_marked_object_is_never_a_token
+        PASS [   0.003s] ( 865/1704) eml_rt heap::tests::reuse::fast::a_shared_object_is_never_a_token
+        PASS [   0.003s] ( 866/1704) eml_rt heap::tests::reuse::fast::a_unique_cell_is_reused_in_place_without_writing_fields
+        PASS [   0.002s] ( 867/1704) eml_rt heap::tests::reuse::fast::drop_token_frees_the_box
+        PASS [   0.003s] ( 868/1704) eml_rt heap::tests::reuse::fast::kept_fields_return_to_edges_after_con_at
+        PASS [   0.003s] ( 869/1704) eml_rt heap::tests::reuse::only_unique_data_becomes_a_token
+        PASS [   0.002s] ( 870/1704) eml_rt heap::tests::reuse::reuse_in_place_rejects_a_kept_lin_bit_and_another_shape
+        PASS [   0.003s] ( 871/1704) eml_rt heap::tests::roots::checked::a_root_is_set_once
+        PASS [   0.003s] ( 872/1704) eml_rt heap::tests::roots::checked::a_root_keeps_its_value_until_taken
+        PASS [   0.002s] ( 873/1704) eml_rt heap::tests::roots::checked::an_empty_root_is_misuse
+        PASS [   0.003s] ( 874/1704) eml_rt heap::tests::roots::checked::roots_reads_the_table_in_order
+        PASS [   0.003s] ( 875/1704) eml_rt heap::tests::roots::checked::the_table_grows_to_the_index
+        PASS [   0.002s] ( 876/1704) eml_rt heap::tests::roots::fast::a_root_is_set_once
+        PASS [   0.003s] ( 877/1704) eml_rt heap::tests::roots::fast::a_root_keeps_its_value_until_taken
+        PASS [   0.003s] ( 878/1704) eml_rt heap::tests::roots::fast::an_empty_root_is_misuse
+        PASS [   0.003s] ( 879/1704) eml_rt heap::tests::roots::fast::roots_reads_the_table_in_order
+        PASS [   0.003s] ( 880/1704) eml_rt heap::tests::roots::fast::the_table_grows_to_the_index
+        PASS [   0.003s] ( 881/1704) eml_rt heap::tests::script::checked::a_child_gets_its_lists_split
+        PASS [   0.003s] ( 882/1704) eml_rt heap::tests::script::checked::a_child_handle_reads_writes_and_refuses
+        PASS [   0.003s] ( 883/1704) eml_rt heap::tests::script::checked::a_child_stops_on_an_interrupt
+        PASS [   0.003s] ( 884/1704) eml_rt heap::tests::script::checked::a_failed_flush_releases_the_handle
+        PASS [   0.003s] ( 885/1704) eml_rt heap::tests::script::checked::a_failed_stdin_read_leaves_the_reader_in_the_slot
+        PASS [   0.003s] ( 886/1704) eml_rt heap::tests::script::checked::a_failed_write_releases_the_handle
+        PASS [   0.003s] ( 887/1704) eml_rt heap::tests::script::checked::a_handle_of_another_stream_is_refused
+        PASS [   0.018s] ( 888/1704) eml_rt heap::tests::script::checked::a_line_read_refills_once_per_64_kib
+        PASS [   0.003s] ( 889/1704) eml_rt heap::tests::script::checked::a_long_line_is_read_across_chunks
+        PASS [   0.003s] ( 890/1704) eml_rt heap::tests::script::checked::a_read_handle_is_refused_by_writes_and_flushes
+        PASS [   0.002s] ( 891/1704) eml_rt heap::tests::script::checked::a_read_of_the_standard_input_stops_on_an_interrupt
+        PASS [   0.002s] ( 892/1704) eml_rt heap::tests::script::checked::a_second_open_of_a_stream_is_in_use
+        PASS [   0.003s] ( 893/1704) eml_rt heap::tests::script::checked::an_argument_that_is_not_utf8_is_a_fault
+        PASS [   0.003s] ( 894/1704) eml_rt heap::tests::script::checked::arguments_are_read_by_index
+        PASS [   0.003s] ( 895/1704) eml_rt heap::tests::script::checked::environment_variables_are_read_by_name
+        PASS [   0.003s] ( 896/1704) eml_rt heap::tests::script::checked::eprintln_writes_to_the_standard_error
+        PASS [   0.003s] ( 897/1704) eml_rt heap::tests::script::checked::stream_handles_write_into_the_host_buffers
+        PASS [   0.003s] ( 898/1704) eml_rt heap::tests::script::checked::the_output_is_flushed_before_the_standard_input_is_read
+        PASS [   0.003s] ( 899/1704) eml_rt heap::tests::script::checked::the_standard_input_can_be_unavailable_or_not_utf8
+        PASS [   0.003s] ( 900/1704) eml_rt heap::tests::script::checked::the_standard_input_is_read_by_lines_or_whole
+        PASS [   0.002s] ( 901/1704) eml_rt heap::tests::script::fast::a_child_gets_its_lists_split
+        PASS [   0.003s] ( 902/1704) eml_rt heap::tests::script::fast::a_child_handle_reads_writes_and_refuses
+        PASS [   0.002s] ( 903/1704) eml_rt heap::tests::script::fast::a_child_stops_on_an_interrupt
+        PASS [   0.002s] ( 904/1704) eml_rt heap::tests::script::fast::a_failed_flush_releases_the_handle
+        PASS [   0.002s] ( 905/1704) eml_rt heap::tests::script::fast::a_failed_stdin_read_leaves_the_reader_in_the_slot
+        PASS [   0.002s] ( 906/1704) eml_rt heap::tests::script::fast::a_failed_write_releases_the_handle
+        PASS [   0.003s] ( 907/1704) eml_rt heap::tests::script::fast::a_handle_of_another_stream_is_refused
+        PASS [   0.010s] ( 908/1704) eml_rt heap::tests::script::fast::a_line_read_refills_once_per_64_kib
+        PASS [   0.003s] ( 909/1704) eml_rt heap::tests::script::fast::a_long_line_is_read_across_chunks
+        PASS [   0.003s] ( 910/1704) eml_rt heap::tests::script::fast::a_read_handle_is_refused_by_writes_and_flushes
+        PASS [   0.002s] ( 911/1704) eml_rt heap::tests::script::fast::a_read_of_the_standard_input_stops_on_an_interrupt
+        PASS [   0.002s] ( 912/1704) eml_rt heap::tests::script::fast::a_second_open_of_a_stream_is_in_use
+        PASS [   0.003s] ( 913/1704) eml_rt heap::tests::script::fast::an_argument_that_is_not_utf8_is_a_fault
+        PASS [   0.002s] ( 914/1704) eml_rt heap::tests::script::fast::arguments_are_read_by_index
+        PASS [   0.003s] ( 915/1704) eml_rt heap::tests::script::fast::environment_variables_are_read_by_name
+        PASS [   0.003s] ( 916/1704) eml_rt heap::tests::script::fast::eprintln_writes_to_the_standard_error
+        PASS [   0.003s] ( 917/1704) eml_rt heap::tests::script::fast::stream_handles_write_into_the_host_buffers
+        PASS [   0.002s] ( 918/1704) eml_rt heap::tests::script::fast::the_output_is_flushed_before_the_standard_input_is_read
+        PASS [   0.002s] ( 919/1704) eml_rt heap::tests::script::fast::the_standard_input_can_be_unavailable_or_not_utf8
+        PASS [   0.002s] ( 920/1704) eml_rt heap::tests::script::fast::the_standard_input_is_read_by_lines_or_whole
+        PASS [   0.003s] ( 921/1704) eml_rt heap::tests::share::a_lin_object_on_the_shared_side_is_an_error
+        PASS [   0.002s] ( 922/1704) eml_rt heap::tests::share::a_shared_lin_object_reached_by_share_is_an_error
+        PASS [   0.002s] ( 923/1704) eml_rt heap::tests::share::a_shared_object_reaching_a_local_one_breaks_the_invariant
+        PASS [   0.002s] ( 924/1704) eml_rt heap::tests::share::a_shared_parent_may_reach_a_local_lin_child
+        PASS [   0.003s] ( 925/1704) eml_rt heap::tests::share::an_immortal_object_reaching_a_mortal_one_breaks_the_invariant
+        PASS [   0.003s] ( 926/1704) eml_rt heap::tests::share::an_rc2_object_under_a_resent_lin_object_is_an_error
+        PASS [   0.003s] ( 927/1704) eml_rt heap::tests::share::check_invariants_finds_an_rc2_object_in_a_lin_part
+        PASS [   0.008s] ( 928/1704) eml_rt heap::tests::share::checked::a_deep_list_is_shared_without_recursion
+        PASS [   0.003s] ( 929/1704) eml_rt heap::tests::share::checked::a_lin_object_moves_to_the_receiver_and_its_unique_children_move_with_it
+        PASS [   0.002s] ( 930/1704) eml_rt heap::tests::share::checked::a_lin_object_under_a_marked_parent_moves_its_unique_descendants
+        PASS [   0.013s] ( 931/1704) eml_rt heap::tests::share::checked::a_long_unique_list_under_a_lin_root_moves_without_recursion
+        PASS [   0.003s] ( 932/1704) eml_rt heap::tests::share::checked::a_shared_node_under_a_lin_root_is_marked_with_its_unique_child
+        PASS [   0.003s] ( 933/1704) eml_rt heap::tests::share::checked::releasing_a_shared_object_dups_the_kept_fields
+        PASS [   0.002s] ( 934/1704) eml_rt heap::tests::share::checked::releasing_a_shared_parent_takes_its_lin_child_without_dup
+        PASS [   0.003s] ( 935/1704) eml_rt heap::tests::share::checked::releasing_a_unique_object_hands_over_the_kept_fields
+        PASS [   0.002s] ( 936/1704) eml_rt heap::tests::share::checked::resending_a_shared_pair_passes_its_lin_part_to_the_second_receiver
+        PASS [   0.002s] ( 937/1704) eml_rt heap::tests::share::checked::resending_after_marking_an_rc2_node_under_the_lin_part_is_ok
+        PASS [   0.003s] ( 938/1704) eml_rt heap::tests::share::checked::share_refuses_a_counted_immortal
+        PASS [   0.003s] ( 939/1704) eml_rt heap::tests::share::checked::share_stops_at_immortal_objects
+        PASS [   0.003s] ( 940/1704) eml_rt heap::tests::share::checked::share_walks_a_cycle_once
+        PASS [   0.003s] ( 941/1704) eml_rt heap::tests::share::checked::shared_counts_go_through_the_atomic_path
+        PASS [   0.002s] ( 942/1704) eml_rt heap::tests::share::checked::sharing_a_list_marks_every_cell
+        PASS [   0.003s] ( 943/1704) eml_rt heap::tests::share::checked::sharing_with_the_own_worker_marks_only_unr_values
+        PASS [   0.003s] ( 944/1704) eml_rt heap::tests::share::checked::the_expanded_release_matches_the_general_one
+        PASS [   0.003s] ( 945/1704) eml_rt heap::tests::share::checked::unique_descendants_of_a_lin_root_move
+        PASS [   0.003s] ( 946/1704) eml_rt heap::tests::share::counts_move_with_the_walk
+        PASS [   0.006s] ( 947/1704) eml_rt heap::tests::share::fast::a_deep_list_is_shared_without_recursion
+        PASS [   0.002s] ( 948/1704) eml_rt heap::tests::share::fast::a_lin_object_moves_to_the_receiver_and_its_unique_children_move_with_it
+        PASS [   0.002s] ( 949/1704) eml_rt heap::tests::share::fast::a_lin_object_under_a_marked_parent_moves_its_unique_descendants
+        PASS [   0.005s] ( 950/1704) eml_rt heap::tests::share::fast::a_long_unique_list_under_a_lin_root_moves_without_recursion
+        PASS [   0.003s] ( 951/1704) eml_rt heap::tests::share::fast::a_shared_node_under_a_lin_root_is_marked_with_its_unique_child
+        PASS [   0.002s] ( 952/1704) eml_rt heap::tests::share::fast::releasing_a_shared_object_dups_the_kept_fields
+        PASS [   0.002s] ( 953/1704) eml_rt heap::tests::share::fast::releasing_a_shared_parent_takes_its_lin_child_without_dup
+        PASS [   0.002s] ( 954/1704) eml_rt heap::tests::share::fast::releasing_a_unique_object_hands_over_the_kept_fields
+        PASS [   0.002s] ( 955/1704) eml_rt heap::tests::share::fast::resending_a_shared_pair_passes_its_lin_part_to_the_second_receiver
+        PASS [   0.002s] ( 956/1704) eml_rt heap::tests::share::fast::resending_after_marking_an_rc2_node_under_the_lin_part_is_ok
+        PASS [   0.002s] ( 957/1704) eml_rt heap::tests::share::fast::share_refuses_a_counted_immortal
+        PASS [   0.003s] ( 958/1704) eml_rt heap::tests::share::fast::share_stops_at_immortal_objects
+        PASS [   0.003s] ( 959/1704) eml_rt heap::tests::share::fast::share_walks_a_cycle_once
+        PASS [   0.002s] ( 960/1704) eml_rt heap::tests::share::fast::shared_counts_go_through_the_atomic_path
+        PASS [   0.002s] ( 961/1704) eml_rt heap::tests::share::fast::sharing_a_list_marks_every_cell
+        PASS [   0.003s] ( 962/1704) eml_rt heap::tests::share::fast::sharing_with_the_own_worker_marks_only_unr_values
+        PASS [   0.002s] ( 963/1704) eml_rt heap::tests::share::fast::the_expanded_release_matches_the_general_one
+        PASS [   0.003s] ( 964/1704) eml_rt heap::tests::share::fast::unique_descendants_of_a_lin_root_move
+        PASS [   0.002s] ( 965/1704) eml_rt heap::tests::share::fork_marking_lets_the_child_touch_what_the_closure_reaches
+        PASS [   0.002s] ( 966/1704) eml_rt heap::tests::share::release_checks_the_layout
+        PASS [   0.003s] ( 967/1704) eml_rt heap::tests::share::share_counts_the_objects_it_turns_negative
+        PASS [   0.002s] ( 968/1704) eml_rt heap::tests::share::share_leaves_an_immortal_lin_object_alone
+        PASS [   0.002s] ( 969/1704) eml_rt heap::tests::share::sharing_reaches_no_freed_object
+        PASS [   0.002s] ( 970/1704) eml_rt heap::tests::share::the_same_lin_object_reached_twice_is_an_error
+        PASS [   0.002s] ( 971/1704) eml_rt heap::tests::share::using_a_freed_shared_object_is_an_error
+        PASS [   0.002s] ( 972/1704) eml_rt heap::tests::string::checked::a_room_string_takes_pushes_in_place
+        PASS [   0.002s] ( 973/1704) eml_rt heap::tests::string::checked::a_shared_or_foreign_workers_value_is_not_written
+        PASS [   0.002s] ( 974/1704) eml_rt heap::tests::string::checked::a_unique_foreign_value_can_be_written
+        PASS [   0.002s] ( 975/1704) eml_rt heap::tests::string::checked::another_worker_cannot_lend_a_local_bytes
+        PASS [   0.002s] ( 976/1704) eml_rt heap::tests::string::checked::another_worker_cannot_push_to_a_local_left
+        PASS [   0.002s] ( 977/1704) eml_rt heap::tests::string::checked::concat_consumes_both_sides
+        PASS [   0.002s] ( 978/1704) eml_rt heap::tests::string::checked::concat_copies_a_left_on_the_shared_side
+        PASS [   0.002s] ( 979/1704) eml_rt heap::tests::string::checked::concat_of_a_shared_last_reference_twice_is_refused
+        PASS [   0.002s] ( 980/1704) eml_rt heap::tests::string::checked::concat_of_a_string_with_itself
+        PASS [   0.002s] ( 981/1704) eml_rt heap::tests::string::checked::concat_of_an_immortal_with_itself_needs_two_references
+        PASS [   0.003s] ( 982/1704) eml_rt heap::tests::string::checked::concat_of_one_reference_twice_is_refused
+        PASS [   0.003s] ( 983/1704) eml_rt heap::tests::string::checked::errors_leave_the_heap_unchanged
+        PASS [   0.003s] ( 984/1704) eml_rt heap::tests::string::checked::immortal_left_is_copied
+        PASS [   0.002s] ( 985/1704) eml_rt heap::tests::string::checked::immortal_strings_are_never_freed
+        PASS [   0.003s] ( 986/1704) eml_rt heap::tests::string::checked::large_strings_grow_across_pages
+        PASS [   0.002s] ( 987/1704) eml_rt heap::tests::string::checked::leaks_are_named_string
+        PASS [   0.002s] ( 988/1704) eml_rt heap::tests::string::checked::over_released_immortal_left_is_refused_before_allocating
+        PASS [   0.003s] ( 989/1704) eml_rt heap::tests::string::checked::push_copies_a_left_on_the_shared_side
+        PASS [   0.002s] ( 990/1704) eml_rt heap::tests::string::checked::push_grows_a_full_string
+        PASS [   0.002s] ( 991/1704) eml_rt heap::tests::string::checked::push_in_place_keeps_the_box
+        PASS [   0.003s] ( 992/1704) eml_rt heap::tests::string::checked::push_onto_a_literal_copies_without_reading_capacity
+        PASS [   0.003s] ( 993/1704) eml_rt heap::tests::string::checked::raw_words_of_a_string_are_refused
+        PASS [   0.003s] ( 994/1704) eml_rt heap::tests::string::checked::reading_a_data_object_as_a_string_is_refused
+        PASS [   0.004s] ( 995/1704) eml_rt heap::tests::string::checked::regrowth_is_logarithmic
+        PASS [   0.003s] ( 996/1704) eml_rt heap::tests::string::checked::shared_left_is_copied
+        PASS [   0.003s] ( 997/1704) eml_rt heap::tests::string::checked::strings_hold_their_text
+        PASS [   0.002s] ( 998/1704) eml_rt heap::tests::string::fast::a_room_string_takes_pushes_in_place
+        PASS [   0.002s] ( 999/1704) eml_rt heap::tests::string::fast::a_shared_or_foreign_workers_value_is_not_written
+        PASS [   0.003s] (1000/1704) eml_rt heap::tests::string::fast::a_unique_foreign_value_can_be_written
+        PASS [   0.002s] (1001/1704) eml_rt heap::tests::string::fast::another_worker_cannot_lend_a_local_bytes
+        PASS [   0.002s] (1002/1704) eml_rt heap::tests::string::fast::another_worker_cannot_push_to_a_local_left
+        PASS [   0.002s] (1003/1704) eml_rt heap::tests::string::fast::concat_consumes_both_sides
+        PASS [   0.002s] (1004/1704) eml_rt heap::tests::string::fast::concat_copies_a_left_on_the_shared_side
+        PASS [   0.003s] (1005/1704) eml_rt heap::tests::string::fast::concat_of_a_shared_last_reference_twice_is_refused
+        PASS [   0.002s] (1006/1704) eml_rt heap::tests::string::fast::concat_of_a_string_with_itself
+        PASS [   0.002s] (1007/1704) eml_rt heap::tests::string::fast::concat_of_an_immortal_with_itself_needs_two_references
+        PASS [   0.002s] (1008/1704) eml_rt heap::tests::string::fast::concat_of_one_reference_twice_is_refused
+        PASS [   0.002s] (1009/1704) eml_rt heap::tests::string::fast::errors_leave_the_heap_unchanged
+        PASS [   0.003s] (1010/1704) eml_rt heap::tests::string::fast::immortal_left_is_copied
+        PASS [   0.002s] (1011/1704) eml_rt heap::tests::string::fast::immortal_strings_are_never_freed
+        PASS [   0.003s] (1012/1704) eml_rt heap::tests::string::fast::large_strings_grow_across_pages
+        PASS [   0.002s] (1013/1704) eml_rt heap::tests::string::fast::leaks_are_named_string
+        PASS [   0.002s] (1014/1704) eml_rt heap::tests::string::fast::over_released_immortal_left_is_refused_before_allocating
+        PASS [   0.002s] (1015/1704) eml_rt heap::tests::string::fast::push_copies_a_left_on_the_shared_side
+        PASS [   0.002s] (1016/1704) eml_rt heap::tests::string::fast::push_grows_a_full_string
+        PASS [   0.003s] (1017/1704) eml_rt heap::tests::string::fast::push_in_place_keeps_the_box
+        PASS [   0.002s] (1018/1704) eml_rt heap::tests::string::fast::push_onto_a_literal_copies_without_reading_capacity
+        PASS [   0.002s] (1019/1704) eml_rt heap::tests::string::fast::raw_words_of_a_string_are_refused
+        PASS [   0.002s] (1020/1704) eml_rt heap::tests::string::fast::reading_a_data_object_as_a_string_is_refused
+        PASS [   0.003s] (1021/1704) eml_rt heap::tests::string::fast::regrowth_is_logarithmic
+        PASS [   0.002s] (1022/1704) eml_rt heap::tests::string::fast::shared_left_is_copied
+        PASS [   0.002s] (1023/1704) eml_rt heap::tests::string::fast::strings_hold_their_text
+        PASS [   0.003s] (1024/1704) eml_rt heap::tests::transfer::a_freed_object_reached_by_transfer_back_is_use_after_free
+        PASS [   0.003s] (1025/1704) eml_rt heap::tests::transfer::an_object_of_a_third_worker_is_wrong_owner
+        PASS [   0.003s] (1026/1704) eml_rt heap::tests::transfer::checked::a_counted_immortal_under_a_cell_of_the_child_is_refused
+        PASS [   0.002s] (1027/1704) eml_rt heap::tests::transfer::checked::a_counted_immortal_under_a_flipped_cell_is_refused
+        PASS [   0.013s] (1028/1704) eml_rt heap::tests::transfer::checked::a_deep_list_of_the_child_comes_back_without_recursion
+        PASS [   0.009s] (1029/1704) eml_rt heap::tests::transfer::checked::a_deep_shared_list_comes_back_without_recursion
+        PASS [   0.003s] (1030/1704) eml_rt heap::tests::transfer::checked::a_list_of_the_child_comes_back_to_the_parent
+        PASS [   0.003s] (1031/1704) eml_rt heap::tests::transfer::checked::a_poly_pair_with_a_file_comes_back_to_the_parent
+        PASS [   0.002s] (1032/1704) eml_rt heap::tests::transfer::checked::a_shared_lin_object_is_flipped
+        PASS [   0.002s] (1033/1704) eml_rt heap::tests::transfer::checked::a_shared_list_becomes_local_again
+        PASS [   0.003s] (1034/1704) eml_rt heap::tests::transfer::checked::a_shared_object_under_a_cell_of_the_child_stays_shared
+        PASS [   0.003s] (1035/1704) eml_rt heap::tests::transfer::checked::a_shared_poly_pair_returned_as_is_flips_and_its_file_comes_back
+        PASS [   0.002s] (1036/1704) eml_rt heap::tests::transfer::checked::a_value_shared_to_the_current_id_is_received_by_another_id
+        PASS [   0.002s] (1037/1704) eml_rt heap::tests::transfer::checked::shared_counts_above_one_and_immortal_objects_stop
+        PASS [   0.002s] (1038/1704) eml_rt heap::tests::transfer::checked::skipping_transfer_back_leaks_the_list_of_the_child
+        PASS [   0.003s] (1039/1704) eml_rt heap::tests::transfer::fast::a_counted_immortal_under_a_cell_of_the_child_is_refused
+        PASS [   0.002s] (1040/1704) eml_rt heap::tests::transfer::fast::a_counted_immortal_under_a_flipped_cell_is_refused
+        PASS [   0.005s] (1041/1704) eml_rt heap::tests::transfer::fast::a_deep_list_of_the_child_comes_back_without_recursion
+        PASS [   0.006s] (1042/1704) eml_rt heap::tests::transfer::fast::a_deep_shared_list_comes_back_without_recursion
+        PASS [   0.003s] (1043/1704) eml_rt heap::tests::transfer::fast::a_list_of_the_child_comes_back_to_the_parent
+        PASS [   0.003s] (1044/1704) eml_rt heap::tests::transfer::fast::a_poly_pair_with_a_file_comes_back_to_the_parent
+        PASS [   0.002s] (1045/1704) eml_rt heap::tests::transfer::fast::a_shared_lin_object_is_flipped
+        PASS [   0.003s] (1046/1704) eml_rt heap::tests::transfer::fast::a_shared_list_becomes_local_again
+        PASS [   0.002s] (1047/1704) eml_rt heap::tests::transfer::fast::a_shared_object_under_a_cell_of_the_child_stays_shared
+        PASS [   0.002s] (1048/1704) eml_rt heap::tests::transfer::fast::a_shared_poly_pair_returned_as_is_flips_and_its_file_comes_back
+        PASS [   0.002s] (1049/1704) eml_rt heap::tests::transfer::fast::a_value_shared_to_the_current_id_is_received_by_another_id
+        PASS [   0.002s] (1050/1704) eml_rt heap::tests::transfer::fast::shared_counts_above_one_and_immortal_objects_stop
+        PASS [   0.002s] (1051/1704) eml_rt heap::tests::transfer::fast::skipping_transfer_back_leaks_the_list_of_the_child
+        PASS [   0.003s] (1052/1704) eml_rt heap::tests::transfer::the_owners_of_a_list_of_the_child_are_rewritten
+        PASS [   0.002s] (1053/1704) eml_rt heap::tests::transfer::transfer_back_from_the_current_worker_changes_nothing
+        PASS [   0.002s] (1054/1704) eml_rt heap::tests::transfer::transfer_back_moves_the_counts_to_the_current_worker
+        PASS [   0.003s] (1055/1704) eml_rt heap::tests::trusted::a_finalizer_that_panics_in_a_drop_leaves_no_count
+        PASS [   0.002s] (1056/1704) eml_rt heap::tests::trusted::a_lin_part_on_another_heaps_pages_is_walked
+        PASS [   0.003s] (1057/1704) eml_rt heap::tests::trusted::a_notice_from_another_thread_is_seen
+        PASS [   0.002s] (1058/1704) eml_rt heap::tests::trusted::an_interrupt_from_another_thread_is_seen
+        PASS [   0.002s] (1059/1704) eml_rt heap::tests::trusted::an_overlong_read_is_refused_and_the_reader_survives
+        PASS [   0.003s] (1060/1704) eml_rt heap::tests::trusted::an_overlong_read_is_refused_by_a_whole_read
+        PASS [   0.002s] (1061/1704) eml_rt heap::tests::trusted::check_mode_prefixes_change
+        PASS [   0.003s] (1062/1704) eml_rt heap::tests::trusted::checked::a_child_goes_through_the_host
+        PASS [   0.003s] (1063/1704) eml_rt heap::tests::trusted::checked::a_counted_immortal_is_refused_while_its_owner_counts
+        PASS [   0.002s] (1064/1704) eml_rt heap::tests::trusted::checked::a_counted_immortal_of_another_heap_is_refused
+        PASS [   0.003s] (1065/1704) eml_rt heap::tests::trusted::checked::a_dropped_child_is_killed_and_waited
+        PASS [   0.002s] (1066/1704) eml_rt heap::tests::trusted::checked::a_dropped_file_out_writes_its_buffer
+        PASS [   0.003s] (1067/1704) eml_rt heap::tests::trusted::checked::a_dropped_pipeline_kills_and_waits_every_stage
+        PASS [   0.003s] (1068/1704) eml_rt heap::tests::trusted::checked::a_due_reclaim_leaves_few_small_blocks
+        PASS [   0.002s] (1069/1704) eml_rt heap::tests::trusted::checked::a_failed_child_write_releases_the_handle
+        PASS [   0.002s] (1070/1704) eml_rt heap::tests::trusted::checked::a_failed_file_out_write_discards_the_rest
+        PASS [   0.003s] (1071/1704) eml_rt heap::tests::trusted::checked::a_file_out_writes_through_its_buffer
+        PASS [   0.003s] (1072/1704) eml_rt heap::tests::trusted::checked::a_foreign_value_freed_remotely_is_finalized_once
+        PASS [   0.002s] (1073/1704) eml_rt heap::tests::trusted::checked::a_foreign_value_of_another_type_is_wrong_kind
+        PASS [   0.002s] (1074/1704) eml_rt heap::tests::trusted::checked::a_foreign_value_written_in_place_is_finalized_once
+        PASS [   0.002s] (1075/1704) eml_rt heap::tests::trusted::checked::a_host_ref_flushes_its_host_without_a_ctx
+        PASS [   0.003s] (1076/1704) eml_rt heap::tests::trusted::checked::a_lent_room_is_written_by_another_thread
+        PASS [   0.003s] (1077/1704) eml_rt heap::tests::trusted::checked::a_lin_part_moves_to_another_thread_and_back
+        PASS [   0.003s] (1078/1704) eml_rt heap::tests::trusted::checked::a_line_across_two_refills_flushes_before_each
+        PASS [   0.003s] (1079/1704) eml_rt heap::tests::trusted::checked::a_panicking_finalizer_in_a_chain_leaks_the_rest
+        PASS [   0.003s] (1080/1704) eml_rt heap::tests::trusted::checked::a_panicking_finalizer_is_not_run_twice
+        PASS [   0.003s] (1081/1704) eml_rt heap::tests::trusted::checked::a_part_of_other_bytes_is_appended_in_place
+        PASS [   0.003s] (1082/1704) eml_rt heap::tests::trusted::checked::a_pinned_frozen_page_outlives_its_chunk
+        PASS [   0.003s] (1083/1704) eml_rt heap::tests::trusted::checked::a_pinned_large_object_freed_by_another_thread_is_parked_by_reclaim
+        PASS [   0.003s] (1084/1704) eml_rt heap::tests::trusted::checked::a_pinned_large_object_freed_by_its_heap_is_parked
+        PASS [   0.003s] (1085/1704) eml_rt heap::tests::trusted::checked::a_pinned_large_page_outlives_its_heap
+        PASS [   0.003s] (1086/1704) eml_rt heap::tests::trusted::checked::a_pinned_page_outlives_recovery
+        PASS [   0.002s] (1087/1704) eml_rt heap::tests::trusted::checked::a_remote_large_free_refunds_at_once
+        PASS [   0.003s] (1088/1704) eml_rt heap::tests::trusted::checked::a_remote_small_free_is_reclaimed_and_reused
+        PASS [   0.002s] (1089/1704) eml_rt heap::tests::trusted::checked::a_small_object_is_not_pinned
+        PASS [   0.003s] (1090/1704) eml_rt heap::tests::trusted::checked::a_taken_foreign_value_is_not_finalized
+        PASS [   0.003s] (1091/1704) eml_rt heap::tests::trusted::checked::a_waited_child_is_not_killed
+        PASS [   0.003s] (1092/1704) eml_rt heap::tests::trusted::checked::a_zero_sized_foreign_value
+        PASS [   0.002s] (1093/1704) eml_rt heap::tests::trusted::checked::an_audited_last_decref_frees_the_chain
+        PASS [   0.002s] (1094/1704) eml_rt heap::tests::trusted::checked::an_empty_array_lends_a_pointer_to_no_elements
+        PASS [   0.002s] (1095/1704) eml_rt heap::tests::trusted::checked::an_interrupted_child_write_stops_only_when_asked
+        PASS [   0.002s] (1096/1704) eml_rt heap::tests::trusted::checked::another_thread_writes_a_pinned_array_while_the_owner_allocates_and_walks
+        PASS [   0.003s] (1097/1704) eml_rt heap::tests::trusted::checked::another_thread_writes_through_unboxed_ptr_mut_before_the_owner_reads
+        PASS [   0.002s] (1098/1704) eml_rt heap::tests::trusted::checked::appending_the_text_of_another_string
+        PASS [   0.003s] (1099/1704) eml_rt heap::tests::trusted::checked::borrowed_bytes_go_through_the_host
+        PASS [   0.003s] (1100/1704) eml_rt heap::tests::trusted::checked::borrowed_lines_cross_the_buffer
+        PASS [   0.003s] (1101/1704) eml_rt heap::tests::trusted::checked::borrowed_reads_cross_the_buffer_and_fail
+        PASS [   0.003s] (1102/1704) eml_rt heap::tests::trusted::checked::bytes_are_written_through_the_core
+        PASS [   0.002s] (1103/1704) eml_rt heap::tests::trusted::checked::c_reads_a_shared_array_through_unboxed_ptr
+        PASS [   0.002s] (1104/1704) eml_rt heap::tests::trusted::checked::c_reads_string_and_bytes_through_text_payload
+        PASS [   0.003s] (1105/1704) eml_rt heap::tests::trusted::checked::c_writes_through_unboxed_ptr_mut_and_the_heap_reads_it
+        PASS [   0.002s] (1106/1704) eml_rt heap::tests::trusted::checked::chains_drop_in_any_order
+        PASS [   0.003s] (1107/1704) eml_rt heap::tests::trusted::checked::dropping_a_heap_returns_every_page
+        PASS [   0.002s] (1108/1704) eml_rt heap::tests::trusted::checked::empty_strings_are_appended
+        PASS [   0.002s] (1109/1704) eml_rt heap::tests::trusted::checked::find_byte_reads_the_body_of_an_object
+        PASS [   0.003s] (1110/1704) eml_rt heap::tests::trusted::checked::foreign_values_with_drop_are_finalized_once
+        PASS [   0.002s] (1111/1704) eml_rt heap::tests::trusted::checked::frozen_pages_are_returned
+        PASS [   0.002s] (1112/1704) eml_rt heap::tests::trusted::checked::is_last_reads_twice_only_at_minus_one
+        PASS [   0.003s] (1113/1704) eml_rt heap::tests::trusted::checked::large_objects_get_their_own_page
+        PASS [   0.002s] (1114/1704) eml_rt heap::tests::trusted::checked::large_strings_are_rebuilt
+        PASS [   0.002s] (1115/1704) eml_rt heap::tests::trusted::checked::lent_room_is_written_and_committed
+        PASS [   0.003s] (1116/1704) eml_rt heap::tests::trusted::checked::lent_room_outlives_other_allocations
+        PASS [   0.002s] (1117/1704) eml_rt heap::tests::trusted::checked::local_and_shared_counts_move
+        PASS [   0.002s] (1118/1704) eml_rt heap::tests::trusted::checked::multibyte_strings_are_read_back
+        PASS [   0.003s] (1119/1704) eml_rt heap::tests::trusted::checked::own_objects_read_region_words
+        PASS [   0.002s] (1120/1704) eml_rt heap::tests::trusted::checked::pages_are_aligned_and_returned
+        PASS [   0.002s] (1121/1704) eml_rt heap::tests::trusted::checked::parts_of_a_string_are_copied
+        PASS [   0.003s] (1122/1704) eml_rt heap::tests::trusted::checked::println_goes_through_the_host
+        PASS [   0.002s] (1123/1704) eml_rt heap::tests::trusted::checked::reading_then_appending
+        PASS [   0.003s] (1124/1704) eml_rt heap::tests::trusted::checked::recovery_copies_from_another_heaps_pages
+        PASS [   0.003s] (1125/1704) eml_rt heap::tests::trusted::checked::recovery_tells_own_blocks_from_region_blocks
+        PASS [   0.002s] (1126/1704) eml_rt heap::tests::trusted::checked::remote_take_leaves_a_large_page_alone
+        PASS [   0.003s] (1127/1704) eml_rt heap::tests::trusted::checked::script_externs_go_through_the_host
+        PASS [   0.002s] (1128/1704) eml_rt heap::tests::trusted::checked::self_concat_under_both_borrow_models
+        PASS [   0.002s] (1129/1704) eml_rt heap::tests::trusted::checked::share_moves_and_passes_owners
+        PASS [   0.002s] (1130/1704) eml_rt heap::tests::trusted::checked::shared_bytes_are_copied_before_writing
+        PASS [   0.002s] (1131/1704) eml_rt heap::tests::trusted::checked::single_bytes_are_overwritten
+        PASS [   0.002s] (1132/1704) eml_rt heap::tests::trusted::checked::stdin_bytes_flush_before_each_refill
+        PASS [   0.002s] (1133/1704) eml_rt heap::tests::trusted::checked::stdin_handles_take_and_return_the_reader
+        PASS [   0.003s] (1134/1704) eml_rt heap::tests::trusted::checked::stream_handles_lower_their_flags_when_dropped
+        PASS [   0.003s] (1135/1704) eml_rt heap::tests::trusted::checked::strings_of_every_length_are_read_back
+        PASS [   0.003s] (1136/1704) eml_rt heap::tests::trusted::checked::the_last_pin_of_a_parked_page_is_dropped_on_another_thread
+        PASS [   0.003s] (1137/1704) eml_rt heap::tests::trusted::checked::the_owner_carves_while_another_thread_reads_and_frees
+        PASS [   0.003s] (1138/1704) eml_rt heap::tests::trusted::checked::the_receiver_rewrites_reuses_and_frees_a_moved_lin_object
+        PASS [   0.003s] (1139/1704) eml_rt heap::tests::trusted::checked::the_stdin_reader_survives_a_second_ctx
+        PASS [   0.002s] (1140/1704) eml_rt heap::tests::trusted::checked::transfer_back_flips_and_rewrites
+        PASS [   0.003s] (1141/1704) eml_rt heap::tests::trusted::checked::two_buffered_lines_flush_once
+        PASS [   0.002s] (1142/1704) eml_rt heap::tests::trusted::checked::two_pins_of_one_page_return_it_once
+        PASS [   0.003s] (1143/1704) eml_rt heap::tests::trusted::checked::two_remote_large_frees_are_both_reclaimed
+        PASS [   0.003s] (1144/1704) eml_rt heap::tests::trusted::checked::two_threads_free_into_one_page
+        PASS [   0.003s] (1145/1704) eml_rt heap::tests::trusted::checked::two_threads_read_one_region
+        PASS [   0.003s] (1146/1704) eml_rt heap::tests::trusted::checked::two_threads_share_one_control
+        PASS [   0.002s] (1147/1704) eml_rt heap::tests::trusted::checked::unaligned_appends_are_written
+        PASS [   0.002s] (1148/1704) eml_rt heap::tests::trusted::checked::utf8_is_checked_by_core
+        PASS [   0.003s] (1149/1704) eml_rt heap::tests::trusted::checked_words_cross_heaps_and_unknown_pages_are_refused
+        PASS [   0.002s] (1150/1704) eml_rt heap::tests::trusted::every_core_operation_once_checked
+        PASS [   0.002s] (1151/1704) eml_rt heap::tests::trusted::every_core_operation_once_fast
+        PASS [   0.003s] (1152/1704) eml_rt heap::tests::trusted::fast::a_child_goes_through_the_host
+        PASS [   0.003s] (1153/1704) eml_rt heap::tests::trusted::fast::a_counted_immortal_is_refused_while_its_owner_counts
+        PASS [   0.003s] (1154/1704) eml_rt heap::tests::trusted::fast::a_counted_immortal_of_another_heap_is_refused
+        PASS [   0.002s] (1155/1704) eml_rt heap::tests::trusted::fast::a_dropped_child_is_killed_and_waited
+        PASS [   0.002s] (1156/1704) eml_rt heap::tests::trusted::fast::a_dropped_file_out_writes_its_buffer
+        PASS [   0.003s] (1157/1704) eml_rt heap::tests::trusted::fast::a_dropped_pipeline_kills_and_waits_every_stage
+        PASS [   0.002s] (1158/1704) eml_rt heap::tests::trusted::fast::a_due_reclaim_leaves_few_small_blocks
+        PASS [   0.002s] (1159/1704) eml_rt heap::tests::trusted::fast::a_failed_child_write_releases_the_handle
+        PASS [   0.003s] (1160/1704) eml_rt heap::tests::trusted::fast::a_failed_file_out_write_discards_the_rest
+        PASS [   0.003s] (1161/1704) eml_rt heap::tests::trusted::fast::a_file_out_writes_through_its_buffer
+        PASS [   0.003s] (1162/1704) eml_rt heap::tests::trusted::fast::a_foreign_value_freed_remotely_is_finalized_once
+        PASS [   0.002s] (1163/1704) eml_rt heap::tests::trusted::fast::a_foreign_value_of_another_type_is_wrong_kind
+        PASS [   0.002s] (1164/1704) eml_rt heap::tests::trusted::fast::a_foreign_value_written_in_place_is_finalized_once
+        PASS [   0.002s] (1165/1704) eml_rt heap::tests::trusted::fast::a_host_ref_flushes_its_host_without_a_ctx
+        PASS [   0.002s] (1166/1704) eml_rt heap::tests::trusted::fast::a_lent_room_is_written_by_another_thread
+        PASS [   0.003s] (1167/1704) eml_rt heap::tests::trusted::fast::a_lin_part_moves_to_another_thread_and_back
+        PASS [   0.003s] (1168/1704) eml_rt heap::tests::trusted::fast::a_line_across_two_refills_flushes_before_each
+        PASS [   0.003s] (1169/1704) eml_rt heap::tests::trusted::fast::a_panicking_finalizer_in_a_chain_leaks_the_rest
+        PASS [   0.003s] (1170/1704) eml_rt heap::tests::trusted::fast::a_panicking_finalizer_is_not_run_twice
+        PASS [   0.003s] (1171/1704) eml_rt heap::tests::trusted::fast::a_part_of_other_bytes_is_appended_in_place
+        PASS [   0.003s] (1172/1704) eml_rt heap::tests::trusted::fast::a_pinned_frozen_page_outlives_its_chunk
+        PASS [   0.003s] (1173/1704) eml_rt heap::tests::trusted::fast::a_pinned_large_object_freed_by_another_thread_is_parked_by_reclaim
+        PASS [   0.002s] (1174/1704) eml_rt heap::tests::trusted::fast::a_pinned_large_object_freed_by_its_heap_is_parked
+        PASS [   0.002s] (1175/1704) eml_rt heap::tests::trusted::fast::a_pinned_large_page_outlives_its_heap
+        PASS [   0.002s] (1176/1704) eml_rt heap::tests::trusted::fast::a_pinned_page_outlives_recovery
+        PASS [   0.003s] (1177/1704) eml_rt heap::tests::trusted::fast::a_remote_large_free_refunds_at_once
+        PASS [   0.003s] (1178/1704) eml_rt heap::tests::trusted::fast::a_remote_small_free_is_reclaimed_and_reused
+        PASS [   0.003s] (1179/1704) eml_rt heap::tests::trusted::fast::a_small_object_is_not_pinned
+        PASS [   0.003s] (1180/1704) eml_rt heap::tests::trusted::fast::a_taken_foreign_value_is_not_finalized
+        PASS [   0.003s] (1181/1704) eml_rt heap::tests::trusted::fast::a_waited_child_is_not_killed
+        PASS [   0.002s] (1182/1704) eml_rt heap::tests::trusted::fast::a_zero_sized_foreign_value
+        PASS [   0.003s] (1183/1704) eml_rt heap::tests::trusted::fast::an_audited_last_decref_frees_the_chain
+        PASS [   0.002s] (1184/1704) eml_rt heap::tests::trusted::fast::an_empty_array_lends_a_pointer_to_no_elements
+        PASS [   0.003s] (1185/1704) eml_rt heap::tests::trusted::fast::an_interrupted_child_write_stops_only_when_asked
+        PASS [   0.003s] (1186/1704) eml_rt heap::tests::trusted::fast::another_thread_writes_a_pinned_array_while_the_owner_allocates_and_walks
+        PASS [   0.003s] (1187/1704) eml_rt heap::tests::trusted::fast::another_thread_writes_through_unboxed_ptr_mut_before_the_owner_reads
+        PASS [   0.002s] (1188/1704) eml_rt heap::tests::trusted::fast::appending_the_text_of_another_string
+        PASS [   0.003s] (1189/1704) eml_rt heap::tests::trusted::fast::borrowed_bytes_go_through_the_host
+        PASS [   0.003s] (1190/1704) eml_rt heap::tests::trusted::fast::borrowed_lines_cross_the_buffer
+        PASS [   0.003s] (1191/1704) eml_rt heap::tests::trusted::fast::borrowed_reads_cross_the_buffer_and_fail
+        PASS [   0.002s] (1192/1704) eml_rt heap::tests::trusted::fast::bytes_are_written_through_the_core
+        PASS [   0.002s] (1193/1704) eml_rt heap::tests::trusted::fast::c_reads_a_shared_array_through_unboxed_ptr
+        PASS [   0.003s] (1194/1704) eml_rt heap::tests::trusted::fast::c_reads_string_and_bytes_through_text_payload
+        PASS [   0.003s] (1195/1704) eml_rt heap::tests::trusted::fast::c_writes_through_unboxed_ptr_mut_and_the_heap_reads_it
+        PASS [   0.002s] (1196/1704) eml_rt heap::tests::trusted::fast::chains_drop_in_any_order
+        PASS [   0.002s] (1197/1704) eml_rt heap::tests::trusted::fast::dropping_a_heap_returns_every_page
+        PASS [   0.002s] (1198/1704) eml_rt heap::tests::trusted::fast::empty_strings_are_appended
+        PASS [   0.002s] (1199/1704) eml_rt heap::tests::trusted::fast::find_byte_reads_the_body_of_an_object
+        PASS [   0.003s] (1200/1704) eml_rt heap::tests::trusted::fast::foreign_values_with_drop_are_finalized_once
+        PASS [   0.002s] (1201/1704) eml_rt heap::tests::trusted::fast::frozen_pages_are_returned
+        PASS [   0.002s] (1202/1704) eml_rt heap::tests::trusted::fast::is_last_reads_twice_only_at_minus_one
+        PASS [   0.002s] (1203/1704) eml_rt heap::tests::trusted::fast::large_objects_get_their_own_page
+        PASS [   0.002s] (1204/1704) eml_rt heap::tests::trusted::fast::large_strings_are_rebuilt
+        PASS [   0.003s] (1205/1704) eml_rt heap::tests::trusted::fast::lent_room_is_written_and_committed
+        PASS [   0.002s] (1206/1704) eml_rt heap::tests::trusted::fast::lent_room_outlives_other_allocations
+        PASS [   0.002s] (1207/1704) eml_rt heap::tests::trusted::fast::local_and_shared_counts_move
+        PASS [   0.002s] (1208/1704) eml_rt heap::tests::trusted::fast::multibyte_strings_are_read_back
+        PASS [   0.002s] (1209/1704) eml_rt heap::tests::trusted::fast::own_objects_read_region_words
+        PASS [   0.002s] (1210/1704) eml_rt heap::tests::trusted::fast::pages_are_aligned_and_returned
+        PASS [   0.002s] (1211/1704) eml_rt heap::tests::trusted::fast::parts_of_a_string_are_copied
+        PASS [   0.002s] (1212/1704) eml_rt heap::tests::trusted::fast::println_goes_through_the_host
+        PASS [   0.002s] (1213/1704) eml_rt heap::tests::trusted::fast::reading_then_appending
+        PASS [   0.002s] (1214/1704) eml_rt heap::tests::trusted::fast::recovery_copies_from_another_heaps_pages
+        PASS [   0.002s] (1215/1704) eml_rt heap::tests::trusted::fast::recovery_tells_own_blocks_from_region_blocks
+        PASS [   0.003s] (1216/1704) eml_rt heap::tests::trusted::fast::remote_take_leaves_a_large_page_alone
+        PASS [   0.002s] (1217/1704) eml_rt heap::tests::trusted::fast::script_externs_go_through_the_host
+        PASS [   0.002s] (1218/1704) eml_rt heap::tests::trusted::fast::self_concat_under_both_borrow_models
+        PASS [   0.003s] (1219/1704) eml_rt heap::tests::trusted::fast::share_moves_and_passes_owners
+        PASS [   0.003s] (1220/1704) eml_rt heap::tests::trusted::fast::shared_bytes_are_copied_before_writing
+        PASS [   0.003s] (1221/1704) eml_rt heap::tests::trusted::fast::single_bytes_are_overwritten
+        PASS [   0.002s] (1222/1704) eml_rt heap::tests::trusted::fast::stdin_bytes_flush_before_each_refill
+        PASS [   0.002s] (1223/1704) eml_rt heap::tests::trusted::fast::stdin_handles_take_and_return_the_reader
+        PASS [   0.003s] (1224/1704) eml_rt heap::tests::trusted::fast::stream_handles_lower_their_flags_when_dropped
+        PASS [   0.002s] (1225/1704) eml_rt heap::tests::trusted::fast::strings_of_every_length_are_read_back
+        PASS [   0.002s] (1226/1704) eml_rt heap::tests::trusted::fast::the_last_pin_of_a_parked_page_is_dropped_on_another_thread
+        PASS [   0.002s] (1227/1704) eml_rt heap::tests::trusted::fast::the_owner_carves_while_another_thread_reads_and_frees
+        PASS [   0.003s] (1228/1704) eml_rt heap::tests::trusted::fast::the_receiver_rewrites_reuses_and_frees_a_moved_lin_object
+        PASS [   0.003s] (1229/1704) eml_rt heap::tests::trusted::fast::the_stdin_reader_survives_a_second_ctx
+        PASS [   0.002s] (1230/1704) eml_rt heap::tests::trusted::fast::transfer_back_flips_and_rewrites
+        PASS [   0.002s] (1231/1704) eml_rt heap::tests::trusted::fast::two_buffered_lines_flush_once
+        PASS [   0.003s] (1232/1704) eml_rt heap::tests::trusted::fast::two_pins_of_one_page_return_it_once
+        PASS [   0.003s] (1233/1704) eml_rt heap::tests::trusted::fast::two_remote_large_frees_are_both_reclaimed
+        PASS [   0.003s] (1234/1704) eml_rt heap::tests::trusted::fast::two_threads_free_into_one_page
+        PASS [   0.003s] (1235/1704) eml_rt heap::tests::trusted::fast::two_threads_read_one_region
+        PASS [   0.003s] (1236/1704) eml_rt heap::tests::trusted::fast::two_threads_share_one_control
+        PASS [   0.003s] (1237/1704) eml_rt heap::tests::trusted::fast::unaligned_appends_are_written
+        PASS [   0.002s] (1238/1704) eml_rt heap::tests::trusted::fast::utf8_is_checked_by_core
+        PASS [   0.002s] (1239/1704) eml_rt heap::tests::trusted::fill_and_consume_read_a_file_through_a_pointer
+        PASS [   0.003s] (1240/1704) eml_rt heap::tests::trusted::reclaim_changes_no_owner_count_and_no_work_counter
+        PASS [   0.003s] (1241/1704) eml_rt heap::tests::trusted::shared_counts_race_on_two_threads
+        PASS [   0.003s] (1242/1704) eml_rt heap::tests::trusted::the_native_pointers_follow_the_ctx_across_threads
+        PASS [   0.002s] (1243/1704) eml_rt heap::tests::unboxed::checked::a_lin_unboxed_array_is_freed_by_its_last_decref
+        PASS [   0.002s] (1244/1704) eml_rt heap::tests::unboxed::checked::a_shared_unboxed_array_can_still_be_read
+        PASS [   0.002s] (1245/1704) eml_rt heap::tests::unboxed::checked::an_empty_unboxed_array_has_length_zero
+        PASS [   0.003s] (1246/1704) eml_rt heap::tests::unboxed::checked::filling_and_freezing_a_shared_unboxed_array
+        PASS [   0.002s] (1247/1704) eml_rt heap::tests::unboxed::checked::freeze_and_thaw_flip_the_lin_bit_of_an_unboxed_array
+        PASS [   0.003s] (1248/1704) eml_rt heap::tests::unboxed::checked::oversized_unboxed_make_stops_before_allocating
+        PASS [   0.003s] (1249/1704) eml_rt heap::tests::unboxed::checked::set_and_thaw_copy_a_shared_unboxed_array
+        PASS [   0.002s] (1250/1704) eml_rt heap::tests::unboxed::checked::set_lin_relinks_a_unique_unboxed_array
+        PASS [   0.003s] (1251/1704) eml_rt heap::tests::unboxed::checked::unboxed_copy_copies_the_first_elements
+        PASS [   0.003s] (1252/1704) eml_rt heap::tests::unboxed::checked::unboxed_index_faults_release_the_array
+        PASS [   0.002s] (1253/1704) eml_rt heap::tests::unboxed::checked::unboxed_make_get_set_round_trip
+        PASS [   0.003s] (1254/1704) eml_rt heap::tests::unboxed::checked::unboxed_words_round_trip
+        PASS [   0.003s] (1255/1704) eml_rt heap::tests::unboxed::checked_unboxed_externs_refuse_other_kinds
+        PASS [   0.002s] (1256/1704) eml_rt heap::tests::unboxed::checked_unboxed_operations_refuse_an_index_past_the_length
+        PASS [   0.002s] (1257/1704) eml_rt heap::tests::unboxed::fast::a_lin_unboxed_array_is_freed_by_its_last_decref
+        PASS [   0.002s] (1258/1704) eml_rt heap::tests::unboxed::fast::a_shared_unboxed_array_can_still_be_read
+        PASS [   0.002s] (1259/1704) eml_rt heap::tests::unboxed::fast::an_empty_unboxed_array_has_length_zero
+        PASS [   0.002s] (1260/1704) eml_rt heap::tests::unboxed::fast::filling_and_freezing_a_shared_unboxed_array
+        PASS [   0.002s] (1261/1704) eml_rt heap::tests::unboxed::fast::freeze_and_thaw_flip_the_lin_bit_of_an_unboxed_array
+        PASS [   0.003s] (1262/1704) eml_rt heap::tests::unboxed::fast::oversized_unboxed_make_stops_before_allocating
+        PASS [   0.002s] (1263/1704) eml_rt heap::tests::unboxed::fast::set_and_thaw_copy_a_shared_unboxed_array
+        PASS [   0.002s] (1264/1704) eml_rt heap::tests::unboxed::fast::set_lin_relinks_a_unique_unboxed_array
+        PASS [   0.002s] (1265/1704) eml_rt heap::tests::unboxed::fast::unboxed_copy_copies_the_first_elements
+        PASS [   0.003s] (1266/1704) eml_rt heap::tests::unboxed::fast::unboxed_index_faults_release_the_array
+        PASS [   0.003s] (1267/1704) eml_rt heap::tests::unboxed::fast::unboxed_make_get_set_round_trip
+        PASS [   0.003s] (1268/1704) eml_rt heap::tests::unboxed::fast::unboxed_words_round_trip
+        PASS [   0.002s] (1269/1704) eml_rt heap::tests::unboxed::text_payload_refuses_an_array_in_checked_mode
+        PASS [   0.002s] (1270/1704) eml_rt heap::tests::unboxed::unboxed_ptr_mut_refuses_a_shared_array_in_checked_mode
+        PASS [   0.002s] (1271/1704) eml_rt heap::tests::workers::a_check_counts_every_heap_of_the_table
+        PASS [   0.002s] (1272/1704) eml_rt heap::tests::workers::a_check_does_nothing_in_fast_mode
+        PASS [   0.002s] (1273/1704) eml_rt heap::tests::workers::a_check_refuses_a_heap_of_another_table
+        PASS [   0.002s] (1274/1704) eml_rt heap::tests::workers::a_checked_heap_refuses_the_handle_of_a_fast_heap
+        PASS [   0.002s] (1275/1704) eml_rt heap::tests::workers::a_count_past_the_first_chunk_reaches_every_heap
+        PASS [   0.003s] (1276/1704) eml_rt heap::tests::workers::a_count_that_disagrees_with_the_heap_is_reported
+        PASS [   0.003s] (1277/1704) eml_rt heap::tests::workers::a_heap_made_after_a_dropped_one_counts_from_zero
+        PASS [   0.003s] (1278/1704) eml_rt heap::tests::workers::a_leaked_id_is_not_used_again
+        PASS [   0.003s] (1279/1704) eml_rt heap::tests::workers::a_miscount_past_every_chunk_is_reported
+        PASS [   0.003s] (1280/1704) eml_rt heap::tests::workers::a_miscount_past_the_table_is_reported
+        PASS [   0.003s] (1281/1704) eml_rt heap::tests::workers::a_string_that_grows_by_copying_keeps_its_count
+        PASS [   0.003s] (1282/1704) eml_rt heap::tests::workers::a_token_round_trip_moves_the_count_to_the_rebuilding_worker
+        PASS [   0.003s] (1283/1704) eml_rt heap::tests::workers::checked::a_retired_worker_with_a_live_object_leaks_in_checked_mode
+        PASS [   0.003s] (1284/1704) eml_rt heap::tests::workers::checked::a_retired_worker_without_objects_is_ok
+        PASS [   0.003s] (1285/1704) eml_rt heap::tests::workers::checked::fast_mode_hands_out_the_base_id
+        PASS [   0.002s] (1286/1704) eml_rt heap::tests::workers::counts_follow_allocation_and_release
+        PASS [   0.002s] (1287/1704) eml_rt heap::tests::workers::fast::a_retired_worker_with_a_live_object_leaks_in_checked_mode
+        PASS [   0.003s] (1288/1704) eml_rt heap::tests::workers::fast::a_retired_worker_without_objects_is_ok
+        PASS [   0.002s] (1289/1704) eml_rt heap::tests::workers::fast::fast_mode_hands_out_the_base_id
+        PASS [   0.002s] (1290/1704) eml_rt heap::tests::workers::fork_skips_ids_that_set_worker_used
+        PASS [   0.002s] (1291/1704) eml_rt heap::tests::workers::heaps_made_on_one_handle_hand_out_ids_from_one_table
+        PASS [   0.003s] (1292/1704) eml_rt heap::tests::workers::heaps_of_one_control_made_apart_count_apart
+        PASS [   0.002s] (1293/1704) eml_rt heap::tests::workers::immortal_objects_are_not_counted
+        PASS [   0.002s] (1294/1704) eml_rt heap::tests::workers::objects_count_for_the_worker_that_allocated_them
+        PASS [   0.003s] (1295/1704) eml_rt heap::tests::workers::recovery_counts_in_a_new_table
+        PASS [   0.002s] (1296/1704) eml_rt heap::tests::workers::retiring_an_id_not_handed_out_panics
+        PASS [   0.003s] (1297/1704) eml_rt heap::tests::workers::retiring_an_id_twice_panics
+        PASS [   0.002s] (1298/1704) eml_rt heap::tests::workers::retiring_the_base_id_panics
+        PASS [   0.002s] (1299/1704) eml_rt heap::tests::workers::set_worker_takes_its_id_out_of_the_retired_ids
+        PASS [   0.002s] (1300/1704) eml_rt heap::tests::workers::share_takes_marked_objects_out_and_moves_lin_objects
+        PASS [   0.002s] (1301/1704) eml_rt heap::tests::workers::the_most_recently_retired_id_is_used_again
+        PASS [   0.002s] (1302/1704) eml_rt heap::tests::workers::the_size_of_heap_error_stays_at_twelve_bytes
+        PASS [   0.002s] (1303/1704) eml_rt layout::tests::count_word_spellings_are_found
+        PASS [   0.002s] (1304/1704) eml_rt layout::tests::data_shapes_have_a_count_word_from_255_scanned_words_or_as_arrays
+        PASS [   0.021s] (1305/1704) eml_rt layout::tests::only_layout_spells_the_count_word_rule
+        PASS [   0.003s] (1306/1704) eml_rt layout::tests::the_box_value_word_is_pinned
+        PASS [   0.002s] (1307/1704) eml_rt layout::tests::the_header_and_word_values_are_pinned
+        PASS [   0.002s] (1308/1704) eml_rt meta::tests::a_meta_round_trips_through_its_fields
+        PASS [   0.002s] (1309/1704) eml_rt meta::tests::meta_keeps_each_field
+        PASS [   0.002s] (1310/1704) eml_rt meta::tests::only_data_becomes_a_token_and_only_foreign_has_a_finalizer
+        PASS [   0.002s] (1311/1704) eml_rt meta::tests::raw_is_opaque
+        PASS [   0.002s] (1312/1704) eml_rt meta::tests::same_shape_ignores_only_the_lin_bit
+        PASS [   0.002s] (1313/1704) eml_rt meta::tests::the_exported_bit_positions_are_the_header_layout
+        PASS [   0.002s] (1314/1704) eml_rt meta::tests::the_header_is_one_word
+        PASS [   0.003s] (1315/1704) eml_rt rc::tests::a_skipped_shared_dup_never_comes_back_to_the_decref_range
+        PASS [   0.003s] (1316/1704) eml_rt rc::tests::decref_frees_at_one_and_skips_stuck_counts
+        PASS [   0.003s] (1317/1704) eml_rt rc::tests::dup_takes_the_fast_path_only_below_the_local_cap
+        PASS [   0.003s] (1318/1704) eml_rt rc::tests::marking_flips_local_counts_and_leaves_the_rest
+        PASS [   0.003s] (1319/1704) eml_rt rc::tests::the_fast_path_constants_are_one_range_check
+        PASS [   0.003s] (1320/1704) eml_rt tests::raw_bits_round_trip_through_a_word
+        PASS [   0.002s] (1321/1704) eml_rt tests::raw_buf_head_and_tail_stay_inside
+        PASS [   0.003s] (1322/1704) eml_rt tests::words_cross_threads_and_heaps_move_to_one
+        PASS [   0.003s] (1323/1704) eml_rt trust::comments_strings_and_test_modules_are_skipped
+        PASS [   0.003s] (1324/1704) eml_rt trust::every_source_file_is_listed
+        PASS [   0.002s] (1325/1704) eml_rt trust::ghost_text_writes_are_found
+        PASS [   0.026s] (1326/1704) eml_rt trust::no_unsafe_outside_verus
+        PASS [   0.028s] (1327/1704) eml_rt trust::only_meta_writes_the_ghost_text
+        PASS [   0.052s] (1328/1704) eml_rt trust::the_core_has_no_native_boundary
+        PASS [   0.121s] (1329/1704) eml_rt trust::the_trust_list_is_exactly_the_trusted_items
+        PASS [   0.003s] (1330/1704) eml_rt word::tests::an_immediate_is_the_shifted_value_with_the_tag_bit
+        PASS [   0.003s] (1331/1704) eml_rt word::tests::immediates_round_trip_at_the_63_bit_bounds
+        PASS [   0.003s] (1332/1704) eml_rt word::tests::the_empty_word_is_neither_an_immediate_nor_a_pointer
+        PASS [   0.002s] (1333/1704) eml_rt word::tests::unit_is_the_immediate_zero_whose_bits_are_one
+        PASS [   0.002s] (1334/1704) eml_sched cells::a_cancel_after_the_wake_leaves_the_task_woken
+        PASS [   0.002s] (1335/1704) eml_sched cells::a_cancel_and_a_submit_are_ordered_by_the_lock
+        PASS [   0.002s] (1336/1704) eml_sched cells::a_cancel_and_a_submit_meet_on_the_owner_and_host_paths
+        PASS [   0.002s] (1337/1704) eml_sched cells::a_cancel_before_the_wake_takes_the_receiver_out_of_the_queue
+        PASS [   0.002s] (1338/1704) eml_sched cells::a_cancel_during_a_fast_yield_is_counted_once
+        PASS [   0.002s] (1339/1704) eml_sched cells::a_cancel_in_the_mail_waits_for_its_owner
+        PASS [   0.002s] (1340/1704) eml_sched cells::a_cancel_leaves_a_task_parked_on_a_job
+        PASS [   0.002s] (1341/1704) eml_sched cells::a_cancelled_park_on_a_finished_op_marks_the_record_cancelling
+        PASS [   0.002s] (1342/1704) eml_sched cells::a_cancelled_task_submits_no_job
+        PASS [   0.002s] (1343/1704) eml_sched cells::a_channel_is_released_only_after_the_last_reserved_receive
+        PASS [   0.002s] (1344/1704) eml_sched cells::a_close_before_a_reserved_push_keeps_receivers_waiting_for_the_item
+        PASS [   0.002s] (1345/1704) eml_sched cells::a_commit_without_a_reservation_is_an_internal_error
+        PASS [   0.002s] (1346/1704) eml_sched cells::a_completion_with_a_stale_generation_names_no_op
+        PASS [   0.002s] (1347/1704) eml_sched cells::a_deadline_cancel_ends_late
+        PASS [   0.002s] (1348/1704) eml_sched cells::a_deadline_on_a_finished_op_counts_a_timer_without_one_on_the_wheel
+        PASS [   0.002s] (1349/1704) eml_sched cells::a_deadline_that_races_a_reset_reports_the_reset
+        PASS [   0.002s] (1350/1704) eml_sched cells::a_dropped_exec_child_kills_and_waits_every_stage
+        PASS [   0.002s] (1351/1704) eml_sched cells::a_gate_left_at_the_end_is_swept
+        PASS [   0.002s] (1352/1704) eml_sched cells::a_handle_dropped_under_the_registry_lock_does_not_deadlock
+        PASS [   0.002s] (1353/1704) eml_sched cells::a_job_answer_of_another_type_is_an_internal_error
+        PASS [   0.002s] (1354/1704) eml_sched cells::a_job_of_another_task_is_an_internal_error
+        PASS [   0.002s] (1355/1704) eml_sched cells::a_job_record_takes_the_boxed_answer
+        PASS [   0.002s] (1356/1704) eml_sched cells::a_past_deadline_cancels_the_op_without_a_timer
+        PASS [   0.003s] (1357/1704) eml_sched cells::a_pipe_write_broken_pipe_is_outcome_reset
+        PASS [   0.002s] (1358/1704) eml_sched cells::a_poke_after_a_park_wakes_the_waiter
+        PASS [   0.002s] (1359/1704) eml_sched cells::a_poke_before_a_park_sets_the_flag
+        PASS [   0.002s] (1360/1704) eml_sched cells::a_read_after_a_read_line_is_served_from_the_stream_buffer
+        PASS [   0.002s] (1361/1704) eml_sched cells::a_read_cancelled_during_its_transfer_commits_the_bytes_it_got
+        PASS [   0.003s] (1362/1704) eml_sched cells::a_read_lends_a_roomy_buffer_in_place_and_grows_a_short_one
+        PASS [   0.002s] (1363/1704) eml_sched cells::a_read_line_cancelled_during_its_transfer_keeps_the_bytes
+        PASS [   0.002s] (1364/1704) eml_sched cells::a_read_line_lends_the_stream_buffer_and_frees_it_when_empty
+        PASS [   0.002s] (1365/1704) eml_sched cells::a_read_line_of_a_file_grows_at_submit
+        PASS [   0.003s] (1366/1704) eml_sched cells::a_read_line_of_exactly_the_limit_is_accepted
+        PASS [   0.003s] (1367/1704) eml_sched cells::a_read_line_past_the_limit_fails
+        PASS [   0.003s] (1368/1704) eml_sched cells::a_read_line_whose_newline_crosses_the_limit_fails
+        PASS [   0.002s] (1369/1704) eml_sched cells::a_read_of_a_file_grows_at_submit
+        PASS [   0.002s] (1370/1704) eml_sched cells::a_read_of_a_pipe_grows_at_submit
+        PASS [   0.002s] (1371/1704) eml_sched cells::a_read_of_a_shared_buffer_on_a_file_copies_once
+        PASS [   0.002s] (1372/1704) eml_sched cells::a_released_gate_ignores_pokes_and_cannot_be_waited_on
+        PASS [   0.002s] (1373/1704) eml_sched cells::a_reserved_receive_takes_the_item_out_of_the_queue
+        PASS [   0.002s] (1374/1704) eml_sched cells::a_reserved_send_holds_its_room_until_the_push
+        PASS [   0.002s] (1375/1704) eml_sched cells::a_second_take_of_an_op_is_an_internal_error
+        PASS [   0.002s] (1376/1704) eml_sched cells::a_second_waiter_on_a_gate_is_an_internal_error
+        PASS [   0.002s] (1377/1704) eml_sched cells::a_slot_retires_instead_of_wrapping_its_generation
+        PASS [   0.002s] (1378/1704) eml_sched cells::a_stale_poke_does_nothing
+        PASS [   0.002s] (1379/1704) eml_sched cells::a_stderr_pipe_names_the_errors_of_the_last_stage
+        PASS [   0.002s] (1380/1704) eml_sched cells::a_stream_connected_on_worker_1_is_hosted_by_worker_1
+        PASS [   0.002s] (1381/1704) eml_sched cells::a_stream_dropped_under_the_registry_lock_does_not_deadlock
+        PASS [   0.002s] (1382/1704) eml_sched cells::a_stream_that_a_driver_refuses_fails_every_op
+        PASS [   0.003s] (1383/1704) eml_sched cells::a_task_parked_on_a_finished_job_resumes_at_once
+        PASS [   0.003s] (1384/1704) eml_sched cells::a_wait_on_a_host_without_processes_is_done_at_submit
+        PASS [   0.003s] (1385/1704) eml_sched cells::a_wait_record_is_hosted_by_its_owner
+        PASS [   0.003s] (1386/1704) eml_sched cells::a_wake_for_another_owner_leaves_the_continuation_in_the_cell
+        PASS [   0.002s] (1387/1704) eml_sched cells::a_write_held_by_the_driver_is_not_changed_by_its_alias
+        PASS [   0.003s] (1388/1704) eml_sched cells::a_write_of_a_shared_buffer_makes_no_copy
+        PASS [   0.002s] (1389/1704) eml_sched cells::an_accepted_stream_is_hosted_by_the_worker_that_uses_it_first
+        PASS [   0.002s] (1390/1704) eml_sched cells::an_expired_op_wait_cancels_the_op_and_resumes_on_its_completion
+        PASS [   0.002s] (1391/1704) eml_sched cells::an_op_used_by_another_task_is_an_internal_error
+        PASS [   0.002s] (1392/1704) eml_sched cells::an_open_cancelled_after_adoption_bins_its_handle
+        PASS [   0.002s] (1393/1704) eml_sched cells::an_open_record_binds_the_file_to_the_openers_host
+        PASS [   0.002s] (1394/1704) eml_sched cells::cancelling_or_finishing_a_timed_op_wait_removes_its_timer
+        PASS [   0.002s] (1395/1704) eml_sched cells::going_on_after_a_spent_budget_counts_the_wait_and_refills
+        PASS [   0.003s] (1396/1704) eml_sched cells::growing_a_full_buffer_doubles_its_length
+        PASS [   0.002s] (1397/1704) eml_sched cells::mail_keeps_arrival_order
+        PASS [   0.002s] (1398/1704) eml_sched cells::op_ready_counts_a_wait_only_on_a_finished_op
+        PASS [   0.002s] (1399/1704) eml_sched cells::park_returns_at_once_when_another_worker_changed_the_channel
+        PASS [   0.002s] (1400/1704) eml_sched cells::receivers_cancelled_after_sends_reserved_their_room_overfill_the_channel_until_the_next_receive
+        PASS [   0.002s] (1401/1704) eml_sched cells::releasing_a_gate_with_a_waiter_is_an_internal_error
+        PASS [   0.002s] (1402/1704) eml_sched cells::sweep_all_frees_a_waited_op_before_its_task
+        PASS [   0.003s] (1403/1704) eml_sched cells::the_cancellation_point_wins_over_the_flag
+        PASS [   0.002s] (1404/1704) eml_sched cells::the_last_reserved_push_into_a_closed_channel_wakes_every_receiver
+        PASS [   0.002s] (1405/1704) eml_sched cells::timers_with_the_same_deadline_expire_in_registration_order
+        PASS [   0.002s] (1406/1704) eml_sched cells::unparking_a_gate_waiter_clears_the_waiter
+        PASS [   0.002s] (1407/1704) eml_sched cells::unparking_a_sleeping_task_removes_its_timer
+        PASS [   0.002s] (1408/1704) eml_sched cells::writes_spend_budget_by_their_length
+        PASS [   0.002s] (1409/1704) eml_sched core::tests::each_scan_starts_one_worker_further
+        PASS [   0.002s] (1410/1704) eml_sched counters::tests::a_slot_keeps_its_value_while_buckets_grow
+        PASS [   0.002s] (1411/1704) eml_sched counters::tests::add_wraps_around
+        PASS [   0.002s] (1412/1704) eml_sched counters::tests::concurrent_pushes_and_adds_agree
+        PASS [   0.002s] (1413/1704) eml_sched counters::tests::find_accepts_only_handed_out_words
+        PASS [   0.002s] (1414/1704) eml_sched counters::tests::push_hands_out_distinct_slots
+        PASS [   0.002s] (1415/1704) eml_sched counters::tests::the_static_table_hands_out_counters
+        PASS [   0.023s] (1416/1704) eml_sched doorbell::tests::a_ring_wakes_a_waiter
+        PASS [   0.023s] (1417/1704) eml_sched doorbell::tests::rings_merge
+        PASS [   0.024s] (1418/1704) eml_sched doorbell::tests::two_doorbells_do_not_share_rings
+        PASS [   0.004s] (1419/1704) eml_sched driver::tests::rounding_reads_whole_milliseconds
+        PASS [   0.003s] (1420/1704) eml_sched hosting::tests::a_retired_hosting_makes_no_driver
+        PASS [   0.003s] (1421/1704) eml_sched idle::tests::the_verdict_reads_a_listed_job
+        PASS [   0.002s] (1422/1704) eml_sched monitor::tests::a_relay_wakes_every_sleeping_worker
+        PASS [   0.003s] (1423/1704) eml_sched monitor::tests::a_stop_bit_wakes_every_sleeping_worker
+        PASS [   0.002s] (1424/1704) eml_sched park::tests::run_pending_enters_only_from_a_parked_wait
+        PASS [   0.002s] (1425/1704) eml_sched park::tests::stopping_is_sticky_until_the_wait_ends
+        PASS [   0.002s] (1426/1704) eml_sched rank::tests::a_cells_call_under_an_inner_lock_panics
+        PASS [   0.002s] (1427/1704) eml_sched rank::tests::a_nested_mark_stays_until_the_outer_call_ends
+        PASS [   0.002s] (1428/1704) eml_sched rank::tests::a_released_lock_lets_the_next_one_be_taken
+        PASS [   0.002s] (1429/1704) eml_sched rank::tests::an_inversion_panics_in_a_debug_build
+        PASS [   0.002s] (1430/1704) eml_sched rank::tests::at_under_a_lock_panics
+        PASS [   0.002s] (1431/1704) eml_sched rank::tests::two_inner_locks_panic
+        PASS [   0.002s] (1432/1704) eml_sched run::tests::a_driver_waker_that_panics_is_recorded
+        PASS [   0.003s] (1433/1704) eml_sched::integration claims::a_notice_woken_worker_wakes_nobody
+        PASS [   0.003s] (1434/1704) eml_sched::integration claims::a_publish_between_scan_and_sleep_wakes
+        PASS [   0.003s] (1435/1704) eml_sched::integration claims::a_searcher_that_gives_up_rescans
+        PASS [   0.003s] (1436/1704) eml_sched::integration claims::a_take_before_sleep_passes_the_wake_on
+        PASS [   0.003s] (1437/1704) eml_sched::integration claims::a_worker_a_pass_on_took_out_passes_it_on
+        PASS [   0.003s] (1438/1704) eml_sched::integration claims::an_idle_worker_sleeps_past_another_workers_own_cancel
+        PASS [   0.003s] (1439/1704) eml_sched::integration claims::the_last_sleeper_wakes_worker_0
+        PASS [   0.003s] (1440/1704) eml_sched::integration claims::the_verdict_waits_for_a_listed_job
+        PASS [   0.003s] (1441/1704) eml_sched::integration claims::the_verdict_waits_for_a_wake_in_flight
+        PASS [   0.009s] (1442/1704) eml_sched::integration clock::a_real_timer_fires_on_a_peer
+        PASS [   0.002s] (1443/1704) eml_sched::integration clock::a_timer_fires_on_the_virtual_clock
+        PASS [   0.003s] (1444/1704) eml_sched::integration clock::a_timer_on_a_peer_advances_the_virtual_clock
+        PASS [   0.003s] (1445/1704) eml_sched::integration clock::a_timer_on_the_main_worker_advances_the_virtual_clock
+        PASS [   0.003s] (1446/1704) eml_sched::integration clock::a_wake_before_the_advance_stops_it
+        PASS [   0.002s] (1447/1704) eml_sched::integration clock::an_injected_driver_wakes_worker_0_at_its_own_deadline
+        PASS [   0.002s] (1448/1704) eml_sched::integration clock::an_operation_with_a_deadline_times_out
+        PASS [   0.002s] (1449/1704) eml_sched::integration clock::every_task_waiting_without_a_timer_is_a_deadlock
+        PASS [   0.002s] (1450/1704) eml_sched::integration clock::mail_pending_at_the_verdict_defers_it
+        PASS [   0.003s] (1451/1704) eml_sched::integration clock::the_clock_does_not_advance_while_a_job_runs
+        PASS [   0.002s] (1452/1704) eml_sched::integration clock::timers_with_one_deadline_fire_in_registration_order
+        PASS [   0.003s] (1453/1704) eml_sched::integration drive::a_factory_that_never_runs_ends_the_run
+        PASS [   0.003s] (1454/1704) eml_sched::integration drive::a_halt_from_main_ends_the_run
+        PASS [   0.003s] (1455/1704) eml_sched::integration drive::a_stop_bit_before_main_leaves_main_unrun
+        PASS [   0.003s] (1456/1704) eml_sched::integration drive::a_synchronous_main_runs_once
+        PASS [   0.003s] (1457/1704) eml_sched::integration drive::an_idle_worker_was_offered_every_source_first
+        PASS [   0.002s] (1458/1704) eml_sched::integration drive::end_alone_is_not_a_stop
+        PASS [   0.003s] (1459/1704) eml_sched::integration drive::enter_gets_the_only_borrow
+        PASS [   0.002s] (1460/1704) eml_sched::integration drive::the_first_stop_bit_in_order_names_the_stop
+        PASS [   0.002s] (1461/1704) eml_sched::integration drive::the_outcome_carries_the_retired_ctx
+        PASS [   0.002s] (1462/1704) eml_sched::integration drive::the_ready_pass_runs_only_what_was_queued_at_its_start
+        PASS [   0.002s] (1463/1704) eml_sched::integration end::a_completion_at_the_last_pass_is_counted
+        PASS [   0.003s] (1464/1704) eml_sched::integration end::a_driver_left_pending_is_dropped_before_the_heaps
+        PASS [   0.003s] (1465/1704) eml_sched::integration end::a_joined_notice_at_the_last_pass_is_counted
+        PASS [   0.003s] (1466/1704) eml_sched::integration end::a_joined_notice_left_at_a_successful_end_is_an_error
+        PASS [   0.003s] (1467/1704) eml_sched::integration end::a_late_joined_notice_does_not_fail_an_exit
+        PASS [   0.003s] (1468/1704) eml_sched::integration end::a_notice_left_after_the_last_pass_is_counted
+        PASS [   0.003s] (1469/1704) eml_sched::integration end::a_notice_that_arrives_after_the_last_pass_is_counted
+        PASS [   0.003s] (1470/1704) eml_sched::integration end::a_ready_entry_left_on_a_peer_is_counted
+        PASS [   0.003s] (1471/1704) eml_sched::integration end::a_ready_entry_left_on_worker_0_is_not_counted
+        PASS [   0.002s] (1472/1704) eml_sched::integration end::a_start_failure_clears_end
+        PASS [   0.003s] (1473/1704) eml_sched::integration end::a_wake_at_the_last_pass_is_counted
+        PASS [   0.002s] (1474/1704) eml_sched::integration end::an_open_list_left_at_a_successful_end_is_an_error
+        PASS [   0.005s] (1475/1704) eml_sched::integration end::end_is_cleared_once_on_every_path
+        PASS [   0.003s] (1476/1704) eml_sched::integration end::merged::a_factory_that_never_runs
+        PASS [   0.003s] (1477/1704) eml_sched::integration end::merged::a_halt_on_a_peer
+        PASS [   0.003s] (1478/1704) eml_sched::integration end::merged::a_halt_on_worker_0
+        PASS [   0.003s] (1479/1704) eml_sched::integration end::merged::a_panic
+        PASS [   0.003s] (1480/1704) eml_sched::integration end::merged::a_stop_bit
+        PASS [   0.003s] (1481/1704) eml_sched::integration end::merged::exit_from_a_peer
+        PASS [   0.003s] (1482/1704) eml_sched::integration end::merged::exit_from_main
+        PASS [   0.003s] (1483/1704) eml_sched::integration end::merged::success
+        PASS [   0.003s] (1484/1704) eml_sched::integration end::separate::a_factory_that_never_runs
+        PASS [   0.002s] (1485/1704) eml_sched::integration end::separate::a_halt_on_the_main_worker
+        PASS [   0.002s] (1486/1704) eml_sched::integration end::separate::a_halt_on_worker_0
+        PASS [   0.003s] (1487/1704) eml_sched::integration end::separate::a_panic
+        PASS [   0.003s] (1488/1704) eml_sched::integration end::separate::a_stop_bit
+        PASS [   0.003s] (1489/1704) eml_sched::integration end::separate::exit_from_a_pinned_task
+        PASS [   0.003s] (1490/1704) eml_sched::integration end::separate::exit_from_main
+        PASS [   0.003s] (1491/1704) eml_sched::integration end::separate::success
+        PASS [   0.003s] (1492/1704) eml_sched::integration end::the_registry_is_swept_only_after_a_success
+        PASS [   0.003s] (1493/1704) eml_sched::integration gates::a_poke_from_the_park_ends_the_main_workers_sleep
+        PASS [   0.002s] (1494/1704) eml_sched::integration gates::a_poke_wakes_the_task_at_a_gate
+        PASS [   0.003s] (1495/1704) eml_sched::integration gates::a_released_gate_ignores_a_poke
+        PASS [   0.002s] (1496/1704) eml_sched::integration gates::lowering_holds_wakes_worker_0
+        PASS [   0.003s] (1497/1704) eml_sched::integration hooks::current_names_the_running_item_from_another_thread
+        PASS [   0.002s] (1498/1704) eml_sched::integration hooks::every_effect_an_interpreter_performs_passes_through_at
+        PASS [   0.003s] (1499/1704) eml_sched::integration hooks::phase_shows_join_from_another_thread
+        PASS [   0.003s] (1500/1704) eml_sched::integration hooks::phase_shows_park_from_another_thread
+        PASS [   0.003s] (1501/1704) eml_sched::integration hooks::phase_shows_run_and_idle_from_another_thread
+        PASS [   0.003s] (1502/1704) eml_sched::integration imports::the_task_cells_import_only_std_and_the_runtime
+        PASS [   0.003s] (1503/1704) eml_sched::integration io::a_completion_collected_after_a_plain_wake_is_run
+        PASS [   0.002s] (1504/1704) eml_sched::integration io::a_driver_failure_ends_the_run
+        PASS [   0.003s] (1505/1704) eml_sched::integration io::a_forward_after_the_hosts_loop_is_never_lent
+        PASS [   0.003s] (1506/1704) eml_sched::integration io::a_forwarded_cancel_reaches_the_host
+        PASS [   0.003s] (1507/1704) eml_sched::integration io::a_handle_dropped_during_the_verdict_is_closed
+        PASS [   0.003s] (1508/1704) eml_sched::integration io::a_handle_dropped_for_an_awake_host_is_closed
+        PASS [   0.003s] (1509/1704) eml_sched::integration io::a_hosted_operation_completes_on_its_owner
+        PASS [   0.003s] (1510/1704) eml_sched::integration io::an_accepted_stream_is_adopted_by_its_first_user
+        PASS [   0.003s] (1511/1704) eml_sched::integration io::an_injected_driver_hosts_on_worker_0
+        PASS [   0.002s] (1512/1704) eml_sched::integration io::an_injected_driver_with_two_workers_does_not_start
+        PASS [   0.003s] (1513/1704) eml_sched::integration io::each_worker_makes_its_driver_on_first_need
+        PASS [   0.003s] (1514/1704) eml_sched::integration io::quiescence_waits_for_the_job_budget
+        PASS [   0.003s] (1515/1704) eml_sched::integration io::the_virtual_driver_lives_on_worker_0
+        PASS [   0.003s] (1516/1704) eml_sched::integration jobs::a_cell_job_behind_a_join_job_is_found
+        PASS [   0.003s] (1517/1704) eml_sched::integration jobs::a_detached_job_runs_on_its_own_worker_when_nobody_takes_it
+        PASS [   0.003s] (1518/1704) eml_sched::integration jobs::a_job_end_wakes_its_submitter_on_another_worker
+        PASS [   0.002s] (1519/1704) eml_sched::integration jobs::a_job_is_not_starved_by_two_ready_tasks
+        PASS [   0.002s] (1520/1704) eml_sched::integration jobs::a_job_published_after_the_detached_step_runs_before_idle
+        PASS [   0.002s] (1521/1704) eml_sched::integration jobs::a_second_end_is_refused
+        PASS [   0.003s] (1522/1704) eml_sched::integration jobs::a_taken_cell_job_finishes_its_cell
+        PASS [   0.003s] (1523/1704) eml_sched::integration jobs::an_end_that_does_not_match_its_item_is_an_internal_error
+        PASS [   0.008s] (1524/1704) eml_sched::integration layers::the_modules_import_downwards
+        PASS [   0.003s] (1525/1704) eml_sched::integration owners::a_retired_id_leaves_no_count
+        PASS [   0.003s] (1526/1704) eml_sched::integration owners::every_heap_of_a_run_counts_in_one_table
+        PASS [   0.003s] (1527/1704) eml_sched::integration panics::a_driver_that_panics_at_quiesce_and_in_its_drop_does_not_unwind_the_factory
+        PASS [   0.003s] (1528/1704) eml_sched::integration panics::a_driver_that_panics_at_quiesce_still_returns_its_retired
+        PASS [   0.002s] (1529/1704) eml_sched::integration panics::a_panic_in_an_item_is_reported_as_a_value
+        PASS [   0.003s] (1530/1704) eml_sched::integration panics::a_panic_on_a_peer_ends_the_run
+        PASS [   0.002s] (1531/1704) eml_sched::integration panics::a_panicked_halt_from_enter_is_passed_to_the_factory
+        PASS [   0.003s] (1532/1704) eml_sched::integration panics::a_panicked_halt_inside_a_task_leaves_the_ctx_under_the_tasks_id
+        PASS [   0.003s] (1533/1704) eml_sched::integration panics::a_panicking_policy_hook_ends_the_run
+        PASS [   0.003s] (1534/1704) eml_sched::integration panics::a_peer_keeps_reading_a_shared_object_of_the_panicked_worker
+        PASS [   0.003s] (1535/1704) eml_sched::integration par::a_fork_inside_a_task_joins_a_taken_child
+        PASS [   0.003s] (1536/1704) eml_sched::integration par::a_join_retires_the_childs_id
+        PASS [   0.004s] (1537/1704) eml_sched::integration par::a_join_wait_leaves_other_notices_in_the_inbox
+        PASS [   0.003s] (1538/1704) eml_sched::integration par::a_join_wait_sees_end
+        PASS [   0.003s] (1539/1704) eml_sched::integration par::a_join_wait_sees_interrupt
+        PASS [   0.005s] (1540/1704) eml_sched::integration par::a_join_wait_sees_memory
+        PASS [   0.003s] (1541/1704) eml_sched::integration par::a_join_wait_sees_terminate
+        PASS [   0.003s] (1542/1704) eml_sched::integration par::a_join_wait_takes_only_its_own_serial
+        PASS [   0.003s] (1543/1704) eml_sched::integration par::a_joined_notice_that_reaches_the_loop_is_an_internal_error
+        PASS [   0.003s] (1544/1704) eml_sched::integration par::a_nested_fork_joins_a_taken_child
+        PASS [   0.002s] (1545/1704) eml_sched::integration par::a_none_behind_a_newer_join_is_an_internal_error
+        PASS [   0.003s] (1546/1704) eml_sched::integration par::a_taken_child_sends_its_value_back
+        PASS [   0.002s] (1547/1704) eml_sched::integration par::a_taken_childs_error_ends_the_run
+        PASS [   0.003s] (1548/1704) eml_sched::integration par::a_taker_returns_to_its_home_id_after_a_taken_child
+        PASS [   0.003s] (1549/1704) eml_sched::integration par::an_item_that_returns_with_an_unjoined_fork_is_an_internal_error
+        PASS [   0.003s] (1550/1704) eml_sched::integration par::both_children_run_in_the_parents_frames_when_nobody_takes
+        PASS [   0.003s] (1551/1704) eml_sched::integration par::nested_forks_join_in_order
+        PASS [   0.008s] (1552/1704) eml_sched::integration placement::a_barrier_wait_that_unwinds_still_counts_the_worker
+        PASS [   0.008s] (1553/1704) eml_sched::integration placement::a_retired_is_held_in_manually_drop
+        PASS [   0.009s] (1554/1704) eml_sched::integration placement::a_stored_word_leaves_the_core_only_under_the_loop
+        PASS [   0.009s] (1555/1704) eml_sched::integration placement::a_worker_core_is_reached_only_under_the_run
+        PASS [   0.018s] (1556/1704) eml_sched::integration placement::abort_has_one_site
+        PASS [   0.009s] (1557/1704) eml_sched::integration placement::cells_is_entered_only_through_rank
+        PASS [   0.008s] (1558/1704) eml_sched::integration placement::clear_end_follows_only_caught_statements
+        PASS [   0.036s] (1559/1704) eml_sched::integration placement::clear_end_has_one_caller
+        PASS [   0.004s] (1560/1704) eml_sched::integration placement::code_cites_only_spec_and_implementation
+        PASS [   0.016s] (1561/1704) eml_sched::integration placement::drive_is_called_only_by_the_sequence
+        PASS [   0.010s] (1562/1704) eml_sched::integration placement::each_kernel_function_has_one_caller_module
+        PASS [   0.008s] (1563/1704) eml_sched::integration placement::eml_io_is_named_only_in_driver
+        PASS [   0.013s] (1564/1704) eml_sched::integration placement::end_run_follows_only_caught_statements
+        PASS [   0.010s] (1565/1704) eml_sched::integration placement::end_run_is_raised_only_by_the_sequence
+        PASS [   0.010s] (1566/1704) eml_sched::integration placement::enter_has_one_caller
+        PASS [   0.008s] (1567/1704) eml_sched::integration placement::every_worker_records_a_panic_of_its_end
+        PASS [   0.008s] (1568/1704) eml_sched::integration placement::join_takes_in_before_it_moves_back
+        PASS [   0.008s] (1569/1704) eml_sched::integration placement::listed_is_read_only_by_the_verdict_and_under_its_lock
+        PASS [   0.008s] (1570/1704) eml_sched::integration placement::locks_are_taken_only_through_rank
+        PASS [   0.009s] (1571/1704) eml_sched::integration placement::no_crossing_type_has_a_word_field
+        PASS [   0.008s] (1572/1704) eml_sched::integration placement::no_new_file_reads_a_heres_post
+        PASS [   0.008s] (1573/1704) eml_sched::integration placement::no_notice_carries_a_job
+        PASS [   0.008s] (1574/1704) eml_sched::integration placement::no_safe_function_is_bounded_by_exec
+        PASS [   0.008s] (1575/1704) eml_sched::integration placement::only_the_sweep_borrows_the_ctx_outside_the_loop
+        PASS [   0.008s] (1576/1704) eml_sched::integration placement::share_follows_reclaim_if_due
+        PASS [   0.008s] (1577/1704) eml_sched::integration placement::the_callback_is_one_catch
+        PASS [   0.018s] (1578/1704) eml_sched::integration placement::the_close_precedes_the_delivery
+        PASS [   0.008s] (1579/1704) eml_sched::integration placement::the_end_checks_are_not_debug_assertions
+        PASS [   0.008s] (1580/1704) eml_sched::integration placement::the_factorys_calls_outside_run_are_caught
+        PASS [   0.019s] (1581/1704) eml_sched::integration placement::the_hooks_decide_nothing
+        PASS [   0.008s] (1582/1704) eml_sched::integration placement::the_new_files_have_no_test_only_item
+        PASS [   0.037s] (1583/1704) eml_sched::integration placement::the_new_files_name_no_token_wait
+        PASS [   0.008s] (1584/1704) eml_sched::integration placement::the_pending_methods_are_one_catch
+        PASS [   0.018s] (1585/1704) eml_sched::integration placement::the_post_implementer_is_private
+        PASS [   0.003s] (1586/1704) eml_sched::integration placement::the_scanner_sees_only_code
+        PASS [   0.002s] (1587/1704) eml_sched::integration policy::a_full_budget_that_runs_out_is_not_counted
+        PASS [   0.002s] (1588/1704) eml_sched::integration policy::a_pick_past_the_pass_is_an_internal_error
+        PASS [   0.002s] (1589/1704) eml_sched::integration policy::a_seeded_pick_stays_inside_the_pass
+        PASS [   0.002s] (1590/1704) eml_sched::integration policy::a_short_budget_yields_before_128_operations
+        PASS [   0.002s] (1591/1704) eml_sched::integration policy::both_plain_sched_variants_run_in_order
+        PASS [   0.003s] (1592/1704) eml_sched::integration policy::each_worker_has_its_own_stream
+        PASS [   0.002s] (1593/1704) eml_sched::integration policy::seeded_picks_an_entry_other_than_the_head
+        PASS [   0.003s] (1594/1704) eml_sched::integration policy::the_counts_report_claims_join_waits_and_reorders
+        PASS [   0.003s] (1595/1704) eml_sched::integration policy::the_counts_report_pinned_tasks_and_holds
+        PASS [   0.003s] (1596/1704) eml_sched::integration policy::the_same_seed_gives_the_same_order
+        PASS [   0.003s] (1597/1704) eml_sched::integration pool::a_cancelled_take_drops_the_value
+        PASS [   0.002s] (1598/1704) eml_sched::integration pool::a_finished_job_wakes_with_its_value
+        PASS [   0.003s] (1599/1704) eml_sched::integration pool::a_job_in_a_driver_defers_the_verdict
+        PASS [   0.002s] (1600/1704) eml_sched::integration pool::a_job_of_another_source_is_an_internal_error
+        PASS [   0.002s] (1601/1704) eml_sched::integration pool::a_job_submitted_by_a_cancelled_task_is_dropped_unrun
+        PASS [   0.002s] (1602/1704) eml_sched::integration pool::a_job_taken_with_another_wake_or_kind_is_an_internal_error
+        PASS [   0.003s] (1603/1704) eml_sched::integration pool::a_panic_dropping_the_runs_state_does_not_leave_the_run
+        PASS [   0.002s] (1604/1704) eml_sched::integration pool::a_panicking_job_fails_with_the_panic_text
+        PASS [   0.002s] (1605/1704) eml_sched::integration pool::a_queued_job_that_panics_when_dropped_does_not_unwind
+        PASS [   0.002s] (1606/1704) eml_sched::integration pool::an_answer_that_panics_when_dropped_does_not_unwind
+        PASS [   0.002s] (1607/1704) eml_sched::integration pool::exit_abandons_a_queued_job
+        PASS [   0.002s] (1608/1704) eml_sched::integration root::a_boxed_closure_is_released_by_its_item
+        PASS [   0.002s] (1609/1704) eml_sched::integration root::a_boxed_closure_left_by_a_halt_stays_counted
+        PASS [   0.003s] (1610/1704) eml_sched::integration root::a_closed_root_ends_the_run_under_a_holding_park
+        PASS [   0.002s] (1611/1704) eml_sched::integration root::a_closed_root_ends_the_run_with_a_later_signal_scheduled
+        PASS [   0.002s] (1612/1704) eml_sched::integration root::a_closed_root_ends_the_run_with_an_operation_left_in_a_driver
+        PASS [   0.003s] (1613/1704) eml_sched::integration root::a_halt_inside_a_task_returns_to_the_home_id
+        PASS [   0.003s] (1614/1704) eml_sched::integration root::a_lent_ctx_returns_to_the_sessions_id
+        PASS [   0.003s] (1615/1704) eml_sched::integration root::a_resumed_task_gets_its_wake
+        PASS [   0.003s] (1616/1704) eml_sched::integration root::a_session_run_with_two_workers_does_not_start
+        PASS [   0.003s] (1617/1704) eml_sched::integration root::a_task_parked_on_a_deadline_is_not_a_deadlock
+        PASS [   0.002s] (1618/1704) eml_sched::integration root::a_task_placed_on_another_worker_of_a_run_of_one_is_an_internal_error
+        PASS [   0.003s] (1619/1704) eml_sched::integration root::a_task_started_by_main_runs_before_the_end
+        PASS [   0.003s] (1620/1704) eml_sched::integration root::a_token_runnable_is_an_internal_error
+        PASS [   0.003s] (1621/1704) eml_sched::integration root::an_item_opens_with_an_empty_evidence_vector
+        PASS [   0.003s] (1622/1704) eml_sched::integration root::every_task_waiting_is_a_deadlock
+        PASS [   0.003s] (1623/1704) eml_sched::integration root::the_result_item_runs_after_the_scope_closes
+        PASS [   0.003s] (1624/1704) eml_sched::integration root::the_root_scope_is_read_once
+        PASS [   0.003s] (1625/1704) eml_sched::integration root::the_run_ends_when_the_last_task_ends_on_a_peer
+        PASS [   0.003s] (1626/1704) eml_sched::integration root::the_run_ends_when_the_root_scope_closes
+        PASS [   0.003s] (1627/1704) eml_sched::integration root::two_runs_on_one_ctx_with_a_failure_between
+        PASS [   0.003s] (1628/1704) eml_sched::integration seat::a_handle_dropped_before_a_join_rings_its_host
+        PASS [   0.003s] (1629/1704) eml_sched::integration seat::a_handle_dropped_for_the_awake_main_worker_is_closed
+        PASS [   0.003s] (1630/1704) eml_sched::integration seat::a_handle_dropped_in_a_scanned_job_rings_its_host
+        PASS [   0.003s] (1631/1704) eml_sched::integration seat::a_holding_park_defers_the_verdict
+        PASS [   0.003s] (1632/1704) eml_sched::integration seat::a_holding_park_defers_the_verdict_on_the_real_clock
+        PASS [   0.003s] (1633/1704) eml_sched::integration seat::a_loop_panic_wins_over_a_panic_of_the_parks_drop
+        PASS [   0.003s] (1634/1704) eml_sched::integration seat::a_panic_under_pending_run_does_not_cross_the_park
+        PASS [   0.003s] (1635/1704) eml_sched::integration seat::a_panicking_park_after_stopping_ends_the_run
+        PASS [   0.003s] (1636/1704) eml_sched::integration seat::a_panicking_park_ends_the_run
+        PASS [   0.002s] (1637/1704) eml_sched::integration seat::a_park_that_cannot_be_made_starts_nothing
+        PASS [   0.003s] (1638/1704) eml_sched::integration seat::a_park_that_ignores_stopping_only_delays_the_end
+        PASS [   0.003s] (1639/1704) eml_sched::integration seat::a_park_that_panics_in_its_drop_ends_the_run
+        PASS [   0.002s] (1640/1704) eml_sched::integration seat::a_park_that_runs_with_nothing_new_leaves_the_main_worker_asleep
+        PASS [   0.003s] (1641/1704) eml_sched::integration seat::a_pinned_compute_runs_off_the_main_worker
+        PASS [   0.009s] (1642/1704) eml_sched::integration seat::a_real_timer_fires_on_the_main_worker
+        PASS [   0.009s] (1643/1704) eml_sched::integration seat::a_returning_park_gets_the_main_workers_deadline
+        PASS [   0.009s] (1644/1704) eml_sched::integration seat::a_run_calling_park_gets_the_main_workers_deadline
+        PASS [   0.003s] (1645/1704) eml_sched::integration seat::a_task_placed_on_the_sleeping_main_worker_rings_the_parks_waker
+        PASS [   0.003s] (1646/1704) eml_sched::integration seat::a_wake_after_the_park_section_rings_the_parks_waker
+        PASS [   0.003s] (1647/1704) eml_sched::integration seat::a_wake_before_the_main_worker_parks_keeps_it_awake
+        PASS [   0.003s] (1648/1704) eml_sched::integration seat::a_waker_that_panics_in_its_drop_does_not_leave_the_run
+        PASS [   0.003s] (1649/1704) eml_sched::integration seat::a_waker_that_panics_when_rung_is_recorded_and_the_ringer_goes_on
+        PASS [   0.003s] (1650/1704) eml_sched::integration seat::an_error_of_the_park_after_stopping_ends_the_run
+        PASS [   0.003s] (1651/1704) eml_sched::integration seat::an_error_of_the_park_ends_the_run
+        PASS [   0.003s] (1652/1704) eml_sched::integration seat::every_ctx_exists_before_the_first_item
+        PASS [   0.003s] (1653/1704) eml_sched::integration seat::lowering_holds_in_the_park_wakes_worker_0
+        PASS [   0.003s] (1654/1704) eml_sched::integration seat::placement_never_picks_the_main_worker
+        PASS [   0.003s] (1655/1704) eml_sched::integration seat::the_end_of_the_run_rings_the_parks_waker
+        PASS [   0.003s] (1656/1704) eml_sched::integration seat::the_main_worker_is_counted_before_it_collects
+        PASS [   0.003s] (1657/1704) eml_sched::integration seat::the_main_worker_parking_last_wakes_worker_0
+        PASS [   0.003s] (1658/1704) eml_sched::integration seat::the_main_worker_runs_only_pinned_tasks
+        PASS [   0.003s] (1659/1704) eml_sched::integration seat::the_park_is_entered_only_when_the_main_queue_is_empty
+        PASS [   0.003s] (1660/1704) eml_sched::integration seat::worker_0_is_a_spawned_thread_in_a_separate_run
+        PASS [   0.002s] (1661/1704) eml_sched::integration seat::worker_0_that_cannot_start_ends_the_run_before_it_begins
+        PASS [   0.003s] (1662/1704) eml_sched::integration signals::a_collect_keeps_the_watched_word_in_step
+        PASS [   0.003s] (1663/1704) eml_sched::integration signals::a_relayed_signal_reaches_a_sleeping_owner_while_worker_0_joins
+        PASS [   0.003s] (1664/1704) eml_sched::integration signals::a_relayed_signal_wakes_a_waiter_on_another_worker
+        PASS [   0.003s] (1665/1704) eml_sched::integration signals::a_run_without_peers_on_the_virtual_clock_has_no_monitor
+        PASS [   0.003s] (1666/1704) eml_sched::integration signals::a_signal_waiter_defers_the_verdict_on_the_real_clock
+        PASS [   0.002s] (1667/1704) eml_sched::integration signals::a_virtual_signal_reaches_its_waiter
+        PASS [   0.013s] (1668/1704) eml_sched::integration signals::an_interrupt_wakes_a_parked_worker_without_a_doorbell
+        PASS [   0.003s] (1669/1704) eml_sched::integration signals::an_unheard_signal_stops_every_worker
+        PASS [   0.003s] (1670/1704) eml_sched::integration signals::end_sets_the_exit_code
+        PASS [   0.003s] (1671/1704) eml_sched::integration signals::the_monitor_stops_with_the_run
+        PASS [   0.009s] (1672/1704) eml_sched::integration trust::every_unsafe_block_has_its_reason
+        PASS [   0.010s] (1673/1704) eml_sched::integration trust::every_unsafe_trait_method_states_its_promise
+        PASS [   0.009s] (1674/1704) eml_sched::integration trust::no_source_file_has_a_raw_string
+        PASS [   0.008s] (1675/1704) eml_sched::integration trust::the_files_with_unsafe_are_listed
+        PASS [   0.003s] (1676/1704) eml_sched::integration workers::a_busy_worker_takes_no_foreign_job
+        PASS [   0.003s] (1677/1704) eml_sched::integration workers::a_cancel_reaches_its_owner
+        PASS [   0.003s] (1678/1704) eml_sched::integration workers::a_peer_factory_that_never_runs_ends_the_run
+        PASS [   0.002s] (1679/1704) eml_sched::integration workers::a_peer_that_cannot_start_ends_the_run_before_it_begins
+        PASS [   0.003s] (1680/1704) eml_sched::integration workers::a_task_owned_by_worker_0_still_runs_there
+        PASS [   0.003s] (1681/1704) eml_sched::integration workers::a_task_placed_on_a_peer_runs_there
+        PASS [   0.003s] (1682/1704) eml_sched::integration workers::a_wake_for_a_task_on_a_peer_is_forwarded
+        PASS [   0.003s] (1683/1704) eml_sched::integration workers::every_ctx_exists_before_the_first_item
+        PASS [   0.002s] (1684/1704) eml_sched::integration workers::peers_start_asleep_and_end_on_end
+        PASS [   0.003s] (1685/1704) eml_sched::integration workers::the_first_halt_is_the_one_reported
+        PASS [   0.003s] (1686/1704) eml_sched::integration workers::the_run_counts_its_workers
+        PASS [   0.003s] (1687/1704) eml_test_support::integration support::a_wait_returns_after_another_thread_opens
+        PASS [   0.003s] (1688/1704) eml_test_support::integration support::an_open_pairs_with_one_wait
+        PASS [   0.009s] (1689/1704) eml_test_support::integration support::core_until_stops_after_the_named_pass
+        PASS [   0.003s] (1690/1704) eml_test_support::integration support::fixture_symbols_lists_the_gates
+        PASS [   0.003s] (1691/1704) eml_test_support::integration support::full_adds_labels_notes_and_help
+        PASS [   0.006s] (1692/1704) eml_test_support::integration support::lir_rejects_programs_with_errors
+        PASS [   0.017s] (1693/1704) eml_test_support::integration support::lir_until_stops_after_the_named_pass
+        PASS [   0.004s] (1694/1704) eml_test_support::integration support::lower_clean_rejects_an_undefined_name
+        PASS [   0.004s] (1695/1704) eml_test_support::integration support::lower_clean_returns_a_module_without_diagnostics
+        PASS [   0.003s] (1696/1704) eml_test_support::integration support::parse_clean_rejects_a_syntax_error
+        PASS [   0.003s] (1697/1704) eml_test_support::integration support::parse_clean_returns_a_tree_without_diagnostics
+        PASS [   0.006s] (1698/1704) eml_test_support::integration support::run_executes_with_the_heap_checks
+        PASS [   0.003s] (1699/1704) eml_test_support::integration support::short_puts_code_position_and_message_on_one_line
+        PASS [   0.003s] (1700/1704) eml_test_support::integration support::short_text_ends_every_line_with_a_newline
+        PASS [   0.007s] (1701/1704) eml_test_support::integration support::stages_collect_the_diagnostics_of_earlier_stages
+        PASS [   0.017s] (1702/1704) eml_test_support::integration support::the_files_variants_read_modules_from_memory
+        PASS [   0.003s] (1703/1704) eml_test_support::integration support::with_diagnostics_leaves_a_dump_without_diagnostics_as_it_is
+        PASS [   0.002s] (1704/1704) eml_test_support::integration support::with_diagnostics_separates_the_diagnostics_with_a_line
+────────────
+     Summary [   9.143s] 1704 tests run: 1704 passed, 2 skipped

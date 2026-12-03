@@ -1,0 +1,477 @@
+--------------------------------------------------------------------------------
+-- Metadata
+--------------------------------------------------------------------------------
+Invocation:       /nix/store/4298593522xgrr28874w20cvvs742r51-valgrind-3.27.1/bin/cg_annotate .git/nc-keep/jt/JT-3c-bench/cg.base.out
+Command:          target/release/eml run --native bench/empty.em
+Events recorded:  Ir
+Events shown:     Ir
+Event sort order: Ir
+Threshold:        0.1%
+Annotation:       on
+
+--------------------------------------------------------------------------------
+-- Summary
+--------------------------------------------------------------------------------
+Ir_________________ 
+
+23,945,899 (100.0%)  PROGRAM TOTALS
+
+--------------------------------------------------------------------------------
+-- File:function summary
+--------------------------------------------------------------------------------
+  Ir_________________________  file:function
+
+< 23,945,899 (100.0%, 100.0%)  ???:
+   1,656,265   (6.9%)            free
+   1,414,105   (5.9%)            _int_malloc
+   1,357,887   (5.7%)            malloc
+     631,924   (2.6%)            _int_free_merge_chunk
+     612,741   (2.6%)            __memcpy_avx_unaligned_erms
+     533,232   (2.2%)            eml_syntax::layout::layout_to_end
+     518,432   (2.2%)            eml_syntax::sink::build_tree
+     515,297   (2.2%)            _dl_relocate_object_no_relro
+     495,583   (2.1%)            _int_free_create_chunk
+     480,484   (2.0%)            eml_syntax::lexer::lex_to_end
+     468,115   (2.0%)            <alloc::raw_vec::RawVecInner>::finish_grow
+     378,412   (1.6%)            <rowan::green::node_cache::NodeCache>::token
+     369,453   (1.5%)            eml_types::kind::solve::solve_scc
+     339,213   (1.4%)            <rowan::cursor::SyntaxNode>::next_sibling_or_token
+     310,968   (1.3%)            <rowan::cursor::SyntaxNode>::next_sibling
+     301,783   (1.3%)            <rowan::green::node_cache::NodeCache>::node
+     247,004   (1.0%)            <core::hash::sip::Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write
+     244,729   (1.0%)            unlink_chunk.isra.0
+     216,323   (0.9%)            rowan::cursor::free
+     204,632   (0.9%)            <regalloc2::ion::data_structures::Env<cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>>::init
+     203,103   (0.8%)            core::ptr::drop_glue::<eml_types::table::TyShape>
+     199,202   (0.8%)            <eml_types::store::TypeStore>::intern
+     191,631   (0.8%)            _int_realloc
+     190,387   (0.8%)            __libc_malloc2
+     188,324   (0.8%)            realloc
+     186,480   (0.8%)            <eml_diagnostics::source::SourceFiles>::add::<alloc::string::String, &str>
+     180,552   (0.8%)            <rowan::arc::ThinArc<rowan::green::node::GreenNodeHead, rowan::green::node::GreenChild>>::from_header_and_iter::<core::iter::adapters::map::Map<core::iter::adapters::map::Map<alloc::vec::drain::Drain<(u64, rowan::utility_types::NodeOrToken<rowan::green::node::GreenNode, rowan::green::token::GreenToken>)>, <rowan::green::node_cache::NodeCache>::node::{closure#0}::{closure#0}>, <rowan::green::node::GreenNode>::new<core::iter::adapters::map::Map<alloc::vec::drain::Drain<(u64, rowan::utility_types::NodeOrToken<rowan::green::node::GreenNode, rowan::green::token::GreenToken>)>, <rowan::green::node_cache::NodeCache>::node::{closure#0}::{closure#0}>>::{closure#0}>>
+     179,898   (0.8%)            <rowan::cursor::SyntaxNode>::first_child
+     147,568   (0.6%)            <eml_types::table::Table>::new
+     145,642   (0.6%)            <eml_syntax::sink::Builder>::token
+     143,107   (0.6%)            eml_types::check::check_module
+     142,746   (0.6%)            _int_free_chunk
+     138,105   (0.6%)            <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&alloc::string::String>
+     133,124   (0.6%)            <eml_types::table::TyShape as core::clone::Clone>::clone
+     127,810   (0.5%)            eml_types::shape::build
+     127,114   (0.5%)            <eml_types::table::export::Exporter>::export
+     126,818   (0.5%)            do_lookup_x
+     119,930   (0.5%)            rowan::ast::support::token::<eml_syntax::syntax_kind::EmlLanguage>
+     113,276   (0.5%)            eml_types::kind::graph::components
+     112,858   (0.5%)            <eml_syntax::lexer::Raw as logos::Logos>::lex
+     110,537   (0.5%)            <rowan::green::node::GreenNodeData>::child_at_range
+      97,536   (0.4%)            <alloc::vec::drain::Drain<(u64, rowan::utility_types::NodeOrToken<rowan::green::node::GreenNode, rowan::green::token::GreenToken>)> as core::ops::drop::Drop>::drop
+      95,200   (0.4%)            rowan::green::node_cache::node_hash
+      92,137   (0.4%)            <core::iter::adapters::map::Map<core::iter::sources::successors::Successors<&eml_types::table::Row, <eml_types::table::Table>::resolved_labels::{closure#0}>, <eml_types::table::Table>::resolved_labels::{closure#1}> as core::iter::traits::iterator::Iterator>::try_fold::<(), <core::iter::adapters::flatten::FlattenCompat<_, _>>::iter_try_fold::flatten<core::slice::iter::Iter<eml_types::table::Label>, (), core::ops::control_flow::ControlFlow<&eml_types::table::Label>, <core::iter::adapters::flatten::FlattenCompat<_, _> as core::iter::traits::iterator::Iterator>::try_fold::flatten<core::slice::iter::Iter<eml_types::table::Label>, (), core::ops::control_flow::ControlFlow<&eml_types::table::Label>, core::iter::traits::iterator::Iterator::find::check<&eml_types::table::Label, &mut <eml_types::table::Table>::resolved_labels::{closure#2}>::{closure#0}>::{closure#0}>::{closure#0}, core::ops::control_flow::ControlFlow<&eml_types::table::Label>>
+      91,367   (0.4%)            <eml_types::shape::Closer>::ty
+      84,458   (0.4%)            <alloc::vec::Vec<usize> as alloc::vec::spec_from_elem::SpecFromElem>::from_elem::<alloc::alloc::Global>
+      83,088   (0.3%)            <rowan::cursor::Preorder as core::iter::traits::iterator::Iterator>::next
+      82,984   (0.3%)            <alloc::vec::Vec<eml_types::table::Label> as core::clone::Clone>::clone
+      82,440   (0.3%)            <rowan::arc::Arc<rowan::arc::HeaderSlice<rowan::green::node::GreenNodeHead, [rowan::green::node::GreenChild]>>>::drop_slow
+      81,692   (0.3%)            <eml_syntax::parser::Parser>::bump_any
+      80,935   (0.3%)            __memcmp_avx2_movbe
+      79,794   (0.3%)            <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>
+      74,988   (0.3%)            <eml_hir::def_map::Resolver>::private_type_item
+      73,743   (0.3%)            <cranelift_codegen::egraph::elaborate::Elaborator>::elaborate
+      72,324   (0.3%)            <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&&str>
+      71,128   (0.3%)            <core::iter::adapters::cloned::Cloned<core::iter::adapters::filter::Filter<core::iter::adapters::flatten::FlatMap<core::iter::sources::successors::Successors<&eml_types::table::Row, <eml_types::table::Table>::resolved_labels::{closure#0}>, core::slice::iter::Iter<eml_types::table::Label>, <eml_types::table::Table>::resolved_labels::{closure#1}>, <eml_types::table::Table>::resolved_labels::{closure#2}>> as core::iter::traits::iterator::Iterator>::next
+      70,288   (0.3%)            <rowan::cursor::SyntaxElementChildren>::new
+      70,141   (0.3%)            <regalloc2::ion::data_structures::Env<cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>>::run
+      65,844   (0.3%)            _dl_lookup_symbol_x
+      65,724   (0.3%)            calloc
+      64,488   (0.3%)            <rowan::api::SyntaxNode<eml_syntax::syntax_kind::EmlLanguage>>::kind
+      63,576   (0.3%)            <eml_types::carry::Carrying>::expr
+      61,253   (0.3%)            <cranelift_module::module::ModuleDeclarations>::declare_function
+      60,187   (0.3%)            core::ptr::drop_glue::<eml_types::table::Table>
+      59,985   (0.3%)            <hashbrown::raw::RawTable<(eml_types::kind::KindVar, eml_types::kind::KindVar)>>::reserve_rehash::<hashbrown::map::make_hasher<eml_types::kind::KindVar, eml_types::kind::KindVar, rustc_hash::FxBuildHasher>::{closure#0}>
+      56,957   (0.2%)            <eml_hir::lower::expr::BodyLowering>::lower_expr
+      55,916   (0.2%)            <eml_types::kind::solve::Graph<eml_types::ty::Linearity>>::reach
+      55,543   (0.2%)            <alloc::collections::btree::map::IntoIter<eml_types::carry::Held, alloc::collections::btree::set_val::SetValZST>>::dying_next
+      54,797   (0.2%)            <hashbrown::map::HashMap<eml_types::table::Ty, eml_types::store::TypeId, rustc_hash::FxBuildHasher>>::insert
+      54,173   (0.2%)            eml_hir::lower::lower
+      53,966   (0.2%)            __vfscanf_internal
+      52,773   (0.2%)            <eml_hir::lower::types::TypeLowering>::lower
+      51,794   (0.2%)            <alloc::vec::Vec<eml_types::table::Row> as core::clone::Clone>::clone
+      51,328   (0.2%)            <alloc::vec::Vec<eml_types::table::Label> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<eml_types::table::Label, core::iter::adapters::cloned::Cloned<core::iter::adapters::filter::Filter<core::iter::adapters::flatten::FlatMap<core::iter::sources::successors::Successors<&eml_types::table::Row, <eml_types::table::Table>::resolved_labels::{closure#0}>, core::slice::iter::Iter<eml_types::table::Label>, <eml_types::table::Table>::resolved_labels::{closure#1}>, <eml_types::table::Table>::resolved_labels::{closure#2}>>>>::from_iter
+      50,210   (0.2%)            <alloc::vec::Vec<alloc::vec::Vec<usize>> as alloc::vec::spec_from_iter::SpecFromIter<alloc::vec::Vec<usize>, core::iter::adapters::map::Map<core::slice::iter::Iter<alloc::vec::Vec<usize>>, <eml_types::kind::solve::Edges>::new<eml_types::ty::Linearity>::{closure#2}>>>::from_iter
+      47,571   (0.2%)            core::ptr::drop_glue::<eml_types::store::TypeKind>
+      46,684   (0.2%)            eml_types::shape::lower
+      46,288   (0.2%)            <eml_types::table::Table>::unify_in
+      45,410   (0.2%)            <alloc::vec::Vec<alloc::vec::Vec<usize>> as alloc::vec::spec_from_iter::SpecFromIter<alloc::vec::Vec<usize>, core::iter::adapters::map::Map<core::slice::iter::Iter<alloc::vec::Vec<usize>>, <eml_types::kind::solve::Shortcut<eml_types::ty::Linearity>>::new<<eml_types::kind::solve::Graph<eml_types::ty::Linearity>>::new::{closure#2}>::{closure#2}>>>::from_iter
+      45,410   (0.2%)            <alloc::vec::Vec<alloc::vec::Vec<usize>> as alloc::vec::spec_from_iter::SpecFromIter<alloc::vec::Vec<usize>, core::iter::adapters::map::Map<core::slice::iter::Iter<alloc::vec::Vec<usize>>, <eml_types::kind::solve::Edges>::new<eml_types::ty::Linearity>::{closure#1}>>>::from_iter
+      43,728   (0.2%)            <alloc::raw_vec::RawVec<usize>>::grow_one
+      42,537   (0.2%)            eml_types::usage::sequence
+      42,478   (0.2%)            eml_hir::item_tree::item_tree
+      42,455   (0.2%)            <eml_hir::lower::ItemLowering>::extern_row::<eml_extern::Extern, <eml_extern::Extern>::from_name>
+      42,358   (0.2%)            __memset_avx2_unaligned_erms
+      42,224   (0.2%)            <eml_types::kind::solve::Edges>::new::<eml_types::ty::Linearity>
+      42,214   (0.2%)            eml_syntax::grammar::path
+      41,713   (0.2%)            eml_types::kind::solve::kept_components::<eml_types::ty::Linearity>
+      41,657   (0.2%)            <eml_types::kind::summary::BodyKinds>::lin
+      41,234   (0.2%)            <eml_types::check::body::BodyCheck>::call
+      40,976   (0.2%)            <eml_types::shape::Shape>::instantiate_rigid
+      40,969   (0.2%)            core::ptr::drop_glue::<eml_types::kind::solve::Edges>
+      39,707   (0.2%)            <eml_types::table::Table>::push_kind_bounds
+      38,731   (0.2%)            <hashbrown::raw::RawTable<(rowan::green::node_cache::NoHash<rowan::green::node::GreenNode>, ())>>::reserve_rehash::<<hashbrown::map::RawVacantEntryMut<rowan::green::node_cache::NoHash<rowan::green::node::GreenNode>, (), core::hash::BuildHasherDefault<rustc_hash::FxHasher>>>::insert_with_hasher<<rowan::green::node_cache::NodeCache>::node::{closure#2}>::{closure#0}>
+      37,906   (0.2%)            <rowan::arc::ThinArc<rowan::green::token::GreenTokenHead, u8>>::from_header_and_iter::<core::str::iter::Bytes>
+      37,337   (0.2%)            alloc::fmt::format::format_inner
+      37,254   (0.2%)            <alloc::vec::Vec<usize> as alloc::vec::spec_from_iter::SpecFromIter<usize, core::iter::adapters::filter::Filter<core::iter::adapters::copied::Copied<core::slice::iter::Iter<usize>>, <eml_types::kind::solve::Edges>::new<eml_types::ty::Linearity>::{closure#1}::{closure#0}>>>::from_iter
+      36,992   (0.2%)            <cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst> as regalloc2::Function>::inst_operands
+      36,498   (0.2%)            __GI___tunables_init
+      36,281   (0.2%)            <eml_syntax::ast::Expr as rowan::ast::AstNode>::cast
+      35,972   (0.2%)            <alloc::vec::Vec<usize> as alloc::vec::spec_from_iter::SpecFromIter<usize, core::iter::adapters::filter::Filter<core::iter::adapters::copied::Copied<core::slice::iter::Iter<usize>>, <eml_types::kind::solve::Edges>::new<eml_types::ty::Linearity>::{closure#2}::{closure#0}>>>::from_iter
+      35,762   (0.1%)            <eml_syntax::ast::Equation>::is_too_deep
+      35,734   (0.1%)            <rowan::green::node::GreenNode>::new::<core::iter::adapters::map::Map<alloc::vec::drain::Drain<(u64, rowan::utility_types::NodeOrToken<rowan::green::node::GreenNode, rowan::green::token::GreenToken>)>, <rowan::green::node_cache::NodeCache>::node::{closure#0}::{closure#0}>>
+      35,119   (0.1%)            <cranelift_codegen::machinst::lower::Lower<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::new
+      34,647   (0.1%)            <alloc::vec::Vec<usize> as alloc::vec::spec_from_iter::SpecFromIter<usize, core::iter::adapters::filter::Filter<core::iter::adapters::copied::Copied<core::slice::iter::Iter<usize>>, <eml_types::kind::solve::Shortcut<eml_types::ty::Linearity>>::new<<eml_types::kind::solve::Graph<eml_types::ty::Linearity>>::new::{closure#2}>::{closure#2}::{closure#0}>>>::from_iter
+      34,201   (0.1%)            <hashbrown::raw::RawTable<(rowan::green::node_cache::NoHash<rowan::green::token::GreenToken>, ())>>::reserve_rehash::<<hashbrown::map::RawVacantEntryMut<rowan::green::node_cache::NoHash<rowan::green::token::GreenToken>, (), core::hash::BuildHasherDefault<rustc_hash::FxHasher>>>::insert_with_hasher<<rowan::green::node_cache::NodeCache>::token::{closure#1}>::{closure#0}>
+      34,018   (0.1%)            <hashbrown::map::HashMap<eml_types::kind::Bound<eml_types::ty::Linearity>, (), rustc_hash::FxBuildHasher>>::insert
+      33,384   (0.1%)            core::fmt::write
+      32,985   (0.1%)            core::ptr::drop_glue::<eml_types::kind::problem::Bounds<eml_types::ty::Multiplicity>>
+      32,414   (0.1%)            strcmp
+      32,368   (0.1%)            <eml_hir::lower::ItemLowering>::lower_items
+      32,095   (0.1%)            eml_types::uniform::uniform
+      31,973   (0.1%)            <alloc::string::String as core::fmt::Write>::write_str
+      31,229   (0.1%)            <eml_types::table::Table>::widen_outer_lin
+      31,213   (0.1%)            <hashbrown::raw::RawTable<(eml_types::kind::Bound<eml_types::ty::Linearity>, ())>>::reserve_rehash::<hashbrown::map::make_hasher<eml_types::kind::Bound<eml_types::ty::Linearity>, (), rustc_hash::FxBuildHasher>::{closure#0}>
+      30,975   (0.1%)            <cranelift_codegen::ir::dfg::DataFlowGraph>::value_def
+      30,634   (0.1%)            <eml_types::usage::Usage>::expr_kind
+      30,552   (0.1%)            <alloc::vec::Vec<usize> as alloc::vec::spec_from_iter::SpecFromIter<usize, core::iter::adapters::filter::Filter<core::iter::adapters::copied::Copied<std::collections::hash::map::Keys<usize, alloc::vec::Vec<usize>>>, <eml_types::kind::solve::Graph<eml_types::ty::Linearity>>::reach::{closure#1}>>>::from_iter
+      30,514   (0.1%)            eml_native::abi::declare_import::<cranelift_jit::backend::JITModule>
+      30,099   (0.1%)            <cranelift_codegen::machinst::lower::Lower<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::lower::<cranelift_codegen::isa::x64::X64Backend>
+      30,096   (0.1%)            <alloc::raw_vec::RawVec<eml_types::table::TyShape>>::grow_one
+      29,849   (0.1%)            <eml_types::table::Table>::unify_row_in
+      29,237   (0.1%)            <eml_types::shape::Shape>::export_ty
+      29,127   (0.1%)            eml_syntax::ast::child_between::<eml_syntax::ast::Type>
+      29,068   (0.1%)            <cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::emit
+      28,872   (0.1%)            eml_hir::lower::path_name
+      28,714   (0.1%)            <eml_syntax::ast::Name>::token
+      28,562   (0.1%)            <eml_types::table::Table>::flow_into
+      28,064   (0.1%)            <eml_types::kind::solve::Edges>::new::<eml_types::ty::Multiplicity>
+      28,018   (0.1%)            eml_types::kind::graph::component_ids
+      27,846   (0.1%)            <hashbrown::raw::RawTable<(usize, ())>>::reserve_rehash::<hashbrown::map::make_hasher<usize, (), rustc_hash::FxBuildHasher>::{closure#0}>
+      27,195   (0.1%)            <rowan::cursor::SyntaxNode>::first_token
+      27,186   (0.1%)            check_match
+      27,126   (0.1%)            <hashbrown::map::HashMap<alloc::string::String, cranelift_jit::backend::SendWrapper<*const u8>, std::hash::random::RandomState>>::insert
+      26,840   (0.1%)            ____strtoul_l_internal
+      26,676   (0.1%)            <alloc::vec::Vec<eml_types::table::Row> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<eml_types::table::Row, core::iter::adapters::map::Map<core::slice::iter::Iter<eml_types::shape::ShapeRow>, eml_types::shape::build::{closure#1}>>>::from_iter
+      26,549   (0.1%)            eml_native::abi::entry_signature
+      26,190   (0.1%)            eml_types::shape::close
+      26,053   (0.1%)            eml_syntax::grammar::items::item
+      24,775   (0.1%)            <hashbrown::map::HashMap<&str, cranelift_module::module::FuncId, std::hash::random::RandomState>>::insert
+      24,725   (0.1%)            <eml_types::table::Table>::closure_kinds
+      24,553   (0.1%)            <cranelift_codegen::opts::InstDataEtorIter as cranelift_codegen::opts::generated_code::ContextIter>::next
+      24,549   (0.1%)            rowan::ast::support::child::<eml_syntax::ast::Path>
+      24,248   (0.1%)            <rowan::ast::AstChildren<eml_syntax::ast::NameRef> as core::iter::traits::iterator::Iterator>::next
+      24,060   (0.1%)            <alloc::vec::Vec<rowan::api::SyntaxToken<eml_syntax::syntax_kind::EmlLanguage>> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<rowan::api::SyntaxToken<eml_syntax::syntax_kind::EmlLanguage>, core::iter::adapters::map::Map<rowan::ast::AstChildren<eml_syntax::ast::NameRef>, eml_hir::lower::path_name::{closure#0}>>>::from_iter
+
+--------------------------------------------------------------------------------
+-- Function:file summary
+--------------------------------------------------------------------------------
+  Ir_____________________  function:file
+
+> 1,656,265 (6.9%,  6.9%)  free:???
+
+> 1,414,105 (5.9%, 12.8%)  _int_malloc:???
+
+> 1,357,887 (5.7%, 18.5%)  malloc:???
+
+>   631,924 (2.6%, 21.1%)  _int_free_merge_chunk:???
+
+>   612,741 (2.6%, 23.7%)  __memcpy_avx_unaligned_erms:???
+
+>   533,232 (2.2%, 25.9%)  eml_syntax::layout::layout_to_end:???
+
+>   518,432 (2.2%, 28.1%)  eml_syntax::sink::build_tree:???
+
+>   515,297 (2.2%, 30.2%)  _dl_relocate_object_no_relro:???
+
+>   495,583 (2.1%, 32.3%)  _int_free_create_chunk:???
+
+>   480,484 (2.0%, 34.3%)  eml_syntax::lexer::lex_to_end:???
+
+>   468,115 (2.0%, 36.3%)  <alloc::raw_vec::RawVecInner>::finish_grow:???
+
+>   378,412 (1.6%, 37.8%)  <rowan::green::node_cache::NodeCache>::token:???
+
+>   369,453 (1.5%, 39.4%)  eml_types::kind::solve::solve_scc:???
+
+>   339,213 (1.4%, 40.8%)  <rowan::cursor::SyntaxNode>::next_sibling_or_token:???
+
+>   310,968 (1.3%, 42.1%)  <rowan::cursor::SyntaxNode>::next_sibling:???
+
+>   301,783 (1.3%, 43.4%)  <rowan::green::node_cache::NodeCache>::node:???
+
+>   247,004 (1.0%, 44.4%)  <core::hash::sip::Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write:???
+
+>   244,729 (1.0%, 45.4%)  unlink_chunk.isra.0:???
+
+>   216,323 (0.9%, 46.3%)  rowan::cursor::free:???
+
+>   204,632 (0.9%, 47.2%)  <regalloc2::ion::data_structures::Env<cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>>::init:???
+
+>   203,103 (0.8%, 48.0%)  core::ptr::drop_glue::<eml_types::table::TyShape>:???
+
+>   199,202 (0.8%, 48.9%)  <eml_types::store::TypeStore>::intern:???
+
+>   191,631 (0.8%, 49.7%)  _int_realloc:???
+
+>   190,387 (0.8%, 50.5%)  __libc_malloc2:???
+
+>   188,324 (0.8%, 51.2%)  realloc:???
+
+>   186,480 (0.8%, 52.0%)  <eml_diagnostics::source::SourceFiles>::add::<alloc::string::String, &str>:???
+
+>   180,552 (0.8%, 52.8%)  <rowan::arc::ThinArc<rowan::green::node::GreenNodeHead, rowan::green::node::GreenChild>>::from_header_and_iter::<core::iter::adapters::map::Map<core::iter::adapters::map::Map<alloc::vec::drain::Drain<(u64, rowan::utility_types::NodeOrToken<rowan::green::node::GreenNode, rowan::green::token::GreenToken>)>, <rowan::green::node_cache::NodeCache>::node::{closure#0}::{closure#0}>, <rowan::green::node::GreenNode>::new<core::iter::adapters::map::Map<alloc::vec::drain::Drain<(u64, rowan::utility_types::NodeOrToken<rowan::green::node::GreenNode, rowan::green::token::GreenToken>)>, <rowan::green::node_cache::NodeCache>::node::{closure#0}::{closure#0}>>::{closure#0}>>:???
+
+>   179,898 (0.8%, 53.5%)  <rowan::cursor::SyntaxNode>::first_child:???
+
+>   147,568 (0.6%, 54.1%)  <eml_types::table::Table>::new:???
+
+>   145,642 (0.6%, 54.7%)  <eml_syntax::sink::Builder>::token:???
+
+>   143,107 (0.6%, 55.3%)  eml_types::check::check_module:???
+
+>   142,746 (0.6%, 55.9%)  _int_free_chunk:???
+
+>   138,105 (0.6%, 56.5%)  <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&alloc::string::String>:???
+
+>   133,124 (0.6%, 57.1%)  <eml_types::table::TyShape as core::clone::Clone>::clone:???
+
+>   127,810 (0.5%, 57.6%)  eml_types::shape::build:???
+
+>   127,114 (0.5%, 58.1%)  <eml_types::table::export::Exporter>::export:???
+
+>   126,818 (0.5%, 58.7%)  do_lookup_x:???
+
+>   119,930 (0.5%, 59.2%)  rowan::ast::support::token::<eml_syntax::syntax_kind::EmlLanguage>:???
+
+>   113,276 (0.5%, 59.6%)  eml_types::kind::graph::components:???
+
+>   112,858 (0.5%, 60.1%)  <eml_syntax::lexer::Raw as logos::Logos>::lex:???
+
+>   110,537 (0.5%, 60.6%)  <rowan::green::node::GreenNodeData>::child_at_range:???
+
+>    97,536 (0.4%, 61.0%)  <alloc::vec::drain::Drain<(u64, rowan::utility_types::NodeOrToken<rowan::green::node::GreenNode, rowan::green::token::GreenToken>)> as core::ops::drop::Drop>::drop:???
+
+>    95,200 (0.4%, 61.4%)  rowan::green::node_cache::node_hash:???
+
+>    92,137 (0.4%, 61.8%)  <core::iter::adapters::map::Map<core::iter::sources::successors::Successors<&eml_types::table::Row, <eml_types::table::Table>::resolved_labels::{closure#0}>, <eml_types::table::Table>::resolved_labels::{closure#1}> as core::iter::traits::iterator::Iterator>::try_fold::<(), <core::iter::adapters::flatten::FlattenCompat<_, _>>::iter_try_fold::flatten<core::slice::iter::Iter<eml_types::table::Label>, (), core::ops::control_flow::ControlFlow<&eml_types::table::Label>, <core::iter::adapters::flatten::FlattenCompat<_, _> as core::iter::traits::iterator::Iterator>::try_fold::flatten<core::slice::iter::Iter<eml_types::table::Label>, (), core::ops::control_flow::ControlFlow<&eml_types::table::Label>, core::iter::traits::iterator::Iterator::find::check<&eml_types::table::Label, &mut <eml_types::table::Table>::resolved_labels::{closure#2}>::{closure#0}>::{closure#0}>::{closure#0}, core::ops::control_flow::ControlFlow<&eml_types::table::Label>>:???
+
+>    91,367 (0.4%, 62.1%)  <eml_types::shape::Closer>::ty:???
+
+>    84,458 (0.4%, 62.5%)  <alloc::vec::Vec<usize> as alloc::vec::spec_from_elem::SpecFromElem>::from_elem::<alloc::alloc::Global>:???
+
+>    83,088 (0.3%, 62.8%)  <rowan::cursor::Preorder as core::iter::traits::iterator::Iterator>::next:???
+
+>    82,984 (0.3%, 63.2%)  <alloc::vec::Vec<eml_types::table::Label> as core::clone::Clone>::clone:???
+
+>    82,440 (0.3%, 63.5%)  <rowan::arc::Arc<rowan::arc::HeaderSlice<rowan::green::node::GreenNodeHead, [rowan::green::node::GreenChild]>>>::drop_slow:???
+
+>    81,692 (0.3%, 63.9%)  <eml_syntax::parser::Parser>::bump_any:???
+
+>    80,935 (0.3%, 64.2%)  __memcmp_avx2_movbe:???
+
+>    79,794 (0.3%, 64.5%)  <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>:???
+
+>    74,988 (0.3%, 64.9%)  <eml_hir::def_map::Resolver>::private_type_item:???
+
+>    73,743 (0.3%, 65.2%)  <cranelift_codegen::egraph::elaborate::Elaborator>::elaborate:???
+
+>    72,324 (0.3%, 65.5%)  <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&&str>:???
+
+>    71,128 (0.3%, 65.8%)  <core::iter::adapters::cloned::Cloned<core::iter::adapters::filter::Filter<core::iter::adapters::flatten::FlatMap<core::iter::sources::successors::Successors<&eml_types::table::Row, <eml_types::table::Table>::resolved_labels::{closure#0}>, core::slice::iter::Iter<eml_types::table::Label>, <eml_types::table::Table>::resolved_labels::{closure#1}>, <eml_types::table::Table>::resolved_labels::{closure#2}>> as core::iter::traits::iterator::Iterator>::next:???
+
+>    70,288 (0.3%, 66.1%)  <rowan::cursor::SyntaxElementChildren>::new:???
+
+>    70,141 (0.3%, 66.4%)  <regalloc2::ion::data_structures::Env<cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>>::run:???
+
+>    65,844 (0.3%, 66.6%)  _dl_lookup_symbol_x:???
+
+>    65,724 (0.3%, 66.9%)  calloc:???
+
+>    64,488 (0.3%, 67.2%)  <rowan::api::SyntaxNode<eml_syntax::syntax_kind::EmlLanguage>>::kind:???
+
+>    63,576 (0.3%, 67.4%)  <eml_types::carry::Carrying>::expr:???
+
+>    61,253 (0.3%, 67.7%)  <cranelift_module::module::ModuleDeclarations>::declare_function:???
+
+>    60,187 (0.3%, 67.9%)  core::ptr::drop_glue::<eml_types::table::Table>:???
+
+>    59,985 (0.3%, 68.2%)  <hashbrown::raw::RawTable<(eml_types::kind::KindVar, eml_types::kind::KindVar)>>::reserve_rehash::<hashbrown::map::make_hasher<eml_types::kind::KindVar, eml_types::kind::KindVar, rustc_hash::FxBuildHasher>::{closure#0}>:???
+
+>    56,957 (0.2%, 68.4%)  <eml_hir::lower::expr::BodyLowering>::lower_expr:???
+
+>    55,916 (0.2%, 68.7%)  <eml_types::kind::solve::Graph<eml_types::ty::Linearity>>::reach:???
+
+>    55,543 (0.2%, 68.9%)  <alloc::collections::btree::map::IntoIter<eml_types::carry::Held, alloc::collections::btree::set_val::SetValZST>>::dying_next:???
+
+>    54,797 (0.2%, 69.1%)  <hashbrown::map::HashMap<eml_types::table::Ty, eml_types::store::TypeId, rustc_hash::FxBuildHasher>>::insert:???
+
+>    54,173 (0.2%, 69.4%)  eml_hir::lower::lower:???
+
+>    53,966 (0.2%, 69.6%)  __vfscanf_internal:???
+
+>    52,773 (0.2%, 69.8%)  <eml_hir::lower::types::TypeLowering>::lower:???
+
+>    51,794 (0.2%, 70.0%)  <alloc::vec::Vec<eml_types::table::Row> as core::clone::Clone>::clone:???
+
+>    51,328 (0.2%, 70.2%)  <alloc::vec::Vec<eml_types::table::Label> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<eml_types::table::Label, core::iter::adapters::cloned::Cloned<core::iter::adapters::filter::Filter<core::iter::adapters::flatten::FlatMap<core::iter::sources::successors::Successors<&eml_types::table::Row, <eml_types::table::Table>::resolved_labels::{closure#0}>, core::slice::iter::Iter<eml_types::table::Label>, <eml_types::table::Table>::resolved_labels::{closure#1}>, <eml_types::table::Table>::resolved_labels::{closure#2}>>>>::from_iter:???
+
+>    50,210 (0.2%, 70.4%)  <alloc::vec::Vec<alloc::vec::Vec<usize>> as alloc::vec::spec_from_iter::SpecFromIter<alloc::vec::Vec<usize>, core::iter::adapters::map::Map<core::slice::iter::Iter<alloc::vec::Vec<usize>>, <eml_types::kind::solve::Edges>::new<eml_types::ty::Linearity>::{closure#2}>>>::from_iter:???
+
+>    47,571 (0.2%, 70.6%)  core::ptr::drop_glue::<eml_types::store::TypeKind>:???
+
+>    46,684 (0.2%, 70.8%)  eml_types::shape::lower:???
+
+>    46,288 (0.2%, 71.0%)  <eml_types::table::Table>::unify_in:???
+
+>    45,410 (0.2%, 71.2%)  <alloc::vec::Vec<alloc::vec::Vec<usize>> as alloc::vec::spec_from_iter::SpecFromIter<alloc::vec::Vec<usize>, core::iter::adapters::map::Map<core::slice::iter::Iter<alloc::vec::Vec<usize>>, <eml_types::kind::solve::Shortcut<eml_types::ty::Linearity>>::new<<eml_types::kind::solve::Graph<eml_types::ty::Linearity>>::new::{closure#2}>::{closure#2}>>>::from_iter:???
+
+>    45,410 (0.2%, 71.4%)  <alloc::vec::Vec<alloc::vec::Vec<usize>> as alloc::vec::spec_from_iter::SpecFromIter<alloc::vec::Vec<usize>, core::iter::adapters::map::Map<core::slice::iter::Iter<alloc::vec::Vec<usize>>, <eml_types::kind::solve::Edges>::new<eml_types::ty::Linearity>::{closure#1}>>>::from_iter:???
+
+>    43,728 (0.2%, 71.6%)  <alloc::raw_vec::RawVec<usize>>::grow_one:???
+
+>    42,537 (0.2%, 71.8%)  eml_types::usage::sequence:???
+
+>    42,478 (0.2%, 71.9%)  eml_hir::item_tree::item_tree:???
+
+>    42,455 (0.2%, 72.1%)  <eml_hir::lower::ItemLowering>::extern_row::<eml_extern::Extern, <eml_extern::Extern>::from_name>:???
+
+>    42,358 (0.2%, 72.3%)  __memset_avx2_unaligned_erms:???
+
+>    42,224 (0.2%, 72.5%)  <eml_types::kind::solve::Edges>::new::<eml_types::ty::Linearity>:???
+
+>    42,214 (0.2%, 72.7%)  eml_syntax::grammar::path:???
+
+>    41,713 (0.2%, 72.8%)  eml_types::kind::solve::kept_components::<eml_types::ty::Linearity>:???
+
+>    41,657 (0.2%, 73.0%)  <eml_types::kind::summary::BodyKinds>::lin:???
+
+>    41,234 (0.2%, 73.2%)  <eml_types::check::body::BodyCheck>::call:???
+
+>    40,976 (0.2%, 73.3%)  <eml_types::shape::Shape>::instantiate_rigid:???
+
+>    40,969 (0.2%, 73.5%)  core::ptr::drop_glue::<eml_types::kind::solve::Edges>:???
+
+>    39,707 (0.2%, 73.7%)  <eml_types::table::Table>::push_kind_bounds:???
+
+>    38,731 (0.2%, 73.8%)  <hashbrown::raw::RawTable<(rowan::green::node_cache::NoHash<rowan::green::node::GreenNode>, ())>>::reserve_rehash::<<hashbrown::map::RawVacantEntryMut<rowan::green::node_cache::NoHash<rowan::green::node::GreenNode>, (), core::hash::BuildHasherDefault<rustc_hash::FxHasher>>>::insert_with_hasher<<rowan::green::node_cache::NodeCache>::node::{closure#2}>::{closure#0}>:???
+
+>    37,906 (0.2%, 74.0%)  <rowan::arc::ThinArc<rowan::green::token::GreenTokenHead, u8>>::from_header_and_iter::<core::str::iter::Bytes>:???
+
+>    37,337 (0.2%, 74.2%)  alloc::fmt::format::format_inner:???
+
+>    37,254 (0.2%, 74.3%)  <alloc::vec::Vec<usize> as alloc::vec::spec_from_iter::SpecFromIter<usize, core::iter::adapters::filter::Filter<core::iter::adapters::copied::Copied<core::slice::iter::Iter<usize>>, <eml_types::kind::solve::Edges>::new<eml_types::ty::Linearity>::{closure#1}::{closure#0}>>>::from_iter:???
+
+>    36,992 (0.2%, 74.5%)  <cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst> as regalloc2::Function>::inst_operands:???
+
+>    36,498 (0.2%, 74.6%)  __GI___tunables_init:???
+
+>    36,281 (0.2%, 74.8%)  <eml_syntax::ast::Expr as rowan::ast::AstNode>::cast:???
+
+>    35,972 (0.2%, 74.9%)  <alloc::vec::Vec<usize> as alloc::vec::spec_from_iter::SpecFromIter<usize, core::iter::adapters::filter::Filter<core::iter::adapters::copied::Copied<core::slice::iter::Iter<usize>>, <eml_types::kind::solve::Edges>::new<eml_types::ty::Linearity>::{closure#2}::{closure#0}>>>::from_iter:???
+
+>    35,762 (0.1%, 75.1%)  <eml_syntax::ast::Equation>::is_too_deep:???
+
+>    35,734 (0.1%, 75.2%)  <rowan::green::node::GreenNode>::new::<core::iter::adapters::map::Map<alloc::vec::drain::Drain<(u64, rowan::utility_types::NodeOrToken<rowan::green::node::GreenNode, rowan::green::token::GreenToken>)>, <rowan::green::node_cache::NodeCache>::node::{closure#0}::{closure#0}>>:???
+
+>    35,119 (0.1%, 75.4%)  <cranelift_codegen::machinst::lower::Lower<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::new:???
+
+>    34,647 (0.1%, 75.5%)  <alloc::vec::Vec<usize> as alloc::vec::spec_from_iter::SpecFromIter<usize, core::iter::adapters::filter::Filter<core::iter::adapters::copied::Copied<core::slice::iter::Iter<usize>>, <eml_types::kind::solve::Shortcut<eml_types::ty::Linearity>>::new<<eml_types::kind::solve::Graph<eml_types::ty::Linearity>>::new::{closure#2}>::{closure#2}::{closure#0}>>>::from_iter:???
+
+>    34,201 (0.1%, 75.7%)  <hashbrown::raw::RawTable<(rowan::green::node_cache::NoHash<rowan::green::token::GreenToken>, ())>>::reserve_rehash::<<hashbrown::map::RawVacantEntryMut<rowan::green::node_cache::NoHash<rowan::green::token::GreenToken>, (), core::hash::BuildHasherDefault<rustc_hash::FxHasher>>>::insert_with_hasher<<rowan::green::node_cache::NodeCache>::token::{closure#1}>::{closure#0}>:???
+
+>    34,018 (0.1%, 75.8%)  <hashbrown::map::HashMap<eml_types::kind::Bound<eml_types::ty::Linearity>, (), rustc_hash::FxBuildHasher>>::insert:???
+
+>    33,384 (0.1%, 75.9%)  core::fmt::write:???
+
+>    32,985 (0.1%, 76.1%)  core::ptr::drop_glue::<eml_types::kind::problem::Bounds<eml_types::ty::Multiplicity>>:???
+
+>    32,414 (0.1%, 76.2%)  strcmp:???
+
+>    32,368 (0.1%, 76.3%)  <eml_hir::lower::ItemLowering>::lower_items:???
+
+>    32,095 (0.1%, 76.5%)  eml_types::uniform::uniform:???
+
+>    31,973 (0.1%, 76.6%)  <alloc::string::String as core::fmt::Write>::write_str:???
+
+>    31,229 (0.1%, 76.7%)  <eml_types::table::Table>::widen_outer_lin:???
+
+>    31,213 (0.1%, 76.9%)  <hashbrown::raw::RawTable<(eml_types::kind::Bound<eml_types::ty::Linearity>, ())>>::reserve_rehash::<hashbrown::map::make_hasher<eml_types::kind::Bound<eml_types::ty::Linearity>, (), rustc_hash::FxBuildHasher>::{closure#0}>:???
+
+>    30,975 (0.1%, 77.0%)  <cranelift_codegen::ir::dfg::DataFlowGraph>::value_def:???
+
+>    30,634 (0.1%, 77.1%)  <eml_types::usage::Usage>::expr_kind:???
+
+>    30,552 (0.1%, 77.3%)  <alloc::vec::Vec<usize> as alloc::vec::spec_from_iter::SpecFromIter<usize, core::iter::adapters::filter::Filter<core::iter::adapters::copied::Copied<std::collections::hash::map::Keys<usize, alloc::vec::Vec<usize>>>, <eml_types::kind::solve::Graph<eml_types::ty::Linearity>>::reach::{closure#1}>>>::from_iter:???
+
+>    30,514 (0.1%, 77.4%)  eml_native::abi::declare_import::<cranelift_jit::backend::JITModule>:???
+
+>    30,099 (0.1%, 77.5%)  <cranelift_codegen::machinst::lower::Lower<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::lower::<cranelift_codegen::isa::x64::X64Backend>:???
+
+>    30,096 (0.1%, 77.6%)  <alloc::raw_vec::RawVec<eml_types::table::TyShape>>::grow_one:???
+
+>    29,849 (0.1%, 77.8%)  <eml_types::table::Table>::unify_row_in:???
+
+>    29,237 (0.1%, 77.9%)  <eml_types::shape::Shape>::export_ty:???
+
+>    29,127 (0.1%, 78.0%)  eml_syntax::ast::child_between::<eml_syntax::ast::Type>:???
+
+>    29,068 (0.1%, 78.1%)  <cranelift_codegen::machinst::vcode::VCode<cranelift_codegen::isa::x64::lower::isle::generated_code::MInst>>::emit:???
+
+>    28,872 (0.1%, 78.2%)  eml_hir::lower::path_name:???
+
+>    28,714 (0.1%, 78.4%)  <eml_syntax::ast::Name>::token:???
+
+>    28,562 (0.1%, 78.5%)  <eml_types::table::Table>::flow_into:???
+
+>    28,064 (0.1%, 78.6%)  <eml_types::kind::solve::Edges>::new::<eml_types::ty::Multiplicity>:???
+
+>    28,018 (0.1%, 78.7%)  eml_types::kind::graph::component_ids:???
+
+>    27,846 (0.1%, 78.8%)  <hashbrown::raw::RawTable<(usize, ())>>::reserve_rehash::<hashbrown::map::make_hasher<usize, (), rustc_hash::FxBuildHasher>::{closure#0}>:???
+
+>    27,195 (0.1%, 78.9%)  <rowan::cursor::SyntaxNode>::first_token:???
+
+>    27,186 (0.1%, 79.1%)  check_match:???
+
+>    27,126 (0.1%, 79.2%)  <hashbrown::map::HashMap<alloc::string::String, cranelift_jit::backend::SendWrapper<*const u8>, std::hash::random::RandomState>>::insert:???
+
+>    26,840 (0.1%, 79.3%)  ____strtoul_l_internal:???
+
+>    26,676 (0.1%, 79.4%)  <alloc::vec::Vec<eml_types::table::Row> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<eml_types::table::Row, core::iter::adapters::map::Map<core::slice::iter::Iter<eml_types::shape::ShapeRow>, eml_types::shape::build::{closure#1}>>>::from_iter:???
+
+>    26,549 (0.1%, 79.5%)  eml_native::abi::entry_signature:???
+
+>    26,190 (0.1%, 79.6%)  eml_types::shape::close:???
+
+>    26,053 (0.1%, 79.7%)  eml_syntax::grammar::items::item:???
+
+>    24,775 (0.1%, 79.8%)  <hashbrown::map::HashMap<&str, cranelift_module::module::FuncId, std::hash::random::RandomState>>::insert:???
+
+>    24,725 (0.1%, 79.9%)  <eml_types::table::Table>::closure_kinds:???
+
+>    24,553 (0.1%, 80.0%)  <cranelift_codegen::opts::InstDataEtorIter as cranelift_codegen::opts::generated_code::ContextIter>::next:???
+
+>    24,549 (0.1%, 80.1%)  rowan::ast::support::child::<eml_syntax::ast::Path>:???
+
+>    24,248 (0.1%, 80.2%)  <rowan::ast::AstChildren<eml_syntax::ast::NameRef> as core::iter::traits::iterator::Iterator>::next:???
+
+>    24,060 (0.1%, 80.3%)  <alloc::vec::Vec<rowan::api::SyntaxToken<eml_syntax::syntax_kind::EmlLanguage>> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<rowan::api::SyntaxToken<eml_syntax::syntax_kind::EmlLanguage>, core::iter::adapters::map::Map<rowan::ast::AstChildren<eml_syntax::ast::NameRef>, eml_hir::lower::path_name::{closure#0}>>>::from_iter:???
+
+--------------------------------------------------------------------------------
+-- Annotation summary
+--------------------------------------------------------------------------------
+Ir_________________ 
+
+         0             annotated: files known & above threshold & readable, line numbers known
+         0             annotated: files known & above threshold & readable, line numbers unknown
+         0           unannotated: files known & above threshold & two or more non-identical
+         0           unannotated: files known & above threshold & unreadable 
+         0           unannotated: files known & below threshold
+23,945,899 (100.0%)  unannotated: files unknown
+

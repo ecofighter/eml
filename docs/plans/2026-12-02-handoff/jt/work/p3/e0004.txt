@@ -1,0 +1,65 @@
+crates/eml_cli/tests/surface.rs:85:    ("eml_nrt/src/arch/unsupported.rs: JmpBuf::prev", Address),
+crates/eml_cli/tests/cli.rs:1923:/// 断る形は E0004 にして、実行せずに終了コード1で終わる。
+crates/eml_cli/tests/cli.rs:1931:    assert!(stderr.contains("[E0004]"), "{stderr}");
+crates/eml_cli/tests/cli.rs:1987:/// ネイティブのコードが断るプログラムは、`--load-only`でもE0004で終了コード1になる。
+crates/eml_cli/tests/cli.rs:1995:    assert!(stderr.contains("[E0004]"), "{stderr}");
+crates/eml_cli/tests/cli.rs:2072:        assert!(!stderr.contains("[E0004]"), "{what}");
+crates/eml_cli/tests/api.rs:1360:/// 断る形ごとにE0004を1つ、エントリの`main`の名前に置く (docs/spec/native.mdの「断る形」)。スナップショットは、
+crates/eml_cli/tests/api.rs:1363:fn compile_native_reports_each_rejected_form_once() {
+crates/eml_cli/tests/api.rs:1365:    let compiled = session.compile_native();
+crates/eml_cli/tests/api.rs:1368:        d.code.to_string() == "E0004"
+crates/eml_cli/tests/api.rs:1399:fn compile_native_keeps_an_accepted_program() {
+crates/eml_cli/tests/api.rs:1401:    let compiled = session.compile_native();
+crates/eml_cli/tests/snapshots/integration__ui__check_fail@not-yet-supported__row_parameter_instance.em.snap:6:[E0004] Error: instances of a type with row parameters are not supported yet
+crates/eml_cli/tests/snapshots/integration__ui__check_fail@not-yet-supported__row_parameter_instance.em.snap:13:[E0004] Error: instances of a type with row parameters are not supported yet
+crates/eml_cli/tests/snapshots/integration__ui__check_fail@not-yet-supported__unr_declaration.em.snap:6:[E0004] Error: declaring a type `Unr` is not supported yet
+crates/eml_native/tests/unsupported.rs:3:use eml_native::{Form, Unsupported, unsupported};
+crates/eml_native/tests/unsupported.rs:8:    unsupported(&eml_test_support::lir(source))
+crates/eml_native/tests/unsupported.rs:88:    let found = unsupported(&program(
+crates/eml_hir/tests/lower.rs:349:        ["E0004 1:5 `type` declarations are not supported yet"]
+crates/eml_hir/tests/item_tree.rs:162:    // 仮の E0004 はなく、導出できないクラスの E1038 だけが残る
+crates/eml_hir/tests/data.rs:219:        ["E0004 1:10 declaring a type `Unr` is not supported yet"]
+crates/eml_hir/tests/data.rs:282:        ["E0004", "E0004"]
+crates/eml_native/tests/main.rs:18:mod unsupported;
+crates/eml_native/tests/common/native.rs:473:    let forms = eml_native::unsupported(&program);
+crates/eml_syntax/tests/corpus.rs:46:    // パーサが E0004 を出す構文はない (docs/spec/diagnostics.md の「未対応の構文と E0004」)。
+docs/future/roadmap.md:32:- `jit-tasks`: タスクの層を、`eml_sched`のスケジューラ ([スケジューラ](../spec/runtime.md)) の上でネイティブのコードで動かす。入れるのは、タスクの行、`par` (joinは、自分の仕事を親のフレームの中で動かすか、それを取ったworkerが値を送るまで待つ)、`compute`、`blocking`のCの呼び出し、安全点でのタスクの
+docs/future/roadmap.md:90:- 型の別名: `type Name = T`。構文は予約してあり、今は `type` の宣言を HIR が E0004 にする ([宣言](../spec/declarations.md) の「`data` と `type`」)。別名を展開する位置 (HIR か型検査か)、型引数を持つ別名、診断での表示 (別名で書くか展開して書くか) を決める
+crates/eml_cli/tests/snapshots/integration__ui__check_fail@syntax__abstract_misplaced.em.snap:50:[E0004] Error: `type` declarations are not supported yet
+docs/implementation/diagnostics.md:9:E0xxx は `eml_syntax::codes` (E0004 だけは `eml_diagnostics`)、E1xxx は `eml_hir::codes`、E2xxx、E3xxx、E4xxx は `eml_types::codes` に置く。
+bench/native.sh:79:  # 標準出力の比べは、断られたかどうかの判定も兼ねる。断りは終了コード1と標準エラーの E0004 で、実行時の失敗と区別する
+bench/native.sh:92:  if (( native_status == 1 )) && grep -q 'E0004' "$native_err"; then
+docs/spec/declarations.md:71:- 型引数の後、`=` の前に `: Lin` と書くと、その型の Kind を `Lin` に宣言する。`: Unr` は E0004、ほかの名前は E1049 である ([型と Kind](types.md) の「`Lin` の宣言」)
+docs/spec/declarations.md:73:- `type` は型の別名の構文として予約する。型の別名は実装しておらず、`type` の宣言は HIR が E0004 にする ([ロードマップ](../future/roadmap.md) の「言語機能と構文」)
+docs/spec/types.md:77:- row の型引数を持つ `data` は、instance を持てない。instance の頭と `deriving` に書いたら E0004 にする。instance の頭とクラスの解決に row 変数を持たせるには、instance の総称の引数に row 変数を足し、メソッドの参照の row の具体化、解決、導出、名前を広げる必要があるためである
+docs/spec/types.md:91:- 書ける Kind は `Lin` だけである。`: Unr` は E0004 にする。それ以外の名前は E1049 にする
+docs/implementation/status.md:46:- ネイティブのコード: `eml run --native`は、プログラムをCraneliftのJITでネイティブのコードにして走らせ、タスクの行と`blocking`のCの関数を使うプログラムをE0004で断る ([ネイティブの実行系](../spec/native.md)の「断る形」、[ネイティブの実行系](../spec/native.md)の「VMとの違い」、[
+docs/implementation/status.md:59:- まだ実装していない構文: 型の別名 `type` ([ロードマップ](../future/roadmap.md) の「言語機能と構文」)。字句と文法の置き場所を用意してあり、使うと E0004 (未対応) を出して回復する。どの段階が E0004 を出すかは [診断](../spec/diagnostics.md) の「未対応の構文と E0004」にある
+docs/implementation/status.md:60:- row の型引数を持つ型の instance と `deriving`。書くと E0004 を出す
+docs/README.md:79:- 制限の置き場所は、診断で検査するか意味を定めた制限なら `spec/`、まだ作っていないことと遅いことなら `implementation/status.md` である。未対応の構文は、どの段階が E0004 を出すかを `spec/` に書き、`status.md` の「まだないもの」は機能を1行で挙げて `future/roadmap.md` の項目を引く。`status.md` は `spe
+docs/implementation/testing.md:541:  - E0004 (実装していない構文) は、どの段階が出しても `not-yet-supported/` に置く
+docs/implementation/testing.md:588:2. そうでなければファイルをコンパイルし、そのプログラムに`eml_native::unsupported`をかける。返った要素があれば`rejected`に数え、最初の要素の`Form::label`の名前の下に数える
+docs/implementation/architecture.md:125:- `eml_extern`は表だけを持つ。`eml_hir`、`eml_types`、`eml_core_ir`、`eml_lir`、`eml_vm`が引く。`eml_extern`を一番下に置くのは、どの段階も実装を表の行で引くようにして、名前の文字列で実装を探す処理をなくすためである。表 (`Extern`、`ExternType`、`ExternEf
+docs/implementation/architecture.md:230:- E0004 (未対応) は HIR が出し、パーサは出さない。HIR が E0004 を出す構文は [診断](../spec/diagnostics.md) の「未対応の構文と E0004」にある。E0004 はどの段階でも同じ意味なので、番号とラベルは `eml_diagnostics` に置く
+docs/implementation/architecture.md:454:- `unsupported.rs`は、ネイティブのコードが断るLIRの形を述べる唯一の所である (`Form`、`unsupported`)。診断、ネイティブのUIテスト、下ろしは、どれもこれを使う ([ネイティブの実行系](../spec/native.md)の「断る形」)
+docs/implementation/architecture.md:484:- `arch/`は、ISAとABIごとのstub (`eml_enter`、longjmpの側、`JmpBuf`、`SUPPORTED`) を持ち、`arch/mod.rs`が対象ごとに1つを選ぶ。`aarch64.rs`はWindowsでないaarch64のAAPCS64、`x86_64_sysv.rs`はWindowsでないx86_64のSysV、`x
+docs/implementation/architecture.md:571:- `eml run --native`は、`Session::compile_native`でコンパイルし、`eml_cli::execute_on(Engine::Native, ..)`でVMの代わりにネイティブのコードを1つのworkerで流す。`--debug-heap`と`--stats`は検査モードのネイティブのコードを選ぶ。`--gui`とは
+docs/implementation/architecture.md:581:- `Session::compile() -> Compiled<eml_lir::Trusted>` (feature `core`)。`compile`はreuseの後のLIRを`eml_lir::Trusted`に包んで返す。包むのは`lower_trusted`だけで、`compile`、`compile_native`、REPLがこれを通す ([
+docs/implementation/architecture.md:582:- `Session::compile_native() -> Compiled<eml_lir::Trusted>` (feature `run`)。断る形ごとのE0004のメッセージは`` native code does not support {形} yet (first in `{関数}`) ``である ([ネイティブ](../spec/nativ
+docs/spec/diagnostics.md:29:- 番号の定数は、段階ごとの `codes` モジュールに定義する (例: `eml_syntax::codes`)。E0004 (未対応) は、どの段階が出しても同じ意味なので、番号とラベルを `eml_diagnostics` に置く (`NOT_YET_SUPPORTED`、`Diagnostic::not_yet_supported`)。
+docs/spec/diagnostics.md:56:| E0004 | `NOT_YET_SUPPORTED` | 実装していない構文 (型の別名 `type`、Kind の宣言 `: Unr`、row の型引数を持つ型の instance と `deriving`)、ネイティブのコードが断る形 (`eml run --native`) |
+docs/spec/diagnostics.md:168:## 未対応の構文と E0004
+docs/spec/diagnostics.md:170:E0004 (`NOT_YET_SUPPORTED`) は、実装していない構文と、ネイティブのコードが断る形に使う。構文は、型の別名の `type` の宣言、Kind の宣言の `: Unr`、row の型引数を持つ型の instance と `deriving` である。どの段階が出しても「実装していない」という同じ意味なので、番号を分けない。HIR 以降の段階は、対応していな
+docs/spec/diagnostics.md:172:- パーサは、これらの構文を CST まで組み、E0004 を出さない。意味を与える最初の段階が、未対応を判定する
+docs/spec/diagnostics.md:173:- 構文の E0004 を出すのは HIR である。HIR は `type` の宣言、`: Unr`、row の型引数を持つ型の instance と `deriving` に出す
+docs/spec/diagnostics.md:174:- ネイティブのコードが断る形にも E0004 を使う。`Session::compile_native` は、断る形ごとに1つ、エントリのファイルの `main` の名前に E0004 を出し、プログラムを返さない ([ネイティブ](native.md)の「断る形」)
+docs/implementation/benchmarks.md:445:`bench/native.sh`は`bench/`のすべてのプログラムを、VM (`eml run`) とネイティブ (`eml run --native`) の両方で、release ビルドの`EML_WORKERS=1`で、プロセス全体と`--load-only` (プログラムを実行系にロードして、`main`を実行せずに終わる) を3回ずつ走らせ、`in
+docs/spec/lir.md:958:ネイティブのエントリ (`eml_native::execute`、`NativeMachine::load`) も`&Trusted`を取る。`eml_native::unsupported`はプログラムを調べるだけで読み込まないので、`&Program`を取る。
+docs/future/native.md:22:| 3 | VMとの関係 | VMとネイティブのコードは混ぜない。ネイティブのコードはバイトコードを呼ばず、バイトコードもネイティブのemlの関数を呼ばない。ネイティブは`eml_rt`を速いモードと検査モードの両方で具体化する。検査モードの下ろし方は、速いモードの下ろし方と同じインラインの命令の列を出し、その前に、`eml_rt`で検証したその操作の監査のエントリの呼び出しを置く。バッ
+docs/future/native.md:161:- バックエンドを作る途中は、扱わない形を含むテストがE0004で断られる。各テストはVMと同じ出力になるか、E0004で断られるかのどちらかで、断られた数と、最初に断られた形ごとの数はスナップショットで固定する。仕上がったバックエンドでは断られる数が0になり、UIテストのすべてをネイティブで流す。飛ばすのは、一覧に挙げた`-- native: skip (<reason>)`のテスト
+docs/future/native.md:169:- VM とネイティブを混ぜて動かす案 (関数表 `FnEntry` を接続点にする): すべての `apply` に2つの道が要り、ネイティブが同じタスクの上で VM のループに入り直す。VM の並列化の備えの制約は外から閉包を呼び戻す入れ子の中でタスクを切り替えることを禁じる ([マルチコア対応の設計](multicore.md) の「VM の並列化の備え」) ので、この入れ子の間
+docs/spec/native.md:421:ネイティブのコード生成器が下ろすのはLIRの一部である。何を断るかを述べるのは`eml_native::unsupported(&Program)`だけである。この関数は、違う形ごとに1つの要素を、下の表の順に返す。要素は、その形を持つ`Program.functions`の最初の関数の名前を持ち、タスクの行では、その関数の中で最初のその行の名前も持つ。要素が1つでもあるプログラムは下ろさ
+docs/spec/vm.md:1135:- `eml run --load-only`は`RunConfig::load_only`を立てる。検査、コンパイル、C関数のつなぎ、読み込みはフラグがないときと同じに進み、診断、`link error`、`--native`の断り (E0004) はそのまま終了コード1で終わる
+crates/eml_cli/tests/ui.rs:843:/// 印のファイルと、`eml_native::unsupported`が断るファイルを除き、受け入れた`run-fail`のファイルがWindowsの印を持たない
+crates/eml_cli/tests/ui.rs:867:        let forms = eml_native::unsupported(&program);
+docs/spec/grammar.md:167:- コンストラクタのない `{` は、型、パターン、式のどの位置でも E0011 にし、対応する `}` まで読み飛ばす。中のフィールドの名前から E1001 や型の誤りを連鎖させないためである。型の位置では型を、パターンの位置ではパターンを期待する誤りにする。式の位置の `{` は更新として読み始め、元の値の後に `|` がなければ `|` を期待する誤りにする。無名のレコード (`{

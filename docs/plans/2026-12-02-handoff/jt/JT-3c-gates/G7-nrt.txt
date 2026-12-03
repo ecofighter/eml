@@ -1,0 +1,113 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+    Finished `test` profile [optimized + debuginfo] target(s) in 1.59s
+────────────
+ Nextest run ID e4dad18f-d27f-47de-86cb-8c4ec04026ef with nextest profile: timing
+    Starting 105 tests across 1 binary
+        PASS [   0.003s] (  1/105) eml_nrt census::tests::a_fresh_context_has_nothing_to_report
+        PASS [   0.003s] (  2/105) eml_nrt census::tests::counted_objects_are_reported_by_kind
+        PASS [   0.002s] (  3/105) eml_nrt census::tests::immortal_objects_are_not_counted
+        PASS [   0.002s] (  4/105) eml_nrt constants::tests::an_empty_mut_array_datum_is_immortal
+        PASS [   0.003s] (  5/105) eml_nrt constants::tests::each_datum_becomes_its_object
+        PASS [   0.002s] (  6/105) eml_nrt constants::tests::no_data_builds_no_region
+        PASS [   0.002s] (  7/105) eml_nrt constants::tests::raw_rows_are_written_in_place
+        PASS [   0.002s] (  8/105) eml_nrt entries::tests::a_static_closure_is_immortal_with_its_arity_tag
+        PASS [   0.003s] (  9/105) eml_nrt entries::tests::entries_run_and_describe_themselves
+        PASS [   0.003s] ( 10/105) eml_nrt entries::tests::entries_take_a_dtor_kind
+        PASS [   0.003s] ( 11/105) eml_nrt entries::tests::every_entry_has_its_class
+        PASS [   0.002s] ( 12/105) eml_nrt entries::tests::every_row_entry_is_named_after_its_variant
+        PASS [   0.002s] ( 13/105) eml_nrt entries::tests::fatal::a_box_audit_refuses_a_word_that_is_neither_an_immediate_nor_a_pointer
+        PASS [   0.002s] ( 14/105) eml_nrt entries::tests::fatal::a_chain_without_one_of_its_adapters_is_fatal
+        PASS [   0.002s] ( 15/105) eml_nrt entries::tests::fatal::a_code_audit_refuses_a_word_that_is_no_entry
+        PASS [   0.002s] ( 16/105) eml_nrt entries::tests::fatal::a_data_audit_reports_the_internal_error
+        PASS [   0.002s] ( 17/105) eml_nrt entries::tests::fatal::a_failing_audit_ends_the_run
+        PASS [   0.003s] ( 18/105) eml_nrt entries::tests::fatal::an_audit_of_a_word_that_is_not_a_pointer_ends_the_run
+        PASS [   0.002s] ( 19/105) eml_nrt entries::tests::fatal::an_effect_number_of_65535_is_refused
+        PASS [   0.002s] ( 20/105) eml_nrt entries::tests::fatal::pap_of_a_saturated_callee_is_fatal
+        PASS [   0.003s] ( 21/105) eml_nrt entries::tests::fatal::pap_of_an_immediate_is_fatal
+        PASS [   0.002s] ( 22/105) eml_nrt entries::tests::fatal::pap_of_an_object_that_is_not_data_is_fatal
+        PASS [   0.002s] ( 23/105) eml_nrt entries::tests::fatal::pap_without_an_adapter_is_fatal
+        PASS [   0.002s] ( 24/105) eml_nrt entries::tests::heap_a_token_goes_through_into_token_and_reuse_in_place
+        PASS [   0.002s] ( 25/105) eml_nrt entries::tests::heap_alloc_data_gives_a_data_object
+        PASS [   0.002s] ( 26/105) eml_nrt entries::tests::heap_alloc_float_boxes_the_bits
+        PASS [   0.003s] ( 27/105) eml_nrt entries::tests::heap_alloc_int_boxes_a_value_that_does_not_fit
+        PASS [   0.002s] ( 28/105) eml_nrt entries::tests::heap_audit_code_passes_an_entry_of_the_image_with_its_signature
+        PASS [   0.002s] ( 29/105) eml_nrt entries::tests::heap_audit_decref_and_decref_slow_free_the_last_reference
+        PASS [   0.002s] ( 30/105) eml_nrt entries::tests::heap_audit_dup_and_dup_slow_count_once
+        PASS [   0.002s] ( 31/105) eml_nrt entries::tests::heap_con_at_allocates_for_an_empty_token
+        PASS [   0.002s] ( 32/105) eml_nrt entries::tests::heap_con_at_rewrites_the_header
+        PASS [   0.003s] ( 33/105) eml_nrt entries::tests::heap_decref_frees_the_last_reference_and_its_children
+        PASS [   0.003s] ( 34/105) eml_nrt entries::tests::heap_drop_token_frees_an_unused_block
+        PASS [   0.003s] ( 35/105) eml_nrt entries::tests::heap_dup_slow_adds_a_reference
+        PASS [   0.003s] ( 36/105) eml_nrt entries::tests::heap_fault_arith_parks
+        PASS [   0.002s] ( 37/105) eml_nrt entries::tests::heap_free_block_frees_a_block_whose_children_are_done
+        PASS [   0.002s] ( 38/105) eml_nrt entries::tests::heap_is_last_tells_a_unique_reference
+        PASS [   0.003s] ( 39/105) eml_nrt entries::tests::pap_holds_the_callee_and_arguments
+        PASS [   0.003s] ( 40/105) eml_nrt entries::tests::release::a_box_without_scanned_words_reads_no_keep_byte
+        PASS [   0.002s] ( 41/105) eml_nrt entries::tests::release::a_local_count_of_two_dups_the_kept_child
+        PASS [   0.002s] ( 42/105) eml_nrt entries::tests::release::a_shared_box_that_is_not_the_last_dups_the_kept_child
+        PASS [   0.002s] ( 43/105) eml_nrt entries::tests::release::a_stuck_count_stays_and_dups_the_kept_child
+        PASS [   0.002s] ( 44/105) eml_nrt entries::tests::release::an_immortal_box_in_an_attached_region_is_left_alone
+        PASS [   0.003s] ( 45/105) eml_nrt entries::tests::release::immediate_children_are_neither_counted_nor_followed
+        PASS [   0.002s] ( 46/105) eml_nrt entries::tests::release::past_the_count_word_a_shared_box_dups_scanned_words
+        PASS [   0.002s] ( 47/105) eml_nrt entries::tests::release::past_the_count_word_the_last_reference_reads_scanned_words
+        PASS [   0.002s] ( 48/105) eml_nrt entries::tests::release::the_last_reference_to_a_shared_box_does_not_dup_a_kept_lin_child
+        PASS [   0.002s] ( 49/105) eml_nrt entries::tests::release::the_last_reference_to_a_shared_box_drops_children_in_order
+        PASS [   0.002s] ( 50/105) eml_nrt entries::tests::release::the_last_reference_to_a_shared_box_frees_it
+        PASS [   0.002s] ( 51/105) eml_nrt entries::tests::rt_text_payload_points_at_the_bytes
+        PASS [   0.002s] ( 52/105) eml_nrt entries::tests::rt_unboxed_ptr_mut_points_at_the_elements
+        PASS [   0.002s] ( 53/105) eml_nrt entries::tests::rt_unboxed_ptr_points_at_the_elements
+        PASS [   0.002s] ( 54/105) eml_nrt entries::tests::the_classes_have_fixed_numbers_and_names
+        PASS [   0.002s] ( 55/105) eml_nrt entries::tests::the_effect_entries_install_and_find_a_handler
+        PASS [   0.002s] ( 56/105) eml_nrt entries::tests::the_table_has_only_named_prefixes
+        PASS [   0.002s] ( 57/105) eml_nrt entries::tests::the_two_tables_describe_the_same_entries
+        PASS [   0.002s] ( 58/105) eml_nrt entries::tests::x_c_handle_new_of_null_parks_the_null_handle_panic
+        PASS [   0.002s] ( 59/105) eml_nrt entries::tests::x_c_handle_new_runs_the_dtor_once
+        PASS [   0.002s] ( 60/105) eml_nrt entries::tests::x_c_handle_ptr_reads_the_pointer
+        PASS [   0.002s] ( 61/105) eml_nrt entries::tests::x_c_narrow_parks_the_narrowing_panic
+        PASS [   0.002s] ( 62/105) eml_nrt entries::tests::x_exit_starts_the_abort_and_returns
+        PASS [   0.002s] ( 63/105) eml_nrt entries::tests::x_fail_io_parks_the_raised_failure
+        PASS [   0.002s] ( 64/105) eml_nrt entries::tests::x_float_infinity_takes_unit
+        PASS [   0.003s] ( 65/105) eml_nrt entries::tests::x_float_mod
+        PASS [   0.002s] ( 66/105) eml_nrt entries::tests::x_int_add_parks_an_overflow
+        PASS [   0.002s] ( 67/105) eml_nrt entries::tests::x_panic_parks_the_message_and_returns
+        PASS [   0.002s] ( 68/105) eml_nrt entries::tests::x_println_parks_a_write_failure
+        PASS [   0.002s] ( 69/105) eml_nrt entries::tests::x_str_concat_returns
+        PASS [   0.002s] ( 70/105) eml_nrt entries::tests::x_str_eq_returns_an_enum
+        PASS [   0.003s] ( 71/105) eml_nrt exec::tasks::a_cancelled_task_resumed_from_the_queue_receives_cancelled
+        PASS [   0.003s] ( 72/105) eml_nrt exec::tasks::a_closure_placed_on_another_worker_is_moved_back
+        PASS [   0.003s] ( 73/105) eml_nrt exec::tasks::a_finished_task_wakes_its_waiter
+        PASS [   0.003s] ( 74/105) eml_nrt exec::tasks::a_job_item_leaves_its_result_as_the_end
+        PASS [   0.003s] ( 75/105) eml_nrt exec::tasks::a_resumed_task_receives_its_wake
+        PASS [   0.003s] ( 76/105) eml_nrt exec::tasks::a_started_closure_is_not_left_shared
+        PASS [   0.003s] ( 77/105) eml_nrt exec::tasks::a_task_without_an_outcome_is_not_finished
+        PASS [   0.003s] ( 78/105) eml_nrt exec::tasks::fatal::a_recorded_error_in_a_job_stops_the_run
+        PASS [   0.003s] ( 79/105) eml_nrt exec::tasks::fatal::a_recorded_error_in_a_task_stops_the_run
+        PASS [   0.003s] ( 80/105) eml_nrt exec::tasks::fatal::a_task_that_resumes_without_waiting_stops_the_run
+        PASS [   0.003s] ( 81/105) eml_nrt exec::tasks::fatal::a_task_that_starts_twice_stops_the_run
+        PASS [   0.002s] ( 82/105) eml_nrt exec::tests::an_entry_is_opened_and_finished_through_cells
+        PASS [   0.002s] ( 83/105) eml_nrt exec::tests::with_then_an_entry_then_with
+        PASS [   0.002s] ( 84/105) eml_nrt image::tests::the_signature_word_tells_signatures_apart
+        PASS [   0.002s] ( 85/105) eml_nrt image::tests::the_uniform_signature_of_65535_parameters_has_a_word
+        PASS [   0.002s] ( 86/105) eml_nrt rows::fatal::a_row_error_of_the_internal_class_is_recorded
+        PASS [   0.002s] ( 87/105) eml_nrt run::end::a_fault_row_writes_the_output_before_its_error
+        PASS [   0.002s] ( 88/105) eml_nrt run::end::a_flush_error_is_the_runs_only_on_the_success_row
+        PASS [   0.002s] ( 89/105) eml_nrt run::end::a_flush_error_wins_over_a_leak_in_a_peers_heap
+        PASS [   0.002s] ( 90/105) eml_nrt run::end::a_halt_on_a_stop_bit_names_the_lowest_worker_in_code
+        PASS [   0.002s] ( 91/105) eml_nrt run::end::a_halt_without_an_error_is_internal
+        PASS [   0.003s] ( 92/105) eml_nrt run::end::a_leak_in_a_peers_heap_is_reported
+        PASS [   0.003s] ( 93/105) eml_nrt run::end::a_stop_bit_stop_names_the_lowest_worker_in_code
+        PASS [   0.002s] ( 94/105) eml_nrt run::end::fatal::a_kept_driver_leaks_every_heap
+        PASS [   0.002s] ( 95/105) eml_nrt run::end::fatal::a_kept_driver_with_a_stop_writes_the_output
+        PASS [   0.002s] ( 96/105) eml_nrt run::end::fatal::no_stop_with_a_kept_driver_reads_no_heap
+        PASS [   0.002s] ( 97/105) eml_nrt run::end::fatal::no_stop_with_a_panicked_worker_reads_no_heap
+        PASS [   0.002s] ( 98/105) eml_nrt run::end::the_success_row_flushes_the_host_once
+        PASS [   0.004s] ( 99/105) eml_nrt run::policy::a_seed_reaches_the_policy
+        PASS [   0.002s] (100/105) eml_nrt services::tests::a_pure_rows_fault_is_not_caught
+        PASS [   0.003s] (101/105) eml_nrt stack::tests::a_small_calling_thread_refuses_a_merged_run
+        PASS [   0.002s] (102/105) eml_nrt stack::tests::the_caller_pair_brackets_the_stack_pointer
+        PASS [   0.002s] (103/105) eml_nrt trust::every_source_file_is_listed
+        PASS [   0.003s] (104/105) eml_nrt trust::the_scanner_skips_comments_and_strings
+        PASS [   0.007s] (105/105) eml_nrt trust::unsafe_stays_in_the_listed_files
+────────────
+     Summary [   0.268s] 105 tests run: 105 passed, 0 skipped

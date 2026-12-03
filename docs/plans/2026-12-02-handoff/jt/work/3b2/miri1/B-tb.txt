@@ -1,0 +1,128 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+warning: unreachable expression
+   --> crates/eml_rows/src/rows.rs:163:9
+    |
+142 | / macro_rules! value_of {
+143 | |     (obj, $v:ident) => {
+144 | |         Ok(Value::Word($v))
+145 | |     };
+...   |
+163 | |         match $v {}
+    | |         ^^^^^^^^^^^ unreachable expression
+164 | |     };
+165 | | }
+    | |_- this warning originates in the macro `value_of` which comes from the expansion of the macro `extern_rows`
+...
+775 |                           let value = unsafe { $first::<M>(ctx $(, $arg)*) }?;
+    |                                                                             - any code following this expression is unreachable
+...
+787 |   extern_rows!(defs);
+    |   ------------------ in this macro invocation
+    |
+    = note: `#[warn(unreachable_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `eml_rows` (lib) generated 1 warning
+    Finished `test` profile [optimized + debuginfo] target(s) in 0.02s
+     Running unittests src/lib.rs (target/miri/x86_64-unknown-linux-gnu/debug/build/eml_nrt/664ff778a3ca41ee/out/eml_nrt-664ff778a3ca41ee)
+warning: Miri does not support optimizations: the opt-level is ignored. The only effect of selecting a Cargo profile that enables optimizations (such as --release) is to apply its remaining settings, such as whether debug assertions and overflow checks are enabled.
+
+
+running 1 test
+test exec::tests::with_then_an_entry_then_with ... error: Undefined Behavior: reborrow through <214797> at alloc87912[0x170] is forbidden
+   --> crates/eml_nrt/src/worker.rs:187:14
+    |
+187 |     unsafe { &mut *worker }
+    |              ^^^^^^^^^^^^ Undefined Behavior occurred here
+    |
+    = help: this indicates a potential bug in the program: it performed an invalid operation, but the Tree Borrows rules it violated are still experimental
+    = help: see https://github.com/rust-lang/unsafe-code-guidelines/blob/master/wip/tree-borrows.md for further information
+    = help: the accessed tag <214797> has state Disabled which forbids this reborrow (acting as a child read access)
+help: the accessed tag <214797> was created here, in the initial state Reserved (interior mutable)
+   --> crates/eml_nrt/src/exec.rs:51:44
+    |
+ 51 |         let this: *mut NativeExec<'t, M> = &mut self;
+    |                                            ^^^^^^^^^
+help: the accessed tag <214797> later transitioned to Disabled due to a foreign write access at offsets [0x170..0x178]
+   --> crates/eml_nrt/src/exec.rs:55:13
+    |
+ 55 |             self.worker.counts[2] = 1;
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: this transition corresponds to a loss of read and write permissions
+    = note: this is on thread `exec::tests::wi`
+    = note: stack backtrace:
+            0: worker::of::<eml_rt::Checked>
+                at crates/eml_nrt/src/worker.rs:187:14: 187:26
+            1: exec::tests::eml_t_touch_plain::<eml_rt::Checked>
+                at crates/eml_nrt/src/exec.rs:282:22: 282:50
+            2: exec::tests::with_then_an_entry_then_with::{closure#0}::{closure#0}
+                at crates/eml_nrt/src/exec.rs:353:21: 353:41
+            3: exec::NativeExec::<'_, eml_rt::Checked>::run::<{closure@crates/eml_nrt/src/exec.rs:344:47: 344:53}>
+                at crates/eml_nrt/src/exec.rs:56:13: 56:22
+            4: exec::tests::with_then_an_entry_then_with::{closure#0}
+                at crates/eml_nrt/src/exec.rs:344:38: 363:15
+            5: worker::tests::with_core::<(), {closure@crates/eml_nrt/src/exec.rs:327:19: 327:25}>::{closure#0}::{closure#0}
+                at crates/eml_nrt/src/worker.rs:286:57: 286:64
+            6: <std::panic::AssertUnwindSafe<{closure@crates/eml_nrt/src/worker.rs:286:54: 286:56}> as std::ops::FnOnce<()>>::call_once
+                at /nix/store/5jgrf78l1fi9fixa9d2fz03qi2mg0b1i-rust-nightly-complete-with-components-2026-10-26/lib/rustlib/src/rust/library/core/src/panic/unwind_safe.rs:272:9: 272:19
+            7: std::panicking::catch_unwind::do_call::<std::panic::AssertUnwindSafe<{closure@crates/eml_nrt/src/worker.rs:286:54: 286:56}>, ()>
+                at /nix/store/5jgrf78l1fi9fixa9d2fz03qi2mg0b1i-rust-nightly-complete-with-components-2026-10-26/lib/rustlib/src/rust/library/std/src/panicking.rs:573:43: 573:46
+            8: std::panicking::catch_unwind::<(), std::panic::AssertUnwindSafe<{closure@crates/eml_nrt/src/worker.rs:286:54: 286:56}>>
+                at /nix/store/5jgrf78l1fi9fixa9d2fz03qi2mg0b1i-rust-nightly-complete-with-components-2026-10-26/lib/rustlib/src/rust/library/std/src/panicking.rs:541:19: 541:77
+            9: std::panic::catch_unwind::<std::panic::AssertUnwindSafe<{closure@crates/eml_nrt/src/worker.rs:286:54: 286:56}>, ()>
+                at /nix/store/5jgrf78l1fi9fixa9d2fz03qi2mg0b1i-rust-nightly-complete-with-components-2026-10-26/lib/rustlib/src/rust/library/std/src/panic.rs:359:14: 359:40
+            10: worker::tests::with_core::<(), {closure@crates/eml_nrt/src/exec.rs:327:19: 327:25}>::{closure#0}
+                at crates/eml_nrt/src/worker.rs:286:24: 286:66
+            11: worker::tests::call::<{closure@crates/eml_nrt/src/worker.rs:285:29: 285:57}>
+                at crates/eml_nrt/src/worker.rs:254:13: 254:20
+            12: <worker::tests::Lend as eml_sched::exec::Workers>::on_worker::<{closure@eml_sched::sequence::own_worker<worker::tests::Lend>::{closure#0}}>
+                at crates/eml_nrt/src/worker.rs:276:26: 276:49
+            13: eml_sched::sequence::own_worker::<worker::tests::Lend>::{closure#1}
+                at crates/eml_sched/src/sequence.rs:524:13: 540:14
+            14: <std::panic::AssertUnwindSafe<{closure@eml_sched::sequence::own_worker<worker::tests::Lend>::{closure#1}}> as std::ops::FnOnce<()>>::call_once
+                at /nix/store/5jgrf78l1fi9fixa9d2fz03qi2mg0b1i-rust-nightly-complete-with-components-2026-10-26/lib/rustlib/src/rust/library/core/src/panic/unwind_safe.rs:272:9: 272:19
+            15: std::panicking::catch_unwind::do_call::<std::panic::AssertUnwindSafe<{closure@eml_sched::sequence::own_worker<worker::tests::Lend>::{closure#1}}>, std::mem::ManuallyDrop<()>>
+                at /nix/store/5jgrf78l1fi9fixa9d2fz03qi2mg0b1i-rust-nightly-complete-with-components-2026-10-26/lib/rustlib/src/rust/library/std/src/panicking.rs:573:43: 573:46
+            16: std::panicking::catch_unwind::<std::mem::ManuallyDrop<()>, std::panic::AssertUnwindSafe<{closure@eml_sched::sequence::own_worker<worker::tests::Lend>::{closure#1}}>>
+                at /nix/store/5jgrf78l1fi9fixa9d2fz03qi2mg0b1i-rust-nightly-complete-with-components-2026-10-26/lib/rustlib/src/rust/library/std/src/panicking.rs:541:19: 541:77
+            17: std::panic::catch_unwind::<std::panic::AssertUnwindSafe<{closure@eml_sched::sequence::own_worker<worker::tests::Lend>::{closure#1}}>, std::mem::ManuallyDrop<()>>
+                at /nix/store/5jgrf78l1fi9fixa9d2fz03qi2mg0b1i-rust-nightly-complete-with-components-2026-10-26/lib/rustlib/src/rust/library/std/src/panic.rs:359:14: 359:40
+            18: eml_sched::sequence::catch::<std::mem::ManuallyDrop<()>, {closure@eml_sched::sequence::own_worker<worker::tests::Lend>::{closure#1}}>
+                at crates/eml_sched/src/sequence.rs:1026:11: 1026:51
+            19: eml_sched::sequence::own_worker::<worker::tests::Lend>
+                at crates/eml_sched/src/sequence.rs:521:11: 542:7
+            20: eml_sched::sequence::calling_thread::<worker::tests::Lend>
+                at crates/eml_sched/src/sequence.rs:357:9: 366:10
+            21: eml_sched::sequence::run::<worker::tests::Lend>::{closure#5}
+                at crates/eml_sched/src/sequence.rs:255:9: 257:10
+            22: std::thread::scope::<'_, {closure@eml_sched::sequence::run<worker::tests::Lend>::{closure#5}}, eml_sched::sequence::Outcome<()>>::{closure#0}
+                at /nix/store/5jgrf78l1fi9fixa9d2fz03qi2mg0b1i-rust-nightly-complete-with-components-2026-10-26/lib/rustlib/src/rust/library/std/src/thread/scoped.rs:158:51: 158:60
+            23: <std::panic::AssertUnwindSafe<{closure@std::thread::scope<'_, {closure@eml_sched::sequence::run<worker::tests::Lend>::{closure#5}}, eml_sched::sequence::Outcome<()>>::{closure#0}}> as std::ops::FnOnce<()>>::call_once
+                at /nix/store/5jgrf78l1fi9fixa9d2fz03qi2mg0b1i-rust-nightly-complete-with-components-2026-10-26/lib/rustlib/src/rust/library/core/src/panic/unwind_safe.rs:272:9: 272:19
+            24: std::panicking::catch_unwind::do_call::<std::panic::AssertUnwindSafe<{closure@std::thread::scope<'_, {closure@eml_sched::sequence::run<worker::tests::Lend>::{closure#5}}, eml_sched::sequence::Outcome<()>>::{closure#0}}>, eml_sched::sequence::Outcome<()>>
+                at /nix/store/5jgrf78l1fi9fixa9d2fz03qi2mg0b1i-rust-nightly-complete-with-components-2026-10-26/lib/rustlib/src/rust/library/std/src/panicking.rs:573:43: 573:46
+            25: std::panicking::catch_unwind::<eml_sched::sequence::Outcome<()>, std::panic::AssertUnwindSafe<{closure@std::thread::scope<'_, {closure@eml_sched::sequence::run<worker::tests::Lend>::{closure#5}}, eml_sched::sequence::Outcome<()>>::{closure#0}}>>
+                at /nix/store/5jgrf78l1fi9fixa9d2fz03qi2mg0b1i-rust-nightly-complete-with-components-2026-10-26/lib/rustlib/src/rust/library/std/src/panicking.rs:541:19: 541:77
+            26: std::panic::catch_unwind::<std::panic::AssertUnwindSafe<{closure@std::thread::scope<'_, {closure@eml_sched::sequence::run<worker::tests::Lend>::{closure#5}}, eml_sched::sequence::Outcome<()>>::{closure#0}}>, eml_sched::sequence::Outcome<()>>
+                at /nix/store/5jgrf78l1fi9fixa9d2fz03qi2mg0b1i-rust-nightly-complete-with-components-2026-10-26/lib/rustlib/src/rust/library/std/src/panic.rs:359:14: 359:40
+            27: eml_sched::sequence::run::<worker::tests::Lend>
+                at crates/eml_sched/src/sequence.rs:254:23: 258:7
+            28: worker::tests::with_core::<(), {closure@crates/eml_nrt/src/exec.rs:327:19: 327:25}>
+                at crates/eml_nrt/src/worker.rs:308:26: 308:53
+            29: exec::tests::with_then_an_entry_then_with
+                at crates/eml_nrt/src/exec.rs:327:9: 369:11
+            30: exec::tests::with_then_an_entry_then_with::{closure#0}
+                at crates/eml_nrt/src/exec.rs:315:38: 315:38
+
+note: some details are omitted, run with `MIRIFLAGS=-Zmiri-backtrace=full` for a verbose backtrace
+
+error: aborting due to 1 previous error; 1 warning emitted
+
+error: test failed, to rerun pass `-p eml_nrt --lib`
+
+Caused by:
+  process didn't exit successfully: `/nix/store/5jgrf78l1fi9fixa9d2fz03qi2mg0b1i-rust-nightly-complete-with-components-2026-10-26/bin/cargo-miri runner /home/arakaki/Projects/eml/target/miri/x86_64-unknown-linux-gnu/debug/build/eml_nrt/664ff778a3ca41ee/out/eml_nrt-664ff778a3ca41ee 'exec::'` (exit status: 1)
+note: test exited abnormally; to see the full output pass --no-capture to the harness.
+
+real	0m1.079s
+user	0m0.970s
+sys	0m0.104s

@@ -1,0 +1,35 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+   Compiling eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+   Compiling eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+   Compiling eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+   Compiling eml_test_support v0.1.0 (/home/arakaki/Projects/eml/crates/eml_test_support)
+    Finished `test` profile [optimized + debuginfo] target(s) in 3.42s
+────────────
+ Nextest run ID 198c71b2-dfb9-475a-9f76-190dcfa02025 with nextest profile: default
+    Starting 2 tests across 1 binary (251 tests skipped)
+        FAIL [   0.005s] (1/2) eml_native::integration run::an_injected_driver_at_two_workers_is_refused
+  stdout ───
+
+    running 1 test
+    test run::an_injected_driver_at_two_workers_is_refused ... FAILED
+
+    failures:
+
+    failures:
+        run::an_injected_driver_at_two_workers_is_refused
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 252 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'run::an_injected_driver_at_two_workers_is_refused' (1550625) panicked at crates/eml_native/tests/run.rs:93:5:
+    assertion `left == right` failed
+      left: ("1\n", Ok(Finished { stats: RunStats { evidence_steps: 0, yields: 0, yield_frames: 0, unwound_frames: 0, string_bytes_copied: 0, rc_increments: 0, rc_decrements: 0, boxes: 0, unboxes: 0, allocations: 0, reuses: 0, peak_objects: 0, peak_stack: 0, tasks: 0, parks: 0, dropped_failures: 0, cancels: 0, timers: 0, shared_objects: 0, channel_ops: 0, channel_waits: 0, channels_swept: 0, completions: 0 }, exit: None, preemptions: 0, workers: 1, placed: 0, placed_tasks: 0, pinned_tasks: 0, placed_jobs: 0, holds_raised: 0, holds_lowered: 0, claims: 0, join_waits: 0, reorders: 0 }))
+     right: ("", Err("internal error: an injected driver runs one worker in `<native code>`"))
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.007s] (2/2) eml_native::integration run::an_injected_driver_runs_one_merged_worker
+────────────
+     Summary [   0.007s] 2 tests run: 1 passed, 1 failed, 251 skipped
+        FAIL [   0.005s] (1/2) eml_native::integration run::an_injected_driver_at_two_workers_is_refused
+error: test run failed

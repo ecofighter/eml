@@ -1,0 +1,48 @@
+| 行 | 差の中央値 (%) | 差の中央値 (命令) | 門 |
+|---|---:|---:|---|
+| `empty` | +1.707 | +7127 | 見ない |
+| `list` | -0.005 | -65701 | ok |
+| `box-list` | +0.000 | +10616 | ok |
+| `dup` | +0.002 | +6336 | ok |
+| `free` | +0.000 | +6336 | ok |
+| `map` | -0.004 | -65701 | ok |
+| `map-reuse` | -0.009 | -65701 | ok |
+| `append` | +0.002 | +5899 | ok |
+| `perform` | +0.001 | +6136 | ok |
+| `perform-deep` | +0.001 | +6587 | ok |
+| `handle` | +0.001 | +6136 | ok |
+| `yield` | +0.001 | +6136 | ok |
+| `mask` | +0.000 | +6136 | ok |
+| `poll` | +0.001 | +6587 | ok |
+| `string-eq` | +0.007 | +5898 | ok |
+| `string-eq-early` | +0.002 | +6131 | ok |
+| `compare` | +0.007 | +6154 | ok |
+| `concat-copy` | +0.001 | +6131 | ok |
+| `show-int` | +0.000 | +6068 | ok |
+| `show-int-long` | +0.000 | +6068 | ok |
+| `show-string` | +0.000 | +6120 | ok |
+| `show-string-dense` | +0.000 | +6120 | ok |
+| `println-block` | +0.005 | +6068 | 見ない |
+| `println-line` | +0.002 | +6068 | 見ない |
+| `read-all` | +0.002 | +5748 | 見ない |
+| `read-all-unsized` | +0.535 | +1664872 | 見ない |
+| `find-byte-1mib` | +0.000 | +6118 | ok |
+| `find-byte-1mib-position` | +0.000 | +6118 | ok |
+| `find-bytes-1mib` | +0.001 | +6118 | ok |
+| `find-bytes-1mib-windows` | +0.194 | +6764518 | 超えた |
+| `find-byte` | +0.001 | +6068 | ok |
+| `find-byte-swar` | +0.001 | +6068 | ok |
+| `find-sub` | +0.000 | +6068 | ok |
+| `find-sub-contains` | +0.000 | +6068 | ok |
+| `slice-short` | +0.000 | +6068 | ok |
+| `slice-short-box` | +0.001 | +6068 | ok |
+| `read-all-bytes` | +0.000 | +5349 | 見ない |
+| `read-all-bytes-std` | +0.012 | +7138 | 見ない |
+| `read-line-bytes-64mib` | +0.004 | +26537 | 見ない |
+| `read-line-bytes-64mib-std` | +0.001 | +8054 | 見ない |
+| `stdout-write-line-10m` | +0.000 | +6068 | 見ない |
+| `enter` | +0.004 | +14265 | 見ない |
+| `entry-plain` | +0.002 | +14265 | 見ない |
+| `entry-shim` | +0.002 | +14265 | 見ない |
+
+門の行の差の和: +6737772 命令

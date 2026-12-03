@@ -1,0 +1,15 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+    Finished `test` profile [optimized + debuginfo] target(s) in 0.04s
+────────────
+ Nextest run ID 530ad913-5233-4abd-a364-8b50f9ddd757 with nextest profile: default
+    Starting 8 tests across 1 binary (263 tests skipped)
+        PASS [   0.004s] (1/8) eml_cli::integration surface::the_scanner_sees_only_code
+        PASS [   0.004s] (2/8) eml_cli::integration citations::unclosed_code_is_an_error
+        PASS [   0.020s] (3/8) eml_cli::integration citations::every_linked_document_exists
+        PASS [   0.122s] (4/8) eml_cli::integration citations::no_citation_points_into_reports
+        PASS [   0.125s] (5/8) eml_cli::integration citations::every_cited_heading_exists
+        PASS [   0.162s] (6/8) eml_cli::integration surface::a_public_field_that_names_runtime_memory_is_listed
+        PASS [   0.169s] (7/8) eml_cli::integration surface::a_safe_function_that_names_runtime_memory_is_listed
+        PASS [   0.175s] (8/8) eml_cli::integration surface::an_unsafe_function_states_its_promise
+────────────
+     Summary [   0.175s] 8 tests run: 8 passed, 263 skipped

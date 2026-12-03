@@ -1,0 +1,6 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+    Finished `dev` profile [optimized + debuginfo] target(s) in 7.64s
+build=0
+    Finished `dev` profile [optimized + debuginfo] target(s) in 1.29s
+fmt=0
+graph=0

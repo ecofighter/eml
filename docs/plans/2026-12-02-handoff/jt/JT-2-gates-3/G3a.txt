@@ -1,0 +1,3 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+    Checking eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+    Finished `dev` profile [optimized + debuginfo] target(s) in 0.64s

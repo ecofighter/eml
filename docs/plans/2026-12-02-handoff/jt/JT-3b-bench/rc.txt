@@ -1,0 +1,7 @@
+native pass 1 rc=0
+native pass 2 rc=0
+native pass 3 rc=0
+native-gate rc=1
+rt-gate rc=0
+plan/jit-tasks
+0

@@ -1,0 +1,21 @@
+Keep the pin path live in the runtime benches
+
+The three runtime bench programs never pinned a page, so the compiler
+could delete the pin test from the path that frees a large object,
+and the pin table with it. The eml binary always has that test.
+Whether a bench binary lost it depended on how the build split its
+code-generation units: the one-line reservation in Pages::blocks_in
+moved concat-copy by 18 instructions per free with nothing on that
+path changed.
+
+Each program now pins and unpins one large object after its measured
+case, so that the benches contain the path that ships. return_page
+and the pin counter are in all three binaries. benchmarks.md records
+the finding with its numbers; no table is replaced.
+
+Against its parent every row gains the pin's one-off cost (about
+6,000 instructions). find-bytes-1mib-windows is 6,764,543 higher
+(+0.19 %), all of it in libc's memcmp, which is entered 104,856,100
+times on both sides: displacement, not work.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

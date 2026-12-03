@@ -1,0 +1,19 @@
+G1 | rc=0 | 0s | bash /home/arakaki/Projects/eml/.git/nc-keep/jt/dev.sh cargo build
+G2-full | rc=0 | 16s | bash /home/arakaki/Projects/eml/.git/nc-keep/jt/dev.sh cargo nextest run --no-fail-fast
+G3a | rc=0 | 0s | bash /home/arakaki/Projects/eml/.git/nc-keep/jt/dev.sh cargo clippy --all-targets -- -D warnings
+G3b | rc=0 | 2s | bash /home/arakaki/Projects/eml/.git/nc-keep/jt/dev.sh cargo fmt --check
+G4 | rc=0 | 2s | bash /home/arakaki/Projects/eml/.git/nc-keep/jt/dev.sh bash nix/crate-graph.sh --check
+G5 | rc=0 | 0s | bash /home/arakaki/Projects/eml/.git/nc-keep/jt/dev.sh cargo nextest run -p eml_cli --test integration -E 'test(/^surface::/) | test(/^citations::/)'
+G6 | rc=1 | 0s | git -C /home/arakaki/Projects/eml status --porcelain | grep '\.snap'
+G7 | rc=0 | 0s | bash /home/arakaki/Projects/eml/.git/nc-keep/jt/dev.sh cargo nextest run --profile timing -j 1 -p eml_native --test integration -E 'test(placement::heap_stores_have_three_sites) | test(rc::the_inline_store_is_dominated_by_the_local_range_compare)'
+K1 | rc=0 | 0s | git -C /home/arakaki/Projects/eml --no-pager diff --no-ext-diff --stat f1f843d2 -- crates/eml_vm
+K2c | rc=1 | 0s | grep -rn 'rows::call\|#\[used\]' /home/arakaki/Projects/eml/crates/eml_nrt/src
+K3 | rc=0 | 0s | git -C /home/arakaki/Projects/eml --no-pager diff --no-ext-diff --stat f1f843d2 -- crates/eml_sched/src
+K4 | rc=0 | 1s | bash /home/arakaki/Projects/eml/.git/nc-keep/sc/ja-space.sh
+SRC | rc=0 | 0s | git -C /home/arakaki/Projects/eml --no-pager diff --no-ext-diff --stat f1f843d2 -- 'crates/*/src' std
+NAMES | rc=0 | 0s | git -C /home/arakaki/Projects/eml --no-pager diff --no-ext-diff --cached --name-status
+CMP | rc=0 | 0s | cmp /home/arakaki/Projects/eml/docs/plans/2026-11-17-jit-tasks.md /home/arakaki/Projects/eml/.git/nc-keep/jt-plan/jit-tasks-plan.md
+STATUS | rc=0 | 0s | git -C /home/arakaki/Projects/eml status --short
+STASH | rc=0 | 0s | git -C /home/arakaki/Projects/eml stash list
+MIRI-nrt | rc=0 | 9s | bash /home/arakaki/Projects/eml/.git/nc-keep/jt/dev-miri.sh env MIRIFLAGS=-Zmiri-strict-provenance cargo miri test -p eml_nrt --lib -- entries:: census:: constants::
+MIRI-nrt-tb | rc=0 | 12s | bash /home/arakaki/Projects/eml/.git/nc-keep/jt/dev-miri.sh env MIRIFLAGS='-Zmiri-strict-provenance -Zmiri-tree-borrows' cargo miri test -p eml_nrt --lib -- entries:: census:: constants::

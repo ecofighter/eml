@@ -1,0 +1,12 @@
+$ bench/native-gate.sh 
+使い方: bench/native-gate.sh [--displaced '行=命令 行=命令…'] BASE [組の数]。BASEはコミット、組の数は1以上の整数、命令は0以上の整数
+exit=2
+$ bench/native-gate.sh nosuchcommit
+使い方: bench/native-gate.sh [--displaced '行=命令 行=命令…'] BASE [組の数]。BASEはコミット、組の数は1以上の整数、命令は0以上の整数
+exit=2
+$ bench/native-gate.sh HEAD 0
+使い方: bench/native-gate.sh [--displaced '行=命令 行=命令…'] BASE [組の数]。BASEはコミット、組の数は1以上の整数、命令は0以上の整数
+exit=2
+$ bench/native-gate.sh --displaced list=5 HEAD
+bench/native-gate.sh: 作業ツリーに変更がある
+exit=1

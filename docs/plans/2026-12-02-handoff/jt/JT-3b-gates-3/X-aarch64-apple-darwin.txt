@@ -1,0 +1,12 @@
+warning: Git tree '/home/arakaki/Projects/eml' is dirty
+    Checking eml_nrt v0.1.0 (/home/arakaki/Projects/eml/crates/eml_nrt)
+    Checking eml_native v0.1.0 (/home/arakaki/Projects/eml/crates/eml_native)
+    Checking eml_cli v0.1.0 (/home/arakaki/Projects/eml/crates/eml_cli)
+    Checking eml_test_support v0.1.0 (/home/arakaki/Projects/eml/crates/eml_test_support)
+    Checking eml_core_ir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_core_ir)
+    Checking eml_hir v0.1.0 (/home/arakaki/Projects/eml/crates/eml_hir)
+    Checking eml_syntax v0.1.0 (/home/arakaki/Projects/eml/crates/eml_syntax)
+    Checking eml_types v0.1.0 (/home/arakaki/Projects/eml/crates/eml_types)
+    Checking eml_rows v0.1.0 (/home/arakaki/Projects/eml/crates/eml_rows)
+    Checking eml_vm v0.1.0 (/home/arakaki/Projects/eml/crates/eml_vm)
+    Finished `dev` profile [optimized + debuginfo] target(s) in 1.50s

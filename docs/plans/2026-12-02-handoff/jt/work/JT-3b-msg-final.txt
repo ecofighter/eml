@@ -1,0 +1,80 @@
+Run native code on the scheduler's run sequence
+
+A native run was one thread that eml_nrt started, entered the code on
+and settled alone. It is now a run of the scheduler: eml_nrt::run
+gives sequence::run a factory of workers, each worker is a NativeExec
+that implements Exec, and the scheduler's loop opens the items. This
+commit runs the root items; task and job items answer an internal
+error that no program reaches, since native code still refuses task
+rows when compiling.
+
+- exec.rs (new): NativeExec, the one caller of eml_enter. Every
+  access to the Worker, its core and the Ctx goes through the one raw
+  pointer the run callback received; ctx.runtime is published from a
+  raw place of it by a guard and cleared when run returns; no
+  reference to the owner exists while it is published, and enter
+  holds none across eml_enter. A program whose main was split keeps
+  the root's Task in the Worker between its two root items.
+- run.rs: the tables, the constants and the data slots are built
+  before the run and attached by every worker; Retired and settle end
+  the run. settle decides whether a heap is read or dropped from each
+  worker's result and from whether a driver kept operations, never
+  from the Control: a worker whose entry panicked has its Ctx leaked
+  (dropping a heap walks it); a run with no stop in which not every
+  worker ended cleanly is an internal error and no heap is touched.
+  A stop-bit stop (interrupted, terminated, the memory limit) is
+  named by the lowest-numbered worker that halted in code on that
+  stop, else by <native code>, as the VM names it. Finished's claims,
+  join_waits and reorders come from the scheduler's counts.
+- The run flushes its host once at every end, through its HostRef and
+  after every thread has joined: a flush error is the run's error
+  only on the success row, and no Ctx is used for it.
+- The stack: in the merged seat the calling thread is worker 0 and is
+  measured before the run; a too-small thread is refused. In the
+  separate seat nothing is measured: the main worker's limit is one
+  under which no code runs, and it opens no item yet. (On the
+  process's first thread the query made glibc read /proc/self/maps,
+  about 129,000 instructions on every run.)
+- The seat: a run is separate, except a run that takes an injected
+  driver (NativeMachine::with_driver, unsafe), which is one worker
+  merged on the calling thread. It is chosen per run.
+- Deleted: Options.masked and eml_cli's masked_run, the thread spawn,
+  the gate channel, WORKER, and the public enter wrapper (its callers
+  call eml_enter; Fatal::entered decodes the word).
+- eml_sched: one doc comment. sequence::run's sentence that no other
+  run uses the same Control leaves its Safety list and becomes a
+  behavioural duty: safe code can break it, and no unsafe operation
+  of the scheduler is guarded by a value read from the Control.
+
+Tests: the pointer rule under Miri in both borrow models on a real
+NativeExec (two mutants fail under both); source scans (no reference
+to the owner, nothing held across eml_enter, one caller of eml_enter,
+one setter and one clearing site of the runtime pointer, no thread
+started on the run path); one test per row of the settle table and
+for the naming, the flush (the kept-driver row and the row on which
+every worker panicked among them) and the leak; the injected driver;
+the frame chain; an interrupt during a separate run names its
+function in 2,000 of 2,000 runs. One expected value changes (kind 2,
+approved): a stop set before the run is reported as interrupted in
+<native code>, and the test is renamed
+a_stop_bit_set_before_the_run_stops_it_before_any_code.
+
+Docs: native.md (the run, the seat, the settle table, the flush and
+the naming rules, the pointer rule, the safepoint, the fifth
+difference from the VM), runtime.md, lir.md, architecture.md,
+testing.md. The plan takes the amendments S-34 to S-40 and the list
+of displaced bench rows.
+
+Bench (valgrind Ir, against 3033068c): the native gate as D-21 (f)
+is written passes with no row over: empty +38,620 (+0.16 %); list
+-0.14 %, orders -0.21 %. Once per side on this tree: empty +37,859,
+no row over. Three passes of native.sh spread by at most 0.014 %.
+rt-gate's rows for enter, entry-plain and entry-shim are unchanged.
+
+Gates on this machine: cargo nextest run 5638 passed, 45 skipped;
+clippy, fmt, crate graph, surface and citations; the timing run;
+Miri on eml_nrt's lib in both borrow models; ASan on eml_nrt,
+eml_native and eml_sched; TSan on eml_sched and eml_nrt; clippy for
+the Windows, the two Linux and the macOS targets.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

@@ -26,7 +26,7 @@ D = `bash /home/arakaki/Projects/eml/.git/nc-keep/jt/dev.sh`, M = `bash /home/ar
 |---|---|---|
 | K1 | `git -C /home/arakaki/Projects/eml --no-pager diff --no-ext-diff --stat <base> -- crates/eml_vm` (staged work included: add `--cached` is wrong here; the line compares the working tree) | lists only the K1 files the prompt names |
 | K2a | `grep -rn 'strand\|Stacks\|CreateFiber\|thread_local!' /home/arakaki/Projects/eml/crates/eml_nrt/src /home/arakaki/Projects/eml/crates/eml_native/src` | from JT-3: no output |
-| K2b | `grep -rn 'thread::Builder\|thread::scope\|thread::spawn\|clear_end' /home/arakaki/Projects/eml/crates/eml_nrt/src` | from JT-3: no output |
+| K2b | `grep -rn 'thread::Builder\|thread::scope\|thread::spawn\|clear_end' /home/arakaki/Projects/eml/crates/eml_nrt/src` | from JT-3b: only the line inside `stack.rs`'s `#[cfg(test)]` module |
 | K2c | `grep -rn 'rows::call\|#\[used\]' /home/arakaki/Projects/eml/crates/eml_nrt/src` | no output |
 | K3 | `git -C /home/arakaki/Projects/eml --no-pager diff --no-ext-diff --stat <base> -- crates/eml_sched/src` | nothing before JT-3; `config.rs` from JT-3; `config.rs`, `core.rs`, `run.rs` from JT-4 |
 | K4 | `bash /home/arakaki/Projects/eml/.git/nc-keep/sc/ja-space.sh` (reads the staged diff) | no output; print every line it gives, do not judge |
@@ -40,6 +40,8 @@ D = `bash /home/arakaki/Projects/eml/.git/nc-keep/jt/dev.sh`, M = `bash /home/ar
 | MIRI-nrt | `M env MIRIFLAGS=-Zmiri-strict-provenance cargo miri test -p eml_nrt --lib -- entries:: census:: constants::` | yes (JT-1) |
 | MIRI-nrt-tb | `M env MIRIFLAGS='-Zmiri-strict-provenance -Zmiri-tree-borrows' cargo miri test -p eml_nrt --lib -- entries:: census:: constants::` | yes (JT-1) |
 | MIRI-exec (from JT-3) | as MIRI-nrt with `-- exec::` appended to the filter list | - |
+
+The `eml_nrt` Miri line is always filtered (from JT-3a: `-- entries:: census:: constants:: stack::`; `stack::`'s test is ignored under Miri: no inline asm, no OS calls). Unfiltered, `cargo miri test -p eml_nrt --lib` fails on `trust::every_source_file_is_listed` (`read_dir` under Miri's isolation); that test reads the source tree and was the same at the stage base (`trust.rs` had the `read_dir` before this stage): not a gate, not a regression.
 | MIRI-scripts (from JT-7) | `M env MIRIFLAGS=-Zmiri-strict-provenance cargo miri test -p eml_nrt --lib -- scripts::` (and the tree-borrows form) | - |
 
 Record the `user` time of each Miri line: prefix the line with `bash -c 'time ...'` is not possible through the wrapper; use `M bash -c 'time env MIRIFLAGS=... cargo miri test ...'`.
@@ -52,7 +54,8 @@ Record the `user` time of each Miri line: prefix the line with `bash -c 'time ..
 | ASAN-native | the same with `-p eml_native -- --skip fatal::` | - |
 | ASAN-sched | the same with `-p eml_sched` and no `--` part | - |
 | TSAN-sched | `M bash -c 'RUSTFLAGS=-Zsanitizer=thread TSAN_OPTIONS=halt_on_error=1 CARGO_TARGET_DIR=target/tsan cargo test -Zbuild-std --target $(rustc -vV \| sed -n "s/^host: //p") -p eml_sched --test integration'` (plain `|`) | yes (probe, 2026-12-02) |
-| TSAN-nrt (from JT-8/JT-10) | the same with `-p eml_nrt --test integration` | - |
+| TSAN-nrt (from JT-8/JT-10) | the same with `-p eml_nrt --test integration` | yes (JT-3b) |
+| TSAN-nrt-lib (from JT-3c) | the same with `-p eml_nrt --lib -- exec::tasks::` (CI's seventh TSan step; `run-gates.sh` ID `tsan-nrt-lib`) | yes (JT-3c) |
 
 ## Cross-target clippy (testing.md 「よく使うコマンド」)
 
@@ -60,8 +63,10 @@ Record the `user` time of each Miri line: prefix the line with `bash -c 'time ..
 |---|---|---|
 | X-win | `X cargo clippy --target x86_64-pc-windows-msvc --workspace --exclude eml_tls --all-targets --no-default-features --features eml_cli/run,eml_test_support/run -- -D warnings` | yes (probe, 2026-12-02) |
 | X-win-gui | the same with `--features eml_cli/run,eml_test_support/run,eml_cli/gui-native` | - |
-| X-linux | X-win's line with `--target x86_64-unknown-linux-gnu` | - |
-| X-arm | X-win's line with `--target aarch64-unknown-linux-gnu` | - |
+| X-linux | X-win's line with `--target x86_64-unknown-linux-gnu` | yes (probe, 2026-12-02) |
+| X-arm | X-win's line with `--target aarch64-unknown-linux-gnu` | yes (probe, 2026-12-02) |
+| X-mac | X-win's line with `--target aarch64-apple-darwin` | yes (tooling commit) |
+| X-mac-gui | X-win-gui's line with `--target aarch64-apple-darwin` | yes (tooling commit) |
 
 ## Verus (checkpoints)
 

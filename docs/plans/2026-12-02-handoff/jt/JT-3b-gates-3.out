@@ -1,0 +1,27 @@
+G1 rc=0 0s 
+G2-full rc=0 16s      Summary [  15.629s] 5632 tests run: 5632 passed (1 slow), 45 skipped
+G3a rc=0 0s 
+G3b rc=0 2s 
+G4 rc=0 2s 
+G5 rc=0 0s      Summary [   0.175s] 8 tests run: 8 passed, 263 skipped
+G6 snaps: 0
+G7 rc=0 12s      Summary [   6.071s] 755 tests run: 755 passed, 1 skipped
+MIRI-nrt rc=0 11s test result: ok. 60 passed; 0 failed; 2 ignored; 0 measured; 14 filtered out; finished in 19.90s
+MIRI-nrt-tb rc=0 14s test result: ok. 60 passed; 0 failed; 2 ignored; 0 measured; 14 filtered out; finished in 20.08s
+ASAN-nrt rc=0 0s test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.02s
+ASAN-native rc=0 12s test result: ok. 231 passed; 0 failed; 1 ignored; 0 measured; 23 filtered out; finished in 4.46s
+TSAN-sched rc=0 1s test result: ok. 254 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.96s
+TSAN-nrt rc=0 1s test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+X-x86_64-pc-windows-msvc rc=0 2s 
+X-x86_64-unknown-linux-gnu rc=0 2s 
+X-aarch64-unknown-linux-gnu rc=0 2s 
+X-aarch64-apple-darwin rc=0 1s 
+K1 eml_vm: 
+K1 eml_vm: crates/eml_vm/src/lib.rs crates/eml_vm/src/vm.rs crates/eml_vm/tests/machine.rs crates/eml_vm/tests/miri/blocking.lir crates/eml_vm/tests/spawns.rs 
+K3 eml_sched/src: crates/eml_sched/src/config.rs crates/eml_sched/src/sequence.rs 
+K2a: 0 K2b: 2 K2c: 0
+K4:
+docs/implementation/architecture.md: eml_sched        実行の方式によらない層。VMとネイティブの実行系が共有する、タスクのセルの核 (cells.rs)、実行のインタフェース (error.rsの実行時エラーの型など)、時計の選び方 (drive
+unstaged: 0  cmp plan: same
+staged files: 41
+DONE

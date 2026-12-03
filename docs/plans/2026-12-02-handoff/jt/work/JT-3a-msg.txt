@@ -1,0 +1,34 @@
+Prepare the native run for the scheduler
+
+Mechanical steps before native code runs on the scheduler's run
+sequence. A native run behaves as before.
+
+- Finished gains claims, join_waits and reorders (eml_sched's
+  config.rs), the counts the scheduler keeps under those names. The
+  VM reports 0 in each (K1-a: the literal in eml_vm/src/lib.rs), and
+  so does native code for now. runtime.md and vm.md list them.
+- eml_nrt::image::Start is renamed Entrances: where a run enters
+  code. An entrance is a Door, the thunk and code that eml_enter
+  calls; root_result is the entry of a program whose main was split
+  at its wait. Start is the scheduler's name, Program the IRs' and
+  Launch eml_rt's.
+- eml_nrt/src/stack.rs: caller() gives the calling thread's stack as
+  (base, top): the stack pointer, and the lowest address from
+  pthread_getattr_np on Linux (within 8 MiB of the stack pointer on
+  the process's first thread, where glibc reports the rlimit),
+  pthread_get_stackaddr_np and pthread_get_stacksize_np on macOS,
+  GetCurrentThreadStackLimits on Windows. Its first user is the run
+  on the scheduler; until then only its test calls it.
+- eml_test_support::execute_native calls every native test run on a
+  16 MiB thread, so that a run that uses the calling thread has a
+  stack of a known size.
+
+The plan takes the amendments S-32 and S-33.
+
+Gates on this machine: cargo nextest run 5604 passed, 45 skipped;
+clippy, fmt, crate graph, surface and citations; the timing run;
+Miri on eml_nrt's lib in both borrow models; ASan on eml_nrt; clippy
+for the Windows, the two Linux and the macOS targets. The macOS and
+Windows arms of stack.rs are type-checked here and first run by CI.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

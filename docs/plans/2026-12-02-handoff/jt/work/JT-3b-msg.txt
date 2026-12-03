@@ -1,0 +1,66 @@
+Run native code on the scheduler's run sequence
+
+A native run was one thread that eml_nrt started, entered the code on
+and settled alone. It is now a run of the scheduler: eml_nrt::run
+gives sequence::run a factory of workers, each worker is a NativeExec
+that implements Exec, and the scheduler's loop opens the items. This
+commit runs the root items; task and job items answer an internal
+error that no program reaches, since native code still refuses task
+rows when compiling.
+
+- exec.rs (new): NativeExec, the one caller of eml_enter. Every
+  access to the Worker, its core and the Ctx goes through the one raw
+  pointer the run callback received; ctx.runtime is published from a
+  raw place of it by a guard and cleared when run returns; no
+  reference to the owner exists while it is published, and enter
+  holds none across eml_enter. A program whose main was split keeps
+  the root's Task in the Worker between its two root items.
+- run.rs: the calling thread's stack is measured once (stack.rs) and
+  each place gets its limits; the tables, the constants and the data
+  slots are built before the run and attached by every worker;
+  Retired and settle end the run. settle decides whether a heap is
+  read or dropped from each worker's result and from whether a driver
+  kept operations, never from the Control: a worker whose entry
+  panicked has its Ctx leaked (dropping a heap walks it); a run with
+  no stop in which not every worker ended cleanly is an internal
+  error and no heap is touched; a run with a stop flushes through
+  each Ctx it drops. A stop-bit stop (interrupted, terminated, the
+  memory limit) is named by the lowest-numbered worker that halted in
+  code on that stop, else by <native code>, as the VM names it.
+  Finished's claims, join_waits and reorders come from the
+  scheduler's counts.
+- The seat: a run is separate, except a run that takes an injected
+  driver (NativeMachine::with_driver, unsafe), which is one worker
+  merged on the calling thread. It is chosen per run.
+- Deleted: Options.masked and eml_cli's masked_run, the thread spawn,
+  the gate channel, WORKER, and the public enter wrapper (its callers
+  call eml_enter; Fatal::entered decodes the word).
+- eml_sched: one doc comment. sequence::run's sentence that no other
+  run uses the same Control leaves its Safety list and becomes a
+  behavioural duty: safe code can break it, and no unsafe operation
+  of the scheduler is guarded by a value read from the Control.
+
+Tests: the pointer rule under Miri in both borrow models on a real
+NativeExec (two mutants fail under both); four source scans (no
+reference to the owner, nothing held across eml_enter, one caller of
+eml_enter, one setter and one clearing site of the runtime pointer,
+no thread started on the run path); one test per row of the settle
+table and for the naming, the flush and the leak; the injected
+driver; the frame chain; an interrupt during a separate run names
+its function in 2,000 of 2,000 runs. One expected value changes
+(kind 2, approved): a stop set before the run is reported as
+interrupted in <native code>, and the test is renamed
+a_stop_bit_set_before_the_run_stops_it_before_any_code.
+
+Docs: native.md (the run, the seat, the settle table, the flush and
+the naming rules, the pointer rule, the safepoint, the fifth
+difference from the VM), runtime.md, lir.md, architecture.md,
+testing.md. The plan takes the amendments S-34 to S-37.
+
+Gates on this machine: cargo nextest run 5632 passed, 45 skipped;
+clippy, fmt, crate graph, surface and citations; the timing run;
+Miri on eml_nrt's lib in both borrow models; ASan on eml_nrt and
+eml_native; TSan on eml_sched and eml_nrt; clippy for the Windows,
+the two Linux and the macOS targets.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

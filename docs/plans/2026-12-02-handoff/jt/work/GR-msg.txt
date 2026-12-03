@@ -1,0 +1,34 @@
+Read a failed bench gate by attribution
+
+A row over a bench gate's bound is read function by function before
+it is judged. A difference that only the placement of code causes
+(no source change on the path, the body entered the same number of
+times, one independent sign) is displacement and is subtracted; the
+rest is work and is judged against the unchanged bound.
+
+- bench/native-gate.sh, bench/rt-gate.sh: --displaced 'row=n ...'
+  subtracts the given instructions from each named row before the
+  bound is applied, and the table shows the measured difference, the
+  displacement and the judged difference. The native gate refuses a
+  displacement over 1.0 % of the row's BASE count; a row the tables
+  do not have is refused. rt-gate.sh gains a usage text.
+- bench/native-gate.sh: with no pair count the gate measures each
+  side once, re-measures a row over +0.5 % in three alternating
+  pairs, and then over the 15 rounds; with a pair count it behaves as
+  before. Three passes of native.sh spread by at most 0.014 % on this
+  instrument, so one pass per side decides every row that is not
+  near the bound.
+- benchmarks.md states the reading and the shorter gate; testing.md
+  names the options.
+
+No measurement changes. Checked on saved tables and with a stand-in
+native.sh: the number of passes per stage, the subtraction, the cap
+at exactly 1.0 %, the refusals.
+
+For the record of the previous commit (7c6840eb, whose message lost
+its bench paragraph): against 3033068c, once per side, no row over;
+empty +32,949 (+0.14 %), list -0.14 %, orders -0.22 %. With three
+stubs emitted by the code generator the gate had failed on every
+small row (empty +642,849), all of it Cranelift compiling them.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
