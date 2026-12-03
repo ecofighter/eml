@@ -214,6 +214,9 @@ fn run_stand_in<V>(
         argv: argv.as_mut_ptr(),
         result_rc: false,
         root_result: None,
+        start: None,
+        resume: None,
+        job: None,
     };
     let image = machine.image().expect("a program is loaded");
     // 代役はマシンと同じ分かれた席で、runが始めるworker 0のスレッドで動く

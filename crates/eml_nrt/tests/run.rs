@@ -97,6 +97,9 @@ fn run_seated(
         argv: argv.as_mut_ptr(),
         result_rc,
         root_result: None,
+        start: None,
+        resume: None,
+        job: None,
     };
     // SAFETY: `image`の表はこの呼び出しの間生きていて、代役のthunkは`argv`の中だけを読み書きする
     unsafe { run::<eml_rt::Fast>(image, &entrances, config, host(), options, None) }
@@ -146,6 +149,9 @@ fn run_checked_here(
         argv: argv.as_mut_ptr(),
         result_rc,
         root_result: None,
+        start: None,
+        resume: None,
+        job: None,
     };
     // SAFETY: `image`の表はこの呼び出しの間生きていて、代役のthunkは`argv`の中だけを読み書きする
     unsafe {

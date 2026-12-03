@@ -67,10 +67,43 @@ fn internal(what: &'static str) -> RuntimeError {
 /// コードへの正しい呼び出しであるか、そのコードの規則を守る代役を走らせる。`entrances.root_result`があれば、それを
 /// 根の`Task`を`argv[0]`に入れて呼ぶことも同じである。代役は`ctx`を呼ばれたスレッドの上でだけ使い、emlのコードか
 /// エントリの呼び出しをまたいでそれへの参照を持たない。panicで巻き戻らない。`eml_fatal`で終わりうる呼び出しをまたいで、
-/// デストラクタを持つ値を生かしておかない。emlのコードが残しうる状態の`ctx`で戻る。`entrances.argv`は引数と結果の
-/// 場所を持ち、エントリの結果の数によらず、少なくとも1語の、読めて初期化された場所を指す。`entrances.result_rc`が真なら、エントリ (`root_result`があればそれ、なければ`main`) が`argv[0]`に
-/// 置く結果は、runが持って手放す数える語である。`root_result`があれば、`main`が`argv[0]`に置く結果は、runが持つ
-/// 根の`Task`の参照である。
+/// デストラクタを持つ値を生かしておかない。emlのコードが残しうる状態の`ctx`で戻る。`entrances.start`、`resume`、
+/// `job`のうちあるものを、`Entrances`の文書のとおりの`argv`で、タスクの項か仕事の項のIDの下で呼ぶことも同じである。
+/// `argv`の語はその文書が書くReprで、起こしは`Wake`の生のタグ、操作は生の番号であり、どちらも箱に入れた語ではない。
+///
+/// K-1. `entrances`にあるどのthunkも、それが呼ぶものも、runの`cells`の関数とworkerの`WorkerCore`を、
+/// docs/spec/runtime.mdの「信頼の一覧」のSM-7のとおりにだけ使う。つまり、呼ばれたスレッドの上で、受け取った`Ctx`と、
+/// その`Ctx`の`runtime`の後ろのworkerの核で使う。`cells`の関数に渡す語と、`WorkerCore::schedule`で置く語はどれも、
+/// 項が動くIDの下で、その`Ctx`の上で`eml_sched::cells`のC2を守る。`Ctx`はC1を守る。`Here`は`cells`の関数にだけ渡す。
+/// runの登録表は、C3が許すとおりにだけ動かす。`WorkerCore::schedule`に渡す`Runnable`は、このrunの`cells`の関数が
+/// このworkerの上で返したものを1回だけそのまま渡すか、`cell`と`worker`が動いているタスク自身のセルとIDで、語
+/// (`closure`、`k`) が即値のものである。`cells`の関数か`schedule`が語を受け取った後は、thunkもそれが呼ぶものも、その
+/// 物体と、それだけが生かしている物体を指す、数えないポインタを持たない。だから`Start`のエントリの閉包は、
+/// `Registry::start`がタスクのIDへ`share`した語か即値で、エントリがその参照を1つ持ち、そこからだけ届く`share`した
+/// 物体を指す参照は、その外にない。`Heap::transfer_back`が`enter`に求めるのはこれである。
+///
+/// K-2. `start`があれば、それは`argv[0]`の閉包の参照を1つ取る。閉包はタスクのIDの局所の値である。`resume`があれば、
+/// それは`argv[0]`の継続の参照を1つ取り、`job`があれば、それは`argv[0]`の仕事の閉包の参照を1つ取る。どれも`argv[0]`を
+/// 初期化したまま残す。
+///
+/// K-3. `start`か`resume`があってそれが戻ったとき、タスクは`cells`を通して待ちに入ったか、ランタイムのエントリで
+/// 終わり方をworkerに残した (docs/spec/native.mdの「実行の始めと終わり」)。終わり方として残す値は、`finish_ok`の行が
+/// 残す語で、タスクのIDの下で`cells::finish`のC2を守り、タスクはその参照を1つ渡す。そのようなランタイムのエントリは
+/// まだなく、タスクの行とともに入る。それまでは終わり方を残すのはこのcrateの代役だけで、crateの外からの`start`や
+/// `resume`はタスクを終えられない。
+///
+/// K-4. `job`があれば、それが`argv[0]`に残す語は仕事の終わりで、即値か、その`Ctx`の上の仕事のIDの生きている物体であり、
+/// runがその参照を1つ受け取る。それはその`Ctx`の上で`Heap::share`の`# Safety`を満たし、`Ctx::heap_mut`の`# Safety`が
+/// `share`から除く物体に届かない (docs/spec/runtime.mdのSM-5)。下ろしたコードでは、これはdocs/spec/object-model.mdの
+/// 「evidence の3つの物体」による。値は退いたevidenceにしか届かない。
+///
+/// `entrances.argv`は根の項の引数と結果の場所である。`main`の引数と結果ごとにslotを持ち (`root_result`の引数と結果には
+/// 1語)、結果の数によらず、少なくとも1語の、読めて初期化された場所を指す。runはそれをworker 0のスレッドの上で、根の項が
+/// 動く間だけ読み書きし、呼び出しの間ほかのスレッドはそれに触れない。タスクの項と仕事の項を呼ぶ`argv`は
+/// `entrances.argv`でなく、その1回の呼び出しの間だけ生きる、workerの自分の3語である。`start`、`resume`、
+/// `job`のうちあるものは、戻った後にも切られた後にも、それへのポインタを持たない。`entrances.result_rc`が真なら、
+/// エントリ (`root_result`があればそれ、なければ`main`) が`argv[0]`に置く結果は、runが持って手放す数える語である。
+/// `root_result`があれば、`main`が`argv[0]`に置く結果は、runが持つ根の`Task`の参照である。
 /// `driver`は、渡すなら、R-3の全体を守る (docs/spec/lir.mdの「エンジンの約束」)。
 pub unsafe fn run<M: Engine>(
     image: &Image,
@@ -114,10 +147,14 @@ pub unsafe fn run<M: Engine>(
         config,
         driver,
     };
-    // SAFETY: `NativeWorkers`と`NativeExec`はSM-5とSM-9を守り、エンジンは`WorkerCore`を通して`cells`に何も渡さない。
-    // `owners`はrunのすべての`Ctx`の表で、`driver`は呼ぶ側の約束によりR-3を守る。`config.control`は、その間にほかの
-    // runかスレッドが使うことがある (R-1)。このrunは、`Control`から読んだ値でどの`unsafe`の操作も守らず、ヒープを
-    // 読むか落とすかは、`settle`が`Retired.ran`と`driver_kept`だけで決める
+    // SAFETY: `NativeWorkers`と`NativeExec`はSM-5とSM-9を守る。エンジンが`WorkerCore`を通して行うのは4つである
+    // (SM-7)。ループが`enter`に渡したエントリでの`Registry::started`と`resumed`、このworkerの`Ctx`と`Here`とタスクが
+    // 残した終わり方での`cells::finish` (C1はエンジンが守り、C2はその終わり方についての呼ぶ側の約束K-3による)、
+    // `finish`が返したものの`schedule`、仕事の結果の`set_end`である。仕事の結果は、呼ぶ側の約束K-4により、仕事のIDの
+    // 下で参照を1つ持ち、`share`してよい (SM-5)。ほかに`cells`か核に届くものは、どれも呼ぶ側のthunkの中で動き、呼ぶ
+    // 側の約束K-1による。`owners`はrunのすべての`Ctx`の表で、`driver`は呼ぶ側の約束によりR-3を守る。
+    // `config.control`は、その間にほかのrunかスレッドが使うことがある (R-1)。このrunは、`Control`から読んだ値で
+    // どの`unsafe`の操作も守らず、ヒープを読むか落とすかは、`settle`が`Retired.ran`と`driver_kept`だけで決める
     let outcome = unsafe { sequence::run(&workers, start) };
     settle(outcome, options.census, workers.calling(), workers.n, &host)
 }
@@ -217,7 +254,7 @@ impl<'r, M: Engine> Workers for NativeWorkers<'r, M> {
             Place::Worker(0) => RunStats::default(),
             _ => M::stats(&ctx, &worker),
         };
-        let exec = NativeExec::new(ctx, worker, self.entrances);
+        let exec = NativeExec::new(ctx, worker, *self.entrances);
         let (ran, ctx, mut worker) = exec.run(run);
         // `Ctx`は`Retired`に入って呼ぶスレッドへ移るので、どのエントリの外にもない (docs/spec/object-model.mdの
         // 「`unsafe` の核」のT18)。panicしたworkerの`Ctx`は読まない
@@ -961,6 +998,19 @@ mod end {
         assert_eq!(failing.flushes(), 4);
     }
 
+    /// 成功の行では、書き出しの誤りが、ほかのworkerのヒープの漏れより先に報告される。書き出しは終わりの検査の前に
+    /// あるからである。
+    #[test]
+    fn a_flush_error_wins_over_a_leak_in_a_peers_heap() {
+        let failing = Counting::failing();
+        let ctxs = leak_in_the_peer(two_on::<Fast>(&failing.host()));
+        assert_eq!(
+            settled(outcome(None, ctxs), &failing.host()),
+            Err(fault(Fault::Output("the output is full".into()).into()))
+        );
+        assert_eq!(failing.flushes(), 1);
+    }
+
     /// 漏らすヒープを持つテスト。LeakSanitizerを持つジョブは`fatal::`を飛ばす。
     mod fatal {
         use super::*;
@@ -1075,5 +1125,56 @@ mod end {
             assert_eq!(counting.flushes(), 1);
             assert_eq!(drops.load(Ordering::Relaxed), 0);
         }
+    }
+}
+
+/// workerの方針が`RunConfig.sched`から来ること。`eml_enter`を通るので、Miriでは流さない
+/// (docs/implementation/testing.mdの「`eml_nrt`の検証」)。
+#[cfg(all(test, not(miri)))]
+mod policy {
+    use std::sync::Mutex;
+
+    use eml_rt::Word;
+    use eml_sched::config::Sched;
+    use eml_sched::policy::{Policy, Seeded};
+
+    use crate::exec::tasks::{Stand, Stands, deposit, open_root, run_stands, spawn};
+
+    /// seedのrunでは、worker 0は準備のできた2つのタスクを、`Standard::of`がそのseedで作る方針の順に取る。最初の
+    /// 取り出しはworker 0の方針の最初の引きなので、同じseedの`Seeded`から言える。
+    #[test]
+    fn a_seed_reaches_the_policy() {
+        let mut firsts = Vec::new();
+        for seed in 0..8 {
+            let started = Mutex::new(Vec::new());
+            let stands = Stands {
+                main: Stand::new(|ctx, worker, argv| {
+                    // SAFETY: `main`の代役の中で、`argv`はrunのものである
+                    let scope = unsafe { open_root(worker, argv) };
+                    // SAFETY: 代役の中で、`ctx`と`worker`はその項のものである。閉包は即値か`ctx`に作った物体である
+                    unsafe { spawn(ctx, worker, scope, Word::imm(0)) };
+                    // SAFETY: 代役の中で、`ctx`と`worker`はその項のものである。閉包は即値か`ctx`に作った物体である
+                    unsafe { spawn(ctx, worker, scope, Word::imm(1)) };
+                }),
+                start: Stand::new(|_, worker, argv| {
+                    // SAFETY: `start`の`Door`の`argv[0]`はタスクの閉包で、即値である
+                    started
+                        .lock()
+                        .unwrap()
+                        .push(unsafe { argv.read() }.imm_value());
+                    deposit(worker);
+                }),
+                resume: Stand::idle(),
+                job: Stand::idle(),
+            };
+            // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値か自分が作った物体だけを渡す
+            let finished = unsafe { run_stands(&stands, 1, Sched::Seeded(seed)).unwrap() };
+            let first = Seeded::new(seed, 0).pick(2) as i64;
+            assert_eq!(*started.lock().unwrap(), [first, 1 - first], "seed {seed}");
+            assert_eq!(finished.reorders, first as u64, "seed {seed}");
+            firsts.push(first);
+        }
+        // 調べたseedには、どちらの順もある
+        assert!(firsts.contains(&0) && firsts.contains(&1), "{firsts:?}");
     }
 }

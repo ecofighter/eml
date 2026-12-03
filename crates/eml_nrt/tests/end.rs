@@ -44,6 +44,9 @@ fn run_on(thunk: Thunk, config: &RunConfig, host: HostRef) -> Result<Finished, R
             argv: argv.as_mut_ptr(),
             result_rc: false,
             root_result: None,
+            start: None,
+            resume: None,
+            job: None,
         };
         let options = Options {
             census: Census::Check,

@@ -149,6 +149,9 @@ mod tests {
                     argv: argv.as_mut_ptr(),
                     result_rc: false,
                     root_result: None,
+                    start: None,
+                    resume: None,
+                    job: None,
                 };
                 let host = HostRef::new(Arc::new(StdHost::new(
                     Box::new(std::io::sink()),

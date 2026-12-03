@@ -221,8 +221,11 @@ pub struct Door {
     pub code: *const u8,
 }
 
-/// runがコードに入る所である (docs/spec/native.mdの「`Image`」)。`main`と`argv`は、runの`eml_enter`の引数である。
-/// `root_result`があれば、`main`は始めの関数で、`root_result`は根の`Task`を受け取るエントリである。
+/// runがコードに入る所である (docs/spec/native.mdの「`Image`」)。`main`と`argv`は、根の項の`eml_enter`の引数である。
+/// タスクの項と仕事の項は、workerの自分の語で入る。`root_result`があれば、`main`は始めの関数で、`root_result`は根の
+/// `Task`を受け取るエントリである。`start`、`resume`、`job`は、タスクの項と仕事の項がコードに入る所である。どれも、
+/// 入る先のコードをプログラムが持つときだけあり、ないものに入る項は、runが内部の誤りで断る。`argv`が何をどのReprで
+/// 持つかは、それぞれの欄に書く。
 #[derive(Debug, Clone, Copy)]
 pub struct Entrances {
     pub main: Door,
@@ -230,6 +233,18 @@ pub struct Entrances {
     /// エントリの結果が、runの手放す数える語かどうか。エントリは、`root_result`があればそれで、なければ`main`である。
     pub result_rc: bool,
     pub root_result: Option<Door>,
+    /// タスクを始めるときに入る所。`argv[0]`はタスクの閉包で、始める行が`Registry::start`に渡した語を、タスクのIDへ
+    /// 移し戻したものである。`std/Async.em`では、これは`Std.Async.start_task`の引数で、型は`Unit -> <IO, Async> Unit`
+    /// なので、動かすには`Async`のハンドラが要る。
+    pub start: Option<Door>,
+    /// 待っていたタスクを再開するときに入る所。`argv[0]`は継続である。`argv[1]`は起こしで、`Wake`の生のタグ
+    /// (`cells::WOKE`、`cells::CANCELLED`) を`enum`のReprで持つ。これは箱に入れた語ではない。継続は関数の値なので、
+    /// 引数を箱に入れて受け取る。`ResumeIo`の項では、`argv[2]`は操作の番号を生の`int` (`OpId`のRepr) で持ち、継続は
+    /// `Std.Async.resume_io`が作る、起こしと操作の組を取る。`Resume`の項では、`argv[2]`は`()`で、継続は起こしを取る。
+    /// これらは`Std.Async.resume_task`と`Std.Async.resume_io`の引数を、その仮引数のReprで並べたものである。
+    pub resume: Option<Door>,
+    /// 仕事の項が入る所。`argv[0]`は仕事の閉包で、`Door`は仕事の終わりを`argv[0]`に残す。
+    pub job: Option<Door>,
 }
 
 // SAFETY: 安全なAPIはどれも`Entrances`のポインタの先を読み書きしない。ポインタを使うのは`unsafe fn`の`run`だけで、

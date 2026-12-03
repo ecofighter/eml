@@ -702,6 +702,9 @@ impl NativeMachine {
             argv: argv.as_mut_ptr(),
             result_rc,
             root_result: None,
+            start: None,
+            resume: None,
+            job: None,
         };
         // SAFETY: `image`の表は`self`のもので、呼び出しの間生きていて変わらない。どの`Str`も`String`から作る。どの
         // データのslotも、moduleが値ごとに1つ定義した8バイトにそろえた書ける語で、領域はマシンが終わるまで返さない。
@@ -709,7 +712,11 @@ impl NativeMachine {
         // 種類の並びのthunkである。その関数は`load`に渡した`Trusted`のプログラムからコンパイルしたもので、その前提は
         // `Trusted`を作った側が約束する (`Trusted::new`はverifierを通したうえでP1、`Trusted::unverified`はP6。
         // docs/spec/lir.mdの「エンジンの約束」)。`run`は入口を空の`evv`で動かし、`call`は呼び手がR-5で、空の`evv`と
-        // 渡した引数で関数が前提を満たすことを約束する。`argv`はその関数の引数と結果ごとにslotを持ち、少なくとも1語で、引数を入れてある
+        // 渡した引数で関数が前提を満たすことを約束する。`argv`はその関数の引数と結果ごとにslotを持ち、少なくとも1語で、
+        // 引数を入れてある。マシンは`start`、`resume`、`job`の`Door`を渡さないので、`run`の約束のうちそれらに
+        // かかわる所は、呼ぶものがないことで成り立つ。下ろし (`lower::program`) は、`rows::lowering`が`None`を返す
+        // タスクの行と`Par`に出会うとpanicするので、`load`を終えたmoduleのコードはタスクも仕事も作らない
+        // (docs/spec/native.mdの「断る形」)
         unsafe {
             if self.checked() {
                 run_in::<Checked>(

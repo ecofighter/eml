@@ -67,6 +67,9 @@ fn run_f_seated(
         argv: argv.as_mut_ptr(),
         result_rc: false,
         root_result: None,
+        start: None,
+        resume: None,
+        job: None,
     };
     let options = Options::default();
     // SAFETY: `image`の表はこの呼び出しの間生きていて、代役のthunkは`argv`の中だけを読み書きする

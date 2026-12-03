@@ -2,8 +2,10 @@
 #![allow(unsafe_code)]
 
 use eml_rt::{Ctx, Fault, Mode, Word};
+use eml_sched::cells::{CellRef, Outcome};
 use eml_sched::core::WorkerCore;
 use eml_sched::error::{RunFault, RuntimeError, SourceLocation};
+use eml_sched::job::Root;
 use eml_sched::policy::Standard;
 
 use crate::enter::{FATAL_RECORDED, Fatal};
@@ -58,6 +60,8 @@ pub struct Worker<'t> {
     /// 根の`Task`。`Item::Root(Root::Main)`の始めの関数が返し、`Item::Root(Root::Result)`がエントリに渡す。workerの
     /// 構造体がその参照を1つ持つ。
     pub(crate) root: Option<Word>,
+    /// 動いている項の冷たい状態。`NativeExec::enter`が項を開くときに書く。
+    pub(crate) cur: Current,
     pub(crate) exit: Option<i64>,
     /// 置いたpanicのメッセージの語。`Some(w)`なら、`w`は生きている文字列で、workerの構造体がその参照を1つ持つ。
     /// 書くのは`park_panic`だけで、取り出した者がその参照を持つ。
@@ -65,6 +69,24 @@ pub struct Worker<'t> {
     pub(crate) error: Option<RuntimeError>,
     /// 検査モードで生成したコードが数える`RunStats`の数。添字は`COUNT_*`である。
     pub(crate) counts: [u64; COUNTS],
+}
+
+/// 動いている項の冷たい状態。項の種類と、タスクの項ではそのセルと、項が預けた終わり方である
+/// (docs/spec/native.mdの「`eml_enter`」)。
+pub(crate) struct Current {
+    pub(crate) kind: Running,
+    /// 項が預けた終わり方。`enter`はエントリが戻った後にそれを取り、`cells::finish`に渡す。`None`のまま戻ったタスクの
+    /// 項は、待ちに入ったタスクである。
+    pub(crate) outcome: Option<Outcome>,
+}
+
+/// 動いている項の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Running {
+    Root(Root),
+    /// タスクの項と、そのタスクのセルである。
+    Task(CellRef),
+    Job,
 }
 
 /// `eml_rt_audit_count`の`which`の語。
@@ -93,6 +115,10 @@ impl<'t> Worker<'t> {
             core,
             tables,
             root: None,
+            cur: Current {
+                kind: Running::Root(Root::Main),
+                outcome: None,
+            },
             exit: None,
             panic: None,
             error: None,

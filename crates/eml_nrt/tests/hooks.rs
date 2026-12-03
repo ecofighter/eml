@@ -92,6 +92,9 @@ fn frame_of_a_run(seat: Seat) -> [u64; 3] {
             argv: argv.as_mut_ptr(),
             result_rc: false,
             root_result: None,
+            start: None,
+            resume: None,
+            job: None,
         };
         // SAFETY: `image`の表は空でこの呼び出しの間生きていて、代役のthunkは`argv`の3語だけを書く
         unsafe { run::<Fast>(&image, &entrances, &config, host, Options::default(), None) }
