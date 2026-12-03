@@ -907,7 +907,7 @@ pub enum Phase {
     Park,
 }
 
-/// workerごとのフックの値。runの外でも読めるように、自分の`Arc`に置く。読み手が届くのは、workerごとに2つのアトミックな
+/// workerごとのフックの値。runの外でも読めるように、自分の`Arc`に置く。読み手が届くのは、workerごとのアトミックな
 /// 値だけで、ヒープの語には届かない。スケジューラのどの判断もこれを読まない。
 pub struct Signs {
     signs: Box<[Sign]>,
@@ -916,6 +916,9 @@ pub struct Signs {
 struct Sign {
     current: AtomicU64,
     phase: AtomicU8,
+    /// スタックの`base`と`top`。`top`が0の間は測っていない。`top`はスレッドのスタックポインタなので0にならない。
+    base: AtomicUsize,
+    top: AtomicUsize,
 }
 
 impl Signs {
@@ -925,6 +928,8 @@ impl Signs {
                 .map(|_| Sign {
                     current: AtomicU64::new(NO_CELL),
                     phase: AtomicU8::new(Phase::Run as u8),
+                    base: AtomicUsize::new(0),
+                    top: AtomicUsize::new(0),
                 })
                 .collect(),
         }
@@ -946,6 +951,14 @@ impl Signs {
         }
     }
 
+    /// worker `k`のスタックの`(base, top)`。エンジンがまだ書いていなければ`None`である。
+    pub fn stack(&self, k: u32) -> Option<(usize, usize)> {
+        let sign = &self.signs[k as usize];
+        // `top`を`Acquire`で読むので、0でなければ、同じ書き手が先に書いた`base`も見える
+        let top = sign.top.load(Ordering::Acquire);
+        (top != 0).then(|| (sign.base.load(Ordering::Relaxed), top))
+    }
+
     pub(crate) fn set_current(&self, k: u32, current: u64) {
         self.signs[k as usize]
             .current
@@ -956,6 +969,12 @@ impl Signs {
         self.signs[k as usize]
             .phase
             .store(phase as u8, Ordering::Relaxed);
+    }
+
+    pub(crate) fn set_stack(&self, k: u32, base: usize, top: usize) {
+        let sign = &self.signs[k as usize];
+        sign.base.store(base, Ordering::Relaxed);
+        sign.top.store(top, Ordering::Release);
     }
 }
 

@@ -1,28 +1,32 @@
 //! 生成したコードが冷たい道で呼ぶサービス (docs/spec/native.mdの「安全点」、「巻き戻しの地点」、「externの失敗」)。
 #![allow(unsafe_code)]
 
-use eml_rt::{Ctx, Fault, Mode, Stop, Word};
+use eml_rt::{Ctx, Fault, Mode, Raised, Stop, Word};
 use eml_sched::error::RunFault;
+use eml_steps::limit::{self, Hit, Probe, Site};
 
 use crate::arch;
 use crate::enter::{Fatal, Raise};
 use crate::image::{
-    ACTION_CONTINUE, ENTRY_SITE, NO_EFFECT, PURITY_EFFECTFUL, PURITY_PURE, RAISE_IO, RAISE_PANIC,
+    ACTION_CONTINUE, ACTION_RAISE, ENTRY_SITE, NO_EFFECT, PURITY_EFFECTFUL, PURITY_PURE, RAISE_IO,
+    RAISE_PANIC,
 };
-use crate::worker::{self, At};
+use crate::limits::{self, DEPTH_MESSAGE, IO_RESOURCE_LIMIT, Limit};
+use crate::worker::{self, At, Worker};
 
 crate::entries! {
     pub(crate) const SERVICES;
 
     /// 入口の安全点の冷たい側。`function`は呼んだ関数のコードのアドレスで、`ep_helper`はその関数がEPの補助の関数か
-    /// どうかである。
+    /// どうかである。止める語を見てから、スタックポインタが`stack_limit`より下なら、上限の表で続けるか止めるか起こすかを
+    /// 決める (docs/spec/native.mdの「タスクの上限」)。
     ///
     /// # Safety
     /// `ctx.runtime()`は`worker::of`の前提を満たす`Worker`を指し、`ctx.jmp`は置いてある (`eml_enter`の中である)。
-    /// このworkerのスレッドから呼ぶ。`run`が`enter`で入ったコードは、どちらも満たす (docs/spec/native.md の
-    /// 「実行の始めと終わり」)。
+    /// このworkerのスレッドから呼ぶ。`ctx`は関数の入口の状態で、`heap_mut`の前提を守っている (`evv`は有効な
+    /// evidenceの一覧である)。置いた失敗はない。`run`が`enter`で入ったコードの関数の入口は、どれも満たす
+    /// (docs/spec/native.mdの「実行の始めと終わり」)。
     pub shim[Service] fn eml_nrt_safepoint(ctx, function: i64, ep_helper: i64) -> i64 {
-        let _ = ep_helper;
         let at = Some(At { function: function as usize, site: None });
         loop {
             match ctx.poll(0) {
@@ -42,11 +46,22 @@ crate::entries! {
                 }
             }
         }
-        if arch::stack_pointer() < ctx.stack_limit() {
-            // SAFETY: 上と同じ
-            return Err(unsafe { worker::record(ctx, RunFault::Stopped(Stop::DepthLimit), at) });
+        let sp = arch::stack_pointer();
+        if sp >= ctx.stack_limit() {
+            return Ok(ACTION_CONTINUE);
         }
-        Ok::<i64, Fatal>(ACTION_CONTINUE)
+        let hit = {
+            // SAFETY: 呼ぶ側の約束。どちらの借用もこのブロックで終わる
+            let (worker, ctx) = unsafe { worker::split(ctx) };
+            limit_hit(worker, ctx, sp, ep_helper != 0)
+        };
+        match hit {
+            Hit::Stay => Ok(ACTION_CONTINUE),
+            // SAFETY: 呼ぶ側の約束
+            Hit::Raise => unsafe { raise_limit(ctx, at) },
+            // SAFETY: 呼ぶ側の約束
+            Hit::Stop => Err(unsafe { depth_limit(ctx, at) }),
+        }
     }
 
     /// 置いた失敗を上げる。`function`は呼んだ関数のコードのアドレス、`site`はその関数の地点の添字か`ENTRY_SITE`で、
@@ -55,7 +70,9 @@ crate::entries! {
     /// なければ失敗をworkerの構造体に記録して、runを終える (docs/spec/native.mdの「externの失敗」)。
     ///
     /// # Safety
-    /// `eml_nrt_safepoint`と同じ。さらに、`out`は書ける4語を指す。中断も中断でないyieldも進んでいない。
+    /// `eml_nrt_safepoint`と同じだが、上げる失敗を置いてある。`ctx`は失敗した地点の状態で、`heap_mut`の前提を守って
+    /// いる (`evv`はその地点のevidenceの一覧である)。さらに、`out`は書ける4語を指す。中断も中断でないyieldも
+    /// 進んでいない。
     pub shim[Service] fn eml_nrt_failed(ctx, function: i64, site: i64, purity: i64, out: ptr) -> i64 {
         debug_assert!((PURITY_PURE..=PURITY_EFFECTFUL).contains(&purity), "a purity word is unknown");
         debug_assert!(
@@ -89,11 +106,18 @@ crate::entries! {
         };
         // `NO_EFFECT`は`u16`に収まらないので、ハンドラを探さない
         let found = match u16::try_from(effect) {
-            // SAFETY: `ctx`は生きている
+            // SAFETY: 呼ぶ側の約束。`ctx`は`heap_mut`の前提を守っている
             Ok(number) => unsafe { ctx.ev_find(number) }.map_err(|error| error.park(ctx))?,
             Err(_) => None,
         };
         let (Some(class), Some(ev)) = (class, found) else {
+            // 上限で起こした中断がここで捕まらずに終わるなら、類を項のものに戻してから止める。上限の安全点で
+            // handlerがないときと同じである (docs/spec/native.mdの「タスクの上限」)
+            {
+                // SAFETY: 上と同じ。この借用はこのブロックで終わる
+                let (worker, ctx) = unsafe { worker::split(ctx) };
+                limits::settled(worker, ctx);
+            }
             // SAFETY: 上と同じ
             return Err(unsafe { uncaught(ctx, fault, at) });
         };
@@ -125,13 +149,81 @@ crate::entries! {
     }
 
     /// 着地の印が中断の宛先のevidenceである地点の冷たい側。ヒープのダミーを返し、着地したフレームはそれを印を持つ
-    /// `apply`の結果に束縛する (docs/spec/native.mdの「巻き戻しの地点」)。
+    /// `apply`の結果に束縛する (docs/spec/native.mdの「巻き戻しの地点」)。上限で起こした中断なら、着地したので類を
+    /// `Task`に戻す (docs/spec/native.mdの「タスクの上限」)。
     ///
     /// # Safety
     /// `eml_nrt_safepoint`と同じ。
     pub shim[Service] fn eml_nrt_landed(ctx) -> obj {
+        // SAFETY: 呼ぶ側の約束。どちらの借用もこの関数の中で終わる
+        let (worker, ctx) = unsafe { worker::split(ctx) };
+        limits::settled(worker, ctx);
         Ok::<Word, Fatal>(ctx.heap().dummy())
     }
+}
+
+/// スタックポインタ`sp`が`stack_limit`より下の安全点で、上限の表を引く。`Raise`なら類を`Aborting`にしてから返す。
+/// 測っていないworkerは、どの類でも止まる (docs/spec/native.mdの「タスクの上限」)。
+fn limit_hit<M: Mode>(worker: &mut Worker<'_>, ctx: &mut Ctx<M>, sp: usize, defers: bool) -> Hit {
+    let Some(bounds) = worker.limits.bounds else {
+        return Hit::Stop;
+    };
+    let hit = limit::hit(Probe {
+        class: worker.limits.class,
+        yielding: ctx.yielding() != 0,
+        site: if defers { Site::Defers } else { Site::Entry },
+        beyond_grace: sp < bounds.hard,
+        over_real: sp < bounds.real,
+    });
+    if hit == Hit::Raise {
+        limits::set(worker, ctx, Limit::Aborting);
+    }
+    hit
+}
+
+/// 上限の失敗を起こす。`IO`のhandlerがあれば、種類`ResourceLimit`の失敗を置いて`ACTION_RAISE`を返す。置いた失敗は
+/// `eml_nrt_failed`が上げる。なければ類を`Task`に戻し、深さの上限の誤りで止める (docs/spec/native.mdの「タスクの上限」)。
+/// ヒープの誤りで戻る2つの道は、類を`Aborting`のままにする。その誤りは致命的で、workerはもう項を動かさないので、
+/// 類を読むものはない。
+///
+/// # Safety
+/// `eml_nrt_safepoint`と同じ。
+unsafe fn raise_limit<M: Mode>(ctx: &mut Ctx<M>, at: Option<At>) -> Result<i64, Fatal> {
+    // SAFETY: 呼ぶ側の約束。この借用はこの文で終わる
+    let io_effect = unsafe { worker::of(ctx) }.raise_effects().1;
+    // `NO_EFFECT`は`u16`に収まらないので、ハンドラを探さない
+    let found = match u16::try_from(io_effect) {
+        // SAFETY: 呼ぶ側の約束。`ctx`は関数の入口の状態で、`heap_mut`の前提を守っている
+        Ok(number) => unsafe { ctx.ev_find(number) }.map_err(|error| error.park(ctx))?,
+        Err(_) => None,
+    };
+    let Some(ev) = found else {
+        {
+            // SAFETY: 呼ぶ側の約束。どちらの借用もこのブロックで終わる
+            let (worker, ctx) = unsafe { worker::split(ctx) };
+            limits::set(worker, ctx, Limit::Task);
+        }
+        // SAFETY: 呼ぶ側の約束
+        return Err(unsafe { depth_limit(ctx, at) });
+    };
+    // 見つけたevidenceは、handlerがあることを知るためだけに使う。失敗を上げる`eml_nrt_failed`がもう1度探す
+    // SAFETY: `ev`は`ev_find`が`dup`したevidenceで、この関数がその参照を持つ
+    unsafe { ctx.heap_mut().decref(ev) }.map_err(|error| error.park(ctx))?;
+    let previous = ctx.set_fault(Fault::Raised(Box::new(Raised {
+        kind: IO_RESOURCE_LIMIT,
+        message: DEPTH_MESSAGE.into(),
+    })));
+    debug_assert!(previous.is_none(), "a fault was already parked");
+    Ok(ACTION_RAISE)
+}
+
+/// 関数の入口`at`での深さの上限の誤りを記録する。
+///
+/// # Safety
+/// `worker::record`と同じ。
+unsafe fn depth_limit<M: Mode>(ctx: &mut Ctx<M>, at: Option<At>) -> Fatal {
+    // SAFETY: 呼ぶ側の約束
+    unsafe { worker::record(ctx, RunFault::Stopped(Stop::DepthLimit), at) }
 }
 
 /// 失敗を捕まえうるハンドラの類。`Io`は`IOErrorKind`のタグを持つ。

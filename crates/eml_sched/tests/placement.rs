@@ -565,11 +565,12 @@ fn no_crossing_type_has_a_word_field() {
 #[test]
 fn the_hooks_decide_nothing() {
     let run = code_of(&new_files(), "run.rs");
-    for reader in ["fn current(", "fn phase("] {
+    for reader in ["fn current(", "fn phase(", "fn stack("] {
         assert_eq!(count(&run, reader, false), 1);
     }
     for source in sources("eml_sched") {
-        for read in [".current(", ".phase("] {
+        // `Workers::stack`も`.stack(`と書くので、スタックの値はフックの値の名前から読むものを数える
+        for read in [".current(", ".phase(", "signs.stack(", "signs().stack("] {
             assert_eq!(
                 count(&outside_tests(&source.code), read, false),
                 0,

@@ -10,6 +10,7 @@ use eml_sched::policy::Standard;
 
 use crate::enter::{FATAL_RECORDED, Fatal};
 use crate::image::{FnRow, Image, NO_FILE};
+use crate::limits::Limits;
 
 /// コードの中の場所が分からない誤りの、関数の名前。
 pub(crate) const NATIVE_CODE: &str = "<native code>";
@@ -62,6 +63,8 @@ pub struct Worker<'t> {
     pub(crate) root: Option<Word>,
     /// 動いている項の冷たい状態。`NativeExec::enter`が項を開くときに書く。
     pub(crate) cur: Current,
+    /// 今の上限の類とスタックの限度。類を変えるのは`limits::set`だけである。
+    pub(crate) limits: Limits,
     pub(crate) exit: Option<i64>,
     /// 置いたpanicのメッセージの語。`Some(w)`なら、`w`は生きている文字列で、workerの構造体がその参照を1つ持つ。
     /// 書くのは`park_panic`だけで、取り出した者がその参照を持つ。
@@ -119,6 +122,7 @@ impl<'t> Worker<'t> {
                 kind: Running::Root(Root::Main),
                 outcome: None,
             },
+            limits: Limits::new(None),
             exit: None,
             panic: None,
             error: None,
@@ -211,6 +215,22 @@ pub(crate) unsafe fn of<'a, M: Mode>(ctx: &'a mut Ctx<M>) -> &'a mut Worker<'a> 
     assert!(!worker.is_null(), "no native run holds this context");
     // SAFETY: 呼ぶ側の約束。この借用は`ctx`の借用と一緒に終わるので、2つが同時にあることはない
     unsafe { &mut *worker }
+}
+
+/// `ctx.runtime`の後ろのworkerと`ctx`の両方を貸す。上限の類を書くサービスは、workerの上限と`Ctx`の`stack_limit`を
+/// 一緒に書くのでこれを使う。
+///
+/// # Safety
+/// `of`と同じ。返した2つの借用は重ならない。`Worker`は`Ctx`を持たず、`Ctx`も`Worker`を持たないためである
+/// (docs/spec/native.mdの「`eml_enter`」)。返したworkerの借用が生きている間、呼ぶ側は`ctx`から`of`か`record`で
+/// 2つ目の借用を作らない。
+pub(crate) unsafe fn split<'a, M: Mode>(
+    ctx: &'a mut Ctx<M>,
+) -> (&'a mut Worker<'a>, &'a mut Ctx<M>) {
+    let worker = ctx.runtime().cast::<Worker<'a>>();
+    assert!(!worker.is_null(), "no native run holds this context");
+    // SAFETY: 呼ぶ側の約束。workerは`ctx`の外にある別の場所で、ほかに借りるものはない
+    (unsafe { &mut *worker }, ctx)
 }
 
 /// `at`での`fault`の誤りをworkerの構造体へ移し、駆動にそれを伝える符号を返す。誤りは`Err`が`shim`に届く前に移す。

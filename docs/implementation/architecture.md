@@ -46,7 +46,7 @@ eml/
     eml_cabi/           # C の関数を呼ぶコードのポインタ。eml_extern だけに依存する
     eml_clink/          # Cの関数をつなぐ (Craneliftの橋渡しの関数、Cの関数のシグネチャ`c_signature`、Cのライブラリと記号の解決)。workspaceのcrateではeml_cabi、eml_externだけに依存し、eml_native、eml_vm、eml_nrtには依存しない
     eml_native/         # ネイティブのコード生成器の土台。workspaceのcrateではeml_extern、eml_cabi、eml_clink、eml_lir、eml_nrt、eml_rtに依存し、eml_vmには依存しない
-    eml_nrt/            # ネイティブのコードが呼ぶエントリ、エントリのstub、実行の駆動。workspaceのcrateではeml_extern、eml_rows、eml_rt、eml_schedに依存し、Cranelift、eml_lir、eml_vm、eml_nativeには依存しない
+    eml_nrt/            # ネイティブのコードが呼ぶエントリ、エントリのstub、実行の駆動。workspaceのcrateではeml_extern、eml_rows、eml_rt、eml_sched、eml_stepsに依存し、Cranelift、eml_lir、eml_vm、eml_nativeには依存しない
     eml_rows/           # 組み込みの関数が実行時に何であるかを、VMとネイティブのコードのどちらにも与える層 (externの行の一覧と本体、組み込みが持つ値を作る関数、利用者のCの関数の呼び出しの部品、`Std.Tls`と`Std.Gui`の腕)。workspaceのcrateではeml_cabi、eml_extern、eml_rt、eml_schedだけに依存し、feature `tls`の下ではeml_tlsに、feature `gui`の下ではeml_guiにも依存する。Cranelift、eml_lir、eml_vm、eml_nrt、eml_nativeには依存しない
     eml_rt/             # VM とネイティブで共有するランタイムの核。vstd だけに依存し、Verus で検証する
     eml_io/             # I/Oのdriver (本物のdriverとテストのdriver。本物のdriverはOSを呼ばない核とOSごとのbackendからなり、ブロックする呼び出しの仕事はdriverの中の自前のプールで動き、スレッドは32本まで) と、`eml run`とREPLのHostを作る関数。workspaceのcrateではeml_rtだけに依存し、feature `tls`の下ではeml_tlsにも依存する
@@ -90,7 +90,7 @@ eml_tls          rustlsのクライアント接続を包むTLSの状態 (I/Oを�
 eml_gui          ネイティブのGUIのtoolkitの共通の層 (Widgets、EventLoop、Toolkit、EventQueue)、画面を開かないstubのbackend、feature nativeの下のAppKit (macOS)、Qt 6 (Linux)、WinUI 3 (Windows) のbackend。emlのどのcrateにも依存しない
 eml_clink        Cの関数をつなぐ。Craneliftの橋渡しの関数と、Cの関数のシグネチャ`c_signature`と、Cのライブラリと記号の解決 (Linker::linkがLinkedを作る)。eml_cabi、eml_externだけに依存し、eml_native、eml_vm、eml_nrtには依存しない
 eml_native       ネイティブのコード生成器の土台 (emlのコード、adapter、補助の関数、thunkのCraneliftのフラグを作る唯一の関数abi::isa、シグネチャ、thunk)。eml_extern、eml_cabi、eml_clink、eml_lir、eml_nrt、eml_rt (レイアウトの定数だけ) に依存し、eml_vmには依存しない
-eml_nrt          ネイティブのコードが呼ぶエントリ (記述子の表、plainとshimの包み、利用者のCの関数の呼び出しの補助)、エントリのstub (eml_enter、eml_fatal)、実行の駆動 (Image、workerの構造体、run、census)。eml_extern、eml_rows、eml_rt、eml_schedに依存し、Cranelift、eml_lir、eml_core_ir、eml_vm、eml_nativeには依存しない
+eml_nrt          ネイティブのコードが呼ぶエントリ (記述子の表、plainとshimの包み、利用者のCの関数の呼び出しの補助)、エントリのstub (eml_enter、eml_fatal)、実行の駆動 (Image、workerの構造体、run、census、上限の類)。eml_extern、eml_rows、eml_rt、eml_sched、eml_stepsに依存し、Cranelift、eml_lir、eml_core_ir、eml_vm、eml_nativeには依存しない
 eml_cabi         C の関数を呼ぶコードのポインタ (Bridge、Dtor、CCall、Linked)。eml_extern だけに依存する
 eml_steps        スケジューラの判断 (仕事の開いた一覧、ループの次の手順、空きの手順、判定、眠っているworkerの集合、上限の表) をVerusで証明した関数。vstdだけに依存する
 eml_rt           VM とネイティブで共有するランタイムの核 (語、物体、確保器、RC、検査モード、Ctx、extern)。vstd だけに依存する
@@ -480,16 +480,16 @@ HIR への変換では、名前解決に加えて、名前の重複と未定義�
 - `enter.rs`は、`Thunk`、`Fatal`、致命的な誤りの符号 (`FATAL_PANICKED`、`FATAL_FAULT`、`FATAL_RECORDED`)、`Raise`とその3つの実装、`eml_enter`が返した語を読む`Fatal::entered`、`detached`と、エントリ`eml_fatal`を持つ
 - `rows.rs`は、一覧`extern_rows!`の展開`entries`で、接頭辞`eml_x_`の行のエントリの表`ROWS`を作る。表は組`rows`の変種ごとのエントリと、手で書く`Exit`と`Panic`を持つ ([ネイティブの実行系](../spec/native.md)の「externの失敗」)
 - `services.rs`はサービス`eml_nrt_failed`、`eml_nrt_safepoint`、`eml_nrt_landed` (表`SERVICES`) を、`heap.rs`はヒープのエントリ (表`HEAP`) を、`effects.rs`はエフェクトの基本操作のエントリ`eml_rt_<Prim::name()>` (表`EFFECTS`) を、`closures.rs`はPAPの鎖を作るエントリ`eml_nrt_pap` (表`CLOSURES`) を、`c.rs`は利用者のCの関数の呼び出しの補助`eml_x_c_*` (表`C`) を持つ ([ネイティブの実行系](../spec/native.md)の「ヒープのエントリ」「エフェクト」「externの失敗」「安全点」「巻き戻しの地点」「関数の値」)
-- `image.rs`は`Image`とその行の型、`Entrances`と`Door`、`Options`、`Census`、行動の語を持つ。`mode.rs`は、runの終わりの検査と数えをモードごとに決めるtrait`Engine`を持ち、`Fast`と`Checked`を名指すただ1つのファイルである。`run.rs`は、実行の駆動`run`、workerのfactory`NativeWorkers`、終わったworkerが残す`Retired`、runの結果を決める`settle`と、スタックの形の4つの定数を持つ。`exec.rs`は、スケジューラのループが項を動かす`NativeExec` (`Exec`の実装) を持ち、`eml_enter`を呼ぶただ1つの所である ([ネイティブの実行系](../spec/native.md)の「`eml_enter`」)。`stack.rs`は、呼ぶスレッドのスタックの範囲を求める`caller`を持つ。`worker.rs`は、workerの構造体、runの間変わらない表`Tables`、`record`、`park_panic`を、`census.rs`はcensusを、`constants.rs`は読み込み時の値を凍結した塊に作る関数を持つ ([ネイティブの実行系](../spec/native.md)の「`Image`」「実行の始めと終わり」)
+- `image.rs`は`Image`とその行の型、`Entrances`と`Door`、`Options`、`Census`、行動の語を持つ。`mode.rs`は、runの終わりの検査と数えをモードごとに決めるtrait`Engine`を持ち、`Fast`と`Checked`を名指すただ1つのファイルである。`run.rs`は、実行の駆動`run`、workerのfactory`NativeWorkers`、終わったworkerが残す`Retired`、runの結果を決める`settle`と、スタックの形の4つの定数を持つ。`exec.rs`は、スケジューラのループが項を動かす`NativeExec` (`Exec`の実装) を持ち、`eml_enter`を呼ぶただ1つの所である ([ネイティブの実行系](../spec/native.md)の「`eml_enter`」)。`stack.rs`は、呼ぶスレッドのスタックの範囲を求める`caller`を持つ。`limits.rs`は、項の上限の類と、`stack_limit`のただ1つの書き手`set`を持ち、`unsafe`を持たない。そのテストは子のファイル`limits/tests.rs`にある ([ネイティブの実行系](../spec/native.md)の「タスクの上限」)。`worker.rs`は、workerの構造体、runの間変わらない表`Tables`、`record`、`park_panic`を、`census.rs`はcensusを、`constants.rs`は読み込み時の値を凍結した塊に作る関数を持つ ([ネイティブの実行系](../spec/native.md)の「`Image`」「実行の始めと終わり」)
 - `arch/`は、ISAとABIごとのstub (`eml_enter`、longjmpの側、`JmpBuf`、`SUPPORTED`) を持ち、`arch/mod.rs`が対象ごとに1つを選ぶ。`aarch64.rs`はWindowsでないaarch64のAAPCS64、`x86_64_sysv.rs`はWindowsでないx86_64のSysV、`x86_64_win64.rs`はWindowsのx86_64のWin64で、`unsupported.rs`はほかのすべての対象である。stubは`#[unsafe(naked)]`の関数と`naked_asm!`で書き、外のアセンブラもbuild scriptも使わない
 - thread-localは使わない。`Fast`と`Checked`を名指すのは`mode.rs`だけである
-- `eml_fatal`を呼ぶのは、`entries.rs`の`shim`の規則と`enter.rs`だけである。`stack_limit`を書くのは`run.rs`だけで、スレッドの始めに1回だけ書く。テストでないコードで`eml_enter`を呼ぶのは`exec.rs`の1か所だけで、`ctx.runtime`を置く所と下ろす所も`exec.rs`に1か所ずつであり、`exec.rs`はworkerの持ち主への参照を作らない。`eml_nrt`はテストのmoduleのほかでスレッドを始めず、`clear_end`を呼ばない。スレッドとENDは`eml_sched`のrunの手順のものである。`CTX_*`のずれは定めない。`crates/eml_native/tests/placement.rs`が、これらの規則を`eml_native`の規則と一緒に確かめる
+- `eml_fatal`を呼ぶのは、`entries.rs`の`shim`の規則と`enter.rs`だけである。`stack_limit`を書くのは`limits.rs`の`set`だけである。テストでないコードで`eml_enter`を呼ぶのは`exec.rs`の1か所だけで、`ctx.runtime`を置く所と下ろす所も`exec.rs`に1か所ずつであり、`exec.rs`はworkerの持ち主への参照を作らない。`eml_nrt`はテストのmoduleのほかでスレッドを始めず、`clear_end`を呼ばない。スレッドとENDは`eml_sched`のrunの手順のものである。`CTX_*`のずれは定めない。`crates/eml_native/tests/placement.rs`が、これらの規則を`eml_native`の規則と一緒に確かめる
 - `examples/nrt_bench.rs`は、stubの往復と2つのエントリの形の費用を測る ([計測の基準](benchmarks.md) の「命令の数の測り方」)
-- `unsafe`を書いてよいのは、`trust.rs`が挙げるファイル (`enter.rs`、`entries.rs`、`image.rs`、`worker.rs`、`run.rs`、`exec.rs`、`census.rs`、`constants.rs`、`services.rs`、`stack.rs`、`heap.rs`、`effects.rs`、`rows.rs`、`closures.rs`、`c.rs`、`arch/`のstubのファイル) だけである ([テスト戦略](testing.md)の「`eml_nrt`の検証」)
+- `unsafe`を書いてよいのは、`trust.rs`が挙げるファイル (`enter.rs`、`entries.rs`、`image.rs`、`worker.rs`、`run.rs`、`exec.rs`、`census.rs`、`constants.rs`、`services.rs`、`stack.rs`、`limits/tests.rs`、`heap.rs`、`effects.rs`、`rows.rs`、`closures.rs`、`c.rs`、`arch/`のstubのファイル) だけである ([テスト戦略](testing.md)の「`eml_nrt`の検証」)
 
 ## `eml_steps`の内部
 
-`eml_steps`は、スケジューラの判断をVerusで証明した関数として持つ。6つのファイルと1つの型からなる。仕事の開いた一覧 (`open.rs`)、ループの次の手順 (`plan.rs`)、出す側の`Probe`と起こしを含む空きの手順 (`idle.rs`)、worker 0の判定 (`verdict.rs`)、眠っているworkerの集合 (`sleepers.rs`)、上限の表 (`limit.rs`。[VM](../spec/vm.md)の「タスクの上限」の表)、そしてループ、空きの手順、判定の3つの字母の和である`Label` (`Label::ALL`) である。`eml_sched`がこれに依存する。
+`eml_steps`は、スケジューラの判断をVerusで証明した関数として持つ。6つのファイルと1つの型からなる。仕事の開いた一覧 (`open.rs`)、ループの次の手順 (`plan.rs`)、出す側の`Probe`と起こしを含む空きの手順 (`idle.rs`)、worker 0の判定 (`verdict.rs`)、眠っているworkerの集合 (`sleepers.rs`)、上限の表 (`limit.rs`。[VM](../spec/vm.md)の「タスクの上限」の表)、そしてループ、空きの手順、判定の3つの字母の和である`Label` (`Label::ALL`) である。`eml_sched`と`eml_nrt`がこれに依存する。
 
 - すべての項目は`verus!`の中にある。crateは`unsafe`も信頼の項目も持たず、`src/trust.rs`が両方を固定する
 - step関数の結果は、どの引数でもそのspecに等しい (`limit::hit`と`hit_spec`、`plan::next`と`next_spec`、`idle::step`と`verdict::step`とそれぞれの`step_spec`)。`Open`と`Sleepers`の各操作の`ensures`は、前と後の列 (`Open`では通し番号の数え手も) をすべて述べる。そのため、後でこれらの仕様の上で証明すれば、それはコードの証明になる

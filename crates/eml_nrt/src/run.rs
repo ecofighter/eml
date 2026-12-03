@@ -21,6 +21,7 @@ use crate::image::{
     Census, DATUM_BIG_INT, DATUM_EFFECT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT, DATUM_FN, DATUM_MASK,
     DATUM_SIG, DATUM_STRING, DatumRow, Entrances, Image, Options,
 };
+use crate::limits::{self, Bounds, Limit, Limits};
 use crate::mode::Engine;
 use crate::stack;
 use crate::worker::{NATIVE_CODE, Tables, Worker};
@@ -189,18 +190,19 @@ impl<M: Mode> NativeWorkers<'_, M> {
         }
     }
 
-    /// `place`のworkerのスタックの上限`real`。始めたスレッドは`top`から予約の大きさを引いて`base`とし、合わせた席の
-    /// 呼ぶスレッドは測った`base`を使う。始めたスレッドの`top`は、本当のスタックの上端よりこのフレームまでの分だけ低いことがある。
-    /// その差は余白に収まる (docs/spec/native.mdの「安全点」)。
-    fn limit(&self, place: Place) -> usize {
+    /// `place`のworkerのスタックの`base`と`top`と、`base`から`hard`までの余白。始めたスレッドは今のスタックポインタを
+    /// `top`とし、そこから予約の大きさを引いて`base`とする。合わせた席の呼ぶスレッドは測った組を使い、分かれた席の
+    /// 呼ぶスレッド (メインのworker) は測っていないので`None`である。始めたスレッドの`top`は、本当のスタックの上端より
+    /// このフレームまでの分だけ低いことがある。その差は余白に収まる (docs/spec/native.mdの「安全点」)。
+    fn stack_of(&self, place: Place) -> Option<((usize, usize), usize)> {
         if place == self.calling() {
-            // 分かれた席のメインのworkerは測っていない。この上限では、どの安全点も冷たいコードへ分岐して止まる
-            self.caller.map_or(usize::MAX, |(base, _)| {
-                base + CALLER_HARD_MARGIN + LIMIT_HEADROOM_BYTES
-            })
+            self.caller.map(|pair| (pair, CALLER_HARD_MARGIN))
         } else {
-            let base = arch::stack_pointer().saturating_sub(self.options.stack);
-            base + STACK_HARD_MARGIN + LIMIT_HEADROOM_BYTES
+            let top = arch::stack_pointer();
+            Some((
+                (top.saturating_sub(self.options.stack), top),
+                STACK_HARD_MARGIN,
+            ))
         }
     }
 }
@@ -231,8 +233,7 @@ impl<'r, M: Engine> Workers for NativeWorkers<'r, M> {
             env.host().clone(),
             self.index(place) as usize,
         ));
-        // 上限を置くのはここの1回だけである (docs/spec/native.mdの「安全点」)
-        ctx.set_stack_limit(self.limit(place));
+        let stack = self.stack_of(place);
         if let Some(region) = &self.region {
             // SAFETY: 塊を付けても、`Ctx`の持つ語は変わらない
             unsafe { ctx.heap_mut() }.attach(Arc::clone(region));
@@ -247,7 +248,14 @@ impl<'r, M: Engine> Workers for NativeWorkers<'r, M> {
             };
         };
         drop(env);
-        let worker = Worker::new(core, self.tables);
+        let mut worker = Worker::new(core, self.tables);
+        // 測ったworkerだけが、自分のスタックの組をフックの値に書く。分かれた席のメインのworkerは測っていないので書かず、
+        // その上限ではどのコードも止まる (docs/spec/native.mdの「タスクの上限」)
+        if let Some(((base, top), margin)) = stack {
+            worker.core.set_stack(base, top);
+            worker.limits = Limits::new(Some(Bounds::new(base, margin)));
+        }
+        limits::set(&mut worker, &mut *ctx, Limit::Stops);
         // worker 0のほかのヒープは、作ったときの仕事を数えない。VMがほかのworkerのヒープを数えるのと同じである
         // (docs/spec/native.mdの「実行の始めと終わり」)
         let base = match place {

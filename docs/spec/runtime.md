@@ -295,7 +295,7 @@ runは、どの道でも同じように終わる。成功、`exit`、どれか�
 
 `at`は、スケジューラが読むものを何も決めない。テストは、`at`の中でworkerを止めて、交互の順を強いる。方針の`pick`と`budget`は、次の項と項の予算を決める (「workerのループ」「操作の予算」)。`Sched::Normal`と`Sched::Sequential`はどちらも`InOrder`を選び、それは頭を選び、その予算は切れない。`Sched::Seeded(seed)`は`Seeded`を選ぶ。worker `k`の擬似乱数の列は`splitmix64(seed ^ k)`から始まるsplitmix64で、メインのworkerの`k`はNである。`Standard::of(sched, k)`は、`sched`がworker `k`のために選ぶ方針を作る。
 
-`Signs`は各workerのフックの値を自分の`Arc`に持つので、runの後もそれを持つ読み手が届くのは、workerごとに2つのアトミックな値だけで、ヒープの語には届かない。`WorkerCore::signs`がそれを返す。`current`は、エントリが動いているタスクのセルの番号の即値、仕事の項では`JOB_TAG`と仕事を取った一覧のworkerの番号の和、どちらでもなければ`NO_CELL`で、項を開くときと閉じるときに書く。phase (`Phase`) は、項を開いてから`Run`、workerが空きの手順を動かす間 (worker 0では判定も含む) は`Idle`、その後でまた`Run`である。workerが`wait_join`で待つ間、phaseは`Join`である。メインのworkerのphaseは、`Park`で待ち、`Pending::run`の中にいない間は`Park`である。`Phase::Io`は宣言してあり、このスケジューラは書かない。空きの手順の間にdriverの中で眠るworkerは、`Idle`を示す。スケジューラのどれも、どちらの値も読まない。
+`Signs`は各workerのフックの値を自分の`Arc`に持つので、runの後もそれを持つ読み手が届くのは、workerごとのアトミックな値だけで、ヒープの語には届かない。`WorkerCore::signs`がそれを返す。`current`は、エントリが動いているタスクのセルの番号の即値、仕事の項では`JOB_TAG`と仕事を取った一覧のworkerの番号の和、どちらでもなければ`NO_CELL`で、項を開くときと閉じるときに書く。phase (`Phase`) は、項を開いてから`Run`、workerが空きの手順を動かす間 (worker 0では判定も含む) は`Idle`、その後でまた`Run`である。workerが`wait_join`で待つ間、phaseは`Join`である。メインのworkerのphaseは、`Park`で待ち、`Pending::run`の中にいない間は`Park`である。`Phase::Io`は宣言してあり、このスケジューラは書かない。空きの手順の間にdriverの中で眠るworkerは、`Idle`を示す。スタックの範囲は、workerのスタックの組`(base, top)`である。エンジンはそのworkerのスレッドでスタックを測ったときに、`WorkerCore::set_stack`で1回だけ書く。それまで`Signs::stack(k)`は`None`を返し、エンジンが測らないworkerでは、runの間ずっと`None`である。書き手は`top`を最後に`Release`で書き、読み手は`top`を先に`Acquire`で読むので、`top`が見えれば一緒に書いた`base`も見える。スケジューラのどれも、これらの値を読まない。
 
 ## 信頼の一覧
 

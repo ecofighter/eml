@@ -102,6 +102,12 @@ impl<P: Policy> WorkerCore<P> {
         &self.signs
     }
 
+    /// このworkerのスタックの最も低いアドレス`base`と最も高いアドレス`top`を、フックの値に書く。エンジンは、測った
+    /// workerごとに1回だけ書く。スケジューラはこれを読まない (docs/spec/runtime.mdの「フック」)。
+    pub fn set_stack(&self, base: usize, top: usize) {
+        self.signs.set_stack(self.index, base, top);
+    }
+
     /// `cells`の関数に渡す、このworkerの`Here`。
     ///
     /// # Safety

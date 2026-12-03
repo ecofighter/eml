@@ -13,6 +13,7 @@ mod entries;
 mod exec;
 mod heap;
 pub mod image;
+mod limits;
 pub mod mode;
 mod rows;
 pub mod run;

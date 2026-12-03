@@ -18,6 +18,7 @@ use eml_sched::policy::Standard;
 use crate::arch::eml_enter;
 use crate::enter::{FATAL_FAULT, FATAL_PANICKED, FATAL_RECORDED, Fatal};
 use crate::image::{Door, Entrances};
+use crate::limits;
 use crate::mode::Engine;
 use crate::worker::{Current, NATIVE_CODE, Running, Worker};
 
@@ -244,6 +245,12 @@ unsafe fn opened<M: Engine>(
         kind,
         outcome: None,
     };
+    // 項の類は項の種類が決める。前の項が残した類はここで消える (docs/spec/native.mdの「タスクの上限」)
+    limits::set(
+        worker,
+        ctx,
+        limits::of_item(matches!(kind, Running::Task(_))),
+    );
     Ok(door)
 }
 
@@ -714,9 +721,21 @@ pub(crate) mod tasks {
     /// 代役の本体。項の`Ctx`、workerの構造体、`argv`を受け取る。
     pub(crate) type Body<'a> = dyn Fn(&mut Ctx<Checked>, &mut Worker<'_>, *mut Word) + Sync + 'a;
 
+    /// 生のポインタだけを受け取る代役の本体。項の`Ctx`と`argv`を受け取る。
+    pub(crate) type RawBody<'a> = dyn Fn(*mut Ctx<Checked>, *mut Word) + Sync + 'a;
+
+    /// 代役の本体の2つの形。
+    enum Shape<'a> {
+        /// `Ctx`とworkerの構造体を借りて受け取る。借用は本体の呼び出しの間ずっと生きているので、本体は
+        /// `ctx.runtime`からworkerを借りるサービスを呼ばない。
+        Lent(Box<Body<'a>>),
+        /// 生のポインタだけを受け取る。サービスを呼ぶ本体はこの形で書き、workerと`Ctx`はそのつど短く借りる。
+        Raw(Box<RawBody<'a>>),
+    }
+
     /// 代役1つと、それがpanicしたときのメッセージ。panicは`extern "C"`の境を越えないので、ここで捕まえて残す。
     pub(crate) struct Stand<'a> {
-        body: Box<Body<'a>>,
+        body: Shape<'a>,
         panicked: Mutex<Option<String>>,
     }
 
@@ -725,8 +744,30 @@ pub(crate) mod tasks {
             body: impl Fn(&mut Ctx<Checked>, &mut Worker<'_>, *mut Word) + Sync + 'a,
         ) -> Stand<'a> {
             Stand {
-                body: Box::new(body),
+                body: Shape::Lent(Box::new(body)),
                 panicked: Mutex::new(None),
+            }
+        }
+
+        /// 生のポインタだけを受け取る代役。本体が呼ぶ間、トランポリンはworkerの構造体への参照も`Ctx`への参照も
+        /// 持たないので、本体は`ctx.runtime`からworkerを借りるサービスを呼んでよい (docs/spec/native.mdの「`eml_enter`」)。
+        pub(crate) fn raw(body: impl Fn(*mut Ctx<Checked>, *mut Word) + Sync + 'a) -> Stand<'a> {
+            Stand {
+                body: Shape::Raw(Box::new(body)),
+                panicked: Mutex::new(None),
+            }
+        }
+
+        /// 借りた形の代役の本体を、ほかの代役の本体の中から呼ぶ。
+        pub(crate) fn call(
+            &self,
+            ctx: &mut Ctx<Checked>,
+            worker: &mut Worker<'_>,
+            argv: *mut Word,
+        ) {
+            match &self.body {
+                Shape::Lent(body) => body(ctx, worker, argv),
+                Shape::Raw(_) => panic!("a raw stand is called with borrows"),
             }
         }
 
@@ -735,7 +776,7 @@ pub(crate) mod tasks {
             Stand::new(|_, _, _| {})
         }
 
-        fn door(&self) -> Door {
+        pub(crate) fn door(&self) -> Door {
             Door {
                 thunk: trampoline,
                 code: (&raw const *self).cast(),
@@ -743,22 +784,24 @@ pub(crate) mod tasks {
         }
     }
 
-    /// `entry`の`Stand`を、runの`Ctx`とworkerの構造体で呼ぶ。
+    /// `entry`の`Stand`を、runの`Ctx`とworkerの構造体で呼ぶ。生のポインタの代役には、どちらも借りずにポインタを渡す。
     ///
     /// # Safety
     /// `eml_enter`が`Thunk`として呼ぶだけである (型の文書)。`ctx`はworkerの`Ctx`で、`argv`は項の語である。
     unsafe extern "C" fn trampoline(ctx: *mut std::ffi::c_void, entry: *const u8, argv: *mut u64) {
         let ctx = ctx.cast::<Ctx<Checked>>();
-        // SAFETY: `Stand::door`が`entry`に`Stand`を置き、runの間それは生きている。`ctx`はrunが`eml_enter`に渡した
-        // `Ctx`で、その`runtime`はこのworkerの構造体を指す。2つは重ならない (docs/spec/native.mdの「`eml_enter`」)
-        let (stand, ctx, worker) = unsafe {
-            (
-                &*entry.cast::<Stand<'_>>(),
-                &mut *ctx,
-                &mut *(*ctx).runtime().cast::<Worker<'_>>(),
-            )
-        };
-        let ran = catch_unwind(AssertUnwindSafe(|| (stand.body)(ctx, worker, argv.cast())));
+        // SAFETY: `Stand::door`が`entry`に`Stand`を置き、runの間それは生きている。サービスは`Stand`に触れない
+        let stand = unsafe { &*entry.cast::<Stand<'_>>() };
+        let ran = catch_unwind(AssertUnwindSafe(|| match &stand.body {
+            Shape::Lent(body) => {
+                // SAFETY: `ctx`はrunが`eml_enter`に渡した`Ctx`で、その`runtime`はこのworkerの構造体を指す。2つは
+                // 重ならない (docs/spec/native.mdの「`eml_enter`」)。この形の本体はworkerを借りるサービスを呼ばない
+                let (ctx, worker) =
+                    unsafe { (&mut *ctx, &mut *(*ctx).runtime().cast::<Worker<'_>>()) };
+                body(ctx, worker, argv.cast());
+            }
+            Shape::Raw(body) => body(ctx, argv.cast()),
+        }));
         if let Err(payload) = ran {
             let message = payload
                 .downcast_ref::<&str>()
@@ -925,8 +968,49 @@ pub(crate) mod tasks {
                 result,
                 workers,
                 sched,
+                Room::default(),
             )
         }
+    }
+
+    /// 代役のrunの、workerのスタックの大きさと、`IO`のエフェクトの番号。
+    #[derive(Clone, Copy)]
+    pub(crate) struct Room {
+        pub(crate) stack: usize,
+        pub(crate) io_effect: u32,
+    }
+
+    impl Default for Room {
+        fn default() -> Room {
+            Room {
+                stack: Options::default().stack,
+                io_effect: NO_EFFECT,
+            }
+        }
+    }
+
+    /// `run_stands`と同じだが、方針は`Sched::Sequential`で、スタックの大きさと`IO`の番号は`room`のものである。
+    ///
+    /// # Safety
+    /// `run_stands`と同じ。
+    pub(crate) unsafe fn run_stands_in(
+        stands: &Stands<'_>,
+        workers: usize,
+        room: Room,
+    ) -> Result<Finished, RuntimeError> {
+        let doors = [&stands.start, &stands.resume, &stands.job].map(|stand| Some(stand.door()));
+        // SAFETY: 呼ぶ側の約束。`trampoline`は代役を呼ぶだけである
+        unsafe {
+            run_entrances(
+                stands.main.door(),
+                doors,
+                unit_result(),
+                workers,
+                Sched::Sequential,
+                room,
+            )
+        }
+        .inspect(|_| assert_eq!(stands.panicked(), Vec::<String>::new()))
     }
 
     /// `run_doors`と同じだが、`start`、`resume`、`job`の`Door`は`doors`の順で、`None`のものはrunに渡さない。
@@ -939,6 +1023,7 @@ pub(crate) mod tasks {
         result: Door,
         workers: usize,
         sched: Sched,
+        room: Room,
     ) -> Result<Finished, RuntimeError> {
         let [start, resume, job] = doors;
         let image = Image {
@@ -948,7 +1033,7 @@ pub(crate) mod tasks {
             paps: Slice::new(&[]),
             entries: Slice::new(&[]),
             panic_effect: NO_EFFECT,
-            io_effect: NO_EFFECT,
+            io_effect: room.io_effect,
         };
         let mut argv = [0u64; 1];
         let entrances = Entrances {
@@ -968,7 +1053,7 @@ pub(crate) mod tasks {
         config.sched = sched;
         let options = Options {
             census: Census::Check,
-            ..Options::default()
+            stack: room.stack,
         };
         // SAFETY: `image`の表は空でこの呼び出しの間生きている。代役は呼ぶ側の約束により`run`の約束のK-1からK-4を守る。
         // `argv`は根の項の1語である
@@ -1052,7 +1137,9 @@ pub(crate) mod tasks {
     }
 
     /// `main`が根のスコープを開き、閉包`closure`のタスクを1つ置く代役。
-    fn one_task<'a>(closure: impl Fn(&mut Ctx<Checked>) -> Word + Sync + 'a) -> Stand<'a> {
+    pub(crate) fn one_task<'a>(
+        closure: impl Fn(&mut Ctx<Checked>) -> Word + Sync + 'a,
+    ) -> Stand<'a> {
         Stand::new(move |ctx, worker, argv| {
             // SAFETY: `main`の代役の中で、`argv`はrunのものである
             let scope = unsafe { open_root(worker, argv) };
@@ -1255,7 +1342,7 @@ pub(crate) mod tasks {
         let stands = Stands {
             main: Stand::new(|ctx, worker, argv| {
                 argvs.lock().unwrap().push(("main", argv as usize));
-                (task.body)(ctx, worker, argv);
+                task.call(ctx, worker, argv);
             }),
             start: Stand::new(|ctx, worker, _| {
                 let me = current(worker);
@@ -1554,6 +1641,7 @@ pub(crate) mod tasks {
                 unit_result(),
                 1,
                 Sched::Sequential,
+                Room::default(),
             )
         };
         assert_eq!(stands.panicked(), Vec::<String>::new());

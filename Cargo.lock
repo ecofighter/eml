@@ -705,6 +705,7 @@ dependencies = [
  "eml_rows",
  "eml_rt",
  "eml_sched",
+ "eml_steps",
  "libc",
  "windows-sys 0.61.2",
 ]

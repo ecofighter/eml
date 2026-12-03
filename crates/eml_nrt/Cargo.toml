@@ -15,6 +15,7 @@ eml_extern.workspace = true
 eml_rows.workspace = true
 eml_rt.workspace = true
 eml_sched.workspace = true
+eml_steps.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

@@ -659,8 +659,28 @@ fn the_stack_limit_is_set_once() {
             total(&sources, "set_stack_limit("),
             files_with(&sources, "set_stack_limit(", false)
         ),
-        (1, vec!["run.rs".to_string()]),
-        "set_stack_limit is called once, in run.rs ({NRT})"
+        (1, vec!["limits.rs".to_string()]),
+        "set_stack_limit is called once, in limits.rs ({NRT})"
+    );
+}
+
+/// 安全点が上限で起こす失敗の種類のタグは、VMが起こすタグ`eml_lir::IO_RESOURCE_LIMIT`と同じ値である。`eml_nrt`は
+/// `eml_lir`に依存しないので、`limits.rs`の定義の行をここで結ぶ。`limits::tests::stands::a_task_over_real_raises`は、
+/// 起こした失敗のタグが9であることを確かめる (docs/spec/native.mdの「タスクの上限」)。
+#[test]
+fn the_limit_raise_kind_is_the_vms() {
+    let text = std::fs::read_to_string(crate_dir("eml_nrt").join("src/limits.rs")).unwrap();
+    let line = format!(
+        "pub(crate) const IO_RESOURCE_LIMIT: i64 = {};",
+        eml_lir::IO_RESOURCE_LIMIT
+    );
+    assert_eq!(
+        (
+            text.matches(line.as_str()).count(),
+            eml_lir::IO_RESOURCE_LIMIT
+        ),
+        (1, 9),
+        "limits.rs defines {line}"
     );
 }
 
