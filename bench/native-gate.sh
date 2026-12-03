@@ -1,19 +1,42 @@
 #!/usr/bin/env bash
 # ネイティブのコードか実行の道を変えたコミットの門 (docs/implementation/benchmarks.mdの「ネイティブの数値」)。1つの作業ツリーで
 # BASEと今のHEADを交互にcheckoutしてbench/native.shを流し、行ごとにプロセス全体のネイティブの命令の数 (「native 命令」の列) の
-# 差 (%) の中央値を出す。どの行の中央値も+0.5%以下なら0で終わる。超えた行は15回の交互の組で測り直し、その中央値も
-# 超えたときだけ門を落とす。どちらかの側で`rejected`か`differs`の行と、片方の側の表にしかない行は、表に出して判定しない。
-# 両方の側の表にあって、`rejected`でも`differs`でもないのに数がない行は、測れなかった行なので門を落とす。
-# 使い方: bench/native-gate.sh BASE [組の数 (既定3)]
+# 差 (%) の中央値を出す。どの行の中央値も+0.5%以下なら0で終わる。組の数を渡さないと、まず各側を1回ずつ測り、超えた行を
+# 3組の交互の組で、その中央値も超えた行を15回の交互の組で測り直す。組の数を渡すと、その数の組で測り、超えた行を15回の
+# 交互の組で測り直す。15回の組の中央値も超えたときだけ門を落とす。どちらかの側で`rejected`か`differs`の行と、片方の側の表に
+# しかない行は、表に出して判定しない。両方の側の表にあって、`rejected`でも`differs`でもないのに数がない行は、測れなかった行
+# なので門を落とす。`--displaced '行=命令 行=命令…'`を付けると、挙げた行の差から配置の差 (命令の数) を引いてから判定する
+# (docs/implementation/benchmarks.mdの「命令の数の測り方」)。配置の差は行のBASEの命令の数の1.0%までしか認めない。
+# 使い方: bench/native-gate.sh [--displaced '行=命令 行=命令…'] BASE [組の数]
 set -euo pipefail
 
 usage() {
-  echo "使い方: bench/native-gate.sh BASE [組の数 (既定3)]。BASEはコミット、組の数は1以上の整数" >&2
+  echo "使い方: bench/native-gate.sh [--displaced '行=命令 行=命令…'] BASE [組の数]。BASEはコミット、組の数は1以上の整数、命令は0以上の整数" >&2
   exit 2
 }
 
 main() {
-  local root base pairs new back out i over status=0
+  local displaced="" item
+  while [[ "${1:-}" == --* ]]; do
+    case "$1" in
+      --displaced)
+        if (( $# < 2 )); then
+          usage
+        fi
+        displaced="$2"
+        ;;
+      *) usage ;;
+    esac
+    shift 2
+  done
+  # 書き方の誤りは測る前に断る。表にない行と上限を超えた配置の差は、表を読むcompareが断る
+  for item in $displaced; do
+    if [[ ! "$item" =~ ^[^=]+=[0-9]+$ ]]; then
+      usage
+    fi
+  done
+  local root base new back out over status stage
+  local -a rounds
   root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
   if (( $# < 1 || $# > 2 )); then
     usage
@@ -21,9 +44,13 @@ main() {
   if ! base="$(git -C "$root" rev-parse -q --verify "$1^{commit}")"; then
     usage
   fi
-  pairs="${2:-3}"
-  if [[ ! "$pairs" =~ ^[1-9][0-9]*$ ]]; then
-    usage
+  if (( $# == 2 )); then
+    if [[ ! "$2" =~ ^[1-9][0-9]*$ ]]; then
+      usage
+    fi
+    rounds=("$2" 15)
+  else
+    rounds=(1 3 15)
   fi
   if [[ -n "$(git -C "$root" status --porcelain)" ]]; then
     echo "bench/native-gate.sh: 作業ツリーに変更がある" >&2
@@ -41,40 +68,48 @@ main() {
     exit 1
   fi
   rm -rf '$out'" EXIT
-  mkdir "$out/pairs" "$out/rounds"
-  # 各側はcheckoutしたコミットのbench/native.shで測る
-  for i in $(seq "$pairs"); do
-    git -C "$root" checkout -q "$base"
-    "$root/bench/native.sh" >"$out/pairs/base.$i"
-    git -C "$root" checkout -q "$new"
-    "$root/bench/native.sh" >"$out/pairs/new.$i"
+  # 最初の段はすべての行を判定し、次の段からは前の段で超えた行だけを判定する
+  over=""
+  for stage in "${!rounds[@]}"; do
+    if (( stage > 0 )); then
+      echo
+      echo "+0.5%を超えた行を${rounds[stage]}回の交互の組で測り直す: $over"
+      echo
+    fi
+    mkdir "$out/$stage"
+    measure "$root" "$base" "$new" "$out/$stage" "${rounds[stage]}"
+    status=0
+    compare "$out/$stage" "${rounds[stage]}" "$over" "$displaced" || status=$?
+    case "$status" in
+      0) return 0 ;;
+      1) ;;
+      # 数のない行は測り直しても判定できないので、そこで門を落とす
+      2) exit 1 ;;
+      *) exit 2 ;;
+    esac
+    over="$(tr '\n' ' ' <"$out/$stage/over")"
   done
-  compare "$out/pairs" "$pairs" "" || status=$?
-  if (( status == 0 )); then
-    return 0
-  fi
-  # 数のない行は測り直しても判定できないので、そこで門を落とす
-  if (( status != 1 )); then
-    exit 1
-  fi
-  over="$(tr '\n' ' ' <"$out/pairs/over")"
-  echo
-  echo "+0.5%を超えた行を15回の交互の組で測り直す: $over"
-  echo
-  for i in $(seq 15); do
-    git -C "$root" checkout -q "$base"
-    "$root/bench/native.sh" >"$out/rounds/base.$i"
-    git -C "$root" checkout -q "$new"
-    "$root/bench/native.sh" >"$out/rounds/new.$i"
-  done
-  compare "$out/rounds" 15 "$over" || exit 1
+  exit 1
 }
 
-# compare <表を置いたディレクトリ> <組の数> <判定する行 (空ならすべて)>: 表を出し、+0.5%を超えた行の名前をディレクトリの
-# overに書く。数のない行があれば2を、なくて超えた行があれば1を返す
+# measure <リポジトリ> <BASE> <HEAD> <表を置くディレクトリ> <組の数>: 交互の組で両方の側を測る。各側はcheckoutした
+# コミットのbench/native.shで測る
+measure() {
+  local i
+  for i in $(seq "$5"); do
+    git -C "$1" checkout -q "$2"
+    "$1/bench/native.sh" >"$4/base.$i"
+    git -C "$1" checkout -q "$3"
+    "$1/bench/native.sh" >"$4/new.$i"
+  done
+}
+
+# compare <表を置いたディレクトリ> <組の数> <判定する行 (空ならすべて)> <配置の差 (行=命令の並び)>: 表を出し、+0.5%を
+# 超えた行の名前をディレクトリのoverに書く。表にない行か上限を超えた配置の差を渡されたら3を、数のない行があれば2を、
+# どちらもなくて超えた行があれば1を返す
 compare() {
   : >"$1/over"
-  awk -v pairs="$2" -v only="$3" -v overfile="$1/over" '
+  awk -v pairs="$2" -v only="$3" -v displaced="$4" -v overfile="$1/over" '
     function row(line,    f) {
       if (line !~ /^\| `/) return 0
       split(line, f, "|")
@@ -86,7 +121,11 @@ compare() {
       for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++) if (a[j] < a[i]) { t = a[i]; a[i] = a[j]; a[j] = t }
       return a[int((n + 1) / 2)]
     }
-    BEGIN { split(only, names, " "); for (k in names) wanted[names[k]] = 1 }
+    BEGIN {
+      split(only, names, " "); for (k in names) wanted[names[k]] = 1
+      nd = split(displaced, items, " ")
+      for (k = 1; k <= nd; k++) { eq = index(items[k], "="); dname[k] = substr(items[k], 1, eq - 1); shift[dname[k]] = substr(items[k], eq + 1) + 0 }
+    }
     FNR == 1 { split(FILENAME, parts, "/"); split(parts[length(parts)], tag, "."); side = tag[1]; pair = tag[2] }
     # 行の順はBASEの1組目の表の順で、HEADにだけある行はその後に続く
     row($0) {
@@ -95,17 +134,36 @@ compare() {
       if (!(name in seen)) { seen[name] = 1; order[++rows] = name }
     }
     END {
+      # 表にない行の名前は書き誤りなので、何も判定せずに断る
+      for (k = 1; k <= nd; k++)
+        if (!(dname[k] in seen)) { printf "bench/native-gate.sh: --displacedの行`%s`は表にない\n", dname[k] > "/dev/stderr"; exit 3 }
+      # 配置の差はBASEの1.0%までで、それを超える差は測ったまま仕事として読む
+      for (k = 1; k <= nd; k++)
+        for (p = 1; p <= pairs; p++) {
+          b = v["base", p, dname[k]]
+          if (b ~ /^[0-9]+$/ && 100 * shift[dname[k]] > b + 0) {
+            printf "bench/native-gate.sh: `%s`の配置の差%d命令はBASEの命令の数%dの1.0%%を超える\n", dname[k], shift[dname[k]], b > "/dev/stderr"
+            exit 3
+          }
+        }
       bad = 0
-      print "| 行 | 差の中央値 (%) | 差の中央値 (命令) | 門 |"
-      print "|---|---:|---:|---|"
+      if (nd > 0) {
+        print "| 行 | 差の中央値 (%) | 差の中央値 (命令) | 配置の差 (命令) | 判定した差の中央値 (%) | 判定した差の中央値 (命令) | 門 |"
+        print "|---|---:|---:|---:|---:|---:|---|"
+      } else {
+        print "| 行 | 差の中央値 (%) | 差の中央値 (命令) | 門 |"
+        print "|---|---:|---:|---|"
+      }
       for (r = 1; r <= rows; r++) {
         name = order[r]
         if (only != "" && !(name in wanted)) continue
+        blank = (nd > 0 ? " | | |" : "")
         # 片方の側にしかない行は、bench/*.emを足したか消したコミットの行で、比べる相手がない
         if (!(("base", name) in present) || !(("new", name) in present)) {
-          printf "| `%s` | | | 見ない (%sだけにある) |\n", name, (("base", name) in present ? "BASE" : "HEAD")
+          printf "| `%s` | |%s | 見ない (%sだけにある) |\n", name, blank, (("base", name) in present ? "BASE" : "HEAD")
           continue
         }
+        d = (name in shift) ? shift[name] : 0
         n = 0; verdict = ""
         for (p = 1; p <= pairs; p++) {
           b = v["base", p, name]; h = v["new", p, name]
@@ -115,16 +173,25 @@ compare() {
           n++
           abs[n] = h - b
           pct[n] = 100 * abs[n] / b
+          jabs[n] = abs[n] - d
+          jpct[n] = 100 * jabs[n] / b
         }
         if (verdict != "") {
           if (verdict == "数がない") bad = 2
-          printf "| `%s` | | | %s (BASE %s、HEAD %s) |\n", name, verdict, (b == "" ? "-" : b), (h == "" ? "-" : h)
+          printf "| `%s` | |%s | %s (BASE %s、HEAD %s) |\n", name, blank, verdict, (b == "" ? "-" : b), (h == "" ? "-" : h)
           continue
         }
-        m = median(pct, n); ma = median(abs, n)
-        if (m > 0.5) { if (bad == 0) bad = 1; print name > overfile }
-        printf "| `%s` | %+.3f | %+d | %s |\n", name, m, ma, (m > 0.5 ? "超えた" : "ok")
+        m = median(pct, n); ma = median(abs, n); jm = median(jpct, n); jma = median(jabs, n)
+        if (jm > 0.5) { if (bad == 0) bad = 1; print name > overfile }
+        if (nd == 0)
+          printf "| `%s` | %+.3f | %+d | %s |\n", name, m, ma, (jm > 0.5 ? "超えた" : "ok")
+        else if (name in shift)
+          printf "| `%s` | %+.3f | %+d | %d | %+.3f | %+d | %s |\n", name, m, ma, d, jm, jma, (jm > 0.5 ? "超えた" : "ok")
+        else
+          printf "| `%s` | %+.3f | %+d | | | | %s |\n", name, m, ma, (jm > 0.5 ? "超えた" : "ok")
+        if ((name in shift) && d > ma) late[++nl] = sprintf("`%s`の配置の差%d命令は測った差の中央値%+d命令より大きい", name, d, ma)
       }
+      for (k = 1; k <= nl; k++) { if (k == 1) print ""; print late[k] }
       exit bad
     }' "$1"/base.* "$1"/new.*
 }

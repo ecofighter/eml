@@ -957,8 +957,8 @@ cargo verus verify -p eml_steps                                                 
 verusfmt --verus-only --check $(git ls-files 'crates/eml_steps/src/*.rs')                      # eml_stepsのverus!の中の書式
 cargo nextest run -p eml_steps --release --run-ignored only -E 'test(/^explore::exhaustive_/)'   # eml_stepsの網羅のexplorer (CIが流す`#[ignore]`のテストの行)
 bench/rt.sh                                                                                 # eml_rtの速いモードの命令の数 (Linux、valgrind、release)
-bench/rt-gate.sh [--allow 'ROW ROW...' --allow-bound PCT] BASE [PAIRS]   # eml_rtの変更のゲート (1つのきれいな作業ツリーでBASEとHEADを交互に置いてbench/rt.shを流し、ゲートのどの行も差の中央値が+0.1%以下なら0で終わる。Linux。計測の基準の「命令の数の測り方」)
+bench/rt-gate.sh [--allow 'ROW ROW...' --allow-bound PCT] [--displaced 'ROW=N ...'] BASE [PAIRS]   # eml_rtの変更のゲート (1つのきれいな作業ツリーでBASEとHEADを交互に置いてbench/rt.shを既定で5組流し、ゲートのどの行も差の中央値が+0.1%以下なら0で終わる。--displacedは挙げた行の差から配置の差を引いて判定する。Linux。計測の基準の「命令の数の測り方」)
 bench/native.sh                                                             # bench/のどのプログラムもVMと--nativeで流した命令の数と実時間、各エンジンのロード、実行の分のnative / VMの比。--nativeが断る行はrejected、標準出力が違う行はdiffers (Linux、valgrind、release。計測の基準の「ネイティブの数値」)
-bench/native-gate.sh BASE [PAIRS]                                           # ネイティブのコードの変更のゲート (1つのきれいな作業ツリーでBASEとHEADを交互に置いてbench/native.shを流し、どの行もプロセス全体のnativeの命令の数の差の中央値が+0.5%以下なら0で終わる。超えた行は15回の組で測り直す。rejectedかdiffersの行と片方の側にしかない行は表に出して判定せず、数のない行はゲートを落とす。Linux。計測の基準の「ネイティブの数値」)
+bench/native-gate.sh [--displaced 'ROW=N ...'] BASE [PAIRS]              # ネイティブのコードの変更のゲート (1つのきれいな作業ツリーでBASEとHEADを交互に置いてbench/native.shを流し、どの行もプロセス全体のnativeの命令の数の差の中央値が+0.5%以下なら0で終わる。PAIRSを省くと各側を1回ずつ測り、超えた行を3組で、なお超えた行を15回の組で測り直す。PAIRSを渡すとその数の組で測り、超えた行を15回の組で測り直す。--displacedは挙げた行の差から配置の差 (BASEの1.0%まで) を引いて判定する。rejectedかdiffersの行と片方の側にしかない行は表に出して判定せず、数のない行はゲートを落とす。Linux。計測の基準の「ネイティブの数値」)
 cargo clippy -p eml_cli --no-default-features --features types -- -D warnings    # 既定でないfeatureの組み合わせ (「feature の組み合わせの確認」の14個)
 ```
