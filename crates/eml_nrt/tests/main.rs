@@ -10,3 +10,5 @@ mod run;
 mod services;
 #[cfg(not(miri))]
 mod stub;
+#[cfg(not(miri))]
+mod tasks;

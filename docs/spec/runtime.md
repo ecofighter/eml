@@ -198,6 +198,8 @@ runの終わりに、どのworkerもrunの仕事の予算で自分のdriverを�
 
 `Counter`を作る関数は2つだけである。`counters::new(n)`は新しい欄に`n`を置く。表が満ちていれば内部の誤り`the counter table is full`である。`counters::find(word)`は、`new`が渡した語の`Counter`を返す。0、欄の頭を指さない塊の中の番地、どの`new`もまだ添字を取っていない欄の番地、どの塊にもない番地には`None`を返す。`new`がまだ終わっていない欄は見つかることがあるが、それはメモリの上で安全である。`add_and_load`、`load`、`store`は`SeqCst`のアトミックな操作である。`add_and_load`は64ビットで巻き戻り、足した後の値を返す。moduleは`unsafe`を持たない。
 
+ネイティブの速いコードは、`find`を通らずに語を欄の番地として読み書きする。命令はCraneliftのアトミックな命令で、逐次一貫なので、表の`SeqCst`の操作と同じ順序に並ぶ。語が`new`の返したものであることは、LIRの前提である ([LIR](lir.md)の「実行の前提」)。エントリは、どちらのモードでも`find`で語を探し、見つからなければ内部の誤りにする ([ネイティブの実行系](native.md)の「行の下ろし方」)。
+
 ## メインのworker
 
 分かれた席のrun (`Seat::Separate`) は、その`Control`のNより1つ多いworker、メインのworkerを持つ。メインのworkerは呼ぶスレッドで動き、その欄と止める語は、worker 0..N-1の後のN番目である (`Place::Main`)。worker 0はrunが始めるスレッドで動き、合わせた席と同じく`main`、根、判定、ENDを持つ。メインのworkerは固定したタスクだけを動かす。`WorkerCore::next_owner(true)`はメインのworkerを名指し、それは合わせた席のrunではworker 0である。`WorkerCore::next_owner(false)`はworker 1..N-1の次のものを順に名指し、runにほかのworkerがなければworker 0を名指す。呼ぶたびに順番が進むので、タスクを始めるときに1回だけ呼ぶ。メインのworkerを名指すことはない。メインのworkerは一覧から仕事を取らず、mailはそれに中継するシグナルを渡さない。

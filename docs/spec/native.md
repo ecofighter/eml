@@ -315,7 +315,7 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
 
 ## 行の下ろし方
 
-`eml_rows::rows`の一覧`extern_rows!`の組`rows`の変種は、どれもエントリ`eml_x_<Variant>`を持つ (「externの失敗」)。手で書く`eml_x_Exit`と`eml_x_Panic`と合わせて、エントリは234あり、タスクの行でも`Par`でもない行ごとに1つである。`Par`とタスクの行はエントリを持たず、行のエントリと、利用者のCの関数の呼び出しの補助`eml_x_c_narrow`、`eml_x_c_handle_ptr`、`eml_x_c_handle_new` (「externの失敗」) のほかに`eml_x_`で始まる記号はない。一覧は、ネイティブのコードが行をどう下ろすかの印を持たない。eml_nativeの`rows::lowering(ext)`が規則で決める。`rows::INLINE` (「断る形」) の45の行は`Inline`、タスクの行でも`Par`でもないほかの189の行は`Called`、タスクの行と`Par`は`None`である。`Inline`の行もエントリを持つが、生成したコードはそれを呼ばない。どのエントリも、記述子の種類は行の種類と等しい (`float`は`F64`、ほかは`I64`、`never`は結果なし)。`eml_nrt`は、行の関数も一覧も再エクスポートしない。eml_nativeのテストは、dev-dependencyの`eml_rows`からこれらを読む。
+`eml_rows::rows`の一覧`extern_rows!`の組`rows`の変種は、どれもエントリ`eml_x_<Variant>`を持つ (「externの失敗」)。手で書く`eml_x_Exit`と`eml_x_Panic`と、`eml_nrt`の`rows::task::atomic`が書く`Std.Atomic`の4つの行のエントリを合わせて、エントリは238ある。タスクの行でも`Par`でもない行ごとに1つと、`Std.Atomic`の行ごとに1つである。`Par`とほかのタスクの行はエントリを持たず、行のエントリと、利用者のCの関数の呼び出しの補助`eml_x_c_narrow`、`eml_x_c_handle_ptr`、`eml_x_c_handle_new` (「externの失敗」) のほかに`eml_x_`で始まる記号はない。一覧は、ネイティブのコードが行をどう下ろすかの印を持たない。eml_nativeの`rows::lowering(ext)`が規則で決める。`rows::INLINE` (「断る形」) の45の行は`Inline`、`rows::ATOMIC`の3つの行 (`Std.Atomic`の`add`、`load`、`store`) は`Atomic`、タスクの行でも`Par`でもないほかの189の行は`Called`、ほかのタスクの行と`Par`は`None`である。`ATOMIC`の行はタスクの行でもあるので、`lowering`は`ATOMIC`をタスクの行の判定より先に引く。`Inline`の行もエントリを持つが、生成したコードはそれを呼ばない。どのエントリも、記述子の種類は行の種類と等しい (`float`は`F64`、ほかは`I64`、`never`は結果なし)。`eml_nrt`は、行の関数も一覧も再エクスポートしない。eml_nativeのテストは、dev-dependencyの`eml_rows`からこれらを読む。
 
 生成したコードは、`rows::INLINE`の行を、その文の位置でCLIFの命令に展開する。結果は、行の共有の関数 (`eml_rows::rows`の関数) の結果とビット単位で等しい。
 
@@ -328,6 +328,16 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
 - `Float`の比較は`fcmp`で、結果を0か1に広げる。`!=`は`NotEqual`で順序のないときも真であり、ほかの比較はNaNが絡むと偽である
 - 失敗の分岐の先は冷たいコードで、`eml$raise`の呼び出し1つである。`at`は地点と原因`CAUSE_ZERO`か`CAUSE_OVERFLOW`を詰めた語で、サービスが`Fault::Arith`を置き、純粋さ`Panics`で上げる (「巻き戻しの地点」の`Arith`、「externの失敗」)。誤りは文の位置を持ち、文が位置を持たなければ関数を名指す
 - 失敗しない行は巻き戻しの地点を持たず、熱いコードに分岐を足さない
+
+`Std.Atomic.Counter`の語は、ネイティブでは`eml_sched::counters`の表の欄の番地である ([スケジューラ](runtime.md)の「`Std.Atomic`の数の表」)。`new`のエントリは表に欄を作ってその番地を返し、表が満ちていれば内部の誤りである。ただし`new`の行はほかのタスクの行と同じく`rows::lowering`が`None`で、ネイティブのコードはそれを使うプログラムを断る (「断る形」)。そのため、生成したコードはまだこのエントリを呼ばない。速いコードは`rows::ATOMIC`の行を、呼び出しも巻き戻しの地点も地点の語も持たないアトミックな命令1つに下ろす。
+
+- `add n c`は`atomic_rmw add`で欄の前の値を得て、それに`n`を`iadd`で足す。64ビットで巻き戻る
+- `load c`は`atomic_load`である
+- `store n c`は`atomic_store`で、結果は`()`である
+- メモリの印は`trusted`である。Craneliftのアトミックな命令は順序の引数を持たず、逐次一貫である。表の`SeqCst`の操作と同じ順序になる
+- 命令を出すのは`eml_native`の`mem::counter_add`、`mem::counter_load`、`mem::counter_store`だけである
+
+速いコードは語を確かめない。語が`new`の返したものであることは、LIRの前提である ([LIR](lir.md)の「実行の前提」)。検査モードのコードは、3つの行もほかの呼ぶ行と同じくエントリ`eml_x_<Variant>`の呼び出しに下ろす。エントリはどちらのモードでも語を表で探す。語が0なら`a counter word is 0`、表になければ`a counter is not in the table`の内部の誤りを記録し、`eml_fatal`でrunを止める。
 
 ## エフェクト
 
@@ -473,12 +483,12 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
 | `Form` | 名前 (`Form::label`) | LIRの形 |
 |---|---|---|
 | `Par` | `par` | `Call::Par` |
-| `AsyncRow` | `async row` | `Extern::is_async`が真であるstdの行 (タスクの行) |
+| `AsyncRow` | `async row` | `rows::lowering`が`None`を返すstdの行 (`rows::ATOMIC`の行のほかのタスクの行) |
 | `BlockingC` | `blocking c` | `ExternRef::CSubmit`と`ExternRef::CTake` |
 
 - 形は、何度現れても1度だけ報告する
 - `rows::INLINE`は、CLIFの演算としてインラインに下ろす45の行である。VMの算術と比較の専用の命令 ([VM](vm.md)の「基本操作と extern」) の行から`FloatMod`を除いたものである。Craneliftの`LibCall`には`fmod`がないので、`FloatMod`は呼ぶ行にする
-- タスクの行でも`Par`でもなく、`rows::INLINE`にない行は、エントリ`eml_x_<Variant>`の呼び出しとして下ろす。`rows::lowering(ext)`は、行がこの2つのどちらであるかを返し、タスクの行と`Par`には`None`を返す (「行の下ろし方」)
+- `rows::ATOMIC`の行は、速いコードではアトミックな命令に、検査モードのコードではエントリの呼び出しに下ろす。タスクの行でも`Par`でもなく、`rows::INLINE`にない行は、エントリ`eml_x_<Variant>`の呼び出しとして下ろす。`rows::lowering(ext)`は、行がこの3つのどれであるかを返し、ほかのタスクの行と`Par`には`None`を返す (「行の下ろし方」)。`unsupported`は、行を断るかを`lowering`だけで決める。`Par`の行はexternの文にならず`Call::Par`になるので、`AsyncRow`としては報告されない
 - 預かる引数を持つ行はどれもタスクの行なので、ネイティブのコードは預かる引数を扱わない。テストがこれを`Extern::ALL`の全体で確かめる
 - ネイティブのコードには、Rustからemlの閉包を呼ぶ行もない。関数を引数に取るstdのexternは、タスクの行と`Std.Par.fork_join`だけで、どれも断るからである
 - `prim empty_mut_array`は、読み込み時の値`a:mut`を読むので断らない (「値と定数」)

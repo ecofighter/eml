@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use eml_extern::ExternRef;
 use eml_lir::{Call, LirFn, Program, Rhs, Stmt, Term};
 
+use crate::rows;
+
 /// 宣言の順が、報告の順とヒストグラムの鍵の順である。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Form {
@@ -88,7 +90,10 @@ fn call_form(call: &Call, note: &mut impl FnMut(Form, Option<&'static str>)) {
 
 fn extern_form(ext: ExternRef, note: &mut impl FnMut(Form, Option<&'static str>)) {
     match ext {
-        ExternRef::Std(row) if row.is_async() => note(Form::AsyncRow, Some(row.row().name)),
+        // 行を断るかは`rows::lowering`だけが決める (docs/spec/native.mdの「断る形」)
+        ExternRef::Std(row) if rows::lowering(row).is_none() => {
+            note(Form::AsyncRow, Some(row.row().name))
+        }
         ExternRef::Std(_) | ExternRef::C(_) => {}
         ExternRef::CSubmit(_) | ExternRef::CTake(_) => note(Form::BlockingC, None),
     }

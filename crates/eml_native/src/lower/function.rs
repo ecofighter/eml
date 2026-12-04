@@ -271,6 +271,17 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
                 var,
                 rhs:
                     Rhs::Extern {
+                        ext: ExternRef::Std(ext),
+                        args,
+                        at,
+                    },
+            } if let Some(Lowering::Atomic(atomic)) = rows::lowering(*ext) => {
+                self.atomic_row(block, position, *var, *ext, atomic, args, *at);
+            }
+            Stmt::Let {
+                var,
+                rhs:
+                    Rhs::Extern {
                         ext: ExternRef::C(id),
                         args,
                         at,

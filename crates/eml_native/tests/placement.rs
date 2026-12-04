@@ -499,8 +499,8 @@ fn heap_stores_have_three_sites() {
             .unwrap_or_else(|| panic!("no {path}"))
             .code
     };
-    // `spill`の`stack_store`はスタックの枠に書くので、ここでは数えない。アトミックは`mem.rs`の中でもヒープに書けるので数える
-    let stores = ["ins().store(", "ins().istore", "ins().atomic_"];
+    // `spill`の`stack_store`はスタックの枠に書くので、ここでは数えない。アトミックな命令は下で別に数える
+    let stores = ["ins().store(", "ins().istore"];
     let found: Vec<(&str, usize)> = sources
         .iter()
         .map(|source| {
@@ -517,6 +517,43 @@ fn heap_stores_have_three_sites() {
         [("mem.rs", 2), ("thunk.rs", 1)],
         "store instructions are emitted in {found:?} ({NATIVE})"
     );
+    // アトミックな命令が書くのは`Std.Atomic`の数の表の欄で、ヒープの物体ではない。出すのは`mem.rs`の3つの補助だけで、
+    // どれも`lower/rows.rs`の1か所から呼ぶ (docs/spec/native.mdの「行の下ろし方」)
+    let atomics: Vec<(&str, usize)> = sources
+        .iter()
+        .map(|source| {
+            (
+                source.path.as_str(),
+                count(&source.code, "ins().atomic_", false),
+            )
+        })
+        .filter(|&(_, n)| n > 0)
+        .collect();
+    assert_eq!(
+        atomics,
+        [("mem.rs", 3)],
+        "atomic instructions are emitted in {atomics:?} ({NATIVE})"
+    );
+    for (helper, instruction) in [
+        ("counter_add", "ins().atomic_rmw("),
+        ("counter_load", "ins().atomic_load("),
+        ("counter_store", "ins().atomic_store("),
+    ] {
+        assert_eq!(
+            count(fn_body(code("mem.rs"), helper), instruction, false),
+            1,
+            "mem::{helper} emits {instruction} ({NATIVE})"
+        );
+        let n: usize = sources
+            .iter()
+            .map(|source| count(&source.code, helper, true))
+            .sum();
+        assert_eq!(
+            (n, files_with(&sources, helper, true)),
+            (2, vec!["lower/rows.rs".to_string(), "mem.rs".to_string()]),
+            "{helper} is named only by its definition and its one call ({NATIVE})"
+        );
+    }
     for helper in ["store_field", "store_rc"] {
         assert_eq!(
             count(fn_body(code("mem.rs"), helper), "ins().store(", false),
@@ -591,6 +628,30 @@ fn heap_stores_have_three_sites() {
         1,
         "one of the two field store sites is alloc_con ({NATIVE})"
     );
+}
+
+/// ネイティブのコードが何を断るかは、行については`rows::lowering(row).is_none()`だけで決める。`unsupported`が行の
+/// 性質を別に読むと、下ろす行を断るか、下ろさない行を受け入れる (docs/spec/native.mdの「断る形」)。
+#[test]
+fn unsupported_reads_lowering() {
+    let sources = native();
+    let unsupported = sources
+        .iter()
+        .find(|source| source.path == "unsupported.rs")
+        .expect("unsupported.rs exists");
+    let code = outside_tests(unsupported);
+    assert_eq!(
+        count(&code, "rows::lowering(", false),
+        1,
+        "unsupported reads rows::lowering once ({NATIVE})"
+    );
+    for name in ["is_async", "INLINE", "ATOMIC"] {
+        assert_eq!(
+            count(&code, name, true),
+            0,
+            "unsupported names {name} ({NATIVE})"
+        );
+    }
 }
 
 #[test]

@@ -1,6 +1,7 @@
 mod abi;
 mod abort;
 mod apply;
+mod atomic;
 mod c;
 mod calls;
 mod checked;

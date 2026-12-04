@@ -1435,6 +1435,7 @@ body () =
 
 - `Counter` は、run をまたいで `Machine` が持つ表の添字を持つ `Unr` の即値である。表の項は `SeqCst` の atomic で、どの worker のタスクも lock を取らずに `add`、`load`、`store` を行う。`add n c` は `fetch_add` で足して、足した後の値を返し、64 ビットで巻き戻る。`Counter` は放さない。数の少ない共有の状態のためのものである
 - 行は `Async` の命令で動くので、`Std.Atomic` は `Std.Async` を読み込む。row は `IO` だけで、タスクの外でも、REPL の入力をまたいでも使え、実行時エラーで捨てた run の `add` も残る
+- ネイティブのコードでは、`Counter`の語はプロセスに1つの表の欄の番地である ([スケジューラ](runtime.md)の「`Std.Atomic`の数の表」)。速いコードは`add`、`load`、`store`をインラインのアトミックな命令1つにし、検査モードのコードは語を表で確かめるエントリを呼ぶ ([ネイティブの実行系](native.md)の「行の下ろし方」)。`new`の行と`Std.Async`の行はまだ下ろさないので、ネイティブのコードは`Std.Atomic`を使うプログラムを断る ([ネイティブの実行系](native.md)の「断る形」)
 
 ## `Std.Net`
 

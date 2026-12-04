@@ -3460,7 +3460,7 @@ fn yield_point_followed_by_a_faulting_row_is_refused() {
     let before = "  let z.2: int = extern \"Prelude.Num Int.+\"(n.1, 1)\n";
     assert_eq!(
         check(&yield_point(&tested(before, "  return n.1\n"))),
-        Err("`g` may yield, but an unwind point or `prim yield_to` follows it before `prim yielding()` in `f`".to_string())
+        Err("`g` may yield, but an unwind point or `prim yield_to`, or a row that reads an address follows it before `prim yielding()` in `f`".to_string())
     );
 }
 
@@ -3469,7 +3469,7 @@ fn yield_point_followed_by_a_call_is_refused() {
     let before = "  let z.2: int = call g()\n";
     assert_eq!(
         check(&yield_point(&tested(before, "  return n.1\n"))),
-        Err("`g` may yield, but an unwind point or `prim yield_to` follows it before `prim yielding()` in `f`".to_string())
+        Err("`g` may yield, but an unwind point or `prim yield_to`, or a row that reads an address follows it before `prim yielding()` in `f`".to_string())
     );
 }
 
@@ -3478,7 +3478,7 @@ fn yield_point_followed_by_yield_to_is_refused() {
     let before = "  let u.2: unit = prim yield_to(e.8, c.9, s.10)\n";
     assert_eq!(
         check(&yield_point(&tested(before, "  return n.1\n"))),
-        Err("`g` may yield, but an unwind point or `prim yield_to` follows it before `prim yielding()` in `f`".to_string())
+        Err("`g` may yield, but an unwind point or `prim yield_to`, or a row that reads an address follows it before `prim yielding()` in `f`".to_string())
     );
 }
 
@@ -3507,7 +3507,7 @@ fn yield_point_whose_test_is_not_switched_on_is_refused() {
 
 #[test]
 fn yield_point_whose_slow_path_runs_a_row_is_refused() {
-    let refused = "the slow path after `g` runs an unwind point or `prim yield_to`, or does not return in `f`";
+    let refused = "the slow path after `g` runs an unwind point or `prim yield_to`, or a row that reads an address, or does not return in `f`";
     let row = "  let z.2: int = extern \"Prelude.Num Int.+\"(n.1, 1)\n  return z.2\n";
     assert_eq!(
         check(&yield_point(&tested("", row))),
@@ -3520,12 +3520,44 @@ fn yield_point_whose_slow_path_runs_a_row_is_refused() {
     );
 }
 
+/// 番地を読む行 (`Std.Atomic`の`add`、`load`、`store`) は、巻き戻しの地点と同じく窓の3つの位置に置けない。窓の中では
+/// `Counter`の語がダミーの`0`でありうるので、速いコードがそれを番地として読むことになるためである
+/// (docs/spec/lir.mdの「yieldの確認までの間」)。今のその行は失敗しうる行でもあるので、両方の腕が断る。確認の後の
+/// 速い経路では受け入れる。
+#[test]
+fn a_row_that_reads_an_address_is_refused_in_the_window() {
+    let load = "  let a.2: int = extern Std.Atomic.load(n.1)\n";
+    // 呼び出しと確認の間
+    assert_eq!(
+        check(&yield_point(&tested(load, "  return n.1\n"))),
+        Err("`g` may yield, but an unwind point or `prim yield_to`, or a row that reads an address follows it before `prim yielding()` in `f`".to_string())
+    );
+    // 確認のない呼び出しの後
+    let without_test = "yields fn h() -> int {\n  let n.0: int = call g()\n  let a.1: int = extern Std.Atomic.add(1, n.0)\n  return a.1\n}\n";
+    assert_eq!(
+        check(&format!("yields fn g() -> int {{\n  return 1\n}}\n{without_test}")),
+        Err("`g` may yield, but an unwind point or `prim yield_to`, or a row that reads an address follows it before `prim yielding()` in `h`".to_string())
+    );
+    // 遅い経路
+    let store = "  let u.2: unit = extern Std.Atomic.store(5, n.1)\n  return n.1\n";
+    assert_eq!(
+        check(&yield_point(&tested("", store))),
+        Err("the slow path after `g` runs an unwind point or `prim yield_to`, or a row that reads an address, or does not return in `f`".to_string())
+    );
+    // 確認の後の速い経路
+    let before = "  decref e.8\n  let u.6: unit = drop c.9\n  let u.7: unit = drop s.10\n";
+    let fast = format!(
+        "{before}  let y.3: int = prim yielding()\n  switch y.3 {{ 0 -> b1, _ -> b2 }}\nb1:\n  let a.4: int = extern Std.Atomic.load(n.1)\n  return a.4\nb2:\n  return n.1\n"
+    );
+    assert_eq!(check(&yield_point(&fast)), Ok(()));
+}
+
 #[test]
 fn yield_point_is_found_for_apply_clause_and_multi_value_let() {
     let row = "  let z.5: int = extern \"Prelude.Num Int.+\"(1, 2)\n";
     let refused = |what: &str| {
         Err(format!(
-            "{what} may yield, but an unwind point or `prim yield_to` follows it before `prim yielding()` in `f`"
+            "{what} may yield, but an unwind point or `prim yield_to`, or a row that reads an address follows it before `prim yielding()` in `f`"
         ))
     };
     let apply = format!(
@@ -3581,7 +3613,7 @@ fn yield_point_is_checked_at_every_level() {
     };
     let accepted = program("");
     let refused = program("  let z.2: int = extern \"Prelude.Num Int.+\"(n.1, 1)\n");
-    let message = "`g` may yield, but an unwind point or `prim yield_to` follows it before `prim yielding()` in `f`";
+    let message = "`g` may yield, but an unwind point or `prim yield_to`, or a row that reads an address follows it before `prim yielding()` in `f`";
     type Level = fn(&str) -> Result<(), String>;
     let levels: [Level; 5] = [
         check,
@@ -3634,7 +3666,7 @@ fn g() -> unit {{
 
 fn crossing_before_finish(function: &str) -> Result<(), String> {
     Err(format!(
-        "`prompt$` is entered at the apply with the prompt marker `ev.3`, but it runs an unwind point or `prim yield_to` before `prim yield_finish` in `{function}`"
+        "`prompt$` is entered at the apply with the prompt marker `ev.3`, but it runs an unwind point or `prim yield_to`, or a row that reads an address before `prim yield_finish` in `{function}`"
     ))
 }
 
@@ -3670,7 +3702,7 @@ fn a_landing_enters_a_function_that_returns_in_flight_only_when_it_is_marked_yie
     // 印があれば、`prompt$`の呼び出しはyieldしうる呼び出しで、窓の規則がその後の行を拒む
     assert_eq!(
         check(&probe),
-        Err("`prompt$` may yield, but an unwind point or `prim yield_to` follows it before `prim yielding()` in `try_panic`".to_string())
+        Err("`prompt$` may yield, but an unwind point or `prim yield_to`, or a row that reads an address follows it before `prim yielding()` in `try_panic`".to_string())
     );
     let unmarked = probe.replace("yields fn prompt$", "fn prompt$");
     assert_eq!(
@@ -3700,6 +3732,23 @@ fn a_landing_enters_a_row_before_yield_finish_is_refused() {
     assert_eq!(check(&text), crossing_before_finish("try_panic"));
 }
 
+/// 番地を読む行は着地から`yield_finish`までの間に置けない (docs/spec/lir.mdの「着地の印」)。今のその行は失敗しうる行でも
+/// あるので、巻き戻しの地点の腕と番地を読む行の腕の両方がこれを断る。失敗しない別の行は断らない。
+#[test]
+fn a_landing_enters_a_row_that_reads_an_address_before_yield_finish_is_refused() {
+    let drop = "  let u.8: unit = drop x.2\n";
+    let text = prompt_changed(
+        drop,
+        &format!("{drop}  let z.30: int = extern Std.Atomic.load(7)\n"),
+    );
+    assert_eq!(check(&text), crossing_before_finish("try_panic"));
+    let other = prompt_changed(
+        drop,
+        &format!("{drop}  let z.30: enum = extern \"Prelude.Eq Int.==\"(1, 2)\n"),
+    );
+    assert_eq!(check(&other), Ok(()));
+}
+
 #[test]
 fn a_landing_enters_yield_to_on_the_default_path_is_refused() {
     let body = "  let s.5: int = prim yield_status(ev.0)
@@ -3722,7 +3771,7 @@ b2:
     );
     assert_eq!(
         check(&text),
-        Err("`prompt$` is entered at the apply with the prompt marker `ev.1`, but it runs an unwind point or `prim yield_to` before `prim yield_finish` in `f`".to_string())
+        Err("`prompt$` is entered at the apply with the prompt marker `ev.1`, but it runs an unwind point or `prim yield_to`, or a row that reads an address before `prim yield_finish` in `f`".to_string())
     );
 }
 
@@ -3765,7 +3814,7 @@ b2:
   let u.8: unit = drop ev.0
   return x.1
 ";
-    let message = "`prompt$` is entered at the apply with the prompt marker `ev.1`, but it runs an unwind point or `prim yield_to` before `prim yield_finish` in `f`";
+    let message = "`prompt$` is entered at the apply with the prompt marker `ev.1`, but it runs an unwind point or `prim yield_to`, or a row that reads an address before `prim yield_finish` in `f`";
     let before_perceus = |body: &str| landing_on("", "", body).replace("  decref e.0\n", "");
     let good = bad.replace("  let u.7: unit = call g()\n", "");
     type Level = fn(&str) -> Result<(), String>;

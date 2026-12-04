@@ -46,6 +46,7 @@ pub fn entries<M: eml_rt::Mode>() -> impl Iterator<Item = &'static Entry> {
         services::SERVICES::<M>(),
         heap::HEAP::<M>(),
         rows::ROWS::<M>(),
+        rows::task::atomic::ATOMIC_ENTRIES::<M>(),
         effects::EFFECTS::<M>(),
         closures::CLOSURES::<M>(),
         c::C::<M>(),

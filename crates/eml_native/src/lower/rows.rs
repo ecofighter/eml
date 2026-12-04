@@ -1,4 +1,4 @@
-//! ネイティブのコードが下ろすstdの行と、その下ろし方 (docs/spec/native.mdの「断る形」)。ほかのstdの行は
+//! ネイティブのコードが下ろすstdの行と、その下ろし方 (docs/spec/native.mdの「行の下ろし方」)。ほかのstdの行は
 //! `unsupported`が断る。
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
@@ -9,6 +9,7 @@ use eml_lir::{Atom, BlockId, Loc, VarId};
 
 use super::function::FnLower;
 use super::unwind::{After, Point, placeholder};
+use crate::mem;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Inline {
@@ -31,10 +32,20 @@ pub enum Inline {
     BoolNe,
 }
 
+/// アトミックな命令に下ろす`Std.Atomic`の行。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Atomic {
+    Add,
+    Load,
+    Store,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lowering {
     Inline(Inline),
     Called,
+    /// 速いコードではアトミックな命令1つ、検査モードのコードではエントリの呼び出し1つである。
+    Atomic(Atomic),
 }
 
 /// CLIFの演算に下ろす行。VMの算術と比較の専用の命令から`FloatMod`を除いたものである。Craneliftの`LibCall`には
@@ -87,10 +98,21 @@ pub const INLINE: &[(Extern, Inline)] = &[
     (Extern::BoolNe, Inline::BoolNe),
 ];
 
-/// `INLINE`の行はCLIFの演算に、タスクの行と`Par`のほかの行はエントリ`eml_x_<Variant>`の呼び出しに下ろす。
+/// 速いコードがアトミックな命令に下ろす行。語は`Counter`の欄の番地で、どれも`TypeRow.address`の`used_by`の行である
+/// (docs/spec/native.mdの「行の下ろし方」)。
+pub const ATOMIC: &[(Extern, Atomic)] = &[
+    (Extern::AtomicAdd, Atomic::Add),
+    (Extern::AtomicLoad, Atomic::Load),
+    (Extern::AtomicStore, Atomic::Store),
+];
+
+/// `INLINE`の行はCLIFの演算に、`ATOMIC`の行はアトミックな命令に、タスクの行と`Par`のほかの行はエントリ
+/// `eml_x_<Variant>`の呼び出しに下ろす。`ATOMIC`の行はタスクの行でもあるので、タスクの行の判定より先に引く。
 pub fn lowering(ext: Extern) -> Option<Lowering> {
     if let Some(&(_, inline)) = INLINE.iter().find(|(row, _)| *row == ext) {
         Some(Lowering::Inline(inline))
+    } else if let Some(&(_, atomic)) = ATOMIC.iter().find(|(row, _)| *row == ext) {
+        Some(Lowering::Atomic(atomic))
     } else if !ext.is_async() && ext != Extern::Par {
         Some(Lowering::Called)
     } else {
@@ -142,6 +164,44 @@ impl<M: Module> FnLower<'_, '_, M> {
                 self.bind(var, value);
             }
         }
+    }
+}
+
+impl<M: Module> FnLower<'_, '_, M> {
+    /// `ATOMIC`の行`ext`の文`let var = extern ext(args)`。速いコードは語を確かめずに番地として使い、呼び出しも巻き戻しの
+    /// 地点も持たない。語が`new`の作った欄を指すことは、verifierとstdの型が守る (docs/spec/lir.mdの「実行の前提」)。
+    /// 検査モードのコードは、ほかの呼ぶ行と同じくエントリを呼び、エントリが語を表で探す。
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn atomic_row(
+        &mut self,
+        block: BlockId,
+        position: usize,
+        var: VarId,
+        ext: Extern,
+        atomic: Atomic,
+        args: &[Atom],
+        at: Option<Loc>,
+    ) {
+        if self.imports.checked {
+            self.called_row(block, position, var, ext, args, at);
+            return;
+        }
+        let row = ext.row();
+        let values: Vec<Value> = args
+            .iter()
+            .zip(row.params)
+            .map(|(&arg, &repr)| self.atom(arg, repr))
+            .collect();
+        let value = match (atomic, &values[..]) {
+            (Atomic::Add, &[n, counter]) => mem::counter_add(&mut self.b, counter, n),
+            (Atomic::Load, &[counter]) => mem::counter_load(&mut self.b, counter),
+            (Atomic::Store, &[n, counter]) => {
+                mem::counter_store(&mut self.b, counter, n);
+                self.b.ins().iconst(types::I64, mem::UNIT)
+            }
+            _ => unreachable!("`{ext:?}` has a row of another arity"),
+        };
+        self.bind(var, value);
     }
 }
 

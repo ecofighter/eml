@@ -961,3 +961,162 @@ fn the_wake_tags_match_the_async_declaration() {
         ]
     );
 }
+
+/// 値の語が番地である型は`Counter`だけで、その語を作る行は`new`、番地として読む行は`add`、`load`、`store`である。
+/// ネイティブの速いコードは、この3つの行で語を確かめずに番地として読み書きする (docs/spec/lir.mdの「実行の前提」)。
+#[test]
+fn only_counter_has_an_address() {
+    for &ty in ExternType::ALL {
+        let address = ty.row().address.as_ref();
+        if ty == ExternType::Counter {
+            let address = address.expect("`Counter` has an address");
+            assert_eq!(address.made_by, [Extern::AtomicNew]);
+            assert_eq!(
+                address.used_by,
+                [Extern::AtomicAdd, Extern::AtomicLoad, Extern::AtomicStore]
+            );
+        } else {
+            assert!(address.is_none(), "{}", ty.row().name);
+        }
+    }
+    let reading: Vec<Extern> = Extern::ALL
+        .iter()
+        .copied()
+        .filter(|row| row.reads_address())
+        .collect();
+    assert_eq!(
+        reading,
+        [Extern::AtomicAdd, Extern::AtomicLoad, Extern::AtomicStore]
+    );
+    // 番地を読む行は今どれも失敗しうる行で、巻き戻しの地点としても窓の規則に断られる。そのため`eml_lir`のverifierの
+    // 番地を読む行の腕を外しても、`eml_lir/tests/verify.rs`の窓のテストは落ちない。これが落ちたら、それらのテストは
+    // その腕を区別するようになるので、腕を外す変異をもう1度試し、そこで落ちることを確かめる
+    for row in reading {
+        assert!(
+            row.row().faults,
+            "{row:?} no longer faults: re-run the mutant that drops the address arm of `crosses` and kill it in the window tests"
+        );
+    }
+}
+
+/// 型`ty`の中に`head`が現れるか。rowは見ない。
+fn mentions(types: &TypeStore, ty: TypeId, head: TypeDefId) -> bool {
+    let mut pending = vec![ty];
+    while let Some(ty) = pending.pop() {
+        match types.kind(ty) {
+            TypeKind::Con { id, args, rows: _ } => {
+                if *id == head {
+                    return true;
+                }
+                pending.extend(args);
+            }
+            TypeKind::Fn { param, ret, .. } => pending.extend([*param, *ret]),
+            TypeKind::Tuple(elements) => pending.extend(elements),
+            TypeKind::Rigid(_)
+            | TypeKind::OpVar(_, _)
+            | TypeKind::Flexible(_)
+            | TypeKind::Error => {}
+        }
+    }
+    false
+}
+
+/// 番地の語を持つ値を作れるのは`made_by`の行だけで、そうでなければ速いコードが確かめない番地はプログラムが作れる。
+/// stdでその型を名指す宣言は`made_by`と`used_by`の行だけで、`made_by`の行は型を結果に、`used_by`の行は引数に持つ。
+/// 型を宣言したモジュールのほかのstdのモジュールは型を名指さず、`extern "C"`は型を断る (docs/spec/lir.mdの「実行の前提」)。
+#[test]
+fn the_address_rows_are_the_atomic_rows() {
+    let checked = checked();
+    let program = &checked.program;
+    let types = &checked.typed.types;
+    let mut addressed = 0;
+    for &ty in ExternType::ALL {
+        let Some(address) = ty.row().address.as_ref() else {
+            continue;
+        };
+        addressed += 1;
+        let head = program.extern_type(ty);
+        let rows: Vec<Extern> = address
+            .made_by
+            .iter()
+            .chain(address.used_by)
+            .copied()
+            .collect();
+        let mut named = Vec::new();
+        for (&item, decl) in &checked.typed.decls {
+            if item.module() == program.entry || !mentions(types, decl.ty, head) {
+                continue;
+            }
+            let ValueItem::Function(id) = item else {
+                panic!("{:?} names `{}` in std", item, ty.row().name);
+            };
+            let FunctionKind::Extern(Some(row)) = program[id].kind else {
+                panic!("`{}` names `{}` in std", program[id].name, ty.row().name);
+            };
+            assert_eq!(id.module, head.module, "{}", row.row().name);
+            named.push(row);
+        }
+        named.sort_by_key(|row| *row as usize);
+        assert_eq!(named, rows, "{}", ty.row().name);
+        for &row in &rows {
+            let mut params = Vec::new();
+            let mut spine = row_type(&checked, &mut types.clone(), row);
+            while let TypeKind::Fn { param, ret, .. } = types.kind(spine) {
+                params.push(*param);
+                spine = *ret;
+            }
+            if address.made_by.contains(&row) {
+                assert!(
+                    matches!(types.kind(spine), TypeKind::Con { id, .. } if *id == head),
+                    "{}",
+                    row.row().name
+                );
+            } else {
+                assert!(
+                    params.iter().any(|&p| mentions(types, p, head)),
+                    "{}",
+                    row.row().name
+                );
+            }
+        }
+        // 型を宣言したファイルのほかに、型の名前を書くstdのファイルはない。`--`の後はコメントなので読まない
+        let (module, name) = ty.row().name.rsplit_once('.').expect("a qualified name");
+        let home = format!(
+            "{}.em",
+            module
+                .strip_prefix("Std.")
+                .unwrap_or(module)
+                .replace('.', "/")
+        );
+        for (file, text) in eml_hir::STD {
+            if *file == home {
+                continue;
+            }
+            let found = text.lines().any(|line| {
+                let code = line.split("--").next().unwrap_or("");
+                code.split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .any(|word| word == name)
+            });
+            assert!(!found, "`{name}` is named in std's {file}");
+        }
+        // Cの関数は、型を引数でも結果でも、組の中でも受け渡せない。結果の位置を断るのが、語を作らせないことである
+        let written = ty.row().name.strip_prefix("Std.").unwrap_or(ty.row().name);
+        for signature in [
+            format!("{written} -> <IO> Int"),
+            format!("Int -> <IO> {written}"),
+            // 組を返せるのは借りた配列を返すときだけなので、その形の組で要素の型を確かめさせる
+            format!("MutUnboxedArray Int -> <IO> ({written}, MutUnboxedArray Int)"),
+        ] {
+            let c = eml_test_support::check(&*format!(
+                "import Atomic\n\nextern \"C\" f : {signature}\n\nmain : Unit -> <IO> Unit\nmain () = ()\n"
+            ));
+            let text = eml_test_support::short_text(c.files(), &c.diagnostics);
+            let refused = format!("`{name}` cannot cross to C here");
+            assert!(
+                text.contains("E2022") && text.contains(&refused),
+                "{signature}: {text}"
+            );
+        }
+    }
+    assert_eq!(addressed, 1);
+}

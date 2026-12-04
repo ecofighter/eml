@@ -4,7 +4,7 @@
 use eml_extern::{Extern, OpRet};
 use eml_lir::Repr;
 use eml_native::Arg;
-use eml_native::rows::{INLINE, Lowering, lowering};
+use eml_native::rows::{ATOMIC, INLINE, Lowering, lowering};
 use eml_nrt::{Kind, RunFault};
 use eml_rows::rows::{self, Value};
 use eml_rt::{Control, Ctx, Fast, Limits, Word};
@@ -20,32 +20,47 @@ fn kind_of(repr: Repr) -> Kind {
     }
 }
 
-/// 行は、インラインに展開する行、呼ぶ行、`Par`、タスクの行に分かれる。前の2つだけがエントリを1つずつ持つ
-/// (docs/spec/native.md の「行の下ろし方」)。
+/// 行は、インラインに展開する行、呼ぶ行、`Par`、アトミックな命令に下ろす行、タスクの行に分かれる。前の2つと、
+/// `Std.Atomic`の4つの行がエントリを1つずつ持つ。アトミックな行の`add`、`load`、`store`は検査モードのコードが呼び、
+/// `new`はまだタスクの行である (docs/spec/native.mdの「行の下ろし方」)。
 #[test]
 fn the_rows_are_partitioned() {
-    let (mut inline, mut called, mut par, mut task) = (0, 0, 0, 0);
+    let (mut inline, mut called, mut par, mut atomic, mut task) = (0, 0, 0, 0, 0);
+    let atomic_rows = [
+        Extern::AtomicNew,
+        Extern::AtomicAdd,
+        Extern::AtomicLoad,
+        Extern::AtomicStore,
+    ];
     for &row in Extern::ALL {
         let symbol = format!("eml_x_{row:?}");
         let entry = eml_nrt::entries::<eml_nrt::mode::Fast>().find(|e| e.symbol == symbol);
-        if row.is_async() || row == Extern::Par {
-            assert_eq!(lowering(row), None, "{row:?}");
-            assert!(entry.is_none(), "{symbol}");
-            if row == Extern::Par {
-                par += 1;
-            } else {
-                task += 1;
+        let lowered = lowering(row);
+        if let Some(&(_, how)) = ATOMIC.iter().find(|(r, _)| *r == row) {
+            assert_eq!(lowered, Some(Lowering::Atomic(how)), "{row:?}");
+            atomic += 1;
+        } else if row.is_async() || row == Extern::Par {
+            assert_eq!(lowered, None, "{row:?}");
+            if !atomic_rows.contains(&row) {
+                assert!(entry.is_none(), "{symbol}");
+                if row == Extern::Par {
+                    par += 1;
+                } else {
+                    task += 1;
+                }
+                continue;
             }
-            continue;
-        }
-        match INLINE.iter().find(|(r, _)| *r == row) {
-            Some(&(_, how)) => {
-                assert_eq!(lowering(row), Some(Lowering::Inline(how)), "{row:?}");
-                inline += 1;
-            }
-            None => {
-                assert_eq!(lowering(row), Some(Lowering::Called), "{row:?}");
-                called += 1;
+            task += 1;
+        } else {
+            match INLINE.iter().find(|(r, _)| *r == row) {
+                Some(&(_, how)) => {
+                    assert_eq!(lowered, Some(Lowering::Inline(how)), "{row:?}");
+                    inline += 1;
+                }
+                None => {
+                    assert_eq!(lowered, Some(Lowering::Called), "{row:?}");
+                    called += 1;
+                }
             }
         }
         let entry = entry.unwrap_or_else(|| panic!("no entry {symbol}"));
@@ -61,11 +76,11 @@ fn the_rows_are_partitioned() {
             "{symbol}"
         );
     }
-    assert_eq!((inline, called, par, task), (45, 189, 1, 101));
+    assert_eq!((inline, called, par, atomic, task), (45, 189, 1, 3, 98));
     let rows = eml_nrt::entries::<eml_nrt::mode::Fast>()
         .filter(|e| e.symbol.starts_with("eml_x_") && !e.symbol.starts_with("eml_x_c_"))
         .count();
-    assert_eq!(rows, 234);
+    assert_eq!(rows, 238);
 }
 
 #[test]

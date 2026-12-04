@@ -39,7 +39,7 @@ use crate::{
     Atom, Block, BlockId, Call, CasePattern, Ctor, EP_PROMPT, FnIdx, Lends, LirFn, Mark, OpRet,
     Prim, Program, Repr, Reuse, Rhs, Stmt, Term, VarId, VerifyError, entry_function, operation,
 };
-use eml_extern::{CFunction, RuntimeEntry};
+use eml_extern::{CFunction, ExternRef, RuntimeEntry};
 
 /// Perceus の後の LIR を確かめる。形と範囲に加えて、RC の対象の変数の所有が釣り合うことを確かめる。
 pub fn verify(program: &Program) -> Result<(), VerifyError> {
@@ -590,8 +590,8 @@ fn with_tables<R>(program: &Program, f: impl FnOnce(Tables<'_>) -> R) -> R {
     )
 }
 
-/// 飛んでいるyieldが通ってはならない文。巻き戻しの地点か`prim yield_to`である (docs/spec/lir.mdの
-/// 「yieldの確認までの間」「着地の印」)。
+/// 飛んでいるyieldが通ってはならない文。巻き戻しの地点か、`prim yield_to`か、番地を読む行である。番地を読む行を入れるのは、
+/// その行がダミーの語を番地として読まないためである (docs/spec/lir.mdの「yieldの確認までの間」「着地の印」)。
 fn crosses(stmt: &Stmt, c_functions: &[CFunction]) -> bool {
     unwind::point(stmt, c_functions).is_some()
         || matches!(
@@ -600,6 +600,16 @@ fn crosses(stmt: &Stmt, c_functions: &[CFunction]) -> bool {
                 var: _,
                 rhs: Rhs::Prim(Prim::YieldTo, _)
             }
+        )
+        || matches!(
+            stmt,
+            Stmt::Let {
+                var: _,
+                rhs: Rhs::Extern {
+                    ext: ExternRef::Std(row),
+                    ..
+                },
+            } if row.reads_address()
         )
 }
 
@@ -2071,7 +2081,7 @@ impl<'a> Checker<'a> {
                 entered()
             )),
             Landed::Crosses => Err(format!(
-                "{} it runs an unwind point or `prim yield_to` before `prim yield_finish`",
+                "{} it runs an unwind point or `prim yield_to`, or a row that reads an address before `prim yield_finish`",
                 entered()
             )),
             Landed::Open => Err(format!(
@@ -2082,8 +2092,9 @@ impl<'a> Checker<'a> {
     }
 
     /// yieldしうる呼び出しは、yieldを飛ばしたまま戻る。そのフレームは`let y = prim yielding()`の確認か`return`まで、
-    /// 巻き戻しの地点も`prim yield_to`も通ってはならない。`yield_abort`が、飛んでいるyieldを前提にしないからである。
-    /// 確認は、ブロックの最後の文で、`switch y { 0 -> .., _ -> .. }`の遅い経路は地点を通らずに`return`する
+    /// 飛んでいるyieldが通ってはならない文 (`crosses`) を通ってはならない。`yield_abort`が、飛んでいるyieldを前提に
+    /// しないからであり、窓の中の語はダミーでありうるからである。確認は、ブロックの最後の文で、
+    /// `switch y { 0 -> .., _ -> .. }`の遅い経路はそれらの文を通らずに`return`する
     /// (docs/spec/lir.mdの「yieldの確認までの間」)。
     fn check_yield_window(&self, block: &Block, at: usize, call: &Call) -> Result<(), String> {
         let crosses = |stmt: &Stmt| crosses(stmt, &self.program.c_functions);
@@ -2102,7 +2113,7 @@ impl<'a> Checker<'a> {
         let before = &rest[..test.unwrap_or(rest.len())];
         if before.iter().any(crosses) {
             return Err(format!(
-                "{what} may yield, but an unwind point or `prim yield_to` follows it before `prim yielding()`"
+                "{what} may yield, but an unwind point or `prim yield_to`, or a row that reads an address follows it before `prim yielding()`"
             ));
         }
         let Some(test) = test else {
@@ -2140,7 +2151,7 @@ impl<'a> Checker<'a> {
         match self.function.blocks.get(slow.0 as usize) {
             Some(slow) if !slow.stmts.iter().any(crosses) && returns(&slow.term) => Ok(()),
             _ => Err(format!(
-                "the slow path after {what} runs an unwind point or `prim yield_to`, or does not return"
+                "the slow path after {what} runs an unwind point or `prim yield_to`, or a row that reads an address, or does not return"
             )),
         }
     }

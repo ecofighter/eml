@@ -288,8 +288,15 @@ table! {
         Job => TypeRow { linearity: Lin, ..handle_type_row("Std.Async.Job") },
         // 登録表の添字の即値。Kind は中身の型によらない (docs/spec/stdlib.md の「`Std.Chan`」)
         Chan => handle_type_row("Std.Chan.Chan"),
-        // 登録表ではなく、run をまたいで `Machine` が持つ `Counters` の表の添字の即値 (docs/spec/stdlib.md の「`Std.Atomic`」)
-        Counter => type_row("Std.Atomic.Counter", Unr, Repr::Int),
+        // 登録表の添字ではない。VMではrunをまたいで`Machine`が持つ`Counters`の表の添字の即値で、ネイティブのコードでは
+        // プロセスの数の表の欄の番地である (docs/spec/stdlib.mdの「`Std.Atomic`」)
+        Counter => TypeRow {
+            address: Some(Address {
+                made_by: &[Extern::AtomicNew],
+                used_by: &[Extern::AtomicAdd, Extern::AtomicLoad, Extern::AtomicStore],
+            }),
+            ..type_row("Std.Atomic.Counter", Unr, Repr::Int)
+        },
         // driver のリスナーとストリームのハンドルを持つ `Foreign` (docs/spec/stdlib.md の「`Std.Net`」)
         NetTcpListener => type_row("Std.Net.TcpListener", Lin, Repr::Obj),
         NetTcpStream => type_row("Std.Net.TcpStream", Lin, Repr::Obj),
@@ -317,6 +324,17 @@ pub struct TypeRow {
     /// 値の Repr。translate は extern の型の Repr をここから読む。型検査は `Unit` を要素のないタプルにするので、translate は
     /// `Unit` の行を読まない。この行が要素のないタプルの Repr と同じであることは、結合テストが確かめる。
     pub repr: Repr,
+    /// 値の語を、ネイティブの速いコードが確かめずに番地として読み書きする型か。その語を作る行と読む行を持つので、verifierと
+    /// テストは型の名前でなくこの欄から規則を作る (docs/spec/lir.mdの「実行の前提」)。
+    pub address: Option<Address>,
+}
+
+/// 値の語が番地である型の、その語を作る行と、語を番地として読む行。
+pub struct Address {
+    /// 語を作る行。
+    pub made_by: &'static [Extern],
+    /// 語を番地として読む行。
+    pub used_by: &'static [Extern],
 }
 
 const fn type_row(name: &'static str, linearity: Linearity, repr: Repr) -> TypeRow {
@@ -326,6 +344,7 @@ const fn type_row(name: &'static str, linearity: Linearity, repr: Repr) -> TypeR
         params: 0,
         kind_follows_params: true,
         repr,
+        address: None,
     }
 }
 
@@ -2267,6 +2286,17 @@ table! {
 }
 
 impl Extern {
+    /// 行が、どれかの型の`used_by`にあるか。verifierはそういう行を、yieldしうる呼び出しから確認までの間と遅い経路に
+    /// 置かせない。そこでは語がダミーの値でありうるからである (docs/spec/lir.mdの「yieldの確認までの間」)。
+    pub fn reads_address(self) -> bool {
+        ExternType::ALL.iter().any(|ty| {
+            ty.row()
+                .address
+                .as_ref()
+                .is_some_and(|address| address.used_by.contains(&self))
+        })
+    }
+
     /// `job_cell`を除く`Std.Async`の行と、`chan_cell`を除く`Std.Chan`の行と、`Std.Atomic`、`Std.Net`、`Std.Stream`、
     /// `Std.Exec`の行と、`Std.Tls`の`submit_client`、`submit_push`、`take_conn`と、`Std.Gui`の`want_gui_raw`、
     /// `open_ui_raw`、`poke_raw`、`abandon_raw`、`is_gui_task_raw`。VMはこれらの行を汎用のexternの命令で

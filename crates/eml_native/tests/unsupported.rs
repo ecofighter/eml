@@ -1,5 +1,5 @@
 use eml_extern::Extern;
-use eml_native::rows::{INLINE, Lowering, lowering};
+use eml_native::rows::{ATOMIC, INLINE, Lowering, lowering};
 use eml_native::{Form, Unsupported, unsupported};
 
 use crate::common::native::program;
@@ -81,8 +81,8 @@ fn every_row_with_a_held_argument_is_rejected() {
     }
 }
 
-/// 関数は宣言の順に並ぶ。`Std.Atomic.add`は`bump`の最初のタスクの行で、`fresh`の`Std.Atomic.new`はその後の関数に
-/// ある。emlのソースでは`Std.Async`の関数が先に並ぶので、LIRのテキストで書く。
+/// 関数は宣言の順に並ぶ。`bump`の`Std.Atomic.add`と`Std.Atomic.load`はアトミックな命令に下ろすので断らず、断る最初の行は
+/// その後の関数`fresh`の`Std.Atomic.new`である。emlのソースでは`Std.Async`の関数が先に並ぶので、LIRのテキストで書く。
 #[test]
 fn the_first_function_and_row_are_reported() {
     let found = unsupported(&program(
@@ -105,17 +105,20 @@ fn entry$main() -> unit {
         found,
         [Unsupported {
             form: Form::AsyncRow,
-            function: "bump".to_owned(),
-            row: Some("Std.Atomic.add"),
+            function: "fresh".to_owned(),
+            row: Some("Std.Atomic.new"),
         }]
     );
 }
 
-/// タスクの行と`Par`のほかのどの行も、インラインに展開するか呼ぶかで下ろす。
+/// タスクの行と`Par`のほかのどの行も、インラインに展開するか呼ぶかで下ろす。`Std.Atomic`の`add`、`load`、`store`は
+/// タスクの行だが、アトミックな命令に下ろす。
 #[test]
 fn inline_and_called_rows_are_supported() {
     for &row in Extern::ALL {
-        let expected = if row.is_async() || row == Extern::Par {
+        let expected = if let Some(&(_, atomic)) = ATOMIC.iter().find(|(r, _)| *r == row) {
+            Some(Lowering::Atomic(atomic))
+        } else if row.is_async() || row == Extern::Par {
             None
         } else if let Some(&(_, inline)) = INLINE.iter().find(|(r, _)| *r == row) {
             Some(Lowering::Inline(inline))

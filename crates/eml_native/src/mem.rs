@@ -2,8 +2,8 @@
 //! 生成したコードが頼る配置の事実を1か所で`eml_rt`に結び付ける。
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{
-    GlobalValue, InstBuilder, MemFlagsData, StackSlot, StackSlotData, StackSlotKind, Type, Value,
-    types,
+    AtomicRmwOp, GlobalValue, InstBuilder, MemFlagsData, StackSlot, StackSlotData, StackSlotKind,
+    Type, Value, types,
 };
 use cranelift_frontend::FunctionBuilder;
 use eml_lir::Shape;
@@ -323,6 +323,31 @@ pub fn below_stack_limit(b: &mut FunctionBuilder, ctx: Value) -> Value {
     let sp = b.ins().get_stack_pointer(types::I64);
     let limit = stack_limit(b, ctx);
     b.ins().icmp(IntCC::UnsignedLessThan, sp, limit)
+}
+
+/// `Std.Atomic.Counter`の語`counter`が指す欄に`n`を足し、足した後の値を返す。64ビットで巻き戻る。語は数の表の欄の
+/// 番地で、ヒープの物体ではないので監査を持たない。Craneliftのアトミックな命令はどれも順序が逐次一貫で、表の`SeqCst`の
+/// 操作と同じである (docs/spec/runtime.mdの「`Std.Atomic`の数の表」)。
+pub fn counter_add(b: &mut FunctionBuilder, counter: Value, n: Value) -> Value {
+    let old = b.ins().atomic_rmw(
+        types::I64,
+        MemFlagsData::trusted(),
+        AtomicRmwOp::Add,
+        counter,
+        n,
+    );
+    b.ins().iadd(old, n)
+}
+
+/// `counter`が指す欄の値。
+pub fn counter_load(b: &mut FunctionBuilder, counter: Value) -> Value {
+    b.ins()
+        .atomic_load(types::I64, MemFlagsData::trusted(), counter)
+}
+
+/// `counter`が指す欄に`n`を置く。
+pub fn counter_store(b: &mut FunctionBuilder, counter: Value, n: Value) {
+    b.ins().atomic_store(MemFlagsData::trusted(), n, counter);
 }
 
 #[cfg(test)]

@@ -7,9 +7,12 @@ skipped 5
 rejected 148
   async row 123
   par 25
-unlowered 27
+unlowered 30
   AsyncJobCell
   ChanToCell
+  AtomicAdd
+  AtomicLoad
+  AtomicStore
   TlsPushTls
   TlsPushEof
   TlsPullTls

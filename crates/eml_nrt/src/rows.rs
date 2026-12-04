@@ -8,6 +8,8 @@ use eml_rt::HeapError;
 use crate::enter::Fatal;
 use crate::worker;
 
+pub(crate) mod task;
+
 /// 行の結果をエントリの結果にする。`unit`の行の`()`はUnitの語になる。
 macro_rules! entry_value {
     (unit, $v:ident) => {{
