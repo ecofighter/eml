@@ -458,7 +458,8 @@ mod on {
     }
 
     impl Drop for GuiPark {
-        /// runが`Ui`を開いたまま終わった (`exit`など) ときは、ここでウィンドウを閉じる。残ったゲートは`sweep_all`が放す。
+        /// runが`Ui`を開いたまま終わった (`exit`など) ときは、ここでウィンドウを閉じる。そのrunは片付けないので、
+        /// 残ったゲートは登録表と一緒に、語に触れずに落ちる (docs/spec/vm.mdの「GUIのPark」)。
         fn drop(&mut self) {
             if self.slot.ui.borrow_mut().take().is_some() {
                 if let Some(mut toolkit) = self.slot.toolkit.borrow_mut().take() {

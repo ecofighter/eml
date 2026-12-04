@@ -12,7 +12,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use eml_rt::{Checked, Control, Ctx, Fault, HeapError, Stop, Word, layout};
+use eml_rt::{Checked, Control, Ctx, Stop, Word, layout};
 use eml_sched::cells::{self, CellRef, IoWork, WOKE, Woken};
 use eml_sched::config::{RunConfig, Seat};
 use eml_sched::core::WorkerCore;
@@ -1152,24 +1152,13 @@ fn a_foreign_end(boxed: bool, raise: fn(&Control)) -> ForeignEnd {
 }
 
 /// 外から立てたENDは理由にならず、どのworkerにも止まりを記録しない。runは早く終わるが、成功したrunとして確かめられ、
-/// ゲートを待つタスクは残ったものとして数えないので、片付けが動く。片付けは待つタスクのIDを退かせるが、ゲートの
-/// 待ちの継続は落とさないので、継続とその中の閉包が残ったIDの退かせは、呼ぶスレッドのworker 0に`TransferLeak`として
-/// 記録され、2つの物体はヒープに数えられたまま残る。
+/// ゲートを待つタスクは残ったものとして数えないので、片付けが動く。片付けは待つタスクの継続をタスクのIDの下で落として
+/// からIDを退かせるので、runは止まりも終了コードもなしに終わり、継続もその中の閉包もどのヒープにも残らない。
 #[test]
-fn a_foreign_end_with_a_task_suspended_is_a_transfer_leak() {
+fn a_foreign_end_with_a_task_suspended_on_objects_ends_the_run_clean() {
     assert_eq!(
         a_foreign_end(true, |control| control.end_run()),
-        (
-            stopped(
-                0,
-                Cause::Fault(RunFault::Extern(Fault::Heap(HeapError::TransferLeak {
-                    worker: 1,
-                    live: LEFT as u32
-                })))
-            ),
-            None,
-            LEFT
-        )
+        (None, None, 0)
     );
 }
 
@@ -1206,5 +1195,5 @@ fn a_foreign_exit_code_and_end_with_a_task_suspended_end_the_run() {
     assert_eq!(ended, (None, Some(7), LEFT));
 }
 
-/// 片付けなかったrunと、片付けがIDを退かせられなかったrunに残る物体の数。継続と閉包である。
+/// 片付けなかったrunに残る物体の数。継続と閉包である。
 const LEFT: u64 = 2;

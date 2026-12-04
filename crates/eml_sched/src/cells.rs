@@ -2825,7 +2825,8 @@ impl Registry {
                 Some(CellKind::Op(_)) | None => {}
             }
         }
-        // 眠るタスクを残して終わる run がある (`exit` や誤り) ので、空であることは確かめない
+        // 外の`Control`の利用者がENDを立てたrunか、項が待つタスクを残したrunでは、眠るタスクが残りうるので、空である
+        // ことは確かめない (docs/spec/vm.mdの「終わり」)
         for part in &mut self.parts {
             part.timers.clear();
         }
@@ -2835,13 +2836,18 @@ impl Registry {
         Ok(())
     }
 
-    /// タスクのセルを放す。受け取られなかった値をタスクの ID の下で落とし、ID を退かせることを `discards` に積む。
-    /// 退かせるときに ID の物体が残っていれば、`par` の join と同じく `TransferLeak` がヒープの誤りとして出る。
+    /// タスクのセルを放す。受け取られなかった値と、待つタスクの継続をタスクのIDの下で落とし、IDを退かせることを
+    /// `discards`に積む。セルが語を持つ欄はこの2つだけで、継続を取り出すのは`take_wake`だけなので、どちらの語も1回だけ
+    /// 落ちる。退かせるときにIDの物体が残っていれば、`par`のjoinと同じく`TransferLeak`がヒープの誤りとして出る
+    /// (docs/spec/vm.mdの「終わり」)。
     fn free_task(&mut self, cell: CellRef, discards: &mut Discards) -> Result<(), CellFault> {
         let task = self.task_mut(cell)?;
-        let (worker, outcome) = (task.worker, task.outcome.take());
+        let (worker, outcome, k) = (task.worker, task.outcome.take(), task.k.take());
         if let Some(Outcome::Value(w)) = outcome {
             discards.word(w, worker);
+        }
+        if let Some(k) = k {
+            discards.word(k, worker);
         }
         discards.retire(worker);
         self.release(cell.index);
@@ -7020,6 +7026,34 @@ fn sweep_all_frees_a_waited_op_before_its_task() {
     };
     unsafe { sweep_all(&registry, &mut ctx, 0) }.unwrap();
     assert_eq!(registry.lock().parts[0].in_flight, 0);
+    let leaks = ctx.leaks();
+    assert!(leaks.is_empty(), "{leaks:?}");
+}
+
+/// 片付けは、ゲートを待つタスクのセルが持つ継続を、タスクのIDの下で落としてからIDを退かせる。継続とそれが持つ物体は
+/// 残らない (docs/spec/vm.mdの「終わり」)。継続を落とさないか、IDを退かせた後に落とすと、退かせるときに
+/// `TransferLeak`になる。
+#[test]
+fn sweep_all_frees_the_continuation_of_a_parked_task() {
+    let mut ctx = test_ctx();
+    let registry = Shared::new(Registry::new(Vec::new(), 1));
+    let scope = registry.lock().open_root().unwrap();
+    let me = running_task(&registry, scope);
+    let worker = unsafe { ctx.heap_mut() }.fork_worker();
+    registry.lock().task_mut(me).unwrap().worker = worker;
+    let gate = registry.lock().open_gate().encode();
+    let k = unsafe {
+        with_worker(&mut ctx, worker, 0, |ctx| {
+            let heap = ctx.heap_mut();
+            let inner = heap.alloc_data(0, 0, 1, false);
+            let k = heap.alloc_data(0, 1, 0, false);
+            heap.set_field(k, eml_rt::layout::data_first(1, false), inner)
+                .unwrap();
+            k
+        })
+    };
+    assert!(registry.lock().park(gate, me, k).unwrap().is_none());
+    unsafe { sweep_all(&registry, &mut ctx, 0) }.unwrap();
     let leaks = ctx.leaks();
     assert!(leaks.is_empty(), "{leaks:?}");
 }

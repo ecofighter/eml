@@ -448,9 +448,9 @@ main () =
     assert_eq!((s.completions, s.cancels), (5, 1));
 }
 
-/// 受けの記録がリスナーを持ったまま、本体の `exit` で run が終わる。`main` の終わりの `sweep_all` が、残った
-/// 記録を放してリスナーを落とすので、検査モードの漏れの検査が通る。接続する者はいないので、`took` は出ない
-/// (docs/spec/vm.md の「操作の記録」)。
+/// 受けの記録がリスナーを持ったまま、本体の`exit`でrunが終わる。`exit`はrunを捨てるので片付けはなく、登録表は記録の
+/// 語に触れずに落ち、リスナーの物体は回復が古いヒープと一緒に捨てる。それでもrunは終了コードを持って終わり、
+/// `Machine`は閉じられる。接続する者はいないので、`took`は出ない (docs/spec/vm.mdの「誤り、止めること、終わり」)。
 #[test]
 fn an_op_record_left_at_an_exit_does_not_leak() {
     let src = "\
