@@ -6,12 +6,13 @@
 # 交互の組で測り直す。15回の組の中央値も超えたときだけ門を落とす。どちらかの側で`rejected`か`differs`の行と、片方の側の表に
 # しかない行は、表に出して判定しない。両方の側の表にあって、`rejected`でも`differs`でもないのに数がない行は、測れなかった行
 # なので門を落とす。`--displaced '行=命令 行=命令…'`を付けると、挙げた行の差から配置の差 (命令の数) を引いてから判定する
-# (docs/implementation/benchmarks.mdの「命令の数の測り方」)。配置の差は行のBASEの命令の数の1.0%までしか認めない。
+# (docs/implementation/benchmarks.mdの「命令の数の測り方」)。配置の差は符号が付いてよく、その大きさは行のBASEの命令の数の
+# 1.0%までしか認めない。
 # 使い方: bench/native-gate.sh [--displaced '行=命令 行=命令…'] BASE [組の数]
 set -euo pipefail
 
 usage() {
-  echo "使い方: bench/native-gate.sh [--displaced '行=命令 行=命令…'] BASE [組の数]。BASEはコミット、組の数は1以上の整数、命令は0以上の整数" >&2
+  echo "使い方: bench/native-gate.sh [--displaced '行=命令 行=命令…'] BASE [組の数]。BASEはコミット、組の数は1以上の整数、命令は符号の付いてよい整数" >&2
   exit 2
 }
 
@@ -31,7 +32,7 @@ main() {
   done
   # 書き方の誤りは測る前に断る。表にない行と上限を超えた配置の差は、表を読むcompareが断る
   for item in $displaced; do
-    if [[ ! "$item" =~ ^[^=]+=[0-9]+$ ]]; then
+    if [[ ! "$item" =~ ^[^=]+=-?[0-9]+$ ]]; then
       usage
     fi
   done
@@ -137,12 +138,13 @@ compare() {
       # 表にない行の名前は書き誤りなので、何も判定せずに断る
       for (k = 1; k <= nd; k++)
         if (!(dname[k] in seen)) { printf "bench/native-gate.sh: --displacedの行`%s`は表にない\n", dname[k] > "/dev/stderr"; exit 3 }
-      # 配置の差はBASEの1.0%までで、それを超える差は測ったまま仕事として読む
+      # 配置の差は向きによらず大きさがBASEの1.0%までで、それを超える差は測ったまま仕事として読む
       for (k = 1; k <= nd; k++)
         for (p = 1; p <= pairs; p++) {
           b = v["base", p, dname[k]]
-          if (b ~ /^[0-9]+$/ && 100 * shift[dname[k]] > b + 0) {
-            printf "bench/native-gate.sh: `%s`の配置の差%d命令はBASEの命令の数%dの1.0%%を超える\n", dname[k], shift[dname[k]], b > "/dev/stderr"
+          mag = shift[dname[k]] < 0 ? -shift[dname[k]] : shift[dname[k]]
+          if (b ~ /^[0-9]+$/ && 100 * mag > b + 0) {
+            printf "bench/native-gate.sh: `%s`の配置の差%+d命令の大きさはBASEの命令の数%dの1.0%%を超える\n", dname[k], shift[dname[k]], b > "/dev/stderr"
             exit 3
           }
         }
@@ -189,7 +191,8 @@ compare() {
           printf "| `%s` | %+.3f | %+d | %d | %+.3f | %+d | %s |\n", name, m, ma, d, jm, jma, (jm > 0.5 ? "超えた" : "ok")
         else
           printf "| `%s` | %+.3f | %+d | | | | %s |\n", name, m, ma, (jm > 0.5 ? "超えた" : "ok")
-        if ((name in shift) && d > ma) late[++nl] = sprintf("`%s`の配置の差%d命令は測った差の中央値%+d命令より大きい", name, d, ma)
+        # 配置の差がその向きで測った差を越えるなら、内訳の読み誤りを疑うので書き出す
+        if ((name in shift) && ((d > 0 && d > ma) || (d < 0 && d < ma))) late[++nl] = sprintf("`%s`の配置の差%+d命令は、測った差の中央値%+d命令より%s", name, d, ma, (d > 0 ? "大きい" : "小さい"))
       }
       for (k = 1; k <= nl; k++) { if (k == 1) print ""; print late[k] }
       exit bad

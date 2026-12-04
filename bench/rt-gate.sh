@@ -4,13 +4,14 @@
 # OSとアロケータの状態で命令の数が動きうるempty、println-*、read-*、stdout-*の行 (1つの木の3回では揺れは0だった) と、
 # 記録だけのネイティブの行 (enter、entry-*) は見ない。ほかの行の中央値がどれも+0.1%以下なら0で終わる。
 # `--allow '行 行…' --allow-bound 上限`を付けると、挙げた行は上限 (%) まで許し、その代わり和が負であることを求める。
-# `--displaced '行=命令 行=命令…'`を付けると、挙げた行の差から配置の差 (命令の数) を引いてから、上限と和を判定する
-# (docs/implementation/benchmarks.mdの「命令の数の測り方」)。この門は配置の差を次の門へ持ち越さないので、上限はない。
+# `--displaced '行=命令 行=命令…'`を付けると、挙げた行の差から配置の差 (符号の付いた命令の数) を引いてから、上限と和を
+# 判定する (docs/implementation/benchmarks.mdの「命令の数の測り方」)。この門は配置の差を次の門へ持ち越さないので、上限は
+# ない。表の後に、門の行のうち中央値が-0.1%を下回った行を出す。終了コードは変わらない。
 # 使い方: bench/rt-gate.sh [--allow '行 行…' --allow-bound 上限] [--displaced '行=命令 行=命令…'] BASE [組の数 (既定5)]
 set -euo pipefail
 
 usage() {
-  echo "使い方: bench/rt-gate.sh [--allow '行 行…' --allow-bound 上限] [--displaced '行=命令 行=命令…'] BASE [組の数 (既定5)]。BASEはコミット、組の数は1以上の整数、命令は0以上の整数" >&2
+  echo "使い方: bench/rt-gate.sh [--allow '行 行…' --allow-bound 上限] [--displaced '行=命令 行=命令…'] BASE [組の数 (既定5)]。BASEはコミット、組の数は1以上の整数、命令は符号の付いてよい整数" >&2
   exit 2
 }
 
@@ -30,7 +31,7 @@ main() {
   done
   # 書き方の誤りは測る前に断る。表にない行は、表を読むcompareが断る
   for item in $displaced; do
-    if [[ ! "$item" =~ ^[^=]+=[0-9]+$ ]]; then
+    if [[ ! "$item" =~ ^[^=]+=-?[0-9]+$ ]]; then
       usage
     fi
   done
@@ -66,8 +67,8 @@ main() {
 }
 
 # compare <表を置いたディレクトリ> <組の数> <許す行> <許す行の上限> <配置の差 (行=命令の並び)>: 表を出し、門の行が
-# どれも上限以下なら0を、超えた行があれば1を、表にない行の配置の差を渡されたら2を返す。配置の差は、上限と和の判定の
-# 前に引く
+# どれも上限以下なら0を、超えた行があれば1を、表にない行の配置の差を渡されたら2を返す。配置の差は、符号のまま
+# 上限と和の判定の前に引く。中央値が-0.1%を下回った門の行は表の後に出すだけで、返す値は変えない
 compare() {
   awk -v pairs="$2" -v allow="$3" -v bound="$4" -v displaced="$5" '
     function row(line,    f) {
@@ -122,9 +123,13 @@ compare() {
           printf "| `%s` | %+.3f | %+d | %d | %+.3f | %+d | %s |\n", name, m, ma, d, jm, jma, verdict
         else
           printf "| `%s` | %+.3f | %+d | | | | %s |\n", name, m, ma, verdict
-        if ((name in shift) && d > ma) late[++nl] = sprintf("`%s`の配置の差%d命令は測った差の中央値%+d命令より大きい", name, d, ma)
+        # 配置の差がその向きで測った差を越えるなら、内訳の読み誤りを疑うので書き出す
+        if ((name in shift) && ((d > 0 && d > ma) || (d < 0 && d < ma))) late[++nl] = sprintf("`%s`の配置の差%+d命令は、測った差の中央値%+d命令より%s", name, d, ma, (d > 0 ? "大きい" : "小さい"))
+        if (gated && m < -0.1) fell[++nf] = sprintf("`%s`: 差の中央値%+.3f%% (%+d命令)", name, m, ma)
       }
       for (k = 1; k <= nl; k++) { if (k == 1) print ""; print late[k] }
+      # 下がった行も、節約と主張しないなら上がった行と同じく内訳を調べる (docs/implementation/benchmarks.mdの「命令の数の測り方」)
+      for (k = 1; k <= nf; k++) { if (k == 1) print "\n差の中央値が-0.1%を下回った門の行:"; print fell[k] }
       if (nd > 0) printf "\n門の行の測った差の和: %+d命令\n門の行の判定した差の和: %+d命令\n", msum, sum
       else printf "\n門の行の差の和: %+d命令\n", sum
       if (allow != "" && sum >= 0) { print "和が負でない"; bad = 1 }
