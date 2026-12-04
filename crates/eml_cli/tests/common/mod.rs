@@ -68,21 +68,38 @@ pub fn for_each_file(
     run_entry: bool,
     test: impl Fn(&Path, &Marks) + Sync,
 ) {
-    let mut marked = marked_files(root, extension, run_entry);
+    for_each_file_under(root, root, extension, run_entry, test);
+}
+
+/// `for_each_file`と同じだが、`root`の下の`dir`にあるファイルだけを流す。エントリかどうかは`root`から決める
+/// (docs/implementation/testing.mdの「UI テスト」)。
+pub fn for_each_file_under(
+    root: &Path,
+    dir: &Path,
+    extension: &str,
+    run_entry: bool,
+    test: impl Fn(&Path, &Marks) + Sync,
+) {
+    let mut marked = marked_files(root, dir, extension, run_entry);
     marked.retain(|(_, marks)| !(cfg!(windows) && marks.windows_skip));
     run_marked(&marked, test);
 }
 
-/// `for_each_file`と同じファイルを、`windows: skip`のファイルも残して、印と一緒に返す。ネイティブの下ろしの数え方は
+/// `for_each_file_under`と同じファイルを、`windows: skip`のファイルも残して、印と一緒に返す。ネイティブの下ろしの数え方は
 /// OSによらないので、数える側はどのOSでも同じファイルを見る (docs/implementation/testing.mdの「ネイティブで流す」)。
-pub fn marked_files(root: &Path, extension: &str, run_entry: bool) -> Vec<(PathBuf, Marks)> {
+pub fn marked_files(
+    root: &Path,
+    dir: &Path,
+    extension: &str,
+    run_entry: bool,
+) -> Vec<(PathBuf, Marks)> {
     let mut files = Vec::new();
-    collect(root, extension, &mut files);
+    collect(dir, extension, &mut files);
     files.sort();
     assert!(
         !files.is_empty(),
         "no .{extension} file under {}",
-        root.display()
+        dir.display()
     );
     if let Ok(filter) = std::env::var("EML_UI_FILTER") {
         assert_filter_matches(&filter);

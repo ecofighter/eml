@@ -244,9 +244,6 @@
   - 見直す条件: `miri.rs` にテストを足すとき。または、`eml_vm` の `miri::` のコマンド全体の `user` が予算の半分を超えたとき。
   - 右の子を worker 1 に置く `par` の run (`--workers 2`) は `miri.rs` にない。足すと、Tree Borrows の下で `miri::` のコマンド全体の `user` が 15 秒増え、1つのテストの上限を超えた。worker をまたぐ道は、`eml_rt` の `trusted` の2つのスレッドのテストと ThreadSanitizer ([テスト戦略](../implementation/testing.md) の「ThreadSanitizer」) と、検査モードの N = 2 と 8 の UI テストで確かめる。1回の実行ごとの準備を安くしたときに、足すかを決め直す
   - `Async` のタスクをほかの worker に置く run も `miri.rs` にない。理由は同じである
-- `ui::run` の実時間を5秒の条件に収めること: ファイルを集めて流すテストの全体は5秒以内という条件がある ([テスト戦略](../implementation/testing.md) の「性能のテスト」)。`ui::run` は開発機で1つずつ流して 4.2 秒から 5.3 秒で、条件の前後にある。`par/` と `async/` のファイルを、2つの seed と worker の数 N = 2 と 8 でも流すためである
-  - 後に回した理由: CI の時間の確かめ (`--profile timing -j 1`) の上限は、集めて流す5つのテストでは 10 秒で、まだ収まる。減らし方 (N = 8 の run を `par/` だけにする、N = 2 を N = 8 で通ったファイルだけにするなど) は、N ≥ 2 で確かめる範囲を狭める。
-  - 見直す条件: `ui::run` が開発機で1つずつ流して5秒を続けて超えるとき。
 - CLIのテストが時間切れで子の`eml`を殺すこと (unixではプロセスグループ、Windowsではジョブオブジェクト、またはdropでのkill): nextestのslow-timeoutが止めたテストが、起動した`eml`を残さないようにする
   - 後に回した理由: nextestのslow-timeoutは止まったテストを終わらせるが、CLIのテストが起動した`eml`の子は動き続ける。プロセスの木を殺す方法はOSごとに違う。
   - 見直す条件: CIで残った`eml`が見つかったとき。

@@ -492,7 +492,7 @@ Core IR のテキストは `eml_core_ir::pretty` が書き、`eml_core_ir::parse
 - `run` のテストは `exit` で終わってもよい。`exit` で終わったら、スナップショットの最後に `--- exit: {n} ---` を足す。`n` は `& 255` をしない値である。速いモードでも同じ終了コードであることを確かめる
 - `tests/ui/check-fail/**/*.em` は、診断のエラーが1件以上出ることを確認し、診断の表示をスナップショットにする
 - `tests/ui/run-fail/**/*.em` は、診断のエラーなしでコンパイルでき、実行が実行時エラーで終わることを確認する。エラーまでの出力と実行時エラーのメッセージをスナップショットにする。スナップショットは `run` と同じ `--- stdout ---` と `--- stderr ---` の節の後に、`--- runtime error ---` の節を置く
-- テストは`crates/eml_cli/tests/ui.rs`に置く。`tests/common`の`for_each_file`が最上位のディレクトリの下の`.em`を集め、最上位のディレクトリごとに1つのテスト (`ui::run`、`ui::run_fail`、`ui::check_fail`) がそのファイルを並べて流す。ワーカーの数は、`RUST_TEST_THREADS`があればその値、なければ`available_parallelism()`で、ファイルの数を超えない。`eml_cli`のlib APIをプロセス内で呼び、検査モードと速いモードの2つで実行する (下の「2つのモードで流す」)。`run`と`run-fail`のファイルは、ネイティブでも別のテストが流す (下の「ネイティブで流す」)
+- テストは`crates/eml_cli/tests/ui.rs`に置く。`tests/common`の`for_each_file`が最上位のディレクトリの下の`.em`を集め、最上位のディレクトリごとに1つのテスト (`ui::run_fail`、`ui::check_fail`) がそのファイルを並べて流す。`run/`はファイルが多いので、分類ごとに1つのテスト (`ui::run::<分類>`。たとえば`ui::run::basics`) を置き、そのテストが分類のディレクトリのファイルを流す (`for_each_file_under`)。どのテストも下の「性能のテスト」の時間の条件を守るためである。分類の名前がRustのキーワードなら、`r#`を付けて書く (`ui::run::r#async`)。分類は`ui.rs`の`run_categories!`に並べる。`run/`の直下のディレクトリを名前の順に過不足なく並べていることと、`run/`の直下にファイルがないことは、`every_run_category_has_its_tests`が確かめる。ワーカーの数は、`RUST_TEST_THREADS`があればその値、なければ`available_parallelism()`で、ファイルの数を超えない。`eml_cli`のlib APIをプロセス内で呼び、検査モードと速いモードの2つで実行する (下の「2つのモードで流す」)。`run`と`run-fail`のファイルは、ネイティブでも別のテストが流す (下の「ネイティブで流す」)
 - 1つのファイルが失敗しても残りのファイルを流し、終わりに失敗したファイルをすべて挙げる。文言は `<k> of <n> files failed:` の後に、`<ワークスペースからの相対パス>: <panic の文言>` を1行ずつ並べたものである。同時に失敗したファイルのスナップショットの差分は出力の中で混ざるので、1つを読むには `EML_UI_FILTER=<部分文字列>` で流し直す。ワークスペースからの相対パスにその文字列を含むファイルだけが流れる。この絞り込みは UI テストとトランスクリプトの両方にかかり、どのファイルにも当たらなければ失敗する。打ち間違えた絞り込みで、0個のファイルを流して通るのを防ぐためである。当たるファイルのないテストは通る
 - 1つのファイルが 10 秒を超えて走ると、`still running after 10s: <パス>` を標準エラーに1回出す。テストは1つで多くのファイルを流すので、止まったときにどのファイルかを知らせるためである。nextest は標準エラーを捕まえるので、この行はテストを止めたときの要約か、`--no-capture` で流したときに見える
 - テストは1つのファイル (`<最上位>/<分類>/<名前>.em`) か、1つのディレクトリ (`<最上位>/<分類>/<名前>/main.em`) である。ディレクトリのテストでは `main.em` がエントリで、そのディレクトリが根になる。ディレクトリの中のほかの `.em` は `main.em` から import するモジュールで、単独のテストにしない。1つのファイルのテストはユーザーのモジュールを import しない。根が分類のディレクトリなので、import すると隣のテストのファイルをモジュールとして読んでしまう。ハーネスは、ユーザーのモジュールがエントリだけであることを `Session::user_module_names` で確かめ、依存先のユーザーのモジュールを読み込んだ1つのファイルのテストを失敗にする。標準ライブラリのモジュールはユーザーのモジュールに数えないので、1つのファイルのテストでも `FileIn.open` や `import Fs` を使ってよい
@@ -545,7 +545,7 @@ Core IR のテキストは `eml_core_ir::pretty` が書き、`eml_core_ir::parse
   - `ffi/`: `extern "C"` の C の関数。`libm_*.em` は OS の C の標準ライブラリを `link` で開いて呼び、`cli.rs` もこれを使う。`fixture_*.em` は `eml_test_support` の `fixture_symbols()` に並ぶ Rust の関数 (`eml_fixture_*`) を C の関数として呼ぶ。`link` の item を書かず、プロセス全体の `Linker` にアドレスで登録した記号を引くので、C のコンパイラも共有ライブラリも要らず、どの OS でも同じに動く。fixture のファイルは、最初の行の印の後に `-- fixtures: only runnable through the test harness` の注釈を持つ。名前やディレクトリでなく、この注釈が fixture のファイルを見分ける。`eml run` は fixture の記号を知らないので、`cli.rs` は fixture のファイルを流さない。注釈を持つファイルは、どれも `-- fixture ids: A..B` の行も持つ。`A..B` は A 以上 B 未満の空でない範囲で、ファイルどうしで重ならない。ファイルが使うハンドルの tag は、その範囲に入る。`ffi/` のファイルは 1 から 99 を使い、Rust のテストが fixture を使うときは 100000 から上を使い、テストごとに自分の tag と鍵の番号を持つ。鍵の表と `frees` の表はプロセスで1つで、結合テストの1つのバイナリのテストがすべて共有する (`eml_cli` では UI のファイルとトランスクリプトと `repl.rs` も)。鍵は `gate_wait` で使い切るので、番号を共有してはならない。ファイルごとに番号を分けるのは、`frees` が tag ごとの解放の数を読んで 0 に戻すためで、同じ tag を2つのファイルが使うと、並べて走る実行の数が混ざる。プログラムは、ハンドルをすべて捨てた後で `frees` を1回だけ呼ぶ。1つのファイルの実行は順に走るので、各実行は自分の解放だけを数える。`run-fail/` のファイルは `frees` を読まない。トランスクリプトの道具 (`repl.rs`) の `Repl` も同じ fixture の記号を引く。トランスクリプト `repl/ffi/fixtures.repl` は tag 3 を使うので、UI のファイルは 3 を含む範囲を持たない。`async/` の `blocking_fixture_*.em` は 1000 から上の番号を使い、ハンドルの tag にも鍵の番号 (`eml_fixture_gate_open`、`eml_fixture_gate_wait`、`eml_fixture_handle_wait` の番号) にも、ファイルに書いた範囲 `-- fixture ids: A..B` の中の番号を使う。鍵の表もプロセスで1つなので、tag と同じく番号を分ける。範囲の規則は `ui::fixture_ids_are_disjoint_across_files` が確かめる。ファイルが literal で書く tag と鍵の番号 (`handle_new`、`frees`、`gate_open`、`gate_wait` の最初の引数と、`handle_wait` の2番目の引数) を範囲と照らし、`(1100 + k)` のような計算で作る番号は照らさない
   - `scripts/`: 5本のスクリプト (`wc`、`grep`、`logstat`、`csv2jsonl`、`deploy`)。どれもディレクトリのテストで、入力は `main.args`、`main.stdin` と隣のファイルで与える。1回の起動で主な経路を通す。`deploy` のほかは、同じ処理を Python で書いたもの (`bench/scripts/<名前>.py`) と標準出力と終了コードが一致することを `bench/scripts/compare.sh --fixture <名前>` で確かめてから、スナップショットを受け入れる。UI テストで固定しない経路 (ほかのフラグ、空の入力、誤りの経路) も、`bench/scripts/compare.sh <名前> 引数…` で Python の実装と比べて確かめる ([計測の基準](benchmarks.md) の「スクリプトの計測」)
   - `runtime/`: 実装の性質を確かめるテスト。メモリの解放、スタックの深さ、合流のブロック (`join_points.em`)、末尾呼び出し、部分を共有する型 (`shared_types_*.em`。木として書き下すと列の長さの指数の大きさになる型を、長さ40の列で作る)
-- 部分を共有する型の扱いが指数の時間に戻ると、`runtime/shared_types_*.em` は、終わらないかメモリを使い尽くす形で現れ、テストの失敗としては報告されない。`ui::run` は `run/` のファイルをすべて1つのテストで流すので、1つのファイルが終わらないとテスト全体が止まる。そのファイルの名前は、ハーネスが 10 秒を超えたところで標準エラーに出す (上の UI テストの項目)。nextest は 60 秒でテストを止めて失敗にし、その標準エラーを見せる (「性能のテスト」)
+- 部分を共有する型の扱いが指数の時間に戻ると、`runtime/shared_types_*.em`は、終わらないかメモリを使い尽くす形で現れ、テストの失敗としては報告されない。`ui::run::runtime`は`run/runtime/`のファイルをすべて1つのテストで流すので、1つのファイルが終わらないとテスト全体が止まる。そのファイルの名前は、ハーネスが10秒を超えたところで標準エラーに出す (上のUIテストの項目)。nextestは60秒でテストを止めて失敗にし、その標準エラーを見せる (「性能のテスト」)
 - 実行テストはエントリの `.em` のあるディレクトリを `FileIn.open` の基準ディレクトリにする。入力のファイルはテストの隣に置く。拡張子が `.em` でないファイルは、テストにもモジュールにも数えない
 - `check-fail/` は、主なエラーの番号の範囲 ([診断](../spec/diagnostics.md) の「番号の範囲」) で分ける。機能で分けると、エフェクトの誤りのように E1xxx と E2xxx にまたがるものの置き場所が決まらないためである
   - `syntax/` (E0xxx)、`names/` (E1xxx)、`types/` (E2xxx)、`linearity/` (E3xxx)。`exhaustiveness/` (E4xxx)
@@ -566,7 +566,7 @@ Core IR のテキストは `eml_core_ir::pretty` が書き、`eml_core_ir::parse
 
 ### seed で流す
 
-- `par/` と `async/` の分類 (`run/` と `run-fail/` の両方) のファイルは、逐次の検査モードの run とスナップショット、速いモードとの比べの後で、seed 1 と 2026 の方針 (`Sched::Seeded`) でも検査モードで流す ([VM](../spec/vm.md) の「タスクとスケジュール」)。`ui::run` と `ui::run_fail` の中で流し、ファイルを集めるテストは増やさない。ほかの分類は seed で流さない。`par` も `Async` のタスクもないプログラムはタスクを切り替えないためである。対象を決める規則は `seeded_runs_cover_par_and_async` が確かめる。ただし `-- clock: real (<理由>)` の印のあるファイルは seed の run を流さない (上の「UI テスト」)。
+- `par/`と`async/`の分類 (`run/`と`run-fail/`の両方) のファイルは、逐次の検査モードのrunとスナップショット、速いモードとの比べの後で、seed 1と2026の方針 (`Sched::Seeded`) でも検査モードで流す ([VM](../spec/vm.md) の「タスクとスケジュール」)。`ui::run::par`、`ui::run::r#async`、`ui::run_fail`の中で流し、ファイルを集めるテストは増やさない。ほかの分類はseedで流さない。`par`も`Async`のタスクもないプログラムはタスクを切り替えないためである。対象を決める規則は`seeded_runs_cover_par_and_async`が確かめる。ただし`-- clock: real (<理由>)`の印のあるファイルはseedのrunを流さない (上の「UI テスト」)。
 - 比べるのは、標準出力、標準エラー、書いたファイル、終わり方 (終了コードか誤りの文言) である。`run/par/` と `run/async/` では、スケジュールによらない `RunStats` (`eml_test_support::schedule_independent` を通したもの) も比べる。ただし `run/async/` の run が `exit` で終わったときは `RunStats` を比べない。タスクの `exit` はほかのタスクをスケジュールで決まる位置で捨て、`Finished.stats` はその時点の数だからである。`run/par/` は `exit` で終わっても比べる。逐次か seed のどちらかの run の `cancels` が 0 でなければ、`RunStats` を比べない。取り消しが届くと、届いた時点からそのタスクの仕事が変わるためである。`cancels` は、`Cancelled` の再開のほかに、取り消しの地点が投げると答えた `cancel_point` と、偽を返した `claim_scope` も数える。そのため `cancels` が 0 の run では、どのタスクも取り消しを受けず、本体を最後まで動かした。どちらかの run の `channel_ops` か `channel_waits` が 0 でなければ、`tasks`、`timers`、`dropped_failures`、`channels_swept` だけを比べる (`eml_test_support::channel_independent`)。channel を使う run では、待つかどうかと、送り手が参照を持ち続けた品物の裏返しが順で変わり、ほかの欄がそれに従うためである。代わりに、channel を使うプログラムでは仕事の回数の食い違いが見えなくなる。`try_send` と `try_recv` の成否が順で変わるので、`channel_ops` も比べない。channel を使わず、どちらかの run の `completions` が 0 でなければ、`tasks`、`parks`、`timers`、`dropped_failures`、`shared_objects`、`channels_swept`、`completions` だけを比べる (`eml_test_support::driver_independent`)。操作が受け付けで終わって待ちを省くかはスケジュールで変わり、終わった操作の待ちは perform も切り替えもしないので、VM の仕事の回数と `peak_stack` がそれに従うためである。残す欄は、どれも操作が受け付けで終わったかによらない (下の一覧)。`par/` の run と driver の操作のない run は、今までどおりすべての欄を比べる。`run-fail/` の run は `RunStats` を返さないので、出力と終わり方だけを比べる。食い違えば、``seed N in checked mode on the virtual driver; rerun with `EML_UI_FILTER=<file> …` `` の形の文言で落ちる (`a_seeded_mismatch_names_the_seed`)。スケジュールは seed とプログラムと入力だけで決まるので、その `EML_UI_FILTER` のコマンドで同じ run を流し直せる
 - `par/` と `async/` の分類 (`run/` と `run-fail/`) は、seed の run の後で、分類ごとの worker の run の表 `WORKER_RUNS` でも流す。どの run も `Limits.workers` と方針を変えるだけで、検査モードと仮想の時計は N = 1 の run と同じであり、横取りは求めない。表の run は次のとおりである
   - `par/`: N = 2 と 8 の `Sched::Sequential`
@@ -595,30 +595,30 @@ Core IR のテキストは `eml_core_ir::pretty` が書き、`eml_core_ir::parse
 
 ## ネイティブで流す
 
-`ui::run_native`と`ui::run_fail_native`は、`run/`と`run-fail/`のエントリのファイルを、ネイティブのコード生成器が受け入れるかどうかで数え、受け入れたファイルをネイティブで流す。ファイルは`ui::run`、`ui::run_fail`と同じで、先頭の印の読み方も同じである。違うのは、`windows: skip`の印のあるファイルも残すことである。数えるのはOSによらないので、スナップショットはどのOSでも同じになる。入口のファイルは次の順で扱う。
+`ui::run_native::<分類>`と`ui::run_fail_native`は、`run/`の分類と`run-fail/`のエントリのファイルを、ネイティブのコード生成器が受け入れるかどうかで数え、受け入れたファイルをネイティブで流す。ファイルは`ui::run::<分類>`、`ui::run_fail`と同じで、先頭の印の読み方も同じである。違うのは、`windows: skip`の印のあるファイルも残すことである。数えるのはOSによらないので、スナップショットはどのOSでも同じになる。入口のファイルは次の順で扱う。
 
 1. 印`-- native: skip (<理由>)`のあるファイルは`skipped`に数える
 2. そうでなければファイルをコンパイルし、そのプログラムに`eml_native::unsupported`をかける。返った要素があれば`rejected`に数え、最初の要素の`Form::label`の名前の下に数える
 3. そうでなければ`accepted`に数え、そのプログラムの`let`が呼ぶstdの行を集める。受け入れた`run-fail/`のファイルが`windows: skip`の印を持つとpanicする。`checked only`の数は流して決まるので、Windowsで流せない`run-fail/`のファイルを受け入れると、スナップショットがOSで変わるためである。印を持つ受け入れた`run/`のファイルは、どのOSでも数えて行を集め、Windowsでは流さない
 4. `run-fail/`だけ: ファイルをVMの検査モードで流す。実行は実行時エラーで終わらなければならない。その誤りが`fast_mode_reports`を満たさなければ、ファイルを`checked only`に数えて止める。そうした誤りはVM自身の誤りを意味する。速いモードもネイティブのコードも前提を確かめないので、流すと同じプロセスのほかのファイルのテストを壊しうる (上の「2つのモードで流す」)
 5. ファイルをVMの速いモードとネイティブで流す。どちらの実行も、1つのworker、`Sched::Normal`、同じ印、同じつないだCの関数 (`eml_test_support::link`) を使い、実行ごとに新しいHostと新しい`Control`を持つ。ハーネスは上限の印を2つとも (`-- max-depth:`と`-- max-bytes:`) `RunConfig`の`control`で渡すが、ネイティブのコードが従うのは`max-bytes`だけである。`max-depth`の印を持つファイルは、どれも印`native: skip`を持つ ([ネイティブの実行系](../spec/native.md)の「VMとの違い」の1)。シグナル、時計、GUIの印は無視するので、それらの印のあるファイルをネイティブで流すとpanicする。標準出力、標準エラー、書いたファイル、終わり方 (終了コードか、実行時エラーの文言) が同じことを確かめる。速いネイティブのコードは仕事を数えないので、この手順は`RunStats`を比べない。比べるのは手順6である
-6. `ui::run_native_checked`と`ui::run_fail_native_checked`は、受け入れた各ファイルをもう1回、VMとネイティブの検査モードで、1つのworkerと`Sched::Sequential`で流す。標準出力、標準エラー、書いたファイル、終わり方が同じことと、通った実行では`peak_stack`のほかの`RunStats::fields()`のどの欄も同じ値であること (`eml_test_support::engine_independent`) を求める。ただし、LIRが`par`を持つプログラム (`eml_lir::Program::forks`) のrunでは、`peak_objects`も比べない。1つのworkerでも、VMは`par`の右の子を準備のできた列に積んで後で動かし、ネイティブのコードは左の子のすぐ後に親のフレームの中で動かすので ([ネイティブの実行系](../spec/native.md)の「`par`」)、同時に生きている物体の数が変わるからである。`RunStats`はforkを数えないので、ハーネスは流したプログラムで決める。手順4の`checked only`の規則は当てない。検査モードのネイティブのコードは監査するので、受け入れた`run-fail/`のファイルはどれも比べる。違いは下ろし方かランタイムの誤りで、固定し直す値ではない。手順1から3はハーネスの1つの関数で、どちらのテストもそれを使う
+6. `ui::run_native_checked::<分類>`と`ui::run_fail_native_checked`は、受け入れた各ファイルをもう1回、VMとネイティブの検査モードで、1つのworkerと`Sched::Sequential`で流す。標準出力、標準エラー、書いたファイル、終わり方が同じことと、通った実行では`peak_stack`のほかの`RunStats::fields()`のどの欄も同じ値であること (`eml_test_support::engine_independent`) を求める。ただし、LIRが`par`を持つプログラム (`eml_lir::Program::forks`) のrunでは、`peak_objects`も比べない。1つのworkerでも、VMは`par`の右の子を準備のできた列に積んで後で動かし、ネイティブのコードは左の子のすぐ後に親のフレームの中で動かすので ([ネイティブの実行系](../spec/native.md)の「`par`」)、同時に生きている物体の数が変わるからである。`RunStats`はforkを数えないので、ハーネスは流したプログラムで決める。手順4の`checked only`の規則は当てない。検査モードのネイティブのコードは監査するので、受け入れた`run-fail/`のファイルはどれも比べる。違いは下ろし方かランタイムの誤りで、固定し直す値ではない。手順1から3はハーネスの1つの関数で、どのテストもそれを使う
 
-`ui::run_native`のスナップショットは、数の後に節`unlowered <n>`を持つ。ネイティブのコードが下ろす (`rows::lowering`が`None`でない) 行のうち、受け入れたどの`run/`のファイルも持たない行を、`Extern::ALL`の順に1行ずつ挙げる。ネイティブで流すUIのファイルが覆わない行が、これでわかる。
+`run/`の数のスナップショット (`integration__ui__run_native.snap`) は、数の後に節`unlowered <n>`を持つ。ネイティブのコードが下ろす (`rows::lowering`が`None`でない) 行のうち、受け入れたどの`run/`のファイルも持たない行を、`Extern::ALL`の順に1行ずつ挙げる。ネイティブで流すUIのファイルが覆わない行が、これでわかる。
 
 リストに残る行は、タスクの行も含むstdの関数の中にしかない行である。そのような関数に届くファイルをネイティブのコードは受け入れないので、受け入れた`run/`のファイルでは覆えない。
 
-ネイティブのコードの基準は、VMの検査モードである。ネイティブで流すファイルはどれも、`ui::run`か`ui::run_fail`が検査モードで流して出力をスナップショットと比べ、続けて速いモードで流して検査モードと同じことを確かめる。手順5はネイティブのコードを速いモードと比べるので、通ったネイティブの実行は、検査モードの実行ともスナップショットとも同じになる。手順6は、検査モードのネイティブのコードをそれと直接比べる。
+ネイティブのコードの基準は、VMの検査モードである。ネイティブで流すファイルはどれも、`ui::run::<分類>`か`ui::run_fail`が検査モードで流して出力をスナップショットと比べ、続けて速いモードで流して検査モードと同じことを確かめる。手順5はネイティブのコードを速いモードと比べるので、通ったネイティブの実行は、検査モードの実行ともスナップショットとも同じになる。手順6は、検査モードのネイティブのコードをそれと直接比べる。
 
 このテストのネイティブの実行は、どれも`eml_test_support::execute_native`を通る。成功した速いモードの実行はcensus (`Census::Check`) で、成功した検査モードの実行は検査モードの終わりの検査で終わるので、censusは速いモードの実行だけの、参照の数の安全網である。成功した速いネイティブの実行が不死でない物体を残すと、終わり方が`RuntimeError::Leak`になる。速いモードの実行はリークを報告しないので、手順5が落ちる。実行時エラーで終わるネイティブの実行はcensusに届かないので、`run_fail_native`のネイティブの実行はリークを確かめない ([ネイティブの実行系](../spec/native.md)の「実行の始めと終わり」)。
 
-`EML_UI_TIMES`を置くと、`run_all`はファイルごとに、流す前にそのパスを、終わったら`<ms> <path>`を出す。`RUST_TEST_THREADS=1 EML_UI_TIMES=1 cargo nextest run -p eml_cli --test integration -E 'test(=ui::run_native) | test(=ui::run_fail_native)' --no-capture 2>&1 | sort -n`で1つずつ流すと、最も遅いファイルが最後に並ぶ。生成したコードがプロセスを落としたときは、時間のない最後のパスが落ちたファイルである。
+`EML_UI_TIMES`を置くと、`run_all`はファイルごとに、流す前にそのパスを、終わったら`<ms> <path>`を出す。`RUST_TEST_THREADS=1 EML_UI_TIMES=1 cargo nextest run -p eml_cli --test integration -E 'test(/^ui::run_native::/) | test(=ui::run_fail_native)' --no-capture 2>&1 | sort -n`で1つずつ流すと、最も遅いファイルが最後に並ぶ。生成したコードがプロセスを落としたときは、時間のない最後のパスが落ちたファイルである。
 
 印はほかの印と同じく先頭の印の行に書く (上の「OS ごとのテスト」)。置けるのは`run/`と`run-fail/`のエントリのファイルだけで、ほかの場所に書くとpanicする。印は断ることより優先する。理由は、そのファイルの振る舞いを違えるもの、つまり[ネイティブの実行系](../spec/native.md)の「VMとの違い」の項目を名指す。ネイティブの実行が無視するシグナル、時計、GUIの印を持ち、ネイティブのコードが受け入れるファイルは、理由にその印を名指す。一覧は印そのものなので、docsには写さない。数えるには`grep -rn 'native: skip' tests/ui`を使う。
 
 `-- native-stats: skip (<理由>)`は、手順6でファイルの数を比べない印である。理由は[ネイティブの実行系](../spec/native.md)の「VMとの違い」の項目を名指す。印のあるファイルの数が同じなら、テストは落ちるので、印は理由より長く残らない。ほかの印と同じく、`run/`か`run-fail/`のエントリの先頭の印の行に書く。
 
-数は、テストごとのinstaのファイルスナップショット (`integration__ui__run_native.snap`、`integration__ui__run_fail_native.snap`) と比べる。中身は`accepted`、`skipped`、`rejected`と、名前の順に並べた`rejected`の内訳の行である。`run_fail_native`のスナップショットは、`accepted`の次に`checked only`の行を持つ。`EML_UI_FILTER`を置いたときは、流したファイルだけの数になるので、スナップショットと比べない。数が変わるのは期待値の変更である (上の「テストの変更の運用」)。
+数は、instaのファイルスナップショットと比べる。`run/`の数は`integration__ui__run_native.snap`、`run-fail/`の数は`integration__ui__run_fail_native.snap`と比べる。`run/`のファイルは分類ごとのテストが流すので、`run/`全体の数は`ui::run_native_counts`が比べる。このテストは`run/`のどのファイルにも手順1から3を行い、ファイルを流さない。`checked only`の数は流して決まるので、`run-fail/`の数は`ui::run_fail_native`が比べる。中身は`accepted`、`skipped`、`rejected`と、名前の順に並べた`rejected`の内訳の行である。`run_fail_native`のスナップショットは、`accepted`の次に`checked only`の行を持つ。`EML_UI_FILTER`を置いたときは、流したファイルだけの数になるので、スナップショットと比べない。数が変わるのは期待値の変更である (上の「テストの変更の運用」)。
 
 ## REPL のトランスクリプト
 
@@ -759,11 +759,11 @@ git grep -n -A1 -e 'cfg(unix)\]' -e 'cfg(all(test, unix))\]' -- 'crates/*/tests/
 
 本物の時計を使うテストは、時間の下限 (「以上」) と終わることだけを確かめる。上限は確かめず、止まらないときのための見張りだけを置く。見張りの長さは、測った時間の10倍以上にする。刻みに依って合否が決まるテストは置かない。
 
-ファイルを集めて流す9つのテスト (`ui::run`、`ui::run_fail`、`ui::check_fail`、`ui::run_native`、`ui::run_fail_native`、`ui::run_native_checked`、`ui::run_fail_native_checked`、`repl::transcripts`、`lowering::every_program_lowers_to_the_same_text`) は、1つのファイルが1秒以内で、テスト全体が5秒以内であればよい。この9つはテストの中でファイルを並べて流すので、`.config/nextest.toml`で単独で流し、ほかのテストとコアを取り合わないようにする。テストの中に壁時計の上限を置くのは、止まったことを見つけるためだけにする。上限は測った時間の10倍以上にする。2つの条件に当たらないテストには`#[ignore = "<理由>"]`を付ける。流すコマンドを「よく使うコマンド」に書き、流す時 (何を変えたときか) をそのテストを説明する節に書く。
+ファイルを集めて流すテスト (`ui::run::<分類>`、`ui::run_native::<分類>`、`ui::run_native_checked::<分類>`、`ui::run_native_counts`、`ui::run_fail`、`ui::run_fail_native`、`ui::run_fail_native_checked`、`ui::check_fail`、`repl::transcripts`、`lowering::every_program_lowers_to_the_same_text`) は、1つのファイルが1秒以内で、テスト全体が5秒以内であればよい。`run/`のファイルを流すテストは、この条件を守るために分類ごとに分けてある (上の「UI テスト」)。これらのテストはテストの中でファイルを並べて流すので、`.config/nextest.toml`で単独で流し、ほかのテストとコアを取り合わないようにする。テストの中に壁時計の上限を置くのは、止まったことを見つけるためだけにする。上限は測った時間の10倍以上にする。2つの条件に当たらないテストには`#[ignore = "<理由>"]`を付ける。流すコマンドを「よく使うコマンド」に書き、流す時 (何を変えたときか) をそのテストを説明する節に書く。
 
-nextestは2秒を超えて走るテストを`SLOW`と表示し、60秒で止めて失敗にする。集めて流す9つのテストは10秒ごとに表示し、同じく60秒で止める。`eml_steps`の網羅のexplorerの行は`.config/nextest.toml`に自分のoverrideを持ち、テストを60秒ごとに`SLOW`と表示し、止まったときの備えとして行の上限の15分を過ぎてから止める。止めたテストの標準エラーは要約に出る。
+nextestは2秒を超えて走るテストを`SLOW`と表示し、60秒で止めて失敗にする。集めて流すテストは10秒ごとに表示し、同じく60秒で止める。`eml_steps`の網羅のexplorerの行は`.config/nextest.toml`に自分のoverrideを持ち、テストを60秒ごとに`SLOW`と表示し、止まったときの備えとして行の上限の15分を過ぎてから止める。止めたテストの標準エラーは要約に出る。
 
-CIは、`.config/nextest.toml`の`timing`のprofileで、テストを1つずつ流す (`cargo nextest run --profile timing -j 1`)。このprofileは、`SLOW`と表示する時間 (2秒、集めて流す9つは10秒) を過ぎたテストを止めて失敗にする。条件を破ったテストが、誰も気づかないまま残るのを防ぐためである。時間は開発機での条件の2倍にし、runnerが開発機より遅くても、条件を守るテストは通るようにする。閾値を1つの速さのrunnerに合わせるため、流すのはx86_64のLinuxのrunnerだけにする。
+CIは、`.config/nextest.toml`の`timing`のprofileで、テストを1つずつ流す (`cargo nextest run --profile timing -j 1`)。このprofileは、`SLOW`と表示する時間 (2秒、集めて流すテストは10秒) を過ぎたテストを止めて失敗にする。条件を破ったテストが、誰も気づかないまま残るのを防ぐためである。時間は開発機での条件の2倍にし、runnerが開発機より遅くても、条件を守るテストは通るようにする。閾値を1つの速さのrunnerに合わせるため、流すのはx86_64のLinuxのrunnerだけにする。
 
 macOSでは、プロセスで最初にOSの検証器(`SecPolicyCreateSSL`)を通して証明書を調べるとき、実行ファイルのあるディレクトリを読む。テストのバイナリは`target/debug/deps`に置かれるので、インクリメンタルビルドの古いファイルがそこに数十万個たまると、OSの検証器に届くテスト(`eml_tls`の`platform::`と`eml_cli`の`tls::`)は1つに数秒かかる。すると`tls::`はサーバーの5秒の見張りを超えて失敗する。`cargo clean --profile dev`で時間は戻る。CIは新しいツリーでビルドするので、これは起きない。
 
@@ -914,7 +914,7 @@ devプロファイル (`cargo nextest run`と`cargo test`もこれを使う) は
 cargo test --workspace -q                            # すべてのテスト (手元の全体の実行。1つのcrateの短いループではcargo test -p。性能のテスト)
 cargo build                                          # すべてのcrate
 cargo nextest run                                    # 同じテストをCIと同じくテストごとのプロセスで流す (開発機のmacOSでは10倍ほど遅い)
-cargo nextest run -j 1                               # ふだんの実行の条件を確かめる (1秒を超えるのは集めて流す9つだけ。性能のテスト)
+cargo nextest run -j 1                               # ふだんの実行の条件を確かめる (1秒を超えるのは集めて流すテストだけ。性能のテスト)
 cargo nextest run --profile timing -j 1              # CI の時間の検査 (SLOW の時間を過ぎたテストを失敗にする。性能のテスト)
 cargo nextest run -p eml_syntax --test integration parser::empty_file    # 1つのテスト
 cargo nextest run -p eml_cli --test integration -E 'test(ui::)'          # UI テスト
@@ -922,8 +922,8 @@ cargo nextest run -p eml_io -p eml_rows -E 'test(tls_off::) | test(gui_off::)'  
 cargo nextest run --features eml_cli/gui-native   # nativeのGUIのbackendを足して組む (CIのgui-nativeのジョブ。テストはstubで流れる)
 cargo build --features eml_cli/gui-native         # nativeのGUIのbackend (macOSはAppKit、LinuxはQt 6、WindowsはWinUI 3) を足して組む。既定に入らないので、既定のビルドはtoolkitの開発用のファイルを要らない。clippyとnextestも同じフラグを取り、テストはどれもstubで流れる
 EML_UI_FILTER=basics/hello.em cargo nextest run -p eml_cli --test integration -E 'test(ui::)'   # 1つの UI テストだけ流す
-EML_UI_FILTER=/par/ cargo nextest run -p eml_cli --test integration -E 'test(=ui::run) | test(=ui::run_fail)'   # par の UI テスト (逐次と2つの seed。seed で流す)
-EML_UI_FILTER=par/nested.em cargo nextest run -p eml_cli --test integration -E 'test(=ui::run)'   # seed の run の食い違いを再現する
+EML_UI_FILTER=/par/ cargo nextest run -p eml_cli --test integration -E 'test(=ui::run::par) | test(=ui::run_fail)'   # parのUIテスト (逐次と2つのseed。seedで流す)
+EML_UI_FILTER=par/nested.em cargo nextest run -p eml_cli --test integration -E 'test(=ui::run::par)'   # seedのrunの食い違いを再現する
 cargo insta review                                   # スナップショットの承認
 cargo insta test --test-runner nextest --accept      # テストを流し、スナップショットを受け入れる
 cargo clippy --all-targets -- -D warnings && cargo fmt

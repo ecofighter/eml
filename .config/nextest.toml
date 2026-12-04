@@ -3,18 +3,19 @@
 slow-timeout = { period = "2s", terminate-after = 30 }
 fail-fast = false
 
-# テストの中でファイルを並べて流す9つのテスト。`test(=…)`は完全一致なので、名前を変えたらここも直す
+# テストの中でファイルを並べて流すテスト (docs/implementation/testing.mdの「性能のテスト」)。`test(=…)`は完全一致で、
+# `/^ui::run(_native|_native_checked)?::/`は`run/`の分類ごとのテストに当たる。名前を変えたらここも直す
 [[profile.default.overrides]]
-filter = 'test(=ui::run) | test(=ui::run_fail) | test(=ui::check_fail) | test(=repl::transcripts) | test(=lowering::every_program_lowers_to_the_same_text) | test(=ui::run_native) | test(=ui::run_fail_native) | test(=ui::run_native_checked) | test(=ui::run_fail_native_checked)'
+filter = 'test(/^ui::run(_native|_native_checked)?::/) | test(=ui::run_native_counts) | test(=ui::run_fail) | test(=ui::run_fail_native) | test(=ui::run_fail_native_checked) | test(=ui::check_fail) | test(=repl::transcripts) | test(=lowering::every_program_lowers_to_the_same_text)'
 threads-required = "num-cpus"
 slow-timeout = { period = "10s", terminate-after = 6 }
 
-# CIの時間の検査。1つずつ流し、`SLOW`と表示する時間を過ぎたテストを止めて失敗にする。上の9つは名前を合わせて直す
+# CIの時間の検査。1つずつ流し、`SLOW`と表示する時間を過ぎたテストを止めて失敗にする。ファイルを集めて流すテストには、上と同じ名前を並べる
 [profile.timing]
 slow-timeout = { period = "2s", terminate-after = 1 }
 
 [[profile.timing.overrides]]
-filter = 'test(=ui::run) | test(=ui::run_fail) | test(=ui::check_fail) | test(=repl::transcripts) | test(=lowering::every_program_lowers_to_the_same_text) | test(=ui::run_native) | test(=ui::run_fail_native) | test(=ui::run_native_checked) | test(=ui::run_fail_native_checked)'
+filter = 'test(/^ui::run(_native|_native_checked)?::/) | test(=ui::run_native_counts) | test(=ui::run_fail) | test(=ui::run_fail_native) | test(=ui::run_fail_native_checked) | test(=ui::check_fail) | test(=repl::transcripts) | test(=lowering::every_program_lowers_to_the_same_text)'
 slow-timeout = { period = "10s", terminate-after = 1 }
 
 # eml_stepsの網羅のexplorer。CIの自分の行でreleaseで流す。テストを止めるのは、止まったときの備えとして行の上限の15分

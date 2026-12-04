@@ -20,8 +20,8 @@ use eml_native::rows::lowering;
 use eml_rt::Fault;
 
 use crate::common::{
-    Marks, assert_filter_matches, for_each_file, is_entry, leading_marks, marked_files, marks_of,
-    run_all, run_marked, temp_project, windows_skip, workers_skip,
+    Marks, assert_filter_matches, for_each_file, for_each_file_under, is_entry, leading_marks,
+    marked_files, marks_of, run_all, run_marked, temp_project, windows_skip, workers_skip,
 };
 
 fn ui_root() -> PathBuf {
@@ -468,13 +468,17 @@ fn seeded_label(seed: u64, signals: &[VirtualSignal]) -> String {
     format!("seed {seed} in checked mode on the virtual driver{marks}")
 }
 
-/// 食い違ったときの文言に、`path` の run を流し直すコマンドを書く。seed と worker の方針の run は CLI で選べないので、
-/// ファイルを流すテストごと流し直す。テストの名前は `path` の上の階層 (`run/` か `run-fail/`) で決まる。
+/// 食い違ったときの文言に、`path`のrunを流し直すコマンドを書く。seedとworkerの方針のrunはCLIで選べないので、
+/// ファイルを流すテストごと流し直す。テストの名前は`path`の上の階層 (`run-fail/`か、`run/`の分類) で決まる。
 fn rerun_hint(path: &Path) -> String {
     let test = if path.starts_with(ui_root().join("run-fail")) {
-        "run_fail"
+        "run_fail".to_string()
     } else {
-        "run"
+        let category = RUN_CATEGORIES
+            .iter()
+            .find(|test| path.starts_with(category_dir(test)))
+            .expect("a file under run/ is in a listed category");
+        format!("run::{category}")
     };
     format!(
         "rerun with `EML_UI_FILTER=<file> cargo nextest run -p eml_cli --test integration -E 'test(=ui::{test})'`"
@@ -693,43 +697,121 @@ fn fast_mode_reports(error: &RuntimeError) -> bool {
     )
 }
 
+/// `run/`の分類の名前を並べ、分類ごとにVMで流すテスト (`ui::run::<分類>`)、ネイティブで流すテスト
+/// (`ui::run_native::<分類>`)、検査モードのネイティブで流すテスト (`ui::run_native_checked::<分類>`) を作る。
+/// どのテストも時間の条件を守るようにするためである (docs/implementation/testing.mdの「性能のテスト」)。
+/// 分類が`async`のようにRustのキーワードなら、`r#`を付けて書く。
+macro_rules! run_categories {
+    ($($category:ident)*) => {
+        const RUN_CATEGORIES: &[&str] = &[$(stringify!($category)),*];
+
+        mod run {
+            $(#[test]
+            fn $category() {
+                super::run_category(stringify!($category));
+            })*
+        }
+
+        mod run_native {
+            $(#[test]
+            fn $category() {
+                super::run_native_category(stringify!($category));
+            })*
+        }
+
+        mod run_native_checked {
+            $(#[test]
+            fn $category() {
+                super::run_native_checked_category(stringify!($category));
+            })*
+        }
+    };
+}
+
+run_categories! {
+    arrays r#async basics bits borrow byte bytes chars classes data effects ffi files float functions gui http io
+    kinds linearity lists modules panic par records reuse runtime scripts std strings tls unboxed unwind var
+}
+
+/// テストの名前 (`RUN_CATEGORIES`の要素) が指す`run/`の下のディレクトリ。
+fn category_dir(test: &str) -> PathBuf {
+    ui_root()
+        .join("run")
+        .join(test.strip_prefix("r#").unwrap_or(test))
+}
+
+/// `run/`の直下はどれも分類のディレクトリで、どの分類にもテストがある。分類を足して`run_categories!`に書き忘れると、
+/// その分類のファイルを流すテストがなくなるためである。
 #[test]
-fn run() {
-    for_each_file(&ui_root().join("run"), "em", true, |path, marks| {
-        let Entry::Test(suffix) = classify(path, "run") else {
-            return;
-        };
-        let extra = extra_runs(&suffix, marks);
-        let (program, root, diagnostics) = compile(path, &suffix);
-        let ran = execute_in(
-            &program,
-            path,
-            &root,
-            marks,
-            true,
-            Sched::Sequential,
-            1,
-            Engine::Vm,
+fn every_run_category_has_its_tests() {
+    let mut on_disk = Vec::new();
+    for entry in fs::read_dir(ui_root().join("run")).unwrap() {
+        let path = entry.unwrap().path();
+        assert!(
+            path.is_dir(),
+            "{} must be in a category directory under tests/ui/run/",
+            path.display()
         );
-        assert!(ran.result.is_ok(), "{:?}\n{diagnostics}", ran.result);
-        let (stdout, stderr, written) = (&ran.stdout, &ran.stderr, &ran.written);
-        let exit = match ran.result {
-            Ok(Some(code)) => format!("--- exit: {code} ---\n"),
-            _ => String::new(),
-        };
-        snapshot_settings(path, &suffix).bind(|| {
-            insta::assert_snapshot!(format!(
-                "--- stdout ---\n{stdout}--- stderr ---\n{diagnostics}{stderr}{written}{exit}"
-            ));
-        });
-        assert_fast_mode_agrees(&suffix, &program, path, &root, marks, &ran);
-        if extra.seeds {
-            assert_seeds_agree(&suffix, &program, path, &root, marks, &ran);
-        }
-        if extra.workers {
-            assert_workers_agree(&suffix, &program, path, &root, marks, &ran);
-        }
+        on_disk.push(path);
+    }
+    on_disk.sort();
+    let listed: Vec<PathBuf> = RUN_CATEGORIES
+        .iter()
+        .map(|test| category_dir(test))
+        .collect();
+    assert_eq!(
+        listed, on_disk,
+        "run_categories! must list the directories of tests/ui/run/ in order"
+    );
+}
+
+fn run_category(test: &str) {
+    for_each_file_under(
+        &ui_root().join("run"),
+        &category_dir(test),
+        "em",
+        true,
+        run_file,
+    );
+}
+
+/// `run/`の1つのファイルを流す。
+fn run_file(path: &Path, marks: &Marks) {
+    let Entry::Test(suffix) = classify(path, "run") else {
+        return;
+    };
+    let extra = extra_runs(&suffix, marks);
+    let (program, root, diagnostics) = compile(path, &suffix);
+    let ran = execute_in(
+        &program,
+        path,
+        &root,
+        marks,
+        true,
+        Sched::Sequential,
+        1,
+        Engine::Vm,
+    );
+    assert!(ran.result.is_ok(), "{:?}\n{diagnostics}", ran.result);
+    let (stdout, stderr, written) = (&ran.stdout, &ran.stderr, &ran.written);
+    let exit = match ran.result {
+        Ok(Some(code)) => format!("--- exit: {code} ---\n"),
+        _ => String::new(),
+    };
+    // instaは名前のないスナップショットを囲む関数の名前で呼ぶので、スナップショットの名前`run`を書く
+    snapshot_settings(path, &suffix).bind(|| {
+        insta::assert_snapshot!(
+            "run",
+            format!("--- stdout ---\n{stdout}--- stderr ---\n{diagnostics}{stderr}{written}{exit}")
+        );
     });
+    assert_fast_mode_agrees(&suffix, &program, path, &root, marks, &ran);
+    if extra.seeds {
+        assert_seeds_agree(&suffix, &program, path, &root, marks, &ran);
+    }
+    if extra.workers {
+        assert_workers_agree(&suffix, &program, path, &root, marks, &ran);
+    }
 }
 
 #[test]
@@ -782,7 +864,7 @@ fn run_fail_file(path: &Path, marks: &Marks) {
 
 /// `run/`と`run-fail/`のエントリを、ネイティブのコード生成器が受け入れるか断るかで数える。数えるのはOSによらないので、
 /// `windows: skip`のファイルも数える。`run_fail_native`は、受け入れたファイルのうち、VMの検査モードの実行が
-/// 検査モードだけが見つける誤りで終わったものを`checked only`に数える。`run_native`は、ネイティブのコードが下ろす行のうち、
+/// 検査モードだけが見つける誤りで終わったものを`checked only`に数える。`run_native_counts`は、ネイティブのコードが下ろす行のうち、
 /// 受け入れたどのファイルも持たないものを`unlowered`に挙げる (docs/implementation/testing.mdの「ネイティブで流す」)。
 #[derive(Debug, Default)]
 struct NativeTally {
@@ -852,11 +934,11 @@ struct NativeFile<'a> {
 
 /// 「ネイティブで流す」の手順1から3で、ネイティブのコードがどのファイルを流すかを決める唯一の所である。`native: skip`の
 /// 印のファイルと、`eml_native::unsupported`が断るファイルを除き、受け入れた`run-fail`のファイルがWindowsの印を持たない
-/// ことを求める。このOSで流せる受け入れた各ファイルで`body`を呼び、受け入れないファイルも含めて数えた結果を返す
-/// (docs/implementation/testing.mdの「ネイティブで流す」)。
-fn for_each_native_file(top: &str, body: impl Fn(&NativeFile) + Sync) -> NativeTally {
+/// ことを求める。`top`の下の`dir`にあるファイルのうち、このOSで流せる受け入れた各ファイルで`body`を呼び、受け入れないファイルも
+/// 含めて数えた結果を返す (docs/implementation/testing.mdの「ネイティブで流す」)。
+fn for_each_native_file(top: &str, dir: &Path, body: impl Fn(&NativeFile) + Sync) -> NativeTally {
     let run_fail = top == "run-fail";
-    let marked = marked_files(&ui_root().join(top), "em", true);
+    let marked = marked_files(&ui_root().join(top), dir, "em", true);
     let tally = Mutex::new(NativeTally::default());
     run_marked(&marked, |path, marks| {
         let Entry::Test(suffix) = classify(path, top) else {
@@ -911,14 +993,14 @@ fn for_each_native_file(top: &str, body: impl Fn(&NativeFile) + Sync) -> NativeT
     tally.into_inner().unwrap()
 }
 
-/// `run_native`と`run_fail_native`の本体。受け入れるファイルは`for_each_native_file`が決める。受け入れた各ファイルを
+/// `ui::run_native::<分類>`と`run_fail_native`の本体。受け入れるファイルは`for_each_native_file`が決める。受け入れた各ファイルを
 /// VMの速いモードとネイティブで流し、2つの実行が同じになることを確かめる。`run-fail`のファイルは、先にVMの検査モードで
 /// 流す。その実行が検査モードだけが見つける誤りを報告したら、VM自身の誤りなので、ネイティブでは流さない
 /// (docs/implementation/testing.mdの「ネイティブで流す」)。
-fn native_entries(name: &str, top: &str) {
+fn native_entries(top: &str, dir: &Path) -> NativeTally {
     let run_fail = top == "run-fail";
     let checked_only = AtomicUsize::new(0);
-    let mut tally = for_each_native_file(top, |file| {
+    let mut tally = for_each_native_file(top, dir, |file| {
         let run = |debug_heap, sched, engine| {
             execute_in(
                 &file.program,
@@ -952,17 +1034,22 @@ fn native_entries(name: &str, top: &str) {
         );
     });
     tally.checked_only = checked_only.into_inner();
+    tally
+}
+
+/// 数をスナップショットの`name`と比べる。
+fn assert_native_counts(name: &str, tally: &NativeTally, run_fail: bool) {
     // 一部のファイルだけを流したときの数は、スナップショットの数と合わない
     if std::env::var_os("EML_UI_FILTER").is_none() {
         insta::assert_snapshot!(name, tally.render(run_fail));
     }
 }
 
-/// `run_native_checked`と`run_fail_native_checked`の本体 (手順6)。受け入れた各ファイルを、もう1回、VMとネイティブの
+/// `ui::run_native_checked::<分類>`と`run_fail_native_checked`の本体 (手順6)。受け入れた各ファイルを、もう1回、VMとネイティブの
 /// 検査モードで、1つのworkerと`Sched::Sequential`で流す (docs/implementation/testing.mdの「ネイティブで流す」)。
-fn native_checked_entries(top: &str) {
+fn native_checked_entries(top: &str, dir: &Path) {
     let run_fail = top == "run-fail";
-    for_each_native_file(top, |file| {
+    for_each_native_file(top, dir, |file| {
         assert_checked_native_agrees(file, run_fail, Sched::Sequential, 1);
     });
 }
@@ -1018,24 +1105,30 @@ fn assert_checked_native_agrees(file: &NativeFile, run_fail: bool, sched: Sched,
     );
 }
 
+fn run_native_category(test: &str) {
+    native_entries("run", &category_dir(test));
+}
+
+/// `run/`のファイルは分類ごとのテストが流すので、`run/`全体の数は、流さずに数えるこのテストが比べる。
 #[test]
-fn run_native() {
-    native_entries("run_native", "run");
+fn run_native_counts() {
+    let tally = for_each_native_file("run", &ui_root().join("run"), |_| {});
+    assert_native_counts("run_native", &tally, false);
 }
 
 #[test]
 fn run_fail_native() {
-    native_entries("run_fail_native", "run-fail");
+    let tally = native_entries("run-fail", &ui_root().join("run-fail"));
+    assert_native_counts("run_fail_native", &tally, true);
 }
 
-#[test]
-fn run_native_checked() {
-    native_checked_entries("run");
+fn run_native_checked_category(test: &str) {
+    native_checked_entries("run", &category_dir(test));
 }
 
 #[test]
 fn run_fail_native_checked() {
-    native_checked_entries("run-fail");
+    native_checked_entries("run-fail", &ui_root().join("run-fail"));
 }
 
 #[test]
