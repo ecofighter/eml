@@ -377,7 +377,8 @@ pub(super) fn define_apply<M: Module>(
     b.switch_to_block(pap);
     let argv = mem::spill(&mut b, values);
     let count = b.ins().iconst(types::I64, args as i64);
-    let service = module.declare_func_in_func(imports.entry("eml_nrt_pap"), b.func);
+    let service = imports.entry(module, "eml_nrt_pap");
+    let service = module.declare_func_in_func(service, b.func);
     let call = b.ins().call(service, &[ctx, clo, argv, count]);
     let made = b.inst_results(call)[0];
     b.ins().return_(&[made]);
@@ -400,7 +401,8 @@ pub(super) fn define_apply<M: Module>(
         b.switch_to_block(check);
         let me = module.declare_func_in_func(own, b.func);
         let me = b.ins().func_addr(types::I64, me);
-        let safepoint = module.declare_func_in_func(imports.entry("eml_nrt_safepoint"), b.func);
+        let safepoint = imports.entry(module, "eml_nrt_safepoint");
+        let safepoint = module.declare_func_in_func(safepoint, b.func);
         b.ins().call(safepoint, &[ctx, me]);
         b.ins().jump(nest, &[]);
         b.switch_to_block(nest);
@@ -418,7 +420,8 @@ pub(super) fn define_apply<M: Module>(
         let (cleanup, hot) = unwind::if_aborting(&mut b, ctx, &[]);
         b.switch_to_block(cleanup);
         glue.count(&mut b, module, COUNT_UNWOUND_FRAMES);
-        let decref = module.declare_func_in_func(imports.entry("eml_rt_decref"), b.func);
+        let decref = imports.entry(module, "eml_rt_decref");
+        let decref = module.declare_func_in_func(decref, b.func);
         b.ins().call(decref, &[ctx, last]);
         let placeholder = b.ins().iconst(types::I64, mem::UNIT);
         b.ins().return_(&[placeholder]);

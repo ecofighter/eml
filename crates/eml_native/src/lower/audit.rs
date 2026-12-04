@@ -137,7 +137,7 @@ impl<'a> Glue<'a> {
         module: &mut M,
         symbol: &'static str,
     ) -> FuncRef {
-        let id = self.imports.entry(symbol);
+        let id = self.imports.entry(module, symbol);
         *self
             .refs
             .entry(symbol)

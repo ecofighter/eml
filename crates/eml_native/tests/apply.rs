@@ -172,6 +172,40 @@ fn entry$main() -> unit {
     assert_eq!(native(text), (String::new(), Ok(Some(3))));
 }
 
+#[test]
+fn an_entry_named_only_by_function_value_code_resolves() {
+    // `eml_nrt_pap`を名指すのは、プログラムのすべての関数の後で下ろす`eml$apply$1`だけなので、エントリはそこで宣言する。
+    // runはそれを解決してPAPを作り、`eml$pap$1`が2つの引数で`add`を呼ぶ (docs/spec/native.mdの「関数の形」)
+    let text = "\
+fn add(a.0: tobj, b.1: tobj) -> tobj {
+  let x.2: int = unbox a.0
+  decref a.0
+  let y.3: int = unbox b.1
+  decref b.1
+  let z.4: int = extern \"Prelude.Num Int.+\"(x.2, y.3)
+  let r.5: tobj = box z.4
+  return r.5
+}
+fn entry$main() -> unit {
+  let a.0: tobj = box 2
+  let p.1: tobj = apply &add(a.0)
+  let b.2: tobj = box 3
+  let r.3: tobj = apply p.1(b.2)
+  let n.4: int = unbox r.3
+  decref r.3
+  let t.5: obj = extern \"Prelude.Show Int.show\"(n.4)
+  let u.6: unit = extern Prelude.println(t.5)
+  return u.6
+}
+";
+    for function in ["add", "entry$main"] {
+        assert!(!clif(text, function).contains("%eml_nrt_pap"), "{function}");
+    }
+    assert!(clif(text, "eml$apply$1").contains("%eml_nrt_pap"));
+    agree(text);
+    assert_eq!(native(text), ("5\n".to_string(), Ok(None)));
+}
+
 /// 引数を1つ取り、2つの引数を待つ関数の値を返す`make`と、その値の`add`。`add`の最初の引数は`++`で作る文字列で、
 /// `make`の結果と残りの引数がそろわなければ、それが漏れる。
 const MAKE: &str = "\

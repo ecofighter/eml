@@ -183,7 +183,8 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
 
     /// エントリ`symbol`を`args`で呼び、結果を返す。
     pub fn call_entry(&mut self, symbol: &str, args: &[Value]) -> Option<Value> {
-        let callee = self.func_ref(self.imports.entry(symbol));
+        let id = self.imports.entry(self.module, symbol);
+        let callee = self.func_ref(id);
         let mut all = Vec::with_capacity(args.len() + 1);
         all.push(self.ctx);
         all.extend_from_slice(args);

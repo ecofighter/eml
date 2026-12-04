@@ -40,11 +40,12 @@ impl<M: Module> FnLower<'_, '_, M> {
     }
 
     fn counted(&mut self, w: Value, repr: Repr, step: Step) {
-        let slow = self.func_ref(self.imports.entry(step.slow()));
-        let audit = self
-            .imports
-            .checked
-            .then(|| self.func_ref(self.imports.entry(audit::rc_entry(step))));
+        let slow = self.imports.entry(self.module, step.slow());
+        let slow = self.func_ref(slow);
+        let audit = self.imports.checked.then(|| {
+            let audit = self.imports.entry(self.module, audit::rc_entry(step));
+            self.func_ref(audit)
+        });
         counted(&mut self.b, self.ctx, slow, audit, w, repr, step);
     }
 }

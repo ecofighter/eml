@@ -1,6 +1,7 @@
 //! LIRをCLIFに下ろす。どの関数を定義するよりも前にプログラムのすべての関数と`apply`の補助の関数を宣言するので、本体は
-//! それらのどれも名指せる。クロージャのエントリは、データの記号と同じく本体が初めて使うときに宣言し、本体の後で定義する。
-//! PAPのアダプタはコードが名指さず、`Image.paps`だけが指すので、最後に宣言して定義する (docs/spec/native.md の「関数の形」)。
+//! それらのどれも名指せる。エントリとクロージャのエントリは、データの記号と同じく下ろしたコードが初めて名指すときに宣言し、
+//! クロージャのエントリは本体の後で定義する。
+//! PAPのアダプタはコードが名指さず、`Image.paps`だけが指すので、最後に宣言して定義する (docs/spec/native.mdの「関数の形」)。
 mod apply;
 mod audit;
 mod c;
@@ -15,6 +16,7 @@ pub mod rows;
 mod safepoint;
 mod unwind;
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 use cranelift_codegen::Context;
@@ -59,7 +61,8 @@ pub struct Lowered {
 struct Imports {
     /// 検査モードの下ろし方か。監査を出す (docs/spec/native.mdの「検査モード」)。
     checked: bool,
-    entries: HashMap<&'static str, FuncId>,
+    /// 宣言したエントリ。下ろしたコードが初めて名指したときに宣言する。
+    entries: RefCell<HashMap<&'static str, FuncId>>,
     raise: FuncId,
     /// `eml$apply$<m>`。添字が`m - 1`である。
     applies: Vec<FuncId>,
@@ -70,11 +73,21 @@ struct Imports {
 }
 
 impl Imports {
-    fn entry(&self, symbol: &str) -> FuncId {
-        *self
-            .entries
-            .get(symbol)
-            .unwrap_or_else(|| panic!("no runtime entry `{symbol}`"))
+    /// エントリ`symbol`の宣言。下ろしたコードがエントリを名指すのは、どれもここを通る。2つのモードの行は記号と種類が
+    /// 同じ (`eml_nrt`の単体テストが固定する) なので、速いモードの表の宣言は検査モードのコードにも使える
+    fn entry<M: Module>(&self, module: &mut M, symbol: &str) -> FuncId {
+        if let Some(&id) = self.entries.borrow().get(symbol) {
+            return id;
+        }
+        let entry = eml_nrt::entries::<eml_nrt::mode::Fast>()
+            .find(|entry| entry.symbol == symbol)
+            .unwrap_or_else(|| panic!("no runtime entry `{symbol}`"));
+        // 宣言は領域を使わず、エントリの記号はほかの種類の記号と重ならない接頭辞を持つので、宣言が失敗するのは下ろしの
+        // 誤りだけである (docs/spec/native.mdの「関数の形」)
+        let id = declare_import(module, Import::Entry(entry))
+            .unwrap_or_else(|error| panic!("a runtime entry cannot be declared: {error}"));
+        self.entries.borrow_mut().insert(entry.symbol, id);
+        id
     }
 
     fn apply(&self, args: usize) -> FuncId {
@@ -145,13 +158,8 @@ pub fn program<M: Module>(
     lowering: Lowering,
 ) -> Built<Lowered> {
     let program: &Program = trusted;
-    // エントリと`eml$raise`は、プログラムの関数より前に決まった順で宣言する。どの本体もそれらを名指せ、その番号は
-    // プログラムによらない。2つのモードの行は記号と種類が同じ (`eml_nrt`の単体テストが固定する) なので、速いモードの表の
-    // 宣言は検査モードのコードにも使える
-    let mut entries = HashMap::new();
-    for entry in eml_nrt::entries::<eml_nrt::mode::Fast>() {
-        entries.insert(entry.symbol, declare_import(module, Import::Entry(entry))?);
-    }
+    // `eml$raise`は、プログラムの関数より前に宣言するので、どの本体も名指せる。エントリは、コードが初めて名指したときに
+    // 宣言する (`Imports::entry`)
     let raise =
         module.declare_function(names::RAISE, Linkage::Local, &unwind::raise_signature())?;
     let mut applies = Vec::new();
@@ -175,7 +183,7 @@ pub fn program<M: Module>(
     }
     let imports = Imports {
         checked: lowering.checked,
-        entries,
+        entries: RefCell::default(),
         raise,
         applies,
         c_functions,

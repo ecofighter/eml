@@ -99,7 +99,8 @@ pub(super) fn define_raise<M: Module>(mut b: FunctionBuilder, module: &mut M, im
     let mut glue = Glue::new(imports, ctx);
     // `eml_nrt_failed`は節と引数を4語まで書く
     let (out, address) = mem::out_words(&mut b, 4);
-    let failed = module.declare_func_in_func(imports.entry("eml_nrt_failed"), b.func);
+    let failed = imports.entry(module, "eml_nrt_failed");
+    let failed = module.declare_func_in_func(failed, b.func);
     let mut args = params;
     args.push(address);
     let call = b.ins().call(failed, &args);

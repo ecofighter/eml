@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use cranelift_jit::{JITBuilder, JITModule};
+use cranelift_jit::JITModule;
 use cranelift_module::{Module, ModuleError};
 use eml_cabi::Linked;
 use eml_extern::ExternEffect;
@@ -336,11 +336,12 @@ impl NativeMachine {
                 .or_insert_with(|| effect_number(next));
         }
         let mut builder = jit_builder().map_err(|error| LoadError::Module(error.to_string()))?;
-        if checked {
-            register_entries::<Checked>(&mut builder);
+        // ビルダーは後から渡した引く関数を先に試すので、エントリの名前は`dlsym`より先にマシンのモードの表で引く
+        builder.symbol_lookup_fn(if checked {
+            Box::new(entry_address::<Checked>)
         } else {
-            register_entries::<Fast>(&mut builder);
-        }
+            Box::new(entry_address::<Fast>)
+        });
         // `fits`が成り立ったので、`Linked`の約束により、どの呼ぶ先もそのCの関数の宣言の記号を解決した関数で、どのdtorも
         // そのハンドルの型の宣言のdtorである。生成したコードは、それらを記号の名前でだけ名指す
         // (docs/spec/native.md の「Cの関数の呼び出し」)
@@ -779,11 +780,14 @@ unsafe fn run_in<M: Engine>(
     unsafe { eml_nrt::run::run::<M>(image, entrances, config, host, options, driver) }
 }
 
-/// `builder`に、モード`M`のどのエントリのアドレスも渡す。`M`は、マシンの下ろし方とrunのモードである。
-fn register_entries<M: Engine>(builder: &mut JITBuilder) {
-    for entry in eml_nrt::entries::<M>() {
-        builder.symbol(entry.symbol, (entry.address)());
-    }
+/// モード`M`のエントリ`name`のアドレス。`M`は、マシンの下ろし方とrunのモードである。ビルダーは、finalizeで
+/// moduleの外の記号を解決するときにだけこれを呼び、解決したアドレスを名前ごとに残す。エントリの表を頭からたどるので、
+/// 1回の呼び出しは多くてエントリの数だけ記号を比べる。呼ぶのは、コードが名指したエントリと、libcallのようなエントリで
+/// ない外の名前ごとに1回である。エントリでない名前は断り、ビルダーはそれを既定の`dlsym`で引く
+fn entry_address<M: Engine>(name: &str) -> Option<*const u8> {
+    eml_nrt::entries::<M>()
+        .find(|entry| entry.symbol == name)
+        .map(|entry| (entry.address)())
 }
 
 /// マシンの`next`番目のエフェクトの番号。evidenceのtagはエフェクトの番号に1を足したものなので、番号は65535より
@@ -870,4 +874,145 @@ pub fn execute(
     };
     machine.close();
     finished
+}
+
+/// 読み込みが宣言するエントリと、そのアドレスの解決 (docs/spec/native.mdの「関数の形」)。JITのコードを読み込むので、
+/// Miriでは流さない。
+#[cfg(all(test, not(miri)))]
+mod tests {
+    use cranelift_module::Module;
+    use eml_cabi::Linked;
+    use eml_lir::Trusted;
+    use eml_nrt::RunConfig;
+    use eml_nrt::mode::{Checked, Engine, Fast};
+
+    use super::{NativeMachine, entry_address};
+
+    /// `text`を読み込み、どの関数のCLIFも残したマシン。
+    fn loaded(text: &str, config: &RunConfig) -> NativeMachine {
+        let program = eml_lir::parse(text).unwrap_or_else(|error| panic!("{error}"));
+        // SAFETY: 手書きのLIRの約束はテストが負う。ここのプログラムは読み込むだけで、動かさない
+        let program = unsafe { Trusted::new(program) }.unwrap_or_else(|error| panic!("{error}"));
+        let host = eml_io::stdio_host(std::path::PathBuf::new());
+        let mut machine = NativeMachine::new_with_clif(config, host);
+        machine
+            .load(&program, &Linked::default())
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        machine
+    }
+
+    fn is_entry(symbol: &str) -> bool {
+        eml_nrt::entries::<Fast>().any(|entry| entry.symbol == symbol)
+    }
+
+    /// マシンのmoduleが宣言したエントリ。名前の順である。
+    fn declared(machine: &NativeMachine) -> Vec<String> {
+        let module = machine.module.as_ref().expect("a program is loaded");
+        let mut names: Vec<String> = module
+            .declarations()
+            .get_functions()
+            .filter_map(|(_, declaration)| declaration.name.clone())
+            .filter(|symbol| is_entry(symbol))
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// どれかの関数のCLIFが名指すエントリ。名前の順である。
+    fn named(machine: &NativeMachine) -> Vec<String> {
+        let mut names: Vec<String> = machine
+            .clif
+            .values()
+            .flat_map(|clif| clif.split_whitespace())
+            .filter_map(|word| word.strip_prefix('%'))
+            .map(|word| word.split('(').next().unwrap_or(word))
+            .filter(|&symbol| is_entry(symbol))
+            .map(str::to_string)
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    const EMPTY: &str = "\
+fn entry$main() -> unit {
+  return ()
+}
+";
+
+    #[test]
+    fn a_load_declares_only_the_entries_its_code_names() {
+        let machine = loaded(EMPTY, &RunConfig::default());
+        assert_eq!(declared(&machine), named(&machine));
+        assert_eq!(
+            declared(&machine),
+            ["eml_nrt_failed", "eml_nrt_pap", "eml_nrt_safepoint"]
+        );
+        let checked = loaded(EMPTY, &RunConfig::default().with_debug_heap(true));
+        assert_eq!(declared(&checked), named(&checked));
+    }
+
+    #[test]
+    fn an_entry_named_only_by_function_value_code_is_declared() {
+        // `apply &add(a.0)`は2つを待つ値に1つを渡すので、`eml$apply$1`が`eml_nrt_pap`でPAPを作る。そのエントリを
+        // 名指すのは、プログラムのすべての関数の後で下ろす`apply`の補助の関数だけである
+        let text = "\
+fn add(a.0: tobj, b.1: tobj) -> tobj {
+  let x.2: int = unbox a.0
+  decref a.0
+  let y.3: int = unbox b.1
+  decref b.1
+  let z.4: int = extern \"Prelude.Num Int.+\"(x.2, y.3)
+  let r.5: tobj = box z.4
+  return r.5
+}
+fn entry$main() -> unit {
+  let a.0: tobj = box 2
+  let p.1: tobj = apply &add(a.0)
+  decref p.1
+  return ()
+}
+";
+        let machine = loaded(text, &RunConfig::default());
+        for function in ["add", "entry$main"] {
+            let clif = &machine.clif[function];
+            assert!(!clif.contains("%eml_nrt_pap"), "{function}: {clif}");
+        }
+        assert!(machine.clif["eml$apply$1"].contains("%eml_nrt_pap"));
+        let declared = declared(&machine);
+        assert!(
+            declared.iter().any(|symbol| symbol == "eml_nrt_pap"),
+            "{declared:?}"
+        );
+        assert_eq!(declared, named(&machine));
+    }
+
+    fn resolves_each_entry_to_its_own_address<M: Engine>() {
+        for entry in eml_nrt::entries::<M>() {
+            assert_eq!(
+                entry_address::<M>(entry.symbol),
+                Some((entry.address)()),
+                "{}",
+                entry.symbol
+            );
+        }
+    }
+
+    #[test]
+    fn the_lookup_resolves_entries_and_refuses_other_names() {
+        resolves_each_entry_to_its_own_address::<Fast>();
+        resolves_each_entry_to_its_own_address::<Checked>();
+        // エントリでない名前は断る。ビルダーはそれを既定の`dlsym`で引く
+        for name in [
+            "",
+            "malloc",
+            "eml_rt_decre",
+            "eml_rt_decrefs",
+            "eml_c$M.f",
+            "f:main",
+        ] {
+            assert_eq!(entry_address::<Fast>(name), None, "{name}");
+            assert_eq!(entry_address::<Checked>(name), None, "{name}");
+        }
+    }
 }
