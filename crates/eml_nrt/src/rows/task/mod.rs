@@ -21,6 +21,9 @@ pub(crate) struct TaskCx<'a, M: Mode> {
     pub(crate) core: &'a mut WorkerCore<Standard>,
     pub(crate) ctx: &'a mut Ctx<M>,
     pub(crate) cur: &'a mut Current,
+    /// 印`[spends]`の行で、エントリが本体の前に呼んだ`WorkerCore::spend`の答え。ほかの行では偽である。stdが譲りに
+    /// 変える答えを持つ行は、この答えが真のときにも同じ答えを返す (docs/spec/native.mdの「タスク」)。
+    pub(crate) spent: bool,
 }
 
 impl<M: Mode> TaskCx<'_, M> {
@@ -128,10 +131,11 @@ macro_rules! body_ty {
 /// タスクの行の一覧の展開 (docs/spec/native.mdの「タスク」)。行は`extern_rows!`の行と同じく
 /// `fn Variant(cx, a: kind, ..) -> kind { body }`と書き、頭に印を1つまで付ける。印`[spends]`の行は予算を使い、
 /// 印`[plain]`の行は`Ctx`だけを受け取る。展開は、行ごとにmodule `body`の本体`unsafe fn Variant(cx, ..) ->
-/// Result<_, Aside>`と、それを呼ぶ`shim`のエントリ`eml_x_Variant`とその記述子の行を作る。本体の`cx`は、`[plain]`の行では
-/// `&mut Ctx<M>`、ほかの行では`&mut TaskCx<M>`である。エントリは、`[plain]`でない行では`ctx.runtime`の後ろのworkerから
-/// `TaskCx`を作り、`[spends]`の行では本体の前に`WorkerCore::spend`を1回呼ぶ。印は行にあるので、速いコードも検査の
-/// コードも同じ行で予算を使う (docs/spec/runtime.mdの「操作の予算」)。
+/// Result<_, Aside>`と、それを呼ぶ`shim`のエントリ`eml_x_Variant`とその記述子の行を作る。一覧の頭の2つ目の名前では、
+/// 行ごとに予算を使うかを並べた印の表を作る。本体の`cx`は、`[plain]`の行では`&mut Ctx<M>`、ほかの行では
+/// `&mut TaskCx<M>`である。エントリは、`[plain]`でない行では`ctx.runtime`の後ろのworkerから`TaskCx`を作る。
+/// `[spends]`の行では本体の前に`WorkerCore::spend`を1回呼び、その答えを`TaskCx::spent`に置く。印は行にあるので、
+/// 速いコードも検査のコードも同じ行で予算を使う (docs/spec/runtime.mdの「操作の予算」)。
 macro_rules! task_rows {
     (@cx plain $M:ident) => {
         &mut $crate::__rt::Ctx<$M>
@@ -154,12 +158,14 @@ macro_rules! task_rows {
         // SAFETY: 行のエントリは、`ctx.runtime()`が生きている`Worker`を指し、呼び出しの間ほかの誰もそれに触れない
         // ときだけ呼ぶ (docs/spec/native.mdの「実行の始めと終わり」)
         let (worker, ctx) = unsafe { $crate::worker::split($ctx) };
+        // どの行も、driverを借りる前に予算を使う
+        let spent = task_rows!(@spend $($mark)? worker);
         let mut cx = $crate::rows::task::TaskCx {
             core: &mut worker.core,
             ctx,
             cur: &mut worker.cur,
+            spent,
         };
-        task_rows!(@spend $($mark)? cx);
         // SAFETY: 行のエントリを呼ぶのは`NativeExec::enter`が入ったコードだけなので、`cx`はこのworkerの核と`Ctx`と、
         // ループが開いた項の`Current`である。生成したコードは、行の仮引数のReprで語を渡す
         // (docs/spec/lir.mdの「extern の借用」)
@@ -171,13 +177,20 @@ macro_rules! task_rows {
     (@answer $ctx:ident $name:ident ($($p:ident),*)) => {
         task_rows!(@answer ; $ctx $name ($($p),*))
     };
-    (@spend spends $cx:ident) => {
-        // 答えは捨てる。どの行も、driverを借りる前に予算を使う
-        let _ = $cx.core.spend();
+    (@spend spends $worker:ident) => {
+        $worker.core.spend()
     };
-    (@spend $cx:ident) => {};
+    (@spend $worker:ident) => {
+        false
+    };
+    (@spends spends) => {
+        true
+    };
+    (@spends $($mark:ident)?) => {
+        false
+    };
     (
-        $vis:vis const $table:ident;
+        $vis:vis const $table:ident, $marks:ident;
         $(
             $(#[$m:meta])*
             $([$mark:ident])? fn $name:ident($cx:ident $(, $p:ident : $t:tt)* $(,)?) -> $r:tt $body:block
@@ -201,6 +214,12 @@ macro_rules! task_rows {
                 ) -> ::std::result::Result<body_ty!($r), $crate::rows::task::Aside> $body
             )*
         }
+
+        /// 行と、その行が予算を使うか。一覧の印から作る。読むのはテストだけである。
+        #[cfg(test)]
+        $vis const $marks: &[(::eml_extern::Extern, bool)] = &[
+            $((::eml_extern::Extern::$name, task_rows!(@spends $($mark)?)),)*
+        ];
 
         $crate::entries! {
             $vis const $table = "eml_x_";
@@ -233,3 +252,43 @@ macro_rules! task_rows {
 
 pub(crate) mod async_;
 pub(crate) mod atomic;
+
+#[cfg(test)]
+mod tests {
+    use eml_extern::Extern;
+
+    /// 予算を使う行は、エントリを持つタスクの行のうち、`Std.Atomic`の4つの行と、登録表のセルにもchannelにも触れない
+    /// 4つの行を除いたものである。行の一覧の印の表は、エントリを持つタスクの行をどれも1回ずつ持ち、この規則のとおりに
+    /// 印を付ける (docs/spec/native.mdの「タスク」)。
+    #[test]
+    fn the_spending_marks_are_runtime_mds_list() {
+        // 終わり方を`Current`に預けるだけの3つの行と、借りたハンドルを読むだけの行
+        const NO_REGISTRY: [Extern; 4] = [
+            Extern::AsyncFinishOk,
+            Extern::AsyncFinishIo,
+            Extern::AsyncFinishPanic,
+            Extern::AsyncTaskCell,
+        ];
+        let mut marks: Vec<(Extern, bool)> =
+            [super::atomic::ATOMIC_MARKS, super::async_::ASYNC_MARKS]
+                .into_iter()
+                .flatten()
+                .copied()
+                .collect();
+        marks.sort_by_key(|&(row, _)| row as usize);
+        let entries: Vec<&str> = crate::entries::<crate::mode::Fast>()
+            .map(|e| e.symbol)
+            .collect();
+        let mut expected: Vec<(Extern, bool)> = Extern::ALL
+            .iter()
+            .filter(|row| row.is_async() && entries.contains(&format!("eml_x_{row:?}").as_str()))
+            .map(|&row| {
+                let atomic = row.row().name.starts_with("Std.Atomic.");
+                (row, !atomic && !NO_REGISTRY.contains(&row))
+            })
+            .collect();
+        expected.sort_by_key(|&(row, _)| row as usize);
+        assert_eq!(marks, expected);
+        assert_eq!(marks.iter().filter(|&&(_, spends)| spends).count(), 29);
+    }
+}

@@ -348,6 +348,11 @@ fn settle<M: Engine>(
                 (None, None) => Err(internal("a worker halted without an error")),
             }
         }
+        // 判定のデッドロックは、VMと同じくどの関数も名指さない (docs/spec/vm.mdの「時計と driver」)
+        Some(Stopped {
+            cause: Cause::Fault(RunFault::Deadlock),
+            ..
+        }) => Err(RuntimeError::Deadlock),
         Some(Stopped {
             cause: Cause::Fault(f),
             ..

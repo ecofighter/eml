@@ -1,12 +1,13 @@
-//! `Std.Async`の行のうち、タスクを始め、待ち、終わり方を預け、結果を受け取る行のエントリ (docs/spec/native.mdの
-//! 「タスク」)。どの行の振る舞いも、VMの`Async`の命令の腕と同じである (docs/spec/vm.mdの「`Async` のタスク」)。ただし、
-//! `AsyncRootStart`は`main`を待たせず、`AsyncOpReady`は`FAST_YIELD`の後に集めない。
+//! `Std.Async`の行のうち、ランタイムのエントリを持つ行 (docs/spec/native.mdの「タスク」)。どの行の振る舞いも、VMの
+//! `Async`の命令の腕と同じである (docs/spec/vm.mdの「`Async` のタスク」)。ただし、`AsyncRootStart`は`main`を待たせず、
+//! `AsyncOpReady`は`FAST_YIELD`の後に集めず、`AsyncSpendBudget`は項の予算が切れたときにも真を答える。
 //! 待つ行は、`cells`が返した再開の仕事を`WorkerCore::schedule`で積んで戻る。タスクの項は、行が戻った後に生成した
 //! コードが戻ることで終わる。
 #![allow(unsafe_code)]
 
 use eml_rt::Word;
-use eml_sched::cells::{self, Depot, IoWork, Outcome, Runnable, Take};
+use eml_sched::cells::{self, Depot, IoWork, Outcome, Raise, Runnable, Take};
+use eml_sched::error::RunFault;
 
 use super::{Aside, TaskCx};
 use crate::worker::Running;
@@ -37,17 +38,23 @@ unsafe fn deposit<M: eml_rt::Mode>(cx: &mut TaskCx<'_, M>, outcome: Outcome) {
     cx.cur.outcome = Some(outcome);
 }
 
-/// 閉包`g`のタスクをスコープ`scope`に置き、そのハンドルを返す。持ち主が自分なら、始める仕事を積む。`spawner`は今の
-/// 項のIDである。
+/// タスクを置くスコープ。`Coded`は生成したコードが渡す番号で、置くのと同じ登録表の区間でスコープのセルに読む。
+enum Target {
+    Cell(cells::CellRef),
+    Coded(i64),
+}
+
+/// 閉包`g`のタスクをスコープ`target`に置き、そのハンドルと、持ち主が自分なら始める仕事を返す。`spawner`は今の項の
+/// IDである。スコープが閉じているか、もう離れたものなら、何もせずに`None`を返し、`g`の参照は呼ぶ側に残る。
 ///
 /// # Safety
 /// `TaskCx`の約束。`g`は閉包で、呼ぶ側はその参照を1つ渡す。
 unsafe fn start<M: eml_rt::Mode>(
     cx: &mut TaskCx<'_, M>,
-    scope: cells::CellRef,
+    target: Target,
     owner: u32,
     g: Word,
-) -> Result<(Word, Option<Runnable>), Aside> {
+) -> Result<Option<(Word, Option<Runnable>)>, Aside> {
     // `Registry::start`は登録表のlockの下で閉包に印を付けるので、ほかのスレッドから受けた解放はlockの前に取り込む
     // (docs/spec/object-model.mdの「別のスレッドからの解放」)
     cx.ctx.reclaim_if_due();
@@ -55,24 +62,38 @@ unsafe fn start<M: eml_rt::Mode>(
     let started = {
         // SAFETY: `Here`は`Registry::start`にだけ渡す (docs/spec/runtime.mdの「信頼の一覧」のSM-7)
         let here = unsafe { cx.core.here() };
-        // SAFETY: C1: `ctx`はこのworkerのスレッドの`Ctx`で、`here`はこのworkerの核のもので、`spawner`はヒープの今の
-        // workerである。C2: `g`は呼ぶ側の約束により閉包の参照で、セッションの根は渡さない。C3: 登録表はこのrunのもので、
-        // lockを持つ間は核のメソッドを呼ばない
-        unsafe {
-            cx.core
-                .shared()
-                .lock()
-                .start(cx.ctx, &here, scope, spawner, owner, g, &[], false)
-        }?
+        let mut registry = cx.core.shared().lock();
+        // 番号はスコープを置くのと同じ区間で読む。区間を分けると、その間にほかのworkerがスコープを離れ、古いセルで
+        // `Registry::start`が内部の誤りになる
+        let scope = match target {
+            Target::Cell(scope) => Some(scope),
+            Target::Coded(s) => registry.scope_cell(s),
+        };
+        match scope {
+            // SAFETY: C1: `ctx`はこのworkerのスレッドの`Ctx`で、`here`はこのworkerの核のもので、`spawner`はヒープの今の
+            // workerである。C2: `g`は呼ぶ側の約束により閉包の参照で、セッションの根は渡さない。C3: 登録表はこのrunの
+            // もので、lockを持つ間は核のメソッドを呼ばない
+            Some(scope) => {
+                unsafe { registry.start(cx.ctx, &here, scope, spawner, owner, g, &[], false) }?
+            }
+            None => None,
+        }
     };
-    let (cell, run) = started.ok_or(Aside::internal("a task starts in a closed scope"))?;
+    let Some((cell, run)) = started else {
+        return Ok(None);
+    };
     // SAFETY: C1は上と同じで、`cell`は直前の`start`がこのrunの登録表に作ったタスクのセルである
     let handle = unsafe { cells::task_handle(cx.ctx, cx.core.shared(), cell) };
-    Ok((handle, run))
+    Ok(Some((handle, run)))
+}
+
+/// 今のタスクの今のスコープは閉じていないので、そこに置く`start`は`None`を返さない。返せば内部の誤りである。
+fn opened<T>(started: Option<T>) -> Result<T, Aside> {
+    started.ok_or(Aside::internal("a task starts in a closed scope"))
 }
 
 task_rows! {
-    pub(crate) const ASYNC_ENTRIES;
+    pub(crate) const ASYNC_ENTRIES, ASYNC_MARKS;
 
     /// 今のタスクのスコープに閉包`g`のタスクを置き、ハンドルを返す。持ち主はworker 1..N-1を順に回る。固定した
     /// タスクはまだネイティブのコードにないので、固定しない持ち主を求める (docs/spec/runtime.mdの「メインのworker」)。
@@ -81,7 +102,7 @@ task_rows! {
         let scope = cx.core.shared().lock().current_of(cell)?;
         let owner = cx.core.next_owner(false);
         // SAFETY: `TaskCx`の約束。`g`は生成したコードが渡す閉包の参照である
-        let (handle, run) = unsafe { start(cx, scope, owner, g) }?;
+        let (handle, run) = opened(unsafe { start(cx, Target::Cell(scope), owner, g) }?)?;
         // ほかのworkerに置いたタスクは、`Place`を受けた持ち主が始める
         schedule_some(cx, run);
         Ok(handle)
@@ -96,7 +117,7 @@ task_rows! {
         let root = cx.core.shared().lock().open_root()?;
         let me = cx.core.index();
         // SAFETY: `TaskCx`の約束。`g`は生成したコードが渡す閉包の参照である
-        let (handle, run) = unsafe { start(cx, root, me, g) }?;
+        let (handle, run) = opened(unsafe { start(cx, Target::Cell(root), me, g) }?)?;
         let run = run.ok_or(Aside::internal("a root task is placed elsewhere"))?;
         cx.core.schedule(run);
         cx.core.set_root(root);
@@ -187,7 +208,7 @@ task_rows! {
     /// 継続`k`で`ms`ミリ秒眠る。0以下は譲りなので時計を読まない (docs/spec/vm.mdの「時間の待ち」)。
     [spends] fn AsyncParkTime(cx, ms: int, k: tobj) -> unit {
         let me = cx.cell()?;
-        // 時計は登録表のlockの前に読む。タイマーのある区画の上の`now_ceil`は登録表を取るためである
+        // 時計は核のメソッドなので、登録表のlockの前に読む (docs/spec/native.mdの「タスク」)
         let now = if ms > 0 { cx.core.now_ceil()? } else { 0 };
         let run = cx.core.shared().lock().park_time(now, ms, me, k)?;
         schedule_some(cx, run);
@@ -268,6 +289,128 @@ task_rows! {
         };
         schedule_some(cx, run);
         Ok(())
+    }
+
+    /// ハンドル`h`を手放し、そのタスクを取り消す。`AsyncDetach`と同じく`cells::detach`を呼び、取り消しの印だけが違う。
+    [spends] fn AsyncCancelRaw(cx, h: obj) -> unit {
+        // SAFETY: `Here`は`cells::detach`にだけ渡す (SM-7)
+        let here = unsafe { cx.core.here() };
+        // SAFETY: `AsyncDetach`と同じ
+        Ok(unsafe { cells::detach(cx.core.shared(), &here, cx.ctx, h, true, 0) }?)
+    }
+
+    /// スコープ`s`に閉包`g`のタスクを置き、ハンドルを返す。持ち主の決め方は`AsyncStartRaw`と同じである。スコープが
+    /// 閉じているか離れたものなら、VMと同じく、閉包を呼ばずに手放してからpanic `the scope is closed`を起こす
+    /// (docs/spec/vm.mdの「`Async` のタスク」)。
+    [spends] fn AsyncStartInRaw(cx, s: int, g: tobj) -> obj {
+        // VMと同じく、タスクの外では内部の誤りである
+        cx.cell()?;
+        let owner = cx.core.next_owner(false);
+        // SAFETY: `TaskCx`の約束。`g`は生成したコードが渡す閉包の参照である
+        let started = unsafe { start(cx, Target::Coded(s), owner, g) }?;
+        let Some((handle, run)) = started else {
+            // SAFETY: `start`は閉じたスコープで`g`に触れないので、行が渡された参照をまだ持つ。`g`は今の項のIDの下にある
+            unsafe { cx.ctx.heap_mut().decref(g) }.map_err(RunFault::from)?;
+            return Err(Aside::Raise(Raise::Panic("the scope is closed".to_string())));
+        };
+        schedule_some(cx, run);
+        Ok(handle)
+    }
+
+    /// 今のタスクの本体のスコープを開き、その番号を返す。
+    [spends] fn AsyncOpenScope(cx, _u: unit) -> int {
+        let me = cx.cell()?;
+        Ok(cx.core.shared().lock().open_scope(me)?)
+    }
+
+    /// スコープ`s`に閉じる印を付け、待つセルの番号を返す。
+    [spends] fn AsyncCloseScope(cx, s: int) -> int {
+        Ok(cx.core.shared().lock().close_scope(s)?)
+    }
+
+    /// 閉じたスコープ`s`を離れる。スコープが記録した最初の失敗は、今のタスクで起こし直す。
+    [spends] fn AsyncLeaveScope(cx, s: int) -> unit {
+        let me = cx.cell()?;
+        let left = cx.core.shared().lock().leave_scope(s, me)?;
+        left.map_or(Ok(()), |raise| Err(Aside::Raise(raise)))
+    }
+
+    /// スコープ`s`に取り消しの旗を立てる。閉じたスコープでは何もしない。
+    [spends] fn AsyncCancelScopeRaw(cx, s: int) -> unit {
+        // SAFETY: `Here`は`Registry::cancel_scope`にだけ渡す (SM-7)
+        let here = unsafe { cx.core.here() };
+        Ok(cx.core.shared().lock().cancel_scope(&here, s)?)
+    }
+
+    /// スコープ`s`にIOの失敗を記録し、子を取り消す。文言はRustの文字列に写すので、写すと文字列の参照も手放す。
+    [spends] fn AsyncFailScopeIo(cx, s: int, kind: enum, message: obj) -> unit {
+        // SAFETY: `TaskCx`の約束。`message`は生きている文字列の参照で、写すとそれを手放す
+        let message = unsafe { cx.ctx.copy_string(message, usize::MAX) }?;
+        // SAFETY: `Here`は`Registry::fail_scope`にだけ渡す (SM-7)
+        let here = unsafe { cx.core.here() };
+        Ok(cx
+            .core
+            .shared()
+            .lock()
+            .fail_scope(&here, s, Outcome::Io { kind, message })?)
+    }
+
+    /// スコープ`s`にpanicを記録し、子を取り消す。文言の扱いは`AsyncFailScopeIo`と同じである。
+    [spends] fn AsyncFailScopePanic(cx, s: int, message: obj) -> unit {
+        // SAFETY: `AsyncFailScopeIo`と同じ
+        let message = unsafe { cx.ctx.copy_string(message, usize::MAX) }?;
+        // SAFETY: `AsyncFailScopeIo`と同じ
+        let here = unsafe { cx.core.here() };
+        Ok(cx
+            .core
+            .shared()
+            .lock()
+            .fail_scope(&here, s, Outcome::Panic(message))?)
+    }
+
+    /// 取り消しの地点が投げるかを答える。VMと同じく、タスクの外では偽である (`Registry::cancel_point`)。
+    [spends] fn AsyncCancelPoint(cx, _u: unit) -> enum {
+        let me = match cx.cur.kind {
+            Running::Task(cell) => Some(cell),
+            Running::Root(_) | Running::Job(_) => None,
+        };
+        Ok(i64::from(cx.core.shared().lock().cancel_point(me)?))
+    }
+
+    /// タスクの予算を1つ使い、譲るべきかを答える。タスクの予算が切れたときと、エントリが使った項の予算が切れていた
+    /// ときに真である。stdの`check_cancelled`は、真の答えで譲る (docs/spec/native.mdの「タスク」)。
+    [spends] fn AsyncSpendBudget(cx, _u: unit) -> enum {
+        let me = cx.cell()?;
+        // タスクの予算は項の予算によらず使うので、それが切れる位置はVMと同じである
+        let spent = cx.core.shared().lock().spend_budget(me, 1)?;
+        Ok(i64::from(spent || cx.spent))
+    }
+
+    /// 今のタスクの`shield`を1段深くする。
+    [spends] fn AsyncShieldEnter(cx, _u: unit) -> unit {
+        let me = cx.cell()?;
+        Ok(cx.core.shared().lock().shield_enter(me)?)
+    }
+
+    /// 今のタスクの`shield`を1段浅くする。
+    [spends] fn AsyncShieldLeave(cx, _u: unit) -> unit {
+        let me = cx.cell()?;
+        Ok(cx.core.shared().lock().shield_leave(me)?)
+    }
+
+    /// `race`の勝ちを決める。まだ取り消されていなければ、スコープ`s`に旗を立てて真を答える。
+    [spends] fn AsyncClaimScope(cx, s: int) -> enum {
+        let me = cx.cell()?;
+        // SAFETY: `Here`は`Registry::claim_scope`にだけ渡す (SM-7)
+        let here = unsafe { cx.core.here() };
+        Ok(i64::from(cx.core.shared().lock().claim_scope(&here, s, me)?))
+    }
+
+    /// スコープ`s`に属するタスクを、空になるまで取り消す。`s`の本体は取り消さない。
+    [spends] fn AsyncCancelMembers(cx, s: int) -> unit {
+        // SAFETY: `Here`は`Registry::cancel_members`にだけ渡す (SM-7)
+        let here = unsafe { cx.core.here() };
+        Ok(cx.core.shared().lock().cancel_members(&here, s)?)
     }
 }
 

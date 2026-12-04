@@ -35,7 +35,12 @@ mod root {
         cur: &mut Current,
         f: impl FnOnce(&mut TaskCx<'_, Checked>) -> Result<R, Aside>,
     ) -> R {
-        let mut cx = TaskCx { core, ctx, cur };
+        let mut cx = TaskCx {
+            core,
+            ctx,
+            cur,
+            spent: false,
+        };
         match f(&mut cx) {
             Ok(r) => r,
             Err(Aside::Fault(fault)) => panic!("a row fails: {fault}"),
@@ -251,6 +256,188 @@ mod root {
                 ("start", "child".to_owned()),
                 ("take", "seven".to_owned()),
                 ("result", "seven".to_owned())
+            ]
+        );
+    }
+
+    /// `row`と同じだが、本体の`Err`も返す。
+    ///
+    /// # Safety
+    /// `row`と同じ。
+    unsafe fn try_row<R>(
+        core: &mut WorkerCore<Standard>,
+        ctx: &mut Ctx<Checked>,
+        cur: &mut Current,
+        f: impl FnOnce(&mut TaskCx<'_, Checked>) -> Result<R, Aside>,
+    ) -> Result<R, Aside> {
+        f(&mut TaskCx {
+            core,
+            ctx,
+            cur,
+            spent: false,
+        })
+    }
+
+    /// スコープの行をどれも通す筋書き。根のタスク1はスコープ`s`を開き、閉包の代わりのデータの物体でタスク2を
+    /// `AsyncStartInRaw`で置く。`shield`、取り消しの地点、予算、`claim`、`cancel_members`、`cancel_scope`を通り、
+    /// IOの失敗とpanicを記録して`s`を閉じ、閉じたセルを待つ。タスク2はその物体を受け取って値を預ける。再開した
+    /// タスク1は、`AsyncCancelRaw`でタスク2のハンドルを手放し、`s`を離れて最初の失敗を受け取る。離れた`s`への
+    /// `AsyncStartInRaw`は、閉包の代わりの物体を手放してpanicを起こす。共有の印を付けるのは`Registry::start`と
+    /// タスク2の預けで、どちらも物体と文字列の2つなので4つである。タスク1は`()`を預けるので印を付けない。断った物体は
+    /// 共有にしない
+    /// (docs/spec/object-model.mdの「`share`」)。
+    #[test]
+    fn a_scope_takes_every_scope_row() {
+        let scope = Mutex::new(None::<i64>);
+        // ハンドルは語のまま持つ。ビットから作り直すとprovenanceが失われる
+        let (root, child) = (Mutex::new(None::<Word>), Mutex::new(None::<Word>));
+        let seen = Mutex::new(Vec::new());
+        let enter = |core: &mut WorkerCore<Standard>, ctx: &mut Ctx<Checked>, item: Item| {
+            let kind = match &item {
+                Item::Root(root) => Running::Root(*root),
+                Item::Entry(entry) => Running::Task(entry.cell),
+                Item::Job(job) => Running::Job(job.done),
+            };
+            let mut cur = Current {
+                kind,
+                outcome: None,
+            };
+            // SAFETY: 筋書きは、ループが開いた項の中で、その項のworkerの核と`Ctx`で行を呼び、即値か、項のヒープに作った
+            // 物体か、行が返した語だけを渡す
+            unsafe {
+                match item {
+                    Item::Root(Root::Main) => {
+                        // 根の`Task`のハンドルは結果の項が受け取る
+                        let h = row(core, ctx, &mut cur, |cx| {
+                            body::AsyncRootStart(cx, Word::imm(1))
+                        });
+                        *root.lock().unwrap() = Some(h);
+                        let point = row(core, ctx, &mut cur, |cx| body::AsyncCancelPoint(cx, 0));
+                        seen.lock().unwrap().push(("main point", point.to_string()));
+                    }
+                    Item::Root(Root::Result) => {
+                        let h = root.lock().unwrap().take().unwrap();
+                        let value = row(core, ctx, &mut cur, |cx| body::AsyncRootResult(cx, h));
+                        assert_eq!(value, Word::UNIT);
+                    }
+                    Item::Entry(entry) => {
+                        let got = open(core, ctx, &entry);
+                        match (entry.kind, got) {
+                            (EntryKind::Start, 1) => {
+                                let s = row(core, ctx, &mut cur, |cx| body::AsyncOpenScope(cx, 0));
+                                *scope.lock().unwrap() = Some(s);
+                                let g = boxed(ctx, "child");
+                                let h =
+                                    row(core, ctx, &mut cur, |cx| body::AsyncStartInRaw(cx, s, g));
+                                row(core, ctx, &mut cur, |cx| body::AsyncShieldEnter(cx, 0));
+                                row(core, ctx, &mut cur, |cx| body::AsyncShieldLeave(cx, 0));
+                                let point =
+                                    row(core, ctx, &mut cur, |cx| body::AsyncCancelPoint(cx, 0));
+                                let spent =
+                                    row(core, ctx, &mut cur, |cx| body::AsyncSpendBudget(cx, 0));
+                                let claim =
+                                    row(core, ctx, &mut cur, |cx| body::AsyncClaimScope(cx, s));
+                                row(core, ctx, &mut cur, |cx| body::AsyncCancelMembers(cx, s));
+                                row(core, ctx, &mut cur, |cx| body::AsyncCancelScopeRaw(cx, s));
+                                seen.lock()
+                                    .unwrap()
+                                    .push(("answers", format!("{point} {spent} {claim}")));
+                                let io = ctx.fresh_string("first");
+                                row(core, ctx, &mut cur, |cx| {
+                                    body::AsyncFailScopeIo(cx, s, 3, io)
+                                });
+                                let panic = ctx.fresh_string("second");
+                                row(core, ctx, &mut cur, |cx| {
+                                    body::AsyncFailScopePanic(cx, s, panic)
+                                });
+                                let c = row(core, ctx, &mut cur, |cx| body::AsyncCloseScope(cx, s));
+                                row(core, ctx, &mut cur, |cx| {
+                                    body::AsyncShieldEnter(cx, 0)?;
+                                    body::AsyncPark(cx, c, Word::imm(52))
+                                });
+                                *child.lock().unwrap() = Some(h);
+                            }
+                            (EntryKind::Start, _) => {
+                                seen.lock()
+                                    .unwrap()
+                                    .push(("start", unbox(ctx, entry.word, true)));
+                                let value = boxed(ctx, "done");
+                                row(core, ctx, &mut cur, |cx| body::AsyncFinishOk(cx, value));
+                            }
+                            (EntryKind::Resume { .. }, wake) => {
+                                assert_eq!((entry.word, wake), (Word::imm(52), WOKE));
+                                let s = scope.lock().unwrap().unwrap();
+                                let h = child.lock().unwrap().take().unwrap();
+                                row(core, ctx, &mut cur, |cx| {
+                                    body::AsyncShieldLeave(cx, 0)?;
+                                    body::AsyncCancelRaw(cx, h)
+                                });
+                                let left =
+                                    try_row(core, ctx, &mut cur, |cx| body::AsyncLeaveScope(cx, s));
+                                let Err(Aside::Raise(cells::Raise::Io { kind, message })) = left
+                                else {
+                                    panic!("leaving raises the first failure");
+                                };
+                                seen.lock()
+                                    .unwrap()
+                                    .push(("left", format!("{kind} {message}")));
+                                let g = boxed(ctx, "never");
+                                let closed = try_row(core, ctx, &mut cur, |cx| {
+                                    body::AsyncStartInRaw(cx, s, g)
+                                });
+                                let Err(Aside::Raise(cells::Raise::Panic(message))) = closed else {
+                                    panic!("a left scope refuses a start");
+                                };
+                                seen.lock().unwrap().push(("closed", message));
+                                row(core, ctx, &mut cur, |cx| {
+                                    body::AsyncFinishOk(cx, Word::UNIT)
+                                });
+                            }
+                            (EntryKind::ResumeIo { .. }, _) => {
+                                panic!("no task waits for an operation")
+                            }
+                        }
+                        close(core, ctx, &mut cur);
+                    }
+                    Item::Job(_) => panic!("no job is forked"),
+                }
+            }
+            Ok::<(), Halt>(())
+        };
+        let scripts = Scripts::new(
+            |_| Standard::of(Sched::Sequential, 0),
+            vec![Box::new(enter) as Box<_>],
+        );
+        let config = RunConfig::default();
+        let host = host();
+        // SAFETY: 筋書きは`cells`と核を、ループが開いた項の中で、その項の`Ctx`と核と、即値か行が返した語だけで使う。
+        // driverは渡さない
+        let outcome = unsafe {
+            sequence::run(
+                &scripts,
+                Start {
+                    owners: &Owners::new(),
+                    host: &host,
+                    config: &config,
+                    driver: None,
+                },
+            )
+        };
+        assert!(outcome.stop.is_none(), "{:?}", outcome.stop);
+        for retiree in outcome.retired {
+            let mut ctx = retiree.retired.expect("the worker keeps its context");
+            assert_eq!(ctx.check_invariants(), Ok(()));
+            assert_eq!(ctx.heap().stats().shared, 4);
+            assert!(ctx.leaks().is_empty(), "{:?}", ctx.leaks());
+        }
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                ("main point", "0".to_owned()),
+                ("answers", "0 0 1".to_owned()),
+                ("start", "child".to_owned()),
+                ("left", "3 first".to_owned()),
+                ("closed", "the scope is closed".to_owned()),
             ]
         );
     }

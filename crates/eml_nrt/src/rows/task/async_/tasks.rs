@@ -15,16 +15,19 @@ mod stands {
     use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
     use eml_rt::{Checked, Control, Ctx, Fault, Word};
-    use eml_sched::cells::{self, Depot, JobSource, WOKE};
+    use eml_sched::cells::{self, CANCELLED, Depot, JobSource, WOKE};
     use eml_sched::config::Sched;
     use eml_sched::doorbell::Doorbell;
     use eml_sched::driver::{Clock, Signal, VirtualSignal};
     use eml_sched::error::{RunFault, RuntimeError};
 
     use super::super::{
-        AsyncDetach, AsyncFinishIo, AsyncFinishOk, AsyncFinishPanic, AsyncOpReady, AsyncPark,
+        AsyncCancelMembers, AsyncCancelPoint, AsyncCancelRaw, AsyncCancelScopeRaw, AsyncClaimScope,
+        AsyncCloseScope, AsyncDetach, AsyncFailScopeIo, AsyncFailScopePanic, AsyncFinishIo,
+        AsyncFinishOk, AsyncFinishPanic, AsyncLeaveScope, AsyncOpReady, AsyncOpenScope, AsyncPark,
         AsyncParkDrain, AsyncParkIo, AsyncParkIoUntil, AsyncParkRecv, AsyncParkSend,
-        AsyncParkSignal, AsyncParkTime, AsyncReady, AsyncRootResult, AsyncRootStart, AsyncStartRaw,
+        AsyncParkSignal, AsyncParkTime, AsyncReady, AsyncRootResult, AsyncRootStart,
+        AsyncShieldEnter, AsyncShieldLeave, AsyncSpendBudget, AsyncStartInRaw, AsyncStartRaw,
         AsyncTakeResult, AsyncTaskCell,
     };
     use crate::exec::tasks::{
@@ -907,6 +910,566 @@ mod stands {
         assert_eq!(stands.panicked(), Vec::<String>::new());
         assert_eq!(*results.lock().unwrap(), [Word::imm(9)]);
         assert_eq!(kinds.lock().unwrap().len(), 1);
+    }
+
+    /// 行に渡すUnitの語。
+    fn unit() -> i64 {
+        Word::UNIT.bits() as i64
+    }
+
+    /// 動いているタスクの今のスコープの番号。
+    ///
+    /// # Safety
+    /// `on`と同じ。
+    unsafe fn scope_of(ctx: *mut Ctx<Checked>) -> i64 {
+        // SAFETY: 呼ぶ側の約束
+        unsafe {
+            on(ctx, |_, worker| {
+                let me = current(worker);
+                worker.core.shared().lock().current_of(me).unwrap().encode()
+            })
+        }
+    }
+
+    /// 項の`Ctx`が置いた失敗と、workerの構造体に置いたpanicの文言を取り出す。文言の文字列は読んでから手放す。
+    ///
+    /// # Safety
+    /// `on`と同じ。
+    unsafe fn raised(ctx: *mut Ctx<Checked>) -> (Option<Fault>, Option<String>) {
+        // SAFETY: 呼ぶ側の約束。panicの文言はworkerの構造体が持つ参照である
+        unsafe {
+            on(ctx, |ctx, worker| {
+                let fault = ctx.take_fault();
+                let message = worker.panic.take().map(|w| {
+                    let text = (*ctx.heap().string(w).unwrap()).to_owned();
+                    ctx.heap_mut().decref(w).unwrap();
+                    text
+                });
+                (fault, message)
+            })
+        }
+    }
+
+    /// `AsyncOpenScope`で開いたスコープに`AsyncStartInRaw`で置いたタスク2を、タスク1が`AsyncCloseScope`の返すセルで
+    /// 待つ。待ちは`shield`の中なので、`AsyncShieldEnter`と`AsyncShieldLeave`が囲む。タスク2が終わるとスコープが
+    /// 閉じ、タスク1は再開して`AsyncLeaveScope`で離れる (docs/spec/stdlib.mdの「スコープ」)。
+    #[test]
+    fn a_scope_is_closed_after_its_member_and_left() {
+        let scope = AtomicU64::new(0);
+        let (closed, resumed) = (Mutex::new(Vec::new()), Mutex::new(Vec::new()));
+        let stands = Stands {
+            main: tasks(1),
+            start: Stand::raw(|ctx, argv| {
+                // SAFETY: `start`の項の中である
+                match unsafe { closure(argv) } {
+                    // SAFETY: 代役はタスクの項の中で、即値の閉包と継続を渡し、ハンドルは`AsyncStartInRaw`が返した
+                    // ものである
+                    1 => unsafe {
+                        let s = AsyncOpenScope(ctx, unit());
+                        scope.store(s as u64, Ordering::SeqCst);
+                        let h = AsyncStartInRaw(ctx, s, Word::imm(2));
+                        AsyncDetach(ctx, h);
+                        let c = AsyncCloseScope(ctx, s);
+                        closed.lock().unwrap().push(c == s);
+                        AsyncShieldEnter(ctx, unit());
+                        AsyncPark(ctx, c, Word::imm(13));
+                    },
+                    // SAFETY: 代役はタスクの項の中で、即値を預ける
+                    _ => unsafe {
+                        AsyncFinishOk(ctx, Word::UNIT);
+                    },
+                }
+            }),
+            resume: Stand::raw(|ctx, argv| {
+                // SAFETY: 再開の項の中である
+                resumed.lock().unwrap().push(unsafe { resumption(argv) });
+                let s = scope.load(Ordering::SeqCst) as i64;
+                // SAFETY: 代役はタスクの項の中で、即値を渡す
+                unsafe {
+                    AsyncShieldLeave(ctx, unit());
+                    AsyncLeaveScope(ctx, s);
+                    assert_eq!(raised(ctx), (None, None));
+                    AsyncFinishOk(ctx, Word::UNIT);
+                }
+            }),
+            resume_io: Stand::idle(),
+            job: Stand::idle(),
+        };
+        // SAFETY: 代役は行のエントリだけを使う
+        unsafe { ran(&stands, Sched::Sequential) };
+        assert_eq!(*closed.lock().unwrap(), [true]);
+        assert_eq!(
+            *resumed.lock().unwrap(),
+            [(Word::imm(13), WOKE, Word::UNIT)]
+        );
+    }
+
+    /// 閉じたスコープと離れたスコープへの`AsyncStartInRaw`は、VMと同じく閉包を呼ばずに手放し、panic
+    /// `the scope is closed`を起こす。行は仮のハンドルを返し、生成したコードがpanicを上げる。閉包は項のヒープの物体
+    /// なので、runの終わりのcensusが、どちらも手放したことを確かめる (docs/spec/vm.mdの「`Async` のタスク」)。
+    #[test]
+    fn a_start_in_a_closed_scope_releases_the_closure_and_panics() {
+        let seen = Mutex::new(Vec::new());
+        let stands = Stands {
+            main: tasks(1),
+            start: Stand::raw(|ctx, _| {
+                // SAFETY: 代役はタスクの項の中で、即値を渡す。子のいないスコープは閉じる印ですぐ閉じる
+                let s = unsafe {
+                    let s = AsyncOpenScope(ctx, unit());
+                    AsyncCloseScope(ctx, s);
+                    s
+                };
+                for left in [false, true] {
+                    if left {
+                        // SAFETY: 上と同じ
+                        unsafe { AsyncLeaveScope(ctx, s) };
+                    }
+                    // SAFETY: エントリの外である。閉包の代わりの物体を項のヒープに作り、その参照を行に渡す
+                    let g = unsafe { on(ctx, |ctx, _| boxed(ctx, "never")) };
+                    // SAFETY: 代役はタスクの項の中で、作った物体の参照を渡す
+                    let h = unsafe { AsyncStartInRaw(ctx, s, g) };
+                    // SAFETY: エントリの外である
+                    let (fault, message) = unsafe { raised(ctx) };
+                    seen.lock()
+                        .unwrap()
+                        .push((h, matches!(fault, Some(Fault::Engine)), message));
+                }
+                // SAFETY: 代役はタスクの項の中で、即値を預ける
+                unsafe { AsyncFinishOk(ctx, Word::UNIT) };
+            }),
+            resume: Stand::idle(),
+            resume_io: Stand::idle(),
+            job: Stand::idle(),
+        };
+        // SAFETY: 代役は行のエントリだけを使う
+        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) }.unwrap();
+        // 断った閉包は共有にしない
+        assert_eq!(finished.stats.shared_objects, 0);
+        let closed = (Word::UNIT, true, Some("the scope is closed".to_string()));
+        assert_eq!(*seen.lock().unwrap(), [closed.clone(), closed]);
+    }
+
+    /// `AsyncFailScopeIo`と`AsyncFailScopePanic`は、スコープに失敗を記録し、最初のものだけを残す。`AsyncLeaveScope`は
+    /// 閉じたスコープを離れるときにそれを起こし直し、IOの失敗は`Fault::Raised`として置かれる。どちらの文言の文字列も
+    /// 行が写して手放す。
+    #[test]
+    fn a_left_scope_raises_its_first_failure() {
+        let seen = Mutex::new(Vec::new());
+        let stands = Stands {
+            main: tasks(1),
+            start: Stand::raw(|ctx, _| {
+                // SAFETY: エントリの外である。文言は項のヒープに作り、その参照を行に渡す
+                let [first, second] = unsafe {
+                    on(ctx, |ctx, _| {
+                        [ctx.fresh_string("first"), ctx.fresh_string("second")]
+                    })
+                };
+                // SAFETY: 代役はタスクの項の中で、即値と作った文字列の参照を渡す
+                unsafe {
+                    let s = AsyncOpenScope(ctx, unit());
+                    AsyncFailScopeIo(ctx, s, 3, first);
+                    AsyncFailScopePanic(ctx, s, second);
+                    AsyncCloseScope(ctx, s);
+                    AsyncLeaveScope(ctx, s);
+                    seen.lock().unwrap().push(raised(ctx));
+                    AsyncFinishOk(ctx, Word::UNIT);
+                }
+            }),
+            resume: Stand::idle(),
+            resume_io: Stand::idle(),
+            job: Stand::idle(),
+        };
+        // SAFETY: 代役は行のエントリだけを使う
+        unsafe { ran(&stands, Sched::Sequential) };
+        let seen = seen.lock().unwrap();
+        let [(Some(Fault::Raised(raised)), None)] = &seen[..] else {
+            panic!("leaving raises the first failure: {seen:?}");
+        };
+        assert_eq!((raised.kind, &*raised.message), (3, "first"));
+    }
+
+    /// スコープ`s`に置いたタスク2を、タスク1が`cancel`で取り消すrun。タスク2は根のスコープのセルを待つ。根はどの
+    /// タスクも終わるまで閉じないので、タスク2を起こせるのは取り消しだけである。タスク1は`cancel`の前と後に
+    /// `AsyncCancelPoint`を呼び、`shield`の中で`s`が空になるのを待ってから、`s`を閉じて離れる。取り消しの地点の答えと、
+    /// 再開の継続と起こしを、継続の順に返す。
+    fn cancelling(
+        cancel: impl Fn(*mut Ctx<Checked>, i64) + Sync,
+        workers: usize,
+    ) -> (Vec<i64>, Vec<(Word, i64)>) {
+        let (root, scope) = (AtomicU64::new(0), AtomicU64::new(0));
+        let (points, resumed) = (Mutex::new(Vec::new()), Mutex::new(Vec::new()));
+        let stands = Stands {
+            main: tasks(1),
+            start: Stand::raw(|ctx, argv| {
+                // SAFETY: `start`の項の中である
+                match unsafe { closure(argv) } {
+                    1 => {
+                        // SAFETY: エントリの外である
+                        root.store(unsafe { scope_of(ctx) } as u64, Ordering::SeqCst);
+                        // SAFETY: 代役はタスクの項の中で、即値の閉包と継続を渡し、ハンドルは`AsyncStartInRaw`が
+                        // 返したものである
+                        unsafe {
+                            let s = AsyncOpenScope(ctx, unit());
+                            scope.store(s as u64, Ordering::SeqCst);
+                            let h = AsyncStartInRaw(ctx, s, Word::imm(2));
+                            AsyncDetach(ctx, h);
+                            points.lock().unwrap().push(AsyncCancelPoint(ctx, unit()));
+                            cancel(ctx, s);
+                            points.lock().unwrap().push(AsyncCancelPoint(ctx, unit()));
+                            AsyncShieldEnter(ctx, unit());
+                            AsyncParkDrain(ctx, s, Word::imm(21));
+                        }
+                    }
+                    _ => {
+                        let root = root.load(Ordering::SeqCst) as i64;
+                        // SAFETY: 代役はタスクの項の中で、即値の継続を渡す
+                        unsafe { AsyncPark(ctx, root, Word::imm(22)) };
+                    }
+                }
+            }),
+            resume: Stand::raw(|ctx, argv| {
+                // SAFETY: 再開の項の中である
+                let (k, wake, _) = unsafe { resumption(argv) };
+                resumed.lock().unwrap().push((k, wake));
+                if k == Word::imm(21) {
+                    let s = scope.load(Ordering::SeqCst) as i64;
+                    // SAFETY: 代役はタスクの項の中で、即値を渡す
+                    unsafe {
+                        AsyncShieldLeave(ctx, unit());
+                        AsyncCloseScope(ctx, s);
+                        AsyncLeaveScope(ctx, s);
+                        assert_eq!(raised(ctx), (None, None));
+                    }
+                }
+                // SAFETY: 代役はタスクの項の中で、即値を預ける
+                unsafe { AsyncFinishOk(ctx, Word::UNIT) };
+            }),
+            resume_io: Stand::idle(),
+            job: Stand::idle(),
+        };
+        // SAFETY: 代役は行のエントリだけを使う
+        unsafe { ran_on(&stands, workers) };
+        let mut resumed = std::mem::take(&mut *resumed.lock().unwrap());
+        resumed.sort_by_key(|&(k, _)| k.imm_value());
+        (std::mem::take(&mut *points.lock().unwrap()), resumed)
+    }
+
+    /// `workers`個のworkerと`Sched::Sequential`で代役を流し、成功を確かめる。
+    ///
+    /// # Safety
+    /// `ran`と同じ。
+    unsafe fn ran_on(stands: &Stands<'_>, workers: usize) {
+        // SAFETY: 呼ぶ側の約束
+        let finished = unsafe { run_stands(stands, workers, Sched::Sequential) };
+        assert!(finished.is_ok(), "{finished:?}");
+    }
+
+    /// `AsyncCancelScopeRaw`はスコープに旗を立て、そこに置いたタスクを取り消す。旗は本体のタスクにも届くので、
+    /// その後の`AsyncCancelPoint`は真を答える。
+    #[test]
+    fn a_cancelled_scope_cancels_its_member_and_its_body() {
+        // SAFETY: 代役はタスクの項の中で、スコープの番号を渡す
+        let (points, resumed) = cancelling(
+            |ctx, s| unsafe {
+                AsyncCancelScopeRaw(ctx, s);
+            },
+            1,
+        );
+        assert_eq!(points, [0, 1]);
+        assert_eq!(resumed, [(Word::imm(21), WOKE), (Word::imm(22), CANCELLED)]);
+    }
+
+    /// `AsyncCancelMembers`はスコープに置いたタスクを取り消すが、旗を立てないので本体のタスクは取り消さない。
+    #[test]
+    fn cancel_members_cancels_the_member_but_not_the_body() {
+        // SAFETY: 代役はタスクの項の中で、スコープの番号を渡す
+        let (points, resumed) = cancelling(
+            |ctx, s| unsafe {
+                AsyncCancelMembers(ctx, s);
+            },
+            1,
+        );
+        assert_eq!(points, [0, 0]);
+        assert_eq!(resumed, [(Word::imm(21), WOKE), (Word::imm(22), CANCELLED)]);
+    }
+
+    /// 2つのworkerで、タスク2はworker 1に置かれる (docs/spec/runtime.mdの「メインのworker」)。`AsyncCancelScopeRaw`の
+    /// 取り消しは、`Here`を通してworker 1の受け箱へ届き、待っていたタスク2は`Cancelled`で再開する。届くのがタスク2の
+    /// 待ちの前でも後でも、答えは同じである。
+    #[test]
+    fn a_scope_cancel_reaches_a_member_on_another_worker() {
+        // SAFETY: 代役はタスクの項の中で、スコープの番号を渡す
+        let (points, resumed) = cancelling(
+            |ctx, s| unsafe {
+                AsyncCancelScopeRaw(ctx, s);
+            },
+            2,
+        );
+        assert_eq!(points, [0, 1]);
+        assert_eq!(resumed, [(Word::imm(21), WOKE), (Word::imm(22), CANCELLED)]);
+    }
+
+    /// `AsyncCancelRaw`はハンドルを手放してタスクを取り消す。根のスコープのセルを待つタスク2は、`Cancelled`で再開する。
+    #[test]
+    fn a_cancelled_handle_cancels_its_task() {
+        let root = AtomicU64::new(0);
+        let resumed = Mutex::new(Vec::new());
+        let stands = Stands {
+            main: tasks(1),
+            start: Stand::raw(|ctx, argv| {
+                // SAFETY: `start`の項の中である
+                match unsafe { closure(argv) } {
+                    1 => {
+                        // SAFETY: エントリの外である
+                        root.store(unsafe { scope_of(ctx) } as u64, Ordering::SeqCst);
+                        // SAFETY: 代役はタスクの項の中で、即値の閉包を渡し、ハンドルは`AsyncStartRaw`が返したもので
+                        // ある
+                        unsafe {
+                            let h = AsyncStartRaw(ctx, Word::imm(2));
+                            AsyncCancelRaw(ctx, h);
+                            AsyncFinishOk(ctx, Word::UNIT);
+                        }
+                    }
+                    _ => {
+                        let root = root.load(Ordering::SeqCst) as i64;
+                        // SAFETY: 代役はタスクの項の中で、即値の継続を渡す
+                        unsafe { AsyncPark(ctx, root, Word::imm(24)) };
+                    }
+                }
+            }),
+            resume: Stand::raw(|ctx, argv| {
+                // SAFETY: 再開の項の中である
+                let (k, wake, _) = unsafe { resumption(argv) };
+                resumed.lock().unwrap().push((k, wake));
+                // SAFETY: 代役はタスクの項の中で、即値を預ける
+                unsafe { AsyncFinishOk(ctx, Word::UNIT) };
+            }),
+            resume_io: Stand::idle(),
+            job: Stand::idle(),
+        };
+        // SAFETY: 代役は行のエントリだけを使う
+        unsafe { ran(&stands, Sched::Sequential) };
+        assert_eq!(*resumed.lock().unwrap(), [(Word::imm(24), CANCELLED)]);
+    }
+
+    /// `AsyncClaimScope`は、最初に呼んだタスクに真を答えてスコープに旗を立てる。旗はスコープのほかのタスクを取り消す
+    /// ので、2番目に呼んだタスクには偽を答える (docs/spec/stdlib.mdの「時間」の`race`)。
+    #[test]
+    fn a_scope_is_claimed_once() {
+        let scope = AtomicU64::new(0);
+        let (claims, resumed) = (Mutex::new(Vec::new()), Mutex::new(Vec::new()));
+        let stands = Stands {
+            main: tasks(1),
+            start: Stand::raw(|ctx, argv| {
+                // SAFETY: `start`の項の中である
+                match unsafe { closure(argv) } {
+                    // SAFETY: 代役はタスクの項の中で、即値の閉包と継続を渡し、ハンドルは`AsyncStartInRaw`が返した
+                    // ものである
+                    1 => unsafe {
+                        let s = AsyncOpenScope(ctx, unit());
+                        scope.store(s as u64, Ordering::SeqCst);
+                        for g in [2, 3] {
+                            let h = AsyncStartInRaw(ctx, s, Word::imm(g));
+                            AsyncDetach(ctx, h);
+                        }
+                        AsyncShieldEnter(ctx, unit());
+                        AsyncParkDrain(ctx, s, Word::imm(23));
+                    },
+                    g => {
+                        let s = scope.load(Ordering::SeqCst) as i64;
+                        // SAFETY: 代役はタスクの項の中で、即値を渡す
+                        unsafe {
+                            claims.lock().unwrap().push((g, AsyncClaimScope(ctx, s)));
+                            AsyncFinishOk(ctx, Word::UNIT);
+                        }
+                    }
+                }
+            }),
+            resume: Stand::raw(|ctx, argv| {
+                // SAFETY: 再開の項の中である
+                resumed.lock().unwrap().push(unsafe { resumption(argv) });
+                let s = scope.load(Ordering::SeqCst) as i64;
+                // SAFETY: 代役はタスクの項の中で、即値を渡す
+                unsafe {
+                    AsyncShieldLeave(ctx, unit());
+                    AsyncCloseScope(ctx, s);
+                    AsyncLeaveScope(ctx, s);
+                    assert_eq!(raised(ctx), (None, None));
+                    AsyncFinishOk(ctx, Word::UNIT);
+                }
+            }),
+            resume_io: Stand::idle(),
+            job: Stand::idle(),
+        };
+        // SAFETY: 代役は行のエントリだけを使う
+        unsafe { ran(&stands, Sched::Sequential) };
+        assert_eq!(*claims.lock().unwrap(), [(2, 1), (3, 0)]);
+        assert_eq!(
+            *resumed.lock().unwrap(),
+            [(Word::imm(23), WOKE, Word::UNIT)]
+        );
+    }
+
+    /// `shield`は入れ子になる。`shield`の中の取り消しの地点は、今のスコープを今の深さの`shield`の中で自分が開いた
+    /// ときだけ、その旗を見る。2段の`shield`の中で開いて旗を立てたスコープは、2段の中でだけ見え、1段に戻ると見えず、
+    /// `shield`を出ると旗とビットのどちらでも見える (docs/spec/stdlib.mdの「取り消し」)。
+    #[test]
+    fn a_shield_nests() {
+        let points = Mutex::new(Vec::new());
+        let stands = Stands {
+            main: tasks(1),
+            start: Stand::raw(|ctx, _| {
+                let point = |ctx| {
+                    // SAFETY: 代役はタスクの項の中で、即値を渡す
+                    points
+                        .lock()
+                        .unwrap()
+                        .push(unsafe { AsyncCancelPoint(ctx, unit()) });
+                };
+                // SAFETY: 代役はタスクの項の中で、即値を渡す
+                unsafe {
+                    AsyncShieldEnter(ctx, unit());
+                    AsyncShieldEnter(ctx, unit());
+                    let s = AsyncOpenScope(ctx, unit());
+                    AsyncCancelScopeRaw(ctx, s);
+                    point(ctx);
+                    AsyncShieldLeave(ctx, unit());
+                    point(ctx);
+                    AsyncShieldEnter(ctx, unit());
+                    point(ctx);
+                    AsyncShieldLeave(ctx, unit());
+                    AsyncShieldLeave(ctx, unit());
+                    point(ctx);
+                    AsyncCloseScope(ctx, s);
+                    AsyncLeaveScope(ctx, s);
+                    AsyncFinishOk(ctx, Word::UNIT);
+                }
+            }),
+            resume: Stand::idle(),
+            resume_io: Stand::idle(),
+            job: Stand::idle(),
+        };
+        // SAFETY: 代役は行のエントリだけを使う
+        unsafe { ran(&stands, Sched::Sequential) };
+        assert_eq!(*points.lock().unwrap(), [1, 0, 1, 1]);
+    }
+
+    /// タスクの外の`AsyncCancelPoint`は、VMの`cancel_point(None)`と同じく偽を答える。`main`の項と結果の項で呼ぶ。
+    #[test]
+    fn a_cancel_point_outside_a_task_answers_false() {
+        let points = Mutex::new(Vec::new());
+        let main = Stand::raw(|ctx, argv| {
+            // SAFETY: 代役は`main`の項の中で、即値を渡す
+            points
+                .lock()
+                .unwrap()
+                .push(unsafe { AsyncCancelPoint(ctx, unit()) });
+            // SAFETY: エントリの外である。`argv`はrunのもので、閉包は即値である
+            unsafe {
+                on(ctx, |ctx, worker| {
+                    let scope = crate::exec::tasks::open_root(worker, argv);
+                    crate::exec::tasks::spawn(ctx, worker, scope, Word::imm(1));
+                })
+            };
+        });
+        // SAFETY: 代役はタスクの項の中で、即値を預ける
+        let start = Stand::raw(|ctx, _| unsafe {
+            AsyncFinishOk(ctx, Word::UNIT);
+        });
+        let result = Stand::raw(|ctx, argv| {
+            // SAFETY: 代役は結果の項の中で、即値を渡す。根の`Task`は即値なので、結果を書き換えてよい
+            unsafe {
+                points.lock().unwrap().push(AsyncCancelPoint(ctx, unit()));
+                argv.write(Word::UNIT);
+            }
+        });
+        let idle = Stand::idle();
+        let doors = [&start, &idle, &idle, &idle].map(|stand| Some(stand.door()));
+        // SAFETY: 代役は行のエントリだけを使う
+        let finished = unsafe {
+            run_configured(
+                main.door(),
+                doors,
+                Some(Door {
+                    params: 1,
+                    ..result.door()
+                }),
+                config(1),
+                Room::default(),
+            )
+        };
+        assert!(finished.is_ok(), "{finished:?}");
+        assert_eq!(*points.lock().unwrap(), [0, 0]);
+    }
+
+    /// `AsyncSpendBudget`を1つの項で、真を答えるまで呼ぶ。何回目に真を答えたかと、譲った後の次の項で1回呼んだ答えを
+    /// 返す。
+    fn spending(sched: Sched) -> (usize, i64) {
+        let (first, after) = (AtomicU64::new(0), Mutex::new(Vec::new()));
+        let stands = Stands {
+            main: tasks(1),
+            start: Stand::raw(|ctx, _| {
+                // タスクの予算は128なので、それより多く呼ぶことはない
+                for n in 1..=128 {
+                    // SAFETY: 代役はタスクの項の中で、即値を渡す
+                    if unsafe { AsyncSpendBudget(ctx, unit()) } == 1 {
+                        first.store(n, Ordering::SeqCst);
+                        break;
+                    }
+                }
+                // SAFETY: 代役はタスクの項の中で、即値の継続を渡す
+                unsafe { AsyncReady(ctx, Word::imm(1)) };
+            }),
+            resume: Stand::raw(|ctx, _| {
+                // SAFETY: 代役はタスクの項の中で、即値を渡し、即値を預ける
+                unsafe {
+                    after.lock().unwrap().push(AsyncSpendBudget(ctx, unit()));
+                    AsyncFinishOk(ctx, Word::UNIT);
+                }
+            }),
+            resume_io: Stand::idle(),
+            job: Stand::idle(),
+        };
+        // SAFETY: 代役は行のエントリだけを使う
+        unsafe { ran(&stands, sched) };
+        let after = std::mem::take(&mut *after.lock().unwrap());
+        (first.load(Ordering::SeqCst) as usize, after[0])
+    }
+
+    /// `AsyncSpendBudget`は、タスクの予算が切れたときと、エントリが使った項の予算が切れたときに真を答える。方針の
+    /// 予算が切れない`Sequential`では、タスクの予算の128回目で真を答え、操作の待ちでない再開がタスクの予算を戻す。
+    /// seedの方針は1つ目の項に128より短い予算を引くので、それより前に真を答える (docs/spec/native.mdの「タスク」、
+    /// docs/spec/stdlib.mdの「操作の予算」)。
+    #[test]
+    fn the_spend_budget_row_answers_the_item_budget() {
+        assert_eq!(spending(Sched::Sequential), (128, 0));
+        let (first, _) = spending(Sched::Seeded(1));
+        assert!(first < 128, "{first}");
+    }
+
+    /// 根のスコープのセルを待つタスクは、ほかに誰も起こさないので、判定がrunをデッドロックで止める。VMと同じく、
+    /// デッドロックはどの関数も名指さない (docs/spec/vm.mdの「時計と driver」、docs/spec/native.mdの「VMとの違い」)。
+    #[test]
+    fn a_deadlock_names_no_function() {
+        let stands = Stands {
+            main: tasks(1),
+            start: Stand::raw(|ctx, _| {
+                // SAFETY: エントリの外である
+                let root = unsafe { scope_of(ctx) };
+                // SAFETY: 代役はタスクの項の中で、即値の継続を渡す
+                unsafe { AsyncPark(ctx, root, Word::imm(25)) };
+            }),
+            resume: Stand::idle(),
+            resume_io: Stand::idle(),
+            job: Stand::idle(),
+        };
+        // SAFETY: 代役は行のエントリだけを使う
+        let error = unsafe { run_stands(&stands, 1, Sched::Sequential) }.unwrap_err();
+        assert_eq!(error, RuntimeError::Deadlock);
+        assert_eq!(
+            error.to_string(),
+            "deadlock: every task is waiting and no timer is pending"
+        );
     }
 
     /// `eml_fatal`へ進むテスト。AddressSanitizerのジョブは`-- --skip fatal::`でこれを飛ばす (docs/implementation/testing.mdの

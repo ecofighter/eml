@@ -270,3 +270,72 @@ fn entry$main(borrowed s.0: obj) -> unit {
         "{checked}"
     );
 }
+
+/// 離れたスコープへの`start_in`は、VMと同じくpanic `the scope is closed`を起こし、`try_panic`がそれを受ける。行は
+/// 閉包を呼ばずに手放すので、検査モードの終わりの検査とcensusが何も残っていないことを確かめる
+/// (docs/spec/vm.mdの「`Async` のタスク」)。
+#[test]
+fn a_start_in_a_left_scope_panics_as_on_the_vm() {
+    let source = "\
+import Async (Async)
+import Async
+
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  let s = Async.scope (fn s ->
+    let t = Async.start_in s (fn () -> \"in scope\")
+    println (Async.await t)
+    s)
+  match try_panic (fn () -> Async.start_in s (fn () -> \"never\")) with
+    | Ok t -> println (Async.await t)
+    | Err m -> println \"panicked: \\{m}\"
+";
+    assert_eq!(both(source), "in scope\npanicked: the scope is closed\n");
+}
+
+/// `par`と`Std.Async`を両方持つプログラムでは、`start`の`Door`と`job`の`Door`がどちらもある。始めたタスクは、
+/// `start`の`Door`の`start_task`を通って`Async`のhandlerの中で動くので、最初の操作が`yield_now`でも続きを動かす。
+/// `start`の`Door`に`job`の`Door`を渡せば、閉包をhandlerなしで呼び、`yield_now`はhandlerを見つけずに失敗する
+/// (docs/spec/native.mdの「`Image`」)。
+#[test]
+fn a_task_in_a_program_with_par_runs_under_the_handler() {
+    let source = "\
+import Async (Async)
+import Async
+import Std.Par
+
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  let (a, b) = Par.par (fn () -> 1 + 2) (fn () -> 3 * 4)
+  let t = Async.start (fn () ->
+    Async.yield_now ()
+    println \"after the yield\"
+    a + b)
+  println \"started\"
+  println (show (Async.await t))
+";
+    assert_eq!(both(source), "started\nafter the yield\n15\n");
+}
+
+/// スコープに属するタスクが`shield`の中でそのスコープを待つと、どのタスクも進めず、runはデッドロックで止まる。
+/// ネイティブのコードもVMと同じく、どの関数も名指さない誤りで止まる (docs/spec/native.mdの「VMとの違い」)。
+#[test]
+fn a_deadlock_ends_the_run_as_on_the_vm() {
+    let source = "\
+import Async (Async)
+
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  println \"before\"
+  Async.scope (fn s ->
+    Async.spawn_in s (fn () -> Async.shield (fn () -> Async.drain_within 10 s)))
+  println \"unreachable\"
+";
+    agree_source(source);
+    let (out, result) = run_source_stats(source);
+    assert_eq!(out, "before\n");
+    assert_eq!(
+        result.map(|_| ()).map_err(|error| error.to_string()),
+        Err("deadlock: every task is waiting and no timer is pending".to_string())
+    );
+}

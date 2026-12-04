@@ -18,7 +18,7 @@ fn counter(word: i64) -> Result<Counter, Aside> {
 }
 
 task_rows! {
-    pub(crate) const ATOMIC_ENTRIES;
+    pub(crate) const ATOMIC_ENTRIES, ATOMIC_MARKS;
 
     /// 新しい欄に`n`を置き、その番地を`Counter`の語として返す。表が満ちていれば内部の誤りである。
     [plain] fn AtomicNew(cx, n: int) -> int {
