@@ -28,10 +28,11 @@ use crate::worker::{NATIVE_CODE, Tables, Worker};
 
 /// workerのスタックに予約するバイト数。予約するだけで、ページはスタックが伸びるにつれて確定する。
 pub const WORKER_STACK: usize = 1 << 30;
-/// runが始めたスレッドで、スタックの最も低いアドレス (`base`) から`hard`までのバイト数。
-pub const STACK_HARD_MARGIN: usize = 1 << 20;
-/// 呼ぶスレッドで、`base`から`hard`までのバイト数。OSが報告する`base`の誤差を、始めたスレッドより広く取る
-/// (docs/spec/native.mdの「安全点」)。
+/// runが始めたスレッドで、スタックの最も低いアドレス (`base`) から`hard`までのバイト数。`Aborting`の間に`hard`より
+/// 下に作られうるいちばん大きいフレーム (`eml$apply$m`のフレームで、1.5 MBほど) とサービスのフレームを足した量より
+/// 大きい (docs/spec/native.mdの「タスクの上限」)。
+pub const STACK_HARD_MARGIN: usize = 2 << 20;
+/// 呼ぶスレッドで、`base`から`hard`までのバイト数。始めたスレッドと同じである (docs/spec/native.mdの「安全点」)。
 pub const CALLER_HARD_MARGIN: usize = 2 << 20;
 /// `hard`から、ふつうに動くときの上限`real`までのバイト数。VMの余白の2^18語をバイトにしたものである。
 pub const LIMIT_HEADROOM_BYTES: usize = 2 << 20;

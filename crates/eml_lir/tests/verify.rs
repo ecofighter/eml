@@ -4990,3 +4990,96 @@ fn an_entry_with_a_root_is_not_borrowed() {
         );
     }
 }
+
+/// 直接の呼び出しも末尾呼び出しも関数の値も、プログラムのエントリの関数 (`eml_lir::entry_function`) を名指さない。
+/// 実行系はエントリの関数に根の項としてだけ入るので、ネイティブのコードはその入口で失敗を起こさない (docs/spec/lir.mdの
+/// 「verifier」)。このプログラムのエントリでない`entry$other`も、名前で決まるので同じである。
+#[test]
+fn no_call_names_the_entry_function() {
+    let program = |body: &str| {
+        format!(
+            "{ENTRY}fn entry$other(a.0: tobj) -> tobj {{
+  return a.0
+}}
+fn g(a.0: tobj) -> tobj {{
+  return a.0
+}}
+fn f(a.0: tobj) -> tobj {{
+{body}}}
+"
+        )
+    };
+    let calls_g = "  let r.1: tobj = call g(a.0)\n  return r.1\n";
+    assert_eq!(check(&program(calls_g)), Ok(()));
+    let named = |entry: &str| {
+        Err(format!(
+            "`{entry}` is an entry function, but it is named in `f`"
+        ))
+    };
+    for (body, entry) in [
+        (
+            "  let r.1: tobj = call entry$other(a.0)\n  return r.1\n",
+            "entry$other",
+        ),
+        (
+            "  let u.1: unit = call entry$main()\n  return a.0\n",
+            "entry$main",
+        ),
+        ("  tail call entry$other(a.0)\n", "entry$other"),
+        ("  decref a.0\n  return &entry$other\n", "entry$other"),
+        (
+            "  let c.1: tobj = closure entry$other(a.0)\n  return c.1\n",
+            "entry$other",
+        ),
+    ] {
+        assert_eq!(check_scopes(&program(body)), named(entry), "{body}");
+    }
+    assert_eq!(
+        check(&program("  tail call entry$other(a.0)\n")),
+        named("entry$other")
+    );
+}
+
+/// エントリの関数は、translateが作る名前`entry$<名前>`と`entry$input$N`の関数だけである。パスがその名前から作る関数
+/// (継続の`$k0`など) はエントリの関数でなく、名指してよい (docs/spec/lir.mdの「verifier」)。
+#[test]
+fn a_name_derived_from_the_entry_is_not_the_entry_function() {
+    for name in [
+        "entry$main",
+        "entry$alt",
+        "entry$Csv.main",
+        "entry$input$3",
+        "entry$input",
+    ] {
+        assert!(eml_lir::entry_function(name), "{name}");
+    }
+    for name in [
+        "main",
+        "entry$",
+        "id$",
+        "root$main",
+        "entry$main$k0",
+        "entry$go$j1",
+        "entry$main$owned",
+        "entry$input$3$k0",
+        "entry$input$",
+        "entry$input$x",
+    ] {
+        assert!(!eml_lir::entry_function(name), "{name}");
+    }
+    let text = format!(
+        "{ENTRY}fn entry$main$k0(a.0: tobj, b.1: tobj) -> tobj {{
+  decref b.1
+  return a.0
+}}
+fn f(a.0: tobj) -> tobj {{
+  let c.1: tobj = closure entry$main$k0(a.0)
+  return c.1
+}}
+fn g(a.0: tobj, b.1: tobj) -> tobj {{
+  tail call entry$main$k0(a.0, b.1)
+}}
+"
+    );
+    assert_eq!(check(&text), Ok(()));
+}

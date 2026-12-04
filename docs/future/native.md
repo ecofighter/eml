@@ -25,7 +25,7 @@ LIRからCraneliftでネイティブのコードを出す設計をまとめる�
 | 6 | 中断 | 中断 (`never` の操作、`try_io` が捕まえる IO の失敗、`try_panic`、`exit`) は戻り値で伝える。巻き戻しの地点ごとに旗を1回確かめ、yield の確かめと一緒にする |
 | 7 | 実行時エラー | 評価全体を止める誤りは、自前の setjmp と longjmp の組 (`eml_enter` と `eml_fatal`) でエントリまで切る。後始末はしない。extern の失敗は `Ctx.fault` で返す |
 | 8 | 安全点 | 関数のエントリで、止めるビットとスタックの限度を確かめる。ループの後ろ向きの辺ができたら、そこでも確かめる。ネイティブのタスクは`Async`の操作でだけ切り替わる |
-| 9 | スタック | emlのコードを動かすスレッドは、スタックを明示して予約する。workerのスレッドは1 GiBの仮想の予約で、それを変える`--stack-size`を出すかは利用者が決める ([ロードマップ](roadmap.md)の「ネイティブ化」)。メインのworkerは、プロセスのメインスレッドのOSの既定のスタックで動く。スタックの限度は、硬い限度`hard` (workerでは`base + 1 MiB`、メインのworkerでは`stack_base + 2 MiB`) と、`real = hard + LIMIT_HEADROOM_BYTES`の2つである。Windowsでは、`eml`とAOTのバイナリがそのスタックに8 MiBを予約する (`/STACK:8388608`) |
+| 9 | スタック | emlのコードを動かすスレッドは、スタックを明示して予約する。workerのスレッドは1 GiBの仮想の予約で、それを変える`--stack-size`を出すかは利用者が決める ([ロードマップ](roadmap.md)の「ネイティブ化」)。メインのworkerは、プロセスのメインスレッドのOSの既定のスタックで動く。スタックの限度は、硬い限度`hard` (workerでもメインのworkerでも`base + 2 MiB`) と、`real = hard + LIMIT_HEADROOM_BYTES`の2つである。Windowsでは、`eml`とAOTのバイナリがそのスタックに8 MiBを予約する (`/STACK:8388608`) |
 | 10 | 使い回しの鍵 | ネイティブのコードを使い回す単位は関数1つで、鍵は名前と、開いた後の LIR と、それが指す形と配置の中身のハッシュである |
 | 11 | 生の要素の配列 | `UnboxedArray a` と `MutUnboxedArray a` の要素の読み書きは、呼び出しにせず展開する |
 
@@ -51,8 +51,6 @@ LIRからCraneliftでネイティブのコードを出す設計をまとめる�
 ネイティブのコードは、戻り値で伝える中断、externの失敗、評価全体を止める誤りを、VMと同じ分担で扱う ([VM](../spec/vm.md)の「巻き戻し」と「中断と実行時エラーの分担」)。規則は[ネイティブの実行系](../spec/native.md)の「巻き戻しの地点」「externの失敗」「エフェクト」「`eml_fatal`」にある。中断はフレームを1つずつふつうに戻って抜け、実行時エラーは自前のlongjmpでエントリまで切る。残るのは次の点と、下の「タスクごとの上限」である。
 
 - `par`の子の中では`evv`は空で、子は自分の中にhandlerを持たない操作を起こさない
-- `eml$apply$m`の`n < m`の腕は、安全点のサービスが続ける (`ACTION_CONTINUE`) 以外の行動を返すとtrapする。そこで補助の関数は`callee`と引数を所有し、後始末の道を持たないためである ([ネイティブの実行系](../spec/native.md)の「安全点」)。タスクの上限でサービスが失敗を上げるようになったら、腕はサービスに深さだけの確かめを求めるか、所有するものを`unwind::if_aborting`を通して手放す道を持つ
-- 関数の入口 (`ENTRY_SITE`) で失敗を上げるときは、先に`ctx.yielding()`を確かめ、立っていれば上げずに続ける。速いモードの`yield_abort`は、yieldの状態を手放さずに上書きするからである ([ネイティブの実行系](../spec/native.md)の「externの失敗」)。yieldか中断が進んでいる間に入る関数は、着地の後に呼ぶ関数だけで、`Trusted::new`のverifierがその形を確かめる ([LIR](../spec/lir.md)の「着地の印」と「yieldの確認までの間」)。それでも入口で上げるときは先に確かめる
 
 ### タスクごとの上限
 
@@ -60,9 +58,9 @@ LIRからCraneliftでネイティブのコードを出す設計をまとめる�
 
 - タスクごとの上限の種類は`Ctx`の欄でなく、実行系のworkerごとの状態に置く。値は`Stops`、`Task`、`Aborting`で、VMの`Limit`と同じ意味である。種類を移す関数は1つで、`stack_limit`を書くのはその関数だけである
 - スタックの限度は、硬い限度`hard`と`real = hard + LIMIT_HEADROOM_BYTES`の2つである (下の「安全点とスタック」)。普通に動いている間の`stack_limit`は`real`で、上限の後に中断している間 (`Aborting`) は`hard`である
-- 安全点の冷たいブロックは、決めることを実行系の1つのサービスに任せ、出すコードはその答えで分岐する。サービスはVMと同じ表で決め、EPの補助の関数 (`eml_lir::ep_helper`が名前で決める。[Core IR](../spec/core-ir.md)の「EP が作る補助の関数」) かどうかで分かれる。どちらの場合も、まず上限の種類で分かれる
-  - 補助の関数でない関数: `Stops`と`Aborting`なら致命的な誤り`DepthLimit`にする。`Task`なら、戻り値の道で`ResourceLimit`を起こす
-  - 補助の関数: `Stops`と`Aborting`なら同じく`DepthLimit`にする。`Task`では`ResourceLimit`を起こさず、SPを`hard`と比べる。下回れば`DepthLimit`にし、そうでなければ続ける。VMの`limit_hit`が`Stops`と`Aborting`を先に止め、硬い限度を確かめてから補助の関数のエントリで延ばすのと同じ順である
+- 安全点の冷たいブロックは、決めることを実行系のサービスに任せ、失敗を起こしうる入口では出すコードがその答えで分岐する。サービスはVMと同じ表で決め、入口が失敗を起こしうるかで分かれる。失敗を起こさない入口は、EPの補助の関数 (`eml_lir::ep_helper`が名前で決める。[Core IR](../spec/core-ir.md)の「EP が作る補助の関数」) と、プログラムのエントリの関数と、`eml$apply$m`の`n < m`の腕である ([ネイティブの実行系](../spec/native.md)の「安全点」)。どちらの場合も、まず上限の種類で分かれる
+  - 失敗を起こしうる入口: `Stops`と`Aborting`なら致命的な誤り`DepthLimit`にする。`Task`なら、戻り値の道で`ResourceLimit`を起こす
+  - 失敗を起こさない入口: `Stops`と`Aborting`なら同じく`DepthLimit`にする。`Task`では`ResourceLimit`を起こさず、SPを`hard`と比べる。下回れば`DepthLimit`にし、そうでなければ続ける。VMの`limit_hit`が`Stops`と`Aborting`を先に止め、硬い限度を確かめてから補助の関数のエントリで延ばすのと同じ順である
 - 囲みと着地の規則 (中断の間は `Aborting`、着地で元に戻す) は VM と同じにする。戻りの位置の安全点も、`Control` のタスクごとの語も要らない
 
 `Wake.Cancelled` で取り消しを受けたタスク ([VM](../spec/vm.md) の「取り消しの届け方」) は、普通の起こしと同じエントリからネイティブのエントリの stub を通って再開する。止めるビットも longjmp も使わない。
@@ -73,7 +71,7 @@ LIRからCraneliftでネイティブのコードを出す設計をまとめる�
 - 冷たいブロックは止めるビットなら`eml_fatal`を呼ぶ。SPが`stack_limit`を下回ったときは、上限の種類と関数の種類で、`ResourceLimit`を起こすか、`DepthLimit`にするか、続けるかを実行系のサービスが決める (上の「タスクごとの上限」)
 - ネイティブのタスクは`Async`の操作でだけ切り替わり、安全点はスタックと止めるビットのためにあって、時間の配分のためにはない。VMとネイティブは同じビットを読む。`Control`、SIGINT、EINTRの扱いはVMと同じである ([VM](../spec/vm.md)の「上限と割り込み」)
 - emlのコードを動かすスレッドは、スタックを明示して予約する。workerのスレッド (worker 0とworker 1..N-1) は1 GiBの仮想の予約である。それを変える`--stack-size`を出すかは利用者が決める ([ロードマップ](roadmap.md)の「ネイティブ化」)。出すなら、Linuxで`vm.overcommit_memory=2`のときは小さい値を使うよう文書に書く。`main`のタスクはプロセスのメインスレッドの8 MiBのスタックでなく、大きいスタックで作るworker 0のスレッドで動く。メインのworkerは、プロセスのメインスレッドのOSの既定のスタックで動き、下の限度で深い再帰を止める。ブロックする呼び出しのプールのスレッドはemlのコードを動かさないので、OSの既定のスタックで足りる
-- スタックの限度はスレッドごとに決める。`base`をスタックのいちばん低いアドレスとして、硬い限度`hard`はworkerでは`base + 1 MiB`、メインのworkerでは`stack_base + 2 MiB`である。`real = hard + LIMIT_HEADROOM_BYTES` (2 MiB。VMの`LIMIT_HEADROOM`の2^18語をバイトにしたもの) で、普通に動いている間の`stack_limit`は`real`である。emlのフレームの大きさはLIRのverifierのフレームの上限 (VMでは`u16::MAX`語 = 512 KiB。ネイティブのフレームはこれより大きくならない) で抑えられ、`eml_rt`のRustのexternはスタックで再帰しない (解放は明示したワークリストで行う) ので、`hard`の下の1 MiB (メインのworkerでは2 MiB) でemlのフレーム1つと任意のexternが収まる
+- スタックの限度はスレッドごとに決める。`base`をスタックのいちばん低いアドレスとして、硬い限度`hard`は、workerでもメインのworkerでも`base + 2 MiB`である ([ネイティブの実行系](../spec/native.md)の「安全点」)。`real = hard + LIMIT_HEADROOM_BYTES` (2 MiB。VMの`LIMIT_HEADROOM`の2^18語をバイトにしたもの) で、普通に動いている間の`stack_limit`は`real`である。emlのフレームの大きさはLIRのverifierのフレームの上限 (VMでは`u16::MAX`語 = 512 KiB。ネイティブのフレームはこれより大きくならない) で抑えられ、`eml_rt`のRustのexternはスタックで再帰しない (解放は明示したワークリストで行う) ので、`hard`の下の2 MiBにemlのフレーム1つと任意のexternが収まる
 - ページより大きいフレームにはその場で stack probe を入れる (`probestack_strategy=inline`)。Windows で要り、ほかの OS でも害がない
 - ネイティブでは `max_depth` を使わず、スタックの限度で深さを止める。タスクの外で止めるときの誤りの文は `DepthLimit` のままにする
 - `Ctx`は、ネイティブのコードが決まったずれで読む欄を1つの`#[repr(C)]`の構造体として先頭に持ち、ヒープはそのすぐ後にある。欄は、`yielding`、`fault`、workerの止める語へのポインタ、`stack_limit`、`jmp`、`runtime` (スレッドに局所的な変数の代わりになる、workerごとの状態へのポインタ) である。欄は、出すコードかasmにそれを読む所が初めてできるときに足す。ずれは`eml_rt`が`offset_of!`から求めた`pub const`として`Ctx`の隣に書き出す (`eml_rt::layout`には置かない)。ネイティブのコードは、`Ctx`の欄をこのconstのずれでだけ読む

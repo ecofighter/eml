@@ -37,7 +37,7 @@ use crate::syntax::{effect_text, layout_text, operation_text, prim_text, repr_te
 use crate::unwind::{self, UnwindPoint, Unwinds};
 use crate::{
     Atom, Block, BlockId, Call, CasePattern, Ctor, EP_PROMPT, FnIdx, Lends, LirFn, Mark, OpRet,
-    Prim, Program, Repr, Reuse, Rhs, Stmt, Term, VarId, VerifyError, operation,
+    Prim, Program, Repr, Reuse, Rhs, Stmt, Term, VarId, VerifyError, entry_function, operation,
 };
 use eml_extern::{CFunction, RuntimeEntry};
 
@@ -118,6 +118,7 @@ fn verify_at(
 ) -> Result<Vec<Option<Unwinds>>, VerifyError> {
     distinct_effects(program)?;
     root_abi(program)?;
+    no_named_entry(program)?;
     if level >= Level::Flattened {
         no_struct_layouts(program)?;
     }
@@ -350,6 +351,52 @@ fn root_abi(program: &Program) -> Result<(), VerifyError> {
             entry,
             "the entry function borrows the result of the start function",
         ));
+    }
+    Ok(())
+}
+
+/// 直接の呼び出しも末尾呼び出しも関数の値も、プログラムのエントリの関数 (`eml_lir::entry_function`) を名指さない。
+/// 実行系はエントリの関数に根の項としてだけ入るので、ネイティブのコードはその入口で失敗を起こさない
+/// (docs/spec/lir.mdの「verifier」、docs/spec/native.mdの「安全点」)。
+fn no_named_entry(program: &Program) -> Result<(), VerifyError> {
+    for function in &program.functions {
+        let mut named = None;
+        let mut name = |target: FnIdx| {
+            let callee = program.functions.get(target.0 as usize);
+            if named.is_none() && callee.is_some_and(|callee| entry_function(&callee.name)) {
+                named = callee;
+            }
+        };
+        for block in &function.blocks {
+            for stmt in &block.stmts {
+                if let Stmt::Let {
+                    rhs: Rhs::Call(Call::Direct(target, _)),
+                    ..
+                }
+                | Stmt::LetMany {
+                    call: Call::Direct(target, _),
+                    ..
+                } = stmt
+                {
+                    name(*target);
+                }
+                stmt.for_each_fn(|target, _| name(target));
+            }
+            if let Term::TailCall(Call::Direct(target, _)) = &block.term {
+                name(*target);
+            }
+            block.term.for_each_atom(|atom| {
+                if let Atom::Fn(target) = atom {
+                    name(target);
+                }
+            });
+        }
+        if let Some(callee) = named {
+            return Err(VerifyError {
+                function: function.name.clone(),
+                message: format!("`{}` is an entry function, but it is named", callee.name),
+            });
+        }
     }
     Ok(())
 }

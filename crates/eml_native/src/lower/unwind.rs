@@ -9,8 +9,8 @@ use eml_lir::unwind::{UnwindPoint, Unwinds};
 use eml_lir::{BlockId, Loc, Prim, Repr, VarId};
 use eml_nrt::Kind;
 use eml_nrt::image::{
-    ARITH_DIVISION_BY_ZERO, ARITH_INTEGER_OVERFLOW, NO_FILE, PURITY_EFFECTFUL, PURITY_PANICS,
-    PURITY_PURE, RAISE_IO, RAISE_PANIC, SiteRow,
+    CAUSE_EFFECTFUL, CAUSE_OVERFLOW, CAUSE_PANICS, CAUSE_PURE, CAUSE_ZERO, NO_FILE, RAISE_IO,
+    RAISE_PANIC, SiteRow, at_word,
 };
 use eml_nrt::worker::COUNT_UNWOUND_FRAMES;
 
@@ -81,15 +81,15 @@ pub(super) fn if_aborting(
     (cold, hot)
 }
 
-/// `eml$raise(ctx, function, site, purity)`のシグネチャ。
+/// `eml$raise(ctx, function, at) -> class`のシグネチャ。
 pub(super) fn raise_signature() -> Signature {
-    tail_signature(&[Kind::I64, Kind::I64, Kind::I64], &[])
+    tail_signature(&[Kind::I64, Kind::I64], &[Kind::I64])
 }
 
 /// `eml$raise`の本体。どのプログラムでも同じコードである。失敗の扱いはどれもサービスが決め、捕まえるハンドラがあれば、
 /// サービスが`out`に書いた類で`Panic`か`IO`の節を呼ぶ。節のシグネチャは決まっていて、`load`がプログラムの`Prelude`の
 /// 操作の形を確かめる。節は中断を始めて戻るので、戻ったときに`abort`のバイトが立っていなければtrapする。ほかの類では
-/// 何も呼ばずに戻る (docs/spec/native.mdの「externの失敗」)。
+/// 何も呼ばない。どの道もサービスの類を返す (docs/spec/native.mdの「externの失敗」)。
 pub(super) fn define_raise<M: Module>(mut b: FunctionBuilder, module: &mut M, imports: &Imports) {
     let entry = b.create_block();
     b.append_block_params_for_function_params(entry);
@@ -138,17 +138,17 @@ pub(super) fn define_raise<M: Module>(mut b: FunctionBuilder, module: &mut M, im
     b.switch_to_block(returned);
     b.ins().trap(TrapCode::unwrap_user(1));
     b.switch_to_block(done);
-    b.ins().return_(&[]);
+    b.ins().return_(&[class]);
     b.seal_all_blocks();
     b.finalize(module.target_config());
 }
 
-/// `eml_nrt_failed`の`purity`の語。
-fn purity_word(purity: Purity) -> i64 {
+/// 失敗した行の純粋さの、`eml_nrt_failed`の`at`の原因の語。
+fn cause_word(purity: Purity) -> i64 {
     match purity {
-        Purity::Pure => PURITY_PURE,
-        Purity::Panics => PURITY_PANICS,
-        Purity::Effectful => PURITY_EFFECTFUL,
+        Purity::Pure => CAUSE_PURE,
+        Purity::Panics => CAUSE_PANICS,
+        Purity::Effectful => CAUSE_EFFECTFUL,
     }
 }
 
@@ -223,17 +223,13 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
                 hot,
             } => {
                 let cleanup = self.cold_block();
-                let exits = [
-                    (Some(overflow), ARITH_INTEGER_OVERFLOW),
-                    (zero, ARITH_DIVISION_BY_ZERO),
-                ];
-                for (block, kind) in exits {
+                // 算術の失敗はサービスが原因から置き、`Panics`の類で上げる。上げる道は定数1つと呼び出し1つなので、
+                // 呼び出しをまたいで分け合う値がない (docs/spec/native.mdの「行の下ろし方」)
+                let exits = [(Some(overflow), CAUSE_OVERFLOW), (zero, CAUSE_ZERO)];
+                for (block, cause) in exits {
                     let Some(block) = block else { continue };
                     self.b.switch_to_block(block);
-                    let kind = self.b.ins().iconst(types::I64, kind);
-                    self.call_entry("eml_rt_fault_arith", &[kind]);
-                    // 算術の失敗はどれも`Panics`の類である (docs/spec/native.mdの「行の下ろし方」)
-                    self.raise(site, Purity::Panics, cleanup);
+                    self.raise_at(at_word(site, cause), cleanup);
                 }
                 self.fill_cleanup(cleanup, point);
                 self.b.switch_to_block(hot);
@@ -266,21 +262,25 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
         block
     }
 
-    /// `eml$raise(ctx, self, site, purity)`を呼び、後始末へ進む。`self`は関数自身のコードのアドレスなので、場所は
+    /// `eml$raise(ctx, self, at)`を呼び、後始末へ進む。`self`は関数自身のコードのアドレスなので、場所は
     /// 関数のLIRだけで決まる (docs/spec/native.md の「`Image`」)。
     fn fill_raise(&mut self, block: Block, site: u32, purity: Purity, cleanup: Block) {
         self.b.switch_to_block(block);
         self.raise(site, purity, cleanup);
     }
 
-    /// 今のブロックで`eml$raise(ctx, self, site, purity)`を呼び、後始末へ進む。
+    /// 今のブロックで、純粋さ`purity`の行の地点`site`の失敗を`eml$raise(ctx, self, at)`で上げ、後始末へ進む。
     pub(super) fn raise(&mut self, site: u32, purity: Purity, cleanup: Block) {
+        self.raise_at(at_word(site, cause_word(purity)), cleanup);
+    }
+
+    /// 今のブロックで`eml$raise(ctx, self, at)`を呼び、後始末へ進む。`at`は`eml_nrt_failed`が受け取る語である。
+    fn raise_at(&mut self, at: i64, cleanup: Block) {
         let me = self.func_ref(self.id);
         let me = self.b.ins().func_addr(types::I64, me);
-        let site = self.b.ins().iconst(types::I64, i64::from(site));
-        let purity = self.b.ins().iconst(types::I64, purity_word(purity));
+        let at = self.b.ins().iconst(types::I64, at);
         let raise = self.func_ref(self.imports.raise);
-        self.b.ins().call(raise, &[self.ctx, me, site, purity]);
+        self.b.ins().call(raise, &[self.ctx, me, at]);
         self.b.ins().jump(cleanup, &[]);
     }
 

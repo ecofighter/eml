@@ -1221,6 +1221,31 @@ pub fn ep_helper(name: &str) -> bool {
         || name.starts_with(EP_MASK_PREFIX)
 }
 
+/// translateが作るエントリの関数の名前の頭 (docs/spec/core-ir.mdの「変換の規則」)。
+pub const ENTRY_PREFIX: &str = "entry$";
+
+/// REPLの入力の関数`input$N`の名前の頭 (docs/spec/core-ir.mdの「REPL の入力」)。`eml_core_ir`の
+/// `session::the_entry_function_has_the_name_the_lir_reads`が、HIRが作る名前と照らし合わせる。
+const INPUT_PREFIX: &str = "input$";
+
+/// `name`がプログラムのエントリの関数か。translateはその名前を`entry$<名前>`か`entry$input$N`にする。`<名前>`は`$`を
+/// 含まず、`N`は数字だけである。EPとLIRのパスが関数の名前から作る名前 (`entry$main$k0`など) は、`$`と続きを足すので
+/// 当たらない。最適化の複製 (`{…}`や`@…`を足す名前) は、呼び出しや関数の値が名指す関数からだけ作る。translateは
+/// エントリの関数を`Program.entry`からだけ指し、名指すものはないので、その複製はできない。できたとしても、それを
+/// 名指す呼び出しをverifierが断る (docs/spec/core-ir.mdの「複製」)。
+/// 実行系はエントリの関数に根の項としてだけ入り、verifierはどの呼び出しも関数の値もそれを名指さないことを確かめる。
+/// だからネイティブのコードはその入口で失敗を起こさない (docs/spec/lir.mdの「verifier」)。名前は`$`を含み利用者が
+/// 書けないので、名前だけで決まる。
+pub fn entry_function(name: &str) -> bool {
+    let Some(target) = name.strip_prefix(ENTRY_PREFIX) else {
+        return false;
+    };
+    match target.strip_prefix(INPUT_PREFIX) {
+        Some(number) => !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()),
+        None => !target.is_empty() && !target.contains('$'),
+    }
+}
+
 /// `Std.Async` の `Wake` のタグ。ランタイムが待たせたタスクを再開するときに、配置の表を見ずに作る
 /// (docs/spec/stdlib.md の「`Std.Async`」。`eml_core_ir` の `tests/externs.rs` が宣言の順と照らし合わせる)。
 pub const WAKE_WOKE: u32 = 0;

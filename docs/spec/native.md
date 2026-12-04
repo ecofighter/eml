@@ -72,7 +72,6 @@
 | `eml_rt_audit_box` | `w, float` -> なし | `float`が0でなければ`Heap::unbox_float` (ポインタでない語は`WrongKind`)、0なら`Heap::unbox_int` (即値でもポインタでもない語は`WrongKind`) |
 | `eml_rt_audit_data` | `w, tag, scanned, what` -> なし | `Heap::meta`と`Heap::scanned_len`。`w`が`tag`と`scanned`個の走査する語を持つ`Data`の物体でなければ、`what` (`DATA_UNPACK`、`DATA_SWITCH`、`DATA_RELEASE`、`DATA_STRUCT_UNBOX`) が選ぶVMと同じ文言の内部の誤りをworkerの構造体に記録する |
 | `eml_rt_audit_count` | `which` -> なし | workerの構造体の数え`counts[which]` (`COUNT_BOXES`、`COUNT_UNBOXES`、`COUNT_UNWOUND_FRAMES`、`COUNT_REUSES`) に1を足す |
-| `eml_rt_fault_arith` | `kind` -> なし | `Ctx::set_fault(Fault::Arith(..))` |
 | `eml_rt_text_payload` | `w` -> 番地 | `Heap::text_payload` |
 | `eml_rt_unboxed_ptr` | `w` -> 番地 | `Heap::unboxed_ptr` |
 | `eml_rt_unboxed_ptr_mut` | `w` -> 番地 | `Heap::unboxed_ptr_mut` |
@@ -83,7 +82,6 @@
 - `eml_rt_release`は、操作1つの包みではなく、ほかのエントリが包むヒープの操作の列で、VMの`release`と同じ操作を同じ順に呼ぶ。`is_last(x)`なら、走査する語`i`を小さい順に見て、`keep[i]`が0のものに`decref(scanned(x, i))`を行い、その後に`free_block(x)`を行う。そうでなければ、`i`を小さい順に見て、`keep[i]`が0でないものに`dup(scanned(x, i))`を行い、その後に`decref(x)`を行う。子は`Heap::scanned`で読む。これは走査する語の番号で読むので、走査する語が数の語の後ろに並ぶ構築子 (255個以上) でも正しい位置を読む。`n`は構築子の形の走査する語の数である。生成したコードは`n`を`keep`の並びの長さとして作るので、物の大きさと`n`は作り方で一致する。`keep`はmoduleのデータの物`k:` (「値と定数」) のアドレスで、走査する語ごとに1バイトを持つ。バイトは、`release`が変数に束縛する欄なら1、ほかは0である。速いモードはtagを読まないので、エントリはtagを受け取らない。「残さない子を手放してから`free_block`」の順は、Verusの事前条件の連なりではなく、[オブジェクトモデル](object-model.md)の「核の操作」のモデルの前提 (残さない子は呼ぶ側の参照と数える) に頼る。VMの`release_fields`も同じ前提に頼る。ネイティブのコードは今`share`を呼ばないので、このエントリの共有の数の状態に届くのは`eml_nrt`の単体テストだけである
 - `eml_rt_release`は`n`を`usize::try_from`で変え、失敗は致命的な誤り (`WrongLayout`) にする。`keep`はバイト (`&[u8]`) として読むので、どのバイトの値でも未定義の振る舞いにはならない。debugのビルドでは、`x`が走査する語を`n`個持つ`Data`の物体であることと、`keep`のどのバイトも0か1であることを確かめる。エントリは自分の前提を自分のdocコメントのSafetyに書き、実行系のcrateの関数を名指して済ませない。どの欄も`decref(x)`より前、呼ぶ側の参照が`x`を生かしている間に読み、残す子は箱を手放す前に`dup`する
 - `eml_rt_con_at`と`eml_rt_drop_token`が受けるtokenは、生成したコードが一意な箱の語をそのまま移した語か、空の語である。速いモードのtokenは箱の語なので、これは`Heap::into_token`が返す語と同じである ([オブジェクトモデル](object-model.md)の「検査モードの token」)
-- `eml_rt_fault_arith`だけは、失敗を`Ctx`に置いて戻る。生成したコードは、呼び出しの後で無条件に`eml$raise`へ進み、faultの語は確かめない。`kind`は`eml_nrt::image`の`ARITH_DIVISION_BY_ZERO` (0) か`ARITH_INTEGER_OVERFLOW` (1) で、ほかの値は内部の誤りである
 - `eml_rt_text_payload`、`eml_rt_unboxed_ptr`、`eml_rt_unboxed_ptr_mut`は、利用者のCの関数に貸す位置を、来歴を公開した番地 (`expose_provenance`) で返す。VMが橋渡しのslotに入れる番地と同じである ([VM](vm.md)の「C の関数の命令」)。どれも借りた物体を`Heap`から1度読むだけで、確保も解放もせず、参照の数も変えない
 
 ### `eml_enter`
@@ -223,9 +221,9 @@ censusは、速いモードのrunの、参照の数の安全網である。検�
 |---|---|---|---|
 | `Call` | 着地の印のない、末尾でない呼び出し | yieldの状態の`abort`のバイト (`CTX_YIELD_ABORT`) を8ビットでロードし、0でなければ冷たいコードへ分岐する。この確かめを出すのは`unwind::if_aborting`だけである | 後始末へ進む |
 | `Land { result }` | 着地の印を持つ、末尾でない`apply` | `Call`と同じである。熱いブロックは呼び出しの結果を引数に受け、`result`をそれに束縛し直す | 着地の確かめ (下) |
-| `Faults { site, purity }` | `faults`の行で、戻るものの呼び出し | faultの語 (`CTX_FAULT`) をロードし、0でなければ冷たいコードへ分岐する | `eml$raise(ctx, self, site, purity)`を呼び、後始末へ進む |
-| `Arith` | 失敗するインラインの行 (`IntAdd`、`IntSub`、`IntMul`、`IntDiv`、`ByteDiv`、`IntMod`、`ByteMod`、`IntNeg`) | なし。行を展開したコードが、失敗の条件で冷たいコードへ分岐する | `eml_rt_fault_arith(ctx, kind)`で算術の失敗を置き、`eml$raise(ctx, self, site, PURITY_PANICS)`を呼び、後始末へ進む。失敗の種類ごとに冷たいブロックが1つあり、後始末は1つを共有する |
-| `Never { raise }` | 戻らない行の呼び出し。`exit`は`raise`なし、`panic`は自分の位置の行と純粋さを持つ | なし。無条件に冷たいコードへ分岐する | (`raise`があれば`eml$raise(ctx, self, site, purity)`を呼び) 後始末へ進む |
+| `Faults { site, purity }` | `faults`の行で、戻るものの呼び出し | faultの語 (`CTX_FAULT`) をロードし、0でなければ冷たいコードへ分岐する | `eml$raise(ctx, self, at)`を呼び、後始末へ進む。`at`は`site`と`purity`を詰めた語である (「externの失敗」) |
+| `Arith` | 失敗するインラインの行 (`IntAdd`、`IntSub`、`IntMul`、`IntDiv`、`ByteDiv`、`IntMod`、`ByteMod`、`IntNeg`) | なし。行を展開したコードが、失敗の条件で冷たいコードへ分岐する | `at`に地点と原因`CAUSE_ZERO`か`CAUSE_OVERFLOW`を詰めて`eml$raise(ctx, self, at)`を呼び、後始末へ進む。算術の失敗はサービスが置く。失敗の種類ごとに冷たいブロックが1つあり、後始末は1つを共有する |
+| `Never { raise }` | 戻らない行の呼び出し。`exit`は`raise`なし、`panic`は自分の位置の行と純粋さを持つ | なし。無条件に冷たいコードへ分岐する | (`raise`があれば`eml$raise(ctx, self, at)`を呼び) 後始末へ進む |
 
 - `self`は関数自身のコードのアドレス (自分の記号の`func_addr`) で、冷たいコードだけがそれを作る。`site`は、関数自身の`FnRow.sites`での位置の行の添字である。この組が場所を表すので、プログラムのほかの部分で変わる番号はコードに現れない (「`Image`」)
 - 位置の行 (`FnRow.sites`の`SiteRow`) は、失敗を上げる文ごとに1つある。`Faults`、`Arith`、上げる`Never`で下ろした`extern`の文で、文の順 (ブロックの順、ブロックの中の文の順) に並ぶ。行は文の位置を持ち、位置のない文なら`file`は`NO_FILE`である。だから位置の行は巻き戻しの地点の一部にだけある。何も上げない地点、つまり`exit`と末尾でない呼び出しは、位置の行を持たない
@@ -234,7 +232,7 @@ censusは、速いモードのrunの、参照の数の安全網である。検�
 - `eml_nrt_landed`は`services.rs`の表`SERVICES`にあり、ヒープのダミーを返すだけである。印を持つ`apply`の結果の語として、VMの着地と同じ値を渡すためである
 - `Never`の行の後のLIRの続きはどこからも届かない。下ろしは、前のブロックのない新しいブロックで続け、行の変数をそのReprの仮の値に束縛する。だからブロックの残りもふつうに下ろせる
 - `never`の操作の節の呼び出しは、末尾の位置でも末尾呼び出しにせず、その後に`unwind::if_aborting`の確かめが続き、熱い側はtrapする。続きは`Never`と同じく仮の値で下ろす (「関数の値」)
-- `eml$raise(ctx, function, site, purity)`は、moduleに1つある`tail`の関数で、結果を持たない。同じ引数と4語の領域で`eml_nrt_failed`を呼び、サービスが返した節を呼んで戻る (「externの失敗」)
+- `eml$raise(ctx, function, at) -> class`は、moduleに1つある`tail`の関数である。同じ引数と4語の領域で`eml_nrt_failed`を呼び、サービスが返した節を呼んで、サービスの類を返す (「externの失敗」)。地点の後のコードは類を読まない
 - `abort`のバイトは、ちょうど中断の途中の間だけ0でない。検証した`YieldState::wf`により、`target`がUnitなら`abort`は偽で、それを立てるのは`yield_abort`と`exit_abort`だけだからである。呼ばれた側で中断が始まると (`exit`)、呼ばれた側は自分の後始末で仮の値を返し、呼んだ側はこの確かめで自分の後始末へ進む。だから中断は、フレームを1つずつ、ふつうに戻って抜ける
 - yieldは`abort`のバイトを立てないので、呼ばれた側がyieldした呼び出しは、呼ばれた側のダミーを持って熱い道で戻る。その後のLIR自身の`prim yielding()`が遅い道へ進む。yieldが戻るのは、LIRのyieldの地点、末尾呼び出し、着地の印を持つ`apply`を通るときだけだからである。この戻りと確かめの間に、巻き戻しの地点はない ([LIR](lir.md)の「yieldの確認までの間」)
 - この確かめは1つの不変条件に頼る。着地から`yield_finish`までの間に、呼び出しの巻き戻しの地点を通らないことである。着地の印を持つ`apply`のすぐ後には`prompt$`の呼び出しが続き、その間にほかの呼び出しもexternの行もほかの巻き戻しの地点も`yield_to`もない ([LIR](lir.md)の「着地の印」)。`prompt$`は、yieldと中断の道で`yield_finish`の前に、巻き戻しの地点 (呼び出し、失敗しうるexternの行、`yield_abort`など) も`yield_to`も走らせない ([Core IR](core-ir.md)の「handle と `prompt$`」)。どちらの半分も、どのビルドでも`Trusted::new`のverifierが確かめる ([LIR](lir.md)の「着地の印」)。前半は下ろしも確かめる。下ろしはブロックを下ろしながらverifierの規則をもう1度assertする。破ればverifierと同じ文でpanicする。着地と`yield_finish`の間の呼び出しは中断が立ったまま走り、そこでの`yield_to`が中断を消すので、着地したフレームはダミーを値として続けてしまう
@@ -245,9 +243,9 @@ censusは、速いモードのrunの、参照の数の安全網である。検�
 ## 安全点
 
 - workerのスタックは、`Options.stack`がほかの値を決めなければ`WORKER_STACK` (1 GiB) を予約する。ページはスタックが伸びるにつれて確定する
-- runが始めたスレッドでは、スタックの最も低いアドレス`base`を、スレッドの始めのスタックポインタから予約の大きさを引いた値とし、`hard = base + STACK_HARD_MARGIN` (1 MiB) とする。合わせた席のworker 0は呼ぶスレッドで動き、`base`はrunの始めに`stack::caller`が測った値で、`hard = base + CALLER_HARD_MARGIN` (2 MiB) とする。どちらも`real = hard + LIMIT_HEADROOM_BYTES` (2 MiB。VMの余白の2^18語をバイトにしたもの) である。分かれた席のメインのworkerも呼ぶスレッドで動くが、その`stack_limit`は測らずに`usize::MAX`とする。どのスタックポインタもそれより下にあるので、どの安全点も冷たいコードへ分岐し、runを止める。サービスは先に止める語を見るので、待っている止まりがあればその止まりを報告し、なければ深さの上限の誤りになる。4つの定数は`crates/eml_nrt/src/run.rs`で1回だけ定める。始めたスレッドのスタックポインタはスタックの最も高い所より少し下にあるので、求めた`base`は本当の値より、その上にあるフレームの分だけ低いことがある。その差は余白に収まる。局所変数のアドレスでなくスタックポインタを読むのは、アドレスを外に出す局所変数がAddressSanitizerの偽のスタックに移りうるためで、安全点が比べるのも同じスタックポインタである
-- `stack::caller`は、スタックポインタを`top`とし、`base`をOSに尋ねる。Linuxでは`pthread_getattr_np`、macOSでは`pthread_get_stackaddr_np`と`pthread_get_stacksize_np`、Windowsでは`GetCurrentThreadStackLimits`である。報告された`base`が低すぎると、溢れは深さの誤りにならずにガードページでの中止になり、高すぎると、偽の深さの誤りになる。呼ぶスレッドの`hard`の余白が広いのはこのためである。glibcはプロセスの最初のスレッドの`base`をrlimitから求めるので、それはカーネルのガードの隙間の中にありうる。`ulimit -s unlimited`ではずっと下になるので、最初のスレッドでは`base = max(報告, top - 8 MiB)`とする。だからLinuxでは、limitによらず、最初のスレッドの範囲はrunの始めのスタックポインタから下へ多くても8 MiBである。Windowsが報告する低い端は、ガードページを含む予約の底である。macOSの最初のスレッドの大きさは、リンクのフラグが決める
-- `stack_limit`を書くのは`limits::set`だけである (「タスクの上限」)。置く値は、分かれた席のメインのworkerでは類によらず上の`usize::MAX`である。ほかのworkerでは、類が`Stops`か`Task`なら`real`、`Aborting`なら`hard`である。`real`より下には少なくとも3 MiBがあり、emlのフレーム1つと、実行系のどのエントリもそこに収まる。`apply`の補助の関数は自分のフレームを作ってから上限を確かめる (`n < m`の腕) か、確かめない (ほかの腕) ので、`real`より下には`eml$apply$m`のフレーム1つ (およそ`24·m`バイトで、`m`が65535でも1.5 MBほど) も来うるが、それも同じ3 MiBに収まる。`eml$apply$m`の`n < m`の腕は、入れ子にする前に、入口の安全点と同じくスタックポインタを`stack_limit`と比べ、下なら自分のコードのアドレスで`eml_nrt_safepoint`を呼ぶ。結果が`ACTION_CONTINUE`でなければtrapする。そこで補助の関数は`callee`と引数を所有し、後始末の道を持たないためである。サービスがほかの行動を返すのはタスクの項の中だけで、下ろしたコードはタスクの項に入らないので、これは起こらない (「タスクの上限」)。入れ子の補助の関数のフレームは`m`の2乗で増え (`eml$apply$k`のフレームはおよそ`24·k`バイト)、いちばん内側に入るまでどのemlの関数もスタックを確かめないので、この確かめがなければ、上限の近くのとても幅の広い引数が余る適用は`base`を越えうる (測ると、引数がおよそ510の適用が`base`を越えてプロセスを止めた)。確かめるので、そういう適用は深さの上限の誤りでrunを終える。補助の関数は`Image.functions`に行を持たないので、誤りは`<native code>`を名指す。サービスは止める語も読むので、待っている割り込みや止める要求も、ここで`<native code>`の誤りになりうる。`hard`より下にある量は、呼ぶスレッドでは2 MiBである。runが始めたスレッドでは1 MiBから、測った`top`より上にあるフレームの分を引いた量である
+- runが始めたスレッドでは、スタックの最も低いアドレス`base`を、スレッドの始めのスタックポインタから予約の大きさを引いた値とし、`hard = base + STACK_HARD_MARGIN` (2 MiB) とする。合わせた席のworker 0は呼ぶスレッドで動き、`base`はrunの始めに`stack::caller`が測った値で、`hard = base + CALLER_HARD_MARGIN` (2 MiB) とする。どちらも`real = hard + LIMIT_HEADROOM_BYTES` (2 MiB。VMの余白の2^18語をバイトにしたもの) である。分かれた席のメインのworkerも呼ぶスレッドで動くが、その`stack_limit`は測らずに`usize::MAX`とする。どのスタックポインタもそれより下にあるので、どの安全点も冷たいコードへ分岐し、runを止める。サービスは先に止める語を見るので、待っている止まりがあればその止まりを報告し、なければ深さの上限の誤りになる。4つの定数は`crates/eml_nrt/src/run.rs`で1回だけ定める。始めたスレッドのスタックポインタはスタックの最も高い所より少し下にあるので、求めた`base`は本当の値より、その上にあるフレームの分だけ低いことがある。その差は余白に収まる。局所変数のアドレスでなくスタックポインタを読むのは、アドレスを外に出す局所変数がAddressSanitizerの偽のスタックに移りうるためで、安全点が比べるのも同じスタックポインタである
+- `stack::caller`は、スタックポインタを`top`とし、`base`をOSに尋ねる。Linuxでは`pthread_getattr_np`、macOSでは`pthread_get_stackaddr_np`と`pthread_get_stacksize_np`、Windowsでは`GetCurrentThreadStackLimits`である。報告された`base`が低すぎると、溢れは深さの誤りにならずにガードページでの中止になり、高すぎると、偽の深さの誤りになる。glibcはプロセスの最初のスレッドの`base`をrlimitから求めるので、それはカーネルのガードの隙間の中にありうる。`ulimit -s unlimited`ではずっと下になるので、最初のスレッドでは`base = max(報告, top - 8 MiB)`とする。だからLinuxでは、limitによらず、最初のスレッドの範囲はrunの始めのスタックポインタから下へ多くても8 MiBである。Windowsが報告する低い端は、ガードページを含む予約の底である。macOSの最初のスレッドの大きさは、リンクのフラグが決める
+- `stack_limit`を書くのは`limits::set`だけである (「タスクの上限」)。置く値は、分かれた席のメインのworkerでは類によらず上の`usize::MAX`である。ほかのworkerでは、類が`Stops`か`Task`なら`real`、`Aborting`なら`hard`である。`real`より下には少なくとも4 MiBがあり、emlのフレーム1つと、実行系のどのエントリもそこに収まる。`apply`の補助の関数は自分のフレームを作ってから上限を確かめる (`n < m`の腕) か、確かめない (ほかの腕) ので、`real`より下には`eml$apply$m`のフレーム1つ (およそ`24·m`バイトで、`m`が65535でも1.5 MBほど) も来うるが、それも同じ4 MiBに収まる。`eml$apply$m`の`n < m`の腕は、入れ子にする前に、入口の安全点と同じくスタックポインタを`stack_limit`と比べ、下なら自分のコードのアドレスで`eml_nrt_safepoint`を呼ぶ。そこで補助の関数は`callee`と引数を所有し、後始末の道を持たないので、EPの補助の関数の入口と同じく失敗を起こさないサービスを呼ぶ。このサービスは上限の表を`Defers`で引き、表はそこで失敗を起こさないので (「タスクの上限」)、サービスは続けるかrunを終えるかのどちらかで、結果を持たない。入れ子の補助の関数のフレームは`m`の2乗で増え (`eml$apply$k`のフレームはおよそ`24·k`バイト)、いちばん内側に入るまでどのemlの関数もスタックを確かめないので、この確かめがなければ、上限の近くのとても幅の広い引数が余る適用は`base`を越えうる。入れ子のフレームは合わせておよそ`12·m²`バイトなので、`real`より下の4 MiBを越えるのは、引数がおよそ590の適用からである。確かめるので、そういう適用は深さの上限の誤りでrunを終える。補助の関数は`Image.functions`に行を持たないので、誤りは`<native code>`を名指す。サービスは止める語も読むので、待っている割り込みや止める要求も、ここで`<native code>`の誤りになりうる。`hard`より下にある量は、呼ぶスレッドでは2 MiBである。runが始めたスレッドでは2 MiBから、測った`top`より上にあるフレームの分を引いた量である
 - ネイティブのコードは`Limits.max_depth`を読まない。深さの上限はworkerのスタックである (「VMとの違い」の1)
 - `max_bytes`は、VMと同じく確保と止める語を通して働く。上限を超えると`MEMORY`が立ち、次の安全点がそれでrunを止める
 
@@ -255,15 +253,17 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
 
 - 熱いコードは、止める語へのポインタ (`CTX_STOP`) と、それを通して32ビットの止める語をロードし、`stack_limit` (`CTX_STACK_LIMIT`) をロードし、スタックポインタを読む。語が0でないか、スタックポインタが`stack_limit`より下なら、冷たいコードへ分岐する。ロード3つ、スタックポインタの読み1つ、比較2つ、`bor`1つ、分岐1つである。スタックポインタは関数が自分のフレームを作った後に読むので、比べる値はこのフレームを含む
 - 止める語は、ほかのスレッドが`Relaxed`で書く`AtomicU32`である。どの対象でも、そろった32ビットの普通のロードは`Relaxed`のロードと同じ命令である
-- 冷たいコードは`eml_nrt_safepoint(ctx, self, ep_helper)`を呼ぶ。`self`は「巻き戻しの地点」と同じく関数自身のコードのアドレスで、`ep_helper`は定数の1か0である。結果が`ACTION_CONTINUE`なら本体へ進む。そうでなければ入口の後始末へ進む。後始末は、関数が入口で所有する引数 (`Unwinds.entry`) ごとに`eml_rt_decref`を1回呼び、「巻き戻しの地点」と同じく関数の結果ごとに仮の値を返す。サービスがほかの行動を返すのはタスクの項の中だけで、下ろしたコードはタスクの項に入らないので、この後始末は実行されない (「タスクの上限」)
+- 失敗を起こしうる入口の冷たいコードは、`eml$raise(ctx, self, ENTRY_AT)`を呼ぶ。`self`は「巻き戻しの地点」と同じく関数自身のコードのアドレスである。`eml$raise`は`eml_nrt_failed`に尋ね、サービスは`ENTRY_AT`では先に安全点として判断する。止める語を読み、`stack_limit`より下なら上限の表を`Entry`で引く。何も起こさなければ、`eml$raise`は`RAISE_NONE`を返し、関数は本体へ進む。起こしたときは、サービスが失敗を置いてそれを入口で純粋さ`Effectful`で上げ、`eml$raise`は節を呼んでその類を返し、関数は入口の後始末へ進む。後始末は、関数が入口で所有する引数 (`Unwinds.entry`) ごとに`eml_rt_decref`を1回呼び、「巻き戻しの地点」と同じく関数の結果ごとに仮の値を返す。入口では関数はその引数のほかに何も所有しないので、後始末の後に残る参照はない。handlerが捕まえれば、関数が戻るときには中断が進んでいて、呼んだ側は自分の巻き戻しの地点でそれを見る。捕まえるものがなければ、`eml$raise`は戻らない
+- 失敗を起こさない入口は`eml_nrt_safepoint(ctx, self)`を呼んで本体へ進み、後始末の道を持たない。このサービスは`Defers`で決め、結果を持たない。そういう入口は、EPの補助の関数 (`eml_lir::ep_helper`) と、プログラムのエントリの関数 (`eml_lir::entry_function`) と、`eml$apply$m`の`n < m`の腕である。プログラムのエントリの関数は根の項として`Stops`の下でだけ動き、上限の表はそこで地点を読まない。どの呼び出しも関数の値もプログラムのエントリの関数を名指さないことは、verifierが確かめる ([LIR](lir.md)の「verifier」)
+- 冷たいコードが作る定数は`ENTRY_AT`だけで、呼び出しの前に定義した値を呼び出しの後で使わない。分岐が読むのは呼び出しの結果だけである。Craneliftは関数の中の等しい定数を1つの値にし、本体へ戻るブロックに先に置いた定数を本体で作り直さないので、本体と同じ定数は本体の呼び出しをまたいでレジスタに残りうる。`ENTRY_AT`は`i64::MIN + 2`で、下ろし方が自分では出さない負の値である。地点を詰めた語は負にならず、整数の割り算と符号の反転は、確認のために`i64::MIN`を作る。本体がこの値を作るのは、プログラムがこの値を書いたときだけである
 - 自分への末尾呼び出しは関数の入口へ行くので、自分への末尾呼び出しのループは、回るたびに安全点を通る
 
-入口の安全点の冷たい側は、サービス`eml_nrt_safepoint(ctx, function, ep_helper) -> action`である。`function`は呼んだ関数自身のコードのアドレスで、`ep_helper`はその関数がEPの補助の関数 (`eml_lir::ep_helper`) なら1、そうでなければ0である。
+入口の安全点の判断は、実行系のサービスがする。`eml_nrt_safepoint(ctx, function)`は地点`Defers`で、`eml_nrt_failed(ctx, function, ENTRY_AT, out)`は地点`Entry`で決める (「externの失敗」)。`function`は呼んだ関数自身のコードのアドレスである。2つのサービスは、同じ判断のコードをインラインで持つ。
 
 - サービスは止める語を`Ctx::poll`で読む。知らせ (`Stop::Notice`) ではrunを止めない。サービスは自分のworkerの語 (核の番号`WorkerCore::index`の止める語) の`NOTICE`を下ろし、もう1度確かめる。何も集めず、知らせはそのworkerの次の`Inbox`の手順が受け取る ([スケジューラ](runtime.md)の「workerのループ」)。ほかの止める理由は、関数の入口での`RunFault::Stopped(stop)`として記録し、致命的な誤りでrunを終える。止めるビットの止まりでは、ほかのworkerのループが同じ止まりを先に記録していても、runの誤りは、同じ止まりでコードの中で止まったworkerのうち番号のいちばん小さいものの誤りである (「実行の始めと終わり」)。その誤りは関数を名指すが、そのworkerが実行系のエントリの中でビットに当たった`Extern`の形なら、`<native code>`を名指す。止める理由の優先順位は`eml_rt`のもの (`stop_reason`) で、VMと同じである
-- 止めるビットが立っていなくても、サービス自身のスタックポインタが`stack_limit`より下にあれば、上限の表で答えを決める (「タスクの上限」)。サービスのスタックポインタは、サービス自身のフレームの分だけ呼んだ関数のものより下にある。だから`stack_limit`より下のフレームを続けさせることはないが、上限よりそのフレームの分以内だけ上にある呼び手について、上限を報告することはある。そのバイト数は`real`より下の3 MiBに収まる
-- どちらでもなければ`ACTION_CONTINUE`を返す。`ep_helper`は、上限の表に渡す地点を決めるだけである
-- 関数の入口は、地点と同じ意味での場所で、関数のコードのアドレスと地点なしの組 (`At { function, site: None }`) で表す。そこで記録した誤りは関数を名指し、位置を持たない (``interrupted in `f` ``)。`eml_nrt_failed`のように地点の添字を語で渡す所では、入口は`ENTRY_SITE` (-1) である。関数の入口で失敗を上げるときは、`ENTRY_SITE`と`PURITY_EFFECTFUL`を渡す
+- 止めるビットが立っていなくても、サービス自身のスタックポインタが`stack_limit`より下にあれば、上限の表で答えを決める (「タスクの上限」)。サービスのスタックポインタは、サービス自身のフレームの分だけ呼んだ関数のものより下にある。`eml_nrt_failed`のスタックポインタは、さらに`eml$raise`のフレームの分だけ下にある。だから`stack_limit`より下のフレームを続けさせることはないが、上限よりそれらのフレームの分以内だけ上にある呼び手について、上限を報告することはある。そのバイト数は`real`より下の4 MiBに収まる
+- どちらでもなければ何も起こさない。`eml_nrt_safepoint`は戻り、`eml_nrt_failed`は`RAISE_NONE`を返す。2つのサービスの判断の違いは、上限の表に渡す地点だけである
+- 関数の入口は、地点と同じ意味での場所で、関数のコードのアドレスと地点なしの組 (`At { function, site: None }`) で表す。そこで記録した誤りは関数を名指し、位置を持たない (``interrupted in `f` ``)。`eml_nrt_failed`の`at`では、入口は`ENTRY_AT`である。入口で上げる失敗の純粋さは`Effectful`である
 
 ## タスクの上限
 
@@ -271,12 +271,13 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
 
 - 類と`stack_limit`を書くのは`limits::set` (`crates/eml_nrt/src/limits.rs`) だけである。`Stops`と`Task`は`real`を、`Aborting`は`hard`を置く (「安全点」)。測っていないworker、つまり分かれた席のメインのworkerは、類によらず`usize::MAX`を置く。呼ぶのは、スレッドの始めのfactory (`Stops`)、`enter`、サービス`eml_nrt_safepoint`、`eml_nrt_failed`、`eml_nrt_landed`である
 - 測ったworkerは、スタックの組`(base, top)`を`WorkerCore::set_stack`で1回だけ書く。runが始めたスレッドでは`top`はスレッドの始めのスタックポインタで、`base = top - Options.stack`である。合わせた席のworker 0では、`stack::caller`が測った組である。分かれた席のメインのworkerは何も書かないので、ほかのスレッドは`Signs::stack`で`None`を読む ([スケジューラ](runtime.md)の「フック」)
-- 安全点のサービスは、スタックポインタが`stack_limit`より下なら、`eml_steps::limit::hit`に類、yieldの中か (`Ctx::yielding`)、地点 (EPの補助の関数の入口なら`Defers`、ほかは`Entry`)、スタックポインタが`hard`より下か、`real`より下かを渡す。答えは次の3つのどれかである
-  - `Stay`: `ACTION_CONTINUE`を返す。タスクの項では、yieldの中の入口はいつも続け、EPの補助の関数の入口は`hard`より上なら`real`より下でも続ける。`Aborting`の項は`hard`より上で続ける
+- 安全点のサービスは、スタックポインタが`stack_limit`より下なら、`eml_steps::limit::hit`に類、yieldの中か (`Ctx::yielding`)、地点 (`eml_nrt_safepoint`なら`Defers`、`eml_nrt_failed`なら`Entry`)、スタックポインタが`hard`より下か、`real`より下かを渡す。答えは次の3つのどれかである
+  - `Stay`: 何も起こさない (「安全点」)。タスクの項では、yieldの中の入口はいつも続け、`Defers`の入口は`hard`より上なら`real`より下でも続ける。`Aborting`の項は`hard`より上で続ける
   - `Stop`: 関数の入口での`RunFault::Stopped(Stop::DepthLimit)`を記録し、致命的な誤りでrunを終える。根の項と仕事の項は`real`より下で、どの項も`hard`より下で止まる。測っていないworkerはいつも止まる
-  - `Raise`: タスクの項で、`real`より下、`hard`より上の入口である。サービスは類を`Aborting`にして、上限を`hard`に下げる。`IO`のエフェクト (`Image.io_effect`) のhandlerが`ev_find`で見つかれば、種類`ResourceLimit` (タグ9) と文言`the call depth limit is exceeded`の`Fault::Raised`を置いて`ACTION_RAISE`を返す。置いた失敗は、ほかの置いた失敗と同じく`eml_nrt_failed`が上げる (「externの失敗」)。見つからなければ、類を`Task`に戻して、深さの上限の誤りで止める
+  - `Raise`: タスクの項で、`real`より下、`hard`より上の入口である。サービスは類を`Aborting`にして、上限を`hard`に下げる。`IO`のエフェクト (`Image.io_effect`) のhandlerが`ev_find`で見つかれば、種類`ResourceLimit` (タグ9) と文言`the call depth limit is exceeded`の`Fault::Raised`を置く。`eml_nrt_failed`は、それをほかの置いた失敗と同じく入口で上げる (「externの失敗」)。見つからなければ、類を`Task`に戻して、深さの上限の誤りで止める
 - `Aborting`の間、コードは`real`と`hard`の間で動く。そのため、節と巻き戻しは、もう1度起こさずに`real`より下でフレームを得る。`eml_nrt_landed`は`Aborting`を`Task`に戻し、失敗を捕まえるhandlerがないときの`eml_nrt_failed`も同じく戻す。ほかの類はそのままである
-- `ACTION_RAISE`を返すのはタスクの項の中だけである。下ろしたコードはタスクの項に入らない (`NativeMachine`は`start`と`resume`を渡さない) ので、今は生成したコードがこの行動を受けることはない。`eml_nrt`の代役のテストが、Rustの関数からサービスを呼んで確かめる
+- `Aborting`の間に入るフレームは、自分の入口の安全点で`hard`と比べる前に作られる。だから`hard`より下に来うるのは、確かめる前のフレーム1つと、そこから呼ぶサービスのフレームである。節のコードが呼ぶCの関数のスタックは「Cの関数の呼び出し」が述べる。いちばん大きいフレームは`eml$apply$m`のもの (`m`が65535でも1.5 MBほど) で、`hard`より下の2 MiB (「安全点」) は、それにサービスのフレームを足した量より大きい。それでも`base`を越えるフレームは、Craneliftのインラインのprobestackとrustcのスタックの確かめにより、ガードページに触れてプロセスを止める。予約の外へ書くことはない
+- 上限の失敗を起こすのはタスクの項の中だけで、生成したコードは入口の安全点で、それを`eml$raise`の類として受ける (「安全点」)。下ろしたコードはタスクの項に入らない (`NativeMachine`は`start`と`resume`を渡さない) ので、今は生成したコードがこの類を受けることはない。`eml_nrt`の代役のテストが、Rustの関数からサービスを呼んで確かめる
 
 ## externの失敗
 
@@ -296,7 +297,9 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
 - `eml_x_c_handle_new(ctx, name: obj, dtor: dtor, ptr: i64) -> obj`は、VMも呼ぶ`eml_rows::ffi::handle_new`でハンドルの物体を作る。`ptr`がnullなら何も作らず、`Raise::NullHandle`の文言を`worker::park_panic`で置いて、仮の値としてUnitの語を返す。生成したコードは、呼び出しのすぐ後でfaultの語を確かめる。`ptr`と`dtor`については`handle_new`の約束を持つ`unsafe`のエントリで、生成したコードは、宣言した結果がそのハンドルの型である関数の呼び出しの結果と、その型のdtorかnullを渡す
 - 文言はVMも呼ぶ`Raise::text`が作るので、どちらのエンジンも同じpanicを上げる。生成したコードはそれを、Cの関数の行の純粋さで上げる。ほかの`Err`は、行のエントリと同じく内部の類で、`worker::record`で記録する
 
-行が`ctx`に置いた失敗は、生成したコードが`eml$raise`を通して、サービス`eml_nrt_failed(ctx, function, site, purity, out) -> class`で上げる。`function`は呼んだ関数のコードのアドレス、`site`はその関数の`FnRow.sites`の中の地点の添字 (関数の入口なら`ENTRY_SITE`)、`purity`は失敗した行の純粋さである。`out`は書ける4語を指し、`eml$raise`のスタックの領域である。種類`ptr`のRustの型は`*const Word`なので、サービスは`*mut`にキャストして書く。`purity`の語は`PURITY_PURE` (0)、`PURITY_PANICS` (1)、`PURITY_EFFECTFUL` (2) で、`eml_extern::Purity`の宣言の順である。3つの定数は`ACTION_*`と同じく`eml_nrt::image`にある。debugのビルドでは、サービスは`purity`がこのどれかであることと、`site`が`ENTRY_SITE`か32ビットに収まる添字であることと、yieldが進んでいないことを確かめる。
+行が`ctx`に置いた失敗は、生成したコードが`eml$raise`を通して、サービス`eml_nrt_failed(ctx, function, at, out) -> class`で上げる。`function`は呼んだ関数のコードのアドレスである。`at`は1語で、関数の入口では`ENTRY_AT` (`i64::MIN + 2`。「安全点」)、ほかでは`site << 3 | cause` (`image::at_word`) である。`site`はその関数の`FnRow.sites`の中の地点の添字である。原因`cause`は、失敗した行の純粋さ`CAUSE_PURE` (0)、`CAUSE_PANICS` (1)、`CAUSE_EFFECTFUL` (2) (`eml_extern::Purity`の宣言の順) か、算術の失敗`CAUSE_ZERO` (3)、`CAUSE_OVERFLOW` (4) である。算術の失敗では、サービスが自分で`Fault::Arith`を置き、純粋さ`Panics`で上げる (「行の下ろし方」)。`out`は書ける4語を指し、`eml$raise`のスタックの領域である。種類`ptr`のRustの型は`*const Word`なので、サービスは`*mut`にキャストして書く。定数はどれも`eml_nrt::image`にある。debugのビルドでは、サービスは原因がこのどれかであることと、地点が32ビットに収まることと、入口の判断の後でyieldが進んでいないことを確かめる。
+
+`ENTRY_AT`では、サービスは先に安全点として判断する (「安全点」)。何も起こさなければ`RAISE_NONE` (0) を返し、ほかに何もしない。起こしたときは、置いた上限の失敗を入口で純粋さ`Effectful`で上げる。
 
 サービスは次の順で動く。VMの`failed`と`abort_to`と同じ規則である ([VM](vm.md)の「`IO` と `Panic` への中断」)。
 
@@ -306,9 +309,9 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
 4. 類がないとき、類のエフェクトの`Image`の番号が`NO_EFFECT`のとき (このときevidenceを探さない)、`ctx.ev_find`がそのエフェクトのevidenceを見つけないときは、誤りを`At { function, site }`で`worker::record`により記録し、`FATAL_RECORDED`でrunを終える。だから誤りは地点の位置を持ち、地点が位置を持たなければ関数を名指す。`Fault::Engine`では、メッセージの語をworkerの構造体から取り出して文字列に写し (`copy_string`。語は手放す)、誤りは`RunFault::Panicked(text)`で、`panicked: <text>`と表示する。語は`park_panic`の約束により文字列なので、速いモードでは写すことは失敗しない。ほかのfaultは`RunFault::Extern(fault)`になる
 5. 見つけたら、`ctx.ev_clause(ev, 0)`で節を取り、`out`に`[節, ev, 文言]` (`RAISE_PANIC`) か`[節, ev, 種類, 文言]` (`RAISE_IO`) を書いて類を返す。文言は、`Fault::Engine`ではworkerの構造体から取り出したメッセージの語、ほかではfaultの文の新しい文字列である。種類は`fault.io_error_kind()`の生の整数で、`enum`の葉の値であり、VMが渡すのと同じビットである。どの語も参照を1つ持ち (`ev_find`と`ev_clause`が`dup`する)、それは節のエントリへ移る。エントリは`clo`と`ev`と引数を消費する。サービスは何も持たず、workerの構造体にも何も残さない
 
-`RAISE_PANIC` (0) と`RAISE_IO` (1) は`eml_nrt::image`にある。`eml$raise`はどのプログラムでも同じコードで、何も決めない。サービスを呼び、`RAISE_PANIC`ならクロージャ`out[0]`を`(ctx, out[0], out[1], out[2])`とシグネチャ`uniform(2)`で、`RAISE_IO`なら`(ctx, out[0], out[1], out[2], out[3])`と`uniform(3)`で呼ぶ (どの葉も`I64`)。間接の呼び出しは、節の呼び出しと同じ補助`apply::call_closure_code`を通る (「関数の値」)。ほかの類では何も呼ばない。決まったシグネチャは、サービスが返しうるどの節のエントリのシグネチャとも同じである。`load`は`Prelude`の操作が決まった形と違うプログラムを断り (`LoadError::Prelude`。「関数の形」)、節のエントリのシグネチャは操作から決まるからである。節は戻らない操作の節なので、中断を始めて戻る。呼び出しの後で`eml$raise`は、呼び出しの巻き戻しの地点と同じ確かめ (`unwind::if_aborting`) で`abort`のバイトを読み、立っていなければtrap (`user1`) する。`eml$raise`が戻ると、地点は今までどおり後始末へ進み、中断はほかの中断と同じく`try_panic`か`try_io`のhandleに着地する (「巻き戻しの地点」)。
+`RAISE_PANIC` (1) と`RAISE_IO` (2) は`eml_nrt::image`にある。`eml$raise`はどのプログラムでも同じコードで、何も決めない。サービスを呼び、`RAISE_PANIC`ならクロージャ`out[0]`を`(ctx, out[0], out[1], out[2])`とシグネチャ`uniform(2)`で、`RAISE_IO`なら`(ctx, out[0], out[1], out[2], out[3])`と`uniform(3)`で呼ぶ (どの葉も`I64`)。間接の呼び出しは、節の呼び出しと同じ補助`apply::call_closure_code`を通る (「関数の値」)。ほかの類では何も呼ばない。決まったシグネチャは、サービスが返しうるどの節のエントリのシグネチャとも同じである。`load`は`Prelude`の操作が決まった形と違うプログラムを断り (`LoadError::Prelude`。「関数の形」)、節のエントリのシグネチャは操作から決まるからである。節は戻らない操作の節なので、中断を始めて戻る。呼び出しの後で`eml$raise`は、呼び出しの巻き戻しの地点と同じ確かめ (`unwind::if_aborting`) で`abort`のバイトを読み、立っていなければtrap (`user1`) する。`eml$raise`はどの道でもサービスの類を返す。入口の安全点はそれで分岐し、地点の後のコードは読まない。`eml$raise`が戻ると、地点は今までどおり後始末へ進み、中断はほかの中断と同じく`try_panic`か`try_io`のhandleに着地する (「巻き戻しの地点」)。
 
-サービスに入るのは、yieldも中断も進んでいないときだけである。節のエントリの`yield_abort`は、yieldが進んでいないことを前提にするからである。これは、3つの窓に巻き戻しの地点がないので成り立つ。後始末は行を走らせず、着地から`yield_finish`までの間に巻き戻しの地点 (失敗しうる行を含む) がない (「巻き戻しの地点」)。yieldしうる呼び出しが戻ってから、そのフレームの`prim yielding()`の確認 (確認のない呼び出しでは`return`) までの間にも、巻き戻しの地点がない ([LIR](lir.md)の「yieldの確認までの間」。`Trusted::new`のverifierがどのビルドでも確かめる)。だから関数の入口 (`ENTRY_SITE`) で失敗を上げるときは、先に`ctx.yielding()`を確かめ、立っていれば上げずに続けなければならない。速いモードの`yield_abort`は、yieldの状態を手放さずに上書きするからである。
+サービスが失敗を上げるのは、yieldも中断も進んでいないときだけである。節のエントリの`yield_abort`はyieldが進んでいないことを前提にし、速いモードではyieldの状態を手放さずに上書きするからである。これは、3つの窓に巻き戻しの地点がないので成り立つ。後始末は行を走らせず、着地から`yield_finish`までの間に巻き戻しの地点 (失敗しうる行を含む) がない (「巻き戻しの地点」)。yieldしうる呼び出しが戻ってから、そのフレームの`prim yielding()`の確認 (確認のない呼び出しでは`return`) までの間にも、巻き戻しの地点がない ([LIR](lir.md)の「yieldの確認までの間」。`Trusted::new`のverifierがどのビルドでも確かめる)。関数の入口 (`ENTRY_AT`) では、yieldが進んでいることがある。サービスは先に安全点として判断し、上限の表はyieldや中断の中では失敗を起こさないので、そのときは何も上げず、`RAISE_NONE`を返すかrunを終える。
 
 ## 行の下ろし方
 
@@ -323,7 +326,7 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
 - `CharToInt`、`ByteToInt`、`CharOfByte`は引数そのものである
 - `FloatAdd`、`FloatSub`、`FloatMul`、`FloatDiv`、`FloatNeg`は、演算の後でNaNの結果を正のquiet NaN (`f64::NAN`) に置き換える (`fcmp uno`と`select`)。共有の関数の`canonical_nan`と同じく、結果のビットは対象によらない
 - `Float`の比較は`fcmp`で、結果を0か1に広げる。`!=`は`NotEqual`で順序のないときも真であり、ほかの比較はNaNが絡むと偽である
-- 失敗の分岐の先は冷たいコードで、`eml_rt_fault_arith(ctx, kind)`で`Fault::Arith`を置き、純粋さ`Panics`で上げる (「巻き戻しの地点」の`Arith`)。`kind`は`ARITH_DIVISION_BY_ZERO` (0) か`ARITH_INTEGER_OVERFLOW` (1) である。誤りは文の位置を持ち、文が位置を持たなければ関数を名指す
+- 失敗の分岐の先は冷たいコードで、`eml$raise`の呼び出し1つである。`at`は地点と原因`CAUSE_ZERO`か`CAUSE_OVERFLOW`を詰めた語で、サービスが`Fault::Arith`を置き、純粋さ`Panics`で上げる (「巻き戻しの地点」の`Arith`、「externの失敗」)。誤りは文の位置を持ち、文が位置を持たなければ関数を名指す
 - 失敗しない行は巻き戻しの地点を持たず、熱いコードに分岐を足さない
 
 ## エフェクト
@@ -362,7 +365,7 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
 - 3と4は、下ろしの1つの関数`lend_and_call`が出す。失敗を上げうる文は位置の行を1つと後始末を1つ持ち、どの冷たい道 (範囲の確かめのそれぞれと、nullのハンドル) もその後始末へ進む。範囲を確かめる引数もハンドルの結果も持たないCの行は、巻き戻しの地点を持たず、呼び出しの後に何も出さない
 - 貸す窓は、最初の貸すエントリからCの関数が戻るまでである。範囲の確かめはどれもその前にある。窓の中で走るのは4つの貸すエントリだけで、どれも借りた物体をヒープから1度読むだけで、確保も解放もせず、参照の数も変えない。`eml_x_c_handle_ptr`は中身が`CHandle`であることも確かめ、そうでなければ内部の誤りを記録し、Cが走る前に致命的な誤りの道からrunを終える。文の中に安全点も巻き戻しの地点もない。文は物体の引数をどれも借りるので、呼び手の参照が呼び出しの間それを生かす。`MutUnboxedArray`は一意で、このworkerのものである。ハンドルの物体はセルを生かすので、Cがポインタを使う間dtorは走らない ([オブジェクトモデル](object-model.md)の「`unsafe` の核」のT16)。`eml_x_c_handle_new`は、Cが戻った後でだけ確保する
 - `eml_x_c_handle_new`は`unsafe`のエントリで、その約束は次のとおりである。`ptr`と`dtor`は`eml_rows::ffi::handle_new`の約束を満たす。生成したコードは、`ptr`に、宣言した結果がそのハンドルの型である`eml_c$<名前>`の呼び出しの結果を、`dtor`に、0か、import`eml_cd$<そのハンドルの型の名前>`のアドレスを渡して、これを満たす。`load`はそのimportを、`Linked::fits`が成り立った後でだけ`Linked::dtors()`の要素に結ぶ
-- Cの関数は、呼んだworkerのスタックの上で走る。`hard`より下には少なくとも1 MiBがある (「安全点」)。それより深いスタックを要するCの関数は、スタックのガードページに触れてプロセスを止める
+- Cの関数は、呼んだworkerのスタックの上で走る。`hard`より下には2 MiBほどがある (「安全点」)。それより深いスタックを要するCの関数は、スタックのガードページに触れてプロセスを止める
 - Cが走る間、ネイティブのコードは止める要求も割り込みも読まない。止める要求は、Cが戻った後の次の安全点で見る
 - Cの関数は、呼び出しをまたいで巻き戻ってはならない (C++の例外、SEH)。生成したコードは、そのための巻き戻しの情報を登録しないためである。また、戻った後に貸したポインタを持ち続けてはならない ([宣言](declarations.md)の「`extern "C"`」)
 
@@ -423,7 +426,7 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
   - 戻る操作: 呼び出しの後に「巻き戻しの地点」の`Call`の確かめが続く。末尾の位置では末尾呼び出し (`return_call_indirect`) で、下ろしはどのビルドでも、節のシグネチャの結果が呼ぶ側の結果と等しいことをassertする
   - `never`の操作: 節は束縛のReprの値を返さず、縮約は末尾の位置のものをReprによらず`tail`にする ([LIR](lir.md)の「`never` の操作」)。そのため、どちらの位置でも`call_indirect`で呼び、結果を捨て、`unwind::if_aborting`で`abort`のバイトを確かめる。冷たい側は地点の後始末である。末尾の位置ではフレームは何も持たないので、呼ぶ側の結果の仮の値を返す。熱い側はtrapする (`user1`)。節が中断を始めずに戻ったからである。ブロックの残りは前のブロックのない新しいブロックで続け、文の変数をそれぞれのReprの仮の値に束縛する
 - 0番の走査する語の位置は、走査する語が数の語を要するとき (走査する語が255以上のとき) 1語ずれる (「データ」)。そうなるのは、数える捕まえた値を254以上持つクロージャだけで、PAPはならない。値の形を知るコードは、その走査する語の数の`layout::data_first`を使う。ほかの読み手 (適用する所、節の呼び出し、`eml$apply$m`、`callee`を読むPAPのアダプタ) は、値が捕まえた値をいくつ持つかを知らないので、ただ1つの読み手`mem::closure_code`を通る。これはロードした`meta`の語を受け取り、その`scan`のバイトから分岐せずにずれを選ぶ。だからコードの語のロードは`meta`の語のロードに依存する。数がちょうどの適用の速い道の費用は、ロード2つ (`meta`の語、その後にコードの語)、マスクと比較、コードの語の位置を選ぶ算術の命令いくつか、シフト、間接の呼び出しである
-- moduleは`eml$apply$m`を、1からプログラムの`apply`の引数の数の最大までのどの`m`についても定義し、`eml$apply$1`はいつも定義する。補助の関数はemlの関数でなく、安全点を持たない。ただし`n < m`の腕は、入れ子にする前にスタックの上限を確かめる。熱い確かめは`stack_limit`だけを読むが、その冷たい側は入口の安全点と同じサービスなので、止める語も読む。だから待っている割り込みや止める要求は、そこで`<native code>`を名指す誤りとして報告されうる (「安全点」)。`callee`と引数の参照は、trapする腕のほかのどの腕でも、それを受け取る呼び出しへ移るか、中断のときに手放される。`n`を`callee`のタグとして:
+- moduleは`eml$apply$m`を、1からプログラムの`apply`の引数の数の最大までのどの`m`についても定義し、`eml$apply$1`はいつも定義する。補助の関数はemlの関数でなく、安全点を持たない。ただし`n < m`の腕は、入れ子にする前にスタックの上限を確かめる。熱い確かめは`stack_limit`だけを読むが、その冷たい側は入口の安全点と同じサービスなので、止める語も読む。だから待っている割り込みや止める要求は、そこで`<native code>`を名指す誤りとして報告されうる (「安全点」)。冷たい側は失敗を起こさない`eml_nrt_safepoint(ctx, self)`を呼ぶので、腕はその確かめの後始末の道を持たない。`callee`と引数の参照は、trapする腕のほかのどの腕でも、それを受け取る呼び出しへ移るか、中断のときに手放される。`n`を`callee`のタグとして:
   - `n == m`: `callee`のエントリを、すべての引数で末尾で呼ぶ
   - `n > m`: `a_1..a_m`を自分のフレームに並べて`eml_nrt_pap(ctx, callee, argv, m)`を呼び、PAPを返す。サービスが`callee`と引数を受け取る。部分適用の速い道は、`eml$apply$m`への直接の呼び出し1つと、`m`個を割り当てる`eml_nrt_pap`の呼び出し1つである。引数1つから作ったPAPを呼ぶ費用は、数がちょうどの呼び出しよりアダプタ1段の分だけ多い。その段はロード3つとコードの語、PAPの数の操作、間接の飛び越し1つである
   - `n < m` (`m >= 2`のときだけ): スタックの上限を確かめてから (「安全点」)、最初の`m - 1`個の引数で`eml$apply$(m-1)`を呼び、「巻き戻しの地点」の`Call`と同じ出し手`unwind::if_aborting`で`abort`のバイトを確かめる。中断が始まっていれば、`a_m`を1回`eml_rt_decref`で手放し、仮の値を返す。入れ子のどの段も自分の最後の引数を1回ずつ手放すので、VMの`ApplyRest`のフレームが残りの引数を捨てるのと同じになる。そうでなければ`yielding.target`をロードし、Unitでなければtrapする。1つの`apply`のうちyieldしうるのは最後の矢印だけなので ([Core IR](core-ir.md)の「`apply` の印と分け方」)、最後でない部分から戻るyieldはこの規則を破る。この見張りは、そのダミーを関数の値として先へ渡さずに、そこで止める。その後、結果と`a_m`で`eml$apply$1`を末尾で呼ぶ。最後の矢印がどの部分に来るかは実行時にしか分からないので、どの段の後も確かめる。補助の関数は`n`ごとの腕を持たないので、そのコードは`m`に比例する。結果が残りの引数を2つ以上取るときは、一時のPAPができる。補助の関数のフレームは`m - n`段入れ子になり、どの段も入れ子にする前にスタックの上限を確かめる (スタックポインタの読み1つ、ロード1つ、比較1つ)。引数が1つ余る適用は、直接の呼び出し、上限の確かめ、数がちょうどの腕、中断の確かめ、yieldの見張り、`eml$apply$1`への末尾呼び出しである
@@ -485,7 +488,7 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
 
 ネイティブの実行と同じモードのVMの実行で、外から見える違いは、ここに挙げた項目だけである。振る舞いの違うUIテストのファイルには印`-- native: skip (<理由>)`を付け、理由はこの節の項目を名指す ([テスト戦略](../implementation/testing.md)の「ネイティブで流す」)。
 
-1. 語の数で数える深さの上限はない。深さの上限はコードを走らせるスレッドのスタックなので、ネイティブのコードは`Limits`の`max_depth`を読まない。VMで`max_depth`を超える再帰は、ネイティブでは同じ深さで止まらない
+1. 語の数で数える深さの上限はない。深さの上限はコードを走らせるスレッドのスタックなので、ネイティブのコードは`Limits`の`max_depth`を読まない。VMで`max_depth`を超える再帰は、ネイティブでは同じ深さで止まらない。ネイティブでは、handlerの節のエントリは安全点を持つ関数の入口なので、タスクの項でスタックが上限のすぐ上にあるときに上げたふつうの失敗は、`ResourceLimit`に置き換わりうる。VMの`abort_to`は安全点を通らずに節に入り、その失敗を届ける
 2. ネイティブのコードには`Seeded`の方針がない。`--native --debug-heap`と`--native --stats`は、検査モードのネイティブのコードを流す (「検査モード」)。`--stats`はVMと同じ数を出すが、ネイティブでは`peak_stack`が0である。ネイティブのコードは1つのworkerで流れ、窓も開かないので、`--workers`は1だけを、`EML_WORKERS`は1か未設定だけを受け入れ、`--gui`と`EML_GUI`は受け入れない。どれも使い方の誤り (終了コード2) である
 3. 関数の値が待つより2つ以上多い引数の適用は、`eml$apply$<m>`が引数を1つずつ適用する。VMは残りの引数を1つのフレームに持ち、まとめて適用する。ネイティブでは、そのような適用がVMの作らない部分適用を作りうる。それを通る中断は、残りの引数1つにつき補助の関数のフレームを1つ巻き戻す。出力は同じである。`RunStats`の`allocations`、`rc_decrements`、`peak_objects`、`unwound_frames`は違いうる。確保量の上限 (`max_bytes`) の下では、runが別の確保で止まりうる。そのような適用で数が違うUIテストのファイルには`-- native-stats: skip (<理由>)`を付け、印のあるファイルの数が同じなら、ハーネスは失敗する
 4. 位置のないfaultは、ランタイムがコードのアドレスを知る所 (安全点、算術のfault) ではそのアドレスから関数を名指し、ほかでは`<native code>`を名指す。`<native code>`を名指すのは、runの終わりに駆動が作る誤りと、どのworkerもコードの中で当たらなかった止めるビットの止まりと、ランタイムのエントリか検査モードの監査が報告するfaultである (「実行の始めと終わり」「externの失敗」)。VMは、走っていた関数を名指す。runの終わりに途中のまま残ったyieldは、駆動の内部の誤り`an abort reached the bottom of the task`である。VMはそこで`the evidence list or a yield is left at the end`を報告する

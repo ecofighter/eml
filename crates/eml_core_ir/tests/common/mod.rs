@@ -98,10 +98,14 @@ pub fn session_core_text(inputs: &[&str], last: Pass) -> String {
     shown
 }
 
+/// 入力の列の、最後の入力をエントリにしたLIR。
+pub fn session_lir(inputs: &[&str]) -> eml_lir::Program {
+    eml_core_ir::lower(input(&session(inputs)))
+}
+
 /// `session_core_text` の、Perceus の後の LIR の形。
 pub fn session_lir_text(inputs: &[&str]) -> String {
-    let checked = session(inputs);
-    let shown = eml_lir::pretty(&eml_core_ir::lower(input(&checked)));
+    let shown = eml_lir::pretty(&session_lir(inputs));
     lir_read_back(&shown, eml_lir::Pass::Reuse);
     shown
 }

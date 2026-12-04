@@ -11,7 +11,7 @@ use eml_lir::{
     VarId,
 };
 use eml_nrt::Kind;
-use eml_nrt::image::{ACTION_CONTINUE, CODE_OF_TAG};
+use eml_nrt::image::CODE_OF_TAG;
 use eml_nrt::worker::COUNT_UNWOUND_FRAMES;
 
 use super::audit::{Audit, Expect, Glue};
@@ -388,8 +388,10 @@ pub(super) fn define_apply<M: Module>(
         b.ins().trap(TrapCode::unwrap_user(1));
     } else {
         // 入れ子の補助の関数のフレームは、emlの関数の入口が確かめるより前に`args`の2乗で積み重なるので、入れ子にする前に
-        // 入口の安全点と同じ上限を確かめる。下ならサービスが深さの上限でrunを終え、戻らない。この関数は`Image`の
-        // 関数の行にないので、誤りは`<native code>`を名指す (docs/spec/native.md の「安全点」)
+        // 入口の安全点と同じ上限を確かめる。確かめる所で腕は`callee`と引数を持つが、それを手放す道を持たない。その
+        // ためEPの補助の関数の入口と同じく、失敗を起こさない`eml_nrt_safepoint`を呼ぶ。サービスは続けるか、深さの
+        // 上限でrunを終えて戻らないかのどちらかで、結果を持たない。この関数は`Image`の関数の行にないので、誤りは
+        // `<native code>`を名指す (docs/spec/native.mdの「関数の値」)
         let deep = mem::below_stack_limit(&mut b, ctx);
         let check = b.create_block();
         b.set_cold_block(check);
@@ -398,19 +400,9 @@ pub(super) fn define_apply<M: Module>(
         b.switch_to_block(check);
         let me = module.declare_func_in_func(own, b.func);
         let me = b.ins().func_addr(types::I64, me);
-        let no_helper = b.ins().iconst(types::I64, 0);
         let safepoint = module.declare_func_in_func(imports.entry("eml_nrt_safepoint"), b.func);
-        // サービスは`ACTION_CONTINUE`を返すか、戻らずにrunを終えるだけである。自分のスタックポインタは上限より下なので、
-        // ここでは戻らない。サービスがほかの行動を返すようになったら、入口の安全点と同じく後始末へ分けなければならない
-        // ので、それまではほかの行動をtrapにする
-        let call = b.ins().call(safepoint, &[ctx, me, no_helper]);
-        let action = b.inst_results(call)[0];
-        let proceed = b.ins().icmp_imm_u(IntCC::Equal, action, ACTION_CONTINUE);
-        let other = b.create_block();
-        b.set_cold_block(other);
-        b.ins().brif(proceed, nest, &[], other, &[]);
-        b.switch_to_block(other);
-        b.ins().trap(TrapCode::unwrap_user(1));
+        b.ins().call(safepoint, &[ctx, me]);
+        b.ins().jump(nest, &[]);
         b.switch_to_block(nest);
         // `n <= args - 1`なので、内の呼び出しはPAPを作らない
         let (head, last) = values.split_at(args - 1);

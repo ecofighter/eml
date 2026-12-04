@@ -5,9 +5,11 @@
 use std::sync::Arc;
 
 use eml_nrt::image::{
-    ACTION_CONTINUE, Door, Entrances, FnRow, Image, NO_EFFECT, Options, SiteRow, Slice, Str,
+    Door, ENTRY_AT, Entrances, FnRow, Image, NO_EFFECT, Options, RAISE_NONE, SiteRow, Slice, Str,
 };
-use eml_nrt::{Finished, HostRef, RunConfig, RuntimeError, Thunk, eml_nrt_safepoint};
+use eml_nrt::{
+    Finished, HostRef, RunConfig, RuntimeError, Thunk, eml_nrt_failed, eml_nrt_safepoint,
+};
 use eml_rt::{Buffering, Control, Ctx, Fast, StdHost, Word};
 
 fn host() -> HostRef {
@@ -81,7 +83,8 @@ fn control(ctx: *mut Ctx<Fast>) -> Arc<Control> {
     Arc::clone(unsafe { (*ctx).heap() }.control())
 }
 
-/// workerに知らせを求めてから安全点を通り、その結果と、後のworkerの語を`argv[0..2]`に書く。サービスは致命的な
+/// workerに知らせを求めてから失敗を起こしうる入口の安全点 (`ENTRY_AT`) を通り、その結果と、後のworkerの語を
+/// `argv[0..2]`に書く。サービスは致命的な
 /// 誤りで戻らないことがあるので、デストラクタを持つ値をまたいで呼ばない (docs/spec/native.md の「`eml_fatal`」)。
 unsafe extern "C" fn notice_then_safepoint(
     ctx: *mut std::ffi::c_void,
@@ -90,8 +93,9 @@ unsafe extern "C" fn notice_then_safepoint(
 ) {
     let ctx = ctx.cast::<Ctx<Fast>>();
     control(ctx).notice(0);
+    let mut out = [Word::from_bits(0); 4];
     unsafe {
-        *argv = eml_nrt_safepoint(ctx, *argv as i64, 0) as u64;
+        *argv = eml_nrt_failed(ctx, *argv as i64, ENTRY_AT, out.as_mut_ptr()) as u64;
         *argv.add(1) = u64::from(control(ctx).worker_bits(0));
     }
 }
@@ -100,13 +104,13 @@ unsafe extern "C" fn notice_then_safepoint(
 fn a_notice_is_taken_and_the_run_continues() {
     let mut argv = [code(), u64::MAX];
     run_f(&[], notice_then_safepoint, &mut argv).unwrap();
-    assert_eq!(argv, [ACTION_CONTINUE as u64, 0]);
+    assert_eq!(argv, [RAISE_NONE as u64, 0]);
 }
 
 mod fatal {
-    use eml_nrt::image::{ENTRY_SITE, NO_FILE};
+    use eml_nrt::image::{CAUSE_OVERFLOW, CAUSE_PURE, CAUSE_ZERO, NO_FILE, at_word};
     use eml_nrt::worker::park_panic;
-    use eml_nrt::{FATAL_RECORDED, Fatal, RunFault, eml_enter, eml_fatal, eml_nrt_failed};
+    use eml_nrt::{FATAL_RECORDED, Fatal, RunFault, eml_enter, eml_fatal};
     use eml_rt::{ArithFault, CTX_FAULT, Fault};
 
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -137,7 +141,7 @@ mod fatal {
     ) {
         let ctx = ctx.cast::<Ctx<Fast>>();
         control(ctx).interrupt();
-        unsafe { eml_nrt_safepoint(ctx, *argv as i64, 0) };
+        unsafe { eml_nrt_safepoint(ctx, *argv as i64) };
     }
 
     #[test]
@@ -158,7 +162,8 @@ mod fatal {
         unsafe {
             let started = &*std::ptr::with_exposed_provenance::<AtomicBool>(*argv.add(1) as usize);
             started.store(true, Ordering::Relaxed);
-            while eml_nrt_safepoint(ctx, *argv as i64, 0) == ACTION_CONTINUE {
+            loop {
+                eml_nrt_safepoint(ctx, *argv as i64);
                 std::hint::spin_loop();
             }
         }
@@ -209,11 +214,12 @@ mod fatal {
         unsafe {
             let _ = (*ctx).set_fault(Fault::Arith(ArithFault::DivisionByZero));
             let mut out = [Word::from_bits(0); 4];
-            eml_nrt_failed(ctx, *argv as i64, *argv.add(1) as i64, 0, out.as_mut_ptr());
+            let at = at_word(*argv.add(1) as u32, CAUSE_PURE);
+            eml_nrt_failed(ctx, *argv as i64, at, out.as_mut_ptr());
         }
     }
 
-    fn divided_at(site: i64) -> String {
+    fn divided_at(site: u32) -> String {
         run_f(&SITES, divide_by_zero, &mut [code(), site as u64])
             .unwrap_err()
             .to_string()
@@ -224,11 +230,39 @@ mod fatal {
         assert_eq!(divided_at(0), "division by zero\n  at dir/file.em:3:16");
     }
 
-    /// 位置のない地点と関数の入口は、関数を名指す。
+    /// 位置のない地点は、関数を名指す。
     #[test]
     fn a_site_without_a_position_names_the_function() {
         assert_eq!(divided_at(1), "division by zero in `f`");
-        assert_eq!(divided_at(ENTRY_SITE), "division by zero in `f`");
+    }
+
+    /// 何も置かずに、地点0で`argv[1]`の原因の失敗を上げる。
+    unsafe extern "C" fn arith_cause(
+        ctx: *mut std::ffi::c_void,
+        _entry: *const u8,
+        argv: *mut u64,
+    ) {
+        let ctx = ctx.cast::<Ctx<Fast>>();
+        unsafe {
+            let mut out = [Word::from_bits(0); 4];
+            let at = at_word(0, *argv.add(1) as i64);
+            eml_nrt_failed(ctx, *argv as i64, at, out.as_mut_ptr());
+        }
+    }
+
+    /// 算術の原因では、サービスが算術の失敗を自分で置いて上げる。
+    #[test]
+    fn an_arithmetic_cause_parks_its_fault() {
+        let fail = |cause: i64| {
+            run_f(&SITES, arith_cause, &mut [code(), cause as u64])
+                .unwrap_err()
+                .to_string()
+        };
+        assert_eq!(fail(CAUSE_ZERO), "division by zero\n  at dir/file.em:3:16");
+        assert_eq!(
+            fail(CAUSE_OVERFLOW),
+            "integer overflow\n  at dir/file.em:3:16"
+        );
     }
 
     fn fault_word(ctx: *mut Ctx<Fast>) -> u64 {
@@ -260,7 +294,7 @@ mod fatal {
             *argv.add(1) = fault_word(ctx);
             *argv.add(4) = mortal_objects(ctx);
             let mut out = [Word::from_bits(0); 4];
-            eml_nrt_failed(ctx, *argv as i64, 0, 0, out.as_mut_ptr());
+            eml_nrt_failed(ctx, *argv as i64, at_word(0, CAUSE_PURE), out.as_mut_ptr());
         }
     }
 
@@ -310,7 +344,7 @@ mod fatal {
     ) {
         let ctx = ctx.cast::<Ctx<Fast>>();
         let mut out = [Word::from_bits(0); 4];
-        unsafe { eml_nrt_failed(ctx, *argv as i64, 0, 0, out.as_mut_ptr()) };
+        unsafe { eml_nrt_failed(ctx, *argv as i64, at_word(0, CAUSE_PURE), out.as_mut_ptr()) };
     }
 
     #[test]

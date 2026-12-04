@@ -16,8 +16,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{Call, CoreFn, Rhs, Stmt, Term};
 use eml_lir::{
-    Atom, Ctor, EffectInfo, FnIdx, Layout, LayoutCtor, LayoutId, Loc, Mark, OpRet, OperationInfo,
-    Prim, Repr, StructShape, Structs, TUPLE, VarInfo,
+    Atom, Ctor, ENTRY_PREFIX, EffectInfo, FnIdx, Layout, LayoutCtor, LayoutId, Loc, Mark, OpRet,
+    OperationInfo, Prim, Repr, StructShape, Structs, TUPLE, VarInfo,
 };
 
 use crate::builder::FnBuilder;
@@ -720,7 +720,7 @@ impl ProgramBuilder {
     ) -> FnIdx {
         let function = self.reserve(usize::from(matches!(call, EntryCall::Task)));
         let name = format!(
-            "entry${}",
+            "{ENTRY_PREFIX}{}",
             core_name(hir, target_id.module, &hir[target_id].name)
         );
         // どちらの形でも、エントリの関数の型は `Unit -> ...` である

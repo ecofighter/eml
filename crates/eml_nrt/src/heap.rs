@@ -3,11 +3,10 @@
 //! すべて致命的である (docs/spec/native.md の「失敗の手順」)。
 #![allow(unsafe_code)]
 
-use eml_rt::{ArithFault, Fault, HeapError, Kind, Token, Word, layout};
+use eml_rt::{HeapError, Kind, Token, Word, layout};
 use eml_sched::error::RunFault;
 
 use crate::enter::{Fatal, Raise};
-use crate::image::{ARITH_DIVISION_BY_ZERO, ARITH_INTEGER_OVERFLOW};
 use crate::worker::{self, DATA_RELEASE, DATA_STRUCT_UNBOX, DATA_SWITCH, DATA_UNPACK};
 
 /// 生成したコードが渡す`tag`、`scanned`、`raw`の範囲を、debugのビルドで確かめる。`Data`の`meta`は、走査する語が
@@ -458,17 +457,5 @@ crate::entries! {
         // SAFETY: 呼ぶ側の約束
         let at = unsafe { ctx.heap().unboxed_ptr_mut(w) }?;
         Ok::<i64, HeapError>(at.expose_provenance() as i64)
-    }
-
-    /// 算術の失敗を`Ctx`に置く。種類は`ARITH_*`である。置いた失敗は、生成したコードが呼び出しの後で確かめる。
-    pub(crate) shim[Service] fn eml_rt_fault_arith(ctx, kind: i64) {
-        let fault = match kind {
-            ARITH_DIVISION_BY_ZERO => ArithFault::DivisionByZero,
-            ARITH_INTEGER_OVERFLOW => ArithFault::IntegerOverflow,
-            _ => unreachable!("an arithmetic fault kind is unknown"),
-        };
-        let previous = ctx.set_fault(Fault::Arith(fault));
-        debug_assert!(previous.is_none(), "a fault was already parked");
-        Ok::<(), Fatal>(())
     }
 }

@@ -1,15 +1,15 @@
 //! 生成したコードが冷たい道で呼ぶサービス (docs/spec/native.mdの「安全点」、「巻き戻しの地点」、「externの失敗」)。
 #![allow(unsafe_code)]
 
-use eml_rt::{Ctx, Fault, Mode, Raised, Stop, Word};
+use eml_rt::{ArithFault, Ctx, Fault, Mode, Raised, Stop, Word};
 use eml_sched::error::RunFault;
 use eml_steps::limit::{self, Hit, Probe, Site};
 
 use crate::arch;
 use crate::enter::{Fatal, Raise};
 use crate::image::{
-    ACTION_CONTINUE, ACTION_RAISE, ENTRY_SITE, NO_EFFECT, PURITY_EFFECTFUL, PURITY_PURE, RAISE_IO,
-    RAISE_PANIC,
+    CAUSE_BITS, CAUSE_EFFECTFUL, CAUSE_OVERFLOW, CAUSE_PANICS, CAUSE_PURE, CAUSE_ZERO, ENTRY_AT,
+    NO_EFFECT, RAISE_IO, RAISE_NONE, RAISE_PANIC,
 };
 use crate::limits::{self, DEPTH_MESSAGE, IO_RESOURCE_LIMIT, Limit};
 use crate::worker::{self, At, Worker};
@@ -17,73 +17,67 @@ use crate::worker::{self, At, Worker};
 crate::entries! {
     pub(crate) const SERVICES;
 
-    /// 入口の安全点の冷たい側。`function`は呼んだ関数のコードのアドレスで、`ep_helper`はその関数がEPの補助の関数か
-    /// どうかである。止める語を見てから、スタックポインタが`stack_limit`より下なら、上限の表で続けるか止めるか起こすかを
-    /// 決める (docs/spec/native.mdの「タスクの上限」)。
+    /// 失敗を起こさない入口の安全点の冷たい側。`function`は呼んだ関数のコードのアドレスである。止める語を見てから、
+    /// スタックポインタが`stack_limit`より下なら、上限の表を地点`Defers`で引いて、続けるか止めるかを決める。表はそこで
+    /// 失敗を起こさない (docs/spec/native.mdの「安全点」、「タスクの上限」)。
     ///
     /// # Safety
     /// `ctx.runtime()`は`worker::of`の前提を満たす`Worker`を指し、`ctx.jmp`は置いてある (`eml_enter`の中である)。
     /// このworkerのスレッドから呼ぶ。`ctx`は関数の入口の状態で、`heap_mut`の前提を守っている (`evv`は有効な
     /// evidenceの一覧である)。置いた失敗はない。`run`が`enter`で入ったコードの関数の入口は、どれも満たす
     /// (docs/spec/native.mdの「実行の始めと終わり」)。
-    pub shim[Service] fn eml_nrt_safepoint(ctx, function: i64, ep_helper: i64) -> i64 {
+    pub shim[Service] fn eml_nrt_safepoint(ctx, function: i64) {
         let at = Some(At { function: function as usize, site: None });
-        loop {
-            match ctx.poll(0) {
-                Ok(()) => break,
-                // 知らせではrunを止めない。知らせが立っている間に立った止めるビットを見落とさないよう、もう1度確かめる。
-                // 下ろすのは、このworkerの核の番号の語である。`Heap::worker()`は論理的なworker IDで、止める語の添字では
-                // ない (docs/spec/object-model.mdの「論理的なworker ID」)。ここでは何も集めず、知らせは次の`Inbox`の
-                // 手順が受け取る (docs/spec/native.mdの「安全点」)
-                Err(Stop::Notice) => {
-                    // SAFETY: 呼ぶ側の約束。この借用はこの文で終わる
-                    let k = unsafe { worker::of(ctx) }.core.index();
-                    ctx.heap().control().take_notice(k as usize);
-                }
-                Err(stop) => {
-                    // SAFETY: 呼ぶ側の約束。`ctx.runtime()`は`worker::of`の前提を満たす`Worker`を指す
-                    return Err(unsafe { worker::record(ctx, RunFault::Stopped(stop), at) });
-                }
-            }
-        }
-        let sp = arch::stack_pointer();
-        if sp >= ctx.stack_limit() {
-            return Ok(ACTION_CONTINUE);
-        }
-        let hit = {
-            // SAFETY: 呼ぶ側の約束。どちらの借用もこのブロックで終わる
-            let (worker, ctx) = unsafe { worker::split(ctx) };
-            limit_hit(worker, ctx, sp, ep_helper != 0)
-        };
-        match hit {
-            Hit::Stay => Ok(ACTION_CONTINUE),
-            // SAFETY: 呼ぶ側の約束
-            Hit::Raise => unsafe { raise_limit(ctx, at) },
-            // SAFETY: 呼ぶ側の約束
-            Hit::Stop => Err(unsafe { depth_limit(ctx, at) }),
-        }
+        // SAFETY: 呼ぶ側の約束
+        let raised = unsafe { decide(ctx, at, Site::Defers) }?;
+        debug_assert!(!raised, "the limit table raised at a deferring entry");
+        Ok::<(), Fatal>(())
     }
 
-    /// 置いた失敗を上げる。`function`は呼んだ関数のコードのアドレス、`site`はその関数の地点の添字か`ENTRY_SITE`で、
-    /// `purity`は失敗した行の純粋さ (`PURITY_*`) である。失敗を捕まえるハンドラがあれば、その節の引数を`out`に書いて
-    /// 類 (`RAISE_PANIC`か`RAISE_IO`) を返す。書いた語の参照はどれも`out`を通して節へ移り、サービスは何も持たない。
-    /// なければ失敗をworkerの構造体に記録して、runを終える (docs/spec/native.mdの「externの失敗」)。
+    /// 失敗を上げる。`function`は呼んだ関数のコードのアドレスで、`at`は`ENTRY_AT`か、地点の添字と原因を
+    /// `image::at_word`で詰めた語である。`ENTRY_AT`では、先に地点`Entry`の安全点として判断する。何も起こさなければ
+    /// `RAISE_NONE`を返し、上限の失敗を置いたら、それを入口で純粋さ`Effectful`で上げる。原因`CAUSE_ZERO`と
+    /// `CAUSE_OVERFLOW`では、算術の失敗をここで置き、純粋さ`Panics`で上げる。失敗を捕まえるハンドラがあれば、その節の
+    /// 引数を`out`に書いて類 (`RAISE_PANIC`か`RAISE_IO`) を返す。書いた語の参照はどれも`out`を通して節へ移り、サービスは
+    /// 何も持たない。なければ失敗をworkerの構造体に記録して、runを終える (docs/spec/native.mdの「externの失敗」)。
     ///
     /// # Safety
-    /// `eml_nrt_safepoint`と同じだが、上げる失敗を置いてある。`ctx`は失敗した地点の状態で、`heap_mut`の前提を守って
-    /// いる (`evv`はその地点のevidenceの一覧である)。さらに、`out`は書ける4語を指す。中断も中断でないyieldも
-    /// 進んでいない。
-    pub shim[Service] fn eml_nrt_failed(ctx, function: i64, site: i64, purity: i64, out: ptr) -> i64 {
-        debug_assert!((PURITY_PURE..=PURITY_EFFECTFUL).contains(&purity), "a purity word is unknown");
-        debug_assert!(
-            site == ENTRY_SITE || u32::try_from(site).is_ok(),
-            "a site word is neither ENTRY_SITE nor an index"
-        );
-        debug_assert_eq!(ctx.yielding(), 0, "a failure is raised while a yield is in flight");
-        let site = match site {
-            ENTRY_SITE => None,
-            site => u32::try_from(site).ok(),
+    /// 前提は`at`で2つに分かれる。どちらでも`ctx.runtime()`、`ctx.jmp`、スレッドは`eml_nrt_safepoint`と同じで、
+    /// `out`は書ける4語を指す。
+    /// - `ENTRY_AT`: `eml_nrt_safepoint`と同じく、`ctx`は関数の入口の状態で、`heap_mut`の前提を守っている (`evv`は
+    ///   その入口のevidenceの一覧である)。置いた失敗はない。yieldや中断が進んでいてもよい。上限の表はそのとき失敗を起こさないので、サービスは`RAISE_NONE`を返すか、runを終える
+    /// - ほかの語: `ctx`は失敗した地点の状態で、`heap_mut`の前提を守っている (`evv`はその地点のevidenceの一覧である)。
+    ///   原因が算術の失敗でなければ、上げる失敗を置いてある。yieldも中断も進んでいない
+    pub shim[Service] fn eml_nrt_failed(ctx, function: i64, at: i64, out: ptr) -> i64 {
+        let (site, cause) = if at == ENTRY_AT {
+            let entry = Some(At { function: function as usize, site: None });
+            // SAFETY: 呼ぶ側の約束 (`ENTRY_AT`の前提)
+            if !unsafe { decide(ctx, entry, Site::Entry) }? {
+                return Ok(RAISE_NONE);
+            }
+            (None, CAUSE_EFFECTFUL)
+        } else {
+            let site = at >> CAUSE_BITS;
+            debug_assert!(u32::try_from(site).is_ok(), "a site word is not an index");
+            (u32::try_from(site).ok(), at & ((1 << CAUSE_BITS) - 1))
         };
+        // yieldや中断の中の入口では上限の表が失敗を起こさないので、yieldを確かめるのは判断の後である
+        debug_assert_eq!(ctx.yielding(), 0, "a failure is raised while a yield is in flight");
+        let purity = match cause {
+            CAUSE_ZERO | CAUSE_OVERFLOW => {
+                let fault = if cause == CAUSE_ZERO {
+                    ArithFault::DivisionByZero
+                } else {
+                    ArithFault::IntegerOverflow
+                };
+                let previous = ctx.set_fault(Fault::Arith(fault));
+                debug_assert!(previous.is_none(), "a fault was already parked");
+                // 算術の失敗はどれも`Panics`の類である (docs/spec/native.mdの「行の下ろし方」)
+                CAUSE_PANICS
+            }
+            cause => cause,
+        };
+        debug_assert!((CAUSE_PURE..=CAUSE_EFFECTFUL).contains(&purity), "a cause word is unknown");
         let at = Some(At { function: function as usize, site });
         let Some(fault) = ctx.take_fault() else {
             let fault = RunFault::Internal("a failure was raised with nothing parked");
@@ -162,16 +156,61 @@ crate::entries! {
     }
 }
 
+/// 入口の安全点の判断。止める語を見てから、スタックポインタが`stack_limit`より下なら、上限の表を地点`site`で引く。
+/// 上限の失敗を置いたら`Ok(true)`を返し、置いた失敗は`eml_nrt_failed`が入口で上げる。止めるときは誤りを記録して
+/// `Err`を返す (docs/spec/native.mdの「安全点」、「タスクの上限」)。2つのサービスにインラインで入れるのは、比べる
+/// スタックポインタを、呼んだサービス自身のフレームのものにするためである。
+///
+/// # Safety
+/// `eml_nrt_safepoint`と同じ。
+#[inline(always)]
+unsafe fn decide<M: Mode>(ctx: &mut Ctx<M>, at: Option<At>, site: Site) -> Result<bool, Fatal> {
+    loop {
+        match ctx.poll(0) {
+            Ok(()) => break,
+            // 知らせではrunを止めない。知らせが立っている間に立った止めるビットを見落とさないよう、もう1度確かめる。
+            // 下ろすのは、このworkerの核の番号の語である。`Heap::worker()`は論理的なworker IDで、止める語の添字では
+            // ない (docs/spec/object-model.mdの「論理的なworker ID」)。ここでは何も集めず、知らせは次の`Inbox`の
+            // 手順が受け取る (docs/spec/native.mdの「安全点」)
+            Err(Stop::Notice) => {
+                // SAFETY: 呼ぶ側の約束。この借用はこの文で終わる
+                let k = unsafe { worker::of(ctx) }.core.index();
+                ctx.heap().control().take_notice(k as usize);
+            }
+            Err(stop) => {
+                // SAFETY: 呼ぶ側の約束。`ctx.runtime()`は`worker::of`の前提を満たす`Worker`を指す
+                return Err(unsafe { worker::record(ctx, RunFault::Stopped(stop), at) });
+            }
+        }
+    }
+    let sp = arch::stack_pointer();
+    if sp >= ctx.stack_limit() {
+        return Ok(false);
+    }
+    let hit = {
+        // SAFETY: 呼ぶ側の約束。どちらの借用もこのブロックで終わる
+        let (worker, ctx) = unsafe { worker::split(ctx) };
+        limit_hit(worker, ctx, sp, site)
+    };
+    match hit {
+        Hit::Stay => Ok(false),
+        // SAFETY: 呼ぶ側の約束
+        Hit::Raise => unsafe { raise_limit(ctx, at) }.map(|()| true),
+        // SAFETY: 呼ぶ側の約束
+        Hit::Stop => Err(unsafe { depth_limit(ctx, at) }),
+    }
+}
+
 /// スタックポインタ`sp`が`stack_limit`より下の安全点で、上限の表を引く。`Raise`なら類を`Aborting`にしてから返す。
 /// 測っていないworkerは、どの類でも止まる (docs/spec/native.mdの「タスクの上限」)。
-fn limit_hit<M: Mode>(worker: &mut Worker<'_>, ctx: &mut Ctx<M>, sp: usize, defers: bool) -> Hit {
+fn limit_hit<M: Mode>(worker: &mut Worker<'_>, ctx: &mut Ctx<M>, sp: usize, site: Site) -> Hit {
     let Some(bounds) = worker.limits.bounds else {
         return Hit::Stop;
     };
     let hit = limit::hit(Probe {
         class: worker.limits.class,
         yielding: ctx.yielding() != 0,
-        site: if defers { Site::Defers } else { Site::Entry },
+        site,
         beyond_grace: sp < bounds.hard,
         over_real: sp < bounds.real,
     });
@@ -181,14 +220,13 @@ fn limit_hit<M: Mode>(worker: &mut Worker<'_>, ctx: &mut Ctx<M>, sp: usize, defe
     hit
 }
 
-/// 上限の失敗を起こす。`IO`のhandlerがあれば、種類`ResourceLimit`の失敗を置いて`ACTION_RAISE`を返す。置いた失敗は
-/// `eml_nrt_failed`が上げる。なければ類を`Task`に戻し、深さの上限の誤りで止める (docs/spec/native.mdの「タスクの上限」)。
-/// ヒープの誤りで戻る2つの道は、類を`Aborting`のままにする。その誤りは致命的で、workerはもう項を動かさないので、
-/// 類を読むものはない。
+/// 上限の失敗を起こす。`IO`のhandlerがあれば、種類`ResourceLimit`の失敗を置いて戻る。置いた失敗は`eml_nrt_failed`が
+/// 上げる。なければ類を`Task`に戻し、深さの上限の誤りで止める (docs/spec/native.mdの「タスクの上限」)。ヒープの誤りで
+/// 戻る2つの道は、類を`Aborting`のままにする。その誤りは致命的で、workerはもう項を動かさないので、類を読むものはない。
 ///
 /// # Safety
 /// `eml_nrt_safepoint`と同じ。
-unsafe fn raise_limit<M: Mode>(ctx: &mut Ctx<M>, at: Option<At>) -> Result<i64, Fatal> {
+unsafe fn raise_limit<M: Mode>(ctx: &mut Ctx<M>, at: Option<At>) -> Result<(), Fatal> {
     // SAFETY: 呼ぶ側の約束。この借用はこの文で終わる
     let io_effect = unsafe { worker::of(ctx) }.raise_effects().1;
     // `NO_EFFECT`は`u16`に収まらないので、ハンドラを探さない
@@ -214,7 +252,7 @@ unsafe fn raise_limit<M: Mode>(ctx: &mut Ctx<M>, at: Option<At>) -> Result<i64, 
         message: DEPTH_MESSAGE.into(),
     })));
     debug_assert!(previous.is_none(), "a fault was already parked");
-    Ok(ACTION_RAISE)
+    Ok(())
 }
 
 /// 関数の入口`at`での深さの上限の誤りを記録する。
@@ -238,12 +276,12 @@ enum Class {
 /// 純粋さによらず`Panic`である (docs/spec/vm.mdの「`IO` と `Panic` への中断」)。
 fn class(fault: &Fault, purity: i64) -> Option<Class> {
     let engine = *fault == Fault::Engine;
-    if engine || (fault.panics() && purity != PURITY_PURE) {
+    if engine || (fault.panics() && purity != CAUSE_PURE) {
         Some(Class::Panic)
     } else {
         fault
             .io_error_kind()
-            .filter(|_| purity == PURITY_EFFECTFUL)
+            .filter(|_| purity == CAUSE_EFFECTFUL)
             .map(Class::Io)
     }
 }
@@ -276,7 +314,6 @@ mod tests {
     use eml_rt::{ArithFault, IoOp, IoReason, Stop};
 
     use super::*;
-    use crate::image::PURITY_PANICS;
 
     /// `Pure`の行の失敗は、`panic`の類でも`IO`の類でも捕まえない。
     #[test]
@@ -287,18 +324,18 @@ mod tests {
             name: "missing".into(),
             reason: IoReason::NotFound,
         };
-        assert_eq!(class(&overflow, PURITY_PURE), None);
-        assert_eq!(class(&missing, PURITY_PURE), None);
-        assert_eq!(class(&overflow, PURITY_PANICS), Some(Class::Panic));
-        assert_eq!(class(&missing, PURITY_PANICS), None);
+        assert_eq!(class(&overflow, CAUSE_PURE), None);
+        assert_eq!(class(&missing, CAUSE_PURE), None);
+        assert_eq!(class(&overflow, CAUSE_PANICS), Some(Class::Panic));
+        assert_eq!(class(&missing, CAUSE_PANICS), None);
         assert_eq!(
-            class(&missing, PURITY_EFFECTFUL),
+            class(&missing, CAUSE_EFFECTFUL),
             Some(Class::Io(eml_rt::externs::IO_NOT_FOUND))
         );
         assert_eq!(
-            class(&Fault::Stopped(Stop::MemoryLimit), PURITY_EFFECTFUL),
+            class(&Fault::Stopped(Stop::MemoryLimit), CAUSE_EFFECTFUL),
             None
         );
-        assert_eq!(class(&Fault::Engine, PURITY_PURE), Some(Class::Panic));
+        assert_eq!(class(&Fault::Engine, CAUSE_PURE), Some(Class::Panic));
     }
 }

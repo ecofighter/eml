@@ -269,9 +269,9 @@ fn separate() -> RunConfig {
     config
 }
 
-/// runが始めたスレッドのworkerの上限は、`base`の3 MiB上にある。
+/// runが始めたスレッドのworkerの上限は、`base`の4 MiB上にある。
 #[test]
-fn the_stack_limit_is_three_mebibytes_above_the_base() {
+fn the_stack_limit_is_four_mebibytes_above_the_base() {
     let mut argv = [0u64; 2];
     let options = Options::default();
     run_seated(&empty(), note_stack, &mut argv, false, options, &separate()).unwrap();
@@ -291,7 +291,7 @@ fn the_stack_limit_is_three_mebibytes_above_the_base() {
         frame - limit >= options.stack - margins - SLACK,
         "the limit {limit:#x} is too close to the frame {frame:#x}"
     );
-    assert_eq!(STACK_HARD_MARGIN + LIMIT_HEADROOM_BYTES, 3 << 20);
+    assert_eq!(STACK_HARD_MARGIN + LIMIT_HEADROOM_BYTES, 4 << 20);
 }
 
 /// 呼ぶスレッドで動くworkerの上限は、測った`base`の4 MiB上にある。

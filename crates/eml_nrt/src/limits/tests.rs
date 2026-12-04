@@ -89,7 +89,7 @@ mod stands {
     use super::super::{Bounds, Limit, Limits};
     use crate::arch;
     use crate::exec::tasks::{Room, Stand, Stands, deposit, one_task, run_stands_in};
-    use crate::image::{ACTION_CONTINUE, ACTION_RAISE, ENTRY_SITE, PURITY_EFFECTFUL, RAISE_IO};
+    use crate::image::{ENTRY_AT, RAISE_IO, RAISE_NONE};
     use crate::services::{eml_nrt_failed, eml_nrt_landed, eml_nrt_safepoint};
     use crate::worker::{NATIVE_CODE, Worker};
 
@@ -192,9 +192,9 @@ mod stands {
         }
     }
 
-    /// タスクの項の中で、`real`より下、`hard`より上の関数の入口に来た。handlerがあるので、安全点は類を`Aborting`に
-    /// して上限を`hard`に下げ、`ResourceLimit`の失敗を置いて`ACTION_RAISE`を返す。置いた失敗を上げると、
-    /// `eml_nrt_failed`は`IO`の節を返す。種類のタグは9で、VMが起こす`eml_lir::IO_RESOURCE_LIMIT`と同じ値である
+    /// タスクの項の中で、`real`より下、`hard`より上の関数の入口に来た。handlerがあるので、`ENTRY_AT`の
+    /// `eml_nrt_failed`は類を`Aborting`にして上限を`hard`に下げ、`ResourceLimit`の失敗を置いて、それを上げる。
+    /// サービスは`IO`の節を返す。種類のタグは9で、VMが起こす`eml_lir::IO_RESOURCE_LIMIT`と同じ値である
     /// (`eml_native`の`tests/placement.rs`の`the_limit_raise_kind_is_the_vms`が結ぶ)。着地すると、類は`Task`に、
     /// 上限は`real`に戻る。
     #[test]
@@ -207,19 +207,15 @@ mod stands {
             // SAFETY: 上と同じ。`evv`は`()`である
             let (opened, ev) = unsafe { ((opened.class, (*c).stack_limit()), install_io(c)) };
             let mut hit = None;
+            let mut out = [Word::UNIT; 4];
             descend(bounds.real, &mut || {
-                // SAFETY: 代役は`run`の`eml_enter`の中にあり、生きている借用はない
-                let action = unsafe { eml_nrt_safepoint::<Checked>(c, 0, 0) };
+                // SAFETY: 代役は`run`の`eml_enter`の中にあり、生きている借用はない。`out`は4語である
+                let class = unsafe { eml_nrt_failed::<Checked>(c, 0, ENTRY_AT, out.as_mut_ptr()) };
                 // SAFETY: サービスの借用は戻った
-                hit = Some((action, unsafe { limits_of(c) }.class, unsafe {
+                hit = Some((class, unsafe { limits_of(c) }.class, unsafe {
                     (*c).stack_limit()
                 }));
             });
-            let mut out = [Word::UNIT; 4];
-            // SAFETY: 上と同じ。失敗はサービスが置いたもので、`out`は4語である
-            let raised = unsafe {
-                eml_nrt_failed::<Checked>(c, 0, ENTRY_SITE, PURITY_EFFECTFUL, out.as_mut_ptr())
-            };
             // SAFETY: `out`の語の参照はこのテストが受けた。節は新しいevidenceの`()`である
             let message = unsafe {
                 (*c).heap_mut().decref(out[1]).unwrap();
@@ -233,7 +229,7 @@ mod stands {
                 bounds,
                 opened,
                 hit,
-                (raised, out[0], out[2].bits(), message),
+                (out[0], out[2].bits(), message),
                 landed,
             ));
             // SAFETY: `ev`は`install_io`が返した。サービスの呼び出しの外である
@@ -248,11 +244,10 @@ mod stands {
         let (bounds, opened, hit, raised, landed) = seen.lock().unwrap().take().unwrap();
         let Bounds { hard, real } = bounds;
         assert_eq!(opened, (Limit::Task, real));
-        assert_eq!(hit, Some((ACTION_RAISE, Limit::Aborting, hard)));
+        assert_eq!(hit, Some((RAISE_IO, Limit::Aborting, hard)));
         assert_eq!(
             raised,
             (
-                RAISE_IO,
                 Word::UNIT,
                 9,
                 "the call depth limit is exceeded".to_string()
@@ -261,7 +256,8 @@ mod stands {
         assert_eq!(landed, (Limit::Task, real));
     }
 
-    /// EPの補助の関数の入口は、`real`より下でも起こさずに続ける。類も上限も変わらない。
+    /// 起こさない入口 (`eml_nrt_safepoint`。EPの補助の関数の入口など) は、`real`より下でも続ける。類も上限も
+    /// 変わらない。
     #[test]
     fn a_deferring_entry_continues_below_real() {
         let seen = Mutex::new(None);
@@ -270,10 +266,10 @@ mod stands {
             let (bounds, ev) = unsafe { (limits_of(c).bounds.unwrap(), install_io(c)) };
             descend(bounds.real, &mut || {
                 // SAFETY: 代役は`run`の`eml_enter`の中にあり、生きている借用はない
-                let action = unsafe { eml_nrt_safepoint::<Checked>(c, 0, 1) };
+                unsafe { eml_nrt_safepoint::<Checked>(c, 0) };
                 // SAFETY: サービスの借用は戻った
                 let after = (unsafe { limits_of(c) }.class, unsafe { (*c).stack_limit() });
-                *seen.lock().unwrap() = Some((action, after, bounds.real));
+                *seen.lock().unwrap() = Some((after, bounds.real));
             });
             // SAFETY: `ev`は`install_io`が返した。サービスの呼び出しの外である
             unsafe {
@@ -284,12 +280,13 @@ mod stands {
         // SAFETY: 代役は`cells`と核に何も渡さない
         let finished = unsafe { run_task(start) };
         assert!(finished.is_ok(), "{finished:?}");
-        let (action, after, real) = seen.lock().unwrap().take().unwrap();
-        assert_eq!((action, after), (ACTION_CONTINUE, (Limit::Task, real)));
+        let (after, real) = seen.lock().unwrap().take().unwrap();
+        assert_eq!(after, (Limit::Task, real));
     }
 
     /// yieldの中のタスクの項の入口は、上限の表のとおり`hard`より下でも続ける (docs/spec/native.mdの「タスクの上限」)。
-    /// 類も上限も変わらない。
+    /// `ENTRY_AT`の`eml_nrt_failed`は、yieldが進んでいないことを判断の後で確かめるので、`RAISE_NONE`を返す。類も
+    /// 上限も変わらない。
     #[test]
     fn an_entry_during_a_yield_continues_below_hard() {
         let seen = Mutex::new(None);
@@ -304,11 +301,12 @@ mod stands {
                 (bounds, ev)
             };
             descend(bounds.hard, &mut || {
-                // SAFETY: 代役は`run`の`eml_enter`の中にあり、生きている借用はない
-                let action = unsafe { eml_nrt_safepoint::<Checked>(c, 0, 0) };
+                let mut out = [Word::UNIT; 4];
+                // SAFETY: 代役は`run`の`eml_enter`の中にあり、生きている借用はない。`out`は4語である
+                let class = unsafe { eml_nrt_failed::<Checked>(c, 0, ENTRY_AT, out.as_mut_ptr()) };
                 // SAFETY: サービスの借用は戻った
                 let after = (unsafe { limits_of(c) }.class, unsafe { (*c).stack_limit() });
-                *seen.lock().unwrap() = Some((action, after, bounds.real));
+                *seen.lock().unwrap() = Some((class, after, bounds.real));
             });
             // SAFETY: yieldの中で、κの欄は空である。節は`()`である。`ev`は`install_io`が返した
             unsafe {
@@ -320,8 +318,8 @@ mod stands {
         // SAFETY: 代役は`cells`と核に何も渡さない
         let finished = unsafe { run_task(start) };
         assert!(finished.is_ok(), "{finished:?}");
-        let (action, after, real) = seen.lock().unwrap().take().unwrap();
-        assert_eq!((action, after), (ACTION_CONTINUE, (Limit::Task, real)));
+        let (class, after, real) = seen.lock().unwrap().take().unwrap();
+        assert_eq!((class, after), (RAISE_NONE, (Limit::Task, real)));
     }
 
     /// 根の項は`Stops`で開く。この代役はサービスを呼ばないので、借りた形で受け取る。
@@ -355,13 +353,16 @@ mod fatal {
     use eml_sched::error::{RunFault, RuntimeError};
     use eml_sched::fork;
 
-    use super::super::Limit;
-    use super::stands::{depth_limit, descend, install_io, limits_of, remove_io, room, run_task};
+    use eml_rt::{Fault, Raised};
+
+    use super::super::{DEPTH_MESSAGE, IO_RESOURCE_LIMIT, Limit, set};
+    use super::stands::{depth_limit, descend, install_io, limits_of, room, run_task};
     use crate::arch::eml_enter;
     use crate::enter::{FATAL_RECORDED, Fatal};
     use crate::exec::tasks::{Stand, Stands, current, one_task, run_stands_in};
-    use crate::image::{ACTION_RAISE, ENTRY_SITE, PURITY_EFFECTFUL};
-    use crate::services::{eml_nrt_failed, eml_nrt_safepoint};
+    use crate::image::{CAUSE_EFFECTFUL, ENTRY_AT, at_word};
+    use crate::services::eml_nrt_failed;
+    use crate::worker;
 
     crate::entries! {
         #[allow(dead_code)]
@@ -399,9 +400,11 @@ mod fatal {
                 let (limits, _ev) = unsafe { (limits_of(c), install_io(c)) };
                 assert_eq!(limits.class, Limit::Stops);
                 descend(limits.bounds.unwrap().real, &mut || {
-                    // SAFETY: 代役は`run`の`eml_enter`の中にあり、生きている借用はない
-                    let action = unsafe { eml_nrt_safepoint::<Checked>(c, 0, 0) };
-                    *returned.lock().unwrap() = Some(action);
+                    let mut out = [Word::UNIT; 4];
+                    // SAFETY: 代役は`run`の`eml_enter`の中にあり、生きている借用はない。`out`は4語である
+                    let class =
+                        unsafe { eml_nrt_failed::<Checked>(c, 0, ENTRY_AT, out.as_mut_ptr()) };
+                    *returned.lock().unwrap() = Some(class);
                 });
             }),
         };
@@ -419,9 +422,10 @@ mod fatal {
             // SAFETY: 代役の中で、サービスの呼び出しの外である。`evv`は`()`である
             let (hard, _ev) = unsafe { (limits_of(c).bounds.unwrap().hard, install_io(c)) };
             descend(hard, &mut || {
-                // SAFETY: 代役は`run`の`eml_enter`の中にあり、生きている借用はない
-                let action = unsafe { eml_nrt_safepoint::<Checked>(c, 0, 0) };
-                *returned.lock().unwrap() = Some(action);
+                let mut out = [Word::UNIT; 4];
+                // SAFETY: 代役は`run`の`eml_enter`の中にあり、生きている借用はない。`out`は4語である
+                let class = unsafe { eml_nrt_failed::<Checked>(c, 0, ENTRY_AT, out.as_mut_ptr()) };
+                *returned.lock().unwrap() = Some(class);
             });
         });
         // SAFETY: 代役は`cells`と核に何も渡さない
@@ -430,8 +434,8 @@ mod fatal {
         assert_eq!(ran, Err(depth_limit()));
     }
 
-    /// 入れ子の`eml_enter`のthunk。`argv[1]`が0なら、スタックポインタが`argv[0]`より下になってから安全点を通り、
-    /// 1なら置いた失敗を上げる。
+    /// 入れ子の`eml_enter`のthunk。`argv[1]`が0なら、スタックポインタが`argv[0]`より下になってから入口の安全点を
+    /// 通り、1なら置いた失敗を地点0で純粋さ`Effectful`で上げる。
     ///
     /// # Safety
     /// `eml_enter`が`Thunk`として呼ぶだけである。`ctx`は代役の項の`Ctx`で、`argv`は2語である。
@@ -439,17 +443,16 @@ mod fatal {
         let c = ctx.cast::<Ctx<Checked>>();
         // SAFETY: 呼ぶ側の約束
         let (below, what) = unsafe { (*argv as usize, *argv.add(1)) };
+        let mut out = [Word::UNIT; 4];
         if what == 0 {
             descend(below, &mut || {
-                // SAFETY: `eml_enter`の中にあり、生きている借用はない
-                unsafe { eml_nrt_safepoint::<Checked>(c, 0, 0) };
+                // SAFETY: `eml_enter`の中にあり、生きている借用はない。`out`は4語である
+                unsafe { eml_nrt_failed::<Checked>(c, 0, ENTRY_AT, out.as_mut_ptr()) };
             });
         } else {
-            let mut out = [Word::UNIT; 4];
+            let at = at_word(0, CAUSE_EFFECTFUL);
             // SAFETY: `eml_enter`の中にあり、生きている借用はない。`out`は4語である
-            unsafe {
-                eml_nrt_failed::<Checked>(c, 0, ENTRY_SITE, PURITY_EFFECTFUL, out.as_mut_ptr())
-            };
+            unsafe { eml_nrt_failed::<Checked>(c, 0, at, out.as_mut_ptr()) };
         }
     }
 
@@ -494,27 +497,27 @@ mod fatal {
         assert_eq!(*seen.lock().unwrap(), Some((Limit::Task, real)));
     }
 
-    /// 上限で起こした失敗が捕まらずに`eml_nrt_failed`で終わるときも、類を`Task`に、上限を`real`に戻す。
+    /// 上限で起こした失敗が捕まらずに`eml_nrt_failed`で終わるときも、類を`Task`に、上限を`real`に戻す。入口の安全点は
+    /// handlerがあるときだけ失敗を起こし、同じ`evv`で上げるので、この代役は起こした後の状態 (類`Aborting`と置いた
+    /// `ResourceLimit`の失敗) を直接作り、handlerのない地点で上げる。
     #[test]
     fn an_uncaught_limit_failure_returns_the_class() {
         let seen = Mutex::new(None);
         let real = Mutex::new(0);
         let start = Stand::raw(|c, _| {
-            // SAFETY: 代役の中で、サービスの呼び出しの外である。`evv`は`()`である
-            let (bounds, ev) = unsafe { (limits_of(c).bounds.unwrap(), install_io(c)) };
-            *real.lock().unwrap() = bounds.real;
-            let mut action = None;
-            descend(bounds.real, &mut || {
-                // SAFETY: 代役は`run`の`eml_enter`の中にあり、生きている借用はない
-                action = Some(unsafe { eml_nrt_safepoint::<Checked>(c, 0, 0) });
-            });
-            assert_eq!(action, Some(ACTION_RAISE));
-            // handlerを外してから、置いた失敗を上げる
-            // SAFETY: `ev`は`install_io`が返した。生きている借用はない
+            // SAFETY: 代役の中で、サービスの呼び出しの外である。どちらの借用もこのブロックで終わる
             unsafe {
-                remove_io(c, ev);
-                enter_deep(c, [0, 1], &seen);
+                *real.lock().unwrap() = limits_of(c).bounds.unwrap().real;
+                let (worker, ctx) = worker::split(&mut *c);
+                set(worker, ctx, Limit::Aborting);
+                let previous = ctx.set_fault(Fault::Raised(Box::new(Raised {
+                    kind: IO_RESOURCE_LIMIT,
+                    message: DEPTH_MESSAGE.into(),
+                })));
+                assert!(previous.is_none());
             }
+            // SAFETY: 生きている借用はない
+            unsafe { enter_deep(c, [0, 1], &seen) };
         });
         // SAFETY: 代役は`cells`と核に何も渡さない
         let ran = unsafe { run_task(start) };

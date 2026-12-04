@@ -537,25 +537,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn heap_fault_arith_parks() {
-        use crate::heap::eml_rt_fault_arith;
-        use crate::image::{ARITH_DIVISION_BY_ZERO, ARITH_INTEGER_OVERFLOW};
-        let mut ctx = ctx();
-        let c: *mut Ctx<Fast> = &mut *ctx;
-        for (kind, fault) in [
-            (ARITH_DIVISION_BY_ZERO, ArithFault::DivisionByZero),
-            (ARITH_INTEGER_OVERFLOW, ArithFault::IntegerOverflow),
-        ] {
-            // SAFETY: 上と同じ
-            unsafe {
-                eml_rt_fault_arith(c, kind);
-                assert_eq!((*c).take_fault(), Some(Fault::Arith(fault)));
-                assert_eq!((*c).take_fault(), None);
-            }
-        }
-    }
-
     fn checked_ctx() -> Box<Ctx<Checked>> {
         let host = StdHost::new(
             Box::new(std::io::sink()),

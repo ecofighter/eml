@@ -8,7 +8,8 @@ use eml_nrt::image::{DATUM_FN, Options};
 use eml_rt::{Ctx, Fast, Word, layout};
 
 use crate::common::native::{
-    Lin, Visit, agree, call, call_visited, lin_bit, machine, native, native_options, program, visit,
+    Lin, Visit, agree, call, call_visited, clif, lin_bit, machine, native, native_options, program,
+    visit,
 };
 
 #[test]
@@ -464,7 +465,7 @@ fn a_wide_over_application_checks_the_stack() {
     m.load(&program(&text), &Linked::default())
         .unwrap_or_else(|error| panic!("{error:?}"));
     let options = Options {
-        stack: (3 << 20) + (256 << 10),
+        stack: (4 << 20) + (256 << 10),
         ..native_options()
     };
     // SAFETY: R-5: `start`はエフェクトを使わず、`int`の引数に前提はない
@@ -480,14 +481,14 @@ fn a_wide_over_application_checks_the_stack() {
 #[test]
 #[ignore = "an apply of 600 arguments makes 600 helpers, which take longer than 1 s to compile"]
 fn a_very_wide_over_application_stops_with_the_depth_error() {
-    // 600個の引数では、補助の関数の入れ子のフレームはおよそ4.3 MBで、`real`より下の3 MiBを越える。上限を確かめなければ、
+    // 600個の引数では、補助の関数の入れ子のフレームはおよそ4.3 MBで、`real`より下の4 MiBを越える。上限を確かめなければ、
     // フレームが`base`を越えてプロセスが止まる
     let (text, start) = wide_over_application(600);
     let mut m = machine();
     m.load(&program(&text), &Linked::default())
         .unwrap_or_else(|error| panic!("{error:?}"));
     let options = Options {
-        stack: (3 << 20) + (32 << 10),
+        stack: (4 << 20) + (32 << 10),
         ..native_options()
     };
     // SAFETY: R-5: `start`はエフェクトを使わず、`int`の引数に前提はない
@@ -498,6 +499,94 @@ fn a_very_wide_over_application_stops_with_the_depth_error() {
         "the call depth limit is exceeded in `<native code>`"
     );
     m.close();
+}
+
+#[test]
+fn the_fewer_arm_never_raises() {
+    // `n < m`の腕と、EPの補助の関数とプログラムのエントリの関数の入口は、失敗を起こさない`eml_nrt_safepoint`を呼ぶ。
+    // 上限の表はそういう地点 (`Defers`) で起こさず (`eml_steps::limit::hit_keeps_the_rules`)、エントリの関数は
+    // 根の項としてだけ動くので、どれもサービスの答えを持たず、失敗を上げる道も後始末の道も持たない
+    // (docs/spec/native.mdの「安全点」、「関数の値」)
+    let text = "\
+fn entry$main(s.0: obj) -> unit {
+  decref s.0
+  return ()
+}
+fn id$(x.0: tobj) -> tobj {
+  return x.0
+}
+fn f(x.0: tobj) -> tobj {
+  return x.0
+}
+fn g(a.0: tobj, b.1: tobj) -> tobj {
+  tail apply &f(a.0, b.1)
+}
+";
+    for name in ["eml$apply$2", "id$", "entry$main"] {
+        let clif = clif(text, name);
+        assert!(!clif.contains("%eml$raise"), "{clif}");
+        assert!(!clif.contains("%eml_nrt_failed"), "{clif}");
+        let lines: Vec<Vec<&str>> = clif.lines().map(tokens).collect();
+        // `fnK = %eml_nrt_safepoint sigJ`
+        let service = lines
+            .iter()
+            .find(|line| line.get(1) == Some(&"eml_nrt_safepoint"))
+            .unwrap_or_else(|| panic!("no safepoint service in\n{clif}"))[0];
+        // `call fnK(ctx, me)`: 結果がない
+        let calls: Vec<&Vec<&str>> = lines
+            .iter()
+            .filter(|line| line.contains(&service) && line.contains(&"call"))
+            .collect();
+        let [call] = calls[..] else {
+            panic!("{} calls of the safepoint service in\n{clif}", calls.len())
+        };
+        assert_eq!(
+            call.len(),
+            4,
+            "the call is not `call fnK(ctx, me)`:\n{clif}"
+        );
+        assert_eq!(
+            call[..2],
+            ["call", service],
+            "the call has a result:\n{clif}"
+        );
+        // 呼び出しのすぐ後は無条件の`jump`なので、サービスの後に後始末へ分かれる道はない。後始末がどのエントリで
+        // 参照を手放すかによらない
+        let at = lines
+            .iter()
+            .position(|line| std::ptr::eq(line, call))
+            .expect("the call is a line");
+        assert_eq!(
+            lines[at + 1].first(),
+            Some(&"jump"),
+            "the service call is not followed by a jump:\n{clif}"
+        );
+    }
+}
+
+/// パスがエントリの関数の名前から作った関数 (`entry$main$k0`) は、エントリの関数でないので、入口で失敗を起こしうる。
+/// 冷たい側は`eml$raise`を呼び、入口で持つ引数を手放す後始末を持つ (docs/spec/native.mdの「安全点」)
+#[test]
+fn a_function_named_after_the_entry_can_raise() {
+    let text = "\
+fn entry$main() -> unit {
+  return ()
+}
+fn entry$main$k0(s.0: obj) -> unit {
+  decref s.0
+  return ()
+}
+";
+    let clif = clif(text, "entry$main$k0");
+    assert!(clif.contains("%eml$raise"), "{clif}");
+    assert!(!clif.contains("%eml_nrt_safepoint"), "{clif}");
+}
+
+/// CLIFの1行の語。`%`、`=`、括弧、読点、型の`.`で区切る。
+fn tokens(line: &str) -> Vec<&str> {
+    line.split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '$')
+        .filter(|token| !token.is_empty())
+        .collect()
 }
 
 /// 自分自身を返す1引数の`me`を`count`個の引数に適用する`start`のプログラムと、`start`の名前。

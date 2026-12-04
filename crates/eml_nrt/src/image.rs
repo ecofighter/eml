@@ -276,29 +276,37 @@ impl Default for Options {
     }
 }
 
-pub const ACTION_CONTINUE: i64 = 0;
-pub const ACTION_UNWIND: i64 = 1;
-pub const ACTION_RAISE: i64 = 2;
+/// `eml_nrt_failed`の`at`のうち、関数の入口を表す語。入口は地点の表に行を持たない。サービスは、この語では先に安全点として
+/// 決め、上げるときは純粋さ`Effectful`で上げる。本体の定数と同じ値なら、Craneliftはそれを1つの値にして本体で生かし
+/// 続けうる。そこで、下ろし方が自分では出さない負の値を選ぶ。地点を詰めた語は負にならず、整数の割り算と符号の反転は、
+/// 確認のために`i64::MIN`を作る。本体がこの値を作るのは、プログラムがこの値を書いたときだけである
+/// (docs/spec/native.mdの「安全点」)。
+pub const ENTRY_AT: i64 = i64::MIN + 2;
+// `at_word`の語は負にならないので、負の`ENTRY_AT`はどの地点の語とも重ならない
+const _: () = assert!(ENTRY_AT < 0);
 
-/// `eml_nrt_failed`の`purity`の語。失敗した行の純粋さで、値は`eml_extern::Purity`の宣言の順である
-/// (docs/spec/native.md の「externの失敗」)。
-pub const PURITY_PURE: i64 = 0;
-pub const PURITY_PANICS: i64 = 1;
-pub const PURITY_EFFECTFUL: i64 = 2;
+/// `eml_nrt_failed`の`at`の、地点の添字の下の3ビット。失敗した行の純粋さ (`CAUSE_PURE`、`CAUSE_PANICS`、
+/// `CAUSE_EFFECTFUL`。値は`eml_extern::Purity`の宣言の順) か、サービスが置く算術の失敗 (`CAUSE_ZERO`、
+/// `CAUSE_OVERFLOW`。純粋さ`Panics`で上げる) である (docs/spec/native.mdの「externの失敗」)。
+pub const CAUSE_PURE: i64 = 0;
+pub const CAUSE_PANICS: i64 = 1;
+pub const CAUSE_EFFECTFUL: i64 = 2;
+pub const CAUSE_ZERO: i64 = 3;
+pub const CAUSE_OVERFLOW: i64 = 4;
+/// `at`の中の原因のビットの数。
+pub const CAUSE_BITS: u32 = 3;
 
-/// `eml_nrt_failed`の`site`で、関数の入口を表す値。入口は地点の表に行を持たない。入口で失敗を上げるときは、これと
-/// `PURITY_EFFECTFUL`を渡す (docs/spec/native.md の「安全点」)。
-pub const ENTRY_SITE: i64 = -1;
+/// 地点`site`で原因`cause`の失敗を上げる`at`の語。
+pub const fn at_word(site: u32, cause: i64) -> i64 {
+    ((site as i64) << CAUSE_BITS) | cause
+}
 
-/// `eml_nrt_failed`の結果の類。`RAISE_PANIC`では`out`に`[節, evidence, 文言]`を、`RAISE_IO`では
-/// `[節, evidence, 種類, 文言]`を書いてある。`eml$raise`はその節を呼ぶ (docs/spec/native.mdの「externの失敗」)。
-pub const RAISE_PANIC: i64 = 0;
-pub const RAISE_IO: i64 = 1;
-
-/// `eml_rt_fault_arith`の`kind`の語。算術の失敗の種類で、`eml_rt::ArithFault`のうち生成したコードが出すものである
-/// (docs/spec/native.md の「ヒープのエントリ」)。
-pub const ARITH_DIVISION_BY_ZERO: i64 = 0;
-pub const ARITH_INTEGER_OVERFLOW: i64 = 1;
+/// `eml_nrt_failed`の結果の類。`RAISE_NONE`は入口の安全点が何も起こさなかったことで、`RAISE_PANIC`では`out`に
+/// `[節, evidence, 文言]`を、`RAISE_IO`では`[節, evidence, 種類, 文言]`を書いてある。`eml$raise`はその節を呼び、
+/// 類を返す (docs/spec/native.mdの「externの失敗」)。
+pub const RAISE_NONE: i64 = 0;
+pub const RAISE_PANIC: i64 = 1;
+pub const RAISE_IO: i64 = 2;
 
 #[cfg(test)]
 mod tests {

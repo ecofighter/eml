@@ -1,6 +1,6 @@
 //! REPL の入力の変換 (docs/spec/object-model.md の「セッションの根」、「名前」、「実行と表示」)。
 
-use crate::common::{function, session_core_text, session_lir_text};
+use crate::common::{function, session_core_text, session_lir, session_lir_text};
 use eml_core_ir::Pass;
 
 #[test]
@@ -405,4 +405,22 @@ fn an_instance_whose_context_fails_is_not_used() {
     );
     assert_eq!(displays(&shown), ["display$3$0"]);
     assert!(!shown.contains("Show Box.show"), "{shown}");
+}
+
+/// 変換が作るエントリの関数の名前は、`eml_lir::entry_function`が読む形である。名前の規則と、それを作る変換とHIRの
+/// 入力の名前が食い違えば、ネイティブのコードはエントリの関数の入口でも失敗を起こしうる形になり、verifierの規則は
+/// 何も確かめなくなる (docs/spec/lir.mdの「verifier」、docs/spec/native.mdの「安全点」)。
+#[test]
+fn the_entry_function_has_the_name_the_lir_reads() {
+    let entry =
+        |program: &eml_lir::Program| program.functions[program.entry.0 as usize].name.clone();
+    let main = eml_test_support::lir("main : Unit -> <IO> Unit\nmain () = println \"main\"");
+    let input = session_lir(&["let x = 41", "x + 1"]);
+    for name in [entry(&main), entry(&input)] {
+        assert!(eml_lir::entry_function(&name), "{name}");
+    }
+    assert_eq!(
+        [entry(&main), entry(&input)],
+        ["entry$main", "entry$input$2"]
+    );
 }
