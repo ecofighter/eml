@@ -332,10 +332,10 @@ jobs:
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |
           nix develop .#miri -c cargo miri test -p eml_io --lib -- driver::tests::
-      - name: "cargo miri test -p eml_nrt --lib -- entries:: census:: constants:: stack:: exec:: limits:: rows::task::"
+      - name: "cargo miri test -p eml_nrt --lib -- entries:: census:: constants:: stack:: exec:: limits:: rows::task:: par::"
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |
-          nix develop .#miri -c cargo miri test -p eml_nrt --lib -- entries:: census:: constants:: stack:: exec:: limits:: rows::task::
+          nix develop .#miri -c cargo miri test -p eml_nrt --lib -- entries:: census:: constants:: stack:: exec:: limits:: rows::task:: par::
       - name: "cargo miri test -p eml_nrt --lib -- scripts::"
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |

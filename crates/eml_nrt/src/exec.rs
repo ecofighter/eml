@@ -540,7 +540,7 @@ fn internal(what: &'static str) -> RuntimeError {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::mem::ManuallyDrop;
     use std::sync::Arc;
 
@@ -592,12 +592,14 @@ mod tests {
         )))
     }
 
-    /// 本物の`NativeExec`の上で、ループの`with`、`eml_enter`が渡す`Ctx`のポインタでの2つのエントリ、また`with`、もう
-    /// 1つのエントリを順に行う。`with`の閉包は核に書き、エントリは`ctx.runtime`から届いたworkerに書く。互いが書いた所を
-    /// 相手が次に読むので、どちらかが持ち主か`Worker`への参照を通ると、Miriがどちらの借用のモデルでもそれを見つける
-    /// (docs/spec/native.mdの「`eml_enter`」)。
-    #[test]
-    fn with_then_an_entry_then_with() {
+    /// 表の空の本物の`NativeExec`を作り、そのrunのcallbackの中で`body`を呼ぶ。`body`は、callbackが受け取ったポインタと、
+    /// `eml_enter`がエントリに渡すものと同じ`Ctx`の場所を受け取る。runが戻った後、workerの構造体を`after`に渡す。
+    /// エントリのテストが、`eml_enter`の代わりにこれを使う。Miriで流せる (docs/implementation/testing.mdの
+    /// 「`eml_nrt`の検証」)。
+    pub(crate) fn on_native_exec(
+        body: impl for<'t> FnOnce(*mut NativeExec<'t, Checked>, *mut Ctx<Checked>),
+        after: impl FnOnce(&Worker<'_>),
+    ) {
         let image = Image {
             functions: Slice::new(&[]),
             files: Slice::new(&[]),
@@ -633,14 +635,34 @@ mod tests {
                 entrances,
             );
             let (ran, ctx, worker) = exec.run(|this| {
-                // SAFETY: `this`はrunのcallbackが受け取ったポインタで、呼び出しをまたいでそれから導いた参照を持たない
+                // SAFETY: `this`はrunのcallbackが受け取ったポインタで、`ctx_of`は場所を作るだけである
+                body(this, unsafe { ctx_of(this) });
+                Ok(())
+            });
+            assert_eq!(ran, Ok(()));
+            after(&worker);
+            assert!(ctx.runtime().is_null());
+            drop(worker);
+            drop(ManuallyDrop::into_inner(ctx));
+        });
+    }
+
+    /// 本物の`NativeExec`の上で、ループの`with`、`eml_enter`が渡す`Ctx`のポインタでの2つのエントリ、また`with`、もう
+    /// 1つのエントリを順に行う。`with`の閉包は核に書き、エントリは`ctx.runtime`から届いたworkerに書く。互いが書いた所を
+    /// 相手が次に読むので、どちらかが持ち主か`Worker`への参照を通ると、Miriがどちらの借用のモデルでもそれを見つける
+    /// (docs/spec/native.mdの「`eml_enter`」)。
+    #[test]
+    fn with_then_an_entry_then_with() {
+        on_native_exec(
+            |this, c| {
+                // SAFETY: `this`はrunのcallbackが受け取ったポインタで、`c`はその`Ctx`の場所である。呼び出しをまたいで
+                // それらから導いた参照を持たない
                 unsafe {
                     let k = NativeExec::with(this, |core, ctx| {
                         assert!(ctx.check_finished());
                         core.set_end(Word::UNIT);
                         core.index()
                     });
-                    let c = ctx_of(this);
                     eml_t_touch_plain(c);
                     eml_t_touch_shim(c);
                     NativeExec::with(this, |core, ctx| {
@@ -650,14 +672,9 @@ mod tests {
                     });
                     eml_t_touch_plain(c);
                 }
-                Ok(())
-            });
-            assert_eq!(ran, Ok(()));
-            assert_eq!(worker.counts[..2], [2, 1]);
-            assert!(ctx.runtime().is_null());
-            drop(worker);
-            drop(ManuallyDrop::into_inner(ctx));
-        });
+            },
+            |worker| assert_eq!(worker.counts[..2], [2, 1]),
+        );
     }
 
     /// タスクの項の`cells`の務めを、`Door`なしで本物の`NativeExec`の上で行う。ループの代わりに`with`でタスクを

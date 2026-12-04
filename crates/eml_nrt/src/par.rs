@@ -215,6 +215,65 @@ crate::entries! {
     }
 }
 
+/// 右の子がその場で動く`par`の手順を、生成したコードの代わりにテストがエントリを直接呼んで、本物の`NativeExec`の上で
+/// 行う。forkの後と左の子の後と2つのjoinの間に、ループの`with`が核と`Ctx`に触れ、右の子の中ではもう1つの`par`を
+/// 入れ子にする。記録はテストのフレームの語である。エントリは`eml_enter`が渡すのと同じ`Ctx`の場所と、`ctx.runtime`
+/// から届くworkerだけを通るので、Miriがどちらの借用のモデルでも、記録とworkerと`Ctx`の読み書きを見る
+/// (docs/spec/native.mdの「`par`」)。
+#[cfg(test)]
+mod tests {
+    use eml_rt::Word;
+    use eml_sched::cells::CellRef;
+    use eml_sched::exec::Exec;
+
+    use super::{PAR_RECORD_BYTES, eml_nrt_fork, eml_nrt_join, eml_nrt_left};
+    use crate::exec::NativeExec;
+    use crate::exec::tests::on_native_exec;
+
+    #[test]
+    fn a_nested_par_runs_in_place() {
+        on_native_exec(
+            |this, c| {
+                let mut outer = [0u64; PAR_RECORD_BYTES / 8];
+                let mut inner = [0u64; PAR_RECORD_BYTES / 8];
+                let (outer, inner): (*const Word, *const Word) =
+                    ((&raw mut outer).cast(), (&raw mut inner).cast());
+                // SAFETY: `this`と`c`はrunのcallbackが受け取ったポインタとその`Ctx`の場所で、呼び出しをまたいでそれらから
+                // 導いた参照を持たない。テストは生成したコードの代わりをして、エントリの`# Safety`を満たす。閉包は欄を
+                // 持たない物体で、記録はjoinまでほかの誰も触れない8にそろった語である
+                unsafe {
+                    let parent = (*c).heap().worker();
+                    let g = (*c).heap_mut().alloc_data(0, 0, 0, false);
+                    eml_nrt_fork(c, g, outer);
+                    NativeExec::with(this, |core, ctx| {
+                        ctx.reclaim_if_due();
+                        core.set_root(CellRef::decode(1));
+                    });
+                    let taken = eml_nrt_left(c, outer);
+                    assert_eq!(taken, g);
+                    let child = NativeExec::with(this, |_, ctx| ctx.heap().worker());
+                    assert_ne!(child, parent);
+                    (*c).heap_mut().decref(taken).unwrap();
+                    let h = (*c).heap_mut().alloc_data(0, 0, 0, false);
+                    eml_nrt_fork(c, h, inner);
+                    let taken = eml_nrt_left(c, inner);
+                    assert_eq!(taken, h);
+                    (*c).heap_mut().decref(taken).unwrap();
+                    let right = (*c).heap_mut().alloc_data(6, 0, 0, false);
+                    let nested = eml_nrt_join(c, Word::imm(7), right, 3, inner);
+                    NativeExec::with(this, |_, ctx| assert_eq!(ctx.heap().worker(), child));
+                    let pair = eml_nrt_join(c, Word::imm(1), nested, 3, outer);
+                    NativeExec::with(this, |_, ctx| {
+                        assert_eq!(ctx.heap().worker(), parent);
+                        ctx.heap_mut().decref(pair).unwrap();
+                    });
+                }
+            },
+            |_| {},
+        );
+    }
+}
+
 /// 3つのエントリを、代役の`Door`のrunで呼ぶテスト。代役は生成したコードの代わりにエントリを呼び、閉包を呼ぶ代わりに
 /// 閉包を手放して値を作る。記録は代役のフレームの語である。`eml_enter`を通るので、Miriでは流さない
 /// (docs/implementation/testing.mdの「`eml_nrt`の検証」)。

@@ -8,9 +8,11 @@
 // 1回包む。
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use eml_rt::{Checked, Control, Ctx, Stop, Word};
+use eml_rt::{Checked, Control, Ctx, Fault, HeapError, Stop, Word, layout};
 use eml_sched::cells::{self, CellRef, IoWork, WOKE, Woken};
 use eml_sched::config::{RunConfig, Seat};
 use eml_sched::core::WorkerCore;
@@ -27,9 +29,9 @@ use eml_steps::idle::Effect as Idle;
 use eml_steps::plan::Step;
 
 use crate::support::{
-    After, Behaviour, Fake, Hook, Latch, control, finish, job, many, one, open_root, park_op, run,
-    run_config, run_then_wait, separate, spawn, spawn_on, spawn_placed, started, submit,
-    submit_job, wait_gate,
+    After, Behaviour, Fake, Hook, Latch, Opens, control, finish, job, many, one, open_root,
+    park_op, run, run_config, run_then_wait, separate, spawn, spawn_on, spawn_on_with,
+    spawn_placed, started, submit, submit_job, wait_gate,
 };
 use crate::workers::{UNSATISFIABLE, Wrapped};
 
@@ -1052,3 +1054,157 @@ fn a_completion_at_the_last_pass_is_counted() {
         stopped(1, internal("a task is left at the end"))
     );
 }
+
+/// `a_foreign_end`のrunを待つ時間。止まったrunを待ち続けないための見張りで、測った時間の10倍より長く、nextestがテストを
+/// 止める60秒より短い。測った時間は、1つのrunで数ミリ秒、Miriの下では`recv_timeout`が読むMiriの時計で0.7秒までである。
+const WATCH: Duration = Duration::from_secs(20);
+
+/// `a_foreign_end`のrunの終わり。止まり、終了コード、runの後で回収したすべてのヒープに残った物体の数である。
+type ForeignEnd = (Option<Stopped>, Option<i64>, u64);
+
+/// runの外のスレッドが、`Control`を通して`raise`で終わりを書くrun。合わせた席で、workerは2つである。`main`は根の
+/// スコープを開いてworker 1にタスクを置き、そのタスクはどこからも開かないゲートを待つ。`boxed`なら、タスクの閉包は
+/// worker 0のヒープに作った物体で、タスクはそれを自分のIDの局所に戻して継続の物体に入れ、その継続で待つ。だから待つ
+/// タスクは、ほかのworkerのヒープから来た物体を持つ。そうでなければ、閉包も継続も即値である。タスクが待ち始めた後の
+/// worker 1の最初の地点で、方針はテストのスレッドに`raise`を頼み、それが済むまで待つ。どの`raise`でも、runは誤りか
+/// 終わりで戻り、止まったままにはならない (docs/spec/runtime.mdの「runの手順」)。
+fn a_foreign_end(boxed: bool, raise: fn(&Control)) -> ForeignEnd {
+    let (parked, asked, raised) = (AtomicBool::new(false), Latch::default(), Latch::default());
+    let control = control(2);
+    let hook = Hook::new(|k, point| {
+        if k == 1 && matches!(point, Point::Kernel(_)) && parked.swap(false, Ordering::SeqCst) {
+            asked.open();
+            raised.wait();
+        }
+    });
+    let gate = Mutex::new(None::<CellRef>);
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let scope = open_root(core);
+                *gate.lock().unwrap() = Some(core.shared().lock().open_gate());
+                let closure = if boxed {
+                    // SAFETY: このファイルの頭の約束による。物体はこの項が作り、その唯一の参照を始まりの項に渡す。
+                    unsafe { ctx.heap_mut() }.alloc_data(0, 1, 0, false)
+                } else {
+                    Word::UNIT
+                };
+                spawn_on_with(core, ctx, scope, 1, closure);
+            }
+            Item::Entry(entry) => {
+                assert_eq!(core.index(), 1);
+                let spawner = core.shared().lock().started(entry.cell).unwrap();
+                let k = if boxed {
+                    let first = layout::data_first(1, false);
+                    // SAFETY: このファイルの頭の約束による。閉包は`Registry::start`がこのタスクのIDへ共有にした参照で、
+                    // この項だけが持ち、タスクの行と同じく今のIDの局所に戻す。継続はこの項がタスクのIDの下で作り、閉包
+                    // の参照はその欄へ、継続の唯一の参照はゲートの待ちへ移る。
+                    unsafe {
+                        let heap = ctx.heap_mut();
+                        heap.transfer_back(entry.word, spawner).unwrap();
+                        let k = heap.alloc_data(0, 1, 0, false);
+                        heap.set_field(k, first, entry.word).unwrap();
+                        k
+                    }
+                } else {
+                    Word::imm(1)
+                };
+                let gate = gate.lock().unwrap().unwrap();
+                wait_gate(core, entry.cell, gate.encode(), k);
+                parked.store(true, Ordering::SeqCst);
+            }
+            Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is forked"),
+        }
+        Ok(())
+    };
+    let (done, watched) = mpsc::channel::<()>();
+    let outcome = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            asked.wait();
+            raise(&control);
+            raised.open();
+        });
+        // 終わらないrunのworkerは起こされずに眠り続けうるので、テストを止める道はプロセスを落とすことだけである
+        scope.spawn(move || {
+            if let Err(RecvTimeoutError::Timeout) = watched.recv_timeout(WATCH) {
+                eprintln!("the run did not end within {WATCH:?}");
+                std::process::abort();
+            }
+        });
+        // 方針がテストのスレッドに頼まないまま戻ったrunでも、runが巻き戻っても、テストのスレッドを放す
+        let _release = Opens::always(vec![&asked]);
+        let outcome = run(&many(2, hook, &enter), &control);
+        drop(done);
+        outcome
+    });
+    control.clear();
+    let left = outcome
+        .retired
+        .into_iter()
+        .map(|retiree| {
+            let mut ctx = retiree.retired.expect("every worker retires its ctx");
+            ctx.reclaim();
+            ctx.leaks().values().sum::<u64>()
+        })
+        .sum();
+    (outcome.stop, outcome.exit, left)
+}
+
+/// 外から立てたENDは理由にならず、どのworkerにも止まりを記録しない。runは早く終わるが、成功したrunとして確かめられ、
+/// ゲートを待つタスクは残ったものとして数えないので、片付けが動く。片付けは待つタスクのIDを退かせるが、ゲートの
+/// 待ちの継続は落とさないので、継続とその中の閉包が残ったIDの退かせは、呼ぶスレッドのworker 0に`TransferLeak`として
+/// 記録され、2つの物体はヒープに数えられたまま残る。
+#[test]
+fn a_foreign_end_with_a_task_suspended_is_a_transfer_leak() {
+    assert_eq!(
+        a_foreign_end(true, |control| control.end_run()),
+        (
+            stopped(
+                0,
+                Cause::Fault(RunFault::Extern(Fault::Heap(HeapError::TransferLeak {
+                    worker: 1,
+                    live: LEFT as u32
+                })))
+            ),
+            None,
+            LEFT
+        )
+    );
+}
+
+/// 待つタスクが物体を持たなければ、外から立てたENDのrunは、止まりも終了コードもなしに早く終わる。
+#[test]
+fn a_foreign_end_with_a_task_suspended_on_immediates_ends_the_run_early() {
+    assert_eq!(
+        a_foreign_end(false, |control| control.end_run()),
+        (None, None, 0)
+    );
+}
+
+/// 外から書いた終了コードだけでは、どのworkerもループを出ない。runは待つタスクを残したまま進み、デッドロックで止まる。
+/// 終了コードはそのまま戻る。止まったrunは片付けないので、継続と閉包はヒープに数えられたまま残る。
+#[test]
+fn a_foreign_exit_code_with_a_task_suspended_does_not_end_the_run() {
+    let ended = a_foreign_end(true, |control| {
+        control.exit(7);
+    });
+    assert_eq!(
+        ended,
+        (stopped(0, Cause::Fault(RunFault::Deadlock)), Some(7), LEFT)
+    );
+}
+
+/// 外から終了コードを書いてENDを立てると、runは`exit`で終わったrunと同じく、止まりなしに終了コードを持って終わる。
+/// 終了コードで終わったrunは片付けないので、継続と閉包は残る。
+#[test]
+fn a_foreign_exit_code_and_end_with_a_task_suspended_end_the_run() {
+    let ended = a_foreign_end(true, |control| {
+        control.exit(7);
+        control.end_run();
+    });
+    assert_eq!(ended, (None, Some(7), LEFT));
+}
+
+/// 片付けなかったrunと、片付けがIDを退かせられなかったrunに残る物体の数。継続と閉包である。
+const LEFT: u64 = 2;
