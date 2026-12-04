@@ -459,7 +459,7 @@ HIR への変換では、名前解決に加えて、名前の重複と未定義�
   - `call_indirect`は、呼ぶ先が実行時の値である所、つまり`lower/apply.rs` (関数の値の適用)、`thunk.rs`だけで使う
   - `CTX_*`のずれを定めない。`mem.rs`を通して`eml_rt`から読む。`eml_rt::Ctx`、`eml_rt::Heap`、`Ctx<…>`の型を名指さない。`Checked`を名指すのは`jit.rs`だけである
   - `mem.rs`の9つの物体の補助のどれかを名指す`lower/`のmoduleは、どれも`audit::` (か`FnLower::audit`と`FnLower::count`) を通して監査を出し、`lower/audit.rs`自身はインラインの読み書きをしない
-  - `eml_sched`と`eml_rows`への辺を持たない。実行の境界の型には`eml_nrt`の再エクスポートを通して届き、テストは共有の行の関数をdev-dependencyの`eml_rows`から読む。thread-localは使わない
+  - `eml_sched`と`eml_rows`への辺を持たない。実行の境界の型には`eml_nrt`の再エクスポートを通して届き、テストは共有の行の関数をdev-dependencyの`eml_rows`から読み、スケジューラの型の一部をdev-dependencyの`eml_sched`から直に読む。thread-localは使わない
   - `eml_native`、`eml_nrt`、`eml_sched`、`eml_rows`、`eml_clink`のファイル (コード、コメント、マニフェスト) が引く`docs/`の文書は、`docs/spec/`と`docs/implementation/`の下だけである
 - `unsafe`を書いてよいのは`jit.rs`だけである ([テスト戦略](testing.md)の「`eml_native` の検証」)
 

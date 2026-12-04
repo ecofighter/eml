@@ -693,6 +693,7 @@ dependencies = [
  "eml_nrt",
  "eml_rows",
  "eml_rt",
+ "eml_sched",
  "eml_test_support",
  "insta",
 ]
