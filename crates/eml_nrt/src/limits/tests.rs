@@ -105,16 +105,18 @@ mod stands {
         }
     }
 
-    /// スタックポインタが`below`より下になるまでフレームを積み、そこで`f`を呼ぶ。フレームはデストラクタを持たないので、
-    /// `f`が`eml_fatal`で切られてもよい。
+    /// スタックポインタが`below`より下になるまでフレームを積み、そこで`f`を呼ぶ。`f`はこのフレームの中で呼ぶので、`f`が
+    /// 見るスタックポインタは比べたものと同じか、それより下である。比べたあとでフレームを外し、`f`へ末尾呼び出しで跳ぶと、
+    /// `f`は比べた所より上で走る (Windowsの`rustc`はそう下ろした)。フレームはデストラクタを持たないので、`f`が
+    /// `eml_fatal`で切られてもよい。
     #[inline(never)]
     pub(super) fn descend(below: usize, f: &mut dyn FnMut()) {
+        let pad = black_box([0u8; 16 << 10]);
         if arch::stack_pointer() < below {
             f();
-            return;
+        } else {
+            descend(below, f);
         }
-        let pad = black_box([0u8; 16 << 10]);
-        descend(below, f);
         black_box(&pad);
     }
 
