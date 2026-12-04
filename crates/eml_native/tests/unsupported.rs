@@ -1,8 +1,6 @@
 use eml_extern::Extern;
-use eml_native::rows::{ATOMIC, INLINE, Lowering, lowering};
+use eml_native::rows::{ATOMIC, INLINE, Lowering, TASK, lowering};
 use eml_native::{Form, Unsupported, unsupported};
-
-use crate::common::native::program;
 
 fn rejected(source: &str) -> Vec<Unsupported> {
     unsupported(&eml_test_support::lir(source))
@@ -25,17 +23,6 @@ fn par_is_rejected() {
          main : Unit -> <IO, Panic> Unit\n\
          main () =\n  let (a, b) = Par.par (fn () -> 1) (fn () -> 2)\n  println (show (a + b))\n",
         Form::Par,
-    );
-}
-
-#[test]
-fn async_row_is_rejected() {
-    assert_rejects(
-        "import Async\n\
-         \n\
-         main : Unit -> <IO, Panic, Async.Async> Unit\n\
-         main () = println (show (Async.scope (fn _ -> 1)))\n",
-        Form::AsyncRow,
     );
 }
 
@@ -70,54 +57,15 @@ fn forms_are_sorted_and_distinct() {
     assert_eq!(forms(PAR_OF_HANDLERS), [Form::Par]);
 }
 
-/// ネイティブのコードは預かる引数を扱わない。それで正しいのは、預かる引数を持つ行がどれもタスクの行で、断られるから
-/// である (docs/spec/native.mdの「断る形」)。
-#[test]
-fn every_row_with_a_held_argument_is_rejected() {
-    for &row in Extern::ALL {
-        if row.row().held.iter().any(|held| *held) {
-            assert!(row.is_async(), "{row:?}");
-        }
-    }
-}
-
-/// 関数は宣言の順に並ぶ。`bump`の`Std.Atomic.add`と`Std.Atomic.load`はアトミックな命令に下ろすので断らず、断る最初の行は
-/// その後の関数`fresh`の`Std.Atomic.new`である。emlのソースでは`Std.Async`の関数が先に並ぶので、LIRのテキストで書く。
-#[test]
-fn the_first_function_and_row_are_reported() {
-    let found = unsupported(&program(
-        "\
-fn bump(c.0: int) -> int {
-  let a.1: int = extern Std.Atomic.add(1, c.0)
-  let b.2: int = extern Std.Atomic.load(c.0)
-  return b.2
-}
-fn fresh(n.0: int) -> int {
-  let c.1: int = extern Std.Atomic.new(n.0)
-  return c.1
-}
-fn entry$main() -> unit {
-  return ()
-}
-",
-    ));
-    assert_eq!(
-        found,
-        [Unsupported {
-            form: Form::AsyncRow,
-            function: "fresh".to_owned(),
-            row: Some("Std.Atomic.new"),
-        }]
-    );
-}
-
 /// タスクの行と`Par`のほかのどの行も、インラインに展開するか呼ぶかで下ろす。`Std.Atomic`の`add`、`load`、`store`は
-/// タスクの行だが、アトミックな命令に下ろす。
+/// タスクの行だが、アトミックな命令に下ろし、`TASK`のタスクの行は呼ぶ。
 #[test]
 fn inline_and_called_rows_are_supported() {
     for &row in Extern::ALL {
         let expected = if let Some(&(_, atomic)) = ATOMIC.iter().find(|(r, _)| *r == row) {
             Some(Lowering::Atomic(atomic))
+        } else if TASK.contains(&row) {
+            Some(Lowering::Called)
         } else if row.is_async() || row == Extern::Par {
             None
         } else if let Some(&(_, inline)) = INLINE.iter().find(|(r, _)| *r == row) {

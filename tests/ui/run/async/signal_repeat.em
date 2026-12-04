@@ -1,5 +1,6 @@
 -- signal: interrupt at 5
 -- signal: interrupt at 10
+-- native: skip (native runs ignore the signal marks)
 -- 起こされたタスクは次の `wait` で次のシグナルを待てる。2つの予定はそれぞれ1回の待ちを起こす
 -- (docs/spec/stdlib.md の「`Std.Signal`」)。
 import Async

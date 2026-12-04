@@ -20,18 +20,16 @@ fn kind_of(repr: Repr) -> Kind {
     }
 }
 
-/// 行は、インラインに展開する行、呼ぶ行、`Par`、アトミックな命令に下ろす行、タスクの行に分かれる。前の2つと、
-/// `Std.Atomic`の4つの行と、ランタイムのエントリを持つタスクの行がエントリを1つずつ持つ。アトミックな行の`add`、
-/// `load`、`store`は検査モードのコードが呼び、`new`はまだタスクの行である (docs/spec/native.mdの「行の下ろし方」、
-/// docs/spec/native.mdの「タスク」)。
+/// 行は、インラインに展開する行、呼ぶ行、`Par`、アトミックな命令に下ろす行、呼ぶタスクの行、ほかのタスクの行に分かれる。
+/// 前の2つと、`Std.Atomic`の4つの行と、呼ぶタスクの行がエントリを1つずつ持つ。アトミックな行の`add`、`load`、
+/// `store`は検査モードのコードが呼び、呼ぶタスクの行は`Std.Atomic.new`と`Std.Async`の19の行である
+/// (docs/spec/native.mdの「行の下ろし方」、docs/spec/native.mdの「タスク」)。
 #[test]
 fn the_rows_are_partitioned() {
-    let (mut inline, mut called, mut par, mut atomic, mut task) = (0, 0, 0, 0, 0);
+    let (mut inline, mut called, mut par, mut atomic, mut task_called, mut task) =
+        (0, 0, 0, 0, 0, 0);
     let entry_rows = [
         Extern::AtomicNew,
-        Extern::AtomicAdd,
-        Extern::AtomicLoad,
-        Extern::AtomicStore,
         Extern::AsyncStartRaw,
         Extern::AsyncRootStart,
         Extern::AsyncRootResult,
@@ -59,18 +57,19 @@ fn the_rows_are_partitioned() {
         if let Some(&(_, how)) = ATOMIC.iter().find(|(r, _)| *r == row) {
             assert_eq!(lowered, Some(Lowering::Atomic(how)), "{row:?}");
             atomic += 1;
+        } else if entry_rows.contains(&row) {
+            assert!(row.is_async(), "{row:?}");
+            assert_eq!(lowered, Some(Lowering::Called), "{row:?}");
+            task_called += 1;
         } else if row.is_async() || row == Extern::Par {
             assert_eq!(lowered, None, "{row:?}");
-            if !entry_rows.contains(&row) {
-                assert!(entry.is_none(), "{symbol}");
-                if row == Extern::Par {
-                    par += 1;
-                } else {
-                    task += 1;
-                }
-                continue;
+            assert!(entry.is_none(), "{symbol}");
+            if row == Extern::Par {
+                par += 1;
+            } else {
+                task += 1;
             }
-            task += 1;
+            continue;
         } else {
             match INLINE.iter().find(|(r, _)| *r == row) {
                 Some(&(_, how)) => {
@@ -96,7 +95,10 @@ fn the_rows_are_partitioned() {
             "{symbol}"
         );
     }
-    assert_eq!((inline, called, par, atomic, task), (45, 189, 1, 3, 98));
+    assert_eq!(
+        (inline, called, par, atomic, task_called, task),
+        (45, 189, 1, 3, 20, 78)
+    );
     let rows = eml_nrt::entries::<eml_nrt::mode::Fast>()
         .filter(|e| e.symbol.starts_with("eml_x_") && !e.symbol.starts_with("eml_x_c_"))
         .count();

@@ -11,7 +11,7 @@ use std::thread::{self, Builder, Scope, ScopedJoinHandle};
 
 use eml_rt::{Control, HostRef, IoDriver, IoWaker, Owners};
 
-use crate::cells::{self, CellFault};
+use crate::cells::{self, CellFault, TaskStats};
 use crate::config::{RunConfig, Seat};
 use crate::core::WorkerCore;
 use crate::doorbell::Doorbell;
@@ -70,6 +70,9 @@ pub struct Counts {
     /// `holds`が偽から真に、また真から偽になった数 (docs/spec/runtime.mdの「ゲート」)。
     pub holds_raised: u64,
     pub holds_lowered: u64,
+    /// 登録表が数えたタスクの仕事。runの終わりの値で、片付けるrunでは片付けの後の値である。`RunStats`に写すかは
+    /// エンジンが決める。
+    pub tasks: TaskStats,
 }
 
 /// runの終わり方。`stop`は最初に記録した止まり、`exit`は`Control::exit_code`である。`retired`は、factoryを動かした
@@ -867,9 +870,13 @@ impl<'s> Shell<'s> {
             if panicked {
                 self.run.record(k, PANICKED);
             }
-            let (placed_tasks, pinned_tasks) = {
+            if !self.run.has_stop() && self.control.exit_code().is_none() {
+                self.end_checks(k, sweep);
+            }
+            // 片付けは残ったchannelを`channels_swept`に数えるので、登録表の数はその後に読む
+            let (placed_tasks, pinned_tasks, tasks) = {
                 let registry = rank::registry(self.run.shared());
-                (registry.placed_tasks, registry.pinned_tasks)
+                (registry.placed_tasks, registry.pinned_tasks, registry.stats)
             };
             let (holds_raised, holds_lowered) = self.run.holds_edges();
             let counts = Counts {
@@ -881,10 +888,8 @@ impl<'s> Shell<'s> {
                 pinned_tasks,
                 holds_raised,
                 holds_lowered,
+                tasks,
             };
-            if !self.run.has_stop() && self.control.exit_code().is_none() {
-                self.end_checks(k, sweep);
-            }
             let settled = Settled {
                 stop: self.run.take_stop(),
                 exit: self.control.exit_code(),

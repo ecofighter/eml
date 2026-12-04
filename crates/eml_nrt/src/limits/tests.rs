@@ -88,10 +88,14 @@ mod stands {
 
     use super::super::{Bounds, Limit, Limits};
     use crate::arch;
-    use crate::exec::tasks::{Room, Stand, Stands, deposit, one_task, run_stands_in};
+    use crate::exec::tasks::{
+        Room, Stand, Stands, deposit, one_task, run_entrances, run_stands_in,
+    };
+    use crate::image::Door;
     use crate::image::{ENTRY_AT, RAISE_IO, RAISE_NONE};
     use crate::services::{eml_nrt_failed, eml_nrt_landed, eml_nrt_safepoint};
     use crate::worker::{NATIVE_CODE, Worker};
+    use eml_sched::config::Sched;
 
     /// workerのスタックの大きさ。`real`は`top`の5 MiB下に、`hard`は7 MiB下にある。
     pub(super) const STACK: usize = 8 << 20;
@@ -341,6 +345,43 @@ mod stands {
         };
         // SAFETY: 代役は`cells`と核に何も渡さない
         let finished = unsafe { run_stands_in(&stands, 1, room()) };
+        assert!(finished.is_ok(), "{finished:?}");
+        assert_eq!(*seen.lock().unwrap(), Some((Limit::Stops, true)));
+    }
+
+    /// 根の結果の項も`Stops`で開く。下ろしたコードの入口の関数は失敗を起こさない安全点を持つが、`Stops`の項では、
+    /// どの安全点も`real`を越えれば止まり、失敗を上げる道を通らない (docs/spec/native.mdの「安全点」)。
+    #[test]
+    fn a_root_result_item_opens_with_stops() {
+        let seen = Mutex::new(None);
+        let stands = Stands {
+            main: one_task(|_| Word::UNIT),
+            start: Stand::new(|_, worker, _| deposit(worker)),
+            resume: Stand::idle(),
+            resume_io: Stand::idle(),
+            job: Stand::idle(),
+        };
+        let result = Stand::new(|ctx, worker, argv| {
+            let real = worker.limits.bounds.unwrap().real;
+            *seen.lock().unwrap() = Some((worker.limits.class, ctx.stack_limit() == real));
+            // SAFETY: 根の項の`argv`は少なくとも1語である。根の`Task`は即値なので、上書きして構わない
+            unsafe { argv.write(Word::UNIT) };
+        });
+        let result_door = Door {
+            params: 1,
+            ..result.door()
+        };
+        // SAFETY: 代役は根のスコープを開き、即値の閉包のタスクを1つ置いて、その終わり方を預ける
+        let finished = unsafe {
+            run_entrances(
+                stands.main.door(),
+                stands.doors(),
+                result_door,
+                1,
+                Sched::Sequential,
+                room(),
+            )
+        };
         assert!(finished.is_ok(), "{finished:?}");
         assert_eq!(*seen.lock().unwrap(), Some((Limit::Stops, true)));
     }

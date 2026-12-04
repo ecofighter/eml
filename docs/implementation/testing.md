@@ -611,7 +611,7 @@ Core IR のテキストは `eml_core_ir::pretty` が書き、`eml_core_ir::parse
 
 `EML_UI_TIMES`を置くと、`run_all`はファイルごとに、流す前にそのパスを、終わったら`<ms> <path>`を出す。`RUST_TEST_THREADS=1 EML_UI_TIMES=1 cargo nextest run -p eml_cli --test integration -E 'test(=ui::run_native) | test(=ui::run_fail_native)' --no-capture 2>&1 | sort -n`で1つずつ流すと、最も遅いファイルが最後に並ぶ。生成したコードがプロセスを落としたときは、時間のない最後のパスが落ちたファイルである。
 
-印はほかの印と同じく先頭の印の行に書く (上の「OS ごとのテスト」)。置けるのは`run/`と`run-fail/`のエントリのファイルだけで、ほかの場所に書くとpanicする。印は断ることより優先する。理由は、そのファイルの振る舞いを違えるもの、つまり[ネイティブの実行系](../spec/native.md)の「VMとの違い」の項目を名指す。一覧は印そのものなので、docsには写さない。数えるには`grep -rn 'native: skip' tests/ui`を使う。
+印はほかの印と同じく先頭の印の行に書く (上の「OS ごとのテスト」)。置けるのは`run/`と`run-fail/`のエントリのファイルだけで、ほかの場所に書くとpanicする。印は断ることより優先する。理由は、そのファイルの振る舞いを違えるもの、つまり[ネイティブの実行系](../spec/native.md)の「VMとの違い」の項目を名指す。ネイティブの実行が無視するシグナル、時計、GUIの印を持ち、ネイティブのコードが受け入れるファイルは、理由にその印を名指す。一覧は印そのものなので、docsには写さない。数えるには`grep -rn 'native: skip' tests/ui`を使う。
 
 `-- native-stats: skip (<理由>)`は、手順6でファイルの数を比べない印である。理由は[ネイティブの実行系](../spec/native.md)の「VMとの違い」の項目を名指す。印のあるファイルの数が同じなら、テストは落ちるので、印は理由より長く残らない。ほかの印と同じく、`run/`か`run-fail/`のエントリの先頭の印の行に書く。
 

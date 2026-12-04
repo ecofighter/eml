@@ -7,7 +7,10 @@ use eml_nrt::RunConfig;
 use eml_nrt::image::Options;
 use eml_test_support::capture;
 
-use crate::common::native::{agree, agree_lowered, call, clif, machine, native_options, program};
+use crate::common::native::{
+    agree, agree_lowered, call, clif, machine, native_options, native_unverified, program,
+    unverified,
+};
 
 const MAIN: &str = "fn entry$main() -> unit {\n  return ()\n}\n";
 
@@ -116,6 +119,42 @@ fn an_entry_with_two_results_is_refused() {
         );
         m.close();
     }
+}
+
+/// 始めの関数が1語を返さなければ、`load`は誤りで始めの関数を名指す。
+#[test]
+fn a_start_function_with_two_results_is_refused() {
+    let text = "\
+root start
+fn start() -> (int, int) {
+  return (1, 2)
+}
+fn entry$main(t.0: int) -> unit {
+  return ()
+}
+";
+    let mut m = machine();
+    assert_eq!(
+        m.load(&unverified(text), &Linked::default()),
+        Err(LoadError::Start {
+            function: "start".to_string()
+        })
+    );
+    m.close();
+    // `execute`の内部の誤りも、実行の入口でなく始めの関数を名指す
+    let (out, result) = native_unverified(text);
+    assert_eq!(out, "");
+    let error = result.unwrap_err();
+    assert!(
+        matches!(&error, eml_nrt::RuntimeError::Fault { function, .. } if function == "start"),
+        "{error:?}"
+    );
+    assert!(
+        error
+            .to_string()
+            .contains("the start function does not return one word"),
+        "{error}"
+    );
 }
 
 #[test]

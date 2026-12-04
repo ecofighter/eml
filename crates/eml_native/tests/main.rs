@@ -17,4 +17,5 @@ mod rc;
 mod reuse;
 mod rows;
 mod run;
+mod tasks;
 mod unsupported;

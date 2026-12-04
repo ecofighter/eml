@@ -1,15 +1,15 @@
 //! runのほかのworker。始め方、置いたタスク、知らせ、最初の止まり (docs/spec/runtime.mdの「runの手順」「眠りと起こし」)。
 
-// SAFETY: このファイルの`unsafe`の呼び出しは、項の`cells`の呼び出しと`WorkerCore::here`、テストのfactoryが`Scripts`
-// に任せる`on_worker`である。項は、自分が借りた核と`Ctx`の上で、`Here`を`cells`の関数にだけ渡し、置く語は即値だけで
-// ある。テストのfactoryは、`sequence::run`が渡した`Env`をそのスレッドで渡すか落とし、受け取ったcallbackは多くても1回
-// 包んで呼ぶ。
+// SAFETY: このファイルの`unsafe`の呼び出しは、項の`cells`の呼び出し (`Depot::open`を含む) と`WorkerCore::here`、
+// テストのfactoryが`Scripts`に任せる`on_worker`である。項は、自分が借りた核と`Ctx`の上で、`Here`を`cells`の関数に
+// だけ渡し、置く語は即値だけである。テストのfactoryは、`sequence::run`が渡した`Env`をそのスレッドで渡すか落とし、
+// 受け取ったcallbackは多くても1回包んで呼ぶ。
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use eml_rt::Control;
-use eml_sched::cells::{CANCELLED, CellRef};
+use eml_sched::cells::{CANCELLED, CellRef, Depot};
 use eml_sched::error::RunFault;
 use eml_sched::exec::{Env, Exec, Halt, Place, Workers};
 use eml_sched::job::{EntryKind, Item, Root};
@@ -98,6 +98,40 @@ fn a_task_placed_on_a_peer_runs_there() {
     assert_eq!(outcome.stop, None);
     assert_eq!(*ran_on.lock().unwrap(), [1]);
     assert_eq!(outcome.counts.placed_tasks, 1);
+}
+
+/// runの数は、登録表が数えたタスクの仕事を、runの終わりの片付けの後の値で持つ。`main`が2つのタスクを置けば
+/// `tasks`は2で、開いたまま残したchannelは`channels_swept`に数える。
+#[test]
+fn the_counts_carry_the_registry_task_stats() {
+    let enter = |core: &mut eml_sched::core::WorkerCore<Hook>, ctx: &mut _, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let ctx: &mut eml_rt::Ctx<eml_rt::Checked> = ctx;
+                let scope = open_root(core);
+                spawn_on(core, ctx, scope, 0);
+                spawn_on(core, ctx, scope, 0);
+                // 開いたまま残すchannelは、runの終わりの片付けが放す
+                // SAFETY: ファイルの頭の約束による。`ctx`はこの項を動かすworkerのもので、C1を守る
+                let depot = unsafe { Depot::open(ctx) };
+                core.shared().lock().new_chan(1, depot);
+            }
+            Item::Entry(entry) => {
+                let ctx: &mut eml_rt::Ctx<eml_rt::Checked> = ctx;
+                started(core, entry.cell);
+                finish(core, ctx, entry.cell);
+            }
+            Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is listed"),
+        }
+        Ok(())
+    };
+    let scripts = many(1, Hook::record(), &enter);
+    let outcome = run(&scripts, &control(1));
+    assert_eq!(outcome.stop, None);
+    assert_eq!(outcome.counts.tasks.tasks, 2);
+    assert_eq!(outcome.counts.tasks.parks, 0);
+    assert_eq!(outcome.counts.tasks.channels_swept, 1);
 }
 
 /// worker 1のタスクが待つタスクがworker 0で終わると、その起こしはworker 1の受け箱へ回り、worker 1がタスクを再開する。

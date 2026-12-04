@@ -6,6 +6,7 @@ use std::mem::ManuallyDrop;
 use std::sync::Arc;
 
 use eml_rt::{Control, Ctx, Fault, Frozen, HostRef, IoDriver, Mode, Owners, Stop, Word};
+use eml_sched::cells::TaskStats;
 use eml_sched::config::{Finished, RunConfig, RunStats, Sched, Seat};
 use eml_sched::error::{RunFault, RuntimeError};
 use eml_sched::exec::{Env, Halt, Place, Workers};
@@ -67,7 +68,9 @@ fn internal(what: &'static str) -> RuntimeError {
 /// `entrances`のthunkと、それが呼ぶエントリ (`entries::<M>()`) は、どれもモード`M`のものである。
 /// `entrances.main.thunk`を`entrances.main.code`と`entrances.argv`で呼ぶことは、`image`のためにコンパイルしたemlの
 /// コードへの正しい呼び出しであるか、そのコードの規則を守る代役を走らせる。`entrances.root_result`があれば、それを
-/// 根の`Task`を`argv[0]`に入れて呼ぶことも同じである。どの`Door`の`params`も、その`code`の関数の仮引数の数である。代役は`ctx`を呼ばれたスレッドの上でだけ使い、emlのコードか
+/// 根の`Task`を`argv[0]`に入れて呼ぶことも同じである。どの`Door`の`params`も、その`code`の関数の仮引数の数である。
+/// ただし`root_result`がなければ、呼ぶ側は`main`の引数を自分で`argv`に置いてよく、そのときの`main.params`は0である。
+/// runは`params`を、項に渡す語の数と比べるためにだけ読む。代役は`ctx`を呼ばれたスレッドの上でだけ使い、emlのコードか
 /// エントリの呼び出しをまたいでそれへの参照を持たない。panicで巻き戻らない。`eml_fatal`で終わりうる呼び出しをまたいで、
 /// デストラクタを持つ値を生かしておかない。emlのコードが残しうる状態の`ctx`で戻る。`entrances.start`、`resume`、
 /// `resume_io`、`job`のうちあるものを、`Entrances`の文書のとおりの`argv`で、タスクの項か仕事の項のIDの下で呼ぶことも
@@ -483,11 +486,36 @@ fn finish<M: Engine>(
     Ok(finished(retired, exit, counts))
 }
 
-/// workerの数を足した`Finished`。VMだけが数える欄は0である。
+/// workerの数と登録表の数を合わせた`Finished`。VMだけが数える欄は0である。
 fn finished<M: Mode>(retired: &[Retired<M>], exit: Option<i64>, counts: Counts) -> Finished {
     let mut stats = RunStats::default();
     for r in retired {
         add(&mut stats, &r.stats);
+    }
+    // 登録表はどのモードでも数えるが、VMと同じく、`RunStats`に写すのは検査モードだけである
+    // (docs/spec/vm.mdの「`RunStats`」)
+    if M::CHECKED {
+        // 欄を残らず分けるので、登録表が数を足せば、ここで写し忘れずにコンパイルが止まる
+        let TaskStats {
+            tasks,
+            parks,
+            dropped_failures,
+            cancels,
+            timers,
+            channel_ops,
+            channel_waits,
+            channels_swept,
+            completions,
+        } = counts.tasks;
+        stats.tasks = tasks;
+        stats.parks = parks;
+        stats.dropped_failures = dropped_failures;
+        stats.cancels = cancels;
+        stats.timers = timers;
+        stats.channel_ops = channel_ops;
+        stats.channel_waits = channel_waits;
+        stats.channels_swept = channels_swept;
+        stats.completions = completions;
     }
     Finished {
         stats,

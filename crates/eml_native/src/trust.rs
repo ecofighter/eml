@@ -23,6 +23,7 @@ const FILES: &[(&str, &str)] = &[
     ("lower/rc.rs", include_str!("lower/rc.rs")),
     ("lower/rows.rs", include_str!("lower/rows.rs")),
     ("lower/safepoint.rs", include_str!("lower/safepoint.rs")),
+    ("lower/tasks.rs", include_str!("lower/tasks.rs")),
     ("lower/unwind.rs", include_str!("lower/unwind.rs")),
 ];
 

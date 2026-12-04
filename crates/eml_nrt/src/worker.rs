@@ -242,11 +242,46 @@ pub unsafe fn record<M: Mode>(ctx: &mut Ctx<M>, fault: RunFault, at: Option<At>)
     // SAFETY: 呼ぶ側の約束
     let worker = unsafe { of(ctx) };
     let error = worker.error_at(fault, at);
-    let previous = worker.error.replace(error);
-    debug_assert!(previous.is_none(), "an error was already recorded");
-    Fatal {
-        code: FATAL_RECORDED,
-        site: 0,
+    worker.keep(error)
+}
+
+/// `record`と同じだが、誤りは根のタスクの失敗である。根の結果の項で捕まえられなかった失敗は、エントリの関数が
+/// `root_result`で起こし直したもので、VMと同じく位置を持たず、`entry$`を除いたエントリの関数の名前を付ける
+/// (docs/spec/vm.mdの「誤り、止めること、終わり」)。
+///
+/// # Safety
+/// `of`と同じ。
+pub(crate) unsafe fn record_root<M: Mode>(
+    ctx: &mut Ctx<M>,
+    fault: RunFault,
+    at: Option<At>,
+) -> Fatal {
+    // SAFETY: 呼ぶ側の約束
+    let worker = unsafe { of(ctx) };
+    let error = match worker.error_at(fault, at) {
+        RuntimeError::Fault {
+            fault, function, ..
+        } => RuntimeError::Fault {
+            fault,
+            function: function
+                .strip_prefix("entry$")
+                .map_or(function.clone(), str::to_string),
+            at: None,
+        },
+        error => error,
+    };
+    worker.keep(error)
+}
+
+impl Worker<'_> {
+    /// 誤り`error`をworkerの構造体へ移し、駆動にそれを伝える符号を返す。
+    fn keep(&mut self, error: RuntimeError) -> Fatal {
+        let previous = self.error.replace(error);
+        debug_assert!(previous.is_none(), "an error was already recorded");
+        Fatal {
+            code: FATAL_RECORDED,
+            site: 0,
+        }
     }
 }
 

@@ -2,17 +2,15 @@
 source: crates/eml_cli/tests/ui.rs
 expression: counts
 ---
-accepted 492
-skipped 5
-rejected 148
-  async row 123
+accepted 498
+skipped 7
+rejected 140
+  async row 111
+  blocking c 4
   par 25
-unlowered 30
+unlowered 27
   AsyncJobCell
   ChanToCell
-  AtomicAdd
-  AtomicLoad
-  AtomicStore
   TlsPushTls
   TlsPushEof
   TlsPullTls

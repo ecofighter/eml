@@ -8,6 +8,7 @@ use eml_extern::{Extern, OpRet};
 use eml_lir::{Atom, BlockId, Loc, VarId};
 
 use super::function::FnLower;
+pub use super::tasks::TASK;
 use super::unwind::{After, Point, placeholder};
 use crate::mem;
 
@@ -106,14 +107,14 @@ pub const ATOMIC: &[(Extern, Atomic)] = &[
     (Extern::AtomicStore, Atomic::Store),
 ];
 
-/// `INLINE`の行はCLIFの演算に、`ATOMIC`の行はアトミックな命令に、タスクの行と`Par`のほかの行はエントリ
-/// `eml_x_<Variant>`の呼び出しに下ろす。`ATOMIC`の行はタスクの行でもあるので、タスクの行の判定より先に引く。
+/// `INLINE`の行はCLIFの演算に、`ATOMIC`の行はアトミックな命令に、`TASK`の行と、タスクの行でも`Par`でもないほかの行は
+/// エントリ`eml_x_<Variant>`の呼び出しに下ろす。`ATOMIC`の行はタスクの行でもあるので、タスクの行の判定より先に引く。
 pub fn lowering(ext: Extern) -> Option<Lowering> {
     if let Some(&(_, inline)) = INLINE.iter().find(|(row, _)| *row == ext) {
         Some(Lowering::Inline(inline))
     } else if let Some(&(_, atomic)) = ATOMIC.iter().find(|(row, _)| *row == ext) {
         Some(Lowering::Atomic(atomic))
-    } else if !ext.is_async() && ext != Extern::Par {
+    } else if TASK.contains(&ext) || (!ext.is_async() && ext != Extern::Par) {
         Some(Lowering::Called)
     } else {
         None

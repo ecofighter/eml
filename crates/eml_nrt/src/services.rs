@@ -12,7 +12,8 @@ use crate::image::{
     NO_EFFECT, RAISE_IO, RAISE_NONE, RAISE_PANIC,
 };
 use crate::limits::{self, DEPTH_MESSAGE, IO_RESOURCE_LIMIT, Limit};
-use crate::worker::{self, At, Worker};
+use crate::worker::{self, At, Running, Worker};
+use eml_sched::job::Root;
 
 crate::entries! {
     pub(crate) const SERVICES;
@@ -305,6 +306,18 @@ unsafe fn uncaught<M: Mode>(ctx: &mut Ctx<M>, fault: Fault, at: Option<At>) -> F
         }
         fault => RunFault::Extern(fault),
     };
+    // 根の結果の項で失敗しうるのは、エントリの関数の`root_result`の呼び出しだけである。そこで捕まえられなかった
+    // 失敗は、根のタスクの失敗である。これはverifierの規則ではなく、変換の作るエントリの形による。変換は根を待つ
+    // エントリの関数を、`root_result`の呼び出しと`return`だけにする。手書きのLIRのエントリがほかの失敗を起こせば、
+    // その名付けは誤るが、違うのは文言だけである (docs/spec/core-ir.mdの「変換の規則」)
+    // SAFETY: 呼ぶ側の約束
+    if matches!(
+        unsafe { worker::of(ctx) }.cur.kind,
+        Running::Root(Root::Result)
+    ) {
+        // SAFETY: 呼ぶ側の約束
+        return unsafe { worker::record_root(ctx, fault, at) };
+    }
     // SAFETY: 呼ぶ側の約束
     unsafe { worker::record(ctx, fault, at) }
 }

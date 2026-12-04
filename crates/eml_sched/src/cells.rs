@@ -1208,7 +1208,7 @@ impl Default for HostBin {
 
 /// 登録表が数える仕事の回数。検査モードでなくても数えるが、`RunStats` に写すのは検査モードだけである
 /// (docs/spec/vm.md の「`RunStats`」)。
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct TaskStats {
     /// `start` が作ったタスクのセルの数。
     pub tasks: u64,

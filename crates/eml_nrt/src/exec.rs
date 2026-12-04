@@ -267,7 +267,9 @@ unsafe fn opened<M: Engine>(
 /// runがエントリに渡すものを、入るコードが取らなければ、その誤り。始めの関数がなければ`main`はエントリで、何も
 /// 取らない。あれば`main`は始めの関数で何も取らず、`root_result`のエントリは根の`Task`を1つ取る。数の合わない
 /// 関数を走らせると、引数でない語を物体として読みうるので、どのビルドでも、根の項がコードに入る前に断る。文言は
-/// VMと同じである (docs/spec/lir.mdの「エンジンの約束」)。
+/// VMと同じである (docs/spec/lir.mdの「エンジンの約束」)。タスクの項と仕事の項の`Door`も、あれば同じときに確かめる。
+/// `enter`はそれらに決まった数の語を渡すので (`start`と`job`は1つ、`resume`は2つ、`resume_io`は3つ)、数の違う
+/// `Door`は最初のタスクを待たずに断る (docs/spec/native.mdの「`Image`」)。
 fn refused(worker: &Worker<'_>, entrances: &Entrances) -> Option<RuntimeError> {
     let (door, what) = match entrances.root_result {
         None if entrances.main.params != 0 => {
@@ -279,7 +281,21 @@ fn refused(worker: &Worker<'_>, entrances: &Entrances) -> Option<RuntimeError> {
         Some(result) if result.params != 1 => {
             (result, "the entry function does not take one parameter")
         }
-        _ => return None,
+        _ => {
+            let items = [
+                (entrances.start, 1),
+                (entrances.resume, 2),
+                (entrances.resume_io, 3),
+                (entrances.job, 1),
+            ];
+            let door = items
+                .into_iter()
+                .find_map(|(door, words)| door.filter(|door| door.params != words))?;
+            (
+                door,
+                "a task or job door does not take the words of its items",
+            )
+        }
     };
     Some(worker.error_at(
         RunFault::Internal(what),
@@ -877,7 +893,7 @@ pub(crate) mod tasks {
         }
 
         /// `start`、`resume`、`resume_io`、`job`の`Door`。
-        fn doors(&self) -> [Option<Door>; 4] {
+        pub(crate) fn doors(&self) -> [Option<Door>; 4] {
             [&self.start, &self.resume, &self.resume_io, &self.job].map(|stand| Some(stand.door()))
         }
     }
@@ -1091,11 +1107,33 @@ pub(crate) mod tasks {
         config
     }
 
-    /// `run_entrances`と同じだが、runの設定は`config`で、`result`がなければ`main`がエントリである。
+    /// `run_entrances`と同じだが、runの設定は`config`で、`result`がなければ`main`がエントリである。代役は`argv`の語を
+    /// 数で読まないので、タスクの項と仕事の項の`Door`の`params`は、`enter`が渡す数にそろえる。
     ///
     /// # Safety
     /// `run_doors`と同じ。
     pub(crate) unsafe fn run_configured(
+        main: Door,
+        doors: [Option<Door>; 4],
+        result: Option<Door>,
+        config: RunConfig,
+        room: Room,
+    ) -> Result<Finished, RuntimeError> {
+        let mut doors = doors;
+        for (door, params) in doors.iter_mut().zip([1, 2, 3, 1]) {
+            if let Some(door) = door {
+                door.params = params;
+            }
+        }
+        // SAFETY: 呼ぶ側の約束
+        unsafe { run_exact(main, doors, result, config, room) }
+    }
+
+    /// `run_configured`と同じだが、どの`Door`の`params`も渡したままである。
+    ///
+    /// # Safety
+    /// `run_doors`と同じ。
+    pub(crate) unsafe fn run_exact(
         main: Door,
         doors: [Option<Door>; 4],
         result: Option<Door>,
@@ -2136,6 +2174,41 @@ pub(crate) mod tasks {
             let ran = unsafe { run_stands(&stands, 1, Sched::Sequential) };
             assert!(ran.is_ok(), "{ran:?}");
             assert!(ran_main.load(std::sync::atomic::Ordering::SeqCst));
+        }
+
+        /// タスクの項と仕事の項の`Door`が、`enter`の渡す語の数 (`start`と`job`は1つ、`resume`は2つ、`resume_io`は3つ)
+        /// と違う数の仮引数を持てば、runは根の項に入る前に断る。
+        #[test]
+        fn a_task_door_that_does_not_take_its_words_is_refused() {
+            let main = never("the start function runs");
+            let idle = Stand::idle();
+            for (wrong, params) in [(0, 0), (1, 1), (2, 2), (3, 2)] {
+                let mut doors = [1, 2, 3, 1].map(|params| {
+                    Some(Door {
+                        params,
+                        ..idle.door()
+                    })
+                });
+                if let Some(door) = &mut doors[wrong] {
+                    door.params = params;
+                }
+                // SAFETY: 代役は動かない
+                let ran = unsafe {
+                    run_exact(
+                        main.door(),
+                        doors,
+                        Some(unit_result()),
+                        config(1),
+                        Room::default(),
+                    )
+                };
+                assert_eq!(
+                    ran,
+                    refused("a task or job door does not take the words of its items"),
+                    "door {wrong}"
+                );
+            }
+            assert_eq!(main.panicked.lock().unwrap().clone(), None);
         }
     }
 }

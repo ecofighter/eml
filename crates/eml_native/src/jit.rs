@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use cranelift_jit::JITModule;
 use cranelift_module::{Module, ModuleError};
 use eml_cabi::Linked;
-use eml_extern::ExternEffect;
-use eml_lir::{OpRet, Program, Repr, Trusted};
+use eml_extern::{ExternEffect, RuntimeEntry};
+use eml_lir::{LirFn, OpRet, Program, Repr, Trusted};
 use eml_nrt::image::{
     CodeRow, DATUM_BIG_INT, DATUM_EFFECT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT, DATUM_FN, DATUM_MASK,
     DATUM_SIG, DATUM_STRING, DatumRow, Door, Entrances, FnRow, Image, MaskRow, NO_EFFECT, Options,
@@ -18,7 +18,7 @@ use eml_nrt::image::{
 use eml_nrt::mode::{Checked, Engine, Fast};
 use eml_nrt::{Finished, HostRef, Kind, RunConfig, RunFault, RuntimeError, Seat, Thunk};
 
-use crate::abi::{EntrySig, SigWords, jit_builder};
+use crate::abi::{Built, EntrySig, SigWords, jit_builder};
 use crate::lower::consts::Datum;
 use crate::lower::{self, names};
 use crate::mem::IoDriver;
@@ -32,13 +32,22 @@ pub struct Symbol {
     pub size: u32,
 }
 
-/// `load`の結果。実行の入口の`Program.functions`での添字と、返したマシンの印を隠して持つので、`run`はほかのマシンの
-/// `Loaded`を断る (docs/spec/native.mdの「関数の形」)。
+/// `load`の結果。実行の入口と始めの関数の`Program.functions`での添字と、返したマシンの印を隠して持つので、`run`は
+/// ほかのマシンの`Loaded`を断る (docs/spec/native.mdの「関数の形」)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Loaded {
     machine: u64,
     entry: u32,
+    root: Option<u32>,
 }
+
+/// タスクの項が入る`Std.Async`の関数。`Entrances`の`start`、`resume`、`resume_io`の順である
+/// (docs/spec/native.mdの「`Image`」)。
+const DOORS: [RuntimeEntry; 3] = [
+    RuntimeEntry::StartTask,
+    RuntimeEntry::ResumeTask,
+    RuntimeEntry::ResumeIo,
+];
 
 /// マシンの印を配る。印は`Loaded`を返したマシンを見分けるだけなので、順序づけは要らない。
 static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -47,6 +56,10 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 pub enum LoadError {
     /// 実行の入口が、`float`でない結果の葉をちょうど1つ持たない。
     Entry { function: String },
+    /// 始めの関数が、`float`でない結果の葉をちょうど1つ持たない。
+    Start { function: String },
+    /// タスクの項が入る`Std.Async`の関数の引数か結果のReprが、`eml_extern::RuntimeEntry`の決まった形と違う。
+    Door { function: String },
     /// マシンはすでに読み込みを求められた。
     Loaded,
     /// 領域が尽きた (`ModuleError::Allocation`)。文は決まった`REGION_FULL`である。
@@ -64,6 +77,8 @@ impl LoadError {
     fn what(&self) -> &'static str {
         match self {
             LoadError::Entry { .. } => "the entry function does not return one word",
+            LoadError::Start { .. } => "the start function does not return one word",
+            LoadError::Door { .. } => "a function the runtime enters does not have its fixed shape",
             LoadError::Loaded => "a native machine loads one program",
             LoadError::RegionFull => REGION_FULL,
             LoadError::Module(_) => UNBUILT,
@@ -71,6 +86,20 @@ impl LoadError {
             LoadError::Prelude { .. } => {
                 "the program's Prelude effects do not have their fixed shape"
             }
+        }
+    }
+
+    /// 誤りが名指す関数。プログラムの1つの関数のせいでない誤りでは`None`である。
+    fn function(&self) -> Option<&str> {
+        match self {
+            LoadError::Entry { function }
+            | LoadError::Start { function }
+            | LoadError::Door { function } => Some(function),
+            LoadError::Loaded
+            | LoadError::RegionFull
+            | LoadError::Module(_)
+            | LoadError::LinkMismatch
+            | LoadError::Prelude { .. } => None,
         }
     }
 }
@@ -252,6 +281,8 @@ pub struct NativeMachine {
     /// (docs/spec/native.mdの「エフェクト」)。
     effects: HashMap<String, u16>,
     thunks: HashMap<(Vec<Kind>, Vec<Kind>), Thunk>,
+    /// タスクの項が入る所。`DOORS`の順で、プログラムがその関数を持つときだけある。`load`が作る。
+    doors: [Option<Door>; 3],
     clif: HashMap<String, String>,
     symbols: Vec<Symbol>,
     /// `with_driver`が渡したworker 0のdriver。次のrunが持っていく。
@@ -295,6 +326,7 @@ impl NativeMachine {
             tables: None,
             effects: HashMap::new(),
             thunks: HashMap::new(),
+            doors: [None; 3],
             clif: HashMap::new(),
             symbols: Vec::new(),
         }
@@ -323,11 +355,35 @@ impl NativeMachine {
         if !linked.fits(&program.c_functions, &program.c_handles) {
             return Err(LoadError::LinkMismatch);
         }
+        // 始めの関数もrunが`argv[0]`の語を受け取る関数である (`eml_nrt::run::run`の約束)
         let entry = program.function(program.entry);
         if lower::rets(entry) != [Kind::I64] {
             return Err(LoadError::Entry {
                 function: entry.name.clone(),
             });
+        }
+        if let Some(root) = program.root {
+            let start = program.function(root);
+            if lower::rets(start) != [Kind::I64] {
+                return Err(LoadError::Start {
+                    function: start.name.clone(),
+                });
+            }
+        }
+        let doors = DOORS.map(|entry| door_function(program, entry));
+        if let Some(function) = doors.iter().flatten().find(|(_, fits)| !fits) {
+            return Err(LoadError::Door {
+                function: program.functions[function.0].name.clone(),
+            });
+        }
+        // `Door`のthunkはプログラムの関数と同じ1回のfinalizeで作る。種類の並びが同じ`Door`は1つのthunkを使う
+        let mut door_kinds: Vec<(Vec<Kind>, Vec<Kind>)> = Vec::new();
+        for &(index, _) in doors.iter().flatten() {
+            let function = &program.functions[index];
+            let kinds = (lower::params(function), lower::rets(function));
+            if !door_kinds.contains(&kinds) {
+                door_kinds.push(kinds);
+            }
         }
         for effect in &program.effects {
             let next = self.effects.len();
@@ -355,15 +411,36 @@ impl NativeMachine {
         }
         let module = self.module.insert(JITModule::new(builder));
         let lowering = lower::Lowering { checked };
-        let defined = lower::program(module, program, self.keep_clif, lowering)
-            .and_then(|defined| Ok(module.finalize_definitions().map(|()| defined)?));
-        let lowered = match defined {
+        let defined =
+            lower::program(module, program, self.keep_clif, lowering).and_then(|defined| {
+                let thunks = door_kinds
+                    .iter()
+                    .map(|(params, rets)| {
+                        let name = names::thunk(params, rets);
+                        define_thunk(module, &name, params, rets).map(|thunk| (name, thunk))
+                    })
+                    .collect::<Built<Vec<_>>>()?;
+                module.finalize_definitions()?;
+                Ok((defined, thunks))
+            });
+        let (lowered, thunks) = match defined {
             Ok(lowered) => lowered,
             Err(error) => {
                 self.spent = true;
                 return Err(module_error(*error));
             }
         };
+        for ((params, rets), (name, (id, size))) in door_kinds.into_iter().zip(thunks) {
+            let address = module.get_finalized_function(id);
+            self.symbols.push(Symbol {
+                name,
+                address,
+                size,
+            });
+            // SAFETY: `define_thunk`が定義し、moduleはfinalizeしてある
+            self.thunks
+                .insert((params, rets), unsafe { thunk_at(address) });
+        }
         if let Some(clif) = lowered.raise.clif {
             self.clif.insert(names::RAISE.to_string(), clif);
         }
@@ -469,6 +546,17 @@ impl NativeMachine {
             machine_number(ExternEffect::Panic),
             machine_number(ExternEffect::Io),
         );
+        // `Door`の`code`は、`DOORS`の関数をコンパイルしたもので、そのthunkは上で作った、関数の種類の並びのものである
+        self.doors = doors.map(|door| {
+            door.map(|(index, _)| {
+                let function = &functions[index];
+                Door {
+                    thunk: self.thunks[&(function.params.clone(), function.rets.clone())],
+                    code: function.code,
+                    params: function.params.len() as u32,
+                }
+            })
+        });
         self.tables = Some(Tables::new(
             functions,
             program.files.clone(),
@@ -481,43 +569,81 @@ impl NativeMachine {
         Ok(Loaded {
             machine: self.id,
             entry: program.entry.0,
+            root: program.root.map(|root| root.0),
         })
     }
 
-    /// 読み込んだプログラムの入口を実行する。入口は引数を取らない。ほかのマシンが返した`loaded`は、何も実行せずに
-    /// 内部の誤りで断る。検査モードでは、前のrunがどう終わっても、次のrunは0から数える。runはどれも自分の所有者の
-    /// 表で数えるためである (docs/spec/native.mdの「実行の始めと終わり」)。runが立てたままにした止めるビットは、呼ぶ側が
-    /// 下ろす (`Control::clear`)。
+    /// 読み込んだプログラムを実行する。始めの関数があればそれを引数なしで呼び、その結果を入口に渡す。
+    /// なければ入口を引数なしで呼ぶ。ほかのマシンが返した`loaded`は、何も実行せずに内部の誤りで断る。
+    /// 検査モードでは、前のrunがどう終わっても、次のrunは0から数える。runはどれも自分の所有者の表で数えるためである
+    /// (docs/spec/native.mdの「実行の始めと終わり」)。runが立てたままにした止めるビットは、呼ぶ側が下ろす
+    /// (`Control::clear`)。
     pub fn run(&mut self, loaded: Loaded, options: Options) -> Result<Finished, RuntimeError> {
-        let (thunk, code, results, counted) = self.prepare(loaded)?;
-        // `eml_nrt::run::run`は、結果のない入口でも`argv`に1語を求める
-        let mut argv = vec![0u64; results.max(1)];
-        self.enter(thunk, code, &mut argv, counted, options)
+        let prepared = self.prepare(loaded)?;
+        let mut argv = vec![0u64; prepared.slots];
+        self.enter(
+            prepared.main,
+            prepared.root_result,
+            &mut argv,
+            prepared.counted,
+            options,
+        )
     }
 
-    /// 入口を呼ぶ準備をする。入口のthunkを定義し、thunk、コードのアドレス、結果の数、結果を数えるかどうかを返す。
-    fn prepare(&mut self, loaded: Loaded) -> Result<(Thunk, *const u8, usize, bool), RuntimeError> {
+    /// 根の項を呼ぶ準備をする。入る関数のthunkを定義し、根の項の`Door`と`argv`の語の数と、結果を数えるかどうかを返す。
+    /// 始めの関数があれば`main`はそれで、`root_result`は入口である。どの`Door`の`params`も関数の仮引数の数で、数が
+    /// runの渡すものと合わなければ、runがどのコードにも入る前に断る (docs/spec/lir.mdの「エンジンの約束」のR-17)。
+    fn prepare(&mut self, loaded: Loaded) -> Result<Prepared, RuntimeError> {
         if loaded.machine != self.id {
-            // ほかのマシンの添字は、このマシンの引数のないどの関数も指しうる。その関数は、入口でないので`evv`に
-            // 要る証拠がないまま動く (docs/spec/native.mdの「関数の形」)
+            // ほかのマシンの添字は、このマシンのどの関数も指しうる。その関数は、入口でないので`evv`に要る証拠がない
+            // まま動く (docs/spec/native.mdの「関数の形」)
             return Err(internal("", "a loaded entry of another machine"));
         }
-        let tables = self.tables.as_ref().expect("a program is loaded");
-        let entry = &tables.functions[loaded.entry as usize];
-        let (name, rets, code, counted) = (
-            entry.name.clone(),
-            entry.rets.clone(),
-            entry.code,
-            entry.counted,
-        );
-        if !entry.params.is_empty() {
-            return Err(internal(&name, "the entry function takes parameters"));
+        let entry = self.door_of(loaded.entry)?;
+        match loaded.root {
+            None => Ok(Prepared {
+                main: entry.door,
+                root_result: None,
+                slots: entry.words,
+                counted: entry.counted,
+            }),
+            Some(root) => {
+                let root = self.door_of(root)?;
+                Ok(Prepared {
+                    main: root.door,
+                    root_result: Some(entry.door),
+                    slots: root.words.max(entry.words),
+                    counted: entry.counted,
+                })
+            }
         }
+    }
+
+    /// 根の項で入る関数`index`の`Door`。thunkは関数の種類の並びのものである。
+    fn door_of(&mut self, index: u32) -> Result<RootDoor, RuntimeError> {
+        let tables = self.tables.as_ref().expect("a program is loaded");
+        let function = &tables.functions[index as usize];
+        let (name, params, rets, code, counted) = (
+            function.name.clone(),
+            function.params.clone(),
+            function.rets.clone(),
+            function.code,
+            function.counted,
+        );
         supported(&name)?;
         let thunk = self
-            .thunk(&[], &rets)
+            .thunk(&params, &rets)
             .map_err(|what| internal(&name, what))?;
-        Ok((thunk, code, rets.len(), counted))
+        Ok(RootDoor {
+            door: Door {
+                thunk,
+                code,
+                params: params.len() as u32,
+            },
+            // `eml_nrt::run::run`は、結果のない入口でも`argv`に1語を求める
+            words: params.len().max(rets.len()).max(1),
+            counted,
+        })
     }
 
     /// コード生成器のテストのために、読み込んだ関数`name`を`args`で呼び、結果を返す。どの引数も`int`、`float`、`enum`に
@@ -564,7 +690,14 @@ impl NativeMachine {
             };
         }
         let (thunk, code) = self.entry_of(name)?;
-        self.enter(thunk, code, &mut argv, counted, options)?;
+        // `params`は0である。runは`root_result`のない`main`の`params`を根の確かめにだけ読み、`call`は引数を自分で
+        // `argv`に置くので、確かめを通すために0を渡す (`eml_nrt::run::run`の約束)
+        let main = Door {
+            thunk,
+            code,
+            params: 0,
+        };
+        self.enter(main, None, &mut argv, counted, options)?;
         Ok(rets
             .iter()
             .zip(argv)
@@ -671,9 +804,8 @@ impl NativeMachine {
         })?;
         let module = self.module.as_ref().expect("a program is loaded");
         let address = module.get_finalized_function(id);
-        // SAFETY: `define_thunk`は`address`を、既定の呼び出し規約で引数`(ctx, entry, argv)`を取り結果を持たない
-        // 関数、つまり型`Thunk`の関数として定義し、moduleはfinalizeしてある
-        let thunk = unsafe { std::mem::transmute::<*const u8, Thunk>(address) };
+        // SAFETY: `define_thunk`が`address`を定義し、moduleはfinalizeしてある
+        let thunk = unsafe { thunk_at(address) };
         self.symbols.push(Symbol {
             name,
             address,
@@ -685,8 +817,8 @@ impl NativeMachine {
 
     fn enter(
         &mut self,
-        thunk: Thunk,
-        code: *const u8,
+        main: Door,
+        root_result: Option<Door>,
         argv: &mut [u64],
         result_rc: bool,
         options: Options,
@@ -699,31 +831,30 @@ impl NativeMachine {
             None => Seat::Separate,
         };
         let tables = self.tables.as_ref().expect("a program is loaded");
+        let [start, resume, resume_io] = self.doors;
         let entrances = Entrances {
-            main: Door {
-                thunk,
-                code,
-                params: 0,
-            },
+            main,
             argv: argv.as_mut_ptr(),
             result_rc,
-            root_result: None,
-            start: None,
-            resume: None,
-            resume_io: None,
+            root_result,
+            start,
+            resume,
+            resume_io,
             job: None,
         };
         // SAFETY: `image`の表は`self`のもので、呼び出しの間生きていて変わらない。どの`Str`も`String`から作る。どの
         // データのslotも、moduleが値ごとに1つ定義した8バイトにそろえた書ける語で、領域はマシンが終わるまで返さない。
-        // ここを呼ぶ`run`と`call`は`&mut self`を取るので、同じslotを使うrunは重ならない。`thunk`は`code`の関数の
-        // 種類の並びのthunkである。その関数は`load`に渡した`Trusted`のプログラムからコンパイルしたもので、その前提は
-        // `Trusted`を作った側が約束する (`Trusted::new`はverifierを通したうえでP1、`Trusted::unverified`はP6。
-        // docs/spec/lir.mdの「エンジンの約束」)。`run`は入口を空の`evv`で動かし、`call`は呼び手がR-5で、空の`evv`と
-        // 渡した引数で関数が前提を満たすことを約束する。`argv`はその関数の引数と結果ごとにslotを持ち、少なくとも1語で、
-        // 引数を入れてある。マシンは`start`、`resume`、`job`の`Door`を渡さないので、`run`の約束のうちそれらに
-        // かかわる所は、呼ぶものがないことで成り立つ。下ろし (`lower::program`) は、`rows::lowering`が`None`を返す
-        // タスクの行と`Par`に出会うとpanicするので、`load`を終えたmoduleのコードはタスクも仕事も作らない
-        // (docs/spec/native.mdの「断る形」)
+        // ここを呼ぶ`run`と`call`は`&mut self`を取るので、同じslotを使うrunは重ならない。どの`Door`の`thunk`も、その
+        // `code`の関数の種類の並びのthunkである。その関数は`load`に渡した`Trusted`のプログラムからコンパイルしたもので、
+        // その前提は`Trusted`を作った側が約束する (`Trusted::new`はverifierを通したうえでP1、`Trusted::unverified`は
+        // P6。docs/spec/lir.mdの「エンジンの約束」)。`run`は根の項を空の`evv`で動かし、`call`は呼び手がR-5で、空の
+        // `evv`と渡した引数で関数が前提を満たすことを約束する。`argv`は`main`と`root_result`の関数の引数と結果ごとに
+        // slotを持ち、少なくとも1語で、引数を入れてある。`params`は関数の仮引数の数で、`call`の`main`だけは0である
+        // (runはそれを根の確かめにだけ読む)。`start`、`resume`、`resume_io`は、`load`が引数と結果のReprを確かめた
+        // `Std.Async`の`start_task`、`resume_task`、`resume_io`の`Door`である。runは`Entrances`の文書の語をそれらの
+        // 仮引数のReprで渡すので、どの語も同じReprの仮引数に届く。それらの関数とそれが呼ぶものはemlのコードと行の
+        // エントリなので、K-1からK-3は行のエントリと`enter`が守る。下ろしは`job`に入る項を作る`Par`と仕事の行を、
+        // `rows::lowering`が`None`を返すのでpanicし、`job`は渡さない (docs/spec/native.mdの「タスク」、「断る形」)
         unsafe {
             if self.checked() {
                 run_in::<Checked>(
@@ -762,6 +893,51 @@ impl Drop for NativeMachine {
             unsafe { module.free_memory() };
         }
     }
+}
+
+/// `prepare`の結果。根の項の`Door`と、`argv`の語の数と、入口の結果を数えるかである。
+struct Prepared {
+    main: Door,
+    root_result: Option<Door>,
+    slots: usize,
+    counted: bool,
+}
+
+/// 根の項で入る関数1つの`Door`と、その引数と結果に要る`argv`の語の数と、結果を数えるかである。
+struct RootDoor {
+    door: Door,
+    words: usize,
+    counted: bool,
+}
+
+/// タスクの項が入る関数`entry`の`Program.functions`での添字と、その引数と結果のReprが決まった形かどうか。プログラムが
+/// `Std.Async`を読み込まなければ関数はなく、`None`である。thunkは`argv`の語をそのまま仮引数に渡すので、起こしは
+/// `enum`の仮引数に、操作の番号は`int`の仮引数に、生の語のまま届く。形が違えば、語は別のReprの仮引数に届き、生の
+/// タグを物体として読みうるので、どのビルドでも`load`が断る (docs/spec/native.mdの「`Image`」)。
+fn door_function(program: &Program, entry: RuntimeEntry) -> Option<(usize, bool)> {
+    let index = program
+        .functions
+        .iter()
+        .position(|function| function.name == entry.name())?;
+    let function: &LirFn = &program.functions[index];
+    let params: Vec<Repr> = function
+        .params()
+        .iter()
+        .map(|&var| function.repr(var))
+        .collect();
+    let fits = params == entry.params()
+        && matches!(&function.rets[..], [(repr, _)] if *repr == entry.ret());
+    Some((index, fits))
+}
+
+/// `address`のthunk。
+///
+/// # Safety
+/// `address`は、`define_thunk`が定義し、finalizeしたmoduleの関数である。
+unsafe fn thunk_at(address: *const u8) -> Thunk {
+    // SAFETY: 呼ぶ側の約束により、`define_thunk`は`address`を、既定の呼び出し規約で引数`(ctx, entry, argv)`を取り
+    // 結果を持たない関数、つまり型`Thunk`の関数として定義した
+    unsafe { std::mem::transmute::<*const u8, Thunk>(address) }
 }
 
 /// モード`M`での`eml_nrt::run::run`。`M`はマシンの下ろし方のモードである。
@@ -863,9 +1039,11 @@ pub fn execute(
 ) -> Result<Finished, RuntimeError> {
     supported(&program.function(program.entry).name)?;
     let mut machine = NativeMachine::new(config, host);
-    let loaded = machine
-        .load(program, linked)
-        .map_err(|error| internal(&program.function(program.entry).name, error.what()))?;
+    let loaded = machine.load(program, linked).map_err(|error| {
+        // 1つの関数のせいの誤りはその関数を、ほかの誤りは実行の入口を名指す
+        let entry = &program.function(program.entry).name;
+        internal(error.function().unwrap_or(entry), error.what())
+    })?;
     // ロードには入口のthunkのコンパイルを含める。`run --load-only`の計測で、実行の分にコンパイルが残らないためである
     let finished = if config.load_only {
         machine.prepare(loaded).map(|_| Finished::not_run())

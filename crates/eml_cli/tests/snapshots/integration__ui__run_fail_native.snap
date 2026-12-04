@@ -2,9 +2,10 @@
 source: crates/eml_cli/tests/ui.rs
 expression: counts
 ---
-accepted 47
+accepted 49
 checked only 0
 skipped 2
-rejected 35
-  async row 34
+rejected 33
+  async row 30
+  blocking c 2
   par 1

@@ -43,7 +43,7 @@
 - TLS: `Std.Tls`のクライアントが、`Std.Net`のストリームの上でhandshakeし、暗号にして読み書きする ([標準ライブラリ](../spec/stdlib.md)の「`Std.Tls`」)
 - HTTP: `Std.Http`のHTTP/1.1のクライアントが、`Std.Net`と`Std.Tls`の上で`http`と`https`のURLに要求を出す ([標準ライブラリ](../spec/stdlib.md)の「`Std.Http`」)
 - GUI: `Std.Gui`のウィンドウとウィジェット。ネイティブのbackendはfeature `gui-native`で組み、既定のビルドは画面を開かないstubのbackendだけを持つ ([標準ライブラリ](../spec/stdlib.md)の「`Std.Gui`」、[VM](../spec/vm.md)の「GUIのPark」、[配布とGUIの前提](distribution.md))
-- ネイティブのコード: `eml run --native`は、プログラムをCraneliftのJITでネイティブのコードにして走らせ、タスクの行と`blocking`のCの関数を使うプログラムをE0004で断る ([ネイティブの実行系](../spec/native.md)の「断る形」、[ネイティブの実行系](../spec/native.md)の「VMとの違い」、[ネイティブの実行系](../spec/native.md)の「関数の値」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[ネイティブの実行系](../spec/native.md)の「エフェクト」)
+- ネイティブのコード: `eml run --native`は、プログラムをCraneliftのJITでネイティブのコードにして走らせる。`Std.Async`のタスクも走らせる。下ろさないタスクの行と`par`と`blocking`のCの関数を使うプログラムはE0004で断る ([ネイティブの実行系](../spec/native.md)の「断る形」、[ネイティブの実行系](../spec/native.md)の「VMとの違い」、[ネイティブの実行系](../spec/native.md)の「関数の値」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[ネイティブの実行系](../spec/native.md)の「エフェクト」)
 - ネイティブのコードが動くスケジューラ: `eml_sched`にあり、エンジンなしでテストする。まだどのエンジンもこのスケジューラを動かさない ([スケジューラ](../spec/runtime.md))
 - シグナル: `Std.Signal`の`wait`で、タスクがCtrl-CとSIGTERMを待てる。待つタスクがなければ、`eml run`はCtrl-Cで終了コード130、SIGTERMで143で終わる ([標準ライブラリ](../spec/stdlib.md)の「`Std.Signal`」)
 - ブロックの中の`var`と代入`x <- e`、添字の読み`x[i]`と書き込み`x[i] <- e`、Preludeの`for`と`while` ([式](../spec/expressions.md)の「`var`」、[標準ライブラリ](../spec/stdlib.md)の「`for` と `while`」)
