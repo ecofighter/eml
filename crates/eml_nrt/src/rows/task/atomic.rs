@@ -1,75 +1,41 @@
 //! `Std.Atomic`の4つの行のエントリ (docs/spec/native.mdの「行の下ろし方」)。どれも`eml_sched`の数の表を読み書きし、
 //! 今のセルも予算も読まない。`new`の行はまだ下ろさないので、生成したコードは`new`のエントリを呼ばない。`add`、`load`、
 //! `store`は検査モードのコードだけが呼び、速いコードは同じ操作をアトミックな命令で行う。エントリは語を表で探してから使うので、表にない語は内部の誤りになる
-//! (docs/spec/runtime.mdの「`Std.Atomic`の数の表」)。
+//! (docs/spec/runtime.mdの「`Std.Atomic`の数の表」)。行は印`[plain]`を持つので、エントリは失敗の道でだけworkerの構造体を読む。
 #![allow(unsafe_code)]
 
-use eml_rt::{Ctx, Mode, Word};
 use eml_sched::counters::{self, Counter};
-use eml_sched::error::RunFault;
 
-use crate::enter::Fatal;
-use crate::worker;
+use super::Aside;
 
-/// 内部の類の誤り`fault`をworkerの構造体へ移す。
-///
-/// # Safety
-/// `worker::record`と同じ。
-unsafe fn fail<M: Mode>(ctx: &mut Ctx<M>, fault: RunFault) -> Fatal {
-    // SAFETY: 呼ぶ側の約束
-    unsafe { worker::record(ctx, fault, None) }
+/// 語`word`の`Counter`。`new`が渡した語でなければ、内部の誤りである。
+fn counter(word: i64) -> Result<Counter, Aside> {
+    counters::find(word as u64).ok_or(Aside::internal(if word == 0 {
+        "a counter word is 0"
+    } else {
+        "a counter is not in the table"
+    }))
 }
 
-/// 語`word`の`Counter`。`new`が渡した語でなければ、内部の誤りを記録する。
-///
-/// # Safety
-/// `worker::record`と同じ。
-unsafe fn counter<M: Mode>(ctx: &mut Ctx<M>, word: i64) -> Result<Counter, Fatal> {
-    counters::find(word as u64).ok_or_else(|| {
-        let fault = if word == 0 {
-            RunFault::Internal("a counter word is 0")
-        } else {
-            RunFault::Internal("a counter is not in the table")
-        };
-        // SAFETY: 呼ぶ側の約束
-        unsafe { fail(ctx, fault) }
-    })
-}
-
-crate::entries! {
-    pub(crate) const ATOMIC_ENTRIES = "eml_x_";
+task_rows! {
+    pub(crate) const ATOMIC_ENTRIES;
 
     /// 新しい欄に`n`を置き、その番地を`Counter`の語として返す。表が満ちていれば内部の誤りである。
-    #[allow(non_snake_case)]
-    pub(crate) shim[Row] fn AtomicNew(ctx, n: int) -> int {
-        match counters::new(n) {
-            Ok(counter) => Ok(counter.word() as i64),
-            // SAFETY: 行のエントリは、`ctx.runtime()`が生きている`Worker`を指し、呼び出しの間ほかの誰もそれに触れない
-            // ときだけ呼ぶ (docs/spec/native.mdの「実行の始めと終わり」)
-            Err(fault) => Err(unsafe { fail(ctx, fault) }),
-        }
+    [plain] fn AtomicNew(cx, n: int) -> int {
+        Ok(counters::new(n)?.word() as i64)
     }
 
     /// `c`の欄に`n`を足し、足した後の値を返す。
-    #[allow(non_snake_case)]
-    pub(crate) shim[Row] fn AtomicAdd(ctx, n: int, c: int) -> int {
-        // SAFETY: `AtomicNew`と同じ
-        unsafe { counter(ctx, c) }.map(|counter| counter.add_and_load(n))
+    [plain] fn AtomicAdd(cx, n: int, c: int) -> int {
+        counter(c).map(|counter| counter.add_and_load(n))
     }
 
-    #[allow(non_snake_case)]
-    pub(crate) shim[Row] fn AtomicLoad(ctx, c: int) -> int {
-        // SAFETY: `AtomicNew`と同じ
-        unsafe { counter(ctx, c) }.map(Counter::load)
+    [plain] fn AtomicLoad(cx, c: int) -> int {
+        counter(c).map(Counter::load)
     }
 
-    #[allow(non_snake_case)]
-    pub(crate) shim[Row] fn AtomicStore(ctx, n: int, c: int) -> unit {
-        // SAFETY: `AtomicNew`と同じ
-        unsafe { counter(ctx, c) }.map(|counter| {
-            counter.store(n);
-            Word::UNIT.bits() as i64
-        })
+    [plain] fn AtomicStore(cx, n: int, c: int) -> unit {
+        counter(c).map(|counter| counter.store(n))
     }
 }
 

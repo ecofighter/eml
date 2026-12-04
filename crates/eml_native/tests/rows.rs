@@ -21,16 +21,36 @@ fn kind_of(repr: Repr) -> Kind {
 }
 
 /// 行は、インラインに展開する行、呼ぶ行、`Par`、アトミックな命令に下ろす行、タスクの行に分かれる。前の2つと、
-/// `Std.Atomic`の4つの行がエントリを1つずつ持つ。アトミックな行の`add`、`load`、`store`は検査モードのコードが呼び、
-/// `new`はまだタスクの行である (docs/spec/native.mdの「行の下ろし方」)。
+/// `Std.Atomic`の4つの行と、ランタイムのエントリを持つタスクの行がエントリを1つずつ持つ。アトミックな行の`add`、
+/// `load`、`store`は検査モードのコードが呼び、`new`はまだタスクの行である (docs/spec/native.mdの「行の下ろし方」、
+/// docs/spec/native.mdの「タスク」)。
 #[test]
 fn the_rows_are_partitioned() {
     let (mut inline, mut called, mut par, mut atomic, mut task) = (0, 0, 0, 0, 0);
-    let atomic_rows = [
+    let entry_rows = [
         Extern::AtomicNew,
         Extern::AtomicAdd,
         Extern::AtomicLoad,
         Extern::AtomicStore,
+        Extern::AsyncStartRaw,
+        Extern::AsyncRootStart,
+        Extern::AsyncRootResult,
+        Extern::AsyncFinishOk,
+        Extern::AsyncFinishIo,
+        Extern::AsyncFinishPanic,
+        Extern::AsyncTaskCell,
+        Extern::AsyncTakeResult,
+        Extern::AsyncDetach,
+        Extern::AsyncPark,
+        Extern::AsyncReady,
+        Extern::AsyncParkTime,
+        Extern::AsyncParkDrain,
+        Extern::AsyncParkSend,
+        Extern::AsyncParkRecv,
+        Extern::AsyncParkIo,
+        Extern::AsyncParkIoUntil,
+        Extern::AsyncOpReady,
+        Extern::AsyncParkSignal,
     ];
     for &row in Extern::ALL {
         let symbol = format!("eml_x_{row:?}");
@@ -41,7 +61,7 @@ fn the_rows_are_partitioned() {
             atomic += 1;
         } else if row.is_async() || row == Extern::Par {
             assert_eq!(lowered, None, "{row:?}");
-            if !atomic_rows.contains(&row) {
+            if !entry_rows.contains(&row) {
                 assert!(entry.is_none(), "{symbol}");
                 if row == Extern::Par {
                     par += 1;
@@ -80,7 +100,7 @@ fn the_rows_are_partitioned() {
     let rows = eml_nrt::entries::<eml_nrt::mode::Fast>()
         .filter(|e| e.symbol.starts_with("eml_x_") && !e.symbol.starts_with("eml_x_c_"))
         .count();
-    assert_eq!(rows, 238);
+    assert_eq!(rows, 257);
 }
 
 #[test]

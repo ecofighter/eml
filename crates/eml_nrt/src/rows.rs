@@ -8,8 +8,6 @@ use eml_rt::HeapError;
 use crate::enter::Fatal;
 use crate::worker;
 
-pub(crate) mod task;
-
 /// 行の結果をエントリの結果にする。`unit`の行の`()`はUnitの語になる。
 macro_rules! entry_value {
     (unit, $v:ident) => {{
@@ -64,6 +62,9 @@ macro_rules! row_fn {
         $($path)::+::$first
     };
 }
+
+// タスクの行の展開は上の`entry_value!`と`placeholder!`を使うので、moduleはそれらの後で宣言する
+pub(crate) mod task;
 
 /// 一覧の展開。`rows`の変種ごとに1つのエントリを作り、`Exit`と`Panic`を足して表`ROWS`にする。ほかの組はエントリを
 /// 持たない。

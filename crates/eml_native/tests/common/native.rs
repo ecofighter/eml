@@ -210,12 +210,14 @@ fn run_stand_in<V>(
         main: Door {
             thunk: trampoline::<V>,
             code: (&raw mut *stand).cast(),
+            params: 0,
         },
         argv: argv.as_mut_ptr(),
         result_rc: false,
         root_result: None,
         start: None,
         resume: None,
+        resume_io: None,
         job: None,
     };
     let image = machine.image().expect("a program is loaded");

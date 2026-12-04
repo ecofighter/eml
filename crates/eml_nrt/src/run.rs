@@ -67,10 +67,11 @@ fn internal(what: &'static str) -> RuntimeError {
 /// `entrances`のthunkと、それが呼ぶエントリ (`entries::<M>()`) は、どれもモード`M`のものである。
 /// `entrances.main.thunk`を`entrances.main.code`と`entrances.argv`で呼ぶことは、`image`のためにコンパイルしたemlの
 /// コードへの正しい呼び出しであるか、そのコードの規則を守る代役を走らせる。`entrances.root_result`があれば、それを
-/// 根の`Task`を`argv[0]`に入れて呼ぶことも同じである。代役は`ctx`を呼ばれたスレッドの上でだけ使い、emlのコードか
+/// 根の`Task`を`argv[0]`に入れて呼ぶことも同じである。どの`Door`の`params`も、その`code`の関数の仮引数の数である。代役は`ctx`を呼ばれたスレッドの上でだけ使い、emlのコードか
 /// エントリの呼び出しをまたいでそれへの参照を持たない。panicで巻き戻らない。`eml_fatal`で終わりうる呼び出しをまたいで、
 /// デストラクタを持つ値を生かしておかない。emlのコードが残しうる状態の`ctx`で戻る。`entrances.start`、`resume`、
-/// `job`のうちあるものを、`Entrances`の文書のとおりの`argv`で、タスクの項か仕事の項のIDの下で呼ぶことも同じである。
+/// `resume_io`、`job`のうちあるものを、`Entrances`の文書のとおりの`argv`で、タスクの項か仕事の項のIDの下で呼ぶことも
+/// 同じである。
 /// `argv`の語はその文書が書くReprで、起こしは`Wake`の生のタグ、操作は生の番号であり、どちらも箱に入れた語ではない。
 ///
 /// K-1. `entrances`にあるどのthunkも、それが呼ぶものも、runの`cells`の関数とworkerの`WorkerCore`を、
@@ -84,15 +85,14 @@ fn internal(what: &'static str) -> RuntimeError {
 /// `Registry::start`がタスクのIDへ`share`した語か即値で、エントリがその参照を1つ持ち、そこからだけ届く`share`した
 /// 物体を指す参照は、その外にない。`Heap::transfer_back`が`enter`に求めるのはこれである。
 ///
-/// K-2. `start`があれば、それは`argv[0]`の閉包の参照を1つ取る。閉包はタスクのIDの局所の値である。`resume`があれば、
-/// それは`argv[0]`の継続の参照を1つ取り、`job`があれば、それは`argv[0]`の仕事の閉包の参照を1つ取る。どれも`argv[0]`を
-/// 初期化したまま残す。
+/// K-2. `start`があれば、それは`argv[0]`の閉包の参照を1つ取る。閉包はタスクのIDの局所の値である。`resume`と
+/// `resume_io`は、あれば`argv[0]`の継続の参照を1つ取り、`job`があれば、それは`argv[0]`の仕事の閉包の参照を1つ取る。
+/// どれも`argv[0]`を初期化したまま残す。
 ///
-/// K-3. `start`か`resume`があってそれが戻ったとき、タスクは`cells`を通して待ちに入ったか、ランタイムのエントリで
-/// 終わり方をworkerに残した (docs/spec/native.mdの「実行の始めと終わり」)。終わり方として残す値は、`finish_ok`の行が
-/// 残す語で、タスクのIDの下で`cells::finish`のC2を守り、タスクはその参照を1つ渡す。そのようなランタイムのエントリは
-/// まだなく、タスクの行とともに入る。それまでは終わり方を残すのはこのcrateの代役だけで、crateの外からの`start`や
-/// `resume`はタスクを終えられない。
+/// K-3. `start`か`resume`か`resume_io`があってそれが戻ったとき、タスクは`cells`を通して待ちに入ったか、終わり方の行の
+/// エントリ (`eml_x_AsyncFinishOk`、`eml_x_AsyncFinishIo`、`eml_x_AsyncFinishPanic`) で終わり方をworkerに残した
+/// (docs/spec/native.mdの「タスク」)。終わり方として残す値は、`finish_ok`の行が残す語で、タスクのIDの下で
+/// `cells::finish`のC2を守り、タスクはその参照を1つ渡す。
 ///
 /// K-4. `job`があれば、それが`argv[0]`に残す語は仕事の終わりで、即値か、その`Ctx`の上の仕事のIDの生きている物体であり、
 /// runがその参照を1つ受け取る。それはその`Ctx`の上で`Heap::share`の`# Safety`を満たし、`Ctx::heap_mut`の`# Safety`が
@@ -103,7 +103,7 @@ fn internal(what: &'static str) -> RuntimeError {
 /// 1語)、結果の数によらず、少なくとも1語の、読めて初期化された場所を指す。runはそれをworker 0のスレッドの上で、根の項が
 /// 動く間だけ読み書きし、呼び出しの間ほかのスレッドはそれに触れない。タスクの項と仕事の項を呼ぶ`argv`は
 /// `entrances.argv`でなく、その1回の呼び出しの間だけ生きる、workerの自分の3語である。`start`、`resume`、
-/// `job`のうちあるものは、戻った後にも切られた後にも、それへのポインタを持たない。`entrances.result_rc`が真なら、
+/// `resume_io`、`job`のうちあるものは、戻った後にも切られた後にも、それへのポインタを持たない。`entrances.result_rc`が真なら、
 /// エントリ (`root_result`があればそれ、なければ`main`) が`argv[0]`に置く結果は、runが持って手放す数える語である。
 /// `root_result`があれば、`main`が`argv[0]`に置く結果は、runが持つ根の`Task`の参照である。
 /// `driver`は、渡すなら、R-3の全体を守る (docs/spec/lir.mdの「エンジンの約束」)。
@@ -1174,6 +1174,7 @@ mod policy {
                     deposit(worker);
                 }),
                 resume: Stand::idle(),
+                resume_io: Stand::idle(),
                 job: Stand::idle(),
             };
             // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値か自分が作った物体だけを渡す

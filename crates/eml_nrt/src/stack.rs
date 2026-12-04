@@ -145,12 +145,14 @@ mod tests {
                     main: Door {
                         thunk: mark,
                         code: std::ptr::null(),
+                        params: 0,
                     },
                     argv: argv.as_mut_ptr(),
                     result_rc: false,
                     root_result: None,
                     start: None,
                     resume: None,
+                    resume_io: None,
                     job: None,
                 };
                 let host = HostRef::new(Arc::new(StdHost::new(

@@ -336,6 +336,10 @@ jobs:
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |
           nix develop .#miri -c cargo miri test -p eml_nrt --lib -- entries:: census:: constants:: stack:: exec:: limits:: rows::task::
+      - name: "cargo miri test -p eml_nrt --lib -- scripts::"
+        if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
+        run: |
+          nix develop .#miri -c cargo miri test -p eml_nrt --lib -- scripts::
 
   # OSを呼ぶunsafe (eml_ioのsys/) と、VMが本物のdriverとCの関数に貸す記憶、eml_nativeのJITのコードとeml_clinkの橋渡し、eml_nrtのエントリのstub、eml_schedのworkerのスレッドを
   # AddressSanitizerの下で流す。RustのASanはWindowsのmsvcを対象にしないので、3つの対象で流す

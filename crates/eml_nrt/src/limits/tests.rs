@@ -178,6 +178,7 @@ mod stands {
             main: one_task(|_| Word::UNIT),
             start,
             resume: Stand::idle(),
+            resume_io: Stand::idle(),
             job: Stand::idle(),
         };
         // SAFETY: `main`は即値の閉包のタスクを置くだけで、`start`は呼ぶ側の約束による
@@ -335,6 +336,7 @@ mod stands {
             }),
             start: Stand::idle(),
             resume: Stand::idle(),
+            resume_io: Stand::idle(),
             job: Stand::idle(),
         };
         // SAFETY: 代役は`cells`と核に何も渡さない
@@ -395,6 +397,7 @@ mod fatal {
                 assert!(run.unwrap().is_none(), "the job has not run");
             }),
             resume: Stand::idle(),
+            resume_io: Stand::idle(),
             job: Stand::raw(|c, _| {
                 // SAFETY: 代役の中で、サービスの呼び出しの外である。`evv`は`()`である
                 let (limits, _ev) = unsafe { (limits_of(c), install_io(c)) };
@@ -581,6 +584,7 @@ mod hooks {
                 deposit(worker);
             }),
             resume: Stand::idle(),
+            resume_io: Stand::idle(),
             job: Stand::idle(),
         };
         // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値だけを渡す

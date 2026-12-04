@@ -40,12 +40,14 @@ fn run_on(thunk: Thunk, config: &RunConfig, host: HostRef) -> Result<Finished, R
             main: Door {
                 thunk,
                 code: std::ptr::null(),
+                params: 0,
             },
             argv: argv.as_mut_ptr(),
             result_rc: false,
             root_result: None,
             start: None,
             resume: None,
+            resume_io: None,
             job: None,
         };
         let options = Options {

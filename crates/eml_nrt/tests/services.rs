@@ -65,12 +65,14 @@ fn run_f_seated(
         main: Door {
             thunk,
             code: std::ptr::null(),
+            params: 0,
         },
         argv: argv.as_mut_ptr(),
         result_rc: false,
         root_result: None,
         start: None,
         resume: None,
+        resume_io: None,
         job: None,
     };
     let options = Options::default();

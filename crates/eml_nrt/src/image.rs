@@ -214,16 +214,19 @@ pub const NO_EFFECT: u32 = u32::MAX;
 // workerのヒープも、コードを動かす前にそのrunの塊を付ける
 unsafe impl Sync for Image {}
 
-/// `eml_enter`が呼ぶ関数1つ。`thunk`を`code`と項ごとの`argv`で呼ぶ。
+/// `eml_enter`が呼ぶ関数1つ。`thunk`を`code`と項ごとの`argv`で呼ぶ。`params`は`code`の関数の仮引数の数で、`thunk`は
+/// その数の語を`argv`から渡す。runは根の項に入る前に、この数をエンジンが渡す数と比べる (docs/spec/native.mdの
+/// 「実行の始めと終わり」)。
 #[derive(Debug, Clone, Copy)]
 pub struct Door {
     pub thunk: Thunk,
     pub code: *const u8,
+    pub params: u32,
 }
 
 /// runがコードに入る所である (docs/spec/native.mdの「`Image`」)。`main`と`argv`は、根の項の`eml_enter`の引数である。
 /// タスクの項と仕事の項は、workerの自分の語で入る。`root_result`があれば、`main`は始めの関数で、`root_result`は根の
-/// `Task`を受け取るエントリである。`start`、`resume`、`job`は、タスクの項と仕事の項がコードに入る所である。どれも、
+/// `Task`を受け取るエントリである。`start`、`resume`、`resume_io`、`job`は、タスクの項と仕事の項がコードに入る所である。どれも、
 /// 入る先のコードをプログラムが持つときだけあり、ないものに入る項は、runが内部の誤りで断る。`argv`が何をどのReprで
 /// 持つかは、それぞれの欄に書く。
 #[derive(Debug, Clone, Copy)]
@@ -237,12 +240,15 @@ pub struct Entrances {
     /// 移し戻したものである。`std/Async.em`では、これは`Std.Async.start_task`の引数で、型は`Unit -> <IO, Async> Unit`
     /// なので、動かすには`Async`のハンドラが要る。
     pub start: Option<Door>,
-    /// 待っていたタスクを再開するときに入る所。`argv[0]`は継続である。`argv[1]`は起こしで、`Wake`の生のタグ
-    /// (`cells::WOKE`、`cells::CANCELLED`) を`enum`のReprで持つ。これは箱に入れた語ではない。継続は関数の値なので、
-    /// 引数を箱に入れて受け取る。`ResumeIo`の項では、`argv[2]`は操作の番号を生の`int` (`OpId`のRepr) で持ち、継続は
-    /// `Std.Async.resume_io`が作る、起こしと操作の組を取る。`Resume`の項では、`argv[2]`は`()`で、継続は起こしを取る。
-    /// これらは`Std.Async.resume_task`と`Std.Async.resume_io`の引数を、その仮引数のReprで並べたものである。
+    /// 待っていたタスクを`Resume`の項で再開するときに入る所。`argv[0]`は継続である。`argv[1]`は起こしで、`Wake`の
+    /// 生のタグ (`cells::WOKE`、`cells::CANCELLED`) を`enum`のReprで持つ。これは箱に入れた語ではない。継続は関数の
+    /// 値なので、引数を箱に入れて受け取る。`argv[2]`は`()`である。これらは`Std.Async.resume_task`の引数を、その仮引数の
+    /// Reprで並べたものである。
     pub resume: Option<Door>,
+    /// 操作の待ちからタスクを`ResumeIo`の項で再開するときに入る所。`argv[0]`と`argv[1]`は`resume`と同じで、`argv[2]`は
+    /// 操作の番号を生の`int` (`OpId`のRepr) で持つ。これらは`Std.Async.resume_io`の引数を、その仮引数のReprで並べた
+    /// ものである。項の種類ごとに入る所を分けるので、どの`Door`も自分の仮引数に合わない項を受けない。
+    pub resume_io: Option<Door>,
     /// 仕事の項が入る所。`argv[0]`は仕事の閉包で、`Door`は仕事の終わりを`argv[0]`に残す。
     pub job: Option<Door>,
 }

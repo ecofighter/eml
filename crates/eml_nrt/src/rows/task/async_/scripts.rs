@@ -1,0 +1,257 @@
+//! タスクの行の本体を`eml_sched`の`Scripts`のエンジンの上で呼ぶ筋書き (docs/implementation/testing.mdの
+//! 「`eml_nrt`の検証」)。`eml_enter`もエントリも通らず、項を開いて閉じる手順は`NativeExec::enter`と同じことを閉包が
+//! 行うので、Miriで流せる。Miriは、行が`cells`とヒープに渡す語と借用を確かめる。
+//!
+//! ファイル全体がテストだが、moduleにも`cfg(test)`を付ける。`eml_native`の`tests/placement.rs`の走査は、ファイルでなく
+//! この属性でテストのコードを見分けるためである。
+#![allow(unsafe_code)]
+
+#[cfg(test)]
+mod root {
+    use std::sync::Arc;
+    use std::sync::Mutex;
+
+    use eml_rt::{Buffering, Checked, Ctx, HostRef, Owners, StdHost, Word};
+    use eml_sched::cells::{self, WOKE};
+    use eml_sched::config::{RunConfig, Sched};
+    use eml_sched::core::WorkerCore;
+    use eml_sched::exec::Halt;
+    use eml_sched::job::{Entry, EntryKind, Item, Root};
+    use eml_sched::policy::Standard;
+    use eml_sched::script::Scripts;
+    use eml_sched::sequence::{self, Start};
+
+    use super::super::body;
+    use crate::rows::task::{Aside, TaskCx};
+    use crate::worker::{Current, Running};
+
+    /// 行の本体を`kind`の項の中で呼ぶ。本体が`Err`を返したら、筋書きはpanicする。
+    ///
+    /// # Safety
+    /// `core`と`ctx`はループが開いた項のworkerのもので、`kind`はその項である。`f`が行に渡す語は`TaskCx`の約束を守る。
+    unsafe fn row<R>(
+        core: &mut WorkerCore<Standard>,
+        ctx: &mut Ctx<Checked>,
+        cur: &mut Current,
+        f: impl FnOnce(&mut TaskCx<'_, Checked>) -> Result<R, Aside>,
+    ) -> R {
+        let mut cx = TaskCx { core, ctx, cur };
+        match f(&mut cx) {
+            Ok(r) => r,
+            Err(Aside::Fault(fault)) => panic!("a row fails: {fault}"),
+            Err(Aside::Raise(_)) => panic!("a row raises"),
+        }
+    }
+
+    /// 項を開く。タスクを始める項では閉包をタスクのIDへ移し戻し、即値の閉包ならその値を、ほかは0を返す。再開する項では
+    /// `Registry::resumed`の起こしを返す。
+    ///
+    /// # Safety
+    /// `entry`はループが開いた項で、`ctx`はそのworkerの`Ctx`である。
+    unsafe fn open(core: &mut WorkerCore<Standard>, ctx: &mut Ctx<Checked>, entry: &Entry) -> i64 {
+        let mut cells = core.shared().lock();
+        match entry.kind {
+            EntryKind::Start => {
+                let spawner = cells.started(entry.cell).unwrap();
+                drop(cells);
+                // SAFETY: 閉包は`Registry::start`がこのタスクのIDへ`share`したもので、項がその参照を持つ
+                unsafe { ctx.heap_mut().transfer_back(entry.word, spawner) }.unwrap();
+                if entry.word.is_imm() {
+                    entry.word.imm_value()
+                } else {
+                    0
+                }
+            }
+            EntryKind::Resume { wake } => cells.resumed(entry.cell, wake, false).unwrap(),
+            EntryKind::ResumeIo { wake, .. } => cells.resumed(entry.cell, wake, true).unwrap(),
+        }
+    }
+
+    /// 戻ったタスクの項の始末。預けた終わり方があれば`cells::finish`に渡し、起こしたタスクを積む。
+    ///
+    /// # Safety
+    /// `open`と同じ。`cur`はその項のもので、預けた語はタスクのIDの下にある。
+    unsafe fn close(core: &mut WorkerCore<Standard>, ctx: &mut Ctx<Checked>, cur: &mut Current) {
+        let (Running::Task(cell), Some(outcome)) = (cur.kind, cur.outcome.take()) else {
+            return;
+        };
+        let mut out = Vec::new();
+        {
+            // SAFETY: `Here`は`cells::finish`にだけ渡す
+            let here = unsafe { core.here() };
+            // SAFETY: C1: `ctx`はこのworkerの`Ctx`で、ヒープの今のworkerはタスクのIDである。C2: 預けた語はタスクの
+            // IDの下の即値か、`AsyncFinishOk`が預けた印を付けた語である。C3: 登録表はこのrunのものである
+            unsafe { cells::finish(core.shared(), &here, ctx, cell, outcome, 0, &mut out) }
+                .unwrap();
+        }
+        for run in out {
+            core.schedule(run);
+        }
+    }
+
+    fn host() -> HostRef {
+        HostRef::new(Arc::new(StdHost::new(
+            Box::new(std::io::sink()),
+            Box::new(std::io::sink()),
+            std::path::PathBuf::new(),
+            Buffering::Block,
+        )))
+    }
+
+    /// 文字列`text`を1つの欄に持つ、新しいデータの物体。
+    fn boxed(ctx: &mut Ctx<Checked>, text: &str) -> Word {
+        let s = ctx.fresh_string(text);
+        // SAFETY: ヒープを入れ替えず、`Ctx`の語にも触れない。`w`は今作った1つの欄を持つ物体で、欄は文字列の参照を
+        // 受け取る
+        unsafe {
+            let w = ctx.heap_mut().alloc_data(0, 1, 0, false);
+            ctx.heap_mut()
+                .set_field(w, eml_rt::layout::data_first(1, false), s)
+                .unwrap();
+            w
+        }
+    }
+
+    /// `boxed`が作った物体`w`の文字列を読む。`release`なら、読んでから`w`の参照を手放す。
+    ///
+    /// # Safety
+    /// `w`は`boxed`が作った生きている物体で、`release`なら呼ぶ側はその参照を1つ渡す。
+    unsafe fn unbox(ctx: &mut Ctx<Checked>, w: Word, release: bool) -> String {
+        // SAFETY: 呼ぶ側の約束。欄は文字列で、物体を手放す前に読む
+        unsafe {
+            let s = ctx
+                .heap()
+                .field(w, eml_rt::layout::data_first(1, false))
+                .unwrap();
+            let text = (*ctx.heap().string(s).unwrap()).to_owned();
+            if release {
+                ctx.heap_mut().decref(w).unwrap();
+            }
+            text
+        }
+    }
+
+    /// `main`は`AsyncRootStart`で根のタスク1を始める。タスク1は`AsyncStartRaw`でタスク2を始め、`AsyncTaskCell`で引いた
+    /// そのセルを`AsyncPark`で待つ。タスク2は`AsyncReady`で譲ってから`AsyncFinishOk`で値を預け、タスク1は
+    /// `AsyncTakeResult`でそれを受け取って自分の値にする。結果の項は`AsyncRootResult`でそれを受け取る。タスク2の閉包の
+    /// 代わりの物体と値は、どれも文字列を1つ持つデータの物体なので、`Registry::start`の`share`、`AsyncFinishOk`の
+    /// `Depot::publish`、`take`の`receive`が持ち主を移す道をMiriが通る。共有の印を付けるのは、`Registry::start`、
+    /// タスク2の預け、`receive`が印を外した後のタスク1の預けで、どれも物体と文字列の2つなので、合わせて6つである
+    /// (docs/spec/object-model.mdの「`share`」)。
+    #[test]
+    fn a_root_task_takes_the_value_of_its_child() {
+        // ハンドルは語のまま持つ。ビットから作り直すとprovenanceが失われる
+        let (handle, child) = (Mutex::new(None::<Word>), Mutex::new(None::<Word>));
+        let seen = Mutex::new(Vec::new());
+        let enter = |core: &mut WorkerCore<Standard>, ctx: &mut Ctx<Checked>, item: Item| {
+            let kind = match &item {
+                Item::Root(root) => Running::Root(*root),
+                Item::Entry(entry) => Running::Task(entry.cell),
+                Item::Job(_) => Running::Job,
+            };
+            let mut cur = Current {
+                kind,
+                outcome: None,
+            };
+            // SAFETY: 筋書きは、ループが開いた項の中で、その項のworkerの核と`Ctx`で行を呼び、即値か、項のヒープに作った
+            // 物体か、行が返した語だけを渡す
+            unsafe {
+                match item {
+                    Item::Root(Root::Main) => {
+                        let h = row(core, ctx, &mut cur, |cx| {
+                            body::AsyncRootStart(cx, Word::imm(1))
+                        });
+                        *handle.lock().unwrap() = Some(h);
+                    }
+                    Item::Root(Root::Result) => {
+                        let h = handle.lock().unwrap().take().unwrap();
+                        let value = row(core, ctx, &mut cur, |cx| body::AsyncRootResult(cx, h));
+                        seen.lock()
+                            .unwrap()
+                            .push(("result", unbox(ctx, value, true)));
+                    }
+                    Item::Entry(entry) => {
+                        let got = open(core, ctx, &entry);
+                        match (entry.kind, got) {
+                            (EntryKind::Start, 1) => {
+                                // 閉包の代わりのデータの物体。`Registry::start`はそれを共有にするだけで、筋書きは
+                                // それを適用しない
+                                let g = boxed(ctx, "child");
+                                let h = row(core, ctx, &mut cur, |cx| body::AsyncStartRaw(cx, g));
+                                *child.lock().unwrap() = Some(h);
+                                let c = row(core, ctx, &mut cur, |cx| body::AsyncTaskCell(cx, h));
+                                row(core, ctx, &mut cur, |cx| {
+                                    body::AsyncPark(cx, c, Word::imm(50))
+                                });
+                            }
+                            (EntryKind::Start, _) => {
+                                seen.lock()
+                                    .unwrap()
+                                    .push(("start", unbox(ctx, entry.word, true)));
+                                row(core, ctx, &mut cur, |cx| {
+                                    body::AsyncReady(cx, Word::imm(51))
+                                });
+                            }
+                            (EntryKind::Resume { .. }, wake) => {
+                                assert_eq!(wake, WOKE);
+                                if entry.word == Word::imm(51) {
+                                    let value = boxed(ctx, "seven");
+                                    row(core, ctx, &mut cur, |cx| body::AsyncFinishOk(cx, value));
+                                } else {
+                                    let h = child.lock().unwrap().take().unwrap();
+                                    let value =
+                                        row(core, ctx, &mut cur, |cx| body::AsyncTakeResult(cx, h));
+                                    seen.lock()
+                                        .unwrap()
+                                        .push(("take", unbox(ctx, value, false)));
+                                    row(core, ctx, &mut cur, |cx| body::AsyncFinishOk(cx, value));
+                                }
+                            }
+                            (EntryKind::ResumeIo { .. }, _) => {
+                                panic!("no task waits for an operation")
+                            }
+                        }
+                        close(core, ctx, &mut cur);
+                    }
+                    Item::Job(_) => panic!("no job is forked"),
+                }
+            }
+            Ok::<(), Halt>(())
+        };
+        let scripts = Scripts::new(
+            |_| Standard::of(Sched::Sequential, 0),
+            vec![Box::new(enter) as Box<_>],
+        );
+        let config = RunConfig::default();
+        let host = host();
+        // SAFETY: 筋書きは`cells`と核を、ループが開いた項の中で、その項の`Ctx`と核と、即値か行が返した語だけで使う。
+        // driverは渡さない
+        let outcome = unsafe {
+            sequence::run(
+                &scripts,
+                Start {
+                    owners: &Owners::new(),
+                    host: &host,
+                    config: &config,
+                    driver: None,
+                },
+            )
+        };
+        assert!(outcome.stop.is_none(), "{:?}", outcome.stop);
+        // 閉包と値はどれも受け取った項が手放したので、ヒープには何も残らない
+        for retiree in outcome.retired {
+            let mut ctx = retiree.retired.expect("the worker keeps its context");
+            assert_eq!(ctx.check_invariants(), Ok(()));
+            assert_eq!(ctx.heap().stats().shared, 6);
+            assert!(ctx.leaks().is_empty(), "{:?}", ctx.leaks());
+        }
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                ("start", "child".to_owned()),
+                ("take", "seven".to_owned()),
+                ("result", "seven".to_owned())
+            ]
+        );
+    }
+}

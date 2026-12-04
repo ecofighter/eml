@@ -699,12 +699,17 @@ impl NativeMachine {
         };
         let tables = self.tables.as_ref().expect("a program is loaded");
         let entrances = Entrances {
-            main: Door { thunk, code },
+            main: Door {
+                thunk,
+                code,
+                params: 0,
+            },
             argv: argv.as_mut_ptr(),
             result_rc,
             root_result: None,
             start: None,
             resume: None,
+            resume_io: None,
             job: None,
         };
         // SAFETY: `image`の表は`self`のもので、呼び出しの間生きていて変わらない。どの`Str`も`String`から作る。どの

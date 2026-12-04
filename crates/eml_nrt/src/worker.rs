@@ -169,7 +169,7 @@ impl<'t> Worker<'t> {
     }
 
     /// `at`での`fault`の誤り。関数の名前は、そのアドレスをコードに含む関数のものである。
-    fn error_at(&self, fault: RunFault, at: Option<At>) -> RuntimeError {
+    pub(crate) fn error_at(&self, fault: RunFault, at: Option<At>) -> RuntimeError {
         let Some(row) = at.and_then(|at| self.function(at.function)) else {
             return RuntimeError::Fault {
                 fault,

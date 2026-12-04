@@ -20,7 +20,7 @@ use crate::enter::{FATAL_FAULT, FATAL_PANICKED, FATAL_RECORDED, Fatal};
 use crate::image::{Door, Entrances};
 use crate::limits;
 use crate::mode::Engine;
-use crate::worker::{Current, NATIVE_CODE, Running, Worker};
+use crate::worker::{At, Current, NATIVE_CODE, Running, Worker};
 
 /// タスクの項と仕事の項に入るときの`argv`の語の数。`Entry`の腕は3語まで書く。`argv[0]`に閉包か継続を書き、再開では
 /// `argv[1]`に起こしを、`argv[2]`に操作の番号を書く。`Job`の腕は`argv[0]`に閉包を書く。どの`Door`も結果を`argv[0]`に
@@ -150,7 +150,7 @@ impl<'t, M: Engine> Exec for NativeExec<'t, M> {
             // SAFETY: SM-5。`this`から導いた借用はどれも生きていない
             Err(error) => return unsafe { stop(this, error) },
         };
-        let Door { thunk, code } = door;
+        let Door { thunk, code, .. } = door;
         // SAFETY: `run`の約束 (`Door`を`argv`で呼ぶことと、K-2)。`ctx`は`this`から導いた場所で、この呼び出しを
         // またいで参照を持たない。`argv`は、根の項では`entrances.argv`で、ほかの項ではこのフレームの`ARGV_WORDS`語で
         // あり、どちらもこのworkerのスレッドだけが使う
@@ -200,7 +200,13 @@ unsafe fn opened<M: Engine>(
     // SAFETY: 呼ぶ側の約束。この2つの借用は、この関数が戻ると終わる
     let (ctx, worker) = unsafe { (&mut *ctx_of(this), &mut *worker_of(this)) };
     let (kind, door) = match item {
-        Item::Root(Root::Main) => (Running::Root(Root::Main), entrances.main),
+        Item::Root(Root::Main) => {
+            // 根の項の最初は`main`なので、ここで断れば、プログラムのコードはまだ何も動いていない
+            if let Some(error) = refused(worker, &entrances) {
+                return Err(error);
+            }
+            (Running::Root(Root::Main), entrances.main)
+        }
         Item::Root(Root::Result) => match (entrances.root_result, worker.root.take()) {
             (Some(door), Some(root)) => {
                 // SAFETY: 呼ぶ側の約束により、根の項の`argv`は`entrances.argv`で、`run`の約束により少なくとも1語の
@@ -218,9 +224,13 @@ unsafe fn opened<M: Engine>(
             // 捨てる
             let door = match entry.kind {
                 EntryKind::Start => entrances.start.ok_or("a task start has no entry"),
-                EntryKind::Resume { .. } | EntryKind::ResumeIo { .. } => {
+                EntryKind::Resume { .. } => {
                     entrances.resume.ok_or("a task resumption has no entry")
                 }
+                // 操作の待ちからの再開は、操作の番号も受け取る所にだけ入る (docs/spec/native.mdの「タスク」)
+                EntryKind::ResumeIo { .. } => entrances
+                    .resume_io
+                    .ok_or("a task resumption from an operation has no entry"),
             }
             .map_err(internal)?;
             // SAFETY: 呼ぶ側の約束。`entry`はループが、K-1の許す`Runnable`か、エンジンかループが`cells`の関数から
@@ -252,6 +262,32 @@ unsafe fn opened<M: Engine>(
         limits::of_item(matches!(kind, Running::Task(_))),
     );
     Ok(door)
+}
+
+/// runがエントリに渡すものを、入るコードが取らなければ、その誤り。始めの関数がなければ`main`はエントリで、何も
+/// 取らない。あれば`main`は始めの関数で何も取らず、`root_result`のエントリは根の`Task`を1つ取る。数の合わない
+/// 関数を走らせると、引数でない語を物体として読みうるので、どのビルドでも、根の項がコードに入る前に断る。文言は
+/// VMと同じである (docs/spec/lir.mdの「エンジンの約束」)。
+fn refused(worker: &Worker<'_>, entrances: &Entrances) -> Option<RuntimeError> {
+    let (door, what) = match entrances.root_result {
+        None if entrances.main.params != 0 => {
+            (entrances.main, "the entry function takes parameters")
+        }
+        Some(_) if entrances.main.params != 0 => {
+            (entrances.main, "the start function takes parameters")
+        }
+        Some(result) if result.params != 1 => {
+            (result, "the entry function does not take one parameter")
+        }
+        _ => return None,
+    };
+    Some(worker.error_at(
+        RunFault::Internal(what),
+        Some(At {
+            function: door.code.addr(),
+            site: None,
+        }),
+    ))
 }
 
 /// タスクの項を`cells`で開き、項が入る`Door`の引数を`argv`に置く。
@@ -408,8 +444,8 @@ unsafe fn finished_task<M: Engine>(
         let here = unsafe { core.here() };
         // SAFETY: C1: `ctx`はこのworkerのスレッドの`Ctx`で、`here`はこのworkerの核のもので、ヒープの今のworkerは
         // タスクのIDである。C2: 終わり方の語は、呼ぶ側の約束 (`run`の約束のK-3) により、項が入った`Door`かそれが
-        // 呼ぶものがタスクのIDの下で預け、参照を1つ渡したものである。K-3のとおり、預けるランタイムの
-        // エントリはまだないので、今預けるのはこのcrateの代役だけである。C3: 登録表はこのrunのもので、`cells`の関数と、
+        // 呼ぶものがタスクのIDの下で預け、参照を1つ渡したものである。預けるのは終わり方の行のエントリ
+        // (`eml_x_AsyncFinishOk`など) か、このcrateの代役である。C3: 登録表はこのrunのもので、`cells`の関数と、
         // K-1を守る呼び手だけが動かしてきた。登録表のlockは`finish`の中で取って放し、その間に核のメソッドを呼ばない
         unsafe { cells::finish(core.shared(), &here, ctx, cell, outcome, 0, &mut out) }
             .map_err(cell_fault)?;
@@ -556,6 +592,7 @@ mod tests {
             let door = Door {
                 thunk: nothing,
                 code: std::ptr::null(),
+                params: 0,
             };
             let entrances = Entrances {
                 main: door,
@@ -564,6 +601,7 @@ mod tests {
                 root_result: None,
                 start: Some(door),
                 resume: Some(door),
+                resume_io: Some(door),
                 job: Some(door),
             };
             let exec = NativeExec::new(
@@ -624,6 +662,7 @@ mod tests {
             let door = Door {
                 thunk: nothing,
                 code: std::ptr::null(),
+                params: 0,
             };
             let entrances = Entrances {
                 main: door,
@@ -632,6 +671,7 @@ mod tests {
                 root_result: None,
                 start: Some(door),
                 resume: Some(door),
+                resume_io: Some(door),
                 job: Some(door),
             };
             let exec = NativeExec::new(
@@ -780,6 +820,7 @@ pub(crate) mod tasks {
             Door {
                 thunk: trampoline,
                 code: (&raw const *self).cast(),
+                params: 0,
             }
         }
     }
@@ -812,20 +853,32 @@ pub(crate) mod tasks {
         }
     }
 
-    /// runの4つの入口の代役。
+    /// runの5つの入口の代役。
     pub(crate) struct Stands<'a> {
         pub(crate) main: Stand<'a>,
         pub(crate) start: Stand<'a>,
         pub(crate) resume: Stand<'a>,
+        pub(crate) resume_io: Stand<'a>,
         pub(crate) job: Stand<'a>,
     }
 
     impl Stands<'_> {
-        fn panicked(&self) -> Vec<String> {
-            [&self.main, &self.start, &self.resume, &self.job]
-                .into_iter()
-                .filter_map(|stand| stand.panicked.lock().unwrap().clone())
-                .collect()
+        pub(crate) fn panicked(&self) -> Vec<String> {
+            [
+                &self.main,
+                &self.start,
+                &self.resume,
+                &self.resume_io,
+                &self.job,
+            ]
+            .into_iter()
+            .filter_map(|stand| stand.panicked.lock().unwrap().clone())
+            .collect()
+        }
+
+        /// `start`、`resume`、`resume_io`、`job`の`Door`。
+        fn doors(&self) -> [Option<Door>; 4] {
+            [&self.start, &self.resume, &self.resume_io, &self.job].map(|stand| Some(stand.door()))
         }
     }
 
@@ -882,10 +935,11 @@ pub(crate) mod tasks {
     }
 
     /// 根の`Task`を受け取り、`()`を結果に書くエントリ。
-    fn unit_result() -> Door {
+    pub(crate) fn unit_result() -> Door {
         Door {
             thunk: result_unit,
             code: std::ptr::null(),
+            params: 1,
         }
     }
 
@@ -902,16 +956,13 @@ pub(crate) mod tasks {
     ) -> Result<Finished, RuntimeError> {
         // SAFETY: 呼ぶ側の約束。`trampoline`は代役を呼ぶだけである
         unsafe {
-            run_doors(
-                [
-                    stands.main.door(),
-                    stands.start.door(),
-                    stands.resume.door(),
-                    stands.job.door(),
-                ],
+            run_entrances(
+                stands.main.door(),
+                stands.doors(),
                 unit_result(),
                 workers,
                 sched,
+                Room::default(),
             )
         }
         .inspect(|_| assert_eq!(stands.panicked(), Vec::<String>::new()))
@@ -929,16 +980,16 @@ pub(crate) mod tasks {
     ) -> Result<Finished, RuntimeError> {
         // SAFETY: 呼ぶ側の約束。`trampoline`は代役を呼ぶだけである
         unsafe {
-            run_doors(
-                [
-                    stands.main.door(),
-                    stands.start.door(),
-                    stands.resume.door(),
-                    stands.job.door(),
-                ],
-                result.door(),
+            run_entrances(
+                stands.main.door(),
+                stands.doors(),
+                Door {
+                    params: 1,
+                    ..result.door()
+                },
                 workers,
                 sched,
+                Room::default(),
             )
         }
         .inspect(|_| {
@@ -949,7 +1000,7 @@ pub(crate) mod tasks {
     }
 
     /// `run_stands`と同じだが、入口は`doors`の`[main, start, resume, job]`で、根の`Task`を受け取るエントリは`result`
-    /// である。
+    /// である。`resume_io`の`Door`はrunに渡さない。
     ///
     /// # Safety
     /// どの`Door`も、`run_stands`の代役の約束を守るthunkとそのコードである。
@@ -964,7 +1015,7 @@ pub(crate) mod tasks {
         unsafe {
             run_entrances(
                 main,
-                [Some(start), Some(resume), Some(job)],
+                [Some(start), Some(resume), None, Some(job)],
                 result,
                 workers,
                 sched,
@@ -998,12 +1049,11 @@ pub(crate) mod tasks {
         workers: usize,
         room: Room,
     ) -> Result<Finished, RuntimeError> {
-        let doors = [&stands.start, &stands.resume, &stands.job].map(|stand| Some(stand.door()));
         // SAFETY: 呼ぶ側の約束。`trampoline`は代役を呼ぶだけである
         unsafe {
             run_entrances(
                 stands.main.door(),
-                doors,
+                stands.doors(),
                 unit_result(),
                 workers,
                 Sched::Sequential,
@@ -1013,19 +1063,46 @@ pub(crate) mod tasks {
         .inspect(|_| assert_eq!(stands.panicked(), Vec::<String>::new()))
     }
 
-    /// `run_doors`と同じだが、`start`、`resume`、`job`の`Door`は`doors`の順で、`None`のものはrunに渡さない。
+    /// `run_doors`と同じだが、`start`、`resume`、`resume_io`、`job`の`Door`は`doors`の順で、`None`のものはrunに渡さない。
     ///
     /// # Safety
     /// `run_doors`と同じ。
-    unsafe fn run_entrances(
+    pub(crate) unsafe fn run_entrances(
         main: Door,
-        doors: [Option<Door>; 3],
+        doors: [Option<Door>; 4],
         result: Door,
         workers: usize,
         sched: Sched,
         room: Room,
     ) -> Result<Finished, RuntimeError> {
-        let [start, resume, job] = doors;
+        let mut config = config(workers);
+        config.sched = sched;
+        // SAFETY: 呼ぶ側の約束
+        unsafe { run_configured(main, doors, Some(result), config, room) }
+    }
+
+    /// 分かれた席で`workers`個のworkerのrunの設定。
+    pub(crate) fn config(workers: usize) -> RunConfig {
+        let mut config = RunConfig::default().with_control(Arc::new(Control::new(Limits {
+            workers,
+            ..Limits::default()
+        })));
+        config.seat = Seat::Separate;
+        config
+    }
+
+    /// `run_entrances`と同じだが、runの設定は`config`で、`result`がなければ`main`がエントリである。
+    ///
+    /// # Safety
+    /// `run_doors`と同じ。
+    pub(crate) unsafe fn run_configured(
+        main: Door,
+        doors: [Option<Door>; 4],
+        result: Option<Door>,
+        config: RunConfig,
+        room: Room,
+    ) -> Result<Finished, RuntimeError> {
+        let [start, resume, resume_io, job] = doors;
         let image = Image {
             functions: Slice::new(&[]),
             files: Slice::new(&[]),
@@ -1040,17 +1117,12 @@ pub(crate) mod tasks {
             main,
             argv: argv.as_mut_ptr(),
             result_rc: false,
-            root_result: Some(result),
+            root_result: result,
             start,
             resume,
+            resume_io,
             job,
         };
-        let mut config = RunConfig::default().with_control(Arc::new(Control::new(Limits {
-            workers,
-            ..Limits::default()
-        })));
-        config.seat = Seat::Separate;
-        config.sched = sched;
         let options = Options {
             census: Census::Check,
             stack: room.stack,
@@ -1171,6 +1243,7 @@ pub(crate) mod tasks {
                 deposit(worker);
             }),
             resume: Stand::idle(),
+            resume_io: Stand::idle(),
             job: Stand::idle(),
         };
         // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値か自分が作った物体だけを渡す
@@ -1208,6 +1281,7 @@ pub(crate) mod tasks {
                 deposit(worker);
             }),
             resume: Stand::idle(),
+            resume_io: Stand::idle(),
             job: Stand::idle(),
         };
         // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値か自分が作った物体だけを渡す
@@ -1249,6 +1323,7 @@ pub(crate) mod tasks {
                 wakes.lock().unwrap().push((k, wake.bits() as i64));
                 deposit(worker);
             }),
+            resume_io: Stand::idle(),
             job: Stand::idle(),
         };
         // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値か自分が作った物体だけを渡す
@@ -1274,6 +1349,7 @@ pub(crate) mod tasks {
                 wakes.lock().unwrap().push((k, wake.bits() as i64));
                 deposit(worker);
             }),
+            resume_io: Stand::idle(),
             job: Stand::idle(),
         };
         // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値か自分が作った物体だけを渡す
@@ -1320,6 +1396,7 @@ pub(crate) mod tasks {
                 order.lock().unwrap().push(("resume", k.imm_value()));
                 deposit(worker);
             }),
+            resume_io: Stand::idle(),
             job: Stand::idle(),
         };
         // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値か自分が作った物体だけを渡す
@@ -1375,6 +1452,7 @@ pub(crate) mod tasks {
                 }
                 deposit(worker);
             }),
+            resume_io: Stand::idle(),
             job: Stand::new(|ctx, _, argv| {
                 argvs.lock().unwrap().push(("job", argv as usize));
                 // SAFETY: `job`の`Door`の`argv[0]`は仕事の閉包で、結果をそこに書く
@@ -1440,6 +1518,7 @@ pub(crate) mod tasks {
                 deposit(worker);
             }),
             resume: Stand::idle(),
+            resume_io: Stand::idle(),
             job: Stand::idle(),
         };
         // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値だけを渡す
@@ -1489,6 +1568,7 @@ pub(crate) mod tasks {
                 deposit(worker);
             }),
             resume: Stand::idle(),
+            resume_io: Stand::idle(),
             job: Stand::idle(),
         };
         let result = Stand::new(|_, _, argv| {
@@ -1532,7 +1612,8 @@ pub(crate) mod tasks {
                     op: 42,
                 });
             }),
-            resume: Stand::new(|_, worker, argv| {
+            resume: Stand::idle(),
+            resume_io: Stand::new(|_, worker, argv| {
                 // SAFETY: `ResumeIo`の項の`argv`は、継続と起こしと操作の番号を持つ
                 let [k, wake, op] = [0, 1, 2].map(|j| unsafe { argv.add(j).read() });
                 resumed
@@ -1561,6 +1642,7 @@ pub(crate) mod tasks {
                 unsafe { ctx.exit_abort() }.unwrap();
             }),
             resume: Stand::idle(),
+            resume_io: Stand::idle(),
             job: Stand::idle(),
         };
         // SAFETY: 代役は`cells`と核に何も渡さない
@@ -1590,6 +1672,7 @@ pub(crate) mod tasks {
                 *resumed.lock().unwrap() += 1;
                 deposit(worker);
             }),
+            resume_io: Stand::idle(),
             job: Stand::new(|ctx, worker, _| {
                 worker.exit = Some(4);
                 // SAFETY: 項の`Ctx`は中断の途中でない
@@ -1615,6 +1698,7 @@ pub(crate) mod tasks {
                 assert!(run.unwrap().is_none(), "the gate is closed");
             }),
             resume: Stand::idle(),
+            resume_io: Stand::idle(),
             job: Stand::idle(),
         };
         // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値か自分が作った物体だけを渡す
@@ -1631,8 +1715,10 @@ pub(crate) mod tasks {
         stands: &Stands<'_>,
         absent: [bool; 3],
     ) -> Result<Finished, RuntimeError> {
-        let doors = [&stands.start, &stands.resume, &stands.job];
-        let doors = [0, 1, 2].map(|j| (!absent[j]).then(|| doors[j].door()));
+        let [start, resume, resume_io, job] = stands.doors();
+        let [start, resume, job] =
+            [(0, start), (1, resume), (2, job)].map(|(j, door)| door.filter(|_| !absent[j]));
+        let doors = [start, resume, resume_io, job];
         // SAFETY: 呼ぶ側の約束。`trampoline`は代役を呼ぶだけである
         let ran = unsafe {
             run_entrances(
@@ -1666,6 +1752,7 @@ pub(crate) mod tasks {
                 }),
                 start: Stand::new(|_, _, _| panic!("the task starts without a door")),
                 resume: Stand::idle(),
+                resume_io: Stand::idle(),
                 job: Stand::idle(),
             };
             // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と自分が作った物体だけを渡す
@@ -1687,6 +1774,7 @@ pub(crate) mod tasks {
                     worker.core.schedule(run);
                 }),
                 resume: Stand::new(|_, _, _| panic!("the task resumes without a door")),
+                resume_io: Stand::idle(),
                 job: Stand::idle(),
             };
             // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値だけを渡す
@@ -1716,6 +1804,7 @@ pub(crate) mod tasks {
                     assert!(run.unwrap().is_none(), "the job has not run");
                 }),
                 resume: Stand::idle(),
+                resume_io: Stand::idle(),
                 job: Stand::new(|_, _, _| panic!("the job runs without a door")),
             };
             // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値だけを渡す
@@ -1766,6 +1855,7 @@ pub(crate) mod tasks {
             let start = Door {
                 thunk: records as Thunk,
                 code: std::ptr::null(),
+                params: 0,
             };
             let doors = [main.door(), start, idle.door(), idle.door()];
             // SAFETY: `records`は`eml_enter`の中で記録の行を呼ぶだけである
@@ -1793,6 +1883,7 @@ pub(crate) mod tasks {
             let job = Door {
                 thunk: records as Thunk,
                 code: std::ptr::null(),
+                params: 0,
             };
             let doors = [main.door(), start.door(), idle.door(), job];
             // SAFETY: `records`は`eml_enter`の中で記録の行を呼ぶだけである
@@ -1816,6 +1907,7 @@ pub(crate) mod tasks {
                     });
                 }),
                 resume: Stand::idle(),
+                resume_io: Stand::idle(),
                 job: Stand::idle(),
             };
             // SAFETY: 代役は自分のセルとIDについて、語が即値の`Runnable`を手で作って積む。K-1の2つ目の場合で、
@@ -1845,6 +1937,7 @@ pub(crate) mod tasks {
                     });
                 }),
                 resume: Stand::idle(),
+                resume_io: Stand::idle(),
                 job: Stand::idle(),
             };
             // SAFETY: 代役は自分のセルとIDについて、語が即値の`Runnable`を手で作って積む。K-1の2つ目の場合で、
@@ -1856,6 +1949,193 @@ pub(crate) mod tasks {
                     "a task resumes without waiting"
                 )))
             );
+        }
+    }
+
+    /// 項の種類ごとの入る所と、根の項の前の確かめ (docs/spec/native.mdの「実行の始めと終わり」)。
+    mod doors {
+        use super::*;
+
+        /// 根の項がコードに入る前に断るrunの誤り。どの代役も動かない。
+        fn refused(what: &'static str) -> Result<Finished, RuntimeError> {
+            Err(super::super::internal(what))
+        }
+
+        /// 動くと失敗する代役。
+        fn never<'a>(what: &'static str) -> Stand<'a> {
+            Stand::new(move |_, _, _| panic!("{what}"))
+        }
+
+        /// `Resume`の項は`resume`に、`ResumeIo`の項は`resume_io`に入り、どちらも別の種類の項を受けない。タスクは
+        /// `ready`が返す`Resume`を手で`ResumeIo`に替えて積み、`resume_io`の中でもう一度`ready`して、今度はそのまま積む。
+        #[test]
+        fn each_resumption_enters_the_door_of_its_kind() {
+            let entered = Mutex::new(Vec::new());
+            let ready = |worker: &mut Worker<'_>, k: i64| {
+                let me = current(worker);
+                worker.core.shared().lock().ready(me, Word::imm(k)).unwrap()
+            };
+            let stands = Stands {
+                main: one_task(|_| Word::UNIT),
+                start: Stand::new(|_, worker, _| {
+                    let Runnable::Resume {
+                        cell,
+                        worker: id,
+                        k,
+                        wake,
+                    } = ready(worker, 7)
+                    else {
+                        panic!("`ready` resumes the task");
+                    };
+                    worker.core.schedule(Runnable::ResumeIo {
+                        cell,
+                        worker: id,
+                        k,
+                        wake,
+                        op: 42,
+                    });
+                }),
+                resume: Stand::new(|_, worker, argv| {
+                    // SAFETY: `Resume`の項の`argv`は、継続と起こしと`()`を持つ
+                    let [k, _, op] = [0, 1, 2].map(|j| unsafe { argv.add(j).read() });
+                    entered.lock().unwrap().push(("resume", k, op));
+                    deposit(worker);
+                }),
+                resume_io: Stand::new(|_, worker, argv| {
+                    // SAFETY: `ResumeIo`の項の`argv`は、継続と起こしと操作の番号を持つ
+                    let [k, _, op] = [0, 1, 2].map(|j| unsafe { argv.add(j).read() });
+                    entered.lock().unwrap().push(("resume_io", k, op));
+                    let run = ready(worker, 8);
+                    worker.core.schedule(run);
+                }),
+                job: Stand::idle(),
+            };
+            // SAFETY: `Runnable`は、`ready`がタスク自身のセルについて返したものか、それに操作の番号を足したもので、
+            // セル、ID、即値の継続は同じである。K-1の2つ目の場合である
+            let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
+            assert!(finished.is_ok(), "{finished:?}");
+            assert_eq!(
+                *entered.lock().unwrap(),
+                [
+                    ("resume_io", Word::imm(7), Word::from_bits(42)),
+                    ("resume", Word::imm(8), Word::UNIT),
+                ]
+            );
+        }
+
+        /// `resume_io`の`Door`がなければ、操作の待ちから再開する項は内部の誤りでrunを止め、`resume`には入らない。
+        #[test]
+        fn a_resumption_from_an_operation_without_its_door_stops_the_run() {
+            let stands = Stands {
+                main: one_task(|_| Word::UNIT),
+                start: Stand::new(|_, worker, _| {
+                    let me = current(worker);
+                    let run = worker.core.shared().lock().ready(me, Word::UNIT).unwrap();
+                    let Runnable::Resume {
+                        cell,
+                        worker: id,
+                        k,
+                        wake,
+                    } = run
+                    else {
+                        panic!("`ready` resumes the task");
+                    };
+                    worker.core.schedule(Runnable::ResumeIo {
+                        cell,
+                        worker: id,
+                        k,
+                        wake,
+                        op: 1,
+                    });
+                }),
+                resume: never("an operation's resumption enters `resume`"),
+                resume_io: Stand::idle(),
+                job: Stand::idle(),
+            };
+            let [start, resume, _, job] = stands.doors();
+            // SAFETY: `each_resumption_enters_the_door_of_its_kind`と同じ
+            let ran = unsafe {
+                run_configured(
+                    stands.main.door(),
+                    [start, resume, None, job],
+                    Some(unit_result()),
+                    config(1),
+                    Room::default(),
+                )
+            };
+            assert_eq!(stands.panicked(), Vec::<String>::new());
+            assert_eq!(
+                ran,
+                refused("a task resumption from an operation has no entry")
+            );
+        }
+
+        /// 根の項の`Door`のうち`main`と`result`のものでrunを流す。`main`の代役は動いてはならない。
+        ///
+        /// # Safety
+        /// 代役は動かず、どの`Door`も`trampoline`か`unit_result`のものである。
+        unsafe fn run_root(main: Door, result: Option<Door>) -> Result<Finished, RuntimeError> {
+            // SAFETY: 呼ぶ側の約束
+            unsafe { run_configured(main, [None; 4], result, config(1), Room::default()) }
+        }
+
+        /// 始めの関数のない`main`が仮引数を取れば、runはそれに入る前に断る。文言はVMと同じである。
+        #[test]
+        fn an_entry_that_takes_a_parameter_is_refused() {
+            let main = never("the entry runs");
+            let door = Door {
+                params: 1,
+                ..main.door()
+            };
+            // SAFETY: 代役は動かない
+            let ran = unsafe { run_root(door, None) };
+            assert_eq!(main.panicked.lock().unwrap().clone(), None);
+            assert_eq!(ran, refused("the entry function takes parameters"));
+        }
+
+        /// 始めの関数のあるrunでは、始めの関数は仮引数を取らず、エントリはちょうど1つ取る。どちらかが違えば、runは
+        /// 始めの関数に入る前に断る。
+        #[test]
+        fn a_root_whose_functions_do_not_take_what_the_run_passes_is_refused() {
+            let main = never("the start function runs");
+            for (main_params, result_params, what) in [
+                (1, 1, "the start function takes parameters"),
+                (0, 0, "the entry function does not take one parameter"),
+                (0, 2, "the entry function does not take one parameter"),
+            ] {
+                let door = Door {
+                    params: main_params,
+                    ..main.door()
+                };
+                let result = Door {
+                    params: result_params,
+                    ..unit_result()
+                };
+                // SAFETY: 代役は動かない
+                let ran = unsafe { run_root(door, Some(result)) };
+                assert_eq!(ran, refused(what));
+            }
+            assert_eq!(main.panicked.lock().unwrap().clone(), None);
+        }
+
+        /// 数の合う根の関数はそのまま動く。
+        #[test]
+        fn a_root_whose_functions_take_what_the_run_passes_runs() {
+            let ran_main = std::sync::atomic::AtomicBool::new(false);
+            let stands = Stands {
+                main: one_task(|_| {
+                    ran_main.store(true, std::sync::atomic::Ordering::SeqCst);
+                    Word::UNIT
+                }),
+                start: Stand::new(|_, worker, _| deposit(worker)),
+                resume: Stand::idle(),
+                resume_io: Stand::idle(),
+                job: Stand::idle(),
+            };
+            // SAFETY: 代役は根のスコープを開き、即値の閉包のタスクを1つ置いて、その終わり方を預ける
+            let ran = unsafe { run_stands(&stands, 1, Sched::Sequential) };
+            assert!(ran.is_ok(), "{ran:?}");
+            assert!(ran_main.load(std::sync::atomic::Ordering::SeqCst));
         }
     }
 }

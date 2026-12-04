@@ -1,0 +1,358 @@
+//! `Std.Async`の行のうち、タスクを始め、待ち、終わり方を預け、結果を受け取る行のエントリ (docs/spec/native.mdの
+//! 「タスク」)。どの行の振る舞いも、VMの`Async`の命令の腕と同じである (docs/spec/vm.mdの「`Async` のタスク」)。ただし、
+//! `AsyncRootStart`は`main`を待たせず、`AsyncOpReady`は`FAST_YIELD`の後に集めない。
+//! 待つ行は、`cells`が返した再開の仕事を`WorkerCore::schedule`で積んで戻る。タスクの項は、行が戻った後に生成した
+//! コードが戻ることで終わる。
+#![allow(unsafe_code)]
+
+use eml_rt::Word;
+use eml_sched::cells::{self, Depot, IoWork, Outcome, Runnable, Take};
+
+use super::{Aside, TaskCx};
+use crate::worker::Running;
+
+/// `cells`が返した仕事があれば、準備のできた列の後ろに積む。
+fn schedule_some<M: eml_rt::Mode>(cx: &mut TaskCx<'_, M>, run: Option<Runnable>) {
+    if let Some(run) = run {
+        cx.core.schedule(run);
+    }
+}
+
+/// 終わり方を預けてよいか。項がまだ何も預けていないタスクの項の中でだけ預けられる。
+fn may_deposit<M: eml_rt::Mode>(cx: &TaskCx<'_, M>) -> Result<(), Aside> {
+    if !matches!(cx.cur.kind, Running::Task(_)) || cx.cur.outcome.is_some() {
+        return Err(Aside::internal("a task finishes twice or outside a task"));
+    }
+    Ok(())
+}
+
+/// 動いているタスクの終わり方を`Current`に預ける。核に渡すのは、項が戻った後の`NativeExec::enter`である。先に渡すと、
+/// 起こした側がセルを放してタスクのIDを退かせたときに、まだ動いているタスクの物体が残る (docs/spec/vm.mdの
+/// 「`Async` のタスク」)。
+///
+/// # Safety
+/// 同じ行の中で、先に`may_deposit`が`Ok`を返した。`Outcome::Value`の語は、`Depot::publish`がタスクのIDへ預けた参照で、
+/// 呼ぶ側はそれを渡す。`enter`はこれを`cells::finish`に渡すので、その語はC2を守る。
+unsafe fn deposit<M: eml_rt::Mode>(cx: &mut TaskCx<'_, M>, outcome: Outcome) {
+    cx.cur.outcome = Some(outcome);
+}
+
+/// 閉包`g`のタスクをスコープ`scope`に置き、そのハンドルを返す。持ち主が自分なら、始める仕事を積む。`spawner`は今の
+/// 項のIDである。
+///
+/// # Safety
+/// `TaskCx`の約束。`g`は閉包で、呼ぶ側はその参照を1つ渡す。
+unsafe fn start<M: eml_rt::Mode>(
+    cx: &mut TaskCx<'_, M>,
+    scope: cells::CellRef,
+    owner: u32,
+    g: Word,
+) -> Result<(Word, Option<Runnable>), Aside> {
+    // `Registry::start`は登録表のlockの下で閉包に印を付けるので、ほかのスレッドから受けた解放はlockの前に取り込む
+    // (docs/spec/object-model.mdの「別のスレッドからの解放」)
+    cx.ctx.reclaim_if_due();
+    let spawner = cx.ctx.heap().worker();
+    let started = {
+        // SAFETY: `Here`は`Registry::start`にだけ渡す (docs/spec/runtime.mdの「信頼の一覧」のSM-7)
+        let here = unsafe { cx.core.here() };
+        // SAFETY: C1: `ctx`はこのworkerのスレッドの`Ctx`で、`here`はこのworkerの核のもので、`spawner`はヒープの今の
+        // workerである。C2: `g`は呼ぶ側の約束により閉包の参照で、セッションの根は渡さない。C3: 登録表はこのrunのもので、
+        // lockを持つ間は核のメソッドを呼ばない
+        unsafe {
+            cx.core
+                .shared()
+                .lock()
+                .start(cx.ctx, &here, scope, spawner, owner, g, &[], false)
+        }?
+    };
+    let (cell, run) = started.ok_or(Aside::internal("a task starts in a closed scope"))?;
+    // SAFETY: C1は上と同じで、`cell`は直前の`start`がこのrunの登録表に作ったタスクのセルである
+    let handle = unsafe { cells::task_handle(cx.ctx, cx.core.shared(), cell) };
+    Ok((handle, run))
+}
+
+task_rows! {
+    pub(crate) const ASYNC_ENTRIES;
+
+    /// 今のタスクのスコープに閉包`g`のタスクを置き、ハンドルを返す。持ち主はworker 1..N-1を順に回る。固定した
+    /// タスクはまだネイティブのコードにないので、固定しない持ち主を求める (docs/spec/runtime.mdの「メインのworker」)。
+    [spends] fn AsyncStartRaw(cx, g: tobj) -> obj {
+        let cell = cx.cell()?;
+        let scope = cx.core.shared().lock().current_of(cell)?;
+        let owner = cx.core.next_owner(false);
+        // SAFETY: `TaskCx`の約束。`g`は生成したコードが渡す閉包の参照である
+        let (handle, run) = unsafe { start(cx, scope, owner, g) }?;
+        // ほかのworkerに置いたタスクは、`Place`を受けた持ち主が始める
+        schedule_some(cx, run);
+        Ok(handle)
+    }
+
+    /// 根のスコープを開き、そこに閉包`g`のタスクをこのworkerで置き、そのハンドルを返す。根は`main`の項からだけ始まる。
+    /// ループは`main`が戻ったときに根を1回だけ読むので、ここで核に置く (docs/spec/runtime.mdの「根」)。
+    [spends] fn AsyncRootStart(cx, g: tobj) -> obj {
+        if !matches!(cx.cur.kind, Running::Root(eml_sched::job::Root::Main)) {
+            return Err(Aside::internal("a root starts outside the main item"));
+        }
+        let root = cx.core.shared().lock().open_root()?;
+        let me = cx.core.index();
+        // SAFETY: `TaskCx`の約束。`g`は生成したコードが渡す閉包の参照である
+        let (handle, run) = unsafe { start(cx, root, me, g) }?;
+        let run = run.ok_or(Aside::internal("a root task is placed elsewhere"))?;
+        cx.core.schedule(run);
+        cx.core.set_root(root);
+        Ok(handle)
+    }
+
+    /// 成功の終わり方`value`を預ける。値には、タスクのIDに預けた印を付ける。`take`が同じIDから受け取る。
+    fn AsyncFinishOk(cx, value: tobj) -> unit {
+        // 確かめてから値に印を付けるので、断った預けは何も共有にしない
+        may_deposit(cx)?;
+        // 項はタスクのIDの下で動くので、ヒープの今のworkerがタスクのIDである
+        let worker = cx.ctx.heap().worker();
+        // SAFETY: C1: `ctx`はこのworkerのスレッドの`Ctx`である。C2: `value`は生成したコードが渡す語で、その参照を
+        // 1つ持つ。C3: 預かるIDはこのタスクのセルのIDである
+        let value = unsafe { Depot::of(worker).publish(cx.ctx, value) }?;
+        // SAFETY: 上で確かめ、値は今タスクのIDへ預けた
+        unsafe { deposit(cx, Outcome::Value(value)) };
+        Ok(())
+    }
+
+    /// IOの失敗の終わり方を預ける。文言はRustの文字列に写すので、失敗の語は持ち主をまたがない。写すと文字列の参照も
+    /// 手放す。
+    fn AsyncFinishIo(cx, kind: enum, message: obj) -> unit {
+        may_deposit(cx)?;
+        // SAFETY: `TaskCx`の約束。`message`は生きている文字列の参照で、写すとそれを手放す
+        let message = unsafe { cx.ctx.copy_string(message, usize::MAX) }?;
+        // SAFETY: 上で確かめ、終わり方は語を持たない
+        unsafe { deposit(cx, Outcome::Io { kind, message }) };
+        Ok(())
+    }
+
+    /// panicの終わり方を預ける。文言の扱いは`AsyncFinishIo`と同じである。
+    fn AsyncFinishPanic(cx, message: obj) -> unit {
+        may_deposit(cx)?;
+        // SAFETY: `AsyncFinishIo`と同じ
+        let message = unsafe { cx.ctx.copy_string(message, usize::MAX) }?;
+        // SAFETY: `AsyncFinishIo`と同じ
+        unsafe { deposit(cx, Outcome::Panic(message)) };
+        Ok(())
+    }
+
+    /// 借りたハンドル`h`のセルの番号。
+    fn AsyncTaskCell(cx, h: obj) -> int {
+        // SAFETY: C1は`TaskCx`の約束による。C2: `h`は生成したコードが貸すハンドルである。C3: 登録表はこのrunのもの
+        // である
+        Ok(unsafe { cells::cell_of(cx.ctx, cx.core.shared(), h) }?)
+    }
+
+    /// ハンドル`h`を消費して、終わったタスクの値を返す。タスクの失敗は今のタスクで起こし直す。
+    [spends] fn AsyncTakeResult(cx, h: obj) -> tobj {
+        // SAFETY: C1は`TaskCx`の約束による。C2: `h`は生成したコードが渡すハンドルの参照である。C3: 登録表はこのrunの
+        // ものである
+        unsafe { cells::take(cx.core.shared(), cx.ctx, h, Take::Task, 0) }?.map_err(Aside::Raise)
+    }
+
+    /// 根の`Task`のハンドル`h`を消費して、その値を返す。ループは根のスコープが閉じてから結果の項を開くので、この行は
+    /// 待たない (docs/spec/native.mdの「タスク」)。
+    [spends] fn AsyncRootResult(cx, h: obj) -> tobj {
+        // SAFETY: `AsyncTakeResult`と同じ
+        unsafe { cells::take(cx.core.shared(), cx.ctx, h, Take::Run, 0) }?.map_err(Aside::Raise)
+    }
+
+    /// ハンドル`h`を手放し、終わったタスクのセルを放すか、持ち手のないタスクにする。
+    [spends] fn AsyncDetach(cx, h: obj) -> unit {
+        // SAFETY: `Here`は`cells::detach`にだけ渡す (SM-7)
+        let here = unsafe { cx.core.here() };
+        // SAFETY: C1: `here`はこのworkerの核のもので、ほかは`TaskCx`の約束による。C2: `h`は生成したコードが渡す
+        // ハンドルの参照である。C3: 登録表はこのrunのものである
+        Ok(unsafe { cells::detach(cx.core.shared(), &here, cx.ctx, h, false, 0) }?)
+    }
+
+    /// 継続`k`で、セル`c`が終わるか閉じるのを待つ。
+    [spends] fn AsyncPark(cx, c: int, k: tobj) -> unit {
+        let me = cx.cell()?;
+        let run = cx.core.shared().lock().park(c, me, k)?;
+        schedule_some(cx, run);
+        Ok(())
+    }
+
+    /// 継続`k`で実行待ちの列の後ろへ回る。
+    [spends] fn AsyncReady(cx, k: tobj) -> unit {
+        let me = cx.cell()?;
+        let run = cx.core.shared().lock().ready(me, k)?;
+        cx.core.schedule(run);
+        Ok(())
+    }
+
+    /// 継続`k`で`ms`ミリ秒眠る。0以下は譲りなので時計を読まない (docs/spec/vm.mdの「時間の待ち」)。
+    [spends] fn AsyncParkTime(cx, ms: int, k: tobj) -> unit {
+        let me = cx.cell()?;
+        // 時計は登録表のlockの前に読む。タイマーのある区画の上の`now_ceil`は登録表を取るためである
+        let now = if ms > 0 { cx.core.now_ceil()? } else { 0 };
+        let run = cx.core.shared().lock().park_time(now, ms, me, k)?;
+        schedule_some(cx, run);
+        Ok(())
+    }
+
+    /// 継続`k`で、スコープ`s`に属するタスクがなくなるまで待つ。
+    [spends] fn AsyncParkDrain(cx, s: int, k: tobj) -> unit {
+        let me = cx.cell()?;
+        let run = cx.core.shared().lock().park_drain(s, me, k)?;
+        schedule_some(cx, run);
+        Ok(())
+    }
+
+    /// 継続`k`で、channel `c`に送れるようになるまで待つ。
+    [spends] fn AsyncParkSend(cx, c: int, k: tobj) -> unit {
+        // SAFETY: `TaskCx`の約束。`k`は生成したコードが渡す継続の参照である
+        unsafe { park_chan(cx, c, k, true) }
+    }
+
+    /// 継続`k`で、channel `c`から受け取れるようになるまで待つ。
+    [spends] fn AsyncParkRecv(cx, c: int, k: tobj) -> unit {
+        // SAFETY: `AsyncParkSend`と同じ
+        unsafe { park_chan(cx, c, k, false) }
+    }
+
+    /// 継続`k`で、token `token`の操作が終わるまで待つ。
+    [spends] fn AsyncParkIo(cx, token: int, k: tobj) -> unit {
+        let me = cx.cell()?;
+        // SAFETY: `TaskCx`の約束
+        let run = unsafe { park_io(cx, me, token, None, k) }?;
+        schedule_some(cx, run);
+        Ok(())
+    }
+
+    /// `AsyncParkIo`に期限`ms`を付けた待ち。0以下は過ぎた期限なので時計を読まない。
+    [spends] fn AsyncParkIoUntil(cx, token: int, ms: int, k: tobj) -> unit {
+        let me = cx.cell()?;
+        // 時計はdriverを借りる前に読む (docs/spec/runtime.mdの「時計」)
+        let now = if ms > 0 { cx.core.now_ceil()? } else { 0 };
+        // SAFETY: `TaskCx`の約束
+        let run = unsafe { park_io(cx, me, token, Some((now, ms)), k) }?;
+        schedule_some(cx, run);
+        Ok(())
+    }
+
+    /// 速い道。token `token`の操作を待たずに続けてよいかを答える。`FAST_YIELD`は、VMとは違い、OSを見ずにそのまま返す。
+    /// stdの包みはそれを受けて譲る (docs/spec/native.mdの「タスク」)。
+    [spends] fn AsyncOpReady(cx, token: int, ms: int) -> int {
+        let me = cx.cell()?;
+        let mut work = IoWork::default();
+        let step = {
+            // SAFETY: `Here`は`cells`の関数にだけ渡す (SM-7)
+            let here = unsafe { cx.core.here() };
+            let mut cells = cx.core.shared().lock();
+            // SAFETY: C1: `here`はこのworkerの核のもので、ほかは`TaskCx`の約束による。C3: 登録表と`work`はこのrunの
+            // もので、lockを持つ間は核のメソッドを呼ばない
+            unsafe { cells.settle_token(cx.ctx, 0, token, me, &here, &mut work) }?;
+            cells.op_ready(token, ms, me)?
+        };
+        // SAFETY: driverの借用は`IoWork::cancel_on`にだけ渡す (SM-7)。予算はエントリが先に使った
+        let mut driver = unsafe { cx.core.own_driver() }?;
+        work.cancel_on(driver.as_deref_mut())?;
+        Ok(step)
+    }
+
+    /// 継続`k`でシグナル`signal`を待つ。見張りの語は、待ち手の列と同じ登録表の区間で書く。ほかのworkerの集める地点が
+    /// 書く値と順序を保つためである (docs/spec/vm.mdの「上限と割り込み」)。
+    [spends] fn AsyncParkSignal(cx, signal: int, k: tobj) -> unit {
+        let me = cx.cell()?;
+        // 見張りの語は核のものなので、登録表のlockを取る前に借りる
+        let control = cx.core.control();
+        let run = {
+            let mut cells = cx.core.shared().lock();
+            let run = cells.park_signal(signal, me, k)?;
+            cells.watch(control);
+            run
+        };
+        schedule_some(cx, run);
+        Ok(())
+    }
+}
+
+/// channel `c`の送り (`send`) か受け (`!send`) を待つ。登録が起こす送り手は、同じ区間で行き先を決める。
+///
+/// # Safety
+/// `TaskCx`の約束。`k`は継続で、呼ぶ側はその参照を1つ渡す。登録表は、後でそれを再開の項に渡す。
+unsafe fn park_chan<M: eml_rt::Mode>(
+    cx: &mut TaskCx<'_, M>,
+    c: i64,
+    k: Word,
+    send: bool,
+) -> Result<(), Aside> {
+    let me = cx.cell()?;
+    let mut runs = Vec::new();
+    {
+        // SAFETY: `Here`は`Registry::route`にだけ渡す (SM-7)
+        let here = unsafe { cx.core.here() };
+        let mut cells = cx.core.shared().lock();
+        let mut woken = Vec::new();
+        let run = if send {
+            cells.park_send(c, me, k, &mut woken)?
+        } else {
+            cells.park_recv(c, me, k, &mut woken)?
+        };
+        runs.extend(run);
+        cells.route(&mut woken, &here, &mut runs)?;
+    }
+    for run in runs {
+        cx.core.schedule(run);
+    }
+    Ok(())
+}
+
+/// タスク`me`が継続`k`で、token `token`の操作が終わるまで待つ。`until`があれば、切り上げて読んだ今と期限の長さである。
+/// driverは登録表の区間の外で借りる。最初の借用は登録表を取るためである (docs/spec/runtime.mdの「lockの順位」)。
+///
+/// # Safety
+/// `TaskCx`の約束。`k`は継続で、呼ぶ側はその参照を1つ渡す。
+unsafe fn park_io<M: eml_rt::Mode>(
+    cx: &mut TaskCx<'_, M>,
+    me: cells::CellRef,
+    token: i64,
+    until: Option<(u64, i64)>,
+    k: Word,
+) -> Result<Option<Runnable>, Aside> {
+    // SAFETY: driverの借用と`Here`は`cells`の関数にだけ渡す (SM-7)。予算はエントリが先に使った
+    let mut driver = unsafe { cx.core.own_driver() }?;
+    // SAFETY: 上と同じ
+    let here = unsafe { cx.core.here() };
+    let shared = cx.core.shared();
+    // SAFETY: C1: `ctx`はこのworkerのスレッドの`Ctx`で、`here`はこのworkerの核のもので、`me`は今のタスクのセルで
+    // ある。C2: `k`は呼ぶ側の約束により継続の参照である。C3: 登録表はこのrunのものである。C4: driverはこのworkerの
+    // 核がrunの時計から作ったもので、ヒープとdriverの寿命はrunの手順が守る
+    let run = unsafe {
+        match until {
+            None => cells::park_io(
+                shared,
+                &here,
+                cx.ctx,
+                driver.as_deref_mut(),
+                0,
+                token,
+                me,
+                k,
+            ),
+            Some((now, ms)) => cells::park_io_until(
+                shared,
+                &here,
+                cx.ctx,
+                driver.as_deref_mut(),
+                0,
+                now,
+                ms,
+                token,
+                me,
+                k,
+            ),
+        }
+    }?;
+    Ok(run)
+}
+
+#[cfg(all(test, not(miri)))]
+mod tasks;
+
+#[cfg(test)]
+mod scripts;

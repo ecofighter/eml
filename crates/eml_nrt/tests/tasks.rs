@@ -74,12 +74,14 @@ mod fatal {
             main: Door {
                 thunk,
                 code: std::ptr::null(),
+                params: 0,
             },
             argv: argv.as_mut_ptr(),
             result_rc: false,
             root_result: None,
             start: None,
             resume: None,
+            resume_io: None,
             job: None,
         };
         // SAFETY: `image`の表はこの呼び出しの間生きていて、代役のthunkは`argv`の中だけを読み書きし、記述子が述べる
