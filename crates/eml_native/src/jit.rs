@@ -22,7 +22,7 @@ use crate::abi::{Built, EntrySig, SigWords, jit_builder};
 use crate::lower::consts::Datum;
 use crate::lower::{self, names};
 use crate::mem::IoDriver;
-use crate::thunk::define_thunk;
+use crate::thunk::{define_job_thunk, define_thunk};
 
 /// マシンが定義した関数かthunkと、そのコードの範囲`[address, address + size)`。
 #[derive(Debug, Clone)]
@@ -283,6 +283,8 @@ pub struct NativeMachine {
     thunks: HashMap<(Vec<Kind>, Vec<Kind>), Thunk>,
     /// タスクの項が入る所。`DOORS`の順で、プログラムがその関数を持つときだけある。`load`が作る。
     doors: [Option<Door>; 3],
+    /// 取られた`par`の右の子が入る所。プログラムが`par`を持つときだけある。`load`が作る。
+    job: Option<Door>,
     clif: HashMap<String, String>,
     symbols: Vec<Symbol>,
     /// `with_driver`が渡したworker 0のdriver。次のrunが持っていく。
@@ -327,6 +329,7 @@ impl NativeMachine {
             effects: HashMap::new(),
             thunks: HashMap::new(),
             doors: [None; 3],
+            job: None,
             clif: HashMap::new(),
             symbols: Vec::new(),
         }
@@ -385,6 +388,7 @@ impl NativeMachine {
                 door_kinds.push(kinds);
             }
         }
+        let forks = program.forks();
         for effect in &program.effects {
             let next = self.effects.len();
             self.effects
@@ -420,10 +424,14 @@ impl NativeMachine {
                         define_thunk(module, &name, params, rets).map(|thunk| (name, thunk))
                     })
                     .collect::<Built<Vec<_>>>()?;
+                let job = match forks {
+                    true => Some(define_job_thunk(module, names::JOB_THUNK)?),
+                    false => None,
+                };
                 module.finalize_definitions()?;
-                Ok((defined, thunks))
+                Ok((defined, thunks, job))
             });
-        let (lowered, thunks) = match defined {
+        let (lowered, thunks, job) = match defined {
             Ok(lowered) => lowered,
             Err(error) => {
                 self.spent = true;
@@ -441,6 +449,16 @@ impl NativeMachine {
             self.thunks
                 .insert((params, rets), unsafe { thunk_at(address) });
         }
+        let job = job.map(|(id, size)| {
+            let address = module.get_finalized_function(id);
+            self.symbols.push(Symbol {
+                name: names::JOB_THUNK.to_string(),
+                address,
+                size,
+            });
+            // SAFETY: `define_job_thunk`が定義し、moduleはfinalizeしてある
+            unsafe { thunk_at(address) }
+        });
         if let Some(clif) = lowered.raise.clif {
             self.clif.insert(names::RAISE.to_string(), clif);
         }
@@ -496,6 +514,13 @@ impl NativeMachine {
                 statics.insert(closure.function, Static { code, arity });
             }
         }
+        // `job`の`Door`の`code`は`eml$apply$1`で、どのプログラムも持つ
+        let apply_one = module.get_finalized_function(lowered.applies[0].id);
+        self.job = job.map(|thunk| Door {
+            thunk,
+            code: apply_one,
+            params: 1,
+        });
         for (index, defined) in lowered.applies.into_iter().enumerate() {
             if let Some(clif) = defined.clif {
                 self.clif.insert(names::apply(index + 1), clif);
@@ -840,7 +865,7 @@ impl NativeMachine {
             start,
             resume,
             resume_io,
-            job: None,
+            job: self.job,
         };
         // SAFETY: `image`の表は`self`のもので、呼び出しの間生きていて変わらない。どの`Str`も`String`から作る。どの
         // データのslotも、moduleが値ごとに1つ定義した8バイトにそろえた書ける語で、領域はマシンが終わるまで返さない。
@@ -852,9 +877,11 @@ impl NativeMachine {
         // slotを持ち、少なくとも1語で、引数を入れてある。`params`は関数の仮引数の数で、`call`の`main`だけは0である
         // (runはそれを根の確かめにだけ読む)。`start`、`resume`、`resume_io`は、`load`が引数と結果のReprを確かめた
         // `Std.Async`の`start_task`、`resume_task`、`resume_io`の`Door`である。runは`Entrances`の文書の語をそれらの
-        // 仮引数のReprで渡すので、どの語も同じReprの仮引数に届く。それらの関数とそれが呼ぶものはemlのコードと行の
-        // エントリなので、K-1からK-3は行のエントリと`enter`が守る。下ろしは`job`に入る項を作る`Par`と仕事の行を、
-        // `rows::lowering`が`None`を返すのでpanicし、`job`は渡さない (docs/spec/native.mdの「タスク」、「断る形」)
+        // 仮引数のReprで渡すので、どの語も同じReprの仮引数に届く。`job`は`par`を持つプログラムの`eml$apply$1`の
+        // `Door`で、そのthunkは`argv[0]`の語を1つ読み、`()`を足して渡す。runがそこに置くのは`eml_nrt_fork`に渡った
+        // 右の子の閉包で、閉包は1つの`()`を待つ関数の値である (docs/spec/native.mdの「`par`」)。それらの関数とそれが
+        // 呼ぶものはemlのコードと行のエントリなので、K-1からK-3は行のエントリと`enter`が守る。下ろしは`job`に入る項を
+        // 作る仕事の行を、`rows::lowering`が`None`を返すのでpanicする (docs/spec/native.mdの「タスク」、「断る形」)
         unsafe {
             if self.checked() {
                 run_in::<Checked>(
@@ -933,9 +960,9 @@ fn door_function(program: &Program, entry: RuntimeEntry) -> Option<(usize, bool)
 /// `address`のthunk。
 ///
 /// # Safety
-/// `address`は、`define_thunk`が定義し、finalizeしたmoduleの関数である。
+/// `address`は、`define_thunk`か`define_job_thunk`が定義し、finalizeしたmoduleの関数である。
 unsafe fn thunk_at(address: *const u8) -> Thunk {
-    // SAFETY: 呼ぶ側の約束により、`define_thunk`は`address`を、既定の呼び出し規約で引数`(ctx, entry, argv)`を取り
+    // SAFETY: 呼ぶ側の約束により、2つの関数は`address`を、既定の呼び出し規約で引数`(ctx, entry, argv)`を取り
     // 結果を持たない関数、つまり型`Thunk`の関数として定義した
     unsafe { std::mem::transmute::<*const u8, Thunk>(address) }
 }

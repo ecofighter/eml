@@ -1,0 +1,663 @@
+//! 下ろしたコードの`par` (docs/spec/native.mdの「`par`」)。VMの`par`のテストのうち1つのworkerのものを、手書きのLIRで
+//! ネイティブのコードに流す。右の子がほかのworkerで`job`の`Door`を通って動くテストも置く。JITしたコードを動かすので、
+//! Miriでは流さない。
+#![cfg(not(miri))]
+use std::sync::Arc;
+
+use eml_nrt::{Finished, RunConfig, RuntimeError};
+use eml_rt::{Control, Limits};
+use eml_test_support::{Engine, capture, execute_finished};
+
+use crate::common::native::{clif, interrupting_host, program, run_lir};
+
+/// 組の構築子、`Panic`と`Fail`のエフェクト、`prompt$`とその補助の関数。VMの`par`のテストと同じものである。
+const PRELUDE: &str = "\
+layout (,) { (,)(tobj, tobj) }
+effect Prelude.Panic { never panicked(obj) -> never }
+effect Fail { never fail(int) -> never }
+yields fn prompt$(ev.0: ev lin, ret.1: tobj poly, x.2: tobj poly) -> tobj poly {
+  let w.3: evv = prim ev_take_evv(ev.0)
+  let u.4: unit = prim evv_set(w.3)
+  let s.5: int = prim yield_status(ev.0)
+  switch s.5 { 0 -> b1, 1 -> b2, 2 -> b3, _ -> b4 }
+b1:
+  let st.6: tobj poly = prim ev_last_state(ev.0)
+  let u.25: unit = drop ev.0
+  tail yields apply ret.1(x.2, st.6)
+b2:
+  let u.8: unit = drop x.2
+  let k.9: tobj poly = prim yield_cont_take()
+  let c.10: tobj poly = prim yield_finish()
+  let st.11: tobj poly = prim ev_last_state(ev.0)
+  let h.26: rev = prim ev_retire(ev.0)
+  let k.12: tobj poly = closure resume$(h.26, ret.1, k.9)
+  tail yields apply c.10(k.12, st.11)
+b3:
+  let u.14: unit = drop ret.1
+  let u.15: unit = drop x.2
+  let c.16: tobj poly = prim yield_finish()
+  let st.17: tobj poly = prim ev_last_state(ev.0)
+  let u.27: unit = drop ev.0
+  tail yields apply c.16(st.17)
+b4:
+  let u.19: unit = drop x.2
+  let st.20: tobj poly = prim ev_last_state(ev.0)
+  let k.21: tobj poly = prim yield_cont_take()
+  let h.28: rev = prim ev_retire(ev.0)
+  let k.22: tobj poly = closure rewind$(h.28, ret.1, st.20, k.21)
+  let u.23: unit = prim yield_cont_set(k.22)
+  let d.24: obj poly = prim dummy()
+  return d.24
+}
+yields fn resume$(h.0: rev, ret.1: tobj poly, k.2: tobj poly, v.3: tobj poly, s.4: tobj poly) -> tobj poly {
+  let e.5: ev lin = prim ev_renew(h.0, s.4)
+  decref h.0
+  let w.6: evv = prim evv_get()
+  let w.7: evv = prim evv_enter(w.6, e.5)
+  let u.8: unit = prim evv_set(w.7)
+  let x.9: tobj poly = yields apply k.2(v.3) prompt e.5
+  tail call prompt$(e.5, ret.1, x.9)
+}
+yields fn rewind$(h.0: rev, ret.1: tobj poly, s.2: tobj poly, k.3: tobj poly, v.4: tobj poly) -> tobj poly {
+  tail call resume$(h.0, ret.1, k.3, v.4, s.2)
+}
+fn return$(r.0: tobj, s.1: unit) -> tobj {
+  return r.0
+}
+fn show_pair(t.0: tobj) -> unit {
+  let (a.1: tobj, b.2: tobj) = unbox t.0 (,)
+  let m.3: int = unbox a.1
+  let n.4: int = unbox b.2
+  decref t.0
+  let s.5: obj = extern \"Prelude.Show Int.show\"(m.3)
+  let u.6: unit = extern Prelude.println(s.5)
+  let s.7: obj = extern \"Prelude.Show Int.show\"(n.4)
+  let u.8: unit = extern Prelude.println(s.7)
+  return u.8
+}
+fn one(p.0: unit) -> tobj {
+  let n.1: tobj = box 1
+  return n.1
+}
+fn two(p.0: unit) -> tobj {
+  let n.1: tobj = box 2
+  return n.1
+}
+fn fail7(p.0: unit) -> tobj {
+  let t.3: tobj = clause Fail.fail(7)
+  return t.3
+}
+fn with_outer(f.0: tobj) -> tobj {
+  let w.1: evv = prim evv_get()
+  dup w.1
+  let ev.2: ev lin = evidence Fail((), w.1) [&outer$entry]
+  let w.4: evv = prim evv_enter(w.1, ev.2)
+  let u.5: unit = prim evv_set(w.4)
+  let x.6: tobj poly = yields apply f.0(()) prompt ev.2
+  tail call prompt$(ev.2, &return$, x.6)
+}
+clause Fail.fail fn outer$entry(e.0: cev, n.1: int) -> obj poly {
+  let n.2: tobj = box n.1
+  let c.3: tobj = closure outer$clause(n.2)
+  let u.4: unit = prim yield_abort(e.0, c.3)
+  let d.5: obj poly = prim dummy()
+  return d.5
+}
+fn outer$clause(n.0: tobj, s.1: unit) -> tobj {
+  let h.2: tobj = box 100
+  let t.3: obj = con (,) #0(n.0, h.2)
+  return t.3
+}
+fn try_panic(f.0: tobj, c.1: tobj) -> tobj {
+  let w.2: evv = prim evv_get()
+  dup w.2
+  let ev.3: ev lin = evidence Prelude.Panic(c.1, w.2) [&panicked$entry]
+  let w.5: evv = prim evv_enter(w.2, ev.3)
+  let u.6: unit = prim evv_set(w.5)
+  let x.7: tobj poly = yields apply f.0(()) prompt ev.3
+  tail call prompt$(ev.3, &return$, x.7)
+}
+clause Prelude.Panic.panicked fn panicked$entry(e.0: cev, m.1: obj) -> obj poly {
+  decref m.1
+  let u.2: unit = prim yield_abort(e.0, &panicked$clause)
+  let d.3: obj poly = prim dummy()
+  return d.3
+}
+fn panicked$clause(c.0: tobj) -> tobj {
+  return c.0
+}
+fn boom(p.0: unit) -> tobj {
+  let m.1: obj = const \"boom\"
+  let r.2: tobj = extern Prelude.panic(m.1)
+  return r.2
+}
+fn spin(n.0: int) -> unit {
+  switch n.0 { 0 -> b1, _ -> b2 }
+b1:
+  return ()
+b2:
+  let m.1: int = extern \"Prelude.Num Int.-\"(n.0, 1)
+  let u.2: unit = call spin(m.1)
+  return u.2
+}
+fn spin_two(p.0: unit) -> tobj {
+  let u.1: unit = call spin(40)
+  let n.2: tobj = box 2
+  return n.2
+}
+";
+
+/// エントリは最初の関数なので、`PRELUDE`の前に置く。レイアウトとエフェクトの宣言は先頭に要る。
+fn with_prelude(text: &str) -> String {
+    let (decls, functions) = PRELUDE.split_at(
+        PRELUDE
+            .find("yields fn ")
+            .expect("the prelude has functions"),
+    );
+    format!("{decls}{text}{functions}")
+}
+
+/// 検査モードのネイティブのコードで流し、通れば速いコードでも流して出力を比べる (`run_lir`)。
+fn run_par(text: &str) -> (String, Result<(), RuntimeError>) {
+    run_lir(&with_prelude(text))
+}
+
+fn error_text(result: Result<(), RuntimeError>) -> String {
+    result.unwrap_err().to_string()
+}
+
+/// forkからjoinまでの列は、`eml_nrt_fork`、左の子の`eml$apply$1`、`eml_nrt_left`、取られていない右の子の
+/// `eml$apply$1`、`eml_nrt_join`で、どの呼び出しの後にも`abort`のバイトの確かめを持たない。子は全域なので中断を
+/// 起こさず、子の誤りは致命的な誤りの道でフレームを切る。記録はフレームのスタックの領域である。
+#[test]
+fn the_sequence_has_no_unwind_point() {
+    let text = "\
+layout (,) { (,)(tobj, tobj) }
+fn f(g.0: tobj) -> obj {
+  let t.1: obj = par (,) #0(&one, g.0)
+  return t.1
+}
+fn one(p.0: unit) -> tobj {
+  let n.1: tobj = box 1
+  return n.1
+}
+";
+    let f = clif(text, "f");
+    // `ctx`の`abort`のバイトのずれは24である
+    assert!(!f.contains("v0+24"), "{f}");
+    insta::assert_snapshot!(f, @"
+    function %f:f(i64, i64) -> i64 tail {
+        ss0 = explicit_slot 32, align = 8
+        gv0 = symbol colocated %v:one
+        sig0 = (i64, i64) -> i64 tail
+        sig1 = (i64, i64, i64) -> i64 tail
+        sig2 = (i64, i64) c
+        sig3 = (i64, i64, i64) c
+        sig4 = (i64, i64, i64) -> i64 tail
+        sig5 = (i64, i64) -> i64 c
+        sig6 = (i64, i64, i64, i64, i64) -> i64 c
+        fn0 = colocated %f:f sig0
+        fn1 = colocated %eml$raise sig1
+        fn2 = %eml_rt_decref sig2
+        fn3 = %eml_nrt_fork sig3
+        fn4 = colocated %eml$apply$1 sig4
+        fn5 = %eml_nrt_left sig5
+        fn6 = %eml_nrt_join sig6
+
+    block0(v0: i64, v1: i64):
+        v2 = load.i64 notrap aligned v0+40
+        v3 = load.i32 notrap aligned v2
+        v4 = iconst.i32 0
+        v5 = icmp ne v3, v4  ; v4 = 0
+        v6 = get_stack_pointer.i64 
+        v7 = load.i64 notrap aligned v0+48
+        v8 = icmp ult v6, v7
+        v9 = bor v5, v8
+        brif v9, block1, block3
+
+    block1 cold:
+        v10 = func_addr.i64 fn0
+        v11 = iconst.i64 -9223372036854775806
+        v12 = call fn1(v0, v10, v11)  ; v11 = -9223372036854775806
+        brif v12, block2, block3
+
+    block2 cold:
+        call fn2(v0, v1)
+        v13 = iconst.i64 1
+        return v13  ; v13 = 1
+
+    block3:
+        v14 = symbol_value.i64 gv0
+        v15 = load.i64 notrap aligned v14
+        v16 = stack_addr.i64 ss0
+        call fn3(v0, v1, v16)
+        v17 = iconst.i64 1
+        v18 = call fn4(v0, v15, v17)  ; v17 = 1
+        v19 = call fn5(v0, v16)
+        v21 = icmp eq v19, v17  ; v17 = 1
+        brif v21, block5(v17), block4  ; v17 = 1
+
+    block4:
+        v22 = call fn4(v0, v19, v17)  ; v17 = 1
+        jump block5(v22)
+
+    block5(v20: i64):
+        v23 = iconst.i64 0
+        v24 = call fn6(v0, v18, v20, v23, v16)  ; v23 = 0
+        return v24
+    }
+    ");
+}
+
+/// 両方の子が値を返すと、joinは2つの値の組を作る。
+#[test]
+fn both_children_return_values() {
+    let (out, result) = run_par(
+        "\
+fn main() -> unit {
+  let t.0: obj = par (,) #0(&one, &two)
+  tail call show_pair(t.0)
+}
+",
+    );
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(out, "1\n2\n");
+}
+
+/// 子の中の`try_panic`は、子の中の`panic`を捕まえる。
+#[test]
+fn a_child_panic_is_caught_by_the_child_try_panic() {
+    for (left, right, expected) in [("catches", "two", "42\n2\n"), ("one", "catches", "1\n42\n")] {
+        let (out, result) = run_par(&format!(
+            "\
+fn main() -> unit {{
+  let t.0: obj = par (,) #0(&{left}, &{right})
+  tail call show_pair(t.0)
+}}
+fn catches(p.0: unit) -> tobj {{
+  let c.1: tobj = box 42
+  tail call try_panic(&boom, c.1)
+}}
+"
+        ));
+        assert!(result.is_ok(), "{left}, {right}: {result:?}");
+        assert_eq!(out, expected, "{left}, {right}");
+    }
+}
+
+/// 入れ子の`par`。
+#[test]
+fn nested_pars_return_nested_pairs() {
+    let (out, result) = run_par(
+        "\
+fn main() -> unit {
+  let t.0: obj = par (,) #0(&left, &right)
+  let (a.1: tobj, b.2: tobj) = unbox t.0 (,)
+  dup a.1
+  dup b.2
+  decref t.0
+  let u.3: unit = call show_pair(a.1)
+  tail call show_pair(b.2)
+}
+fn left(p.0: unit) -> tobj {
+  let t.1: obj = par (,) #0(&one, &spin_two)
+  return t.1
+}
+fn right(p.0: unit) -> tobj {
+  let t.1: obj = par (,) #0(&spin_two, &one)
+  return t.1
+}
+",
+    );
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(out, "1\n2\n2\n1\n");
+}
+
+/// 右の子の閉包が捕まえた`MutArray`は、forkで子へ移り、子がその場で書き換える。joinで親の局所に戻るので、親もその
+/// 場で書き換えられる。印付けか移し戻しを外すと、検査モードが`WrongOwner`を返す。
+#[test]
+fn a_transferred_mut_array_is_written_by_both() {
+    let (out, result) = run_par(
+        "\
+fn main() -> unit {
+  let z.0: tobj = box 0
+  let a.1: obj lin = extern Std.MutArray.make(2, z.0)
+  let g.2: tobj lin = closure writer(a.1)
+  let t.3: obj = par (,) #0(&one, g.2)
+  unpack t.3 (,) #0(x.4: tobj, b.5: tobj lin)
+  release t.3 (,) #0(_, b.5)
+  let v.7: tobj = box 9
+  let d.8: obj lin = extern Std.MutArray.write(b.5, 1, v.7)
+  let r.12: obj = extern Std.MutArray.freeze(d.8)
+  let e.9: tobj = extern Std.Array.get(r.12, 0)
+  let f.10: tobj = extern Std.Array.get(r.12, 1)
+  decref r.12
+  let p.11: obj = con (,) #0(e.9, f.10)
+  tail call show_pair(p.11)
+}
+fn writer(a.0: obj lin, p.1: unit) -> tobj lin {
+  let v.2: tobj = box 5
+  let b.3: obj lin = extern Std.MutArray.write(a.0, 0, v.2)
+  return b.3
+}
+",
+    );
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(out, "5\n9\n");
+}
+
+/// 右の閉包が捕まえた`lin`でない組は親も持つので (rc 2)、forkはそれに共有の印を付けて、所有を移さない。右の子は
+/// 組を読んで新しい組を返し、親はjoinの後で同じ組を読んで手放す。
+#[test]
+fn a_captured_value_the_parent_keeps_is_marked_and_shared() {
+    let (out, result) = run_par(
+        "\
+fn main() -> unit {
+  let a.0: obj = con (,) #0(#5, #6)
+  dup a.0
+  let g.1: tobj = closure swap(a.0)
+  let t.2: obj = par (,) #0(&one, g.1)
+  let (x.3: tobj, p.4: tobj) = unbox t.2 (,)
+  dup p.4
+  decref t.2
+  let u.5: unit = call show_pair(p.4)
+  tail call show_pair(a.0)
+}
+fn swap(a.0: obj, p.1: unit) -> tobj {
+  let (x.2: tobj, y.3: tobj) = unbox a.0 (,)
+  dup x.2
+  dup y.3
+  decref a.0
+  let t.4: obj = con (,) #0(y.3, x.2)
+  return t.4
+}
+",
+    );
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(out, "6\n5\n5\n6\n");
+}
+
+/// 右の子が返した`lin`の値は、移し戻しで親の局所の物体になるので、親が手放せる。
+#[test]
+fn a_lin_result_moves_back_to_the_parent() {
+    let (out, result) = run_par(
+        "\
+fn main() -> unit {
+  let z.0: tobj = box 3
+  let a.1: obj lin = extern Std.MutArray.make(2, z.0)
+  let g.2: tobj lin = closure keep(a.1)
+  let t.3: obj = par (,) #0(&one, g.2)
+  unpack t.3 (,) #0(x.4: tobj, b.5: tobj lin)
+  release t.3 (,) #0(_, b.5)
+  let r.10: obj = extern Std.MutArray.freeze(b.5)
+  let e.7: tobj = extern Std.Array.get(r.10, 1)
+  decref r.10
+  let n.8: int = unbox e.7
+  decref e.7
+  let s.9: obj = extern \"Prelude.Show Int.show\"(n.8)
+  tail call print(s.9)
+}
+fn keep(a.0: obj lin, p.1: unit) -> tobj lin {
+  return a.0
+}
+fn print(s.0: obj) -> unit {
+  let u.1: unit = extern Prelude.println(s.0)
+  return u.1
+}
+",
+    );
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(out, "3\n");
+}
+
+/// 1つのworkerの右の子は親のフレームの中で動く。左の子は`spin`して`Atomic`の数が1になるのを待ち、それを1にするのは
+/// 右の子だけなので、runが終わるのは、worker 1が右の子を仕事として取り、`job`の`Door`で`eml$apply$1`に入ったとき
+/// だけである。`Door`がなければ内部の誤りで止まり、ほかの`Door`に入れば止まらない。子は全域だが、LIRはエフェクトに
+/// 型を付けないので、`Atomic`の行を書ける。
+#[test]
+fn a_right_child_taken_by_another_worker_enters_the_job_door() {
+    let text = with_prelude(
+        "\
+fn main() -> unit {
+  let c.0: int = extern Std.Atomic.new(0)
+  let f.1: tobj = closure wait(c.0)
+  let g.2: tobj = closure set(c.0)
+  let t.3: obj = par (,) #0(f.1, g.2)
+  tail call show_pair(t.3)
+}
+fn wait(c.0: int, p.1: unit) -> tobj {
+  let v.2: int = extern Std.Atomic.load(c.0)
+  switch v.2 { 0 -> b1, _ -> b2 }
+b1:
+  tail call wait(c.0, ())
+b2:
+  let n.3: tobj = box 1
+  return n.3
+}
+fn set(c.0: int, p.1: unit) -> tobj {
+  let u.2: unit = extern Std.Atomic.store(1, c.0)
+  let n.3: tobj = box 2
+  return n.3
+}
+",
+    );
+    let program = program(&text);
+    for debug_heap in [true, false] {
+        let host = capture();
+        let out = host.output();
+        let config = RunConfig::default()
+            .with_debug_heap(debug_heap)
+            .with_control(Arc::new(Control::new(Limits {
+                workers: 2,
+                ..Limits::default()
+            })));
+        let result = execute_finished(&program, &config, host.into_ref(), Engine::Native);
+        let finished: Result<Finished, RuntimeError> = result;
+        assert!(finished.is_ok(), "{debug_heap}: {finished:?}");
+        assert_eq!(out.contents(), "1\n2\n", "{debug_heap}");
+    }
+}
+
+/// 子の誤り。どれもrunを止める (docs/spec/vm.mdの「`par` の fork と join」)。
+mod fatal {
+    use super::*;
+
+    /// 子の中で捕まえられない`panic`はrunの実行時エラーで、子の関数の名前を持つ。
+    #[test]
+    fn an_uncaught_child_panic_is_a_runtime_error() {
+        for (left, right) in [("boom", "two"), ("one", "boom")] {
+            let (out, result) = run_par(&format!(
+                "\
+fn main() -> unit {{
+  let t.0: obj = par (,) #0(&{left}, &{right})
+  tail call show_pair(t.0)
+}}
+"
+            ));
+            assert_eq!(out, "", "{left}, {right}");
+            assert_eq!(
+                error_text(result),
+                "panicked: boom in `boom`",
+                "{left}, {right}"
+            );
+        }
+    }
+
+    /// 親がjoinで待つ間の割り込みは、待ちを止めてrunを止める。右の子は`Atomic`の数を1にしてから回り続けるので、
+    /// worker 1が取ったまま終わらない。それを待つ左の子は表示で割り込みを立て、安全点を通らずに戻る。親の
+    /// joinの待ちが止めるビットを見なければ、runは終わらない。worker 1は安全点で黙って抜ける。
+    #[test]
+    fn an_interrupt_stops_the_wait_for_a_taken_child() {
+        let program = program(&with_prelude(
+            "\
+fn main() -> unit {
+  let c.0: int = extern Std.Atomic.new(0)
+  let f.1: tobj = closure wait(c.0)
+  let g.2: tobj = closure run_away(c.0)
+  let t.3: obj = par (,) #0(f.1, g.2)
+  tail call show_pair(t.3)
+}
+fn wait(c.0: int, p.1: unit) -> tobj {
+  let v.2: int = extern Std.Atomic.load(c.0)
+  switch v.2 { 0 -> b1, _ -> b2 }
+b1:
+  tail call wait(c.0, ())
+b2:
+  let s.3: obj = const \"left\"
+  let u.4: unit = extern Prelude.println(s.3)
+  let n.5: tobj = box 1
+  return n.5
+}
+fn run_away(c.0: int, p.1: unit) -> tobj {
+  let u.2: unit = extern Std.Atomic.store(1, c.0)
+  tail call forever(0)
+}
+fn forever(n.0: int) -> tobj {
+  tail call forever(n.0)
+}
+",
+        ));
+        for debug_heap in [true, false] {
+            let control = Arc::new(Control::new(Limits {
+                workers: 2,
+                ..Limits::default()
+            }));
+            let (host, out) = interrupting_host(&control);
+            let config = RunConfig::default()
+                .with_debug_heap(debug_heap)
+                .with_control(control);
+            let result = execute_finished(&program, &config, host, Engine::Native);
+            assert_eq!(
+                result.map(|_| ()).map_err(|error| error.to_string()),
+                Err("interrupted in `<native code>`".to_string()),
+                "{debug_heap}"
+            );
+            assert_eq!(out.lock().unwrap().as_slice(), b"left\n", "{debug_heap}");
+        }
+    }
+
+    /// 中断の途中で戻る子は、その場で動いても、ほかのworkerに取られても、同じ内部の誤りでrunを終える。`exit`の
+    /// 中断も、runを終える`exit`にはならない。LIRはエフェクトに型を付けないので、子に`exit`を書ける。1つの
+    /// workerでは、左の子の戻りを`eml_nrt_left`が確かめ、表示する右の子を動かさない。右の子の戻りは`eml_nrt_join`が
+    /// 確かめる。最後のプログラムでは、右の子が
+    /// `Atomic`の数を1にするまで左の子が待つので、右の子はworker 1が取る。
+    #[test]
+    fn a_child_returning_in_an_abort_is_an_internal_error() {
+        let quit = "\
+fn quit(p.0: unit) -> tobj {
+  let z.1: unit = extern Prelude.exit(3)
+  let n.2: tobj = box 2
+  return n.2
+}
+fn loud(p.0: unit) -> tobj {
+  let s.1: obj = const \"right\"
+  let u.2: unit = extern Prelude.println(s.1)
+  let n.3: tobj = box 2
+  return n.3
+}
+";
+        let par = |left: &str, right: &str| {
+            format!(
+                "\
+fn main() -> unit {{
+  let t.0: obj = par (,) #0(&{left}, &{right})
+  tail call show_pair(t.0)
+}}
+{quit}"
+            )
+        };
+        let taken = "\
+fn main() -> unit {
+  let c.0: int = extern Std.Atomic.new(0)
+  let f.1: tobj = closure wait(c.0)
+  let g.2: tobj = closure quit(c.0)
+  let t.3: obj = par (,) #0(f.1, g.2)
+  tail call show_pair(t.3)
+}
+fn wait(c.0: int, p.1: unit) -> tobj {
+  let v.2: int = extern Std.Atomic.load(c.0)
+  switch v.2 { 0 -> b1, _ -> b2 }
+b1:
+  tail call wait(c.0, ())
+b2:
+  let n.3: tobj = box 1
+  return n.3
+}
+fn quit(c.0: int, p.1: unit) -> tobj {
+  let u.2: unit = extern Std.Atomic.store(1, c.0)
+  let z.3: unit = extern Prelude.exit(3)
+  let n.4: tobj = box 2
+  return n.4
+}
+";
+        let cases = [
+            (par("quit", "loud"), 1),
+            (par("one", "quit"), 1),
+            (taken.to_string(), 2),
+        ];
+        for (text, workers) in cases {
+            let program = program(&with_prelude(&text));
+            for debug_heap in [true, false] {
+                let host = capture();
+                let out = host.output();
+                let config = RunConfig::default()
+                    .with_debug_heap(debug_heap)
+                    .with_control(Arc::new(Control::new(Limits {
+                        workers,
+                        ..Limits::default()
+                    })));
+                let result = execute_finished(&program, &config, host.into_ref(), Engine::Native);
+                assert_eq!(out.contents(), "", "{text}, {debug_heap}");
+                assert_eq!(
+                    result.map(|_| ()).map_err(|error| error.to_string()),
+                    Err(
+                        "internal error: an abort reached the boundary of a par child \
+                         in `<native code>`"
+                            .to_string()
+                    ),
+                    "{text}, {debug_heap}"
+                );
+            }
+        }
+    }
+
+    /// 割り込みは子の中でもすぐに実行を止める。forkの後で左の子の表示が割り込みを立て、右の子の関数の入口の安全点が
+    /// それを読むので、右の子は出力せず、誤りは右の子の関数を名指す。
+    #[test]
+    fn an_interrupt_stops_the_run_before_the_right_child_runs() {
+        let program = program(&with_prelude(
+            "\
+fn main() -> unit {
+  let t.0: obj = par (,) #0(&loud, &noisy)
+  tail call show_pair(t.0)
+}
+fn loud(p.0: unit) -> tobj {
+  let s.1: obj = const \"left\"
+  let u.2: unit = extern Prelude.println(s.1)
+  let n.3: tobj = box 1
+  return n.3
+}
+fn noisy(p.0: unit) -> tobj {
+  let s.1: obj = const \"right\"
+  let u.2: unit = extern Prelude.println(s.1)
+  let n.3: tobj = box 2
+  return n.3
+}
+",
+        ));
+        for debug_heap in [true, false] {
+            let control = Arc::new(Control::new(Limits::default()));
+            let (host, out) = interrupting_host(&control);
+            let config = RunConfig::default()
+                .with_debug_heap(debug_heap)
+                .with_control(control);
+            let result = execute_finished(&program, &config, host, Engine::Native);
+            assert_eq!(
+                result.map(|_| ()).map_err(|error| error.to_string()),
+                Err("interrupted in `noisy`".to_string()),
+                "{debug_heap}"
+            );
+            assert_eq!(out.lock().unwrap().as_slice(), b"left\n", "{debug_heap}");
+        }
+    }
+}

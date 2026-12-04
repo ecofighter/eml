@@ -394,17 +394,13 @@ fn run_with(
 /// runを致命的な誤りで終えるテスト。`eml_fatal`のlongjmpが飛び越えたフレームにはAddressSanitizerのスタックの印が
 /// 残るので、そのジョブは`fatal::`を飛ばす (docs/implementation/testing.md の「`eml_native` の検証」)。
 mod fatal {
-    use std::io::Write;
-    use std::sync::{Arc, Mutex};
-
     use eml_cabi::Linked;
     use eml_native::NativeMachine;
+    use eml_nrt::RunConfig;
     use eml_nrt::image::Options;
-    use eml_nrt::{HostRef, RunConfig};
-    use eml_rt::{Buffering, Control, StdHost};
 
     use super::run_with;
-    use crate::common::native::{native_options, program};
+    use crate::common::native::{interrupting_host, native_options, program};
 
     #[test]
     fn deep_recursion_hits_the_stack_limit() {
@@ -455,24 +451,6 @@ fn entry$main() -> unit {
         );
     }
 
-    /// 書いたバイトを持ち、最初の書き込みでrunに割り込む出力。
-    struct Interrupting {
-        control: Arc<Control>,
-        out: Arc<Mutex<Vec<u8>>>,
-    }
-
-    impl Write for Interrupting {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.out.lock().unwrap().extend_from_slice(bytes);
-            self.control.interrupt();
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
     #[test]
     fn an_interrupt_during_the_run_names_the_function_at_its_safepoint() {
         // 表示の書き込みが割り込みを立てる。次の関数の入口の安全点がそれを読み、その関数を名指してrunを止める。
@@ -490,16 +468,7 @@ fn f() -> unit {
 }
 ";
         let config = RunConfig::default();
-        let out = Arc::new(Mutex::new(Vec::new()));
-        let host = HostRef::new(Arc::new(StdHost::new(
-            Box::new(Interrupting {
-                control: Arc::clone(&config.control),
-                out: Arc::clone(&out),
-            }),
-            Box::new(std::io::sink()),
-            std::path::PathBuf::new(),
-            Buffering::Line,
-        )));
+        let (host, out) = interrupting_host(&config.control);
         let mut machine = NativeMachine::new(&config, host);
         let loaded = machine
             .load(&program(text), &Linked::default())

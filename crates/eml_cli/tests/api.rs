@@ -1353,12 +1353,12 @@ fn set_width_formats_results_at_that_width() {
     );
 }
 
-/// ハンドラと`par`を持つプログラム。`par`の子とハンドラはクロージャを作るので、クロージャと関数の値の形も断られる。
-/// `par`は`main`に直に置き、`first in`の関数が最適化のインライン展開に頼らないようにする。
-const REJECTED: &str = "import Std.Par\n\neffect Fail where\n  never fail : String -> a\n\nsafe : Int -> String\nsafe n =\n  handle (if n > 0 then show n else fail \"not positive\") with\n    | ctl fail message -> message\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let (a, _) = Par.par (fn () -> 1) (fn () -> 2)\n  println (safe a)";
+/// `link`の項とblockingのCの関数を持つプログラム。呼び出しは`main`に直に置くので、`first in`の関数は、最適化が`main`を
+/// 入れた`try_panic`の写しである。
+const REJECTED: &str = "import Async (Async)\n\nlink on linux \"eml_no_such_library\"\nlink on macos \"eml_no_such_library\"\nlink on windows \"eml_no_such_library\"\n\nextern \"C\" blocking sqrt : Float -> <IO, Async> Float\n\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = println (show (sqrt 16.0))";
 
 /// 断る形ごとにE0004を1つ、エントリの`main`の名前に置く (docs/spec/native.mdの「断る形」)。スナップショットは、
-/// このプログラムが持つ形 (`par`) の文を写す。
+/// このプログラムが持つ形 (blockingのCの関数) の文を写す。
 #[test]
 fn compile_native_reports_each_rejected_form_once() {
     let session = single(REJECTED);
@@ -1377,7 +1377,7 @@ fn compile_native_reports_each_rejected_form_once() {
         .collect();
     let unique: std::collections::BTreeSet<_> = messages.iter().collect();
     assert_eq!(unique.len(), messages.len(), "{messages:#?}");
-    let stable: Vec<&str> = ["support `par` yet"]
+    let stable: Vec<&str> = ["support blocking C functions yet"]
         .iter()
         .map(|form| {
             let mut found = messages.iter().filter(|message| message.contains(form));
@@ -1390,7 +1390,7 @@ fn compile_native_reports_each_rejected_form_once() {
         .collect();
     insta::assert_debug_snapshot!(stable, @r#"
     [
-        "native code does not support `par` yet (first in `entry$main`)",
+        "native code does not support blocking C functions yet (first in `Prelude.try_panic@[Unit]<e>$handle0{0=main}`)",
     ]
     "#);
 }

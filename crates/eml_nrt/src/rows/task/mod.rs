@@ -29,7 +29,7 @@ impl<M: Mode> TaskCx<'_, M> {
     pub(crate) fn cell(&self) -> Result<CellRef, Aside> {
         match self.cur.kind {
             Running::Task(cell) => Ok(cell),
-            Running::Root(_) | Running::Job => {
+            Running::Root(_) | Running::Job(_) => {
                 Err(Aside::internal("an Async operation runs outside a task"))
             }
         }

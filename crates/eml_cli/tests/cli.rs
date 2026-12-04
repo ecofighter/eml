@@ -1891,6 +1891,10 @@ const COUNTED: &str = "import List\n\nmain : Unit -> <IO, Panic> Unit\nmain () =
 
 const PAR: &str = "import Std.Par\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let (a, b) = Par.par (fn () -> 1) (fn () -> 2)\n  println (show (a + b))\n";
 
+/// ネイティブのコードが断るblockingのCの関数を、`link`の項とともに持つプログラム。E0004はライブラリを開く前に出るので、
+/// ライブラリはなくてよい。
+const BLOCKING: &str = "import Async (Async)\n\nlink on linux \"eml_no_such_library\"\nlink on macos \"eml_no_such_library\"\nlink on windows \"eml_no_such_library\"\n\nextern \"C\" blocking sqrt : Float -> <IO, Async> Float\n\nmain : Unit -> <IO, Panic, Async> Unit\nmain () = println (show (sqrt 16.0))\n";
+
 #[test]
 fn native_runs_a_program() {
     let dir = temp_project(
@@ -1923,14 +1927,14 @@ fn native_runs_a_program() {
 /// 断る形は E0004 にして、実行せずに終了コード1で終わる。
 #[test]
 fn native_rejects_with_e0004_and_exit_1() {
-    let dir = temp_project("native-rejects", &[("a.em", PAR)]);
+    let dir = temp_project("native-rejects", &[("a.em", BLOCKING)]);
     let output = native(&["run", "--native", "a.em"], &dir, &[]);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("[E0004]"), "{stderr}");
     assert!(
-        stderr.contains("native code does not support `par` yet"),
+        stderr.contains("native code does not support blocking C functions yet"),
         "{stderr}"
     );
     std::fs::remove_dir_all(&dir).unwrap();
@@ -1987,7 +1991,7 @@ fn load_only_still_reports_errors() {
 /// ネイティブのコードが断るプログラムは、`--load-only`でもE0004で終了コード1になる。
 #[test]
 fn load_only_with_native_still_rejects_with_e0004() {
-    let dir = temp_project("load-only-rejects", &[("a.em", PAR)]);
+    let dir = temp_project("load-only-rejects", &[("a.em", BLOCKING)]);
     let output = native(&["run", "--native", "--load-only", "a.em"], &dir, &[]);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(output.stdout.is_empty());

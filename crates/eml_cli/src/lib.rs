@@ -315,7 +315,6 @@ fn rejected_what(rejected: &eml_native::Unsupported) -> String {
     use eml_native::Form;
     let row = rejected.row.unwrap_or_default();
     match rejected.form {
-        Form::Par => "`par`".to_string(),
         Form::AsyncRow => format!("the task row `{row}`"),
         Form::BlockingC => "blocking C functions".to_string(),
     }

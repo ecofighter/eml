@@ -15,6 +15,7 @@ mod heap;
 pub mod image;
 mod limits;
 pub mod mode;
+mod par;
 mod rows;
 pub mod run;
 mod services;
@@ -38,6 +39,8 @@ pub use services::{eml_nrt_failed, eml_nrt_safepoint};
 
 // 関数の値のエントリ (docs/spec/native.md の「関数の値」)
 pub use closures::eml_nrt_pap;
+// 生成したコードがフレームに置く`par`の記録の大きさ (docs/spec/native.mdの「`par`」)
+pub use par::PAR_RECORD_BYTES;
 
 /// 生成したコードが呼べるすべてのエントリ。
 pub fn entries<M: eml_rt::Mode>() -> impl Iterator<Item = &'static Entry> {
@@ -51,6 +54,7 @@ pub fn entries<M: eml_rt::Mode>() -> impl Iterator<Item = &'static Entry> {
         effects::EFFECTS::<M>(),
         closures::CLOSURES::<M>(),
         c::C::<M>(),
+        par::PAR::<M>(),
     ]
     .into_iter()
     .flat_map(|table| table.iter())

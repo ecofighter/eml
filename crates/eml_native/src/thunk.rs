@@ -14,6 +14,23 @@ pub fn define_thunk<M: Module>(
     params: &[Kind],
     rets: &[Kind],
 ) -> Built<(FuncId, u32)> {
+    define(module, name, params, rets, false)
+}
+
+/// `job`の`Door`のthunk。`argv[0]`の閉包を`eml$apply$1`に`()`と渡し、結果を`argv[0]`に書く。`Door`の`params`の1は
+/// thunkが`argv`から読む語の数で、呼ぶ先の引数の数ではない (docs/spec/native.mdの「`Image`」)。
+pub fn define_job_thunk<M: Module>(module: &mut M, name: &str) -> Built<(FuncId, u32)> {
+    define(module, name, &[Kind::I64], &[Kind::I64], true)
+}
+
+/// thunkを定義する。`unit`なら、`argv`から読んだ引数の後に`()`を渡す。
+fn define<M: Module>(
+    module: &mut M,
+    name: &str,
+    params: &[Kind],
+    rets: &[Kind],
+    unit: bool,
+) -> Built<(FuncId, u32)> {
     let mut sig = Signature::new(module.isa().default_call_conv());
     for _ in 0..3 {
         sig.params.push(AbiParam::new(types::I64));
@@ -36,7 +53,12 @@ pub fn define_thunk<M: Module>(
     for (i, &kind) in params.iter().enumerate() {
         args.push(b.ins().load(clif(kind), flags, argv, 8 * i as i32));
     }
-    let callee = b.import_signature(tail_signature(params, rets));
+    let mut kinds = params.to_vec();
+    if unit {
+        args.push(b.ins().iconst(types::I64, crate::mem::UNIT));
+        kinds.push(Kind::I64);
+    }
+    let callee = b.import_signature(tail_signature(&kinds, rets));
     let call = b.ins().call_indirect(callee, entry, &args);
     let results = b.inst_results(call).to_vec();
     for (i, value) in results.into_iter().enumerate() {

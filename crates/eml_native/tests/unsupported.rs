@@ -16,17 +16,6 @@ fn assert_rejects(source: &str, form: Form) {
 }
 
 #[test]
-fn par_is_rejected() {
-    assert_rejects(
-        "import Std.Par\n\
-         \n\
-         main : Unit -> <IO, Panic> Unit\n\
-         main () =\n  let (a, b) = Par.par (fn () -> 1) (fn () -> 2)\n  println (show (a + b))\n",
-        Form::Par,
-    );
-}
-
-#[test]
 fn blocking_c_is_rejected() {
     assert_rejects(
         "import Async (Async)\n\
@@ -39,22 +28,18 @@ fn blocking_c_is_rejected() {
     );
 }
 
-const PAR_OF_HANDLERS: &str = "import Std.Par\n\
+/// 断る形の2つ、まだ下ろさないタスクの行`Std.Async.start_in_raw`とblockingのCの関数を持つプログラム。
+const TWO_FORMS: &str = "import Async (Async)\n\
+     import Async\n\
      \n\
-     effect Fail where\n  never fail : String -> a\n\
+     extern \"C\" blocking symbol \"eml_fixture_add_i32\" add : Int as int -> Int as int -> <IO, Panic, Async> Int as int\n\
      \n\
-     check : Int -> <Fail> Int\n\
-     check n = if n > 0 then n else fail \"not positive\"\n\
-     \n\
-     safe : Int -> String\n\
-     safe n =\n  handle show (check n) with\n    | ctl fail message -> message\n\
-     \n\
-     main : Unit -> <IO, Panic> Unit\n\
-     main () =\n  let (a, b) = Par.par (fn () -> safe 1) (fn () -> safe 0)\n  println (a ++ b)\n";
+     main : Unit -> <IO, Panic, Async> Unit\n\
+     main () =\n  let n = Async.scope (fn s -> Async.await (Async.start_in s (fn () -> add 1 2)))\n  println (show n)\n";
 
 #[test]
 fn forms_are_sorted_and_distinct() {
-    assert_eq!(forms(PAR_OF_HANDLERS), [Form::Par]);
+    assert_eq!(forms(TWO_FORMS), [Form::AsyncRow, Form::BlockingC]);
 }
 
 /// タスクの行と`Par`のほかのどの行も、インラインに展開するか呼ぶかで下ろす。`Std.Atomic`の`add`、`load`、`store`は

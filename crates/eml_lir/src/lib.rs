@@ -85,6 +85,24 @@ impl Program {
     pub fn lends(&self) -> Vec<Vec<bool>> {
         self.functions.iter().map(LirFn::lends).collect()
     }
+
+    /// プログラムが`par`を持つか。verifierが末尾の`par`と`let (..)`の`par`を断るので、検証したプログラムでは`par`は
+    /// `let`の文にだけある (docs/spec/lir.mdの「verifier」)。
+    pub fn forks(&self) -> bool {
+        self.functions.iter().any(|function| {
+            function.blocks.iter().any(|block| {
+                block.stmts.iter().any(|stmt| {
+                    matches!(
+                        stmt,
+                        Stmt::Let {
+                            rhs: Rhs::Call(Call::Par { .. }),
+                            ..
+                        }
+                    )
+                })
+            })
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -214,10 +214,10 @@ pub const NO_EFFECT: u32 = u32::MAX;
 // workerのヒープも、コードを動かす前にそのrunの塊を付ける
 unsafe impl Sync for Image {}
 
-/// `eml_enter`が呼ぶ関数1つ。`thunk`を`code`と項ごとの`argv`で呼ぶ。`params`は`code`の関数の仮引数の数で、`thunk`は
-/// その数の語を`argv`から渡す。runは根の項に入る前に、どの`Door`についても、この数をrunが渡す数と比べる。始めの関数の
-/// ないrunの`main`だけは、呼ぶ側が引数を`argv`に置いてよく、そのとき`params`は0である (`run::run`の約束、
-/// docs/spec/native.mdの「実行の始めと終わり」)。
+/// `eml_enter`が呼ぶ関数1つ。`thunk`を`code`と項ごとの`argv`で呼ぶ。`params`は`thunk`が`argv`から読んで渡す語の数で、
+/// ふつうは`code`の関数の仮引数の数である。`job`の`Door`だけは、`thunk`が読んだ1語の後に`()`を足す。runは根の項に
+/// 入る前に、どの`Door`についても、この数をrunが渡す数と比べる。始めの関数のないrunの`main`だけは、呼ぶ側が引数を
+/// `argv`に置いてよく、そのとき`params`は0である (`run::run`の約束、docs/spec/native.mdの「実行の始めと終わり」)。
 #[derive(Debug, Clone, Copy)]
 pub struct Door {
     pub thunk: Thunk,

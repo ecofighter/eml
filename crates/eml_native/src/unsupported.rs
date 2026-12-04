@@ -4,14 +4,13 @@
 use std::collections::BTreeMap;
 
 use eml_extern::ExternRef;
-use eml_lir::{Call, LirFn, Program, Rhs, Stmt, Term};
+use eml_lir::{LirFn, Program, Rhs, Stmt};
 
 use crate::rows;
 
 /// 宣言の順が、報告の順とヒストグラムの鍵の順である。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Form {
-    Par,
     AsyncRow,
     BlockingC,
 }
@@ -19,7 +18,6 @@ pub enum Form {
 impl Form {
     pub fn label(self) -> &'static str {
         match self {
-            Form::Par => "par",
             Form::AsyncRow => "async row",
             Form::BlockingC => "blocking c",
         }
@@ -55,9 +53,9 @@ fn each_form(function: &LirFn, note: &mut impl FnMut(Form, Option<&'static str>)
         for stmt in &block.stmts {
             match stmt {
                 Stmt::Let { var: _, rhs } => match rhs {
-                    Rhs::Call(call) => call_form(call, note),
                     Rhs::Extern { ext, .. } => extern_form(*ext, note),
-                    Rhs::Prim(..)
+                    Rhs::Call(_)
+                    | Rhs::Prim(..)
                     | Rhs::Evidence { .. }
                     | Rhs::MakeClosure(..)
                     | Rhs::ConstString(_)
@@ -66,8 +64,8 @@ fn each_form(function: &LirFn, note: &mut impl FnMut(Form, Option<&'static str>)
                     | Rhs::Box(_)
                     | Rhs::Unbox(_) => {}
                 },
-                Stmt::LetMany { vars: _, call } => call_form(call, note),
-                Stmt::Unpack { .. }
+                Stmt::LetMany { .. }
+                | Stmt::Unpack { .. }
                 | Stmt::UnboxStruct { .. }
                 | Stmt::Dup(_)
                 | Stmt::Decref(_)
@@ -75,16 +73,6 @@ fn each_form(function: &LirFn, note: &mut impl FnMut(Form, Option<&'static str>)
                 | Stmt::DropToken(_) => {}
             }
         }
-        if let Term::TailCall(call) = &block.term {
-            call_form(call, note);
-        }
-    }
-}
-
-fn call_form(call: &Call, note: &mut impl FnMut(Form, Option<&'static str>)) {
-    match call {
-        Call::Direct(..) | Call::Apply { .. } | Call::Clause { .. } => {}
-        Call::Par { .. } => note(Form::Par, None),
     }
 }
 

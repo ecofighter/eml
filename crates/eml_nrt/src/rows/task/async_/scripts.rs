@@ -147,7 +147,7 @@ mod root {
             let kind = match &item {
                 Item::Root(root) => Running::Root(*root),
                 Item::Entry(entry) => Running::Task(entry.cell),
-                Item::Job(_) => Running::Job,
+                Item::Job(job) => Running::Job(job.done),
             };
             let mut cur = Current {
                 kind,

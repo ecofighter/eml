@@ -4352,6 +4352,55 @@ fn a_par_is_never_a_tail_call() {
     );
 }
 
+/// `Program::forks`は、プログラムが`par`を持つかである。ネイティブのコードは、持つプログラムにだけ`job`の`Door`を
+/// 作る (docs/spec/native.mdの「`Image`」)。
+#[test]
+fn a_program_forks_when_it_holds_a_par() {
+    let forking = par(
+        "a.0: tobj, b.1: tobj",
+        "let t.2: obj = par (,) #0(a.0, b.1)",
+        "  return t.2\n",
+    );
+    assert!(read(&forking).forks());
+    assert!(!read(SPEC_EXAMPLE).forks());
+}
+
+/// `par`の値は組の1つなので、`let (..)`で束ねない。テキストの形は値の1つの`let (..)`を書けないので、`let`の文を
+/// 書き換えて作る。ネイティブのコードの下ろし方は`let`の`par`だけを受ける。
+#[test]
+fn a_par_is_never_bound_by_a_let_of_many() {
+    let text = par(
+        "a.0: tobj, b.1: tobj",
+        "let t.2: obj = par (,) #0(a.0, b.1)",
+        "  return t.2\n",
+    );
+    let mut program = read(&text);
+    let stmts = &mut program.functions.last_mut().unwrap().blocks[0].stmts;
+    let Stmt::Let {
+        var,
+        rhs: Rhs::Call(call),
+    } = stmts.remove(0)
+    else {
+        panic!("the first statement is the par");
+    };
+    stmts.insert(
+        0,
+        Stmt::LetMany {
+            vars: vec![var],
+            call,
+        },
+    );
+    let expected = "a par is bound by a let of many values, but it has one value in `f`";
+    assert_eq!(
+        verify_flattened(&program).map_err(|error| error.to_string()),
+        Err(expected.to_string())
+    );
+    assert_eq!(
+        verify(&program).map_err(|error| error.to_string()),
+        Err(expected.to_string())
+    );
+}
+
 #[test]
 fn the_pair_of_a_par_has_two_tobj_fields() {
     let text = par(

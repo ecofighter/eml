@@ -552,7 +552,10 @@ enum Compare {
     ScheduleIndependent,
     ChannelIndependent,
     DriverIndependent,
-    EngineIndependent,
+    /// `forks`は、流したプログラムが`par`を持つかである。
+    EngineIndependent {
+        forks: bool,
+    },
 }
 
 impl Compare {
@@ -562,7 +565,9 @@ impl Compare {
             Compare::ScheduleIndependent => eml_test_support::schedule_independent(stats),
             Compare::ChannelIndependent => eml_test_support::channel_independent(stats),
             Compare::DriverIndependent => eml_test_support::driver_independent(stats),
-            Compare::EngineIndependent => eml_test_support::engine_independent(stats),
+            Compare::EngineIndependent { forks } => {
+                eml_test_support::engine_independent(stats, forks)
+            }
         }
     }
 }
@@ -988,8 +993,15 @@ fn assert_checked_native_agrees(file: &NativeFile, run_fail: bool, sched: Sched,
     let native = run(Engine::Native);
     let suffix = &file.suffix;
     let label = "checked native code";
+    let forks = file.program.forks();
     if !file.marks.native_stats_skip {
-        assert_agrees(suffix, label, &native, &vm, Compare::EngineIndependent);
+        assert_agrees(
+            suffix,
+            label,
+            &native,
+            &vm,
+            Compare::EngineIndependent { forks },
+        );
         return;
     }
     assert_agrees(suffix, label, &native, &vm, Compare::Nothing);
@@ -997,7 +1009,7 @@ fn assert_checked_native_agrees(file: &NativeFile, run_fail: bool, sched: Sched,
         let finished = ran
             .finished
             .unwrap_or_else(|| panic!("{suffix}: a file with the native-stats mark must finish"));
-        eml_test_support::engine_independent(finished.stats)
+        eml_test_support::engine_independent(finished.stats, forks)
     };
     assert_ne!(
         counters(&native),
@@ -1931,7 +1943,7 @@ fn a_stats_difference_between_the_engines_fails() {
         "checked native code",
         &native,
         &vm,
-        Compare::EngineIndependent,
+        Compare::EngineIndependent { forks: false },
     );
 }
 
@@ -1972,13 +1984,28 @@ fn native_stats_are_compared_without_peak_stack() {
         "checked native code",
         &native,
         &finished_with(stats),
-        Compare::EngineIndependent,
+        Compare::EngineIndependent { forks: false },
     );
-    let kept = Compare::EngineIndependent.kept(stats);
+    let kept = Compare::EngineIndependent { forks: false }.kept(stats);
     for ((name, kept), (_, value)) in kept.fields().into_iter().zip(stats.fields()) {
         let expected = if name == "peak_stack" { 0 } else { value };
         assert_eq!(kept, expected, "{name}");
     }
+}
+
+/// `par`を持つプログラムのrunでは`peak_objects`を比べず、ほかの欄は比べる。持たないプログラムのrunでは比べる
+/// (docs/implementation/testing.mdの「ネイティブで流す」)。
+#[test]
+fn native_stats_of_a_forking_run_leave_out_peak_objects() {
+    let stats = RunStats {
+        peak_objects: 7,
+        shared_objects: 3,
+        ..RunStats::default()
+    };
+    let kept = |forks| Compare::EngineIndependent { forks }.kept(stats);
+    assert_eq!(kept(true).peak_objects, 0);
+    assert_eq!(kept(true).shared_objects, 3);
+    assert_eq!(kept(false).peak_objects, 7);
 }
 
 /// `-- native-stats: skip (<理由>)`は、2つの実行系を検査モードで比べるとき、ファイルの数を比べない印である。理由が要り、

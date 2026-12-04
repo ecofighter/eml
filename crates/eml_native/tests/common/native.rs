@@ -1,12 +1,13 @@
 //! LIRのテキストをJITのホストで動かすテストの補助 (docs/implementation/testing.md の「`eml_native` の検証」)。
-use std::sync::Arc;
+use std::io::Write;
+use std::sync::{Arc, Mutex};
 
 use eml_cabi::Linked;
 use eml_lir::Trusted;
 use eml_native::{Arg, NativeMachine};
 use eml_nrt::image::{Door, Entrances};
 use eml_nrt::{Finished, HostRef, RunConfig, RunStats, RuntimeError, Thunk};
-use eml_rt::{Buffering, Ctx, Fast, StdHost, Word};
+use eml_rt::{Buffering, Control, Ctx, Fast, StdHost, Word};
 use eml_test_support::{Engine, capture, execute_finished};
 
 /// LIRのテキストを読み、verifierを通す。
@@ -30,6 +31,39 @@ pub fn host() -> HostRef {
         std::path::PathBuf::new(),
         Buffering::Block,
     )))
+}
+
+/// 書いたバイトを持ち、最初の書き込みでrunに割り込む出力。
+struct Interrupting {
+    control: Arc<Control>,
+    out: Arc<Mutex<Vec<u8>>>,
+}
+
+impl Write for Interrupting {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.out.lock().unwrap().extend_from_slice(bytes);
+        self.control.interrupt();
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// 標準出力に行ごとに書くたびに`control`へ割り込むホストと、書いたバイト。
+pub fn interrupting_host(control: &Arc<Control>) -> (HostRef, Arc<Mutex<Vec<u8>>>) {
+    let out = Arc::new(Mutex::new(Vec::new()));
+    let host = HostRef::new(Arc::new(StdHost::new(
+        Box::new(Interrupting {
+            control: Arc::clone(control),
+            out: Arc::clone(&out),
+        }),
+        Box::new(std::io::sink()),
+        std::path::PathBuf::new(),
+        Buffering::Line,
+    )));
+    (host, out)
 }
 
 pub fn machine() -> NativeMachine {

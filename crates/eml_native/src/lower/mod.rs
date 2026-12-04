@@ -11,6 +11,7 @@ mod data;
 mod effects;
 mod function;
 pub mod names;
+pub mod par;
 mod rc;
 pub mod rows;
 mod safepoint;

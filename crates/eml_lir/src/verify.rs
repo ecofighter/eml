@@ -1977,10 +1977,21 @@ impl<'a> Checker<'a> {
             // 組は VM が子の一様な結果を2つの `tobj` のフィールドに入れて作るので、結果は `obj` である。子の値の型は
             // 型変数の位置なので、印は `apply` と同じく `poly` である (docs/spec/lir.md の「LIR の命令」)
             Call::Par { pair, .. } => {
-                if matches!(receiver, Receiver::Tail) {
-                    return Err(
-                        "a par is a tail call, but the join needs the parent's frame".to_string(),
-                    );
+                match receiver {
+                    Receiver::Tail => {
+                        return Err(
+                            "a par is a tail call, but the join needs the parent's frame"
+                                .to_string(),
+                        );
+                    }
+                    // 値は組の1つで、エンジンは`let`の`par`だけを下ろす (docs/spec/lir.mdの「verifier」)
+                    Receiver::Many(_) => {
+                        return Err(
+                            "a par is bound by a let of many values, but it has one value"
+                                .to_string(),
+                        );
+                    }
+                    Receiver::Bound(_) => {}
                 }
                 self.cx.check_par_pair(*pair)?;
                 Some(vec![(Repr::Obj, Mark::Poly)])

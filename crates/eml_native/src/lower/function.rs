@@ -291,6 +291,16 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
             Stmt::Let {
                 var,
                 rhs:
+                    Rhs::Call(Call::Par {
+                        left,
+                        right,
+                        pair,
+                        at: _,
+                    }),
+            } => self.par(*var, *left, *right, *pair),
+            Stmt::Let {
+                var,
+                rhs:
                     Rhs::Call(Call::Apply {
                         callee,
                         args,

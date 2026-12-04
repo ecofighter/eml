@@ -5,7 +5,7 @@ use eml_rt::{Ctx, Fault, Mode, Word};
 use eml_sched::cells::{CellRef, Outcome};
 use eml_sched::core::WorkerCore;
 use eml_sched::error::{RunFault, RuntimeError, SourceLocation};
-use eml_sched::job::Root;
+use eml_sched::job::{Done, Root};
 use eml_sched::policy::Standard;
 
 use crate::enter::{FATAL_RECORDED, Fatal};
@@ -89,7 +89,8 @@ pub(crate) enum Running {
     Root(Root),
     /// タスクの項と、そのタスクのセルである。
     Task(CellRef),
-    Job,
+    /// 仕事の項と、仕事の終わりをどうするかである。
+    Job(Done),
 }
 
 /// `eml_rt_audit_count`の`which`の語。

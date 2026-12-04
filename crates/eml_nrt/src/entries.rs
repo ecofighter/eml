@@ -551,7 +551,7 @@ mod tests {
     #[test]
     fn every_entry_has_its_class() {
         use crate::Class;
-        let named: [(&[&str], Class); 4] = [
+        let named: [(&[&str], Class); 5] = [
             (
                 &[
                     "eml_rt_alloc_data",
@@ -578,6 +578,10 @@ mod tests {
                     "eml_rt_reuse_in_place",
                 ],
                 Class::Reuse,
+            ),
+            (
+                &["eml_nrt_fork", "eml_nrt_left", "eml_nrt_join"],
+                Class::Task,
             ),
         ];
         let symbols: Vec<&str> = crate::entries::<Fast>().map(|e| e.symbol).collect();

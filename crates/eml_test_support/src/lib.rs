@@ -320,12 +320,19 @@ pub fn schedule_independent(mut stats: RunStats) -> RunStats {
     stats
 }
 
-/// `RunStats`のうち、実行系で変わる欄を0にし、ほかの欄はみな残す。その欄は`peak_stack`だけである。VMは自分の
-/// スタックの語を数え、ネイティブのコードにはその数がなく0を報告する (docs/spec/native.mdの「実行の始めと終わり」)。
-/// 2つの実行系の検査モードのrunは、残りの欄で比べる。
+/// `RunStats`のうち、実行系で変わる欄を0にし、ほかの欄はみな残す。2つの実行系の検査モードのrunは、残りの欄で比べる。
+/// 0にする欄とその理由は次のとおりである (docs/implementation/testing.mdの「ネイティブで流す」)。
+/// - `peak_stack`: VMは自分のスタックの語を数え、ネイティブのコードにはその数がなく0を報告する
+///   (docs/spec/native.mdの「実行の始めと終わり」)
+/// - `par`を持つプログラムのrunの`peak_objects`: 1つのworkerでも、VMは右の子を準備のできた列に積んで後で動かし、
+///   ネイティブのコードは左の子のすぐ後に親のフレームの中で動かすので、同時に生きている物体の数が変わる。`forks`は、
+///   流したプログラムのLIRが`par`を持つか (`eml_lir::Program::forks`) である
 #[cfg(feature = "run")]
-pub fn engine_independent(mut stats: RunStats) -> RunStats {
+pub fn engine_independent(mut stats: RunStats, forks: bool) -> RunStats {
     stats.peak_stack = 0;
+    if forks {
+        stats.peak_objects = 0;
+    }
     stats
 }
 

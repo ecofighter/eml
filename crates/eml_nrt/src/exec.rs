@@ -12,7 +12,7 @@ use eml_sched::cells;
 use eml_sched::core::WorkerCore;
 use eml_sched::error::{RunFault, RuntimeError};
 use eml_sched::exec::{Exec, Halt};
-use eml_sched::job::{Entry, EntryKind, Item, Root};
+use eml_sched::job::{Done, Entry, EntryKind, Item, Root};
 use eml_sched::policy::Standard;
 
 use crate::arch::eml_enter;
@@ -20,6 +20,7 @@ use crate::enter::{FATAL_FAULT, FATAL_PANICKED, FATAL_RECORDED, Fatal};
 use crate::image::{Door, Entrances};
 use crate::limits;
 use crate::mode::Engine;
+use crate::par;
 use crate::worker::{At, Current, NATIVE_CODE, Running, Worker};
 
 /// タスクの項と仕事の項に入るときの`argv`の語の数。`Entry`の腕は3語まで書く。`argv[0]`に閉包か継続を書き、再開では
@@ -248,7 +249,7 @@ unsafe fn opened<M: Engine>(
             // SAFETY: 呼ぶ側の約束。`argv`はこのworkerだけが届く`ARGV_WORDS`語である。ループが取った仕事は閉包の参照を
             // 1つ持ち、それを`door`に渡す
             unsafe { argv.write(job.g.into_word()) };
-            (Running::Job, door)
+            (Running::Job(job.done), door)
         }
     };
     worker.cur = Current {
@@ -362,7 +363,8 @@ enum Ended {
     Error(RuntimeError),
 }
 
-/// エントリが戻った後。`exit`の中断か、項の種類ごとの始末である。根の項は結果を始末し、タスクの項は預けた終わり方を
+/// エントリが戻った後。取られた`par`の子の仕事の項は先に境目を確かめ、中断の途中なら`exit`でも内部の誤りにする。
+/// ほかは`exit`の中断か、項の種類ごとの始末である。根の項は結果を始末し、タスクの項は預けた終わり方を
 /// `cells::finish`に渡してそれが起こすタスクを積み、仕事の項は結果を`WorkerCore::set_end`で置く
 /// (docs/spec/native.mdの「実行の始めと終わり」)。
 ///
@@ -383,6 +385,11 @@ unsafe fn returned<M: Engine>(
     entrances: &Entrances,
     argv: *mut Word,
 ) -> Result<(), Ended> {
+    if let Running::Job(Done::Join { .. }) = worker.cur.kind {
+        // 取られた`par`の子は、その場で動いた子と同じ境目の確かめを通る。中断の途中の`exit`もrunを終える`exit`に
+        // しない (docs/spec/native.mdの「`par`」)
+        par::at_boundary(ctx).map_err(|f| Ended::Error(fault(f)))?;
+    }
     if ctx.yielding() != 0 {
         let Some(code) = worker.exit else {
             return Err(Ended::Error(internal(
@@ -414,7 +421,7 @@ unsafe fn returned<M: Engine>(
             unsafe { ctx.heap_mut().decref(result) }.map_err(|e| Ended::Error(fault(e.into())))?;
         }
         // タスクの項の結果は`()`で、終わり方は、あれば項が`Current`に預けてある (K-3)
-        Running::Root(_) | Running::Task(_) | Running::Job => {}
+        Running::Root(_) | Running::Task(_) | Running::Job(_) => {}
     }
     // ループは`evv`が空でyieldの途中でない項だけを閉じるので、そうでない終わりはここで誤りにする
     if !ctx.check_finished() {
@@ -429,7 +436,7 @@ unsafe fn returned<M: Engine>(
             // ほかは呼ぶ側の約束
             unsafe { finished_task(ctx, worker, cell) }.map_err(Ended::Error)
         }
-        Running::Job => {
+        Running::Job(_) => {
             // 呼ぶ側の約束 (`run`の約束のK-4) により、結果は仕事のIDの下で参照を1つ持ち、ループが仕事のIDへ`share`
             // できる。下ろしたコードがそれを守るのは、`Done::Join`の仕事の終わりが値で、退いたevidenceにしか届かない
             // ためである (docs/spec/object-model.mdの「evidence の3つの物体」)。項は参照を1つ核へ渡し、その後は持たない
@@ -1688,7 +1695,8 @@ pub(crate) mod tasks {
         assert_eq!(finished.map(|f| f.exit), Ok(Some(3)));
     }
 
-    /// 仕事の項の中の`exit`は、その終了コードでrunを終え、仕事を待つタスクは再開しない。
+    /// `compute`の仕事の項の中の`exit`は、その終了コードでrunを終え、仕事を待つタスクは再開しない。取られた`par`の子の
+    /// `exit`は内部の誤りである (docs/spec/native.mdの「`par`」)。
     #[test]
     fn an_exit_in_a_job_item_does_not_finish_the_job() {
         let resumed = Mutex::new(0);

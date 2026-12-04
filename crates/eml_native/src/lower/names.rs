@@ -73,6 +73,9 @@ pub fn keep(keep: &[bool]) -> String {
     format!("k:{digits}")
 }
 
+/// `job`の`Door`のthunkの記号。
+pub const JOB_THUNK: &str = "eml$thunk$job";
+
 /// 種類の並び`params -> rets`のthunkの記号。`eml$thunk$if$i`のようになる。
 pub fn thunk(params: &[Kind], rets: &[Kind]) -> String {
     format!("eml$thunk${}${}", letters(params), letters(rets))
