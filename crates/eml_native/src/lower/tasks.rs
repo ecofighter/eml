@@ -2,9 +2,10 @@
 use eml_extern::Extern;
 
 /// 呼ぶ行として下ろすタスクの行。`Std.Atomic.new`と、ランタイムのエントリを持つ`Std.Async`の33の行、`Std.Chan`の
-/// 6つの行、`Std.Stream`の15の行、`Std.Exec`の11の行である。どれもほかの呼ぶ行と同じく、引数を行の引数のReprで作り、
-/// `eml_x_<Variant>`を1回呼ぶ。預かる引数にも下ろしの規則はない。預かる印は型の検査だけが読み、消費する引数の参照は
-/// ほかの消費する引数と同じく行へ移り、借りる引数は呼んだ側が持ったままである (docs/spec/declarations.mdの「`extern`」)。
+/// 6つの行、`Std.Stream`の15の行、`Std.Exec`の11の行、`Std.Net`の19の行、`Std.Tls`の3つの行である。どれもほかの
+/// 呼ぶ行と同じく、引数を行の引数のReprで作り、`eml_x_<Variant>`を1回呼ぶ。預かる引数にも下ろしの規則はない。預かる
+/// 印は型の検査だけが読み、消費する引数の参照はほかの消費する引数と同じく行へ移り、借りる引数は呼んだ側が持ったまま
+/// である (docs/spec/declarations.mdの「`extern`」)。
 /// ここにないタスクの行は`rows::lowering`が`None`で、`unsupported`が断る (docs/spec/native.mdの「断る形」)。`Par`の行は
 /// externの文にならず、`Call::Par`として下ろす (docs/spec/native.mdの「`par`」)。
 pub const TASK: &[Extern] = &[
@@ -74,4 +75,26 @@ pub const TASK: &[Extern] = &[
     Extern::ExecOpPrefix,
     Extern::ExecFinish,
     Extern::ExecReap,
+    Extern::NetSubmitListen,
+    Extern::NetSubmitAccept,
+    Extern::NetSubmitConnect,
+    Extern::NetSubmitRead,
+    Extern::NetSubmitReadLine,
+    Extern::NetSubmitWrite,
+    Extern::NetOpListener,
+    Extern::NetOpStream,
+    Extern::NetOpOutcome,
+    Extern::NetOpDone,
+    Extern::NetTakeListener,
+    Extern::NetTakeStream,
+    Extern::NetTakeBytes,
+    Extern::NetTakeLine,
+    Extern::NetFinish,
+    Extern::NetLocalPort,
+    Extern::NetPeerAddr,
+    Extern::NetSubmitShutdownWrite,
+    Extern::NetSubmitSetNodelay,
+    Extern::TlsSubmitClient,
+    Extern::TlsSubmitPush,
+    Extern::TlsTakeConn,
 ];

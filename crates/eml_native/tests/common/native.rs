@@ -566,3 +566,35 @@ fn run_both(program: &Trusted) -> (String, Result<RunStats, RuntimeError>) {
     }
     (out, result.map(|finished| finished.stats))
 }
+
+/// `program`を、`host`と、`driver`が作るdriverの`with_driver`のマシンで`config`のとおりに流して閉じ、runの結果を
+/// 返す。合わせた席の呼ぶスレッドは4 MiBより大きいスタックを要るので、16 MiBのスレッドで流す
+/// (docs/spec/native.mdの「実行の始めと終わり」)。driverはそのスレッドで作る。本物のdriverは、macOSとWindowsでは
+/// `Send`でないためである。成功した検査モードのrunは、終わりの検査で漏れを確かめる。
+///
+/// # Safety
+/// `driver`が作るdriverはR-3の全体を守る (`NativeMachine::with_driver`の約束)。
+pub unsafe fn run_driven(
+    program: &Trusted,
+    config: &RunConfig,
+    host: HostRef,
+    driver: impl FnOnce() -> Box<dyn eml_rt::IoDriver> + Send,
+) -> Result<Finished, RuntimeError> {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn_scoped(scope, || {
+                // SAFETY: 呼ぶ側の約束
+                let mut machine = unsafe { NativeMachine::with_driver(config, host, driver()) };
+                let loaded = machine
+                    .load(program, &Linked::default())
+                    .unwrap_or_else(|error| panic!("{error:?}"));
+                let result = machine.run(loaded, native_options());
+                machine.close();
+                result
+            })
+            .expect("the calling thread starts")
+            .join()
+            .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+    })
+}

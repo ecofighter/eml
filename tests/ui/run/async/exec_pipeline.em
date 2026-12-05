@@ -1,5 +1,4 @@
 -- clock: real (the test driver has no processes)
--- native: skip (native runs ignore the clock mark)
 -- `Exec.capture` は `.|` でつないだ3段を1回で起動し、最後の段の標準出力を driver の pipe で読み切ってから、すべての段を
 -- 待つ (docs/spec/stdlib.md の「`Std.Exec`」)。段はこのファイルを引数で流した eml である。先頭の段は pipe の buffer
 -- より多い 256 KiB 余りを書き、後の2段は行に印を付けて写す。どの段も入力を終わりまで読むので、出力は段の速さによらない

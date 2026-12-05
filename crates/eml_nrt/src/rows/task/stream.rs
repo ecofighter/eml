@@ -18,7 +18,7 @@ pub(super) fn caller<M: eml_rt::Mode>(cx: &TaskCx<'_, M>) -> u32 {
 ///
 /// # Safety
 /// `TaskCx`の約束。
-unsafe fn take_made<M: eml_rt::Mode>(
+pub(super) unsafe fn take_made<M: eml_rt::Mode>(
     cx: &mut TaskCx<'_, M>,
     token: i64,
     made: Made,
@@ -240,4 +240,4 @@ task_rows! {
 mod tasks;
 
 #[cfg(test)]
-mod scripts;
+pub(super) mod scripts;

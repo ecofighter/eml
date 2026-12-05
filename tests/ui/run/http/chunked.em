@@ -1,3 +1,4 @@
+-- native-stats: skip (item 5: after a write spends the budget the native writer is queued ahead of the reader its completion wakes, so the reader makes one read fewer)
 -- chunked の本文を読む。大文字の `Chunked`、chunk の拡張、16進の大文字と小文字、読みをまたぐ 100 000 バイトの chunk、
 -- trailer を確かめる。`Content-Length` が一緒にあっても chunked で読み、trailer は `headers` に入れない
 -- (docs/spec/stdlib.md の「`Std.Http`」)

@@ -1,5 +1,4 @@
 -- signal: terminate at 50
--- native: skip (native runs ignore the signal marks)
 -- 誰も送らない `Chan.recv` で待つ run は、予定したシグナルがあるのでデッドロックにならず、時計が予定の時刻まで
 -- 進む。待つタスクのいない `Terminate` が run を `terminated` で止める (docs/spec/vm.md の「時間の待ち」)。2つの
 -- タスクがどちらも `Chan.recv` で待つので、止まる位置はどのタスクが最後に待ったかによらない

@@ -1,5 +1,4 @@
 -- signal: interrupt at 5
--- native: skip (native runs ignore the signal marks)
 -- 待つタスクのいない `Interrupt` は既定の動きをし、run を `interrupted` で止める (docs/spec/stdlib.md の「`Std.Signal`」)。
 -- 2つのタスクがどちらも眠りで待つので、止まる位置はどのタスクが最後に待ったかによらない
 import Async

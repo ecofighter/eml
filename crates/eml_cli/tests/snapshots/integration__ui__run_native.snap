@@ -2,34 +2,13 @@
 source: crates/eml_cli/tests/ui.rs
 expression: counts
 ---
-accepted 577
-skipped 15
-rejected 53
-  async row 48
+accepted 619
+skipped 5
+rejected 21
+  async row 16
   blocking c 5
-unlowered 37
+unlowered 16
   AsyncJobCell
-  ExecSpawnRaw
-  ExecStdin
-  ExecStdout
-  ExecStderr
-  ExecStageCount
-  ExecSubmitWait
-  ExecOpChild
-  ExecOpOutcome
-  ExecOpPrefix
-  ExecFinish
-  ExecReap
-  TlsPushTls
-  TlsPushEof
-  TlsPullTls
-  TlsWritePlain
-  TlsReadPlain
-  TlsStatus
-  TlsErrorMessage
-  TlsSendCloseNotify
-  TlsLineReady
-  TlsTakeLine
   GuiCloseUi
   GuiBeginWindowRaw
   GuiBeginGridRaw

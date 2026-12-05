@@ -1,5 +1,4 @@
 -- clock: real (the test driver has no processes)
--- native: skip (native runs ignore the clock mark)
 -- `Exec.wait` で待つタスクを取り消すと、driver の待ちを取り消して `Cancelled` を投げ、巻き戻しが落とす子は段を kill
 -- してから待つ。取り出した標準入力の書き手も一緒に落ちる (docs/spec/stdlib.md の「`Std.Exec`」)。子はこのファイルを
 -- 引数で流した eml で、標準入力を終わりまで読むだけで何も書かないので、kill より先に EOF を受けても出力は変わらない。

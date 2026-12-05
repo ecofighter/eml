@@ -9,7 +9,7 @@
 #![allow(unsafe_code)]
 
 #[cfg(test)]
-mod workers {
+pub(in crate::rows::task) mod workers {
     use std::sync::{Arc, Mutex};
 
     use eml_rt::{Buffering, Checked, Ctx, HostRef, Owners, StdHost, Word};
@@ -31,7 +31,7 @@ mod workers {
     ///
     /// # Safety
     /// `core`と`ctx`はループが開いた項のworkerのもので、`cur`はその項である。`f`が行に渡す語は`TaskCx`の約束を守る。
-    unsafe fn row<R>(
+    pub(in crate::rows::task) unsafe fn row<R>(
         core: &mut WorkerCore<Standard>,
         ctx: &mut Ctx<Checked>,
         cur: &mut Current,
@@ -56,7 +56,7 @@ mod workers {
     ///
     /// # Safety
     /// `entry`はループが開いた項で、`ctx`はそのworkerの`Ctx`である。
-    unsafe fn open(
+    pub(in crate::rows::task) unsafe fn open(
         core: &mut WorkerCore<Standard>,
         ctx: &mut Ctx<Checked>,
         entry: &Entry,
@@ -81,7 +81,11 @@ mod workers {
     ///
     /// # Safety
     /// `open`と同じ。`cur`はその項のもので、預けた語はタスクのIDの下にある。
-    unsafe fn close(core: &mut WorkerCore<Standard>, ctx: &mut Ctx<Checked>, cur: &mut Current) {
+    pub(in crate::rows::task) unsafe fn close(
+        core: &mut WorkerCore<Standard>,
+        ctx: &mut Ctx<Checked>,
+        cur: &mut Current,
+    ) {
         let (Running::Task(cell), Some(outcome)) = (cur.kind, cur.outcome.take()) else {
             return;
         };
@@ -99,7 +103,7 @@ mod workers {
         }
     }
 
-    fn host() -> HostRef {
+    pub(in crate::rows::task) fn host() -> HostRef {
         HostRef::new(Arc::new(StdHost::new(
             Box::new(std::io::sink()),
             Box::new(std::io::sink()),
@@ -113,7 +117,10 @@ mod workers {
     ///
     /// # Safety
     /// `row`と同じく、ループが開いたタスクの項の中で、その項のworkerの核と`Ctx`で呼ぶ。
-    unsafe fn connected(core: &mut WorkerCore<Standard>, ctx: &mut Ctx<Checked>) -> (Word, Word) {
+    pub(in crate::rows::task) unsafe fn connected(
+        core: &mut WorkerCore<Standard>,
+        ctx: &mut Ctx<Checked>,
+    ) -> (Word, Word) {
         let id = ctx.heap().worker();
         // SAFETY: 呼ぶ側の約束。`Here`とdriverの借用は`cells`の関数にだけ渡す。C1: 項の`Ctx`と核である。C2: 渡す語は
         // 今作った文字列か、`take_made`が返したものである。C3: 登録表はこのrunのものである。C4: driverは核がrunの時計
@@ -178,7 +185,11 @@ mod workers {
     ///
     /// # Safety
     /// `w`は今のIDの局所の値で、呼ぶ側はその参照を1つ渡す。
-    unsafe fn consume(ctx: &mut Ctx<Checked>, w: Word, string: bool) -> Vec<u8> {
+    pub(in crate::rows::task) unsafe fn consume(
+        ctx: &mut Ctx<Checked>,
+        w: Word,
+        string: bool,
+    ) -> Vec<u8> {
         // SAFETY: 呼ぶ側の約束。中身は手放す前に写す
         unsafe {
             let heap = ctx.heap_mut();

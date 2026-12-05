@@ -1,3 +1,4 @@
+-- native-stats: skip (item 5: after a write spends the budget the native server is queued ahead of the client its completion wakes, so two accepts wait)
 -- 読めない応答と読めない `Location` の IO の失敗。接続ごとに1つの壊れた応答を書き、クライアントは失敗の種類と文言を印字する
 -- (docs/spec/stdlib.md の「`Std.Http`」)
 import Async (Async)

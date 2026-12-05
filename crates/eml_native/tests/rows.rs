@@ -23,8 +23,8 @@ fn kind_of(repr: Repr) -> Kind {
 /// 行は、インラインに展開する行、呼ぶ行、`Par`、アトミックな命令に下ろす行、呼ぶタスクの行、ほかのタスクの行に分かれる。
 /// 前の2つと、`Std.Atomic`の4つの行と、呼ぶタスクの行がエントリを1つずつ持つ。アトミックな行の`add`、`load`、
 /// `store`は検査モードのコードが呼び、呼ぶタスクの行は`Std.Atomic.new`と、`Std.Async`の33の行、`Std.Chan`の6つの行、
-/// `Std.Stream`の15の行、`Std.Exec`の11の行である (docs/spec/native.mdの「行の下ろし方」、docs/spec/native.mdの
-/// 「タスク」)。
+/// `Std.Stream`の15の行、`Std.Exec`の11の行、`Std.Net`の19の行、`Std.Tls`の3つの行である
+/// (docs/spec/native.mdの「行の下ろし方」、docs/spec/native.mdの「タスク」)。
 #[test]
 fn the_rows_are_partitioned() {
     let (mut inline, mut called, mut par, mut atomic, mut task_called, mut task) =
@@ -96,6 +96,28 @@ fn the_rows_are_partitioned() {
         Extern::ExecOpPrefix,
         Extern::ExecFinish,
         Extern::ExecReap,
+        Extern::NetSubmitListen,
+        Extern::NetSubmitAccept,
+        Extern::NetSubmitConnect,
+        Extern::NetSubmitRead,
+        Extern::NetSubmitReadLine,
+        Extern::NetSubmitWrite,
+        Extern::NetOpListener,
+        Extern::NetOpStream,
+        Extern::NetOpOutcome,
+        Extern::NetOpDone,
+        Extern::NetTakeListener,
+        Extern::NetTakeStream,
+        Extern::NetTakeBytes,
+        Extern::NetTakeLine,
+        Extern::NetFinish,
+        Extern::NetLocalPort,
+        Extern::NetPeerAddr,
+        Extern::NetSubmitShutdownWrite,
+        Extern::NetSubmitSetNodelay,
+        Extern::TlsSubmitClient,
+        Extern::TlsSubmitPush,
+        Extern::TlsTakeConn,
     ];
     for &row in Extern::ALL {
         let symbol = format!("eml_x_{row:?}");
@@ -144,12 +166,12 @@ fn the_rows_are_partitioned() {
     }
     assert_eq!(
         (inline, called, par, atomic, task_called, task),
-        (45, 189, 1, 3, 66, 32)
+        (45, 189, 1, 3, 88, 10)
     );
     let rows = eml_nrt::entries::<eml_nrt::mode::Fast>()
         .filter(|e| e.symbol.starts_with("eml_x_") && !e.symbol.starts_with("eml_x_c_"))
         .count();
-    assert_eq!(rows, 303);
+    assert_eq!(rows, 325);
 }
 
 #[test]

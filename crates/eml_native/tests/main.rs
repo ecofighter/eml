@@ -20,6 +20,7 @@ mod rc;
 mod reuse;
 mod rows;
 mod run;
+mod signal;
 mod tasks;
 mod unsupported;
 mod vm_api;

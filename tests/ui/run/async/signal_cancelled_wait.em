@@ -1,5 +1,4 @@
 -- signal: interrupt at 20
--- native: skip (native runs ignore the signal marks)
 -- `wait` は取り消しの地点で、取り消された待ちは列から外れる。シグナルより先に来た期限で `timeout` は `None` を
 -- 返し、その後の新しい待ちがシグナルで起きる (docs/spec/stdlib.md の「`Std.Signal`」)。
 import Async

@@ -14,7 +14,7 @@ use std::thread;
 use std::time::Duration;
 
 use eml_cli::{
-    Clock, Control, MemorySource, RunConfig, Session, capture_host, default_limits, execute,
+    Clock, Control, Engine, MemorySource, RunConfig, Session, capture_host, default_limits, execute,
 };
 use eml_tls::{Conn, FAILED, fixtures};
 
@@ -43,6 +43,20 @@ fn serve(listener: TcpListener) {
 
 #[test]
 fn a_real_socket_handshake_rejects_the_expired_fixtures() {
+    handshake_rejects(Engine::Vm);
+}
+
+/// ネイティブのコードの本物のdriverのrunも、根をdriverの種類から選ぶので、テスト用の証明書を同じ文言で拒む
+/// (docs/spec/stdlib.mdの「`Std.Tls`」)。
+mod native {
+    #[test]
+    fn a_real_socket_handshake_rejects_the_expired_fixtures() {
+        super::handshake_rejects(super::Engine::Native);
+    }
+}
+
+/// ローカルのTLSのserverへ、テスト用のCAを渡して`engine`で接続し、拒まれた文言を確かめる。
+fn handshake_rejects(engine: Engine) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = thread::spawn(move || serve(listener));
@@ -74,7 +88,11 @@ main () =
         .with_control(Arc::new(Control::new(default_limits())));
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../eml_tls/fixtures");
     let (host, out) = capture_host(root);
-    let result = execute(&program, &eml_cli::Linked::default(), &config, host);
+    let linked = eml_cli::Linked::default();
+    let result = match engine {
+        Engine::Vm => execute(&program, &linked, &config, host),
+        Engine::Native => eml_test_support::execute_native(&program, &linked, &config, host),
+    };
     assert!(result.is_ok(), "{:?}", result.err());
     assert_eq!(
         out.contents(),

@@ -1,5 +1,4 @@
 -- signal: interrupt at 5
--- native: skip (native runs ignore the signal marks)
 -- 1つのシグナルは、そのとき同じシグナルを待つタスクをすべて起こす (docs/spec/stdlib.md の「`Std.Signal`」)。
 import Async
 import Signal

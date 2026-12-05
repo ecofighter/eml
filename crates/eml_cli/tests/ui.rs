@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use eml_cli::{
     CaptureHost, Clock, Control, Engine, Finished, FsProvider, Limits, RunConfig, RunFault,
-    RunStats, RuntimeError, Sched, Session, Signal, VirtualSignal, default_limits, execute,
+    RunStats, RuntimeError, Sched, Session, Signal, Stop, VirtualSignal, default_limits, execute,
 };
 use eml_diagnostics::{has_errors, render};
 use eml_extern::{Extern, ExternRef};
@@ -245,11 +245,12 @@ fn execute_in(
     let outcome = match engine {
         Engine::Vm => execute(program, &linked, &config, host.into_ref()),
         Engine::Native => {
-            // ネイティブのコードは設定のうち上限だけを読み、シグナル、時計、GUIの印を無視する。印のあるファイルを流すと、
-            // 気付かれずに違う条件で2つの実行系を比べることになる (docs/implementation/testing.mdの「ネイティブで流す」)
+            // ネイティブのコードは設定のシグナルの予定と時計をVMと同じに読むが、GUIの印は無視する。その印のあるファイルを
+            // 流すと、気付かれずに違う条件で2つの実行系を比べることになる (docs/implementation/testing.mdの
+            // 「ネイティブで流す」)
             assert!(
-                marks.signals.is_empty() && !marks.real_clock && !marks.gui_stub,
-                "{}: native code ignores the signal, clock and gui marks",
+                !marks.gui_stub,
+                "{}: native code ignores the gui marks",
                 path.display()
             );
             eml_test_support::execute_native(program, &linked, &config, host.into_ref())
@@ -282,6 +283,38 @@ fn execute_in(
 /// 入る。`compare_stats`が`Nothing`でなければ、それが残す`RunStats`の欄も比べる。速いモードは仕事の回数を数えないので
 /// 比べない。
 fn assert_agrees(suffix: &str, label: &str, other: &Ran, checked: &Ran, compare_stats: Compare) {
+    assert_agrees_ending(suffix, label, other, checked, compare_stats, false);
+}
+
+/// `assert_agrees`と同じだが、`native`はネイティブのコードのrunで、`vm`はVMのrunである。ネイティブのrunが
+/// `<native code>`を名指す割り込みか終了の求めで止まったら、終わり方は誤りだけで比べ、関数と位置は比べない。どの
+/// workerもコードの中で止まりに当たらず、VMは最後に走った関数を名指すためである (docs/spec/native.mdの「VMとの違い」
+/// の4、docs/implementation/testing.mdの「ネイティブで流す」)。
+fn assert_native_agrees(suffix: &str, label: &str, native: &Ran, vm: &Ran, compare_stats: Compare) {
+    assert_agrees_ending(suffix, label, native, vm, compare_stats, true);
+}
+
+/// `native`のrunの結果が、どのworkerもコードの中で当たらなかった止めるビットの止まり (割り込みか終了の求め) なら、
+/// その誤り。
+fn idle_native_stop(result: &Result<Option<i64>, RuntimeError>) -> Option<&RunFault> {
+    match result {
+        Err(RuntimeError::Fault {
+            fault: fault @ RunFault::Stopped(Stop::Interrupted | Stop::Terminated),
+            function,
+            at: None,
+        }) if function == "<native code>" => Some(fault),
+        _ => None,
+    }
+}
+
+fn assert_agrees_ending(
+    suffix: &str,
+    label: &str,
+    other: &Ran,
+    checked: &Ran,
+    compare_stats: Compare,
+    native: bool,
+) {
     assert_eq!(
         other.stdout, checked.stdout,
         "{suffix}: {label} printed something else"
@@ -294,15 +327,24 @@ fn assert_agrees(suffix: &str, label: &str, other: &Ran, checked: &Ran, compare_
         other.written, checked.written,
         "{suffix}: {label} wrote other files"
     );
-    assert_eq!(
-        other.result.as_ref().copied().map_err(ToString::to_string),
-        checked
-            .result
-            .as_ref()
-            .copied()
-            .map_err(ToString::to_string),
-        "{suffix}: {label} ended otherwise"
-    );
+    match idle_native_stop(&other.result).filter(|_| native) {
+        Some(fault) => {
+            let vm_fault = match &checked.result {
+                Err(RuntimeError::Fault { fault, .. }) => Some(fault),
+                _ => None,
+            };
+            assert_eq!(Some(fault), vm_fault, "{suffix}: {label} ended otherwise");
+        }
+        None => assert_eq!(
+            other.result.as_ref().copied().map_err(ToString::to_string),
+            checked
+                .result
+                .as_ref()
+                .copied()
+                .map_err(ToString::to_string),
+            "{suffix}: {label} ended otherwise"
+        ),
+    }
     if compare_stats != Compare::Nothing {
         let stats = |ran: &Ran| {
             ran.finished
@@ -951,6 +993,7 @@ fn for_each_native_file(top: &str, dir: &Path, body: impl Fn(&NativeFile) + Sync
                 "{suffix}: the native-stats mark needs a file native code runs"
             );
         };
+        assert_native_stats_mark_checks(&suffix, marks);
         if marks.native_skip {
             not_run();
             tally.lock().unwrap().skipped += 1;
@@ -1025,7 +1068,7 @@ fn native_entries(top: &str, dir: &Path) -> NativeTally {
         }
         let fast = run(false, Sched::Normal, Engine::Vm);
         let native = run(false, Sched::Normal, Engine::Native);
-        assert_agrees(
+        assert_native_agrees(
             &file.suffix,
             "native code",
             &native,
@@ -1080,18 +1123,12 @@ fn assert_checked_native_agrees(file: &NativeFile, run_fail: bool, sched: Sched,
     let native = run(Engine::Native);
     let suffix = &file.suffix;
     let label = "checked native code";
-    let forks = file.program.forks();
+    let compare = checked_native_compare(file.marks, file.program.forks());
+    assert_native_agrees(suffix, label, &native, &vm, compare);
     if !file.marks.native_stats_skip {
-        assert_agrees(
-            suffix,
-            label,
-            &native,
-            &vm,
-            Compare::EngineIndependent { forks },
-        );
         return;
     }
-    assert_agrees(suffix, label, &native, &vm, Compare::Nothing);
+    let forks = file.program.forks();
     let counters = |ran: &Ran| {
         let finished = ran
             .finished
@@ -1102,6 +1139,27 @@ fn assert_checked_native_agrees(file: &NativeFile, run_fail: bool, sched: Sched,
         counters(&native),
         counters(&vm),
         "{suffix}: the native-stats mark is stale"
+    );
+}
+
+/// 手順6で、印`marks`のファイルのVMとネイティブの検査モードのrunを比べる`RunStats`の欄。`forks`はプログラムが`par`を
+/// 持つかである。本物の時計のrunの数は、OSがpipeのデータを読みに分ける分け方に従うので、同じ実行系の2つのrunでも
+/// 違う。そのため比べない。`native-stats: skip`の印のファイルも比べない (docs/implementation/testing.mdの
+/// 「ネイティブで流す」)。
+fn checked_native_compare(marks: &Marks, forks: bool) -> Compare {
+    if marks.real_clock || marks.native_stats_skip {
+        Compare::Nothing
+    } else {
+        Compare::EngineIndependent { forks }
+    }
+}
+
+/// 本物の時計のファイルの数は比べないので、そのファイルは`native-stats: skip`の印を持てない。持てば、印が古く
+/// なっても見つからない (docs/implementation/testing.mdの「ネイティブで流す」)。
+fn assert_native_stats_mark_checks(suffix: &str, marks: &Marks) {
+    assert!(
+        !(marks.real_clock && marks.native_stats_skip),
+        "{suffix}: a clock: real file's counts are not compared"
     );
 }
 
@@ -2038,6 +2096,113 @@ fn a_stats_difference_between_the_engines_fails() {
         &vm,
         Compare::EngineIndependent { forks: false },
     );
+}
+
+/// 止まりの`fault`で、関数`function`を名指して終わったrun。
+fn stopped_in(fault: RunFault, function: &str) -> Ran {
+    Ran {
+        result: Err(RuntimeError::Fault {
+            fault,
+            function: function.into(),
+            at: None,
+        }),
+        ..finished_with(RunStats::default())
+    }
+}
+
+/// ネイティブのコードが`<native code>`を名指す割り込みは、VMが名指す関数によらず、同じ割り込みと合う
+/// (docs/spec/native.mdの「VMとの違い」の4)。
+#[test]
+fn a_native_stop_in_native_code_is_compared_by_its_fault() {
+    let interrupted = || RunFault::Stopped(Stop::Interrupted);
+    assert_native_agrees(
+        "x.em",
+        "native code",
+        &stopped_in(interrupted(), "<native code>"),
+        &stopped_in(interrupted(), "f"),
+        Compare::Nothing,
+    );
+}
+
+/// 誤りの違う止まりは合わない。
+#[test]
+#[should_panic(expected = "x.em: native code ended otherwise")]
+fn a_native_stop_in_native_code_needs_the_same_fault() {
+    assert_native_agrees(
+        "x.em",
+        "native code",
+        &stopped_in(RunFault::Stopped(Stop::Interrupted), "<native code>"),
+        &stopped_in(RunFault::Stopped(Stop::Terminated), "f"),
+        Compare::Nothing,
+    );
+}
+
+/// ネイティブのコードが関数を名指す止まりは、そのまま比べる。
+#[test]
+#[should_panic(expected = "x.em: native code ended otherwise")]
+fn a_native_stop_naming_a_function_is_compared_exactly() {
+    let interrupted = || RunFault::Stopped(Stop::Interrupted);
+    assert_native_agrees(
+        "x.em",
+        "native code",
+        &stopped_in(interrupted(), "g"),
+        &stopped_in(interrupted(), "f"),
+        Compare::Nothing,
+    );
+}
+
+/// 止まりでない誤りは、`<native code>`を名指してもそのまま比べる。
+#[test]
+#[should_panic(expected = "x.em: native code ended otherwise")]
+fn a_native_fault_in_native_code_is_compared_exactly() {
+    let internal = || RunFault::Internal("x");
+    assert_native_agrees(
+        "x.em",
+        "native code",
+        &stopped_in(internal(), "<native code>"),
+        &stopped_in(internal(), "f"),
+        Compare::Nothing,
+    );
+}
+
+/// 割り込みと終了の求めのほかの止まりは、`<native code>`を名指してもそのまま比べる。緩い比べは2つの止まりだけに当たる。
+#[test]
+#[should_panic(expected = "x.em: native code ended otherwise")]
+fn a_native_memory_limit_in_native_code_is_compared_exactly() {
+    let limit = || RunFault::Stopped(Stop::MemoryLimit);
+    assert_native_agrees(
+        "x.em",
+        "native code",
+        &stopped_in(limit(), "<native code>"),
+        &stopped_in(limit(), "f"),
+        Compare::Nothing,
+    );
+}
+
+/// 本物の時計のファイルは、手順6で数を比べない。ほかのファイルは比べる。
+#[test]
+fn a_real_clock_file_is_compared_without_stats() {
+    let real = Marks {
+        real_clock: true,
+        ..Default::default()
+    };
+    assert_eq!(checked_native_compare(&real, false), Compare::Nothing);
+    assert_eq!(
+        checked_native_compare(&Marks::default(), true),
+        Compare::EngineIndependent { forks: true }
+    );
+}
+
+/// 本物の時計のファイルは`native-stats: skip`の印を持てない。
+#[test]
+#[should_panic(expected = "x.em: a clock: real file's counts are not compared")]
+fn a_real_clock_file_cannot_skip_native_stats() {
+    let marks = Marks {
+        real_clock: true,
+        native_stats_skip: true,
+        ..Default::default()
+    };
+    assert_native_stats_mark_checks("x.em", &marks);
 }
 
 /// 2つの実行系の検査モードのrunは、`peak_stack`のほかのどの数でも比べる。

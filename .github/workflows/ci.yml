@@ -438,7 +438,7 @@ jobs:
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |
           nix develop .#miri -c cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p eml_nrt --lib -- exec::tasks:: limits:: par::stands:: rows::task::
-      - name: "cargo test -p eml_native --test integration -- par:: tasks:: vm_api:: chan::"
+      - name: "cargo test -p eml_native --test integration -- par:: tasks:: vm_api:: chan:: io:: signal::"
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |
-          nix develop .#miri -c cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p eml_native --test integration -- par:: tasks:: vm_api:: chan::
+          nix develop .#miri -c cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p eml_native --test integration -- par:: tasks:: vm_api:: chan:: io:: signal::
