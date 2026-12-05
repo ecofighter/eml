@@ -2,7 +2,7 @@
 #![allow(unsafe_code)]
 
 use eml_rt::{Ctx, Fault, Mode, Word};
-use eml_sched::cells::{CellRef, Outcome};
+use eml_sched::cells::{CellRef, Hold, Outcome};
 use eml_sched::core::WorkerCore;
 use eml_sched::error::{RunFault, RuntimeError, SourceLocation};
 use eml_sched::job::{Done, Root};
@@ -81,6 +81,11 @@ pub(crate) struct Current {
     /// 項が預けた終わり方。`enter`はエントリが戻った後にそれを取り、`cells::finish`に渡す。`None`のまま戻ったタスクの
     /// 項は、待ちに入ったタスクである。
     pub(crate) outcome: Option<Outcome>,
+    /// channelの予約。予約の行が置き、続く確定の行が取り出す。予約から確定までのコードには、安全点も切り替えも捕まえる
+    /// 失敗もない (docs/spec/vm.mdの「channel」)。だから予約は、置いた項の中で確定され、項は予約を持ったまま終わらない。
+    /// `returned`は、予約を残して終わった項を内部の誤りにする。`opened`は項を開くたびに新しい`Current`を書くので、
+    /// 前の項の予約が後の項に届くことはない。
+    pub(crate) hold: Option<Hold>,
 }
 
 /// 動いている項の種類。
@@ -122,6 +127,7 @@ impl<'t> Worker<'t> {
             cur: Current {
                 kind: Running::Root(Root::Main),
                 outcome: None,
+                hold: None,
             },
             limits: Limits::new(None),
             exit: None,

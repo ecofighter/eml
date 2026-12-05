@@ -255,6 +255,7 @@ unsafe fn opened<M: Engine>(
     worker.cur = Current {
         kind,
         outcome: None,
+        hold: None,
     };
     // 項の類は項の種類が決める。前の項が残した類はここで消える (docs/spec/native.mdの「タスクの上限」)
     limits::set(
@@ -427,6 +428,14 @@ unsafe fn returned<M: Engine>(
     if !ctx.check_finished() {
         return Err(Ended::Error(internal(
             "the evidence list or a yield is left at the end",
+        )));
+    }
+    // 項は予約と確定の間で終わらないので (docs/spec/vm.mdの「channel」)、予約を残した終わりも誤りにする。VMはこれを
+    // debugのビルドでだけ確かめるが、ここでは`check_finished`と同じく、どのビルドでも確かめる。1回の比較で済み、
+    // 残った予約は送りの予約の数を上げたままにするか品物を漏らすので、見逃すと、原因から遠い所で別の形で現れるためである
+    if worker.cur.hold.is_some() {
+        return Err(Ended::Error(internal(
+            "a channel reservation is left at the end",
         )));
     }
     match kind {

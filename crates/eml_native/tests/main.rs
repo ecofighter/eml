@@ -4,6 +4,7 @@ mod apply;
 mod atomic;
 mod c;
 mod calls;
+mod chan;
 mod checked;
 mod clif;
 mod common;

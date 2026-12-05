@@ -252,6 +252,7 @@ macro_rules! task_rows {
 
 pub(crate) mod async_;
 pub(crate) mod atomic;
+pub(crate) mod chan;
 
 #[cfg(test)]
 mod tests {
@@ -269,12 +270,15 @@ mod tests {
             Extern::AsyncFinishPanic,
             Extern::AsyncTaskCell,
         ];
-        let mut marks: Vec<(Extern, bool)> =
-            [super::atomic::ATOMIC_MARKS, super::async_::ASYNC_MARKS]
-                .into_iter()
-                .flatten()
-                .copied()
-                .collect();
+        let mut marks: Vec<(Extern, bool)> = [
+            super::atomic::ATOMIC_MARKS,
+            super::async_::ASYNC_MARKS,
+            super::chan::CHAN_MARKS,
+        ]
+        .into_iter()
+        .flatten()
+        .copied()
+        .collect();
         marks.sort_by_key(|&(row, _)| row as usize);
         let entries: Vec<&str> = crate::entries::<crate::mode::Fast>()
             .map(|e| e.symbol)
@@ -289,6 +293,6 @@ mod tests {
             .collect();
         expected.sort_by_key(|&(row, _)| row as usize);
         assert_eq!(marks, expected);
-        assert_eq!(marks.iter().filter(|&&(_, spends)| spends).count(), 29);
+        assert_eq!(marks.iter().filter(|&&(_, spends)| spends).count(), 35);
     }
 }
