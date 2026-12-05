@@ -291,6 +291,24 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
             Stmt::Let {
                 var,
                 rhs:
+                    Rhs::Extern {
+                        ext: ExternRef::CSubmit(id),
+                        args,
+                        at,
+                    },
+            } => self.c_submit(block, position, *var, *id, args, *at),
+            Stmt::Let {
+                var,
+                rhs:
+                    Rhs::Extern {
+                        ext: ExternRef::CTake(id),
+                        args,
+                        at,
+                    },
+            } => self.c_take(block, position, *var, *id, args, *at),
+            Stmt::Let {
+                var,
+                rhs:
                     Rhs::Call(Call::Par {
                         left,
                         right,

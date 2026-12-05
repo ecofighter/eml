@@ -1,0 +1,938 @@
+//! `eml_vm`の`ffi`のテストのうち1つのworkerのものを、ネイティブのコードで流す。同期のCの関数の呼び出しと、`blocking`の
+//! Cの関数の受け付けと取り出しである (docs/spec/native.mdの「Cの関数の呼び出し」、docs/spec/vm.mdの「`blocking`の
+//! 呼び出し」)。テストは元と同じ名前と期待する値を持つ。VMの`eml_vm::execute`には同じ引数を取る`execute_native`が、
+//! `with_driver`の`Machine`には`common::native::run_driven_linked`が当たる。VMの`Machine::close`の漏れの検査には、成功した
+//! 検査モードのrunの終わりの検査が当たる。`Panic`で終わるネイティブのrunは、その検査をせずにヒープを落とすので、
+//! `fatal::a_failing_scope_waits_for_its_cancelled_blocking_call`は元の閉じたときの検査を持たない
+//! (docs/spec/native.mdの「実行の始めと終わり」)。Cの関数は`common::c`のRustの呼ばれる関数で、`Linked`は手で作る。
+//! JITしたコードを動かすので、Miriでは流さない。
+#![cfg(not(miri))]
+use std::io;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use eml_cabi::Linked;
+use eml_lir::{Program, Trusted};
+use eml_nrt::{Finished, RunConfig, RuntimeError};
+use eml_rt::{Completion, Done, HandleBin, IoDriver, IoHandle, IoWaker, Op, OpKey, Submit};
+use eml_sched::driver::Clock;
+use eml_sched::{Control, Limits};
+use eml_test_support::{capture, execute_native};
+
+use crate::common::c::{ADD_I32_CALLS, calls, dtors, linked, published, rs_gate_wait};
+use crate::common::native::run_driven_linked;
+
+fn linked_all(program: &Program) -> Linked {
+    linked(program, &calls(), &dtors())
+}
+
+/// 1つのモードで1回流し、出力と結果を返す。
+fn run_mode(
+    program: &Trusted,
+    debug_heap: bool,
+    control: Arc<Control>,
+) -> (String, Result<Finished, RuntimeError>) {
+    let host = capture();
+    let out = host.output();
+    let config = RunConfig::default()
+        .with_debug_heap(debug_heap)
+        .with_control(control);
+    let result = execute_native(program, &linked_all(program), &config, host.into_ref());
+    (out.contents(), result)
+}
+
+/// 検査モード、次に速いモードで流し、どちらも通って同じ出力になることを確かめる。出力と、2つのrunの`Finished`
+/// を返す。
+fn run_both_on(program: &Trusted, workers: usize) -> (String, Vec<Finished>) {
+    let (outputs, finished): (Vec<String>, Vec<Finished>) = [true, false]
+        .into_iter()
+        .map(|debug_heap| {
+            let control = Arc::new(Control::new(Limits {
+                workers,
+                ..Limits::default()
+            }));
+            let (out, result) = run_mode(program, debug_heap, control);
+            let finished =
+                result.unwrap_or_else(|error| panic!("debug_heap {debug_heap}: {error}"));
+            (out, finished)
+        })
+        .unzip();
+    assert_eq!(
+        outputs[0], outputs[1],
+        "the fast mode printed something else"
+    );
+    (outputs[0].clone(), finished)
+}
+
+fn run_both(src: &str) -> String {
+    run_both_on(&eml_test_support::lir(src), Limits::default().workers).0
+}
+
+const ADD: &str = "\
+extern \"C\" pure symbol \"rs_add_i32\" add : Int as int32_t -> Int as int32_t -> <Panic> Int as int32_t
+";
+
+const HANDLE: &str = "\
+extern \"C\" data Handle drop \"rs_handle_free\"
+extern \"C\" symbol \"rs_handle_new\" handle_new : Int -> Int -> <IO, Panic> Handle
+extern \"C\" symbol \"rs_handle_get\" handle_get : Handle -> <IO> (Int, Handle)
+extern \"C\" symbol \"rs_frees\" frees : Int -> <IO> Int
+";
+
+#[test]
+fn a_c_function_returns_an_int_in_both_modes() {
+    let src = "\
+extern \"C\" pure symbol \"rs_abs\" abs : Int -> Int
+
+main : Unit -> <IO, Panic> Unit
+main () = println (show (abs (0 - 5)))
+";
+    assert_eq!(run_both(src), "5\n");
+}
+
+#[test]
+fn an_i32_argument_is_range_checked_before_the_call() {
+    // 範囲の外の引数ではCの関数を呼ばない。呼ぶのは、両方のモードで最後の1回ずつだけである。`int32_t`の結果は
+    // 符号を広げて読む
+    let src = format!(
+        "{ADD}
+main : Unit -> <IO> Unit
+main () =
+  println (show (try_panic (fn () -> add 1 2147483648)))
+  println (show (try_panic (fn () -> add (0 - 2147483649) 1)))
+  println (show (try_panic (fn () -> add 2147483647 1)))
+"
+    );
+    let before = ADD_I32_CALLS.load(Ordering::Relaxed);
+    assert_eq!(
+        run_both(&src),
+        "Err \"argument 2 of `Main.add` does not fit in C `int32_t`: 2147483648\"\n\
+         Err \"argument 1 of `Main.add` does not fit in C `int32_t`: -2147483649\"\n\
+         Ok (-2147483648)\n"
+    );
+    assert_eq!(ADD_I32_CALLS.load(Ordering::Relaxed) - before, 2);
+}
+
+#[test]
+fn a_null_handle_raises_panic_and_allocates_nothing() {
+    // nullを返したハンドルの物体は作らないので、dtorは走らず、検査モードの終わりの検査もリークを見ない
+    let src = format!(
+        "{HANDLE}
+make : Int -> <IO, Panic> Int
+make value =
+  let h = handle_new 100002 value
+  let (v, h) = handle_get h
+  drop h
+  v
+
+main : Unit -> <IO> Unit
+main () =
+  println (show (try_panic (fn () -> make (0 - 1))))
+  println (show (frees 100002))
+"
+    );
+    assert_eq!(
+        run_both(&src),
+        "Err \"`Main.handle_new` returned a null handle\"\n0\n"
+    );
+}
+
+#[test]
+fn a_handle_runs_its_dtor_once_when_dropped() {
+    let src = format!(
+        "{HANDLE}
+main : Unit -> <IO, Panic> Unit
+main () =
+  let h = handle_new 100003 7
+  let (v, h) = handle_get h
+  let (w, h) = handle_get h
+  drop h
+  println (show (v + w))
+  println (show (frees 100003))
+"
+    );
+    assert_eq!(run_both(&src), "14\n1\n");
+}
+
+#[test]
+fn a_c_function_reads_and_writes_raw_arrays() {
+    // Cが書いた配列は、呼び手が組で受け取り直す同じ配列である
+    let src = "\
+import MutUnboxedArray
+import UnboxedArray
+
+extern \"C\" pure symbol \"rs_dot\" dot : UnboxedArray Float -> UnboxedArray Float -> Int -> Float
+extern \"C\" pure symbol \"rs_fill\" fill : MutUnboxedArray Float -> Int -> Float -> (Unit, MutUnboxedArray Float)
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let a = UnboxedArray.from_list [1.0, 2.0, 3.0]
+  let b = UnboxedArray.from_list [4.0, 5.0, 6.0]
+  println (show (dot a b 3))
+  let m = MutUnboxedArray.make 3 0.0
+  let ((), m) = fill m 3 1.5
+  let (x, m) = MutUnboxedArray.read m 2
+  drop m
+  println (show x)
+";
+    assert_eq!(run_both(src), "32.0\n3.0\n");
+}
+
+#[test]
+fn strings_and_bytes_pass_their_payload_pointer() {
+    // 定数の文字列は凍結した塊にあり、連結した文字列とバイト列はヒープにある。長さは引数で別に渡す
+    let src = "\
+import Bytes
+
+extern \"C\" pure symbol \"rs_bytes_sum\" string_sum : String -> Int -> Int
+extern \"C\" pure symbol \"rs_bytes_sum\" bytes_sum : Bytes -> Int -> Int
+
+main : Unit -> <IO> Unit
+main () =
+  let s = \"a\" ++ \"bc\"
+  println (show (string_sum s 3))
+  println (show (string_sum \"é\" 2))
+  println (show (bytes_sum (Bytes.of_string \"xyz\") 2))
+";
+    assert_eq!(run_both(src), "294\n364\n241\n");
+}
+
+/// `blocking`で宣言した`rs_sub_i32`と、ハンドルの関数。`rs_add_i32`は呼んだ回数を数えるテストが使うので、並べて
+/// 流しても数が混ざらないように使わない。
+const BLOCKING: &str = "\
+import Async (Async)
+
+extern \"C\" blocking symbol \"rs_sub_i32\" sub : Int as int32_t -> Int as int32_t -> <IO, Panic, Async> Int as int32_t
+extern \"C\" data Handle drop \"rs_handle_free\"
+extern \"C\" blocking symbol \"rs_handle_new\" handle_new : Int -> Int -> <IO, Panic, Async> Handle
+extern \"C\" symbol \"rs_frees\" frees : Int -> <IO> Int
+";
+
+/// テストのdriverを包み、受け付けた`Op::Job`と、`Done::Job`で届いた完了を数えるdriver。`refuse`が立っていれば、
+/// 仕事を走らせずに受け付けで誤りを返す。
+struct Jobs {
+    inner: eml_io::TestDriver,
+    refuse: bool,
+    log: Arc<Mutex<(usize, usize)>>,
+}
+
+impl Jobs {
+    fn new(refuse: bool) -> (Jobs, Arc<Mutex<(usize, usize)>>) {
+        let log = Arc::new(Mutex::new((0, 0)));
+        let jobs = Jobs {
+            inner: eml_io::TestDriver::new(None),
+            refuse,
+            log: Arc::clone(&log),
+        };
+        (jobs, log)
+    }
+}
+
+impl IoDriver for Jobs {
+    fn now(&self) -> Duration {
+        self.inner.now()
+    }
+
+    fn wait(&mut self, deadline_ms: Option<u64>) -> io::Result<bool> {
+        self.inner.wait(deadline_ms)
+    }
+
+    fn submit(&mut self, key: OpKey, op: Op) -> Submit {
+        if matches!(op, Op::Job(_)) {
+            self.log.lock().unwrap().0 += 1;
+            if self.refuse {
+                return Submit::Done(Err(io::Error::other("the pool is gone")));
+            }
+        }
+        self.inner.submit(key, op)
+    }
+
+    fn cancel(&mut self, key: OpKey) {
+        self.inner.cancel(key);
+    }
+
+    fn completions(&mut self, out: &mut Vec<Completion>) {
+        let start = out.len();
+        self.inner.completions(out);
+        let jobs = out[start..]
+            .iter()
+            .filter(|completion| matches!(completion.result, Ok(Done::Job(_))))
+            .count();
+        self.log.lock().unwrap().1 += jobs;
+    }
+
+    fn pending(&self) -> usize {
+        self.inner.pending()
+    }
+
+    fn waker(&self) -> Arc<dyn IoWaker> {
+        self.inner.waker()
+    }
+
+    fn bin(&self) -> Arc<HandleBin> {
+        self.inner.bin()
+    }
+
+    fn close(&mut self, handle: IoHandle) {
+        self.inner.close(handle);
+    }
+
+    fn adopt(&mut self, res: eml_rt::RawResource) -> io::Result<IoHandle> {
+        self.inner.adopt(res)
+    }
+
+    fn pipe(&mut self, parent_reads: bool) -> io::Result<eml_rt::PipePair> {
+        self.inner.pipe(parent_reads)
+    }
+
+    fn quiesce(&mut self, jobs: Duration) {
+        self.inner.quiesce(jobs);
+    }
+}
+
+/// `main`を`Jobs`のdriverの上で検査モードで流し、出力と、受け付けた仕事と`Done::Job`の完了の数を返す。
+fn run_counting(main: &str, refuse: bool) -> (String, (usize, usize)) {
+    let program = eml_test_support::lir(&format!("{BLOCKING}{main}"));
+    let (driver, log) = Jobs::new(refuse);
+    let host = capture();
+    let out = host.output();
+    let config = RunConfig::default().with_debug_heap(true);
+    // SAFETY: R-3: `Jobs`は仕事を受け付けで断るか、操作と完了を`TestDriver`にそのまま渡す
+    let result = unsafe {
+        run_driven_linked(
+            &program,
+            &linked_all(&program),
+            &config,
+            host.into_ref(),
+            move || Box::new(driver),
+        )
+    };
+    result.unwrap_or_else(|error| panic!("{error}"));
+    let counts = *log.lock().unwrap();
+    (out.contents(), counts)
+}
+
+#[test]
+fn a_blocking_call_is_submitted_as_a_job() {
+    let main = "
+main : Unit -> <IO, Panic, Async> Unit
+main () = println (show (sub 7 2))
+";
+    assert_eq!(run_counting(main, false), ("5\n".to_string(), (1, 1)));
+}
+
+/// 取り消しの地点で投げるタスクは仕事を出さず、`io_wait`が`Cancelled`で再開し、取り出しが取り消しのIOの失敗を
+/// 起こす (docs/spec/vm.mdの「`blocking` の呼び出し」)。
+#[test]
+fn a_cancelled_task_submits_no_job() {
+    let main = "
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  let r = try_io (fn () -> Async.scope (fn s ->
+    Async.cancel_scope s
+    sub 7 2))
+  match r with
+    | Ok n -> println \"unreachable \\{show n}\"
+    | Err e -> println \"\\{show e.kind}: \\{e}\"
+";
+    assert_eq!(
+        run_counting(main, false),
+        ("Cancelled: task was cancelled\n".to_string(), (0, 0))
+    );
+}
+
+/// 仕事を出した後に取り消されたタスクは、仕事が終わってから`Cancelled`で再開する。返ったハンドルは取り出しが
+/// その場でdtorに渡す (docs/spec/vm.mdの「`blocking` の呼び出し」)。
+#[test]
+fn a_cancelled_blocking_call_destroys_its_handle_result() {
+    let src = format!(
+        "{BLOCKING}
+body : Unit -> <IO, Panic, Async> Unit
+body () =
+  let t = Async.start (fn () ->
+    let h = handle_new 100011 5
+    println \"unreachable\"
+    drop h)
+  Async.yield_now ()
+  Async.cancel t
+
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  Async.scope (fn _ -> body ())
+  println (show (frees 100011))
+"
+    );
+    assert_eq!(run_both(&src), "1\n");
+}
+
+#[test]
+fn a_blocking_call_whose_job_cannot_run_fails_with_io() {
+    let main = "
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  match try_io (fn () -> sub 7 2) with
+    | Ok n -> println \"unreachable \\{show n}\"
+    | Err e -> println \"\\{show e.kind}: \\{e}\"
+";
+    assert_eq!(
+        run_counting(main, true),
+        (
+            "Other: cannot call `Main.sub`: the pool is gone\n".to_string(),
+            (1, 0)
+        )
+    );
+}
+
+/// 範囲の外の引数は、記録も仕事も作らずに`Panic`を上げる。
+#[test]
+fn a_blocking_range_panic_creates_no_record() {
+    let main = "
+main : Unit -> <IO, Panic, Async> Unit
+main () = println (show (try_panic (fn () -> sub 1 2147483648)))
+";
+    assert_eq!(
+        run_counting(main, false),
+        (
+            "Err \"argument 2 of `Main.sub` does not fit in C `int32_t`: 2147483648\"\n"
+                .to_string(),
+            (0, 0)
+        )
+    );
+}
+
+/// 負の`Int as size_t`の引数も、同期の呼び出しと同じ文言の`Panic`を、記録も仕事も作らずに上げる。受け付けのエントリは
+/// 範囲を見ないので、確かめるのは生成したコードだけである (docs/spec/native.mdの「Cの関数の呼び出し」)。範囲の中の
+/// 呼び出しは、仕事を1つ出して答える。
+#[test]
+fn a_blocking_negative_size_t_panics_before_the_job() {
+    let main = "
+extern \"C\" blocking symbol \"rs_abs\" size : Int as size_t -> <IO, Panic, Async> Int
+
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  println (show (try_panic (fn () -> size (-1))))
+  println (show (size 3))
+";
+    assert_eq!(
+        run_counting(main, false),
+        (
+            "Err \"argument 1 of `Main.size` does not fit in C `size_t`: -1\"\n3\n".to_string(),
+            (1, 1)
+        )
+    );
+}
+
+/// nullのハンドルは取り出しで`Panic`を上げ、物体を作らないのでdtorは走らない。
+#[test]
+fn a_blocking_null_handle_panics() {
+    let src = format!(
+        "{BLOCKING}
+make : Int -> <IO, Panic, Async> Unit
+make value =
+  let h = handle_new 100012 value
+  drop h
+
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  println (show (Async.scope (fn _ -> try_panic (fn () -> make (0 - 1)))))
+  println (show (frees 100012))
+"
+    );
+    assert_eq!(
+        run_both(&src),
+        "Err \"`Main.handle_new` returned a null handle\"\n0\n"
+    );
+}
+
+/// 本物の時計で`workers`個のworkerを使い、検査モードで1回流す。出力と`Finished`を返す。
+fn run_real(src: &str, workers: usize) -> (String, Finished) {
+    let program = eml_test_support::lir(src);
+    let control = Arc::new(Control::new(Limits {
+        workers,
+        ..Limits::default()
+    }));
+    let host = capture();
+    let out = host.output();
+    let config = RunConfig::default()
+        .with_debug_heap(true)
+        .with_control(control)
+        .with_clock(Clock::Real)
+        .with_job_budget(Duration::from_millis(20));
+    let finished = execute_native(&program, &linked_all(&program), &config, host.into_ref())
+        .unwrap_or_else(|error| panic!("{error}"));
+    (out.contents(), finished)
+}
+
+/// 物体の引数をいろいろ混ぜた`blocking`の呼び出し。仕事は文字列、バイト列、配列を写して受け取り、取り出しは2つの
+/// `MutUnboxedArray`の写しをそれぞれの配列に書き戻す。空の文字列と空のバイト列も渡す (docs/spec/vm.mdの
+/// 「`blocking` の呼び出し」)。
+const MIX: &str = "\
+import Async (Async)
+import Async
+import Bytes
+import MutUnboxedArray
+import UnboxedArray
+
+extern \"C\" blocking symbol \"rs_mix\" mix : String -> Int -> UnboxedArray Int -> MutUnboxedArray Int -> Bytes -> Int -> MutUnboxedArray Int -> Int -> <IO, Async> (Int, MutUnboxedArray Int, MutUnboxedArray Int)
+
+call : String -> Int -> Bytes -> Int -> <IO, Panic, Async> Unit
+call s ns b nb =
+  let a = UnboxedArray.from_list [1, 2, 3]
+  let m1 = MutUnboxedArray.make 3 0
+  let m2 = MutUnboxedArray.make 3 0
+  let (r, m1, m2) = mix s ns a m1 b nb m2 3
+  let l1 = UnboxedArray.to_list (MutUnboxedArray.freeze m1)
+  let l2 = UnboxedArray.to_list (MutUnboxedArray.freeze m2)
+  println \"\\{show r} \\{show l1} \\{show l2}\"
+
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  call (\"a\" ++ \"b\") 2 (Bytes.empty ()) 0
+  call \"\" 0 (Bytes.of_string \"xy\") 2
+";
+
+const MIXED: &str = "195000 [196, 197, 198] [10, 20, 30]\n241 [1, 2, 3] [251, 261, 271]\n";
+
+#[test]
+fn a_blocking_call_copies_mixed_object_arguments() {
+    assert_eq!(run_both(MIX), MIXED);
+}
+
+#[test]
+fn a_blocking_call_copies_mixed_object_arguments_on_the_pool() {
+    assert_eq!(run_real(MIX, 1).0, MIXED);
+}
+
+/// 鍵の関数。`gate_wait`は`blocking`で、プールのスレッドで鍵を待つ。
+const GATE: &str = "\
+import Async (Async)
+import Async
+
+extern \"C\" blocking symbol \"rs_gate_wait\" gate_wait : Int -> <IO, Async> Int
+extern \"C\" symbol \"rs_gate_open\" gate_open : Int -> <IO> Unit
+";
+
+/// プールのスレッドでCが書いた配列は、取り出しの後に呼び手が読む同じ配列である (docs/spec/vm.mdの「時計と driver」)。
+#[test]
+fn a_blocking_call_writes_an_array_on_the_pool() {
+    let src = "\
+import Async (Async)
+import Async
+import MutUnboxedArray
+
+extern \"C\" blocking symbol \"rs_fill\" fill : MutUnboxedArray Float -> Int -> Float -> <IO, Async> (Unit, MutUnboxedArray Float)
+
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  let m = MutUnboxedArray.make 3 0.0
+  let ((), m) = fill m 3 1.5
+  let (x, m) = MutUnboxedArray.read m 1
+  let (y, m) = MutUnboxedArray.read m 2
+  drop m
+  println \"\\{show x} \\{show y}\"
+";
+    assert_eq!(run_real(src, 1).0, "1.5 3.0\n");
+}
+
+/// `a`の呼び出しは`b`が鍵を開けるまで戻らないので、`a`が待つ間に同じworkerの`b`が動いている。
+#[test]
+fn another_task_runs_during_a_blocking_call() {
+    let src = format!(
+        "{GATE}
+body : Unit -> <IO, Panic, Async> Unit
+body () =
+  let a = Async.start (fn () -> gate_wait 100020)
+  let b = Async.start (fn () ->
+    println \"b opens the gate\"
+    gate_open 100020)
+  Async.await b
+  println (show (Async.await a))
+
+main : Unit -> <IO, Panic, Async> Unit
+main () = body ()
+"
+    );
+    assert_eq!(run_real(&src, 1).0, "b opens the gate\n0\n");
+}
+
+/// 仕事を出した後に取り消されたタスクは、仕事が終わってから`Cancelled`で再開し、貸したハンドルを落とす。`gate_open`
+/// と仕事の受け付けの間には何もないので、`body`が`a`を取り消すのは`a`が仕事を出した後である
+/// (docs/spec/vm.mdの「`blocking` の呼び出し」)。
+#[test]
+fn a_cancelled_blocking_call_resumes_after_its_job() {
+    let src = format!(
+        "{GATE}
+extern \"C\" data Handle drop \"rs_handle_free\"
+extern \"C\" symbol \"rs_handle_new\" handle_new : Int -> Int -> <IO, Panic> Handle
+extern \"C\" blocking symbol \"rs_handle_wait\" handle_wait : Handle -> Int -> <IO, Async> (Int, Handle)
+extern \"C\" symbol \"rs_frees\" frees : Int -> <IO> Int
+
+wait_on : Int -> <IO, Panic, Async> Int
+wait_on value =
+  let h = handle_new 100021 value
+  gate_open 100022
+  let (v, h) = handle_wait h 100023
+  drop h
+  v
+
+body : Unit -> <IO, Panic, Async> Unit
+body () =
+  let a = Async.start (fn () ->
+    match try_io (fn () -> wait_on 5) with
+      | Ok v -> println \"unreachable \\{{show v}}\"
+      | Err e -> println \"\\{{show e.kind}}: \\{{e}}\")
+  let _ = gate_wait 100022
+  Async.cancel a
+  gate_open 100023
+
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  Async.scope (fn _ -> body ())
+  println (show (frees 100021))
+"
+    );
+    assert_eq!(run_real(&src, 1).0, "Cancelled: task was cancelled\n1\n");
+}
+
+/// 走っている仕事の後に取り消されたタスクでも、Cは写しに書き終える。ネイティブのコードの取り出しは、取り消しの起こしで
+/// 答えを写しごと落とし、配列に書き戻さずに取り消しのIOの失敗を起こす。配列は巻き戻しで放されるので、書き戻すかどうかは
+/// emlから見えない。検査モードの終わりの検査とAddressSanitizerが、写しも配列も漏れず、2度放されないことを確かめる
+/// (docs/spec/native.mdの「Cの関数の呼び出し」)。
+#[test]
+fn a_cancelled_blocking_call_writes_its_array_back() {
+    let src = format!(
+        "import MutUnboxedArray
+{GATE}
+extern \"C\" blocking symbol \"rs_fill_gated\" fill_gated : MutUnboxedArray Int -> Int -> Int -> <IO, Async> (Unit, MutUnboxedArray Int)
+
+fill : Unit -> <IO, Panic, Async> Unit
+fill () =
+  let m = MutUnboxedArray.make 3 0
+  let ((), m) = fill_gated m 3 100013
+  drop m
+
+body : Unit -> <IO, Panic, Async> Unit
+body () =
+  let a = Async.start (fn () ->
+    match try_io fill with
+      | Ok () -> println \"unreachable\"
+      | Err e -> println \"\\{{show e.kind}}: \\{{e}}\")
+  let _ = gate_wait 100013
+  Async.cancel a
+  gate_open 100014
+
+main : Unit -> <IO, Panic, Async> Unit
+main () = body ()
+"
+    );
+    assert_eq!(run_real(&src, 1).0, "Cancelled: task was cancelled\n");
+    assert_eq!(rs_gate_wait(100015), 0, "C did not write the copy");
+}
+
+/// 本物の時計で`workers`個のworkerを使い、検査モード、次に速いモードで流す。どちらも通って同じ出力になることを
+/// 確かめ、その出力を返す。
+fn run_real_both(src: &str, workers: usize) -> String {
+    let program = eml_test_support::lir(src);
+    let outputs: Vec<String> = [true, false]
+        .into_iter()
+        .map(|debug_heap| {
+            let config = RunConfig::default()
+                .with_debug_heap(debug_heap)
+                .with_control(Arc::new(Control::new(Limits {
+                    workers,
+                    ..Limits::default()
+                })))
+                .with_clock(Clock::Real)
+                .with_job_budget(Duration::from_millis(20));
+            let host = capture();
+            let out = host.output();
+            execute_native(&program, &linked_all(&program), &config, host.into_ref())
+                .unwrap_or_else(|error| panic!("debug_heap {debug_heap}: {error}"));
+            out.contents()
+        })
+        .collect();
+    assert_eq!(
+        outputs[0], outputs[1],
+        "the fast mode printed something else"
+    );
+    outputs[0].clone()
+}
+
+/// 同じ配列を同期の呼び出しと`blocking`の呼び出しに渡し、Cが受けた位置が同じかを出す。
+fn same_position(elements: usize) -> String {
+    format!(
+        "import Async (Async)
+import Async
+import MutUnboxedArray
+import UnboxedArray
+
+extern \"C\" pure symbol \"rs_ptr\" at : UnboxedArray Int -> Int
+extern \"C\" blocking symbol \"rs_ptr\" at_blocking : UnboxedArray Int -> <IO, Async> Int
+
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  let a = MutUnboxedArray.freeze (MutUnboxedArray.make {elements} 0)
+  let p = at a
+  println (show (p == at_blocking a))
+"
+    )
+}
+
+/// 大きい物体のページにある配列は、写さずにその位置を貸す (docs/spec/vm.mdの「`blocking` の呼び出し」)。
+#[test]
+fn a_blocking_call_receives_a_large_array_itself() {
+    let src = same_position(10_000);
+    assert_eq!(run_both(&src), "True\n");
+    assert_eq!(run_real_both(&src, 1), "True\n");
+}
+
+/// 小さい物体のページにある配列は、写しを渡す (docs/spec/vm.mdの「`blocking` の呼び出し」)。
+#[test]
+fn a_blocking_call_receives_a_copy_of_a_small_array() {
+    let src = same_position(3);
+    assert_eq!(run_both(&src), "False\n");
+    assert_eq!(run_real_both(&src, 1), "False\n");
+}
+
+/// プールのスレッドでCが貸した大きい配列に書いた値は、取り出しの後に呼び手が読む同じ配列にある。
+#[test]
+fn a_blocking_call_fills_a_large_array_on_the_pool() {
+    let src = "\
+import Async (Async)
+import Async
+import MutUnboxedArray
+
+extern \"C\" blocking symbol \"rs_fill\" fill : MutUnboxedArray Float -> Int -> Float -> <IO, Async> (Unit, MutUnboxedArray Float)
+
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  let m = MutUnboxedArray.make 10000 0.0
+  let ((), m) = fill m 10000 1.5
+  let (x, m) = MutUnboxedArray.read m 0
+  let (y, m) = MutUnboxedArray.read m 9999
+  drop m
+  println \"\\{show x} \\{show y}\"
+";
+    assert_eq!(run_real_both(src, 1), "0.0 14998.5\n");
+}
+
+/// Cに貸した大きい配列のページを留めている間に、同じworkerのほかのタスクが文字列と配列を確保して落とし、それから
+/// Cに書かせる。Cが書いた値は、取り出しの後に呼び手が読む同じ配列にあり、検査モードの終わりの検査も通る。
+#[test]
+fn another_task_allocates_while_a_blocking_call_writes_a_large_array() {
+    let src = format!(
+        "import MutUnboxedArray
+import String
+import UnboxedArray
+{GATE}
+extern \"C\" blocking symbol \"rs_fill_gated\" fill_gated : MutUnboxedArray Int -> Int -> Int -> <IO, Async> (Unit, MutUnboxedArray Int)
+
+fill : Unit -> <IO, Panic, Async> (Int, Int)
+fill () =
+  let m = MutUnboxedArray.make 10000 0
+  let ((), m) = fill_gated m 10000 100130
+  let (x, m) = MutUnboxedArray.read m 0
+  let (y, m) = MutUnboxedArray.read m 9999
+  drop m
+  (x, y)
+
+churn : Int -> Int -> <Panic> Int
+churn k acc =
+  if k == 0 then acc
+  else
+    let s = show k ++ \"!\"
+    let a = MutUnboxedArray.freeze (MutUnboxedArray.make 300 k)
+    churn (k - 1) (acc + String.byte_length s + UnboxedArray.length a)
+
+body : Unit -> <IO, Panic, Async> Unit
+body () =
+  let a = Async.start fill
+  let b = Async.start (fn () ->
+    let _ = gate_wait 100130
+    let n = churn 200 0
+    gate_open 100131
+    n)
+  let n = Async.await b
+  let (x, y) = Async.await a
+  println \"\\{{show n}} \\{{show x}} \\{{show y}}\"
+  let _ = gate_wait 100132
+  ()
+
+main : Unit -> <IO, Panic, Async> Unit
+main () = body ()
+"
+    );
+    assert_eq!(run_real_both(&src, 1), "60692 1 10000\n");
+}
+
+/// 文字列の引数の位置を同期の呼び出しと`blocking`の呼び出しで比べ、`blocking`の呼び出しが読んだバイトの和を出す。
+const TEXT_AT: &str = "\
+import Async (Async)
+import Async
+import String
+
+extern \"C\" pure symbol \"rs_ptr\" at : String -> Int
+extern \"C\" blocking symbol \"rs_ptr\" at_blocking : String -> <IO, Async> Int
+extern \"C\" blocking symbol \"rs_bytes_sum\" sum_blocking : String -> Int -> <IO, Async> Int
+
+grow : Int -> String -> <Panic> String
+grow k s = if k == 0 then s else grow (k - 1) (s ++ s)
+
+read : String -> <IO, Panic, Async> Unit
+read s =
+  let p = at s
+  let same = p == at_blocking s
+  println \"\\{show same} \\{show (sum_blocking s (String.byte_length s))}\"
+";
+
+/// 大きい定数の文字列は凍結した塊にあり、そのページを留めて貸す (docs/spec/object-model.mdの「ページの留め」)。
+#[test]
+fn a_blocking_call_reads_a_large_constant_string() {
+    let src = format!(
+        "{TEXT_AT}
+main : Unit -> <IO, Panic, Async> Unit
+main () = read \"{}\"
+",
+        "ab".repeat(1024)
+    );
+    assert_eq!(run_both(&src), "True 199680\n");
+    assert_eq!(run_real_both(&src, 1), "True 199680\n");
+}
+
+/// 受け付けの取り消しの地点で投げるタスクは、大きい配列のページを留めた仕事を走らせずに落とす。留めはそのとき
+/// 落ちるので、runが終わってヒープを放した後、ページは取り置かれていない (docs/spec/vm.mdの「`blocking` の呼び出し」)。
+#[test]
+fn a_job_dropped_at_the_cancellation_point_releases_its_pin() {
+    let src = "\
+import Async (Async)
+import Async
+import MutUnboxedArray
+import UnboxedArray
+
+extern \"C\" symbol \"rs_publish\" publish : UnboxedArray Int -> Int -> <IO> Int
+extern \"C\" blocking symbol \"rs_publish\" publish_blocking : UnboxedArray Int -> Int -> <IO, Async> Int
+
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  let a = MutUnboxedArray.freeze (MutUnboxedArray.make 10000 0)
+  let _ = publish a 100133
+  let r = try_io (fn () -> Async.scope (fn s ->
+    Async.cancel_scope s
+    publish_blocking a 100134))
+  match r with
+    | Ok _ -> println \"unreachable\"
+    | Err e -> println (show e.kind)
+";
+    let program = eml_test_support::lir(src);
+    for debug_heap in [true, false] {
+        let control = RunConfig::default().control;
+        let (out, result) = run_mode(&program, debug_heap, control);
+        result.unwrap_or_else(|error| panic!("debug_heap {debug_heap}: {error}"));
+        assert_eq!(out, "Cancelled\n", "debug_heap {debug_heap}");
+        let at = published(100133).expect("the synchronous call did not publish");
+        assert!(
+            !eml_rt::PagePin::parked(at as usize),
+            "debug_heap {debug_heap}: the dropped job left its page parked"
+        );
+        assert_eq!(published(100134), None, "debug_heap {debug_heap}: C ran");
+    }
+}
+
+/// runを致命的な誤りで終えるテスト。`eml_fatal`のlongjmpが飛び越えたフレームにはAddressSanitizerのスタックの印が
+/// 残るので、そのジョブは`fatal::`を飛ばす (docs/implementation/testing.mdの「`eml_native` の検証」)。
+mod fatal {
+    use eml_native::NativeMachine;
+    use eml_test_support::on_native_caller;
+
+    use super::*;
+    use crate::common::c::{rs_frees, rs_gate_open};
+    use crate::common::native::native_options;
+
+    #[test]
+    fn an_uncaught_range_panic_is_a_runtime_error_at_the_call() {
+        let src = format!(
+            "{ADD}
+main : Unit -> <IO, Panic> Unit
+main () = println (show (add 1 2147483648))
+"
+        );
+        let program = eml_test_support::lir(&src);
+        for debug_heap in [true, false] {
+            let control = RunConfig::default().control;
+            let (out, result) = run_mode(&program, debug_heap, control);
+            assert_eq!(out, "");
+            let error = result.expect_err("the panic is not caught");
+            assert_eq!(
+                error.to_string(),
+                "panicked: argument 2 of `Main.add` does not fit in C `int32_t`: 2147483648\n  at test.em:4:26",
+                "debug_heap {debug_heap}"
+            );
+        }
+    }
+
+    /// `b`の`Panic`でスコープが失敗すると、`run`は`a`を取り消し、`a`の仕事が終わるまで待ってから`Panic`を起こし直す。
+    /// runは止まらないので静止にも予算にも届かない。鍵を外から開けなければ、このrunは終わらない
+    /// (docs/spec/declarations.mdの「`extern "C"`」)。取り消しと完了のどちらが先に当たっても、ハンドルは1回だけ壊れる。
+    #[test]
+    fn a_failing_scope_waits_for_its_cancelled_blocking_call() {
+        let src = format!(
+        "{GATE}
+extern \"C\" data Handle drop \"rs_handle_free\"
+extern \"C\" symbol \"rs_handle_new\" handle_new : Int -> Int -> <IO, Panic> Handle
+extern \"C\" blocking symbol \"rs_handle_wait\" handle_wait : Handle -> Int -> <IO, Async> (Int, Handle)
+
+wait_on : Int -> <IO, Panic, Async> Int
+wait_on value =
+  let h = handle_new 100024 value
+  gate_open 100025
+  let (v, h) = handle_wait h 100026
+  drop h
+  v
+
+body : Unit -> <IO, Panic, Async> Unit
+body () =
+  let a = Async.start (fn () -> wait_on 5)
+  let b = Async.start (fn () ->
+    let _ = gate_wait 100025
+    gate_open 100027
+    (panic \"boom\" : Unit))
+  println (show (Async.await a))
+  Async.await b
+
+main : Unit -> <IO, Panic, Async> Unit
+main () = body ()
+"
+    );
+        let program = eml_test_support::lir(&src);
+        let host = capture();
+        let out = host.output();
+        let config = RunConfig::default()
+            .with_debug_heap(true)
+            .with_clock(Clock::Real)
+            .with_job_budget(Duration::from_millis(20));
+        on_native_caller(|| {
+            let mut machine = NativeMachine::new(&config, host.into_ref());
+            let loaded = machine.load(&program, &linked_all(&program)).unwrap();
+            // `b`が`panic`を呼ぶ直前に開く合図を待ってから、`a`の鍵を開ける
+            let opener = std::thread::spawn(|| {
+                assert_eq!(rs_gate_wait(100027), 0, "the task never signalled");
+                // 取り消された待ちが仕事の完了の前に再開していれば、巻き戻しがもうハンドルを壊している
+                assert_eq!(
+                    rs_frees(100024),
+                    0,
+                    "the cancelled wait resumed before its job"
+                );
+                rs_gate_open(100026);
+            });
+            let result = machine.run(loaded, native_options());
+            opener.join().unwrap();
+            let error = result.unwrap_err();
+            assert!(!error.interrupted(), "{error:?}");
+            assert!(error.to_string().starts_with("panicked: boom"), "{error}");
+            assert_eq!(rs_frees(100024), 1);
+            machine.close();
+        });
+        assert_eq!(out.contents(), "");
+    }
+}

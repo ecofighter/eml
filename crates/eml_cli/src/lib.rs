@@ -258,41 +258,6 @@ impl Session {
     }
 }
 
-impl Session {
-    /// `compile`の結果から、ネイティブのコードが断る形を誤りにする。形ごとに E0004 を1つ、エントリの`main`の名前に置く
-    /// (docs/spec/native.md の「断る形」)。断る形があれば、プログラムは返さない。
-    #[cfg(feature = "run")]
-    pub fn compile_native(&self) -> Compiled<eml_lir::Trusted> {
-        let mut main_range = None;
-        let mut compiled = self.compile_with(|input| {
-            main_range = Some(input.hir[input.entry].name_range);
-            // SAFETY: `compile_with`は、このセッションのプログラムで診断に誤りがないものにだけ`lower`を呼ぶ
-            unsafe { lower_trusted(input) }
-        });
-        let (Some(program), Some(range)) = (&compiled.program, main_range) else {
-            return compiled;
-        };
-        let rejected = eml_native::unsupported(program);
-        if rejected.is_empty() {
-            return compiled;
-        }
-        compiled.diagnostics.extend(rejected.iter().map(|rejected| {
-            Diagnostic::not_yet_supported(
-                self.loaded.entry,
-                range,
-                format!(
-                    "native code does not support {} yet (first in `{}`)",
-                    rejected_what(rejected),
-                    rejected.function
-                ),
-            )
-        }));
-        sort_diagnostics(&mut compiled.diagnostics);
-        compiled.program = None;
-        compiled
-    }
-}
-
 /// エンジンに渡すLIRを作るただ1つの関数。`Trusted::new`を呼ぶのはここだけにする。
 /// verifierが拒むプログラムはコンパイラの誤りなので、どのビルドでもpanicする。
 ///
@@ -307,17 +272,6 @@ pub(crate) unsafe fn lower_trusted(input: eml_core_ir::Input) -> eml_lir::Truste
     // 「実行の前提」はこのパイプラインが守る (docs/spec/lir.mdの「エンジンの約束」)
     unsafe { eml_lir::Trusted::new(program) }
         .unwrap_or_else(|error| panic!("internal error: invalid LIR: {error}"))
-}
-
-/// 断る形の言い方。
-#[cfg(feature = "run")]
-fn rejected_what(rejected: &eml_native::Unsupported) -> String {
-    use eml_native::Form;
-    let row = rejected.row.unwrap_or_default();
-    match rejected.form {
-        Form::AsyncRow => format!("the task row `{row}`"),
-        Form::BlockingC => "blocking C functions".to_string(),
-    }
 }
 
 /// 同じ`Linked`のプログラムを流す実行系 (docs/spec/native.md の「VMとの違い」)。
@@ -368,7 +322,7 @@ pub fn repl_limits() -> Limits {
 }
 
 /// `eml_rt`はvstdだけに依存したままにするため、OSに問い合わせるのはここである。`src/`の`unsafe`の呼び出しは、
-/// この関数、`lower_trusted`、`Session::compile`、`Session::compile_native`、`Repl::evaluate`、`Repl::run`、binの
+/// この関数、`lower_trusted`、`Session::compile`、`Repl::evaluate`、`Repl::run`、binの
 /// `interrupt`モジュールと`terminal.rs`の`stdout_width`の中だけに置く。`unsafe fn`は`Session::load_with_std`と
 /// `lower_trusted`だけである。
 #[cfg(all(feature = "run", unix))]

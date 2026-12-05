@@ -535,15 +535,9 @@ pub fn run_unverified(text: &str) -> (String, Result<(), RuntimeError>) {
     (out, result.map(|_| ()))
 }
 
-/// emlのソースをコンパイルし、`run_lir_stats`と同じく流す。ネイティブのコードはそのプログラムを受け入れなければならない。
+/// emlのソースをコンパイルし、`run_lir_stats`と同じく流す。
 pub fn run_source_stats(source: &str) -> (String, Result<RunStats, RuntimeError>) {
-    let program = eml_test_support::lir(source);
-    let forms = eml_native::unsupported(&program);
-    assert!(
-        forms.is_empty(),
-        "native code refuses the program: {forms:?}"
-    );
-    run_both(&program)
+    run_both(&eml_test_support::lir(source))
 }
 
 fn run_both(program: &Trusted) -> (String, Result<RunStats, RuntimeError>) {
@@ -580,6 +574,21 @@ pub unsafe fn run_driven(
     host: HostRef,
     driver: impl FnOnce() -> Box<dyn eml_rt::IoDriver> + Send,
 ) -> Result<Finished, RuntimeError> {
+    // SAFETY: 呼ぶ側の約束
+    unsafe { run_driven_linked(program, &Linked::default(), config, host, driver) }
+}
+
+/// `run_driven`と同じだが、プログラムのCの関数を`linked`でつなぐ。
+///
+/// # Safety
+/// `run_driven`と同じ。
+pub unsafe fn run_driven_linked(
+    program: &Trusted,
+    linked: &Linked,
+    config: &RunConfig,
+    host: HostRef,
+    driver: impl FnOnce() -> Box<dyn eml_rt::IoDriver> + Send,
+) -> Result<Finished, RuntimeError> {
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(16 << 20)
@@ -587,7 +596,7 @@ pub unsafe fn run_driven(
                 // SAFETY: 呼ぶ側の約束
                 let mut machine = unsafe { NativeMachine::with_driver(config, host, driver()) };
                 let loaded = machine
-                    .load(program, &Linked::default())
+                    .load(program, linked)
                     .unwrap_or_else(|error| panic!("{error:?}"));
                 let result = machine.run(loaded, native_options());
                 machine.close();

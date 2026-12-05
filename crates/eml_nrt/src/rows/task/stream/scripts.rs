@@ -9,7 +9,7 @@
 #![allow(unsafe_code)]
 
 #[cfg(test)]
-pub(in crate::rows::task) mod workers {
+pub(in crate::rows) mod workers {
     use std::sync::{Arc, Mutex};
 
     use eml_rt::{Buffering, Checked, Ctx, HostRef, Owners, StdHost, Word};
@@ -31,7 +31,7 @@ pub(in crate::rows::task) mod workers {
     ///
     /// # Safety
     /// `core`と`ctx`はループが開いた項のworkerのもので、`cur`はその項である。`f`が行に渡す語は`TaskCx`の約束を守る。
-    pub(in crate::rows::task) unsafe fn row<R>(
+    pub(in crate::rows) unsafe fn row<R>(
         core: &mut WorkerCore<Standard>,
         ctx: &mut Ctx<Checked>,
         cur: &mut Current,
@@ -56,7 +56,7 @@ pub(in crate::rows::task) mod workers {
     ///
     /// # Safety
     /// `entry`はループが開いた項で、`ctx`はそのworkerの`Ctx`である。
-    pub(in crate::rows::task) unsafe fn open(
+    pub(in crate::rows) unsafe fn open(
         core: &mut WorkerCore<Standard>,
         ctx: &mut Ctx<Checked>,
         entry: &Entry,
@@ -81,7 +81,7 @@ pub(in crate::rows::task) mod workers {
     ///
     /// # Safety
     /// `open`と同じ。`cur`はその項のもので、預けた語はタスクのIDの下にある。
-    pub(in crate::rows::task) unsafe fn close(
+    pub(in crate::rows) unsafe fn close(
         core: &mut WorkerCore<Standard>,
         ctx: &mut Ctx<Checked>,
         cur: &mut Current,
@@ -103,7 +103,7 @@ pub(in crate::rows::task) mod workers {
         }
     }
 
-    pub(in crate::rows::task) fn host() -> HostRef {
+    pub(in crate::rows) fn host() -> HostRef {
         HostRef::new(Arc::new(StdHost::new(
             Box::new(std::io::sink()),
             Box::new(std::io::sink()),
@@ -117,7 +117,7 @@ pub(in crate::rows::task) mod workers {
     ///
     /// # Safety
     /// `row`と同じく、ループが開いたタスクの項の中で、その項のworkerの核と`Ctx`で呼ぶ。
-    pub(in crate::rows::task) unsafe fn connected(
+    pub(in crate::rows) unsafe fn connected(
         core: &mut WorkerCore<Standard>,
         ctx: &mut Ctx<Checked>,
     ) -> (Word, Word) {
@@ -185,7 +185,7 @@ pub(in crate::rows::task) mod workers {
     ///
     /// # Safety
     /// `w`は今のIDの局所の値で、呼ぶ側はその参照を1つ渡す。
-    pub(in crate::rows::task) unsafe fn consume(
+    pub(in crate::rows) unsafe fn consume(
         ctx: &mut Ctx<Checked>,
         w: Word,
         string: bool,

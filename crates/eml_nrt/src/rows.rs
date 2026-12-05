@@ -64,6 +64,7 @@ macro_rules! row_fn {
 }
 
 // タスクの行の展開は上の`entry_value!`と`placeholder!`を使うので、moduleはそれらの後で宣言する
+pub(crate) mod blocking;
 pub(crate) mod task;
 
 /// 一覧の展開。`rows`の変種ごとに1つのエントリを作り、`Exit`と`Panic`を足して表`ROWS`にする。ほかの組はエントリを
@@ -195,6 +196,7 @@ mod fatal {
             data: Slice::new(&[]),
             paps: Slice::new(&[]),
             entries: Slice::new(&[]),
+            c: Slice::new(&[]),
             panic_effect: NO_EFFECT,
             io_effect: NO_EFFECT,
         };

@@ -1,6 +1,6 @@
 //! 利用者のCの関数の呼び出し (docs/spec/native.mdの「Cの関数の呼び出し」)。
 use cranelift_codegen::ir::condcodes::IntCC;
-use cranelift_codegen::ir::{Block, InstBuilder, Value, types};
+use cranelift_codegen::ir::{Block, InstBuilder, MemFlagsData, Value, types};
 use cranelift_module::{FuncId, Module};
 use eml_extern::{CFnId, CInt, CParam, CRet, Purity};
 use eml_lir::{Atom, BlockId, Loc, VarId};
@@ -128,6 +128,119 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
             }
         };
         self.bind(var, value);
+    }
+
+    /// `blocking`のCの関数`id`の受け付けの文`let var = extern submit f(args)`。同期の呼び出しと同じく範囲の確かめを
+    /// すべて済ませ、それから引数の語を並べた列と関数の行の番地で`eml_x_c_submit`を呼び、記録の番号を束縛する。
+    /// 物体の引数は借りたまま渡し、貸すか写すかはエントリが決める (docs/spec/native.mdの「Cの関数の呼び出し」)。
+    pub(super) fn c_submit(
+        &mut self,
+        block: BlockId,
+        position: usize,
+        var: VarId,
+        id: CFnId,
+        args: &[Atom],
+        at: Option<Loc>,
+    ) {
+        let program = self.callees.program;
+        let function = &program.c_functions[id.0 as usize];
+        let row = function
+            .submit_row()
+            .expect("a submitted C function is blocking");
+        let mut unwind = row.faults.then(|| Unwind {
+            site: self.site(at),
+            purity: row.purity,
+            cleanup: self.cold_block(),
+            point: Point::from(self.point(block, position)),
+            filled: false,
+        });
+        let values: Vec<Value> = args
+            .iter()
+            .zip(row.params)
+            .map(|(&arg, &repr)| self.atom(arg, repr))
+            .collect();
+        let mut words = Vec::with_capacity(values.len());
+        for (k, (&param, &v)) in function.params.iter().zip(&values).enumerate() {
+            match param {
+                CParam::Int(CInt::I32) => {
+                    let low = self.b.ins().ireduce(types::I32, v);
+                    let back = self.b.ins().sextend(types::I64, low);
+                    let out = self.b.ins().icmp(IntCC::NotEqual, back, v);
+                    self.narrow(&mut unwind, &function.name, k, CInt::I32, v, out);
+                }
+                CParam::Int(CInt::SizeT) => {
+                    let out = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, v, 0);
+                    self.narrow(&mut unwind, &function.name, k, CInt::SizeT, v, out);
+                }
+                _ => {}
+            }
+            words.push(match param {
+                CParam::Float => self.b.ins().bitcast(types::I64, MemFlagsData::new(), v),
+                _ => v,
+            });
+        }
+        let argv = self.word_list(&words);
+        let cfn = self.datum_word(Datum::C(id), types::I64);
+        let token = self
+            .call_entry("eml_x_c_submit", &[cfn, argv])
+            .expect("a submit returns a token");
+        self.bind(var, token);
+    }
+
+    /// `blocking`のCの関数`id`の取り出しの文`let var = extern take f(op, w, o1, …, om)`。物体の引数の語を並べた列と
+    /// 書ける1語で`eml_x_c_take`を呼び、faultの語を確かめてから、書かれた結果の語を束縛する。取り出しはいつも失敗を
+    /// 上げうる (docs/spec/native.mdの「Cの関数の呼び出し」)。
+    pub(super) fn c_take(
+        &mut self,
+        block: BlockId,
+        position: usize,
+        var: VarId,
+        id: CFnId,
+        args: &[Atom],
+        at: Option<Loc>,
+    ) {
+        let program = self.callees.program;
+        let function = &program.c_functions[id.0 as usize];
+        let row = function.take_row().expect("a taken C function is blocking");
+        let mut unwind = Some(Unwind {
+            site: self.site(at),
+            purity: row.purity,
+            cleanup: self.cold_block(),
+            point: Point::from(self.point(block, position)),
+            filled: false,
+        });
+        let values: Vec<Value> = args
+            .iter()
+            .zip(row.params)
+            .map(|(&arg, &repr)| self.atom(arg, repr))
+            .collect();
+        let (token, wake, objects) = (values[0], values[1], &values[2..]);
+        let argv = self.word_list(objects);
+        let (slot, out) = mem::out_words(&mut self.b, 1);
+        let cfn = self.datum_word(Datum::C(id), types::I64);
+        self.call_entry("eml_x_c_take", &[cfn, token, wake, argv, out]);
+        let fault = mem::fault(&mut self.b, self.ctx);
+        let raise = self.cold_block();
+        let hot = self.b.create_block();
+        self.b.ins().brif(fault, raise, &[], hot, &[]);
+        self.b.switch_to_block(raise);
+        self.raise_to_cleanup(&mut unwind);
+        self.b.switch_to_block(hot);
+        let word = mem::load_out(&mut self.b, slot, 0);
+        let value = match function.ret {
+            CRet::Float => self.b.ins().bitcast(types::F64, MemFlagsData::new(), word),
+            _ => word,
+        };
+        self.bind(var, value);
+    }
+
+    /// 語`words`を順に並べたスタックの列のアドレス。語がなければ0で、エントリはそこから何も読まない。
+    fn word_list(&mut self, words: &[Value]) -> Value {
+        if words.is_empty() {
+            self.b.ins().iconst(types::I64, 0)
+        } else {
+            mem::spill(&mut self.b, words)
+        }
     }
 
     /// Cの関数`name`の引数`k` (0から数える) の範囲の確かめ。`out`が真なら、冷たい道で範囲のpanicを置いて上げる。

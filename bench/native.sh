@@ -2,7 +2,7 @@
 # 基準のプログラムをreleaseビルドの`eml run` (VM) と`eml run --native`で、プロセス全体と`--load-only` (ロードだけ) の
 # 両方を走らせ、命令の数 (valgrindの`Ir`) と、valgrindを通さない3回の実時間の中央値、native / VMの比 (実行の分どうし) を
 # Markdownの表で出す (docs/implementation/benchmarks.mdの「ネイティブの数値」)。命令の数はbench/run.shと同じく1回だけ数える。
-# ネイティブが断るプログラムは`rejected`、VMと標準出力が違うプログラムは`differs`と出す。
+# VMと標準出力が違うプログラムは`differs`と出す。
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -66,7 +66,6 @@ echo "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
 
 for file in "$root"/bench/*.em; do
   name="$(basename "$file" .em)"
-  # 標準出力の比べは、断られたかどうかの判定も兼ねる。断りは終了コード1と標準エラーの E0004 で、実行時の失敗と区別する
   vm_err="$(mktemp)"
   vm_out="$(limited "$eml" run "$file" 2>"$vm_err")" || {
     echo "bench/native.sh: $name が VM で失敗した (終了コード $?)" >&2
@@ -78,10 +77,7 @@ for file in "$root"/bench/*.em; do
   native_err="$(mktemp)"
   native_status=0
   native_out="$(limited "$eml" run --native "$file" 2>"$native_err")" || native_status=$?
-  rejected=0
-  if (( native_status == 1 )) && grep -q 'E0004' "$native_err"; then
-    rejected=1
-  elif (( native_status != 0 )); then
+  if (( native_status != 0 )); then
     echo "bench/native.sh: $name の --native が終了コード $native_status で失敗した" >&2
     cat "$native_err" >&2
     rm -f "$native_err"
@@ -89,10 +85,6 @@ for file in "$root"/bench/*.em; do
   fi
   rm -f "$native_err"
 
-  if (( rejected )); then
-    echo "| \`$name\` | | rejected | | | rejected | | | | | | |"
-    continue
-  fi
   if [[ "$vm_out" != "$native_out" ]]; then
     echo "| \`$name\` | differs | differs | | | differs | | | | | | |"
     continue

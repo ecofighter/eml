@@ -7,13 +7,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use cranelift_jit::JITModule;
 use cranelift_module::{Module, ModuleError};
-use eml_cabi::Linked;
-use eml_extern::{Extern, ExternEffect, ExternRef, RuntimeEntry};
+use eml_cabi::{CCall, Dtor, Linked};
+use eml_extern::{CFunction, CRet, Extern, ExternEffect, ExternRef, RuntimeEntry};
 use eml_lir::{LirFn, OpRet, Program, Repr, Rhs, Stmt, Trusted};
 use eml_nrt::image::{
-    CodeRow, DATUM_BIG_INT, DATUM_EFFECT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT, DATUM_FN, DATUM_MASK,
-    DATUM_SIG, DATUM_STRING, DatumRow, Door, Entrances, FnRow, Image, MaskRow, NO_EFFECT, Options,
-    PapRow, SiteRow, Slice, Str,
+    CRow, CodeRow, DATUM_BIG_INT, DATUM_C, DATUM_EFFECT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT,
+    DATUM_FN, DATUM_MASK, DATUM_SIG, DATUM_STRING, DatumRow, Door, Entrances, FnRow, Image,
+    MaskRow, NO_EFFECT, Options, PapRow, SiteRow, Slice, Str,
 };
 use eml_nrt::mode::{Checked, Engine, Fast};
 use eml_nrt::{Finished, HostRef, Kind, RunConfig, RunFault, RuntimeError, Seat, Thunk};
@@ -135,7 +135,7 @@ struct Static {
     arity: u16,
 }
 
-/// 読み込んだプログラムの表。`image`は`functions`、`files`、`rows`、`data`、`masks`、`paps`と、各関数の`sites`と各値の
+/// 読み込んだプログラムの表。`image`は`functions`、`files`、`rows`、`data`、`masks`、`paps`、`c_rows`と、各関数の`sites`と各値の
 /// 文字列の中を指す。どれも`new`の後で変わらず、`Vec`を動かしてもその要素は動かない。`data`のslotはmoduleのデータの
 /// 物を指す。
 struct Tables {
@@ -148,6 +148,8 @@ struct Tables {
     _masks: Vec<Vec<MaskRow>>,
     _paps: Vec<PapRow>,
     _entries: Vec<CodeRow>,
+    _c_functions: Vec<CFunction>,
+    _c_rows: Vec<CRow>,
     image: Image,
 }
 
@@ -156,12 +158,14 @@ impl Tables {
     /// エフェクトの添字をマシンの番号にする。`entries`は、クロージャのエントリごとに、そのコードと署名を持つ。検査モードで
     /// だけ`Some`で、速いモードでは`None`である。`raise_effects`は`Prelude.Panic`と`Prelude.IO`のマシンの番号か
     /// `NO_EFFECT`である。
+    #[expect(clippy::too_many_arguments, reason = "the parts of one loaded image")]
     fn new(
         functions: Vec<Function>,
         files: Vec<String>,
         data: Vec<(Datum, *mut u64, Static)>,
         paps: Vec<PapRow>,
         entries: Option<Vec<(*const u8, EntrySig)>>,
+        c: Vec<(CFunction, CCall, Option<Dtor>)>,
         number: impl Fn(u32) -> u16,
         raise_effects: (u32, u32),
     ) -> Tables {
@@ -184,6 +188,19 @@ impl Tables {
             None => Vec::new(),
         };
 
+        let (c_functions, c_calls): (Vec<CFunction>, Vec<(CCall, Option<Dtor>)>) = c
+            .into_iter()
+            .map(|(function, call, dtor)| (function, (call, dtor)))
+            .unzip();
+        let c_rows: Vec<CRow> = c_functions
+            .iter()
+            .zip(c_calls)
+            .map(|(function, (call, dtor))| CRow {
+                function,
+                call,
+                dtor,
+            })
+            .collect();
         let file_rows: Vec<Str> = files.iter().map(|file| Str::new(file)).collect();
         let mut rows: Vec<FnRow> = functions
             .iter()
@@ -225,6 +242,11 @@ impl Tables {
                     Datum::Effect(effect) => (DATUM_EFFECT, u64::from(number(*effect)), ""),
                     Datum::Mask(_) => (DATUM_MASK, 0, ""),
                     Datum::Sig(entry) => (DATUM_SIG, words.word(entry), ""),
+                    Datum::C(id) => (
+                        DATUM_C,
+                        (&raw const c_rows[id.0 as usize]).addr() as u64,
+                        "",
+                    ),
                     Datum::Keep(_) => unreachable!("the loader never writes a keep datum"),
                 };
                 DatumRow {
@@ -243,6 +265,7 @@ impl Tables {
             data: Slice::new(&datum_rows),
             paps: Slice::new(&paps),
             entries: Slice::new(&entries),
+            c: Slice::new(&c_rows),
             panic_effect: raise_effects.0,
             io_effect: raise_effects.1,
         };
@@ -256,9 +279,28 @@ impl Tables {
             _masks: masks,
             _paps: paps,
             _entries: entries,
+            _c_functions: c_functions,
+            _c_rows: c_rows,
             image,
         }
     }
+}
+
+/// プログラムのCの関数ごとの、宣言と、つないだ呼び出しと、結果がハンドルならその型のdtor。`load`が`Linked::fits`を
+/// 確かめた後で作るので、`Linked`の約束により、呼び出しは宣言の橋渡しと記号を解決した関数で、dtorは宣言のdtorである。
+fn c_rows(program: &Program, linked: &Linked) -> Vec<(CFunction, CCall, Option<Dtor>)> {
+    program
+        .c_functions
+        .iter()
+        .zip(linked.calls())
+        .map(|(function, &call)| {
+            let dtor = match function.ret {
+                CRet::Handle(handle) => linked.dtors()[handle.0 as usize],
+                _ => None,
+            };
+            (function.clone(), call, dtor)
+        })
+        .collect()
 }
 
 /// JITのホスト。マシン1つがmodule 1つと領域1つを持ち、`load`で作り、マシンが終わるときに`close`でも`Drop`でも返す。
@@ -347,7 +389,7 @@ impl NativeMachine {
     /// `LoadError::Loaded`を返す。`load`は`program`を信頼する。その約束は`Trusted`を作った側が負う
     /// (docs/spec/lir.mdの「エンジンの約束」)。速いモードのネイティブのコードは実行時に何も確かめず、検査モードのコードは
     /// 監査で確かめる (docs/spec/native.mdの「関数の形」「検査モード」)。巻き戻しの表は`Trusted`のものを使う。`Trusted`は、
-    /// すでにverifierを通ったものか、P6の下で作ったものである。`unsupported`が断る形は、下ろしの中でpanicする。`linked`は
+    /// すでにverifierを通ったものか、P6の下で作ったものである。`linked`は
     /// プログラムのCの関数をつないだ結果で、その宣言がプログラムの表と違えば、何も作らずに`LoadError::LinkMismatch`を返す。
     pub fn load(&mut self, program: &Trusted, linked: &Linked) -> Result<Loaded, LoadError> {
         let checked = self.checked();
@@ -590,6 +632,7 @@ impl NativeMachine {
             data,
             paps,
             checked.then_some(entries),
+            c_rows(program, linked),
             number,
             raise_effects,
         ));
@@ -884,7 +927,9 @@ impl NativeMachine {
         // `eml_nrt_fork`に渡った右の子の閉包か、`AsyncForkJob`の行に渡った`compute`の仕事の閉包である。どちらも
         // 1つの`()`を待つ関数の値である (docs/spec/native.mdの「`par`」、「タスク」)。それらの関数とそれが呼ぶものは
         // emlのコードと行のエントリなので、K-1からK-3は行のエントリと`enter`が守る。仕事の項を作るのはこの2つだけで、
-        // そのどちらかを持つプログラムでだけ`load`が`job`を作る
+        // そのどちらかを持つプログラムでだけ`load`が`job`を作る。`image.c`のどの行も`Tables`が持つ宣言を指し、`call`と
+        // `dtor`は`load`が`Linked::fits`で宣言と比べた`Linked`のものである。`Linked::new`の約束により、それらは宣言の
+        // 署名の橋渡しと関数とdtorで、プロセスが終わるまで有効なコードを指す (`run`のK-5)
         unsafe {
             if self.checked() {
                 run_in::<Checked>(

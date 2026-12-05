@@ -67,6 +67,7 @@ mod fatal {
             data: Slice::new(&[]),
             paps: Slice::new(&[]),
             entries: Slice::new(&[]),
+            c: Slice::new(&[]),
             panic_effect: NO_EFFECT,
             io_effect: NO_EFFECT,
         };

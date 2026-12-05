@@ -1133,7 +1133,7 @@ VM の `Task` は `limit: Limit` を持つ。状態ごとに `Ctx` の深さの�
 
 ### `--load-only`
 
-- `eml run --load-only`は`RunConfig::load_only`を立てる。検査、コンパイル、C関数のつなぎ、読み込みはフラグがないときと同じに進み、診断、`link error`、`--native`の断り (E0004) はそのまま終了コード1で終わる
+- `eml run --load-only`は`RunConfig::load_only`を立てる。検査、コンパイル、C関数のつなぎ、読み込みはフラグがないときと同じに進み、診断と`link error`はそのまま終了コード1で終わる
 - `eml_vm::execute`と`eml_native::execute`は、読み込んだ後でエントリを実行せずに`Finished::not_run()`を返す。`main`のコードは1つも動かず、終了コードは0である。`Finished::not_run()`の数はすべて0で、`exit`はない
 - `--stats`とは同時に使えない (使い方の誤り、終了コード2)。起きなかったrunの数を出すことになるためである
 

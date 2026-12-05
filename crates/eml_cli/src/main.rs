@@ -146,10 +146,7 @@ fn main() -> ExitCode {
                 config = config.with_doorbell(doorbell);
             }
             // 警告がプログラムの出力の後に出ないように、実行の前に表示する。
-            let compiled = match engine {
-                Engine::Vm => session.compile(),
-                Engine::Native => session.compile_native(),
-            };
+            let compiled = session.compile();
             eprint!("{}", render(&compiled.diagnostics, session.files()));
             let Some(program) = compiled.program else {
                 return ExitCode::from(1);

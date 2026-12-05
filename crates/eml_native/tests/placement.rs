@@ -630,30 +630,6 @@ fn heap_stores_have_three_sites() {
     );
 }
 
-/// ネイティブのコードが何を断るかは、行については`rows::lowering(row).is_none()`だけで決める。`unsupported`が行の
-/// 性質を別に読むと、下ろす行を断るか、下ろさない行を受け入れる (docs/spec/native.mdの「断る形」)。
-#[test]
-fn unsupported_reads_lowering() {
-    let sources = native();
-    let unsupported = sources
-        .iter()
-        .find(|source| source.path == "unsupported.rs")
-        .expect("unsupported.rs exists");
-    let code = outside_tests(unsupported);
-    assert_eq!(
-        count(&code, "rows::lowering(", false),
-        1,
-        "unsupported reads rows::lowering once ({NATIVE})"
-    );
-    for name in ["is_async", "INLINE", "ATOMIC"] {
-        assert_eq!(
-            count(&code, name, true),
-            0,
-            "unsupported names {name} ({NATIVE})"
-        );
-    }
-}
-
 #[test]
 fn ctx_and_heap_are_not_named() {
     let sources = native();

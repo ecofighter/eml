@@ -436,11 +436,11 @@ jobs:
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |
           nix develop .#miri -c cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p eml_sched --lib -- counters::
-      - name: "cargo test -p eml_nrt --lib -- exec::tasks:: limits:: par::stands:: rows::task::"
+      - name: "cargo test -p eml_nrt --lib -- exec::tasks:: limits:: par::stands:: rows::task:: rows::blocking::"
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |
-          nix develop .#miri -c cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p eml_nrt --lib -- exec::tasks:: limits:: par::stands:: rows::task::
-      - name: "cargo test -p eml_native --test integration -- par:: tasks:: vm_api:: chan:: io:: signal:: pinned:: seat:: gui::"
+          nix develop .#miri -c cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p eml_nrt --lib -- exec::tasks:: limits:: par::stands:: rows::task:: rows::blocking::
+      - name: "cargo test -p eml_native --test integration -- par:: tasks:: vm_api:: chan:: io:: signal:: pinned:: seat:: gui:: ffi:: ffi_abandon::"
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |
-          nix develop .#miri -c cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p eml_native --test integration -- par:: tasks:: vm_api:: chan:: io:: signal:: pinned:: seat:: gui::
+          nix develop .#miri -c cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p eml_native --test integration -- par:: tasks:: vm_api:: chan:: io:: signal:: pinned:: seat:: gui:: ffi:: ffi_abandon::

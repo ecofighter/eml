@@ -60,7 +60,7 @@ eml_io           IoDriver implementations (the real driver over epoll, kqueue an
 eml_tls          rustls client connection, sans-IO; depends on no eml crate
 eml_gui          the native GUI toolkit layer, the headless stub backend and, under its feature native, the AppKit, Qt 6 and WinUI 3 backends; depends on no workspace crate
 eml_clink        the C linker: the Cranelift bridges, `c_signature` and the C library and symbol resolution; the only libloading user
-eml_native       the native code generator: the JIT host, the LIR-to-CLIF lowering and the one list of rejected forms (E0004)
+eml_native       the native code generator: the JIT host and the LIR-to-CLIF lowering
 eml_nrt          the runtime native code calls: the entries, the entry stubs `eml_enter` / `eml_fatal` and the run driver
 eml_cabi         the C call boundary: Bridge, Dtor, CCall, Linked
 eml_steps        the scheduler's decisions as functions proved with Verus; depends only on vstd

@@ -960,7 +960,7 @@ verifierは命令ごとに所有、Repr、印を確かめるが、値を作っ�
 
 VMのエントリ (`eml_vm::execute`、`Machine`、`AnyMachine`、`CodeBase`の`load`と`extend`) は`&Trusted`を取る。
 
-ネイティブのエントリ (`eml_native::execute`、`NativeMachine::load`) も`&Trusted`を取る。`eml_native::unsupported`はプログラムを調べるだけで読み込まないので、`&Program`を取る。
+ネイティブのエントリ (`eml_native::execute`、`NativeMachine::load`) も`&Trusted`を取る。
 
 エンジンのエントリには、ほかに次の約束と規則がある ([VM](vm.md)の「追記」)。
 

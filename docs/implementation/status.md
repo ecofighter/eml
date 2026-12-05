@@ -23,7 +23,7 @@
 - エフェクトの宣言 (`never` / `once` / `multi`、型引数)、`handle` (deep)、`k`の呼び出しによる再開、`drop k`、パラメータ付きhandler (`handle ... from ... with`)、`ctl`の節と`fn`の節 ([式](../spec/expressions.md)の「handler」)
 - 位置つきの`mask`: `Yield Int`を受けて`Yield String`を出すような、型を変換するhandlerを書ける ([エフェクトとhandler](../spec/effects.md)の「handler の意味」、[型とKind](../spec/types.md)の「推論」)
 - `extern`の宣言と`eml_extern`の表。ユーザーは`IO`をhandleできず (Preludeの`try_io`だけがhandleする)、ABIのない`extern`を書けない (E1033) ([エフェクトとhandler](../spec/effects.md)の「組み込みの `IO`」、[エフェクトとhandler](../spec/effects.md)の「組み込みの `Panic`」)
-- Cの関数の呼び出し: ユーザーのモジュールに`extern "C"`でCの関数と不透明なハンドルの型 (`extern "C" data T drop "f"`) を宣言し、VMから呼ぶ。`eml run --native`のネイティブのコードは、`blocking`でない関数を直接呼ぶ ([宣言](../spec/declarations.md)の「`extern "C"`」、[VM](../spec/vm.md)の「C の関数の呼び出し」、[VM](../spec/vm.md)の「`blocking` の呼び出し」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[オブジェクトモデル](../spec/object-model.md)の「ページの留め」)
+- Cの関数の呼び出し: ユーザーのモジュールに`extern "C"`でCの関数と不透明なハンドルの型 (`extern "C" data T drop "f"`) を宣言し、VMから呼ぶ。`eml run --native`のネイティブのコードは、`blocking`でない関数を直接呼び、`blocking`の関数をプールの仕事として呼ぶ ([宣言](../spec/declarations.md)の「`extern "C"`」、[VM](../spec/vm.md)の「C の関数の呼び出し」、[VM](../spec/vm.md)の「`blocking` の呼び出し」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[オブジェクトモデル](../spec/object-model.md)の「ページの留め」)
 - IOの失敗と終了: Preludeの`try_io`、`fail_io`、`exit` ([標準ライブラリ](../spec/stdlib.md)の「`try_io`」、[標準ライブラリ](../spec/stdlib.md)の「`fail_io`」、[標準ライブラリ](../spec/stdlib.md)の「`exit`」)
 - 標準ライブラリのツリー: リポジトリの`std/`をバイナリに埋め込む。Preludeはいつも読み込み、ほかのモジュールはimportしたものだけを読み込む ([モジュールと名前解決](../spec/modules.md)の「標準ライブラリ」)
 - stdのエフェクトと`Iter`: エフェクトのモジュール`Yield`、`Fail`、`State`と、`once`の継続で作る引いて使うジェネレータ`Iter` ([標準ライブラリ](../spec/stdlib.md)の「エフェクトのモジュール」、[標準ライブラリ](../spec/stdlib.md)の「`FileIn`」)
@@ -43,7 +43,7 @@
 - TLS: `Std.Tls`のクライアントが、`Std.Net`のストリームの上でhandshakeし、暗号にして読み書きする ([標準ライブラリ](../spec/stdlib.md)の「`Std.Tls`」)
 - HTTP: `Std.Http`のHTTP/1.1のクライアントが、`Std.Net`と`Std.Tls`の上で`http`と`https`のURLに要求を出す ([標準ライブラリ](../spec/stdlib.md)の「`Std.Http`」)
 - GUI: `Std.Gui`のウィンドウとウィジェット。ネイティブのbackendはfeature `gui-native`で組み、既定のビルドは画面を開かないstubのbackendだけを持つ ([標準ライブラリ](../spec/stdlib.md)の「`Std.Gui`」、[VM](../spec/vm.md)の「GUIのPark」、[配布とGUIの前提](distribution.md))
-- ネイティブのコード: `eml run --native`は、プログラムをCraneliftのJITでネイティブのコードにして走らせる。`Std.Async`のタスクも走らせる。下ろさないタスクの行と`par`と`blocking`のCの関数を使うプログラムはE0004で断る ([ネイティブの実行系](../spec/native.md)の「断る形」、[ネイティブの実行系](../spec/native.md)の「VMとの違い」、[ネイティブの実行系](../spec/native.md)の「関数の値」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[ネイティブの実行系](../spec/native.md)の「エフェクト」)
+- ネイティブのコード: `eml run --native`は、プログラムをCraneliftのJITでネイティブのコードにして走らせる。`Std.Async`のタスク、`par`、`blocking`のCの関数も走らせる ([ネイティブの実行系](../spec/native.md)の「VMとの違い」、[ネイティブの実行系](../spec/native.md)の「関数の値」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[ネイティブの実行系](../spec/native.md)の「エフェクト」)
 - ネイティブのコードが動くスケジューラ: `eml_sched`にあり、エンジンなしでテストする。まだどのエンジンもこのスケジューラを動かさない ([スケジューラ](../spec/runtime.md))
 - シグナル: `Std.Signal`の`wait`で、タスクがCtrl-CとSIGTERMを待てる。待つタスクがなければ、`eml run`はCtrl-Cで終了コード130、SIGTERMで143で終わる ([標準ライブラリ](../spec/stdlib.md)の「`Std.Signal`」)
 - ブロックの中の`var`と代入`x <- e`、添字の読み`x[i]`と書き込み`x[i] <- e`、Preludeの`for`と`while` ([式](../spec/expressions.md)の「`var`」、[標準ライブラリ](../spec/stdlib.md)の「`for` と `while`」)
@@ -61,7 +61,7 @@
 - Unicode の表が要る文字の操作 (ASCII でない大文字と小文字の変換、文字の分類)、置換付きの UTF-8 のデコード、`Lin` の要素の配列の API ([ロードマップ](../future/roadmap.md) の「言語機能と構文」)
 - コマンドの組み合わせ: `Proc` で標準エラーを別の文字列に取ること、環境変数の削除 ([ロードマップ](../future/roadmap.md) の「言語機能と構文」)
 - 可変参照 `Ref`、再エクスポート (`pub import`)、修飾した演算子の構文、`data` のフィールドの矢印の線形性の多相、`: Unr` の宣言、row の型引数の省略、`Lin` の型を受けるクラス、or パターン、ガード、as パターン、関数をまたぐ reuse、LSP、フォーマッタ ([ロードマップ](../future/roadmap.md) の「その後の項目」)
-- タスク、`blocking`のCの関数のネイティブのコード、ネイティブのREPL、AOTのコンパイル ([ロードマップ](../future/roadmap.md)の「段の列」)
+- ネイティブのREPL、AOTのコンパイル ([ロードマップ](../future/roadmap.md)の「段の列」)
 - GUIのウィジェットの追加、ダイアログ、メニュー、gridの明示の置き方、宣言的な層 ([ロードマップ](../future/roadmap.md)の「GUI」)
 
 ## 既知の制限

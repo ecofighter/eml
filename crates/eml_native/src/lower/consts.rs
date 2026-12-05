@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 use cranelift_codegen::ir::{GlobalValue, Type, Value, types};
 use cranelift_module::{DataDescription, DataId, Linkage, Module};
+use eml_extern::CFnId;
 use eml_lir::syntax::{effect_text, mask_text};
 use eml_lir::{FnIdx, MaskItem, Program};
 use eml_nrt::image::mask_bytes;
@@ -34,6 +35,9 @@ pub enum Datum {
     Mask(Vec<MaskItem>),
     /// `sig_word`が書けないエントリの署名に、ホストが与える語 (docs/spec/native.mdの「`Image`」)。
     Sig(EntrySig),
+    /// `blocking`のCの関数の`Image.c`の行の番地。値は`Program.c_functions`の添字を持つ
+    /// (docs/spec/native.mdの「Cの関数の呼び出し」)。
+    C(CFnId),
     /// `release`の走査する語ごとの`keep`のバイト。残す語は1、ほかは0である (docs/spec/native.mdの「データ」)。
     Keep(Vec<bool>),
 }
@@ -50,6 +54,7 @@ impl Datum {
             Datum::Effect(effect) => names::effect(&effect_text(&program.effects, *effect)),
             Datum::Mask(items) => names::mask(&mask_text(&program.effects, items)),
             Datum::Sig(sig) => names::sig(sig),
+            Datum::C(id) => names::c_row(&program.c_functions[id.0 as usize].name),
             Datum::Keep(keep) => names::keep(keep),
         }
     }

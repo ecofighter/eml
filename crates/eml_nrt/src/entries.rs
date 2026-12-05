@@ -814,6 +814,7 @@ mod tests {
             data: Slice::new(&[]),
             paps: Slice::new(paps),
             entries: Slice::new(&[]),
+            c: Slice::new(&[]),
             panic_effect: NO_EFFECT,
             io_effect: NO_EFFECT,
         }

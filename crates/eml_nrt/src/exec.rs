@@ -625,6 +625,7 @@ pub(crate) mod tests {
             data: Slice::new(&[]),
             paps: Slice::new(&[]),
             entries: Slice::new(&[]),
+            c: Slice::new(&[]),
             panic_effect: NO_EFFECT,
             io_effect: NO_EFFECT,
         };
@@ -709,6 +710,7 @@ pub(crate) mod tests {
             data: Slice::new(&[]),
             paps: Slice::new(&[]),
             entries: Slice::new(&[]),
+            c: Slice::new(&[]),
             panic_effect: NO_EFFECT,
             io_effect: NO_EFFECT,
         };
@@ -814,7 +816,7 @@ pub(crate) mod tasks {
     use eml_sched::fork;
 
     use crate::Thunk;
-    use crate::image::{Census, Door, Entrances, Image, NO_EFFECT, Options, Slice};
+    use crate::image::{CRow, Census, Door, Entrances, Image, NO_EFFECT, Options, Slice};
     use crate::worker::Worker;
 
     /// 代役の本体。項の`Ctx`、workerの構造体、`argv`を受け取る。
@@ -1083,11 +1085,13 @@ pub(crate) mod tasks {
         }
     }
 
-    /// 代役のrunの、workerのスタックの大きさと、`IO`のエフェクトの番号。
+    /// 代役のrunの、workerのスタックの大きさと、`IO`のエフェクトの番号と、Cの関数の表。`c`を渡す者は、それを渡した
+    /// runの間、表の行と、行の`function`が指す宣言を生かしておく。
     #[derive(Clone, Copy)]
     pub(crate) struct Room {
         pub(crate) stack: usize,
         pub(crate) io_effect: u32,
+        pub(crate) c: Slice<CRow>,
     }
 
     impl Default for Room {
@@ -1095,6 +1099,7 @@ pub(crate) mod tasks {
             Room {
                 stack: Options::default().stack,
                 io_effect: NO_EFFECT,
+                c: Slice::new(&[]),
             }
         }
     }
@@ -1190,6 +1195,7 @@ pub(crate) mod tasks {
             data: Slice::new(&[]),
             paps: Slice::new(&[]),
             entries: Slice::new(&[]),
+            c: room.c,
             panic_effect: NO_EFFECT,
             io_effect: room.io_effect,
         };
@@ -1208,8 +1214,8 @@ pub(crate) mod tasks {
             census: Census::Check,
             stack: room.stack,
         };
-        // SAFETY: `image`の表は空でこの呼び出しの間生きている。代役は呼ぶ側の約束により`run`の約束のK-1からK-4を守る。
-        // `argv`は根の項の1語である
+        // SAFETY: `image`のCの関数の表は`room`のもので、`Room`の約束によりこの呼び出しの間生きている。ほかの表は空で
+        // ある。代役は呼ぶ側の約束により`run`の約束のK-1からK-4を守る。`argv`は根の項の1語である
         unsafe { crate::run::run::<Checked>(&image, &entrances, &config, host(), options, None) }
     }
 

@@ -704,6 +704,7 @@ dependencies = [
 name = "eml_nrt"
 version = "0.1.0"
 dependencies = [
+ "eml_cabi",
  "eml_extern",
  "eml_rows",
  "eml_rt",

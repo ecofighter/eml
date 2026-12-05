@@ -262,6 +262,44 @@ main () = body ()
     assert_eq!(rs_frees(100110), 1);
 }
 
+/// 見捨てた呼び出しが後で返すハンドルは、誰も受け取らない。仕事の答えを落とすところで、型のdtorが1回だけ壊す。
+/// Cが戻るのはrunと`close`の後なので、それはプールのスレッドである (docs/spec/declarations.mdの「`extern "C"`」)。
+#[test]
+fn a_handle_returned_by_an_abandoned_call_is_destroyed_after_it_returns() {
+    let src = format!(
+        "{HEAD}
+extern \"C\" data Handle drop \"rs_handle_free_open\"
+extern \"C\" blocking symbol \"rs_handle_gated\" handle_gated : Int -> <IO, Panic, Async> Handle
+
+body : Unit -> <IO, Panic, Async> Unit
+body () =
+  let x = Async.start (fn () -> drop (handle_gated 100170))
+  let y = Async.start (fn () ->
+    let _ = gate_wait 100170
+    (exit 3 : Unit))
+  Async.await x
+  Async.await y
+
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () = body ()
+"
+    );
+    let program = eml_test_support::lir(&src);
+    let (mut machine, _) = machine(1);
+    let loaded = machine.load(&program, &linked_all(&program)).unwrap();
+    let finished = machine.run(loaded);
+    let closed = machine.close();
+    let frees_before = rs_frees(100172);
+    rs_gate_open(100171);
+    let destroyed = rs_gate_wait(100172);
+    let finished = finished.unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(finished.exit, Some(3));
+    closed.unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(frees_before, 0);
+    assert_eq!(destroyed, 0, "the dtor never ran");
+    assert_eq!(rs_frees(100172), 1);
+}
+
 /// 呼び出しは配列の写しにだけ書く。ヒープの位置を通して書けば、回復か`close`が放した記憶に当たり、
 /// AddressSanitizerがそれを報告する (docs/spec/vm.mdの「`blocking` の呼び出し」)。
 #[test]

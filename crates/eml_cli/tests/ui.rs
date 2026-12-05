@@ -2,7 +2,7 @@
 //! 誤っても、成功と失敗の入れ替わりを検出できるようにするため。テストはその下の分類のサブディレクトリに置き、1つの
 //! ファイルか、`main.em` をエントリとする1つのディレクトリである (docs/implementation/testing.md の「UI テスト」)。
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -899,7 +899,7 @@ fn run_fail_file(path: &Path, marks: &Marks) {
     }
 }
 
-/// `run/`と`run-fail/`のエントリを、ネイティブのコード生成器が受け入れるか断るかで数える。数えるのはOSによらないので、
+/// `run/`と`run-fail/`のエントリを、ネイティブのコードが受け入れるか、印で外すかで数える。数えるのはOSによらないので、
 /// `windows: skip`のファイルも数える。`run_fail_native`は、受け入れたファイルのうち、VMの検査モードの実行が
 /// 検査モードだけが見つける誤りで終わったものを`checked only`に数える。`run_native_counts`は、ネイティブのコードが下ろす行のうち、
 /// 受け入れたどのファイルも持たないものを`unlowered`に挙げる (docs/implementation/testing.mdの「ネイティブで流す」)。
@@ -908,7 +908,6 @@ struct NativeTally {
     accepted: usize,
     checked_only: usize,
     skipped: usize,
-    rejected: BTreeMap<&'static str, usize>,
     /// 受け入れたファイルが持つstdの行の和。
     rows: HashSet<Extern>,
 }
@@ -920,10 +919,6 @@ impl NativeTally {
             text += &format!("checked only {}\n", self.checked_only);
         }
         text += &format!("skipped {}\n", self.skipped);
-        text += &format!("rejected {}\n", self.rejected.values().sum::<usize>());
-        for (label, count) in &self.rejected {
-            text += &format!("  {label} {count}\n");
-        }
         if !run_fail {
             // ネイティブのコードが下ろすのに、受け入れたどの`run/`のファイルも持たない行
             let unlowered: Vec<Extern> = Extern::ALL
@@ -970,9 +965,9 @@ struct NativeFile<'a> {
 }
 
 /// 「ネイティブで流す」の手順1から3で、ネイティブのコードがどのファイルを流すかを決める唯一の所である。`native: skip`の
-/// 印のファイルと、`eml_native::unsupported`が断るファイルを除き、受け入れた`run-fail`のファイルがWindowsの印を持たない
-/// ことを求める。`top`の下の`dir`にあるファイルのうち、このOSで流せる受け入れた各ファイルで`body`を呼び、受け入れないファイルも
-/// 含めて数えた結果を返す (docs/implementation/testing.mdの「ネイティブで流す」)。
+/// 印のファイルを除き、受け入れた`run-fail`のファイルがWindowsの印を持たないことを求める。`top`の下の`dir`にある
+/// ファイルのうち、このOSで流せる受け入れた各ファイルで`body`を呼び、印で外したファイルも含めて数えた結果を返す
+/// (docs/implementation/testing.mdの「ネイティブで流す」)。
 fn for_each_native_file(top: &str, dir: &Path, body: impl Fn(&NativeFile) + Sync) -> NativeTally {
     let run_fail = top == "run-fail";
     let marked = marked_files(&ui_root().join(top), dir, "em", true);
@@ -995,17 +990,6 @@ fn for_each_native_file(top: &str, dir: &Path, body: impl Fn(&NativeFile) + Sync
             return;
         }
         let (program, root, _) = compile(path, &suffix);
-        let forms = eml_native::unsupported(&program);
-        if let Some(first) = forms.first() {
-            not_run();
-            *tally
-                .lock()
-                .unwrap()
-                .rejected
-                .entry(first.form.label())
-                .or_default() += 1;
-            return;
-        }
         // `checked only`の数は流して決まるので、Windowsで流せない`run-fail/`のファイルを受け入れると、スナップショットが
         // OSで変わる。`run/`のファイルは流さなくても数えられる
         assert!(

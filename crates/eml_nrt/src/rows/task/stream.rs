@@ -240,4 +240,4 @@ task_rows! {
 mod tasks;
 
 #[cfg(test)]
-pub(super) mod scripts;
+pub(in crate::rows) mod scripts;

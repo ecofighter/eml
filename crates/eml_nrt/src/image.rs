@@ -1,6 +1,8 @@
 //! ネイティブの実行系がプログラムについて読む事実 (docs/spec/native.md の「`Image`」)。
 #![allow(unsafe_code)]
 
+use eml_cabi::{CCall, Dtor};
+use eml_extern::CFunction;
 use eml_rt::MaskItem;
 
 use crate::Thunk;
@@ -107,6 +109,9 @@ pub const DATUM_MASK: u32 = 6;
 /// `sig_word`が書けないエントリの署名に、imageが与える署名の語の読み込み時の値。runは`bits`をそのままslotに書く
 /// (docs/spec/native.mdの「`Image`」)。
 pub const DATUM_SIG: u32 = 7;
+/// `blocking`のCの関数の行の番地。runは`bits`をそのままslotに書き、生成したコードはそれを`eml_x_c_submit`と
+/// `eml_x_c_take`に渡す (docs/spec/native.mdの「Cの関数の呼び出し」)。
+pub const DATUM_C: u32 = 8;
 
 /// 読み込み時の値1つ。種類、中身 (大きい`int`と`float`とエフェクトの番号と署名の語は`bits`、文字列は`text`、静的な
 /// クロージャは`bits`の引数の数と`code`のエントリのコード、マスクは`items`) と、runが埋めるデータのslotである。runは、
@@ -138,6 +143,16 @@ const _: () = assert!(align_of::<MaskItem>() <= 8);
 /// 項目を`n`個持つマスクのデータの物のバイト数。
 pub fn mask_bytes(n: usize) -> usize {
     n * size_of::<MaskItem>()
+}
+
+/// Cの関数1つ。宣言と、つないだ橋渡しと呼ぶ先と、結果がハンドルならその型のdtorである。`blocking`の呼び出しの
+/// エントリが読む (docs/spec/native.mdの「Cの関数の呼び出し」)。
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct CRow {
+    pub function: *const CFunction,
+    pub call: CCall,
+    pub dtor: Option<Dtor>,
 }
 
 /// PAPのアダプタ1つ。`rest`個の引数を待つPAPのエントリのコードである。
@@ -197,6 +212,8 @@ pub struct Image {
     pub paps: Slice<PapRow>,
     /// このimageの関数の値が持ちうるエントリのコードすべて。検査モードのマシンが埋め、速いモードのマシンは空のままにする。
     pub entries: Slice<CodeRow>,
+    /// プログラムのCの関数の表と同じ順の行。
+    pub c: Slice<CRow>,
     /// 組み込みの`Panic`と`IO`のマシンの番号。プログラムのエフェクトの表になければ`NO_EFFECT`である。
     pub panic_effect: u32,
     pub io_effect: u32,

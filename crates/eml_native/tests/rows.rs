@@ -4,7 +4,7 @@
 use eml_extern::{Extern, OpRet};
 use eml_lir::Repr;
 use eml_native::Arg;
-use eml_native::rows::{ATOMIC, INLINE, Lowering, lowering};
+use eml_native::rows::{ATOMIC, INLINE, Lowering, TASK, lowering};
 use eml_nrt::{Kind, RunFault};
 use eml_rows::rows::{self, Value};
 use eml_rt::{Control, Ctx, Fast, Limits, Word};
@@ -648,4 +648,80 @@ fn entry$main() -> unit {
           at main.em:4:3
         ");
     }
+}
+
+/// タスクの行と`Par`のほかのどの行も、インラインに展開するか呼ぶかで下ろす。`Std.Atomic`の`add`、`load`、`store`は
+/// タスクの行だが、アトミックな命令に下ろし、`TASK`のタスクの行は呼ぶ。
+#[test]
+fn inline_and_called_rows_are_supported() {
+    for &row in Extern::ALL {
+        let expected = if let Some(&(_, atomic)) = ATOMIC.iter().find(|(r, _)| *r == row) {
+            Some(Lowering::Atomic(atomic))
+        } else if TASK.contains(&row) {
+            Some(Lowering::Called)
+        } else if row.is_async() || row == Extern::Par {
+            None
+        } else if let Some(&(_, inline)) = INLINE.iter().find(|(r, _)| *r == row) {
+            Some(Lowering::Inline(inline))
+        } else {
+            Some(Lowering::Called)
+        };
+        assert_eq!(lowering(row), expected, "{row:?}");
+    }
+}
+
+#[test]
+fn the_inline_table_is_the_vm_arithmetic_list_without_float_mod() {
+    let mut rows: Vec<Extern> = INLINE.iter().map(|&(row, _)| row).collect();
+    let mut expected = vec![
+        Extern::IntAdd,
+        Extern::IntSub,
+        Extern::IntMul,
+        Extern::IntDiv,
+        Extern::ByteDiv,
+        Extern::IntMod,
+        Extern::ByteMod,
+        Extern::IntNeg,
+        Extern::IntEq,
+        Extern::IntNe,
+        Extern::IntLt,
+        Extern::IntLe,
+        Extern::IntGt,
+        Extern::IntGe,
+        Extern::CharEq,
+        Extern::CharNe,
+        Extern::CharLt,
+        Extern::CharLe,
+        Extern::CharGt,
+        Extern::CharGe,
+        Extern::ByteEq,
+        Extern::ByteNe,
+        Extern::ByteLt,
+        Extern::ByteLe,
+        Extern::ByteGt,
+        Extern::ByteGe,
+        Extern::IntCompare,
+        Extern::CharCompare,
+        Extern::ByteCompare,
+        Extern::CharToInt,
+        Extern::ByteToInt,
+        Extern::CharOfByte,
+        Extern::FloatAdd,
+        Extern::FloatSub,
+        Extern::FloatMul,
+        Extern::FloatDiv,
+        Extern::FloatNeg,
+        Extern::FloatEq,
+        Extern::FloatNe,
+        Extern::FloatLt,
+        Extern::FloatLe,
+        Extern::FloatGt,
+        Extern::FloatGe,
+        Extern::BoolEq,
+        Extern::BoolNe,
+    ];
+    assert_eq!(expected.len(), 45);
+    rows.sort_by_key(|row| *row as usize);
+    expected.sort_by_key(|row| *row as usize);
+    assert_eq!(rows, expected);
 }

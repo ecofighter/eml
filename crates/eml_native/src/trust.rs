@@ -9,7 +9,6 @@ const FILES: &[(&str, &str)] = &[
     ("abi.rs", include_str!("abi.rs")),
     ("mem.rs", include_str!("mem.rs")),
     ("thunk.rs", include_str!("thunk.rs")),
-    ("unsupported.rs", include_str!("unsupported.rs")),
     ("lower/mod.rs", include_str!("lower/mod.rs")),
     ("lower/apply.rs", include_str!("lower/apply.rs")),
     ("lower/audit.rs", include_str!("lower/audit.rs")),

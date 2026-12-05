@@ -78,6 +78,7 @@ pub fn calls() -> Vec<(&'static str, Bridge, *const ())> {
             i64_i64_i64_to_void,
             rs_fill_gated as *const (),
         ),
+        ("rs_handle_gated", i64_to_i64, rs_handle_gated as *const ()),
         ("rs_ptr", i64_to_i64, rs_ptr as *const ()),
         ("rs_publish", i64_i64_to_i64, rs_publish as *const ()),
         (
@@ -404,6 +405,16 @@ extern "C" fn rs_fill_gated(p: i64, n: i64, gate: i64) {
         *x = i as i64 + 1;
     }
     rs_gate_open(gate + 2);
+}
+
+/// 鍵`gate`を開け、鍵`gate + 1`を待ってから、tagを`gate + 2`、値を1としたハンドルを返す。`rs_handle_free_open`を
+/// dtorとする型で宣言すると、そのdtorは鍵`gate + 2`を開ける。見張りで開かなければnullを返す。
+extern "C" fn rs_handle_gated(gate: i64) -> i64 {
+    rs_gate_open(gate);
+    if rs_gate_wait(gate + 1) != 0 {
+        return 0;
+    }
+    rs_handle_new(gate + 2, 1)
 }
 
 /// `rs_publish`、`rs_fill_gated`、`rs_sum_gated`が公開した値。鍵は呼び手が選ぶ番号で、テストは互いに違う番号を

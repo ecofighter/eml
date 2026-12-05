@@ -5,7 +5,7 @@ use std::any::Any;
 use std::ptr;
 use std::sync::Arc;
 
-use eml_cabi::CCall;
+use eml_cabi::{CCall, Dtor};
 use eml_extern::{CFunction, CParam, CRet, ExternEffect, Purity};
 use eml_rows::ffi::{CHandle, HandleCell, Raise, handle_new};
 use eml_rt::externs::{Fault, Raised};
@@ -114,8 +114,39 @@ impl Arg {
 /// `blocking`の呼び出しの仕事の答え。結果の語と、`MutUnboxedArray`の引数ごとに引数の順で1つずつの項を持つ。
 /// 項は写しか、Cがその場で書いた貸した配列の`None`である。
 struct CAnswer {
-    ret: u64,
+    ret: Made,
     back: Vec<Option<Box<[u64]>>>,
+}
+
+/// 仕事の結果の語。ハンドルの型の結果なら`dtor`にその型のdtorを持つ。`Woke`の取り出しは`into_raw`で語を取り出して
+/// 物体にする。誰も受け取らずに落ちるハンドルは、その型のdtorで壊す。取り消されたタスクの取り出しでも、取り出す前に
+/// runが終わって見捨てた答えでも同じである (docs/spec/declarations.mdの「`extern "C"`」)。
+struct Made {
+    ret: u64,
+    dtor: Option<Option<Dtor>>,
+}
+
+impl Made {
+    fn into_raw(self) -> u64 {
+        let ret = self.ret;
+        std::mem::forget(self);
+        ret
+    }
+}
+
+impl Drop for Made {
+    fn drop(&mut self) {
+        if let Some(dtor) = self.dtor
+            && self.ret != 0
+        {
+            // SAFETY: `job`が`dtor`をこの関数の結果のハンドルの型の`CodeBase::c_handles`から取った。`unmarshal`と同じく、
+            // それは`fits`の後のこの型の`Linked::dtors()`の要素で、プロセスが終わるまで有効である。`ret`は橋渡しがこの
+            // 呼び出しの結果として返したnullでない値で、`extern "C"`の宣言は、dtorをそれに対してどのスレッドでも1回
+            // 走らせてよいことを約束する (docs/spec/declarations.mdの「`extern "C"`」)。`Made`はこの結果から作る唯一の
+            // もので、`into_raw`の後はここに来ない。作ったセルは誰にも渡さずにここで落とす
+            drop(unsafe { CHandle::new(ptr::without_provenance_mut(self.ret as usize), dtor) });
+        }
+    }
 }
 
 /// `blocking`の呼び出しの仕事の引数を作る。`marshal`と同じく先に範囲の検査をすべて済ませ、範囲の外の引数が
@@ -272,6 +303,10 @@ pub(crate) fn job<R: Exec>(
         .copied()
         .filter(|&param| param != CParam::NoArg)
         .collect();
+    let dtor = match entry.function.ret {
+        CRet::Handle(h) => Some(code.c_handles[h.0 as usize].dtor),
+        _ => None,
+    };
     let job = eml_rt::Op::Job(Box::new(move || -> Box<dyn Any + Send> {
         // 欄ごとに捕まえると `callee` の生のポインタだけが移り、`Send` を失う。`CCall` をまるごと移す
         let call = call;
@@ -296,7 +331,10 @@ pub(crate) fn job<R: Exec>(
                 back.push(copy);
             }
         }
-        Box::new(CAnswer { ret, back })
+        Box::new(CAnswer {
+            ret: Made { ret, dtor },
+            back,
+        })
     }));
     Ok(Some((JobSource::C(c), job)))
 }
@@ -332,7 +370,7 @@ pub(crate) fn take<R: Exec>(
         Err(e) => Err(e),
     };
     match (wake, result) {
-        (cells::WOKE, Ok(r)) => match unmarshal(code, ctx, function, r)? {
+        (cells::WOKE, Ok(r)) => match unmarshal(code, ctx, function, r.into_raw())? {
             Ok(out) => {
                 write_out(task, dst, out);
                 Ok(())
@@ -347,16 +385,9 @@ pub(crate) fn take<R: Exec>(
             failed::<R>(code, ctx, task, dst, fault, Purity::Effectful)
         }
         (cells::CANCELLED, result) => {
-            // 仕事は走り終えたので C の副作用は残る。返したハンドルだけは、持ち主のスレッドで型の dtor に渡して壊す
-            if let (CRet::Handle(h), Ok(r)) = (function.ret, result)
-                && r != 0
-            {
-                let dtor = code.c_handles[h.0 as usize].dtor;
-                // SAFETY: `unmarshal`と同じく、`dtor`は`fits`の後のこの型の`Linked::dtors()`の要素で、`r`はこの関数の
-                // 仕事のnullでない結果であり (`taken.from`は上で確かめた)、どの物体もほかのセルも持たない。物体は
-                // 作らない
-                drop(unsafe { CHandle::new(ptr::without_provenance_mut(r as usize), dtor) });
-            }
+            // 仕事は走り終えたのでCの副作用は残る。返したハンドルだけは、持ち主のスレッドで`Made`を落として、型のdtorで
+            // 壊す
+            drop(result);
             let fault = Fault::Raised(Box::new(Raised {
                 kind: cells::IO_CANCELLED,
                 message: "task was cancelled".into(),

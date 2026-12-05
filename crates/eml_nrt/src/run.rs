@@ -20,8 +20,8 @@ use crate::constants::{self, Datum};
 use crate::enter::detached;
 use crate::exec::NativeExec;
 use crate::image::{
-    Census, DATUM_BIG_INT, DATUM_EFFECT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT, DATUM_FN, DATUM_MASK,
-    DATUM_SIG, DATUM_STRING, DatumRow, Entrances, Image, Options,
+    Census, DATUM_BIG_INT, DATUM_C, DATUM_EFFECT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT, DATUM_FN,
+    DATUM_MASK, DATUM_SIG, DATUM_STRING, DatumRow, Entrances, Image, Options,
 };
 use crate::limits::{self, Bounds, Limit, Limits};
 use crate::mode::Engine;
@@ -111,6 +111,11 @@ pub(crate) fn caller_stack() -> Result<(usize, usize), RuntimeError> {
 /// runがその参照を1つ受け取る。それはその`Ctx`の上で`Heap::share`の`# Safety`を満たし、`Ctx::heap_mut`の`# Safety`が
 /// `share`から除く物体に届かない (docs/spec/runtime.mdのSM-5)。下ろしたコードでは、これはdocs/spec/object-model.mdの
 /// 「evidence の3つの物体」による。値は退いたevidenceにしか届かない。
+///
+/// K-5. `image.c`のどの`CRow`も、`function`は呼び出しの間生きていて変わらない`CFunction`を指す。`call`はその宣言の
+/// ためにつないだ橋渡しと呼ぶ先で (署名は`function.c_signature()`)、どのスレッドから呼んでもよい。`dtor`は、結果が
+/// ハンドルならその型のdtorで、プロセスが終わるまで呼べる。runが見捨てた`blocking`の呼び出しの結果は、runの後に
+/// プールのスレッドで壊れることがあるためである (docs/spec/declarations.mdの「`extern "C"`」)。
 ///
 /// `entrances.argv`は根の項の引数と結果の場所である。`main`の引数と結果ごとにslotを持ち (`root_result`の引数と結果には
 /// 1語)、結果の数によらず、少なくとも1語の、読めて初期化された場所を指す。runはそれをworker 0のスレッドの上で、根の項が
@@ -435,7 +440,7 @@ unsafe fn fill_data<M: Mode>(
     control: &Arc<Control>,
     data: &[DatumRow],
 ) -> Result<Option<Arc<Frozen<M>>>, RuntimeError> {
-    let raw = |row: &&DatumRow| matches!(row.kind, DATUM_EFFECT | DATUM_SIG | DATUM_MASK);
+    let raw = |row: &&DatumRow| matches!(row.kind, DATUM_EFFECT | DATUM_SIG | DATUM_C | DATUM_MASK);
     let data_of = |row: &&DatumRow| match row.kind {
         // SAFETY: 呼ぶ側の約束
         DATUM_STRING => Ok(Datum::String(unsafe { row.text.as_str() })),
@@ -462,7 +467,7 @@ unsafe fn fill_data<M: Mode>(
         unsafe { row.slot.cast::<Word>().write(w) };
     }
     for row in data.iter().filter(raw) {
-        // SAFETY: 呼ぶ側の約束。行の種類は`DATUM_EFFECT`、`DATUM_SIG`、`DATUM_MASK`のどれかである
+        // SAFETY: 呼ぶ側の約束。行の種類は`DATUM_EFFECT`、`DATUM_SIG`、`DATUM_C`、`DATUM_MASK`のどれかである
         unsafe { constants::write_raw(row) };
     }
     Ok(built.region)

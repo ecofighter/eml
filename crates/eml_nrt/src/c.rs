@@ -3,13 +3,56 @@
 //! 同じく、`run`が入ったコードからだけ呼ぶ (docs/spec/native.mdの「実行の始めと終わり」)。
 #![allow(unsafe_code)]
 
-use eml_extern::CInt;
+use eml_extern::{CInt, CParam};
 use eml_rows::ffi::{CHandle, Raise, handle_new};
 use eml_rt::{Ctx, Mode, Word};
 use eml_sched::error::RunFault;
 
 use crate::enter::Fatal;
+use crate::rows::blocking;
+use crate::rows::task::{Aside, TaskCx, aside};
 use crate::worker;
+
+/// 生成したコードが渡す`n`語の列。
+///
+/// # Safety
+/// `n`が0でなければ、`argv`は`n`語の読める列で、呼び出しの間変わらない。
+unsafe fn words<'a>(argv: *const Word, n: usize) -> &'a [Word] {
+    if n == 0 {
+        &[]
+    } else {
+        // SAFETY: 呼ぶ側の約束
+        unsafe { std::slice::from_raw_parts(argv, n) }
+    }
+}
+
+/// Cの関数の行`cfn`をworkerの表で引き、その行と添字と`Ctx`で`body`を呼ぶ。`body`の前に予算を1つ使う。受け付けも
+/// 取り出しも登録表に触れるので、ほかのタスクの行と同じく、driverを借りる前に使う (docs/spec/runtime.mdの「操作の予算」)。
+/// 予算が切れても譲らない。どちらの行もstdが譲りに変える答えを持たないためである。
+///
+/// # Safety
+/// `ctx.runtime()`は`worker::of`の約束を満たし、呼び出しの間ほかの誰もそれに触れない。呼ぶのは`NativeExec::enter`が
+/// 入ったコードだけである。
+unsafe fn with_row<M: Mode, T>(
+    ctx: &mut Ctx<M>,
+    cfn: i64,
+    body: impl FnOnce(&mut TaskCx<'_, M>, &crate::image::CRow, u32) -> Result<T, Aside>,
+) -> Result<T, Aside> {
+    // SAFETY: 呼ぶ側の約束
+    let (worker, ctx) = unsafe { worker::split(ctx) };
+    let Some((index, row)) = worker.c_row(cfn as usize) else {
+        return Err(Aside::internal("a blocking call names no C function"));
+    };
+    let spent = worker.core.spend();
+    let mut cx = TaskCx {
+        core: &mut worker.core,
+        ctx,
+        cur: &mut worker.cur,
+        spent,
+        drivers: worker.drivers,
+    };
+    body(&mut cx, row, index)
+}
 
 /// 内部の類の誤りをworkerの構造体へ移し、駆動にそれを伝える符号を返す。
 ///
@@ -76,6 +119,64 @@ crate::entries! {
             // SAFETY: このエントリの約束
             Err(error) => Err(unsafe { internal(ctx, error) }),
         }
+    }
+
+    /// `blocking`のCの関数の受け付け。`cfn`はその関数の`DATUM_C`の値で、`argv`は関数の仮引数の数の語の列である。
+    /// 仕事を出してtokenを返す。生成したコードは範囲の確かめをすべて済ませてから呼び、次に`Std.Async.io_wait`で待つ
+    /// (docs/spec/native.mdの「Cの関数の呼び出し」)。
+    ///
+    /// # Safety
+    /// `ctx.runtime()`は`worker::of`の約束を満たし、失敗を置いていない。項はタスクの項である。`argv`はその関数の
+    /// 仮引数の数の語の列で、物体の語は呼ぶ側が借りている。
+    pub(crate) shim[Row] fn eml_x_c_submit(ctx, cfn: i64, argv: ptr) -> int {
+        // SAFETY: このエントリの約束
+        let answer = unsafe {
+            with_row(ctx, cfn, |cx, row, index| {
+                let n = (*row.function).params.len();
+                blocking::submit(cx, row, index, words(argv, n))
+            })
+        };
+        match answer {
+            Ok(token) => Ok::<i64, Fatal>(token),
+            // SAFETY: このエントリの約束。受け付けは失敗を上げない
+            Err(why) => unsafe { aside(ctx, why, false) }.map(|()| 0),
+        }
+    }
+
+    /// `blocking`のCの関数の取り出し。`token`の記録を起こし`wake`で取り、結果の語を`out`に書く。`argv`は関数の物体の
+    /// 引数の語の列である。失敗はfaultの語に置き、`out`に`()`を書く。生成したコードは、呼び出しのすぐ後でfaultの語を
+    /// 確かめる (docs/spec/native.mdの「Cの関数の呼び出し」)。
+    ///
+    /// # Safety
+    /// `eml_x_c_submit`と同じ。`argv`はその関数の物体の引数の数の語の列で、`out`は書ける1語である。
+    pub(crate) shim[Row] fn eml_x_c_take(ctx, cfn: i64, token: int, wake: enum, argv: ptr, out: ptr) -> unit {
+        // SAFETY: このエントリの約束
+        let answer = unsafe {
+            with_row(ctx, cfn, |cx, row, index| {
+                let n = (*row.function)
+                    .params
+                    .iter()
+                    .filter(|param| {
+                        matches!(
+                            param,
+                            CParam::UnboxedArray
+                                | CParam::MutUnboxedArray
+                                | CParam::Text
+                                | CParam::Handle(_)
+                        )
+                    })
+                    .count();
+                blocking::take(cx, row, index, token, wake, words(argv, n))
+            })
+        };
+        let w = match answer {
+            Ok(w) => w,
+            // SAFETY: このエントリの約束。取り出しはいつも失敗を上げうる
+            Err(why) => unsafe { aside(ctx, why, true) }.map(|()| Word::UNIT)?,
+        };
+        // SAFETY: このエントリの約束
+        unsafe { out.cast_mut().write(w) };
+        Ok::<i64, Fatal>(Word::UNIT.bits() as i64)
     }
 
     /// Cの関数が返したポインタ`ptr`のハンドルの物体を作る。nullのポインタでは何も作らず、nullのハンドルのpanicを

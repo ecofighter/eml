@@ -97,6 +97,11 @@ pub fn c_function(name: &str) -> String {
     format!("eml_c${name}")
 }
 
+/// `blocking`のCの関数`name`の行の番地のデータの記号 (docs/spec/native.md の「Cの関数の呼び出し」)。
+pub fn c_row(name: &str) -> String {
+    format!("c:{name}")
+}
+
 /// ハンドルの型`handle`のdtorのimportの記号 (docs/spec/native.md の「Cの関数の呼び出し」)。
 pub fn c_dtor(handle: &str) -> String {
     format!("eml_cd${handle}")

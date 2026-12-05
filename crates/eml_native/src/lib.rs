@@ -11,7 +11,6 @@ mod mem;
 pub mod thunk;
 #[cfg(test)]
 mod trust;
-mod unsupported;
 
 pub use eml_nrt::image::Options;
 /// この機械でネイティブのコードを走らせられるとき、つまり対象にエントリのstubがあるときに真である
@@ -20,4 +19,3 @@ pub const SUPPORTED: bool = eml_nrt::SUPPORTED;
 pub use jit::{Arg, LoadError, Loaded, NativeMachine, Symbol, execute};
 pub use lower::rows;
 pub use mem::IoDriver;
-pub use unsupported::{Form, Unsupported, unsupported};

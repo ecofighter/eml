@@ -10,7 +10,7 @@ use eml_sched::job::{Done, Root};
 use eml_sched::policy::Standard;
 
 use crate::enter::{FATAL_RECORDED, Fatal};
-use crate::image::{FnRow, Image, NO_FILE};
+use crate::image::{CRow, FnRow, Image, NO_FILE};
 use crate::limits::Limits;
 
 /// コードの中の場所が分からない誤りの、関数の名前。
@@ -169,6 +169,19 @@ impl<'t> Worker<'t> {
             .binary_search_by_key(&address, |&(code, _)| code)
             .ok()?;
         Some(by_entry[i].1)
+    }
+
+    /// 番地`address`にある`Image.c`の行と、その添字。生成したコードが渡す語は`DATUM_C`の値なので、どの行の番地でも
+    /// ないものは`None`である。行は番地の比較だけで選び、語をポインタとしては使わない。
+    pub(crate) fn c_row(&self, address: usize) -> Option<(u32, &'t CRow)> {
+        // SAFETY: `Tables::new`の約束
+        let rows = unsafe { self.tables.image.c.as_slice() };
+        let offset = address.checked_sub(rows.as_ptr().addr())?;
+        if offset % size_of::<CRow>() != 0 {
+            return None;
+        }
+        let index = offset / size_of::<CRow>();
+        Some((u32::try_from(index).ok()?, rows.get(index)?))
     }
 
     /// `rest`個の引数を待つPAPのアダプタのコード。

@@ -1,5 +1,5 @@
-//! ネイティブのコードが下ろすstdの行と、その下ろし方 (docs/spec/native.mdの「行の下ろし方」)。ほかのstdの行は
-//! `unsupported`が断る。
+//! ネイティブのコードが下ろすstdの行と、その下ろし方 (docs/spec/native.mdの「行の下ろし方」)。下ろし方を持たないのは
+//! `Par`の行だけで、externの文にならない。
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{Block, InstBuilder, Value, types};
