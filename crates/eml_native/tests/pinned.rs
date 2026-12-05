@@ -11,6 +11,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::ThreadId;
 use std::time::Duration;
 
+use eml_nrt::image::Options;
 use eml_nrt::{Finished, RunConfig, RuntimeError};
 use eml_rt::{HostRef, IoWaker};
 use eml_sched::driver::Clock;
@@ -1325,11 +1326,63 @@ main () =
         })
     }
 
+    /// 固定したタスクの読みがdriverに出ている間に`main`のタスクが誤りで止まっても、runはその誤りで終わる。メインの
+    /// workerは`END`で起き、自分のスレッドでdriverを静止させてから戻り、呼んだスレッドはその後にworker 0をjoinして
+    /// 畳み込む。ネイティブのコードは`max_depth`を読まず、深さの上限はworkerのスタックなので、ここではスタックを`real`
+    /// の256 KiB上までにして`main`を深さの上限で止める (docs/spec/native.mdの「VMとの違い」の1)。
+    #[test]
+    fn an_error_in_main_ends_a_run_with_a_pinned_read_in_flight() {
+        on_native_caller(|| {
+            let src = "\
+import Async
+import Bytes
+import Net
+deep : Int -> <Panic> Int
+deep n = if n == 0 then 0 else 1 + deep (n - 1)
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  let l = Net.listen \"127.0.0.1\" 0
+  let (port, l) = Net.local_port l
+  let reader = Async.start_on_main (fn () ->
+    let c = Net.connect \"127.0.0.1\" port
+    let c = Net.write_line \"ready\" c
+    let (buf, c) = Net.read_chunk (Bytes.empty ()) c
+    Net.close c
+    println \"read \\{show (Bytes.length buf)}\")
+  let (s, l) = Net.accept l
+  Net.close_listener l
+  let (_, s) = Net.read_line s
+  Async.sleep_ms 5
+  println (show (deep 100000))
+  Net.close s
+  Async.await reader
+";
+            let config = RunConfig::default()
+                .with_clock(Clock::Real)
+                .with_control(limits(1))
+                .with_debug_heap(true);
+            let options = Options {
+                stack: (4 << 20) + (256 << 10),
+                ..native_options()
+            };
+            let (host, _) = RecordingHost::new(None);
+            let program = eml_test_support::lir(src);
+            let result =
+                eml_native::execute(&program, &link(&program), &config, host.host_ref(), options);
+            assert_eq!(texts(&host.lines()), Vec::<&str>::new());
+            let error = result.unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .starts_with("the call depth limit is exceeded"),
+                "{error}"
+            );
+        })
+    }
+
     /// 固定したタスクの読みがdriverに出ている間に`main`が確保量の上限で止まっても、runはその誤りで終わる。メインの
     /// workerは`END`で起き、自分のスレッドでdriverを静止させてから戻り、呼んだスレッドはその後にworker 0をjoinして
-    /// 畳み込む。VMの`an_error_in_main_ends_a_run_with_a_pinned_read_in_flight`は深さの上限で`main`を止めるが、ネイティブのコードは`max_depth`を読まないので、
-    /// ここではネイティブのコードも従う`max_bytes`で止める (docs/spec/native.mdの「安全点」、docs/spec/runtime.mdの
-    /// 「runの終わり」)。
+    /// 畳み込む (docs/spec/native.mdの「安全点」、docs/spec/runtime.mdの「runの終わり」)。
     #[test]
     fn a_memory_limit_in_main_ends_a_run_with_a_pinned_read_in_flight() {
         on_native_caller(|| {

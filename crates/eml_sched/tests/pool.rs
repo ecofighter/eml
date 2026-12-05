@@ -7,7 +7,7 @@
 
 use std::io;
 use std::panic;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, ThreadId};
@@ -24,13 +24,16 @@ use eml_sched::driver::Clock;
 use eml_sched::error::RunFault;
 use eml_sched::exec::Halt;
 use eml_sched::job::{EntryKind, Item, Root};
-use eml_sched::policy::{InOrder, Policy};
+use eml_sched::policy::{InOrder, Point, Policy};
 use eml_sched::pool::{self, Answer};
 use eml_sched::run::{Cause, Stopped};
 
+use eml_steps::Label;
+use eml_steps::verdict::Effect as Verdict;
+
 use crate::support::{
-    Behaviour, Fake, Latch, Opens, control, finish, many, one, open_root, park_op, run_config,
-    spawn, spawn_on, started,
+    Behaviour, Fake, Hook, Latch, Opens, control, finish, many, one, open_root, park_op,
+    run_config, spawn, spawn_on, started,
 };
 
 /// テストの行の出どころ。
@@ -56,6 +59,15 @@ struct Dropped(Arc<Mutex<Option<ThreadId>>>);
 impl Drop for Dropped {
     fn drop(&mut self) {
         *self.0.lock().unwrap() = Some(thread::current().id());
+    }
+}
+
+/// 落とすときに門を開く値。持つ閉包が走らずに落ちても開く。
+struct OpensOwned(Arc<Latch>);
+
+impl Drop for OpensOwned {
+    fn drop(&mut self) {
+        self.0.open();
     }
 }
 
@@ -327,6 +339,259 @@ fn a_cancel_posted_in_the_pass_is_taken_before_the_completion() {
     let outcome = run_config(&scripts, &virtual_run(1), None);
     assert_eq!(outcome.stop, None);
     assert_eq!(*wakes.lock().unwrap(), [CANCELLED]);
+    assert_eq!(*answer.lock().unwrap(), Some(true));
+}
+
+/// ほかのworkerが仕事の終わる前に送った取り消しは、その仕事の完了より先に取る。workerは2つで、worker 0のタスクAは
+/// 仕事を出してそれを待つ。worker 0のタスクCは、worker 1のタスクBが根のスコープのタスクを取り消すまで、項の中で
+/// worker 0を止めておく。その後のworker 0の`Look`で仕事は終わるが、Aは`Cancelled`で再開し、取り出しは`Cancelled`を
+/// 返す (docs/spec/runtime.mdの「workerのループ」)。
+#[test]
+fn a_cancel_from_another_worker_is_taken_before_the_completion() {
+    let root = Mutex::new(None::<CellRef>);
+    let first = Mutex::new(None::<CellRef>);
+    let held = Latch::default();
+    let cancelled = Latch::default();
+    let token = Mutex::new(0);
+    let wakes = Mutex::new(Vec::new());
+    let answer = Mutex::new(None);
+    let enter = |core: &mut WorkerCore<InOrder>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let scope = open_root(core);
+                *root.lock().unwrap() = Some(scope);
+                *first.lock().unwrap() = Some(spawn(core, ctx, scope));
+                spawn(core, ctx, scope);
+                spawn_on(core, ctx, scope, 1);
+            }
+            Item::Entry(entry) if Some(entry.cell) == *first.lock().unwrap() => match entry.kind {
+                EntryKind::Start => {
+                    started(core, entry.cell);
+                    let t = submit(core, ctx, entry.cell, || 7u64);
+                    *token.lock().unwrap() = t;
+                    park_op(core, ctx, entry.cell, t);
+                }
+                EntryKind::ResumeIo { wake, .. } => {
+                    let wake = resumed(core, entry.cell, wake);
+                    wakes.lock().unwrap().push(wake);
+                    let taken = take::<_, u64>(core, ctx, *token.lock().unwrap(), wake, SOURCE);
+                    *answer.lock().unwrap() = Some(matches!(taken, Ok(Answer::Cancelled)));
+                    finish(core, ctx, entry.cell);
+                }
+                EntryKind::Resume { .. } => unreachable!("the task waits only for its job"),
+            },
+            Item::Entry(entry) if core.index() == 0 => {
+                // worker 1は項の中でこの門を待つので、この腕のどの出口でも開く
+                let _held = Opens::always(vec![&held]);
+                started(core, entry.cell);
+                held.open();
+                cancelled.wait();
+                finish(core, ctx, entry.cell);
+            }
+            Item::Entry(entry) => {
+                // worker 0は項の中でこの門を待つので、この腕のどの出口でも開く
+                let _cancelled = Opens::always(vec![&cancelled]);
+                started(core, entry.cell);
+                held.wait();
+                let scope = root.lock().unwrap().unwrap();
+                // SAFETY: このファイルの頭の約束による。
+                let here = unsafe { core.here() };
+                core.shared()
+                    .lock()
+                    .cancel_members(&here, scope.encode())
+                    .unwrap();
+                finish(core, ctx, entry.cell);
+            }
+            Item::Root(Root::Result) | Item::Job(_) => {}
+        }
+        Ok(())
+    };
+    let outcome = run_config(&many(2, InOrder, &enter), &virtual_run(2), None);
+    assert_eq!(outcome.stop, None);
+    assert_eq!(*wakes.lock().unwrap(), [CANCELLED]);
+    assert_eq!(*answer.lock().unwrap(), Some(true));
+}
+
+/// worker 0が判定する間に受け箱に届いた取り消しは、判定のdriverの待ちの後の集めが、その待ちが見つけた完了より先に
+/// 取る。workerは2つで、時計は本物である。worker 0のタスクAは仕事を出してそれを待つ。worker 1のタスクBが項の中に
+/// いる間にworker 0は判定するので、判定はworker 0のdriverで待つ (`WaitUntil`)。その待ちの直前に、Bは根のスコープの
+/// タスクを取り消してから仕事を終わらせ、worker 0は仕事が走り終わるまで待つ。待ちの後の集めは知らせと完了を両方
+/// 見つけ、Aは`Cancelled`で再開する (docs/spec/runtime.mdの「I/Oの受け持ち」)。集めで受け箱を取らない誤りでこの
+/// テストが落ちるのは、待ちが同じ回で完了を見つけたときだけである。仕事の閉包が戻ってから完了がdriverに届くまでの
+/// 間に待ちが戻ると、完了は後の集めに回り、そのときもAは`Cancelled`で再開する。
+#[test]
+#[cfg_attr(miri, ignore = "the real driver makes OS calls Miri does not support")]
+fn a_cancel_that_arrives_while_worker_0_judges_is_taken_before_the_completion() {
+    let (judging, go, done) = (
+        Latch::default(),
+        Arc::new(Latch::default()),
+        Arc::new(Latch::default()),
+    );
+    let held = AtomicBool::new(false);
+    let hook = Hook::opening(vec![(0, vec![&judging])], |k, point| {
+        if (k, point) == (0, Point::Kernel(Label::Verdict(Verdict::WaitUntil)))
+            && !held.swap(true, Ordering::SeqCst)
+        {
+            judging.open();
+            done.wait();
+        }
+    });
+    let root = Mutex::new(None::<CellRef>);
+    let first = Mutex::new(None::<CellRef>);
+    let token = Mutex::new(0);
+    let wakes = Mutex::new(Vec::new());
+    let answer = Mutex::new(None);
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let scope = open_root(core);
+                *root.lock().unwrap() = Some(scope);
+                *first.lock().unwrap() = Some(spawn(core, ctx, scope));
+                spawn_on(core, ctx, scope, 1);
+            }
+            Item::Entry(entry) if Some(entry.cell) == *first.lock().unwrap() => match entry.kind {
+                EntryKind::Start => {
+                    started(core, entry.cell);
+                    // worker 0は判定の地点でこの門を待つので、仕事が門を開く値を持つ。走らずに落ちた仕事も開く
+                    let (go, done) = (go.clone(), OpensOwned(done.clone()));
+                    let t = submit(core, ctx, entry.cell, move || {
+                        go.wait();
+                        drop(done);
+                        7u64
+                    });
+                    *token.lock().unwrap() = t;
+                    park_op(core, ctx, entry.cell, t);
+                }
+                EntryKind::ResumeIo { wake, .. } => {
+                    let wake = resumed(core, entry.cell, wake);
+                    wakes.lock().unwrap().push(wake);
+                    let taken = take::<_, u64>(core, ctx, *token.lock().unwrap(), wake, SOURCE);
+                    *answer.lock().unwrap() = Some(matches!(taken, Ok(Answer::Cancelled)));
+                    finish(core, ctx, entry.cell);
+                }
+                EntryKind::Resume { .. } => unreachable!("the task waits only for its job"),
+            },
+            Item::Entry(entry) => {
+                // 仕事はこの門を待つので、この腕のどの出口でも開く
+                let _go = Opens::always(vec![&*go]);
+                started(core, entry.cell);
+                judging.wait();
+                let scope = root.lock().unwrap().unwrap();
+                // SAFETY: このファイルの頭の約束による。
+                let here = unsafe { core.here() };
+                core.shared()
+                    .lock()
+                    .cancel_members(&here, scope.encode())
+                    .unwrap();
+                go.open();
+                finish(core, ctx, entry.cell);
+            }
+            Item::Root(Root::Result) | Item::Job(_) => {}
+        }
+        Ok(())
+    };
+    let config = RunConfig::default()
+        .with_control(control(2))
+        .with_clock(Clock::Real);
+    let outcome = run_config(&many(2, hook, &enter), &config, None);
+    assert_eq!(outcome.stop, None);
+    assert_eq!(*wakes.lock().unwrap(), [CANCELLED]);
+    assert_eq!(*answer.lock().unwrap(), Some(true));
+}
+
+/// 知らせは届いた順に処理するので、ほかのhostが取り消しより前に送った完了は取り消しに勝つ。workerは3つで、時計は
+/// 仮想である。worker 1のタスクAは、worker 0がhostする仕事を出してそれを待ち、worker 1のタスクCは項の中でworker 1を
+/// 止めておく。worker 0のタスクは、仕事が走り、worker 0がその完了をworker 1に渡すまで (`Registry::in_flight`が0に
+/// なるまで)、次のタスクを始めて自分は終わることを繰り返す。その後でworker 2のタスクBが根のスコープのタスクを取り
+/// 消し、worker 1を放す。worker 1は1回の取り出しで完了と取り消しをこの順に処理するので、Aは`Woke`で再開し、取り
+/// 出しは仕事の値を返す (docs/spec/runtime.mdの「workerのループ」)。
+#[test]
+fn a_completion_that_arrived_before_a_cancel_still_wins() {
+    let (handed, sent) = (Latch::default(), Latch::default());
+    // worker 2は項の中でこの門を待つので、worker 0のどの出口でも開く
+    let hook = Hook::opening(vec![(0, vec![&handed])], |_, _| {});
+    let ran = Arc::new(AtomicBool::new(false));
+    let parked = Arc::new(Latch::default());
+    let root = Mutex::new(None::<CellRef>);
+    // worker 1はRoot(Main)が戻る前にタスクを始めうるので、腕はセルでなく、worker 1が始めた順で選ぶ。`Place`は届いた
+    // 順に処理するので、最初がA、次がCである
+    let starts = AtomicUsize::new(0);
+    let token = Mutex::new(0);
+    let wakes = Mutex::new(Vec::new());
+    let answer = Mutex::new(None);
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let scope = open_root(core);
+                *root.lock().unwrap() = Some(scope);
+                spawn_on(core, ctx, scope, 1);
+                spawn_on(core, ctx, scope, 1);
+                spawn_on(core, ctx, scope, 2);
+                spawn(core, ctx, scope);
+            }
+            Item::Entry(entry) if core.index() == 1 => match entry.kind {
+                EntryKind::Start if starts.fetch_add(1, Ordering::SeqCst) == 0 => {
+                    // 仕事はAが待ち始めるまで終わらないので、hostは完了を`Completion`で送る。仕事を走らせるworker 0は
+                    // この門を待つので、この腕のどの出口でも開く
+                    let _parked = Opens::always(vec![&*parked]);
+                    started(core, entry.cell);
+                    let (ran, parked) = (ran.clone(), parked.clone());
+                    let t = submit(core, ctx, entry.cell, move || {
+                        parked.wait();
+                        ran.store(true, Ordering::SeqCst);
+                        7u64
+                    });
+                    *token.lock().unwrap() = t;
+                    park_op(core, ctx, entry.cell, t);
+                }
+                EntryKind::ResumeIo { wake, .. } => {
+                    let wake = resumed(core, entry.cell, wake);
+                    wakes.lock().unwrap().push(wake);
+                    let taken = take::<_, u64>(core, ctx, *token.lock().unwrap(), wake, SOURCE);
+                    *answer.lock().unwrap() = Some(matches!(taken, Ok(Answer::Woke(7))));
+                    finish(core, ctx, entry.cell);
+                }
+                EntryKind::Start => {
+                    started(core, entry.cell);
+                    sent.wait();
+                    finish(core, ctx, entry.cell);
+                }
+                EntryKind::Resume { .. } => unreachable!("the task waits only for its job"),
+            },
+            Item::Entry(entry) if core.index() == 0 => {
+                started(core, entry.cell);
+                // hostの区画の数は、完了を持ち主に送る区間で減る
+                let handed_back =
+                    ran.load(Ordering::SeqCst) && core.shared().lock().in_flight(0) == 0;
+                if handed_back {
+                    handed.open();
+                } else {
+                    let scope = root.lock().unwrap().unwrap();
+                    spawn(core, ctx, scope);
+                }
+                finish(core, ctx, entry.cell);
+            }
+            Item::Entry(entry) => {
+                // worker 1は項の中でこの門を待つので、この腕のどの出口でも開く
+                let _sent = Opens::always(vec![&sent]);
+                started(core, entry.cell);
+                handed.wait();
+                let scope = root.lock().unwrap().unwrap();
+                // SAFETY: このファイルの頭の約束による。
+                let here = unsafe { core.here() };
+                core.shared()
+                    .lock()
+                    .cancel_members(&here, scope.encode())
+                    .unwrap();
+                finish(core, ctx, entry.cell);
+            }
+            Item::Root(Root::Result) | Item::Job(_) => {}
+        }
+        Ok(())
+    };
+    let outcome = run_config(&many(3, hook, &enter), &virtual_run(3), None);
+    assert_eq!(outcome.stop, None);
+    assert_eq!(*wakes.lock().unwrap(), [WOKE]);
     assert_eq!(*answer.lock().unwrap(), Some(true));
 }
 

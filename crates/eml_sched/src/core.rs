@@ -31,8 +31,8 @@ pub struct WorkerCore<P> {
     ready: VecDeque<Entry>,
     /// `main`の項が置いた根のスコープ。
     root: Option<CellRef>,
-    /// workerは項を動かすか完了を集めたので、mailを見る借りがある。借りは、mailに項を見つけた`Look`か次の受け箱の
-    /// 手順で返す (docs/spec/runtime.mdの「workerのループ」)。
+    /// workerは項を動かすか完了を集めたので、mailを見る借りがある。借りは、mailに項を見つけた`Look`か、次に受け箱を
+    /// 取るとき (受け箱の手順か`collect`) に返す (docs/spec/runtime.mdの「workerのループ」)。
     owes_mail: bool,
     /// 何も取らなかった最後の`Detached`の後に、このworkerがセルの仕事を積んだ (`plan::Facts.own`)。
     own: bool,
@@ -489,17 +489,35 @@ impl<P: Policy> WorkerCore<P> {
         true
     }
 
-    /// 受け箱の手順。`NOTICE`を下ろし、このworkerの知らせを取って1つの登録表の区間で処理し、このworkerが取ってよいmail
-    /// の項を処理し、それらが再開するタスクを準備のできた列に積む。項が積んだmailの項は、その後の`Look`がもう処理して
-    /// いることがある (`collect`)。
+    /// 受け箱の手順。受け箱を取り (`receive`)、それが再開するタスクを準備のできた列に積む。知らせと、項が積んだmailの
+    /// 項は、その前の集めがもう取っていることがある (`collect`)。
     ///
     /// # Safety
     /// `ctx`はこのworkerのスレッドの`Ctx`で、`Exec::with`が貸したものである (docs/spec/runtime.mdの「信頼の一覧」の
     /// SM-5)。
     pub(crate) unsafe fn take_inbox<M: Mode>(&mut self, ctx: &mut Ctx<M>) -> Result<(), RunFault> {
+        let mut out = Vec::new();
+        // SAFETY: この関数の`# Safety`による。
+        unsafe { self.receive(ctx, &mut out) }?;
+        for run in out {
+            self.schedule(run);
+        }
+        self.run.ring_hosts(self.index);
+        Ok(())
+    }
+
+    /// 受け箱を取る。`NOTICE`を下ろし、このworkerの知らせを取って届いた順に1つの登録表の区間で処理し、このworkerが
+    /// 取ってよいmailの項を処理する。それらが再開する仕事は`out`に積む。`take_inbox`と`collect`が使う。
+    ///
+    /// # Safety
+    /// `take_inbox`と同じ。
+    unsafe fn receive<M: Mode>(
+        &mut self,
+        ctx: &mut Ctx<M>,
+        out: &mut Vec<Runnable>,
+    ) -> Result<(), RunFault> {
         self.control.take_notice(self.index as usize);
         self.owes_mail = false;
-        let mut out = Vec::new();
         let notices = self.run.take_notices(self.index);
         let mut hosting = self.hosting()?;
         // SAFETY: `Here`は`cells`の関数にだけ渡す (SM-7)。
@@ -523,7 +541,7 @@ impl<P: Policy> WorkerCore<P> {
                             closure,
                         } => {
                             // 置く知らせより前に取った起こしは、届いた順に、タスクが始まる前に動く
-                            registry.route(&mut woken, &here, &mut out)?;
+                            registry.route(&mut woken, &here, out)?;
                             registry.placed(cell, worker, self.index)?;
                             out.push(Runnable::Start {
                                 cell,
@@ -553,7 +571,7 @@ impl<P: Policy> WorkerCore<P> {
                         }
                     }
                 }
-                registry.route(&mut woken, &here, &mut out)?;
+                registry.route(&mut woken, &here, out)?;
             }
             if hosted {
                 self.at(Point::Shell(ShellPoint::Submit));
@@ -562,27 +580,22 @@ impl<P: Policy> WorkerCore<P> {
             // SAFETY: C1はこの関数の`# Safety`による。C3とC4は`sequence::run`の`# Safety`による。`Here`は`cells`の
             // 関数にだけ渡す (SM-7)。
             rank::cells(|| unsafe {
-                cells::run_io(self.shared(), &here, ctx, driver, 0, &mut work, &mut out)
+                cells::run_io(self.shared(), &here, ctx, driver, 0, &mut work, out)
             })?;
         }
         let driver = hosting.driver(&self.run, self.index, false)?;
         // SAFETY: C1はこの関数の`# Safety`による。C3とC4は`sequence::run`の`# Safety`による。`Here`は`cells`の関数に
         // だけ渡す (SM-7)。
-        rank::cells(|| unsafe { cells::drain(self.shared(), &here, ctx, driver, 0, &mut out) })?;
-        drop(hosting);
-        for run in out {
-            self.schedule(run);
-        }
-        self.run.ring_hosts(self.index);
+        rank::cells(|| unsafe { cells::drain(self.shared(), &here, ctx, driver, 0, out) })?;
         Ok(())
     }
 
-    /// ループの`Look`と、driverの待ちの後の集め。`look`で、mailを見る借りがあってmailに項があれば、まずこのworkerが
-    /// 取ってよいmailの項を処理して借りを返す。だから、このworkerのタスクが通りの中で積んだ取り消しは、この`Look`が
-    /// 当てる完了より先に取る。このworkerがdriverを持ち、それに出した操作があれば、`look`なら次に今を期限にOSを1回
-    /// 見る。それから完了を記録に置き、自分が持ち主の記録は当てて、再開する仕事を準備のできた列に積む。
-    /// ほかのworkerが持ち主の記録は、その持ち主へ`Completion`を送る。最後に、このworkerが落としたハンドルを閉じさせる
-    /// hostを起こす (docs/spec/runtime.mdの「I/Oの受け持ち」)。
+    /// ループの`Look`と、driverの待ちの後の集め。`look`なら、まずOSを1回見る (`look_at_os`)。次に、受け箱に知らせが
+    /// あるか、`look`でmailを見る借りがあってmailに項があれば、受け箱を取る (`receive`)。完了を当てるのはその後である。
+    /// だから、操作を完了させる出来事より前に送った取り消しは、このworkerのタスクが通りの中で積んだものも、ほかの
+    /// workerが知らせで送ったものも、その完了より先に取る。それから完了を記録に置き、自分が持ち主の記録は当てて、再開
+    /// する仕事を準備のできた列に積む。ほかのworkerが持ち主の記録は、その持ち主へ`Completion`を送る。最後に、この
+    /// workerが落としたハンドルを閉じさせるhostを起こす (docs/spec/runtime.mdの「workerのループ」、「I/Oの受け持ち」)。
     ///
     /// # Safety
     /// `take_inbox`と同じ。
@@ -593,22 +606,16 @@ impl<P: Policy> WorkerCore<P> {
     ) -> Result<(), RunFault> {
         let k = self.index;
         let mut out = Vec::new();
-        // 通りの中で積んだ取り消しを、この`Look`が当てる完了より先に取る。mailの旗は、借りがある間だけ読む
-        // (docs/spec/runtime.mdの「workerのループ」)
-        if look && self.owes_mail && self.shared().mail.pending() {
-            self.owes_mail = false;
-            let mut hosting = self.hosting()?;
-            // SAFETY: `Here`は`cells`の関数にだけ渡す (SM-7)。
-            let here = unsafe { self.here() };
-            let driver = hosting.driver(&self.run, k, false)?;
-            // SAFETY: C1はこの関数の`# Safety`による。C3とC4は`sequence::run`の`# Safety`による。`Here`は`cells`の
-            // 関数にだけ渡す (SM-7)。
-            rank::cells(|| unsafe {
-                cells::drain(self.shared(), &here, ctx, driver, 0, &mut out)
-            })?;
+        // 完了を当てる前に受け箱を取る。mailの旗は、借りがある間だけ読む (docs/spec/runtime.mdの「workerのループ」)
+        if look {
+            self.look_at_os()?;
+        }
+        if self.run.has_notices(k) || (look && self.owes_mail && self.shared().mail.pending()) {
+            // SAFETY: この関数の`# Safety`による。
+            unsafe { self.receive(ctx, &mut out) }?;
         }
         // SAFETY: この関数の`# Safety`による。
-        if unsafe { self.complete(ctx, look, &mut out) }? {
+        if unsafe { self.complete(ctx, &mut out) }? {
             self.opened_item();
         }
         self.expire(&mut out)?;
@@ -620,15 +627,32 @@ impl<P: Policy> WorkerCore<P> {
         Ok(())
     }
 
+    /// このworkerがdriverを持ち、それに出した操作があれば、今を期限にOSを1回見る。`completions`はOSを見ない。
+    fn look_at_os(&self) -> Result<(), RunFault> {
+        let k = self.index;
+        let mut hosting = self.hosting()?;
+        if hosting.driver(&self.run, k, false)?.is_none() || hosting.hosted(&self.run, k) == 0 {
+            return Ok(());
+        }
+        let (driver, _) = hosting
+            .completing()
+            .ok_or(RunFault::Internal("a worker without a driver"))?;
+        // 今以前の期限なので待たない
+        let now = floor_ms(self.run.clock().now(Some(&*driver))?);
+        driver
+            .wait(Some(now))
+            .map_err(|e| RunFault::Driver(e.to_string()))?;
+        Ok(())
+    }
+
     /// `collect`のdriverの側。このworkerがdriverを持ち、それに出した操作があるか、binにハンドルが落ちていれば、完了を
-    /// 記録に置き、再開する仕事を`out`に積んで真を返す。
+    /// 記録に置き、再開する仕事を`out`に積んで真を返す。OSは見ない (`look_at_os`)。
     ///
     /// # Safety
     /// `take_inbox`と同じ。
     unsafe fn complete<M: Mode>(
         &self,
         ctx: &mut Ctx<M>,
-        look: bool,
         out: &mut Vec<Runnable>,
     ) -> Result<bool, RunFault> {
         let k = self.index;
@@ -644,13 +668,6 @@ impl<P: Policy> WorkerCore<P> {
         let (driver, completed) = hosting
             .completing()
             .ok_or(RunFault::Internal("a worker without a driver"))?;
-        if look && submitted > 0 {
-            // 今以前の期限なので待たない。`completions`はOSを見ないので、先に1回見る
-            let now = floor_ms(self.run.clock().now(Some(&*driver))?);
-            driver
-                .wait(Some(now))
-                .map_err(|e| RunFault::Driver(e.to_string()))?;
-        }
         self.at(Point::Shell(ShellPoint::HandBack));
         // SAFETY: `here`は`cells`の関数にだけ渡す (SM-7)。
         let here = unsafe { self.here() };
