@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use eml_nrt::{Finished, RunConfig, RuntimeError};
 use eml_rt::{Control, Limits};
+use eml_sched::config::Sched;
 use eml_test_support::{Engine, capture, execute_finished};
 
 use crate::common::native::{clif, interrupting_host, program, run_lir};
@@ -621,10 +622,46 @@ fn quit(c.0: int, p.1: unit) -> tobj {
         }
     }
 
+    /// 割り込みは、forkするrunもすぐに止める。止めるビットはrunの始めから立っているので、ループはどの項もコードを
+    /// 動かす前にそれを読み、右の子は何も表示しない (docs/spec/runtime.mdの「workerのループ」)。
+    #[test]
+    fn an_interrupt_stops_the_run_before_the_right_child_runs() {
+        let program = program(&with_prelude(
+            "\
+fn main() -> unit {
+  let t.0: obj = par (,) #0(&one, &noisy)
+  tail call show_pair(t.0)
+}
+fn noisy(p.0: unit) -> tobj {
+  let s.1: obj = const \"right\"
+  let u.2: unit = extern Prelude.println(s.1)
+  let n.3: tobj = box 2
+  return n.3
+}
+",
+        ));
+        for sched in [Sched::Sequential, Sched::Seeded(1), Sched::Seeded(2026)] {
+            let control = Arc::new(Control::new(Limits::default()));
+            control.interrupt();
+            let host = capture();
+            let out = host.output();
+            let config = RunConfig::default()
+                .with_debug_heap(true)
+                .with_control(control)
+                .with_sched(sched);
+            let result = execute_finished(&program, &config, host.into_ref(), Engine::Native);
+            assert_eq!(out.contents(), "", "{sched:?}");
+            assert!(
+                result.as_ref().is_err_and(RuntimeError::interrupted),
+                "{sched:?}: {result:?}"
+            );
+        }
+    }
+
     /// 割り込みは子の中でもすぐに実行を止める。forkの後で左の子の表示が割り込みを立て、右の子の関数の入口の安全点が
     /// それを読むので、右の子は出力せず、誤りは右の子の関数を名指す。
     #[test]
-    fn an_interrupt_stops_the_run_before_the_right_child_runs() {
+    fn an_interrupt_raised_in_the_left_child_stops_at_the_entry_of_the_right_child() {
         let program = program(&with_prelude(
             "\
 fn main() -> unit {
