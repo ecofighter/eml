@@ -10,6 +10,28 @@ use eml_nrt::{Finished, HostRef, RunConfig, RunStats, RuntimeError, Thunk};
 use eml_rt::{Buffering, Control, Ctx, Fast, StdHost, Word};
 use eml_test_support::{Engine, capture, execute_finished};
 
+/// 書いたバイトを持つ、複製できる出力。`StdHost`の標準出力に渡し、runの後で読む。
+#[derive(Clone, Default)]
+pub struct Shared(Arc<Mutex<Vec<u8>>>);
+
+impl Shared {
+    /// 書いたバイト。UTF-8でなければpanicする。
+    pub fn contents(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+}
+
+impl Write for Shared {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// LIRのテキストを読み、verifierを通す。
 pub fn program(text: &str) -> Trusted {
     trust(parsed(text))

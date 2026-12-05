@@ -5,6 +5,7 @@
 use eml_rt::{Ctx, Fault, Mode, Raised};
 use eml_sched::cells::{CellFault, CellRef, Raise};
 use eml_sched::core::WorkerCore;
+use eml_sched::driver::DriverKind;
 use eml_sched::error::RunFault;
 use eml_sched::policy::Standard;
 
@@ -24,6 +25,9 @@ pub(crate) struct TaskCx<'a, M: Mode> {
     /// 印`[spends]`の行で、エントリが本体の前に呼んだ`WorkerCore::spend`の答え。ほかの行では偽である。stdが譲りに
     /// 変える答えを持つ行は、この答えが真のときにも同じ答えを返す (docs/spec/native.mdの「タスク」)。
     pub(crate) spent: bool,
+    /// runのdriverの出どころ。`ExecSpawnRaw`は、VMと同じく、テストのdriverではdriverに触れる前に断る
+    /// (docs/spec/stdlib.mdの「`Std.Exec`」)。
+    pub(crate) drivers: DriverKind,
 }
 
 impl<M: Mode> TaskCx<'_, M> {
@@ -36,6 +40,18 @@ impl<M: Mode> TaskCx<'_, M> {
                 Err(Aside::internal("an Async operation runs outside a task"))
             }
         }
+    }
+}
+
+/// driverの誤りの種類を`IOErrorKind`のタグにする。VMの腕と同じく、最初の5つの種類のうちI/Oの4つだけを出す
+/// (docs/spec/stdlib.mdの「`Std.Net`」)。
+pub(crate) fn io_kind(e: &std::io::Error) -> i64 {
+    use eml_rt::externs::{IO_NOT_AVAILABLE, IO_NOT_FOUND, IO_OTHER, IO_PERMISSION_DENIED};
+    match e.kind() {
+        std::io::ErrorKind::NotFound => IO_NOT_FOUND,
+        std::io::ErrorKind::PermissionDenied => IO_PERMISSION_DENIED,
+        std::io::ErrorKind::Unsupported => IO_NOT_AVAILABLE,
+        _ => IO_OTHER,
     }
 }
 
@@ -158,13 +174,15 @@ macro_rules! task_rows {
         // SAFETY: 行のエントリは、`ctx.runtime()`が生きている`Worker`を指し、呼び出しの間ほかの誰もそれに触れない
         // ときだけ呼ぶ (docs/spec/native.mdの「実行の始めと終わり」)
         let (worker, ctx) = unsafe { $crate::worker::split($ctx) };
-        // どの行も、driverを借りる前に予算を使う
+        // 印`[spends]`の行は、driverを借りる前に予算を使う。`ExecSpawnRaw`は登録表に触れないので印を持たず、予算を
+        // 使わずにpipeのためにdriverを借りる (docs/spec/native.mdの「タスク」)
         let spent = task_rows!(@spend $($mark)? worker);
         let mut cx = $crate::rows::task::TaskCx {
             core: &mut worker.core,
             ctx,
             cur: &mut worker.cur,
             spent,
+            drivers: worker.drivers,
         };
         // SAFETY: 行のエントリを呼ぶのは`NativeExec::enter`が入ったコードだけなので、`cx`はこのworkerの核と`Ctx`と、
         // ループが開いた項の`Current`である。生成したコードは、行の仮引数のReprで語を渡す
@@ -253,27 +271,39 @@ macro_rules! task_rows {
 pub(crate) mod async_;
 pub(crate) mod atomic;
 pub(crate) mod chan;
+pub(crate) mod exec;
+pub(crate) mod stream;
 
 #[cfg(test)]
 mod tests {
     use eml_extern::Extern;
 
     /// 予算を使う行は、エントリを持つタスクの行のうち、`Std.Atomic`の4つの行と、登録表のセルにもchannelにも触れない
-    /// 4つの行を除いたものである。行の一覧の印の表は、エントリを持つタスクの行をどれも1回ずつ持ち、この規則のとおりに
+    /// 11の行を除いたものである。行の一覧の印の表は、エントリを持つタスクの行をどれも1回ずつ持ち、この規則のとおりに
     /// 印を付ける (docs/spec/native.mdの「タスク」)。
     #[test]
     fn the_spending_marks_are_runtime_mds_list() {
-        // 終わり方を`Current`に預けるだけの3つの行と、借りたハンドルを読むだけの行
-        const NO_REGISTRY: [Extern; 4] = [
+        // 終わり方を`Current`に預けるだけの3つの行と、借りたハンドルを読むだけの行と、子とストリームの物体だけを読み
+        // 書きする6つの行と、登録表に触れずに子を起こす`ExecSpawnRaw`
+        const NO_REGISTRY: [Extern; 11] = [
             Extern::AsyncFinishOk,
             Extern::AsyncFinishIo,
             Extern::AsyncFinishPanic,
             Extern::AsyncTaskCell,
+            Extern::StreamSource,
+            Extern::ExecSpawnRaw,
+            Extern::ExecStdin,
+            Extern::ExecStdout,
+            Extern::ExecStderr,
+            Extern::ExecStageCount,
+            Extern::ExecReap,
         ];
         let mut marks: Vec<(Extern, bool)> = [
             super::atomic::ATOMIC_MARKS,
             super::async_::ASYNC_MARKS,
             super::chan::CHAN_MARKS,
+            super::stream::STREAM_MARKS,
+            super::exec::EXEC_MARKS,
         ]
         .into_iter()
         .flatten()
@@ -293,6 +323,6 @@ mod tests {
             .collect();
         expected.sort_by_key(|&(row, _)| row as usize);
         assert_eq!(marks, expected);
-        assert_eq!(marks.iter().filter(|&&(_, spends)| spends).count(), 35);
+        assert_eq!(marks.iter().filter(|&&(_, spends)| spends).count(), 54);
     }
 }

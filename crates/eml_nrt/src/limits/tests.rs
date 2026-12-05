@@ -43,7 +43,7 @@ mod landing {
         )));
         with_core(|core| {
             let mut ctx = Ctx::<Checked>::new(Arc::new(Control::new(RunLimits::default())), host);
-            let mut worker = Worker::new(core, &tables);
+            let mut worker = Worker::new(core, &tables, eml_sched::driver::DriverKind::Virtual);
             set(&mut worker, &mut ctx, Limit::Task);
             assert_eq!(ctx.stack_limit(), usize::MAX, "an unmeasured worker");
             let bounds = Bounds::new(1 << 30, STACK_HARD_MARGIN);

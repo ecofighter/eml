@@ -31,6 +31,9 @@ eml_sched.workspace = true
 eml_test_support = { workspace = true, features = ["run"] }
 insta.workspace = true
 
+[target.'cfg(unix)'.dev-dependencies]
+libc.workspace = true
+
 [[test]]
 name = "integration"
 path = "tests/main.rs"

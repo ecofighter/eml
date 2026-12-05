@@ -2,13 +2,24 @@
 source: crates/eml_cli/tests/ui.rs
 expression: counts
 ---
-accepted 570
-skipped 10
-rejected 65
-  async row 60
+accepted 577
+skipped 15
+rejected 53
+  async row 48
   blocking c 5
-unlowered 26
+unlowered 37
   AsyncJobCell
+  ExecSpawnRaw
+  ExecStdin
+  ExecStdout
+  ExecStderr
+  ExecStageCount
+  ExecSubmitWait
+  ExecOpChild
+  ExecOpOutcome
+  ExecOpPrefix
+  ExecFinish
+  ExecReap
   TlsPushTls
   TlsPushEof
   TlsPullTls

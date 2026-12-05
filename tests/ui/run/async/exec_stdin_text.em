@@ -1,4 +1,5 @@
 -- clock: real (the test driver has no processes)
+-- native: skip (native runs ignore the clock mark)
 -- `Proc.stdin_text` は `Std.Exec` でも、文字列を子の標準入力にする (docs/spec/stdlib.md の「`Std.Exec`」)。子は
 -- このファイルを `cat` の引数で流した eml で、標準入力をそのまま標準出力に写す。pipe の buffer より大きい 200 KiB を
 -- 渡し、`Exec.output` が driver の pipe で読み切った文字列と比べる。`Exec.run` の子は受け継いだ標準出力に書く

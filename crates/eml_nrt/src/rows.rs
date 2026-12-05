@@ -201,7 +201,8 @@ mod fatal {
         // SAFETY: `image`の表は空で、workerより長く生きる
         let tables = unsafe { crate::worker::Tables::new(&image) };
         crate::worker::tests::with_core(|core| {
-            let mut worker = crate::worker::Worker::new(core, &tables);
+            let mut worker =
+                crate::worker::Worker::new(core, &tables, eml_sched::driver::DriverKind::Virtual);
             ctx.set_runtime((&raw mut worker).cast());
             let mut argv = [0u64];
             let raw: *mut Ctx<Fast> = &mut *ctx;

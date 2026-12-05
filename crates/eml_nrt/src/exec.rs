@@ -640,7 +640,7 @@ pub(crate) mod tests {
             };
             let exec = NativeExec::new(
                 ManuallyDrop::new(ctx),
-                Worker::new(core, &tables),
+                Worker::new(core, &tables, eml_sched::driver::DriverKind::Virtual),
                 entrances,
             );
             let (ran, ctx, worker) = exec.run(|this| {
@@ -725,7 +725,7 @@ pub(crate) mod tests {
             };
             let exec = NativeExec::new(
                 ManuallyDrop::new(ctx),
-                Worker::new(core, &tables),
+                Worker::new(core, &tables, eml_sched::driver::DriverKind::Virtual),
                 entrances,
             );
             let (ran, ctx, worker) = exec.run(|this| {

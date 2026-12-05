@@ -462,9 +462,10 @@ unsafe fn park_io<M: eml_rt::Mode>(
     // SAFETY: 上と同じ
     let here = unsafe { cx.core.here() };
     let shared = cx.core.shared();
-    // SAFETY: C1: `ctx`はこのworkerのスレッドの`Ctx`で、`here`はこのworkerの核のもので、`me`は今のタスクのセルで
-    // ある。C2: `k`は呼ぶ側の約束により継続の参照である。C3: 登録表はこのrunのものである。C4: driverはこのworkerの
-    // 核がrunの時計から作ったもので、ヒープとdriverの寿命はrunの手順が守る
+    // SAFETY: C1: `ctx`はこのworkerのスレッドの`Ctx`で、`here`はこのworkerの核のもので、`me`は今のタスクのセルである。
+    // C2: `k`は呼ぶ側の約束により継続の参照である。C3: 登録表はこのrunのものである。C4: driverはこのworkerの
+    // 核がrunの時計から作ったものか、runに渡されて`Machine::with_driver`の約束を受けたもので、ヒープとdriverの寿命は
+    // runの手順が守る
     let run = unsafe {
         match until {
             None => cells::park_io(

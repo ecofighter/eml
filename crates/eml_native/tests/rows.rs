@@ -22,8 +22,9 @@ fn kind_of(repr: Repr) -> Kind {
 
 /// 行は、インラインに展開する行、呼ぶ行、`Par`、アトミックな命令に下ろす行、呼ぶタスクの行、ほかのタスクの行に分かれる。
 /// 前の2つと、`Std.Atomic`の4つの行と、呼ぶタスクの行がエントリを1つずつ持つ。アトミックな行の`add`、`load`、
-/// `store`は検査モードのコードが呼び、呼ぶタスクの行は`Std.Atomic.new`と`Std.Async`の33の行と`Std.Chan`の6つの行
-/// である (docs/spec/native.mdの「行の下ろし方」、docs/spec/native.mdの「タスク」)。
+/// `store`は検査モードのコードが呼び、呼ぶタスクの行は`Std.Atomic.new`と、`Std.Async`の33の行、`Std.Chan`の6つの行、
+/// `Std.Stream`の15の行、`Std.Exec`の11の行である (docs/spec/native.mdの「行の下ろし方」、docs/spec/native.mdの
+/// 「タスク」)。
 #[test]
 fn the_rows_are_partitioned() {
     let (mut inline, mut called, mut par, mut atomic, mut task_called, mut task) =
@@ -69,6 +70,32 @@ fn the_rows_are_partitioned() {
         Extern::ChanReserveRecv,
         Extern::ChanPopRaw,
         Extern::ChanCloseRaw,
+        Extern::StreamSubmitOpen,
+        Extern::StreamSubmitRead,
+        Extern::StreamSubmitReadLine,
+        Extern::StreamSubmitWrite,
+        Extern::StreamOpReader,
+        Extern::StreamOpWriter,
+        Extern::StreamOpOutcome,
+        Extern::StreamOpPrefix,
+        Extern::StreamTakeReader,
+        Extern::StreamTakeWriter,
+        Extern::StreamTakeBytes,
+        Extern::StreamTakeLine,
+        Extern::StreamTakeLineBytes,
+        Extern::StreamFinish,
+        Extern::StreamSource,
+        Extern::ExecSpawnRaw,
+        Extern::ExecStdin,
+        Extern::ExecStdout,
+        Extern::ExecStderr,
+        Extern::ExecStageCount,
+        Extern::ExecSubmitWait,
+        Extern::ExecOpChild,
+        Extern::ExecOpOutcome,
+        Extern::ExecOpPrefix,
+        Extern::ExecFinish,
+        Extern::ExecReap,
     ];
     for &row in Extern::ALL {
         let symbol = format!("eml_x_{row:?}");
@@ -117,12 +144,12 @@ fn the_rows_are_partitioned() {
     }
     assert_eq!(
         (inline, called, par, atomic, task_called, task),
-        (45, 189, 1, 3, 40, 58)
+        (45, 189, 1, 3, 66, 32)
     );
     let rows = eml_nrt::entries::<eml_nrt::mode::Fast>()
         .filter(|e| e.symbol.starts_with("eml_x_") && !e.symbol.starts_with("eml_x_c_"))
         .count();
-    assert_eq!(rows, 277);
+    assert_eq!(rows, 303);
 }
 
 #[test]

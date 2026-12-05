@@ -721,7 +721,8 @@ mod tests {
         // SAFETY: `image`の表は`rows`と空の表で、workerより長く生きる
         let tables = unsafe { crate::worker::Tables::new(&image) };
         crate::worker::tests::with_core(|core| {
-            let mut worker = crate::worker::Worker::new(core, &tables);
+            let mut worker =
+                crate::worker::Worker::new(core, &tables, eml_sched::driver::DriverKind::Virtual);
             // SAFETY: テストは生きている`Ctx`を渡す
             unsafe { (*ctx).set_runtime((&raw mut worker).cast()) };
             let r = f();
@@ -792,7 +793,8 @@ mod tests {
         // SAFETY: `image`の表は`paps`と空の表で、workerより長く生きる
         let tables = unsafe { crate::worker::Tables::new(&image) };
         crate::worker::tests::with_core(|core| {
-            let mut worker = crate::worker::Worker::new(core, &tables);
+            let mut worker =
+                crate::worker::Worker::new(core, &tables, eml_sched::driver::DriverKind::Virtual);
             let raw: *mut crate::worker::Worker = &raw mut worker;
             // SAFETY: テストは生きている`Ctx`を渡す
             unsafe { (*ctx).set_runtime(raw.cast()) };
@@ -996,7 +998,11 @@ mod tests {
             // SAFETY: `image`の表はworkerより長く生きる
             let tables = unsafe { crate::worker::Tables::new(&image) };
             crate::worker::tests::with_core(|core| {
-                let mut worker = crate::worker::Worker::new(core, &tables);
+                let mut worker = crate::worker::Worker::new(
+                    core,
+                    &tables,
+                    eml_sched::driver::DriverKind::Virtual,
+                );
                 ctx.set_runtime((&raw mut worker).cast());
                 let mut argv = vec![Word::UNIT; 2 + m];
                 argv[0] = callee(raw);
@@ -1192,7 +1198,11 @@ mod tests {
             // SAFETY: `image`の表は`entries`と空の表で、workerより長く生きる
             let tables = unsafe { crate::worker::Tables::new(&image) };
             crate::worker::tests::with_core(|core| {
-                let mut worker = crate::worker::Worker::new(core, &tables);
+                let mut worker = crate::worker::Worker::new(
+                    core,
+                    &tables,
+                    eml_sched::driver::DriverKind::Virtual,
+                );
                 ctx.set_runtime((&raw mut worker).cast());
                 let mut argv = [
                     Word::from_bits(which),

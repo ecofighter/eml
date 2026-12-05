@@ -76,6 +76,36 @@ main () =
     );
 }
 
+/// テストのdriverのファイルの書きと読みは、受け付けでは終わらず、タスクは`park_io`で待ち、`resume_io`の`Door`で
+/// 再開する。`resume_io`は継続に起こしと操作の番号の組を渡し、継続はその番号で記録を引いて (`op_writer`、
+/// `op_reader`) 書き手と読み手と結果を取り出す。`Door`が番号を渡し違えれば、引いた記録は呼んだタスクのものでなく、
+/// runは内部の誤りで止まる (docs/spec/vm.mdの「操作の記録」)。
+#[test]
+fn a_task_resumed_from_an_operation_reads_its_number() {
+    let source = "\
+import Async (Async)
+import Stream
+
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  let w = Stream.create \"out.txt\"
+  let w = Stream.write_line \"alpha\" w
+  Stream.close_writer w
+  let r = Stream.open \"out.txt\"
+  let (text, r) = Stream.read_all r
+  Stream.close r
+  println text
+";
+    // 番号を渡し違えたrunは何も書かずに内部の誤りで止まるので、VMとの比べと出力の比べで落ちる
+    agree_source(source);
+    let (out, result) = run_source_stats(source);
+    assert_eq!(out, "alpha\n\n");
+    let stats = result.unwrap_or_else(|error| panic!("{error}"));
+    // 書きと読みと、読みの終わりの空の読みの、少なくとも3つの完了を待って再開した
+    assert!(stats.completions >= 3, "{stats:?}");
+    assert!(stats.parks >= 3, "{stats:?}");
+}
+
 /// `Std.Async`を読み込むプログラムだけが、タスクの項が入る3つの関数のthunkを持つ。`load`はそれをプログラムの関数と
 /// 一緒に作り、種類の並びごとに1つである。`start_task`は`[i] -> [i]`、`resume_task`は`[ii] -> [i]`、`resume_io`は
 /// `[iii] -> [i]`の並びを持つ。

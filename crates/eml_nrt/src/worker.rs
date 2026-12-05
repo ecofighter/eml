@@ -4,6 +4,7 @@
 use eml_rt::{Ctx, Fault, Mode, Word};
 use eml_sched::cells::{CellRef, Hold, Outcome};
 use eml_sched::core::WorkerCore;
+use eml_sched::driver::DriverKind;
 use eml_sched::error::{RunFault, RuntimeError, SourceLocation};
 use eml_sched::job::{Done, Root};
 use eml_sched::policy::Standard;
@@ -72,6 +73,8 @@ pub struct Worker<'t> {
     pub(crate) error: Option<RuntimeError>,
     /// 検査モードで生成したコードが数える`RunStats`の数。添字は`COUNT_*`である。
     pub(crate) counts: [u64; COUNTS],
+    /// runのdriverの出どころ。どのworkerもrunのものを持ち、タスクの行が`TaskCx`で読む (docs/spec/native.mdの「タスク」)。
+    pub(crate) drivers: DriverKind,
 }
 
 /// 動いている項の冷たい状態。項の種類と、タスクの項ではそのセルと、項が預けた終わり方である
@@ -119,7 +122,11 @@ pub struct At {
 }
 
 impl<'t> Worker<'t> {
-    pub(crate) fn new(core: WorkerCore<Standard>, tables: &'t Tables<'t>) -> Worker<'t> {
+    pub(crate) fn new(
+        core: WorkerCore<Standard>,
+        tables: &'t Tables<'t>,
+        drivers: DriverKind,
+    ) -> Worker<'t> {
         Worker {
             core,
             tables,
@@ -134,6 +141,7 @@ impl<'t> Worker<'t> {
             panic: None,
             error: None,
             counts: [0; COUNTS],
+            drivers,
         }
     }
 

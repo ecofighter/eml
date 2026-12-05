@@ -1,4 +1,5 @@
 -- clock: real (the test driver has no processes)
+-- native: skip (native runs ignore the clock mark)
 -- `Exec.wait_all` はすべての段を先頭から待ち、終了コードを先頭から並べる。`Exec.output` は、標準出力を
 -- リダイレクトしたとき `Proc.output` と同じく何も読まず、空の文字列を返す。書いたファイルはテストの Host が持つ
 -- (docs/spec/stdlib.md の「`Std.Exec`」)。段はこのファイルを引数で流した eml である

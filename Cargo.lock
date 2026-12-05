@@ -696,6 +696,7 @@ dependencies = [
  "eml_sched",
  "eml_test_support",
  "insta",
+ "libc",
 ]
 
 [[package]]
