@@ -5,8 +5,8 @@
 // `WorkerCore::here`、`fork::fork_cell`、項が自分の`Ctx`で行う取り戻しである。渡す`Workers`は`Scripts`か、`Scripts`に任
 // せるテストの型である。`Start.owners`はそのrunのために作った表か、貸した`Ctx`のヒープの表である。項は`Here`を、借りた
 // coreと`Ctx`の上で`cells`の関数にだけ渡し、`WorkerCore`を通して置く語は、即値か、項がその`Ctx`に割り当てて
-// `spawn_with`、`submit`、`WorkerCore::set_end`に渡したオブジェクトである。本物のdriverに貸す記憶は`cells`が作る
-// `RawBuf`だけである。
+// `spawn_with`、`submit`、`park_op_with`、`WorkerCore::set_end`に渡したオブジェクトである。本物のdriverに貸す記憶は
+// `cells`が作る`RawBuf`だけである。
 
 use std::any::Any;
 use std::io;
@@ -55,9 +55,9 @@ pub fn run_config<W: Workers>(
     config: &RunConfig,
     driver: Option<Box<dyn IoDriver>>,
 ) -> Outcome<W::Retired> {
-    // SAFETY: このファイルの頭の約束による。渡すdriverは`Fake`で、R-3の全体を守る。自分がしたことだけを報告し、受け付け
-    // た鍵に完了を高々1つ返し、記憶を貸す操作を受けず、保留の鍵か完了をまだ集めていない鍵の`submit`を断る
-    // (docs/spec/lir.mdの「エンジンの約束」)。
+    // SAFETY: このファイルの頭の約束による。渡すdriverは、テストが書いたdriver (`Fake`、`Pool`、`Clocked`) か、それに
+    // 任せる包みで、どれもR-3の全体を守る。自分がしたことだけを報告し、受け付けた鍵に完了を高々1つ返し、記憶を貸す
+    // 操作を受けず、保留の鍵か完了をまだ集めていない鍵の`submit`を断る (docs/spec/lir.mdの「エンジンの約束」)。
     unsafe {
         sequence::run(
             workers,
@@ -562,12 +562,23 @@ pub fn submit_job<M: Mode, P: Policy>(
     .unwrap()
 }
 
-/// タスク`task`が、継続`k`でtoken `token`の操作を待つ。操作がもう終わっていれば、再開する項は準備のできた列に入る。
+/// タスク`task`が、即値の継続でtoken `token`の操作を待つ。操作がもう終わっていれば、再開する項は準備のできた列に入る。
 pub fn park_op<M: Mode, P: Policy>(
     core: &mut WorkerCore<P>,
     ctx: &mut Ctx<M>,
     task: CellRef,
     token: i64,
+) {
+    park_op_with(core, ctx, task, token, Word::imm(1));
+}
+
+/// `park_op`と同じだが、継続は`k`である。`k`の参照は待ちに移る。
+pub fn park_op_with<M: Mode, P: Policy>(
+    core: &mut WorkerCore<P>,
+    ctx: &mut Ctx<M>,
+    task: CellRef,
+    token: i64,
+    k: Word,
 ) {
     let run = {
         // SAFETY: このファイルの頭の約束による。
@@ -584,7 +595,7 @@ pub fn park_op<M: Mode, P: Policy>(
                 0,
                 token,
                 task,
-                Word::imm(1),
+                k,
             )
         }
         .unwrap()

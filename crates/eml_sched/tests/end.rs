@@ -1,21 +1,27 @@
 //! runの終わり。どの道でも、ENDはほかのすべてのworkerが去った後に1回だけ下り、最初に記録した止まりと終了コードがすべての
 //! `Retired`とともに戻り、確かめて片付けるのは成功したrunだけである (docs/spec/runtime.mdの「runの終わり」)。
 
-// SAFETY: このファイルの`unsafe`の呼び出しは、`fork::fork`、`support`を通した項の`cells`の呼び出しと`WorkerCore::here`、
-// `Ends`が`Scripts`に任せる`on_worker`、項が自分の`Ctx`で行うヒープの操作である。項は`Here`を、借りた核と`Ctx`の上の
-// `cells`の関数にだけ渡し、置く語は、即値か、項が自分の`Ctx`に割り当てて`submit`か`WorkerCore::set_end`に渡した
-// オブジェクトである。`Ends`は、`sequence::run`が渡した`Env`をそのスレッドで渡すか落とし、受け取ったcallbackは多くても
-// 1回包む。
+// SAFETY: このファイルの`unsafe`の呼び出しは、`fork::fork`、`pool::submit`、`support`を通した項の`cells`の呼び出しと
+// `WorkerCore::here`、`Ends`が`Scripts`に任せる`on_worker`、項が自分の`Ctx`で行うヒープの操作である。項は`Here`を、
+// 借りた核と`Ctx`の上の`cells`の関数にだけ渡し、置く語は、即値か、項が自分の`Ctx`に割り当てて`submit`、待ち、
+// `WorkerCore::set_end`のどれかに渡したオブジェクトである。`Ends`は、`sequence::run`が渡した`Env`をそのスレッドで渡すか
+// 落とし、受け取ったcallbackは多くても1回包む。
 
+use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle, ThreadId};
 use std::time::Duration;
 
-use eml_rt::{Checked, Control, Ctx, Stop, Word, layout};
-use eml_sched::cells::{self, CellRef, IoWork, WOKE, Woken};
+use eml_rt::{
+    Checked, Completion, Control, Ctx, Done, HandleBin, IoDriver, IoHandle, IoWaker, Op, OpKey,
+    PagePin, PipePair, RawResource, Stop, Submit, Word, layout,
+};
+use eml_sched::cells::{self, CellRef, IoWork, JobSource, WOKE, Woken};
 use eml_sched::config::{RunConfig, Seat};
 use eml_sched::core::WorkerCore;
+use eml_sched::driver::Clock;
 use eml_sched::error::{KEPT_PENDING, RunFault};
 use eml_sched::exec::{Env, Exec, Halt, Place, Workers};
 use eml_sched::fork;
@@ -23,6 +29,7 @@ use eml_sched::job::EntryKind;
 use eml_sched::job::{Item, Root};
 use eml_sched::park::{Park, ParkFactory, Pending};
 use eml_sched::policy::{InOrder, Point, ShellPoint};
+use eml_sched::pool;
 use eml_sched::run::{Cause, Stopped};
 use eml_steps::Label;
 use eml_steps::idle::Effect as Idle;
@@ -30,8 +37,8 @@ use eml_steps::plan::Step;
 
 use crate::support::{
     After, Behaviour, Fake, Hook, Latch, Opens, control, finish, job, many, one, open_root,
-    park_op, run, run_config, run_then_wait, separate, spawn, spawn_on, spawn_on_with,
-    spawn_placed, started, submit, submit_job, wait_gate,
+    park_op, park_op_with, run, run_config, run_then_wait, separate, spawn, spawn_on,
+    spawn_on_with, spawn_placed, started, submit, submit_job, wait_gate,
 };
 use crate::workers::{UNSATISFIABLE, Wrapped};
 
@@ -1197,3 +1204,345 @@ fn a_foreign_exit_code_and_end_with_a_task_suspended_end_the_run() {
 
 /// 片付けなかったrunに残る物体の数。継続と閉包である。
 const LEFT: u64 = 2;
+
+/// 貸す`Raw`の物体の要素の数。ブロックは小さいブロックの語数を超えるので、物体は大きい物体のページに載る。
+const LENT: usize = 128;
+
+/// 落としたスレッドを書く留め。
+struct Pinned {
+    _pin: PagePin,
+    dropped_on: Arc<Mutex<Option<ThreadId>>>,
+}
+
+impl Drop for Pinned {
+    fn drop(&mut self) {
+        *self.dropped_on.lock().unwrap() = Some(thread::current().id());
+    }
+}
+
+/// 仕事が持つもの。貸した物体の要素0の位置と、そのページの留めである。
+struct Lent {
+    at: *mut u64,
+    _pin: Pinned,
+}
+
+// SAFETY: 仕事が戻るまで、その位置から読み書きするのは仕事だけで、留めたページの中だけである。
+unsafe impl Send for Lent {}
+
+/// `Pool`とテストが分け合う状態。
+#[derive(Default)]
+struct PoolState {
+    /// 走っていて、見捨てていない仕事の数。
+    running: usize,
+    /// 保留の鍵と、完了をまだ集めていない鍵。
+    keys: Vec<OpKey>,
+    done: Vec<Completion>,
+    rung: bool,
+    abandoned: bool,
+}
+
+#[derive(Default)]
+struct PoolShared {
+    state: Mutex<PoolState>,
+    ring: Condvar,
+    threads: Mutex<Vec<JoinHandle<()>>>,
+    quiesced: AtomicBool,
+}
+
+/// 受け付けたプールの仕事を、すぐにそれぞれのスレッドで走らせるdriver。静止は走っている仕事をすべてその場で見捨て、
+/// それを保留に数えない。runの仕事の予算を過ぎた本物のdriverと同じである (docs/spec/runtime.mdの「プールの仕事」)。
+/// 見捨てた仕事の遅れた答えは、そのスレッドで落とす。`wait`は完了が届くか、wakerが鳴ると戻る。
+struct Pool {
+    shared: Arc<PoolShared>,
+    bin: Arc<HandleBin>,
+}
+
+/// `Pool`の`wait`を起こすwaker。
+struct Ring(Arc<PoolShared>);
+
+impl IoWaker for Ring {
+    fn wake(&self) {
+        self.0.state.lock().unwrap().rung = true;
+        self.0.ring.notify_all();
+    }
+}
+
+impl IoDriver for Pool {
+    fn now(&self) -> Duration {
+        Duration::ZERO
+    }
+
+    fn wait(&mut self, deadline_ms: Option<u64>) -> io::Result<bool> {
+        let mut state = self.shared.state.lock().unwrap();
+        if deadline_ms != Some(0) {
+            if deadline_ms.is_none() && state.running == 0 && state.done.is_empty() && !state.rung {
+                return Ok(false);
+            }
+            while state.done.is_empty() && !state.rung {
+                match deadline_ms {
+                    // 時刻はいつも0なので、期限は今からのミリ秒である
+                    Some(ms) if ms != u64::MAX => {
+                        let (next, timeout) = self
+                            .shared
+                            .ring
+                            .wait_timeout(state, Duration::from_millis(ms))
+                            .unwrap();
+                        state = next;
+                        if timeout.timed_out() {
+                            break;
+                        }
+                    }
+                    _ => state = self.shared.ring.wait(state).unwrap(),
+                }
+            }
+        }
+        state.rung = false;
+        Ok(true)
+    }
+
+    fn submit(&mut self, key: OpKey, op: Op) -> Submit {
+        let Op::Job(job) = op else {
+            unreachable!("the pool driver takes only jobs")
+        };
+        {
+            let mut state = self.shared.state.lock().unwrap();
+            // `Fake`と同じく、保留の鍵か完了をまだ集めていない鍵を断るので、このdriverもR-3を守る
+            assert!(
+                !state.keys.contains(&key),
+                "a pending key is submitted again"
+            );
+            state.keys.push(key);
+            state.running += 1;
+        }
+        let shared = self.shared.clone();
+        let thread = thread::spawn(move || {
+            let answer = job();
+            let mut state = shared.state.lock().unwrap();
+            if state.abandoned {
+                drop(state);
+                drop(answer);
+                return;
+            }
+            state.running -= 1;
+            state.done.push(Completion {
+                key,
+                result: Ok(Done::Job(answer)),
+                cancelled: false,
+            });
+            shared.ring.notify_all();
+        });
+        self.shared.threads.lock().unwrap().push(thread);
+        Submit::Pending
+    }
+
+    fn cancel(&mut self, _key: OpKey) {}
+
+    fn completions(&mut self, out: &mut Vec<Completion>) {
+        let mut state = self.shared.state.lock().unwrap();
+        let state = &mut *state;
+        state
+            .keys
+            .retain(|key| state.done.iter().all(|c| c.key != *key));
+        out.append(&mut state.done);
+    }
+
+    fn pending(&self) -> usize {
+        let state = self.shared.state.lock().unwrap();
+        state.running + state.done.len()
+    }
+
+    fn waker(&self) -> Arc<dyn IoWaker> {
+        Arc::new(Ring(self.shared.clone()))
+    }
+
+    fn bin(&self) -> Arc<HandleBin> {
+        self.bin.clone()
+    }
+
+    fn close(&mut self, _handle: IoHandle) {}
+
+    fn adopt(&mut self, _res: RawResource) -> io::Result<IoHandle> {
+        Err(io::Error::other("the pool driver adopts nothing"))
+    }
+
+    fn pipe(&mut self, _parent_reads: bool) -> io::Result<PipePair> {
+        Err(io::Error::other("the pool driver makes no pipes"))
+    }
+
+    fn quiesce(&mut self, _jobs: Duration) {
+        self.shared.quiesced.store(true, Ordering::SeqCst);
+        let mut state = self.shared.state.lock().unwrap();
+        state.abandoned = true;
+        state.running = 0;
+        state.keys.clear();
+        state.done.clear();
+    }
+}
+
+/// 継続に物体を持つタスクが、その物体に留めを通して書くプールの仕事を待つ間に、外から立てたENDでrunが終わる。タスクは
+/// 最後のworkerにある。静止は走っている仕事を見捨て、成功したrunの片付けは継続を放し、仕事がまだ走っている間に貸した
+/// 物体を空ける。空けることとヒープを落とすことはペイロードに書かず、留めは仕事が自分のスレッドで落とすまでページを
+/// 残す (docs/spec/object-model.mdの「`unsafe`の核」のT16と「ページの留め」)。`driver`はworker 0に渡すdriverである。
+fn a_foreign_end_with_a_pinned_job(config: &RunConfig, driver: Option<Box<dyn IoDriver>>) {
+    let control = config.control.clone();
+    let last = control.limits().workers as u32 - 1;
+    let (parked, asked, raised) = (AtomicBool::new(false), Latch::default(), Latch::default());
+    let (writing, go, ended) = (
+        Arc::new(Latch::default()),
+        Arc::new(Latch::default()),
+        Arc::new(Latch::default()),
+    );
+    let (kept, landed) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (ran_on, dropped_on) = (
+        Arc::new(Mutex::new(None::<ThreadId>)),
+        Arc::new(Mutex::new(None::<ThreadId>)),
+    );
+    let page = Mutex::new(0usize);
+    let hook = Hook::new(|k, point| {
+        if k == last && matches!(point, Point::Kernel(_)) && parked.swap(false, Ordering::SeqCst) {
+            asked.open();
+            raised.wait();
+        }
+    });
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let scope = open_root(core);
+                spawn_on(core, ctx, scope, last);
+            }
+            Item::Entry(entry) => {
+                assert_eq!(core.index(), last);
+                started(core, entry.cell);
+                // SAFETY: このファイルの頭の約束による。物体と継続はこの項がタスクのIDの下で作る。物体の唯一の参照は
+                // 継続の欄へ、継続の唯一の参照は待ちへ移る。
+                let (k, at, pin) = unsafe {
+                    let heap = ctx.heap_mut();
+                    let w = heap.alloc_unboxed(LENT, 0, false);
+                    let at = heap.unboxed_ptr_mut(w).unwrap();
+                    let pin = heap.pin(w).unwrap().expect("a large object is pinned");
+                    let k = heap.alloc_data(0, 1, 0, false);
+                    heap.set_field(k, layout::data_first(1, false), w).unwrap();
+                    (k, at, pin)
+                };
+                *page.lock().unwrap() = at.addr();
+                let lent = Lent {
+                    at,
+                    _pin: Pinned {
+                        _pin: pin,
+                        dropped_on: dropped_on.clone(),
+                    },
+                };
+                let (writing, go, ended) = (writing.clone(), go.clone(), ended.clone());
+                let (kept, landed, ran_on) = (kept.clone(), landed.clone(), ran_on.clone());
+                let job = move || {
+                    // 欄ごとに捕まえると生のポインタだけが移り、閉包が`Send`でなくなるので、包みごと移す
+                    let lent = lent;
+                    let at = lent.at;
+                    let pass = |base: u64| {
+                        // SAFETY: `Lent`の`Send`の約束による。位置は留めたページの中の要素の範囲である。
+                        (0..LENT).for_each(|i| unsafe { at.add(i).write(base + i as u64) })
+                    };
+                    let all = |base: u64| {
+                        // SAFETY: `pass`と同じである。
+                        (0..LENT).all(|i| unsafe { at.add(i).read() } == base + i as u64)
+                    };
+                    *ran_on.lock().unwrap() = Some(thread::current().id());
+                    pass(1);
+                    writing.open();
+                    go.wait();
+                    // runが物体を空け、どのヒープも落とした後にも、1回目に書いたものは残っている
+                    kept.store(all(1), Ordering::SeqCst);
+                    pass(1 + LENT as u64);
+                    landed.store(all(1 + LENT as u64), Ordering::SeqCst);
+                    drop(lent);
+                    ended.open();
+                };
+                // SAFETY: `pool::submit`の`# Safety`による。留めはこの呼び出しの前にこのworkerで取った。仕事が読み書き
+                // するのは留めたページの物体だけで、その参照は継続だけが持ち、ほかの誰もそれを読み書きしない。
+                let token =
+                    unsafe { pool::submit(core, ctx, entry.cell, JobSource::Std(0), job) }.unwrap();
+                park_op_with(core, ctx, entry.cell, token, k);
+                parked.store(true, Ordering::SeqCst);
+            }
+            Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is forked"),
+        }
+        Ok(())
+    };
+    // 見張りは仕事が終わるまで続ける。仕事が始まらないか終わらないrunでも、テストを止めずに落とすためである
+    let (done, watched) = mpsc::channel::<()>();
+    let watchdog = thread::spawn(move || {
+        if let Err(RecvTimeoutError::Timeout) = watched.recv_timeout(WATCH) {
+            eprintln!("the run or its job did not end within {WATCH:?}");
+            std::process::abort();
+        }
+    });
+    let outcome = std::thread::scope(|scope| {
+        // ENDは、タスクが待ち始め、仕事が書き始めた後に立てる
+        scope.spawn(|| {
+            asked.wait();
+            writing.wait();
+            control.end_run();
+            raised.open();
+        });
+        // 仕事が書き始める前にrunが戻っても、ENDを立てるスレッドを放す
+        let _release = Opens::always(vec![&asked, &writing]);
+        run_config(&many(last as usize + 1, hook, &enter), config, driver)
+    });
+    control.clear();
+    let left: u64 = outcome
+        .retired
+        .into_iter()
+        .map(|retiree| {
+            let mut ctx = retiree.retired.expect("every worker retires its ctx");
+            ctx.reclaim();
+            ctx.leaks().values().sum::<u64>()
+        })
+        .sum();
+    assert_eq!((outcome.stop, outcome.exit, left), (None, None, 0));
+    // 仕事はまだ`go`を待っている。物体を空けてどのヒープも落とした後も、留めがページを残している
+    let page = *page.lock().unwrap();
+    assert!(PagePin::parked(page));
+    go.open();
+    ended.wait();
+    drop(done);
+    watchdog.join().unwrap();
+    // 重みがあるのは`kept`である。`landed`は仕事が同じスレッドで書いた直後に読むので、2回目の書き込みが生きた記憶に
+    // 届いたことを確かめるのはMiriとASanである
+    assert!(kept.load(Ordering::SeqCst));
+    assert!(landed.load(Ordering::SeqCst));
+    let ran_on = *ran_on.lock().unwrap();
+    assert!(ran_on.is_some_and(|ran_on| ran_on != thread::current().id()));
+    assert_eq!(*dropped_on.lock().unwrap(), ran_on);
+    assert!(!PagePin::parked(page));
+}
+
+/// 渡されたdriverを持つworkerが1つのrun。driverは静止で仕事を見捨て、片付けは物体を持ち主のworkerで空ける。
+#[test]
+fn a_foreign_end_sweeps_a_task_waiting_on_a_pinned_job() {
+    let pool = Arc::new(PoolShared::default());
+    let driver = Box::new(Pool {
+        shared: pool.clone(),
+        bin: Arc::default(),
+    });
+    a_foreign_end_with_a_pinned_job(&RunConfig::default().with_control(control(1)), Some(driver));
+    assert!(pool.quiesced.load(Ordering::SeqCst));
+    for thread in std::mem::take(&mut *pool.threads.lock().unwrap()) {
+        thread.join().unwrap();
+    }
+}
+
+/// 本物の時計の、workerが2つのrun。worker 1のdriverは静止で仕事の予算を待ってから仕事を見捨て、片付けは物体を
+/// 持ち主でないworkerで空ける。
+#[test]
+#[cfg_attr(miri, ignore = "the real driver makes OS calls Miri does not support")]
+fn a_foreign_end_sweeps_a_task_waiting_on_a_pinned_job_on_another_worker() {
+    let config = RunConfig::default()
+        .with_control(control(2))
+        .with_clock(Clock::Real)
+        .with_job_budget(Duration::from_millis(5));
+    a_foreign_end_with_a_pinned_job(&config, None);
+}

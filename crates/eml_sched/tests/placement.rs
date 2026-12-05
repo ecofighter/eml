@@ -833,16 +833,29 @@ fn listed_is_read_only_by_the_verdict_and_under_its_lock() {
     }
 }
 
+/// `code`の`.share(`の呼び出しごとに、それを含む関数の名前と、同じ本体でその前に`.reclaim_if_due(`を呼ぶか。
+fn shares(code: &str) -> Vec<(String, bool)> {
+    code.match_indices(".share(")
+        .map(|(at, _)| {
+            let start = code[..at].rfind("fn ").unwrap_or(0);
+            let name = code[start..]
+                .strip_prefix("fn ")
+                .unwrap_or("")
+                .chars()
+                .take_while(|&c| is_ident(c))
+                .collect();
+            (name, code[start..at].contains(".reclaim_if_due("))
+        })
+        .collect()
+}
+
 /// `code`の関数のうち、`.share(`を呼ぶ前に同じ本体で`.reclaim_if_due(`を呼ばないもの。
 fn shares_without_reclaim(code: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    for (at, _) in code.match_indices(".share(") {
-        let start = code[..at].rfind("fn ").unwrap_or(0);
-        if !code[start..at].contains(".reclaim_if_due(") {
-            found.push(code[start..at].chars().take(40).collect());
-        }
-    }
-    found
+    shares(code)
+        .into_iter()
+        .filter(|(_, reclaimed)| !reclaimed)
+        .map(|(name, _)| name)
+        .collect()
 }
 
 /// 動いているrunの`Heap::share`の前には、同じ`Ctx`の`reclaim_if_due`がある (docs/spec/runtime.mdの「信頼の一覧」の
@@ -857,6 +870,23 @@ fn share_follows_reclaim_if_due() {
             source.path
         );
     }
+    // 登録表の`cells.rs`は`NEW`に入れずにここで読む。`NEW`に入れると、`new_files`を読むほかの規則の範囲も変わる。
+    // 例外は`Registry::start`の2つだけで、その文書のとおり、呼ぶ側が登録表のlockを取る前に`reclaim_if_due`を呼ぶ。
+    // 一覧を丸ごと比べるので、`Depot::publish`の印付けが見つからない走査は通らず、新しい印付けは人が見ることになる
+    let cells = sources("eml_sched")
+        .into_iter()
+        .find(|source| source.path == "cells.rs")
+        .expect("cells.rs");
+    let found = shares(&outside_tests(&cells.code));
+    let expected = [("start", false), ("start", false), ("publish", true)];
+    assert_eq!(
+        found
+            .iter()
+            .map(|(name, reclaimed)| (name.as_str(), *reclaimed))
+            .collect::<Vec<_>>(),
+        expected,
+        "cells.rs: the shares and whether reclaim_if_due comes first ({RUNTIME})"
+    );
     // 走査そのものの確かめ
     let bad = "fn f(ctx:&mut C){ctx.reclaim_if_due();}fn g(h:&mut H){h.share(w,c);}";
     assert_eq!(shares_without_reclaim(bad).len(), 1);
