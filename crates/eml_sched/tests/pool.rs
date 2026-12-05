@@ -275,6 +275,61 @@ fn a_cancelled_take_drops_the_value() {
     assert_ne!(ran_on, owner);
 }
 
+/// 通りの中で積んだ取り消しは、その通りの`Look`が当てる完了より先に取る。workerは1つで、タスクAは仕事を出してそれを
+/// 待ち、同じ通りで後に動くタスクBが根のスコープのタスクを取り消す。仕事は`Look`で終わるが、Aは`Cancelled`で再開し、
+/// 取り出しは`Cancelled`を返す (docs/spec/runtime.mdの「workerのループ」)。
+#[test]
+fn a_cancel_posted_in_the_pass_is_taken_before_the_completion() {
+    let root = Mutex::new(None::<CellRef>);
+    let first = Mutex::new(None::<CellRef>);
+    let token = Mutex::new(0);
+    let wakes = Mutex::new(Vec::new());
+    let answer = Mutex::new(None);
+    let scripts = one(|core, ctx, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let scope = open_root(core);
+                *root.lock().unwrap() = Some(scope);
+                *first.lock().unwrap() = Some(spawn(core, ctx, scope));
+                spawn(core, ctx, scope);
+            }
+            Item::Entry(entry) if Some(entry.cell) == *first.lock().unwrap() => match entry.kind {
+                EntryKind::Start => {
+                    started(core, entry.cell);
+                    let t = submit(core, ctx, entry.cell, || 7u64);
+                    *token.lock().unwrap() = t;
+                    park_op(core, ctx, entry.cell, t);
+                }
+                EntryKind::ResumeIo { wake, .. } => {
+                    let wake = resumed(core, entry.cell, wake);
+                    wakes.lock().unwrap().push(wake);
+                    let taken = take::<_, u64>(core, ctx, *token.lock().unwrap(), wake, SOURCE);
+                    *answer.lock().unwrap() = Some(matches!(taken, Ok(Answer::Cancelled)));
+                    finish(core, ctx, entry.cell);
+                }
+                EntryKind::Resume { .. } => unreachable!("the task waits only for its job"),
+            },
+            Item::Entry(entry) => {
+                started(core, entry.cell);
+                let scope = root.lock().unwrap().unwrap();
+                // SAFETY: このファイルの頭の約束による。
+                let here = unsafe { core.here() };
+                core.shared()
+                    .lock()
+                    .cancel_members(&here, scope.encode())
+                    .unwrap();
+                finish(core, ctx, entry.cell);
+            }
+            Item::Root(Root::Result) | Item::Job(_) => {}
+        }
+        Ok(())
+    });
+    let outcome = run_config(&scripts, &virtual_run(1), None);
+    assert_eq!(outcome.stop, None);
+    assert_eq!(*wakes.lock().unwrap(), [CANCELLED]);
+    assert_eq!(*answer.lock().unwrap(), Some(true));
+}
+
 /// ほかの出どころの記録は内部の誤りである。
 #[test]
 fn a_job_of_another_source_is_an_internal_error() {

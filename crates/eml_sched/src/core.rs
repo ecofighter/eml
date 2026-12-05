@@ -31,7 +31,8 @@ pub struct WorkerCore<P> {
     ready: VecDeque<Entry>,
     /// `main`の項が置いた根のスコープ。
     root: Option<CellRef>,
-    /// workerは前の受け箱の手順の後に項を動かしたので、mailを見る借りがある。
+    /// workerは項を動かすか完了を集めたので、mailを見る借りがある。借りは、mailに項を見つけた`Look`か次の受け箱の
+    /// 手順で返す (docs/spec/runtime.mdの「workerのループ」)。
     owes_mail: bool,
     /// 何も取らなかった最後の`Detached`の後に、このworkerがセルの仕事を積んだ (`plan::Facts.own`)。
     own: bool,
@@ -489,7 +490,8 @@ impl<P: Policy> WorkerCore<P> {
     }
 
     /// 受け箱の手順。`NOTICE`を下ろし、このworkerの知らせを取って1つの登録表の区間で処理し、このworkerが取ってよいmail
-    /// の項を処理し、それらが再開するタスクを準備のできた列に積む。
+    /// の項を処理し、それらが再開するタスクを準備のできた列に積む。項が積んだmailの項は、その後の`Look`がもう処理して
+    /// いることがある (`collect`)。
     ///
     /// # Safety
     /// `ctx`はこのworkerのスレッドの`Ctx`で、`Exec::with`が貸したものである (docs/spec/runtime.mdの「信頼の一覧」の
@@ -575,8 +577,10 @@ impl<P: Policy> WorkerCore<P> {
         Ok(())
     }
 
-    /// ループの`Look`と、driverの待ちの後の集め。このworkerがdriverを持ち、それに出した操作があれば、`look`ならまず
-    /// 今を期限にOSを1回見る。それから完了を記録に置き、自分が持ち主の記録は当てて、再開する仕事を準備のできた列に積む。
+    /// ループの`Look`と、driverの待ちの後の集め。`look`で、mailを見る借りがあってmailに項があれば、まずこのworkerが
+    /// 取ってよいmailの項を処理して借りを返す。だから、このworkerのタスクが通りの中で積んだ取り消しは、この`Look`が
+    /// 当てる完了より先に取る。このworkerがdriverを持ち、それに出した操作があれば、`look`なら次に今を期限にOSを1回
+    /// 見る。それから完了を記録に置き、自分が持ち主の記録は当てて、再開する仕事を準備のできた列に積む。
     /// ほかのworkerが持ち主の記録は、その持ち主へ`Completion`を送る。最後に、このworkerが落としたハンドルを閉じさせる
     /// hostを起こす (docs/spec/runtime.mdの「I/Oの受け持ち」)。
     ///
@@ -589,6 +593,20 @@ impl<P: Policy> WorkerCore<P> {
     ) -> Result<(), RunFault> {
         let k = self.index;
         let mut out = Vec::new();
+        // 通りの中で積んだ取り消しを、この`Look`が当てる完了より先に取る。mailの旗は、借りがある間だけ読む
+        // (docs/spec/runtime.mdの「workerのループ」)
+        if look && self.owes_mail && self.shared().mail.pending() {
+            self.owes_mail = false;
+            let mut hosting = self.hosting()?;
+            // SAFETY: `Here`は`cells`の関数にだけ渡す (SM-7)。
+            let here = unsafe { self.here() };
+            let driver = hosting.driver(&self.run, k, false)?;
+            // SAFETY: C1はこの関数の`# Safety`による。C3とC4は`sequence::run`の`# Safety`による。`Here`は`cells`の
+            // 関数にだけ渡す (SM-7)。
+            rank::cells(|| unsafe {
+                cells::drain(self.shared(), &here, ctx, driver, 0, &mut out)
+            })?;
+        }
         // SAFETY: この関数の`# Safety`による。
         if unsafe { self.complete(ctx, look, &mut out) }? {
             self.opened_item();

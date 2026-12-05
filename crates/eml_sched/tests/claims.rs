@@ -180,8 +180,8 @@ fn the_last_sleeper_wakes_worker_0() {
 }
 
 /// worker 1のタスクは自分の根のスコープを取り消して項の中に留まるので、その`Cancel`はmailで待ち、それを取ってよいのは
-/// worker 1だけである。pushまで最初の手順で止めたworker 2は`Inbox`を取らずに眠り、worker 1は空きになる前に自分の
-/// `Cancel`を集める。
+/// worker 1だけである。pushまで最初の手順で止めたworker 2は`Inbox`を取らずに眠り、worker 1は自分の`Cancel`を`Look`
+/// で集めてから空きになる。
 #[test]
 fn an_idle_worker_sleeps_past_another_workers_own_cancel() {
     let (pushed, seen) = (Latch::default(), Latch::default());
@@ -238,7 +238,84 @@ fn an_idle_worker_sleeps_past_another_workers_own_cancel() {
             Label::Loop(Step::Detached),
             Label::Loop(Step::Foreign),
             Label::Loop(Step::Look),
-            Label::Loop(Step::Inbox),
+            Label::Loop(Step::Idle),
+        ]
+    );
+}
+
+/// 上の役を入れ替えた形。worker 2はタスクを終わりまで動かしてmailを見る借りを負い、その後でworker 1のタスクが自分の
+/// 根のスコープを取り消して項の中に留まるので、その`Cancel`はmailで待ち、それを取ってよいのはworker 1だけである。
+/// worker 2の`Look`はmailを処理して何も取らずに借りを返すので、worker 2はその後に`Inbox`を取らずに空きになる
+/// (docs/spec/runtime.mdの「workerのループ」)。
+#[test]
+fn a_look_pays_the_mail_debt_past_another_workers_own_cancel() {
+    let (ended, pushed, seen) = (Latch::default(), Latch::default(), Latch::default());
+    let ran = AtomicBool::new(false);
+    let held = AtomicBool::new(false);
+    let root = Mutex::new(None::<CellRef>);
+    let hook = Hook::new(|k, point| match (k, point) {
+        // worker 2の項が閉じた後の最初の`Detached`で、worker 1に取り消しを積ませる
+        (2, Point::Kernel(Label::Loop(Step::Detached)))
+            if ran.load(Ordering::SeqCst) && !held.swap(true, Ordering::SeqCst) =>
+        {
+            ended.open();
+            pushed.wait()
+        }
+        (2, Point::Kernel(Label::Idle(Idle::Sleep) | Label::Loop(Step::Inbox)))
+            if held.load(Ordering::SeqCst) =>
+        {
+            seen.open()
+        }
+        _ => {}
+    });
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut _, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let scope = open_root(core);
+                *root.lock().unwrap() = Some(scope);
+                // worker 1のタスクを先に置き、worker 2のタスクが終わっても根のスコープが開いたままであるようにする
+                spawn_on(core, ctx, scope, 1);
+                spawn_on(core, ctx, scope, 2);
+            }
+            Item::Entry(entry) if core.index() == 2 => {
+                started(core, entry.cell);
+                finish(core, ctx, entry.cell);
+                ran.store(true, Ordering::SeqCst);
+            }
+            Item::Entry(entry) => {
+                started(core, entry.cell);
+                ended.wait();
+                let scope = root.lock().unwrap().unwrap();
+                // SAFETY: 項は`Here`を、自分が借りた核の`cells`の関数にだけ渡す (SM-7)。
+                let here = unsafe { core.here() };
+                core.shared()
+                    .lock()
+                    .cancel_scope(&here, scope.encode())
+                    .unwrap();
+                pushed.open();
+                seen.wait();
+                finish(core, ctx, entry.cell);
+            }
+            Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is listed"),
+        }
+        Ok(())
+    };
+    let scripts = many(3, hook.clone(), &enter);
+    let outcome = run(&scripts, &control(3));
+    assert_eq!(outcome.stop, None);
+    let looker = hook.labels(2);
+    let ran = looker
+        .iter()
+        .rposition(|&l| l == Label::Loop(Step::Ready))
+        .unwrap();
+    assert_eq!(
+        looker[ran + 1..ran + 5],
+        [
+            Label::Loop(Step::Detached),
+            Label::Loop(Step::Foreign),
+            Label::Loop(Step::Look),
+            Label::Loop(Step::Idle),
         ]
     );
 }

@@ -243,9 +243,10 @@ extern の結果を1つの期待値の表に固定し、`eml_rt` の回帰を防
 - 区間はそれぞれ1つの遷移で、ほかのlockの区間に対してもそうなので、区間の中の共有の語の読み書きの順番 (`Park`と`Own`の`owed`と`running`) は探さない。中継の最初の手順 (待つタスクを取り、mailを置き、`NOTICE`を上げる) も1つの遷移である。中継の印を立てた境界では、その`NOTICE`はすべてのworkerのものである
 - 止めるビットを上げるのは抜けるworkerだけで、すべてのworkerの起こしと一緒に上げる。外から上げ、後で監視のスレッドが起こす止めるビットは遷移にない
 - driverの待ちは`stalled`と答えない。`stalled`を立てて判定を流すのは (5) だけである
-- モデルは項目の終わりにだけ`empty`を上げるので、何も見つけない`Inbox`はいつもworkerが空きになる前に来る。シェルのmailへの借りは次の`Inbox`まで続くので、空きになる前にmailが空だったworkerは、眠りを抜けた後に何も見つけない`Inbox`を取ることがある。worker 0では、判定の`Restart`、何も見つけない`Inbox`、`Detached`、`Foreign`、`Look`、`Idle`が間に項目なしに続く。モデルがこの形にたどり着くのは、worker 0への遅れた`NOTICE`を通してだけである
+- モデルは項目の終わりにだけ`empty`を上げるので、何も見つけない`Inbox`はいつもworkerが空きになる前に来る。シェルのmailへの借りは、mailに項を見つけた`Look`か次の`Inbox`まで続くので、空きになる前にmailが空だったworkerは、眠りを抜けた後に何も見つけない`Inbox`を取ることがある。worker 0では、判定の`Restart`、何も見つけない`Inbox`、`Detached`、`Foreign`、`Look`、`Idle`が間に項目なしに続く。モデルがこの形にたどり着くのは、worker 0への遅れた`NOTICE`を通してだけである
 - シェルは静かでなかった`Park`の後と判定の`Restart`の後に集め、メインのworkerは起き上がった後と静かでなかった`main_park`の後に自分のdriverを見る。モデルは同じ完了を、自分で戻る待ちを通してだけ届ける
 - すべてのworkerを起こす中継、つまりどのworkerの`Inbox`もmailを取り、取ったworkerがシグナルを待ち手の持ち主へ渡すものは、ふだんの境界、W2 M0 P1すべての源、シグナルの待ちと根だけを源とするW3 M0 P0とW2 M1 P0で探す。ほかの網羅の境界と手で流す行では、モデルの中継はworker 0だけを起こし、mailを取るのもworker 0だけである。そこでは、中継に起こされた眠ったpeerと、mailを取るpeerは探さない。すべてを起こす中継では、すべての源の行は2倍から16倍に増えて予算を超える
+- シェルは、mailへの借りがあってmailに項があれば`Look`でもmailを取るが、モデルはmailを`Inbox`でだけ取るので、`Look`での取り出しは探さない。取るworkerは起きていて`running`に数えられ、知らせがあれば`NOTICE`がその後の`Inbox`をなお求める。`Look`での取り出しは、`eml_sched`の`pool::a_cancel_posted_in_the_pass_is_taken_before_the_completion`と、`claims::`の2つのラベルのテスト (`an_idle_worker_sleeps_past_another_workers_own_cancel`、`a_look_pays_the_mail_debt_past_another_workers_own_cancel`) が確かめる
 - 動いている項目は、ほかのworkerに知らせを送らない。モデルには、項目の中からほかのworkerにタスクを置くことも起こすことも、取り消しも、hostへ送る操作もなく、peerのただの起こしは、カーネルの`Wake`と`WakeZero`、中継、`holds`を下ろすことのほかにない。そのため本物の時計で、中継の印を下ろした行では、眠った形のworkerが知らせで起きることはない
 - モデルはいつも根を開くので、根のscopeのないrun (`RootState::None`) と、その中のworker 0の`Return`は探さない
 
