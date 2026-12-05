@@ -2,13 +2,12 @@
 source: crates/eml_cli/tests/ui.rs
 expression: counts
 ---
-accepted 619
+accepted 627
 skipped 5
-rejected 21
-  async row 16
+rejected 13
+  async row 8
   blocking c 5
-unlowered 16
-  AsyncJobCell
+unlowered 15
   GuiCloseUi
   GuiBeginWindowRaw
   GuiBeginGridRaw

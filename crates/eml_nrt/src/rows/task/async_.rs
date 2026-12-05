@@ -8,6 +8,7 @@
 use eml_rt::Word;
 use eml_sched::cells::{self, Depot, IoWork, Outcome, Raise, Runnable, Take};
 use eml_sched::error::RunFault;
+use eml_sched::fork;
 
 use super::{Aside, TaskCx};
 use crate::worker::Running;
@@ -412,6 +413,56 @@ task_rows! {
         let here = unsafe { cx.core.here() };
         Ok(cx.core.shared().lock().cancel_members(&here, s)?)
     }
+
+    /// 閉包`g`を消費して`compute`の仕事を出し、仕事のセルの番号を返す。仕事はいつもこのworkerの開いた一覧に置き、ほかの
+    /// workerに送らない。このworkerのループは通りの終わりにそこから取り、ほかのworkerも取りうる
+    /// (docs/spec/runtime.mdの「仕事の一覧」、「workerのループ」)。
+    [spends] fn AsyncForkJob(cx, g: tobj) -> int {
+        let me = cx.cell()?;
+        // SAFETY: `fork::fork_cell`の`# Safety`による。`ctx`はこのworkerの`Ctx`で、項は出すタスクのIDの下で動く。`g`は
+        // 生成したコードが参照を1つ渡した、このIDの生きている閉包で、`cells`のC2を守る。`g`は値なので、届くevidenceは
+        // 退いたものだけである (docs/spec/object-model.mdの「evidence の3つの物体」)。だから`g`は、`Ctx::heap_mut`の
+        // `# Safety`が`share`から外す物体に届かない。`fork_cell`は登録表のlockを自分で取るので、ここでは持たない
+        let cell = unsafe { fork::fork_cell(cx.core, cx.ctx, g, 0, me) }?;
+        Ok(cell.encode())
+    }
+
+    /// token `j`を消費して終わった仕事のセルを放し、仕事の結果を返す。
+    [spends] fn AsyncTakeJob(cx, j: int) -> tobj {
+        // SAFETY: `TaskCx`の約束による
+        unsafe { take_job(cx, j) }
+    }
+
+    /// token `j`を消費して終わった仕事のセルを放し、結果を落とす。取り消されたタスクは結果を受け取らない。
+    [spends] fn AsyncDropJob(cx, j: int) -> unit {
+        // SAFETY: `TaskCx`の約束による
+        let end = unsafe { take_job(cx, j) }?;
+        // SAFETY: `end`は`take_job`が今のIDの局所の値に戻した語で、行がその1つの参照を持つ
+        unsafe { cx.ctx.heap_mut().decref(end) }.map_err(RunFault::from)?;
+        Ok(())
+    }
+}
+
+/// 今のタスクが、token `j`の終わった仕事のセルを放し、終わりの語を今のIDの局所の値にして返す。VMの`take_job`と
+/// `drop_job`の腕と同じ順で、登録表のlockを放してから移し戻し、仕事のIDを退かせる (docs/spec/vm.mdの「`compute` の仕事」、
+/// docs/spec/object-model.mdの「論理的な worker ID」)。
+///
+/// # Safety
+/// `TaskCx`の約束。
+unsafe fn take_job<M: eml_rt::Mode>(cx: &mut TaskCx<'_, M>, j: i64) -> Result<Word, Aside> {
+    let me = cx.cell()?;
+    let (id, end) = cx.core.shared().lock().take_job(j, me)?;
+    // SAFETY: `ctx`はこのworkerの`Ctx`で、`transfer_back`と`retire_worker`は`Ctx`の持つ語に触れない。`end`は仕事の項が
+    // `WorkerCore::set_end`で置き、ループが仕事のセルに置いた、仕事のID`id`の値である。印を付けずに渡り、その参照は
+    // セルから行へ移ったので、`end`から届く物体を指す参照は行の持つ値の中にしかない (`Heap::transfer_back`の
+    // `# Safety`)。仕事の側は登録表のlockの下で終わりを置き、行は同じlockの下で取り出したので、`id`の数を変えたどの
+    // 書き込みもここより前に起きる (`Heap::retire_worker`、docs/spec/object-model.mdの「論理的な worker ID」)
+    let heap = unsafe { cx.ctx.heap_mut() };
+    // SAFETY: 上と同じ
+    unsafe { heap.transfer_back(end, id) }.map_err(RunFault::from)?;
+    heap.retire_worker(id).map_err(RunFault::from)?;
+    cx.ctx.reclaim_if_due();
+    Ok(end)
 }
 
 /// channel `c`の送り (`send`) か受け (`!send`) を待つ。登録が起こす送り手は、同じ区間で行き先を決める。

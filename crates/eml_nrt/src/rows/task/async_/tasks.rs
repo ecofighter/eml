@@ -23,12 +23,12 @@ mod stands {
 
     use super::super::{
         AsyncCancelMembers, AsyncCancelPoint, AsyncCancelRaw, AsyncCancelScopeRaw, AsyncClaimScope,
-        AsyncCloseScope, AsyncDetach, AsyncFailScopeIo, AsyncFailScopePanic, AsyncFinishIo,
-        AsyncFinishOk, AsyncFinishPanic, AsyncLeaveScope, AsyncOpReady, AsyncOpenScope, AsyncPark,
-        AsyncParkDrain, AsyncParkIo, AsyncParkIoUntil, AsyncParkRecv, AsyncParkSend,
-        AsyncParkSignal, AsyncParkTime, AsyncReady, AsyncRootResult, AsyncRootStart,
-        AsyncShieldEnter, AsyncShieldLeave, AsyncSpendBudget, AsyncStartInRaw, AsyncStartRaw,
-        AsyncTakeResult, AsyncTaskCell,
+        AsyncCloseScope, AsyncDetach, AsyncDropJob, AsyncFailScopeIo, AsyncFailScopePanic,
+        AsyncFinishIo, AsyncFinishOk, AsyncFinishPanic, AsyncForkJob, AsyncLeaveScope,
+        AsyncOpReady, AsyncOpenScope, AsyncPark, AsyncParkDrain, AsyncParkIo, AsyncParkIoUntil,
+        AsyncParkRecv, AsyncParkSend, AsyncParkSignal, AsyncParkTime, AsyncReady, AsyncRootResult,
+        AsyncRootStart, AsyncShieldEnter, AsyncShieldLeave, AsyncSpendBudget, AsyncStartInRaw,
+        AsyncStartRaw, AsyncTakeJob, AsyncTakeResult, AsyncTaskCell,
     };
     use crate::exec::tasks::{
         Room, Stand, Stands, config, current, one_task, run_configured, run_stands, unit_result,
@@ -730,6 +730,114 @@ mod stands {
         // 分かれた席でworkerが1つなら、メインのworkerは1で、固定しないタスクの持ち主は0である
         assert_eq!(placed.load(Ordering::SeqCst), 0);
         assert_eq!(*taken.lock().unwrap(), ["seven"]);
+    }
+
+    /// `compute`の仕事の代役で見たこと。仕事の閉包の文字列、仕事を動かしたworkerと論理的なID、出したタスクのID、
+    /// 出したタスクが受け取った値の文字列である。
+    #[derive(Debug, Default)]
+    struct Computed {
+        closure: String,
+        job: Option<(u32, u32)>,
+        submitter: u32,
+        taken: Option<String>,
+    }
+
+    /// タスク1が`AsyncForkJob`で、文字列`"job"`を持つ閉包の代わりの物体から仕事を出し、`AsyncPark`でそのセルを待つ。
+    /// `AsyncJobCell`は番号をそのまま写す行なので、代役は仕事の番号をそのまま待つ。仕事の項は閉包を読んで手放し、
+    /// 文字列`"forty-one"`を持つ物体を終わりにする。再開したタスク1は、`take`が真なら`AsyncTakeJob`で終わりを受け取って
+    /// 読み、偽なら`AsyncDropJob`で落とす。runの終わりのcensusは、閉包も終わりも残っていないことを確かめる。
+    ///
+    /// # Safety
+    /// 代役は行のエントリと、`boxed`と`unbox`の作る物体だけを使う。
+    unsafe fn computing(workers: usize, take: bool) -> (Computed, eml_sched::config::Finished) {
+        let seen = Mutex::new(Computed::default());
+        let token = Mutex::new(None::<i64>);
+        let stands = Stands {
+            main: tasks(1),
+            start: Stand::raw(|ctx, _| {
+                // SAFETY: エントリの外である。閉包の代わりの物体を項のヒープに作り、その参照を行に渡す
+                let (g, me) = unsafe { on(ctx, |ctx, _| (boxed(ctx, "job"), ctx.heap().worker())) };
+                seen.lock().unwrap().submitter = me;
+                // SAFETY: 代役はタスクの項の中で、閉包の代わりの物体の参照と即値の継続を渡す。仕事の番号は
+                // `AsyncForkJob`が返したものである
+                unsafe {
+                    let j = AsyncForkJob(ctx, g);
+                    *token.lock().unwrap() = Some(j);
+                    AsyncPark(ctx, j, Word::imm(80));
+                }
+            }),
+            resume: Stand::raw(|ctx, argv| {
+                // SAFETY: 再開の項の中である
+                assert_eq!(
+                    unsafe { resumption(argv) },
+                    (Word::imm(80), WOKE, Word::UNIT)
+                );
+                let j = token.lock().unwrap().take().expect("task 1 forks a job");
+                if take {
+                    // SAFETY: 代役はタスクの項の中で、`AsyncForkJob`が返した番号を渡す
+                    let end = unsafe { AsyncTakeJob(ctx, j) };
+                    // SAFETY: エントリの外である。受け取った終わりの参照を、読んでから手放す
+                    let text = unsafe { on(ctx, |ctx, _| unbox(ctx, end)) };
+                    seen.lock().unwrap().taken = Some(text);
+                } else {
+                    // SAFETY: 上と同じ
+                    unsafe { AsyncDropJob(ctx, j) };
+                }
+                // SAFETY: エントリの外である
+                assert!(unsafe { take_fault(ctx) }.is_none());
+                // SAFETY: 代役はタスクの項の中で、即値を預ける
+                unsafe { AsyncFinishOk(ctx, Word::UNIT) };
+            }),
+            resume_io: Stand::idle(),
+            job: Stand::new(|ctx, worker, argv| {
+                // SAFETY: `job`の`Door`の`argv[0]`は仕事の閉包で、項はその参照を1つ受け取り、結果をそこに書く
+                let g = unsafe { argv.read() };
+                // SAFETY: 閉包の代わりの物体は`boxed`が作り、`fork_cell`が仕事のIDへ印を付けた物体である
+                let closure = unsafe { unbox(ctx, g) };
+                let mut seen = seen.lock().unwrap();
+                seen.closure = closure;
+                seen.job = Some((worker.core.index(), ctx.heap().worker()));
+                let end = boxed(ctx, "forty-one");
+                // SAFETY: 上と同じ
+                unsafe { argv.write(end) };
+            }),
+        };
+        // SAFETY: 呼ぶ側の約束
+        let finished = unsafe { run_stands(&stands, workers, Sched::Sequential) };
+        let finished = finished.unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(stands.panicked(), Vec::<String>::new());
+        drop(stands);
+        (seen.into_inner().unwrap(), finished)
+    }
+
+    /// `AsyncForkJob`は閉包とその文字列に仕事のIDへの印を付けて仕事を出し、仕事は出したタスクと違うIDの下で動く。
+    /// 終わりには印を付けないので、印を付けた物体は閉包の2つだけである (docs/spec/runtime.mdの「仕事の一覧」)。
+    /// `AsyncTakeJob`は終わりを今のIDへ移し戻して仕事のIDを退かせるので、受け取った値を読んで手放せ、censusは何も
+    /// 残っていないことを確かめる。2つのworkerでは、タスク1はworker 1で動き、仕事はどちらのworkerでも動きうる。
+    #[test]
+    fn compute_a_job_value_is_taken_by_its_submitter() {
+        for workers in [1, 2] {
+            // SAFETY: 代役は行のエントリと、自分の作る物体だけを使う
+            let (seen, finished) = unsafe { computing(workers, true) };
+            assert_eq!(seen.closure, "job", "{workers}");
+            assert_eq!(seen.taken.as_deref(), Some("forty-one"), "{workers}");
+            let (_, id) = seen.job.expect("the job runs");
+            assert_ne!(id, seen.submitter, "{workers}");
+            assert_eq!(finished.stats.shared_objects, 2, "{workers}");
+        }
+    }
+
+    /// `AsyncDropJob`は終わりを今のIDへ移し戻してから落とす。落とさなければ終わりの物体が残り、移し戻さなければ
+    /// 仕事のIDを退かせるときに`TransferLeak`になる。どちらもrunの終わりの検査が見つける。
+    #[test]
+    fn compute_a_dropped_job_leaves_nothing() {
+        for workers in [1, 2] {
+            // SAFETY: 代役は行のエントリと、自分の作る物体だけを使う
+            let (seen, finished) = unsafe { computing(workers, false) };
+            assert_eq!(seen.closure, "job", "{workers}");
+            assert_eq!(seen.taken, None, "{workers}");
+            assert_eq!(finished.stats.shared_objects, 2, "{workers}");
+        }
     }
 
     /// `AsyncDetach`で手放したタスクは、終わると放される。runの終わりのcensusは何も残っていないことを確かめる。

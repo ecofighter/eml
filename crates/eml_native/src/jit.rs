@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use cranelift_jit::JITModule;
 use cranelift_module::{Module, ModuleError};
 use eml_cabi::Linked;
-use eml_extern::{ExternEffect, RuntimeEntry};
-use eml_lir::{LirFn, OpRet, Program, Repr, Trusted};
+use eml_extern::{Extern, ExternEffect, ExternRef, RuntimeEntry};
+use eml_lir::{LirFn, OpRet, Program, Repr, Rhs, Stmt, Trusted};
 use eml_nrt::image::{
     CodeRow, DATUM_BIG_INT, DATUM_EFFECT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT, DATUM_FN, DATUM_MASK,
     DATUM_SIG, DATUM_STRING, DatumRow, Door, Entrances, FnRow, Image, MaskRow, NO_EFFECT, Options,
@@ -388,7 +388,8 @@ impl NativeMachine {
                 door_kinds.push(kinds);
             }
         }
-        let forks = program.forks();
+        // 仕事の項は、`par`の右の子と`compute`の仕事の閉包に入る (docs/spec/native.mdの「`Image`」)
+        let jobs = program.forks() || submits_jobs(program);
         for effect in &program.effects {
             let next = self.effects.len();
             self.effects
@@ -424,7 +425,7 @@ impl NativeMachine {
                         define_thunk(module, &name, params, rets).map(|thunk| (name, thunk))
                     })
                     .collect::<Built<Vec<_>>>()?;
-                let job = match forks {
+                let job = match jobs {
                     true => Some(define_job_thunk(module, names::JOB_THUNK)?),
                     false => None,
                 };
@@ -514,7 +515,8 @@ impl NativeMachine {
                 statics.insert(closure.function, Static { code, arity });
             }
         }
-        // `job`の`Door`の`code`は`eml$apply$1`で、どのプログラムも持つ
+        // `job`の`Door`の`code`は`eml$apply$1`で、どのプログラムも持つ。`par`の右の子も`compute`の仕事も、`()`を1つ待つ
+        // 閉包である
         let apply_one = module.get_finalized_function(lowered.applies[0].id);
         self.job = job.map(|thunk| Door {
             thunk,
@@ -877,11 +879,12 @@ impl NativeMachine {
         // slotを持ち、少なくとも1語で、引数を入れてある。`params`は関数の仮引数の数で、`call`の`main`だけは0である
         // (runはそれを根の確かめにだけ読む)。`start`、`resume`、`resume_io`は、`load`が引数と結果のReprを確かめた
         // `Std.Async`の`start_task`、`resume_task`、`resume_io`の`Door`である。runは`Entrances`の文書の語をそれらの
-        // 仮引数のReprで渡すので、どの語も同じReprの仮引数に届く。`job`は`par`を持つプログラムの`eml$apply$1`の
-        // `Door`で、そのthunkは`argv[0]`の語を1つ読み、`()`を足して渡す。runがそこに置くのは`eml_nrt_fork`に渡った
-        // 右の子の閉包で、閉包は1つの`()`を待つ関数の値である (docs/spec/native.mdの「`par`」)。それらの関数とそれが
-        // 呼ぶものはemlのコードと行のエントリなので、K-1からK-3は行のエントリと`enter`が守る。下ろしは`job`に入る項を
-        // 作る仕事の行を、`rows::lowering`が`None`を返すのでpanicする (docs/spec/native.mdの「タスク」、「断る形」)
+        // 仮引数のReprで渡すので、どの語も同じReprの仮引数に届く。`job`は`par`か`Std.Async.fork_job`を持つプログラムの
+        // `eml$apply$1`の`Door`で、そのthunkは`argv[0]`の語を1つ読み、`()`を足して渡す。runがそこに置くのは、
+        // `eml_nrt_fork`に渡った右の子の閉包か、`AsyncForkJob`の行に渡った`compute`の仕事の閉包である。どちらも
+        // 1つの`()`を待つ関数の値である (docs/spec/native.mdの「`par`」、「タスク」)。それらの関数とそれが呼ぶものは
+        // emlのコードと行のエントリなので、K-1からK-3は行のエントリと`enter`が守る。仕事の項を作るのはこの2つだけで、
+        // そのどちらかを持つプログラムでだけ`load`が`job`を作る
         unsafe {
             if self.checked() {
                 run_in::<Checked>(
@@ -955,6 +958,27 @@ fn door_function(program: &Program, entry: RuntimeEntry) -> Option<(usize, bool)
     let fits = params == entry.params()
         && matches!(&function.rets[..], [(repr, _)] if *repr == entry.ret());
     Some((index, fits))
+}
+
+/// プログラムが`compute`の仕事を出す`Std.Async.fork_job`の文を持つか。externの呼び出しは`let`の文にだけある
+/// (docs/spec/lir.mdの「LIR の命令」)。
+fn submits_jobs(program: &Program) -> bool {
+    program.functions.iter().any(|function| {
+        function.blocks.iter().any(|block| {
+            block.stmts.iter().any(|stmt| {
+                matches!(
+                    stmt,
+                    Stmt::Let {
+                        rhs: Rhs::Extern {
+                            ext: ExternRef::Std(Extern::AsyncForkJob),
+                            ..
+                        },
+                        ..
+                    }
+                )
+            })
+        })
+    })
 }
 
 /// `address`のthunk。

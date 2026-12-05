@@ -1,7 +1,7 @@
 //! エントリの呼び出しに下ろすタスクの行 (docs/spec/native.mdの「タスク」)。
 use eml_extern::Extern;
 
-/// 呼ぶ行として下ろすタスクの行。`Std.Atomic.new`と、ランタイムのエントリを持つ`Std.Async`の33の行、`Std.Chan`の
+/// 呼ぶ行として下ろすタスクの行。`Std.Atomic.new`と、ランタイムのエントリを持つ`Std.Async`の36の行、`Std.Chan`の
 /// 6つの行、`Std.Stream`の15の行、`Std.Exec`の11の行、`Std.Net`の19の行、`Std.Tls`の3つの行である。どれもほかの
 /// 呼ぶ行と同じく、引数を行の引数のReprで作り、`eml_x_<Variant>`を1回呼ぶ。預かる引数にも下ろしの規則はない。預かる
 /// 印は型の検査だけが読み、消費する引数の参照はほかの消費する引数と同じく行へ移り、借りる引数は呼んだ側が持ったまま
@@ -43,6 +43,9 @@ pub const TASK: &[Extern] = &[
     Extern::AsyncShieldLeave,
     Extern::AsyncClaimScope,
     Extern::AsyncCancelMembers,
+    Extern::AsyncForkJob,
+    Extern::AsyncTakeJob,
+    Extern::AsyncDropJob,
     Extern::ChanNewRaw,
     Extern::ChanReserveSend,
     Extern::ChanPushRaw,

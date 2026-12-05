@@ -7,7 +7,7 @@ use eml_cabi::Linked;
 use eml_native::{LoadError, NativeMachine};
 use eml_nrt::RunConfig;
 use eml_sched::config::Sched;
-use eml_test_support::{lir, schedule_independent};
+use eml_test_support::{execute_native, lir, schedule_independent};
 
 use crate::common::native::{
     agree_source, host, native, native_checked, program, run_source_stats,
@@ -911,14 +911,203 @@ fn drain_within_waits_until_the_scope_has_no_task() {
     }
 }
 
+/// `compute`で待つタスクは継続だけになってparkし、その間にworkerはほかのタスクと仕事を動かす。`compute`1回で
+/// `parks`が1つ増え、`tasks`は増えない (docs/spec/vm.mdの「`RunStats`」)。
+#[test]
+fn a_task_parked_on_a_job_lets_the_worker_run_other_tasks() {
+    let src = "\
+import Async
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  let t = Async.start (fn () -> println \"t\")
+  println (show (Async.compute (fn () -> 41)))
+  Async.await t
+";
+    assert_eq!(run_both(src), "t\n41\n");
+    let (_, stats) = run_stats(src);
+    let s = stats.expect("the checked run");
+    assert_eq!((s.tasks, s.parks, s.cancels), (2, 2, 0));
+}
+
+/// 仕事を待つタスクへの取り消しは、仕事が終わってから届く。`drop_job`は終わった仕事の`Lin`の結果を落とすので、
+/// 検査モードで漏れが出ない (docs/spec/vm.mdの「取り消しの届け方」)。
+#[test]
+fn a_cancel_reaches_a_task_parked_on_a_job_only_after_the_job() {
+    let src = "\
+import Async (Async)
+import Async
+import MutArray
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  Async.scope (fn s ->
+    Async.spawn_in s (fn () ->
+      match try_io (fn () -> Async.compute (fn () -> MutArray.make 2 7)) with
+        | Ok a ->
+          drop a
+          println \"job: done\"
+        | Err e -> println \"job: \\{show e.kind}\")
+    Async.yield_now ()
+    Async.cancel_scope s)
+  println \"after\"
+";
+    let (out, stats) = run_stats(src);
+    let s = stats.unwrap_or_else(|error| panic!("the checked run failed: {error}"));
+    assert_eq!(out, "job: Cancelled\nafter\n");
+    assert_eq!(s.cancels, 1);
+}
+
+/// 自分のスコープを取り消してから`compute`を呼ぶと、仕事は最後まで動き、仕事の後で取り消しが1回だけ届く。どの
+/// スケジュールでも出力と`parks`は逐次と同じである。
+#[test]
+fn a_cancelled_compute_counts_one_park_and_one_cancel_under_every_schedule() {
+    let src = |job: &str| {
+        format!(
+            "\
+import Async (Async)
+import Async
+import MutArray
+spin : Int -> <Panic> Int
+spin n = if n == 0 then 0 else spin (n - 1)
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  let t = Async.start (fn () ->
+    Async.scope (fn s ->
+      Async.cancel_scope s
+      match try_io (fn () -> {job}) with
+        | Ok a ->
+          drop a
+          println \"done\"
+        | Err e -> println \"job: \\{{show e.kind}}\"))
+  Async.await t
+"
+        )
+    };
+    let program = lir(src("Async.compute (fn () -> MutArray.make 2 (spin 40))").as_str());
+    // 同じプログラムで`compute`を呼ばずに配列を作るrunと比べ、`compute`の待ちが`parks`をちょうど1つ足すことを確かめる
+    let (_, without) = execute(
+        &lir(src("MutArray.make 2 (spin 40)").as_str()),
+        &RunConfig::default().with_debug_heap(true),
+    );
+    let without = without.unwrap_or_else(|error| panic!("the run without compute: {error}"));
+    let checked = |sched| RunConfig::default().with_debug_heap(true).with_sched(sched);
+    let (out, sequential) = execute(&program, &checked(Sched::Sequential));
+    let sequential = sequential.unwrap_or_else(|error| panic!("the sequential run: {error}"));
+    assert_eq!(out, "job: Cancelled\n");
+    assert_eq!(sequential.cancels, 1);
+    assert_eq!(sequential.parks, without.parks + 1);
+    for seed in [1, 2026] {
+        let (seeded_out, seeded) = execute(&program, &checked(Sched::Seeded(seed)));
+        let seeded = seeded.unwrap_or_else(|error| panic!("seed {seed}: {error}"));
+        assert_eq!(seeded_out, out, "seed {seed}");
+        assert_eq!(
+            (seeded.parks, seeded.cancels),
+            (sequential.parks, 1),
+            "seed {seed}"
+        );
+    }
+}
+
+/// 1つのworkerでは、ループは通りが終わると自分の開いた一覧から`compute`の仕事を取り、その通りの間に準備のできたタスクより
+/// 先に動かす (docs/spec/runtime.mdの「workerのループ」の`Detached`、「仕事の一覧」)。根のタスクは仕事を出して待ち、
+/// 仕事が起こした根は`t1`と同じ通りで再開して、`t1`が始めた`t2`より先に`1`を出す。VMは仕事を実行待ちの列の後ろに置くので、
+/// `t1 / t2 / 1`を出す (docs/spec/native.mdの「VMとの違い」の2)。どちらの順も言語の約束ではない
+/// (docs/spec/stdlib.mdの「`compute`」)。
+#[test]
+fn a_compute_job_runs_before_the_tasks_readied_in_its_pass() {
+    let src = "\
+import Async (Async)
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  let t1 = Async.start (fn () ->
+    let t2 = Async.start (fn () -> println \"t2\")
+    println \"t1\"
+    Async.await t2)
+  println (show (Async.compute (fn () -> 1)))
+  Async.await t1
+";
+    let program = lir(src);
+    for debug_heap in [false, true] {
+        let host = eml_test_support::capture();
+        let out = host.output();
+        let config = RunConfig::default()
+            .with_debug_heap(debug_heap)
+            .with_sched(Sched::Sequential);
+        let finished = execute_native(&program, &Linked::default(), &config, host.into_ref());
+        finished.unwrap_or_else(|error| panic!("{debug_heap}: {error}"));
+        assert_eq!(out.contents(), "t1\n1\nt2\n", "{debug_heap}");
+    }
+}
+
+/// 実行待ちに積んだままの仕事があっても、`exit`はrunを捨てて終わる。
+#[test]
+fn exit_abandons_a_queued_job() {
+    let src = "\
+import Async
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  Async.spawn (fn () -> println (show (Async.compute (fn () -> 1))))
+  Async.yield_now ()
+  (exit 3 : Unit)
+";
+    let host = eml_test_support::capture();
+    let out = host.output();
+    let config = RunConfig::default()
+        .with_debug_heap(true)
+        .with_sched(Sched::Sequential);
+    let finished = execute_native(&lir(src), &Linked::default(), &config, host.into_ref()).unwrap();
+    assert_eq!(out.contents(), "");
+    assert_eq!(finished.exit, Some(3));
+    assert_eq!(finished.stats.parks, 2);
+}
+
 /// 根のタスクの失敗で終わるrunは、致命的な誤りの道を通る。
 mod fatal {
+    use eml_cabi::Linked;
     use eml_nrt::RunConfig;
-    use eml_test_support::lir;
+    use eml_test_support::{execute_native, lir};
 
-    use crate::common::vm_names::{execute, run};
+    use crate::common::vm_names::{execute, run, trusted};
 
     use super::run_both;
+
+    /// `compute`の仕事の中の`exit`は、`par`の子の中と同じく、runを終える`exit`にならず、内部の誤りでrunを終える。VMの
+    /// 仕事は左の子のない`par`の右の子と同じ形で動き、中断は子の境目に着くからである (docs/spec/vm.mdの「巻き戻しの手順」、
+    /// 「`compute` の仕事」)。仕事の行の`f`は`<Panic>`なので、型を通ったプログラムは仕事の中で`exit`を呼べない。LIRは
+    /// エフェクトに型を付けないので、コンパイルしたLIRの仕事の本体に`exit`を足す。ネイティブのコードは位置のない誤りで
+    /// `<native code>`を名指す (docs/spec/native.mdの「VMとの違い」の4)。
+    #[test]
+    fn an_exit_in_a_compute_job_is_an_internal_error() {
+        let src = "\
+import Async (Async)
+import Async
+main : Unit -> <IO, Panic, Async> Unit
+main () = println (show (Async.compute (fn () -> 41)))
+";
+        let body = "{0=main$lambda0}\"(p.1: unit) -> tobj {\n  let b.3: tobj = box 41";
+        let text = eml_lir::pretty(&lir(src));
+        assert!(text.contains(body), "the job's body is not found:\n{text}");
+        let text = text.replace(
+            body,
+            "{0=main$lambda0}\"(p.1: unit) -> tobj {\n  let z.9: unit = extern Prelude.exit(3)\n  let b.3: tobj = box 41",
+        );
+        let program = trusted(&text);
+        for debug_heap in [true, false] {
+            let host = eml_test_support::capture();
+            let out = host.output();
+            let config = RunConfig::default().with_debug_heap(debug_heap);
+            let result = execute_native(&program, &Linked::default(), &config, host.into_ref());
+            assert_eq!(out.contents(), "", "{debug_heap}");
+            assert_eq!(
+                result.map(|f| f.exit).map_err(|error| error.to_string()),
+                Err(
+                    "internal error: an abort reached the boundary of a par child \
+                     in `<native code>`"
+                        .to_string()
+                ),
+                "{debug_heap}"
+            );
+        }
+    }
 
     /// 根のタスクの失敗は、`main`の中で起きても子のタスクで起きても、位置を持たず`main`の名前を付けて報告する
     /// (docs/spec/vm.mdの「誤り、止めること、終わり」)。

@@ -1,3 +1,4 @@
+-- native-stats: skip (item 2: the native loop takes a compute job when the pass ends, before the tasks readied in that pass, so the peak differs)
 -- `compute` は仕事の後でだけ働く取り消しの地点である。取り消したスコープの中でも仕事は最後まで動き、`shield` の
 -- 中では結果が返り、外では結果を落として `Cancelled` を投げる。スコープを離れた後は取り消しが届かない
 -- (docs/spec/stdlib.md の「`compute`」)。

@@ -293,7 +293,9 @@ mod stands {
     };
     use crate::image::Door;
     use crate::limits::Limit;
+    use crate::rows::task::async_::{AsyncForkJob, AsyncPark, AsyncTakeJob};
     use crate::worker::{NATIVE_CODE, Worker};
+    use eml_sched::cells::WOKE;
 
     /// 記録の語の数。
     const WORDS: usize = PAR_RECORD_BYTES / 8;
@@ -427,6 +429,132 @@ mod stands {
         assert_eq!(
             *seen.lock().unwrap(),
             Some((true, true, (TAG as u16, Word::imm(1), RIGHT)))
+        );
+    }
+
+    /// joinの待ちは自分の`Joined`だけを取り、受け箱のほかの知らせは残す。2つのworkerで、worker 0のタスク1は
+    /// `AsyncForkJob`で`compute`の仕事を出して待ち、タスク2は仕事が動いてから`par`をforkしてjoinで待つ。worker 0は
+    /// タスク2の中にいるので、仕事と右の子はどちらもworker 1が動かす。worker 1は仕事を閉じてタスク1の`Wake`を
+    /// worker 0の受け箱に送ってから右の子を取るので、joinの待ちが始まるとき、受け箱には`Wake`がある。右の子は、
+    /// worker 0が待ちに入るのを見てから戻る。タスク2が組を受け取った後、タスク1は`Woke`で再開し、`AsyncTakeJob`で
+    /// 仕事の終わりを受け取る。censusが残りを確かめる。
+    #[test]
+    fn a_join_wait_with_a_compute_and_a_task() {
+        /// 仕事の終わりのタグ。
+        const END: u16 = 7;
+        let (computed, taken) = (AtomicBool::new(false), AtomicBool::new(false));
+        let token = Mutex::new(None::<i64>);
+        let seen = Mutex::new(Vec::new());
+        // runが終われば待ちを出る。そのとき待っていたことは起きておらず、テストは`seen`の比べで落ちる
+        let until = |ctx: *mut Ctx<Checked>, flag: &AtomicBool| {
+            // SAFETY: 代役の中で、エントリを呼んでいない間である。借用はこの文で終わる
+            let control = std::sync::Arc::clone(unsafe { (*ctx).heap() }.control());
+            while !flag.load(Ordering::SeqCst) && control.worker_bits(0) & Control::END == 0 {
+                std::thread::yield_now();
+            }
+        };
+        let main = Stand::new(|ctx, worker, argv| {
+            // SAFETY: `main`の代役の中で、`argv`はrunのものである。閉包は即値である
+            unsafe {
+                let scope = crate::exec::tasks::open_root(worker, argv);
+                for g in [1, 2] {
+                    crate::exec::tasks::spawn(ctx, worker, scope, Word::imm(g));
+                }
+            }
+        });
+        let start = Stand::raw(|ctx, argv| {
+            // SAFETY: `start`の項の`argv[0]`はタスクの閉包である
+            match unsafe { argv.read() }.imm_value() {
+                1 => {
+                    // SAFETY: 代役はタスクの項の中で、即値の閉包と継続を行に渡す
+                    unsafe {
+                        let j = AsyncForkJob(ctx, Word::imm(5));
+                        *token.lock().unwrap() = Some(j);
+                        AsyncPark(ctx, j, Word::imm(90));
+                    }
+                }
+                _ => {
+                    until(ctx, &computed);
+                    let mut slot = [0u64; WORDS];
+                    let record: *const Word = (&raw mut slot).cast();
+                    // SAFETY: 代役は生成したコードの順にエントリを呼ぶ。`g`は今作った物体で、参照をエントリへ渡す。
+                    // 記録はこのフレームの語である。ヒープとworkerの借用はエントリの呼び出しの外で終わる
+                    unsafe {
+                        let g = (*ctx).heap_mut().alloc_data(0, 0, 0, false);
+                        eml_nrt_fork(ctx, g, record);
+                        until(ctx, &taken);
+                        let g2 = eml_nrt_left(ctx, record);
+                        let pair = eml_nrt_join(ctx, Word::imm(1), g2, TAG, record);
+                        let read = read_pair(ctx, pair);
+                        seen.lock().unwrap().push((
+                            "joined",
+                            g2 == Word::UNIT && read == (TAG as u16, Word::imm(1), RIGHT),
+                        ));
+                        deposit(&mut *(*ctx).runtime().cast::<Worker<'_>>());
+                    }
+                }
+            }
+        });
+        let resume = Stand::raw(|ctx, argv| {
+            // SAFETY: 再開の項の`argv`は継続と起こしを持つ
+            let (k, wake) = unsafe { (argv.read(), argv.add(1).read().bits() as i64) };
+            let j = token.lock().unwrap().take().expect("task 1 forks a job");
+            // SAFETY: 代役はタスクの項の中で、`AsyncForkJob`が返した番号を渡す。受け取った終わりは今のIDの物体で、
+            // 読んでから手放す。ヒープとworkerの借用はエントリの呼び出しの外で終わる
+            unsafe {
+                let end = AsyncTakeJob(ctx, j);
+                let tag = (*ctx).heap().meta(end).unwrap().tag();
+                (*ctx).heap_mut().decref(end).unwrap();
+                seen.lock()
+                    .unwrap()
+                    .push(("resumed", k == Word::imm(90) && wake == WOKE && tag == END));
+                deposit(&mut *(*ctx).runtime().cast::<Worker<'_>>());
+            }
+        });
+        let job = Stand::new(|ctx, worker, argv| {
+            let k = worker.core.index();
+            // SAFETY: `job`の`Door`の`argv[0]`は仕事の閉包で、項がその参照を1つ持つ。結果をそこに書き、その参照を渡す
+            let g = unsafe { argv.read() };
+            if g == Word::imm(5) {
+                seen.lock().unwrap().push(("computed", k == 1));
+                // SAFETY: 上と同じ
+                unsafe { argv.write(ctx.heap_mut().alloc_data(END, 0, 0, false)) };
+                computed.store(true, Ordering::SeqCst);
+                return;
+            }
+            seen.lock().unwrap().push(("taken", k == 1));
+            taken.store(true, Ordering::SeqCst);
+            let signs = std::sync::Arc::clone(worker.core.signs());
+            let control = std::sync::Arc::clone(ctx.heap().control());
+            while signs.phase(0) != Phase::Join && control.worker_bits(1) & Control::END == 0 {
+                std::thread::yield_now();
+            }
+            // SAFETY: 上と同じ
+            unsafe {
+                ctx.heap_mut().decref(g).unwrap();
+                argv.write(ctx.heap_mut().alloc_data(RIGHT, 0, 0, false));
+            }
+        });
+        let stands = Stands {
+            main,
+            start,
+            resume,
+            resume_io: Stand::idle(),
+            job,
+        };
+        // SAFETY: 代役は根のスコープを開いて即値の閉包のタスクを2つ置き、タスクの項は即値か今作った物体だけをエントリと
+        // 行に渡して、終わり方を預ける
+        let ran = unsafe { run_stands(&stands, 2, Sched::Sequential) };
+        assert!(ran.is_ok(), "{ran:?}");
+        assert_eq!(stands.panicked(), Vec::<String>::new());
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                ("computed", true),
+                ("taken", true),
+                ("joined", true),
+                ("resumed", true)
+            ]
         );
     }
 

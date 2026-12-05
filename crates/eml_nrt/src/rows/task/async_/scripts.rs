@@ -445,4 +445,133 @@ mod root {
             ]
         );
     }
+
+    /// `compute`の仕事の行を通す筋書き。根のタスク1は、文字列を持つ閉包の代わりの物体で`AsyncForkJob`を呼んで仕事を
+    /// 出し、そのセルを`AsyncPark`で待つ。仕事の項は、仕事のIDの下で閉包を読んで手放し、終わりの物体を
+    /// `WorkerCore::set_end`で置く。ループが仕事のセルに終わりを置いてタスク1を起こすと、タスク1は1つ目の仕事を
+    /// `AsyncTakeJob`で受け取って読み、2つ目の仕事を出して待ち、それを`AsyncDropJob`で落とす。行は終わりを今のIDへ
+    /// 移し戻し、仕事のIDを退かせるので、Miriは`fork_cell`の`share`と、`transfer_back`、`retire_worker`、`decref`の道を
+    /// 通る。共有の印を付けるのは`fork_cell`だけで、閉包ごとに物体と文字列の2つなので4つである。終わりには印を
+    /// 付けない (docs/spec/runtime.mdの「仕事の一覧」)。2つ目の仕事は、1つ目の仕事が退いたIDを使い回す。
+    #[test]
+    fn a_task_takes_one_job_and_drops_another() {
+        let root = Mutex::new(None::<Word>);
+        let token = Mutex::new(None::<i64>);
+        let (seen, ids) = (Mutex::new(Vec::new()), Mutex::new(Vec::new()));
+        let enter = |core: &mut WorkerCore<Standard>, ctx: &mut Ctx<Checked>, item: Item| {
+            let kind = match &item {
+                Item::Root(root) => Running::Root(*root),
+                Item::Entry(entry) => Running::Task(entry.cell),
+                Item::Job(job) => Running::Job(job.done),
+            };
+            let mut cur = Current {
+                kind,
+                outcome: None,
+                hold: None,
+            };
+            // SAFETY: 筋書きは、ループが開いた項の中で、その項のworkerの核と`Ctx`で行を呼び、即値か、項のヒープに作った
+            // 物体か、行が返した語だけを渡す
+            unsafe {
+                match item {
+                    Item::Root(Root::Main) => {
+                        let h = row(core, ctx, &mut cur, |cx| {
+                            body::AsyncRootStart(cx, Word::imm(1))
+                        });
+                        *root.lock().unwrap() = Some(h);
+                    }
+                    Item::Root(Root::Result) => {
+                        let h = root.lock().unwrap().take().unwrap();
+                        let value = row(core, ctx, &mut cur, |cx| body::AsyncRootResult(cx, h));
+                        assert_eq!(value, Word::UNIT);
+                    }
+                    Item::Entry(entry) => {
+                        let got = open(core, ctx, &entry);
+                        let fork = |core: &mut WorkerCore<Standard>,
+                                    ctx: &mut Ctx<Checked>,
+                                    cur: &mut Current,
+                                    text: &str,
+                                    k: i64| {
+                            let g = boxed(ctx, text);
+                            let j = row(core, ctx, cur, |cx| body::AsyncForkJob(cx, g));
+                            *token.lock().unwrap() = Some(j);
+                            row(core, ctx, cur, |cx| body::AsyncPark(cx, j, Word::imm(k)));
+                        };
+                        match (entry.kind, got) {
+                            (EntryKind::Start, _) => fork(core, ctx, &mut cur, "first", 60),
+                            (EntryKind::Resume { .. }, wake) => {
+                                assert_eq!(wake, WOKE);
+                                let j = token.lock().unwrap().take().unwrap();
+                                if entry.word == Word::imm(60) {
+                                    let end =
+                                        row(core, ctx, &mut cur, |cx| body::AsyncTakeJob(cx, j));
+                                    seen.lock().unwrap().push(("take", unbox(ctx, end, true)));
+                                    fork(core, ctx, &mut cur, "second", 61);
+                                } else {
+                                    assert_eq!(entry.word, Word::imm(61));
+                                    row(core, ctx, &mut cur, |cx| body::AsyncDropJob(cx, j));
+                                    row(core, ctx, &mut cur, |cx| {
+                                        body::AsyncFinishOk(cx, Word::UNIT)
+                                    });
+                                }
+                            }
+                            (EntryKind::ResumeIo { .. }, _) => {
+                                panic!("no task waits for an operation")
+                            }
+                        }
+                        close(core, ctx, &mut cur);
+                    }
+                    Item::Job(job) => {
+                        ids.lock().unwrap().push(ctx.heap().worker());
+                        // 閉包は`fork_cell`が仕事のIDへ印を付けた語で、項がその参照を持つ。ループは項を仕事のIDの下で
+                        // 開いたので、終わりの物体は仕事のIDの局所の物体である
+                        let closure = unbox(ctx, job.g.into_word(), true);
+                        let end = boxed(ctx, &format!("{closure} end"));
+                        seen.lock().unwrap().push(("job", closure));
+                        core.set_end(end);
+                    }
+                }
+            }
+            Ok::<(), Halt>(())
+        };
+        let scripts = Scripts::new(
+            |_| Standard::of(Sched::Sequential, 0),
+            vec![Box::new(enter) as Box<_>],
+        );
+        let config = RunConfig::default();
+        let host = host();
+        // SAFETY: 筋書きは`cells`と核を、ループが開いた項の中で、その項の`Ctx`と核と、即値か行が返した語だけで使う。
+        // driverは渡さない
+        let outcome = unsafe {
+            sequence::run(
+                &scripts,
+                Start {
+                    owners: &Owners::new(),
+                    host: &host,
+                    config: &config,
+                    driver: None,
+                },
+            )
+        };
+        assert!(outcome.stop.is_none(), "{:?}", outcome.stop);
+        // 閉包は仕事の項が、終わりは受け取った項か`AsyncDropJob`が手放したので、ヒープには何も残らない
+        for retiree in outcome.retired {
+            let mut ctx = retiree.retired.expect("the worker keeps its context");
+            assert_eq!(ctx.check_invariants(), Ok(()));
+            assert_eq!(ctx.heap().stats().shared, 4);
+            assert!(ctx.leaks().is_empty(), "{:?}", ctx.leaks());
+        }
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                ("job", "first".to_owned()),
+                ("take", "first end".to_owned()),
+                ("job", "second".to_owned()),
+            ]
+        );
+        // 検査モードの`fork_worker`は最後に退いたIDを使い回すので、`AsyncTakeJob`が1つ目の仕事のIDを退かせていれば、
+        // 2つ目の仕事は同じIDの下で動く (docs/spec/object-model.mdの「論理的な worker ID」)
+        let ids = ids.lock().unwrap();
+        assert_eq!(ids.len(), 2);
+        assert_eq!(ids[0], ids[1]);
+    }
 }

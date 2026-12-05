@@ -64,6 +64,9 @@ fn the_rows_are_partitioned() {
         Extern::AsyncShieldLeave,
         Extern::AsyncClaimScope,
         Extern::AsyncCancelMembers,
+        Extern::AsyncForkJob,
+        Extern::AsyncTakeJob,
+        Extern::AsyncDropJob,
         Extern::ChanNewRaw,
         Extern::ChanReserveSend,
         Extern::ChanPushRaw,
@@ -166,12 +169,12 @@ fn the_rows_are_partitioned() {
     }
     assert_eq!(
         (inline, called, par, atomic, task_called, task),
-        (45, 189, 1, 3, 88, 10)
+        (45, 189, 1, 3, 91, 7)
     );
     let rows = eml_nrt::entries::<eml_nrt::mode::Fast>()
         .filter(|e| e.symbol.starts_with("eml_x_") && !e.symbol.starts_with("eml_x_c_"))
         .count();
-    assert_eq!(rows, 325);
+    assert_eq!(rows, 328);
 }
 
 #[test]

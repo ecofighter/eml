@@ -1,3 +1,4 @@
+-- native-stats: skip (item 2: the native loop takes a compute job when the pass ends, before the tasks readied in that pass, so the peak differs)
 -- 仕事の `Lin` の結果は、呼んだタスクに移って届く。検査モードで漏れが出ない (docs/spec/stdlib.md の「`compute`」)。
 import Async (Async)
 import MutArray

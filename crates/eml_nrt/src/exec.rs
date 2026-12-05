@@ -12,7 +12,7 @@ use eml_sched::cells;
 use eml_sched::core::WorkerCore;
 use eml_sched::error::{RunFault, RuntimeError};
 use eml_sched::exec::{Exec, Halt};
-use eml_sched::job::{Done, Entry, EntryKind, Item, Root};
+use eml_sched::job::{Entry, EntryKind, Item, Root};
 use eml_sched::policy::Standard;
 
 use crate::arch::eml_enter;
@@ -364,7 +364,7 @@ enum Ended {
     Error(RuntimeError),
 }
 
-/// エントリが戻った後。取られた`par`の子の仕事の項は先に境目を確かめ、中断の途中なら`exit`でも内部の誤りにする。
+/// エントリが戻った後。仕事の項は先に境目を確かめ、中断の途中なら`exit`でも内部の誤りにする。
 /// ほかは`exit`の中断か、項の種類ごとの始末である。根の項は結果を始末し、タスクの項は預けた終わり方を
 /// `cells::finish`に渡してそれが起こすタスクを積み、仕事の項は結果を`WorkerCore::set_end`で置く
 /// (docs/spec/native.mdの「実行の始めと終わり」)。
@@ -386,9 +386,10 @@ unsafe fn returned<M: Engine>(
     entrances: &Entrances,
     argv: *mut Word,
 ) -> Result<(), Ended> {
-    if let Running::Job(Done::Join { .. }) = worker.cur.kind {
-        // 取られた`par`の子は、その場で動いた子と同じ境目の確かめを通る。中断の途中の`exit`もrunを終える`exit`に
-        // しない (docs/spec/native.mdの「`par`」)
+    if let Running::Job(_) = worker.cur.kind {
+        // 取られた`par`の子は、その場で動いた子と同じ境目の確かめを通る。`compute`の仕事も、VMでは左の子のない`par`の
+        // 右の子と同じ形で動くので、同じ確かめを通る。中断の途中の`exit`もrunを終える`exit`にしない
+        // (docs/spec/native.mdの「`par`」、docs/spec/vm.mdの「巻き戻しの手順」)
         par::at_boundary(ctx).map_err(|f| Ended::Error(fault(f)))?;
     }
     if ctx.yielding() != 0 {
@@ -447,8 +448,8 @@ unsafe fn returned<M: Engine>(
         }
         Running::Job(_) => {
             // 呼ぶ側の約束 (`run`の約束のK-4) により、結果は仕事のIDの下で参照を1つ持ち、ループが仕事のIDへ`share`
-            // できる。下ろしたコードがそれを守るのは、`Done::Join`の仕事の終わりが値で、退いたevidenceにしか届かない
-            // ためである (docs/spec/object-model.mdの「evidence の3つの物体」)。項は参照を1つ核へ渡し、その後は持たない
+            // できる。下ろしたコードがそれを守るのは、仕事の終わりが値で、退いたevidenceにしか届かないためである
+            // (docs/spec/object-model.mdの「evidence の3つの物体」)。項は参照を1つ核へ渡し、その後は持たない
             worker.core.set_end(result);
             Ok(())
         }
@@ -1721,8 +1722,8 @@ pub(crate) mod tasks {
         assert_eq!(finished.map(|f| f.exit), Ok(Some(3)));
     }
 
-    /// `compute`の仕事の項の中の`exit`は、その終了コードでrunを終え、仕事を待つタスクは再開しない。取られた`par`の子の
-    /// `exit`は内部の誤りである (docs/spec/native.mdの「`par`」)。
+    /// `compute`の仕事の項の中の`exit`は、取られた`par`の子の中と同じく、その終了コードでrunを終えず、内部の誤りで
+    /// runを止める。仕事を待つタスクは再開しない (docs/spec/vm.mdの「巻き戻しの手順」、docs/spec/native.mdの「タスク」)。
     #[test]
     fn an_exit_in_a_job_item_does_not_finish_the_job() {
         let resumed = Mutex::new(0);
@@ -1753,7 +1754,12 @@ pub(crate) mod tasks {
         };
         // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値だけを渡す
         let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
-        assert_eq!(finished.map(|f| f.exit), Ok(Some(4)));
+        assert_eq!(
+            finished.map(|f| f.exit),
+            Err(super::internal(
+                "an abort reached the boundary of a par child"
+            ))
+        );
         assert_eq!(*resumed.lock().unwrap(), 0);
     }
 

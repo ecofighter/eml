@@ -329,6 +329,6 @@ mod tests {
             .collect();
         expected.sort_by_key(|&(row, _)| row as usize);
         assert_eq!(marks, expected);
-        assert_eq!(marks.iter().filter(|&&(_, spends)| spends).count(), 74);
+        assert_eq!(marks.iter().filter(|&&(_, spends)| spends).count(), 77);
     }
 }

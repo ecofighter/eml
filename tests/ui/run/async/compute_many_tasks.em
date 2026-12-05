@@ -1,3 +1,4 @@
+-- native-stats: skip (item 2: the native loop takes a compute job when the pass ends, before the tasks readied in that pass, so the peak differs)
 -- いくつものタスクがそれぞれ `compute` で待つ間も、worker はほかのタスクと仕事を動かす
 -- (docs/spec/stdlib.md の「`compute`」)。
 import Async (Async)
