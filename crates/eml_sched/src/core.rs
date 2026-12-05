@@ -203,6 +203,18 @@ impl<P: Policy> WorkerCore<P> {
         }
     }
 
+    /// このworkerがdriverを持てば、待たずに1回それに問う (期限が今の`IoDriver::wait`)。driverから完了は取らず、番の
+    /// `Look`が`running`に数えられた後で集める。源に残った起こしもここで取る。メインのworkerを起こすとdriverのwakerも
+    /// 鳴るので、取らなければ源は読めるままになり、源を見張る`Park`は`run`を呼び続ける。メインのworkerの`Park`が
+    /// 呼ぶ`run`の始めに使う (docs/spec/runtime.mdの「メインのworkerの待ち」)。
+    pub(crate) fn look_once(&self) -> Result<(), RunFault> {
+        if self.hosting()?.existing().is_none() {
+            return Ok(());
+        }
+        let now = self.now_floor()?;
+        self.wait_in_driver(Some(now)).transpose().map(drop)
+    }
+
     /// 自分のhostであるworkerが、まだdriverを持たなければこのスレッドで作る。作れないworkerでは何もしない。
     pub(crate) fn make_driver(&self) -> Result<(), RunFault> {
         self.hosting()?.driver(&self.run, self.index, true)?;

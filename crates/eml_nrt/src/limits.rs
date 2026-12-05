@@ -37,6 +37,9 @@ impl Bounds {
 pub(crate) struct Limits {
     pub(crate) class: Limit,
     pub(crate) bounds: Option<Bounds>,
+    /// 最初の項を開くときにスタックを測るか。真になるのは分かれた席のメインのworkerだけで、測ると偽に戻る。runの始めに
+    /// 測らないのは、固定したタスクを始めないrunがその値を使わないからである (docs/spec/native.mdの「メインのworker」)
+    pub(crate) later: bool,
 }
 
 impl Limits {
@@ -45,6 +48,7 @@ impl Limits {
         Limits {
             class: Limit::Stops,
             bounds,
+            later: false,
         }
     }
 }

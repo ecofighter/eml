@@ -28,7 +28,8 @@ mod stands {
         AsyncOpReady, AsyncOpenScope, AsyncPark, AsyncParkDrain, AsyncParkIo, AsyncParkIoUntil,
         AsyncParkRecv, AsyncParkSend, AsyncParkSignal, AsyncParkTime, AsyncReady, AsyncRootResult,
         AsyncRootStart, AsyncShieldEnter, AsyncShieldLeave, AsyncSpendBudget, AsyncStartInRaw,
-        AsyncStartRaw, AsyncTakeJob, AsyncTakeResult, AsyncTaskCell,
+        AsyncStartMainRaw, AsyncStartOffMainRaw, AsyncStartRaw, AsyncTakeJob, AsyncTakeResult,
+        AsyncTaskCell,
     };
     use crate::exec::tasks::{
         Room, Stand, Stands, config, current, one_task, run_configured, run_stands, unit_result,
@@ -1578,6 +1579,116 @@ mod stands {
             error.to_string(),
             "deadlock: every task is waiting and no timer is pending"
         );
+    }
+
+    /// 固定したタスクの項の中で読んだ、メインのworkerの`Signs::stack`と、そのときのスタックポインタ。
+    type Published = (Option<(usize, usize)>, usize);
+
+    /// 固定したタスクの代役のrunで、タスクごとにそれを動かしたworkerを返す。worker 0のタスク1は`AsyncStartMainRaw`で
+    /// タスク2を固定して始める。メインのworkerのタスク2は、`AsyncStartRaw`でタスク3を、開いたスコープに
+    /// `AsyncStartInRaw`でタスク4を、`AsyncStartOffMainRaw`でタスク5を始め、スコープを閉じて待つ。3と4は固定を
+    /// 引き継ぎ、5は引き継がない (docs/spec/vm.mdの「`Async` のタスク」)。タスク2の項の中で読んだ、メインのworkerが
+    /// フックに書いたスタックの組と、そのときのスタックポインタも返す。
+    ///
+    /// # Safety
+    /// 16 MiBのスタックのスレッドで呼ぶ。
+    unsafe fn pinned_starts(
+        workers: usize,
+    ) -> (
+        Vec<(i64, u32)>,
+        Option<Published>,
+        eml_sched::config::Finished,
+    ) {
+        let ran = Mutex::new(Vec::new());
+        let published = Mutex::new(None);
+        let scope = AtomicU64::new(0);
+        let stands = Stands {
+            main: tasks(1),
+            start: Stand::raw(|ctx, argv| {
+                // SAFETY: `start`の項の中である
+                let g = unsafe { closure(argv) };
+                // SAFETY: エントリの外である
+                let (me, pair) = unsafe {
+                    on(ctx, |_, worker| {
+                        let me = worker.core.index();
+                        (me, worker.core.signs().stack(me))
+                    })
+                };
+                ran.lock().unwrap().push((g, me));
+                if g == 2 {
+                    *published.lock().unwrap() = Some((pair, crate::arch::stack_pointer()));
+                }
+                // SAFETY: 代役はタスクの項の中で、即値の閉包と継続を渡し、ハンドルは行が返したものである
+                unsafe {
+                    match g {
+                        1 => {
+                            let h = AsyncStartMainRaw(ctx, Word::imm(2));
+                            AsyncDetach(ctx, h);
+                        }
+                        2 => {
+                            let h = AsyncStartRaw(ctx, Word::imm(3));
+                            AsyncDetach(ctx, h);
+                            let h = AsyncStartOffMainRaw(ctx, Word::imm(5));
+                            AsyncDetach(ctx, h);
+                            let s = AsyncOpenScope(ctx, unit());
+                            scope.store(s as u64, Ordering::SeqCst);
+                            let h = AsyncStartInRaw(ctx, s, Word::imm(4));
+                            AsyncDetach(ctx, h);
+                            let c = AsyncCloseScope(ctx, s);
+                            AsyncPark(ctx, c, Word::imm(20));
+                            return;
+                        }
+                        _ => {}
+                    }
+                    AsyncFinishOk(ctx, Word::UNIT);
+                }
+            }),
+            resume: Stand::raw(|ctx, _| {
+                let s = scope.load(Ordering::SeqCst) as i64;
+                // SAFETY: 代役はタスクの項の中で、即値を渡す
+                unsafe {
+                    AsyncLeaveScope(ctx, s);
+                    AsyncFinishOk(ctx, Word::UNIT);
+                }
+            }),
+            resume_io: Stand::idle(),
+            job: Stand::idle(),
+        };
+        // SAFETY: 代役は行のエントリだけを使う
+        let finished = unsafe { run_stands(&stands, workers, Sched::Sequential) }.unwrap();
+        drop(stands);
+        let mut ran = ran.into_inner().unwrap();
+        ran.sort();
+        (ran, published.into_inner().unwrap(), finished)
+    }
+
+    /// 固定して始めたタスクと、それが始めて固定を引き継ぐタスクはメインのworkerで動き、`start_off_main`の行で始めた
+    /// タスクはworker 1..N-1の輪 (workerが1つならworker 0) で動く。メインのworkerはN番目である。
+    /// `Finished.pinned_tasks`は固定した3つを数える (docs/spec/runtime.mdの「メインのworker」)。メインのworkerは
+    /// 最初の項を開くときに呼ぶスレッドを測り、その組をフックに書く。そのため、固定したタスクの項の中の`Signs::stack`は
+    /// その16 MiBのスレッドの組を返す。`base`は項のスタックポインタより下にあり、`top`は測ったときのスタックポインタ
+    /// なので、項のスタックポインタの近くにある (docs/spec/native.mdの「タスクの上限」)。
+    #[test]
+    fn a_pinned_start_and_its_children_run_on_the_main_worker() {
+        for (workers, off) in [(1, 0), (2, 1)] {
+            let main = workers as u32;
+            // SAFETY: 16 MiBのスレッドで呼ぶ
+            let (ran, published, finished) =
+                crate::stack::tests::on_a_large_thread(|| unsafe { pinned_starts(workers) });
+            let (pair, sp) = published.expect("the pinned task ran");
+            let (base, top) = pair
+                .unwrap_or_else(|| panic!("workers {workers}: the main worker published no stack"));
+            assert!(
+                base < sp && sp - base < 16 << 20 && sp.abs_diff(top) < 1 << 20,
+                "workers {workers}: {base:#x} {sp:#x} {top:#x}"
+            );
+            assert_eq!(
+                ran,
+                [(1, 0), (2, main), (3, main), (4, main), (5, off)],
+                "workers {workers}"
+            );
+            assert_eq!(finished.pinned_tasks, 3, "workers {workers}");
+        }
     }
 
     /// `eml_fatal`へ進むテスト。AddressSanitizerのジョブは`-- --skip fatal::`でこれを飛ばす (docs/implementation/testing.mdの

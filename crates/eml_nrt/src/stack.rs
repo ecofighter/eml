@@ -74,9 +74,24 @@ fn lowest(_top: usize) -> Option<usize> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::caller;
     use crate::arch;
+
+    /// `f`を16 MiBのスタックのスレッドで呼ぶ。分かれた席のメインのworkerは呼ぶスレッドで動き、最初の項でそのスタックを
+    /// 測って、4 MiB以下ならrunを止める。だから固定したタスクを始めるテストは、ここでrunを呼ぶ
+    /// (docs/spec/native.mdの「メインのworker」)。代役のrunだけが使うので、Miriでは組まない。
+    #[cfg(not(miri))]
+    pub(crate) fn on_a_large_thread<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(16 << 20)
+                .spawn_scoped(scope, f)
+                .unwrap()
+                .join()
+                .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+        })
+    }
 
     /// `caller`の組が、呼んだ所のスタックポインタを挟むことを確かめ、組の幅を返す。
     fn check_here() -> usize {
@@ -178,6 +193,70 @@ mod tests {
             .join()
             .unwrap();
         assert_eq!(ran, 0, "the entry ran on a small calling thread");
+        assert_eq!(
+            result,
+            Err(RuntimeError::Fault {
+                fault: RunFault::Internal(TOO_SMALL),
+                function: NATIVE_CODE.to_string(),
+                at: None,
+            })
+        );
+    }
+
+    /// 分かれた席のrunを、4 MiBより小さいスタックの呼ぶスレッドから始める。worker 0のタスク1が固定したタスク2を
+    /// `AsyncStartMainRaw`で始めると、メインのworkerは最初の項で呼ぶスレッドを測り、タスク2に入らずにrunを止める
+    /// (docs/spec/native.mdの「メインのworker」)。
+    /// 代役のrunは`eml_enter`を通るので、Miriでは組まない。
+    #[cfg(not(miri))]
+    #[test]
+    fn a_small_calling_thread_refuses_a_pinned_start() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        use eml_rt::Word;
+        use eml_sched::config::Sched;
+        use eml_sched::error::{RunFault, RuntimeError};
+
+        use crate::exec::tasks::{Stand, Stands, one_task, run_stands};
+        use crate::rows::task::async_::{AsyncDetach, AsyncFinishOk, AsyncStartMainRaw};
+        use crate::run::TOO_SMALL;
+        use crate::worker::NATIVE_CODE;
+
+        // glibcは求めた大きさの4倍までのスタックを渡すので、1 MiBを求めれば4 MiBを超えない
+        const SIZE: usize = 1 << 20;
+        let pinned = AtomicBool::new(false);
+        let result = std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(SIZE)
+                .spawn_scoped(scope, || {
+                    let stands = Stands {
+                        main: one_task(|_| Word::imm(1)),
+                        start: Stand::raw(|ctx, argv| {
+                            // SAFETY: `start`の項の語である
+                            if unsafe { argv.read() } == Word::imm(1) {
+                                // SAFETY: 代役はタスクの項の中で、即値の閉包を渡し、ハンドルは行が返したものである
+                                unsafe {
+                                    let h = AsyncStartMainRaw(ctx, Word::imm(2));
+                                    AsyncDetach(ctx, h);
+                                    AsyncFinishOk(ctx, Word::UNIT);
+                                }
+                            } else {
+                                pinned.store(true, Ordering::SeqCst);
+                                // SAFETY: 代役はタスクの項の中で、即値を預ける
+                                unsafe { AsyncFinishOk(ctx, Word::UNIT) };
+                            }
+                        }),
+                        resume: Stand::idle(),
+                        resume_io: Stand::idle(),
+                        job: Stand::idle(),
+                    };
+                    // SAFETY: 代役は行のエントリだけを使う
+                    unsafe { run_stands(&stands, 1, Sched::Sequential) }
+                })
+                .unwrap()
+                .join()
+                .unwrap()
+        });
+        assert!(!pinned.load(Ordering::SeqCst), "the pinned task ran");
         assert_eq!(
             result,
             Err(RuntimeError::Fault {

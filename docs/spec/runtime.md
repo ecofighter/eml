@@ -216,7 +216,7 @@ runは、runのどのスレッドも始まる前に呼ぶスレッドで、`RunC
 
 待ちは、`Park::wait(timeout, pending)`の1回の呼び出しである。`timeout`は、`Pending::run`が返す`Wait`と同じ上限である。
 
-- `Pending::run`は、メインのworkerが起きていればその番を動かす。メインのworkerがまた眠ったら、下に書く上限を運ぶ`Wait`を、ループが終わったら`Stopping`を返す。`Stopping`は待ちが終わるまで続く。`Stopping`の後、その待ちのどの`run`も、どのビルドでも`Guard`に尋ねずにすぐ`Stopping`と答えるので、呼び続ける`Park`は終わりを遅らせるだけである。`Guard`が`run`を通すのは待ちの中からだけで、`run`の中からは通さない。通さないときは`Busy`を返す
+- `Pending::run`は、メインのworkerが起きていればその番を動かす。`Park`が呼ぶ`run`は、メインのworkerがdriverを持てば、まず待たずに1回driverに問う (期限が今以前の`wait`)。driverから完了は取らず、集めるのは、`running`に数えられた後の番の`Look`である。この問いは源に残った起こしも取る。メインのworkerを起こすとdriverのwakerも鳴るので、取らなければ源は読めるままになり、源を見張る`Park`は`run`を呼び続ける。メインのworkerがまた眠ったら、下に書く上限を運ぶ`Wait`を、ループが終わったら`Stopping`を返す。`Stopping`は待ちが終わるまで続く。`Stopping`の後、その待ちのどの`run`も、どのビルドでも`Guard`に尋ねずにすぐ`Stopping`と答えるので、呼び続ける`Park`は終わりを遅らせるだけである。`Guard`が`run`を通すのは待ちの中からだけで、`run`の中からは通さない。通さないときは`Busy`を返す
 - `Pending::default_wait`は、メインのworkerがdriverを持てばその中で自分の区画のいちばん早い期限まで (期限がなければ期限なしに)、持たなければ眠った形が終わるまで欄の条件変数で待つ。完了と期限の来たタイマーは、待ちの後に眠りを終えたメインのworkerの番が集める
 - `Pending::io`は、メインのworkerのdriverのOSの源を返す。driverを作る前、仮想の時計、Windowsでは`None`である
 - `Pending::set_holds`は`holds`を書き、下ろすとworker 0を起こす (「ゲート」)。`Pending::poke`と`Pending::release_gate`は「ゲート」が定める

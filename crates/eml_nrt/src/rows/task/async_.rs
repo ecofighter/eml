@@ -46,7 +46,8 @@ enum Target {
 }
 
 /// 閉包`g`のタスクをスコープ`target`に置き、そのハンドルと、持ち主が自分なら始める仕事を返す。`spawner`は今の項の
-/// IDである。スコープが閉じているか、もう離れたものなら、何もせずに`None`を返し、`g`の参照は呼ぶ側に残る。
+/// IDである。`pinned`なら登録表はタスクをメインのworkerに固定したものとして数える。スコープが閉じているか、もう
+/// 離れたものなら、何もせずに`None`を返し、`g`の参照は呼ぶ側に残る。
 ///
 /// # Safety
 /// `TaskCx`の約束。`g`は閉包で、呼ぶ側はその参照を1つ渡す。
@@ -54,6 +55,7 @@ unsafe fn start<M: eml_rt::Mode>(
     cx: &mut TaskCx<'_, M>,
     target: Target,
     owner: u32,
+    pinned: bool,
     g: Word,
 ) -> Result<Option<(Word, Option<Runnable>)>, Aside> {
     // `Registry::start`は登録表のlockの下で閉包に印を付けるので、ほかのスレッドから受けた解放はlockの前に取り込む
@@ -75,7 +77,7 @@ unsafe fn start<M: eml_rt::Mode>(
             // workerである。C2: `g`は呼ぶ側の約束により閉包の参照で、セッションの根は渡さない。C3: 登録表はこのrunの
             // もので、lockを持つ間は核のメソッドを呼ばない
             Some(scope) => {
-                unsafe { registry.start(cx.ctx, &here, scope, spawner, owner, g, &[], false) }?
+                unsafe { registry.start(cx.ctx, &here, scope, spawner, owner, g, &[], pinned) }?
             }
             None => None,
         }
@@ -88,6 +90,44 @@ unsafe fn start<M: eml_rt::Mode>(
     Ok(Some((handle, run)))
 }
 
+/// 今のタスクのスコープに置くタスクの固定。
+#[derive(Clone, Copy, PartialEq)]
+enum Pin {
+    /// 今のタスクの固定を引き継ぐ。
+    Inherit,
+    /// メインのworkerに固定する。
+    Main,
+    /// 固定しない。
+    OffMain,
+}
+
+/// 今のタスクのスコープに閉包`g`のタスクを置き、ハンドルを返す。固定したタスクが始めるタスクも固定するが、
+/// `OffMain`は引き継がない。固定したタスクの仕事をメインのworkerの外へ出せるようにするためである
+/// (docs/spec/vm.mdの「`Async` のタスク」)。
+///
+/// # Safety
+/// `start`と同じ。
+unsafe fn start_here<M: eml_rt::Mode>(
+    cx: &mut TaskCx<'_, M>,
+    pin: Pin,
+    g: Word,
+) -> Result<Word, Aside> {
+    let cell = cx.cell()?;
+    let (scope, inherited) = {
+        let mut registry = cx.core.shared().lock();
+        let pinned = registry.pinned(cell)?;
+        (registry.current_of(cell)?, pinned)
+    };
+    let pinned = (inherited || pin == Pin::Main) && pin != Pin::OffMain;
+    // 持ち主は登録表のlockの外で選ぶ。lockを持つ間は核のメソッドを呼ばない
+    let owner = cx.core.next_owner(pinned);
+    // SAFETY: 呼ぶ側の約束
+    let (handle, run) = opened(unsafe { start(cx, Target::Cell(scope), owner, pinned, g) }?)?;
+    // ほかのworkerに置いたタスクは、`Place`を受けた持ち主が始める
+    schedule_some(cx, run);
+    Ok(handle)
+}
+
 /// 今のタスクの今のスコープは閉じていないので、そこに置く`start`は`None`を返さない。返せば内部の誤りである。
 fn opened<T>(started: Option<T>) -> Result<T, Aside> {
     started.ok_or(Aside::internal("a task starts in a closed scope"))
@@ -96,17 +136,24 @@ fn opened<T>(started: Option<T>) -> Result<T, Aside> {
 task_rows! {
     pub(crate) const ASYNC_ENTRIES, ASYNC_MARKS;
 
-    /// 今のタスクのスコープに閉包`g`のタスクを置き、ハンドルを返す。持ち主はworker 1..N-1を順に回る。固定した
-    /// タスクはまだネイティブのコードにないので、固定しない持ち主を求める (docs/spec/runtime.mdの「メインのworker」)。
+    /// 今のタスクのスコープに閉包`g`のタスクを置き、ハンドルを返す。固定しないタスクの持ち主はworker 1..N-1を順に
+    /// 回り、固定したタスクの持ち主はメインのworkerである。今のタスクの固定を引き継ぐ
+    /// (docs/spec/runtime.mdの「メインのworker」)。
     [spends] fn AsyncStartRaw(cx, g: tobj) -> obj {
-        let cell = cx.cell()?;
-        let scope = cx.core.shared().lock().current_of(cell)?;
-        let owner = cx.core.next_owner(false);
         // SAFETY: `TaskCx`の約束。`g`は生成したコードが渡す閉包の参照である
-        let (handle, run) = opened(unsafe { start(cx, Target::Cell(scope), owner, g) }?)?;
-        // ほかのworkerに置いたタスクは、`Place`を受けた持ち主が始める
-        schedule_some(cx, run);
-        Ok(handle)
+        unsafe { start_here(cx, Pin::Inherit, g) }
+    }
+
+    /// `AsyncStartRaw`と同じだが、タスクをメインのworkerに固定する。
+    [spends] fn AsyncStartMainRaw(cx, g: tobj) -> obj {
+        // SAFETY: `AsyncStartRaw`と同じ
+        unsafe { start_here(cx, Pin::Main, g) }
+    }
+
+    /// `AsyncStartRaw`と同じだが、今のタスクが固定したものでもタスクを固定しない。
+    [spends] fn AsyncStartOffMainRaw(cx, g: tobj) -> obj {
+        // SAFETY: `AsyncStartRaw`と同じ
+        unsafe { start_here(cx, Pin::OffMain, g) }
     }
 
     /// 根のスコープを開き、そこに閉包`g`のタスクをこのworkerで置き、そのハンドルを返す。根は`main`の項からだけ始まる。
@@ -118,7 +165,7 @@ task_rows! {
         let root = cx.core.shared().lock().open_root()?;
         let me = cx.core.index();
         // SAFETY: `TaskCx`の約束。`g`は生成したコードが渡す閉包の参照である
-        let (handle, run) = opened(unsafe { start(cx, Target::Cell(root), me, g) }?)?;
+        let (handle, run) = opened(unsafe { start(cx, Target::Cell(root), me, false, g) }?)?;
         let run = run.ok_or(Aside::internal("a root task is placed elsewhere"))?;
         cx.core.schedule(run);
         cx.core.set_root(root);
@@ -304,11 +351,12 @@ task_rows! {
     /// 閉じているか離れたものなら、VMと同じく、閉包を呼ばずに手放してからpanic `the scope is closed`を起こす
     /// (docs/spec/vm.mdの「`Async` のタスク」)。
     [spends] fn AsyncStartInRaw(cx, s: int, g: tobj) -> obj {
-        // VMと同じく、タスクの外では内部の誤りである
-        cx.cell()?;
-        let owner = cx.core.next_owner(false);
+        // VMと同じく、タスクの外では内部の誤りである。今のタスクの固定を引き継ぐ
+        let cell = cx.cell()?;
+        let pinned = cx.core.shared().lock().pinned(cell)?;
+        let owner = cx.core.next_owner(pinned);
         // SAFETY: `TaskCx`の約束。`g`は生成したコードが渡す閉包の参照である
-        let started = unsafe { start(cx, Target::Coded(s), owner, g) }?;
+        let started = unsafe { start(cx, Target::Coded(s), owner, pinned, g) }?;
         let Some((handle, run)) = started else {
             // SAFETY: `start`は閉じたスコープで`g`に触れないので、行が渡された参照をまだ持つ。`g`は今の項のIDの下にある
             unsafe { cx.ctx.heap_mut().decref(g) }.map_err(RunFault::from)?;

@@ -244,15 +244,10 @@ fn execute_in(
     let linked = eml_test_support::link(program);
     let outcome = match engine {
         Engine::Vm => execute(program, &linked, &config, host.into_ref()),
+        // ネイティブのコードは設定のシグナルの予定、時計、メインのworkerの`Park`をVMと同じに読む。メインのworkerは
+        // runを呼ぶスレッドで動くので、GUIのstubの`Park`もそのスレッドで回る (docs/implementation/testing.mdの
+        // 「ネイティブで流す」)
         Engine::Native => {
-            // ネイティブのコードは設定のシグナルの予定と時計をVMと同じに読むが、GUIの印は無視する。その印のあるファイルを
-            // 流すと、気付かれずに違う条件で2つの実行系を比べることになる (docs/implementation/testing.mdの
-            // 「ネイティブで流す」)
-            assert!(
-                !marks.gui_stub,
-                "{}: native code ignores the gui marks",
-                path.display()
-            );
             eml_test_support::execute_native(program, &linked, &config, host.into_ref())
         }
     };
@@ -1123,7 +1118,7 @@ fn assert_checked_native_agrees(file: &NativeFile, run_fail: bool, sched: Sched,
     let native = run(Engine::Native);
     let suffix = &file.suffix;
     let label = "checked native code";
-    let compare = checked_native_compare(file.marks, file.program.forks());
+    let compare = checked_native_compare(file.marks, file.program.forks(), &native, &vm);
     assert_native_agrees(suffix, label, &native, &vm, compare);
     if !file.marks.native_stats_skip {
         return;
@@ -1142,12 +1137,21 @@ fn assert_checked_native_agrees(file: &NativeFile, run_fail: bool, sched: Sched,
     );
 }
 
-/// 手順6で、印`marks`のファイルのVMとネイティブの検査モードのrunを比べる`RunStats`の欄。`forks`はプログラムが`par`を
-/// 持つかである。本物の時計のrunの数は、OSがpipeのデータを読みに分ける分け方に従うので、同じ実行系の2つのrunでも
-/// 違う。そのため比べない。`native-stats: skip`の印のファイルも比べない (docs/implementation/testing.mdの
-/// 「ネイティブで流す」)。
-fn checked_native_compare(marks: &Marks, forks: bool) -> Compare {
-    if marks.real_clock || marks.native_stats_skip {
+/// 手順6で、印`marks`のファイルのVMとネイティブの検査モードのrun (`native`と`vm`) を比べる`RunStats`の欄。`forks`は
+/// プログラムが`par`を持つかである。本物の時計のrunの数は、OSがpipeのデータを読みに分ける分け方に従うので、同じ
+/// 実行系の2つのrunでも違う。そのため比べない。`native-stats: skip`の印のファイルも比べない。2つのrunが`exit`で
+/// 終わり、どちらかが固定したタスクを始めていれば、それも比べない。メインのworkerは呼ぶスレッドでworker 0のスレッドと
+/// 並んで動くので、workerが1つでも、`exit`がほかのタスクを捨てる位置は本当のタイミングで決まる
+/// (docs/implementation/testing.mdの「ネイティブで流す」)。
+fn checked_native_compare(marks: &Marks, forks: bool, native: &Ran, vm: &Ran) -> Compare {
+    let runs = [native, vm];
+    let pinned_exit = runs.iter().all(|ran| matches!(ran.result, Ok(Some(_))))
+        && runs.iter().any(|ran| {
+            ran.finished
+                .as_ref()
+                .is_some_and(|finished| finished.pinned_tasks > 0)
+        });
+    if marks.real_clock || marks.native_stats_skip || pinned_exit {
         Compare::Nothing
     } else {
         Compare::EngineIndependent { forks }
@@ -2186,10 +2190,48 @@ fn a_real_clock_file_is_compared_without_stats() {
         real_clock: true,
         ..Default::default()
     };
-    assert_eq!(checked_native_compare(&real, false), Compare::Nothing);
+    let ran = finished_with(RunStats::default());
     assert_eq!(
-        checked_native_compare(&Marks::default(), true),
+        checked_native_compare(&real, false, &ran, &ran),
+        Compare::Nothing
+    );
+    assert_eq!(
+        checked_native_compare(&Marks::default(), true, &ran, &ran),
         Compare::EngineIndependent { forks: true }
+    );
+}
+
+/// `exit`で終わり、固定したタスクを始めたrunは、手順6で数を比べない。`exit`で終わっても固定したタスクのないrunと、
+/// 固定したタスクがあっても`exit`で終わらないrunは比べる。
+#[test]
+fn a_pinned_run_ending_in_exit_is_compared_without_stats() {
+    let ran = |exit: bool, pinned: u64| {
+        let mut ran = finished_with(RunStats::default());
+        if exit {
+            ran.result = Ok(Some(4));
+        }
+        if let Some(finished) = ran.finished.as_mut() {
+            finished.pinned_tasks = pinned;
+        }
+        ran
+    };
+    let marks = Marks::default();
+    let compared = Compare::EngineIndependent { forks: false };
+    assert_eq!(
+        checked_native_compare(&marks, false, &ran(true, 1), &ran(true, 0)),
+        Compare::Nothing
+    );
+    assert_eq!(
+        checked_native_compare(&marks, false, &ran(true, 0), &ran(true, 2)),
+        Compare::Nothing
+    );
+    assert_eq!(
+        checked_native_compare(&marks, false, &ran(true, 0), &ran(true, 0)),
+        compared
+    );
+    assert_eq!(
+        checked_native_compare(&marks, false, &ran(false, 1), &ran(false, 1)),
+        compared
     );
 }
 

@@ -56,6 +56,8 @@ native = [
 ]
 [eml_io]
 tls = ["dep:eml_tls"]
+[eml_native]
+gui-native = ["eml_rows/gui-native"]
 [eml_rows]
 tls = ["dep:eml_tls"]
 gui = ["dep:eml_gui"]

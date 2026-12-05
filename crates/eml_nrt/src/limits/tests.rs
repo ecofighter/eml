@@ -595,7 +595,8 @@ mod hooks {
     };
 
     /// worker 1のタスクが、項の中にいるworker 0の`Signs::stack`を読む。どちらの始めたworkerも、自分の組を
-    /// 書いてある。分かれた席のメインのworkerは測っていないので、`None`を読む。worker 0が門を待つ間に
+    /// 書いてある。分かれた席のメインのworkerは最初の項を開くときに測るが、このrunは固定したタスクを始めないので
+    /// 測っておらず、`None`を読む (docs/spec/native.mdの「タスクの上限」)。worker 0が門を待つ間に
     /// worker 1が代役に着かなければ、このテストは落ちずに止まったままになる。
     #[test]
     fn the_stack_bounds_are_read_from_another_thread() {
@@ -642,6 +643,9 @@ mod hooks {
                 "worker {k}: {sp:#x} is outside {base:#x}..{top:#x}"
             );
         }
-        assert_eq!(main, None, "the main worker is not measured");
+        assert_eq!(
+            main, None,
+            "the main worker has opened no item, so it has published no stack"
+        );
     }
 }

@@ -28,20 +28,6 @@ fn blocking_c_is_rejected() {
     );
 }
 
-/// 断る形の2つ、まだ下ろさないタスクの行`Std.Async.start_main_raw`とblockingのCの関数を持つプログラム。
-const TWO_FORMS: &str = "import Async (Async)\n\
-     import Async\n\
-     \n\
-     extern \"C\" blocking symbol \"eml_fixture_add_i32\" add : Int as int -> Int as int -> <IO, Panic, Async> Int as int\n\
-     \n\
-     main : Unit -> <IO, Panic, Async> Unit\n\
-     main () =\n  let n = Async.run_on_main (fn () -> add 1 2)\n  println (show n)\n";
-
-#[test]
-fn forms_are_sorted_and_distinct() {
-    assert_eq!(forms(TWO_FORMS), [Form::AsyncRow, Form::BlockingC]);
-}
-
 /// タスクの行と`Par`のほかのどの行も、インラインに展開するか呼ぶかで下ろす。`Std.Atomic`の`add`、`load`、`store`は
 /// タスクの行だが、アトミックな命令に下ろし、`TASK`のタスクの行は呼ぶ。
 #[test]

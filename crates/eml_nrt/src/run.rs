@@ -55,6 +55,15 @@ fn internal(what: &'static str) -> RuntimeError {
     fault(RunFault::Internal(what))
 }
 
+/// 呼ぶスレッドのスタックの`base`と`top`を測る。`base`と`top`の間が`CALLER_LEAST`以下なら、そのスレッドではコードを
+/// 動かさないので`TOO_SMALL`の誤りを返す。合わせた席ではrunの始めに、分かれた席ではメインのworkerが最初の項で
+/// 呼ぶ (docs/spec/native.mdの「メインのworker」)。
+pub(crate) fn caller_stack() -> Result<(usize, usize), RuntimeError> {
+    stack::caller()
+        .filter(|&(base, top)| top - base > CALLER_LEAST)
+        .ok_or_else(|| internal(TOO_SMALL))
+}
+
 /// `image`のプログラムを、スケジューラのrunの手順 (`eml_sched::sequence::run`) で走らせる。`config.seat`の席で動き、
 /// 合わせた席では呼ぶスレッドがworker 0である。`driver`は、渡せばworker 0のdriverになる。
 ///
@@ -120,17 +129,10 @@ pub unsafe fn run<M: Engine>(
     driver: Option<Box<dyn IoDriver>>,
 ) -> Result<Finished, RuntimeError> {
     // 合わせた席では呼ぶスレッドでworker 0が動くので、どのスレッドも始まる前にそのスタックを1回だけ測る。分かれた
-    // 席ではここで測らない。メインのworkerは、測っていない上限ではコードを動かさない
-    // (docs/spec/native.mdの「実行の始めと終わり」)
+    // 席ではここで測らない。メインのworkerは固定したタスクだけを動かし、最初の項で測る。固定したタスクのないrunは
+    // 呼ぶスレッドを測らない (docs/spec/native.mdの「メインのworker」)
     let merged = config.seat == Seat::Merged;
-    let caller = if merged {
-        let Some(pair) = stack::caller().filter(|&(base, top)| top - base > CALLER_LEAST) else {
-            return Err(internal(TOO_SMALL));
-        };
-        Some(pair)
-    } else {
-        None
-    };
+    let caller = if merged { Some(caller_stack()?) } else { None };
     // 表と読み込み時の値は、どのfactoryより前に作る。factoryはrunの外で失敗しない
     // SAFETY: 呼ぶ側の約束
     let tables = unsafe { Tables::new(image) };
@@ -207,8 +209,8 @@ impl<M: Mode> NativeWorkers<'_, M> {
 
     /// `place`のworkerのスタックの`base`と`top`と、`base`から`hard`までの余白。始めたスレッドは今のスタックポインタを
     /// `top`とし、そこから予約の大きさを引いて`base`とする。合わせた席の呼ぶスレッドは測った組を使い、分かれた席の
-    /// 呼ぶスレッド (メインのworker) は測っていないので`None`である。始めたスレッドの`top`は、本当のスタックの上端より
-    /// このフレームまでの分だけ低いことがある。その差は余白に収まる (docs/spec/native.mdの「安全点」)。
+    /// 呼ぶスレッド (メインのworker) はまだ測っていないので`None`で、最初の項で測る。始めたスレッドの`top`は、本当の
+    /// スタックの上端よりこのフレームまでの分だけ低いことがある。その差は余白に収まる (docs/spec/native.mdの「安全点」)。
     fn stack_of(&self, place: Place) -> Option<((usize, usize), usize)> {
         if place == self.calling() {
             self.caller.map(|pair| (pair, CALLER_HARD_MARGIN))
@@ -264,11 +266,14 @@ impl<'r, M: Engine> Workers for NativeWorkers<'r, M> {
         };
         drop(env);
         let mut worker = Worker::new(core, self.tables, self.drivers);
-        // 測ったworkerだけが、自分のスタックの組をフックの値に書く。分かれた席のメインのworkerは測っていないので書かず、
-        // その上限ではどのコードも止まる (docs/spec/native.mdの「タスクの上限」)
-        if let Some(((base, top), margin)) = stack {
-            worker.core.set_stack(base, top);
-            worker.limits = Limits::new(Some(Bounds::new(base, margin)));
+        // 測ったworkerだけが、自分のスタックの組をフックの値に書く。分かれた席のメインのworkerはまだ測っていないので
+        // ここでは書かず、最初の項で測って書く (docs/spec/native.mdの「メインのworker」)
+        match stack {
+            Some(((base, top), margin)) => {
+                worker.core.set_stack(base, top);
+                worker.limits = Limits::new(Some(Bounds::new(base, margin)));
+            }
+            None => worker.limits.later = true,
         }
         limits::set(&mut worker, &mut *ctx, Limit::Stops);
         // worker 0のほかのヒープは、作ったときの仕事を数えない。VMがほかのworkerのヒープを数えるのと同じである

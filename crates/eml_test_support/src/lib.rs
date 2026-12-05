@@ -489,8 +489,7 @@ pub fn execute_finished(
     }
 }
 
-/// ネイティブのテストの実行は、どれもこれを通る。runは`NATIVE_CALLER_STACK`のスタックを持つスレッドで呼ぶ。テストの
-/// スレッドのスタックの大きさはテストの道具が決めるので、呼ぶスレッドを使うrunが頼れる大きさをここで1つに決める。
+/// ネイティブのテストの実行は、どれもこれを通る。runは`on_native_caller`のスレッドで呼ぶ。
 #[cfg(feature = "run")]
 pub fn execute_native(
     program: &eml_lir::Trusted,
@@ -498,13 +497,20 @@ pub fn execute_native(
     config: &RunConfig,
     host: HostRef,
 ) -> Result<Finished, RuntimeError> {
+    on_native_caller(|| eml_native::execute(program, linked, config, host, native_options()))
+}
+
+/// `f`を`NATIVE_CALLER_STACK`のスタックを持つスレッドで呼び、その値を返す。`f`のpanicはそのまま呼ぶ側へ伝える。テストの
+/// スレッドのスタックの大きさはテストの道具が決めるので、呼ぶスレッドを使うrunが頼れる大きさをここで1つに決める。
+/// 分かれた席のメインのworkerは呼ぶスレッドで動くので、ネイティブのrunを呼ぶテストは、`execute_native`を通るか、
+/// runを呼ぶ本体をここで動かす (docs/spec/native.mdの「メインのworker」)。
+#[cfg(feature = "run")]
+pub fn on_native_caller<R: Send>(f: impl FnOnce() -> R + Send) -> R {
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .name("eml-native-caller".to_string())
             .stack_size(NATIVE_CALLER_STACK)
-            .spawn_scoped(scope, || {
-                eml_native::execute(program, linked, config, host, native_options())
-            })
+            .spawn_scoped(scope, f)
             .expect("the thread of a native run starts")
             .join()
             .unwrap_or_else(|payload| std::panic::resume_unwind(payload))

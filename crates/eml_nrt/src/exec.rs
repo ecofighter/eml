@@ -21,6 +21,7 @@ use crate::image::{Door, Entrances};
 use crate::limits;
 use crate::mode::Engine;
 use crate::par;
+use crate::run;
 use crate::worker::{At, Current, NATIVE_CODE, Running, Worker};
 
 /// タスクの項と仕事の項に入るときの`argv`の語の数。`Entry`の腕は3語まで書く。`argv[0]`に閉包か継続を書き、再開では
@@ -200,6 +201,14 @@ unsafe fn opened<M: Engine>(
 ) -> Result<Door, RuntimeError> {
     // SAFETY: 呼ぶ側の約束。この2つの借用は、この関数が戻ると終わる
     let (ctx, worker) = unsafe { (&mut *ctx_of(this), &mut *worker_of(this)) };
+    // 分かれた席のメインのworkerの最初の項は固定したタスクである。呼ぶスレッドのスタックをここで1回だけ測り、
+    // 小さすぎればタスクにもヒープにも触れる前にrunを止める (docs/spec/native.mdの「メインのworker」)
+    if worker.limits.later {
+        let (base, top) = run::caller_stack()?;
+        worker.core.set_stack(base, top);
+        worker.limits.bounds = Some(limits::Bounds::new(base, run::CALLER_HARD_MARGIN));
+        worker.limits.later = false;
+    }
     let (kind, door) = match item {
         Item::Root(Root::Main) => {
             // 根の項の最初は`main`なので、ここで断れば、プログラムのコードはまだ何も動いていない

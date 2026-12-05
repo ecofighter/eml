@@ -22,9 +22,9 @@ fn kind_of(repr: Repr) -> Kind {
 
 /// 行は、インラインに展開する行、呼ぶ行、`Par`、アトミックな命令に下ろす行、呼ぶタスクの行、ほかのタスクの行に分かれる。
 /// 前の2つと、`Std.Atomic`の4つの行と、呼ぶタスクの行がエントリを1つずつ持つ。アトミックな行の`add`、`load`、
-/// `store`は検査モードのコードが呼び、呼ぶタスクの行は`Std.Atomic.new`と、`Std.Async`の33の行、`Std.Chan`の6つの行、
-/// `Std.Stream`の15の行、`Std.Exec`の11の行、`Std.Net`の19の行、`Std.Tls`の3つの行である
-/// (docs/spec/native.mdの「行の下ろし方」、docs/spec/native.mdの「タスク」)。
+/// `store`は検査モードのコードが呼び、呼ぶタスクの行は`Std.Atomic.new`と、`Std.Async`の38の行、`Std.Chan`の6つの行、
+/// `Std.Stream`の15の行、`Std.Exec`の11の行、`Std.Net`の19の行、`Std.Tls`の3つの行、`Std.Gui`の5つの行である。
+/// ほかのタスクの行は残らない (docs/spec/native.mdの「行の下ろし方」、docs/spec/native.mdの「タスク」)。
 #[test]
 fn the_rows_are_partitioned() {
     let (mut inline, mut called, mut par, mut atomic, mut task_called, mut task) =
@@ -32,6 +32,8 @@ fn the_rows_are_partitioned() {
     let entry_rows = [
         Extern::AtomicNew,
         Extern::AsyncStartRaw,
+        Extern::AsyncStartMainRaw,
+        Extern::AsyncStartOffMainRaw,
         Extern::AsyncRootStart,
         Extern::AsyncRootResult,
         Extern::AsyncFinishOk,
@@ -121,6 +123,11 @@ fn the_rows_are_partitioned() {
         Extern::TlsSubmitClient,
         Extern::TlsSubmitPush,
         Extern::TlsTakeConn,
+        Extern::GuiWantRaw,
+        Extern::GuiOpenUiRaw,
+        Extern::GuiPokeRaw,
+        Extern::GuiAbandonRaw,
+        Extern::GuiIsGuiTaskRaw,
     ];
     for &row in Extern::ALL {
         let symbol = format!("eml_x_{row:?}");
@@ -169,12 +176,12 @@ fn the_rows_are_partitioned() {
     }
     assert_eq!(
         (inline, called, par, atomic, task_called, task),
-        (45, 189, 1, 3, 91, 7)
+        (45, 189, 1, 3, 98, 0)
     );
     let rows = eml_nrt::entries::<eml_nrt::mode::Fast>()
         .filter(|e| e.symbol.starts_with("eml_x_") && !e.symbol.starts_with("eml_x_c_"))
         .count();
-    assert_eq!(rows, 328);
+    assert_eq!(rows, 335);
 }
 
 #[test]

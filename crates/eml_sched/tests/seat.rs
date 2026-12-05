@@ -2057,3 +2057,130 @@ fn a_real_timer_fires_on_the_main_worker() {
     assert_eq!(stop, None);
     assert_eq!(seen, [(1, true)]);
 }
+
+/// wakerの端に1バイトを書くwaker。`Park`はその端を`pending.io()`のfdと並べて`poll(2)`で待つ。
+#[cfg(all(unix, not(miri)))]
+struct SocketBell(std::os::unix::net::UnixStream);
+
+#[cfg(all(unix, not(miri)))]
+impl IoWaker for SocketBell {
+    fn wake(&self) {
+        let _ = (&self.0).write(&[1]);
+    }
+}
+
+/// メインのworkerがdriverを持ち、保留の操作がないときに起こされても、driverの源は読めるままにならない。メインの
+/// workerのdriverは、100 ms眠る固定したタスクの期限のためにできる。worker 0のタスクは20 ms眠った後で固定したタスクを
+/// もう1つ始め、眠っているメインのworkerを起こす。その起こしはdriverのwakerも鳴らすが、`Park`が呼ぶ`run`が始めに待たずに
+/// driverに問うので、源は残りの80 msの間読めるままにならない。`Park`はGUIのツールキットのループの形で、wakerの端と
+/// `pending.io()`のfdを`poll(2)`で待っては`run`を呼ぶ。`run`の回数は数回で、100回より少ない
+/// (docs/spec/runtime.mdの「メインのworkerの待ち」)。
+#[test]
+#[cfg(all(unix, not(miri)))]
+fn a_wake_with_nothing_in_flight_does_not_leave_the_main_source_ready() {
+    use std::io::Read;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::UnixStream;
+
+    use eml_sched::park::PollSource;
+
+    let (tx, rx) = UnixStream::pair().unwrap();
+    tx.set_nonblocking(true).unwrap();
+    rx.set_nonblocking(true).unwrap();
+    let rx = Arc::new(rx);
+    let runs = Arc::new(AtomicU32::new(0));
+    let sourced = Arc::new(AtomicBool::new(false));
+    let factory = {
+        let (rx, runs, sourced) = (rx.clone(), runs.clone(), sourced.clone());
+        park_with(
+            move |pending| {
+                let start = Instant::now();
+                loop {
+                    assert!(
+                        start.elapsed() < Duration::from_secs(2),
+                        "the park never ended"
+                    );
+                    runs.fetch_add(1, Ordering::SeqCst);
+                    let timeout = match pending.run() {
+                        Progress::Wait(timeout) => timeout,
+                        Progress::Stopping | Progress::Busy => return Ok(()),
+                    };
+                    let mut fds = vec![libc::pollfd {
+                        fd: rx.as_raw_fd(),
+                        events: libc::POLLIN,
+                        revents: 0,
+                    }];
+                    if let Some(PollSource::Fd(fd)) = pending.io() {
+                        sourced.store(true, Ordering::SeqCst);
+                        fds.push(libc::pollfd {
+                            fd,
+                            events: libc::POLLIN,
+                            revents: 0,
+                        });
+                    }
+                    // 期限のない待ちも1 sで切り、壊れた源の道がテストを止めずに上の確かめで落ちるようにする
+                    let ms =
+                        timeout.map_or(1000, |t| t.as_micros().div_ceil(1000).min(1000) as i32);
+                    // SAFETY: このファイルの頭の約束による。`fds`は局所の配列で、カーネルは`revents`だけを書く
+                    let n = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, ms) };
+                    assert!(n >= 0, "{}", io::Error::last_os_error());
+                    let mut drained = [0u8; 64];
+                    while (&*rx).read(&mut drained).is_ok_and(|n| n > 0) {}
+                }
+            },
+            Some(Arc::new(SocketBell(tx)) as Arc<dyn IoWaker>),
+        )
+    };
+    let scope = Mutex::new(None::<CellRef>);
+    let main_starts = AtomicU32::new(0);
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let root = open_root(core);
+                *scope.lock().unwrap() = Some(root);
+                spawn_placed(core, ctx, root, true);
+                spawn_placed(core, ctx, root, false);
+            }
+            Item::Entry(entry) => match (entry.kind, core.index()) {
+                (EntryKind::Start, 0) => {
+                    started(core, entry.cell);
+                    sleep_for(core, entry.cell, 20, Word::imm(1));
+                }
+                (EntryKind::Resume { wake }, 0) => {
+                    assert_eq!(resumed(core, entry.cell, wake), WOKE);
+                    let root = scope.lock().unwrap().unwrap();
+                    spawn_placed(core, ctx, root, true);
+                    finish(core, ctx, entry.cell);
+                }
+                (EntryKind::Start, _) => {
+                    started(core, entry.cell);
+                    if main_starts.fetch_add(1, Ordering::SeqCst) == 0 {
+                        sleep_for(core, entry.cell, 100, Word::imm(1));
+                    } else {
+                        finish(core, ctx, entry.cell);
+                    }
+                }
+                (EntryKind::Resume { wake }, _) => {
+                    assert_eq!(resumed(core, entry.cell, wake), WOKE);
+                    finish(core, ctx, entry.cell);
+                }
+                (EntryKind::ResumeIo { .. }, _) => unreachable!("no task waits for an operation"),
+            },
+            Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is listed"),
+        }
+        Ok(())
+    };
+    let scripts = many(2, Hook::record(), &enter);
+    let config = RunConfig::default()
+        .with_control(control(1))
+        .with_clock(Clock::Real)
+        .with_seat(Seat::Separate)
+        .with_main_park(factory);
+    let outcome = run_config(&scripts, &config, None);
+    assert_eq!(outcome.stop, None);
+    assert_eq!(main_starts.load(Ordering::SeqCst), 2);
+    assert!(sourced.load(Ordering::SeqCst));
+    let runs = runs.load(Ordering::SeqCst);
+    assert!(runs < 100, "the park called run {runs} times");
+}

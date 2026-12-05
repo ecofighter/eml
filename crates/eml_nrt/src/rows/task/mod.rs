@@ -272,6 +272,7 @@ pub(crate) mod async_;
 pub(crate) mod atomic;
 pub(crate) mod chan;
 pub(crate) mod exec;
+pub(crate) mod gui;
 pub(crate) mod net;
 pub(crate) mod stream;
 pub(crate) mod tls;
@@ -281,13 +282,14 @@ mod tests {
     use eml_extern::Extern;
 
     /// 予算を使う行は、エントリを持つタスクの行のうち、`Std.Atomic`の4つの行と、登録表のセルにもchannelにも触れない
-    /// 13の行を除いたものである。行の一覧の印の表は、エントリを持つタスクの行をどれも1回ずつ持ち、この規則のとおりに
+    /// 14の行を除いたものである。行の一覧の印の表は、エントリを持つタスクの行をどれも1回ずつ持ち、この規則のとおりに
     /// 印を付ける (docs/spec/native.mdの「タスク」)。
     #[test]
     fn the_spending_marks_are_runtime_mds_list() {
         // 終わり方を`Current`に預けるだけの3つの行と、借りたハンドルを読むだけの行と、子とストリームとリスナーの物体
-        // だけを読み書きする8つの行と、登録表に触れずに子を起こす`ExecSpawnRaw`
-        const NO_REGISTRY: [Extern; 13] = [
+        // だけを読み書きする8つの行と、登録表に触れずに子を起こす`ExecSpawnRaw`と、メインのスレッドのGUIの枠だけを読む
+        // `GuiIsGuiTaskRaw`
+        const NO_REGISTRY: [Extern; 14] = [
             Extern::AsyncFinishOk,
             Extern::AsyncFinishIo,
             Extern::AsyncFinishPanic,
@@ -301,6 +303,7 @@ mod tests {
             Extern::ExecReap,
             Extern::NetLocalPort,
             Extern::NetPeerAddr,
+            Extern::GuiIsGuiTaskRaw,
         ];
         let mut marks: Vec<(Extern, bool)> = [
             super::atomic::ATOMIC_MARKS,
@@ -310,6 +313,7 @@ mod tests {
             super::exec::EXEC_MARKS,
             super::net::NET_MARKS,
             super::tls::TLS_MARKS,
+            super::gui::GUI_MARKS,
         ]
         .into_iter()
         .flatten()
@@ -329,6 +333,6 @@ mod tests {
             .collect();
         expected.sort_by_key(|&(row, _)| row as usize);
         assert_eq!(marks, expected);
-        assert_eq!(marks.iter().filter(|&&(_, spends)| spends).count(), 77);
+        assert_eq!(marks.iter().filter(|&&(_, spends)| spends).count(), 83);
     }
 }

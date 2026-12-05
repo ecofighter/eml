@@ -11,6 +11,7 @@ mod effects;
 mod enter;
 mod entries;
 mod exec;
+mod gate;
 mod heap;
 pub mod image;
 mod limits;
@@ -56,6 +57,7 @@ pub fn entries<M: eml_rt::Mode>() -> impl Iterator<Item = &'static Entry> {
         rows::task::exec::EXEC_ENTRIES::<M>(),
         rows::task::net::NET_ENTRIES::<M>(),
         rows::task::tls::TLS_ENTRIES::<M>(),
+        rows::task::gui::GUI_ENTRIES::<M>(),
         effects::EFFECTS::<M>(),
         closures::CLOSURES::<M>(),
         c::C::<M>(),

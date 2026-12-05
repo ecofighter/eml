@@ -212,6 +212,13 @@ impl<E: Exec> Main<'_, E> {
     /// # Safety
     /// `run`と同じ。
     unsafe fn run_inside(&mut self) -> Progress {
+        // `Park`は源で待ちうるので、待たずに1回driverに問い、源に残った起こしを取る。取らなければ源は読めるままで、
+        // `Park`は`run`を呼び続ける (docs/spec/runtime.mdの「メインのworkerの待ち」)
+        // SAFETY: この関数の`# Safety`による。閉包は借用を残さない (SM-5)。
+        if let Err(fault) = unsafe { E::with(self.this, |core, _| core.look_once()) } {
+            self.fail(Cause::Fault(fault));
+            return Progress::Stopping;
+        }
         // SAFETY: この関数の`# Safety`による。
         if !unsafe { self.awake() } {
             self.guard = Guard::Parked;
