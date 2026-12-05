@@ -1,4 +1,4 @@
-//! `eml_vm`の`ffi`のテストのうち1つのworkerのものを、ネイティブのコードで流す。同期のCの関数の呼び出しと、`blocking`の
+//! `eml_vm`の`ffi`のテストを、ネイティブのコードで流す。同期のCの関数の呼び出しと、`blocking`の
 //! Cの関数の受け付けと取り出しである (docs/spec/native.mdの「Cの関数の呼び出し」、docs/spec/vm.mdの「`blocking`の
 //! 呼び出し」)。テストは元と同じ名前と期待する値を持つ。VMの`eml_vm::execute`には同じ引数を取る`execute_native`が、
 //! `with_driver`の`Machine`には`common::native::run_driven_linked`が当たる。VMの`Machine::close`の漏れの検査には、成功した
@@ -837,6 +837,77 @@ main () =
         );
         assert_eq!(published(100134), None, "debug_heap {debug_heap}: C ran");
     }
+}
+
+#[test]
+fn c_calls_on_two_workers() {
+    // `par`の右の子はCの関数を呼び、ハンドルを作って捨てる。ほかのworkerが子を取れば、Cの関数もそのworkerで呼ぶ。
+    // dtorはハンドルを解放したworkerで走る
+    let src = "\
+import Std.Par
+
+extern \"C\" pure symbol \"rs_abs\" abs : Int -> Int
+extern \"C\" data Handle drop \"rs_handle_free\"
+extern \"C\" pure symbol \"rs_handle_new\" handle_new : Int -> Int -> <Panic> Handle
+extern \"C\" pure symbol \"rs_handle_get\" handle_get : Handle -> (Int, Handle)
+extern \"C\" symbol \"rs_frees\" frees : Int -> <IO> Int
+
+work : Int -> <Panic> Int
+work n =
+  let h = handle_new 100004 n
+  let (v, h) = handle_get h
+  drop h
+  abs (0 - v)
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let (a, b) = Par.par (fn () -> work 1) (fn () -> work 2)
+  println (show (a + b))
+  println (show (frees 100004))
+";
+    // 右の子をほかのworkerが取るかはスケジュールで決まり、ネイティブのコードは`placed`を数えないので、置いたことは
+    // 確かめない (docs/spec/native.mdの「実行の始めと終わり」)
+    let (out, _) = run_both_on(&eml_test_support::lir(src), 2);
+    assert_eq!(out, "3\n2\n");
+}
+
+/// 最初に`start`したタスクはworker 1に置かれ、そのworkerのdriverのプールで仕事が走る (docs/spec/vm.mdの
+/// 「`Async`のタスク」)。タスクは置いたworkerから動かないので、worker 1で動き続ける。
+#[test]
+fn a_blocking_call_runs_on_the_driver_of_worker_one() {
+    let src = format!(
+        "{BLOCKING}
+body : Unit -> <IO, Panic, Async> Unit
+body () =
+  let t = Async.start (fn () -> sub 7 2)
+  println (show (Async.await t))
+
+main : Unit -> <IO, Panic, Async> Unit
+main () = body ()
+"
+    );
+    let (out, finished) = run_real(&src, 2);
+    assert_eq!(out, "5\n");
+    assert_eq!(finished.placed_tasks, 1, "{finished:?}");
+    assert_eq!(finished.stats.completions, 1, "{finished:?}");
+}
+
+/// ほかのworkerのタスクに渡した大きい文字列も、そのページを留めて貸す。物体はworker 0のヒープにあり、留めは
+/// worker 1が取る (docs/spec/object-model.mdの「ページの留め」)。
+#[test]
+fn a_blocking_call_reads_a_large_string_shared_with_another_worker() {
+    let src = format!(
+        "{TEXT_AT}
+body : Unit -> <IO, Panic, Async> Unit
+body () =
+  let s = grow 10 \"ab\"
+  Async.await (Async.start (fn () -> read s))
+
+main : Unit -> <IO, Panic, Async> Unit
+main () = body ()
+"
+    );
+    assert_eq!(run_real_both(&src, 2), "True 199680\n");
 }
 
 /// runを致命的な誤りで終えるテスト。`eml_fatal`のlongjmpが飛び越えたフレームにはAddressSanitizerのスタックの印が

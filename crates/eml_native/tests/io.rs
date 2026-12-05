@@ -1,9 +1,9 @@
-//! `eml_vm`の`io`のテストのうち、ネイティブのコードで書き直したもの。`Std.Exec`のテストの子と、子のpipeを別のworkerの
-//! タスクが使うテストと、1つのworkerの`Std.Net`と`Std.Stream`のテストである。渡したdriverのテスト (`HoldingDriver`、
-//! `Recorder`、`FileWatch`) は、`with_driver`のマシンの合わせた席で流す。`Exec`のテストはテストのバイナリを
-//! `--exact io::child_main`で起こし直すので、このファイルの名前とテストのパスは元と同じである。テストは元と同じ名前と
-//! 期待する値を持つ (docs/implementation/testing.mdの「`eml_native`の検証」)。JITしたコードを動かすので、Miriでは
-//! 流さない。
+//! `eml_vm`の`io`のテストのうち、ネイティブのコードで書き直したもの。`Std.Net`と`Std.Stream`のテストと、`Std.Exec`の
+//! テストとその子である。2つ以上のworkerのテストは、出力と置いたタスクの数だけを確かめる。渡したdriverのテスト
+//! (`HoldingDriver`、`Recorder`、`FileWatch`) は、`with_driver`のマシンの合わせた席で流す。`Exec`のテストはテストの
+//! バイナリを`--exact io::child_main`で起こし直すので、このファイルの名前とテストのパスは元と同じである。テストは元と
+//! 同じ名前と期待する値を持つ (docs/implementation/testing.mdの「`eml_native`の検証」)。JITしたコードを動かすので、
+//! Miriでは流さない。
 #![cfg(not(miri))]
 use std::io;
 use std::sync::Arc;
@@ -1212,6 +1212,10 @@ main () =
 /// これがあればテストのバイナリは`Std.Exec`のテストの子として`child_main`の動きをする。中身はその動きの名前である。
 const EXEC_CHILD: &str = "EML_VM_EXEC_CHILD";
 
+/// 本物の時計で別のスレッドに流すrunが止まったと見なすまでの時間。普通のrunでは0.2秒もかからないが、TSanの下で
+/// ほかのテストと並ぶと1つのrunが数秒かかるので、止まったrunだけを捕まえる長さにする。
+const WATCHDOG: Duration = Duration::from_secs(30);
+
 /// `Std.Exec`のテストの子。テストのバイナリをこのテストだけで起こし直して使う。変数がなければすぐ戻る。libtestは
 /// 子の標準出力に自分の行も書くので、親は子の書いた行だけを探す。
 #[test]
@@ -1318,4 +1322,616 @@ main () =
     let (out, finished) = run_exec(src, 4, Sched::Sequential);
     assert_eq!(out, "read 6: True\nexit 0\n");
     assert!(finished.placed_tasks >= 2, "{finished:?}");
+}
+
+// workerをまたぐ`Std.Net`
+
+/// 検査モードで、workerを`workers`個まで持てるrunを1回行う。`config`は時計と方針を決める。
+fn run_on(src: &str, workers: usize, config: RunConfig) -> (String, Finished) {
+    let control = Arc::new(Control::new(Limits {
+        workers,
+        ..Limits::default()
+    }));
+    let config = config.with_debug_heap(true).with_control(control);
+    let host = capture();
+    let out = host.output();
+    let finished = execute_native(
+        &eml_test_support::lir(src),
+        &Linked::default(),
+        &config,
+        host.into_ref(),
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    (out.contents(), finished)
+}
+
+/// worker 1に置いたタスクの受けと読みは、driverを持つworker 0が受け付けて結果を置き、持ち主のworker 1が当てる。
+/// 仮想の時計のrunのdriverはworker 0だけが持つので、読めたことが転送の道を通ったことを示す
+/// (docs/spec/vm.mdの「時計と driver」)。
+#[test]
+fn a_forwarded_submit_is_settled_by_its_host() {
+    let src = "\
+import Async
+import Bytes
+import Net
+import String
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  let l = Net.listen \"127.0.0.1\" 0
+  let (port, l) = Net.local_port l
+  let t = Async.start (fn () ->
+    let (s, l) = Net.accept l
+    Net.close_listener l
+    let (buf, s) = Net.read_chunk (Bytes.with_capacity 16) s
+    Net.close s
+    String.decode buf)
+  let a = Net.connect \"127.0.0.1\" port
+  let a = Net.write \"hello\" a
+  let got = Async.await t
+  Net.close a
+  println got
+";
+    let (alone, _) = run_on(src, 1, RunConfig::default());
+    assert_eq!(alone, "hello\n");
+    let (out, finished) = run_on(src, 2, RunConfig::default());
+    assert_eq!(out, alone);
+    assert!(finished.placed_tasks >= 1, "{finished:?}");
+}
+
+/// worker 1に置いたタスクの`set_nodelay`と`shutdown_write`も、ほかの操作と同じくhostのworker 0がdriverに出す。
+/// 書いたバイトの後に、worker 0の相手がEOFを読む (docs/spec/stdlib.mdの「`Std.Net`」)。
+#[test]
+fn a_shutdown_on_worker_1_is_done_by_its_host() {
+    let src = "\
+import Async
+import Bytes
+import Net
+import String
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  let l = Net.listen \"127.0.0.1\" 0
+  let (port, l) = Net.local_port l
+  let t = Async.start (fn () ->
+    let (s, l) = Net.accept l
+    Net.close_listener l
+    let s = Net.set_nodelay True s
+    let s = Net.write \"bye\" s
+    Net.shutdown_write s)
+  let a = Net.connect \"127.0.0.1\" port
+  let (buf, a) = Net.read_chunk (Bytes.with_capacity 16) a
+  let (rest, a) = Net.read_chunk (Bytes.with_capacity 16) a
+  Net.close a
+  Net.close (Async.await t)
+  println \"\\{String.decode buf} \\{show (Bytes.length rest)}\"
+";
+    let (alone, _) = run_on(src, 1, RunConfig::default());
+    assert_eq!(alone, "bye 0\n");
+    let (out, finished) = run_on(src, 2, RunConfig::default());
+    assert_eq!(out, alone);
+    assert!(finished.placed_tasks >= 1, "{finished:?}");
+}
+
+/// 別のworkerのdriverに回した設定の操作は、hostが受け付けるまで取り消しを見ずに待つ。取り消したスコープの中でも
+/// 投げずに終わり、相手はEOFを読む (docs/spec/stdlib.mdの「`Std.Net`」)。
+#[test]
+fn a_forwarded_control_in_a_cancelled_scope_completes() {
+    let src = "\
+import Async
+import Bytes
+import Net
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  let l = Net.listen \"127.0.0.1\" 0
+  let (port, l) = Net.local_port l
+  let t = Async.start (fn () ->
+    let (s, l) = Net.accept l
+    Net.close_listener l
+    Async.scope (fn sc ->
+      Async.cancel_scope sc
+      Net.shutdown_write (Net.set_nodelay True s)))
+  let a = Net.connect \"127.0.0.1\" port
+  let (buf, a) = Net.read_chunk (Bytes.with_capacity 16) a
+  Net.close a
+  Net.close (Async.await t)
+  println (show (Bytes.length buf))
+";
+    let (alone, _) = run_on(src, 1, RunConfig::default());
+    assert_eq!(alone, "0\n");
+    let (out, finished) = run_on(src, 2, RunConfig::default());
+    assert_eq!(out, alone);
+    assert!(finished.placed_tasks >= 1, "{finished:?}");
+}
+
+/// 本物の時計で、worker 1に置いたクライアントが自分のdriverで接続し、書いて閉じたストリームを、worker 0のサーバーが
+/// EOFまで読む。落としたworker 1はそのストリームのhostなので、空きで自分のdriverに眠るときに閉じる
+/// (docs/spec/vm.mdの「時計と driver」)。`WATCHDOG`は止まりの見張りで、時間は確かめない。
+#[test]
+fn a_stream_closed_on_worker_1_reaches_its_peer() {
+    let src = "\
+import Async (Async)
+import Async
+import Bytes
+import Net
+drain : Net.TcpStream -> Int -> <IO, Panic, Async> Int
+drain s n =
+  let (buf, s) = Net.read_chunk (Bytes.with_capacity 16) s
+  let k = Bytes.length buf
+  if k == 0 then
+    Net.close s
+    n
+  else drain s (n + k)
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  let l = Net.listen \"127.0.0.1\" 0
+  let (port, l) = Net.local_port l
+  let c = Async.start (fn () ->
+    let a = Net.connect \"127.0.0.1\" port
+    let a = Net.write \"abc\" a
+    Net.close a)
+  let s = Async.start (fn () ->
+    let (b, l) = Net.accept l
+    Net.close_listener l
+    drain b 0)
+  Async.await c
+  println (show (Async.await s))
+";
+    let (done, ran) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let config = RunConfig::default()
+            .with_clock(eml_sched::driver::Clock::Real)
+            .with_sched(Sched::Normal);
+        let _ = done.send(run_on(src, 2, config));
+    });
+    let (out, finished) = ran
+        .recv_timeout(WATCHDOG)
+        .expect("the peer did not read to the end");
+    assert_eq!(out, "3\n");
+    assert!(finished.placed_tasks >= 1, "{finished:?}");
+}
+
+/// 本物の時計で、worker 1に置いたタスクがworker 0のリスナーで受けたストリームは、最初に書いたworker 1のdriverに
+/// 縛られ、worker 1が書いて閉じると、worker 0の相手がEOFまで読む (docs/spec/vm.mdの「操作の記録」)。落とした
+/// workerがhostでないときの起こしは`a_stream_bound_on_worker_0_and_closed_on_worker_1_wakes_its_host`が確かめる。
+/// `WATCHDOG`は止まりの見張りで、時間は確かめない。
+#[test]
+fn a_stream_accepted_and_closed_on_worker_1_reaches_its_peer() {
+    let src = "\
+import Async (Async)
+import Async
+import Bytes
+import Net
+drain : Net.TcpStream -> Int -> <IO, Panic, Async> Int
+drain s n =
+  let (buf, s) = Net.read_chunk (Bytes.with_capacity 16) s
+  let k = Bytes.length buf
+  if k == 0 then
+    Net.close s
+    n
+  else drain s (n + k)
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  let l = Net.listen \"127.0.0.1\" 0
+  let (port, l) = Net.local_port l
+  let c = Async.start (fn () ->
+    let (b, l) = Net.accept l
+    Net.close_listener l
+    let b = Net.write \"abc\" b
+    Net.close b)
+  let a = Net.connect \"127.0.0.1\" port
+  let n = drain a 0
+  Async.await c
+  println (show n)
+";
+    let (done, ran) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let config = RunConfig::default()
+            .with_clock(eml_sched::driver::Clock::Real)
+            .with_sched(Sched::Normal);
+        let _ = done.send(run_on(src, 2, config));
+    });
+    let (out, finished) = ran
+        .recv_timeout(WATCHDOG)
+        .expect("the peer did not read to the end");
+    assert_eq!(out, "3\n");
+    assert!(finished.placed_tasks >= 1, "{finished:?}");
+}
+
+/// 本物の時計で、worker 0の根のタスク(`main`)が接続して書き、自分で閉じたストリームを、worker 1に置いたサーバーが
+/// EOFまで読む。閉じた後の根は待たずに計算し、回るたびに`Async.yield_now`を呼ぶので、worker 0はdriverで眠らない。
+/// 閉じたことはhostの次の切り替えの集める地点で相手に届く (docs/spec/vm.mdの「時計と driver」)。計算を終わらせる旗は
+/// サーバーが立てる。`WATCHDOG`は止まりの見張りで、時間は確かめない。
+#[test]
+fn a_stream_closed_by_its_busy_host_reaches_its_peer_on_worker_1() {
+    let src = "\
+import Async (Async)
+import Async
+import Atomic
+import Bytes
+import Net
+echo : Net.TcpStream -> Int -> <IO, Panic, Async> Int
+echo s n =
+  let (buf, s) = Net.read_chunk (Bytes.with_capacity 16) s
+  let k = Bytes.length buf
+  if k == 0 then
+    Net.close s
+    n
+  else
+    let (_, s) = Net.write_bytes buf s
+    echo s (n + k)
+read_back : Bytes -> Net.TcpStream -> <IO, Panic, Async> (Bytes, Net.TcpStream)
+read_back buf s =
+  if Bytes.length buf >= 3 then (buf, s)
+  else
+    let (buf, s) = Net.read_chunk buf s
+    read_back buf s
+fib : Int -> <Panic> Int
+fib k = if k < 2 then k else fib (k - 1) + fib (k - 2)
+spin : Atomic.Counter -> <IO, Panic, Async> Unit
+spin flag =
+  if Atomic.load flag != 0 then ()
+  else
+    let _ = fib 15
+    Async.yield_now ()
+    spin flag
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  let flag = Atomic.new 0
+  let l = Net.listen \"127.0.0.1\" 0
+  let (port, l) = Net.local_port l
+  let server = Async.start (fn () ->
+    let (s, l) = Net.accept l
+    Net.close_listener l
+    let n = echo s 0
+    Atomic.store 1 flag
+    n)
+  let c = Net.write \"abc\" (Net.connect \"127.0.0.1\" port)
+  let (_, c) = read_back (Bytes.empty ()) c
+  Net.close c
+  spin flag
+  let n = Async.await server
+  println (show n)
+";
+    let (done, ran) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let config = RunConfig::default()
+            .with_clock(eml_sched::driver::Clock::Real)
+            .with_sched(Sched::Normal);
+        let _ = done.send(run_on(src, 2, config));
+    });
+    let (out, finished) = ran
+        .recv_timeout(WATCHDOG)
+        .expect("the peer did not read to the end");
+    assert_eq!(out, "3\n");
+    assert!(finished.placed_tasks >= 1, "{finished:?}");
+}
+
+/// 本物の時計で、worker 1に置いたクライアントが自分のdriverで接続し、worker 0の`main`が受けて返したバイトを読む。
+/// 各workerが自分のdriverを持つので、クライアントの接続と読み書きはworker 1が、受けと読み書きはworker 0がdriverに
+/// 出す (docs/spec/vm.mdの「時計と driver」)。`WATCHDOG`は止まりの見張りで、時間は確かめない。
+#[test]
+fn an_echo_between_two_workers_completes() {
+    let src = "\
+import Async (Async)
+import Async
+import Bytes
+import Net
+import String
+drain : Bytes -> Net.TcpStream -> <IO, Panic, Async> (Bytes, Net.TcpStream)
+drain buf s =
+  let n = Bytes.length buf
+  let (buf, s) = Net.read_chunk buf s
+  if Bytes.length buf == n then (buf, s) else drain buf s
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  let l = Net.listen \"127.0.0.1\" 0
+  let (port, l) = Net.local_port l
+  let c = Async.start (fn () ->
+    let a = Net.connect \"127.0.0.1\" port
+    let a = Net.shutdown_write (Net.write \"ping\" a)
+    let (buf, a) = drain (Bytes.empty ()) a
+    Net.close a
+    String.decode buf)
+  let (s, l) = Net.accept l
+  Net.close_listener l
+  let (buf, s) = drain (Bytes.of_string \"echo: \") s
+  let (_, s) = Net.write_bytes buf s
+  Net.close s
+  println (Async.await c)
+";
+    let (done, ran) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let real = || {
+            RunConfig::default()
+                .with_clock(eml_sched::driver::Clock::Real)
+                .with_sched(Sched::Normal)
+        };
+        let _ = done.send((run_on(src, 1, real()), run_on(src, 2, real())));
+    });
+    let ((alone, _), (out, finished)) = ran
+        .recv_timeout(WATCHDOG)
+        .expect("the echo did not complete");
+    assert_eq!(alone, "echo: ping\n");
+    assert_eq!(out, alone);
+    assert_eq!(finished.workers, 1, "{finished:?}");
+    assert!(finished.placed_tasks >= 1, "{finished:?}");
+}
+
+/// 本物の時計で、worker 0のリスナーで受けたストリームをworker 1に置いたタスクが読んで返す。受けたストリームは縛らずに
+/// 渡り、最初に読んだworker 1のdriverに取り込まれるので、読み書きはworker 1が自分のdriverに出す
+/// (docs/spec/vm.mdの「操作の記録」)。どのworkerがhostかは`cells`の単体テストが確かめる。`WATCHDOG`は止まりの見張りで、
+/// 時間は確かめない。
+#[test]
+fn an_accepted_stream_is_used_on_the_worker_of_its_first_task() {
+    let src = "\
+import Async (Async)
+import Async
+import Bytes
+import Net
+import String
+drain : Bytes -> Net.TcpStream -> <IO, Panic, Async> (Bytes, Net.TcpStream)
+drain buf s =
+  let n = Bytes.length buf
+  let (buf, s) = Net.read_chunk buf s
+  if Bytes.length buf == n then (buf, s) else drain buf s
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  let l = Net.listen \"127.0.0.1\" 0
+  let (port, l) = Net.local_port l
+  let server = Async.start (fn () ->
+    let (s, l) = Net.accept l
+    Net.close_listener l
+    let (buf, s) = drain (Bytes.of_string \"echo: \") s
+    let (_, s) = Net.write_bytes buf s
+    Net.close s)
+  let a = Net.connect \"127.0.0.1\" port
+  let a = Net.shutdown_write (Net.write \"ping\" a)
+  let (buf, a) = drain (Bytes.empty ()) a
+  Net.close a
+  Async.await server
+  println (String.decode buf)
+";
+    let (done, ran) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let real = || {
+            RunConfig::default()
+                .with_clock(eml_sched::driver::Clock::Real)
+                .with_sched(Sched::Normal)
+        };
+        let _ = done.send((run_on(src, 1, real()), run_on(src, 2, real())));
+    });
+    let ((alone, _), (out, finished)) = ran
+        .recv_timeout(WATCHDOG)
+        .expect("the echo did not complete");
+    assert_eq!(alone, "echo: ping\n");
+    assert_eq!(out, alone);
+    assert_eq!(finished.workers, 1, "{finished:?}");
+    assert!(finished.placed_tasks >= 1, "{finished:?}");
+}
+
+/// 本物の時計で、worker 0が受けて設定したストリームはworker 0のdriverに縛られる。それを持たせてworker 1に置いた
+/// タスクが書いて閉じると、worker 0の相手がEOFまで読む。ハンドルを落としたworker 1が、driverの待ちで眠るhostの
+/// worker 0を起こすためである (docs/spec/vm.mdの「操作の記録」)。普通の方針で流す。閉じるのは、
+/// 落としたworkerの次の集める地点まで遅れうる。`WATCHDOG`は止まりの見張りで、時間は確かめない。
+#[test]
+fn a_stream_bound_on_worker_0_and_closed_on_worker_1_wakes_its_host() {
+    let src = "\
+import Async (Async)
+import Async
+import Bytes
+import Net
+drain : Net.TcpStream -> Int -> <IO, Panic, Async> Int
+drain s n =
+  let (buf, s) = Net.read_chunk (Bytes.with_capacity 16) s
+  let k = Bytes.length buf
+  if k == 0 then
+    Net.close s
+    n
+  else drain s (n + k)
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  let l = Net.listen \"127.0.0.1\" 0
+  let (port, l) = Net.local_port l
+  let a = Net.connect \"127.0.0.1\" port
+  let (b, l) = Net.accept l
+  Net.close_listener l
+  let b = Net.set_nodelay True b
+  let c = Async.start (fn () ->
+    let b = Net.write \"abc\" b
+    Net.close b)
+  let n = drain a 0
+  Async.await c
+  println (show n)
+";
+    let (done, ran) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let config = RunConfig::default()
+            .with_clock(eml_sched::driver::Clock::Real)
+            .with_sched(Sched::Normal);
+        let _ = done.send(run_on(src, 2, config));
+    });
+    let (out, finished) = ran
+        .recv_timeout(WATCHDOG)
+        .expect("the peer did not read to the end");
+    assert_eq!(out, "3\n");
+    assert!(finished.placed_tasks >= 1, "{finished:?}");
+}
+
+/// 本物の時計で、受けたストリームを操作を出さずに閉じると、まだどのdriverにも取り込んでいないソケットをその場で閉じ、
+/// 相手がEOFを読む。worker 1に置いたタスクが受けて閉じる (docs/spec/vm.mdの「操作の記録」)。`WATCHDOG`は止まりの
+/// 見張りで、時間は確かめない。
+#[test]
+fn an_accepted_stream_closed_before_any_op_reaches_its_peer() {
+    let src = "\
+import Async (Async)
+import Async
+import Bytes
+import Net
+drain : Net.TcpStream -> Int -> <IO, Panic, Async> Int
+drain s n =
+  let (buf, s) = Net.read_chunk (Bytes.with_capacity 16) s
+  let k = Bytes.length buf
+  if k == 0 then
+    Net.close s
+    n
+  else drain s (n + k)
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  let l = Net.listen \"127.0.0.1\" 0
+  let (port, l) = Net.local_port l
+  let c = Async.start (fn () ->
+    let (b, l) = Net.accept l
+    Net.close_listener l
+    Net.close b)
+  let a = Net.connect \"127.0.0.1\" port
+  let n = drain a 0
+  Async.await c
+  println (show n)
+";
+    let (done, ran) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let real = || {
+            RunConfig::default()
+                .with_clock(eml_sched::driver::Clock::Real)
+                .with_sched(Sched::Normal)
+        };
+        let _ = done.send((run_on(src, 1, real()), run_on(src, 2, real())));
+    });
+    let ((alone, _), (out, finished)) = ran
+        .recv_timeout(WATCHDOG)
+        .expect("the peer did not read to the end");
+    assert_eq!(alone, "0\n");
+    assert_eq!(out, alone);
+    assert!(finished.placed_tasks >= 1, "{finished:?}");
+}
+
+/// worker 2に置いたタスクが子を待つ。タスクは自分のworkerから動かないので、`Wait`の記録の持ち主はhostのままである
+/// (docs/spec/vm.mdの「`Async`のタスク」)。
+#[test]
+fn a_wait_from_a_task_placed_on_worker_2_ends() {
+    let src = "\
+import Async (Async)
+import Async
+import Exec
+import Proc
+spin : Int -> <Panic> Int
+spin n = if n == 0 then 0 else spin (n - 1)
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  let t = Async.start (fn () -> spin 40)
+  let u = Async.start (fn () -> Exec.run (child \"exit7\"))
+  let _ = Async.await t
+  println \"exit \\{show (Async.await u)}\"
+";
+    let (out, finished) = run_exec(src, 4, Sched::Sequential);
+    assert_eq!(out, "exit 7\n");
+    assert_eq!(finished.placed_tasks, 2, "{finished:?}");
+}
+
+/// 子を待つタスクを取り消すと、driverの待ちを取り消し、巻き戻しが落とす子をkillして待つ。子は10秒眠るので、
+/// killしなければrunは10秒かかる (docs/spec/stdlib.mdの「`Std.Exec`」)。
+#[test]
+fn a_cancelled_exec_wait_kills_the_child() {
+    let src = "\
+import Async (Async)
+import Async
+import Chan
+import Exec
+import Proc
+holder : Chan.Chan Unit -> Unit -> <IO, Panic, Async> Unit
+holder ready () =
+  let c = Exec.spawn (child \"hold\")
+  match Chan.send () ready with
+    | Chan.Sent -> ()
+    | Chan.Rejected _ -> println \"unreachable\"
+  println \"unreachable \\{show (Exec.wait c)}\"
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  let ready = Chan.new 1
+  let t = Async.start (holder ready)
+  match Chan.recv ready with
+    | Some () -> ()
+    | None -> println \"unreachable\"
+  Async.cancel t
+";
+    for workers in [1, 4] {
+        let start = std::time::Instant::now();
+        let (out, _) = run_exec(src, workers, Sched::Sequential);
+        assert_eq!(out, "", "{workers} workers");
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "{workers} workers: the child was not killed"
+        );
+    }
+}
+
+/// `exit`で終わる2つのworkerのrun。致命的な誤りの道を通るので、AddressSanitizerのジョブは`fatal::`を飛ばす
+/// (docs/implementation/testing.mdの「`eml_native` の検証」)。
+mod fatal {
+    use super::*;
+
+    /// 本物の時計で、受けたまま操作を出していないストリームを持ったまま`exit`でrunが終わっても、ヒープを落とすときに
+    /// ソケットを閉じ、外の相手がEOFを読む (docs/spec/vm.mdの「操作の記録」)。相手はテストのスレッドのstdのストリーム
+    /// で、待ち受けはポート0で行い、プログラムが標準エラーに書いたポートへ繋ぐ。`WATCHDOG`は止まりの見張りで、時間は確かめない。
+    #[test]
+    fn an_accepted_stream_left_at_an_exit_is_closed() {
+        use std::io::Read;
+
+        let src = "\
+import Async
+import Net
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  let l = Net.listen \"127.0.0.1\" 0
+  let (port, l) = Net.local_port l
+  eprintln (show port)
+  let (b, l) = Net.accept l
+  (exit 3 : Unit)
+  Net.close b
+  Net.close_listener l
+";
+        let host = capture();
+        let (out, errors) = (host.output(), host.errors());
+        let host = host.into_ref();
+        let (done, ran) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let control = Arc::new(eml_sched::Control::new(eml_sched::Limits {
+                workers: 2,
+                ..eml_sched::Limits::default()
+            }));
+            let config = RunConfig::default()
+                .with_clock(eml_sched::driver::Clock::Real)
+                .with_sched(Sched::Normal)
+                .with_debug_heap(true)
+                .with_control(control);
+            let finished = execute_native(
+                &eml_test_support::lir(src),
+                &Linked::default(),
+                &config,
+                host,
+            )
+            .unwrap_or_else(|error| panic!("{error}"));
+            let _ = done.send(finished);
+        });
+        // プログラムがポートを書くまで待つ
+        let start = std::time::Instant::now();
+        let port: u16 = loop {
+            if let Ok(port) = errors.contents().trim().parse() {
+                break port;
+            }
+            assert!(start.elapsed() < Duration::from_secs(3), "no port written");
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        let mut peer = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(500))
+            .expect("the listener is already open");
+        let finished = ran.recv_timeout(WATCHDOG).expect("the run did not end");
+        assert_eq!(
+            (out.contents(), errors.contents()),
+            (String::new(), format!("{port}\n"))
+        );
+        assert_eq!(finished.exit, Some(3));
+        peer.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut rest = Vec::new();
+        assert_eq!(peer.read_to_end(&mut rest).unwrap(), 0);
+    }
 }

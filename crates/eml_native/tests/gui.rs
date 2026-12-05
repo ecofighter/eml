@@ -1,6 +1,6 @@
-//! `eml_rows`の`gui`のテストのうち、1つのworkerのrunのものを、元と同じ名前、プログラム、期待する値でネイティブの
-//! コードで流す (docs/implementation/testing.mdの「`eml_native` の検証」)。GUIの`Park`はメインのworkerの1回の待ちの中で
-//! ネイティブのループを回し、メインのworkerはrunを呼んだスレッドで動く (docs/spec/native.mdの「メインのworker」)。
+//! `eml_rows`の`gui`のテストを、元と同じ名前、プログラム、期待する値でネイティブのコードで流す
+//! (docs/implementation/testing.mdの「`eml_native` の検証」)。GUIの`Park`はメインのworkerの1回の待ちの中でネイティブの
+//! ループを回し、メインのworkerはrunを呼んだスレッドで動く (docs/spec/native.mdの「メインのworker」)。
 //! stubの記録はそのスレッドのものなので、どのテストも本体を`on_native_caller`のスレッドで動かす。ネイティブのbackendの
 //! テストは、このcrateのfeature `gui-native`で`eml_rows`のfeature `gui-native`を入れたときだけ組む。JITしたコードを
 //! 動かすので、Miriでは流さない。
@@ -12,12 +12,7 @@ use std::thread::ThreadId;
 use eml_gui::{Backend, Script, stub};
 use eml_nrt::{Finished, RunConfig, RuntimeError};
 use eml_sched::driver::{Clock, Signal, VirtualSignal};
-#[cfg(all(
-    feature = "gui-native",
-    any(target_os = "macos", target_os = "linux", windows)
-))]
-use eml_sched::park::DefaultPark;
-use eml_sched::park::ParkFactory;
+use eml_sched::park::{DefaultPark, ParkFactory};
 use eml_sched::{Control, Limits};
 use eml_test_support::{RecordingHost, link, native_options, on_native_caller};
 
@@ -760,4 +755,174 @@ main () =
         assert_eq!(count(&transcript, "run_loop"), 1);
         assert!(elapsed < std::time::Duration::from_secs(1), "{elapsed:?}");
     })
+}
+
+/// GUIを求めないプログラムでは、GUIの`Park`は`DefaultPark`と同じである。backendを作らず、数も変わらない。
+#[test]
+fn a_program_without_a_gui_runs_as_under_the_default_park() {
+    on_native_caller(|| {
+        let src = "\
+import Async
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  let p = Async.start_on_main (fn () ->
+    Async.sleep_ms 3
+    println \"pinned\")
+  Async.sleep_ms 1
+  println \"main\"
+  Async.await p
+";
+        let control = limits(2);
+        let gui = RunConfig::default()
+            .with_control(Arc::clone(&control))
+            .with_main_park(gui_park("", &control));
+        let (gui_lines, transcript, gui_result) = run_with(src, gui);
+        let default = RunConfig::default()
+            .with_control(limits(2))
+            .with_main_park(Arc::new(|| Box::new(DefaultPark)));
+        let (default_lines, _, default_result) = run_with(src, default);
+        let (gui, default) = (finished(gui_result), finished(default_result));
+        assert_eq!(texts(&gui_lines), ["main", "pinned"]);
+        assert_eq!(texts(&gui_lines), texts(&default_lines));
+        assert_eq!(gui.stats, default.stats);
+        assert_eq!(holds(&gui), (0, 0));
+        assert!(transcript.is_empty(), "{transcript:?}");
+    })
+}
+
+/// GUIのタスクでないタスクの`Gui.post`は、固定したタスクでもメインのworkerの外のタスクでも、channelが満ちていれば
+/// 空くまで待つので、どのメッセージも落ちずに届く。
+#[test]
+fn posts_from_other_tasks_wait_for_room_and_all_arrive() {
+    on_native_caller(|| {
+        let src = with_app(
+            "\
+posts : Gui.Sink Msg -> Int -> <IO, Panic, Async> Unit
+posts sink i =
+  if i == 0 then ()
+  else
+    Gui.post sink Posted
+    posts sink (i - 1)
+
+flood : Unit -> <Gui Msg, IO, Panic, Async> Unit
+flood () =
+  let sink = Gui.sink ()
+  Async.spawn (fn () -> posts sink 100)
+  Async.spawn_off_main (fn () -> posts sink 100)
+  let drain k =
+    if k == 0 then ()
+    else
+      match Gui.wait () with
+        | Posted -> drain (k - 1)
+        | _ -> panic \"not a posted message\"
+  drain 200
+  println \"drained\"
+
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () = Gui.run flood
+",
+        );
+        let (lines, _, result) = run(&src, "", 2);
+        let finished = finished(result);
+        assert_eq!(lines, ["drained"]);
+        assert_eq!(holds(&finished), (1, 1));
+    })
+}
+
+const PROGRESS: &str = "\
+import Async (Async)
+import Async
+import Gui (Gui(..), Track(..), Align(..), Cell(..))
+import Gui
+
+data Msg =
+  | Start
+  | Step Int
+  | Done Int
+  | Quit
+
+chunk : Int -> <Panic> Int
+chunk i = if i == 0 then 0 else 1 + chunk (i - 1)
+
+work : Gui.Sink Msg -> <IO, Panic, Async> Unit
+work sink =
+  let go i acc =
+    if i == 10 then Gui.post sink (Done acc)
+    else
+      let r = Async.compute (fn () -> chunk 1000)
+      Gui.post sink (Step (i + 1))
+      go (i + 1) (acc + r)
+  go 0 0
+
+app : Unit -> <Gui Msg, IO, Panic, Async> Unit
+app () =
+  use _ <- Gui.window \"Progress\" Quit
+  use Gui.grid [Fr 1] []
+  let bar = Gui.progress_bar 0
+  let start = Gui.button \"Start\" Start
+  let sink = Gui.sink ()
+  let loop () =
+    match Gui.wait () with
+      | Start ->
+        Gui.enable start False
+        Async.spawn_off_main (fn () -> work sink)
+        loop ()
+      | Step i ->
+        Gui.value bar (i * 10)
+        loop ()
+      | Done total ->
+        Gui.enable start True
+        println \"total \\{show total}\"
+      | Quit -> ()
+  loop ()
+
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  Gui.run app
+";
+
+/// 重い仕事はメインのworkerの外で動き、結果は`Gui.post`で戻る。
+#[test]
+fn progress_posts_from_off_main_work() {
+    on_native_caller(|| {
+        let (lines, transcript, result) = run(PROGRESS, "click 1:3\n", 2);
+        let finished = finished(result);
+        assert_eq!(lines, ["total 10000"]);
+        assert_eq!(holds(&finished), (1, 1));
+        assert_eq!(count(&transcript, "set #1:2 Value(100)"), 1);
+    })
+}
+
+/// 割り込みで終わるrun。エントリが記録した誤りの致命的な誤りの道を通るので、AddressSanitizerのジョブは`fatal::`を
+/// 飛ばす (docs/implementation/testing.mdの「`eml_native` の検証」)。
+mod fatal {
+    use super::*;
+
+    /// `Gui.run`が戻った後のOSの終了の操作は、runの割り込みになる。
+    #[test]
+    fn quit_after_the_run_returned_interrupts_the_program() {
+        on_native_caller(|| {
+            let src = with_app(
+                "\
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  Gui.run (app \"first\")
+  Async.run_on_main (fn () -> Async.sleep_ms 100000)
+  println \"unreachable\"
+",
+            );
+            let control = limits(2);
+            let config = RunConfig::default()
+                .with_clock(Clock::Real)
+                .with_control(Arc::clone(&control))
+                .with_main_park(gui_park("close 1:0\nquit\n", &control));
+            let (lines, transcript, result) = run_with(&src, config);
+            let Err(error) = result else {
+                panic!("the run did not fail");
+            };
+            assert!(error.interrupted(), "{error}");
+            assert_eq!(texts(&lines), ["closed first"]);
+            assert_eq!(count(&transcript, "presence off"), 1);
+        })
+    }
 }

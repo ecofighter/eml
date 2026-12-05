@@ -2346,3 +2346,59 @@ fn gui_files_have_no_seed_or_workers_runs() {
         }
     );
 }
+
+/// 長いrunの繰り返しで、ふつうのrunには入れない。CIは「CI」の行でだけ流す (docs/implementation/testing.mdの「CI」)。
+mod stress {
+    use super::*;
+
+    /// 1回のテストで繰り返す回数。
+    const ROUNDS: usize = 20;
+
+    /// `run/par/`の各ファイルを、ネイティブのコードで2つと8つのworkerで繰り返し流す。検査モードのrunは終わりの検査で、
+    /// 速いモードのrunはcensusで終わる。どちらも同じモードのVMのrunと、出力、標準エラー、書いたファイル、終わり方で
+    /// 比べる。2つ以上のworkerでforkするrunの数はスケジュールに従うので、`RunStats`は比べない (docs/spec/native.mdの
+    /// 「VMとの違い」の2)。`-- workers: skip`の印のファイルは流さない (docs/implementation/testing.mdの「seedで流す」)。
+    #[test]
+    #[ignore = "a stress run of par/ at many workers; CI runs it in release (docs/implementation/testing.md の「CI」)"]
+    fn par_at_eight_workers_checked() {
+        let dir = category_dir("par");
+        // ファイルが1つも流れなければ何も確かめていないので、流したファイルを数えて0でないことを確かめる
+        let ran = std::sync::atomic::AtomicUsize::new(0);
+        let tally = for_each_native_file("run", &dir, |file| {
+            if !workers_run(&file.suffix, file.marks.workers_skip) {
+                return;
+            }
+            ran.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            for round in 0..ROUNDS {
+                for workers in [2, 8] {
+                    for debug_heap in [true, false] {
+                        let run = |engine| {
+                            execute_in(
+                                &file.program,
+                                file.path,
+                                &file.root,
+                                file.marks,
+                                debug_heap,
+                                Sched::Sequential,
+                                workers,
+                                engine,
+                            )
+                        };
+                        let vm = run(Engine::Vm);
+                        let native = run(Engine::Native);
+                        let mode = if debug_heap { "checked" } else { "fast" };
+                        let label =
+                            format!("native code at {workers} workers, {mode}, round {round}");
+                        assert_native_agrees(&file.suffix, &label, &native, &vm, Compare::Nothing);
+                    }
+                }
+            }
+        });
+        let ran = ran.into_inner();
+        assert!(
+            tally.accepted > 0 && ran > 0,
+            "accepted {}, ran {ran}",
+            tally.accepted
+        );
+    }
+}

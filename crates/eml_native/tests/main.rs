@@ -29,3 +29,4 @@ mod signal;
 mod tasks;
 mod vm_api;
 mod vm_run;
+mod workers;

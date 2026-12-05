@@ -1,9 +1,9 @@
-//! `eml_vm`の`signal`のテストのうち、1つのworkerのものをネイティブのコードで書き直したもの。シグナルを届ける道
+//! `eml_vm`の`signal`のテストを、ネイティブのコードで書き直したもの。シグナルを届ける道
 //! (docs/spec/vm.mdの「タスクとスケジュール」と「上限と割り込み」) を本物のdriverの上で流し、テストのスレッドが
 //! ハンドラの代わりに`Control`を書く。テストは元と同じ名前と期待する値を持つ。VMの`Machine::close`の漏れの検査には、
 //! 成功した検査モードのrunの終わりの検査が当たる。シグナルで止まるrunはその検査を通らない
-//! (docs/implementation/testing.mdの「`eml_native`の検証」)。JITしたコードを
-//! 動かすので、Miriでは流さない。
+//! (docs/implementation/testing.mdの「`eml_native`の検証」)。そのため、ここに書き直したテストは元の閉じたときの検査を
+//! 持たない。JITしたコードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -95,8 +95,34 @@ fn run_real(
     signals: Vec<VirtualSignal>,
     poke: fn(&Control, &Doorbell) -> bool,
 ) -> Real {
+    run_real_on(1, src, sched, signals, poke)
+}
+
+/// `run_real`を、workerを`workers`個まで持てる`Control`で流す。
+fn run_real_on(
+    workers: usize,
+    src: &str,
+    sched: Sched,
+    signals: Vec<VirtualSignal>,
+    poke: fn(&Control, &Doorbell) -> bool,
+) -> Real {
+    let limits = Limits {
+        workers,
+        ..Limits::default()
+    };
+    run_real_with(limits, src, sched, signals, poke)
+}
+
+/// `run_real`を、`limits`の`Control`で流す。
+fn run_real_with(
+    limits: Limits,
+    src: &str,
+    sched: Sched,
+    signals: Vec<VirtualSignal>,
+    poke: fn(&Control, &Doorbell) -> bool,
+) -> Real {
     let program = eml_test_support::lir(src);
-    let control = Arc::new(Control::new(Limits::default()));
+    let control = Arc::new(Control::new(limits));
     let doorbell = Doorbell::new().unwrap();
     let host = capture();
     let out = host.output();
@@ -269,4 +295,182 @@ main () = Signal.wait Signal.Terminate
     watchdog.join().unwrap();
     let error = result.unwrap_err();
     assert!(matches!(error, RuntimeError::Deadlock), "{error:?}");
+}
+
+/// workerが2つのrunでも、保留のシグナルは待つタスクに届く。先に`par`を流す。右の子は、worker 1が取ることも、
+/// 親のフレームの中で動くこともありうる。待つタスクは、置く最初のタスクなのでworker 1に置く。
+#[test]
+fn a_pending_signal_reaches_a_waiter_on_two_workers() {
+    let src = "\
+import Async
+import Signal
+import Std.Par
+
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  let (a, b) = Par.par (fn () -> 1) (fn () -> 2)
+  Async.scope (fn _ ->
+    let t = Async.start (fn () ->
+      Signal.wait Signal.Terminate
+      println (show (a + b)))
+    Async.await t)
+";
+    for sched in [Sched::Sequential, Sched::Normal, Sched::Seeded(1)] {
+        let run = run_real_on(2, src, sched, Vec::new(), terminate_when_watched);
+        assert!(run.poked, "{sched:?}: no task waited");
+        assert!(run.result.is_ok(), "{sched:?}: {:?}", run.result);
+        assert_eq!(run.stdout, "3\n", "{sched:?}");
+    }
+}
+
+/// runの始めに作ったworkerでも、保留のシグナルはworker 1に置いた待つタスクに届く。集めたworkerがmailの
+/// シグナルを届け、待ち手の持ち主のworker 1が再開する (docs/spec/vm.mdの「上限と割り込み」)。
+#[test]
+fn a_pending_signal_reaches_a_waiter_on_worker_1() {
+    let src = "\
+import Async
+import Signal
+
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  let t = Async.start (fn () ->
+    Signal.wait Signal.Terminate
+    println \"got\")
+  Async.await t
+";
+    for sched in [Sched::Sequential, Sched::Normal, Sched::Seeded(1)] {
+        let run = run_real_on(2, src, sched, Vec::new(), terminate_when_watched);
+        assert!(run.poked, "{sched:?}: no task waited");
+        let finished = run
+            .result
+            .unwrap_or_else(|error| panic!("{sched:?}: {error:?}"));
+        assert_eq!(
+            (finished.workers, finished.placed_tasks),
+            (1, 1),
+            "{sched:?}"
+        );
+        assert_eq!(run.stdout, "got\n", "{sched:?}");
+    }
+}
+
+/// 止まりで終わる2つのworkerのrun。エントリが記録した誤りの致命的な誤りの道を通るので、AddressSanitizerのジョブは
+/// `fatal::`を飛ばす (docs/implementation/testing.mdの「`eml_native` の検証」)。
+mod fatal {
+    use eml_sched::Stop;
+    use eml_sched::error::RunFault;
+
+    use super::*;
+
+    /// workerが2つのrunで、届けた後の2つ目の`Terminate`がrunを止める。`a_busy_worker_collects_a_signal_and_a_second_one_stops_it`
+    /// の前に`par`を置いてworkerを作る。
+    #[test]
+    fn a_second_terminate_stops_a_run_on_two_workers() {
+        let src = "\
+import Async
+import Signal
+import Std.Par
+
+spin : Int -> <Panic> Unit
+spin n = spin (n + 1)
+
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  let (a, b) = Par.par (fn () -> 1) (fn () -> 2)
+  Async.scope (fn _ ->
+    Async.spawn (fn () ->
+      Signal.wait Signal.Terminate
+      println (show (a + b)))
+    Async.yield_now ()
+    spin 0)
+";
+        fn poke(control: &Control, doorbell: &Doorbell) -> bool {
+            if !terminate_when_watched(control, doorbell) {
+                return false;
+            }
+            if !until(|| control.watched() == 0) {
+                return false;
+            }
+            control.terminate();
+            doorbell.ring();
+            true
+        }
+        let run = run_real_on(2, src, Sched::Sequential, Vec::new(), poke);
+        assert!(run.poked, "the signal was not collected");
+        let error = run.result.unwrap_err();
+        assert!(error.terminated(), "{error:?}");
+    }
+
+    /// workerが2つのrunで、右の子は回り続ける。worker 1が子を取れば、worker 1が回り続けてworker 0はjoinで眠る。
+    /// 取らなければ、worker 0が親のフレームの中で回り続け、worker 1は眠る。どちらでも割り込みは回るworkerが自分の語で
+    /// 読んで抜け、ほかのworkerも止まる。眠るworkerを起こすのは、止めるビットを見た監視のスレッドか、抜けるworkerである。
+    #[test]
+    fn an_interrupt_stops_a_run_on_two_workers() {
+        let src = "\
+import Std.Par
+
+spin : Int -> <Panic> Int
+spin n = spin (n + 1)
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let (a, b) = Par.par (fn () -> 1) (fn () -> spin 0)
+  println (show (a + b))
+";
+        fn poke(control: &Control, doorbell: &Doorbell) -> bool {
+            thread::sleep(Duration::from_millis(20));
+            control.interrupt();
+            doorbell.ring();
+            true
+        }
+        let run = run_real_on(2, src, Sched::Sequential, Vec::new(), poke);
+        let error = run.result.unwrap_err();
+        assert!(error.interrupted(), "{error:?}");
+    }
+
+    /// 1つのworkerが立てたメモリの上限は、長い期限で眠るworkerにも届く。自己パイプのある監視のスレッドは鳴るまで眠るので、
+    /// 眠るworkerを起こすのは、立てたworkerが抜けるときの`wake_all`だけで、runは期限よりずっと前に終わる
+    /// (docs/spec/vm.mdの「タスクとスケジュール」)。タスクはworker 1に置き、`main`はworker 0で眠る。
+    #[test]
+    fn the_memory_limit_wakes_a_worker_sleeping_on_a_long_deadline() {
+        let src = "\
+import Async
+
+build : Int -> List Int -> <Panic> List Int
+build n acc = if n == 0 then acc else build (n - 1) (n :: acc)
+
+grow : List Int -> <Panic> Int
+grow acc = grow (build 1000 acc)
+
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  Async.scope (fn _ ->
+    Async.spawn (fn () -> println (show (grow [])))
+    Async.sleep_ms 5000)
+";
+        for sched in [Sched::Sequential, Sched::Normal] {
+            let limits = Limits {
+                workers: 2,
+                max_bytes: 0x10_0000,
+                ..Limits::default()
+            };
+            let run = run_real_with(limits, src, sched, Vec::new(), no_poke);
+            // 止めるビットを読んだworkerが自分の位置で誤りを作るので、関数の名前は確かめない
+            let error = run.result.unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    RuntimeError::Fault {
+                        fault: RunFault::Stopped(Stop::MemoryLimit),
+                        ..
+                    }
+                ),
+                "{sched:?}: {error:?}"
+            );
+            assert!(
+                run.elapsed < Duration::from_secs(1),
+                "{sched:?}: {:?}",
+                run.elapsed
+            );
+        }
+    }
 }

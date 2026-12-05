@@ -134,7 +134,7 @@ jobs:
           grep -q 'windows-collections v' "$RUNNER_TEMP/gui-native-tree.txt"
           grep -q 'qt-build-utils v' "$RUNNER_TEMP/gui-native-tree.txt"
 
-  # eml_stepsの網羅のexplorerは、CIが`#[ignore]`のテストを流す唯一の行で、x86_64のLinuxで自分のジョブとして、
+  # eml_stepsの網羅のexplorerは、CIが`#[ignore]`のテストを流す行の1つで、x86_64のLinuxで自分のジョブとして、
   # 同じコマンドを2つの分割に分けて流す (docs/implementation/testing.mdの「CI」)
   explore:
     name: explore (${{ matrix.partition }}/2)
@@ -163,6 +163,32 @@ jobs:
           fallback: none
       - name: cargo nextest run of the exhaustive explorer
         run: cargo nextest run -p eml_steps --release --run-ignored only -E 'test(/^explore::exhaustive_/)' --partition count:${{ matrix.partition }}/2
+
+  # `run/par/`をネイティブのコードで2つと8つのworkerで繰り返し流すstressのテストも`#[ignore]`で、x86_64のLinuxで
+  # 自分のジョブとしてreleaseで流す (docs/implementation/testing.mdの「CI」)
+  stress:
+    name: stress
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # rustupはrust-toolchain.tomlのバージョンを入れる。runnerのstableのままでないことをバージョンの比べで確かめる
+      - name: Install the pinned toolchain
+        run: |
+          rustup toolchain install
+          rustc -V
+          test "$(rustc -V | cut -d' ' -f2)" = "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@f7e5d7c961414b23f5b25b2da9294395d08513ad # v2.87.26
+        with:
+          tool: cargo-nextest@0.9.146
+          fallback: none
+      - name: cargo nextest run of the stress test
+        run: cargo nextest run -p eml_cli --release --run-ignored only -E 'test(stress::par_at_eight_workers_checked)'
 
   # nativeのGUIのbackendを組み、stubのテストを流す。画面を開くテストはない (docs/implementation/testing.mdの「CI」)
   gui-native:
@@ -440,7 +466,7 @@ jobs:
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |
           nix develop .#miri -c cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p eml_nrt --lib -- exec::tasks:: limits:: par::stands:: rows::task:: rows::blocking::
-      - name: "cargo test -p eml_native --test integration -- par:: tasks:: vm_api:: chan:: io:: signal:: pinned:: seat:: gui:: ffi:: ffi_abandon::"
+      - name: "cargo test -p eml_native --test integration -- par:: tasks:: vm_api:: chan:: io:: signal:: pinned:: seat:: gui:: ffi:: ffi_abandon:: workers::"
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |
-          nix develop .#miri -c cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p eml_native --test integration -- par:: tasks:: vm_api:: chan:: io:: signal:: pinned:: seat:: gui:: ffi:: ffi_abandon::
+          nix develop .#miri -c cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p eml_native --test integration -- par:: tasks:: vm_api:: chan:: io:: signal:: pinned:: seat:: gui:: ffi:: ffi_abandon:: workers::

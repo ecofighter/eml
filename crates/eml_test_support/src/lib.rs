@@ -320,6 +320,17 @@ pub fn schedule_independent(mut stats: RunStats) -> RunStats {
     stats
 }
 
+/// `schedule_independent`と同じく0にし、`shared_objects`と`reuses`も0にする。2つ以上のworkerでforkするネイティブの
+/// runのためにある。ほかのworkerが取った`par`の右の子の終わりには共有の印が付き、親のフレームの中で動いた子には付かず、
+/// どちらになるかはスケジュールで決まるので、この2つの数もそれに従う (docs/spec/native.mdの「VMとの違い」の2、
+/// docs/implementation/testing.mdの「seedで流す」)。
+#[cfg(feature = "run")]
+pub fn shared_marks_independent(mut stats: RunStats) -> RunStats {
+    stats.shared_objects = 0;
+    stats.reuses = 0;
+    schedule_independent(stats)
+}
+
 /// `RunStats`のうち、実行系で変わる欄を0にし、ほかの欄はみな残す。2つの実行系の検査モードのrunは、残りの欄で比べる。
 /// 0にする欄とその理由は次のとおりである (docs/implementation/testing.mdの「ネイティブで流す」)。
 /// - `peak_stack`: VMは自分のスタックの語を数え、ネイティブのコードにはその数がなく0を報告する

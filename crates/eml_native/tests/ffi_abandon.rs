@@ -1,4 +1,4 @@
-//! `eml_vm`の`ffi_abandon`のテストのうち1つのworkerのものを、ネイティブのコードで流す。静止の予算を過ぎても戻らない
+//! `eml_vm`の`ffi_abandon`のテストを、ネイティブのコードで流す。静止の予算を過ぎても戻らない
 //! `blocking`の呼び出しを見捨てるrunである (docs/spec/vm.mdの「時計と driver」、docs/spec/native.mdの「Cの関数の呼び出し」)。
 //! runはほかと同じく終わり、仕事は貸されたものをCが戻るまで持つ。テストは元と同じ名前と期待する値を持つ。VMの
 //! `Machine`には`on_native_caller`のスレッドの`NativeMachine`が、`eml_vm::execute`には同じ引数を取る`execute_native`が
@@ -413,5 +413,46 @@ main () = println (show (Async.await (Async.start (fn () -> hang {ready} {gate})
     #[test]
     fn an_interrupt_during_a_blocking_call_recovers() {
         an_interrupt_recovers(1, 100040, 100041);
+    }
+
+    #[test]
+    fn an_exit_during_a_blocking_call_keeps_its_code_on_worker_one() {
+        exit_keeps_its_code(&exits_during(100032, 100033), 2, &[100033]);
+    }
+
+    /// 戻らない呼び出しを2つのタスクに置く。`x`はworker 1、`z`はworker 2に置かれ、どちらのworkerの静止も、runの
+    /// 1つの期限の残りを受け取る。
+    #[test]
+    fn two_hung_workers_share_one_budget() {
+        let src = format!(
+            "{HEAD}
+body : Unit -> <IO, Panic, Async> Unit
+body () =
+  let x = Async.start (fn () -> hang 100034 100035)
+  let z = Async.start (fn () -> hang 100036 100037)
+  let y = Async.start (fn () ->
+    let _ = gate_wait 100034
+    let _ = gate_wait 100036
+    (exit 3 : Unit))
+  println (show (Async.await x))
+  println (show (Async.await z))
+  Async.await y
+
+main : Unit -> <IO, Panic, Async> Unit
+main () = body ()
+"
+        );
+        exit_keeps_its_code(&src, 3, &[100035, 100037]);
+    }
+
+    #[test]
+    fn an_interrupt_during_a_blocking_call_recovers_on_worker_one() {
+        an_interrupt_recovers(2, 100042, 100043);
+    }
+
+    /// 貸すタスクはworker 1に置かれ、配列はworker 1のヒープにある。
+    #[test]
+    fn a_large_array_lent_on_worker_one_keeps_its_page() {
+        a_large_array_keeps_its_page(2, 100153);
     }
 }

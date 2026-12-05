@@ -699,6 +699,44 @@ fn fresh_dir(name: &str) -> std::path::PathBuf {
     dir
 }
 
+/// 本物のdriverで、ほかのworkerに置いたタスクが`Std.Stream`で本物のファイルを書き、読み直す。読みと書きは
+/// 開いたタスクのI/Oのhostのdriverのプールの仕事で、貸した記憶にプールのスレッドが読み書きする
+/// (docs/spec/vm.mdの「時計と driver」)。
+#[test]
+fn a_real_file_is_written_and_read_back() {
+    let src = "\
+import Async (Async)
+import Async
+import Stream
+writer : Unit -> <IO, Panic, Async> String
+writer () =
+  let w = Stream.create \"out.txt\"
+  let w = Stream.write_line \"alpha\" w
+  Stream.close_writer w
+  let w = Stream.append \"out.txt\"
+  let w = Stream.write_line \"beta\" w
+  Stream.close_writer w
+  let r = Stream.open \"out.txt\"
+  let (text, r) = Stream.read_all r
+  Stream.close r
+  text
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  let t = Async.start writer
+  println (Async.await t)
+";
+    for workers in [1, 4] {
+        let root = fresh_dir(&format!("file-{workers}"));
+        let out = run_on_files(src, &root, workers);
+        assert_eq!(out, "alpha\nbeta\n\n", "{workers} workers");
+        assert_eq!(
+            std::fs::read_to_string(root.join("out.txt")).unwrap(),
+            "alpha\nbeta\n"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
 /// FIFOは読むために開いても止まらず (`O_NONBLOCK`)、書くために開けば読み手がないので開く前に断られる。ソケットの
 /// ファイルは開けない。どれも通常のファイルでないので、どの向きでもプールの仕事を出す前に同じ失敗になる
 /// (docs/spec/stdlib.mdの「`Std.Stream`」)。

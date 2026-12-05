@@ -1,6 +1,6 @@
-//! `eml_vm`の`pinned`のテストのうち、1つのworkerのrunのものを、元と同じ名前、プログラム、期待する値でネイティブの
-//! コードで流す (docs/implementation/testing.mdの「`eml_native` の検証」)。固定したタスクは、分かれたrunでrunを呼んだ
-//! スレッドで動く (docs/spec/native.mdの「メインのworker」)。どのテストも本体を`on_native_caller`のスレッドで動かすので、
+//! `eml_vm`の`pinned`のテストを、元と同じ名前、プログラム、期待する値でネイティブのコードで流す。ネイティブのコードは
+//! `placed`と`placed_jobs`を数えないので、それを読む行は外す (docs/implementation/testing.mdの「`eml_native` の検証」)。
+//! 固定したタスクは、分かれたrunでrunを呼んだスレッドで動く (docs/spec/native.mdの「メインのworker」)。どのテストも本体を`on_native_caller`のスレッドで動かすので、
 //! 本体の`std::thread::current()`はrunを呼んだスレッドで、そのスタックは固定したタスクに足りる。JITしたコードを動かすので、
 //! Miriでは流さない。
 #![cfg(not(miri))]
@@ -14,6 +14,7 @@ use std::time::Duration;
 use eml_nrt::{Finished, RunConfig, RuntimeError};
 use eml_rt::{HostRef, IoWaker};
 use eml_sched::driver::Clock;
+use eml_sched::error::RunFault;
 use eml_sched::park::{DefaultPark, Park, ParkFactory, Pending, Progress};
 use eml_sched::{Control, Limits};
 use eml_test_support::{RecordingHost, link, native_options, on_native_caller};
@@ -1020,6 +1021,266 @@ impl Park for FailingPark {
     }
 }
 
+/// 固定したタスクが始めるタスクも、その中の`Async.scope`が始めるタスクも固定する。どれもメインのworkerで動く。
+#[test]
+fn children_of_a_pinned_task_stay_on_the_main_worker() {
+    on_native_caller(|| {
+        let src = "\
+import Async
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  Async.run_on_main (fn () ->
+    let a = Async.start (fn () -> println \"child\")
+    Async.await a
+    let n = Async.scope (fn _ ->
+      let b = Async.start (fn () -> println \"grandchild\")
+      Async.await b
+      1)
+    println \"nested \\{show n}\")
+  println \"main\"
+";
+        let (lines, result) = run(src, 2);
+        let finished = finished(result);
+        assert_eq!(texts(&lines), ["child", "grandchild", "nested 1", "main"]);
+        let me = std::thread::current().id();
+        for text in ["child", "grandchild", "nested 1"] {
+            assert_eq!(thread_of(&lines, text), me, "{text}");
+        }
+        assert_ne!(thread_of(&lines, "main"), me);
+        assert_eq!(finished.pinned_tasks, 3);
+    })
+}
+
+/// 固定したタスクの`par`の右の子は、空いたworkerが取りうる。worker 1は始めから空いているが、取るかはスケジュールで
+/// 決まる。ネイティブのコードは`placed`を数えないので、置いたことは確かめない (docs/spec/native.mdの「実行の始めと終わり」)。
+#[test]
+fn par_in_a_pinned_task_is_placed_on_a_worker() {
+    on_native_caller(|| {
+        let src = "\
+import Std.Par
+import Async
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  let n = Async.run_on_main (fn () ->
+    let (a, b) = Par.par (fn () -> 1) (fn () -> 2)
+    a + b)
+  println (show n)
+";
+        let (lines, result) = run(src, 2);
+        finished(result);
+        assert_eq!(texts(&lines), ["3"]);
+    })
+}
+
+/// 固定したタスクの`compute`の仕事も、空いたworkerが取りうる。`main`は待っていて、worker 1は始めから空いているが、
+/// どのworkerで動くかはスケジュールで決まる。ネイティブのコードは`placed_jobs`を数えないので、置いたことは確かめない
+/// (docs/spec/native.mdの「実行の始めと終わり」)。
+#[test]
+fn compute_in_a_pinned_task_is_placed_on_a_worker() {
+    on_native_caller(|| {
+        let src = "\
+import Async
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  let n = Async.run_on_main (fn () -> Async.compute (fn () -> 20 + 1))
+  println (show n)
+";
+        let (lines, result) = run(src, 2);
+        finished(result);
+        assert_eq!(texts(&lines), ["21"]);
+    })
+}
+
+/// `Finished.pinned_tasks`は固定して始めたタスクを数える。固定したタスクが始めたタスクも数え、ほかのタスクは数えない。
+/// workerの数によらない。
+#[test]
+fn pinned_tasks_are_counted() {
+    on_native_caller(|| {
+        let src = "\
+import Async
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  let a = Async.start_on_main (fn () ->
+    let c = Async.start (fn () -> 1)
+    Async.await c)
+  let b = Async.start (fn () -> 2)
+  let x = Async.await a + Async.await b
+  println (show x)
+";
+        for workers in [1, 2] {
+            let (lines, result) = run(src, workers);
+            let finished = finished(result);
+            assert_eq!(texts(&lines), ["3"], "workers {workers}");
+            assert_eq!(finished.pinned_tasks, 2, "workers {workers}");
+        }
+    })
+}
+
+/// `start_off_main`は固定したタスクからでも、新しいタスクをworkerの輪に置く。別のworkerのスレッドで動き、
+/// `Finished.pinned_tasks`は固定した親の1つだけを数える (docs/spec/stdlib.mdの「メインのworker」)。
+#[test]
+fn spawn_off_main_from_a_pinned_task_runs_on_a_worker() {
+    on_native_caller(|| {
+        let src = "\
+import Async
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  Async.run_on_main (fn () ->
+    println \"pinned\"
+    let t = Async.start_off_main (fn () -> println \"off\")
+    Async.await t
+    Async.spawn_off_main (fn () -> println \"spawned\")
+    Async.sleep_ms 1)
+  println \"main\"
+";
+        let (lines, result) = run(src, 2);
+        let finished = finished(result);
+        assert_eq!(texts(&lines), ["pinned", "off", "spawned", "main"]);
+        let me = std::thread::current().id();
+        assert_eq!(thread_of(&lines, "pinned"), me);
+        assert_ne!(thread_of(&lines, "off"), me);
+        assert_ne!(thread_of(&lines, "spawned"), me);
+        assert_eq!(finished.pinned_tasks, 1);
+    })
+}
+
+/// 固定したスコープを閉じるときは、輪に置いた固定しない子の終わりも待つ。
+#[test]
+fn closing_a_pinned_scope_waits_for_an_unpinned_child() {
+    on_native_caller(|| {
+        let src = "\
+import Async
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  Async.run_on_main (fn () ->
+    Async.scope (fn _ ->
+      Async.spawn_off_main (fn () ->
+        Async.sleep_ms 5
+        println \"child\")
+      println \"body\"))
+  println \"main\"
+";
+        let (lines, result) = run(src, 2);
+        let finished = finished(result);
+        assert_eq!(texts(&lines), ["body", "child", "main"]);
+        assert_ne!(thread_of(&lines, "child"), std::thread::current().id());
+        assert_eq!(finished.pinned_tasks, 1);
+    })
+}
+
+/// 固定したスコープを取り消すと、輪に置いた固定しない子にも届き、スコープはその終わりを待って閉じる。
+#[test]
+fn cancelling_a_pinned_scope_reaches_an_unpinned_child() {
+    on_native_caller(|| {
+        let src = "\
+import Async
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  Async.run_on_main (fn () ->
+    Async.scope (fn s ->
+      Async.spawn_off_main (fn () ->
+        println \"started\"
+        Async.sleep_ms 100000
+        println \"late\")
+      Async.sleep_ms 5
+      Async.cancel_scope s
+      println \"body\"))
+  println \"main\"
+";
+        let (lines, result) = run(src, 2);
+        let finished = finished(result);
+        assert_eq!(texts(&lines), ["started", "body", "main"]);
+        assert_ne!(thread_of(&lines, "started"), std::thread::current().id());
+        assert_eq!(finished.pinned_tasks, 1);
+    })
+}
+
+/// `run`を一度も呼ばない`Park`でも`main`は止まらない。時計、判定、`END`はworker 0にあり、runはどちらの時計でも
+/// いつもの出力で終わる。メインのworkerの繰り返しはいつも`Park`の待ちから始まるので、`Park`は必ず呼ばれる。固定した
+/// タスクは、`Park`が戻った後にメインのworkerが代わりに動かす。`Park`を抜けるのは、起こされたときか期限を過ぎた
+/// ときだけである。
+#[test]
+fn a_park_that_never_runs_pending_still_ends_main() {
+    on_native_caller(|| {
+        let src = "\
+import Async
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  let p = Async.start_on_main (fn () -> Async.sleep_ms 3)
+  let t = Async.start (fn () ->
+    Async.sleep_ms 10
+    1)
+  Async.sleep_ms 5
+  Async.await p
+  println \"main \\{show (Async.await t)}\"
+";
+        for clock in [Clock::Virtual, Clock::Real] {
+            let log = Arc::new(Log::default());
+            let config = RunConfig::default()
+                .with_clock(clock)
+                .with_control(limits(2))
+                .with_main_park(park(Mode::Never, &log));
+            let (lines, result) = run_with(src, config);
+            finished(result);
+            assert_eq!(texts(&lines), ["main 1"], "{clock:?}");
+            assert!(log.waits.load(Ordering::SeqCst) >= 1, "{clock:?}");
+        }
+    })
+}
+
+/// `Drop`でpanicする`Park`。待ちは既定の`Park`と同じである。
+struct DropPanicPark;
+
+impl Park for DropPanicPark {
+    fn wait(&mut self, _timeout: Option<Duration>, pending: &mut dyn Pending) -> io::Result<()> {
+        pending.default_wait()
+    }
+
+    fn waker(&self) -> Option<Arc<dyn IoWaker>> {
+        None
+    }
+}
+
+impl Drop for DropPanicPark {
+    fn drop(&mut self) {
+        panic!("park drop");
+    }
+}
+
+/// `Drop`でpanicする`Park`は、runを`Park`の失敗で終える。どのpanicもrunの外に出ないので、呼び出しは戻り、プログラムの
+/// 出力は残る (docs/spec/runtime.mdの「メインのworkerの待ち」、docs/spec/native.mdの「実行の始めと終わり」)。VMの
+/// `execute`はそのpanicを起こし直す (docs/spec/native.mdの「VMとの違い」の4)。次のrunはいつもどおり動く。runの終わり方は
+/// faultだけで比べる。
+#[test]
+fn a_park_whose_drop_panics_fails_the_run_as_a_park_failure() {
+    on_native_caller(|| {
+        let src = "\
+import Async
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  Async.run_on_main (fn () -> println \"pinned\")
+  println \"main\"
+";
+        let config = RunConfig::default()
+            .with_control(limits(2))
+            .with_main_park(Arc::new(|| Box::new(DropPanicPark)));
+        let (lines, result) = run_with(src, config);
+        assert_eq!(texts(&lines), ["pinned", "main"]);
+        let error = result.unwrap_err();
+        let RuntimeError::Fault { fault, .. } = &error else {
+            panic!("{error}")
+        };
+        assert_eq!(
+            *fault,
+            RunFault::Park("the park panicked when dropped".to_string())
+        );
+
+        let (lines, result) = run(src, 2);
+        finished(result);
+        assert_eq!(texts(&lines), ["pinned", "main"]);
+    })
+}
+
 /// `eml_fatal`を通って終わるrun。サニタイザーの行はこのmoduleを飛ばす (docs/implementation/testing.mdの
 /// 「`eml_native` の検証」)。
 mod fatal {
@@ -1140,6 +1401,39 @@ main () =
             assert_eq!(fault.to_string(), "the main worker's park failed: boom");
             assert!(!error.is_broken());
             assert!(lines.is_empty(), "{lines:?}");
+        })
+    }
+
+    /// 固定したタスクのタイマーを待つメインのworkerの`Park`のwakerを、割り込みが鳴らし、runは割り込みで終わる。割り込みを
+    /// 送るのは、`Park`がそのタイマーの期限で待った後である。
+    #[test]
+    fn an_interrupt_reaches_a_main_worker_in_a_custom_park() {
+        on_native_caller(|| {
+            let src = "\
+import Async
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  Async.run_on_main (fn () -> Async.sleep_ms 100000)
+";
+            let log = Arc::new(Log::default());
+            let control = limits(2);
+            let config = RunConfig::default()
+                .with_clock(Clock::Real)
+                .with_control(Arc::clone(&control))
+                .with_main_park(park(Mode::Runs, &log));
+            let interrupter = {
+                let log = Arc::clone(&log);
+                std::thread::spawn(move || {
+                    while !log.timed.load(Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    control.interrupt();
+                })
+            };
+            let (_, result) = run_with(src, config);
+            interrupter.join().unwrap();
+            let error = result.unwrap_err();
+            assert!(error.interrupted(), "{error:?}");
         })
     }
 }
