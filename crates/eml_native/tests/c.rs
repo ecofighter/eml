@@ -1,4 +1,4 @@
-//! 利用者のCの関数のネイティブの呼び出し。どの実行のテストもVMの検査モードとネイティブで同じソースを流し、標準出力と
+//! 利用者のCの関数のネイティブの呼び出し。どの実行のテストも検査モードと速いモードのネイティブで同じソースを流し、標準出力と
 //! 結果の文が同じことを確かめる (docs/spec/native.mdの「Cの関数の呼び出し」)。
 #![cfg(not(miri))]
 use std::collections::{HashMap, HashSet};
@@ -6,25 +6,7 @@ use std::collections::{HashMap, HashSet};
 use eml_native::{LoadError, NativeMachine};
 use eml_nrt::RunConfig;
 
-use crate::common::native::{agree_source, host};
-
-/// `source`をネイティブで流し、標準出力と、終了コードか誤りの文を返す。
-fn native_source(source: &str) -> (String, Result<Option<i64>, String>) {
-    let host = eml_test_support::capture();
-    let out = host.output();
-    let finished = eml_test_support::execute_finished(
-        &eml_test_support::lir(source),
-        &RunConfig::default(),
-        host.into_ref(),
-        eml_test_support::Engine::Native,
-    );
-    (
-        out.contents(),
-        finished
-            .map(|finished| finished.exit)
-            .map_err(|error| error.to_string()),
-    )
-}
+use crate::common::native::{agree_source, host, native_source};
 
 const ADD_FITS: &str = "\
 extern \"C\" pure symbol \"eml_fixture_add_i32\" add : Int as int -> Int as int -> <Panic> Int as int

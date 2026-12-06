@@ -17,8 +17,7 @@ use eml_sched::driver::Clock;
 use eml_sched::{Control, Limits};
 use eml_test_support::{capture, execute_native};
 
-use crate::common::native::{self, Shared};
-use crate::common::vm_names::{execute, run, run_stats};
+use crate::common::native::{self, Shared, execute, run, run_stats};
 
 /// `program`を`driver`の`with_driver`のマシンで、`checked`なら検査モードで流して閉じる。標準出力とrunの結果を返し、
 /// runが誤りで終わればpanicする。

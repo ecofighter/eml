@@ -1,4 +1,4 @@
-//! externの失敗を`try_panic`と`try_io`に届けるテスト。実行のテストはどれもVMの検査モードとネイティブで同じプログラムを
+//! externの失敗を`try_panic`と`try_io`に届けるテスト。実行のテストはどれも検査モードと速いモードのネイティブで同じプログラムを
 //! 流し、標準出力と結果の文が同じことを確かめる。ふつうに終わるrunは、censusがきれいなことも確かめる。捕まえない
 //! 失敗で終わるrunは、censusを取らない致命的な誤りの道で終わるので、そのテストでは、サービスが後に何も持たないことを
 //! 確かめない (docs/spec/native.mdの「externの失敗」)。
@@ -88,7 +88,7 @@ fn prelude_whose_panicked_returns_a_value_is_refused() {
 
 /// `try_io`の節は、VMと同じ`IOErrorKind`を受ける。`PermissionDenied`は、どのOSでも同じに起こせる`fail_io`で起こす。
 #[test]
-fn try_io_sees_the_vm_kind_for_not_found_and_permission_denied() {
+fn try_io_sees_the_pinned_kind_for_not_found_and_permission_denied() {
     agree_prints(
         "\
 import FileIn
@@ -109,7 +109,7 @@ main () =
 /// `Prelude.Panic`をエフェクトの表に持たないプログラムでは、失敗はハンドラを探さずにrunを終え、文はVMと同じである。
 /// runは致命的な誤りの道で終わるので、censusは取らない。
 #[test]
-fn an_overflow_without_prelude_panic_ends_with_the_vm_text() {
+fn an_overflow_without_prelude_panic_ends_with_the_pinned_text() {
     let text = "\
 fn main() -> unit {
   let n.0: int = extern \"Prelude.Num Int.+\"(9223372036854775807, 1) @\"main.em\":2:3
@@ -226,7 +226,7 @@ main () =
 
 /// 捕まえるハンドラがなければ、runはVMと同じ文で終わる。runは致命的な誤りの道で終わるので、censusは取らない。
 #[test]
-fn no_handler_gives_the_vm_text() {
+fn no_handler_gives_the_pinned_text() {
     agree_fails(
         "\
 import String
@@ -346,7 +346,7 @@ fn return$(r.0: tobj, s.1: unit) -> tobj {
 
 /// `Effectful`の行の`Panic`の類の失敗 (範囲の外の`Std.Env.arg`) は`try_panic`に届く。`Std.Env`は範囲の外の位置を
 /// 渡さないので、手で書いたLIRで行を直に呼ぶ。`Effectful`の行の`IO`の類の失敗は`try_io_catches_a_failing_open`と
-/// `try_io_sees_the_vm_kind_for_not_found_and_permission_denied`が確かめる。`Panics`の行の`IO`の類の失敗は起こらない。
+/// `try_io_sees_the_pinned_kind_for_not_found_and_permission_denied`が確かめる。`Panics`の行の`IO`の類の失敗は起こらない。
 /// `Panics`の行はどれも値の上で計算するだけでHostに触れないので、`IO`の種類を持つfaultを返さないためである。
 #[test]
 fn an_effectful_rows_panic_fault_is_caught_by_try_panic() {

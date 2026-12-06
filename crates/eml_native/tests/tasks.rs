@@ -1,6 +1,6 @@
 //! 下ろしたコードのタスク。タスクの項は、`Std.Async`の`start_task`、`resume_task`、`resume_io`をコンパイルした関数に
 //! thunkを通して入る (docs/spec/native.mdの「タスク」、docs/spec/native.mdの「`Image`」)。後半は`eml_vm`の`tasks`の
-//! テストで、元と同じ名前と期待する値を持ち、補助は`common::vm_names`の同じ名前のものである
+//! テストで、元と同じ名前と期待する値を持ち、補助は`common::native`の同じ名前のものである
 //! (docs/implementation/testing.mdの「`eml_native` の検証」)。JITしたコードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
 use eml_cabi::Linked;
@@ -10,11 +10,10 @@ use eml_sched::config::Sched;
 use eml_test_support::{execute_native, lir, schedule_independent};
 
 use crate::common::native::{
-    agree_source, host, native, native_checked, program, run_source_stats,
+    agree_source, execute, host, native, native_checked, program, run, run_source_stats, run_stats,
 };
-use crate::common::vm_names::{execute, run, run_stats};
 
-/// emlのソース`source`を、VMの検査モードと速いネイティブのコードで流して出力を比べ、検査モードのネイティブのコードでも
+/// emlのソース`source`を、検査モードと速いモードのネイティブのコードで流して出力を比べ、検査モードのネイティブのコードでも
 /// 流す。ネイティブの出力を返す。
 fn both(source: &str) -> String {
     agree_source(source);
@@ -96,7 +95,7 @@ main () =
   Stream.close r
   println text
 ";
-    // 番号を渡し違えたrunは何も書かずに内部の誤りで止まるので、VMとの比べと出力の比べで落ちる
+    // 番号を渡し違えたrunは何も書かずに内部の誤りで止まるので、検査モードと速いモードの比べと出力の比べで落ちる
     agree_source(source);
     let (out, result) = run_source_stats(source);
     assert_eq!(out, "alpha\n\n");
@@ -309,7 +308,7 @@ fn entry$main(borrowed s.0: obj) -> unit {
 /// 閉包を呼ばずに手放すので、検査モードの終わりの検査とcensusが何も残っていないことを確かめる
 /// (docs/spec/tasks.mdの「`Async` のタスク」)。
 #[test]
-fn a_start_in_a_left_scope_panics_as_on_the_vm() {
+fn a_start_in_a_left_scope_panics_with_the_pinned_text() {
     let source = "\
 import Async (Async)
 import Async
@@ -354,7 +353,7 @@ main () =
 /// スコープに属するタスクが`shield`の中でそのスコープを待つと、どのタスクも進めず、runはデッドロックで止まる。
 /// ネイティブのコードもVMと同じく、どの関数も名指さない誤りで止まる (docs/spec/native.mdの「VMとの違い」)。
 #[test]
-fn a_deadlock_ends_the_run_as_on_the_vm() {
+fn a_deadlock_ends_the_run_with_the_pinned_error() {
     let source = "\
 import Async (Async)
 
@@ -1066,7 +1065,7 @@ mod fatal {
     use eml_nrt::RunConfig;
     use eml_test_support::{execute_native, lir};
 
-    use crate::common::vm_names::{execute, run, trusted};
+    use crate::common::native::{execute, program as trusted, run};
 
     use super::run_both;
 

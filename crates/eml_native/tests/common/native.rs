@@ -8,7 +8,7 @@ use eml_native::{Arg, NativeMachine};
 use eml_nrt::image::{Door, Entrances, Options};
 use eml_nrt::{Finished, HostRef, RunConfig, RunStats, RuntimeError, Thunk};
 use eml_rt::{Buffering, Control, Ctx, Fast, StdHost, Word};
-use eml_test_support::{Engine, capture, execute_finished};
+use eml_test_support::{Engine, Sources, capture, execute_finished, execute_on, lir};
 
 /// 書いたバイトを持つ、複製できる出力。`StdHost`の標準出力に渡し、runの後で読む。
 #[derive(Clone, Default)]
@@ -383,20 +383,20 @@ pub unsafe fn call_visited<R>(ctx: *mut Ctx<Fast>, visit: &Visit<R>, argv: &mut 
     unsafe { (visit.thunk)(ctx.cast(), visit.code, argv.as_mut_ptr()) }
 }
 
-/// LIRのテキストをVMの検査モードとネイティブで流し、標準出力と結果の文と終了コードが同じで、censusがきれいなことを確かめる。
-/// ネイティブのcensusの漏れは`execute_native`が誤りにするので、結果の文が違えば漏れも見つかる。
+/// LIRのテキストを検査モードと速いモードのネイティブのコードで流し、標準出力と結果の文と終了コードが同じで、censusが
+/// きれいなことを確かめる。ネイティブのcensusの漏れは`execute_native`が誤りにするので、結果の文が違えば漏れも見つかる。
 pub fn agree(text: &str) {
     agree_program(&program(text));
 }
 
-/// `agree`と同じだが、VMを速いモードで流す。VMの速いモードと同じ列を走らせることを確かめるテストのためである。
+/// `agree`と同じ。速いモードだけの列を確かめるテストが、元の名前のまま呼ぶ。
 pub fn agree_fast(text: &str) {
-    agree_program_with(&program(text), &RunConfig::default());
+    agree_program(&program(text));
 }
 
 /// `agree`と同じだが、emlのソースからコンパイルしたプログラムを流す。
 pub fn agree_source(source: &str) {
-    agree_program(&eml_test_support::lir(source));
+    agree_program(&lir(source));
 }
 
 /// `agree`と同じだが、`Reuse`までのLIRのパスを通してから流す。
@@ -406,27 +406,36 @@ pub fn agree_lowered(text: &str) {
     agree_program(&trust(program));
 }
 
-/// `agree`と同じだが、どちらのrunも`host`が作るHostで流し、標準出力は比べない。書けない出力のようなHostのためである。
-/// ネイティブのrunの終了コードか誤りの文を返す。
+/// `agree`と同じだが、どちらのモードのrunも`host`が作るHostで流し、標準出力は比べない。書けない出力のようなHostのためである。
+/// 速いモードのrunの終了コードか誤りの文を返す。
 pub fn agree_on(text: &str, host: impl Fn() -> HostRef) -> Result<Option<i64>, String> {
     let program = program(text);
-    let vm_config = RunConfig::default().with_debug_heap(true);
-    let vm = execute_finished(&program, &vm_config, host(), Engine::Vm)
+    let checked = RunConfig::default().with_debug_heap(true);
+    let checked = execute_finished(&program, &checked, host(), Engine::Native)
         .map(|finished| finished.exit)
         .map_err(|error| error.to_string());
-    let native = execute_finished(&program, &RunConfig::default(), host(), Engine::Native)
+    let fast = execute_finished(&program, &RunConfig::default(), host(), Engine::Native)
         .map(|finished| finished.exit)
         .map_err(|error| error.to_string());
-    assert_eq!(native, vm, "result and exit code");
-    native
+    assert_eq!(fast, checked, "result and exit code");
+    fast
 }
 
 /// `text`のプログラムをネイティブで流し、標準出力と、終了コードか誤りの文を返す。
 pub fn native(text: &str) -> (String, Result<Option<i64>, String>) {
+    ended(&program(text))
+}
+
+/// emlのソース`source`をネイティブで流し、標準出力と、終了コードか誤りの文を返す。
+pub fn native_source(source: &str) -> (String, Result<Option<i64>, String>) {
+    ended(&lir(source))
+}
+
+fn ended(program: &Trusted) -> (String, Result<Option<i64>, String>) {
     let host = capture();
     let out = host.output();
     let finished = execute_finished(
-        &program(text),
+        program,
         &RunConfig::default(),
         host.into_ref(),
         Engine::Native,
@@ -439,28 +448,31 @@ pub fn native(text: &str) -> (String, Result<Option<i64>, String>) {
     )
 }
 
+/// `program`を検査モードと速いモードで流し、標準出力と結果の文と終了コードが同じことを確かめる。
 fn agree_program(program: &Trusted) {
-    agree_program_with(program, &RunConfig::default().with_debug_heap(true));
-}
-
-fn agree_program_with(program: &Trusted, vm_config: &RunConfig) {
-    let vm_host = capture();
-    let vm_out = vm_host.output();
-    let vm = execute_finished(program, vm_config, vm_host.into_ref(), Engine::Vm);
+    let checked_host = capture();
+    let checked_out = checked_host.output();
+    let checked_config = RunConfig::default().with_debug_heap(true);
+    let checked = execute_finished(
+        program,
+        &checked_config,
+        checked_host.into_ref(),
+        Engine::Native,
+    );
     let host = capture();
     let out = host.output();
-    let native = execute_finished(
+    let fast = execute_finished(
         program,
         &RunConfig::default(),
         host.into_ref(),
         Engine::Native,
     );
-    assert_eq!(out.contents(), vm_out.contents(), "stdout");
+    assert_eq!(out.contents(), checked_out.contents(), "stdout");
     assert_eq!(
-        native
-            .map(|finished| finished.exit)
+        fast.map(|finished| finished.exit)
             .map_err(|error| error.to_string()),
-        vm.map(|finished| finished.exit)
+        checked
+            .map(|finished| finished.exit)
             .map_err(|error| error.to_string()),
         "result and exit code"
     );
@@ -635,4 +647,21 @@ pub fn run_shallow(
         )
     });
     (out.contents(), result)
+}
+
+/// ソースをコンパイルし、検査モードのネイティブのコードで流す。
+pub fn run<'a>(sources: impl Into<Sources<'a>>) -> (String, Result<(), RuntimeError>) {
+    let (out, result) = run_stats(sources);
+    (out, result.map(|_| ()))
+}
+
+/// `run`と同じく流し、検査モードの`RunStats`を返す。
+pub fn run_stats<'a>(sources: impl Into<Sources<'a>>) -> (String, Result<RunStats, RuntimeError>) {
+    execute(&lir(sources), &RunConfig::default().with_debug_heap(true))
+}
+
+/// LIRを`config`のネイティブのコードで、`capture()`のHostに流す。速いモードは数えないので、その`RunStats`は既定の
+/// 値になる。
+pub fn execute(program: &Trusted, config: &RunConfig) -> (String, Result<RunStats, RuntimeError>) {
+    execute_on(program, config, capture(), Engine::Native)
 }

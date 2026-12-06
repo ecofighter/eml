@@ -2,7 +2,7 @@
 //! (docs/spec/tasks.mdの「channel」)。どの順で起こすかと`RunStats`の数はスケジュールで変わるので、逐次の方針
 //! (`RunConfig::default()`と`run_stats`) でだけ固定する。終わりの「workerをまたぐchannel」のテストは、workerを2つ以上
 //! 持てるrunで、出力と置いたタスクの数だけを確かめる。テストは元と同じ名前と期待する値を持ち、補助は
-//! `common::vm_names`の同じ名前のものである (docs/implementation/testing.mdの「`eml_native` の検証」)。JITした
+//! `common::native`の同じ名前のものである (docs/implementation/testing.mdの「`eml_native` の検証」)。JITした
 //! コードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
 use std::sync::Arc;
@@ -12,7 +12,7 @@ use eml_nrt::{Finished, RunConfig};
 use eml_sched::{Control, Limits};
 use eml_test_support::{capture, execute_native, lir};
 
-use crate::common::vm_names::{execute, run, run_stats};
+use crate::common::native::{execute, run, run_stats};
 
 /// 検査モードと速いモードで流し、どちらも成功して同じ標準出力を返すことを確かめて、その出力を返す。
 fn run_both(src: &str) -> String {

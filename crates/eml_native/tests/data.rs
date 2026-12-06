@@ -684,7 +684,7 @@ fn keep_program(n: usize) -> String {
 }
 
 #[test]
-fn keep_patterns_up_to_64_fields_agree_with_the_vm() {
+fn keep_patterns_up_to_64_fields_agree_across_modes() {
     // 一意でない道の`eml_rt_release`は、VMの速いモードの`release`と同じ列でヒープの操作を呼ぶ。出力は残した子の並びで、
     // 子を取り違えれば出力が、数を誤ればcensusが違いを見つける (docs/spec/native.md の「データ」)
     // `n`が0の形は生の欄だけを持ち、tokenを作る`release`が何も残さずに8バイトの0の`k:`を渡す

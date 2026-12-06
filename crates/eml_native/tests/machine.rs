@@ -362,7 +362,7 @@ fn entry$main() -> unit {
 }
 
 #[test]
-fn a_function_without_calls_agrees_with_the_vm() {
+fn a_function_without_calls_agrees_across_modes() {
     agree(MAIN);
     let (out, end) = native(MAIN);
     insta::assert_snapshot!(out, @"");
@@ -374,7 +374,7 @@ fn a_function_without_calls_agrees_with_the_vm() {
 }
 
 #[test]
-fn a_lowered_function_without_calls_agrees_with_the_vm() {
+fn a_lowered_function_without_calls_agrees_across_modes() {
     agree_lowered(MAIN);
     let (out, end) = native(MAIN);
     insta::assert_snapshot!(out, @"");

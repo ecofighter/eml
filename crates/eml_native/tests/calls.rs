@@ -169,7 +169,7 @@ fn entry$main() -> unit {
 fn an_exit_in_a_callee_releases_a_value_held_twice() {
     // 呼んだ側は`s.0`を参照2つで持って呼ぶ。呼び出しの後の後始末はそれを2回手放す。1回足りなければcensusが漏れを
     // 見つける。1回多ければ、速いモードのネイティブでは解放した物体の使用で、ヒープは誤りにしない。`agree`の検査モードの
-    // VMのrunが確かめるのは、LIRの参照の釣り合いである
+    // ネイティブのrunが確かめるのは、LIRの参照の釣り合いである
     let text = "\
 fn stop(m.0: obj) -> unit {
   let u.1: unit = extern Prelude.println(m.0)

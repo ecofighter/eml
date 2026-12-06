@@ -660,7 +660,7 @@ fn a_partial_application_waits_for_the_rest() {
     // `closure greet(s.2, 10)`を`t.3`に適用すると、捕まえた値を持つクロージャを呼ぶ値に持ち、さらに1つを待つPAPが
     // できる。1回だけ適用したPAPは最後の参照なので、アダプタは欄の参照を呼ぶ先へ移して箱を空ける。2回適用したPAPは
     // 1回目に共有なので、アダプタは`callee`と引数を`dup`してからPAPを手放す。どちらを誤っても、`++`で作った`s.2`か
-    // クロージャが漏れるか二重に手放され、censusかVMとの比べが見つける
+    // クロージャが漏れるか二重に手放され、censusか検査モードと速いモードの比べが見つける
     let head = "\
 fn entry$main() -> unit {
   let a.0: obj = const \"a\"

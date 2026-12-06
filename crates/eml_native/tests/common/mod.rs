@@ -2,4 +2,3 @@
 
 pub mod c;
 pub mod native;
-pub mod vm_names;

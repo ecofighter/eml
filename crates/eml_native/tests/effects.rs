@@ -7,26 +7,8 @@ use eml_rt::{Ctx, Fast, Fault, HeapError, Word};
 
 use crate::common::native::{
     Visit, Visits, agree, agree_source, call_visited, call_visited_at, clif, machine, native,
-    program, visit, visit_each,
+    native_source, program, visit, visit_each,
 };
-
-/// `source`をネイティブで流し、標準出力と、終了コードか誤りの文を返す。
-fn native_source(source: &str) -> (String, Result<Option<i64>, String>) {
-    let host = eml_test_support::capture();
-    let out = host.output();
-    let finished = eml_test_support::execute_finished(
-        &eml_test_support::lir(source),
-        &eml_nrt::RunConfig::default(),
-        host.into_ref(),
-        eml_test_support::Engine::Native,
-    );
-    (
-        out.contents(),
-        finished
-            .map(|finished| finished.exit)
-            .map_err(|error| error.to_string()),
-    )
-}
 
 /// 即値の数。`evv_mask`は項目の列とその長さ、`root_get`と`root_set`は番号である。
 fn immediates(prim: &Prim) -> usize {

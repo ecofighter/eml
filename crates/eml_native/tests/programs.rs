@@ -1,9 +1,9 @@
 //! `eml_vm`の`run`のテストを、ネイティブのコードで流す。定数、extern、直接の呼び出しと戻り (エントリでないブロックからの
-//! 戻りを含む)、末尾呼び出し、誤りと位置である。テストは元と同じ名前と期待する値を持ち、補助は`common::vm_names`の
+//! 戻りを含む)、末尾呼び出し、誤りと位置である。テストは元と同じ名前と期待する値を持ち、補助は`common::native`の
 //! 同じ名前のものである (docs/implementation/testing.mdの「`eml_native` の検証」)。JITしたコードを動かすので、Miriでは
 //! 流さない。
 #![cfg(not(miri))]
-use crate::common::vm_names::{run_lir, run_stats};
+use crate::common::native::{run_lir, run_stats};
 
 #[test]
 fn hello_prints_a_line() {
@@ -249,7 +249,7 @@ mod fatal {
     use eml_rt::{ArithFault, Fault, HeapError};
     use eml_sched::error::{RunFault, SourceLocation};
 
-    use crate::common::vm_names::{run_lir, run_unverified};
+    use crate::common::native::{run_lir, run_unverified};
 
     #[test]
     fn a_division_by_zero_carries_the_position_of_the_extern() {

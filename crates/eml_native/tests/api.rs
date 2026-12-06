@@ -1,6 +1,6 @@
 //! `eml_vm`の`api`のテストのうちプログラムを流すものを、ネイティブのコードで流す。`exit`が書く終わりの欄と、眠る間の
 //! 割り込みで止まるrunと、本物のdriverの`Std.Net`と、渡したdriverのrunと、通常のファイルでないものを開く
-//! `Std.Stream`である。テストは元と同じ名前と期待する値を持ち、補助は`common::vm_names`の同じ名前のものである
+//! `Std.Stream`である。テストは元と同じ名前と期待する値を持ち、補助は`common::native`の同じ名前のものである
 //! (docs/implementation/testing.mdの「`eml_native`の検証」)。VMの`eml_vm::execute`には、同じ引数を取る
 //! `execute_native`が当たり、`with_driver`の`Machine`には`common::native::run_driven`が当たる。VMの`Machine::close`の
 //! 漏れの検査には、成功した検査モードのrunの終わりの検査が当たる。止まりか`exit`で終わるネイティブのrunは、その検査を
@@ -18,8 +18,7 @@ use eml_sched::driver::Clock;
 use eml_sched::{Control, Limits};
 use eml_test_support::{capture, execute_native};
 
-use crate::common::native::{Shared, run_driven};
-use crate::common::vm_names::trusted;
+use crate::common::native::{Shared, program as trusted, run_driven};
 
 const EXIT: &str = "\
 fn main() -> unit {
