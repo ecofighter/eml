@@ -224,11 +224,12 @@ fn citations(file: &Path, root: &Path, flat: &Flat) -> Vec<Citation> {
     found
 }
 
+/// `root`からの`path`。報告の文言をOSによらず1つにするため、Windowsでも区切りを`/`で書く。
 fn relative(root: &Path, path: &Path) -> String {
     path.strip_prefix(root)
         .unwrap_or(path)
-        .display()
-        .to_string()
+        .to_string_lossy()
+        .replace('\\', "/")
 }
 
 /// 根`root`の下の引用のうち、行き先に見出しがないもの。
