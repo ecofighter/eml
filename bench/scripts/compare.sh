@@ -119,7 +119,7 @@ if [[ $rust == 1 ]]; then
   other_label=rust
 fi
 
-# `--native`はworkerが1つでないと断るので、呼び手の`EML_WORKERS`によらず1にする
+# `--native`の行は、呼び手の`EML_WORKERS`によらずworkerを1つにして測る
 eml_env=()
 for flag in ${run_flags[@]+"${run_flags[@]}"}; do
   if [[ "$flag" == "--native" ]]; then

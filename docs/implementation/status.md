@@ -43,8 +43,8 @@
 - TLS: `Std.Tls`のクライアントが、`Std.Net`のストリームの上でhandshakeし、暗号にして読み書きする ([標準ライブラリ](../spec/stdlib.md)の「`Std.Tls`」)
 - HTTP: `Std.Http`のHTTP/1.1のクライアントが、`Std.Net`と`Std.Tls`の上で`http`と`https`のURLに要求を出す ([標準ライブラリ](../spec/stdlib.md)の「`Std.Http`」)
 - GUI: `Std.Gui`のウィンドウとウィジェット。ネイティブのbackendはfeature `gui-native`で組み、既定のビルドは画面を開かないstubのbackendだけを持つ ([標準ライブラリ](../spec/stdlib.md)の「`Std.Gui`」、[VM](../spec/vm.md)の「GUIのPark」、[配布とGUIの前提](distribution.md))
-- ネイティブのコード: `eml run --native`は、プログラムをCraneliftのJITでネイティブのコードにして走らせる。`Std.Async`のタスク、`par`、`blocking`のCの関数も走らせる ([ネイティブの実行系](../spec/native.md)の「VMとの違い」、[ネイティブの実行系](../spec/native.md)の「関数の値」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[ネイティブの実行系](../spec/native.md)の「エフェクト」)
-- ネイティブのコードが動くスケジューラ: `eml_sched`にあり、エンジンなしでテストする。まだどのエンジンもこのスケジューラを動かさない ([スケジューラ](../spec/runtime.md))
+- ネイティブのコード: `eml run --native`は、プログラムをCraneliftのJITでネイティブのコードにして走らせる。`Std.Async`のタスク、`par`、`compute`、`blocking`のCの関数、GUIを含めてどのプログラムも、`--workers`で選んだどのworkerの数でも走らせる ([ネイティブの実行系](../spec/native.md)の「VMとの違い」、[ネイティブの実行系](../spec/native.md)の「タスク」、[ネイティブの実行系](../spec/native.md)の「`par`」、[ネイティブの実行系](../spec/native.md)の「メインのworker」、[ネイティブの実行系](../spec/native.md)の「関数の値」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[ネイティブの実行系](../spec/native.md)の「エフェクト」)
+- ネイティブのコードが動くスケジューラ: `eml_sched`にあり、エンジンなしでもテストする。ネイティブのコードはこのスケジューラの上で動き、VMは自分のスケジューラで動く ([スケジューラ](../spec/runtime.md)、[VM](../spec/vm.md)の「タスクとスケジュール」)
 - シグナル: `Std.Signal`の`wait`で、タスクがCtrl-CとSIGTERMを待てる。待つタスクがなければ、`eml run`はCtrl-Cで終了コード130、SIGTERMで143で終わる ([標準ライブラリ](../spec/stdlib.md)の「`Std.Signal`」)
 - ブロックの中の`var`と代入`x <- e`、添字の読み`x[i]`と書き込み`x[i] <- e`、Preludeの`for`と`while` ([式](../spec/expressions.md)の「`var`」、[標準ライブラリ](../spec/stdlib.md)の「`for` と `while`」)
 - 線形性、持ち越し規則、網羅性の検査。`fail`や`exit`のような戻らない呼び出しで終わる経路では、消費しない`Lin`の値を手放さなくてよい ([線形性](../spec/linearity.md)の「暗黙の後始末」)
@@ -145,7 +145,7 @@
 
 ### `par`
 
-- `par` の右の子をほかの worker で動かすのは、空いている worker があるときだけである。fork は右の子を空いている worker の受け箱に置き、なければ親の worker の上で切り替えて動かす。盗みはなく、置く粒度の下限もない ([VM](../spec/vm.md) の「`par` の fork と join」、[ロードマップ](../future/roadmap.md) の「マルチコア対応」)
+- VMで`par`の右の子をほかのworkerで動かすのは、空いているworkerがあるときだけである。forkは右の子を空いているworkerの受け箱に置き、なければ親のworkerの上で切り替えて動かす。盗みはなく、置く粒度の下限もない。ネイティブのコードでは、forkは右の子を自分のworkerの開いた一覧に載せ、空いたworkerがそれを取る。取られた子を待つjoinは自分のworkerを止めて待ち、その間ほかの仕事を動かさない ([VM](../spec/vm.md)の「`par` の fork と join」、[ネイティブの実行系](../spec/native.md)の「`par`」、[スケジューラ](../spec/runtime.md)の「仕事の一覧」、[ロードマップ](../future/roadmap.md)の「マルチコア対応」)
 - REPL と、セッションの根を持つ run は worker 1つで動くので、そこでは `par` で計算は速くならない。ライブラリの既定も worker 1つである ([VM](../spec/vm.md) の「タスクとスケジュール」)
 - `Async`のrowを持つ`main` (REPLでは入力) で捕まえられなかった失敗は、ソースの位置を持たず、エントリの名前 (`main`、`input$N`) を付けた実行時エラーになる。根のタスクの結果を取る所で起こし直すためである ([標準ライブラリ](../spec/stdlib.md)の「`Std.Async`」)
 - 捕まえられなかった子の`Panic`はstdの`par`が起こし直すので、その実行時エラーは`<std>/Par.em`の`panic`の位置を持つ ([VM](../spec/vm.md) の「子の誤り」)
@@ -164,22 +164,22 @@
 - 本物のdriverはブロックする仕事のプールを持ち、driverごとに32本までのスレッドで、`Std.Stream`のファイルの読み書きと、`Op::Job` (`blocking`のCの関数の呼び出しと、`Std.Tls`の接続の設定とhandshakeの押し込み) を動かす。同時に走る`Op::Job`は24までで、すべてのスレッドが仕事中なら、仕事はdriverの中の列で待つ ([VM](../spec/vm.md) の「時計と driver」)
 - 時間は `sleep_ms`、`timeout`、`race`、`drain_within` で扱う。`eml run` と `eml repl` はいつも本物の時計で動く。テストとライブラリの既定は仮想の時計で、すべてのタスクが待つときだけ進む ([標準ライブラリ](../spec/stdlib.md) の「時間」、[VM](../spec/vm.md) の「時計と driver」)
 - 取り消しは協調的で、取り消しの地点 (`await`、`yield_now`、`sleep_ms`、`drain_within`、`check_cancelled` と、`Std.Chan` の `send`、`recv` と、`Std.Net` と `Std.Stream` と `Std.Exec` の待つ関数と、`blocking` の C の関数の呼び出しと、仕事が終わってから届く `compute`) でだけ届く。読み書きの extern と `par` の子は取り消しの地点でない ([標準ライブラリ](../spec/stdlib.md) の「取り消し」)
-- `compute`の仕事は、空いたworkerがあるときだけほかのworkerで動く。呼んだworkerの実行待ちに積んだ仕事は、後でほかのworkerが空いても動かない。`par`の右の子と同じ制限である。`eml_sched`のスケジューラでは空いたworkerが開いた仕事を取る。まだどのエンジンもこのスケジューラを動かさず、VMは消すまで今の置き方のままである ([VM](../spec/vm.md)の「`compute` の仕事」、[スケジューラ](../spec/runtime.md)の「仕事の一覧」、[ロードマップ](../future/roadmap.md)の`jit-tasks`)
+- VMでは、`compute`の仕事は、空いたworkerがあるときだけほかのworkerで動く。呼んだworkerの実行待ちに積んだ仕事は、後でほかのworkerが空いても動かない。`par`の右の子と同じ制限である。ネイティブのコードでは、仕事は呼んだworkerの開いた一覧に載り、空いたworkerがそれを取る ([VM](../spec/vm.md)の「`compute` の仕事」、[ネイティブの実行系](../spec/native.md)の「タスク」、[スケジューラ](../spec/runtime.md)の「仕事の一覧」)
 - `compute` の仕事は取り消せない。取り消しは仕事が終わってから届くので、`timeout` で囲んだ `compute` は期限が過ぎても仕事が終わるまで戻らず、仕事の後で `None` を返す。`race` で負けた腕の仕事も最後まで動く ([標準ライブラリ](../spec/stdlib.md) の「`compute`」)
 - `compute` の仕事の中の、`Panic` でない実行時エラーは、呼んだタスクの `try_all` も捕まえず、その場で run を止める。捕まえない `Panic` は、呼んだタスクの `Panicked` になる ([標準ライブラリ](../spec/stdlib.md) の「`compute`」)
 - タスクの中の `par` は、`compute` と違ってスタックを持ったまま子を待ち、その間は取り消しの地点でない ([VM](../spec/vm.md) の「待ちの2種類」)
-- `Async`のrowを持つ`main`のエントリの関数は、根のスコープのタスクがすべて終わるまで、スタックを持ったまま待ち、その間は取り消しの地点でない。`par`のjoinで待つ親と同じ扱いである([VM](../spec/vm.md)の「待ちの2種類」)
+- VMでは、`Async`のrowを持つ`main`のエントリの関数は、根のスコープのタスクがすべて終わるまで、スタックを持ったまま待ち、その間は取り消しの地点でない。`par`のjoinで待つ親と同じ扱いである。ネイティブのコードでは`main`の始めの関数がそのまま戻り、根のスコープが閉じてから、エントリが根の結果を受け取る ([VM](../spec/vm.md)の「待ちの2種類」、[ネイティブの実行系](../spec/native.md)の「タスク」)
 - `shield` の中で自分の属するスコープを `drain_within` で待つなど、自分を待つ形は、ほかに進むものがなくなったときにだけ実行時エラー `deadlock` で止まる。ほかのタスクが動くか眠る間は、互いを待つタスクも待ち続ける ([VM](../spec/vm.md) の「時計と driver」)
 - `race` の勝ちは、run に1つの登録表の lock の下で、1つの行が決める。同時に終わる2つの腕のどちらが勝つかは、スケジュールと腕を置いた worker で決まる ([標準ライブラリ](../spec/stdlib.md) の「時間」、[VM](../spec/vm.md) の「セルと登録表」)
-- タスクは置いたworkerの上で終わるまで動く。置いた後にworkerの間で仕事を動かすものはない。タスクは`Async`の操作でだけ切り替わり、CPUを使うタスクやその場の読み込みは、待つか戻るまで同じworkerのほかのタスクを待たせる。`compute`はforkのときにCPUの仕事を空いたworkerへ移し、空いたworkerがなければ呼んだworkerで動かす。タスクを置くworkerは順に回すだけで、workerの混み具合を見ない ([ロードマップ](../future/roadmap.md)の「マルチコア対応」と、その「workerの間でのタスクの移動」)
+- タスクは置いたworkerの上で終わるまで動く。置いた後にworkerの間で仕事を動かすものはない。タスクは`Async`の操作でだけ切り替わり、CPUを使うタスクやその場の読み込みは、待つか戻るまで同じworkerのほかのタスクを待たせる。VMの`compute`はforkのときにCPUの仕事を空いたworkerへ移し、空いたworkerがなければ呼んだworkerで動かす。ネイティブのコードでは、空いたworkerが開いた一覧から仕事を取る。タスクを置くworkerは順に回すだけで、workerの混み具合を見ない ([ロードマップ](../future/roadmap.md)の「マルチコア対応」と、その「workerの間でのタスクの移動」)
 - 仮想の時計では、同じ期限のタイマーの worker をまたいだ順は決まらない。区画ごとに持ち主の worker が自分の集める地点で外すためである ([VM](../spec/vm.md) の「時計と driver」、[ロードマップ](../future/roadmap.md) の「マルチコア対応」)
 - worker をまたぐ容量 0 の channel の往復は、1つの worker の上の往復より費用が大きい。4つの worker で往復だけを繰り返すプログラムは、1つの worker より遅い ([計測の基準](benchmarks.md) の「worker の数と実時間」、[ロードマップ](../future/roadmap.md) の「マルチコア対応」)
 - スコープの失敗は、終わった順で最初のものだけを`root`と`scope`が起こし直す。2つ目からは報告せず、`RunStats.dropped_failures`に数えるだけである
 - 操作の予算を使うのは、`check_cancelled` と、`Std.Chan` の速い道と、`Std.Net` の待ちである。`Std.Net` の待ちは操作が終わっていたかによらず1回ごとに使い、書きの待ちは長さに応じて多く使う。64 KiB の書きは1回で予算を使い切る。`try_send` と `try_recv` は使うだけで譲らない ([標準ライブラリ](../spec/stdlib.md) の「操作の予算」)
 - 閉じない channel は run の終わりまで登録表に残り、残った品物もそのときまで落とさない (`RunStats.channels_swept`。[ロードマップ](../future/roadmap.md) の「非同期」)
 - `Counter` の表は `Machine` が持ち、放さない ([標準ライブラリ](../spec/stdlib.md) の「`Std.Atomic`」、[ロードマップ](../future/roadmap.md) の「非同期」)
-- `Async`のタスクの中でも、`par`の子 (左も右も)の深さの超過はrunを止める。子のrowは`IO`を含められず、`ResourceLimit`を起こす先がないためである ([VM](../spec/vm.md)の「タスクの上限」、[ロードマップ](../future/roadmap.md)の「非同期」と「マルチコア対応」)
-- 上限の近くで待ちに入ったタスクを再開すると、再開の後の深さは待ちに入る前より大きくなる。深さが上限と猶予 (2^18 語) の和を超えると、タスクの失敗でなく run の誤りで止まる。上限との間なら、論理的な深さが上限に届いていなくても `the call depth limit is exceeded` の `ResourceLimit` が起きる ([VM](../spec/vm.md) の「タスクの上限」、[ロードマップ](../future/roadmap.md) の「非同期」)
+- `Async`のタスクの中でも、`par`の子 (左も右も)の深さの超過はrunを止める。子のrowは`IO`を含められず、`ResourceLimit`を起こす先がないためである ([VM](../spec/vm.md)の「タスクの上限」、[ネイティブの実行系](../spec/native.md)の「タスクの上限」、[ロードマップ](../future/roadmap.md)の「非同期」と「マルチコア対応」)
+- VMでは、上限の近くで待ちに入ったタスクを再開すると、再開の後の深さは待ちに入る前より大きくなる。深さが上限と猶予 (2^18語) の和を超えると、タスクの失敗でなくrunの誤りで止まる。上限との間なら、論理的な深さが上限に届いていなくても`the call depth limit is exceeded`の`ResourceLimit`が起きる。ネイティブのコードの深さの上限はスタックである ([VM](../spec/vm.md)の「タスクの上限」、[ネイティブの実行系](../spec/native.md)の「VMとの違い」、[ロードマップ](../future/roadmap.md)の「非同期」)
 - `IOErrorKind` の `Cancelled`、`TimedOut`、`ConnectionReset`、`AddrInUse`、`ResourceLimit`、`ConnectionRefused` を出すのは `fail_io` と、`Async` のタスクの上限の `ResourceLimit` だけで、extern の誤りはこれらの種類を出さない ([標準ライブラリ](../spec/stdlib.md) の「`try_io`」と「タスクの上限」)
 
 ### メインのworker

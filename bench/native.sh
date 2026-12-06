@@ -15,9 +15,9 @@ limit=60
 
 cargo build --release -p eml_cli --manifest-path "$root/Cargo.toml" >&2
 eml="$root/target/release/eml"
-# valgrindはプロセスのすべてのスレッドの命令を足す。ネイティブはworkerが1つなので、VMも1つに揃える
+# valgrindはプロセスのすべてのスレッドの命令を足すので、どちらのエンジンもworkerを1つに揃える
 export EML_WORKERS=1
-# `--native` は EML_GUI が設定されていると断るので、両方の実行から外す
+# 呼び手の`EML_GUI`が測る実行を変えないように、両方の実行から外す
 unset EML_GUI
 
 limited() {

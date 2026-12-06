@@ -87,7 +87,7 @@ row() {
     args+=("${arg//@OUT/$data/out.txt}")
   done
   local result eml_seconds eml_mb python_seconds python_mb
-  # `--native` は worker が 1 つでないと断るので、その行では `EML_WORKERS=1` を付ける
+  # `--native`の行は、呼び手によらずworkerを1つにして測るので、`EML_WORKERS=1`を付ける
   if [[ -n "${run_flags:-}" ]]; then
     result="$(measure "$stdin" env EML_WORKERS=1 "$eml" run "$run_flags" "$eml_file" ${args[@]+"${args[@]}"})"
   else
