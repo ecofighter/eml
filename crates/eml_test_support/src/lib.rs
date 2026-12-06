@@ -301,8 +301,7 @@ pub fn run<'a>(sources: impl Into<Sources<'a>>) -> (String, Result<(), RuntimeEr
     (out, result.map(|_| ()))
 }
 
-/// `RunStats` (仕事の回数と、ヒープの物体とスタックの語の数の最大) も返す。数を比べるテスト (`eml_vm` の
-/// `scaling.rs` と `bench.rs`) のため。
+/// `RunStats` (仕事の回数と、ヒープの物体とスタックの語の数の最大) も返す。数を比べるテストのため。
 #[cfg(feature = "run")]
 pub fn run_stats<'a>(sources: impl Into<Sources<'a>>) -> (String, Result<RunStats, RuntimeError>) {
     run_stats_on(sources, capture())

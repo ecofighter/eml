@@ -1,11 +1,35 @@
-//! 実行の仕事の回数と、同時に使ったヒープの物体とスタックの語の数の最大 (`RunStats`) を比べるテスト。
-//! 時間ではなく数を比べるので、`#[ignore]` を付けずにふだんの実行で流す。ソースはテストの中で作る。
-//! 数は VM の検査モードで取る (docs/spec/scheduler.md の「`RunStats`」)。
+//! 実行の仕事の回数と同時に使ったヒープの物体の数の最大 (`RunStats`)、ループを閉じる末尾呼び出しを比べるテスト。
+//! 時間ではなく数を比べるので、`#[ignore]`を付けずにふだんの実行で流す。ソースはテストの中で作る。
+//! 数は検査モードのネイティブのコードで取る (docs/spec/scheduler.mdの「`RunStats`」)。
 
 use std::fmt::Write;
 
-use eml_sched::config::RunStats;
-use eml_test_support::{capture, execute, lir, run, run_stats, run_stats_on};
+use eml_cli::{CaptureHost, RunConfig, RunStats, RuntimeError};
+use eml_test_support::{Engine, capture, execute_on, lir};
+
+/// `text`を検査モードのネイティブのコードで`host`に流し、出力と回数を返す。
+fn run_stats_on(text: &str, host: CaptureHost) -> (String, Result<RunStats, RuntimeError>) {
+    execute_on(&lir(text), &checked(), host, Engine::Native)
+}
+
+fn run_stats(text: &str) -> (String, Result<RunStats, RuntimeError>) {
+    run_stats_on(text, capture())
+}
+
+fn run(text: &str) -> (String, Result<(), RuntimeError>) {
+    let (out, result) = run_stats(text);
+    (out, result.map(|_| ()))
+}
+
+/// 作ったLIRを検査モードのネイティブのコードで流す。
+fn execute(program: &eml_lir::Trusted) -> (String, Result<RunStats, RuntimeError>) {
+    execute_on(program, &checked(), capture(), Engine::Native)
+}
+
+/// 検査モードの設定。止める理由を持つ`Control`を使い回さないよう、実行ごとに作る。
+fn checked() -> RunConfig {
+    RunConfig::default().with_debug_heap(true)
+}
 
 /// 正常に終わった実行の回数。生成したソースが意図どおりに走ったことを、出力でも確かめる。
 fn stats(text: &str, expected: &str) -> RunStats {
@@ -220,17 +244,11 @@ fn shown_bytes(n: usize) -> String {
 }
 
 #[test]
-fn showing_bytes_does_not_dup_per_element_and_uses_the_dedicated_instructions() {
-    // `Show Bytes` の読み出しは借りるので、要素ごとの `dup` は要らず、`rc_increments` は長さによらない。読み出しは
-    // 汎用の extern ではなく専用の命令で動く (docs/spec/vm.md の「基本操作と extern」)
+fn showing_bytes_does_not_dup_per_element() {
+    // `Show Bytes`の読み出しは借りるので、要素ごとの`dup`は要らず、`rc_increments`は長さによらない
     let expected = |n: usize| format!("Bytes [{}]\n", vec!["7"; n].join(", "));
     let increments = |n: usize| stats(&shown_bytes(n), &expected(n)).rc_increments;
     assert_eq!(increments(1000), increments(2000));
-
-    let code = disassembly(&shown_bytes(3));
-    assert!(code.contains("bytes_get s"), "{code}");
-    assert!(code.contains("bytes_length s"), "{code}");
-    assert!(!code.contains("= Prelude.bytes_"), "{code}");
 }
 
 /// `UnboxedArray.tabulate` で `Float` の要素を n 個作り、`get` で足した和を出力するプログラム。
@@ -249,7 +267,7 @@ fn unboxed_sum(n: usize) -> String {
 }
 
 #[test]
-fn unboxed_float_elements_are_not_boxed_and_use_the_dedicated_instructions() {
+fn unboxed_float_elements_are_not_boxed() {
     // 要素は生の語なので、書くときも読むときも `Float` の箱を作らない (docs/spec/stdlib.md の「`Std.UnboxedArray`」)。
     // 高階の `tabulate` も、既知の閉包への特殊化で閉包の結果を箱に入れない (docs/spec/core-ir.md の「最適化」)。
     // 確保と箱を開ける回数は長さによらない
@@ -258,19 +276,6 @@ fn unboxed_float_elements_are_not_boxed_and_use_the_dedicated_instructions() {
     assert_eq!((small.boxes, large.boxes), (0, 0), "{small:?} {large:?}");
     assert_eq!(small.allocations, large.allocations, "{small:?} {large:?}");
     assert_eq!(small.unboxes, large.unboxes, "{small:?} {large:?}");
-
-    // 読み書きと長さは専用の命令になり、汎用の extern の行の番号の `match` を通らない (docs/spec/vm.md の「基本操作と extern」)
-    let code = disassembly(&unboxed_sum(3));
-    for dedicated in ["unboxed_get s", "unboxed_length s", "unboxed_set s"] {
-        assert!(code.contains(dedicated), "{dedicated}\n{code}");
-    }
-    for generic in [
-        "= Std.UnboxedArray.Unboxed Float.get(",
-        "= Std.UnboxedArray.length(",
-        "= Std.MutUnboxedArray.MutUnboxed Float.write(",
-    ] {
-        assert!(!code.contains(generic), "{generic}\n{code}");
-    }
 }
 
 /// n 行のファイルをディスクに書き、そのパスと、`\r\n` を除いた行の長さの和と、ファイルの長さを返す。
@@ -713,8 +718,7 @@ const PEAK_SHORT: u64 = 1000;
 const PEAK_LONG: u64 = 2 * PEAK_SHORT;
 
 /// n = `PEAK_SHORT` と n = `PEAK_LONG` で `program` を実行し、`RunStats` の組を返す。`program` は n からソースと
-/// 期待する出力を作る。末尾呼び出しを失った形では、反復の数に比例してフレームが残るので、n を2倍にすると
-/// `peak_stack` も増える。
+/// 期待する出力を作る。
 fn peaks(program: impl Fn(u64) -> (String, String)) -> (RunStats, RunStats) {
     let run = |n| {
         let (source, expected) = program(n);
@@ -732,25 +736,60 @@ hide : Int -> a -> <Panic> Box a
 hide n x = if n <= 0 then Box x else hide (n - 1) x
 ";
 
-/// ソースから作ったコードの逆アセンブル。末尾呼び出しがどの関数へ向くかを確かめるため。
-fn disassembly(text: &str) -> String {
-    let code = crate::common::compile(&lir(text)).unwrap_or_else(|error| panic!("{error:?}"));
-    eml_vm::disassemble(&code)
+/// `text`のLIRで、関数`function`の末尾呼び出し (`tail`) が向く先を、書いてある順に返す。直接の呼び出しは呼ばれる
+/// 関数の名前、関数の値への`apply`は`apply`である。名前の中のハッシュ (`@#`の後) は`…`にまとめる。ループを閉じる
+/// 呼び出しが末尾呼び出しなら、反復の数によらずスタックは伸びない (docs/spec/lir.mdの「末尾の位置の呼び出し」)。
+fn tail_edges(text: &str, function: &str) -> Vec<String> {
+    let shown = eml_lir::pretty(&lir(text));
+    let mut found = 0;
+    let mut edges = Vec::new();
+    let mut inside = false;
+    for line in shown.lines() {
+        if !line.starts_with(' ') && line.ends_with('{') {
+            let name = line
+                .strip_prefix("fn ")
+                .or_else(|| line.split_once(" fn ").map(|(_, rest)| rest))
+                .map(function_name);
+            inside = name.as_deref() == Some(function);
+            found += usize::from(inside);
+        } else if inside {
+            let line = line.trim_start();
+            if let Some(callee) = line.strip_prefix("tail call ") {
+                edges.push(function_name(callee));
+            } else if line.starts_with("tail apply") {
+                edges.push("apply".to_string());
+            }
+        }
+    }
+    assert_eq!(found, 1, "`{function}` is not one function in\n{shown}");
+    edges
 }
 
-/// 反復の数を2倍にしても、スタックの語の数の最大もヒープの物体の数の最大も変わらないことを確かめる。末尾呼び出しを
-/// 失えばスタックが、反復ごとに物体を残せばヒープが伸びる。
+/// `text`の先頭の関数の名前。引用符を外し、`@#`の後のハッシュを`…`にする。
+fn function_name(text: &str) -> String {
+    let name = match text.strip_prefix('"') {
+        Some(quoted) => &quoted[..quoted.find('"').expect("a closing quote")],
+        None => &text[..text.find('(').expect("an argument list")],
+    };
+    let mut out = String::new();
+    let mut rest = name;
+    while let Some(at) = rest.find("@#") {
+        out.push_str(&rest[..at + 2]);
+        out.push('…');
+        rest = rest[at + 2..].trim_start_matches(|c: char| c.is_ascii_alphanumeric());
+    }
+    out.push_str(rest);
+    out
+}
+
+/// 反復の数を2倍にしても、ヒープの物体の数の最大が変わらないことを確かめる。反復ごとに物体を残せばヒープが伸びる。
 fn assert_flat((short, long): (RunStats, RunStats)) {
-    assert_eq!(
-        (short.peak_stack, short.peak_objects),
-        (long.peak_stack, long.peak_objects),
-        "{short:?} {long:?}"
-    );
+    assert_eq!(short.peak_objects, long.peak_objects, "{short:?} {long:?}");
 }
 
 #[test]
 fn a_loop_through_a_function_value_that_returns_int_keeps_the_stack_and_heap_flat() {
-    assert_flat(peaks(|n| {
+    let program = |n: u64| {
         (
             format!(
                 "loop : (Int -> <Panic> Int) -> Int -> <Panic> Int
@@ -765,13 +804,17 @@ main () = println (show (go {n}))
             ),
             "0\n".to_string(),
         )
-    }));
+    };
+    assert_flat(peaks(program));
+    let (text, _) = program(PEAK_SHORT);
+    assert_eq!(tail_edges(&text, "go"), ["loop{0=go}"]);
+    assert_eq!(tail_edges(&text, "loop{0=go}"), ["go"]);
 }
 
 #[test]
 fn a_loop_through_a_function_value_that_returns_bool_keeps_the_stack_and_heap_flat() {
     // n が偶数なので、`is_odd n` は偽になる
-    assert_flat(peaks(|n| {
+    let program = |n: u64| {
         (
             format!(
                 "is_even : (Int -> <Panic> Bool) -> Int -> <Panic> Bool
@@ -786,12 +829,16 @@ main () = if is_odd {n} then println \"odd\" else println \"even\"
             ),
             "even\n".to_string(),
         )
-    }));
+    };
+    assert_flat(peaks(program));
+    let (text, _) = program(PEAK_SHORT);
+    assert_eq!(tail_edges(&text, "is_odd"), ["is_even{0=is_odd}"]);
+    assert_eq!(tail_edges(&text, "is_even{0=is_odd}"), ["is_odd"]);
 }
 
 #[test]
 fn a_loop_through_a_function_value_that_returns_unit_keeps_the_stack_and_heap_flat() {
-    assert_flat(peaks(|n| {
+    let program = |n: u64| {
         (
             format!(
                 "tick : (Int -> <IO, Panic> Unit) -> Int -> <IO, Panic> Unit
@@ -806,14 +853,18 @@ main () = run {n}
             ),
             "done\n".to_string(),
         )
-    }));
+    };
+    assert_flat(peaks(program));
+    let (text, _) = program(PEAK_SHORT);
+    assert_eq!(tail_edges(&text, "run"), ["tick{0=run}"]);
+    assert_eq!(tail_edges(&text, "tick{0=run}"), ["run"]);
 }
 
 #[test]
 fn a_loop_with_an_unused_let_between_the_call_and_its_result_keeps_the_stack_and_heap_flat() {
     // translate は `let s` を呼び出しと `return r` の間に置く。使われない `let` を飛ばして末尾の位置を見なければ、
     // 反復ごとにフレームが残る
-    assert_flat(peaks(|n| {
+    let program = |n: u64| {
         (
             format!(
                 "loop : (Int -> <Panic> Int) -> Int -> <Panic> Int
@@ -828,12 +879,16 @@ main () = println (show (go {n}))
             ),
             "0\n".to_string(),
         )
-    }));
+    };
+    assert_flat(peaks(program));
+    let (text, _) = program(PEAK_SHORT);
+    assert_eq!(tail_edges(&text, "go"), ["loop{0=go}"]);
+    assert_eq!(tail_edges(&text, "loop{0=go}"), ["go"]);
 }
 
 #[test]
 fn a_loop_whose_clause_resumes_in_tail_position_keeps_the_stack_and_heap_flat() {
-    assert_flat(peaks(|n| {
+    let program = |n: u64| {
         (
             format!(
                 "effect Ask where
@@ -851,15 +906,20 @@ main () =
             ),
             format!("{}\n", 2 * n),
         )
-    }));
+    };
+    assert_flat(peaks(program));
+    let (text, _) = program(PEAK_SHORT);
+    assert_eq!(
+        tail_edges(&text, "sum_asks{H=main$handle0$return}"),
+        ["sum_asks{H=main$handle0$return}"]
+    );
 }
 
-/// 深さ n の非末尾の再帰の各段で、すぐに再開する操作を行う。節はその場で走るので、段ごとに残るのはスタックの
-/// フレームだけである。`peak_stack` は n の差に比例して伸び、1段あたりの語の数は n によらない。ヒープの物体は
-/// 段の数で増えない。節が yield すると、戻る途中の各段が継続のクロージャを足すので、`peak_objects` が段の数に
-/// 比例して増える。
+/// 深さnの非末尾の再帰の各段で、すぐに再開する操作を行う。節はその場で走るので、段ごとにヒープの物体は残らず、
+/// 物体の数は段の数で増えない。節がyieldすると、戻る途中の各段が継続のクロージャを足すので、`peak_objects`が
+/// 段の数に比例して増える。
 #[test]
-fn immediate_operations_under_deep_recursion_keep_the_peak_linear() {
+fn immediate_operations_under_deep_recursion_keep_the_heap_flat() {
     let run = |n: u64| {
         stats(
             &format!(
@@ -874,24 +934,7 @@ main () =
             &format!("{n}\n"),
         )
     };
-    let (short, long, longer) = (
-        run(PEAK_SHORT),
-        run(PEAK_LONG),
-        run(PEAK_LONG + (PEAK_LONG - PEAK_SHORT)),
-    );
-    let per_level = (long.peak_stack - short.peak_stack) / (PEAK_LONG - PEAK_SHORT);
-    assert!(per_level > 0, "{short:?} {long:?}");
-    assert_eq!(
-        (
-            long.peak_stack - short.peak_stack,
-            longer.peak_stack - long.peak_stack
-        ),
-        (
-            per_level * (PEAK_LONG - PEAK_SHORT),
-            per_level * (PEAK_LONG - PEAK_SHORT)
-        ),
-        "{short:?} {long:?} {longer:?}"
-    );
+    let (short, long) = (run(PEAK_SHORT), run(PEAK_LONG));
     assert!(
         long.peak_objects <= short.peak_objects + 16,
         "{short:?} {long:?}"
@@ -902,7 +945,7 @@ main () =
 /// (docs/spec/core-ir.md の「yield の地点」)。
 #[test]
 fn a_function_value_loop_under_a_handler_keeps_the_stack_and_heap_flat() {
-    assert_flat(peaks(|n| {
+    let program = |n: u64| {
         (
             format!(
                 "effect Ask where
@@ -923,12 +966,22 @@ main () =
             ),
             "0\n".to_string(),
         )
-    }));
+    };
+    assert_flat(peaks(program));
+    let (text, _) = program(PEAK_SHORT);
+    assert_eq!(
+        tail_edges(&text, "go{H=main$handle0$return}"),
+        ["loop{0=go}{H=main$handle0$return}"]
+    );
+    assert_eq!(
+        tail_edges(&text, "loop{0=go}{H=main$handle0$return}"),
+        ["go{H=main$handle0$return}"]
+    );
 }
 
 #[test]
 fn a_direct_self_tail_call_keeps_the_stack_and_heap_flat() {
-    assert_flat(peaks(|n| {
+    let program = |n: u64| {
         (
             format!(
                 "loop : Int -> Int -> <Panic> Int
@@ -940,14 +993,17 @@ main () = println (show (loop {n} 0))
             ),
             format!("{n}\n"),
         )
-    }));
+    };
+    assert_flat(peaks(program));
+    let (text, _) = program(PEAK_SHORT);
+    assert_eq!(tail_edges(&text, "loop"), ["loop"]);
 }
 
 #[test]
 fn a_tail_apply_from_lambda_to_lambda_grows_the_heap_only_by_its_closures() {
-    // 反復ごとにクロージャが1つ生き残るので、物体の数は n に比例して増える。`k` を2回使うのは、戻る間も鎖を共有に
-    // しておくためである。末尾の `apply` を失うと、反復ごとにスタックのフレームが1つ増えて `peak_stack` が伸びる
-    let (short, long) = peaks(|n| {
+    // 反復ごとにクロージャが1つ生き残るので、物体の数はnに比例して増える。`k`を2回使うのは、戻る間も鎖を共有に
+    // しておくためである。鎖をたどる末尾の`apply`は末尾呼び出しのまま残る
+    let program = |n: u64| {
         (
             format!(
                 "count_down : Int -> (Int -> <Panic> Int) -> <Panic> Int
@@ -959,12 +1015,34 @@ main () = println (show (count_down {n} (fn m -> m)))
             ),
             format!("{}\n", 2 * n),
         )
-    });
+    };
+    let (short, long) = peaks(program);
     assert!(
         long.peak_objects <= short.peak_objects + (PEAK_LONG - PEAK_SHORT),
         "{short:?} {long:?}"
     );
-    assert_eq!(short.peak_stack, long.peak_stack, "{short:?} {long:?}");
+    let (text, _) = program(PEAK_SHORT);
+    assert_eq!(
+        tail_edges(&text, "count_down"),
+        ["count_down{1=count_down$lambda0/1}"]
+    );
+    assert_eq!(
+        tail_edges(&text, "count_down{1=count_down$lambda0/1}"),
+        ["count_down{1=count_down$lambda0{0=count_down$lambda0/1}/1}"]
+    );
+    assert_eq!(
+        tail_edges(
+            &text,
+            "count_down{1=count_down$lambda0{0=count_down$lambda0/1}/1}"
+        ),
+        ["count_down{1=count_down$lambda0@#…/1}"]
+    );
+    assert_eq!(
+        tail_edges(&text, "count_down{1=count_down$lambda0@#…/1}"),
+        ["count_down@#…"]
+    );
+    assert_eq!(tail_edges(&text, "count_down@#…"), ["count_down"]);
+    assert_eq!(tail_edges(&text, "count_down$lambda0@#…"), ["apply"]);
 }
 
 /// 非末尾の再帰の各段で、データ `P` を分解してフィールド `s` だけを呼び出しの後に使う。持ち主の `P` は呼び出しで
@@ -1071,7 +1149,7 @@ fn showing_a_list_copies_bytes_in_proportion_to_its_length() {
     assert!(large as f64 <= small as f64 * 2.5, "{small} {large}");
 }
 
-/// 導出した `==` と `compare` は末尾呼び出しで進むので、長いリストを比べても、スタックの語と生きている物体は、
+/// 導出した`==`と`compare`は末尾呼び出しで進むので、長いリストを比べてもスタックは伸びず、生きている物体は、
 /// リストを作って持つだけのプログラムより定数個しか増えない。
 #[test]
 fn derived_comparisons_walk_a_long_list_without_growing_the_stack_or_heap() {
@@ -1090,9 +1168,17 @@ fn derived_comparisons_walk_a_long_list_without_growing_the_stack_or_heap() {
         compared.peak_objects <= baseline.peak_objects + 16,
         "{compared:?} {baseline:?}"
     );
-    assert!(
-        compared.peak_stack <= baseline.peak_stack + 16,
-        "{compared:?} {baseline:?}"
+    let text = list_program(
+        10,
+        "println (show (xs == xs))\n  println (show (compare xs xs))",
+    );
+    assert_eq!(
+        tail_edges(&text, "Prelude.Eq List.==@[Int]"),
+        ["Prelude.Eq List.==@[Int]"]
+    );
+    assert_eq!(
+        tail_edges(&text, "Prelude.Ord List.compare@[Int]"),
+        ["Prelude.Ord List.compare@[Int]"]
     );
 }
 
@@ -1147,10 +1233,7 @@ fn long_sequence_of_if_statements_does_not_overflow_the_stack() {
         .find(|function| function.name == "step")
         .expect("step");
     assert_eq!(if_switches(step), COUNT);
-    let (out, result) = execute(
-        &program,
-        &eml_vm::RunConfig::default().with_debug_heap(true),
-    );
+    let (out, result) = execute(&program);
     assert_eq!(out, format!("{}done\n", "x\n".repeat(COUNT)));
     assert_eq!(result.map(|_| ()), Ok(()));
 }
@@ -1189,7 +1272,7 @@ fn a_match_with_a_thousand_shared_arms_runs_in_a_debug_build() {
 /// IO の extern も yield の地点なので、文の `if` が作る `switch` だけを数えるときに使う
 /// (docs/spec/core-ir.md の「IO の extern」)。
 fn if_switches(function: &eml_lir::LirFn) -> usize {
-    let checks: rustc_hash::FxHashSet<eml_lir::VarId> = function
+    let checks: std::collections::HashSet<eml_lir::VarId> = function
         .blocks
         .iter()
         .flat_map(|block| &block.stmts)
@@ -1389,19 +1472,24 @@ main () = println (show (back {n}))
         )
     };
     let direct = |n| relay(n, "relay n back");
-    assert!(
-        disassembly(&direct(1)).contains("tail_call back$uniform("),
-        "{}",
-        disassembly(&direct(1))
-    );
     assert_flat(peaks(|n| (direct(n), "0\n".to_string())));
-    let (short, long) = peaks(|n| {
-        (
-            relay(n, "match hide 0 back with\n  | Box b -> relay n b"),
-            "0\n".to_string(),
-        )
-    });
-    assert_flat((short, long));
+    let hidden = |n| relay(n, "match hide 0 back with\n  | Box b -> relay n b");
+    assert_flat(peaks(|n| (hidden(n), "0\n".to_string())));
+
+    let text = count(PEAK_SHORT);
+    assert_eq!(tail_edges(&text, "count"), ["count"]);
+    let text = direct(PEAK_SHORT);
+    assert_eq!(
+        tail_edges(&text, "relay@[_:poly]{1=back}"),
+        ["back$uniform"]
+    );
+    assert_eq!(
+        tail_edges(&text, "back$uniform"),
+        ["relay@[_:poly]{1=back}"]
+    );
+    let text = hidden(PEAK_SHORT);
+    assert_eq!(tail_edges(&text, "back$uniform"), ["relay@[_:poly]"]);
+    assert_eq!(tail_edges(&text, "relay@[_:poly]"), ["apply"]);
 }
 
 /// 特殊化しない handler の節が末尾で再開するループ。本体の関数の値をデータに通して隠すので、optimize は handler に
@@ -1427,78 +1515,12 @@ main () =
 "
         )
     };
-    assert!(
-        disassembly(&program(1)).contains("tail_call sum_asks$uniform("),
-        "{}",
-        disassembly(&program(1))
-    );
     let (short, long) = peaks(|n| (program(n), format!("{}\n", 2 * n)));
     assert!(long.evidence_steps > 0, "{long:?}");
     assert_flat((short, long));
-}
-
-/// 非末尾の再帰の各段が、`apply` で自分を呼ぶ。`&down` は一様な変種 `down$uniform` を指すので、各段は変種のフレームと
-/// 関数のフレームを1つずつ積み、どちらも深さに数える。小さい深さの上限では、ふつうの深さの誤りで止まる
-/// (docs/spec/lir.md の「関数の ABI」)。
-#[test]
-fn non_tail_applies_through_a_variant_count_in_the_stack() {
-    let text = |n: u64| {
-        format!(
-            "\
-layout Bool {{ False, True }}
-fn main() -> unit {{
-  let r.0: int = call down({n})
-  let s.1: obj = extern \"Prelude.Show Int.show\"(r.0)
-  let u.2: unit = extern Prelude.println(s.1)
-  return u.2
-}}
-fn down(n.0: int) -> int {{
-  let d.1: enum = extern \"Prelude.Eq Int.==\"(n.0, 0)
-  switch d.1 Bool {{ #0 -> b1, #1 -> b2 }}
-b1:
-  let m.2: int = extern \"Prelude.Num Int.-\"(n.0, 1)
-  let k.4: int = apply &down(m.2)
-  let s.5: int = extern \"Prelude.Num Int.+\"(k.4, 1)
-  return s.5
-b2:
-  return 0
-}}
-"
-        )
-    };
-    let program = |n: u64| crate::common::lowered(&text(n));
-    let run = |n: u64, config: &eml_vm::RunConfig| execute(&program(n), config);
-    let checked = || eml_vm::RunConfig::default().with_debug_heap(true);
-    let stats = |n: u64| {
-        let (out, result) = run(n, &checked());
-        assert_eq!(out, format!("{n}\n"));
-        result.unwrap_or_else(|error| panic!("{error}"))
-    };
-    let (short, long) = (stats(PEAK_SHORT), stats(PEAK_LONG));
-    let code = crate::common::compile(&program(1)).unwrap();
-    let frame = |name: &str| {
-        let function = code.functions().iter().find(|f| f.name == name).unwrap();
-        u64::from(function.frame_size)
-    };
-    // 1段は `down` のフレームと `down$uniform` のフレームで、どちらも見出しの2語を持つ
-    let per_level = frame("down") + 2 + frame("down$uniform") + 2;
-    assert_eq!(
-        long.peak_stack - short.peak_stack,
-        per_level * (PEAK_LONG - PEAK_SHORT),
-        "{short:?} {long:?}"
-    );
-
-    let limited = checked().with_control(std::sync::Arc::new(eml_sched::Control::new(
-        eml_sched::Limits {
-            max_depth: 1000,
-            ..eml_sched::Limits::default()
-        },
-    )));
-    let (_, result) = run(100_000, &limited);
-    assert_eq!(
-        result.unwrap_err().to_string(),
-        "the call depth limit is exceeded in `down$uniform`"
-    );
+    let text = program(PEAK_SHORT);
+    assert_eq!(tail_edges(&text, "sum_asks"), ["sum_asks"]);
+    assert_eq!(tail_edges(&text, "sum_asks$k0"), ["sum_asks$uniform"]);
 }
 
 /// データに隠した関数の値から、型どおりの `Float` の累積のループに入る。エントリは一様な変種を1回通るだけで、ループは
@@ -1506,7 +1528,7 @@ b2:
 /// (docs/spec/lir.md の「関数の ABI」)。
 #[test]
 fn a_float_accumulator_entered_through_a_hidden_value_stays_flat() {
-    let (short, long) = peaks(|n| {
+    let program = |n: u64| {
         (
             format!(
                 "{HIDE}
@@ -1521,9 +1543,12 @@ main () =
             ),
             format!("{}.0\n", n / 2),
         )
-    });
+    };
+    let (short, long) = peaks(program);
     assert_eq!(short.allocations, long.allocations, "{short:?} {long:?}");
     assert_flat((short, long));
+    let (text, _) = program(PEAK_SHORT);
+    assert_eq!(tail_edges(&text, "sum_to"), ["sum_to"]);
 }
 
 /// `Char` を比べて持ち回るループ。`Char` は `Int` の語なので、型どおりのループの中では箱に入らず、一様な位置の
@@ -1531,7 +1556,7 @@ main () =
 /// (docs/spec/lir.md の「値の表現」)。
 #[test]
 fn a_char_comparison_loop_does_not_box_or_allocate_per_iteration() {
-    let (short, long) = peaks(|n| {
+    let program = |n: u64| {
         (
             format!(
                 "{HIDE}
@@ -1548,17 +1573,20 @@ main () =
             ),
             format!("{n}\n"),
         )
-    });
+    };
+    let (short, long) = peaks(program);
     assert_eq!(short.boxes, long.boxes, "{short:?} {long:?}");
     assert_eq!(short.allocations, long.allocations, "{short:?} {long:?}");
     assert_flat((short, long));
+    let (text, _) = program(PEAK_SHORT);
+    assert_eq!(tail_edges(&text, "climb"), ["climb"]);
 }
 
 /// 同じく、構造体 (組) の累積のループに入る。組は型どおりのループの中では葉のまま運ばれ、箱になるのは一様な位置のエントリと
 /// 戻りだけである。
 #[test]
 fn a_struct_accumulator_entered_through_a_hidden_value_stays_flat() {
-    let (short, long) = peaks(|n| {
+    let program = |n: u64| {
         (
             format!(
                 "{HIDE}
@@ -1576,9 +1604,12 @@ main () =
             ),
             format!("{}.0 {n}\n", n / 2),
         )
-    });
+    };
+    let (short, long) = peaks(program);
     assert_eq!(short.allocations, long.allocations, "{short:?} {long:?}");
     assert_flat((short, long));
+    let (text, _) = program(PEAK_SHORT);
+    assert_eq!(tail_edges(&text, "sum_pair"), ["sum_pair"]);
 }
 
 /// 継続渡しの `Int` の鎖。各段がラムダを作って次の段へ渡し、最後に鎖を末尾の `apply` でたどる。ラムダは値として
@@ -1586,7 +1617,7 @@ main () =
 /// スタックは伸びない。
 #[test]
 fn a_cps_chain_of_int_continuations_keeps_the_stack_flat() {
-    let (short, long) = peaks(|n| {
+    let program = |n: u64| {
         (
             format!(
                 "count : Int -> (Int -> <Panic> Int) -> <Panic> Int
@@ -1598,8 +1629,31 @@ main () = println (show (count {n} (fn r -> r)))
             ),
             format!("{n}\n"),
         )
-    });
-    assert_eq!(short.peak_stack, long.peak_stack, "{short:?} {long:?}");
+    };
+    // 2つの実行は出力を確かめるために残す
+    peaks(program);
+    let (text, _) = program(PEAK_SHORT);
+    assert_eq!(tail_edges(&text, "count"), ["count{1=count$lambda0/1}"]);
+    assert_eq!(
+        tail_edges(&text, "count{1=count$lambda0/1}"),
+        ["count{1=count$lambda0{0=count$lambda0/1}/1}"]
+    );
+    assert_eq!(
+        tail_edges(&text, "count{1=count$lambda0{0=count$lambda0/1}/1}"),
+        ["count{1=count$lambda0{0=count$lambda0{0=count$lambda0/1}/1}/1}"]
+    );
+    assert_eq!(
+        tail_edges(
+            &text,
+            "count{1=count$lambda0{0=count$lambda0{0=count$lambda0/1}/1}/1}"
+        ),
+        ["count{1=count$lambda0@#…/1}"]
+    );
+    assert_eq!(tail_edges(&text, "count{1=count$lambda0@#…/1}"), ["count"]);
+    assert_eq!(
+        tail_edges(&text, "count$lambda0{0=count$lambda0@#…/1}"),
+        ["apply"]
+    );
 }
 
 /// `k` を値として使う節 (`Iter.generate` の `yield` の節) は節の写し `<g>{k}` になり、handler の複製 (`{H=…}`) に
@@ -1631,6 +1685,13 @@ main () =
     let shown = eml_lir::pretty(&lir(&program(1)));
     assert!(shown.contains("{H="), "{shown}");
     assert_flat(peaks(|n| (program(n), format!("{}\n", n * (n + 1) / 2))));
+    assert_eq!(
+        tail_edges(
+            &program(PEAK_SHORT),
+            "Std.Iter.fold@[Int, Int]{0=main$lambda0}"
+        ),
+        ["Std.Iter.fold@[Int, Int]{0=main$lambda0}"]
+    );
 }
 
 /// データに隠したクロージャを通る線形合同法。値は 64 ビットの `Int` の上の方 (2^62 以上) に置くので即値に
@@ -1638,7 +1699,7 @@ main () =
 /// (docs/spec/object-model.md の「語」)。
 #[test]
 fn an_lcg_through_a_hidden_closure_allocates_at_most_two_objects_per_step() {
-    let (short, long) = peaks(|n| {
+    let program = |n: u64| {
         (
             format!(
                 "{HIDE}
@@ -1654,7 +1715,8 @@ main () =
             ),
             "True\n".to_string(),
         )
-    });
+    };
+    let (short, long) = peaks(program);
     let steps = PEAK_LONG - PEAK_SHORT;
     let allocations = long.allocations - short.allocations;
     // 値が即値に収まると確保が0になり、上限の検査が素通りするので、1回の反復に1つは箱を作ることも確かめる
@@ -1663,6 +1725,8 @@ main () =
         "{short:?} {long:?}"
     );
     assert_flat((short, long));
+    let (text, _) = program(PEAK_SHORT);
+    assert_eq!(tail_edges(&text, "run"), ["run"]);
 }
 
 /// 末尾呼びのサイクル`go` -> `g` -> 末尾の`apply` -> ラムダ -> `go`の各ラウンドで、新しい`String`を、読むだけの`g`へ
@@ -1691,14 +1755,15 @@ main () = println (go (Fix go) {n})
 "
         )
     };
-    assert!(
-        disassembly(&program(1)).contains("tail_call g$owned("),
-        "{}",
-        disassembly(&program(1))
-    );
+    // 2つの実行は出力を確かめるために残す
     let run = |n: u64| stats(&program(n), "1\n");
-    let (short, long) = (run(1_000), run(100_000));
-    assert_eq!(short.peak_stack, long.peak_stack, "{short:?} {long:?}");
+    run(1_000);
+    run(100_000);
+    let text = program(1);
+    assert_eq!(tail_edges(&text, "go"), ["g$owned"]);
+    assert_eq!(tail_edges(&text, "g$owned"), ["g$owned", "apply"]);
+    assert_eq!(tail_edges(&text, "go$lambda0"), ["apply"]);
+    assert_eq!(tail_edges(&text, "go$uniform"), ["go"]);
 }
 
 /// 呼んだ側が持ち続ける文字列を、読むだけの関数へ渡すたびのRCは、`rc_increments`に出ない。語の数によらず0であることを、

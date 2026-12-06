@@ -285,7 +285,7 @@ meta: u32         tag (16 ビット) | scan (8 ビット) | info (8 ビット)
 - reuseは、物体の参照がちょうど1つであることを実行時に知る必要がある (下の「reuse」)。参照の数なら、ロード1回でわかる
 - 各workerは、走りながら自分の物体を解放する。回収のためにほかのworkerを止めることも、ほかのworkerのスタックを読むこともない
 - 生成したコードは、フレームのどのスロットとどのレジスタが参照を持つかの表を持たなくてよい。中断が通るときにフレームが手放すものは、LIRのverifierがすでに求めている一覧である ([LIR](lir.md)の「巻き戻しの地点」)
-- Perceusの借用とreuseが、数の操作の大半を消す。`bench/`のプログラムの大半は`dup`を1回も実行しない (`crates/eml_vm/tests/bench.rs`の`RunStats`の`rc_increments`)
+- Perceusの借用とreuseが、数の操作の大半を消す。`bench/`のプログラムの大半は`dup`を1回も実行しない (`crates/eml_cli/tests/bench.rs`の`RunStats`の`rc_increments`)
 
 代わりに受け入れる費用は次のとおりである。
 

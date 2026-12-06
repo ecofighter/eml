@@ -5,7 +5,6 @@ mod common;
 
 mod api;
 mod apply;
-mod bench;
 mod calls;
 mod chan;
 mod codegen;
@@ -19,7 +18,6 @@ mod par;
 mod pinned;
 mod roots;
 mod run;
-mod scaling;
 mod seat;
 mod signal;
 mod spawns;

@@ -4,11 +4,13 @@
 mod common;
 
 mod api;
+mod bench;
 mod citations;
 mod cli;
 mod lines;
 mod pretty;
 mod repl;
+mod scaling;
 mod std_invariants;
 mod surface;
 mod terminal;

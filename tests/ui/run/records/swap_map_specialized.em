@@ -1,7 +1,7 @@
--- 組の要素を入れ替える `List.map`。既知のラムダで特殊化した `map` は、リストの箱から組を開いて入れ替え、箱に戻す。
--- 葉の単位の覗き穴が `Float` の要素を箱のフィールドのまま渡し、手放す組の箱を reuse で使い回すので、確保と reuse の
--- 数は組が構造体になる前と同じである。数は `crates/eml_vm/tests/bench.rs` の `trade_offs` が固定する
--- (docs/spec/lir.md の「開く」)。
+-- 組の要素を入れ替える`List.map`。既知のラムダで特殊化した`map`は、リストの箱から組を開いて入れ替え、箱に戻す。
+-- 葉の単位の覗き穴が`Float`の要素を箱のフィールドのまま渡し、手放す組の箱をreuseで使い回すので、確保とreuseの
+-- 数は組が構造体になる前と同じである。数は`crates/eml_cli/tests/bench.rs`の`trade_offs`が固定する
+-- (docs/spec/lir.mdの「開く」)。
 import Float
 import List
 
