@@ -4,7 +4,7 @@
 //! Verus は `dyn Host` も `io::Error` も扱えないので、Host の trait と実装は `verus!` の外に置く。`Ctx` は Host を不透明な
 //! `HostRef` で持ち、何も約束しない関数を通して呼ぶ (信頼の一覧の T11)。
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, BufWriter, IsTerminal, Read, Seek, Write};
 use std::mem::ManuallyDrop;
@@ -1156,16 +1156,69 @@ impl Stage<'_> {
         }
     }
 
-    /// 起動するプログラムのパス。`/` を含む相対パスは、作業ディレクトリ `dir` に対して絶対パスにする。Rust の
-    /// `Command` は、`current_dir` と相対のプログラムの組み合わせの意味を決めていないためである。
-    pub fn program_path(&self, dir: &Path) -> io::Result<PathBuf> {
+    /// 起動するプログラムのパス。`/`を含む相対パスは、作業ディレクトリ`dir`に対して絶対パスにする。Rustの
+    /// `Command`は、`current_dir`と相対のプログラムの組み合わせの意味を決めていないためである。`path`は、
+    /// `Command`が子に設定する`PATH`で、設定しないときは`None`である。unixでは、`/`を含まない名前を`path`から
+    /// 探して絶対パスにする (`search_path`)。`PATH`を変えた`Command`に裸の名前を渡すと、stdは`PATH`を探すために
+    /// forkで子を作るためである (docs/spec/object-model.mdの「Host」)。
+    pub fn program_path(&self, dir: &Path, path: Option<&OsStr>) -> io::Result<PathBuf> {
         let program = Path::new(self.program);
-        if self.program.contains('/') && program.is_relative() {
-            std::path::absolute(dir.join(program))
-        } else {
-            Ok(program.to_path_buf())
+        if self.program.contains('/') {
+            if program.is_relative() {
+                return std::path::absolute(dir.join(program));
+            }
+            return Ok(program.to_path_buf());
+        }
+        #[cfg(unix)]
+        if let Some(path) = path {
+            // 空の名前を裸で渡すと、stdはforkしてから`execvp`で断られる。同じ`NotFound`をここで返す
+            if self.program.is_empty() {
+                return Err(io::Error::from(io::ErrorKind::NotFound));
+            }
+            return search_path(self.program, dir, path);
+        }
+        #[cfg(not(unix))]
+        let _ = path;
+        Ok(program.to_path_buf())
+    }
+
+    /// 段を起動する`Command`。プログラムは`program_path`で決める。unixでは、`/`を含まない名前の子のargv[0]を
+    /// 書いた名前のままにする。stdはargv[0]にプログラムのパスを入れるので、探して絶対パスにした子では、シェルや
+    /// `execvp`と違う名前が子の誤りの文言などに出るためである。
+    pub fn command(&self, dir: &Path, path: Option<&OsStr>) -> io::Result<Command> {
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut command = Command::new(self.program_path(dir, path)?);
+        #[cfg(unix)]
+        if !self.program.contains('/') {
+            std::os::unix::process::CommandExt::arg0(&mut command, self.program);
+        }
+        Ok(command)
+    }
+}
+
+/// `program`を`path`の項目から順に探し、最初の、実行の印を持つ通常のファイルを絶対パスで返す。相対と空の項目は、
+/// 子と同じく作業ディレクトリ`dir`に対して読む。見つからなければ`execvp`と同じ誤りにする。あるのに実行できない
+/// ものに会っていれば`PermissionDenied`、なければ`NotFound`である。
+#[cfg(unix)]
+fn search_path(program: &str, dir: &Path, path: &OsStr) -> io::Result<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut denied = false;
+    for entry in std::env::split_paths(path) {
+        let candidate = std::path::absolute(dir.join(entry).join(program))?;
+        match fs::metadata(&candidate) {
+            Ok(meta) if meta.is_file() && meta.permissions().mode() & 0o111 != 0 => {
+                return Ok(candidate);
+            }
+            Ok(_) => denied = true,
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => denied = true,
+            Err(_) => {}
         }
     }
+    Err(io::Error::from(if denied {
+        io::ErrorKind::PermissionDenied
+    } else {
+        io::ErrorKind::NotFound
+    }))
 }
 
 /// `Host::spawn` に渡す、起動する子の設定。段を先頭から並べ、標準入力は先頭の段に、標準出力は最後の段に当てる。
@@ -1964,10 +2017,11 @@ impl Host for StdHost {
         let mut commands = Vec::with_capacity(spawn.stages.len());
         for (k, stage) in spawn.stages.iter().enumerate() {
             let dir = stage.dir(&self.file_root);
-            let program = stage
-                .program_path(&dir)
+            // 子の`PATH`は、段の環境が設定すればその最後の値で、なければ親のものを受け継ぐ
+            let path = stage.env.iter().rev().find(|(key, _)| *key == "PATH");
+            let mut command = stage
+                .command(&dir, path.map(|(_, value)| OsStr::new(value)))
                 .map_err(|e| LaunchError::spawning(k, e))?;
-            let mut command = Command::new(program);
             command.args(stage.args).envs(stage.env.iter().copied());
             // 空の根はプロセスの今のディレクトリである。`current_dir("")` は開けない
             if !dir.as_os_str().is_empty() {

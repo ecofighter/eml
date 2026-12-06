@@ -2,7 +2,7 @@
 //! (docs/spec/vm.mdの「置き場所」)。
 
 use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Cursor, PipeReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -496,12 +496,21 @@ impl CaptureHost {
     /// 段 `stage` の `Command`。標準入出力のほかを設定する。
     fn command(&self, stage: &Stage<'_>) -> io::Result<Command> {
         let dir = stage.dir(&self.file_root);
-        let mut command = Command::new(stage.program_path(&dir)?);
+        let real_path = child_path(self.path_prefix.as_deref())?;
+        // 子が見る`PATH`。後に設定したものが勝つので、段の環境、本物の`PATH`、与えた表の順に探す
+        let path = match stage.env.iter().rev().find(|(key, _)| *key == "PATH") {
+            Some((_, value)) => Some(OsStr::new(value)),
+            None => real_path.as_deref().or_else(|| {
+                let given = self.env.iter().rev().find(|(key, _)| key == "PATH");
+                given.map(|(_, value)| value.as_os_str())
+            }),
+        };
+        let mut command = stage.command(&dir, path)?;
         command
             .args(stage.args)
             .env_clear()
             .envs(self.env.iter().map(|(key, value)| (key, value)));
-        if let Some(path) = child_path(self.path_prefix.as_deref())? {
+        if let Some(path) = &real_path {
             command.env("PATH", path);
         }
         // 子の Windows の初期化は `SystemRoot` を読む。環境を空にしたので、本物の値を渡さないと起動の途中で落ちる
