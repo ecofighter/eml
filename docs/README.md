@@ -37,7 +37,7 @@ eml を実装するエージェントとプログラマのための文書群で�
 | [implementation/benchmarks.md](implementation/benchmarks.md) | 手引き | 基準のプログラム、回数のテスト、測り方、今の数値、ネイティブの数値、ネットワークの計測、所見 |
 | [implementation/diagnostics.md](implementation/diagnostics.md) | 手引き | 番号ごとの診断が指す場所、help と fix の文言と付ける条件、型エラー・線形性・網羅性の診断の表示 |
 | **future/** | 将来の設計 | まだ実装しない方針 |
-| [future/roadmap.md](future/roadmap.md) | 将来の設計 | 段の進め方と閉じる手順、段の列、その後の項目 |
+| [future/roadmap.md](future/roadmap.md) | 将来の設計 | 最終の目標、段の進め方と閉じる手順、段の列、その後の項目 |
 | [future/async.md](future/async.md) | 将来の設計 | 非同期の設計 (`Async` のタスクとスコープ、取り消し、時間、チャネル、I/O の driver、ネットワークとシグナル、TLS と HTTP) |
 | [future/native.md](future/native.md) | 将来の設計 | ネイティブ化の設計 (Craneliftのコード生成、呼び出し規約、中断と実行時エラー、安全点、生の要素の配列、AOTと配布 (ビルドのプロファイル)) |
 | [future/ffi.md](future/ffi.md) | 将来の設計 | FFIと拡張の設計 (`extern "C"`の設計の判断、`blocking`の呼び出し、VMからの呼び出し、拡張 (cfgの継ぎ目)、GUI (toolkitの設計と採らなかった案)) |
