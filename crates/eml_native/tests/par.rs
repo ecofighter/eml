@@ -591,9 +591,12 @@ fn again(p.0: unit) -> tobj {{
                 ),
                 Sched::Sequential,
             );
-            assert_eq!(
-                error, "the call depth limit is exceeded in `again`",
-                "{left}, {right}"
+            // 上限に当たる関数は、いちばん深い段で先に呼ばれる子とスタックの余裕で決まるので、名前は決め打ちしない
+            assert!(
+                [left, right]
+                    .map(|function| format!("the call depth limit is exceeded in `{function}`"))
+                    .contains(&error),
+                "{left}, {right}: {error}"
             );
         }
     }
