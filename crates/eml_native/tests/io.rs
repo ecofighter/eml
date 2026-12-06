@@ -1918,7 +1918,7 @@ main () =
             if let Ok(port) = errors.contents().trim().parse() {
                 break port;
             }
-            assert!(start.elapsed() < Duration::from_secs(3), "no port written");
+            assert!(start.elapsed() < WATCHDOG, "no port written");
             std::thread::sleep(Duration::from_millis(1));
         };
         let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));

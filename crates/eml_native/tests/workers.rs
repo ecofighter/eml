@@ -60,7 +60,8 @@ fn run_program(
     (out.contents(), result)
 }
 
-/// 止まらないrunを、別のスレッドから50 ms後に割り込んで止める。2秒は止まりの見張りである。
+/// 止まらないrunを、別のスレッドから50 ms後に割り込んで止める。10秒は止まりの見張りで、TSanの下でJITのコンパイルを
+/// 含む経過にも余裕がある。
 fn interrupted(src: &str, config: impl FnOnce(RunConfig) -> RunConfig) {
     let program = eml_test_support::lir(src);
     let control = limits(2);
@@ -80,7 +81,7 @@ fn interrupted(src: &str, config: impl FnOnce(RunConfig) -> RunConfig) {
     interrupter.join().unwrap();
     let error = result.unwrap_err();
     assert!(error.interrupted(), "{error:?}");
-    assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
+    assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
 }
 
 /// 止まらない関数。
@@ -770,7 +771,7 @@ main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   let (a, b) = Par.par (fn () -> 1) (fn () -> 2)
   println (show (a + b))
-  Async.scope (fn _ -> Async.sleep_ms 5000)
+  Async.scope (fn _ -> Async.sleep_ms 30000)
 ";
         interrupted(src, |config| config.with_clock(Clock::Real));
     }
@@ -822,13 +823,14 @@ main () =
         linked(program, &calls(), &dtors())
     }
 
-    /// `control`のrunを、2秒たっても終わらなければ割り込んで止める見張りの下で`body`で流す。見張りが割り込んだrunは
-    /// 割り込みの誤りで終わり、テストの確かめがそれを報告する。
+    /// `control`のrunを、30秒たっても終わらなければ割り込んで止める見張りの下で`body`で流す。見張りが割り込んだrunは
+    /// 割り込みの誤りで終わり、テストの確かめがそれを報告する。30秒は、TSanの下でJITのコンパイルを含むrunが数秒
+    /// かかっても、止まったrunだけを捕まえる長さである。
     fn watched<R>(control: &Arc<Control>, body: impl FnOnce() -> R) -> R {
         let (done, wait) = std::sync::mpsc::channel::<()>();
         let watched = Arc::clone(control);
         let watchdog = std::thread::spawn(move || {
-            if wait.recv_timeout(Duration::from_secs(2)).is_err() {
+            if wait.recv_timeout(Duration::from_secs(30)).is_err() {
                 watched.interrupt();
             }
         });

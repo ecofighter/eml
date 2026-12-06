@@ -46,7 +46,7 @@ main () = Async.sleep_ms 2000
             while finished.recv_timeout(Duration::from_millis(1))
                 == Err(mpsc::RecvTimeoutError::Timeout)
             {
-                if start.elapsed() >= Duration::from_secs(3) {
+                if start.elapsed() >= WATCHDOG {
                     control.interrupt();
                     return;
                 }
@@ -61,8 +61,9 @@ main () = Async.sleep_ms 2000
     assert!(error.terminated(), "{error:?}");
 }
 
-/// 番犬の締め切り。失敗の条件にだけ使い、時間の上限は確かめない。
-const WATCHDOG: Duration = Duration::from_secs(3);
+/// 番犬の締め切り。失敗の条件にだけ使い、時間の上限は確かめない。TSanの下でほかのテストと並ぶと、JITのコンパイルを
+/// 含む1つのrunが数秒かかるので、止まったrunだけを捕まえる長さにする。
+const WATCHDOG: Duration = Duration::from_secs(30);
 
 /// `cond`が真になるまで回る。締め切りまでに真にならなければ偽を返す。
 fn until(cond: impl Fn() -> bool) -> bool {
@@ -445,7 +446,7 @@ main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.scope (fn _ ->
     Async.spawn (fn () -> println (show (grow [])))
-    Async.sleep_ms 5000)
+    Async.sleep_ms 20000)
 ";
         for sched in [Sched::Sequential, Sched::Normal] {
             let limits = Limits {
@@ -466,8 +467,10 @@ main () =
                 ),
                 "{sched:?}: {error:?}"
             );
+            // 10秒は期限の20秒より十分短い。TSanの下では、JITのコンパイルを含めてrunが1秒を超えることがあるので、
+            // 上限には余裕を持たせる
             assert!(
-                run.elapsed < Duration::from_secs(1),
+                run.elapsed < Duration::from_secs(10),
                 "{sched:?}: {:?}",
                 run.elapsed
             );

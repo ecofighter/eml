@@ -45,7 +45,8 @@ fn an_exit_is_written_to_the_end_field() {
 }
 
 /// すべてのタスクが本物の時計で眠るrunは、空きのループが毎回割り込みを読むので、別のスレッドの割り込みで止まる
-/// (docs/spec/vm.mdの「時計とdriver」)。2秒は止まりの見張りで、本物の眠り (100秒) よりずっと短い。
+/// (docs/spec/vm.mdの「時計とdriver」)。10秒は止まりの見張りで、本物の眠り (100秒) よりずっと短く、TSanの下で
+/// JITのコンパイルを含む経過にも余裕がある。
 #[test]
 fn an_interrupt_wakes_a_sleeping_worker() {
     use std::time::{Duration, Instant};
@@ -72,7 +73,7 @@ main () = Async.sleep_ms 100000
     interrupter.join().unwrap();
     let error = result.unwrap_err();
     assert!(error.interrupted(), "{error:?}");
-    assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
+    assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
 }
 
 /// 自己パイプのある本物のdriverのrunは、タスクが1つでもrunの始めから監視のスレッドを持ち、割り込みは自己パイプ
@@ -109,13 +110,13 @@ main () = Async.sleep_ms 100000
                 .is_ok_and(|comm| comm.trim_end() == "eml-monitor")
         })
     };
-    // 3秒は見つからなかったときの番犬で、そのときも割り込んでrunを終わらせてから落ちる
+    // `WATCHDOG`は見つからなかったときの番犬で、そのときも割り込んでrunを終わらせてから落ちる
     let start = Instant::now();
     let found = loop {
         if has_monitor() {
             break true;
         }
-        if start.elapsed() >= Duration::from_secs(3) {
+        if start.elapsed() >= WATCHDOG {
             break false;
         }
         std::thread::sleep(Duration::from_millis(1));
@@ -227,13 +228,17 @@ fn slow_lookups() -> MakeDriver {
     Box::new(|| Box::new(eml_io::RealDriver::with_lookup(block_10_s).unwrap()))
 }
 
+/// 本物の時計のrunが止まったと見なすまでの時間。TSanの下でほかのテストと並ぶと、JITのコンパイルを含む1つのrunが
+/// 数秒かかるので、止まったrunだけを捕まえる長さにする。
+const WATCHDOG: Duration = Duration::from_secs(30);
+
 /// `run_real_on`の結果。出力、runの結果、経過である。VMの閉じたときの漏れの検査には、成功した検査モードの
 /// runの終わりの検査が当たる。
 type RealRun = (String, Result<Finished, RuntimeError>, std::time::Duration);
 
 /// 本物の時計の検査モードのネイティブのコードで`src`を流し、終わるまでの経過を測る。`interrupt_on`があれば、出力に
-/// その文字列が出たときに別のスレッドが割り込む。どのrunも、3秒たって終わらなければ見張りのスレッドが割り込むので、
-/// 止まったテストも待ち続けない。
+/// その文字列が出たときに別のスレッドが割り込む。どのrunも、`WATCHDOG`がたっても終わらなければ見張りのスレッドが
+/// 割り込むので、止まったテストも待ち続けない。
 fn run_real(src: &str, interrupt_on: Option<&'static str>) -> RealRun {
     // SAFETY: R-3: driverを渡さないので、runが自分で作る
     unsafe { run_real_on(src, interrupt_on, None) }
@@ -268,7 +273,7 @@ unsafe fn run_real_on(
             == Err(mpsc::RecvTimeoutError::Timeout)
         {
             let marked = interrupt_on.is_some_and(|marker| seen.contents().contains(marker));
-            if marked || start.elapsed() >= Duration::from_secs(3) {
+            if marked || start.elapsed() >= WATCHDOG {
                 control.interrupt();
                 return;
             }
