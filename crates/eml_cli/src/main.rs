@@ -47,8 +47,8 @@ enum Command {
         /// The backend that `Std.Gui` opens windows with: `native`, or `stub`, which opens nothing and sends one close request to each window it shows (default: `EML_GUI`, else native)
         #[arg(long, value_name = "native|stub", value_parser = parse_gui)]
         gui: Option<GuiChoice>,
-        /// Compile to machine code and run it on one worker, in place of the VM (not with `--gui`)
-        #[arg(long, conflicts_with_all = ["gui"])]
+        /// Compile to machine code and run it in place of the VM
+        #[arg(long)]
         native: bool,
         file: PathBuf,
     },
@@ -106,15 +106,14 @@ fn main() -> ExitCode {
                 eprintln!("error: native code is not supported on this machine");
                 return ExitCode::from(2);
             }
-            let workers = match workers_for(engine, workers) {
+            let workers = match workers.map_or_else(workers_from_env, Ok) {
                 Ok(workers) => workers,
                 Err(message) => {
                     eprintln!("error: {message}");
                     return ExitCode::from(2);
                 }
             };
-            #[cfg_attr(not(feature = "gui"), allow(unused_variables))]
-            let gui = match gui_for(engine, gui) {
+            let gui = match gui.map_or_else(gui_from_env, Ok) {
                 Ok(gui) => gui,
                 Err(message) => {
                     eprintln!("error: {message}");
@@ -139,7 +138,7 @@ fn main() -> ExitCode {
                 .with_clock(Clock::Real)
                 .with_control(Arc::clone(&control));
             #[cfg(feature = "gui")]
-            if engine == Engine::Vm {
+            {
                 config = config.with_main_park(gui_park(gui, &control, doorbell.clone()));
             }
             if let Some(doorbell) = doorbell {
@@ -166,13 +165,20 @@ fn main() -> ExitCode {
                 }
             };
             // 相対パスはカレントディレクトリを基準にする
-            match execute_on(
-                engine,
-                &program,
-                &linked,
-                &config,
-                script_host(PathBuf::new(), script_args),
-            ) {
+            let host = script_host(PathBuf::new(), script_args);
+            let run = || execute_on(engine, &program, &linked, &config, host);
+            let result = if on_a_started_thread(engine, gui) {
+                match on_the_run_thread(run) {
+                    Ok(result) => result,
+                    Err(error) => {
+                        eprintln!("error: cannot start the run's thread: {error}");
+                        return ExitCode::from(1);
+                    }
+                }
+            } else {
+                run()
+            };
+            match result {
                 // シェルと同じく、終了コードは下の 8 ビットである (docs/spec/stdlib.md の「`exit`」)
                 Ok(finished) => {
                     if stats {
@@ -285,43 +291,39 @@ fn gui_park(
     )
 }
 
-/// workerの数。ネイティブのコードは1つのworkerで流れるので、1でない数は`--workers`でも`EML_WORKERS`でも使い方の誤りにする
-/// (docs/spec/native.mdの「VMとの違い」)。
-fn workers_for(engine: Engine, flag: Option<usize>) -> Result<usize, String> {
-    if engine == Engine::Vm {
-        return flag.map_or_else(workers_from_env, Ok);
-    }
-    match flag {
-        Some(1) => Ok(1),
-        Some(_) => Err("--native runs one worker; --workers must be 1".to_string()),
-        None => match workers_from_env_if_set()? {
-            None | Some(1) => Ok(1),
-            Some(_) => Err("--native runs one worker; EML_WORKERS must be 1 or unset".to_string()),
-        },
-    }
+/// `eml run`がrunを`Options.stack`の大きさの始めたスレッドへ移すか。ネイティブのrunのメインのworkerは固定したタスクを
+/// 呼ぶスレッドで動かすので、スタックの大きいスレッドを使える所ではそれを使う。nativeのGUIのbackendは、プロセスの最初の
+/// スレッドでなければ窓を開かない (WinUIはスレッドの名前が`main`であることを確かめる)。そこで、macOSでは常に、ほかの
+/// OSでは`gui-native`を組み込んでbackendに`native`を選んだrunで、最初のスレッドがrunを持つ。VMのrunは最初のスレッドで
+/// 流れる (docs/implementation/architecture.mdの「CLI と lib API」)。
+fn on_a_started_thread(engine: Engine, gui: GuiChoice) -> bool {
+    let toolkit = cfg!(feature = "gui-native") && matches!(gui, GuiChoice::Native);
+    engine == Engine::Native && !cfg!(target_os = "macos") && !toolkit
 }
 
-/// `EML_WORKERS`があればその数を返す。ないときは`None`である。
-fn workers_from_env_if_set() -> Result<Option<usize>, String> {
-    match std::env::var("EML_WORKERS") {
-        Ok(text) => parse_workers(&text)
-            .map(Some)
-            .map_err(|message| format!("EML_WORKERS: {message}")),
-        Err(std::env::VarError::NotUnicode(_)) => Err("EML_WORKERS: not valid unicode".to_string()),
-        Err(std::env::VarError::NotPresent) => Ok(None),
-    }
-}
-
-/// GUIのbackend。ネイティブのコードは窓を開かないので、`EML_GUI`があれば使い方の誤りにする (`--gui`は`conflicts_with`で
-/// 断る)。
-fn gui_for(engine: Engine, flag: Option<GuiChoice>) -> Result<GuiChoice, String> {
-    if engine == Engine::Vm {
-        return flag.map_or_else(gui_from_env, Ok);
-    }
-    match std::env::var_os("EML_GUI") {
-        Some(_) => Err("--native opens no windows; EML_GUI must be unset".to_string()),
-        None => Ok(GuiChoice::Native),
-    }
+/// `run`を`Options.stack`の大きさの始めたスレッドで動かし、終わるまで待つ。最初のスレッドは待つだけなので、VMの呼ぶ
+/// スレッドがworker 0を待つ間と同じく、待つ間SIGINTとSIGTERMを塞ぐ。始めたスレッドはrunを呼ぶスレッドで、`eml_sched`の
+/// runの手順が、worker 0を始めた後にそのスレッドで2つを塞ぐ (docs/spec/runtime.mdの「runの手順」)。始めたスレッドの
+/// panicは、塞ぎを戻した後に最初のスレッドでもう一度起こし、runが最初のスレッドで動いたときと同じ終わり方にする。
+fn on_the_run_thread<T: Send>(run: impl FnOnce() -> T + Send) -> std::io::Result<T> {
+    std::thread::scope(|scope| {
+        let builder = std::thread::Builder::new()
+            .name("eml-run".into())
+            .stack_size(eml_native::Options::default().stack);
+        // 始めたスレッドは、最初のスレッドが2つを塞ぐまで何も動かさない。始める前に塞ぐと、新しいスレッドとそれが
+        // 始めるworker 0が塞ぎを受け継ぐ。動き出してから塞ぐと、runの間にシグナルが最初のスレッドへ行きうる
+        let (open, gate) = std::sync::mpsc::channel::<()>();
+        let thread = builder.spawn_scoped(scope, move || {
+            let _ = gate.recv();
+            run()
+        })?;
+        let joined = {
+            let _blocked = Masked::new();
+            drop(open);
+            thread.join()
+        };
+        Ok(joined.unwrap_or_else(|payload| std::panic::resume_unwind(payload)))
+    })
 }
 
 /// `--gui`がないときのbackend。`EML_GUI`がなければnativeにする。

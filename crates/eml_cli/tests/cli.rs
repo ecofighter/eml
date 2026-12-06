@@ -2011,38 +2011,242 @@ fn native_prints_the_vms_stats() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// 1つのworkerでしか流れないので、1でない数と`--gui`と`EML_GUI`は使い方の誤りにする。メッセージは段を名指さない。
+const TASKS_AND_PAR: &str = "\
+import Async (Async)
+import Async
+import Std.Par
+
+fib : Int -> <Panic> Int
+fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
+
+start_all : Int -> <IO, Panic, Async> List (Async.Task Int)
+start_all n = if n == 0 then [] else Async.start (fn () -> fib (n + 4)) :: start_all (n - 1)
+
+sum_all : List (Async.Task Int) -> Int -> <IO, Panic, Async> Int
+sum_all ts acc = match ts with
+  | [] -> acc
+  | t :: rest -> sum_all rest (acc + Async.await t)
+
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  let (a, b) = Par.par (fn () -> fib 15) (fn () -> fib 16)
+  println (show (a + b))
+  println (show (sum_all (start_all 8) 0))
+";
+
+/// `--native`も、VMと同じく`--workers`を読む。4つのworkerのrunは、VMと同じ出力を出す (docs/spec/stdlib.mdの「起動」)。
 #[test]
-fn native_refuses_workers_other_than_one_and_gui() {
-    let dir = temp_project("native-refuses", &[("a.em", PAR)]);
-    let cases: [(NativeCase, &str); 4] = [
-        (
-            (&["run", "--native", "--workers", "2", "a.em"], &[]),
-            "--native runs one worker; --workers must be 1",
-        ),
-        (
-            (&["run", "--native", "a.em"], &[("EML_WORKERS", "2")]),
-            "--native runs one worker; EML_WORKERS must be 1",
-        ),
-        (
-            (&["run", "--native", "--gui", "stub", "a.em"], &[]),
-            "--gui",
-        ),
-        (
-            (&["run", "--native", "a.em"], &[("EML_GUI", "stub")]),
-            "--native opens no windows; EML_GUI must be unset",
-        ),
-    ];
-    let each: Vec<_> = cases.iter().map(|(case, _)| *case).collect();
-    let outputs = native_each(&each, &dir);
-    for (((args, env), message), output) in cases.iter().zip(outputs) {
-        let what = format!("{args:?} {env:?}: {output:?}");
-        assert_eq!(output.status.code(), Some(2), "{what}");
-        assert!(output.stdout.is_empty(), "{what}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains(message), "{what}");
-        assert!(!stderr.contains("[E0004]"), "{what}");
+fn native_runs_at_four_workers() {
+    let dir = temp_project("native-four-workers", &[("a.em", TASKS_AND_PAR)]);
+    let outputs = native_each(
+        &[
+            (&["run", "--native", "--workers", "4", "a.em"], &[]),
+            (&["run", "--workers", "4", "a.em"], &[]),
+        ],
+        &dir,
+    );
+    for output in &outputs {
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "1597\n369\n");
     }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `--workers`がなければ、`--native`もVMと同じ規則で`EML_WORKERS`を読む。フラグが環境変数に勝ち、誤った値は環境変数を
+/// 名指す使い方の誤りである (docs/spec/stdlib.mdの「起動」)。
+#[test]
+fn native_takes_eml_workers() {
+    let dir = temp_project("native-eml-workers", &[("a.em", TASKS_AND_PAR)]);
+    let outputs = native_each(
+        &[
+            (&["run", "--native", "a.em"], &[("EML_WORKERS", "4")]),
+            (
+                &["run", "--native", "--workers", "4", "a.em"],
+                &[("EML_WORKERS", "0")],
+            ),
+            (&["run", "--native", "a.em"], &[("EML_WORKERS", "0")]),
+        ],
+        &dir,
+    );
+    for output in &outputs[..2] {
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "1597\n369\n");
+    }
+    let refused = &outputs[2];
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(refused.stdout.is_empty(), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr)
+            .contains("EML_WORKERS: the number of workers must be at least 1"),
+        "{refused:?}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `--native --gui stub`はstubのbackendを開く。窓はVMと同じく閉じる要求を1回受ける (docs/spec/stdlib.mdの「起動」)。
+#[cfg(feature = "gui")]
+#[test]
+fn native_opens_the_stub_gui() {
+    let ui = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/ui"));
+    let counter = "run/gui/counter.em";
+    let outputs = native_each(
+        &[
+            (&["run", "--native", "--gui", "stub", counter], &[]),
+            // `--gui`が`EML_GUI`に勝つ
+            (
+                &["run", "--native", "--gui", "stub", counter],
+                &[("EML_GUI", "bogus")],
+            ),
+        ],
+        ui,
+    );
+    for output in &outputs {
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "final 0\n");
+    }
+}
+
+/// `--gui`がなければ、`--native`もVMと同じ規則で`EML_GUI`を読む。誤った値は環境変数を名指す使い方の誤りである
+/// (docs/spec/stdlib.mdの「起動」)。
+#[cfg(feature = "gui")]
+#[test]
+fn native_takes_eml_gui() {
+    let ui = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/ui"));
+    let counter = "run/gui/counter.em";
+    let outputs = native_each(
+        &[
+            (&["run", "--native", counter], &[("EML_GUI", "stub")]),
+            (&["run", "--native", counter], &[("EML_GUI", "bogus")]),
+        ],
+        ui,
+    );
+    let stub = &outputs[0];
+    assert_eq!(stub.status.code(), Some(0), "{stub:?}");
+    assert_eq!(String::from_utf8_lossy(&stub.stdout), "final 0\n");
+    let refused = &outputs[1];
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(refused.stdout.is_empty(), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr)
+            .contains("EML_GUI: `bogus` is not a GUI backend (native or stub)"),
+        "{refused:?}"
+    );
+}
+
+/// 4つのworkerの`--native --stats`は、スケジュールで決まる欄のほかはVMと同じ数を出す。比べないのは、ネイティブの
+/// コードが数えない`peak_stack`と、`shared_objects`、`reuses` (docs/spec/native.mdの「VMとの違い」の2) と、
+/// `peak_objects`、`cancels` (docs/implementation/testing.mdの「seed で流す」) である。
+#[test]
+fn native_prints_stats_at_four_workers() {
+    let dir = temp_project("native-stats-four", &[("a.em", PAR)]);
+    let outputs = native_each(
+        &[
+            (
+                &["run", "--native", "--stats", "--workers", "4", "a.em"],
+                &[],
+            ),
+            (&["run", "--stats", "--workers", "4", "a.em"], &[]),
+        ],
+        &dir,
+    );
+    let skipped = [
+        "peak_stack",
+        "peak_objects",
+        "cancels",
+        "shared_objects",
+        "reuses",
+    ];
+    let stats = |output: &Output| {
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "3\n");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let line = stderr
+            .lines()
+            .find_map(|line| line.strip_prefix("stats: "))
+            .unwrap_or_else(|| panic!("no stats line: {stderr}"))
+            .to_string();
+        line.split(' ')
+            .filter(|field| {
+                let name = field.split('=').next().unwrap_or_default();
+                !skipped.contains(&name)
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let (native, vm) = (stats(&outputs[0]), stats(&outputs[1]));
+    assert!(native.contains("allocations="), "{native}");
+    assert_eq!(native, vm);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 50万段の再帰をする固定したタスク。ネイティブのコードは1段におよそ32バイトを使うので、およそ16 MiBが要る。Linuxの
+/// 最初のスレッドの8 MiBより多く、macOSの`eml`が最初のスレッドにリンクする64 MiBよりずっと少ない。
+const DEEP_PINNED: &str = "\
+import Async (Async)
+
+deep : Int -> <Panic> Int
+deep n = if n == 0 then 0 else 1 + deep (n - 1)
+
+main : Unit -> <IO, Panic, Async> Unit
+main () = Async.scope (fn _ -> println (show (Async.run_on_main (fn () -> deep 500000))))
+";
+
+/// 深い固定したタスクは`--native --gui stub`で通る。LinuxとWindowsではrunは`Options.stack`の始めたスレッドで動く。
+/// macOSでは最初のスレッドがrunを持ち、このテストはリンクしたスタックの大きさとスタックの問い合わせを確かめる
+/// (docs/spec/native.mdの「メインのworker」)。
+#[test]
+fn native_runs_a_deep_pinned_task() {
+    let dir = temp_project("native-deep-pinned", &[("a.em", DEEP_PINNED)]);
+    let output = native(&["run", "--native", "--gui", "stub", "a.em"], &dir, &[]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "500000\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// nativeのbackendを組み込んだビルドでは、macOSのほかでも、既定のbackendのrunは最初のスレッドがrunを持つ。最初の
+/// スレッドはWindowsでは8 MiB (`/STACK`)、Linuxでは高々8 MiBなので、深い固定したタスクは深さの誤りで終わる
+/// (docs/implementation/architecture.mdの「CLI と lib API」)。
+#[cfg(all(feature = "gui-native", not(target_os = "macos")))]
+#[test]
+fn native_keeps_the_first_thread_for_the_native_backend() {
+    let dir = temp_project("native-first-thread", &[("a.em", DEEP_PINNED)]);
+    let output = native(&["run", "--native", "a.em"], &dir, &[]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("runtime error: the call depth limit is exceeded"),
+        "{output:?}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// nativeのbackendを組み込んだビルドでは、Linuxでも最初のスレッドがrunを持つ。スタックのrlimitが無制限だと、glibcは
+/// 使えるスタックよりずっと下の`base`を報告するので、runは範囲をスタックポインタから8 MiB下で切る。深い固定した
+/// タスクはシグナルでなく深さの誤りで終わる (docs/spec/native.mdの「安全点」)。
+#[cfg(all(target_os = "linux", feature = "gui-native"))]
+#[test]
+fn native_clamps_the_first_thread_under_an_unlimited_stack() {
+    let dir = temp_project("native-clamped", &[("a.em", DEEP_PINNED)]);
+    // 上限を上げられなければ、シェルは125で終わり、テストは落ちる
+    let output = Command::new("sh")
+        .args([
+            "-c",
+            "ulimit -s unlimited || exit 125; exec \"$0\" run --native a.em",
+            env!("CARGO_BIN_EXE_eml"),
+        ])
+        .current_dir(&dir)
+        .env_remove("EML_WORKERS")
+        .env_remove("EML_GUI")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("runtime error: the call depth limit is exceeded"),
+        "{output:?}"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
