@@ -836,14 +836,15 @@ mod std_host {
 
     /// `StdHost`は、段の環境が設定する`PATH`からプログラムを探す。相対の項目は子の作業ディレクトリに対して読み、子の
     /// argv[0]は書いた名前のままである。テストのプロセスが書いたばかりのファイルを実行すると、ほかのテストの起動が
-    /// 書きの端を受け継いでETXTBSYになりうるので、`/bin/sh`へのシンボリックリンクを探させる。
+    /// 書きの端を受け継いでETXTBSYになりうるので、`/bin/sh`へのシンボリックリンクを探させる。リンクの名前を`sh`に
+    /// するのは、`/bin/sh`がbusybox (Nixのbuildのsandboxなど) のとき、argv[0]の名前でappletを選ぶためである。
     #[cfg(unix)]
     #[test]
     fn a_spawned_child_is_found_in_its_own_path() {
         use crate::{Spawn, Stage, StderrSpec, StdinSpec, StdoutSpec};
         let dir = fixture("own-path");
         std::fs::create_dir_all(dir.join("sub").join("bin")).unwrap();
-        let link = dir.join("sub").join("bin").join("eml-own-path-sh");
+        let link = dir.join("sub").join("bin").join("sh");
         std::os::unix::fs::symlink("/bin/sh", link).unwrap();
         let host = StdHost::new(
             Box::new(io::sink()),
@@ -853,7 +854,7 @@ mod std_host {
         );
         let spawn = |env| Spawn {
             stages: vec![Stage {
-                program: "eml-own-path-sh",
+                program: "sh",
                 args: &["-c", "echo $0"],
                 env,
                 cwd: Some("sub"),
@@ -872,7 +873,7 @@ mod std_host {
             .unwrap()
             .read_to_string(&mut read)
             .unwrap();
-        assert_eq!(read, "eml-own-path-sh\n");
+        assert_eq!(read, "sh\n");
         assert_eq!(child.processes[0].wait().unwrap(), 0);
         assert_eq!(
             host.spawn(spawn(&[("PATH", "/eml-no-such-dir")]))
