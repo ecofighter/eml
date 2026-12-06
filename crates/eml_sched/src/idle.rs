@@ -386,6 +386,9 @@ unsafe fn judge<M: Mode, P: Policy>(
     loop {
         let (next, effect) = verdict::step(pc, seen);
         core.at(Point::Kernel(Label::Verdict(effect)));
+        // 集めの後で落ちる。早く戻るときも巻き戻しでも落ちるので、メインのworkerが起きるのをこの`Advance`より後まで
+        // 止めることはない (docs/spec/runtime.mdの「時計」)
+        let _advancing = (effect == Effect::Advance).then(|| Advancing(run));
         let read = perform(core, run, scope, effect);
         if let (Effect::WaitUntil | Effect::Advance, Ok(read)) = (effect, &read)
             && !read.stalled
@@ -406,12 +409,23 @@ unsafe fn judge<M: Mode, P: Policy>(
     }
 }
 
+/// 判定の`Advance`の終わりに`Run::free_main`を呼ぶguard。
+struct Advancing<'a>(&'a Run);
+
+impl Drop for Advancing<'_> {
+    fn drop(&mut self) {
+        self.0.free_main();
+    }
+}
+
 /// 判定の2つのdriverの待ち。`WaitUntil`はworker 0自身の区画のいちばん早い期限まで、`Advance`はどの区画かのいちばん早い
 /// 期限まで待ち、仮想の時計を`Advance`はそこまで進める。期限がなければ、`Advance`と、worker 0のdriverがrunのすべての
 /// 操作を持つとき (`!Run::hosts_apart`) の`WaitUntil`は期限なしで待ち、driverが`Ok(false)`で答えたら眠った形はそのまま
 /// で`stalled`を返す。ほかのrunの`WaitUntil`は、保留がなくても戻らない期限なしの待ち (`u64::MAX`) で待つ。期限があれば
-/// driverを作ってから待つ。driverのない`WaitUntil`は欄の条件変数で待つ。driverの待ちが戻ったら、欄の区間で眠った形を
-/// 終え、仮想の時計では期限の来た区画の持ち主を起こす (docs/spec/runtime.mdの「判定」「時計」)。行き詰まったかを返す。
+/// driverを作ってから待つ。期限のある`Advance`は、まず期限なしに1回待ち、それが何も返さなければメインのworkerの欄で
+/// `running`を読み直してから (`Run::hold_main`) 期限まで待つ。driverのない`WaitUntil`は欄の条件変数で待つ。driverの
+/// 待ちが戻ったら、欄の区間で眠った形を終え、仮想の時計では期限の来た区画の持ち主を起こす (docs/spec/runtime.mdの
+/// 「判定」「時計」)。行き詰まったかを返す。
 fn wait<P: Policy>(core: &WorkerCore<P>, run: &Run, effect: Effect) -> Result<bool, RunFault> {
     let k = core.index();
     let advance = effect == Effect::Advance;
@@ -430,6 +444,24 @@ fn wait<P: Policy>(core: &WorkerCore<P>, run: &Run, effect: Effect) -> Result<bo
         None if !advance && !alone => Some(u64::MAX),
         deadline => deadline,
     };
+    if advance && deadline.is_some() {
+        // テストのdriverは、待ちの中でプールの仕事を動かし、操作を決着させる。仕事はメインのworkerのタスクを待つことが
+        // あるので、仕事と決着はメインのworkerが起きるのを止める前に、期限なしの待ちで済ませる。完了か鳴ったwakerは、時
+        // 計を進めずに待ちを終える。そうでなければ、期限までの待ちは時計を進めることだけをする
+        // driverのない`Advance`は、下の期限までの待ちが内部の誤りにする
+        match core.wait_in_driver(None) {
+            Some(Ok(false)) | None => {}
+            Some(Ok(true)) => {
+                run.woke(k);
+                return Ok(false);
+            }
+            Some(Err(fault)) => return Err(fault),
+        }
+        if !run.hold_main() {
+            run.woke(k);
+            return Ok(false);
+        }
+    }
     match core.wait_in_driver(deadline) {
         None if !advance => {
             run.wait(k);

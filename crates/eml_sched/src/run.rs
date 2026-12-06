@@ -153,6 +153,9 @@ struct SlotState {
     woken: bool,
     /// workerは`wait_join`の中で欄の条件変数を待つ。`running`には数えられたままである。
     joining: bool,
+    /// worker 0が仮想の時計を進め、まだ集め終えていない。メインのworkerの欄でだけ立ち、立っている間、`Run::rise`は欄の
+    /// 条件変数で待つ (docs/spec/runtime.mdの「時計」)。
+    advancing: bool,
 }
 
 /// `Park`の区間が読んだもの。
@@ -222,6 +225,7 @@ impl Run {
                         sleeping: false,
                         woken: false,
                         joining: false,
+                        advancing: false,
                     }),
                     ring: Condvar::new(),
                     listed: AtomicUsize::new(0),
@@ -659,9 +663,13 @@ impl Run {
     /// メインのworker `k`が、`Park`が戻った後か`Pending::run`を呼んだ後に、眠りが終わったかを読む区間。何かが起こした
     /// か、受け箱に知らせがあるか、止まりの途中か、`ready` (準備のできた列が空でないか、driverに出した操作がある) なら、
     /// 眠った形にまだあれば形を終えて自分を`running`に数え、`woken`を下ろし、答えは真である。そうでなければ眠りのままで
-    /// ある (docs/spec/runtime.mdの「メインのworkerの待ち」)。
+    /// ある。仮想の時計では、区間はまずworker 0が時計を進めて集め終えるまで待つ (`Run::hold_main`。
+    /// docs/spec/runtime.mdの「メインのworkerの待ち」「時計」)。
     pub(crate) fn rise(&self, k: u32, ready: bool) -> bool {
         let mut state = self.state(k as usize);
+        while state.advancing {
+            state.wait(&self.slots[k as usize].ring);
+        }
         let asleep = state.sleeping;
         if asleep && !state.woken && state.inbox.is_empty() && !ready && !self.stopping(k as usize)
         {
@@ -673,6 +681,33 @@ impl Run {
         }
         state.woken = false;
         true
+    }
+
+    /// 判定の`Advance`が時計を進める前の、メインのworkerの欄の区間。メインのworkerは`rise`でworker 0を起こさずに眠りを
+    /// 終えるので、判定の`Count`と`Own`の後に起きたことは、ここで`running`を読み直さないと見えない。どれかのworkerが数
+    /// えられていれば偽を返し、時計は進まない。そうでなければ、`free_main`までメインのworkerが起きるのを止める。分かれ
+    /// た席でないrunには止めるものがない (docs/spec/runtime.mdの「判定」「時計」)。
+    pub(crate) fn hold_main(&self) -> bool {
+        let Some(main) = self.main else {
+            return true;
+        };
+        let mut state = self.state(main as usize);
+        if self.running.load(Ordering::SeqCst) != 0 {
+            return false;
+        }
+        state.advancing = true;
+        true
+    }
+
+    /// `hold_main`の止めを終え、待っている`rise`を進める。判定は`Advance`のどの出口でも、集めた後にこれを呼ぶ。
+    pub(crate) fn free_main(&self) {
+        let Some(main) = self.main else {
+            return;
+        };
+        let held = std::mem::replace(&mut self.state(main as usize).advancing, false);
+        if held {
+            self.slots[main as usize].ring.notify_all();
+        }
     }
 
     /// 判定がループに戻る区間。worker `k`がまだ眠った形なら形を終えて`running`に数え、`woken`を下ろす。
