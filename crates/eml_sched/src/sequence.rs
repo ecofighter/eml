@@ -170,9 +170,7 @@ type Parking = RefCell<Option<Box<dyn Park>>>;
 /// # Safety
 /// `W`は`Exec`と`Workers`の約束を守る (docs/spec/runtime.mdの「信頼の一覧」のSM-5とSM-9)。runのエンジンが`WorkerCore`を
 /// 通して行うことはどれも`cells`の「呼ぶ側の約束」を守る (SM-7)。置く語と、`Here`とともに`cells`の関数に渡す語はC2を、
-/// それを渡す`Ctx`はC1を守り、`Done::Join`の仕事の項が`WorkerCore::set_end`で置く終わりは、そのworkerの`Ctx`の上で
-/// `Heap::share`の`# Safety`を満たし、`Ctx::heap_mut`の`# Safety`が`share`から外すどのオブジェクトにも届かず (ループは
-/// 項を閉じるとき、それを仕事のIDへ`share`する)、runの登録表はC3を守る呼ぶ側だけが動かし、渡すdriverはC4を守る。
+/// それを渡す`Ctx`はC1を守り、runの登録表はC3を守る呼ぶ側だけが動かし、渡すdriverはC4を守る。
 /// `WorkerCore`に対するどの呼び出しもスケジューラの不変条件を守る。`start.owners`は、runのすべての`Ctx`の所有者の表で、
 /// 貸す`Ctx`の表も含む。`start.driver`は、渡されたなら、
 /// スケジューラが作っていないdriverで、R-3の全体 (docs/spec/lir.mdの「エンジンの約束」) を守る。報告すること、貸された

@@ -6,7 +6,7 @@ use crate::cells::CellRef;
 use crate::core::WorkerCore;
 use crate::error::RunFault;
 use crate::idle;
-use crate::job::{Done, Job, Marked};
+use crate::job::{Done, Job, Marked, Moved};
 use crate::policy::{Point, Policy, ShellPoint};
 use crate::rank;
 
@@ -68,7 +68,7 @@ pub(crate) fn unjoined<P: Policy>(core: &WorkerCore<P>) -> bool {
 /// 通し番号`serial`の取られた右の子が値を送るまで待ってそれを返すか、`NOTICE`のほかの止めるビットが立つまで待ってその止
 /// まりを返す。待ちは何も動かさず、driverを見ない。workerは`running`に数えられたままである (docs/spec/runtime.mdの「
 /// `par`のforkとjoin」)。
-pub fn wait_join<P: Policy>(core: &mut WorkerCore<P>, serial: u64) -> Result<Marked, Stop> {
+pub fn wait_join<P: Policy>(core: &mut WorkerCore<P>, serial: u64) -> Result<Moved, Stop> {
     let k = core.index();
     // 待ちは取られた子が計算する間続くので、眠る前と同じく、項が満たしたbinのhostをその前に起こす (
     // docs/spec/runtime.mdの「I/Oの受け持ち」)
@@ -98,24 +98,21 @@ pub unsafe fn join<M: Mode>(ctx: &mut Ctx<M>, right: Word, id: u32) -> Result<Wo
     Ok(right)
 }
 
-/// 取られた`Done::Join`の仕事の閉じ方。ループがworkerの自分のIDに戻り、解放を取り込んだ後に、終わり`end`に、その持ち主
-/// である仕事のID`id`への印を付け、仕事の通し番号とともに`Notice::Joined`として親のworker `worker`に送る (
-/// docs/spec/runtime.mdの「`par`のforkとjoin」)。
+/// 取られた`Done::Join`の仕事の閉じ方。ループがworkerの自分のIDに戻り、解放を取り込んだ後に、終わり`end`を、仕事の
+/// 通し番号とともに`Notice::Joined`として親のworker `worker`に送る。終わりには印を付けない。それは移り、仕事を取った
+/// workerはその参照を持たない (docs/spec/runtime.mdの「`par`のforkとjoin」)。
 ///
 /// # Safety
-/// `ctx`は`core`のworkerの`Ctx`である。`end`は仕事の項が`WorkerCore::set_end`で置いた語で、`ctx`の上で`Heap::share`の
-/// `# Safety`を満たし、`Ctx::heap_mut`の`# Safety`が`share`から外すどのオブジェクトにも届かず、呼ぶ側はその1つの参照を
-/// 持つ (docs/spec/runtime.mdの「信頼の一覧」のSM-5)。
-pub(crate) unsafe fn send_back<M: Mode, P: Policy>(
+/// `end`は仕事の項が`WorkerCore::set_end`で置いた語で、呼ぶ側はその1つの参照を持つ
+/// (docs/spec/runtime.mdの「信頼の一覧」のSM-5)。
+pub(crate) unsafe fn send_back<P: Policy>(
     core: &WorkerCore<P>,
-    ctx: &mut Ctx<M>,
-    (end, id): (Word, u32),
+    end: Word,
     (worker, serial): (u32, u64),
-) -> Result<(), RunFault> {
-    // SAFETY: この関数の`# Safety`による。それは`mark`の`# Safety`そのものである。
-    let value = unsafe { mark(ctx, end, id) }?;
+) {
+    // SAFETY: この関数の`# Safety`による。項は終わりの1つの参照を核に渡し、何も持たない (SM-5)。
+    let value = unsafe { Moved::end(end) };
     core.run().joined(core.index(), worker, serial, value);
-    Ok(())
 }
 
 /// タスク`submitter`が、閉包が`g`で、エンジンが`site`で動かす`compute`の仕事を出す。仕事は新しい論理的なIDを受け、`g`に

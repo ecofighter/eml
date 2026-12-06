@@ -39,7 +39,7 @@ pub struct Entry {
 /// 仕事の項を閉じるときに、ループが仕事の終わりをどうするか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Done {
-    /// `par`の右の子。ループは終わりに仕事のIDへの印を付け、それを`Notice::Joined`として親のworkerである`worker`に送る
+    /// `par`の右の子。ループは終わりに印を付けずに、それを`Notice::Joined`として親のworkerである`worker`に送る
     /// (docs/spec/runtime.mdの「`par`のforkとjoin」)。
     Join { worker: u32 },
     /// `compute`の仕事。終わりは`cells::finish_job`でこの仕事のセルに行く。
@@ -90,6 +90,28 @@ impl Marked {
     /// (docs/spec/runtime.mdの「信頼の一覧」のSM-6)。
     pub(crate) unsafe fn shared(word: Word) -> Marked {
         Marked(word)
+    }
+
+    pub fn into_word(self) -> Word {
+        self.0
+    }
+}
+
+/// 1つの参照ごと移ることでworkerの間を渡る語。`share`は名指さない。送り手はその参照を持たない
+/// (docs/spec/runtime.mdの「信頼の一覧」のSM-6)。
+#[derive(Debug, PartialEq, Eq)]
+pub struct Moved(Word);
+
+impl Moved {
+    /// 取られた右の子の終わり。
+    ///
+    /// # Safety
+    /// これを呼ぶのは`fork::send_back`だけである。`word`は仕事の項が`WorkerCore::set_end`で置いた語で、呼ぶ側はその
+    /// 1つの参照を持ち、それを`Moved`に渡す。項のworkerは`word`から届くどの局所の物体にも届かず、`word`は、それを
+    /// 受け取るworkerについて`Heap::transfer_back`の`# Safety`を満たす
+    /// (docs/spec/runtime.mdの「信頼の一覧」のSM-5とSM-6)。
+    pub(crate) unsafe fn end(word: Word) -> Moved {
+        Moved(word)
     }
 
     pub fn into_word(self) -> Word {

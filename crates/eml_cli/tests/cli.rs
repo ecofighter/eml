@@ -2134,8 +2134,8 @@ fn native_takes_eml_gui() {
 }
 
 /// 4つのworkerの`--native --stats`は、スケジュールで決まる欄のほかはVMと同じ数を出す。比べないのは、ネイティブの
-/// コードが数えない`peak_stack`と、`shared_objects`、`reuses` (docs/spec/native.mdの「VMとの違い」の2) と、
-/// `peak_objects`、`cancels` (docs/implementation/testing.mdの「seed で流す」) である。
+/// コードが数えない`peak_stack` (docs/spec/native.mdの「VMとの違い」の2) と、`peak_objects`、`cancels`
+/// (docs/implementation/testing.mdの「seed で流す」) である。
 #[test]
 fn native_prints_stats_at_four_workers() {
     let dir = temp_project("native-stats-four", &[("a.em", PAR)]);
@@ -2149,13 +2149,7 @@ fn native_prints_stats_at_four_workers() {
         ],
         &dir,
     );
-    let skipped = [
-        "peak_stack",
-        "peak_objects",
-        "cancels",
-        "shared_objects",
-        "reuses",
-    ];
+    let skipped = ["peak_stack", "peak_objects", "cancels"];
     let stats = |output: &Output| {
         assert_eq!(output.status.code(), Some(0), "{output:?}");
         assert_eq!(String::from_utf8_lossy(&output.stdout), "3\n");

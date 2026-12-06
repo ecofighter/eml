@@ -71,6 +71,7 @@ const SAFE: &[(&str, Reason)] = &[
     ("eml_sched/src/driver.rs: RunClock::driver", MakesDriver),
     ("eml_sched/src/driver.rs: RunClock::now", ReadsClock),
     ("eml_sched/src/job.rs: Marked::into_word", Stores),
+    ("eml_sched/src/job.rs: Moved::into_word", Stores),
     ("eml_sched/src/script.rs: Script::new", Stores),
     ("eml_sched/src/script.rs: Scripts::new", Stores),
 ];

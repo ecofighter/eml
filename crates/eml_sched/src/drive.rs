@@ -346,9 +346,8 @@ unsafe fn run_item<E: Exec>(
                         )),
                     );
                 }
-                // SAFETY: SM-5による。`ctx`は`with`が貸したもので、`Done::Join`の項の終わりはその上で`Heap::share`の
-                // `# Safety`を満たす。
-                let delivered = unsafe { deliver(core, ctx, done.map(|done| (done, id, serial))) };
+                // SAFETY: SM-5による。`done`と`serial`は閉じた項の仕事のもので、核にある終わりはその項が置いた。
+                let delivered = unsafe { deliver(core, done.map(|done| (done, serial))) };
                 if let Err(fault) = delivered {
                     core.run().record(k, Cause::Fault(fault));
                 }
@@ -380,16 +379,15 @@ unsafe fn run_item<E: Exec>(
 /// 項を閉じた後、workerのIDの下で`reclaim_if_due`の後に、仕事の終わりを`Done`の言う所へ渡す (`Done::Cell`では
 /// `cells::finish_job`が仕事のセルに置き、起きるタスクは準備のできた列に入る)。終わりを置くのは仕事の項だけである
 /// (docs/spec/runtime.mdの「仕事の一覧」)。
-/// `Done::Join`の終わりには仕事のIDへの印を付け、仕事の通し番号とともに親のworkerに送る (docs/spec/runtime.mdの「`par`
-/// のforkとjoin」)。
+/// `Done::Join`の終わりは、印を付けずに仕事の通し番号とともに親のworkerに送る
+/// (docs/spec/runtime.mdの「`par`のforkとjoin」)。
 ///
 /// # Safety
-/// `ctx`は`with`が貸したこのworkerの`Ctx`である (SM-5)。`job`は閉じた項の`Done`と、その仕事のIDと通し番号である。
-/// `Done::Join`の仕事の終わりは、SM-5により`fork::send_back`の`# Safety`が求めることを満たす。
-unsafe fn deliver<M: Mode, P: Policy>(
+/// `job`は閉じた項の`Done`と、その仕事の通し番号である。仕事の終わりは、SM-5により`fork::send_back`の`# Safety`が
+/// 求めることを満たす。
+unsafe fn deliver<P: Policy>(
     core: &mut WorkerCore<P>,
-    ctx: &mut Ctx<M>,
-    job: Option<(Done, u32, Option<u64>)>,
+    job: Option<(Done, Option<u64>)>,
 ) -> Result<(), RunFault> {
     let end = core.take_end();
     let (cell, end) = match (job, end) {
@@ -400,18 +398,18 @@ unsafe fn deliver<M: Mode, P: Policy>(
             ));
         }
         (Some(_), None) => return Err(RunFault::Internal("a job item returns without its end")),
-        (Some((Done::Join { worker }, id, serial)), Some(end)) => {
+        (Some((Done::Join { worker }, serial)), Some(end)) => {
             let Some(serial) = serial else {
                 return Err(RunFault::Internal(
                     "a join job reaches the loop without its serial",
                 ));
             };
-            // SAFETY: この関数の`# Safety`による。`end`は項が`WorkerCore::set_end`で置いた語で、`sequence::run`の
-            // `# Safety`により、SM-5が述べるとおり`ctx`の上で`Heap::share`の`# Safety`を満たし、呼ぶ側はその1つの参照
-            // を持つ (SM-5、SM-7)。
-            return unsafe { fork::send_back(core, ctx, (end, id), (worker, serial)) };
+            // SAFETY: この関数の`# Safety`による。`end`は項が`WorkerCore::set_end`で置いた語で、`take_end`がその1つの
+            // 参照を核から移した (SM-5)。
+            unsafe { fork::send_back(core, end, (worker, serial)) };
+            return Ok(());
         }
-        (Some((Done::Cell(cell), _, _)), Some(end)) => (cell, end),
+        (Some((Done::Cell(cell), _)), Some(end)) => (cell, end),
     };
     let mut out = Vec::new();
     rank::cells(|| {

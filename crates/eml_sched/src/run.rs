@@ -15,7 +15,7 @@ use crate::cells::{CellRef, HostBin, Post, Registry, Shared, Woken};
 use crate::config::Seat;
 use crate::driver::{JOB_QUIESCE_LIMIT, RunClock};
 use crate::error::RunFault;
-use crate::job::{Job, Marked};
+use crate::job::{Job, Marked, Moved};
 use crate::rank::{self, Held, Ranked};
 
 /// runが止まった理由と、それを最初に記録したworker。
@@ -51,7 +51,7 @@ const _: () = {
     send::<Notice>();
 };
 
-/// ほかのworkerから受け箱に届く知らせ。運ぶ語は`Marked`だけである (docs/spec/runtime.mdの「眠りと起こし」)。
+/// ほかのworkerから受け箱に届く知らせ。運ぶ語は`Marked`と`Moved`だけである (docs/spec/runtime.mdの「眠りと起こし」)。
 pub(crate) enum Notice {
     /// `cells::Registry::start`がこのworkerを持ち主にしたタスク。`closure`はタスクの論理的なID `worker`に共有の印を
     /// 付けた閉包で、知らせが参照を1つ持つ。
@@ -64,9 +64,9 @@ pub(crate) enum Notice {
     Wake(Woken),
     /// このworkerが持ち主のタスクの取り消し。受けたworkerが待ちを外す。
     Cancel(CellRef),
-    /// このworkerの一覧で通し番号`serial`を持っていた仕事の、取られた右の子の値で、子のIDへの印が付いている。これを取る
-    /// のは`wait_join`だけである。
-    Joined { serial: u64, value: Marked },
+    /// このworkerの一覧で通し番号`serial`を持っていた仕事の、取られた右の子の値で、印は付いていない。これを取るのは
+    /// `wait_join`だけである。
+    Joined { serial: u64, value: Moved },
     /// このworkerがhostの操作の記録。持ち主が置いた操作を、このworkerが自分のdriverに出す。
     Submit(CellRef),
     /// このworkerがhostの操作の記録。このworkerが自分のdriverに取り消しを頼む。
@@ -462,7 +462,7 @@ impl Run {
     }
 
     /// 取られた右の子の値を、`Notice::Joined`として親のworker `k`に送る。
-    pub(crate) fn joined(&self, from: u32, k: u32, serial: u64, value: Marked) {
+    pub(crate) fn joined(&self, from: u32, k: u32, serial: u64, value: Moved) {
         self.send(from, k, Notice::Joined { serial, value });
     }
 
@@ -543,7 +543,7 @@ impl Run {
     /// workerにjoinで待つ印を付け、`Phase::Join`を書いて条件変数で待つ。lockを放すのはその待ちだけである。待ちを出る区
     /// 間は印を下ろし、`Phase::Run`を書く。ほかの知らせと`woken`はそのままで、workerは`running`に数えられたままである (
     /// docs/spec/runtime.mdの「`par`のforkとjoin」)。
-    pub(crate) fn join_wait(&self, k: u32, serial: u64, signs: &Signs) -> Result<Marked, Stop> {
+    pub(crate) fn join_wait(&self, k: u32, serial: u64, signs: &Signs) -> Result<Moved, Stop> {
         self.join_waits.fetch_add(1, Ordering::Relaxed);
         let mut state = self.state(k as usize);
         loop {

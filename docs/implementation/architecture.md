@@ -504,7 +504,7 @@ HIR への変換では、名前解決に加えて、名前の重複と未定義�
 
 - `rank.rs`: `Ranked<T>`とデバッグのビルドの表明。スケジューラのlockはどれもここで取る
 - `counters.rs`: `Std.Atomic.Counter`の表 (`Counter`、`new`、`find`) で、プロセスに1つである。`unsafe`を持たず、`error`だけをimportする
-- `job.rs`: 項と仕事 (`Job`、`Done`)、`cells`の外で語がworkerの間を渡るただ1つの形`Marked`
+- `job.rs`: 項と仕事 (`Job`、`Done`)、`cells`の外で語がworkerの間を渡る2つの形`Marked`と`Moved`
 - `policy.rs`: `Policy`、`Point`、`ShellPoint`、`InOrder`、`Seeded`、`Standard`
 - `run.rs`: 1つのrunのworkerが分け合うもの。`Stopped`と`Cause`を持つ止まりの記録などである。この2つを`sequence.rs`でなくここに置くのは、`Run`がそれを記録し、`sequence`をimportするものはないからである
 - `core.rs`: `WorkerCore`。workerが自分で持つスケジューラの部分である

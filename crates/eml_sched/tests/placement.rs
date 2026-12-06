@@ -516,7 +516,7 @@ fn the_post_implementer_is_private() {
     }
 }
 
-/// runのworkerの間を移る型は語の欄を持たない。語が移るのは`Marked`としてだけで、その欄は公開しない
+/// runのworkerの間を移る型は語の欄を持たない。語が移るのは`Marked`か`Moved`としてだけで、その欄は公開しない
 /// (docs/spec/runtime.mdの「信頼の一覧」のSM-6)。
 #[test]
 fn no_crossing_type_has_a_word_field() {
@@ -559,6 +559,7 @@ fn no_crossing_type_has_a_word_field() {
     }
     let job = code_of(&files, "job.rs");
     assert_eq!(count(&job, "pub struct Marked(Word)", false), 1);
+    assert_eq!(count(&job, "pub struct Moved(Word)", false), 1);
 }
 
 /// フックの値と`Policy::at`は、どのスケジュールの判断も読まない (docs/spec/runtime.mdの「フック」)。
@@ -1073,7 +1074,7 @@ fn the_pending_methods_are_one_catch() {
     );
 }
 
-/// 取られた仕事を閉じるとき、`run_item`は、終わりに印を付けて送る`deliver`の前に`close` (workerの自分のIDへの切り替えと
+/// 取られた仕事を閉じるとき、`run_item`は、終わりを送る`deliver`の前に`close` (workerの自分のIDへの切り替えと
 /// `reclaim_if_due`) を呼び、`close`は切り替えの後に解放を取り込む。`eml_sched`で`deliver`を呼ぶ所は1つで、
 /// `fork::send_back`を呼ぶのは`deliver`だけである。メソッドの`deliver`は別のものである (docs/spec/runtime.mdの「`par`の
 /// forkとjoin」)。

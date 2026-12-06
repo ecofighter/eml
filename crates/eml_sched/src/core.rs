@@ -397,8 +397,7 @@ impl<P: Policy> WorkerCore<P> {
     }
 
     /// 動いている仕事の項の終わりを`end`にする。仕事の項は戻る前にこれを呼び、ループは項を閉じるときに終わりを移す
-    /// (docs/spec/runtime.mdの「仕事の一覧」)。`Done::Join`の項の終わりが満たすことは、docs/spec/runtime.mdの「信頼の
-    /// 一覧」のSM-5にある。
+    /// (docs/spec/runtime.mdの「仕事の一覧」)。終わりが満たすことは、docs/spec/runtime.mdの「信頼の一覧」のSM-5にある。
     pub fn set_end(&mut self, end: Word) {
         assert!(self.end.is_none(), "an item sets its end twice");
         self.end = Some(end);

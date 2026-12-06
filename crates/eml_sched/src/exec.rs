@@ -82,9 +82,9 @@ impl<'e, P> Env<'e, P> {
 /// し、`f`が戻った後はどちらの借用も持たない。`enter`はその`Ctx`の上で項を1つ、終わりか次の待ちまで動かし、ヒープが操
 /// 作の途中にあるかもしれないところでpanicを捕まえたときは`Halt::Panicked`を返す。仕事の項は、`enter`が`Ok`を
 /// 返す前に、仕事のIDの下で参照を1つ持つ語を渡して`WorkerCore::set_end`を1回呼び、その後はその参照を持たない。
-/// `Done::Join`の仕事の項が`WorkerCore::set_end`で置く終わりは、そのworkerの`Ctx`の上で`Heap::share`の`# Safety`を満
-/// たし、`Ctx::heap_mut`の`# Safety`が`share`から外すどのオブジェクトにも届かない。ループは項を閉じるとき、それを仕事
-/// のIDへ`share`する。ほかの項は`set_end`を呼ばない。`with`は、panicが`with`か`enter`から巻き戻った後と、`enter`が
+/// `set_end`の後、項のworkerは終わりから届くどの局所の物体にも届かず、終わりは、それを受け取るworkerについて
+/// `Heap::transfer_back`の`# Safety`を満たす (docs/spec/object-model.mdの「`transfer_back`」)。ほかの項は`set_end`を
+/// 呼ばない。`with`は、panicが`with`か`enter`から巻き戻った後と、`enter`が
 /// `Halt::Panicked`を返した後にもまた呼ばれうる。そのときスケジューラの閉包は核だけを読み書きする。ループの外で`Ctx`を
 /// 借りる閉包は片付けのものだけで、それは`Ok`を返したループの後にだけ動く。
 ///

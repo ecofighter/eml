@@ -1,9 +1,9 @@
 //! `eml_vm`の`workers`のテストを、元と同じ名前、プログラム、期待する値でネイティブのコードで流す。workerはrunの始め、
 //! 最初の項の前に作り、runの終わりにjoinする (docs/spec/native.mdの「実行の始めと終わり」、「止める手順」)。VMの
 //! `placed`と`placed_jobs`はネイティブのコードでは数えないので、それを確かめる行は外し、スケジュールによらない事実だけを
-//! 確かめる。2つ以上のworkerでforkするrunの`shared_objects`と`reuses`はスケジュールに従うので、VMの`RunStats`の比較の
-//! 代わりに`the_counts_at_two_and_eight_workers_equal_one_worker_but_for_the_shared_marks`がそれを除いて比べる
-//! (docs/spec/native.mdの「VMとの違い」の2)。VMの`Machine::close`の漏れの検査には、成功した検査モードのrunの終わりの
+//! 確かめる。2つと8つのworkerのrunの`RunStats`を1つのworkerのrunと比べるのは、
+//! `the_counts_at_two_and_eight_workers_equal_one_worker`と`a_taken_childs_result_is_counted_as_at_one_worker`である。
+//! VMの`Machine::close`の漏れの検査には、成功した検査モードのrunの終わりの
 //! 検査が当たる (docs/implementation/testing.mdの「`eml_native` の検証」)。`fatal::`の、VMのテストと名前の違うテストは、
 //! 子の誤りの規則 (docs/spec/stdlib.mdの「`Std.Par`」) をネイティブのコードの値で確かめる。JITしたコードを動かすので、
 //! Miriでは流さない。
@@ -113,7 +113,7 @@ fn the_workers_exist_before_the_first_fork() {
 
 /// 右の子がリストを作り、親がjoinの後にたどって和を表示する。workerが2つのrunでは右の子をほかのworkerが
 /// 取りうる。そのときは、その子が確保した物体を親が別のスレッドから手放す。出力はworkerが1つのrunと同じである。
-/// `RunStats`の比較は`the_counts_at_two_and_eight_workers_equal_one_worker_but_for_the_shared_marks`が持つ。
+/// `RunStats`の比較は`the_counts_at_two_and_eight_workers_equal_one_worker`が持つ。
 #[test]
 fn a_child_runs_on_another_worker() {
     let src = "\
@@ -139,13 +139,10 @@ main () =
 }
 
 /// `workers::stats_at_two_workers_equal_one_worker`のプログラムを、2つと8つのworkerで流す。`RunStats`の数は
-/// すべてのworkerの和なので、どのworkerの仕事を足し漏らしても数が減る。ほかのworkerが取った右の子の終わりには共有の
-/// 印が付き、親のフレームの中で動いた子には付かないので、`shared_objects`と`reuses`はスケジュールに従い、1つの
-/// workerのrunのものとも、ネイティブのrunどうしでも違いうる (docs/spec/native.mdの「VMとの違い」の2)。それらと、
-/// 同時に生きている物体の数と取り消しを除いた数は、1つのworkerのrunと同じである。どの子も取られずに親のフレームの中で
-/// 動いたrunでも、共有の印は1つのworkerのrunより減らない。
+/// すべてのworkerの和なので、どのworkerの仕事を足し漏らしても数が減る。同時に生きている物体の数と取り消しを除いた数は、
+/// 1つのworkerのrunと同じである (docs/spec/runtime.mdの「`par`のforkとjoin」)。
 #[test]
-fn the_counts_at_two_and_eight_workers_equal_one_worker_but_for_the_shared_marks() {
+fn the_counts_at_two_and_eight_workers_equal_one_worker() {
     let src = "\
 import Std.Par
 tree : Int -> <Panic> Int
@@ -163,13 +160,54 @@ main () = println (show (tree 3))
         assert_eq!(out, alone);
         let finished = result.unwrap();
         assert_eq!(
-            eml_test_support::shared_marks_independent(finished.stats),
-            eml_test_support::shared_marks_independent(one.stats),
+            eml_test_support::schedule_independent(finished.stats),
+            eml_test_support::schedule_independent(one.stats),
             "workers {workers}"
         );
-        assert!(
-            finished.stats.shared_objects >= one.stats.shared_objects,
-            "workers {workers}: {finished:?}"
+    }
+}
+
+/// `run/par/fresh_result.em`の形で、右の子が捕まえたリストを包んで返し、親がそれを作り直すことを何回か繰り返す。左の子
+/// は少し回るので、2つ以上のworkerではほかのworkerが右の子を取りうる。取られた子の終わりは印を付けずに親へ移るので、
+/// 子をその場で動かしたrunと同じく、その下のリストは共有のままで、親の`double`はそれをreuseしない。だから同時に生きて
+/// いる物体の数と取り消しのほかの数は、子を取ったかによらず、1つのworkerのrunと同じである (docs/spec/runtime.mdの
+/// 「`par`のforkとjoin」、docs/spec/object-model.mdの「`transfer_back`」)。
+#[test]
+fn a_taken_childs_result_is_counted_as_at_one_worker() {
+    let src = "\
+import Std.Par
+spin : Int -> <Panic> Int
+spin n = if n == 0 then 0 else spin (n - 1)
+upto : Int -> List Int -> <Panic> List Int
+upto n acc = if n == 0 then acc else upto (n - 1) (n :: acc)
+double : List Int -> <Panic> List Int
+double xs = match xs with
+  | [] -> []
+  | x :: rest -> x * 2 :: double rest
+total : List Int -> <Panic> Int
+total xs = match xs with
+  | [] -> 0
+  | y :: ys -> y + total ys
+rounds : Int -> Int -> <Panic> Int
+rounds k acc = if k == 0 then acc else
+  let xs = upto 5 []
+  let (m, ys) = Par.par (fn () -> spin 20000) (fn () -> xs)
+  rounds (k - 1) (acc + m + total (double ys))
+main : Unit -> <IO, Panic> Unit
+main () = println (show (rounds 8 0))
+";
+    let (alone, result) = run(src, 1);
+    assert_eq!(alone, "240\n");
+    let one = result.unwrap();
+    assert_ne!(one.stats, Default::default());
+    for workers in [2, 8] {
+        let (out, result) = run(src, workers);
+        assert_eq!(out, alone);
+        let finished = result.unwrap();
+        assert_eq!(
+            eml_test_support::schedule_independent(finished.stats),
+            eml_test_support::schedule_independent(one.stats),
+            "workers {workers}"
         );
     }
 }
