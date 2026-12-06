@@ -96,7 +96,8 @@ crate::entries! {
         // SAFETY: 呼ぶ側は生きている`Ctx`を渡す
         debug_assert!(!unsafe { (*ctx).jmp() }.is_null(), "eml_fatal outside eml_enter");
         // longjmpが飛び越えるフレームのスタックの印を、AddressSanitizerに消させる。残すと、後でそのスタックを使う
-        // フレームが誤って報告されうる (docs/spec/native.mdの「`eml_fatal`」)
+        // フレームが誤って報告されうる。使っているスタックが64 MiBを超えると、compiler-rtはこの呼び出しを無視し、
+        // 警告を1回だけ出す (docs/spec/native.mdの「`eml_fatal`」)
         #[cfg(eml_asan)]
         {
             // SAFETY: 引数を取らず、今のスレッドのスタックの印を消すだけである。`eml_asan`はAddressSanitizerの

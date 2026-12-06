@@ -28,13 +28,10 @@ eml_rt.workspace = true
 eml_sched.workspace = true
 eml_tls = { workspace = true, optional = true }
 
-# eml_sched/testingは、tls.rsの単体テストがcells.rsのtest_ctxを使うためにある。eml_vmは、guiの結合テスト
-# (tests/gui.rs) がプログラムをVMで動かすためにある
+# eml_sched/testingは、tls.rsの単体テストがcells.rsのtest_ctxを使うためにある
 [dev-dependencies]
 eml_sched = { workspace = true, features = ["testing"] }
 eml_test_support = { workspace = true, features = ["run"] }
-eml_vm.workspace = true
-insta.workspace = true
 
 [[test]]
 name = "integration"

@@ -113,7 +113,7 @@
 
 ### `eml_fatal`
 
-- `eml_fatal(ctx, code: i64, site: i64) -> !`は`plain`のエントリである。`code`が0でないことをどのビルドでも`assert!`で、`site`が32ビットに収まることと`ctx.jmp`がnullでないことを`debug_assert!`で確かめ、いちばん内側の`eml_enter`へlongjmpする。その`eml_enter`は`(code << 32) | site`を返す。cfg `eml_asan`を立てたAddressSanitizerのビルドでは、longjmpの前に`__asan_handle_no_return()`を呼び、飛び越えるフレームのスタックの印を消させる ([テスト戦略](../implementation/testing.md)の「AddressSanitizer」)
+- `eml_fatal(ctx, code: i64, site: i64) -> !`は`plain`のエントリである。`code`が0でないことをどのビルドでも`assert!`で、`site`が32ビットに収まることと`ctx.jmp`がnullでないことを`debug_assert!`で確かめ、いちばん内側の`eml_enter`へlongjmpする。その`eml_enter`は`(code << 32) | site`を返す。cfg `eml_asan`を立てたAddressSanitizerのビルドでは、longjmpの前に`__asan_handle_no_return()`を呼び、飛び越えるフレームのスタックの印を消させる。ただし、使っているスタックが64 MiBを超えると、compiler-rtはこの呼び出しを無視し、警告を1回だけ出す ([テスト戦略](../implementation/testing.md)の「AddressSanitizer」)
 - 何も記録しない。誤りを見つけたコードは、`eml_fatal`を呼ぶ前に、符号が決める場所へ中身を移す。入れ子の`eml_enter`をまたいで投げ直すのは、同じ符号とsiteでの`eml_fatal`の呼び出しである
 - `Fatal { code: u32, site: u32 }`。`eml_enter`を呼んだRustのコードは、`Fatal::entered`で`Err(Fatal { code, site })`を受け、符号ごとに中身を読む。エントリの中の入れ子の`eml_enter`も同じで、内側の呼び出しはそのエントリに`Fatal`を返し、エントリがどうするかを決める
 - 符号0は致命的な誤りの符号にならない。0を通すと、`eml_enter`の結果の語が0になり、`Fatal::entered`がふつうに戻ったと読むためである。`eml_fatal`は冷たい道なので、releaseのビルドでもこれを確かめる

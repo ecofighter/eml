@@ -248,11 +248,6 @@ emlのコンパイラをemlで書き、そのコンパイラで自分自身を�
 - n 列の `match`: 今は決定木の列に、最初の行でコンストラクタ、タプル、リテラルのどれかのパターンを持ついちばん左の列を選ぶ ([Core IR](../spec/core-ir.md))。行列によっては部分木が大きくなりうる。今の選び方でも決定木は正しいので、部分木の大きさが問題になる例が出てから列の選び方を見直す
 - doc comment: trivia の付け方を決める。doc comment を解釈するドキュメント生成と LSP の hover ([字句](../spec/lexical.md)) がまだないので、それを作るときに、使う側に合わせて決める。前提: LSP
 - JIT (投機的): バイトコードから機械語を安く作る copy-and-patch や、トレース JIT。VM が安定し、起動時間が支配的になってから検討する。トレース JIT はバイトコードにスタックのスタックを持たせる別の道で、evidence passing とは前提が合わない。前提: `native-aot`
-- `miri.rs`のテストの1つあたりのMiriの費用: `crates/eml_vm/tests/miri.rs`の`par_switches_between_tasks`、`shared_struct_boxes_with_scalar_leaves`、`multi_value_returns`、`an_immediate_clause_reads_and_writes_the_state_of_its_evidence`、`a_blocking_call_runs_on_the_test_driver`の5つは、1つのテストの上限(Tree Borrowsの下で10秒)を超える([テスト戦略](../implementation/testing.md)の「Miri」)。最後の1つは根のタスクの機構を含む約450行のLIRを読んで流すので、検査モードだけで流しても上限の数倍かかる。上限に収めるには、1回の実行ごとの準備を安くする必要がある
-  - 後に回した理由: コマンド全体の `user` は予算に収まっている。5つはどれも、VM が核の操作の前提を守ることを別の道 (`par` の切り替え、構造体と箱の変換、共有の箱の葉、節の状態の読み書き、`blocking` の呼び出しの受け付けから取り出しまで) で確かめるので、削れない。テストの大きさは `cfg!(miri)` で変えない。
-  - 見直す条件: `miri.rs` にテストを足すとき。または、`eml_vm` の `miri::` のコマンド全体の `user` が予算の半分を超えたとき。
-  - 右の子を worker 1 に置く `par` の run (`--workers 2`) は `miri.rs` にない。足すと、Tree Borrows の下で `miri::` のコマンド全体の `user` が 15 秒増え、1つのテストの上限を超えた。worker をまたぐ道は、`eml_rt` の `trusted` の2つのスレッドのテストと ThreadSanitizer ([テスト戦略](../implementation/testing.md) の「ThreadSanitizer」) と、検査モードの N = 2 と 8 の UI テストで確かめる。1回の実行ごとの準備を安くしたときに、足すかを決め直す
-  - `Async` のタスクをほかの worker に置く run も `miri.rs` にない。理由は同じである
 - CLIのテストが時間切れで子の`eml`を殺すこと (unixではプロセスグループ、Windowsではジョブオブジェクト、またはdropでのkill): nextestのslow-timeoutが止めたテストが、起動した`eml`を残さないようにする
   - 後に回した理由: nextestのslow-timeoutは止まったテストを終わらせるが、CLIのテストが起動した`eml`の子は動き続ける。プロセスの木を殺す方法はOSごとに違う。
   - 見直す条件: CIで残った`eml`が見つかったとき。
@@ -301,7 +296,7 @@ emlのコンパイラをemlで書き、そのコンパイラで自分自身を�
   - 後に回した理由: 区画の項を替えるのは持ち主だけという規則を保つ。同じ期限の順は本物の時計でも決まらない。
   - 見直す条件: 同じ期限の順に頼るテストを N = 2 以上で流したいとき。
 - `async/` のほかの `Async` を使う分類 (`tls/`、`http/`、`std/` の一部) の UI テストを、worker の数 N = 2 と 8 でも流すこと
-  - 後に回した理由: これらは seed でも流さない分類で、出力の順がスケジュールによらないことはレビューだけが確かめている。worker をまたぐ道は、`async/` の `net_*`、`eml_vm` の `io.rs`、`eml_cli` の `cli.rs` の複数の worker の run が覆う。
+  - 後に回した理由: これらはseedでも流さない分類で、出力の順がスケジュールによらないことはレビューだけが確かめている。workerをまたぐ道は、`async/`の`net_*`、`eml_native`の`io.rs`、`eml_cli`の`cli.rs`の複数のworkerのrunが覆う。
   - 見直す条件: `Std.Tls` か `Std.Http` が worker に依る状態を持つとき。または、N = 2 以上でだけ出る不具合をこれらの分類で見つけたとき。
 - 別のスレッドからの解放を持ち主に知らせること: 解放したスレッドが持ち主の止める語に`NOTICE`を立て、持ち主は次の安全点で解放を取り込む
   - 後に回した理由: workerは値に印を付ける前に解放を取り込むので、速いモードでは、ほかのスレッドが解放したブロックのためにヒープが持つ量は、最後に`reclaim_if_due`を呼んだ時点で生きていた物体と、`REMOTE_RECLAIM`より少ない小さいブロックまでである。通知には、ヒープがworkerの止める語を知っている必要があり、寝ているworkerを起こす仕組みも要る。

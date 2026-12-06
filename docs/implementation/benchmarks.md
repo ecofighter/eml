@@ -964,14 +964,14 @@ driverが保留のkeyへの`submit`をどのビルドでも断るようにした
 ### インライン化で増えるスタック
 
 - 主張: 末尾でない再帰の中に小さな関数を展開すると、1つのフレームのスロットが増え、深い再帰でスタックの上限に早く当たる
-- 数値: `upsert` の `peak_stack` は 352 語で、展開しなければ 206 語 (6f77feb)。`RunStats` の値なので機種によらない。352 は `crates/eml_vm/tests/bench.rs` のスナップショットと同じ
+- 数値: `upsert`の`peak_stack`は352語で、展開しなければ206語 (6f77feb)。`RunStats`の値なので機種によらない
 - 根拠にしている所: [実装の現在地](status.md) の「最適化が扱わない形」
 - 受け入れた理由: 展開は、自動に任せたプログラムと手書きのプログラムの組の RC の回数をそろえるために要る
 
 ### reuse の token で増えるスタック
 
 - 主張: 末尾でない再帰の呼び出しをまたいで reuse の token を持つと、token のスロットでフレームごとに1語増え、深い再帰でスタックの上限に早く当たる
-- 数値: `list` の `peak_stack` は 700,015 語で、token を持たなければ 600,014 語 (9ed9a349)。`tree_map` は 126 語と 112 語。`RunStats` の値なので機種によらず、`crates/eml_vm/tests/bench.rs` のスナップショットと同じ
+- 数値: `list`の`peak_stack`は700,015語で、tokenを持たなければ600,014語 (9ed9a349)。`tree_map`は126語と112語。`RunStats`の値なので機種によらない
 - 根拠にしている所: [実装の現在地](status.md) の「実行の費用」
 - 受け入れた理由: token をフレームの中に限る形 (frame-limited reuse) は、token を呼び出しの引数と戻り値で渡さない簡単な形で、その費用として受け入れた
 
@@ -1035,13 +1035,13 @@ driverが保留のkeyへの`submit`をどのビルドでも断るようにした
 
 - 主張: `Array Float` と `MutArray Float` の要素は一様な位置に入るので、書くたびに `Float` の箱になる。`UnboxedArray Float` の要素は生の語なので、spectral-norm は要素の箱を作らない
 - 数値: spectral-norm (既定の大きさ) は `allocations` 43、`boxes` 0、`unboxes` 0 で、`rc_increments` は 4011 になる。同じ計算を要素が箱に入る `Array Float` で書いた `bench/spectral_norm.em` (書き直す前の 986b65a0 の版) は、`allocations` 4043、`boxes` 4001、`unboxes` 400400、`rc_increments` 398371 だった。10回のくり返しで行列とベクトルの積を40回計算し、そのたびに100個の要素を作るので、要素の箱は 40 × 100 = 4000 個になる。`RunStats` の値なので機種によらない
-- 根拠にしている所: `bench/spectral_norm.em` の先頭のコメント、`crates/eml_vm/tests/bench.rs` の `spectral_norm_does_not_box_elements` (大きさ 20 と 40 で `boxes` と `allocations` が等しく、`boxes` が 1 以下)
+- 根拠にしている所: `bench/spectral_norm.em`の先頭のコメント、`crates/eml_cli/tests/bench.rs`の`spectral_norm_does_not_box_elements` (大きさ20と40で`boxes`と`allocations`が等しく、`boxes`が1以下)
 
 ### 配列に書く構造体の箱
 
 - 主張: 配列の要素と、配置で構造体の型を宣言したフィールドは一様な位置なので、そこに書く構造体の値は箱に入る。nbody の確保はこの箱だけである
 - 数値: nbody は1回進めるごとに 25 (速度に20、位置に5) で、既定の1000回で `allocations` 25051。計算の途中の `Vec3` と、状態を渡す形の複製が返す組は確保しない。`RunStats` の値なので機種によらず、0fff343a の `bench.rs` のスナップショットと同じ
-- 根拠にしている所: [ロードマップ](../future/roadmap.md) の構造体のフィールドを親の物体に並べることの項目、[実装の現在地](status.md) の「実行の費用」、`bench/nbody.em` の先頭のコメント、`crates/eml_vm/tests/bench.rs` の `nbody_allocates_25_per_step`
+- 根拠にしている所: [ロードマップ](../future/roadmap.md)の構造体のフィールドを親の物体に並べることの項目、[実装の現在地](status.md)の「実行の費用」、`bench/nbody.em`の先頭のコメント、`crates/eml_cli/tests/bench.rs`の`nbody_allocates_25_per_step`
 
 ### 呼び出しの規約の引き換え
 
@@ -1056,7 +1056,7 @@ driverが保留のkeyへの`submit`をどのビルドでも断るようにした
   - `unspecialized_map_passes_floats.em` は `boxes` 20、`allocations` 22。`boxes` はリストの10個の要素の箱と、ラムダの変種 `main$lambda0$uniform` が要素ごとに結果を入れる箱である
   - `bench/` と `tests/ui/run*` のプログラムの reuse の後の LIR は、関数が 3685、文が 33432 で、変種が 54、そのうち写しの形が 17 である ([テスト戦略](testing.md) の「開発用の数え方」)
   - d650bdec の値。`RunStats` の値なので機種によらず、`bench.rs` のスナップショットと同じ
-- 根拠にしている所: `crates/eml_vm/tests/bench.rs` の `trade_offs`、`bench/apply_int.em`、`bench/apply_float.em`、`bench/ep_float.em` と `tests/ui/run/functions/unspecialized_map_passes_floats.em` の先頭のコメント
+- 根拠にしている所: `crates/eml_cli/tests/bench.rs`の`trade_offs`、`bench/apply_int.em`、`bench/apply_float.em`、`bench/ep_float.em`と`tests/ui/run/functions/unspecialized_map_passes_floats.em`の先頭のコメント
 - 受け入れた理由: 実行時に Repr を変える仕組みが要らず、`apply` は引数の数だけを比べればよい ([VM](../spec/vm.md) の「呼び出しと戻り」)。末尾の位置の呼び出しの鎖ごとに残るフレームは多くとも1つで ([LIR](../spec/lir.md) の「末尾の位置の呼び出し」)、ネイティブ化では Cranelift の `return_call` をそのまま使える。ABI は名前で決まるので、REPL の追記とネイティブのコードの使い回しで食い違わない
 
 ### 構造体の表現の引き換え
@@ -1067,7 +1067,7 @@ driverが保留のkeyへの`submit`をどのビルドでも断るようにした
 - 数値:
   - `swap_map_unspecialized.em` は `allocations` 42、`reuses` 50。`swap_map_specialized.em` は構造体にしない場合と同じ 32 と 50 (`SWAP_MAP_BEFORE_STRUCTS`)。`three_rc_leaves_through_a_call.em` は `rc_increments` 3。今の値は d650bdec の `trade_offs` のスナップショットと同じ
   - `iter_pipeline` +3.4%、`iter_pipeline_by_hand` +3.5%、`orders_by_hand` +2.0%、`orders` +1.3%。M5、1a91f47 に未コミットの変更を足した木。コミットからは再現できない
-- 根拠にしている所: `crates/eml_vm/tests/bench.rs` の `trade_offs` と `SWAP_MAP_BEFORE_STRUCTS`、`tests/ui/run/records/swap_map_unspecialized.em` と `three_rc_leaves_through_a_call.em` の先頭のコメント
+- 根拠にしている所: `crates/eml_cli/tests/bench.rs`の`trade_offs`と`SWAP_MAP_BEFORE_STRUCTS`、`tests/ui/run/records/swap_map_unspecialized.em`と`three_rc_leaves_through_a_call.em`の先頭のコメント
 - 受け入れた理由:
   - 組の箱と葉の `dup`: データに通した関数の値は引数と結果が一様なので、組は箱で渡る。構造体の表現で、`records` -26.9%、`mandelbrot` -24.7% と、確保の多いプログラムの実行の分が大きく減った
   - `Option` の組の2命令: 増えたのは組を読む2つの命令の分と見ている。VM の中までは調べていない

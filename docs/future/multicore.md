@@ -487,7 +487,7 @@ VMは消すまで並列に動き、下の制約を守る。
 
 - SIGINTとSIGTERMのハンドラは`SA_RESTART`なしで入れ、待っている読みを`EINTR`で止める ([スケジューラ](../spec/scheduler.md)の「上限と割り込み」)。worker 0のほかのスレッド (worker 1..N-1、監視のスレッド、名前の解決のスレッド、プールのスレッド、`CaptureHost`が子の出力を読むスレッド) は、自分の本体の始めに2つのシグナルを塞ぎ、作ったスレッドの塞ぎには触れない。`Machine`を持つスレッドは、worker 0が最初の命令を動かす前からjoinし終えるまで2つを塞ぐ。そのため、SIGINTはworker 0のスレッドに届き、そこで読んでいる読みを止める。止める手順の間の2回目のCtrl-Cもworker 0のスレッドのhandlerに届く (上の「止める手順」)
 
-制約1と制約2の型の性質は、`Session` の `Send + Sync` の試験 (`crates/eml_cli/tests/api.rs`) と同じ形の、型の assert で固定する。`crates/eml_vm/tests/api.rs` が `CodeBase<M>: Sync` と `Task: Send` を固定している。
+制約1と制約2の型の性質を固定するテストは、今はない。
 
 VMは実行の状態をワーカーごとの`Ctx`と、タスクごとの`Task` (呼び出しのスタック、命令の位置、今のフレーム) に分けている ([VM](../spec/vm.md)の「スロットとスタック」)。`perform`で止まったタスクの続きはヒープ上の継続のクロージャになるので、継続は`Task`の外にあり、クロージャの語を1つ持つだけで済む。まだ始まっていないタスク (`spawn`に渡す閉包、`par`の右の子) は、クロージャの語を1つ渡すだけでほかのworkerに置ける。安全点で切り替えたタスクと、joinで子を待つ親だけは、スタックの途中で止まっているので`Task`ごと持ち続け、workerから動かさない。
 
@@ -520,8 +520,8 @@ worker が1つの VM でも、`par` と `Async` は協調的なマルチタス�
 - 複数の worker: `par/` の N = 2 と 8 の run は上の項にある。`async/` も N が 2 と 8 で流し、順に頼るファイルは印で外す ([テスト戦略](../implementation/testing.md) の「seed で流す」)。`RunStats` は逐次でだけ固定する。ほかに次のものを使う
   - 眠りと起こし: `eml_steps`のテストの探索器が、3つのworkerと3つの公開について、空きの一歩、判定の一歩、公開の一歩のあらゆる交互の並びを挙げ、3つのことを確かめる。取り手がみな眠っていて、届く途中の起こしもない間に、一覧に仕事が残る状態がないこと。一覧に仕事があるか、仕事が動いているか、joinの知らせが届いていないか、joinで待つworkerがある間に、worker 0が判定を終えないこと。動ける一歩のない状態はどれも判定の終わりで、報告したデッドロックのほかに行き詰まる状態がないこと。同じことを、どのworkerの数と公開の数でも成り立つ帰納的な不変条件としてVerusで証明するのは、[ロードマップ](roadmap.md)の「段の列」の段である
   - Verus: 今の逐次の証明 (信頼の一覧のT0とT14)を並行の証明に置き換え、ほかのヒープの物体を証明の模型に入れて、印付けと公開、両側からの`dup`と`decref` (共有の側の2つの境目の並行の議論を含む)、最後の解放、joinの手順を証明する。vstdのatomicはSeqCstだけを扱うので、RelaxedとAcqRelの順序の正しさはVerusでは確かめられない。順序は文書の議論とMiriに任せる ([テスト戦略](../implementation/testing.md)の「Verus」)。スケジューラが決めることは`eml_steps`のステップの関数としてVerusで証明し、`eml_sched`の残りはVerusの外にある。協調的な配置 (持ち主を`start`で一度だけ決めること、知らせを持ち主へ送ること)の証明は、並行の証明とともに残す。置き換える時期は[ロードマップ](roadmap.md)の「マルチコア対応」にある
-  - Miri: `eml_rt`の`trusted`のmoduleと`eml_sched`の並行のテスト (strict provenance、many-seeds)。遠隔の空きリストへの返却と取り込み、開いた仕事の受け渡し、受け箱の受け渡し、rcの裏返しを確かめる。`par`を使う小さいUIテストをVMごと走らせる。右の子をworker 1に置くrunは、1つのテストのMiriの費用の上限を超えるので、今は置いていない ([ロードマップ](roadmap.md)の「処理系」)
-  - TSan: CIの`tsan`のジョブが、`eml_rt`の`trusted::`と、`eml_vm`の`workers::`、`signal::`、`io::`、`chan::`、`seat::`、`pinned::`とlibの`counters::`と、`eml_sched`の結合テストとlibの`counters::`などを流す ([テスト戦略](../implementation/testing.md)の「ThreadSanitizer」)。RCの語の誤りは見えず、フィールドの競合として結果だけが見えることを前提にする
+  - Miri: `eml_rt`の`trusted`のmoduleと`eml_sched`の並行のテスト (strict provenance、many-seeds)。遠隔の空きリストへの返却と取り込み、開いた仕事の受け渡し、受け箱の受け渡し、rcの裏返しを確かめる。生成したコードはMiriで動かせないので、ソースのプログラムはMiriで流さない
+  - TSan: CIの`tsan`のジョブが、`eml_rt`の`trusted::`と、`eml_native`の`workers::`、`signal::`、`io::`、`chan::`、`seat::`、`pinned::`と、`eml_sched`の結合テストとlibの`counters::`などを流す ([テスト戦略](../implementation/testing.md)の「ThreadSanitizer」)。RCの語の誤りは見えず、フィールドの競合として結果だけが見えることを前提にする
   - `eml_sched`のスケジューラは、エントリが閉包である`Exec`を通して実行系なしでテストし、方針の差し込み口 (`Policy::at`)で交互の並びを決める
   - 試験ごとに新しいプロセスとタイムアウトで動かすストレス試験
 - メインのworker: 固定したタスクが`Machine`を持つスレッドで動き (記録するHostで確かめる)、そこから動かないこと、`run()`を呼ばない`Park`でも`main`が同じ出力で終わること、外の待ちを抱えると知らせる`Park`が両方の時計でデッドロックの判定を遅らせることを確かめる

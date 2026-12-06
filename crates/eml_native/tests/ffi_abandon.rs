@@ -312,8 +312,8 @@ main () = body ()
 }
 
 /// `exit`の中断で終わったrunが見捨てた呼び出しは、runと`close`がヒープを落とした後に、貸した大きい文字列を読む。
-/// `exit`は致命的な誤りの道を通らないので、AddressSanitizerの行がこのテストを流し、読みが取り置いたページに当たる
-/// ことを確かめる (docs/spec/object-model.mdの「`unsafe` の核」のT16とT17)。
+/// `exit`は致命的な誤りの道を通らないので、このテストは`fatal::`の外に置く。AddressSanitizerの行がこれを流し、
+/// 読みが取り置いたページに当たることを確かめる (docs/spec/object-model.mdの「`unsafe` の核」のT16とT17)。
 #[test]
 fn a_call_the_run_abandoned_still_reads_its_lent_argument() {
     let finished = run_and_close(&exits_during_a_large_sum(100180), &control(1));

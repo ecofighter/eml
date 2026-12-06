@@ -250,7 +250,7 @@ token は1語の値で、フレームのスロットに置く ([オブジェク�
 - ほかのextern (`Float`の`compare`、文字列、表示、`println`、`FileIn`、`Fs`) は`Extern { dst, at }`の1つの命令にする。`operands[at..]`は[行の番号, 引数の数, 引数のスロット…]で、命令は`Panic`と`Exit`の行を自分で流し、ほかの行はすべて`eml_rows::rows::call`に渡す。`call`は行の番号の`match`で行の関数を呼ぶ ([オブジェクトモデル](object-model.md)の「extern」)
 - `Std.Async`の37行 (`job_cell`を除く) と`Std.Chan`の6行 (`chan_cell`を除く)、`Std.Atomic`の4行、`Std.Net`の19行、`Std.Stream`の15行、`Std.Exec`の11行、`Std.Tls`の`submit_client`、`submit_push`、`take_conn`、`Std.Gui`の`want_gui_raw`、`open_ui_raw`、`poke_raw`、`abandon_raw`、`is_gui_task_raw` (`Extern::is_async`) は`Async { dst, at }`の命令にする。オペランドは`Extern`と同じ形である。タスクを作って切り替えるか、runのdriverの種類を読むか、今のタスクを読むので`Scheduler`を受ける。そのため、`Scheduler`を受けない汎用の`Extern`の命令と分ける ([タスク](tasks.md)の「`Async` のタスク」)
 - VM は `Ctx` の基本操作の合間に、`Ctx` が持つ語とそこからたどれる物体に触れない (`heap_mut()` の前提)
-- `Bool`、`Ordering`、`IOErrorKind` のタグの定数が `eml_rt::externs` と `eml_lir` で同じであることを、`eml_vm` のテスト (`tags.rs`) で確かめる。VM の `Bool` と `compare` の命令がこれに頼るためである
+- `Bool`、`Ordering`、`IOErrorKind`のタグの定数が`eml_rt::externs`と`eml_lir`で同じであることを、`eml_native`のテスト (`rows.rs`の`the_tag_constants_agree`) で確かめる。VMの`Bool`と`compare`の命令がこれに頼るためである
 
 ## 巻き戻し
 
@@ -371,7 +371,7 @@ token は1語の値で、フレームのスロットに置く ([オブジェク�
 - 集める地点はどの worker でも同じ形で、最初に `take_notice` で `NOTICE` を下ろしてから受け箱と mail を見る。mail のシグナルの項は、最初に集めた worker が登録表の lock の下でそのシグナルを届け、lock を放してから `Control::settle` で保留から下ろす。届けるときは、種類ごとに、そのシグナルを待つタスクをすべて待ち始めた順に `Woke` で起こし、待ち手の列を空にする。起こしたタスクの持ち主が自分なら再開する仕事を列の後ろに積み、ほかの worker なら `Wake` の知らせでその持ち主へ送る。待つタスクのいない種類は、聞く者のいなかったシグナルになる。満ちた予定の仮想のシグナルも同じに届ける ([タスク](tasks.md)の「時間の待ち」)。集める地点の後に聞く者のいなかったシグナルがあれば、そのビットをすべての worker の止める語に立て (`Control::interrupt` か `Control::terminate`)、`Stop::Interrupted` か `Stop::Terminated` で run を止める。両方なら `Interrupted` である。位置の規則は、空きのループが `INTERRUPT` で止めるときと同じである。`main` の `Finish` は mail だけを処理するので、そこで届けたシグナルは終わった run を失敗させない
 - 速い道は`Ctx::poll`が`Ok(())`を返す分岐だけである。残りの扱いは、`#[cold]`と`#[inline(never)]`を付けた関数に置く
 - `Finished.preemptions`は、`Seeded`の`tick`が安全点で始めた切り替えの数で、`Normal`と`Sequential`では0である。切り替える先がなかった試みは数えない。joinで待つ切り替えと、子が終わったときの切り替えは数えない。方針の切り替えだけを数えるのは、seedの方針で切り替えが起きたことをテストで確かめるためである
-- `Sched` と方針の型は `Send` で、`Sched` は `Sync` でもある。`crates/eml_vm/tests/api.rs` が型の assert で確かめる。`Scheduler` は driver を持つので `Send` でない ([I/O](io.md)の「時計と driver」)
+- `Sched`と方針の型は`Send`で、`Sched`は`Sync`でもある。`Sched`のこの性質は、`crates/eml_sched/tests/config.rs`が型のassertで確かめる。`Scheduler`はdriverを持つので`Send`でない ([I/O](io.md)の「時計と driver」)
 
 ### メインのworker
 
