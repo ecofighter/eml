@@ -8,6 +8,24 @@ use eml_nrt::RunConfig;
 
 use crate::common::native::{agree_source, host};
 
+/// `source`をネイティブで流し、標準出力と、終了コードか誤りの文を返す。
+fn native_source(source: &str) -> (String, Result<Option<i64>, String>) {
+    let host = eml_test_support::capture();
+    let out = host.output();
+    let finished = eml_test_support::execute_finished(
+        &eml_test_support::lir(source),
+        &RunConfig::default(),
+        host.into_ref(),
+        eml_test_support::Engine::Native,
+    );
+    (
+        out.contents(),
+        finished
+            .map(|finished| finished.exit)
+            .map_err(|error| error.to_string()),
+    )
+}
+
 const ADD_FITS: &str = "\
 extern \"C\" pure symbol \"eml_fixture_add_i32\" add : Int as int -> Int as int -> <Panic> Int as int
 
@@ -160,56 +178,157 @@ const SOURCES: &[&str] = &[
 #[test]
 fn an_int32_argument_that_fits() {
     agree_source(ADD_FITS);
+    let (out, end) = native_source(ADD_FITS);
+    insta::assert_snapshot!(out, @"
+    5
+    -1
+    ");
+    insta::assert_debug_snapshot!(end, @"
+    Ok(
+        None,
+    )
+    ");
 }
 
 #[test]
 fn an_int32_argument_that_does_not_fit_panics() {
     agree_source(ADD_EFFECTFUL_TOO_BIG);
+    let (out, end) = native_source(ADD_EFFECTFUL_TOO_BIG);
+    insta::assert_snapshot!(out, @"before");
+    insta::assert_debug_snapshot!(end, @r#"
+    Err(
+        "panicked: argument 2 of `Main.add` does not fit in C `int32_t`: 2147483648\n  at test.em:6:18",
+    )
+    "#);
 }
 
 #[test]
 fn a_pure_row_that_does_not_fit_panics() {
     agree_source(ADD_PURE_TOO_SMALL);
+    let (out, end) = native_source(ADD_PURE_TOO_SMALL);
+    insta::assert_snapshot!(out, @"before");
+    insta::assert_debug_snapshot!(end, @r#"
+    Err(
+        "panicked: argument 1 of `Main.add` does not fit in C `int32_t`: -2147483649\n  at test.em:6:18",
+    )
+    "#);
 }
 
 #[test]
 fn a_negative_size_t_panics() {
     agree_source(SUM12_NEGATIVE_SIZE);
+    let (out, end) = native_source(SUM12_NEGATIVE_SIZE);
+    insta::assert_snapshot!(out, @"before");
+    insta::assert_debug_snapshot!(end, @r#"
+    Err(
+        "panicked: argument 4 of `Main.sum12` does not fit in C `size_t`: -1\n  at test.em:6:18",
+    )
+    "#);
 }
 
 #[test]
 fn twelve_mixed_arguments() {
     agree_source(SUM12_AND_ADD);
+    let (out, end) = native_source(SUM12_AND_ADD);
+    insta::assert_snapshot!(out, @"
+    373
+    -4
+    369
+    ");
+    insta::assert_debug_snapshot!(end, @"
+    Ok(
+        None,
+    )
+    ");
 }
 
 #[test]
 fn an_int32_result_is_sign_extended() {
     agree_source(NEG);
+    let (out, end) = native_source(NEG);
+    insta::assert_snapshot!(out, @"
+    -7
+    -2147483648
+    ");
+    insta::assert_debug_snapshot!(end, @"
+    Ok(
+        None,
+    )
+    ");
 }
 
 #[test]
 fn a_void_function_writes_through_a_lent_array() {
     agree_source(FILL);
+    let (out, end) = native_source(FILL);
+    insta::assert_snapshot!(out, @"
+    4.5
+    1.5
+    ");
+    insta::assert_debug_snapshot!(end, @"
+    Ok(
+        None,
+    )
+    ");
 }
 
 #[test]
 fn a_text_argument() {
     agree_source(BYTES_SUM);
+    let (out, end) = native_source(BYTES_SUM);
+    insta::assert_snapshot!(out, @"
+    294
+    241
+    363
+    ");
+    insta::assert_debug_snapshot!(end, @"
+    Ok(
+        None,
+    )
+    ");
 }
 
 #[test]
 fn an_unboxed_array_argument() {
     agree_source(DOT);
+    let (out, end) = native_source(DOT);
+    insta::assert_snapshot!(out, @"
+    18.0
+    12.0
+    -0.0
+    ");
+    insta::assert_debug_snapshot!(end, @"
+    Ok(
+        None,
+    )
+    ");
 }
 
 #[test]
 fn a_handle_round_trip_runs_the_dtor_once() {
     agree_source(HANDLE);
+    let (out, end) = native_source(HANDLE);
+    insta::assert_snapshot!(out, @"
+    14
+    1
+    ");
+    insta::assert_debug_snapshot!(end, @"
+    Ok(
+        None,
+    )
+    ");
 }
 
 #[test]
 fn a_null_handle_panics() {
     agree_source(NULL_HANDLE);
+    let (out, end) = native_source(NULL_HANDLE);
+    insta::assert_snapshot!(out, @"before");
+    insta::assert_debug_snapshot!(end, @r#"
+    Err(
+        "panicked: `Main.handle_new` returned a null handle\n  at test.em:8:11",
+    )
+    "#);
 }
 
 #[test]

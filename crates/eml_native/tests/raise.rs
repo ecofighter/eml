@@ -110,16 +110,22 @@ main () =
 /// runは致命的な誤りの道で終わるので、censusは取らない。
 #[test]
 fn an_overflow_without_prelude_panic_ends_with_the_vm_text() {
-    agree(
-        "\
+    let text = "\
 fn main() -> unit {
   let n.0: int = extern \"Prelude.Num Int.+\"(9223372036854775807, 1) @\"main.em\":2:3
   let s.1: obj = extern \"Prelude.Show Int.show\"(n.0)
   let u.2: unit = extern Prelude.println(s.1)
   return u.2
 }
-",
-    );
+";
+    agree(text);
+    let (out, end) = native(text);
+    insta::assert_snapshot!(out, @"");
+    insta::assert_debug_snapshot!(end, @r#"
+    Err(
+        "integer overflow\n  at main.em:2:3",
+    )
+    "#);
 }
 
 #[test]

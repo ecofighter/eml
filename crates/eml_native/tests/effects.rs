@@ -10,6 +10,24 @@ use crate::common::native::{
     program, visit, visit_each,
 };
 
+/// `source`をネイティブで流し、標準出力と、終了コードか誤りの文を返す。
+fn native_source(source: &str) -> (String, Result<Option<i64>, String>) {
+    let host = eml_test_support::capture();
+    let out = host.output();
+    let finished = eml_test_support::execute_finished(
+        &eml_test_support::lir(source),
+        &eml_nrt::RunConfig::default(),
+        host.into_ref(),
+        eml_test_support::Engine::Native,
+    );
+    (
+        out.contents(),
+        finished
+            .map(|finished| finished.exit)
+            .map_err(|error| error.to_string()),
+    )
+}
+
 /// 即値の数。`evv_mask`は項目の列とその長さ、`root_get`と`root_set`は番号である。
 fn immediates(prim: &Prim) -> usize {
     match prim.name() {
@@ -121,7 +139,7 @@ fn show_boxed(s.0: tobj) -> unit {
 /// 「着地の印」)。
 #[test]
 fn yield_status_reads_as_the_runtime_does() {
-    agree(&format!(
+    let text = format!(
         "{COUNTER}{ASK}\
 fn main() -> unit {{
   let w.0: evv = prim evv_get()
@@ -165,13 +183,27 @@ fn prompt$(ev.0: ev lin, x.1: tobj) -> int {{
   return s.2
 }}
 {SHOW}{ID}{COUNTER_ENTRIES}{ASK_ENTRIES}"
-    ));
+    );
+    agree(&text);
+    let (out, end) = native(&text);
+    insta::assert_snapshot!(out, @"
+    0
+    1
+    3
+    0
+    2
+    ");
+    insta::assert_debug_snapshot!(end, @"
+    Ok(
+        None,
+    )
+    ");
 }
 
 /// `yielding`はyieldの間だけ1である。κを取り出して置き直しても変わらない。
 #[test]
 fn yielding_is_one_while_a_yield_is_in_flight() {
-    agree(&format!(
+    let text = format!(
         "{ASK}\
 fn main() -> unit {{
   let a.0: int = prim yielding()
@@ -200,13 +232,26 @@ fn main() -> unit {{
   tail call show(f.11)
 }}
 {SHOW}{ID}{ASK_ENTRIES}"
-    ));
+    );
+    agree(&text);
+    let (out, end) = native(&text);
+    insta::assert_snapshot!(out, @"
+    0
+    1
+    1
+    0
+    ");
+    insta::assert_debug_snapshot!(end, @"
+    Ok(
+        None,
+    )
+    ");
 }
 
 /// handlerを設ける基本操作と、節の呼び出しと、evidenceを読み書きする基本操作を、VMと同じに走らせる。
 #[test]
 fn a_handler_is_installed_and_found() {
-    agree(&format!(
+    let text = format!(
         "{COUNTER}\
 fn main() -> unit {{
   let w.0: evv = prim evv_get()
@@ -251,13 +296,27 @@ internal clause Counter.put fn put(e.0: cev, v.1: tobj) -> unit {{
   tail call show_boxed(v.1)
 }}
 {SHOW_BOXED}{SHOW}"
-    ));
+    );
+    agree(&text);
+    let (out, end) = native(&text);
+    insta::assert_snapshot!(out, @"
+    20
+    5
+    6
+    7
+    0
+    ");
+    insta::assert_debug_snapshot!(end, @"
+    Ok(
+        None,
+    )
+    ");
 }
 
 /// `Counter`を2つと`Other`を1つ積み、`evv_mask[Counter]`が内側の`Counter`を飛ばす。項目が2つのマスクも同じに流す。
 #[test]
 fn a_mask_skips_the_named_evidence() {
-    agree(&format!(
+    let text = format!(
         "{COUNTER}\
 effect Other {{ ask(unit) -> tobj }}
 fn main() -> unit {{
@@ -289,10 +348,21 @@ fn main() -> unit {{
   tail call show_boxed(s.15)
 }}
 {SHOW_BOXED}{SHOW}{COUNTER_ENTRIES}{OTHER_ENTRY}"
-    ));
+    );
+    agree(&text);
+    let (out, end) = native(&text);
+    insta::assert_snapshot!(out, @"
+    2
+    1
+    ");
+    insta::assert_debug_snapshot!(end, @"
+    Ok(
+        None,
+    )
+    ");
     // 項目が2つのマスクは、`m:`のデータの物から項目を2つ読む。内側の`Counter`と内側の`Other`を飛ばすので、どちらの
     // エフェクトでも外側のevidenceが見つかる
-    agree(&format!(
+    let text = format!(
         "{COUNTER}\
 effect Other {{ ask(unit) -> tobj }}
 fn main() -> unit {{
@@ -328,7 +398,18 @@ fn main() -> unit {{
   tail call show_boxed(s.18)
 }}
 {SHOW_BOXED}{SHOW}{COUNTER_ENTRIES}{OTHER_ENTRY}"
-    ));
+    );
+    agree(&text);
+    let (out, end) = native(&text);
+    insta::assert_snapshot!(out, @"
+    1
+    3
+    ");
+    insta::assert_debug_snapshot!(end, @"
+    Ok(
+        None,
+    )
+    ");
 }
 
 /// `text`を読み込んだマシンの`Image`の、種類が`kind`のデータの行。
@@ -612,14 +693,22 @@ internal clause Counter.get fn get(e.0: cev, u.1: unit) -> tobj {
 /// クロージャで、そのタグは0である。
 #[test]
 fn an_in_place_clause_returns_its_value() {
-    agree(&run_get("&get", GET));
+    let text = run_get("&get", GET);
+    agree(&text);
+    let (out, end) = native(&text);
+    insta::assert_snapshot!(out, @"41");
+    insta::assert_debug_snapshot!(end, @"
+    Ok(
+        None,
+    )
+    ");
 }
 
 /// underの節は、動く間`evv`を自分のhandlerの`evv`にする。だから中の節の呼び出しは、自分のhandler (状態2) でなく
 /// 外側のhandler (状態1) を見つける。
 #[test]
 fn an_under_clause_runs_with_its_handlers_evv() {
-    agree(&format!(
+    let text = format!(
         "{COUNTER}\
 fn main() -> unit {{
   let w.0: evv = prim evv_get()
@@ -649,14 +738,22 @@ internal clause Counter.get fn under(e.0: cev, u.1: unit) -> tobj {{
   return s.6
 }}
 {SHOW_BOXED}{SHOW}{COUNTER_ENTRIES}"
-    ));
+    );
+    agree(&text);
+    let (out, end) = native(&text);
+    insta::assert_snapshot!(out, @"1");
+    insta::assert_debug_snapshot!(end, @"
+    Ok(
+        None,
+    )
+    ");
 }
 
 /// 末尾の位置の節の呼び出しは、クロージャのエントリの末尾呼び出しである。この節のクロージャは値を1つ捕まえていて、
 /// そのエントリは節の関数を呼ぶ前にそれをロードする。
 #[test]
 fn a_tail_clause_call() {
-    agree(&format!(
+    let text = format!(
         "{COUNTER}\
 fn main() -> unit {{
   let w.0: evv = prim evv_get()
@@ -680,14 +777,21 @@ internal clause Counter.get fn captured(n.0: tobj, e.1: cev, u.2: unit) -> tobj 
   return n.0
 }}
 {COUNTER_ENTRIES}"
-    ));
+    );
+    agree(&text);
+    let (out, end) = native(&text);
+    insta::assert_snapshot!(out, @"7");
+    insta::assert_debug_snapshot!(end, @"
+    Ok(
+        None,
+    )
+    ");
 }
 
 /// 節の呼び出しのシグネチャは操作のReprを持つ。`float`の引数と結果はF64で渡り、捕まえた値はevidenceより前に来る。
 #[test]
 fn a_clause_with_a_float_operand() {
-    agree(
-        "\
+    let text = "\
 effect Scale { scale(float) -> float }
 fn main() -> unit {
   let w.0: evv = prim evv_get()
@@ -711,8 +815,15 @@ internal clause Scale.scale fn times(k.0: tobj, e.1: cev, x.2: float) -> float {
   let z.4: float = extern \"Prelude.Num Float.*\"(x.2, y.3)
   return z.4
 }
-",
-    );
+";
+    agree(text);
+    let (out, end) = native(text);
+    insta::assert_snapshot!(out, @"10.0");
+    insta::assert_debug_snapshot!(end, @"
+    Ok(
+        None,
+    )
+    ");
 }
 
 /// 節の呼び出しは`evv`からevidenceを探す。`Counter`のevidenceを2つ積み、その後に`Other`のevidenceを積む。
@@ -934,8 +1045,7 @@ fn ret(x.0: tobj, st.1: tobj) -> tobj {
 /// 値になる。中断しないhandleは本体の値を返す。
 #[test]
 fn an_abort_lands_and_the_clause_returns() {
-    agree_landing(
-        "\
+    let source = "\
 effect Fail where
   never fail : String -> a
 
@@ -951,8 +1061,18 @@ main : Unit -> <IO> Unit
 main () =
   println (safe 3)
   println (safe 0)
-",
-    );
+";
+    agree_landing(source);
+    let (out, end) = native_source(source);
+    insta::assert_snapshot!(out, @"
+    3
+    error: not positive
+    ");
+    insta::assert_debug_snapshot!(end, @"
+    Ok(
+        None,
+    )
+    ");
 }
 
 /// handleとエントリの間の3つのフレームは、どれも呼び出しをまたいで文字列と生きたtokenを持つ。中断はそれぞれの後始末を
@@ -1048,8 +1168,7 @@ fn f3(x.0: obj) -> int {{
 /// 確かめが継続を組み立てる。節はそれを再開し、再開の後も続く。
 #[test]
 fn a_resumable_yield_passes_three_frames() {
-    agree_landing(
-        "\
+    let source = "\
 effect Ask where
   ask : Unit -> Int
 
@@ -1066,15 +1185,25 @@ main () =
           println \"resumed\"
           r + 1
   println (show total)
-",
-    );
+";
+    agree_landing(source);
+    let (out, end) = native_source(source);
+    insta::assert_snapshot!(out, @"
+    ask
+    resumed
+    92
+    ");
+    insta::assert_debug_snapshot!(end, @"
+    Ok(
+        None,
+    )
+    ");
 }
 
 /// 何度も呼べる継続は、呼ぶたびに捕まえた部分を写して走らせる。
 #[test]
 fn a_multi_shot_continuation() {
-    agree_landing(
-        "\
+    let source = "\
 effect Choice where
   multi choose : Unit -> Bool
 
@@ -1087,16 +1216,22 @@ main () =
     handle show (bits 2) with
       | ctl choose () k -> k False ++ \", \" ++ k True
   println every
-",
-    );
+";
+    agree_landing(source);
+    let (out, end) = native_source(source);
+    insta::assert_snapshot!(out, @"0, 2, 1, 3");
+    insta::assert_debug_snapshot!(end, @"
+    Ok(
+        None,
+    )
+    ");
 }
 
 /// どの節でも継続を再開し、`return`の節を通って戻るhandleは、物体を残さない。runの終わりのcensusは、evidence、その退い
 /// た写し、新しくしたevidenceの参照の欠けや余りを見つける。
 #[test]
 fn a_handler_leaves_no_object_behind() {
-    agree_source(
-        "\
+    let source = "\
 effect Counter where
   tick : Unit -> Int
 
@@ -1110,15 +1245,21 @@ main () =
       | ctl tick () k -> k 1 + 1
       | return x -> x * 10
   println (show total)
-",
-    );
+";
+    agree_source(source);
+    let (out, end) = native_source(source);
+    insta::assert_snapshot!(out, @"33");
+    insta::assert_debug_snapshot!(end, @"
+    Ok(
+        None,
+    )
+    ");
 }
 
 /// `run`自身の`log`は内側のhandlerに届き、`mask`の包みを通る`action`の`log`は内側のhandlerを飛ばして外側に届く。
 #[test]
 fn a_masked_perform_skips_the_inner_handler() {
-    agree_landing(
-        "\
+    let source = "\
 effect Log where
   log : String -> Unit
 
@@ -1141,8 +1282,20 @@ main () =
   use tagged \"outer\"
   use tagged \"inner\"
   run (fn () -> log \"masked\")
-",
-    );
+";
+    agree_landing(source);
+    let (out, end) = native_source(source);
+    insta::assert_snapshot!(out, @"
+    inner: own
+    outer: masked
+    inner resumed
+    outer resumed
+    ");
+    insta::assert_debug_snapshot!(end, @"
+    Ok(
+        None,
+    )
+    ");
 }
 
 /// 外側のhandlerへの中断が内側のhandleのフレームを通ると、そのフレームは内側のhandlerの状態を取り出して手放してから

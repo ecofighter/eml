@@ -8,7 +8,7 @@ use eml_nrt::image::Options;
 use eml_test_support::capture;
 
 use crate::common::native::{
-    agree, agree_lowered, call, clif, machine, native_options, native_unverified, program,
+    agree, agree_lowered, call, clif, machine, native, native_options, native_unverified, program,
     unverified,
 };
 
@@ -363,12 +363,26 @@ fn entry$main() -> unit {
 
 #[test]
 fn a_function_without_calls_agrees_with_the_vm() {
-    agree("fn entry$main() -> unit {\n  return ()\n}\n");
+    agree(MAIN);
+    let (out, end) = native(MAIN);
+    insta::assert_snapshot!(out, @"");
+    insta::assert_debug_snapshot!(end, @"
+    Ok(
+        None,
+    )
+    ");
 }
 
 #[test]
 fn a_lowered_function_without_calls_agrees_with_the_vm() {
-    agree_lowered("fn entry$main() -> unit {\n  return ()\n}\n");
+    agree_lowered(MAIN);
+    let (out, end) = native(MAIN);
+    insta::assert_snapshot!(out, @"");
+    insta::assert_debug_snapshot!(end, @"
+    Ok(
+        None,
+    )
+    ");
 }
 
 /// `text`のプログラムを`config`と`options`で流し、標準出力と、終了コードか誤りの文を返す。

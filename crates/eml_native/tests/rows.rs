@@ -9,7 +9,7 @@ use eml_nrt::{Kind, RunFault};
 use eml_rows::rows::{self, Value};
 use eml_rt::{Control, Ctx, Fast, Limits, Word};
 
-use crate::common::native::{agree, clif, host, machine, native_options, program};
+use crate::common::native::{agree, clif, host, machine, native, native_options, program};
 
 const MAIN: &str = "fn entry$main() -> unit {\n  return ()\n}\n";
 
@@ -186,8 +186,7 @@ fn the_rows_are_partitioned() {
 
 #[test]
 fn println_of_a_shown_int() {
-    agree(
-        "\
+    let text = "\
 fn entry$main() -> unit {
   let s.0: obj = extern \"Prelude.Show Int.show\"(42)
   let u.1: unit = extern Prelude.println(s.0) @\"main.em\":1:1
@@ -199,14 +198,23 @@ fn entry$main() -> unit {
   let w.7: unit = extern Prelude.println(c.6) @\"main.em\":3:1
   return w.7
 }
-",
-    );
+";
+    agree(text);
+    let (out, end) = native(text);
+    insta::assert_snapshot!(out, @"
+    42
+    -78
+    ");
+    insta::assert_debug_snapshot!(end, @"
+    Ok(
+        None,
+    )
+    ");
 }
 
 #[test]
 fn float_show_and_float_mod() {
-    agree(
-        "\
+    let text = "\
 fn entry$main() -> unit {
   let x.0: float = extern \"Prelude.Div Float.%\"(7.5, 2.0)
   let s.1: obj = extern \"Prelude.Show Float.show\"(x.0)
@@ -219,15 +227,25 @@ fn entry$main() -> unit {
   let w.8: unit = extern Prelude.println(r.7)
   return w.8
 }
-",
-    );
+";
+    agree(text);
+    let (out, end) = native(text);
+    insta::assert_snapshot!(out, @"
+    1.5
+    -1.5
+    nan
+    ");
+    insta::assert_debug_snapshot!(end, @"
+    Ok(
+        None,
+    )
+    ");
 }
 
 #[test]
 fn string_rows_borrow_their_arguments() {
     // `show`、`==`、`compare`は文字列を借りるので、呼び出しの後も同じ語をまた使える
-    agree(
-        "\
+    let text = "\
 layout Prelude.Bool { False, True }
 layout Prelude.Ordering { LT, EQ, GT }
 fn entry$main() -> unit {
@@ -261,8 +279,19 @@ b6:
   let w.15: unit = extern Prelude.println(s.14)
   return w.15
 }
-",
-    );
+";
+    agree(text);
+    let (out, end) = native(text);
+    insta::assert_snapshot!(out, @r#"
+    "12"
+    -1
+    123
+    "#);
+    insta::assert_debug_snapshot!(end, @"
+    Ok(
+        None,
+    )
+    ");
 }
 
 /// 失敗しうる行と戻らない行を持つ関数。
