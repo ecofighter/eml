@@ -1,4 +1,4 @@
--- native: skip (item 1: the depth limit is the thread's stack, not a word count)
+-- native: skip (深さの上限は語の数でなく、スレッドのスタックである。docs/spec/native.mdの「VMとの違い」の1)
 -- max-depth: 4096
 -- 1つのタスクは、深さの超過を続けて何度でも捕まえられる。着地の後は限度が元に戻る
 -- (docs/spec/vm.md の「`Async` のタスク」)。

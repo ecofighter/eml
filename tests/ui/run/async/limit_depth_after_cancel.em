@@ -1,4 +1,4 @@
--- native: skip (item 1: the depth limit is the thread's stack, not a word count)
+-- native: skip (深さの上限は語の数でなく、スレッドのスタックである。docs/spec/native.mdの「VMとの違い」の1)
 -- max-depth: 4096
 -- スコープに取り消されたタスクが `Cancelled` を受けた後でも、深さの超過は `ResourceLimit` として受け取れる
 -- (docs/spec/stdlib.md の「取り消し」)。

@@ -1,4 +1,4 @@
--- native-stats: skip (item 5: after a write spends the budget the native writer is queued ahead of the reader its completion wakes, so the reader makes one read fewer)
+-- native-stats: skip (書き込みが予算を使い切った後、ネイティブでは書き手が、書き込みの完了が起こす読み手より先に実行待ちの列に入るので、読み手の読む回数が1回少ない。docs/spec/native.mdの「VMとの違い」の5)
 -- chunked の本文を読む。大文字の `Chunked`、chunk の拡張、16進の大文字と小文字、読みをまたぐ 100 000 バイトの chunk、
 -- trailer を確かめる。`Content-Length` が一緒にあっても chunked で読み、trailer は `headers` に入れない
 -- (docs/spec/stdlib.md の「`Std.Http`」)

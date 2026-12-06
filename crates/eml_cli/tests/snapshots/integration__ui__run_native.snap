@@ -2,8 +2,6 @@
 source: crates/eml_cli/tests/ui.rs
 expression: counts
 ---
-accepted 640
+accepted 641
 skipped 5
-unlowered 2
-  GuiAddItemRaw
-  GuiCloseWindowRaw
+unlowered 0

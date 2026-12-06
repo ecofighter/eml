@@ -1,4 +1,4 @@
--- native: skip (item 1: the depth limit is the thread's stack, not a word count)
+-- native: skip (深さの上限は語の数でなく、スレッドのスタックである。docs/spec/native.mdの「VMとの違い」の1)
 -- max-depth: 4096
 -- spawnしたタスクの深さの超過はスコープの失敗になり、スコープが`ResourceLimit`のIOの失敗として起こし直す
 -- (docs/spec/stdlib.md の「`Std.Async`」)。

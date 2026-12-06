@@ -1,4 +1,4 @@
--- native-stats: skip (item 2: the native loop takes a compute job when the pass ends, before the tasks readied in that pass, so the peak differs)
+-- native-stats: skip (ネイティブのループは`compute`の仕事を通りの終わりに取り、その通りで準備のできたタスクより先に動かすので、`peak_objects`が違う。docs/spec/native.mdの「VMとの違い」の2)
 -- いくつものタスクがそれぞれ `compute` で待つ間も、worker はほかのタスクと仕事を動かす
 -- (docs/spec/stdlib.md の「`compute`」)。
 import Async (Async)
