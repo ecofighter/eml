@@ -369,7 +369,8 @@ main () = body ()
 }
 
 /// `eml_fatal`を通って終わるrun。割り込みで止まるrunは、エントリが記録した誤り (`FATAL_RECORDED`) の致命的な誤りの道を
-/// 通って終わる。サニタイザーの行はこのmoduleを飛ばす (docs/implementation/testing.mdの「`eml_native` の検証」)。
+/// 通って終わる。致命的な誤りの道のテストはmodule `fatal`に置く (docs/implementation/testing.mdの
+/// 「`eml_native` の検証」)。
 mod fatal {
     use super::*;
 

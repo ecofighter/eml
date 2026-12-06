@@ -360,7 +360,7 @@ internal clause Wide.op fn op$entry(e.0: cev, {}, f.48: float) -> tobj {{
     assert_eq!(native(&text), ("2.5\n".to_string(), Ok(None)));
 }
 
-/// 監査の失敗で終わるrun。ネイティブでは失敗の手順を通るので、AddressSanitizerのジョブは`fatal::`を飛ばす
+/// 監査の失敗で終わるrun。ネイティブでは失敗の手順を通るので、module `fatal`に置く
 /// (docs/implementation/testing.mdの「`eml_native` の検証」)。
 mod fatal {
     use super::*;

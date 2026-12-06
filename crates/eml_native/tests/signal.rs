@@ -354,8 +354,8 @@ main () =
     }
 }
 
-/// 止まりで終わる2つのworkerのrun。エントリが記録した誤りの致命的な誤りの道を通るので、AddressSanitizerのジョブは
-/// `fatal::`を飛ばす (docs/implementation/testing.mdの「`eml_native` の検証」)。
+/// 止まりで終わる2つのworkerのrun。エントリが記録した誤りの致命的な誤りの道を通るので、module `fatal`に置く
+/// (docs/implementation/testing.mdの「`eml_native` の検証」)。
 mod fatal {
     use eml_sched::Stop;
     use eml_sched::error::RunFault;

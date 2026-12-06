@@ -1075,7 +1075,8 @@ mod end {
         assert_eq!(failing.flushes(), 1);
     }
 
-    /// 漏らすヒープを持つテスト。LeakSanitizerを持つジョブは`fatal::`を飛ばす。
+    /// 漏らすヒープを持つテスト。AddressSanitizerのジョブは、`fatal::`をleakの検出を切ったstepで流す
+    /// (docs/implementation/testing.mdの「`eml_nrt`の検証」)。
     mod fatal {
         use super::*;
 

@@ -9,6 +9,10 @@ autotests = false
 [lib]
 doctest = false
 
+# `eml_asan`はAddressSanitizerのビルドの`RUSTFLAGS`だけが立てる (docs/implementation/testing.mdの「AddressSanitizer」)
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(eml_asan)'] }
+
 # Cranelift、eml_lir、eml_core_ir、eml_vm、eml_nativeには依存しない (docs/implementation/architecture.md の「crate の依存関係」)
 [dependencies]
 eml_cabi.workspace = true

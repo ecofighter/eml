@@ -1691,8 +1691,8 @@ mod stands {
         }
     }
 
-    /// `eml_fatal`へ進むテスト。AddressSanitizerのジョブは`-- --skip fatal::`でこれを飛ばす (docs/implementation/testing.mdの
-    /// 「`eml_nrt`の検証」)。
+    /// `eml_fatal`へ進むテスト。AddressSanitizerのジョブは、`fatal::`をleakの検出を切ったstepで流す
+    /// (docs/implementation/testing.mdの「`eml_nrt`の検証」)。
     mod fatal {
         use super::*;
 

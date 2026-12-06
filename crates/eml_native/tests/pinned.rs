@@ -1282,8 +1282,8 @@ main () =
     })
 }
 
-/// `eml_fatal`を通って終わるrun。サニタイザーの行はこのmoduleを飛ばす (docs/implementation/testing.mdの
-/// 「`eml_native` の検証」)。
+/// `eml_fatal`を通って終わるrun。致命的な誤りの道のテストはmodule `fatal`に置く
+/// (docs/implementation/testing.mdの「`eml_native` の検証」)。
 mod fatal {
     use super::*;
 

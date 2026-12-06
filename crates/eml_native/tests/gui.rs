@@ -893,8 +893,8 @@ fn progress_posts_from_off_main_work() {
     })
 }
 
-/// 割り込みで終わるrun。エントリが記録した誤りの致命的な誤りの道を通るので、AddressSanitizerのジョブは`fatal::`を
-/// 飛ばす (docs/implementation/testing.mdの「`eml_native` の検証」)。
+/// 割り込みで終わるrun。エントリが記録した誤りの致命的な誤りの道を通るので、module `fatal`に置く
+/// (docs/implementation/testing.mdの「`eml_native` の検証」)。
 mod fatal {
     use super::*;
 

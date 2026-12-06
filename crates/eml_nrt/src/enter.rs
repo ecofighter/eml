@@ -74,6 +74,12 @@ pub fn detached<M: Mode>(ctx: &Ctx<M>) -> bool {
     ctx.jmp().is_null() && ctx.runtime().is_null()
 }
 
+// AddressSanitizerの実行時ライブラリの関数。`void __asan_handle_no_return(void)`である
+#[cfg(eml_asan)]
+unsafe extern "C" {
+    fn __asan_handle_no_return();
+}
+
 crate::entries! {
     pub(crate) const ENTRIES;
 
@@ -89,6 +95,15 @@ crate::entries! {
         );
         // SAFETY: 呼ぶ側は生きている`Ctx`を渡す
         debug_assert!(!unsafe { (*ctx).jmp() }.is_null(), "eml_fatal outside eml_enter");
+        // longjmpが飛び越えるフレームのスタックの印を、AddressSanitizerに消させる。残すと、後でそのスタックを使う
+        // フレームが誤って報告されうる (docs/spec/native.mdの「`eml_fatal`」)
+        #[cfg(eml_asan)]
+        {
+            // SAFETY: 引数を取らず、今のスレッドのスタックの印を消すだけである。`eml_asan`はAddressSanitizerの
+            // ビルドにだけ立つので、その実行時ライブラリがこの記号を持つ。AddressSanitizerなしで立てれば、記号がなく
+            // リンクが失敗するだけである (docs/implementation/testing.mdの「AddressSanitizer」)
+            unsafe { __asan_handle_no_return() }
+        }
         // SAFETY: 呼ぶ側は`eml_enter`の中にいて、この枠は落とすものを持たない
         unsafe { arch::longjmp(ctx.cast(), (u64::from(code) << 32) | u64::from(site as u32)) }
     }

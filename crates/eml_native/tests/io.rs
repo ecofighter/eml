@@ -1863,7 +1863,7 @@ main () =
     }
 }
 
-/// `exit`で終わる2つのworkerのrun。致命的な誤りの道を通るので、AddressSanitizerのジョブは`fatal::`を飛ばす
+/// `exit`で終わる2つのworkerのrun。致命的な誤りの道を通るので、module `fatal`に置く
 /// (docs/implementation/testing.mdの「`eml_native` の検証」)。
 mod fatal {
     use super::*;

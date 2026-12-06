@@ -707,8 +707,8 @@ main () =
     assert_eq!(finished.placed_tasks, 1, "{finished:?}");
 }
 
-/// 2つ以上のworkerで、止まりか`exit`がほかのworkerを`eml_fatal`で切るrun。サニタイザーの行はこのmoduleを飛ばす
-/// (docs/spec/native.mdの「止める手順」、docs/implementation/testing.mdの「`eml_native` の検証」)。
+/// 2つ以上のworkerで、止まりか`exit`がほかのworkerを`eml_fatal`で切るrun。致命的な誤りの道のテストはmodule
+/// `fatal`に置く (docs/spec/native.mdの「止める手順」、docs/implementation/testing.mdの「`eml_native` の検証」)。
 mod fatal {
     use super::*;
 

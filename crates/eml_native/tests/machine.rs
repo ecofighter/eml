@@ -405,8 +405,8 @@ fn run_with(
     (out.contents(), finished)
 }
 
-/// runを致命的な誤りで終えるテスト。`eml_fatal`のlongjmpが飛び越えたフレームにはAddressSanitizerのスタックの印が
-/// 残るので、そのジョブは`fatal::`を飛ばす (docs/implementation/testing.md の「`eml_native` の検証」)。
+/// runを致命的な誤りで終えるテスト。致命的な誤りの道のテストはmodule `fatal`に置く
+/// (docs/implementation/testing.mdの「`eml_native` の検証」)。
 mod fatal {
     use eml_cabi::Linked;
     use eml_native::NativeMachine;

@@ -502,8 +502,8 @@ fn an_inner_handle_returns_through_each_resumption_of_an_outer_multi_operation()
     assert_eq!(stdout, "203\n");
 }
 
-/// 基本操作のエントリの失敗で終わるrun。ネイティブでは失敗の手順を通るので、AddressSanitizerのジョブは`fatal::`を
-/// 飛ばす (docs/implementation/testing.mdの「`eml_native` の検証」)。
+/// 基本操作のエントリの失敗で終わるrun。ネイティブでは失敗の手順を通るので、module `fatal`に置く
+/// (docs/implementation/testing.mdの「`eml_native` の検証」)。
 mod fatal {
     use super::*;
 
