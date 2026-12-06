@@ -161,4 +161,35 @@ mod tests {
         ));
         assert!(hosting.existing().is_none());
     }
+
+    /// driverに保留の操作があり、OSの源がなければ、メインのworkerの`Pending::run`の待ちは10 msまでである。保留が
+    /// ないか源があれば切らない (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
+    #[test]
+    fn the_main_workers_wait_is_capped_only_without_an_os_source() {
+        use eml_rt::{Done, Op, Submit};
+
+        use super::MAIN_POLL_CAP;
+
+        assert_eq!(MAIN_POLL_CAP, std::time::Duration::from_millis(10));
+        let (driver, poll) = Clock::Virtual.start().driver(None).unwrap();
+        assert!(poll.is_none());
+        let mut hosting = Hosting::new(Some(driver));
+        assert_eq!(hosting.poll_cap(), None);
+        let driver = hosting.driver.as_deref_mut().unwrap();
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
+        let Submit::Done(Ok(Done::Listener { handle, .. })) = driver.submit(1, Op::Listen { addr })
+        else {
+            panic!("the virtual listen ends at submit");
+        };
+        assert!(matches!(
+            driver.submit(2, Op::Accept { listener: handle }),
+            Submit::Pending
+        ));
+        assert_eq!(hosting.poll_cap(), Some(MAIN_POLL_CAP));
+        #[cfg(unix)]
+        {
+            hosting.poll = Some(crate::park::PollSource::Fd(0));
+            assert_eq!(hosting.poll_cap(), None);
+        }
+    }
 }

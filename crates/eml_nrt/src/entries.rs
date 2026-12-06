@@ -952,6 +952,43 @@ mod tests {
         }
     }
 
+    /// 節がevidenceの状態の欄を読み書きする手順を、エフェクトのエントリで踏む。`put`の節は状態を5にし、`get`の節は
+    /// 状態を取り出して`dup`し、欄に戻す。handlerの終わりは最後の状態を取り出して、evidenceを手放す。どのエントリも
+    /// 参照を移す先に1つずつ渡すので、終わりのヒープには何も残らない。Miriでも流す。
+    #[test]
+    fn the_effect_entries_read_and_write_an_evidence_state() {
+        use crate::effects::{
+            ev_last_state, ev_new, ev_set_state, ev_take_state, evv_enter, evv_get, evv_set,
+        };
+        use crate::heap::{eml_rt_decref, eml_rt_dup_slow};
+        let mut ctx = ctx();
+        let c: *mut Ctx<Fast> = &mut *ctx;
+        // SAFETY: 上と同じ。どの呼び出しも前提を満たす。`evv`は空から始まり、物体の参照は移る先に1つずつ渡し、
+        // 最後に手放す。状態の欄に置く値は即値である
+        unsafe {
+            let outer = evv_get(c);
+            let ev = ev_new(c, 0, 2, Word::imm(3), outer);
+            let installed = evv_enter(c, evv_get(c), ev);
+            evv_set(c, installed);
+            // `put 5`の節
+            ev_set_state(c, ev, Word::imm(5));
+            // `get ()`の節
+            let read = ev_take_state(c, ev);
+            eml_rt_dup_slow(c, read);
+            ev_set_state(c, ev, read);
+            assert_eq!(read, Word::imm(5));
+            evv_set(c, Word::UNIT);
+            // handlerの終わり
+            let last = ev_last_state(c, ev);
+            assert_eq!(last, Word::imm(5));
+            eml_rt_decref(c, last);
+            eml_rt_decref(c, read);
+            eml_rt_decref(c, ev);
+            assert_eq!(live(&mut *c), []);
+            assert_eq!((*c).take_fault(), None);
+        }
+    }
+
     /// 致命的な誤りの道を通るので、Miriでは流さない (docs/implementation/testing.mdの「`eml_nrt`の検証」)。
     #[cfg(not(miri))]
     mod fatal {

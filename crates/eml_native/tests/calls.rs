@@ -289,3 +289,168 @@ fn a_function_with_calls_has_the_same_code_in_two_programs() {
     let after = format!("{MAIN}{others}{CALLER}");
     assert_eq!(clif(&alone, "f"), clif(&after, "f"));
 }
+
+/// `make`が返すクロージャは、`first3`に1つめの引数だけを渡したものである。`apply &make(a, b)`の余る引数`b`を受けた
+/// クロージャは、まだ3つめの引数を待つ (docs/spec/core-ir.mdのeval/apply)。
+#[test]
+fn a_returned_function_can_still_wait_for_more_arguments() {
+    let text = "\
+fn main() -> unit {
+  let a.0: tobj = box 5
+  let b.1: tobj = box 6
+  let r.2: tobj = apply &make(a.0, b.1)
+  let c.3: tobj = box 7
+  let q.4: tobj = apply r.2(c.3)
+  let s.5: int = unbox q.4
+  decref q.4
+  let t.6: obj = extern \"Prelude.Show Int.show\"(s.5)
+  let u.7: unit = extern Prelude.println(t.6)
+  return u.7
+}
+fn first3(a.0: tobj, b.1: tobj, c.2: tobj) -> tobj {
+  decref b.1
+  decref c.2
+  return a.0
+}
+fn make(x.0: tobj) -> tobj {
+  let c.1: tobj = closure first3(x.0)
+  return c.1
+}
+";
+    assert_eq!(
+        crate::common::native::run_lir(text),
+        ("5\n".to_string(), Ok(()))
+    );
+}
+
+/// `first`は2つの引数のうち最初のものを返す。
+const FIRST: &str = "\
+fn first(a.0: tobj, b.1: tobj) -> tobj {
+  decref b.1
+  return a.0
+}
+";
+
+/// `make`は`first`に1つめの引数だけを渡したクロージャを返す。
+const MAKE: &str = "\
+fn make(x.0: tobj) -> tobj {
+  let c.1: tobj = closure first(x.0)
+  return c.1
+}
+";
+
+#[test]
+fn a_function_value_is_applied_like_a_closure_without_arguments() {
+    // 変数に入った関数の値で、等しい、足りない、余るの3つの場合を確かめる (docs/spec/core-ir.mdのeval/apply)
+    let text = format!(
+        "\
+fn main() -> unit {{
+  tail call each(&first, &make)
+}}
+fn each(f.0: tobj, m.1: tobj) -> unit {{
+  let a.2: tobj = box 10
+  let d.3: tobj = apply f.0(a.2)
+  let b.4: tobj = box 20
+  let q.5: tobj = apply d.3(b.4)
+  let r.6: int = unbox q.5
+  decref q.5
+  let s.7: obj = extern \"Prelude.Show Int.show\"(r.6)
+  let t.8: unit = extern Prelude.println(s.7)
+  let c.9: tobj = box 5
+  let e.10: tobj = box 6
+  let p.11: tobj = apply m.1(c.9, e.10)
+  let r.12: int = unbox p.11
+  decref p.11
+  let s.13: obj = extern \"Prelude.Show Int.show\"(r.12)
+  let t.14: unit = extern Prelude.println(s.13)
+  return t.14
+}}
+{FIRST}{MAKE}"
+    );
+    assert_eq!(
+        crate::common::native::run_lir(&text),
+        ("10\n5\n".to_string(), Ok(()))
+    );
+}
+
+/// 末尾の位置の`apply`で引数が足りなければ、作ったクロージャを返す。
+#[test]
+fn a_tail_apply_with_too_few_arguments_returns_a_closure() {
+    let text = format!(
+        "\
+fn main() -> unit {{
+  let a.0: tobj = box 5
+  let f.1: tobj = call partial(a.0)
+  let b.2: tobj = box 6
+  let r.3: tobj = apply f.1(b.2)
+  let n.4: int = unbox r.3
+  decref r.3
+  let s.5: obj = extern \"Prelude.Show Int.show\"(n.4)
+  let u.6: unit = extern Prelude.println(s.5)
+  return u.6
+}}
+fn partial(x.0: tobj) -> tobj {{
+  tail apply &first(x.0)
+}}
+{FIRST}"
+    );
+    assert_eq!(
+        crate::common::native::run_lir(&text),
+        ("5\n".to_string(), Ok(()))
+    );
+}
+
+/// `n`個のconsを作ってから捨てる。consは自分への末尾呼び出しのループで作るので、スタックは伸びず、ヒープだけが伸びる。
+fn cons_loop(n: u32) -> String {
+    format!(
+        "\
+layout Bool {{ False, True }}
+layout List {{ Nil, Cons(tobj, tobj) }}
+fn main() -> unit {{
+  let r.0: unit = call build({n}, #0)
+  return r.0
+}}
+fn build(n.0: int, acc.1: tobj) -> unit {{
+  let d.2: enum = extern \"Prelude.Eq Int.==\"(n.0, 0)
+  switch d.2 Bool {{ #0 -> b1, #1 -> b2 }}
+b1:
+  let m.3: int = extern \"Prelude.Num Int.-\"(n.0, 1)
+  let c.4: tobj = con List #1(#0, acc.1)
+  tail call build(m.3, c.4)
+b2:
+  decref acc.1
+  return ()
+}}
+"
+    )
+}
+
+/// 確保量の上限で、次の安全点で止まる。上限は実行のヒープの最初のページより大きくし、小さいループは同じ上限の中で
+/// 終わることも確かめる (docs/spec/object-model.mdの「実行の制御」)。
+#[test]
+fn a_growing_heap_hits_the_memory_limit() {
+    for debug_heap in [true, false] {
+        let run = |n: u32| {
+            let control = std::sync::Arc::new(eml_rt::Control::new(eml_rt::Limits {
+                max_bytes: 4 * 0x1_0000,
+                ..eml_rt::Limits::default()
+            }));
+            let config = eml_nrt::RunConfig::default()
+                .with_debug_heap(debug_heap)
+                .with_control(control);
+            eml_test_support::execute_on(
+                &program(&cons_loop(n)),
+                &config,
+                eml_test_support::capture(),
+                eml_test_support::Engine::Native,
+            )
+            .1
+        };
+        assert!(run(100).is_ok(), "debug_heap = {debug_heap}");
+        assert_eq!(
+            run(1_000_000).unwrap_err().to_string(),
+            "the memory limit is exceeded in `build`",
+            "debug_heap = {debug_heap}"
+        );
+    }
+}

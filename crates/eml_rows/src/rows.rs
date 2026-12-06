@@ -1060,4 +1060,137 @@ mod tests {
             }
         }
     }
+
+    /// 失敗しない行は、確保量の上限を使い切った`Ctx`でも`Ok`を返す。表の行は、どれもその行の関数で呼ぶ。表は、物体を
+    /// 返して失敗しないすべての行を持つ。除くのは行の関数を持たない3つで、`Par`はexternの命令でなく、`NetPeerAddr`と
+    /// `StreamSource`はタスクの行である。
+    #[test]
+    fn infallible_rows_return_ok_on_an_exhausted_budget() {
+        let limits = Limits {
+            max_bytes: 0,
+            ..Limits::default()
+        };
+        let host = StdHost::new(
+            Box::new(io::sink()),
+            Box::new(io::sink()),
+            Default::default(),
+            Buffering::Line,
+        );
+        let mut ctx =
+            Ctx::<Fast>::new(Arc::new(Control::new(limits)), HostRef::new(Arc::new(host)));
+        // SAFETY: 引数は行の種類に合い、物体は生きている。行は消費する引数を受け取り、どの引数も1回しか渡さない
+        unsafe {
+            assert_eq!(ctx.bytes_make(0, 0), Err(Fault::Stopped(Stop::MemoryLimit)));
+            let unit = Word::UNIT.bits() as i64;
+            let s = |ctx: &mut Ctx<Fast>, text: &str| ctx.fresh_string(text);
+            let b = |ctx: &mut Ctx<Fast>, text: &str| {
+                let s = ctx.fresh_string(text);
+                ctx.bytes_of_string(s).unwrap()
+            };
+            let array = |ctx: &mut Ctx<Fast>| {
+                let m = ctx.array_empty(true).unwrap();
+                ctx.array_freeze(m).unwrap()
+            };
+            let mut_array = |ctx: &mut Ctx<Fast>| ctx.array_empty(true).unwrap();
+            let unboxed = |ctx: &mut Ctx<Fast>| {
+                let m = ctx.unboxed_empty(true).unwrap();
+                ctx.unboxed_freeze(m).unwrap()
+            };
+            let mut_unboxed = |ctx: &mut Ctx<Fast>| ctx.unboxed_empty(true).unwrap();
+            let (concat_a, concat_b) = (s(&mut ctx, "ab"), s(&mut ctx, "cd"));
+            let shown = s(&mut ctx, "a\"b");
+            let pushed = s(&mut ctx, "ab");
+            let (append_a, append_b) = (b(&mut ctx, "ab"), b(&mut ctx, "cd"));
+            let text = s(&mut ctx, "ab");
+            let bytes = b(&mut ctx, "ab");
+            let frozen = array(&mut ctx);
+            let thawed = mut_array(&mut ctx);
+            let frozen_unboxed = unboxed(&mut ctx);
+            let thawed_unboxed = mut_unboxed(&mut ctx);
+            let filled_float = mut_unboxed(&mut ctx);
+            let filled_int = mut_unboxed(&mut ctx);
+            let table: Vec<(Extern, Result<Word, RunFault>)> = vec![
+                (Extern::IntShow, IntShow(&mut ctx, -42)),
+                (Extern::CharShow, CharShow(&mut ctx, 'x' as i64)),
+                (Extern::CharDisplay, CharDisplay(&mut ctx, 'x' as i64)),
+                // `ByteDisplay`の行の関数は`IntShow`である
+                (Extern::ByteDisplay, IntShow(&mut ctx, 200)),
+                (Extern::FloatShow, FloatShow(&mut ctx, 1.5)),
+                (Extern::StrConcat, StrConcat(&mut ctx, concat_a, concat_b)),
+                (Extern::StrShow, StrShow(&mut ctx, shown)),
+                (Extern::StrPush, StrPush(&mut ctx, 'c' as i64, pushed)),
+                (Extern::BytesEmpty, BytesEmpty(&mut ctx, unit)),
+                (
+                    Extern::BytesAppend,
+                    BytesAppend(&mut ctx, append_a, append_b),
+                ),
+                (Extern::BytesOfString, BytesOfString(&mut ctx, text)),
+                (Extern::BytesPush, BytesPush(&mut ctx, 7, bytes)),
+                (Extern::ArrayThaw, ArrayThaw(&mut ctx, frozen)),
+                (Extern::MutArrayEmpty, MutArrayEmpty(&mut ctx, unit)),
+                (Extern::MutArrayFreeze, MutArrayFreeze(&mut ctx, thawed)),
+                (
+                    Extern::UnboxedArrayThaw,
+                    UnboxedArrayThaw(&mut ctx, frozen_unboxed),
+                ),
+                (
+                    Extern::MutUnboxedArrayEmpty,
+                    MutUnboxedArrayEmpty(&mut ctx, unit),
+                ),
+                (
+                    Extern::MutUnboxedArrayFreeze,
+                    MutUnboxedArrayFreeze(&mut ctx, thawed_unboxed),
+                ),
+                (
+                    Extern::MutUnboxedArrayFillFloat,
+                    MutUnboxedArrayFillFloat(&mut ctx, filled_float, 0.5),
+                ),
+                (
+                    Extern::MutUnboxedArrayFillInt,
+                    MutUnboxedArrayFillInt(&mut ctx, filled_int, 3),
+                ),
+            ];
+            let without_a_row_function = [Extern::Par, Extern::NetPeerAddr, Extern::StreamSource];
+            let infallible: HashSet<Extern> = Extern::ALL
+                .iter()
+                .copied()
+                .filter(|row| {
+                    let row = row.row();
+                    !row.faults && matches!(row.ret, OpRet::Repr(Repr::Obj | Repr::TObj))
+                })
+                .filter(|row| !without_a_row_function.contains(row))
+                .collect();
+            let listed: HashSet<Extern> = table.iter().map(|(row, _)| *row).collect();
+            assert_eq!(listed.len(), table.len());
+            assert_eq!(listed, infallible);
+            for (row, result) in &table {
+                assert!(result.is_ok(), "{row:?}: {result:?}");
+            }
+        }
+    }
+
+    /// Floatの行とIntの行は、配列の要素の同じビットを読み書きする。どの行もその行の関数で呼ぶ。
+    #[test]
+    fn unboxed_float_row_functions_keep_their_bits() {
+        // 正規のNaNではないので、NaNを正規化する変換があればビットが変わる
+        const BITS: u64 = 0x7ff8_0000_dead_beef;
+        let nan = f64::from_bits(BITS);
+        assert!(nan.is_nan() && BITS != f64::NAN.to_bits());
+        let mut ctx = ctx_on(Capture::default());
+        // SAFETY: 引数は行の種類に合い、配列は生きている。setの行は配列を消費して返し、getの行は借りる
+        unsafe {
+            let a = UnboxedArrayMakeInt(&mut ctx, 2, 0).unwrap();
+            let a = UnboxedArraySetFloat(&mut ctx, a, 0, nan).unwrap();
+            let a = UnboxedArraySetInt(&mut ctx, a, 1, BITS as i64).unwrap();
+            for i in 0..2 {
+                let x = UnboxedArrayGetFloat(&mut ctx, a, i).unwrap();
+                assert_eq!(x.to_bits(), BITS, "element {i}");
+                assert_eq!(
+                    UnboxedArrayGetInt(&mut ctx, a, i),
+                    Ok(BITS as i64),
+                    "element {i}"
+                );
+            }
+        }
+    }
 }

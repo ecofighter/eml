@@ -547,6 +547,14 @@ pub fn run_unverified(text: &str) -> (String, Result<(), RuntimeError>) {
     (out, result.map(|_| ()))
 }
 
+/// 手書きのLIRを`Reuse`までのパスに通してverifierにかけ、`run_lir_stats`と同じく流す。構造体はソースから作られない
+/// ので、構造体を持つ手書きのLIRはこの形で流す。
+pub fn run_lowered_stats(text: &str) -> (String, Result<RunStats, RuntimeError>) {
+    let mut program = parsed(text);
+    eml_lir::passes_until(&mut program, eml_lir::Pass::Reuse);
+    run_both(&trust(program))
+}
+
 /// emlのソースをコンパイルし、`run_lir_stats`と同じく流す。
 pub fn run_source_stats(source: &str) -> (String, Result<RunStats, RuntimeError>) {
     run_both(&eml_test_support::lir(source))

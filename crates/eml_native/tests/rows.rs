@@ -590,6 +590,40 @@ mod fatal {
     }
 
     #[test]
+    fn every_failing_pair_gives_the_eml_rt_fault_text() {
+        // `eml_rt::externs`の関数が誤りを返す組では、行は算術の失敗を置いて上げる。関数`r<i>`の行は位置を持たないので、
+        // 誤りは関数を名指す
+        let mut m = machine();
+        m.load(
+            &program(&super::one_row_functions()),
+            &eml_cabi::Linked::default(),
+        )
+        .unwrap_or_else(|error| panic!("{error:?}"));
+        let mut failed = 0;
+        for Case {
+            ext,
+            name,
+            args,
+            expected,
+        } in super::every_eml_rt_case()
+        {
+            let Err(fault) = expected else { continue };
+            // SAFETY: R-5: `r<i>`は物体を取らないインラインの行を1つ呼ぶだけで、エフェクトを使わない。
+            // `Bool`の行には範囲の外の値も渡すが、その行は語を比べるだけで`switch`を持たない
+            let got = unsafe { m.call(&name, &args, native_options()) }
+                .map_err(|error| error.to_string());
+            assert_eq!(
+                got,
+                Err(format!("{fault} in `{name}`")),
+                "`{ext:?}` {args:?}"
+            );
+            failed += 1;
+        }
+        m.close();
+        assert!(failed > 0);
+    }
+
+    #[test]
     fn an_overflow_reports_its_position() {
         let text = "\
 fn entry$main() -> unit {
@@ -780,4 +814,177 @@ fn the_inline_table_is_the_vm_arithmetic_list_without_float_mod() {
     rows.sort_by_key(|row| *row as usize);
     expected.sort_by_key(|row| *row as usize);
     assert_eq!(rows, expected);
+}
+
+/// `Bool`、`Ordering`、`IOErrorKind`のタグの定数が`eml_rt::externs`と`eml_lir`で同じであること。比べる行は
+/// `eml_rt`の関数が返すタグを返し、ネイティブのコードはそれを`eml_lir`の配置のタグとして`switch`で読むので、これに頼る
+/// (docs/spec/object-model.mdの「語の ABI」)。
+#[test]
+fn the_tag_constants_agree() {
+    use eml_rt::externs;
+    assert_eq!(externs::FALSE, i64::from(eml_lir::FALSE));
+    assert_eq!(externs::TRUE, i64::from(eml_lir::TRUE));
+    assert_eq!(externs::LT, i64::from(eml_lir::LT));
+    assert_eq!(externs::EQ, i64::from(eml_lir::EQ));
+    assert_eq!(externs::GT, i64::from(eml_lir::GT));
+    assert_eq!(externs::IO_NOT_FOUND, i64::from(eml_lir::IO_NOT_FOUND));
+    assert_eq!(
+        externs::IO_PERMISSION_DENIED,
+        i64::from(eml_lir::IO_PERMISSION_DENIED)
+    );
+    assert_eq!(
+        externs::IO_NOT_AVAILABLE,
+        i64::from(eml_lir::IO_NOT_AVAILABLE)
+    );
+    assert_eq!(externs::IO_NOT_UTF8, i64::from(eml_lir::IO_NOT_UTF8));
+    assert_eq!(externs::IO_OTHER, i64::from(eml_lir::IO_OTHER));
+}
+
+/// `INLINE`の行`ext`を引数`args`に当てたときの、`eml_rt::externs`の関数の答え。インラインの行はどれも、その関数の1つか、
+/// 引数をそのまま返す移しである。
+fn eml_rt_answer(ext: Extern, args: &[Arg]) -> Result<Arg, RunFault> {
+    use eml_rt::externs;
+    let int = |i: usize| {
+        let Arg::I64(n) = args[i] else {
+            panic!("argument {i} of `{ext:?}` is not an int")
+        };
+        n
+    };
+    let float = |i: usize| {
+        let Arg::F64(x) = args[i] else {
+            panic!("argument {i} of `{ext:?}` is not a float")
+        };
+        x
+    };
+    let checked = |r: Result<i64, eml_rt::ArithFault>| r.map(Arg::I64).map_err(RunFault::from);
+    let word = |n: i64| Ok(Arg::I64(n));
+    let real = |x: f64| Ok(Arg::F64(x));
+    match ext {
+        Extern::IntAdd => checked(externs::int_add(int(0), int(1))),
+        Extern::IntSub => checked(externs::int_sub(int(0), int(1))),
+        Extern::IntMul => checked(externs::int_mul(int(0), int(1))),
+        Extern::IntDiv | Extern::ByteDiv => checked(externs::int_div(int(0), int(1))),
+        Extern::IntMod | Extern::ByteMod => checked(externs::int_rem(int(0), int(1))),
+        Extern::IntNeg => checked(externs::int_negate(int(0))),
+        Extern::IntEq | Extern::CharEq | Extern::ByteEq => word(externs::int_eq(int(0), int(1))),
+        Extern::IntNe | Extern::CharNe | Extern::ByteNe => word(externs::int_ne(int(0), int(1))),
+        Extern::IntLt | Extern::CharLt | Extern::ByteLt => word(externs::int_lt(int(0), int(1))),
+        Extern::IntLe | Extern::CharLe | Extern::ByteLe => word(externs::int_le(int(0), int(1))),
+        Extern::IntGt | Extern::CharGt | Extern::ByteGt => word(externs::int_gt(int(0), int(1))),
+        Extern::IntGe | Extern::CharGe | Extern::ByteGe => word(externs::int_ge(int(0), int(1))),
+        Extern::IntCompare | Extern::CharCompare | Extern::ByteCompare => {
+            word(externs::int_compare(int(0), int(1)))
+        }
+        Extern::CharToInt | Extern::ByteToInt | Extern::CharOfByte => word(int(0)),
+        Extern::FloatAdd => real(externs::float_add(float(0), float(1))),
+        Extern::FloatSub => real(externs::float_sub(float(0), float(1))),
+        Extern::FloatMul => real(externs::float_mul(float(0), float(1))),
+        Extern::FloatDiv => real(externs::float_div(float(0), float(1))),
+        Extern::FloatNeg => real(externs::float_negate(float(0))),
+        Extern::FloatEq => word(externs::float_eq(float(0), float(1))),
+        Extern::FloatNe => word(externs::float_ne(float(0), float(1))),
+        Extern::FloatLt => word(externs::float_lt(float(0), float(1))),
+        Extern::FloatLe => word(externs::float_le(float(0), float(1))),
+        Extern::FloatGt => word(externs::float_gt(float(0), float(1))),
+        Extern::FloatGe => word(externs::float_ge(float(0), float(1))),
+        Extern::BoolEq => word(externs::bool_eq(int(0), int(1))),
+        Extern::BoolNe => word(externs::bool_ne(int(0), int(1))),
+        _ => panic!("`{ext:?}` is not an inline row"),
+    }
+}
+
+/// 行`ext`の引数の組と、`eml_rt::externs`の答え。組は、`int`と`enum`の引数には`INTS`を、`float`の引数には`floats()`を
+/// 並べたすべての組み合わせである。
+fn eml_rt_cases(ext: Extern) -> Vec<(Vec<Arg>, Result<Arg, RunFault>)> {
+    let mut combos: Vec<Vec<Arg>> = vec![Vec::new()];
+    for &repr in ext.row().params {
+        let values: Vec<Arg> = match repr {
+            Repr::Float => floats().into_iter().map(Arg::F64).collect(),
+            _ => INTS.into_iter().map(Arg::I64).collect(),
+        };
+        combos = combos
+            .into_iter()
+            .flat_map(|combo| {
+                values.iter().map(move |&v| {
+                    let mut next = combo.clone();
+                    next.push(v);
+                    next
+                })
+            })
+            .collect();
+    }
+    combos
+        .into_iter()
+        .map(|args| {
+            let expected = eml_rt_answer(ext, &args);
+            (args, expected)
+        })
+        .collect()
+}
+
+/// `INLINE`のすべての行の、引数の組と`eml_rt::externs`の答え。
+fn every_eml_rt_case() -> Vec<Case> {
+    let mut all = Vec::new();
+    for (i, &(ext, _)) in INLINE.iter().enumerate() {
+        for (args, expected) in eml_rt_cases(ext) {
+            all.push(Case {
+                ext,
+                name: format!("r{i}"),
+                args,
+                expected,
+            });
+        }
+    }
+    all
+}
+
+/// `INLINE`の行のうち`group`が真を返す行の、`eml_rt::externs`の関数が値を返す組をネイティブのコードで流し、同じ値に
+/// なることを確かめて、比べた組の数を返す。失敗する組は`fatal::every_failing_pair_gives_the_eml_rt_fault_text`が
+/// 確かめる。
+fn agree_with_eml_rt(group: impl Fn(Extern) -> bool) -> usize {
+    let mut m = machine();
+    m.load(&program(&one_row_functions()), &eml_cabi::Linked::default())
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let mut compared = 0;
+    for Case {
+        ext,
+        name,
+        args,
+        expected,
+    } in every_eml_rt_case()
+    {
+        if !group(ext) {
+            continue;
+        }
+        let Ok(expected) = expected else { continue };
+        // SAFETY: R-5: `r<i>`は物体を取らないインラインの行を1つ呼ぶだけで、エフェクトを使わない。
+        // `Bool`の行には範囲の外の値も渡すが、その行は語を比べるだけで`switch`を持たない
+        let got = unsafe { m.call(&name, &args, native_options()) }
+            .unwrap_or_else(|error| panic!("`{ext:?}` {args:?}: {error}"));
+        assert_eq!(
+            got.iter().copied().map(bits).collect::<Vec<_>>(),
+            [bits(expected)],
+            "`{ext:?}` {args:?}: {got:?}, expected {expected:?}"
+        );
+        compared += 1;
+    }
+    m.close();
+    compared
+}
+
+/// 2つのテストはどちらも2000より多くの組を比べるので、合わせて4000より多くの組を比べる。
+mod every_inline_row_agrees_with_eml_rt {
+    use super::{agree_with_eml_rt, int_or_float};
+
+    #[test]
+    fn int_and_float_rows() {
+        let compared = agree_with_eml_rt(int_or_float);
+        assert!(compared > 2000, "{compared}");
+    }
+
+    #[test]
+    fn char_byte_and_bool_rows() {
+        let compared = agree_with_eml_rt(|ext| !int_or_float(ext));
+        assert!(compared > 2000, "{compared}");
+    }
 }

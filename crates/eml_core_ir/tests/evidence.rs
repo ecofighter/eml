@@ -1501,3 +1501,39 @@ internal uniform from 0 fn h$return($r.0: obj, p.1: unit) -> obj {
     }
     ");
 }
+
+/// EPの補助の関数は決まった名前でLIRに出て、ほかの名前の写しを持たない。ネイティブのコードはエントリでタスクの上限を
+/// 起こすかを`eml_lir::ep_helper`でこの名前から決めるので、`compose$$uniform`のような写しができると、その写しの
+/// エントリで起こしてしまう (docs/spec/native.mdの「タスクの上限」)。
+#[test]
+fn the_ep_helpers_keep_their_names() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/ui/run/effects/mask_multi.em");
+    let text = std::fs::read_to_string(path).unwrap();
+    let program = eml_test_support::lir(&text);
+    let mut helpers: Vec<&str> = program
+        .functions
+        .iter()
+        .map(|f| f.name.as_str())
+        .filter(|name| {
+            ["id$", "compose$", "prompt$", "resume$", "rewind$", "mask$["]
+                .iter()
+                .any(|helper| name.contains(helper))
+        })
+        .collect();
+    helpers.sort_unstable();
+    assert_eq!(
+        helpers,
+        [
+            "compose$",
+            "id$",
+            "mask$[Name]",
+            "prompt$",
+            "resume$",
+            "rewind$"
+        ]
+    );
+    for name in helpers {
+        assert!(eml_lir::ep_helper(name), "{name}");
+    }
+}

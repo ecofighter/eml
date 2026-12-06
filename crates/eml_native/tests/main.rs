@@ -28,5 +28,7 @@ mod rows;
 mod run;
 mod seat;
 mod signal;
+mod structs;
 mod tasks;
+mod variants;
 mod workers;

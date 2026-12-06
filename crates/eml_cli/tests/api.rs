@@ -315,6 +315,12 @@ fn default_limits_bound_the_depth_and_the_memory() {
     assert!(limits.max_bytes < usize::MAX);
 }
 
+/// `eml run`の既定のrunはworkerを1つだけ持つ。
+#[test]
+fn default_limits_run_one_worker() {
+    assert_eq!(eml_cli::default_limits().workers, 1);
+}
+
 /// REPL の確保量の上限は `eml run` の半分 (物理メモリの 40%) である。回復が古いヒープと写しを同時に持っても、
 /// `eml run` と同じ 80% に収めるため (docs/spec/repl.md の「コマンドライン」)。
 #[test]

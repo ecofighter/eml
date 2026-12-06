@@ -1,5 +1,6 @@
 mod claims;
 mod clock;
+mod config;
 mod drive;
 mod end;
 mod gates;

@@ -885,3 +885,143 @@ unsafe fn chain_lins(ctx: *mut Ctx<Fast>, visit: &mut Visit<Vec<bool>>) {
         }
     }
 }
+
+const SHOW_FLOAT: &str = "\
+fn show(x.0: float) -> unit {
+  let s.1: obj = extern \"Prelude.Show Float.show\"(x.0)
+  let u.2: unit = extern Prelude.println(s.1)
+  return u.2
+}
+";
+
+/// 捕まえた`float`は生の語のまま持つので、箱を作らない。箱は一様な引数と結果の2つだけである
+/// (docs/spec/object-model.mdの「クロージャ」)。
+#[test]
+fn a_closure_keeps_a_float_capture_raw() {
+    let text = format!(
+        "\
+fn main() -> unit {{
+  let c.0: tobj = closure scale(2.5)
+  let b.1: tobj = box 4.0
+  let r.2: tobj = apply c.0(b.1)
+  let x.3: float = unbox r.2
+  decref r.2
+  tail call show(x.3)
+}}
+fn scale(k.0: float, x.1: tobj) -> tobj {{
+  let y.2: float = unbox x.1
+  decref x.1
+  let z.3: float = extern \"Prelude.Num Float.*\"(k.0, y.2)
+  let r.4: tobj = box z.3
+  return r.4
+}}
+{SHOW_FLOAT}"
+    );
+    let (out, stats) = crate::common::native::run_lir_stats(&text);
+    let stats = stats.unwrap();
+    assert_eq!(out, "10.0\n");
+    assert_eq!(stats.boxes, 2, "{stats:?}");
+}
+
+/// 値として使う構築子は型ごとのinstance (`$con$Some@[Int]`) で、一様なABIを持つので、`apply`は変換しない
+/// (docs/spec/lir.mdの「関数の ABI」)。`box`は`apply`に渡す`Int`の箱で、`Some`のフィールドはその箱をそのまま受ける。
+#[test]
+fn a_constructor_value_applied_through_apply_does_not_convert() {
+    let text = "data Box a = | Box a\n\nhide : Int -> a -> <Panic> Box a\nhide n x = if n <= 0 then Box x else hide (n - 1) x\n\nget : Option Int -> Int\nget o = match o with\n  | Some n -> n\n  | None -> 0\n\nloop : (Int -> Option Int) -> Int -> Int -> <Panic> Int\nloop f i acc = if i == 0 then acc else loop f (i - 1) (acc + get (f i))\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box f = hide 0 Some\n  println (show (loop f 1000 0))";
+    let (out, result) = crate::common::native::run_stats(text);
+    assert_eq!(out, "500500\n", "{result:?}");
+    let stats = result.unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!((stats.boxes, stats.unboxes), (1000, 1000), "{stats:?}");
+}
+
+/// 構造体を1つ捕まえたクロージャは、その葉を生の語で持つ。捕まえた値より後ろの引数は一様な1語なので、`float`の引数を
+/// 箱で受ける。
+#[test]
+fn a_closure_over_a_struct_capture_takes_a_float_argument() {
+    let text = format!(
+        "\
+layout V {{ V(float, float) }}
+fn main() -> unit {{
+  let v.0: V{{float, float}} = con V #0(3.0, 4.0)
+  let c.1: tobj = closure dot(v.0)
+  let x.2: float = apply c.1(2.0)
+  let u.3: unit = call show(x.2)
+  return u.3
+}}
+internal uniform from 1 fn dot(v.0: V{{float, float}}, k.1: float) -> float {{
+  unpack v.0 V #0(x.2: float, y.3: float)
+  let s.4: float = extern \"Prelude.Num Float.+\"(x.2, y.3)
+  let p.5: float = extern \"Prelude.Num Float.*\"(s.4, k.1)
+  return p.5
+}}
+{SHOW_FLOAT}"
+    );
+    let (out, stats) = crate::common::native::run_lowered_stats(&text);
+    stats.unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(out, "14.0\n");
+}
+
+/// `MAKE_ADD`の`make`が返すクロージャ。`int`の捕獲を生の語で持ち、後の引数を一様に受ける。
+const MAKE_ADD: &str = "\
+fn make(x.0: tobj) -> tobj {
+  let n.1: int = unbox x.0
+  decref x.0
+  let c.2: tobj = closure add(n.1)
+  return c.2
+}
+fn add(a.0: int, s.1: obj, b.2: tobj) -> unit {
+  let y.3: int = unbox b.2
+  decref b.2
+  let n.4: int = extern \"Prelude.Num Int.+\"(a.0, y.3)
+  let m.5: obj = extern \"Prelude.Show Int.show\"(n.4)
+  let r.6: obj = extern \"Prelude.++\"(s.1, m.5)
+  let u.7: unit = extern Prelude.println(r.6)
+  return u.7
+}
+";
+
+/// 1つの`apply`が`make`と、`make`の返すクロージャの両方に引数を渡す。余る引数は適用が預かる。`leave`の中で`exit`
+/// すると、巻き戻しは預かった参照の引数を手放す。参照の引数は`++`で作った文字列なので、手放さなければ検査モードが
+/// リークとして報告する。余る引数が2つあるので、巻き戻しは`leave`のフレームと、残る引数ごとの補助のフレーム2つを外す
+/// (docs/spec/native.mdの「VMとの違い」の3)。
+#[test]
+fn apply_rest_releases_its_reference_arguments_on_unwinding() {
+    let text = format!(
+        "\
+fn main() -> unit {{
+  let s.0: obj = const \"sum \"
+  let a.1: tobj = box 1
+  let b.2: tobj = box 2
+  let u.3: unit = apply &make(a.1, s.0, b.2)
+  return u.3
+}}
+{MAKE_ADD}"
+    );
+    let (out, stats) = crate::common::native::run_lir_stats(&text);
+    stats.unwrap();
+    assert_eq!(out, "sum 3\n");
+
+    let exiting = format!(
+        "\
+fn main() -> unit {{
+  let a.0: obj = const \"sum\"
+  let b.1: obj = const \" \"
+  let s.2: obj = extern \"Prelude.++\"(a.0, b.1)
+  let x.3: tobj = box 1
+  let y.4: tobj = box 2
+  tail apply &leave(x.3, s.2, y.4)
+}}
+fn leave(x.0: tobj) -> tobj {{
+  let z.1: unit = extern Prelude.exit(3)
+  let n.2: int = unbox x.0
+  decref x.0
+  let c.3: tobj = closure add(n.2)
+  return c.3
+}}
+{MAKE_ADD}"
+    );
+    let (out, stats) = crate::common::native::run_lir_stats(&exiting);
+    let stats = stats.unwrap();
+    assert_eq!(out, "");
+    assert_eq!(stats.unwound_frames, 3, "{stats:?}");
+}

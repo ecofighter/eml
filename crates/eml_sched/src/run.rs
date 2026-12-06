@@ -1145,4 +1145,19 @@ mod tests {
             })
         );
     }
+
+    /// 静止で仕事を待てる残りは、runの最初の静止が決めた1つの期限から測る。後の静止はその期限までの残りを受け取り、
+    /// 期限の後では0を受け取る (docs/spec/scheduler.mdの「runの終わり」)。
+    #[test]
+    fn every_quiescence_wait_shares_one_job_deadline() {
+        use std::time::Duration;
+
+        let control = Arc::new(Control::new(Limits::default()));
+        let run =
+            Run::new(control, 2, Clock::Virtual.start()).with_io(None, Duration::from_secs(1));
+        let ms = Duration::from_millis;
+        assert_eq!(run.job_wait(ms(10)), ms(1000));
+        assert_eq!(run.job_wait(ms(400)), ms(610));
+        assert_eq!(run.job_wait(ms(2000)), Duration::ZERO);
+    }
 }

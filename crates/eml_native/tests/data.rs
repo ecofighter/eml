@@ -763,3 +763,122 @@ fn the_yielding_struct_program_releases_the_dummy() {
     )
     ");
 }
+
+/// `default`はフィールドを束縛しないので、行き先は値を`decref`で手放す。
+#[test]
+fn a_value_with_fields_that_goes_to_the_default_is_released() {
+    let text = "\
+layout Option { None, Some(tobj) }
+fn main() -> unit {
+  let s.0: obj = const \"field\"
+  let d.1: tobj = con Option #1(s.0)
+  switch d.1 Option { #0 -> b1, _ -> b2 }
+b1:
+  decref d.1
+  return ()
+b2:
+  decref d.1
+  let s.2: obj = const \"default\"
+  let o.3: unit = extern Prelude.println(s.2)
+  return o.3
+}
+";
+    assert_eq!(
+        crate::common::native::run_lir(text),
+        ("default\n".to_string(), Ok(()))
+    );
+}
+
+/// 同じ文字列を2つのフィールドに持つ箱を`release`で手放すと、どちらのフィールドも参照を受け取る。文字列のリテラルは
+/// 不死なので、`show`で作った文字列をフィールドに入れ、解放の誤りが検査モードに見えるようにする。
+#[test]
+fn a_release_keeps_one_value_in_two_fields_twice() {
+    let text = "\
+layout (,) { (,)(tobj, tobj) }
+fn main() -> unit {
+  let s.0: obj = extern \"Prelude.Show Int.show\"(7)
+  dup s.0
+  let d.1: obj = con (,) #0(s.0, s.0)
+  unpack d.1 (,) #0(x.2: obj, y.3: obj)
+  release d.1 (,) #0(x.2, y.3)
+  let t.4: obj = extern Prelude.++(x.2, y.3)
+  let o.5: unit = extern Prelude.println(t.4)
+  return o.5
+}
+";
+    assert_eq!(
+        crate::common::native::run_lir(text),
+        ("77\n".to_string(), Ok(()))
+    );
+}
+
+#[test]
+fn a_drop_of_a_raw_value_does_nothing() {
+    let text = "\
+fn main() -> unit {
+  let n.0: int = extern \"Prelude.Num Int.+\"(1, 1)
+  let u.1: unit = drop n.0
+  let v.2: unit = drop #2
+  return v.2
+}
+";
+    assert_eq!(
+        crate::common::native::run_lir(text),
+        (String::new(), Ok(()))
+    );
+}
+
+#[test]
+fn an_int_variable_switch_matches_negative_and_wide_keys() {
+    fn pick(n: i64) -> String {
+        let text = format!(
+            "\
+fn main() -> unit {{
+  let n.0: int = extern \"Prelude.Num Int.+\"({n}, 0)
+  switch n.0 {{ -3 -> b1, 5000000000 -> b2, _ -> b3 }}
+b1:
+  let s.1: obj = const \"negative\"
+  let o.2: unit = extern Prelude.println(s.1)
+  return o.2
+b2:
+  let s.3: obj = const \"wide\"
+  let o.4: unit = extern Prelude.println(s.3)
+  return o.4
+b3:
+  let s.5: obj = const \"default\"
+  let o.6: unit = extern Prelude.println(s.5)
+  return o.6
+}}
+"
+        );
+        crate::common::native::run_lir(&text).0
+    }
+    assert_eq!(pick(-3), "negative\n");
+    assert_eq!(pick(5_000_000_000), "wide\n");
+    assert_eq!(pick(3), "default\n");
+    assert_eq!(pick(5), "default\n");
+}
+
+/// 同じ箱を2回`unpack`する。`unpack`は箱を取らずにフィールドを読むので、2回目も同じフィールドを読む。
+const UNPACK_TWICE: &str = "\
+layout Pair { Pair(tobj, int) }
+fn main() -> unit {
+  let s.0: obj = const \"first\"
+  let p.1: obj = con Pair #0(s.0, 2)
+  unpack p.1 Pair #0(a.2: obj, n.3: int)
+  dup a.2
+  let o.4: unit = extern Prelude.println(a.2)
+  unpack p.1 Pair #0(b.5: obj, m.6: int)
+  release p.1 Pair #0(b.5, _)
+  let o.7: unit = extern Prelude.println(b.5)
+  return o.7
+}
+";
+
+#[test]
+fn an_unpack_reads_the_fields_without_taking_the_box() {
+    assert_eq!(
+        crate::common::native::run_lir(UNPACK_TWICE),
+        ("first\nfirst\n".to_string(), Ok(()))
+    );
+}

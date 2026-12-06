@@ -800,3 +800,59 @@ main () =
     );
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// `with_driver`で渡したdriverのrunは、仮想の時計のrunでないので、workerが1つでもrunの始めから監視のスレッドを持つ
+/// (docs/spec/scheduler.mdの「シグナルと監視のスレッド」)。プログラムは回り続けるので、runは割り込みで終わる。
+/// `cargo test`は1つのプロセスでテストを並べるので、ほかのテストの監視のスレッドを見つけて偽に通りうる。nextestの
+/// 結果で確かめる。
+#[cfg(target_os = "linux")]
+#[test]
+fn an_injected_driver_run_has_a_monitor_from_its_start() {
+    use std::time::Instant;
+
+    let src = "\
+spin : Int -> <Panic> Unit
+spin n = spin (n + 1)
+
+main : Unit -> <IO, Panic> Unit
+main () = spin 0
+";
+    let program = eml_test_support::lir(src);
+    let control = Arc::new(Control::new(Limits::default()));
+    let runner = {
+        let config = RunConfig::default()
+            .with_debug_heap(true)
+            .with_control(Arc::clone(&control));
+        std::thread::spawn(move || {
+            // SAFETY: R-3: `TestDriver`は自分がしたことだけを報告し、貸されたbufferにはその操作の間だけ触れる
+            unsafe {
+                run_driven(&program, &config, capture().into_ref(), || {
+                    Box::new(eml_io::TestDriver::new(None))
+                })
+            }
+        })
+    };
+    let has_monitor = || {
+        std::fs::read_dir("/proc/self/task").unwrap().any(|task| {
+            std::fs::read_to_string(task.unwrap().path().join("comm"))
+                .is_ok_and(|comm| comm.trim_end() == "eml-monitor")
+        })
+    };
+    // `WATCHDOG`は見つからなかったときの番犬で、そのときも割り込んでrunを終わらせてから落ちる
+    let start = Instant::now();
+    let found = loop {
+        if has_monitor() {
+            break true;
+        }
+        if start.elapsed() >= WATCHDOG {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    // 回っているworkerは次の安全点で止める語を読む
+    control.interrupt();
+    let result = runner.join().unwrap();
+    assert!(found, "no eml-monitor thread appeared");
+    let error = result.unwrap_err();
+    assert!(error.interrupted(), "{error:?}");
+}

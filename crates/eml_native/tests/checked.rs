@@ -360,6 +360,34 @@ internal clause Wide.op fn op$entry(e.0: cev, {}, f.48: float) -> tobj {{
     assert_eq!(native(&text), ("2.5\n".to_string(), Ok(None)));
 }
 
+/// 速いモードはリークを確かめないので、`a_leak`のLIRは、既定の`Options`の速いモードのrunでは成功で終わる。既定の
+/// `Census::Skip`のrunは、終わりに物体を数えない (docs/spec/native.mdの「`Image`」、docs/spec/native.mdの「検査モード」)。
+#[test]
+fn a_fast_run_ignores_a_leak() {
+    let text = "\
+layout P { P(int) }
+fn entry$main() -> unit {
+  let u.0: unit = call f(1)
+  return u.0
+}
+fn f(n.0: int) -> unit {
+  let d.1: obj = con P #0(n.0)
+  return ()
+}
+";
+    let program = unverified(text);
+    let fast = eml_test_support::on_native_caller(|| {
+        eml_native::execute(
+            &program,
+            &eml_cabi::Linked::default(),
+            &RunConfig::default(),
+            host(),
+            eml_nrt::image::Options::default(),
+        )
+    });
+    assert_eq!(fast.map(|finished| finished.exit), Ok(None));
+}
+
 /// 監査の失敗で終わるrun。ネイティブでは失敗の手順を通るので、module `fatal`に置く
 /// (docs/implementation/testing.mdの「`eml_native` の検証」)。
 mod fatal {
@@ -599,5 +627,171 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
 }
 ";
         assert_eq!(fault(native_unverified(text)), heap(HeapError::WrongKind));
+    }
+
+    /// verifierが受け入れるLIRのテキストを検査モードで流したrunの誤り。
+    fn checked_error(text: &str) -> RuntimeError {
+        native_checked(text).1.unwrap_err()
+    }
+
+    /// verifierが拒むLIRのテキストを検査モードで流したrunの誤り。
+    fn unverified_error(text: &str) -> RuntimeError {
+        native_unverified(text).1.unwrap_err()
+    }
+
+    /// 位置を持たない内部の誤り。監査はランタイムのエントリの中で失敗するので、関数は`<native code>`である
+    /// (docs/spec/native.mdの「VMとの違い」の4)。
+    fn internal(message: &'static str) -> RuntimeError {
+        RuntimeError::Fault {
+            fault: RunFault::Internal(message),
+            function: "<native code>".to_string(),
+            at: None,
+        }
+    }
+
+    #[test]
+    fn a_case_with_a_different_number_of_fields_is_an_internal_error() {
+        let text = "\
+layout List { Nil, Cons(tobj, tobj) }
+layout Option { None, Some(tobj) }
+fn main() -> unit {
+  let s.0: obj = const \"field\"
+  let d.1: tobj = con Option #1(s.0)
+  switch d.1 List { #0 -> b1, #1(x.2: obj, y.3: obj) -> b2 }
+b1:
+  decref d.1
+  return ()
+b2:
+  decref d.1
+  return ()
+}
+";
+        assert_eq!(
+            checked_error(text),
+            internal("a switch case binds a different number of fields than the value has")
+        );
+    }
+
+    #[test]
+    fn a_value_read_with_another_layout_passes_the_verifier_and_faults() {
+        // verifierは命令をその命令が指す配置と比べるだけで、値を作った配置を追わない (docs/spec/lir.mdの
+        // 「データの配置」)。`Option`で作った値を`List`として分解するIRはverifierを通り、検査モードの監査で止まる
+        let text = "\
+layout List { Nil, Cons(tobj, tobj) }
+layout Option { None, Some(tobj) }
+fn main() -> unit {
+  let s.0: obj = const \"field\"
+  let d.1: tobj = con Option #1(s.0)
+  switch d.1 List { #0 -> b1, #1(x.2: obj, y.3: obj) -> b2 }
+b1:
+  decref d.1
+  return ()
+b2:
+  release d.1 List #1(x.2, y.3)
+  decref x.2
+  decref y.3
+  return ()
+}
+";
+        assert_eq!(
+            checked_error(text),
+            internal("a switch case binds a different number of fields than the value has")
+        );
+    }
+
+    /// `#1`の箱を`unpack`の文で分解する。ここのIRは`tobj`の配置の値を`obj`に束縛して`unpack`するのでverifierが拒み、
+    /// 通さずに流す。
+    fn unpack_of_tag_one(unpack: &str) -> RuntimeError {
+        unverified_error(&format!(
+            "\
+layout Option {{ None, Some(tobj) }}
+fn main() -> unit {{
+  let s.0: obj = const \"field\"
+  let p.1: obj = con Option #1(s.0)
+  {unpack}
+  return ()
+}}
+"
+        ))
+    }
+
+    #[test]
+    fn an_unpack_with_a_different_tag_is_an_internal_error() {
+        assert_eq!(
+            unpack_of_tag_one("unpack p.1 Option #0(a.2: obj)"),
+            internal("an unpack names a tag and number of fields the value does not have")
+        );
+    }
+
+    #[test]
+    fn an_unpack_of_a_value_that_is_not_an_object_is_an_internal_error() {
+        // verifierはR7で`obj`でない値の`unpack`を拒むので、通さずに流す
+        let text = "\
+layout Box { Box(tobj) }
+fn main() -> unit {
+  let n.0: int = extern \"Prelude.Num Int.+\"(1, 2)
+  unpack n.0 Box #0(a.1: obj)
+  return ()
+}
+";
+        assert_eq!(
+            unverified_error(text),
+            internal("an unpack names a tag and number of fields the value does not have")
+        );
+    }
+
+    #[test]
+    fn an_unpack_of_an_object_that_is_not_data_is_an_internal_error() {
+        // 文字列も`obj`なのでverifierは通すが、構築子の値ではない
+        let text = "\
+layout Box { Box(tobj) }
+fn main() -> unit {
+  let s.0: obj = extern \"Prelude.Show Int.show\"(1)
+  unpack s.0 Box #0(a.1: obj)
+  decref s.0
+  return ()
+}
+";
+        assert_eq!(
+            checked_error(text),
+            internal("an unpack names a tag and number of fields the value does not have")
+        );
+    }
+
+    #[test]
+    fn a_release_of_a_value_that_is_not_an_object_is_an_internal_error() {
+        let text = "\
+layout Box { Box(tobj) }
+fn main() -> unit {
+  let n.0: int = extern \"Prelude.Num Int.+\"(1, 2)
+  release n.0 Box #0(n.0)
+  return ()
+}
+";
+        assert_eq!(
+            unverified_error(text),
+            internal("a release names a tag and number of fields the value does not have")
+        );
+    }
+
+    #[test]
+    fn an_unbox_of_a_data_object_is_a_heap_error() {
+        let text = "\
+layout Box { Box(obj) }
+fn main() -> unit {
+  let s.0: obj = extern \"Prelude.Show Int.show\"(1)
+  let b.1: tobj = con Box #0(s.0)
+  let n.2: int = unbox b.1
+  decref b.1
+  return ()
+}
+";
+        assert!(matches!(
+            native_unverified(text).1,
+            Err(RuntimeError::Fault {
+                fault: RunFault::Extern(Fault::Heap(HeapError::WrongKind)),
+                ..
+            })
+        ));
     }
 }

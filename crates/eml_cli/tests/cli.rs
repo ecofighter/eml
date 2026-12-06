@@ -2011,6 +2011,66 @@ fn native_prints_the_vms_stats() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// `--native --stats`の`stats:`の行から、`skipped`の欄を除いたもの。プログラムは`3`を出して成功する。
+fn native_stats_without(dir: &Path, args: &[&str], skipped: &[&str]) -> String {
+    let output = native(args, dir, &[]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "3\n");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let line = stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("stats: "))
+        .unwrap_or_else(|| panic!("no stats line: {stderr}"))
+        .to_string();
+    line.split(' ')
+        .filter(|field| {
+            let name = field.split('=').next().unwrap_or_default();
+            !skipped.contains(&name)
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `--native --stats`は検査モードのネイティブのコードの数を出す。ネイティブのコードが測らない`peak_stack`のほかの欄を、
+/// 固定した行と比べる (docs/spec/native.mdの「検査モード」)。
+#[test]
+fn stats_of_a_counted_program() {
+    let dir = temp_project("stats-counted", &[("a.em", COUNTED)]);
+    let stats = native_stats_without(
+        &dir,
+        &["run", "--native", "--stats", "a.em"],
+        &["peak_stack"],
+    );
+    assert_eq!(
+        stats,
+        "evidence_steps=0 yields=0 yield_frames=0 unwound_frames=0 string_bytes_copied=1 \
+         rc_increments=0 rc_decrements=4 boxes=3 unboxes=0 allocations=5 reuses=0 peak_objects=4 \
+         tasks=0 parks=0 dropped_failures=0 cancels=0 timers=0 shared_objects=0 channel_ops=0 \
+         channel_waits=0 channels_swept=0 completions=0"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 4つのworkerの`--native --stats`を、スケジュールで決まる欄を除いて、固定した行と比べる。除くのは、ネイティブの
+/// コードが測らない`peak_stack`と、`peak_objects`、`cancels` (docs/implementation/testing.mdの「seed で流す」) である。
+#[test]
+fn stats_at_four_workers() {
+    let dir = temp_project("stats-four", &[("a.em", PAR)]);
+    let stats = native_stats_without(
+        &dir,
+        &["run", "--native", "--stats", "--workers", "4", "a.em"],
+        &["peak_stack", "peak_objects", "cancels"],
+    );
+    assert_eq!(
+        stats,
+        "evidence_steps=0 yields=0 yield_frames=0 unwound_frames=0 string_bytes_copied=1 \
+         rc_increments=2 rc_decrements=12 boxes=2 unboxes=2 allocations=11 reuses=0 tasks=0 \
+         parks=0 dropped_failures=0 timers=0 shared_objects=0 channel_ops=0 channel_waits=0 \
+         channels_swept=0 completions=0"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 const TASKS_AND_PAR: &str = "\
 import Async (Async)
 import Async
