@@ -1,7 +1,7 @@
 # Stage sched-proofs: the wake-up protocol and the verdict for every number of workers
 
 - Created: 2026-11-17 (design-level plan).
-- Base: the `Close jit-repl` commit (the stage needs only `sched-core`; it runs between `jit-repl` and `vm-retire`, so that the protocol is proved before the VM, the only other implementation, is deleted: 00 UJ-21). Facts in 01 describe main @ 4a2954c1; the refresh re-checks them.
+- Base: the `Close jit-repl` commit (the stage needs only `sched-core`; it is the last of the order `jit-tasks` -> `vm-retire` -> `jit-repl` -> `sched-proofs` the user approved on 2026-12-06 (`jit-tasks` S-101), which replaces 00 UJ-21's: the protocol is no longer proved before the VM is deleted). Facts in 01 describe main @ 4a2954c1; the refresh re-checks them.
 - Status: design-level. `Start sched-proofs` replaces this file with an executable plan in the model of `2026-11-17-engine-trust.md` (deleted at its Close; read it with `git show 97cd579c:docs/plans/2026-11-17-engine-trust.md`).
 - Appendices: `docs/plans/2026-11-17-runtime/`; 00 wins; the design is 01 §12.3 and §14.1 P-4b, with 01 §10 D-SC-7 (the three assertions), §14.3, §22 U-4. This stage's Close deletes only its own plan file; `docs/plans/2026-11-17-runtime/` is deleted at `native-prof`'s Close (00 UJ-21, §D D-2).
 
@@ -22,7 +22,10 @@
 ## 3. Received from earlier stages
 
 - `sched-core`: `eml_steps` with `idle::step`, `verdict::step`, `Sleepers`, `Open` and their specs; the explorer.
-- `jit-tasks`, `jit-repl`: the kernels as these stages leave them; the proof is over the step functions at the base.
+- `jit-tasks`, `vm-retire`, `jit-repl`: the kernels as these stages leave them; the proof is over the step functions at the base.
+- Notes from `jit-tasks` (its fix `Hold a rise of the main worker while worker 0 advances the clock`, runtime.md 「判定」「時計」「メインのworkerの待ち」; and its whole-branch review), for PR-1's invariant on paper and PR-2's model:
+  - The explorer has no clock value (testing.md 「`eml_steps`の検証」), so it does not check that no worker is counted when `Advance` jumps the virtual clock. A model of that fact needs `Advance` as two transitions: the driver's wait with no deadline (a completion or a rung waker ends it without advancing), then the hold of the main worker after `running` is read again in its slot section (`Run::hold_main`) and the jump; the main worker's `Run::rise` waits while the hold is set, and the hold ends after the collect (`Run::free_main`).
+  - A worker among 1..N-1 woken by `wake_due` can race a scheduled signal that fires in the same millisecond; PR-1 states the race on paper, and PR-2's model has it or the proof covers it.
 
 ## 4. Decisions
 
