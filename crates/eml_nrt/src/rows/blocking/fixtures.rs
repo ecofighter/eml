@@ -208,7 +208,7 @@ pub(crate) fn noted(key: i64) -> Vec<ThreadId> {
         .unwrap_or_default()
 }
 
-/// 番号ごとに覚えた位置。
+/// 番号ごとに覚えた位置。テストは互いに違う番号を使う。
 static PLACES: Mutex<Option<HashMap<i64, i64>>> = Mutex::new(None);
 
 /// 番号`key`で覚えた位置を取り除いて返す。

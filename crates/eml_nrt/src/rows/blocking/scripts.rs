@@ -35,6 +35,10 @@ mod workers {
     /// 大きい物体のページに置かれる配列の要素の数。
     const LARGE: usize = 10_000;
 
+    /// `keep`が位置を覚える番号の始まり。覚えた位置はプロセス全体で1つの表にあり、`tasks.rs`の`fill`は要素の数を
+    /// 番号にするので、並んで走るテストと重ならない番号を使う。
+    const KEY: usize = 400_000;
+
     /// 筋書きが項をまたいで持つ物体。小さい配列、大きい配列、文字列である。
     type Lent = Mutex<Option<[Word; 3]>>;
 
@@ -119,12 +123,12 @@ mod workers {
                         let (op, wake) = open(core, ctx, &entry);
                         assert_eq!(wake, WOKE);
                         // 書き戻した小さい配列の要素と、Cが受けた位置がヒープの位置と同じかを残す
-                        let look = |ctx: &mut Ctx<Checked>, w: Word, key: i64| {
+                        let look = |ctx: &mut Ctx<Checked>, w: Word, key: usize| {
                             let heap = ctx.heap();
                             let at = heap.unboxed_ptr(w).unwrap();
                             let n = heap.unboxed_len(w).unwrap();
                             let values = std::slice::from_raw_parts(at, n.min(3)).to_vec();
-                            let place = kept(key).unwrap() as usize;
+                            let place = kept(key as i64).unwrap() as usize;
                             seen.lock().unwrap().push(format!(
                                 "{values:?} {} {}",
                                 place == at.addr(),
@@ -138,7 +142,7 @@ mod workers {
                                 let large = heap.alloc_unboxed(LARGE, 6, false);
                                 let text = ctx.fresh_string("abc");
                                 *lent.lock().unwrap() = Some([small, large, text]);
-                                let argv = [small, Word::from_bits(1)];
+                                let argv = [small, Word::from_bits(KEY + 1)];
                                 submit_and_park(core, ctx, &mut cur, 0, &argv, 1);
                             }
                             (EntryKind::ResumeIo { .. }, 1) => {
@@ -147,8 +151,8 @@ mod workers {
                                     take(cx, table.row(0), 0, op, WOKE, &[small])
                                 });
                                 assert_eq!(w, Word::UNIT);
-                                look(ctx, small, 1);
-                                let argv = [large, Word::from_bits(2)];
+                                look(ctx, small, KEY + 1);
+                                let argv = [large, Word::from_bits(KEY + 2)];
                                 submit_and_park(core, ctx, &mut cur, 0, &argv, 2);
                             }
                             (EntryKind::ResumeIo { .. }, 2) => {
@@ -156,8 +160,8 @@ mod workers {
                                 row(core, ctx, &mut cur, |cx| {
                                     take(cx, table.row(0), 0, op, WOKE, &[large])
                                 });
-                                look(ctx, large, 2);
-                                let argv = [text, Word::from_bits(3)];
+                                look(ctx, large, KEY + 2);
+                                let argv = [text, Word::from_bits(KEY + 3)];
                                 submit_and_park(core, ctx, &mut cur, 1, &argv, 3);
                             }
                             (EntryKind::ResumeIo { .. }, 3) => {
@@ -166,7 +170,7 @@ mod workers {
                                     take(cx, table.row(1), 1, op, WOKE, &[text])
                                 });
                                 let at = ctx.heap().text_payload(text).unwrap();
-                                let place = kept(3).unwrap() as usize;
+                                let place = kept((KEY + 3) as i64).unwrap() as usize;
                                 seen.lock()
                                     .unwrap()
                                     .push(format!("text {}", place == at.addr()));
