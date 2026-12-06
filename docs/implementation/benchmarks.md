@@ -51,11 +51,13 @@
 | `tree_map.em` | 8191 節の完全二分木の全節を、`incr` で20回作り直す | 書かないフィールドとその場の書き換え |
 | `par_tree.em` | 4095 節の完全二分木の全節に、上の深さ 4 までを `par` で分けて 1 を足し (15 回の fork)、逐次にもう一度足す | fork と join の仕事。右の子は共有の印の付いた木から新しく作り、左の子と join の後の親はその場で作り直す |
 | `pfib.em` | `pfib 2 20`: カットオフの2以上の呼び出しごとに`par`でforkするフィボナッチの再帰 (10945回のfork)。引数があれば大きさ30で動く | 子にほとんど仕事がないときの、forkとjoin 1回の費用 |
+| `pfib_coarse.em` | `pfib 20 20`: `pfib.em`と同じ再帰をカットオフ20で動かす (forkは1回)。引数があれば大きさ30で動く (232回のfork) | 子がそれぞれ逐次の仕事を持つ、釣り合った再帰の速さの伸び |
 | `par_map.em` | 10万要素の箱に入った`Array Int`に、軽い関数で`Par.map`を使う(98個の塊、97回のfork)。結果の先頭と末尾の要素と長さを足して出す | 塊を`Array.concat`で結ぶ費用。要素が`Int`なので参照は取らず、タグの検査だけになる(ポインタの要素での比は測っていない)。`Int`が型変数の位置でboxとunboxを通るので、`boxes`が要素の数の2倍になるが、確保は伴わない |
 | `par_map_unboxed.em` | 10万要素の`MutUnboxedArray Int`に、同じ軽い関数で`Par.for_mut_unboxed`を使う | `par_map.em`と組になる箱のない側。走査ごとに配列を`UnboxedArray.concat`で1回コピーする費用(`boxes`は0) |
 | `par_reduce.em` | 10万個の添字について、`Float`の和を`Par.reduce_range`で求める(98個の塊、97回のfork) | 配列を作らない、分割とコールバックの費用 |
 | `par_tabulate_float.em` | 添字から計算した`Float`の要素(既定は8192個)を`Par.tabulate_unboxed`で作る | 配列の`Float`の要素に箱を作らないこと |
 | `par_tabulate_int.em` | 添字から計算した`Int`の要素(既定は8192個)を`Par.tabulate_unboxed`で作る | `par_tabulate_float.em`と比べる基準 |
+| `atomic.em` | 1つの`Counter`に`Atomic.add`で1から10万までを足す末尾再帰のループ | `Std.Atomic`の行の費用。ネイティブの速いモードでは、`add`はCPUのアトミック命令1つになる |
 | `std_list.em` | 2万要素のリストに、std の `List.map` と `List.filter` を5回通す | std のリストの関数の reuse |
 | `std_map.em` | std の `Map.upsert` で 20000 個の文字列のキーを数え、`List.sort_by` で件数の降順に並べる (`upsert.em` と同じ入力) | 釣り合いを直す関数が受けた節の箱を使い回すことと、並べ替えが手放すセルを使い回すこと |
 | `sieve_var.em` | 引数 (既定は 20000) より小さい素数の数を、`var` で書いたふるいで数える | 入れ子の `var` の、状態を渡す形の特殊化 |
@@ -68,7 +70,7 @@
 
 `nbody.em`、`spectral_norm.em`、`mandelbrot.em`、`sieve_var.em`、`fannkuch_var.em`は、大きさを省略できる引数で受ける。引数がなければ表の既定の大きさで動き、回数のテストと`bench/run.sh`はこの大きさで測る。`bench/scripts.sh`は大きな大きさを渡してPythonの実装と比べる (下の「スクリプトの計測」)。大きさを読むために`Std.Env`と`String.to_int`のコードがプログラムに入るので、この5つの実行の分には、それをコンパイルして動かす約4600万から6400万命令が加わる (Apple M5のmacOSの`instructions retired`で、43c31a8の`bench/run.sh`の表と同じ環境で、`Env`と`String`のimportと`size`を消して大きさを定数にしたプログラムとの差を測った値。`nbody`、`spectral_norm`、`sieve_var`は約4600万、`mandelbrot`と`fannkuch_var`は約6400万)。
 
-`pfib.em`は大きさを受けない。引数があれば何であれ大きさ30で動き、これはforkの費用の記録として手で測るもので、行にはしない。
+`pfib.em`と`pfib_coarse.em`は大きさを受けない。引数があれば何であれ大きさ30で動く。大きさ30は、forkの費用と速さの伸びの記録として手で測るもので、行にはしない (下の「`par`の計測」)。
 
 `par_tabulate_float.em`と`par_tabulate_int.em`は、長さを省略できる引数で受ける(既定は8192)。大きさを読むための`Std.Env`と`String.to_int`のコードは、上の5つと同じく、この2つの実行の分に加わる。
 
@@ -173,7 +175,7 @@ bench/run.sh
 | `read-line-bytes-64mib-std` | 同じ 64 MiB を、64 KiB の `BufReader` の `read_until` で行ごとに新しい `Vec` に読んで落とす |
 | `stdout-write-line-10m` | 23 バイトの行を、`Stdout` のハンドルの `write_line` (`handle_write` の `Write::Line`) で、`io::sink` へまとめて書く `StdHost` に 10,000,000 回書く |
 
-`find-byte-1mib`と`find-bytes-1mib`は1 MiBを走査する行で、比の目標は約2倍である。`find-byte`から`read-all-bytes`までの4組は、行ごとの処理の予算の行で、`bench/rt.sh`がemlの行と参照の行の命令の数の比と実時間の比を、組ごとに表にして出す。予算は次のとおりである。`find-byte`が1.5以下、`find-sub`が1.6以下、`slice-short`が1.0以下、`read-all-bytes`が1.3以下である。このうち2行は、今の計測で予算を超えている (「予算を超えた行の既知の差」)。`find-byte`の予算は`grep -n`と`logstat`の行ごとの探索から、`find-sub`の予算は`grep -n`の行ごとの検査と測ったSWARの差から、`slice-short`の予算は`grep -n`、`logstat`、`csv2jsonl`の行ごとの確保の見積もりから、`read-all-bytes`の予算は読みの見込みから決めた。最後の`read-line-bytes-64mib`の組は、行の読みの費用を記録するだけで、予算を持たない。`stdout-write-line-10m`も、ハンドルの1回の書き込みの費用 (externの呼び出し、`dyn Host`の呼び出し、競合しないlock、bufferへの写し) を記録するだけの行で、参照の行と予算を持たない。
+`find-byte-1mib`と`find-bytes-1mib`は1 MiBを走査する行で、比の目標は約2倍である。`find-byte`から`read-all-bytes`までの4組は、行ごとの処理の予算の行で、`bench/rt.sh`がemlの行と参照の行の命令の数の比と実時間の比を、組ごとに表にして出す。予算は次のとおりである。`find-byte`が1.5以下、`find-sub`が1.6以下、`slice-short`が1.0以下、`read-all-bytes`が1.3以下である。このうち2行は、今の計測で予算を超えている。`read-all-bytes`の予算は実時間の比で読む。この行の命令の数は、細かい塊ごとに呼ぶ`memset`と`memcpy`の命令でほぼ決まるためである (「予算を超えた行の既知の差」)。`find-byte`の予算は`grep -n`と`logstat`の行ごとの探索から、`find-sub`の予算は`grep -n`の行ごとの検査と測ったSWARの差から、`slice-short`の予算は`grep -n`、`logstat`、`csv2jsonl`の行ごとの確保の見積もりから、`read-all-bytes`の予算は読みの見込みから決めた。最後の`read-line-bytes-64mib`の組は、行の読みの費用を記録するだけで、予算を持たない。`stdout-write-line-10m`も、ハンドルの1回の書き込みの費用 (externの呼び出し、`dyn Host`の呼び出し、競合しないlock、bufferへの写し) を記録するだけの行で、参照の行と予算を持たない。
 
 `bench/rt.sh`の`empty`、`println-*`、`read-*`、`stdout-*`の行は、門の判定に使わない。OSとアロケータの状態で命令の数が動きうる行として外している。1つの木で`bench/rt.sh`を3回流すと、これらの行も含めて、どの行も3回とも同じ命令の数で、揺れは0だった。外したままにするかは、まだ決めていない。ビルドするディレクトリのパスは命令の数を変える。そこで`eml_rt`の変更の前と後を比べるときは、1つのworktreeで2つのcheckoutを交互にビルドして流し、何組かの差の中央値を行ごとに比べる。
 
@@ -392,11 +394,11 @@ eml / 参照の比 (1 MiB の2組は目標が2倍、続く4組は予算の行、
 
 #### 予算を超えた行の既知の差
 
-命令の数の比は、`find-byte`が0.95 (予算1.5)、`find-sub`が1.29 (予算1.6) で、予算の中にある。超えた行は`slice-short`の1.91 (予算1.0) と`read-all-bytes`の24.81 (予算1.3) である。この2行がこの物差しで予算を超える原因は、まだ調べていない。
+命令の数の比は、`find-byte`が0.95 (予算1.5)、`find-sub`が1.29 (予算1.6) で、予算の中にある。超えた行は、命令の数の比が1.91の`slice-short` (予算1.0) と、実時間の比が1.95の`read-all-bytes` (予算1.3) である。2行の原因は下の項に書く。
 
-- `slice-short`のemlの側は2,100,425,151命令 (1回あたり約210)、参照の`slice-short-box`は1,100,425,143命令 (1回あたり約110) である。参照の仕事はRustのアロケータで、Linuxではglibcのmallocである。
+- `slice-short`のemlの側は2,100,425,151命令 (1回あたり約210)、参照の`slice-short-box`は1,100,425,143命令 (1回あたり約110) である。参照の仕事はRustのアロケータで、Linuxではglibcのmallocである。x86_64 (13th Gen Intel(R) Core(TM) i7-13700K) のLinux (WSL2) で78110541をcallgrindで数えると、emlの側は1回あたり、`make_text`の確保に約73命令、一意な物体を空ける`free_chain`に約87命令を使い、参照のglibcの`malloc`と`free`は約38命令と約42命令である。valgrindを通さない11回の実時間の中央値の比は2.30 (0.085秒対0.037秒) である。差は`eml_rt`の確保と解放の道そのものの費用で、ポインタのフィールドを持たない物体を作業リストを通さずに空ける道は、[ロードマップ](../future/roadmap.md)の「処理系」の項目にある。
 - Apple M5のmacOSの`instructions retired`では、参照の仕事がRustのアロケータである行 (`box-list`、`slice-short-box`、`read-line-bytes-64mib-std`) は、測る時期でそろって動き、`eml_rt`の行 (`list`、`free`、`dup`、`slice-short`) は動かなかった。ead1ca3の`bench/rt.sh`の表では`box-list`が2,919,142,021命令、`slice-short-box`が2,473,813,402命令、`read-line-bytes-64mib-std`が767,564,254命令で、`eml_rt`を呼ばない同じコードが、9d1f405の表では3,596,306,812、4,518,733,825、987,473,679命令だった。その物差しでは、この3行を分母にする比は安定した基準にならなかった。
-- `read-all-bytes`は命令の数の比が24.81 (1,489,098,874対60,024,342命令)、実時間の比が1.95で、行の予算の1.3を超える。どちらの側も、入力の64 MiBを組む費用を含む。測っているのは`handle_read`の`Form::Bytes`で、UTF-8の検査はない。emlの側は、`Vec`に読んでからヒープへ写す2回目の写しと、`read_to_end`が空き領域を0で埋める費用を持つ (「`FileIn.read_all`の読み方」)。参照の`read_to_end`は`&[u8]`から`Vec`へ1回写すだけである
+- `read-all-bytes`は命令の数の比が24.81 (1,489,098,874対60,024,342命令)、実時間の比が1.95で、行の予算の1.3を超える。どちらの側も、入力の64 MiBを組む費用を含む。測っているのは`handle_read`の`Form::Bytes`で、UTF-8の検査はない。emlの側は、`Vec`に読んでからヒープへ写す2回目の写しと、`read_to_end`が空き領域を0で埋める費用を持つ (「`FileIn.read_all`の読み方」)。参照の`read_to_end`は`&[u8]`から`Vec`へ1回写すだけである。78110541のcallgrindでは、emlの側の命令の67.6%が`memset`、31.9%が`memcpy`である。8回の読みで、emlの側は`memset`を40,957回、`memcpy`を32,867回呼び、参照は4回と80回しか呼ばない。この呼び方では、valgrindの数える命令が1バイトあたりずっと多く、参照の側は8回の64 MiBの写しで59,601,997命令である。そのため命令の数の比は、主にこの呼び方の違いを表す。この行の予算を実時間の比で読むのはこのためである。valgrindを通さない11回の実時間の中央値の比は1.86 (0.374秒対0.201秒) で、[ロードマップ](../future/roadmap.md)の`read_into`の見直す条件に当たる
   - 2倍の行への費用: 100 MB の入力で、eml の `read_all` (読み、UTF-8 の検査、写し) は 23 ms、Rust の `read_to_end` は 9〜10 ms で、差は約 13 ms である (設計のときの計測)。`wc` の Rust の実装は 0.07 s なので、2倍の目標 ([ネイティブ化の設計](../future/native.md) の「目的と範囲」の、スクリプト全体の目標で、この行の予算とは別) の余裕約 70 ms のうち、約 13 ms を読みが使う
   - `read_into` (Host の読みを一意な `Bytes` の空きに直接書く) は入れていない。入れる引き金は、ネイティブのコードで、この行が `read_to_end` の 1.3 倍を超えることで、VM の測定では判定しない ([ロードマップ](../future/roadmap.md) の「処理系」の `read_into`)。`read_into` は `Vec` からの写しを省くが、stable の Rust は `read_buf` を持たず、読む前に空きを 0 で埋めるので、ヒープへ直接読んでも得は 6〜10% に留まる。1.3 の予算に入れるには、写しを省くことに加えて、0 で埋めずに読む手段が要る
 - `read-line-bytes-64mib` (56バイトの行の64 MiBを`Form::Bytes`の行の読みで読む) は記録だけの行で、予算を持たない。64 KiBの`BufReader`の`read_until`で行ごとに`Vec`に読む参照に対し、命令の数の比は1.13である (635,626,898対564,008,312命令。どちらも入力の64 MiBを組む費用を含む)。行の読みは読み手のbufferから行を1回だけヒープへ写し、行の終わりをT13の`find_byte`で8バイトずつ探す。Apple M5のmacOSの`instructions retired`で、行の終わりを1バイトずつ探すループで測ったときの比は1.28で (8aa0e2cの`bench/rt.sh`の表)、差の主な原因はそのループだった。
@@ -527,6 +529,20 @@ C/Rust との比
 | `upsert` | 532127784 | 149736248 | 48563961 | 80308547 | 0.14 | 0.02 | 0.01 | 0 | 46003 | 46004 | 312764 |
 | `upsert_by_hand` | 531076458 | 148619169 | 47586429 | 79115306 | 0.14 | 0.02 | 0.01 | 0 | 46003 | 46004 | 312764 |
 | `words_loop` | 172884215 | 92505819 | 63603058 | 71543109 | 0.19 | 0.01 | 0.01 | 0 | 16 | 17 | 0 |
+
+### `par`の計測
+
+ネイティブのコードの`par`の費用と速さの伸びを記録する。[ロードマップ](../future/roadmap.md)の`par-direct`、「joinでの手伝い」、「CASでの仕事の取り」はここの数で条件を読み、[標準ライブラリ](../spec/stdlib.md)の「`Std.Par`」はネスト1段あたりのバイト数を引く。
+
+機種、OS、rustc、valgrindは上の表と同じで、`eml`のコミットは78110541である。実時間は、releaseの`EML_WORKERS=N eml run --native bench/<ファイル> 30`のプロセス全体を、条件を交互にして7回ずつ測った中央値で、単位は1 msである。実行の分は、全体から`--load-only`の値を引いたものである。命令の数は`EML_WORKERS=1`のvalgrindの`Ir` (cachegrind) で、内訳は行の表を持つビルド (`CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`) のcallgrindで数えた。efc6f4e7がforkの道を変えた (取られた子の終わりを印なしで移す) ので、それより前のforkの費用の読みとは比べられない。下の「所見」の「`par`のforkの費用」はVMの数で、これとも比べない。
+
+- カットオフ2の`pfib 30` (1,346,268回のfork) の実時間は、N = 1、2、4、8で0.278、0.184、0.127、0.103秒で、`--load-only`は0.014秒である。実行の分の速さの伸びは、N = 2、4、8で1.55、2.34、2.97倍である。VMはN = 1で1.854秒、N = 4で1.428秒かかる
+- N = 1の`pfib 30`は6,060,827,178命令で、`--load-only`は110,646,660命令である。実行の分の5,950,180,518命令は、forkあたり約4,420命令になる
+- `par`の3つのエントリ (`eml_nrt_fork`、`eml_nrt_left`、`eml_nrt_join`) は、そこから呼ぶものを含めて1,190,102,766命令 (forkあたり884命令) で、実行の分の20.0%である。forkはrunの一覧のmutexを2回取る (`idle::publish`と`fork::take_own`)。3つのエントリの中で、stdの`futex.rs`、`poison.rs`、`panicking.rs`の行に数えた命令は45,773,112命令 (forkあたり34命令) で、3つのエントリの3.85%、forkあたりの費用の0.77%である。このうち`eml_nrt_fork`の中の`panicking.rs`の行はlockでなく`catch_unwind`の分なので、mutexを取って放す命令はこれより少ない。lockの下で一覧を操作する命令まで含めても、`idle::publish`と`Run::list`の2つの関数は345,990,892命令 (forkあたり257命令) で、forkあたりの費用の5.8%である
+- stdの`par`が子を`try_panic`で包む分は、`par`を`fork_join`そのものにした使い捨てのstdで測った。そのstdでの`pfib 30`は、全体が2,283,261,816命令、`--load-only`が79,791,809命令で、実行の分はforkあたり約1,637命令である。差の約2,783命令、つまりforkあたりの費用の63.0%が、2つの`try_panic`と2つの`Result`の箱とその`match`の分である。そのstdでは、N = 1の実時間は0.123秒になる
+- カットオフ20の`pfib_coarse 30` (232回のfork) の実時間は、N = 1、2、4、8で0.020、0.018、0.017、0.017秒で、`--load-only`は0.015秒である。T(N = 1) / T(N = 4) は、プロセス全体で1.18、実行の分 (0.005秒と0.002秒) で約2.5である。この行の実行の分はロードより小さく、1 msの単位に近い。ロードが20 msのうち15 msを占めるので、プロセス全体の伸びはどのNでも1.33倍を超えられず、この行は速さの伸びの条件を読めない。N = 1の実行の分は149,139,535命令で、3つのエントリはその0.14%の206,567命令である。上の`pfib 30`のforkあたりの約4,420命令をforkごとに数えても、232回で実行の分の約0.7%である
+- 大きさを40にした`pfib_coarse.em`の写しでは、N = 1の実行の分が0.586秒で、`--load-only`の0.020秒よりずっと大きい。実行の分の速さの伸びはN = 2、4、8で1.63、3.35、5.75倍、プロセス全体で1.60、3.11、4.97倍である。N = 4の実行の分の3.35倍は約0.84 Nである
+- データ並列の関数のネスト1段あたりのバイト数は、使い捨てのテストから、`Options.stack`を4 MiBとX KiBの和にしたネイティブのrunで`Par.for_range_grain 1 0 (w * w) (fn i -> ())`を動かし、通る最大の`w`を二分探索で求めて測った。最初の塊は`2 * w - 2`段の`par`の下で動く。Xが256、512、1024、2048のとき、最大の`w`は441、883、1769、3540 (ネストは880、1764、3536、7078段) で、256 KiBから2048 KiBまでの傾きは1段あたり296バイトである
 
 ## ネットワークの計測
 
@@ -849,6 +865,10 @@ bench/net.sh A=target/release/eml --workers 1,2,4 --no-strace \
 - `serve-self-32`: N = 2 で 1.20 倍、N = 4 で 1.14 倍で、どちらも差なしになった。089dcc9 の N = 4 の 1.73 倍は、読み書きの転送が worker 0 に集まったためだった
 
 `chan_pingpong` の t(4) は t(1) より遅い。worker をまたぐ容量 0 の channel の往復は、1つの worker の上の往復より費用が大きい。これは [ロードマップ](../future/roadmap.md) の「マルチコア対応」の「ロックフリーの受け箱と channel」を見直す材料である。
+
+### 保留のkeyを断る検査
+
+driverが保留のkeyへの`submit`をどのビルドでも断るようにした80c7a48fの前と後を、`bench/net/bench.py`で比べた。比べたのは78110541と、80c7a48fの親の6f5d737eのreleaseの`eml`で、差にはその間のほかのコミットも入る。機種は上の「ネイティブの数値」と同じである。どちらの`eml`も今の`bench/net`のプログラムを型検査できたので、`@DIR`は使っていない。時間のかかる`busy-self`を除くすべての件を、`--no-strace`で2つのラベルを交互に流した。上の「比べる規則」で、どの件の判定も差なしである。CPUの単位あたりの比 (後 / 前) は0.97から1.08の中にある。
 
 ## 所見
 

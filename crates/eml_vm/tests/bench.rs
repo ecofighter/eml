@@ -8,9 +8,10 @@ use eml_test_support::{capture, lir, run_stats, run_stats_on, schedule_independe
 use eml_vm::RunConfig;
 
 /// テストを持つ基準のプログラム。`bench/` にプログラムを足したら、ここと下のテストの関数の両方に足す。
-const PROGRAMS: [&str; 48] = [
+const PROGRAMS: [&str; 50] = [
     "apply_float",
     "apply_int",
+    "atomic",
     "byte_loop",
     "bytes_loop",
     "char_loop",
@@ -36,6 +37,7 @@ const PROGRAMS: [&str; 48] = [
     "par_tabulate_int",
     "par_tree",
     "pfib",
+    "pfib_coarse",
     "push_fold",
     "push_fold_by_hand",
     "rbtree",
@@ -1713,6 +1715,70 @@ fn pfib() {
     ");
 }
 
+/// `pfib`の`par`の再帰をカットオフ20で動かす。大きさ20ではforkは1回である。
+#[test]
+fn pfib_coarse() {
+    insta::assert_debug_snapshot!(stats("pfib_coarse", "6765\n"), @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 4,
+        rc_increments: 2,
+        rc_decrements: 16,
+        boxes: 4,
+        unboxes: 4,
+        allocations: 15,
+        reuses: 0,
+        peak_objects: 6,
+        peak_stack: 119,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 1,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    ");
+}
+
+/// 1つの`Counter`に`Atomic.add`を繰り返す末尾再帰のループ。
+#[test]
+fn atomic() {
+    insta::assert_debug_snapshot!(stats("atomic", "5000050000\n"), @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 10,
+        rc_increments: 0,
+        rc_decrements: 1,
+        boxes: 0,
+        unboxes: 0,
+        allocations: 2,
+        reuses: 0,
+        peak_objects: 2,
+        peak_stack: 13,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    ");
+}
+
 /// `var` の確かめ (docs/implementation/benchmarks.md の「回数のテスト」)。`var` で書いたプログラムと、`MutArray` を線形に
 /// 受け渡して手で書いたプログラムの組と、両方の出力。
 const VAR_PAIRS: [(&str, &str, &str); 2] = [
@@ -1838,6 +1904,7 @@ fn unwind_points() {
     insta::assert_snapshot!(lines.join("\n"), @"
     apply_float: 11
     apply_int: 13
+    atomic: 21
     byte_loop: 7
     bytes_loop: 7
     char_loop: 8
@@ -1863,6 +1930,7 @@ fn unwind_points() {
     par_tabulate_int: 109
     par_tree: 43
     pfib: 29
+    pfib_coarse: 29
     push_fold: 4
     push_fold_by_hand: 4
     rbtree: 15
@@ -1929,6 +1997,7 @@ fn owned_variants() {
     insta::assert_snapshot!(lines.join("\n"), @"
     apply_float:
     apply_int:
+    atomic:
     byte_loop:
     bytes_loop:
     char_loop:
@@ -1954,6 +2023,7 @@ fn owned_variants() {
     par_tabulate_int:
     par_tree:
     pfib:
+    pfib_coarse:
     push_fold:
     push_fold_by_hand:
     rbtree:
