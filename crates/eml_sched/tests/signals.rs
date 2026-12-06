@@ -1,5 +1,5 @@
 //! シグナルと監視のスレッド。時刻で予定した仮想のシグナルは、worker 0の区画のタイマーである。監視のスレッドは保留のシグナルを
-//! runのmailへ中継し、止めるビットですべてのworkerを起こす (docs/spec/runtime.mdの「時計」「シグナルと監視のスレッド」)。
+//! runのmailへ中継し、止めるビットですべてのworkerを起こす (docs/spec/scheduler.mdの「時計」「シグナルと監視のスレッド」)。
 
 // SAFETY: このファイルの`unsafe`の呼び出しは`support`のもので、項の`cells`の呼び出しと`WorkerCore::here`である。項は
 // `Here`を、借りた核と`Ctx`の上の`cells`の関数にだけ渡し、渡す語はどれも即値である。
@@ -32,7 +32,7 @@ use crate::support::{
 };
 
 /// タスク`cell`を、シグナル`signal` (0が`Interrupt`、1が`Terminate`) の待ち手としてparkする。エンジンの行と同じく、
-/// 待ち手を載せる登録表の区間で見張りの語を書く (docs/spec/runtime.mdの「シグナルと監視のスレッド」)。シグナルがまだ
+/// 待ち手を載せる登録表の区間で見張りの語を書く (docs/spec/scheduler.mdの「シグナルと監視のスレッド」)。シグナルがまだ
 /// 届いていないかを返す。
 fn wait_signal<P: Policy>(core: &WorkerCore<P>, signal: i64, cell: CellRef) -> bool {
     let mut registry = core.shared().lock();

@@ -1,4 +1,4 @@
-//! エンジンがrunの手順に渡すもの。自分のworkerのfactoryと、項を動かすものである (docs/spec/runtime.mdの「runの手順」
+//! エンジンがrunの手順に渡すもの。自分のworkerのfactoryと、項を動かすものである (docs/spec/scheduler.mdの「runの手順」
 //! 「信頼の一覧」)。
 
 use std::sync::Arc;
@@ -78,7 +78,7 @@ impl<'e, P> Env<'e, P> {
 /// 1つのworkerの項を動かすもの。値はfactoryのフレームの中にあり、ループはrunのcallbackが受け取ったポインタを通してだ
 /// けそれに届く。
 ///
-/// 実装する側の約束 (docs/spec/runtime.mdの「信頼の一覧」のSM-5)。`with`は`f`に、このworkerのスレッドの核と`Ctx`を貸
+/// 実装する側の約束 (docs/spec/scheduler.mdの「信頼の一覧」のSM-5)。`with`は`f`に、このworkerのスレッドの核と`Ctx`を貸
 /// し、`f`が戻った後はどちらの借用も持たない。`enter`はその`Ctx`の上で項を1つ、終わりか次の待ちまで動かし、ヒープが操
 /// 作の途中にあるかもしれないところでpanicを捕まえたときは`Halt::Panicked`を返す。仕事の項は、`enter`が`Ok`を
 /// 返す前に、仕事のIDの下で参照を1つ持つ語を渡して`WorkerCore::set_end`を1回呼び、その後はその参照を持たない。
@@ -113,7 +113,7 @@ pub trait Exec {
 
 /// runのworkerのfactory。`sequence::run`は、各workerの自分のスレッドで`on_worker`を1回呼ぶ。
 ///
-/// 実装する側の約束 (docs/spec/runtime.mdの「信頼の一覧」のSM-9)。`on_worker`は`run`を多くても1回呼ぶ。渡すポインタの
+/// 実装する側の約束 (docs/spec/scheduler.mdの「信頼の一覧」のSM-9)。`on_worker`は`run`を多くても1回呼ぶ。渡すポインタの
 /// 先の`Exec`は、`env`から取った核と、このスレッドで`env.owners()`の上に止める語`k`で`Ctx::for_worker`が作った`Ctx`を
 /// 持つ。ただし`session()`が真なら、worker 0の`Exec`は、runより長く生きる呼ぶスレッドの`Ctx`を持ってよい。最初の項の
 /// 前に`Control`に対して確保するものは、どれも`run`を呼ぶ前に確保する。`run`の外でpanicせず (`policy`、`stack`、`session`も)、フレームの
@@ -126,11 +126,11 @@ pub trait Exec {
 ///
 /// 成功したrunの片付けは、呼ぶスレッドで、どのヒープの物体も空ける。そのため呼ぶ側は、`sequence::run`が戻った後、
 /// 終わりのどの検査よりも前に、`Outcome.retired`のすべてのヒープで別のスレッドからの解放を`Ctx::reclaim`で取り込み、
-/// 呼ぶスレッドのヒープを最後にする (docs/spec/runtime.mdの「runの終わり」)。
+/// 呼ぶスレッドのヒープを最後にする (docs/spec/scheduler.mdの「runの終わり」)。
 ///
 /// runのどれかの`Retiree`の`driver_kept`が真なら、呼ぶ側はそのrunのすべての`Retired`を漏らし、そのどのヒープも
 /// 落とさず、回復せず、確かめない。hostのdriverは、ほかのworkerのヒープから貸した記憶を持ちうるからである
-/// (docs/spec/runtime.mdの「runの終わり」)。
+/// (docs/spec/scheduler.mdの「runの終わり」)。
 pub trait Workers: Sync {
     type Exec: Exec;
     /// workerのスレッドが終わるときに残すもの。切り離した`Ctx`である。`Send`で、核を持たない。`Outcome`は、どのヒープが
@@ -148,7 +148,7 @@ pub trait Workers: Sync {
     }
 
     /// worker 0の`Ctx`がrunより長く生きるか。セッションの`Ctx`を貸すfactoryが真を返す。そのrunは、合わせた席でworker
-    /// を1つだけ持つ (docs/spec/runtime.mdの「runの手順」)。
+    /// を1つだけ持つ (docs/spec/scheduler.mdの「runの手順」)。
     fn session(&self) -> bool {
         false
     }

@@ -70,7 +70,7 @@ pub struct Compiled<P> {
     /// エラーがあれば `None`。
     pub program: Option<P>,
     /// 読み込んだすべてのモジュールの `link` の item に書いた文字列。`eml run` は、どれにも合わない `--link` の KEY を
-    /// 断る (docs/spec/vm.md の「`--link`」)。
+    /// 断る (docs/spec/native.md の「`--link`」)。
     pub link_keys: BTreeSet<String>,
 }
 

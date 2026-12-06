@@ -212,7 +212,7 @@ impl ProgramBuilder {
     }
 
     /// `extern "C" data` の型 `ty` の C の表の番号。dtor の記号も、型を宣言したモジュールの `link` から解決する
-    /// (docs/spec/vm.md の「ライブラリと記号」)。
+    /// (docs/spec/native.md の「ライブラリと記号」)。
     fn c_handle(&mut self, hir: &HirProgram, ty: TypeDefId) -> CHandleId {
         if let Some(&id) = self.c_handle_ids.get(&ty) {
             return id;

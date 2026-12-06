@@ -1,5 +1,5 @@
 //! `compute`の仕事。workerが自分の開いた一覧とほかのworkerの一覧から取る仕事と、仕事がそのセルに置く終わり
-//! (docs/spec/runtime.mdの「仕事の一覧」)。
+//! (docs/spec/scheduler.mdの「仕事の一覧」)。
 
 // SAFETY: このファイルの`unsafe`の呼び出しは、項が自分の`Ctx`で行うヒープの操作と、`support`の補助のものである。タスク
 // は仕事の閉包を自分の`Ctx`に割り当て、その1つの参照を`submit`に渡す。仕事の項はその参照を仕事のIDの下で1回放し、終わり
@@ -323,7 +323,7 @@ fn a_job_published_after_the_detached_step_runs_before_idle() {
 }
 
 /// 出したタスクはworker 1が仕事を動かす前にそれを待つので、worker 1で置かれた仕事の終わりは、知らせを通してworker 0のタ
-/// スクを起こす (docs/spec/runtime.mdの「仕事の一覧」)。
+/// スクを起こす (docs/spec/scheduler.mdの「仕事の一覧」)。
 #[test]
 fn a_job_end_wakes_its_submitter_on_another_worker() {
     let submitted = Mutex::new(Submitted::default());

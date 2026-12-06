@@ -1,5 +1,5 @@
 -- `tls-cut.localhost` の終端器は close_notify を送らずに閉じる。EOF までの本文を読むクライアントは、`Std.Tls` の
--- `ConnectionReset` の失敗をそのまま受ける (docs/spec/stdlib.md の「`Std.Http`」、docs/spec/vm.md の「時計と driver」)
+-- `ConnectionReset` の失敗をそのまま受ける (docs/spec/stdlib.md の「`Std.Http`」、docs/spec/io.md の「時計と driver」)
 import Async (Async)
 import Async
 import Bytes

@@ -1,4 +1,4 @@
-//! `Std.Async`のタスクの始めと終わり、待ち、失敗と根のタスク (docs/spec/vm.mdの「`Async`のタスク」)。どのプログラムも検査モードの
+//! `Std.Async`のタスクの始めと終わり、待ち、失敗と根のタスク (docs/spec/tasks.mdの「`Async`のタスク」)。どのプログラムも検査モードの
 //! 逐次と速いモードで流し、標準出力を比べる。
 
 use eml_sched::config::Sched;
@@ -56,7 +56,7 @@ fn main_is_the_root_task() {
 }
 
 /// 根のタスクの失敗は、`main`の中で起きても子のタスクで起きても、位置を持たず`main`の名前を付けて報告する
-/// (docs/spec/vm.md の「誤り、止めること、終わり」)。
+/// (docs/spec/scheduler.md の「誤り、止めること、終わり」)。
 #[test]
 fn a_root_failure_names_main() {
     let in_main = "\
@@ -174,7 +174,7 @@ main () =
 ";
     let (_, checked) = run(uncaught);
     let checked = checked.expect_err("the checked run fails").to_string();
-    // 根の失敗には位置がなく、エントリの関数の名前が付く (docs/spec/vm.md の「誤り、止めること、終わり」)
+    // 根の失敗には位置がなく、エントリの関数の名前が付く (docs/spec/scheduler.md の「誤り、止めること、終わり」)
     assert_eq!(checked, "panicked: boom in `main`");
     let (_, fast) = execute(&lir(uncaught), &RunConfig::default());
     assert_eq!(fast.expect_err("the fast run fails").to_string(), checked);
@@ -364,7 +364,7 @@ main () = checks {n}
     }
 }
 
-/// 仮想の時計では、すべてのタスクが待つときだけ時間が進むので、眠りは待たずに終わる (docs/spec/vm.md の「時間の待ち」)。
+/// 仮想の時計では、すべてのタスクが待つときだけ時間が進むので、眠りは待たずに終わる (docs/spec/tasks.md の「時間の待ち」)。
 #[test]
 fn a_task_sleeps_and_prints() {
     let src = "\
@@ -610,7 +610,7 @@ fn drain_within_waits_until_the_scope_has_no_task() {
 }
 
 /// `compute` で待つタスクは継続だけになって park し、その間に worker はほかのタスクと仕事を動かす。`compute` 1回で
-/// `parks` が1つ増え、`tasks` は増えない (docs/spec/vm.md の「`RunStats`」)。
+/// `parks` が1つ増え、`tasks` は増えない (docs/spec/scheduler.md の「`RunStats`」)。
 #[test]
 fn a_task_parked_on_a_job_lets_the_worker_run_other_tasks() {
     let src = "\
@@ -628,7 +628,7 @@ main () =
 }
 
 /// 仕事を待つタスクへの取り消しは、仕事が終わってから届く。`drop_job` は終わった仕事の `Lin` の結果を落とすので、
-/// 検査モードで漏れが出ない (docs/spec/vm.md の「取り消しの届け方」)。
+/// 検査モードで漏れが出ない (docs/spec/tasks.md の「取り消しの届け方」)。
 #[test]
 fn a_cancel_reaches_a_task_parked_on_a_job_only_after_the_job() {
     let src = "\

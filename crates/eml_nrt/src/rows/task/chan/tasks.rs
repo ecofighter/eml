@@ -259,7 +259,7 @@ mod stands {
     }
 
     /// 容量0のchannelで受け手のタスク1と2が`AsyncParkRecv`で待ち、タスク3が`ChanCloseRaw`で閉じる。閉じると待ち手は
-    /// どれも起こされ、`yields`を偽にしたやり直しで、閉じて空の2を受け取る (docs/spec/vm.mdの「channel」)。
+    /// どれも起こされ、`yields`を偽にしたやり直しで、閉じて空の2を受け取る (docs/spec/tasks.mdの「channel」)。
     #[test]
     fn a_close_wakes_every_waiter() {
         let chan = AtomicU64::new(0);
@@ -314,7 +314,7 @@ mod stands {
     }
 
     /// 送りを予約したまま終わり方を預けて戻るタスクの項は、内部の誤りでrunを止める。stdは予約と確定の間で項を
-    /// 終えないので、予約を残した終わりは壊れたコードである (docs/spec/vm.mdの「channel」)。
+    /// 終えないので、予約を残した終わりは壊れたコードである (docs/spec/tasks.mdの「channel」)。
     #[test]
     fn an_item_that_leaves_a_reservation_stops_the_run() {
         let stands = Stands {

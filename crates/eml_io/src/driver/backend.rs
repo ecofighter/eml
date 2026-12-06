@@ -1,4 +1,4 @@
-//! 核と backend の境界 (docs/spec/vm.md の「時計と driver」)。核は続きの規則と操作の表を持ち、backend は OS の資源と
+//! 核と backend の境界 (docs/spec/io.md の「時計と driver」)。核は続きの規則と操作の表を持ち、backend は OS の資源と
 //! fd ごとの状態を持つ。backend は `start` 1回につき、その歩の1回の試みだけを OS に出す。
 
 use std::any::Any;
@@ -126,7 +126,7 @@ pub(crate) trait Backend: Sized {
     fn now(&self) -> Duration;
     fn waker(&self) -> Arc<dyn IoWaker>;
     /// プールと解決器のスレッドの作り方。核がスレッドを作る道はこれだけで、本物の backend はシグナルを塞いで始める
-    /// (docs/spec/vm.md の「上限と割り込み」)
+    /// (docs/spec/scheduler.md の「上限と割り込み」)
     fn spawn(
         &self,
         builder: thread::Builder,
@@ -145,11 +145,11 @@ pub(crate) trait Backend: Sized {
     /// する。ファイルは登録も結び付けもせずに持つ。失敗すれば資源は閉じる。
     fn adopt(&mut self, res: RawResource) -> io::Result<Self::Sock>;
     /// 子と親をつなぐパイプを1組作る。`SPAWN_LOCK` を持つ間に作って旗を立て、親の端は登録せずに返す
-    /// (docs/spec/vm.md の「時計と driver」)。
+    /// (docs/spec/io.md の「時計と driver」)。
     fn pipe(&mut self, parent_reads: bool) -> io::Result<PipePair>;
     /// ファイル `sock` の読み (`write` が偽) か書きの、プールのスレッドで走る仕事。読みは `buf.ptr[0..cap]` に1回読んで
     /// 読んだ長さを返し、書きは `cap` バイトをすべて書いて `cap` を返す。番地は OS の呼び出しの中でだけ使い、slice を
-    /// 作らない (docs/spec/vm.md の「時計と driver」)。核は、仕事が終わるまでファイルを閉じず、`buf` を貸したままにする。
+    /// 作らない (docs/spec/io.md の「時計と driver」)。核は、仕事が終わるまでファイルを閉じず、`buf` を貸したままにする。
     fn file_job(&self, sock: &Self::Sock, write: bool, buf: RawBuf) -> FileJob;
 
     /// 歩の1回の試みを OS に出す。核は、保留の欄の鍵を別の歩に使い回さない。

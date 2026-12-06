@@ -1,5 +1,5 @@
 //! `Std.Chan`の行のうち、ランタイムのエントリを持つ6つの行 (docs/spec/native.mdの「タスク」)。どの行の振る舞いも、
-//! VMの`Async`の命令の腕と同じである (docs/spec/vm.mdの「channel」)。ただし、予約の行は、エントリが使った項の予算が
+//! VMの`Async`の命令の腕と同じである (docs/spec/tasks.mdの「channel」)。ただし、予約の行は、エントリが使った項の予算が
 //! 切れていて`yields`が真なら、予約せずに3を答える。channelの行は待ちのほかは今のタスクのセルを使わないので、
 //! タスクの外でも動く。予約から確定までに要るものは、`Current`の`hold`が持つ。
 #![allow(unsafe_code)]

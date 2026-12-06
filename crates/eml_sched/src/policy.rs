@@ -1,4 +1,4 @@
-//! スケジュールの方針と、どのインタプリタも知らせるフック (docs/spec/runtime.mdの「フック」)。
+//! スケジュールの方針と、どのインタプリタも知らせるフック (docs/spec/scheduler.mdの「フック」)。
 
 use eml_steps::Label;
 
@@ -37,7 +37,7 @@ pub trait Policy {
     }
 
     /// タスクの項が開くときに引く、その項の操作の予算。`None`の予算は切れない。128以上の予算は、切れても`reorders`に数
-    /// えない (docs/spec/runtime.mdの「操作の予算」)。
+    /// えない (docs/spec/scheduler.mdの「操作の予算」)。
     fn budget(&mut self) -> Option<NonZeroU32> {
         None
     }
@@ -55,7 +55,7 @@ impl Policy for InOrder {}
 pub(crate) const FULL_BUDGET: u32 = 128;
 
 /// `Sched::Seeded`の方針。worker `k`は、seedと`k`で決まる自分のsplitmix64の擬似乱数の列から、次の項と各項の予算を引く。
-/// 項の中では何も切り替えない (docs/spec/runtime.mdの「workerのループ」「操作の予算」)。
+/// 項の中では何も切り替えない (docs/spec/scheduler.mdの「workerのループ」「操作の予算」)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Seeded {
     state: u64,

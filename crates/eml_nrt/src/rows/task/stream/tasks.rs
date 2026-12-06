@@ -1,6 +1,6 @@
 //! `Std.Stream`の行のエントリを、代役の`Door`のrunでテストのdriverの上に呼ぶテスト (docs/spec/native.mdの「タスク」)。
 //! 代役は生成したコードの代わりに行のエントリを呼び、操作を`AsyncParkIo`か`AsyncParkIoUntil`で待つ。ファイルは本物の
-//! OSのファイルで、テストのdriverはその読み書きを決着の中で行う (docs/spec/vm.mdの「時計と driver」)。`eml_enter`を
+//! OSのファイルで、テストのdriverはその読み書きを決着の中で行う (docs/spec/io.mdの「時計と driver」)。`eml_enter`を
 //! 通るので、Miriでは流さない (docs/implementation/testing.mdの「`eml_nrt`の検証」)。
 //!
 //! ファイル全体がテストだが、moduleにも`cfg(test)`を付ける。`eml_native`の`tests/placement.rs`の走査は、ファイルでなく
@@ -366,7 +366,7 @@ mod stands {
     /// データの来ないソケットの読みを`AsyncParkIoUntil`で期限つきで待つ。期限が来ると、登録表が操作の取り消しを
     /// 積み、核が`IoWork::cancel_on`でdriverに頼む。driverが取り消した完了でタスクは再開し、記録の結果の番号は期限の
     /// 1である。貸したbufferは、driverが取り消しを終えた後に`StreamFinish`が手放す。取り消しを頼まなければ、読みは
-    /// 終わらず、runは止まったままになる (docs/spec/vm.mdの「操作の記録」)。
+    /// 終わらず、runは止まったままになる (docs/spec/tasks.mdの「操作の記録」)。
     #[test]
     fn a_read_past_its_deadline_is_cancelled() {
         let token = AtomicI64::new(0);

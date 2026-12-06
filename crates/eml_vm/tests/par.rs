@@ -1,4 +1,4 @@
-//! `par` の fork と join を、evidence passing の出力の形の手書きの LIR で確かめる (docs/spec/vm.md の
+//! `par` の fork と join を、evidence passing の出力の形の手書きの LIR で確かめる (docs/spec/scheduler.md の
 //! 「`par`のforkとjoin」)。各プログラムは検査モードで逐次と2つのseedで流して結果を比べ、通れば速いモードの逐次でも
 //! 流す。子の誤りの規則は、ソースから作ったコードでも確かめる (`source`)。
 

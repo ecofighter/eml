@@ -499,7 +499,7 @@ macro_rules! extern_rows {
                         message: message.into_boxed_str(),
                     }))))
                 }
-                // channelの即値をそのまま`Cell`の即値にする (docs/spec/vm.mdの「命令」)
+                // channelの即値をそのまま`Cell`の即値にする (docs/spec/tasks.mdの「命令」)
                 fn ChanToCell | AsyncJobCell(_, a: int) -> int { Ok(a) }
                 // TLSの状態の行。待たないので普通のexternである (docs/spec/stdlib.mdの「`Std.Tls`」)
                 fn TlsPushTls(ctx, bytes: obj, conn: obj) -> obj { tls::push_tls(ctx, bytes, conn) }

@@ -1,5 +1,5 @@
 -- 親が作ったリストと、レコードを捕まえた閉包を、両方の子が読む。親は join の後でもリストを使う。fork は右の子の
--- 閉包から届く物体に共有の印を付ける (docs/spec/vm.md の「`par` の fork と join」)。印を付けないと、右の子の
+-- 閉包から届く物体に共有の印を付ける (docs/spec/scheduler.md の「`par` の fork と join」)。印を付けないと、右の子の
 -- `dup` を検査モードが `WrongOwner` で断る。
 import Std.Par
 

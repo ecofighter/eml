@@ -33,7 +33,7 @@ main () =
 /// 分かれた`Machine`は続けてrunできる。どちらのrunもworker 0を作り直し、driverをそのスレッドで作って落とす。
 /// 本物の時計では両方のrunが終わることを確かめる。VMの同じ名前のテストは、2つ目のマシンで時間の基準がrunをまたいで
 /// 続くことも見るが、ネイティブのrunは仮想の時計をrunごとに0から始めるので、その半分は書き直さない。ネイティブの規則は
-/// `each_run_of_a_machine_starts_its_virtual_clock_at_zero`が確かめる (docs/spec/runtime.mdの「時計」)。
+/// `each_run_of_a_machine_starts_its_virtual_clock_at_zero`が確かめる (docs/spec/scheduler.mdの「時計」)。
 #[test]
 fn a_separate_machine_runs_twice() {
     on_native_caller(|| {
@@ -57,7 +57,7 @@ fn a_separate_machine_runs_twice() {
 
 /// `NativeMachine`のrunはどれも自分の時間の基準を持つ。仮想の時計はrunごとに0から始まり、予定のシグナルの期限もその
 /// runの始まりから数える。だから期限15の割り込みは、どちらのrunの`sleep_ms 10`にも届かず、2つのrunはどちらも終わる
-/// (docs/spec/runtime.mdの「時計」)。
+/// (docs/spec/scheduler.mdの「時計」)。
 #[test]
 fn each_run_of_a_machine_starts_its_virtual_clock_at_zero() {
     on_native_caller(|| {

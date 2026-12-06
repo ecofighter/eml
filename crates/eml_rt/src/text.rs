@@ -22,7 +22,7 @@ verus! {
 /// スレッドで使うので`Send`である。番地を持つだけで、生かし続ける責めは持たない。その責めは`new`の約束が負う。
 /// `cap == 0`は記憶がないことを表し、`ptr`は任意の番地で、読みも書きもしない。`Op::Read`ではバイトは初期化されて
 /// いなくてよく、driverはポインタを通して書き、そのバイトへの参照を作らない。作れるのは`unsafe fn new`だけなので、
-/// 安全なコードはdriverに好きな番地を読み書きさせられない (docs/spec/vm.mdの「時計と driver」)。
+/// 安全なコードはdriverに好きな番地を読み書きさせられない (docs/spec/io.mdの「時計と driver」)。
 #[derive(Clone, Copy)]
 pub struct RawBuf {
     pub(crate) ptr: *mut u8,

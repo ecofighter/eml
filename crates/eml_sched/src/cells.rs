@@ -1,4 +1,4 @@
-//! `Async` のタスクとスコープと channel の意味の核 (docs/spec/vm.md の「`Async` のタスク」、「channel」)。VM の
+//! `Async` のタスクとスコープと channel の意味の核 (docs/spec/tasks.md の「`Async` のタスク」、「channel」)。VM の
 //! `Task`、`Scheduler`、フレームを知らず、走らせる仕事を `Runnable` と不透明な `WaitToken` で返す。ネイティブのコードが
 //! 同じ核を `extern "C"` のエントリから呼べるように、`std` と `eml_rt` だけに依存する。
 //!
@@ -6,7 +6,7 @@
 //! 下では `Ctx` も `Heap` も driver も呼ばない。例外は `start` の `fork_worker` と `share`、`settle_op` と `advance` が
 //! `with_worker` の下で行う確保である。捨てる語と退かせる ID は `Discards`、driver に出す操作と取り消しは `IoWork` に
 //! 並べ、lock を放してから並べた順に行う。channel の預かり先の操作は、実行系が lock の外で行う
-//! (docs/spec/vm.md の「セルと登録表」)。
+//! (docs/spec/tasks.md の「セルと登録表」)。
 //!
 //! セルが持つ語は数えた参照で、VM が1回入れて1回出す。`Registry` はヒープに触れる `Drop` を持たないので、誤りで終わった
 //! run と捨てた run では、触れずに捨てる。
@@ -29,7 +29,7 @@
 //! `sends` が残っていて受け手が待つときだけである。予約 (`sends`、`recvs`) の残る channel は放さず、channel のセルを
 //! 放すのは `settle` と `sweep_all` だけである。品物があるのに受け手が待っている状態は、受け手を起こす
 //! 仕事が実行待ちにあるときにだけありうる。積めるのに送り手が待っている状態も同じである。起こす側は枠も品物も取って
-//! おかないので、起こされたタスクが速い道をやり直す (docs/spec/vm.md の「channel」)。
+//! おかないので、起こされたタスクが速い道をやり直す (docs/spec/tasks.md の「channel」)。
 //!
 //! 操作の記録の不変条件: driver の鍵は記録の番号 (`CellRef`) で、記録は受け付けから取り出しまで1つの番号を持つ。
 //! 記録の状態は、操作のない `Idle`、`pending_op` に操作を置いた `Queued`、host が driver に出した `InDriver`
@@ -44,13 +44,13 @@
 //! `submitter` であり、`t` の `wait` は `Some(Job(その仕事))` である。仕事を待てるのは出したタスクだけである。
 //! 仕事のセルを放すのは、`take_job` と `drop_job` の行が呼ぶ `take_job` と、run の終わりの `sweep_all` だけである。
 //! park したタスクを途中で捨てる仕組みは、捨てるタスクを `submitter` に持つ仕事のセルを、`with_worker(仕事の ID)` と
-//! `retire_worker` の下で落とさなければならない (docs/spec/vm.md の「セルと登録表」)。
+//! `retire_worker` の下で落とさなければならない (docs/spec/tasks.md の「セルと登録表」)。
 //!
 //! 取り消しは、印を付ける`mark`と、持ち主がmailか受け箱の`Cancel`の知らせを処理して待ちを外す`unpark`の2段で行う。`CANCELLED`で再開する
 //! 仕事をほかのタスクのために作るのは、`unpark`と、取り消しを頼んだ操作の結果を当てる`settle_op`だけである。外からの印付けは`shield`の境目`boundary`で止まる。
 //! `cancel`、`flag`、`cancel_new`はどのタスクの操作からも書く。`current`は持ち主だけが書き、印を付ける
 //! 操作が読む。スコープの`shield`と`boundary`は開くときに1回書き、後は読むだけである。タスクのセルの残りは、
-//! そのタスクを動かすか取り消しを処理する持ち主だけが読み書きする (docs/spec/vm.mdの「取り消しの届け方」)。
+//! そのタスクを動かすか取り消しを処理する持ち主だけが読み書きする (docs/spec/tasks.mdの「取り消しの届け方」)。
 //!
 //! 呼ぶ側の約束: このモジュールの`Ctx`を取る公開の関数は`unsafe fn`で、呼ぶ側は、関数の`# Safety`が挙げる次の約束を守る
 //! (docs/spec/lir.md の「エンジンの約束」)。例外はfeature `testing`の`test_ctx`と`stream_on`で、物体を作るだけなので
@@ -69,8 +69,8 @@
 //!   中の語はどれもC2の下で渡したもので、継続はどれもparkしたタスクの生きている継続であり、`Registry::arrive`か
 //!   `complete`に渡した完了はどれも、その鍵で出した操作へのdriverの完了である。また、このモジュールの安全な関数を
 //!   それらに対して呼んだのは、上の不変条件を保つ形だけである。タスク、スコープ、channelと預かり先、操作の記録、
-//!   取り消しの手順は、docs/spec/vm.md の「セルと登録表」、docs/spec/vm.md の「channel」、docs/spec/vm.md の
-//!   「操作の記録」、docs/spec/vm.md の「取り消しの届け方」にある。
+//!   取り消しの手順は、docs/spec/tasks.md の「セルと登録表」、docs/spec/tasks.md の「channel」、docs/spec/tasks.md の
+//!   「操作の記録」、docs/spec/tasks.md の「取り消しの届け方」にある。
 //! - C4: `driver`はrunの`RunClock`が作ったものか、それを渡す側が`Machine::with_driver`の約束をしたものである。
 //!   これらの関数がdriverに出す操作は、`RawBuf::new`の約束の下で記憶を貸す。貸すのは、受け付けたworkerのヒープの
 //!   `Bytes`か、そこにあるストリームの物体のbufferである。呼ぶ側は呼び出しが戻った後もその約束を守る。この登録表の
@@ -103,7 +103,7 @@ const BUDGET: u32 = 128;
 /// (docs/spec/stdlib.md の「操作の予算」)。
 const WRITE_UNIT: usize = 512;
 /// 使い切った添字の generation。番号には出さず、この generation の添字は空けない。一周させると、古い `Chan a` の値が
-/// 別の型の品物を持つ channel を指しうるからである (docs/spec/vm.md の「セルと登録表」)。
+/// 別の型の品物を持つ channel を指しうるからである (docs/spec/tasks.md の「セルと登録表」)。
 const RETIRED: u32 = u32::MAX;
 
 /// 登録表のセルの番号。添字を使い回すので、generation で古い番号を見分ける。
@@ -253,7 +253,7 @@ enum Wait {
     Job(CellRef),
 }
 
-/// 時間の輪の項の値。語を持たない (docs/spec/vm.md の「時間の待ち」)。
+/// 時間の輪の項の値。語を持たない (docs/spec/tasks.md の「時間の待ち」)。
 enum Due {
     /// 時間か期限付きの操作を待つタスクのセル。
     Task(CellRef),
@@ -264,7 +264,7 @@ enum Due {
 /// シグナルの番号ごとの `Control` のビット。番号は `Std.Async.signal_wait` に渡す値である。
 const SIGNAL_BITS: [u32; 2] = [Control::INTERRUPT, Control::TERMINATE];
 
-/// 時間の輪の鍵。期限はミリ秒で、同じ期限は `seq` で登録の順に並ぶ (docs/spec/vm.md の「時間の待ち」)。
+/// 時間の輪の鍵。期限はミリ秒で、同じ期限は `seq` で登録の順に並ぶ (docs/spec/tasks.md の「時間の待ち」)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct TimerKey {
     deadline: u64,
@@ -272,7 +272,7 @@ struct TimerKey {
 }
 
 struct TaskCell {
-    /// タスクを動かす物理的なworker。`start`だけが登録表のlockの下で書く (docs/spec/vm.mdの「セルと登録表」)。
+    /// タスクを動かす物理的なworker。`start`だけが登録表のlockの下で書く (docs/spec/tasks.mdの「セルと登録表」)。
     owner: u32,
     phase: Phase,
     outcome: Option<Outcome>,
@@ -300,12 +300,12 @@ struct TaskCell {
     /// 終わった操作の速い道が予算を使い切って、続く `reschedule` で譲るところである。その再開は取り消しを数えない。
     fast_yield: bool,
     /// 仕事の終わりがこのタスクを起こすか、終わった仕事への park がすぐ再開の項 (`Runnable::Resume`) を返した。`resumed` だけが取り、
-    /// 実行待ちからの再開と同じく取り消しの地点の規則で `Cancelled` に替えるかを決める (docs/spec/vm.md の
+    /// 実行待ちからの再開と同じく取り消しの地点の規則で `Cancelled` に替えるかを決める (docs/spec/tasks.md の
     /// 「取り消しの届け方」)。
     woke_from_job: bool,
     detached: bool,
     /// メインのworkerに固定したタスクである。`start`だけが書き、このタスクが始めるタスクが受け継ぐ
-    /// (docs/spec/vm.mdの「`Async`のタスク」)。
+    /// (docs/spec/tasks.mdの「`Async`のタスク」)。
     pinned: bool,
 }
 
@@ -330,7 +330,7 @@ struct ScopeCell {
     /// (docs/spec/stdlib.md の「取り消し」)。
     boundary: bool,
     /// 加わるタスクを取り消す印。`cancel_members` が立て、属するタスクがなくなったときに `finish` が下ろす
-    /// (docs/spec/vm.md の「取り消しの届け方」)。
+    /// (docs/spec/tasks.md の「取り消しの届け方」)。
     cancel_new: bool,
 }
 
@@ -349,14 +349,14 @@ enum CellKind {
     Gate(GateCell),
 }
 
-/// GUIのゲートのセル (docs/spec/vm.mdの「セルと登録表」)。待つタスクがいないときの知らせは旗に残し、次の待ちはすぐに
+/// GUIのゲートのセル (docs/spec/tasks.mdの「セルと登録表」)。待つタスクがいないときの知らせは旗に残し、次の待ちはすぐに
 /// 戻る。待つタスクは高々1つである。
 struct GateCell {
     flag: bool,
     waiter: Option<CellRef>,
 }
 
-/// `compute`の仕事のセル (docs/spec/vm.mdの「セルと登録表」)。受け箱の番号を持たないので、仕事を動かすworkerが
+/// `compute`の仕事のセル (docs/spec/tasks.mdの「セルと登録表」)。受け箱の番号を持たないので、仕事を動かすworkerが
 /// 替わっても、終わりは`submitter`の持ち主にrouteされる。
 struct JobCell {
     /// 仕事の論理的な ID。終わりの語はこの ID の物体で、取り出す側が `transfer_back` してから退かせる。
@@ -364,13 +364,13 @@ struct JobCell {
     /// 仕事を出したタスク。待てるのも取り出せるのもこのタスクだけである。
     submitter: CellRef,
     /// 仕事の結果。仕事のIDの物体で、セルが参照を1つ持つ。仕事の実行時エラーはその場でrunを止めるので、終わりはいつも
-    /// 値である (docs/spec/vm.mdの「`compute`の仕事」)。
+    /// 値である (docs/spec/scheduler.mdの「`compute`の仕事」)。
     end: Option<Word>,
     /// 終わりを待つタスク。いれば `submitter` で、その `wait` は `Some(Job(このセル))` である。
     waiter: Option<CellRef>,
 }
 
-/// driver に出した操作の記録 (docs/spec/vm.md の「操作の記録」)。driver は語を見ないので、操作に貸した記憶の物体と
+/// driver に出した操作の記録 (docs/spec/tasks.md の「操作の記録」)。driver は語を見ないので、操作に貸した記憶の物体と
 /// ストリームは記録が持つ。語は `Depot` で公開せず、受け付けたタスクの ID `worker` の物体のまま持つ。
 struct OpRecord {
     /// 受け付けたタスクの持ち主の worker。段階を進めて結果を当てるのはこの worker だけである。
@@ -379,7 +379,7 @@ struct OpRecord {
     host: u32,
     /// host が driver に出して、まだ結果を `arrival` に置いていない。`cancelling` と同じく登録表の lock の区間の中でだけ
     /// 読み書きし、host は立てる区間で取り消しの印を読む。取り消す側と受け付ける側のどちらかが必ず相手の印を見る
-    /// (docs/spec/vm.md の「操作の記録」)。
+    /// (docs/spec/tasks.md の「操作の記録」)。
     submitted: bool,
     /// 持ち主が作って、host がまだ driver に出していない操作。
     pending_op: Option<Op>,
@@ -440,19 +440,19 @@ enum OpKind {
     ShutdownWrite,
     SetNodelay,
     /// `Std.Stream` の `open`、`create`、`append`。Host が開いたファイルを host の driver に取り込み、`connect` と
-    /// 同じく完了の中身からストリームを作る。`write` は書き手として開いたことである (docs/spec/vm.md の「操作の記録」)。
+    /// 同じく完了の中身からストリームを作る。`write` は書き手として開いたことである (docs/spec/tasks.md の「操作の記録」)。
     Open {
         path: Arc<str>,
         write: bool,
     },
     /// `Std.Exec.wait` の、子 (`Std.Exec.Child`) の段の1つの終わりの待ち。`program` はその段のプログラムで、誤りの
-    /// 文言は `` cannot wait for `program` `` である。記録の持ち主と host は同じ worker である (docs/spec/vm.md の
+    /// 文言は `` cannot wait for `program` `` である。記録の持ち主と host は同じ worker である (docs/spec/tasks.md の
     /// 「操作の記録」)。
     Wait {
         program: Arc<str>,
     },
     /// プールの仕事。`from`は仕事の出どころで、取り出しが確かめる。`answer`はプールが返した箱で、記録は取り出しまで
-    /// 開けずに持つ。記録はヒープの語を持たない (docs/spec/vm.md の「操作の記録」)。
+    /// 開けずに持つ。記録はヒープの語を持たない (docs/spec/tasks.md の「操作の記録」)。
     Job {
         from: JobSource,
         answer: Option<Box<dyn Any + Send>>,
@@ -590,12 +590,12 @@ impl Taken {
     }
 }
 
-/// `op_ready` の結果。続ける、待つ、先に譲るの3つで、std の包みが分ける (docs/spec/vm.md の「操作の記録」)。
+/// `op_ready` の結果。続ける、待つ、先に譲るの3つで、std の包みが分ける (docs/spec/tasks.md の「操作の記録」)。
 const FAST_GO: i64 = 0;
 const FAST_WAIT: i64 = 1;
 pub const FAST_YIELD: i64 = 2;
 
-/// `op_outcome` の結果の番号 (docs/spec/vm.md の「操作の記録」)。成功の完了は期限と競ってもデータである。
+/// `op_outcome` の結果の番号 (docs/spec/tasks.md の「操作の記録」)。成功の完了は期限と競ってもデータである。
 pub const OUTCOME_OK: i64 = 0;
 /// 期限の取り消しで終わった。
 const OUTCOME_LATE: i64 = 1;
@@ -627,7 +627,7 @@ fn outcome(kind: &OpKind, result: &io::Result<usize>, timed_out: bool, cancelled
     }
 }
 
-/// channel のセル (docs/spec/vm.md の「channel」)。
+/// channel のセル (docs/spec/tasks.md の「channel」)。
 struct ChanCell {
     cap: u32,
     closed: bool,
@@ -664,7 +664,7 @@ impl ChanCell {
 }
 
 /// channel の予約から確定までの間、worker が持つもの。予約と確定の間には安全点も切り替えも捕まえる失敗もないので、
-/// worker に1つで足り、ほかのタスクに渡らない (docs/spec/vm.md の「channel」)。
+/// worker に1つで足り、ほかのタスクに渡らない (docs/spec/tasks.md の「channel」)。
 pub enum Hold {
     /// 送りの予約。`depot` は channel の預かる ID である。
     Send { chan: CellRef, depot: u32 },
@@ -721,7 +721,7 @@ type Hook = Box<dyn FnOnce(&Mail) + Send>;
 impl MailItem {
     /// worker `me`が取り出してよい項か。取り消しの項は持ち主だけが取り出す。中継したシグナルは、分かれたrunの
     /// メインのworker `main`のほかのworker (worker 0..N-1) が取り出す。ほかの項はどのworkerも取り出す
-    /// (docs/spec/vm.mdの「メインのworker」)。
+    /// (docs/spec/scheduler.mdの「メインのworker」)。
     fn for_worker(&self, me: u32, main: Option<u32>) -> bool {
         match *self {
             MailItem::Cancel { owner, .. } => owner == me,
@@ -732,7 +732,7 @@ impl MailItem {
 }
 
 /// run に1つの、ハンドルの破棄処理と監視のスレッドが核へ知らせる列。lock は葉で、持つ間に登録表の lock を取らない。
-/// どの worker の集める地点も処理するが、取り消しの項はその持ち主だけが取り出す (docs/spec/vm.md の「セルと登録表」)。
+/// どの worker の集める地点も処理するが、取り消しの項はその持ち主だけが取り出す (docs/spec/tasks.md の「セルと登録表」)。
 #[derive(Default)]
 pub struct Mail {
     items: Mutex<Vec<MailItem>>,
@@ -781,7 +781,7 @@ impl Mail {
 
     /// worker `me` が取り出してよい項を、積んだ順に取り出す。ほかの worker の取り消しの項は順を保って残す。持ち主が
     /// 自分のタスクの取り消しを自分で取り出すので、印を付けてから待ちを外すまでに、持ち主のほかのタスクは動かない
-    /// (docs/spec/vm.md の「取り消しの届け方」)。
+    /// (docs/spec/tasks.md の「取り消しの届け方」)。
     pub fn take(&self, me: u32) -> Vec<MailItem> {
         if !self.pending.load(Ordering::Acquire) {
             return Vec::new();
@@ -838,7 +838,7 @@ pub struct TaskHandle {
 
 impl Drop for TaskHandle {
     // 破棄処理はヒープの `decref` の中で走るので、登録表の lock を取らずに mail に積むだけにする。前の run のハンドルは、
-    // 自分の終わった run の mail に積むので、生きている登録表には届かない (docs/spec/vm.md の「`Async` のタスク」)
+    // 自分の終わった run の mail に積むので、生きている登録表には届かない (docs/spec/tasks.md の「`Async` のタスク」)
     fn drop(&mut self) {
         if !self.taken {
             self.shared.mail.push(MailItem::HandleDropped(self.cell));
@@ -848,7 +848,7 @@ impl Drop for TaskHandle {
 
 /// リスナーとストリームが、どの worker の driver のハンドルかを表す。ハンドルを引く操作はその worker (host) が driver に
 /// 出す。`listen` と `connect` の結果は受け付けた worker の driver に縛る。`accept` が `Done::Accepted` で返したソケットは
-/// 縛らずに持ち、最初に操作を受け付ける worker の driver に縛る (docs/spec/vm.md の「操作の記録」)。
+/// 縛らずに持ち、最初に操作を受け付ける worker の driver に縛る (docs/spec/tasks.md の「操作の記録」)。
 pub enum Bind {
     /// worker `host` の driver のハンドル `handle`。落ちたら、その driver の bin `bin` に積む。
     Bound {
@@ -880,7 +880,7 @@ impl Bind {
     }
 
     /// ヒープの `decref` の中で走るので driver に触れず、driver が次に閉じるハンドルとして積むだけにする
-    /// (docs/spec/vm.md の「時計と driver」)。縛っていないソケットは driver の外にあるので、欄と一緒に落ちて閉じる。
+    /// (docs/spec/io.md の「時計と driver」)。縛っていないソケットは driver の外にあるので、欄と一緒に落ちて閉じる。
     fn close(&self) {
         if let Bind::Bound { handle, bin, .. } = self {
             bin.push(*handle);
@@ -903,7 +903,7 @@ impl Drop for NetListener {
 /// `Std.Net.TcpStream`、`Std.Stream.Reader`、`Std.Stream.Writer` の `Foreign` の中身。driver のハンドルと、何を開いたか
 /// と、ストリームの読みの buffer を持つ。buffer は `read_line` が読んでまだ返していないバイトで、`rest[start..]` が残り
 /// である。`read_line` で読まないストリームでは空のままで、確保も持たない (docs/spec/stdlib.md の「`Std.Net`」、
-/// docs/spec/vm.md の「操作の記録」)。
+/// docs/spec/tasks.md の「操作の記録」)。
 pub struct IoStream {
     bind: Bind,
     origin: Origin,
@@ -945,7 +945,7 @@ impl ChildPipe {
 }
 
 impl IoStream {
-    /// ソケットか。ソケットの読みだけが、空きのない buffer で読めるようになるのを待つ (docs/spec/vm.md の「操作の記録」)。
+    /// ソケットか。ソケットの読みだけが、空きのない buffer で読めるようになるのを待つ (docs/spec/tasks.md の「操作の記録」)。
     fn is_socket(&self) -> bool {
         matches!(self.origin, Origin::Peer(_))
     }
@@ -988,9 +988,9 @@ impl IoStream {
 
     /// 返したバイトを詰め、buffer の長さの後ろの空きが `MIN_ROOM` バイト以上あれば、そのうち `READ_ROOM` バイトまでを
     /// 貸す。`grow` なら、空きが足りないときに先に `max(長さ, READ_ROOM)` バイトを足して広げ、`READ_ROOM` バイトを貸す。
-    /// 返すのは貸す前の長さと貸した記憶で、空きが足りず広げないなら `None` である (docs/spec/vm.md の「操作の記録」)。
+    /// 返すのは貸す前の長さと貸した記憶で、空きが足りず広げないなら `None` である (docs/spec/tasks.md の「操作の記録」)。
     /// 記憶は `Vec` 自身の確保の中の未初期化の空きで、eml のヒープの外である。`Vec::as_mut_ptr` は buffer への参照を
-    /// 作らないので、完了まで `rest` に触れなければ、貸した位置は書かれるまで有効である (docs/spec/vm.md の「時計と
+    /// 作らないので、完了まで `rest` に触れなければ、貸した位置は書かれるまで有効である (docs/spec/io.md の「時計と
     /// driver」の `RawBuf`)。
     ///
     /// # Safety
@@ -1043,7 +1043,7 @@ impl Drop for IoStream {
 
 /// `Std.Exec.Child` の `Foreign` の中身。段ごとの子と、まだ取り出していない pipe の親の端を持つ。端は driver に
 /// 縛らずに持ち、取り出した `Stream.Writer` か `Stream.Reader` の最初の操作が、その worker の driver に取り込む
-/// (docs/spec/vm.md の「時計と driver」)。
+/// (docs/spec/io.md の「時計と driver」)。
 pub struct ExecChild {
     stages: Vec<ExecStage>,
     stdin: Option<Bind>,
@@ -1127,7 +1127,7 @@ impl Drop for ExecChild {
 /// 地点で印を下ろして bin を空にする。host が自分で落としたハンドルも、driver に操作を出していない host の集める地点は
 /// 閉じないので、ほかの worker の driver で EOF を待つ相手が止まったままになる。そのため `close_own` の bin では、host
 /// も印を立てる。立てるのは各 worker が自分の driver を持つ run だけなので、worker が1つの run の振る舞いは変わらない
-/// (docs/spec/vm.md の「時計と driver」)。
+/// (docs/spec/io.md の「時計と driver」)。
 pub struct HostBin {
     pub bin: Arc<HandleBin>,
     /// host の worker のスレッド。
@@ -1207,7 +1207,7 @@ impl Default for HostBin {
 }
 
 /// 登録表が数える仕事の回数。検査モードでなくても数えるが、`RunStats` に写すのは検査モードだけである
-/// (docs/spec/vm.md の「`RunStats`」)。
+/// (docs/spec/scheduler.md の「`RunStats`」)。
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct TaskStats {
     /// `start` が作ったタスクのセルの数。
@@ -1221,7 +1221,7 @@ pub struct TaskStats {
     /// 取り消しが届いた回数。待つ前に取り消しを見つけた `park`、`park_time`、`park_drain`、`park_send`、`park_recv`、
     /// `park_io`、`park_io_until`、`park_signal`、mail の処理が外した待ちと取り消しを頼んだ操作の待ち、取り消しで再開する `yield_now`
     /// (速い道が譲る `reschedule` は除く)、真を返した `cancel_point`、偽を返した `claim_scope` を数える
-    /// (docs/spec/vm.md の「`RunStats`」)。
+    /// (docs/spec/scheduler.md の「`RunStats`」)。
     pub cancels: u64,
     /// `ms > 0` で、地点で取り消されなかった時間の待ちの数。`park_time` と `park_io_until` と、終わった操作で続けるか
     /// 譲った `op_ready` を数える。`park_io_until` は、操作がもう終わっていて輪に載せなかったときも数える。
@@ -1236,9 +1236,9 @@ pub struct TaskStats {
     pub completions: u64,
 }
 
-/// 登録表の中の、物理的な worker ごとの区画 (docs/spec/vm.md の「セルと登録表」)。
+/// 登録表の中の、物理的な worker ごとの区画 (docs/spec/tasks.md の「セルと登録表」)。
 pub struct Part {
-    /// 時間の輪。項は時間を待つタスクのセルの番号か予定したシグナルで、語を持たない (docs/spec/vm.md の「時間の待ち」)。
+    /// 時間の輪。項は時間を待つタスクのセルの番号か予定したシグナルで、語を持たない (docs/spec/tasks.md の「時間の待ち」)。
     /// タスクの項は、そのタスクの持ち主の区画に置く。
     timers: BTreeMap<TimerKey, Due>,
     /// 次に登録するタイマーの `seq`。
@@ -1270,7 +1270,7 @@ impl Part {
 }
 
 /// 待ちを外したタスクか token を、持ち主が再開するための起こし。継続は持たず、持ち主が `take_wake` でセルから取り出す
-/// (docs/spec/vm.md の「セルと登録表」)。
+/// (docs/spec/tasks.md の「セルと登録表」)。
 pub enum Woken {
     /// タスク `cell` を `wake` で再開する。`op` は操作の待ちからの再開のときの記録である。
     Task {
@@ -1295,7 +1295,7 @@ pub enum Route {
 }
 
 /// ほかのworkerの受け箱へ知らせを積む道。登録表のlockの下で呼び、持ち主を読んだのと同じ区間で積む
-/// (docs/spec/vm.mdの「セルと登録表」)。実行系が実装する。このファイルはworkerの表を知らないからである。
+/// (docs/spec/tasks.mdの「セルと登録表」)。実行系が実装する。このファイルはworkerの表を知らないからである。
 pub trait Post {
     /// worker `k` に、持ち主として起こしを受け取らせる。
     fn wake(&self, k: u32, w: Woken);
@@ -1315,7 +1315,7 @@ pub trait Post {
 /// 登録表を触る worker と、取り消しと起こしの宛先。持ち主が自分なら取り消しは mail に積み、起こしはその場で走らせる。
 /// ほかの worker なら `post` で持ち主の受け箱に送る (docs/spec/vm.md の「タスクとスケジュール」)。`host` は、この
 /// worker のタスクが新しいハンドルを作る操作を受け付ける worker である。既にあるハンドルを引く操作は、ハンドルを
-/// 縛った worker が受け付ける (docs/spec/vm.md の「時計と driver」)。
+/// 縛った worker が受け付ける (docs/spec/io.md の「時計と driver」)。
 #[derive(Clone, Copy)]
 pub struct Here<'a> {
     pub me: u32,
@@ -1324,7 +1324,7 @@ pub struct Here<'a> {
     pub post: &'a dyn Post,
 }
 
-/// 登録表の lock を放してから並べた順に行う、語の破棄と ID の退かせ (docs/spec/vm.md の「セルと登録表」)。
+/// 登録表の lock を放してから並べた順に行う、語の破棄と ID の退かせ (docs/spec/tasks.md の「セルと登録表」)。
 #[derive(Default)]
 pub struct Discards(Vec<Discard>);
 
@@ -1404,7 +1404,7 @@ impl IoWork {
     }
 }
 
-/// `arrive` の答え。結果を当てるのは記録の持ち主だけである (docs/spec/vm.md の「操作の記録」)。
+/// `arrive` の答え。結果を当てるのは記録の持ち主だけである (docs/spec/tasks.md の「操作の記録」)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Arrival {
     /// 持ち主が自分なので、同じ区間で当てる。
@@ -1426,14 +1426,14 @@ pub enum CancelPath {
     Remote(u32),
 }
 
-/// 1回の実行のセルの表。実行ごとに作る (docs/spec/vm.md の「`Async` のタスク」)。
+/// 1回の実行のセルの表。実行ごとに作る (docs/spec/tasks.md の「`Async` のタスク」)。
 pub struct Registry {
     /// 添字ごとの generation と中身。空いた添字の generation は、次に出す番号のものである。
     slots: Vec<(u32, Option<CellKind>)>,
     free: Vec<u32>,
     pub stats: TaskStats,
     /// 持ち主を `start` を実行した worker と違う worker にしたタスクの数。両方のモードで数え、`RunStats` には入れない
-    /// (docs/spec/vm.mdの「`Async`のタスク」)。
+    /// (docs/spec/tasks.mdの「`Async`のタスク」)。
     pub placed_tasks: u64,
     /// 始めた固定したタスクの数。両方のモードで数え、`RunStats`には入れない。
     pub pinned_tasks: u64,
@@ -1446,10 +1446,10 @@ pub struct Registry {
     pub unheard: u32,
     /// OS のシグナルを待つタスクへ中継する run か。worker 0 が run の始めに1回だけ書く。見張りの語を書くのは集める
     /// worker のどれでもよいが、中継を決める監視のスレッドは worker 0 だけが持つので、ここに置く
-    /// (docs/spec/vm.md の「上限と割り込み」)。
+    /// (docs/spec/scheduler.md の「上限と割り込み」)。
     pub relay: bool,
     /// driver を持つ worker ごとの、その driver が閉じるハンドルの bin。持ち主が host の driver の結果から作るリスナーと
-    /// ストリームは、落ちたときに host の bin に積む (docs/spec/vm.md の「操作の記録」)。
+    /// ストリームは、落ちたときに host の bin に積む (docs/spec/tasks.md の「操作の記録」)。
     bins: Vec<Option<Arc<HostBin>>>,
 }
 
@@ -1485,7 +1485,7 @@ impl Registry {
 
     /// host `k` の bin。driver を持つ worker は run の始めに bin を覚え、run の表の欄にも置く。ほかの worker はその欄の
     /// 印を見て host を起こすので、欄にない bin を作ると、落としたハンドルを閉じさせる起こしが届かない
-    /// (docs/spec/vm.md の「操作の記録」)。run の始めを通らない単体テストだけは、ここで driver の bin `raw` から作る。
+    /// (docs/spec/tasks.md の「操作の記録」)。run の始めを通らない単体テストだけは、ここで driver の bin `raw` から作る。
     fn host_bin(&mut self, k: u32, raw: Arc<HandleBin>) -> Result<Arc<HostBin>, CellFault> {
         let bin = &mut self.bins[k as usize];
         if bin.is_none() && cfg!(test) {
@@ -1497,7 +1497,7 @@ impl Registry {
 
     /// 予定した仮想のシグナル (期限のミリ秒とビットの組) を、並びの順に worker 0 の時間の輪へ載せる。run の始めに、
     /// どのタイマーよりも先に呼ぶので、同じ期限ではプログラムのタイマーより先に満ちる。`timers` には数えない
-    /// (docs/spec/vm.md の「時間の待ち」)。
+    /// (docs/spec/tasks.md の「時間の待ち」)。
     pub fn schedule_signals(&mut self, signals: impl IntoIterator<Item = (u64, u32)>) {
         for (deadline, bit) in signals {
             self.parts[0].add_timer(deadline, Due::Signal(bit));
@@ -1510,7 +1510,7 @@ impl Registry {
     }
 
     /// driver に出してまだ結果を受け取っていない操作の、すべての区画の和。driver の約束から、host ごとの数はその
-    /// driver の `pending()` に等しい (docs/spec/vm.md の「時計と driver」)。
+    /// driver の `pending()` に等しい (docs/spec/io.md の「時計と driver」)。
     pub fn in_flight_all(&self) -> usize {
         self.parts.iter().map(|part| part.in_flight).sum()
     }
@@ -1533,7 +1533,7 @@ impl Registry {
     }
 
     /// worker `k` の区画で期限が `now_ms` までのタイマーを、期限の順、同じ期限なら登録の順に外し、待っていたタスクの
-    /// 起こしを `out` に積む。輪の項と待ちの登録は、どちらが先に外れても他方を残さない (docs/spec/vm.md の「時間の待ち」)。
+    /// 起こしを `out` に積む。輪の項と待ちの登録は、どちらが先に外れても他方を残さない (docs/spec/tasks.md の「時間の待ち」)。
     /// 操作の待ちの期限は再開せず、driver への取り消しを `work` に積む。driver が記憶を使い終わるまで buffer を返せない
     /// ので、再開は結果を当てる `settle_op` が行う。予定したシグナルは、そのときの待ち手に届ける。
     pub fn expire(
@@ -1638,7 +1638,7 @@ impl Registry {
 
     /// 起こしをすべてworker `here.me`で受け取る。持ち主が自分のものは走らせる仕事にして`out`に積み、ほかのworkerの
     /// ものは同じ区間でその持ち主の受け箱に送る。起こしは宛先を持たないので、セルの持ち主で決める
-    /// (docs/spec/vm.mdの「セルと登録表」)。もう待っていないセルへの起こしは内部の誤りである。
+    /// (docs/spec/tasks.mdの「セルと登録表」)。もう待っていないセルへの起こしは内部の誤りである。
     pub fn route(
         &mut self,
         woken: &mut Vec<Woken>,
@@ -1668,7 +1668,7 @@ impl Registry {
     }
 
     /// 受け箱の起こし `w` を worker `me` が受け取れば、走らせる仕事になるか。継続は取り出さない。run の終わりに残った
-    /// 知らせを数えるために使う (docs/spec/vm.md の「誤り、止めること、終わり」)。
+    /// 知らせを数えるために使う (docs/spec/scheduler.md の「誤り、止めること、終わり」)。
     pub fn would_run(&mut self, w: &Woken, me: u32) -> bool {
         match *w {
             Woken::Token { owner, .. } => owner == me,
@@ -1686,7 +1686,7 @@ impl Registry {
 
     /// 成功した run の `main` の `Finish` で、終わっていないタスクか、driver に出したままか置いたままの操作の記録が
     /// 残っているか。どれかがあれば、タスクが残ったまま run が終わる。結果を置いただけの記録は残ってよく、`sweep_all`
-    /// が語を落とす (docs/spec/vm.md の「誤り、止めること、終わり」)。
+    /// が語を落とす (docs/spec/scheduler.md の「誤り、止めること、終わり」)。
     pub fn left_at_end(&self) -> bool {
         self.slots.iter().any(|(_, kind)| match kind {
             Some(CellKind::Task(task)) => !matches!(task.phase, Phase::Finished),
@@ -1699,7 +1699,7 @@ impl Registry {
 
     /// worker `k` の driver を静止させた後に、driver が返した完了を記録に置き、`k` が host の操作の数を 0 にする。
     /// 静止させた driver はもう記憶に触れないので、置いた結果は当てずに `sweep_all` が記録ごと捨てる
-    /// (docs/spec/vm.md の「誤り、止めること、終わり」)。
+    /// (docs/spec/scheduler.md の「誤り、止めること、終わり」)。
     pub fn quiesced(&mut self, k: usize, completed: &mut Vec<Completion>) {
         for Completion {
             key,
@@ -1718,7 +1718,7 @@ impl Registry {
     }
 
     /// 見張りの語を、待ち手の列が空でないシグナルに合わせる。中継しない run では 0 にする。登録表の lock の下で書くので、
-    /// 複数の worker が書いても、最後に書いた値が列の今の形に合う (docs/spec/vm.md の「上限と割り込み」)。
+    /// 複数の worker が書いても、最後に書いた値が列の今の形に合う (docs/spec/scheduler.md の「上限と割り込み」)。
     pub fn watch(&self, control: &Control) {
         control.set_watched(if self.relay { self.signal_bits() } else { 0 });
     }
@@ -1824,7 +1824,7 @@ impl Registry {
     }
 
     /// タスク`cell`がメインのworkerに固定したタスクか。そのタスクが始めるタスクも固定する
-    /// (docs/spec/vm.mdの「`Async`のタスク」)。
+    /// (docs/spec/tasks.mdの「`Async`のタスク」)。
     pub fn pinned(&mut self, cell: CellRef) -> Result<bool, CellFault> {
         Ok(self.task_mut(cell)?.pinned)
     }
@@ -1880,7 +1880,7 @@ impl Registry {
 
     /// 親の旗と開いたタスクのビットを新しいスコープに写す。一覧と`current`に載せた後に呼ぶ。
     /// 印を付ける側はビットと旗を立ててから一覧と`current`を読むので、どちらが先でも新しいスコープは旗を得る
-    /// (docs/spec/vm.mdの「取り消しの届け方」)。境目は何も写さない。ビットは`shield`の外の取り消しから来ることが
+    /// (docs/spec/tasks.mdの「取り消しの届け方」)。境目は何も写さない。ビットは`shield`の外の取り消しから来ることが
     /// あるので、写すのは深さ0で開くスコープだけである (docs/spec/stdlib.mdの「取り消し」)。
     fn inherit_flag(&mut self, s: CellRef) -> Result<(), CellFault> {
         let scope = self.scope_mut(s)?;
@@ -1902,7 +1902,7 @@ impl Registry {
     }
 
     /// 根のスコープを開く。根はエントリの関数だけが開くので、親も開いたタスクも持たず、受け継ぐ旗もない
-    /// (docs/spec/vm.mdの「`Async` のタスク」)。
+    /// (docs/spec/tasks.mdの「`Async` のタスク」)。
     pub fn open_root(&mut self) -> Result<CellRef, CellFault> {
         self.new_scope(None, None, true)
     }
@@ -1912,7 +1912,7 @@ impl Registry {
     /// `spawner` は呼んだタスクの論理的な ID で、`owner` はタスクを動かす worker、`g` はエントリに渡す閉包である。
     /// `pinned`なら、タスクをメインのworkerに固定したものとして数える。
     /// 新しい ID に渡す前に、`g` とまだ印のないセッションの根 `roots` に共有の印を付ける (`par` の fork と同じ。
-    /// docs/spec/vm.md の「`Async` のタスク」)。
+    /// docs/spec/tasks.md の「`Async` のタスク」)。
     /// 呼ぶ側は、登録表のlockを取る前に、同じ`Ctx`で`Ctx::reclaim_if_due`を呼ぶ (docs/spec/object-model.md の「別のスレッドからの解放」)。
     ///
     /// # Safety
@@ -2012,7 +2012,7 @@ impl Registry {
     /// もスケジュールに依る (docs/spec/stdlib.md の「操作の予算」)。速い道の `reschedule` からの再開は取り消しを
     /// 数えない。std の包みはその `Wake` を見ず、次の取り消しの地点が数えて投げるためである。仕事の待ちからの再開は、
     /// 実行待ちからの再開と同じ規則で替える。仕事の待ちは取り消しで外れないので、取り消しは仕事が終わってから届く
-    /// (docs/spec/vm.md の「取り消しの届け方」)。
+    /// (docs/spec/tasks.md の「取り消しの届け方」)。
     pub fn resumed(&mut self, cell: CellRef, wake: i64, io: bool) -> Result<i64, CellFault> {
         let task = self.task_mut(cell)?;
         if !matches!(task.phase, Phase::Parked) {
@@ -2033,7 +2033,7 @@ impl Registry {
     }
 
     /// 取り消しの地点の規則。`shield` の中では、いちばん内側の `shield` の中で自分が開いたスコープの旗だけを見る
-    /// (docs/spec/vm.md の「取り消しの届け方」)。
+    /// (docs/spec/tasks.md の「取り消しの届け方」)。
     fn point(&mut self, cell: CellRef) -> Result<bool, CellFault> {
         let task = self.task_mut(cell)?;
         let (depth, bit, current) = (task.shield, task.cancel, task.current);
@@ -2094,7 +2094,7 @@ impl Registry {
     }
 
     /// `park` の仕事の枝。取り消しの地点を先に見ない。仕事は取り消せず、取り消しは仕事が終わってから `resumed` が
-    /// 届けるからである。終わった仕事では待ち手を登録せず、すぐ再開の項を返す (docs/spec/vm.md の
+    /// 届けるからである。終わった仕事では待ち手を登録せず、すぐ再開の項を返す (docs/spec/tasks.md の
     /// 「取り消しの届け方」)。
     fn park_job(
         &mut self,
@@ -2128,7 +2128,7 @@ impl Registry {
     }
 
     /// タスク `me` が、継続 `k` でスコープ `s` に属するタスクがなくなるまで待つ。`s` は閉じない。閉じたスコープ、
-    /// 離れたスコープ、前の run のスコープ、空のスコープでは、すぐ再開する仕事を返す (docs/spec/vm.md の「命令」)。
+    /// 離れたスコープ、前の run のスコープ、空のスコープでは、すぐ再開する仕事を返す (docs/spec/tasks.md の「命令」)。
     pub fn park_drain(
         &mut self,
         s: i64,
@@ -2199,7 +2199,7 @@ impl Registry {
     }
 
     /// タスク `me` が、継続 `k` で `ms` ミリ秒眠る。`now_ms` は切り上げて読んだ今の時刻である。0 以下は譲りにして
-    /// 輪に載せないので、VM は時計を読まず、次に集める地点までの遅れもない (docs/spec/vm.md の「時間の待ち」)。
+    /// 輪に載せないので、VM は時計を読まず、次に集める地点までの遅れもない (docs/spec/tasks.md の「時間の待ち」)。
     pub fn park_time(
         &mut self,
         now_ms: u64,
@@ -2239,7 +2239,7 @@ impl Registry {
     }
 
     /// タスク `me` が、継続 `k` でシグナル `signal` (0 が `Interrupt`、1 が `Terminate`) を待つ。取り消しの地点で、
-    /// 待つ前に取り消されていれば列に積まずに `Cancelled` で再開する仕事を返す (docs/spec/vm.md の「待ちの2種類」)。
+    /// 待つ前に取り消されていれば列に積まずに `Cancelled` で再開する仕事を返す (docs/spec/tasks.md の「待ちの2種類」)。
     pub fn park_signal(
         &mut self,
         signal: i64,
@@ -2576,7 +2576,7 @@ impl Registry {
 
     /// `race` の勝ちを決める。呼んだタスクのビットか今のスコープの旗が立っていれば、取り消しが届いたものとして数えて偽を
     /// 返す。そうでなければ、同じ呼び出しの中で `s` に旗を立てて真を返す。`shield` は見ない
-    /// (docs/spec/vm.md の「命令」)。
+    /// (docs/spec/tasks.md の「命令」)。
     pub fn claim_scope(&mut self, here: &Here, s: i64, me: CellRef) -> Result<bool, CellFault> {
         let task = self.task_mut(me)?;
         let (bit, current) = (task.cancel, task.current);
@@ -2590,7 +2590,7 @@ impl Registry {
 
     /// `s` に属するタスクをそれぞれ取り消し、`s` が空になるまで加わるタスクも取り消す。`s` の旗は立てないので、`s` の
     /// 本体は取り消さない。印は一覧を読む前に立て、間に加わるタスクを取りこぼさない
-    /// (docs/spec/vm.md の「取り消しの届け方」)。
+    /// (docs/spec/tasks.md の「取り消しの届け方」)。
     pub fn cancel_members(&mut self, here: &Here, s: i64) -> Result<(), CellFault> {
         if let Some(cell) = self.scope_cell(s)
             && !self.scope_mut(cell)?.closed
@@ -2633,7 +2633,7 @@ impl Registry {
                     }
                     task.cancel = true;
                     // 開いているスコープは、今のスコープから親へ、このタスクが開いたスコープが続く間である。内から外へ
-                    // 並べ、いちばん外の境目とその内側には印を付けない (docs/spec/vm.mdの「取り消しの届け方」)
+                    // 並べ、いちばん外の境目とその内側には印を付けない (docs/spec/tasks.mdの「取り消しの届け方」)
                     let (mut s, home) = (task.current, task.scope);
                     let mut chain = Vec::new();
                     while s != home {
@@ -2673,7 +2673,7 @@ impl Registry {
     }
 
     /// タスク `t` の取り消しを持ち主に届ける。持ち主が自分なら mail に積み、ほかの worker ならその受け箱に送る。1つの
-    /// worker の上では、取り消しも落ちたハンドルもシグナルも1つの mail に積んだ順に処理する (docs/spec/vm.md の
+    /// worker の上では、取り消しも落ちたハンドルもシグナルも1つの mail に積んだ順に処理する (docs/spec/tasks.md の
     /// 「取り消しの届け方」)。
     fn send_cancel(&mut self, here: &Here, t: CellRef) -> Result<(), CellFault> {
         let owner = self.task_mut(t)?.owner;
@@ -2691,7 +2691,7 @@ impl Registry {
     /// 取り消しの項を受けたタスクの待ちを外す。タスクとスコープの待ち手の項は残し、起こす側が `wait` で見分ける。
     /// channel の待ち手の列の項はいつも生きているので、ここで外す。操作を待つタスクは、driver が記憶を使い終わるまで
     /// 再開できないので、待ちを外さずに取り消しを `work` に積み、結果を当てるときに `Cancelled` として再開する
-    /// (docs/spec/vm.md の「取り消しの届け方」)。
+    /// (docs/spec/tasks.md の「取り消しの届け方」)。
     pub fn unpark(
         &mut self,
         cell: CellRef,
@@ -2789,8 +2789,8 @@ impl Registry {
 
     /// run の終わりに、残ったセルをすべて放し、語の破棄と ID の退かせを `discards` に積む。閉じていない channel と品物の
     /// 残った channel もここで放す。driver が保留の操作を持たないことを前提にし、呼ぶ側が先に `quiesce` する
-    /// (docs/spec/vm.md の「時計と driver」)。操作の記録の語は受け付けたタスクの ID の物体なので、タスクのセルが ID を
-    /// 退かせる前に、記録を先に回って落とす (docs/spec/vm.md の「終わり」)。
+    /// (docs/spec/io.md の「時計と driver」)。操作の記録の語は受け付けたタスクの ID の物体なので、タスクのセルが ID を
+    /// 退かせる前に、記録を先に回って落とす (docs/spec/tasks.md の「終わり」)。
     pub fn sweep_all(&mut self, discards: &mut Discards) -> Result<(), CellFault> {
         for index in 0..self.slots.len() {
             if matches!(self.slots[index].1, Some(CellKind::Op(_)))
@@ -2826,7 +2826,7 @@ impl Registry {
             }
         }
         // 外の`Control`の利用者がENDを立てたrunか、項が待つタスクを残したrunでは、眠るタスクが残りうるので、空である
-        // ことは確かめない (docs/spec/vm.mdの「終わり」)
+        // ことは確かめない (docs/spec/tasks.mdの「終わり」)
         for part in &mut self.parts {
             part.timers.clear();
         }
@@ -2839,7 +2839,7 @@ impl Registry {
     /// タスクのセルを放す。受け取られなかった値と、待つタスクの継続をタスクのIDの下で落とし、IDを退かせることを
     /// `discards`に積む。セルが語を持つ欄はこの2つだけで、継続を取り出すのは`take_wake`だけなので、どちらの語も1回だけ
     /// 落ちる。退かせるときにIDの物体が残っていれば、`par`のjoinと同じく`TransferLeak`がヒープの誤りとして出る
-    /// (docs/spec/vm.mdの「終わり」)。
+    /// (docs/spec/tasks.mdの「終わり」)。
     fn free_task(&mut self, cell: CellRef, discards: &mut Discards) -> Result<(), CellFault> {
         let task = self.task_mut(cell)?;
         let (worker, outcome, k) = (task.worker, task.outcome.take(), task.k.take());
@@ -2855,7 +2855,7 @@ impl Registry {
     }
 }
 
-/// GUIのゲートのセル (docs/spec/vm.mdの「セルと登録表」)。GUIの腕が開き、`poke_raw`の行とメインのworkerの`Park`が
+/// GUIのゲートのセル (docs/spec/tasks.mdの「セルと登録表」)。GUIの腕が開き、`poke_raw`の行とメインのworkerの`Park`が
 /// 知らせ、GUIを閉じた`Park`か、開く前に諦めたタスクが放す。
 impl Registry {
     pub fn open_gate(&mut self) -> CellRef {
@@ -2945,7 +2945,7 @@ impl Registry {
     }
 }
 
-/// `compute` の仕事のセル (docs/spec/vm.md の「`compute` の仕事」)。`fork_job` の行が作り、仕事の終わりが
+/// `compute` の仕事のセル (docs/spec/scheduler.md の「`compute` の仕事」)。`fork_job` の行が作り、仕事の終わりが
 /// `finish_job` で終わりを置いて待ち手を起こし、出したタスクの `take_job` か `drop_job` の行が放す。
 impl Registry {
     /// タスク `submitter` が出した、論理的な ID `worker` で動く仕事のセルを作る。
@@ -3016,7 +3016,7 @@ impl Registry {
     }
 }
 
-/// driver の操作の記録 (docs/spec/vm.md の「操作の記録」)。受け付けの行が buffer とストリームを記録に移して
+/// driver の操作の記録 (docs/spec/tasks.md の「操作の記録」)。受け付けの行が buffer とストリームを記録に移して
 /// token を返し、`park_io` が待ち、結果を当てる `settle_op` が再開し、取り出しの行が記録を放す。driver の結果は、
 /// 受け付けでその場で終わったものと集める地点の完了の2つの道から届き、どちらも host が `arrive` で記録に置いてから
 /// 持ち主が `settle_op` で当てる。
@@ -3036,7 +3036,7 @@ impl Registry {
 
     /// token `raw` が指す記録。token を受ける行はどれもここを通る。放した記録と前の run の記録は generation で見分ける。
     /// 記録に触れるのは受け付けたタスク `worker` だけである。速いモードでは worker ID がいつも 0 なので、この比べは
-    /// 検査モードでだけ効く (docs/spec/vm.md の「操作の記録」)。
+    /// 検査モードでだけ効く (docs/spec/tasks.md の「操作の記録」)。
     fn op_of(&mut self, raw: i64, worker: u32) -> Result<CellRef, CellFault> {
         let op = CellRef::decode(raw);
         let Some(CellKind::Op(record)) = self.live(op) else {
@@ -3050,7 +3050,7 @@ impl Registry {
 
     /// 記録を表に入れ、記録の番号を token として返す。持ち主は worker `here.me` で、host は呼ぶ側が記録に書いてある。
     /// `op` があれば記録に置き、host が自分ならすぐ取り出して `work` に積み、ほかの worker なら host へ `Submit` を
-    /// 送る。driver の操作を出さずに終わった記録は `op` を持たない (docs/spec/vm.md の「操作の記録」)。
+    /// 送る。driver の操作を出さずに終わった記録は `op` を持たない (docs/spec/tasks.md の「操作の記録」)。
     fn record(
         &mut self,
         mut record: OpRecord,
@@ -3101,7 +3101,7 @@ impl Registry {
     }
 
     /// host が、記録 `c` に置かれた操作を driver に出すために取り出す。同じ区間で受け付けた印を立て、取り消しの印を読む。
-    /// 真なら、取り消しが受け付けの前に来たので、host は出した後に取り消しを頼む (docs/spec/vm.md の「操作の記録」)。
+    /// 真なら、取り消しが受け付けの前に来たので、host は出した後に取り消しを頼む (docs/spec/tasks.md の「操作の記録」)。
     pub(crate) fn take_queued(&mut self, c: CellRef) -> Result<(Op, bool), CellFault> {
         let record = self.op_mut(c)?;
         let op = record.pending_op.take().ok_or(CellFault::Internal(
@@ -3115,7 +3115,7 @@ impl Registry {
 
     /// host `me` が、driver から受け取った記録 `c` の結果を置く。記録は driver に出したもので、まだ結果を置いていない。
     /// そうでない鍵の結果は内部の誤りである。結果を当てるのは持ち主なので、持ち主がほかの worker なら、待つタスクが
-    /// いるときだけ `Completion` を送らせ、いなければ持ち主が次に待つか続けるときに当てる (docs/spec/vm.md の「操作の記録」)。
+    /// いるときだけ `Completion` を送らせ、いなければ持ち主が次に待つか続けるときに当てる (docs/spec/tasks.md の「操作の記録」)。
     pub fn arrive(
         &mut self,
         c: CellRef,
@@ -3161,7 +3161,7 @@ impl Registry {
     }
 
     /// host `me` が、受け箱の `Submit` を受ける。持ち主が置いた操作を取り出し、lock を放してから driver に出すよう
-    /// `work` に積む (docs/spec/vm.md の「操作の記録」)。
+    /// `work` に積む (docs/spec/tasks.md の「操作の記録」)。
     pub fn take_submit(
         &mut self,
         op: CellRef,
@@ -3198,7 +3198,7 @@ impl Registry {
 
     /// 持ち主 `here.me` が、受け箱の `Completion` を受けて記録 `op` の結果を当てる。host は待つタスクがいるときだけ
     /// 送り、待つタスクは結果を受けるまで止まっているので、結果は `Completion` だけが当てる。生きていない記録と結果の
-    /// ない記録は内部の誤りである (docs/spec/vm.md の「操作の記録」)。
+    /// ない記録は内部の誤りである (docs/spec/tasks.md の「操作の記録」)。
     ///
     /// # Safety
     /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1とC3を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -3219,7 +3219,7 @@ impl Registry {
     }
 
     /// 持ち主 `here.me` が、記録 `op` に置かれた結果があれば当てる。当てて記録が終われば、待つタスクの起こしを返す。
-    /// 結果を置いていない記録には何もしない (docs/spec/vm.md の「操作の記録」)。
+    /// 結果を置いていない記録には何もしない (docs/spec/tasks.md の「操作の記録」)。
     ///
     /// # Safety
     /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1とC3を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -3248,7 +3248,7 @@ impl Registry {
 
     /// タスク `me` が token `token` の操作を待つか続けるかを決める前に、host が置いた結果があれば当てる。決める区間と
     /// 同じ区間で当てるので、結果の置かれた記録を終わっていないと見て待ち、`Completion` を受けずに止まることはない
-    /// (docs/spec/vm.md の「操作の記録」)。
+    /// (docs/spec/tasks.md の「操作の記録」)。
     ///
     /// # Safety
     /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1とC3を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -3275,7 +3275,7 @@ impl Registry {
     /// 予算を使い、書きは長さに応じて多く使う。記録が終わっていて取り消しの地点が投げなければ、予算が残れば待ちを
     /// 1つ数えて `FAST_GO`、切れれば数えずに `FAST_YIELD` を返す。`FAST_YIELD` の後は、呼ぶ側が OS を見てから譲るか
     /// `go_on` で続けるかを決める。ほかは `FAST_WAIT` で、待つ側の `park_io` か `park_io_until` が今の規則で数える。
-    /// 地点を読むだけで、取り消しは数えない (docs/spec/vm.md の「操作の記録」)。
+    /// 地点を読むだけで、取り消しは数えない (docs/spec/tasks.md の「操作の記録」)。
     pub fn op_ready(&mut self, token: i64, ms: i64, me: CellRef) -> Result<i64, CellFault> {
         let worker = self.task_mut(me)?.worker;
         let op = self.op_of(token, worker)?;
@@ -3293,7 +3293,7 @@ impl Registry {
             return Ok(FAST_WAIT);
         }
         // 期限は、終わっていた操作でも `park_io_until` と同じく数える。数をスケジュールによらず決めるためである
-        // (docs/spec/vm.md の「`RunStats`」)
+        // (docs/spec/scheduler.md の「`RunStats`」)
         if ms > 0 {
             self.stats.timers += 1;
         }
@@ -3336,7 +3336,7 @@ impl Registry {
 
     /// `park_io` に `ms` ミリ秒の期限を付けた待ち。`now_ms` は切り上げて読んだ今の時刻で、`ms` が 0 以下なら読まない。
     /// 期限は実際に待つときだけ付ける。0 以下は過ぎた期限なので、すぐ driver への取り消しを積む。期限が来ても再開せず、
-    /// 取り消した操作の完了が `Woke` で再開する (docs/spec/vm.md の「時間の待ち」)。
+    /// 取り消した操作の完了が `Woke` で再開する (docs/spec/tasks.md の「時間の待ち」)。
     #[allow(clippy::too_many_arguments)]
     pub fn park_io_until(
         &mut self,
@@ -3378,7 +3378,7 @@ impl Registry {
             self.stats.cancels += 1;
         }
         // 正の期限は、操作がもう終わっていて輪に載せないときも数える。終わったかどうかはスケジュールで変わるので、
-        // 数をプログラムだけで決めるためである (docs/spec/vm.md の「`RunStats`」)
+        // 数をプログラムだけで決めるためである (docs/spec/scheduler.md の「`RunStats`」)
         if matches!(until, Some((_, ms)) if ms > 0) && !cancelled {
             self.stats.timers += 1;
         }
@@ -3436,7 +3436,7 @@ impl Registry {
         work: &mut IoWork,
     ) -> Result<Option<Woken>, CellFault> {
         let record = self.op_mut(op)?;
-        // 記録の語に触れて段階を進めるのは持ち主だけである (docs/spec/vm.md の「操作の記録」)
+        // 記録の語に触れて段階を進めるのは持ち主だけである (docs/spec/tasks.md の「操作の記録」)
         if record.owner != here.me {
             return Err(CellFault::Internal("an op is settled by another worker"));
         }
@@ -3524,7 +3524,7 @@ impl Registry {
                 let buf = buf.ok_or(CellFault::Internal("a read op has no buffer"))?;
                 let commit = |ctx: &mut Ctx<M>| {
                     // 記録は貸した後もbufferの唯一の参照を持ち、書き換えていない。driverは`Ok(n)`で`n`バイトを
-                    // 書き終えている (docs/spec/object-model.mdのT10の行、docs/spec/vm.mdの「操作の記録」)
+                    // 書き終えている (docs/spec/object-model.mdのT10の行、docs/spec/tasks.mdの「操作の記録」)
                     unsafe { ctx.heap_mut().bytes_commit(buf, n) }
                 };
                 // SAFETY: この関数を呼ぶのは`Ctx`を取る公開の関数だけで、その呼ぶ側の約束をそのまま渡す
@@ -3610,7 +3610,7 @@ impl Registry {
                 }
             }
             // 完了の中身のハンドルは、ここで記録のタスクの物体にする。取り消しを頼んだ記録でも作り、取り出しか
-            // `finish` が落とすと、ハンドルは bin を通して閉じる (docs/spec/vm.md の「操作の記録」)
+            // `finish` が落とすと、ハンドルは bin を通して閉じる (docs/spec/tasks.md の「操作の記録」)
             (OpPhase::Transfer, OpKind::Listen { .. }, Ok(Done::Listener { handle, port })) => {
                 let listener = NetListener {
                     bind: Bind::Bound {
@@ -3652,7 +3652,7 @@ impl Registry {
                 Ok(0)
             }
             // 受けたソケットは縛らずにストリームにする。最初に操作を受け付ける worker が自分の driver に取り込む
-            // (docs/spec/vm.md の「操作の記録」)
+            // (docs/spec/tasks.md の「操作の記録」)
             (OpPhase::Transfer, OpKind::Accept, Ok(Done::Accepted { sock, peer })) => {
                 let stream = IoStream {
                     bind: Bind::Unbound(RawResource::Socket(sock)),
@@ -3669,7 +3669,7 @@ impl Registry {
                 Ok(0)
             }
             // 取り込んだファイルも `connect` の結果と同じく host に縛ったストリームにする。取り消しを頼んだ記録でも
-            // 作り、包みの `finish` が落とすとハンドルは host の bin に積まれる (docs/spec/vm.md の「操作の記録」)
+            // 作り、包みの `finish` が落とすとハンドルは host の bin に積まれる (docs/spec/tasks.md の「操作の記録」)
             (OpPhase::Transfer, OpKind::Open { path, .. }, Ok(Done::Handle(handle))) => {
                 let stream = IoStream {
                     bind: Bind::Bound {
@@ -3744,7 +3744,7 @@ impl Registry {
         Ok(matches!(self.op_mut(op)?.phase, OpPhase::Done(..)))
     }
 
-    /// `Std.Net.op_outcome`。借りた token の終わった記録の結果の番号 (docs/spec/vm.md の「操作の記録」)。
+    /// `Std.Net.op_outcome`。借りた token の終わった記録の結果の番号 (docs/spec/tasks.md の「操作の記録」)。
     pub fn op_outcome(&mut self, token: i64, worker: u32) -> Result<i64, CellFault> {
         let op = self.op_of(token, worker)?;
         let record = self.op_mut(op)?;
@@ -3812,7 +3812,7 @@ pub unsafe fn take_op<M: Mode>(
 ) -> Result<Taken, CellFault> {
     let (taken, stream) = shared.lock().take_op(token, worker)?;
     // ストリームは記録が持っていた参照で、受け付けたタスクの ID の物体である。そのタスクだと `op_of` で確かめた。
-    // 操作は終わっているので、driver はもう記憶に触れない (docs/spec/vm.md の「操作の記録」)
+    // 操作は終わっているので、driver はもう記憶に触れない (docs/spec/tasks.md の「操作の記録」)
     if let Some(stream) = stream {
         unsafe { ctx.heap_mut().decref(stream) }?;
     }
@@ -4006,7 +4006,7 @@ pub unsafe fn submit_write<M: Mode>(
 /// `Std.Net.submit_read`。`buf` と `stream` を `submit_write` と同じく記録に移す。buffer が一意で空きが
 /// `MIN_ROOM` バイト以上あれば、その空きを貸して読む操作を出す。そうでなければ、端が読めるようになるのを待つ操作を
 /// 出し、読めるようになってから広げて貸す。何も来ない端の読みに、呼び手が渡さない記憶を持たせないためである
-/// (docs/spec/vm.md の「操作の記録」)。
+/// (docs/spec/tasks.md の「操作の記録」)。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1、C2、C3とC4を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -4026,7 +4026,7 @@ pub unsafe fn submit_read<M: Mode>(
     // 一意でない buffer はここで写さず、広げるときに1回だけ写す。`read_line` が読みすぎたバイトがあれば、driver の
     // 操作を出さずにそれを返す (docs/spec/stdlib.md の「`Std.Net`」)
     // 読めるようになるのを待つのはソケットだけで、ほかのストリームは受け付けで広げて貸す。ファイルの読みは
-    // プールの仕事なので、読めるかを問う操作がない (docs/spec/vm.md の「操作の記録」)
+    // プールの仕事なので、読めるかを問う操作がない (docs/spec/tasks.md の「操作の記録」)
     let socket = unsafe { (*ctx.heap().foreign_unique::<IoStream>(stream)?).is_socket() };
     // SAFETY: 呼ぶ側の約束をそのまま渡す
     let (buf, phase, op) = match (unsafe { serve_rest(ctx, buf, stream) }?, bound) {
@@ -4058,7 +4058,7 @@ pub unsafe fn submit_read<M: Mode>(
 
 /// `Std.Net.submit_read_line`。`stream` は呼ぶ側から移ってきた参照で、記録に移す。ストリームの buffer の残りに改行が
 /// あれば、driver の操作を出さずに行を切り出して終わった記録にする。なければ行の連鎖を始める。buffer に空きが
-/// あればそれを貸して読み、なければストリームが読めるようになるのを待つ (docs/spec/vm.md の「操作の記録」)。
+/// あればそれを貸して読み、なければストリームが読めるようになるのを待つ (docs/spec/tasks.md の「操作の記録」)。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1、C2、C3とC4を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -4242,7 +4242,7 @@ pub unsafe fn submit_connect<M: Mode>(
 /// `Std.Stream.submit_open`。`path` は呼ぶ側から移ってきた参照で、読んでから手放す。`mode` は 0 が読み、1 が作る、2 が
 /// 足すである。Host が呼んだ worker の上でファイルを開き、開けなければ記録を作らずに、誤りと IO の失敗の文言を返す。
 /// 開けたファイルは `Op::Adopt` で呼んだタスクの I/O の host の driver に取り込み、`connect` と同じく完了から
-/// ストリームを作る (docs/spec/vm.md の「操作の記録」)。
+/// ストリームを作る (docs/spec/tasks.md の「操作の記録」)。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1、C2、C3とC4を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -4306,7 +4306,7 @@ pub unsafe fn submit_open<M: Mode>(
 
 /// `Std.Net.submit_shutdown_write` と `submit_set_nodelay`。`stream` は呼ぶ側から移ってきた参照で、記録に移す。
 /// driver を直接呼ばず、ほかの操作と同じく記録を通して host の driver に出す。持ち主が host でない worker でも、
-/// 同じ道で host に届くためである (docs/spec/vm.md の「操作の記録」)。`on` は `set_nodelay` の値で、`None` なら
+/// 同じ道で host に届くためである (docs/spec/tasks.md の「操作の記録」)。`on` は `set_nodelay` の値で、`None` なら
 /// `shutdown_write` である。
 ///
 /// # Safety
@@ -4343,8 +4343,8 @@ pub unsafe fn submit_control<M: Mode>(
 
 /// 呼ぶ側の物体から lock の外で作った記録を表に入れ、`op` があれば driver に出して、token を返す。driver がその場で
 /// 終えた操作はここで決着させる。誤りで終わっても記録は終わった記録として残り、取り出しの行が放す
-/// (docs/spec/vm.md の「操作の記録」)。`point` のタスクが取り消しの地点で投げるなら、`op` を出さずに取り消しで
-/// 終わった記録にする (docs/spec/vm.md の「`blocking` の呼び出し」)。
+/// (docs/spec/tasks.md の「操作の記録」)。`point` のタスクが取り消しの地点で投げるなら、`op` を出さずに取り消しで
+/// 終わった記録にする (docs/spec/native.md の「`blocking` の呼び出し」)。
 ///
 /// # Safety
 /// 呼ぶ側は、ここに届く公開の関数の約束を守る (モジュールの文書の「呼ぶ側の約束」)。
@@ -4392,7 +4392,7 @@ unsafe fn submit<M: Mode>(
 /// 登録表の lock の外で、`work` に並べた受け付けを順に host の driver に出し、その後で取り消しを頼む。driver がその場で
 /// 終えた操作は、1回ごとに短い lock の区間で結果を置く。持ち主が自分ならその区間で当て、当てた結果が次の操作を出せば、
 /// それも続けて出す。持ち主がほかの worker なら、待つタスクがいるときに `Completion` を送る。終わった操作の待つ
-/// 自分のタスクを再開する仕事を `out` に積む (docs/spec/vm.md の「操作の記録」)。driver を持たない worker は自分で
+/// 自分のタスクを再開する仕事を `out` に積む (docs/spec/tasks.md の「操作の記録」)。driver を持たない worker は自分で
 /// 受け付けないので、出す操作も取り消しもないときだけ `driver` が `None` でよい。
 ///
 /// # Safety
@@ -4446,7 +4446,7 @@ pub unsafe fn run_io<M: Mode>(
 
 /// lock の区間の中で、host の `here.me` が記録 `op` の結果を置く。持ち主も自分なら同じ区間で当て、待つタスクの起こしを
 /// 走らせる仕事にして `out` に積む。持ち主がほかの worker なら、待つタスクがいるときだけ持ち主へ `Completion` を送る。
-/// host は記録の語に触れない (docs/spec/vm.md の「操作の記録」)。
+/// host は記録の語に触れない (docs/spec/tasks.md の「操作の記録」)。
 ///
 /// # Safety
 /// 呼ぶ側は、ここに届く公開の関数の約束を守る (モジュールの文書の「呼ぶ側の約束」)。
@@ -4490,7 +4490,7 @@ unsafe fn settle_arrival<M: Mode>(
 /// あるときと、ほかの worker が落としたハンドルを driver に閉じさせるときだけ呼ぶ。driver は完了を問われたときに bin を
 /// 空にするためである。数は集める地点がほかの読みと同じ区間で読む。完了は1つの lock の区間で続けて置き、当てた結果が
 /// 次の操作を出すときだけ lock を放して出す。出した操作がその場で終われば、次の完了より先に当てる
-/// (docs/spec/vm.md の「操作の記録」)。
+/// (docs/spec/tasks.md の「操作の記録」)。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1、C3とC4を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -4566,19 +4566,19 @@ pub unsafe fn complete<M: Mode>(
 }
 
 /// 記録 `op` の driver の鍵。記録の番号そのもので、`complete` が完了の鍵から記録を引き戻す
-/// (docs/spec/vm.md の「操作の記録」)。
+/// (docs/spec/tasks.md の「操作の記録」)。
 fn op_key(op: CellRef) -> OpKey {
     op.encode() as OpKey
 }
 
 /// プールの仕事の受け付け。仕事`job`を記録のhostのdriverに出し、tokenを返す。`from`は仕事の出どころで、取り出しが
-/// 確かめる。`me`は呼んだタスクで、取り消しの地点なら仕事を出さない。記録は語を持たない (docs/spec/vm.md の
+/// 確かめる。`me`は呼んだタスクで、取り消しの地点なら仕事を出さない。記録は語を持たない (docs/spec/tasks.md の
 /// 「操作の記録」)。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1、C3とC4を守る (docs/spec/lir.md の「エンジンの約束」)。加えて、
 /// `job`は`Op::Job`である。仕事がヒープの記憶を読み書きするなら、その記憶は、記録の結果を`take_job`で取り出すまで
-/// 生きていて動かず、仕事のほかには誰も書かない (docs/spec/vm.md の「時計と driver」、docs/spec/vm.md の
+/// 生きていて動かず、仕事のほかには誰も書かない (docs/spec/io.md の「時計と driver」、docs/spec/native.md の
 /// 「`blocking` の呼び出し」)。
 #[allow(clippy::too_many_arguments)]
 pub unsafe fn submit_job<M: Mode>(
@@ -4777,7 +4777,7 @@ pub unsafe fn exec_stage_count<M: Mode>(ctx: &Ctx<M>, child: Word) -> Result<i64
 /// `Std.Exec.submit_wait`。子`child`は呼ぶ側から移ってきた参照で、記録に移す。取り出していない標準入力の端を先に閉じ、
 /// 段`k`の終わりを持ち主`here.me`のdriverに`Op::Wait`で待たせる。持ち主とhostを同じworkerにするのは、
 /// タスクが持ち主のworkerから動かないためである。driverの待ちは回収しないので、知らせの後で`reap`が回収する。
-/// 回収した段と、OSの子を持たないHostの段は、driverに出さずに終わった記録にする (docs/spec/vm.mdの「操作の記録」)。
+/// 回収した段と、OSの子を持たないHostの段は、driverに出さずに終わった記録にする (docs/spec/tasks.mdの「操作の記録」)。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1、C2、C3とC4を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -4872,7 +4872,7 @@ unsafe fn stream_prefix<M: Mode>(ctx: &Ctx<M>, stream: Word) -> Result<Prefix, C
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1とC2を守る (docs/spec/lir.md の「エンジンの約束」)。
 pub unsafe fn stream_handle<M: Mode>(ctx: &Ctx<M>, stream: Word) -> Result<IoHandle, CellFault> {
-    // ストリームは持ち主のただ1つの参照である (`TcpStream` は `Lin`。docs/spec/vm.md の「操作の記録」)
+    // ストリームは持ち主のただ1つの参照である (`TcpStream` は `Lin`。docs/spec/tasks.md の「操作の記録」)
     unsafe {
         (*ctx.heap().foreign_unique::<IoStream>(stream)?)
             .bind
@@ -4881,7 +4881,7 @@ pub unsafe fn stream_handle<M: Mode>(ctx: &Ctx<M>, stream: Word) -> Result<IoHan
 }
 
 /// ストリーム `stream` が、受けたまままだ縛っていないか。そのストリームの操作を受け付ける worker は、先に自分の driver を
-/// 持つ (docs/spec/vm.md の「時計と driver」)。
+/// 持つ (docs/spec/io.md の「時計と driver」)。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1とC2を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -4897,7 +4897,7 @@ pub unsafe fn stream_unbound<M: Mode>(ctx: &Ctx<M>, stream: Word) -> Result<bool
 
 /// 受けたまま縛っていないストリーム `stream` を、持ち主 `here.me` の driver に取り込んで縛り、ハンドルを返す。縛った
 /// ストリームはそのハンドルを返す。取り込みを driver が断れば、ソケットは閉じ、ストリームは以後どの操作も誤りで終える
-/// (docs/spec/vm.md の「操作の記録」)。driver はストリームのハンドルを引く `submit_*` が受け取ったもので、取り込みは
+/// (docs/spec/tasks.md の「操作の記録」)。driver はストリームのハンドルを引く `submit_*` が受け取ったもので、取り込みは
 /// 持ち主のスレッドで行う。
 ///
 /// # Safety
@@ -4951,7 +4951,7 @@ fn lost_stream() -> io::Error {
 
 /// 記録が持つリスナーかストリーム `w` を縛った worker。そのハンドルを引く操作は、その worker が host である。新しい
 /// ハンドルを作る操作 (`listen` と `connect`) は物体を持たず、持ち主の I/O を受け付ける worker が host になる
-/// (docs/spec/vm.md の「操作の記録」)。
+/// (docs/spec/tasks.md の「操作の記録」)。
 ///
 /// # Safety
 /// 呼ぶ側は、ここに届く公開の関数の約束を守る (モジュールの文書の「呼ぶ側の約束」)。
@@ -4971,15 +4971,15 @@ unsafe fn bound_host<M: Mode>(
     })
 }
 
-/// 1回の読みに貸す空きのバイト数の上限で、広げたときに貸すバイト数 (docs/spec/vm.md の「操作の記録」)。
+/// 1回の読みに貸す空きのバイト数の上限で、広げたときに貸すバイト数 (docs/spec/tasks.md の「操作の記録」)。
 pub const READ_ROOM: usize = 65_536;
 
 /// 読みに貸す空きの下限。これより少ない空きは空きなしとみなす。確保器が長さを語に切り上げた余り (0〜7 バイト) に、
-/// 読む量を決めさせないためである (docs/spec/vm.md の「操作の記録」)。
+/// 読む量を決めさせないためである (docs/spec/tasks.md の「操作の記録」)。
 const MIN_ROOM: usize = 8;
 
 /// 空きの足りない長さ `len` の buffer を広げた後の容量。長さだけで決めるので、足し続ける読みの写しは合わせて線形に
-/// 収まる (docs/spec/vm.md の「操作の記録」)。
+/// 収まる (docs/spec/tasks.md の「操作の記録」)。
 fn grown_capacity(len: usize) -> usize {
     len + len.max(READ_ROOM)
 }
@@ -5043,7 +5043,7 @@ enum LineStep {
 }
 
 /// ストリーム `stream` の buffer に空きがあれば貸す。`grow` か、ストリームがソケットでなければ、空きが足りないときに
-/// 広げてから貸す。読めるようになるのを待つのはソケットだけだからである (docs/spec/vm.md の「操作の記録」)。返すのは
+/// 広げてから貸す。読めるようになるのを待つのはソケットだけだからである (docs/spec/tasks.md の「操作の記録」)。返すのは
 /// ハンドルと、`IoStream::lend_room` が返す貸す前の長さと貸した記憶である。記録の worker ID に切り替えた下で呼ぶ。
 ///
 /// # Safety
@@ -5054,7 +5054,7 @@ unsafe fn lend_line_room<M: Mode>(
     stream: Word,
     grow: bool,
 ) -> Result<(IoHandle, Option<(usize, RawBuf)>), CellFault> {
-    // ストリームは記録が持つ唯一の参照である (docs/spec/vm.md の「操作の記録」)
+    // ストリームは記録が持つ唯一の参照である (docs/spec/tasks.md の「操作の記録」)
     let s = unsafe { &mut *ctx.heap().foreign_unique::<IoStream>(stream)? };
     // SAFETY: 呼ぶ側の約束をそのまま渡す。返す`RawBuf`は`Op::Read`の`buf`としてだけdriverに渡し、
     // 操作が終わるまで貸した場所に触れない
@@ -5100,7 +5100,7 @@ unsafe fn line_step<M: Mode>(
     got: Option<usize>,
     stopped: bool,
 ) -> Result<LineStep, CellFault> {
-    // ストリームは記録が持つ唯一の参照で、driver は完了で書き終えている (docs/spec/vm.md の「操作の記録」)
+    // ストリームは記録が持つ唯一の参照で、driver は完了で書き終えている (docs/spec/tasks.md の「操作の記録」)
     let s = unsafe { &mut *ctx.heap().foreign_unique::<IoStream>(stream)? };
     unsafe { s.commit_room(filled, got.unwrap_or(0)) };
     let Some(n) = got else {
@@ -5154,7 +5154,7 @@ unsafe fn serve_rest<M: Mode>(
 }
 
 /// 読みの受け付けに移ってきた `Bytes` の参照 `buf` が一意で、長さの後ろの空きが `MIN_ROOM` バイト以上あれば、そのうち
-/// `READ_ROOM` バイトまでを読みに貸す。ほかは `None` で、何も変えない (docs/spec/vm.md の「操作の記録」)。
+/// `READ_ROOM` バイトまでを読みに貸す。ほかは `None` で、何も変えない (docs/spec/tasks.md の「操作の記録」)。
 ///
 /// # Safety
 /// 呼ぶ側は、ここに届く公開の関数の約束 (モジュールの文書の「呼ぶ側の約束」) と、返す値についての
@@ -5173,7 +5173,7 @@ unsafe fn spare_room<M: Mode>(ctx: &mut Ctx<M>, buf: Word) -> Result<Option<RawB
 
 /// 読めるようになった端 `stream` の読みのために、記録の buffer `buf` を容量 `grown_capacity(長さ)` 以上の新しい物体に
 /// 写して元を手放し、新しい物体の空きをちょうど `READ_ROOM` バイト貸す。`buf` は一意でないか空きが `MIN_ROOM` バイト
-/// より少ない (docs/spec/vm.md の「操作の記録」)。返すのは記録が持つ buffer の語、端のハンドル、貸した記憶である。
+/// より少ない (docs/spec/tasks.md の「操作の記録」)。返すのは記録が持つ buffer の語、端のハンドル、貸した記憶である。
 /// 記録の worker ID に切り替えた下で呼ぶ。`HeapError` は検査モードの前提の違反で、driver に出す前に返すので、貸した
 /// ままの記憶は残らない。確保量の上限は誤りにせず、次の安全点で止まる。
 ///
@@ -5201,7 +5201,7 @@ unsafe fn grow_read_room<M: Mode>(
     Ok((fresh, handle, raw))
 }
 
-/// channel の操作 (docs/spec/vm.md の「channel」)。channel の引数は `Std.Chan.Chan` の即値で、放したセルと前の run の
+/// channel の操作 (docs/spec/tasks.md の「channel」)。channel の引数は `Std.Chan.Chan` の即値で、放したセルと前の run の
 /// 値は閉じて空の channel として振る舞う。
 impl Registry {
     /// 生きた channel のセル。放したセル、前の run の値、タスクかスコープのセルは `None` である。
@@ -5533,7 +5533,7 @@ enum Side {
 /// 借りたハンドル `handle` のセル。ハンドルの持つ `Shared` が `shared` と違えば、前の run のハンドルである。ハンドルは
 /// 落ちたときに mail に積むために自分の run の `Shared` を持つので、それを比べれば run を見分けられる。
 /// `Task a` は `Lin` で入力をまたいで残らないので、検査を通ったプログラムからは届かない
-/// (docs/spec/vm.md の「`Async` のタスク」)。ハンドルは呼ぶ側の物体なので、登録表の lock の外で読む。
+/// (docs/spec/tasks.md の「`Async` のタスク」)。ハンドルは呼ぶ側の物体なので、登録表の lock の外で読む。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1、C2とC3を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -5693,7 +5693,7 @@ pub fn finish_job(
 /// 呼んでよく、落ちたハンドルとシグナルの項は最初に集めたworkerが、取り消しの項はその持ち主が処理する。項は葉の
 /// lockの下でまとめて取り出してから処理し、処理が新しい項を積むので、取り出す項がなくなるまで繰り返す。項ごとに短いlockの区間で処理し、lockを放してから、その項のdriverへの
 /// 取り消し、語の破棄とIDの退かせ、シグナルを保留から下ろすことを行う。破棄の破棄処理が積む項は、それより後に積まれた
-/// 項より先に処理する (docs/spec/vm.mdの「セルと登録表」)。項を1つでも処理したら真を返す。
+/// 項より先に処理する (docs/spec/tasks.mdの「セルと登録表」)。項を1つでも処理したら真を返す。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1、C3とC4を守る (docs/spec/lir.mdの「エンジンの約束」)。
@@ -5724,7 +5724,7 @@ pub unsafe fn drain<M: Mode>(
             // SAFETY: 呼ぶ側の約束をそのまま渡す
             unsafe { discards.run(ctx, depth_offset) }?;
             // 届けたので保留から下ろし、次の同じシグナルをハンドラが1回目として扱うようにする
-            // (docs/spec/vm.md の「上限と割り込み」)
+            // (docs/spec/scheduler.md の「上限と割り込み」)
             if settled != 0 {
                 ctx.heap().control().settle(settled);
             }
@@ -5803,7 +5803,7 @@ pub fn solo(shared: &Shared) -> Here<'_> {
 
 /// 持ち主 `here.me` のタスク `me` が token `token` の操作を待つ。1つの lock の区間で、host が置いた結果があれば先に
 /// 当ててから `Registry::park_io` を行い、lock を放してから自分の driver への取り消しを頼む。ほかの worker が host の
-/// 操作の取り消しと出し直しは、その区間で host へ送る (docs/spec/vm.md の「操作の記録」)。
+/// 操作の取り消しと出し直しは、その区間で host へ送る (docs/spec/tasks.md の「操作の記録」)。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1、C2、C3とC4を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -5858,7 +5858,7 @@ pub unsafe fn park_io_until<M: Mode>(
 }
 
 /// run の終わりに、残ったセルをすべて放す。lock を放してから語を落として ID を退かせ、その間に積まれた mail の項は
-/// 捨てる (docs/spec/vm.md の「終わり」)。
+/// 捨てる (docs/spec/tasks.md の「終わり」)。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1、C3、C4を守る (docs/spec/lir.mdの「エンジンの約束」)。
@@ -5985,7 +5985,7 @@ pub unsafe fn with_worker<M: Mode, T>(
 ) -> T {
     let prev = ctx.heap().worker();
     // 実行系はタスクの上限の状態 (猶予) を深さの上限の値で表すので、`switch_task`が書き直した値を元に戻す
-    // (docs/spec/vm.mdの「タスクの上限」)
+    // (docs/spec/native.mdの「タスクの上限」)
     let limit = ctx.depth_limit();
     // 入れる `()` は即値で、取り出した `evv` は戻すときにそのまま返すので、参照の数は変わらない
     let evv = unsafe { ctx.switch_task(Word::UNIT, id, 0) };
@@ -6108,7 +6108,7 @@ fn unparking_a_sleeping_task_removes_its_timer() {
 }
 
 /// 仕事の待ちは取り消しで外れない。待つタスクは継続だけになって登録表にあり、取り消しは仕事が終わってからの再開で
-/// 1回だけ数える (docs/spec/vm.md の「取り消しの届け方」)。
+/// 1回だけ数える (docs/spec/tasks.md の「取り消しの届け方」)。
 #[test]
 fn a_cancel_leaves_a_task_parked_on_a_job() {
     let registry = Shared::new(Registry::new(Vec::new(), 1));
@@ -6168,7 +6168,7 @@ fn a_task_parked_on_a_finished_job_resumes_at_once() {
     registry.lock().take_job(job.encode(), me).unwrap();
 }
 
-/// 仕事を待てるのも取り出せるのも、出したタスクだけである (docs/spec/vm.md の「セルと登録表」)。
+/// 仕事を待てるのも取り出せるのも、出したタスクだけである (docs/spec/tasks.md の「セルと登録表」)。
 #[test]
 fn a_job_of_another_task_is_an_internal_error() {
     let registry = Shared::new(Registry::new(Vec::new(), 1));
@@ -6192,7 +6192,7 @@ fn a_job_of_another_task_is_an_internal_error() {
     ));
 }
 
-/// ゲートで待つ前の知らせは旗に残り、次の待ちはすぐに`Woke`で戻って旗を下ろす (docs/spec/vm.mdの「セルと登録表」)。
+/// ゲートで待つ前の知らせは旗に残り、次の待ちはすぐに`Woke`で戻って旗を下ろす (docs/spec/tasks.mdの「セルと登録表」)。
 #[test]
 fn a_poke_before_a_park_sets_the_flag() {
     let registry = Shared::new(Registry::new(Vec::new(), 1));
@@ -6450,7 +6450,7 @@ struct NoDriver {
     refuse_adopt: bool,
 }
 
-/// 書きに貸された記憶の中身。貸した側は書きを終えるまで記憶を生かし、書き換えない (docs/spec/vm.md の「時計と driver」の
+/// 書きに貸された記憶の中身。貸した側は書きを終えるまで記憶を生かし、書き換えない (docs/spec/io.md の「時計と driver」の
 /// `RawBuf`)。
 #[cfg(test)]
 fn lent_content(buf: RawBuf) -> Vec<u8> {
@@ -6655,7 +6655,7 @@ fn submit_bytes(
 }
 
 /// 取り消しの地点で、もう終わった操作を待つと `Cancelled` で再開し、記録に取り消しの印を付ける。印がないと、取り出しの
-/// 行が終わった操作の誤りを投げ、包みが `Cancelled` を投げられない (docs/spec/vm.md の「命令」の `park_io`)。
+/// 行が終わった操作の誤りを投げ、包みが `Cancelled` を投げられない (docs/spec/tasks.md の「命令」の `park_io`)。
 #[test]
 fn a_cancelled_park_on_a_finished_op_marks_the_record_cancelling() {
     let mut ctx = test_ctx();
@@ -6709,7 +6709,7 @@ fn submit_ffi_job(
 }
 
 /// プールの仕事の記録は完了の箱をそのまま持ち、取り出しが仕事の出どころとともに返して、`u64`に戻す
-/// (docs/spec/vm.md の「操作の記録」)。
+/// (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn a_job_record_takes_the_boxed_answer() {
     let mut ctx = test_ctx();
@@ -6739,7 +6739,7 @@ fn a_job_record_takes_the_boxed_answer() {
 }
 
 /// 取り消しの地点で投げるタスクの受け付けは、仕事を driver に出さず、取り消しで終わった記録にする。待ちの数も予算も
-/// 変えない。後の `io_wait` が数えるためである (docs/spec/vm.md の「`blocking` の呼び出し」)。
+/// 変えない。後の `io_wait` が数えるためである (docs/spec/native.md の「`blocking` の呼び出し」)。
 #[test]
 fn a_cancelled_task_submits_no_job() {
     let mut ctx = test_ctx();
@@ -6803,7 +6803,7 @@ fn a_job_answer_of_another_type_is_an_internal_error() {
 /// `op_ready` はどの待ちでも予算を使い、1バイトの書きは1つ使う。受け付けで終わった記録では、取り消しの地点が
 /// 投げなければ、予算が残れば待ちを1つ数えて続け、切れれば数えずに先に譲る。譲る待ちは続く `reschedule` が数える。終わっていない記録と、取り消しの
 /// 地点が投げるときは待たせ、待ちも取り消しも数えない。待つ側の `park_io` が数えるためである
-/// (docs/spec/vm.md の「操作の記録」)。
+/// (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn op_ready_counts_a_wait_only_on_a_finished_op() {
     let mut ctx = test_ctx();
@@ -6957,7 +6957,7 @@ fn a_cancel_during_a_fast_yield_is_counted_once() {
 }
 
 /// 記録に触れるのは受け付けたタスクだけである。ほかの worker のタスクが token を渡すと内部の誤りになる
-/// (docs/spec/vm.md の「操作の記録」)。
+/// (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn an_op_used_by_another_task_is_an_internal_error() {
     let mut ctx = test_ctx();
@@ -6985,7 +6985,7 @@ fn an_op_used_by_another_task_is_an_internal_error() {
 }
 
 /// 取り出した記録は放すので、同じ token の2度目の取り出しは記録を指さない。token は即値で、型検査が1回だけ使うことを
-/// 守るので、std の包みからは届かない (docs/spec/vm.md の「操作の記録」)。
+/// 守るので、std の包みからは届かない (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn a_second_take_of_an_op_is_an_internal_error() {
     let mut ctx = test_ctx();
@@ -7007,7 +7007,7 @@ fn a_second_take_of_an_op_is_an_internal_error() {
 
 /// run の終わりの `sweep_all` は、待つタスクが残した記録の buffer とストリームをタスクの ID の下で落としてから、
 /// タスクのセルが ID を退かせる。記録を後に回すと、退かせるときに記録の物体が残って `TransferLeak` になる
-/// (docs/spec/vm.md の「終わり」)。
+/// (docs/spec/tasks.md の「終わり」)。
 #[test]
 fn sweep_all_frees_a_waited_op_before_its_task() {
     let mut ctx = test_ctx();
@@ -7031,7 +7031,7 @@ fn sweep_all_frees_a_waited_op_before_its_task() {
 }
 
 /// 片付けは、ゲートを待つタスクのセルが持つ継続を、タスクのIDの下で落としてからIDを退かせる。継続とそれが持つ物体は
-/// 残らない (docs/spec/vm.mdの「終わり」)。継続を落とさないか、IDを退かせた後に落とすと、退かせるときに
+/// 残らない (docs/spec/tasks.mdの「終わり」)。継続を落とさないか、IDを退かせた後に落とすと、退かせるときに
 /// `TransferLeak`になる。
 #[test]
 fn sweep_all_frees_the_continuation_of_a_parked_task() {
@@ -7059,7 +7059,7 @@ fn sweep_all_frees_the_continuation_of_a_parked_task() {
 }
 
 /// 完了の鍵は記録の番号で、generation まで合わなければ記録に当てない。放した記録の添字を新しい記録が使い回しても、
-/// 古い鍵の完了はその記録に届かず、内部の誤りになる (docs/spec/vm.md の「操作の記録」)。
+/// 古い鍵の完了はその記録に届かず、内部の誤りになる (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn a_completion_with_a_stale_generation_names_no_op() {
     let mut ctx = test_ctx();
@@ -7117,7 +7117,7 @@ fn a_completion_with_a_stale_generation_names_no_op() {
 /// 取り消しと受け付けは登録表の lock の区間で順に並ぶので、どちらかが必ず相手の印を見る。取り消す区間が host の
 /// 取り出す区間より先なら、host が取り出すときに取り消しの印を読み、driver に出した直後に取り消しを頼む。後なら、
 /// 取り消す側が driver に出した記録を見て、自分が host なら自分の driver に、そうでなければ host に頼む
-/// (docs/spec/vm.md の「操作の記録」)。スレッドは使わず、2つの区間の順を表で並べる。
+/// (docs/spec/tasks.md の「操作の記録」)。スレッドは使わず、2つの区間の順を表で並べる。
 #[test]
 fn a_cancel_and_a_submit_are_ordered_by_the_lock() {
     // (取り消しが先か, host, 取り消す持ち主, 取り消しの道, host が出した直後に取り消すか)
@@ -7180,7 +7180,7 @@ fn a_cancel_and_a_submit_are_ordered_by_the_lock() {
 /// と `run_io` で通す。host が出す前の取り消しでは、持ち主の道は印を立てるだけで driver に頼まず、host が取り出す区間で
 /// 印を読んで、出した操作が `Pending` なら直後に取り消す。期限の印 `timed_out` も同じに読む。出した後の取り消しでは、
 /// 自分が host なら自分の driver に頼み、ほかの worker が host なら道は `Remote` になる。その場で終わった操作は取り消さない
-/// (docs/spec/vm.md の「操作の記録」)。
+/// (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn a_cancel_and_a_submit_meet_on_the_owner_and_host_paths() {
     #[derive(Debug, Clone, Copy)]
@@ -7397,7 +7397,7 @@ fn bytes_ab(ctx: &mut Ctx<eml_rt::Checked>, room: usize) -> Word {
 
 /// 一意で空きが `MIN_ROOM` 以上ある buffer の読みは、待たずに同じ物体の空きを `READ_ROOM` バイトまで貸す。空きの
 /// 少ない buffer の読みは、読めるようになってから中身を写した新しい物体を貸し、元を手放す。広げた物体に貸すのは
-/// ちょうど `READ_ROOM` バイトである (docs/spec/vm.md の「操作の記録」)。
+/// ちょうど `READ_ROOM` バイトである (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn a_read_lends_a_roomy_buffer_in_place_and_grows_a_short_one() {
     let mut ctx = test_ctx();
@@ -7476,7 +7476,7 @@ fn a_read_lends_a_roomy_buffer_in_place_and_grows_a_short_one() {
 }
 
 /// 空きのない buffer を広げた容量は、長さが `READ_ROOM` より大きければ長さの2倍以上である。貸すのは容量によらず
-/// `READ_ROOM` バイトである。足し続ける読みの写しを線形に収めるためである (docs/spec/vm.md の「操作の記録」)。
+/// `READ_ROOM` バイトである。足し続ける読みの写しを線形に収めるためである (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn growing_a_full_buffer_doubles_its_length() {
     let mut ctx = test_ctx();
@@ -7511,7 +7511,7 @@ fn growing_a_full_buffer_doubles_its_length() {
 }
 
 /// 貸した記憶へ読んでいる間に取り消された読みも、外が書いたバイトを確定し、それを持つ buffer を返す
-/// (docs/spec/vm.md の「操作の記録」)。
+/// (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn a_read_cancelled_during_its_transfer_commits_the_bytes_it_got() {
     let mut ctx = test_ctx();
@@ -7561,7 +7561,7 @@ fn a_read_cancelled_during_its_transfer_commits_the_bytes_it_got() {
 }
 
 /// 参照が2つある `Bytes` の書きは、写さずに同じ物体の中身を driver に貸し、`take_bytes` が同じ参照を返す。driver が
-/// 読んだ中身は、もう1つの参照から読む中身と同じである (docs/spec/vm.md の「操作の記録」)。
+/// 読んだ中身は、もう1つの参照から読む中身と同じである (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn a_write_of_a_shared_buffer_makes_no_copy() {
     let mut ctx = write_of_a_shared_buffer::<eml_rt::Checked>();
@@ -7738,7 +7738,7 @@ fn held_write_and_its_alias<M: Mode>() -> Ctx<M> {
 }
 
 /// 操作の待ちの期限は満ちても再開せずに driver に取り消しを頼み、記録に期限の印を付ける。取り消した操作の完了が
-/// `Woke` で再開し、誤りの結果は期限切れとして読める (docs/spec/vm.md の「時間の待ち」)。
+/// `Woke` で再開し、誤りの結果は期限切れとして読める (docs/spec/tasks.md の「時間の待ち」)。
 #[test]
 fn an_expired_op_wait_cancels_the_op_and_resumes_on_its_completion() {
     let mut ctx = test_ctx();
@@ -7907,7 +7907,7 @@ fn a_past_deadline_cancels_the_op_without_a_timer() {
 }
 
 /// 正の期限は、操作がもう終わっていて輪に載せないときも `timers` に数える。終わったかどうかはスケジュールで変わるので、
-/// 数はプログラムだけで決まる (docs/spec/vm.md の「`RunStats`」)。
+/// 数はプログラムだけで決まる (docs/spec/scheduler.md の「`RunStats`」)。
 #[test]
 fn a_deadline_on_a_finished_op_counts_a_timer_without_one_on_the_wheel() {
     let mut ctx = test_ctx();
@@ -8020,14 +8020,14 @@ fn expired_accept_outcome(result: io::Error, cancelled: bool) -> i64 {
 }
 
 /// 期限が来た後に届いた本物の誤りは、期限に負けたとせず、その種類で報告する。誤りはそれを報告した syscall が消費した
-/// ので、後の操作はもう見られない (docs/spec/vm.md の「操作の記録」)。
+/// ので、後の操作はもう見られない (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn a_deadline_that_races_a_reset_reports_the_reset() {
     let reset = io::Error::from(io::ErrorKind::ConnectionReset);
     assert_eq!(expired_accept_outcome(reset, false), OUTCOME_RESET);
 }
 
-/// 期限の取り消しだけで終わった完了は、期限に負けた番号になる (docs/spec/vm.md の「操作の記録」)。
+/// 期限の取り消しだけで終わった完了は、期限に負けた番号になる (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn a_deadline_cancel_ends_late() {
     let cancelled = io::Error::other("cancelled");
@@ -8085,7 +8085,7 @@ impl Post for Submits {
 /// 本物の時計の run では、worker 1 の接続は worker 1 の driver に出し、できたストリームを worker 1 に縛る。そのストリームを
 /// 引く worker 1 の操作は `Submit` を送らずに自分の driver に出し、worker 0 のタスクの操作は host の worker 1 へ送る。
 /// host は記録が持つストリームの縛りで決まり、受け付けた worker の `here.host` では決まらない
-/// (docs/spec/vm.md の「時計と driver」)。
+/// (docs/spec/io.md の「時計と driver」)。
 #[test]
 fn a_stream_connected_on_worker_1_is_hosted_by_worker_1() {
     let mut ctx = test_ctx();
@@ -8212,7 +8212,7 @@ fn file_stream<M: Mode>(ctx: &mut Ctx<M>) -> Word {
 }
 
 /// ファイルの読みは、空きの少ない buffer でも読めるようになるのを待たない。受け付けで中身を写した新しい物体を作り、
-/// その空きを `READ_ROOM` バイト貸して、読みを1つだけ出す (docs/spec/vm.md の「操作の記録」)。
+/// その空きを `READ_ROOM` バイト貸して、読みを1つだけ出す (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn a_read_of_a_file_grows_at_submit() {
     let mut ctx = test_ctx();
@@ -8260,7 +8260,7 @@ fn a_read_of_a_file_grows_at_submit() {
 }
 
 /// ファイルの行の連鎖は、受け付けでも、行のない周の後でも、空きがなければストリームの buffer を広げて貸す。読めるように
-/// なるのを待つ操作は出さない (docs/spec/vm.md の「操作の記録」)。
+/// なるのを待つ操作は出さない (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn a_read_line_of_a_file_grows_at_submit() {
     let mut ctx = test_ctx();
@@ -8322,7 +8322,7 @@ fn a_read_line_of_a_file_grows_at_submit() {
 }
 
 /// 共有の buffer のファイルの読みは、受け付けで1回だけ写した新しい物体に読む。元の物体はほかの参照から見て変わらない
-/// (docs/spec/vm.md の「操作の記録」)。
+/// (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn a_read_of_a_shared_buffer_on_a_file_copies_once() {
     let mut ctx = test_ctx();
@@ -8440,7 +8440,7 @@ fn host_takes_submit(
 
 /// ファイルは開くときに、開いたタスクの I/O の host の driver に縛る。仮想の時計では worker 1 の記録を worker 0 が
 /// 取り込み、ストリームは worker 0 に縛る。本物の時計では worker 1 が自分の driver に取り込み、受け付けで終える
-/// (docs/spec/vm.md の「時計と driver」)。
+/// (docs/spec/io.md の「時計と driver」)。
 #[test]
 fn an_open_record_binds_the_file_to_the_openers_host() {
     let mut ctx = test_ctx();
@@ -8497,7 +8497,7 @@ fn an_open_record_binds_the_file_to_the_openers_host() {
 }
 
 /// host の取り込みを待つ間に取り消された開く記録も、`connect` と同じく完了からストリームを作る。包みの `finish` が
-/// それを落とすと、ハンドルは host の bin に積まれる (docs/spec/vm.md の「操作の記録」)。
+/// それを落とすと、ハンドルは host の bin に積まれる (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn an_open_cancelled_after_adoption_bins_its_handle() {
     let mut ctx = test_ctx();
@@ -8607,7 +8607,7 @@ fn accept_unbound(
 }
 
 /// 本物の時計の run で、worker 0 のリスナーで受けたストリームは縛らずに持ち主へ渡り、最初に操作を受け付けた worker 1 の
-/// driver に取り込まれる。その操作も後の操作も、知らせを送らずに worker 1 の driver に出す (docs/spec/vm.md の
+/// driver に取り込まれる。その操作も後の操作も、知らせを送らずに worker 1 の driver に出す (docs/spec/tasks.md の
 /// 「操作の記録」)。
 #[test]
 fn an_accepted_stream_is_hosted_by_the_worker_that_uses_it_first() {
@@ -8650,7 +8650,7 @@ fn an_accepted_stream_is_hosted_by_the_worker_that_uses_it_first() {
 }
 
 /// 取り込みを driver が断ったストリームは、その操作もそれから後の操作も、driver に出さずに失敗で終わる
-/// (docs/spec/vm.md の「操作の記録」)。
+/// (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn a_stream_that_a_driver_refuses_fails_every_op() {
     let mut ctx = test_ctx();
@@ -8789,7 +8789,7 @@ fn read_line_round(
 /// 行の連鎖は記録の buffer でなくストリームの buffer の空きを貸し、外が書いたバイトから1行を切り出す。空のストリーム
 /// は読めるようになってから buffer を広げて `READ_ROOM` バイトを貸す。読みすぎたバイトは buffer に残り、次の
 /// `read_line` は返したバイトを詰めてから、残った空きを待たずに貸す。残りがなくなれば確保を放す
-/// (docs/spec/vm.md の「操作の記録」)。
+/// (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn a_read_line_lends_the_stream_buffer_and_frees_it_when_empty() {
     let mut ctx = test_ctx();
@@ -9011,7 +9011,7 @@ fn a_read_line_past_the_limit_fails() {
 }
 
 /// `read_line` が読みすぎたバイトは、次の読みが driver の操作を出さずに先に返す。受け付けの時点で終わった記録は鍵の
-/// 項を持たず、待ちはすぐ再開する。残りを返しきったストリームは buffer の確保を放す (docs/spec/vm.md の「操作の記録」)。
+/// 項を持たず、待ちはすぐ再開する。残りを返しきったストリームは buffer の確保を放す (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn a_read_after_a_read_line_is_served_from_the_stream_buffer() {
     let mut ctx = test_ctx();
@@ -9125,7 +9125,7 @@ pub fn terminate_waiter(shared: &Shared) -> CellRef {
 }
 
 /// 登録表の lock を持ったままハンドルを落としても、破棄処理は mail の葉の lock だけを取るので止まらない
-/// (docs/spec/vm.md の「セルと登録表」)。
+/// (docs/spec/tasks.md の「セルと登録表」)。
 #[test]
 fn a_handle_dropped_under_the_registry_lock_does_not_deadlock() {
     let shared = Arc::new(Shared::new(Registry::new(Vec::new(), 1)));
@@ -9141,7 +9141,7 @@ fn a_handle_dropped_under_the_registry_lock_does_not_deadlock() {
 }
 
 /// 登録表の lock を持ったまま、host のスレッドでないスレッドでストリームを落としても、破棄処理は host の bin の葉の
-/// lock だけを取るので止まらない。落としたハンドルは bin に積まれ、host を起こす印が立つ (docs/spec/vm.md の
+/// lock だけを取るので止まらない。落としたハンドルは bin に積まれ、host を起こす印が立つ (docs/spec/tasks.md の
 /// 「セルと登録表」「操作の記録」)。
 #[test]
 fn a_stream_dropped_under_the_registry_lock_does_not_deadlock() {
@@ -9162,7 +9162,7 @@ fn a_stream_dropped_under_the_registry_lock_does_not_deadlock() {
 
 /// 持ち主が自分のタスクの取り消しは、落ちたハンドルとシグナルと同じ mail に積んだ順に出る。持ち主がほかの worker の
 /// タスクの取り消しは、mail に積まずに持ち主の受け箱へ送る。ほかの worker は、持ち主の取り消しの項を順を保って残し、
-/// ほかの項だけを取り出す (docs/spec/vm.md の「取り消しの届け方」)。
+/// ほかの項だけを取り出す (docs/spec/tasks.md の「取り消しの届け方」)。
 #[test]
 fn mail_keeps_arrival_order() {
     let shared = Shared::new(Registry::new(Vec::new(), 2));
@@ -9250,7 +9250,7 @@ pub fn member_task(shared: &Shared, scope: CellRef, worker: u32) -> CellRef {
 
 /// 持ち主が自分のタスクに付けた取り消しは mail で持ち主を待つ。ほかの worker の集める地点はそれを取らないので、
 /// 持ち主の次の集める地点が待ちを外し、`Cancelled` で再開する。その後の満期には外したタイマーが残らず、起こしは
-/// 重ならない (docs/spec/vm.md の「取り消しの届け方」)。
+/// 重ならない (docs/spec/tasks.md の「取り消しの届け方」)。
 #[test]
 fn a_cancel_in_the_mail_waits_for_its_owner() {
     let shared = Shared::new(Registry::new(Vec::new(), 2));
@@ -9447,7 +9447,7 @@ fn chan_state(shared: &Shared, c: i64) -> (usize, usize, usize, usize) {
     )
 }
 
-/// 予約した送りは確定するまで枠を取っておき、ほかの送りはその枠を使えない (docs/spec/vm.md の「channel」)。
+/// 予約した送りは確定するまで枠を取っておき、ほかの送りはその枠を使えない (docs/spec/tasks.md の「channel」)。
 #[test]
 fn a_reserved_send_holds_its_room_until_the_push() {
     let shared = Shared::new(Registry::new(Vec::new(), 1));
@@ -9639,7 +9639,7 @@ fn a_channel_is_released_only_after_the_last_reserved_receive() {
 }
 
 /// ほかの worker が持ち主の受け手を起こすと、待ちの登録だけを外し、継続はセルに残す。継続を取り出すのは持ち主の
-/// `take_wake` だけで、ほかの worker は持ち主へ回す (docs/spec/vm.md の「セルと登録表」)。
+/// `take_wake` だけで、ほかの worker は持ち主へ回す (docs/spec/tasks.md の「セルと登録表」)。
 #[test]
 fn a_wake_for_another_owner_leaves_the_continuation_in_the_cell() {
     let shared = Shared::new(Registry::new(Vec::new(), 2));
@@ -9666,7 +9666,7 @@ fn a_wake_for_another_owner_leaves_the_continuation_in_the_cell() {
 }
 
 /// 起こされた後に届いた取り消しは待ちを外さない。待ちの登録を先に下ろした側が勝つので、受け手は `Woke` で再開して
-/// 速い道をやり直す (docs/spec/vm.md の「取り消しの届け方」)。
+/// 速い道をやり直す (docs/spec/tasks.md の「取り消しの届け方」)。
 #[test]
 fn a_cancel_after_the_wake_leaves_the_task_woken() {
     let shared = Shared::new(Registry::new(Vec::new(), 2));
@@ -9830,7 +9830,7 @@ fn fake_child<M: Mode>(ctx: &mut Ctx<M>, programs: &[&str], raw: bool) -> (Word,
 
 /// 子の終わりの待ちの記録は、持ち主の worker が host で、その driver に `Op::Wait` を出す。I/O をほかの worker に
 /// 任せる worker (仮想の時計の worker 1 から先) の待ちは、内部の誤りである。待ちは回収しないので、知らせの後の
-/// `reap` が段を回収して終了コードを返す (docs/spec/vm.md の「操作の記録」)。
+/// `reap` が段を回収して終了コードを返す (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn a_wait_record_is_hosted_by_its_owner() {
     let mut ctx = test_ctx();
@@ -10009,7 +10009,7 @@ fn a_pipe_write_broken_pipe_is_outcome_reset() {
 }
 
 /// 子の pipe の読みはファイルと同じく、空きの少ない buffer でも読めるようになるのを待たず、受け付けで広げて貸す。
-/// 読みの誤りの文言は、最後の段の出力を名指す (docs/spec/vm.md の「操作の記録」)。
+/// 読みの誤りの文言は、最後の段の出力を名指す (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn a_read_of_a_pipe_grows_at_submit() {
     let mut ctx = test_ctx();

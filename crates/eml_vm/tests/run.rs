@@ -1,5 +1,5 @@
 //! LIR の実行: 定数、extern、直接の呼び出しと戻り (エントリでないブロックからの戻りを含む)、末尾呼び出し、誤りと位置、
-//! 終わりの処理 (docs/spec/vm.md の「呼び出しと戻り」と「誤り、止めること、終わり」)。
+//! 終わりの処理 (docs/spec/vm.md の「呼び出しと戻り」とdocs/spec/scheduler.md の「誤り、止めること、終わり」)。
 
 use eml_rt::{ArithFault, Fault, HeapError};
 use eml_sched::error::{RunFault, SourceLocation};
@@ -395,7 +395,7 @@ fn main() -> unit {
 
 #[test]
 fn a_heap_fault_inside_an_extern_with_a_position_carries_it() {
-    // 位置は extern の呼び出しが起こした誤りすべてに付き、ヒープの誤りも含む (docs/spec/vm.md の「誤り、止めること、
+    // 位置は extern の呼び出しが起こした誤りすべてに付き、ヒープの誤りも含む (docs/spec/scheduler.md の「誤り、止めること、
     // 終わり」)
     let text = "\
 fn main() -> unit {

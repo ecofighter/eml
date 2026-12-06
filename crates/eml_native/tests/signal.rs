@@ -1,5 +1,5 @@
 //! `eml_vm`の`signal`のテストを、ネイティブのコードで書き直したもの。シグナルを届ける道
-//! (docs/spec/vm.mdの「タスクとスケジュール」と「上限と割り込み」) を本物のdriverの上で流し、テストのスレッドが
+//! (docs/spec/vm.mdの「タスクとスケジュール」とdocs/spec/scheduler.mdの「上限と割り込み」) を本物のdriverの上で流し、テストのスレッドが
 //! ハンドラの代わりに`Control`を書く。テストは元と同じ名前と期待する値を持つ。VMの`Machine::close`の漏れの検査には、
 //! 成功した検査モードのrunの終わりの検査が当たる。シグナルで止まるrunはその検査を通らない
 //! (docs/implementation/testing.mdの「`eml_native`の検証」)。そのため、ここに書き直したテストは元の閉じたときの検査を
@@ -208,7 +208,7 @@ main () =
 }
 
 /// シグナルを待つタスクだけが残るrunは、本物のdriverではデッドロックにならず、シグナルが来るまで眠る
-/// (docs/spec/vm.mdの「時計とdriver」)。
+/// (docs/spec/io.mdの「時計とdriver」)。
 #[test]
 fn a_waiter_keeps_an_otherwise_idle_run_alive() {
     let src = "\
@@ -235,7 +235,7 @@ main () =
 }
 
 /// 待つタスクのいない予定の`Terminate`は、本物のdriverでも時間の輪から満ちてrunを止める。経過時間は下限だけを
-/// 確かめる (docs/spec/vm.mdの「時間の待ち」)。
+/// 確かめる (docs/spec/tasks.mdの「時間の待ち」)。
 #[test]
 fn an_unheard_scheduled_terminate_stops_the_run() {
     let src = "\
@@ -255,7 +255,7 @@ main () = Async.sleep_ms 2000
 }
 
 /// `with_driver`で渡したdriverのrunは、時計の欄が`Clock::Real`でもOSのシグナルを中継しない。そのため、
-/// シグナルだけを待つrunは待ち続けずにデッドロックで止まる (docs/spec/vm.mdの「時計とdriver」)。
+/// シグナルだけを待つrunは待ち続けずにデッドロックで止まる (docs/spec/io.mdの「時計とdriver」)。
 #[test]
 fn an_injected_driver_does_not_listen_for_os_signals() {
     let program = eml_test_support::lir(
@@ -325,7 +325,7 @@ main () =
 }
 
 /// runの始めに作ったworkerでも、保留のシグナルはworker 1に置いた待つタスクに届く。集めたworkerがmailの
-/// シグナルを届け、待ち手の持ち主のworker 1が再開する (docs/spec/vm.mdの「上限と割り込み」)。
+/// シグナルを届け、待ち手の持ち主のworker 1が再開する (docs/spec/scheduler.mdの「上限と割り込み」)。
 #[test]
 fn a_pending_signal_reaches_a_waiter_on_worker_1() {
     let src = "\

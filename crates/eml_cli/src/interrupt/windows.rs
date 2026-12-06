@@ -1,5 +1,5 @@
 //! コンソールの handler。std の標準入力はコンソールの読みが Ctrl-C で中断されても読み直し、pipe とファイルの読みは
-//! Ctrl-C で戻らないので、待っている読みは戻ってから止める語を見る (docs/spec/vm.md の「上限と割り込み」)。
+//! Ctrl-C で戻らないので、待っている読みは戻ってから止める語を見る (docs/spec/scheduler.md の「上限と割り込み」)。
 
 use std::io;
 
@@ -60,7 +60,7 @@ fn act(action: Action) -> BOOL {
 
 /// Ctrl-C は `Interrupt`、閉じることとシャットダウンは `eml run` でだけ `Terminate` にする。ほかは OS の既定の handler に
 /// 任せる。閉じることとシャットダウンは2回目でも終わらせない。人が送り直すものでなく、安全点に来ない処理からは OS の
-/// 待ち時間が出口になるためである (docs/spec/vm.md の「上限と割り込み」)。
+/// 待ち時間が出口になるためである (docs/spec/scheduler.md の「上限と割り込み」)。
 fn console_event(installed: Option<&Installed>, event: u32) -> Action {
     let Some(installed) = installed else {
         return Action::Pass;

@@ -1,4 +1,4 @@
-//! 分かれたrunのメインのworkerの待ち (docs/spec/vm.mdの「メインのworkerの待ち」)。`Park`が替えるのはメインの
+//! 分かれたrunのメインのworkerの待ち (docs/spec/scheduler.mdの「メインのworkerの待ち」)。`Park`が替えるのはメインの
 //! workerの眠る道だけである。時計、デッドロックの判定、`END`はworker 0に残るので、すぐに戻らない`Park`も、wakerが
 //! 鳴ったときに`run`を呼ぶか戻るなら、遅らせるのは固定したタスクとrunの最後の終わりだけである。どちらもしなければ、
 //! メインのworkerが`running`に数えられたままになり、仮想の時計とデッドロックの判定も止まる。
@@ -21,7 +21,7 @@ pub enum Progress {
 }
 
 /// メインのworkerのdriverが待つOSの源。自分のループで待つ`Park`はこれをそのループの源に加え、読めるようになったら
-/// `Pending::run`を呼ぶ (docs/spec/vm.mdの「メインのworkerの待ち」)。
+/// `Pending::run`を呼ぶ (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PollSource {
     /// epollかkqueueのfd。読めるようになったら、driverに取る完了か起こしがある。
@@ -50,7 +50,7 @@ pub trait Pending {
     /// ある。`Park`がそれを見張るのは1回の`wait`の間だけで、`wait`から戻る前に見張りをやめ、閉じることはない。
     fn io(&self) -> Option<PollSource>;
     /// `Std.Gui.poke_raw`と同じく、ゲートの旗を立てるか、待つタスクを起こす。もう放したゲートには何もしない
-    /// (docs/spec/vm.mdの「GUIのPark」)。
+    /// (docs/spec/native.mdの「GUIのPark」)。
     fn poke(&mut self, gate: i64);
     /// GUIを閉じたrunのゲートを登録表から外す。待つタスクがいれば内部の誤りで、runは止まる。
     fn release_gate(&mut self, gate: i64);
@@ -68,7 +68,7 @@ pub trait Park {
     /// workerのdriverの完了はこれに含まない。`Pending::io`と`timeout`の10 msの上限は、自分で`run`を呼ぶ`Park`の
     /// ためにある。その`Park`は源で待ち、源が読めるようになるか`timeout`が過ぎたら`run`を呼ぶ。戻るだけの`Park`の
     /// 下では、メインのworkerが自分のI/Oを拾うのは、欄が鳴ったときか自分の期限を過ぎたときだけである
-    /// (docs/spec/vm.mdの「メインのworkerの待ち」)。
+    /// (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
     fn wait(&mut self, timeout: Option<Duration>, pending: &mut dyn Pending)
     -> std::io::Result<()>;
     /// 待ちを終わらせるwaker。メインのworkerを起こすたびに鳴らす。`Pending::default_wait`だけで待つ`Park`では

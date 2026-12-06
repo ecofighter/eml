@@ -462,7 +462,7 @@ fn set(c.0: int, p.1: unit) -> tobj {
     }
 }
 
-/// 子の誤り。どれもrunを止める (docs/spec/vm.mdの「`par` の fork と join」)。
+/// 子の誤り。どれもrunを止める (docs/spec/scheduler.mdの「`par` の fork と join」)。
 mod fatal {
     use super::*;
 
@@ -641,7 +641,7 @@ main () =
     }
 
     /// 右の子が手放し忘れた物体は、joinで右の子のIDを退かせるときに`TransferLeak`になり、runを止める
-    /// (docs/spec/runtime.mdの「`par`のforkとjoin」)。joinはランタイムのエントリなので、誤りは`<native code>`を名指す。
+    /// (docs/spec/scheduler.mdの「`par`のforkとjoin」)。joinはランタイムのエントリなので、誤りは`<native code>`を名指す。
     /// verifierはこのIRを断るので、検査モードだけで流す。
     #[test]
     fn a_leak_in_a_child_fails_its_join_in_native_code() {
@@ -832,7 +832,7 @@ fn quit(c.0: int, p.1: unit) -> tobj {
     }
 
     /// 割り込みは、forkするrunもすぐに止める。止めるビットはrunの始めから立っているので、ループはどの項もコードを
-    /// 動かす前にそれを読み、右の子は何も表示しない (docs/spec/runtime.mdの「workerのループ」)。
+    /// 動かす前にそれを読み、右の子は何も表示しない (docs/spec/scheduler.mdの「workerのループ」)。
     #[test]
     fn an_interrupt_stops_the_run_before_the_right_child_runs() {
         let program = program(&with_prelude(

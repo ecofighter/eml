@@ -1,5 +1,5 @@
 //! 眠りと起こし。知らせで起きたworkerが誰も起こさないこと、判定が渡りかけの起こしを待つこと、最後に眠るworkerがworker 0
-//! を起こすこと (docs/spec/runtime.mdの「眠りと起こし」「判定」)。
+//! を起こすこと (docs/spec/scheduler.mdの「眠りと起こし」「判定」)。
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -246,7 +246,7 @@ fn an_idle_worker_sleeps_past_another_workers_own_cancel() {
 /// 上の役を入れ替えた形。worker 2はタスクを終わりまで動かしてmailを見る借りを負い、その後でworker 1のタスクが自分の
 /// 根のスコープを取り消して項の中に留まるので、その`Cancel`はmailで待ち、それを取ってよいのはworker 1だけである。
 /// worker 2の`Look`はmailを処理して何も取らずに借りを返すので、worker 2はその後に`Inbox`を取らずに空きになる
-/// (docs/spec/runtime.mdの「workerのループ」)。
+/// (docs/spec/scheduler.mdの「workerのループ」)。
 #[test]
 fn a_look_pays_the_mail_debt_past_another_workers_own_cancel() {
     let (ended, pushed, seen) = (Latch::default(), Latch::default(), Latch::default());

@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use eml_rt::IoWaker;
 
-/// 鳴ったことだけを覚える waker。眠るスレッドは起こさず、次の `wait` がすぐに戻る (docs/spec/vm.md の「時計と driver」)。
+/// 鳴ったことだけを覚える waker。眠るスレッドは起こさず、次の `wait` がすぐに戻る (docs/spec/io.md の「時計と driver」)。
 #[derive(Default)]
 pub(crate) struct Flag {
     rung: AtomicBool,

@@ -1,5 +1,5 @@
 //! `eml_vm`の`chan`のテストを、ネイティブのコードで流す。`Std.Chan`の待ちと起こし、予算、runの終わりの後始末である
-//! (docs/spec/vm.mdの「channel」)。どの順で起こすかと`RunStats`の数はスケジュールで変わるので、逐次の方針
+//! (docs/spec/tasks.mdの「channel」)。どの順で起こすかと`RunStats`の数はスケジュールで変わるので、逐次の方針
 //! (`RunConfig::default()`と`run_stats`) でだけ固定する。終わりの「workerをまたぐchannel」のテストは、workerを2つ以上
 //! 持てるrunで、出力と置いたタスクの数だけを確かめる。テストは元と同じ名前と期待する値を持ち、補助は
 //! `common::vm_names`の同じ名前のものである (docs/implementation/testing.mdの「`eml_native` の検証」)。JITした
@@ -442,7 +442,7 @@ main () =
 }
 
 /// `Lin`の品物は送り手のworkerから受け手のworkerへ移り、書き込んで送り返しても漏れない。閉じないchannelに
-/// 残した品物は、runの終わりにworker 0が落とす (docs/spec/vm.mdの「channel」)。
+/// 残した品物は、runの終わりにworker 0が落とす (docs/spec/tasks.mdの「channel」)。
 #[test]
 fn lin_items_cross_workers_and_come_back() {
     let src = "\
@@ -491,7 +491,7 @@ main () =
 }
 
 /// worker 1と2で待つ受け手をスコープごと取り消すと、どちらも待ち手の列から外れる。その後の`try_send`は受け手が
-/// いないので`Full`を返す (docs/spec/vm.mdの「取り消しの届け方」)。
+/// いないので`Full`を返す (docs/spec/tasks.mdの「取り消しの届け方」)。
 #[test]
 fn receivers_cancelled_on_both_workers_leave_the_queue() {
     let src = "\

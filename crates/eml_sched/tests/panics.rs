@@ -1,11 +1,11 @@
-//! runの中のpanicは値として戻り、`Retired`もすべて戻る (docs/spec/runtime.mdの「runの手順」)。
+//! runの中のpanicは値として戻り、`Retired`もすべて戻る (docs/spec/scheduler.mdの「runの手順」)。
 
 // SAFETY: このファイルの`unsafe`の呼び出しは、`Watching::on_worker`が`Scripts::on_worker`に任せる呼び出しと、項の
 // `cells`の呼び出しと`WorkerCore::here`、項が自分の`Ctx`に行うヒープの操作である。`Watching`は`sequence::run`が渡した
 // `Env`をそのスレッドで渡し、受け取ったcallbackは1回だけ包む。項は`Here`を`cells`の関数にだけ渡し、置く語は即値だけ
 // である。`a_peer_keeps_reading_a_shared_object_of_the_panicked_worker`のタスクは、自分のヒープに確保した物体を
 // worker 0のIDへ`share`してから渡し、worker 0はそれを読んでちょうど1回放す。これらのテストの閉包はヒープの操作の
-// 前か後にpanicするので、戻ってくる`Ctx`は落としてよい (docs/spec/runtime.mdの「runの手順」)。
+// 前か後にpanicするので、戻ってくる`Ctx`は落としてよい (docs/spec/scheduler.mdの「runの手順」)。
 
 use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -303,7 +303,7 @@ fn a_panicking_policy_ends_the_run<P: Policy + Clone + Sync>(policy: P, case: &s
 }
 
 /// 静止でpanicしたdriverも、次の段階でそのworkerのスレッドで落ちる。runはpanicを報告し、`Retired`は`driver_kept`を
-/// 立てて戻る (docs/spec/runtime.mdの「panic」)。
+/// 立てて戻る (docs/spec/scheduler.mdの「panic」)。
 #[test]
 fn a_driver_that_panics_at_quiesce_still_returns_its_retired() {
     let (driver, seen) = Fake::make(Behaviour {
@@ -343,7 +343,7 @@ fn a_driver_that_panics_at_quiesce_still_returns_its_retired() {
 }
 
 /// 静止でpanicし、落とすときにもpanicするdriverでも、runは戻る。静止と落とすことはそれぞれ自分のcatchの下で動くので、
-/// 落とすことのpanicも捕まえ、driverが核に残ってfactoryのフレームで落ちることはない (docs/spec/runtime.mdの「runの
+/// 落とすことのpanicも捕まえ、driverが核に残ってfactoryのフレームで落ちることはない (docs/spec/scheduler.mdの「runの
 /// 終わり」)。
 #[test]
 fn a_driver_that_panics_at_quiesce_and_in_its_drop_does_not_unwind_the_factory() {

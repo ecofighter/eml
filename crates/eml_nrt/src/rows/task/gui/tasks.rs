@@ -87,7 +87,7 @@ mod stands {
 
     /// `Gate`で開いたゲートを`AsyncPark`で待つタスク1は、タスク2が`GuiPokeRaw`で知らせると継続と`Woke`で再開する。
     /// `GuiIsGuiTaskRaw`は、開いた`Ui`がないので偽を答える。タスク1は`GuiAbandonRaw`でゲートを放し、
-    /// `GuiWantRaw`はGUIの`Park`のないworkerでIOの失敗`not available`を起こす (docs/spec/vm.mdの「GUIのPark」)。
+    /// `GuiWantRaw`はGUIの`Park`のないworkerでIOの失敗`not available`を起こす (docs/spec/native.mdの「GUIのPark」)。
     #[test]
     fn a_poked_gate_wakes_its_waiter_and_is_abandoned() {
         let gate = Mutex::new(None);

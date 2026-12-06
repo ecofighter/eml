@@ -1,6 +1,6 @@
 -- データのないストリームの読みは、相手が書くまで待つ。仮想の時計は、走れるタスクがなく、終わる操作もないときにだけ
 -- 進むので、本体の `sleep_ms` が戻るときには、読むタスクはもう待っている。出力の順はどの方針と seed でも同じである
--- (docs/spec/stdlib.md の「`Std.Net`」、docs/spec/vm.md の「時計と driver」)。
+-- (docs/spec/stdlib.md の「`Std.Net`」、docs/spec/io.md の「時計と driver」)。
 import Async (Async)
 import Async
 import Bytes

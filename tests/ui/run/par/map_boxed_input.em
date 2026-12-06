@@ -1,5 +1,5 @@
 -- `Par.map`の入力は、親が作った箱の要素を持つ。forkは配列とその要素を共有の印にするので、別のworkerの子が
--- それを読め、親はjoinの後で入力をもう一度使う (docs/spec/vm.mdの「`par`のforkとjoin」)。
+-- それを読め、親はjoinの後で入力をもう一度使う (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
 import Std.Array
 import Std.Par
 

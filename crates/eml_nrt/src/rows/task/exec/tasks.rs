@@ -141,7 +141,7 @@ mod stands {
         /// 本物の時計のrunで、標準出力をpipeにした`sh`の子を起動する。標準出力の読み手を取り出して読み、子の終わりを
         /// `ExecSubmitWait`で待ってから`ExecReap`で終了コードを受け取る。2回目の取り出しと、pipeにしなかった標準入力の
         /// 取り出しは、種類`NotAvailable`のIOの失敗になる。待ちの記録は`ExecOpChild`が子を返し、`ExecFinish`が消費する。
-        /// 子の待ちが起こされなければ、タスクは再開せず、runは終わらない (docs/spec/vm.mdの「時計と driver」)。
+        /// 子の待ちが起こされなければ、タスクは再開せず、runは終わらない (docs/spec/io.mdの「時計と driver」)。
         #[test]
         fn a_child_is_read_waited_and_reaped() {
             let child = Mutex::new(None::<Word>);

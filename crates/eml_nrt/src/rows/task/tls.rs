@@ -1,5 +1,5 @@
 //! `Std.Tls`の行のうち、プールの仕事の3つの行 (docs/spec/native.mdの「タスク」)。どの行の振る舞いも、VMの`Async`の
-//! 命令の腕と同じである (docs/spec/vm.mdの「プールの仕事」)。仕事は入力をすべて値で持ち、結果を値で返すので、プールの
+//! 命令の腕と同じである (docs/spec/scheduler.mdの「プールの仕事」)。仕事は入力をすべて値で持ち、結果を値で返すので、プールの
 //! スレッドはヒープに触れない。接続が信頼する根は、runのdriverの種類から選ぶ。ほかの`Std.Tls`の行は普通のexternの行で
 //! ある。
 #![allow(unsafe_code)]
@@ -23,7 +23,7 @@ const TLS_JOB: JobSource = JobSource::Std(Extern::TlsTakeConn as u32);
 type Answer = Result<TlsConn, String>;
 
 /// 仕事`job`を記録のhostのdriverのプールに出し、tokenを返す。受け付けは取り消しの地点で、投げるなら仕事を走らせずに
-/// 落とす (docs/spec/vm.mdの「プールの仕事」)。
+/// 落とす (docs/spec/scheduler.mdの「プールの仕事」)。
 ///
 /// # Safety
 /// `TaskCx`の約束。

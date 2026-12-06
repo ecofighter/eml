@@ -307,7 +307,7 @@ This section is the complete statement of the mechanism and of its safety argume
 - Where `unsafe` may be: `eml_sched` has no `#![deny(unsafe_code)]` and no `trust.rs` today [V: `crates/eml_sched/src/lib.rs`]. The sampler's `unsafe` operations all live in one file, `prof/sys.rs`: the handler's body (reading the `ucontext`), `Live` and its assembly load, `sigaction`, `pthread_kill`, `pthread_sigmask`, the stack-bounds calls, and the ring's raw storage. `prof/walk.rs`, `prof/ring.rs` (index logic), `prof/registry.rs` (the protocol over atomics) and `prof/file.rs` carry `#![forbid(unsafe_code)]`. A test in the model of `eml_io`'s and `eml_nrt`'s `trust.rs` pins that list. The assembly load is the only `asm!` in `eml_sched`; the rule "no asm but the entry stubs" of `jit-tasks` G-10 is about `eml_nrt` and `eml_native` and is not touched.
 - `eml_cli`: `--prof`, the writer of each load's tables (6.9), and `eml prof`.
 - `eml_rt`: no change. It exposes nothing new. The trust list T0-T18 is unchanged.
-- Trust rows: docs/spec/runtime.md 「信頼の一覧」 (born at `sched-core` with ST-1..ST-3, which are assumptions of the scheduler's model) gets a second group for memory-safety assumptions of `eml_sched`, and the sampler's rows SM-1, SM-3, SM-4 (6.7) go there.
+- Trust rows: docs/spec/scheduler.md 「信頼の一覧」 (born at `sched-core` with ST-1..ST-3, which are assumptions of the scheduler's model) gets a second group for memory-safety assumptions of `eml_sched`, and the sampler's rows SM-1, SM-3, SM-4 (6.7) go there.
 
 ### 6.2 The registry and scoped registration
 
@@ -489,7 +489,7 @@ No decision of D-NC-1..D-NC-10 changes. Per-site counters do not belong in it: t
 
 | Stage | Change |
 |---|---|
-| `sched-core` | SC-5 adds `Slot.phase: AtomicU8` (H-8) beside `Slot.current`: `Run`, `Idle`, `Io`, `Join`, `Park`, written where `drive` opens and closes an item and where the worker blocks; its test reads it from another thread, like H-2's. runtime.md 「信頼の一覧」 is defined with two groups (model assumptions, memory-safety assumptions) |
+| `sched-core` | SC-5 adds `Slot.phase: AtomicU8` (H-8) beside `Slot.current`: `Run`, `Idle`, `Io`, `Join`, `Park`, written where `drive` opens and closes an item and where the worker blocks; its test reads it from another thread, like H-2's. scheduler.md 「信頼の一覧」 is defined with two groups (model assumptions, memory-safety assumptions) |
 | `jit-tasks` | No new hook: the sampler's registry holds the thread handle, written by the registering thread (6.2), so r2's `Slot.thread` (H-9) is dropped. Every new lowering (the `par` sequence, `ACTION_RAISE`, the atomic rows, the task rows) sets its role through `lower/origin.rs`. The rows that block synchronously get the `Io` phase guard in `native-prof`, not here. H-1's test and H-3 stay as planned; the sampler measures its own bounds (6.2) and does not read `Slot.stack`. The worker thread bodies get the `prof::registered` call in `native-prof` unit 3 |
 | `jit-repl` | D-JR-1's debug-build comparison of same-name code compares code and, re-keyed (files by path, sources by key), origins; it never compares raw `Loc.file` or `SourceId`. The session's machine keeps each load's tables until the session ends. `:prof <input>` is a later item |
 | `vm-retire` | the VM's position table goes; the roadmap item 「ネイティブのコードの位置」 is renamed `native-backtrace` and keeps only "the fault path records return addresses; the report prints `at f (file:l:c)` lines and the nearest user frame", read from the tables of 5.4; it decides whether tables are always built and whether `Extern.at` merges into `Stmt.at` |
@@ -526,7 +526,7 @@ Completion: every IR and CLIF snapshot byte-identical; O-1..O-3 and O-6 on after
 7. `eml prof folded` and `eml prof export`.
 8. The frame-pointer flag and the x86_64 measurement of broken plus untrusted samples; over 2 % the stage stops and brings the figure to the user (6.8).
 9. CI lines (the synchronous tests on Linux x86_64 and aarch64 and on macOS; ASan with the handler tests; TSan with the registry, ring and monitor protocol only).
-10. Close: docs/spec/runtime.md 「プロファイルの記録」 and trust rows SM-1, SM-3, SM-4; docs/implementation/profiling.md (the user's guide, with 4.4); benchmarks.md (overhead); the roadmap items.
+10. Close: docs/spec/scheduler.md 「プロファイルの記録」 and trust rows SM-1, SM-3, SM-4; docs/implementation/profiling.md (the user's guide, with 4.4); benchmarks.md (overhead); the roadmap items.
 
 Completion: the tests of 6.10; on macOS arm64 and x86_64 Linux a profile of each `bench/` program and of the deep `list` probe has at least 98 % rooted and trusted samples; overhead at 1 kHz at most 2 % wall on `bench/fib.em` and `bench/rbtree.em` sized to 2 s and at most 7 % on the deep probe; fast CLIF pins unchanged; `grep -rn 'thread_local' crates/eml_sched/src/prof*` empty; `unsafe` appears in `crates/eml_sched/src/prof/` only in `sys.rs`.
 

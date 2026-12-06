@@ -1,4 +1,4 @@
-//! worker ごとの時計と I/O の待ち (docs/spec/vm.md の「時計と driver」)。実行系が持ち、`Ctx` には入れない。
+//! worker ごとの時計と I/O の待ち (docs/spec/io.md の「時計と driver」)。実行系が持ち、`Ctx` には入れない。
 //!
 //! driver はヒープの語にも RC にも触れず、`RawBuf` を通してだけ記憶に届く。そのため `Host` の trait と同じく
 //! `verus!` の外に置く。`external_body` を持たないので、信頼の一覧に行は要らない。
@@ -37,7 +37,7 @@ impl RawBuf {
 // `RawBuf`を読み書きするのは、driverを持つスレッドと、カーネルと、その操作のファイルの仕事を走らせるプールの
 // スレッドだけである。仕事はプールの列のmutexを通ってプールのスレッドへ渡り、答えは受け箱のmutexと`wait`と
 // `completions`を通って戻るので、どちらの受け渡しもhappens-beforeの辺になり、貸す側が完了の後に読むか確定するのは
-// 仕事の書きの後になる (docs/spec/vm.mdの「時計と driver」、docs/spec/object-model.mdのT10の行)。
+// 仕事の書きの後になる (docs/spec/io.mdの「時計と driver」、docs/spec/object-model.mdのT10の行)。
 unsafe impl Send for RawBuf {}
 
 /// driver に出す操作。
@@ -129,7 +129,7 @@ pub type OsHandle = std::os::fd::OwnedFd;
 pub type OsHandle = std::os::windows::io::OwnedHandle;
 
 /// Host が開いた、同期の通常のファイル。どの driver にも縛っていないので、どのスレッドへ移しても、そこで落としても
-/// よい。落とせばファイルを閉じる。driver はその読み書きをプールの仕事にする (docs/spec/vm.md の「時計と driver」)。
+/// よい。落とせばファイルを閉じる。driver はその読み書きをプールの仕事にする (docs/spec/io.md の「時計と driver」)。
 #[derive(Debug)]
 pub struct RawFile(OsHandle);
 
@@ -145,7 +145,7 @@ impl RawFile {
 
 /// `IoDriver::pipe` が作った、親の側のパイプの端。どの driver にも縛っていないので、どのスレッドへ移しても、そこで
 /// 落としてもよい。backend が使えるように用意してある (unix はブロックしない)。最初に操作を出す worker の driver が
-/// `adopt` で取り込む (docs/spec/vm.md の「時計と driver」)。
+/// `adopt` で取り込む (docs/spec/io.md の「時計と driver」)。
 #[derive(Debug)]
 pub struct RawPipe(OsHandle);
 
@@ -193,7 +193,7 @@ pub type OsSocket = std::os::windows::io::OwnedSocket;
 
 /// どの driver にも登録も結び付けもしていない OS のソケット。driver の外の値なので、どのスレッドへ移しても、そこで
 /// 落としてもよい。落とせばソケットを閉じる。`adopt` した driver だけがそのハンドルとして使う
-/// (docs/spec/vm.md の「時計と driver」)。
+/// (docs/spec/io.md の「時計と driver」)。
 #[derive(Debug)]
 pub struct RawSocket(OsSocket);
 
@@ -242,7 +242,7 @@ pub struct Completion {
     pub key: OpKey,
     pub result: io::Result<Done>,
     /// `cancel` (か `quiesce`) のためだけに操作が終わった。そのとき `result` は `Err` である。取り消しを頼んだ後でも、
-    /// 操作が自分で着いた結果なら偽である (docs/spec/vm.md の「時計と driver」)。
+    /// 操作が自分で着いた結果なら偽である (docs/spec/io.md の「時計と driver」)。
     pub cancelled: bool,
 }
 
@@ -258,7 +258,7 @@ pub struct HandleBin {
 }
 
 /// worker ごとの時計と I/O の待ち。driver は作ったスレッドの上でだけ使うので、`Send` も `Sync` も求めない。
-/// スレッドをまたぐインターフェースは `IoWaker` だけである (docs/spec/vm.md の「時計と driver」)。
+/// スレッドをまたぐインターフェースは `IoWaker` だけである (docs/spec/io.md の「時計と driver」)。
 ///
 /// driver を落とすときは、仕事も名前の解決も待たない。OS かプールのスレッドがこちらの記憶 (貸した buffer か driver の
 /// 記録) に書きうる操作 (ファイルの読み書きを含む) だけ終わりを待ち、上限までに終わらないか待ちが失敗すればプロセスを
@@ -301,7 +301,7 @@ pub trait IoDriver {
     fn adopt(&mut self, res: RawResource) -> io::Result<IoHandle>;
     /// 子と親をつなぐパイプを1組作る。`parent_reads` が真なら親が読み、子が書く。`SPAWN_LOCK` を持つ間に作って旗を
     /// 立てるので、同時に起動するほかの子は子の端を受け継がない。親の端はどの driver にも縛らずに返す。パイプを扱わない
-    /// driver と壊れた driver は `Err` を返す (docs/spec/vm.md の「時計と driver」)。
+    /// driver と壊れた driver は `Err` を返す (docs/spec/io.md の「時計と driver」)。
     fn pipe(&mut self, parent_reads: bool) -> io::Result<PipePair>;
     /// 取り消せる保留の操作をすべて取り消し、完了が届くまで待って捨て、捨てた完了の中身のハンドルと`bin`のハンドルを
     /// 閉じる。ファイルの読み書きは上限なしに待ちきる。`Op::Job`は`jobs`まで待ち、まだ残るものをそれぞれ見捨てる。

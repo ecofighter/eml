@@ -1,4 +1,4 @@
-//! runのlockの順位 (docs/spec/runtime.mdの「lockの順位」)。スケジューラのlockはどれもここで取る。順位1は登録表で、
+//! runのlockの順位 (docs/spec/scheduler.mdの「lockの順位」)。スケジューラのlockはどれもここで取る。順位1は登録表で、
 //! 順位2はほかのすべてのlockである。順位2のlockは、ほかの順位2のlockを持たないときにだけ取り、持つ間は登録表を取らな
 //! い。デバッグのビルドでは、このスレッドが持つものをスレッドローカルな値が記録し、表明が違反を止める。リリースのビル
 //! ドは何も記録しない。
@@ -76,7 +76,7 @@ impl<T> DerefMut for Held<'_, T> {
     }
 }
 
-/// このスレッドがrunのlockを持たないことを表明する。`Policy::at`はそのときにだけ動く (docs/spec/runtime.mdの「フッ
+/// このスレッドがrunのlockを持たないことを表明する。`Policy::at`はそのときにだけ動く (docs/spec/scheduler.mdの「フッ
 /// ク」)。
 pub(crate) fn unlocked() {
     if cfg!(debug_assertions) {

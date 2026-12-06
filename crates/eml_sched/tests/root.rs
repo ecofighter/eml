@@ -1,4 +1,4 @@
-//! 根のスコープとrunの終わり (docs/spec/runtime.mdの「根」「判定」「workerのループ」)。
+//! 根のスコープとrunの終わり (docs/spec/scheduler.mdの「根」「判定」「workerのループ」)。
 
 // SAFETY: このファイルの`unsafe`の呼び出しは、`Scripts::lending`、項の`cells`の呼び出しと`WorkerCore::here`、テスト
 // が自分の`Ctx`に行うヒープの操作である。貸す`Ctx`は、このテストのスレッドで作り、runの間はほかの何も使わない。項は、

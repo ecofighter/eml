@@ -62,7 +62,7 @@ pub(crate) struct RunCounts {
 }
 
 impl RunCounts {
-    /// ほかの worker の回数を足す (docs/spec/vm.md の「`RunStats`」)。
+    /// ほかの worker の回数を足す (docs/spec/scheduler.md の「`RunStats`」)。
     fn add(&mut self, other: &RunCounts) {
         self.unwound_frames += other.unwound_frames;
         self.boxes += other.boxes;
@@ -77,7 +77,7 @@ pub(crate) const WORKER_STACK: usize = 8 << 20;
 
 /// プログラムを1回だけ実行する。呼んだスレッドで`Seat::Separate`の新しい`Machine`を作り、読み込み、エントリを
 /// 実行して閉じる。runの間、呼んだスレッドはメインのworkerで、`main`はrunが作るworker 0で動く
-/// (docs/spec/vm.mdの「上限と割り込み」)。
+/// (docs/spec/scheduler.mdの「上限と割り込み」)。
 pub fn execute(
     program: &Trusted,
     linked: &Linked,
@@ -127,12 +127,12 @@ pub struct Machine<M: Mode> {
     /// 時計と待ち。`with_driver` が渡すか、最初の run が `clock` と方針の seed から作り、run の間は `Scheduler` に
     /// 移す。`with_clock` と `with_sched` は `None` に戻し、次の run が作り直す。作った後は時刻が run をまたいで続く。
     /// 分かれた run の driver は worker 0 が作って落とすので、この欄は `None` のままである。
-    /// driver が貸した記憶はヒープにあるので、`Drop` は `ctx` より先にこの欄を落とす (docs/spec/vm.md の「時計と driver」)。
+    /// driver が貸した記憶はヒープにあるので、`Drop` は `ctx` より先にこの欄を落とす (docs/spec/io.md の「時計と driver」)。
     driver: Option<Box<dyn IoDriver>>,
     /// `driver`の時間の基準。`new`、`with_clock`、`with_sched`の後の最初のrunが作り、後のrunはどちらのseatでも
     /// 持ち続けるので、続けたrunは1つの基準で時刻を読む。runの`Run`に渡し、driverの出どころもこれが決める。
     /// `with_driver`で渡したdriverは、時計の欄によらず基準を`Injected`にする。出どころを知らないdriverのrunには
-    /// OSのシグナルを中継せず、眠るdriverとして空きの待ちを切る (docs/spec/vm.mdの「時計と driver」)。
+    /// OSのシグナルを中継せず、眠るdriverとして空きの待ちを切る (docs/spec/io.mdの「時計と driver」)。
     run_clock: Option<RunClock>,
     /// この`Machine`の印。`Loaded`に入れ、`run`が自分の返した`Loaded`かを見分ける。
     id: u64,
@@ -158,7 +158,7 @@ pub struct Machine<M: Mode> {
     /// 閉じるときの確かめ。検査モードでは残った物体をリークとして返す。
     at_close: fn(&mut Ctx<M>) -> Result<(), RuntimeError>,
     /// ほかの worker のヒープが、これまでの run でした仕事の和。worker 0 の `ctx` の積算と同じく、`Machine` を作って
-    /// からの値である (docs/spec/vm.md の「`RunStats`」)。
+    /// からの値である (docs/spec/scheduler.md の「`RunStats`」)。
     others_ctx: CtxStats,
     others_heap: HeapWork,
     /// 回復で捨てたヒープが実行でした仕事。
@@ -168,9 +168,9 @@ pub struct Machine<M: Mode> {
     /// 根の表のうち、印を付け終えた先頭の根の数。実行をまたいで持ち、回復で 0 に戻す
     /// (docs/spec/object-model.md の「セッションの根」)。
     shared_roots: usize,
-    /// 次の run の登録表の、添字ごとの generation (docs/spec/vm.md の「セルと登録表」)。
+    /// 次の run の登録表の、添字ごとの generation (docs/spec/tasks.md の「セルと登録表」)。
     generations: Vec<u32>,
-    /// `Std.Atomic.Counter` の表。run をまたぎ、REPL の入力をまたいで残る (docs/spec/vm.md の「セルと登録表」)。
+    /// `Std.Atomic.Counter` の表。run をまたぎ、REPL の入力をまたいで残る (docs/spec/tasks.md の「セルと登録表」)。
     counters: Arc<Counters>,
     /// driver を作るときの時計。
     clock: Clock,
@@ -178,9 +178,9 @@ pub struct Machine<M: Mode> {
     /// 失われるか重なるだけで、安全の約束ではない (docs/spec/vm.mdの「タスクとスケジュール」)。
     doorbell: Option<Arc<Doorbell>>,
     /// 次の run だけに渡す仮想のシグナルの予定。run が取り出すので、後の run は再生しない
-    /// (docs/spec/vm.md の「時間の待ち」)。
+    /// (docs/spec/tasks.md の「時間の待ち」)。
     signals: Vec<VirtualSignal>,
-    /// 1回の run の静止が `Op::Job` を待てる長さ。`recover` はまるごと受け取る (docs/spec/vm.md の「時計と driver」)。
+    /// 1回の run の静止が `Op::Job` を待てる長さ。`recover` はまるごと受け取る (docs/spec/io.md の「時計と driver」)。
     job_budget: Duration,
     seat: Seat,
     main_park: Option<ParkFactory>,
@@ -254,14 +254,14 @@ impl<M: Mode> Machine<M> {
     }
 
     /// `Machine`を持つスレッドとworker 0の関係を選ぶ。既定は`Seat::Merged`である。`Seat::Separate`のrunは、
-    /// セッションの根に触れるコードと渡されたdriverを拒む (docs/spec/vm.mdの「メインのworker」)。
+    /// セッションの根に触れるコードと渡されたdriverを拒む (docs/spec/scheduler.mdの「メインのworker」)。
     pub fn with_seat(mut self, seat: Seat) -> Machine<M> {
         self.seat = seat;
         self
     }
 
     /// 分かれたrunのメインのworkerの`Park`を作るものを渡す。runごとに`Machine`を持つスレッドで1つ作る。渡さなければ
-    /// `DefaultPark`で、合わせたrunは使わない (docs/spec/vm.mdの「メインのworkerの待ち」)。
+    /// `DefaultPark`で、合わせたrunは使わない (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
     pub fn with_main_park(mut self, main_park: ParkFactory) -> Machine<M> {
         self.main_park = Some(main_park);
         self
@@ -282,7 +282,7 @@ impl<M: Mode> Machine<M> {
     }
 
     /// 静止が走っている `Op::Job` を待つ長さを選ぶ。既定は 1 秒で、run のすべての静止が分け合う
-    /// (docs/spec/vm.md の「時計と driver」)。
+    /// (docs/spec/io.md の「時計と driver」)。
     pub fn with_job_budget(mut self, job_budget: Duration) -> Machine<M> {
         self.job_budget = job_budget;
         self
@@ -291,7 +291,7 @@ impl<M: Mode> Machine<M> {
     /// 次のrunから使うdriverを渡す。後の`with_clock`と`with_sched`はこれを捨てる。driverは`Machine`を使うスレッドの
     /// 上で作る。渡すのは眠るdriverに限る。VMはそのrunの空きの待ちを10 msごとに切るので、期限まで時計を進めるdriver
     /// では、終わらない保留のあるrunがデッドロックで止まらない。この規則はrunが終わるかだけに関わり、安全の約束では
-    /// ない (docs/spec/vm.mdの「時計と driver」)。
+    /// ない (docs/spec/io.mdの「時計と driver」)。
     ///
     /// # Safety
     ///
@@ -507,7 +507,7 @@ impl<M: Mode> Machine<M> {
     }
 
     /// 静止の後にも操作を残したdriverを落とす。渡されたdriverの代わりに、次のrunは`clock`からdriverを作る
-    /// (docs/spec/vm.mdの「時計と driver」)。
+    /// (docs/spec/io.mdの「時計と driver」)。
     fn drop_kept_driver(&mut self) {
         self.driver = None;
         if matches!(self.run_clock, Some(RunClock::Injected)) {
@@ -516,7 +516,7 @@ impl<M: Mode> Machine<M> {
     }
 
     fn run_entry(&mut self, loaded: Loaded, shown: Option<usize>) -> Result<Ran, RuntimeError> {
-        // 終わりの欄は run ごとに開く (docs/spec/vm.md の「誤り、止めること、終わり」)
+        // 終わりの欄は run ごとに開く (docs/spec/scheduler.md の「誤り、止めること、終わり」)
         self.ctx.heap().control().begin_run();
         let (code, ctx) = (&self.code, &mut self.ctx);
         let entry = loaded.entry;
@@ -535,7 +535,7 @@ impl<M: Mode> Machine<M> {
         let mut task = Task::new(code, first, self.max_depth);
         // 始めの関数の結果は根の`Task`で、`Finish`は手放さずにエントリへ残す
         task.keep_result = then.is_some();
-        // 実行の後の誤りは、最後に戻った関数の名前を付ける (docs/spec/vm.md の「誤り、止めること、終わり」)
+        // 実行の後の誤りは、最後に戻った関数の名前を付ける (docs/spec/scheduler.md の「誤り、止めること、終わり」)
         let after = |fault: RunFault, task: &Task| {
             code.error(
                 vm::Failure {
@@ -562,7 +562,7 @@ impl<M: Mode> Machine<M> {
             None
         } else if code.tables.uses_roots || ctx.roots().len() > 0 {
             // runの後に根が、落としたメインのworkerのヒープを指しうる
-            // (docs/spec/vm.mdの「誤り、止めること、終わり」)
+            // (docs/spec/scheduler.mdの「誤り、止めること、終わり」)
             Some("code reaching session roots cannot run with a main worker on another thread")
         } else if self.driver.is_some() {
             // driver は作ったスレッドを離れられないので、分かれた run の driver は worker 0 が作る
@@ -582,7 +582,7 @@ impl<M: Mode> Machine<M> {
         let clock = self.clock;
         let run_clock = self.run_clock.get_or_insert_with(|| clock.start()).clone();
         // driver は run を行うスレッドで作る。作れなければヒープに触れずに終わる。分かれた run では worker 0 が自分の
-        // スレッドで作る (docs/spec/vm.md の「時計と driver」)
+        // スレッドで作る (docs/spec/io.md の「時計と driver」)
         let driver = match (separate, self.driver.take()) {
             (true, _) => None,
             (false, Some(driver)) => Some(driver),
@@ -653,7 +653,7 @@ impl<M: Mode> Machine<M> {
         if !separate && self.driver.is_none() {
             // worker 0は静止の後にも操作を残したdriverを落とした。次のrunは時間の基準からdriverを作り直す。runは
             // それでもほかと同じく終わり、`exit`なら終了コードを返して回復し、誤りならそれを返す
-            // (docs/spec/vm.mdの「時計と driver」)
+            // (docs/spec/io.mdの「時計と driver」)
             if matches!(self.run_clock, Some(RunClock::Injected)) {
                 self.run_clock = None;
             }
@@ -665,7 +665,7 @@ impl<M: Mode> Machine<M> {
             resume_unwind(panic);
         }
         // 結果は `Finish` が手放さずに残した、VM の持つ参照である。書き出しの前に写すので、写すときの誤りも
-        // 書き出しの誤りより先に報告する (docs/spec/vm.md の「誤り、止めること、終わり」)
+        // 書き出しの誤りより先に報告する (docs/spec/scheduler.md の「誤り、止めること、終わり」)
         // `exit` で終わった実行のエントリの結果はダミーなので写さない
         let exit = ctx.heap().control().exit_code();
         let copied = match (&result, shown, exit) {
@@ -677,7 +677,7 @@ impl<M: Mode> Machine<M> {
             _ => None,
         };
         // 写して手放した結果は、ほかの worker のヒープの物体でありうる。手放しがそのヒープに積んだ解放を、統計と
-        // 検査の前に取り込む (docs/spec/vm.md の「誤り、止めること、終わり」)
+        // 検査の前に取り込む (docs/spec/scheduler.md の「誤り、止めること、終わり」)
         if copied.is_some() && (scheduled.workers > 0 || separate) {
             reclaim_all(ctx, &mut self.others);
         }
@@ -691,7 +691,7 @@ impl<M: Mode> Machine<M> {
         ) = result
         {
             // タスクの底の `exit` が run を捨てた。終わりの検査はせず、その時点の数で `exit` を報告する
-            // (docs/spec/vm.md の「誤り、止めること、終わり」)
+            // (docs/spec/scheduler.md の「誤り、止めること、終わり」)
             flushed.map_err(|fault| after(fault.into(), &task))?;
             let Some(code) = exit else {
                 return Err(after(
@@ -714,7 +714,7 @@ impl<M: Mode> Machine<M> {
             ));
         }
         // 検査はどのヒープも先にすべて取り込む。ほかの worker のヒープは検査の後に落とす
-        // (docs/spec/vm.md の「誤り、止めること、終わり」)
+        // (docs/spec/scheduler.md の「誤り、止めること、終わり」)
         (self.check_heap)(ctx, &mut self.others)
             .map_err(|error| heap_fault(error, code.function_name(task.last_ret, &task)))?;
         (self.at_run_end)(&mut self.others)?;
@@ -940,7 +940,7 @@ type Outcome<M> = (
 /// 方針 `P` の run の表を作り、worker 0 の本体を `task` から実行する。方針を型の引数にして、方針ごとに VM の繰り返しを
 /// 作る (docs/spec/vm.md の「タスクとスケジュール」)。合わせた run では本体をこのスレッドで動かす。分かれた run では、
 /// このスレッドが本体のためにworker 0を作り、runが終わるまでメインのworkerとして動く。その後にworker 0をjoinし、
-/// runの終わりを自分で行い、最後に`END`を下ろす (docs/spec/vm.mdの「誤り、止めること、終わり」)。
+/// runの終わりを自分で行い、最後に`END`を下ろす (docs/spec/scheduler.mdの「誤り、止めること、終わり」)。
 fn run_scheduled<M: Mode, P: Policy>(
     code: &CodeBase<M>,
     ctx: &mut Ctx<M>,
@@ -962,13 +962,13 @@ fn run_scheduled<M: Mode, P: Policy>(
     );
     run.job_budget = start.job_budget;
     let run = Arc::new(run);
-    // 登録表も run ごとに1つ作り、run のすべての `Scheduler` に配る (docs/spec/vm.md の「セルと登録表」)
+    // 登録表も run ごとに1つ作り、run のすべての `Scheduler` に配る (docs/spec/tasks.md の「セルと登録表」)
     let mut registry = Registry::new(start.generations, run.slots.len());
-    // 予定は最初の命令の前に、どのタイマーよりも先に載せる (docs/spec/vm.md の「時間の待ち」)
+    // 予定は最初の命令の前に、どのタイマーよりも先に載せる (docs/spec/tasks.md の「時間の待ち」)
     registry.schedule_signals(start.signals.iter().map(|s| (s.at_ms, s.signal.bit())));
     let cells = Arc::new(Shared::new(registry));
     // 中継したシグナルを届けるのはworker 0..N-1だけである。シグナルを届けることはrunの全体の務めで、すぐに戻らない
-    // メインのworkerの待ちがそれを遅らせてはならないためである (docs/spec/vm.mdの「メインのworker」)
+    // メインのworkerの待ちがそれを遅らせてはならないためである (docs/spec/scheduler.mdの「メインのworker」)
     if run.separate() {
         cells.mail.set_main(run.main() as u32);
     }
@@ -996,7 +996,7 @@ fn run_scheduled<M: Mode, P: Policy>(
     }
     let main_policy = policy.for_worker(run.main());
     // `Park`はメインのworkerのスレッドで作り、そこで落とす。wakerは待ちに入る前に置くので、どの起こしも鳴らす
-    // (docs/spec/vm.mdの「メインのworkerの待ち」)
+    // (docs/spec/scheduler.mdの「メインのworkerの待ち」)
     let park: Box<dyn Park> = match &start.main_park {
         Some(factory) => factory(),
         None => Box::new(DefaultPark),
@@ -1006,7 +1006,7 @@ fn run_scheduled<M: Mode, P: Policy>(
     }
     // メインのworkerの`Ctx`はworker 0を作る前に作る。検査モードでは作るときにページを1枚取り、確保量に数えるので、
     // その課金がプログラムの確保とどう前後するかをスレッドの速さで決めないためである。決定的な方針では確保量の上限に
-    // 当たる安全点が確保量だけで決まる (docs/spec/vm.mdの「メインのworker」「タスクとスケジュール」)
+    // 当たる安全点が確保量だけで決まる (docs/spec/scheduler.mdの「メインのworker」docs/spec/vm.mdの「タスクとスケジュール」)
     let main_ctx = code.worker_ctx(
         Arc::clone(&control),
         &ctx.heap().owners(),
@@ -1026,7 +1026,7 @@ fn run_scheduled<M: Mode, P: Policy>(
             .stack_size(WORKER_STACK);
         // worker 0は、呼んだスレッドが2つのシグナルを塞ぐまで何も動かさない。作る前に塞ぐと、新しいスレッドは作った
         // スレッドの塞ぎを受け継ぐのでworker 0も塞がれる。動き出してから塞ぐと、worker 0がプログラムを動かす間に
-        // シグナルがこのスレッドへ行きうる (docs/spec/vm.md の「上限と割り込み」)
+        // シグナルがこのスレッドへ行きうる (docs/spec/scheduler.md の「上限と割り込み」)
         let (open, gate) = std::sync::mpsc::channel::<()>();
         let spawned = builder.spawn_scoped(scope, move || {
             let _ = gate.recv();
@@ -1097,7 +1097,7 @@ fn run_scheduled<M: Mode, P: Policy>(
     }
     let (result, scheduled) = end_run(code, ctx, task, &run, &cells, body);
     // `END`を下ろすのは`Machine`を持つスレッドだけで、両方のjoinとrunの終わりの後である。worker 0が下ろすと、
-    // メインのworkerが見逃して眠り続けうる (docs/spec/vm.mdの「誤り、止めること、終わり」)
+    // メインのworkerが見逃して眠り続けうる (docs/spec/scheduler.mdの「誤り、止めること、終わり」)
     control.clear_end();
     (result, scheduled, None)
 }
@@ -1181,7 +1181,7 @@ impl<M: Mode> Body<M> {
         }
     }
 
-    /// 抜けたworkerの仕事を足す。数は足し、山は最大を取る (docs/spec/vm.mdの「`RunStats`」)。
+    /// 抜けたworkerの仕事を足す。数は足し、山は最大を取る (docs/spec/scheduler.mdの「`RunStats`」)。
     fn add(&mut self, retired: Retired<M>, counts: &mut RunCounts) {
         // 和でpanicしても`Ctx`を落とさないよう、先に入れる
         self.others.push(retired.ctx);
@@ -1196,7 +1196,7 @@ impl<M: Mode> Body<M> {
 
 /// worker 0 の本体。渡されなければ driver を作り、スケジューラを作り、worker 1..N-1 を作り、エントリを実行して
 /// joinし、結果を決めてdriverを静止させる。`Box<dyn IoDriver>`は作ったスレッドを離れないので、driverは本体の
-/// 結果と並べて返す (docs/spec/vm.mdの「時計とdriver」)。
+/// 結果と並べて返す (docs/spec/io.mdの「時計とdriver」)。
 fn entry_body<M: Mode, P: Policy>(
     code: &CodeBase<M>,
     ctx: &mut Ctx<M>,
@@ -1207,7 +1207,7 @@ fn entry_body<M: Mode, P: Policy>(
     counts: &mut RunCounts,
 ) -> (Body<M>, Option<Box<dyn IoDriver>>) {
     // 分かれたrunでは、この本体のどの出口も`END`を立ててメインのworkerを起こすので、何かが失敗しうる前に見張りを
-    // 置く (docs/spec/vm.mdの「誤り、止めること、終わり」)
+    // 置く (docs/spec/scheduler.mdの「誤り、止めること、終わり」)
     let mut shutdown = Shutdown {
         control: Arc::clone(&args.control),
         run: Arc::clone(&args.run),
@@ -1292,7 +1292,7 @@ fn entry_body<M: Mode, P: Policy>(
                 result = vm::run::<ExecWith<M, P>>(code, ctx, task, &mut sched, counts);
             }
             // worker 0は、ほかのworkerを止める前に自分の誤りを書く。後で失敗するworkerは欄が埋まっているのを見る。ここから
-            // `settle`までは、書いた誤りの`Ok`は穴埋めなので、間で`result`を読まない (docs/spec/vm.mdの「子の誤り」)
+            // `settle`までは、書いた誤りの`Ok`は穴埋めなので、間で`result`を読まない (docs/spec/scheduler.mdの「子の誤り」)
             sched.run.record(result)
         }));
         // 終わりを決めたのはworker 0のループか、ほかのworkerの致命的な誤りか、worker 0のpanicである。どれでも`END`を
@@ -1318,7 +1318,7 @@ fn entry_body<M: Mode, P: Policy>(
             return (body, None);
         }
     };
-    // ほかのworkerの仕事をworker 0の数に足す (docs/spec/vm.mdの「`RunStats`」)
+    // ほかのworkerの仕事をworker 0の数に足す (docs/spec/scheduler.mdの「`RunStats`」)
     retire_all(&mut body, exits, counts);
     // joinの後のpanicも同じに扱う。分かれたrunではメインのworkerがまだ動きうるので、巻き戻すとjoinした`Ctx`を落として
     // しまう
@@ -1330,7 +1330,7 @@ fn entry_body<M: Mode, P: Policy>(
         // runの外に保留の操作を残さない。誤りの道でも、`Scheduler`と登録表を落とす前にdriverを静止させる。どのworkerも
         // もう受け付けを送らないので、joinの後に行う。ほかのworkerのdriverは、そのworkerが抜ける前に静止させてある。
         // 成功したrunでは、静止させたdriverが返した完了を記録に置く。集める地点と同じく、driverに出した操作がなければ
-        // 完了を読まない (docs/spec/vm.mdの「時計と driver」「誤り、止めること、終わり」)
+        // 完了を読まない (docs/spec/io.mdの「時計と driver」docs/spec/scheduler.mdの「誤り、止めること、終わり」)
         let kept = match sched.driver.as_mut() {
             Some(driver) => {
                 driver.quiesce(sched.run.job_wait(driver.now()));
@@ -1345,7 +1345,7 @@ fn entry_body<M: Mode, P: Policy>(
             None => false,
         };
         body.kept_pending |= kept;
-        // 予約と確定の間に安全点はないので、`Finish`に来たworker 0は予約を持たない (docs/spec/vm.mdの「channel」)
+        // 予約と確定の間に安全点はないので、`Finish`に来たworker 0は予約を持たない (docs/spec/tasks.mdの「channel」)
         debug_assert!(
             body.result.is_err() || sched.hold.is_none(),
             "a channel reservation is held at the end"
@@ -1353,7 +1353,7 @@ fn entry_body<M: Mode, P: Policy>(
         let driver = sched.driver.take();
         if kept {
             // 操作を残したdriverは、どのヒープにも触れる前に、作ったこのスレッドで落とし、`Machine`には返さない
-            // (docs/spec/vm.mdの「時計と driver」)
+            // (docs/spec/io.mdの「時計と driver」)
             drop(driver);
             return None;
         }
@@ -1441,7 +1441,7 @@ fn end_run<M: Mode>(
 
 /// どのworkerもjoinした後のrunの終わり。終わりの確かめ、残ったセルの片付け、登録表の数、ほかのスレッドが積んだ
 /// 解放の取り込み、ほかのヒープの統計である。分かれたrunではこの間ずっと`END`が立っているので、どの手順も止める語を
-/// 読まない (docs/spec/vm.mdの「誤り、止めること、終わり」)。`panicked`はrunでpanicを記録したことで、その中身は
+/// 読まない (docs/spec/scheduler.mdの「誤り、止めること、終わり」)。`panicked`はrunでpanicを記録したことで、その中身は
 /// `end_run`が持つ。
 #[allow(clippy::too_many_arguments)]
 fn finish_run<M: Mode>(
@@ -1469,7 +1469,7 @@ fn finish_run<M: Mode>(
     // panicの後は、runのタスクとセルが途中のまま残っているので、終わりの確かめも取り込みもしない。ヒープはいつもどおり
     // 落とす
     // 成功した run だけが、残った知らせと保留の操作を確かめてから、残ったセルを片付ける。誤りと `exit` の run の登録表は、
-    // 触れずに `Scheduler` と一緒に落とす。誤りには `Finish` の位置を付ける (docs/spec/vm.md の「誤り、止めること、終わり」)
+    // 触れずに `Scheduler` と一緒に落とす。誤りには `Finish` の位置を付ける (docs/spec/scheduler.md の「誤り、止めること、終わり」)
     let result = result.and_then(|()| {
         if panicked {
             return Ok(());
@@ -1485,7 +1485,7 @@ fn finish_run<M: Mode>(
         };
         if kept_pending && ctx.heap().control().exit_code().is_some() {
             // 操作を残したdriverがあっても、`main`の底の`exit`は終了コードを保つ。ほかのタスクの`exit`と同じくrunを
-            // 捨てたことにし、終わりの確かめで誤りにせずに回復する (docs/spec/vm.mdの「時計と driver」)
+            // 捨てたことにし、終わりの確かめで誤りにせずに回復する (docs/spec/io.mdの「時計と driver」)
             return Err(at_finish(RunFault::Stopped(Stop::Ended)));
         }
         workers::end_check(kept_pending, left).map_err(at_finish)?;
@@ -1501,7 +1501,7 @@ fn finish_run<M: Mode>(
         (cells.stats, cells.placed_tasks, cells.pinned_tasks)
     };
     // join の後に、ほかのスレッドが積んだ解放をすべてのヒープで取り込む。この後はどのスレッドも解放を積まない
-    // (docs/spec/vm.md の「誤り、止めること、終わり」)
+    // (docs/spec/scheduler.md の「誤り、止めること、終わり」)
     if !panicked && (workers > 0 || run.separate()) {
         reclaim_all(ctx, others);
     }
@@ -1538,7 +1538,7 @@ fn finish_run<M: Mode>(
     (result, scheduled)
 }
 
-/// `RunStats` に入るヒープの仕事の数 (docs/spec/vm.md の「`RunStats`」)。
+/// `RunStats` に入るヒープの仕事の数 (docs/spec/scheduler.md の「`RunStats`」)。
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct HeapWork {
     rc_increments: u64,
@@ -1671,7 +1671,7 @@ impl AnyMachine {
     }
 }
 
-/// ヒープの不変条件の誤りには、最後に戻った関数の名前を付ける (docs/spec/vm.md の「誤り、止めること、終わり」)。
+/// ヒープの不変条件の誤りには、最後に戻った関数の名前を付ける (docs/spec/scheduler.md の「誤り、止めること、終わり」)。
 fn heap_fault(error: HeapError, last_function: String) -> RuntimeError {
     RuntimeError::Fault {
         fault: error.into(),

@@ -19,7 +19,7 @@ use eml_sched::error::RunFault;
 
 /// 待つタスクのいなかったシグナルで run を止める。待つタスクのないときにハンドラが立てるのと同じビットを、すべての
 /// worker の止める語に立てるので、`eml run` の次の同じシグナルはその場で終わらせ、どの worker も次の安全点で止まる
-/// (docs/spec/vm.md の「上限と割り込み」)。
+/// (docs/spec/scheduler.md の「上限と割り込み」)。
 #[cold]
 #[inline(never)]
 fn unheard_fault(control: &Control, bits: u32) -> RunFault {
@@ -39,7 +39,7 @@ fn unheard_fault(control: &Control, bits: u32) -> RunFault {
 /// workerに送り、持ち主は`start`の後に変わらないためである。`Completion`は
 /// 記録の持ち主の自分が当てる。hostの知らせ (`Submit`、`CancelIo`) は自分のdriverの分で、結果を置いた後に届いた
 /// `CancelIo`だけは何もしない。もう待っていないセルへの起こしと、結果のない記録への`Completion`は内部の誤りである
-/// (docs/spec/vm.mdの「タスクとスケジュール」「操作の記録」)。
+/// (docs/spec/vm.mdの「タスクとスケジュール」docs/spec/tasks.mdの「操作の記録」)。
 #[allow(clippy::too_many_arguments)]
 fn take_async<M: Mode>(
     cells: &mut Registry,
@@ -240,15 +240,15 @@ pub(crate) const ENTRY: TaskId = 0;
 pub(crate) const PLACED: TaskId = usize::MAX;
 
 /// `compute` の仕事の `Task` の `boundaries[0]` と境目のフレームの slot 1 に置く番兵の join。仕事は join の節点を
-/// 持たず、終わりを仕事のセルに置く (docs/spec/vm.md の「`compute` の仕事」)。
+/// 持たず、終わりを仕事のセルに置く (docs/spec/scheduler.md の「`compute` の仕事」)。
 pub(crate) const JOB: JoinId = usize::MAX;
 
 /// 監視のスレッドのないrunで、空きのループが1回の`wait`に渡す期限の上限 (ミリ秒)。Ctrl-Cが眠る
-/// workerを止めるまでの遅れの上限になる (docs/spec/vm.mdの「時計とdriver」)。
+/// workerを止めるまでの遅れの上限になる (docs/spec/io.mdの「時計とdriver」)。
 const WAIT_CAP_MS: u64 = 10;
 
 /// worker の driver。仮想の時計の run では worker 0 だけが持ち、本物の時計の run の worker `k` (`k` ≥ 1) は最初に
-/// 要るときに作るので、持たない worker では内部の誤りにする (docs/spec/vm.md の「時計と driver」)。`Scheduler` の
+/// 要るときに作るので、持たない worker では内部の誤りにする (docs/spec/io.md の「時計と driver」)。`Scheduler` の
 /// ほかの欄と同時に借りられるように、欄を受け取る関数にしてある。
 pub(crate) fn driver_mut(
     driver: &mut Option<Box<dyn IoDriver>>,
@@ -260,7 +260,7 @@ pub(crate) fn driver_mut(
 }
 
 /// 切り替えが続くとき、`switch_away` の頭の集める地点がこの回数に1回だけ OS を見る。driver の `completions` は
-/// OS を見ないので、見る頻度は集める地点が持つ (docs/spec/vm.md の「時計と driver」)。
+/// OS を見ないので、見る頻度は集める地点が持つ (docs/spec/io.md の「時計と driver」)。
 pub(crate) const POLL_EVERY: u32 = 16;
 
 /// タスクの状態。動いているタスクは VM の繰り返しが持つ。
@@ -273,7 +273,7 @@ pub(crate) enum TaskState {
     /// まだ始まっていない右の子。語は `()` を適用する閉包で、タスクがその参照を持つ。
     Unstarted(eml_rt::Word),
     /// まだ動いていない `Async` のエントリの `Task`。動き始めるときに、`args` の先頭 `argc` 個をエントリ `function` の
-    /// フレームの slot 0.. に書く。語はタスクが参照を持つ (docs/spec/vm.md の「`Async` のタスク」)。
+    /// フレームの slot 0.. に書く。語はタスクが参照を持つ (docs/spec/tasks.md の「`Async` のタスク」)。
     Entry {
         function: u32,
         args: [eml_rt::Word; 3],
@@ -325,7 +325,7 @@ pub struct Scheduler<P: Policy> {
     /// 根の表のうち、この番号より前の根はどれも印が付いている。`Machine` が実行をまたいで持つ値を受け取って返す。
     pub(crate) shared_roots: usize,
     /// `Async` のタスクとスコープのセル。run に1つで、run のすべての `Scheduler` が同じものを持つ
-    /// (docs/spec/vm.md の「セルと登録表」)。
+    /// (docs/spec/tasks.md の「セルと登録表」)。
     pub(crate) cells: Arc<Shared>,
     /// 集める地点が driver から完了を受ける列。集めるたびに作らないように使い回す。
     pub(crate) completed: Vec<Completion>,
@@ -333,11 +333,11 @@ pub struct Scheduler<P: Policy> {
     /// `Task` を作るので、毎回の確保を避けるためである。
     pub(crate) stacks: Vec<(Vec<eml_rt::Word>, Vec<eml_rt::Word>)>,
     /// 時計と待ち。worker 0 は `Machine` が持つものを run の間だけ預かる。本物の時計の run の worker `k` (`k` ≥ 1) は、
-    /// 最初に要るときに自分のスレッドで作り、抜けるときに落とす (docs/spec/vm.md の「時計と driver」)。触れるときは
+    /// 最初に要るときに自分のスレッドで作り、抜けるときに落とす (docs/spec/io.md の「時計と driver」)。触れるときは
     /// `driver_mut` を通す。
     pub(crate) driver: Option<Box<dyn IoDriver>>,
     /// `own_driver`で作ったdriverが待つOSの源。メインのworkerの`Park`が`Pending::io`で読む。そのdriverがなければ
-    /// `None`である (docs/spec/vm.mdの「メインのworkerの待ち」)。
+    /// `None`である (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
     pub(crate) poll: Option<PollSource>,
     /// 最後の集める地点が登録表から読んだ、自分の区画のいちばん早い期限。本物の時計の worker `k` (`k` ≥ 1) の空きの
     /// 待ちが、登録表の lock を取らずに期限を知るためにある。区画に項を足すのはその持ち主だけで、足した後は眠る前に
@@ -351,20 +351,20 @@ pub struct Scheduler<P: Policy> {
     /// 右の子と仕事をほかの worker に置くのは `Started` と `Peer` の `Scheduler` だけである。
     pub(crate) workers: Workers,
     /// 分かれたrunのメインのworkerの`Scheduler`である。走れるタスクがなくなったら、空きの待ちに入らずに`drive`から
-    /// 抜ける (docs/spec/vm.mdの「メインのworker」)。
+    /// 抜ける (docs/spec/scheduler.mdの「メインのworker」)。
     pub(crate) main_loop: bool,
-    /// メインのworkerの`Pending::run`の状態。待ちの外では`Outside`である (docs/spec/vm.mdの「メインのworkerの待ち」)。
+    /// メインのworkerの`Pending::run`の状態。待ちの外では`Outside`である (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
     pub(crate) guard: Guard,
     /// driverの出どころ。runの`Run`の時間の基準から決めるので、どのworkerでも同じである。`Real`のrunだけがOSの
     /// シグナルを待つタスクへ届ける (docs/spec/stdlib.mdの「`Std.Signal`」)。空きの待ちに上限を掛けるかと、TLSが
-    /// 信頼する根もこれで決まる (docs/spec/vm.mdの「時計と driver」)。
+    /// 信頼する根もこれで決まる (docs/spec/io.mdの「時計と driver」)。
     pub(crate) driver_kind: DriverKind,
     /// OS を見ずに続けた `switch_away` の切り替えの数。`POLL_EVERY` に達するか、集める地点が OS を見たら 0 に戻す。
     pub(crate) since_poll: u32,
     /// 集める地点が再開する仕事を積む列。毎回の確保を避けるために使い回し、集める地点の外ではいつも空である。
     pub(crate) runnables: Vec<Runnable>,
     /// channel の予約から確定までに要るもの。予約と確定の間には安全点も切り替えもないので、安全点ではいつも空である
-    /// (docs/spec/vm.md の「channel」)。
+    /// (docs/spec/tasks.md の「channel」)。
     pub(crate) hold: Option<Hold>,
     /// channel の行が起こした待ち手を積む列。毎回の確保を避けるために使い回し、行の外ではいつも空である。
     pub(crate) woken: Vec<Woken>,
@@ -468,7 +468,7 @@ impl<P: Policy> Scheduler<P> {
 
     /// worker `index` (`index` ≥ 1) の `Scheduler`。監視のスレッドは持たず、driver は本物の時計の run で最初に要るときに
     /// 作る。登録表は run のものを共有する。worker を作る判断はせず、空いた worker があれば右の子と仕事を置く
-    /// (docs/spec/vm.md の「タスクとスケジュール」「時計と driver」)。
+    /// (docs/spec/vm.md の「タスクとスケジュール」docs/spec/io.md の「時計と driver」)。
     pub(crate) fn worker(
         policy: P,
         run: Arc<Run>,
@@ -491,14 +491,14 @@ impl<P: Policy> Scheduler<P> {
     /// 動かす。続けてworker 1..N-1を作るかを決めて返す。作るのは、workerを2つ以上持て、監視のスレッドが動き、
     /// セッションに根がなく、読み込んだコードが根に触れない (`roots_free`) runだけである。渡されたdriverのrun
     /// (`Injected`) は作らない。時刻をそのdriverに聞くので、driverを持たないworkerは時刻を読めないためである
-    /// (docs/spec/vm.mdの「タスクとスケジュール」「時計と driver」)。
+    /// (docs/spec/vm.mdの「タスクとスケジュール」docs/spec/io.mdの「時計と driver」)。
     pub(crate) fn begin_run(&mut self, roots_free: bool) -> bool {
         self.publish_driver();
         if self.driver_kind != DriverKind::Virtual || self.run.workers() >= 2 {
             self.start_monitor();
         }
         // 中継するかは監視のスレッドを始めた後で決まり、run の間は変わらない。集めるのはどの worker でもよいので、
-        // 登録表に写す (docs/spec/vm.md の「上限と割り込み」)
+        // 登録表に写す (docs/spec/scheduler.md の「上限と割り込み」)
         let relay = self.relay_on();
         self.cells.lock().relay = relay;
         self.run.workers() >= 2
@@ -509,7 +509,7 @@ impl<P: Policy> Scheduler<P> {
 
     /// 持っている driver の waker と bin を、自分の欄と登録表に置く。run の表は run ごとに作り、driver は worker ごとに
     /// 1つなので、run に1回だけ書く。bin は、ほかの worker の持ち主がこの driver の結果から作ったハンドルを落とすときに
-    /// 積む先で、欄にも置くのは、ほかの worker が集める地点で印を見て起こすためである (docs/spec/vm.md の「時計と driver」)。
+    /// 積む先で、欄にも置くのは、ほかの worker が集める地点で印を見て起こすためである (docs/spec/io.md の「時計と driver」)。
     fn publish_driver(&mut self) {
         if let Some(driver) = &self.driver {
             let _ = self.run.slots[self.index].waker.set(driver.waker());
@@ -522,7 +522,7 @@ impl<P: Policy> Scheduler<P> {
     /// 本物の時計の run の worker `k` (`k` ≥ 1) が、まだ driver を持たなければ、自分のスレッドで run の時間の基準から
     /// 作る。自分で受け付ける操作 (`listen` と `connect`、縛っていないストリームの操作) を出す前と、期限のある空きの
     /// 待ちの前に呼ぶ。waker は眠った形になる前に置くので、作った後の起こしを取りこぼさない。ほかの run とほかの
-    /// worker では何もしない (docs/spec/vm.md の「時計と driver」)。
+    /// worker では何もしない (docs/spec/io.md の「時計と driver」)。
     pub(crate) fn own_driver(&mut self) -> Result<(), RunFault> {
         if self.driver.is_some() || self.run.io_worker(self.index) != self.index {
             return Ok(());
@@ -540,7 +540,7 @@ impl<P: Policy> Scheduler<P> {
     /// 空きのループが driver の `wait` に渡す期限。監視のスレッドのない run で眠る driver なら、止める語を読み直すために、
     /// 今から `WAIT_CAP_MS` 先までに切る。監視のスレッドがあれば、止めるビットはその起こしが届ける。テストの driver は
     /// 期限まで時計を進めるので切らない。切ると、終わらない保留のある run がデッドロックで止まらない
-    /// (docs/spec/vm.md の「時計と driver」)。
+    /// (docs/spec/io.md の「時計と driver」)。
     pub(crate) fn wait_deadline(&mut self, deadline: Option<u64>) -> Result<Option<u64>, RunFault> {
         if self.watcher.monitor.is_some() || self.driver_kind == DriverKind::Virtual {
             return Ok(deadline);
@@ -577,8 +577,8 @@ impl<P: Policy> Scheduler<P> {
     /// ほかのworkerなら`Completion`を送る)、満ちたタイマーを外し、見張りの語を書いて、再開する仕事を`runnables`に積む。
     /// `look`なら、先にdriverの`wait`に今を渡してOSを1回見る。driverの`completions`はOSを見ないためである。
     /// 登録表のlockは、何もない集める地点では1回だけ取り、mailの項、完了、満期では今の順を保つ短い区間に分ける。
-    /// driverの呼び出しと語の破棄はどれもlockの外で行う (docs/spec/vm.mdの「セルと登録表」「時計とdriver」)。
-    /// 聞く者のいなかったシグナルがあれば、仕事を積んだ後で止める語を立てて誤りを返す (docs/spec/vm.mdの
+    /// driverの呼び出しと語の破棄はどれもlockの外で行う (docs/spec/tasks.mdの「セルと登録表」docs/spec/io.mdの「時計とdriver」)。
+    /// 聞く者のいなかったシグナルがあれば、仕事を積んだ後で止める語を立てて誤りを返す (docs/spec/scheduler.mdの
     /// 「上限と割り込み」)。
     pub(crate) fn gather<M: Mode>(
         &mut self,
@@ -606,7 +606,7 @@ impl<P: Policy> Scheduler<P> {
             ..
         } = self;
         let control = &*watcher.control;
-        // 仮想の時計の run では、driver を持つのは worker 0 だけである (docs/spec/vm.md の「時計と driver」)
+        // 仮想の時計の run では、driver を持つのは worker 0 だけである (docs/spec/io.md の「時計と driver」)
         debug_assert!(
             k == 0 || run.io_worker(k) == k || driver.is_none(),
             "a worker that hosts no I/O has a driver"
@@ -675,7 +675,7 @@ impl<P: Policy> Scheduler<P> {
             )
         }?;
         // binに印のあるハンドルは、driverがbinを空にするまで閉じない。完了がなくてもdriverに完了を問わせて空に
-        // させる (docs/spec/vm.mdの「時計と driver」)
+        // させる (docs/spec/io.mdの「時計と driver」)
         let closing = run.slots[k].bin.get().is_some_and(|bin| bin.take_dropped());
         // mailの処理はdriverの数を変えない
         if in_flight > 0 || closing {
@@ -708,7 +708,7 @@ impl<P: Policy> Scheduler<P> {
                 *own_deadline = cells.next_deadline(k);
             }
             // ハンドラは見張りの語で保留にするか既定の動きにするかを決めるので、届けて空になった列と取り消しで外れた
-            // 待ち手をここで写す (docs/spec/vm.md の「上限と割り込み」)
+            // 待ち手をここで写す (docs/spec/scheduler.md の「上限と割り込み」)
             cells.watch(control);
             unheard = cells.unheard;
             drop(cells);
@@ -752,7 +752,7 @@ impl<P: Policy> Scheduler<P> {
     }
 
     /// `main` の `Finish` で、自分の受け箱の知らせを処理し、再開する仕事を `out` に積む。集める地点と違って driver の完了も
-    /// 満期も見ない。成功した run の終わりに走れる仕事が残っていないことを確かめるためにある (docs/spec/vm.md の
+    /// 満期も見ない。成功した run の終わりに走れる仕事が残っていないことを確かめるためにある (docs/spec/scheduler.md の
     /// 「誤り、止めること、終わり」)。
     pub(crate) fn take_slot<M: Mode>(
         &mut self,
@@ -896,7 +896,7 @@ impl<P: Policy> Scheduler<P> {
         self.peak_depth = self.peak_depth.max(task.depth_offset + task.stack.len());
     }
 
-    /// タスクのスタックで同時に使った語の数の最大 (docs/spec/vm.md の「`RunStats`」の `peak_stack`)。右の子の語は、
+    /// タスクのスタックで同時に使った語の数の最大 (docs/spec/scheduler.md の「`RunStats`」の `peak_stack`)。右の子の語は、
     /// fork のときの親の深さに足して数える。`current` は最後に動いていたタスクである。
     pub(crate) fn peak_stack(&self, current: &Task) -> u64 {
         self.peak_depth
@@ -904,7 +904,7 @@ impl<P: Policy> Scheduler<P> {
     }
 }
 
-/// GUIの腕は、登録表のゲート、このworkerのdriver、runの外の待ちの印にこれを通して触れる (docs/spec/vm.mdの
+/// GUIの腕は、登録表のゲート、このworkerのdriver、runの外の待ちの印にこれを通して触れる (docs/spec/native.mdの
 /// 「GUIのPark」)。
 impl<P: Policy> GateHost for Scheduler<P> {
     fn own_driver(&mut self) -> Result<(), RunFault> {
@@ -1027,7 +1027,7 @@ mod tests {
     }
 
     /// driverに保留の操作があり、OSの源がなければ、メインのworkerの`Park`の待ちは10 msまでである。源があるか保留が
-    /// なければ切らず、それより早い期限はそのまま渡す (docs/spec/vm.mdの「メインのworkerの待ち」)。
+    /// なければ切らず、それより早い期限はそのまま渡す (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
     #[test]
     fn main_timeout_caps_a_wait_without_a_source_while_an_op_is_in_flight() {
         use eml_rt::{Done, Op, Submit};
@@ -1136,7 +1136,7 @@ mod tests {
     }
 
     /// worker 0でないworkerもrunの出どころを受けるので、本物のdriverか渡したdriverのrunがテストの根を使うことはない
-    /// (docs/spec/vm.mdの「時計と driver」)。
+    /// (docs/spec/io.mdの「時計と driver」)。
     #[test]
     fn every_worker_takes_the_driver_kind_of_the_run() {
         let control = Arc::new(Control::new(Limits {
@@ -1178,7 +1178,7 @@ mod tests {
     }
 
     /// mail のシグナルは最初に集めた worker が届ける。worker 1 が届けた待ち手は worker 0 のタスクなので、起こしを
-    /// worker 0 の受け箱に送り、待ち手の列が空になった見張りの語を書く (docs/spec/vm.md の「上限と割り込み」)。
+    /// worker 0 の受け箱に送り、待ち手の列が空になった見張りの語を書く (docs/spec/scheduler.md の「上限と割り込み」)。
     #[test]
     fn a_signal_drained_by_worker_1_wakes_a_waiter_owned_by_worker_0() {
         let Worker1 {
@@ -1218,7 +1218,7 @@ mod tests {
 
     /// worker 1 が mail で、worker 0 が持ち主の終わったタスクの落ちたハンドルを受けると、自分の `Ctx` でそのタスクの
     /// ID に替えて値を落とし、ID を退かせる。値は worker 0 のヒープの物体なので別のスレッドからの解放になり、取り込んだ後に
-    /// 漏れも数の食い違いも残らない (docs/spec/vm.md の「セルと登録表」)。
+    /// 漏れも数の食い違いも残らない (docs/spec/tasks.md の「セルと登録表」)。
     #[test]
     fn worker_1_frees_the_value_of_a_finished_task_of_worker_0() {
         let Worker1 {
@@ -1273,7 +1273,7 @@ mod tests {
     }
 
     /// worker 0 が自分のタスクに付けた取り消しの項は、worker 1 の集める地点が取らずに mail に残す。待ちは外さず、
-    /// worker 0 の受け箱にも送らない。worker 0 が次の集める地点で自分で外すためである (docs/spec/vm.md の
+    /// worker 0 の受け箱にも送らない。worker 0 が次の集める地点で自分で外すためである (docs/spec/tasks.md の
     /// 「取り消しの届け方」)。
     #[test]
     fn worker_1_leaves_a_cancel_of_worker_0_in_the_mail() {
@@ -1472,7 +1472,7 @@ mod tests {
     /// worker 1 のタスクの読みは、worker 1 が操作を作って記録に置き、host の worker 0 に `Submit` を送る。worker 0 は
     /// 取り出して自分の driver に出し、完了を記録に置いて、待つタスクの持ち主の worker 1 に `Completion` を送る。結果を
     /// 当てて buffer にバイトを確定し、タスクを再開するのは worker 1 で、worker 0 は記録の語に触れない
-    /// (docs/spec/vm.md の「操作の記録」)。
+    /// (docs/spec/tasks.md の「操作の記録」)。
     #[test]
     fn a_forwarded_read_is_submitted_by_the_host_and_settled_by_the_owner() {
         let mut f = forwarding();
@@ -1511,7 +1511,7 @@ mod tests {
 
     /// host が取り出す前に持ち主が操作を取り消すと、持ち主の道は印を立てるだけで `CancelIo` を送らない。host は
     /// 取り出す区間でその印を読み、driver に出した直後に取り消すので、届く結果は取り消しだけで終わったものである
-    /// (docs/spec/vm.md の「操作の記録」)。
+    /// (docs/spec/tasks.md の「操作の記録」)。
     #[test]
     fn a_cancel_before_the_host_submits_is_seen_by_the_host() {
         let mut f = forwarding();
@@ -1543,7 +1543,7 @@ mod tests {
 
     /// `op_done` は記録を読むだけで、host が置いた結果を当てない。持ち主が host なら受け付けで終わった設定の操作は
     /// 真で、別の worker に回した操作は、host が結果を置いた後も持ち主が当てるまで偽である。答えは置いた worker だけで
-    /// 決まる (docs/spec/vm.md の「操作の記録」)。
+    /// 決まる (docs/spec/tasks.md の「操作の記録」)。
     #[test]
     fn op_done_reads_without_settling_a_forwarded_result() {
         let mut f = forwarding();
@@ -1606,7 +1606,7 @@ mod tests {
 
     /// host でない worker で落としたストリームは host の bin に積まれ、印が立つ。その worker の集める地点が、眠った
     /// host を1回だけ起こし、host の集める地点は、保留の操作がなくても driver に bin を空にさせる。host のスレッドで
-    /// 落としたときは印を立てない (docs/spec/vm.md の「時計と driver」)。
+    /// 落としたときは印を立てない (docs/spec/io.md の「時計と driver」)。
     #[test]
     fn a_stream_dropped_off_its_host_wakes_the_host_to_close_it() {
         let mut f = forwarding();
@@ -1639,7 +1639,7 @@ mod tests {
 
     /// worker 1 のタスクの読みに host が結果を置き、持ち主が当てる前に run が終わる。結果を置いただけの記録は driver に
     /// 出したままでも置いたままでもないので終わりの確かめを通り、worker 0 の `sweep_all` が、worker 1 のヒープの buffer
-    /// とストリームを記録の ID の下で落とす。取り込んだ後はどちらのヒープにも漏れがない (docs/spec/vm.md の
+    /// とストリームを記録の ID の下で落とす。取り込んだ後はどちらのヒープにも漏れがない (docs/spec/scheduler.md の
     /// 「誤り、止めること、終わり」)。
     #[test]
     fn an_op_record_left_on_worker_1_is_swept() {
@@ -1683,7 +1683,7 @@ mod tests {
 
     /// worker 1 が持ち主の、channel の受けで待つタスクに、ほかの worker の送りが起こしを、取り消しが取り消しを送る。
     /// 送りが先に待ちを下ろしたので、持ち主の受け箱に2つがどの順で届いても、集める地点は誤りにせず、タスクを `Woke` で
-    /// 再開する (docs/spec/vm.md の「取り消しの届け方」)。
+    /// 再開する (docs/spec/tasks.md の「取り消しの届け方」)。
     #[test]
     fn a_channel_wake_and_a_cancel_for_one_task_agree_in_either_order() {
         for wake_first in [true, false] {

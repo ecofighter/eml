@@ -13,8 +13,9 @@ fn repo_root() -> PathBuf {
         .unwrap()
 }
 
-/// 引用を探すファイル。`docs/plans` は作業中の計画で、まだない節を引くので除く。
-/// `bench/` は `.em` のほか、計測のスクリプト (`.py`、`.sh`) のコメントも引ける。
+/// 引用を探すファイル。`docs/plans`は作業中の計画で、まだない節を引くので除く。`docs/reports`は書いた時点のまま
+/// 残す調査で、後から直さないので除く。`tests/citations`は自己テストのための壊れた引用の見本なので除く。
+/// `bench/`は`.em`のほか、計測のスクリプト (`.py`、`.sh`) のコメントも引ける。
 fn sources(root: &Path) -> Vec<PathBuf> {
     let mut files = [
         "CLAUDE.md",
@@ -25,7 +26,9 @@ fn sources(root: &Path) -> Vec<PathBuf> {
         ".github/workflows/ci.yml",
     ]
     .map(|file| root.join(file))
-    .to_vec();
+    .into_iter()
+    .filter(|file| file.is_file())
+    .collect::<Vec<_>>();
     let mut dirs = vec![
         root.join("bench"),
         root.join("crates"),
@@ -35,7 +38,12 @@ fn sources(root: &Path) -> Vec<PathBuf> {
         root.join("tests"),
     ];
     while let Some(dir) = dirs.pop() {
-        if dir.ends_with("docs/plans") || dir.ends_with("target") {
+        if dir.ends_with("docs/plans")
+            || dir.ends_with("docs/reports")
+            || dir.ends_with("crates/eml_cli/tests/citations")
+            || dir.ends_with("target")
+            || !dir.is_dir()
+        {
             continue;
         }
         for entry in fs::read_dir(&dir).unwrap() {
@@ -57,27 +65,65 @@ fn is_markdown(path: &Path) -> bool {
     path.extension().is_some_and(|ext| ext == "md")
 }
 
+/// 空白を除いてつないだ本文と、そのバイトごとにコード片かコードブロックの中かの印。
+struct Flat {
+    text: String,
+    code: Vec<bool>,
+}
+
 /// 行の折り返しと字下げをまたいで引用を読めるよう、行頭のコメントの記号を除き、空白をすべて除いてつなぐ。
 /// 日本語の文は折り返しで空白が入ったり消えたりするので、見出しとの照合も空白を除いて行う。
-fn flatten(path: &Path, text: &str) -> String {
+/// 素の形と鎖はコード片とコードブロックの中では読まないので、その位置に印を付ける。コードブロックの柵は、Markdownの
+/// 行とコメントの行でだけ数える。コードの行の柵は文字列の中身だからである。
+fn flatten(path: &Path, text: &str) -> Flat {
     let markdown = is_markdown(path);
-    let mut flat = String::with_capacity(text.len());
+    let mut flat = Flat {
+        text: String::with_capacity(text.len()),
+        code: Vec::with_capacity(text.len()),
+    };
+    let mut fenced = false;
     for line in text.lines() {
         let line = line.trim_start();
-        let line = if markdown {
-            line
+        let (line, prose) = if markdown {
+            (line, true)
         } else {
             ["///", "//!", "//", "--", "#"]
                 .iter()
                 .find_map(|marker| line.strip_prefix(marker))
-                .unwrap_or(line)
+                .map_or((line, false), |rest| (rest, true))
         };
+        let fence = prose && line.trim_start().starts_with("```");
+        if fence {
+            fenced = !fenced;
+        }
+        let spans = code_spans(line);
         // 文字ごとに足すより、空白で区切った断片ごとに足すほうが速い。
         for word in line.split_whitespace() {
-            flat.push_str(word);
+            let start = word.as_ptr() as usize - line.as_ptr() as usize;
+            flat.text.push_str(word);
+            flat.code
+                .extend((start..start + word.len()).map(|at| fence || fenced || spans[at]));
         }
     }
     flat
+}
+
+/// 行の中のコード片の位置。コード片は同じ長さのバッククォートの並びで閉じる。閉じないコード片の後ろは、読み方が
+/// 決まらないので本文として読む。
+fn code_spans(line: &str) -> Vec<bool> {
+    let mut code = vec![false; line.len()];
+    let mut from = 0;
+    while let Some(start) = line[from..].find('`').map(|at| from + at) {
+        let run = line[start..].bytes().take_while(|&b| b == b'`').count();
+        let fence = &line[start..start + run];
+        let Some(end) = line[start + run..].find(fence) else {
+            break;
+        };
+        let end = start + run + end + run;
+        code[start..end].fill(true);
+        from = end;
+    }
+    code
 }
 
 fn without_whitespace(text: &str) -> String {
@@ -100,14 +146,21 @@ struct Citation {
     heading: String,
 }
 
-/// `docs/…/x.md の「見出し」` (根からのパス) と `[名前](相対パス) の「見出し」` を拾う。
-/// パスのない `上の「…」` は同じファイルの中の参照なので、ここでは見ない。
-fn citations(file: &Path, root: &Path, flat: &str) -> Vec<Citation> {
+/// 素の形のファイル名を探すディレクトリ。この順に探し、最初に見つかったファイルを行き先にする。
+const BARE_DIRS: [&str; 3] = ["docs/spec", "docs/implementation", "docs/future"];
+
+/// `docs/…/x.md の「見出し」` (根からのパス)、`[名前](相対パス) の「見出し」`と、素の形`x.md の「見出し」`を拾う。
+/// 素の形の`x.md`はパスの区切りを含まない名前で、`BARE_DIRS`のどれかにある文書を指すときだけ引用である。
+/// 引用の後に`と`か`、`でつないだ「…」と、すぐ後に並べた「…」は、同じ文書の見出しの鎖として読む。
+/// `の「…」`でつないだものは、節の中の項目の引用なので読まない。素の形と鎖は、コード片とコードブロックの中では
+/// 読まない。パスのない`上の「…」`は同じファイルの中の参照なので、ここでは見ない。
+fn citations(file: &Path, root: &Path, flat: &Flat) -> Vec<Citation> {
     const OPEN: &str = "の「";
+    let text = flat.text.as_str();
     let mut found = Vec::new();
-    for (at, _) in flat.match_indices(OPEN) {
-        let before = &flat[..at];
-        let after = &flat[at + OPEN.len()..];
+    for (at, _) in text.match_indices(OPEN) {
+        let before = &text[..at];
+        let after = &text[at + OPEN.len()..];
         let Some(end) = after.find('」') else {
             continue;
         };
@@ -127,17 +180,46 @@ fn citations(file: &Path, root: &Path, flat: &str) -> Vec<Citation> {
                 .find(|&(_, c)| !(c.is_ascii_alphanumeric() || "_./-".contains(c)))
                 .map_or(0, |(i, c)| i + c.len_utf8());
             let path = &before[start..];
-            if !path.starts_with("docs/") {
+            if path.starts_with("docs/") {
+                root.join(path)
+            } else if path.len() > ".md".len() && !path.contains('/') && !flat.code[at - 1] {
+                let Some(target) = BARE_DIRS
+                    .iter()
+                    .map(|dir| root.join(dir).join(path))
+                    .find(|target| target.is_file())
+                else {
+                    continue;
+                };
+                target
+            } else {
                 continue;
             }
-            root.join(path)
         } else {
             continue;
         };
+        let target = target.canonicalize().unwrap_or(target);
         found.push(Citation {
-            target: target.canonicalize().unwrap_or(target),
+            target: target.clone(),
             heading: after[..end].to_string(),
         });
+        // 鎖: 「X」と「Y」、「Z」「W」のYとZとWも、同じ文書の見出しである (docs/README.md の「文書の扱い」)。
+        let mut next = at + OPEN.len() + end + "」".len();
+        while let Some(rest) = ["と「", "、「", "「"]
+            .iter()
+            .find_map(|joint| text[next..].strip_prefix(joint))
+        {
+            if flat.code[next] {
+                break;
+            }
+            let Some(end) = rest.find('」') else {
+                break;
+            };
+            found.push(Citation {
+                target: target.clone(),
+                heading: rest[..end].to_string(),
+            });
+            next = text.len() - rest.len() + end + "」".len();
+        }
     }
     found
 }
@@ -149,33 +231,73 @@ fn relative(root: &Path, path: &Path) -> String {
         .to_string()
 }
 
-#[test]
-fn every_cited_heading_exists() {
-    let root = repo_root();
+/// 根`root`の下の引用のうち、行き先に見出しがないもの。
+fn broken_citations(root: &Path) -> Vec<String> {
     let mut broken = Vec::new();
     // 引用は同じ文書に集まるので、行き先を引用ごとに読み直すと 1 秒を超える。行き先ごとに一度だけ読む
     // (docs/implementation/testing.md の「性能のテスト」)。
     let mut cache = HashMap::new();
-    for file in sources(&root) {
+    for file in sources(root) {
         let text = fs::read_to_string(&file).unwrap();
-        for citation in citations(&file, &root, &flatten(&file, &text)) {
+        for citation in citations(&file, root, &flatten(&file, &text)) {
             let found = cache
                 .entry(citation.target.clone())
                 .or_insert_with(|| headings(&citation.target));
             if !found.contains(&citation.heading) {
                 broken.push(format!(
                     "{}: {} の「{}」",
-                    relative(&root, &file),
-                    relative(&root, &citation.target),
+                    relative(root, &file),
+                    relative(root, &citation.target),
                     citation.heading
                 ));
             }
         }
     }
+    broken.sort();
+    broken
+}
+
+#[test]
+fn every_cited_heading_exists() {
+    let broken = broken_citations(&repo_root());
     assert!(
         broken.is_empty(),
         "見出しのない引用:\n{}",
         broken.join("\n")
+    );
+}
+
+// 見本の中の引く文書と引かれる文書。期待する報告をパスと「…」を並べて書くと、それ自体が引用として読まれるので分ける。
+const CITING: &str = "docs/spec/citing.md";
+const CITED: &str = "docs/spec/cited.md";
+
+/// 自己テストの見本の根。見本は壊れた引用を含むので、`sources`は本物の走査でこのディレクトリを除く。
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/citations")
+        .join(name)
+        .canonicalize()
+        .unwrap()
+}
+
+#[test]
+fn a_bare_citation_of_a_missing_heading_is_reported() {
+    // `docs/reports`の素の形の引用は、見出しがなくても報告しない。
+    assert_eq!(
+        broken_citations(&fixture("bare")),
+        [format!("{CITING}: {CITED} の「ない節」")]
+    );
+}
+
+#[test]
+fn a_chained_citation_of_a_missing_heading_is_reported() {
+    assert_eq!(
+        broken_citations(&fixture("chain")),
+        [
+            format!("{CITING}: {CITED} の「ない節」"),
+            format!("{CITING}: {CITED} の「もうひとつのない節」"),
+            format!("{CITING}: {CITED} の「並べたない節」"),
+        ]
     );
 }
 

@@ -138,7 +138,7 @@ fn run_opens_an_absolute_path_as_is() {
 }
 
 /// Windows の std の metadata は名前付きパイプを通常のファイルと見うるが、`Stream.open` はプールの仕事を出す前に
-/// 通常のファイルでないと断る (docs/spec/stdlib.md の「`Std.Stream`」、docs/spec/vm.md の「時計と driver」)。
+/// 通常のファイルでないと断る (docs/spec/stdlib.md の「`Std.Stream`」、docs/spec/io.md の「時計と driver」)。
 /// パイプのサーバーの端はこのテストが作り、`eml run` が同じ名前を読むために開く。
 #[cfg(windows)]
 #[test]
@@ -546,7 +546,7 @@ main () =
 ";
 
 /// 既定の方針 (`normal`) では、監視のスレッドとworkerはrunの始めに動き始める。合図の行は最初の`par`の後に書くので、
-/// 回り続ける`par`のrunも1回目のSIGINTで次の安全点に止まり、終了コード130で終わる (docs/spec/vm.mdの「上限と割り込み」)。
+/// 回り続ける`par`のrunも1回目のSIGINTで次の安全点に止まり、終了コード130で終わる (docs/spec/scheduler.mdの「上限と割り込み」)。
 #[cfg(unix)]
 #[test]
 fn an_interrupt_stops_a_par_program_with_130() {
@@ -578,7 +578,7 @@ fn an_interrupt_stops_a_par_program_with_130() {
 }
 
 /// 眠るタスクしかない run は、空きのループで本物の時計の上限付きの眠りを繰り返す。ループが毎回割り込みを読むので、
-/// 1回目の SIGINT で止まり、終了コードは 130 である (docs/spec/vm.md の「時計と driver」)。
+/// 1回目の SIGINT で止まり、終了コードは 130 である (docs/spec/io.md の「時計と driver」)。
 #[cfg(unix)]
 #[test]
 fn an_interrupt_stops_a_sleeping_program_with_130() {
@@ -619,7 +619,7 @@ main () =
 
 /// 読みの中で待つプログラムは、1回目の SIGINT で読みが `EINTR` で戻って止まり、終了コードは 130 である。読みに入る
 /// 直前に届いた SIGINT は読みを止めないが、2回目の SIGINT でハンドラがその場で終わらせ、終了コードは同じく 130 である
-/// (docs/spec/vm.md の「上限と割り込み」)。続けて届いた2つの SIGINT は1つにまとまることがあるので、終わるまで
+/// (docs/spec/scheduler.md の「上限と割り込み」)。続けて届いた2つの SIGINT は1つにまとまることがあるので、終わるまで
 /// 100 ms ごとに送り続ける。
 #[cfg(unix)]
 #[test]
@@ -1267,7 +1267,7 @@ main () =
 }
 
 /// 待つタスクのない SIGTERM は、割り込みと同じ止め方で run を止め、終了コードは 143 である。眠るタスクしかない run は
-/// 空きのループの上限付きの眠りの後に止める語を読むので、1回目の SIGTERM で止まる (docs/spec/vm.md の「上限と割り込み」)。
+/// 空きのループの上限付きの眠りの後に止める語を読むので、1回目の SIGTERM で止まる (docs/spec/scheduler.md の「上限と割り込み」)。
 #[cfg(unix)]
 #[test]
 fn a_terminate_ends_an_idle_program_with_143() {
@@ -1302,7 +1302,7 @@ main () =
     let stderr = reader.join().unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(status.code(), Some(143), "{stderr}");
-    // 安全点で止めたので、文言の後には止めたときの関数の名前が続く (docs/spec/vm.md の「誤り、止めること、終わり」)
+    // 安全点で止めたので、文言の後には止めたときの関数の名前が続く (docs/spec/scheduler.md の「誤り、止めること、終わり」)
     assert!(
         stderr.starts_with("runtime error: terminated in `"),
         "{stderr}"
@@ -1310,7 +1310,7 @@ main () =
 }
 
 /// 2つの worker の `eml run` で、worker 1 に置いたタスクが眠る間に届いた、待つタスクのないシグナルは run を止める。
-/// 終了コードはシグナルの種類で決まり、置き方によらない (docs/spec/vm.md の「上限と割り込み」)。
+/// 終了コードはシグナルの種類で決まり、置き方によらない (docs/spec/scheduler.md の「上限と割り込み」)。
 #[cfg(unix)]
 fn an_unheard_signal_stops_a_program_with_a_task_on_worker_1(
     name: &str,
@@ -1357,7 +1357,7 @@ fn an_unheard_interrupt_stops_a_program_with_a_task_on_worker_1_with_130() {
 }
 
 /// 4つのworkerの`eml run` (既定の方針と本物の時計) で、16の計算のタスクと、ループバックのリスナーのタスクが
-/// workerに散り、クライアントとの1往復を終える。各workerが自分のdriverを持つrunである (docs/spec/vm.mdの
+/// workerに散り、クライアントとの1往復を終える。各workerが自分のdriverを持つrunである (docs/spec/io.mdの
 /// 「時計と driver」)。止まりの見張りは止まったテストを終わらせるだけで、時間は確かめない。
 #[cfg(unix)]
 #[test]
@@ -1537,7 +1537,7 @@ main () =
 }
 
 /// 届けた後のシグナルは1回目として扱う。待つタスクがもういないので、2回目の Ctrl-C は run を止め、終了コードは 130 で
-/// ある (docs/spec/vm.md の「上限と割り込み」)。worker を1つに固め、`yield_now` で待ち手に順を渡す。順が崩れうるのは、
+/// ある (docs/spec/scheduler.md の「上限と割り込み」)。worker を1つに固め、`yield_now` で待ち手に順を渡す。順が崩れうるのは、
 /// `a_terminate_reaches_a_waiting_task` と同じく、待ち手が待ちに入る前にプロセスが1刻み以上止まったときだけである。
 #[cfg(unix)]
 #[test]
@@ -1576,7 +1576,7 @@ main () =
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(status.code(), Some(130), "{rest:?}");
     // 眠る main の空きのループが止めるので、誤りには切り替えに入った命令の位置が付き、文言の後にその関数の名前が続く
-    // (docs/spec/vm.md の「時計と driver」)
+    // (docs/spec/io.md の「時計と driver」)
     assert!(
         rest.first()
             .is_some_and(|line| line.starts_with("runtime error: interrupted in `")),
@@ -1585,7 +1585,7 @@ main () =
 }
 
 /// 待つタスクがいても、workerが標準入力の読みで止まっていれば、シグナルは読みが戻るまで届かない。届けていない間の
-/// 2回目のシグナルは、ハンドラがその場で終わらせる (docs/spec/vm.mdの「上限と割り込み」)。workerを1つに固め、
+/// 2回目のシグナルは、ハンドラがその場で終わらせる (docs/spec/scheduler.mdの「上限と割り込み」)。workerを1つに固め、
 /// `yield_now`で待ち手に順を渡す。
 #[cfg(unix)]
 fn a_second_signal_ends_a_program_whose_waiter_cannot_be_reached(
@@ -1715,7 +1715,7 @@ fn a_c_program_runs_through_the_binary() {
     assert_eq!(String::from_utf8_lossy(&output.stderr), "");
 }
 
-/// `--link KEY=VALUE` は、`link` に KEY と書いたライブラリの代わりに VALUE を開く (docs/spec/vm.md の「`--link`」)。
+/// `--link KEY=VALUE` は、`link` に KEY と書いたライブラリの代わりに VALUE を開く (docs/spec/native.md の「`--link`」)。
 #[test]
 fn link_override_replaces_the_library() {
     let main = "link on linux \"eml_override_me\"
@@ -1786,7 +1786,7 @@ fn check_loads_no_library() {
     assert_eq!(String::from_utf8_lossy(&output.stderr), "");
 }
 
-/// つなぐ失敗の文言は OS によらない (docs/spec/vm.md の「ライブラリと記号」)。
+/// つなぐ失敗の文言は OS によらない (docs/spec/native.md の「ライブラリと記号」)。
 #[test]
 fn a_missing_library_is_a_link_error() {
     let output = eml_ffi(&["run", "missing_library.em"]);
@@ -2259,7 +2259,7 @@ fn native_exit_code_is_the_low_byte() {
 
 /// emlが始まるときに塞がれて保留になっていたSIGINTは、既定の動作でプロセスを終わらせず、ハンドラを入れた後で受ける。
 /// runは最初の安全点で止まり、130で終わる。塞ぎと保留のシグナルはどちらもexecを越えて残るので、テストはexecの前の子で
-/// SIGINTを塞いで自分に送る (docs/spec/vm.mdの「上限と割り込み」)。
+/// SIGINTを塞いで自分に送る (docs/spec/scheduler.mdの「上限と割り込み」)。
 #[cfg(unix)]
 #[test]
 fn a_signal_pending_at_start_is_handled() {

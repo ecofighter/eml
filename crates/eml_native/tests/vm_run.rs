@@ -300,7 +300,7 @@ fn main() -> unit {
 
     #[test]
     fn a_heap_fault_inside_an_extern_with_a_position_carries_it() {
-        // 位置はexternの呼び出しが起こした誤りすべてに付き、ヒープの誤りも含む (docs/spec/vm.mdの「誤り、止めること、
+        // 位置はexternの呼び出しが起こした誤りすべてに付き、ヒープの誤りも含む (docs/spec/scheduler.mdの「誤り、止めること、
         // 終わり」)
         let text = "\
 fn main() -> unit {

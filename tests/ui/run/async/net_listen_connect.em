@@ -1,6 +1,6 @@
 -- `Net.listen` のポート 0 は空いているポートを使い、`local_port` で読む。`connect` したストリームと `accept` した
 -- ストリームは、互いのポートを相手の番地に持つ。テストの driver はポートを 49152 から順に振る
--- (docs/spec/stdlib.md の「`Std.Net`」、docs/spec/vm.md の「時計と driver」)。
+-- (docs/spec/stdlib.md の「`Std.Net`」、docs/spec/io.md の「時計と driver」)。
 import Async
 import Net
 

@@ -112,7 +112,7 @@ impl Trust {
     }
 
     /// テストの世界: `ca_pem`のCAだけを根にし、`fixtures::NOW`の時刻で確かめる。`ca_pem`が空なら`Error::NoRoots`である
-    /// (docs/spec/vm.mdの「時計と driver」)
+    /// (docs/spec/io.mdの「時計と driver」)
     pub fn fixtures(ca_pem: &[u8]) -> Result<Trust, Error> {
         let mut store = RootCertStore::empty();
         store.add_parsable_certificates(extra_roots(ca_pem)?);

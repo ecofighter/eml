@@ -145,7 +145,7 @@ pub struct CFunction {
     pub params: Vec<CParam>,
     pub ret: CRet,
     row: OwnedRow,
-    /// `blocking` の行だけが持つ、受け付けと取り出しの見え方 (docs/spec/vm.md の「`blocking` の呼び出し」)。
+    /// `blocking` の行だけが持つ、受け付けと取り出しの見え方 (docs/spec/native.md の「`blocking` の呼び出し」)。
     submit_row: Option<OwnedRow>,
     take_row: Option<OwnedRow>,
 }
@@ -263,7 +263,7 @@ impl CFunction {
 }
 
 /// 受け付けは C の引数をすべて C の行と同じに借り、記録の番号 (`Std.Async.OpId`) を返す。範囲の確かめは記録を作る
-/// 前に走るので、中断しうるのは狭める引数があるときだけである (docs/spec/vm.md の「`blocking` の呼び出し」)。
+/// 前に走るので、中断しうるのは狭める引数があるときだけである (docs/spec/native.md の「`blocking` の呼び出し」)。
 fn submit_row(row: &OwnedRow, params: &[CParam]) -> OwnedRow {
     let narrows = params
         .iter()
@@ -286,7 +286,7 @@ fn submit_row(row: &OwnedRow, params: &[CParam]) -> OwnedRow {
 
 /// 取り出しは記録の番号と`Wake`に続けて、Cの引数のうち物体のものを順に借りる。取り出しは`MutUnboxedArray`の引数に
 /// 写しを書き戻すので、その最後の使い道は取り出しの後に置く。nullのハンドル、IOの失敗、取り消しをどれも取り出しで
-/// 起こすので、いつも中断しうる (docs/spec/vm.md の「`blocking` の呼び出し」)。
+/// 起こすので、いつも中断しうる (docs/spec/native.md の「`blocking` の呼び出し」)。
 fn take_row(row: &OwnedRow, params: &[CParam]) -> OwnedRow {
     let objects: Vec<CParam> = params
         .iter()

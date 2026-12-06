@@ -1,5 +1,5 @@
 //! 利用者の C の関数の呼び出し。引数の語を橋渡しの `u64` の slot にし、結果の語を値に戻す変換は、両方のモードで
-//! ここだけが受け持つ (docs/spec/vm.md の「C の関数の命令」、docs/spec/vm.md の「`blocking` の呼び出し」)。
+//! ここだけが受け持つ (docs/spec/vm.md の「C の関数の命令」、docs/spec/native.md の「`blocking` の呼び出し」)。
 
 use std::any::Any;
 use std::ptr;
@@ -81,7 +81,7 @@ fn marshal<M: Mode>(
 
 /// `blocking`の呼び出しの引数で、仕事が持つ。大きい物体のページにある配列、文字列、バイト列は、そのページを留めて
 /// 貸し、ほかの物体は写す。runより長く生きる呼び出しも、貸した範囲のほかはヒープに触れず、そのページは仕事が
-/// 留めを落とすまで返らない (docs/spec/vm.mdの「`blocking` の呼び出し」、docs/spec/object-model.mdの「ページの留め」)。
+/// 留めを落とすまで返らない (docs/spec/native.mdの「`blocking` の呼び出し」、docs/spec/object-model.mdの「ページの留め」)。
 enum Arg {
     /// `Int`と`Float`の生の語。
     Word(u64),
@@ -264,7 +264,7 @@ pub(crate) fn call<R: Exec>(
     // SAFETY: `Linked::new` の約束により、`callee` は組にした宣言を解決した関数で、`bridge` はその宣言の
     // `c_signature()` の橋渡しであり、どちらのコードもプロセスが終わるまで有効である。`load` が `fits` でその宣言を
     // プログラムの表と比べた。`entry.function` は表の関数を番号だけ付け直したもので、`args` は橋渡しの読む slot
-    // の数だけある (docs/spec/vm.md の「橋渡しの関数」)
+    // の数だけある (docs/spec/native.md の「橋渡しの関数」)
     let ret = unsafe { (entry.call.bridge)(entry.call.callee, args.as_ptr()) };
     match unmarshal(code, ctx, &entry.function, ret)? {
         Ok(out) => {
@@ -277,7 +277,7 @@ pub(crate) fn call<R: Exec>(
 
 /// `Op::FfiSubmit`の前半。引数を写すか留めて貸し、プールでCの関数を呼ぶ仕事を作って、その出どころ (`CodeBase`の
 /// Cの関数の番号を持つ`JobSource::C`) とともに返す。範囲の外の引数は記録を作らずに`Panic`を上げ、`None`を返す
-/// (docs/spec/vm.mdの「`blocking` の呼び出し」)。
+/// (docs/spec/native.mdの「`blocking` の呼び出し」)。
 pub(crate) fn job<R: Exec>(
     code: &CodeBase<R::M>,
     ctx: &mut Ctx<R::M>,
@@ -312,7 +312,7 @@ pub(crate) fn job<R: Exec>(
         let call = call;
         let slots: Vec<u64> = args.iter_mut().map(Arg::slot).collect();
         // SAFETY: `call`は`Op::Ffi`と同じく`Linked::new`の約束と`fits`の比べで宣言の橋渡しと関数であり、`slots`は
-        // 橋渡しの読むslotの数だけある (docs/spec/vm.md の「橋渡しの関数」)。`slots`の物体の位置はどれも、この閉包が
+        // 橋渡しの読むslotの数だけある (docs/spec/native.md の「橋渡しの関数」)。`slots`の物体の位置はどれも、この閉包が
         // 持つ写しか、`args`の留めがページを返させない貸した範囲を指す。ハンドルのslotはCのポインタで、`args`の
         // `Arc<HandleCell>`がそのdtorを走らせない
         let ret = unsafe { (call.bridge)(call.callee, slots.as_ptr()) };
@@ -340,7 +340,7 @@ pub(crate) fn job<R: Exec>(
 }
 
 /// `Op::FfiTake`。記録を放し、`MutUnboxedArray`の写しを配列に書き戻し、`Wake`と答えで分ける。取り消されたタスクは、
-/// 仕事が返したハンドルをその場で壊し、取り消しのIOの失敗を起こす (docs/spec/vm.md の「`blocking` の呼び出し」)。
+/// 仕事が返したハンドルをその場で壊し、取り消しのIOの失敗を起こす (docs/spec/native.md の「`blocking` の呼び出し」)。
 pub(crate) fn take<R: Exec>(
     code: &CodeBase<R::M>,
     ctx: &mut Ctx<R::M>,

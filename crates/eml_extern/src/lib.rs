@@ -8,7 +8,7 @@
 //! 結合テストが確かめる。行の Repr が std の宣言の型の Repr と同じであることは、`eml_core_ir` の結合テストが確かめる。
 //!
 //! 利用者の `extern "C"` の宣言も、`c` モジュールの型でここに記述する。標準ライブラリの行と違って表には載らず、
-//! プログラムごとに作る (docs/spec/vm.md の「C の関数の呼び出し」)。
+//! プログラムごとに作る (docs/spec/native.md の「C の関数の呼び出し」)。
 
 mod c;
 
@@ -1289,7 +1289,7 @@ table! {
             Poly,
             Purity::Pure,
         ),
-        // `Std.Async` の行は VM の `Async` の命令が実行する (docs/spec/vm.md の「`Async` のタスク」)。預かる
+        // `Std.Async` の行は VM の `Async` の命令が実行する (docs/spec/tasks.md の「`Async` のタスク」)。預かる
         // 引数の型変数は `Unr` に固定せず、その矢印には閉じた row を書ける (docs/spec/stdlib.md の「`Std.Async`」)
         AsyncStartRaw => holding(
             &[true],
@@ -1515,7 +1515,7 @@ table! {
                 Purity::Effectful,
             ),
         ),
-        // token は即値で、再開のときに継続へ返す。預かるのは継続だけである (docs/spec/vm.md の「`Async` のタスク」)
+        // token は即値で、再開のときに継続へ返す。預かるのは継続だけである (docs/spec/tasks.md の「`Async` のタスク」)
         AsyncParkIo => holding(
             &[false, true],
             kinded(
@@ -1552,7 +1552,7 @@ table! {
             ),
         ),
         // 終わった操作を待たない速い道の行。token を借りて、続けるか、待つか、先に譲るかを返す
-        // (docs/spec/vm.md の「操作の記録」)
+        // (docs/spec/tasks.md の「操作の記録」)
         AsyncOpReady => borrowing(
             &[true, false],
             FunctionRow {
@@ -2078,7 +2078,7 @@ table! {
             },
         ),
         // TLSの状態のインターフェース (docs/spec/stdlib.mdの「`Std.Tls`」)。どの行も自分では待たない。`submit_client`、
-        // `submit_push`、`take_conn`はプールの仕事の行 (docs/spec/vm.mdの「プールの仕事」) で`Async`の命令として動き、
+        // `submit_push`、`take_conn`はプールの仕事の行 (docs/spec/scheduler.mdの「プールの仕事」) で`Async`の命令として動き、
         // 投げるのは`take_conn`だけである。ほかの行は普通のexternの行である。組を返す行は`Conn`を借りる
         TlsSubmitClient => borrowing(
             &[true, true],
@@ -2301,7 +2301,7 @@ impl Extern {
     /// `Std.Exec`の行と、`Std.Tls`の`submit_client`、`submit_push`、`take_conn`と、`Std.Gui`の`want_gui_raw`、
     /// `open_ui_raw`、`poke_raw`、`abandon_raw`、`is_gui_task_raw`。VMはこれらの行を汎用のexternの命令で
     /// なく`Async`の命令で実行する。登録表に触れるか、runのdriverの種類か今のタスクを読むためである
-    /// (docs/spec/vm.mdの「`Async` のタスク」)。
+    /// (docs/spec/tasks.mdの「`Async` のタスク」)。
     /// `job_cell`と`chan_cell`は即値を写すだけの普通のexternである。
     pub fn is_async(self) -> bool {
         matches!(
@@ -2422,7 +2422,7 @@ pub enum RuntimeEntry {
     /// driver の操作を待たせたタスクを再開する。引数は預けた継続と、それに渡す `Wake` と token である。
     ResumeIo,
     /// 操作の記録を待つ。translate が `blocking` の C の呼び出しの受け付けと取り出しの間に呼ぶ。引数は記録の番号で、
-    /// 結果は `(Wake, OpId)` である (docs/spec/vm.md の「`blocking` の呼び出し」)。
+    /// 結果は `(Wake, OpId)` である (docs/spec/native.md の「`blocking` の呼び出し」)。
     IoWait,
 }
 
@@ -2558,7 +2558,7 @@ pub enum ExternRef {
     Std(Extern),
     /// プログラムの C の関数の表の添字。
     C(CFnId),
-    /// `blocking` の C の関数の受け付けと取り出し。添字は `C` と同じ表を指す (docs/spec/vm.md の「`blocking` の呼び出し」)。
+    /// `blocking` の C の関数の受け付けと取り出し。添字は `C` と同じ表を指す (docs/spec/native.md の「`blocking` の呼び出し」)。
     CSubmit(CFnId),
     CTake(CFnId),
 }

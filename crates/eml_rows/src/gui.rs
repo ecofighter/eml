@@ -1,5 +1,5 @@
 //! `Std.Gui`のexternの腕と、メインのworkerの`Park`であるGUIの`Park` (docs/spec/stdlib.mdの「`Std.Gui`」、
-//! docs/spec/vm.mdの「GUIのPark」)。toolkitはメインのスレッドのスロット`GUI_SLOT`にあり、腕はそこからだけ触れる。
+//! docs/spec/native.mdの「GUIのPark」)。toolkitはメインのスレッドのスロット`GUI_SLOT`にあり、腕はそこからだけ触れる。
 //! ネイティブのループは1回の`Park::wait`の中で動き、VMには`Pending`とwakerを通してだけ入る。
 //!
 //! feature `gui`を外した処理系では、`UiToken`を値のない型にし、`want`がいつも`not available`で失敗する。`Ui`を
@@ -16,7 +16,7 @@ use eml_sched::error::RunFault;
 pub use eml_gui::{Backend, Script};
 
 /// GUIの腕が求めるスケジューラの操作。スケジューラとworkerの表はまだVMにあるので、腕はこのtraitを通してそこに
-/// 触れ、このcrateはエンジンの型を名指さない (docs/spec/vm.mdの「GUIのPark」)。
+/// 触れ、このcrateはエンジンの型を名指さない (docs/spec/native.mdの「GUIのPark」)。
 pub trait GateHost {
     /// 本物の時計では、ネイティブのループがメインのworkerのdriverを待つので、`want`はゲートを開く前にここで作らせる。
     fn own_driver(&mut self) -> Result<(), RunFault>;
@@ -58,7 +58,7 @@ pub fn abandon(host: &mut impl GateHost, gate: i64) -> Result<(), RunFault> {
 }
 
 /// GUIを求めても開いてもいなくなったので、runの外の待ちの印を下ろす。`Pending::set_holds`と同じく、下ろしたら
-/// worker 0に判定し直させる (docs/spec/vm.mdの「GUIのPark」)。
+/// worker 0に判定し直させる (docs/spec/native.mdの「GUIのPark」)。
 #[cfg_attr(
     not(feature = "gui"),
     allow(dead_code, reason = "only an opened GUI raises holds")
@@ -222,7 +222,7 @@ mod on {
 
         /// 回収。手放した`Ui`のウィンドウを閉じ、presenceを下ろし、ゲートを放し、開きかけがなければrunの外の待ちの印を下ろす。正常に
         /// 終わったとき、panicしたとき、取り消したときのどれもここを通る。`Park`の側で`Pending::release_gate`と
-        /// `Pending::set_holds`を呼ぶのはここだけである(docs/spec/vm.mdの「GUIのPark」)。
+        /// `Pending::set_holds`を呼ぶのはここだけである(docs/spec/native.mdの「GUIのPark」)。
         fn reap(&self, pending: &mut dyn Pending) {
             if !self.reap_flagged() {
                 return;
@@ -312,7 +312,7 @@ mod on {
     }
 
     /// メインのworkerの`Park`。GUIを求められるまでは`DefaultPark`と同じく`default_wait`だけで待つ。求められたら
-    /// backendを作り、runに1回だけネイティブのループに入る (docs/spec/vm.mdの「GUIのPark」)。
+    /// backendを作り、runに1回だけネイティブのループに入る (docs/spec/native.mdの「GUIのPark」)。
     pub(crate) struct GuiPark {
         slot: Rc<Slot>,
         event_loop: Option<Box<dyn EventLoop>>,
@@ -459,7 +459,7 @@ mod on {
 
     impl Drop for GuiPark {
         /// runが`Ui`を開いたまま終わった (`exit`など) ときは、ここでウィンドウを閉じる。そのrunは片付けないので、
-        /// 残ったゲートは登録表と一緒に、語に触れずに落ちる (docs/spec/vm.mdの「GUIのPark」)。
+        /// 残ったゲートは登録表と一緒に、語に触れずに落ちる (docs/spec/native.mdの「GUIのPark」)。
         fn drop(&mut self) {
             if self.slot.ui.borrow_mut().take().is_some() {
                 if let Some(mut toolkit) = self.slot.toolkit.borrow_mut().take() {
@@ -486,7 +486,7 @@ mod on {
         host.own_driver()?;
         let gate = host.open_gate();
         // ゲートで待つタスクはデッドロックの判定に数えないので、メインのworkerがこの後に眠る前に印を立てる
-        // (docs/spec/vm.mdの「GUIのPark」)
+        // (docs/spec/native.mdの「GUIのPark」)
         host.swap_holds(true);
         slot.opening.set(Some(gate));
         slot.poked.set(false);

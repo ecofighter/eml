@@ -454,7 +454,7 @@ impl Program {
     }
 
     /// モジュールの `link` の item。C の関数と dtor の記号は、宣言したモジュールのこの並びから解決する
-    /// (docs/spec/vm.md の「ライブラリと記号」)。
+    /// (docs/spec/native.md の「ライブラリと記号」)。
     pub fn links(&self, module: ModuleId) -> &[CLink] {
         &self.modules[module].items.links
     }

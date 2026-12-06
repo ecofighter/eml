@@ -1,4 +1,4 @@
-//! workerのループが動かすもの。エンジンが入る項である (docs/spec/runtime.mdの「もの」)。
+//! workerのループが動かすもの。エンジンが入る項である (docs/spec/scheduler.mdの「もの」)。
 
 use eml_rt::Word;
 
@@ -17,7 +17,7 @@ pub enum Root {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryKind {
     /// タスクを始める。項の語はタスクの閉包である。エンジンは`Registry::started`を呼び、閉包を動かす前に、それが返すID
-    /// から閉包を移し戻す (docs/spec/runtime.mdの「workerのループ」)。
+    /// から閉包を移し戻す (docs/spec/scheduler.mdの「workerのループ」)。
     Start,
     /// 待っていたタスクを`wake`で再開する。項の語は継続である。`wake`は`cells`が積んだ起こしである。エンジンはそれを
     /// `Registry::resumed`に渡し、その呼び出しが返す起こしを届ける。
@@ -40,13 +40,13 @@ pub struct Entry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Done {
     /// `par`の右の子。ループは終わりに印を付けずに、それを`Notice::Joined`として親のworkerである`worker`に送る
-    /// (docs/spec/runtime.mdの「`par`のforkとjoin」)。
+    /// (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
     Join { worker: u32 },
     /// `compute`の仕事。終わりは`cells::finish_job`でこの仕事のセルに行く。
     Cell(CellRef),
 }
 
-/// まだ始めていない仕事。開いた一覧の中にだけあり、workerがそこから取る。仕事を運ぶ知らせはない (docs/spec/runtime.mdの
+/// まだ始めていない仕事。開いた一覧の中にだけあり、workerがそこから取る。仕事を運ぶ知らせはない (docs/spec/scheduler.mdの
 /// 「仕事の一覧」)。`Clone`でないので、1回だけ動く。
 #[derive(Debug, PartialEq, Eq)]
 pub struct Job {
@@ -68,7 +68,7 @@ pub enum Item {
     Job(Job),
 }
 
-/// workerの間を移る語。作り方はどれも、語を渡せる形にした`share`を名指す (docs/spec/runtime.mdの「信頼の一覧」の
+/// workerの間を移る語。作り方はどれも、語を渡せる形にした`share`を名指す (docs/spec/scheduler.mdの「信頼の一覧」の
 /// SM-6)。
 #[derive(Debug, PartialEq, Eq)]
 pub struct Marked(Word);
@@ -77,7 +77,7 @@ impl Marked {
     /// 置いたタスクの閉包。`cells::Registry::start`は、`Post::place`を呼ぶ前にそれをタスクの論理的なIDへ`share`した。
     ///
     /// # Safety
-    /// `word`は`cells`が`Post::place`に渡した閉包で、呼ぶ側は知らせが持つ1つの参照を持つ (docs/spec/runtime.mdの「信頼
+    /// `word`は`cells`が`Post::place`に渡した閉包で、呼ぶ側は知らせが持つ1つの参照を持つ (docs/spec/scheduler.mdの「信頼
     /// の一覧」のSM-6とSM-7)。
     pub(crate) unsafe fn placed(word: Word) -> Marked {
         Marked(word)
@@ -87,7 +87,7 @@ impl Marked {
     ///
     /// # Safety
     /// これを呼ぶのは`fork::mark`だけで、`word`の`share`が成功した直後であり、呼ぶ側は`word`の参照を1つ持つ
-    /// (docs/spec/runtime.mdの「信頼の一覧」のSM-6)。
+    /// (docs/spec/scheduler.mdの「信頼の一覧」のSM-6)。
     pub(crate) unsafe fn shared(word: Word) -> Marked {
         Marked(word)
     }
@@ -98,7 +98,7 @@ impl Marked {
 }
 
 /// 1つの参照ごと移ることでworkerの間を渡る語。`share`は名指さない。送り手はその参照を持たない
-/// (docs/spec/runtime.mdの「信頼の一覧」のSM-6)。
+/// (docs/spec/scheduler.mdの「信頼の一覧」のSM-6)。
 #[derive(Debug, PartialEq, Eq)]
 pub struct Moved(Word);
 
@@ -109,7 +109,7 @@ impl Moved {
     /// これを呼ぶのは`fork::send_back`だけである。`word`は仕事の項が`WorkerCore::set_end`で置いた語で、呼ぶ側はその
     /// 1つの参照を持ち、それを`Moved`に渡す。項のworkerは`word`から届くどの局所の物体にも届かず、`word`は、それを
     /// 受け取るworkerについて`Heap::transfer_back`の`# Safety`を満たす
-    /// (docs/spec/runtime.mdの「信頼の一覧」のSM-5とSM-6)。
+    /// (docs/spec/scheduler.mdの「信頼の一覧」のSM-5とSM-6)。
     pub(crate) unsafe fn end(word: Word) -> Moved {
         Moved(word)
     }

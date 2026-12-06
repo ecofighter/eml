@@ -1,6 +1,6 @@
 -- signal: terminate at 50
 -- 予定したシグナルは時間の輪の項なので、シグナルだけを待つ run もデッドロックにならず、時計が予定の時刻まで進む
--- (docs/spec/vm.md の「時間の待ち」)。
+-- (docs/spec/tasks.md の「時間の待ち」)。
 import Async
 import Signal
 

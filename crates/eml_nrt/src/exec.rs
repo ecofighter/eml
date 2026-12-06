@@ -142,7 +142,7 @@ impl<'t, M: Engine> Exec for NativeExec<'t, M> {
             Item::Root(_) => entrances.argv,
             Item::Entry(_) | Item::Job(_) => std::ptr::addr_of_mut!(words).cast::<u64>(),
         };
-        // SAFETY: docs/spec/runtime.mdの「workerのループ」により、ループは`item`をその項のIDの下で開き、`Entry`は
+        // SAFETY: docs/spec/scheduler.mdの「workerのループ」により、ループは`item`をその項のIDの下で開き、`Entry`は
         // `schedule`が作ったもので、`Job`はループが取ったものである。`Entry`のもとの`Runnable`は、`run`のK-1が
         // 許すものか、エンジンかループが`cells`の関数から受け取ってそのまま積んだものである。`argv`は上で
         // 選んだものである。SM-5により、`this`から導いた借用はどれも生きていない。`opened`が作る借用は、それが
@@ -183,12 +183,12 @@ impl<'t, M: Engine> Exec for NativeExec<'t, M> {
 }
 
 /// 項を開く。`Current`に項を書き、`argv`に引数を置き、エントリを返す。タスクの項は`cells`で開く。始めるタスクでは閉包を
-/// 始めたタスクのIDから移し戻し、再開するタスクでは`Registry::resumed`が返す起こしを渡す (docs/spec/runtime.mdの
+/// 始めたタスクのIDから移し戻し、再開するタスクでは`Registry::resumed`が返す起こしを渡す (docs/spec/scheduler.mdの
 /// 「workerのループ」)。入る所の`Door`がない項は、`cells`もヒープも使う前に内部の誤りで断る。
 ///
 /// # Safety
 /// `this`は`Exec::enter`が受け取ったポインタで、`this`から導いた借用はどれも生きていない。ループは`item`を、その項の
-/// IDの下で開いた。`item`が`Entry`なら、ループが`WorkerCore::schedule`で (docs/spec/runtime.mdの「workerのループ」)、
+/// IDの下で開いた。`item`が`Entry`なら、ループが`WorkerCore::schedule`で (docs/spec/scheduler.mdの「workerのループ」)、
 /// `run`のK-1が許す`Runnable`か、エンジンかループが`cells`の関数から受け取ってそのまま積んだ`Runnable`から
 /// 作ったもので、その語の参照を1つ持つ。`Job`なら、ループが取った仕事で、その閉包の参照を1つ持つ。`entrances`は`run`に
 /// 渡したものである。`argv`は、根の項では`entrances.argv`で、ほかの項では、ほかのスレッドが届かない`ARGV_WORDS`語の
@@ -322,7 +322,7 @@ fn refused(worker: &Worker<'_>, entrances: &Entrances) -> Option<RuntimeError> {
 ///
 /// # Safety
 /// `ctx`と`worker`は`Exec::enter`の`this`から導いたこのworkerのものである。ループは`entry`を、タスクのID
-/// (`entry.worker`) の下で開いた。`entry`は、ループが`WorkerCore::schedule`で (docs/spec/runtime.mdの「workerの
+/// (`entry.worker`) の下で開いた。`entry`は、ループが`WorkerCore::schedule`で (docs/spec/scheduler.mdの「workerの
 /// ループ」)、`run`のK-1が許す`Runnable`か、エンジンかループが`cells`の関数から受け取ってそのまま積んだ`Runnable`から
 /// 作ったもので、その語の参照を1つ持つ。`argv`は`opened`の約束のとおりである。
 unsafe fn opened_entry<M: Engine>(
@@ -340,7 +340,7 @@ unsafe fn opened_entry<M: Engine>(
             // 登録表のlockは、この文が終わると放す。lockを持つ間は核のメソッドを呼ばない
             let spawner = registry.lock().started(cell).map_err(cell_fault)?;
             // 閉包は、始めたタスクが`Registry::start`でこのタスクのIDへ`share`した参照で、この項だけが持つ。動かす前に
-            // 今のID、つまりこのタスクのIDの局所の値に戻す (docs/spec/runtime.mdの「workerのループ」)
+            // 今のID、つまりこのタスクのIDの局所の値に戻す (docs/spec/scheduler.mdの「workerのループ」)
             // SAFETY: `heap_mut`と`transfer_back`の約束は、呼ぶ側の約束と、閉包を渡した側が守ったC2 (`run`の約束のK-1)
             // による。`word`は、K-1か、`cells`の関数が返した`Runnable`をそのまま積んだことにより、
             // `Registry::start`がこのタスクのIDへ`share`した閉包か即値である。項がその参照を1つ持ち、そこから届く物体は
@@ -416,7 +416,7 @@ unsafe fn returned<M: Engine>(
                 .and_then(|_| ctx.evv_set(Word::UNIT))
                 .map_err(|e| Ended::Error(fault(e.into())))?;
         }
-        // 先に書いた者がいても、その終了コードが勝つだけなので、結果は見ない (docs/spec/vm.mdの「`Async` のタスク」)
+        // 先に書いた者がいても、その終了コードが勝つだけなので、結果は見ない (docs/spec/tasks.mdの「`Async` のタスク」)
         ctx.heap().control().exit(code);
         return Err(Ended::Exit);
     }
@@ -441,7 +441,7 @@ unsafe fn returned<M: Engine>(
             "the evidence list or a yield is left at the end",
         )));
     }
-    // 項は予約と確定の間で終わらないので (docs/spec/vm.mdの「channel」)、予約を残した終わりも誤りにする。VMはこれを
+    // 項は予約と確定の間で終わらないので (docs/spec/tasks.mdの「channel」)、予約を残した終わりも誤りにする。VMはこれを
     // debugのビルドでだけ確かめるが、ここでは`check_finished`と同じく、どのビルドでも確かめる。1回の比較で済み、
     // 残った予約は送りの予約の数を上げたままにするか品物を漏らすので、見逃すと、原因から遠い所で別の形で現れるためである
     if worker.cur.hold.is_some() {
@@ -452,7 +452,7 @@ unsafe fn returned<M: Engine>(
     match kind {
         Running::Task(cell) => {
             // SAFETY: `worker.cur`についての呼ぶ側の約束により、`cell`は動いているタスクのセルである。ループは項を
-            // 閉じるときにIDを戻すので、`ctx`はまだタスクのIDの下にある (docs/spec/runtime.mdの「workerのループ」)。
+            // 閉じるときにIDを戻すので、`ctx`はまだタスクのIDの下にある (docs/spec/scheduler.mdの「workerのループ」)。
             // ほかは呼ぶ側の約束
             unsafe { finished_task(ctx, worker, cell) }.map_err(Ended::Error)
         }
@@ -465,7 +465,7 @@ unsafe fn returned<M: Engine>(
         }
         Running::Root(root) => {
             // runの終わりはworker 0を数えないので、それが残したタスク、出したままの操作、仕事のセルは、エンジンが最後の
-            // 根の項で登録表を確かめて見つける。VMの`main`が`Finish`で確かめるのと同じである (docs/spec/runtime.mdの
+            // 根の項で登録表を確かめて見つける。VMの`main`が`Finish`で確かめるのと同じである (docs/spec/scheduler.mdの
             // 「runの終わり」)。最後の根の項は`Root::Result`か、根を置かなかった`main`である。lockはこの文の中で取って
             // 放し、その間に核のメソッドを呼ばない
             let last = root == Root::Result || !worker.cur.rooted;
@@ -1321,7 +1321,7 @@ pub(crate) mod tasks {
     }
 
     /// 始めたタスクの閉包は、エンジンが`Registry::started`の返すIDから移し戻すので、rcが1のタスクの局所の値として
-    /// 届く。代役はそれを手放し、censusは何も残っていないことを確かめる (docs/spec/runtime.mdの「workerのループ」)。
+    /// 届く。代役はそれを手放し、censusは何も残っていないことを確かめる (docs/spec/scheduler.mdの「workerのループ」)。
     #[test]
     fn a_started_closure_is_not_left_shared() {
         let released = Mutex::new(Vec::new());
@@ -1390,7 +1390,7 @@ pub(crate) mod tasks {
     }
 
     /// 取り消したタスクが実行待ちの列から再開するとき、エンジンはエントリの起こしでなく、`Registry::resumed`が返した
-    /// `CANCELLED`を継続に渡す (docs/spec/runtime.mdの「workerのループ」)。
+    /// `CANCELLED`を継続に渡す (docs/spec/scheduler.mdの「workerのループ」)。
     #[test]
     fn a_cancelled_task_resumed_from_the_queue_receives_cancelled() {
         let scope = Mutex::new(None);

@@ -1,5 +1,5 @@
 //! Windows の backend (IOCP)。ソケットをポートに結び付け、重なった操作の終わりをポートの packet で読む
-//! (docs/spec/vm.md の「時計と driver」)。
+//! (docs/spec/io.md の「時計と driver」)。
 #![allow(unsafe_code)]
 
 use std::collections::HashMap;
@@ -99,7 +99,7 @@ impl Net {
 }
 
 /// 核が持つ資源。パイプの親の端は重なった読み書きのためにポートに結び付ける。通常のファイルはポートに結び付けず、
-/// 同期のハンドルのままプールの仕事が読み書きする (docs/spec/vm.md の「時計と driver」)。
+/// 同期のハンドルのままプールの仕事が読み書きする (docs/spec/io.md の「時計と driver」)。
 pub(crate) enum Sock {
     Net(Net),
     Pipe(OwnedHandle),
@@ -215,7 +215,7 @@ pub(crate) struct Iocp {
 }
 
 /// 子の終わりの知らせの列。backend が持ち、OS のスレッドプールで走る callback と分け合う。callback は鍵を積んで
-/// ポートを起こし、`wait` が列を空にして知らせにする (docs/spec/vm.md の「時計と driver」)。
+/// ポートを起こし、`wait` が列を空にして知らせにする (docs/spec/io.md の「時計と driver」)。
 struct Exited {
     keys: Mutex<Vec<OpKey>>,
     waker: Arc<PortWaker>,
@@ -319,7 +319,7 @@ fn startup() -> io::Result<()> {
 }
 
 /// OS の番号を誤りにする。Win32 の番号のうち std が種類に写さないものを、同じ意味の WSA の番号の種類にそろえる
-/// (docs/spec/vm.md の「時計と driver」)。995 (中断) はここへ渡さない。std はそれを `TimedOut` にする
+/// (docs/spec/io.md の「時計と driver」)。995 (中断) はここへ渡さない。std はそれを `TimedOut` にする
 fn os_error(code: i32) -> io::Error {
     let kind = match code {
         ERROR_CONNECTION_REFUSED => io::ErrorKind::ConnectionRefused,
@@ -591,7 +591,7 @@ fn read_file(handle: HANDLE, buf: RawBuf) -> io::Result<usize> {
     let mut n = 0u32;
     // SAFETY: `RawBuf` の約束により、仕事が答えるまで `buf` は `cap` バイトの一意の記憶を指し、核は仕事が終わるまで
     // ハンドルを閉じない。仕事はプールの列の mutex を通ってこのスレッドへ来て、答えは受け箱の mutex を通って戻るので、
-    // 貸す側の読みと確定はこの書きの後になる (docs/spec/vm.md の「時計と driver」)。同期の呼び出しなので、OS が
+    // 貸す側の読みと確定はこの書きの後になる (docs/spec/io.md の「時計と driver」)。同期の呼び出しなので、OS が
     // `buf` と `n` に書くのは戻るまでの間だけである
     let ok = unsafe {
         ReadFile(
@@ -680,7 +680,7 @@ fn pipe_taken(e: &io::Error) -> bool {
 }
 
 /// ディスクのファイルの handle だけを通す。Windows の std の metadata は名前付きパイプやデバイスも通常のファイルと
-/// 見うるので、どちらの driver もファイルを取り込む前にここで確かめる (docs/spec/vm.md の「時計と driver」)
+/// 見うるので、どちらの driver もファイルを取り込む前にここで確かめる (docs/spec/io.md の「時計と driver」)
 pub(super) fn disk_file(file: OwnedHandle) -> io::Result<OwnedHandle> {
     // SAFETY: `file` は開いたハンドルで、OS は種類を返すだけである
     if unsafe { GetFileType(file.as_raw_handle()) } == FILE_TYPE_DISK {
@@ -793,7 +793,7 @@ impl Iocp {
     }
 
     /// 箱を作って `call` で重なった呼び出しを出す。箱を OS に預けるのはここだけで、出せなかった箱はここで取り戻す
-    /// (docs/spec/vm.md の「時計と driver」)。出せたか同期に成功したなら packet が来るので、箱を OS に預けたまま
+    /// (docs/spec/io.md の「時計と driver」)。出せたか同期に成功したなら packet が来るので、箱を OS に預けたまま
     /// 2つの表に入れる。
     fn issue(
         &mut self,
@@ -922,14 +922,14 @@ impl Iocp {
         )?;
         nonblocking(s)?;
         let peer = name_of(s, true).map_err(gone)?;
-        // ポートへの結び付けは最初に使う worker の driver が `adopt` で行う (docs/spec/vm.md の「時計と driver」)
+        // ポートへの結び付けは最初に使う worker の driver が `adopt` で行う (docs/spec/io.md の「時計と driver」)
         Ok(Outcome::Accepted {
             sock: RawSocket::new(sock.s),
             peer,
         })
     }
 
-    /// 取り戻した箱の終わりを核の知らせにする (docs/spec/vm.md の「時計と driver」)
+    /// 取り戻した箱の終わりを核の知らせにする (docs/spec/io.md の「時計と driver」)
     fn arrival(&self, over: Box<Over>, cancelled: bool) -> Arrival {
         let status = status(&over);
         let Over { on, what, .. } = *over;
@@ -1072,7 +1072,7 @@ impl Iocp {
     }
 
     /// 子の終わりを `RegisterWaitForSingleObject` で待つ。登録するのは backend が写したハンドルで、核の持つ
-    /// `RawProcess` がいつ落ちても登録の下のハンドルは開いたままである (docs/spec/vm.md の「時計と driver」)
+    /// `RawProcess` がいつ落ちても登録の下のハンドルは開いたままである (docs/spec/io.md の「時計と driver」)
     fn watch(&mut self, key: OpKey, process: &RawProcess) -> Start {
         if self.watches.contains_key(&key) {
             debug_assert!(false, "a pending key is started again");
@@ -1157,13 +1157,13 @@ impl Backend for Iocp {
         body: Box<dyn FnOnce() + Send + 'static>,
     ) -> io::Result<thread::JoinHandle<()>> {
         // Windows では塞ぐシグナルがないが、スレッドはどの backend でも同じ関数で作る
-        // (docs/spec/vm.md の「上限と割り込み」)
+        // (docs/spec/scheduler.md の「上限と割り込み」)
         crate::mask::spawn_masked(builder, body)
     }
 
     fn listen(&mut self, addr: SocketAddr) -> io::Result<(Sock, u16)> {
         // SO_REUSEADDR は使用中のポートを別のソケットに取らせ、SO_EXCLUSIVEADDRUSE は古い接続が TIME_WAIT にある間
-        // 立ち上げ直したサーバーを AddrInUse にするので、どちらも立てない (docs/spec/vm.md の「時計と driver」)
+        // 立ち上げ直したサーバーを AddrInUse にするので、どちらも立てない (docs/spec/io.md の「時計と driver」)
         let sock = self.stream_socket(addr.is_ipv6())?;
         let s = sock.raw();
         bind_to(s, addr)?;
@@ -1253,7 +1253,7 @@ impl Backend for Iocp {
     }
 
     fn close(&mut self, sock: Sock) {
-        // 核は保留の歩があるソケットを閉じない (docs/spec/vm.md の「時計と driver」)
+        // 核は保留の歩があるソケットを閉じない (docs/spec/io.md の「時計と driver」)
         debug_assert!(
             sock.overlapped_on()
                 .is_none_or(|on| self.boxes.values().all(|l| l.on != on)),
@@ -1427,7 +1427,7 @@ impl Drop for Iocp {
             watch.release();
         }
         // OS が書きうる箱を放すと、解放した記憶に OS が書く。核は箱が残るうちは backend を落とさないので、ここに
-        // 来るのは核の待ちが尽きたときだけである (docs/spec/vm.md の「時計と driver」)
+        // 来るのは核の待ちが尽きたときだけである (docs/spec/io.md の「時計と driver」)
         if !self.boxes.is_empty() {
             eprintln!("{BOX_ABORT}");
             process::abort();

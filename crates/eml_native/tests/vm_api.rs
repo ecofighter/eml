@@ -45,7 +45,7 @@ fn an_exit_is_written_to_the_end_field() {
 }
 
 /// すべてのタスクが本物の時計で眠るrunは、空きのループが毎回割り込みを読むので、別のスレッドの割り込みで止まる
-/// (docs/spec/vm.mdの「時計とdriver」)。10秒は止まりの見張りで、本物の眠り (100秒) よりずっと短く、TSanの下で
+/// (docs/spec/io.mdの「時計とdriver」)。10秒は止まりの見張りで、本物の眠り (100秒) よりずっと短く、TSanの下で
 /// JITのコンパイルを含む経過にも余裕がある。
 #[test]
 fn an_interrupt_wakes_a_sleeping_worker() {
@@ -196,7 +196,7 @@ impl eml_rt::IoDriver for DeadlineRecorder {
 }
 
 /// `with_driver`で渡したdriverのrunも監視のスレッドを持つので、空きのループは1回の待ちを切らず、タイマーの期限まで
-/// 待つ (docs/spec/vm.mdの「時計とdriver」)。driverの時計で確かめ、実時間は測らない。
+/// 待つ (docs/spec/io.mdの「時計とdriver」)。driverの時計で確かめ、実時間は測らない。
 #[test]
 fn an_injected_driver_waits_until_its_deadline() {
     let src = "\
@@ -447,7 +447,7 @@ impl eml_rt::IoDriver for ProbeRecorder {
 
 /// 本物のdriverで、読めるようになるのを待つ操作が終わった後 (受け付けか、その鍵の完了で) に同じ鍵で出す読みは、
 /// 受け付けで終わり、その後にdriverを待たない。OSが約束しない「書いた直後の読みがその場で終わる」ことは確かめない
-/// (docs/spec/vm.mdの「時計とdriver」)。`with_driver`のdriverには中継がないが、このrunは空きのループに入る前に
+/// (docs/spec/io.mdの「時計とdriver」)。`with_driver`のdriverには中継がないが、このrunは空きのループに入る前に
 /// 終わる。
 #[test]
 fn a_real_read_after_a_finished_probe_does_not_wait() {
@@ -566,7 +566,7 @@ lines s =
 }
 
 /// 本物のdriverの8 MiBの`write_bytes`は、送りのbufferを超えて短く終わる送りをdriverが出し直し、1つの完了で
-/// 終わる。相手のタスクがEOFまで読んだバイトの数は、書いた数と同じである (docs/spec/vm.mdの「時計とdriver」)。
+/// 終わる。相手のタスクがEOFまで読んだバイトの数は、書いた数と同じである (docs/spec/io.mdの「時計とdriver」)。
 #[test]
 fn a_real_write_of_8_mib_arrives_whole() {
     let src = format!(
@@ -591,7 +591,7 @@ count n s =
 }
 
 /// 接続の来ないリスナーで受けを待つrunは、空きのループが割り込みを読むので、別のスレッドの割り込みで止まる
-/// (docs/spec/vm.mdの「時計とdriver」)。止まったネイティブのrunは検査モードの終わりの検査を通らないので、VMの
+/// (docs/spec/io.mdの「時計とdriver」)。止まったネイティブのrunは検査モードの終わりの検査を通らないので、VMの
 /// テストが閉じたときに確かめる受けの操作の後始末は、ここでは確かめない。
 /// 割り込みは`waiting`が出てから送るので、受けの待ちの間に届く。
 #[test]
@@ -625,7 +625,7 @@ fn block_10_s(_host: &str, port: u16) -> std::io::Result<Vec<std::net::SocketAdd
 }
 
 /// 名前の解決を待つrunも、割り込みで止まる。止めるときの`quiesce`は解決を手放し、終わりを待たない
-/// (docs/spec/vm.mdの「時計とdriver」)。止まったrunなので、閉じたときの検査は持たない。
+/// (docs/spec/io.mdの「時計とdriver」)。止まったrunなので、閉じたときの検査は持たない。
 #[test]
 fn an_interrupt_stops_a_run_waiting_on_a_lookup() {
     let src = "\
@@ -706,7 +706,7 @@ fn fresh_dir(name: &str) -> std::path::PathBuf {
 
 /// 本物のdriverで、ほかのworkerに置いたタスクが`Std.Stream`で本物のファイルを書き、読み直す。読みと書きは
 /// 開いたタスクのI/Oのhostのdriverのプールの仕事で、貸した記憶にプールのスレッドが読み書きする
-/// (docs/spec/vm.mdの「時計と driver」)。
+/// (docs/spec/io.mdの「時計と driver」)。
 #[test]
 fn a_real_file_is_written_and_read_back() {
     let src = "\

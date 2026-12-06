@@ -592,7 +592,7 @@ mod stands {
     }
 
     /// 本物の時計で、`AsyncParkSignal`が戻ったときには、見張りの語はもう待つシグナルの種類を持つ。行は待ち手を登録する
-    /// 登録表の区間で語を書くので、どの集めの地点より前である (docs/spec/vm.mdの「上限と割り込み」)。代役はその後、
+    /// 登録表の区間で語を書くので、どの集めの地点より前である (docs/spec/scheduler.mdの「上限と割り込み」)。代役はその後、
     /// シグナルのハンドラと同じくシグナルを保留にして呼び鈴を鳴らし、中継したシグナルがタスクを起こす。
     #[test]
     fn the_watched_word_has_the_kind_after_a_signal_park() {
@@ -812,7 +812,7 @@ mod stands {
     }
 
     /// `AsyncForkJob`は閉包とその文字列に仕事のIDへの印を付けて仕事を出し、仕事は出したタスクと違うIDの下で動く。
-    /// 終わりには印を付けないので、印を付けた物体は閉包の2つだけである (docs/spec/runtime.mdの「仕事の一覧」)。
+    /// 終わりには印を付けないので、印を付けた物体は閉包の2つだけである (docs/spec/scheduler.mdの「仕事の一覧」)。
     /// `AsyncTakeJob`は終わりを今のIDへ移し戻して仕事のIDを退かせるので、受け取った値を読んで手放せ、censusは何も
     /// 残っていないことを確かめる。2つのworkerでは、タスク1はworker 1で動き、仕事はどちらのworkerでも動きうる。
     #[test]
@@ -1115,7 +1115,7 @@ mod stands {
 
     /// 閉じたスコープと離れたスコープへの`AsyncStartInRaw`は、VMと同じく閉包を呼ばずに手放し、panic
     /// `the scope is closed`を起こす。行は仮のハンドルを返し、生成したコードがpanicを上げる。閉包は項のヒープの物体
-    /// なので、runの終わりのcensusが、どちらも手放したことを確かめる (docs/spec/vm.mdの「`Async` のタスク」)。
+    /// なので、runの終わりのcensusが、どちらも手放したことを確かめる (docs/spec/tasks.mdの「`Async` のタスク」)。
     #[test]
     fn a_start_in_a_closed_scope_releases_the_closure_and_panics() {
         let seen = Mutex::new(Vec::new());
@@ -1302,7 +1302,7 @@ mod stands {
         assert_eq!(resumed, [(Word::imm(21), WOKE), (Word::imm(22), CANCELLED)]);
     }
 
-    /// 2つのworkerで、タスク2はworker 1に置かれる (docs/spec/runtime.mdの「メインのworker」)。`AsyncCancelScopeRaw`の
+    /// 2つのworkerで、タスク2はworker 1に置かれる (docs/spec/scheduler.mdの「メインのworker」)。`AsyncCancelScopeRaw`の
     /// 取り消しは、`Here`を通してworker 1の受け箱へ届き、待っていたタスク2は`Cancelled`で再開する。届くのがタスク2の
     /// 待ちの前でも後でも、答えは同じである。
     #[test]
@@ -1557,7 +1557,7 @@ mod stands {
     }
 
     /// 根のスコープのセルを待つタスクは、ほかに誰も起こさないので、判定がrunをデッドロックで止める。VMと同じく、
-    /// デッドロックはどの関数も名指さない (docs/spec/vm.mdの「時計と driver」、docs/spec/native.mdの「VMとの違い」)。
+    /// デッドロックはどの関数も名指さない (docs/spec/io.mdの「時計と driver」、docs/spec/native.mdの「VMとの違い」)。
     #[test]
     fn a_deadlock_names_no_function() {
         let stands = Stands {
@@ -1587,7 +1587,7 @@ mod stands {
     /// 固定したタスクの代役のrunで、タスクごとにそれを動かしたworkerを返す。worker 0のタスク1は`AsyncStartMainRaw`で
     /// タスク2を固定して始める。メインのworkerのタスク2は、`AsyncStartRaw`でタスク3を、開いたスコープに
     /// `AsyncStartInRaw`でタスク4を、`AsyncStartOffMainRaw`でタスク5を始め、スコープを閉じて待つ。3と4は固定を
-    /// 引き継ぎ、5は引き継がない (docs/spec/vm.mdの「`Async` のタスク」)。タスク2の項の中で読んだ、メインのworkerが
+    /// 引き継ぎ、5は引き継がない (docs/spec/tasks.mdの「`Async` のタスク」)。タスク2の項の中で読んだ、メインのworkerが
     /// フックに書いたスタックの組と、そのときのスタックポインタも返す。
     ///
     /// # Safety
@@ -1664,7 +1664,7 @@ mod stands {
 
     /// 固定して始めたタスクと、それが始めて固定を引き継ぐタスクはメインのworkerで動き、`start_off_main`の行で始めた
     /// タスクはworker 1..N-1の輪 (workerが1つならworker 0) で動く。メインのworkerはN番目である。
-    /// `Finished.pinned_tasks`は固定した3つを数える (docs/spec/runtime.mdの「メインのworker」)。メインのworkerは
+    /// `Finished.pinned_tasks`は固定した3つを数える (docs/spec/scheduler.mdの「メインのworker」)。メインのworkerは
     /// 最初の項を開くときに呼ぶスレッドを測り、その組をフックに書く。そのため、固定したタスクの項の中の`Signs::stack`は
     /// その16 MiBのスレッドの組を返す。`base`は項のスタックポインタより下にあり、`top`は測ったときのスタックポインタ
     /// なので、項のスタックポインタの近くにある (docs/spec/native.mdの「タスクの上限」)。
@@ -1779,7 +1779,7 @@ mod stands {
 
     /// 予算を使う行は、呼ぶたびに項の予算から1つ使う。seedの方針の予算は128を超えないので、1つの項で128回呼べば、その後の
     /// `WorkerCore::spend`は切れた予算を答える。タスク1は1つ目の項でタスクを128個始め、譲った後の2つ目の項でそのハンドルを
-    /// 128個手放す (docs/spec/runtime.mdの「操作の予算」)。
+    /// 128個手放す (docs/spec/scheduler.mdの「操作の予算」)。
     #[test]
     fn a_spending_row_spends_the_item_budget() {
         const N: usize = 128;

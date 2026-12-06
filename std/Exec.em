@@ -148,7 +148,7 @@ fail_code code prefix =
 
 -- ランタイムのインターフェース。`spawn_raw` の引数は `Std.Proc.spawn_raw` と同じである。`submit_wait` は段 `k` の
 -- 終わりを待つ記録を作り、`reap` はその知らせの後に段 `k` を回収して終了コードを返す。ほかの行の形と意味は
--- `Std.Stream` の同じ名前の行と同じである (docs/spec/vm.md の「操作の記録」)
+-- `Std.Stream` の同じ名前の行と同じである (docs/spec/tasks.md の「操作の記録」)
 extern spawn_raw   : String -> Int -> String -> Int -> String -> <IO> Child
 extern stage_count : Child -> (Int, Child)
 extern submit_wait : Int -> Child -> <IO> Async.OpId

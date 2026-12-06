@@ -756,7 +756,7 @@ fn unwind_pcs_are_unique() {
 
 /// EP の補助の関数は決まった名前でコンパイルされ、ほかの名前の写しを持たない。VM はエントリでタスクの上限を起こすかを
 /// この名前で決めるので、`compose$$uniform` のような写しができると、その写しのエントリで起こしてしまう
-/// (docs/spec/vm.md の「タスクの上限」)。
+/// (docs/spec/native.md の「タスクの上限」)。
 #[test]
 fn the_ep_helpers_are_compiled_under_their_names() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

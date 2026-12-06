@@ -327,7 +327,7 @@ pub fn below_stack_limit(b: &mut FunctionBuilder, ctx: Value) -> Value {
 
 /// `Std.Atomic.Counter`の語`counter`が指す欄に`n`を足し、足した後の値を返す。64ビットで巻き戻る。語は数の表の欄の
 /// 番地で、ヒープの物体ではないので監査を持たない。Craneliftのアトミックな命令はどれも順序が逐次一貫で、表の`SeqCst`の
-/// 操作と同じである (docs/spec/runtime.mdの「`Std.Atomic`の数の表」)。
+/// 操作と同じである (docs/spec/scheduler.mdの「`Std.Atomic`の数の表」)。
 pub fn counter_add(b: &mut FunctionBuilder, counter: Value, n: Value) -> Value {
     let old = b.ins().atomic_rmw(
         types::I64,

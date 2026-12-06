@@ -3,7 +3,7 @@
 //! コメントと文字列のリテラルを空白にし、位置はすべて保つ。
 use std::path::{Path, PathBuf};
 
-/// スケジューラのファイル。docs/spec/runtime.mdの規則がこれを縛る。
+/// スケジューラのファイル。docs/spec/scheduler.mdの規則がこれを縛る。
 pub const NEW: &[&str] = &[
     "counters.rs",
     "rank.rs",

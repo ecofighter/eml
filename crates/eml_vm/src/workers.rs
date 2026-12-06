@@ -1,5 +1,5 @@
 //! run ごとに worker の間で共有する表 `Run` と、worker の空きの待ち (docs/spec/vm.md の「タスクとスケジュール」
-//! 「時計と driver」)。`Run` が持つのは atomic の数と lock の下の小さな状態だけで、`Ctx` もヒープも持たない。ヒープの語を
+//! docs/spec/io.md の「時計と driver」)。`Run` が持つのは atomic の数と lock の下の小さな状態だけで、`Ctx` もヒープも持たない。ヒープの語を
 //! 持つのは欄の lock の下の受け箱と実行待ちの列だけで、`Run` はその語に触れずに運ぶ。ヒープに触れるのはその持ち主の
 //! worker のスレッドだけにするためである (docs/future/multicore.md の「スレッドと worker」)。
 
@@ -62,9 +62,9 @@ pub(crate) enum EntryKind {
     ResumeIo { wake: i64, op: i64 },
 }
 
-/// ほかの worker から受け箱に届く知らせ (docs/spec/vm.md の「`par` の fork と join」「タスクとスケジュール」)。
+/// ほかの worker から受け箱に届く知らせ (docs/spec/scheduler.md の「`par` の fork と join」docs/spec/vm.md の「タスクとスケジュール」)。
 /// 語を運ぶのは `Child`、`Joined`、`Place` だけで、ほかの `Async` のタスクの知らせはセルの番号しか持たない。driver の
-/// 操作は記録が持ち、知らせは運ばない (docs/spec/vm.md の「操作の記録」)。
+/// 操作は記録が持ち、知らせは運ばない (docs/spec/tasks.md の「操作の記録」)。
 #[expect(
     clippy::large_enum_variant,
     reason = "a notice moves once into an inbox; a box would add an allocation per placed child"
@@ -172,7 +172,7 @@ pub(crate) struct Panicked<M: Mode> {
 }
 
 /// 抜けた worker が worker 0 に返すもの。`Ctx` のほかに、`RunStats` に足す worker の仕事を運ぶ
-/// (docs/spec/vm.md の「`RunStats`」)。
+/// (docs/spec/scheduler.md の「`RunStats`」)。
 pub(crate) struct Retired<M: Mode> {
     pub(crate) ctx: Ctx<M>,
     /// VM が数える回数。
@@ -181,13 +181,13 @@ pub(crate) struct Retired<M: Mode> {
     /// worker のタスクのスタックで同時に使った語の数の最大。
     pub(crate) peak_stack: u64,
     /// `Ctx` を作った直後のヒープの仕事。ヒープごとのダミーの物体の確保は実行の仕事ではないので、`RunStats` から引く
-    /// (docs/spec/vm.md の「`RunStats`」)。
+    /// (docs/spec/scheduler.md の「`RunStats`」)。
     pub(crate) base: HeapWork,
     /// 最後の集める地点で、この worker が走らせるはずの知らせ (`Child`、`Place`、`Wake`) が受け箱に残っていた。成功した
-    /// run でも、タスクを残したまま終わったことになる (docs/spec/vm.md の「誤り、止めること、終わり」)。
+    /// run でも、タスクを残したまま終わったことになる (docs/spec/scheduler.md の「誤り、止めること、終わり」)。
     pub(crate) left: bool,
     /// このworkerのdriverが、静止させた後にも保留の操作を残した。そのdriverは抜ける前に落としてある
-    /// (docs/spec/vm.mdの「時計と driver」)。
+    /// (docs/spec/io.mdの「時計と driver」)。
     pub(crate) kept_pending: bool,
 }
 
@@ -209,10 +209,10 @@ pub(crate) struct Slot {
     /// driver を持つ worker の driver の waker。起こすときに driver の待ちも終わらせる。
     pub(crate) waker: OnceLock<Arc<dyn IoWaker>>,
     /// 分かれたrunのメインのworkerの`Park`のwaker。runごとに、メインのworkerが繰り返しを始める前に1回だけ置く
-    /// (docs/spec/vm.mdの「メインのworkerの待ち」)。
+    /// (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
     pub(crate) park_waker: OnceLock<Arc<dyn IoWaker>>,
     /// driver を持つ worker の driver の bin。ほかの worker は集める地点で印を見て、host を起こす
-    /// (docs/spec/vm.md の「時計と driver」)。
+    /// (docs/spec/io.md の「時計と driver」)。
     pub(crate) bin: OnceLock<Arc<HostBin>>,
     /// 走れるタスクの列。受け箱とは別の lock で、持つ間はほかの lock を取らない。触れるのは `Run` の列の操作だけである。
     ready: Mutex<VecDeque<Ready>>,
@@ -232,7 +232,7 @@ impl Slot {
 }
 
 /// メインのworkerのdriverに保留の操作があり、OSの源 (`Pending::io`) がないときに、`Park`の待ちに渡す長さの上限
-/// (docs/spec/vm.mdの「メインのworkerの待ち」)。
+/// (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
 const MAIN_POLL_CAP: Duration = Duration::from_millis(10);
 
 /// 1回の run で worker が共有する表。run ごとに作り、run の終わりに捨てる。
@@ -245,10 +245,10 @@ pub(crate) struct Run {
     /// 始めた worker のうち眠っていないものの数。`parked` を替えるときに、その欄の lock の下でだけ替える。
     pub(crate) running: AtomicUsize,
     /// メインのworkerの`Park`がrunの外の待ちを抱えている。偽で始まり、`Pending::set_holds`が書く。worker 0は2つの
-    /// デッドロックの判定で`running`の後にAcquireで読み、真の間は判定せずに待つ (docs/spec/vm.mdの
+    /// デッドロックの判定で`running`の後にAcquireで読み、真の間は判定せずに待つ (docs/spec/scheduler.mdの
     /// 「メインのworkerの待ち」)。
     holds: AtomicBool,
-    /// `holds`を偽から真にした回数と、真から偽にした回数 (docs/spec/vm.mdの「GUIのPark」)。
+    /// `holds`を偽から真にした回数と、真から偽にした回数 (docs/spec/native.mdの「GUIのPark」)。
     pub(crate) holds_raised: AtomicU64,
     pub(crate) holds_lowered: AtomicU64,
     /// 送った子の知らせのうち、終わりの知らせをまだ受け取っていないものの数。
@@ -259,14 +259,14 @@ pub(crate) struct Run {
     pub(crate) placed_jobs: AtomicU64,
     /// 次に置く`Async`のタスクの持ち主を決める数。0から始め、`start`のたびに1つ進めて、worker 0を除く作ったworkerの
     /// 数で割った余りに1を足したものを持ち主にする。`main`を動かすworker 0には`start`でタスクを置かない
-    /// (docs/spec/vm.mdの「`Async`のタスク」)。
+    /// (docs/spec/tasks.mdの「`Async`のタスク」)。
     next_place: AtomicUsize,
     /// 作ったworkerの数で、worker 0を含む。worker 0がworker 1..N-1を作った後、runの最初の命令の前に1回だけ書く。
     /// 作れなかったworkerの欄には置かないためである。
     live: AtomicUsize,
     /// 受け箱が空で待ちに入った worker の番号。重ならない。
     idle: Mutex<Vec<usize>>,
-    /// run の時間の基準。VM が時刻を読む道はこれだけである (docs/spec/vm.md の「時計と driver」)。
+    /// run の時間の基準。VM が時刻を読む道はこれだけである (docs/spec/io.md の「時計と driver」)。
     clock: RunClock,
     /// 監視のスレッドの自己パイプ。監視のスレッドはこれで眠り、シグナルのハンドラ、GUIの閉じる要求、監視を止める側が鳴らす。
     pub(crate) bell: Option<Arc<Doorbell>>,
@@ -274,7 +274,7 @@ pub(crate) struct Run {
     fatal: Mutex<Option<RuntimeError>>,
     /// `Std.Atomic.Counter` の表。`Machine` が持ち、run が終わっても残る。lock を取らずに読み書きする。
     pub(crate) counters: Arc<Counters>,
-    /// run のすべての静止が分け合う、`Op::Job` を待てる長さ (docs/spec/vm.md の「時計と driver」)。
+    /// run のすべての静止が分け合う、`Op::Job` を待てる長さ (docs/spec/io.md の「時計と driver」)。
     pub(crate) job_budget: Duration,
     /// 仕事を待つ期限。run の時間の基準の時刻で、最初の静止が決める。worker ごとに持つと N worker で N 倍待つので、
     /// run に1つだけ置く。
@@ -383,7 +383,7 @@ impl Run {
 
     /// 次に始める`Async`のタスクの持ち主。worker 0を除く作ったworkerをworker 1から順に回り、ほかに作ったworkerが
     /// なければworker 0である。数えるだけの数なのでRelaxedで足し、作った数はworker 0が書いた後の知らせを受けてから
-    /// 読むので、Acquireで足りる (docs/spec/vm.mdの「`Async`のタスク」)。
+    /// 読むので、Acquireで足りる (docs/spec/tasks.mdの「`Async`のタスク」)。
     pub(crate) fn next_owner(&self) -> u32 {
         let live = self.live();
         if live <= 1 {
@@ -394,7 +394,7 @@ impl Run {
 
     /// `start`が新しいタスクを置くworker。固定したタスクはメインのworkerに置く。ほかのタスクは、workerを作ったrunでは
     /// `next_owner`の輪に置き、作らないrunでは呼んだworker `me`に置く。タスクは置いたworkerから動かない
-    /// (docs/spec/vm.mdの「`Async`のタスク」)。
+    /// (docs/spec/tasks.mdの「`Async`のタスク」)。
     pub(crate) fn place_owner(&self, places: bool, me: u32, pinned: bool) -> u32 {
         if pinned {
             self.main() as u32
@@ -412,7 +412,7 @@ impl Run {
 
     /// worker `k` のタスクが新しいハンドルを作る操作を受け付ける worker (host)。本物の時計の run では各 worker が自分の
     /// driver を持つので `k` である。テストの driver の仮想のネットワークは driver ごとにあるので、ほかの run では driver を
-    /// worker 0 の1つに集め、どの worker の操作も worker 0 が driver に出す (docs/spec/vm.md の「時計と driver」)。
+    /// worker 0 の1つに集め、どの worker の操作も worker 0 が driver に出す (docs/spec/io.md の「時計と driver」)。
     pub(crate) fn io_worker(&self, k: usize) -> usize {
         match self.clock {
             RunClock::Real { .. } => k,
@@ -427,7 +427,7 @@ impl Run {
 
     /// 本物の時計の run で、worker `k` (`k` ≥ 1) が最初に要るときに作る driver。run の時間の基準から作るので、どの
     /// worker の driver も同じ時刻を読む。ほかの run では作らず `None` である。渡された driver の run (`Injected`) は
-    /// worker を作らないので、基準から driver を作る道を通らない (docs/spec/vm.md の「時計と driver」)。
+    /// worker を作らないので、基準から driver を作る道を通らない (docs/spec/io.md の「時計と driver」)。
     pub(crate) fn new_driver(&self) -> Option<std::io::Result<MadeDriver>> {
         match self.clock {
             RunClock::Real { .. } => Some(self.clock.driver(None)),
@@ -492,7 +492,7 @@ impl Run {
 
     /// worker `k` が、自分のほかの host の bin に積んだハンドルの印を見て、まだ誰も起こしていなければ host を起こす。
     /// host は自分の待ちと集める地点でしか bin を空にしないためである。集める地点の終わりで、どの lock も持たずに
-    /// 呼ぶ (docs/spec/vm.md の「時計と driver」)。
+    /// 呼ぶ (docs/spec/io.md の「時計と driver」)。
     pub(crate) fn ring_hosts(&self, k: usize) {
         for (h, slot) in self.slots.iter().enumerate() {
             if h != k
@@ -625,7 +625,7 @@ impl Run {
 
     /// メインのworkerの空きの待ちの前半。`park_idle`と同じだが、空きの集まりには入らないので、`pop_idle`が選ぶこと
     /// はない。メインのworkerは眠った形で始まるので、その形では真を返すだけである。最後に眠ったworkerならworker 0を
-    /// 起こす (docs/spec/vm.mdの「メインのworker」)。
+    /// 起こす (docs/spec/scheduler.mdの「メインのworker」)。
     pub(crate) fn park_main(&self, control: &Control, k: usize) -> bool {
         let slot = &self.slots[k];
         let previous = {
@@ -740,7 +740,7 @@ impl Run {
     }
 
     /// runを終わらせる誤りを書く。欄は、どのworkerが書いても最初に書かれた誤りを残し、何も置き換えない
-    /// (docs/spec/vm.mdの「子の誤り」)。
+    /// (docs/spec/scheduler.mdの「子の誤り」)。
     fn set_fatal(&self, error: RuntimeError) {
         lock(&self.fatal).get_or_insert(error);
     }
@@ -784,7 +784,7 @@ impl Drop for Shutdown {
 
 /// runの結果を決める。worker 0の結果がすでに持つ静かでない誤り (先の`settle`が選んだ誤り、`record`より前に返ったworker 0の
 /// 誤り、たとえば`Body::failed`のdriverを作れなかった誤り) を残し、なければ致命的な誤りの欄の誤り、なければworker 0の結果の
-/// 順である。欄はworker 0の成功や静かな結果にも、`exit`の`Stopped(Ended)`にも勝つ (docs/spec/vm.mdの「子の誤り」)。
+/// 順である。欄はworker 0の成功や静かな結果にも、`exit`の`Stopped(Ended)`にも勝つ (docs/spec/scheduler.mdの「子の誤り」)。
 pub(crate) fn settle(
     result: Result<(), RuntimeError>,
     fatal: Option<RuntimeError>,
@@ -823,7 +823,7 @@ pub(crate) fn spawn_workers<'scope, M: Mode, P: Policy + 'scope>(
         let owners_k = owners.clone();
         // worker 0 は run の方針をそのまま使い、worker 1..N-1 は worker ごとの方針を使う
         let policy_k = policy.for_worker(k);
-        // worker 0のほかのworkerは、本体の始めにSIGINTとSIGTERMを塞ぐ (docs/spec/vm.md の「上限と割り込み」)
+        // worker 0のほかのworkerは、本体の始めにSIGINTとSIGTERMを塞ぐ (docs/spec/scheduler.md の「上限と割り込み」)
         match eml_io::spawn_scoped_masked(scope, builder, move || {
             run_worker::<M, P>(
                 code, policy_k, run_k, control_k, owners_k, cells_k, host_k, k, max_depth,
@@ -865,7 +865,7 @@ fn run_worker<M: Mode, P: Policy>(
 
 /// 分かれたrunのメインのworkerの本体。`Machine`を持つスレッドで、worker 0を作った後に動き、自分の`Ctx`を
 /// `run_scheduled`の畳み込みに返す。`ctx`は同じスレッドがworker 0を作る前に作ったものである
-/// (docs/spec/vm.mdの「メインのworker」)。
+/// (docs/spec/scheduler.mdの「メインのworker」)。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_main<M: Mode, P: Policy>(
     code: &CodeBase<M>,
@@ -968,7 +968,7 @@ struct Done {
 /// worker `k` の実行。眠った形で始め、置かれた右の子と仕事を自分の `Scheduler` で動かす。抜けるのは止めるビットか `END` を
 /// 見たときと、致命的な誤りのときである。止めるビットと `END` では何も書かずに、ほかの worker を起こしてから抜ける。
 /// 眠っている worker に止める語を読ませ、自分の確保で立てた `MEMORY` も worker 0 に届けるためである。致命的な誤りは
-/// run の `fatal` に書き、`END` をすべての語に立ててから同じく起こす (docs/spec/vm.md の「子の誤り」)。
+/// run の `fatal` に書き、`END` をすべての語に立ててから同じく起こす (docs/spec/scheduler.md の「子の誤り」)。
 #[allow(clippy::too_many_arguments)]
 fn work<M: Mode, P: Policy>(
     code: &CodeBase<M>,
@@ -994,11 +994,11 @@ fn work<M: Mode, P: Policy>(
     let (error, peak_stack) = crate::vm::work::<ExecWith<M, P>>(code, ctx, &mut sched, &mut counts);
     // 止めるビットと `END` は安全点か空きの待ちでだけ見るので、ここに来た worker は集める地点の途中で抜けておらず、
     // lock の外で行う破棄も終えている。その後に受け箱に届いた知らせを最後に1回だけ見て、走らせるはずの仕事が残って
-    // いれば数える (docs/spec/vm.md の「誤り、止めること、終わり」)
+    // いれば数える (docs/spec/scheduler.md の「誤り、止めること、終わり」)
     let left = quiet(&error) && sched.left_notices();
     // 予約と確定の間には安全点も切り替えも失敗しうる命令もないので、worker が抜けるときの hold は空である。例外は、
     // 予約を書いた `reserve_recv` の行が、続く起こしの処理 (`route` と `schedule`) の内部の誤りで抜けたときだけで、
-    // そのときは品物の語を持ったまま `Scheduler` ごと捨て、回復がヒープを片付ける (docs/spec/vm.md の「channel」)
+    // そのときは品物の語を持ったまま `Scheduler` ごと捨て、回復がヒープを片付ける (docs/spec/tasks.md の「channel」)
     debug_assert!(
         sched.hold.is_none()
             || matches!(
@@ -1017,7 +1017,7 @@ fn work<M: Mode, P: Policy>(
     }
     run.wake_all();
     // driver の静止は取り消しの終わりを待ちうるので、誤りを書いてほかの worker を止めてから行う。`Ctx` を返す前で
-    // あればよい (docs/spec/vm.md の「時計と driver」)
+    // あればよい (docs/spec/io.md の「時計と driver」)
     let kept_pending = sched.retire_driver(quiet);
     Done {
         counts,
@@ -1030,7 +1030,7 @@ fn work<M: Mode, P: Policy>(
 
 /// メインのworkerの仕事。固定したタスクを動かし、走れるものがなければ待つ。worker 1..N-1と同じく`END`か止める
 /// ビットで抜け、致命的な誤りはrunの`fatal`に書く。返す前に自分のdriverを自分のスレッドで静止させる
-/// (docs/spec/vm.mdの「メインのworker」)。
+/// (docs/spec/scheduler.mdの「メインのworker」)。
 #[allow(clippy::too_many_arguments)]
 fn main_work<M: Mode, P: Policy>(
     code: &CodeBase<M>,
@@ -1057,7 +1057,7 @@ fn main_work<M: Mode, P: Policy>(
         crate::vm::main_work::<ExecWith<M, P>>(code, ctx, &mut sched, &mut counts, park);
     let quiet = error.as_ref().is_none_or(quiet);
     // 止めるビットと`END`は安全点か待ちの後でだけ読むので、ここに来たメインのworkerは集める地点の途中で抜けて
-    // いない。その後に受け箱に届いた知らせを最後に1回だけ見る (docs/spec/vm.mdの「誤り、止めること、終わり」)
+    // いない。その後に受け箱に届いた知らせを最後に1回だけ見る (docs/spec/scheduler.mdの「誤り、止めること、終わり」)
     let left = quiet && sched.left_notices();
     if let Some(error) = error.filter(|_| !quiet) {
         run.set_fatal(error);
@@ -1075,7 +1075,7 @@ fn main_work<M: Mode, P: Policy>(
 }
 
 /// 成功した run の、worker を join した後の確かめ。driver が静止させた後にも保留の操作を残していれば driver の誤り、
-/// どれかの worker の受け箱に走らせるはずの知らせが残っていれば内部の誤りである (docs/spec/vm.md の
+/// どれかの worker の受け箱に走らせるはずの知らせが残っていれば内部の誤りである (docs/spec/scheduler.md の
 /// 「誤り、止めること、終わり」)。
 pub(crate) fn end_check(kept_pending: bool, left: bool) -> Result<(), RunFault> {
     if kept_pending {
@@ -1105,7 +1105,7 @@ fn quiet(error: &RuntimeError) -> bool {
 
 impl<P: Policy> Scheduler<P> {
     /// worker 0 の空きの待ち。走れるタスクがないときに呼び、起こされるか driver の待ちが戻ったら `Ok` で戻る。呼ぶ側は
-    /// 戻るたびに止める語を読んで集め直す (docs/spec/vm.md の「タスクとスケジュール」「時計と driver」)。
+    /// 戻るたびに止める語を読んで集め直す (docs/spec/vm.md の「タスクとスケジュール」docs/spec/io.md の「時計と driver」)。
     ///
     /// 手順は4つである。(a) 欄の lock の下で眠った形にして `running` から引く。(b) ほかの worker が動いていれば、
     /// 起こされるまで待つ。最後に眠った worker が worker 0 を起こす。(c) 登録表の1回の区間で、すべての区画の
@@ -1254,7 +1254,7 @@ impl<P: Policy> Scheduler<P> {
     /// デッドロックと仮想の時計は worker 0 が受け持つ。本物の時計の run では、自分の区画に期限があれば driver を作り、
     /// driver を持てば driver で待つ。期限は最後の集める地点が読んだもので、ここでは登録表の lock を取らない。
     /// 待つ間にほかの worker の取り消しが項を外しても、早く起きて集め直すだけである (docs/spec/vm.md の
-    /// 「タスクとスケジュール」「時計と driver」)。
+    /// 「タスクとスケジュール」docs/spec/io.md の「時計と driver」)。
     fn peer_wait(&mut self) -> Result<(), RunFault> {
         let k = self.index;
         let deadline = self.own_deadline.filter(|_| self.run.io_worker(k) == k);
@@ -1281,7 +1281,7 @@ impl<P: Policy> Scheduler<P> {
     }
 
     /// メインのworkerの待ちの前半。空きの集まりに入らずにworker 1..N-1の手順で眠った形にし、眠ったかを返す。本物の
-    /// 時計で自分の区画に期限があれば、先にdriverを作る (docs/spec/vm.mdの「メインのworker」)。
+    /// 時計で自分の区画に期限があれば、先にdriverを作る (docs/spec/scheduler.mdの「メインのworker」)。
     pub(crate) fn main_park(&mut self) -> Result<bool, RunFault> {
         let k = self.index;
         if self.own_deadline.is_some() && self.run.io_worker(k) == k {
@@ -1303,7 +1303,7 @@ impl<P: Policy> Scheduler<P> {
         let until = self
             .own_deadline
             .map(|d| Duration::from_millis(d).saturating_sub(driver.now()));
-        // OSの源を渡せない`Park`は、driverに出した操作の完了を見に、間をおいて`run`を呼ぶ (docs/spec/vm.mdの「メインのworkerの待ち」)
+        // OSの源を渡せない`Park`は、driverに出した操作の完了を見に、間をおいて`run`を呼ぶ (docs/spec/scheduler.mdの「メインのworkerの待ち」)
         let cap = (self.poll.is_none() && driver.pending() > 0).then_some(MAIN_POLL_CAP);
         match (until, cap) {
             (Some(a), Some(b)) => Some(a.min(b)),
@@ -1312,7 +1312,7 @@ impl<P: Policy> Scheduler<P> {
     }
 
     /// driverを持てば、待たずに1回OSを見る。届いた完了は次の集める地点が拾う。`Park`が呼ぶメインのworkerの`run`の
-    /// 始めに使う (docs/spec/vm.mdの「メインのworkerの待ち」)。
+    /// 始めに使う (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
     pub(crate) fn look_once(&mut self) -> Result<(), RunFault> {
         let Some(driver) = self.driver.as_deref_mut() else {
             return Ok(());
@@ -1326,7 +1326,7 @@ impl<P: Policy> Scheduler<P> {
 
     /// メインのworkerの既定の待ち (`Pending::default_wait`)。driverを持てば期限までdriverで待ち、戻ったら起きた形に
     /// なる。完了と期限の来たタイマーは次の集める地点が拾うためである。driverを持たなければ、起こされるまで欄の
-    /// 条件変数で眠る (docs/spec/vm.mdの「メインのworkerの待ち」)。
+    /// 条件変数で眠る (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
     pub(crate) fn main_default_wait(&mut self) -> std::io::Result<()> {
         let k = self.index;
         let deadline = self.own_deadline.filter(|_| self.run.io_worker(k) == k);
@@ -1342,7 +1342,7 @@ impl<P: Policy> Scheduler<P> {
     /// worker `k` (`k` ≥ 1) が抜ける前に、自分の driver を静止させ、`record` なら driver に出したままの記録に、driver が
     /// 返した完了を置く。記録に置くだけで、ヒープには触れない。driver は自分のスレッドで落とし、静止させた後にも保留の
     /// 操作が残っていたかを返す。`Ctx` を返す前に行うので、カーネルとプールのスレッドがヒープに書く操作は残らない
-    /// (docs/spec/vm.md の「誤り、止めること、終わり」「時計と driver」)。
+    /// (docs/spec/scheduler.md の「誤り、止めること、終わり」docs/spec/io.md の「時計と driver」)。
     fn retire_driver(&mut self, record: bool) -> bool {
         let Some(mut driver) = self.driver.take() else {
             return false;
@@ -1362,7 +1362,7 @@ impl<P: Policy> Scheduler<P> {
     /// 返す。実行待ちの列に残った`Entry`、右の子と仕事 (`Child`)、`Place`、
     /// 継続を取り出せる`Wake`を数え、`Joined`、`Cancel`、`Submit`、`CancelIo`、`Completion`と、
     /// もう待っていないセルへの起こしは数えない。登録表は書き換えず、列の項と知らせの語は手放さない。
-    /// 数えたらrunは誤りで終わり、回復がヒープを捨てるからである (docs/spec/vm.mdの「誤り、止めること、終わり」)。
+    /// 数えたらrunは誤りで終わり、回復がヒープを捨てるからである (docs/spec/scheduler.mdの「誤り、止めること、終わり」)。
     pub(crate) fn left_notices(&mut self) -> bool {
         let mut left = false;
         self.run.retain_ready(self.index, |item| {
@@ -1591,7 +1591,7 @@ fn one(p.0: unit) -> tobj {
 
     /// `END` の後、worker 1 が最後に受け箱を見る前に届いた `Place` は、走らせるはずの仕事として数える。数えた run は
     /// 成功しても `a task is left at the end` で終わる。結果を当てる知らせ (`Completion`) は数えない
-    /// (docs/spec/vm.md の「誤り、止めること、終わり」)。スレッドは作らず、worker 1 の抜ける手順を手で動かす。
+    /// (docs/spec/scheduler.md の「誤り、止めること、終わり」)。スレッドは作らず、worker 1 の抜ける手順を手で動かす。
     #[test]
     fn a_notice_after_the_last_collect_is_counted_as_left() {
         let control = Arc::new(Control::new(Limits {
@@ -1640,7 +1640,7 @@ fn one(p.0: unit) -> tobj {
     }
 
     /// workerが3つなら、`start`はworker 1と2に順に置き、`main`を動かすworker 0には置かない。worker 0だけなら持ち主は
-    /// worker 0である (docs/spec/vm.mdの「`Async`のタスク」)。
+    /// worker 0である (docs/spec/tasks.mdの「`Async`のタスク」)。
     #[test]
     fn the_ring_never_places_on_worker_0() {
         let run = Run::new(
@@ -1665,7 +1665,7 @@ fn one(p.0: unit) -> tobj {
     }
 
     /// 仕事を待つ期限は run の最初の静止が決め、後の静止はその残りだけを受け取る。過ぎた後は 0 である
-    /// (docs/spec/vm.md の「時計と driver」)。
+    /// (docs/spec/io.md の「時計と driver」)。
     #[test]
     fn job_wait_shares_one_deadline() {
         let mut run = Run::new(
@@ -1683,7 +1683,7 @@ fn one(p.0: unit) -> tobj {
     }
 
     /// 新しいハンドルを作る操作の host は、本物の時計の run では受け付けた worker、仮想の時計の run では worker 0 である。
-    /// 本物の時計の run だけが worker の driver を基準から作る (docs/spec/vm.md の「時計と driver」)。
+    /// 本物の時計の run だけが worker の driver を基準から作る (docs/spec/io.md の「時計と driver」)。
     #[test]
     fn only_the_real_clock_gives_each_worker_its_own_driver() {
         let real = Run::new(
@@ -1719,7 +1719,7 @@ fn one(p.0: unit) -> tobj {
     }
 
     /// 分かれたrunは、`main`とタスクを動かすworkerの後にメインのworkerの欄を1つ足す。その欄は眠った形で始まるので
-    /// `running`に数えず、起こすと数える (docs/spec/vm.mdの「メインのworker」)。
+    /// `running`に数えず、起こすと数える (docs/spec/scheduler.mdの「メインのworker」)。
     #[test]
     fn a_separate_run_adds_a_parked_main_slot() {
         let run = separate(3, RunClock::Virtual(Arc::default()));
@@ -1743,7 +1743,7 @@ fn one(p.0: unit) -> tobj {
         );
     }
 
-    /// `start`の持ち主の輪はメインのworkerを選ばない (docs/spec/vm.mdの「メインのworker」)。
+    /// `start`の持ち主の輪はメインのworkerを選ばない (docs/spec/scheduler.mdの「メインのworker」)。
     #[test]
     fn placement_never_picks_the_main_worker() {
         let run = separate(3, RunClock::Virtual(Arc::default()));
@@ -1755,7 +1755,7 @@ fn one(p.0: unit) -> tobj {
     }
 
     /// 本物の時計では、メインのworkerも自分のdriverのhostになる。仮想の時計ではworker 0がhostである
-    /// (docs/spec/vm.mdの「時計とdriver」)。
+    /// (docs/spec/io.mdの「時計とdriver」)。
     #[test]
     fn io_worker_gives_the_main_worker_its_own_driver_on_the_real_clock() {
         let real = || RunClock::Real {
@@ -1793,7 +1793,7 @@ fn one(p.0: unit) -> tobj {
         assert_eq!(run.pop_idle(), None);
     }
 
-    /// 最後に眠ったのがメインのworkerなら、眠っていたworker 0を起こす (docs/spec/vm.mdの「メインのworker」)。
+    /// 最後に眠ったのがメインのworkerなら、眠っていたworker 0を起こす (docs/spec/scheduler.mdの「メインのworker」)。
     #[test]
     fn the_main_worker_parking_last_wakes_worker_0() {
         let control = Control::new(Limits::default());
@@ -1837,7 +1837,7 @@ fn one(p.0: unit) -> tobj {
     }
 
     /// 眠っているメインのworkerに知らせを送ると、`Park`のwakerを1回鳴らす。動いている間に届いた知らせは鳴らさない。
-    /// メインのworkerは眠る前に欄のlockの下で受け箱を見るためである (docs/spec/vm.mdの「メインのworkerの待ち」)。
+    /// メインのworkerは眠る前に欄のlockの下で受け箱を見るためである (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
     #[test]
     fn a_notice_to_the_parked_main_worker_rings_its_park_waker() {
         struct Count(std::sync::atomic::AtomicUsize);
@@ -1865,7 +1865,7 @@ fn one(p.0: unit) -> tobj {
 
     /// 固定したタスクの`start`はメインのworkerに置く。分かれたrunではメインのworkerの受け箱に`Place`を送り、合わせたrun
     /// ではworker 0がメインのworkerを兼ねるので、呼んだworker 0が自分で始める。固定しないタスクは輪に置き、固定した
-    /// タスクの数に入れない (docs/spec/vm.mdの「`Async`のタスク」)。
+    /// タスクの数に入れない (docs/spec/tasks.mdの「`Async`のタスク」)。
     #[test]
     fn a_pinned_start_is_placed_on_the_main_worker() {
         for seat in [Seat::Merged, Seat::Separate] {
@@ -1990,7 +1990,7 @@ fn one(p.0: unit) -> tobj {
     /// worker 0 が登録表を読んだ後、読み直す前に、動いていた worker 1 が自分の区画にタイマーを足して眠っても、
     /// デッドロックにしない。worker 0 は先に眠った形になっているので、最後に眠った worker 1 が worker 0 を起こす。
     /// 次の空きの待ちはすべての区画のいちばん早い期限まで仮想の時計を進め、期限の来た区画の持ち主を起こす
-    /// (docs/spec/vm.md の「時計と driver」)。スレッドは作らず、worker 1 の手順をテストの差し込みで行う。
+    /// (docs/spec/io.md の「時計と driver」)。スレッドは作らず、worker 1 の手順をテストの差し込みで行う。
     #[test]
     fn a_timer_added_by_worker_1_before_it_parks_is_not_a_deadlock() {
         let control = Arc::new(Control::new(Limits {

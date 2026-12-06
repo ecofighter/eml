@@ -23,13 +23,13 @@
 
 - `sched-core`: `eml_steps` with `idle::step`, `verdict::step`, `Sleepers`, `Open` and their specs; the explorer.
 - `jit-tasks`, `vm-retire`, `jit-repl`: the kernels as these stages leave them; the proof is over the step functions at the base.
-- Notes from `jit-tasks` (its fix `Hold a rise of the main worker while worker 0 advances the clock`, runtime.md 「判定」「時計」「メインのworkerの待ち」; and its whole-branch review), for PR-1's invariant on paper and PR-2's model:
+- Notes from `jit-tasks` (its fix `Hold a rise of the main worker while worker 0 advances the clock`, scheduler.md 「判定」「時計」「メインのworkerの待ち」; and its whole-branch review), for PR-1's invariant on paper and PR-2's model:
   - The explorer has no clock value (testing.md 「`eml_steps`の検証」), so it does not check that no worker is counted when `Advance` jumps the virtual clock. A model of that fact needs `Advance` as two transitions: the driver's wait with no deadline (a completion or a rung waker ends it without advancing), then the hold of the main worker after `running` is read again in its slot section (`Run::hold_main`) and the jump; the main worker's `Run::rise` waits while the hold is set, and the hold ends after the collect (`Run::free_main`).
   - A worker among 1..N-1 woken by `wake_due` can race a scheduled signal that fires in the same millisecond; PR-1 states the race on paper, and PR-2's model has it or the proof covers it.
 
 ## 4. Decisions
 
-- 01 §14.1 P-4b; the proof is tied to the code by using the shipped functions' specs as `next` (01 §14.1 "How the proofs are tied to the code"); ST-1..ST-3 stay trust items of runtime.md 「信頼の一覧」.
+- 01 §14.1 P-4b; the proof is tied to the code by using the shipped functions' specs as `next` (01 §14.1 "How the proofs are tied to the code"); ST-1..ST-3 stay trust items of scheduler.md 「信頼の一覧」.
 
 ## 5. Units (in order)
 
@@ -45,7 +45,7 @@
 
 ## 7. docs/spec sections written
 
-runtime.md 「信頼の一覧」 (what P-4b proves and what stays trusted); docs/future/verification.md (the scheduler's kernels as the precedent of a proved leaf crate, if not already written by `sched-core`).
+scheduler.md 「信頼の一覧」 (what P-4b proves and what stays trusted); docs/future/verification.md (the scheduler's kernels as the precedent of a proved leaf crate, if not already written by `sched-core`).
 
 ## 8. Acceptance checks
 

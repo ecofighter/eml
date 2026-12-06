@@ -1,5 +1,5 @@
 //! 分かれたrun (`Seat::Separate`) の形。`Machine`を持つスレッドはメインのworkerで、`main`はrunが作るworker 0で
-//! 動く (docs/spec/vm.mdの「メインのworker」)。
+//! 動く (docs/spec/scheduler.mdの「メインのworker」)。
 
 use std::sync::Arc;
 
@@ -33,7 +33,7 @@ fn internal(result: Result<eml_vm::Finished, RuntimeError>) -> &'static str {
 }
 
 /// セッションの根に触れるコードは、メインのworkerを別のスレッドに置くrunでは動かない。根が、落としたメインのworkerの
-/// ヒープを指しうるためである (docs/spec/vm.mdの「誤り、止めること、終わり」)。
+/// ヒープを指しうるためである (docs/spec/scheduler.mdの「誤り、止めること、終わり」)。
 #[test]
 fn a_separate_run_refuses_session_roots() {
     let program = trusted(
@@ -56,7 +56,7 @@ fn keep() -> unit {
 }
 
 /// 渡されたdriverは作ったスレッドを離れられないので、分かれたrunは拒む。driverはworker 0が自分で作る
-/// (docs/spec/vm.mdの「時計と driver」)。
+/// (docs/spec/io.mdの「時計と driver」)。
 #[test]
 fn a_separate_machine_refuses_an_injected_driver() {
     let program = eml_test_support::lir(HELLO);
@@ -89,7 +89,7 @@ main () =
 /// 本物の時計では両方のrunが終わることを確かめる。時刻を読むライブラリの関数はないので、時間の基準が続くことは
 /// 仮想の時計の予定のシグナルで見る。予定の期限は基準の始まりから数えるので、1回目のrunが時計を10まで進めた後の
 /// 2回目のrunでは、期限15のシグナルが2回目の`sleep_ms 10` (期限20) の前に届いて割り込む。基準を作り直していれば、
-/// 2回目のrunは期限15の前に終わる (docs/spec/vm.mdの「時計と driver」)。
+/// 2回目のrunは期限15の前に終わる (docs/spec/io.mdの「時計と driver」)。
 #[test]
 fn a_separate_machine_runs_twice() {
     let program = eml_test_support::lir(SLEEP);

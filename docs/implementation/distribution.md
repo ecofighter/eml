@@ -58,7 +58,7 @@ emlはMicrosoftのファイルを何も配らない。bootstrapのDLLも、`.win
 
 - 組んだマシンで動かすだけなら、linkerが付けるad-hocの署名で足りる
 - バイナリを配る作者は、Developer IDの証明書で署名し、hardened runtimeとsecure timestampを付け、公証 (notarization) を受ける。裸の実行ファイルをzipに入れて出すので、公証の票をバイナリに貼る (staple) ことはできず、Gatekeeperは公証をオンラインで確かめる
-- `cranelift-jit`は`MAP_JIT`を使わないので、hardened runtimeで署名した`eml`は、Cの関数の橋渡しを作れない ([VM](../spec/vm.md) の「橋渡しの関数」)
+- `cranelift-jit`は`MAP_JIT`を使わないので、hardened runtimeで署名した`eml`は、Cの関数の橋渡しを作れない ([ネイティブの実行系](../spec/native.md) の「橋渡しの関数」)
 
 ## AOTの出力
 

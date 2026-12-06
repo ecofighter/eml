@@ -1,6 +1,6 @@
 //! `Std.Gui`をstubのbackendで動かす。GUIの`Park`はメインのworkerの1回の待ちの中でネイティブのループを回す。runの外の
 //! 待ちの印は`want_gui_raw`が立て、手放した`Ui`の回収か、開く前の取り消しか、作るときの誤りが下ろす
-//! (docs/spec/stdlib.mdの「`Std.Gui`」、docs/spec/vm.mdの「GUIのPark」)。
+//! (docs/spec/stdlib.mdの「`Std.Gui`」、docs/spec/native.mdの「GUIのPark」)。
 
 use std::sync::Arc;
 use std::thread::ThreadId;
@@ -232,7 +232,7 @@ fn with_app(main: &str) -> String {
 }
 
 /// 1つの固定したタスクが続けて2回`Gui.run`する。2回目の`want_gui_raw`は1回目の`Ui`の回収より先に同じ`run`の中で
-/// 動くので、回収は印を下ろさず、2つのGUIは1つの期間になる (docs/spec/vm.mdの「GUIのPark」)。`main`から別々に
+/// 動くので、回収は印を下ろさず、2つのGUIは1つの期間になる (docs/spec/native.mdの「GUIのPark」)。`main`から別々に
 /// 呼ぶと回収が先になりうるので、この形で数を決める。
 #[test]
 fn two_sequential_runs_share_one_loop_and_one_holds_period() {

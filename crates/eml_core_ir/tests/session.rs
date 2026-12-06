@@ -1,4 +1,4 @@
-//! REPL の入力の変換 (docs/spec/object-model.md の「セッションの根」、「名前」、「実行と表示」)。
+//! REPL の入力の変換 (docs/spec/object-model.md の「セッションの根」)。
 
 use crate::common::{function, session_core_text, session_lir, session_lir_text};
 use eml_core_ir::Pass;

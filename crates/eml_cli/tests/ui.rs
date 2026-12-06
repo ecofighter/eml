@@ -1468,7 +1468,7 @@ fn limit_depth_native() {
 }
 
 /// seedの方針は、準備のできた2つのタスクの順を入れ替えうる。入れ替えたrunは`Finished.reorders`に数える。逐次の
-/// runは入れ替えず、数えない (docs/spec/runtime.mdの「workerのループ」)。
+/// runは入れ替えず、数えない (docs/spec/scheduler.mdの「workerのループ」)。
 #[test]
 fn a_seed_reorders_two_ready_tasks() {
     let source = "import Async (Async)\n\nmain : Unit -> <IO, Panic, Async> Unit\nmain () =\n  let a = Async.start (fn () -> println \"a\")\n  let b = Async.start (fn () -> println \"b\")\n  Async.await a\n  Async.await b\n";

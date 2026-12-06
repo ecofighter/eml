@@ -65,7 +65,7 @@ impl Monitor {
             .name("eml-monitor".to_string())
             .stack_size(STACK);
         // SIGINT と SIGTERM が監視のスレッドに届くと、VM のスレッドの待っている読みに `EINTR` が来なくなる
-        // (docs/spec/vm.md の「上限と割り込み」)
+        // (docs/spec/scheduler.md の「上限と割り込み」)
         let thread = eml_io::spawn_masked(builder, move || watch_loop(&relay, &shared)).ok()?;
         Some(Monitor {
             watch,

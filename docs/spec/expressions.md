@@ -374,7 +374,7 @@ line_counts paths =
   List.map Async.await tasks
 ```
 
-`use _ <- Async.scope`は、ブロックの残りを本体のラムダとして`Async.scope`に渡す(上の「`use`」)。`line_counts`はファイルごとにタスクを1つ始め、始めた順に結果を待つ。タスクは1つのworkerの上で切り替えて動く([VM](vm.md)の「`Async`のタスク」)。
+`use _ <- Async.scope`は、ブロックの残りを本体のラムダとして`Async.scope`に渡す(上の「`use`」)。`line_counts`はファイルごとにタスクを1つ始め、始めた順に結果を待つ。タスクは1つのworkerの上で切り替えて動く([タスク](tasks.md)の「`Async`のタスク」)。
 
 ## 型の明示
 

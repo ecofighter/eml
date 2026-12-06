@@ -17,16 +17,16 @@ pub enum RunFault {
     Stopped(Stop),
     /// verifier を通った IR では起きないはずの誤り。
     Internal(&'static str),
-    /// 実行待ちのタスクも時間の待ちもないのに、終わっていないタスクがある (docs/spec/vm.md の「時計と driver」)。
+    /// 実行待ちのタスクも時間の待ちもないのに、終わっていないタスクがある (docs/spec/io.md の「時計と driver」)。
     Deadlock,
-    /// I/O の driver を作れなかったか、driver が壊れた (docs/spec/vm.md の「時計と driver」)。
+    /// I/O の driver を作れなかったか、driver が壊れた (docs/spec/io.md の「時計と driver」)。
     Driver(String),
-    /// メインのworkerの`Park`が、自分の待ちの誤りを返した (docs/spec/vm.mdの「メインのworkerの待ち」)。
+    /// メインのworkerの`Park`が、自分の待ちの誤りを返した (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
     Park(String),
 }
 
 /// `quiesce`の後にもdriverが保留の操作を残したときの、`RunFault::Driver`の文。そのdriverはどのヒープにも触れる前に
-/// 落とす (docs/spec/vm.mdの「時計と driver」)。
+/// 落とす (docs/spec/io.mdの「時計と driver」)。
 pub const KEPT_PENDING: &str = "the driver kept pending ops after quiesce";
 
 /// デッドロックの文言。関数の名前と位置は内部のコードとスケジュールで変わるので付けない。
@@ -136,7 +136,7 @@ impl RuntimeError {
     /// 持つ失敗`Fault::Engine`の後と、回復が失敗した後は、ヒープを信用できない。driverの誤りの後は、その`Machine`の
     /// I/Oを信用することも続けることもできない。
     /// driverを作れなかったときも、その`Machine`ではI/Oを動かせないので同じに扱う。REPLはこの後の入力を受け付けない
-    /// (docs/spec/vm.mdの「追記」と「時計と driver」)。
+    /// (docs/spec/vm.mdの「追記」とdocs/spec/io.mdの「時計と driver」)。
     pub fn is_broken(&self) -> bool {
         matches!(
             self,

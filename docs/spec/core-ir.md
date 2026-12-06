@@ -74,7 +74,7 @@
 - 構造体の型の `con` は `struct(S)` の変数を束縛する。引数は形のフィールドの Repr と比べる正確な位置で、配置の宣言した Repr とは比べない
 - 構造体の値を分けるのは、いつも `unpack` である。束縛するフィールドの Repr と印は、形のものになる。構造体の変数はタグの `switch` の scrutinee にならない
 - `with_args` の extern (`Std.FileIn`、`Std.Stdin`、`Std.Proc` のそれぞれ5つの読み、`Std.MutArray.read`、`length`、`Std.MutUnboxedArray.length` と2つの `read`、`Std.Async.task_cell`、`op_ready`、`job_cell`、`Std.Net.op_listener`、`op_stream`、`op_outcome`、`op_done`、`local_port`、`peer_addr`、`Std.Tls.pull_tls`、`read_plain`、`status`、`error_message`、`line_ready`、`take_line`) が作る組も、条件を満たせば構造体になる (下の「組を返す extern」)
-- エントリの関数 `entry$<名前>` の `ret` は値1つにする。エントリの値の型が構造体なら `ret` を `obj` にし、box の挿入が箱に入れる。VM の `Finish` は値を1つだけ受けるためである ([VM](vm.md) の「誤り、止めること、終わり」)
+- エントリの関数 `entry$<名前>` の `ret` は値1つにする。エントリの値の型が構造体なら `ret` を `obj` にし、box の挿入が箱に入れる。VM の `Finish` は値を1つだけ受けるためである ([スケジューラ](scheduler.md) の「誤り、止めること、終わり」)
 - 型から決める構造体 (`StructTypes`) と、型を持たない組 (`with_args` の組と、`optimize` の状態を渡す形の複製が返す組) は、同じ語の数と `unit` の条件 (`MAX_STRUCT_WORDS`) で決める。型を持たない組の形は `tuple_struct` が作る
 
 ### Kind の印
@@ -266,7 +266,7 @@ Perceus は、`unr` でない変数に `decref` を置く所がある。V1 と�
 - translate は、命令を出すそれぞれの所で、コンストラクタか型から配置を決める。値の型からは決めない。配置は最初に使った順に表に入れる。translate の後のパス (EP と LIR のパス) は表を変えないので、使われなくなった配置が残ることがある。番号は1回の変換の中だけで意味を持つ。VM は実行時に配置の番号を使わないので、REPL の追記も配置の番号を引き直さない ([VM](vm.md) の「追記」)
 - extern が作るデータは、比べる extern と `Std.Env.has`、`Prelude.shows_minus`、`Std.Float.can_parse` の `Bool`、`compare` の extern の `Ordering` である。`Bool` は機械の定数 `FALSE` と `TRUE` で、`Ordering` は `LT`、`EQ`、`GT` で作る。そのタグが `Prelude.Bool` と `Prelude.Ordering` の宣言の順と合うことを、テストが確かめる。そのため、extern の行は配置を持たない。組は extern が作らず、`with_args` の行の組は translate が作る (下の「組を返す extern」)。名前的なデータ (`List`、`Option`、`Result`) は extern が作らず、標準ライブラリの eml が包む ([標準ライブラリ](stdlib.md) の「extern の境界」)
 - 名前付きのレコードは、ほかの `data` と同じく、型ごとの配置に入る。名前付きのフィールドを持つコンストラクタも、フィールドの名前は持たず、宣言の順のフィールドの Repr の列を持つ
-- C の関数の表 (`Program.c_functions`) とハンドルの型の表 (`Program.c_handles`) には、プログラムが使う C の関数と、それが受けるか返すハンドルの型だけが入る。どちらも、translate が最初に使った順に並ぶ。使わない `extern "C"` の宣言は表に入らないので、つながない ([VM](vm.md) の「ライブラリと記号」)。行は、型検査が確かめた宣言の形と属性から作る。名前は、宣言したモジュールの名前で修飾した正式な名前 (`Main.cos`、`Main.Solver`) で、エントリのモジュールでも修飾する。REPL のセッションの宣言だけは、ほかの item と同じく中段の名前 (`f`、`f#2`) にする (下の「REPL の入力」)。C の関数は自分を宣言したモジュールの `link` の並びを、ハンドルの型は型を宣言したモジュールの `link` の並びを写して持つ
+- C の関数の表 (`Program.c_functions`) とハンドルの型の表 (`Program.c_handles`) には、プログラムが使う C の関数と、それが受けるか返すハンドルの型だけが入る。どちらも、translate が最初に使った順に並ぶ。使わない `extern "C"` の宣言は表に入らないので、つながない ([ネイティブの実行系](native.md) の「ライブラリと記号」)。行は、型検査が確かめた宣言の形と属性から作る。名前は、宣言したモジュールの名前で修飾した正式な名前 (`Main.cos`、`Main.Solver`) で、エントリのモジュールでも修飾する。REPL のセッションの宣言だけは、ほかの item と同じく中段の名前 (`f`、`f#2`) にする (下の「REPL の入力」)。C の関数は自分を宣言したモジュールの `link` の並びを、ハンドルの型は型を宣言したモジュールの `link` の並びを写して持つ
 
 ### 組を返す extern
 
@@ -280,7 +280,7 @@ Perceus は、`unr` でない変数に `decref` を置く所がある。V1 と�
 - `Std.FileOut`、`Std.Stdout`、`Std.Stderr` の書き込み (`write`、`write_bytes`、`write_line`) は、書くデータを借り、ハンドルを消費して同じハンドルを返す。結果がハンドルそのものなので、組を返さず、`with_args` を持たない
 - 利用者の C の行は、`lin` の引数 (`MutUnboxedArray` とハンドル) をすべて借り、その位置を引数の順に `with_args` に持つ ([LIR](lir.md) の「extern の行」)。`lin` の引数があれば、宣言の型は `(R, lin の引数の型を引数の順に)` の組を返し、`R` が `Unit` でも組の先頭に置く。`lin` の引数がなければ `R` を返し、`with_args` は空である。C は借りた配列に書き込むので、呼んだ後の `con` が組に入れる配列は、C が書いた中身を持つ
 - translate は、`with_args` を持つ行の引数のそろった呼び出しを、行の結果を束縛する `extern` 命令と、その結果の後ろに `with_args` の引数を順に並べて組にする `con` にする。`with_args` が `[k]` の std の行では、`let t.1: int = extern Std.MutArray.read(m.0, 0)` と `let d.2: (,){int, obj lin} lin = con (,) #0(t.1, m.0)` の形である。組が構造体にならない型なら、`d.2` は `obj` である。extern は m.0 を借りるだけなので、m.0 を消費するのは `con` だけである。C の行の組は、`lin` の引数の数より1つ大きい。配列とハンドルを借りる `fill : MutUnboxedArray Float -> Solver -> Int -> <IO> (Unit, MutUnboxedArray Float, Solver)` は、`let t.3: unit = extern Main.fill(t.2, t.1, 1)` と `let d.4: (,,){unit, obj lin, obj lin} lin = con (,,) #0(t.3, t.2, t.1)` になる。`$externN` も同じ形の本体を持つ。どちらも同じ関数 (`ProgramBuilder::extern_call`) が作る
-- `blocking` の C の行の飽和した呼び出しは、受け付け、`Std.Async.io_wait`、組の `unpack`、取り出しの4つの文に下ろす ([VM](vm.md) の「`blocking` の呼び出し」)。`count : String -> Int -> <IO, Async> Int` の `count s 3` は、`let op.2: int = extern submit Main.count(s.0, 3)`、`let r.3: (,){enum, int} lin = call Std.Async.io_wait(op.2)`、`unpack r.3 (,) #0(w.4: enum, op.5: int)`、`let t.6: int = extern take Main.count(op.5, w.4, s.0)` になる。`submit` と `take` は名前の前の修飾のない語で、std の extern の名前と取り違えない。Core IR と LIR のテキストは同じ形で書いて読む。受け付けは C の引数をすべて借り、取り出しは記録の番号と `Wake` に続けて物体の引数を借りる。取り出しの行の `with_args` は C の行の `lin` の引数の位置なので、`lin` の引数があれば、取り出しの後に上と同じ `con` で組を作り、組の配列は C が書いた中身を持つ。`io_wait` の結果 `(Wake, OpId)` は構造体で、translate は型を持たない組の形 `[(enum, unr), (int, unr)]` で同じ構造体を作る。`io_wait` は `RuntimeEntry::IoWait` なので、translate は名前で引く。`blocking` の行の `$externN` は、受け付けと取り出しの間で止まるので yield する
+- `blocking` の C の行の飽和した呼び出しは、受け付け、`Std.Async.io_wait`、組の `unpack`、取り出しの4つの文に下ろす ([ネイティブの実行系](native.md) の「`blocking` の呼び出し」)。`count : String -> Int -> <IO, Async> Int` の `count s 3` は、`let op.2: int = extern submit Main.count(s.0, 3)`、`let r.3: (,){enum, int} lin = call Std.Async.io_wait(op.2)`、`unpack r.3 (,) #0(w.4: enum, op.5: int)`、`let t.6: int = extern take Main.count(op.5, w.4, s.0)` になる。`submit` と `take` は名前の前の修飾のない語で、std の extern の名前と取り違えない。Core IR と LIR のテキストは同じ形で書いて読む。受け付けは C の引数をすべて借り、取り出しは記録の番号と `Wake` に続けて物体の引数を借りる。取り出しの行の `with_args` は C の行の `lin` の引数の位置なので、`lin` の引数があれば、取り出しの後に上と同じ `con` で組を作り、組の配列は C が書いた中身を持つ。`io_wait` の結果 `(Wake, OpId)` は構造体で、translate は型を持たない組の形 `[(enum, unr), (int, unr)]` で同じ構造体を作る。`io_wait` は `RuntimeEntry::IoWait` なので、translate は名前で引く。`blocking` の行の `$externN` は、受け付けと取り出しの間で止まるので yield する
 - 組を受けてすぐ開く所 (`let (v, m) = MutArray.read m i`) では、最適化の既知のコンストラクタ (下の「既知のコンストラクタ」) で組が消え、確保が残らない。組が構造体なら、既知のコンストラクタに頼らなくても確保がない
 
 ### 変換の規則
@@ -889,7 +889,7 @@ EPは、使うときだけ次の関数をプログラムに1つずつ足す。�
 | `rewind$` | `h`、`ret`、`s`、`κ`、`v` | `resume$(h, ret, κ, v, s)`を末尾で呼ぶ |
 | `mask$[items]` | `κ`、`v` | 下の「`mask` の包み」。`mask` の項目の並びごとに1つ作り、名前に項目を書く (`mask$[State]`、`mask$[Yield@1]`) |
 
-名前は `eml_lir` の定数 (`EP_ID` などと、`mask$[` の頭の `EP_MASK_PREFIX`) で、補助の関数かは `eml_lir::ep_helper` が名前だけで決める。これらの関数のエントリの `evv` は、利用者のプログラムのどの地点の `evv` でもない。そのため、VM のタスクの上限はそこでは起こさない ([VM](vm.md) の「タスクの上限」)。名前だけで決めるので、エントリの `evv` がプログラムの地点のものでない関数を EP に足すときは、その名前を定数と `ep_helper` に足す。どのパスも補助の関数を別の名前で写してはいけない。`compose$$uniform` のような写しは上限を起こす関数に分類され、そのエントリで起こしてしまう。今は補助の関数がどれも一様な `tobj` を返すので、box の挿入は写しを作らない。名前の組と写しのないことは `crates/eml_vm/tests/codegen.rs` の `the_ep_helpers_are_compiled_under_their_names` が確かめる。
+名前は `eml_lir` の定数 (`EP_ID` などと、`mask$[` の頭の `EP_MASK_PREFIX`) で、補助の関数かは `eml_lir::ep_helper` が名前だけで決める。これらの関数のエントリの `evv` は、利用者のプログラムのどの地点の `evv` でもない。そのため、VM のタスクの上限はそこでは起こさない ([ネイティブの実行系](native.md) の「タスクの上限」)。名前だけで決めるので、エントリの `evv` がプログラムの地点のものでない関数を EP に足すときは、その名前を定数と `ep_helper` に足す。どのパスも補助の関数を別の名前で写してはいけない。`compose$$uniform` のような写しは上限を起こす関数に分類され、そのエントリで起こしてしまう。今は補助の関数がどれも一様な `tobj` を返すので、box の挿入は写しを作らない。名前の組と写しのないことは `crates/eml_vm/tests/codegen.rs` の `the_ep_helpers_are_compiled_under_their_names` が確かめる。
 
 補助の関数の中の `apply` (κ、c、`ret`、節の本体を呼ぶもの) は、どれも `yields` の印を立てる。`apply` はどれも一様で、呼ばれる関数の `split` 以降の一様な位置と合う ([LIR](lir.md) の「関数の ABI」)。
 

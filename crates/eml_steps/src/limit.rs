@@ -1,11 +1,11 @@
-//! 安全点で、深さが今の上限を超えたときの判定 (docs/spec/vm.mdの「タスクの上限」)。
+//! 安全点で、深さが今の上限を超えたときの判定 (docs/spec/native.mdの「タスクの上限」)。
 
 #[allow(unused_imports)]
 use vstd::prelude::*;
 
 verus! {
 
-/// 動いているコードの上限の状態 (docs/spec/vm.mdの「タスクの上限」の表)。
+/// 動いているコードの上限の状態 (docs/spec/native.mdの「タスクの上限」の表)。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Limit {
     Stops,
@@ -40,7 +40,7 @@ pub enum Hit {
     Raise,
 }
 
-/// ネイティブの安全点に当てはめたdocs/spec/vm.mdの「タスクの上限」の手順。ネイティブの安全点はどれも関数のエントリなので、
+/// ネイティブの安全点に当てはめたdocs/spec/native.mdの「タスクの上限」の手順。ネイティブの安全点はどれも関数のエントリなので、
 /// エントリでない安全点の手順はない。本物のスタックからは食い違わない`Probe`だけが来るが、食い違うもの (`over_real`でない
 /// `beyond_grace`) にも結果を返すので、呼び手が満たす前提はない。
 pub open spec fn hit_spec(p: Probe) -> Hit {
@@ -116,7 +116,7 @@ pub proof fn hit_keeps_the_rules(p: Probe)
 mod tests {
     use super::{Hit, Limit, Probe, Site, hit};
 
-    // docs/spec/vm.mdの「タスクの上限」の表の状態ごとに1行を確かめ、VMの写しとこちらがずれたら分かるようにする
+    // docs/spec/native.mdの「タスクの上限」の表の状態ごとに1行を確かめ、VMの写しとこちらがずれたら分かるようにする
     #[test]
     fn the_three_rows_of_the_spec_table() {
         let probe = |class, beyond_grace, over_real| Probe {

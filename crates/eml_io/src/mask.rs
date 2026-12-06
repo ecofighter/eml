@@ -1,5 +1,5 @@
 //! VMのスレッド (`eml run`ではworker 0) のほかのすべてのスレッドでSIGINTとSIGTERMを塞ぎ、2つのシグナルをそのスレッド
-//! だけに届ける (docs/spec/vm.mdの「上限と割り込み」)。新しいスレッドは自分の本体の始めに2つを塞いで外さないので、
+//! だけに届ける (docs/spec/scheduler.mdの「上限と割り込み」)。新しいスレッドは自分の本体の始めに2つを塞いで外さないので、
 //! それを作ったスレッドは、worker 0も含め、塞がない。SIGSEGVなどの同期のシグナルを塞ぐと動きが未定義になるので、塞ぐのは
 //! この2つに限る。
 
@@ -9,7 +9,7 @@
 const SIGNALS: [libc::c_int; 2] = [libc::SIGINT, libc::SIGTERM];
 
 /// 生きている間2つのシグナルを塞ぐ。落とすと、塞ぐ前の集合に戻す。`eml_vm::execute`を呼んだスレッドは、worker 0が
-/// 最初の命令を動かす前からworker 0をjoinし終えるまで、これで塞ぐ (docs/spec/vm.mdの「上限と割り込み」)。
+/// 最初の命令を動かす前からworker 0をjoinし終えるまで、これで塞ぐ (docs/spec/scheduler.mdの「上限と割り込み」)。
 #[cfg(all(unix, not(miri)))]
 pub struct Masked {
     old: libc::sigset_t,
@@ -177,7 +177,7 @@ pub(crate) fn block_for_good() {
 
 /// `body`を動かす前にSIGINTとSIGTERMを塞ぐスレッドを始める。呼んだスレッドの塞ぎには触れないので、worker 0は
 /// スレッドを始める間も2つのシグナルを受けられる。監視のスレッド、driverのプールと名前の解決のスレッド、
-/// `CaptureHost`の読むスレッドがこれで始まる (docs/spec/vm.mdの「上限と割り込み」)。unixでないOSでは、ふつうの
+/// `CaptureHost`の読むスレッドがこれで始まる (docs/spec/scheduler.mdの「上限と割り込み」)。unixでないOSでは、ふつうの
 /// `spawn`と同じである。
 pub fn spawn_masked<F, T>(
     builder: std::thread::Builder,

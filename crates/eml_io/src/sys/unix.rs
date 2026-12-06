@@ -1,4 +1,4 @@
-//! epoll と kqueue に共通の backend (docs/spec/vm.md の「時計と driver」)。fd ごとの状態 (読みの記憶、向きごとの
+//! epoll と kqueue に共通の backend (docs/spec/io.md の「時計と driver」)。fd ごとの状態 (読みの記憶、向きごとの
 //! 待ち手、接続中の印、世代) を行の表に持ち、`start` 1回で歩の1回の試みだけを OS に出す。ソケットとパイプの親の端は
 //! どれも非ブロックで、1回だけ edge で登録して以後変えない。子の終わりの待ちは核のハンドルを持たない行に置く。OS ごとの
 //! ファイルは `Poller` の登録、待ち、起こしだけを持つ。
@@ -33,7 +33,7 @@ const RECV: c_int = libc::MSG_DONTWAIT;
 const PEEK: c_int = libc::MSG_PEEK | libc::MSG_DONTWAIT;
 #[cfg(target_os = "linux")]
 const SEND: c_int = libc::MSG_NOSIGNAL | libc::MSG_DONTWAIT;
-// Apple はソケットに SO_NOSIGPIPE を立てる (docs/spec/vm.md の「時計と driver」)
+// Apple はソケットに SO_NOSIGPIPE を立てる (docs/spec/io.md の「時計と driver」)
 #[cfg(target_vendor = "apple")]
 const SEND: c_int = libc::MSG_DONTWAIT;
 
@@ -240,7 +240,7 @@ fn write_result(r: &mut Row, key: OpKey, result: io::Result<Outcome>) -> Start {
 
 /// 貸された記憶へ受ける。`RawBuf` のポインタを読むのはこの関数と `send_raw` だけで、slice は作らない。
 fn recv_raw(fd: BorrowedFd<'_>, buf: RawBuf, flags: c_int) -> io::Result<usize> {
-    // SAFETY: `RawBuf` の約束 (docs/spec/vm.md の「時計と driver」) により、`start` の間 `buf` は `cap` バイトの一意の
+    // SAFETY: `RawBuf` の約束 (docs/spec/io.md の「時計と driver」) により、`start` の間 `buf` は `cap` バイトの一意の
     // 記憶を指す。カーネルは `cap` バイトまでしか書かず、呼び出しは同期なので、戻った後にポインタを持たない
     let n = syscall(|| unsafe { libc::recv(fd.as_raw_fd(), buf.ptr().cast(), buf.cap(), flags) })?;
     Ok(n as usize)
@@ -264,7 +264,7 @@ fn read_raw(fd: BorrowedFd<'_>, buf: RawBuf) -> io::Result<usize> {
 }
 
 /// 貸された記憶からパイプの端へ1回書く。読む側が閉じていれば `EPIPE` で、プロセスは SIGPIPE を無視するので
-/// シグナルでなく `BrokenPipe` の誤りになる (docs/spec/vm.md の「時計と driver」)。
+/// シグナルでなく `BrokenPipe` の誤りになる (docs/spec/io.md の「時計と driver」)。
 fn write_raw(fd: BorrowedFd<'_>, buf: RawBuf) -> io::Result<usize> {
     let len = buf.cap().min(FILE_IO_LIMIT);
     // SAFETY: `send_raw` と同じく、`start` の間 `buf` は `cap` バイトの読める記憶を指す。カーネルは読むだけで、
@@ -348,7 +348,7 @@ fn read_file(fd: RawFd, buf: RawBuf) -> io::Result<usize> {
     let len = buf.cap().min(FILE_IO_LIMIT);
     // SAFETY: `RawBuf` の約束により、仕事が答えるまで `buf` は `cap` バイトの一意の記憶を指し、核は仕事が終わるまで
     // `fd` を閉じない。仕事はプールの列の mutex を通ってこのスレッドへ来て、答えは受け箱の mutex を通って戻るので、
-    // 貸す側の読みと確定はこの書きの後になる (docs/spec/vm.md の「時計と driver」)。カーネルは `len <= cap` バイトまで書く
+    // 貸す側の読みと確定はこの書きの後になる (docs/spec/io.md の「時計と driver」)。カーネルは `len <= cap` バイトまで書く
     let n = syscall(|| unsafe { libc::read(fd, buf.ptr().cast(), len) })?;
     Ok(n as usize)
 }
@@ -639,7 +639,7 @@ impl<P: Poller> Unix<P> {
             return Start::Done(Ok(Outcome::Size(0)));
         }
         // kqueue は1つの子の登録を pid で1つしか持てず、2つ目の登録が1つ目を上書きする。そのため1つの driver に
-        // 保留の待ちは子ごとに1つまでと決めてある (docs/spec/vm.md の「時計と driver」)
+        // 保留の待ちは子ごとに1つまでと決めてある (docs/spec/io.md の「時計と driver」)
         debug_assert!(
             self.waits.values().all(|w| w.pid != process.0),
             "a second pending wait on one child"
@@ -776,7 +776,7 @@ impl<P: Poller> Unix<P> {
         let Some(peer) = from_storage(&storage, len) else {
             return Start::Done(Err(io::Error::other("the peer has no IP address")));
         };
-        // 登録は最初に使う worker の driver が `adopt` で行う (docs/spec/vm.md の「時計と driver」)
+        // 登録は最初に使う worker の driver が `adopt` で行う (docs/spec/io.md の「時計と driver」)
         Start::Done(Ok(Outcome::Accepted {
             sock: RawSocket::new(fd),
             peer,

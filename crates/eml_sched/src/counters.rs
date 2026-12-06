@@ -1,4 +1,4 @@
-//! `Std.Atomic.Counter`の表 (docs/spec/runtime.mdの「`Std.Atomic`の数の表」)。プロセスに1つの`static`の表で、その欄
+//! `Std.Atomic.Counter`の表 (docs/spec/scheduler.mdの「`Std.Atomic`の数の表」)。プロセスに1つの`static`の表で、その欄
 //! は、動かず空けない塊にある。
 
 use std::sync::OnceLock;
@@ -53,7 +53,7 @@ pub fn new(n: i64) -> Result<Counter, RunFault> {
     TABLE.push(n).map(Counter)
 }
 
-/// `new`が渡した語`word`の`Counter`。ほかの語では`None`である (docs/spec/runtime.mdの「`Std.Atomic`の数の表」)。
+/// `new`が渡した語`word`の`Counter`。ほかの語では`None`である (docs/spec/scheduler.mdの「`Std.Atomic`の数の表」)。
 pub fn find(word: u64) -> Option<Counter> {
     TABLE.find(word).map(Counter)
 }

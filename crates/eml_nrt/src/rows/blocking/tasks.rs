@@ -1,7 +1,7 @@
 //! `blocking`のCの関数の受け付けと取り出しのエントリを、代役の`Door`のrunで呼ぶテスト (docs/spec/native.mdの
 //! 「Cの関数の呼び出し」)。代役は生成したコードの代わりに`eml_x_c_submit`を呼び、`AsyncParkIo`で待ち、再開の項で
 //! `eml_x_c_take`を呼ぶ。Cの関数の表は`Room::c`でrunに渡す。仮想の時計のテストのdriverは、仕事を受け付けの中で
-//! 走らせる (docs/spec/vm.mdの「時計と driver」)。`eml_enter`を通るので、Miriでは流さない
+//! 走らせる (docs/spec/io.mdの「時計と driver」)。`eml_enter`を通るので、Miriでは流さない
 //! (docs/implementation/testing.mdの「`eml_nrt`の検証」)。
 //!
 //! ファイル全体がテストだが、moduleにも`cfg(test)`を付ける。`eml_native`の`tests/placement.rs`の走査は、ファイルでなく
@@ -181,7 +181,7 @@ mod stands {
     }
 
     /// 小さい`MutUnboxedArray`は写して渡し、取り出しが写しを配列に書き戻す。大きい物体のページにある配列は、留めて
-    /// その場の位置を貸すので、Cはヒープの配列に書く (docs/spec/vm.mdの「`blocking` の呼び出し」)。
+    /// その場の位置を貸すので、Cはヒープの配列に書く (docs/spec/native.mdの「`blocking` の呼び出し」)。
     #[test]
     fn a_take_writes_a_small_copy_back_and_a_large_array_is_written_in_place() {
         for n in [3, LARGE] {
@@ -284,7 +284,7 @@ mod stands {
     }
 
     /// 受け付けも取り出しも項の予算を1つずつ使う。seedの方針の予算は128を超えないので、1つの項で128回受け付ければ、
-    /// その後の`WorkerCore::spend`は切れた予算を答える。仕事は1つずつ待って取り出す (docs/spec/runtime.mdの
+    /// その後の`WorkerCore::spend`は切れた予算を答える。仕事は1つずつ待って取り出す (docs/spec/scheduler.mdの
     /// 「操作の予算」)。
     #[test]
     fn a_blocking_call_spends_the_item_budget() {

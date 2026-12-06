@@ -647,7 +647,7 @@ impl Explorer<'_> {
         }
         self.party = s.w.len() as u8;
         // 監視のスレッドの中継は2つの遷移である: mailとすべてのworkerの`NOTICE`、次にすべてのworkerの起こし
-        // (docs/spec/runtime.mdの「シグナルと監視のスレッド」)
+        // (docs/spec/scheduler.mdの「シグナルと監視のスレッド」)
         if s.waiters && !s.relay {
             let mut t = s.clone();
             t.waiters = false;

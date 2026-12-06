@@ -85,7 +85,7 @@ pub(crate) struct Current {
     /// 項は、待ちに入ったタスクである。
     pub(crate) outcome: Option<Outcome>,
     /// channelの予約。予約の行が置き、続く確定の行が取り出す。予約から確定までのコードには、安全点も切り替えも捕まえる
-    /// 失敗もない (docs/spec/vm.mdの「channel」)。だから予約は、置いた項の中で確定され、項は予約を持ったまま終わらない。
+    /// 失敗もない (docs/spec/tasks.mdの「channel」)。だから予約は、置いた項の中で確定され、項は予約を持ったまま終わらない。
     /// `returned`は、予約を残して終わった項を内部の誤りにする。`opened`は項を開くたびに新しい`Current`を書くので、
     /// 前の項の予約が後の項に届くことはない。
     pub(crate) hold: Option<Hold>,
@@ -280,7 +280,7 @@ pub unsafe fn record<M: Mode>(ctx: &mut Ctx<M>, fault: RunFault, at: Option<At>)
 
 /// `record`と同じだが、誤りは根のタスクの失敗である。根の結果の項で捕まえられなかった失敗は、エントリの関数が
 /// `root_result`で起こし直したもので、VMと同じく位置を持たず、`entry$`を除いたエントリの関数の名前を付ける
-/// (docs/spec/vm.mdの「誤り、止めること、終わり」)。
+/// (docs/spec/scheduler.mdの「誤り、止めること、終わり」)。
 ///
 /// # Safety
 /// `of`と同じ。

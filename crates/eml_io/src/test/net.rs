@@ -1,4 +1,4 @@
-//! テストの driver の仮想のネットワーク (docs/spec/vm.md の「時計と driver」)。仮想のホストは1つで、ポートの
+//! テストの driver の仮想のネットワーク (docs/spec/io.md の「時計と driver」)。仮想のホストは1つで、ポートの
 //! 名前空間も1つである。リスナーか接続した端が持つ間、そのポートは使っている。
 
 use std::collections::{HashMap, HashSet, VecDeque};

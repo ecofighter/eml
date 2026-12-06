@@ -217,7 +217,7 @@ fail_code code prefix =
 extern source : Reader -> (String, Reader)
 
 -- ランタイムのインターフェース。`submit_open` の向きは 0 が読み、1 が作る、2 が足すである。形と意味は `Std.Net` の同じ
--- 名前の行と同じで、`op_prefix` は終わった記録の誤りの文言の前に付ける語を読む (docs/spec/vm.md の「操作の記録」)
+-- 名前の行と同じで、`op_prefix` は終わった記録の誤りの文言の前に付ける語を読む (docs/spec/tasks.md の「操作の記録」)
 extern submit_open      : String -> Int -> <IO> Async.OpId
 extern submit_read      : Bytes -> Reader -> <IO> Async.OpId
 extern submit_read_line : Reader -> <IO> Async.OpId

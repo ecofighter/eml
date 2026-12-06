@@ -1,4 +1,4 @@
-//! Ctrl-C と SIGTERM のハンドラ (docs/spec/vm.md の「上限と割り込み」)。unix では SIGINT と SIGTERM のハンドラ、
+//! Ctrl-C と SIGTERM のハンドラ (docs/spec/scheduler.md の「上限と割り込み」)。unix では SIGINT と SIGTERM のハンドラ、
 //! Windows ではコンソールの handler が受け (SIGTERM の代わりは閉じることとシャットダウン)、どれも static に置いた
 //! `Installed` の `respond` で何をするかを決める。
 
@@ -40,7 +40,7 @@ pub enum Mode {
 }
 
 /// 割り込みで終わるときの終了コード。1回目で止まったときも、2回目の Ctrl-C で終わるときもこの値にする
-/// (docs/spec/vm.md の「上限と割り込み」)。130 は、シェルが SIGINT で終わった子に報告する値である。
+/// (docs/spec/scheduler.md の「上限と割り込み」)。130 は、シェルが SIGINT で終わった子に報告する値である。
 pub const INTERRUPT_EXIT_CODE: u8 = 130;
 
 /// SIGTERM で終わるときの終了コード。130 と同じく、シェルが SIGTERM で終わった子に報告する値である。Windows の閉じる
@@ -84,7 +84,7 @@ pub fn install(control: Arc<Control>, doorbell: Option<Arc<Doorbell>>, mode: Mod
 impl Installed {
     /// シグナル `signal` (`Control::INTERRUPT` か `Control::TERMINATE`) を受けたときの動きを決める。アトミックな読み書き
     /// だけをするので、シグナルのハンドラからも呼べる。前の同じシグナルを届けていない間か、それがもう run を止めている間は、
-    /// `eml run` ではその場で終わる。待つタスクがいれば届けるまで保留にし、いなければ run を止める (docs/spec/vm.md の
+    /// `eml run` ではその場で終わる。待つタスクがいれば届けるまで保留にし、いなければ run を止める (docs/spec/scheduler.md の
     /// 「上限と割り込み」)。2つの種類は互いのビットを見ない。終わらないときは自己パイプを鳴らし、監視のスレッドに保留を
     /// 中継させ、眠っている worker を起こさせる。
     fn respond(&self, signal: u32) -> Response {

@@ -1,4 +1,4 @@
-//! 分かれた席。worker 0は自分のスレッドで、メインのworkerは呼ぶスレッドでその`Park`とともに動く (docs/spec/runtime.mdの
+//! 分かれた席。worker 0は自分のスレッドで、メインのworkerは呼ぶスレッドでその`Park`とともに動く (docs/spec/scheduler.mdの
 //! 「メインのworker」「メインのworkerの待ち」)。
 
 // SAFETY: このファイルの`unsafe`の呼び出しは、項の`cells`の呼び出しと`WorkerCore::here`、`fork::fork_cell`と項が自分の
@@ -2074,7 +2074,7 @@ impl IoWaker for SocketBell {
 /// もう1つ始め、眠っているメインのworkerを起こす。その起こしはdriverのwakerも鳴らすが、`Park`が呼ぶ`run`が始めに待たずに
 /// driverに問うので、源は残りの80 msの間読めるままにならない。`Park`はGUIのツールキットのループの形で、wakerの端と
 /// `pending.io()`のfdを`poll(2)`で待っては`run`を呼ぶ。`run`の回数は数回で、100回より少ない
-/// (docs/spec/runtime.mdの「メインのworkerの待ち」)。
+/// (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
 #[test]
 #[cfg(all(unix, not(miri)))]
 fn a_wake_with_nothing_in_flight_does_not_leave_the_main_source_ready() {

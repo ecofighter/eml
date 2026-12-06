@@ -1232,7 +1232,7 @@ pub const EP_REWIND: &str = "rewind$";
 pub const EP_MASK_PREFIX: &str = "mask$[";
 
 /// `name` が EP の補助の関数か。そのエントリの `evv` は利用者のプログラムのどの地点の `evv` でもないので、VM は
-/// タスクの上限をそこでは起こさない (docs/spec/vm.md の「タスクの上限」)。名前は `$` を含み利用者が書けないので、
+/// タスクの上限をそこでは起こさない (docs/spec/native.md の「タスクの上限」)。名前は `$` を含み利用者が書けないので、
 /// 名前だけで決まる。
 pub fn ep_helper(name: &str) -> bool {
     [EP_ID, EP_COMPOSE, EP_PROMPT, EP_RESUME, EP_REWIND].contains(&name)

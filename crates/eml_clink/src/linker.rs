@@ -1,4 +1,4 @@
-//! 記号の解決と `Linked` の組み立て (docs/spec/vm.md の「ライブラリと記号」)。
+//! 記号の解決と `Linked` の組み立て (docs/spec/native.md の「ライブラリと記号」)。
 
 #![allow(unsafe_code)]
 
@@ -43,7 +43,7 @@ impl Linker {
     /// # Safety
     /// どのアドレスも、その記号に解決するすべての宣言の C の署名を持つ関数である。dtor として引く記号のアドレスは
     /// `void f(void*)` として呼べる関数である。どれもプロセスが終わるまで有効である。ライブラリの記号と違い、登録した
-    /// アドレスは宣言が保証しないので、この約束を登録する側が負う (docs/spec/vm.md の「ライブラリと記号」)。
+    /// アドレスは宣言が保証しないので、この約束を登録する側が負う (docs/spec/native.md の「ライブラリと記号」)。
     pub unsafe fn with_symbols(mut self, symbols: &[(&str, *const ())]) -> Linker {
         for &(name, address) in symbols {
             self.symbols.insert(name.to_owned(), Address(address));
@@ -92,8 +92,8 @@ impl Linker {
         // SAFETY: 呼ばれる関数と dtor は、組にした宣言の記号と `links` を解決して得たもので、橋渡しはその宣言の
         // `c_signature()` で引いたものである。ライブラリの記号は宣言が境目として保証し
         // (docs/spec/declarations.md の「宣言する側の約束」)、登録した記号は `with_symbols` の呼び手が保証する。
-        // 橋渡しのコードもライブラリもプロセスの間外さない (docs/spec/vm.md の「橋渡しの関数」、
-        // docs/spec/vm.md の「ライブラリと記号」)
+        // 橋渡しのコードもライブラリもプロセスの間外さない (docs/spec/native.md の「橋渡しの関数」、
+        // docs/spec/native.md の「ライブラリと記号」)
         Ok(unsafe { Linked::new(calls, dtors) })
     }
 

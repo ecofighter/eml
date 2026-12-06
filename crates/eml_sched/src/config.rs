@@ -1,4 +1,4 @@
-//! 実行の設定と結果の型 (docs/spec/vm.md の「`RunStats`」「置き場所」)。VMとネイティブのコードが同じ型で実行を頼み、結果を受け取る。
+//! 実行の設定と結果の型 (docs/spec/scheduler.md の「`RunStats`」docs/spec/vm.md の「置き場所」)。VMとネイティブのコードが同じ型で実行を頼み、結果を受け取る。
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,7 +10,7 @@ use crate::driver::{Clock, JOB_QUIESCE_LIMIT, VirtualSignal};
 use crate::park::ParkFactory;
 
 /// 実行の仕事の回数と、同時に生きていたヒープの物体の数とスタックの語の数の最大。検査モードだけで数える。
-/// 各欄の意味と出どころは docs/spec/vm.md の「`RunStats`」にある。
+/// 各欄の意味と出どころは docs/spec/scheduler.md の「`RunStats`」にある。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RunStats {
     pub evidence_steps: u64,
@@ -40,7 +40,7 @@ pub struct RunStats {
     /// 取り消しが届いた回数。待つ前に取り消しを見つけた `park`、`park_time`、`park_drain`、`park_send`、`park_recv`、
     /// `park_io`、`park_io_until`、`park_signal`、mail の処理が外した待ちと取り消しを頼んだ操作の待ち、取り消しで
     /// 再開する `yield_now` (速い道が譲る `reschedule` は除く)、真を返した `cancel_point`、偽を返した `claim_scope` を
-    /// 数える (docs/spec/vm.md の「`RunStats`」)。
+    /// 数える (docs/spec/scheduler.md の「`RunStats`」)。
     pub cancels: u64,
     /// `await_time` と `await_io_until` が求めた、`ms` が正の待ちの数。待つ前に取り消しが見つかった待ちは数えない。
     /// 操作がもう終わっていて輪に載せなかった待ちと、`io_wait_until` の速い道で続けた待ちも数える。
@@ -90,7 +90,7 @@ impl RunStats {
     }
 }
 
-/// 1回の実行の結果。`exit` で終わったら、その終了コードを持つ (docs/spec/vm.md の「`RunStats`」)。
+/// 1回の実行の結果。`exit` で終わったら、その終了コードを持つ (docs/spec/scheduler.md の「`RunStats`」)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Finished {
     pub stats: RunStats,
@@ -101,30 +101,30 @@ pub struct Finished {
     /// (docs/spec/vm.mdの「タスクとスケジュール」)。
     pub workers: usize,
     /// この run がほかの worker に置いた `par` の右の子の数。どの worker の fork も数える
-    /// (docs/spec/vm.md の「`par` の fork と join」)。
+    /// (docs/spec/scheduler.md の「`par` の fork と join」)。
     pub placed: u64,
     /// この run が、`start` を実行した worker と違う worker に置いた `Async` のタスクの数
-    /// (docs/spec/vm.md の「`Async` のタスク」)。
+    /// (docs/spec/tasks.md の「`Async` のタスク」)。
     pub placed_tasks: u64,
     /// このrunが始めた固定したタスクの数。`Async.start_on_main`で始めたタスクと、固定したタスクが始めたタスクを
-    /// 数える (docs/spec/vm.mdの「`Async`のタスク」)。
+    /// 数える (docs/spec/tasks.mdの「`Async`のタスク」)。
     pub pinned_tasks: u64,
     /// この run がほかの worker に置いた `compute` の仕事の数。どの worker の `fork_job` も数える
-    /// (docs/spec/vm.md の「`compute` の仕事」)。
+    /// (docs/spec/scheduler.md の「`compute` の仕事」)。
     pub placed_jobs: u64,
     /// runの外の待ちの印(`Run.holds`)を立てた回数と、下ろした回数。立てるのは`want_gui_raw`、下ろすのは回収、
     /// `abandon_raw`、作るときの誤りを返す`open_ui_raw`である。期間がつながる2つの`Gui.run`では1回立てて1回下ろす
-    /// (docs/spec/vm.mdの「GUIのPark」)。
+    /// (docs/spec/native.mdの「GUIのPark」)。
     pub holds_raised: u64,
     pub holds_lowered: u64,
     /// workerがほかのworkerの開いた一覧から取った仕事の数。スケジューラが`sequence::Counts`の`claims`に数えるもので、
-    /// VMは0を報告する (docs/spec/runtime.mdの「runの手順」)。
+    /// VMは0を報告する (docs/spec/scheduler.mdの「runの手順」)。
     pub claims: u64,
     /// `fork::wait_join`の呼び出しの数。スケジューラが`sequence::Counts`の`join_waits`に数えるもので、VMは0を報告する
-    /// (docs/spec/runtime.mdの「runの手順」)。
+    /// (docs/spec/scheduler.mdの「runの手順」)。
     pub join_waits: u64,
     /// 準備のできた列の頭でない項の選びの数と、128より短い予算が切れた数 (エントリごとに1回) の和。スケジューラが
-    /// `sequence::Counts`の`reorders`に数えるもので、VMは0を報告する (docs/spec/runtime.mdの「runの手順」)。
+    /// `sequence::Counts`の`reorders`に数えるもので、VMは0を報告する (docs/spec/scheduler.mdの「runの手順」)。
     pub reorders: u64,
 }
 impl Finished {
@@ -161,7 +161,7 @@ pub enum Sched {
 }
 
 impl Sched {
-    /// テストの driver に渡す seed。seed の方針のときだけある (docs/spec/vm.md の「時計と driver」)。
+    /// テストの driver に渡す seed。seed の方針のときだけある (docs/spec/io.md の「時計と driver」)。
     pub fn seed(self) -> Option<u64> {
         match self {
             Sched::Seeded(seed) => Some(seed),
@@ -186,7 +186,7 @@ pub enum Seat {
 #[non_exhaustive]
 pub struct RunConfig {
     pub debug_heap: bool,
-    /// 読み込みまでして`main`を実行せずに戻る。実行系の`execute`が見る (docs/spec/vm.mdの「`--load-only`」)。
+    /// 読み込みまでして`main`を実行せずに戻る。実行系の`execute`が見る (docs/spec/native.mdの「`--load-only`」)。
     pub load_only: bool,
     /// 止める理由のビットは`Control::clear`でしか下りないので、`Control`を次の実行に使うのは、呼ぶ側がビットを下ろした
     /// 後である。終わりの欄は実行の始めに開くので、使い回しの妨げにならない。`clone`した設定は同じ`Control`を指す。
@@ -200,16 +200,16 @@ pub struct RunConfig {
     /// 起き、VM は空きの待ちを切らない。そのため、止める語を立てる者は時計によらず自己パイプも鳴らす
     /// (docs/spec/vm.md の「タスクとスケジュール」)。
     pub doorbell: Option<Arc<Doorbell>>,
-    /// 仮想のシグナルの予定。既定は空で、テストのハーネスだけが使う (docs/spec/vm.md の「時間の待ち」)。
+    /// 仮想のシグナルの予定。既定は空で、テストのハーネスだけが使う (docs/spec/tasks.md の「時間の待ち」)。
     pub signals: Vec<VirtualSignal>,
     /// 静止が走っている`Op::Job`を待つ長さで、runのすべての静止が分け合う。既定は1秒である。過ぎても残る仕事は
-    /// 見捨て、runはそれでもほかと同じ終わり方で終わる (docs/spec/vm.mdの「時計と driver」)。
+    /// 見捨て、runはそれでもほかと同じ終わり方で終わる (docs/spec/io.mdの「時計と driver」)。
     pub job_budget: Duration,
     /// `Machine`を持つスレッドとworker 0の関係。既定は`Seat::Merged`で、`execute`はいつも`Seat::Separate`にする
-    /// (docs/spec/vm.mdの「メインのworker」)。
+    /// (docs/spec/scheduler.mdの「メインのworker」)。
     pub seat: Seat,
     /// 分かれたrunのメインのworkerの`Park`を作るもの。既定は`None`で、`DefaultPark`を使う。合わせたrunは使わない
-    /// (docs/spec/vm.mdの「メインのworkerの待ち」)。
+    /// (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
     pub main_park: Option<ParkFactory>,
 }
 

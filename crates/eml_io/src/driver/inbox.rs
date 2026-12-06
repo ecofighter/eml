@@ -1,4 +1,4 @@
-//! プールと解決器のスレッドが答えを置く受け箱。答えは札で driver の操作に当てる (docs/spec/vm.md の「時計と driver」)。
+//! プールと解決器のスレッドが答えを置く受け箱。答えは札で driver の操作に当てる (docs/spec/io.md の「時計と driver」)。
 
 use std::collections::VecDeque;
 use std::io;

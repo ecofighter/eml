@@ -397,7 +397,7 @@ main () =
 }
 
 /// `compute` の仕事の深さの上限は、`Panic` でない実行時エラーなので、その場で run を止める。文言は worker の数によらない
-/// (docs/spec/vm.md の「`compute` の仕事」)。
+/// (docs/spec/scheduler.md の「`compute` の仕事」)。
 #[test]
 fn a_depth_error_in_a_job_stops_the_run() {
     let src = "\
@@ -438,7 +438,7 @@ main () =
 /// `sleep_ms`はどのworkerも眠ったときにだけ戻るので、`fork_job`のときにはworker 1が空いている。
 /// 仕事はworker 1のヒープにリストを作って返し、出したタスクがworker 0でたどってから手放す。検査モードは、
 /// `take_job`が受け取った物体の持ち主の取り違えと漏れを見つける。仕事は`par`の右の子でないので`placed`は増えず、
-/// `placed_jobs`だけが増える (docs/spec/vm.mdの「`compute` の仕事」)。
+/// `placed_jobs`だけが増える (docs/spec/scheduler.mdの「`compute` の仕事」)。
 #[test]
 fn a_job_is_placed_on_an_idle_worker() {
     let src = "\
@@ -505,7 +505,7 @@ main () = body ()
 /// ほかのworkerに置いた仕事でも、取り消しは仕事が終わってから出したタスクに1回だけ届く。3つのworkerでは、置く順に
 /// より何もしないタスクをworker 1に、出したタスクをworker 2に置く。`sleep_ms`はどのworkerも眠ったときにだけ戻るので、
 /// `fork_job`のときにはworker 1が空いていて、仕事はほかの空いたworkerに置く。仕事の終わりは、出したタスクのいる
-/// worker 2へ起こしを送る (docs/spec/vm.md の「取り消しの届け方」)。
+/// worker 2へ起こしを送る (docs/spec/tasks.md の「取り消しの届け方」)。
 #[test]
 fn a_cancelled_job_on_another_worker_counts_one_cancel() {
     let src = "\
@@ -871,7 +871,7 @@ main () =
 }
 
 /// worker 1 に置いたタスクの `exit` は、run を捨てて `END` を立て、すべての worker を起こす。`await` で眠る worker 0
-/// も止まり、run は `exit` の終了コードで終わる (docs/spec/vm.md の「誤り、止めること、終わり」)。
+/// も止まり、run は `exit` の終了コードで終わる (docs/spec/scheduler.md の「誤り、止めること、終わり」)。
 #[test]
 fn exit_in_a_task_on_another_worker() {
     let src = "\
@@ -890,7 +890,7 @@ main () =
 }
 
 /// worker 1 のタスクのタイマーも仮想の時計を進める。時計を進めるのは worker 0 で、すべての worker が眠ったときに、
-/// すべての区画のいちばん早い期限まで進めて、期限の来た区画の持ち主を起こす (docs/spec/vm.md の「時計と driver」)。
+/// すべての区画のいちばん早い期限まで進めて、期限の来た区画の持ち主を起こす (docs/spec/io.md の「時計と driver」)。
 #[test]
 fn a_timer_on_worker_1_advances_the_virtual_clock() {
     let src = "\
@@ -911,7 +911,7 @@ main () =
 }
 
 /// 本物の時計でも、worker 1 のタスクのタイマーは満ちる。worker 1 は自分の区画のいちばん早い期限に自分で起き、
-/// worker 0 は自分の区画の期限でしか起きない (docs/spec/vm.md の「時計と driver」)。時間は確かめない。
+/// worker 0 は自分の区画の期限でしか起きない (docs/spec/io.md の「時計と driver」)。時間は確かめない。
 #[test]
 fn a_timer_on_worker_1_fires_on_the_real_clock() {
     let src = "\
@@ -1192,7 +1192,7 @@ impl eml_rt::Host for BlockingHost {
 }
 
 /// worker 1に置いたタスクは、`main`がworker 0をexternの中で止めている間も動く。根のタスクの`println "a"`はタスクが
-/// "b"を書くまで止まるので、"b"が先に出る (docs/spec/vm.mdの「`Async`のタスク」)。
+/// "b"を書くまで止まるので、"b"が先に出る (docs/spec/tasks.mdの「`Async`のタスク」)。
 #[test]
 fn tasks_on_other_workers_run_while_main_blocks_in_an_extern() {
     let src = "\

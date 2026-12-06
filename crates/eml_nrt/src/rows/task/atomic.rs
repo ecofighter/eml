@@ -1,7 +1,7 @@
 //! `Std.Atomic`の4つの行のエントリ (docs/spec/native.mdの「行の下ろし方」)。どれも`eml_sched`の数の表を読み書きし、
 //! 今のセルも予算も読まない。`new`の行はまだ下ろさないので、生成したコードは`new`のエントリを呼ばない。`add`、`load`、
 //! `store`は検査モードのコードだけが呼び、速いコードは同じ操作をアトミックな命令で行う。エントリは語を表で探してから使うので、表にない語は内部の誤りになる
-//! (docs/spec/runtime.mdの「`Std.Atomic`の数の表」)。行は印`[plain]`を持つので、エントリは失敗の道でだけworkerの構造体を読む。
+//! (docs/spec/scheduler.mdの「`Std.Atomic`の数の表」)。行は印`[plain]`を持つので、エントリは失敗の道でだけworkerの構造体を読む。
 #![allow(unsafe_code)]
 
 use eml_sched::counters::{self, Counter};

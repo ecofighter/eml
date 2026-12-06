@@ -128,7 +128,7 @@ fn a_run_after_the_driver_is_spent_is_separate() {
     );
 }
 
-/// 渡したdriverのrunは、workerが2つなら何も始めずに断る (docs/spec/runtime.mdの「I/Oの受け持ち」)。
+/// 渡したdriverのrunは、workerが2つなら何も始めずに断る (docs/spec/scheduler.mdの「I/Oの受け持ち」)。
 #[test]
 fn an_injected_driver_at_two_workers_is_refused() {
     let (out, finished) = run_on(16 << 20, true, &config(2));

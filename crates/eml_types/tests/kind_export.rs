@@ -1,5 +1,5 @@
 //! 書き出した型の線形性 (docs/spec/types.md の「書き出す型の形」
-//! 「宣言の Kind 変数の番号」「値の規則」「`Flexible` と `OpVar` の Kind」)。`dump_linear` は矢印の `Lin` を `once`、
+//! 「宣言の Kind 変数の番号」「書き出すときの規則」「`Flexible` と `OpVar` の Kind」)。`dump_linear` は矢印の `Lin` を `once`、
 //! `Poly` を `poly`、`Var(i)` を `poly{i}` と頭に書き、`Unr` は書かない。`Flexible` と `OpVar` は名前の後に `:lin` / `:poly` で Kind を書く。
 //! 番号は宣言の `Shape` の番号 (型変数の `μ` と矢印の `m` を外側から数えた順) で、トップレベルの関数のシグネチャの一番外の
 //! 矢印は `Unr` に固定されていて番号を持たない。

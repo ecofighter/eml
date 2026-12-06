@@ -94,23 +94,23 @@ pub struct Task {
     pub(crate) boundaries: Vec<JoinId>,
     pub(crate) state: TaskState,
     /// `Async` のタスクのセル。エントリの `Task` だけが持ち、`main`、`par` の右の子、`compute` の仕事は `None` である。
-    /// `resume_task` のエントリの `Task` は、待っていたタスクのセルを持つ (docs/spec/vm.md の「`Async` のタスク」)。
+    /// `resume_task` のエントリの `Task` は、待っていたタスクのセルを持つ (docs/spec/tasks.md の「`Async` のタスク」)。
     pub(crate) cell: Option<CellRef>,
     /// `finish_*` が預けたタスクの終わり方。エントリの `Task` の `Finish` が核の `finish` に渡す。タスクの ID の物体が
-    /// すべて片付く前に待ち手を起こさないためである (docs/spec/vm.md の「`Async` のタスク」)。
+    /// すべて片付く前に待ち手を起こさないためである (docs/spec/tasks.md の「`Async` のタスク」)。
     pub(crate) outcome: Option<cells::Outcome>,
     /// ほかのworkerに置いた右の子の、親の側の記録。joinの節点は親のworkerにあるので、子の値は
-    /// `home`へ知らせで送る。誤りは知らせでなくrunの致命的な誤りの欄に書く (docs/spec/vm.mdの「`par`のforkとjoin」)。
+    /// `home`へ知らせで送る。誤りは知らせでなくrunの致命的な誤りの欄に書く (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
     pub(crate) placed: Option<Placed>,
     /// `compute` の仕事の `Task` の、仕事のセルと `fork_job` の位置。仕事は join の節点を持たず、終わりを仕事のセルに
-    /// 置く (docs/spec/vm.md の「`compute` の仕事」)。
+    /// 置く (docs/spec/scheduler.md の「`compute` の仕事」)。
     pub(crate) job: Option<JobRef>,
-    /// 深さの超過をどう扱うか。`Ctx`の深さの上限の値と組で決まる (docs/spec/vm.mdの「タスクの上限」)。
+    /// 深さの超過をどう扱うか。`Ctx`の深さの上限の値と組で決まる (docs/spec/native.mdの「タスクの上限」)。
     pub(crate) limit: Limit,
 }
 
 /// タスクごとの上限の状態。状態ごとに `Ctx` の深さの上限を決まった値にしておき、安全点の速い道は変えない
-/// (docs/spec/vm.md の「タスクの上限」)。
+/// (docs/spec/native.md の「タスクの上限」)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Limit {
     /// タスクの外、`compute`の仕事、すべての`par`の子。上限は本当の限度で、超えたらrunを止める。
@@ -186,7 +186,7 @@ impl Task {
 
     /// `Async` のタスクのエントリの `Task`。`Task::new` と同じ根のフレームを作り、スタックと scratch は集まりから取った
     /// `spare` を使う。引数は動き始めるときにエントリのフレームに書く (`resume`)。深さは 0 から数え、タスクごとに
-    /// `max_depth` のすべてを使う (docs/spec/vm.md の「`Async` のタスク」)。
+    /// `max_depth` のすべてを使う (docs/spec/tasks.md の「`Async` のタスク」)。
     #[expect(
         clippy::too_many_arguments,
         reason = "the parts of a task an entry starts from"
@@ -238,7 +238,7 @@ impl Task {
 
     /// まだ始まっていない右の子。いちばん下のフレームが子の境目のフレームで、始めるときに閉包 `g` をその上で呼ぶ。
     /// 境目のフレームの戻り先は `Finish` だが、`ChildDone` がフレームを外さずにタスクを捨てるので、戻ることはない
-    /// (docs/spec/vm.mdの「`par`のforkとjoin」)。子の`evv`は`()`、上限の状態は`Stops`である
+    /// (docs/spec/scheduler.mdの「`par`のforkとjoin」)。子の`evv`は`()`、上限の状態は`Stops`である
     /// (docs/spec/vm.mdの「深さ」)。
     fn right_child(
         entry: u32,
@@ -278,7 +278,7 @@ impl Task {
     }
 
     /// まだ始まっていない `compute` の仕事。右の子と同じ形で、境目の join は番兵 `JOB` である。深さはエントリの `Task`
-    /// と同じく 0 から数える (docs/spec/vm.md の「`compute` の仕事」)。
+    /// と同じく 0 から数える (docs/spec/scheduler.md の「`compute` の仕事」)。
     fn job(entry: u32, worker: u32, max_depth: usize, job: JobRef, g: Word) -> Task {
         Task {
             job: Some(job),
@@ -340,7 +340,7 @@ impl Task {
     }
 
     /// 深さ。右の子は fork のときの親の深さから数えるので、`par` を通る再帰も `(f (), g ())` と同じく深さの上限で
-    /// 止まる (docs/spec/vm.md の「`par` の fork と join」)。
+    /// 止まる (docs/spec/scheduler.md の「`par` の fork と join」)。
     pub(crate) fn depth(&self) -> usize {
         self.depth_offset + self.stack_depth()
     }
@@ -429,7 +429,7 @@ fn stack_limit(max_depth: usize) -> usize {
 
 /// 状態が `limit` で始まるタスクのスタックの容量の上限。`Stops` でないタスクは中断の間 (`Aborting`) だけ深さの上限が
 /// `LIMIT_HEADROOM` だけ高いので、容量の上限にも同じだけ足す。足さないと、猶予の間は積むたびに `reserve` が容量を
-/// 長さちょうどに伸ばし直す (docs/spec/vm.md の「スロットとスタック」「タスクの上限」)。
+/// 長さちょうどに伸ばし直す (docs/spec/vm.md の「スロットとスタック」docs/spec/native.md の「タスクの上限」)。
 fn task_stack_limit(real: usize, limit: Limit) -> usize {
     match limit {
         Limit::Stops => stack_limit(real),
@@ -475,7 +475,7 @@ fn poll<M: Mode>(ctx: &Ctx<M>, depth: usize, k: usize) -> Result<Polled, RunFaul
 /// `poll`が止める理由を返したときの扱い。`DepthLimit`は`Polled::Limit`にして安全点に任せ、`Notice`以外は誤りとして
 /// 返す。`Notice`は、yieldの途中でなければビットを下ろしてからもう一度`poll`する。間に命令がないので、深さの上限は
 /// 正確で、同時に立った止めるビットは集めることより先に勝つ。`NOTICE`では切り替えない
-/// (docs/spec/vm.mdの「タスクとスケジュール」「タスクの上限」)。
+/// (docs/spec/vm.mdの「タスクとスケジュール」docs/spec/native.mdの「タスクの上限」)。
 #[cold]
 #[inline(never)]
 fn polled_stop<M: Mode>(
@@ -536,7 +536,7 @@ fn safepoint<R: Exec>(
 /// `tick`を数える。切り替えを試みるか (`tick`が求め、yieldの途中でも中断を起こしたばかりでもない) を返し、試みるのは
 /// 呼び手である。`preempt`の繰り返しがRustの再帰を重ねないためである。`tick`を飛ばすと、予算で切り替える方針が
 /// 深さを超えたままのタスクを切り替えなくなる
-/// (docs/spec/vm.mdの「タスクの上限」)。
+/// (docs/spec/native.mdの「タスクの上限」)。
 #[cold]
 #[inline(never)]
 fn limit_safepoint<R: Exec>(
@@ -558,7 +558,7 @@ fn limit_safepoint<R: Exec>(
 /// 安全点で`ResourceLimit`のIOの失敗を起こし、それ以外の位置では続ける。エントリのフレームはRCの対象の
 /// 引数をすべて持ち、借りた値を持たないので、エントリの行だけで巻き戻せるためである。EPの補助の関数のエントリでも
 /// 続ける。どのエントリでも、深さが本当の限度と猶予の和を超えていればrunを止める
-/// (docs/spec/vm.mdの「タスクの上限」)。
+/// (docs/spec/native.mdの「タスクの上限」)。
 #[cold]
 #[inline(never)]
 fn limit_hit<R: Exec>(
@@ -618,7 +618,7 @@ fn real_limit<M: Mode>(ctx: &Ctx<M>, depth_offset: usize) -> usize {
 }
 
 /// `Ctx` の深さの上限を、`switch_task` が書いた本当の限度から `limit` の状態の値に直す
-/// (docs/spec/vm.md の「タスクの上限」)。
+/// (docs/spec/native.md の「タスクの上限」)。
 fn apply_limit<M: Mode>(ctx: &mut Ctx<M>, limit: Limit, depth_offset: usize) {
     match limit {
         Limit::Stops | Limit::Task => {}
@@ -630,7 +630,7 @@ fn apply_limit<M: Mode>(ctx: &mut Ctx<M>, limit: Limit, depth_offset: usize) {
 }
 
 /// `Ctx::switch_task`の唯一の呼び口。`switch_task`は上限を本当の限度に書き直すので、続けて`limit`の状態を
-/// 当て直す。通さないと猶予が切り替えで消える (docs/spec/vm.mdの「タスクの上限」)。
+/// 当て直す。通さないと猶予が切り替えで消える (docs/spec/native.mdの「タスクの上限」)。
 ///
 /// # Safety
 /// `Ctx::switch_task`と同じ。
@@ -646,7 +646,7 @@ unsafe fn switch_to<M: Mode>(
     saved
 }
 
-/// 巻き戻しが着地した。猶予を外し、タスクを`Task`に戻す (docs/spec/vm.mdの「タスクの上限」)。
+/// 巻き戻しが着地した。猶予を外し、タスクを`Task`に戻す (docs/spec/native.mdの「タスクの上限」)。
 fn landed<M: Mode>(ctx: &mut Ctx<M>, task: &mut Task) {
     if task.limit == Limit::Aborting {
         task.limit = Limit::Task;
@@ -656,7 +656,7 @@ fn landed<M: Mode>(ctx: &mut Ctx<M>, task: &mut Task) {
 }
 
 /// 安全点で `NOTICE` を見たときの集める地点。安全点の速い道に残さないように分けてある。計算の重いタスクが走る
-/// worker でも I/O の完了が届くように、OS を1回見てから集める (docs/spec/vm.md の「時計と driver」)。
+/// worker でも I/O の完了が届くように、OS を1回見てから集める (docs/spec/io.md の「時計と driver」)。
 #[cold]
 #[inline(never)]
 fn collect_notice<R: Exec>(
@@ -670,7 +670,7 @@ fn collect_notice<R: Exec>(
 /// タスクを実行する。`task` はエントリのタスクで、切り替えるたびに動いているタスクと入れ替わる。成功して戻るときはエントリの
 /// タスクに戻っている (`Finish` が確かめる)。誤りで戻る前に、ヒープの worker と `Ctx` の深さの上限をエントリのタスクのものに戻す。返る語は失敗した
 /// タスクの `evv` で、手放さずに捨てる。誤りの後のヒープは回復で置き換えるか、`Ctx` ごと落とすので、捨てた語は漏れに
-/// 数えない (docs/spec/vm.md の「`par` の fork と join」)。
+/// 数えない (docs/spec/scheduler.md の「`par` の fork と join」)。
 pub(crate) fn run<R: Exec>(
     code: &CodeBase<R::M>,
     ctx: &mut Ctx<R::M>,
@@ -731,7 +731,7 @@ fn work_loop<R: Exec>(
 /// メインのworkerの実行の繰り返し。`park`で待ち、`park`が積まれた仕事か期限の来たタイマーを残して戻れば、
 /// `Pending::run`と同じ規則で`park`の代わりにその仕事を動かす。最初の待ちの前には固定したタスクを動かさないので、
 /// どの固定したタスクが動く前にも、`park`が先に制御を受け取る。止める語か誤りで抜け、その誤りを返す。止める語で
-/// 抜けたときは`None`である (docs/spec/vm.mdの「メインのworker」)。
+/// 抜けたときは`None`である (docs/spec/scheduler.mdの「メインのworker」)。
 pub(crate) fn main_work<R: Exec>(
     code: &CodeBase<R::M>,
     ctx: &mut Ctx<R::M>,
@@ -763,7 +763,7 @@ fn main_fault(fault: RunFault) -> RuntimeError {
 /// 始まる待ちは鳴らしておくので、`park`はすぐに戻るか`run`を呼ぶ。`park`が戻った後、メインのworkerが起こされたか、
 /// 知らせがあるか、もう眠った形でないか、止める語を読んだか、本物の時計で自分の期限を過ぎていれば、`park`の代わりに
 /// 仕事を動かす。どれもなければ眠った形のままにする。メインのworkerが止まれば偽を返す。`run`の誤りは待ちの後に返す
-/// (docs/spec/vm.mdの「メインのworkerの待ち」)。
+/// (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
 fn main_wait<R: Exec>(
     code: &CodeBase<R::M>,
     ctx: &mut Ctx<R::M>,
@@ -838,7 +838,7 @@ struct MainPending<'a, R: Exec> {
     /// `run`の`drive`が止まった誤り。待ちの後で`main_wait`が返す。
     stop: Option<RuntimeError>,
     /// `Park`に渡したものか。`Park`はdriverの代わりにdriverのOSの源で待ちうるので、`Park`が呼ぶ`run`は始めに1回、
-    /// 待たずにdriverに問う。完了を取り、源に残った起こしも消すためである (docs/spec/vm.mdの「メインのworkerの待ち」)。
+    /// 待たずにdriverに問う。完了を取り、源に残った起こしも消すためである (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
     from_park: bool,
 }
 
@@ -930,7 +930,7 @@ impl<R: Exec> MainPending<'_, R> {
 }
 
 /// ゲート`gate`に知らせ、起こしたタスクを積む。`Std.Gui.poke_raw`の腕とメインのworkerの`Pending::poke`が使う
-/// (docs/spec/vm.mdの「セルと登録表」)。
+/// (docs/spec/tasks.mdの「セルと登録表」)。
 fn poke_gate<P: Policy>(sched: &mut Scheduler<P>, gate: i64) -> Result<(), RunFault> {
     let mut runs = Vec::new();
     {
@@ -948,7 +948,7 @@ fn poke_gate<P: Policy>(sched: &mut Scheduler<P>, gate: i64) -> Result<(), RunFa
 /// メインのworkerの1回の仕事。受け箱の知らせを取り、走れるタスクを列が空になるまで動かして戻る。列が空になった
 /// 地点では`HOST_IDLE`でVMの繰り返しを抜けるので、メインのworkerが待つ間、VMの状態はRustのスタックに残らない。
 /// 動くタスクのない`Task`は、ほかのworkerと同じく表の`ENTRY`の欄に退避する。止める語を読んだら`false`を返す。
-/// 呼ぶのは`Pending::run`だけである (docs/spec/vm.mdの「メインのworker」)。
+/// 呼ぶのは`Pending::run`だけである (docs/spec/scheduler.mdの「メインのworker」)。
 fn drive<R: Exec>(
     code: &CodeBase<R::M>,
     ctx: &mut Ctx<R::M>,
@@ -1615,7 +1615,7 @@ fn not_received() -> RunFault {
 /// 状態を手放し、表のスロットを手放して外す。
 /// 巻き戻しの間は物体を作らず、`target` は着地するフレームが所有し続けるので、解放した物体の番地が `target` と
 /// 取り違えられることはない。安全点を置かないのは、仕事が外すフレームの数で終わるためである。
-/// `Ok` で戻る所はどれも着地なので、そこでタスクの上限の猶予を外す (docs/spec/vm.md の「タスクの上限」)。
+/// `Ok` で戻る所はどれも着地なので、そこでタスクの上限の猶予を外す (docs/spec/native.md の「タスクの上限」)。
 fn unwind<R: Exec>(
     code: &CodeBase<R::M>,
     ctx: &mut Ctx<R::M>,
@@ -1695,13 +1695,13 @@ fn unwind<R: Exec>(
 }
 
 // `par` の fork と join は呼び出しや戻りに比べてまれなので、`step` に展開しない。値が1つの呼び出しと戻りの速い道の
-// 命令の列を変えないためである (docs/spec/vm.md の「`par` の fork と join」)
+// 命令の列を変えないためである (docs/spec/scheduler.md の「`par` の fork と join」)
 
 /// `par`の位置を持つ誤りが`Scheduler::failed`で待っている印。実行の繰り返しに伝える。外には出ない。
 const CHILD_FAILED: RunFault = RunFault::Internal("a child failure is waiting in the scheduler");
 
 /// メインのworkerの走れるタスクがなくなったことを、実行の繰り返しに伝える印。`drive`が受け取り、外には出ない
-/// (docs/spec/vm.mdの「メインのworker」)。
+/// (docs/spec/scheduler.mdの「メインのworker」)。
 const HOST_IDLE: RunFault = RunFault::Internal("the main worker has nothing to run");
 
 /// `par`のfork。親の文脈で、右の子にIDを出して閉包に印を付け、親の`evv`と上限の状態をjoinの節点に預けて空の`evv`と
@@ -1834,7 +1834,7 @@ fn unshared_roots<M: Mode, P: Policy>(ctx: &Ctx<M>, sched: &mut Scheduler<P>) ->
 }
 
 /// 閉包`f`に`()`を適用し、戻り先`ret`で結果を`dst`に受ける。`par`の2つの子の始まりは、
-/// どれもこの形である (docs/spec/vm.md の「`par` の fork と join」)。
+/// どれもこの形である (docs/spec/scheduler.md の「`par` の fork と join」)。
 fn apply_to_unit<R: Exec>(
     code: &CodeBase<R::M>,
     ctx: &mut Ctx<R::M>,
@@ -1932,7 +1932,7 @@ fn placed_done<R: Exec>(
 
 /// `compute` の仕事が終わった。残りの `evv` を仕事の ID のまま手放し、ヒープの worker を戻してから、仕事のセルに
 /// 終わりを置いて出したタスクの起こしを route する。route を切り替えより先に行うのは、起こしが届く前に worker 0 が
-/// デッドロックを決めないためである (docs/spec/vm.md の「`compute` の仕事」)。
+/// デッドロックを決めないためである (docs/spec/scheduler.md の「`compute` の仕事」)。
 fn job_done<R: Exec>(
     code: &CodeBase<R::M>,
     ctx: &mut Ctx<R::M>,
@@ -1970,8 +1970,8 @@ fn switch_away<R: Exec>(
         "a channel reservation is held at a switch"
     );
     // 落ちたハンドルの知らせは切り替えのたびに処理し、終わったタスクのセルと ID を run の終わりまで残さない
-    // (docs/spec/vm.md の「`Async` のタスク」)。走れるタスクがなければ直後の `wait` が OS を見るので、ここでは
-    // 見ない。走れるタスクが続くときは `POLL_EVERY` 回に1回だけ見る (docs/spec/vm.md の「時計と driver」)
+    // (docs/spec/tasks.md の「`Async` のタスク」)。走れるタスクがなければ直後の `wait` が OS を見るので、ここでは
+    // 見ない。走れるタスクが続くときは `POLL_EVERY` 回に1回だけ見る (docs/spec/io.md の「時計と driver」)
     collect::<R>(ctx, task, sched, false)?;
     // 切り替えるたびに、ほかのスレッドから受けた解放が溜まっていれば取り込む。溜まっていなければ2回の読みで済む
     // (docs/spec/vm.md の「タスクとスケジュール」)
@@ -1983,7 +1983,7 @@ fn switch_away<R: Exec>(
         }
     }
     // 走れるタスクがなければ、起こされるか次の期限かdriverの完了まで待って集め直す。戻るたびに止める語を読む。
-    // デッドロックは空きの待ちが決める (docs/spec/vm.mdの「時計と driver」)
+    // デッドロックは空きの待ちが決める (docs/spec/io.mdの「時計と driver」)
     let next = loop {
         // 置いた右の子の終わりは知らせで届く。待とうとする親はまだ表にいないので、集めた知らせが親の join に
         // 終わりを届けても起こされない。そのときは待たずにここで join を完了する (docs/spec/vm.md の「子の終わりと join」)
@@ -1997,10 +1997,10 @@ fn switch_away<R: Exec>(
         if let Some(item) = sched.run.pick_ready(sched.index, &mut sched.policy) {
             break ready_task(code, sched, item)?;
         }
-        // 眠る前に、ほかのスレッドから受けた解放が溜まっていれば取り込む (docs/spec/vm.md の「時計と driver」)
+        // 眠る前に、ほかのスレッドから受けた解放が溜まっていれば取り込む (docs/spec/io.md の「時計と driver」)
         ctx.reclaim_if_due();
         // メインのworkerはここで待たず、動くタスクのない`Task`に戻って`drive`から抜ける。待ちは`drive`の外で行う
-        // ので、待つ間にVMの状態をRustのスタックに残さない (docs/spec/vm.mdの「メインのworker」)
+        // ので、待つ間にVMの状態をRustのスタックに残さない (docs/spec/scheduler.mdの「メインのworker」)
         if sched.main_loop {
             if sched.current != ENTRY {
                 resume::<R>(code, ctx, task, sched, ENTRY, keep)?;
@@ -2010,7 +2010,7 @@ fn switch_away<R: Exec>(
         sched.idle_wait()?;
         // `NOTICE`は捨てる。その知らせは続く集める地点が集める。直前の`wait`がOSを見たので、
         // 集める地点は見ない。ここは関数のエントリでないので、タスクの中の上限は続けて次の安全点に任せる
-        // (docs/spec/vm.mdの「タスクの上限」)
+        // (docs/spec/native.mdの「タスクの上限」)
         if matches!(
             poll(ctx, task.stack_depth(), sched.index)?,
             Polled::Limit { .. }
@@ -2149,7 +2149,7 @@ fn preempt<R: Exec>(
         sched.hold.is_none(),
         "a channel reservation is held at a switch"
     );
-    // 方針が強いる切り替えの頭でもOSを1回見る (docs/spec/vm.mdの「時計と driver」)
+    // 方針が強いる切り替えの頭でもOSを1回見る (docs/spec/io.mdの「時計と driver」)
     collect::<R>(ctx, task, sched, true)?;
     loop {
         let next = sched.run.pick_ready(sched.index, &mut sched.policy);
@@ -2225,7 +2225,7 @@ fn at_par<M: Mode, P: Policy>(
     }
 }
 
-/// joinの解決 (docs/spec/vm.mdの「`par`のforkとjoin」)。右の側の語は親の局所に戻してから右の子のIDを退かせる。
+/// joinの解決 (docs/spec/scheduler.mdの「`par`のforkとjoin」)。右の側の語は親の局所に戻してから右の子のIDを退かせる。
 /// ヒープの誤りはそこで実行を止めるので、退かせはしない。
 fn join_outcomes<R: Exec>(
     code: &CodeBase<R::M>,
@@ -2260,7 +2260,7 @@ fn join_outcomes<R: Exec>(
 }
 
 /// 実行時エラーの後。どのタスクの誤りもrunの誤りで、子に誤りの終わりはないので、joinは誤りを見ない
-/// (docs/spec/vm.mdの「子の誤り」)。止まったスタックは巻き戻さずに捨てる。
+/// (docs/spec/scheduler.mdの「子の誤り」)。止まったスタックは巻き戻さずに捨てる。
 #[cold]
 #[inline(never)]
 fn task_failed<M: Mode, P: Policy>(
@@ -2282,10 +2282,10 @@ fn task_failed<M: Mode, P: Policy>(
     }
 }
 
-/// エントリの関数の結果か、`exit` の中断を手放す (docs/spec/vm.md の「誤り、止めること、終わり」)。その前に、自分の
+/// エントリの関数の結果か、`exit` の中断を手放す (docs/spec/scheduler.md の「誤り、止めること、終わり」)。その前に、自分の
 /// 受け箱の知らせと mail の項を処理し、登録表の lock の下で、終わっていないタスクも driver に出したままの操作も
 /// ないことを確かめる。driver の静止と残ったセルの片付けは、worker を join した後に `run_scheduled` が行う。ほかの
-/// worker がまだ host へ受け付けを送りうるからである (docs/spec/vm.md の「`Async` のタスク」の「終わり」)。
+/// worker がまだ host へ受け付けを送りうるからである (docs/spec/tasks.md の「終わり」)。
 // run ごとに1回しか通らないので、VM の繰り返しに展開しない。展開すると、driver の有無を確かめる分岐で繰り返しの
 // レジスタの割り当てが変わり、`bench/loop.em` の命令の数が 4% 増えた
 #[inline(never)]
@@ -2316,7 +2316,7 @@ fn finish<R: Exec>(
     if !out.is_empty() || sched.cells.lock().left_at_end() {
         return Err(RunFault::Internal("a task is left at the end"));
     }
-    // 予約と確定の間に安全点はないので、`Finish` に来た worker は予約を持たない (docs/spec/vm.md の「channel」)
+    // 予約と確定の間に安全点はないので、`Finish` に来た worker は予約を持たない (docs/spec/tasks.md の「channel」)
     debug_assert!(
         sched.hold.is_none(),
         "a channel reservation is held at the end"
@@ -2350,7 +2350,7 @@ fn finish<R: Exec>(
 
 // `Async` の命令は呼び出しや戻りに比べてまれなので、`par` と同じく `step` に展開しない
 
-/// `Std.Async`、`Std.Chan`、`Std.Atomic` の行 (docs/spec/vm.md の「`Async` のタスク」)。意味の核を呼び、返った仕事をエントリの `Task` にするか、
+/// `Std.Async`、`Std.Chan`、`Std.Atomic` の行 (docs/spec/tasks.md の「`Async` のタスク」)。意味の核を呼び、返った仕事をエントリの `Task` にするか、
 /// 待っていた `Task` を実行待ちに戻す。安全点を置かない。
 #[inline(never)]
 fn async_op<R: Exec>(
@@ -2371,7 +2371,7 @@ fn async_op<R: Exec>(
     match ext {
         Extern::AsyncStartRaw | Extern::AsyncStartMainRaw | Extern::AsyncStartOffMainRaw => {
             let cell = current_cell(task)?;
-            // 固定したタスクが始めるタスクも固定する (docs/spec/vm.mdの「`Async`のタスク」)
+            // 固定したタスクが始めるタスクも固定する (docs/spec/tasks.mdの「`Async`のタスク」)
             let (scope, pinned) = {
                 let mut cells = sched.cells.lock();
                 let pinned = cells.pinned(cell)?;
@@ -2392,7 +2392,7 @@ fn async_op<R: Exec>(
         }
         Extern::AsyncRootStart => {
             // 根はrunのエントリの`Task`からだけ始まる。`root`はstdの外から呼べず、translateは`root_start`を始めの関数から、
-            // `root`をREPLの入力のエントリの関数からだけ呼ぶ (docs/spec/vm.mdの「`Async` のタスク」)
+            // `root`をREPLの入力のエントリの関数からだけ呼ぶ (docs/spec/tasks.mdの「`Async` のタスク」)
             if task.cell.is_some() {
                 return Err(RunFault::Internal("a root starts inside a task"));
             }
@@ -2457,7 +2457,7 @@ fn async_op<R: Exec>(
         Extern::AsyncParkTime => {
             let me = current_cell(task)?;
             let ms = task.raw(arg(0));
-            // 0 以下は譲りなので時計を読まない (docs/spec/vm.md の「時間の待ち」)
+            // 0 以下は譲りなので時計を読まない (docs/spec/tasks.md の「時間の待ち」)
             let now = if ms > 0 {
                 sched.run.now_ms_ceil(sched.driver.as_deref())?
             } else {
@@ -2494,7 +2494,7 @@ fn async_op<R: Exec>(
             let at = task.pc - 1;
             let job = Task::job(task.entry, child, sched.max_depth, JobRef { cell, at }, g);
             // `par` の右の子と同じく、空いた worker の受け箱に置き、なければこの worker の列に入れる。終わりは
-            // 仕事のセルを通って出したタスクを起こすので、`in_flight` には数えない (docs/spec/vm.md の「`compute` の仕事」)
+            // 仕事のセルを通って出したタスクを起こすので、`in_flight` には数えない (docs/spec/scheduler.md の「`compute` の仕事」)
             match idle_home::<R>(ctx, sched)? {
                 Some(k) => {
                     sched.run.placed_jobs.fetch_add(1, Ordering::Relaxed);
@@ -2673,9 +2673,9 @@ fn async_op<R: Exec>(
             }
             task.set(dst, Word::UNIT);
         }
-        // channel の行は、待ちのほかは今のタスクのセルを使わないので、タスクの外でも動く (docs/spec/vm.md の「命令」)。
+        // channel の行は、待ちのほかは今のタスクのセルを使わないので、タスクの外でも動く (docs/spec/tasks.md の「命令」)。
         // どの行も登録表の lock を1区間だけ取り、預かり先の操作 (`open`、`publish`、`receive`、`close`) は lock の
-        // 外で行う。予約から確定までに要るものは worker の `hold` が持つ (docs/spec/vm.md の「channel」)
+        // 外で行う。予約から確定までに要るものは worker の `hold` が持つ (docs/spec/tasks.md の「channel」)
         Extern::ChanNewRaw => {
             // SAFETY: `eml_sched::cells`の「呼ぶ側の約束」を守る。語は`Trusted`のプログラムの命令が渡すもので、
             // コンパイラが決めたReprを持つ。`ctx`はこのworkerの`Ctx`で、登録表とdriverはこのrunのものである
@@ -2781,7 +2781,7 @@ fn async_op<R: Exec>(
             // token は借りるだけで、組を作る後の `con` が返す
             let me = current_cell(task)?;
             let token = task.raw(arg(0));
-            // host が置いた結果は、決める区間と同じ区間で先に当てる (docs/spec/vm.md の「操作の記録」)
+            // host が置いた結果は、決める区間と同じ区間で先に当てる (docs/spec/tasks.md の「操作の記録」)
             let mut work = cells::IoWork::default();
             let mut step = {
                 here!(sched, post, here);
@@ -2794,7 +2794,7 @@ fn async_op<R: Exec>(
             work.cancel_on(sched.driver.as_deref_mut())?;
             // 予算を使い切った終わった操作の待ちは、OS を1回見て集める。受け付けで終わる書きを続ける書き手が、OS を
             // 見ないと起きない同じ worker の読み手の先へ走り続けないためである。走れるタスクがなければ譲らずに続ける
-            // (docs/spec/stdlib.md の「操作の予算」、docs/spec/vm.md の「時計と driver」)
+            // (docs/spec/stdlib.md の「操作の予算」、docs/spec/io.md の「時計と driver」)
             if step == cells::FAST_YIELD {
                 collect::<R>(ctx, task, sched, true)?;
                 if sched.run.ready_is_empty(sched.index) {
@@ -2831,7 +2831,7 @@ fn async_op<R: Exec>(
         Extern::AsyncParkIoUntil => {
             let me = current_cell(task)?;
             let (token, ms, k) = (task.raw(arg(0)), task.raw(arg(1)), task.get(arg(2)));
-            // 0 以下は過ぎた期限なので時計を読まない (docs/spec/vm.md の「時間の待ち」)
+            // 0 以下は過ぎた期限なので時計を読まない (docs/spec/tasks.md の「時間の待ち」)
             let now = if ms > 0 {
                 sched.run.now_ms_ceil(sched.driver.as_deref())?
             } else {
@@ -2864,7 +2864,7 @@ fn async_op<R: Exec>(
         Extern::AsyncParkSignal => {
             let me = current_cell(task)?;
             // 見張りの語は待ち手の列と同じ区間で書く。ほかの worker の集める地点が書く値と順序を保つためである
-            // (docs/spec/vm.md の「上限と割り込み」)
+            // (docs/spec/scheduler.md の「上限と割り込み」)
             let run = {
                 let mut cells = sched.cells.lock();
                 let run = cells.park_signal(task.raw(arg(0)), me, task.get(arg(1)))?;
@@ -2942,7 +2942,7 @@ fn async_op<R: Exec>(
         }
         ext @ (Extern::NetSubmitListen | Extern::NetSubmitConnect) => {
             let (host, port) = (task.get(arg(0)), task.raw(arg(1)));
-            // 新しいハンドルは、本物の時計の run では自分の driver に作る (docs/spec/vm.md の「時計と driver」)
+            // 新しいハンドルは、本物の時計の run では自分の driver に作る (docs/spec/io.md の「時計と driver」)
             sched.own_driver()?;
             here!(sched, post, here);
             let submitted = if ext == Extern::NetSubmitListen {
@@ -3103,7 +3103,7 @@ fn async_op<R: Exec>(
             let taken =
                 unsafe { cells::take_op(&sched.cells, ctx, task.raw(arg(0)), task.worker) }?;
             // 記録が持っていたものは受け付けたタスクの ID の物体で、操作は終わっているので driver はもう触れない。
-            // 作ったハンドルは落とすと bin を通して閉じる (docs/spec/vm.md の「操作の記録」)
+            // 作ったハンドルは落とすと bin を通して閉じる (docs/spec/tasks.md の「操作の記録」)
             for w in [taken.buf, taken.made].into_iter().flatten() {
                 unsafe { ctx.heap_mut().decref(w) }?;
             }
@@ -3130,7 +3130,7 @@ fn async_op<R: Exec>(
         }
         Extern::TlsSubmitPush => {
             // `Conn`は消費するので、中身を取り出して箱を手放してから出す。記録はヒープの語を持たない。バイト列は
-            // 借りるので、手放さずに写す (docs/spec/vm.mdの「プールの仕事」)
+            // 借りるので、手放さずに写す (docs/spec/scheduler.mdの「プールの仕事」)
             let (bytes, conn) = (task.get(arg(0)), task.get(arg(1)));
             let c = unsafe { ctx.heap().foreign_take::<tls::TlsConn>(conn) }?;
             unsafe { ctx.heap_mut().decref(conn) }?;
@@ -3188,7 +3188,7 @@ fn async_op<R: Exec>(
         }
         Extern::StreamSubmitOpen => {
             let (path, mode) = (task.get(arg(0)), task.raw(arg(1)));
-            // 取り込みは、本物の時計の run では自分の driver が行う (docs/spec/vm.md の「時計と driver」)
+            // 取り込みは、本物の時計の run では自分の driver が行う (docs/spec/io.md の「時計と driver」)
             sched.own_driver()?;
             here!(sched, post, here);
             // SAFETY: `eml_sched::cells`の「呼ぶ側の約束」を守る。語は`Trusted`のプログラムの命令が渡すもので、
@@ -3257,7 +3257,7 @@ fn async_op<R: Exec>(
                 };
                 return raise_again::<R>(code, ctx, task, dst, raise, Extern::ExecSpawnRaw);
             }
-            // pipe は起動する worker の driver が作り、端は縛らずに子が持つ (docs/spec/vm.md の「時計と driver」)
+            // pipe は起動する worker の driver が作り、端は縛らずに子が持つ (docs/spec/io.md の「時計と driver」)
             sched.own_driver()?;
             let driver = sched
                 .driver
@@ -3346,7 +3346,7 @@ fn async_op<R: Exec>(
         }
         Extern::ExecSubmitWait => {
             let (k, child) = (task.raw(arg(0)), task.get(arg(1)));
-            // 子の終わりは、持ち主の worker の driver が待つ (docs/spec/vm.md の「操作の記録」)
+            // 子の終わりは、持ち主の worker の driver が待つ (docs/spec/tasks.md の「操作の記録」)
             sched.own_driver()?;
             here!(sched, post, here);
             // SAFETY: `eml_sched::cells`の「呼ぶ側の約束」を守る。語は`Trusted`のプログラムの命令が渡すもので、
@@ -3380,7 +3380,7 @@ fn async_op<R: Exec>(
                 }
             }
         }
-        // GUIを開く行と、ゲートの行。ゲートは登録表のセルである (docs/spec/vm.mdの「GUIのPark」)
+        // GUIを開く行と、ゲートの行。ゲートは登録表のセルである (docs/spec/native.mdの「GUIのPark」)
         Extern::GuiWantRaw => match gui::want(sched)? {
             Ok(gate) => task.set_raw(dst, gate),
             Err(raise) => return raise_again::<R>(code, ctx, task, dst, raise, ext),
@@ -3425,7 +3425,7 @@ pub(crate) fn io_kind(e: &std::io::Error) -> i64 {
 }
 
 /// ストリーム `stream` の操作を受け付ける前に、ストリームが受けたまま縛っていなければ自分の driver を用意する。
-/// 受け付けがストリームを自分の driver に取り込むためである (docs/spec/vm.md の「時計と driver」)。
+/// 受け付けがストリームを自分の driver に取り込むためである (docs/spec/io.md の「時計と driver」)。
 fn bind_here<M: Mode, P: Policy>(
     sched: &mut Scheduler<P>,
     ctx: &Ctx<M>,
@@ -3440,7 +3440,7 @@ fn bind_here<M: Mode, P: Policy>(
 }
 
 /// `Op::FfiSubmit`。仕事は`ffi::job`が作り、stdのプールの仕事と同じ`jobs::submit_op`で記録のhostのdriverに出す
-/// (docs/spec/vm.md の「`blocking` の呼び出し」)。
+/// (docs/spec/native.md の「`blocking` の呼び出し」)。
 fn ffi_submit<R: Exec>(
     code: &CodeBase<R::M>,
     ctx: &mut Ctx<R::M>,
@@ -3463,7 +3463,7 @@ pub(crate) fn current_cell(task: &Task) -> Result<CellRef, RunFault> {
 
 /// `take_result`と`root_result`が受け取ったタスクの失敗を、今のタスクで起こし直す。`Panic`は`panic`のexternと
 /// 同じく`try_panic`に届け、なければ実行時エラーにする。IOの失敗は失敗したexternと同じく`failed`が届ける。
-/// 文言はセルがRustの文字列で持っていたので、今のworkerで新しい文字列を作る (docs/spec/vm.mdの「`Async` のタスク」)。
+/// 文言はセルがRustの文字列で持っていたので、今のworkerで新しい文字列を作る (docs/spec/tasks.mdの「`Async` のタスク」)。
 fn raise_again<R: Exec>(
     code: &CodeBase<R::M>,
     ctx: &mut Ctx<R::M>,
@@ -3533,7 +3533,7 @@ fn start_task<R: Exec>(
 
 /// `finish_*` の終わり方をエントリの `Task` に預ける。核に渡すのは `Task` の `Finish` で、そのときにはタスクの ID の物体は
 /// 終わり方の値のほかに片付いている。先に渡すと、起こした側がセルを放してタスクの ID を退かせたときに、まだ動いている
-/// タスクの物体が残る (docs/spec/vm.md の「`Async` のタスク」)。
+/// タスクの物体が残る (docs/spec/tasks.md の「`Async` のタスク」)。
 fn deposit(task: &mut Task, outcome: cells::Outcome) -> Result<(), RunFault> {
     if task.cell.is_none() || task.outcome.is_some() {
         return Err(RunFault::Internal(
@@ -3602,7 +3602,7 @@ fn schedule<P: Policy>(sched: &mut Scheduler<P>, run: Runnable) -> Result<(), Ru
 }
 
 /// 実行待ちの列から取った項を、表にあるタスクの番号にする。`Entry` はここで、集まりのスタックを使うエントリの `Task` に
-/// する (docs/spec/vm.md の「`Async` のタスク」)。
+/// する (docs/spec/tasks.md の「`Async` のタスク」)。
 fn ready_task<M: Mode, P: Policy>(
     code: &CodeBase<M>,
     sched: &mut Scheduler<P>,
@@ -3695,14 +3695,14 @@ fn entry_finish<R: Exec>(
     if let Some(n) = task.exit {
         // 途中のフレームは巻き戻しで片付けてある。セルにもスコープにも書かず、ほかのタスクも動かさずに run ごと
         // 捨てる。先に書いた者がいても、その終了コードが勝つだけなので、結果は見ない
-        // (docs/spec/vm.md の「`Async` のタスク」)
+        // (docs/spec/tasks.md の「`Async` のタスク」)
         unsafe {
             ctx.yield_finish()?;
             ctx.evv_set(Word::UNIT)?;
         }
         cells::end_with_exit(ctx.heap().control(), n);
         // ほかの worker の `exit` は、worker 0 に止まらせるために `END` を立てる。抜けるときにすべての worker を起こすので、
-        // 眠っている worker 0 もそれを読む (docs/spec/vm.md の「誤り、止めること、終わり」)
+        // 眠っている worker 0 もそれを読む (docs/spec/scheduler.md の「誤り、止めること、終わり」)
         if sched.index != 0 {
             ctx.heap().control().end_run();
         }
@@ -4245,7 +4245,7 @@ fn \"prompt$\"(p.0: unit) -> unit {
 ";
 
     /// EPの補助の関数のエントリでは、本当の深さの超過でも起こさず、状態を変えずに続ける。そこの`evv`
-    /// はプログラムの地点の`evv`でないためである (docs/spec/vm.mdの「タスクの上限」)。
+    /// はプログラムの地点の`evv`でないためである (docs/spec/native.mdの「タスクの上限」)。
     #[test]
     fn a_hit_at_a_helper_entry_is_deferred() {
         let (code, mut ctx, _) = limit_fixture(HELPERS);
@@ -4264,7 +4264,7 @@ fn \"prompt$\"(p.0: unit) -> unit {
     }
 
     /// 補助の関数のエントリでも、深さが本当の限度と猶予の和を超えていれば run を止める。起こすのを延ばしても限度は
-    /// なくならない。起こすエントリ (`main`) でも、起こさずに run を止める (docs/spec/vm.md の「タスクの上限」)。
+    /// なくならない。起こすエントリ (`main`) でも、起こさずに run を止める (docs/spec/native.md の「タスクの上限」)。
     #[test]
     fn a_helper_entry_beyond_the_headroom_ends_the_run() {
         let (code, mut ctx, _) = limit_fixture(HELPERS);

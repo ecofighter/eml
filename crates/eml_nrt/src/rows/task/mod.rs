@@ -32,7 +32,7 @@ pub(crate) struct TaskCx<'a, M: Mode> {
 
 impl<M: Mode> TaskCx<'_, M> {
     /// 動いているタスクのセル。タスクの項の外で呼ぶと内部の誤りである。VMと同じく、根の項と仕事の項は`Async`の
-    /// 操作をしない (docs/spec/vm.mdの「`Async` のタスク」)。
+    /// 操作をしない (docs/spec/tasks.mdの「`Async` のタスク」)。
     pub(crate) fn cell(&self) -> Result<CellRef, Aside> {
         match self.cur.kind {
             Running::Task(cell) => Ok(cell),
@@ -113,7 +113,7 @@ pub(crate) unsafe fn aside<M: Mode>(
         }
         Aside::Raise(Raise::Panic(message)) if faults => {
             // 失敗したタスクの文言はセルがRustの文字列で持っていたので、今のworkerで新しい文字列を作る
-            // (docs/spec/vm.mdの「`Async` のタスク」)
+            // (docs/spec/tasks.mdの「`Async` のタスク」)
             let message = ctx.fresh_string(&message);
             // SAFETY: 呼ぶ側の約束。文字列は今このヒープに作り、その参照をworkerの構造体へ渡す
             unsafe { worker::park_panic(ctx, message) };
@@ -151,7 +151,7 @@ macro_rules! body_ty {
 /// 行ごとに予算を使うかを並べた印の表を作る。本体の`cx`は、`[plain]`の行では`&mut Ctx<M>`、ほかの行では
 /// `&mut TaskCx<M>`である。エントリは、`[plain]`でない行では`ctx.runtime`の後ろのworkerから`TaskCx`を作る。
 /// `[spends]`の行では本体の前に`WorkerCore::spend`を1回呼び、その答えを`TaskCx::spent`に置く。印は行にあるので、
-/// 速いコードも検査のコードも同じ行で予算を使う (docs/spec/runtime.mdの「操作の予算」)。
+/// 速いコードも検査のコードも同じ行で予算を使う (docs/spec/scheduler.mdの「操作の予算」)。
 macro_rules! task_rows {
     (@cx plain $M:ident) => {
         &mut $crate::__rt::Ctx<$M>

@@ -1,4 +1,4 @@
-//! ライブラリの名前の飾りと、開いたライブラリ (docs/spec/vm.md の「ライブラリと記号」)。
+//! ライブラリの名前の飾りと、開いたライブラリ (docs/spec/native.md の「ライブラリと記号」)。
 
 #![allow(unsafe_code)]
 
@@ -55,7 +55,7 @@ impl Libraries {
         }
         for path in &paths {
             // SAFETY: ライブラリの初期化のコードが走る。どのライブラリを開くかは利用者が `link` と `--link` で選び、
-            // その中身を信頼する (docs/spec/vm.md の「ライブラリと記号」)
+            // その中身を信頼する (docs/spec/native.md の「ライブラリと記号」)
             if let Ok(opened) = unsafe { libloading::Library::new(path) } {
                 self.open
                     .insert(paths[0].clone(), ManuallyDrop::new(opened));

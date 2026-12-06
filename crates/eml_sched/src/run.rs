@@ -1,4 +1,4 @@
-//! 1つのrunのworkerが分け合う状態 (docs/spec/runtime.mdの「もの」「runの手順」「眠りと起こし」)。1つのrunの間だけ
+//! 1つのrunのworkerが分け合う状態 (docs/spec/scheduler.mdの「もの」「runの手順」「眠りと起こし」)。1つのrunの間だけ
 //! ある。
 
 use std::mem;
@@ -51,7 +51,7 @@ const _: () = {
     send::<Notice>();
 };
 
-/// ほかのworkerから受け箱に届く知らせ。運ぶ語は`Marked`と`Moved`だけである (docs/spec/runtime.mdの「眠りと起こし」)。
+/// ほかのworkerから受け箱に届く知らせ。運ぶ語は`Marked`と`Moved`だけである (docs/spec/scheduler.mdの「眠りと起こし」)。
 pub(crate) enum Notice {
     /// `cells::Registry::start`がこのworkerを持ち主にしたタスク。`closure`はタスクの論理的なID `worker`に共有の印を
     /// 付けた閉包で、知らせが参照を1つ持つ。
@@ -98,8 +98,8 @@ pub(crate) struct Run {
     /// 最初の静止が決めた、仕事を待つ期限。
     job_deadline: OnceLock<Duration>,
     slots: Box<[Slot]>,
-    // 空きの手順の4つの数。カーネルのモデルは逐次一貫性を前提にするので、どのアクセスも`SeqCst`である (docs/spec/runtim
-    // e.mdの「信頼の一覧」のST-2)
+    // 空きの手順の4つの数。カーネルのモデルは逐次一貫性を前提にするので、どのアクセスも`SeqCst`である (docs/spec/schedu
+    // ler.mdの「信頼の一覧」のST-2)
     /// 眠った形にないworkerの数。
     running: AtomicUsize,
     /// 上の32ビットが`sleepers`、下の32ビットが`searching`である。カーネルのモデルは2つを1つの遷移で読むので、出す側の
@@ -123,7 +123,7 @@ pub(crate) struct Run {
     /// メインのworkerの`Park`のwaker。メインのworkerの眠った形を終えるどの起こしでも、欄の条件変数と一緒に鳴らす。
     main_waker: Option<Arc<dyn IoWaker>>,
     /// メインのworkerの`Park`が、runの外の待ち (GUI) を持つ。判定の`Own`が`running`の後に読む。4つの数と同じく`SeqCst`
-    /// である (docs/spec/runtime.mdの「信頼の一覧」のST-2)。
+    /// である (docs/spec/scheduler.mdの「信頼の一覧」のST-2)。
     holds: AtomicBool,
     /// タスクを順番に置くための数。
     next_place: AtomicU64,
@@ -137,7 +137,7 @@ struct Slot {
     /// 開いた一覧の仕事の数。
     listed: AtomicUsize,
     /// このworkerのdriverのwaker。driverを作ったworkerが1回だけ書く。lockなしで読むので、鳴らす所は順位2のlockを
-    /// 持たない (docs/spec/runtime.mdの「I/Oの受け持ち」)。
+    /// 持たない (docs/spec/scheduler.mdの「I/Oの受け持ち」)。
     waker: OnceLock<Arc<dyn IoWaker>>,
     /// このworkerのdriverが閉じるハンドルのbin。ほかのworkerはその印を見て、このworkerを起こす。
     bin: OnceLock<Arc<HostBin>>,
@@ -154,7 +154,7 @@ struct SlotState {
     /// workerは`wait_join`の中で欄の条件変数を待つ。`running`には数えられたままである。
     joining: bool,
     /// worker 0が仮想の時計を進め、まだ集め終えていない。メインのworkerの欄でだけ立ち、立っている間、`Run::rise`は欄の
-    /// 条件変数で待つ (docs/spec/runtime.mdの「時計」)。
+    /// 条件変数で待つ (docs/spec/scheduler.mdの「時計」)。
     advancing: bool,
 }
 
@@ -275,7 +275,7 @@ impl Run {
     }
 
     /// worker `k`のタスクが新しいハンドルを作る操作のhost。本物の時計ではworker自身、ほかの時計ではworker 0である
-    /// (docs/spec/runtime.mdの「I/Oの受け持ち」)。
+    /// (docs/spec/scheduler.mdの「I/Oの受け持ち」)。
     pub(crate) fn io_worker(&self, k: u32) -> u32 {
         match self.clock {
             RunClock::Real { .. } => k,
@@ -302,7 +302,7 @@ impl Run {
     }
 
     /// worker `k`が、ほかのhostのbinに積んだハンドルの印を見て、まだ誰も起こしていなければそのhostを起こす。hostは自分の
-    /// 集める地点でしかbinを空にしないためである。どのlockも持たずに呼ぶ (docs/spec/runtime.mdの「I/Oの受け持ち」)。
+    /// 集める地点でしかbinを空にしないためである。どのlockも持たずに呼ぶ (docs/spec/scheduler.mdの「I/Oの受け持ち」)。
     pub(crate) fn ring_hosts(&self, k: u32) {
         for (h, slot) in self.slots.iter().enumerate() {
             if h != k as usize
@@ -350,7 +350,7 @@ impl Run {
     }
 
     /// worker `worker`が止まりを記録した。そのworkerは次の手順でループを出る。ほかのworkerはこれを読まず、ENDで出る
-    /// (docs/spec/runtime.mdの「workerのループ」)。
+    /// (docs/spec/scheduler.mdの「workerのループ」)。
     pub(crate) fn stopped(&self, worker: u32) -> bool {
         self.recorded[worker as usize].load(Ordering::Relaxed)
     }
@@ -358,7 +358,7 @@ impl Run {
     /// ループが出た理由を、止まりがまだ記録されていなければ記録する。`bits`は、ループが`Stop`の手順のために読んだ止める
     /// 語である。順は`eml_rt`の`stop_reason`と同じで、語は読み直さない。その間にほかのスレッドが語を変えうるからである。
     /// ENDだけでは何も記録しない。ENDは理由にならない。立てた者が理由を記録したか、runが成功したかのどちらかだからで
-    /// ある (docs/spec/runtime.mdの「workerのループ」)。
+    /// ある (docs/spec/scheduler.mdの「workerのループ」)。
     pub(crate) fn record_bits(&self, worker: u32, bits: u32) {
         match stop_of(bits) {
             Some(Stop::Ended) | None => {}
@@ -377,7 +377,7 @@ impl Run {
 
     /// ループが戻った後の、worker `k`の最後の取り出し。受け箱を1回取り出し、そこに動くはずの知らせがあったか、`ready`
     /// が成り立つ (worker 0でないworkerの実行待ちの列が空でない) かを書く。何も記録せず、知らせはその語に触れずに落とす
-    /// (docs/spec/runtime.mdの「runの終わり」)。
+    /// (docs/spec/scheduler.mdの「runの終わり」)。
     pub(crate) fn last_pass(&self, k: u32, ready: bool) {
         let notices = self.take_notices(k);
         let would_run = !notices.is_empty() && {
@@ -439,7 +439,7 @@ impl Run {
 
     /// worker `from`からworker `k`へ知らせを送る。積むことと起こしの決定は、相手の欄の1つの区間で行う。相手が眠った形
     /// なら、`woken`を立て、形を終えて`running`に数える。`NOTICE`と条件変数を鳴らすのは区間の後である
-    /// (docs/spec/runtime.mdの「眠りと起こし」)。
+    /// (docs/spec/scheduler.mdの「眠りと起こし」)。
     fn send(&self, from: u32, k: u32, notice: Notice) {
         let Some(slot) = self.slots.get(k as usize) else {
             self.record(
@@ -489,7 +489,7 @@ impl Run {
 
     /// 区間が眠った形を終えた後に、worker `t`を鳴らす。その欄の条件変数、メインのworkerではその`Park`のwaker、driverを
     /// 持つworkerではそのdriverのwakerである。wakerはrunのlockを取らず、塞がないので、登録表の下で鳴らしてよい
-    /// (docs/spec/runtime.mdの「メインのworkerの待ち」「I/Oの受け持ち」)。どちらのwakerも自分のcatchの下で鳴らし、
+    /// (docs/spec/scheduler.mdの「メインのworkerの待ち」「I/Oの受け持ち」)。どちらのwakerも自分のcatchの下で鳴らし、
     /// panicは`t`に記録する。`Park`のものは`RunFault::Park`、driverのものは`RunFault::Driver`である。鳴らしたworkerは
     /// そのまま進む。記録は起こしではない。記録が取るのは止まりの記録の順位2のlockだけで、`ring`を呼ぶ所はここで順位2の
     /// lockを持たず、driverのwakerはlockなしの欄から読む。
@@ -546,7 +546,7 @@ impl Run {
     /// あれば取ってその値を返し、なければ止める語を読んで`NOTICE`のほかの止めるビットの止まりを返し、どちらでもなければ
     /// workerにjoinで待つ印を付け、`Phase::Join`を書いて条件変数で待つ。lockを放すのはその待ちだけである。待ちを出る区
     /// 間は印を下ろし、`Phase::Run`を書く。ほかの知らせと`woken`はそのままで、workerは`running`に数えられたままである (
-    /// docs/spec/runtime.mdの「`par`のforkとjoin」)。
+    /// docs/spec/scheduler.mdの「`par`のforkとjoin」)。
     pub(crate) fn join_wait(&self, k: u32, serial: u64, signs: &Signs) -> Result<Moved, Stop> {
         self.join_waits.fetch_add(1, Ordering::Relaxed);
         let mut state = self.state(k as usize);
@@ -596,7 +596,7 @@ impl Run {
     /// `Park`。worker `k`の欄の1つの区間で、受け箱、`woken`、止まりを読み直す。どれかがあれば`woken`を下ろして戻る。
     /// どれも静かなら眠った形になり、`running`から抜ける。worker 0のほかのworkerは、`running`を減らす前に`owed`を上げ、
     /// 減らしても0にならなかったら下げ直す。判定の`Own`は`running`、次に`owed`を読むので、減らした後に上げると、
-    /// `running`も`owed`も0で、worker 0がまだ起こされていない瞬間が残るからである (docs/spec/runtime.mdの「眠りと起こ
+    /// `running`も`owed`も0で、worker 0がまだ起こされていない瞬間が残るからである (docs/spec/scheduler.mdの「眠りと起こ
     /// し」)。
     pub(crate) fn park(&self, k: u32) -> Parked {
         let k = k as usize;
@@ -637,7 +637,7 @@ impl Run {
     }
 
     /// driverの待ちが戻った後の、worker `k`の欄の区間。まだ眠った形なら、待ちは自分で戻ったので、形を終えて`running`に
-    /// 数える。`woken`を下ろし、待ちが自分で戻ったか、受け箱に知らせがあるか、止まりがあるかを返す (docs/spec/runtime.md
+    /// 数える。`woken`を下ろし、待ちが自分で戻ったか、受け箱に知らせがあるか、止まりがあるかを返す (docs/spec/scheduler.md
     /// の「眠りと起こし」)。
     pub(crate) fn woke(&self, k: u32) -> bool {
         let k = k as usize;
@@ -664,7 +664,7 @@ impl Run {
     /// か、受け箱に知らせがあるか、止まりの途中か、`ready` (準備のできた列が空でないか、driverに出した操作がある) なら、
     /// 眠った形にまだあれば形を終えて自分を`running`に数え、`woken`を下ろし、答えは真である。そうでなければ眠りのままで
     /// ある。仮想の時計では、区間はまずworker 0が時計を進めて集め終えるまで待つ (`Run::hold_main`。
-    /// docs/spec/runtime.mdの「メインのworkerの待ち」「時計」)。
+    /// docs/spec/scheduler.mdの「メインのworkerの待ち」「時計」)。
     pub(crate) fn rise(&self, k: u32, ready: bool) -> bool {
         let mut state = self.state(k as usize);
         while state.advancing {
@@ -686,7 +686,7 @@ impl Run {
     /// 判定の`Advance`が時計を進める前の、メインのworkerの欄の区間。メインのworkerは`rise`でworker 0を起こさずに眠りを
     /// 終えるので、判定の`Count`と`Own`の後に起きたことは、ここで`running`を読み直さないと見えない。どれかのworkerが数
     /// えられていれば偽を返し、時計は進まない。そうでなければ、`free_main`までメインのworkerが起きるのを止める。分かれ
-    /// た席でないrunには止めるものがない (docs/spec/runtime.mdの「判定」「時計」)。
+    /// た席でないrunには止めるものがない (docs/spec/scheduler.mdの「判定」「時計」)。
     pub(crate) fn hold_main(&self) -> bool {
         let Some(main) = self.main else {
             return true;
@@ -736,7 +736,7 @@ impl Run {
     }
 
     /// 判定の`Lists`。どれかの欄の一覧に仕事がある。lockなしで読むのはここだけで、判定は`running`を読んだ後にだけこれ
-    /// を呼ぶ (docs/spec/runtime.mdの「信頼の一覧」のST-2)。
+    /// を呼ぶ (docs/spec/scheduler.mdの「信頼の一覧」のST-2)。
     pub(crate) fn any_listed(&self) -> bool {
         self.slots
             .iter()
@@ -761,7 +761,7 @@ impl Run {
         }
     }
 
-    /// `holds`を`on`にし、前の値を返す。それを下ろす呼び出し側はworker 0を起こす (docs/spec/runtime.mdの「ゲート」)。
+    /// `holds`を`on`にし、前の値を返す。それを下ろす呼び出し側はworker 0を起こす (docs/spec/scheduler.mdの「ゲート」)。
     pub(crate) fn swap_holds(&self, on: bool) -> bool {
         let before = self.holds.swap(on, Ordering::SeqCst);
         match (before, on) {
@@ -791,7 +791,7 @@ impl Run {
 
     /// 今始めるタスクを持つworker。固定したタスクはメインのworkerに行き、それは合わせた席のrunではworker 0である。ほか
     /// のタスクはworker 1..N-1に順番に行き、runにほかのworkerがなければworker 0に行く。メインのworkerには行かない
-    /// (docs/spec/runtime.mdの「メインのworker」)。
+    /// (docs/spec/scheduler.mdの「メインのworker」)。
     pub(crate) fn next_owner(&self, pinned: bool) -> u32 {
         if pinned {
             return self.main.unwrap_or(0);
@@ -832,7 +832,7 @@ impl Run {
     }
 
     /// worker `k`の欄の、開いた一覧の上の1つの区間。`listed`は同じ区間で書くので、lockが空いているときはいつも一覧の長
-    /// さである (docs/spec/runtime.mdの「仕事の一覧」)。
+    /// さである (docs/spec/scheduler.mdの「仕事の一覧」)。
     pub(crate) fn list<R>(&self, k: u32, f: impl FnOnce(&mut Open<Job>) -> R) -> R {
         let slot = &self.slots[k as usize];
         let mut state = slot.state.hold();
@@ -925,7 +925,7 @@ pub const JOB_TAG: u64 = NO_CELL << 32;
 /// `waiting`の中の`sleepers`の単位。
 const SLEEPER: u64 = 1 << 32;
 
-/// workerが何をしているか (docs/spec/runtime.mdの「フック」)。
+/// workerが何をしているか (docs/spec/scheduler.mdの「フック」)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Phase {
@@ -1014,7 +1014,7 @@ impl Signs {
 }
 
 /// worker `from`の`Here`の宛先。`cells`は登録表を持ったまま、ほかのworkerに知らせを送るときにだけ呼ぶ。どのメソッドも
-/// 順位1の印を付けるので、相手の欄のlockはその下の順位2のlockになる (docs/spec/runtime.mdの「lockの順位」)。
+/// 順位1の印を付けるので、相手の欄のlockはその下の順位2のlockになる (docs/spec/scheduler.mdの「lockの順位」)。
 pub(crate) struct Mailer {
     run: Arc<Run>,
     from: u32,
@@ -1068,7 +1068,7 @@ impl Post for Mailer {
 
 /// 受け箱の知らせ`notice`をworker `k`が受け取れば、動くはずか。`Place`、`Joined`、`Completion`は動き、`Wake`は`k`の
 /// タスクを再開するときに動く。`Submit`と`CancelIo`はhostで何も動かさず、その操作を待つタスクは登録表の確かめが見つける
-/// (docs/spec/runtime.mdの「runの終わり」)。
+/// (docs/spec/scheduler.mdの「runの終わり」)。
 fn runs(notice: &Notice, registry: &mut Registry, k: u32) -> bool {
     match notice {
         Notice::Place { .. } | Notice::Joined { .. } | Notice::Completion(_) => true,
@@ -1112,7 +1112,7 @@ mod tests {
 
     /// 眠った形を終えた起こしがdriverのwakerを鳴らし、それがpanicすると、鳴らしたスレッドはそのまま進み、wakerの
     /// workerに`RunFault::Driver`を記録する。2つのwakerを持つメインのworkerでは、`Park`のwakerがpanicしてもdriverの
-    /// wakerは鳴る (docs/spec/runtime.mdの「I/Oの受け持ち」)。driverを持つworkerが2つ以上あるrunは渡されたdriverを
+    /// wakerは鳴る (docs/spec/scheduler.mdの「I/Oの受け持ち」)。driverを持つworkerが2つ以上あるrunは渡されたdriverを
     /// 持てないので、テストの書いたwakerを鳴らすのはこの単体テストである。
     #[test]
     fn a_driver_waker_that_panics_is_recorded() {

@@ -944,7 +944,7 @@ fn a_binned_handle_keeps_its_queued_file_write() {
 }
 
 /// 子のプロセスは仮想にできないので、テストの driver はパイプも、パイプの取り込みも、子の終わりの待ちも断る
-/// (docs/spec/vm.md の「時計と driver」)。
+/// (docs/spec/io.md の「時計と driver」)。
 #[test]
 fn the_test_driver_has_no_pipes() {
     let mut driver = TestDriver::new(None);

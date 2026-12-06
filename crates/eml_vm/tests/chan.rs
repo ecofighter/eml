@@ -1,4 +1,4 @@
-//! `Std.Chan` の待ちと起こし、予算、run の終わりの後始末 (docs/spec/vm.md の「channel」)。どの順で起こすかと
+//! `Std.Chan` の待ちと起こし、予算、run の終わりの後始末 (docs/spec/tasks.md の「channel」)。どの順で起こすかと
 //! `RunStats` の数はスケジュールで変わるので、逐次の方針 (`RunConfig::default()` と `run_stats`) でだけ固定する。
 //! 順によらない振る舞いは UI テスト (`tests/ui/run/async/chan_*.em`) と、終わりの「worker をまたぐ channel」の
 //! テストが確かめる。後者は worker を2つ以上持てる run で、出力と置いたタスクの数だけを確かめる。
@@ -435,7 +435,7 @@ main () =
 }
 
 /// `Lin` の品物は送り手の worker から受け手の worker へ移り、書き込んで送り返しても漏れない。閉じない channel に
-/// 残した品物は、run の終わりに worker 0 が落とす (docs/spec/vm.md の「channel」)。
+/// 残した品物は、run の終わりに worker 0 が落とす (docs/spec/tasks.md の「channel」)。
 #[test]
 fn lin_items_cross_workers_and_come_back() {
     let src = "\
@@ -484,7 +484,7 @@ main () =
 }
 
 /// worker 1と2で待つ受け手をスコープごと取り消すと、どちらも待ち手の列から外れる。その後の`try_send`は受け手が
-/// いないので`Full`を返す (docs/spec/vm.mdの「取り消しの届け方」)。
+/// いないので`Full`を返す (docs/spec/tasks.mdの「取り消しの届け方」)。
 #[test]
 fn receivers_cancelled_on_both_workers_leave_the_queue() {
     let src = "\

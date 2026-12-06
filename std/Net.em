@@ -275,7 +275,7 @@ control op =
 
 -- ランタイムのインターフェース。受け付けの行は引数を操作の記録に移して token を返す。`op_listener` と `op_stream` は
 -- 終わった記録から受け付けに渡したものを取り戻し、`op_outcome` は終わった記録の結果の番号を読み、`op_done` は記録が
--- 終わったかを読む。取り出しの行は結果を受け取り、`finish` は結果を受け取らずに、どちらも token を消費して記録を放す (docs/spec/vm.md の「操作の記録」)
+-- 終わったかを読む。取り出しの行は結果を受け取り、`finish` は結果を受け取らずに、どちらも token を消費して記録を放す (docs/spec/tasks.md の「操作の記録」)
 extern submit_listen  : String -> Int -> <IO> Async.OpId
 extern submit_accept  : TcpListener -> <IO> Async.OpId
 extern submit_connect : String -> Int -> <IO> Async.OpId

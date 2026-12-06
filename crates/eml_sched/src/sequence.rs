@@ -1,5 +1,5 @@
 //! runのただ1つの手順。workerを始め、どの道でもrunの終わりを受け持ち、ただ1つの`Control::clear_end`を持つ
-//! (docs/spec/runtime.mdの「runの手順」)。
+//! (docs/spec/scheduler.mdの「runの手順」)。
 
 use std::cell::{Cell, RefCell};
 use std::io::{self, Write};
@@ -36,7 +36,7 @@ pub struct Start<'s> {
     pub host: &'s HostRef,
     pub config: &'s RunConfig,
     /// worker 0のdriver。渡すと`config.clock`は読まず、時刻はこのdriverに聞く。そのrunは、合わせた席でworkerを1つだけ
-    /// 持つ (docs/spec/runtime.mdの「I/Oの受け持ち」)。
+    /// 持つ (docs/spec/scheduler.mdの「I/Oの受け持ち」)。
     pub driver: Option<Box<dyn IoDriver>>,
 }
 
@@ -47,7 +47,7 @@ pub struct Retiree<R> {
     /// そのworkerのdriverが静止の後も操作を保留したまま残したか、静止か落とすことがpanicしたときに真である。hostの
     /// driverはほかのworkerのヒープから貸した記憶も持ちうるので、poolやカーネルのスレッドがどのヒープにもまだ書くかも
     /// しれない。そのため、runのどれかの`Retiree`でこれが真なら、呼ぶ側はそのrunのすべての`Retired`を漏らし、その
-    /// どのヒープも落とさず、回復せず、確かめない (docs/spec/runtime.mdの「runの終わり」)。
+    /// どのヒープも落とさず、回復せず、確かめない (docs/spec/scheduler.mdの「runの終わり」)。
     pub driver_kept: bool,
 }
 
@@ -60,14 +60,14 @@ pub struct Counts {
     pub claims: u64,
     /// `fork::wait_join`の呼び出し。右の子をほかのworkerが取ったjoinである。
     pub join_waits: u64,
-    /// 準備のできた列の頭でない項の選びの数と、128より短い予算が切れた数 (エントリごとに1回) の和 (docs/spec/runtime.mdの
+    /// 準備のできた列の頭でない項の選びの数と、128より短い予算が切れた数 (エントリごとに1回) の和 (docs/spec/scheduler.mdの
     /// 「操作の予算」)。
     pub reorders: u64,
     /// runが、始めたworkerとは別のworkerに置いたタスクの数。
     pub placed_tasks: u64,
     /// runが始めた固定したタスクの数。
     pub pinned_tasks: u64,
-    /// `holds`が偽から真に、また真から偽になった数 (docs/spec/runtime.mdの「ゲート」)。
+    /// `holds`が偽から真に、また真から偽になった数 (docs/spec/scheduler.mdの「ゲート」)。
     pub holds_raised: u64,
     pub holds_lowered: u64,
     /// 登録表が数えたタスクの仕事。runの終わりの値で、片付けるrunでは片付けの後の値である。`RunStats`に写すかは
@@ -81,7 +81,7 @@ pub struct Counts {
 /// 成功したrunの片付けは、呼ぶスレッドで、どのヒープの物体も空けるので、`retired`のヒープは、まだ取り込んでいない、
 /// ほかのスレッドが空けたブロックを持ちうる。そのため呼ぶ側は、終わりのどの検査よりも前に、すべての`retired`のヒープで
 /// 別のスレッドからの解放を`Ctx::reclaim`で取り込み、呼ぶスレッドのヒープを最後にする。取り込んでいないヒープを、
-/// `Owners::check`は`NotQuiescent`で断る (docs/spec/runtime.mdの「runの終わり」)。
+/// `Owners::check`は`NotQuiescent`で断る (docs/spec/scheduler.mdの「runの終わり」)。
 pub struct Outcome<R> {
     pub stop: Option<Stopped>,
     pub exit: Option<i64>,
@@ -140,7 +140,7 @@ struct Monitor<'scope> {
 
 impl Monitor<'_> {
     /// 監視のスレッドを止める。その前に見張りの語に0を書き、保留のシグナルを取るので、workerをjoinした後なら、
-    /// 終わったrunのためにシグナルが保留のまま残ることはない (docs/spec/runtime.mdの「シグナルと監視のスレッド」)。
+    /// 終わったrunのためにシグナルが保留のまま残ることはない (docs/spec/scheduler.mdの「シグナルと監視のスレッド」)。
     fn stop(&self, thread: &ScopedJoinHandle<'_, ()>) {
         self.control.set_watched(0);
         self.control.take_pending();
@@ -168,7 +168,7 @@ type Parking = RefCell<Option<Box<dyn Park>>>;
 /// どの`unsafe`の操作も、`Control`から読んだ値では守っていない。
 ///
 /// # Safety
-/// `W`は`Exec`と`Workers`の約束を守る (docs/spec/runtime.mdの「信頼の一覧」のSM-5とSM-9)。runのエンジンが`WorkerCore`を
+/// `W`は`Exec`と`Workers`の約束を守る (docs/spec/scheduler.mdの「信頼の一覧」のSM-5とSM-9)。runのエンジンが`WorkerCore`を
 /// 通して行うことはどれも`cells`の「呼ぶ側の約束」を守る (SM-7)。置く語と、`Here`とともに`cells`の関数に渡す語はC2を、
 /// それを渡す`Ctx`はC1を守り、runの登録表はC3を守る呼ぶ側だけが動かし、渡すdriverはC4を守る。
 /// `WorkerCore`に対するどの呼び出しもスケジューラの不変条件を守る。`start.owners`は、runのすべての`Ctx`の所有者の表で、
@@ -224,7 +224,7 @@ pub unsafe fn run<W: Workers>(workers: &W, start: Start<'_>) -> Outcome<W::Retir
         None => config.clock.start(),
     };
     // OSのシグナルを待つタスクへ中継するのは、本物の時計のrunだけである。テストのdriverと渡されたdriverのrunでは、見張り
-    // の語は0のままで、OSのシグナルは既定の動きをする (docs/spec/runtime.mdの「シグナルと監視のスレッド」)
+    // の語は0のままで、OSのシグナルは既定の動きをする (docs/spec/scheduler.mdの「シグナルと監視のスレッド」)
     let relays = matches!(clock, RunClock::Real { .. });
     let io = (clock, config.sched.seed(), config.job_budget);
     // `Shell::new`と`schedule_signals`はcatchの外で動く。どちらも、どの入力でもpanicしないからである。`Control::new`が
@@ -244,7 +244,7 @@ pub unsafe fn run<W: Workers>(workers: &W, start: Start<'_>) -> Outcome<W::Retir
         ),
     };
     // 予定は最初の項の前に、どのタイマーよりも先に載せるので、同じ期限ではプログラムのタイマーより先に満ちる
-    // (docs/spec/runtime.mdの「時計」)
+    // (docs/spec/scheduler.mdの「時計」)
     {
         let mut registry = rank::registry(shell.run.shared());
         registry.schedule_signals(
@@ -280,7 +280,7 @@ pub unsafe fn run<W: Workers>(workers: &W, start: Start<'_>) -> Outcome<W::Retir
 }
 
 /// `config`のfactoryか`DefaultPark`で作ったメインのworkerの`Park`と、そのwaker。factoryかwakerがpanicしたら`None`であ
-/// る。factory、waker、wakerがpanicした`Park`を落とすことは、それぞれ自分のcatchの下で動く (docs/spec/runtime.mdの「メ
+/// る。factory、waker、wakerがpanicした`Park`を落とすことは、それぞれ自分のcatchの下で動く (docs/spec/scheduler.mdの「メ
 /// インのworkerの待ち」)。
 fn make_park(config: &RunConfig) -> Option<MadePark> {
     let park = catch(|| match &config.main_park {
@@ -432,7 +432,7 @@ unsafe fn start_threads<'scope, 'env, W: Workers>(
 
 /// 監視のスレッドの根元。門で待ち、runが始まれば止められるまで見張る。門の待ちか見張りがpanicしたら、それをworker 0に
 /// 記録してすべてのworkerを起こすので、worker 0は次の手順で、`wait_join`で待っていればそのjoinが戻った後で、ループを出て
-/// runを終える。監視のスレッドのないrunが眠ることはない (docs/spec/runtime.mdの「シグナルと監視のスレッド」)。
+/// runを終える。監視のスレッドのないrunが眠ることはない (docs/spec/scheduler.mdの「シグナルと監視のスレッド」)。
 fn watched(shell: &Shell<'_>) {
     let Some(watch) = &shell.monitor else {
         return;
@@ -545,7 +545,7 @@ unsafe fn own_worker<'s, W: Workers>(
 /// worker `k`の`run`のcallback。各段階は自分のcatchの下にあるので、どれかのpanicは記録され、後の段階もそのまま動く。
 /// 段階は、始まりの柵とループ、ループの終わり、最後の取り出し、driverの静止とそれを落とすこと、呼ぶスレッドではほかの
 /// スレッドのjoinと`finish`である。静止はほかのworkerを待たない。ループの後はどのworkerもdriverに何も出さないので、
-/// driverが持つのは自分のループが出したものだけである (docs/spec/runtime.mdの「runの終わり」)。
+/// driverが持つのは自分のループが出したものだけである (docs/spec/scheduler.mdの「runの終わり」)。
 ///
 /// # Safety
 /// `this`は、factoryがworker `k`のスレッドで`run`に渡したポインタで、`run`の`# Safety`が成り立つ。
@@ -635,7 +635,7 @@ unsafe fn callback<E: Exec, R>(
     .unwrap_or(Err(Halt::Panicked))
 }
 
-/// 成功したrunの片付け。呼ぶスレッドのworkerの`Ctx`の上で動く (docs/spec/runtime.mdの「runの終わり」)。
+/// 成功したrunの片付け。呼ぶスレッドのworkerの`Ctx`の上で動く (docs/spec/scheduler.mdの「runの終わり」)。
 type Sweep<'a> = &'a mut dyn FnMut() -> Result<(), CellFault>;
 
 /// worker `this`のループ。`drive`か、メインのworkerでは`Park`を囲むループで、それは`parking`から`Park`を取る。
@@ -672,7 +672,7 @@ impl<'s> Shell<'s> {
         .with_io(seed, job_budget);
         let workers = run.workers() as usize;
         // 監視のスレッドのないrunは、仮想の時計でworkerが1つの、合わせた席のrunだけである。そのworker 0は、外から止めるビッ
-        // トが届きうる間に眠ることがない (docs/spec/runtime.mdの「シグナルと監視のスレッド」)
+        // トが届きうる間に眠ることがない (docs/spec/scheduler.mdの「シグナルと監視のスレッド」)
         let monitor =
             (workers >= 2 || !run.virtual_clock()).then(|| Arc::new(Watch::new(doorbell.clone())));
         Shell {
@@ -893,7 +893,7 @@ impl<'s> Shell<'s> {
     /// 成功したrunの、どのビルドでも行う確かめ。保留を残したdriverはなく、どのworkerの最後の取り出しも何も残ったもの
     /// として数えず、どの開いた一覧も空で、どの受け箱も動くはずの知らせを持たない。保留を残したdriverは
     /// `RunFault::Driver`として、ほかの最初に通らなかった確かめは内部の誤りとして、それが名指すworkerに記録する。すべて
-    /// 通れば`sweep`が動き、その誤りは呼ぶスレッドのworker `k`に記録する (docs/spec/runtime.mdの「runの終わり」)。
+    /// 通れば`sweep`が動き、その誤りは呼ぶスレッドのworker `k`に記録する (docs/spec/scheduler.mdの「runの終わり」)。
     fn end_checks(&self, k: u32, sweep: Option<Sweep<'_>>) {
         // 保留を残したdriverはまだヒープに書きうるので、片付けはどのヒープにも触れない
         if let Some(worker) = self.run.first_kept() {
@@ -961,7 +961,7 @@ impl<R> Joins<'_, R> {
             }
         }
         // 監視のスレッドは、すべてのworkerが去った後に止める。最後の集める地点の後に保留になったシグナルは、runが終わること
-        // で消費する (docs/spec/runtime.mdの「シグナルと監視のスレッド」)
+        // で消費する (docs/spec/scheduler.mdの「シグナルと監視のスレッド」)
         if let Some(mut monitor) = self.monitor.take()
             && let Some(thread) = monitor.thread.take()
         {

@@ -1,5 +1,5 @@
 //! runの所有者の表。子の論理的なIDと、それが数えるもの (docs/spec/object-model.mdの「論理的なworker ID」、
-//! docs/spec/runtime.mdの「`par`のforkとjoin」)。
+//! docs/spec/scheduler.mdの「`par`のforkとjoin」)。
 
 // SAFETY: このファイルの`unsafe`の呼び出しは、`fork::fork`と`fork::join`、項が自分の`Ctx`で行うヒープの操作で、`par.rs`
 // の頭が述べる約束の下にある。`support`の`submit`に渡す閉包は即値である。
@@ -33,7 +33,7 @@ fn owned_value(ctx: &mut Ctx<Checked>) -> Word {
 
 /// 検査モード、workerは2つ。取られた子が返す値は印を付けずに移るので、組と`lin`のオブジェクトの両方をjoinまで子のIDの
 /// 下で数える。joinはそれを親のIDに移し、何も数えていない子のIDを退かせる
-/// (docs/spec/runtime.mdの「`par`のforkとjoin」)。
+/// (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
 #[test]
 fn a_retired_id_leaves_no_count() {
     let taken = Latch::default();
@@ -143,7 +143,7 @@ fn end_counts(taken: bool) -> EndCounts {
 
 /// 検査モード。ほかのworkerが取った子の終わりは印を付けずに親へ移るので、joinに届いたときの数は、親がその場で動かした
 /// 子の終わりと同じである。子のIDは組と`lin`のオブジェクトの両方をjoinまで数え、joinがそれを親のIDに移し、どのヒープも
-/// 物体を共有にしない (docs/spec/runtime.mdの「`par`のforkとjoin」)。
+/// 物体を共有にしない (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
 #[test]
 fn a_taken_end_reaches_the_join_as_an_end_run_in_place() {
     let in_place = end_counts(false);

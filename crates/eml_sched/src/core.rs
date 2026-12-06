@@ -1,4 +1,4 @@
-//! workerが自分で持つスケジューラの部分 (docs/spec/runtime.mdの「もの」)。持つのはworkerのスレッドだけである。`Env`が
+//! workerが自分で持つスケジューラの部分 (docs/spec/scheduler.mdの「もの」)。持つのはworkerのスレッドだけである。`Env`が
 //! factoryに渡し、`Exec::with`が項の間に貸す。
 
 use std::cell::{RefCell, RefMut};
@@ -32,7 +32,7 @@ pub struct WorkerCore<P> {
     /// `main`の項が置いた根のスコープ。
     root: Option<CellRef>,
     /// workerは項を動かすか完了を集めたので、mailを見る借りがある。借りは、mailに項を見つけた`Look`か、次に受け箱を
-    /// 取るとき (受け箱の手順か`collect`) に返す (docs/spec/runtime.mdの「workerのループ」)。
+    /// 取るとき (受け箱の手順か`collect`) に返す (docs/spec/scheduler.mdの「workerのループ」)。
     owes_mail: bool,
     /// 何も取らなかった最後の`Detached`の後に、このworkerがセルの仕事を積んだ (`plan::Facts.own`)。
     own: bool,
@@ -93,7 +93,7 @@ impl<P: Policy> WorkerCore<P> {
     /// runの登録表とそのmail。エンジンの行がこれで登録表をlockするのは、スケジューラのlockを1つも持たないときだけで
     /// ある。そのlockを持つ間、行は登録表を取る核のメソッド (`own_driver`の最初の呼び出し、`open_gate`、
     /// `release_gate`、タイマーのある区画の上の`now_floor`と`now_ceil`) を呼ばない。表明は行自身のlockを見ないので、
-    /// そうした呼び出しは自分で行き詰まる (docs/spec/runtime.mdの「lockの順位」)。
+    /// そうした呼び出しは自分で行き詰まる (docs/spec/scheduler.mdの「lockの順位」)。
     pub fn shared(&self) -> &Arc<Shared> {
         self.run.shared()
     }
@@ -104,7 +104,7 @@ impl<P: Policy> WorkerCore<P> {
     }
 
     /// このworkerのスタックの最も低いアドレス`base`と最も高いアドレス`top`を、フックの値に書く。エンジンは、測った
-    /// workerごとに1回だけ書く。スケジューラはこれを読まない (docs/spec/runtime.mdの「フック」)。
+    /// workerごとに1回だけ書く。スケジューラはこれを読まない (docs/spec/scheduler.mdの「フック」)。
     pub fn set_stack(&self, base: usize, top: usize) {
         self.signs.set_stack(self.index, base, top);
     }
@@ -112,7 +112,7 @@ impl<P: Policy> WorkerCore<P> {
     /// `cells`の関数に渡す、このworkerの`Here`。
     ///
     /// # Safety
-    /// 返す値は`cells`の関数にだけ渡す (docs/spec/runtime.mdの「信頼の一覧」のSM-7)。
+    /// 返す値は`cells`の関数にだけ渡す (docs/spec/scheduler.mdの「信頼の一覧」のSM-7)。
     pub unsafe fn here(&self) -> Here<'_> {
         Here {
             me: self.index,
@@ -123,21 +123,21 @@ impl<P: Policy> WorkerCore<P> {
     }
 
     /// このworkerのタスクが新しいハンドルを作る操作を受け付けるworker。本物の時計ではこのworker、ほかの時計ではworker 0
-    /// である。既にあるハンドルを引く操作は、ハンドルを縛ったworkerが受け付ける (docs/spec/runtime.mdの「I/Oの受け持ち」)。
+    /// である。既にあるハンドルを引く操作は、ハンドルを縛ったworkerが受け付ける (docs/spec/scheduler.mdの「I/Oの受け持ち」)。
     pub fn host(&self) -> u32 {
         self.run.io_worker(self.index)
     }
 
     /// このworkerのdriverを貸す。自分のhostであるworkerは、まだ持たなければ、runの時間の基準からこのスレッドで作る。
     /// 仮想の時計のworker 0のほかのworkerは持たず、`None`を返す。返した借用を持つ間にもう一度呼ぶと、内部の誤りを
-    /// 返す。作れなかったdriverは`RunFault::Driver`である (docs/spec/runtime.mdの「I/Oの受け持ち」)。
+    /// 返す。作れなかったdriverは`RunFault::Driver`である (docs/spec/scheduler.mdの「I/Oの受け持ち」)。
     ///
     /// # Safety
     /// 呼ぶ側は、driverの`submit`、`cancel`、`completions`、`wait`、`quiesce`に、借用を`cells`の関数に渡すことでだけ
     /// 届く。そのモジュールの「呼ぶ側の約束」の下である。driverのほかのメソッドは自分で呼んでよい。どのworkerの記録も
     /// 1つの鍵の空間を分け合い、本物の時計では各workerが自分のdriverを持つ。ほかの記録の鍵で手で出した操作はここで
     /// 受け付けられ、その完了は、記録のhostがまだほかのdriverにbufferを貸している間に、その記録を終える (`cells`のC3、
-    /// docs/spec/runtime.mdの「信頼の一覧」のSM-7)。
+    /// docs/spec/scheduler.mdの「信頼の一覧」のSM-7)。
     pub unsafe fn own_driver(
         &self,
     ) -> Result<Option<RefMut<'_, dyn IoDriver + 'static>>, RunFault> {
@@ -152,14 +152,14 @@ impl<P: Policy> WorkerCore<P> {
     }
 
     /// runの時間の基準の今を、切り捨てたミリ秒で読む。満期を判定し、期限と比べるときの今である
-    /// (docs/spec/runtime.mdの「時計」)。渡されたdriverでは時計はそのdriverのものなので、`own_driver`の借用を持つ間は
+    /// (docs/spec/scheduler.mdの「時計」)。渡されたdriverでは時計はそのdriverのものなので、`own_driver`の借用を持つ間は
     /// 内部の誤りである。エンジンの行は、driverを借りる前に時計を読む。
     pub fn now_floor(&self) -> Result<u64, RunFault> {
         self.now().map(floor_ms)
     }
 
     /// runの時間の基準の今を、切り上げたミリ秒で読む。タイマーを登録するときの今で、本物の時計では期限が早く来ない
-    /// (docs/spec/runtime.mdの「時計」)。渡されたdriverでは時計はそのdriverのものなので、`own_driver`の借用を持つ間は
+    /// (docs/spec/scheduler.mdの「時計」)。渡されたdriverでは時計はそのdriverのものなので、`own_driver`の借用を持つ間は
     /// 内部の誤りである。エンジンの行は、driverを借りる前に時計を読む。
     pub fn now_ceil(&self) -> Result<u64, RunFault> {
         self.now().map(ceil_ms)
@@ -207,7 +207,7 @@ impl<P: Policy> WorkerCore<P> {
     /// このworkerがdriverを持てば、待たずに1回それに問う (期限が今の`IoDriver::wait`)。driverから完了は取らず、番の
     /// `Look`が`running`に数えられた後で集める。源に残った起こしもここで取る。メインのworkerを起こすとdriverのwakerも
     /// 鳴るので、取らなければ源は読めるままになり、源を見張る`Park`は`run`を呼び続ける。メインのworkerの`Park`が
-    /// 呼ぶ`run`の始めに使う (docs/spec/runtime.mdの「メインのworkerの待ち」)。
+    /// 呼ぶ`run`の始めに使う (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
     pub(crate) fn look_once(&self) -> Result<(), RunFault> {
         if self.hosting()?.existing().is_none() {
             return Ok(());
@@ -225,7 +225,7 @@ impl<P: Policy> WorkerCore<P> {
     /// 眠った形になる前の用意。自分の区画に期限があれば、自分のhostであるworkerはdriverを作る。wakerを置いてから眠る
     /// ので、眠った後の起こしもdriverの期限までの待ちを終わらせる。仮想の時計のworker 0は、runのただ1つのdriverを持ち、
     /// 判定がどの区画の期限へも時計を進めるので、ほかの区画の期限のためには判定が期限を読む所 (`Registry`) で作る (
-    /// docs/spec/runtime.mdの「時計」)。
+    /// docs/spec/scheduler.mdの「時計」)。
     pub(crate) fn ready_for_deadline(&self) -> Result<(), RunFault> {
         if self.own_deadline().is_some() {
             self.make_driver()?;
@@ -268,7 +268,7 @@ impl<P: Policy> WorkerCore<P> {
     }
 
     /// メインのworkerの`Pending::run`が答える待ちの上限。driverを持てば自分の区画のいちばん早い期限までで、OSの源のない
-    /// driverが保留の操作を持てば`MAIN_POLL_CAP`で切る (docs/spec/runtime.mdの「メインのworkerの待ち」)。driverを持たない
+    /// driverが保留の操作を持てば`MAIN_POLL_CAP`で切る (docs/spec/scheduler.mdの「メインのworkerの待ち」)。driverを持たない
     /// メインのworkerの期限は、worker 0が仮想の時計を進めて起こす。
     pub(crate) fn wait_cap(&self) -> Option<Duration> {
         let (driven, poll) = {
@@ -328,7 +328,7 @@ impl<P: Policy> WorkerCore<P> {
     }
 
     /// 根のスコープを`scope`にする。`main`の項が呼ぶ。ループはそれを`main`が戻ったときに1回だけ読むので、後の呼び出しは
-    /// 何も変えない (docs/spec/runtime.mdの「根」)。
+    /// 何も変えない (docs/spec/scheduler.mdの「根」)。
     pub fn set_root(&mut self, scope: CellRef) {
         self.root = Some(scope);
     }
@@ -339,12 +339,12 @@ impl<P: Policy> WorkerCore<P> {
 
     /// このworkerが今始めるタスクを持つworker。固定したタスクではメインのworker、ほかではworker 1..N-1の次のものであ
     /// る。固定しないタスクのための呼び出しはそのたびに順番を進めるので、`start`はタスクごとに1回これを呼ぶ
-    /// (docs/spec/runtime.mdの「メインのworker」)。
+    /// (docs/spec/scheduler.mdの「メインのworker」)。
     pub fn next_owner(&mut self, pinned: bool) -> u32 {
         self.run.next_owner(pinned)
     }
 
-    /// 登録表にゲートを開き、その番号を返す (docs/spec/runtime.mdの「ゲート」)。
+    /// 登録表にゲートを開き、その番号を返す (docs/spec/scheduler.mdの「ゲート」)。
     pub fn open_gate(&mut self) -> i64 {
         rank::registry(self.shared()).open_gate().encode()
     }
@@ -373,7 +373,7 @@ impl<P: Policy> WorkerCore<P> {
     }
 
     /// runの`holds`を`on`にし、前の値を返す。それを下ろす呼び出し側はworker 0を起こし、判定はそれを読み直す
-    /// (docs/spec/runtime.mdの「ゲート」)。
+    /// (docs/spec/scheduler.mdの「ゲート」)。
     pub fn swap_holds(&mut self, on: bool) -> bool {
         self.run.swap_holds(on)
     }
@@ -397,7 +397,7 @@ impl<P: Policy> WorkerCore<P> {
     }
 
     /// 動いている仕事の項の終わりを`end`にする。仕事の項は戻る前にこれを呼び、ループは項を閉じるときに終わりを移す
-    /// (docs/spec/runtime.mdの「仕事の一覧」)。終わりが満たすことは、docs/spec/runtime.mdの「信頼の一覧」のSM-5にある。
+    /// (docs/spec/scheduler.mdの「仕事の一覧」)。終わりが満たすことは、docs/spec/scheduler.mdの「信頼の一覧」のSM-5にある。
     pub fn set_end(&mut self, end: Word) {
         assert!(self.end.is_none(), "an item sets its end twice");
         self.end = Some(end);
@@ -439,7 +439,7 @@ impl<P: Policy> WorkerCore<P> {
     }
 
     /// 準備のできた列の今の通りに残る`left`個の項から、方針が選ぶ項を取る。頭でない選びは`reorders`に数える。通りの項
-    /// は列の前にあるので、通りの間に積んだ項は次の通りまで動かない (docs/spec/runtime.mdの「workerのループ」)。
+    /// は列の前にあるので、通りの間に積んだ項は次の通りまで動かない (docs/spec/scheduler.mdの「workerのループ」)。
     pub(crate) fn take_ready(&mut self, left: usize) -> Result<Entry, RunFault> {
         let len = left.min(self.ready.len());
         if len == 0 {
@@ -471,7 +471,7 @@ impl<P: Policy> WorkerCore<P> {
 
     /// 項の予算から操作を1つ使い、予算が切れていれば真を返す。そのとき項は譲るべきである。切れた予算は、次の項が開くま
     /// で切れたままである。`FULL_BUDGET`より短い予算が切れたときは、`reorders`に1つ数える。予算を使う行は、driverを借りる
-    /// 前にこれを呼ぶ (docs/spec/runtime.mdの「操作の予算」)。
+    /// 前にこれを呼ぶ (docs/spec/scheduler.mdの「操作の予算」)。
     pub fn spend(&mut self) -> bool {
         let Some(budget) = self.budget.as_mut() else {
             return false;
@@ -492,7 +492,7 @@ impl<P: Policy> WorkerCore<P> {
     /// 項は、その前の集めがもう取っていることがある (`collect`)。
     ///
     /// # Safety
-    /// `ctx`はこのworkerのスレッドの`Ctx`で、`Exec::with`が貸したものである (docs/spec/runtime.mdの「信頼の一覧」の
+    /// `ctx`はこのworkerのスレッドの`Ctx`で、`Exec::with`が貸したものである (docs/spec/scheduler.mdの「信頼の一覧」の
     /// SM-5)。
     pub(crate) unsafe fn take_inbox<M: Mode>(&mut self, ctx: &mut Ctx<M>) -> Result<(), RunFault> {
         let mut out = Vec::new();
@@ -594,7 +594,7 @@ impl<P: Policy> WorkerCore<P> {
     /// だから、操作を完了させる出来事より前に送った取り消しは、このworkerのタスクが通りの中で積んだものも、ほかの
     /// workerが知らせで送ったものも、その完了より先に取る。それから完了を記録に置き、自分が持ち主の記録は当てて、再開
     /// する仕事を準備のできた列に積む。ほかのworkerが持ち主の記録は、その持ち主へ`Completion`を送る。最後に、この
-    /// workerが落としたハンドルを閉じさせるhostを起こす (docs/spec/runtime.mdの「workerのループ」、「I/Oの受け持ち」)。
+    /// workerが落としたハンドルを閉じさせるhostを起こす (docs/spec/scheduler.mdの「workerのループ」、「I/Oの受け持ち」)。
     ///
     /// # Safety
     /// `take_inbox`と同じ。
@@ -605,7 +605,7 @@ impl<P: Policy> WorkerCore<P> {
     ) -> Result<(), RunFault> {
         let k = self.index;
         let mut out = Vec::new();
-        // 完了を当てる前に受け箱を取る。mailの旗は、借りがある間だけ読む (docs/spec/runtime.mdの「workerのループ」)
+        // 完了を当てる前に受け箱を取る。mailの旗は、借りがある間だけ読む (docs/spec/scheduler.mdの「workerのループ」)
         if look {
             self.look_at_os()?;
         }
@@ -680,7 +680,7 @@ impl<P: Policy> WorkerCore<P> {
     /// 自分の区画で、期限が切り捨てた今までのタイマーを、期限の順、同じ期限なら登録の順に外す。眠っていたタスクの再開
     /// を`out`に積み、操作の待ちの期限ではdriverに取り消しを頼む。区画にタイマーがなければ時計を読まない。同じ登録表の
     /// 区間で、待ち手の列の今の形を見張りの語に写し、聞く者のいなかったシグナルを読む。予定のシグナルはどの集める地点でも
-    /// 満ちうるので、聞く者のいなかったシグナルが止まりになるのはここだけである (docs/spec/runtime.mdの「時計」
+    /// 満ちうるので、聞く者のいなかったシグナルが止まりになるのはここだけである (docs/spec/scheduler.mdの「時計」
     /// 「シグナルと監視のスレッド」)。
     fn expire(&self, out: &mut Vec<Runnable>) -> Result<(), RunFault> {
         // 時計は登録表の区間の前に読むので、渡されたdriverの`now`は登録表のlockの下で動かない
@@ -742,14 +742,14 @@ impl<P: Policy> WorkerCore<P> {
     }
 
     /// ループの受け箱の事実。止める語`bits`の`NOTICE`、このworkerの受け箱の知らせ、mailを見る借りがある間、つまり項を
-    /// 動かした後のmailの項のどれかである (docs/spec/runtime.mdの「workerのループ」)。
+    /// 動かした後のmailの項のどれかである (docs/spec/scheduler.mdの「workerのループ」)。
     pub(crate) fn inbox(&self, bits: u32) -> bool {
         bits & Control::NOTICE != 0
             || (self.owes_mail && self.shared().mail.pending())
             || self.run.has_notices(self.index)
     }
 
-    /// `point`を方針に知らせる。lockは持たない (docs/spec/runtime.mdの「フック」)。
+    /// `point`を方針に知らせる。lockは持たない (docs/spec/scheduler.mdの「フック」)。
     pub(crate) fn at(&self, point: Point) {
         rank::unlocked();
         self.policy.at(self.index, point);
@@ -764,7 +764,7 @@ struct Budget {
 }
 
 /// 聞く者のいなかったシグナル`bits`の止まり。`INTERRUPT`があれば`Interrupted`、なければ`Terminated`である
-/// (docs/spec/runtime.mdの「シグナルと監視のスレッド」)。
+/// (docs/spec/scheduler.mdの「シグナルと監視のスレッド」)。
 fn unheard_stop(bits: u32) -> Stop {
     if bits & Control::INTERRUPT != 0 {
         Stop::Interrupted
@@ -774,7 +774,7 @@ fn unheard_stop(bits: u32) -> Stop {
 }
 
 /// 聞く者のいなかったシグナル`bits`を、すべてのworkerの止める語に立てる。ほかのworkerも止まり、`eml run`のシグナルの
-/// ハンドラは同じ種類の2回目のシグナルでプロセスを終える (docs/spec/runtime.mdの「シグナルと監視のスレッド」)。
+/// ハンドラは同じ種類の2回目のシグナルでプロセスを終える (docs/spec/scheduler.mdの「シグナルと監視のスレッド」)。
 fn raise_unheard(control: &Control, bits: u32) {
     if bits & Control::TERMINATE != 0 {
         control.terminate();
@@ -796,7 +796,7 @@ mod tests {
     use crate::run::{Run, Signs};
 
     /// ほかのworkerの一覧の走査は、それぞれ前の走査より1つ先のworkerから始まり、どの走査もほかのworkerを1回ずつ訪れる
-    /// (docs/spec/runtime.mdの「仕事の一覧」)。
+    /// (docs/spec/scheduler.mdの「仕事の一覧」)。
     #[test]
     fn each_scan_starts_one_worker_further() {
         let control = Arc::new(Control::new(Limits::default()));

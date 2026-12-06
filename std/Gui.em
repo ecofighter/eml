@@ -211,7 +211,7 @@ run_here app =
         x
 
 -- 2段階で開く。メインのworkerの`Park`がネイティブのループを動かすまで、タスクはゲートで待つ。そのため、toolkitの
--- 呼び出しはすべてそのループの中で動く (docs/spec/vm.mdの「GUIのPark」)
+-- 呼び出しはすべてそのループの中で動く (docs/spec/native.mdの「GUIのPark」)
 open_state : Unit -> <IO, Async> State msg
 open_state () =
   let gate = want_gui_raw ()

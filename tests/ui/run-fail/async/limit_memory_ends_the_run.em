@@ -1,5 +1,5 @@
 -- max-bytes: 16777216
--- メモリの上限は、タスクの中でも`try_io`では捕まえられず、runを止める (docs/spec/vm.mdの「上限と割り込み」)。
+-- メモリの上限は、タスクの中でも`try_io`では捕まえられず、runを止める (docs/spec/scheduler.mdの「上限と割り込み」)。
 import Async (Async)
 
 build : Int -> List Int -> <Panic> List Int

@@ -248,7 +248,7 @@ fn the_real_driver_makes_no_slices_and_leaks_nothing() {
         for word in ["mem::forget", "Box::leak"] {
             assert!(!text.contains(word), "{file} has {word}");
         }
-        // テストの driver は貸しの規則を守って slice を作る (docs/spec/vm.md の「時計と driver」)
+        // テストの driver は貸しの規則を守って slice を作る (docs/spec/io.md の「時計と driver」)
         if *file != "test.rs" {
             assert!(!text.contains("from_raw_parts"), "{file} makes a slice");
         }
@@ -306,7 +306,7 @@ fn source(file: &str) -> &'static str {
 }
 
 /// 完了型の値は、核と核のテストと完了型の backend だけが名指す。readiness の backend は同期の呼び出しの間しか OS に
-/// 記憶を貸さないので、これらを返す理由がない (docs/spec/vm.md の「時計と driver」)。
+/// 記憶を貸さないので、これらを返す理由がない (docs/spec/io.md の「時計と driver」)。
 #[test]
 fn completion_values_stay_in_the_core_and_completion_backends() {
     for file in COMPLETION_BACKENDS {
@@ -344,7 +344,7 @@ fn completion_values_stay_in_the_core_and_completion_backends() {
 }
 
 /// 核が `Hold` を読むのは driver を落とすときだけで、`Hold::None` を書くのは自分で出すスレッドの操作だけである
-/// (docs/spec/vm.md の「時計と driver」)。
+/// (docs/spec/io.md の「時計と driver」)。
 #[test]
 fn the_core_reads_hold_only_to_drop() {
     let text = source("driver/mod.rs");
@@ -377,7 +377,7 @@ fn raw_boxes_stay_in_the_completion_backends() {
     }
 }
 
-/// プロセスを止めるのは、OS がこちらの記憶に書きうるまま放せないときだけである (docs/spec/vm.md の「時計と driver」)。
+/// プロセスを止めるのは、OS がこちらの記憶に書きうるまま放せないときだけである (docs/spec/io.md の「時計と driver」)。
 #[test]
 fn abort_is_named_only_where_memory_is_at_stake() {
     let mut in_core = 0;

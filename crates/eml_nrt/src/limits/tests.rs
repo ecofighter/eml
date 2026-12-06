@@ -582,7 +582,7 @@ mod fatal {
     }
 }
 
-/// ほかのスレッドがworkerのスタックの範囲を読む (docs/spec/runtime.mdの「フック」)。代役はサービスを呼ばないので、
+/// ほかのスレッドがworkerのスタックの範囲を読む (docs/spec/scheduler.mdの「フック」)。代役はサービスを呼ばないので、
 /// 借りた形で受け取る。
 #[cfg(all(test, not(miri)))]
 mod hooks {

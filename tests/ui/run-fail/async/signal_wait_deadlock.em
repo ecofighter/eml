@@ -1,5 +1,5 @@
 -- テストの driver の run では、予定のないシグナルは来ないので、シグナルだけを待つ run はデッドロックになる
--- (docs/spec/vm.md の「時計と driver」)。
+-- (docs/spec/io.md の「時計と driver」)。
 import Async
 import Signal
 

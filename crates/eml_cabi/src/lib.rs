@@ -15,7 +15,7 @@ pub struct CCall {
 }
 
 // SAFETY: 2つのポインタが指すコードは、プロセスが終わるまで外さない。橋渡しの関数は状態を持たないので、
-// どのスレッドから呼んでもよい (docs/spec/vm.md の「橋渡しの関数」、docs/spec/vm.md の「ライブラリと記号」)。
+// どのスレッドから呼んでもよい (docs/spec/native.md の「橋渡しの関数」、docs/spec/native.md の「ライブラリと記号」)。
 unsafe impl Send for CCall {}
 unsafe impl Sync for CCall {}
 
@@ -39,7 +39,7 @@ impl Linked {
     /// `calls` のそれぞれの `callee` は、組にした宣言の記号と `links` を解決して得た関数で、`bridge` はその宣言の
     /// `c_signature()` の slot を読む橋渡しの関数である。`dtors` のそれぞれは、宣言が dtor を持つときに限り `Some`
     /// で、その dtor の記号と `links` を解決して得た、`void f(void*)` として呼べる関数である。どのポインタも、
-    /// プロセスが終わるまで有効なコードを指す (docs/spec/vm.md の「橋渡しの関数」、docs/spec/vm.md の
+    /// プロセスが終わるまで有効なコードを指す (docs/spec/native.md の「橋渡しの関数」、docs/spec/native.md の
     /// 「ライブラリと記号」)。宣言が読み込むプログラムの表と同じことは、読み込む側が `fits` で確かめる。
     pub unsafe fn new(
         calls: Vec<(CFunction, CCall)>,

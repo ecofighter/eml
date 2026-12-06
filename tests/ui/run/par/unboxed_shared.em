@@ -1,5 +1,5 @@
 -- 親が作った `UnboxedArray` を両方の子が読む。右の子の `thaw` は、共有された配列を写してから `fill` で書くので、
--- 親が join の後に読む配列は変わらない (docs/spec/vm.md の「`par` の fork と join」)。
+-- 親が join の後に読む配列は変わらない (docs/spec/scheduler.md の「`par` の fork と join」)。
 import Float
 import MutUnboxedArray
 import Std.Par

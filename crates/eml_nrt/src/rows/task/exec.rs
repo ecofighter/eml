@@ -1,6 +1,6 @@
 //! `Std.Exec`の11の行 (docs/spec/native.mdの「タスク」)。どの行の振る舞いも、VMの`Async`の命令の腕と同じである
-//! (docs/spec/vm.mdの「操作の記録」)。子を起動する行は、pipeを起動するworkerのdriverで作り、子の端は縛らずに子が
-//! 持つ (docs/spec/vm.mdの「時計と driver」)。子の終わりは、持ち主のworkerのdriverが待つ。
+//! (docs/spec/tasks.mdの「操作の記録」)。子を起動する行は、pipeを起動するworkerのdriverで作り、子の端は縛らずに子が
+//! 持つ (docs/spec/io.mdの「時計と driver」)。子の終わりは、持ち主のworkerのdriverが待つ。
 #![allow(unsafe_code)]
 
 use eml_rt::externs::IO_NOT_AVAILABLE;

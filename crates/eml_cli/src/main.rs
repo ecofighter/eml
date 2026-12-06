@@ -152,7 +152,7 @@ fn main() -> ExitCode {
             };
             // Cのライブラリは、SIGINTとSIGTERMを塞いで開く。ライブラリの初期化が始めるスレッドは塞ぎを受け継ぎ、
             // 2つのシグナルはworker 0だけに届く。その間に来たシグナルは、このスレッドが塞ぎを外したときに受ける
-            // (docs/spec/vm.md の「上限と割り込み」)
+            // (docs/spec/scheduler.md の「上限と割り込み」)
             let linked = {
                 let _blocked = Masked::new();
                 link_program(&program, &compiled.link_keys, link)
@@ -203,8 +203,8 @@ fn main() -> ExitCode {
 }
 
 /// 読み込む前に C の関数をつなぐ。どの `link` の item にも合わない KEY は、書き誤りとして断る
-/// (docs/spec/vm.md の「`--link`」)。`Linker` はここで捨ててよい。開いたライブラリと作った橋渡しは、プロセスの間ずっと
-/// 残る (docs/spec/vm.md の「ライブラリと記号」)。
+/// (docs/spec/native.md の「`--link`」)。`Linker` はここで捨ててよい。開いたライブラリと作った橋渡しは、プロセスの間ずっと
+/// 残る (docs/spec/native.md の「ライブラリと記号」)。
 fn link_program(
     program: &eml_lir::Program,
     link_keys: &BTreeSet<String>,
@@ -268,7 +268,7 @@ fn parse_gui(text: &str) -> Result<GuiChoice, String> {
     }
 }
 
-/// `eml run`のGUIの`Park`。OSの終了の操作は、シグナルと同じく実行を割り込む (docs/spec/vm.mdの「GUIのPark」)。
+/// `eml run`のGUIの`Park`。OSの終了の操作は、シグナルと同じく実行を割り込む (docs/spec/native.mdの「GUIのPark」)。
 #[cfg(feature = "gui")]
 fn gui_park(
     gui: GuiChoice,
@@ -303,7 +303,7 @@ fn on_a_started_thread(engine: Engine, gui: GuiChoice) -> bool {
 
 /// `run`を`Options.stack`の大きさの始めたスレッドで動かし、終わるまで待つ。最初のスレッドは待つだけなので、VMの呼ぶ
 /// スレッドがworker 0を待つ間と同じく、待つ間SIGINTとSIGTERMを塞ぐ。始めたスレッドはrunを呼ぶスレッドで、`eml_sched`の
-/// runの手順が、worker 0を始めた後にそのスレッドで2つを塞ぐ (docs/spec/runtime.mdの「runの手順」)。始めたスレッドの
+/// runの手順が、worker 0を始めた後にそのスレッドで2つを塞ぐ (docs/spec/scheduler.mdの「runの手順」)。始めたスレッドの
 /// panicは、塞ぎを戻した後に最初のスレッドでもう一度起こし、runが最初のスレッドで動いたときと同じ終わり方にする。
 fn on_the_run_thread<T: Send>(run: impl FnOnce() -> T + Send) -> std::io::Result<T> {
     eml_io::thread_scope(|threads| {

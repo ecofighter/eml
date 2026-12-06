@@ -1,5 +1,5 @@
 //! `Std.Async`の行のうち、ランタイムのエントリを持つ行 (docs/spec/native.mdの「タスク」)。どの行の振る舞いも、VMの
-//! `Async`の命令の腕と同じである (docs/spec/vm.mdの「`Async` のタスク」)。ただし、`AsyncRootStart`は`main`を待たせず、
+//! `Async`の命令の腕と同じである (docs/spec/tasks.mdの「`Async` のタスク」)。ただし、`AsyncRootStart`は`main`を待たせず、
 //! `AsyncOpReady`は`FAST_YIELD`の後に集めず、`AsyncSpendBudget`は項の予算が切れたときにも真を答える。
 //! 待つ行は、`cells`が返した再開の仕事を`WorkerCore::schedule`で積んで戻る。タスクの項は、行が戻った後に生成した
 //! コードが戻ることで終わる。
@@ -29,7 +29,7 @@ fn may_deposit<M: eml_rt::Mode>(cx: &TaskCx<'_, M>) -> Result<(), Aside> {
 }
 
 /// 動いているタスクの終わり方を`Current`に預ける。核に渡すのは、項が戻った後の`NativeExec::enter`である。先に渡すと、
-/// 起こした側がセルを放してタスクのIDを退かせたときに、まだ動いているタスクの物体が残る (docs/spec/vm.mdの
+/// 起こした側がセルを放してタスクのIDを退かせたときに、まだ動いているタスクの物体が残る (docs/spec/tasks.mdの
 /// 「`Async` のタスク」)。
 ///
 /// # Safety
@@ -63,7 +63,7 @@ unsafe fn start<M: eml_rt::Mode>(
     cx.ctx.reclaim_if_due();
     let spawner = cx.ctx.heap().worker();
     let started = {
-        // SAFETY: `Here`は`Registry::start`にだけ渡す (docs/spec/runtime.mdの「信頼の一覧」のSM-7)
+        // SAFETY: `Here`は`Registry::start`にだけ渡す (docs/spec/scheduler.mdの「信頼の一覧」のSM-7)
         let here = unsafe { cx.core.here() };
         let mut registry = cx.core.shared().lock();
         // 番号はスコープを置くのと同じ区間で読む。区間を分けると、その間にほかのworkerがスコープを離れ、古いセルで
@@ -103,7 +103,7 @@ enum Pin {
 
 /// 今のタスクのスコープに閉包`g`のタスクを置き、ハンドルを返す。固定したタスクが始めるタスクも固定するが、
 /// `OffMain`は引き継がない。固定したタスクの仕事をメインのworkerの外へ出せるようにするためである
-/// (docs/spec/vm.mdの「`Async` のタスク」)。
+/// (docs/spec/tasks.mdの「`Async` のタスク」)。
 ///
 /// # Safety
 /// `start`と同じ。
@@ -138,7 +138,7 @@ task_rows! {
 
     /// 今のタスクのスコープに閉包`g`のタスクを置き、ハンドルを返す。固定しないタスクの持ち主はworker 1..N-1を順に
     /// 回り、固定したタスクの持ち主はメインのworkerである。今のタスクの固定を引き継ぐ
-    /// (docs/spec/runtime.mdの「メインのworker」)。
+    /// (docs/spec/scheduler.mdの「メインのworker」)。
     [spends] fn AsyncStartRaw(cx, g: tobj) -> obj {
         // SAFETY: `TaskCx`の約束。`g`は生成したコードが渡す閉包の参照である
         unsafe { start_here(cx, Pin::Inherit, g) }
@@ -157,7 +157,7 @@ task_rows! {
     }
 
     /// 根のスコープを開き、そこに閉包`g`のタスクをこのworkerで置き、そのハンドルを返す。根は`main`の項からだけ始まる。
-    /// ループは`main`が戻ったときに根を1回だけ読むので、ここで核に置く (docs/spec/runtime.mdの「根」)。
+    /// ループは`main`が戻ったときに根を1回だけ読むので、ここで核に置く (docs/spec/scheduler.mdの「根」)。
     [spends] fn AsyncRootStart(cx, g: tobj) -> obj {
         if !matches!(cx.cur.kind, Running::Root(eml_sched::job::Root::Main)) {
             return Err(Aside::internal("a root starts outside the main item"));
@@ -254,7 +254,7 @@ task_rows! {
         Ok(())
     }
 
-    /// 継続`k`で`ms`ミリ秒眠る。0以下は譲りなので時計を読まない (docs/spec/vm.mdの「時間の待ち」)。
+    /// 継続`k`で`ms`ミリ秒眠る。0以下は譲りなので時計を読まない (docs/spec/tasks.mdの「時間の待ち」)。
     [spends] fn AsyncParkTime(cx, ms: int, k: tobj) -> unit {
         let me = cx.cell()?;
         // 時計は核のメソッドなので、登録表のlockの前に読む (docs/spec/native.mdの「タスク」)
@@ -296,7 +296,7 @@ task_rows! {
     /// `AsyncParkIo`に期限`ms`を付けた待ち。0以下は過ぎた期限なので時計を読まない。
     [spends] fn AsyncParkIoUntil(cx, token: int, ms: int, k: tobj) -> unit {
         let me = cx.cell()?;
-        // 時計はdriverを借りる前に読む (docs/spec/runtime.mdの「時計」)
+        // 時計はdriverを借りる前に読む (docs/spec/scheduler.mdの「時計」)
         let now = if ms > 0 { cx.core.now_ceil()? } else { 0 };
         // SAFETY: `TaskCx`の約束
         let run = unsafe { park_io(cx, me, token, Some((now, ms)), k) }?;
@@ -325,7 +325,7 @@ task_rows! {
     }
 
     /// 継続`k`でシグナル`signal`を待つ。見張りの語は、待ち手の列と同じ登録表の区間で書く。ほかのworkerの集める地点が
-    /// 書く値と順序を保つためである (docs/spec/vm.mdの「上限と割り込み」)。
+    /// 書く値と順序を保つためである (docs/spec/scheduler.mdの「上限と割り込み」)。
     [spends] fn AsyncParkSignal(cx, signal: int, k: tobj) -> unit {
         let me = cx.cell()?;
         // 見張りの語は核のものなので、登録表のlockを取る前に借りる
@@ -350,7 +350,7 @@ task_rows! {
 
     /// スコープ`s`に閉包`g`のタスクを置き、ハンドルを返す。持ち主の決め方は`AsyncStartRaw`と同じである。スコープが
     /// 閉じているか離れたものなら、VMと同じく、閉包を呼ばずに手放してからpanic `the scope is closed`を起こす
-    /// (docs/spec/vm.mdの「`Async` のタスク」)。
+    /// (docs/spec/tasks.mdの「`Async` のタスク」)。
     [spends] fn AsyncStartInRaw(cx, s: int, g: tobj) -> obj {
         // VMと同じく、タスクの外では内部の誤りである。今のタスクの固定を引き継ぐ
         let cell = cx.cell()?;
@@ -465,7 +465,7 @@ task_rows! {
 
     /// 閉包`g`を消費して`compute`の仕事を出し、仕事のセルの番号を返す。仕事はいつもこのworkerの開いた一覧に置き、ほかの
     /// workerに送らない。このworkerのループは通りの終わりにそこから取り、ほかのworkerも取りうる
-    /// (docs/spec/runtime.mdの「仕事の一覧」、「workerのループ」)。
+    /// (docs/spec/scheduler.mdの「仕事の一覧」、「workerのループ」)。
     [spends] fn AsyncForkJob(cx, g: tobj) -> int {
         let me = cx.cell()?;
         // SAFETY: `fork::fork_cell`の`# Safety`による。`ctx`はこのworkerの`Ctx`で、項は出すタスクのIDの下で動く。`g`は
@@ -493,7 +493,7 @@ task_rows! {
 }
 
 /// 今のタスクが、token `j`の終わった仕事のセルを放し、終わりの語を今のIDの局所の値にして返す。VMの`take_job`と
-/// `drop_job`の腕と同じ順で、登録表のlockを放してから移し戻し、仕事のIDを退かせる (docs/spec/vm.mdの「`compute` の仕事」、
+/// `drop_job`の腕と同じ順で、登録表のlockを放してから移し戻し、仕事のIDを退かせる (docs/spec/scheduler.mdの「`compute` の仕事」、
 /// docs/spec/object-model.mdの「論理的な worker ID」)。
 ///
 /// # Safety
@@ -546,7 +546,7 @@ unsafe fn park_chan<M: eml_rt::Mode>(
 }
 
 /// タスク`me`が継続`k`で、token `token`の操作が終わるまで待つ。`until`があれば、切り上げて読んだ今と期限の長さである。
-/// driverは登録表の区間の外で借りる。最初の借用は登録表を取るためである (docs/spec/runtime.mdの「lockの順位」)。
+/// driverは登録表の区間の外で借りる。最初の借用は登録表を取るためである (docs/spec/scheduler.mdの「lockの順位」)。
 ///
 /// # Safety
 /// `TaskCx`の約束。`k`は継続で、呼ぶ側はその参照を1つ渡す。

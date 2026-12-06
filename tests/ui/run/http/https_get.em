@@ -1,5 +1,5 @@
 -- https の要求。`tls.localhost` の終端器が平文を同じリスナーに渡す。http から https へのリダイレクトは追い、
--- EOF までの本文は close_notify で終わる (docs/spec/stdlib.md の「`Std.Http`」、docs/spec/vm.md の「時計と driver」)
+-- EOF までの本文は close_notify で終わる (docs/spec/stdlib.md の「`Std.Http`」、docs/spec/io.md の「時計と driver」)
 import Async (Async)
 import Async
 import Bytes

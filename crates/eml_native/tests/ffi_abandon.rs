@@ -1,5 +1,5 @@
 //! `eml_vm`の`ffi_abandon`のテストを、ネイティブのコードで流す。静止の予算を過ぎても戻らない
-//! `blocking`の呼び出しを見捨てるrunである (docs/spec/vm.mdの「時計と driver」、docs/spec/native.mdの「Cの関数の呼び出し」)。
+//! `blocking`の呼び出しを見捨てるrunである (docs/spec/io.mdの「時計と driver」、docs/spec/native.mdの「Cの関数の呼び出し」)。
 //! runはほかと同じく終わり、仕事は貸されたものをCが戻るまで持つ。テストは元と同じ名前と期待する値を持つ。VMの
 //! `Machine`には`on_native_caller`のスレッドの`NativeMachine`が、`eml_vm::execute`には同じ引数を取る`execute_native`が
 //! 当たる。VMの`Machine::close`の漏れの検査には、成功した検査モードのrunの終わりの検査が当たる。止まりか`exit`で終わる
@@ -112,7 +112,7 @@ fn an_exit_during_a_blocking_call_keeps_its_code() {
 }
 
 /// 仕事は貸されたハンドルの`Arc`を持つ。runの後に`close`が物体を放しても、dtorは呼び出しが戻ったときに
-/// プールのスレッドで1回だけ走る (docs/spec/vm.mdの「`blocking` の呼び出し」)。
+/// プールのスレッドで1回だけ走る (docs/spec/native.mdの「`blocking` の呼び出し」)。
 #[test]
 fn a_handle_lent_to_an_abandoned_call_is_destroyed_after_it_returns() {
     let src = format!(
@@ -154,7 +154,7 @@ main () = body ()
 }
 
 /// 呼び出しは配列の写しにだけ書く。ヒープの位置を通して書けば、`close`が放した記憶に当たり、
-/// AddressSanitizerがそれを報告する (docs/spec/vm.mdの「`blocking` の呼び出し」)。
+/// AddressSanitizerがそれを報告する (docs/spec/native.mdの「`blocking` の呼び出し」)。
 #[test]
 fn an_array_lent_to_an_abandoned_call_is_written_to_a_copy() {
     let src = format!(
@@ -374,7 +374,7 @@ mod fatal {
     use super::*;
 
     /// `hang ready gate`のタスクだけを待つ。runを終わらせるのはテストのスレッドの割り込みである。スコープの中の
-    /// `Panic`では、`run`が取り消したタスクの仕事を待つのでrunは止まらず、静止に届かない (docs/spec/vm.mdの
+    /// `Panic`では、`run`が取り消したタスクの仕事を待つのでrunは止まらず、静止に届かない (docs/spec/native.mdの
     /// 「`blocking` の呼び出し」)。
     fn hangs(ready: i64, gate: i64) -> String {
         format!(

@@ -1,10 +1,10 @@
-//! 静止の予算を過ぎても戻らない`blocking`の呼び出しを見捨てるrun (docs/spec/vm.mdの「時計と driver」)。runはほかと
+//! 静止の予算を過ぎても戻らない`blocking`の呼び出しを見捨てるrun (docs/spec/io.mdの「時計と driver」)。runはほかと
 //! 同じく終わり、`Machine`はヒープを回復し、閉じることも、もう一度走ることもできる。テストの書き方は
 //! docs/implementation/testing.mdの「`eml_vm` のテスト」の`ffi_abandon.rs`の項に従う。
 //!
 //! タスクは `gate_open` で合図の鍵を開けてから、開かない鍵を `gate_wait` で待つ。2つの呼び出しの間に安全点はないので、
 //! 合図を受けてから run を終わらせても、その前に仕事はもう出ている。2 workerのrunで最初に`start`したタスクは
-//! worker 1に置かれてそこで動き、仕事はworker 1のdriverに出る (docs/spec/vm.mdの「`Async`のタスク」)。
+//! worker 1に置かれてそこで動き、仕事はworker 1のdriverに出る (docs/spec/tasks.mdの「`Async`のタスク」)。
 
 use std::sync::Arc;
 use std::thread;
@@ -76,7 +76,7 @@ main () = body ()
 }
 
 /// `hang ready gate` のタスクだけを待つ。run を終わらせるのはテストのスレッドの割り込みである。スコープの中の
-/// `Panic` では、`run` が取り消したタスクの仕事を待つので run は止まらず、静止に届かない (docs/spec/vm.md の
+/// `Panic` では、`run` が取り消したタスクの仕事を待つので run は止まらず、静止に届かない (docs/spec/native.md の
 /// 「`blocking` の呼び出し」)。
 fn hangs(ready: i64, gate: i64) -> String {
     format!(
@@ -216,7 +216,7 @@ fn main() -> unit {
 }
 
 /// 仕事は貸されたハンドルの`Arc`を持つ。runの後に回復と`close`が物体を放しても、dtorは呼び出しが戻ったときに
-/// プールのスレッドで1回だけ走る (docs/spec/vm.mdの「`blocking` の呼び出し」)。
+/// プールのスレッドで1回だけ走る (docs/spec/native.mdの「`blocking` の呼び出し」)。
 #[test]
 fn a_handle_lent_to_an_abandoned_call_is_destroyed_after_it_returns() {
     let src = format!(
@@ -301,7 +301,7 @@ main () = body ()
 }
 
 /// 呼び出しは配列の写しにだけ書く。ヒープの位置を通して書けば、回復か`close`が放した記憶に当たり、
-/// AddressSanitizerがそれを報告する (docs/spec/vm.mdの「`blocking` の呼び出し」)。
+/// AddressSanitizerがそれを報告する (docs/spec/native.mdの「`blocking` の呼び出し」)。
 #[test]
 fn an_array_lent_to_an_abandoned_call_is_written_to_a_copy() {
     let src = format!(

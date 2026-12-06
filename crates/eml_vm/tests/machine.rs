@@ -536,7 +536,7 @@ fn an_interrupt_before_load_is_held_until_the_first_safe_point() {
 
 /// 回復の写しの確保と `dup` は `RunStats` に数えない。1つ目の実行は根に共有のある値を置き (写すと子に `dup` が要る)、
 /// 根に置かない物体も同時に作るので、物体の数の最大は回復の後のヒープより大きい。RC の仕事をしない実行で失敗させて
-/// 回復し、何もしない3つ目の実行の統計が1つ目と同じことを確かめる (docs/spec/vm.md の「`RunStats`」)。
+/// 回復し、何もしない3つ目の実行の統計が1つ目と同じことを確かめる (docs/spec/scheduler.md の「`RunStats`」)。
 #[test]
 fn recovery_work_is_not_counted_in_run_stats() {
     let first = "\
@@ -867,7 +867,7 @@ impl IoDriver for FakeDriver {
     }
 }
 
-/// 渡した driver は run の外に保留の操作を残さないように、run の後に `quiesce` を受ける (docs/spec/vm.md の「時計と
+/// 渡した driver は run の外に保留の操作を残さないように、run の後に `quiesce` を受ける (docs/spec/io.md の「時計と
 /// driver」)。
 #[test]
 fn every_run_quiesces_its_driver() {
@@ -899,7 +899,7 @@ fn main() -> unit {{
 }
 
 /// `main` の `Finish` に届かない誤りの run でも、worker を join した後と回復の前に driver を空にする。2回はこの2か所の
-/// 分である (docs/spec/vm.md の「時計と driver」)。
+/// 分である (docs/spec/io.md の「時計と driver」)。
 #[test]
 fn a_failed_run_quiesces_its_driver_before_recovery() {
     let (driver, quiesces) = FakeDriver::new(true);
@@ -936,7 +936,7 @@ main () = Net.close_listener (Net.listen \"127.0.0.1\" 0)
 ";
 
 /// 待ちの中で driver の `wait` が誤りを返すと、run は壊れた run として driver の誤りで終わる
-/// (docs/spec/vm.md の「時計と driver」)。
+/// (docs/spec/io.md の「時計と driver」)。
 #[test]
 fn a_failing_driver_breaks_the_run() {
     let (driver, _) = FakeDriver::new(true);
@@ -962,7 +962,7 @@ fn a_failing_driver_breaks_the_run() {
 }
 
 /// `quiesce`の後も保留の操作が残れば、runはどのヒープにも触れる前にそのdriverを落とす。runは壊れたrunとして
-/// driverの誤りで終わる (docs/spec/vm.mdの「時計と driver」)。
+/// driverの誤りで終わる (docs/spec/io.mdの「時計と driver」)。
 #[test]
 fn a_driver_left_pending_is_dropped_with_the_run() {
     let (driver, _) = FakeDriver::new(false);
@@ -1102,7 +1102,7 @@ fn run_on_stub(src: &str) -> (String, eml_vm::Finished, Vec<String>) {
 
 /// 期限で取り消されたタスクの待ちは、driver が取り消しを無視しても、操作の完了が届くまで続き、それから `Cancelled` で
 /// 再開する。driver が書き終えるまで記録の記憶を放さないためである。完了は成功でも、`timeout` は `None` を返し、
-/// 作られたリスナーは落とす (docs/spec/vm.md の「取り消しの届け方」)。
+/// 作られたリスナーは落とす (docs/spec/tasks.md の「取り消しの届け方」)。
 #[test]
 fn a_cancelled_wait_resumes_only_after_the_driver_completes() {
     let src = "\
@@ -1122,7 +1122,7 @@ main () =
 }
 
 /// 操作を待つタスクを残して `exit` で終わる run は、ヒープを落とす前に driver の `quiesce` で保留の操作を終わらせる。
-/// 終了コードはそのまま報告し、検査モードの漏れの検査も通る (docs/spec/vm.md の「時計と driver」)。
+/// 終了コードはそのまま報告し、検査モードの漏れの検査も通る (docs/spec/io.md の「時計と driver」)。
 #[test]
 fn an_exit_quiesces_pending_driver_work() {
     let src = "\
@@ -1212,7 +1212,7 @@ impl IoDriver for BudgetDriver {
 }
 
 /// run の最初の静止は予算をまるごと受け取る。既定の予算は 1 秒で、`with_job_budget` で変わる。誤りの run の後の回復も
-/// 予算をまるごと受け取る (docs/spec/vm.md の「時計と driver」)。
+/// 予算をまるごと受け取る (docs/spec/io.md の「時計と driver」)。
 #[test]
 fn every_quiesce_gets_the_job_budget() {
     let quiesced = |budget: Option<Duration>, src: &str| {
@@ -1257,7 +1257,7 @@ fn main() -> unit {
 }
 
 /// `exit`で終わったrunは、静止の後に操作が残っても終了コードを返す。`Machine`は回復し、後の`close`は成功する
-/// (docs/spec/vm.mdの「時計と driver」)。
+/// (docs/spec/io.mdの「時計と driver」)。
 fn exit_keeps_its_code(src: &str) {
     let (driver, _) = BudgetDriver::new(false);
     let (host, _) = capture_host(Default::default());
@@ -1296,7 +1296,7 @@ main () = body ()
 }
 
 /// 渡されたdriverが静止の後にも操作を残したら、runはそれを落とし、次のrunは時計から新しいdriverを作って動く
-/// (docs/spec/vm.mdの「時計と driver」)。
+/// (docs/spec/io.mdの「時計と driver」)。
 #[test]
 fn a_machine_runs_again_after_its_injected_driver_kept_an_op() {
     let (driver, _) = BudgetDriver::new(false);
@@ -1533,7 +1533,7 @@ fn again() -> unit {{
 }
 
 /// 始めの関数の`Task`のスタックも`peak_stack`に数える。runはエントリへ移る前に、始めの関数の`Task`が使った語の数を
-/// 覚える (docs/spec/vm.mdの「`RunStats`」)。
+/// 覚える (docs/spec/scheduler.mdの「`RunStats`」)。
 #[test]
 fn the_peak_stack_counts_the_start_function() {
     let peak = |n: u32| {

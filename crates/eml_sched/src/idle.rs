@@ -1,5 +1,5 @@
-//! 空きのworkerのインタプリタ。`eml_steps::idle`を行い、worker 0の眠りとして`eml_steps::verdict`を行う (docs/spec/runti
-//! me.mdの「眠りと起こし」「判定」)。
+//! 空きのworkerのインタプリタ。`eml_steps::idle`を行い、worker 0の眠りとして`eml_steps::verdict`を行う (docs/spec/sched
+//! uler.mdの「眠りと起こし」「判定」)。
 
 use eml_rt::{Ctx, Mode};
 use eml_steps::Label;
@@ -64,7 +64,7 @@ fn nothing() -> IdleSeen {
 /// の効果も、行う前に方針に知らせる。driverで待つworkerは、待ちが戻った後、カーネルの次の効果の前に`ctx`の上で集める。
 ///
 /// # Safety
-/// `ctx`はこのworkerのスレッドの`Ctx`で、`Exec::with`が貸したものである (docs/spec/runtime.mdの「信頼の一覧」の
+/// `ctx`はこのworkerのスレッドの`Ctx`で、`Exec::with`が貸したものである (docs/spec/scheduler.mdの「信頼の一覧」の
 /// SM-5)。
 pub(crate) unsafe fn idle<M: Mode, P: Policy>(
     core: &mut WorkerCore<P>,
@@ -74,7 +74,7 @@ pub(crate) unsafe fn idle<M: Mode, P: Policy>(
     let k = core.index();
     let run = core.run().clone();
     // workerは眠れるようになる前に、自分がbinを満たしたhostを起こす。空きの手順の`Scan`が取った仕事の後には`Look`も
-    // `Inbox`も来ないからである (docs/spec/runtime.mdの「I/Oの受け持ち」)
+    // `Inbox`も来ないからである (docs/spec/scheduler.mdの「I/Oの受け持ち」)
     run.ring_hosts(k);
     if let Err(fault) = core.ready_for_deadline() {
         run.record(k, Cause::Fault(fault));
@@ -181,7 +181,7 @@ pub(crate) unsafe fn idle<M: Mode, P: Policy>(
 
 /// メインのworkerのpark。カーネルの入口`MainPark`から`Sleep`までで、`Park`の区間と、それが`running`を0にしたときの
 /// worker 0の起こしである。どの効果も、行う前に方針に知らせる。待ちそのものは呼び出し側が行う。`Park`の中からメインの
-/// workerのループをまた動かすからである (docs/spec/runtime.mdの「メインのworkerの待ち」)。
+/// workerのループをまた動かすからである (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
 pub(crate) fn main_park<P: Policy>(core: &mut WorkerCore<P>) -> Rested {
     let k = core.index();
     let run = core.run().clone();
@@ -240,7 +240,7 @@ pub(crate) fn main_woke<P: Policy>(core: &mut WorkerCore<P>, sleeping: Sleeping)
 }
 
 /// worker `core`が、項の中から`job`を出す。自分の欄の1つの区間が仕事を積んで`listed`を上げ、次に出す側の`Probe`が、眠っ
-/// たworkerがいて探すworkerがいなければ起こしを渡す。仕事の通し番号を返す (docs/spec/runtime.mdの「仕事の一覧」)。
+/// たworkerがいて探すworkerがいなければ起こしを渡す。仕事の通し番号を返す (docs/spec/scheduler.mdの「仕事の一覧」)。
 pub(crate) fn publish<P: Policy>(core: &mut WorkerCore<P>, job: Job) -> Result<u64, RunFault> {
     let k = core.index();
     let run = core.run().clone();
@@ -319,7 +319,7 @@ fn scan<P: Policy>(core: &mut WorkerCore<P>, run: &Run) -> Option<(Job, u32, u64
 /// driverの外で眠るhost (判定の条件変数の`Wait`にいるworker 0) のためにそれを閉じる。
 /// `woken`を下ろした者は、また眠れるようになる前に集める。workerはそこで`running`に数えられている。集めた後で
 /// 準備のできた列が空でないか、ループの受け箱の事実が立つか、集めることが失敗して記録したかを返す
-/// (docs/spec/runtime.mdの「I/Oの受け持ち」)。
+/// (docs/spec/scheduler.mdの「I/Oの受け持ち」)。
 ///
 /// # Safety
 /// `idle`と同じ。
@@ -336,9 +336,9 @@ unsafe fn collect_woken<M: Mode, P: Policy>(core: &mut WorkerCore<P>, ctx: &mut 
 
 /// worker 0のほかのworkerの`Sleep`。自分のdriverを持つworker (本物の時計) は、眠った形が終わるか自分の区画のいちばん
 /// 早い期限が来るまでそのdriverで、ほかは眠った形が終わるまで欄の条件変数で待つ。driverの待ちが戻ったら、欄の区間で形
-/// を終える。どちらでも、カーネルの次の効果の前に集める (docs/spec/runtime.mdの「時計」)。受け箱に知らせが
+/// を終える。どちらでも、カーネルの次の効果の前に集める (docs/spec/scheduler.mdの「時計」)。受け箱に知らせが
 /// あるか、止まりがあるか、待ちが自分で戻ったか、集めた後で準備のできた列が空でないかループの受け箱の事実が立つかを
-/// 返す (docs/spec/runtime.mdの「眠りと起こし」)。
+/// 返す (docs/spec/scheduler.mdの「眠りと起こし」)。
 ///
 /// # Safety
 /// `idle`と同じ。
@@ -366,7 +366,7 @@ unsafe fn sleep<M: Mode, P: Policy>(core: &mut WorkerCore<P>, ctx: &mut Ctx<M>, 
 }
 
 /// 根のスコープ`scope`の上で、worker 0の判定を終わりまで動かす。行き詰まらなかったdriverの待ちの後は、次の効果の前に
-/// 集める (docs/spec/runtime.mdの「判定」)。
+/// 集める (docs/spec/scheduler.mdの「判定」)。
 ///
 /// # Safety
 /// `idle`と同じ。
@@ -387,7 +387,7 @@ unsafe fn judge<M: Mode, P: Policy>(
         let (next, effect) = verdict::step(pc, seen);
         core.at(Point::Kernel(Label::Verdict(effect)));
         // 集めの後で落ちる。早く戻るときも巻き戻しでも落ちるので、メインのworkerが起きるのをこの`Advance`より後まで
-        // 止めることはない (docs/spec/runtime.mdの「時計」)
+        // 止めることはない (docs/spec/scheduler.mdの「時計」)
         let _advancing = (effect == Effect::Advance).then(|| Advancing(run));
         let read = perform(core, run, scope, effect);
         if let (Effect::WaitUntil | Effect::Advance, Ok(read)) = (effect, &read)
@@ -424,7 +424,7 @@ impl Drop for Advancing<'_> {
 /// で`stalled`を返す。ほかのrunの`WaitUntil`は、保留がなくても戻らない期限なしの待ち (`u64::MAX`) で待つ。期限があれば
 /// driverを作ってから待つ。期限のある`Advance`は、まず期限なしに1回待ち、それが何も返さなければメインのworkerの欄で
 /// `running`を読み直してから (`Run::hold_main`) 期限まで待つ。driverのない`WaitUntil`は欄の条件変数で待つ。driverの
-/// 待ちが戻ったら、欄の区間で眠った形を終え、仮想の時計では期限の来た区画の持ち主を起こす (docs/spec/runtime.mdの
+/// 待ちが戻ったら、欄の区間で眠った形を終え、仮想の時計では期限の来た区画の持ち主を起こす (docs/spec/scheduler.mdの
 /// 「判定」「時計」)。行き詰まったかを返す。
 fn wait<P: Policy>(core: &WorkerCore<P>, run: &Run, effect: Effect) -> Result<bool, RunFault> {
     let k = core.index();
@@ -488,7 +488,7 @@ fn wait<P: Policy>(core: &WorkerCore<P>, run: &Run, effect: Effect) -> Result<bo
 }
 
 /// 仮想の時計を進めた後、期限が今までに来たほかの区画の持ち主を起こす。ほかのworkerは自分の区画のタイマー
-/// を、起きた後の集めで外す (docs/spec/runtime.mdの「時計」)。
+/// を、起きた後の集めで外す (docs/spec/scheduler.mdの「時計」)。
 fn wake_due<P: Policy>(core: &WorkerCore<P>, run: &Run) -> Result<(), RunFault> {
     let (k, now) = (core.index() as usize, core.now_floor()?);
     let due: Vec<u32> = rank::registry(core.shared())
@@ -560,7 +560,7 @@ fn perform<P: Policy>(
             };
             drop(registry);
             // 仮想の時計のworker 0は、どの区画の期限のためのdriverも、期限を読んだここで作る。`Own`より前なので、`Own`の
-            // 後の起こしはそのdriverのwakerを鳴らし、`Advance`に時計を進めさせない (docs/spec/runtime.mdの「時計」)
+            // 後の起こしはそのdriverのwakerを鳴らし、`Advance`に時計を進めさせない (docs/spec/scheduler.mdの「時計」)
             if seen.timer
                 && run.virtual_clock()
                 && let Err(fault) = core.make_driver()
@@ -628,7 +628,7 @@ mod tests {
 
     /// 判定の`Lists`は、ほかのworkerの一覧に載った仕事を読み、仕事が取られた後は何も読まない。このスケジューラのrunで
     /// は、ほかのworkerが動いていないのに仕事が載っている形はまだ起きないので、この単体テストがその読みを固定する
-    /// (docs/spec/runtime.mdの「判定」)。
+    /// (docs/spec/scheduler.mdの「判定」)。
     #[test]
     fn the_verdict_reads_a_listed_job() {
         let control = Arc::new(Control::new(Limits::default()));

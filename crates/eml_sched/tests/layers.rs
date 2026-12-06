@@ -1,4 +1,4 @@
-//! `eml_sched`のmoduleのimportのうち、意味のある辺 (docs/spec/runtime.mdの「範囲」)。
+//! `eml_sched`のmoduleのimportのうち、意味のある辺 (docs/spec/scheduler.mdの「範囲」)。
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::scan::{NEW, Source, closing, sources};

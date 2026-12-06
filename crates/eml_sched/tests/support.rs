@@ -1,4 +1,4 @@
-//! スケジューラのテストが分け合う道具。どのテストもrunを`sequence::run`で動かす (docs/spec/runtime.mdの「runの手
+//! スケジューラのテストが分け合う道具。どのテストもrunを`sequence::run`で動かす (docs/spec/scheduler.mdの「runの手
 //! 順」)。
 
 // SAFETY: このmoduleの`unsafe`の呼び出しは、`sequence::run`、項がタスクの行の代わりに呼ぶ`cells`の関数と

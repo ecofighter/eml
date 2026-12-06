@@ -8,7 +8,7 @@ use eml_sched::error::RunFault;
 use eml_sched::policy::Standard;
 
 /// 行を動かすworkerの核。`Std.Gui`の行は、登録表のlockを取る前にこれを`eml_rows::gui`の関数に渡す。それらの関数は
-/// 登録表を取る核のメソッドを呼ぶので、lockを持つ間に渡すと行き詰まる (docs/spec/runtime.mdの「lockの順位」)。
+/// 登録表を取る核のメソッドを呼ぶので、lockを持つ間に渡すと行き詰まる (docs/spec/scheduler.mdの「lockの順位」)。
 pub(crate) struct Gate<'a>(pub(crate) &'a mut WorkerCore<Standard>);
 
 impl GateHost for Gate<'_> {

@@ -454,7 +454,7 @@ mod root {
     /// `AsyncTakeJob`で受け取って読み、2つ目の仕事を出して待ち、それを`AsyncDropJob`で落とす。行は終わりを今のIDへ
     /// 移し戻し、仕事のIDを退かせるので、Miriは`fork_cell`の`share`と、`transfer_back`、`retire_worker`、`decref`の道を
     /// 通る。共有の印を付けるのは`fork_cell`だけで、閉包ごとに物体と文字列の2つなので4つである。終わりには印を
-    /// 付けない (docs/spec/runtime.mdの「仕事の一覧」)。2つ目の仕事は、1つ目の仕事が退いたIDを使い回す。
+    /// 付けない (docs/spec/scheduler.mdの「仕事の一覧」)。2つ目の仕事は、1つ目の仕事が退いたIDを使い回す。
     #[test]
     fn a_task_takes_one_job_and_drops_another() {
         let root = Mutex::new(None::<Word>);

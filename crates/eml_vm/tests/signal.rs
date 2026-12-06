@@ -1,4 +1,4 @@
-//! シグナルを届ける道 (docs/spec/vm.md の「タスクとスケジュール」と「上限と割り込み」)。本物の driver の上で流し、
+//! シグナルを届ける道 (docs/spec/vm.md の「タスクとスケジュール」とdocs/spec/scheduler.md の「上限と割り込み」)。本物の driver の上で流し、
 //! テストのスレッドがハンドラの代わりに `Control` を書く。
 
 use std::sync::{Arc, mpsc};
@@ -203,7 +203,7 @@ main () =
 }
 
 /// シグナルを待つタスクだけが残る run は、本物の driver ではデッドロックにならず、シグナルが来るまで眠る
-/// (docs/spec/vm.md の「時計と driver」)。
+/// (docs/spec/io.md の「時計と driver」)。
 #[test]
 fn a_waiter_keeps_an_otherwise_idle_run_alive() {
     let src = "\
@@ -231,7 +231,7 @@ main () =
 }
 
 /// 待つタスクのいない予定の`Terminate`は、本物のdriverでも時間の輪から満ちてrunを止める。経過時間は下限だけを
-/// 確かめる (docs/spec/vm.mdの「時間の待ち」)。
+/// 確かめる (docs/spec/tasks.mdの「時間の待ち」)。
 #[test]
 fn an_unheard_scheduled_terminate_stops_the_run() {
     let src = "\
@@ -251,7 +251,7 @@ main () = Async.sleep_ms 2000
 }
 
 /// yieldせずに回るworkerも、`NOTICE`で次の安全点にシグナルを集めて届ける。届けた後は待つタスクが
-/// いないので、次のシグナルはハンドラが止める語に立て、runが止まる (docs/spec/vm.mdの「上限と割り込み」)。
+/// いないので、次のシグナルはハンドラが止める語に立て、runが止まる (docs/spec/scheduler.mdの「上限と割り込み」)。
 #[test]
 fn a_busy_worker_collects_a_signal_and_a_second_one_stops_it() {
     let src = "\
@@ -288,7 +288,7 @@ main () =
 }
 
 /// `with_driver` で渡した driver の run は、時計の欄が `Clock::Real` でも OS のシグナルを中継しない。そのため、
-/// シグナルだけを待つ run は待ち続けずにデッドロックで止まる (docs/spec/vm.md の「時計と driver」)。
+/// シグナルだけを待つ run は待ち続けずにデッドロックで止まる (docs/spec/io.md の「時計と driver」)。
 #[test]
 fn an_injected_driver_does_not_listen_for_os_signals() {
     let program = eml_test_support::lir(
@@ -358,7 +358,7 @@ main () =
 }
 
 /// runの始めに作ったworkerでも、保留のシグナルはworker 1に置いた待つタスクに届く。集めたworkerがmailの
-/// シグナルを届け、待ち手の持ち主のworker 1が再開する (docs/spec/vm.mdの「上限と割り込み」)。
+/// シグナルを届け、待ち手の持ち主のworker 1が再開する (docs/spec/scheduler.mdの「上限と割り込み」)。
 #[test]
 fn a_pending_signal_reaches_a_waiter_on_worker_1() {
     let src = "\

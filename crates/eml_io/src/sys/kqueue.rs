@@ -1,4 +1,4 @@
-//! Apple の登録、待ち、起こし (docs/spec/vm.md の「時計と driver」)。ソケットとパイプは `EV_CLEAR` の filter で1回
+//! Apple の登録、待ち、起こし (docs/spec/io.md の「時計と driver」)。ソケットとパイプは `EV_CLEAR` の filter で1回
 //! だけ登録し、子の終わりは `EVFILT_PROC` の `NOTE_EXIT` を1回だけ登録する。起こしは `EVFILT_USER` の
 //! `NOTE_TRIGGER` である。
 
@@ -155,7 +155,7 @@ impl Poller for Kqueue {
         };
         if n < 0 {
             let e = io::Error::last_os_error();
-            // 割り込みは VM が確かめ直すだけである (docs/spec/vm.md の「上限と割り込み」)
+            // 割り込みは VM が確かめ直すだけである (docs/spec/scheduler.md の「上限と割り込み」)
             return if e.kind() == io::ErrorKind::Interrupted {
                 Ok(())
             } else {

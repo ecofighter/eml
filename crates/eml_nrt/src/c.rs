@@ -27,7 +27,7 @@ unsafe fn words<'a>(argv: *const Word, n: usize) -> &'a [Word] {
 }
 
 /// Cの関数の行`cfn`をworkerの表で引き、その行と添字と`Ctx`で`body`を呼ぶ。`body`の前に予算を1つ使う。受け付けも
-/// 取り出しも登録表に触れるので、ほかのタスクの行と同じく、driverを借りる前に使う (docs/spec/runtime.mdの「操作の予算」)。
+/// 取り出しも登録表に触れるので、ほかのタスクの行と同じく、driverを借りる前に使う (docs/spec/scheduler.mdの「操作の予算」)。
 /// 予算が切れても譲らない。どちらの行もstdが譲りに変える答えを持たないためである。
 ///
 /// # Safety

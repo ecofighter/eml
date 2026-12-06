@@ -1,4 +1,4 @@
-//! 合わせた席で1つのworkerを動かすループとrunの手順 (docs/spec/runtime.mdの「workerのループ」「runの手順」)。
+//! 合わせた席で1つのworkerを動かすループとrunの手順 (docs/spec/scheduler.mdの「workerのループ」「runの手順」)。
 
 // SAFETY: このファイルの`unsafe`の呼び出しは、項のヒープの操作と`support`の呼び出しである。ヒープの操作は、項が借りた
 // `Ctx`の上で、項が自分で確保した語に対して行う。`WorkerCore`を通して置く語は、`support`が置く即値だけである。
@@ -38,7 +38,7 @@ fn a_synchronous_main_runs_once() {
 }
 
 /// 項が核と`Ctx`に届くのは`enter`が貸す借用を通してだけで、項は両方を使う。`drive`が`enter`をまたいで参照を持っていれ
-/// ば、Miriの下ではこれらの借用がその参照を無効にする (docs/spec/runtime.mdの「信頼の一覧」のSM-5)。
+/// ば、Miriの下ではこれらの借用がその参照を無効にする (docs/spec/scheduler.mdの「信頼の一覧」のSM-5)。
 #[test]
 fn enter_gets_the_only_borrow() {
     let scripts = one(|core, ctx, _| {
@@ -96,7 +96,7 @@ fn the_outcome_carries_the_retired_ctx() {
     assert!(ctx.leaks().is_empty());
 }
 
-/// `run`を呼ばずに戻るfactory。runはdocs/spec/runtime.mdの「runの手順」の誤りで終わり、ENDは下りる。
+/// `run`を呼ばずに戻るfactory。runはdocs/spec/scheduler.mdの「runの手順」の誤りで終わり、ENDは下りる。
 #[test]
 fn a_factory_that_never_runs_ends_the_run() {
     struct Never;

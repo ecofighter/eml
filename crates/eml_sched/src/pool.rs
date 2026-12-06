@@ -1,5 +1,5 @@
 //! プールの仕事。エンジンの行が、workerのhostのdriverのブロックする呼び出しのプールで走らせるRustの処理である。仕事は入力を
-//! 持ち (留めたヒープの記憶のほか)、結果を値で返すので、記録はヒープの語を持たない (docs/spec/runtime.mdの「プールの仕事」)。
+//! 持ち (留めたヒープの記憶のほか)、結果を値で返すので、記録はヒープの語を持たない (docs/spec/scheduler.mdの「プールの仕事」)。
 
 use std::any::Any;
 use std::io;
@@ -27,7 +27,7 @@ pub enum Answer<T> {
 
 /// タスク`task`の仕事`job`を、このworkerのhostの`Op::Job`の記録として受け付け、記録のtokenを返す。自分のhostである
 /// workerは、まだdriverを持たなければ作る。`from`は仕事の出どころで、取り出しがそれを確かめる。受け付けは取り消しの
-/// 地点で、タスクを取り消すなら、仕事を走らせずに落とす (docs/spec/runtime.mdの「プールの仕事」)。
+/// 地点で、タスクを取り消すなら、仕事を走らせずに落とす (docs/spec/scheduler.mdの「プールの仕事」)。
 ///
 /// # Safety
 /// `core`と`ctx`は呼ぶworkerのもので、`task`は`ctx`の上で動くタスクのセルである (`cells`のC1)。仕事とその値がrunの
@@ -74,7 +74,7 @@ pub unsafe fn submit<M: Mode, P: Policy, T: Send + 'static>(
 
 /// プールの仕事`token`の記録を放し、答えを`wake`で分ける。ほかの出どころの記録、`Woke`と`Cancelled`のほかの起こし、
 /// 違う型の答えは内部の誤りである。取り消されたタスクには値を受ける束縛がないので、値はここで、タスクのworkerの上で
-/// 落とす (docs/spec/runtime.mdの「プールの仕事」)。
+/// 落とす (docs/spec/scheduler.mdの「プールの仕事」)。
 ///
 /// # Safety
 /// `core`と`ctx`は呼ぶworkerのものである (`cells`のC1)。
@@ -137,7 +137,7 @@ fn panic_text(payload: Box<dyn Any + Send>) -> String {
 
 /// 落とすことがcatchの下で動く値。runは、panicが出てはならない所で、走らなかった仕事と答えを落とす。登録表のlockの
 /// 下、driverの静止か落とすこと、片付け、`sequence::run`の終わりの登録表、プールのスレッドである。仕事の閉包が持つもの
-/// か値の`Drop`のpanicはそこで捕まえ、そのpayloadは忘れる (docs/spec/runtime.mdの「プールの仕事」)。
+/// か値の`Drop`のpanicはそこで捕まえ、そのpayloadは忘れる (docs/spec/scheduler.mdの「プールの仕事」)。
 struct Caught<T>(Option<T>);
 
 impl<T> Caught<T> {

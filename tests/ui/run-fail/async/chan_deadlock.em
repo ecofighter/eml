@@ -1,5 +1,5 @@
 -- 誰も送らない channel の `recv` は待ち続け、どのタスクも進めなくなると実行時エラー `deadlock` で止まる
--- (docs/spec/stdlib.md の「`Std.Chan`」、docs/spec/vm.md の「時計と driver」)。
+-- (docs/spec/stdlib.md の「`Std.Chan`」、docs/spec/io.md の「時計と driver」)。
 import Async
 import Chan
 

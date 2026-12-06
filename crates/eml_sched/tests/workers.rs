@@ -1,4 +1,4 @@
-//! runのほかのworker。始め方、置いたタスク、知らせ、最初の止まり (docs/spec/runtime.mdの「runの手順」「眠りと起こし」)。
+//! runのほかのworker。始め方、置いたタスク、知らせ、最初の止まり (docs/spec/scheduler.mdの「runの手順」「眠りと起こし」)。
 
 // SAFETY: このファイルの`unsafe`の呼び出しは、項の`cells`の呼び出し (`Depot::open`を含む) と`WorkerCore::here`、
 // テストのfactoryが`Scripts`に任せる`on_worker`である。項は、自分が借りた核と`Ctx`の上で、`Here`を`cells`の関数に

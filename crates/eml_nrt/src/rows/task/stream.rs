@@ -1,5 +1,5 @@
 //! `Std.Stream`の15の行 (docs/spec/native.mdの「タスク」)。どの行の振る舞いも、VMの`Async`の命令の腕と同じである
-//! (docs/spec/vm.mdの「操作の記録」)。受け付けの行は、driverの借用と`Here`を`cells`の受け付けの関数にだけ渡す。
+//! (docs/spec/tasks.mdの「操作の記録」)。受け付けの行は、driverの借用と`Here`を`cells`の受け付けの関数にだけ渡す。
 //! 貸す記憶 (`RawBuf`) を作り、操作が終わるまで記録でその物体を生かすのは`cells`である。行は記録の語に触れない。
 //! `Std.Exec`のpipeの端も同じ行で読み書きする。
 #![allow(unsafe_code)]
@@ -42,7 +42,7 @@ pub(super) unsafe fn finish<M: eml_rt::Mode>(
     // SAFETY: C1は`TaskCx`の約束による。C3: 登録表はこのrunのものである
     let taken = unsafe { cells::take_op(cx.core.shared(), cx.ctx, token, worker) }?;
     // 記録が持っていた語は受け付けたタスクのIDの物体で、操作は終わっているので、driverはもう触れない。作ったハンドルは
-    // 落とすとbinを通して閉じる (docs/spec/vm.mdの「操作の記録」)
+    // 落とすとbinを通して閉じる (docs/spec/tasks.mdの「操作の記録」)
     for w in [taken.buf, taken.made].into_iter().flatten() {
         // SAFETY: `w`は記録が持っていた参照で、`take_op`がこの行へ移した。今のIDはそれを受け付けたタスクのIDである
         unsafe { cx.ctx.heap_mut().decref(w) }.map_err(eml_sched::error::RunFault::from)?;

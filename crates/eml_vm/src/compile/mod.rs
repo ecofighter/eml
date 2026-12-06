@@ -333,7 +333,7 @@ fn renumbered(function: &CFunction, handles: &[u32]) -> CFunction {
 
 /// ランタイムが名前で呼ぶ `Std.Async` のエントリの番号。名前は前のロードの関数からも引く。`Std.Async` は import した
 /// ときだけ読み込むので、引けないロードもある。そのロードが `Async` の命令を持てば、コード生成の誤りにする
-/// (docs/spec/vm.md の「`Async` のタスク」)。
+/// (docs/spec/tasks.md の「`Async` のタスク」)。
 fn async_entries(program: &Program, index: &Index) -> Result<Option<AsyncEntries>, CompileError> {
     let find = |entry: RuntimeEntry| index.functions.get(entry.name()).copied();
     if let (Some(start), Some(resume), Some(resume_io)) = (

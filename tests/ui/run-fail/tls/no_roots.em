@@ -1,5 +1,5 @@
 -- テストのdriverでは根はプログラムが渡すCAだけなので、CAを渡さない`Tls.connect`は接続の設定で失敗する
--- (docs/spec/vm.mdの「時計と driver」)
+-- (docs/spec/io.mdの「時計と driver」)
 import Async
 import Net
 import Tls

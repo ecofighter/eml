@@ -88,7 +88,7 @@ pub(crate) fn caller_stack() -> Result<(usize, usize), RuntimeError> {
 /// `argv`の語はその文書が書くReprで、起こしは`Wake`の生のタグ、操作は生の番号であり、どちらも箱に入れた語ではない。
 ///
 /// K-1. `entrances`にあるどのthunkも、それが呼ぶものも、runの`cells`の関数とworkerの`WorkerCore`を、
-/// docs/spec/runtime.mdの「信頼の一覧」のSM-7のとおりにだけ使う。つまり、呼ばれたスレッドの上で、受け取った`Ctx`と、
+/// docs/spec/scheduler.mdの「信頼の一覧」のSM-7のとおりにだけ使う。つまり、呼ばれたスレッドの上で、受け取った`Ctx`と、
 /// その`Ctx`の`runtime`の後ろのworkerの核で使う。`cells`の関数に渡す語と、`WorkerCore::schedule`で置く語はどれも、
 /// 項が動くIDの下で、その`Ctx`の上で`eml_sched::cells`のC2を守る。`Ctx`はC1を守る。`Here`は`cells`の関数にだけ渡す。
 /// runの登録表は、C3が許すとおりにだけ動かす。`WorkerCore::schedule`に渡す`Runnable`は、このrunの`cells`の関数が
@@ -109,7 +109,7 @@ pub(crate) fn caller_stack() -> Result<(usize, usize), RuntimeError> {
 ///
 /// K-4. `job`があれば、それが`argv[0]`に残す語は仕事の終わりで、即値か、その`Ctx`の上の仕事のIDの生きている物体であり、
 /// runがその参照を1つ受け取る。それはその`Ctx`の上で`Heap::share`の`# Safety`を満たし、`Ctx::heap_mut`の`# Safety`が
-/// `share`から除く物体に届かない (docs/spec/runtime.mdのSM-5)。下ろしたコードでは、これはdocs/spec/object-model.mdの
+/// `share`から除く物体に届かない (docs/spec/scheduler.mdのSM-5)。下ろしたコードでは、これはdocs/spec/object-model.mdの
 /// 「evidence の3つの物体」による。値は退いたevidenceにしか届かない。
 ///
 /// K-5. `image.c`のどの`CRow`も、`function`は呼び出しの間生きていて変わらない`CFunction`を指す。`call`はその宣言の
@@ -145,7 +145,7 @@ pub unsafe fn run<M: Engine>(
     let region = unsafe { fill_data::<M>(&config.control, image.data.as_slice()) }?;
     let owners = Owners::new();
     // `sequence::run`がrunの時間の基準を選ぶのと同じ規則である。渡したdriverがあればそれが、なければ設定の時計が決める
-    // (docs/spec/vm.mdの「時計と driver」)
+    // (docs/spec/io.mdの「時計と driver」)
     let drivers = match (&driver, config.clock) {
         (Some(_), _) => DriverKind::Injected,
         (None, Clock::Real) => DriverKind::Real,
@@ -248,7 +248,7 @@ impl<'r, M: Engine> Workers for NativeWorkers<'r, M> {
     ) -> Retired<M> {
         let place = env.place();
         // 作ったときから`ManuallyDrop`に入れる。`NativeExec`を組むまでの巻き戻しも、ほかのworkerが動く間にヒープを
-        // 落とさない (docs/spec/runtime.mdの「panic」)
+        // 落とさない (docs/spec/scheduler.mdの「panic」)
         let mut ctx = ManuallyDrop::new(Ctx::<M>::for_worker(
             Arc::clone(env.control()),
             env.owners(),
@@ -369,7 +369,7 @@ fn settle<M: Engine>(
                 (None, None) => Err(internal("a worker halted without an error")),
             }
         }
-        // 判定のデッドロックは、VMと同じくどの関数も名指さない (docs/spec/vm.mdの「時計と driver」)
+        // 判定のデッドロックは、VMと同じくどの関数も名指さない (docs/spec/io.mdの「時計と driver」)
         Some(Stopped {
             cause: Cause::Fault(RunFault::Deadlock),
             ..
@@ -483,7 +483,7 @@ fn slot(place: Place, n: u32) -> u32 {
 
 /// 止まりのない (成功か`exit`で終わった) runの終わり。どのヒープでもほかのスレッドからの解放を取り込み、呼ぶスレッドの
 /// ヒープを最後にする。`host`を書き出し、終わりの確かめとcensusをすべてのヒープの上で1回行う
-/// (docs/spec/runtime.mdの「runの終わり」)。
+/// (docs/spec/scheduler.mdの「runの終わり」)。
 fn finish<M: Engine>(
     retired: &mut [Retired<M>],
     census: Census,
@@ -519,7 +519,7 @@ fn finished<M: Mode>(retired: &[Retired<M>], exit: Option<i64>, counts: Counts) 
         add(&mut stats, &r.stats);
     }
     // 登録表はどのモードでも数えるが、VMと同じく、`RunStats`に写すのは検査モードだけである
-    // (docs/spec/vm.mdの「`RunStats`」)
+    // (docs/spec/scheduler.mdの「`RunStats`」)
     if M::CHECKED {
         // 欄を残らず分けるので、登録表が数を足せば、ここで写し忘れずにコンパイルが止まる
         let TaskStats {
@@ -1210,7 +1210,7 @@ mod end {
     }
 
     /// 準備のできた列にタスクを残して最後の根の項が終わると、runは成功せず、VMの`main`の`Finish`と同じ内部の誤りで
-    /// 終わる (docs/spec/runtime.mdの「runの終わり」)。`eml_enter`を通るので、Miriでは流さない。
+    /// 終わる (docs/spec/scheduler.mdの「runの終わり」)。`eml_enter`を通るので、Miriでは流さない。
     #[cfg(not(miri))]
     #[test]
     fn a_task_left_in_the_ready_queue_fails_the_run() {
@@ -1228,7 +1228,7 @@ mod end {
     }
 
     /// worker 1でgateを待つタスクを残して最後の根の項が終わっても、同じ誤りで終わる。タスクの継続はセルにあり、
-    /// 成功の行の`sweep_all`がそれを落とす前に、根の項が登録表を確かめる (docs/spec/runtime.mdの「runの終わり」)。
+    /// 成功の行の`sweep_all`がそれを落とす前に、根の項が登録表を確かめる (docs/spec/scheduler.mdの「runの終わり」)。
     #[cfg(not(miri))]
     #[test]
     fn a_task_left_parked_fails_the_run_at_two_workers() {

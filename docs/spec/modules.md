@@ -177,8 +177,8 @@ REPL (`eml_cli::Repl`) では、セッションを1つのモジュールとみ�
 - 誤りがどのファイルにあっても、入力を受け付けない。警告 (E4004、E4005) は、その入力で初めて読んだファイル (パスで見分ける) のものだけを返す。セッション全体を入力ごとに検査し直すので、前の入力の警告が毎回出るのを防ぐためである
 - 前端の検査に誤りのない入力は、loweringの後、`Machine::extend`の前に止める語を読み、割り込みが立っていれば入力の種類によらず受け付けない (`Outcome::Interrupted`)。セッションは変わらない ([REPL の端末](repl.md)の「割り込み」)
 - `:type` の問い合わせは、受け付けた入力の後に、次の入力の番号を持つセッションのモジュールとして読む。入力の関数は `InputKind::Query` で、検査だけをし、lowering も実行もせず、受け付けない ([型と Kind](types.md) の「REPL の入力」)
-- `Std.Chan.Chan a` の値は束縛に残せるが、前の入力の channel は閉じて空の channel として振る舞う。後の入力の channel とは generation で見分ける ([VM](vm.md) の「セルと登録表」)
-- `Std.Atomic.Counter` は入力をまたいで使える。表を `Machine` が持つためである ([VM](vm.md) の「セルと登録表」)
+- `Std.Chan.Chan a` の値は束縛に残せるが、前の入力の channel は閉じて空の channel として振る舞う。後の入力の channel とは generation で見分ける ([タスク](tasks.md) の「セルと登録表」)
+- `Std.Atomic.Counter` は入力をまたいで使える。表を `Machine` が持つためである ([タスク](tasks.md) の「セルと登録表」)
 - rowに`Async`を持つ入力 (プログラムが`Std.Async`を読み込んだときだけ起きる) は、`Async`を持つ`main`と同じく、自分のrunの根のタスクとして動く。runは根のタスクとその中で始めたすべてのタスクが終わってから終わるので、入力より長く生きるタスクはない。根の捕まえられなかった失敗には`input$N`という名前を付ける ([型と Kind](types.md)の「REPL の入力」、[標準ライブラリ](stdlib.md)の「`Std.Async`」)
 
 ## 公開の範囲

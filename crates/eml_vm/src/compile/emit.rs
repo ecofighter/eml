@@ -408,7 +408,7 @@ impl<'a, M: Mode> Emitter<'a, '_, M> {
 
     /// 関数のエントリの行を足す。エントリの位置は最初の命令の位置で、呼び出しの行は命令の次の位置なので重ならない
     /// (docs/spec/vm.md の「巻き戻しの表」)。`defers` は EP の補助の関数で、そのエントリではタスクの上限を起こさない
-    /// (docs/spec/vm.md の「タスクの上限」)。
+    /// (docs/spec/native.md の「タスクの上限」)。
     fn entry_unwind(&mut self, owned: &[(VarId, u32)], defers: bool) {
         let entry = Unwind {
             slots: owned
@@ -500,7 +500,7 @@ impl<'a, M: Mode> Emitter<'a, '_, M> {
             }
             let at = self.out.slot_list([ext as u32], slots);
             // `Std.Async`、`Std.Chan`、`Std.Atomic` の行は登録表に触れ、`Std.Async` の行はタスクを作るか起こして
-            // 切り替えるので、`Scheduler` を持つ命令にする (docs/spec/vm.md の「`Async` のタスク」)
+            // 切り替えるので、`Scheduler` を持つ命令にする (docs/spec/tasks.md の「`Async` のタスク」)
             if ext.is_async() {
                 Op::Async { dst, at }
             } else {
@@ -531,7 +531,7 @@ impl<'a, M: Mode> Emitter<'a, '_, M> {
                         let at = self.out.slot_list([index], &slots);
                         Op::Ffi { dst, at }
                     }
-                    // `blocking` の呼び出しの2つの命令も同じ被演算子で指す (docs/spec/vm.md の「`blocking` の呼び出し」)
+                    // `blocking` の呼び出しの2つの命令も同じ被演算子で指す (docs/spec/native.md の「`blocking` の呼び出し」)
                     ExternRef::CSubmit(id) => {
                         let index = self.links.c_functions[id.0 as usize];
                         let at = self.out.slot_list([index], &slots);

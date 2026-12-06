@@ -1,5 +1,5 @@
 -- 誰も接続しないリスナーの `accept` は待ち続け、どのタスクも進めなくなると実行時エラー `deadlock` で止まる
--- (docs/spec/vm.md の「時計と driver」)。
+-- (docs/spec/io.md の「時計と driver」)。
 import Async
 import Net
 

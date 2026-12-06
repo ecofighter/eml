@@ -560,7 +560,7 @@ const BLOCKING_LIR: &str = include_str!("miri/blocking.lir");
 /// 走る。Miriでないrunは、写したLIRがパイプラインの今の出力と同じことを確かめる。パイプラインがverifierを
 /// 通しているので、Miriの下ではverifierを流さず、検査モードだけで流す。Miriの費用を抑えるためである。slotの整数を
 /// ポインタに戻す呼ばれる関数は`-Zmiri-strict-provenance`で動かないので、呼ばれる関数はどれも位置を参照外ししない
-/// (docs/spec/vm.mdの「`blocking` の呼び出し」)。
+/// (docs/spec/native.mdの「`blocking` の呼び出し」)。
 #[test]
 fn a_blocking_call_runs_on_the_test_driver() {
     #[cfg(not(miri))]
@@ -588,7 +588,7 @@ fn blocking_run() -> &'static str {
 
 /// `blocking`の呼び出しが、大きい物体のページにある配列を写さずに貸す。同期の呼び出しとCが受けた位置を比べる
 /// だけである。位置を参照外しする呼ばれる関数は`-Zmiri-strict-provenance`で動かないためである
-/// (docs/spec/vm.mdの「`blocking` の呼び出し」)。
+/// (docs/spec/native.mdの「`blocking` の呼び出し」)。
 #[test]
 fn a_blocking_call_lends_a_large_array_on_the_test_driver() {
     blocking_run();

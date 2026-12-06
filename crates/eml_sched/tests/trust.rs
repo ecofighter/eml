@@ -1,4 +1,4 @@
-//! `unsafe`がどこにあり、何を拠りどころにするか (docs/spec/runtime.mdの「信頼の一覧」)。
+//! `unsafe`がどこにあり、何を拠りどころにするか (docs/spec/scheduler.mdの「信頼の一覧」)。
 //! `crates/eml_cli/tests/surface.rs`はtraitのメソッドを読まないので、`Exec`と`Workers`のメソッドの`# Safety`はここで
 //! 固定する。
 use crate::scan::{NEW, closing, count, sources};
@@ -63,7 +63,7 @@ fn comments_above(lines: &[&str], line: usize) -> Vec<String> {
 }
 
 /// どの`unsafe`のブロックも、その行のすぐ上に`// SAFETY:`のコメントを持つ。新しいファイルでは、そのコメントが拠りどこ
-/// ろを名指す。docs/spec/runtime.mdの「信頼の一覧」の行、`cells`のC1..C4の項、`# Safety`の節のどれかである。
+/// ろを名指す。docs/spec/scheduler.mdの「信頼の一覧」の行、`cells`のC1..C4の項、`# Safety`の節のどれかである。
 /// `cells.rs`はmoduleに対して約束を1回だけ述べるので (「呼ぶ側の約束」)、ここでは読まない。
 #[test]
 fn every_unsafe_block_has_its_reason() {

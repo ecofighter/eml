@@ -1,5 +1,5 @@
 //! メインのworkerに固定したタスク (`Async.start_on_main`、`Async.run_on_main`)。分かれたrunでは`Machine`を持つスレッド
-//! で動き、ほかのworkerへ動かない。`par`の子と`compute`の仕事はほかと同じく置く (docs/spec/vm.mdの「メインのworker」、
+//! で動き、ほかのworkerへ動かない。`par`の子と`compute`の仕事はほかと同じく置く (docs/spec/scheduler.mdの「メインのworker」、
 //! docs/spec/stdlib.mdの「メインのworker」)。
 
 use std::io;
@@ -244,7 +244,7 @@ main () =
 }
 
 /// 固定したタスクのタイマーも仮想の時計を進める。期限の順に満ちるので、`main`の期限10が先で、固定したタスクの
-/// 期限20が後である (docs/spec/vm.mdの「時計とdriver」)。
+/// 期限20が後である (docs/spec/io.mdの「時計とdriver」)。
 #[test]
 fn a_pinned_timer_advances_the_virtual_clock() {
     let src = "\
@@ -313,7 +313,7 @@ main () =
 }
 
 /// 固定したタスクが接続したストリームは、worker 0に渡っても作ったメインのworkerのdriverに残り、worker 0の書き込みは
-/// メインのworkerが出す (docs/spec/vm.mdの「時計とdriver」)。
+/// メインのworkerが出す (docs/spec/io.mdの「時計とdriver」)。
 #[test]
 fn a_socket_moves_from_a_pinned_task_to_worker_0() {
     let src = "\
@@ -391,7 +391,7 @@ main () =
 }
 
 /// 固定したタスクが落としたストリームは、メインのworkerが自分のdriverの待ちで閉じる。worker 0のタスクの読みは
-/// EOFで戻り、眠っていたworker 0は起きる (docs/spec/vm.mdの「時計とdriver」)。
+/// EOFで戻り、眠っていたworker 0は起きる (docs/spec/io.mdの「時計とdriver」)。
 #[test]
 fn a_pinned_task_closing_a_socket_wakes_a_sleeping_worker_0() {
     let src = "\
@@ -1243,7 +1243,7 @@ main () =
     }
 }
 
-/// メインのworkerのdriverのOSの源 (`Pending::io`) を自分のループで待つ`Park` (docs/spec/vm.mdの「メインのworkerの待ち」)。
+/// メインのworkerのdriverのOSの源 (`Pending::io`) を自分のループで待つ`Park` (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
 #[cfg(unix)]
 mod io_source {
     use std::io::{Read, Write};
@@ -1434,7 +1434,7 @@ impl Park for FailingPark {
 }
 
 /// `Pending::default_wait`のものでない`Park::wait`の誤りは、`Park`の誤りとしてrunを止め、`Machine`は壊れない
-/// (docs/spec/vm.mdの「メインのworkerの待ち」)。
+/// (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
 #[test]
 fn an_error_of_the_park_stops_the_run_as_a_park_failure() {
     let src = "\

@@ -1,5 +1,5 @@
 //! 分かれた席のrunの、呼ぶスレッドの上のメインのworkerのループ。準備のできたものがなくなるまでの`drive`、park、`Park`の
-//! 待ちで、`Park`はその待ちの中から`Pending`を通してループをまた動かしてよい (docs/spec/runtime.mdの「メインのworker」
+//! 待ちで、`Park`はその待ちの中から`Pending`を通してループをまた動かしてよい (docs/spec/scheduler.mdの「メインのworker」
 //! 「メインのworkerの待ち」)。
 
 use std::io;
@@ -97,7 +97,7 @@ impl<E: Exec> Main<'_, E> {
             self.guard = Guard::Parked;
             self.signs.set_phase(self.k, Phase::Park);
             // 戻るだけの`Park`も自分の期限を過ぎて戻れるよう、`Pending::run`の`Wait`と同じ上限を渡す
-            // (docs/spec/runtime.mdの「メインのworkerの待ち」)
+            // (docs/spec/scheduler.mdの「メインのworkerの待ち」)
             let timeout = self.cap();
             let waited = catch(|| park.wait(timeout, &mut *self));
             self.guard = Guard::Outside;
@@ -138,7 +138,7 @@ impl<E: Exec> Main<'_, E> {
         };
         let (k, run) = (self.k, self.run.clone());
         // ここでは集めない。集めることは`in_flight`を下げ、判定は`running`を登録表の操作より先に読むので、まず眠りを終えて
-        // `running`に数えられてから、番の`Look`が集める (docs/spec/runtime.mdの「メインのworkerの待ち」)。driverに集める
+        // `running`に数えられてから、番の`Look`が集める (docs/spec/scheduler.mdの「メインのworkerの待ち」)。driverに集める
         // ものか期限の来たタイマーがあれば眠りを終え、何も準備ができなければ、番の後でまたparkする
         // SAFETY: この関数の`# Safety`による。閉包は借用を残さない (SM-5)。
         let risen = unsafe {
@@ -174,7 +174,7 @@ impl<E: Exec> Main<'_, E> {
             // SAFETY: この関数の`# Safety`による。閉包は借用を残さない (SM-5)。
             match unsafe { E::with(self.this, |core, _| idle::main_park(core)) } {
                 // 静かでなかったparkは`woken`を下ろしたので、binのためのただの起こしかもしれない。次のループが`Look`で
-                // 集める (docs/spec/runtime.mdの「I/Oの受け持ち」)
+                // 集める (docs/spec/scheduler.mdの「I/Oの受け持ち」)
                 Rested::Awake => self.state.look_again(),
                 Rested::Asleep(pc) => {
                     self.asleep = Some(pc);
@@ -185,7 +185,7 @@ impl<E: Exec> Main<'_, E> {
     }
 
     /// `Pending::run`が答える待ちの上限。driverを持つメインのworkerでは自分の区画の期限までで、OSの源を持たないdriverが
-    /// 保留の操作を持てば10 msで切る (docs/spec/runtime.mdの「メインのworkerの待ち」)。
+    /// 保留の操作を持てば10 msで切る (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
     fn cap(&self) -> Option<Duration> {
         // SAFETY: `Main`を作った`run`の`# Safety`による。閉包は借用を残さない (SM-5)。
         unsafe { E::with(self.this, |core, _| core.wait_cap()) }
@@ -213,7 +213,7 @@ impl<E: Exec> Main<'_, E> {
     /// `run`と同じ。
     unsafe fn run_inside(&mut self) -> Progress {
         // `Park`は源で待ちうるので、待たずに1回driverに問い、源に残った起こしを取る。取らなければ源は読めるままで、
-        // `Park`は`run`を呼び続ける (docs/spec/runtime.mdの「メインのworkerの待ち」)
+        // `Park`は`run`を呼び続ける (docs/spec/scheduler.mdの「メインのworkerの待ち」)
         // SAFETY: この関数の`# Safety`による。閉包は借用を残さない (SM-5)。
         if let Err(fault) = unsafe { E::with(self.this, |core, _| core.look_once()) } {
             self.fail(Cause::Fault(fault));
@@ -241,7 +241,7 @@ impl<E: Exec> Main<'_, E> {
 }
 
 // どのメソッドも、`Park`がその待ちの中で呼ぶスレッドで呼び、自分のpanicを捕まえるので、`Park`のフレームを越えるpanicは
-// ない (docs/spec/runtime.mdの「メインのworkerの待ち」)。
+// ない (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
 impl<E: Exec> Pending for Main<'_, E> {
     fn run(&mut self) -> Progress {
         // `Stopping`の後は`Guard::enter`を通さずに答える。そのデバッグの検査は`Park`のフレームを越えてpanicするからであ

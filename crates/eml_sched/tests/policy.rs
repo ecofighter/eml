@@ -1,4 +1,4 @@
-//! スケジュールの方針、項の操作の予算、runの数 (docs/spec/runtime.mdの「workerのループ」「操作の予算」)。
+//! スケジュールの方針、項の操作の予算、runの数 (docs/spec/scheduler.mdの「workerのループ」「操作の予算」)。
 
 // SAFETY: このファイルの`unsafe`の呼び出しは、項の`cells`の呼び出しと`WorkerCore::here`、`fork::fork`と`fork::join`、
 // 項が自分の`Ctx`で行う取り戻しである。項は`Here`を、借りた核と`Ctx`の上の`cells`の関数にだけ渡し、置く語は即値か、

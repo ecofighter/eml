@@ -100,7 +100,7 @@ pub(crate) struct CHandleEntry {
     pub(crate) dtor: Option<Dtor>,
 }
 
-/// `Async` のタスクのエントリの関数の番号 (docs/spec/vm.md の「`Async` のタスク」)。
+/// `Async` のタスクのエントリの関数の番号 (docs/spec/tasks.md の「`Async` のタスク」)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AsyncEntries {
     /// `Std.Async.start_task`。
@@ -239,7 +239,7 @@ pub enum CompileError {
     /// (docs/spec/vm.md の「`CodeBase` と `FnEntry`」)。
     MultiValueEntry { function: String },
     /// `Async` の命令を持つプログラムで、ランタイムが名前で呼ぶエントリの関数が引けない。translate は `Std.Async` を
-    /// 読み込んだプログラムにエントリを必ず作るので、正しいプログラムでは起きない (docs/spec/vm.md の「`Async` のタスク」)。
+    /// 読み込んだプログラムにエントリを必ず作るので、正しいプログラムでは起きない (docs/spec/tasks.md の「`Async` のタスク」)。
     MissingEntry { function: String },
 }
 
@@ -317,14 +317,14 @@ impl<M: Mode> CodeBase<M> {
     }
 
     /// 誤りに関数の名前と位置を付ける。組み込みの命令で起きた誤りには、最後に戻った関数の名前を付ける
-    /// (docs/spec/vm.md の「誤り、止めること、終わり」)。デッドロックには付けない
-    /// (docs/spec/vm.md の「時計と driver」)。
+    /// (docs/spec/scheduler.md の「誤り、止めること、終わり」)。デッドロックには付けない
+    /// (docs/spec/io.md の「時計と driver」)。
     pub(crate) fn error(&self, Failure { fault, pc }: Failure, task: &Task) -> RuntimeError {
         if matches!(fault, RunFault::Deadlock) {
             return RuntimeError::Deadlock;
         }
         // 根の結果を取る命令が起こし直した失敗は、根のタスクの失敗である。位置を持たず、`entry$`を除いたエントリの関数の
-        // 名前を付ける (docs/spec/vm.md の「誤り、止めること、終わり」)。スケジューラの状態でなく命令を読むので、古い
+        // 名前を付ける (docs/spec/scheduler.md の「誤り、止めること、終わり」)。スケジューラの状態でなく命令を読むので、古い
         // 状態が後の誤りに名前を付けることはない
         if let Some(&Op::Async { at, .. }) = self.tables.code.get(pc as usize)
             && Extern::ALL[self.tables.operands[at as usize] as usize] == Extern::AsyncRootResult

@@ -1,4 +1,4 @@
-//! runのスレッドを始めるscope (docs/spec/runtime.mdの「runの手順」)。大きさを指定したスタックは、Linuxでは
+//! runのスレッドを始めるscope (docs/spec/scheduler.mdの「runの手順」)。大きさを指定したスタックは、Linuxでは
 //! emlが自分で写す。予約はコミットの上限に数えられず、下に`PROT_NONE`のガードの領域を持つ (docs/spec/native.mdの
 //! 「安全点」)。glibc 2.42以降をLinux 6.13以降で使うと、glibcのスタックはガードを写しの中に置くので、隣り合う
 //! 予約が1つの数えられた写しにまとまり、それがRAMとswapの和を超えるとプロセスのforkが`ENOMEM`で失敗する。
@@ -78,7 +78,7 @@ impl<'scope, 'env> Threads<'scope, 'env> {
     }
 
     /// `name`という名前のスレッドで`body`を始める。`stack`は予約するスタックのバイト数で、`None`ならstdの既定である。
-    /// `masked`なら、本体の前にSIGINTとSIGTERMを塞ぐ (docs/spec/runtime.mdの「runの手順」)。始められなければ、OSの
+    /// `masked`なら、本体の前にSIGINTとSIGTERMを塞ぐ (docs/spec/scheduler.mdの「runの手順」)。始められなければ、OSの
     /// 誤りを返す。
     pub fn spawn<F, T>(
         &self,

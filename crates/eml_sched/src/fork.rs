@@ -1,4 +1,4 @@
-//! タスクが出す仕事と、仕事を取るworkerへ語が渡れるようにする印 (docs/spec/runtime.mdの「仕事の一覧」)。
+//! タスクが出す仕事と、仕事を取るworkerへ語が渡れるようにする印 (docs/spec/scheduler.mdの「仕事の一覧」)。
 
 use eml_rt::{Ctx, Mode, Stop, Word};
 
@@ -12,7 +12,7 @@ use crate::rank;
 
 /// 閉包が`g`で、エンジンが`site`で動かす`par`の右の子をforkする。子は新しい論理的なIDを受け、`g`にはそれへの印が付き、
 /// 仕事は`Done::Join`の仕事としてこのworkerの開いた一覧に出る。IDと仕事の通し番号を返し、joinはそれを`take_own`と
-/// `wait_join`に渡す (docs/spec/runtime.mdの「`par`のforkとjoin」)。`Err`はrunを止める誤りで、呼ぶ側がそれを記録する。
+/// `wait_join`に渡す (docs/spec/scheduler.mdの「`par`のforkとjoin」)。`Err`はrunを止める誤りで、呼ぶ側がそれを記録する。
 /// `fork_cell`と同じく、`g`の参照もIDも戻らない。
 ///
 /// # Safety
@@ -59,19 +59,19 @@ pub fn take_own<P: Policy>(core: &mut WorkerCore<P>, serial: u64) -> Result<Opti
 }
 
 /// このworkerの自分の一覧にまだjoinの仕事があるか。その欄の1つの区間で読む。項は戻る前に自分のしたforkをどれもjoinす
-/// るので、項の間にはjoinの仕事は載っていない (docs/spec/runtime.mdの「`par`のforkとjoin」)。
+/// るので、項の間にはjoinの仕事は載っていない (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
 pub(crate) fn unjoined<P: Policy>(core: &WorkerCore<P>) -> bool {
     core.run()
         .list(core.index(), |open| open.newest_join().is_some())
 }
 
 /// 通し番号`serial`の取られた右の子が値を送るまで待ってそれを返すか、`NOTICE`のほかの止めるビットが立つまで待ってその止
-/// まりを返す。待ちは何も動かさず、driverを見ない。workerは`running`に数えられたままである (docs/spec/runtime.mdの「
+/// まりを返す。待ちは何も動かさず、driverを見ない。workerは`running`に数えられたままである (docs/spec/scheduler.mdの「
 /// `par`のforkとjoin」)。
 pub fn wait_join<P: Policy>(core: &mut WorkerCore<P>, serial: u64) -> Result<Moved, Stop> {
     let k = core.index();
     // 待ちは取られた子が計算する間続くので、眠る前と同じく、項が満たしたbinのhostをその前に起こす (
-    // docs/spec/runtime.mdの「I/Oの受け持ち」)
+    // docs/spec/scheduler.mdの「I/Oの受け持ち」)
     core.run().ring_hosts(k);
     core.at(Point::Shell(ShellPoint::JoinWait));
     core.run().join_wait(k, serial, core.signs())
@@ -100,11 +100,11 @@ pub unsafe fn join<M: Mode>(ctx: &mut Ctx<M>, right: Word, id: u32) -> Result<Wo
 
 /// 取られた`Done::Join`の仕事の閉じ方。ループがworkerの自分のIDに戻り、解放を取り込んだ後に、終わり`end`を、仕事の
 /// 通し番号とともに`Notice::Joined`として親のworker `worker`に送る。終わりには印を付けない。それは移り、仕事を取った
-/// workerはその参照を持たない (docs/spec/runtime.mdの「`par`のforkとjoin」)。
+/// workerはその参照を持たない (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
 ///
 /// # Safety
 /// `end`は仕事の項が`WorkerCore::set_end`で置いた語で、呼ぶ側はその1つの参照を持つ
-/// (docs/spec/runtime.mdの「信頼の一覧」のSM-5)。
+/// (docs/spec/scheduler.mdの「信頼の一覧」のSM-5)。
 pub(crate) unsafe fn send_back<P: Policy>(
     core: &WorkerCore<P>,
     end: Word,
@@ -117,7 +117,7 @@ pub(crate) unsafe fn send_back<P: Policy>(
 
 /// タスク`submitter`が、閉包が`g`で、エンジンが`site`で動かす`compute`の仕事を出す。仕事は新しい論理的なIDを受け、`g`に
 /// はそれへの印が付き、仕事のセルがIDと出したタスクを記録し、仕事はこのworkerの開いた一覧に出る。仕事のセルを返す。仕事
-/// の終わりは、仕事の項が閉じるときにそこへ届く (docs/spec/runtime.mdの「仕事の一覧」)。
+/// の終わりは、仕事の項が閉じるときにそこへ届く (docs/spec/scheduler.mdの「仕事の一覧」)。
 /// `Err`はrunを止める誤りで、呼ぶ側がそれを記録する。`g`の参照もID`c`も戻らず、runが終わるまでヒープが両方を持つ。
 ///
 /// # Safety

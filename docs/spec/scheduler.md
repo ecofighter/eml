@@ -123,6 +123,54 @@ joinはまず、自分の欄の1つの区間で、`fork::take_own(serial)`によ
 
 項は戻る前に自分のしたforkをどれもjoinするので、項の間のworkerの一覧にjoinの仕事はない。`Ok`を返した項を閉じるとき、ループはworkerの自分の一覧をその欄の1つの区間で読み、まだそこに載っているjoinの仕事は`Internal("an item returns with a fork it did not join")`である。閉じる前にほかのworkerが取った仕事は、`Joined`の規則が見つける。
 
+### 子の `evv`
+
+子の`evv`は`()`である。`fork_join`の子は全域なので ([標準ライブラリ](stdlib.md) の「`Std.Par`」)、子は親のhandlerに届かない。子の中のhandlerは空の列に積む。子の中で、その中にhandlerがない操作を行うと、実行時エラー`no evidence of the effect is in the evv`になる。
+
+### 子の誤り
+
+子の中の実行時エラーは、次のように扱う。
+
+- 止めたこと (割り込み、SIGTERM、確保量の上限) と `exit` が run を捨てたこと (`Stop::Ended`) は、どの worker の子でも、その worker をエントリへ戻す。run を終えるのは worker 0 で、同じビットを自分の語で読む。ヒープの誤り、内部の誤り、デッドロック ([I/O](io.md)の「時計と driver」) は子の中でもすぐに実行を止める。worker 0 の上なら今までどおり誤りで戻る。ほかの worker の上なら、その worker が run の致命的な誤りの欄に最初の書き手として誤りを書き、すべての worker の語に終わりのビットを立てて起こし、エントリへ戻る。worker 0 は終わりのビットを見て戻り、致命的な誤りの欄が埋まっていればその誤りを報告する。デッドロックは worker 0 だけが判定する
+- そのほかの子の中の実行時エラー (深さの上限、externの誤り、子の中のhandlerが捕まえない`panic`) も、runを終わらせる。子に誤りの終わりはなく、joinは値だけを記録する。誤りが起きたworkerが、runの致命的な誤りの欄に書く。worker 0は、ループが誤りを返したときに、ほかのworkerを止める前に書く。ほかのworkerは最初の箇条書きのとおりである。失敗したタスクと、残ったすべてのタスクとjoinの節点は、巻き戻さずに捨てる
+- 致命的な誤りの欄は最初に書かれた誤りを残し、何も置き換えない。そのため2つの子が失敗すると、runは、workerの数にも方針にもよらず、先に誤りが書かれた方を報告する。どちらの子の誤りが先かは、タイミングで変わりうる。workerが1つなら、最初の誤りがrunを終わらせ、もう一方の子は失敗しない。報告した誤りは回復も決める。ほかのworkerが後から書く誤りは、ヒープの誤りと内部の誤りも含めて報告せず、最初の誤りが許せば`Machine`は回復する。これで失うものはない。欄に書く者が複数いるrun (worker 1..N-1を作ったrunか、別のスレッドにメインのworkerがある分けたrun) は、セッションの根に届かない。workerは根のないrunでだけ作り、分けたrunは根に届くコードを断るので、回復は何も写さずにrunのすべてのヒープを捨てるためである。欄の誤りは、worker 0の成功した結果にも、静かな止まり (`exit`の終わり、割り込み、終了、確保量の上限) にも勝つ
+- stdの`par`の子が捕まえない`Panic`は、joinに届かない。`par`が子の中で捕まえ、親で起こし直す ([標準ライブラリ](stdlib.md) の「`Std.Par`」)
+- `vm::run` は誤りを返す前に `switch_to` で `ctx.switch_task((), エントリのタスクの ID, 0)` を呼び (タスクの上限の状態は `Stops`。[ネイティブの実行系](native.md)の「タスクの上限」)、ヒープの worker をエントリの ID に、`Ctx` の深さの上限をエントリのタスクのものに戻す。回復は新しいヒープの worker を古いヒープから写すので、次の入力はエントリの ID で始まる。返る語 (失敗したタスクの `evv`) は手放さずに捨てる。子の ID の節点をエントリの ID で手放すと、検査モードは `WrongOwner` を返すためである。誤りの後のヒープは、回復で置き換えるか (続けられる誤り。REPL も `execute` も同じ `run` を通る)、`Ctx` ごと落とすので (`is_broken` の誤り)、どちらでも古いヒープは丸ごと捨てる ([VM](vm.md)の「追記」、[オブジェクトモデル](object-model.md) の「回復」)。リークの確かめは置き換えた後のヒープを見るので、捨てた語は漏れに数えない
+
+### `compute` の仕事
+
+`Std.Async.compute` の仕事 ([標準ライブラリ](stdlib.md) の「`compute`」) は、左の子のない `par` の右の子と同じ形の `Task` で動く。join の節点を持たず、終わりを登録表の仕事のセルに置く ([タスク](tasks.md)の「セルと登録表」)。仕事を出したタスクは、ほかの `Async` の待ちと同じく継続だけになって待つ ([タスク](tasks.md)の「待ちの2種類」)。
+
+`fork_job g` は、次の順に動く。
+
+1. 今の `Task` のセルを読む。閉包 `g` は `fork_job` が消費する参照である
+2. forkの手順2と3と同じく、仕事のIDを出し、まだ印のない根と`g`に印を付ける
+3. 登録表の lock の下で仕事のセルを作る
+4. 仕事の`Task`を作る。workerは仕事のID、`evv`は`()`、深さの起点`depth_offset`は0、状態は始まっていない (`Unstarted(g)`)、`boundaries`は番兵のjoin `JOB`だけで、`Task.job`に仕事のセルと`fork_job`の命令の位置を持つ。深さを0から数えるのはエントリの`Task`と同じ規則で、呼んだタスクがparkの後に作り直すフレームの数に`peak_stack`が左右されないためである
+5. 仕事の `Task` を置く先を、fork の手順 7 と同じく決める。空いている worker `k` を取り出せれば、`placed_jobs` に1を足してから、`Child` の知らせで `k` に送る。`Task::placed` は持たせず、`in_flight` にも足さない。仕事の終わりは join の節点でなく仕事のセルを通って、出したタスクを起こすためである。仕事の `Task` の番号は受けた worker が振る。置かないときは、呼んだ worker の走れるタスクの列の後ろに入れる
+6. 仕事のセルの番号を `Std.Async.Job` の即値で `dst` に書く
+
+仕事に入るときは、まだ始まっていない右の子と同じく、仕事の ID に替えた後で `g` に `()` を適用する。そのときの誤りには、`fork_job` の命令の関数の名前と位置を付ける。命令は std の `compute` の中にあるので、位置は std の中である。仕事の中の `par` は、仕事の `Task` を親として fork し、join する。
+
+仕事の本体が値で戻ると、`ChildDone`が境目を外して`boundaries`が空になる。`Task.job`があるので、joinの節点を引かずに次の順に終える。
+
+1. 結果を仕事の終わりにする。終わりは値で、誤りの終わりはない
+2. `heap.decref(ctx.switch_task((), 仕事の ID, 0))` で、仕事の ID のまま残りの `evv` を手放す
+3. `ctx.switch_task((), その worker の run の始めの ID, 0)` で、ヒープの worker を戻す
+4. 登録表の lock の下で仕事のセルに終わりを置き、待っているタスクがいれば起こしを route する ([タスク](tasks.md)の「セルと登録表」)。持ち主が自分なら再開の項を列の後ろに積み、ほかの worker なら受け箱に `Wake` を送る。ほかの worker に置いた仕事の起こしは、出したタスクの持ち主、つまり仕事を置いた worker の受け箱へ行く
+5. タスクを捨てて、ほかのタスクに切り替える
+
+route を切り替えより先に行うのは、起こしを受け箱に積んで相手を動いている形にしてから、この worker が眠るためである。順を逆にすると、worker 0 が `running` が 0 で受け箱も空なのを見て、デッドロックを誤って決めうる ([I/O](io.md)の「時計と driver」)。
+
+仕事の中の実行時エラーは、深さの上限とほかのexternの誤りを含め、どれもその場でrunを止める。仕事のセルは誤りの終わりを持たないので、出したタスクが受け取ることはない。仕事の中で捕まえない`Panic`が、仕事の誤りとして終わることはない。stdの`compute`は仕事を`try_panic`の下で走らせる ([標準ライブラリ](stdlib.md) の「`compute`」)。
+
+`take_job j` と `drop_job j` は、次の順に動く。
+
+1. 登録表の lock の下で、終わった仕事のセルを放し、仕事の ID と終わりを取り出す。今のタスクが仕事を出したタスクでなければ内部の誤り `a task takes the job of another task` に、仕事が終わっていなければ内部の誤り `a job is taken before it ends` にする
+2. lockを放してから、終わりの語を`heap.transfer_back(w, 仕事のID)`で今の局所に戻し、`heap.retire_worker(仕事のID)`でIDを退かせ、`Ctx::reclaim_if_due`を呼ぶ。`drop_job`でも同じである
+3. `take_job`は値を`dst`に書く
+4. `drop_job`は語を手放し、`()`を`dst`に書く
+
 ## 判定
 
 準備のできた項がないとき、worker 0の眠りは判定である。判定は`eml_steps::verdict::step`のインタプリタで、それが動く間、phaseは`Idle`である。インタプリタは効果を行う前に、それを`Point::Kernel(Label::Verdict(effect))`として方針に知らせる。各効果は1回のアトミックな読みか1つの区間で、インタプリタはそこで読んだものだけを返す。例外は仮想の時計の`Registry`である。期限を読んだとき、worker 0は区間の後でdriverを作り、そのwakerとbinを置くので、登録表をもう1回取る (「時計」)。事実はそれでも1つの区間で読み、driverは`Own`より前に置くので、判定の決めることは変わらない。もう1つの例外は期限のある`Advance`で、2つのdriverの待ちの間にメインのworkerの欄の区間を1回取る (下)。runの時計 (仮想か本物か) はrunの間変わらず、最初の`pc`とともに入る。効果は次の事実を読む。
@@ -277,6 +325,136 @@ runは、どの道でも同じように終わる。成功、`exit`、どれか�
 4. `sequence::run`は、すべてのworkerの`Retired`を持つ`Outcome`を返す。登録表とすべての`WorkerCore`は、それが戻る前に落とす。どの`Retiree`も`driver_kept`を持つ。それは、そのworkerのdriverが静止の後も保留の操作を残したか、その静止か落とすことがpanicしたときに真である。hostのdriverはほかのworkerのヒープから貸した記憶を持ちうるので、runのどれかの`Retiree`が`driver_kept`を持てば、呼ぶ側はrunのすべての`Retired`を漏らし、そのどのヒープも落とさず、回復せず、確かめない
 
 片付けの`Ctx`は、どちらの席でも、workerがいくつでも、呼ぶスレッドのworkerのものである。それが落とす語は、物体がほかのworkerのヒープにありうるタスクと仕事のものである。`Discards::run`はそれぞれをそのIDの下で落とし、ほかのヒープのページの物体を空けることは、ふつうの別のスレッドからの解放である ([オブジェクトモデル](object-model.md)の「別のスレッドからの解放」)。ほかのworkerのスレッドはどれもjoinしてあり、そのヒープは`Retired`の中で生きている。そのため、`sequence::run`が戻った後、終わりのどの検査よりも前に、エンジンは`Outcome.retired`のすべてのヒープで別のスレッドからの解放を`Ctx::reclaim`で取り込み、呼ぶスレッドのヒープを最後にする。取り込んでいないヒープへの`Owners::check`は`NotQuiescent`を返す。
+
+## 誤り、止めること、終わり
+
+- 実行時エラー`RuntimeError`は、誤り (`RunFault`)、関数の名前、省略できる位置を持つ`Fault`と、検査モードのリークの`Leak`と、すべてのタスクが待つ`Deadlock` ([I/O](io.md)の「時計と driver」) と、回復の失敗の`Unrecovered` ([VM](vm.md)の「追記」) である。`RunFault`は、extern、基本操作、ヒープの操作の誤り (`Extern(Fault)`)、捕まえる`try_panic`のない利用者の`panic` (`Panicked(String)`)、安全点で止めたこと (`Stopped(Stop)`)、verifierを通ったIRでは起きないはずの誤り (`Internal`)、空きのループが見つけたデッドロック (`Deadlock`)、I/Oのdriverを作れなかったかdriverが壊れたこと (`Driver(String)`。[I/O](io.md)の「時計と driver」)、メインのworkerの`Park`の誤り (`Park(String)`。「メインのworkerの待ち」) の7つである。`CodeBase::error`は`RunFault::Deadlock`を、関数の名前も位置も付けずに`RuntimeError::Deadlock`にする
+- 表示の形は次のとおりである。位置があれば `{fault}\n  at path:line:column`、なければ ``{fault} in `function` ``、リークは `memory leak: objects were not freed: {n} {name}, …`、内部の誤りの `{fault}` は `internal error: {what}`、利用者の `panic` の `{fault}` は `panicked: {message}`、デッドロックは `deadlock: every task is waiting and no timer is pending` である。`eml run` は、この表示の前に `runtime error: ` を付けて標準エラーに書く
+- 関数の名前は、命令の位置から `FnEntry` の範囲を二分探索して引く (`function_at`。位置が範囲の終わりより前であることも確かめる)。`Finish`、`ApplyRest`、`ChildDone` はどの関数にも属さないので、そこで起きた誤りには、最後に戻った関数の名前を付ける。`par` の join の完了とその後の安全点で起きた誤りと、右の子を始めるときの誤りには、`par` の命令の関数の名前と位置を付ける (「`par` の fork と join」)。VM は `Ret` のたびにその位置を `Task::last_ret` に覚える。末尾の位置の部分適用が作ったクロージャを返すときも、関数の中で起きたなら同じく覚える
+- 行`root_result`の`Async`の命令が起こし直した失敗は、根の失敗である。位置を付けず、失敗した`Task`のエントリの関数の名前から`entry$`を除いた名前 (`main`。REPLでは`input$N`) を付ける。`CodeBase::error`はスケジューラの状態でなく、失敗した位置の命令を読むので、古い状態が後の誤りに名前を付けることはない。根のタスクの中で起きた失敗はタスクの底を通って値として`root_result`に届くので、示す位置を持たない
+- 位置は `locations` から命令の位置で引く。表に載せるのは、位置を持つ extern の呼び出しから作った命令である。専用の算術と比較の命令も含む。`run-fail` の UI テストの多くは `/` と `+` の誤りの位置を表示している
+- `Arith`、`Output`、`Io`、`NotUtf8`、`Heap(_)` の文言は `eml_rt` のものを使う ([オブジェクトモデル](object-model.md) の「誤り」)。extern の結果と文言は、`crates/eml_rt/src/heap/tests/expected.txt` の表が固定する ([テスト戦略](../implementation/testing.md) の「期待値の表」)
+- 安全点の `Ctx::poll` が返す `Stop` と extern の `Fault::Stopped` は、どちらも `Stop` の文言で表示する。`FileIn` の読み、標準入力の読み、子の起動と `Child` の読み書きと `Proc.wait` の `Fault::Stopped` は extern の誤りなので位置を付け、安全点の `Stop` には付けない
+- 割り込みで止めたときの表示も、ほかの実行時エラーと同じ形である。安全点で止めたときは ``interrupted in `f` `` (`f` は止めたときの関数)、extern (`FileIn` の読み、標準入力の読み、子の起動と `Child` の読み書きと `Proc.wait`) の中で止めたときは位置付きの `interrupted` である。`RuntimeError::interrupted()` は、安全点の `Stopped(Stop::Interrupted)` と、extern の中で止めた `Extern(Fault::Stopped(Stop::Interrupted))` の両方で真を返す。`RuntimeError::terminated()` は、同じ2つの形の `Stop::Terminated` で真を返す。CLI が終了コードを決めるのに使う (「上限と割り込み」)
+- 繰り返しが誤りで終わっても、`Finish` に着いても、`Machine::run` は `Ctx::flush` を呼んでから結果を返す。`> out 2>&1` のときに出力と誤りの順を保つためである
+- 中断の巻き戻しで起きた誤りには、中断を始めた命令の関数の名前と、その命令の位置があれば位置を付ける ([VM](vm.md)の「巻き戻し」)
+- `Machine::run`は最初に`Control::begin_run`を呼び、終わりの欄を開いて`NOTICE`と`END`を下ろす。止める理由のビットとシグナルの語は下ろさない ([オブジェクトモデル](object-model.md)の「実行の制御」)
+- `exit` で終わったときは、先に[VM](vm.md)の「`exit`」の手順で中断を片付ける
+- `vm::run`が`Stopped(Stop::Ended)`を返したら、`exit`がrunを捨てたとして扱う。ほかのタスクは動かさず、片付けもしていない。書き出した後で、終わりの欄に終了コードがあることを確かめ (なければ内部の誤り`a run ended without an exit`)、その時点の数で`Finished { exit: Some(n), .. }`を作る。下の`Finish`の手順の`check_finished`と検査モードの不変条件は確かめない。`Scheduler`と登録表は回復の前に捨てる。残った物体は[VM](vm.md)の「追記」の回復で古いヒープと一緒に捨て、回復が成功したら`Finished`を返す。静止の後にもdriverが保留の操作を残したときも、先にそのdriverを落としてから同じく回復し、`Finished`を返す ([I/O](io.md)の「時計と driver」)
+- `Finish` に着いたとき、受け箱の知らせと mail を処理して終わっていない `Async` のタスクがないことを確かめた後で ([タスク](tasks.md)の「終わり」)、エントリのタスクのほかにタスクか join が残っていれば、内部の誤り (`a task is left at the end`) にする。子の境目が開いているのに `exit` の終了コードがあっても、内部の誤り (`an exit ends a run with an open par`) にする。`par` の子は `IO` を使えないので、どちらも正しいプログラムでは起きない
+- `vm::run` は誤りを返す前に、ヒープの worker と `Ctx` の深さの上限をエントリのタスクのものに戻す (「子の誤り」)
+- worker 1..N-1 を作った run では、worker 0 がすべての worker を join した後 ([VM](vm.md)の「タスクとスケジュール」)、成功でも誤りでも、worker 0 とほかの worker のすべてのヒープで `Ctx::reclaim` を呼び、ほかのスレッドが積んだ解放を取り込む ([オブジェクトモデル](object-model.md) の「別のスレッドからの解放」)。この後はどのスレッドも解放を積まないので、下の確かめと回復の前提 (取り込みを終えたヒープ) が成り立つ。worker を作らなかった run にはほかのスレッドがないので、取り込まない
+- 成功したrunは、workerをまたいで次の順で終える。(1) worker 0の`main`の`Finish`が、自分の受け箱の知らせとmailを処理し、登録表のlockの下で、終わっていないタスクも、driverに出したままか置いたままの操作の記録もないことを確かめる。結果を置いただけの記録は残ってよく、(6) の`sweep_all`が語を落とす。どれかがあれば内部の誤り`a task is left at the end`にする。(2) `vm::run`から戻ったworker 0が、workerを作っていれば`END`を立ててすべてのworkerを起こす ([VM](vm.md)の「タスクとスケジュール」)。(3) worker `k`は安全点か空きの待ちでだけ`END`に応じ、抜ける前に受け箱を最後に1回見て、走らせるはずの知らせが残っていれば`left`を立てる。channelの予約のholdが空であることをdebugで確かめる。自分のdriverを持っていれば`quiesce`で静止させ、driverに出したままの記録があれば、driverが返した完了を記録に置く。置くのは記録の欄だけで、ヒープには触れない。静止させた後にも保留の操作が残ったかを`kept_pending`に書き、driverを自分のスレッドで落としてから、`Ctx`を返す。カーネルとプールのスレッドがヒープに書く操作を、`Ctx`を返した後に残さないためである。(4) worker 0はすべてのworkerをjoinしてから、自分のdriverを`quiesce`で静止させ、driverに出したままの記録があれば、driverが返した完了を記録に置く。worker 1..N-1はもう受け付けを送らないので、静止させるのはjoinの後である。分かれたrunではメインのworkerがまだ動いていうるが、成功したrunでは (1) が確かめたとおりタスクが残っていないので、このdriverに届く受け付けはない。(5) worker 0のdriverが保留の操作を残したか、どれかのworkerの`kept_pending`が立っていれば`RunFault::Driver`で終わる。worker 0はそのdriverを、どのヒープにも触れる前に自分のスレッドで落とす ([I/O](io.md)の「時計とdriver」)。どれかのworkerの`left`が立っていれば`a task is left at the end`で終わる。どちらの誤りにも`Finish`の位置を付ける。(6) worker 0のholdが空であることをdebugで確かめる。合わせたrunではworker 0が、分かれたrunでは`Machine`を持つスレッドが両方のjoinの後に (次の項)、`sweep_all`で残ったセルを放してから ([タスク](tasks.md)の「終わり」)、すべてのヒープで取り込み、下の`Finish`の手順の書き出しと確かめに進む。誤りで終わったrunと`exit`が捨てたrunでも、worker `k`は抜ける前に、worker 0はjoinの後にdriverを静止させる。そのときは登録表に触れない。登録表は`run_scheduled`が持ち、runの終わりの後に`Machine`を持つスレッドが落とす
+- 分かれたrunでは、worker 0は本体のどの出口でも`END`を立ててメインのworkerを起こす (本体の最初の文で置く見張り`Shutdown`)。worker 0の本体は、worker 1..N-1をjoinし、結果を決め、`Machine`のdriverを静止させて落としたところで終わる。`Machine`を持つスレッドは、自分のメインのworkerの繰り返しが戻った後でだけworker 0をjoinし、両方のjoinの後でrunの終わりの残りを次の順で行う。(a) runの`fatal`でもう一度結果を決める。worker 0が決めた後にメインのworkerが書いた致命的な誤り (固定したタスクの誤りなど) を失わないためである。(b) 上の (5) の確かめを、メインのworkerの`kept_pending`と`left`も含めて行う。(c) 成功したrunだけが`sweep_all`で残ったセルを放す。(d) 登録表からタスクの数、`placed_tasks`、`pinned_tasks`、generationを読む。(e) `Machine`の`Ctx`、worker 1..N-1、メインのworkerのすべてのヒープで取り込む。メインのworkerのヒープは最後に畳み込む。(f) ほかのヒープの統計を読む。(g) `END`を下ろす (`Control::clear_end`)。worker 0が下ろすと、メインのworkerが`END`を見逃して眠り続けうるためである。(a) から (f) の間は`END`が立ったままなので、どの手順も止める語を読まない。どのスレッドもメインのworkerを待たない。セッションの根に触れるコードは、メインのworkerを別のスレッドに置くrunでは動かない。runの後に根が、落としたメインのworkerのヒープを指しうるためで、`Seat::Separate`の`Machine`は内部の誤り`code reaching session roots cannot run with a main worker on another thread`で拒む
+- `Finish` に着いたら、次の順に処理する
+  1. エントリの関数の結果を手放す。結果の Repr が `obj` か `tobj` のときだけ `decref` する (`FnEntry` の `ret_rc`)。`run_shown` では手放さずに残し、繰り返しを抜けた直後に `Ctx::copy_string` で写して手放す。写すときの誤りは、次の書き出しの誤りより先に返す。後の手順の確かめ (リークと不変条件) は、手放した後のヒープを見る。結果はほかの worker のヒープの物体でありうるので、worker を作った run では、写して手放した後にすべてのヒープでもう一度取り込む
+  2. flush する。誤りなら、位置なしで返す
+  3. `Ctx::check_finished` で、`evv` が空で yield の状態がなしであることを、worker 0 とほかの worker のすべての `Ctx` で確かめる。モードによらず確かめ、満たさなければ内部の誤りにする
+  4. 検査モードでは、どのヒープでも`Ctx::check_invariants` (先にすべて取り込む) を確かめてから、すべてのヒープを渡してIDごとの数を数え直す (worker 0のヒープの表についての`Owners::check`。どのworkerの`Ctx`もその表で作る)。ほかのヒープのページの子は、ほかのヒープの物体の規則で判定する ([オブジェクトモデル](object-model.md)の「検査モード」)。不変条件の誤りには、最後に戻った関数の名前を付ける
+  5. 検査モードでは、ほかの worker のヒープに生きている物体が残っていれば、リークの誤りにする (`Ctx::leaks`)。根を持つセッションは worker を作らず、子の結果はどれも親が受け取って手放すので、成功した run の後のほかのヒープは空である
+  6. ほかの worker の `Ctx` を落とす
+- 誤りで終わった run と `exit` が捨てた run は、取り込んだ後に書き出してから、[VM](vm.md)の「追記」の回復をほかの worker のヒープを生かしたまま行う。書き出しを確かめと回復より先にするのは、`> out 2>&1` で出力が誤りより前に出るようにするためである
+- 検査モードの `Machine::close` は `Ctx::leaks` (先にすべて取り込む) を確かめる。リークがあれば、種類の名前ごとの数を持つ誤りにする。`execute` は実行の後に閉じるので、1回の実行の終わりにリークを確かめる
+
+## 上限と割り込み
+
+`eml run` の既定の上限は、`eml_cli::default_limits() -> Limits` が作る。`eml_rt` を vstd だけに依存したままにするため、OS に問い合わせるコードは `eml_cli` に置く。
+
+| 上限 | 既定の値 | 理由 |
+|---|---|---|
+| `max_depth` | 2^27 語 (1 GiB 分のスタック) | OCaml 5 のスタックの既定の上限 (128M 語) と同じ量である。1段が 8 語なら、約 1600 万段まで入る |
+| `max_bytes` | 物理メモリの 80% | GHC がスタックの上限 (`-K`) の既定を物理メモリの 80% にしているのに倣う。ヒープの上限としての前例ではなく、「機械を使い切る前に、分かる誤りで止める」という考え方を借りる。物理メモリを読めない OS では上限なし (`usize::MAX`) にする |
+| `max_evv` | 上限なし | `evv` はヒープの物体なので、確保量の上限で抑えられる |
+
+- 物理メモリは、unix では `sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGESIZE)` で読む。macOS と Linux のどちらもこの2つを持つ。Windows では `GlobalMemoryStatusEx` の `ullTotalPhys` で読む。`eml_cli` の `src/` の `unsafe` は、この関数と、bin の `interrupt` モジュールと、`terminal.rs` の `stdout_width` の中だけに置く
+- Linux のコンテナでは、物理メモリは cgroup の上限を反映しない。上限が cgroup より大きくなり、分かる誤りの前に OOM で殺されうる。cgroup を読むのは要るときに足す
+- VM のスタックはヒープの外にあるので `max_bytes` に数えず、`max_depth` で抑える ([VM](vm.md)の「スロットとスタック」)
+- `Foreign` の Rust の値が別に確保するメモリも `max_bytes` に数えない。`Std.Net.TcpStream` と `Std.Stream.Reader` の `IoStream` の行の buffer ([タスク](tasks.md)の「操作の記録」) と、`Std.Tls.Conn` の平文の列、rustls の buffer、`pull_tls` が埋める `Vec` がこれに当たる。`Foreign` の物体そのものは数える。どれも読みの規則が量を抑える。`IoStream` の buffer は、残りが1行の上限 (1 048 576 バイト) を超えると読みを誤りで終える ([タスク](tasks.md)の「操作の記録」)。`Conn` の返していない平文は1つあたり 1 048 576 + 2 × 65 536 バイトまでである ([標準ライブラリ](stdlib.md) の「`Std.Tls`」)
+- 検査モードは解放したブロックを使い回さないので、`--debug-heap` の長い実行は、速いモードより先に `max_bytes` に当たりうる。暴走を止める安全網という上限の役 ([オブジェクトモデル](object-model.md) の「確保と解放」) は変わらないので、受け入れる
+- CLI のフラグ (`--max-depth` など) は足さない。要るとき (REPL など) に足す
+- `eml repl`の上限は`eml_cli::repl_limits()`が作る。確保量だけが違い、物理メモリの40%である ([REPLの端末](repl.md)の「コマンドライン」)
+- 深さか確保量の上限で止まったときは ``the call depth limit is exceeded in `f` `` か ``the memory limit is exceeded in `f` `` と表示し、終了コードは 1 である
+- `max_bytes`を超えると、`Async`のタスクの中でもrunを止める。`try_io`と`try_all`は捕まえない
+- `Async`のタスクの深さの上限は、タスクごとに`max_depth`を自分の深さの起点から数える。`par`の子の外で超えてもrunは止めず、そのタスクに種類`ResourceLimit`のIOの失敗を起こす。文言は`the call depth limit is exceeded`で、位置を持たない ([ネイティブの実行系](native.md)の「タスクの上限」)。捕まえられなかった失敗は、ほかのタスクのIOの失敗と同じく、`root_result`が根の失敗として起こし直す
+
+`eml run` と `eml repl` は、`Control` を作った直後に、`eml_cli` の bin の `interrupt` モジュールでシグナルのハンドラを入れる。ハンドラは、unix では SIGINT のハンドラと SIGTERM のハンドラ、Windows ではコンソールの handler (`SetConsoleCtrlHandler`) である。SIGTERM のハンドラは `eml run` だけが入れる。Windows の handler はどちらでも入れるが、閉じることとシャットダウンを受けるのは `eml run` だけである。`eml repl` のプロンプトでは止める語を読む者がいないので、SIGTERM と Windows の閉じることとシャットダウンは、OS の既定の動作でプロセスを終わらせる。`eml run` はファイルを読む前に入れるので、読み込みとコンパイルの間の Ctrl-C と `Terminate` のシグナルも、OS の既定の動作 (プロセスを終わらせる) でなく、このハンドラが受ける。`eml check` には入れない。
+
+- unixではSIGINTとSIGTERMのどちらも`libc::sigaction`で入れ、`sa_flags`に`SA_NODEFER`を入れ、`SA_RESTART`は入れない。`SA_RESTART`を外すので、待っている読みと書き込みは`EINTR`で戻り、`FileIn`の読み、標準入力の読み、`Child`の読みと書き込みが止める語を読んで止まる ([オブジェクトモデル](object-model.md)の「読み手」)。子のプロセスを待つ間のCtrl-Cは、同じプロセスグループの子にも届くので、子が終わって`Proc.wait`が戻る。runがいつ止まるかは[標準ライブラリ](stdlib.md)の「`Proc`」にある。`SA_NODEFER`を入れるので、ハンドラが動く間もシグナルは塞がれず、VMのスレッドはそのときの2回目のシグナルも受けられる。同じ種類のハンドラは、種類ごとの数で順に動く。ハンドラは数に1を足し、足す前の数が0でなければすぐに戻る。0なら下の手順を行って1を引き、数がまだ0より大きければ手順を繰り返す。そのため、ハンドラの中で届いた2回目のシグナルは、1回目の途中でなくその後で扱う。OSが届ける前にまとめた2つのシグナルは1回と数える
+- Windows の handler は、OS が作るスレッドで、プログラムのスレッドと並んで動く。`CTRL_C_EVENT` は `INTERRUPT` として下の手順で扱い、TRUE を返す。`eml run` では `CTRL_CLOSE_EVENT` (コンソールを閉じたときと、タスク マネージャーでタスクを終了したとき) と `CTRL_SHUTDOWN_EVENT` を `TERMINATE` として扱う。この2つでは handler が返るとすぐに OS がプロセスを終わらせるので、handler は手順2か3と4を行った後、返らずにスレッドを止めておく。プロセスは、プログラムが普通の道で終わるか、OS の待ち時間 (既定で 5 秒。サービスのシャットダウンでは 20 秒) が切れたときに終わる。待ち時間が切れたときは、まだ書いていない出力は失われ、終了コードは OS が決める。続けて来た閉じるとシャットダウンも手順1に進まず、同じく返らずに待つ。どちらも人が送り直すものでなく、安全点に来ない処理からの出口は OS の待ち時間だからである。`CTRL_BREAK_EVENT` と `CTRL_LOGOFF_EVENT`、`eml repl` での閉じるとシャットダウンには FALSE を返し、OS の既定の handler がプロセスを終わらせる。このとき、まだ書いていない出力は捨てる。ログオフを写さないのは、それを受けるのが主にサービスで、サービスにはどの利用者のログオフでも届くためである。Ctrl-Break は、REPL が抜けられない処理から抜ける道である ([REPL の端末](repl.md) の「残る制限」)
+- Windowsでは続けて押した2回のCtrl-Cのhandlerが同時に動くと、どちらも1回目として扱うことがある。そのとき`eml run`は次のCtrl-Cで終わる。unixの同じ種類のハンドラは順に動くので、この重なりはない
+- Windowsでは待っている読みはCtrl-Cで止まらない。コンソールの標準入力の読みはCtrl-Cで戻るが、stdがその場で読み直す。pipeとファイルの読みと書き込みはCtrl-Cで戻らない。標準入力、`FileIn`、`Child`の読みは、データが来るか相手が閉じて読みが戻った後で止める語を見る。`eml run`は、待っている読みからも2回目のCtrl-Cで抜けられる。子のプロセスを待つ間のCtrl-Cは同じコンソールにつながる子にも届くので、子が終わって`Proc.wait`が戻る。runがいつ止まるかは[標準ライブラリ](stdlib.md)の「`Proc`」にある
+- `Std.Stream` と `Std.Exec` の待ち (ファイルと pipe の読み書き、子の終わりの待ち) では、どの OS でも、止める語は次の安全点で読まれる。タスクのスレッドは driver の待ちで眠り、OS の読みや子の待ちの中で止まらないためである。眠っている worker は監視のスレッドが起こす ([I/O](io.md)の「時計と driver」)。上の同期の読みの制限は、ブロックする `Stdin`、`FileIn`、`Proc` の行だけのものである
+- ハンドラは static に置いた `Control` と自己パイプ (`Doorbell`) と動き方だけを読み、アトミックな読み書きと、自己パイプを鳴らすことと、その場で終わる関数 (unix は `libc::_exit`、Windows は `TerminateProcess`) だけを呼ぶ。static はハンドラを入れる前に置く。`eml run` と `eml repl` は自己パイプを1つ作り、ハンドラと run の設定 (`RunConfig::with_doorbell`) の両方に渡す。作れなければ ``warning: cannot create the signal doorbell: {e}`` と書き、自己パイプなしで続ける。Windows の閉じるとシャットダウンでは、その後スレッドを止めて返らない。止めたスレッドはロックを持たない
+- ハンドラは、受けたシグナルのビット `b` (Ctrl-C は `INTERRUPT`、SIGTERM と Windows の閉じることとシャットダウンは `TERMINATE`) について、次の順に決める ([オブジェクトモデル](object-model.md) の「実行の制御」)
+  1. `eml run` で、止める語か保留のシグナル (`Control::pending_signals()`) に `b` が立っていれば、その場で終わる。Ctrl-C は終了コード 130、SIGTERM は 143 である。前の同じシグナルをまだ届けていないか、それがもう run を止めているので、これは2回目である。まだ書いていない出力は捨てる。安全点に来ない処理から抜けるための道だからである。Windows の閉じることとシャットダウンはこの手順を持たない (上)
+  2. そうでなく、`Control::watched()` に `b` が立っていれば (そのシグナルを待つタスクがいれば)、`Control::defer(b)` で保留にする
+  3. どちらでもなければ、Ctrl-C は `control.interrupt()` を、SIGTERM は `control.terminate()` を呼ぶ。VM は次の安全点で止まる。コンパイルの間に立ったビットは、実行の最初の安全点で読まれる
+  4. 2か3を行ったときは、自己パイプがあれば鳴らす。監視のスレッドが保留を中継し、眠っている worker を起こす ([VM](vm.md)の「タスクとスケジュール」)
+- 本物の driver の run で監視のスレッドが動いていれば、OS のシグナルを待つタスクへ届ける。そのために VM は、`park_signal` の登録表の区間と、どの worker の集める地点でも最後の登録表の区間で、待ち手の列が空でない種類のビットを `Control::set_watched` で見張りの語に写す。列と同じ lock の下で写すので、複数の worker が写しても、最後に写した値が列の今の形に合う。中継するかは worker 0 が run の始めに登録表の `relay` に1回だけ書き、どの worker もそれを読む。中継を決める監視のスレッドは worker 0 だけが持つためである。そのため、`park_signal` が戻ってから集める地点で列が空になるまで、待つタスクのいる種類はいつも見張りの語に立っている。テストの driver の run、`with_driver` で渡した driver の run、監視のスレッドを始められなかった run では、見張りの語は 0 のままなので、ハンドラは手順3に進み、OS のシグナルは既定の動きをする。保留のシグナルは、監視のスレッドが run の mail へ中継してすべての worker の語に `NOTICE` を立て、最初に集めた worker が届けて `Control::settle` で保留から下ろす ([VM](vm.md)の「タスクとスケジュール」)。eml のコードを動かしている worker は、`NOTICE` で次の安全点に集め、眠っている worker は監視のスレッドに起こされて集める。どの worker も標準入力、`FileIn`、`Child` の同期の読みで止まっていれば、読みが戻ってから集める。どちらの間も保留が残るので、`eml run` では同じシグナルの2回目が1の手順でその場で終わらせる。集める地点で列が空になった後に保留になったシグナルは、次の集める地点で聞く者のいなかったシグナルになり、run を止める。run の最後の集める地点の後に保留になったシグナルは、run が終わることで消費し、`eml run` は run 自身の終了コードで終わる
+- 届けた後のシグナルは保留から下りるので、次の同じシグナルは1回目として扱う。2つの種類は互いのビットを見ないので、Ctrl-C の後の SIGTERM も、SIGTERM の後の Ctrl-C も1回目である
+- `eml repl` は1の手順を持たず、終わらない。2か3を行うだけである ([REPL の端末](repl.md) の「割り込み」)
+- `eml run`は`eml_vm::execute`を呼ぶ。`execute`は呼んだスレッド (`Machine`を持つスレッド。`eml run`ではプロセスのメインスレッド) で`Machine`を作り、プログラムを読み込んで実行する。このスレッドはrunの間メインのworkerである (「メインのworker」)。`main`はworker 0で動く。worker 0は`run_scheduled`がrunの中で作ってjoinするスレッド`eml-worker-0`で、スタックは8 MiBである。worker 0は塞がずに作るが、何かを動かす前に、呼んだスレッドが`eml_io::Masked`でSIGINTとSIGTERMを塞ぐのを待つ。呼んだスレッドは、worker 0をjoinし終えるまで2つを塞いだままにする。作る前に塞がないのは、新しいスレッドが作ったスレッドの塞ぎを受け継ぎ、worker 0まで塞がれるためである。作ってから塞ぐまでの間はどちらのスレッドもシグナルを受けうるが、worker 0はまだプログラムのコードを動かしていないので、ハンドラが立てたビットは最初の安全点で読む。フロントエンドのコンパイル (`eml_cli::Session`) と`Machine::load`はworker 0ができる前に呼んだスレッドで行うので、その間のシグナルはハンドラがビットとして受け、最初の安全点で読む。worker 0を作れなければ、関数を`<worker 0>`とするdriverの誤り (`the I/O driver failed: {e}`) で終わる。`eml repl`はworker 0を作らず、自分のスレッドでVMを動かす (`Seat::Merged`)。ネイティブのrun (`eml run --native`) も同じに塞ぐ。`eml_sched`のrunの手順がworker 0を塞がずに始めてから呼ぶスレッドで2つを塞ぎ、どのスレッドもすべてのスレッドを始めるまで門で待つ ([スケジューラ](scheduler.md)の「runの手順」)
+- unixでは、runの間、VMのスレッド (`eml run`ではworker 0、`eml repl`では呼んだスレッド) はSIGINTとSIGTERMを塞がない。`eml_vm`、`eml_io`、`eml_cli`の`src/`が作るほかのスレッドは、どれも本体を動かす前に2つを塞ぐ。`Machine`を持つスレッドは、worker 0が最初の命令を動かす前に2つを塞ぐ。ほかのスレッドにシグナルが届くと、VMのスレッドの待っている読みに`EINTR`が来ないためである。`eml run`と`eml repl`は、ハンドラを入れるとき (`interrupt::install`。どのスレッドもできる前) に、メインスレッドで2つの塞ぎを外す。親が2つを塞いだまま起動したプロセスでも、Ctrl-Cを受けるためである。外すのはハンドラを入れた後なので、起動の前から保留だったシグナルも、既定の動作でなくハンドラが受ける。worker 0のほかのスレッドは、worker 1..N-1と監視のスレッド ([VM](vm.md)の「タスクとスケジュール」)、本物のdriverの名前の解決のスレッドとプールのスレッド ([I/O](io.md)の「時計とdriver」)、`CaptureHost`が子の出力を読むスレッドである。どれも`eml_io::spawn_masked` (scopedのスレッドは`eml_io::spawn_scoped_masked`) で始める。これは新しいスレッドの本体の始めで2つを塞ぎ、呼んだスレッドの塞ぎには触れない。塞いだスレッドが作るスレッドは塞ぎを受け継ぐので、シグナルを受けうるのは、VMのスレッドが作るスレッドが塞ぐまでの数マイクロ秒だけである。そこで受けても、ハンドラはビットを立てて自己パイプを鳴らす。逃すのはVMのスレッドの待っている読みの`EINTR`だけで、読みに入る直前に届いたシグナルと同じである
+- 2つのシグナルを塞ぐスレッドは、子を1つ作る呼び出し (`Command::spawn`) の間だけ、`eml_io::Unmasked`で2つの塞ぎを外す。子は作ったスレッドの塞ぎを受け継ぐためである ([標準ライブラリ](stdlib.md)の「`Proc`」)。`eml run`とREPLのHost (`script_host`と`stdio_host`) は、これを`StdHost::with_around_spawn`に渡し ([オブジェクトモデル](object-model.md)の「出力のバッファ」)、テストの`CaptureHost`は自分の呼び出しを包む。標準出力の書き出しとリダイレクトのファイルを開くことは包まない。worker 0では何も変わらない。落とすと塞ぎ直し、Appleではそのスレッドの保留に残ったシグナルを送り直す (次の項目)。その呼び出しの間に来たシグナルは、そのスレッドがメインのworkerなら、LinuxでもmacOSでもそのスレッドへ行く。Linuxはスレッドグループの先頭のスレッド、つまりメインスレッドを先に試し (カーネルのソースからの推論で、確かめていない)、macOSは塞いでいないいちばん古いスレッドを選ぶためである。受けても、ハンドラはビットを立てて自己パイプを鳴らす。逃すのは、そのときworker 0がいるブロックする読みの`EINTR`だけで、読みに入る直前に届いたシグナルと同じ類である
+- Appleでは、カーネルがスレッドに向けた直後にそのスレッドが塞いだシグナルは、そのスレッドの保留に残り、後でほかのスレッドが受けることはない。そこで、`Masked`、`spawn_masked`が始めたスレッド、落とした`Unmasked`は、塞いだ後、2つのシグナルのうち自分のスレッドで保留になっているものを`sigwait`で取り、`kill`でプロセスへ送り直す。塞いでいないスレッド、つまりVMのスレッドがそれを受ける。Linuxでは、そうしたシグナルはプロセス全体の集合に入り、塞いでいない最初のスレッドが受けるので、送り直さない。残る場合が1つある。送り直しが保留を見た後、塞ぎが効く前にカーネルがそのスレッドに向けたシグナルは、そこの保留に残る。これはXNUの作りからの推論で、見たことはない
+- `eml run`は、Cのライブラリを開く間 (`link_program`) も、メインスレッドで2つのシグナルを塞ぐ。ライブラリの初期化が始めるスレッドに塞ぎを受け継がせるためである。その間に来たシグナルは、メインスレッドが塞ぎを外したときに受ける。worker 0の上で呼んだC関数が始めるスレッドは2つを塞がず、シグナルがそこへ行きうる。これは制限である。ただし、どちらのカーネルも、そうした後から作ったスレッドよりworker 0を先に選ぶ。macOSは塞いでいないいちばん古いスレッドを選び、Linuxはスレッドグループの先頭のスレッドが塞いでいれば、前にシグナルを受けたスレッドから探すためである。そうしたスレッドがシグナルを受けるのは、worker 0がすでに保留のシグナルを持ち、動いていない間だけである
+- スレッドを作る所と、呼んだスレッドの塞ぎを変える所は、`eml_vm`のテスト`spawns::every_thread_but_worker_0_is_masked`が、呼ぶ相手ごとの数の一覧で固定する。Windowsでは塞がない
+- 塞ぐのを SIGINT と SIGTERM に限るのは、SIGSEGV などの同期のシグナルを塞ぐと、その動きが未定義になるためである
+
+割り込みで止まったとき (`RuntimeError::interrupted`) は、1回目でも終了コードを 130 にする。SIGTERM で止まったとき (`RuntimeError::terminated`) は 143 (Windows の閉じることとシャットダウンも同じ) にする。どちらも、シェルが SIGINT と SIGTERM で終わった子に報告する値と同じである。SIGTERM で止まったときの表示は、割り込みと同じ形で、文言は `terminated` である。ほかの実行時エラーは 1 である。
+
+## `RunStats`
+
+`Machine::run`、`run_shown`、`eml_vm::execute`は、成功すると`Finished { stats, exit, preemptions, workers, placed, placed_tasks, pinned_tasks, placed_jobs, claims, join_waits, reorders }`を返す。`stats`は下の`RunStats`で、`exit`は`exit`で終わったときの終了コード (`Option<i64>`。終わりの欄から読む。[VM](vm.md)の「`exit`」)、`preemptions`は`Seeded`の`tick`が始めた切り替えの数、`workers`はそのrunが始めに作ったworkerの数 (メインのworkerは数えない)、`placed`はほかのworkerに置いた`par`の右の子の数、`placed_tasks`はほかのworkerに置いた`Async`のタスクの数、`pinned_tasks`は固定して始めたタスクの数 ([タスク](tasks.md)の「`Async`のタスク」)、`placed_jobs`はほかのworkerに置いた`compute`の仕事の数 (どれも[VM](vm.md)の「タスクとスケジュール」) である。`claims`、`join_waits`、`reorders`には、VMはどれも0を報告する。
+
+`RunStats` は、実行の仕事の回数と、同時に生きていたヒープの物体の数と、スタックの語の数の最大である。検査モードだけで数え、速いモードの欄は 0 のままである。実行時エラーとリークのときは返さない。欄は次の23で、`peak_objects` と `peak_stack` 以外が仕事の回数である。
+
+- `evidence_steps`: 節の呼び出しの`ev_lookup`、中断の届け先を探す`ev_find`、`evv_mask`がたどった`evv`の節点の数。今有効なhandlerの数で決まり、呼び出しの深さにはよらない。検査モードの`evv_mask`は、合うevidenceが足りずに誤りを返したときは数えない ([オブジェクトモデル](object-model.md)の「速いモードと検査モード」)。出どころは`Ctx`の`CtxStats`である
+- `yields`: `yield_to` を実行した回数。すぐに再開する操作は yield しないので数えない。中断 (`yield_abort` と `exit`) は yield でないので数えない。出どころは `CtxStats` である
+- `yield_frames`: `yield_cont_set` を実行した回数。yield が handler まで戻る間に、継続 κ に足したフレームの数である。再開する操作では、操作と handler の間のフレームの数に比例する。これは方式の性質である。中断は κ を組み立てないので、数に入らない。出どころは `CtxStats` である
+- `unwound_frames`: 中断の巻き戻しで外したフレームの数 ([VM](vm.md)の「巻き戻し」)。`ApplyRest` のフレームも数え、着地したフレームは数えない。中断の仕事が呼び出しの深さに比例することを、スケーリングのテストで確かめるために数える。VM が数える
+- `string_bytes_copied`: extern がヒープの文字列とバイト列の物体に写したバイト数 ([オブジェクトモデル](object-model.md) の「仕事の回数」)。`++` では、新しい文字列を作る側が |左辺| + |右辺|、一意な左辺に足す側が |右辺| になる。出力への書き込みと、コード生成が定数を作る書き込みは数えない。出どころは `CtxStats` である
+- `rc_increments`: 参照の数を増やした回数。`dup`、共有の側の `release` が残すフィールド、基本操作が残す参照を数える。確保のときの最初の1は数えない。凍結した領域の物体とダミーは数えない ([オブジェクトモデル](object-model.md) の「検査モードでは数えない」)。出どころは `Heap` の `Stats` である
+- `rc_decrements`: 参照の数を減らした回数。`decref`、`drop`、解放の連鎖で子を手放した分を数える。`release` と `free_block` は、持ち主を空けるときにも1つ足す。出どころは `Heap` の `Stats` である
+- `boxes`: VM が実行した `box` (`BoxInt`、`BoxEnum`、`BoxFloat`、`BoxConst`) の数。語の値の表現では確保しうる変換なので数える
+- `unboxes`: VM が実行した `unbox` の数。数える理由は `boxes` と同じである
+- `allocations`: ヒープが物体を確保した回数。検査モードで数える `Heap` の `Stats` の `allocations` を写す ([オブジェクトモデル](object-model.md) の「仕事の回数」)。速いモードは数えず 0 である。回復の確保は数えない。worker `k` (`k` ≥ 1) のヒープが `Ctx` を作るときに確保するダミーの物体も数えない (下の、worker が複数ある run の段落)。
+- `reuses`: token を受ける `con` が、空でない token の箱を使った回数 ([VM](vm.md)の「reuse」)。空の token で確保した `con` は数えず、その確保は `allocations` に入る。VM が数える
+- `peak_objects`: 同時に生きていたヒープの物体の数の最大 (`Heap` の `Stats` の `peak_live`)。ヒープごとのダミーの物体を1つ含む。フレームはスタックにあり、凍結した領域の物体も数えないので、どちらも含まない
+- `peak_stack`: タスクのスタックで同時に使った語の数の最大。タスクごとの `depth_offset + stack.len()` ([VM](vm.md)の「深さ」) の最大を `Scheduler` が取る。`compute` の仕事の `Task` も含み、その `depth_offset` は 0 である (「`compute` の仕事」)。スタックの `Vec` の長さは縮めないので、`Task::reserve` が伸ばした長さがそのままそのタスクの最大になり、タスクが動くのをやめるときと実行の終わりに `stack.len()` を読むだけで済む。タスクごとの値はそのタスクの動きだけで決まるので、スケジュールによらない。フレームはスタックにあって `peak_objects` に表れないので、末尾呼び出しを失ったことはこの欄で見つける
+- `tasks`: `Async`のタスクのセルを作った回数。`Async`をrowに持つ`main`と入力の根のタスクも数える。登録表の`start`が数える([タスク](tasks.md)の「`Async`のタスク」)
+- `parks`: `Async` の待ち (`await`)、`yield_now`、`sleep_ms`、`drain_within`、channel の待ち、driver の操作の待ち、シグナルの待ち、`compute` の回数。相手がもう終わっていて、すぐ再開する待ちも数える。`compute` は1回につき仕事のセルへの `park` を1つ数え、`tasks` は数えない。driver の操作の待ちは `io_wait` と `io_wait_until` の呼び出しの数で、操作が終わっていて継続を渡さずに続けた待ち (速い道) も1つずつ数える。予算を使い切って `reschedule` で譲る待ちは、その `ready` が1つ数え、譲らずに続ける待ちは `op_ready` が数える。ほかの待ちは継続をランタイムに渡した回数である。登録表の `park`、`ready`、`park_time`、`park_drain`、`park_send`、`park_recv`、`park_io`、`park_io_until`、`park_signal` と、続けると答えた `op_ready` が数える
+- `dropped_failures`: スコープの最初の失敗より後に終わった、失敗したタスクと失敗した`scope`の本体の数。失敗の原因の数ではない。スコープは最初の失敗だけを`root`か`scope`に返すので、残りの失敗は捨てられる。`await`が捕まえずに起こし直した失敗は、それを待ったタスクの失敗になるので、数える。登録表の`finish`と`fail_scope`が数える
+- `cancels`: 取り消しが届いた回数。待つ前に取り消しを見つけた `park`、`park_time`、`park_drain`、`park_send`、`park_recv`、`park_io`、`park_io_until`、`park_signal`、mail の処理が外した待ちと取り消しを頼んだ操作の待ち、取り消しで再開する `yield_now` (速い道が譲る `reschedule` は数えない)、仕事の後で `Cancelled` に替えた `compute` の再開、真を返した `cancel_point`、偽を返した `claim_scope` を数える ([タスク](tasks.md)の「取り消しの届け方」)。登録表が数える
+- `timers`: `await_time` と `await_io_until` が求めた、`ms` が正の待ちの数。待つ前に取り消しが見つかった待ちは数えない。`await_io_until` で操作がもう終わっていて輪に載せなかった待ちと、`io_wait_until` の速い道で続けた待ちも数える。予定した仮想のシグナルは数えない ([タスク](tasks.md)の「時間の待ち」)。登録表の `park_time`、`park_io_until`、`op_ready` が数える
+- `shared_objects`: `share` が rc を負にした物体の数。すでに共有の物体は数えない。`par` の fork、`compute` の `fork_job`、`Async` のタスクの始めが、渡す閉包とセッションの根に印を付けるときと、タスクの結果を `finish_ok` が預けるときと、channel の `push_raw` が品物に印を付けるときに増える。出どころは `Heap` の `Stats` の `shared` である
+- `channel_ops`: `Std.Chan` の速い道が品物を積んだ回数と取った回数の和。登録表の `push_raw` と `pop_raw` が数える
+- `channel_waits`: `send` と `recv` が継続を `park_send`、`park_recv` に渡した回数。すぐ再開する待ちも数え、`parks` にも数える
+- `channels_swept`: run の終わりの `sweep_all` が放した channel の数。閉じなかった channel と、閉じても品物の残った channel を数える。閉じて空になってその場で放した channel は数えない
+- `completions`: 終わった driver の操作の数。受け付けで終わった操作 (`Submit::Done`) と、driver から取り出して記録に当てた完了の和である ([タスク](tasks.md)の「操作の記録」)。その場で終わるかはスケジュールで変わるが、和は変わらない。操作ごとの数は下の表にある。`quiesce` が捨てた完了は数えない。登録表の決着が数える
+
+| 操作 | `completions` |
+|---|---|
+| `Net.listen`、`Net.accept`、`Net.connect` (`_within` も) | 1。受けの再試行、接続の試行、名前の解決は driver の中で済ませる |
+| `Net.write_bytes` (`write`、`write_line` も) | 1。短く終わった送りの出し直しは driver の中で済ませる |
+| `Net.shutdown_write`、`Net.set_nodelay` | 1 |
+| `Net.read_chunk` (`_within` も)、空きが 8 バイト以上の一意な buffer | 1。ストリームの buffer の残りから返したときは 0 |
+| `Net.read_chunk` (`_within` も)、ほかの buffer | 2 (読めるようになるのを待つ操作と読み)。読めるようになる前に取り消した読みと、読めるようになる前に期限が来た読みと、読めるようになるのを待つ操作が受け付けで誤りに終わった読み (本物の driver の覗きがリセットの誤りを返したときなど) は 1。本物の driver では期限が読みの途中に来ることもあり、そのときは 2。`Net.read_chunk` がストリームの buffer の残りから返したときは 0 |
+| `Net.read_line` (`_within` も) | 読みの1周ごとに、ストリームの buffer に空きがあれば 1、なければ 2。空きのない最後の周が、読めるようになる前に取り消されたか、期限が来たか、読めるようになるのを待つ操作が受け付けで誤りに終わったときは、その周は 1。ストリームの buffer にもう1行あったときは 0 |
+
+取り消しが届かず、channel の操作も待ちもない run では、`tasks`、`parks`、`timers`、`dropped_failures`、`shared_objects`、`channels_swept`、`completions` の欄はスケジュールの方針によらない。`completions` は出した操作の数で決まり、テストの driver では seed が混ぜるのは1回の決着で終わった操作の順だけである。ただし、データのある端の `ms` が 0 以下の期限の読みは例外で、待ち始める前に読みが終わったかで `completions` も結果も変わる ([標準ライブラリ](stdlib.md) の「`Std.Net`」)。channel を使う run では、待つかどうかと、送り手が参照を持ち続けた品物の裏返しが順で変わり、仕事の回数と `parks`、`shared_objects` がそれに従う。そうした run でもスケジュールによらないのは `tasks`、`timers`、`dropped_failures`、`completions` で、`channels_swept` は次の条件のときだけである。`tasks` と `timers` はプログラムが決め (`timers` は、操作がもう終わっていた期限の待ちも数えるため)、`dropped_failures` は最初の失敗がどれかによらないので、この3つはタスクの順で変わらない。`channels_swept` は run の終わりに閉じていないか品物の残った channel の数で、どの channel が閉じずに残るか、品物が残るかがプログラムで決まるときだけ、タスクの順で変わらない。`try_send` の成否や、受け手が早く止まるかが順で変わると、残る品物も変わる。
+
+driver の操作を使う run では、仕事の回数 (`evidence_steps`、`yields`、`rc_increments`、`allocations` など) と `peak_stack` もスケジュールで変わる。操作が受け付けで終わるかが順で変わり、終わった操作の待ちは perform も切り替えもしないためである。`parks` と `completions` は上のとおり変わらない。
+
+`cancels` はスケジュールで変わる。取り消しが届くと、届いた時点からそのタスクの仕事が変わるためである。
+
+回復 ([VM](vm.md)の「追記」) の仕事 (写すための確保と `dup`) は数えない。回復はヒープを入れ替えるので、`Machine` は、捨てる古いヒープが実行でした仕事を積算に足し、新しいヒープが写すためにした仕事を起点にして引く。`peak_objects` は、積算の最大と新しいヒープの最大の大きい方である。写している間の、古いヒープと新しいヒープを合わせた物体の数は数えない。
+
+workerが複数あるrunでは、`RunStats`はrunが作ったすべてのworkerの合算である。VMとヒープの回数はworker 0と、抜けたworkerがworker 0に返した値をすべて足し、登録表の回数はrunに1つの登録表が数えたものをそのまま使う。`peak_objects`と`peak_stack`は最大を取る。分かれたrunのメインのworkerのヒープも、worker 1..N-1のヒープと同じく畳み込む。`preemptions`は足す。worker `k` (`k` ≥ 1) のヒープが`Ctx`を作るときに確保するダミーの物体は実行の仕事ではないので、`allocations`に入れない。こうして、スケジュールによらない欄 (上) は、workerの数によらずworkerが1つのrunと同じになる。`Finished`の`preemptions`、`workers`、`placed`、`placed_tasks`、`placed_jobs`は`RunStats`の欄ではなく、`--stats`にも出さない。
+
+どの回数も時間ではなく、仕事か物体か語を数える。そのため、2乗の時間にならないことと、ループがフレームを積まないことを、ふだんのテストで確かめられる ([テスト戦略](../implementation/testing.md) の「性能のテスト」)。
+
+前のインタプリタの数え方の `rc_increments`、`rc_decrements`、`peak_objects` の値は、VM の値とは違う。
 
 ## lockの順位
 

@@ -1,5 +1,5 @@
 //! 本物の driver。OS を呼ばない核を、OS ごとの backend (Linux は epoll、Apple は kqueue、Windows は IOCP) の上で
-//! 動かす (docs/spec/vm.md の「時計と driver」、docs/implementation/architecture.md の「`eml_io` の内部」)。
+//! 動かす (docs/spec/io.md の「時計と driver」、docs/implementation/architecture.md の「`eml_io` の内部」)。
 //!
 //! 貸された記憶の番地を読むのは backend の OS を呼ぶ関数だけで、driver は slice を作らない。
 
@@ -23,7 +23,7 @@ impl RealDriver {
     }
 
     /// 時計が `epoch` から数える driver。1つの run の driver は同じ `epoch` で作り、どの driver も同じ時刻を読む
-    /// (docs/spec/vm.md の「時計と driver」)。
+    /// (docs/spec/io.md の「時計と driver」)。
     pub fn new_at(epoch: sys::Epoch) -> io::Result<RealDriver> {
         RealDriver::with_lookup_at(epoch, sys::lookup)
     }
@@ -44,7 +44,7 @@ impl RealDriver {
 
     /// OSのpoller (epollかkqueue) のfd。`wait`が取る完了か起こしが残っている間は読めるので、driverの外の待ちは
     /// このfdを自分の源の1つとして待ち、それから期限が今以前の`wait`を呼べる。driverが生きている間だけ使える
-    /// (docs/spec/vm.mdの「時計と driver」)。
+    /// (docs/spec/io.mdの「時計と driver」)。
     #[cfg(unix)]
     pub fn poll_fd(&self) -> std::os::fd::RawFd {
         self.0.backend().raw_fd()

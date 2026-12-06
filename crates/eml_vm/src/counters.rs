@@ -1,4 +1,4 @@
-//! `Std.Atomic.Counter` の表 (docs/spec/vm.md の「セルと登録表」)。登録表の外にあり、`Machine` が `Arc` で持って
+//! `Std.Atomic.Counter` の表 (docs/spec/tasks.md の「セルと登録表」)。登録表の外にあり、`Machine` が `Arc` で持って
 //! run に渡す。どの worker のタスクも lock を取らずに読み書きできるように、項は動かない `AtomicI64` の塊に置く。
 
 use std::sync::OnceLock;

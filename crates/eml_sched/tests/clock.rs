@@ -1,5 +1,5 @@
 //! タイマーと時計。何も動いていないとき、worker 0は仮想の時計を次の期限まで進める。本物の時計では、各workerは自分の
-//! いちばん早い期限までdriverの中で待つ (docs/spec/runtime.mdの「時計」)。
+//! いちばん早い期限までdriverの中で待つ (docs/spec/scheduler.mdの「時計」)。
 
 // SAFETY: このファイルの`unsafe`の呼び出しは`support`のもので、項の`cells`の呼び出しと`WorkerCore::here`である。項は
 // `Here`を、借りた核と`Ctx`の上の`cells`の関数にだけ渡し、渡す語はどれも即値である。driverの`Clocked`は記憶を借りず、

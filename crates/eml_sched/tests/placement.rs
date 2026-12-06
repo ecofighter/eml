@@ -1,11 +1,11 @@
-//! スケジューラの置き場所の規則 (docs/spec/runtime.mdの「runの手順」「lockの順位」「信頼の一覧」)。テスト1つが規則1つ
+//! スケジューラの置き場所の規則 (docs/spec/scheduler.mdの「runの手順」「lockの順位」「信頼の一覧」)。テスト1つが規則1つ
 //! をソースのファイルで確かめる。走査は`scan`が行う。
 use crate::scan::{
     Source, body_of, closing, count, crate_dir, files_with, is_ident, new_files, outside_tests,
     sources, squeeze, statements, walk,
 };
 
-const RUNTIME: &str = "docs/spec/runtime.md";
+const RUNTIME: &str = "docs/spec/scheduler.md";
 const ARCHITECTURE: &str = "docs/implementation/architecture.md";
 
 fn code_of(sources: &[Source], path: &str) -> String {
@@ -411,7 +411,7 @@ fn held_under_catches(body: &str, moves: &str) -> Result<(), String> {
 }
 
 /// ENDを立てるのはrunの手順だけなので、立てた者が理由を記録したか、runが成功したかのどちらかである
-/// (docs/spec/runtime.mdの「workerのループ」)。
+/// (docs/spec/scheduler.mdの「workerのループ」)。
 #[test]
 fn end_run_is_raised_only_by_the_sequence() {
     assert_eq!(
@@ -421,14 +421,14 @@ fn end_run_is_raised_only_by_the_sequence() {
     );
 }
 
-/// ENDを下ろす前の文はどれもcatchの下で動くので、そのどれかがpanicしてもENDは下りる (docs/spec/runtime.mdの
+/// ENDを下ろす前の文はどれもcatchの下で動くので、そのどれかがpanicしてもENDは下りる (docs/spec/scheduler.mdの
 /// 「runの手順」)。
 #[test]
 fn clear_end_follows_only_caught_statements() {
     follows_only_caught_statements("finish", "clear_end");
 }
 
-/// ENDを立てる前の文はどれもcatchの下で動くので、記録がpanicしてもENDは立つ (docs/spec/runtime.mdの「runの手順」)。
+/// ENDを立てる前の文はどれもcatchの下で動くので、記録がpanicしてもENDは立つ (docs/spec/scheduler.mdの「runの手順」)。
 #[test]
 fn end_run_follows_only_caught_statements() {
     for function in ["end_of_loop", "left_without_running"] {
@@ -478,7 +478,7 @@ fn abort_has_one_site() {
 }
 
 /// `cells::Post`を実装するのは`run.rs`の`Mailer`だけで、それは`pub(crate)`で、どの公開のシグネチャも欄も名指さない
-/// (docs/spec/runtime.mdの「信頼の一覧」のSM-7)。
+/// (docs/spec/scheduler.mdの「信頼の一覧」のSM-7)。
 #[test]
 fn the_post_implementer_is_private() {
     let mut implementers = Vec::new();
@@ -517,7 +517,7 @@ fn the_post_implementer_is_private() {
 }
 
 /// runのworkerの間を移る型は語の欄を持たない。語が移るのは`Marked`か`Moved`としてだけで、その欄は公開しない
-/// (docs/spec/runtime.mdの「信頼の一覧」のSM-6)。
+/// (docs/spec/scheduler.mdの「信頼の一覧」のSM-6)。
 #[test]
 fn no_crossing_type_has_a_word_field() {
     let files = new_files();
@@ -562,7 +562,7 @@ fn no_crossing_type_has_a_word_field() {
     assert_eq!(count(&job, "pub struct Moved(Word)", false), 1);
 }
 
-/// フックの値と`Policy::at`は、どのスケジュールの判断も読まない (docs/spec/runtime.mdの「フック」)。
+/// フックの値と`Policy::at`は、どのスケジュールの判断も読まない (docs/spec/scheduler.mdの「フック」)。
 #[test]
 fn the_hooks_decide_nothing() {
     let run = code_of(&new_files(), "run.rs");
@@ -614,7 +614,7 @@ fn the_hooks_decide_nothing() {
 }
 
 /// tokenの待ちを扱うのは、内部の誤りを返す1つの腕だけで、`depth_offset`の引数はどれも`0`である
-/// (docs/spec/runtime.mdの「workerのループ」)。
+/// (docs/spec/scheduler.mdの「workerのループ」)。
 #[test]
 fn the_new_files_name_no_token_wait() {
     let files = new_files();
@@ -713,7 +713,7 @@ fn arguments(list: &str) -> Vec<&str> {
 }
 
 /// `Here`を作るのは`core.rs`だけで、スケジューラのファイルはその`post`を読まない。読むのは`Here`を渡された`cells`の
-/// 関数だけである (docs/spec/runtime.mdの「信頼の一覧」のSM-7)。
+/// 関数だけである (docs/spec/scheduler.mdの「信頼の一覧」のSM-7)。
 #[test]
 fn no_new_file_reads_a_heres_post() {
     let files = new_files();
@@ -742,7 +742,7 @@ fn no_new_file_reads_a_heres_post() {
     assert_eq!(made, [("core.rs".to_string(), 1)]);
 }
 
-/// 登録表をlockする`cells`の関数を、スケジューラのファイルは`rank::cells`の中でだけ呼ぶ (docs/spec/runtime.mdの
+/// 登録表をlockする`cells`の関数を、スケジューラのファイルは`rank::cells`の中でだけ呼ぶ (docs/spec/scheduler.mdの
 /// 「lockの順位」)。
 #[test]
 fn cells_is_entered_only_through_rank() {
@@ -794,7 +794,7 @@ fn cells_is_entered_only_through_rank() {
 }
 
 /// 一覧の`listed`をlockなしで読むのは判定の`Lists`の効果だけで、それは`running`を読んだ後である。ほかの読み書きは欄の
-/// lockの下で行う (docs/spec/runtime.mdの「信頼の一覧」のST-2)。
+/// lockの下で行う (docs/spec/scheduler.mdの「信頼の一覧」のST-2)。
 #[test]
 fn listed_is_read_only_by_the_verdict_and_under_its_lock() {
     let files = new_files();
@@ -859,7 +859,7 @@ fn shares_without_reclaim(code: &str) -> Vec<String> {
         .collect()
 }
 
-/// 動いているrunの`Heap::share`の前には、同じ`Ctx`の`reclaim_if_due`がある (docs/spec/runtime.mdの「信頼の一覧」の
+/// 動いているrunの`Heap::share`の前には、同じ`Ctx`の`reclaim_if_due`がある (docs/spec/scheduler.mdの「信頼の一覧」の
 /// SM-6)。
 #[test]
 fn share_follows_reclaim_if_due() {
@@ -896,7 +896,7 @@ fn share_follows_reclaim_if_due() {
 }
 
 /// `eml_io`を名指すのは`driver.rs`だけである。driverの作り方と、塞いで始めるスレッドの作り方である
-/// (docs/spec/runtime.mdの「runの手順」)。
+/// (docs/spec/scheduler.mdの「runの手順」)。
 #[test]
 fn eml_io_is_named_only_in_driver() {
     let sources = sources("eml_sched");
@@ -909,7 +909,7 @@ fn eml_io_is_named_only_in_driver() {
 }
 
 /// 仕事は取られるもので、送られることはない。どの`Notice`の形も`Job`を運ばず、仕事を持つファイルには`in_flight`というフ
-/// ィールドがない (docs/spec/runtime.mdの「仕事の一覧」)。
+/// ィールドがない (docs/spec/scheduler.mdの「仕事の一覧」)。
 #[test]
 fn no_notice_carries_a_job() {
     let files = new_files();
@@ -941,7 +941,7 @@ fn calls_drive(code: &str) -> bool {
 }
 
 /// `drive`を呼ぶのはmodule `sequence`の中だけで、その非公開のsubmodule `main_worker`がメインのworkerのループを動かす。
-/// このmoduleには`sequence::run`を通してだけ届く (docs/spec/runtime.mdの「workerのループ」)。
+/// このmoduleには`sequence::run`を通してだけ届く (docs/spec/scheduler.mdの「workerのループ」)。
 #[test]
 fn drive_is_called_only_by_the_sequence() {
     let mut all = with_crate("eml_sched", sources("eml_sched"));
@@ -1039,7 +1039,7 @@ fn forbidden(code: &str) -> Vec<String> {
 }
 
 /// メインのworkerの`Pending`のメソッドはどれも仕事をcatchの下で行い、失敗の関数の記録も同じなので、`Park`のフレームを越
-/// えるpanicはない (docs/spec/runtime.mdの「メインのworkerの待ち」)。
+/// えるpanicはない (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
 #[test]
 fn the_pending_methods_are_one_catch() {
     assert_eq!(
@@ -1076,7 +1076,7 @@ fn the_pending_methods_are_one_catch() {
 
 /// 取られた仕事を閉じるとき、`run_item`は、終わりを送る`deliver`の前に`close` (workerの自分のIDへの切り替えと
 /// `reclaim_if_due`) を呼び、`close`は切り替えの後に解放を取り込む。`eml_sched`で`deliver`を呼ぶ所は1つで、
-/// `fork::send_back`を呼ぶのは`deliver`だけである。メソッドの`deliver`は別のものである (docs/spec/runtime.mdの「`par`の
+/// `fork::send_back`を呼ぶのは`deliver`だけである。メソッドの`deliver`は別のものである (docs/spec/scheduler.mdの「`par`の
 /// forkとjoin」)。
 #[test]
 fn the_close_precedes_the_delivery() {
@@ -1135,7 +1135,7 @@ fn the_close_precedes_the_delivery() {
     assert_eq!(count(body_of(&drive, "deliver"), "send_back(", false), 1);
 }
 
-/// `join`は、右の値を移し戻す前に解放を取り込み、子のIDを退かせる前にそれを移し戻す (docs/spec/runtime.mdの「`par`の
+/// `join`は、右の値を移し戻す前に解放を取り込み、子のIDを退かせる前にそれを移し戻す (docs/spec/scheduler.mdの「`par`の
 /// forkとjoin」)。
 #[test]
 fn join_takes_in_before_it_moves_back() {
@@ -1152,7 +1152,7 @@ fn join_takes_in_before_it_moves_back() {
     );
 }
 
-/// 成功したrunの終わりの確かめ (docs/spec/runtime.mdの「runの終わり」) は、どのビルドでも行う。`finish`は`end_checks`を
+/// 成功したrunの終わりの確かめ (docs/spec/scheduler.mdの「runの終わり」) は、どのビルドでも行う。`finish`は`end_checks`を
 /// 呼び、`end_checks`は3つの事実を読む。`end_checks`、3つの読み手、`finish`のどれも、debugのビルドの表明ではなく、
 /// `cfg(debug_assertions)`の下にもない。
 #[test]
@@ -1198,7 +1198,7 @@ fn the_end_checks_are_not_debug_assertions() {
 }
 
 /// 柵の待ちがworkerを数える前に巻き戻っても、そのworkerを去ったものとして数えるので、ほかのworkerは柵で待ち続けない
-/// (docs/spec/runtime.mdの「runの手順」)。数えたことは、数える代入のすぐ後に書く。待ちのpanicは公開の項目からは起こせ
+/// (docs/spec/scheduler.mdの「runの手順」)。数えたことは、数える代入のすぐ後に書く。待ちのpanicは公開の項目からは起こせ
 /// ないので、この形はここで確かめる。
 #[test]
 fn a_barrier_wait_that_unwinds_still_counts_the_worker() {
@@ -1218,7 +1218,7 @@ fn a_barrier_wait_that_unwinds_still_counts_the_worker() {
     );
 }
 
-/// どのworkerも、ループの終わりの手順と最後の取り出しのpanicを自分のスレッドで記録する (docs/spec/runtime.mdの「runの
+/// どのworkerも、ループの終わりの手順と最後の取り出しのpanicを自分のスレッドで記録する (docs/spec/scheduler.mdの「runの
 /// 終わり」)。`callback`では、条件が`ended`と`passed`を名指す`PANICKED`の記録が、`catch`の下の独立した文で、joinより
 /// 前にあり、`joins`に触れない。呼ぶスレッドでだけ動く`joins.map(`の閉包の中にも、`joins`で条件を付けた所にもない。そこでのpanicは公開の項目からは起こせないので、この
 /// 形はここで確かめる。
@@ -1247,7 +1247,7 @@ fn every_worker_records_a_panic_of_its_end() {
 }
 
 /// `run`の外で動くfactoryのコード (`Workers::session`、`Workers::stack`、`Workers::policy`) は、`None`の腕が中止する
-/// `catch`の閉包の中でだけ呼ぶので、そこでのpanicは準備のpanicと同じくプロセスを終える (docs/spec/runtime.mdの
+/// `catch`の閉包の中でだけ呼ぶので、そこでのpanicは準備のpanicと同じくプロセスを終える (docs/spec/scheduler.mdの
 /// 「panic」)。
 #[test]
 fn the_factorys_calls_outside_run_are_caught() {
@@ -1301,7 +1301,7 @@ fn under_aborting_catch(code: &str, at: usize) -> bool {
 
 /// ループの外で、`Exec::with`に渡す閉包のうち`Ctx`を束縛するのは片付けのものだけで、それは`Ok`を返したループの後に
 /// だけ動く。`sequence.rs`と`sequence/main_worker.rs`のほかの閉包はどれも、`with`か`enter`から巻き戻ったpanicの後に
-/// 動きうるので、核だけを読み書きする (docs/spec/runtime.mdの「信頼の一覧」のSM-5)。
+/// 動きうるので、核だけを読み書きする (docs/spec/scheduler.mdの「信頼の一覧」のSM-5)。
 #[test]
 fn only_the_sweep_borrows_the_ctx_outside_the_loop() {
     let files = new_files();

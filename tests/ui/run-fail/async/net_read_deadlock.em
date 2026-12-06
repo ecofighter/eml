@@ -1,6 +1,6 @@
 -- 誰も書かないストリームの読みは待ち続け、どのタスクも進めなくなると実行時エラー `deadlock` で止まる。driver に
 -- 保留の操作があっても、テストの driver は外からの入力なしに終わる操作がなければ進まないと答える
--- (docs/spec/vm.md の「時計と driver」)。
+-- (docs/spec/io.md の「時計と driver」)。
 import Async (Async)
 import Async
 import Bytes

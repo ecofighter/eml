@@ -565,7 +565,7 @@ fn join_child_path(prefix: Option<&Path>, real: Option<OsString>) -> io::Result<
 }
 
 /// `pipe` を終わりまで読むスレッド。読みの誤りは、それまでに読んだ分で終える。SIGINT と SIGTERM を塞いで始め、2つを
-/// worker 0 に届ける (docs/spec/vm.md の「上限と割り込み」)。
+/// worker 0 に届ける (docs/spec/scheduler.md の「上限と割り込み」)。
 fn drain(mut pipe: PipeReader) -> io::Result<JoinHandle<Vec<u8>>> {
     let builder = thread::Builder::new().name("eml-drain".into());
     eml_io::spawn_masked(builder, move || {

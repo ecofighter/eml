@@ -1,4 +1,4 @@
-//! workerが自分で持つdriver (docs/spec/runtime.mdの「I/Oの受け持ち」)。driverは自分のworkerのスレッドで作り、使い、
+//! workerが自分で持つdriver (docs/spec/scheduler.mdの「I/Oの受け持ち」)。driverは自分のworkerのスレッドで作り、使い、
 //! 落とすので、ほかのスレッドへ渡らない。
 
 use std::sync::Arc;
@@ -13,7 +13,7 @@ use crate::rank;
 use crate::run::Run;
 
 /// driverを持つメインのworkerの`Pending::run`が答える待ちの上限。driverがOSの源を持たないとき、自分で`run`を呼ぶ
-/// `Park`が保留の操作の完了を拾うためにある (docs/spec/runtime.mdの「メインのworkerの待ち」)。
+/// `Park`が保留の操作の完了を拾うためにある (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
 pub(crate) const MAIN_POLL_CAP: Duration = Duration::from_millis(10);
 
 /// workerのdriverと、それが待つOSの源。
@@ -42,7 +42,7 @@ impl Hosting {
 
     /// worker `k`のdriver。`make`なら、自分のhostであるworkerはまだ持たないdriverを、runの時間の基準からこのスレッドで
     /// 作る。最初に返す前に、そのwakerとbinを欄と登録表に置くので、そのworkerがdriverで待つより前に、起こしがその
-    /// wakerを鳴らし、ほかのworkerが落としたハンドルがそのbinに積まれる (docs/spec/runtime.mdの「I/Oの受け持ち」)。
+    /// wakerを鳴らし、ほかのworkerが落としたハンドルがそのbinに積まれる (docs/spec/scheduler.mdの「I/Oの受け持ち」)。
     pub(crate) fn driver(
         &mut self,
         run: &Run,
@@ -50,7 +50,7 @@ impl Hosting {
         make: bool,
     ) -> Result<Option<&mut (dyn IoDriver + 'static)>, RunFault> {
         // 落とした後に作ったdriverは、貸す元のヒープより長く生きうるので、`make`によらず断る
-        // (docs/spec/runtime.mdの「runの終わり」)
+        // (docs/spec/scheduler.mdの「runの終わり」)
         if self.retired {
             return Err(RunFault::Internal("the worker's driver is retired"));
         }
@@ -113,7 +113,7 @@ impl Hosting {
     }
 
     /// runの終わりの静止。driverを静止させ、返した完了をhostの記録に置き (記録の欄だけで、誰も起こさない)、静止の後も
-    /// 保留が残れば`run`にそれを書く (docs/spec/runtime.mdの「runの終わり」)。
+    /// 保留が残れば`run`にそれを書く (docs/spec/scheduler.mdの「runの終わり」)。
     pub(crate) fn quiesce(&mut self, run: &Run, k: u32) {
         let Some(driver) = self.driver.as_deref_mut() else {
             return;

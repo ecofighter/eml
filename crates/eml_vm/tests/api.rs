@@ -25,7 +25,7 @@ fn a_code_base_is_shared_and_a_task_moves() {
     sync::<CodeBase<Fast>>();
     sync::<CodeBase<Checked>>();
     send::<Task>();
-    // `Park`を作るものは`RunConfig`とともにスレッドをまたぐ (docs/spec/vm.mdの「メインのworkerの待ち」)
+    // `Park`を作るものは`RunConfig`とともにスレッドをまたぐ (docs/spec/scheduler.mdの「メインのworkerの待ち」)
     send::<ParkFactory>();
     sync::<ParkFactory>();
 }
@@ -81,7 +81,7 @@ fn the_default_sched_is_sequential() {
     );
 }
 
-/// ライブラリの既定の時計は、すべてのタスクが待つときにだけ進む仮想の時計である (docs/spec/vm.md の「時計と driver」)。
+/// ライブラリの既定の時計は、すべてのタスクが待つときにだけ進む仮想の時計である (docs/spec/io.md の「時計と driver」)。
 #[test]
 fn the_default_clock_is_virtual() {
     assert_eq!(RunConfig::default().clock, Clock::Virtual);
@@ -228,7 +228,7 @@ fn only_an_interrupt_is_interrupted() {
 }
 
 /// 終了の求めだけが真になる。安全点で止めたときも、ハンドルの読みの中で止めたときも真で、割り込みや上限では偽である
-/// (docs/spec/vm.md の「上限と割り込み」)。
+/// (docs/spec/scheduler.md の「上限と割り込み」)。
 #[test]
 fn only_a_terminate_is_terminated() {
     assert!(fault(RunFault::Stopped(Stop::Terminated)).terminated());
@@ -266,7 +266,7 @@ fn an_exit_is_written_to_the_end_field() {
 }
 
 /// 終わりの欄は run ごとに開くので、`exit` で終わった `Machine` の次の run は `exit` を報告しない
-/// (docs/spec/vm.md の「誤り、止めること、終わり」)。
+/// (docs/spec/scheduler.md の「誤り、止めること、終わり」)。
 #[test]
 fn a_machine_runs_again_after_an_exit() {
     let quiet = "\
@@ -290,7 +290,7 @@ fn second() -> unit {
 
 /// 本体が`FileIn`を持ち、別のタスクが中の`Async.scope`で待つ間に、タスク`t`が`exit 3`を呼ぶ。タスクの底の`exit`は
 /// ほかのタスクを動かさずにrunを捨て、回復がヒープを入れ替えるので、`close`はリークを報告せず、同じ`Machine`の次の
-/// runも動く (docs/spec/vm.mdの「誤り、止めること、終わり」)。
+/// runも動く (docs/spec/scheduler.mdの「誤り、止めること、終わり」)。
 #[test]
 fn an_exit_from_a_task_recovers_and_reports_the_code() {
     let src = "\
@@ -337,7 +337,7 @@ fn second() -> unit {
 }
 
 /// すべてのタスクが本物の時計で眠る run は、空きのループが毎回割り込みを読むので、別のスレッドの割り込みで止まる
-/// (docs/spec/vm.md の「時計と driver」)。2 秒は止まりの見張りで、本物の眠り (100 秒) よりずっと短い。
+/// (docs/spec/io.md の「時計と driver」)。2 秒は止まりの見張りで、本物の眠り (100 秒) よりずっと短い。
 #[test]
 fn an_interrupt_wakes_a_sleeping_worker() {
     use std::time::{Duration, Instant};
@@ -433,7 +433,7 @@ impl eml_rt::IoDriver for DeadlineRecorder {
 }
 
 /// `with_driver` で渡した driver の run も監視のスレッドを持つので、空きのループは1回の待ちを切らず、タイマーの期限まで
-/// 待つ (docs/spec/vm.md の「時計と driver」)。driver の時計で確かめ、実時間は測らない。
+/// 待つ (docs/spec/io.md の「時計と driver」)。driver の時計で確かめ、実時間は測らない。
 #[test]
 fn an_injected_driver_waits_until_its_deadline() {
     let src = "\
@@ -733,7 +733,7 @@ impl eml_rt::IoDriver for ProbeRecorder {
 
 /// 本物の driver で、読めるようになるのを待つ操作が終わった後 (受け付けか、その鍵の完了で) に同じ鍵で出す読みは、
 /// 受け付けで終わり、その後に driver を待たない。OS が約束しない「書いた直後の読みがその場で終わる」ことは確かめない
-/// (docs/spec/vm.md の「時計と driver」)。`with_driver` の driver には中継がないが、この run は空きのループに入る前に
+/// (docs/spec/io.md の「時計と driver」)。`with_driver` の driver には中継がないが、この run は空きのループに入る前に
 /// 終わる。
 #[test]
 fn a_real_read_after_a_finished_probe_does_not_wait() {
@@ -852,7 +852,7 @@ lines s =
 }
 
 /// 本物の driver の 8 MiB の `write_bytes` は、送りの buffer を超えて短く終わる送りを driver が出し直し、1つの完了で
-/// 終わる。相手のタスクが EOF まで読んだバイトの数は、書いた数と同じである (docs/spec/vm.md の「時計と driver」)。
+/// 終わる。相手のタスクが EOF まで読んだバイトの数は、書いた数と同じである (docs/spec/io.md の「時計と driver」)。
 #[test]
 fn a_real_write_of_8_mib_arrives_whole() {
     let src = format!(
@@ -878,7 +878,7 @@ count n s =
 }
 
 /// 接続の来ないリスナーで受けを待つ run は、空きのループが割り込みを読むので、別のスレッドの割り込みで止まる。止める
-/// ときに受けの操作を取り消して待ちきるので、検査モードの漏れの検査も通る (docs/spec/vm.md の「時計と driver」)。
+/// ときに受けの操作を取り消して待ちきるので、検査モードの漏れの検査も通る (docs/spec/io.md の「時計と driver」)。
 /// 割り込みは `waiting` が出てから送るので、受けの待ちの間に届く。
 #[test]
 fn an_interrupt_stops_a_run_blocked_in_a_real_accept() {
@@ -912,7 +912,7 @@ fn block_10_s(_host: &str, port: u16) -> std::io::Result<Vec<std::net::SocketAdd
 }
 
 /// 名前の解決を待つ run も、割り込みで止まる。止めるときの `quiesce` は解決を手放し、終わりを待たない
-/// (docs/spec/vm.md の「時計と driver」)。
+/// (docs/spec/io.md の「時計と driver」)。
 #[test]
 fn an_interrupt_stops_a_run_waiting_on_a_lookup() {
     let src = "\
@@ -998,7 +998,7 @@ fn fresh_dir(name: &str) -> std::path::PathBuf {
 
 /// 本物の driver で、ほかの worker に置いたタスクが `Std.Stream` で本物のファイルを書き、読み直す。読みと書きは
 /// 開いたタスクの I/O の host の driver のプールの仕事で、貸した記憶にプールのスレッドが読み書きする
-/// (docs/spec/vm.md の「時計と driver」)。
+/// (docs/spec/io.md の「時計と driver」)。
 #[test]
 fn a_real_file_is_written_and_read_back() {
     let src = "\

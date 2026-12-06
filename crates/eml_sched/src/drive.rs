@@ -1,5 +1,5 @@
 //! workerのループ。`eml_steps::plan::next`のただ1つのインタプリタで、`Exec::enter`を呼ぶただ1つのものである
-//! (docs/spec/runtime.mdの「workerのループ」)。
+//! (docs/spec/scheduler.mdの「workerのループ」)。
 
 use std::sync::Arc;
 
@@ -100,7 +100,7 @@ impl Loop {
     }
 
     /// 次の呼び出しのループに、自分のdriverをもう一度見させる。眠りを終えたメインのworkerは、まだ集めていない完了を
-    /// 番の`Look`で集めるからである (docs/spec/runtime.mdの「メインのworkerの待ち」)。
+    /// 番の`Look`で集めるからである (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
     pub(crate) fn look_again(&mut self) {
         self.pass.looked = false;
     }
@@ -112,7 +112,7 @@ impl Loop {
 ///
 /// # Safety
 /// `this`はrunのcallbackが受け取ったポインタで、呼ぶのは`sequence::run`である。`Exec`の約束が成り立つ
-/// (docs/spec/runtime.mdの「信頼の一覧」のSM-5)。`state`は、同じ`this`で`Loop::start`が作った。
+/// (docs/spec/scheduler.mdの「信頼の一覧」のSM-5)。`state`は、同じ`this`で`Loop::start`が作った。
 pub(crate) unsafe fn drive<E: Exec>(this: *mut E, state: &mut Loop) -> Result<Left, Halt> {
     let Loop {
         k,
@@ -337,7 +337,7 @@ unsafe fn run_item<E: Exec>(
             let close_item = |core: &mut WorkerCore<E::P>, ctx: &mut Ctx<E::M>| {
                 close(core, ctx, home);
                 // 項を閉じるときまだ自分の一覧にあるjoinの仕事は、項がjoinしなかったforkである。それでも終わりは渡す
-                // (docs/spec/runtime.mdの「`par`のforkとjoin」)。
+                // (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
                 if fork::unjoined(core) {
                     core.run().record(
                         k,
@@ -361,7 +361,7 @@ unsafe fn run_item<E: Exec>(
             // 切り替えた文脈が求めるのはyieldの語だけで、それは不変条件がもう満たしており、どれもworkerを読まない。
             // 戻る語は止まった項の`evv`で、放さない。タスクのIDの節をworkerのIDの下で放すと検査モードでは
             // `WrongOwner`になり、止まったrunのヒープは回復が取り替えるか落とすからである
-            // (docs/spec/vm.mdの「`par` の fork と join」と同じ)。
+            // (docs/spec/scheduler.mdの「`par` の fork と join」と同じ)。
             unsafe {
                 E::with(this, |core, ctx| {
                     core.signs().set_current(k, NO_CELL);
@@ -378,9 +378,9 @@ unsafe fn run_item<E: Exec>(
 
 /// 項を閉じた後、workerのIDの下で`reclaim_if_due`の後に、仕事の終わりを`Done`の言う所へ渡す (`Done::Cell`では
 /// `cells::finish_job`が仕事のセルに置き、起きるタスクは準備のできた列に入る)。終わりを置くのは仕事の項だけである
-/// (docs/spec/runtime.mdの「仕事の一覧」)。
+/// (docs/spec/scheduler.mdの「仕事の一覧」)。
 /// `Done::Join`の終わりは、印を付けずに仕事の通し番号とともに親のworkerに送る
-/// (docs/spec/runtime.mdの「`par`のforkとjoin」)。
+/// (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
 ///
 /// # Safety
 /// `job`は閉じた項の`Done`と、その仕事の通し番号である。仕事の終わりは、SM-5により`fork::send_back`の`# Safety`が

@@ -1,5 +1,5 @@
 //! テストの driver の TLS の終端器。`tls.localhost` への接続を Rust の `eml_tls::Conn` のクライアントで動かし、
-//! 平文の側をテストが受けた端で読み書きする (docs/spec/vm.md の「時計と driver」)。
+//! 平文の側をテストが受けた端で読み書きする (docs/spec/io.md の「時計と driver」)。
 
 use std::io::ErrorKind;
 use std::net::SocketAddr;

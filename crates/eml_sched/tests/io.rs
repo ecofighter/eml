@@ -1,5 +1,5 @@
 //! I/Oの受け持ち。仮想の時計ではworker 0のdriverがrunのすべての操作を受け持ち、本物の時計では各workerが自分のdriverを
-//! 要る時に作り、渡されたdriverはworker 0のものである (docs/spec/runtime.mdの「I/Oの受け持ち」)。
+//! 要る時に作り、渡されたdriverはworker 0のものである (docs/spec/scheduler.mdの「I/Oの受け持ち」)。
 
 // SAFETY: このファイルの`unsafe`の呼び出しは、`support`を通した項の`cells`の呼び出しと`WorkerCore::here`、項が自分の
 // `Ctx`で行うヒープの操作である。項は`Here`を、借りた核と`Ctx`の上の`cells`の関数にだけ渡し、渡す語は即値か、項が自分の

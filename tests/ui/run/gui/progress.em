@@ -17,7 +17,7 @@ work : Gui.Sink Msg -> <IO, Panic, Async> Unit
 work sink =
   let go i acc =
     if i == 10 then
-      -- `Done`の前にも待つ。仮想の時計はGUIのタスクが待ちに入ってから進むので、`Step 10`と`Done`が同時に届くことがなく、数が実際の時間の流れに左右されない (docs/spec/vm.mdの「メインのworkerの待ち」)
+      -- `Done`の前にも待つ。仮想の時計はGUIのタスクが待ちに入ってから進むので、`Step 10`と`Done`が同時に届くことがなく、数が実際の時間の流れに左右されない (docs/spec/scheduler.mdの「メインのworkerの待ち」)
       Async.sleep_ms 300
       Gui.post sink (Done acc)
     else

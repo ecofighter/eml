@@ -1,5 +1,5 @@
 //! `Std.Tls`のプールの仕事の行のエントリを、代役の`Door`のrunでテストのdriverの上に呼ぶテスト
-//! (docs/spec/native.mdの「タスク」)。テストのdriverは仕事を受け付けの中で走らせる (docs/spec/vm.mdの「時計と driver」)。
+//! (docs/spec/native.mdの「タスク」)。テストのdriverは仕事を受け付けの中で走らせる (docs/spec/io.mdの「時計と driver」)。
 //! 期待する値は、`eml_rows`のfeature `tls`のあるなしに依らない。`eml_enter`を通るので、Miriでは流さない
 //! (docs/implementation/testing.mdの「`eml_nrt`の検証」)。
 //!
@@ -60,7 +60,7 @@ mod stands {
 
     /// タスク1はサーバーの名前として使えない`host`で`TlsSubmitClient`を2回呼び、どちらの仕事も`AsyncParkIo`で待つ。
     /// 1つ目は再開の起こしで取り、`TlsTakeConn`が設定の誤りを種類`SETUP_KIND`で投げる。2つ目は取り消しの起こしで取る。
-    /// 取り消されたタスクの取り出しは、値を落として取り消しの失敗を起こす (docs/spec/vm.mdの「プールの仕事」)。runの終わりの検査のcensusは、何も残っていないことを確かめる。
+    /// 取り消されたタスクの取り出しは、値を落として取り消しの失敗を起こす (docs/spec/scheduler.mdの「プールの仕事」)。runの終わりの検査のcensusは、何も残っていないことを確かめる。
     #[test]
     fn a_client_job_fails_its_setup_and_a_cancelled_take_drops_it() {
         let seen = Mutex::new(Vec::new());

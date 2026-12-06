@@ -1,5 +1,5 @@
 //! `par`のforkとjoin。右の子は親の開いた一覧の仕事で、親のフレームで動くか、ほかのworkerが取る。その子が送り返す値も扱
-//! う (docs/spec/runtime.mdの「`par`のforkとjoin」)。
+//! う (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
 
 // SAFETY: このファイルの`unsafe`の呼び出しは、`fork::fork`と`fork::join`、`support`の補助のもの、項が自分の`Ctx`で行う
 // ヒープの操作である。親は右の子の閉包を自分の`Ctx`に割り当て、その1つの参照を`fork`に渡す。右の子は、その場で動くか取

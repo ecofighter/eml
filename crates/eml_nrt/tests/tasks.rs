@@ -100,7 +100,7 @@ mod fatal {
     }
 
     /// 0と、表にない語 (表の欄の途中を指す語と、どの塊にもない語) を、3つのエントリがどれも内部の誤りで断る。速いコードは
-    /// 語を確かめないので、確かめるのはエントリだけである (docs/spec/runtime.mdの「`Std.Atomic`の数の表」)。
+    /// 語を確かめないので、確かめるのはエントリだけである (docs/spec/scheduler.mdの「`Std.Atomic`の数の表」)。
     fn refuses_outside_words<M: Engine>() {
         // 表の欄を1つ作り、その語の途中を指す語を作る
         let mut argv = [address::<M>("eml_x_AtomicNew"), 0];

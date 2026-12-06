@@ -1,5 +1,5 @@
 //! プールの仕事。行は閉包をworkerのhostに`Op::Job`として受け付けさせ、タスクのworkerで答えを取り出す
-//! (docs/spec/runtime.mdの「プールの仕事」)。
+//! (docs/spec/scheduler.mdの「プールの仕事」)。
 
 // SAFETY: このファイルの`unsafe`の呼び出しは、`pool::submit`と`pool::take`、`support`を通した項の`cells`の呼び出しと
 // `WorkerCore::here`である。項は`Here`を、借りた核と`Ctx`の上の`cells`の関数にだけ渡し、`pool`はその核と`Ctx`と自分の
@@ -289,7 +289,7 @@ fn a_cancelled_take_drops_the_value() {
 
 /// 通りの中で積んだ取り消しは、その通りの`Look`が当てる完了より先に取る。workerは1つで、タスクAは仕事を出してそれを
 /// 待ち、同じ通りで後に動くタスクBが根のスコープのタスクを取り消す。仕事は`Look`で終わるが、Aは`Cancelled`で再開し、
-/// 取り出しは`Cancelled`を返す (docs/spec/runtime.mdの「workerのループ」)。
+/// 取り出しは`Cancelled`を返す (docs/spec/scheduler.mdの「workerのループ」)。
 #[test]
 fn a_cancel_posted_in_the_pass_is_taken_before_the_completion() {
     let root = Mutex::new(None::<CellRef>);
@@ -345,7 +345,7 @@ fn a_cancel_posted_in_the_pass_is_taken_before_the_completion() {
 /// ほかのworkerが仕事の終わる前に送った取り消しは、その仕事の完了より先に取る。workerは2つで、worker 0のタスクAは
 /// 仕事を出してそれを待つ。worker 0のタスクCは、worker 1のタスクBが根のスコープのタスクを取り消すまで、項の中で
 /// worker 0を止めておく。その後のworker 0の`Look`で仕事は終わるが、Aは`Cancelled`で再開し、取り出しは`Cancelled`を
-/// 返す (docs/spec/runtime.mdの「workerのループ」)。
+/// 返す (docs/spec/scheduler.mdの「workerのループ」)。
 #[test]
 fn a_cancel_from_another_worker_is_taken_before_the_completion() {
     let root = Mutex::new(None::<CellRef>);
@@ -416,7 +416,7 @@ fn a_cancel_from_another_worker_is_taken_before_the_completion() {
 /// 取る。workerは2つで、時計は本物である。worker 0のタスクAは仕事を出してそれを待つ。worker 1のタスクBが項の中に
 /// いる間にworker 0は判定するので、判定はworker 0のdriverで待つ (`WaitUntil`)。その待ちの直前に、Bは根のスコープの
 /// タスクを取り消してから仕事を終わらせ、worker 0は仕事が走り終わるまで待つ。待ちの後の集めは知らせと完了を両方
-/// 見つけ、Aは`Cancelled`で再開する (docs/spec/runtime.mdの「I/Oの受け持ち」)。集めで受け箱を取らない誤りでこの
+/// 見つけ、Aは`Cancelled`で再開する (docs/spec/scheduler.mdの「I/Oの受け持ち」)。集めで受け箱を取らない誤りでこの
 /// テストが落ちるのは、待ちが同じ回で完了を見つけたときだけである。仕事の閉包が戻ってから完了がdriverに届くまでの
 /// 間に待ちが戻ると、完了は後の集めに回り、そのときもAは`Cancelled`で再開する。
 #[test]
@@ -504,7 +504,7 @@ fn a_cancel_that_arrives_while_worker_0_judges_is_taken_before_the_completion() 
 /// 止めておく。worker 0のタスクは、仕事が走り、worker 0がその完了をworker 1に渡すまで (`Registry::in_flight`が0に
 /// なるまで)、次のタスクを始めて自分は終わることを繰り返す。その後でworker 2のタスクBが根のスコープのタスクを取り
 /// 消し、worker 1を放す。worker 1は1回の取り出しで完了と取り消しをこの順に処理するので、Aは`Woke`で再開し、取り
-/// 出しは仕事の値を返す (docs/spec/runtime.mdの「workerのループ」)。
+/// 出しは仕事の値を返す (docs/spec/scheduler.mdの「workerのループ」)。
 #[test]
 fn a_completion_that_arrived_before_a_cancel_still_wins() {
     let (handed, sent) = (Latch::default(), Latch::default());

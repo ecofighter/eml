@@ -1,4 +1,4 @@
-//! OS ごとの backend (docs/spec/vm.md の「時計と driver」)。Linux は epoll、Apple は kqueue で、どちらも `unix.rs` の
+//! OS ごとの backend (docs/spec/io.md の「時計と driver」)。Linux は epoll、Apple は kqueue で、どちらも `unix.rs` の
 //! `Unix` が fd の表と歩を持ち、OS ごとのファイルは登録と待ちと起こしだけを持つ。Windows は IOCP で、`iocp.rs` が
 //! 表と歩と待ちを持つ。
 
@@ -36,7 +36,7 @@ pub(crate) type Os = iocp::Iocp;
 compile_error!("eml_io has no I/O backend for this OS");
 
 /// driver が取り込むファイルの handle。本物の driver もテストの driver もここを通す。Windows ではディスクのファイルの
-/// ほかを `NOT_REGULAR` で断る。unix では Host の `fstat` の確かめで足りる (docs/spec/vm.md の「時計と driver」)。
+/// ほかを `NOT_REGULAR` で断る。unix では Host の `fstat` の確かめで足りる (docs/spec/io.md の「時計と driver」)。
 pub(crate) fn regular_handle(file: RawFile) -> io::Result<OsHandle> {
     #[cfg(windows)]
     return iocp::disk_file(file.into_inner());
@@ -45,7 +45,7 @@ pub(crate) fn regular_handle(file: RawFile) -> io::Result<OsHandle> {
 }
 
 /// `d` をミリ秒へ切り上げ、`max` で切る。切り上げるので期限より早くは戻らず、`max` で切った待ちは早く戻るだけで
-/// ある (docs/spec/vm.md の「時計と driver」)。期限のない待ちは、呼ぶ側が自分の OS の値に写し、ここへは渡さない。
+/// ある (docs/spec/io.md の「時計と driver」)。期限のない待ちは、呼ぶ側が自分の OS の値に写し、ここへは渡さない。
 // kqueue は timespec で待つので、Apple ではテストのほかに呼ぶ所がない
 #[cfg_attr(all(target_vendor = "apple", not(test)), expect(dead_code))]
 pub(crate) fn millis(d: Duration, max: u32) -> u32 {

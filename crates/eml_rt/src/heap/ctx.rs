@@ -60,7 +60,7 @@ pub struct MaskItem {
 pub struct CtxStats {
     pub evidence_steps: u64,
     /// `yield_to` の回数。中断と `exit` は yield でないので数えない
-    /// (docs/spec/vm.md の「`RunStats`」)。
+    /// (docs/spec/scheduler.md の「`RunStats`」)。
     pub yields: u64,
     pub yield_frames: u64,
     /// extern がヒープの文字列とバイト列に写したバイト数。検査モードだけで数える。`Int.show` は数字の列の長さを、

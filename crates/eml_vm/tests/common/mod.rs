@@ -105,7 +105,7 @@ fn disasm_program(program: &Trusted) -> String {
 }
 
 /// `run_lir`と同じく両方のモードで実行するが、`execute`を通さずに合わせた`Machine` (`Seat::Merged`) で動かす。
-/// セッションの根に触れるコードは、REPLと同じ合わせたrunでしか動かないためである (docs/spec/vm.mdの
+/// セッションの根に触れるコードは、REPLと同じ合わせたrunでしか動かないためである (docs/spec/scheduler.mdの
 /// 「誤り、止めること、終わり」)。
 pub fn run_lir_merged(text: &str) -> (String, Result<(), RuntimeError>) {
     let program = trusted(text);

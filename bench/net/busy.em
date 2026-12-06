@@ -1,6 +1,6 @@
 -- (e) 計算とI/Oが混ざるrun。同じrunの中の16バイトのechoを`n`往復する2つのタスクと、計算だけを続けるタスク1つを
 -- 動かす。計算のタスクは待ちの操作をせず、1歩ごとに呼ぶ`Async.yield_now`でだけ切り替わる。計算のタスクと同じ
--- workerにあるとき、往復が切り替えの間隔をどれだけ待つかを見る (docs/spec/vm.md の「時計と driver」)
+-- workerにあるとき、往復が切り替えの間隔をどれだけ待つかを見る (docs/spec/io.md の「時計と driver」)
 -- 引数: n
 import Async (Async)
 import Async

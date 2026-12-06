@@ -25,7 +25,7 @@
 ## 3. Received from earlier stages
 
 - `ir-origins`: origins, roles (for every lowering, those of the task layer and the REPL included) and the encoded tables; `NativeMachine::points`; the `origins` option.
-- `sched-core`: `Slot.current` (H-2) and `Slot.phase` (H-8: `Run`, `Idle`, `Io`, `Join`, `Park`; `Io` is declared by `sched-core` and first written by this stage's guard), read through `Signs`; `Policy::at(worker, Point)` (H-6; `Point` is `Kernel(eml_steps::Label)` or one of four shell points); the monitor thread (it runs when N >= 2, the seat is separate or the clock is not virtual, and `--prof` adds a fourth condition here; its loop has one wait that takes a deadline, where the tick goes); docs/spec/runtime.md 「信頼の一覧」 with a group for memory-safety assumptions (SM-5..SM-9; this stage adds SM-1, SM-3, SM-4).
+- `sched-core`: `Slot.current` (H-2) and `Slot.phase` (H-8: `Run`, `Idle`, `Io`, `Join`, `Park`; `Io` is declared by `sched-core` and first written by this stage's guard), read through `Signs`; `Policy::at(worker, Point)` (H-6; `Point` is `Kernel(eml_steps::Label)` or one of four shell points); the monitor thread (it runs when N >= 2, the seat is separate or the clock is not virtual, and `--prof` adds a fourth condition here; its loop has one wait that takes a deadline, where the tick goes); docs/spec/scheduler.md 「信頼の一覧」 with a group for memory-safety assumptions (SM-5..SM-9; this stage adds SM-1, SM-3, SM-4).
 - `jit-tasks`: every program runs natively at any worker count; the worker thread bodies; the frame chain test (H-1); the stack headroom of a worker. `Signs::stack` exists from `jit-tasks` JT-4 (written by `WorkerCore::set_stack`, with the "not set" form JT-4 chose and CP-0 froze); this stage's sampler is its first production reader (DIR-9's exception).
 - `jit-repl`: the REPL's session thread and `NativeMachine::extend`, whose loads write their own tables.
 - `vm-retire`: one engine; the rows in `eml_nrt`; `Options.stack`.
@@ -41,7 +41,7 @@
 - D-NP-5: signal state: `SA_SIGINFO | SA_RESTART`, an empty mask, installed once over `SIG_DFL` or `SIG_IGN` only and never removed; SIGPROF unblocked at registration; the handler's libc functions called once at installation.
 - D-NP-6: the file is self-delimiting records; each load's tables are written when the code is loaded; the rings are drained every 100 ms.
 - D-NP-7: the tool decides `rooted` and `trusted`; the report prints the broken and untrusted shares.
-- D-NP-8: `unsafe` lives in `prof/sys.rs` only; the trust rows are SM-1, SM-3 and SM-4 in runtime.md.
+- D-NP-8: `unsafe` lives in `prof/sys.rs` only; the trust rows are SM-1, SM-3 and SM-4 in scheduler.md.
 - D-NP-9: `--prof-hz` is clamped to 1,000; the export format is Firefox Profiler's processed-profile JSON with a pinned version.
 
 ## 5. Units (in order)
@@ -64,7 +64,7 @@
 
 ## 7. docs/spec sections written
 
-docs/spec/runtime.md 「プロファイルの記録」 (new: the registry, the handler, the walk, the file, the phases) and 「信頼の一覧」 (SM-1, SM-3, SM-4); docs/implementation/profiling.md (new: the user's guide, with the limits of design 4.4); docs/implementation/architecture.md (`eml_sched`'s section, 「CLI と lib API」); docs/implementation/testing.md (the sampler's tests, the sanitizer lines); docs/implementation/benchmarks.md (the overhead record); CLAUDE.md (the Commands line of `run`, the signal handler rule, the topic table).
+docs/spec/scheduler.md 「プロファイルの記録」 (new: the registry, the handler, the walk, the file, the phases) and 「信頼の一覧」 (SM-1, SM-3, SM-4); docs/implementation/profiling.md (new: the user's guide, with the limits of design 4.4); docs/implementation/architecture.md (`eml_sched`'s section, 「CLI と lib API」); docs/implementation/testing.md (the sampler's tests, the sanitizer lines); docs/implementation/benchmarks.md (the overhead record); CLAUDE.md (the Commands line of `run`, the signal handler rule, the topic table).
 
 ## 8. Acceptance checks
 

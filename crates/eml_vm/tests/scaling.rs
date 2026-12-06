@@ -1,6 +1,6 @@
 //! 実行の仕事の回数と、同時に使ったヒープの物体とスタックの語の数の最大 (`RunStats`) を比べるテスト。
 //! 時間ではなく数を比べるので、`#[ignore]` を付けずにふだんの実行で流す。ソースはテストの中で作る。
-//! 数は VM の検査モードで取る (docs/spec/vm.md の「`RunStats`」)。
+//! 数は VM の検査モードで取る (docs/spec/scheduler.md の「`RunStats`」)。
 
 use std::fmt::Write;
 
@@ -526,7 +526,7 @@ main () =
 }
 
 /// すぐに再開する操作は、その場で節を呼ぶので、yield せず、継続も組み立てない。探す数は今有効な handler の数で
-/// 決まり、深さによらない (docs/spec/vm.md の「`RunStats`」)。
+/// 決まり、深さによらない (docs/spec/scheduler.md の「`RunStats`」)。
 #[test]
 fn immediate_operations_cost_the_same_at_any_depth() {
     let at = |depth: u64| {
@@ -566,7 +566,7 @@ main () =
 
 /// すぐに再開しない操作は handler まで yield し、戻る途中の各段が自分の続きを継続に足す。VM のフレームはスタックに
 /// あるので、継続に足した続きはヒープのクロージャになり、`peak_objects` が段の数に比例して伸びる。これは方式の性質で
-/// あり、上限ではない (docs/spec/vm.md の「`RunStats`」)。
+/// あり、上限ではない (docs/spec/scheduler.md の「`RunStats`」)。
 #[test]
 fn a_resuming_operation_builds_a_frame_per_level() {
     let at = |depth: u64| {

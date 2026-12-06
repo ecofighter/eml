@@ -1,4 +1,4 @@
-//! テストの driver の TLS の終端器 (docs/spec/vm.md の「時計と driver」)。`tls.localhost` と `tls-cut.localhost`
+//! テストの driver の TLS の終端器 (docs/spec/io.md の「時計と driver」)。`tls.localhost` と `tls-cut.localhost`
 //! への接続ごとに、Rust の `eml_tls::Conn` のサーバーを置き、暗号文の端と平文の端の間でバイトを汲む。handshake
 //! は乱数が毎回違って録音を再生できないので、決定的に動かせるのはここだけである。
 
@@ -128,7 +128,7 @@ impl Terminator {
         let mut moved = !bytes.is_empty();
         // クライアントのバイトを受ける前にサーバーが閉じたときだけ、TLS のバイトを送らずに EOF を見せる。
         // handshake の途中で閉じたときは、handshake を終えてから close_notify を送る。どちらになるかは受けが
-        // ClientHello を汲む前に終わるかで決まり、その順は VM のスケジュールが決めない (docs/spec/vm.md の「時計と driver」)
+        // ClientHello を汲む前に終わるかで決まり、その順は VM のスケジュールが決めない (docs/spec/io.md の「時計と driver」)
         if !self.stopped
             && !self.started
             && net.ends[&s].closed

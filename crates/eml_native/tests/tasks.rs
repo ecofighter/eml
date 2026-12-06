@@ -79,7 +79,7 @@ main () =
 /// テストのdriverのファイルの書きと読みは、受け付けでは終わらず、タスクは`park_io`で待ち、`resume_io`の`Door`で
 /// 再開する。`resume_io`は継続に起こしと操作の番号の組を渡し、継続はその番号で記録を引いて (`op_writer`、
 /// `op_reader`) 書き手と読み手と結果を取り出す。`Door`が番号を渡し違えれば、引いた記録は呼んだタスクのものでなく、
-/// runは内部の誤りで止まる (docs/spec/vm.mdの「操作の記録」)。
+/// runは内部の誤りで止まる (docs/spec/tasks.mdの「操作の記録」)。
 #[test]
 fn a_task_resumed_from_an_operation_reads_its_number() {
     let source = "\
@@ -307,7 +307,7 @@ fn entry$main(borrowed s.0: obj) -> unit {
 
 /// 離れたスコープへの`start_in`は、VMと同じくpanic `the scope is closed`を起こし、`try_panic`がそれを受ける。行は
 /// 閉包を呼ばずに手放すので、検査モードの終わりの検査とcensusが何も残っていないことを確かめる
-/// (docs/spec/vm.mdの「`Async` のタスク」)。
+/// (docs/spec/tasks.mdの「`Async` のタスク」)。
 #[test]
 fn a_start_in_a_left_scope_panics_as_on_the_vm() {
     let source = "\
@@ -666,7 +666,7 @@ main () = checks {n}
     }
 }
 
-/// 仮想の時計では、すべてのタスクが待つときだけ時間が進むので、眠りは待たずに終わる (docs/spec/vm.mdの「時間の待ち」)。
+/// 仮想の時計では、すべてのタスクが待つときだけ時間が進むので、眠りは待たずに終わる (docs/spec/tasks.mdの「時間の待ち」)。
 #[test]
 fn a_task_sleeps_and_prints() {
     let src = "\
@@ -912,7 +912,7 @@ fn drain_within_waits_until_the_scope_has_no_task() {
 }
 
 /// `compute`で待つタスクは継続だけになってparkし、その間にworkerはほかのタスクと仕事を動かす。`compute`1回で
-/// `parks`が1つ増え、`tasks`は増えない (docs/spec/vm.mdの「`RunStats`」)。
+/// `parks`が1つ増え、`tasks`は増えない (docs/spec/scheduler.mdの「`RunStats`」)。
 #[test]
 fn a_task_parked_on_a_job_lets_the_worker_run_other_tasks() {
     let src = "\
@@ -930,7 +930,7 @@ main () =
 }
 
 /// 仕事を待つタスクへの取り消しは、仕事が終わってから届く。`drop_job`は終わった仕事の`Lin`の結果を落とすので、
-/// 検査モードで漏れが出ない (docs/spec/vm.mdの「取り消しの届け方」)。
+/// 検査モードで漏れが出ない (docs/spec/tasks.mdの「取り消しの届け方」)。
 #[test]
 fn a_cancel_reaches_a_task_parked_on_a_job_only_after_the_job() {
     let src = "\
@@ -1008,7 +1008,7 @@ main () =
 }
 
 /// 1つのworkerでは、ループは通りが終わると自分の開いた一覧から`compute`の仕事を取り、その通りの間に準備のできたタスクより
-/// 先に動かす (docs/spec/runtime.mdの「workerのループ」の`Detached`、「仕事の一覧」)。根のタスクは仕事を出して待ち、
+/// 先に動かす (docs/spec/scheduler.mdの「workerのループ」の`Detached`、「仕事の一覧」)。根のタスクは仕事を出して待ち、
 /// 仕事が起こした根は`t1`と同じ通りで再開して、`t1`が始めた`t2`より先に`1`を出す。VMは仕事を実行待ちの列の後ろに置くので、
 /// `t1 / t2 / 1`を出す (docs/spec/native.mdの「VMとの違い」の2)。どちらの順も言語の約束ではない
 /// (docs/spec/stdlib.mdの「`compute`」)。
@@ -1072,7 +1072,7 @@ mod fatal {
 
     /// `compute`の仕事の中の`exit`は、`par`の子の中と同じく、runを終える`exit`にならず、内部の誤りでrunを終える。VMの
     /// 仕事は左の子のない`par`の右の子と同じ形で動き、中断は子の境目に着くからである (docs/spec/vm.mdの「巻き戻しの手順」、
-    /// 「`compute` の仕事」)。仕事の行の`f`は`<Panic>`なので、型を通ったプログラムは仕事の中で`exit`を呼べない。LIRは
+    /// docs/spec/scheduler.mdの「`compute` の仕事」)。仕事の行の`f`は`<Panic>`なので、型を通ったプログラムは仕事の中で`exit`を呼べない。LIRは
     /// エフェクトに型を付けないので、コンパイルしたLIRの仕事の本体に`exit`を足す。ネイティブのコードは位置のない誤りで
     /// `<native code>`を名指す (docs/spec/native.mdの「VMとの違い」の4)。
     #[test]
@@ -1110,7 +1110,7 @@ main () = println (show (Async.compute (fn () -> 41)))
     }
 
     /// 根のタスクの失敗は、`main`の中で起きても子のタスクで起きても、位置を持たず`main`の名前を付けて報告する
-    /// (docs/spec/vm.mdの「誤り、止めること、終わり」)。
+    /// (docs/spec/scheduler.mdの「誤り、止めること、終わり」)。
     #[test]
     fn a_root_failure_names_main() {
         let in_main = "\
@@ -1155,7 +1155,7 @@ main () =
 ";
         let (_, checked) = run(uncaught);
         let checked = checked.expect_err("the checked run fails").to_string();
-        // 根の失敗には位置がなく、エントリの関数の名前が付く (docs/spec/vm.mdの「誤り、止めること、終わり」)
+        // 根の失敗には位置がなく、エントリの関数の名前が付く (docs/spec/scheduler.mdの「誤り、止めること、終わり」)
         assert_eq!(checked, "panicked: boom in `main`");
         let (_, fast) = execute(&lir(uncaught), &RunConfig::default());
         assert_eq!(fast.expect_err("the fast run fails").to_string(), checked);

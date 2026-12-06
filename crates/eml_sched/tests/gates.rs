@@ -1,4 +1,4 @@
-//! メインのworkerの`Park`のゲートと`holds` (docs/spec/runtime.mdの「ゲート」)。
+//! メインのworkerの`Park`のゲートと`holds` (docs/spec/scheduler.mdの「ゲート」)。
 
 // SAFETY: このファイルの`unsafe`の呼び出しは、項の`cells`の呼び出しと`WorkerCore::here`である。項は`Here`を、借りた核と
 // `Ctx`の上の`cells`の関数にだけ渡し、置く語は即値である。

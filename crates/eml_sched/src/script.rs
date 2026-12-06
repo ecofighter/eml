@@ -1,4 +1,4 @@
-//! Rustの閉包でできたエンジン。テストはこれを通してスケジューラを動かす (docs/spec/runtime.mdの「範囲」)。
+//! Rustの閉包でできたエンジン。テストはこれを通してスケジューラを動かす (docs/spec/scheduler.mdの「範囲」)。
 
 use std::mem::ManuallyDrop;
 use std::sync::Arc;

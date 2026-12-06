@@ -9,7 +9,7 @@ use eml_cli::Control;
 use super::{INSTALLED, Mode, Response};
 
 /// SIGINT はどちらの動き方でも入れ、SIGTERM は `eml run` でだけ入れる。REPL のプロンプトでは止める語を読む者が
-/// いないので、SIGTERM は既定の動作でプロセスを終わらせる (docs/spec/vm.md の「上限と割り込み」)。
+/// いないので、SIGTERM は既定の動作でプロセスを終わらせる (docs/spec/scheduler.md の「上限と割り込み」)。
 pub(super) fn register(mode: Mode) -> io::Result<()> {
     set(libc::SIGINT, on_sigint)?;
     if matches!(mode, Mode::Run) {
@@ -22,7 +22,7 @@ pub(super) fn register(mode: Mode) -> io::Result<()> {
 
 /// 呼んだスレッドでSIGINTとSIGTERMの塞ぎを外す。親のプロセスは塞ぎを子に受け継がせるので、emlは2つを塞いだまま
 /// 始まりうる。そのままでは、どのスレッドもCtrl-Cを受けない。どのスレッドもできる前にメインスレッドで呼ぶので、emlが
-/// 作るスレッドはどれも塞いでいない集合から始まる (docs/spec/vm.md の「上限と割り込み」)。
+/// 作るスレッドはどれも塞いでいない集合から始まる (docs/spec/scheduler.md の「上限と割り込み」)。
 fn unblock() {
     // SAFETY: 集合はこの関数の局所変数で、`pthread_sigmask`は渡した集合を読むだけである。正しい引数では失敗しない
     let status = unsafe {
@@ -37,7 +37,7 @@ fn unblock() {
 
 /// `SA_RESTART`を入れないので、ハンドラの後で待っている読みが`EINTR`で戻る。`SA_NODEFER`を入れるので、ハンドラが
 /// 動く間もシグナルは塞がれず、worker 0が受けるスレッドであり続ける。すべてのスレッドが塞いでいると、macOSは次の
-/// シグナルをrunの終わりまでほかのスレッドの保留に残す (docs/spec/vm.md の「上限と割り込み」)。
+/// シグナルをrunの終わりまでほかのスレッドの保留に残す (docs/spec/scheduler.md の「上限と割り込み」)。
 fn set(signal: libc::c_int, handler: extern "C" fn(libc::c_int)) -> io::Result<()> {
     // `sigaction` は構造体と空の集合のほかに前提を持たない
     let result = unsafe {
@@ -86,7 +86,7 @@ fn serialized(count: &AtomicU32, mut handle: impl FnMut()) {
 /// 変えた `errno` は `Doorbell::ring` が戻す。
 fn respond(signal: u32) {
     if let Some(Response::Exit(code)) = INSTALLED.get().map(|installed| installed.respond(signal)) {
-        // まだ書いていない出力は捨てる (docs/spec/vm.md の「上限と割り込み」)
+        // まだ書いていない出力は捨てる (docs/spec/scheduler.md の「上限と割り込み」)
         unsafe { libc::_exit(code.into()) }
     }
 }

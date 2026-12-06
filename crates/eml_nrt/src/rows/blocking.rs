@@ -1,5 +1,5 @@
 //! `blocking`のCの関数の受け付けと取り出しの本体 (docs/spec/native.mdの「Cの関数の呼び出し」)。どちらもVMの
-//! `Op::FfiSubmit`と`Op::FfiTake`の腕と同じに動く (docs/spec/vm.mdの「`blocking` の呼び出し」)。仕事は
+//! `Op::FfiSubmit`と`Op::FfiTake`の腕と同じに動く (docs/spec/native.mdの「`blocking` の呼び出し」)。仕事は
 //! `eml_sched::pool`のプールの仕事で、受け付けと取り出しの間の待ちは`AsyncParkIo`の行である。エントリは`crate::c`にある。
 #![allow(unsafe_code)]
 
@@ -19,7 +19,7 @@ use super::task::{Aside, TaskCx, io_kind};
 use crate::image::CRow;
 
 /// `blocking`の呼び出しの引数で、仕事が持つ。大きい物体のページにある配列、文字列、バイト列は、そのページを留めて
-/// 貸し、ほかの物体は写す (docs/spec/vm.mdの「`blocking` の呼び出し」、docs/spec/object-model.mdの「ページの留め」)。
+/// 貸し、ほかの物体は写す (docs/spec/native.mdの「`blocking` の呼び出し」、docs/spec/object-model.mdの「ページの留め」)。
 enum Arg {
     /// `Int`と`Float`の生の語。
     Word(u64),
@@ -193,7 +193,7 @@ pub(crate) unsafe fn submit<M: Mode>(
         let mut args = args;
         let slots: Vec<u64> = args.iter_mut().map(Arg::slot).collect();
         // SAFETY: `run`の`# Safety`のK-5により、`call`は宣言のためにつないだ橋渡しと呼ぶ先で、どのスレッドから
-        // 呼んでもよい。`slots`は宣言の仮引数ごとに1つで、橋渡しの読むslotの数だけある (docs/spec/vm.mdの「橋渡しの関数」)。`slots`の物体の位置はどれも、この
+        // 呼んでもよい。`slots`は宣言の仮引数ごとに1つで、橋渡しの読むslotの数だけある (docs/spec/native.mdの「橋渡しの関数」)。`slots`の物体の位置はどれも、この
         // 閉包が持つ写しか、`args`の留めがページを返させない貸した範囲を指す。ハンドルのslotはCのポインタで、`args`の
         // `Arc<HandleCell>`がそのdtorを走らせない
         let ret = unsafe { (call.bridge)(call.callee, slots.as_ptr()) };

@@ -189,7 +189,7 @@ fn yield_status_tells_targets_apart<M: Mode>() {
 }
 
 /// 中断は κ を持たない。巻き戻しはスタックを外すだけで継続を組み立てないので、κ の欄は `()` のままである。`yields`
-/// は `yield_to` だけを数え、中断と `exit` は数えない (docs/spec/object-model.md の「yield の状態」、docs/spec/vm.md
+/// は `yield_to` だけを数え、中断と `exit` は数えない (docs/spec/object-model.md の「yield の状態」、docs/spec/scheduler.md
 /// の「`RunStats`」)。
 fn yield_abort_leaves_no_continuation<M: Mode>() {
     let mut ctx = ctx::<M>();

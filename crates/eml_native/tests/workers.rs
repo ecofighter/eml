@@ -141,7 +141,7 @@ main () =
 
 /// `workers::stats_at_two_workers_equal_one_worker`のプログラムを、2つと8つのworkerで流す。`RunStats`の数は
 /// すべてのworkerの和なので、どのworkerの仕事を足し漏らしても数が減る。同時に生きている物体の数と取り消しを除いた数は、
-/// 1つのworkerのrunと同じである (docs/spec/runtime.mdの「`par`のforkとjoin」)。
+/// 1つのworkerのrunと同じである (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
 #[test]
 fn the_counts_at_two_and_eight_workers_equal_one_worker() {
     let src = "\
@@ -171,7 +171,7 @@ main () = println (show (tree 3))
 /// `run/par/fresh_result.em`の形で、右の子が捕まえたリストを包んで返し、親がそれを作り直すことを何回か繰り返す。左の子
 /// は少し回るので、2つ以上のworkerではほかのworkerが右の子を取りうる。取られた子の終わりは印を付けずに親へ移るので、
 /// 子をその場で動かしたrunと同じく、その下のリストは共有のままで、親の`double`はそれをreuseしない。だから同時に生きて
-/// いる物体の数と取り消しのほかの数は、子を取ったかによらず、1つのworkerのrunと同じである (docs/spec/runtime.mdの
+/// いる物体の数と取り消しのほかの数は、子を取ったかによらず、1つのworkerのrunと同じである (docs/spec/scheduler.mdの
 /// 「`par`のforkとjoin」、docs/spec/object-model.mdの「`transfer_back`」)。
 #[test]
 fn a_taken_childs_result_is_counted_as_at_one_worker() {
@@ -367,7 +367,7 @@ main () =
 }
 
 /// worker 1のタスクのタイマーも仮想の時計を進める。時計を進めるのはすべてのworkerが眠ったときで、すべての区画の
-/// いちばん早い期限まで進めて、期限の来た区画の持ち主を起こす (docs/spec/runtime.mdの「時計」)。
+/// いちばん早い期限まで進めて、期限の来た区画の持ち主を起こす (docs/spec/scheduler.mdの「時計」)。
 #[test]
 fn a_timer_on_worker_1_advances_the_virtual_clock() {
     let src = "\
@@ -388,7 +388,7 @@ main () =
 }
 
 /// 本物の時計でも、worker 1のタスクのタイマーは満ちる。worker 1は自分の区画のいちばん早い期限に自分で起き、
-/// worker 0は自分の区画の期限でしか起きない (docs/spec/runtime.mdの「時計」)。時間は確かめない。
+/// worker 0は自分の区画の期限でしか起きない (docs/spec/scheduler.mdの「時計」)。時間は確かめない。
 #[test]
 fn a_timer_on_worker_1_fires_on_the_real_clock() {
     let src = "\
@@ -505,7 +505,7 @@ const BOUND: usize = 4 << 20;
 /// 速いモードで`src`を2つのworkerで、ヒープのページの上限を`BOUND`にして走らせ、runが成功して`stdout`を書くことを
 /// 確かめる。VMのテストはrunの後でworker 0のヒープが持つページを数えるが、ネイティブのrunは戻る前にどのworkerの
 /// ヒープも捨てるので、その数は残らない。だから、ページの増え方は上限で確かめる。上限を超えたrunはメモリの上限の
-/// 誤りで終わる (docs/spec/object-model.mdの「確保と解放」、docs/spec/vm.mdの「上限と割り込み」)。
+/// 誤りで終わる (docs/spec/object-model.mdの「確保と解放」、docs/spec/scheduler.mdの「上限と割り込み」)。
 fn run_within_the_bound(src: &str, stdout: &str) {
     let program = eml_test_support::lir(src);
     let control = Arc::new(Control::new(Limits {
@@ -1061,7 +1061,7 @@ fn late(p.0: unit) -> tobj {{
     /// 残る (docs/spec/native.mdの「実行の始めと終わり」の`Cause::Halt`の行、「止める手順」)。最初に置くタスクは
     /// worker 1に置き、その`compute`の仕事はworker 1の一覧に積む。仕事はハンドルを作って落とし、dtorの回数で始まった
     /// ことを知らせてから回り続ける。`main`は譲りながらその回数を待つので、worker 0の準備のできた列はどの手順でも
-    /// 空でなく、worker 0は仕事を取らない (docs/spec/runtime.mdの「workerのループ」)。だから仕事はworker 1で動き、
+    /// 空でなく、worker 0は仕事を取らない (docs/spec/scheduler.mdの「workerのループ」)。だから仕事はworker 1で動き、
     /// どの`exit`も仕事の始まりの後に来る。
     #[test]
     fn exit_ends_a_run_while_a_job_that_never_ends_runs_on_another_worker() {

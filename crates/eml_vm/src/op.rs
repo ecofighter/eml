@@ -10,7 +10,7 @@ pub type Pc = u32;
 pub const FINISH: Pc = 0;
 /// 余った引数を適用する組み込みの命令。そのフレームは [結果, n, 一様な引数…] である (docs/spec/vm.md の「フレーム」)。
 pub const APPLY_REST: Pc = 1;
-/// `par` の子の本体が戻る組み込みの命令。子の境目のフレームの上で子の結果を受ける (docs/spec/vm.md の
+/// `par` の子の本体が戻る組み込みの命令。子の境目のフレームの上で子の結果を受ける (docs/spec/scheduler.md の
 /// 「`par` の fork と join」)。
 pub const CHILD_DONE: Pc = 2;
 /// 組み込みの命令の数。関数の命令はこの後に並ぶ。
@@ -73,7 +73,7 @@ pub enum Op {
     },
     /// `Std.Async`、`Std.Chan`、`Std.Atomic` の extern の行 (`Extern::is_async`)。`operands[at..]` は `Extern` と同じ
     /// [行の番号, 引数の数, 引数のスロット…] で、意味の核を呼ぶ。`Std.Async` の行はタスクを作り、切り替える
-    /// (docs/spec/vm.md の「`Async` のタスク」)。
+    /// (docs/spec/tasks.md の「`Async` のタスク」)。
     Async {
         dst: Slot,
         at: u32,
@@ -400,14 +400,14 @@ pub enum Op {
         dst: Slot,
         at: u32,
     },
-    /// `blocking` の C の関数の受け付け。被演算子は `Ffi` と同じで、`dst` は記録の番号である (docs/spec/vm.md の
+    /// `blocking` の C の関数の受け付け。被演算子は `Ffi` と同じで、`dst` は記録の番号である (docs/spec/native.md の
     /// 「`blocking` の呼び出し」)。
     FfiSubmit {
         dst: Slot,
         at: u32,
     },
     /// `blocking` の C の関数の取り出し。`operands[at..]` は [`CodeBase` の C の関数の番号, 引数の数, 記録の番号,
-    /// `Wake`, 物体の引数のスロット…] (docs/spec/vm.md の「`blocking` の呼び出し」)。
+    /// `Wake`, 物体の引数のスロット…] (docs/spec/native.md の「`blocking` の呼び出し」)。
     FfiTake {
         dst: Slot,
         at: u32,

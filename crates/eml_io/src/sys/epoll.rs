@@ -1,4 +1,4 @@
-//! Linux の登録、待ち、起こし (docs/spec/vm.md の「時計と driver」)。ソケット、パイプ、子の pidfd は edge で1回だけ
+//! Linux の登録、待ち、起こし (docs/spec/io.md の「時計と driver」)。ソケット、パイプ、子の pidfd は edge で1回だけ
 //! 登録し、起こしは level で登録した eventfd である。`epoll_ctl` を出すのは driver を作るときの eventfd と、fd ごとの
 //! 登録だけである。
 
@@ -137,7 +137,7 @@ impl Poller for Epoll {
         };
         if n < 0 {
             let e = io::Error::last_os_error();
-            // 割り込みは VM が確かめ直すだけである (docs/spec/vm.md の「上限と割り込み」)
+            // 割り込みは VM が確かめ直すだけである (docs/spec/scheduler.md の「上限と割り込み」)
             return if e.kind() == io::ErrorKind::Interrupted {
                 Ok(())
             } else {

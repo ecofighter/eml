@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use eml_io::RealDriver;
 use eml_rt::{Completion, Done, IoDriver, Op, OpKey, RawBuf, Submit};
 
-/// リセットされた端の読みと覗きの誤りの種類。OS の誤りの写し方は docs/spec/vm.md の「時計と driver」にある。
+/// リセットされた端の読みと覗きの誤りの種類。OS の誤りの写し方は docs/spec/io.md の「時計と driver」にある。
 const RESET_READ: &[ErrorKind] = &[ErrorKind::ConnectionReset];
 
 /// 閉じた相手かリセットした相手への書きの誤りの種類。unix は相手のリセットが届いた時点で `BrokenPipe` か
@@ -143,7 +143,7 @@ fn a_wake_from_another_thread_leaves_a_wait_working() {
 }
 
 /// `poll_fd`は、完了が届くと読めるようになる。`Park`がそのfdを自分の待つ源の1つとして待てるようにするためである。
-/// 仕事が走っている間は読めない (docs/spec/vm.mdの「時計と driver」)。
+/// 仕事が走っている間は読めない (docs/spec/io.mdの「時計と driver」)。
 #[cfg(unix)]
 #[test]
 fn the_poll_fd_is_readable_once_a_completion_arrives() {
@@ -1917,7 +1917,7 @@ fn a_file_is_written_and_read_through_the_pool() {
 
 /// 落とす driver は、走っているファイルの仕事が終わるまで待ってから戻る。止まる読みを作るため、ファイルの代わりに
 /// 同期のパイプの読む端を取り込む。unix の driver はファイルの種類を確かめないので、これを受ける。Windows の driver は
-/// `FILE_TYPE_DISK` でないハンドルを取り込みで断り (docs/spec/vm.md の「時計と driver」)、止まるディスクのファイルの
+/// `FILE_TYPE_DISK` でないハンドルを取り込みで断り (docs/spec/io.md の「時計と driver」)、止まるディスクのファイルの
 /// 読みも作れないので、unix だけで流す。Windows では、待つ規則を核の偽の backend のテストが確かめ、本物の仕事を
 /// `a_file_is_written_and_read_through_the_pool` が流す。
 #[cfg(unix)]

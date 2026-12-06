@@ -1,4 +1,4 @@
-//! `CSignature` ごとの橋渡しの関数 (docs/spec/vm.md の「橋渡しの関数」)。橋渡しは `args` の語だけを読み、`Ctx`、
+//! `CSignature` ごとの橋渡しの関数 (docs/spec/native.md の「橋渡しの関数」)。橋渡しは `args` の語だけを読み、`Ctx`、
 //! ヒープ、スレッドローカル、記号の名前のどれにも触れない。だから pool のスレッドからもネイティブのコードからも呼べる。
 
 #![allow(unsafe_code)]
@@ -119,7 +119,7 @@ fn make(
 }
 
 /// 理由は自前の固定の文にする。Cranelift の誤りの文は OS の文言を含みうるためである
-/// (docs/spec/vm.md の「ライブラリと記号」)。
+/// (docs/spec/native.md の「ライブラリと記号」)。
 fn unsupported(reason: &str) -> LinkError {
     LinkError::Unsupported {
         reason: reason.to_owned(),

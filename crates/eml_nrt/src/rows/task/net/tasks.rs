@@ -1,6 +1,6 @@
 //! `Std.Net`の行のエントリを、代役の`Door`のrunでテストのdriverの上に呼ぶテスト (docs/spec/native.mdの「タスク」)。
 //! 代役は生成したコードの代わりに行のエントリを呼び、操作を`AsyncParkIo`で待つ。ソケットはテストのdriverの仮想の
-//! ネットワークのもので、driverは読み書きを決着の中で行う (docs/spec/vm.mdの「時計と driver」)。`eml_enter`を通るので、
+//! ネットワークのもので、driverは読み書きを決着の中で行う (docs/spec/io.mdの「時計と driver」)。`eml_enter`を通るので、
 //! Miriでは流さない (docs/implementation/testing.mdの「`eml_nrt`の検証」)。
 //!
 //! ファイル全体がテストだが、moduleにも`cfg(test)`を付ける。`eml_native`の`tests/placement.rs`の走査は、ファイルでなく
@@ -125,7 +125,7 @@ mod stands {
     /// まで`AsyncReady`で譲り、`NetSubmitConnect`で接続して書き、書きの向きを閉じ、Nagleのアルゴリズムを切る。
     /// タスク1は1行と残りを読み、最後の読みでEOFを受ける。どの操作も`AsyncParkIo`で待ち、再開の項はその操作の番号を
     /// 受け取る。仮想の時計のrunでは、操作はどれもworker 0のdriverが受け持つ。worker 1の操作の完了は、ほかのスレッド
-    /// から届く (docs/spec/runtime.mdの「I/Oの受け持ち」)。runの終わりの検査のcensusは、どちらのヒープにも何も
+    /// から届く (docs/spec/scheduler.mdの「I/Oの受け持ち」)。runの終わりの検査のcensusは、どちらのヒープにも何も
     /// 残っていないことを確かめる。
     fn connect_and_carry(workers: usize, owners: [u32; 2]) -> (Vec<String>, Vec<i64>) {
         let port = AtomicI64::new(0);

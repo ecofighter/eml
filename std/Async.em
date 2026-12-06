@@ -188,7 +188,7 @@ start_off_main f = start_off_main_raw (bottom f)
 pub spawn_off_main : (Unit -> <IO, Panic, Async> Unit) -> <IO, Async> Unit
 spawn_off_main f = detach (start_off_main_raw (bottom f))
 
--- ゲートのセルで待つ。前の待ちの後にゲートへ知らせが届いていれば、すぐに戻る (docs/spec/vm.mdの「セルと登録表」)
+-- ゲートのセルで待つ。前の待ちの後にゲートへ知らせが届いていれば、すぐに戻る (docs/spec/tasks.mdの「セルと登録表」)
 pub gui_wait : Cell -> <IO, Async> Wake
 gui_wait c = await_cell c
 
@@ -315,7 +315,7 @@ chan_wait_recv c = await_recv c
 
 -- `Std.Net` の待ち。`OpId` を作る公開の関数はないので、利用者が呼んでも渡せる値はない。操作が終わっていて取り消しの
 -- 地点が投げなければ待たずに続け、予算が切れて VM が譲ると答えれば列の後ろへ回ってから続ける。回る間の取り消しは
--- 次の地点で投げる (docs/spec/vm.md の「操作の記録」)
+-- 次の地点で投げる (docs/spec/tasks.md の「操作の記録」)
 pub io_wait : OpId -> <IO, Async> (Wake, OpId)
 io_wait op =
   let (step, op) = op_ready op 0

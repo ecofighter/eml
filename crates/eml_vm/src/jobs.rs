@@ -1,6 +1,6 @@
 //! stdの行のプールの仕事。仕事はdriverのブロックする呼び出しのプールが走らせるRustの処理で、入力をすべて値で持ち、
 //! 結果を値で返すので、プールはヒープに触れない。受け付けの行が仕事を`submit`に渡し、取り出しの行が`take`で結果を
-//! 受け取る (docs/spec/vm.md の「プールの仕事」)。
+//! 受け取る (docs/spec/scheduler.md の「プールの仕事」)。
 
 use std::any::Any;
 use std::io;
@@ -26,7 +26,7 @@ pub(crate) enum Outcome<T> {
 
 /// 仕事`job`を記録のhostのdriverのプールに出し、tokenを`dst`に書く。制約が`Ctx`、タスク、scheduler、登録表を
 /// 借りることを拒むので、仕事は捕まえるものをすべて持つ。受け付けは取り消しの地点で、投げるなら仕事を走らせずに
-/// 落とす (docs/spec/vm.md の「プールの仕事」)。
+/// 落とす (docs/spec/scheduler.md の「プールの仕事」)。
 pub(crate) fn submit<R: Exec, T: Send + 'static>(
     ctx: &mut Ctx<R::M>,
     task: &mut Task,
@@ -41,7 +41,7 @@ pub(crate) fn submit<R: Exec, T: Send + 'static>(
 
 /// 作った仕事`op`を記録のhostのdriverのプールに出し、tokenを`dst`に書く。stdのプールの仕事も`blocking`のCの
 /// 呼び出しもここから出すので、受け付けの手順は1か所にある。受け付けは取り消しの地点で、投げるなら`op`を走らせずに
-/// 落とす (docs/spec/vm.md の「プールの仕事」)。
+/// 落とす (docs/spec/scheduler.md の「プールの仕事」)。
 pub(crate) fn submit_op<R: Exec>(
     ctx: &mut Ctx<R::M>,
     task: &mut Task,
@@ -51,7 +51,7 @@ pub(crate) fn submit_op<R: Exec>(
     op: Op,
 ) -> Result<(), RunFault> {
     let me = current_cell(task)?;
-    // 仕事は本物の時計のrunでは自分のdriverのプールで走る (docs/spec/vm.md の「時計と driver」)
+    // 仕事は本物の時計のrunでは自分のdriverのプールで走る (docs/spec/io.md の「時計と driver」)
     sched.own_driver()?;
     here!(sched, post, here);
     // SAFETY: `eml_sched::cells`の「呼ぶ側の約束」を守る。語は`Trusted`のプログラムの命令が渡すもので、
@@ -96,7 +96,7 @@ fn panic_message(payload: &(dyn Any + Send)) -> String {
 
 /// プールの仕事の記録を放し、結果を`Wake`で分ける。ほかの出どころの記録、`Woke`と`Cancelled`のほかの`Wake`、違う型の
 /// 答えはVMの誤りである。取り消されたタスクは、値を受ける束縛がないので、持ち主のスレッドでここで値を落とす
-/// (docs/spec/vm.md の「プールの仕事」)。
+/// (docs/spec/scheduler.md の「プールの仕事」)。
 pub(crate) fn take<R: Exec, T: Send + 'static>(
     ctx: &mut Ctx<R::M>,
     task: &Task,

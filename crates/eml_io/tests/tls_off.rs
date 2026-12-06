@@ -1,4 +1,4 @@
-//! `tls` を外した `eml_io`。テストの driver は TLS の名前を知らない (docs/spec/vm.md の「時計と driver」)。
+//! `tls` を外した `eml_io`。テストの driver は TLS の名前を知らない (docs/spec/io.md の「時計と driver」)。
 
 use std::io::ErrorKind;
 use std::net::SocketAddr;

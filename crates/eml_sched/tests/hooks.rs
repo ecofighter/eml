@@ -1,4 +1,4 @@
-//! ほかのスレッドから読むフックの値と、方針に知らせる地点 (docs/spec/runtime.mdの「フック」)。
+//! ほかのスレッドから読むフックの値と、方針に知らせる地点 (docs/spec/scheduler.mdの「フック」)。
 
 // SAFETY: このファイルの`unsafe`の呼び出しは、joinのテストの`fork::fork`と`fork::join`で、その閉包と値は即値である。
 

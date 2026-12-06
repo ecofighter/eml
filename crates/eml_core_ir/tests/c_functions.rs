@@ -246,7 +246,7 @@ fn the_c_row_of_a_translated_call() {
 fn a_blocking_call_argument_is_owned_by_the_waiting_continuation() {
     // `blocking`の呼び出しの物体の引数は待ちをまたいで生きるので、継続の閉包が捕まえる。捕まえることは消費する位置
     // なので、呼び出しをする関数の引数は所有のままで、閉包はそれぞれへの自分の数えた参照を持つ。Cが読みうる間、
-    // 借りた語が引数の代わりになることはない (docs/spec/lir.mdの「借用の推論」、docs/spec/vm.mdの
+    // 借りた語が引数の代わりになることはない (docs/spec/lir.mdの「借用の推論」、docs/spec/native.mdの
     // 「`blocking` の呼び出し」)。`hide`は、`wrap`を`main`に展開させず、自分の関数のまま残す
     let text = "\
 import Async (Async)

@@ -1,6 +1,6 @@
 //! テストの driver。仮想の時計と仮想のネットワークで動き、操作を決まった時点でだけ決着させるので、結果は
 //! プログラムと方針と seed で決まる。受け付けの時点で決まる操作は `submit` の中で終え、ほかの操作は `wait` の
-//! 始めにだけ決着させる (docs/spec/vm.md の「時計と driver」)。
+//! 始めにだけ決着させる (docs/spec/io.md の「時計と driver」)。
 
 #![allow(unsafe_code)]
 
@@ -60,7 +60,7 @@ impl TestDriver {
     }
 
     /// 時計を `clock` と共有する driver。1つの run の driver は同じ `clock` で作り、時計は1つの数として進む
-    /// (docs/spec/vm.md の「時計と driver」)。
+    /// (docs/spec/io.md の「時計と driver」)。
     pub fn new_shared(seed: Option<u64>, clock: Arc<AtomicU64>) -> TestDriver {
         TestDriver {
             now_ms: clock,
@@ -134,7 +134,7 @@ impl TestDriver {
     }
 
     /// 閉じられたファイルのうち、決着待ちの読み書きがもう残っていないものの `File` を落とす。実際の driver が、
-    /// 保留の操作があるハンドルの閉じるのを操作の終わりまで延ばすのと同じである (docs/spec/vm.md の「時計と driver」)。
+    /// 保留の操作があるハンドルの閉じるのを操作の終わりまで延ばすのと同じである (docs/spec/io.md の「時計と driver」)。
     fn release_closed_files(&mut self) {
         let ops = &self.ops;
         let files = &mut self.files;
@@ -199,7 +199,7 @@ impl TestDriver {
                 match self.net.ends.get_mut(&peer) {
                     Some(peer) if !peer.closed && !shut => {
                         // 貸した側は、`submit` が `Submit::Done` を返すか完了を取り出すまで記憶を生かし、書き換えない
-                        // (`RawBuf`。docs/spec/vm.md の「時計と driver」、docs/spec/object-model.md の T10 の行)
+                        // (`RawBuf`。docs/spec/io.md の「時計と driver」、docs/spec/object-model.md の T10 の行)
                         peer.inbox.extend(unsafe { bytes(buf) });
                         done(Ok(Done::Size(buf.cap())))
                     }
@@ -222,7 +222,7 @@ impl TestDriver {
                     let n = buf.cap().min(inbox.len());
                     for (i, byte) in inbox.drain(..n).enumerate() {
                         // 貸した側は、`submit` が `Submit::Done` を返すか完了を取り出すまで記憶を生かし、一意に保ち、
-                        // 動かさない。`i < n <= cap` である (`RawBuf`。docs/spec/vm.md の「時計と driver」、docs/spec/object-model.md の T10 の行)
+                        // 動かさない。`i < n <= cap` である (`RawBuf`。docs/spec/io.md の「時計と driver」、docs/spec/object-model.md の T10 の行)
                         unsafe { buf.ptr().add(i).write(byte) };
                     }
                     done(Ok(Done::Size(n)))
@@ -273,7 +273,7 @@ impl TestDriver {
         };
         if n > 0 {
             // SAFETY: `n <= cap`で、`cap > 0`の`ptr`は、貸した側が完了まで生かし動かさない`cap`バイトを指し、
-            // それを書くのはdriverだけである (`RawBuf::new`。docs/spec/vm.mdの「時計と driver」)
+            // それを書くのはdriverだけである (`RawBuf::new`。docs/spec/io.mdの「時計と driver」)
             unsafe { std::ptr::copy_nonoverlapping(scratch.as_ptr(), buf.ptr(), n) };
         }
         Ok(n)
@@ -311,7 +311,7 @@ impl TestDriver {
 }
 
 /// テストの driver は子のプロセスを仮想にできないので、パイプも子の終わりの待ちも持たない
-/// (docs/spec/vm.md の「時計と driver」)。
+/// (docs/spec/io.md の「時計と driver」)。
 fn no_processes() -> io::Error {
     io::Error::new(
         io::ErrorKind::Unsupported,
@@ -329,7 +329,7 @@ unsafe fn bytes(buf: RawBuf) -> Vec<u8> {
     if buf.cap() == 0 {
         return Vec::new();
     }
-    // `cap > 0` の `ptr` は、貸した側が完了まで生かす `cap` バイトを指す (docs/spec/vm.md の「時計と driver」)
+    // `cap > 0` の `ptr` は、貸した側が完了まで生かす `cap` バイトを指す (docs/spec/io.md の「時計と driver」)
     unsafe { std::slice::from_raw_parts(buf.ptr(), buf.cap()) }.to_vec()
 }
 
@@ -430,7 +430,7 @@ impl IoDriver for TestDriver {
 
     /// 仮想のネットワークの端は driver の外に出せない。そのため受けは `Done::Stream` で終え、`Done::Accepted` の
     /// ソケットを作らない。渡されたソケットは OS のもので、この driver のネットワークにないので断る。ファイルは
-    /// 持ち、ネットワークと同じハンドルの空間から番号を振る (docs/spec/vm.md の「時計と driver」)。
+    /// 持ち、ネットワークと同じハンドルの空間から番号を振る (docs/spec/io.md の「時計と driver」)。
     fn adopt(&mut self, res: RawResource) -> io::Result<IoHandle> {
         match res {
             RawResource::Socket(_) => Err(io::Error::new(
@@ -453,7 +453,7 @@ impl IoDriver for TestDriver {
 
     fn quiesce(&mut self, _jobs: Duration) {
         // 仕事とファイルの読み書きは取り消せないので、最後まで動かしてから結果を捨てる。仕事はここでその場で終わるので、
-        // 待つ上限 `jobs` は見ず、何も見捨てない (docs/spec/vm.md の「時計と driver」)
+        // 待つ上限 `jobs` は見ず、何も見捨てない (docs/spec/io.md の「時計と driver」)
         for pending in std::mem::take(&mut self.ops) {
             match pending.op {
                 Op::Job(job) => {

@@ -1,5 +1,5 @@
 //! runの終わり。どの道でも、ENDはほかのすべてのworkerが去った後に1回だけ下り、最初に記録した止まりと終了コードがすべての
-//! `Retired`とともに戻り、確かめて片付けるのは成功したrunだけである (docs/spec/runtime.mdの「runの終わり」)。
+//! `Retired`とともに戻り、確かめて片付けるのは成功したrunだけである (docs/spec/scheduler.mdの「runの終わり」)。
 
 // SAFETY: このファイルの`unsafe`の呼び出しは、`fork::fork`、`pool::submit`、`support`を通した項の`cells`の呼び出しと
 // `WorkerCore::here`、`Ends`が`Scripts`に任せる`on_worker`、項が自分の`Ctx`で行うヒープの操作である。項は`Here`を、
@@ -263,7 +263,7 @@ fn ended(seat: Seat, path: Path) -> Ended {
     let outcome = match seat {
         Seat::Merged => run(&scripts, &control),
         Seat::Separate => {
-            // 動かないメインのworkerのfactoryは、落とすときにpanicする`Park`を残す (docs/spec/runtime.mdの「メインの
+            // 動かないメインのworkerのfactoryは、落とすときにpanicする`Park`を残す (docs/spec/scheduler.mdの「メインの
             // workerの待ち」)
             let park: Option<ParkFactory> = (path == Path::AFactoryThatNeverRuns)
                 .then(|| Arc::new(|| Box::new(PanicsOnDrop) as Box<dyn Park>) as ParkFactory);
@@ -925,7 +925,7 @@ fn a_start_failure_clears_end() {
 }
 
 /// 静止の後も保留を残したdriverは、成功したrunを`RunFault::Driver`で終え、ループの後、factoryが`Retired`を作る前に、
-/// そのworkerのスレッドで落ちている。runは何も片付けず、`driver_kept`が立つ (docs/spec/runtime.mdの「runの終わり」)。
+/// そのworkerのスレッドで落ちている。runは何も片付けず、`driver_kept`が立つ (docs/spec/scheduler.mdの「runの終わり」)。
 #[test]
 fn a_driver_left_pending_is_dropped_before_the_heaps() {
     let (driver, seen) = Fake::make(Behaviour {
@@ -1074,7 +1074,7 @@ type ForeignEnd = (Option<Stopped>, Option<i64>, u64);
 /// worker 0のヒープに作った物体で、タスクはそれを自分のIDの局所に戻して継続の物体に入れ、その継続で待つ。だから待つ
 /// タスクは、ほかのworkerのヒープから来た物体を持つ。そうでなければ、閉包も継続も即値である。タスクが待ち始めた後の
 /// worker 1の最初の地点で、方針はテストのスレッドに`raise`を頼み、それが済むまで待つ。どの`raise`でも、runは誤りか
-/// 終わりで戻り、止まったままにはならない (docs/spec/runtime.mdの「runの手順」)。
+/// 終わりで戻り、止まったままにはならない (docs/spec/scheduler.mdの「runの手順」)。
 fn a_foreign_end(boxed: bool, raise: fn(&Control)) -> ForeignEnd {
     let (parked, asked, raised) = (AtomicBool::new(false), Latch::default(), Latch::default());
     let control = control(2);
@@ -1250,7 +1250,7 @@ struct PoolShared {
 }
 
 /// 受け付けたプールの仕事を、すぐにそれぞれのスレッドで走らせるdriver。静止は走っている仕事をすべてその場で見捨て、
-/// それを保留に数えない。runの仕事の予算を過ぎた本物のdriverと同じである (docs/spec/runtime.mdの「プールの仕事」)。
+/// それを保留に数えない。runの仕事の予算を過ぎた本物のdriverと同じである (docs/spec/scheduler.mdの「プールの仕事」)。
 /// 見捨てた仕事の遅れた答えは、そのスレッドで落とす。`wait`は完了が届くか、wakerが鳴ると戻る。
 struct Pool {
     shared: Arc<PoolShared>,

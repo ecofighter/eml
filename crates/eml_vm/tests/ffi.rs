@@ -1,6 +1,6 @@
 //! `Op::Ffi` で利用者の C の関数を呼ぶ (docs/spec/vm.md の「C の関数の命令」)。`blocking` の C の関数は
 //! `Op::FfiSubmit` と `Op::FfiTake` で driver の仕事にし、テストの driver と本物の driver のプールで流す
-//! (docs/spec/vm.md の「`blocking` の呼び出し」)。仕事を見捨てる run は `ffi_abandon` にある。C の関数は `common::c` の Rust の呼ばれる関数で、`Linked` は手で作る。
+//! (docs/spec/native.md の「`blocking` の呼び出し」)。仕事を見捨てる run は `ffi_abandon` にある。C の関数は `common::c` の Rust の呼ばれる関数で、`Linked` は手で作る。
 
 use std::io;
 use std::sync::atomic::Ordering;
@@ -546,7 +546,7 @@ main () = println (show (sub 7 2))
 }
 
 /// 取り消しの地点で投げるタスクは仕事を出さず、`io_wait` が `Cancelled` で再開し、取り出しが取り消しの IO の失敗を
-/// 起こす (docs/spec/vm.md の「`blocking` の呼び出し」)。
+/// 起こす (docs/spec/native.md の「`blocking` の呼び出し」)。
 #[test]
 fn a_cancelled_task_submits_no_job() {
     let main = "
@@ -566,7 +566,7 @@ main () =
 }
 
 /// 仕事を出した後に取り消されたタスクは、仕事が終わってから `Cancelled` で再開する。返ったハンドルは取り出しが
-/// その場で dtor に渡す (docs/spec/vm.md の「`blocking` の呼び出し」)。
+/// その場で dtor に渡す (docs/spec/native.md の「`blocking` の呼び出し」)。
 #[test]
 fn a_cancelled_blocking_call_destroys_its_handle_result() {
     let src = format!(
@@ -702,7 +702,7 @@ fn run_real(src: &str, workers: usize) -> (String, Finished) {
 }
 
 /// 物体の引数をいろいろ混ぜた`blocking`の呼び出し。仕事は文字列、バイト列、配列を写して受け取り、取り出しは2つの
-/// `MutUnboxedArray`の写しをそれぞれの配列に書き戻す。空の文字列と空のバイト列も渡す (docs/spec/vm.md の
+/// `MutUnboxedArray`の写しをそれぞれの配列に書き戻す。空の文字列と空のバイト列も渡す (docs/spec/native.md の
 /// 「`blocking` の呼び出し」)。
 const MIX: &str = "\
 import Async (Async)
@@ -750,7 +750,7 @@ extern \"C\" blocking symbol \"rs_gate_wait\" gate_wait : Int -> <IO, Async> Int
 extern \"C\" symbol \"rs_gate_open\" gate_open : Int -> <IO> Unit
 ";
 
-/// プールのスレッドで C が書いた配列は、取り出しの後に呼び手が読む同じ配列である (docs/spec/vm.md の「時計と driver」)。
+/// プールのスレッドで C が書いた配列は、取り出しの後に呼び手が読む同じ配列である (docs/spec/io.md の「時計と driver」)。
 #[test]
 fn a_blocking_call_writes_an_array_on_the_pool() {
     let src = "\
@@ -793,7 +793,7 @@ main () = body ()
     assert_eq!(run_real(&src, 1).0, "b opens the gate\n0\n");
 }
 
-/// 最初に`start`したタスクはworker 1に置かれ、そのworkerのdriverのプールで仕事が走る (docs/spec/vm.mdの
+/// 最初に`start`したタスクはworker 1に置かれ、そのworkerのdriverのプールで仕事が走る (docs/spec/tasks.mdの
 /// 「`Async`のタスク」)。タスクは置いたworkerから動かないので、worker 1で動き続ける。
 #[test]
 fn a_blocking_call_runs_on_the_driver_of_worker_one() {
@@ -816,7 +816,7 @@ main () = body ()
 
 /// 仕事を出した後に取り消されたタスクは、仕事が終わってから `Cancelled` で再開し、貸したハンドルを落とす。`gate_open`
 /// と仕事の受け付けの間には何もないので、`body` が `a` を取り消すのは `a` が仕事を出した後である
-/// (docs/spec/vm.md の「`blocking` の呼び出し」)。
+/// (docs/spec/native.md の「`blocking` の呼び出し」)。
 #[test]
 fn a_cancelled_blocking_call_resumes_after_its_job() {
     let src = format!(
@@ -915,7 +915,7 @@ main () = body ()
 
 /// 走っている仕事の後に取り消されたタスクでも、Cは写しに書き終え、取り出しは写しを配列に書き戻してから取り消しの
 /// IOの失敗を起こす。配列は巻き戻しで放されるので、書き戻した値はemlから見えない。検査モードの取り出しと終わりの
-/// 検査、それにAddressSanitizerが、書き戻しが生きた一意な配列に収まることを確かめる (docs/spec/vm.md の
+/// 検査、それにAddressSanitizerが、書き戻しが生きた一意な配列に収まることを確かめる (docs/spec/native.md の
 /// 「`blocking` の呼び出し」)。
 #[test]
 fn a_cancelled_blocking_call_writes_its_array_back() {
@@ -996,7 +996,7 @@ main () =
     )
 }
 
-/// 大きい物体のページにある配列は、写さずにその位置を貸す (docs/spec/vm.mdの「`blocking` の呼び出し」)。
+/// 大きい物体のページにある配列は、写さずにその位置を貸す (docs/spec/native.mdの「`blocking` の呼び出し」)。
 #[test]
 fn a_blocking_call_receives_a_large_array_itself() {
     let src = same_position(10_000);
@@ -1004,7 +1004,7 @@ fn a_blocking_call_receives_a_large_array_itself() {
     assert_eq!(run_real_both(&src, 1), "True\n");
 }
 
-/// 小さい物体のページにある配列は、写しを渡す (docs/spec/vm.mdの「`blocking` の呼び出し」)。
+/// 小さい物体のページにある配列は、写しを渡す (docs/spec/native.mdの「`blocking` の呼び出し」)。
 #[test]
 fn a_blocking_call_receives_a_copy_of_a_small_array() {
     let src = same_position(3);
@@ -1136,7 +1136,7 @@ main () = read \"{}\"
 }
 
 /// 受け付けの取り消しの地点で投げるタスクは、大きい配列のページを留めた仕事を走らせずに落とす。留めはそのとき
-/// 落ちるので、runが終わってヒープを放した後、ページは取り置かれていない (docs/spec/vm.mdの「`blocking` の呼び出し」)。
+/// 落ちるので、runが終わってヒープを放した後、ページは取り置かれていない (docs/spec/native.mdの「`blocking` の呼び出し」)。
 #[test]
 fn a_job_dropped_at_the_cancellation_point_releases_its_pin() {
     let src = "\

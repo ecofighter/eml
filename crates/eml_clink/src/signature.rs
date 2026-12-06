@@ -1,4 +1,4 @@
-//! Cの関数のCraneliftの署名 (docs/spec/vm.mdの「橋渡しの関数」)。橋渡しとネイティブのコードが同じ署名で呼ぶ。
+//! Cの関数のCraneliftの署名 (docs/spec/native.mdの「橋渡しの関数」)。橋渡しとネイティブのコードが同じ署名で呼ぶ。
 
 use cranelift_codegen::ir::{AbiParam, Signature, types};
 use cranelift_codegen::isa::CallConv;

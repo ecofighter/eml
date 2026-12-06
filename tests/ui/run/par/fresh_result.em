@@ -1,4 +1,4 @@
--- 右の子が返した値は、join で親の局所の物体に戻る (docs/spec/vm.md の「`par` の fork と join」)。右の子が作った
+-- 右の子が返した値は、join で親の局所の物体に戻る (docs/spec/scheduler.md の「`par` の fork と join」)。右の子が作った
 -- 木と、右の子が捕まえてそのまま返したリストを、親が作り直す。移し戻しを外すと、右の子の ID を退かせるときに
 -- 検査モードが `TransferLeak` を返す。
 import Std.Par

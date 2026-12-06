@@ -1,4 +1,4 @@
-//! 本物の driver の核 (docs/spec/vm.md の「時計と driver」)。OS を呼ばず、操作の表と続きの規則 (短い書きの残り、
+//! 本物の driver の核 (docs/spec/io.md の「時計と driver」)。OS を呼ばず、操作の表と続きの規則 (短い書きの残り、
 //! 中止された受けの出し直し、接続の次の番地、解決の答えからの接続、ファイルの読み書きのプールへの回し方) を持つ。
 //! OS に触れるのは `Backend` だけである。
 //! 核のテストは偽の backend の上で Miri でも流す (docs/implementation/testing.md の「核の Miri」)。
@@ -234,7 +234,7 @@ fn step_of<'a, S>(
             written,
         } => Step::Send {
             sock: sock(handles, *handle),
-            // 残りの位置は貸した記憶の中にあり、指すだけで読み書きしない (docs/spec/vm.md の「時計と driver」)
+            // 残りの位置は貸した記憶の中にあり、指すだけで読み書きしない (docs/spec/io.md の「時計と driver」)
             buf: buf.tail(*written),
         },
         Kind::Accept { listener } => Step::Accept {
@@ -406,7 +406,7 @@ impl<B: Backend> Driver<B> {
                 }
             }
             // 受けたソケットはどの driver にも入れずに返す。最初に使う worker の driver が `adopt` する
-            // (docs/spec/vm.md の「時計と driver」)
+            // (docs/spec/io.md の「時計と driver」)
             (Kind::Accept { .. }, Ok(Outcome::Accepted { sock, peer })) => {
                 Flow::Finish(Ok(Done::Accepted { sock, peer }), false)
             }
@@ -680,7 +680,7 @@ impl<B: Backend> Driver<B> {
     }
 
     /// ハンドルを引く歩の操作を受け付ける。ファイルの読み書きはここへ来ない。パイプには読みと書きだけを出せる。
-    /// パイプには readiness の問いと受けがなく、ファイルには歩がないためである (docs/spec/vm.md の「時計と driver」)。
+    /// パイプには readiness の問いと受けがなく、ファイルには歩がないためである (docs/spec/io.md の「時計と driver」)。
     fn submit_io(&mut self, key: OpKey, handle: IoHandle, dir: Dir, kind: Kind<B::Sock>) -> Submit {
         let transfer = matches!(kind, Kind::Read { .. } | Kind::Write { .. });
         match self.class(handle) {
@@ -746,7 +746,7 @@ impl<B: Backend> IoDriver for Driver<B> {
         .filter(|&(handle, ..)| self.is_file(handle));
         if let Some((handle, dir, buf)) = file {
             // 通常のファイルには readiness がないので、読み書きはどの OS でもプールの仕事にする。仕事は貸された記憶を
-            // OS の呼び出しの中で直に使う (docs/spec/vm.md の「時計と driver」)
+            // OS の呼び出しの中で直に使う (docs/spec/io.md の「時計と driver」)
             if let Err(e) = self.claim(handle, dir) {
                 return Submit::Done(Err(e));
             }
@@ -920,7 +920,7 @@ impl<B: Backend> IoDriver for Driver<B> {
     fn completions(&mut self, out: &mut Vec<Completion>) {
         self.empty_bin();
         // 壊れた後は、集めてあった結果も含めて何も渡さない。保留は`quiesce`の後も残り、実行系はそれを見て、どの
-        // ヒープにも触れる前にこのdriverを落とす (docs/spec/vm.mdの「時計と driver」)
+        // ヒープにも触れる前にこのdriverを落とす (docs/spec/io.mdの「時計と driver」)
         if self.broken.is_some() {
             return;
         }
@@ -994,7 +994,7 @@ impl<B: Backend> IoDriver for Driver<B> {
             self.cancel(key);
         }
         // 仕事は取り消せない。ファイルの読み書きは待ちきり、`Op::Job` は `jobs` まで待って残りを見捨てる。OS に出した
-        // 取り消しは `CANCEL_LIMIT` まで待つ (docs/spec/vm.md の「時計と driver」)
+        // 取り消しは `CANCEL_LIMIT` まで待つ (docs/spec/io.md の「時計と driver」)
         let job_deadline = self.backend.now().checked_add(jobs);
         loop {
             self.discard_done();
@@ -1050,7 +1050,7 @@ impl<B: Backend> IoDriver for Driver<B> {
 impl<B: Backend> Drop for Driver<B> {
     /// 仕事と解決を待たない。OS かプールのスレッドがこちらの記憶に書きうる操作 (ファイルの仕事を含む) だけ
     /// `HELD_LIMIT` まで待ち、終わらないか待ちが失敗すればプロセスを止める。その記憶を放せないまま戻らないためである。
-    /// 壊れた driver も同じ道で落とす (docs/spec/vm.md の「時計と driver」)。
+    /// 壊れた driver も同じ道で落とす (docs/spec/io.md の「時計と driver」)。
     fn drop(&mut self) {
         self.empty_bin();
         drop(self.panic.take());

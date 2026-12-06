@@ -129,7 +129,7 @@ unsafe fn tls_conn<M: Mode>(ctx: &Ctx<M>, conn: Word) -> Result<*mut TlsConn, Ru
     Ok(unsafe { ctx.heap().foreign_unique::<TlsConn>(conn) }?)
 }
 
-/// runの接続が信頼する根。runのdriverの種類からworkerの上で選ぶ (docs/spec/vm.mdの「時計と driver」)。
+/// runの接続が信頼する根。runのdriverの種類からworkerの上で選ぶ (docs/spec/io.mdの「時計と driver」)。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Roots {
     /// `Machine`が自分で作ったテストのdriver: 渡したCAだけを根にし、`fixtures::NOW`の時刻で確かめる。

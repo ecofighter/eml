@@ -1,4 +1,4 @@
-//! `Std.Net` の操作の記録と driver の完了 (docs/spec/vm.md の「操作の記録」)。完了の数はテストの driver
+//! `Std.Net` の操作の記録と driver の完了 (docs/spec/tasks.md の「操作の記録」)。完了の数はテストの driver
 //! (`Clock::Virtual`) の上で、取り消しの道は書きを取り消すまで終わらせない driver の上で確かめる。テストの driver の
 //! 書きは次の集める地点でいつも終わるので、待っている間の取り消しに届かないためである。worker が2つの run では、
 //! 仮想の時計で worker 1 に置いたタスクの操作を driver を持つ worker 0 が受け付け、持ち主が結果を当てる道と、本物の
@@ -77,7 +77,7 @@ fn a_read_at_the_peer_eof_returns_the_buffer_unchanged() {
 }
 
 /// `Net.listen` は driver の操作を1つ出し、完了を1つ受けて、待っていたタスクを再開する。リスナーは完了の中身から
-/// 集める地点で作る (docs/spec/vm.md の「操作の記録」)。
+/// 集める地点で作る (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn a_listen_counts_one_completion() {
     let src = "\
@@ -99,7 +99,7 @@ main () =
 }
 
 /// 待ち受け、受け、接続はどれも1つの操作で、完了を1つずつ受ける。継続を渡す待ちは、3つの操作と `await` の4回である
-/// (docs/spec/vm.md の「操作の記録」)。
+/// (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn an_accept_and_a_connect_count_three_completions() {
     let src = "\
@@ -130,7 +130,7 @@ main () =
 }
 
 /// `Net.write` は driver の操作を1つ出して完了を1つ受け、`Net.read_chunk` は、ストリームが読めるようになるのを待つ
-/// 操作と、buffer を貸して読む操作の2つの完了を受ける。待ちはどちらも1回である (docs/spec/vm.md の「`RunStats`」)。
+/// 操作と、buffer を貸して読む操作の2つの完了を受ける。待ちはどちらも1回である (docs/spec/scheduler.md の「`RunStats`」)。
 #[test]
 fn a_net_write_and_read_count_three_more_completions_than_setup() {
     let (_, setup) = connected_stats(
@@ -159,7 +159,7 @@ fn a_net_write_and_read_count_three_more_completions_than_setup() {
 
 /// 書き手のない `Net` のストリームの期限付きの読みは、期限が、読めるようになるのを待つ操作に当たり、その取り消しの
 /// 完了1つで終わる。buffer を貸す操作は出さない。期限は時間の輪に1つ載り、再開は取り消しでなく `None` である
-/// (docs/spec/vm.md の「`RunStats`」)。
+/// (docs/spec/scheduler.md の「`RunStats`」)。
 #[test]
 fn a_timed_out_net_read_counts_one_completion_and_one_timer() {
     let (_, setup) = connected_stats(
@@ -189,7 +189,7 @@ fn a_timed_out_net_read_counts_one_completion_and_one_timer() {
 }
 
 /// ストリームの buffer にもう1行ある `Net.read_line` は、driver の操作を出さずに受け付けの時点で終わるので、完了を
-/// 受けない。待ちは、すぐ再開する待ちとして1回数える (docs/spec/vm.md の「`RunStats`」)。
+/// 受けない。待ちは、すぐ再開する待ちとして1回数える (docs/spec/scheduler.md の「`RunStats`」)。
 #[test]
 fn a_buffered_read_line_counts_no_completion() {
     let (_, one) = connected_stats(
@@ -450,7 +450,7 @@ main () =
 
 /// 受けの記録がリスナーを持ったまま、本体の`exit`でrunが終わる。`exit`はrunを捨てるので片付けはなく、登録表は記録の
 /// 語に触れずに落ち、リスナーの物体は回復が古いヒープと一緒に捨てる。それでもrunは終了コードを持って終わり、
-/// `Machine`は閉じられる。接続する者はいないので、`took`は出ない (docs/spec/vm.mdの「誤り、止めること、終わり」)。
+/// `Machine`は閉じられる。接続する者はいないので、`took`は出ない (docs/spec/scheduler.mdの「誤り、止めること、終わり」)。
 #[test]
 fn an_op_record_left_at_an_exit_does_not_leak() {
     let src = "\
@@ -578,7 +578,7 @@ impl IoDriver for Recorder {
 /// 1つのタスクが自分で待ち受け、接続し、受け、書いて読む。テストの driver はどれも受け付けの時点で終えるので、
 /// 待ちはどれも速い道で続け、driver の `wait` も `completions` も呼ばない。`parks` は `io_wait` の呼び出しの数で、
 /// `completions` は終わった操作の数である。読みは buffer に空きがあるので、その空きを貸す読みを1つだけ出す
-/// (docs/spec/vm.md の「`RunStats`」)。
+/// (docs/spec/scheduler.md の「`RunStats`」)。
 #[test]
 fn one_task_of_finished_ops_never_waits_on_the_driver() {
     let src = "\
@@ -732,7 +732,7 @@ main () =
 /// 書きに渡す。共有の形は、返った buffer を捨て、引数で持ち続ける同じ buffer を毎回書くので、書く buffer にはいつも
 /// もう1つの参照がある。書きは一意を求めないので、往復ごとの確保の数と写したバイトの数は2つの形で同じになる。書きが
 /// 一意でない buffer を写すと、共有の形だけ往復ごとに確保と写しが増える。読みの buffer は `Bytes.with_capacity` で作り、
-/// 4 バイトの返事を1回の読みで受ける (docs/spec/stdlib.md の「`Std.Net`」、docs/spec/vm.md の「操作の記録」)。
+/// 4 バイトの返事を1回の読みで受ける (docs/spec/stdlib.md の「`Std.Net`」、docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn write_bytes_returns_the_same_buffer() {
     let counts = |rounds: u64, shared: bool| {
@@ -786,7 +786,7 @@ main () =
 }
 
 /// 2つのタスクが 20 往復の echo をする。操作が受け付けで終わるかは順で変わるが、`parks` は `io_wait` の呼び出しの数、
-/// `completions` は終わった操作の数なので、どの seed でも同じである (docs/spec/vm.md の「`RunStats`」)。
+/// `completions` は終わった操作の数なので、どの seed でも同じである (docs/spec/scheduler.md の「`RunStats`」)。
 #[test]
 fn echo_counts_do_not_depend_on_the_seed() {
     let src = "\
@@ -888,7 +888,7 @@ fn a_fast_path_loop_yields_to_another_task_under_sequential() {
 
 /// 速い道だけで回るタスクも、取り消すと次の `io_wait` で止まる。タスクは予算の 128 回の `io_wait` (64 周) で譲り、
 /// その間に取り消される。譲った後は待っていた読みの結果を受け取って周を終え、次の書きの前の取り消しの地点で投げる。
-/// 取り消しの後に終える操作は高々1つである (docs/spec/vm.md の「取り消しの届け方」)。
+/// 取り消しの後に終える操作は高々1つである (docs/spec/tasks.md の「取り消しの届け方」)。
 #[test]
 fn a_cancelled_fast_path_loop_stops_at_its_next_wait() {
     let src = format!(
@@ -971,7 +971,7 @@ spin_checked n buf a b =
 /// 操作の予算を使い切った終わった操作の待ちは、保留の操作があれば OS を1回見る。走れるタスクがなければ譲らずに
 /// 続け、待ちは譲るときと同じく1つ数える。受けを待つタスクが保留の操作を持つ間に、本体が速い道だけで `n` 周回る。
 /// 63 周の待ちは 126 回で予算が残り、64 周の 128 回目で使い切る。64 周の run だけ `wait` が1回多く、`parks` は
-/// 1周につき2つずつ増える (docs/spec/stdlib.md の「操作の予算」、docs/spec/vm.md の「時計と driver」)。
+/// 1周につき2つずつ増える (docs/spec/stdlib.md の「操作の予算」、docs/spec/io.md の「時計と driver」)。
 #[test]
 fn a_spent_budget_looks_at_the_os_and_goes_on_alone() {
     let run = |n: u32| {
@@ -1086,7 +1086,7 @@ fn run_to_close<M: eml_rt::Mode>(mut machine: Machine<M>, program: &eml_lir::Tru
 }
 
 /// 一意で空きが 8 バイト以上ある buffer の読みは、読めるようになるのを待つ操作を出さず、空きを貸す読みだけを出す。
-/// 速いモードでは貸す道が検査の誤りでなく前提に頼るので、両方のモードで流す (docs/spec/vm.md の「操作の記録」)。
+/// 速いモードでは貸す道が検査の誤りでなく前提に頼るので、両方のモードで流す (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn a_read_into_room_does_not_probe() {
     for (out, log) in [
@@ -1100,7 +1100,7 @@ fn a_read_into_room_does_not_probe() {
 }
 
 /// `Bytes.of_string "> "` の空きは、確保器が長さを語に切り上げた 8 バイトより少ない余りだけである。そのため読みは、
-/// 読めるようになるのを待ってから、広げた buffer の 65 536 バイトを貸す (docs/spec/vm.md の「操作の記録」)。
+/// 読めるようになるのを待ってから、広げた buffer の 65 536 バイトを貸す (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn a_read_into_word_slack_probes_first() {
     let (out, log) = read_into("Bytes.of_string \"> \"");
@@ -1109,7 +1109,7 @@ fn a_read_into_word_slack_probes_first() {
     assert_eq!(log.lent, [65_536]);
 }
 
-/// 空の `Bytes` の読みは、読めるようになるのを待ってから読む (docs/spec/vm.md の「操作の記録」)。
+/// 空の `Bytes` の読みは、読めるようになるのを待ってから読む (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn a_read_into_empty_bytes_probes_first() {
     let (out, log) = read_into("Bytes.empty ()");
@@ -1118,7 +1118,7 @@ fn a_read_into_empty_bytes_probes_first() {
 }
 
 /// 相手が書いた後の読みでは、読めるようになるのを待つ操作が受け付けで終わり、その場で続けて出した読みも受け付けで
-/// 終わる。driver を待たずにバイトが返る (docs/spec/vm.md の「操作の記録」)。
+/// 終わる。driver を待たずにバイトが返る (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn a_probe_done_at_submit_reads_at_once() {
     let (out, log) = read_into("Bytes.empty ()");
@@ -1148,7 +1148,7 @@ fn run_on(src: &str, workers: usize, config: RunConfig) -> (String, eml_vm::Fini
 
 /// worker 1 に置いたタスクの受けと読みは、driver を持つ worker 0 が受け付けて結果を置き、持ち主の worker 1 が当てる。
 /// 仮想の時計の run の driver は worker 0 だけが持つので、読めたことが転送の道を通ったことを示す
-/// (docs/spec/vm.md の「時計と driver」)。
+/// (docs/spec/io.md の「時計と driver」)。
 #[test]
 fn a_forwarded_submit_is_settled_by_its_host() {
     let src = "\
@@ -1245,7 +1245,7 @@ main () =
 
 /// 本物の時計で、worker 1 に置いたクライアントが自分の driver で接続し、書いて閉じたストリームを、worker 0 のサーバーが
 /// EOF まで読む。落とした worker 1 はそのストリームの host なので、空きで自分の driver に眠るときに閉じる
-/// (docs/spec/vm.md の「時計と driver」)。3 秒は止まりの見張りで、時間は確かめない。
+/// (docs/spec/io.md の「時計と driver」)。3 秒は止まりの見張りで、時間は確かめない。
 #[test]
 fn a_stream_closed_on_worker_1_reaches_its_peer() {
     let src = "\
@@ -1291,7 +1291,7 @@ main () =
 }
 
 /// 本物の時計で、worker 1 に置いたタスクが worker 0 のリスナーで受けたストリームは、最初に書いた worker 1 の driver に
-/// 縛られ、worker 1 が書いて閉じると、worker 0 の相手が EOF まで読む (docs/spec/vm.md の「操作の記録」)。落とした
+/// 縛られ、worker 1 が書いて閉じると、worker 0 の相手が EOF まで読む (docs/spec/tasks.md の「操作の記録」)。落とした
 /// worker が host でないときの起こしは `a_stream_bound_on_worker_0_and_closed_on_worker_1_wakes_its_host` が確かめる。
 /// 3 秒は止まりの見張りで、時間は確かめない。
 #[test]
@@ -1339,7 +1339,7 @@ main () =
 
 /// 本物の時計で、worker 0の根のタスク(`main`)が接続して書き、自分で閉じたストリームを、worker 1に置いたサーバーが
 /// EOFまで読む。閉じた後の根は待たずに計算し、回るたびに`Async.yield_now`を呼ぶので、worker 0はdriverで眠らない。
-/// 閉じたことはhostの次の切り替えの集める地点で相手に届く (docs/spec/vm.mdの「時計と driver」)。計算を終わらせる旗は
+/// 閉じたことはhostの次の切り替えの集める地点で相手に届く (docs/spec/io.mdの「時計と driver」)。計算を終わらせる旗は
 /// サーバーが立てる。3秒は止まりの見張りで、時間は確かめない。
 #[test]
 fn a_stream_closed_by_its_busy_host_reaches_its_peer_on_worker_1() {
@@ -1408,7 +1408,7 @@ main () =
 
 /// 本物の時計で、worker 1 に置いたクライアントが自分の driver で接続し、worker 0 の `main` が受けて返したバイトを読む。
 /// 各 worker が自分の driver を持つので、クライアントの接続と読み書きは worker 1 が、受けと読み書きは worker 0 が driver に
-/// 出す (docs/spec/vm.md の「時計と driver」)。3 秒は止まりの見張りで、時間は確かめない。
+/// 出す (docs/spec/io.md の「時計と driver」)。3 秒は止まりの見張りで、時間は確かめない。
 #[test]
 fn an_echo_between_two_workers_completes() {
     let src = "\
@@ -1459,7 +1459,7 @@ main () =
 
 /// 本物の時計で、worker 0 のリスナーで受けたストリームを worker 1 に置いたタスクが読んで返す。受けたストリームは縛らずに
 /// 渡り、最初に読んだ worker 1 の driver に取り込まれるので、読み書きは worker 1 が自分の driver に出す
-/// (docs/spec/vm.md の「操作の記録」)。どの worker が host かは `cells` の単体テストが確かめる。3 秒は止まりの見張りで、
+/// (docs/spec/tasks.md の「操作の記録」)。どの worker が host かは `cells` の単体テストが確かめる。3 秒は止まりの見張りで、
 /// 時間は確かめない。
 #[test]
 fn an_accepted_stream_is_used_on_the_worker_of_its_first_task() {
@@ -1511,7 +1511,7 @@ main () =
 
 /// 本物の時計で、worker 0が受けて設定したストリームはworker 0のdriverに縛られる。それを持たせてworker 1に置いた
 /// タスクが書いて閉じると、worker 0の相手がEOFまで読む。ハンドルを落としたworker 1が、driverの待ちで眠るhostの
-/// worker 0を起こすためである (docs/spec/vm.mdの「操作の記録」)。普通の方針で流す。閉じるのは、
+/// worker 0を起こすためである (docs/spec/tasks.mdの「操作の記録」)。普通の方針で流す。閉じるのは、
 /// 落としたworkerの次の集める地点まで遅れうる。3秒は止まりの見張りで、時間は確かめない。
 #[test]
 fn a_stream_bound_on_worker_0_and_closed_on_worker_1_wakes_its_host() {
@@ -1558,7 +1558,7 @@ main () =
 }
 
 /// 本物の時計で、受けたストリームを操作を出さずに閉じると、まだどの driver にも取り込んでいないソケットをその場で閉じ、
-/// 相手が EOF を読む。worker 1 に置いたタスクが受けて閉じる (docs/spec/vm.md の「操作の記録」)。3 秒は止まりの
+/// 相手が EOF を読む。worker 1 に置いたタスクが受けて閉じる (docs/spec/tasks.md の「操作の記録」)。3 秒は止まりの
 /// 見張りで、時間は確かめない。
 #[test]
 fn an_accepted_stream_closed_before_any_op_reaches_its_peer() {
@@ -1606,7 +1606,7 @@ main () =
 }
 
 /// 本物の時計で、受けたまま操作を出していないストリームを持ったまま `exit` で run が終わっても、ヒープを落とすときに
-/// ソケットを閉じ、外の相手が EOF を読む (docs/spec/vm.md の「操作の記録」)。相手はテストのスレッドの std のストリーム
+/// ソケットを閉じ、外の相手が EOF を読む (docs/spec/tasks.md の「操作の記録」)。相手はテストのスレッドの std のストリーム
 /// で、待ち受けはポート 0 で行い、プログラムが標準エラーに書いたポートへ繋ぐ。3 秒は止まりの見張りで、時間は確かめない。
 #[test]
 fn an_accepted_stream_left_at_an_exit_is_closed() {
@@ -1805,7 +1805,7 @@ fn run_on_watch(src: &str, driver: FileWatch) -> String {
 
 /// `Stream.create` の `io_wait` で待つ間に取り消されたタスクの記録も、取り込みの完了からストリームを作る。包みの
 /// `finish` がそれを落とし、ファイルは bin を通して閉じるので、`quiesce` の後のテストの driver にファイルは残らない
-/// (docs/spec/vm.md の「操作の記録」、docs/spec/stdlib.md の「`Std.Stream`」)。
+/// (docs/spec/tasks.md の「操作の記録」、docs/spec/stdlib.md の「`Std.Stream`」)。
 #[test]
 fn an_open_cancelled_while_it_waits_closes_its_file() {
     let src = "\
@@ -1937,7 +1937,7 @@ fn run_exec(src: &str, workers: usize, sched: Sched) -> (String, Finished) {
 }
 
 /// worker 0 が起動した子の pipe の端を、ほかの worker に置いたタスクが使う。端は縛らずに子が持ち、最初に操作を出した
-/// worker の driver が取り込む (docs/spec/vm.md の「時計と driver」)。
+/// worker の driver が取り込む (docs/spec/io.md の「時計と driver」)。
 #[test]
 fn a_child_pipe_is_adopted_by_another_worker() {
     let src = "\
@@ -1974,7 +1974,7 @@ main () =
 }
 
 /// worker 2に置いたタスクが子を待つ。タスクは自分のworkerから動かないので、`Wait`の記録の持ち主はhostのままである
-/// (docs/spec/vm.mdの「`Async`のタスク」)。
+/// (docs/spec/tasks.mdの「`Async`のタスク」)。
 #[test]
 fn a_wait_from_a_task_placed_on_worker_2_ends() {
     let src = "\
