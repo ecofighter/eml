@@ -576,9 +576,8 @@ fn main() -> unit {{
     #[test]
     fn recursion_through_par_stops_at_the_worker_stack() {
         for (left, right) in [("again", "two"), ("one", "again")] {
-            let (_, error) = run_deep(
-                &format!(
-                    "\
+            let program = program(&with_prelude(&format!(
+                "\
 fn main() -> unit {{
   let t.0: tobj = call again(())
   tail call show_pair(t.0)
@@ -587,17 +586,24 @@ fn again(p.0: unit) -> tobj {{
   let t.1: obj = par (,) #0(&{left}, &{right})
   return t.1
 }}
-"
-                ),
-                Sched::Sequential,
-            );
-            // 上限に当たる関数は、いちばん深い段で先に呼ばれる子とスタックの余裕で決まるので、名前は決め打ちしない
-            assert!(
-                [left, right]
-                    .map(|function| format!("the call depth limit is exceeded in `{function}`"))
-                    .contains(&error),
-                "{left}, {right}: {error}"
-            );
+{DEEP}"
+            )));
+            // 上限に当たる関数は、いちばん深い段で先に呼ばれる子とスタックの余裕で決まり、モードでもフレームの大きさが
+            // 違うので、名前は決め打ちせず、2つのモードの一致も求めない
+            for debug_heap in [true, false] {
+                let config = RunConfig::default()
+                    .with_debug_heap(debug_heap)
+                    .with_sched(Sched::Sequential);
+                let (out, result) = run_shallow(&program, &config);
+                let error = error_text(result.map(|_| ()));
+                assert_eq!(out, "", "{left}, {right}, {debug_heap}");
+                assert!(
+                    [left, right]
+                        .map(|function| format!("the call depth limit is exceeded in `{function}`"))
+                        .contains(&error),
+                    "{left}, {right}, {debug_heap}: {error}"
+                );
+            }
         }
     }
 
