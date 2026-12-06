@@ -306,14 +306,12 @@ fn on_a_started_thread(engine: Engine, gui: GuiChoice) -> bool {
 /// runの手順が、worker 0を始めた後にそのスレッドで2つを塞ぐ (docs/spec/runtime.mdの「runの手順」)。始めたスレッドの
 /// panicは、塞ぎを戻した後に最初のスレッドでもう一度起こし、runが最初のスレッドで動いたときと同じ終わり方にする。
 fn on_the_run_thread<T: Send>(run: impl FnOnce() -> T + Send) -> std::io::Result<T> {
-    std::thread::scope(|scope| {
-        let builder = std::thread::Builder::new()
-            .name("eml-run".into())
-            .stack_size(eml_native::Options::default().stack);
+    eml_io::thread_scope(|threads| {
         // 始めたスレッドは、最初のスレッドが2つを塞ぐまで何も動かさない。始める前に塞ぐと、新しいスレッドとそれが
         // 始めるworker 0が塞ぎを受け継ぐ。動き出してから塞ぐと、runの間にシグナルが最初のスレッドへ行きうる
         let (open, gate) = std::sync::mpsc::channel::<()>();
-        let thread = builder.spawn_scoped(scope, move || {
+        let stack = eml_native::Options::default().stack;
+        let thread = threads.spawn("eml-run".into(), Some(stack), false, move || {
             let _ = gate.recv();
             run()
         })?;

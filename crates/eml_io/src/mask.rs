@@ -170,7 +170,7 @@ fn repost(signals: &[libc::c_int]) {
 }
 
 /// 今のスレッドでSIGINTとSIGTERMを塞ぎ、戻さない。unixでないOSとMiriでは何もしない。
-fn block_for_good() {
+pub(crate) fn block_for_good() {
     #[cfg(all(unix, not(miri)))]
     block(&SIGNALS);
 }

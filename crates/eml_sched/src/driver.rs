@@ -158,6 +158,10 @@ where
     eml_io::spawn_scoped_masked(scope, builder, body)
 }
 
+/// runのスレッドを始めるscopeと、それが始めたスレッド。大きさを指定したスタックは、Linuxではコミットに数えない予約
+/// になる (docs/spec/runtime.mdの「runの手順」)。
+pub(crate) use eml_io::{Thread, Threads, thread_scope};
+
 /// 分かれた席のrunで、呼ぶスレッドがSIGINTとSIGTERMを塞ぐguard。落とすと、スレッドは前の塞ぎに戻る。
 pub(crate) type MaskGuard = eml_io::Masked;
 

@@ -521,6 +521,86 @@ fn the_worker_stack_is_reserved() {
     assert!(argv[0] >= 32 << 20, "recursed only {} bytes deep", argv[0]);
 }
 
+/// 自分のスタックポインタを含む`/proc/self/smaps`の写しを読み、その大きさ、すぐ下の写しが`---p`か、`VmFlags`が
+/// `nr`を持ち`ac`を持たないかを`argv`に書く。runが終わるとスタックは外れるので、項の中で読む。
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn note_stack_mapping(
+    _ctx: *mut std::ffi::c_void,
+    _entry: *const u8,
+    argv: *mut u64,
+) {
+    let sp = stack_pointer();
+    let text = std::fs::read_to_string("/proc/self/smaps").unwrap_or_default();
+    // (先頭, 終わり, 権限, VmFlags)
+    let mut maps: Vec<(usize, usize, String, Vec<String>)> = Vec::new();
+    for line in text.lines() {
+        let mut words = line.split_whitespace();
+        let first = words.next().unwrap_or("");
+        if let Some((start, end)) = first.split_once('-')
+            && let (Ok(start), Ok(end)) = (
+                usize::from_str_radix(start, 16),
+                usize::from_str_radix(end, 16),
+            )
+        {
+            let perms = words.next().unwrap_or("").to_string();
+            maps.push((start, end, perms, Vec::new()));
+        } else if first == "VmFlags:"
+            && let Some(map) = maps.last_mut()
+        {
+            map.3 = words.map(str::to_string).collect();
+        }
+    }
+    let Some(at) = maps.iter().position(|m| m.0 <= sp && sp < m.1) else {
+        return;
+    };
+    let (start, end, _, flags) = &maps[at];
+    let guarded = maps.iter().any(|m| m.1 == *start && m.2 == "---p");
+    let uncharged = flags.iter().any(|f| f == "nr") && !flags.iter().any(|f| f == "ac");
+    unsafe {
+        *argv = (end - start) as u64;
+        *argv.add(1) = u64::from(guarded);
+        *argv.add(2) = u64::from(uncharged);
+    }
+}
+
+/// runが始めるworkerのスレッドのスタックは、それぞれ自分の写しで、下にガードを持ち、コミットに数えない。数えると、
+/// workerの多いプロセスのforkが`ENOMEM`で失敗しうる (docs/spec/native.mdの「安全点」)。2つのworkerを始める分かれた
+/// 席のrunで、worker 0の項が自分のスタックを読む。印とガードは大きさによらないので、厳しいovercommitや小さい
+/// `ulimit -v`でも始められる64 MiBのスタックで流す。
+#[cfg(target_os = "linux")]
+#[test]
+fn a_started_worker_stack_is_reserved_without_a_charge() {
+    let mut argv = [0u64; 3];
+    let options = Options {
+        stack: 64 << 20,
+        ..Options::default()
+    };
+    let config = separate().with_control(Arc::new(eml_rt::Control::new(eml_rt::Limits {
+        workers: 2,
+        ..eml_rt::Limits::default()
+    })));
+    run_seated(
+        &empty(),
+        note_stack_mapping,
+        &mut argv,
+        false,
+        options,
+        &config,
+    )
+    .unwrap();
+    let strict = std::fs::read_to_string("/proc/sys/vm/overcommit_memory")
+        .is_ok_and(|mode| mode.trim() == "2");
+    let (size, guarded, uncharged) = (argv[0] as usize, argv[1], argv[2]);
+    assert!(
+        size > 0 && size <= options.stack,
+        "a stack mapping of {size} bytes"
+    );
+    assert_eq!(guarded, 1, "no PROT_NONE mapping right below the stack");
+    if !strict {
+        assert_eq!(uncharged, 1, "the stack is charged to the commit limit");
+    }
+}
+
 mod fatal {
     use eml_nrt::worker::{At, record};
     use eml_nrt::{FATAL_RECORDED, Fatal};

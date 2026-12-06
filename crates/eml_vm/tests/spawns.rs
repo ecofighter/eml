@@ -11,20 +11,24 @@ use std::path::Path;
 const CRATES: &[&str] = &["eml_vm", "eml_io", "eml_cli"];
 
 /// 所の一覧。`command`は子のプロセスを作り、`backend`は`spawn_masked`で作るbackendの関数を呼ぶ。`mask.rs`の2つは
-/// 塞ぐスレッドを作る関数の中身で、`lib.rs`の1つは塞がないworker 0である。`eml_cli`の`main.rs`の1つは、ネイティブの
-/// runを呼ぶスレッドを塞がずに始める。`Masked::new`は呼んだスレッドを塞ぐ。`eml_vm`の`lib.rs`でworker 0を待つスレッドと、
+/// 塞ぐスレッドを作る関数の中身で、`lib.rs`の1つは塞がないworker 0である。`eml_io`の`threads.rs`の2つは、runの
+/// スレッドを始めるscopeの中身で、stdのスレッドと、自分で写したスタックのスレッドを作る。塞ぐかは呼ぶ側が渡す。
+/// `eml_cli`の`main.rs`の1つは、ネイティブのrunを呼ぶスレッドをそのscopeで塞がずに始める。`Masked::new`は呼んだ
+/// スレッドを塞ぐ。`eml_vm`の`lib.rs`でworker 0を待つスレッドと、
 /// `eml_cli`の`main.rs`のCのライブラリのつなぎと、runを呼ぶスレッドを待つ最初のスレッドがそれである。
 /// ネイティブのrunの呼ぶスレッドは、`eml_sched`のrunの手順が自分で塞ぐ。`Unmasked::new`は、Hostが子を作る間、呼んだスレッドの塞ぎを外す。`eml_vm`の`hosts.rs`の1つは`CaptureHost`の呼び出しで、
 /// `eml_io`の`hosts.rs`の1つは`script_host`と`stdio_host`が`with_around_spawn`に渡す関数の中身であり、渡す所も数える。
 const EXPECTED: &[(&str, &str, usize)] = &[
     ("eml_cli/src/main.rs", "Masked::new", 2),
-    ("eml_cli/src/main.rs", "builder.spawn_scoped", 1),
+    ("eml_cli/src/main.rs", "threads.spawn", 1),
     ("eml_io/src/driver/pool.rs", "backend.spawn", 1),
     ("eml_io/src/driver/resolve.rs", "backend.spawn", 1),
     ("eml_io/src/hosts.rs", "Unmasked::new", 1),
     ("eml_io/src/hosts.rs", "with_around_spawn", 2),
     ("eml_io/src/mask.rs", "builder.spawn", 1),
     ("eml_io/src/mask.rs", "builder.spawn_scoped", 1),
+    ("eml_io/src/threads.rs", "builder.spawn_scoped", 1),
+    ("eml_io/src/threads.rs", "own.spawn", 1),
     ("eml_vm/src/hosts.rs", "command.spawn", 1),
     ("eml_vm/src/hosts.rs", "Unmasked::new", 1),
     ("eml_vm/src/lib.rs", "Masked::new", 1),

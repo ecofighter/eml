@@ -26,6 +26,7 @@ const FILES: &[(&str, &str)] = &[
     ("sys/kqueue.rs", include_str!("sys/kqueue.rs")),
     ("sys/iocp.rs", include_str!("sys/iocp.rs")),
     ("test.rs", include_str!("test.rs")),
+    ("threads.rs", include_str!("threads.rs")),
     ("test/net.rs", include_str!("test/net.rs")),
     ("test/tls.rs", include_str!("test/tls.rs")),
 ];
@@ -37,6 +38,7 @@ const SKIPPED: &[&str] = &["trust.rs"];
 const UNSAFE_FILES: &[&str] = &[
     "mask.rs",
     "test.rs",
+    "threads.rs",
     "sys/unix.rs",
     "sys/epoll.rs",
     "sys/kqueue.rs",

@@ -7,7 +7,7 @@ use std::mem::{self, ManuallyDrop};
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar};
-use std::thread::{self, Builder, Scope, ScopedJoinHandle};
+use std::thread::{Builder, ScopedJoinHandle};
 
 use eml_rt::{Control, HostRef, IoDriver, IoWaker, Owners};
 
@@ -16,7 +16,7 @@ use crate::config::{RunConfig, Seat};
 use crate::core::WorkerCore;
 use crate::doorbell::Doorbell;
 use crate::drive::{Loop, drive};
-use crate::driver::{self, MaskGuard, RunClock};
+use crate::driver::{self, MaskGuard, RunClock, Threads};
 use crate::error::{KEPT_PENDING, RunFault};
 use crate::exec::{Env, Exec, Halt, Place, Workers};
 use crate::monitor::{self, Watch};
@@ -119,7 +119,7 @@ struct Shell<'s> {
 }
 
 /// 始めたworkerのスレッド。`Retired`を返すか、門が始めないと言ったときは何も返さない。
-type Thread<'scope, R> = ScopedJoinHandle<'scope, Option<ManuallyDrop<R>>>;
+type Thread<'scope, R> = driver::Thread<'scope, Option<ManuallyDrop<R>>>;
 
 /// 呼ぶスレッドがjoinするスレッドと、joinして受け取った`Retired`で、どれも`ManuallyDrop`の中にある。届くのは呼ぶスレッ
 /// ドだけである。
@@ -257,9 +257,9 @@ pub unsafe fn run<W: Workers>(workers: &W, start: Start<'_>) -> Outcome<W::Retir
     }
     let injected = RefCell::new(injected);
     // SAFETY: この関数の`# Safety`による。ここは呼ぶスレッドである。
-    let mut outcome = thread::scope(|scope| unsafe {
+    let mut outcome = driver::thread_scope(|threads| unsafe {
         calling_thread(
-            workers, &shell, scope, owners, host, &stacks, &parking, &injected,
+            workers, &shell, threads, owners, host, &stacks, &parking, &injected,
         )
     });
     // 渡されたdriverがまだここにあるのは、`own_worker`に届かなかった道だけである。`own_worker`はfactoryが核を受け取る
@@ -337,7 +337,7 @@ type Injected = RefCell<Option<Box<dyn IoDriver>>>;
 unsafe fn calling_thread<'scope, 'env, W: Workers>(
     workers: &'env W,
     shell: &'env Shell<'env>,
-    scope: &'scope Scope<'scope, 'env>,
+    threads: &Threads<'scope, 'env>,
     owners: &'env Owners,
     host: &'env HostRef,
     stacks: &[(u32, Option<usize>)],
@@ -352,7 +352,7 @@ unsafe fn calling_thread<'scope, 'env, W: Workers>(
     };
     let started = catch(|| {
         // SAFETY: この関数の`# Safety`による。
-        unsafe { start_threads(scope, workers, shell, owners, host, stacks, &joins) }
+        unsafe { start_threads(threads, workers, shell, owners, host, stacks, &joins) }
     });
     let Some(true) = started else {
         return unstarted(shell, joins, parking, started.is_none());
@@ -390,7 +390,7 @@ unsafe fn calling_thread<'scope, 'env, W: Workers>(
 /// # Safety
 /// `run`と同じ。
 unsafe fn start_threads<'scope, 'env, W: Workers>(
-    scope: &'scope Scope<'scope, 'env>,
+    threads: &Threads<'scope, 'env>,
     workers: &'env W,
     shell: &'env Shell<'env>,
     owners: &'env Owners,
@@ -399,18 +399,9 @@ unsafe fn start_threads<'scope, 'env, W: Workers>(
     joins: &Joins<'scope, W::Retired>,
 ) -> bool {
     for &(k, stack) in stacks {
-        let builder = Builder::new().name(format!("eml-worker-{k}"));
-        let builder = match stack {
-            Some(size) => builder.stack_size(size),
-            None => builder,
-        };
         // SAFETY: `run`の`# Safety`による。スレッドはworker `k`のもので、門が開くまでfactoryを呼ばない。
         let body = move || unsafe { peer(workers, shell, owners, host, k) };
-        let spawned = match k {
-            0 => builder.spawn_scoped(scope, body),
-            _ => driver::spawn_masked(scope, builder, body),
-        };
-        match spawned {
+        match threads.spawn(format!("eml-worker-{k}"), stack, k != 0, body) {
             Ok(handle) => {
                 joins.handles.borrow_mut().push((k, handle));
                 if k == 0 {
@@ -424,7 +415,7 @@ unsafe fn start_threads<'scope, 'env, W: Workers>(
         let builder = Builder::new()
             .name("eml-monitor".to_string())
             .stack_size(monitor::STACK);
-        match driver::spawn_masked(scope, builder, move || watched(shell)) {
+        match driver::spawn_masked(threads.std(), builder, move || watched(shell)) {
             Ok(thread) => {
                 *joins.monitor.borrow_mut() = Some(Monitor {
                     watch: watch.clone(),

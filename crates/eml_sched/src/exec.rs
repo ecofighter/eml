@@ -140,8 +140,9 @@ pub trait Workers: Sync {
     /// `place`のworkerの方針。そのworkerのスレッドで作る。
     fn policy(&self, place: Place) -> <Self::Exec as Exec>::P;
 
-    /// runが始める、`place`のworkerのスレッドのスタックの大きさ。`None`はプラットフォームの既定である。どのスレッドも始
-    /// まる前に、呼ぶスレッドで呼ぶ。
+    /// runが始める、`place`のworkerのスレッドのスタックに予約するバイト数。ページは使うにつれて確定し、Linuxでも予約は
+    /// コミットに数えない (docs/spec/native.mdの「安全点」)。`None`はプラットフォームの既定である。どのスレッドも始まる前
+    /// に、呼ぶスレッドで呼ぶ。
     fn stack(&self, _place: Place) -> Option<usize> {
         None
     }
