@@ -482,10 +482,10 @@ fn a_join_wait_sees_memory() {
             let control = ctx.heap().control().clone();
             while control.stop_bits() & Control::MEMORY == 0 {
                 // SAFETY: このファイルの頭の約束による。止まったrunの語は放さない。
-                let _kept = unsafe { ctx.heap_mut() }.alloc_data(0, 0, 1 << 18, false);
+                let _kept = unsafe { ctx.heap_mut() }.alloc_data(0, 0, 1 << 16, false);
             }
         };
-        let (outcome, got, _) = a_waiter_on(seat, 2 << 20, &charge);
+        let (outcome, got, _) = a_waiter_on(seat, 1 << 19, &charge);
         assert_eq!(got, Some(Stop::MemoryLimit), "the waiter on {seat:?}");
         assert_eq!(
             outcome.stop,

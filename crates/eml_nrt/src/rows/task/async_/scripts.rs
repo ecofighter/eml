@@ -159,6 +159,7 @@ mod root {
                 kind,
                 outcome: None,
                 hold: None,
+                rooted: false,
             };
             // SAFETY: 筋書きは、ループが開いた項の中で、その項のworkerの核と`Ctx`で行を呼び、即値か、項のヒープに作った
             // 物体か、行が返した語だけを渡す
@@ -305,6 +306,7 @@ mod root {
                 kind,
                 outcome: None,
                 hold: None,
+                rooted: false,
             };
             // SAFETY: 筋書きは、ループが開いた項の中で、その項のworkerの核と`Ctx`で行を呼び、即値か、項のヒープに作った
             // 物体か、行が返した語だけを渡す
@@ -468,6 +470,7 @@ mod root {
                 kind,
                 outcome: None,
                 hold: None,
+                rooted: false,
             };
             // SAFETY: 筋書きは、ループが開いた項の中で、その項のworkerの核と`Ctx`で行を呼び、即値か、項のヒープに作った
             // 物体か、行が返した語だけを渡す

@@ -1678,6 +1678,158 @@ fn a_release() {
 }
 
 #[test]
+fn an_exit_point_drops_its_live_token() {
+    // `exit`の地点は、生きているtokenを通って巻き戻す。地点の冷たいブロックは、token `r.5`に`eml_rt_drop_token`を、
+    // `x.3`と`y.4`に`eml_rt_decref`を呼ぶ (docs/spec/native.mdの「巻き戻しの地点」)。`exit`のrunは終わりの検査を
+    // しないので、tokenを手放すことは、runでなくこの固定が確かめる
+    let text = "\
+layout P { P(obj, obj) }
+fn main() -> unit {
+  let a.0: obj = const \"1\"
+  let b.1: obj = const \"2\"
+  let p.2: obj = con P #0(a.0, b.1)
+  unpack p.2 P #0(x.3: obj, y.4: obj)
+  let r.5: token = release p.2 P #0(x.3, y.4)
+  let z.6: unit = extern Prelude.exit(3)
+  let q.7: obj = con P #0(y.4, x.3) reuse r.5
+  decref q.7
+  return z.6
+}
+";
+    insta::assert_snapshot!(clif(text, "main"), @"
+    function %f:main(i64) -> i64 tail {
+        gv0 = symbol colocated %s:1
+        gv1 = symbol colocated %s:2
+        gv2 = symbol colocated %k:11
+        sig0 = (i64) -> i64 tail
+        sig1 = (i64, i64, i64) -> i64 tail
+        sig2 = (i64, i64, i64, i64, i64) -> i64 c
+        sig3 = (i64, i64, i64, i64) c
+        sig4 = (i64, i64) c
+        sig5 = (i64, i64) c
+        sig6 = (i64, i64) c
+        sig7 = (i64, i64, i64, i64, i64, i64) -> i64 c
+        sig8 = (i64, i64) c
+        fn0 = colocated %f:main sig0
+        fn1 = colocated %eml$raise sig1
+        fn2 = %eml_rt_alloc_data sig2
+        fn3 = %eml_rt_release sig3
+        fn4 = %eml_x_Exit sig4
+        fn5 = %eml_rt_decref sig5
+        fn6 = %eml_rt_drop_token sig6
+        fn7 = %eml_rt_con_at sig7
+        fn8 = %eml_rt_decref_slow sig8
+
+    block0(v0: i64):
+        v1 = load.i64 notrap aligned v0+40
+        v2 = load.i32 notrap aligned v1
+        v3 = iconst.i32 0
+        v4 = icmp ne v2, v3  ; v3 = 0
+        v5 = get_stack_pointer.i64 
+        v6 = load.i64 notrap aligned v0+48
+        v7 = icmp ult v5, v6
+        v8 = bor v4, v7
+        brif v8, block1, block3
+
+    block1 cold:
+        v9 = func_addr.i64 fn0
+        v10 = iconst.i64 -9223372036854775806
+        v11 = call fn1(v0, v9, v10)  ; v10 = -9223372036854775806
+        brif v11, block2, block3
+
+    block2 cold:
+        v12 = iconst.i64 1
+        return v12  ; v12 = 1
+
+    block3:
+        v13 = symbol_value.i64 gv0
+        v14 = load.i64 notrap aligned v13
+        v15 = symbol_value.i64 gv1
+        v16 = load.i64 notrap aligned v15
+        v17 = iconst.i64 0
+        v18 = iconst.i64 2
+        v19 = iconst.i64 0
+        v20 = iconst.i64 0
+        v21 = call fn2(v0, v17, v18, v19, v20)  ; v17 = 0, v18 = 2, v19 = 0, v20 = 0
+        store notrap aligned v14, v21+8
+        store notrap aligned v16, v21+16
+        v22 = load.i64 notrap aligned v21+8
+        v23 = load.i64 notrap aligned v21+16
+        v25 = load.i32 notrap aligned v21
+        v26 = iconst.i32 1
+        v27 = icmp eq v25, v26  ; v26 = 1
+        brif v27, block5, block6
+
+    block5:
+        jump block4(v21)
+
+    block6 cold:
+        v28 = symbol_value.i64 gv2
+        v29 = iconst.i64 2
+        call fn3(v0, v21, v28, v29)  ; v29 = 2
+        v30 = iconst.i64 0
+        jump block4(v30)  ; v30 = 0
+
+    block4(v24: i64):
+        v31 = iconst.i64 3
+        call fn4(v0, v31)  ; v31 = 3
+        jump block7
+
+    block7 cold:
+        call fn5(v0, v22)
+        call fn5(v0, v23)
+        call fn6(v0, v24)
+        v32 = iconst.i64 1
+        return v32  ; v32 = 1
+
+    block8:
+        v33 = iconst.i64 1
+        v34 = iconst.i64 0
+        v35 = iconst.i64 2
+        v36 = iconst.i64 0
+        v37 = iconst.i64 0
+        brif.i64 v24, block10, block9
+
+    block9:
+        v39 = call fn2(v0, v34, v35, v36, v37)  ; v34 = 0, v35 = 2, v36 = 0, v37 = 0
+        store.i64 notrap aligned v23, v39+8
+        store.i64 notrap aligned v22, v39+16
+        jump block11(v39)
+
+    block10:
+        v40 = call fn7(v0, v24, v34, v35, v36, v37)  ; v34 = 0, v35 = 2, v36 = 0, v37 = 0
+        store.i64 notrap aligned v23, v40+8
+        store.i64 notrap aligned v22, v40+16
+        jump block11(v40)
+
+    block11(v38: i64):
+        v41 = load.i32 notrap aligned v38
+        v42 = iconst.i32 -2
+        v43 = iadd v41, v42  ; v42 = -2
+        v44 = iconst.i32 0x7fff_fffd
+        v45 = icmp ult v43, v44  ; v44 = 0x7fff_fffd
+        brif v45, block12, block13
+
+    block12:
+        v46 = iconst.i32 -1
+        v47 = iadd.i32 v41, v46  ; v46 = -1
+        store notrap aligned v47, v38
+        jump block15
+
+    block13:
+        brif.i32 v41, block14, block15
+
+    block14 cold:
+        call fn8(v0, v38)
+        jump block15
+
+    block15:
+        return v33  ; v33 = 1
+    }
+    ");
+}
+
+#[test]
 fn keep_bytes_are_read_only_and_not_loaded() {
     // `keep`のバイトは中身で名前を決めた読み取り専用の物で、ローダーは書かないので`Image.data`に行を持たない。物は0を
     // 足して8バイトの倍数かつ8バイト以上にする。生の欄だけの構築子のtokenを作る`release`は何も残さず、走査する語も

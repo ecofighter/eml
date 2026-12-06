@@ -1,15 +1,18 @@
 //! 下ろしたコードの`par` (docs/spec/native.mdの「`par`」)。VMの`par`のテストのうち1つのworkerのものを、手書きのLIRで
-//! ネイティブのコードに流す。右の子がほかのworkerで`job`の`Door`を通って動くテストも置く。JITしたコードを動かすので、
-//! Miriでは流さない。
+//! ネイティブのコードに流す。右の子がほかのworkerで`job`の`Door`を通って動くテストも置く。`fatal::`には、深さの上限を
+//! workerのスタックで起こし、子の誤りの規則 (docs/spec/stdlib.mdの「`Std.Par`」) をネイティブのコードの値で確かめる
+//! テストもある。JITしたコードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
 use std::sync::Arc;
 
-use eml_nrt::{Finished, RunConfig, RuntimeError};
-use eml_rt::{Control, Limits};
+use eml_nrt::{Finished, RunConfig, RunFault, RuntimeError};
+use eml_rt::{Control, Fault, HeapError, Limits};
 use eml_sched::config::Sched;
 use eml_test_support::{Engine, capture, execute_finished};
 
-use crate::common::native::{clif, interrupting_host, program, run_lir};
+use crate::common::native::{
+    clif, interrupting_host, program, run_lir, run_shallow, run_unverified,
+};
 
 /// 組の構築子、`Panic`と`Fail`のエフェクト、`prompt$`とその補助の関数。VMの`par`のテストと同じものである。
 const PRELUDE: &str = "\
@@ -462,6 +465,203 @@ fn set(c.0: int, p.1: unit) -> tobj {
 /// 子の誤り。どれもrunを止める (docs/spec/vm.mdの「`par` の fork と join」)。
 mod fatal {
     use super::*;
+
+    /// 深さの上限で止まる2つの子と、表示してから値を返す子。VMの`par`のテストと同じものである。
+    const DEEP: &str = "\
+fn deep_left(p.0: unit) -> tobj {
+  let t.1: tobj = call deep_left(())
+  return t.1
+}
+fn deep_right(p.0: unit) -> tobj {
+  let t.1: tobj = call deep_right(())
+  return t.1
+}
+fn noisy(p.0: unit) -> tobj {
+  let s.1: obj = const \"left\"
+  let u.2: unit = extern Prelude.println(s.1)
+  let n.3: tobj = box 1
+  return n.3
+}
+";
+
+    /// `main`の後に`DEEP`を足したプログラムを、workerのスタックが浅いrunで、検査モードと速いモードの両方で
+    /// `sched`の方針で流す。2つのモードの出力と誤りの文が同じことを確かめて、それを返す。
+    fn run_deep(main: &str, sched: Sched) -> (String, String) {
+        let program = program(&with_prelude(&format!("{main}{DEEP}")));
+        let [checked, fast] = [true, false].map(|debug_heap| {
+            let config = RunConfig::default()
+                .with_debug_heap(debug_heap)
+                .with_sched(sched);
+            let (out, result) = run_shallow(&program, &config);
+            (out, error_text(result.map(|_| ())))
+        });
+        assert_eq!(checked, fast, "the fast mode ended otherwise");
+        checked
+    }
+
+    /// 子の`evv`は空である。子が行う操作は親のhandlerに届かず、runはevidenceのない誤りで止まる。誤りはランタイムの
+    /// エントリが報告するので、`<native code>`を名指す (docs/spec/native.mdの「VMとの違い」の4)。
+    #[test]
+    fn a_child_operation_finds_no_evidence_of_the_parents_handler() {
+        for (left, right) in [("fail7", "two"), ("one", "fail7")] {
+            let (out, result) = run_par(&format!(
+                "\
+fn main() -> unit {{
+  let t.0: tobj = call with_outer(&body)
+  tail call show_pair(t.0)
+}}
+fn body(p.0: unit) -> tobj {{
+  let t.1: obj = par (,) #0(&{left}, &{right})
+  return t.1
+}}
+"
+            ));
+            assert_eq!(out, "", "{left}, {right}");
+            assert_eq!(
+                error_text(result),
+                "no evidence of the effect is in the evv in `<native code>`",
+                "{left}, {right}"
+            );
+        }
+    }
+
+    /// どちらの子の深さの上限もrunを終わらせる。右の子の誤りでは、短い左の子が先に出力を終える。左の子の誤りはすぐに
+    /// 評価を止めるので、右の子は走らない。右の子の中の`par`の左の子の誤りも、右の子が作った右の子を走らせずにrunを
+    /// 終わらせる。両方の子が失敗するrunは、1つの誤りだけを報告する。workerが1つなら、ネイティブのコードは左の子を
+    /// 先に動かすので、どの方針でもそれは左の子の誤りである (docs/spec/stdlib.mdの「`Std.Par`」)。
+    #[test]
+    fn a_depth_error_in_either_child_ends_the_run() {
+        let right_in_right = "\
+fn main() -> unit {
+  let t.0: obj = par (,) #0(&noisy, &right)
+  tail call show_pair(t.0)
+}
+fn right(p.0: unit) -> tobj {
+  let t.1: obj = par (,) #0(&deep_right, &spin_two)
+  return t.1
+}
+";
+        let pair = |left: &str, right: &str| {
+            format!(
+                "\
+fn main() -> unit {{
+  let t.0: obj = par (,) #0(&{left}, &{right})
+  tail call show_pair(t.0)
+}}
+"
+            )
+        };
+        let cases = [
+            (pair("noisy", "deep_right"), "left\n", "deep_right"),
+            (pair("deep_left", "two"), "", "deep_left"),
+            (right_in_right.to_string(), "left\n", "deep_right"),
+            (pair("deep_left", "deep_right"), "", "deep_left"),
+        ];
+        for (main, out, function) in cases {
+            for sched in [Sched::Sequential, Sched::Seeded(1), Sched::Seeded(2026)] {
+                assert_eq!(
+                    run_deep(&main, sched),
+                    (
+                        out.to_string(),
+                        format!("the call depth limit is exceeded in `{function}`")
+                    ),
+                    "{main}, {sched:?}"
+                );
+            }
+        }
+    }
+
+    /// 右の子の深さはforkした親のスタックの上で数えるので、`par`を通る再帰はどちらの子の側でも深さの上限で止まる
+    /// (docs/spec/stdlib.mdの「`Std.Par`」)。
+    #[test]
+    fn recursion_through_par_stops_at_the_worker_stack() {
+        for (left, right) in [("again", "two"), ("one", "again")] {
+            let (_, error) = run_deep(
+                &format!(
+                    "\
+fn main() -> unit {{
+  let t.0: tobj = call again(())
+  tail call show_pair(t.0)
+}}
+fn again(p.0: unit) -> tobj {{
+  let t.1: obj = par (,) #0(&{left}, &{right})
+  return t.1
+}}
+"
+                ),
+                Sched::Sequential,
+            );
+            assert_eq!(
+                error, "the call depth limit is exceeded in `again`",
+                "{left}, {right}"
+            );
+        }
+    }
+
+    /// 子の実行時エラーは、呼んだ側の`try_panic`に届かない。左の子の`Panic`は`par`が起こし直すはずだが、右の子の
+    /// 深さの上限がその前にrunを終える。`Async`のタスクの中でも、子は上限で`ResourceLimit`を起こさずにrunを終える
+    /// (docs/spec/stdlib.mdの「`Std.Par`」)。2つ目のプログラムは`par`をタスクの中で呼ぶ。
+    #[test]
+    fn a_childs_depth_error_escapes_the_callers_try_panic() {
+        let head = "\
+import Std.Par
+import Async
+deep_right : Int -> <Panic> Int
+deep_right n = 1 + deep_right (n + 1)
+body : Unit -> <IO, Panic> Unit
+body () =
+  let r = try_panic (fn () -> Par.par (fn () -> (panic \"l\" : Int)) (fn () -> deep_right 0))
+  println (show r)
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  println \"before\"
+";
+        for main in ["  body ()\n", "  Async.await (Async.start body)\n"] {
+            let program = eml_test_support::lir(&format!("{head}{main}"));
+            for debug_heap in [true, false] {
+                let config = RunConfig::default().with_debug_heap(debug_heap);
+                let (out, result) = run_shallow(&program, &config);
+                assert_eq!(out, "before\n", "{main}, {debug_heap}");
+                assert_eq!(
+                    error_text(result.map(|_| ())),
+                    "the call depth limit is exceeded in `deep_right`",
+                    "{main}, {debug_heap}"
+                );
+            }
+        }
+    }
+
+    /// 右の子が手放し忘れた物体は、joinで右の子のIDを退かせるときに`TransferLeak`になり、runを止める
+    /// (docs/spec/runtime.mdの「`par`のforkとjoin」)。joinはランタイムのエントリなので、誤りは`<native code>`を名指す。
+    /// verifierはこのIRを断るので、検査モードだけで流す。
+    #[test]
+    fn a_leak_in_a_child_fails_its_join_in_native_code() {
+        let (out, result) = run_unverified(&with_prelude(
+            "\
+fn main() -> unit {
+  let t.0: obj = par (,) #0(&one, &leaky)
+  decref t.0
+  return ()
+}
+fn leaky(p.0: unit) -> tobj {
+  let c.1: obj = con (,) #0(#1, #2)
+  return ()
+}
+",
+        ));
+        assert_eq!(out, "");
+        assert_eq!(
+            result,
+            Err(RuntimeError::Fault {
+                fault: RunFault::Extern(Fault::Heap(HeapError::TransferLeak {
+                    worker: 1,
+                    live: 1
+                })),
+                function: "<native code>".to_string(),
+                at: None,
+            })
+        );
+    }
 
     /// 子の中で捕まえられない`panic`はrunの実行時エラーで、子の関数の名前を持つ。
     #[test]

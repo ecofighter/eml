@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use eml_cabi::Linked;
 use eml_lir::Trusted;
 use eml_native::{Arg, NativeMachine};
-use eml_nrt::image::{Door, Entrances};
+use eml_nrt::image::{Door, Entrances, Options};
 use eml_nrt::{Finished, HostRef, RunConfig, RunStats, RuntimeError, Thunk};
 use eml_rt::{Buffering, Control, Ctx, Fast, StdHost, Word};
 use eml_test_support::{Engine, capture, execute_finished};
@@ -606,4 +606,33 @@ pub unsafe fn run_driven_linked(
             .join()
             .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
     })
+}
+
+/// 深さの上限を起こすテストのworkerのスタック。ネイティブのコードは`max_depth`を読まず、深さの上限はworkerのスタック
+/// なので、スタックを`real`の256 KiB上までにする (docs/spec/native.mdの「VMとの違い」の1)。
+pub const SHALLOW_STACK: usize = (4 << 20) + (256 << 10);
+
+/// `program`を、workerのスタックが`SHALLOW_STACK`のrunで`config`のとおりに1回流し、標準出力と結果を返す。runは
+/// `on_native_caller`のスレッドから呼ぶ。
+pub fn run_shallow(
+    program: &Trusted,
+    config: &RunConfig,
+) -> (String, Result<Finished, RuntimeError>) {
+    let host = capture();
+    let out = host.output();
+    let host = host.into_ref();
+    let options = Options {
+        stack: SHALLOW_STACK,
+        ..native_options()
+    };
+    let result = eml_test_support::on_native_caller(|| {
+        eml_native::execute(
+            program,
+            &eml_test_support::link(program),
+            config,
+            host,
+            options,
+        )
+    });
+    (out.contents(), result)
 }

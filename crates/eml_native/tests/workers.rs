@@ -4,20 +4,26 @@
 //! 確かめる。2つ以上のworkerでforkするrunの`shared_objects`と`reuses`はスケジュールに従うので、VMの`RunStats`の比較の
 //! 代わりに`the_counts_at_two_and_eight_workers_equal_one_worker_but_for_the_shared_marks`がそれを除いて比べる
 //! (docs/spec/native.mdの「VMとの違い」の2)。VMの`Machine::close`の漏れの検査には、成功した検査モードのrunの終わりの
-//! 検査が当たる (docs/implementation/testing.mdの「`eml_native` の検証」)。JITしたコードを動かすので、Miriでは流さない。
+//! 検査が当たる (docs/implementation/testing.mdの「`eml_native` の検証」)。`fatal::`の、VMのテストと名前の違うテストは、
+//! 子の誤りの規則 (docs/spec/stdlib.mdの「`Std.Par`」) をネイティブのコードの値で確かめる。JITしたコードを動かすので、
+//! Miriでは流さない。
 #![cfg(not(miri))]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use eml_cabi::Linked;
 use eml_lir::Program;
-use eml_nrt::{Finished, RunConfig, RuntimeError};
+use eml_nrt::image::Options;
+use eml_nrt::{Finished, RunConfig, RunFault, RuntimeError};
+use eml_rt::{Fault, HeapError, Host, HostRef, Opened, Stream};
 use eml_sched::config::Sched;
 use eml_sched::driver::Clock;
 use eml_sched::{Control, Limits};
-use eml_test_support::{capture, execute_native};
+use eml_test_support::{capture, execute_native, native_options, on_native_caller};
 
 use crate::common::c::{calls, dtors, linked};
+use crate::common::native::{SHALLOW_STACK, run_shallow};
 
 fn limits(workers: usize) -> Arc<Control> {
     Arc::new(Control::new(Limits {
@@ -776,6 +782,239 @@ main () =
 
     fn linked_all(program: &Program) -> Linked {
         linked(program, &calls(), &dtors())
+    }
+
+    /// `control`のrunを、2秒たっても終わらなければ割り込んで止める見張りの下で`body`で流す。見張りが割り込んだrunは
+    /// 割り込みの誤りで終わり、テストの確かめがそれを報告する。
+    fn watched<R>(control: &Arc<Control>, body: impl FnOnce() -> R) -> R {
+        let (done, wait) = std::sync::mpsc::channel::<()>();
+        let watched = Arc::clone(control);
+        let watchdog = std::thread::spawn(move || {
+            if wait.recv_timeout(Duration::from_secs(2)).is_err() {
+                watched.interrupt();
+            }
+        });
+        let result = body();
+        done.send(()).unwrap();
+        watchdog.join().unwrap();
+        result
+    }
+
+    fn depth_limit(function: &str) -> String {
+        format!("the call depth limit is exceeded in `{function}`")
+    }
+
+    /// 右の子が同じ物体を2回手放す。左の子は回り続けるので、右の子はworker 1が取るときだけ動く。検査モードの監査の
+    /// ヒープの誤りはworker 1の上で起き、左の子が走り続けていてもrunを終わらせる (docs/spec/stdlib.mdの「`Std.Par`」)。
+    /// 監査が報告するfaultなので、`<native code>`を名指す (docs/spec/native.mdの「VMとの違い」の4)。verifierはこの
+    /// IRを断るので、検査モードだけで流す。
+    #[test]
+    fn a_heap_fault_in_a_taken_child_ends_the_run() {
+        let text = "\
+layout (,) { (,)(tobj, tobj) }
+effect Prelude.Panic { never panicked(obj) -> never }
+fn main() -> unit {
+  let t.0: obj = par (,) #0(&forever, &twice)
+  decref t.0
+  return ()
+}
+fn forever(p.0: unit) -> tobj {
+  tail call forever(())
+}
+fn twice(p.0: unit) -> tobj {
+  let n.1: obj = con (,) #0(#5, #6)
+  decref n.1
+  decref n.1
+  let m.2: tobj = box 3
+  return m.2
+}
+";
+        let program = crate::common::native::unverified(text);
+        let control = limits(2);
+        let (out, result) = watched(&control, || run_program(&program, Arc::clone(&control)));
+        assert_eq!(out, "");
+        assert_eq!(
+            result.map(|_| ()),
+            Err(RuntimeError::Fault {
+                fault: RunFault::Extern(Fault::Heap(HeapError::UseAfterFree)),
+                function: "<native code>".to_string(),
+                at: None,
+            })
+        );
+    }
+
+    /// `compute`の仕事の深さの上限は、`Panic`でない実行時エラーなので、その場でrunを止める。文言はworkerの数によらない
+    /// (docs/spec/stdlib.mdの「`compute`」)。
+    #[test]
+    fn a_job_past_the_stack_limit_stops_the_run() {
+        let src = "\
+import Async
+deep : Int -> <Panic> Int
+deep n = if n == 0 then 0 else 1 + deep (n - 1)
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  let d = Async.start (fn () -> ())
+  Async.await d
+  Async.sleep_ms 1
+  println \"before\"
+  println (show (Async.compute (fn () -> deep 100000)))
+";
+        let program = eml_test_support::lir(src);
+        for workers in [1, 2] {
+            let config = RunConfig::default()
+                .with_debug_heap(true)
+                .with_control(limits(workers));
+            let (out, result) = run_shallow(&program, &config);
+            assert_eq!(out, "before\n", "{workers}");
+            assert_eq!(
+                result.map(|_| ()).map_err(|error| error.to_string()),
+                Err(depth_limit("deep")),
+                "{workers}"
+            );
+        }
+    }
+
+    /// 一方の子の深さの上限は、もう一方の子が走り続けていてもrunを終わらせる。回り続ける子がworker 0の左の子なら、
+    /// 右の子はworker 1が取って動かす (docs/spec/stdlib.mdの「`Std.Par`」)。
+    #[test]
+    fn a_depth_error_ends_the_run_while_the_other_child_spins() {
+        for (left, right) in [("spin 0", "deep 100000"), ("deep 100000", "spin 0")] {
+            let src = format!(
+                "import Std.Par\n{SPIN}\
+deep : Int -> <Panic> Int
+deep n = if n == 0 then 0 else 1 + deep (n - 1)
+main : Unit -> <IO, Panic> Unit
+main () =
+  let (a, b) = Par.par (fn () -> {left}) (fn () -> {right})
+  println (show (a + b))
+"
+            );
+            let program = eml_test_support::lir(&src);
+            for debug_heap in [true, false] {
+                let control = limits(2);
+                let config = RunConfig::default()
+                    .with_debug_heap(debug_heap)
+                    .with_control(Arc::clone(&control));
+                let (out, result) = watched(&control, || run_shallow(&program, &config));
+                assert_eq!(out, "", "{left}, {right}, {debug_heap}");
+                assert_eq!(
+                    result.map(|_| ()).map_err(|error| error.to_string()),
+                    Err(depth_limit("deep")),
+                    "{left}, {right}, {debug_heap}"
+                );
+            }
+        }
+    }
+
+    /// worker `worker`の止める語に`END`が立つまで、つまりどれかのworkerが失敗してrunが止まりつつあるときまで、行
+    /// `gate`を持つhost。行`wait`は`gate`が来るまで持つので、早い子は遅い子がgateに入るまで失敗しない。10秒は止まりの
+    /// 見張りである。出力は捨てる。
+    struct EndGate {
+        control: Arc<Control>,
+        worker: usize,
+        entered: AtomicBool,
+    }
+
+    impl Host for EndGate {
+        fn write_line(&self, _stream: Stream, line: &str) -> std::io::Result<()> {
+            let start = Instant::now();
+            if line == "wait" {
+                while !self.entered.load(Ordering::Acquire)
+                    && start.elapsed() < Duration::from_secs(10)
+                {
+                    std::thread::sleep(Duration::from_micros(200));
+                }
+            }
+            if line == "gate" {
+                self.entered.store(true, Ordering::Release);
+                let word = self.control.word(self.worker);
+                while word.load(Ordering::Relaxed) & Control::END == 0
+                    && start.elapsed() < Duration::from_secs(10)
+                {
+                    std::thread::sleep(Duration::from_micros(200));
+                }
+            }
+            Ok(())
+        }
+
+        fn write(&self, _stream: Stream, _bytes: &[u8]) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn flush(&self) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn open(&self, _path: &str) -> std::io::Result<Opened> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+    }
+
+    /// 両方の子が失敗する。一方の子は、もう一方がgateに入ってから深さで失敗し、もう一方はrunが止まりつつあるときまで
+    /// gateで待ち、その後で割り算で失敗する。runは最初に書かれた誤りで終わり、それはどのworkerが書いたかによらない
+    /// (docs/spec/stdlib.mdの「`Std.Par`」)。左の子が早い方ならworker 0の誤り、右の子が早い方ならworker 1の誤りで
+    /// ある。早い子は遅い子がgateに入るまで待つので、遅い子はworker 1が取った右の子か、worker 0の左の子で、どちらの
+    /// 行もタイミングに頼らない。
+    #[test]
+    fn the_first_error_written_wins_at_two_workers() {
+        for (left, right, gated) in [("early", "late", 1), ("late", "early", 0)] {
+            let text = format!(
+                "\
+layout (,) {{ (,)(tobj, tobj) }}
+effect Prelude.Panic {{ never panicked(obj) -> never }}
+fn main() -> unit {{
+  let t.0: obj = par (,) #0(&{left}, &{right})
+  decref t.0
+  return ()
+}}
+fn early(p.0: unit) -> tobj {{
+  let s.1: obj = const \"wait\"
+  let u.2: unit = extern Prelude.println(s.1)
+  let t.3: tobj = call deep(())
+  return t.3
+}}
+fn deep(p.0: unit) -> tobj {{
+  let t.1: tobj = call deep(())
+  return t.1
+}}
+fn late(p.0: unit) -> tobj {{
+  let s.1: obj = const \"gate\"
+  let u.2: unit = extern Prelude.println(s.1)
+  let n.3: int = extern \"Prelude.Div Int.%\"(1, 0)
+  let m.4: tobj = box n.3
+  return m.4
+}}
+"
+            );
+            let program = crate::common::native::program(&text);
+            let control = limits(2);
+            let host = Arc::new(EndGate {
+                control: Arc::clone(&control),
+                worker: gated,
+                entered: AtomicBool::new(false),
+            });
+            let config = RunConfig::default()
+                .with_debug_heap(true)
+                .with_control(control);
+            let options = Options {
+                stack: SHALLOW_STACK,
+                ..native_options()
+            };
+            let result = on_native_caller(|| {
+                eml_native::execute(
+                    &program,
+                    &Linked::default(),
+                    &config,
+                    HostRef::new(host as Arc<dyn Host>),
+                    options,
+                )
+            });
+            assert_eq!(
+                result.map(|_| ()).map_err(|error| error.to_string()),
+                Err(depth_limit("deep")),
+                "{left}, {right}"
+            );
+        }
     }
 
     /// 1つのworkerの`exit`は、ほかのworkerが終わらない仕事の中にいても、runを終わらせる。仕事は捨て、終了コードは

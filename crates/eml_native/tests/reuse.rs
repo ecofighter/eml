@@ -995,8 +995,10 @@ b2:
     assert_eq!(checked_stats(&text).reuses, 1);
 }
 
-/// `exit`の中断が、生きているtokenを通って巻き戻す。巻き戻しがtokenを手放さなければ、検査モードのrunの終わりの検査が
-/// 箱を漏れとして報告する (docs/spec/native.mdの「巻き戻しの地点」)。両方のモードで流す。
+/// `exit`の中断が、生きているtokenを通って巻き戻す。runは両方のモードで終了コードで終わり、何も出力しない。検査モード
+/// では、tokenを手放すことそのものを監査が確かめる。`exit`のrunは終わりの検査をしないので (docs/spec/native.mdの
+/// 「実行の始めと終わり」)、後始末がtokenを手放す呼び出しは`clif::an_exit_point_drops_its_live_token`が固定する
+/// (docs/spec/native.mdの「巻き戻しの地点」)。
 #[test]
 fn a_live_token_is_dropped_on_exit() {
     let text = format!(
@@ -1047,7 +1049,8 @@ main () =
 /// 中断が生きているtokenを通るUIテストで、reuseが本当に起きていること。`run`に埋め込まれた`step`が`Stats`
 /// の箱をtokenにし、中断しうる呼び出し (`check`、`probe`) をまたいで作り直すので、中断の前の3回は箱を使い回し、
 /// 中断の回はtokenが生きたまま巻き戻る。reuseが起きなくなると、UIテストは巻き戻しのtokenを確かめないまま
-/// 通ってしまう (docs/spec/native.mdの「巻き戻しの地点」)。
+/// 通ってしまう (docs/spec/native.mdの「巻き戻しの地点」)。runの終わりの漏れの検査がtokenを確かめるのは
+/// `reuse_token_io_failure`だけで、`exit`で終わる`reuse_token_exit`のrunは終わりの検査をしない。
 #[test]
 fn the_unwinding_ui_tests_reuse_boxes() {
     for (name, text, output) in [

@@ -265,6 +265,7 @@ unsafe fn opened<M: Engine>(
         kind,
         outcome: None,
         hold: None,
+        rooted: false,
     };
     // 項の類は項の種類が決める。前の項が残した類はここで消える (docs/spec/native.mdの「タスクの上限」)
     limits::set(
@@ -462,7 +463,17 @@ unsafe fn returned<M: Engine>(
             worker.core.set_end(result);
             Ok(())
         }
-        Running::Root(_) => Ok(()),
+        Running::Root(root) => {
+            // runの終わりはworker 0を数えないので、それが残したタスク、出したままの操作、仕事のセルは、エンジンが最後の
+            // 根の項で登録表を確かめて見つける。VMの`main`が`Finish`で確かめるのと同じである (docs/spec/runtime.mdの
+            // 「runの終わり」)。最後の根の項は`Root::Result`か、根を置かなかった`main`である。lockはこの文の中で取って
+            // 放し、その間に核のメソッドを呼ばない
+            let last = root == Root::Result || !worker.cur.rooted;
+            if last && worker.core.shared().lock().left_at_end() {
+                return Err(Ended::Error(internal("a task is left at the end")));
+            }
+            Ok(())
+        }
     }
 }
 
@@ -1226,6 +1237,7 @@ pub(crate) mod tasks {
     pub(crate) unsafe fn open_root(worker: &mut Worker<'_>, argv: *mut Word) -> CellRef {
         let scope = worker.core.shared().lock().open_root().unwrap();
         worker.core.set_root(scope);
+        worker.cur.rooted = true;
         // SAFETY: runの`argv`は少なくとも1語である
         unsafe { argv.write(Word::UNIT) };
         scope

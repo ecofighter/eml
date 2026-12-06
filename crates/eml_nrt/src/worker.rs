@@ -89,6 +89,10 @@ pub(crate) struct Current {
     /// `returned`は、予約を残して終わった項を内部の誤りにする。`opened`は項を開くたびに新しい`Current`を書くので、
     /// 前の項の予約が後の項に届くことはない。
     pub(crate) hold: Option<Hold>,
+    /// 項が根のスコープを核に置いたか。置くのは`main`の項だけである。核はそれを`eml_nrt`に見せないので、ここで持つ。
+    /// 置かなかった`main`の項はrunの最後の根の項になり、`returned`はそこで登録表を確かめる
+    /// (docs/spec/native.mdの「実行の始めと終わり」)。
+    pub(crate) rooted: bool,
 }
 
 /// 動いている項の種類。
@@ -135,6 +139,7 @@ impl<'t> Worker<'t> {
                 kind: Running::Root(Root::Main),
                 outcome: None,
                 hold: None,
+                rooted: false,
             },
             limits: Limits::new(None),
             exit: None,

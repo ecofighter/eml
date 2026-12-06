@@ -71,6 +71,7 @@ mod workers {
                 kind,
                 outcome: None,
                 hold: None,
+                rooted: false,
             };
             // 仕事を出して待つ
             let submit = |core: &mut WorkerCore<Standard>,

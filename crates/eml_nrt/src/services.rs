@@ -171,8 +171,8 @@ unsafe fn decide<M: Mode>(ctx: &mut Ctx<M>, at: Option<At>, site: Site) -> Resul
             Ok(()) => break,
             // 知らせではrunを止めない。知らせが立っている間に立った止めるビットを見落とさないよう、もう1度確かめる。
             // 下ろすのは、このworkerの核の番号の語である。`Heap::worker()`は論理的なworker IDで、止める語の添字では
-            // ない (docs/spec/object-model.mdの「論理的なworker ID」)。ここでは何も集めず、知らせは次の`Inbox`の
-            // 手順が受け取る (docs/spec/native.mdの「安全点」)
+            // ない (docs/spec/object-model.mdの「論理的なworker ID」)。ここでは何も集めず、知らせはこのworkerが次に
+            // 受け箱を取るとき (`Inbox`か集め) に受け取る (docs/spec/native.mdの「安全点」)
             Err(Stop::Notice) => {
                 // SAFETY: 呼ぶ側の約束。この借用はこの文で終わる
                 let k = unsafe { worker::of(ctx) }.core.index();

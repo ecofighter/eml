@@ -83,6 +83,7 @@ mod workers {
                 kind,
                 outcome: None,
                 hold: None,
+                rooted: false,
             };
             // 行`i`の呼び出しを受け付けて、継続`k`で待つ
             let submit_and_park = |core: &mut WorkerCore<Standard>,

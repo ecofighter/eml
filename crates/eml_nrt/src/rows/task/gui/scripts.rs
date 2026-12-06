@@ -38,6 +38,7 @@ mod workers {
             kind,
             outcome: None,
             hold: None,
+            rooted: false,
         }
     }
 

@@ -169,6 +169,7 @@ task_rows! {
         let run = run.ok_or(Aside::internal("a root task is placed elsewhere"))?;
         cx.core.schedule(run);
         cx.core.set_root(root);
+        cx.cur.rooted = true;
         Ok(handle)
     }
 

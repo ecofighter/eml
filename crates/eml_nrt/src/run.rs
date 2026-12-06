@@ -630,7 +630,8 @@ fn fold(
 }
 
 /// `settle`の中でだけ起こる、表の行と、ほかのworkerのヒープの漏れ (docs/spec/native.mdの「実行の始めと終わり」)。
-/// `Outcome`をテストが組むので、どのスレッドも始めない。
+/// `Outcome`をテストが組むので、どのスレッドも始めない。ただし、最後の根の項で登録表を確かめる2つのテストは、
+/// 代役のrunでworkerを始め、1つは2つのworkerで流す。`eml_enter`を通るので、Miriでは流さない。
 #[cfg(test)]
 mod end {
     use std::io;
@@ -1188,6 +1189,72 @@ mod end {
             assert_eq!(counting.flushes(), 1);
             assert_eq!(drops.load(Ordering::Relaxed), 0);
         }
+    }
+
+    /// `main`が根のスコープを開くが核に置かずに、タスクを1つ置いて戻る代役。タスクの持ち主はworker `owner`である。
+    /// 根を置かないので、`main`の項がrunの最後の根の項になる。
+    #[cfg(not(miri))]
+    fn unrooted_main<'a>(
+        owner: u32,
+        after: impl Fn() + Sync + 'a,
+    ) -> crate::exec::tasks::Stand<'a> {
+        use crate::exec::tasks::{Stand, spawn_on};
+        Stand::new(move |ctx, worker, argv| {
+            let scope = worker.core.shared().lock().open_root().unwrap();
+            // SAFETY: 代役の中で、`ctx`と`worker`はその項のものである。閉包は即値である
+            unsafe { spawn_on(ctx, worker, scope, eml_rt::Word::UNIT, owner) };
+            // SAFETY: runの`argv`は少なくとも1語である
+            unsafe { argv.write(eml_rt::Word::UNIT) };
+            after();
+        })
+    }
+
+    /// 準備のできた列にタスクを残して最後の根の項が終わると、runは成功せず、VMの`main`の`Finish`と同じ内部の誤りで
+    /// 終わる (docs/spec/runtime.mdの「runの終わり」)。`eml_enter`を通るので、Miriでは流さない。
+    #[cfg(not(miri))]
+    #[test]
+    fn a_task_left_in_the_ready_queue_fails_the_run() {
+        use crate::exec::tasks::{Stand, Stands, run_stands};
+        let stands = Stands {
+            main: unrooted_main(0, || {}),
+            start: Stand::new(|_, _, _| panic!("the task starts after the last root item")),
+            resume: Stand::idle(),
+            resume_io: Stand::idle(),
+            job: Stand::idle(),
+        };
+        // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値だけを渡す
+        let finished = unsafe { run_stands(&stands, 1, eml_sched::config::Sched::Sequential) };
+        assert_eq!(finished, Err(super::internal("a task is left at the end")));
+    }
+
+    /// worker 1でgateを待つタスクを残して最後の根の項が終わっても、同じ誤りで終わる。タスクの継続はセルにあり、
+    /// 成功の行の`sweep_all`がそれを落とす前に、根の項が登録表を確かめる (docs/spec/runtime.mdの「runの終わり」)。
+    #[cfg(not(miri))]
+    #[test]
+    fn a_task_left_parked_fails_the_run_at_two_workers() {
+        use crate::exec::tasks::{Latch, Opens, Stand, Stands, current, run_stands};
+        let parked = Latch::default();
+        let stands = Stands {
+            main: unrooted_main(1, || parked.wait()),
+            start: Stand::new(|_, worker, _| {
+                let _opens = Opens(vec![&parked]);
+                let me = current(worker);
+                let gate = worker.core.open_gate();
+                let run = worker
+                    .core
+                    .shared()
+                    .lock()
+                    .park(gate, me, eml_rt::Word::UNIT);
+                assert!(run.unwrap().is_none(), "the gate is closed");
+            }),
+            resume: Stand::idle(),
+            resume_io: Stand::idle(),
+            job: Stand::idle(),
+        };
+        // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値だけを渡す
+        let finished = unsafe { run_stands(&stands, 2, eml_sched::config::Sched::Sequential) };
+        assert_eq!(finished, Err(super::internal("a task is left at the end")));
+        assert_eq!(stands.panicked(), Vec::<String>::new());
     }
 }
 

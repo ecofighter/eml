@@ -160,6 +160,7 @@
    - 仕事の項は、取られた`par`の子 (`Done::Join`) も`compute`の仕事 (`Done::Cell`) も、先に「`par`」の境目の確かめを通る。通らなければ、`exit`の中断も含めて内部の誤りである。VMの`compute`の仕事は左の子のない`par`の右の子と同じ形で動き、中断はその境目に着くからである ([VM](vm.md)の「巻き戻しの手順」、「`compute` の仕事」)。ほかの項では、中断の途中 (`ctx.yielding() != 0`) で、workerの構造体が`exit`の終了コードを持っていれば、巻き戻しがどのフレームも片付けてある。`yield_finish`で中断を終え、`evv`を空に戻し、`control.exit(code)`で終了コードを書き、workerを`Halt::Stopped`で止める。先に書いた者がいれば、その終了コードが勝つ (VMと同じ)。終了コードのない中断は内部の誤り`an abort reached the bottom of the task`である。中断の途中でなく、根の項で`entrances.result_rc`が真なら、エントリの結果 (`argv[0]`) を手放す
    - 続けて`check_finished`が偽なら、項を内部の誤り`the evidence list or a yield is left at the end`で止める
    - タスクの項は、workerの構造体の`Current`に預けた終わり方を`cells::finish`に渡し、それが起こすタスクを`WorkerCore::schedule`で準備のできた列に積む。終わり方を預けるのは、終わり方の行のエントリ (「タスク」) か、テストの代役である。何も預けずに戻ったタスクの項は、待ちに入ったので終えない。仕事の項は、`argv[0]`の結果を`WorkerCore::set_end`で仕事の終わりとして置く
+   - runの最後の根の項、つまり`Item::Root(Root::Result)`か、`main`が根を置かなかったときの`Item::Root(Root::Main)`の終わりで、エンジンは`Registry::left_at_end`で登録表を確かめる。VMの`main`が`Finish`で確かめるのと同じである ([VM](vm.md)の「誤り、止めること、終わり」)。runの終わりはworker 0を数えないので、worker 0のループが根の規則で戻るときに残すタスク、driverに出したままか置いたままの操作、仕事のセルは、この確かめが見つける ([スケジューラ](runtime.md)の「runの終わり」)。残っていれば、項を内部の誤り`a task is left at the end`で止める。`main`の項が根を置いたかは、その項の`Current`が持つ。`exit`はこの確かめに着かない
 5. エントリが`eml_fatal`で切られたときは、誤りを符号が決める場所から読み (「`eml_fatal`」の表)、workerを`Halt::Stopped`で止める。`FATAL_RECORDED`ならworkerの構造体に記録した誤り、`FATAL_FAULT`なら`ctx.take_fault()`のfaultを持つ`RunFault::Extern(fault)`である。`FATAL_PANICKED`なら内部の誤り`a runtime entry panicked`をworkerの構造体に記録し、`Ctx`から何も読まずに`Halt::Panicked`を返す
 
 書き出しの規則: `Halt::Stopped`でworkerを止める項は、戻る前にそのworkerの出力を書き出し、書き出しの誤りは捨てる。失敗したrunでも、出力と誤りの順を保つためである。エントリがpanicしたworkerの項は、その`Ctx`を使わないので書き出さない。
@@ -192,7 +193,7 @@
 
 workerの構造体 (`eml_nrt::worker::Worker`) は、workerが`Ctx`の外に持つものである。workerの核 (`WorkerCore<Standard>`)、根の`Task`、動いている項の冷たい状態 (`Current`)、`exit`の終了コード、エンジンが持つpanicのメッセージの語、記録した誤り、検査モードの数、runの表への参照を持つ。`eml_nrt`の中で`ctx.runtime`を置くのは`NativeExec`だけで、置くのはworkerのループの間である。
 
-- `Current`は、項の種類と、タスクの項ではそのセルと、項が預けた終わり方を持つ。`enter`は項を開くときにそれを書き、エントリが戻った後に終わり方を取る
+- `Current`は、項の種類と、タスクの項ではそのセルと、項が預けた終わり方と、項が根を置いたかを持つ。`enter`は項を開くときにそれを書き、エントリが戻った後に終わり方を取る
 - `worker::record`、`worker::park_panic`と、`ctx.runtime`からworkerの構造体を得る関数は`unsafe fn`である。前提は、`ctx.runtime()`が生きている`Worker`を指し、呼び出しの間ほかの誰もそれを読み書きしないことである。`Ctx::set_runtime`は安全な関数で、ほかのコードも任意のポインタを置けるので、この前提は型では守れない。`NativeExec`は、ループの間だけworkerを置き、ポインタの規則 (「`eml_enter`」) を守ることで、この前提を満たす
 - `worker::record(ctx, fault, at) -> Fatal`は`RuntimeError::Fault`を作る。関数の名前は、`at.function`をコードの範囲に含む`FnRow`から、位置はその地点`at.site`から取る。位置のない地点なら位置はなく、`at`がないか、アドレスがどの行にもなければ、関数は`<native code>`である。作った誤りをworkerの構造体へ移し、`Fatal { code: FATAL_RECORDED, site: 0 }`を返す。誤りは`Err`が`shim`に届く前に移す。致命的な誤りのlongjmpは、デストラクタを持つ値を持たないフレームしかまたがないためである
 - workerの構造体を使うエントリ (`eml_nrt_*`のサービスと、`worker::of`、`worker::record`、`worker::park_panic`のどれかを呼ぶ行) は、この前提が成り立つ間だけ呼べる。runの中では、それはちょうど`NativeExec::enter`が`eml_enter`で入ったコードである。致命的な誤りの道を通りうるエントリは、さらに`ctx.jmp`が置いてあること、つまり`eml_enter`の中で呼ぶことを要する (「`eml_fatal`」)。テストは、自分の`Worker`を`ctx.runtime`の後ろに置いて、そうしたエントリを呼んでよい。呼び出しが致命的な誤りの道を通りえなければ直接呼び、通りうるなら`eml_enter`を通して呼ぶ。`runtime`にほかのものを置くテストは、これらのエントリに届いてはならない
