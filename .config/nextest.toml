@@ -4,9 +4,9 @@ slow-timeout = { period = "2s", terminate-after = 30 }
 fail-fast = false
 
 # テストの中でファイルを並べて流すテスト (docs/implementation/testing.mdの「性能のテスト」)。`test(=…)`は完全一致で、
-# `/^ui::run(_native|_native_checked)?::/`は`run/`の分類ごとのテストに当たる。名前を変えたらここも直す
+# `/^ui::run(_native|…)?::/`は`run/`の分類ごとのテストに当たる。名前を変えたらここも直す
 [[profile.default.overrides]]
-filter = 'test(/^ui::run(_native|_native_checked)?::/) | test(=ui::run_native_counts) | test(=ui::run_fail) | test(=ui::run_fail_native) | test(=ui::run_fail_native_checked) | test(=ui::check_fail) | test(=repl::transcripts) | test(=lowering::every_program_lowers_to_the_same_text)'
+filter = 'test(/^ui::run(_native|_native_checked|_native_workers|_native_workers_checked|_native_seeds|_native_seeds_checked)?::/) | test(=ui::run_native_counts) | test(=ui::run_fail) | test(=ui::run_fail_native) | test(=ui::run_fail_native_checked) | test(=ui::run_fail_native_workers) | test(=ui::run_fail_native_seeds) | test(=ui::limit_depth_native) | test(=ui::check_fail) | test(=repl::transcripts) | test(=lowering::every_program_lowers_to_the_same_text)'
 threads-required = "num-cpus"
 slow-timeout = { period = "10s", terminate-after = 6 }
 
@@ -15,7 +15,7 @@ slow-timeout = { period = "10s", terminate-after = 6 }
 slow-timeout = { period = "2s", terminate-after = 1 }
 
 [[profile.timing.overrides]]
-filter = 'test(/^ui::run(_native|_native_checked)?::/) | test(=ui::run_native_counts) | test(=ui::run_fail) | test(=ui::run_fail_native) | test(=ui::run_fail_native_checked) | test(=ui::check_fail) | test(=repl::transcripts) | test(=lowering::every_program_lowers_to_the_same_text)'
+filter = 'test(/^ui::run(_native|_native_checked|_native_workers|_native_workers_checked|_native_seeds|_native_seeds_checked)?::/) | test(=ui::run_native_counts) | test(=ui::run_fail) | test(=ui::run_fail_native) | test(=ui::run_fail_native_checked) | test(=ui::run_fail_native_workers) | test(=ui::run_fail_native_seeds) | test(=ui::limit_depth_native) | test(=ui::check_fail) | test(=repl::transcripts) | test(=lowering::every_program_lowers_to_the_same_text)'
 slow-timeout = { period = "10s", terminate-after = 1 }
 
 # eml_stepsの網羅のexplorer。CIの自分の行でreleaseで流す。テストを止めるのは、止まったときの備えとして行の上限の15分

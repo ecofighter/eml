@@ -244,6 +244,18 @@ fn execute_in(
     let linked = eml_test_support::link(program);
     let outcome = match engine {
         Engine::Vm => execute(program, &linked, &config, host.into_ref()),
+        // ネイティブのコードは`max_depth`を読まず、深さの上限はworkerのスタックである。そこで`-- max-depth:`の印の
+        // ファイルは、workerのスタックを`DEPTH_STACK`にして流す (docs/spec/native.mdの「VMとの違い」の1)
+        Engine::Native if marks.max_depth.is_some() => {
+            let options = eml_native::Options {
+                stack: DEPTH_STACK,
+                ..eml_test_support::native_options()
+            };
+            let host = host.into_ref();
+            eml_test_support::on_native_caller(|| {
+                eml_native::execute(program, &linked, &config, host, options)
+            })
+        }
         // ネイティブのコードは設定のシグナルの予定、時計、メインのworkerの`Park`をVMと同じに読む。メインのworkerは
         // runを呼ぶスレッドで動くので、GUIのstubの`Park`もそのスレッドで回る (docs/implementation/testing.mdの
         // 「ネイティブで流す」)
@@ -593,9 +605,17 @@ enum Compare {
     ScheduleIndependent,
     ChannelIndependent,
     DriverIndependent,
-    /// `forks`は、流したプログラムが`par`を持つかである。
+    /// 2つの実行系のrun。`forks`は流したプログラムが`par`を持つかで、`schedule`は、逐次の1つのworkerのrunでないので
+    /// スケジュールで変わる欄も除くかである。
     EngineIndependent {
         forks: bool,
+        schedule: bool,
+    },
+    /// ネイティブのコードのseedのrun。`driver`がなければ`EngineIndependent`の`schedule`と、あれば
+    /// `DriverIndependent`と同じ欄を比べ、どちらも`parks`を除く。
+    NativeSeeded {
+        forks: bool,
+        driver: bool,
     },
 }
 
@@ -606,8 +626,25 @@ impl Compare {
             Compare::ScheduleIndependent => eml_test_support::schedule_independent(stats),
             Compare::ChannelIndependent => eml_test_support::channel_independent(stats),
             Compare::DriverIndependent => eml_test_support::driver_independent(stats),
-            Compare::EngineIndependent { forks } => {
-                eml_test_support::engine_independent(stats, forks)
+            Compare::EngineIndependent { forks, schedule } => {
+                let stats = eml_test_support::engine_independent(stats, forks);
+                if schedule {
+                    eml_test_support::schedule_independent(stats)
+                } else {
+                    stats
+                }
+            }
+            Compare::NativeSeeded { forks, driver } => {
+                let mut stats = if driver {
+                    eml_test_support::driver_independent(stats)
+                } else {
+                    let stats = eml_test_support::engine_independent(stats, forks);
+                    eml_test_support::schedule_independent(stats)
+                };
+                // seedの下では、項の予算が切れて譲ったタスクの再開がタスクの予算を戻すので、`parks`はVMと違いうる
+                // (docs/spec/native.mdの「VMとの違い」の2)
+                stats.parks = 0;
+                stats
             }
         }
     }
@@ -1079,9 +1116,9 @@ fn native_checked_entries(top: &str, dir: &Path) {
 /// `file`をVMとネイティブの検査モードで`sched`と`workers`で流し、2つの実行の標準出力、標準エラー、書いたファイル、結果、
 /// `peak_stack`のほかのどの数も同じことを確かめる。`run-fail`のファイルはVMで失敗しなければならない。検査モードの
 /// ネイティブのコードは監査するので、VMの実行が検査モードだけが見つける誤りで終わるファイルも比べる。
-/// `native-stats: skip`の印のファイルは数を除いて比べ、その数は違わなければならない。だから印は理由より長く残らない
-/// (docs/implementation/testing.mdの「ネイティブで流す」)。方針とworkerの数を引数にするのは、より多くのworkerのrunを
-/// 繰り返しで足せるようにするためである。
+/// `native-stats: skip`の印のファイルは数を除いて比べ、1つのworkerの逐次のrunでは、その数は違わなければならない。
+/// だから印は理由より長く残らない。workerの数とseedを変えたrun (手順7) で比べる数は`extra_native_compare`が決める
+/// (docs/implementation/testing.mdの「ネイティブで流す」)。
 fn assert_checked_native_agrees(file: &NativeFile, run_fail: bool, sched: Sched, workers: usize) {
     let run = |engine| {
         execute_in(
@@ -1101,13 +1138,20 @@ fn assert_checked_native_agrees(file: &NativeFile, run_fail: bool, sched: Sched,
     }
     let native = run(Engine::Native);
     let suffix = &file.suffix;
-    let label = "checked native code";
-    let compare = checked_native_compare(file.marks, file.program.forks(), &native, &vm);
-    assert_native_agrees(suffix, label, &native, &vm, compare);
-    if !file.marks.native_stats_skip {
+    let forks = file.program.forks();
+    let compare = checked_native_compare(file.marks, forks, &native, &vm);
+    let sequential = workers == 1 && sched == Sched::Sequential;
+    if sequential {
+        assert_native_agrees(suffix, "checked native code", &native, &vm, compare);
+    } else {
+        let compare = extra_native_compare(suffix, compare, sched, workers, &native, &vm);
+        let label = extra_native_label(file, "checked", sched, workers);
+        assert_native_agrees(suffix, &label, &native, &vm, compare);
+        assert_native_workers(suffix, &native, workers);
+    }
+    if !(file.marks.native_stats_skip && sequential) {
         return;
     }
-    let forks = file.program.forks();
     let counters = |ran: &Ran| {
         let finished = ran
             .finished
@@ -1138,7 +1182,10 @@ fn checked_native_compare(marks: &Marks, forks: bool, native: &Ran, vm: &Ran) ->
     if marks.real_clock || marks.native_stats_skip || pinned_exit {
         Compare::Nothing
     } else {
-        Compare::EngineIndependent { forks }
+        Compare::EngineIndependent {
+            forks,
+            schedule: false,
+        }
     }
 }
 
@@ -1175,6 +1222,291 @@ fn run_native_checked_category(test: &str) {
 #[test]
 fn run_fail_native_checked() {
     native_checked_entries("run-fail", &ui_root().join("run-fail"));
+}
+
+/// 手順7で、VMとネイティブの検査モードのrunを比べる`RunStats`の欄。`compare`は手順6の規則が選んだ欄で、手順6が
+/// 数を比べないrunは、ここでも比べない。`async/`のファイルは、2つ以上のworkerのrunと、`exit`で終わったseedのrunでは
+/// 数を比べない。タスクを置くworkerと、`exit`がほかのタスクを捨てる位置がスケジュールで決まるためである。そのほかの
+/// runでは、VMのseedとworkerのrunと同じ規則 (`compares_stats`) で欄を選ぶ。forkするrunも、1つのworkerのrunと同じ欄を
+/// 比べる。seedのrunは`parks`を比べない (docs/spec/native.mdの「VMとの違い」の2、docs/implementation/testing.mdの
+/// 「ネイティブで流す」)。
+fn extra_native_compare(
+    suffix: &str,
+    compare: Compare,
+    sched: Sched,
+    workers: usize,
+    native: &Ran,
+    vm: &Ran,
+) -> Compare {
+    let Compare::EngineIndependent { forks, .. } = compare else {
+        return compare;
+    };
+    if suffix.starts_with("async/") && (workers > 1 || matches!(vm.result, Ok(Some(_)))) {
+        return Compare::Nothing;
+    }
+    let seeded = matches!(sched, Sched::Seeded(_));
+    match compares_stats(vm, native) {
+        Compare::ScheduleIndependent if seeded => Compare::NativeSeeded {
+            forks,
+            driver: false,
+        },
+        Compare::DriverIndependent if seeded => Compare::NativeSeeded {
+            forks,
+            driver: true,
+        },
+        Compare::ScheduleIndependent => Compare::EngineIndependent {
+            forks,
+            schedule: true,
+        },
+        other => other,
+    }
+}
+
+/// 手順7のrunの名前。食い違ったときの文言に入れ、そのrunを流し直すテストを添える。
+fn extra_native_label(file: &NativeFile, mode: &str, sched: Sched, workers: usize) -> String {
+    let kind = if matches!(sched, Sched::Seeded(_)) {
+        "seeds"
+    } else {
+        "workers"
+    };
+    let test = if file.path.starts_with(ui_root().join("run-fail")) {
+        format!("run_fail_native_{kind}")
+    } else {
+        let category = RUN_CATEGORIES
+            .iter()
+            .find(|test| file.path.starts_with(category_dir(test)))
+            .expect("a file under run/ is in a listed category");
+        let checked = if mode == "checked" { "_checked" } else { "" };
+        format!("run_native_{kind}{checked}::{category}")
+    };
+    format!(
+        "{mode} native code at {workers} workers under `Sched::{sched:?}`; rerun with `EML_UI_FILTER=<file> cargo nextest run -p eml_cli --test integration -E 'test(=ui::{test})'`"
+    )
+}
+
+/// 通ったネイティブのrunは、worker 1..N-1のスレッドを始めている。始めなければ、1つのworkerで流しただけになる。
+fn assert_native_workers(suffix: &str, native: &Ran, workers: usize) {
+    if let Some(finished) = native.finished {
+        assert_eq!(
+            finished.workers,
+            workers - 1,
+            "{suffix}: native code started another number of workers"
+        );
+    }
+}
+
+/// `par/`と`async/`のファイルをネイティブで流すworkerの数と方針。VMのworkerのrunと同じ表`WORKER_RUNS`で、印は
+/// `extra_runs`が読む (「seed で流す」)。
+fn native_worker_runs(suffix: &str, marks: &Marks) -> Vec<(usize, Sched)> {
+    if extra_runs(suffix, marks).workers {
+        worker_runs(suffix).to_vec()
+    } else {
+        Vec::new()
+    }
+}
+
+/// `async/`のファイルをネイティブで流すseed。`par/`は流さない。seedが変えるのは準備のできた列の順と項の予算だけで
+/// (docs/spec/native.mdの「VMとの違い」の2)、`par/`のプログラムは準備のできた列にタスクを置かず、予算を使う行も
+/// 呼ばない。
+fn native_seed_runs(suffix: &str, marks: &Marks) -> Vec<(usize, Sched)> {
+    if extra_runs(suffix, marks).seeds && suffix.starts_with("async/") {
+        SEEDS.iter().map(|&seed| (1, Sched::Seeded(seed))).collect()
+    } else {
+        Vec::new()
+    }
+}
+
+/// 手順7の本体。`top`の下の`dir`の受け入れた各ファイルを、`runs`が返すworkerの数と方針で、`modes`の各モードで流す。
+/// 検査モードのrunは同じworkerの数と方針のVMの検査モードのrunと比べ (`assert_checked_native_agrees`)、速いモードの
+/// runは手順5と同じくVMの速いモードの1つのworkerのrunと比べる。`run-fail/`のファイルは、VMの逐次の検査モードのrunが
+/// `fast_mode_reports`を満たさない誤りで終われば流さない。VMのseedとworkerのrunと同じく、誤りの文言がworker IDを
+/// 含みうるためである (docs/implementation/testing.mdの「ネイティブで流す」)。
+fn native_extra_entries(
+    top: &str,
+    dir: &Path,
+    modes: &[bool],
+    runs: fn(&str, &Marks) -> Vec<(usize, Sched)>,
+) {
+    let run_fail = top == "run-fail";
+    for_each_native_file(top, dir, |file| {
+        let runs = runs(&file.suffix, file.marks);
+        if runs.is_empty() {
+            return;
+        }
+        let run = |debug_heap, sched, workers, engine| {
+            execute_in(
+                &file.program,
+                file.path,
+                &file.root,
+                file.marks,
+                debug_heap,
+                sched,
+                workers,
+                engine,
+            )
+        };
+        if run_fail {
+            let checked = run(true, Sched::Sequential, 1, Engine::Vm);
+            let Err(error) = &checked.result else {
+                panic!("expected a runtime error");
+            };
+            if !fast_mode_reports(error) {
+                return;
+            }
+        }
+        for &checked in modes {
+            if checked {
+                for &(workers, sched) in &runs {
+                    assert_checked_native_agrees(file, run_fail, sched, workers);
+                }
+                continue;
+            }
+            let fast = run(false, Sched::Normal, 1, Engine::Vm);
+            for &(workers, sched) in &runs {
+                let native = run(false, sched, workers, Engine::Native);
+                let label = extra_native_label(file, "fast", sched, workers);
+                assert_native_agrees(&file.suffix, &label, &native, &fast, Compare::Nothing);
+                assert_native_workers(&file.suffix, &native, workers);
+            }
+        }
+    });
+}
+
+/// 手順7の`run/`の分類ごとのテスト。どれも1秒の条件を守るように、workerのrunとseedのrunを分け、モードでも分ける
+/// (docs/implementation/testing.mdの「性能のテスト」)。
+macro_rules! extra_native_categories {
+    ($($test:ident: $runs:ident, $checked:literal, [$($category:ident)*];)*) => {
+        $(mod $test {
+            $(#[test]
+            fn $category() {
+                super::native_extra_entries(
+                    "run",
+                    &super::category_dir(stringify!($category)),
+                    &[$checked],
+                    super::$runs,
+                );
+            })*
+        })*
+    };
+}
+
+extra_native_categories! {
+    run_native_workers: native_worker_runs, false, [par r#async];
+    run_native_workers_checked: native_worker_runs, true, [par r#async];
+    run_native_seeds: native_seed_runs, false, [r#async];
+    run_native_seeds_checked: native_seed_runs, true, [r#async];
+}
+
+#[test]
+fn run_fail_native_workers() {
+    for category in ["par", "async"] {
+        let dir = ui_root().join("run-fail").join(category);
+        native_extra_entries("run-fail", &dir, &[true, false], native_worker_runs);
+    }
+}
+
+#[test]
+fn run_fail_native_seeds() {
+    native_extra_entries(
+        "run-fail",
+        &ui_root().join("run-fail/async"),
+        &[true, false],
+        native_seed_runs,
+    );
+}
+
+/// ネイティブのコードで`-- max-depth:`の印のファイルを流すときの、workerのスタックのバイト数。
+const DEPTH_STACK: usize = 8 << 20;
+
+/// `-- max-depth:`の印のファイルは、どれも印`native: skip`を持ち、手順1で外れる。このテストはそれらをネイティブの
+/// 速いモードで、workerのスタックを`DEPTH_STACK`にして流し、VMの速いモードのrunと比べる。深さの上限はVMでは語の数、
+/// ネイティブではworkerのスタックで、上限に当たったときの出力と終わり方は同じである (docs/spec/native.mdの
+/// 「VMとの違い」の1、docs/implementation/testing.mdの「ネイティブで流す」)。
+#[test]
+fn limit_depth_native() {
+    let ran = AtomicUsize::new(0);
+    for top in ["run", "run-fail"] {
+        let root = ui_root().join(top);
+        let marked: Vec<(PathBuf, Marks)> = marked_files(&root, &root, "em", true)
+            .into_iter()
+            .filter(|(_, marks)| marks.max_depth.is_some())
+            .collect();
+        run_marked(&marked, |path, marks| {
+            let Entry::Test(suffix) = classify(path, top) else {
+                return;
+            };
+            assert!(
+                marks.native_skip,
+                "{suffix}: a file with the max-depth mark has the native mark"
+            );
+            let (program, root, _) = compile(path, &suffix);
+            let run = |debug_heap, sched, engine| {
+                execute_in(&program, path, &root, marks, debug_heap, sched, 1, engine)
+            };
+            if top == "run-fail" {
+                let checked = run(true, Sched::Sequential, Engine::Vm);
+                let Err(error) = &checked.result else {
+                    panic!("expected a runtime error");
+                };
+                assert!(fast_mode_reports(error), "{suffix}: {error}");
+            }
+            let fast = run(false, Sched::Normal, Engine::Vm);
+            let native = run(false, Sched::Normal, Engine::Native);
+            assert_native_agrees(
+                &suffix,
+                "native code on a worker stack of 8 MiB",
+                &native,
+                &fast,
+                Compare::Nothing,
+            );
+            ran.fetch_add(1, Ordering::Relaxed);
+        });
+    }
+    if std::env::var_os("EML_UI_FILTER").is_none() {
+        assert!(ran.into_inner() > 0, "no file has the max-depth mark");
+    }
+}
+
+/// seedの方針は、準備のできた2つのタスクの順を入れ替えうる。入れ替えたrunは`Finished.reorders`に数える。逐次の
+/// runは入れ替えず、数えない (docs/spec/runtime.mdの「workerのループ」)。
+#[test]
+fn a_seed_reorders_two_ready_tasks() {
+    let source = "import Async (Async)\n\nmain : Unit -> <IO, Panic, Async> Unit\nmain () =\n  let a = Async.start (fn () -> println \"a\")\n  let b = Async.start (fn () -> println \"b\")\n  Async.await a\n  Async.await b\n";
+    let session = Session::load(
+        "run/async/two_ready.em",
+        source,
+        &eml_cli::MemorySource(&[]),
+    );
+    let program = session.compile().program.expect("the program compiles");
+    let root = ui_root().join("run/async");
+    let path = root.join("two_ready.em");
+    let run = |sched| {
+        let ran = execute_in(
+            &program,
+            &path,
+            &root,
+            &Marks::default(),
+            true,
+            sched,
+            1,
+            Engine::Native,
+        );
+        let finished = ran.finished.expect("the run finishes");
+        (ran.stdout, finished.reorders)
+    };
+    assert_eq!(run(Sched::Sequential), ("a\nb\n".to_string(), 0));
+    let mut swapped = 0;
+    for seed in 0..8 {
+        let (stdout, reorders) = run(Sched::Seeded(seed));
+        if stdout == "b\na\n" {
+            assert!(reorders > 0, "seed {seed}");
+            swapped += 1;
+        } else {
+            assert_eq!(stdout, "a\nb\n", "seed {seed}");
+        }
+    }
+    // 調べたseedには、入れ替えるものがある
+    assert!(swapped > 0);
 }
 
 #[test]
@@ -1248,6 +1580,32 @@ fn workers_runs_cover_par_and_async() {
         [(2, Sched::Sequential), (8, Sched::Sequential)]
     );
     assert!(worker_runs("io/x.em").is_empty());
+}
+
+/// ネイティブのworkerのrunは`par/`と`async/`のVMと同じ表で、seedのrunは`async/`だけである。印でVMと同じく外れる。
+#[test]
+fn native_extra_runs_cover_par_and_async() {
+    let none = Marks::default();
+    let skip = Marks {
+        workers_skip: true,
+        ..Marks::default()
+    };
+    let real = Marks {
+        real_clock: true,
+        ..Marks::default()
+    };
+    let workers = [(2, Sched::Sequential), (8, Sched::Sequential)];
+    let seeds = [(1, Sched::Seeded(1)), (1, Sched::Seeded(2026))];
+    assert_eq!(native_worker_runs("par/x.em", &none), workers);
+    assert_eq!(native_worker_runs("async/x.em", &none), workers);
+    assert!(native_worker_runs("async/x.em", &skip).is_empty());
+    assert!(native_worker_runs("async/x.em", &real).is_empty());
+    assert!(native_worker_runs("io/x.em", &none).is_empty());
+    assert_eq!(native_seed_runs("async/x.em", &none), seeds);
+    assert_eq!(native_seed_runs("async/x.em", &skip), seeds);
+    assert!(native_seed_runs("async/x.em", &real).is_empty());
+    assert!(native_seed_runs("par/x.em", &none).is_empty());
+    assert!(native_seed_runs("io/x.em", &none).is_empty());
 }
 
 #[test]
@@ -2082,8 +2440,129 @@ fn a_stats_difference_between_the_engines_fails() {
         "checked native code",
         &native,
         &vm,
-        Compare::EngineIndependent { forks: false },
+        Compare::EngineIndependent {
+            forks: false,
+            schedule: false,
+        },
     );
+}
+
+/// 手順7は、VMのseedとworkerのrunと同じ規則で比べる欄を選ぶ。2つ以上のworkerでforkするrunも、共有の印と
+/// reuseを含めて比べる。seedのrunだけは`parks`を比べない (docs/implementation/testing.mdの「ネイティブで流す」)。
+#[test]
+fn extra_native_runs_compare_what_the_vms_runs_compare() {
+    let ran = |stats: RunStats| finished_with(stats);
+    let quiet = ran(RunStats::default());
+    let mut exited = ran(RunStats::default());
+    exited.result = Ok(Some(3));
+    let channels = ran(RunStats {
+        channel_ops: 2,
+        ..RunStats::default()
+    });
+    let driver = ran(RunStats {
+        completions: 2,
+        ..RunStats::default()
+    });
+    let cancelled = ran(RunStats {
+        cancels: 1,
+        ..RunStats::default()
+    });
+    let step6 = Compare::EngineIndependent {
+        forks: true,
+        schedule: false,
+    };
+    let seed = Sched::Seeded(1);
+    let extra = |suffix, sched, workers, native: &Ran, vm: &Ran| {
+        extra_native_compare(suffix, step6, sched, workers, native, vm)
+    };
+    let workers = Compare::EngineIndependent {
+        forks: true,
+        schedule: true,
+    };
+    assert_eq!(
+        extra("par/x.em", Sched::Sequential, 2, &quiet, &quiet),
+        workers
+    );
+    assert_eq!(
+        extra("par/x.em", Sched::Sequential, 2, &driver, &quiet),
+        Compare::DriverIndependent
+    );
+    assert_eq!(
+        extra("async/x.em", Sched::Sequential, 2, &quiet, &quiet),
+        Compare::Nothing
+    );
+    assert_eq!(
+        extra("async/x.em", seed, 1, &exited, &exited),
+        Compare::Nothing
+    );
+    assert_eq!(
+        extra("async/x.em", seed, 1, &quiet, &quiet),
+        Compare::NativeSeeded {
+            forks: true,
+            driver: false
+        }
+    );
+    assert_eq!(
+        extra("async/x.em", seed, 1, &driver, &quiet),
+        Compare::NativeSeeded {
+            forks: true,
+            driver: true
+        }
+    );
+    assert_eq!(
+        extra("async/x.em", seed, 1, &channels, &quiet),
+        Compare::ChannelIndependent
+    );
+    assert_eq!(
+        extra("async/x.em", seed, 1, &cancelled, &quiet),
+        Compare::Nothing
+    );
+    // 手順6が数を比べないrun (`native-stats: skip`、本物の時計、固定したタスクの`exit`) は、手順7でも比べない
+    assert_eq!(
+        extra_native_compare(
+            "par/x.em",
+            Compare::Nothing,
+            Sched::Sequential,
+            2,
+            &quiet,
+            &quiet
+        ),
+        Compare::Nothing
+    );
+    // 2つ以上のworkerでforkするrunで、共有の印かreuseだけが違えば失敗する
+    for differ in [
+        RunStats {
+            shared_objects: 1,
+            ..RunStats::default()
+        },
+        RunStats {
+            reuses: 1,
+            ..RunStats::default()
+        },
+    ] {
+        let failed = std::panic::catch_unwind(|| {
+            assert_native_agrees("x.em", "native code", &ran(differ), &quiet, workers)
+        });
+        assert!(failed.is_err(), "{differ:?}");
+    }
+    // seedのrunでは`parks`だけの違いは通り、ほかの欄の違いは失敗する
+    let parked = ran(RunStats {
+        parks: 4,
+        ..RunStats::default()
+    });
+    let seeded = Compare::NativeSeeded {
+        forks: false,
+        driver: false,
+    };
+    assert_native_agrees("x.em", "native code", &parked, &quiet, seeded);
+    let boxed = ran(RunStats {
+        boxes: 1,
+        ..RunStats::default()
+    });
+    let failed = std::panic::catch_unwind(|| {
+        assert_native_agrees("x.em", "native code", &boxed, &quiet, seeded)
+    });
+    assert!(failed.is_err());
 }
 
 /// 止まりの`fault`で、関数`function`を名指して終わったrun。
@@ -2181,7 +2660,10 @@ fn a_real_clock_file_is_compared_without_stats() {
     );
     assert_eq!(
         checked_native_compare(&Marks::default(), true, &ran, &ran),
-        Compare::EngineIndependent { forks: true }
+        Compare::EngineIndependent {
+            forks: true,
+            schedule: false,
+        }
     );
 }
 
@@ -2200,7 +2682,10 @@ fn a_pinned_run_ending_in_exit_is_compared_without_stats() {
         ran
     };
     let marks = Marks::default();
-    let compared = Compare::EngineIndependent { forks: false };
+    let compared = Compare::EngineIndependent {
+        forks: false,
+        schedule: false,
+    };
     assert_eq!(
         checked_native_compare(&marks, false, &ran(true, 1), &ran(true, 0)),
         Compare::Nothing
@@ -2268,9 +2753,16 @@ fn native_stats_are_compared_without_peak_stack() {
         "checked native code",
         &native,
         &finished_with(stats),
-        Compare::EngineIndependent { forks: false },
+        Compare::EngineIndependent {
+            forks: false,
+            schedule: false,
+        },
     );
-    let kept = Compare::EngineIndependent { forks: false }.kept(stats);
+    let kept = Compare::EngineIndependent {
+        forks: false,
+        schedule: false,
+    }
+    .kept(stats);
     for ((name, kept), (_, value)) in kept.fields().into_iter().zip(stats.fields()) {
         let expected = if name == "peak_stack" { 0 } else { value };
         assert_eq!(kept, expected, "{name}");
@@ -2286,7 +2778,13 @@ fn native_stats_of_a_forking_run_leave_out_peak_objects() {
         shared_objects: 3,
         ..RunStats::default()
     };
-    let kept = |forks| Compare::EngineIndependent { forks }.kept(stats);
+    let kept = |forks| {
+        Compare::EngineIndependent {
+            forks,
+            schedule: false,
+        }
+        .kept(stats)
+    };
     assert_eq!(kept(true).peak_objects, 0);
     assert_eq!(kept(true).shared_objects, 3);
     assert_eq!(kept(false).peak_objects, 7);
@@ -2356,8 +2854,8 @@ mod stress {
 
     /// `run/par/`の各ファイルを、ネイティブのコードで2つと8つのworkerで繰り返し流す。検査モードのrunは終わりの検査で、
     /// 速いモードのrunはcensusで終わる。どちらも同じモードのVMのrunと、出力、標準エラー、書いたファイル、終わり方で
-    /// 比べる。2つ以上のworkerでforkするrunの数はスケジュールに従うので、`RunStats`は比べない (docs/spec/native.mdの
-    /// 「VMとの違い」の2)。`-- workers: skip`の印のファイルは流さない (docs/implementation/testing.mdの「seedで流す」)。
+    /// 比べる。検査モードのrunは、「ネイティブで流す」の手順7と同じ`RunStats`の欄も比べる。`-- workers: skip`の印の
+    /// ファイルは流さない (docs/implementation/testing.mdの「seedで流す」)。
     #[test]
     #[ignore = "a stress run of par/ at many workers; CI runs it in release (docs/implementation/testing.md の「CI」)"]
     fn par_at_eight_workers_checked() {
@@ -2389,7 +2887,21 @@ mod stress {
                         let mode = if debug_heap { "checked" } else { "fast" };
                         let label =
                             format!("native code at {workers} workers, {mode}, round {round}");
-                        assert_native_agrees(&file.suffix, &label, &native, &vm, Compare::Nothing);
+                        let compare = if debug_heap {
+                            let forks = file.program.forks();
+                            let compare = checked_native_compare(file.marks, forks, &native, &vm);
+                            extra_native_compare(
+                                &file.suffix,
+                                compare,
+                                Sched::Sequential,
+                                workers,
+                                &native,
+                                &vm,
+                            )
+                        } else {
+                            Compare::Nothing
+                        };
+                        assert_native_agrees(&file.suffix, &label, &native, &vm, compare);
                     }
                 }
             }

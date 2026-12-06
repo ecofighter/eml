@@ -458,9 +458,9 @@ fn every_case() -> Vec<Case> {
     all
 }
 
-#[test]
-fn every_inline_row_agrees_with_its_shared_function() {
-    // 失敗する組は`fatal::every_failing_pair_gives_the_fault_text`が確かめる
+/// `INLINE`の行のうち`group`が真を返す行の、共有の関数が値を返す組をネイティブのコードで流し、同じ値になることを
+/// 確かめて、比べた組の数を返す。失敗する組は`fatal::every_failing_pair_gives_the_fault_text`が確かめる。
+fn agree_with_the_shared_functions(group: impl Fn(Extern) -> bool) -> usize {
     let mut m = machine();
     m.load(&program(&one_row_functions()), &eml_cabi::Linked::default())
         .unwrap_or_else(|error| panic!("{error:?}"));
@@ -472,6 +472,9 @@ fn every_inline_row_agrees_with_its_shared_function() {
         expected,
     } in every_case()
     {
+        if !group(ext) {
+            continue;
+        }
         let Ok(expected) = expected else { continue };
         // SAFETY: R-5: `r<i>`は物体を取らないインラインの行を1つ呼ぶだけで、エフェクトを使わない。
         // `Bool`の行には範囲の外の値も渡すが、その行は語を比べるだけで`switch`を持たない
@@ -485,7 +488,31 @@ fn every_inline_row_agrees_with_its_shared_function() {
         compared += 1;
     }
     m.close();
-    assert!(compared > 4000, "{compared}");
+    compared
+}
+
+/// `Int`と`Float`の行か。1つのテストで全部の組を流すと1秒の条件に近いので、組の数がほぼ半分になるように行を2つに
+/// 分ける (docs/implementation/testing.mdの「性能のテスト」)。
+fn int_or_float(ext: Extern) -> bool {
+    let name = format!("{ext:?}");
+    name.starts_with("Int") || name.starts_with("Float")
+}
+
+/// 2つのテストはどちらも2000より多くの組を比べるので、合わせて4000より多くの組を比べる。
+mod every_inline_row_agrees_with_its_shared_function {
+    use super::{agree_with_the_shared_functions, int_or_float};
+
+    #[test]
+    fn int_and_float_rows() {
+        let compared = agree_with_the_shared_functions(int_or_float);
+        assert!(compared > 2000, "{compared}");
+    }
+
+    #[test]
+    fn char_byte_and_bool_rows() {
+        let compared = agree_with_the_shared_functions(|ext| !int_or_float(ext));
+        assert!(compared > 2000, "{compared}");
+    }
 }
 
 /// runを致命的な誤りで終えるテスト。`eml_fatal`のlongjmpが飛び越えたフレームにはAddressSanitizerのスタックの印が
