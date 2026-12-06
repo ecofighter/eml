@@ -642,10 +642,22 @@ fn connection(
     (server, client)
 }
 
-/// 待ち受ける者のいないポート。
-fn closed_port() -> u16 {
+/// 待ち受ける者のいないポートと、テストの間そのポートを押さえておく接続。待ち受けを閉じても受けた接続がポートを
+/// 持ち続けるので、並行するテストのソケットにも、接続する側の一時ポートにも取られない。待ち受けは`SPAWN_LOCK`の
+/// 中で作って閉じる。起動された子はexecするまで親の記述子の写しを持つので、ほかのテストが起動した子の写しで、
+/// 閉じた待ち受けが生き残って接続を受けることがあるためである (docs/spec/object-model.mdの「子のプロセス」)。
+/// bindだけしてlistenしないソケットは使わない。macOSはそこへのSYNをresetせずに捨てるので、接続が終わらない。
+fn closed_port() -> (u16, impl Sized) {
+    let spawning = eml_rt::SPAWN_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let listener = std::net::TcpListener::bind(loopback(0)).unwrap();
-    listener.local_addr().unwrap().port()
+    let port = listener.local_addr().unwrap().port();
+    let near = std::net::TcpStream::connect(loopback(port)).unwrap();
+    let (far, _) = listener.accept().unwrap();
+    drop(listener);
+    drop(spawning);
+    (port, (near, far))
 }
 
 /// 接続が拒まれもつながりもせず、進行中のまま残る番地と、テストの間生かしておくもの。閉じたポートへの接続は、
@@ -772,11 +784,12 @@ fn an_accept_returns_the_connected_stream_and_its_peer() {
 fn a_connect_to_a_closed_port_is_refused() {
     let mut driver = RealDriver::new().unwrap();
     let mut stash = Vec::new();
+    let (port, _held) = closed_port();
     let key = submit(
         &mut driver,
         Op::Connect {
             host: "127.0.0.1".to_string(),
-            port: closed_port(),
+            port,
         },
     );
     let completion = complete(&mut driver, &mut stash, key);
@@ -1101,7 +1114,8 @@ fn a_connect_by_name_tries_the_looked_up_addresses_in_order() {
         let closed = CLOSED.load(std::sync::atomic::Ordering::SeqCst);
         Ok(vec![loopback(closed), loopback(port)])
     }
-    CLOSED.store(closed_port(), std::sync::atomic::Ordering::SeqCst);
+    let (closed, _held) = closed_port();
+    CLOSED.store(closed, std::sync::atomic::Ordering::SeqCst);
     let mut driver = RealDriver::with_lookup(lookup).unwrap();
     let mut stash = Vec::new();
     let (listener, port) = listen(&mut driver, &mut stash);
@@ -1430,9 +1444,19 @@ fn a_cancel_after_completion_does_not_touch_the_next_op_of_the_key() {
 fn a_submit_closes_dropped_handles() {
     let mut driver = RealDriver::new().unwrap();
     let mut stash = Vec::new();
+    // リスナーは`SPAWN_LOCK`の中で作って閉じ、受けた接続を生かしておく。閉じたリスナーが、ほかのテストが起動した
+    // 子の記述子の写しで生き残ることも、空いたポートを次の待ち受けや並行するテストのソケットに取られることもない
+    // (`closed_port`)
+    let spawning = eml_rt::SPAWN_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (listener, port) = listen(&mut driver, &mut stash);
+    let accept = submit(&mut driver, Op::Accept { listener });
+    let _near = std::net::TcpStream::connect(loopback(port)).unwrap();
+    let _far = accepted(&mut driver, &mut stash, accept);
     driver.bin().dropped.lock().unwrap().push(listener);
     let again = submit(&mut driver, Op::Listen { addr: loopback(0) });
+    drop(spawning);
     assert!(again.done.is_some());
     // std の接続は Windows で拒まれた SYN を送り直して遅いので、ループバックで送り直さない driver で接続する
     let connect = Op::Connect {
@@ -1641,11 +1665,12 @@ fn queued_connections_are_accepted_one_per_op() {
 fn a_refused_connect_completes_once() {
     let mut driver = RealDriver::new().unwrap();
     let mut stash = Vec::new();
+    let (port, _held) = closed_port();
     let key = submit(
         &mut driver,
         Op::Connect {
             host: "127.0.0.1".to_string(),
-            port: closed_port(),
+            port,
         },
     );
     let completion = complete(&mut driver, &mut stash, key);
