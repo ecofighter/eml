@@ -1,4 +1,3 @@
--- native-stats: skip (ネイティブのループは`compute`の仕事を通りの終わりに取り、その通りで準備のできたタスクより先に動かすので、`peak_objects`が違う。docs/spec/native.mdの「VMとの違い」の2)
 -- `timeout` で囲んだ `compute` は、仕事が終わってからでないと戻らない。過ぎた期限の取り消しは仕事の後で届いて
 -- `None` になり、期限の前に終わった仕事は `Some` で返る (docs/spec/stdlib.md の「`compute`」)。
 import Async (Async)

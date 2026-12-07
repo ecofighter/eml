@@ -2,7 +2,7 @@
 
 位置づけ: 規範。
 
-VM は、LIR をレジスタ型のバイトコードに変換し、`eml_rt` の `Ctx` の上で実行する。`eml run` は VM で動く。LIR の命令と規則は [LIR](lir.md) に、物体の形と `Ctx` の基本操作は [オブジェクトモデル](object-model.md) にある。ここでは、実行の API、バイトコードの形、フレーム、呼び出しの規約、命令ごとの実行、誤りと終わりの処理、上限と割り込み、`RunStats` の意味と数え方を定める。テストは [テスト戦略](../implementation/testing.md) の「`eml_vm` のテスト」と「2つのモードで流す」に、計測は [計測の基準](../implementation/benchmarks.md) にある。
+VMは、LIRをレジスタ型のバイトコードに変換し、`eml_rt`の`Ctx`の上で実行する。`eml run`はVMで動く。LIRの命令と規則は[LIR](lir.md)に、物体の形と`Ctx`の基本操作は[オブジェクトモデル](object-model.md)にある。ここでは、実行のAPI、バイトコードの形、フレーム、呼び出しの規約、命令ごとの実行、誤りと終わりの処理、上限と割り込み、`RunStats`の意味と数え方を定める。テストは[テスト戦略](../implementation/testing.md)の「`eml_vm`のテスト」と「モード」に、計測は[計測の基準](../implementation/benchmarks.md)にある。
 
 判断の基準は、簡潔で洗練された実装を第一に、次に性能である。性能のための工夫は、計測で要ると分かったものだけを入れる。後のマルチコア対応 (VM の並列化と、スレッドをまたぐキュー) を妨げないことも、設計の条件に含める (「並列化への備え」)。
 
@@ -27,7 +27,7 @@ VM は、LIR をレジスタ型のバイトコードに変換し、`eml_rt` の 
 - `RunConfig` に `Control` を持たせるのは、CLI が Ctrl-C のハンドラに同じ `Control` を渡すためである。上限は `Control` が持つので、`RunConfig` に上限の欄は作らない ([オブジェクトモデル](object-model.md) の「実行の制御」)
 - `eml_sched`は、`eml_rt`の`Control`、`Limits`、`Stop`、`HostRef`を再公開する。`eml_cli`のlibとbinは`eml_rt`に直接は依存せず (テストは依存する)、これらの名前を`eml_sched`から受け取る
 - `eml_cli`は、`run`のfeatureで`eml_vm`、`eml_sched`、`eml_io`、`eml_clink`、`eml_rows`に依存し、それぞれの名前を定義するcrateから再公開する。ただし`eml_rt`の`Control`、`Limits`、`Stop`、`HostRef`は、実行のインタフェースとしてこれらを再公開する`eml_sched`から受け取る。`RunConfig`、`RunStats`、`RuntimeError`、`RunFault`、`SourceLocation`、`Control`、`Limits`、`Stop`、`Sched`、`Clock`、`Signal`、`VirtualSignal`、`Doorbell`、`Finished`、`HostRef`と、`gui`のfeatureでは`ParkFactory`を`eml_sched`から、`Masked`、`stdio_host`、`script_host`を`eml_io`から、`Linked`、`Linker`、`LinkError`を`eml_clink`から、`Capture`、`CaptureHost`、`Written`、`capture_host`、`execute`を`eml_vm`から再公開する。`gui`のfeatureでは、`eml_gui`の型を再公開する`eml_rows::gui`から`Backend`、`Script`と、`park`を`gui_park`として再公開する
-- `eml run` は速いモードで動き、`--debug-heap` を付けると検査モードになる。`--stats` も検査モードで動かし、run が誤りなく終わったときに `RunStats` の欄を標準エラーへ1行で書く (`stats: 欄=値 ...`)。UI テストは、いつも検査モードで流してから速いモードでも流す ([テスト戦略](../implementation/testing.md) の「2つのモードで流す」)。Host は `script_host(PathBuf::new(), args)` で、スクリプトの引数と標準入力を持ち、相対パスはカレントディレクトリを基準にする。REPL の Host は `stdio_host(PathBuf::new())` で、引数と標準入力を持たない ([標準ライブラリ](stdlib.md) の「`Stdin`」)
+- `eml run`は速いモードで動き、`--debug-heap`を付けると検査モードになる。`--stats`も検査モードで動かし、runが誤りなく終わったときに`RunStats`の欄を標準エラーへ1行で書く (`stats: 欄=値 ...`)。UIテストは、いつも検査モードで流してから速いモードでも流す ([テスト戦略](../implementation/testing.md)の「モード」)。Hostは`script_host(PathBuf::new(), args)`で、スクリプトの引数と標準入力を持ち、相対パスはカレントディレクトリを基準にする。REPLのHostは`stdio_host(PathBuf::new())`で、引数と標準入力を持たない ([標準ライブラリ](stdlib.md)の「`Stdin`」)
 - テストの Host は `CaptureHost` である。標準出力と標準エラーを、それぞれメモリに捕まえる (`output`、`errors`)。引数、標準入力、環境変数は与えたものだけで (既定は、引数なし、空の標準入力、空の環境)、本物の環境は読まない。`Host::open_write` の書き手 (`FileOut` と、その上に書いた `Fs.write_text`) は、ディスクに書かずにメモリに覚え (`Written`)、同じパスの `FileIn.open` はそれを読む。`open_write` の `Truncate` は開いた時点でそのパスを空にし、`Append` は今の中身を残す。子のプロセスは本物を起動する。子の環境は、与えた表、本物の `PATH` (`with_path_prefix` で渡したディレクトリがあれば、それを前に置く)、Windows では本物の `SystemRoot`、`Proc.env` の組をこの順に足したもので、`Env.get` が見るのは与えた表だけで、受け継ぐ標準入力は空、作業ディレクトリはファイルの根 (`Proc.cwd` があればそれをつないだ所) である。どの段の受け継ぐ標準エラーも、最後の段の受け継ぐ標準出力も、pipe にしてスレッドで最後まで読み、それまでの出力を書き出した後で、その段を待ったときに捕まえたそれぞれの出力に足す。段は先頭から待つので、捕まえた出力も段の順に並ぶ。そのため、テストの Host の `wait` (破棄処理の `wait` を含む) は、pipe の書き込む端を持つプロセスがすべて終わるまで戻らない。`sh -c 'sleep 30 & echo hi'` は、`eml run` では `sh` が終われば戻るが、テストの Host では孫の `sleep` が終わるまで待つ。`capture_host(file_root)` は既定の `CaptureHost` と、捕まえた出力を返す
 
 ## `CodeBase` と `FnEntry`

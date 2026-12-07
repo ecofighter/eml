@@ -2052,7 +2052,7 @@ fn stats_of_a_counted_program() {
 }
 
 /// 4つのworkerの`--native --stats`を、スケジュールで決まる欄を除いて、固定した行と比べる。除くのは、ネイティブの
-/// コードが測らない`peak_stack`と、`peak_objects`、`cancels` (docs/implementation/testing.mdの「seed で流す」) である。
+/// コードが測らない`peak_stack`と、`peak_objects`、`cancels` (docs/implementation/testing.mdの「workerとseed」) である。
 #[test]
 fn stats_at_four_workers() {
     let dir = temp_project("stats-four", &[("a.em", PAR)]);
@@ -2195,7 +2195,7 @@ fn native_takes_eml_gui() {
 
 /// 4つのworkerの`--native --stats`は、スケジュールで決まる欄のほかはVMと同じ数を出す。比べないのは、ネイティブの
 /// コードが数えない`peak_stack` (docs/spec/native.mdの「VMとの違い」の2) と、`peak_objects`、`cancels`
-/// (docs/implementation/testing.mdの「seed で流す」) である。
+/// (docs/implementation/testing.mdの「workerとseed」) である。
 #[test]
 fn native_prints_stats_at_four_workers() {
     let dir = temp_project("native-stats-four", &[("a.em", PAR)]);

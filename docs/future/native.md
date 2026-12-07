@@ -126,7 +126,7 @@ LIRからCraneliftでネイティブのコードを出す設計をまとめる�
 
 ## テスト
 
-ネイティブのコードのテストは、[テスト戦略](../implementation/testing.md)の「ネイティブで流す」、「`eml_native` の検証」、「`eml_nrt`の検証」にある。
+ネイティブのコードのテストは、[テスト戦略](../implementation/testing.md)の「モード」、「`eml_native`の検証」、「`eml_nrt`の検証」にある。
 
 ## 却下した案
 

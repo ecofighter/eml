@@ -84,7 +84,7 @@
 
 `crates/eml_cli/tests/bench.rs`は、プログラムごとに1つのテストで、検査モードのネイティブのコードで走らせ、出力を確かめ、`RunStats`の全項目 ([スケジューラ](../spec/scheduler.md)の「`RunStats`」) をインラインスナップショットで固定する。`every_program_in_bench_has_a_test`は、`bench/`のファイルの一覧とテストのプログラムの一覧が一致することを確かめる。回数は機械の速さに左右されないので、ふだんの実行で流す。
 
-`par_tree` のテストは、逐次の方針で回数を固定し、seed 1 と 2026 の方針でもスケジュールによらない欄が同じであることを確かめる ([テスト戦略](testing.md) の「seed で流す」)。
+`par_tree`のテストは、逐次の方針で回数を固定し、seed 1と2026の方針でもスケジュールによらない欄が同じであることを確かめる ([テスト戦略](testing.md)の「workerとseed」)。
 
 `par_tabulate_unboxed_does_not_box_floats`は、`par_tabulate_float`と`par_tabulate_int`を8192個と16384個の要素で動かし、`allocations`の増え方と`boxes`が同じであることを確かめる。`Par.tabulate_unboxed`は`Float`の要素ごとに箱を作らない。
 

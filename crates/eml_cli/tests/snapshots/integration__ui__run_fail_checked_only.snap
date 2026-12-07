@@ -1,0 +1,5 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"checked only {}\\n{text}\", names.len())"
+---
+checked only 0

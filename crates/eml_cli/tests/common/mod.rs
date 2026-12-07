@@ -85,8 +85,8 @@ pub fn for_each_file_under(
     run_marked(&marked, test);
 }
 
-/// `for_each_file_under`と同じファイルを、`windows: skip`のファイルも残して、印と一緒に返す。ネイティブの下ろしの数え方は
-/// OSによらないので、数える側はどのOSでも同じファイルを見る (docs/implementation/testing.mdの「ネイティブで流す」)。
+/// `for_each_file_under`と同じファイルを、`windows: skip`のファイルも残して、印と一緒に返す。数え方はOSによらないので、
+/// 数える側はどのOSでも同じファイルを見る (docs/implementation/testing.mdの「数」)。
 pub fn marked_files(
     root: &Path,
     dir: &Path,
@@ -136,23 +136,18 @@ pub fn run_marked(marked: &[(PathBuf, Marks)], test: impl Fn(&Path, &Marks) + Sy
 #[derive(Debug, Default, PartialEq)]
 pub struct Marks {
     pub windows_skip: bool,
-    /// worker の数 N = 2 以上の run から外す (docs/implementation/testing.md の「seed で流す」)。
+    /// workerの数N = 2以上のrunから外す (docs/implementation/testing.mdの「workerとseed」)。
     pub workers_skip: bool,
     /// 本物の時計で流す。検査モードと速いモードの run だけを流す (docs/implementation/testing.md の「UI テスト」)。
     pub real_clock: bool,
     /// 行の順のシグナルの予定。
     pub signals: Vec<VirtualSignal>,
-    /// 深さの上限 (VM のスタックの語の数)。無ければ既定の上限を使う。
-    pub max_depth: Option<usize>,
+    /// workerのスタックのバイト数 (`Options.stack`)。無ければ既定の大きさを使う。
+    pub stack: Option<usize>,
     /// 確保量の上限。無ければ既定の上限を使う。
     pub max_bytes: Option<usize>,
     /// GUIのstubの`Park`を置いて流す。筋書きは`<名前>.gui`に書く (docs/implementation/testing.mdの「UI テスト」)。
     pub gui_stub: bool,
-    /// ネイティブで流さない。理由は`docs/spec/native.md`の「VMとの違い」の項目を名指す (docs/implementation/testing.mdの「ネイティブで流す」)。
-    pub native_skip: bool,
-    /// 2つの実行系を検査モードで比べるとき、このファイルの数を比べない。理由は`docs/spec/native.md`の「VMとの違い」の項目を
-    /// 名指す (docs/implementation/testing.mdの「ネイティブで流す」)。
-    pub native_stats_skip: bool,
 }
 
 /// テストのエントリか。分類の直下のファイルか、ディレクトリのテストの `main.<extension>` である。ディレクトリの
@@ -167,9 +162,9 @@ pub fn is_entry(root: &Path, path: &Path, extension: &str) -> bool {
             .is_some_and(|name| name.to_string_lossy() == format!("main.{extension}"))
 }
 
-/// `leading_marks`の誤りと、許さない場所のシグナルの印とworkerの印と時計の印と深さの印と確保量の印とGUIの印とネイティブの印と
-/// ネイティブの数の印でpanicする。`shown`は文言に出すファイルの名前である。この8つの印を許すのは、`run_entry`が真のとき
-/// (`run/`と`run-fail/`のエントリ) だけである。
+/// `leading_marks`の誤りと、許さない場所のシグナルの印とworkerの印と時計の印とスタックの印と確保量の印とGUIの印で
+/// panicする。`shown`は文言に出すファイルの名前である。この6つの印を許すのは、`run_entry`が真のとき (`run/`と`run-fail/`の
+/// エントリ) だけである。
 pub fn marks_of(shown: &str, text: &str, leader: &str, run_entry: bool) -> Marks {
     let marks = leading_marks(text, leader).unwrap_or_else(|message| panic!("{shown}: {message}"));
     if !run_entry && !marks.signals.is_empty() {
@@ -181,8 +176,8 @@ pub fn marks_of(shown: &str, text: &str, leader: &str, run_entry: bool) -> Marks
     if !run_entry && marks.real_clock {
         panic!("{shown}: clock marks are not supported here");
     }
-    if !run_entry && marks.max_depth.is_some() {
-        panic!("{shown}: max-depth marks are not supported here");
+    if !run_entry && marks.stack.is_some() {
+        panic!("{shown}: stack marks are not supported here");
     }
     if !run_entry && marks.max_bytes.is_some() {
         panic!("{shown}: max-bytes marks are not supported here");
@@ -190,19 +185,13 @@ pub fn marks_of(shown: &str, text: &str, leader: &str, run_entry: bool) -> Marks
     if !run_entry && marks.gui_stub {
         panic!("{shown}: gui marks are not supported here");
     }
-    if !run_entry && marks.native_skip {
-        panic!("{shown}: native marks are not supported here");
-    }
-    if !run_entry && marks.native_stats_skip {
-        panic!("{shown}: native-stats marks are not supported here");
-    }
     marks
 }
 
 /// 先頭の印の行を読む。印の行は、shebang の行があればその後ろから続く、`<leader> windows:`、`<leader> signal:`、
-/// `<leader> workers:`、`<leader> clock:`、`<leader> max-depth:`、`<leader> max-bytes:`、`<leader> gui:`、`<leader> native:`、
-/// `<leader> native-stats:`で始まる行の並びで、9種類をどの順に混ぜてもよい。
-/// 深さの印と確保量の印は1つずつしか書けない。後ろの印が黙って前の印を上書きしないよう、重ねて書くと誤りにする。
+/// `<leader> workers:`、`<leader> clock:`、`<leader> stack:`、`<leader> max-bytes:`、`<leader> gui:`で始まる行の並びで、
+/// 7種類をどの順に混ぜてもよい。
+/// スタックの印と確保量の印は1つずつしか書けない。後ろの印が黙って前の印を上書きしないよう、重ねて書くと誤りにする。
 /// shebang は1行目にしか書けないので、印はその後ろに置く。
 pub fn leading_marks(text: &str, leader: &str) -> Result<Marks, String> {
     let mut lines = text.lines().peekable();
@@ -221,10 +210,10 @@ pub fn leading_marks(text: &str, leader: &str) -> Result<Marks, String> {
             marks.real_clock |= clock_real(line, leader)?;
         } else if starts(line, " signal:") {
             marks.signals.push(signal_mark(line, leader)?);
-        } else if starts(line, " max-depth:") {
-            let words = max_depth_mark(line, leader)?;
-            if marks.max_depth.replace(words).is_some() {
-                return Err(format!("the max-depth mark is written twice, at `{line}`"));
+        } else if starts(line, " stack:") {
+            let bytes = stack_mark(line, leader)?;
+            if marks.stack.replace(bytes).is_some() {
+                return Err(format!("the stack mark is written twice, at `{line}`"));
             }
         } else if starts(line, " max-bytes:") {
             let bytes = max_bytes_mark(line, leader)?;
@@ -233,10 +222,6 @@ pub fn leading_marks(text: &str, leader: &str) -> Result<Marks, String> {
             }
         } else if starts(line, " gui:") {
             marks.gui_stub |= gui_stub(line, leader)?;
-        } else if starts(line, " native:") {
-            marks.native_skip |= native_skip(line, leader)?;
-        } else if starts(line, " native-stats:") {
-            marks.native_stats_skip |= native_stats_skip(line, leader)?;
         } else {
             break;
         }
@@ -252,8 +237,8 @@ pub fn windows_skip(line: &str, leader: &str) -> Result<bool, String> {
     })
 }
 
-/// 先頭の印の行の1つが `<leader> workers: skip (<理由>)` なら worker の数 N = 2 以上で流さない
-/// (docs/implementation/testing.md の「seed で流す」)。綴りの誤りは `windows_skip` と同じく誤りにする。
+/// 先頭の印の行の1つが`<leader> workers: skip (<理由>)`ならworkerの数N = 2以上で流さない
+/// (docs/implementation/testing.mdの「workerとseed」)。綴りの誤りは`windows_skip`と同じく誤りにする。
 pub fn workers_skip(line: &str, leader: &str) -> Result<bool, String> {
     reason_mark(line, leader, "workers", "skip").ok_or_else(|| {
         format!("the workers mark is `{leader} workers: skip (<reason>)`, not `{line}`")
@@ -272,22 +257,6 @@ pub fn clock_real(line: &str, leader: &str) -> Result<bool, String> {
 pub fn gui_stub(line: &str, leader: &str) -> Result<bool, String> {
     reason_mark(line, leader, "gui", "stub")
         .ok_or_else(|| format!("the gui mark is `{leader} gui: stub (<reason>)`, not `{line}`"))
-}
-
-/// 先頭の印の行の1つが`<leader> native: skip (<理由>)`ならネイティブで流さない
-/// (docs/implementation/testing.mdの「ネイティブで流す」)。綴りの誤りは`windows_skip`と同じく誤りにする。
-pub fn native_skip(line: &str, leader: &str) -> Result<bool, String> {
-    reason_mark(line, leader, "native", "skip").ok_or_else(|| {
-        format!("the native mark is `{leader} native: skip (<reason>)`, not `{line}`")
-    })
-}
-
-/// 先頭の印の行の1つが`<leader> native-stats: skip (<理由>)`なら、2つの実行系を検査モードで比べるとき、ファイルの数を比べない
-/// (docs/implementation/testing.mdの「ネイティブで流す」)。綴りの誤りは`windows_skip`と同じく誤りにする。
-pub fn native_stats_skip(line: &str, leader: &str) -> Result<bool, String> {
-    reason_mark(line, leader, "native-stats", "skip").ok_or_else(|| {
-        format!("the native-stats mark is `{leader} native-stats: skip (<reason>)`, not `{line}`")
-    })
 }
 
 /// `<leader> <kind>: <word> (<理由>)` を読む。`<leader> <kind>:` で始まらない行は `Some(false)`、始まるのに形が
@@ -335,15 +304,15 @@ pub fn signal_mark(line: &str, leader: &str) -> Result<VirtualSignal, String> {
         })
 }
 
-/// `<leader> max-depth: <words>` の印を読む。`words` は正の10進の数字だけで、空白は1つである。
-/// 綴りを誤った印が黙って既定の上限に戻らないよう、`<leader> max-depth:` で始まる行は正しい形でなければ誤りにする。
-pub fn max_depth_mark(line: &str, leader: &str) -> Result<usize, String> {
+/// `<leader> stack: <bytes>`の印を読む。`bytes`は正の10進の数字だけで、空白は1つである。
+/// 綴りを誤った印が黙って既定の大きさに戻らないよう、`<leader> stack:`で始まる行は正しい形でなければ誤りにする。
+pub fn stack_mark(line: &str, leader: &str) -> Result<usize, String> {
     line.strip_prefix(leader)
-        .and_then(|rest| rest.strip_prefix(" max-depth: "))
-        .filter(|words| words.bytes().all(|b| b.is_ascii_digit()))
-        .and_then(|words| words.parse().ok())
-        .filter(|&words| words > 0)
-        .ok_or_else(|| format!("the max-depth mark is `{leader} max-depth: <words>`, not `{line}`"))
+        .and_then(|rest| rest.strip_prefix(" stack: "))
+        .filter(|bytes| bytes.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|bytes| bytes.parse().ok())
+        .filter(|&bytes| bytes > 0)
+        .ok_or_else(|| format!("the stack mark is `{leader} stack: <bytes>`, not `{line}`"))
 }
 
 /// `<leader> max-bytes: <bytes>` の印を読む。`bytes` は正の10進の数字だけで、空白は1つである。
@@ -366,7 +335,7 @@ pub fn run_all(files: &[PathBuf], test: impl Fn(&Path) + Sync) {
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, usize::from))
         .min(files.len());
     // `EML_UI_TIMES`を置くと、ファイルごとに流す前にパスを出し、終わったら`<ms> <path>`を出す。`sort -n`で遅いファイルが並び、
-    // 生成したコードがプロセスを落としたときは、時間のない最後のパスがそのファイルである (docs/implementation/testing.mdの「ネイティブで流す」)
+    // 生成したコードがプロセスを落としたときは、時間のない最後のパスがそのファイルである (docs/implementation/testing.mdの「UI テスト」)
     let times = std::env::var_os("EML_UI_TIMES").is_some();
     let next = AtomicUsize::new(0);
     let failures = Mutex::new(Vec::new());

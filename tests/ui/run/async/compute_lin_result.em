@@ -1,4 +1,3 @@
--- native-stats: skip (ネイティブのループは`compute`の仕事を通りの終わりに取り、その通りで準備のできたタスクより先に動かすので、`peak_objects`が違う。docs/spec/native.mdの「VMとの違い」の2)
 -- 仕事の `Lin` の結果は、呼んだタスクに移って届く。検査モードで漏れが出ない (docs/spec/stdlib.md の「`compute`」)。
 import Async (Async)
 import MutArray

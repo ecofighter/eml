@@ -1,5 +1,4 @@
--- native: skip (深さの上限は語の数でなく、スレッドのスタックである。docs/spec/native.mdの「VMとの違い」の1)
--- max-depth: 4096
+-- stack: 8388608
 -- `shield`の中の深さの超過も`ResourceLimit`になり、`shield`の`raise_failure`が外の`try_all`に届ける
 -- (docs/spec/stdlib.md の「取り消し」)。
 import Async (Async)

@@ -7,4 +7,4 @@ input_file: tests/ui/run-fail/async/signal_instead_of_deadlock.em
 before
 --- stderr ---
 --- runtime error ---
-terminated in `Std.Async.start_task$handle0$await_recv`
+terminated in `<native code>`

@@ -7,4 +7,4 @@ input_file: tests/ui/run-fail/async/signal_terminate_unheard.em
 before
 --- stderr ---
 --- runtime error ---
-terminated in `Std.Async.start_task$handle0$await_time`
+terminated in `<native code>`

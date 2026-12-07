@@ -1,7 +1,8 @@
 ---
 source: crates/eml_cli/tests/ui.rs
-expression: counts
+expression: text
 ---
-accepted 641
-skipped 5
+run 646
+run-fail 84
+check-fail 232
 unlowered 0

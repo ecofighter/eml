@@ -352,10 +352,9 @@ fn run(inputs: &[Input], root: &Path, directory: bool, debug_heap: bool) -> Tran
     }
 }
 
-/// 検査モードの結果をスナップショットと比べた後で、速いモードでも流し、入力ごとの表示が同じことを確かめる。`close` の
+/// 検査モードの結果をスナップショットと比べた後で、速いモードでも流し、入力ごとの表示が同じことを確かめる。`close`の
 /// リークは検査モードだけが数えるので比べない。セッションを使えなくする誤りは検査モードだけが見つけ、速いモードでは
-/// メモリを壊しうるので、そのトランスクリプトは速いモードで流さない (docs/implementation/testing.md の「2つのモードで
-/// 流す」)。
+/// メモリを壊しうるので、そのトランスクリプトは速いモードで流さない (docs/implementation/testing.mdの「モード」)。
 #[test]
 fn transcripts() {
     for_each_file(&repl_root(), "repl", false, |path, _| {

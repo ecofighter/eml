@@ -1,7 +1,0 @@
----
-source: crates/eml_cli/tests/ui.rs
-expression: counts
----
-accepted 82
-checked only 0
-skipped 2

@@ -1,5 +1,4 @@
--- native: skip (深さの上限は語の数でなく、スレッドのスタックである。docs/spec/native.mdの「VMとの違い」の1)
--- max-depth: 4096
+-- stack: 8388608
 -- タスクの中の深さの超過は `ResourceLimit` の IO の失敗になり、タスクの `try_all` が受ける。再帰の1段ごとに持つ
 -- `String` は巻き戻しが放す (docs/spec/tasks.md の「`Async` のタスク」、docs/spec/stdlib.md の「`Std.Async`」)。
 import Async (Async)

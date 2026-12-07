@@ -307,9 +307,9 @@ pub fn run_stats<'a>(sources: impl Into<Sources<'a>>) -> (String, Result<RunStat
     run_stats_on(sources, capture())
 }
 
-/// `RunStats` のうち、スケジュールの方針で変わりうる欄を 0 にする。方針を変えた実行どうしは、残りの欄で比べる。
-/// 0 にする欄とその理由は次のとおりで、比べる欄がスケジュールによらない理由は
-/// docs/implementation/testing.md の「seed で流す」にある。
+/// `RunStats`のうち、スケジュールの方針で変わりうる欄を0にする。方針を変えた実行どうしは、残りの欄で比べる。
+/// 0にする欄とその理由は次のとおりで、比べる欄がスケジュールによらない理由は
+/// docs/implementation/testing.mdの「workerとseed」にある。
 /// - `peak_objects`: 同時に生きている物体の数は、子の実行が交互に進む順で変わる
 /// - `cancels`: 取り消しが届くと、届いた時点からそのタスクの仕事が変わる
 #[cfg(feature = "run")]
@@ -319,25 +319,9 @@ pub fn schedule_independent(mut stats: RunStats) -> RunStats {
     stats
 }
 
-/// `RunStats`のうち、実行系で変わる欄を0にし、ほかの欄はみな残す。2つの実行系の検査モードのrunは、残りの欄で比べる。
-/// 0にする欄とその理由は次のとおりである (docs/implementation/testing.mdの「ネイティブで流す」)。
-/// - `peak_stack`: VMは自分のスタックの語を数え、ネイティブのコードにはその数がなく0を報告する
-///   (docs/spec/native.mdの「実行の始めと終わり」)
-/// - `par`を持つプログラムのrunの`peak_objects`: 1つのworkerでも、VMは右の子を準備のできた列に積んで後で動かし、
-///   ネイティブのコードは左の子のすぐ後に親のフレームの中で動かすので、同時に生きている物体の数が変わる。`forks`は、
-///   流したプログラムのLIRが`par`を持つか (`eml_lir::Program::forks`) である
-#[cfg(feature = "run")]
-pub fn engine_independent(mut stats: RunStats, forks: bool) -> RunStats {
-    stats.peak_stack = 0;
-    if forks {
-        stats.peak_objects = 0;
-    }
-    stats
-}
-
-/// channel を使った run の `RunStats` のうち、スケジュールの方針によらない欄だけを残す。待つかどうかと、送り手が
+/// channelを使ったrunの`RunStats`のうち、スケジュールの方針によらない欄だけを残す。待つかどうかと、送り手が
 /// 参照を持ち続けた品物の裏返しが順で変わり、仕事の回数がそれに従うので、残すのはタスクの数、時間の登録、捨てた失敗、
-/// run の終わりに放した channel の数、driver の完了の数だけである (docs/implementation/testing.md の「seed で流す」)。
+/// runの終わりに放したchannelの数、driverの完了の数だけである (docs/implementation/testing.mdの「workerとseed」)。
 #[cfg(feature = "run")]
 pub fn channel_independent(stats: RunStats) -> RunStats {
     RunStats {
@@ -350,9 +334,9 @@ pub fn channel_independent(stats: RunStats) -> RunStats {
     }
 }
 
-/// driver の操作を使った run の `RunStats` のうち、スケジュールの方針によらない欄だけを残す。操作が受け付けで終わって
+/// driverの操作を使ったrunの`RunStats`のうち、スケジュールの方針によらない欄だけを残す。操作が受け付けで終わって
 /// 待ちを省くかが順で変わり、仕事の回数がそれに従うので、残すのはタスクの数、待ちの数、時間の登録、捨てた失敗、共有の
-/// 印、run の終わりに放した channel の数、driver の完了の数だけである (docs/implementation/testing.md の「seed で流す」)。
+/// 印、runの終わりに放したchannelの数、driverの完了の数だけである (docs/implementation/testing.mdの「workerとseed」)。
 #[cfg(feature = "run")]
 pub fn driver_independent(stats: RunStats) -> RunStats {
     RunStats {
