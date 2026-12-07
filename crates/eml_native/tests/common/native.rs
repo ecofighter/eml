@@ -284,7 +284,7 @@ fn run_stand_in<V>(
     // だけがそれを使う
     unsafe {
         eml_runtime::run::run::<eml_runtime::mode::Fast>(
-            image,
+            &eml_runtime::loads::Loads::one(image),
             &entrances,
             &config,
             host(),

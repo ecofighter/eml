@@ -16,11 +16,13 @@ pub mod gui;
 mod heap;
 pub mod image;
 mod limits;
+pub mod loads;
 pub mod mode;
 mod par;
 pub mod rows;
 pub mod run;
 mod services;
+pub mod session;
 mod stack;
 pub mod tls;
 #[cfg(test)]

@@ -28,6 +28,7 @@ mod roots;
 mod rows;
 mod run;
 mod seat;
+mod session;
 mod signal;
 mod structs;
 mod tasks;

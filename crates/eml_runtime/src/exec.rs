@@ -283,7 +283,19 @@ unsafe fn opened<M: Engine>(
 /// `enter`はそれらに決まった数の語を渡すので (`start`と`job`は1つ、`resume`は2つ、`resume_io`は3つ)、数の違う
 /// `Door`は最初のタスクを待たずに断る (docs/spec/native.mdの「`Image`」)。
 fn refused(worker: &Worker<'_>, entrances: &Entrances) -> Option<RuntimeError> {
-    let (door, what) = match entrances.root_result {
+    let (door, what) = misfit(entrances)?;
+    Some(worker.error_at(
+        RunFault::Internal(what),
+        Some(At {
+            function: door.code.addr(),
+            site: None,
+        }),
+    ))
+}
+
+/// `refused`の確かめで、数の合わない`Door`とその誤りの文。セッションのrunも、runを始める前に同じ確かめをする。
+pub(crate) fn misfit(entrances: &Entrances) -> Option<(Door, &'static str)> {
+    Some(match entrances.root_result {
         None if entrances.main.params != 0 => {
             (entrances.main, "the entry function takes parameters")
         }
@@ -308,14 +320,7 @@ fn refused(worker: &Worker<'_>, entrances: &Entrances) -> Option<RuntimeError> {
                 "a task or job door does not take the words of its items",
             )
         }
-    };
-    Some(worker.error_at(
-        RunFault::Internal(what),
-        Some(At {
-            function: door.code.addr(),
-            site: None,
-        }),
-    ))
+    })
 }
 
 /// タスクの項を`cells`で開き、項が入る`Door`の引数を`argv`に置く。
@@ -582,8 +587,9 @@ pub(crate) mod tests {
     use super::{ARGV_WORDS, NativeExec, Running, ctx_of, opened, returned, worker_of};
     use crate::Fatal;
     use crate::image::{Door, Entrances, Image, NO_EFFECT, Slice};
+    use crate::loads::Loads;
+    use crate::worker::Worker;
     use crate::worker::tests::with_core;
-    use crate::worker::{Tables, Worker};
 
     crate::entries! {
         #[allow(dead_code)]
@@ -641,7 +647,7 @@ pub(crate) mod tests {
             io_effect: NO_EFFECT,
         };
         // SAFETY: `image`の表は空で、テストの間生きている
-        let tables = unsafe { Tables::new(&image) };
+        let loads = unsafe { Loads::one(&image) };
         with_core(|core| {
             let ctx = Ctx::<Checked>::new(Arc::new(Control::new(Limits::default())), host());
             let mut argv = [0u64; 1];
@@ -662,7 +668,7 @@ pub(crate) mod tests {
             };
             let exec = NativeExec::new(
                 ManuallyDrop::new(ctx),
-                Worker::new(core, &tables, eml_sched::driver::DriverKind::Virtual),
+                Worker::new(core, &loads, eml_sched::driver::DriverKind::Virtual),
                 entrances,
             );
             let (ran, ctx, worker) = exec.run(|this| {
@@ -726,7 +732,7 @@ pub(crate) mod tests {
             io_effect: NO_EFFECT,
         };
         // SAFETY: `image`の表は空で、テストの間生きている
-        let tables = unsafe { Tables::new(&image) };
+        let loads = unsafe { Loads::one(&image) };
         with_core(|core| {
             let ctx = Ctx::<Checked>::new(Arc::new(Control::new(Limits::default())), host());
             let mut argv = [0u64; 1];
@@ -748,7 +754,7 @@ pub(crate) mod tests {
             };
             let exec = NativeExec::new(
                 ManuallyDrop::new(ctx),
-                Worker::new(core, &tables, eml_sched::driver::DriverKind::Virtual),
+                Worker::new(core, &loads, eml_sched::driver::DriverKind::Virtual),
                 entrances,
             );
             let (ran, ctx, worker) = exec.run(|this| {
@@ -1227,7 +1233,10 @@ pub(crate) mod tasks {
         };
         // SAFETY: `image`のCの関数の表は`room`のもので、`Room`の約束によりこの呼び出しの間生きている。ほかの表は空で
         // ある。代役は呼ぶ側の約束により`run`の約束のK-1からK-4を守る。`argv`は根の項の1語である
-        unsafe { crate::run::run::<Checked>(&image, &entrances, &config, host(), options, None) }
+        unsafe {
+            let loads = crate::loads::Loads::one(&image);
+            crate::run::run::<Checked>(&loads, &entrances, &config, host(), options, None)
+        }
     }
 
     /// 根のスコープを開いて核に置き、`main`の結果の根の`Task`として即値を置く。スコープを返す。

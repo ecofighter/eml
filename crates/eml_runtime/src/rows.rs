@@ -381,10 +381,10 @@ mod fatal {
             io_effect: NO_EFFECT,
         };
         // SAFETY: `image`の表は空で、workerより長く生きる
-        let tables = unsafe { crate::worker::Tables::new(&image) };
+        let loads = unsafe { crate::loads::Loads::one(&image) };
         crate::worker::tests::with_core(|core| {
             let mut worker =
-                crate::worker::Worker::new(core, &tables, eml_sched::driver::DriverKind::Virtual);
+                crate::worker::Worker::new(core, &loads, eml_sched::driver::DriverKind::Virtual);
             ctx.set_runtime((&raw mut worker).cast());
             let mut argv = [0u64];
             let raw: *mut Ctx<Fast> = &mut *ctx;

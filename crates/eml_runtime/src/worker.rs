@@ -5,60 +5,24 @@ use eml_heap::{Ctx, Fault, Mode, Word};
 use eml_sched::cells::{CellRef, Hold, Outcome};
 use eml_sched::core::WorkerCore;
 use eml_sched::driver::DriverKind;
-use eml_sched::error::{RunFault, RuntimeError, SourceLocation};
+use eml_sched::error::{RunFault, RuntimeError};
 use eml_sched::job::{Done, Root};
 use eml_sched::policy::Standard;
 
 use crate::enter::{FATAL_RECORDED, Fatal};
-use crate::image::{CRow, FnRow, Image, NO_FILE};
+use crate::image::CRow;
 use crate::limits::Limits;
+use crate::loads::Loads;
 
 /// コードの中の場所が分からない誤りの、関数の名前。
 pub(crate) const NATIVE_CODE: &str = "<native code>";
-
-/// runの間変わらない、関数とPAPとエントリを引く表。runは`sequence::run`の前に1回作り、どのworkerもそれを読む
-/// (docs/spec/native.mdの「実行の始めと終わり」)。
-pub(crate) struct Tables<'i> {
-    image: &'i Image,
-    /// `image.functions`の添字をコードのアドレスの順に並べたもの。アドレスから関数を探す冷たい道が使う。
-    by_code: Vec<usize>,
-    /// `image.paps`の添字を`rest`の順に並べたもの。部分適用がアダプタを探す。
-    by_pap: Vec<usize>,
-    /// `image.entries`を (アドレス, 署名の語) の組にして、アドレスの順に並べたもの。`code`の監査が、呼び出しの先をここで探す。
-    by_entry: Vec<(usize, u64)>,
-}
-
-impl<'i> Tables<'i> {
-    /// # Safety
-    /// `image`の表は`'i`の間生きていて変わらない。
-    pub(crate) unsafe fn new(image: &'i Image) -> Tables<'i> {
-        // SAFETY: 呼ぶ側の約束
-        let functions = unsafe { image.functions.as_slice() };
-        let mut by_code: Vec<usize> = (0..functions.len()).collect();
-        by_code.sort_by_key(|&i| functions[i].code.addr());
-        // SAFETY: 呼ぶ側の約束
-        let paps = unsafe { image.paps.as_slice() };
-        let mut by_pap: Vec<usize> = (0..paps.len()).collect();
-        by_pap.sort_by_key(|&i| paps[i].rest);
-        // SAFETY: 呼ぶ側の約束
-        let rows = unsafe { image.entries.as_slice() };
-        let mut by_entry: Vec<(usize, u64)> =
-            rows.iter().map(|row| (row.code.addr(), row.sig)).collect();
-        by_entry.sort_unstable();
-        Tables {
-            image,
-            by_code,
-            by_pap,
-            by_entry,
-        }
-    }
-}
 
 /// 1つのworkerが、`Ctx`の外に持つもの。workerの核と、動いている項の冷たい状態である。`Ctx`はこれを持たず、これも
 /// `Ctx`を持たない。項の間は`ctx.runtime`の後ろにあり、エントリはそこから届く (docs/spec/native.mdの「`eml_enter`」)。
 pub struct Worker<'t> {
     pub(crate) core: WorkerCore<Standard>,
-    tables: &'t Tables<'t>,
+    /// runが読む読み込みの列。
+    loads: &'t Loads,
     /// 根の`Task`。`Item::Root(Root::Main)`の始めの関数が返し、`Item::Root(Root::Result)`がエントリに渡す。workerの
     /// 構造体がその参照を1つ持つ。
     pub(crate) root: Option<Word>,
@@ -131,12 +95,12 @@ pub struct At {
 impl<'t> Worker<'t> {
     pub(crate) fn new(
         core: WorkerCore<Standard>,
-        tables: &'t Tables<'t>,
+        loads: &'t Loads,
         drivers: DriverKind,
     ) -> Worker<'t> {
         Worker {
             core,
-            tables,
+            loads,
             root: None,
             cur: Current {
                 kind: Running::Root(Root::Main),
@@ -154,97 +118,39 @@ impl<'t> Worker<'t> {
         }
     }
 
-    fn function(&self, address: usize) -> Option<&FnRow> {
-        let tables = self.tables;
-        // SAFETY: `Tables::new`の約束
-        let functions = unsafe { tables.image.functions.as_slice() };
-        let after = tables
-            .by_code
-            .partition_point(|&i| functions[i].code.addr() <= address);
-        let row = &functions[*tables.by_code.get(after.checked_sub(1)?)?];
-        (address - row.code.addr() < row.size as usize).then_some(row)
-    }
-
     /// 組み込みの`Panic`と`IO`のマシンの番号 (`Image.panic_effect`、`Image.io_effect`)。
     pub(crate) fn raise_effects(&self) -> (u32, u32) {
-        let image = self.tables.image;
-        (image.panic_effect, image.io_effect)
+        self.loads.raise_effects()
     }
 
-    /// `address`にあるエントリのコードの署名の語。imageにそのエントリがなければ`None`。
+    /// `address`にあるエントリのコードの署名の語。どの読み込みもそのエントリを持たなければ`None`。
     pub(crate) fn entry_sig(&self, address: usize) -> Option<u64> {
-        let by_entry = &self.tables.by_entry;
-        let i = by_entry
-            .binary_search_by_key(&address, |&(code, _)| code)
-            .ok()?;
-        Some(by_entry[i].1)
+        self.loads.entry_sig(address)
     }
 
-    /// 番地`address`にある`Image.c`の行と、その添字。生成したコードが渡す語は`DATUM_C`の値なので、どの行の番地でも
-    /// ないものは`None`である。行は番地の比較だけで選び、語をポインタとしては使わない。
+    /// 番地`address`にある`Image.c`の行と、そのマシンを通した番号 (`Loads::c_row`)。
     pub(crate) fn c_row(&self, address: usize) -> Option<(u32, &'t CRow)> {
-        // SAFETY: `Tables::new`の約束
-        let rows = unsafe { self.tables.image.c.as_slice() };
-        let offset = address.checked_sub(rows.as_ptr().addr())?;
-        if offset % size_of::<CRow>() != 0 {
-            return None;
-        }
-        let index = offset / size_of::<CRow>();
-        Some((u32::try_from(index).ok()?, rows.get(index)?))
+        self.loads.c_row(address)
     }
 
     /// `rest`個の引数を待つPAPのアダプタのコード。
     pub(crate) fn pap(&self, rest: u32) -> Option<*const u8> {
-        let tables = self.tables;
-        // SAFETY: `Tables::new`の約束
-        let paps = unsafe { tables.image.paps.as_slice() };
-        let i = tables
-            .by_pap
-            .binary_search_by_key(&rest, |&i| paps[i].rest)
-            .ok()?;
-        Some(paps[tables.by_pap[i]].code)
+        self.loads.pap(rest)
     }
 
     /// `at`での`fault`の誤り。関数の名前は、そのアドレスをコードに含む関数のものである。
     pub(crate) fn error_at(&self, fault: RunFault, at: Option<At>) -> RuntimeError {
-        let Some(row) = at.and_then(|at| self.function(at.function)) else {
-            return RuntimeError::Fault {
-                fault,
-                function: NATIVE_CODE.to_string(),
-                at: None,
-            };
-        };
-        let image = self.tables.image;
-        // SAFETY: `Tables::new`の約束
-        let (name, sites) = unsafe { (row.name.as_str(), row.sites.as_slice()) };
-        let site = at
-            .and_then(|at| at.site)
-            .and_then(|i| sites.get(i as usize));
-        let at = site.filter(|s| s.file != NO_FILE).map(|s| {
-            // SAFETY: `Tables::new`の約束
-            let files = unsafe { image.files.as_slice() };
-            SourceLocation {
-                // SAFETY: `Tables::new`の約束
-                path: unsafe { files[s.file as usize].as_str() }.to_string(),
-                line: s.line,
-                column: s.column,
-            }
-        });
-        RuntimeError::Fault {
-            fault,
-            function: name.to_string(),
-            at,
-        }
+        self.loads.error_at(fault, at)
     }
 }
 
 /// `ctx.runtime`の後ろのworker。
 ///
 /// # Safety
-/// `ctx.runtime()`は生きている`Worker`を指す。それは`Worker::new`で作り、その`Tables`がまだ生きているもので、
+/// `ctx.runtime()`は生きている`Worker`を指す。それは`Worker::new`で作り、その`Loads`がまだ生きているもので、
 /// 書き込めるポインタを通して置いてある。返した借用が生きている間、ほかの誰もその`Worker`を読み書きしない。ほかの
-/// 参照はなく、持ち主もそれに触れない。呼ぶ側は、返した借用を通して`tables`を置き換えない。借用の寿命は呼ぶ側が
-/// 選ぶので、置き換えると、より短く生きる`Tables`を残しうる。`NativeExec`は、`run`の間だけworkerを置き、置いている間は持ち主への参照を
+/// 参照はなく、持ち主もそれに触れない。呼ぶ側は、返した借用を通して`loads`を置き換えない。借用の寿命は呼ぶ側が
+/// 選ぶので、置き換えると、より短く生きる`Loads`を残しうる。`NativeExec`は、`run`の間だけworkerを置き、置いている間は持ち主への参照を
 /// 作らないことでこれを満たす (docs/spec/native.mdの「`eml_enter`」)。`Ctx::set_runtime`は安全な関数で、ほかの
 /// コードも任意のポインタを置けるので、この前提は型では守れない。
 pub(crate) unsafe fn of<'a, M: Mode>(ctx: &'a mut Ctx<M>) -> &'a mut Worker<'a> {

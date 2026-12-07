@@ -18,6 +18,9 @@ pub trait Engine: Mode + Sized {
     /// 成功したrunの後の検査。runのすべてのworkerのヒープの上で1回行う。どのヒープも、ほかのスレッドからの解放を取り込み
     /// 終えている。
     fn end(ctxs: &mut [&mut Ctx<Self>], census: Census) -> Result<(), RuntimeError>;
+    /// セッションのrunがきれいに終わった後、続けて使うヒープの検査。根が物体を生かしているので、漏れは数えない
+    /// (docs/spec/native.mdの「セッション」)。ヒープは、ほかのスレッドからの解放を取り込み終えている。
+    fn kept(ctx: &mut Ctx<Self>) -> Result<(), RuntimeError>;
     /// runの数。速いモードは何も数えない。
     fn stats(ctx: &Ctx<Self>, worker: &Worker) -> RunStats;
 }
@@ -38,6 +41,10 @@ impl Engine for Fast {
         Ok(())
     }
 
+    fn kept(_ctx: &mut Ctx<Fast>) -> Result<(), RuntimeError> {
+        Ok(())
+    }
+
     fn stats(_ctx: &Ctx<Fast>, _worker: &Worker) -> RunStats {
         RunStats::default()
     }
@@ -47,11 +54,6 @@ impl Engine for Checked {
     // インラインにして、検査モードを使うcrateにだけこのコードが現れるようにする
     #[inline]
     fn end(ctxs: &mut [&mut Ctx<Checked>], _census: Census) -> Result<(), RuntimeError> {
-        let fault = |error: eml_heap::HeapError| RuntimeError::Fault {
-            fault: RunFault::from(error),
-            function: NATIVE_CODE.to_string(),
-            at: None,
-        };
         for ctx in ctxs.iter_mut() {
             ctx.check_invariants().map_err(fault)?;
         }
@@ -70,6 +72,13 @@ impl Engine for Checked {
         } else {
             Err(RuntimeError::Leak(leaks.into_iter().collect()))
         }
+    }
+
+    #[inline]
+    fn kept(ctx: &mut Ctx<Checked>) -> Result<(), RuntimeError> {
+        ctx.check_invariants().map_err(fault)?;
+        let heap = ctx.heap();
+        heap.owners().check(&[heap]).map_err(fault)
     }
 
     #[inline]
@@ -92,5 +101,14 @@ impl Engine for Checked {
             shared_objects: h.shared,
             ..RunStats::default()
         }
+    }
+}
+
+/// 検査モードのヒープの誤りを、場所の分からない誤りにする。
+fn fault(error: eml_heap::HeapError) -> RuntimeError {
+    RuntimeError::Fault {
+        fault: RunFault::from(error),
+        function: NATIVE_CODE.to_string(),
+        at: None,
     }
 }

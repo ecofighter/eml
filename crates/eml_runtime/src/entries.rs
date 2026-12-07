@@ -716,10 +716,10 @@ mod tests {
             ..image_with(&[])
         };
         // SAFETY: `image`の表は`rows`と空の表で、workerより長く生きる
-        let tables = unsafe { crate::worker::Tables::new(&image) };
+        let loads = unsafe { crate::loads::Loads::one(&image) };
         crate::worker::tests::with_core(|core| {
             let mut worker =
-                crate::worker::Worker::new(core, &tables, eml_sched::driver::DriverKind::Virtual);
+                crate::worker::Worker::new(core, &loads, eml_sched::driver::DriverKind::Virtual);
             // SAFETY: テストは生きている`Ctx`を渡す
             unsafe { (*ctx).set_runtime((&raw mut worker).cast()) };
             let r = f();
@@ -788,10 +788,10 @@ mod tests {
     ) -> R {
         let image = image_with(paps);
         // SAFETY: `image`の表は`paps`と空の表で、workerより長く生きる
-        let tables = unsafe { crate::worker::Tables::new(&image) };
+        let loads = unsafe { crate::loads::Loads::one(&image) };
         crate::worker::tests::with_core(|core| {
             let mut worker =
-                crate::worker::Worker::new(core, &tables, eml_sched::driver::DriverKind::Virtual);
+                crate::worker::Worker::new(core, &loads, eml_sched::driver::DriverKind::Virtual);
             let raw: *mut crate::worker::Worker = &raw mut worker;
             // SAFETY: テストは生きている`Ctx`を渡す
             unsafe { (*ctx).set_runtime(raw.cast()) };
@@ -849,7 +849,7 @@ mod tests {
             code: CODE.as_ptr(),
         }];
         // `freeze`は、どの物体も不死のときだけ成功する
-        let Built { words, region } = build(&control, &data).unwrap();
+        let Built { words, region } = build(&control, None, &data).unwrap();
         let c: *mut Ctx<Fast> = &mut *ctx;
         // SAFETY: 塊を付けても`Ctx`の持つ語は変わらない。語は付けた塊の物体である
         unsafe {
@@ -1031,11 +1031,11 @@ mod tests {
             let raw: *mut Ctx<Fast> = &mut *ctx;
             let image = image_with(paps);
             // SAFETY: `image`の表はworkerより長く生きる
-            let tables = unsafe { crate::worker::Tables::new(&image) };
+            let loads = unsafe { crate::loads::Loads::one(&image) };
             crate::worker::tests::with_core(|core| {
                 let mut worker = crate::worker::Worker::new(
                     core,
-                    &tables,
+                    &loads,
                     eml_sched::driver::DriverKind::Virtual,
                 );
                 ctx.set_runtime((&raw mut worker).cast());
@@ -1231,11 +1231,11 @@ mod tests {
                 ..image_with(&[])
             };
             // SAFETY: `image`の表は`entries`と空の表で、workerより長く生きる
-            let tables = unsafe { crate::worker::Tables::new(&image) };
+            let loads = unsafe { crate::loads::Loads::one(&image) };
             crate::worker::tests::with_core(|core| {
                 let mut worker = crate::worker::Worker::new(
                     core,
-                    &tables,
+                    &loads,
                     eml_sched::driver::DriverKind::Virtual,
                 );
                 ctx.set_runtime((&raw mut worker).cast());
@@ -1993,7 +1993,7 @@ mod tests {
                 arity: 1,
                 code: CODE.as_ptr(),
             }];
-            let Built { words, region } = build(&control, &data).unwrap();
+            let Built { words, region } = build(&control, None, &data).unwrap();
             let c: *mut Ctx<Fast> = &mut *ctx;
             // SAFETY: 上と同じ。塊を付けても`Ctx`の持つ語は変わらない。手放す参照は`dup`で作る
             unsafe {

@@ -3,7 +3,7 @@
 #![allow(unsafe_code)]
 
 use std::mem::ManuallyDrop;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use eml_heap::{Control, Ctx, Fault, Frozen, HostRef, IoDriver, Mode, Owners, Stop, Word};
 use eml_sched::cells::TaskStats;
@@ -21,12 +21,13 @@ use crate::enter::detached;
 use crate::exec::NativeExec;
 use crate::image::{
     Census, DATUM_BIG_INT, DATUM_C, DATUM_EFFECT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT, DATUM_FN,
-    DATUM_MASK, DATUM_SIG, DATUM_STRING, DatumRow, Entrances, Image, Options,
+    DATUM_MASK, DATUM_SIG, DATUM_STRING, DatumRow, Entrances, Options,
 };
 use crate::limits::{self, Bounds, Limit, Limits};
+use crate::loads::Loads;
 use crate::mode::Engine;
 use crate::stack;
-use crate::worker::{NATIVE_CODE, Tables, Worker};
+use crate::worker::{NATIVE_CODE, Worker};
 
 /// workerのスタックに予約するバイト数。予約するだけで、ページはスタックが伸びるにつれて確定する。
 pub const WORKER_STACK: usize = 1 << 30;
@@ -41,9 +42,9 @@ pub const LIMIT_HEADROOM_BYTES: usize = 2 << 20;
 /// 呼ぶスレッドのスタックが`base`と`top`の間にこれだけしか持たなければ、そのスレッドではコードを動かさない。
 pub(crate) const CALLER_LEAST: usize = 4 << 20;
 /// 呼ぶスレッドでコードを動かせないときの誤り (docs/spec/native.mdの「実行の始めと終わり」)。
-pub(crate) const TOO_SMALL: &str = "the calling thread's stack is too small for main-thread tasks";
+pub const TOO_SMALL: &str = "the calling thread's stack is too small for main-thread tasks";
 
-fn fault(fault: RunFault) -> RuntimeError {
+pub(crate) fn fault(fault: RunFault) -> RuntimeError {
     RuntimeError::Fault {
         fault,
         function: NATIVE_CODE.to_string(),
@@ -51,7 +52,7 @@ fn fault(fault: RunFault) -> RuntimeError {
     }
 }
 
-fn internal(what: &'static str) -> RuntimeError {
+pub(crate) fn internal(what: &'static str) -> RuntimeError {
     fault(RunFault::Internal(what))
 }
 
@@ -64,7 +65,7 @@ pub(crate) fn caller_stack() -> Result<(usize, usize), RuntimeError> {
         .ok_or_else(|| internal(TOO_SMALL))
 }
 
-/// `image`のプログラムを、スケジューラのrunの手順 (`eml_sched::sequence::run`) で走らせる。`config.seat`の席で動き、
+/// `loads`のプログラムを、スケジューラのrunの手順 (`eml_sched::sequence::run`) で走らせる。`config.seat`の席で動き、
 /// 合わせた席では呼ぶスレッドがworker 0である。`driver`は、渡せばworker 0のdriverになる。
 ///
 /// `config.control`は、その間にほかのrunかスレッドが使うことがある (docs/spec/lir.mdの「エンジンの約束」のR-1)。
@@ -72,11 +73,11 @@ pub(crate) fn caller_stack() -> Result<(usize, usize), RuntimeError> {
 /// `driver_kept`だけで決める。
 ///
 /// # Safety
-/// `image`の表は呼び出しの間生きていて変わらず、どの`Str`もUTF-8を持つ。どの`DatumRow.slot`も、ほかの誰も使わない
-/// 書ける領域で、8にそろい、`DATUM_MASK`の行では`mask_bytes(items.len)`バイト、ほかの行では1語である。`DATUM_MASK`の
-/// 行の`items`は、生きている行を指す。呼び出しは、同じ`image`のほかのrunと重ならない。
+/// `loads`のどの`Image`も、表は呼び出しの間生きていて変わらず、どの`Str`もUTF-8を持つ。どの`DatumRow.slot`も、ほかの
+/// 誰も使わない書ける領域で、8にそろい、`DATUM_MASK`の行では`mask_bytes(items.len)`バイト、ほかの行では1語である。
+/// `DATUM_MASK`の行の`items`は、生きている行を指す。呼び出しは、同じ`loads`のほかのrunと重ならない。
 /// `entrances`のthunkと、それが呼ぶエントリ (`entries::<M>()`) は、どれもモード`M`のものである。
-/// `entrances.main.thunk`を`entrances.main.code`と`entrances.argv`で呼ぶことは、`image`のためにコンパイルしたemlの
+/// `entrances.main.thunk`を`entrances.main.code`と`entrances.argv`で呼ぶことは、`loads`のためにコンパイルしたemlの
 /// コードへの正しい呼び出しであるか、そのコードの規則を守る代役を走らせる。`entrances.root_result`があれば、それを
 /// 根の`Task`を`argv[0]`に入れて呼ぶことも同じである。どの`Door`の`params`も、その`code`の関数の仮引数の数である。
 /// ただし`root_result`がなければ、呼ぶ側は`main`の引数を自分で`argv`に置いてよく、そのときの`main.params`は0である。
@@ -112,7 +113,7 @@ pub(crate) fn caller_stack() -> Result<(usize, usize), RuntimeError> {
 /// `share`から除く物体に届かない (docs/spec/scheduler.mdのSM-5)。下ろしたコードでは、これはdocs/spec/object-model.mdの
 /// 「evidence の3つの物体」による。値は退いたevidenceにしか届かない。
 ///
-/// K-5. `image.c`のどの`CRow`も、`function`は呼び出しの間生きていて変わらない`CFunction`を指す。`call`はその宣言の
+/// K-5. どの`Image.c`のどの`CRow`も、`function`は呼び出しの間生きていて変わらない`CFunction`を指す。`call`はその宣言の
 /// ためにつないだ橋渡しと呼ぶ先で (署名は`function.c_signature()`)、どのスレッドから呼んでもよい。`dtor`は、結果が
 /// ハンドルならその型のdtorで、プロセスが終わるまで呼べる。runが見捨てた`blocking`の呼び出しの結果は、runの後に
 /// プールのスレッドで壊れることがあるためである (docs/spec/declarations.mdの「`extern "C"`」)。
@@ -126,7 +127,7 @@ pub(crate) fn caller_stack() -> Result<(usize, usize), RuntimeError> {
 /// `root_result`があれば、`main`が`argv[0]`に置く結果は、runが持つ根の`Task`の参照である。
 /// `driver`は、渡すなら、R-3の全体を守る (docs/spec/lir.mdの「エンジンの約束」)。
 pub unsafe fn run<M: Engine>(
-    image: &Image,
+    loads: &Loads,
     entrances: &Entrances,
     config: &RunConfig,
     host: HostRef,
@@ -138,11 +139,13 @@ pub unsafe fn run<M: Engine>(
     // 呼ぶスレッドを測らない (docs/spec/native.mdの「メインのworker」)
     let merged = config.seat == Seat::Merged;
     let caller = if merged { Some(caller_stack()?) } else { None };
-    // 表と読み込み時の値は、どのfactoryより前に作る。factoryはrunの外で失敗しない
-    // SAFETY: 呼ぶ側の約束
-    let tables = unsafe { Tables::new(image) };
-    // SAFETY: 呼ぶ側の約束
-    let region = unsafe { fill_data::<M>(&config.control, image.data.as_slice()) }?;
+    // 読み込み時の値は、どのfactoryより前に作る。factoryはrunの外で失敗しない。1回のrunのヒープはrunとともに落ちる
+    // ので、値もrunごとに作り直す
+    let mut region = None;
+    for image in loads.images() {
+        // SAFETY: 呼ぶ側の約束
+        region = unsafe { fill_data::<M>(&config.control, region, image.data.as_slice()) }?;
+    }
     let owners = Owners::new();
     // `sequence::run`がrunの時間の基準を選ぶのと同じ規則である。渡したdriverがあればそれが、なければ設定の時計が決める
     // (docs/spec/io.mdの「時計と driver」)
@@ -153,7 +156,7 @@ pub unsafe fn run<M: Engine>(
     };
     let workers = NativeWorkers {
         entrances,
-        tables: &tables,
+        loads,
         region,
         options,
         caller,
@@ -161,6 +164,7 @@ pub unsafe fn run<M: Engine>(
         sched: config.sched,
         n: config.control.limits().workers as u32,
         drivers,
+        session: Mutex::new(None),
     };
     let start = Start {
         owners: &owners,
@@ -183,19 +187,22 @@ pub unsafe fn run<M: Engine>(
 
 /// runのworkerのfactory。
 pub(crate) struct NativeWorkers<'r, M: Mode> {
-    entrances: &'r Entrances,
-    tables: &'r Tables<'r>,
+    pub(crate) entrances: &'r Entrances,
+    pub(crate) loads: &'r Loads,
     /// 読み込み時の値の凍結した塊。どのworkerのヒープもコードを動かす前にこれを付ける。
-    region: Option<Arc<Frozen<M>>>,
-    options: Options,
+    pub(crate) region: Option<Arc<Frozen<M>>>,
+    pub(crate) options: Options,
     /// 合わせた席で測った、呼ぶスレッドのスタックの`base`と`top`。分かれた席では測らないので`None`である。
-    caller: Option<(usize, usize)>,
-    merged: bool,
-    sched: Sched,
+    pub(crate) caller: Option<(usize, usize)>,
+    pub(crate) merged: bool,
+    pub(crate) sched: Sched,
     /// workerの数N。メインのworkerの止める語と方針の番号である。
-    n: u32,
+    pub(crate) n: u32,
     /// runのdriverの出どころ。どのworkerも同じものを読む。
-    drivers: DriverKind,
+    pub(crate) drivers: DriverKind,
+    /// セッションのrunでworker 0が使う`Ctx`と、その根のうち印を付け終えた数。worker 0のfactoryが取り出す。取り出されずに
+    /// 残っていれば、runはどの項も動かす前に断られた (docs/spec/native.mdの「セッション」)。
+    pub(crate) session: Mutex<Option<(Ctx<M>, usize)>>,
 }
 
 impl<M: Mode> NativeWorkers<'_, M> {
@@ -205,7 +212,7 @@ impl<M: Mode> NativeWorkers<'_, M> {
     }
 
     /// 呼ぶスレッドで動くworkerの場所。
-    fn calling(&self) -> Place {
+    pub(crate) fn calling(&self) -> Place {
         if self.merged {
             Place::Worker(0)
         } else {
@@ -248,14 +255,29 @@ impl<'r, M: Engine> Workers for NativeWorkers<'r, M> {
         run: impl FnOnce(*mut NativeExec<'r, M>) -> Result<(), Halt>,
     ) -> Retired<M> {
         let place = env.place();
+        // セッションのrunのworker 0は、セッションの`Ctx`で動く。`Session::run`が、それをこのrunの`config.control`の上に
+        // 作ったことを確かめて置いた (SM-9)。lockを持つ間にpanicするものはないので、毒は捨ててよい
+        let resumed = match place {
+            Place::Worker(0) => self
+                .session
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
+            _ => None,
+        };
+        let marked = resumed.as_ref().map_or(0, |&(_, marked)| marked);
+        let continues = resumed.is_some();
         // 作ったときから`ManuallyDrop`に入れる。`NativeExec`を組むまでの巻き戻しも、ほかのworkerが動く間にヒープを
         // 落とさない (docs/spec/scheduler.mdの「panic」)
-        let mut ctx = ManuallyDrop::new(Ctx::<M>::for_worker(
-            Arc::clone(env.control()),
-            env.owners(),
-            env.host().clone(),
-            self.index(place) as usize,
-        ));
+        let mut ctx = ManuallyDrop::new(match resumed {
+            Some((ctx, _)) => ctx,
+            None => Ctx::<M>::for_worker(
+                Arc::clone(env.control()),
+                env.owners(),
+                env.host().clone(),
+                self.index(place) as usize,
+            ),
+        });
         let stack = self.stack_of(place);
         if let Some(region) = &self.region {
             // SAFETY: 塊を付けても、`Ctx`の持つ語は変わらない
@@ -268,11 +290,12 @@ impl<'r, M: Engine> Workers for NativeWorkers<'r, M> {
                 error: Some(internal("the worker's core is taken twice")),
                 ctx,
                 stats: RunStats::default(),
-                marked: 0,
+                marked,
             };
         };
         drop(env);
-        let mut worker = Worker::new(core, self.tables, self.drivers);
+        let mut worker = Worker::new(core, self.loads, self.drivers);
+        worker.marked = marked;
         // 測ったworkerだけが、自分のスタックの組をフックの値に書く。分かれた席のメインのworkerはまだ測っていないので
         // ここでは書かず、最初の項で測って書く (docs/spec/native.mdの「メインのworker」)
         match stack {
@@ -283,10 +306,10 @@ impl<'r, M: Engine> Workers for NativeWorkers<'r, M> {
             None => worker.limits.later = true,
         }
         limits::set(&mut worker, &mut *ctx, Limit::Stops);
-        // worker 0のほかのヒープは、作ったときの仕事を数えない
-        // (docs/spec/native.mdの「実行の始めと終わり」)
+        // worker 0のほかのヒープは、作ったときの仕事を数えない。セッションの`Ctx`は前のrunの数を持つので、このrunの
+        // 始めからを数える (docs/spec/native.mdの「実行の始めと終わり」)
         let base = match place {
-            Place::Worker(0) => RunStats::default(),
+            Place::Worker(0) if !continues => RunStats::default(),
             _ => M::stats(&ctx, &worker),
         };
         let exec = NativeExec::new(ctx, worker, *self.entrances);
@@ -319,19 +342,16 @@ impl<'r, M: Engine> Workers for NativeWorkers<'r, M> {
 
 /// 終わったworkerが残すもの。`Ctx`は切り離してあり、`ManuallyDrop`の中にあるので、誰かが落とすまで生きる。
 pub(crate) struct Retired<M: Mode> {
-    place: Place,
-    ran: Result<(), Halt>,
-    error: Option<RuntimeError>,
-    ctx: ManuallyDrop<Ctx<M>>,
-    stats: RunStats,
-    /// `ctx`の根の表のうち、共有の印を付け終えた先頭の根の数 (workerの`Worker.marked`)。
-    #[expect(dead_code, reason = "a one-shot run drops the count with its heap")]
-    marked: usize,
+    pub(crate) place: Place,
+    pub(crate) ran: Result<(), Halt>,
+    pub(crate) error: Option<RuntimeError>,
+    pub(crate) ctx: ManuallyDrop<Ctx<M>>,
+    pub(crate) stats: RunStats,
+    /// `ctx`の根の表のうち、共有の印を付け終えた先頭の根の数 (workerの`Worker.marked`)。セッションは次のrunへ渡す。
+    pub(crate) marked: usize,
 }
 
-/// `outcome`からrunの結果を決める (docs/spec/native.mdの「実行の始めと終わり」の表)。最初に記録した止まりが決め、
-/// 止めるビットの止まりでは、コードの中で同じ止まりに当たったworkerのうち番号のいちばん小さいものが場所を名指す。
-/// ヒープを読むか落とすかは、`Retired.ran`と`driver_kept`だけで決める。driverが保留を残せばどの`Ctx`も漏らし、
+/// `outcome`からrunの結果を決める。判定は`verdict`が決める。ヒープを読むか落とすかは、`Retired.ran`と`driver_kept`だけで決める。driverが保留を残せばどの`Ctx`も漏らし、
 /// そうでなければpanicしたworkerの`Ctx`を漏らして、ほかを落とす。
 ///
 /// どの行でも`host`を1回だけ書き出し、それに`Ctx`もヒープも使わない。成功の行は取り込みの後、終わりの検査の前に
@@ -356,8 +376,38 @@ fn settle<M: Engine>(
     // `Outcome`は、止まりがなければどのworkerもきれいに終わったとは約束しない。成功の行は自分でそれを確かめる
     let clean = !kept && retired.iter().all(|r| r.ran == Ok(()));
     let success = stop.is_none() && clean;
-    let result = match stop {
-        None if clean => finish(&mut retired, census, calling, exit, counts, host),
+    let result = match verdict(stop, exit, clean, &mut retired, n) {
+        Ok(code) if success => finish(&mut retired, census, calling, code, counts, host),
+        Ok(code) => Ok(finished(&retired, code, counts)),
+        Err(error) => Err(error),
+    };
+    if !success {
+        // runの誤りか終了コードが残るので、書き出しの誤りは捨てる
+        let _ = host.flush();
+    }
+    for r in retired {
+        if kept || r.ran == Err(Halt::Panicked) {
+            continue;
+        }
+        drop(ManuallyDrop::into_inner(r.ctx));
+    }
+    result
+}
+
+/// runの判定。`Ok(None)`は止まりがなくどのworkerもきれいに終わったrun、`Ok(Some(code))`は`exit`で終わったrun、`Err`は
+/// runの誤りである (docs/spec/native.mdの「実行の始めと終わり」の表)。最初に記録した止まりが決め、止めるビットの
+/// 止まりでは、コードの中で同じ止まりに当たったworkerのうち番号のいちばん小さいものが場所を名指す。終わりの検査は
+/// しない。1回のrunとセッションのrunが分け合う。読むのは`Retired.error`だけで、ヒープは読まない。`clean`は、どの
+/// workerもdriverを残さず、`Ok(())`で終わったかである。
+pub(crate) fn verdict<M: Mode>(
+    stop: Option<Stopped>,
+    exit: Option<i64>,
+    clean: bool,
+    retired: &mut [Retired<M>],
+    n: u32,
+) -> Result<Option<i64>, RuntimeError> {
+    match stop {
+        None if clean => Ok(exit),
         None => Err(internal(
             "a run ended with no stop but not every worker ended cleanly",
         )),
@@ -368,12 +418,12 @@ fn settle<M: Engine>(
             let halted = retired.iter().position(|r| slot(r.place, n) == worker);
             let stop = halted.and_then(|k| retired[k].error.as_ref().and_then(stop_bit));
             let error = match stop {
-                Some(stop) => lowest(stop, &mut retired, n),
+                Some(stop) => lowest(stop, retired, n),
                 None => halted.and_then(|k| retired[k].error.take()),
             };
             match (error, exit) {
                 (Some(error), _) => Err(error),
-                (None, Some(code)) => Ok(finished(&retired, Some(code), counts)),
+                (None, Some(code)) => Ok(Some(code)),
                 (None, None) => Err(internal("a worker halted without an error")),
             }
         }
@@ -388,22 +438,11 @@ fn settle<M: Engine>(
         }) => {
             let error = fault(f);
             Err(match stop_bit(&error) {
-                Some(stop) => lowest(stop, &mut retired, n).unwrap_or(error),
+                Some(stop) => lowest(stop, retired, n).unwrap_or(error),
                 None => error,
             })
         }
-    };
-    if !success {
-        // runの誤りか終了コードが残るので、書き出しの誤りは捨てる
-        let _ = host.flush();
     }
-    for r in retired {
-        if kept || r.ran == Err(Halt::Panicked) {
-            continue;
-        }
-        drop(ManuallyDrop::into_inner(r.ctx));
-    }
-    result
 }
 
 /// 止めるビットの止まり`stop`で、コードの中で止まったworkerのうち番号のいちばん小さいもの (メインのworkerは最後) の
@@ -436,16 +475,18 @@ fn stop_bit(error: &RuntimeError) -> Option<Stop> {
     }
 }
 
-/// 読み込み時の値を作り、`sequence::run`の前にどのslotも書く (docs/spec/native.mdの「`Image`」)。ヒープの種類の値は
-/// `constants::build`で物体にしてその語を書き、エフェクトは番号そのものを、マスクは項目を`MaskItem`として書く。
-/// 物体を持つ凍結した塊を返し、どのworkerのヒープもコードを動かす前にそれを付ける。
+/// 読み込み時の値を作り、どのslotも書く (docs/spec/native.mdの「`Image`」)。ヒープの種類の値は`constants::build`で
+/// `parent`を親に持つ塊の物体にしてその語を書き、エフェクトは番号そのものを、マスクは項目を`MaskItem`として書く。
+/// 塊の鎖の新しい先頭を返す。新しい物体がなければ`parent`のままである。コードを動かすどのヒープも、動かす前に先頭を付ける。
 ///
 /// # Safety
-/// `data`の文字列は正しく、どのslotも`run`の求めるとおりの、ほかの誰も使わない書ける領域である。これはrunごとに、その
-/// runのどのworkerのスレッドも始まる前に走る。1つの`Image`のrunは重ならない (`run`の約束) ので、書く間にslotを読む
-/// コードはない。workerのスレッドを始めることが、書いたslotをそのスレッドに見せる。
-unsafe fn fill_data<M: Mode>(
+/// `data`の文字列は正しく、どのslotも`run`の求めるとおりの、ほかの誰も使わない書ける領域である。書く間にslotを読む
+/// コードはない。1回のrunでは、runごとに、そのrunのどのworkerのスレッドも始まる前に走る。1つの`Image`のrunは重ならない
+/// (`run`の約束) ので、workerのスレッドを始めることが、書いたslotをそのスレッドに見せる。セッションでは読み込みごとに
+/// 1回だけ、どのrunの外で走る (`Session::attach`の約束)。
+pub(crate) unsafe fn fill_data<M: Mode>(
     control: &Arc<Control>,
+    parent: Option<Arc<Frozen<M>>>,
     data: &[DatumRow],
 ) -> Result<Option<Arc<Frozen<M>>>, RuntimeError> {
     let raw = |row: &&DatumRow| matches!(row.kind, DATUM_EFFECT | DATUM_SIG | DATUM_C | DATUM_MASK);
@@ -468,7 +509,7 @@ unsafe fn fill_data<M: Mode>(
     };
     let objects: Vec<&DatumRow> = data.iter().filter(|row| !raw(row)).collect();
     let datums = objects.iter().map(data_of).collect::<Result<Vec<_>, _>>()?;
-    let built = constants::build::<M>(control, &datums)
+    let built = constants::build::<M>(control, parent.as_ref(), &datums)
         .map_err(|_| fault(RunFault::Internal("the constants cannot be frozen")))?;
     for (row, w) in objects.into_iter().zip(built.words) {
         // SAFETY: 呼ぶ側の約束
@@ -478,7 +519,7 @@ unsafe fn fill_data<M: Mode>(
         // SAFETY: 呼ぶ側の約束。行の種類は`DATUM_EFFECT`、`DATUM_SIG`、`DATUM_C`、`DATUM_MASK`のどれかである
         unsafe { constants::write_raw(row) };
     }
-    Ok(built.region)
+    Ok(built.region.or(parent))
 }
 
 /// `place`の止める語の番号。メインのworkerはworker 0..N-1の後のN番目である。
@@ -521,7 +562,11 @@ fn finish<M: Engine>(
 }
 
 /// workerの数と登録表の数を合わせた`Finished`。ネイティブのコードが数えない欄は0である。
-fn finished<M: Mode>(retired: &[Retired<M>], exit: Option<i64>, counts: Counts) -> Finished {
+pub(crate) fn finished<M: Mode>(
+    retired: &[Retired<M>],
+    exit: Option<i64>,
+    counts: Counts,
+) -> Finished {
     let mut stats = RunStats::default();
     for r in retired {
         add(&mut stats, &r.stats);

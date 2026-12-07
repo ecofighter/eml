@@ -89,7 +89,7 @@ mod fatal {
         // 型でエントリを呼ぶ
         unsafe {
             run::<M>(
-                &image,
+                &eml_runtime::loads::Loads::one(&image),
                 &entrances,
                 &RunConfig::default(),
                 host(),

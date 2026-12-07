@@ -14,10 +14,11 @@ mod landing {
 
     use super::super::{Bounds, Limit, Limits, set};
     use crate::image::{Image, NO_EFFECT, Slice};
+    use crate::loads::Loads;
     use crate::run::STACK_HARD_MARGIN;
     use crate::services::eml_rt_landed;
+    use crate::worker::Worker;
     use crate::worker::tests::with_core;
-    use crate::worker::{Tables, Worker};
 
     /// 類ごとに書く上限と、着地のサービス。着地のサービスは`ctx.runtime`の後ろのworkerと`Ctx`を一緒に借りる。
     /// `Aborting`なら類を`Task`に、上限を`real`に戻し、`Stops`と`Task`はそのままにする。テストは着地のたびに、
@@ -35,7 +36,7 @@ mod landing {
             io_effect: NO_EFFECT,
         };
         // SAFETY: `image`の表は空で、テストの間生きている
-        let tables = unsafe { Tables::new(&image) };
+        let loads = unsafe { Loads::one(&image) };
         let host = HostRef::new(Arc::new(StdHost::new(
             Box::new(std::io::sink()),
             Box::new(std::io::sink()),
@@ -44,7 +45,7 @@ mod landing {
         )));
         with_core(|core| {
             let mut ctx = Ctx::<Checked>::new(Arc::new(Control::new(RunLimits::default())), host);
-            let mut worker = Worker::new(core, &tables, eml_sched::driver::DriverKind::Virtual);
+            let mut worker = Worker::new(core, &loads, eml_sched::driver::DriverKind::Virtual);
             set(&mut worker, &mut ctx, Limit::Task);
             assert_eq!(ctx.stack_limit(), usize::MAX, "an unmeasured worker");
             let bounds = Bounds::new(1 << 30, STACK_HARD_MARGIN);

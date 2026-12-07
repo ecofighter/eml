@@ -79,7 +79,14 @@ fn run_f_seated(
     let options = Options::default();
     // SAFETY: `image`の表はこの呼び出しの間生きていて、代役のthunkは`argv`の中だけを読み書きする
     unsafe {
-        eml_runtime::run::run::<eml_heap::Fast>(&image, &entrances, config, host(), options, None)
+        eml_runtime::run::run::<eml_heap::Fast>(
+            &eml_runtime::loads::Loads::one(&image),
+            &entrances,
+            config,
+            host(),
+            options,
+            None,
+        )
     }
 }
 

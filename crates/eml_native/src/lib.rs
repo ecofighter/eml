@@ -8,6 +8,7 @@ pub mod abi;
 mod jit;
 mod lower;
 mod mem;
+mod session;
 pub mod thunk;
 #[cfg(test)]
 mod trust;
@@ -19,3 +20,4 @@ pub const SUPPORTED: bool = eml_runtime::SUPPORTED;
 pub use jit::{Arg, LoadError, Loaded, NativeMachine, Symbol, execute};
 pub use lower::rows;
 pub use mem::IoDriver;
+pub use session::NativeSession;

@@ -29,9 +29,11 @@ pub(crate) struct Built<M: Mode> {
     pub(crate) region: Option<Arc<Frozen<M>>>,
 }
 
-/// `data`を、定数を作る関数で作る。だから定数の表現は、どちらのモードでも同じ1つである。
+/// `data`を、定数を作る関数で作る。だから定数の表現は、どちらのモードでも同じ1つである。`parent`があれば、作る塊はそれを
+/// 親に持ち、塊の鎖を伸ばす (docs/spec/object-model.mdの「塊の鎖」)。値がなければ塊を作らない。
 pub(crate) fn build<M: Mode>(
     control: &Arc<Control>,
+    parent: Option<&Arc<Frozen<M>>>,
     data: &[Datum],
 ) -> Result<Built<M>, HeapError> {
     if data.is_empty() {
@@ -41,6 +43,9 @@ pub(crate) fn build<M: Mode>(
         });
     }
     let mut heap = Heap::<M>::with_control(Arc::clone(control));
+    if let Some(parent) = parent {
+        heap.attach(Arc::clone(parent));
+    }
     let words = data
         .iter()
         .map(|datum| match *datum {
@@ -148,7 +153,7 @@ mod tests {
     #[test]
     fn no_data_builds_no_region() {
         let control = Arc::new(Control::new(Limits::default()));
-        let built = build::<Fast>(&control, &[]).unwrap();
+        let built = build::<Fast>(&control, None, &[]).unwrap();
         assert!(built.words.is_empty() && built.region.is_none());
     }
 
@@ -161,7 +166,7 @@ mod tests {
             Datum::Float((-0.0f64).to_bits()),
         ];
         // `freeze`は、どの物体も不死のときだけ成功する
-        let Built { words, region } = build(&control, &data).unwrap();
+        let Built { words, region } = build(&control, None, &data).unwrap();
         let mut ctx = ctx(&control);
         // SAFETY: 塊を付けても、`Ctx`の持つ語は変わらない
         unsafe { ctx.heap_mut() }.attach(region.unwrap());
@@ -183,7 +188,7 @@ mod tests {
     fn an_empty_mut_array_datum_is_immortal() {
         let control = Arc::new(Control::new(Limits::default()));
         // `freeze`は、どの物体も不死のときだけ成功する
-        let Built { words, region } = build(&control, &[Datum::EmptyMutArray]).unwrap();
+        let Built { words, region } = build(&control, None, &[Datum::EmptyMutArray]).unwrap();
         let mut ctx = ctx(&control);
         // SAFETY: 塊を付けても、`Ctx`の持つ語は変わらない
         unsafe { ctx.heap_mut() }.attach(region.unwrap());

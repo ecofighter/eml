@@ -157,8 +157,8 @@
 - `panic_effect`と`io_effect`は`Prelude.Panic`と`Prelude.IO`のマシンの番号で、プログラムのエフェクトの表にそのエフェクトがなければ`NO_EFFECT` (`u32::MAX`) である。JITのホストがマシンの表から名前 (`ExternEffect::{Panic, Io}`の行の名前) で引いて書く。実行系がこれを読むのは`eml_rt_failed`だけである (「externの失敗」)
 - `FnRow { name, code, size, sites, value }`は関数1つで、名前、コードの範囲`[code, code + size)`、その関数自身のfaultの地点 (文の順)、その関数の静的なクロージャを持つ`DATUM_FN`の行のslot (なければnull。「関数の値」) を持つ。地点は、関数のコードのアドレスと、その関数の`sites`の添字の組で表す。だからプログラムのほかの部分で変わる番号はコードに現れない
 - `SiteRow { file, line, column }`は地点のソースの位置である。`file`は`files`の添字で、`NO_FILE` (`u32::MAX`) は位置のない地点を表す
-- 実行系は、コードのアドレスから関数を、`code`の順に並べた行の二分探索で探す。並べるのはrunごとに1回で、探すのは冷たい道だけである。どの行の範囲にもないアドレスは、関数`<native code>`として報告する
-- `DatumRow { kind, bits, text, code, slot, items }`は読み込み時の値1つである。`kind`は`DATUM_STRING` (0。中身は`text`)、`DATUM_BIG_INT` (1。`bits`を`i64`として読む)、`DATUM_FLOAT` (2。中身は`bits`)、`DATUM_FN` (3。静的なクロージャで、`bits`は引数の数、`code`はエントリのコード。「関数の値」)、`DATUM_EMPTY_MUT_ARRAY` (4。空の`MutArray`で、中身はない)、`DATUM_EFFECT` (5。エフェクトのマシンの番号で、`bits`)、`DATUM_MASK` (6。マスクの項目で、`items`。「エフェクト」)、`DATUM_SIG` (7。`sig_word`が書けないエントリの署名の語で、`bits`。下の`CodeRow`)、`DATUM_C` (8。`blocking`のCの関数の`CRow`の番地で、`bits`。下の`CRow`) のどれかである。`items`は`Slice<MaskRow>`で、`MaskRow { effect, keep, skip }`は`eml_heap::MaskItem`の欄を持つ項目1つで、`effect`はマシンの番号である。ほかの種類の`items`は空である。`slot`はmoduleの書けるデータの物で、8バイトにそろい、`DATUM_MASK`では`mask_bytes(items.len)` (`MaskItem`の大きさの`items.len`倍) バイト、ほかの種類では8バイトである。実行系はrunごとに、最初のエントリの前に、ヒープの種類 (0から4) の値を凍結した領域に不死の物体として作り、その塊をworkerのヒープに付けて、それぞれの語をそのslotに書く。`DATUM_EFFECT`と`DATUM_SIG`と`DATUM_C`のslotには`bits`をそのまま書き、`DATUM_MASK`のslotには項目を`MaskItem`としてLIRの順に書く。定数は、`eml_runtime::constants`の関数と、文字列には`alloc_string_immortal`で作る。生成したコードは、値をそのslotからのロード1つで読む
+- 実行系は、コードのアドレスから関数を、`code`の順に並べた行の二分探索で探す。並べるのは読み込みごとに1回で、探すのは冷たい道だけである。どの行の範囲にもないアドレスは、関数`<native code>`として報告する
+- `DatumRow { kind, bits, text, code, slot, items }`は読み込み時の値1つである。`kind`は`DATUM_STRING` (0。中身は`text`)、`DATUM_BIG_INT` (1。`bits`を`i64`として読む)、`DATUM_FLOAT` (2。中身は`bits`)、`DATUM_FN` (3。静的なクロージャで、`bits`は引数の数、`code`はエントリのコード。「関数の値」)、`DATUM_EMPTY_MUT_ARRAY` (4。空の`MutArray`で、中身はない)、`DATUM_EFFECT` (5。エフェクトのマシンの番号で、`bits`)、`DATUM_MASK` (6。マスクの項目で、`items`。「エフェクト」)、`DATUM_SIG` (7。`sig_word`が書けないエントリの署名の語で、`bits`。下の`CodeRow`)、`DATUM_C` (8。`blocking`のCの関数の`CRow`の番地で、`bits`。下の`CRow`) のどれかである。`items`は`Slice<MaskRow>`で、`MaskRow { effect, keep, skip }`は`eml_heap::MaskItem`の欄を持つ項目1つで、`effect`はマシンの番号である。ほかの種類の`items`は空である。`slot`はmoduleの書けるデータの物で、8バイトにそろい、`DATUM_MASK`では`mask_bytes(items.len)` (`MaskItem`の大きさの`items.len`倍) バイト、ほかの種類では8バイトである。1回だけ読み込むマシンでは、実行系はrunごとに、最初のエントリの前に、ヒープの種類 (0から4) の値を凍結した領域に不死の物体として作り、その塊をworkerのヒープに付けて、それぞれの語をそのslotに書く。`DATUM_EFFECT`と`DATUM_SIG`と`DATUM_C`のslotには`bits`をそのまま書き、`DATUM_MASK`のslotには項目を`MaskItem`としてLIRの順に書く。定数は、`eml_runtime::constants`の関数と、文字列には`alloc_string_immortal`で作る。生成したコードは、値をそのslotからのロード1つで読む。セッションは、runごとでなく読み込みごとに1回だけ作って書く (下の「セッション」)
 - `PapRow { rest, code }`は、`rest`個の引数を待つPAPのアダプタ1つのコードである (「関数の値」)
 - `CodeRow { code, sig }`は、このimageが作りうる関数の値のエントリのコード1つである。`entries`は、そのすべて、つまりクロージャのエントリ`c<k>:<f>`とPAPのアダプタを、署名の語`sig`と一緒に持つ。語は`sig_word`のもの (クロージャの後の引数の数に、`F64`の結果なら1ビット、`F64`の引数ごとに1ビットを足したもの) である。`sig_word`が書けない署名 (添字47以降に`F64`の引数を持つもの、引数が65535個より多いもの、引数が65535個でそのどれかか結果が`F64`のもの) は、このimageだけの語を持つ。その下の16ビットはすべて1で、上のビットも立ち、`sig_word`の書く語ともタグとも等しくない。ホストは読み込みのときに、その語を1つの表から`entries`の行と、データの記号`w:`のslot (`DATUM_SIG`の行。runは`bits`をそのまま書く) に入れる。`entries`は、検査モードのマシンが埋め、速いモードのマシンは空のままにする (速いモードのimageは`DATUM_SIG`の行も持たない)。読むのは`code`の監査だけである (「ヒープのエントリ」)
 - `CRow { function, call, dtor }`は、プログラムのCの関数1つである。宣言 (`*const CFunction`)、`Linked`がつないだ橋渡しと呼ぶ先 (`CCall`)、結果がハンドルならその型のdtorを持つ。`c`はプログラムのCの関数の表の順に並び、`blocking`でない関数の行も持つ。生成したコードは`blocking`の関数を`DATUM_C`の値で名指し、受け付けと取り出しのエントリは、その番地を`c`の中の行として引く (「Cの関数の呼び出し」)
@@ -168,9 +168,11 @@
 
 ## 実行の始めと終わり
 
-`eml_runtime::run::run::<M>(image, entrances, config, host, options, driver) -> Result<Finished, RuntimeError>`がプログラムをモード`M` (`eml_runtime::mode::Engine`を実装する`Fast`か`Checked`) で、スケジューラのrunの手順 (`eml_sched::sequence::run`。[スケジューラ](scheduler.md)の「runの手順」) の上で走らせる。これは`unsafe fn`で、呼ぶ側は、`entrances`のthunkとそれが呼ぶエントリ (`entries::<M>()`) がどれもモード`M`のものであること、`image`の表が呼び出しの間生きていること、どのslotもほかの誰も使わない、その種類の大きさの書ける領域であること (同じ`image`のほかのrunと重ならないことを含む)、`entrances.main`を`entrances.argv`で呼ぶことが`image`のためにコンパイルしたコードへの正しい呼び出しであること、`start`、`resume`、`resume_io`、`job`のうちあるものを「`Image`」の`argv`で、そこに書くReprで項のIDの下で呼ぶことも同じであること、どの`Door`の`params`もその`code`の関数の仮引数の数であること、それらのthunkが`cells`と核を[スケジューラ](scheduler.md)の「信頼の一覧」のSM-7のとおりにだけ使い、`WorkerCore::schedule`には`cells`の関数が返した`Runnable`をそのまま1回だけ渡すか、自分のセルとIDで語が即値の`Runnable`だけを渡し、渡した語の物体と、それだけが生かす物体への数えないポインタを持たず、`argv[0]`の参照を取り、タスクの終わり方と仕事の終わりを決めたとおりに残すこと (`run`の`# Safety`のK-1からK-4)、`image.c`のどの行も、`function`が呼び出しの間生きていて変わらない宣言を指し、`call`がその宣言のためにつないだ橋渡しと呼ぶ先でどのスレッドから呼んでもよく、`dtor`がその結果のハンドルの型のdtorでプロセスが終わるまで呼べること (K-5。見捨てた`blocking`の呼び出しの結果は、runの後に壊れることがある)、`entrances.argv`が根の項の引数と結果の場所で、エントリの結果の数によらず少なくとも1語の、読めて初期化された場所を指し、runがworker 0のスレッドの上で根の項の間だけそれを使い、その間ほかのスレッドがそれに触れないこと、`start`、`resume`、`resume_io`、`job`のうちあるものが、workerの自分の`argv`へのポインタを、戻った後にも切られた後にも持たないこと、`driver`を渡すならそれがR-3の全体を守ること ([LIR](lir.md)の「エンジンの約束」) を約束する。手順は次のとおりである。
+コードを追記するエンジンのセッションのrunも、同じ手順で動く。違いは、ヒープをrunをまたいで持つことと、読み込み時の値をrunごとに作らないことで、下の「セッション」にある。
 
-1. どのスレッドも始まる前に、合わせた席なら呼ぶスレッドのスタックを1回だけ測り (`stack::caller`。下の「安全点」)、`image`を引く表 (コードのアドレスから関数を、`rest`からPAPのアダプタを、アドレスからエントリの署名の語を引く表) を作り、読み込み時の値を作ってslotを書く (上の「`Image`」)。だからworkerのfactoryは、項のループの外で失敗することをしない
+`eml_runtime::run::run::<M>(loads, entrances, config, host, options, driver) -> Result<Finished, RuntimeError>`がプログラムをモード`M` (`eml_runtime::mode::Engine`を実装する`Fast`か`Checked`) で、スケジューラのrunの手順 (`eml_sched::sequence::run`。[スケジューラ](scheduler.md)の「runの手順」) の上で走らせる。これは`unsafe fn`で、呼ぶ側は、`entrances`のthunkとそれが呼ぶエントリ (`entries::<M>()`) がどれもモード`M`のものであること、`loads` (`eml_runtime::loads::Loads`。マシンの読み込みごとの`Image`の列) のどの`Image`の表も呼び出しの間生きていること、どのslotもほかの誰も使わない、その種類の大きさの書ける領域であること (同じ`Image`のほかのrunと重ならないことを含む)、`entrances.main`を`entrances.argv`で呼ぶことが`loads`の`Image`のためにコンパイルしたコードへの正しい呼び出しであること、`start`、`resume`、`resume_io`、`job`のうちあるものを「`Image`」の`argv`で、そこに書くReprで項のIDの下で呼ぶことも同じであること、どの`Door`の`params`もその`code`の関数の仮引数の数であること、それらのthunkが`cells`と核を[スケジューラ](scheduler.md)の「信頼の一覧」のSM-7のとおりにだけ使い、`WorkerCore::schedule`には`cells`の関数が返した`Runnable`をそのまま1回だけ渡すか、自分のセルとIDで語が即値の`Runnable`だけを渡し、渡した語の物体と、それだけが生かす物体への数えないポインタを持たず、`argv[0]`の参照を取り、タスクの終わり方と仕事の終わりを決めたとおりに残すこと (`run`の`# Safety`のK-1からK-4)、どの`Image`の`c`のどの行も、`function`が呼び出しの間生きていて変わらない宣言を指し、`call`がその宣言のためにつないだ橋渡しと呼ぶ先でどのスレッドから呼んでもよく、`dtor`がその結果のハンドルの型のdtorでプロセスが終わるまで呼べること (K-5。見捨てた`blocking`の呼び出しの結果は、runの後に壊れることがある)、`entrances.argv`が根の項の引数と結果の場所で、エントリの結果の数によらず少なくとも1語の、読めて初期化された場所を指し、runがworker 0のスレッドの上で根の項の間だけそれを使い、その間ほかのスレッドがそれに触れないこと、`start`、`resume`、`resume_io`、`job`のうちあるものが、workerの自分の`argv`へのポインタを、戻った後にも切られた後にも持たないこと、`driver`を渡すならそれがR-3の全体を守ること ([LIR](lir.md)の「エンジンの約束」) を約束する。手順は次のとおりである。
+
+1. どのスレッドも始まる前に、合わせた席なら呼ぶスレッドのスタックを1回だけ測り (`stack::caller`。下の「安全点」)、読み込み時の値を作ってslotを書く (上の「`Image`」)。`Image`を引く表 (コードのアドレスから関数を、`rest`からPAPのアダプタを、アドレスからエントリの署名の語を引く表) は、マシンが読み込むときに`Loads`が作ってある。だからworkerのfactoryは、項のループの外で失敗することをしない
 2. 席は`config.seat`で、runはなぜその席かで分かれない。`NativeMachine`は、runごとに、そのrunが持っていくdriverで席を決め、渡された設定の席は使わない。driverを持っていかないrunは分かれた席で、呼ぶスレッドがメインのworkerで、worker 0は`options.stack`を予約したrunのスレッドで動く。`NativeMachine::with_driver`に渡したdriverを持っていく次のrunは合わせた席で、呼ぶスレッドがworker 0で、そのdriverがworker 0のdriverになる。そのマシンのその後のrunは、設定の時計で分かれた席で流れる。合わせた席のrunはworkerを1つ持ち、Nが2以上なら、`sequence::run`が何も始めずに内部の誤り`an injected driver runs one worker`で断る。合わせた席のrunは、呼ぶスレッドのスタックが`base`と`top`の間に4 MiBより多くを持たないか、それを測れなければ、`sequence::run`の前に内部の誤り`the calling thread's stack is too small for main-thread tasks`で終わる。こうして断られたrunもdriverを持っていくので、その後のrunは分かれた席で流れる。`NativeMachine`のrunはどれも自分の時間の基準を持つ。仮想の時計はどのrunでも0から始まり、予定のシグナルはそのrunの始まりから数える ([スケジューラ](scheduler.md)の「時計」)。分かれた席では、runの始めに呼ぶスレッドを測らない。メインのworkerがコードを動かすのは固定したタスクのためだけなので、メインのworkerは最初の項を開くときに自分のスレッドを測る (「メインのworker」)。それまでの上限は、どのコードも動かさない値である (下の「安全点」)。固定したタスクを始めないrunは、呼ぶスレッドが小さくても流れる
 3. 各workerのスレッドで、factory (`NativeWorkers::on_worker`) は、runの所有者の表の上に`Ctx::for_worker`で`Ctx`を作り、作ったときから`ManuallyDrop`に入れて持つ。巻き戻しが、ほかのworkerの動く間にヒープを落とさないためである ([スケジューラ](scheduler.md)の「panic」)。スタックを測って組を`WorkerCore::set_stack`で書き、`stack_limit`を類`Stops`で置き (下の「安全点」「タスクの上限」)、読み込み時の値の塊をヒープに付け、workerの核を取ってworkerの構造体を作り、`NativeExec`でループを動かす (「`eml_enter`」)。検査モードでは、runごとに新しい所有者の表を作るので、同じ`Control`の前のrunが所有者の数に何を残しても、0から数える ([オブジェクトモデル](object-model.md)の「論理的なworker ID」)。リークか失敗の手順で終わったrunの後でも、`NativeMachine::run`と`call`はもう一度呼んでよく、`RunConfig`の写しで別のrunを流してもよい。そうしたrunが立てたままにした止めるビットは、呼ぶ側が下ろす (`Control::clear`)
 4. `NativeExec::enter`は項をその種類で開き、入口を1つ呼ぶ (「`eml_enter`」)。`Item::Root(Root::Main)`は`entrances.main`を呼ぶ。その前に、どのビルドでも、入る関数がrunの渡すものを取るかを`Door.params`で確かめる。`root_result`がなければ`main`はエントリで、仮引数を取れば内部の誤り`the entry function takes parameters`である。あれば`main`は始めの関数で、仮引数を取れば`the start function takes parameters`、`root_result`の関数がちょうど1つ取らなければ`the entry function does not take one parameter`である。タスクの項と仕事の項の`Door`があれば、同じときにその`params`も確かめる。`enter`の渡す語の数 (`start`と`job`は1つ、`resume`は2つ、`resume_io`は3つ) と違えば、`a task or job door does not take the words of its items`である。文言は[LIR](lir.md)の「エンジンの約束」のR-17のとおりで、誤りは関数をそのコードのアドレスで名指す。根の項の最初は`main`なので、プログラムのコードはまだ何も動いていない。`entrances.root_result`があれば`main`は始めの関数で、その結果の根の`Task`はworker 0のworkerの構造体が持ち、`Item::Root(Root::Result)`がそれを`argv[0]`に入れて`root_result`を呼ぶ。この項で捕まえられなかった失敗は、エントリの関数の`root_result`が起こし直した根のタスクの失敗である。その失敗は位置を持たず、`entry$`を除いたエントリの関数の名前を付ける ([スケジューラ](scheduler.md)の「誤り、止めること、終わり」)。この項で失敗しうるのが`root_result`の呼び出しだけであることは、verifierの規則でなく、変換が作るエントリの形による。変換は、根を待つエントリの関数を`root_result`の呼び出しと`return`だけにする ([Core IR](core-ir.md)の「変換の規則」)。手書きのLIRのエントリがほかの失敗を起こせば、名付けだけが違う。根の項は`entrances.argv`で入り、それを使うのは根の項を動かすworker 0のスレッドだけである。タスクの項と仕事の項は、`enter`のフレームの3語を`argv`として入る。workerどうしは同時にそうした項に入りうるからである。タスクの項 (`Item::Entry`) は`cells`で開く ([スケジューラ](scheduler.md)の「workerのループ」)。`EntryKind::Start`では、`enter`は`Registry::started`を呼び、その呼び出しが返すIDから、タスクのIDの下で閉包を移し戻して (`Heap::transfer_back`) から、`start`を呼ぶ。再開では`Registry::resumed`を呼び、その呼び出しが返す起こしを、`Resume`の項なら`resume`に、`ResumeIo`の項なら`resume_io`に渡す。取り消したタスクでは、それは項の起こしと違う。仕事の項 (`Item::Job`) は、仕事の閉包を`job`に渡す。`Job.site`は読まない。下ろしたコードが作る仕事の項は、取られた`par`の右の子と`compute`の仕事だけである。`enter`は、項が入る所の`Door`がなければ、`cells`もヒープも使う前に内部の誤りでrunを止める。項の語は、失敗したrunのヒープとともに捨てる。`NativeMachine`は`par`か`fork_job`を持つプログラムにだけ`job`を渡し、代役のテストは自分のRustの関数を渡す。エントリがふつうに戻ったときは次のとおりである
@@ -217,6 +219,53 @@ workerの構造体 (`eml_runtime::worker::Worker`) は、workerが`Ctx`の外に
 - `worker::park_panic(ctx, message)`は、メッセージの語をworkerの構造体に置き、`Fault::Engine`を`set_fault`で`ctx`に置く。だから中身が`Fault`でもエンジンの持つものでも、`ctx.native.fault`が0でないのは、ちょうど失敗を置いている間である。呼ぶ側は次を約束する。`message`は、この`ctx`のヒープか、それに付けた塊の生きている文字列である。呼ぶ側の持つ参照1つがworkerの構造体へ移り、呼ぶ側はその後この語を使わず手放さない。失敗を置いていない (破ると前の語が漏れるが、未定義の動作にはならない)。語を取り出したサービスがその参照を持ち、手放す。runの終わりに置いたままの語は手放さない。ヒープはrunとともに終わるためである
 
 censusは、速いモードのrunの、参照の数の安全網である。検査モードのrunには、代わりに漏れの検査がある。`Census::Check`のrunが成功したら、ほかのスレッドから受けた解放を取り込み (`reclaim`)、runのどのヒープでも生きている物体を列挙し (`Heap::live_objects`)、不死でない物体 (`Heap::is_immortal`) を種類の名前ごとに数える。ダミーや定数のような不死の物体は数えない。数が空でなければ`RuntimeError::Leak`で、`memory leak: objects were not freed: 1 Data`と表示する。テストのネイティブのrunは、速いモードならcensusで、検査モードなら検査モードの終わりの検査で終わる。
+
+## セッション
+
+`eml_native::NativeSession`は、コードを追記するエンジンのセッションである。JITのマシン1つと、runをまたいで生きるヒープ1つ (`eml_runtime::session::Session<M>`) を持つ。関数は`new(config, host)`、`unsafe fn extend(program, linked)`、`run(loaded)`、`is_usable()`、`symbols()`、`close(census)`である。今の`extend`は、マシンの`load`と`Session::attach`を続けて呼ぶ。マシンは1回だけ読み込むので、2回目の`extend`は、1回目が失敗していても`LoadError::Loaded`を返す。
+
+どのrunも、合わせた席の1つのworkerで動く。呼ぶスレッドがworker 0で、メインのworkerでもあるので、固定したタスクもそこで動く。`Park`はなく、GUIのスロットもない。`new`は設定の席を合わせた席にし、`main_park`を使わない。`Start.session`を渡すのはセッションのrunだけである ([スケジューラ](scheduler.md)の「runの手順」)。セッションのrunはdriverを渡さず、設定の時計のdriverをrunごとに作る。
+
+| もの | 持ち主 | 生きる間 |
+|---|---|---|
+| JITのmodule、コードの領域、読み込みの列`Loads` (読み込みごとの`Image`)、thunk | `NativeSession`の中の`NativeMachine` | セッション |
+| ヒープの`Ctx<M>`と根の表。所有者の表は、runごとに`ctx.heap().owners()`から取る | `Session<M>` | セッション。ヒープを失った後はない |
+| 読み込み時の値の塊の鎖の先頭`Arc<Frozen<M>>` | `Session<M>`。ヒープも自分の写しを持つ | セッション |
+| 印を付け終えた先頭の根の数`marked` | runの外は`Session<M>`、runの間はworker 0の`Worker.marked` | セッション |
+| 時計と登録表のgeneration (`Carried`) | `Session<M>`。`Start.session`と`Outcome.carried`でrunを通る | セッション |
+| 止める語と確保量の数 (`Control`) | `RunConfig.control` | セッション |
+| 登録表、I/Oのdriver、監視のスレッド、プール | `sequence::run` | 1回のrun |
+
+`NativeSession`は、ヒープをマシンより先に落とす。ヒープの物体の破棄処理が動く間、コードと読み込みの表がまだあるようにするためである。`close`も同じ順に閉じる。
+
+`Session::attach(image)`は、`image`の値の行の読み込み時の値を、塊の鎖の先頭を親に持つ作業用のヒープで作る。新しい物体があるときだけ凍結し、新しい先頭をヒープに付けて、行のslotを1回だけ書く ([オブジェクトモデル](object-model.md)の「塊の鎖」)。セッションのrunはslotを書かない。値を作れなければslotを書かず、ヒープを落とし、`extend`は`LoadError::Heap`を返す。
+
+`run`は次のとおりに動く。
+
+1. ヒープがなければ、内部の誤り`the session has no heap`で断る。ヒープがこのrunの`config.control`の上に作ったものでないとき、根の項の`Door`が渡す語の数を取らないとき ([LIR](lir.md)の「エンジンの約束」のR-17)、呼ぶスレッドのスタックが小さすぎるとき (`TOO_SMALL`。上の「実行の始めと終わり」) も、何も動かさずに断る。始めのものは、[スケジューラ](scheduler.md)の「信頼の一覧」のSM-9が求めることである
+2. `Ctx`と`marked`をworkerのfactoryに預ける。worker 0は`Ctx::for_worker`の代わりにそれを使い、`Worker.marked`を`marked`から始める。workerが終わると、どちらも`Retired`で戻る
+3. `sequence::run`を`Start.session`で呼ぶ。返った`Carried`は、断られたrunでも次のrunに渡す
+4. runの結果は、1回だけのrunと同じ表で決める (上の「実行の始めと終わり」)。ヒープをどうするかは、次の表の上から最初に当たる行で決める。選ぶのは純粋な関数`eml_runtime::session::disposal`だけである
+
+| # | 条件 | すること | 返すもの | その後のセッション |
+|---|---|---|---|---|
+| 1 | runが項を動かす前に断られた | 何もしない。`marked`も変えない | 内部の誤り | 使える |
+| 2 | どれかのdriverが操作を残した (`driver_kept`)。または、worker 0のエントリがpanicした (`Halt::Panicked`) | `Ctx`を`mem::forget`で漏らす。落とさず、たどらず、確かめない | runの結果 | ヒープを持たない |
+| 3 | 止まりがなく、どのworkerもきれいに終わった | 終わりの確かめ (`reclaim`、Hostの書き出し、`check_finished`、置いたままのfault、検査モードでは不変条件と`Owners::check`) をする。漏れは数えない。すべて通れば、ヒープを残し、`marked`を戻った値にする。どれかが誤り`e`で失敗したら、`e`で終わったrunとして表をもう1度引く | `Finished`か`e` | 使える。失敗したら、引き直した行のとおり |
+| 5 | ほか | ヒープを落とす | runの結果 | ヒープを持たない |
+
+`exit`で終わったrunと、続けられる誤り (`is_broken`が偽。[LIR](lir.md)の「追記」) で終わったrunも、今は最後の行に入り、ヒープを落とす。後のどの入力も、回復していないヒープを使わない。3の行のほかでは、ヒープを扱う前にHostを書き出し、書き出しの誤りは捨てる。
+
+ヒープを失ったセッションでは、`is_usable()`が偽を返す。その後の`run`は、どのビルドでもpanicせず、何も動かさずに内部の誤り`the session has no heap`で断られる。`extend`も誤りを返す。`close`は何も確かめずに`Ok(())`を返す。
+
+2の行が`Ctx`だけを漏らし、マシン、読み込みの列、塊の鎖の先頭を普通に落としてよいのは、次のためである。マシンを落とすと、コードの領域を返す (`free_memory`)。
+
+1. runの後、マシンのコードを実行するスレッドも、そこへ戻るスレッドもない。`sequence::run`は始めたスレッドをすべてjoinしてある。worker 0は呼ぶスレッドで、ネイティブのフレームをすべて出ている。panicはrunの境目で捕まえ、`eml_fatal`が切ったフレームには戻らない
+2. 漏らした`Ctx`は落とさず、たどらないので、破棄処理は動かず、その中のコードの語、静的なデータの語、表の番地は読まれない
+3. まだ動きうるのは、操作を残したdriverのカーネルの操作かプールのスレッドと、見捨てた`blocking`の呼び出しである。前者は貸されたbufferにバイトを書くだけである。貸されたbufferは、漏らしたヒープのページ (返さない)、留めたページ、凍結した塊のどれかにある。塊は、漏らしたヒープが持つ自分の`Arc<Frozen>`が祖先とともに生かすので、`Session`は自分の先頭を落としてよい。見捨てた呼び出しの閉包が持つのは、`CCall` (`Linker`の橋渡しと呼ぶ先で、プロセスとともに生きる)、引数の写し、留め、`Arc<HandleCell>`、dtor (プロセスとともに生きる) だけである (「`blocking` の呼び出し」)。どちらもマシンのコードとデータの記憶を読まない
+4. これは、1回だけのrunがヒープを漏らした後で、安全なコードが`NativeMachine`を落とすときと同じ状態である
+
+`close(census)`は、ヒープがなければ`Ok(())`を返す。あれば、根をすべて取り出して手放し (`take_roots`)、3の行と同じ終わりの確かめをしてから、1回のrunの終わりと同じ検査をする。検査モードは不変条件、`Owners::check`、漏れ (`RuntimeError::Leak`) を確かめ、速いモードは`census`が`Census::Check`ならcensusを数える。その後でヒープと塊の鎖を落とし、マシンを閉じる。根は物体を生かすので、runごとの確かめは漏れを数えず、漏れを数えるのは根を手放した後の`close`だけである。
 
 ## 止める手順
 
@@ -609,7 +658,7 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
 - 収まる`int`の定数とタグは、コンパイルの時点で作る即値の語である。文字列の定数 (`const`)、収まらない`int`の定数、`box`する`float`の定数、`prim empty_mut_array`の空の`MutArray`、エフェクトの番号、`evv_mask`の項目、検査モードのコードが読む`sig_word`が書けない署名の語は、読み込み時の値である
 - 読み込み時の値は、それぞれmoduleのデータの記号を1つ持つ。記号は書ける物で、8バイトにそろえ、0で埋め、ローカルのリンケージを持つ。大きさは8バイトで、マスクの項目だけは`mask_bytes(n)`バイトである。名前は中身だけで決まり、文字列は`s:<文字列>`、大きい`int`は`i:<10進数>`、`float`は`x:<ビット列の16桁の16進数>`、関数の静的なクロージャは`v:<関数の名前>`、空の`MutArray`は`a:mut`、エフェクトの番号は`e:<エフェクトの名前>`、マスクの項目は`m:<項目のテキストの形>`、`sig_word`が書けないエントリの署名の語は`w:<引数>$<結果>` (種類はthunkの名前と同じく`i`か`f`)、`blocking`のCの関数の行の番地は`c:<関数の正規の名前>`である (「関数の値」「エフェクト」「`Image`」)。中身の等しい値は記号1つを共有する。下ろしは、moduleの中で値を初めて使うときに記号を1回宣言し、関数ごとに1回取り込む
 - 生成したコードは、値を記号のPC相対のアドレスとロード1つで読む。マスクの項目は記号のアドレスだけを使い、ロードしない。だから関数のコードは自分の使う値だけを名指し、プログラムのほかの部分で変わる番号を持たない
-- finalizeの後、JITのホストは記号ごとに`DatumRow`を1つ`Image.data`に置き、記号のアドレスをその`slot`にする (「`Image`」)。実行系はrunごとに、最初のエントリの前に、物体を凍結した領域の不死の物体として作り、その語をslotに書く。エフェクトの番号、署名の語、マスクの項目は物体にせず、そのままslotに書く。空の`MutArray`は`eml_runtime::constants::empty_mut_array`で作る。slotはマシンの領域とともに生きる
+- finalizeの後、JITのホストは記号ごとに`DatumRow`を1つ`Image.data`に置き、記号のアドレスをその`slot`にする (「`Image`」)。1回だけ読み込むマシンでは、実行系はrunごとに、最初のエントリの前に、物体を凍結した領域の不死の物体として作り、その語をslotに書く。セッションは、読み込みごとに1回だけ作って書く (「セッション」)。エフェクトの番号、署名の語、マスクの項目は物体にせず、そのままslotに書く。空の`MutArray`は`eml_runtime::constants::empty_mut_array`で作る。slotはマシンの領域とともに生きる
 - 物体は不死なので、インラインの`dup`と`decref`は0の数の枝を通り、何も呼ばない (「RC」)
 - `release`の`keep`のバイト (「データ」) は、moduleがバイトで中身を定義し、ローダーがロードのときに書かない、ただ1つのデータの物である。名前は`k:`の後ろに、走査する語ごとに、残す語なら`1`、ほかは`0`の数字を並べたものである。moduleはこれを書けない物として宣言し、バイトの並びに0を足して8バイトの倍数かつ8バイト以上にしたもので定義する。だから、生の欄だけの構築子のtokenを作る`release`が渡す空の並びの`k:`も、有効なアドレスを持つ。JITは書けない物を、finalizeのときに読み取り専用にするページに置く。ローダーはこれに書かず、`Image.data`にも行を置かない。名前は並びだけで決まり、同じ並びの`release`は記号1つを共有する
 - マシンがテストのために残すCLIFの文 (`NativeMachine::clif`) は、関数もデータの記号も記号の名前で書く。だから関数の文は、moduleの中の宣言の順によらない

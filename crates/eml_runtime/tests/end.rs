@@ -56,7 +56,16 @@ fn run_on(thunk: Thunk, config: &RunConfig, host: HostRef) -> Result<Finished, R
             ..Options::default()
         };
         // SAFETY: `image`の表は空でこの呼び出しの間生きていて、代役のthunkは`argv`の中と自分の`Ctx`だけを読み書きする
-        unsafe { run::<Fast>(&empty(), &entrances, config, host, options, None) }
+        unsafe {
+            run::<Fast>(
+                &eml_runtime::loads::Loads::one(&empty()),
+                &entrances,
+                config,
+                host,
+                options,
+                None,
+            )
+        }
     })
 }
 

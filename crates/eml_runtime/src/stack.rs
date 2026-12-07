@@ -180,7 +180,7 @@ pub(crate) mod tests {
                 // SAFETY: `image`の表は空で、代役は`argv`だけを書く
                 let result = unsafe {
                     run::<Fast>(
-                        &image,
+                        &crate::loads::Loads::one(&image),
                         &entrances,
                         &RunConfig::default(),
                         host,

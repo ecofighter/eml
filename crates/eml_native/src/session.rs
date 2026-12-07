@@ -1,0 +1,103 @@
+//! コードを追記するエンジンのセッション。JITのマシン1つと、runをまたいで生きるヒープ1つを、呼ぶスレッドの上で持つ
+//! (docs/spec/native.mdの「セッション」)。
+#![allow(unsafe_code)]
+
+use eml_cabi::Linked;
+use eml_lir::Trusted;
+use eml_runtime::image::Census;
+use eml_runtime::{Finished, HostRef, RunConfig, RuntimeError, Seat};
+
+use crate::jit::{LoadError, Loaded, NativeMachine, SessionHeap, Symbol};
+
+/// セッション。どのrunも合わせた席の1つのworkerで動き、呼ぶスレッドがworker 0である。runの終わりにヒープをどうするかは
+/// `eml_runtime::session`の表が決める。
+pub struct NativeSession {
+    // 欄は書いた順に落ちる。ヒープはマシンのコードの領域より先に落ちるので、ヒープの物体の破棄処理が動く間、コードと
+    // データはまだある (docs/spec/native.mdの「セッション」)
+    heap: SessionHeap,
+    machine: NativeMachine,
+}
+
+impl NativeSession {
+    /// `config`のセッション。席はいつも合わせた席で、`main_park`は使わない。ヒープと時計はここで作る。
+    pub fn new(config: &RunConfig, host: HostRef) -> NativeSession {
+        let mut config = config.clone();
+        config.seat = Seat::Merged;
+        config.main_park = None;
+        NativeSession {
+            heap: SessionHeap::new(&config, host.clone()),
+            machine: NativeMachine::make(&config, host, None),
+        }
+    }
+
+    /// `program`をマシンに読み込み、その読み込み時の値をセッションのヒープに作る。マシンは1回だけ読み込むので、2回目の
+    /// 呼び出しは、1回目が失敗していても`LoadError::Loaded`を返す。値を作れなければヒープを落とし、その後のrunは断られる。
+    ///
+    /// # Safety
+    /// P2 (docs/spec/lir.mdの「エンジンの約束」)。
+    pub unsafe fn extend(
+        &mut self,
+        program: &Trusted,
+        linked: &Linked,
+    ) -> Result<Loaded, LoadError> {
+        let loaded = self.machine.load(program, linked)?;
+        let image = *self.machine.image().expect("a program is loaded");
+        // SAFETY: `image`の表はマシンの`Tables`のもので、マシンが終わるまで動かず変わらず、どの`Str`も`String`から作る。
+        // ヒープはマシンより先に落ちるので、セッションのどのrunの間も表は生きている。どのデータのslotも、moduleが値ごとに
+        // 1つ定義した8バイトにそろえた書ける語で、書くのはここの1回だけである。セッションのrunはslotを書かず、マシンの
+        // 1回のrun (`NativeMachine::run`) はセッションの外から呼べない。`&mut self`なので、書く間に動くrunはない
+        let attached = unsafe { self.heap.attach(&image) };
+        attached.map_err(|error| LoadError::Heap(error.to_string()))?;
+        Ok(loaded)
+    }
+
+    /// 読み込んだプログラムを、セッションのヒープの上で実行する。始めの関数があればそれを引数なしで呼び、その結果を入口に
+    /// 渡す。なければ入口を引数なしで呼ぶ。ほかのマシンが返した`loaded`、引数の数の合わない入口、小さすぎる呼ぶスレッドの
+    /// スタックは、何も実行せずに内部の誤りで断り、セッションは使い続けられる。runの後でヒープを失えば、`is_usable`は
+    /// 偽になり、その後のrunは断られる (docs/spec/native.mdの「セッション」)。
+    pub fn run(&mut self, loaded: Loaded) -> Result<Finished, RuntimeError> {
+        let prepared = self.machine.prepare(loaded)?;
+        let mut argv = vec![0u64; prepared.slots];
+        let entrances = self.machine.entrances(
+            prepared.main,
+            prepared.root_result,
+            &mut argv,
+            prepared.counted,
+        );
+        let (loads, config, host) = (
+            self.machine.loads(),
+            self.machine.config(),
+            self.machine.host().clone(),
+        );
+        // SAFETY: `loads`の`Image`の表はマシンのもので、呼び出しの間生きていて変わらず、どの`Str`も`String`から作る。
+        // どのslotも、このセッションの`extend`が`Session::attach`で書いた。`&mut self`なので、同じslotを使うrunは
+        // 重ならない。どの`Door`も、`load`に渡した`Trusted`のプログラムからコンパイルした関数と、その種類の並びの
+        // thunkで、`prepare`と`load`が数と形を確かめた (`NativeMachine::run`と同じ)。`Trusted`の前提は作った側が約束し、
+        // 前のrunが根に残した値をこのプログラムが書いたときの型のまま読むことは、`extend`の約束P2による。`argv`は
+        // `main`と`root_result`の関数の引数と結果ごとにslotを持ち、少なくとも1語である。Cの行は`load`が`Linked::fits`で
+        // 宣言と比べた`Linked`のもので、プロセスが終わるまで有効なコードを指す (`run`のK-5)。`entrances`のthunkと、コードが
+        // 呼ぶエントリは、ヒープと同じモードのものである。`new`が1つの設定からヒープ (`SessionHeap::new`) とマシンを
+        // 作り、どちらも設定の`debug_heap`でモードを選ぶので、マシンの下ろし方と引くエントリの表はヒープのモードに合う
+        unsafe { self.heap.run(loads, &entrances, config, host) }
+    }
+
+    /// セッションがヒープを持ち、マシンが使えるか。偽なら、その後のrunは断られる。
+    pub fn is_usable(&self) -> bool {
+        self.heap.has_heap() && !self.machine.is_spent()
+    }
+
+    /// マシンが定義した関数とthunkの記号。プロファイラとスタックをたどる道具のためにある。
+    pub fn symbols(&self) -> &[Symbol] {
+        self.machine.symbols()
+    }
+
+    /// セッションを閉じる。ヒープがあれば根を手放し、1回のrunの終わりと同じ検査をしてから、ヒープを落とす。
+    /// その後でマシンを閉じ、コードの領域を返す。検査モードは漏れを、速いモードは`census`が`Census::Check`なら
+    /// censusを確かめる。
+    pub fn close(self, census: Census) -> Result<(), RuntimeError> {
+        let NativeSession { heap, machine } = self;
+        let closed = heap.close(census);
+        machine.close();
+        closed
+    }
+}

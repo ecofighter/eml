@@ -15,7 +15,9 @@ use eml_runtime::image::{
     DATUM_FN, DATUM_MASK, DATUM_SIG, DATUM_STRING, DatumRow, Door, Entrances, FnRow, Image,
     MaskRow, NO_EFFECT, Options, PapRow, SiteRow, Slice, Str,
 };
+use eml_runtime::loads::Loads;
 use eml_runtime::mode::{Checked, Engine, Fast};
+use eml_runtime::session::Session;
 use eml_runtime::{Finished, HostRef, Kind, RunConfig, RunFault, RuntimeError, Seat, Thunk};
 
 use crate::abi::{Built, EntrySig, SigWords, jit_builder};
@@ -71,6 +73,9 @@ pub enum LoadError {
     /// プログラムのエフェクトの表の`Prelude.Panic`か`Prelude.IO`が、`eml$raise`が呼ぶ決まった形の操作をちょうど1つ
     /// 持たない。
     Prelude { effect: String },
+    /// セッションが、読み込み時の値を自分のヒープに作れなかった。文はその誤りである。セッションはヒープを失う
+    /// (docs/spec/native.mdの「セッション」)。
+    Heap(String),
 }
 
 impl LoadError {
@@ -86,6 +91,7 @@ impl LoadError {
             LoadError::Prelude { .. } => {
                 "the program's Prelude effects do not have their fixed shape"
             }
+            LoadError::Heap(_) => "the session cannot build the load-time values",
         }
     }
 
@@ -99,7 +105,8 @@ impl LoadError {
             | LoadError::RegionFull
             | LoadError::Module(_)
             | LoadError::LinkMismatch
-            | LoadError::Prelude { .. } => None,
+            | LoadError::Prelude { .. }
+            | LoadError::Heap(_) => None,
         }
     }
 }
@@ -318,6 +325,8 @@ pub struct NativeMachine {
     /// マシンはもう何も定義しない。
     spent: bool,
     tables: Option<Tables>,
+    /// runが読む読み込みの列。`tables`の`Image`を持つ。
+    loads: Loads,
     /// マシンのエフェクトの番号を名前で引く表。`load`が`program.effects`の順に振る。
     /// `Image`がそれを実行系に運ぶので、生成したコードはプログラムのエフェクトの番号を持たない
     /// (docs/spec/native.mdの「エフェクト」)。
@@ -357,7 +366,11 @@ impl NativeMachine {
         NativeMachine::make(config, host, Some(driver))
     }
 
-    fn make(config: &RunConfig, host: HostRef, driver: Option<Box<dyn IoDriver>>) -> NativeMachine {
+    pub(crate) fn make(
+        config: &RunConfig,
+        host: HostRef,
+        driver: Option<Box<dyn IoDriver>>,
+    ) -> NativeMachine {
         NativeMachine {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             config: config.clone(),
@@ -368,6 +381,7 @@ impl NativeMachine {
             module: None,
             spent: false,
             tables: None,
+            loads: Loads::new(),
             effects: HashMap::new(),
             thunks: HashMap::new(),
             doors: [None; 3],
@@ -636,6 +650,10 @@ impl NativeMachine {
             number,
             raise_effects,
         ));
+        let image = &self.tables.as_ref().expect("the tables are built").image;
+        // SAFETY: `image`の表は`self.tables`のもので、マシンが終わるまで動かず変わらない。`loads`もマシンとともに終わる。
+        // どの`Str`も`String`から作る
+        unsafe { self.loads.push(image) };
         Ok(Loaded {
             machine: self.id,
             entry: program.entry.0,
@@ -663,7 +681,7 @@ impl NativeMachine {
     /// 根の項を呼ぶ準備をする。入る関数のthunkを定義し、根の項の`Door`と`argv`の語の数と、結果を数えるかどうかを返す。
     /// 始めの関数があれば`main`はそれで、`root_result`は入口である。どの`Door`の`params`も関数の仮引数の数で、数が
     /// runの渡すものと合わなければ、runがどのコードにも入る前に断る (docs/spec/lir.mdの「エンジンの約束」のR-17)。
-    fn prepare(&mut self, loaded: Loaded) -> Result<Prepared, RuntimeError> {
+    pub(crate) fn prepare(&mut self, loaded: Loaded) -> Result<Prepared, RuntimeError> {
         if loaded.machine != self.id {
             // ほかのマシンの添字は、このマシンのどの関数も指しうる。その関数は、入口でないので`evv`に要る証拠がない
             // まま動く (docs/spec/native.mdの「関数の形」)
@@ -900,19 +918,8 @@ impl NativeMachine {
             Some(_) => Seat::Merged,
             None => Seat::Separate,
         };
-        let tables = self.tables.as_ref().expect("a program is loaded");
-        let [start, resume, resume_io] = self.doors;
-        let entrances = Entrances {
-            main,
-            argv: argv.as_mut_ptr(),
-            result_rc,
-            root_result,
-            start,
-            resume,
-            resume_io,
-            job: self.job,
-        };
-        // SAFETY: `image`の表は`self`のもので、呼び出しの間生きていて変わらない。どの`Str`も`String`から作る。どの
+        let entrances = self.entrances(main, root_result, argv, result_rc);
+        // SAFETY: `loads`の`Image`の表は`self`のもので、呼び出しの間生きていて変わらない。どの`Str`も`String`から作る。どの
         // データのslotも、moduleが値ごとに1つ定義した8バイトにそろえた書ける語で、領域はマシンが終わるまで返さない。
         // ここを呼ぶ`run`と`call`は`&mut self`を取るので、同じslotを使うrunは重ならない。どの`Door`の`thunk`も、その
         // `code`の関数の種類の並びのthunkである。その関数は`load`に渡した`Trusted`のプログラムからコンパイルしたもので、
@@ -933,7 +940,7 @@ impl NativeMachine {
         unsafe {
             if self.checked() {
                 run_in::<Checked>(
-                    &tables.image,
+                    &self.loads,
                     &entrances,
                     &self.config,
                     self.host.clone(),
@@ -942,7 +949,7 @@ impl NativeMachine {
                 )
             } else {
                 run_in::<Fast>(
-                    &tables.image,
+                    &self.loads,
                     &entrances,
                     &self.config,
                     self.host.clone(),
@@ -953,8 +960,50 @@ impl NativeMachine {
         }
     }
 
+    /// 根の項の`main`と`root_result`、`argv`、結果を数えるかと、マシンのタスクの項と仕事の項の`Door`を合わせた
+    /// `Entrances`。
+    pub(crate) fn entrances(
+        &self,
+        main: Door,
+        root_result: Option<Door>,
+        argv: &mut [u64],
+        result_rc: bool,
+    ) -> Entrances {
+        let [start, resume, resume_io] = self.doors;
+        Entrances {
+            main,
+            argv: argv.as_mut_ptr(),
+            result_rc,
+            root_result,
+            start,
+            resume,
+            resume_io,
+            job: self.job,
+        }
+    }
+
+    /// runが読む読み込みの列。
+    pub(crate) fn loads(&self) -> &Loads {
+        &self.loads
+    }
+
+    /// マシンの設定。セッションのrunもこれで動く。
+    pub(crate) fn config(&self) -> &RunConfig {
+        &self.config
+    }
+
+    /// マシンのhost。
+    pub(crate) fn host(&self) -> &HostRef {
+        &self.host
+    }
+
+    /// 定義かfinalizeが失敗し、マシンがもう何も定義しないか。
+    pub(crate) fn is_spent(&self) -> bool {
+        self.spent
+    }
+
     /// 検査モードか。マシンの`RunConfig`から読むこの1つの印が、下ろし方、エントリの表、runを選ぶ。
-    fn checked(&self) -> bool {
+    pub(crate) fn checked(&self) -> bool {
         self.config.debug_heap
     }
 }
@@ -971,11 +1020,11 @@ impl Drop for NativeMachine {
 }
 
 /// `prepare`の結果。根の項の`Door`と、`argv`の語の数と、入口の結果を数えるかである。
-struct Prepared {
-    main: Door,
-    root_result: Option<Door>,
-    slots: usize,
-    counted: bool,
+pub(crate) struct Prepared {
+    pub(crate) main: Door,
+    pub(crate) root_result: Option<Door>,
+    pub(crate) slots: usize,
+    pub(crate) counted: bool,
 }
 
 /// 根の項で入る関数1つの`Door`と、その引数と結果に要る`argv`の語の数と、結果を数えるかである。
@@ -1041,7 +1090,7 @@ unsafe fn thunk_at(address: *const u8) -> Thunk {
 /// # Safety
 /// `eml_runtime::run::run`と同じ。
 unsafe fn run_in<M: Engine>(
-    image: &Image,
+    loads: &Loads,
     entrances: &Entrances,
     config: &RunConfig,
     host: HostRef,
@@ -1049,7 +1098,68 @@ unsafe fn run_in<M: Engine>(
     driver: Option<Box<dyn IoDriver>>,
 ) -> Result<Finished, RuntimeError> {
     // SAFETY: 呼ぶ側の約束
-    unsafe { eml_runtime::run::run::<M>(image, entrances, config, host, options, driver) }
+    unsafe { eml_runtime::run::run::<M>(loads, entrances, config, host, options, driver) }
+}
+
+/// セッションのヒープ。モードは、マシンと同じく設定の`debug_heap`が選ぶ。モードを名指すのはこのファイルだけなので、
+/// ここに置く (docs/implementation/architecture.mdの「`eml_native`の内部」)。
+pub(crate) enum SessionHeap {
+    Fast(Session<Fast>),
+    Checked(Session<Checked>),
+}
+
+impl SessionHeap {
+    pub(crate) fn new(config: &RunConfig, host: HostRef) -> SessionHeap {
+        if config.debug_heap {
+            SessionHeap::Checked(Session::new(config, host))
+        } else {
+            SessionHeap::Fast(Session::new(config, host))
+        }
+    }
+
+    pub(crate) fn has_heap(&self) -> bool {
+        match self {
+            SessionHeap::Fast(session) => session.has_heap(),
+            SessionHeap::Checked(session) => session.has_heap(),
+        }
+    }
+
+    /// # Safety
+    /// `Session::attach`と同じ。
+    pub(crate) unsafe fn attach(&mut self, image: &Image) -> Result<(), RuntimeError> {
+        // SAFETY: 呼ぶ側の約束
+        unsafe {
+            match self {
+                SessionHeap::Fast(session) => session.attach(image),
+                SessionHeap::Checked(session) => session.attach(image),
+            }
+        }
+    }
+
+    /// # Safety
+    /// `Session::run`と同じ。
+    pub(crate) unsafe fn run(
+        &mut self,
+        loads: &Loads,
+        entrances: &Entrances,
+        config: &RunConfig,
+        host: HostRef,
+    ) -> Result<Finished, RuntimeError> {
+        // SAFETY: 呼ぶ側の約束
+        unsafe {
+            match self {
+                SessionHeap::Fast(session) => session.run(loads, entrances, config, host),
+                SessionHeap::Checked(session) => session.run(loads, entrances, config, host),
+            }
+        }
+    }
+
+    pub(crate) fn close(self, census: eml_runtime::image::Census) -> Result<(), RuntimeError> {
+        match self {
+            SessionHeap::Fast(session) => session.close(census),
+            SessionHeap::Checked(session) => session.close(census),
+        }
+    }
 }
 
 /// モード`M`のエントリ`name`のアドレス。`M`は、マシンの下ろし方とrunのモードである。ビルダーは、finalizeで

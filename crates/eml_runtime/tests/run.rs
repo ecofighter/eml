@@ -107,7 +107,16 @@ fn run_seated(
         job: None,
     };
     // SAFETY: `image`の表はこの呼び出しの間生きていて、代役のthunkは`argv`の中だけを読み書きする
-    unsafe { run::<eml_heap::Fast>(image, &entrances, config, host(), options, None) }
+    unsafe {
+        run::<eml_heap::Fast>(
+            &eml_runtime::loads::Loads::one(image),
+            &entrances,
+            config,
+            host(),
+            options,
+            None,
+        )
+    }
 }
 
 fn native_fault(fault: RunFault) -> RuntimeError {
@@ -163,7 +172,7 @@ fn run_checked_here(
     // SAFETY: `image`の表はこの呼び出しの間生きていて、代役のthunkは`argv`の中だけを読み書きする
     unsafe {
         run::<Checked>(
-            &empty(),
+            &eml_runtime::loads::Loads::one(&empty()),
             &entrances,
             &RunConfig::default(),
             host(),
