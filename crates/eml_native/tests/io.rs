@@ -1,9 +1,8 @@
-//! `eml_vm`の`io`のテストのうち、ネイティブのコードで書き直したもの。`Std.Net`と`Std.Stream`のテストと、`Std.Exec`の
-//! テストとその子である。2つ以上のworkerのテストは、出力と置いたタスクの数だけを確かめる。渡したdriverのテスト
-//! (`HoldingDriver`、`Recorder`、`FileWatch`) は、`with_driver`のマシンの合わせた席で流す。`Exec`のテストはテストの
-//! バイナリを`--exact io::child_main`で起こし直すので、このファイルの名前とテストのパスは元と同じである。テストは元と
-//! 同じ名前と期待する値を持つ (docs/implementation/testing.mdの「`eml_native`の検証」)。JITしたコードを動かすので、
-//! Miriでは流さない。
+//! `Std.Net`と`Std.Stream`のテストと、`Std.Exec`のテストとその子である。2つ以上のworkerのテストは、出力と置いた
+//! タスクの数だけを確かめる。渡したdriverのテスト (`HoldingDriver`、`Recorder`、`FileWatch`) は、`with_driver`の
+//! マシンの合わせた席で流す。`Exec`のテストはテストのバイナリを`--exact io::child_main`で起こし直すので、このファイルの
+//! 名前と`child_main`のパスを変えるときは、起こし直す引数も直す (docs/implementation/testing.mdの「`eml_native`の検証」)。
+//! JITしたコードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
 use std::io;
 use std::sync::Arc;
@@ -508,7 +507,7 @@ main () =
 
 /// テストのdriverを包み、`wait`と`completions`の呼び出しの数と、受け付けた操作の種類、操作ごとに受け付けで
 /// 終わったか、読みに貸された大きさを記録するdriver。`quiesce`で、`submit`がその場で終えた操作の数を写す。
-/// `Machine`がdriverを持つ間も、テストが記録を読めるようにする。
+/// マシンがdriverを持つ間も、テストが記録を読めるようにする。
 struct Recorder {
     inner: eml_io::TestDriver,
     log: Arc<std::sync::Mutex<Log>>,
@@ -951,7 +950,7 @@ fn read_into(buf: &str) -> (String, Log) {
     read_into_in(buf, false)
 }
 
-/// `read_into`を、`fast`なら速いモードの、そうでなければ検査モードの`Machine`で流す。
+/// `read_into`を、`fast`なら速いモードの、そうでなければ検査モードのマシンで流す。
 fn read_into_in(buf: &str, fast: bool) -> (String, Log) {
     let src = format!(
         "\

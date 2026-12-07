@@ -1,9 +1,8 @@
-//! `eml_vm`の`chan`のテストを、ネイティブのコードで流す。`Std.Chan`の待ちと起こし、予算、runの終わりの後始末である
-//! (docs/spec/tasks.mdの「channel」)。どの順で起こすかと`RunStats`の数はスケジュールで変わるので、逐次の方針
-//! (`RunConfig::default()`と`run_stats`) でだけ固定する。終わりの「workerをまたぐchannel」のテストは、workerを2つ以上
-//! 持てるrunで、出力と置いたタスクの数だけを確かめる。テストは元と同じ名前と期待する値を持ち、補助は
-//! `common::native`の同じ名前のものである (docs/implementation/testing.mdの「`eml_native` の検証」)。JITした
-//! コードを動かすので、Miriでは流さない。
+//! `Std.Chan`の待ちと起こし、予算、runの終わりの後始末のテスト (docs/spec/tasks.mdの「channel」)。どの順で起こすかと
+//! `RunStats`の数はスケジュールで変わるので、逐次の方針 (`RunConfig::default()`と`run_stats`) でだけ固定する。終わりの
+//! 「workerをまたぐchannel」のテストは、workerを2つ以上持てるrunで、出力と置いたタスクの数だけを確かめる。補助は
+//! `common::native`にある (docs/implementation/testing.mdの「`eml_native` の検証」)。JITしたコードを動かすので、
+//! Miriでは流さない。
 #![cfg(not(miri))]
 use std::sync::Arc;
 

@@ -1833,9 +1833,9 @@ pub struct StdHost {
     line: bool,
     file_root: PathBuf,
     args: Vec<OsString>,
-    /// `None` なら標準入力を使えない (REPL)。
+    /// `None`なら標準入力を使えない (`with_stdin`を呼ばなかったHost)。
     stdin: Option<Arc<StdinSlot>>,
-    /// 子を1つ作る呼び出しを包むフック。渡したクロージャを1回呼ぶ。既定はそのまま呼ぶ。`eml_vm`は、子が作った
+    /// 子を1つ作る呼び出しを包むフック。渡したクロージャを1回呼ぶ。既定はそのまま呼ぶ。`eml_io`のHostは、子が作った
     /// スレッドのシグナルの塞ぎを受け継がないよう、子を作る間だけ塞ぎを外すフックを渡す (docs/spec/object-model.mdの
     /// 「出力のバッファ」)。`eml_rt`はシグナルを扱わないので、塞ぎは呼ぶ側に任せる。
     around_spawn: fn(&mut dyn FnMut()),

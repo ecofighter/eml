@@ -1,7 +1,7 @@
-//! `eml_vm`の`seat`のテストのうち、ネイティブの形を持つものを、元と同じ名前、プログラム、期待する値でネイティブの
-//! コードで流す (docs/implementation/testing.mdの「`eml_native` の検証」)。`NativeMachine::new`のマシンは分かれた席で
-//! 流れ、`main`はrunが作るworker 0で動く (docs/spec/native.mdの「メインのworker」)。どのテストも本体を
-//! `on_run_thread`のスレッドで動かす。JITしたコードを動かすので、Miriでは流さない。
+//! runを呼ぶスレッドとworker 0の関係 (席) のテスト (docs/implementation/testing.mdの「`eml_native` の検証」)。
+//! `NativeMachine::new`のマシンは分かれた席で流れ、`main`はrunが作るworker 0で動く (docs/spec/native.mdの
+//! 「メインのworker」)。どのテストも本体を`on_run_thread`のスレッドで動かす。JITしたコードを動かすので、Miriでは
+//! 流さない。
 #![cfg(not(miri))]
 
 use std::sync::Arc;
@@ -30,7 +30,7 @@ main () =
   println \"slept\"
 ";
 
-/// 分かれた`Machine`は続けてrunできる。どちらのrunもworker 0を作り直し、driverをそのスレッドで作って落とす。
+/// 分かれた席の`NativeMachine`は続けてrunできる。どちらのrunもworker 0を作り直し、driverをそのスレッドで作って落とす。
 /// 本物の時計では両方のrunが終わることを確かめる。runは仮想の時計をrunごとに0から始め、その規則は
 /// `each_run_of_a_machine_starts_its_virtual_clock_at_zero`が確かめる (docs/spec/scheduler.mdの「時計」)。
 #[test]

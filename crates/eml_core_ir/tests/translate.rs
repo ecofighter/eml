@@ -908,7 +908,7 @@ fn user_effects_are_numbered_after_io() {
 #[test]
 fn the_entry_function_is_chosen_by_the_caller() {
     // REPL は、`main` の代わりにその回の式から作った関数をエントリにする
-    // (docs/implementation/architecture.md の「`eml_core_ir`、`eml_lir`、`eml_vm` の内部」)
+    // (docs/implementation/architecture.md の「`eml_core_ir`、`eml_lir` の内部」)
     let text = "main : Unit -> <IO> Unit\nmain () = println \"main\"\n\nalt : Unit -> <IO> Unit\nalt () = println \"alt\"";
     let checked = eml_test_support::check(text);
     let alt = checked

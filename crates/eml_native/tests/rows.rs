@@ -759,7 +759,7 @@ fn inline_and_called_rows_are_supported() {
 }
 
 #[test]
-fn the_inline_table_is_the_vm_arithmetic_list_without_float_mod() {
+fn the_inline_table_is_the_arithmetic_list_without_float_mod() {
     let mut rows: Vec<Extern> = INLINE.iter().map(|&(row, _)| row).collect();
     let mut expected = vec![
         Extern::IntAdd,

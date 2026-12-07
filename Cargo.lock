@@ -554,7 +554,6 @@ dependencies = [
  "eml_test_support",
  "eml_tls",
  "eml_types",
- "eml_vm",
  "insta",
  "libc",
  "windows-sys 0.61.2",
@@ -746,6 +745,7 @@ dependencies = [
  "eml_core_ir",
  "eml_diagnostics",
  "eml_hir",
+ "eml_io",
  "eml_lir",
  "eml_native",
  "eml_nrt",
@@ -773,20 +773,6 @@ dependencies = [
  "eml_test_support",
  "insta",
  "la-arena",
- "rustc-hash 2.1.3",
-]
-
-[[package]]
-name = "eml_vm"
-version = "0.1.0"
-dependencies = [
- "eml_cabi",
- "eml_extern",
- "eml_io",
- "eml_lir",
- "eml_rows",
- "eml_rt",
- "eml_sched",
  "rustc-hash 2.1.3",
 ]
 

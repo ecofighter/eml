@@ -19,9 +19,11 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 mod fixtures;
 #[cfg(feature = "run")]
 pub use fixtures::{eml_fixture_gate_open, eml_fixture_gate_wait, fixture_symbols};
-
 #[cfg(feature = "run")]
-use eml_cli::CaptureHost;
+mod hosts;
+#[cfg(feature = "run")]
+pub use hosts::{Capture, CaptureHost, Written, capture_host, join_child_path};
+
 #[cfg(feature = "run")]
 use eml_clink::{Linked, Linker};
 #[cfg(feature = "run")]
@@ -388,9 +390,7 @@ pub struct RecordingHost {
 #[cfg(feature = "run")]
 impl RecordingHost {
     /// Hostと、その標準出力の写し。
-    pub fn new(
-        panic_on: Option<&'static str>,
-    ) -> (std::sync::Arc<RecordingHost>, eml_cli::Capture) {
+    pub fn new(panic_on: Option<&'static str>) -> (std::sync::Arc<RecordingHost>, Capture) {
         let inner = capture();
         let out = inner.output();
         let host = std::sync::Arc::new(RecordingHost {

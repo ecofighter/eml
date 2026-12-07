@@ -370,7 +370,7 @@ pub fn missing_main(file: FileId) -> Diagnostic {
 }
 
 /// REPL の入力が、前の入力の関数か instance の一様な位置を変えたこと。前の入力の関数は、すでに型引数を決めたコードとして
-/// `CodeBase` にあり、同じ名前で違うコードを足せないので、入力を受け付けない
+/// エンジンにあり、同じ名前で違うコードを足せないので、入力を受け付けない
 /// (docs/spec/modules.md の「REPL のセッション」)。REPL だけが前の入力の位置を
 /// 知っているので、`eml_cli` がこの関数で作る。
 pub fn input_changes_uniform(file: FileId, len: TextSize, name: &str) -> Diagnostic {

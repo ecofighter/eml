@@ -8,8 +8,8 @@
 #[cfg(all(unix, not(miri)))]
 const SIGNALS: [libc::c_int; 2] = [libc::SIGINT, libc::SIGTERM];
 
-/// 生きている間2つのシグナルを塞ぐ。落とすと、塞ぐ前の集合に戻す。`eml_vm::execute`を呼んだスレッドは、worker 0が
-/// 最初の命令を動かす前からworker 0をjoinし終えるまで、これで塞ぐ (docs/spec/scheduler.mdの「上限と割り込み」)。
+/// 生きている間2つのシグナルを塞ぐ。落とすと、塞ぐ前の集合に戻す。分かれた席のrunを呼んだスレッドは、worker 0の
+/// スレッドが始まった後から、これで塞ぐ (docs/spec/scheduler.mdの「上限と割り込み」)。
 #[cfg(all(unix, not(miri)))]
 pub struct Masked {
     old: libc::sigset_t,

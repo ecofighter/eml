@@ -1,6 +1,6 @@
-//! `eml_rows`の`gui`のテストを、元と同じ名前、プログラム、期待する値でネイティブのコードで流す
-//! (docs/implementation/testing.mdの「`eml_native` の検証」)。GUIの`Park`はメインのworkerの1回の待ちの中でネイティブの
-//! ループを回し、メインのworkerはrunを呼んだスレッドで動く (docs/spec/native.mdの「メインのworker」)。
+//! `Std.Gui`のプログラムをstubのbackendの上で流すテスト (docs/implementation/testing.mdの「`eml_native` の検証」)。
+//! GUIの`Park`はメインのworkerの1回の待ちの中でネイティブのループを回し、メインのworkerはrunを呼んだスレッドで動く
+//! (docs/spec/native.mdの「メインのworker」)。
 //! stubの記録はそのスレッドのものなので、どのテストも本体を`on_run_thread`のスレッドで動かす。ネイティブのbackendの
 //! テストは、このcrateのfeature `gui-native`で`eml_rows`のfeature `gui-native`を入れたときだけ組む。JITしたコードを
 //! 動かすので、Miriでは流さない。

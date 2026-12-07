@@ -202,7 +202,7 @@ mod stands {
     /// タスクの項の中で、`real`より下、`hard`より上の関数の入口に来た。handlerがあるので、`ENTRY_AT`の
     /// `eml_nrt_failed`は類を`Aborting`にして上限を`hard`に下げ、`ResourceLimit`の失敗を置いて、それを上げる。
     /// サービスは`IO`の節を返す。種類のタグは9で、`eml_lir::IO_RESOURCE_LIMIT`と同じ値である
-    /// (`eml_native`の`tests/placement.rs`の`the_limit_raise_kind_is_the_vms`が結ぶ)。着地すると、類は`Task`に、
+    /// (`eml_native`の`tests/placement.rs`の`the_limit_raise_kind_is_io_resource_limit`が結ぶ)。着地すると、類は`Task`に、
     /// 上限は`real`に戻る。
     #[test]
     fn a_task_over_real_raises() {

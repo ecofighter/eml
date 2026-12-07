@@ -9,8 +9,8 @@ autotests = false
 [lib]
 doctest = false
 
-# workspaceのcrateではeml_cabiとeml_externだけに依存する。コード生成器 (eml_native) にも実行系 (eml_vm、eml_nrt) にも
-# 依存しない (docs/implementation/architecture.mdの「crate の依存関係」)
+# workspaceのcrateではeml_cabiとeml_externだけに依存する。コード生成器 (eml_native) にも実行系 (eml_nrt) にも依存しない
+# (docs/implementation/architecture.mdの「crate の依存関係」)
 [dependencies]
 eml_cabi.workspace = true
 eml_extern.workspace = true

@@ -1407,7 +1407,7 @@ impl<M: Mode> Heap<M> {
         self.alloc_data_rc(tag, scanned, raw, lin, 1, force)
     }
 
-    /// 長さ 0 の配列を、rc 0 の不死の物体として作る。`CodeBase` の空の `MutArray` の定数が使う。ほかの配列と同じく
+    /// 長さ 0 の配列を、rc 0 の不死の物体として作る。実行系の空の`MutArray`の定数が使う。ほかの配列と同じく
     /// 数の語 (0) を持つ (docs/spec/object-model.md の「凍結した領域」)。
     pub fn alloc_array_immortal(&mut self, lin: bool) -> (w: Word)
         requires

@@ -1,7 +1,6 @@
-//! `eml_vm`の`run`のテストを、ネイティブのコードで流す。定数、extern、直接の呼び出しと戻り (エントリでないブロックからの
-//! 戻りを含む)、末尾呼び出し、誤りと位置である。テストは元と同じ名前と期待する値を持ち、補助は`common::native`の
-//! 同じ名前のものである (docs/implementation/testing.mdの「`eml_native` の検証」)。JITしたコードを動かすので、Miriでは
-//! 流さない。
+//! プログラムを流すテスト。定数、extern、直接の呼び出しと戻り (エントリでないブロックからの戻りを含む)、末尾呼び出し、
+//! 誤りと位置である。補助は`common::native`にある (docs/implementation/testing.mdの「`eml_native` の検証」)。JITした
+//! コードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
 use crate::common::native::{run_lir, run_stats};
 

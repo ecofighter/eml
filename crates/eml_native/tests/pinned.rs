@@ -1,5 +1,5 @@
-//! `eml_vm`の`pinned`のテストを、元と同じ名前、プログラム、期待する値でネイティブのコードで流す。ネイティブのコードは
-//! `placed`と`placed_jobs`を数えないので、それを読む行は外す (docs/implementation/testing.mdの「`eml_native` の検証」)。
+//! メインのworkerに固定したタスクのテスト。ネイティブのコードは`placed`と`placed_jobs`を数えないので、テストはそれを
+//! 読まない (docs/implementation/testing.mdの「`eml_native` の検証」)。
 //! 固定したタスクは、分かれたrunでrunを呼んだスレッドで動く (docs/spec/native.mdの「メインのworker」)。どのテストも本体を`on_run_thread`のスレッドで動かすので、
 //! 本体の`std::thread::current()`はrunを呼んだスレッドで、そのスタックは固定したタスクに足りる。JITしたコードを動かすので、
 //! Miriでは流さない。
@@ -1430,7 +1430,7 @@ main () =
         })
     }
 
-    /// `Pending::default_wait`のものでない`Park::wait`の誤りは、`Park`の誤りとしてrunを止め、`Machine`は壊れない
+    /// `Pending::default_wait`のものでない`Park::wait`の誤りは、`Park`の誤りとしてrunを止め、マシンは壊れない
     /// (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
     #[test]
     fn an_error_of_the_park_stops_the_run_as_a_park_failure() {

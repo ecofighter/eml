@@ -10,14 +10,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use eml_cli::{
-    CaptureHost, Clock, Control, Finished, FsProvider, Limits, RunConfig, RunFault, RunStats,
-    RuntimeError, Sched, Session, Signal, Stop, VirtualSignal, default_limits, execute,
+    Clock, Control, Finished, FsProvider, Limits, RunConfig, RunFault, RunStats, RuntimeError,
+    Sched, Session, Signal, Stop, VirtualSignal, default_limits, execute,
 };
 use eml_diagnostics::{has_errors, render};
 use eml_extern::{Extern, ExternRef};
 use eml_lir::{Rhs, Stmt};
 use eml_native::rows::lowering;
 use eml_rt::Fault;
+use eml_test_support::CaptureHost;
 
 use crate::common::{
     Marks, assert_filter_matches, for_each_file, for_each_file_under, is_entry, leading_marks,

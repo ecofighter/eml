@@ -466,7 +466,7 @@ impl<M: Mode> Heap<M> {
         w
     }
 
-    /// `alloc_string` と同じで、rc 0 の不死の物体にする。`CodeBase` の文字列の定数が使う。
+    /// `alloc_string` と同じで、rc 0 の不死の物体にする。実行系の文字列の定数が使う。
     pub fn alloc_string_immortal(&mut self, s: &str) -> (w: Word)
         requires
             old(self).wf(),

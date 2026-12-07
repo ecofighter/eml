@@ -426,7 +426,7 @@ fn eml_native_has_no_edge_to_the_shared_runtime() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(!dependencies.is_empty());
-    for name in ["eml_sched", "eml_rows", "eml_io", "eml_vm"] {
+    for name in ["eml_sched", "eml_rows", "eml_io"] {
         assert!(
             !dependencies.contains(name),
             "[dependencies] names {name} ({NATIVE})"
@@ -705,7 +705,7 @@ fn the_stack_limit_is_set_once() {
 /// `eml_lir`に依存しないので、`limits.rs`の定義の行をここで結ぶ。`limits::tests::stands::a_task_over_real_raises`は、
 /// 起こした失敗のタグが9であることを確かめる (docs/spec/native.mdの「タスクの上限」)。
 #[test]
-fn the_limit_raise_kind_is_the_vms() {
+fn the_limit_raise_kind_is_io_resource_limit() {
     let text = std::fs::read_to_string(crate_dir("eml_nrt").join("src/limits.rs")).unwrap();
     let line = format!(
         "pub(crate) const IO_RESOURCE_LIMIT: i64 = {};",

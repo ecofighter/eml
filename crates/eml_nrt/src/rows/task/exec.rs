@@ -142,7 +142,7 @@ task_rows! {
         let here = unsafe { cx.core.here() };
         // SAFETY: C1: `ctx`はこのworkerのスレッドの`Ctx`で、`here`はこのworkerの核のもので、`worker`はヒープの今の
         // workerである。C2: `child`は生成したコードが渡す子の参照である。C3: 登録表はこのrunのものである。C4: driverは
-        // このworkerの核がrunの時計から作ったものか、runに渡されて`Machine::with_driver`の約束を受けたもので、ヒープと
+        // このworkerの核がrunの時計から作ったものか、runに渡されて`NativeMachine::with_driver`の約束を受けたもので、ヒープと
         // driverの寿命はrunの手順が守る
         Ok(unsafe {
             cells::submit_wait(

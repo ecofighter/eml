@@ -1,5 +1,5 @@
-//! テストが出力を読み、入力を与えるHost (`CaptureHost`) を置く。`eml run`とREPLのHostは`eml_io`の`hosts.rs`にある
-//! (docs/spec/vm.mdの「置き場所」)。
+//! テストが出力を読み、入力を与えるHost (`CaptureHost`) を置く (docs/implementation/testing.mdの「UI テスト」)。
+//! `eml run`のHostは`eml_io`の`hosts.rs`にある (docs/implementation/architecture.mdの「`eml_io` の内部」)。
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -68,6 +68,12 @@ impl Written {
                 (path.clone(), bytes)
             })
             .collect()
+    }
+
+    /// 書いたファイルを置く一時ディレクトリ。最初の書き込みまでは`None`である。ディレクトリを作る時と消す時を
+    /// テストが確かめるためにある。
+    pub fn dir(&self) -> Option<&Path> {
+        self.0.dir.get().map(PathBuf::as_path)
     }
 
     /// 書いたファイルを読み直す。なければ `None`。
@@ -154,7 +160,7 @@ pub struct CaptureHost {
     file_root: PathBuf,
     args: Vec<OsString>,
     env: Vec<(String, OsString)>,
-    /// `None` なら標準入力を使えない (REPL)。
+    /// `None`なら標準入力を使えない (`without_stdin`)。
     stdin: Option<Arc<StdinSlot>>,
     /// 子の `PATH` の先頭に足すディレクトリ。
     path_prefix: Option<PathBuf>,
@@ -552,7 +558,10 @@ fn child_path(prefix: Option<&Path>) -> io::Result<Option<OsString>> {
 }
 
 /// `child_path` の中身。本物の `PATH` を引数で受けるので、環境を変えずに試せる。
-fn join_child_path(prefix: Option<&Path>, real: Option<OsString>) -> io::Result<Option<OsString>> {
+pub fn join_child_path(
+    prefix: Option<&Path>,
+    real: Option<OsString>,
+) -> io::Result<Option<OsString>> {
     let Some(prefix) = prefix else {
         return Ok(real);
     };
@@ -614,216 +623,4 @@ pub fn capture_host(file_root: PathBuf) -> (HostRef, Capture) {
     let host = CaptureHost::new(file_root);
     let out = host.output();
     (host.into_ref(), out)
-}
-
-#[cfg(all(test, unix))]
-mod tests {
-    use std::io::Read;
-    use std::path::PathBuf;
-
-    use eml_rt::{Host, Spawn, Spawned, Stage, StderrSpec, StdinSpec, StdoutSpec};
-
-    use super::CaptureHost;
-
-    fn spawn(
-        host: &CaptureHost,
-        script: &[&str],
-        stdout: StdoutSpec,
-        stderr: StderrSpec,
-    ) -> Spawned {
-        let stage = Stage {
-            program: "sh",
-            args: script,
-            env: &[],
-            cwd: None,
-            stderr,
-        };
-        host.spawn(Spawn {
-            stages: vec![stage],
-            stdin: StdinSpec::Null,
-            stdout,
-        })
-        .unwrap()
-    }
-
-    /// 受け継ぐ標準出力と標準エラーは、子を待った後で、捕まえた出力に `out`、`err` の順に足す。pipe の buffer より
-    /// 多く書く子も、待つ前に詰まらない。
-    #[test]
-    fn a_child_is_captured_after_it_ends() {
-        let host = CaptureHost::new(PathBuf::new());
-        let script = [
-            "-c",
-            "head -c 100000 /dev/zero | tr '\\0' x; echo; echo err >&2",
-        ];
-        let mut child = spawn(&host, &script, StdoutSpec::Inherit, StderrSpec::Inherit);
-        assert!(child.stdout.is_none());
-        assert_eq!(child.processes[0].wait().unwrap(), 0);
-        assert_eq!(host.output().contents().len(), 100_001);
-        assert_eq!(host.errors().contents(), "err\n");
-    }
-
-    /// `2>&1` は、捕まえる標準出力にも、eml に渡す pipe にも合流する。
-    #[test]
-    fn a_merged_error_joins_the_standard_output() {
-        let host = CaptureHost::new(PathBuf::new());
-        let script = ["-c", "echo out; echo err >&2"];
-        let mut child = spawn(&host, &script, StdoutSpec::Inherit, StderrSpec::ToStdout);
-        assert_eq!(child.processes[0].wait().unwrap(), 0);
-        assert_eq!(host.output().contents(), "out\nerr\n");
-        let mut child = spawn(&host, &script, StdoutSpec::Pipe, StderrSpec::ToStdout);
-        let mut read = String::new();
-        child
-            .stdout
-            .take()
-            .unwrap()
-            .read_to_string(&mut read)
-            .unwrap();
-        assert_eq!(child.processes[0].wait().unwrap(), 0);
-        assert_eq!(read, "out\nerr\n");
-        assert_eq!(host.output().contents(), "out\nerr\n");
-        assert_eq!(host.errors().contents(), "");
-    }
-}
-
-#[cfg(test)]
-mod path_tests {
-    use std::env::{join_paths, split_paths};
-    use std::ffi::OsString;
-    use std::path::{Path, PathBuf};
-
-    use super::join_child_path;
-
-    fn joined(dirs: &[&str]) -> OsString {
-        join_paths(dirs.iter().map(PathBuf::from)).unwrap()
-    }
-
-    #[test]
-    fn without_a_prefix_the_real_path_is_kept() {
-        assert_eq!(join_child_path(None, None).unwrap(), None);
-        let real = joined(&["a", "b"]);
-        assert_eq!(
-            join_child_path(None, Some(real.clone())).unwrap(),
-            Some(real)
-        );
-        assert_eq!(
-            join_child_path(None, Some(OsString::new())).unwrap(),
-            Some(OsString::new())
-        );
-    }
-
-    #[test]
-    fn a_prefix_alone_becomes_the_path() {
-        let d = Path::new("eml-bin");
-        assert_eq!(
-            join_child_path(Some(d), None).unwrap(),
-            Some(joined(&["eml-bin"]))
-        );
-        assert_eq!(
-            join_child_path(Some(d), Some(OsString::new())).unwrap(),
-            Some(joined(&["eml-bin"]))
-        );
-    }
-
-    #[test]
-    fn a_prefix_goes_before_the_real_path() {
-        let path = join_child_path(Some(Path::new("eml-bin")), Some(joined(&["a", "b"])))
-            .unwrap()
-            .unwrap();
-        let dirs: Vec<PathBuf> = split_paths(&path).collect();
-        assert_eq!(
-            dirs,
-            [
-                PathBuf::from("eml-bin"),
-                PathBuf::from("a"),
-                PathBuf::from("b")
-            ]
-        );
-    }
-
-    #[test]
-    fn a_prefix_join_paths_cannot_hold_fails() {
-        // unix の `join_paths` は区切りの `:` を、Windows の `join_paths` は `"` を含む項を断る。Windows は `;` を
-        // 含む項を `"` で囲んで受け入れる
-        let prefix = if cfg!(windows) { "eml\"bin" } else { "eml:bin" };
-        assert!(join_child_path(Some(Path::new(prefix)), None).is_err());
-    }
-}
-
-#[cfg(test)]
-mod store_tests {
-    use std::fs;
-    use std::io::{Read, Write};
-    use std::path::PathBuf;
-
-    use eml_rt::{Host, WriteMode};
-
-    use super::CaptureHost;
-
-    fn write(host: &CaptureHost, path: &str, mode: WriteMode, bytes: &[u8]) {
-        let mut file = host.open_write(path, mode).unwrap();
-        file.write_all(bytes).unwrap();
-    }
-
-    #[test]
-    fn written_files_keep_the_path_order() {
-        let host = CaptureHost::new(PathBuf::new());
-        write(&host, "b", WriteMode::Truncate, b"2");
-        write(&host, "a", WriteMode::Truncate, b"1");
-        write(&host, "c", WriteMode::Truncate, b"3");
-        let paths: Vec<String> = host.written().files().into_iter().map(|f| f.0).collect();
-        assert_eq!(paths, ["a", "b", "c"]);
-    }
-
-    #[test]
-    fn a_path_with_missing_directories_is_written() {
-        let host = CaptureHost::new(PathBuf::new());
-        write(&host, "no/such/dir/out.txt", WriteMode::Truncate, b"x");
-        assert_eq!(
-            host.written().files(),
-            [("no/such/dir/out.txt".to_string(), b"x".to_vec())]
-        );
-    }
-
-    #[test]
-    fn a_truncate_after_an_append_starts_empty() {
-        let host = CaptureHost::new(PathBuf::new());
-        write(&host, "f", WriteMode::Append, b"one");
-        write(&host, "f", WriteMode::Append, b"two");
-        assert_eq!(host.written().files()[0].1, b"onetwo");
-        write(&host, "f", WriteMode::Truncate, b"");
-        assert_eq!(host.written().files()[0].1, b"");
-    }
-
-    #[test]
-    fn a_written_file_is_read_back_by_open() {
-        let host = CaptureHost::new(PathBuf::new());
-        write(&host, "f", WriteMode::Truncate, b"hello");
-        let opened = host.open("f").unwrap();
-        assert_eq!(opened.size, Some(5));
-        let mut read = String::new();
-        let mut reader = opened.reader;
-        reader.read_to_string(&mut read).unwrap();
-        assert_eq!(read, "hello");
-    }
-
-    #[test]
-    fn the_directory_is_made_on_the_first_write_only() {
-        let host = CaptureHost::new(PathBuf::new());
-        let written = host.written();
-        assert!(written.0.dir.get().is_none());
-        write(&host, "f", WriteMode::Truncate, b"x");
-        assert!(written.0.dir.get().unwrap().is_dir());
-    }
-
-    #[test]
-    fn the_directory_is_removed_when_the_last_view_drops() {
-        let host = CaptureHost::new(PathBuf::new());
-        write(&host, "f", WriteMode::Truncate, b"x");
-        let written = host.written();
-        let dir = written.0.dir.get().unwrap().clone();
-        drop(host);
-        assert!(dir.is_dir());
-        drop(written);
-        assert!(!fs::exists(&dir).unwrap());
-    }
 }

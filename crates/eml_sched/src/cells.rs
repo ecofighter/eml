@@ -462,7 +462,7 @@ enum OpKind {
 /// プールの仕事の出どころ。取り出しは、取り出す行の出どころと比べる。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum JobSource {
-    /// `blocking`のCの関数。値は`CodeBase`のCの関数の番号である。
+    /// `blocking`のCの関数。値はrunのCの関数の表の番号である。
     C(u32),
     /// stdのexternの行。値は取り出しの行の`Extern`の判別子である。`Extern`そのものを持たないのは、このモジュールが
     /// `eml_extern`をimportしないためである。

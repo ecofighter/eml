@@ -13,7 +13,7 @@ doctest = false
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(eml_asan)'] }
 
-# Cranelift、eml_lir、eml_core_ir、eml_vm、eml_nativeには依存しない (docs/implementation/architecture.md の「crate の依存関係」)
+# Cranelift、eml_lir、eml_core_ir、eml_nativeには依存しない (docs/implementation/architecture.md の「crate の依存関係」)
 [dependencies]
 eml_cabi.workspace = true
 eml_extern.workspace = true

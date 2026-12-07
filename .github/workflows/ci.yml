@@ -81,7 +81,7 @@ jobs:
           cargo clippy -p eml_cli --no-default-features --features core -- -D warnings
           cargo clippy -p eml_cli --no-default-features --features run -- -D warnings
           cargo clippy -p eml_cli --no-default-features --features run,gui -- -D warnings
-          cargo clippy -p eml_io -p eml_rows -p eml_vm -p eml_nrt --all-targets -- -D warnings
+          cargo clippy -p eml_io -p eml_rows -p eml_nrt --all-targets -- -D warnings
           cargo clippy -p eml_rows --all-targets --features tls -- -D warnings
           cargo clippy -p eml_rows --all-targets --features gui -- -D warnings
           cargo clippy -p eml_rows --all-targets --features tls,gui -- -D warnings
@@ -90,8 +90,8 @@ jobs:
           cargo clippy -p eml_test_support --no-default-features --features hir -- -D warnings
           cargo clippy -p eml_test_support --no-default-features --features types -- -D warnings
           cargo clippy -p eml_test_support --no-default-features --features core -- -D warnings
-      # ワークスペースの実行でeml_ioのtlsとeml_rowsのtlsが有効になり、eml_rowsとeml_ioとeml_vmとeml_nrtだけを選ぶ
-      # MiriとASanにはeml_tlsが入らず、.#crossのclippyがeml_tlsなしで組めることを、featureの解決で確かめる。
+      # ワークスペースの実行でeml_ioのtlsとeml_rowsのtlsが有効になり、MiriとASanが選ぶcrate (eml_rt、eml_sched、eml_io、
+      # eml_clink、eml_nrt、eml_native) にはeml_tlsが入らず、.#crossのclippyがeml_tlsなしで組めることを、featureの解決で確かめる。
       # eml_rowsとeml_ioだけを選んだ木では、どちらのfeatureも有効にならない
       # (docs/implementation/testing.mdの「feature の組み合わせの確認」)
       - name: feature resolution of tls
@@ -99,7 +99,7 @@ jobs:
         run: |
           test "$(cargo tree --workspace -e features -i eml_io | grep -c 'eml_io feature "tls"')" -ge 1
           test "$(cargo tree --workspace -e features -i eml_rows | grep -c 'eml_rows feature "tls"')" -ge 1
-          test "$(cargo tree -p eml_rows -p eml_io -p eml_vm -p eml_nrt -e normal,dev,build --target all | grep -c -E 'eml_tls|aws-lc|ring v')" -eq 0
+          test "$(cargo tree -p eml_rt -p eml_sched -p eml_io -p eml_clink -p eml_nrt -p eml_native -e normal,dev,build --target all | grep -c -E 'eml_tls|aws-lc|ring v')" -eq 0
           test "$(cargo tree -p eml_io -p eml_rows -e features -i eml_rows | grep -c -E 'eml_rows feature "(tls|gui)"')" -eq 0
           test "$(cargo tree --workspace --exclude eml_tls --no-default-features --features eml_cli/run,eml_test_support/run -e normal,dev,build --target all | grep -c -E 'eml_tls|aws-lc|ring v')" -eq 0
       # eml_nrtのTlsの実行時の閉包が、4つのOSでそのまま組める

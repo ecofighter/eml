@@ -578,7 +578,7 @@ const ROOT_MISUSE: RunFault = RunFault::Extern(Fault::Heap(HeapError::RootMisuse
 
 /// 空の根と表の外の根の`root_get`は`RootMisuse`でrunを終える (`ROOT_MISUSE`)。
 #[test]
-fn root_get_of_an_empty_root_ends_with_the_vm_error() {
+fn root_get_of_an_empty_root_ends_with_root_misuse() {
     let text = "\
 fn probe() -> tobj {
   let t.0: tobj = prim root_get[0]()
@@ -607,7 +607,7 @@ fn main() -> unit {
 
 /// 置いてある根への`root_set`は`RootMisuse`でrunを終える (`ROOT_MISUSE`)。
 #[test]
-fn root_set_of_a_set_root_ends_with_the_vm_error() {
+fn root_set_of_a_set_root_ends_with_root_misuse() {
     let text = "\
 fn probe() -> tobj {
   let u.0: unit = prim root_set[1](#2)

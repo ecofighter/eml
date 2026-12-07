@@ -1,8 +1,9 @@
 use eml_cli::{
     FsProvider, MemorySource, ModulePath, ModuleSource, Options, ReadError, RunConfig, Session,
-    capture_host, execute,
+    execute,
 };
 use eml_diagnostics::{Diagnostic, has_errors};
+use eml_test_support::capture_host;
 
 use crate::common::temp_project;
 

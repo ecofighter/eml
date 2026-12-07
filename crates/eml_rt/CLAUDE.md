@@ -1,6 +1,6 @@
 # eml_rt
 
-The runtime core under the VM, verified with Verus. Its specification is docs/spec/object-model.md; how it is checked is docs/implementation/testing.md の「`eml_rt` の検証」.
+The runtime core under native code, verified with Verus. Its specification is docs/spec/object-model.md; how it is checked is docs/implementation/testing.md の「`eml_rt` の検証」.
 `eml_steps` has its own rule in docs/implementation/architecture.mdの「`eml_steps`の内部」.
 
 - A change to `eml_rt` must pass `cargo verus verify -p eml_rt` and `verusfmt --verus-only --check $(git ls-files 'crates/eml_rt/src/*.rs')` besides the tests (`cargo nextest run` or `cargo test`), `cargo clippy --all-targets -- -D warnings` and `cargo fmt`, and the bench gate `bench/rt-gate.sh <the commit before the change>` on a clean tree (Linux with valgrind; docs/implementation/benchmarks.md の「命令の数の測り方」). `verusfmt` formats inside `verus!`, `cargo fmt` the rest.

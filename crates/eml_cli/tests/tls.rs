@@ -13,7 +13,8 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use eml_cli::{Clock, Control, MemorySource, RunConfig, Session, capture_host, default_limits};
+use eml_cli::{Clock, Control, MemorySource, RunConfig, Session, default_limits};
+use eml_test_support::capture_host;
 use eml_tls::{Conn, FAILED, fixtures};
 
 /// クライアントのalertが届くまでhandshakeに応える。失敗を記録したか、クライアントが閉じたら届いたとする。

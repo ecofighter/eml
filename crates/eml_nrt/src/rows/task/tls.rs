@@ -40,7 +40,7 @@ unsafe fn submit<M: eml_rt::Mode>(
     let here = unsafe { cx.core.here() };
     // SAFETY: C1: `ctx`はこのworkerのスレッドの`Ctx`で、`here`はこのworkerの核のもので、`worker`はヒープの今のworker
     // である。仕事はヒープの語を持たない。C3: 登録表はこのrunのもので、`me`は動いているタスクのセルである。C4: driverは
-    // このworkerの核がrunの時計から作ったものか、runに渡されて`Machine::with_driver`の約束を受けたもので、ヒープと
+    // このworkerの核がrunの時計から作ったものか、runに渡されて`NativeMachine::with_driver`の約束を受けたもので、ヒープと
     // driverの寿命はrunの手順が守る
     Ok(unsafe {
         cells::submit_job(

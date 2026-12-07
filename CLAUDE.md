@@ -52,10 +52,9 @@ Cloud sessions need the setup script of docs/implementation/testing.md の「ク
 A batch pipeline whose dependencies flow strictly top to bottom. Each crate's dependencies, features and contents are in docs/implementation/architecture.md の「crate の依存関係」 and its per-crate sections.
 
 ```
-eml_cli          check / run / repl; the only pipeline driver (`Session`); stage features types < core < run, plus tls and gui (default) and gui-native
-eml_vm           LIR -> register bytecode (`CodeBase`) run on `eml_rt`'s `Ctx`, one `Ctx` per worker thread
-eml_sched        the layer the VM and native code share (the task-cell core, run errors, clock choice, the main worker's `Park`, run config and results) and the scheduler native code runs on (docs/spec/scheduler.md)
-eml_rows         what the built-ins are at run time for both engines: the extern row list, load-time constants, the `concat` bodies, the user C call pieces, the `Std.Tls` and `Std.Gui` arms
+eml_cli          check / run; the only pipeline driver (`Session`); stage features types < core < run, plus tls and gui (default) and gui-native
+eml_sched        the runtime layer under native code (the task-cell core, run errors, clock choice, the main worker's `Park`, run config and results) and the scheduler native code runs on (docs/spec/scheduler.md)
+eml_rows         what the built-ins are at run time for native code: the extern row list, load-time constants, the `concat` bodies, the user C call pieces, the `Std.Tls` and `Std.Gui` arms
 eml_io           IoDriver implementations (the real driver over epoll, kqueue and IOCP, and the deterministic test driver) and the real hosts
 eml_tls          rustls client connection, sans-IO; depends on no eml crate
 eml_gui          the native GUI toolkit layer, the headless stub backend and, under its feature native, the AppKit, Qt 6 and WinUI 3 backends; depends on no workspace crate
@@ -64,7 +63,7 @@ eml_native       the native code generator: the JIT host and the LIR-to-CLIF low
 eml_nrt          the runtime native code calls: the entries, the entry stubs `eml_enter` / `eml_fatal` and the run driver
 eml_cabi         the C call boundary: Bridge, Dtor, CCall, Linked
 eml_steps        the scheduler's decisions as functions proved with Verus; depends only on vstd
-eml_rt           runtime core shared by the VM and native code; depends only on vstd, verified with Verus
+eml_rt           runtime core under native code; depends only on vstd, verified with Verus
 eml_core_ir      typed HIR -> Core IR (translate -> optimize -> evidence), then `to_lir` and the LIR passes
 eml_lir          LIR (leaf crate on `eml_extern` only): types both IRs share, boxing -> flatten -> contract -> borrow -> Perceus -> reuse, verifier
 eml_types        Kind / type / row inference, class constraints; linearity, multiplicity, and exhaustiveness checks
@@ -132,7 +131,7 @@ The rules are in docs/implementation/testing.md; where a new test goes is docs/i
 - Every test in the ordinary run is independent of machine speed and finishes within 1 s when run alone (`cargo nextest run -j 1`); the tests that run a directory of files (listed in `.config/nextest.toml`) get 1 s per file and 5 s in all; a test that cannot meet this gets `#[ignore = "<reason>"]` (docs/implementation/testing.md の「性能のテスト」).
 - Each crate's integration tests build into one binary, `integration` (`autotests = false`; `tests/main.rs` declares every file as a module). A file not declared there does not run.
 - `eml_test_support` (dev-only; stage features `hir` < `types` < `core` < `run`) wraps `eml_cli::Session` for integration tests. Use it only from `tests/`, never from `#[cfg(test)]` in `src/`: the crate under test would be linked twice.
-- When a stage that touched `eml_vm`, `eml_rt`, `eml_lir`, `eml_core_ir`, `std/` or `bench/` closes, replace the `bench/rt.sh` table in docs/implementation/benchmarks.md の「今の数値」, and at a native stage's Close also 「ネイティブの数値」, as docs/future/roadmap.md の「進め方」 says.
+- When a stage that touched `eml_rt`, `eml_lir`, `eml_core_ir`, `std/` or `bench/` closes, remeasure with `bench/run.sh`, `bench/rt.sh` and `bench/scripts.sh` and replace the tables in docs/implementation/benchmarks.md の「今の数値」 (at a native stage's Close also 「ネイティブの数値」), as docs/future/roadmap.md の「進め方」 says.
 - A change to `eml_rt` has a gate of its own: see `crates/eml_rt/CLAUDE.md`.
 
 ## Syntax

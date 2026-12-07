@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 
 # 直接の辺 (normal、optional、target固有)。crateごとに1行
 EDGES='eml_cabi: eml_extern
-eml_cli: eml_clink eml_core_ir eml_diagnostics eml_hir eml_io eml_lir eml_native eml_rows eml_sched eml_syntax eml_tls eml_types eml_vm
+eml_cli: eml_clink eml_core_ir eml_diagnostics eml_hir eml_io eml_lir eml_native eml_rows eml_sched eml_syntax eml_tls eml_types
 eml_clink: eml_cabi eml_extern
 eml_core_ir: eml_diagnostics eml_extern eml_hir eml_lir eml_types
 eml_diagnostics:
@@ -26,17 +26,16 @@ eml_rt:
 eml_sched: eml_io eml_rt eml_steps
 eml_steps:
 eml_syntax: eml_diagnostics
-eml_test_support: eml_cli eml_clink eml_core_ir eml_diagnostics eml_hir eml_lir eml_native eml_nrt eml_rt eml_sched eml_syntax eml_types
+eml_test_support: eml_cli eml_clink eml_core_ir eml_diagnostics eml_hir eml_io eml_lir eml_native eml_nrt eml_rt eml_sched eml_syntax eml_types
 eml_tls:
-eml_types: eml_diagnostics eml_extern eml_hir
-eml_vm: eml_cabi eml_extern eml_io eml_lir eml_rows eml_rt eml_sched'
+eml_types: eml_diagnostics eml_extern eml_hir'
 
 # [features] の節 (空行とコメントを除く)
 FEATURES='[eml_cli]
 default = ["run", "tls", "gui"]
 types = ["dep:eml_types"]
 core = ["types", "dep:eml_core_ir", "dep:eml_lir"]
-run = ["core", "dep:eml_vm", "dep:eml_clink", "dep:eml_io", "dep:eml_native", "dep:eml_rows", "dep:eml_sched", "dep:libc", "dep:windows-sys"]
+run = ["core", "dep:eml_clink", "dep:eml_io", "dep:eml_native", "dep:eml_rows", "dep:eml_sched", "dep:libc", "dep:windows-sys"]
 tls = ["run", "eml_rows/tls", "eml_io/tls", "dep:eml_tls"]
 gui = ["run", "eml_rows/gui"]
 gui-native = ["gui", "eml_rows/gui-native"]
@@ -69,7 +68,7 @@ default = ["run"]
 hir = ["dep:eml_hir", "dep:eml_cli"]
 types = ["hir", "dep:eml_types", "eml_cli/types"]
 core = ["types", "dep:eml_core_ir", "dep:eml_lir", "eml_cli/core"]
-run = ["core", "dep:eml_clink", "dep:eml_native", "dep:eml_nrt", "dep:eml_rt", "dep:eml_sched", "eml_cli/run"]'
+run = ["core", "dep:eml_clink", "dep:eml_io", "dep:eml_native", "dep:eml_nrt", "dep:eml_rt", "dep:eml_sched", "eml_cli/run"]'
 
 # eml_cliとeml_test_support以外のcrateが、ほかのworkspaceのcrateから再exportする項目。再exportするのは自分の公開の
 # シグネチャの型と、公開の総称な関数を具体化する型だけで、moduleはeml_nrtの__rtだけである
@@ -84,11 +83,7 @@ crates/eml_nrt/src/lib.rs: pub use eml_sched::error::{RunFault, RuntimeError};
 crates/eml_nrt/src/mode.rs: pub use eml_rt::{Checked, Fast};
 crates/eml_rows/src/ffi.rs: pub use eml_cabi::Dtor;
 crates/eml_rows/src/gui.rs: pub use eml_gui::{Backend, Script};
-crates/eml_sched/src/lib.rs: pub use eml_rt::{Control, HostRef, Limits, Stop};
-crates/eml_vm/src/lib.rs: pub use eml_cabi::Linked;
-crates/eml_vm/src/lib.rs: pub use eml_rt::HostRef;
-crates/eml_vm/src/lib.rs: pub use eml_sched::config::{Finished, RunConfig};
-crates/eml_vm/src/lib.rs: pub use eml_sched::error::RuntimeError;'
+crates/eml_sched/src/lib.rs: pub use eml_rt::{Control, HostRef, Limits, Stop};'
 
 failed=0
 
@@ -171,11 +166,6 @@ compare EDGES "$EDGES" "$(edges)"
 compare FEATURES "$FEATURES" "$(features)"
 compare REEXPORTS "$REEXPORTS" "$(reexports)"
 
-# eml_vmは、eml_schedのmoduleの別名を通して何も再exportしない
-if grep -rnE '^[[:space:]]*pub use ((crate|self)::)?(cells|doorbell|driver|error|park)::' crates/eml_vm/src; then
-  fail "crates/eml_vm/src re-exports through an alias of an eml_sched module"
-fi
-
 # cargo treeの結果のうち、行頭がPATTERNに合う行の数がWANTに等しいことを調べる
 expect_tree() {
   local want=$1 pattern=$2 label=$3 got
@@ -196,14 +186,12 @@ expect_tree_some() {
   fi
 }
 
-TOOL='^(cranelift[a-z-]*|libloading|eml_lir|eml_core_ir|eml_types|eml_hir|eml_syntax|eml_diagnostics|eml_vm|eml_native|eml_clink|clap|ariadne|logos|rowan) v'
+TOOL='^(cranelift[a-z-]*|libloading|eml_lir|eml_core_ir|eml_types|eml_hir|eml_syntax|eml_diagnostics|eml_native|eml_clink|clap|ariadne|logos|rowan) v'
 TLS='^(eml_tls|rustls[a-z-]*|aws-lc-rs|aws-lc-sys|ring|webpki-root-certs|security-framework[a-z-]*|schannel|openssl-probe|jni[a-z-]*) v'
 GUI='^(eml_gui|taffy|slotmap|cxx[a-z-]*|link-cplusplus|objc2[a-z-]*|windows-(core|collections|reference|time|implement|interface|result|strings)|qt-build-utils) v'
 
-expect_tree 0 '^(cranelift[a-z-]*|eml_native|eml_nrt|eml_clink) v' "eml_vm reaches the code generator" -p eml_vm -e normal
-expect_tree 0 '^eml_vm v' "eml_native reaches eml_vm" -p eml_native -e normal
 expect_tree 0 '^eml_rt v' "eml_lir reaches eml_rt" -p eml_lir -e normal
-expect_tree 0 '^(eml_extern|eml_rows|eml_cabi|eml_tls|eml_gui|cranelift[a-z-]*|eml_lir|eml_vm|eml_nrt|eml_native) v' \
+expect_tree 0 '^(eml_extern|eml_rows|eml_cabi|eml_tls|eml_gui|cranelift[a-z-]*|eml_lir|eml_nrt|eml_native) v' \
   "eml_sched reaches a crate above it" -p eml_sched -e normal
 # eml_stepsはworkspaceのcrateに届かない。木に出るeml_の行は自分の1行だけである
 expect_tree 1 '^eml_[a-z_]+ v' "eml_steps reaches a workspace crate" -p eml_steps -e normal
@@ -235,6 +223,14 @@ fi
 
 if grep -rn unsafe crates/eml_extern/src; then
   fail "crates/eml_extern/src has unsafe"
+fi
+
+# eml_schedはエントリのstubもネイティブのコードとの境も持たない。eml_fatalを名指さず、extern "C"の関数もasm!も書かない
+if grep -rn 'eml_fatal' crates/eml_sched/src; then
+  fail "crates/eml_sched/src names eml_fatal"
+fi
+if grep -rn 'extern "C" fn\|asm!' crates/eml_sched/src; then
+  fail "crates/eml_sched/src has an extern \"C\" fn or asm!"
 fi
 
 exit "$failed"

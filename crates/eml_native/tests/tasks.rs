@@ -1,7 +1,7 @@
 //! 下ろしたコードのタスク。タスクの項は、`Std.Async`の`start_task`、`resume_task`、`resume_io`をコンパイルした関数に
-//! thunkを通して入る (docs/spec/native.mdの「タスク」、docs/spec/native.mdの「`Image`」)。後半は`eml_vm`の`tasks`の
-//! テストで、元と同じ名前と期待する値を持ち、補助は`common::native`の同じ名前のものである
-//! (docs/implementation/testing.mdの「`eml_native` の検証」)。JITしたコードを動かすので、Miriでは流さない。
+//! thunkを通して入る (docs/spec/native.mdの「タスク」、docs/spec/native.mdの「`Image`」)。後半は`Std.Async`の
+//! プログラムのテストで、補助は`common::native`にある (docs/implementation/testing.mdの「`eml_native` の検証」)。
+//! JITしたコードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
 use eml_cabi::Linked;
 use eml_native::{LoadError, NativeMachine};

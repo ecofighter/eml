@@ -18,7 +18,7 @@ tls = ["dep:eml_tls"]
 gui = ["dep:eml_gui"]
 gui-native = ["gui", "eml_gui/native"]
 
-# コンパイラとエンジン (eml_lir、eml_core_ir、eml_vm、eml_native、eml_clink) とCraneliftには依存しない
+# コンパイラとエンジン (eml_lir、eml_core_ir、eml_native、eml_clink) とCraneliftには依存しない
 # (docs/implementation/architecture.mdの「crate の依存関係」)
 [dependencies]
 eml_cabi.workspace = true

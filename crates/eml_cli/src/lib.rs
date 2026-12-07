@@ -37,8 +37,6 @@ pub use eml_sched::park::ParkFactory;
 #[cfg(feature = "run")]
 pub use eml_sched::{Control, HostRef, Limits, Stop};
 pub use eml_syntax::{InputStatus, input_status};
-#[cfg(feature = "run")]
-pub use eml_vm::{Capture, CaptureHost, Written, capture_host};
 pub use fs_provider::FsProvider;
 
 /// `DefMap` と、読み込みの段と def_map の段の診断。

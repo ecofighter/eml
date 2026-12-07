@@ -1,6 +1,6 @@
 //! rustls の接続を、I/O を持たない形で包む。
 //!
-//! eml のどの crate にも依存しない。バイトを汲む側 (`eml_vm` と `std/`) が I/O を受け持つ。
+//! eml のどの crate にも依存しない。バイトを汲む側 (`eml_rows`と`std/`) がI/Oを受け持つ。
 //! 内部の決まりは docs/implementation/architecture.md の「`eml_tls` の内部」にある。
 
 use std::fmt;
