@@ -1,6 +1,7 @@
 //! コメントと文書が `docs/` の節を `…の「見出し」` の形で引いたとき、その見出しが行き先のファイルにあることと、
-//! 文書のリンクの行き先があることと、`docs/reports/` の見出しを引いていないことを確かめる。節を移したときに、
-//! 引用だけが古いまま残るのを防ぐため (docs/implementation/testing.md の「文書の引用の検査」)。
+//! 文書のリンクの行き先があることと、`docs/reports/` の見出しを引いていないことと、文書の「用語」が借りる行が
+//! 持ち主の行と等しいことを確かめる。節を移したときに引用だけが古いまま残るのを防ぎ、持ち主が用語を直したときに
+//! 借りた行だけが古いまま残るのを防ぐため (docs/implementation/testing.md の「文書の引用の検査」)。
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -298,6 +299,146 @@ fn a_chained_citation_of_a_missing_heading_is_reported() {
             format!("{CITING}: {CITED} の「ない節」"),
             format!("{CITING}: {CITED} の「もうひとつのない節」"),
             format!("{CITING}: {CITED} の「並べたない節」"),
+        ]
+    );
+}
+
+/// 「用語」の節の項目の行の種類。
+enum Kind {
+    /// その文書が定める用語の行。
+    Defined,
+    /// 持ち主の文書から借りる用語の行。
+    Borrowed(PathBuf),
+    /// リンクを持つのに、借りる用語の行の形で終わらない行。定める行として読むと、同じ用語を2つの文書が定めても
+    /// 見つからないので、誤りにする。
+    Broken,
+}
+
+/// 「用語」の節の項目の1行。借りる用語の行は、後ろのリンクを除いた行を持つ。
+struct Term {
+    line: String,
+    kind: Kind,
+}
+
+impl Term {
+    /// `- 用語: 定義`の用語の部分。
+    fn name(&self) -> &str {
+        self.line["- ".len()..].split(": ").next().unwrap().trim()
+    }
+}
+
+/// 文書の「用語」の節の項目の行。行の末尾の`([名前](相対パス))`は持ち主へのリンクで、それで終わる行が借りる
+/// 用語の行である。定める用語の行はリンクを持たない (docs/README.md の「文書の扱い」)。
+fn terms(path: &Path, text: &str) -> Vec<Term> {
+    let mut found = Vec::new();
+    let mut inside = false;
+    for line in text.lines() {
+        if line.starts_with('#') {
+            inside = line.trim_start_matches('#').trim() == "用語";
+            continue;
+        }
+        if !inside || !line.starts_with("- ") {
+            continue;
+        }
+        let link = line.strip_suffix("))").and_then(|rest| {
+            let open = rest.rfind("](")?;
+            let start = rest[..open].rfind("([")?;
+            Some((start, &rest[open + 2..]))
+        });
+        found.push(match link {
+            Some((start, target)) => {
+                let owner = path.parent().unwrap().join(target);
+                Term {
+                    line: line[..start].to_string(),
+                    kind: Kind::Borrowed(owner.canonicalize().unwrap_or(owner)),
+                }
+            }
+            None => Term {
+                line: line.to_string(),
+                kind: if line.contains("](") {
+                    Kind::Broken
+                } else {
+                    Kind::Defined
+                },
+            },
+        });
+    }
+    found
+}
+
+/// 根`root`の下の文書の「用語」の誤り。空白を除くと持ち主の定める用語の行のどれとも等しくない借りる用語の行、
+/// 借りる用語の行の形で終わらないリンクを持つ行、2つ以上の文書が定める用語である。
+fn differing_terms(root: &Path) -> Vec<String> {
+    let mut differing = Vec::new();
+    let mut owners: HashMap<PathBuf, HashSet<String>> = HashMap::new();
+    let mut definers: HashMap<String, Vec<String>> = HashMap::new();
+    for file in sources(root).into_iter().filter(|file| is_markdown(file)) {
+        let text = fs::read_to_string(&file).unwrap();
+        for term in terms(&file, &text) {
+            match &term.kind {
+                Kind::Defined => definers
+                    .entry(term.name().to_string())
+                    .or_default()
+                    .push(relative(root, &file)),
+                Kind::Broken => differing.push(format!(
+                    "{}: 用語の行「{}」が持ち主へのリンクで終わらない",
+                    relative(root, &file),
+                    term.name()
+                )),
+                Kind::Borrowed(owner) => {
+                    let defined = owners.entry(owner.clone()).or_insert_with(|| {
+                        let text = fs::read_to_string(owner).unwrap_or_default();
+                        terms(owner, &text)
+                            .into_iter()
+                            .filter(|term| matches!(term.kind, Kind::Defined))
+                            .map(|term| without_whitespace(&term.line))
+                            .collect()
+                    });
+                    if !defined.contains(&without_whitespace(&term.line)) {
+                        differing.push(format!(
+                            "{}: {} の用語「{}」",
+                            relative(root, &file),
+                            relative(root, owner),
+                            term.name()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    for (name, mut files) in definers {
+        if files.len() > 1 {
+            files.sort();
+            differing.push(format!(
+                "用語「{name}」を定める文書が2つ以上ある: {}",
+                files.join(", ")
+            ));
+        }
+    }
+    differing.sort();
+    differing
+}
+
+#[test]
+fn every_borrowed_term_equals_its_owner() {
+    let differing = differing_terms(&repo_root());
+    assert!(
+        differing.is_empty(),
+        "持ち主の行と違う借りる用語の行:\n{}",
+        differing.join("\n")
+    );
+}
+
+#[test]
+fn a_borrowed_term_that_differs_is_reported() {
+    // 空白だけが違う行と、「用語」の節の外の行は報告しない。
+    assert_eq!(
+        differing_terms(&fixture("term")),
+        [
+            format!("{CITING}: {CITED} の用語「物体」"),
+            format!("{CITING}: {CITED} の用語「項」"),
+            format!("{CITING}: 用語の行「項目」が持ち主へのリンクで終わらない"),
+            format!("用語「語」を定める文書が2つ以上ある: {CITED}, {CITING}"),
         ]
     );
 }

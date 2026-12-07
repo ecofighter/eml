@@ -23,11 +23,11 @@ eml を実装するエージェントとプログラマのための文書群で�
 | [spec/exhaustiveness.md](spec/exhaustiveness.md) | 規範 | 網羅性の検査 |
 | [spec/core-ir.md](spec/core-ir.md) | 規範 | Core IR の命令、型の Repr、translate の配置、変換の規則 (単相化と row のビット、`yields` の印、メソッドの解決、導出の生成器)、パス (translate と evidence passing)、LIR への変換、Core IR の verifier |
 | [spec/lir.md](spec/lir.md) | 規範 | LIRの命令、2つのIRに共通する規則 (ブロックの列と構造の規則、値の表現、データの配置、位置の規則、末尾の位置の呼び出し)、基本操作と実行の文脈、LIRのパス (boxの挿入、開くパス、縮約、借用のパス、Perceus、reuse) とその境界の不変条件、LIRのverifier、実行の意味、実行の前提、エンジンの約束、追記、実行時エラー |
-| [spec/object-model.md](spec/object-model.md) | 規範 | `eml_heap` の核: 語、ヘッダと種類、物体の形、ページの確保器と生存の列挙、別のスレッドからの解放、局所と共有の RC、`share`、`transfer_back`、`lin` ビット、核の操作、バイト列と文字列、凍結した領域、reuse の部品、検査モード (論理的な worker ID とページの表を含む)、実行文脈 `Ctx` (タスクの切り替えを含む)、extern (語の ABI、誤り、Host と出力のバッファ、読み手と `FileIn`、仕事の回数)、受け入れる制約、配列、ダミーの値、`unsafe` の核 |
-| [spec/io.md](spec/io.md) | 規範 | I/O: 範囲、時計とdriver |
-| [spec/tasks.md](spec/tasks.md) | 規範 | タスク: 範囲、`Async`のタスク (核と実行系、セルと登録表、操作の記録、待ちの2種類、命令、時間の待ち、channel、終わり、取り消しの届け方) |
-| [spec/scheduler.md](spec/scheduler.md) | 規範 | スケジューラ: 範囲、もの、workerのループ、`par`のforkとjoin (子の`evv`、子の誤り、`compute`の仕事)、runの手順、誤り、止めること、終わり、上限と割り込み、`RunStats`、lockの順位、フック、信頼の一覧 |
-| [spec/native.md](spec/native.md) | 規範 | ネイティブの実行系: エントリ (エントリのABI、記述子の表、包みの本体、失敗の手順、ヒープのエントリ、`eml_enter`、`eml_fatal`、対象)、`Image`、実行の始めと終わり、止める手順、関数の形、巻き戻しの地点、安全点、タスクの上限、externの失敗、行の下ろし方、タスク、メインのworker、GUIのPark、`par`、エフェクト、Cの関数の呼び出し (橋渡しの関数、ライブラリと記号、`blocking`の呼び出し、`--link`、`--load-only`)、RC、値と定数、データ、関数の値、検査モード |
+| [spec/object-model.md](spec/object-model.md) | 規範 | `eml_heap`の核: 範囲 (用語)、設計の基準、語、ヘッダと種類、物体の形、ページの確保器と生存の列挙、別のスレッドからの解放、局所と共有のRC、`share`、`transfer_back`、`lin`ビット、核の操作、バイト列と文字列、凍結した領域、reuseの部品、検査モード (論理的なworker IDとページの表を含む)、実行文脈`Ctx` (タスクの切り替えを含む)、extern (語のABI、誤り、Hostと出力のバッファ、読み手と`FileIn`、仕事の回数)、受け入れる制約、配列、ダミーの値、`unsafe`の核 |
+| [spec/io.md](spec/io.md) | 規範 | I/O: 範囲 (用語)、時計とdriver |
+| [spec/tasks.md](spec/tasks.md) | 規範 | タスク: 範囲 (用語)、`Async`のタスク (核と実行系、セルと登録表、操作の記録、待ちの2種類、命令、時間の待ち、channel、終わり、取り消しの届け方) |
+| [spec/scheduler.md](spec/scheduler.md) | 規範 | スケジューラ: 範囲 (用語)、もの、workerのループ、`par`のforkとjoin (子の`evv`、子の誤り、`compute`の仕事)、runの手順、誤り、止めること、終わり、上限と割り込み、`RunStats`、lockの順位、フック、信頼の一覧 |
+| [spec/native.md](spec/native.md) | 規範 | ネイティブの実行系: 範囲 (用語)、エントリ (エントリのABI、記述子の表、包みの本体、失敗の手順、ヒープのエントリ、`eml_enter`、`eml_fatal`、対象)、`Image`、実行の始めと終わり、止める手順、関数の形、巻き戻しの地点、安全点、タスクの上限、externの失敗、行の下ろし方、タスク、メインのworker、GUIのPark、`par`、エフェクト、Cの関数の呼び出し (橋渡しの関数、ライブラリと記号、`blocking`の呼び出し、`--link`、`--load-only`)、RC、値と定数、データ、関数の値、検査モード |
 | [spec/diagnostics.md](spec/diagnostics.md) | 規範 | 診断のデータ構造、診断の順、番号の範囲と各番号の意味、連鎖する診断の抑止、他の言語の書き方へのヒント |
 | [spec/examples.md](spec/examples.md) | 説明 | 本番の構文で書いたプログラム例。実装していない構文を含む |
 | **implementation/** | 手引き | どう作るか、今どこまでできているか |
@@ -35,7 +35,7 @@ eml を実装するエージェントとプログラマのための文書群で�
 | [implementation/testing.md](implementation/testing.md) | 手引き | テスト戦略、テストの変更の運用、テストの置き場所、`eml_heap`の検証 (Verus、単体テスト、期待値の表、Miri)、`eml_steps`の検証、`eml_io`の検証 (`unsafe`の一覧、核のMiri、AddressSanitizer、ThreadSanitizer)、`eml_native`の検証、`eml_runtime`の検証、`eml_sched`のテスト、UIテスト (モード、workerとseed、数)、LIRとCore IRのテキストの形、文書の引用の検査、REPLのセッションのテスト、CLIのテスト、OSごとのテスト、性能のテスト、featureの組み合わせ、CI、よく使うコマンド |
 | [implementation/status.md](implementation/status.md) | 手引き | 今の言語の範囲 (実装したもの、まだないもの)、既知の制限 |
 | [implementation/distribution.md](implementation/distribution.md) | 手引き | 動かすのに要るもの (OSごと)、組むのに要るもの、Qtを配る規則 (通知と全文、配る側の3つの場合)、Windows App SDKのruntimeとbootstrap、macOSの署名と公証、AOTの出力の規則、他者のクレートのライセンス |
-| [implementation/benchmarks.md](implementation/benchmarks.md) | 手引き | 基準のプログラム、回数のテスト、測り方、今の数値、ネイティブの数値、ネットワークの計測、所見 |
+| [implementation/benchmarks.md](implementation/benchmarks.md) | 手引き | 基準のプログラム、回数のテスト、測り方、今の数値、ネットワークの計測、所見 |
 | [implementation/diagnostics.md](implementation/diagnostics.md) | 手引き | 番号ごとの診断が指す場所、help と fix の文言と付ける条件、型エラー・線形性・網羅性の診断の表示 |
 | **future/** | 将来の設計 | まだ実装しない方針 |
 | [future/roadmap.md](future/roadmap.md) | 将来の設計 | 最終の目標、段の進め方と閉じる手順、段の列、その後の項目 |
@@ -63,9 +63,10 @@ eml を実装するエージェントとプログラマのための文書群で�
 | `eml_lir` | lir |
 | `eml_heap` | object-model |
 | `eml_sched` | [scheduler](spec/scheduler.md)、[tasks](spec/tasks.md)。crateの中は[architecture](implementation/architecture.md)の「`eml_sched`の内部」 |
+| `eml_steps` | [scheduler](spec/scheduler.md)。crateの中は[architecture](implementation/architecture.md)の「`eml_steps`の内部」、検証は[testing](implementation/testing.md)の「`eml_steps`の検証」 |
 | `eml_io` | [io](spec/io.md) |
-| `eml_cabi`、`eml_native` | [native](spec/native.md)の「Cの関数の呼び出し」、[native](spec/native.md)の「関数の形」から「検査モード」まで。crateの中は[architecture](implementation/architecture.md)の「`eml_native`の内部」 |
-| `eml_runtime` | [native](spec/native.md)、[stdlib](spec/stdlib.md)の「extern の境界」。crateの中は[architecture](implementation/architecture.md) の「`eml_runtime`の内部」 |
+| `eml_cabi`、`eml_clink`、`eml_native` | [native](spec/native.md)の「Cの関数の呼び出し」、[native](spec/native.md)の「関数の形」から「検査モード」まで、[lir](spec/lir.md)。crateの中は[architecture](implementation/architecture.md)の「`eml_native`の内部」 |
+| `eml_runtime` | [native](spec/native.md)、[tasks](spec/tasks.md)、[stdlib](spec/stdlib.md)の「externの境界」。crateの中は[architecture](implementation/architecture.md)の「`eml_runtime`の内部」 |
 | `eml_tls` | [stdlib](spec/stdlib.md) の「`Std.Tls`」。crate の中は [architecture](implementation/architecture.md) の「`eml_tls` の内部」 |
 | `eml_gui` | [stdlib](spec/stdlib.md) の「`Std.Gui`」。crate の中は [architecture](implementation/architecture.md) の「`eml_gui`の内部」。配布とライセンスは [distribution](implementation/distribution.md) |
 | 診断を出すすべての段階 | diagnostics |
@@ -77,12 +78,12 @@ eml を実装するエージェントとプログラマのための文書群で�
 - 規則の理由と、採らなかった案は、その規則を定める文書の隣に書く。時期は書かず、「〜にすると〜になるため採らない」のように今の形の理由として書く。
 - 制限の置き場所は、診断で検査するか意味を定めた制限なら `spec/`、まだ作っていないことと遅いことなら `implementation/status.md` である。未対応の構文は、どの段階が E0004 を出すかを `spec/` に書き、`status.md` の「まだないもの」は機能を1行で挙げて `future/roadmap.md` の項目を引く。`status.md` は `spec/` の制限を1行で挙げてリンクする。
 - 計測の数値は `implementation/benchmarks.md` だけが持つ。ほかの文書は定性的に書き、根拠が要る所で `benchmarks.md` の「所見」を引く。
-- 事実は種類ごとに1つの持ち主を持ち、ほかの文書は事実を書き直さずに持ち主の見出しを引く。コードが満たす規則は`spec/`、どのcrate、ファイル、moduleが何を持ち、なぜそこに置くかは`implementation/architecture.md`、テストの方法 (置き場所、印、時間の規則、テストを飛ばす理由と`#[ignore]`の理由) は`implementation/testing.md`が持つ。`CLAUDE.md`は、セッションの作業の規則をそれぞれ1、2行で書き、`docs/`の見出しを引くだけである。
+- 事実は種類ごとに1つの持ち主を持ち、ほかの文書は事実を書き直さずに持ち主の見出しを引く。例外は文書の「用語」の借りる用語の行だけで、持ち主の「用語」の行をそのまま繰り返し、後ろに持ち主へのリンク`([名前](文書.md))`を付ける。`spec/`のうちcrateの層を持つ文書 (`object-model.md`、`io.md`、`tasks.md`、`scheduler.md`、`native.md`) は「範囲」とその下の「用語」で始める。「範囲」は、その文書が持つものと、持たないものとその持ち主を書く。「用語」は、その文書が定める用語の行 (`- 用語: 定義`) と、ほかの文書から借りる用語の行の2つの一覧を持つ。定める用語の行はリンクを持たず、1つの用語を定める文書は1つだけである。借りる用語の行が持ち主の行と等しいことはテストが確かめる ([テスト戦略](implementation/testing.md)の「文書の引用の検査」)。コードが満たす規則は`spec/`、どのcrate、ファイル、moduleが何を持ち、なぜそこに置くかは`implementation/architecture.md`、テストの方法 (置き場所、印、時間の規則、テストを飛ばす理由と`#[ignore]`の理由) は`implementation/testing.md`が持つ。`CLAUDE.md`は、セッションの作業の規則をそれぞれ1、2行で書き、`docs/`の見出しを引くだけである。
 - 文書は、テストが確かめることも、補助の関数やAPIの項目がすることも書かない。それはテストの名前とmoduleのコメント、項目のrustdocかコードが書く。文書がテストや項目を名指すのは、その置き場所、それについての規則、それがある理由、テストを飛ばす理由か`#[ignore]`の理由を書くときだけである。テストもコードもrustdocも書いていない事実は、その種類の持ち主の文書に残す。ファイルが正本として固定する一覧 (`nix/crate-graph.sh`の表、`Cargo.toml`、`Cargo.lock`、`.github/workflows/ci.yml`、`trust.rs`の一覧) は写さず、文書は規則を書いてそのファイルを引く。
 - `implementation/status.md` と `implementation/architecture.md` と `benchmarks.md` の表は、段の途中では直さず、段を閉じるときに直す ([ロードマップ](future/roadmap.md) の「進め方」)。
 - `future/` の内容はまだ実装しない。実装に進むときは、決まった部分を `spec/` に移す。今後の項目の一覧は [future/roadmap.md](future/roadmap.md) を正とする。非同期、ネイティブ化、FFI、マルチコア、標準ライブラリの詳細は、`future/` のそれぞれの設計文書にある。
 - 段の設計と計画は`docs/plans/`に置き、段の最初のコミットで入れ、段を閉じるときにその段の計画のファイルだけを消す。まとめて計画した段の共有の付録のディレクトリは、最初の段の計画と一緒に入れ、それらの段の最後の段を閉じるときに消す ([ロードマップ](future/roadmap.md)の「進め方」)。コードと`docs/`から`plans/`と`reports/`の見出しを引かない。
-- 見出しは題名 (規則、概念、計測の題) にし、段の名前と日付を付けない。コードと文書が引くのは題名の見出しで、見出しを引く文はその見出しがあるコミットに入れ、見出しを消すか改名するときは同じコミットで引く側を直す ([テスト戦略](implementation/testing.md) の「文書の引用の検査」)。
+- 見出しは題名 (規則、概念、計測の題) にし、段の名前と日付を付けない。コードと文書が引くのは題名の見出しで、見出しを引く文はその見出しがあるコミットに入れ、見出しを消すか改名するときは同じコミットで引く側を直す ([テスト戦略](implementation/testing.md)の「文書の引用の検査」)。節には、引く側を直さずに子の節を足してよい。引用は、その事実を持つ最も小さい節を名指す。
 - 見出しを引くときは、`docs/…/ファイル.md の「見出し」`、Markdownのリンクの後の`の「見出し」`、素の形の`ファイル.md の「見出し」`のどれかで文書を示す。素の形の名前は、`spec/`、`implementation/`、`future/`の順に探す。`と`か`、`で見出しを続けるときと、`「A」「B」`のように見出しを並べるときは、同じ文書の見出しだけを続ける。ほかの文書の見出しにはその文書を示し、引く文書自身の見出しは、文書を示した引用より前に書くか、自身の文書を示して書く。`「X」の「Z」`はXの中の項目を引く形で、見出しは親を通さずにそれ自身で引く。`reports/`は書いた時点のまま残すので、その中の引用は確かめない ([テスト戦略](implementation/testing.md)の「文書の引用の検査」)。
 - 構文で迷ったときは Haskell の慣習に寄せる。
 - 文書は日本語で書く。

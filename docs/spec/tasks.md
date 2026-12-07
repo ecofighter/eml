@@ -6,6 +6,20 @@
 
 この文書は、`eml_sched::cells`が持つものを定める。タスクのセルと登録表、操作の記録、待ち、タイマー、channel、取り消しの届け方である。タスクを動かすworkerのループとrunの手順は[スケジューラ](scheduler.md)が、driverとその操作は[I/O](io.md)が、タスクのエントリは[ネイティブの実行系](native.md)が定める。
 
+### 用語
+
+この文書が定める用語:
+
+- 登録表: runに1つの`Registry`。タスク、スコープ、channel、操作の記録、仕事、ゲートのセルを添字で持つ
+- セル: 登録表の1つの欄。番号`CellRef`は添字とgenerationの組で、放したセルの古い番号を見分ける
+- 操作の記録: driverに出した操作を追う登録表のセル。操作に貸した記憶の物体を持つ
+
+ほかの文書から借りる用語:
+
+- worker: OSのスレッド1つと、それが持つ`Ctx`、ヒープ、受け箱、準備のできた列、開いた一覧と、本物の時計ではI/Oのdriverの組 ([スケジューラ](scheduler.md))
+- タスク: `Async`のタスク。登録表のセルと、待つ間はその継続である ([スケジューラ](scheduler.md))
+- driver: trait `IoDriver`を実装し、I/Oの操作を受け付けて完了を返すもの。`Word`にも`Ctx`にもRCにも触れず、記憶には`RawBuf`を通してだけ届く ([I/O](io.md))
+
 ## `Async` のタスク
 
 `Std.Async`のタスク ([標準ライブラリ](stdlib.md)の「`Std.Async`」) は、`start`のときにworkerに置き、終わるまでそこで動く。worker 1..N-1を作ったrun (`Workers`が`Started`か`Peer`) では、`start_raw`と`start_in_raw`がrunの表の数`next_place`に1を足し、足す前の値をworker 0を除く作ったworkerの数 (live − 1) で割った余りに1を足したworkerに置く。workerは1、2、…、N−1、1、…の順に回る。`main`を動かすworker 0には`start`でタスクを置かない (例外は合わせたrunの固定したタスクで、worker 0がメインのworkerを兼ねる) ので、`main`の同期の読み込みの間もそれらのタスクは動く。ただし、worker 0のdriverが受け持つI/O (`main`が作ったソケットと`Std.Stream`のファイル、仮想の時計ではすべてのI/O) は待つ。worker 0はそれらの完了を自分の集める地点でだけ拾うためである ([I/O](io.md)の「時計とdriver」)。workerを作らないrunでは、呼んだworkerを持ち主にする。根のタスクは、いつも`root_start`を呼んだworkerに置く。`start_main_raw`はタスクをメインのworkerに置き、固定したものとして印を付ける。固定したタスクが`start_raw`と`start_in_raw`で始めるタスクも固定し、輪を回らずにメインのworker (合わせたrunではworker 0) に置く。`par`の子と`compute`の仕事は固定しない。`start_off_main_raw`は固定したタスクからでも輪に置き、新しいタスクを固定しない。そのタスクが始めるタスクも固定しない。固定して始めたタスクの数は`Finished.pinned_tasks`に数える (`start_off_main_raw`で始めたタスクは数えない) ([スケジューラ](scheduler.md)の「メインのworker」)。持ち主を`start`を実行したworkerと違うworkerにしたタスクの数は`Finished.placed_tasks`に数える ([スケジューラ](scheduler.md)の「runの手順」)。どのworkerがどのタスクを持つかはスケジュールで決まるので、N = 2以上のrunの出力の順と`RunStats`はseedでは再現しない。タスクとスコープの意味は`eml_sched`の`cells.rs`の核が持ち、`Std.Async`の行のエントリは核を呼んで、返った仕事を積む ([ネイティブの実行系](native.md)の「タスク」)。

@@ -6,6 +6,21 @@
 
 この文書は、I/Oのdriverの側 (`eml_io`) を定める。driverのtraitとその操作、`RawBuf`、テストのdriver、本物のdriver、それぞれの時計が何であるかである。どのworkerがdriverと時計を持ち、受け持ち、待ち、進めるかは[スケジューラ](scheduler.md)が、タスクのセル、操作の記録、待ちは[タスク](tasks.md)が定める。
 
+### 用語
+
+この文書が定める用語:
+
+- driver: trait `IoDriver`を実装し、I/Oの操作を受け付けて完了を返すもの。`Word`にも`Ctx`にもRCにも触れず、記憶には`RawBuf`を通してだけ届く
+- 本物のdriver: `eml_io`の`RealDriver`。OSを呼ばない核と、OSごとのbackend (Linuxはepoll、Appleはkqueue、WindowsはIOCP) からなる
+- テストのdriver: `eml_io`の`TestDriver`。仮想の時計を持ち、UIテストとライブラリの既定のrunが使う
+- 本物の時計: runの時間の基準の始まりの時刻`epoch`から数える、単調な時計
+- 仮想の時計: runのdriverが共有する1つのミリ秒の整数
+
+ほかの文書から借りる用語:
+
+- worker: OSのスレッド1つと、それが持つ`Ctx`、ヒープ、受け箱、準備のできた列、開いた一覧と、本物の時計ではI/Oのdriverの組 ([スケジューラ](scheduler.md))
+- 操作の記録: driverに出した操作を追う登録表のセル。操作に貸した記憶の物体を持つ ([タスク](tasks.md))
+
 ## 時計と driver
 
 - 時計とI/Oの待ちは、`eml_heap`のtrait `IoDriver`が受け持つ。driverは`Word`にも`Ctx`にもRCにも触れず、記憶には`RawBuf`を通してだけ届く。そのためtraitと型は`verus!`の外に置く。`RawBuf`だけは`verus!`の中にあり、`Heap::bytes_lend`の約束がその大きさを言うのに使う ([オブジェクトモデル](object-model.md)の「`unsafe` の核」)

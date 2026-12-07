@@ -2,7 +2,7 @@
 
 位置づけ: 手引き。
 
-この文書は、`.em`を書く人から見た今の言語の範囲 (実装したもの、まだないもの) と、既知の制限をまとめる。規則は`spec/`が定め、ここでは1行で挙げてリンクする。制限は、まだ作っていないことと遅いことを書き、直し方の見当があれば添える。いつ直すかは書かず、予定がある項目は[ロードマップ](../future/roadmap.md)を引く。`eml check`は検査だけを行い、`eml run`はネイティブのコードで実行し ([ネイティブの実行系](../spec/native.md))、`eml repl`はREPLを開く ([REPL の端末](../spec/repl.md))。`tests/ui/run/scripts/`の5本のスクリプト (`wc`、`grep`、`logstat`、`csv2jsonl`、`deploy`) は、今の言語で書いた実用のプログラムの例である。
+この文書は、`.em`を書く人から見た今の言語の範囲 (実装したもの、まだないもの) と、既知の制限をまとめる。規則は`spec/`が定め、ここでは1行で挙げてリンクする。制限は、まだ作っていないことと遅いことを書き、直し方の見当があれば添える。いつ直すかは書かず、予定がある項目は[ロードマップ](../future/roadmap.md)を引く。`eml check`は検査だけを行い、`eml run`はネイティブのコードで実行する ([ネイティブの実行系](../spec/native.md))。REPLは今はない (下の「まだないもの」)。`tests/ui/run/scripts/`の5本のスクリプト (`wc`、`grep`、`logstat`、`csv2jsonl`、`deploy`) は、今の言語で書いた実用のプログラムの例である。
 
 ## 今の言語の範囲
 
@@ -35,7 +35,7 @@
 - 連想配列と集合: キーの順の`Map k v` (`Std.Map`) と`Set a` (`Std.Set`) ([標準ライブラリ](../spec/stdlib.md)の「`Std.Map`」、[標準ライブラリ](../spec/stdlib.md)の「`Std.Set`」)
 - 2つの計算の組: `Std.Par`の`par`は2つの子を動かして両方を待ち、子の`Panic`を親で起こし直す。`eml run`の`--workers`でworkerのスレッドの数を選ぶ ([標準ライブラリ](../spec/stdlib.md)の「`Std.Par`」、[標準ライブラリ](../spec/stdlib.md)の「起動」、[スケジューラ](../spec/scheduler.md)の「runの手順」)
 - データ並列の関数: `Std.Par`は`for_range`、`reduce_range`とその`_grain`の形、`tabulate`、`tabulate_unboxed`、`map`、`mapi`、`reduce`、`try_map`、`for_mut`、`for_mut_unboxed`を持ち、どれも`par`の上にemlで書いている ([標準ライブラリ](../spec/stdlib.md)の「`Std.Par`」)
-- 非同期のタスク: rowに`Async`を持つ`main`と、REPLの入力がrunの根のタスクで、`start`と`spawn`が今のスコープにタスクを足し、`await`がタスクの値を受け取るか失敗を起こし直す ([型とKind](../spec/types.md)の「REPL の入力」、[標準ライブラリ](../spec/stdlib.md)の「`Std.Async`」、[タスク](../spec/tasks.md)の「`Async`のタスク」)
+- 非同期のタスク: rowに`Async`を持つ`main`がrunの根のタスクで、`start`と`spawn`が今のスコープにタスクを足し、`await`がタスクの値を受け取るか失敗を起こし直す ([標準ライブラリ](../spec/stdlib.md)の「`Std.Async`」、[タスク](../spec/tasks.md)の「`Async`のタスク」)
 - メインのworker: `eml run`では、プロセスのメインのスレッドがメインのworkerになり、`Async.start_on_main`と`Async.run_on_main`で始めた固定したタスクを動かす ([標準ライブラリ](../spec/stdlib.md)の「メインのworker」、[スケジューラ](../spec/scheduler.md)の「メインのworker」)
 - タスクごとの上限: `Async`のタスクの中で呼び出しの深さが上限を超えると、runは止まらず、そのタスクに種類`ResourceLimit`のIOの失敗が起きる ([標準ライブラリ](../spec/stdlib.md)の「タスクの上限」、[スケジューラ](../spec/scheduler.md)の「上限と割り込み」、[ネイティブの実行系](../spec/native.md)の「タスクの上限」、[オブジェクトモデル](../spec/object-model.md)の「バイト列の操作」)
 - タスクの間のchannelと共有の数: `Std.Chan`のchannel (`send`、`recv`、`try_send`、`try_recv`、`close`、`merge`) と、`Std.Atomic`の`Counter`がある。どちらもworkerをまたいで使える ([標準ライブラリ](../spec/stdlib.md)の「`Std.Chan`」、[標準ライブラリ](../spec/stdlib.md)の「`Std.Atomic`」、[タスク](../spec/tasks.md)の「channel」)
@@ -52,7 +52,6 @@
 - モジュール: エントリのファイルのディレクトリを根にして import をたどる読み込み、`pub`、修飾した名前、別名、import の並び、`T(..)` と `E(..)`、修飾子の合流、モジュールとしての Prelude と `Prelude.` の修飾、import の循環の禁止 (E1027)、公開の範囲の検査 (E1032) ([モジュールと名前解決](../spec/modules.md))
 - 抽象型と抽象エフェクト (`pub abstract`): `pub abstract data`は型の名前だけを公開し、コンストラクタと名前付きのフィールドを宣言したモジュールの中に隠す。`pub abstract effect`はエフェクトの名前だけを公開し、操作を隠す ([宣言](../spec/declarations.md)の「`pub`」、[モジュールと名前解決](../spec/modules.md)の「公開の範囲」、[エフェクトとhandler](../spec/effects.md)の「抽象エフェクト」)
 - 同じ名前の別の型、エフェクト、コンストラクタは、名前を定義するモジュールが2つ以上あるとき、`Prelude.Bool` と `Main.Bool` のようにモジュール名で修飾して表示する
-- REPL (`eml repl`): 入力をまたいで定義と `let` の束縛を残すセッション、定義し直し、実行時エラーと割り込みの後の回復、`:load` / `:reload` / `:type`、型に従う結果の表示器 (予算と深さと長さの上限、幅に合わせた整形) ([REPL の端末](../spec/repl.md))
 
 ### まだないもの
 
@@ -61,7 +60,7 @@
 - Unicode の表が要る文字の操作 (ASCII でない大文字と小文字の変換、文字の分類)、置換付きの UTF-8 のデコード、`Lin` の要素の配列の API ([ロードマップ](../future/roadmap.md) の「言語機能と構文」)
 - コマンドの組み合わせ: `Proc` で標準エラーを別の文字列に取ること、環境変数の削除 ([ロードマップ](../future/roadmap.md) の「言語機能と構文」)
 - 可変参照 `Ref`、再エクスポート (`pub import`)、修飾した演算子の構文、`data` のフィールドの矢印の線形性の多相、`: Unr` の宣言、row の型引数の省略、`Lin` の型を受けるクラス、or パターン、ガード、as パターン、関数をまたぐ reuse、LSP、フォーマッタ ([ロードマップ](../future/roadmap.md) の「その後の項目」)
-- ネイティブのREPL、AOTのコンパイル ([ロードマップ](../future/roadmap.md)の「段の列」)
+- REPL (`eml repl`。[REPLの端末](../spec/repl.md))、AOTのコンパイル ([ロードマップ](../future/roadmap.md)の「段の列」)
 - GUIのウィジェットの追加、ダイアログ、メニュー、gridの明示の置き方、宣言的な層 ([ロードマップ](../future/roadmap.md)の「GUI」)
 
 ## 既知の制限
@@ -79,7 +78,7 @@
 
 - 演算子の列は、演算子1つを入れ子の1段と数え、それまでの被演算子の高さの最大も足す ([文法](../spec/grammar.md))。そのため、外側の入れ子がなければ、1つの列に書ける演算子は比較と `||` を合わせて約250個までである (`x == 0 || x == 1 || …` なら約125項)。括弧に入れた列を左に重ねると、各段の演算子の数の和が上限に数えられる。`use` の文も1つで1段と数えるので、1つのブロックに書ける `use` は約250個までである
 - パターンのリストは、k 番目の要素を k - 1 段深く読む ([文法](../spec/grammar.md) の「文法上の補足」)。そのため、外側の入れ子がなく、要素が変数か `_` なら、1つのパターンのリストに書ける要素は256個までである (`f [x1, …, x256] = 0` は通り、257個で E0013)。式のリストは要素の数を数えない
-- 呼び出しを要素に持つリストのリテラル (`[f 1, f 2, …]`) では、末尾でない呼び出しのたびに、それまでに評価した要素がすべて生きている。そのため、VM のスロットの割り当ての干渉グラフの辺の数が、要素の数の2乗になる。タプルも同じである。要素を先に評価して逆順のリストに積み、後で反転すれば避けられるが、確保が倍になるので採らない。要素が変数とリテラルだけなら線形である ([Core IR](../spec/core-ir.md) の「変換の規則」)
+- 呼び出しを要素に持つリストのリテラル (`[f 1, f 2, …]`) では、`eml run`のコンパイルの時間が要素の数の2乗で伸びる。要素の数を2倍にすると、時間は約4倍になる。どのパスがそうするかは調べていない。要素が変数とリテラルだけなら線形である
 - 引数の多い1つの呼び出しでは、持ち越しのパスが、生きている値と矢印の組ごとに制約を作る (`carry.rs` の `carry` と `row_multiplicities`)。そのため、`ident ident … ident 5` と、引数を渡さない部分適用 (`let g = ident ident … ident`) は、適用の数の2乗の時間がかかる (`ident : a -> a`)
 - Kind の検査は、値を使うたびにその型をたどる (`kind_at_most`)。そのため、`let p1 = (p0, p0)` のように前の値の組を作る `let` の列は、`let` の数の2乗の時間がかかる
 - 単一化は、単一化を終えた複合の型の組を、1回の呼び出しの中でだけ覚える ([コンパイラの構成](architecture.md) の「`eml_types` の内部」)。そのため、同じ大きな型の組を何度も単一化すると、そのたびに推論の表の大きさに比例する時間がかかる。2本の `let` の列の後で、`let h1 = if c then f1 else g1`、`let h2 = if c then f2 else g2` のように、対応する値を1つずつ合わせる形がこれに当たる
@@ -145,9 +144,9 @@
 
 ### `par`
 
-- VMで`par`の右の子をほかのworkerで動かすのは、空いているworkerがあるときだけである。forkは右の子を空いているworkerの受け箱に置き、なければ親のworkerの上で切り替えて動かす。盗みはなく、置く粒度の下限もない。ネイティブのコードでは、forkは右の子を自分のworkerの開いた一覧に載せ、空いたworkerがそれを取る。取られた子を待つjoinは自分のworkerを止めて待ち、その間ほかの仕事を動かさない ([スケジューラ](../spec/scheduler.md)の「`par` の fork と join」、[ネイティブの実行系](../spec/native.md)の「`par`」、[スケジューラ](../spec/scheduler.md)の「仕事の一覧」、[ロードマップ](../future/roadmap.md)の「マルチコア対応」)
-- REPLと、セッションの根を持つrunはworker 1つで動くので、そこでは`par`で計算は速くならない。ライブラリの既定もworker 1つである ([スケジューラ](../spec/scheduler.md)の「runの手順」)
-- `Async`のrowを持つ`main` (REPLでは入力) で捕まえられなかった失敗は、ソースの位置を持たず、エントリの名前 (`main`、`input$N`) を付けた実行時エラーになる。根のタスクの結果を取る所で起こし直すためである ([標準ライブラリ](../spec/stdlib.md)の「`Std.Async`」)
+- forkは`par`の右の子を自分のworkerの開いた一覧に載せ、空いたworkerがそれを取る。置く粒度の下限はない。取られた子を待つjoinは自分のworkerを止めて待ち、その間ほかの仕事を動かさない ([スケジューラ](../spec/scheduler.md)の「`par`のforkとjoin」、[ネイティブの実行系](../spec/native.md)の「`par`」、[スケジューラ](../spec/scheduler.md)の「仕事の一覧」、[ロードマップ](../future/roadmap.md)の「マルチコア対応」)
+- ライブラリの既定のrunはworker 1つで動くので、そこでは`par`で計算は速くならない ([スケジューラ](../spec/scheduler.md)の「runの手順」)
+- `Async`のrowを持つ`main`で捕まえられなかった失敗は、ソースの位置を持たず、エントリの名前`main`を付けた実行時エラーになる。根のタスクの結果を取る所で起こし直すためである ([標準ライブラリ](../spec/stdlib.md)の「`Std.Async`」)
 - 捕まえられなかった子の`Panic`はstdの`par`が起こし直すので、その実行時エラーは`<std>/Par.em`の`panic`の位置を持つ ([スケジューラ](../spec/scheduler.md) の「子の誤り」)
 - `par`と`compute`の子は全域で、利用者のエフェクトの操作は子の外へ出ない。子の`Panic`でない実行時エラーはrunを終わらせ、2つの子が失敗したときに報告するのは先に書かれた誤りである ([スケジューラ](../spec/scheduler.md) の「子の誤り」)
 
@@ -158,28 +157,24 @@
 - `Std.Tls`に期限を持つ読み (`_within`) とserverのAPIはない。期限は`Async.timeout`で付け、期限が来ると`Stream`を失う。信頼する根はOSの根と、渡したPEMのCAである。Linuxの最小のコンテナのようにOSの根のファイルがない所では、プログラムがCAを渡す。WindowsのOSの検証器はEd25519を扱わないので、Ed25519の鍵を持つサーバーの証明書を拒む。macOSでも同じだという報告がある ([標準ライブラリ](../spec/stdlib.md) の「`Std.Tls`」、[ロードマップ](../future/roadmap.md) の「非同期」)
 - `Std.Http` に keep-alive、HTTP/2、gzip などの coding、プロキシ、cookie、ストリーミングの本文、本文の大きさの上限、IPv6 のアドレスの URL はない。ヘッダーと trailer の行の数にも上限がなく、期限は `Async.timeout` で付ける。本文を書き終える前に閉じた相手の応答は読めない ([標準ライブラリ](../spec/stdlib.md) の「`Std.Http`」、[ロードマップ](../future/roadmap.md) の「非同期」)
 - 本物のdriverは、OSを呼ばない核と、自前のOSごとのbackend (Linuxはepoll、Appleはkqueue、WindowsはIOCP) からなる。WindowsのIOCPのbackendもソケットを扱い、本物のソケットのテストは3つのOSで流す。本物のdriverのテストはRustのテスト (`eml_io`と、`crates/eml_native/tests/`の`api.rs`と`signal.rs`と、`Std.Tls`の`crates/eml_cli/tests/tls.rs`) で書き、UIテストはいつもテストのdriverの上で流す ([I/O](../spec/io.md) の「時計と driver」)
-- Windows の `eml` は `rustyline` が使う `clipboard-win` を通して user32.dll を link する (ソースで確かめた。実行ファイルの import は確かめていない)。user32.dll を読み込んだプロセスには、Windows 10 までは OS がログオフとシャットダウンの事象を送らないので、`Terminate` を起こすのはコンソールを閉じることだけである。本物の閉じる事象を送るテストはなく、handler の判断の関数と返らないことを単体テストで確かめる ([スケジューラ](../spec/scheduler.md) の「上限と割り込み」)
+- feature `gui-native`で組んだWindowsの`eml`は、WinUIのbackendがuser32.dllを`raw-dylib`でつなぐ ([配布とGUIの前提](distribution.md))。user32.dllを読み込んだプロセスには、Windows 10まではOSがログオフとシャットダウンの事象を送らないので、そのビルドで`Terminate`を起こすのはコンソールを閉じることだけである。既定のビルドがuser32.dllを読み込むかは確かめていない。本物の閉じる事象を送るテストはなく、handlerの判断の関数と返らないことを単体テストで確かめる ([スケジューラ](../spec/scheduler.md)の「上限と割り込み」)
 - 本物の driver の epoll と kqueue の backend は、ソケットを1回だけ edge で登録して以後変えない。1回の待ちは、知らせのあった操作とスレッドの答えが当たった操作にだけ触れるので、その手間は保留の操作の数によらない ([I/O](../spec/io.md) の「時計と driver」、[計測の基準](benchmarks.md) の「driver の syscall の目標」)
-- 監視のスレッドを始められなかった眠る driver の run では、VM が1回の待ちを 10 ms で切って止める語を読む。その run では Ctrl-C の後に driver を起こす道がないためで、眠る worker に Ctrl-C と確保量の上限が届くまで、10 ms と OS の遅れだけかかる ([I/O](../spec/io.md) の「時計と driver」)
 - 本物のdriverはブロックする仕事のプールを持ち、driverごとに32本までのスレッドで、`Std.Stream`のファイルの読み書きと、`Op::Job` (`blocking`のCの関数の呼び出しと、`Std.Tls`の接続の設定とhandshakeの押し込み) を動かす。同時に走る`Op::Job`は24までで、すべてのスレッドが仕事中なら、仕事はdriverの中の列で待つ ([I/O](../spec/io.md) の「時計と driver」)
-- 時間は `sleep_ms`、`timeout`、`race`、`drain_within` で扱う。`eml run` と `eml repl` はいつも本物の時計で動く。テストとライブラリの既定は仮想の時計で、すべてのタスクが待つときだけ進む ([標準ライブラリ](../spec/stdlib.md) の「時間」、[I/O](../spec/io.md) の「時計と driver」)
+- 時間は`sleep_ms`、`timeout`、`race`、`drain_within`で扱う。`eml run`はいつも本物の時計で動く。テストとライブラリの既定は仮想の時計で、すべてのタスクが待つときだけ進む ([標準ライブラリ](../spec/stdlib.md)の「時間」、[I/O](../spec/io.md)の「時計とdriver」)
 - 取り消しは協調的で、取り消しの地点 (`await`、`yield_now`、`sleep_ms`、`drain_within`、`check_cancelled` と、`Std.Chan` の `send`、`recv` と、`Std.Net` と `Std.Stream` と `Std.Exec` の待つ関数と、`blocking` の C の関数の呼び出しと、仕事が終わってから届く `compute`) でだけ届く。読み書きの extern と `par` の子は取り消しの地点でない ([標準ライブラリ](../spec/stdlib.md) の「取り消し」)
-- VMでは、`compute`の仕事は、空いたworkerがあるときだけほかのworkerで動く。呼んだworkerの実行待ちに積んだ仕事は、後でほかのworkerが空いても動かない。`par`の右の子と同じ制限である。ネイティブのコードでは、仕事は呼んだworkerの開いた一覧に載り、空いたworkerがそれを取る ([スケジューラ](../spec/scheduler.md)の「`compute` の仕事」、[ネイティブの実行系](../spec/native.md)の「タスク」、[スケジューラ](../spec/scheduler.md)の「仕事の一覧」)
 - `compute` の仕事は取り消せない。取り消しは仕事が終わってから届くので、`timeout` で囲んだ `compute` は期限が過ぎても仕事が終わるまで戻らず、仕事の後で `None` を返す。`race` で負けた腕の仕事も最後まで動く ([標準ライブラリ](../spec/stdlib.md) の「`compute`」)
 - `compute` の仕事の中の、`Panic` でない実行時エラーは、呼んだタスクの `try_all` も捕まえず、その場で run を止める。捕まえない `Panic` は、呼んだタスクの `Panicked` になる ([標準ライブラリ](../spec/stdlib.md) の「`compute`」)
 - タスクの中の `par` は、`compute` と違ってスタックを持ったまま子を待ち、その間は取り消しの地点でない ([タスク](../spec/tasks.md) の「待ちの2種類」)
-- VMでは、`Async`のrowを持つ`main`のエントリの関数は、根のスコープのタスクがすべて終わるまで、スタックを持ったまま待ち、その間は取り消しの地点でない。`par`のjoinで待つ親と同じ扱いである。ネイティブのコードでは`main`の始めの関数がそのまま戻り、根のスコープが閉じてから、エントリが根の結果を受け取る ([タスク](../spec/tasks.md)の「待ちの2種類」、[ネイティブの実行系](../spec/native.md)の「タスク」)
 - `shield` の中で自分の属するスコープを `drain_within` で待つなど、自分を待つ形は、ほかに進むものがなくなったときにだけ実行時エラー `deadlock` で止まる。ほかのタスクが動くか眠る間は、互いを待つタスクも待ち続ける ([I/O](../spec/io.md) の「時計と driver」)
 - `race` の勝ちは、run に1つの登録表の lock の下で、1つの行が決める。同時に終わる2つの腕のどちらが勝つかは、スケジュールと腕を置いた worker で決まる ([標準ライブラリ](../spec/stdlib.md) の「時間」、[タスク](../spec/tasks.md) の「セルと登録表」)
-- タスクは置いたworkerの上で終わるまで動く。置いた後にworkerの間で仕事を動かすものはない。タスクは`Async`の操作でだけ切り替わり、CPUを使うタスクやその場の読み込みは、待つか戻るまで同じworkerのほかのタスクを待たせる。VMの`compute`はforkのときにCPUの仕事を空いたworkerへ移し、空いたworkerがなければ呼んだworkerで動かす。ネイティブのコードでは、空いたworkerが開いた一覧から仕事を取る。タスクを置くworkerは順に回すだけで、workerの混み具合を見ない ([ロードマップ](../future/roadmap.md)の「マルチコア対応」と、その「workerの間でのタスクの移動」)
+- タスクは置いたworkerの上で終わるまで動く。置いた後にworkerの間で仕事を動かすものはない。タスクは`Async`の操作でだけ切り替わり、CPUを使うタスクやその場の読み込みは、待つか戻るまで同じworkerのほかのタスクを待たせる。`par`の右の子と`compute`の仕事は、空いたworkerが開いた一覧から取る。タスクを置くworkerは順に回すだけで、workerの混み具合を見ない ([ロードマップ](../future/roadmap.md)の「マルチコア対応」と、その「workerの間でのタスクの移動」)
 - 仮想の時計では、同じ期限のタイマーの worker をまたいだ順は決まらない。区画ごとに持ち主の worker が自分の集める地点で外すためである ([I/O](../spec/io.md) の「時計と driver」、[ロードマップ](../future/roadmap.md) の「マルチコア対応」)
 - worker をまたぐ容量 0 の channel の往復は、1つの worker の上の往復より費用が大きい。4つの worker で往復だけを繰り返すプログラムは、1つの worker より遅い ([計測の基準](benchmarks.md) の「worker の数と実時間」、[ロードマップ](../future/roadmap.md) の「マルチコア対応」)
 - スコープの失敗は、終わった順で最初のものだけを`root`と`scope`が起こし直す。2つ目からは報告せず、`RunStats.dropped_failures`に数えるだけである
 - 操作の予算を使うのは、`check_cancelled` と、`Std.Chan` の速い道と、`Std.Net` の待ちである。`Std.Net` の待ちは操作が終わっていたかによらず1回ごとに使い、書きの待ちは長さに応じて多く使う。64 KiB の書きは1回で予算を使い切る。`try_send` と `try_recv` は使うだけで譲らない ([標準ライブラリ](../spec/stdlib.md) の「操作の予算」)
 - 閉じない channel は run の終わりまで登録表に残り、残った品物もそのときまで落とさない (`RunStats.channels_swept`。[ロードマップ](../future/roadmap.md) の「非同期」)
-- `Counter` の表は `Machine` が持ち、放さない ([標準ライブラリ](../spec/stdlib.md) の「`Std.Atomic`」、[ロードマップ](../future/roadmap.md) の「非同期」)
+- `Counter`の表はプロセスに1つで、どのrunよりも長く生き、`Counter`を放さない ([スケジューラ](../spec/scheduler.md)の「`Std.Atomic`の数の表」、[ロードマップ](../future/roadmap.md)の「非同期」)
 - `Async`のタスクの中でも、`par`の子 (左も右も)の深さの超過はrunを止める。子のrowは`IO`を含められず、`ResourceLimit`を起こす先がないためである ([ネイティブの実行系](../spec/native.md)の「タスクの上限」、[ネイティブの実行系](../spec/native.md)の「タスクの上限」、[ロードマップ](../future/roadmap.md)の「非同期」と「マルチコア対応」)
-- VMでは、上限の近くで待ちに入ったタスクを再開すると、再開の後の深さは待ちに入る前より大きくなる。深さが上限と猶予 (2^18語) の和を超えると、タスクの失敗でなくrunの誤りで止まる。上限との間なら、論理的な深さが上限に届いていなくても`the call depth limit is exceeded`の`ResourceLimit`が起きる。ネイティブのコードの深さの上限はスタックである ([ネイティブの実行系](../spec/native.md)の「タスクの上限」、[ロードマップ](../future/roadmap.md)の「非同期」)
 - `IOErrorKind` の `Cancelled`、`TimedOut`、`ConnectionReset`、`AddrInUse`、`ResourceLimit`、`ConnectionRefused` を出すのは `fail_io` と、`Async` のタスクの上限の `ResourceLimit` だけで、extern の誤りはこれらの種類を出さない ([標準ライブラリ](../spec/stdlib.md) の「`try_io`」と「タスクの上限」)
 
 ### メインのworker
@@ -196,10 +191,9 @@
 - Qtのbackendを動かしたのは、WSL2のWSLg (X11とWayland) の上だけである。devShellで組んだ`eml`で、「GUIの手での確認」の1から5が通った。8は、WSLgのHiDPIの拡大を切った4Kの画面で、`QT_SCALE_FACTOR=2`を置いて確かめた。6は試していない。`nix build`のラッパーと、X11かWaylandのふつうのデスクトップでは確かめていない ([テスト戦略](testing.md)の「GUIの手での確認」)
 - WinUIのbackendを動かしたのは、Windows App SDK 2.7.0.0のruntimeを入れたWindows 11だけである。そこでは、bootstrapがruntimeを見つけ、表示の拡大率100%と150%で「GUIの手での確認」の1から8が通った ([テスト戦略](testing.md)の「GUIの手での確認」)。9は、runtimeのないWindowsが要るので確かめていない。モニターは1つだけで、拡大率の違うモニターへウィンドウを動かすことは試していない。そのとき最小の大きさは前のモニターの物理的なpxのまま残る ([ロードマップ](../future/roadmap.md)の「その後の項目」)。CIのrunnerにはruntimeがないので、CIでは確かめない ([配布とGUIの前提](distribution.md)の「Windows App SDKのruntime」)
 - WinUIの`Application`を作れなかったときに、`EnqueueEventLoopExit`で`Application::Start`を戻す道は試していない
-- `eml run`の外のプロセスで、ネイティブのGUIをrunをまたいで開くこと (`Machine`のAPIのhost) は試していない。WinUIのbackendは、Rustのruntimeが`main`と名づけたスレッドでだけ開く。AppKitとQtのbackendは、プロセスの最初のスレッドで開く ([コンパイラの構成](architecture.md)の「`eml_gui`の内部」)
+- `eml run`の外のプロセスで、ネイティブのGUIをrunをまたいで開くこと (`NativeMachine`を使うhost) は試していない。WinUIのbackendは、Rustのruntimeが`main`と名づけたスレッドでだけ開く。AppKitとQtのbackendは、プロセスの最初のスレッドで開く ([コンパイラの構成](architecture.md)の「`eml_gui`の内部」)
 - ウィンドウのネイティブの最小の大きさは、初めて表示するときと、backendが`Remeasure`を積んだとき (WinUIの`Loaded`) にだけ決め、後で中身が増えても変えない
 - 拡張の継ぎ目はcfgのfeatureで、`Plugin`のtraitはない ([FFI と拡張の設計](../future/ffi.md)の「拡張」)
-- `eml repl`ではGUIを開けず、`Gui.run`は`NotAvailable`で失敗する ([ロードマップ](../future/roadmap.md)の「REPL」)
 - GUIのタスクが待つタスク(`await`するタスクや、`app`の中の`Async.scope`の本体)から満ちたchannelへの`Gui.post`は、いつまでも待つ。GUIが開いている間はrunの外の待ちの印が立つので、デッドロックとしても報告しない([標準ライブラリ](../spec/stdlib.md)の「`Std.Gui`」)
 
 ### 子のプロセス
@@ -213,12 +207,20 @@
 ### C の関数の呼び出し
 
 - 1つの driver で同時に走る `blocking` の呼び出しは24までで、ファイルの読み書きのために8本を残す。戻らない呼び出しを run の終わりに待つ予算は、run 全体で1秒である。どちらも測らずに決めた値で、`eml` からは変えられない ([宣言](../spec/declarations.md) の「`extern "C"`」、[ロードマップ](../future/roadmap.md) の「非同期」)
-- 走っている`blocking`の呼び出しは止められない。戻らない呼び出しを抱えたrunは、`exit`やCtrl-Cで止めると予算だけ終わりが遅れる。その後runはほかと同じく終わってヒープを放すが、呼び出しはdriverの`Op::Job`のスレッド1本と、引数の写しと、大きい引数のページを持ち続け、そのハンドルのdtorは呼び出しが戻ったときに走る。1つのdriverで24の呼び出しを見捨てたREPLのセッションでは、後の`blocking`の呼び出しはどれも列で待つ ([I/O](../spec/io.md)の「時計と driver」)
+- 走っている`blocking`の呼び出しは止められない。戻らない呼び出しを抱えたrunは、`exit`やCtrl-Cで止めると予算だけ終わりが遅れる。その後runはほかと同じく終わってヒープを放すが、呼び出しはdriverの`Op::Job`のスレッド1本と、引数の写しと、大きい引数のページを持ち続け、そのハンドルのdtorは呼び出しが戻ったときに走る ([I/O](../spec/io.md)の「時計とdriver」)
 - 失敗したスコープの中の`blocking`の呼び出しは、取り消されてもCの関数が戻るまで待つ。戻らない呼び出しを抱えて失敗した`scope`と根のスコープは戻らず、Ctrl-Cでしか終わらない。Ctrl-Cの後は予算が効く([宣言](../spec/declarations.md)の「`extern "C"`」)
 - 仮想の時計の run (テストとライブラリの既定) では、`blocking` の仕事は worker 0 の上でその場で動く。戻らない呼び出しは `exit` でも Ctrl-C でも止まらず、run は終わらない。ほかのタスクを待つ C の関数も、worker 0 を止めたまま戻らない ([宣言](../spec/declarations.md) の「`extern "C"`」、[テスト戦略](testing.md) の「UI テスト」)
 - コールバック、C の構造体、可変長の引数は渡せない。型の対応は表にある形だけである ([FFI と拡張の設計](../future/ffi.md) の「未決の論点と将来の拡張」)
 - C に貸せる配列は、要素が 64 bit の `UnboxedArray` と `MutUnboxedArray` (`Float` と `Int`) だけである。`float` や 32 bit の整数の buffer を求める API (LP64 の LAPACK など) は呼べない
 - 橋渡しのコードは `MAP_JIT` を使わずに確保するので、macOS の hardened runtime の下では C の関数を呼べない。処理系は hardened runtime を扱わない ([ネイティブの実行系](../spec/native.md) の「橋渡しの関数」)
+
+### 実行系と検証
+
+- 実行系はネイティブのコードだけである。検査モードと速いモードは同じ下ろし方とエントリを共有するので、両方に共通する下ろし方の誤りを、別の実装と比べて見つけることはできない。それを見つけるのは、UIテストのスナップショットとテストのリテラルの期待値、LIRとCraneliftのverifier、検査モードのヒープとcensusだけである。LIRの参照の評価器はない
+- Miriは、ネイティブのコードが実行系を呼ぶ一連の呼び出しを見ない。ネイティブのコードはMiriで流せないので、Miriが流すのは、実行系のRustのコードをエントリの単位で直接呼ぶテストだけである ([テスト戦略](testing.md)の「`eml_runtime`の検証」)
+- 呼び出しの深さの上限はworkerのスタックの大きさで、語の数で決まる決定的な深さではない。どの深さで上限に届くかは、対象とコードの形で変わる ([ネイティブの実行系](../spec/native.md)の「安全点」)
+- ネイティブのコード生成器を持たない対象と、実行できる記憶を確保できない環境では、`eml run`は動かない。`eml check`は動く ([ネイティブの実行系](../spec/native.md)の「対象」)
+- 検査モードは、verifierが拒むLIRのうち次の2つの形を監査しない。`release unboxed`が構造体の箱としてダミーでない`BigInt`を受ける形と、関数と組にして詰めた捕獲の数が合わない形である。どちらもエンジンの約束の外にある ([LIR](../spec/lir.md)の「エンジンの約束」)
 
 ### Windows
 

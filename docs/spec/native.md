@@ -2,7 +2,24 @@
 
 位置づけ: 規範。
 
-コード生成器が出すネイティブのコードと、そのコードが呼ぶネイティブの実行系 (crate `eml_runtime`) との間の約束を定める。実装した部分ごとに1つの節を置く。ネイティブのコードが読む`Ctx`の欄は[オブジェクトモデル](object-model.md) の「欄」に、テストは[テスト戦略](../implementation/testing.md) の「`eml_runtime`の検証」に、計測は[計測の基準](../implementation/benchmarks.md) の「ネイティブの数値」にある。
+## 範囲
+
+この文書は、コード生成器が出すネイティブのコードと、そのコードが呼ぶネイティブの実行系 (crate `eml_runtime`) との間の約束を定める。エントリ、LIRからのコードの下ろし方、タスクのエントリ、Cの関数の呼び出し、GUIの`Park`で、crateでは`eml_runtime`、`eml_native`、`eml_cabi`、`eml_clink`である。実装した部分ごとに1つの節を置く。語、物体、ヒープ、`Ctx`は[オブジェクトモデル](object-model.md)が、workerとrunの手順は[スケジューラ](scheduler.md)が、タスクのセルと登録表は[タスク](tasks.md)が、driverと時計は[I/O](io.md)が定める。ネイティブのコードが読む`Ctx`の欄は[オブジェクトモデル](object-model.md)の「欄」に、テストは[テスト戦略](../implementation/testing.md)の「`eml_runtime`の検証」に、計測は[計測の基準](../implementation/benchmarks.md)の「ネイティブの数値」にある。
+
+### 用語
+
+この文書が定める用語:
+
+- エントリ: 生成したコードが呼ぶ実行系の関数。どれもマクロ`eml_runtime::entries!`で宣言する
+- `Image`: JITのホストが作る、プログラムについての事実の表。ネイティブの実行系は、プログラムについての事実をここからだけ得る
+
+ほかの文書から借りる用語:
+
+- 語: 8バイトの値`Word`。下位ビットが1なら即値、0なら物体のヘッダを指すポインタである ([オブジェクトモデル](object-model.md))
+- `Ctx`: 実行文脈`Ctx<M>`。workerごとに1つあり、ヒープと、`evv`とyieldの状態を持つ ([オブジェクトモデル](object-model.md))
+- 検査モード: `Heap`のモード`Checked`。解放した領域を使い回さず、前置きに状態を書き、生きている物体を数えて誤りを見つける。もう1つのモードは速いモード`Fast`である ([オブジェクトモデル](object-model.md))
+- worker: OSのスレッド1つと、それが持つ`Ctx`、ヒープ、受け箱、準備のできた列、開いた一覧と、本物の時計ではI/Oのdriverの組 ([スケジューラ](scheduler.md))
+- 項: `Exec::enter`が終わりか次の待ちまで動かすもの。`main`、タスクのエントリ、結果の項、取った仕事である ([スケジューラ](scheduler.md))
 
 ## エントリ
 
