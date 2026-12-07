@@ -7,6 +7,8 @@
 mod fs_provider;
 pub mod lines;
 pub mod pretty;
+#[cfg(feature = "run")]
+mod repl;
 
 #[cfg(feature = "core")]
 use std::collections::BTreeSet;
@@ -38,6 +40,8 @@ pub use eml_sched::park::ParkFactory;
 pub use eml_sched::{Control, HostRef, Limits, Stop};
 pub use eml_syntax::{InputStatus, input_status};
 pub use fs_provider::FsProvider;
+#[cfg(feature = "run")]
+pub use repl::{Closed, Evaluated, Outcome, Repl, Typed};
 
 /// `DefMap` と、読み込みの段と def_map の段の診断。
 pub struct DefMapped {
@@ -281,9 +285,44 @@ pub fn default_limits() -> Limits {
     }
 }
 
+/// `eml repl`の上限。確保量は物理メモリの40%である。回復は写す間に古いヒープと写しを同時に持つので、合わせて
+/// `eml run`と同じ80%に収める (docs/spec/repl.mdの「コマンドライン」)。
+#[cfg(feature = "run")]
+pub fn repl_limits() -> Limits {
+    Limits {
+        max_bytes: physical_memory().map_or(usize::MAX, |bytes| bytes / 5 * 2),
+        ..default_limits()
+    }
+}
+
+/// `run`を`Options.stack`の大きさの始めたスレッドで動かし、終わるまで待つ。`eml run`と`Repl`のテストが使う。
+/// 最初のスレッドは待つだけなので、待つ間SIGINTとSIGTERMを塞ぐ。始めたスレッドはrunを呼ぶスレッドで、
+/// `eml_sched`のrunの手順が、worker 0を始めた後にそのスレッドで2つを塞ぐ (docs/spec/scheduler.mdの「runの手順」)。
+/// 始めたスレッドのpanicは、塞ぎを戻した後に最初のスレッドでもう一度起こし、runが最初のスレッドで動いたときと同じ
+/// 終わり方にする。
+#[cfg(feature = "run")]
+pub fn on_the_run_thread<T: Send>(run: impl FnOnce() -> T + Send) -> std::io::Result<T> {
+    eml_io::thread_scope(|threads| {
+        // 始めたスレッドは、最初のスレッドが2つを塞ぐまで何も動かさない。始める前に塞ぐと、新しいスレッドとそれが
+        // 始めるworker 0が塞ぎを受け継ぐ。動き出してから塞ぐと、runの間にシグナルが最初のスレッドへ行きうる
+        let (open, gate) = std::sync::mpsc::channel::<()>();
+        let stack = Options::default().stack;
+        let thread = threads.spawn("eml-run".into(), Some(stack), false, move || {
+            let _ = gate.recv();
+            run()
+        })?;
+        let joined = {
+            let _blocked = Masked::new();
+            drop(open);
+            thread.join()
+        };
+        Ok(joined.unwrap_or_else(|payload| std::panic::resume_unwind(payload)))
+    })
+}
+
 /// `eml_heap`はvstdだけに依存したままにするため、OSに問い合わせるのはここである。`src/`の`unsafe`の呼び出しは、
-/// この関数、`lower_trusted`、`Session::compile`、binの`interrupt`モジュールの中だけに置く。`unsafe fn`は
-/// `Session::load_with_std`と`lower_trusted`だけである。
+/// この関数、`lower_trusted`、`Session::compile`、`Repl::evaluate`、`Repl::run`、binの`interrupt`モジュールの中だけに
+/// 置く。`unsafe fn`は`Session::load_with_std`と`lower_trusted`だけである。
 #[cfg(all(feature = "run", unix))]
 fn physical_memory() -> Option<usize> {
     // sysconf は名前のほかに前提を持たず、読めなければ -1 を返す

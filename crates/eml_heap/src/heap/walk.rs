@@ -987,8 +987,8 @@ impl<M: Mode> Heap<M> {
     }
 }
 
-// 落とすときは、ほかのヒープのページにも `RemoteSink` にも触れず、`decref` もしない。ほかのヒープを生かしたまま
-// 回復した後で、ヒープを好きな順に落とせるのはこのためである (docs/spec/object-model.md の「回復」)
+// 落とすときは、ほかのヒープのページにも`RemoteSink`にも触れず、`decref`もしない。ほかのヒープを生かしたまま
+// 回復した後で、ヒープを好きな順に落とせるのはこのためである (docs/spec/object-model.mdの「生存の列挙」)
 impl<M: Mode> Drop for Heap<M> {
     fn drop(&mut self) {
         // 取り込んだブロックは、空けたスレッドが破棄処理を呼んである。取り込まずに歩くと、もう一度呼んでしまう

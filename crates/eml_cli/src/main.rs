@@ -8,7 +8,7 @@ use std::sync::Arc;
 use clap::{CommandFactory, Parser, Subcommand};
 use eml_cli::{
     Clock, Control, Finished, FsProvider, Limits, LinkError, Linker, Masked, Options, RunConfig,
-    Session, default_limits, execute, script_host,
+    Session, default_limits, execute, on_the_run_thread, script_host,
 };
 use eml_diagnostics::{has_errors, render};
 
@@ -276,29 +276,6 @@ fn gui_park(
 fn on_a_started_thread(gui: GuiChoice) -> bool {
     let toolkit = cfg!(feature = "gui-native") && matches!(gui, GuiChoice::Native);
     !cfg!(target_os = "macos") && !toolkit
-}
-
-/// `run`を`Options.stack`の大きさの始めたスレッドで動かし、終わるまで待つ。最初のスレッドは待つだけなので、待つ間
-/// SIGINTとSIGTERMを塞ぐ。始めたスレッドはrunを呼ぶスレッドで、`eml_sched`の
-/// runの手順が、worker 0を始めた後にそのスレッドで2つを塞ぐ (docs/spec/scheduler.mdの「runの手順」)。始めたスレッドの
-/// panicは、塞ぎを戻した後に最初のスレッドでもう一度起こし、runが最初のスレッドで動いたときと同じ終わり方にする。
-fn on_the_run_thread<T: Send>(run: impl FnOnce() -> T + Send) -> std::io::Result<T> {
-    eml_io::thread_scope(|threads| {
-        // 始めたスレッドは、最初のスレッドが2つを塞ぐまで何も動かさない。始める前に塞ぐと、新しいスレッドとそれが
-        // 始めるworker 0が塞ぎを受け継ぐ。動き出してから塞ぐと、runの間にシグナルが最初のスレッドへ行きうる
-        let (open, gate) = std::sync::mpsc::channel::<()>();
-        let stack = Options::default().stack;
-        let thread = threads.spawn("eml-run".into(), Some(stack), false, move || {
-            let _ = gate.recv();
-            run()
-        })?;
-        let joined = {
-            let _blocked = Masked::new();
-            drop(open);
-            thread.join()
-        };
-        Ok(joined.unwrap_or_else(|payload| std::panic::resume_unwind(payload)))
-    })
 }
 
 /// `--gui`がないときのbackend。`EML_GUI`がなければnativeにする。

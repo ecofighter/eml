@@ -89,6 +89,13 @@ pub enum LoadError {
 }
 
 impl LoadError {
+    /// `program`の読み込みか追記の誤りを、実行時の内部の誤りにする。1つの関数のせいの誤りはその関数を、ほかの誤りは
+    /// 実行の入口を名指す。`execute`とREPLが使う。
+    pub fn runtime_error(&self, program: &Trusted) -> RuntimeError {
+        let entry = &program.function(program.entry).name;
+        internal(self.function().unwrap_or(entry), self.what())
+    }
+
     fn what(&self) -> &'static str {
         match self {
             LoadError::Entry { .. } => "the entry function does not return one word",
@@ -1588,11 +1595,9 @@ pub fn execute(
 ) -> Result<Finished, RuntimeError> {
     supported(&program.function(program.entry).name)?;
     let mut machine = NativeMachine::new(config, host);
-    let loaded = machine.load(program, linked).map_err(|error| {
-        // 1つの関数のせいの誤りはその関数を、ほかの誤りは実行の入口を名指す
-        let entry = &program.function(program.entry).name;
-        internal(error.function().unwrap_or(entry), error.what())
-    })?;
+    let loaded = machine
+        .load(program, linked)
+        .map_err(|error| error.runtime_error(program))?;
     // ロードには入口のthunkのコンパイルを含める。`run --load-only`の計測で、実行の分にコンパイルが残らないためである
     let finished = if config.load_only {
         machine.prepare(loaded).map(|_| Finished::not_run())

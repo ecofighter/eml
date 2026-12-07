@@ -95,6 +95,18 @@ pub(crate) fn host_flush(host: &HostRef) -> Result<(), Box<str>> {
 }
 
 impl HostRef {
+    /// `line`と`\n`を標準出力に書き、書き出す。REPLが整形した結果を書くのに使う。`Ctx`を通さないので、runの外でも
+    /// 書ける。Hostの境界 (T11) は何も約束しないので、書けたかどうかだけを返す。
+    pub fn print_line(&self, line: &str) -> (r: Result<(), Fault>)
+        ensures
+            r is Ok || (r matches Err(Fault::Output(_))),
+    {
+        if let Err(e) = host_write_line(self, Stream::Out, line) {
+            return Err(Fault::Output(e));
+        }
+        self.flush()
+    }
+
     /// Hostがまとめて持っている出力を書かせる。`Ctx`を通さないので、使える`Ctx`がないときもHostの出力を書き出せる。
     pub fn flush(&self) -> (r: Result<(), Fault>)
         ensures

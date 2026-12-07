@@ -60,8 +60,9 @@ impl<M: Mode> Ctx<M> {
         }
     }
 
-    /// 根の表を番号の順に読む。空の根は`None`である。参照の数には触れない。実行系が`par`のforkで根に共有の印を付ける
-    /// のに使う (docs/spec/object-model.mdの「セッションの根」)。
+    /// 根の表を番号の順に読む。空の根は`None`である。参照の数には触れない。実行系の`mark_roots`が、forkの3か所
+    /// (`par`のfork、`compute`の仕事を出す行、`Async`のタスクを始める行) で根に共有の印を付けるのに使う
+    /// (docs/spec/object-model.mdの「セッションの根」)。
     pub fn roots(&self) -> std::slice::Iter<'_, Option<Word>> {
         self.roots.as_slice().iter()
     }

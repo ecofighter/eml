@@ -1340,7 +1340,7 @@ pub struct Spawned {
   - 割り込みと上限で止めたとき
   - 標準入力の読み手を補充する前 (標準入力のハンドルの読み。下の「読み手」) と、REPLの入力の区切り。bufferから読むときは書き出さない ([標準ライブラリ](stdlib.md)の「`Stdin`」)
 - Host の `spawn` は、子を起動する前に標準出力を書き出す。子と eml の出力が順に並ぶようにするためである
-- `Ctx::print_line(line) -> Result<(), Fault>` は、Rust の文字列 `line` を `Stream::Out` に1行として書き (`write_line`)、続けて書き出す (`flush`)。REPL が整形した結果を書くのに使う ([REPL の端末](repl.md) の「結果の表示」)。どちらかが誤りなら `Fault::Output` を返す。ヒープには触れない
+- `HostRef::print_line(line) -> Result<(), Fault>`は、Rustの文字列`line`を`Stream::Out`に1行として書き (`write_line`)、続けて書き出す (`flush`)。REPLが整形した結果を、runの外で書くのに使う ([REPLの端末](repl.md)の「結果の表示」)。どちらかが誤りなら`Fault::Output`を返す。`Ctx`を通さず、ヒープには触れない。`Ctx::print_line`は、`Ctx`のHostで同じことをする
 - まとめて書くと、書き込みの誤り (`| head`でのEPIPEなど) が見つかるのは、後でバッファがあふれた`println`か、終わりのflushになる。そのため`println`の`Err(Output)`は、「この行か、それより前の行を書けなかった」ことを表す。終わりのflushの誤りは、実行系が位置なしで出す
 - 2回目の Ctrl-C ですぐ終わるときは、まだ書いていない出力は失われる (C と同じ)
 - 標準出力と標準エラーのハンドルは、`StdoutHandle` と `StderrHandle` を中身にした `Foreign` の物体で、作るときに `lin` ビットを立てる。中身は開いた印 (`Arc<OpenFlags>`) だけで、buffer を持たない。ハンドルの書き込みも `println` と `eprintln` と同じ Host の buffer に書くので、ハンドルを `close`、巻き戻し、`exit`、`Heap` を落とすときの破棄処理のどれで手放しても、書いた出力は失われない。2つの型を分けるのは、`foreign` の型の確かめが2つのハンドルの取り違えを捕まえるためである

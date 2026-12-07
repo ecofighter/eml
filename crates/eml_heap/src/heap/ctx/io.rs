@@ -248,20 +248,13 @@ impl<M: Mode> Ctx<M> {
         Ok(copied)
     }
 
-    /// `line` と `\n` を標準出力に書き、書き出す。REPL が整形した結果を書くのに使う。Host の境界 (T11) は何も約束しない
-    /// ので、書けたかどうかだけを返す。
+    /// `line`と`\n`を標準出力に書き、書き出す。`HostRef::print_line`と同じである。
     pub fn print_line(&mut self, line: &str) -> (r: Result<(), Fault>)
         ensures
             *final(self) == *old(self),
             r is Ok || (r matches Err(Fault::Output(_))),
     {
-        if let Err(e) = host_write_line(&self.host, Stream::Out, line) {
-            return Err(Fault::Output(e));
-        }
-        match host_flush(&self.host) {
-            Ok(()) => Ok(()),
-            Err(e) => Err(Fault::Output(e)),
-        }
+        self.host.print_line(line)
     }
 
     /// Hostがまとめて持っている出力を書かせる。実行系は、プログラムの終わり、実行時エラーを出す前、止めたときに呼ぶ。
