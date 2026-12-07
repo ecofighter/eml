@@ -424,3 +424,37 @@ fn the_entry_function_has_the_name_the_lir_reads() {
         ["entry$main", "entry$input$2"]
     );
 }
+
+/// rowに`Async`を持つ入力は、`main`と同じく始めの関数`root$input$N`とエントリに分かれる。始めの関数が入力の関数を
+/// `Std.Async.bottom`の閉包に包んで根の`Task`を返し、エントリはその`Task`を1つの引数に受けて結果を取り、値を書いた
+/// 文字列を返す (docs/spec/core-ir.mdの「REPLの入力」)。
+#[test]
+fn an_async_input_has_a_root_start_and_a_one_parameter_entry() {
+    let inputs = [
+        "import Async",
+        "Async.await (Async.start (fn () -> 41)) + 1",
+    ];
+    let shown = session_core_text(&inputs, Pass::Translate);
+    insta::assert_snapshot!(function(&shown, "root$input$2"), @r#"
+    fn root$input$2() -> obj lin {
+      let c.0: tobj = closure "Std.Async.bottom@[Int]"(&input$2)
+      let t.1: obj lin = extern Std.Async.root_start(c.0)
+      return t.1
+    }
+    "#);
+    insta::assert_snapshot!(function(&shown, "entry$input$2"), @r#"
+    fn entry$input$2(t.0: obj lin) -> obj {
+      let t.1: int = extern Std.Async.root_result(t.0)
+      let s.2: obj = extern "Prelude.Show Int.show"(t.1)
+      return s.2
+    }
+    "#);
+    let lowered = session_lir(&inputs);
+    let root = lowered.root.expect("an async input has a start function");
+    let (root, entry) = (lowered.function(root), lowered.function(lowered.entry));
+    assert_eq!(
+        (root.name.as_str(), entry.name.as_str()),
+        ("root$input$2", "entry$input$2")
+    );
+    assert_eq!((root.params().len(), entry.params().len()), (0, 1));
+}

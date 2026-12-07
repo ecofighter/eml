@@ -307,6 +307,63 @@ fn entry$main(borrowed s.0: obj) -> unit {
     );
 }
 
+/// 始めの関数が`exit`すれば、runはその終了コードで終わり、エントリへは移らない。エントリは引数を`decref`して出力する
+/// だけなので、エントリへ移ったrunは出力を残す (docs/spec/native.mdの「実行の始めと終わり」)。
+#[test]
+fn an_exit_in_the_start_function_skips_the_entry() {
+    let text = "\
+root start
+fn start() -> obj {
+  let s.0: obj = const \"start\"
+  let u.1: unit = extern Prelude.println(s.0)
+  let x.2: tobj = extern Prelude.exit(3)
+  decref x.2
+  let t.3: obj = const \"handle\"
+  return t.3
+}
+fn entry$main(t.0: obj) -> unit {
+  decref t.0
+  let s.1: obj = const \"entry\"
+  let u.2: unit = extern Prelude.println(s.1)
+  return u.2
+}
+";
+    let (out, fast) = native(text);
+    assert_eq!((out.as_str(), fast), ("start\n", Ok(Some(3))));
+    let (out, checked) = native_checked(text);
+    let checked = checked.unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!((out.as_str(), checked.exit), ("start\n", Some(3)));
+}
+
+/// rowに`Async`を持つREPLの入力は、`main`と同じく始めの関数とエントリに分かれるので、1回だけ読み込むマシンでも
+/// 根のタスクとして動く。runは入力のタスクが始めた子を待ってから終わり、値を書く入力のエントリが返す文字列は
+/// 漏れずに放される。`let`の入力のエントリは根の`Task`から取った値を根に置き、runはきれいに終わる
+/// (docs/spec/core-ir.mdの「REPLの入力」)。
+#[test]
+fn an_async_expression_input_runs_on_a_one_shot_machine() {
+    for (input, expected) in [
+        ("Async.spawn (fn () -> println \"child\")", "child\n"),
+        ("Async.await (Async.start (fn () -> 41)) + 1", ""),
+        ("let x = Async.await (Async.start (fn () -> 41))", ""),
+    ] {
+        let program = eml_test_support::lir_inputs(&["import Async", input]);
+        assert!(program.root.is_some(), "{input}");
+        // `let`の入力のエントリは、根の`Task`から取った値を根に置く
+        let entry = eml_lir::pretty(&program);
+        let stores =
+            entry.contains("extern Std.Async.root_result(") && entry.contains("prim root_set[2](");
+        assert_eq!(stores, input.starts_with("let "), "{entry}");
+        for config in [
+            RunConfig::default().with_debug_heap(true),
+            RunConfig::default(),
+        ] {
+            let (out, result) = execute(&program, &config);
+            result.unwrap_or_else(|error| panic!("{input}: {error}"));
+            assert_eq!(out, expected, "{input}");
+        }
+    }
+}
+
 /// 離れたスコープへの`start_in`は、panic `the scope is closed`を起こし、`try_panic`がそれを受ける。行は
 /// 閉包を呼ばずに手放すので、検査モードの終わりの検査とcensusが何も残っていないことを確かめる
 /// (docs/spec/tasks.mdの「`Async`のタスク」)。

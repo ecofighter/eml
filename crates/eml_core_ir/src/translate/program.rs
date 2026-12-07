@@ -704,8 +704,7 @@ impl ProgramBuilder {
     /// `main = fn () -> ...`は関数値を返すので、返った値に`()`を適用する (docs/spec/core-ir.md)。`yields`は、エントリの
     /// 関数の宣言の型の最初の矢印がyieldしうるかで、作る関数とその`apply`の印にする。`after`は、REPLの入力の
     /// 結果を根に置くか、値を書いた文字列を返すかである。入力の関数は普通の関数のまま`T`を返し、入力ごとの扱いはここに置く。
-    /// `call`は、エントリの関数の値を`()`で呼ぶか、`Std.Async.root`に渡すか、始めの関数が返した根の`Task`から
-    /// 結果を取るかである。
+    /// `call`は、エントリの関数の値を`()`で呼ぶか、始めの関数が返した根の`Task`から結果を取るかである。
     #[expect(clippy::too_many_arguments, reason = "the parts of one entry function")]
     pub(super) fn entry(
         &mut self,
@@ -726,8 +725,8 @@ impl ProgramBuilder {
         // どちらの形でも、エントリの関数の型は `Unit -> ...` である
         let (_, result_type) = split_arrows(types, target_type, 1);
         let mut builder = FnBuilder::new();
-        // 根のタスクとして動くエントリは、エントリの関数の値を`root`に渡すか、根の`Task`から結果を取る。どちらの行も
-        // yieldするラベルを持たないので、エントリの関数はyieldしない (docs/spec/core-ir.mdの「変換の規則」)
+        // 根のタスクとして動くエントリは、根の`Task`から結果を取る。その行はyieldするラベルを持たないので、エントリの関数は
+        // yieldしない (docs/spec/core-ir.mdの「変換の規則」)
         let yields = yields && matches!(call, EntryCall::Unit);
         let rhs = match call {
             EntryCall::Task => {
@@ -739,12 +738,10 @@ impl ProgramBuilder {
                     at: None,
                 }
             }
-            EntryCall::Unit | EntryCall::Root(_) => {
-                let value = self.main_value(&mut builder, hir, types, target, target_type);
-                let call = match (call, value) {
-                    (EntryCall::Root(root), (value, _)) => Call::Direct(root, vec![value]),
-                    (_, (Atom::Fn(_), _)) => Call::Direct(target, vec![Atom::Unit]),
-                    (_, (callee, _)) => Call::Apply {
+            EntryCall::Unit => {
+                let call = match self.main_value(&mut builder, hir, types, target, target_type) {
+                    (Atom::Fn(_), _) => Call::Direct(target, vec![Atom::Unit]),
+                    (callee, _) => Call::Apply {
                         callee,
                         args: vec![Atom::Unit],
                         yields,
@@ -918,8 +915,6 @@ impl ProgramBuilder {
 pub(super) enum EntryCall {
     /// `()`で呼ぶ。
     Unit,
-    /// REPLの入力の関数の値を、この`Std.Async.root@[T]`に渡す。
-    Root(FnIdx),
     /// 始めの関数が返した根の`Task`を引数に受け、`root_result`で結果を取る。
     Task,
 }

@@ -173,9 +173,9 @@ pub(super) struct Instances {
     /// ランタイムか処理系が名前で呼ぶ関数の instance。読み込んだ std にある entry だけを持つ。translate が `blocking` の
     /// 呼び出しを下ろすときに `io_wait` を引く (docs/spec/core-ir.md の「組を返す extern」)。
     pub(super) runtime: FxHashMap<RuntimeEntry, InstanceId>,
-    /// エントリが根のタスクとして動くときの、REPLの入力のエントリの関数が呼ぶ`Std.Async.root`のinstanceか、`main`の
-    /// 始めの関数が包みに使う`Std.Async.bottom`のinstance (docs/spec/core-ir.mdの「変換の規則」)。
-    pub(super) root: Option<InstanceId>,
+    /// エントリが根のタスクとして動くときの、始めの関数が包みに使う`Std.Async.bottom`のinstance
+    /// (docs/spec/core-ir.mdの「変換の規則」)。
+    pub(super) bottom: Option<InstanceId>,
     /// 型検査の型の表に、代入の結果を足した表。
     pub(super) store: TypeStore,
     /// instance の名前と、変換が作る型ごとの包む関数の名前 (`wrapper_name`) に使う表。
@@ -838,10 +838,10 @@ pub(super) fn collect(hir: &HirProgram, typed: &TypedProgram, entry: FunctionId)
     // (docs/spec/core-ir.md の「row のビットと instance の鍵」)
     let entry_bits = vec![true; row_vars(hir, entry).len()];
     let entry_index = collector.add(entry, entry_args, entry_bits);
-    // 宣言の型の最初の矢印のrowに`Async`を持つエントリは、runの根のタスクとして動く。REPLの入力のエントリの関数は、
-    // エントリの結果の型で`Std.Async.root`のinstanceを呼ぶ。`main`では始めの関数が`Std.Async.bottom`のinstanceで
-    // 包む。どちらもemlのコードからは呼ばれないので、エントリと同じく根にする (docs/spec/core-ir.mdの「変換の規則」)
-    let root_index = hir.async_effect().and_then(|effect| {
+    // 宣言の型の最初の矢印のrowに`Async`を持つエントリは、runの根のタスクとして動く。`main`でもREPLの入力でも、
+    // 始めの関数がエントリの結果の型の`Std.Async.bottom`のinstanceで包む。emlのコードからは呼ばれないので、エントリと
+    // 同じく根にする (docs/spec/core-ir.mdの「変換の規則」)
+    let bottom_index = hir.async_effect().and_then(|effect| {
         let TypeKind::Fn { effects, ret, .. } = collector
             .store
             .kind(typed.decls[&ValueItem::Function(entry)].ty)
@@ -852,14 +852,10 @@ pub(super) fn collect(hir: &HirProgram, typed: &TypedProgram, entry: FunctionId)
             return None;
         }
         let ret = *ret;
-        let name = match hir[entry].kind {
-            FunctionKind::Input(_) => "Std.Async.root",
-            _ => "Std.Async.bottom",
-        };
-        let root = hir
-            .function_by_canonical_name(name)
-            .unwrap_or_else(|| panic!("`Std.Async` defines `{name}`"));
-        Some(collector.add(root, vec![ret], vec![]))
+        let bottom = hir
+            .function_by_canonical_name("Std.Async.bottom")
+            .expect("`Std.Async` defines `bottom`");
+        Some(collector.add(bottom, vec![ret], vec![]))
     });
     // ランタイムが名前で呼ぶ関数は、eml のコードから呼ばれないので、エントリと同じく根にする。どれも単相なので、型引数も
     // row のビットもない (docs/spec/core-ir.md の「変換の規則」)
@@ -901,7 +897,7 @@ pub(super) fn collect(hir: &HirProgram, typed: &TypedProgram, entry: FunctionId)
         collector.found,
         entry_index,
         &runtime_entries,
-        root_index,
+        bottom_index,
         display,
         collector.store,
     )
@@ -1087,7 +1083,7 @@ fn order(
     found: Vec<Found>,
     entry: usize,
     runtime: &FxHashMap<RuntimeEntry, usize>,
-    root: Option<usize>,
+    bottom: Option<usize>,
     display: Option<FoundPart>,
     store: TypeStore,
 ) -> Instances {
@@ -1201,7 +1197,7 @@ fn order(
             .iter()
             .map(|(&entry, &index)| (entry, InstanceId(renumbered[index])))
             .collect(),
-        root: root.map(|index| InstanceId(renumbered[index])),
+        bottom: bottom.map(|index| InstanceId(renumbered[index])),
         display: display.map(|part| part.renumber(&renumbered)),
         store,
         names,

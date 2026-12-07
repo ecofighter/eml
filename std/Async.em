@@ -32,7 +32,7 @@ pub abstract effect Async where
 pub extern data Cell
 -- ランタイムのタスクのハンドルを中身に持つ。Kind はいつも `Lin`
 pub extern data Task a
--- タスクの失敗。`await`と`root`は、IOの失敗を種類と文言のまま、Panicを文言のまま起こし直す
+-- タスクの失敗。`await`と`root_result`は、IOの失敗を種類と文言のまま、Panicを文言のまま起こし直す
 pub data Failure =
   | IOFailed IOError
   | Panicked String
@@ -355,12 +355,7 @@ signal_wait s =
 resume_io : (once (Wake, OpId) -> <IO> Unit) -> Wake -> OpId -> <IO> Unit
 resume_io k w op = k (w, op)
 
--- エントリの関数のrowに`Async`があるrunの根のタスク。translateが作るエントリの関数だけが呼ぶ
--- (docs/spec/stdlib.md の「`Std.Async`」)
-root : (Unit -> <IO, Panic, Async> a) -> <IO, Panic> a
-root f = root_result (root_start (bottom f))
-
--- ランタイムのインターフェース。生の行を`pub`にせず、結果の型の`a`は`start`、`start_in`、`start_on_main`、`start_off_main`、`root`、`await`、`compute`のシグネチャだけが結ぶ。
+-- ランタイムのインターフェース。生の行を`pub`にせず、結果の型の`a`は`start`、`start_in`、`start_on_main`、`start_off_main`、`await`、`compute`のシグネチャと、translateが作る始めの関数とエントリだけが結ぶ。
 -- 処理系はこの対応を確かめない。表で預かる印を付ける引数は、`start_raw`、`start_main_raw`、`start_off_main_raw`、`root_start`、`ready`、`finish_ok`、
 -- `take_result`、`root_result`、`detach`、`cancel_raw`の引数、`park`、`park_time`、`park_drain`、`park_send`、
 -- `park_recv`、`park_io`、`park_signal`、`start_in_raw`の2つ目の引数、`park_io_until`の3つ目の引数、`task_cell`の引数

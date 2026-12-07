@@ -250,6 +250,37 @@ pub fn check_inputs(inputs: &[eml_hir::SessionInput]) -> Checked {
     checked_session(session)
 }
 
+/// REPLのセッションの入力を入力1, 2, …として`check_inputs`で検査し、最後の入力をエントリにしたLIRを作る。入力を
+/// 実行系で流すテストのため。誤りのある入力ではpanicする。
+#[cfg(feature = "core")]
+pub fn lir_inputs(texts: &[&str]) -> eml_lir::Trusted {
+    let inputs: Vec<eml_hir::SessionInput> = texts
+        .iter()
+        .zip(1..)
+        .map(|(&text, number)| eml_hir::SessionInput {
+            number,
+            text,
+            form: eml_hir::InputForm::Typed,
+        })
+        .collect();
+    let checked = check_inputs(&inputs);
+    let errors: Vec<String> = checked
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| format!("{} {}", d.code, d.message))
+        .collect();
+    assert!(errors.is_empty(), "the session has errors: {errors:?}");
+    let entry = checked
+        .program
+        .input()
+        .expect("the last input is an input function");
+    let program = eml_core_ir::lower(checked.input(entry));
+    // SAFETY: 誤りのないことを確かめた入力を、このパイプラインが検査して下ろしたLIRである (`eml_cli`の`lower_trusted`と
+    // 同じ前提)
+    unsafe { eml_lir::Trusted::new(program) }.unwrap_or_else(|error| panic!("{error}"))
+}
+
 #[cfg(feature = "types")]
 fn checked_session(session: Session) -> Checked {
     let stage = session.check();

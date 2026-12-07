@@ -436,12 +436,11 @@ pub(crate) fn translate(
         .first_arrow_yield;
     let after = entry_after(hir, typed, entry, &instances, &indices);
     let target = indices[instances.entry.0];
-    // `main`の包みは根の待つ所で2つに分かれる。始めの関数が根のタスクを始めて`Task`を返し、エンジンがそれをエントリに
-    // 渡す。REPLの入力のエントリは1つのまま`Std.Async.root`を呼ぶ (docs/spec/core-ir.mdの「変換の規則」)
-    let (call, root) = match (instances.root, hir[entry].kind) {
-        (None, _) => (EntryCall::Unit, None),
-        (Some(root), FunctionKind::Input(_)) => (EntryCall::Root(indices[root.0]), None),
-        (Some(bottom), _) => {
+    // `main`とREPLの入力の包みは、根の待つ所で2つに分かれる。始めの関数が根のタスクを始めて`Task`を返し、エンジンが
+    // それをエントリに渡す (docs/spec/core-ir.mdの「変換の規則」)
+    let (call, root) = match instances.bottom {
+        None => (EntryCall::Unit, None),
+        Some(bottom) => {
             let start = builder.start(
                 hir,
                 store,
