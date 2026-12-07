@@ -866,7 +866,7 @@ main () = Async.scope (fn _ ->
   Net.close_listener l
 ";
 
-/// `Sequential`で、終わった操作だけを300回待つループも、操作の予算を使い切るとほかのタスクにworkerを渡す。先に
+/// `InOrder`で、終わった操作だけを300回待つループも、操作の予算を使い切るとほかのタスクにworkerを渡す。先に
 /// 始めたタスクは、ループの終わりより前に動く (docs/spec/stdlib.mdの「操作の予算」)。
 #[test]
 fn a_fast_path_loop_yields_to_another_task_under_sequential() {
@@ -1318,7 +1318,7 @@ main () =
   println \"read 6: \\{show (String.contains \"child read 6\" text)}\"
   println \"exit \\{show (Exec.wait c)}\"
 ";
-    let (out, finished) = run_exec(src, 4, Sched::Sequential);
+    let (out, finished) = run_exec(src, 4, Sched::InOrder);
     assert_eq!(out, "read 6: True\nexit 0\n");
     assert!(finished.placed_tasks >= 2, "{finished:?}");
 }
@@ -1478,7 +1478,7 @@ main () =
     std::thread::spawn(move || {
         let config = RunConfig::default()
             .with_clock(eml_sched::driver::Clock::Real)
-            .with_sched(Sched::Normal);
+            .with_sched(Sched::InOrder);
         let _ = done.send(run_on(src, 2, config));
     });
     let (out, finished) = ran
@@ -1525,7 +1525,7 @@ main () =
     std::thread::spawn(move || {
         let config = RunConfig::default()
             .with_clock(eml_sched::driver::Clock::Real)
-            .with_sched(Sched::Normal);
+            .with_sched(Sched::InOrder);
         let _ = done.send(run_on(src, 2, config));
     });
     let (out, finished) = ran
@@ -1594,7 +1594,7 @@ main () =
     std::thread::spawn(move || {
         let config = RunConfig::default()
             .with_clock(eml_sched::driver::Clock::Real)
-            .with_sched(Sched::Normal);
+            .with_sched(Sched::InOrder);
         let _ = done.send(run_on(src, 2, config));
     });
     let (out, finished) = ran
@@ -1642,7 +1642,7 @@ main () =
         let real = || {
             RunConfig::default()
                 .with_clock(eml_sched::driver::Clock::Real)
-                .with_sched(Sched::Normal)
+                .with_sched(Sched::InOrder)
         };
         let _ = done.send((run_on(src, 1, real()), run_on(src, 2, real())));
     });
@@ -1694,7 +1694,7 @@ main () =
         let real = || {
             RunConfig::default()
                 .with_clock(eml_sched::driver::Clock::Real)
-                .with_sched(Sched::Normal)
+                .with_sched(Sched::InOrder)
         };
         let _ = done.send((run_on(src, 1, real()), run_on(src, 2, real())));
     });
@@ -1709,7 +1709,7 @@ main () =
 
 /// 本物の時計で、worker 0が受けて設定したストリームはworker 0のdriverに縛られる。それを持たせてworker 1に置いた
 /// タスクが書いて閉じると、worker 0の相手がEOFまで読む。ハンドルを落としたworker 1が、driverの待ちで眠るhostの
-/// worker 0を起こすためである (docs/spec/tasks.mdの「操作の記録」)。普通の方針で流す。閉じるのは、
+/// worker 0を起こすためである (docs/spec/tasks.mdの「操作の記録」)。逐次の方針で流す。閉じるのは、
 /// 落としたworkerの次の集める地点まで遅れうる。`WATCHDOG`は止まりの見張りで、時間は確かめない。
 #[test]
 fn a_stream_bound_on_worker_0_and_closed_on_worker_1_wakes_its_host() {
@@ -1745,7 +1745,7 @@ main () =
     std::thread::spawn(move || {
         let config = RunConfig::default()
             .with_clock(eml_sched::driver::Clock::Real)
-            .with_sched(Sched::Normal);
+            .with_sched(Sched::InOrder);
         let _ = done.send(run_on(src, 2, config));
     });
     let (out, finished) = ran
@@ -1791,7 +1791,7 @@ main () =
         let real = || {
             RunConfig::default()
                 .with_clock(eml_sched::driver::Clock::Real)
-                .with_sched(Sched::Normal)
+                .with_sched(Sched::InOrder)
         };
         let _ = done.send((run_on(src, 1, real()), run_on(src, 2, real())));
     });
@@ -1821,7 +1821,7 @@ main () =
   let _ = Async.await t
   println \"exit \\{show (Async.await u)}\"
 ";
-    let (out, finished) = run_exec(src, 4, Sched::Sequential);
+    let (out, finished) = run_exec(src, 4, Sched::InOrder);
     assert_eq!(out, "exit 7\n");
     assert_eq!(finished.placed_tasks, 2, "{finished:?}");
 }
@@ -1854,7 +1854,7 @@ main () =
 ";
     for workers in [1, 4] {
         let start = std::time::Instant::now();
-        let (out, _) = run_exec(src, workers, Sched::Sequential);
+        let (out, _) = run_exec(src, workers, Sched::InOrder);
         assert_eq!(out, "", "{workers} workers");
         assert!(
             start.elapsed() < std::time::Duration::from_secs(5),
@@ -1899,7 +1899,7 @@ main () =
             }));
             let config = RunConfig::default()
                 .with_clock(eml_sched::driver::Clock::Real)
-                .with_sched(Sched::Normal)
+                .with_sched(Sched::InOrder)
                 .with_debug_heap(true)
                 .with_control(control);
             let finished = eml_test_support::execute(

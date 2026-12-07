@@ -398,23 +398,21 @@ main () =
   Async.await t
   println \"done\"
 ";
-    for sched in [Sched::Sequential, Sched::Normal] {
-        let host = capture();
-        let out = host.output();
-        let config = RunConfig::default()
-            .with_debug_heap(true)
-            .with_clock(Clock::Real)
-            .with_sched(sched)
-            .with_control(limits(2));
-        let result = execute(
-            &eml_test_support::lir(src),
-            &Linked::default(),
-            &config,
-            host.into_ref(),
-        );
-        assert_eq!(out.contents(), "timer\ndone\n", "{sched:?}");
-        assert_eq!(result.unwrap().placed_tasks, 1, "{sched:?}");
-    }
+    let host = capture();
+    let out = host.output();
+    let config = RunConfig::default()
+        .with_debug_heap(true)
+        .with_clock(Clock::Real)
+        .with_sched(Sched::InOrder)
+        .with_control(limits(2));
+    let result = execute(
+        &eml_test_support::lir(src),
+        &Linked::default(),
+        &config,
+        host.into_ref(),
+    );
+    assert_eq!(out.contents(), "timer\ndone\n");
+    assert_eq!(result.unwrap().placed_tasks, 1);
 }
 
 /// 4つのworkerに置いた親のタスクが、子のハンドルを1つはすぐに、1つは譲った後に落とす。落としたハンドルはmailに
@@ -459,7 +457,7 @@ main () =
     assert!(finished.placed_tasks >= 1, "{finished:?}");
 }
 
-/// 速いモードの普通の方針で、4つのworkerにタスクを置く。どのプログラムも、検査モードのworkerが1つの逐次のrunと
+/// 速いモードの逐次の方針で、4つのworkerにタスクを置く。どのプログラムも、検査モードのworkerが1つの逐次のrunと
 /// 同じ出力で終わり、少なくとも1つのタスクをほかのworkerに置く。速いモードはUIテストをN = 2以上で流さないので、
 /// ここで確かめる。
 #[test]
@@ -487,7 +485,7 @@ main () = println (show (sum_all (start_all 16) 0))
         let host = capture();
         let out = host.output();
         let config = RunConfig::default()
-            .with_sched(Sched::Normal)
+            .with_sched(Sched::InOrder)
             .with_control(limits(4));
         let finished = execute(&program, &Linked::default(), &config, host.into_ref())
             .unwrap_or_else(|error| panic!("{error}"));
@@ -619,7 +617,7 @@ fn the_fast_mode_runs_the_data_parallel_functions_on_four_workers() {
         let host = capture();
         let out = host.output();
         let config = RunConfig::default()
-            .with_sched(Sched::Normal)
+            .with_sched(Sched::InOrder)
             .with_control(limits(4));
         execute(&program, &Linked::default(), &config, host.into_ref())
             .unwrap_or_else(|error| panic!("{error}"));
@@ -691,7 +689,7 @@ main () =
         wrote_b: Default::default(),
     });
     let config = RunConfig::default()
-        .with_sched(Sched::Sequential)
+        .with_sched(Sched::InOrder)
         .with_control(limits(2));
     let finished = execute(
         &eml_test_support::lir(src),

@@ -4,7 +4,7 @@
 
 ## コマンドライン
 
-- `eml repl [--debug-heap] [--link KEY=VALUE]... [file]` でセッションを始める。`--link` は「C の関数」にある。`--debug-heap` は `eml run` と同じく検査モードにする。スケジュールの方針も `eml run` と同じで、いつも `Normal` である。`file` を渡すと、最初に `:load file` と同じことをする。ただし `file` を読めなければ、`eml run` と同じく使い方の誤り (``error: cannot read `file`: …``、終了コード 2) にする
+- `eml repl [--debug-heap] [--link KEY=VALUE]... [file]`でセッションを始める。`--link`は「C の関数」にある。`--debug-heap`は`eml run`と同じく検査モードにする。スケジュールの方針も`eml run`と同じで、いつも`InOrder`である。`file`を渡すと、最初に`:load file`と同じことをする。ただし`file`を読めなければ、`eml run`と同じく使い方の誤り (``error: cannot read `file`: …``、終了コード2) にする
 - `eml repl`は`--workers`を持たず、渡すと使い方の誤り (終了コード2) である。REPLの`Limits::workers`は1で、`par`の子はほかのworkerに置かない ([スケジューラ](scheduler.md)の「runの手順」)
 - `eml repl`は本物の時計で動く。テストのハーネスが仮想の時計で作るセッション (REPLのトランスクリプト) では、仮想の時計の時刻はセッションの間は入力をまたいで続く。時計はセッションが持つので、`:load`で新しいセッションを作ると0に戻る。タイマーは入力ごとのrunのものなので、入力をまたいで残らない ([I/O](io.md)の「時計とdriver」)
 - REPL のプログラムは引数を持たないので、`Env.args ()` は `[]` を返す。標準入力は REPL 自身が入力の行を読むので、プログラムは読めない。`Stdin.open` は通るが、ハンドルの読みと `Stdin.read_text` は I/O の失敗 (`cannot read the standard input: not available`) になる ([標準ライブラリ](stdlib.md) の「ハンドル」)。ハンドルは線形なので、ほかの線形な値と同じく、入力の中で使い切る

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use clap::{CommandFactory, Parser, Subcommand};
 use eml_cli::{
     Clock, Control, Finished, FsProvider, Limits, LinkError, Linker, Masked, Options, RunConfig,
-    Sched, Session, default_limits, execute, script_host,
+    Session, default_limits, execute, script_host,
 };
 use eml_diagnostics::{has_errors, render};
 
@@ -112,7 +112,6 @@ fn main() -> ExitCode {
             let mut config = RunConfig::default()
                 .with_debug_heap(debug_heap || stats)
                 .with_load_only(load_only)
-                .with_sched(Sched::Normal)
                 .with_clock(Clock::Real)
                 .with_control(Arc::clone(&control));
             #[cfg(feature = "gui")]

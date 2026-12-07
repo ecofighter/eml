@@ -380,7 +380,7 @@ mod stands {
                 stands.doors(),
                 result_door,
                 1,
-                Sched::Sequential,
+                Sched::InOrder,
                 room(),
             )
         };

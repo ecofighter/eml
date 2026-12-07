@@ -251,7 +251,7 @@ pub(crate) mod tests {
                         job: Stand::idle(),
                     };
                     // SAFETY: 代役は行のエントリだけを使う
-                    unsafe { run_stands(&stands, 1, Sched::Sequential) }
+                    unsafe { run_stands(&stands, 1, Sched::InOrder) }
                 })
                 .unwrap()
                 .join()

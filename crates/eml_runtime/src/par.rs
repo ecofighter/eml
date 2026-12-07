@@ -543,7 +543,7 @@ mod stands {
         };
         // SAFETY: 代役は根のスコープを開いて即値の閉包のタスクを2つ置き、タスクの項は即値か今作った物体だけをエントリと
         // 行に渡して、終わり方を預ける
-        let ran = unsafe { run_stands(&stands, 2, Sched::Sequential) };
+        let ran = unsafe { run_stands(&stands, 2, Sched::InOrder) };
         assert!(ran.is_ok(), "{ran:?}");
         assert_eq!(stands.panicked(), Vec::<String>::new());
         assert_eq!(
@@ -601,7 +601,7 @@ mod stands {
         };
         // SAFETY: 代役は根のスコープを開いて即値の閉包のタスクを1つ置き、タスクの項は今作った物体だけをエントリに渡して、
         // 終わり方を預ける
-        let ran = unsafe { run_stands(&stands, 1, Sched::Sequential) };
+        let ran = unsafe { run_stands(&stands, 1, Sched::InOrder) };
         assert!(ran.is_ok(), "{ran:?}");
         assert_eq!(
             *seen.lock().unwrap(),

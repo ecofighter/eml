@@ -255,7 +255,7 @@ mod workers {
                 },
             ),
         ];
-        let scripts = Scripts::new(|_| Standard::of(Sched::Sequential, 0), scripts);
+        let scripts = Scripts::new(|_| Standard::of(Sched::InOrder, 0), scripts);
         let config = RunConfig::default().with_control(Arc::new(Control::new(Limits {
             workers: 2,
             ..Limits::default()

@@ -212,7 +212,7 @@ mod workers {
         let scripts: Vec<Box<Enter<'_, Checked, Standard>>> = vec![Box::new(
             |core: &mut WorkerCore<Standard>, ctx: &mut Ctx<Checked>, item| enter(core, ctx, item),
         )];
-        let scripts = Scripts::new(|_| Standard::of(Sched::Sequential, 0), scripts);
+        let scripts = Scripts::new(|_| Standard::of(Sched::InOrder, 0), scripts);
         let config = RunConfig::default();
         let host = host();
         // SAFETY: 筋書きは`cells`と核を、ループが開いた項の中で、その項の`Ctx`と核と、即値か、項のヒープの物体か、

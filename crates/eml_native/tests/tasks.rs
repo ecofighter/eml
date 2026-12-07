@@ -706,7 +706,7 @@ main () =
     assert_eq!(run_both(src), "50\n70\n100\n");
     let program = lir(src);
     let checked = || RunConfig::default().with_debug_heap(true);
-    for sched in [Sched::Sequential, Sched::Seeded(1), Sched::Seeded(2026)] {
+    for sched in [Sched::InOrder, Sched::Seeded(1), Sched::Seeded(2026)] {
         let (out, result) = execute(&program, &checked().with_sched(sched));
         result.unwrap_or_else(|error| panic!("{sched:?}: {error}"));
         assert_eq!(out, "50\n70\n100\n", "{sched:?}");
@@ -716,7 +716,7 @@ main () =
         let s = result.expect("the checked run");
         (s.tasks, s.parks, s.timers)
     };
-    let sequential = counts(Sched::Sequential);
+    let sequential = counts(Sched::InOrder);
     assert_eq!(sequential.2, 3);
     for sched in [Sched::Seeded(1), Sched::Seeded(2026)] {
         assert_eq!(counts(sched), sequential, "{sched:?}");
@@ -841,7 +841,7 @@ fn timeout_runs_the_body_in_the_calling_task() {
         let program = lir(src);
         let config = RunConfig::default()
             .with_debug_heap(true)
-            .with_sched(Sched::Sequential);
+            .with_sched(Sched::InOrder);
         let (got, result) = execute(&program, &config);
         let s = result.expect("the checked run");
         assert_eq!(got, out, "{src}");
@@ -868,7 +868,7 @@ fn race_decides_the_winner_in_one_claim() {
         let program = lir(src);
         let config = RunConfig::default()
             .with_debug_heap(true)
-            .with_sched(Sched::Sequential);
+            .with_sched(Sched::InOrder);
         let (got, result) = execute(&program, &config);
         let s = result.expect("the checked run");
         assert_eq!(got, out, "{src}");
@@ -905,7 +905,7 @@ fn drain_within_waits_until_the_scope_has_no_task() {
         let program = lir(src);
         let config = RunConfig::default()
             .with_debug_heap(true)
-            .with_sched(Sched::Sequential);
+            .with_sched(Sched::InOrder);
         let (got, result) = execute(&program, &config);
         let s = result.expect("the checked run");
         assert_eq!(got, out, "{src}");
@@ -992,7 +992,7 @@ main () =
     );
     let without = without.unwrap_or_else(|error| panic!("the run without compute: {error}"));
     let checked = |sched| RunConfig::default().with_debug_heap(true).with_sched(sched);
-    let (out, sequential) = execute(&program, &checked(Sched::Sequential));
+    let (out, sequential) = execute(&program, &checked(Sched::InOrder));
     let sequential = sequential.unwrap_or_else(|error| panic!("the sequential run: {error}"));
     assert_eq!(out, "job: Cancelled\n");
     assert_eq!(sequential.cancels, 1);
@@ -1032,7 +1032,7 @@ main () =
         let out = host.output();
         let config = RunConfig::default()
             .with_debug_heap(debug_heap)
-            .with_sched(Sched::Sequential);
+            .with_sched(Sched::InOrder);
         let finished =
             eml_test_support::execute(&program, &Linked::default(), &config, host.into_ref());
         finished.unwrap_or_else(|error| panic!("{debug_heap}: {error}"));
@@ -1055,7 +1055,7 @@ main () =
     let out = host.output();
     let config = RunConfig::default()
         .with_debug_heap(true)
-        .with_sched(Sched::Sequential);
+        .with_sched(Sched::InOrder);
     let finished =
         eml_test_support::execute(&lir(src), &Linked::default(), &config, host.into_ref()).unwrap();
     assert_eq!(out.contents(), "");

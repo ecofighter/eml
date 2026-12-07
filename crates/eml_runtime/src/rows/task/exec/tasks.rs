@@ -74,7 +74,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリと、項の`Ctx`の語を作ることだけをする
-        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
+        let finished = unsafe { run_stands(&stands, 1, Sched::InOrder) };
         assert!(finished.is_ok(), "{finished:?}");
         match raised.lock().unwrap().take() {
             Some(Fault::Raised(raised)) => {

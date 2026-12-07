@@ -9,7 +9,7 @@ use crate::doorbell::Doorbell;
 use crate::driver::{Clock, JOB_QUIESCE_LIMIT, VirtualSignal};
 use crate::park::ParkFactory;
 
-/// 実行の仕事の回数と、同時に生きていたヒープの物体の数とスタックの語の数の最大。検査モードだけで数える。
+/// 実行の仕事の回数と、同時に生きていたヒープの物体の数の最大。検査モードだけで数える。
 /// 各欄の意味と出どころは docs/spec/scheduler.md の「`RunStats`」にある。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RunStats {
@@ -27,8 +27,6 @@ pub struct RunStats {
     /// token の箱を使った `con` の回数。空の token で確保した `con` は数えない。
     pub reuses: u64,
     pub peak_objects: u64,
-    /// タスクのスタックで同時に使った語の数の最大。
-    pub peak_stack: u64,
     /// `Async` が作ったタスクのセルの数。
     pub tasks: u64,
     /// `Async` の待ち、`yield_now`、`sleep_ms`、`drain_within`、channel の待ち、driver の操作の待ち、シグナルの待ちの数。
@@ -61,7 +59,7 @@ pub struct RunStats {
 impl RunStats {
     /// 欄の名前と値を宣言の順に返す。`eml run --stats` の出力はこれを並べるだけなので、欄を足したらここにも足す
     /// (長さの型が数の食い違いを止める)。
-    pub fn fields(&self) -> [(&'static str, u64); 23] {
+    pub fn fields(&self) -> [(&'static str, u64); 22] {
         [
             ("evidence_steps", self.evidence_steps),
             ("yields", self.yields),
@@ -75,7 +73,6 @@ impl RunStats {
             ("allocations", self.allocations),
             ("reuses", self.reuses),
             ("peak_objects", self.peak_objects),
-            ("peak_stack", self.peak_stack),
             ("tasks", self.tasks),
             ("parks", self.parks),
             ("dropped_failures", self.dropped_failures),
@@ -95,24 +92,15 @@ impl RunStats {
 pub struct Finished {
     pub stats: RunStats,
     pub exit: Option<i64>,
-    /// 方針が安全点で始めたタスクの切り替えの数。ネイティブのコードはこれをしないので、いつも0である
-    /// (docs/spec/scheduler.mdの「`RunStats`」)。
-    pub preemptions: u64,
     /// このrunが始めに作ったworkerの数。worker 0とメインのworkerは数えない
     /// (docs/spec/scheduler.mdの「runの手順」)。
     pub workers: usize,
-    /// この run がほかの worker に置いた `par` の右の子の数。どの worker の fork も数える
-    /// (docs/spec/scheduler.md の「`par` の fork と join」)。
-    pub placed: u64,
     /// この run が、`start` を実行した worker と違う worker に置いた `Async` のタスクの数
     /// (docs/spec/tasks.md の「`Async` のタスク」)。
     pub placed_tasks: u64,
     /// このrunが始めた固定したタスクの数。`Async.start_on_main`で始めたタスクと、固定したタスクが始めたタスクを
     /// 数える (docs/spec/tasks.mdの「`Async`のタスク」)。
     pub pinned_tasks: u64,
-    /// この run がほかの worker に置いた `compute` の仕事の数。どの worker の `fork_job` も数える
-    /// (docs/spec/scheduler.md の「`compute` の仕事」)。
-    pub placed_jobs: u64,
     /// runの外の待ちの印(`Run.holds`)を立てた回数と、下ろした回数。立てるのは`want_gui_raw`、下ろすのは回収、
     /// `abandon_raw`、作るときの誤りを返す`open_ui_raw`である。期間がつながる2つの`Gui.run`では1回立てて1回下ろす
     /// (docs/spec/native.mdの「GUIのPark」)。
@@ -134,12 +122,9 @@ impl Finished {
         Finished {
             stats: RunStats::default(),
             exit: None,
-            preemptions: 0,
             workers: 0,
-            placed: 0,
             placed_tasks: 0,
             pinned_tasks: 0,
-            placed_jobs: 0,
             holds_raised: 0,
             holds_lowered: 0,
             claims: 0,
@@ -149,14 +134,12 @@ impl Finished {
     }
 }
 
-/// スケジュールの方針の選び方。`RunConfig::with_sched`で選ぶ。`eml run`はいつも`Normal`で動く。
+/// スケジュールの方針の選び方。`RunConfig::with_sched`で選ぶ。`eml run`は既定の`InOrder`で動く。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Sched {
-    /// 自分からは切り替えない。起こしたタスクを列の後ろに入れ、メモリは監視のスレッドが見る。
-    Normal,
-    /// 自分からは切り替えない。起こしたタスクを列の先頭に入れ、メモリは集める地点が見る。
+    /// 準備のできた列の頭を取り、項の予算は切れない (docs/spec/scheduler.mdの「フック」)。
     #[default]
-    Sequential,
+    InOrder,
     /// seedで決まる擬似乱数で、切り替える安全点と次のタスクを選ぶ。
     Seeded(u64),
 }
@@ -166,7 +149,7 @@ impl Sched {
     pub fn seed(self) -> Option<u64> {
         match self {
             Sched::Seeded(seed) => Some(seed),
-            Sched::Normal | Sched::Sequential => None,
+            Sched::InOrder => None,
         }
     }
 }
@@ -192,7 +175,7 @@ pub struct RunConfig {
     /// 止める理由のビットは`Control::clear`でしか下りないので、`Control`を次の実行に使うのは、呼ぶ側がビットを下ろした
     /// 後である。終わりの欄は実行の始めに開くので、使い回しの妨げにならない。`clone`した設定は同じ`Control`を指す。
     pub control: Arc<Control>,
-    /// タスクを切り替える方針。既定は横取りしない `Sched::Sequential` である。
+    /// タスクを切り替える方針。既定は列の順に動かす`Sched::InOrder`である。
     pub sched: Sched,
     /// タイマーが使う時計。既定はすべてのタスクが待つときにだけ進む `Clock::Virtual` である。
     pub clock: Clock,
@@ -221,7 +204,7 @@ impl Default for RunConfig {
             debug_heap: false,
             load_only: false,
             control: Arc::new(Control::new(Limits::default())),
-            sched: Sched::Sequential,
+            sched: Sched::InOrder,
             clock: Clock::Virtual,
             doorbell: None,
             signals: Vec::new(),

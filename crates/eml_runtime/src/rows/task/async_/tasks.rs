@@ -154,7 +154,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリと、ゲートを開いて知らせて放す`cells`と核だけを使う
-        unsafe { ran(&stands, Sched::Sequential) };
+        unsafe { ran(&stands, Sched::InOrder) };
         assert_eq!(
             *resumed.lock().unwrap(),
             [(Word::imm(10), WOKE, Word::UNIT)]
@@ -181,7 +181,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリだけを使う
-        unsafe { ran(&stands, Sched::Sequential) };
+        unsafe { ran(&stands, Sched::InOrder) };
         assert_eq!(
             *resumed.lock().unwrap(),
             [(Word::imm(11), WOKE, Word::UNIT)]
@@ -210,7 +210,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリだけを使う
-        unsafe { ran(&stands, Sched::Sequential) };
+        unsafe { ran(&stands, Sched::InOrder) };
         assert_eq!(
             *resumed.lock().unwrap(),
             [
@@ -273,7 +273,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリと、自分のスコープを開いて閉じる`cells`だけを使う
-        unsafe { ran(&stands, Sched::Sequential) };
+        unsafe { ran(&stands, Sched::InOrder) };
         assert_eq!(
             *resumed.lock().unwrap(),
             [(Word::imm(12), WOKE, Word::UNIT)]
@@ -345,7 +345,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリと、channelを作って閉じる`cells`だけを使う
-        unsafe { ran(&stands, Sched::Sequential) };
+        unsafe { ran(&stands, Sched::InOrder) };
         assert_eq!(
             *resumed.lock().unwrap(),
             [
@@ -447,7 +447,7 @@ mod stands {
             &resumed,
         );
         // SAFETY: 代役は行のエントリと、仕事を出して取り出す`cells`だけを使う
-        unsafe { ran(&stands, Sched::Sequential) };
+        unsafe { ran(&stands, Sched::InOrder) };
         let token = tokens.lock().unwrap()[0];
         assert_eq!(
             *resumed.lock().unwrap(),
@@ -468,7 +468,7 @@ mod stands {
             &resumed,
         );
         // SAFETY: 上と同じ
-        unsafe { ran(&stands, Sched::Sequential) };
+        unsafe { ran(&stands, Sched::InOrder) };
         let token = tokens.lock().unwrap()[0];
         assert_eq!(
             *resumed.lock().unwrap(),
@@ -522,7 +522,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリと、仕事を出して取り出す`cells`だけを使う
-        unsafe { ran(&stands, Sched::Sequential) };
+        unsafe { ran(&stands, Sched::InOrder) };
         let answers = answers.lock().unwrap();
         let (last, goes) = answers.split_last().unwrap();
         assert_eq!(*last, 2, "the spent budget answers FAST_YIELD");
@@ -726,7 +726,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリだけを使う
-        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) }.unwrap();
+        let finished = unsafe { run_stands(&stands, 1, Sched::InOrder) }.unwrap();
         assert_eq!(finished.stats.shared_objects, 4);
         // 分かれた席でworkerが1つなら、メインのworkerは1で、固定しないタスクの持ち主は0である
         assert_eq!(placed.load(Ordering::SeqCst), 0);
@@ -804,7 +804,7 @@ mod stands {
             }),
         };
         // SAFETY: 呼ぶ側の約束
-        let finished = unsafe { run_stands(&stands, workers, Sched::Sequential) };
+        let finished = unsafe { run_stands(&stands, workers, Sched::InOrder) };
         let finished = finished.unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(stands.panicked(), Vec::<String>::new());
         drop(stands);
@@ -868,7 +868,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリだけを使う
-        unsafe { ran(&stands, Sched::Sequential) };
+        unsafe { ran(&stands, Sched::InOrder) };
         assert!(ended.load(Ordering::SeqCst));
     }
 
@@ -937,7 +937,7 @@ mod stands {
             |fault, message| seen.lock().unwrap().push((fault, message)),
         );
         // SAFETY: 代役は行のエントリだけを使う
-        unsafe { ran(&stands, Sched::Sequential) };
+        unsafe { ran(&stands, Sched::InOrder) };
         let seen = seen.lock().unwrap();
         let [(Some(Fault::Raised(raised)), None)] = &seen[..] else {
             panic!("the take raises an IO failure: {seen:?}");
@@ -957,7 +957,7 @@ mod stands {
             |fault, message| seen.lock().unwrap().push((fault, message)),
         );
         // SAFETY: 代役は行のエントリだけを使う
-        unsafe { ran(&stands, Sched::Sequential) };
+        unsafe { ran(&stands, Sched::InOrder) };
         let seen = seen.lock().unwrap();
         assert!(
             matches!(&seen[..], [(Some(Fault::Engine), Some(message))] if message == "boom"),
@@ -1105,7 +1105,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリだけを使う
-        unsafe { ran(&stands, Sched::Sequential) };
+        unsafe { ran(&stands, Sched::InOrder) };
         assert_eq!(*closed.lock().unwrap(), [true]);
         assert_eq!(
             *resumed.lock().unwrap(),
@@ -1151,7 +1151,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリだけを使う
-        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) }.unwrap();
+        let finished = unsafe { run_stands(&stands, 1, Sched::InOrder) }.unwrap();
         // 断った閉包は共有にしない
         assert_eq!(finished.stats.shared_objects, 0);
         let closed = (Word::UNIT, true, Some("the scope is closed".to_string()));
@@ -1189,7 +1189,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリだけを使う
-        unsafe { ran(&stands, Sched::Sequential) };
+        unsafe { ran(&stands, Sched::InOrder) };
         let seen = seen.lock().unwrap();
         let [(Some(Fault::Raised(raised)), None)] = &seen[..] else {
             panic!("leaving raises the first failure: {seen:?}");
@@ -1263,13 +1263,13 @@ mod stands {
         (std::mem::take(&mut *points.lock().unwrap()), resumed)
     }
 
-    /// `workers`個のworkerと`Sched::Sequential`で代役を流し、成功を確かめる。
+    /// `workers`個のworkerと`Sched::InOrder`で代役を流し、成功を確かめる。
     ///
     /// # Safety
     /// `ran`と同じ。
     unsafe fn ran_on(stands: &Stands<'_>, workers: usize) {
         // SAFETY: 呼ぶ側の約束
-        let finished = unsafe { run_stands(stands, workers, Sched::Sequential) };
+        let finished = unsafe { run_stands(stands, workers, Sched::InOrder) };
         assert!(finished.is_ok(), "{finished:?}");
     }
 
@@ -1357,7 +1357,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリだけを使う
-        unsafe { ran(&stands, Sched::Sequential) };
+        unsafe { ran(&stands, Sched::InOrder) };
         assert_eq!(*resumed.lock().unwrap(), [(Word::imm(24), CANCELLED)]);
     }
 
@@ -1411,7 +1411,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリだけを使う
-        unsafe { ran(&stands, Sched::Sequential) };
+        unsafe { ran(&stands, Sched::InOrder) };
         assert_eq!(*claims.lock().unwrap(), [(2, 1), (3, 0)]);
         assert_eq!(
             *resumed.lock().unwrap(),
@@ -1459,7 +1459,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリだけを使う
-        unsafe { ran(&stands, Sched::Sequential) };
+        unsafe { ran(&stands, Sched::InOrder) };
         assert_eq!(*points.lock().unwrap(), [1, 0, 1, 1]);
     }
 
@@ -1546,12 +1546,12 @@ mod stands {
     }
 
     /// `AsyncSpendBudget`は、タスクの予算が切れたときと、エントリが使った項の予算が切れたときに真を答える。方針の
-    /// 予算が切れない`Sequential`では、タスクの予算の128回目で真を答え、操作の待ちでない再開がタスクの予算を戻す。
+    /// 予算が切れない`InOrder`では、タスクの予算の128回目で真を答え、操作の待ちでない再開がタスクの予算を戻す。
     /// seedの方針は1つ目の項に128より短い予算を引くので、それより前に真を答える (docs/spec/native.mdの「タスク」、
     /// docs/spec/stdlib.mdの「操作の予算」)。
     #[test]
     fn the_spend_budget_row_answers_the_item_budget() {
-        assert_eq!(spending(Sched::Sequential), (128, 0));
+        assert_eq!(spending(Sched::InOrder), (128, 0));
         let (first, _) = spending(Sched::Seeded(1));
         assert!(first < 128, "{first}");
     }
@@ -1573,7 +1573,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリだけを使う
-        let error = unsafe { run_stands(&stands, 1, Sched::Sequential) }.unwrap_err();
+        let error = unsafe { run_stands(&stands, 1, Sched::InOrder) }.unwrap_err();
         assert_eq!(error, RuntimeError::Deadlock);
         assert_eq!(
             error.to_string(),
@@ -1655,7 +1655,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリだけを使う
-        let finished = unsafe { run_stands(&stands, workers, Sched::Sequential) }.unwrap();
+        let finished = unsafe { run_stands(&stands, workers, Sched::InOrder) }.unwrap();
         drop(stands);
         let mut ran = ran.into_inner().unwrap();
         ran.sort();

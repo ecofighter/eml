@@ -238,7 +238,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリと、項の`Ctx`の語を作って読むことだけをする
-        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
+        let finished = unsafe { run_stands(&stands, 1, Sched::InOrder) };
         assert!(finished.is_ok(), "{finished:?}");
         let quoted = format!("`{path_text}`");
         let seen: Vec<String> = seen
@@ -277,7 +277,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリと、項の`Ctx`の語を作ることだけをする
-        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
+        let finished = unsafe { run_stands(&stands, 1, Sched::InOrder) };
         assert!(finished.is_ok(), "{finished:?}");
         match raised.lock().unwrap().take() {
             Some(Fault::Raised(raised)) => {
@@ -402,7 +402,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリと、仮想のネットワークの端を作る`cells`だけを使う
-        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
+        let finished = unsafe { run_stands(&stands, 1, Sched::InOrder) };
         assert!(finished.is_ok(), "{finished:?}");
         let t = token.load(Ordering::SeqCst);
         assert_eq!(*resumed.lock().unwrap(), [(Word::imm(1), WOKE, t, 1)]);
@@ -460,7 +460,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリと、仮想のネットワークの端を作る`cells`だけを使う
-        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
+        let finished = unsafe { run_stands(&stands, 1, Sched::InOrder) };
         assert!(finished.is_ok(), "{finished:?}");
         assert_eq!(*resumed.lock().unwrap(), [(Word::imm(1), CANCELLED, true)]);
     }
@@ -510,7 +510,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリと、仮想のネットワークの端を作る`cells`だけを使う
-        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
+        let finished = unsafe { run_stands(&stands, 1, Sched::InOrder) };
         assert_eq!(finished.map(|f| f.exit), Ok(Some(3)));
         assert_eq!(stands.panicked(), Vec::<String>::new());
     }

@@ -59,15 +59,12 @@ fn with_debug_heap_sets_the_flag() {
 }
 
 #[test]
-fn the_default_sched_is_sequential() {
-    assert_eq!(RunConfig::default().sched, Sched::Sequential);
-    assert_eq!(Sched::default(), Sched::Sequential);
+fn the_default_sched_is_in_order() {
+    assert_eq!(RunConfig::default().sched, Sched::InOrder);
+    assert_eq!(Sched::default(), Sched::InOrder);
     let config = RunConfig::default().with_sched(Sched::Seeded(3));
     assert_eq!(config.sched, Sched::Seeded(3));
-    assert_eq!(
-        config.with_sched(Sched::Sequential).sched,
-        Sched::Sequential
-    );
+    assert_eq!(config.with_sched(Sched::InOrder).sched, Sched::InOrder);
 }
 
 /// ライブラリの既定の時計は、すべてのタスクが待つときにだけ進む仮想の時計である (docs/spec/io.mdの「時計と driver」)。

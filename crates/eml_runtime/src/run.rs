@@ -546,12 +546,9 @@ fn finished<M: Mode>(retired: &[Retired<M>], exit: Option<i64>, counts: Counts) 
     Finished {
         stats,
         exit,
-        preemptions: 0,
         workers: counts.workers as usize,
-        placed: 0,
         placed_tasks: counts.placed_tasks,
         pinned_tasks: counts.pinned_tasks,
-        placed_jobs: 0,
         holds_raised: counts.holds_raised,
         holds_lowered: counts.holds_lowered,
         claims: counts.claims,
@@ -591,7 +588,6 @@ fn fold(
         allocations,
         reuses,
         peak_objects,
-        peak_stack,
         tasks,
         parks,
         dropped_failures,
@@ -626,7 +622,6 @@ fn fold(
     c(&mut stats.channels_swept, channels_swept);
     c(&mut stats.completions, completions);
     stats.peak_objects = peak(stats.peak_objects, peak_objects);
-    stats.peak_stack = peak(stats.peak_stack, peak_stack);
 }
 
 /// `settle`の中でだけ起こる、表の行と、ほかのworkerのヒープの漏れ (docs/spec/native.mdの「実行の始めと終わり」)。
@@ -1224,7 +1219,7 @@ mod end {
             job: Stand::idle(),
         };
         // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値だけを渡す
-        let finished = unsafe { run_stands(&stands, 1, eml_sched::config::Sched::Sequential) };
+        let finished = unsafe { run_stands(&stands, 1, eml_sched::config::Sched::InOrder) };
         assert_eq!(finished, Err(super::internal("a task is left at the end")));
     }
 
@@ -1253,7 +1248,7 @@ mod end {
             job: Stand::idle(),
         };
         // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値だけを渡す
-        let finished = unsafe { run_stands(&stands, 2, eml_sched::config::Sched::Sequential) };
+        let finished = unsafe { run_stands(&stands, 2, eml_sched::config::Sched::InOrder) };
         assert_eq!(finished, Err(super::internal("a task is left at the end")));
         assert_eq!(stands.panicked(), Vec::<String>::new());
     }

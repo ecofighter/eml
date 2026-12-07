@@ -79,7 +79,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリと`Gate`だけを使う
-        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) }.unwrap();
+        let finished = unsafe { run_stands(&stands, 1, Sched::InOrder) }.unwrap();
         assert_eq!(*seen.lock().unwrap(), [(false, false, true, true, false)]);
         assert_eq!((finished.holds_raised, finished.holds_lowered), (1, 1));
     }
@@ -141,7 +141,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリと`Gate`だけを使う
-        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
+        let finished = unsafe { run_stands(&stands, 1, Sched::InOrder) };
         assert!(finished.is_ok(), "{finished:?}");
         assert_eq!(
             *seen.lock().unwrap(),
@@ -182,7 +182,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリと`Gate`だけを使う
-        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
+        let finished = unsafe { run_stands(&stands, 1, Sched::InOrder) };
         assert_eq!(
             finished,
             Err(RuntimeError::Fault {

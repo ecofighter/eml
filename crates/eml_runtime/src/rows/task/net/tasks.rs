@@ -257,7 +257,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリと、根を開いてタスクを置く補助と、項の`Ctx`の語を作って読むことだけをする
-        let finished = unsafe { run_stands(&stands, workers, Sched::Sequential) };
+        let finished = unsafe { run_stands(&stands, workers, Sched::InOrder) };
         let finished = finished.unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(finished.stats.shared_objects, 0);
         let seen = std::mem::take(&mut *seen.lock().unwrap());
@@ -333,7 +333,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリと、根を開いてタスクを置く補助と、項の`Ctx`の語を作ることだけをする
-        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
+        let finished = unsafe { run_stands(&stands, 1, Sched::InOrder) };
         assert!(finished.is_ok(), "{finished:?}");
         let raised = std::mem::take(&mut *raised.lock().unwrap());
         assert_eq!(raised.len(), 2, "{raised:?}");

@@ -389,9 +389,9 @@ runは、どの道でも同じように終わる。成功、`exit`、どれか�
 
 ## `RunStats`
 
-runは、成功すると`Finished { stats, exit, preemptions, workers, placed, placed_tasks, pinned_tasks, placed_jobs, claims, join_waits, reorders }`を返す。`stats`は下の`RunStats`で、`exit`は`exit`で終わったときの終了コード (`Option<i64>`。終わりの欄から読む。「runの終わり」)、`workers`はそのrunが始めに作ったworkerの数 (メインのworkerは数えない)、`placed_tasks`はほかのworkerに置いた`Async`のタスクの数、`pinned_tasks`は固定して始めたタスクの数 ([タスク](tasks.md)の「`Async`のタスク」) である。ほかの欄の意味は「runの手順」の`counts`にある。`preemptions`、`placed`、`placed_jobs`はいつも0である。
+runは、成功すると`Finished { stats, exit, workers, placed_tasks, pinned_tasks, holds_raised, holds_lowered, claims, join_waits, reorders }`を返す。`stats`は下の`RunStats`で、`exit`は`exit`で終わったときの終了コード (`Option<i64>`。終わりの欄から読む。「runの終わり」)、`workers`はそのrunが始めに作ったworkerの数 (メインのworkerは数えない)、`placed_tasks`はほかのworkerに置いた`Async`のタスクの数、`pinned_tasks`は固定して始めたタスクの数 ([タスク](tasks.md)の「`Async`のタスク」) である。ほかの欄の意味は「runの手順」の`counts`にある。
 
-`RunStats`は、実行の仕事の回数と、同時に生きていたヒープの物体の数の最大である。検査モードだけで数え、速いモードの欄は0のままである。実行時エラーとリークのときは返さない。欄は次の23で、`peak_objects`と`peak_stack`以外が仕事の回数である。
+`RunStats`は、実行の仕事の回数と、同時に生きていたヒープの物体の数の最大である。検査モードだけで数え、速いモードの欄は0のままである。実行時エラーとリークのときは返さない。欄は次の22で、`peak_objects`以外が仕事の回数である。
 
 - `evidence_steps`: 節の呼び出しの`ev_lookup`、中断の届け先を探す`ev_find`、`evv_mask`がたどった`evv`の節点の数。今有効なhandlerの数で決まり、呼び出しの深さにはよらない。検査モードの`evv_mask`は、合うevidenceが足りずに誤りを返したときは数えない ([オブジェクトモデル](object-model.md)の「速いモードと検査モード」)。出どころは`Ctx`の`CtxStats`である
 - `yields`: `yield_to` を実行した回数。すぐに再開する操作は yield しないので数えない。中断 (`yield_abort` と `exit`) は yield でないので数えない。出どころは `CtxStats` である
@@ -405,7 +405,6 @@ runは、成功すると`Finished { stats, exit, preemptions, workers, placed, p
 - `allocations`: ヒープが物体を確保した回数。検査モードで数える `Heap` の `Stats` の `allocations` を写す ([オブジェクトモデル](object-model.md) の「仕事の回数」)。速いモードは数えず 0 である。回復の確保は数えない。worker `k` (`k` ≥ 1) のヒープが `Ctx` を作るときに確保するダミーの物体も数えない (下の、worker が複数ある run の段落)。
 - `reuses`: tokenを受ける`con`が、空でないtokenの箱を使った回数。空のtokenで確保した`con`は数えず、その確保は`allocations`に入る。検査モードのコードが数える
 - `peak_objects`: 同時に生きていたヒープの物体の数の最大 (`Heap` の `Stats` の `peak_live`)。ヒープごとのダミーの物体を1つ含む。フレームはスタックにあり、凍結した領域の物体も数えないので、どちらも含まない
-- `peak_stack`: ネイティブのコードでは0である。深さの上限は語の数でなくworkerのスタックで、スタックの語を数えないためである ([ネイティブの実行系](native.md)の「安全点」)
 - `tasks`: `Async`のタスクのセルを作った回数。`Async`をrowに持つ`main`と入力の根のタスクも数える。登録表の`start`が数える([タスク](tasks.md)の「`Async`のタスク」)
 - `parks`: `Async` の待ち (`await`)、`yield_now`、`sleep_ms`、`drain_within`、channel の待ち、driver の操作の待ち、シグナルの待ち、`compute` の回数。相手がもう終わっていて、すぐ再開する待ちも数える。`compute` は1回につき仕事のセルへの `park` を1つ数え、`tasks` は数えない。driver の操作の待ちは `io_wait` と `io_wait_until` の呼び出しの数で、操作が終わっていて継続を渡さずに続けた待ち (速い道) も1つずつ数える。予算を使い切って `reschedule` で譲る待ちは、その `ready` が1つ数え、譲らずに続ける待ちは `op_ready` が数える。ほかの待ちは継続をランタイムに渡した回数である。登録表の `park`、`ready`、`park_time`、`park_drain`、`park_send`、`park_recv`、`park_io`、`park_io_until`、`park_signal` と、続けると答えた `op_ready` が数える
 - `dropped_failures`: スコープの最初の失敗より後に終わった、失敗したタスクと失敗した`scope`の本体の数。失敗の原因の数ではない。スコープは最初の失敗だけを`root`か`scope`に返すので、残りの失敗は捨てられる。`await`が捕まえずに起こし直した失敗は、それを待ったタスクの失敗になるので、数える。登録表の`finish`と`fail_scope`が数える
@@ -436,9 +435,9 @@ driverの操作を使うrunでは、仕事の回数 (`evidence_steps`、`yields`
 
 回復 ([オブジェクトモデル](object-model.md)の「回復」) の仕事 (写すための確保と`dup`) は数えない。回復はヒープを入れ替えるので、エンジンは、捨てる古いヒープが実行でした仕事を積算に足し、新しいヒープが写すためにした仕事を起点にして引く。`peak_objects`は、積算の最大と新しいヒープの最大の大きい方である。写している間の、古いヒープと新しいヒープを合わせた物体の数は数えない。
 
-workerが複数あるrunでは、`RunStats`はrunが作ったすべてのworkerの合算である。`Ctx`とヒープの回数はworker 0と、抜けたworkerがworker 0に返した値をすべて足し、登録表の回数はrunに1つの登録表が数えたものをそのまま使う。`peak_objects`は最大を取る。分かれたrunのメインのworkerのヒープも、worker 1..N-1のヒープと同じく畳み込む。worker `k` (`k` ≥ 1) のヒープが`Ctx`を作るときに確保するダミーの物体は実行の仕事ではないので、`allocations`に入れない。こうして、スケジュールによらない欄 (上) は、workerの数によらずworkerが1つのrunと同じになる。`Finished`の`preemptions`、`workers`、`placed`、`placed_tasks`、`placed_jobs`は`RunStats`の欄ではなく、`--stats`にも出さない。
+workerが複数あるrunでは、`RunStats`はrunが作ったすべてのworkerの合算である。`Ctx`とヒープの回数はworker 0と、抜けたworkerがworker 0に返した値をすべて足し、登録表の回数はrunに1つの登録表が数えたものをそのまま使う。`peak_objects`は最大を取る。分かれたrunのメインのworkerのヒープも、worker 1..N-1のヒープと同じく畳み込む。worker `k` (`k` ≥ 1) のヒープが`Ctx`を作るときに確保するダミーの物体は実行の仕事ではないので、`allocations`に入れない。こうして、スケジュールによらない欄 (上) は、workerの数によらずworkerが1つのrunと同じになる。`Finished`の`stats`のほかの欄は`RunStats`の欄ではなく、`--stats`にも出さない。
 
-どの回数も時間ではなく、仕事か物体か語を数える。そのため、2乗の時間にならないことと、ループがフレームを積まないことを、ふだんのテストで確かめられる ([テスト戦略](../implementation/testing.md)の「性能のテスト」)。
+どの回数も時間ではなく、仕事か物体を数える。そのため、2乗の時間にならないことと、ループが物体を溜めないことを、ふだんのテストで確かめられる ([テスト戦略](../implementation/testing.md)の「性能のテスト」)。
 
 ## lockの順位
 
@@ -457,7 +456,7 @@ workerが複数あるrunでは、`RunStats`はrunが作ったすべてのworker�
 
 `Policy::at(&self, worker, point)`は、その地点を行うworkerが、行う前に、lockを持たずに呼ぶ。`Point::Kernel(label)`は`eml_steps`のカーネルの手順か効果 (`eml_steps::Label`) で、それを行うインタプリタの頭にある1つの文が知らせる。`Point::Shell(point)`は、どのカーネルも決めない、シェルの4つの地点の1つである。`JoinWait` (`wait_join`が待つ前)、`Submit` (hostが操作を自分のdriverに出す前)、`HandBack` (hostが完了を持ち主に渡すために`cells`を呼ぶ前)、`Leave` (workerの最後の`wake_all`の前) である。ループは自分の手順を、空きの手順と判定は自分の効果を知らせ、シェルは4つの地点をすべて知らせる。
 
-`at`は、スケジューラが読むものを何も決めない。テストは、`at`の中でworkerを止めて、交互の順を強いる。方針の`pick`と`budget`は、次の項と項の予算を決める (「workerのループ」「操作の予算」)。方針は`Sched`の値で選ぶ。`Normal`、`Sequential` (既定)、`Seeded(seed)`の3つで、`Copy`である。`RunConfig::with_sched`で渡す。`eml run`はいつも`Normal`で動き、CLIでほかの方針は選べない。`Sequential`と`Seeded`は、決定的なテストのための方針である。ライブラリの既定 (`Sched::default()`、`RunConfig::default()`) を`Sequential`にするのは、`RunStats`とベンチの数を時間に依らないものにするためである。`Sched::Normal`と`Sched::Sequential`はどちらも`InOrder`を選び、それは頭を選び、その予算は切れない。`Sched::Seeded(seed)`は`Seeded`を選ぶ。worker `k`の擬似乱数の列は`splitmix64(seed ^ k)`から始まるsplitmix64で、メインのworkerの`k`はNである。`Standard::of(sched, k)`は、`sched`がworker `k`のために選ぶ方針を作る。
+`at`は、スケジューラが読むものを何も決めない。テストは、`at`の中でworkerを止めて、交互の順を強いる。方針の`pick`と`budget`は、次の項と項の予算を決める (「workerのループ」「操作の予算」)。方針は`Sched`の値で選ぶ。`InOrder` (既定)と`Seeded(seed)`の2つで、`Copy`である。`RunConfig::with_sched`で渡す。`eml run`はいつも既定の`InOrder`で動き、CLIでほかの方針は選べない。`Seeded`は、決定的なテストのための方針である。`Sched::InOrder`は`InOrder`を選び、それは頭を選び、その予算は切れない。`Sched::Seeded(seed)`は`Seeded`を選ぶ。worker `k`の擬似乱数の列は`splitmix64(seed ^ k)`から始まるsplitmix64で、メインのworkerの`k`はNである。`Standard::of(sched, k)`は、`sched`がworker `k`のために選ぶ方針を作る。
 
 `Signs`は各workerのフックの値を自分の`Arc`に持つので、runの後もそれを持つ読み手が届くのは、workerごとのアトミックな値だけで、ヒープの語には届かない。`WorkerCore::signs`がそれを返す。`current`は、エントリが動いているタスクのセルの番号の即値、仕事の項では`JOB_TAG`と仕事を取った一覧のworkerの番号の和、どちらでもなければ`NO_CELL`で、項を開くときと閉じるときに書く。phase (`Phase`) は、項を開いてから`Run`、workerが空きの手順を動かす間 (worker 0では判定も含む) は`Idle`、その後でまた`Run`である。workerが`wait_join`で待つ間、phaseは`Join`である。メインのworkerのphaseは、`Park`で待ち、`Pending::run`の中にいない間は`Park`である。`Phase::Io`は宣言してあり、このスケジューラは書かない。空きの手順の間にdriverの中で眠るworkerは、`Idle`を示す。スタックの範囲は、workerのスタックの組`(base, top)`である。エンジンはそのworkerのスレッドでスタックを測ったときに、`WorkerCore::set_stack`で1回だけ書く。それまで`Signs::stack(k)`は`None`を返し、エンジンが測らないworkerでは、runの間ずっと`None`である。書き手は`top`を最後に`Release`で書き、読み手は`top`を先に`Acquire`で読むので、`top`が見えれば一緒に書いた`base`も見える。スケジューラのどれも、これらの値を読まない。
 

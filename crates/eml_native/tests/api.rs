@@ -56,7 +56,7 @@ main () = Async.sleep_ms 100000
     let control = Arc::new(Control::new(Limits::default()));
     let config = RunConfig::default()
         .with_clock(Clock::Real)
-        .with_sched(Sched::Sequential)
+        .with_sched(Sched::InOrder)
         .with_control(Arc::clone(&control));
     let interrupter = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(20));
@@ -93,7 +93,7 @@ main () = Async.sleep_ms 100000
             .with_debug_heap(true)
             .with_control(Arc::clone(&control))
             .with_clock(Clock::Real)
-            .with_sched(Sched::Sequential)
+            .with_sched(Sched::InOrder)
             .with_doorbell(Arc::clone(&doorbell));
         std::thread::spawn(move || {
             let host = capture().into_ref();

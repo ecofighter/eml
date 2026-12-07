@@ -317,7 +317,7 @@ fn assert_fast_mode_agrees(
     marks: &Marks,
     checked: &Ran,
 ) {
-    let fast = execute_in(program, path, root, marks, false, Sched::Normal, 1);
+    let fast = execute_in(program, path, root, marks, false, Sched::InOrder, 1);
     assert_agrees(suffix, "the fast mode", &fast, checked, Compare::Nothing);
 }
 
@@ -331,8 +331,8 @@ const SEEDS: [u64; 2] = [1, 2026];
 /// `par/` と `async/` を流す worker の数と方針。スナップショットと比べるのは N = 1 の run で、これらの run はその
 /// 結果と比べる (docs/implementation/testing.mdの「workerとseed」)。
 const WORKER_RUNS: [(&str, &[(usize, Sched)]); 2] = [
-    ("par/", &[(2, Sched::Sequential), (8, Sched::Sequential)]),
-    ("async/", &[(2, Sched::Sequential), (8, Sched::Sequential)]),
+    ("par/", &[(2, Sched::InOrder), (8, Sched::InOrder)]),
+    ("async/", &[(2, Sched::InOrder), (8, Sched::InOrder)]),
 ];
 
 /// 分類 `suffix` の worker の run。
@@ -600,12 +600,9 @@ fn stats_are_compared_by_cancellations_and_channels() {
             Finished {
                 stats,
                 exit: None,
-                preemptions: 1,
                 workers: 0,
-                placed: 0,
                 placed_tasks: 0,
                 pinned_tasks: 0,
-                placed_jobs: 0,
                 holds_raised: 0,
                 holds_lowered: 0,
                 claims: 0,
@@ -653,12 +650,9 @@ fn stats_of_driver_runs_are_compared_without_the_work_counts() {
             finished: Some(Finished {
                 stats,
                 exit: None,
-                preemptions: 1,
                 workers: 0,
-                placed: 0,
                 placed_tasks: 0,
                 pinned_tasks: 0,
-                placed_jobs: 0,
                 holds_raised: 0,
                 holds_lowered: 0,
                 claims: 0,
@@ -779,7 +773,7 @@ fn run_file(path: &Path, marks: &Marks) {
     };
     extra_runs(&suffix, marks);
     let (program, root, diagnostics) = compile(path, &suffix);
-    let ran = execute_in(&program, path, &root, marks, true, Sched::Sequential, 1);
+    let ran = execute_in(&program, path, &root, marks, true, Sched::InOrder, 1);
     assert!(ran.result.is_ok(), "{:?}\n{diagnostics}", ran.result);
     let (stdout, stderr, written) = (&ran.stdout, &ran.stderr, &ran.written);
     let exit = match ran.result {
@@ -828,7 +822,7 @@ fn run_fail_file(path: &Path, marks: &Marks) -> Option<String> {
     };
     extra_runs(&suffix, marks);
     let (program, root, diagnostics) = compile(path, &suffix);
-    let ran = execute_in(&program, path, &root, marks, true, Sched::Sequential, 1);
+    let ran = execute_in(&program, path, &root, marks, true, Sched::InOrder, 1);
     let Err(error) = &ran.result else {
         panic!("expected a runtime error");
     };
@@ -871,7 +865,7 @@ fn extra_entries(
             return;
         }
         let (program, root, _) = compile(path, &suffix);
-        let checked = execute_in(&program, path, &root, marks, true, Sched::Sequential, 1);
+        let checked = execute_in(&program, path, &root, marks, true, Sched::InOrder, 1);
         match &checked.result {
             Ok(_) => assert!(top == "run", "expected a runtime error"),
             Err(error) => {
@@ -1025,7 +1019,7 @@ fn a_seed_reorders_two_ready_tasks() {
         let finished = ran.finished.expect("the run finishes");
         (ran.stdout, finished.reorders)
     };
-    assert_eq!(run(Sched::Sequential), ("a\nb\n".to_string(), 0));
+    assert_eq!(run(Sched::InOrder), ("a\nb\n".to_string(), 0));
     let mut swapped = 0;
     for seed in 0..8 {
         let (stdout, reorders) = run(Sched::Seeded(seed));
@@ -1104,11 +1098,11 @@ fn workers_runs_cover_par_and_async() {
     assert!(!workers_run("tls/x.em", false));
     assert_eq!(
         worker_runs("par/x.em"),
-        [(2, Sched::Sequential), (8, Sched::Sequential)]
+        [(2, Sched::InOrder), (8, Sched::InOrder)]
     );
     assert_eq!(
         worker_runs("async/x.em"),
-        [(2, Sched::Sequential), (8, Sched::Sequential)]
+        [(2, Sched::InOrder), (8, Sched::InOrder)]
     );
     assert!(worker_runs("io/x.em").is_empty());
 }
@@ -1125,7 +1119,7 @@ fn extra_runs_cover_par_and_async() {
         real_clock: true,
         ..Marks::default()
     };
-    let workers = [(2, Sched::Sequential), (8, Sched::Sequential)];
+    let workers = [(2, Sched::InOrder), (8, Sched::InOrder)];
     let seeds = [(1, Sched::Seeded(1)), (1, Sched::Seeded(2026))];
     assert_eq!(workers_runs_of("par/x.em", &none), workers);
     assert_eq!(workers_runs_of("async/x.em", &none), workers);
@@ -1442,7 +1436,7 @@ fn an_async_file_that_places_no_task_fails() {
         &root,
         &Marks::default(),
         true,
-        Sched::Sequential,
+        Sched::InOrder,
         1,
     );
     assert_workers_agree(
@@ -1651,7 +1645,7 @@ fn the_stack_mark_sets_the_stack() {
         stack: Some(256 << 10),
         ..Marks::default()
     };
-    let ran = execute_in(&program, &path, &root, &limited, true, Sched::Sequential, 1);
+    let ran = execute_in(&program, &path, &root, &limited, true, Sched::InOrder, 1);
     assert!(ran.result.is_err(), "the mark did not lower the stack");
     let free = execute_in(
         &program,
@@ -1659,7 +1653,7 @@ fn the_stack_mark_sets_the_stack() {
         &root,
         &Marks::default(),
         true,
-        Sched::Sequential,
+        Sched::InOrder,
         1,
     );
     assert!(free.result.is_ok(), "{:?}", free.result);
@@ -1727,15 +1721,7 @@ fn the_max_bytes_mark_sets_the_limit() {
         max_bytes: Some(8 << 20),
         ..Marks::default()
     };
-    let ran = execute_in(
-        &program,
-        &path,
-        &root,
-        &limited,
-        false,
-        Sched::Sequential,
-        1,
-    );
+    let ran = execute_in(&program, &path, &root, &limited, false, Sched::InOrder, 1);
     assert!(ran.result.is_err(), "the mark did not lower the hard limit");
     let free = execute_in(
         &program,
@@ -1743,7 +1729,7 @@ fn the_max_bytes_mark_sets_the_limit() {
         &root,
         &Marks::default(),
         false,
-        Sched::Sequential,
+        Sched::InOrder,
         1,
     );
     assert!(free.result.is_ok(), "{:?}", free.result);
@@ -1912,7 +1898,7 @@ mod stress {
                     &root,
                     marks,
                     debug_heap,
-                    Sched::Sequential,
+                    Sched::InOrder,
                     workers,
                 )
             };

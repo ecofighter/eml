@@ -227,7 +227,7 @@ mod root {
             Ok::<(), Halt>(())
         };
         let scripts = Scripts::new(
-            |_| Standard::of(Sched::Sequential, 0),
+            |_| Standard::of(Sched::InOrder, 0),
             vec![Box::new(enter) as Box<_>],
         );
         let config = RunConfig::default();
@@ -411,7 +411,7 @@ mod root {
             Ok::<(), Halt>(())
         };
         let scripts = Scripts::new(
-            |_| Standard::of(Sched::Sequential, 0),
+            |_| Standard::of(Sched::InOrder, 0),
             vec![Box::new(enter) as Box<_>],
         );
         let config = RunConfig::default();
@@ -537,7 +537,7 @@ mod root {
             Ok::<(), Halt>(())
         };
         let scripts = Scripts::new(
-            |_| Standard::of(Sched::Sequential, 0),
+            |_| Standard::of(Sched::InOrder, 0),
             vec![Box::new(enter) as Box<_>],
         );
         let config = RunConfig::default();

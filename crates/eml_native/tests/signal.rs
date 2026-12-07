@@ -33,7 +33,7 @@ main () = Async.sleep_ms 2000
     control.defer(Control::TERMINATE);
     let config = RunConfig::default()
         .with_clock(Clock::Real)
-        .with_sched(Sched::Normal)
+        .with_sched(Sched::InOrder)
         .with_control(Arc::clone(&control));
     // 番犬は失敗の条件にだけ使う。割り込みで止まれば、下の検査が落ちる
     let (done, finished) = mpsc::channel::<()>();
@@ -197,7 +197,7 @@ main () =
     println \"got\")
   Async.await t
 ";
-    for sched in [Sched::Sequential, Sched::Normal, Sched::Seeded(1)] {
+    for sched in [Sched::InOrder, Sched::Seeded(1)] {
         let run = run_real(src, sched, Vec::new(), terminate_when_watched);
         assert!(run.poked, "{sched:?}: no task waited");
         assert!(run.result.is_ok(), "{sched:?}: {:?}", run.result);
@@ -226,7 +226,7 @@ main () =
         thread::sleep(Duration::from_millis(20));
         terminate_when_watched(control, doorbell)
     }
-    let run = run_real(src, Sched::Sequential, Vec::new(), poke);
+    let run = run_real(src, Sched::InOrder, Vec::new(), poke);
     assert!(run.poked, "no task waited");
     assert!(run.result.is_ok(), "{:?}", run.result);
     assert_eq!(run.stdout, "got\n");
@@ -246,7 +246,7 @@ main () = Async.sleep_ms 2000
         at_ms: 5,
         signal: Signal::Terminate,
     }];
-    let run = run_real(src, Sched::Sequential, signals, no_poke);
+    let run = run_real(src, Sched::InOrder, signals, no_poke);
     let error = run.result.unwrap_err();
     assert!(error.terminated(), "{error:?}");
     assert!(run.elapsed >= Duration::from_millis(5), "{:?}", run.elapsed);
@@ -314,7 +314,7 @@ main () =
       println (show (a + b)))
     Async.await t)
 ";
-    for sched in [Sched::Sequential, Sched::Normal, Sched::Seeded(1)] {
+    for sched in [Sched::InOrder, Sched::Seeded(1)] {
         let run = run_real_on(2, src, sched, Vec::new(), terminate_when_watched);
         assert!(run.poked, "{sched:?}: no task waited");
         assert!(run.result.is_ok(), "{sched:?}: {:?}", run.result);
@@ -337,7 +337,7 @@ main () =
     println \"got\")
   Async.await t
 ";
-    for sched in [Sched::Sequential, Sched::Normal, Sched::Seeded(1)] {
+    for sched in [Sched::InOrder, Sched::Seeded(1)] {
         let run = run_real_on(2, src, sched, Vec::new(), terminate_when_watched);
         assert!(run.poked, "{sched:?}: no task waited");
         let finished = run
@@ -393,7 +393,7 @@ main () =
             doorbell.ring();
             true
         }
-        let run = run_real_on(2, src, Sched::Sequential, Vec::new(), poke);
+        let run = run_real_on(2, src, Sched::InOrder, Vec::new(), poke);
         assert!(run.poked, "the signal was not collected");
         let error = run.result.unwrap_err();
         assert!(error.terminated(), "{error:?}");
@@ -421,7 +421,7 @@ main () =
             doorbell.ring();
             true
         }
-        let run = run_real_on(2, src, Sched::Sequential, Vec::new(), poke);
+        let run = run_real_on(2, src, Sched::InOrder, Vec::new(), poke);
         let error = run.result.unwrap_err();
         assert!(error.interrupted(), "{error:?}");
     }
@@ -446,32 +446,26 @@ main () =
     Async.spawn (fn () -> println (show (grow [])))
     Async.sleep_ms 20000)
 ";
-        for sched in [Sched::Sequential, Sched::Normal] {
-            let limits = Limits {
-                workers: 2,
-                max_bytes: 0x10_0000,
-                ..Limits::default()
-            };
-            let run = run_real_with(limits, src, sched, Vec::new(), no_poke);
-            // 止めるビットを読んだworkerが自分の位置で誤りを作るので、関数の名前は確かめない
-            let error = run.result.unwrap_err();
-            assert!(
-                matches!(
-                    error,
-                    RuntimeError::Fault {
-                        fault: RunFault::Stopped(Stop::MemoryLimit),
-                        ..
-                    }
-                ),
-                "{sched:?}: {error:?}"
-            );
-            // 10秒は期限の20秒より十分短い。TSanの下では、JITのコンパイルを含めてrunが1秒を超えることがあるので、
-            // 上限には余裕を持たせる
-            assert!(
-                run.elapsed < Duration::from_secs(10),
-                "{sched:?}: {:?}",
-                run.elapsed
-            );
-        }
+        let limits = Limits {
+            workers: 2,
+            max_bytes: 0x10_0000,
+            ..Limits::default()
+        };
+        let run = run_real_with(limits, src, Sched::InOrder, Vec::new(), no_poke);
+        // 止めるビットを読んだworkerが自分の位置で誤りを作るので、関数の名前は確かめない
+        let error = run.result.unwrap_err();
+        assert!(
+            matches!(
+                error,
+                RuntimeError::Fault {
+                    fault: RunFault::Stopped(Stop::MemoryLimit),
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+        // 10秒は期限の20秒より十分短い。TSanの下では、JITのコンパイルを含めてrunが1秒を超えることがあるので、
+        // 上限には余裕を持たせる
+        assert!(run.elapsed < Duration::from_secs(10), "{:?}", run.elapsed);
     }
 }

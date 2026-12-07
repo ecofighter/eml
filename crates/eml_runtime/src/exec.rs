@@ -1115,7 +1115,7 @@ pub(crate) mod tasks {
         }
     }
 
-    /// `run_stands`と同じだが、方針は`Sched::Sequential`で、スタックの大きさと`IO`の番号は`room`のものである。
+    /// `run_stands`と同じだが、方針は`Sched::InOrder`で、スタックの大きさと`IO`の番号は`room`のものである。
     ///
     /// # Safety
     /// `run_stands`と同じ。
@@ -1131,7 +1131,7 @@ pub(crate) mod tasks {
                 stands.doors(),
                 unit_result(),
                 workers,
-                Sched::Sequential,
+                Sched::InOrder,
                 room,
             )
         }
@@ -1346,7 +1346,7 @@ pub(crate) mod tasks {
             job: Stand::idle(),
         };
         // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値か自分が作った物体だけを渡す
-        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
+        let finished = unsafe { run_stands(&stands, 1, Sched::InOrder) };
         assert_eq!(*released.lock().unwrap(), [(Ok(true), true)]);
         assert!(finished.is_ok(), "{finished:?}");
     }
@@ -1384,7 +1384,7 @@ pub(crate) mod tasks {
             job: Stand::idle(),
         };
         // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値か自分が作った物体だけを渡す
-        let finished = unsafe { run_stands(&stands, 2, Sched::Sequential) };
+        let finished = unsafe { run_stands(&stands, 2, Sched::InOrder) };
         assert_eq!(*released.lock().unwrap(), [(1, Ok(true), true)]);
         assert!(finished.is_ok(), "{finished:?}");
     }
@@ -1426,7 +1426,7 @@ pub(crate) mod tasks {
             job: Stand::idle(),
         };
         // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値か自分が作った物体だけを渡す
-        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
+        let finished = unsafe { run_stands(&stands, 1, Sched::InOrder) };
         assert!(finished.is_ok(), "{finished:?}");
         assert_eq!(*wakes.lock().unwrap(), [(Word::imm(7), CANCELLED)]);
     }
@@ -1452,7 +1452,7 @@ pub(crate) mod tasks {
             job: Stand::idle(),
         };
         // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値か自分が作った物体だけを渡す
-        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
+        let finished = unsafe { run_stands(&stands, 1, Sched::InOrder) };
         assert!(finished.is_ok(), "{finished:?}");
         assert_eq!(*wakes.lock().unwrap(), [(Word::imm(7), WOKE)]);
     }
@@ -1499,7 +1499,7 @@ pub(crate) mod tasks {
             job: Stand::idle(),
         };
         // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値か自分が作った物体だけを渡す
-        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
+        let finished = unsafe { run_stands(&stands, 1, Sched::InOrder) };
         assert!(finished.is_ok(), "{finished:?}");
         assert_eq!(
             *order.lock().unwrap(),
@@ -1562,7 +1562,7 @@ pub(crate) mod tasks {
             }),
         };
         // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値か自分が作った物体だけを渡す
-        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
+        let finished = unsafe { run_stands(&stands, 1, Sched::InOrder) };
         let argvs = argvs.lock().unwrap().clone();
         let [("main", run), ("job", job)] = argvs[..] else {
             panic!("{argvs:?}");
@@ -1621,7 +1621,7 @@ pub(crate) mod tasks {
             job: Stand::idle(),
         };
         // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値だけを渡す
-        let finished = unsafe { run_stands(&stands, 2, Sched::Sequential) };
+        let finished = unsafe { run_stands(&stands, 2, Sched::InOrder) };
         let run_argv = *run_argv.lock().unwrap();
         let mut entered = entered.lock().unwrap().clone();
         entered.sort_by_key(|&(me, ..)| me);
@@ -1678,7 +1678,7 @@ pub(crate) mod tasks {
             }
         });
         // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値だけを渡す
-        let finished = unsafe { run_stands_and_result(&stands, &result, 2, Sched::Sequential) };
+        let finished = unsafe { run_stands_and_result(&stands, &result, 2, Sched::InOrder) };
         assert_eq!(*received.lock().unwrap(), [Word::imm(77)]);
         assert!(finished.is_ok(), "{finished:?}");
     }
@@ -1725,7 +1725,7 @@ pub(crate) mod tasks {
         };
         // SAFETY: `Runnable`は、`ready`がタスク自身のセルについて返したものに操作の番号を足したもので、セル、ID、即値の
         // 継続は同じである。K-1の2つ目の場合である
-        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
+        let finished = unsafe { run_stands(&stands, 1, Sched::InOrder) };
         assert!(finished.is_ok(), "{finished:?}");
         assert_eq!(*resumed.lock().unwrap(), [(Word::imm(7), WOKE, 42)]);
     }
@@ -1745,7 +1745,7 @@ pub(crate) mod tasks {
             job: Stand::idle(),
         };
         // SAFETY: 代役は`cells`と核に何も渡さない
-        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
+        let finished = unsafe { run_stands(&stands, 1, Sched::InOrder) };
         assert_eq!(finished.map(|f| f.exit), Ok(Some(3)));
     }
 
@@ -1780,7 +1780,7 @@ pub(crate) mod tasks {
             }),
         };
         // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値だけを渡す
-        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
+        let finished = unsafe { run_stands(&stands, 1, Sched::InOrder) };
         assert_eq!(
             finished.map(|f| f.exit),
             Err(super::internal(
@@ -1807,7 +1807,7 @@ pub(crate) mod tasks {
             job: Stand::idle(),
         };
         // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値か自分が作った物体だけを渡す
-        let error = unsafe { run_stands(&stands, 1, Sched::Sequential).unwrap_err() };
+        let error = unsafe { run_stands(&stands, 1, Sched::InOrder).unwrap_err() };
         assert!(error.to_string().contains("deadlock"), "{error}");
     }
 
@@ -1831,7 +1831,7 @@ pub(crate) mod tasks {
                 doors,
                 unit_result(),
                 1,
-                Sched::Sequential,
+                Sched::InOrder,
                 Room::default(),
             )
         };
@@ -1964,7 +1964,7 @@ pub(crate) mod tasks {
             };
             let doors = [main.door(), start, idle.door(), idle.door()];
             // SAFETY: `records`は`eml_enter`の中で記録の行を呼ぶだけである
-            let ran = unsafe { run_doors(doors, unit_result(), 1, Sched::Sequential) };
+            let ran = unsafe { run_doors(doors, unit_result(), 1, Sched::InOrder) };
             assert_eq!(ran, Err(recorded()));
         }
 
@@ -1992,7 +1992,7 @@ pub(crate) mod tasks {
             };
             let doors = [main.door(), start.door(), idle.door(), job];
             // SAFETY: `records`は`eml_enter`の中で記録の行を呼ぶだけである
-            let ran = unsafe { run_doors(doors, unit_result(), 1, Sched::Sequential) };
+            let ran = unsafe { run_doors(doors, unit_result(), 1, Sched::InOrder) };
             assert_eq!(ran, Err(recorded()));
         }
 
@@ -2017,7 +2017,7 @@ pub(crate) mod tasks {
             };
             // SAFETY: 代役は自分のセルとIDについて、語が即値の`Runnable`を手で作って積む。K-1の2つ目の場合で、
             // 登録表はヒープの操作の前にそれを断る
-            let ran = unsafe { run_stands(&stands, 1, Sched::Sequential) };
+            let ran = unsafe { run_stands(&stands, 1, Sched::InOrder) };
             assert_eq!(
                 ran,
                 Err(super::super::fault(RunFault::Internal(
@@ -2047,7 +2047,7 @@ pub(crate) mod tasks {
             };
             // SAFETY: 代役は自分のセルとIDについて、語が即値の`Runnable`を手で作って積む。K-1の2つ目の場合で、
             // 登録表はヒープの操作の前にそれを断る
-            let ran = unsafe { run_stands(&stands, 1, Sched::Sequential) };
+            let ran = unsafe { run_stands(&stands, 1, Sched::InOrder) };
             assert_eq!(
                 ran,
                 Err(super::super::fault(RunFault::Internal(
@@ -2117,7 +2117,7 @@ pub(crate) mod tasks {
             };
             // SAFETY: `Runnable`は、`ready`がタスク自身のセルについて返したものか、それに操作の番号を足したもので、
             // セル、ID、即値の継続は同じである。K-1の2つ目の場合である
-            let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
+            let finished = unsafe { run_stands(&stands, 1, Sched::InOrder) };
             assert!(finished.is_ok(), "{finished:?}");
             assert_eq!(
                 *entered.lock().unwrap(),
@@ -2238,7 +2238,7 @@ pub(crate) mod tasks {
                 job: Stand::idle(),
             };
             // SAFETY: 代役は根のスコープを開き、即値の閉包のタスクを1つ置いて、その終わり方を預ける
-            let ran = unsafe { run_stands(&stands, 1, Sched::Sequential) };
+            let ran = unsafe { run_stands(&stands, 1, Sched::InOrder) };
             assert!(ran.is_ok(), "{ran:?}");
             assert!(ran_main.load(std::sync::atomic::Ordering::SeqCst));
         }

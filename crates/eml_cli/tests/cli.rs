@@ -1498,8 +1498,8 @@ fn read_after_ready(child: &mut std::process::Child) -> std::sync::mpsc::Receive
 }
 
 /// `eml run`では、SIGTERMは`Signal.wait Terminate`で待つタスクに届き、runは続く (docs/spec/stdlib.mdの
-/// 「`Std.Signal`」)。`eml run`の普通の方針でworkerを1つに固め、`yield_now`で待ち手に順を渡すので、待ち手が
-/// 待ちに入ってから`ready`を書く。普通の方針は自分からは切り替えないので、この順は崩れない。
+/// 「`Std.Signal`」)。`eml run`の逐次の方針でworkerを1つに固め、`yield_now`で待ち手に順を渡すので、待ち手が
+/// 待ちに入ってから`ready`を書く。逐次の方針は自分からは切り替えないので、この順は崩れない。
 #[cfg(unix)]
 #[test]
 fn a_terminate_reaches_a_waiting_task() {
@@ -1944,11 +1944,11 @@ fn stats_without(dir: &Path, args: &[&str], skipped: &[&str]) -> String {
         .join(" ")
 }
 
-/// `--stats`は検査モードの数を出す。ネイティブのコードが測らない`peak_stack`のほかの欄を、固定した行と比べる (docs/spec/native.mdの「検査モード」)。
+/// `--stats`は検査モードの数を出す。そのすべての欄を、固定した行と比べる (docs/spec/native.mdの「検査モード」)。
 #[test]
 fn stats_of_a_counted_program() {
     let dir = temp_project("stats-counted", &[("a.em", COUNTED)]);
-    let stats = stats_without(&dir, &["run", "--stats", "a.em"], &["peak_stack"]);
+    let stats = stats_without(&dir, &["run", "--stats", "a.em"], &[]);
     assert_eq!(
         stats,
         "evidence_steps=0 yields=0 yield_frames=0 unwound_frames=0 string_bytes_copied=1 \
@@ -1959,15 +1959,15 @@ fn stats_of_a_counted_program() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// 4つのworkerの`--stats`を、スケジュールで決まる欄を除いて、固定した行と比べる。除くのは、ネイティブの
-/// コードが測らない`peak_stack`と、`peak_objects`、`cancels` (docs/implementation/testing.mdの「workerとseed」) である。
+/// 4つのworkerの`--stats`を、スケジュールで決まる欄を除いて、固定した行と比べる。除くのは`peak_objects`と`cancels`
+/// (docs/implementation/testing.mdの「workerとseed」) である。
 #[test]
 fn stats_at_four_workers() {
     let dir = temp_project("stats-four", &[("a.em", PAR)]);
     let stats = stats_without(
         &dir,
         &["run", "--stats", "--workers", "4", "a.em"],
-        &["peak_stack", "peak_objects", "cancels"],
+        &["peak_objects", "cancels"],
     );
     assert_eq!(
         stats,

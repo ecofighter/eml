@@ -103,7 +103,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリと、根を開いてタスクを置く補助と、項の`Ctx`の語を作ることだけをする
-        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
+        let finished = unsafe { run_stands(&stands, 1, Sched::InOrder) };
         assert!(finished.is_ok(), "{finished:?}");
         let seen = std::mem::take(&mut *seen.lock().unwrap());
         assert_eq!(seen.len(), 2, "{seen:?}");

@@ -45,7 +45,7 @@ pub trait Policy {
     fn at(&self, _worker: u32, _point: Point) {}
 }
 
-/// `Sched::Normal`と`Sched::Sequential`の方針。列の頭を取り、予算は切れない。
+/// `Sched::InOrder`の方針。列の頭を取り、予算は切れない。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct InOrder;
 
@@ -105,10 +105,10 @@ pub enum Standard {
 }
 
 impl Standard {
-    /// `sched`のrunの、worker `k`の方針。`Sched::Normal`と`Sched::Sequential`はどちらも`InOrder`を返す。
+    /// `sched`のrunの、worker `k`の方針。
     pub fn of(sched: Sched, k: u32) -> Standard {
         match sched {
-            Sched::Normal | Sched::Sequential => Standard::InOrder(InOrder),
+            Sched::InOrder => Standard::InOrder(InOrder),
             Sched::Seeded(seed) => Standard::Seeded(Seeded::new(seed, k)),
         }
     }

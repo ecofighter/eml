@@ -305,15 +305,16 @@ fn each_worker_has_its_own_stream() {
     assert_eq!(spent_of(Sched::Seeded(5)), first);
 }
 
-/// `Sched::Normal`と`Sched::Sequential`はどちらも`InOrder`を選ぶ。項は置いた順に動き、予算は切れず、何も数えない。
+/// `Sched::InOrder`は`InOrder`を選ぶ。項は置いた順に動き、予算は切れず、何も数えない。
 #[test]
-fn both_plain_sched_variants_run_in_order() {
-    for sched in [Sched::Normal, Sched::Sequential] {
-        assert!(matches!(Standard::of(sched, 0), Standard::InOrder(InOrder)));
-        let (order, outcome) = order_of(sched, 1000);
-        assert_eq!(order, (0..TASKS).collect::<Vec<_>>(), "{sched:?}");
-        assert_eq!(outcome.counts.reorders, 0, "{sched:?}");
-    }
+fn the_in_order_sched_runs_in_order() {
+    assert!(matches!(
+        Standard::of(Sched::InOrder, 0),
+        Standard::InOrder(InOrder)
+    ));
+    let (order, outcome) = order_of(Sched::InOrder, 1000);
+    assert_eq!(order, (0..TASKS).collect::<Vec<_>>());
+    assert_eq!(outcome.counts.reorders, 0);
     let mut in_order = InOrder;
     assert_eq!(in_order.pick(TASKS), 0);
     assert_eq!(in_order.budget(), None);
@@ -444,7 +445,7 @@ fn the_counts_report_pinned_tasks_and_holds() {
         }
         Ok(())
     };
-    let scripts = standard(3, Sched::Sequential, &enter);
+    let scripts = standard(3, Sched::InOrder, &enter);
     let outcome = separate(&scripts, &control(2), None);
     assert_eq!(outcome.stop, None);
     assert_eq!(outcome.counts.pinned_tasks, 2);

@@ -172,7 +172,7 @@ mod stands {
                 resume_io,
                 1,
                 0,
-                Sched::Sequential,
+                Sched::InOrder,
                 Clock::Virtual,
             )
         };
@@ -222,7 +222,7 @@ mod stands {
                     resume_io,
                     1,
                     0,
-                    Sched::Sequential,
+                    Sched::InOrder,
                     Clock::Virtual,
                 )
             };
@@ -272,7 +272,7 @@ mod stands {
                 resume_io,
                 1,
                 0,
-                Sched::Sequential,
+                Sched::InOrder,
                 Clock::Virtual,
             )
         };
@@ -392,17 +392,7 @@ mod stands {
             }
         });
         // SAFETY: 代役は行のエントリと、項のヒープの配列だけを使う
-        unsafe {
-            ran(
-                &table,
-                start,
-                resume_io,
-                2,
-                1,
-                Sched::Sequential,
-                Clock::Real,
-            )
-        };
+        unsafe { ran(&table, start, resume_io, 2, 1, Sched::InOrder, Clock::Real) };
         assert_eq!(*seen.lock().unwrap(), ["200042 1", "[1, 2, 3, 4]"]);
         let ran_on = noted(200_041);
         assert_eq!(ran_on.len(), 1);

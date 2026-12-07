@@ -863,7 +863,7 @@ main () =
   println (show (a + b))
   println (show (frees 100004))
 ";
-    // 右の子をほかのworkerが取るかはスケジュールで決まり、ネイティブのコードは`placed`を数えないので、置いたことは
+    // 右の子をほかのworkerが取るかはスケジュールで決まり、`Finished`はそれを数えないので、置いたことは
     // 確かめない (docs/spec/native.mdの「実行の始めと終わり」)
     let (out, _) = run_both_on(&eml_test_support::lir(src), 2);
     assert_eq!(out, "3\n2\n");

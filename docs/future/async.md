@@ -361,7 +361,7 @@ TLS のクライアント `Std.Tls` の面、失敗、包みの形は [標準ラ
 - `Net`と`Signal`のUIテストは`tests/ui/{run,run-fail}/async/`の`net_*.em`と`signal_*.em`で、どれもテストのdriverの上で流れる。本物のソケットとOSのシグナルは、Rustのテスト (`crates/eml_io/tests/real.rs`、`crates/eml_native/tests/api.rs`と`signal.rs`、`crates/eml_cli/tests/cli.rs`) だけで試す。同じ組を3つのOSで流し、Windowsに無い動きを確かめるものだけを`#[cfg(unix)]`にする ([テスト戦略](../implementation/testing.md)の「Windowsで流さないテスト」)。ループバックでポート0にbindして`local_port`で読む。UIテストはworkerの数Nが2と8でも流し、順に頼るファイルは印で外す ([テスト戦略](../implementation/testing.md)の「workerとseed」)
 - 意味のテスト: 取り消したタスクの `TcpStream` が閉じること (検査モードの漏れの検査で確かめる)、失敗した子がほかのタスクと `accept` で待つタスクをすぐに取り消すこと、`try_all` で `Panic` を分けたサーバが動き続けること、`shield` の中の別れの `send` が取り消しの下でも終わること、テストの driver で取り消した読みが投げる前に buffer を返すこと、`read_chunk_within` が使えるストリームとともに `(None, s)` を返すこと、`Signal.wait Interrupt` が試しの Ctrl-C を取り消しに変えること
 - `async/`のUIテストは、逐次の方針のN = 2と8のrunでも、検査モードの漏れと所有者の検査を流す ([テスト戦略](../implementation/testing.md)の「workerとseed」)
-- `RunStats` は driver の完了の数 `completions` と、channel の欄 `channel_ops`、`channel_waits`、`channels_swept` を持つ。`Std.Net` のテストのスナップショットも、ほかの欄と同じく逐次のスケジュール (`Sequential`) で固定する ([スケジューラ](../spec/scheduler.md) の「`RunStats`」)
+- `RunStats`はdriverの完了の数`completions`と、channelの欄`channel_ops`、`channel_waits`、`channels_swept`を持つ。`Std.Net`のテストのスナップショットも、ほかの欄と同じく逐次の方針 (`InOrder`) で固定する ([スケジューラ](../spec/scheduler.md)の「`RunStats`」)
 
 ## 未決の論点と将来の拡張
 

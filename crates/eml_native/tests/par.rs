@@ -558,7 +558,7 @@ fn main() -> unit {{
             (pair("deep_left", "deep_right"), "", "deep_left"),
         ];
         for (main, out, function) in cases {
-            for sched in [Sched::Sequential, Sched::Seeded(1), Sched::Seeded(2026)] {
+            for sched in [Sched::InOrder, Sched::Seeded(1), Sched::Seeded(2026)] {
                 assert_eq!(
                     run_deep(&main, sched),
                     (
@@ -593,7 +593,7 @@ fn again(p.0: unit) -> tobj {{
             for debug_heap in [true, false] {
                 let config = RunConfig::default()
                     .with_debug_heap(debug_heap)
-                    .with_sched(Sched::Sequential);
+                    .with_sched(Sched::InOrder);
                 let (out, result) = run_shallow(&program, &config);
                 let error = error_text(result.map(|_| ()));
                 assert_eq!(out, "", "{left}, {right}, {debug_heap}");
@@ -849,7 +849,7 @@ fn noisy(p.0: unit) -> tobj {
 }
 ",
         ));
-        for sched in [Sched::Sequential, Sched::Seeded(1), Sched::Seeded(2026)] {
+        for sched in [Sched::InOrder, Sched::Seeded(1), Sched::Seeded(2026)] {
             let control = Arc::new(Control::new(Limits::default()));
             control.interrupt();
             let host = capture();

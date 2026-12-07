@@ -148,13 +148,13 @@ mod stands {
     }
 
     /// 予約の行は、エントリが使った項の予算が切れていて`yields`が真なら、予約する前に3を答える。方針の予算が切れない
-    /// `Sequential`では、タスクの予算が切れる128回目の送りで3を答える。seedの方針は1つ目の項に1から128までの予算を
+    /// `InOrder`では、タスクの予算が切れる128回目の送りで3を答える。seedの方針は1つ目の項に1から128までの予算を
     /// 引き、送りは予約と確定で項の予算を2つ使うので、128回目より前に3を答える。どちらでも送りと受け取りの予約は
     /// 残らないので、閉じた後の受け取りは、積んだ品物を取り切ってから、閉じて空の2を答える
     /// (docs/spec/native.mdの「タスク」、docs/spec/stdlib.mdの「操作の予算」)。
     #[test]
     fn a_spent_budget_answers_three_before_it_reserves() {
-        assert_eq!(sending(Sched::Sequential), (128, 127, 2));
+        assert_eq!(sending(Sched::InOrder), (128, 127, 2));
         let (n, got, last) = sending(Sched::Seeded(1));
         assert!(n < 128, "{n}");
         assert_eq!((got, last), (n - 1, 2));
@@ -249,7 +249,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリと、根を開いてタスクを置く補助だけを使う
-        let finished = unsafe { run_stands(&stands, 2, Sched::Sequential) };
+        let finished = unsafe { run_stands(&stands, 2, Sched::InOrder) };
         let finished = finished.unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(finished.stats.shared_objects, 0);
         let mut placed = std::mem::take(&mut *placed.lock().unwrap());
@@ -308,7 +308,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリと、根を開いてタスクを置く補助だけを使う
-        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
+        let finished = unsafe { run_stands(&stands, 1, Sched::InOrder) };
         assert!(finished.is_ok(), "{finished:?}");
         assert_eq!(*answers.lock().unwrap(), [(1, WOKE, 2), (2, WOKE, 2)]);
     }
@@ -341,7 +341,7 @@ mod stands {
             job: Stand::idle(),
         };
         // SAFETY: 代役は行のエントリと、根を開いてタスクを置く補助だけを使う
-        let finished = unsafe { run_stands(&stands, 1, Sched::Sequential) };
+        let finished = unsafe { run_stands(&stands, 1, Sched::InOrder) };
         assert_eq!(
             finished.unwrap_err(),
             RuntimeError::Fault {

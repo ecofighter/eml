@@ -1,5 +1,5 @@
-//! メインのworkerに固定したタスクのテスト。ネイティブのコードは`placed`と`placed_jobs`を数えないので、テストはそれを
-//! 読まない (docs/implementation/testing.mdの「`eml_native` の検証」)。
+//! メインのworkerに固定したタスクのテスト。`Finished`はほかのworkerに置いた`par`の子と`compute`の仕事を数えないので、
+//! テストはそれを確かめない (docs/implementation/testing.mdの「`eml_native` の検証」)。
 //! 固定したタスクは、分かれたrunでrunを呼んだスレッドで動く (docs/spec/native.mdの「メインのworker」)。どのテストも本体を`on_run_thread`のスレッドで動かすので、
 //! 本体の`std::thread::current()`はrunを呼んだスレッドで、そのスタックは固定したタスクに足りる。JITしたコードを動かすので、
 //! Miriでは流さない。
@@ -1053,7 +1053,7 @@ main () =
 }
 
 /// 固定したタスクの`par`の右の子は、空いたworkerが取りうる。worker 1は始めから空いているが、取るかはスケジュールで
-/// 決まる。ネイティブのコードは`placed`を数えないので、置いたことは確かめない (docs/spec/native.mdの「実行の始めと終わり」)。
+/// 決まる。`Finished`はそれを数えないので、置いたことは確かめない (docs/spec/native.mdの「実行の始めと終わり」)。
 #[test]
 fn par_in_a_pinned_task_is_placed_on_a_worker() {
     on_run_thread(|| {
@@ -1074,7 +1074,7 @@ main () =
 }
 
 /// 固定したタスクの`compute`の仕事も、空いたworkerが取りうる。`main`は待っていて、worker 1は始めから空いているが、
-/// どのworkerで動くかはスケジュールで決まる。ネイティブのコードは`placed_jobs`を数えないので、置いたことは確かめない
+/// どのworkerで動くかはスケジュールで決まる。`Finished`はそれを数えないので、置いたことは確かめない
 /// (docs/spec/native.mdの「実行の始めと終わり」)。
 #[test]
 fn compute_in_a_pinned_task_is_placed_on_a_worker() {

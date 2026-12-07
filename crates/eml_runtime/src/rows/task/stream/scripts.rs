@@ -388,7 +388,7 @@ pub(in crate::rows) mod workers {
         let scripts: Vec<Box<Enter<'_, Checked, Standard>>> = vec![Box::new(
             |core: &mut WorkerCore<Standard>, ctx: &mut Ctx<Checked>, item| enter(core, ctx, item),
         )];
-        let scripts = Scripts::new(|_| Standard::of(Sched::Sequential, 0), scripts);
+        let scripts = Scripts::new(|_| Standard::of(Sched::InOrder, 0), scripts);
         let config = RunConfig::default();
         let host = host();
         // SAFETY: 筋書きは`cells`と核を、ループが開いた項の中で、その項の`Ctx`と核と、即値か行が返した語だけで使う。
@@ -490,7 +490,7 @@ pub(in crate::rows) mod workers {
         let scripts: Vec<Box<Enter<'_, Checked, Standard>>> = vec![Box::new(
             |core: &mut WorkerCore<Standard>, ctx: &mut Ctx<Checked>, item| enter(core, ctx, item),
         )];
-        let scripts = Scripts::new(|_| Standard::of(Sched::Sequential, 0), scripts);
+        let scripts = Scripts::new(|_| Standard::of(Sched::InOrder, 0), scripts);
         let control = Arc::new(eml_heap::Control::new(eml_heap::Limits::default()));
         let config = RunConfig::default().with_control(Arc::clone(&control));
         let host = host();
