@@ -330,15 +330,7 @@ fn a_forwarded_cancel_reaches_the_host() {
                         // SAFETY: このファイルの頭の約束による。
                         let here = unsafe { core.here() };
                         let accept = unsafe {
-                            cells::submit_accept(
-                                core.shared(),
-                                &here,
-                                ctx,
-                                None,
-                                worker,
-                                0,
-                                listener,
-                            )
+                            cells::submit_accept(core.shared(), &here, ctx, None, worker, listener)
                         }
                         .unwrap();
                         *token.lock().unwrap() = accept;
@@ -350,7 +342,6 @@ fn a_forwarded_cancel_reaches_the_host() {
                                 &here,
                                 ctx,
                                 None,
-                                0,
                                 0,
                                 0,
                                 accept,
@@ -502,7 +493,6 @@ fn each_worker_makes_its_driver_on_first_need() {
                                     ctx,
                                     driver.as_deref_mut(),
                                     worker,
-                                    0,
                                     l,
                                 )
                             }
@@ -602,7 +592,6 @@ fn an_accepted_stream_is_adopted_by_its_first_user() {
                                 ctx,
                                 driver.as_deref_mut(),
                                 worker,
-                                0,
                                 buf,
                                 s,
                             )
@@ -675,7 +664,6 @@ fn an_accepted_stream_is_adopted_by_its_first_user() {
                         ctx,
                         driver.as_deref_mut(),
                         worker,
-                        0,
                         l,
                     )
                 }

@@ -613,68 +613,6 @@ fn the_hooks_decide_nothing() {
     }
 }
 
-/// `depth_offset`の引数はどれも`0`である (docs/spec/scheduler.mdの「workerのループ」)。
-#[test]
-fn the_new_files_name_no_token_wait() {
-    let files = new_files();
-    // `depth_offset`を取る関数と、`self`を除いたその引数の位置
-    let mut takes = Vec::new();
-    for crate_ in ["eml_sched", "eml_heap"] {
-        for source in sources(crate_) {
-            let code = &source.code;
-            for (at, _) in code.match_indices("fn ") {
-                let name: String = code[at + 3..]
-                    .chars()
-                    .take_while(|&c| crate::scan::is_ident(c))
-                    .collect();
-                let rest = &code[at + 3 + name.len()..];
-                let rest = match rest.strip_prefix('<') {
-                    Some(_) => &rest[rest.find('(').unwrap()..],
-                    None => rest,
-                };
-                if !rest.starts_with('(') {
-                    continue;
-                }
-                let params = &rest[1..crate::scan::closing(rest) - 1];
-                let params: Vec<&str> = arguments(params)
-                    .into_iter()
-                    .filter(|p| !p.ends_with("self"))
-                    .collect();
-                if let Some(k) = params.iter().position(|p| p.starts_with("depth_offset:")) {
-                    takes.push((name, k, params.len()));
-                }
-            }
-        }
-    }
-    assert!(takes.iter().any(|(name, _, _)| name == "switch_task"));
-    let mut checked = 0;
-    for source in &files {
-        let code = outside_tests(&source.code);
-        for (name, k, n) in &takes {
-            for (at, _) in code.match_indices(&format!("{name}(")) {
-                let before = code[..at].chars().next_back();
-                if !matches!(before, Some('.' | ':')) {
-                    continue;
-                }
-                let call = &code[at + name.len()..];
-                let args = arguments(&call[1..crate::scan::closing(call) - 1]);
-                // 同じ名前でほかの数の引数を取る関数は、別の関数である
-                if args.len() != *n {
-                    continue;
-                }
-                assert_eq!(
-                    args.get(*k).copied(),
-                    Some("0"),
-                    "{}: {name} is passed a depth offset other than 0 ({RUNTIME})",
-                    source.path
-                );
-                checked += 1;
-            }
-        }
-    }
-    assert!(checked >= 2);
-}
-
 /// 括弧の中の、深さ0の`,`で分けた引数。`->`の`>`は括弧に数えない。
 fn arguments(list: &str) -> Vec<&str> {
     let mut out = Vec::new();
@@ -1077,7 +1015,7 @@ fn the_close_precedes_the_delivery() {
     );
     let close = body_of(&drive, "close");
     let switch = close
-        .find("switch_task(Word::UNIT,home,0)")
+        .find("switch_task(Word::UNIT,home)")
         .expect("close switches to the worker's own ID");
     let reclaim = close
         .find(".reclaim_if_due(")

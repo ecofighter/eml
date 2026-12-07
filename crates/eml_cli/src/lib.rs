@@ -269,14 +269,13 @@ pub(crate) unsafe fn lower_trusted(input: eml_core_ir::Input) -> eml_lir::Truste
         .unwrap_or_else(|error| panic!("internal error: invalid LIR: {error}"))
 }
 
-/// `eml run` の既定の上限。深さは 2^27 語 (1 GiB 分のスタック) で、OCaml 5 のスタックの既定の上限と同じ量である。
-/// 確保量は物理メモリの 80% で、機械を使い切る前に分かる誤りで止める。物理メモリを読めない OS では上限を置かない。
-/// `evv` はヒープの物体なので、確保量の上限で抑えられる (docs/spec/object-model.md の「実行の制御」)。
+/// `eml run`の既定の上限。確保量は物理メモリの80%で、機械を使い切る前に分かる誤りで止める。物理メモリを読めないOSでは
+/// 上限を置かない。`evv`はヒープの物体なので、確保量の上限で抑えられる(docs/spec/object-model.mdの「実行の制御」)。
+/// 呼び出しの深さはworkerのスタックの大きさで抑える(docs/spec/native.mdの「安全点」)。
 #[cfg(feature = "run")]
 pub fn default_limits() -> Limits {
     let max_bytes = physical_memory().map_or(usize::MAX, |bytes| bytes / 5 * 4);
     Limits {
-        max_depth: 1 << 27,
         max_bytes,
         ..Limits::default()
     }

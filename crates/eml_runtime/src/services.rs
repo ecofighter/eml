@@ -167,7 +167,7 @@ crate::entries! {
 #[inline(always)]
 unsafe fn decide<M: Mode>(ctx: &mut Ctx<M>, at: Option<At>, site: Site) -> Result<bool, Fatal> {
     loop {
-        match ctx.poll(0) {
+        match ctx.poll() {
             Ok(()) => break,
             // 知らせではrunを止めない。知らせが立っている間に立った止めるビットを見落とさないよう、もう1度確かめる。
             // 下ろすのは、このworkerの核の番号の語である。`Heap::worker()`は論理的なworker IDで、止める語の添字では

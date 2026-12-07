@@ -603,8 +603,8 @@ pub unsafe fn run_driven_linked(
     })
 }
 
-/// 深さの上限を起こすテストのworkerのスタック。ネイティブのコードは`max_depth`を読まず、深さの上限はworkerのスタック
-/// なので、スタックを`real`の256 KiB上までにする (docs/spec/native.mdの「安全点」)。
+/// 深さの上限を起こすテストのworkerのスタック。深さの上限はworkerのスタックなので、スタックを`real`の256 KiB上までに
+/// する(docs/spec/native.mdの「安全点」)。
 pub const SHALLOW_STACK: usize = (4 << 20) + (256 << 10);
 
 /// `program`を、workerのスタックが`SHALLOW_STACK`のrunで`config`のとおりに1回流し、標準出力と結果を返す。runは

@@ -641,7 +641,7 @@ Core IR のテキストは `eml_core_ir::pretty` が書き、`eml_core_ir::parse
 
 シグナルのハンドラは、bin の `interrupt` モジュールの単体テストが確かめる。テストは static を使わず、ハンドラが static から読む値を自分で作って渡す。`mod.rs` の `respond` のテストはどの OS でも流れ、1回目が `INTERRUPT` を立てること、2回目は終わること、`clear` の後は1回目に戻ることを確かめる。待つタスクがいればシグナルを保留にすること、保留の間の2回目は終わること、届けた後は1回目に戻ること、SIGTERM は 143 で終わること、2つの種類が互いの2回目にならないことも確かめる。Windows では `windows.rs` のテストが handler の判断の関数を直接呼ぶ。`CTRL_C_EVENT` は TRUE の答えで `INTERRUPT` を立て (待つタスクがいれば保留にし)、2回目は 130 で終わる答えになる。`CTRL_CLOSE_EVENT` と `CTRL_SHUTDOWN_EVENT` は返らない答えで `TERMINATE` を立てるか保留にし、2回目も返らない答えのままビットを変えない。ほかの事象と、static を置く前の事象は FALSE の答えになる。返らない答えを行う関数は、別のスレッドで動かして 50 ms 後もまだ終わっていないことを確かめる。Windows で本当の Ctrl-C や閉じる事象を送るテストは置かない。
 
-`default_limits()` のテストは `crates/eml_cli/tests/api.rs` にある。`max_depth` が 2^27 であることと、`max_bytes` の既定の値を確かめる。既定の上限まで実際に再帰するテストは、1 GiB を使うので置かない。
+`default_limits()`のテストは`crates/eml_cli/tests/api.rs`にある。`max_bytes`の既定の値を確かめる。
 
 
 

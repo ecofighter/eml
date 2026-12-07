@@ -78,7 +78,7 @@ crate::entries! {
         // SAFETY: `ctx`はこのworkerの生きている`Ctx`で、呼ぶ側の約束により`heap_mut`の前提を守っている。IDは変えず、
         // 入れる語は即値の`()`である。yieldの途中でないことは上で確かめたので、切り替えた後の文脈で`Ctx`が持つ語は
         // 即値だけで、`held_ok`が成り立つ。戻る語は親の`evv`で、その参照は記録へ移る
-        let evv = unsafe { ctx.switch_task(Word::UNIT, parent, 0) };
+        let evv = unsafe { ctx.switch_task(Word::UNIT, parent) };
         let forked = {
             // SAFETY: 呼ぶ側の約束。どちらの借用もこのブロックで終わる
             let (worker, ctx) = unsafe { worker::split(&mut *ctx) };
@@ -132,7 +132,7 @@ crate::entries! {
             Ok(Some(job)) if job.id == record.id => {
                 // SAFETY: `ctx`はこのworkerの生きている`Ctx`である。左の子は空の`evv`で、yieldの途中でなく戻った
                 // (`at_boundary`)。入れる語も即値の`()`なので、子のIDの下の文脈で`held_ok`が成り立つ。戻る語は`()`である
-                let _unit = unsafe { ctx.switch_task(Word::UNIT, record.id, 0) };
+                let _unit = unsafe { ctx.switch_task(Word::UNIT, record.id) };
                 // SAFETY: 呼ぶ側の約束。`record`は書ける領域である
                 unsafe { (&raw mut (*at).in_place).write(1) };
                 Ok(job.g.into_word())
@@ -182,7 +182,7 @@ crate::entries! {
         // forkの前に親のIDの下で`Ctx`が持っていた`evv`で、記録がその参照を1つ持つ。値から届くのは退いたevidenceだけ
         // なので、forkの`share`も子もそれに触れていない (docs/spec/object-model.mdの「evidence の3つの物体」)。だから
         // 親のIDの下の文脈で`held_ok`は前と同じく成り立つ。参照は`Ctx`へ移り、戻る子の`evv`は`()`である
-        let _unit = unsafe { ctx.switch_task(record.evv, record.parent, 0) };
+        let _unit = unsafe { ctx.switch_task(record.evv, record.parent) };
         {
             // SAFETY: 呼ぶ側の約束。どちらの借用もこのブロックで終わる
             let (worker, ctx) = unsafe { worker::split(&mut *ctx) };

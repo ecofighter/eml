@@ -97,10 +97,10 @@ fn end_counts(taken: bool) -> EndCounts {
                         assert!(!taken, "the other worker takes the child");
                         assert_eq!(job.g.into_word(), Word::UNIT);
                         // SAFETY: このファイルの頭の約束による。
-                        let _unit = unsafe { ctx.switch_task(Word::UNIT, id, 0) };
+                        let _unit = unsafe { ctx.switch_task(Word::UNIT, id) };
                         let right = owned_value(ctx);
                         // SAFETY: このファイルの頭の約束による。
-                        let _unit = unsafe { ctx.switch_task(Word::UNIT, parent, 0) };
+                        let _unit = unsafe { ctx.switch_task(Word::UNIT, parent) };
                         right
                     }
                     None => fork::wait_join(core, serial).unwrap().into_word(),

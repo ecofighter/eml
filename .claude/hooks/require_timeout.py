@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # Bash で .em を timeout なしに走らせる呼び出しを止める PreToolUse フック。
-# 末尾呼び出しの無限ループは max_depth にも max_bytes にも当たらないので
-# (docs/spec/scheduler.md の「上限と割り込み」)、timeout がないと Claude Code が
-# 120 秒後にバックグラウンドへ移し、プロセスとサブエージェントが残り続ける。
+# 確保しない末尾呼び出しのループはスタックの上限にも`max_bytes`にも当たらず、いつまでも回りうるので
+# (docs/spec/scheduler.mdの「上限と割り込み」)、timeoutがないとClaude Codeが
+# 120秒後にバックグラウンドへ移し、プロセスとサブエージェントが残り続ける。
 import json
 import os
 import re
@@ -71,7 +71,8 @@ def main():
         return
     reason = (
         "Run .em programs under `timeout` (e.g. `timeout 20 cargo run -q -p eml_cli -- run f.em`): "
-        "a non-allocating tail-recursive loop never hits the VM limits, and a Bash call past its "
+        "a non-allocating tail-recursive loop hits neither the stack limit nor `max_bytes` and can "
+        "loop forever, and a Bash call past its "
         "timeout is moved to the background instead of being killed (CLAUDE.md の Rules). "
         "Offending: " + "; ".join(offending)
     )

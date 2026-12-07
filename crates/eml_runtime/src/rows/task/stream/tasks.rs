@@ -315,7 +315,6 @@ mod stands {
                         ctx,
                         driver.as_deref_mut(),
                         id,
-                        0,
                         host,
                         0,
                     )
@@ -334,7 +333,6 @@ mod stands {
                         ctx,
                         driver.as_deref_mut(),
                         id,
-                        0,
                         host,
                         port,
                     )
@@ -346,7 +344,6 @@ mod stands {
                         ctx,
                         driver.as_deref_mut(),
                         id,
-                        0,
                         l,
                     )
                     .unwrap();

@@ -379,7 +379,6 @@ mod stands {
                     ctx,
                     driver.as_deref_mut(),
                     id,
-                    0,
                     me,
                     JobSource::Std(0),
                     job,

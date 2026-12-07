@@ -220,14 +220,14 @@ rows! {
     [spends] fn AsyncTakeResult(cx, h: obj) -> tobj {
         // SAFETY: C1は`TaskCx`の約束による。C2: `h`は生成したコードが渡すハンドルの参照である。C3: 登録表はこのrunの
         // ものである
-        unsafe { cells::take(cx.core.shared(), cx.ctx, h, Take::Task, 0) }?.map_err(Aside::Raise)
+        unsafe { cells::take(cx.core.shared(), cx.ctx, h, Take::Task) }?.map_err(Aside::Raise)
     }
 
     /// 根の`Task`のハンドル`h`を消費して、その値を返す。ループは根のスコープが閉じてから結果の項を開くので、この行は
     /// 待たない (docs/spec/native.mdの「タスク」)。
     [spends] fn AsyncRootResult(cx, h: obj) -> tobj {
         // SAFETY: `AsyncTakeResult`と同じ
-        unsafe { cells::take(cx.core.shared(), cx.ctx, h, Take::Run, 0) }?.map_err(Aside::Raise)
+        unsafe { cells::take(cx.core.shared(), cx.ctx, h, Take::Run) }?.map_err(Aside::Raise)
     }
 
     /// ハンドル`h`を手放し、終わったタスクのセルを放すか、持ち手のないタスクにする。
@@ -236,7 +236,7 @@ rows! {
         let here = unsafe { cx.core.here() };
         // SAFETY: C1: `here`はこのworkerの核のもので、ほかは`TaskCx`の約束による。C2: `h`は生成したコードが渡す
         // ハンドルの参照である。C3: 登録表はこのrunのものである
-        Ok(unsafe { cells::detach(cx.core.shared(), &here, cx.ctx, h, false, 0) }?)
+        Ok(unsafe { cells::detach(cx.core.shared(), &here, cx.ctx, h, false) }?)
     }
 
     /// 継続`k`で、セル`c`が終わるか閉じるのを待つ。
@@ -316,7 +316,7 @@ rows! {
             let mut cells = cx.core.shared().lock();
             // SAFETY: C1: `here`はこのworkerの核のもので、ほかは`TaskCx`の約束による。C3: 登録表と`work`はこのrunの
             // もので、lockを持つ間は核のメソッドを呼ばない
-            unsafe { cells.settle_token(cx.ctx, 0, token, me, &here, &mut work) }?;
+            unsafe { cells.settle_token(cx.ctx, token, me, &here, &mut work) }?;
             cells.op_ready(token, ms, me)?
         };
         // SAFETY: driverの借用は`IoWork::cancel_on`にだけ渡す (SM-7)。予算はエントリが先に使った
@@ -346,7 +346,7 @@ rows! {
         // SAFETY: `Here`は`cells::detach`にだけ渡す (SM-7)
         let here = unsafe { cx.core.here() };
         // SAFETY: `AsyncDetach`と同じ
-        Ok(unsafe { cells::detach(cx.core.shared(), &here, cx.ctx, h, true, 0) }?)
+        Ok(unsafe { cells::detach(cx.core.shared(), &here, cx.ctx, h, true) }?)
     }
 
     /// スコープ`s`に閉包`g`のタスクを置き、ハンドルを返す。持ち主の決め方は`AsyncStartRaw`と同じである。スコープが
@@ -569,22 +569,12 @@ unsafe fn park_io<M: eml_heap::Mode>(
     // runの手順が守る
     let run = unsafe {
         match until {
-            None => cells::park_io(
-                shared,
-                &here,
-                cx.ctx,
-                driver.as_deref_mut(),
-                0,
-                token,
-                me,
-                k,
-            ),
+            None => cells::park_io(shared, &here, cx.ctx, driver.as_deref_mut(), token, me, k),
             Some((now, ms)) => cells::park_io_until(
                 shared,
                 &here,
                 cx.ctx,
                 driver.as_deref_mut(),
-                0,
                 now,
                 ms,
                 token,

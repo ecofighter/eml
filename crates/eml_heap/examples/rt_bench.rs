@@ -301,7 +301,7 @@ fn mask() {
 /// 安全点の確かめ。
 fn poll() {
     let ctx = ctx();
-    for depth in 0..POLLS {
-        ctx.poll(black_box(depth)).unwrap();
+    for _ in 0..POLLS {
+        black_box(ctx.poll()).unwrap();
     }
 }

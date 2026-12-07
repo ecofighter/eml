@@ -1328,8 +1328,8 @@ main () =
 
     /// 固定したタスクの読みがdriverに出ている間に`main`のタスクが誤りで止まっても、runはその誤りで終わる。メインの
     /// workerは`END`で起き、自分のスレッドでdriverを静止させてから戻り、呼んだスレッドはその後にworker 0をjoinして
-    /// 畳み込む。ネイティブのコードは`max_depth`を読まず、深さの上限はworkerのスタックなので、ここではスタックを`real`
-    /// の256 KiB上までにして`main`を深さの上限で止める (docs/spec/native.mdの「安全点」)。
+    /// 畳み込む。深さの上限はworkerのスタックなので、ここではスタックを`real`の256 KiB上までにして`main`を深さの上限で
+    /// 止める(docs/spec/native.mdの「安全点」)。
     #[test]
     fn an_error_in_main_ends_a_run_with_a_pinned_read_in_flight() {
         on_run_thread(|| {

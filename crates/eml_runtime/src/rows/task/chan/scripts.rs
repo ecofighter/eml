@@ -84,8 +84,7 @@ mod workers {
             let here = unsafe { core.here() };
             // SAFETY: C1: `ctx`はこのworkerの`Ctx`で、ヒープの今のworkerはタスクのIDである。C2: 預けた語はタスクの
             // IDの下の即値である。C3: 登録表はこのrunのものである
-            unsafe { cells::finish(core.shared(), &here, ctx, cell, outcome, 0, &mut out) }
-                .unwrap();
+            unsafe { cells::finish(core.shared(), &here, ctx, cell, outcome, &mut out) }.unwrap();
         }
         for run in out {
             core.schedule(run);

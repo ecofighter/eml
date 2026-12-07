@@ -24,8 +24,6 @@ verus! {
 pub struct Limits {
     /// セッションのヒープが OS から取るページのバイト数の上限。
     pub max_bytes: usize,
-    /// 深さの上限。語の数で数える。ネイティブのコードは読まず、深さの上限はworkerのスタックである。
-    pub max_depth: usize,
     /// `evv` の長さの上限。
     pub max_evv: usize,
     /// `main`とタスクを走らせるworkerの数。`Control`はworkerごとに止める語を1つ持ち、メインのworkerの語をもう1つ持つ。
@@ -35,7 +33,7 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Limits {
-        Limits { max_bytes: usize::MAX, max_depth: usize::MAX, max_evv: usize::MAX, workers: 1 }
+        Limits { max_bytes: usize::MAX, max_evv: usize::MAX, workers: 1 }
     }
 }
 
@@ -378,16 +376,7 @@ impl Control {
     // (docs/implementation/benchmarks.md の「`eml_heap` のインライン化」)
     pub(crate) fn unbounded() -> Arc<Control> {
         // `Limits::default()` と同じ値を書く。`Default` の実装は値を約束しないので、`new` の前提を示せないためである
-        Arc::new(
-            Control::new(
-                Limits {
-                    max_bytes: usize::MAX,
-                    max_depth: usize::MAX,
-                    max_evv: usize::MAX,
-                    workers: 1,
-                },
-            ),
-        )
+        Arc::new(Control::new(Limits { max_bytes: usize::MAX, max_evv: usize::MAX, workers: 1 }))
     }
 
     pub fn limits(&self) -> Limits {
@@ -803,10 +792,10 @@ impl Owners {
     }
 }
 
-/// 止める理由。割り込み、終了の求め (`TERMINATE`)、確保量、runの終わり (`END`)、知らせ、深さの順に先に
-/// 報告する。ビットがどれも立っていなければ、深さの上限で止めたとする。ビットは呼ぶ側が速い道で読んだ値を受け、
-/// 読み直さない。読み直すと、その間にほかのスレッドが`clear`したとき、深さの上限を超えていなくても`DepthLimit`を
-/// 返すためである。
+/// 止める理由。割り込み、終了の求め(`TERMINATE`)、確保量、runの終わり(`END`)、知らせの順に先に報告する。
+/// ビットは呼ぶ側が速い道で読んだ値を受け、読み直さない。呼ぶ側はどれもビットが立っているときだけ呼ぶが、
+/// 読み直すと、その間にほかのスレッドが`clear`して、どのビットも立っていない値を読みうるためである。
+/// どのビットも立っていなければ`DepthLimit`を返すが、どの呼ぶ側もこの道を通らない。
 #[cold]
 pub(crate) fn stop_reason(bits: u32) -> Stop {
     if bits & Control::INTERRUPT != 0 {

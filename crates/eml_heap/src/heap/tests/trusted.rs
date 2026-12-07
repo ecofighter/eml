@@ -428,8 +428,8 @@ fn every_primitive_once<M: Mode>() {
         assert_ne!(masked, list);
         assert_eq!(ctx.heap().field(masked, 0), Ok(e1));
         // 切り替えの1往復
-        let current = ctx.switch_task(masked, 0, 0);
-        assert_eq!(ctx.switch_task(current, 0, 0), masked);
+        let current = ctx.switch_task(masked, 0);
+        assert_eq!(ctx.switch_task(current, 0), masked);
         for w in [masked, list] {
             ctx.heap_mut().decref(w).unwrap();
         }
@@ -446,7 +446,7 @@ fn every_primitive_once<M: Mode>() {
         ctx.yield_abort(e1, UNIT).unwrap();
         assert_eq!(ctx.yield_status(e1), 2);
         assert_eq!(ctx.yield_finish(), Ok(UNIT));
-        assert_eq!(ctx.poll(0), Ok(()));
+        assert_eq!(ctx.poll(), Ok(()));
         for e in [e0, e1] {
             ctx.heap_mut().decref(e).unwrap();
         }
@@ -1695,10 +1695,10 @@ fn an_interrupt_from_another_thread_is_seen() {
         let control = control.clone();
         std::thread::spawn(move || control.interrupt())
     };
-    while ctx.poll(0).is_ok() {
+    while ctx.poll().is_ok() {
         std::thread::yield_now();
     }
-    assert_eq!(ctx.poll(0), Err(crate::Stop::Interrupted));
+    assert_eq!(ctx.poll(), Err(crate::Stop::Interrupted));
     setter.join().unwrap();
     assert_eq!(control.stop_bits(), Control::INTERRUPT);
 }
@@ -1733,7 +1733,7 @@ fn the_native_pointers_follow_the_ctx_across_threads() {
         // SAFETY: 移った先でも、`ctx`の止める語を指す
         let bits = unsafe { &*ctx.stop_word() }.load(Ordering::Relaxed);
         let _ = ctx.set_fault(Fault::Output("left behind".into()));
-        (bits, ctx.poll(0))
+        (bits, ctx.poll())
     })
     .join()
     .unwrap();
@@ -1749,14 +1749,14 @@ fn a_notice_from_another_thread_is_seen() {
         let control = control.clone();
         std::thread::spawn(move || control.notice(0))
     };
-    while ctx.poll(0).is_ok() {
+    while ctx.poll().is_ok() {
         std::thread::yield_now();
     }
-    assert_eq!(ctx.poll(0), Err(crate::Stop::Notice));
+    assert_eq!(ctx.poll(), Err(crate::Stop::Notice));
     setter.join().unwrap();
     assert_eq!(control.stop_bits(), 0);
     control.take_notice(0);
-    assert_eq!(ctx.poll(0), Ok(()));
+    assert_eq!(ctx.poll(), Ok(()));
 }
 
 // T11

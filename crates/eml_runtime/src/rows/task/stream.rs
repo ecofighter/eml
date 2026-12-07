@@ -81,7 +81,6 @@ rows! {
                 cx.ctx,
                 driver.as_deref_mut(),
                 worker,
-                0,
                 path,
                 mode,
             )
@@ -109,7 +108,6 @@ rows! {
                 cx.ctx,
                 driver.as_deref_mut(),
                 worker,
-                0,
                 buf,
                 stream,
             )
@@ -131,7 +129,6 @@ rows! {
                 cx.ctx,
                 driver.as_deref_mut(),
                 worker,
-                0,
                 stream,
             )
         }?)
@@ -152,7 +149,6 @@ rows! {
                 cx.ctx,
                 driver.as_deref_mut(),
                 worker,
-                0,
                 buf,
                 stream,
             )

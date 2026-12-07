@@ -370,7 +370,7 @@ fn a_halt_inside_a_task_returns_to_the_home_id() {
     // SAFETY: 切り替えるのは即値の`evv`で、yieldの途中ではない。
     let session = unsafe {
         let id = ctx.heap_mut().fork_worker();
-        ctx.switch_task(Word::UNIT, id, 0);
+        ctx.switch_task(Word::UNIT, id);
         id
     };
     let owners = ctx.heap().owners();
@@ -529,7 +529,7 @@ fn a_lent_ctx_returns_to_the_sessions_id() {
     // SAFETY: 切り替えるのは即値の`evv`で、yieldの途中ではない。
     let session = unsafe {
         let id = ctx.heap_mut().fork_worker();
-        ctx.switch_task(Word::UNIT, id, 0);
+        ctx.switch_task(Word::UNIT, id);
         id
     };
     assert_ne!(session, 0);

@@ -610,7 +610,7 @@ unsafe fn callback<E: Exec, R>(
                 // 保留を残したdriverのあるrunは`end_checks`が片付けない。runのほかのスレッドはどれもjoinしてある。
                 unsafe {
                     E::with(this, |core, ctx| {
-                        rank::cells(|| cells::sweep_all(core.shared(), ctx, 0))
+                        rank::cells(|| cells::sweep_all(core.shared(), ctx))
                     })
                 }
             };

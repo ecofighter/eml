@@ -1312,17 +1312,11 @@ impl Discards {
     ///
     /// # Safety
     /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1とC3を守る (docs/spec/lir.md の「エンジンの約束」)。
-    pub unsafe fn run<M: Mode>(
-        &mut self,
-        ctx: &mut Ctx<M>,
-        depth_offset: usize,
-    ) -> Result<(), CellFault> {
+    pub unsafe fn run<M: Mode>(&mut self, ctx: &mut Ctx<M>) -> Result<(), CellFault> {
         for discard in self.0.drain(..) {
             match discard {
                 // SAFETY: 呼ぶ側の約束をそのまま渡す
-                Discard::Word(w, worker) => {
-                    unsafe { Depot::of(worker).discard(ctx, w, depth_offset) }?
-                }
+                Discard::Word(w, worker) => unsafe { Depot::of(worker).discard(ctx, w) }?,
                 // SAFETY: 呼ぶ側の約束をそのまま渡す
                 Discard::Retire(worker) => unsafe { Depot::of(worker).close(ctx) }?,
             }
@@ -3126,7 +3120,6 @@ impl Registry {
     pub(crate) unsafe fn take_completion<M: Mode>(
         &mut self,
         ctx: &mut Ctx<M>,
-        depth_offset: usize,
         op: CellRef,
         here: &Here,
         work: &mut IoWork,
@@ -3136,7 +3129,7 @@ impl Registry {
             _ => return Err(CellFault::Internal("a completion names no arrived op")),
         }
         // SAFETY: 呼ぶ側の約束をそのまま渡す
-        unsafe { self.settle_arrived(ctx, depth_offset, op, here, work) }
+        unsafe { self.settle_arrived(ctx, op, here, work) }
     }
 
     /// 持ち主 `here.me` が、記録 `op` に置かれた結果があれば当てる。当てて記録が終われば、待つタスクの起こしを返す。
@@ -3147,7 +3140,6 @@ impl Registry {
     pub(crate) unsafe fn settle_arrived<M: Mode>(
         &mut self,
         ctx: &mut Ctx<M>,
-        depth_offset: usize,
         op: CellRef,
         here: &Here,
         work: &mut IoWork,
@@ -3164,7 +3156,7 @@ impl Registry {
             .flatten()
             .ok_or(CellFault::Internal("an op has a host without a driver"))?;
         // SAFETY: 呼ぶ側の約束をそのまま渡す
-        unsafe { self.settle_op(ctx, &bin, depth_offset, op, here, work) }
+        unsafe { self.settle_op(ctx, &bin, op, here, work) }
     }
 
     /// タスク `me` が token `token` の操作を待つか続けるかを決める前に、host が置いた結果があれば当てる。決める区間と
@@ -3176,7 +3168,6 @@ impl Registry {
     pub unsafe fn settle_token<M: Mode>(
         &mut self,
         ctx: &mut Ctx<M>,
-        depth_offset: usize,
         token: i64,
         me: CellRef,
         here: &Here,
@@ -3186,7 +3177,7 @@ impl Registry {
         let op = self.op_of(token, worker)?;
         // 待つタスクはまだいないので、当てても起こしはない
         // SAFETY: 呼ぶ側の約束をそのまま渡す
-        match unsafe { self.settle_arrived(ctx, depth_offset, op, here, work) }? {
+        match unsafe { self.settle_arrived(ctx, op, here, work) }? {
             Some(_) => Err(CellFault::Internal("an op is awaited twice")),
             None => Ok(()),
         }
@@ -3351,7 +3342,6 @@ impl Registry {
         &mut self,
         ctx: &mut Ctx<M>,
         bin: &Arc<HostBin>,
-        depth_offset: usize,
         op: CellRef,
         here: &Here,
         work: &mut IoWork,
@@ -3367,7 +3357,7 @@ impl Registry {
             .ok_or(CellFault::Internal("an op settles without a result"))?;
         self.stats.completions += 1;
         // SAFETY: 呼ぶ側の約束をそのまま渡す
-        match unsafe { self.advance(ctx, bin, depth_offset, op, result, cancelled) }? {
+        match unsafe { self.advance(ctx, bin, op, result, cancelled) }? {
             Some(next) => {
                 self.submit_op(op, next, here, work)?;
                 Ok(None)
@@ -3384,7 +3374,6 @@ impl Registry {
         &mut self,
         ctx: &mut Ctx<M>,
         bin: &Arc<HostBin>,
-        depth_offset: usize,
         op: CellRef,
         result: io::Result<Done>,
         mut cancelled: bool,
@@ -3409,11 +3398,8 @@ impl Registry {
                 // SAFETY: この関数を呼ぶのは`Ctx`を取る公開の関数だけで、その呼ぶ側の約束をそのまま渡す。
                 // `with_worker`と`lend_line_room`の呼び出しはその約束の下にある。返す`RawBuf`は
                 // `Op::Read`の`buf`としてだけdriverに出し、操作が終わるまでストリームのbufferに触れない
-                let (handle, lent) = unsafe {
-                    with_worker(ctx, worker, depth_offset, |ctx| {
-                        lend_line_room(ctx, stream, true)
-                    })
-                }?;
+                let (handle, lent) =
+                    unsafe { with_worker(ctx, worker, |ctx| lend_line_room(ctx, stream, true)) }?;
                 let (filled, raw) =
                     lent.ok_or(CellFault::Internal("a grown buffer has no room"))?;
                 let record = self.op_mut(op)?;
@@ -3429,11 +3415,8 @@ impl Registry {
                 // SAFETY: この関数を呼ぶのは`Ctx`を取る公開の関数だけで、その呼ぶ側の約束をそのまま渡す。
                 // `with_worker`と`grow_read_room`の呼び出しはその約束の下にある。返す`RawBuf`は
                 // `Op::Read`の`buf`としてだけdriverに出し、操作が終わるまで記録のbufferに触れない
-                let (buf, handle, raw) = unsafe {
-                    with_worker(ctx, worker, depth_offset, |ctx| {
-                        grow_read_room(ctx, buf, stream)
-                    })
-                }?;
+                let (buf, handle, raw) =
+                    unsafe { with_worker(ctx, worker, |ctx| grow_read_room(ctx, buf, stream)) }?;
                 let record = self.op_mut(op)?;
                 record.buf = Some(buf);
                 record.phase = OpPhase::Transfer;
@@ -3449,7 +3432,7 @@ impl Registry {
                     unsafe { ctx.heap_mut().bytes_commit(buf, n) }
                 };
                 // SAFETY: この関数を呼ぶのは`Ctx`を取る公開の関数だけで、その呼ぶ側の約束をそのまま渡す
-                unsafe { with_worker(ctx, worker, depth_offset, commit) }?;
+                unsafe { with_worker(ctx, worker, commit) }?;
                 Ok(n)
             }
             (
@@ -3486,7 +3469,7 @@ impl Registry {
                 // SAFETY: この関数を呼ぶのは`Ctx`を取る公開の関数だけで、その呼ぶ側の約束をそのまま渡す。
                 // `with_worker`と`line_step`の呼び出しもその約束の下にある
                 let step = unsafe {
-                    with_worker(ctx, worker, depth_offset, |ctx| {
+                    with_worker(ctx, worker, |ctx| {
                         line_step(ctx, stream, filled, got, stopped)
                     })
                 }?;
@@ -3498,9 +3481,7 @@ impl Registry {
                         // `with_worker`と`lend_line_room`の呼び出しはその約束の下にある。返す`RawBuf`は
                         // `Op::Read`の`buf`としてだけdriverに出し、操作が終わるまでストリームのbufferに触れない
                         let (_, lent) = unsafe {
-                            with_worker(ctx, worker, depth_offset, |ctx| {
-                                lend_line_room(ctx, stream, false)
-                            })
+                            with_worker(ctx, worker, |ctx| lend_line_room(ctx, stream, false))
                         }?;
                         let record = self.op_mut(op)?;
                         return Ok(Some(match lent {
@@ -3546,7 +3527,7 @@ impl Registry {
                     unsafe { ctx.heap_mut() }.alloc_foreign(listener, true)
                 };
                 // SAFETY: この関数を呼ぶのは`Ctx`を取る公開の関数だけで、その呼ぶ側の約束をそのまま渡す
-                made = Some(unsafe { with_worker(ctx, record.worker, depth_offset, alloc) });
+                made = Some(unsafe { with_worker(ctx, record.worker, alloc) });
                 Ok(0)
             }
             (
@@ -3569,7 +3550,7 @@ impl Registry {
                     unsafe { ctx.heap_mut() }.alloc_foreign(stream, true)
                 };
                 // SAFETY: この関数を呼ぶのは`Ctx`を取る公開の関数だけで、その呼ぶ側の約束をそのまま渡す
-                made = Some(unsafe { with_worker(ctx, record.worker, depth_offset, alloc) });
+                made = Some(unsafe { with_worker(ctx, record.worker, alloc) });
                 Ok(0)
             }
             // 受けたソケットは縛らずにストリームにする。最初に操作を受け付ける worker が自分の driver に取り込む
@@ -3586,7 +3567,7 @@ impl Registry {
                     unsafe { ctx.heap_mut() }.alloc_foreign(stream, true)
                 };
                 // SAFETY: この関数を呼ぶのは`Ctx`を取る公開の関数だけで、その呼ぶ側の約束をそのまま渡す
-                made = Some(unsafe { with_worker(ctx, record.worker, depth_offset, alloc) });
+                made = Some(unsafe { with_worker(ctx, record.worker, alloc) });
                 Ok(0)
             }
             // 取り込んだファイルも `connect` の結果と同じく host に縛ったストリームにする。取り消しを頼んだ記録でも
@@ -3607,7 +3588,7 @@ impl Registry {
                     unsafe { ctx.heap_mut() }.alloc_foreign(stream, true)
                 };
                 // SAFETY: この関数を呼ぶのは`Ctx`を取る公開の関数だけで、その呼ぶ側の約束をそのまま渡す
-                made = Some(unsafe { with_worker(ctx, record.worker, depth_offset, alloc) });
+                made = Some(unsafe { with_worker(ctx, record.worker, alloc) });
                 Ok(0)
             }
             (OpPhase::Transfer, _, Err(e)) => Err(e),
@@ -3872,8 +3853,8 @@ unsafe fn take_line_op<M: Mode>(
 }
 
 /// `Std.Net.submit_write`。`buf` と `stream` は呼ぶ側から移ってきた参照で、記録に移す。
-/// `buf` の内容をすべて書く操作を driver に出し、token を返す。`me` は呼んだ worker、`worker` は呼んだタスクの論理的な
-/// ID で、`depth_offset` はその深さの起点である。共有の `Bytes` も写さずに貸し、`take_bytes` が同じ参照を返す。
+/// `buf`の内容をすべて書く操作をdriverに出し、tokenを返す。`me`は呼んだworker、`worker`は呼んだタスクの論理的な
+/// IDである。共有の`Bytes`も写さずに貸し、`take_bytes`が同じ参照を返す。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1、C2、C3とC4を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -3884,7 +3865,6 @@ pub unsafe fn submit_write<M: Mode>(
     ctx: &mut Ctx<M>,
     mut driver: Option<&mut (dyn IoDriver + 'static)>,
     worker: u32,
-    depth_offset: usize,
     buf: Word,
     stream: Word,
 ) -> Result<i64, CellFault> {
@@ -3921,7 +3901,7 @@ pub unsafe fn submit_write<M: Mode>(
         }
     };
     // SAFETY: 呼ぶ側の約束をそのまま渡す
-    unsafe { submit(shared, here, ctx, driver, depth_offset, record, op, None) }
+    unsafe { submit(shared, here, ctx, driver, record, op, None) }
 }
 
 /// `Std.Net.submit_read`。`buf` と `stream` を `submit_write` と同じく記録に移す。buffer が一意で空きが
@@ -3938,7 +3918,6 @@ pub unsafe fn submit_read<M: Mode>(
     ctx: &mut Ctx<M>,
     mut driver: Option<&mut (dyn IoDriver + 'static)>,
     worker: u32,
-    depth_offset: usize,
     buf: Word,
     stream: Word,
 ) -> Result<i64, CellFault> {
@@ -3974,7 +3953,7 @@ pub unsafe fn submit_read<M: Mode>(
     record.buf = Some(buf);
     record.phase = phase;
     // SAFETY: 呼ぶ側の約束をそのまま渡す
-    unsafe { submit(shared, here, ctx, driver, depth_offset, record, op, None) }
+    unsafe { submit(shared, here, ctx, driver, record, op, None) }
 }
 
 /// `Std.Net.submit_read_line`。`stream` は呼ぶ側から移ってきた参照で、記録に移す。ストリームの buffer の残りに改行が
@@ -3989,7 +3968,6 @@ pub unsafe fn submit_read_line<M: Mode>(
     ctx: &mut Ctx<M>,
     mut driver: Option<&mut (dyn IoDriver + 'static)>,
     worker: u32,
-    depth_offset: usize,
     stream: Word,
 ) -> Result<i64, CellFault> {
     // SAFETY: 呼ぶ側の約束をそのまま渡す
@@ -4030,7 +4008,7 @@ pub unsafe fn submit_read_line<M: Mode>(
     record.phase = phase;
     record.made = made;
     // SAFETY: 呼ぶ側の約束をそのまま渡す
-    unsafe { submit(shared, here, ctx, driver, depth_offset, record, op, None) }
+    unsafe { submit(shared, here, ctx, driver, record, op, None) }
 }
 
 /// `Std.Net.submit_listen`。`host` と `port` は呼ぶ側から移ってきた参照と即値で、`host` は読んでから手放す。
@@ -4046,7 +4024,6 @@ pub unsafe fn submit_listen<M: Mode>(
     ctx: &mut Ctx<M>,
     driver: Option<&mut (dyn IoDriver + 'static)>,
     worker: u32,
-    depth_offset: usize,
     host: Word,
     port: i64,
 ) -> Result<Result<i64, String>, CellFault> {
@@ -4068,16 +4045,7 @@ pub unsafe fn submit_listen<M: Mode>(
     let record = net_record(kind, worker, None);
     // SAFETY: 呼ぶ側の約束をそのまま渡す
     Ok(Ok(unsafe {
-        submit(
-            shared,
-            here,
-            ctx,
-            driver,
-            depth_offset,
-            record,
-            Some(op),
-            None,
-        )
+        submit(shared, here, ctx, driver, record, Some(op), None)
     }?))
 }
 
@@ -4091,7 +4059,6 @@ pub unsafe fn submit_accept<M: Mode>(
     ctx: &mut Ctx<M>,
     driver: Option<&mut (dyn IoDriver + 'static)>,
     worker: u32,
-    depth_offset: usize,
     listener: Word,
 ) -> Result<i64, CellFault> {
     // リスナーは `TcpListener` の `Foreign` で、呼ぶ側から移ってきた唯一の参照である (`TcpListener` は `Lin`)
@@ -4103,18 +4070,7 @@ pub unsafe fn submit_accept<M: Mode>(
     let op = Op::Accept { listener: handle };
     let record = net_record(OpKind::Accept, worker, Some(listener));
     // SAFETY: 呼ぶ側の約束をそのまま渡す
-    unsafe {
-        submit(
-            shared,
-            here,
-            ctx,
-            driver,
-            depth_offset,
-            record,
-            Some(op),
-            None,
-        )
-    }
+    unsafe { submit(shared, here, ctx, driver, record, Some(op), None) }
 }
 
 /// `Std.Net.submit_connect`。`submit_listen` と同じく `host` を読んで手放す。`host` は名前でもよく、driver が解決する。
@@ -4129,7 +4085,6 @@ pub unsafe fn submit_connect<M: Mode>(
     ctx: &mut Ctx<M>,
     driver: Option<&mut (dyn IoDriver + 'static)>,
     worker: u32,
-    depth_offset: usize,
     host: Word,
     port: i64,
 ) -> Result<Result<i64, String>, CellFault> {
@@ -4147,16 +4102,7 @@ pub unsafe fn submit_connect<M: Mode>(
     let record = net_record(kind, worker, None);
     // SAFETY: 呼ぶ側の約束をそのまま渡す
     Ok(Ok(unsafe {
-        submit(
-            shared,
-            here,
-            ctx,
-            driver,
-            depth_offset,
-            record,
-            Some(op),
-            None,
-        )
+        submit(shared, here, ctx, driver, record, Some(op), None)
     }?))
 }
 
@@ -4174,7 +4120,6 @@ pub unsafe fn submit_open<M: Mode>(
     ctx: &mut Ctx<M>,
     driver: Option<&mut (dyn IoDriver + 'static)>,
     worker: u32,
-    depth_offset: usize,
     path: Word,
     mode: i64,
 ) -> Result<Result<i64, (io::Error, String)>, CellFault> {
@@ -4212,16 +4157,7 @@ pub unsafe fn submit_open<M: Mode>(
     let record = net_record(kind, worker, None);
     // SAFETY: 呼ぶ側の約束をそのまま渡す
     Ok(Ok(unsafe {
-        submit(
-            shared,
-            here,
-            ctx,
-            driver,
-            depth_offset,
-            record,
-            Some(op),
-            None,
-        )
+        submit(shared, here, ctx, driver, record, Some(op), None)
     }?))
 }
 
@@ -4239,7 +4175,6 @@ pub unsafe fn submit_control<M: Mode>(
     ctx: &mut Ctx<M>,
     mut driver: Option<&mut (dyn IoDriver + 'static)>,
     worker: u32,
-    depth_offset: usize,
     on: Option<bool>,
     stream: Word,
 ) -> Result<i64, CellFault> {
@@ -4259,7 +4194,7 @@ pub unsafe fn submit_control<M: Mode>(
         }
     };
     // SAFETY: 呼ぶ側の約束をそのまま渡す
-    unsafe { submit(shared, here, ctx, driver, depth_offset, record, op, None) }
+    unsafe { submit(shared, here, ctx, driver, record, op, None) }
 }
 
 /// 呼ぶ側の物体から lock の外で作った記録を表に入れ、`op` があれば driver に出して、token を返す。driver がその場で
@@ -4275,7 +4210,6 @@ unsafe fn submit<M: Mode>(
     here: &Here,
     ctx: &mut Ctx<M>,
     driver: Option<&mut (dyn IoDriver + 'static)>,
-    depth_offset: usize,
     mut record: OpRecord,
     mut op: Option<Op>,
     point: Option<CellRef>,
@@ -4302,7 +4236,7 @@ unsafe fn submit<M: Mode>(
     };
     let mut out = Vec::new();
     // SAFETY: この関数を呼ぶのは`Ctx`を取る公開の関数だけで、その呼ぶ側の約束をそのまま渡す
-    unsafe { run_io(shared, here, ctx, driver, depth_offset, &mut work, &mut out) }?;
+    unsafe { run_io(shared, here, ctx, driver, &mut work, &mut out) }?;
     // 待つタスクはまだいないので、再開の仕事はできない
     if !out.is_empty() {
         return Err(CellFault::Internal("a new op has a waiting task"));
@@ -4323,7 +4257,6 @@ pub unsafe fn run_io<M: Mode>(
     here: &Here,
     ctx: &mut Ctx<M>,
     driver: Option<&mut (dyn IoDriver + 'static)>,
-    depth_offset: usize,
     work: &mut IoWork,
     out: &mut Vec<Runnable>,
 ) -> Result<(), CellFault> {
@@ -4343,20 +4276,7 @@ pub unsafe fn run_io<M: Mode>(
             let mut cells = shared.lock();
             let bin = cells.host_bin(here.me, raw)?;
             // SAFETY: 呼ぶ側の約束をそのまま渡す
-            unsafe {
-                settle_arrival(
-                    &mut cells,
-                    here,
-                    ctx,
-                    &bin,
-                    depth_offset,
-                    op,
-                    result,
-                    false,
-                    work,
-                    out,
-                )
-            }?;
+            unsafe { settle_arrival(&mut cells, here, ctx, &bin, op, result, false, work, out) }?;
         }
     }
     for op in work.cancels.drain(..) {
@@ -4377,7 +4297,6 @@ unsafe fn settle_arrival<M: Mode>(
     here: &Here,
     ctx: &mut Ctx<M>,
     bin: &Arc<HostBin>,
-    depth_offset: usize,
     op: CellRef,
     result: io::Result<Done>,
     cancelled: bool,
@@ -4394,7 +4313,7 @@ unsafe fn settle_arrival<M: Mode>(
     }
     // 待つタスクは記録の持ち主のタスクで、持ち主は自分なので、送り直す起こしはない
     // SAFETY: この関数を呼ぶのは`Ctx`を取る公開の関数だけで、その呼ぶ側の約束をそのまま渡す
-    if let Some(woken) = unsafe { cells.settle_op(ctx, bin, depth_offset, op, here, work) }? {
+    if let Some(woken) = unsafe { cells.settle_op(ctx, bin, op, here, work) }? {
         match cells.take_wake(&woken, here.me)? {
             Route::Run(run) => out.push(run),
             Route::Forward(_) => {
@@ -4421,7 +4340,6 @@ pub unsafe fn complete<M: Mode>(
     here: &Here,
     ctx: &mut Ctx<M>,
     driver: &mut (dyn IoDriver + 'static),
-    depth_offset: usize,
     completed: &mut Vec<Completion>,
     out: &mut Vec<Runnable>,
 ) -> Result<(), CellFault> {
@@ -4450,16 +4368,7 @@ pub unsafe fn complete<M: Mode>(
             // SAFETY: 呼ぶ側の約束をそのまま渡す
             unsafe {
                 settle_arrival(
-                    &mut cells,
-                    here,
-                    ctx,
-                    bin,
-                    depth_offset,
-                    op,
-                    result,
-                    cancelled,
-                    &mut work,
-                    out,
+                    &mut cells, here, ctx, bin, op, result, cancelled, &mut work, out,
                 )
             }?;
             if !work.submits.is_empty() {
@@ -4472,17 +4381,7 @@ pub unsafe fn complete<M: Mode>(
             return Ok(());
         }
         // SAFETY: 呼ぶ側の約束をそのまま渡す
-        unsafe {
-            run_io(
-                shared,
-                here,
-                ctx,
-                Some(&mut *driver),
-                depth_offset,
-                &mut work,
-                out,
-            )
-        }?;
+        unsafe { run_io(shared, here, ctx, Some(&mut *driver), &mut work, out) }?;
     }
 }
 
@@ -4508,25 +4407,13 @@ pub unsafe fn submit_job<M: Mode>(
     ctx: &mut Ctx<M>,
     driver: Option<&mut (dyn IoDriver + 'static)>,
     worker: u32,
-    depth_offset: usize,
     me: CellRef,
     from: JobSource,
     job: Op,
 ) -> Result<i64, CellFault> {
     let record = net_record(OpKind::Job { from, answer: None }, worker, None);
     // SAFETY: 呼ぶ側の約束をそのまま渡す
-    unsafe {
-        submit(
-            shared,
-            here,
-            ctx,
-            driver,
-            depth_offset,
-            record,
-            Some(job),
-            Some(me),
-        )
-    }
+    unsafe { submit(shared, here, ctx, driver, record, Some(job), Some(me)) }
 }
 
 /// `take_job`が返す、終わったプールの仕事。`result`はプールが返した箱か、仕事を走らせられなかった誤りか、取り消しの
@@ -4709,7 +4596,6 @@ pub unsafe fn submit_wait<M: Mode>(
     ctx: &mut Ctx<M>,
     driver: Option<&mut (dyn IoDriver + 'static)>,
     worker: u32,
-    depth_offset: usize,
     k: i64,
     child: Word,
 ) -> Result<i64, CellFault> {
@@ -4736,7 +4622,7 @@ pub unsafe fn submit_wait<M: Mode>(
         }
     };
     // SAFETY: 呼ぶ側の約束をそのまま渡す
-    unsafe { submit(shared, here, ctx, driver, depth_offset, record, op, None) }
+    unsafe { submit(shared, here, ctx, driver, record, op, None) }
 }
 
 /// `Std.Exec.reap`。借りた子 `child` の段 `k` を回収し、終了コードを返す。`Op::Wait` の知らせの後なので待たずに済む。
@@ -5526,7 +5412,6 @@ pub unsafe fn take<M: Mode>(
     ctx: &mut Ctx<M>,
     handle: Word,
     kind: Take,
-    depth_offset: usize,
 ) -> Result<Result<Word, Raise>, CellFault> {
     // SAFETY: 呼ぶ側の約束をそのまま渡す
     let cell = unsafe { handle_cell(ctx, shared, handle) }?;
@@ -5537,7 +5422,7 @@ pub unsafe fn take<M: Mode>(
         Ok((w, worker)) => Ok(unsafe { Depot::of(worker).receive(ctx, w) }?),
         Err(raise) => {
             // SAFETY: 呼ぶ側の約束をそのまま渡す
-            unsafe { dropped.run(ctx, depth_offset) }?;
+            unsafe { dropped.run(ctx) }?;
             Err(raise)
         }
     };
@@ -5546,7 +5431,7 @@ pub unsafe fn take<M: Mode>(
     // SAFETY: 呼ぶ側の約束をそのまま渡す
     unsafe { give_up(ctx, handle) }?;
     // SAFETY: 呼ぶ側の約束をそのまま渡す
-    unsafe { retired.run(ctx, depth_offset) }?;
+    unsafe { retired.run(ctx) }?;
     Ok(result)
 }
 
@@ -5560,7 +5445,6 @@ pub unsafe fn detach<M: Mode>(
     ctx: &mut Ctx<M>,
     handle: Word,
     cancel: bool,
-    depth_offset: usize,
 ) -> Result<(), CellFault> {
     // SAFETY: 呼ぶ側の約束をそのまま渡す
     let cell = unsafe { handle_cell(ctx, shared, handle) }?;
@@ -5569,12 +5453,11 @@ pub unsafe fn detach<M: Mode>(
     let mut discards = Discards::default();
     shared.lock().let_go(here, cell, cancel, &mut discards)?;
     // SAFETY: 呼ぶ側の約束をそのまま渡す
-    unsafe { discards.run(ctx, depth_offset) }
+    unsafe { discards.run(ctx) }
 }
 
 /// タスク `cell` を `outcome` で終え、worker `here.me` で走らせる起こしを `out` に積み、ほかの worker の起こしを送る。
-/// ハンドルがもう落ちていれば、lock を放してから値を落とし、タスクの ID を退かせる。`depth_offset` は呼んだ実行系の
-/// タスクの深さの起点である。
+/// ハンドルがもう落ちていれば、lockを放してから値を落とし、タスクのIDを退かせる。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1、C2とC3を守る (docs/spec/lir.md の「エンジンの約束」)。
@@ -5584,7 +5467,6 @@ pub unsafe fn finish<M: Mode>(
     ctx: &mut Ctx<M>,
     cell: CellRef,
     outcome: Outcome,
-    depth_offset: usize,
     out: &mut Vec<Runnable>,
 ) -> Result<(), CellFault> {
     let mut discards = Discards::default();
@@ -5595,7 +5477,7 @@ pub unsafe fn finish<M: Mode>(
         cells.route(&mut woken, here, out)?;
     }
     // SAFETY: 呼ぶ側の約束をそのまま渡す
-    unsafe { discards.run(ctx, depth_offset) }
+    unsafe { discards.run(ctx) }
 }
 
 /// 仕事 `cell` を `end` で終え、待っていたタスクの起こしを worker `here.me` で走らせる仕事にして `out` に積むか、
@@ -5626,7 +5508,6 @@ pub(crate) unsafe fn drain<M: Mode>(
     here: &Here,
     ctx: &mut Ctx<M>,
     mut driver: Option<&mut (dyn IoDriver + 'static)>,
-    depth_offset: usize,
     out: &mut Vec<Runnable>,
 ) -> Result<bool, CellFault> {
     let (mut work, mut discards, mut woken) = (IoWork::default(), Discards::default(), Vec::new());
@@ -5646,7 +5527,7 @@ pub(crate) unsafe fn drain<M: Mode>(
             };
             work.cancel_on(driver.as_deref_mut())?;
             // SAFETY: 呼ぶ側の約束をそのまま渡す
-            unsafe { discards.run(ctx, depth_offset) }?;
+            unsafe { discards.run(ctx) }?;
             // 届けたので保留から下ろし、次の同じシグナルをハンドラが1回目として扱うようにする
             // (docs/spec/scheduler.md の「上限と割り込み」)
             if settled != 0 {
@@ -5737,7 +5618,6 @@ pub unsafe fn park_io<M: Mode>(
     here: &Here,
     ctx: &mut Ctx<M>,
     driver: Option<&mut (dyn IoDriver + 'static)>,
-    depth_offset: usize,
     token: i64,
     me: CellRef,
     k: Word,
@@ -5746,7 +5626,7 @@ pub unsafe fn park_io<M: Mode>(
     let run = {
         let mut cells = shared.lock();
         // SAFETY: 呼ぶ側の約束をそのまま渡す
-        unsafe { cells.settle_token(ctx, depth_offset, token, me, here, &mut work) }?;
+        unsafe { cells.settle_token(ctx, token, me, here, &mut work) }?;
         cells.park_io(here, &mut work, token, me, k)?
     };
     work.cancel_on(driver)?;
@@ -5763,7 +5643,6 @@ pub unsafe fn park_io_until<M: Mode>(
     here: &Here,
     ctx: &mut Ctx<M>,
     driver: Option<&mut (dyn IoDriver + 'static)>,
-    depth_offset: usize,
     now_ms: u64,
     ms: i64,
     token: i64,
@@ -5774,7 +5653,7 @@ pub unsafe fn park_io_until<M: Mode>(
     let run = {
         let mut cells = shared.lock();
         // SAFETY: 呼ぶ側の約束をそのまま渡す
-        unsafe { cells.settle_token(ctx, depth_offset, token, me, here, &mut work) }?;
+        unsafe { cells.settle_token(ctx, token, me, here, &mut work) }?;
         cells.park_io_until(here, &mut work, now_ms, ms, token, me, k)?
     };
     work.cancel_on(driver)?;
@@ -5787,15 +5666,11 @@ pub unsafe fn park_io_until<M: Mode>(
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1、C3、C4を守る (docs/spec/lir.mdの「エンジンの約束」)。
 /// 特に、この登録表の操作を渡されたどのdriverも、`pending()`を0にした`quiesce`から戻ったか落とされた後に呼ぶ。
-pub unsafe fn sweep_all<M: Mode>(
-    shared: &Shared,
-    ctx: &mut Ctx<M>,
-    depth_offset: usize,
-) -> Result<(), CellFault> {
+pub unsafe fn sweep_all<M: Mode>(shared: &Shared, ctx: &mut Ctx<M>) -> Result<(), CellFault> {
     let mut discards = Discards::default();
     shared.lock().sweep_all(&mut discards)?;
     // SAFETY: 呼ぶ側の約束をそのまま渡す
-    unsafe { discards.run(ctx, depth_offset) }?;
+    unsafe { discards.run(ctx) }?;
     drop(shared.mail.take_all());
     Ok(())
 }
@@ -5871,14 +5746,9 @@ impl Depot {
         &mut self,
         ctx: &mut Ctx<M>,
         w: Word,
-        depth_offset: usize,
     ) -> Result<(), CellFault> {
         // SAFETY: 呼ぶ側の約束をそのまま渡す。`decref`する`w`も、C2の下で渡した語である
-        unsafe {
-            with_worker(ctx, self.worker, depth_offset, |ctx| {
-                ctx.heap_mut().decref(w)
-            })
-        }?;
+        unsafe { with_worker(ctx, self.worker, |ctx| ctx.heap_mut().decref(w)) }?;
         Ok(())
     }
 
@@ -5893,8 +5763,8 @@ impl Depot {
     }
 }
 
-/// ほかのタスクの ID の物体を放すときの切り替え。`evv` を空にして ID `id` に替え、`f` の後で元の `evv`、worker、
-/// 深さの起点 `depth_offset`、深さの上限に戻す。RC には触れない (docs/spec/object-model.md の「タスクの切り替え」)。
+/// ほかのタスクのIDの物体を放すときの切り替え。`evv`を空にしてID `id`に替え、`f`の後で元の`evv`とworkerに戻す。
+/// RCには触れない(docs/spec/object-model.mdの「タスクの切り替え」)。
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1を守る (docs/spec/lir.md の「エンジンの約束」)。加えて、速いモード
@@ -5904,18 +5774,13 @@ impl Depot {
 pub unsafe fn with_worker<M: Mode, T>(
     ctx: &mut Ctx<M>,
     id: u32,
-    depth_offset: usize,
     f: impl FnOnce(&mut Ctx<M>) -> T,
 ) -> T {
     let prev = ctx.heap().worker();
-    // 実行系はタスクの上限の状態 (猶予) を深さの上限の値で表すので、`switch_task`が書き直した値を元に戻す
-    // (docs/spec/native.mdの「タスクの上限」)
-    let limit = ctx.depth_limit();
     // 入れる `()` は即値で、取り出した `evv` は戻すときにそのまま返すので、参照の数は変わらない
-    let evv = unsafe { ctx.switch_task(Word::UNIT, id, 0) };
+    let evv = unsafe { ctx.switch_task(Word::UNIT, id) };
     let result = f(ctx);
-    let _unit = unsafe { ctx.switch_task(evv, prev, depth_offset) };
-    ctx.set_depth_limit(limit);
+    let _unit = unsafe { ctx.switch_task(evv, prev) };
     result
 }
 
@@ -6488,7 +6353,6 @@ fn park_on<M: Mode>(
             &solo(registry),
             ctx,
             Some(driver),
-            0,
             token,
             me,
             Word::UNIT,
@@ -6513,7 +6377,6 @@ fn park_until_on<M: Mode>(
             &solo(registry),
             ctx,
             Some(driver),
-            0,
             now_ms,
             ms,
             token,
@@ -6552,7 +6415,6 @@ fn submit_bytes(
             ctx,
             Some(&mut *driver),
             worker,
-            0,
             buf,
             stream,
         )
@@ -6604,7 +6466,6 @@ fn submit_ffi_job(
             &solo(registry),
             ctx,
             Some(&mut *driver),
-            0,
             0,
             me,
             JobSource::C(3),
@@ -6691,7 +6552,6 @@ fn a_job_answer_of_another_type_is_an_internal_error() {
             &solo(&registry),
             &mut ctx,
             &mut driver,
-            0,
             &mut Vec::new(),
             &mut Vec::new(),
         )
@@ -6924,13 +6784,13 @@ fn sweep_all_frees_a_waited_op_before_its_task() {
     let worker = unsafe { ctx.heap_mut() }.fork_worker();
     registry.lock().task_mut(me).unwrap().worker = worker;
     unsafe {
-        with_worker(&mut ctx, worker, 0, |ctx| {
+        with_worker(&mut ctx, worker, |ctx| {
             let token = submit_x(&registry, ctx, &mut driver, worker);
             let run = park_on(&registry, ctx, &mut driver, token, me).unwrap();
             assert!(run.is_none());
         })
     };
-    unsafe { sweep_all(&registry, &mut ctx, 0) }.unwrap();
+    unsafe { sweep_all(&registry, &mut ctx) }.unwrap();
     assert_eq!(registry.lock().parts[0].in_flight, 0);
     let leaks = ctx.leaks();
     assert!(leaks.is_empty(), "{leaks:?}");
@@ -6949,7 +6809,7 @@ fn sweep_all_frees_the_continuation_of_a_parked_task() {
     registry.lock().task_mut(me).unwrap().worker = worker;
     let gate = registry.lock().open_gate().encode();
     let k = unsafe {
-        with_worker(&mut ctx, worker, 0, |ctx| {
+        with_worker(&mut ctx, worker, |ctx| {
             let heap = ctx.heap_mut();
             let inner = heap.alloc_data(0, 0, 1, false);
             let k = heap.alloc_data(0, 1, 0, false);
@@ -6959,7 +6819,7 @@ fn sweep_all_frees_the_continuation_of_a_parked_task() {
         })
     };
     assert!(registry.lock().park(gate, me, k).unwrap().is_none());
-    unsafe { sweep_all(&registry, &mut ctx, 0) }.unwrap();
+    unsafe { sweep_all(&registry, &mut ctx) }.unwrap();
     let leaks = ctx.leaks();
     assert!(leaks.is_empty(), "{leaks:?}");
 }
@@ -6985,7 +6845,6 @@ fn a_completion_with_a_stale_generation_names_no_op() {
             &solo(&registry),
             &mut ctx,
             &mut driver,
-            0,
             &mut Vec::new(),
             &mut out,
         )
@@ -7008,7 +6867,6 @@ fn a_completion_with_a_stale_generation_names_no_op() {
             &solo(&registry),
             &mut ctx,
             &mut driver,
-            0,
             &mut Vec::new(),
             &mut out,
         )
@@ -7153,7 +7011,6 @@ fn a_cancel_and_a_submit_meet_on_the_owner_and_host_paths() {
                 &host,
                 &mut ctx,
                 Some(&mut driver),
-                0,
                 &mut work,
                 &mut Vec::new(),
             )
@@ -7222,7 +7079,6 @@ fn a_cancel_and_a_submit_meet_on_the_owner_and_host_paths() {
             &solo(&shared),
             &mut ctx,
             Some(&mut driver),
-            0,
             &mut work,
             &mut Vec::new(),
         )
@@ -7253,7 +7109,6 @@ fn probed_read(
             ctx,
             Some(&mut *driver),
             0,
-            0,
             buf,
             stream,
         )
@@ -7278,7 +7133,6 @@ fn probed_read(
             &solo(registry),
             ctx,
             driver,
-            0,
             &mut Vec::new(),
             &mut out,
         )
@@ -7325,7 +7179,6 @@ fn a_read_lends_a_roomy_buffer_in_place_and_grows_a_short_one() {
                     &mut ctx,
                     Some(&mut driver),
                     0,
-                    0,
                     buf,
                     stream,
                 )
@@ -7365,7 +7218,6 @@ fn a_read_lends_a_roomy_buffer_in_place_and_grows_a_short_one() {
                 &solo(&registry),
                 &mut ctx,
                 &mut driver,
-                0,
                 &mut Vec::new(),
                 &mut out,
             )
@@ -7447,7 +7299,6 @@ fn a_read_cancelled_during_its_transfer_commits_the_bytes_it_got() {
             &solo(&registry),
             &mut ctx,
             &mut driver,
-            0,
             &mut Vec::new(),
             &mut out,
         )
@@ -7493,7 +7344,6 @@ fn write_of_a_shared_buffer<M: Mode>() -> Ctx<M> {
             &solo(&registry),
             &mut ctx,
             Some(&mut driver),
-            0,
             0,
             buf,
             stream,
@@ -7544,7 +7394,6 @@ fn held_write_and_its_alias<M: Mode>() -> Ctx<M> {
             &mut ctx,
             Some(&mut driver),
             0,
-            0,
             buf,
             stream,
         )
@@ -7583,7 +7432,6 @@ fn held_write_and_its_alias<M: Mode>() -> Ctx<M> {
             &mut ctx,
             Some(&mut driver),
             0,
-            0,
             buf,
             other,
         )
@@ -7605,7 +7453,6 @@ fn held_write_and_its_alias<M: Mode>() -> Ctx<M> {
             &solo(&registry),
             &mut ctx,
             &mut driver,
-            0,
             &mut Vec::new(),
             &mut Vec::new(),
         )
@@ -7627,7 +7474,6 @@ fn held_write_and_its_alias<M: Mode>() -> Ctx<M> {
             &solo(&registry),
             &mut ctx,
             &mut driver,
-            0,
             &mut Vec::new(),
             &mut Vec::new(),
         )
@@ -7679,7 +7525,6 @@ fn an_expired_op_wait_cancels_the_op_and_resumes_on_its_completion() {
             &solo(&registry),
             &mut ctx,
             &mut driver,
-            0,
             &mut Vec::new(),
             &mut out,
         )
@@ -7741,7 +7586,6 @@ fn cancelling_or_finishing_a_timed_op_wait_removes_its_timer() {
             &solo(&registry),
             &mut ctx,
             &mut driver,
-            0,
             &mut Vec::new(),
             &mut out,
         )
@@ -7796,7 +7640,6 @@ fn a_past_deadline_cancels_the_op_without_a_timer() {
             &solo(&registry),
             &mut ctx,
             &mut driver,
-            0,
             &mut Vec::new(),
             &mut out,
         )
@@ -7835,7 +7678,6 @@ fn a_deadline_on_a_finished_op_counts_a_timer_without_one_on_the_wheel() {
             &solo(&registry),
             &mut ctx,
             &mut driver,
-            0,
             &mut Vec::new(),
             &mut out,
         )
@@ -7884,7 +7726,6 @@ fn expired_accept_outcome(result: io::Error, cancelled: bool) -> i64 {
             &mut ctx,
             Some(&mut driver),
             0,
-            0,
             listener,
         )
     }
@@ -7906,7 +7747,6 @@ fn expired_accept_outcome(result: io::Error, cancelled: bool) -> i64 {
             &solo(&registry),
             &mut ctx,
             &mut driver,
-            0,
             &mut Vec::new(),
             &mut out,
         )
@@ -8008,20 +7848,10 @@ fn a_stream_connected_on_worker_1_is_hosted_by_worker_1() {
     // worker 1 の接続は自分の driver に出す
     let mut driver_1 = NoDriver::default();
     let addr = unsafe { ctx.heap_mut() }.alloc_string("127.0.0.1");
-    let token = unsafe {
-        submit_connect(
-            &shared,
-            &on(1),
-            &mut ctx,
-            Some(&mut driver_1),
-            0,
-            0,
-            addr,
-            80,
-        )
-    }
-    .unwrap()
-    .unwrap();
+    let token =
+        unsafe { submit_connect(&shared, &on(1), &mut ctx, Some(&mut driver_1), 0, addr, 80) }
+            .unwrap()
+            .unwrap();
     assert_eq!((host_of(token), driver_1.submits), (1, 1));
     driver_1.done.push(Completion {
         key: driver_1.last_key,
@@ -8038,7 +7868,6 @@ fn a_stream_connected_on_worker_1_is_hosted_by_worker_1() {
             &on(1),
             &mut ctx,
             &mut driver_1,
-            0,
             &mut Vec::new(),
             &mut out,
         )
@@ -8059,7 +7888,6 @@ fn a_stream_connected_on_worker_1_is_hosted_by_worker_1() {
             &on(1),
             &mut ctx,
             Some(&mut driver_1),
-            0,
             0,
             buf,
             stream,
@@ -8090,7 +7918,6 @@ fn a_stream_connected_on_worker_1_is_hosted_by_worker_1() {
             &on(0),
             &mut ctx,
             Some(&mut driver_0),
-            0,
             0,
             bytes,
             other,
@@ -8132,7 +7959,6 @@ fn a_read_of_a_file_grows_at_submit() {
             &solo(&registry),
             &mut ctx,
             Some(&mut driver),
-            0,
             0,
             buf,
             stream,
@@ -8179,7 +8005,6 @@ fn a_read_line_of_a_file_grows_at_submit() {
             &solo(&registry),
             &mut ctx,
             Some(&mut driver),
-            0,
             0,
             stream,
         )
@@ -8243,7 +8068,6 @@ fn a_read_of_a_shared_buffer_on_a_file_copies_once() {
             &solo(&registry),
             &mut ctx,
             Some(&mut driver),
-            0,
             0,
             buf,
             stream,
@@ -8323,7 +8147,7 @@ fn open_on_worker_1(
 ) -> i64 {
     let path =
         unsafe { ctx.heap_mut() }.alloc_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"));
-    unsafe { submit_open(shared, here, ctx, driver, 0, 0, path, 0) }
+    unsafe { submit_open(shared, here, ctx, driver, 0, path, 0) }
         .unwrap()
         .unwrap()
 }
@@ -8340,7 +8164,7 @@ fn host_takes_submit(
     let mut work = IoWork::default();
     shared.lock().take_submit(op, here.me, &mut work).unwrap();
     let mut out = Vec::new();
-    unsafe { run_io(shared, here, ctx, Some(driver), 0, &mut work, &mut out) }.unwrap();
+    unsafe { run_io(shared, here, ctx, Some(driver), &mut work, &mut out) }.unwrap();
     assert!(out.is_empty());
 }
 
@@ -8375,7 +8199,7 @@ fn an_open_record_binds_the_file_to_the_openers_host() {
     let woken = unsafe {
         shared
             .lock()
-            .settle_arrived(&mut ctx, 0, op, &on(1, 0), &mut IoWork::default())
+            .settle_arrived(&mut ctx, op, &on(1, 0), &mut IoWork::default())
     }
     .unwrap();
     assert!(woken.is_none());
@@ -8420,8 +8244,7 @@ fn an_open_cancelled_after_adoption_bins_its_handle() {
     let op = CellRef::decode(token);
     // 待ち始めたタスクに取り消しが届く。host はまだ受け付けていないので、印だけを付ける
     shared.lock().task_mut(me).unwrap().cancel = true;
-    let run =
-        unsafe { park_io(&shared, &on(1), &mut ctx, None, 0, token, me, Word::UNIT) }.unwrap();
+    let run = unsafe { park_io(&shared, &on(1), &mut ctx, None, token, me, Word::UNIT) }.unwrap();
     assert!(run.is_none());
     assert!(shared.lock().op_mut(op).unwrap().cancelling);
     let mut driver_0 = NoDriver::default();
@@ -8431,7 +8254,7 @@ fn an_open_cancelled_after_adoption_bins_its_handle() {
     let woken = unsafe {
         shared
             .lock()
-            .take_completion(&mut ctx, 0, op, &on(1), &mut IoWork::default())
+            .take_completion(&mut ctx, op, &on(1), &mut IoWork::default())
     }
     .unwrap();
     assert!(woken.is_some());
@@ -8478,18 +8301,9 @@ fn accept_unbound(
         },
         true,
     );
-    let token = unsafe {
-        submit_accept(
-            shared,
-            &solo(shared),
-            ctx,
-            Some(&mut driver_0),
-            0,
-            0,
-            listener,
-        )
-    }
-    .unwrap();
+    let token =
+        unsafe { submit_accept(shared, &solo(shared), ctx, Some(&mut driver_0), 0, listener) }
+            .unwrap();
     driver_0.done.push(Completion {
         key: driver_0.last_key,
         result: Ok(Done::Accepted {
@@ -8504,7 +8318,6 @@ fn accept_unbound(
             &solo(shared),
             ctx,
             &mut driver_0,
-            0,
             &mut Vec::new(),
             &mut Vec::new(),
         )
@@ -8542,7 +8355,6 @@ fn an_accepted_stream_is_hosted_by_the_worker_that_uses_it_first() {
             &mut ctx,
             Some(&mut driver_1),
             0,
-            0,
             buf,
             stream,
         )
@@ -8578,7 +8390,6 @@ fn a_stream_that_a_driver_refuses_fails_every_op() {
             &mut ctx,
             Some(&mut driver),
             0,
-            0,
             bytes,
             stream,
         )
@@ -8602,7 +8413,6 @@ fn a_stream_that_a_driver_refuses_fails_every_op() {
             &solo(&shared),
             &mut ctx,
             Some(&mut driver),
-            0,
             0,
             stream,
         )
@@ -8640,18 +8450,7 @@ fn complete_op(
         result,
         cancelled: false,
     });
-    unsafe {
-        complete(
-            registry,
-            &solo(registry),
-            ctx,
-            driver,
-            0,
-            &mut Vec::new(),
-            out,
-        )
-    }
-    .unwrap();
+    unsafe { complete(registry, &solo(registry), ctx, driver, &mut Vec::new(), out) }.unwrap();
 }
 
 /// 行の連鎖の読みを、外の書き手が `bytes` を書き終えるまで進める。周が読めるようになるのを待っていれば、その完了を
@@ -8717,7 +8516,6 @@ fn a_read_line_lends_the_stream_buffer_and_frees_it_when_empty() {
                 &mut ctx,
                 Some(&mut driver),
                 0,
-                0,
                 stream,
             )
         }
@@ -8774,7 +8572,6 @@ fn a_read_line_cancelled_during_its_transfer_keeps_the_bytes() {
             &solo(&registry),
             &mut ctx,
             Some(&mut driver),
-            0,
             0,
             stream,
         )
@@ -8835,7 +8632,6 @@ fn read_line_through(chunks: &[&[u8]]) -> (Result<usize, String>, Vec<usize>) {
             &solo(&registry),
             &mut ctx,
             Some(&mut driver),
-            0,
             0,
             stream,
         )
@@ -8936,7 +8732,6 @@ fn a_read_after_a_read_line_is_served_from_the_stream_buffer() {
             &mut ctx,
             Some(&mut driver),
             0,
-            0,
             stream,
         )
     }
@@ -8958,7 +8753,6 @@ fn a_read_after_a_read_line_is_served_from_the_stream_buffer() {
             &solo(&registry),
             &mut ctx,
             Some(&mut driver),
-            0,
             0,
             buf,
             stream,
@@ -9150,10 +8944,10 @@ fn a_cancel_in_the_mail_waits_for_its_owner() {
     // worker 1 の集める地点は、worker 0 の取り消しを取らない
     let mut ctx = test_ctx();
     let mut out = Vec::new();
-    assert!(!unsafe { drain(&shared, &here(1), &mut ctx, None, 0, &mut out) }.unwrap());
+    assert!(!unsafe { drain(&shared, &here(1), &mut ctx, None, &mut out) }.unwrap());
     assert!(out.is_empty() && shared.mail.pending());
     // 持ち主の次の集める地点が、満期より先に待ちを外す
-    assert!(unsafe { drain(&shared, &here(0), &mut ctx, None, 0, &mut out) }.unwrap());
+    assert!(unsafe { drain(&shared, &here(0), &mut ctx, None, &mut out) }.unwrap());
     assert_eq!(resumed_cells(&out), [(cell, CANCELLED)]);
     assert!(!shared.mail.pending());
     out.clear();
@@ -9694,8 +9488,8 @@ fn a_wait_record_is_hosted_by_its_owner() {
         post: &Unposted,
     };
     let (child, _, waits) = fake_child(&mut ctx, &["eml"], true);
-    let token = unsafe { submit_wait(&shared, &here, &mut ctx, Some(&mut driver), 0, 0, 0, child) }
-        .unwrap();
+    let token =
+        unsafe { submit_wait(&shared, &here, &mut ctx, Some(&mut driver), 0, 0, child) }.unwrap();
     let op = CellRef::decode(token);
     assert_eq!(driver.submits, 1);
     {
@@ -9713,7 +9507,7 @@ fn a_wait_record_is_hosted_by_its_owner() {
     unsafe {
         shared
             .lock()
-            .settle_op(&mut ctx, &bin, 0, op, &here, &mut IoWork::default())
+            .settle_op(&mut ctx, &bin, op, &here, &mut IoWork::default())
     }
     .unwrap();
     assert_eq!(shared.lock().op_outcome(token, 0).unwrap(), OUTCOME_OK);
@@ -9733,7 +9527,7 @@ fn a_wait_record_is_hosted_by_its_owner() {
     };
     let (child, _, _) = fake_child(&mut ctx, &["eml"], true);
     assert!(matches!(
-        unsafe { submit_wait(&shared, &elsewhere, &mut ctx, None, 0, 0, 0, child) },
+        unsafe { submit_wait(&shared, &elsewhere, &mut ctx, None, 0, 0, child) },
         Err(CellFault::Internal(
             "a wait is submitted on a worker that hosts no I/O"
         ))
@@ -9757,7 +9551,6 @@ fn a_wait_on_a_host_without_processes_is_done_at_submit() {
             &solo(&shared),
             &mut ctx,
             Some(&mut driver),
-            0,
             0,
             1,
             child,
@@ -9831,7 +9624,6 @@ fn a_pipe_write_broken_pipe_is_outcome_reset() {
             &mut ctx,
             Some(&mut driver),
             0,
-            0,
             buf,
             writer,
         )
@@ -9888,7 +9680,6 @@ fn a_read_of_a_pipe_grows_at_submit() {
             &mut ctx,
             Some(&mut driver),
             0,
-            0,
             buf,
             stream,
         )
@@ -9942,7 +9733,6 @@ fn a_stderr_pipe_names_the_errors_of_the_last_stage() {
             &solo(&registry),
             &mut ctx,
             Some(&mut driver),
-            0,
             0,
             buf,
             reader,

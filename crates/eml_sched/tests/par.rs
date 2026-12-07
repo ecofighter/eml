@@ -87,11 +87,11 @@ pub fn join_of<P: Policy>(
                 }
             );
             // SAFETY: このファイルの頭の約束による。
-            let _unit = unsafe { ctx.switch_task(Word::UNIT, id, 0) };
+            let _unit = unsafe { ctx.switch_task(Word::UNIT, id) };
             assert_eq!(ctx.heap().worker(), id);
             let right = right_child(ctx, job.g.into_word(), n);
             // SAFETY: このファイルの頭の約束による。
-            let _unit = unsafe { ctx.switch_task(Word::UNIT, parent, 0) };
+            let _unit = unsafe { ctx.switch_task(Word::UNIT, parent) };
             (right, Got::InPlace)
         }
         None => (
@@ -791,11 +791,11 @@ fn a_nested_fork_joins_a_taken_child() {
                     .expect("the outer job is own");
                 in_place.open();
                 // SAFETY: このファイルの頭の約束による。
-                let _unit = unsafe { ctx.switch_task(Word::UNIT, outer, 0) };
+                let _unit = unsafe { ctx.switch_task(Word::UNIT, outer) };
                 let inner = a_taken_pair(core, ctx, &taken);
                 let right = right_child(ctx, job.g.into_word(), 1);
                 // SAFETY: このファイルの頭の約束による。
-                let _unit = unsafe { ctx.switch_task(Word::UNIT, parent, 0) };
+                let _unit = unsafe { ctx.switch_task(Word::UNIT, parent) };
                 // SAFETY: このファイルの頭の約束による。
                 let value = unsafe { fork::join(ctx, right, outer) }.unwrap();
                 *seen.lock().unwrap() =

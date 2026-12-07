@@ -152,7 +152,6 @@ rows! {
                 cx.ctx,
                 driver.as_deref_mut(),
                 worker,
-                0,
                 k,
                 child,
             )

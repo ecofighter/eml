@@ -25,13 +25,12 @@ fn heaps_of_one_session_add_up_their_pages<M: Mode>() {
 fn memory_limit_sets_the_stop_bit<M: Mode>() {
     let control = Arc::new(Control::new(Limits {
         max_bytes: 3 * PAGE_BYTES,
-        max_depth: 100,
         ..Limits::default()
     }));
     let mut heap = Heap::<M>::with_control(control.clone());
     let ctx = Ctx::<M>::new(control.clone(), host(&Arc::default()));
     assert_eq!(control.stop_bits(), 0);
-    assert_eq!(ctx.poll(0), Ok(()));
+    assert_eq!(ctx.poll(), Ok(()));
     // 大きい物体を1つずつ取り、上限を超えるまでページを足す。1つで1ページを超えるので、数回で上限に届く
     let mut held = Vec::new();
     while control.stop_bits() & Control::MEMORY == 0 {
@@ -39,11 +38,10 @@ fn memory_limit_sets_the_stop_bit<M: Mode>() {
         held.push(heap.alloc_data(0, 0, PAGE_BYTES / 8, false));
     }
     assert!(control.bytes() > 3 * PAGE_BYTES);
-    // 割り込みを確保量より先に、確保量を深さより先に報告する
-    assert_eq!(ctx.poll(0), Err(Stop::MemoryLimit));
-    assert_eq!(ctx.poll(101), Err(Stop::MemoryLimit));
+    // 割り込みを確保量より先に報告する
+    assert_eq!(ctx.poll(), Err(Stop::MemoryLimit));
     control.interrupt();
-    assert_eq!(ctx.poll(101), Err(Stop::Interrupted));
+    assert_eq!(ctx.poll(), Err(Stop::Interrupted));
     for w in held {
         unsafe { heap.decref(w) }.unwrap();
     }
@@ -127,10 +125,10 @@ fn notice_reaches_only_the_worker_word() {
     control.notice(0);
     assert_eq!(control.worker_bits(0), Control::NOTICE);
     assert_eq!(control.stop_bits(), 0);
-    assert_eq!(ctx.poll(0), Err(Stop::Notice));
+    assert_eq!(ctx.poll(), Err(Stop::Notice));
     control.take_notice(0);
     assert_eq!(control.worker_bits(0), 0);
-    assert_eq!(ctx.poll(0), Ok(()));
+    assert_eq!(ctx.poll(), Ok(()));
 }
 
 #[test]
@@ -273,7 +271,7 @@ fn control_keeps_a_word_for_the_main_worker() {
     let main = Ctx::<Fast>::for_worker(control.clone(), &Owners::new(), host(&Arc::default()), 3);
     control.end_run();
     assert_eq!(control.worker_bits(3), Control::END);
-    assert_eq!(main.poll(0), Err(Stop::Ended));
+    assert_eq!(main.poll(), Err(Stop::Ended));
     let past = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| control.word(4)));
     assert!(past.is_err());
 }
@@ -285,26 +283,26 @@ fn every_word_sees_interrupt() {
     control.interrupt();
     for (k, ctx) in ctxs.iter().enumerate() {
         assert_eq!(control.worker_bits(k), Control::INTERRUPT);
-        assert_eq!(ctx.poll(0), Err(Stop::Interrupted));
+        assert_eq!(ctx.poll(), Err(Stop::Interrupted));
     }
     assert_eq!(control.stop_bits(), Control::INTERRUPT);
     control.clear();
     control.terminate();
     for (k, ctx) in ctxs.iter().enumerate() {
         assert_eq!(control.worker_bits(k), Control::TERMINATE);
-        assert_eq!(ctx.poll(0), Err(Stop::Terminated));
+        assert_eq!(ctx.poll(), Err(Stop::Terminated));
     }
     control.clear();
     control.charge(11 * PAGE_BYTES);
     for (k, ctx) in ctxs.iter().enumerate() {
         assert_eq!(control.worker_bits(k), Control::MEMORY);
-        assert_eq!(ctx.poll(0), Err(Stop::MemoryLimit));
+        assert_eq!(ctx.poll(), Err(Stop::MemoryLimit));
     }
     control.refund(11 * PAGE_BYTES);
     control.clear();
     for (k, ctx) in ctxs.iter().enumerate() {
         assert_eq!(control.worker_bits(k), 0);
-        assert_eq!(ctx.poll(0), Ok(()));
+        assert_eq!(ctx.poll(), Ok(()));
     }
 }
 
@@ -315,7 +313,7 @@ fn end_run_sets_end_in_every_word_and_stop_stays_clear() {
     control.end_run();
     for (k, ctx) in ctxs.iter().enumerate() {
         assert_eq!(control.worker_bits(k), Control::END);
-        assert_eq!(ctx.poll(0), Err(Stop::Ended));
+        assert_eq!(ctx.poll(), Err(Stop::Ended));
     }
     assert_eq!(control.stop_bits(), 0);
     assert_eq!(control.exit_code(), None);
@@ -338,12 +336,12 @@ fn end_run_sets_end_in_every_word_and_stop_stays_clear() {
 fn a_notice_reaches_only_its_word() {
     let (control, ctxs) = three_workers();
     control.notice(2);
-    assert_eq!(ctxs[0].poll(0), Ok(()));
-    assert_eq!(ctxs[1].poll(0), Ok(()));
-    assert_eq!(ctxs[2].poll(0), Err(Stop::Notice));
+    assert_eq!(ctxs[0].poll(), Ok(()));
+    assert_eq!(ctxs[1].poll(), Ok(()));
+    assert_eq!(ctxs[2].poll(), Err(Stop::Notice));
     control.take_notice(2);
     for ctx in &ctxs {
-        assert_eq!(ctx.poll(0), Ok(()));
+        assert_eq!(ctx.poll(), Ok(()));
     }
 }
 

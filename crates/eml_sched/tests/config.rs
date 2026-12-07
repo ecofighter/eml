@@ -80,7 +80,7 @@ fn the_default_clock_is_virtual() {
 #[test]
 fn with_control_replaces_the_control() {
     let limits = Limits {
-        max_depth: 1000,
+        max_evv: 1000,
         ..Limits::default()
     };
     let control = Arc::new(Control::new(limits));

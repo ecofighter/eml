@@ -57,7 +57,7 @@ workerは項を動かすか完了を集めると、mailを見る借りを負う�
 
 項を開くときは、どのビルドでも、`evv`が`()`であること、yieldの途中でないこと、置いた失敗がないことを確かめる。速いモードの`switch_task`は、`Ctx`の持つ語を新しいIDが持つことを求め、これらがそれを満たすからである。その後でループは、項を`current`に書き、phaseに`Run`を書き、`switch_task`で項のIDに切り替える。タスクのエントリはタスクのID (`Entry.worker`) の下で、取った仕事は`Job.id`の下で、根の項はworkerのIDの下で動く。`Ok`を返した項を閉じるときは、`evv`とyieldについて同じ2つを確かめ、`current`に`NO_CELL`を書き、workerのIDに戻り、ほかのスレッドから受けた解放を取り込む (`reclaim_if_due`)。仕事の項なら、その後で仕事の終わりを渡す (「仕事の一覧」)。`Halt`を返した項は閉じない。`Halt::Stopped`の後はヒープが操作の間にあるので、ループは`switch_task((), ID, 0)`でworkerのIDに戻り、戻ってくる語、つまり止まった項の`evv`を放さずに捨てる。タスクのIDの節をworkerのIDの下で放すと検査モードでは`WrongOwner`になり、止まったrunのヒープは回復が取り替えるか落とすからである。したがって、panicしなかったrunの後、workerの`Ctx`はループの始めのIDの下にあり、新しいヒープに古いヒープのworker IDを与える回復は、セッションのIDを保つ。`Halt::Panicked`の後は、ループは`Ctx`にもヒープにも触れない。
 
-準備のできた列は、積んだ順にエントリを持つ。`WorkerCore::schedule`は、`cells`の`Runnable`を`Entry`にする。スケジューラが渡す`depth_offset`の引数はどれも`0`である。エントリは語の参照を持ち、動かなかったエントリは語に触れずに`WorkerCore`と一緒に落とす。
+準備のできた列は、積んだ順にエントリを持つ。`WorkerCore::schedule`は、`cells`の`Runnable`を`Entry`にする。エントリは語の参照を持ち、動かなかったエントリは語に触れずに`WorkerCore`と一緒に落とす。
 
 タスクの項を`cells`で開くのは、ループではなくエンジンである。`EntryKind::Start`では、`enter`は`Registry::started(entry.cell)`を呼び、それはこのタスクを始めたタスクの論理的なIDを返す。`enter`は閉包を動かす前に、タスクのIDの下で、`Heap::transfer_back`でそのIDから閉包を移し戻す。`EntryKind::Resume`と`ResumeIo`では、`enter`は`Registry::resumed(entry.cell, wake, io)`を呼び (`io`は`ResumeIo`で真)、その呼び出しが返す起こしをタスクに渡す。それはエントリのものと違うことがある (取り消したタスクは`Cancelled`を受ける)。
 
@@ -348,7 +348,6 @@ runは、どの道でも同じように終わる。成功、`exit`、どれか�
 
 | 上限 | 既定の値 | 理由 |
 |---|---|---|
-| `max_depth` | 2^27 語 (1 GiB 分のスタック) | OCaml 5 のスタックの既定の上限 (128M 語) と同じ量である。1段が 8 語なら、約 1600 万段まで入る |
 | `max_bytes` | 物理メモリの 80% | GHC がスタックの上限 (`-K`) の既定を物理メモリの 80% にしているのに倣う。ヒープの上限としての前例ではなく、「機械を使い切る前に、分かる誤りで止める」という考え方を借りる。物理メモリを読めない OS では上限なし (`usize::MAX`) にする |
 | `max_evv` | 上限なし | `evv` はヒープの物体なので、確保量の上限で抑えられる |
 

@@ -1007,7 +1007,6 @@ fn a_completion_at_the_last_pass_is_counted() {
                         &here,
                         ctx,
                         Some(&mut *driver),
-                        0,
                         &mut work,
                         &mut out,
                     )
@@ -1021,7 +1020,6 @@ fn a_completion_at_the_last_pass_is_counted() {
                         &here,
                         ctx,
                         &mut *driver,
-                        0,
                         &mut Vec::new(),
                         &mut out,
                     )

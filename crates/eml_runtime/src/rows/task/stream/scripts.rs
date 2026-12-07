@@ -95,8 +95,7 @@ pub(in crate::rows) mod workers {
             let here = unsafe { core.here() };
             // SAFETY: C1: `ctx`はこのworkerの`Ctx`で、ヒープの今のworkerはタスクのIDである。C2: 預けた語は即値で
             // ある。C3: 登録表はこのrunのものである
-            unsafe { cells::finish(core.shared(), &here, ctx, cell, outcome, 0, &mut out) }
-                .unwrap();
+            unsafe { cells::finish(core.shared(), &here, ctx, cell, outcome, &mut out) }.unwrap();
         }
         for run in out {
             core.schedule(run);
@@ -136,7 +135,6 @@ pub(in crate::rows) mod workers {
                     ctx,
                     driver.as_deref_mut(),
                     id,
-                    0,
                     host,
                     0,
                 )
@@ -155,22 +153,14 @@ pub(in crate::rows) mod workers {
                     ctx,
                     driver.as_deref_mut(),
                     id,
-                    0,
                     host,
                     port,
                 )
                 .unwrap()
                 .unwrap();
-                let accepted = cells::submit_accept(
-                    core.shared(),
-                    &here,
-                    ctx,
-                    driver.as_deref_mut(),
-                    id,
-                    0,
-                    l,
-                )
-                .unwrap();
+                let accepted =
+                    cells::submit_accept(core.shared(), &here, ctx, driver.as_deref_mut(), id, l)
+                        .unwrap();
                 (dialed, accepted)
             };
             let client = cells::take_made(core.shared(), ctx, dialed, id, Made::Stream).unwrap();

@@ -476,7 +476,6 @@ pub fn finish<M: Mode, P: Policy>(core: &mut WorkerCore<P>, ctx: &mut Ctx<M>, ce
                 ctx,
                 cell,
                 Finish::Value(Word::UNIT),
-                0,
                 &mut out,
             )
         }
@@ -553,7 +552,6 @@ pub fn submit_job<M: Mode, P: Policy>(
             ctx,
             driver.as_deref_mut(),
             worker,
-            0,
             task,
             JobSource::Std(0),
             job,
@@ -592,7 +590,6 @@ pub fn park_op_with<M: Mode, P: Policy>(
                 &here,
                 ctx,
                 driver.as_deref_mut(),
-                0,
                 token,
                 task,
                 k,
@@ -814,7 +811,6 @@ pub fn listen<P: Policy>(core: &mut WorkerCore<P>, ctx: &mut Ctx<Checked>, host:
             ctx,
             driver.as_deref_mut(),
             worker,
-            0,
             addr,
             0,
         )
@@ -841,15 +837,7 @@ pub fn accept<P: Policy>(
     let mut driver = unsafe { core.own_driver() }.unwrap();
     // SAFETY: このmoduleの頭の約束による。
     let t = unsafe {
-        cells::submit_accept(
-            core.shared(),
-            &here,
-            ctx,
-            driver.as_deref_mut(),
-            worker,
-            0,
-            l,
-        )
+        cells::submit_accept(core.shared(), &here, ctx, driver.as_deref_mut(), worker, l)
     }
     .unwrap();
     (port, t)
@@ -875,7 +863,6 @@ pub fn read<P: Policy>(core: &mut WorkerCore<P>, ctx: &mut Ctx<Checked>, accepte
             ctx,
             driver.as_deref_mut(),
             worker,
-            0,
             buf,
             s,
         )

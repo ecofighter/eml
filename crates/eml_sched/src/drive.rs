@@ -369,7 +369,7 @@ unsafe fn run_item<E: Exec>(
                     core.signs().set_current(k, NO_CELL);
                     core.run().record(k, Cause::Halt);
                     if halt == Halt::Stopped {
-                        let _abandoned = ctx.switch_task(Word::UNIT, home, 0);
+                        let _abandoned = ctx.switch_task(Word::UNIT, home);
                     }
                 })
             };
@@ -444,7 +444,7 @@ fn open<M: Mode, P: Policy>(core: &WorkerCore<P>, ctx: &mut Ctx<M>, id: u32, cur
     core.signs().set_phase(k, Phase::Run);
     // SAFETY: `ctx`はこのworkerのスレッドの`Ctx`で、`with`が貸したものである (SM-5)。入れるのは即値で、確かめたとおり
     // 戻る`evv`は即値の`()`、yieldの状態の語は`()`なので、`switch_task`の`# Safety`が成り立つ。
-    let _unit = unsafe { ctx.switch_task(Word::UNIT, id, 0) };
+    let _unit = unsafe { ctx.switch_task(Word::UNIT, id) };
 }
 
 /// 項の終わり。workerのIDに戻り、ほかのスレッドから受けた解放を取り込む。戻る前の確かめは`open`と同じ理由による。
@@ -456,6 +456,6 @@ fn close<M: Mode, P: Policy>(core: &WorkerCore<P>, ctx: &mut Ctx<M>, home: u32) 
     assert_eq!(ctx.yielding(), 0, "an item closes with a yield in flight");
     core.signs().set_current(core.index(), NO_CELL);
     // SAFETY: `open`と同じ。`with`が貸した`Ctx`で (SM-5)、即値の`evv`を即値に替え、yieldの途中ではない。
-    let _unit = unsafe { ctx.switch_task(Word::UNIT, home, 0) };
+    let _unit = unsafe { ctx.switch_task(Word::UNIT, home) };
     ctx.reclaim_if_due();
 }

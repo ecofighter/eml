@@ -883,11 +883,6 @@ pub struct Ctx<M: Mode> {
     control: Arc<Control>,
     /// この worker の止める語 (`Control::word`)。安全点は、この欄を読み、語を読む2回の読みで済む。
     word: Arc<AtomicU32>,
-    max_depth: usize,
-    /// 今のタスクの深さの上限。`max_depth` から、タスクの深さの起点を引いた値である。`par` の右の子の深さは
-    /// fork のときの親の深さから数えるが、引いた上限を持てば、安全点で起点を足さずに済む
-    /// (docs/spec/object-model.md の「タスクの切り替え」)。
-    depth_limit: usize,
     /// `evv` の長さの上限。リストをたどるループは、これを超えたら止まる。
     max_evv: usize,
     stats: CtxStats,
@@ -959,35 +954,10 @@ impl<M: Mode> Ctx<M> {
         Ctx { heap: Heap { worker, ..self.heap }, evv: l, ..*self }
     }
 
-    /// 深さの起点が `depth_offset` のタスクに切り替えた後の文脈。今のタスクの深さの上限を、`max_depth` から
-    /// `depth_offset` を引いた値にする。起点が `max_depth` を超えれば 0 にする。
-    pub closed spec fn rebased(&self, depth_offset: usize) -> Ctx<M> {
-        Ctx {
-            depth_limit: if depth_offset <= self.max_depth {
-                (self.max_depth - depth_offset) as usize
-            } else {
-                0
-            },
-            ..*self
-        }
-    }
-
-    /// 今のタスクの深さの上限。
-    pub closed spec fn depth_limit_spec(&self) -> usize {
-        self.depth_limit
-    }
-
-    /// 今のタスクの深さの上限だけを `limit` にした文脈。
-    pub closed spec fn with_depth_limit(&self, limit: usize) -> Ctx<M> {
-        Ctx { depth_limit: limit, ..*self }
-    }
-
-    /// 仕事の回数 (`CtxStats`)、セッションの根、上限、今のタスクの深さの上限が `old` と同じである。
+    /// 仕事の回数(`CtxStats`)、セッションの根、上限が`old`と同じである。
     pub closed spec fn same_rest(&self, old: Ctx<M>) -> bool {
         &&& self.stats == old.stats
         &&& self.roots == old.roots
-        &&& self.max_depth == old.max_depth
-        &&& self.depth_limit == old.depth_limit
         &&& self.max_evv == old.max_evv
     }
 
@@ -1175,8 +1145,6 @@ impl<M: Mode> Ctx<M> {
             roots: Vec::new(),
             control,
             word,
-            max_depth: limits.max_depth,
-            depth_limit: limits.max_depth,
             max_evv: limits.max_evv,
             stats: CtxStats {
                 evidence_steps: 0,
@@ -1907,9 +1875,9 @@ impl<M: Mode> Ctx<M> {
         r
     }
 
-    /// タスクを切り替える。`evv` を次のタスクの `l` に替え、ヒープの worker を `worker` にし (`Heap::set_worker`)、
-    /// 今のタスクの深さの上限を次のタスクの深さの起点 `depth_offset` から決め直し (`rebased`)、前のタスクの `evv` を
-    /// 返す。変える欄はこの3つだけである。`l` の参照は `Ctx` へ移り、元の `evv` の参照は呼ぶ側へ移るので、RC に触れない。
+    /// タスクを切り替える。`evv`を次のタスクの`l`に替え、ヒープのworkerを`worker`にし(`Heap::set_worker`)、
+    /// 前のタスクの`evv`を返す。変える欄はこの2つだけである。`l`の参照は`Ctx`へ移り、元の`evv`の参照は呼ぶ側へ
+    /// 移るので、RCに触れない。
     /// タスクの切り替えが `RunStats` をスケジュールに依存させないための操作である
     /// (docs/spec/object-model.md の「タスクの切り替え」)。
     ///
@@ -1919,7 +1887,7 @@ impl<M: Mode> Ctx<M> {
     /// 確かめない。前の文脈で `held_ok` が成り立っていれば、返す語は前の worker の下で `evv` のリストで、呼ぶ側が
     /// その参照を1つ持つ。
     #[verifier::spinoff_prover]
-    pub unsafe fn switch_task(&mut self, l: Word, worker: u32, depth_offset: usize) -> (r: Word)
+    pub unsafe fn switch_task(&mut self, l: Word, worker: u32) -> (r: Word)
         requires
             old(self).wf(),
             old(self).heap_spec().word_in(l),
@@ -1931,7 +1899,7 @@ impl<M: Mode> Ctx<M> {
             final(self).yield_spec() == old(self).yield_spec(),
             final(self).heap_spec().worker_spec() == worker,
             final(self).heap_spec().same_contents(old(self).heap_spec()),
-            final(self).same_rest(old(self).rebased(depth_offset)),
+            final(self).same_rest(*old(self)),
             old(self).switched(l, worker).held_ok() ==> final(self).held_ok(),
             old(self).held_ok() ==> old(self).evv_wf(r) && forall|u: Word|
                 u.bits_spec() == 1 ==> #[trigger] old(self).switched(
@@ -1942,7 +1910,6 @@ impl<M: Mode> Ctx<M> {
         let r = self.evv;
         self.evv = l;
         self.heap.set_worker(worker);
-        self.depth_limit = self.max_depth.saturating_sub(depth_offset);
         proof {
             let s0 = *old(self);
             let s = s0.switched(l, worker);
@@ -1981,43 +1948,6 @@ impl<M: Mode> Ctx<M> {
             }
         }
         r
-    }
-
-    /// 今のタスクの深さの上限を書く。タスクごとの上限の保留と猶予に使う
-    /// (docs/spec/object-model.mdの「タスクの切り替え」)。
-    #[verifier::spinoff_prover]
-    pub fn set_depth_limit(&mut self, limit: usize)
-        requires
-            old(self).wf(),
-        ensures
-            final(self).wf(),
-            *final(self) == old(self).with_depth_limit(limit),
-    {
-        self.depth_limit = limit;
-        proof {
-            let s0 = *old(self);
-            assert(self.heap == s0.heap);
-            assert(self.evv == s0.evv);
-            assert(self.native.yielding == s0.native.yielding);
-            assert(self.max_evv == s0.max_evv);
-            assert(self.heap.core.settled_view() == s0.heap.core.settled_view());
-            assert forall|b: usize| #[trigger] self.need(seq![], b) == s0.need(seq![], b) by {}
-            if s0.holds_args(seq![]) {
-                assert(self.holds_args(seq![]));
-            }
-            if s0.held_ok() {
-                assert(self.held_ok());
-            }
-        }
-    }
-
-    /// 今のタスクの深さの上限を読む。一時の切り替えの後で `set_depth_limit` で戻すために使う
-    /// (docs/spec/object-model.md の「タスクの切り替え」)。
-    pub fn depth_limit(&self) -> (r: usize)
-        ensures
-            r == self.depth_limit_spec(),
-    {
-        self.depth_limit
     }
 
     /// 今の`evv`の語を読む。参照は`Ctx`に残り、RCに触れない。
@@ -4207,12 +4137,12 @@ const _: () = {
 // 安全点の確かめは何も約束しないので、`verus!` の外に書く (docs/spec/object-model.md の「実行の制御」)。止める語は
 // 「止めよ」のビットだけを伝えるので、Relaxed で読む
 impl<M: Mode> Ctx<M> {
-    /// 安全点の確かめ。`depth`はタスクのスタックの語の数で、タスクの深さの起点を含まない。起点は
-    /// `switch_task`が上限から引いてある。
+    /// 安全点の確かめ。止める語だけを読む。呼び出しの深さは、ネイティブのコードがスタックの上限で確かめる
+    /// (docs/spec/native.mdの「安全点」)。
     #[inline]
-    pub fn poll(&self, depth: usize) -> Result<(), Stop> {
+    pub fn poll(&self) -> Result<(), Stop> {
         let bits = self.word.load(Ordering::Relaxed);
-        if depth > self.depth_limit || bits != 0 {
+        if bits != 0 {
             return Err(stop_reason(bits));
         }
         Ok(())

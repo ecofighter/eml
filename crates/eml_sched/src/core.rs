@@ -555,7 +555,7 @@ impl<P: Policy> WorkerCore<P> {
                             let woke =
                                 // SAFETY: C1はこの関数の`# Safety`による。C3は`sequence::run`の`# Safety`による。
                                 // `Here`は`cells`の関数にだけ渡す (SM-7)。
-                                unsafe { registry.take_completion(ctx, 0, op, &here, &mut work) }?;
+                                unsafe { registry.take_completion(ctx, op, &here, &mut work) }?;
                             woken.extend(woke);
                         }
                     }
@@ -569,13 +569,13 @@ impl<P: Policy> WorkerCore<P> {
             // SAFETY: C1はこの関数の`# Safety`による。C3とC4は`sequence::run`の`# Safety`による。`Here`は`cells`の
             // 関数にだけ渡す (SM-7)。
             rank::cells(|| unsafe {
-                cells::run_io(self.shared(), &here, ctx, driver, 0, &mut work, out)
+                cells::run_io(self.shared(), &here, ctx, driver, &mut work, out)
             })?;
         }
         let driver = hosting.driver(&self.run, self.index, false)?;
         // SAFETY: C1はこの関数の`# Safety`による。C3とC4は`sequence::run`の`# Safety`による。`Here`は`cells`の関数に
         // だけ渡す (SM-7)。
-        rank::cells(|| unsafe { cells::drain(self.shared(), &here, ctx, driver, 0, out) })?;
+        rank::cells(|| unsafe { cells::drain(self.shared(), &here, ctx, driver, out) })?;
         Ok(())
     }
 
@@ -662,7 +662,7 @@ impl<P: Policy> WorkerCore<P> {
         let here = unsafe { self.here() };
         // SAFETY: C1はこの関数の`# Safety`による。C3とC4は`sequence::run`の`# Safety`による。
         rank::cells(|| unsafe {
-            cells::complete(self.shared(), &here, ctx, driver, 0, completed, out)
+            cells::complete(self.shared(), &here, ctx, driver, completed, out)
         })?;
         Ok(true)
     }

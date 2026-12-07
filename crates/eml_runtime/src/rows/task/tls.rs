@@ -49,7 +49,6 @@ unsafe fn submit<M: eml_heap::Mode>(
             cx.ctx,
             driver.as_deref_mut(),
             worker,
-            0,
             me,
             TLS_JOB,
             op,

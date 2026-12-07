@@ -22,6 +22,7 @@ eml run --link openblas=/opt/lib/libopenblas.so solve.em
 - `--workers <N>`は、`par`の右の子と`Async`のタスクと`compute`の仕事を走らせるworkerのスレッドの数 (worker 0を含む) を選ぶ ([スケジューラ](scheduler.md)の「runの手順」)。`N`は1以上1024以下の整数である。runはworkerごとに止める語と欄を確保するので、上限を置いて、大きすぎる数を確保の失敗でなく使い方の誤りにする。`--workers`がなければ環境変数`EML_WORKERS`を同じ規則で読み、それもなければ`available_parallelism()`の値にする (読めなければ1、1024を超えれば1024)。0と1024を超える数と数でない値は、フラグでも`EML_WORKERS`でも使い方の誤り (終了コード2) で、2回書いた`--workers`も同じである。`run`だけが持ち、`check`は持たない。`eml repl`が戻ったときは、`repl`は持たず、常に1である ([REPLの端末](repl.md)の「コマンドライン」)。ライブラリの`Limits::default()`と`eml_cli::default_limits()`も1で、UIテストは1で走らせる。`par/`と`async/`のUIテストは2と8でも走らせる ([テスト戦略](../implementation/testing.md)の「workerとseed」)
 - `--gui <native|stub>`は、`Std.Gui`がウィンドウを開くbackendを選ぶ ([ネイティブの実行系](native.md)の「GUIのPark」)。`native`はOSのtoolkitで、`stub`は何も開かず、表示したウィンドウごとに閉じる要求を1回送るので、プログラムはウィンドウを待たずに終わりまで動く。`--gui`がなければ環境変数`EML_GUI`を同じ規則で読み、それもなければ`native`にする。ほかの値は、フラグでも`EML_GUI`でも使い方の誤り (`` `{値}` is not a GUI backend (native or stub) ``、終了コード2) で、`EML_GUI`の誤りは`EML_GUI: `を前に付ける。`run`だけが持ち、`check`は持たない。`eml repl`が戻ったときは、`repl`は持たず、GUIの`Park`がないので、`Gui.run`は`NotAvailable`で失敗する (下の「`Std.Gui`」)
 - `--link KEY=VALUE`は、`link`のitemにKEYと書いたライブラリの代わりに、VALUEを開く ([ネイティブの実行系](native.md)の「ライブラリと記号」)。何回でも書け、`run`が持つ。同じKEYを2回以上書くと、後に書いたものが効く。`check`はライブラリを開かないので持たない。KEYは`link`のitemに書いた文字列そのもので、VALUEは`link`のitemの名前と同じ規則で飾る。最初の`=`でKEYとVALUEに分け、`=`のない値と、KEYかVALUEが空の値は使い方の誤り (`` `{text}` is not KEY=VALUE ``、終了コード2) である。`run`は、読み込んだどのモジュールの`link`のitemにも合わないKEYを、`link error: --link names no library "{key}"`で断る (終了コード1。[ネイティブの実行系](native.md)の「`--link`」)。`eml repl`は今はないが、戻ったときは`--link`を持ち、合わないKEYを断らない ([REPL の端末](repl.md)の「Cの関数」)
+- 呼び出しの深さの上限は、コードを走らせるスレッドのスタックの大きさである。`eml run`は、workerのスレッドにも、runを持つスレッド`eml-run`にも、`Options.stack`の既定の`WORKER_STACK`(1 GiB)を予約する。この大きさを変えるフラグはない。最初のスレッドがそのままrunを持つrun(macOSと、GUIのnativeのbackendを選んだrun)では、そのスレッドで動くコードの深さは最初のスレッドのスタックで決まる。上限を超えると、タスクの外ではrunが深さの上限の誤りで止まり、タスクの中では`ResourceLimit`のIOの失敗が起きる(下の「タスクの上限」、[ネイティブの実行系](native.md)の「安全点」と「タスクの上限」)
 - `Env.args ()` は、ファイルより後ろの引数を返す。`eml` とスクリプトのパスは含めない
 - shebang は `#!/usr/bin/env eml` と書く。Linux の `env` は `#!` の行の残りを1つの引数として渡すので、`#!/usr/bin/env eml run` は動かない
 - ファイルの相対パスと子のプロセスの作業ディレクトリは、プロセスの今のディレクトリである
@@ -1189,7 +1190,7 @@ body () =
 
 ### タスクの上限
 
-- タスクの中で呼び出しの深さが上限を超えると、runは止まらず、そのタスクに種類`ResourceLimit`、文言`the call depth limit is exceeded`のIOの失敗が起きる。深さはタスクごとに数え、どのタスクも`max_depth`をまるごと使う。`par`の子は、呼んだタスクの深さの続きから数える
+- タスクの中で呼び出しの深さが上限を超えると、runは止まらず、そのタスクに種類`ResourceLimit`、文言`the call depth limit is exceeded`のIOの失敗が起きる。深さの上限は、タスクを走らせるworkerのスタックである([ネイティブの実行系](native.md)の「安全点」)
 - ただし、`par`の子 (左も右も) の中の超過は、タスクの中でもrunを止める実行時エラーで、捕まえられない。子はrunを終わらせる上限の状態で動き、失敗を起こす先がないためである (上の「`Std.Par`」)
 - 投げるのは普通のIOの失敗なので、タスクのフレームを巻き戻して`Lin`の値を落とし、`try_io`と`try_all`が捕まえる。捕まえれば、同じタスクはそのまま続けられ、もう一度超えればまた投げる。捕まえなければタスクの失敗になり、スコープの失敗として`scope`が起こし直す。根のスコープの失敗は`root`が起こし直す。`main`でも捕まえなければ、ほかのIOの失敗と同じく、位置を持たず`main`の名前を付けた実行時エラーになり、終了コードは1である
 - 失敗は関数に入るところでだけ起きる。戻りの途中で深さが上限を超えたままなら、次の呼び出しで起きる。継続の再開と handler の出入りのために処理系が足した補助の関数に入るところでは起きず、その後の次の関数で起きる

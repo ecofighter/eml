@@ -500,7 +500,7 @@ unsafe fn finished_task<M: Engine>(
         // 呼ぶものがタスクのIDの下で預け、参照を1つ渡したものである。預けるのは終わり方の行のエントリ
         // (`eml_x_AsyncFinishOk`など) か、このcrateの代役である。C3: 登録表はこのrunのもので、`cells`の関数と、
         // K-1を守る呼び手だけが動かしてきた。登録表のlockは`finish`の中で取って放し、その間に核のメソッドを呼ばない
-        unsafe { cells::finish(core.shared(), &here, ctx, cell, outcome, 0, &mut out) }
+        unsafe { cells::finish(core.shared(), &here, ctx, cell, outcome, &mut out) }
             .map_err(cell_fault)?;
     }
     for run in out {
@@ -778,7 +778,7 @@ pub(crate) mod tests {
                         else {
                             panic!("the task is this worker's");
                         };
-                        let _ = ctx.switch_task(Word::UNIT, worker, 0);
+                        let _ = ctx.switch_task(Word::UNIT, worker);
                         let entry = Entry {
                             cell,
                             worker,
@@ -798,7 +798,7 @@ pub(crate) mod tests {
                     (*w).cur.outcome = Some(Outcome::Value(Word::UNIT));
                     assert!(returned(&mut *c, &mut *w, &entrances, words).is_ok());
                     NativeExec::with(this, |core, ctx| {
-                        let _ = ctx.switch_task(Word::UNIT, home, 0);
+                        let _ = ctx.switch_task(Word::UNIT, home);
                         assert!(core.shared().lock().closed(scope).unwrap());
                     });
                 }

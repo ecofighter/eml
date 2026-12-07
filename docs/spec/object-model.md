@@ -857,8 +857,7 @@ token の表の項目は、`into_token` と `release_reuse` が添字を使い�
 | `evv` | 今の`evv`。`Ctx`が持つ参照で、空のリストは即値の`()`である |
 | `control` | セッションの`Arc<Control>` (下の「実行の制御」)。確保の前の上限の確かめとHostの読み手がヒープの中をたどらずに読めるように、ヒープとは別に持つ |
 | `word` | このworkerの止める語の`Arc` (`Control::word(k)`)。安全点は、この欄を読み、語を読む2回の読みで済む |
-| `max_depth`、`max_evv` | `Control`の上限の写し。`Ctx::for_worker`が写す |
-| `depth_limit` | 今のタスクの深さの上限。`max_depth`からタスクの深さの起点を引いた値で、起点が`max_depth`を超えれば0である。`switch_task`と`set_depth_limit`が書き、安全点の`poll`と`depth_limit()`が読む。猶予の間は`max_depth`から起点を引いた値に猶予を足した値である (下の「タスクの切り替え」) |
+| `max_evv` | `Control`の上限の写し。`Ctx::for_worker`が写す |
 | `host` | セッションのHost (下の「extern」の「Host」)。出力とファイルは、これを通す |
 | `stats` | 仕事の回数`CtxStats` (`evidence_steps`、`yields`、`yield_frames`、`string_bytes_copied`)。`Heap`の`Stats`と同じく、検査モードだけで数える。`yields`は`yield_to`の回数で、中断は数えない |
 | `roots` | セッションの根の表 (下の「セッションの根」) |
@@ -949,10 +948,8 @@ worker が複数ある run では、ヒープは worker ごとにある。回復
 [LIR](lir.md)の「実行の文脈」は、1つのworkerで`par`と`Async`のタスクを切り替えるとき ([スケジューラ](scheduler.md)の「workerのループ」)、実行の文脈をタスクごとに持つか、切り替えで退避するかを求める。次のように決める。
 
 - タスクは、yield の状態がなしの安全点でだけ切り替える。そのため、退避するのは `evv` だけである
-- 切り替えは`switch_task(l, worker, depth_offset)`で行う。次のタスクの`evv`のlを入れ、ヒープのworkerを次のタスクのID `worker`にし、今のタスクの深さの上限を決め直し、前のタスクの`evv`を返す。変える欄はこの3つだけである。workerの替え方は`set_worker`と同じで、検査モードでは渡したIDを使っているIDにする (上の「論理的なworker ID」)。lの参照は`Ctx`へ移り、元の`evv`の参照は呼ぶ側へ移るので、RCに触れない。`switch_task`は[LIR](lir.md)の「基本操作」の表にない、実行系のための`Ctx`の操作である
+- 切り替えは`switch_task(l, worker)`で行う。次のタスクの`evv`のlを入れ、ヒープのworkerを次のタスクのID `worker`にし、前のタスクの`evv`を返す。変える欄はこの2つだけである。workerの替え方は`set_worker`と同じで、検査モードでは渡したIDを使っているIDにする(上の「論理的なworker ID」)。lの参照は`Ctx`へ移り、元の`evv`の参照は呼ぶ側へ移るので、RCに触れない。`switch_task`は[LIR](lir.md)の「基本操作」の表にない、実行系のための`Ctx`の操作である
 - `evv`とworkerを1つの操作で替えるのは、`Ctx`の前提が`evv`の物体の持ち主を今のworkerと比べるためである。次のタスクの`evv`は次のタスクのIDの下で正しく、前のタスクの`evv`は前のタスクのIDの下で正しい。2つを別の操作で替えると、その間はどちらかの`evv`の持ち主が今のworkerと合わない。そのため、実行系は`heap_mut()`で`set_worker`を呼ばない
-- 今のタスクの深さの上限は、`max_depth`から次のタスクの深さの起点`depth_offset`を引いた値である。起点が`max_depth`を超えれば0にする。起点は、そのタスクのスタックの底より下に数える深さで、`par`の右の子ではforkのときの親の深さである ([ネイティブの実行系](native.md)の「タスクの上限」)。`Ctx::new`は上限を`max_depth`にし、起点0のタスクを表す。上限を書く操作は`switch_task`と`set_depth_limit(limit)`の2つである。`set_depth_limit`は上限の欄だけを`limit`にし、ほかの欄を変えない。通常の値は`max_depth`から`depth_offset`を引いた値である。`depth_limit()`は今の上限を読む。ほかのタスクのIDに一時だけ切り替える核の`with_worker`が、戻した後に`set_depth_limit`で元の値に戻すために使う ([ネイティブの実行系](native.md)の「タスクの上限」)
-- 起点を上限から引いて`Ctx`に持つのは、安全点の速い道で起点を足さないためである。切り替えは安全点よりずっと少ないので、引く費用は切り替えの側で払う
 - `evv_word()`は今の`evv`の語を返すだけの操作で、RCに触れず、失敗しない。参照は`Ctx`に残る。実行系は返した語からたどれる節点とevidenceを読むだけで、手放したり書き換えたりしないので、`heap_mut()`の前提 (上の「欄」) は崩れない。`switch_task`と同じく、[LIR](lir.md)の「基本操作」の表にない、実行系のための`Ctx`の操作である
 - `evv_get`と`evv_set`で切り替えないのは、切り替えごとに`dup`と`decref`が1回ずつ増え、仕事の回数 (`RunStats`) がスケジュールに依存するためである
 - `switch_task`は失敗せず、どちらのモードでも何も確かめない。`evv_set`もlの形を確かめない。速いモードの前提は、切り替えた後の文脈 (`evv`がlで、workerが`worker`) で`held_ok()`が成り立つことである。検査モードでも、この前提が成り立てば、切り替えた後の文脈は`held_ok()`を満たす。切り替える前の文脈で`held_ok()`が成り立っていれば、返す語は前のタスクのIDの下で`evv_wf`を満たし、`evv`を空にした前の文脈で呼ぶ側がその参照を1つ持つ。実行系はそれを前のタスクに退避し、そのタスクに戻るときに渡す
@@ -969,9 +966,9 @@ worker が複数ある run では、ヒープは worker ごとにある。回復
 | 見張りの語 | 待つタスクのいるシグナルのビットを持つ `AtomicU32` の `watched`。シグナルのハンドラが読む |
 | 終わりの欄 | `exit n` の終わりを持つ `AtomicU32` の `end` (0 は開いている、1 は書いた) と、終了コードを持つ `AtomicI64` の `code` |
 | 確保量 | セッションのヒープが OS から取ったページのバイト数を持つ `AtomicUsize` |
-| 上限 (`Limits`) | `max_bytes` (確保量)、`max_depth` (深さ)、`max_evv` (`evv`の長さ)、`workers` (`main`とタスクを走らせるworkerの数。1以上で`usize::MAX`未満)。`Control::new(limits)`で作るときに決め、変えない。既定の値は、`workers`が1で、ほかはどれも`usize::MAX`である |
+| 上限(`Limits`) | `max_bytes`(確保量)、`max_evv`(`evv`の長さ)、`workers`(`main`とタスクを走らせるworkerの数。1以上で`usize::MAX`未満)。`Control::new(limits)`で作るときに決め、変えない。既定の値は、`workers`が1で、ほかはどれも`usize::MAX`である |
 
-- 安全点の確かめは`Ctx::poll(depth) -> Result<(), Stop>`である。速い道は、`depth`が今のタスクの深さの上限 (`max_depth`からタスクの深さの起点を引いた値。上の「タスクの切り替え」) を超えるかと、止める語が0でないかの2つの比較で、どちらも偽なら`Ok`を返す。真なら`#[cold]`の関数が、速い道で読んだビットから`Stop`を決める。優先の順は`Interrupted`、`Terminated`、`MemoryLimit`、`Ended`、`Notice`、`DepthLimit`である。`DepthLimit`は「止めるビットがなく、深さが今の上限を超えた」で、`END`は`Ended`になる。`Notice`は止めることでなく、知らせを集めることを求める。文言は`a signal notice`で、利用者には見せない。`poll`が読む語は自分のworkerの止める語で、止める語ではない。`Ctx`はその語の`Arc` (`Control::word(k)`) を写して持つので、`Ctx`の欄を読み、語を読む2回の読みで済む。ビットを読み直さないのは、その間にほかのスレッドが`clear`すると、深さの上限を超えていないのに`DepthLimit`を返すためである。ネイティブのコードは安全点のサービスで深さ0を渡して`poll`を呼び、呼び出しの深さはスタックの上限で確かめる ([ネイティブの実行系](native.md)の「安全点」)
+- 安全点の確かめは`Ctx::poll() -> Result<(), Stop>`である。速い道は止める語が0でないかの1つの比較で、偽なら`Ok`を返す。真なら`#[cold]`の関数が、速い道で読んだビットから`Stop`を決める。優先の順は`Interrupted`、`Terminated`、`MemoryLimit`、`Ended`、`Notice`である。`END`は`Ended`になる。`Notice`は止めることでなく、知らせを集めることを求める。文言は`a signal notice`で、利用者には見せない。`poll`が読む語は自分のworkerの止める語で、止める語ではない。`Ctx`はその語の`Arc`(`Control::word(k)`)を写して持つので、`Ctx`の欄を読み、語を読む2回の読みで済む。ビットを読み直さないのは、その間にほかのスレッドが`clear`すると、どのビットも立っていない値から`Stop`を決めることになるためである。どのビットも立っていない値からは`DepthLimit`を決めるが、それは関数を全域にするためだけで、どの呼ぶ側もビットが立っているときだけ呼ぶので、この道は通らない。`poll`は深さを数えない。呼び出しの深さはネイティブのコードがスタックの上限で確かめる。超えると、タスクの外では`Stop::DepthLimit`でrunを止め、タスクの中では`ResourceLimit`のIOの失敗を起こす([ネイティブの実行系](native.md)の「安全点」と「タスクの上限」)
 - 確保量は、確保器がページを取るときと返すときに数え (上の「確保と解放」)、上限を超えたら `MEMORY` を立てる。ほかのヒープのページの大きい物体を速いモードで空けたスレッドは、そのページのバイト数をすぐに引き、持ち主はページを返すときにもう一度は引かない (上の「別のスレッドからの解放」)。worker ごとのヒープの数を足し合わせた、セッション全体の量になる。凍結した塊のページも、塊が生きている間は数に入る。ページを `Frozen` に移しても数はそのまま残り、塊を落とすときに減る
 - 確保器に`Control`を渡すため、ヒープの確保器が`Arc<Control>`を持つ。`Heap::with_control(control)`は共有の`Control`でヒープを作り、`Heap::new()`は上限のない新しい`Control`で作る。`Heap::control()`がそれを返す。`Ctx::for_worker(control, &owners, host, k)`は`Heap::with_owners(control, &owners)`でヒープを作り、worker `k`の止める語を写して持つ。`Ctx::new(control, host)`はworker 0の`Ctx`で、ヒープは自分だけの表を持つ
 - 書く側は止める語とすべての worker の止める語に直接書く。`Control::interrupt()` はそのすべてに `INTERRUPT` を、`Control::terminate()` は `TERMINATE` を立て、確保器は確保量が上限を超えたとき `MEMORY` を立てる。`Control::end_run()` はすべての worker の語に `END` を立て、止める語にも終わりの欄にも書かない。`Control::clear_end()` はすべての worker の語から `END` を下ろす。worker の語から語へ写す仲介のスレッドは置かず、止まる時点は書いた時点で決まる。書く手間は worker の数に比例し、どの書き手も確保も lock もしないので、シグナルのハンドラから呼べる
@@ -1007,7 +1004,7 @@ verifierが確かめるReprが、どの基本操作でも`ev_shape`と`evv_wf`�
 |---|---|---|
 | `evv_get()` | | `evv` を `dup` して返す |
 | `evv_set(l)` | `evv_wf(l)` | `evv` を l にし、元の `evv` を手放す |
-| `switch_task(l, worker, depth_offset)` | 切り替えた後の文脈 (`evv` が l、worker が `worker`) で `held_ok()` | `evv` を l に、worker を `worker` に、今のタスクの深さの上限を `max_depth` から `depth_offset` を引いた値にし、元の `evv` を返す。RC に触れない (上の「タスクの切り替え」) |
+| `switch_task(l, worker)` | 切り替えた後の文脈(`evv`がl、workerが`worker`)で`held_ok()` | `evv`をlに、workerを`worker`にし、元の`evv`を返す。RCに触れない(上の「タスクの切り替え」) |
 | `evv_push(l, e)` | `evv_wf(l)`、l の長さが `max_evv` より小さい、`ev_shape(e)` | e と同じ tag の新しい節点を返す。結果の `evv_seq` は、(tag, e) の後に `evv_seq(l)` を続けた列である |
 | `evv_enter(l, e)` | `evv_wf(l)`、lの長さが`max_evv`より小さい、`ev_shape(e)` | `evv_push`と同じだが、eは借りる。節点はeの新しい参照を持ち、呼ぶ側は自分の参照を持ったままである。eは`ev_shape`を満たしたままで、tag、エントリの表、状態、外側とrcの符号は変わらない。検査モードは、何も変える前にeの形とlの長さとeの`dup`を確かめる |
 | `evv_mask(items, w)` | `evv_wf(w)`、どの項目についても合う組が n + m 個以上ある (`mask_spec(items, evv_seq(w))` の長さに、各エフェクトの先の項目の m を足すと、`evv_seq(w)` の長さになる) | 結果の `evv_seq` は `mask_spec(items, evv_seq(w))` である。除いた最後の節点までに残す節点を写し、その後ろは元のリストを共有する |
@@ -1137,7 +1134,7 @@ verifierが確かめるReprが、どの基本操作でも`ev_shape`と`evv_wf`�
 | `NotUtf8(Box<Utf8Source>)` | 読んだ中身が UTF-8 でない。`Utf8Source` はファイル (パス)、標準入力、引数 (`Env.args ()` の位置)、環境変数 (名前)、子の標準出力 (プログラムの名前) | ``` `{path}` is not valid UTF-8 ```、`the standard input is not valid UTF-8`、`argument {index} is not valid UTF-8`、``environment variable `{name}` is not valid UTF-8``、``the output of `{program}` is not valid UTF-8`` |
 | `Utf8 { at: i64 }` | `String.decode` に渡したバイト列が妥当な UTF-8 でない。`at` は最初の妥当でないバイトの位置で、T5 の `utf8_valid` が返す | ``invalid UTF-8 at byte {at}`` |
 | `Index(Box<IndexFault>)` | 範囲の外の位置。`IndexFault` は、文字列の位置 (`byte_at`、`char_at`、`find_from`)、`slice` の範囲、`slice` の境界、`char_at` の境界、`Env.arg` の位置、配列の添字 (`get`、`set`、`read`、`write`)、`make` の負の長さ、バイト列の位置 (`Bytes.get`、`set`、`find_from` と `find_byte_from` の開始位置)、バイト列の範囲 (`Bytes.slice`、`append_slice`、`truncate`。`truncate n` の範囲は `0..n`)、`Bytes.make` と `with_capacity` の負の長さ | ``string index {index} is out of range for length {len}``、``string slice {start}..{end} is out of range for length {len}``、``string slice {start}..{end} is not on a character boundary``、``string index {index} is not on a character boundary``、``argument index {index} is out of range for {count} arguments``、``array index {index} is out of range for length {len}``、``array length {len} is negative``、``bytes index {index} is out of range for length {len}``、``bytes slice {start}..{end} is out of range for length {len}``、``bytes length {len} is negative`` |
-| `Stopped(Stop)` | `FileIn`、標準入力、`Child` の読みが読む途中で、`Child` への書き込みが書く途中で、`Ctx::proc_spawn` が子を起動する前に、`Ctx::proc_wait` が子を待つ間に、止める語か確保量の上限に当たった | `interrupted`、`the memory limit is exceeded`、`the call depth limit is exceeded` (`Stop` の表示) |
+| `Stopped(Stop)` | `FileIn`、標準入力、`Child`の読みが読む途中で、`Child`への書き込みが書く途中で、`Ctx::proc_spawn`が子を起動する前に、`Ctx::proc_wait`が子を待つ間に、止める語か確保量の上限に当たった | `interrupted`、`the memory limit is exceeded`(`Stop`の表示) |
 | `InUse(StdStream)` | 標準のストリーム (`Stdin`、`Stdout`、`Stderr`) のハンドルが生きている間の、2つ目の `open` | `the standard input is already open`、`the standard output is already open`、`the standard error is already open` |
 | `Raised(Box<Raised>)` | `fail_io`が起こした`IO`の誤りと、起こし直された`IO`の誤り。`Raised { kind, message }`は`IOErrorKind`のタグ (`i64`) と元の誤りの文言 (`Box<str>`) を持つ。`Ctx`のメソッドは作らず、実行系が作る | `{message}` |
 | `Engine` | 中身をエンジンが`Fault`の外に持つ失敗。たとえばネイティブのコードの`panic`の文言である。失敗を置いたことを示す印にすぎない。`panics()`は偽で`io_error_kind()`は`None`である。扱いはエンジンが持っている中身から決める。`RuntimeError::is_broken`は内部の誤りとして数える | `internal error: a failure whose payload the engine holds` |

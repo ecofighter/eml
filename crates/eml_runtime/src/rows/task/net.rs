@@ -33,9 +33,9 @@ unsafe fn submit_new<M: eml_heap::Mode>(
     let submitted = unsafe {
         let (shared, ctx, driver) = (cx.core.shared(), &mut *cx.ctx, driver.as_deref_mut());
         if listen {
-            cells::submit_listen(shared, &here, ctx, driver, worker, 0, host, port)
+            cells::submit_listen(shared, &here, ctx, driver, worker, host, port)
         } else {
-            cells::submit_connect(shared, &here, ctx, driver, worker, 0, host, port)
+            cells::submit_connect(shared, &here, ctx, driver, worker, host, port)
         }
     }?;
     submitted.map_err(|message| {
@@ -69,7 +69,6 @@ unsafe fn submit_control<M: eml_heap::Mode>(
             cx.ctx,
             driver.as_deref_mut(),
             worker,
-            0,
             on,
             stream,
         )
@@ -101,7 +100,6 @@ rows! {
                 cx.ctx,
                 driver.as_deref_mut(),
                 worker,
-                0,
                 listener,
             )
         }?)
