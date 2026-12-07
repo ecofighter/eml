@@ -1,9 +1,9 @@
 //! `Std.Gui`の行のうち、ゲートとタスクに触れる行 (docs/spec/native.mdの「タスク」)。本体は
-//! `eml_rows::gui`の関数を、登録表のlockを持たずに`Gate`で呼ぶ (docs/spec/native.mdの「GUIのPark」)。toolkitはメインの
+//! `crate::gui`の関数を、登録表のlockを持たずに`Gate`で呼ぶ (docs/spec/native.mdの「GUIのPark」)。toolkitはメインの
 //! スレッドにあるので、ほかのworkerでは`want_gui_raw`が`not available`で失敗する。
 #![allow(unsafe_code)]
 
-use eml_rows::gui;
+use crate::gui;
 use eml_sched::cells::Runnable;
 
 use super::{Aside, TaskCx};

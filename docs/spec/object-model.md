@@ -167,8 +167,8 @@ meta: u32         tag (16 ビット) | scan (8 ビット) | info (8 ビット)
 | `Std.Net.TcpListener` | `Foreign`、`lin`ビットを立てる | 破棄処理の表と、`eml_sched`のRustの値`NetListener` ([タスク](tasks.md)の「操作の記録」) |
 | `Std.Net.TcpStream`、`Std.Stream.Reader`、`Std.Stream.Writer` | `Foreign`、`lin`ビットを立てる | 破棄処理の表と、`eml_sched`のRustの値`IoStream` ([タスク](tasks.md)の「操作の記録」) |
 | `Std.Exec.Child` | `Foreign`、`lin`ビットを立てる | 破棄処理の表と、`eml_sched`のRustの値`ExecChild` ([タスク](tasks.md)の「操作の記録」) |
-| `Std.Tls.Conn` | `Foreign`、`lin`ビットを立てる | 破棄処理の表と、`eml_rows`のRustの値`TlsConn` ([標準ライブラリ](stdlib.md) の「`Std.Tls`」) |
-| `Std.Gui.Ui` | `Foreign`、`lin`ビットを立てる | 破棄処理の表と、`eml_rows`のRustの値`UiToken` (世代と回収の旗。破棄処理は旗を立てるだけである。[標準ライブラリ](stdlib.md)の「`Std.Gui`」) |
+| `Std.Tls.Conn` | `Foreign`、`lin`ビットを立てる | 破棄処理の表と、`eml_nrt`のRustの値`TlsConn` ([標準ライブラリ](stdlib.md) の「`Std.Tls`」) |
+| `Std.Gui.Ui` | `Foreign`、`lin`ビットを立てる | 破棄処理の表と、`eml_nrt`のRustの値`UiToken` (世代と回収の旗。破棄処理は旗を立てるだけである。[標準ライブラリ](stdlib.md)の「`Std.Gui`」) |
 
 ### クロージャ
 
@@ -1053,7 +1053,7 @@ verifierが確かめるReprが、どの基本操作でも`ev_shape`と`evv_wf`�
 
 `eml_extern`の表の関数の行のうち`exit`と`panic`を除く168個を、`eml_rt`に語のABIで1回だけ書く。ネイティブのコードがこれらの関数を呼ぶ。ヒープを使わない算術と比較はmodule `externs`の関数で、文字列とI/Oのexternは`Ctx`のメソッドである。純粋なexternは、結果をバイト列や整数のspecに対してVerusで証明する。`exit`と`panic`は実行系が実行する。`exit`は終了コードを覚えて、`Ctx::exit_abort`で中断を始める。`panic`は文言を置いて`Panic`のhandlerへ中断する ([ネイティブの実行系](native.md)の「externの失敗」)。
 
-行の番号 (`eml_extern::Extern`) から関数を引く表は`eml_rt`に置かない。行の一覧`eml_rows::rows`が各行の関数を持ち、ネイティブのコードは行ごとのエントリを呼ぶ ([ネイティブの実行系](native.md)の「externの失敗」)。
+行の番号 (`eml_extern::Extern`) から関数を引く表は`eml_rt`に置かない。行の一覧`eml_nrt::rows::sync`が各行の関数を持ち、ネイティブのコードは行ごとのエントリを呼ぶ ([ネイティブの実行系](native.md)の「externの失敗」)。
 
 利用者のCの関数の行は、この表にも`eml_rt`にもない。ネイティブのコードは、`eml_clink`が作った橋渡しの関数を通して呼ぶ。引数をslotにする変換と結果を戻す変換は生成したコードが持つ ([ネイティブの実行系](native.md)の「Cの関数の呼び出し」、[LIR](lir.md)の「エンジンの約束」)。
 
@@ -1109,7 +1109,7 @@ verifierが確かめるReprが、どの基本操作でも`ev_shape`と`evv_wf`�
 | `Std.MutUnboxedArray.MutUnboxed Float.fill`、`MutUnboxed Int.fill` | `Ctx::unboxed_fill` |
 | `Std.UnboxedArray.thaw`、`Std.MutUnboxedArray.freeze` | `Ctx::unboxed_thaw`、`unboxed_freeze` |
 
-`Std.Array.concat`と`Std.UnboxedArray.concat`の2つの行は、この表にも`eml_rt`にもない。`eml_rows`が`Ctx`の`array_length`、`array_get`、`array_set`、`array_make` (生の要素は`unboxed_length`、`unboxed_get`、`unboxed_set`、`unboxed_make`) の上に書き、ほかの行と同じく`call`が呼ぶ。
+`Std.Array.concat`と`Std.UnboxedArray.concat`の2つの行は、この表にも`eml_rt`にもない。`eml_nrt`が`Ctx`の`array_length`、`array_get`、`array_set`、`array_make` (生の要素は`unboxed_length`、`unboxed_get`、`unboxed_set`、`unboxed_make`) の上に書き、ほかの行と同じく`call`が呼ぶ。
 
 `unit`の引数を持つ行 (`Std.Env.arg_count`、`Std.Stdin.open`、`Std.Stdout.open`、`Std.Stderr.open`、`Std.Float.infinity_value`、`nan_value`、`Std.MutArray.empty`、`Std.MutUnboxedArray.empty`、`Std.Bytes.empty`) は、実行系が引数を読まずに呼ぶ。
 

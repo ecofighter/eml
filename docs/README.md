@@ -63,10 +63,9 @@ eml を実装するエージェントとプログラマのための文書群で�
 | `eml_lir` | lir |
 | `eml_rt` | object-model |
 | `eml_sched` | [scheduler](spec/scheduler.md)、[tasks](spec/tasks.md)。crateの中は[architecture](implementation/architecture.md)の「`eml_sched`の内部」 |
-| `eml_rows` | [stdlib](spec/stdlib.md)の「extern の境界」、[native](spec/native.md)の「行の下ろし方」、[native](spec/native.md)の「GUIのPark」 |
 | `eml_io` | [io](spec/io.md) |
 | `eml_cabi`、`eml_native` | [native](spec/native.md)の「Cの関数の呼び出し」、[native](spec/native.md)の「関数の形」から「検査モード」まで。crateの中は[architecture](implementation/architecture.md)の「`eml_native`の内部」 |
-| `eml_nrt` | [native](spec/native.md)。crateの中は[architecture](implementation/architecture.md) の「`eml_nrt`の内部」 |
+| `eml_nrt` | [native](spec/native.md)、[stdlib](spec/stdlib.md)の「extern の境界」。crateの中は[architecture](implementation/architecture.md) の「`eml_nrt`の内部」 |
 | `eml_tls` | [stdlib](spec/stdlib.md) の「`Std.Tls`」。crate の中は [architecture](implementation/architecture.md) の「`eml_tls` の内部」 |
 | `eml_gui` | [stdlib](spec/stdlib.md) の「`Std.Gui`」。crate の中は [architecture](implementation/architecture.md) の「`eml_gui`の内部」。配布とライセンスは [distribution](implementation/distribution.md) |
 | 診断を出すすべての段階 | diagnostics |

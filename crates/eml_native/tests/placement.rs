@@ -186,8 +186,14 @@ fn no_thread_locals() {
     for (crate_, sources, doc) in [("eml_native", native(), NATIVE), ("eml_nrt", nrt(), NRT)] {
         assert!(count(&code_of("eml_gui", "src/stub.rs"), "thread_local", false) > 0);
         let found = files_with(&sources, "thread_local", false);
+        // `eml_nrt`の`gui.rs`のスロットは、メインのworkerのスレッドだけのものである (docs/spec/native.mdの「GUIのPark」)
+        let allowed: &[&str] = if crate_ == "eml_nrt" {
+            &["gui.rs"]
+        } else {
+            &[]
+        };
         assert!(
-            found.is_empty(),
+            found == allowed,
             "{crate_} uses thread-locals in {found:?} ({doc})"
         );
     }
@@ -231,7 +237,8 @@ fn checked_mode_is_named_only_where_the_mode_is_chosen() {
     // crateごとに、テストでないコードで`Checked`を名指してよいファイル
     for (crate_, sources, allowed, doc) in [
         ("eml_native", native(), &["jit.rs"][..], NATIVE),
-        ("eml_nrt", nrt(), &["mode.rs"][..], NRT),
+        // `gui.rs`の`Prop::Checked`はウィジェットの属性で、モードではない
+        ("eml_nrt", nrt(), &["gui.rs", "mode.rs"][..], NRT),
     ] {
         assert!(count(&code_of("eml_rt", "src/mode.rs"), "Checked", true) > 0);
         let found: Vec<&str> = sources
@@ -410,12 +417,10 @@ fn only_mem_names_eml_rt() {
 #[test]
 fn eml_native_has_no_edge_to_the_shared_runtime() {
     let nrt_manifest = std::fs::read_to_string(crate_dir("eml_nrt").join("Cargo.toml")).unwrap();
-    for name in ["eml_sched", "eml_rows"] {
-        assert!(
-            nrt_manifest.contains(name),
-            "eml_nrt's Cargo.toml lacks {name}"
-        );
-    }
+    assert!(
+        nrt_manifest.contains("eml_sched"),
+        "eml_nrt's Cargo.toml lacks eml_sched"
+    );
     // dev-dependencies は検査の道具なので、読むのは `[dependencies]` の節だけにする
     let manifest = std::fs::read_to_string(crate_dir("eml_native").join("Cargo.toml")).unwrap();
     let dependencies: String = manifest
@@ -426,16 +431,17 @@ fn eml_native_has_no_edge_to_the_shared_runtime() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(!dependencies.is_empty());
-    for name in ["eml_sched", "eml_rows", "eml_io"] {
+    for name in ["eml_sched", "eml_io"] {
         assert!(
             !dependencies.contains(name),
             "[dependencies] names {name} ({NATIVE})"
         );
     }
-    for name in ["eml_sched", "eml_rows"] {
-        let found = files_with(&native(), name, true);
-        assert!(found.is_empty(), "{name} is named in {found:?} ({NATIVE})");
-    }
+    let found = files_with(&native(), "eml_sched", true);
+    assert!(
+        found.is_empty(),
+        "eml_sched is named in {found:?} ({NATIVE})"
+    );
 }
 
 #[test]
@@ -650,13 +656,7 @@ fn code_cites_only_spec_and_implementation() {
     let docs = ["docs", ""].join("/");
     let mut cited = 0;
     let mut found = Vec::new();
-    for name in [
-        "eml_native",
-        "eml_nrt",
-        "eml_sched",
-        "eml_rows",
-        "eml_clink",
-    ] {
+    for name in ["eml_native", "eml_nrt", "eml_sched", "eml_clink"] {
         let mut paths = Vec::new();
         walk(&crate_dir(name), &mut paths);
         for path in paths {

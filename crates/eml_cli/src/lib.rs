@@ -23,7 +23,7 @@ pub use eml_io::{Masked, script_host, stdio_host};
 #[cfg(feature = "run")]
 pub use eml_native::{Options, execute};
 #[cfg(feature = "gui")]
-pub use eml_rows::gui::{Backend, Script, park as gui_park};
+pub use eml_nrt::gui::{Backend, Script, park as gui_park};
 #[cfg(feature = "run")]
 pub use eml_sched::config::{Finished, RunConfig, RunStats, Sched};
 #[cfg(feature = "run")]

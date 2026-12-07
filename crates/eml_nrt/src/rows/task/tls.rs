@@ -7,8 +7,8 @@
 use std::any::Any;
 use std::panic::{self, AssertUnwindSafe};
 
+use crate::tls::{self, Roots, TlsConn};
 use eml_extern::Extern;
-use eml_rows::tls::{self, Roots, TlsConn};
 use eml_rt::Op;
 use eml_sched::cells::{self, CANCELLED, IO_CANCELLED, JobSource, Raise, WOKE};
 use eml_sched::error::RunFault;

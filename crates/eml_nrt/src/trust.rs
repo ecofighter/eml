@@ -20,6 +20,11 @@ const FILES: &[(&str, &str)] = &[
     ("heap.rs", include_str!("heap.rs")),
     ("effects.rs", include_str!("effects.rs")),
     ("rows.rs", include_str!("rows.rs")),
+    ("rows/concat.rs", include_str!("rows/concat.rs")),
+    ("rows/handle.rs", include_str!("rows/handle.rs")),
+    ("rows/sync.rs", include_str!("rows/sync.rs")),
+    ("gui.rs", include_str!("gui.rs")),
+    ("tls.rs", include_str!("tls.rs")),
     ("rows/blocking.rs", include_str!("rows/blocking.rs")),
     (
         "rows/blocking/fixtures.rs",
@@ -124,6 +129,11 @@ const UNSAFE_FILES: &[&str] = &[
     "heap.rs",
     "effects.rs",
     "rows.rs",
+    "rows/concat.rs",
+    "rows/handle.rs",
+    "rows/sync.rs",
+    "gui.rs",
+    "tls.rs",
     "rows/blocking.rs",
     "rows/blocking/fixtures.rs",
     "rows/blocking/tasks.rs",
@@ -332,6 +342,7 @@ fn the_scanner_skips_comments_and_strings() {
     assert!(has_raw_string("f(br#\"x\"#)"));
     assert!(!has_raw_string("let s = \"driver\";"));
     assert!(!has_raw_string("let r#type = 1;"));
+    assert!(!has_raw_string("f(b\"ab\\r\"))"));
     // 生の文字列は扱わないので、どのファイルにもあってはならない
     for (file, text) in FILES {
         assert!(!has_raw_string(text), "{file} has a raw string");
@@ -345,7 +356,9 @@ fn has_raw_string(text: &str) -> bool {
     (0..s.len()).any(|i| {
         let hashes = s[i + 1..].iter().take_while(|&&c| c == b'#').count();
         let opens = s[i] == b'r' && s.get(i + 1 + hashes) == Some(&b'"');
+        // 文字列の中の`\r"`は、バックスラッシュのエスケープの`r`で、生の文字列の始まりではない
+        let escaped = i > 0 && s[i - 1] == b'\\';
         let start = if i > 0 && s[i - 1] == b'b' { i - 1 } else { i };
-        opens && (start == 0 || !ident(s[start - 1]))
+        opens && !escaped && (start == 0 || !ident(s[start - 1]))
     })
 }

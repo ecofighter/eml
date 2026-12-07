@@ -3,8 +3,8 @@
 //! 同じく、`run`が入ったコードからだけ呼ぶ (docs/spec/native.mdの「実行の始めと終わり」)。
 #![allow(unsafe_code)]
 
+use crate::rows::handle::{CHandle, Raise, handle_new};
 use eml_extern::{CInt, CParam};
-use eml_rows::ffi::{CHandle, Raise, handle_new};
 use eml_rt::{Ctx, Mode, Word};
 use eml_sched::error::RunFault;
 
@@ -110,7 +110,7 @@ crate::entries! {
     /// # Safety
     /// `ctx.runtime()`は`worker::of`の約束を満たす。`handle`は、この`ctx`のヒープの生きている物体で、呼ぶ側が借りている。
     /// 返したポインタをCに渡す者は、Cがそのポインタを使う間`handle`を生かしておく。だからその間、セルは落ちず、dtorは
-    /// 走らない (`eml_rows::ffi::CHandle::new`の約束が、後で`ptr`をCに渡す者に課す務めである)。
+    /// 走らない (`crate::rows::handle::CHandle::new`の約束が、後で`ptr`をCに渡す者に課す務めである)。
     pub(crate) shim[Row] fn eml_x_c_handle_ptr(ctx, handle: obj) -> i64 {
         // SAFETY: このエントリの約束。`foreign`は速いモードでも中身の型を確かめる
         match unsafe { ctx.heap().foreign::<CHandle>(handle) } {
@@ -183,7 +183,7 @@ crate::entries! {
     /// 置いて仮の値を返す。生成したコードは、呼び出しのすぐ後でfaultの語を確かめる。
     ///
     /// # Safety
-    /// `ptr`と`dtor`は`eml_rows::ffi::handle_new`の約束を満たす。生成したコードは、`ptr`に、宣言した結果がそのハンドルの
+    /// `ptr`と`dtor`は`crate::rows::handle::handle_new`の約束を満たす。生成したコードは、`ptr`に、宣言した結果がそのハンドルの
     /// 型である`eml_c$<name>`の呼び出しの結果を、`dtor`に、0か、取り込み`eml_cd$<そのハンドルの型の名前>`のアドレスを
     /// 渡して、これを満たす。`load`はその取り込みを、`Linked::fits`が成り立った後でだけ`Linked::dtors()`の要素に結ぶ。
     /// `ptr`が0なら、`ctx.runtime()`は`worker::of`の約束を満たし、失敗を置いておらず、`name`はこの`ctx`のヒープか、

@@ -1,6 +1,6 @@
 //! `Std.Gui`のゲートの行のエントリと`Gate`を、代役の`Door`のrunで呼ぶテスト (docs/spec/native.mdの「タスク」)。
 //! toolkitのスロットはメインのスレッドのGUIの`Park`にだけあり、代役のrunはそれを持たないので、期待する値は
-//! `eml_rows`のfeature `gui`のあるなしに依らない。`eml_enter`を通るので、Miriでは流さない
+//! `eml_nrt`のfeature `gui`のあるなしに依らない。`eml_enter`を通るので、Miriでは流さない
 //! (docs/implementation/testing.mdの「`eml_nrt`の検証」)。
 //!
 //! ファイル全体がテストだが、moduleにも`cfg(test)`を付ける。`eml_native`の`tests/placement.rs`の走査は、ファイルでなく
@@ -11,7 +11,7 @@
 mod stands {
     use std::sync::Mutex;
 
-    use eml_rows::gui::GateHost;
+    use crate::gui::GateHost;
     use eml_rt::externs::IO_NOT_AVAILABLE;
     use eml_rt::{Checked, Ctx, Fault, Word};
     use eml_sched::cells::WOKE;

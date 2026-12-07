@@ -108,7 +108,7 @@ macro_rules! __kind {
 /// `ptr`は、指す先を各エントリが自分の前提で決めるポインタである (語の並び、`evv_mask`の項目、`eml_rt_release`の
 /// バイト)。Rustの型は`*const Word`なので、それを通して読む語はprovenanceを保ち、ほかのものを読むエントリはキャストする。
 /// 引数の`dtor`は
-/// ハンドルの型のdtorかなしで、Rustの型は`Option<eml_rows::ffi::Dtor>`である。関数ポインタの`Option`はポインタと同じ
+/// ハンドルの型のdtorかなしで、Rustの型は`Option<crate::rows::handle::Dtor>`である。関数ポインタの`Option`はポインタと同じ
 /// ABIを持ち、nullが`None`なので、語はキャストなしにABIだけで関数ポインタになる (docs/spec/native.mdの「エントリのABI」)。
 #[doc(hidden)]
 #[macro_export]
@@ -153,7 +153,7 @@ macro_rules! __ty {
         *const $crate::__rt::Word
     };
     (dtor) => {
-        Option<::eml_rows::ffi::Dtor>
+        Option<$crate::rows::handle::Dtor>
     };
     (unit) => {
         i64
@@ -277,8 +277,8 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use crate::rows::handle::{Dtor, Raise};
     use eml_extern::CInt;
-    use eml_rows::ffi::{Dtor, Raise};
     use eml_rt::{
         ArithFault, Buffering, Checked, Control, Ctx, Fast, Fault, HostRef, Kind as ObjectKind,
         Limits, StdHost, Word, layout,
@@ -1384,8 +1384,8 @@ mod tests {
 
     #[test]
     fn every_row_entry_is_named_after_its_variant() {
+        use crate::rows::sync::SHARED;
         use eml_extern::{OpRet, Repr};
-        use eml_rows::rows::SHARED;
         let kind = |repr: Repr| match repr {
             Repr::Float => Kind::F64,
             _ => Kind::I64,
@@ -1687,7 +1687,7 @@ mod tests {
         // SAFETY: 上と同じ。dtorがないので、番地0x40に対して`handle_new`の約束が成り立つ。読み出しが成功すれば
         // workerの構造体を使わない
         unsafe {
-            let handle = eml_rows::ffi::handle_new(&mut *c, 0x40, None).expect("a handle");
+            let handle = crate::rows::handle::handle_new(&mut *c, 0x40, None).expect("a handle");
             assert_eq!(eml_x_c_handle_ptr(c, handle), 0x40);
             assert_eq!((*c).take_fault(), None);
             assert_eq!(eml_rt_is_last(c, handle), 1);

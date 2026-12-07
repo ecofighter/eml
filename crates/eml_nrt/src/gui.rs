@@ -4,6 +4,7 @@
 //!
 //! feature `gui`を外した処理系では、`UiToken`を値のない型にし、`want`がいつも`not available`で失敗する。`Ui`を
 //! 作れないので、ほかの腕には届かない。呼び出し側にcfgを置かないため、両方で同じ名前を使う。
+#![allow(unsafe_code)]
 
 use eml_extern::Extern;
 use eml_rt::externs::{self, Fault, Raised};

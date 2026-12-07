@@ -65,18 +65,21 @@ macro_rules! row_fn {
 
 // タスクの行の展開は上の`entry_value!`と`placeholder!`を使うので、moduleはそれらの後で宣言する
 pub(crate) mod blocking;
+mod concat;
+pub mod handle;
+pub mod sync;
 pub(crate) mod task;
 
 /// 一覧の展開。`rows`の変種ごとに1つのエントリを作り、`Exit`と`Panic`を足して表`ROWS`にする。ほかの組はエントリを
 /// 持たない。
 ///
 /// `@table`の形は、`$lines`の変種ごとに1つのエントリを作り、`$extra`とともに表`$table`に入れる。記号は`$prefix`に変種の
-/// 名前を続けたものである。エントリは本体を読まず、一覧の最初の変種の名前の行の関数を`$path`から呼ぶ。本体は`eml_rows`の
-/// 中の名前を修飾せずに書くためである。テストは自分の行を渡して、自分の表を作る。展開は`eml_rows`の`defs`と同じく再帰せず
+/// 名前を続けたものである。エントリは本体を読まず、一覧の最初の変種の名前の行の関数を`$path`から呼ぶ。本体は`sync`の
+/// 中の名前を修飾せずに書くためである。テストは自分の行を渡して、自分の表を作る。展開は`sync`の`defs`と同じく再帰せず
 /// 3段で進み、行の引数の組は1つのトークン木で渡して、変種の繰り返しの中で初めて引数に分ける。
 macro_rules! entries {
     (rows { $($lines:tt)* } engine $engine:tt lir $lir:tt task $task:tt) => {
-        entries!(@table [pub(crate)] ROWS "eml_x_" [eml_rows::rows] [
+        entries!(@table [pub(crate)] ROWS "eml_x_" [sync] [
             /// 終了コードをworkerの構造体に置き、`exit`の中断を始めて戻る。生成したコードは、戻った後で巻き戻しへ分岐する。
             #[allow(non_snake_case)]
             pub(crate) shim[Row] fn Exit(ctx, code: int) -> never {
@@ -143,7 +146,7 @@ macro_rules! entries {
     };
 }
 
-eml_rows::extern_rows!(entries);
+sync::extern_rows!(entries);
 
 /// 致命的な誤りの道を通るので、Miriでは流さない (docs/implementation/testing.md の「`eml_nrt`の検証」)。
 #[cfg(all(test, not(miri)))]

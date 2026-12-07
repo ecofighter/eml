@@ -1,13 +1,13 @@
-//! `Std.Gui`の腕が求めるスケジューラの操作 (`eml_rows::gui::GateHost`) の、ネイティブのコードでの実装
+//! `Std.Gui`の腕が求めるスケジューラの操作 (`crate::gui::GateHost`) の、ネイティブのコードでの実装
 //! (docs/spec/native.mdの「メインのworker」)。どの操作も、登録表のlockを持たない行から、そのworkerの核で呼ぶ。
 #![allow(unsafe_code)]
 
-use eml_rows::gui::GateHost;
+use crate::gui::GateHost;
 use eml_sched::core::WorkerCore;
 use eml_sched::error::RunFault;
 use eml_sched::policy::Standard;
 
-/// 行を動かすworkerの核。`Std.Gui`の行は、登録表のlockを取る前にこれを`eml_rows::gui`の関数に渡す。それらの関数は
+/// 行を動かすworkerの核。`Std.Gui`の行は、登録表のlockを取る前にこれを`crate::gui`の関数に渡す。それらの関数は
 /// 登録表を取る核のメソッドを呼ぶので、lockを持つ間に渡すと行き詰まる (docs/spec/scheduler.mdの「lockの順位」)。
 pub(crate) struct Gate<'a>(pub(crate) &'a mut WorkerCore<Standard>);
 

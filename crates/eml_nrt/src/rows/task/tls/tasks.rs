@@ -1,6 +1,6 @@
 //! `Std.Tls`のプールの仕事の行のエントリを、代役の`Door`のrunでテストのdriverの上に呼ぶテスト
 //! (docs/spec/native.mdの「タスク」)。テストのdriverは仕事を受け付けの中で走らせる (docs/spec/io.mdの「時計と driver」)。
-//! 期待する値は、`eml_rows`のfeature `tls`のあるなしに依らない。`eml_enter`を通るので、Miriでは流さない
+//! 期待する値は、`eml_nrt`のfeature `tls`のあるなしに依らない。`eml_enter`を通るので、Miriでは流さない
 //! (docs/implementation/testing.mdの「`eml_nrt`の検証」)。
 //!
 //! ファイル全体がテストだが、moduleにも`cfg(test)`を付ける。`eml_native`の`tests/placement.rs`の走査は、ファイルでなく
@@ -11,7 +11,7 @@
 mod stands {
     use std::sync::Mutex;
 
-    use eml_rows::tls::SETUP_KIND;
+    use crate::tls::SETUP_KIND;
     use eml_rt::{Checked, Ctx, Fault, Word};
     use eml_sched::cells::{CANCELLED, IO_CANCELLED, WOKE};
     use eml_sched::config::Sched;

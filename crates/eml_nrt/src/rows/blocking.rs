@@ -6,9 +6,9 @@
 use std::ptr;
 use std::sync::Arc;
 
+use crate::rows::handle::{CHandle, HandleCell, Raise as CRaise, handle_new};
 use eml_cabi::Dtor;
 use eml_extern::{CFunction, CParam, CRet};
-use eml_rows::ffi::{CHandle, HandleCell, Raise as CRaise, handle_new};
 use eml_rt::{Ctx, Kind, Mode, PagePin, Word};
 use eml_sched::cells::{IO_CANCELLED, JobSource, Raise};
 use eml_sched::error::RunFault;

@@ -54,13 +54,12 @@ A batch pipeline whose dependencies flow strictly top to bottom. Each crate's de
 ```
 eml_cli          check / run; the only pipeline driver (`Session`); stage features types < core < run, plus tls and gui (default) and gui-native
 eml_sched        the runtime layer under native code (the task-cell core, run errors, clock choice, the main worker's `Park`, run config and results) and the scheduler native code runs on (docs/spec/scheduler.md)
-eml_rows         what the built-ins are at run time for native code: the extern row list, load-time constants, the `concat` bodies, the user C call pieces, the `Std.Tls` and `Std.Gui` arms
 eml_io           IoDriver implementations (the real driver over epoll, kqueue and IOCP, and the deterministic test driver) and the real hosts
 eml_tls          rustls client connection, sans-IO; depends on no eml crate
 eml_gui          the native GUI toolkit layer, the headless stub backend and, under its feature native, the AppKit, Qt 6 and WinUI 3 backends; depends on no workspace crate
 eml_clink        the C linker: the Cranelift bridges, `c_signature` and the C library and symbol resolution; the only libloading user
 eml_native       the native code generator: the JIT host and the LIR-to-CLIF lowering
-eml_nrt          the runtime native code calls: the entries, the entry stubs `eml_enter` / `eml_fatal` and the run driver
+eml_nrt          the runtime native code calls: the entries, the entry stubs `eml_enter` / `eml_fatal`, the run driver, and what the built-ins are at run time (the extern row list, load-time constants, the `concat` bodies, the user C call pieces, the `Std.Tls` and `Std.Gui` arms)
 eml_cabi         the C call boundary: Bridge, Dtor, CCall, Linked
 eml_steps        the scheduler's decisions as functions proved with Verus; depends only on vstd
 eml_rt           runtime core under native code; depends only on vstd, verified with Verus

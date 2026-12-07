@@ -1,6 +1,7 @@
 //! externの行の一覧。どちらのエンジンも行の本体をここの1つのテキストから取るので、行の実装は1つで済む。展開`defs`が
 //! 一覧から、行ごとの関数と、表`SHARED`と、変種で行を流す関数`call`を作る。`eml_nrt`の展開`entries`は、変種ごとに
 //! ネイティブのエントリを1つ作る (docs/spec/native.mdの「externの失敗」)。
+#![allow(unsafe_code)]
 
 use eml_extern::{Extern, FunctionRow, OpRet, Repr};
 use eml_rt::externs::{Fault, Raised};
@@ -8,7 +9,7 @@ use eml_rt::{Ctx, Form, Handle, Mode, ReadAmount, Stream, Word, Write, WriteMode
 
 use eml_sched::error::RunFault;
 
-use crate::concat::{array_concat, unboxed_concat};
+use crate::rows::concat::{array_concat, unboxed_concat};
 use crate::{gui, tls};
 
 const fn repr_eq(a: Repr, b: Repr) -> bool {
@@ -167,7 +168,6 @@ macro_rules! value_of {
 /// 行の一覧。`$site`は一覧を読む展開である。行は`fn 変種(ctx, 引数: 種類, ..) -> 種類 { 本体 }`の形で、変種を`|`で
 /// つなぐと1つの関数を共有する。名前の組は、共有の本体を持たない行を並べる。`engine`は各エンジンが自分で書く行、`lir`は
 /// externの呼び出しにならない行、`task`はタスクの行である。
-#[macro_export]
 macro_rules! extern_rows {
     ($site:path) => {
         $site! {
@@ -783,6 +783,9 @@ macro_rules! defs {
         }
     };
 }
+
+// `rows.rs`の展開`entries`が同じ一覧を読む
+pub(crate) use extern_rows;
 
 extern_rows!(defs);
 

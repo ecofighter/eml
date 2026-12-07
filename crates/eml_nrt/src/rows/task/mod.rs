@@ -1,5 +1,5 @@
 //! タスクの行のエントリ (docs/spec/native.mdの「タスク」)。タスクの行はスケジューラに触れるので、
-//! `eml_rows`の一覧`extern_rows!`はその本体を持たない。ネイティブのエントリは、ここの`task_rows!`で書く。
+//! `rows/sync.rs`の一覧`extern_rows!`はその本体を持たない。ネイティブのエントリは、ここの`task_rows!`で書く。
 #![allow(unsafe_code)]
 
 use eml_rt::{Ctx, Fault, Mode, Raised};

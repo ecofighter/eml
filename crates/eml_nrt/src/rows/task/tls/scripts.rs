@@ -1,7 +1,7 @@
 //! `Std.Tls`のプールの仕事の行の本体を`eml_sched`の`Scripts`のエンジンの上で呼ぶ筋書き
 //! (docs/implementation/testing.mdの「`eml_nrt`の検証」)。`eml_enter`もエントリも通らないので、Miriで流せる。Miriは、
 //! 受け付けの行が借りた文字列を写して仕事に渡し、取り出しの行が仕事の答えの箱を、取り消しの起こしでも持ち主のスレッドで
-//! 落とすことを確かめる。期待する値は、`eml_rows`のfeature `tls`のあるなしに依らない。
+//! 落とすことを確かめる。期待する値は、`eml_nrt`のfeature `tls`のあるなしに依らない。
 //!
 //! ファイル全体がテストだが、moduleにも`cfg(test)`を付ける。`eml_native`の`tests/placement.rs`の走査は、ファイルでなく
 //! この属性でテストのコードを見分けるためである。
@@ -11,7 +11,7 @@
 mod workers {
     use std::sync::Mutex;
 
-    use eml_rows::tls::SETUP_KIND;
+    use crate::tls::SETUP_KIND;
     use eml_rt::{Checked, Ctx, Owners, Word};
     use eml_sched::cells::{CANCELLED, IO_CANCELLED, Raise, WOKE};
     use eml_sched::config::{RunConfig, Sched};

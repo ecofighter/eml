@@ -10,7 +10,7 @@
 mod workers {
     use std::sync::Mutex;
 
-    use eml_rows::gui::GateHost;
+    use crate::gui::GateHost;
     use eml_rt::{Checked, Ctx, Owners, Word};
     use eml_sched::cells::WOKE;
     use eml_sched::config::{RunConfig, Sched, Seat};

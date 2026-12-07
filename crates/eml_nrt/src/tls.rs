@@ -3,6 +3,7 @@
 //!
 //! feature `tls`を外した処理系では、`Conn`を値のない型にし、`client_conn`がいつも`not available`で失敗する。値を
 //! 作れないので、ほかの腕には届かない。呼び出し側にcfgを置かないため、両方で同じ名前とメソッドを使う。
+#![allow(unsafe_code)]
 
 use eml_rt::externs;
 use eml_rt::{Ctx, Mode, Word};

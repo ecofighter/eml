@@ -56,14 +56,13 @@ eml_native     コード生成器 (LIR → CLIF、JIT のホスト)。eml_nrt �
 eml_nrt        Execを実装する
 eml_sched      スレッド、受け箱、タスクのセル、監視のスレッド、開いた仕事の一覧、眠りと起こし、Exec の trait
 eml_steps      スケジューラが決めることのステップの関数 (Verus)
-eml_rows       externの行の一覧と本体 (行の関数)、組み込みが持つ値を作る関数
 eml_io         IoDriver を実装する (本物の driver、テストの driver、ブロックする呼び出しのプール)
 eml_rt         語の単位の操作 (share、移し戻し)、Host、Sched、IoDriver の trait
 型システム:     row の Kind による制限 + Lin による移動
 ```
 
-- 依存の順は`eml_rt` ← `eml_sched` ← `eml_rows` ← `eml_nrt` ← `eml_native`である (`eml_nrt`は`eml_sched`にも直に依存する)。`eml_sched`はworkerのループが呼ぶ`Exec`のtraitを持ち、それを実装するのは`eml_nrt`である。`eml_rows`はexternの行の本体を持つ。`eml_nrt`は、出すコードが呼ぶ実行系のエントリ、エントリのstub、runの駆動を持ち、Craneliftに依存しない。`eml_io`は`eml_rt`に依存して`IoDriver`を実装する ([非同期の設計](async.md)の「I/Oのdriver」)。コード生成器の`eml_native`は、`eml_nrt`、`eml_lir`、`eml_rt` (定数だけ)、`eml_extern`、`eml_cabi`、Cの関数をつなぐ`eml_clink`、Craneliftに依存し、`eml_sched`と`eml_rows`には直接依存しない。`eml_cli`はすべてに依存する
-- `eml_sched`は、タスクのセルの核と実行のインタフェース、時計の選び方、自己パイプ、メインのworkerの`Park`を持つ。externの行の一覧と本体は`eml_rows`にあり、ここには置かない。スケジューラ (worker、受け箱、開いた仕事の一覧、眠りと起こし、デッドロックの判定、監視のスレッド、workerのループが呼ぶ`Exec`のtrait)も`eml_sched`にある ([スケジューラ](../spec/scheduler.md))
+- 依存の順は`eml_rt` ← `eml_sched` ← `eml_nrt` ← `eml_native`である (`eml_nrt`は`eml_sched`にも直に依存する)。`eml_sched`はworkerのループが呼ぶ`Exec`のtraitを持ち、それを実装するのは`eml_nrt`である。`eml_nrt`は、externの行の本体、出すコードが呼ぶ実行系のエントリ、エントリのstub、runの駆動を持ち、Craneliftに依存しない。`eml_io`は`eml_rt`に依存して`IoDriver`を実装する ([非同期の設計](async.md)の「I/Oのdriver」)。コード生成器の`eml_native`は、`eml_nrt`、`eml_lir`、`eml_rt` (定数だけ)、`eml_extern`、`eml_cabi`、Cの関数をつなぐ`eml_clink`、Craneliftに依存し、`eml_sched`には直接依存しない。`eml_cli`はすべてに依存する
+- `eml_sched`は、タスクのセルの核と実行のインタフェース、時計の選び方、自己パイプ、メインのworkerの`Park`を持つ。externの行の一覧と本体は`eml_nrt`にあり、ここには置かない。スケジューラ (worker、受け箱、開いた仕事の一覧、眠りと起こし、デッドロックの判定、監視のスレッド、workerのループが呼ぶ`Exec`のtrait)も`eml_sched`にある ([スケジューラ](../spec/scheduler.md))
 - `Session::run` が実行系を組み立てるので、`Session` は今と同じく唯一のパイプラインの駆動役である。`Host`、`Sched`、`IoDriver` の trait は `eml_rt` に置く。`Host` と `Sched` は `Ctx` を通して届く。`IoDriver` は、`eml_rt` の extern が要るまでは実行系が持ち、`Ctx` には入れない。`Session::run` は driver そのものでなく、`Copy + Send` の時計の選び方 (`Clock`) と seed を渡し、各 worker が自分のスレッドの上で driver を作る。driver はそのスレッドから動かない ([I/O](../spec/io.md) の「時計と driver」)
 - `eml_rt`はvstdだけに依存したままVerusで証明する。スケジューラが決めること (開いた仕事の一覧、workerのループの次の一歩、上限の表、眠りと起こしの手順、デッドロックの判定)は、crate `eml_steps`のステップの関数にする。`eml_steps`は`eml_rt`と同じくvstdだけに依存してVerusで証明し、`unsafe`を持たず、テストではステップの関数の上を探索器で網羅する。`eml_sched`にあるスケジューラの残りは、それらの関数が返す一歩を行う殻で、Verusの外に置き、MiriとTSanで確かめる (下の「テスト」)
 - スケジューラをエフェクトのライブラリとして書く形は採らない。監視、スレッドをまたぐ起こし、根の登録は、語の外のRustの構造を要るためである。ライブラリとして書いた協調的なスケジューラ`tests/ui/run/kinds/scheduler.em`は、継続を扱う言語のテストとして残す

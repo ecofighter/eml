@@ -1,4 +1,4 @@
-use eml_rows::constants::{immortal_big_int, immortal_float};
+use eml_nrt::constants::{immortal_big_int, immortal_float};
 use eml_rt::{Checked, Fast, Heap, Kind, Mode, layout};
 
 fn big_int_reads_back<M: Mode>() {

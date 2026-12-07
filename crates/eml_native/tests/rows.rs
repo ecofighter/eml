@@ -5,8 +5,8 @@ use eml_extern::{Extern, OpRet};
 use eml_lir::Repr;
 use eml_native::Arg;
 use eml_native::rows::{ATOMIC, INLINE, Lowering, TASK, lowering};
+use eml_nrt::rows::sync::{self as rows, Value};
 use eml_nrt::{Kind, RunFault};
-use eml_rows::rows::{self, Value};
 use eml_rt::{Control, Ctx, Fast, Limits, Word};
 
 use crate::common::native::{agree, clif, host, machine, native, options, program};
@@ -395,7 +395,7 @@ fn one_row_functions() -> String {
     text
 }
 
-/// `eml_rows::rows::call`へ渡す行の引数。
+/// `eml_nrt::rows::sync::call`へ渡す行の引数。
 struct Args<'a>(&'a [Arg]);
 
 impl rows::Args for Args<'_> {
