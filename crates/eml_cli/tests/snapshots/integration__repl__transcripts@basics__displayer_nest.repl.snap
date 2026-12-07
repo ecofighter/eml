@@ -1,0 +1,13 @@
+---
+source: crates/eml_cli/tests/repl.rs
+expression: checked.render()
+input_file: crates/eml_cli/tests/repl/basics/displayer_nest.repl
+---
+> inc : Int -> <Panic> Int
+. inc x = x + 1
+.
+> data Nest a = | NNil | NCons a (Nest (a, a))
+> NCons inc (NCons (inc, inc) NNil)
+NCons <fn> (NCons (<fn>, <fn>) NNil) : Nest (Int -> <Panic> Int)
+--- close ---
+no leaks

@@ -44,6 +44,11 @@ fn shown(path: &Path) -> String {
 pub fn assert_filter_matches(filter: &str) {
     let mut all = Vec::new();
     collect(&workspace().join("tests/ui"), "em", &mut all);
+    collect(
+        &workspace().join("crates/eml_cli/tests/repl"),
+        "repl",
+        &mut all,
+    );
     assert!(
         all.iter().any(|path| shown(path).contains(filter)),
         "EML_UI_FILTER={filter} matches no UI test or transcript"
@@ -100,13 +105,14 @@ pub fn marked_files(
         assert_filter_matches(&filter);
         files.retain(|path| shown(path).contains(&filter));
     }
+    let leader = if extension == "repl" { "#" } else { "--" };
     files
         .into_iter()
         .map(|path| {
             let marks = marks_of(
                 &shown(&path),
                 &fs::read_to_string(&path).unwrap(),
-                "--",
+                leader,
                 run_entry && is_entry(root, &path, extension),
             );
             (path, marks)

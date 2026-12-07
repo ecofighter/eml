@@ -1,0 +1,8 @@
+# `Show` を持たない型は、値の後に型を書く
+> fn x -> x + 1
+> inc : Int -> <Panic> Int
+. inc x = x + 1
+.
+> inc
+> data Box = | Box Int
+> Box 3

@@ -1,0 +1,6 @@
+> inc : Int -> <Panic> Int
+. inc x = x + 1
+.
+# 入れ子の型
+> data Nest a = | NNil | NCons a (Nest (a, a))
+> NCons inc (NCons (inc, inc) NNil)

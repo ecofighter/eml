@@ -9,6 +9,7 @@ mod citations;
 mod cli;
 mod lines;
 mod pretty;
+mod repl;
 mod scaling;
 mod spawns;
 mod std_invariants;

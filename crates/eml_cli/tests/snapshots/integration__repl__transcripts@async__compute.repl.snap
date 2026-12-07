@@ -1,0 +1,20 @@
+---
+source: crates/eml_cli/tests/repl.rs
+expression: checked.render()
+input_file: crates/eml_cli/tests/repl/async/compute.repl
+---
+> import Async (Async)
+> import List
+> let xs = [1, 2, 3]
+> Async.compute (fn () -> 40 + 2)
+42
+> Async.compute (fn () -> List.length xs)
+3
+> try_panic (fn () -> Async.compute (fn () -> List.length xs / 0))
+Err "division by zero"
+> Async.compute (fn () -> (panic "no" : Int))
+runtime error: panicked: no in `input$7`
+> Async.compute (fn () -> List.length xs + 1)
+4
+--- close ---
+no leaks

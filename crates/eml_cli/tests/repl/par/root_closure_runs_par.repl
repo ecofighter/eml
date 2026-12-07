@@ -1,0 +1,10 @@
+# 前の入力の束縛が持つ閉包は`par`を走らせる。後の入力は、自分で定義したhandlerの中でその閉包を呼ぶ。子はそのhandlerを見ない
+# (docs/spec/stdlib.mdの「`Std.Par`」)
+> import Std.Par
+> let f : (Unit -> <Panic> Int) -> <Panic> (Int, Int) = fn h -> Par.par h h
+> effect Stop where
+.   never stop : Unit -> a
+.
+> handle f (fn () -> 1) with
+.   | ctl stop () -> (0, 0)
+.

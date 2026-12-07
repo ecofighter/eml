@@ -1,0 +1,15 @@
+---
+source: crates/eml_cli/tests/repl.rs
+expression: checked.render()
+input_file: crates/eml_cli/tests/repl/gui/not_available.repl
+---
+> import Async
+> import Gui
+> data Msg = | Quit
+> try_io (fn () -> Async.scope (fn _ -> Gui.run (fn () -> Gui.wait ())))
+Err IOError { kind = NotAvailable
+            , message = "cannot open the GUI: not available" }
+> println "next"
+next
+--- close ---
+no leaks
