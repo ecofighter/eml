@@ -17,7 +17,7 @@ use eml_diagnostics::{has_errors, render};
 use eml_extern::{Extern, ExternRef};
 use eml_heap::Fault;
 use eml_lir::{Rhs, Stmt};
-use eml_native::rows::lowering;
+use eml_native::rows::{Lowering, lowering};
 use eml_test_support::CaptureHost;
 
 use crate::common::{
@@ -996,7 +996,7 @@ fn run_counts() {
     let unlowered: Vec<Extern> = Extern::ALL
         .iter()
         .copied()
-        .filter(|&row| lowering(row).is_some() && !rows.contains(&row))
+        .filter(|&row| lowering(row) != Lowering::Par && !rows.contains(&row))
         .collect();
     text += &format!("unlowered {}\n", unlowered.len());
     for row in unlowered {

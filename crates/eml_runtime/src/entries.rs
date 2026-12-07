@@ -1379,37 +1379,55 @@ mod tests {
         }
     }
 
+    /// 行の表のどのエントリも`eml_x_<変種>`と名付けられ、記述子の種類はその行の種類と等しい。表は`rows!`の一覧ごとの表と、
+    /// 手で書く`Exit`と`Panic`の表である。
     #[test]
     fn every_row_entry_is_named_after_its_variant() {
-        use crate::rows::sync::SHARED;
-        use eml_extern::{OpRet, Repr};
+        use crate::rows::task;
+        use eml_extern::{Extern, OpRet, Repr};
         let kind = |repr: Repr| match repr {
             Repr::Float => Kind::F64,
             _ => Kind::I64,
         };
-        let rows: Vec<_> = SHARED
-            .iter()
-            .chain(&[eml_extern::Extern::Exit, eml_extern::Extern::Panic])
-            .map(|row| {
-                let desc = row.row();
-                let params: Vec<Kind> = desc.params.iter().map(|&r| kind(r)).collect();
-                let result = match desc.ret {
-                    OpRet::Never => None,
-                    OpRet::Repr(r) => Some(kind(r)),
-                };
-                (format!("eml_x_{row:?}"), params, result)
-            })
-            .collect();
-        let entries: Vec<_> = crate::rows::ROWS::<Fast>()
-            .iter()
-            .map(|e| (e.symbol.to_string(), e.params.to_vec(), e.result))
-            .collect();
-        assert_eq!(entries, rows);
+        let tables = [
+            crate::rows::sync::SYNC_ENTRIES::<Fast>(),
+            crate::rows::ROWS::<Fast>(),
+            task::atomic::ATOMIC_ENTRIES::<Fast>(),
+            task::async_::ASYNC_ENTRIES::<Fast>(),
+            task::chan::CHAN_ENTRIES::<Fast>(),
+            task::stream::STREAM_ENTRIES::<Fast>(),
+            task::exec::EXEC_ENTRIES::<Fast>(),
+            task::net::NET_ENTRIES::<Fast>(),
+            task::tls::TLS_ENTRIES::<Fast>(),
+            task::gui::GUI_ENTRIES::<Fast>(),
+        ];
+        let mut named = std::collections::HashSet::new();
+        for entry in tables.into_iter().flatten() {
+            let row = Extern::ALL
+                .iter()
+                .copied()
+                .find(|row| format!("eml_x_{row:?}") == entry.symbol)
+                .unwrap_or_else(|| panic!("{} names no row", entry.symbol));
+            let desc = row.row();
+            let params: Vec<Kind> = desc.params.iter().map(|&r| kind(r)).collect();
+            let result = match desc.ret {
+                OpRet::Never => None,
+                OpRet::Repr(r) => Some(kind(r)),
+            };
+            assert_eq!(
+                (entry.params, entry.result),
+                (&params[..], result),
+                "{}",
+                entry.symbol
+            );
+            assert!(named.insert(row), "{row:?} has two entries");
+        }
+        assert_eq!(named.len(), 335);
     }
 
     #[test]
     fn x_println_parks_a_write_failure() {
-        use crate::rows::Println;
+        use crate::rows::sync::Println;
         let host = StdHost::new(
             Box::new(Broken),
             Box::new(std::io::sink()),
@@ -1432,7 +1450,7 @@ mod tests {
 
     #[test]
     fn x_str_concat_returns() {
-        use crate::rows::StrConcat;
+        use crate::rows::sync::StrConcat;
         let mut ctx = ctx();
         let c: *mut Ctx<Fast> = &mut *ctx;
         // SAFETY: 上と同じ。行は両辺の参照を受け取り、結果の参照を返す
@@ -1447,7 +1465,7 @@ mod tests {
 
     #[test]
     fn x_int_add_parks_an_overflow() {
-        use crate::rows::IntAdd;
+        use crate::rows::sync::IntAdd;
         let mut ctx = ctx();
         let c: *mut Ctx<Fast> = &mut *ctx;
         // SAFETY: 上と同じ
@@ -1466,7 +1484,7 @@ mod tests {
 
     #[test]
     fn x_str_eq_returns_an_enum() {
-        use crate::rows::StrEq;
+        use crate::rows::sync::StrEq;
         let mut ctx = ctx();
         let c: *mut Ctx<Fast> = &mut *ctx;
         // SAFETY: 上と同じ。行は両辺を借りるので、テストは後で自分の参照を手放す
@@ -1488,7 +1506,7 @@ mod tests {
 
     #[test]
     fn x_float_mod() {
-        use crate::rows::FloatMod;
+        use crate::rows::sync::FloatMod;
         let mut ctx = ctx();
         let c: *mut Ctx<Fast> = &mut *ctx;
         // SAFETY: 上と同じ
@@ -1501,7 +1519,7 @@ mod tests {
 
     #[test]
     fn x_float_infinity_takes_unit() {
-        use crate::rows::FloatInfinity;
+        use crate::rows::sync::FloatInfinity;
         let mut ctx = ctx();
         let c: *mut Ctx<Fast> = &mut *ctx;
         // SAFETY: 上と同じ。単位の引数は語のまま渡る
@@ -1513,7 +1531,7 @@ mod tests {
 
     #[test]
     fn x_fail_io_parks_the_raised_failure() {
-        use crate::rows::FailIo;
+        use crate::rows::sync::FailIo;
         use eml_heap::externs::Raised;
         let mut ctx = ctx();
         let c: *mut Ctx<Fast> = &mut *ctx;

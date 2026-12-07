@@ -15,7 +15,6 @@ pub mod par;
 mod rc;
 pub mod rows;
 mod safepoint;
-mod tasks;
 mod unwind;
 
 use std::cell::RefCell;

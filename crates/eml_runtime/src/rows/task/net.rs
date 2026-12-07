@@ -76,8 +76,9 @@ unsafe fn submit_control<M: eml_heap::Mode>(
     }?)
 }
 
-task_rows! {
+rows! {
     pub(crate) const NET_ENTRIES, NET_MARKS;
+    type Error = Aside;
 
     /// `host`の`port`で待ち受ける操作を、呼んだタスクのI/Oのhostのdriverに受け付けて、tokenを返す。
     [spends] fn NetSubmitListen(cx, host: obj, port: int) -> int {

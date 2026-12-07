@@ -1,5 +1,5 @@
-//! ネイティブのコードが下ろすstdの行と、その下ろし方 (docs/spec/native.mdの「行の下ろし方」)。下ろし方を持たないのは
-//! `Par`の行だけで、externの文にならない。
+//! ネイティブのコードが下ろすstdの行と、その下ろし方 (docs/spec/native.mdの「行の下ろし方」)。`Par`の行はexternの文に
+//! ならず、`Call::Par`として下ろす (docs/spec/native.mdの「`par`」)。
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{Block, InstBuilder, Value, types};
@@ -8,7 +8,6 @@ use eml_extern::{Extern, OpRet};
 use eml_lir::{Atom, BlockId, Loc, VarId};
 
 use super::function::FnLower;
-pub use super::tasks::TASK;
 use super::unwind::{After, Point, placeholder};
 use crate::mem;
 
@@ -47,6 +46,8 @@ pub enum Lowering {
     Called,
     /// 速いコードではアトミックな命令1つ、検査モードのコードではエントリの呼び出し1つである。
     Atomic(Atomic),
+    /// externの文にならない`Par`の行。
+    Par,
 }
 
 /// CLIFの演算に下ろす行。算術と比較の行から`FloatMod`を除いたものである。Craneliftの`LibCall`には
@@ -107,17 +108,18 @@ pub const ATOMIC: &[(Extern, Atomic)] = &[
     (Extern::AtomicStore, Atomic::Store),
 ];
 
-/// `INLINE`の行はCLIFの演算に、`ATOMIC`の行はアトミックな命令に、`TASK`の行と、タスクの行でも`Par`でもないほかの行は
-/// エントリ`eml_x_<Variant>`の呼び出しに下ろす。`ATOMIC`の行はタスクの行でもあるので、タスクの行の判定より先に引く。
-pub fn lowering(ext: Extern) -> Option<Lowering> {
+/// `INLINE`の行はCLIFの演算に、`ATOMIC`の行はアトミックな命令に下ろし、`Par`の行は`Par`である。ほかのどの行も、
+/// エントリ`eml_x_<Variant>`の呼び出しに下ろす。どの行も`Par`のほかはエントリを1つだけ持つ (docs/spec/native.mdの
+/// 「行の下ろし方」)。
+pub fn lowering(ext: Extern) -> Lowering {
     if let Some(&(_, inline)) = INLINE.iter().find(|(row, _)| *row == ext) {
-        Some(Lowering::Inline(inline))
+        Lowering::Inline(inline)
     } else if let Some(&(_, atomic)) = ATOMIC.iter().find(|(row, _)| *row == ext) {
-        Some(Lowering::Atomic(atomic))
-    } else if TASK.contains(&ext) || (!ext.is_async() && ext != Extern::Par) {
-        Some(Lowering::Called)
+        Lowering::Atomic(atomic)
+    } else if ext == Extern::Par {
+        Lowering::Par
     } else {
-        None
+        Lowering::Called
     }
 }
 
@@ -207,8 +209,9 @@ impl<M: Module> FnLower<'_, '_, M> {
 }
 
 impl<M: Module> FnLower<'_, '_, M> {
-    /// インラインの行`ext`の文`let var = extern ext(args)`。結果は行の共有の関数とビット単位で等しい。失敗する行は、
-    /// 失敗の条件で冷たい`arith`のブロックへ分岐する (docs/spec/native.mdの「行の下ろし方」)。
+    /// インラインの行`ext`の文`let var = extern ext(args)`。結果は行の本体が呼ぶ`eml_heap::externs`の関数の結果と
+    /// ビット単位で等しい。失敗する行は、失敗の条件で冷たい`arith`のブロックへ分岐する (docs/spec/native.mdの
+    /// 「行の下ろし方」)。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn inline_row(
         &mut self,
@@ -240,7 +243,7 @@ impl<M: Module> FnLower<'_, '_, M> {
             }
             (Inline::Div | Inline::Rem, &[a, b]) => {
                 // `sdiv`と`srem`は0で割るとtrapし、`sdiv`は`MIN / -1`でもtrapするので、先に分岐する。`srem`は
-                // `MIN % -1`を0にするが、共有の関数はそれを桁あふれにする
+                // `MIN % -1`を0にするが、`eml_heap::externs`の関数はそれを桁あふれにする
                 let zero = self.b.ins().iconst(types::I64, 0);
                 let by_zero = self.b.ins().icmp(IntCC::Equal, b, zero);
                 let zero_block = self.cold_block();
@@ -340,8 +343,8 @@ impl<M: Module> FnLower<'_, '_, M> {
         );
     }
 
-    /// NaNを正のquiet NaN (`f64::NAN`) にそろえる。共有の関数の`canonical_nan`と同じく、どの対象でも結果のビットが
-    /// 決まる。
+    /// NaNを正のquiet NaN (`f64::NAN`) にそろえる。`eml_heap::externs`の`canonical_nan`と同じく、どの対象でも結果の
+    /// ビットが決まる。
     fn canonical_nan(&mut self, r: Value) -> Value {
         let nan = self.b.ins().fcmp(FloatCC::Unordered, r, r);
         let canonical = self.b.ins().f64const(f64::NAN);

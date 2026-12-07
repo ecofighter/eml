@@ -2,14 +2,12 @@
 //! JITしたコードにエントリのstubを通して入るので、Miriでは流さない。
 #![cfg(not(miri))]
 use eml_extern::{Extern, OpRet};
-use eml_heap::{Control, Ctx, Fast, Limits, Word};
 use eml_lir::Repr;
 use eml_native::Arg;
-use eml_native::rows::{ATOMIC, INLINE, Lowering, TASK, lowering};
-use eml_runtime::rows::sync::{self as rows, Value};
+use eml_native::rows::{Atomic, INLINE, Inline, Lowering, lowering};
 use eml_runtime::{Kind, RunFault};
 
-use crate::common::native::{agree, clif, host, machine, native, options, program};
+use crate::common::native::{agree, clif, machine, native, options, program};
 
 const MAIN: &str = "fn entry$main() -> unit {\n  return ()\n}\n";
 
@@ -20,148 +18,29 @@ fn kind_of(repr: Repr) -> Kind {
     }
 }
 
-/// 行は、インラインに展開する行、呼ぶ行、`Par`、アトミックな命令に下ろす行、呼ぶタスクの行、ほかのタスクの行に分かれる。
-/// 前の2つと、`Std.Atomic`の4つの行と、呼ぶタスクの行がエントリを1つずつ持つ。アトミックな行の`add`、`load`、
-/// `store`は検査モードのコードが呼び、呼ぶタスクの行は`Std.Atomic.new`と、`Std.Async`の38の行、`Std.Chan`の6つの行、
-/// `Std.Stream`の15の行、`Std.Exec`の11の行、`Std.Net`の19の行、`Std.Tls`の3つの行、`Std.Gui`の5つの行である。
-/// ほかのタスクの行は残らない (docs/spec/native.mdの「行の下ろし方」、docs/spec/native.mdの「タスク」)。
+/// どの行も家を1つだけ持つ。`INLINE`の45の行はインラインに展開し、`ATOMIC`の3つの行 (`Std.Atomic`の`add`、`load`、
+/// `store`) はアトミックな命令に下ろし、`Par`はexternの文にならず、ほかの287の行は呼ぶ。`Par`のほかのどの行も、記述子の
+/// 種類が行の種類と等しいエントリ`eml_x_<Variant>`をちょうど1つ持ち、生成したコードはそのエントリを通ってだけ行の本体に
+/// 届く。インラインの行とアトミックな行のエントリは、生成した速いコードは呼ばない (docs/spec/native.mdの「行の下ろし方」)。
 #[test]
 fn the_rows_are_partitioned() {
-    let (mut inline, mut called, mut par, mut atomic, mut task_called, mut task) =
-        (0, 0, 0, 0, 0, 0);
-    let entry_rows = [
-        Extern::AtomicNew,
-        Extern::AsyncStartRaw,
-        Extern::AsyncStartMainRaw,
-        Extern::AsyncStartOffMainRaw,
-        Extern::AsyncRootStart,
-        Extern::AsyncRootResult,
-        Extern::AsyncFinishOk,
-        Extern::AsyncFinishIo,
-        Extern::AsyncFinishPanic,
-        Extern::AsyncTaskCell,
-        Extern::AsyncTakeResult,
-        Extern::AsyncDetach,
-        Extern::AsyncPark,
-        Extern::AsyncReady,
-        Extern::AsyncParkTime,
-        Extern::AsyncParkDrain,
-        Extern::AsyncParkSend,
-        Extern::AsyncParkRecv,
-        Extern::AsyncParkIo,
-        Extern::AsyncParkIoUntil,
-        Extern::AsyncOpReady,
-        Extern::AsyncParkSignal,
-        Extern::AsyncCancelRaw,
-        Extern::AsyncStartInRaw,
-        Extern::AsyncOpenScope,
-        Extern::AsyncCloseScope,
-        Extern::AsyncLeaveScope,
-        Extern::AsyncCancelScopeRaw,
-        Extern::AsyncFailScopeIo,
-        Extern::AsyncFailScopePanic,
-        Extern::AsyncCancelPoint,
-        Extern::AsyncSpendBudget,
-        Extern::AsyncShieldEnter,
-        Extern::AsyncShieldLeave,
-        Extern::AsyncClaimScope,
-        Extern::AsyncCancelMembers,
-        Extern::AsyncForkJob,
-        Extern::AsyncTakeJob,
-        Extern::AsyncDropJob,
-        Extern::ChanNewRaw,
-        Extern::ChanReserveSend,
-        Extern::ChanPushRaw,
-        Extern::ChanReserveRecv,
-        Extern::ChanPopRaw,
-        Extern::ChanCloseRaw,
-        Extern::StreamSubmitOpen,
-        Extern::StreamSubmitRead,
-        Extern::StreamSubmitReadLine,
-        Extern::StreamSubmitWrite,
-        Extern::StreamOpReader,
-        Extern::StreamOpWriter,
-        Extern::StreamOpOutcome,
-        Extern::StreamOpPrefix,
-        Extern::StreamTakeReader,
-        Extern::StreamTakeWriter,
-        Extern::StreamTakeBytes,
-        Extern::StreamTakeLine,
-        Extern::StreamTakeLineBytes,
-        Extern::StreamFinish,
-        Extern::StreamSource,
-        Extern::ExecSpawnRaw,
-        Extern::ExecStdin,
-        Extern::ExecStdout,
-        Extern::ExecStderr,
-        Extern::ExecStageCount,
-        Extern::ExecSubmitWait,
-        Extern::ExecOpChild,
-        Extern::ExecOpOutcome,
-        Extern::ExecOpPrefix,
-        Extern::ExecFinish,
-        Extern::ExecReap,
-        Extern::NetSubmitListen,
-        Extern::NetSubmitAccept,
-        Extern::NetSubmitConnect,
-        Extern::NetSubmitRead,
-        Extern::NetSubmitReadLine,
-        Extern::NetSubmitWrite,
-        Extern::NetOpListener,
-        Extern::NetOpStream,
-        Extern::NetOpOutcome,
-        Extern::NetOpDone,
-        Extern::NetTakeListener,
-        Extern::NetTakeStream,
-        Extern::NetTakeBytes,
-        Extern::NetTakeLine,
-        Extern::NetFinish,
-        Extern::NetLocalPort,
-        Extern::NetPeerAddr,
-        Extern::NetSubmitShutdownWrite,
-        Extern::NetSubmitSetNodelay,
-        Extern::TlsSubmitClient,
-        Extern::TlsSubmitPush,
-        Extern::TlsTakeConn,
-        Extern::GuiWantRaw,
-        Extern::GuiOpenUiRaw,
-        Extern::GuiPokeRaw,
-        Extern::GuiAbandonRaw,
-        Extern::GuiIsGuiTaskRaw,
-    ];
+    let (mut inline, mut called, mut par, mut atomic) = (0, 0, 0, 0);
+    let entries: Vec<_> = eml_runtime::entries::<eml_runtime::mode::Fast>().collect();
     for &row in Extern::ALL {
         let symbol = format!("eml_x_{row:?}");
-        let entry = eml_runtime::entries::<eml_runtime::mode::Fast>().find(|e| e.symbol == symbol);
-        let lowered = lowering(row);
-        if let Some(&(_, how)) = ATOMIC.iter().find(|(r, _)| *r == row) {
-            assert_eq!(lowered, Some(Lowering::Atomic(how)), "{row:?}");
-            atomic += 1;
-        } else if entry_rows.contains(&row) {
-            assert!(row.is_async(), "{row:?}");
-            assert_eq!(lowered, Some(Lowering::Called), "{row:?}");
-            task_called += 1;
-        } else if row.is_async() || row == Extern::Par {
-            assert_eq!(lowered, None, "{row:?}");
-            assert!(entry.is_none(), "{symbol}");
-            if row == Extern::Par {
+        let found: Vec<_> = entries.iter().filter(|e| e.symbol == symbol).collect();
+        match lowering(row) {
+            Lowering::Par => {
+                assert_eq!(row, Extern::Par);
+                assert!(found.is_empty(), "{symbol}");
                 par += 1;
-            } else {
-                task += 1;
+                continue;
             }
-            continue;
-        } else {
-            match INLINE.iter().find(|(r, _)| *r == row) {
-                Some(&(_, how)) => {
-                    assert_eq!(lowered, Some(Lowering::Inline(how)), "{row:?}");
-                    inline += 1;
-                }
-                None => {
-                    assert_eq!(lowered, Some(Lowering::Called), "{row:?}");
-                    called += 1;
-                }
-            }
+            Lowering::Inline(_) => inline += 1,
+            Lowering::Atomic(_) => atomic += 1,
+            Lowering::Called => called += 1,
         }
-        let entry = entry.unwrap_or_else(|| panic!("no entry {symbol}"));
+        assert_eq!(found.len(), 1, "{symbol}");
         let desc = row.row();
         let params: Vec<Kind> = desc.params.iter().map(|&r| kind_of(r)).collect();
         let result = match desc.ret {
@@ -169,16 +48,14 @@ fn the_rows_are_partitioned() {
             OpRet::Repr(r) => Some(kind_of(r)),
         };
         assert_eq!(
-            (entry.params, entry.result),
+            (found[0].params, found[0].result),
             (&params[..], result),
             "{symbol}"
         );
     }
-    assert_eq!(
-        (inline, called, par, atomic, task_called, task),
-        (45, 189, 1, 3, 98, 0)
-    );
-    let rows = eml_runtime::entries::<eml_runtime::mode::Fast>()
+    assert_eq!((inline, called, par, atomic), (45, 287, 1, 3));
+    let rows = entries
+        .iter()
         .filter(|e| e.symbol.starts_with("eml_x_") && !e.symbol.starts_with("eml_x_c_"))
         .count();
     assert_eq!(rows, 335);
@@ -395,64 +272,6 @@ fn one_row_functions() -> String {
     text
 }
 
-/// `eml_runtime::rows::sync::call`へ渡す行の引数。
-struct Args<'a>(&'a [Arg]);
-
-impl rows::Args for Args<'_> {
-    fn word(&self, i: usize) -> Word {
-        panic!("an inline row takes no word, argument {i}")
-    }
-
-    fn int(&self, i: usize) -> i64 {
-        let Arg::I64(n) = self.0[i] else {
-            panic!("argument {i} is not an int")
-        };
-        n
-    }
-
-    fn float(&self, i: usize) -> f64 {
-        let Arg::F64(x) = self.0[i] else {
-            panic!("argument {i} is not a float")
-        };
-        x
-    }
-}
-
-/// 行の引数の組と、共有の関数の答え。
-fn cases(ext: Extern) -> Vec<(Vec<Arg>, Result<Arg, RunFault>)> {
-    let mut ctx = Ctx::<Fast>::new(std::sync::Arc::new(Control::new(Limits::default())), host());
-    let mut combos: Vec<Vec<Arg>> = vec![Vec::new()];
-    for &repr in ext.row().params {
-        let values: Vec<Arg> = match repr {
-            Repr::Float => floats().into_iter().map(Arg::F64).collect(),
-            _ => INTS.into_iter().map(Arg::I64).collect(),
-        };
-        combos = combos
-            .into_iter()
-            .flat_map(|combo| {
-                values.iter().map(move |&v| {
-                    let mut next = combo.clone();
-                    next.push(v);
-                    next
-                })
-            })
-            .collect();
-    }
-    combos
-        .into_iter()
-        .map(|args| {
-            // SAFETY: インラインの行は物体を取らず、`ctx`を使わない
-            let result =
-                unsafe { rows::call(ext, &mut ctx, &Args(&args)) }.map(|value| match value {
-                    Value::Int(n) => Arg::I64(n),
-                    Value::Float(x) => Arg::F64(x),
-                    Value::Word(w) => panic!("`{ext:?}` gives the word {w:?}"),
-                });
-            (args, result)
-        })
-        .collect()
-}
-
 /// 値のビット。`F64`は`to_bits`で比べるので、NaNの中身と`-0.0`も区別する。
 fn bits(arg: Arg) -> (bool, u64) {
     match arg {
@@ -467,57 +286,8 @@ struct Case {
     /// `one_row_functions`の、その行の関数の名前。
     name: String,
     args: Vec<Arg>,
-    /// 共有の関数の答え。
+    /// `eml_heap::externs`の答え。
     expected: Result<Arg, RunFault>,
-}
-
-fn every_case() -> Vec<Case> {
-    let mut all = Vec::new();
-    for (i, &(ext, _)) in INLINE.iter().enumerate() {
-        assert!(rows::SHARED.contains(&ext), "`{ext:?}` has no shared body");
-        for (args, expected) in cases(ext) {
-            all.push(Case {
-                ext,
-                name: format!("r{i}"),
-                args,
-                expected,
-            });
-        }
-    }
-    all
-}
-
-/// `INLINE`の行のうち`group`が真を返す行の、共有の関数が値を返す組をネイティブのコードで流し、同じ値になることを
-/// 確かめて、比べた組の数を返す。失敗する組は`fatal::every_failing_pair_gives_the_fault_text`が確かめる。
-fn agree_with_the_shared_functions(group: impl Fn(Extern) -> bool) -> usize {
-    let mut m = machine();
-    m.load(&program(&one_row_functions()), &eml_cabi::Linked::default())
-        .unwrap_or_else(|error| panic!("{error:?}"));
-    let mut compared = 0;
-    for Case {
-        ext,
-        name,
-        args,
-        expected,
-    } in every_case()
-    {
-        if !group(ext) {
-            continue;
-        }
-        let Ok(expected) = expected else { continue };
-        // SAFETY: R-5: `r<i>`は物体を取らないインラインの行を1つ呼ぶだけで、エフェクトを使わない。
-        // `Bool`の行には範囲の外の値も渡すが、その行は語を比べるだけで`switch`を持たない
-        let got = unsafe { m.call(&name, &args, options()) }
-            .unwrap_or_else(|error| panic!("`{ext:?}` {args:?}: {error}"));
-        assert_eq!(
-            got.iter().copied().map(bits).collect::<Vec<_>>(),
-            [bits(expected)],
-            "`{ext:?}` {args:?}: {got:?}, expected {expected:?}"
-        );
-        compared += 1;
-    }
-    m.close();
-    compared
 }
 
 /// `Int`と`Float`の行か。1つのテストで全部の組を流すと1秒の条件に近いので、組の数がほぼ半分になるように行を2つに
@@ -525,23 +295,6 @@ fn agree_with_the_shared_functions(group: impl Fn(Extern) -> bool) -> usize {
 fn int_or_float(ext: Extern) -> bool {
     let name = format!("{ext:?}");
     name.starts_with("Int") || name.starts_with("Float")
-}
-
-/// 2つのテストはどちらも2000より多くの組を比べるので、合わせて4000より多くの組を比べる。
-mod every_inline_row_agrees_with_its_shared_function {
-    use super::{agree_with_the_shared_functions, int_or_float};
-
-    #[test]
-    fn int_and_float_rows() {
-        let compared = agree_with_the_shared_functions(int_or_float);
-        assert!(compared > 2000, "{compared}");
-    }
-
-    #[test]
-    fn char_byte_and_bool_rows() {
-        let compared = agree_with_the_shared_functions(|ext| !int_or_float(ext));
-        assert!(compared > 2000, "{compared}");
-    }
 }
 
 /// runを致命的な誤りで終えるテスト。致命的な誤りの道のテストはmodule `fatal`に置く
@@ -552,41 +305,8 @@ mod fatal {
     use eml_heap::{Buffering, StdHost};
     use eml_runtime::HostRef;
 
-    use super::{Case, every_case};
+    use super::Case;
     use crate::common::native::{agree, agree_on, machine, native, options, program};
-
-    #[test]
-    fn every_failing_pair_gives_the_fault_text() {
-        // 共有の関数が誤りを返す組では、行は算術の失敗を置いて上げる。関数`r<i>`の行は位置を持たないので、誤りは関数を
-        // 名指す
-        let mut m = machine();
-        m.load(
-            &program(&super::one_row_functions()),
-            &eml_cabi::Linked::default(),
-        )
-        .unwrap_or_else(|error| panic!("{error:?}"));
-        let mut failed = 0;
-        for Case {
-            ext,
-            name,
-            args,
-            expected,
-        } in every_case()
-        {
-            let Err(fault) = expected else { continue };
-            // SAFETY: R-5: `r<i>`は物体を取らないインラインの行を1つ呼ぶだけで、エフェクトを使わない。
-            // `Bool`の行には範囲の外の値も渡すが、その行は語を比べるだけで`switch`を持たない
-            let got = unsafe { m.call(&name, &args, options()) }.map_err(|error| error.to_string());
-            assert_eq!(
-                got,
-                Err(format!("{fault} in `{name}`")),
-                "`{ext:?}` {args:?}"
-            );
-            failed += 1;
-        }
-        m.close();
-        assert!(failed > 0);
-    }
 
     #[test]
     fn every_failing_pair_gives_the_eml_heap_fault_text() {
@@ -738,23 +458,29 @@ fn entry$main() -> unit {
     }
 }
 
-/// タスクの行と`Par`のほかのどの行も、インラインに展開するか呼ぶかで下ろす。`Std.Atomic`の`add`、`load`、`store`は
-/// タスクの行だが、アトミックな命令に下ろし、`TASK`のタスクの行は呼ぶ。
+/// 行の家を、`lowering`の表から作らずに手で書いた行で確かめる。`Std.Atomic`の`add`、`load`、`store`はアトミックな命令に
+/// 下ろし、`new`は呼ぶ。算術の行はインラインに展開するが、`FloatMod`は呼ぶ。タスクの行も呼び、`Par`はexternの文にならない
+/// (docs/spec/native.mdの「行の下ろし方」)。
 #[test]
 fn inline_and_called_rows_are_supported() {
-    for &row in Extern::ALL {
-        let expected = if let Some(&(_, atomic)) = ATOMIC.iter().find(|(r, _)| *r == row) {
-            Some(Lowering::Atomic(atomic))
-        } else if TASK.contains(&row) {
-            Some(Lowering::Called)
-        } else if row.is_async() || row == Extern::Par {
-            None
-        } else if let Some(&(_, inline)) = INLINE.iter().find(|(r, _)| *r == row) {
-            Some(Lowering::Inline(inline))
-        } else {
-            Some(Lowering::Called)
-        };
-        assert_eq!(lowering(row), expected, "{row:?}");
+    let expected = [
+        (Extern::IntAdd, Lowering::Inline(Inline::Add)),
+        (Extern::ByteMod, Lowering::Inline(Inline::Rem)),
+        (Extern::IntNeg, Lowering::Inline(Inline::Neg)),
+        (Extern::FloatAdd, Lowering::Inline(Inline::FAdd)),
+        (Extern::FloatMod, Lowering::Called),
+        (Extern::AtomicAdd, Lowering::Atomic(Atomic::Add)),
+        (Extern::AtomicLoad, Lowering::Atomic(Atomic::Load)),
+        (Extern::AtomicStore, Lowering::Atomic(Atomic::Store)),
+        (Extern::AtomicNew, Lowering::Called),
+        (Extern::IntShow, Lowering::Called),
+        (Extern::Println, Lowering::Called),
+        (Extern::StreamSource, Lowering::Called),
+        (Extern::AsyncStartRaw, Lowering::Called),
+        (Extern::Par, Lowering::Par),
+    ];
+    for (row, lowered) in expected {
+        assert_eq!(lowering(row), lowered, "{row:?}");
     }
 }
 
@@ -840,7 +566,7 @@ fn the_tag_constants_agree() {
 
 /// `INLINE`の行`ext`を引数`args`に当てたときの、`eml_heap::externs`の関数の答え。インラインの行はどれも、その関数の1つか、
 /// 引数をそのまま返す移しである。
-fn eml_rt_answer(ext: Extern, args: &[Arg]) -> Result<Arg, RunFault> {
+fn eml_heap_answer(ext: Extern, args: &[Arg]) -> Result<Arg, RunFault> {
     use eml_heap::externs;
     let int = |i: usize| {
         let Arg::I64(n) = args[i] else {
@@ -893,7 +619,7 @@ fn eml_rt_answer(ext: Extern, args: &[Arg]) -> Result<Arg, RunFault> {
 
 /// 行`ext`の引数の組と、`eml_heap::externs`の答え。組は、`int`と`enum`の引数には`INTS`を、`float`の引数には`floats()`を
 /// 並べたすべての組み合わせである。
-fn eml_rt_cases(ext: Extern) -> Vec<(Vec<Arg>, Result<Arg, RunFault>)> {
+fn eml_heap_cases(ext: Extern) -> Vec<(Vec<Arg>, Result<Arg, RunFault>)> {
     let mut combos: Vec<Vec<Arg>> = vec![Vec::new()];
     for &repr in ext.row().params {
         let values: Vec<Arg> = match repr {
@@ -914,7 +640,7 @@ fn eml_rt_cases(ext: Extern) -> Vec<(Vec<Arg>, Result<Arg, RunFault>)> {
     combos
         .into_iter()
         .map(|args| {
-            let expected = eml_rt_answer(ext, &args);
+            let expected = eml_heap_answer(ext, &args);
             (args, expected)
         })
         .collect()
@@ -924,7 +650,7 @@ fn eml_rt_cases(ext: Extern) -> Vec<(Vec<Arg>, Result<Arg, RunFault>)> {
 fn every_eml_heap_case() -> Vec<Case> {
     let mut all = Vec::new();
     for (i, &(ext, _)) in INLINE.iter().enumerate() {
-        for (args, expected) in eml_rt_cases(ext) {
+        for (args, expected) in eml_heap_cases(ext) {
             all.push(Case {
                 ext,
                 name: format!("r{i}"),

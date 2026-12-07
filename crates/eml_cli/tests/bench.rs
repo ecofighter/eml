@@ -1908,7 +1908,7 @@ fn unwind_points() {
     insta::assert_snapshot!(lines.join("\n"), @"
     apply_float: 11
     apply_int: 13
-    atomic: 21
+    atomic: 6
     byte_loop: 7
     bytes_loop: 7
     char_loop: 8

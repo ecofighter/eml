@@ -1053,7 +1053,7 @@ verifierが確かめるReprが、どの基本操作でも`ev_shape`と`evv_wf`�
 
 `eml_extern`の表の関数の行のうち`exit`と`panic`を除く168個を、`eml_heap`に語のABIで1回だけ書く。ネイティブのコードがこれらの関数を呼ぶ。ヒープを使わない算術と比較はmodule `externs`の関数で、文字列とI/Oのexternは`Ctx`のメソッドである。純粋なexternは、結果をバイト列や整数のspecに対してVerusで証明する。`exit`と`panic`は実行系が実行する。`exit`は終了コードを覚えて、`Ctx::exit_abort`で中断を始める。`panic`は文言を置いて`Panic`のhandlerへ中断する ([ネイティブの実行系](native.md)の「externの失敗」)。
 
-行の番号 (`eml_extern::Extern`) から関数を引く表は`eml_heap`に置かない。行の一覧`eml_runtime::rows::sync`が各行の関数を持ち、ネイティブのコードは行ごとのエントリを呼ぶ ([ネイティブの実行系](native.md)の「externの失敗」)。
+行の番号 (`eml_extern::Extern`) から関数を引く表は`eml_heap`に置かない。`eml_runtime`の行の一覧 (`rows!`) が各行の本体を持ち、ネイティブのコードは行ごとのエントリを呼ぶ ([ネイティブの実行系](native.md)の「externの失敗」)。
 
 利用者のCの関数の行は、この表にも`eml_heap`にもない。ネイティブのコードは、`eml_clink`が作った橋渡しの関数を通して呼ぶ。引数をslotにする変換と結果を戻す変換は生成したコードが持つ ([ネイティブの実行系](native.md)の「Cの関数の呼び出し」、[LIR](lir.md)の「エンジンの約束」)。
 

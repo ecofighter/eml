@@ -133,8 +133,9 @@ fn opened<T>(started: Option<T>) -> Result<T, Aside> {
     started.ok_or(Aside::internal("a task starts in a closed scope"))
 }
 
-task_rows! {
+rows! {
     pub(crate) const ASYNC_ENTRIES, ASYNC_MARKS;
+    type Error = Aside;
 
     /// 今のタスクのスコープに閉包`g`のタスクを置き、ハンドルを返す。固定しないタスクの持ち主はworker 1..N-1を順に
     /// 回り、固定したタスクの持ち主はメインのworkerである。今のタスクの固定を引き継ぐ

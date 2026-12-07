@@ -78,8 +78,9 @@ fn panic_message(payload: &(dyn Any + Send)) -> String {
     }
 }
 
-task_rows! {
+rows! {
     pub(crate) const TLS_ENTRIES, TLS_MARKS;
+    type Error = Aside;
 
     /// サーバーの名前`host`と、信頼するCAのPEM`pem`で、クライアントの接続を作る仕事を出し、tokenを返す。2つの文字列は
     /// 借りるので、写して手放さない。仕事はプールのスレッドで走るので、根はここでrunのdriverの種類から選ぶ

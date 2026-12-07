@@ -1436,9 +1436,9 @@ body () =
 | `load` | `Counter -> <IO> Int` | extern |
 | `store` | `Int -> Counter -> <IO> Unit` | extern |
 
-- `Counter`は、プロセスに1つの表の項を指す`Unr`の即値である ([スケジューラ](scheduler.md)の「`Std.Atomic`の数の表」)。表の項は`SeqCst`のatomicで、どのworkerのタスクもlockを取らずに`add`、`load`、`store`を行う。`add n c`は`fetch_add`で足して、足した後の値を返し、64ビットで巻き戻る。`Counter`は放さない。数の少ない共有の状態のためのものである
-- 行は `Async` の命令で動くので、`Std.Atomic` は `Std.Async` を読み込む。row は `IO` だけで、タスクの外でも、REPL の入力をまたいでも使え、実行時エラーで捨てた run の `add` も残る
-- ネイティブのコードでは、`Counter`の語はプロセスに1つの表の欄の番地である ([スケジューラ](scheduler.md)の「`Std.Atomic`の数の表」)。速いコードは`add`、`load`、`store`をインラインのアトミックな命令1つにし、検査モードのコードは語を表で確かめるエントリを呼ぶ ([ネイティブの実行系](native.md)の「行の下ろし方」)。`new`の行は、エントリの呼び出しに下ろす
+- `Counter`は、プロセスに1つの表の欄の番地を語に持つ`Unr`の即値である ([スケジューラ](scheduler.md)の「`Std.Atomic`の数の表」)。欄は`SeqCst`のatomicで、どのworkerのタスクもlockを取らずに`add`、`load`、`store`を行う。`add n c`は`fetch_add`で足して、足した後の値を返し、64ビットで巻き戻る。`Counter`は放さない。数の少ない共有の状態のためのものである
+- rowは`IO`だけで、タスクの外でも、REPLの入力をまたいでも使え、実行時エラーで捨てたrunの`add`も残る
+- 速いコードは`add`、`load`、`store`をインラインのアトミックな命令1つにし、検査モードのコードは語を表で確かめるエントリを呼ぶ ([ネイティブの実行系](native.md)の「行の下ろし方」)。`new`の行は、エントリの呼び出しに下ろす
 
 ## `Std.Net`
 

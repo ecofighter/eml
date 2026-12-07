@@ -1,5 +1,6 @@
-//! タスクの行のエントリ (docs/spec/native.mdの「タスク」)。タスクの行はスケジューラに触れるので、
-//! `rows/sync.rs`の一覧`extern_rows!`はその本体を持たない。ネイティブのエントリは、ここの`task_rows!`で書く。
+//! タスクの行のエントリ (docs/spec/native.mdの「タスク」)。タスクの行はスケジューラに触れるので、`rows/sync.rs`の
+//! 一覧には置かず、下のmoduleごとの一覧に`rows!`で書く。ここには、その本体が受け取る`TaskCx`と、エントリが`Err`を始末する
+//! `aside`を置く。
 #![allow(unsafe_code)]
 
 use eml_heap::{Ctx, Fault, Mode, Raised};
@@ -134,140 +135,6 @@ pub(crate) unsafe fn aside<M: Mode>(
     }
 }
 
-/// 本体の結果のRustの型。`unit`の行の本体は`()`を返し、ほかの行はエントリと同じ型を返す。
-macro_rules! body_ty {
-    (unit) => {
-        ()
-    };
-    ($t:tt) => {
-        $crate::__ty!($t)
-    };
-}
-
-/// タスクの行の一覧の展開 (docs/spec/native.mdの「タスク」)。行は`extern_rows!`の行と同じく
-/// `fn Variant(cx, a: kind, ..) -> kind { body }`と書き、頭に印を1つまで付ける。印`[spends]`の行は予算を使い、
-/// 印`[plain]`の行は`Ctx`だけを受け取る。展開は、行ごとにmodule `body`の本体`unsafe fn Variant(cx, ..) ->
-/// Result<_, Aside>`と、それを呼ぶ`shim`のエントリ`eml_x_Variant`とその記述子の行を作る。一覧の頭の2つ目の名前では、
-/// 行ごとに予算を使うかを並べた印の表を作る。本体の`cx`は、`[plain]`の行では`&mut Ctx<M>`、ほかの行では
-/// `&mut TaskCx<M>`である。エントリは、`[plain]`でない行では`ctx.runtime`の後ろのworkerから`TaskCx`を作る。
-/// `[spends]`の行では本体の前に`WorkerCore::spend`を1回呼び、その答えを`TaskCx::spent`に置く。印は行にあるので、
-/// 速いコードも検査のコードも同じ行で予算を使う (docs/spec/scheduler.mdの「操作の予算」)。
-macro_rules! task_rows {
-    (@cx plain $M:ident) => {
-        &mut $crate::__rt::Ctx<$M>
-    };
-    (@cx $($mark:ident)? ; $M:ident) => {
-        &mut $crate::rows::task::TaskCx<'_, $M>
-    };
-    (@cx $mark:ident $M:ident) => {
-        task_rows!(@cx $mark ; $M)
-    };
-    (@cx $M:ident) => {
-        task_rows!(@cx ; $M)
-    };
-    (@answer plain $ctx:ident $name:ident ($($p:ident),*)) => {
-        // SAFETY: 本体は`ctx`だけを読み、workerの構造体を読まない。生成したコードは、行の仮引数のReprで語を渡す
-        // (docs/spec/lir.mdの「extern の借用」)
-        unsafe { body::$name($ctx $(, $p)*) }
-    };
-    (@answer $($mark:ident)? ; $ctx:ident $name:ident ($($p:ident),*)) => {{
-        // SAFETY: 行のエントリは、`ctx.runtime()`が生きている`Worker`を指し、呼び出しの間ほかの誰もそれに触れない
-        // ときだけ呼ぶ (docs/spec/native.mdの「実行の始めと終わり」)
-        let (worker, ctx) = unsafe { $crate::worker::split($ctx) };
-        // 印`[spends]`の行は、driverを借りる前に予算を使う。`ExecSpawnRaw`は登録表に触れないので印を持たず、予算を
-        // 使わずにpipeのためにdriverを借りる (docs/spec/native.mdの「タスク」)
-        let spent = task_rows!(@spend $($mark)? worker);
-        let mut cx = $crate::rows::task::TaskCx {
-            core: &mut worker.core,
-            ctx,
-            cur: &mut worker.cur,
-            spent,
-            drivers: worker.drivers,
-        };
-        // SAFETY: 行のエントリを呼ぶのは`NativeExec::enter`が入ったコードだけなので、`cx`はこのworkerの核と`Ctx`と、
-        // ループが開いた項の`Current`である。生成したコードは、行の仮引数のReprで語を渡す
-        // (docs/spec/lir.mdの「extern の借用」)
-        unsafe { body::$name(&mut cx $(, $p)*) }
-    }};
-    (@answer $mark:ident $ctx:ident $name:ident ($($p:ident),*)) => {
-        task_rows!(@answer $mark ; $ctx $name ($($p),*))
-    };
-    (@answer $ctx:ident $name:ident ($($p:ident),*)) => {
-        task_rows!(@answer ; $ctx $name ($($p),*))
-    };
-    (@spend spends $worker:ident) => {
-        $worker.core.spend()
-    };
-    (@spend $worker:ident) => {
-        false
-    };
-    (@spends spends) => {
-        true
-    };
-    (@spends $($mark:ident)?) => {
-        false
-    };
-    (
-        $vis:vis const $table:ident, $marks:ident;
-        $(
-            $(#[$m:meta])*
-            $([$mark:ident])? fn $name:ident($cx:ident $(, $p:ident : $t:tt)* $(,)?) -> $r:tt $body:block
-        )*
-    ) => {
-        /// 行の本体。エントリと、Miriで流す行の筋書きが呼ぶ。
-        #[allow(non_snake_case)]
-        pub(crate) mod body {
-            #[allow(unused_imports)]
-            use super::*;
-
-            $(
-                $(#[$m])*
-                ///
-                /// # Safety
-                /// `TaskCx`の文書の約束を守る。`[plain]`の行では、そのうち`ctx`についての約束を守る。
-                #[allow(unused_variables)]
-                pub(crate) unsafe fn $name<M: $crate::__rt::Mode>(
-                    $cx: task_rows!(@cx $($mark)? M)
-                    $(, $p: $crate::__ty!($t))*
-                ) -> ::std::result::Result<body_ty!($r), $crate::rows::task::Aside> $body
-            )*
-        }
-
-        /// 行と、その行が予算を使うか。一覧の印から作る。読むのはテストだけである。
-        #[cfg(test)]
-        $vis const $marks: &[(::eml_extern::Extern, bool)] = &[
-            $((::eml_extern::Extern::$name, task_rows!(@spends $($mark)?)),)*
-        ];
-
-        $crate::entries! {
-            $vis const $table = "eml_x_";
-
-            $(
-                #[allow(non_snake_case)]
-                $vis shim[Row] fn $name(ctx $(, $p: $t)*) -> $r {
-                    let answer = task_rows!(@answer $($mark)? ctx $name ($($p),*));
-                    match answer {
-                        Ok(value) => Ok(entry_value!($r, value)),
-                        Err(aside) => {
-                            // SAFETY: 行のエントリは、`ctx.runtime()`が生きている`Worker`を指し、呼び出しの間ほかの誰も
-                            // それに触れないときだけ呼ぶ (docs/spec/native.mdの「実行の始めと終わり」)。
-                            // 生成したコードは、失敗を置いたまま行を呼ばない
-                            unsafe {
-                                $crate::rows::task::aside(
-                                    ctx,
-                                    aside,
-                                    const { ::eml_extern::Extern::$name.row().faults },
-                                )
-                            }
-                            .map(|()| placeholder!($r))
-                        }
-                    }
-                }
-            )*
-        }
-    };
-}
-
 pub(crate) mod async_;
 pub(crate) mod atomic;
 pub(crate) mod chan;
@@ -320,12 +187,40 @@ mod tests {
         .copied()
         .collect();
         marks.sort_by_key(|&(row, _)| row as usize);
+        // タスクの行は、行の一覧の展開とは別に、行の名前で決める。`job_cell`と`chan_cell`は即値を写すだけの同期の行である
+        // (docs/spec/tasks.mdの「`Async`のタスク」)
+        const MODULES: [&str; 6] = [
+            "Std.Async.",
+            "Std.Chan.",
+            "Std.Atomic.",
+            "Std.Net.",
+            "Std.Stream.",
+            "Std.Exec.",
+        ];
+        const NAMED: [Extern; 8] = [
+            Extern::TlsSubmitClient,
+            Extern::TlsSubmitPush,
+            Extern::TlsTakeConn,
+            Extern::GuiWantRaw,
+            Extern::GuiOpenUiRaw,
+            Extern::GuiPokeRaw,
+            Extern::GuiAbandonRaw,
+            Extern::GuiIsGuiTaskRaw,
+        ];
+        let is_task_row = |row: Extern| {
+            let name = row.row().name;
+            NAMED.contains(&row)
+                || (MODULES.iter().any(|module| name.starts_with(module))
+                    && !matches!(row, Extern::AsyncJobCell | Extern::ChanToCell))
+        };
         let entries: Vec<&str> = crate::entries::<crate::mode::Fast>()
             .map(|e| e.symbol)
             .collect();
         let mut expected: Vec<(Extern, bool)> = Extern::ALL
             .iter()
-            .filter(|row| row.is_async() && entries.contains(&format!("eml_x_{row:?}").as_str()))
+            .filter(|&&row| {
+                is_task_row(row) && entries.contains(&format!("eml_x_{row:?}").as_str())
+            })
             .map(|&row| {
                 let atomic = row.row().name.starts_with("Std.Atomic.");
                 (row, !atomic && !NO_REGISTRY.contains(&row))

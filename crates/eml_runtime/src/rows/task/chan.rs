@@ -24,8 +24,9 @@ fn schedule_all<M: eml_heap::Mode>(cx: &mut TaskCx<'_, M>, runs: Vec<Runnable>) 
     }
 }
 
-task_rows! {
+rows! {
     pub(crate) const CHAN_ENTRIES, CHAN_MARKS;
+    type Error = Aside;
 
     /// 容量`n`のchannelを作り、その番号を返す。預かるIDは、登録表のlockの外で出す。
     [spends] fn ChanNewRaw(cx, n: int) -> int {

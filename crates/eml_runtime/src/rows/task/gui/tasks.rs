@@ -11,7 +11,6 @@
 mod stands {
     use std::sync::Mutex;
 
-    use crate::gui::GateHost;
     use eml_heap::externs::IO_NOT_AVAILABLE;
     use eml_heap::{Checked, Ctx, Fault, Word};
     use eml_sched::cells::WOKE;

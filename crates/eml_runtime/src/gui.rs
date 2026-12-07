@@ -13,21 +13,10 @@ use eml_heap::{Ctx, Mode, Word};
 use eml_sched::cells::{CellRef, Raise};
 use eml_sched::error::RunFault;
 
+use crate::gate::Gate;
+
 #[cfg(feature = "gui")]
 pub use eml_gui::{Backend, Script};
-
-/// GUIの腕が求めるスケジューラの操作。腕はこのtraitを通してスケジューラに
-/// 触れ、このcrateはエンジンの型を名指さない (docs/spec/native.mdの「GUIのPark」)。
-pub trait GateHost {
-    /// 本物の時計では、ネイティブのループがメインのworkerのdriverを待つので、`want`はゲートを開く前にここで作らせる。
-    fn own_driver(&mut self) -> Result<(), RunFault>;
-    fn open_gate(&mut self) -> i64;
-    fn release_gate(&mut self, gate: i64) -> Result<(), RunFault>;
-    /// 前の値を返す。呼ぶ側は、立っていた印を下ろしたときだけworker 0を起こし、デッドロックを判定し直させる。
-    fn swap_holds(&mut self, on: bool) -> bool;
-    fn holds(&self) -> bool;
-    fn wake(&mut self, worker: u32);
-}
 
 /// GUIを開けないときの文言 (docs/spec/stdlib.mdの「`Std.Gui`」)。
 const NOT_AVAILABLE: &str = "cannot open the GUI: not available";
@@ -49,7 +38,7 @@ fn raised(kind: i64, message: &str) -> RunFault {
 
 /// `Std.Gui.abandon_raw`。開く前に取り消されたタスクのゲートを放す。開きかけの印も下ろすので、次の`want_gui_raw`は
 /// 開ける。
-pub fn abandon(host: &mut impl GateHost, gate: i64) -> Result<(), RunFault> {
+pub(crate) fn abandon(host: &mut Gate<'_>, gate: i64) -> Result<(), RunFault> {
     let cleared = forget_opening(gate);
     host.release_gate(gate)?;
     if cleared {
@@ -64,14 +53,14 @@ pub fn abandon(host: &mut impl GateHost, gate: i64) -> Result<(), RunFault> {
     not(feature = "gui"),
     allow(dead_code, reason = "only an opened GUI raises holds")
 )]
-fn lower_holds(host: &mut impl GateHost) {
+fn lower_holds(host: &mut Gate<'_>) {
     if host.swap_holds(false) {
         host.wake(0);
     }
 }
 
 #[cfg(not(feature = "gui"))]
-pub use off::*;
+pub(crate) use off::*;
 #[cfg(feature = "gui")]
 pub use on::*;
 
@@ -84,14 +73,14 @@ mod off {
     pub(crate) enum UiToken {}
 
     /// `Std.Gui.want_gui_raw`。いつも`NotAvailable`で失敗する。
-    pub fn want(_: &mut impl GateHost) -> Result<Result<i64, Raise>, RunFault> {
+    pub(crate) fn want(_: &mut Gate<'_>) -> Result<Result<i64, Raise>, RunFault> {
         Ok(Err(not_available()))
     }
 
     /// `Std.Gui.open_ui_raw`。`want`が失敗するので届かないが、届けばゲートを放して失敗する。
-    pub fn open_ui<M: Mode>(
+    pub(crate) fn open_ui<M: Mode>(
         _: &mut Ctx<M>,
-        host: &mut impl GateHost,
+        host: &mut Gate<'_>,
         gate: i64,
         _: Option<CellRef>,
     ) -> Result<Result<Word, Raise>, RunFault> {
@@ -104,7 +93,7 @@ mod off {
     }
 
     /// `Std.Gui.is_gui_task_raw`。GUIを開けないので、どのタスクもGUIのタスクでない。
-    pub fn is_gui_task(_: i64, _: Option<CellRef>) -> bool {
+    pub(crate) fn is_gui_task(_: i64, _: Option<CellRef>) -> bool {
         false
     }
 
@@ -474,7 +463,7 @@ mod on {
 
     /// `Std.Gui.want_gui_raw`。ゲートを開いて開きかけの印にする。本物の時計では、ネイティブのループがその源を待てる
     /// ように、メインのworkerのdriverをここで作る。
-    pub fn want(host: &mut impl GateHost) -> Result<Result<i64, Raise>, RunFault> {
+    pub(crate) fn want(host: &mut Gate<'_>) -> Result<Result<i64, Raise>, RunFault> {
         let Some(slot) = current_slot() else {
             return Ok(Err(not_available()));
         };
@@ -497,9 +486,9 @@ mod on {
     /// `Std.Gui.open_ui_raw`。`Park`が知らせたゲートで、ループの中から`Toolkit`を作り、`Ui`を返す。runの外の待ちの
     /// 印は`want_gui_raw`が立てたままで、`Ui`の回収まで残す。backendを作れなかったら、ゲートを放し、印を下ろしてその誤りを
     /// 起こす。
-    pub fn open_ui<M: Mode>(
+    pub(crate) fn open_ui<M: Mode>(
         ctx: &mut Ctx<M>,
-        host: &mut impl GateHost,
+        host: &mut Gate<'_>,
         gate: i64,
         task: Option<CellRef>,
     ) -> Result<Result<Word, Raise>, RunFault> {
@@ -552,7 +541,7 @@ mod on {
 
     /// `Std.Gui.is_gui_task_raw`。`task`が、ゲート`gate`の開いている`Ui`を開いたタスクかを返す。GUIのタスクは
     /// メインのworkerにだけいるので、ほかのスレッドでは枠を見るまでもなく偽である。
-    pub fn is_gui_task(gate: i64, task: Option<CellRef>) -> bool {
+    pub(crate) fn is_gui_task(gate: i64, task: Option<CellRef>) -> bool {
         let Some(slot) = current_slot() else {
             return false;
         };

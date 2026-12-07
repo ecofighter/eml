@@ -254,7 +254,7 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
                         args,
                         at,
                     },
-            } if rows::lowering(*ext) == Some(Lowering::Called) => {
+            } if rows::lowering(*ext) == Lowering::Called => {
                 self.called_row(block, position, *var, *ext, args, *at);
             }
             Stmt::Let {
@@ -265,7 +265,7 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
                         args,
                         at,
                     },
-            } if let Some(Lowering::Inline(inline)) = rows::lowering(*ext) => {
+            } if let Lowering::Inline(inline) = rows::lowering(*ext) => {
                 self.inline_row(block, position, *var, *ext, inline, args, *at);
             }
             Stmt::Let {
@@ -276,7 +276,7 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
                         args,
                         at,
                     },
-            } if let Some(Lowering::Atomic(atomic)) = rows::lowering(*ext) => {
+            } if let Lowering::Atomic(atomic) = rows::lowering(*ext) => {
                 self.atomic_row(block, position, *var, *ext, atomic, args, *at);
             }
             Stmt::Let {

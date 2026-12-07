@@ -58,8 +58,9 @@ pub(super) unsafe fn finish<M: eml_heap::Mode>(
     }
 }
 
-task_rows! {
+rows! {
     pub(crate) const STREAM_ENTRIES, STREAM_MARKS;
+    type Error = Aside;
 
     /// パス`path`のファイルを`mode`で開き、呼んだタスクのI/Oのhostのdriverに取り込む操作を受け付けて、tokenを返す。
     /// 開けなければ記録を作らずに、`FileIn.open`と同じ種類のIOの失敗を起こす (docs/spec/stdlib.mdの「`Std.Stream`」)。
