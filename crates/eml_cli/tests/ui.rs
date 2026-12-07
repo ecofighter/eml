@@ -1413,12 +1413,6 @@ fn fixture_ids_are_disjoint_across_files() {
     }
 }
 
-#[test]
-#[should_panic(expected = "clock marks are not supported here")]
-fn a_clock_mark_in_a_transcript_fails() {
-    marks_of("x.repl", "# clock: real (x)\n> 1\n", "#", false);
-}
-
 /// `run-fail/` のほかの分類の印は、プログラムを流す前に落ちる。そのため、速いモードが報告しない誤り (漏れや内部の
 /// 誤り) で終わるファイルでも通らない。ファイルを読む前に落ちるので、無いファイルの名前で確かめる。
 #[test]
@@ -1429,12 +1423,6 @@ fn a_workers_mark_in_another_run_fail_category_fails_before_running() {
         ..Marks::default()
     };
     run_fail_file(&ui_root().join("run-fail/io/no_such_file.em"), &marks);
-}
-
-#[test]
-#[should_panic(expected = "workers marks are not supported here")]
-fn a_workers_mark_in_a_transcript_fails() {
-    marks_of("x.repl", "# workers: skip (x)\n> 1\n", "#", false);
 }
 
 #[test]
@@ -1668,12 +1656,6 @@ fn a_windows_mark_and_signal_marks_can_share_the_leading_lines() {
     }
 }
 
-#[test]
-#[should_panic(expected = "x.repl: signal marks are not supported here")]
-fn a_signal_mark_in_a_transcript_panics() {
-    marks_of("x.repl", "# signal: interrupt at 5\n> 1\n", "#", false);
-}
-
 /// ディレクトリのテストのモジュールのファイルはエントリでないので、シグナルの印を書くと panic する。
 #[test]
 #[should_panic(expected = "run/async/dir/helper.em: signal marks are not supported here")]
@@ -1754,12 +1736,6 @@ fn a_malformed_stack_mark_panics() {
             format!("the stack mark is `-- stack: <bytes>`, not `{wrong}`")
         );
     }
-}
-
-#[test]
-#[should_panic(expected = "x.repl: stack marks are not supported here")]
-fn a_stack_mark_in_a_transcript_panics() {
-    marks_of("x.repl", "# stack: 4096\n> 1\n", "#", false);
 }
 
 #[test]
@@ -1850,12 +1826,6 @@ fn a_malformed_max_bytes_mark_panics() {
     }
 }
 
-#[test]
-#[should_panic(expected = "x.repl: max-bytes marks are not supported here")]
-fn a_max_bytes_mark_in_a_transcript_panics() {
-    marks_of("x.repl", "# max-bytes: 100\n> 1\n", "#", false);
-}
-
 /// `-- gui: stub (<理由>)`は、GUIのstubの`Park`を置いて流す印である (docs/implementation/testing.mdの「UI テスト」)。
 #[test]
 fn a_gui_mark_is_parsed() {
@@ -1890,12 +1860,6 @@ fn a_malformed_gui_mark_is_an_error() {
             "{wrong}"
         );
     }
-}
-
-#[test]
-#[should_panic(expected = "x.repl: gui marks are not supported here")]
-fn a_gui_mark_in_a_transcript_panics() {
-    marks_of("x.repl", "# gui: stub (x)\n> 1\n", "#", false);
 }
 
 /// 止まりの`fault`で、関数`function`を名指して終わったrun。

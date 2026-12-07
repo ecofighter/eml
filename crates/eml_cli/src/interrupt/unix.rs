@@ -6,15 +6,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use eml_cli::Control;
 
-use super::{INSTALLED, Mode, Response};
+use super::{INSTALLED, Response};
 
-/// SIGINT はどちらの動き方でも入れ、SIGTERM は `eml run` でだけ入れる。REPL のプロンプトでは止める語を読む者が
-/// いないので、SIGTERM は既定の動作でプロセスを終わらせる (docs/spec/scheduler.md の「上限と割り込み」)。
-pub(super) fn register(mode: Mode) -> io::Result<()> {
+/// SIGINT と SIGTERM のハンドラを入れる (docs/spec/scheduler.md の「上限と割り込み」)。
+pub(super) fn register() -> io::Result<()> {
     set(libc::SIGINT, on_sigint)?;
-    if matches!(mode, Mode::Run) {
-        set(libc::SIGTERM, on_sigterm)?;
-    }
+    set(libc::SIGTERM, on_sigterm)?;
     // 塞ぎはハンドラを入れた後で最後に外す。execの前から保留だったシグナルは、既定の動作でなく、ここでハンドラが受ける
     unblock();
     Ok(())

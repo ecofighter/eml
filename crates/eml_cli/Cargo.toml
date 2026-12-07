@@ -27,7 +27,7 @@ required-features = ["run"]
 default = ["run", "tls", "gui"]
 types = ["dep:eml_types"]
 core = ["types", "dep:eml_core_ir", "dep:eml_lir"]
-run = ["core", "dep:eml_vm", "dep:eml_clink", "dep:eml_io", "dep:eml_native", "dep:eml_rows", "dep:eml_sched", "dep:libc", "dep:rustyline", "dep:windows-sys"]
+run = ["core", "dep:eml_vm", "dep:eml_clink", "dep:eml_io", "dep:eml_native", "dep:eml_rows", "dep:eml_sched", "dep:libc", "dep:windows-sys"]
 tls = ["run", "eml_rows/tls", "eml_io/tls", "dep:eml_tls"]
 gui = ["run", "eml_rows/gui"]
 gui-native = ["gui", "eml_rows/gui-native"]
@@ -47,7 +47,6 @@ eml_syntax.workspace = true
 eml_tls = { workspace = true, optional = true }
 eml_types = { workspace = true, optional = true }
 eml_vm = { workspace = true, optional = true }
-rustyline = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true, optional = true }

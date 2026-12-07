@@ -50,8 +50,7 @@
 
 - `check-fail/types/broken_signature_effects.em` は、E2001 の引数の数の文言を描画する唯一の UI テストである。`eml_types` の `check.rs` の同じプログラムは、回復の端のケースを確かめる
 - `eml_syntax` の `lexer.rs` の `resume_is_an_ordinary_name` は字句の段の事実で、`handlers.rs` の CST のテストとは段が違う
-- `ui.rs` と `repl.rs` の、ファイルの分け方の自己テストの組。UI のディレクトリには同じ拡張子のモジュールがあり、トランスクリプトは深い所の `.repl` を断るので、規則が違う
-- `eml_cli` の `api.rs` の `Outcome::Rejected` のテストは、トランスクリプトに出ない結果を固定する
+- `ui.rs` の、ファイルの分け方の自己テストの組
 - `RunStats`がスケジュールによらないことは3か所で確かめる。UIテストのseedのrun (下の「workerとseed」) は、`exit`で終わらない`run/async/`のプログラムで生成したコードを確かめる。`run/par/`のN = 2と8のrun (下の「workerとseed」) は、workerをまたいで足した数がN = 1と同じことを確かめる。`bench.rs`の`par_tree`は、回数を固定した基準のプログラムの形を確かめる
 - シグナルを届ける道は3か所で確かめる。`run/async/`と`run-fail/async/`の`signal_*.em`は、仮想のシグナルの予定で`Std.Signal`の意味の筋書きを確かめる。`eml_native`の`signal.rs`は、ハンドラの代わりにテストのスレッドが`Control`と自己パイプを書き、本物のdriverの上の監視のスレッドの中継と、集める地点で届けることを確かめる。`eml_cli`の`cli.rs`のシグナルのテストは、OSのシグナルを`eml run`に送り、ハンドラと終了コード、届けていない間の2回目の強制の終わりを確かめる
 - `Std.Exec`の子は2か所で確かめる。`run/async/`と`run-fail/async/`の`exec_*.em`は、印`-- clock: real`の下の本物の時計で、パイプライン、標準入力の文字列、`wait_all`、取り消しで落とす子、終わった子への書きの筋書きを確かめる (下の「UIテスト」の印の規則)。仮想の時計で起動を断る`exec_needs_the_real_driver.em`だけは印を書かない。`eml_native`の`io.rs`は、子のpipeをほかのworkerのタスクが使うこと、workerが4つの`Sequential`のrunでworker 2に置いたタスクが子を待つこと、子を待つタスクを取り消すと子がkillされることを、workerの数と方針を変えて本物の時計と`StdHost`の上で確かめる。UIテストの印のあるファイルはworkerの数も方針も変えないので、workerをまたぐ道は`io.rs`だけが持ち、AddressSanitizerとThreadSanitizerでも流れる。`io.rs`の子はテストのバイナリそのもので、環境変数で動きを選んだテスト`child_main`を`--exact`で起こし直す。`sh`などを使わないのは、機械によって無いことがあるためである
@@ -394,7 +393,7 @@ cargo test -p eml_steps --release --test integration -- --ignored explore::long_
 
 - 番号65535のエフェクトをコード生成がpanicで断ることは、`src/compile/emit.rs`の単体テストで確かめる
 - 置く順 (worker 1から回ること) は`workers.rs`の単体テストが、転送した操作の記録がworker 0の`sweep_all`で放されることと、channelの起こしと取り消しがどちらの順で持ち主に届いても誤りにならないことは、`sched.rs`の単体テストが確かめる
-- `crates/eml_cli/tests/cli.rs` は、速いモードの `eml run` の成功と実行時エラーの終了コード、SIGINT で止めたときの終了コード 130 (既定の普通の方針で子が回り続ける `par` のプログラムを含む)、SIGTERM で止めたときの終了コード 143、`Signal.wait` で待つタスクへ OS のシグナルが届くこと、`Exec.wait` で子を待つ run が SIGINT で 130 で止まること、4つの worker の `eml run` がタスクを散らして終わることを確かめる。`crates/eml_cli/tests/terminal.rs` は `eml repl` を、`crates/eml_cli/tests/lines.rs` は行のまとめ方を、`crates/eml_cli/tests/pretty.rs` は結果の整形を確かめる (下の「CLI のテスト」)
+- `crates/eml_cli/tests/cli.rs` は、速いモードの `eml run` の成功と実行時エラーの終了コード、SIGINT で止めたときの終了コード 130 (既定の普通の方針で子が回り続ける `par` のプログラムを含む)、SIGTERM で止めたときの終了コード 143、`Signal.wait` で待つタスクへ OS のシグナルが届くこと、`Exec.wait` で子を待つ run が SIGINT で 130 で止まること、4つの worker の `eml run` がタスクを散らして終わることを確かめる。`crates/eml_cli/tests/lines.rs` は行のまとめ方を、`crates/eml_cli/tests/pretty.rs` は結果の整形を確かめる (下の「CLI のテスト」)
 
 ## LIR のテキストの形
 
@@ -600,19 +599,10 @@ Core IR のテキストは `eml_core_ir::pretty` が書き、`eml_core_ir::parse
 
 `EML_UI_FILTER`を置いたときは、流したファイルだけの数になるので、どちらのスナップショットとも比べない。数と名前が変わるのは期待値の変更である (上の「テストの変更の運用」)。
 
-## REPL のトランスクリプト
+## REPL のセッションのテスト
 
-- `crates/eml_cli/tests/repl.rs` は、`crates/eml_cli/tests/repl/` の下のトランスクリプトを UI テストと同じ `for_each_file` で集め、トランスクリプトごとに別の `eml_cli::Repl` で並べて流す。テストは1つのファイル (`<分類>/<名前>.repl`) か、1つのディレクトリ (`<分類>/<名前>/main.repl`) である。ディレクトリのテストでは、そのディレクトリが import の根で、ほかの `.em` は import するモジュールである。ほかの置き方は harness が拒む
-- `> ` で始まる行が入力の1行目、`. ` で始まる行が直前の入力の続きの行である。`>` や `.` だけの行は空の行で、入力を終える空行は `.` だけの行で書く。空の行と `#` で始まる行は入力の外のコメントで、その後に続きの行を置くと誤りにする
-- harness は、入力ごとに、最後の行より前の行までのテキストが `input_status` で `Incomplete`、全体が `Complete` であることを確かめる ([レイアウト規則](../spec/layout.md) の「REPL の入力の終わり」)。端末と同じ形で入力の終わりの規則を確かめるためである。入力を終える空行は含めずに `eval` に渡す
-- `> :` で始まる1行の入力はコマンドで、harness は端末と同じく `eml_cli::lines` で読む。コマンドの行には、上の入力の終わりの検査を当てない。`:type` は `Repl::type_of` の型か診断を記録する。`:load` と `:reload` は `<名前>/main.repl` の形のトランスクリプトでだけ使え、ほかの形で使うと harness が失敗する。パスはトランスクリプトのディレクトリからの相対パスで書き、表示のパスも書いたとおりになる。読めないファイルの `:load` は、端末と同じ誤りを記録し、セッションを変えない。`:quit` と `:help` を書くと harness が失敗する
-- スナップショットは、入力ごとに、入力の行、表示、診断 (`eml_test_support::full_with_paths` の形)、実行時エラーを並べ、最後に `close` の結果を置く。`exit` した入力は `exited with code {n}` と書く。`:load` と `:reload` が閉じたセッションの `close` の結果は、そのコマンドの表示の直後に `--- close (load) ---` として置く。名前は最上位のディレクトリからの相対パスで決まる (`basics/expressions.repl` は `integration__repl__transcripts@basics__expressions.repl.snap`)
-- トランスクリプトは逐次のスケジュール (`RunConfig::default()`) だけで流し、seed では流さない。スナップショットが入力ごとの診断と `close` の結果まで含むので、`par` の入れ替えの違いを持ち込まないためである。横取りが起きたかは UI テストの seed の実行が確かめる
-- REPLにはGUIの`Park`がないので、`gui/not_available.repl`は`Gui.run`が`NotAvailable`で失敗し、その後もセッションが続くことを確かめる ([標準ライブラリ](../spec/stdlib.md) の「`Std.Gui`」)。GUIのstubを置くのはUIテストの`-- gui: stub`の印だけである
-- 検査モードで流した後に速いモードでも流し、入力ごとの表示が同じことを確かめる。`close`のリークは検査モードだけが数えるので、`--- close (load) ---`も含めて比べない。セッションを使えなくする誤り (`Outcome::Broken`) が出たトランスクリプトは、速いモードで流さない (上の「モード」)
-- Host は標準入力を持たない `CaptureHost` (`without_stdin`) である。REPL は標準入力から入力を読むので、プログラムには渡さない ([標準ライブラリ](../spec/stdlib.md) の「`Stdin`」)
-- 上限は`eml run`と同じ`default_limits()`で、1つの`Control`をトランスクリプト全体で使う。`Repl::eval`が入力ごとに止める理由のビットを下ろすためである。確保量の上限の後に続けられることは、上限を小さくする必要があるので、`crates/eml_cli/tests/api.rs`で確かめる
-- 実行時エラーの後の回復が、失敗した実行の残した物体を捨てる ([オブジェクトモデル](../spec/object-model.md) の「回復」)。そのため、検査モードの `close` はどのトランスクリプトでもリークを報告せず、スナップショットの末尾は `no leaks` になる
+`eml repl`とそのトランスクリプトのテスト、`eml_cli`の`Repl`のテストは今はない。`eml repl`が戻るときに、実行系に合わせて作り直す。
+
 - 各段の REPL の単体のテストは、セッションの入力を並べて組み立てる。`eml_types` は `#[cfg(test)]` の `test_session` で、`eml_core_ir` は `tests/common` の `session_core_text` と `session_lir_text` で組み立てる。`eml_types` は `load_session` から順に段を呼び、`eml_core_ir` は `eml_test_support::check_inputs` で `Session::load_session` を通す
 
 ## 文書の引用の検査
@@ -659,13 +649,11 @@ Core IR のテキストは `eml_core_ir::pretty` が書き、`eml_core_ir::parse
 
 `eml_run_spreads_tasks_over_four_workers`は、`--workers 4`の`eml run`を既定の方針と本物の時計で流し、16の計算のタスクと、ループバックのリスナーのタスクとクライアントの1往復を終えて、和と返ったバイトを出すことを確かめる (`cfg(unix)`)。各workerが自分のdriverを持つ、利用者が実際に使う形のrunを速いモードで通すためである。止まりの見張りは止まったテストを終わらせるだけで、時間は確かめない。
 
-シグナルのハンドラは、bin の `interrupt` モジュールの単体テストが確かめる。テストは static を使わず、ハンドラが static から読む値を自分で作って渡す。`mod.rs` の `respond` のテストはどの OS でも流れ、1回目が `INTERRUPT` を立てること、`eml run` の2回目は終わり、REPL の2回目は終わらないこと、`clear` の後は1回目に戻ることを確かめる。待つタスクがいればシグナルを保留にすること、保留の間の2回目は終わること、届けた後は1回目に戻ること、SIGTERM は 143 で終わること、2つの種類が互いの2回目にならないことも確かめる。Windows では `windows.rs` のテストが handler の判断の関数を直接呼ぶ。`CTRL_C_EVENT` は TRUE の答えで `INTERRUPT` を立て (待つタスクがいれば保留にし)、`eml run` の2回目は 130 で終わる答えになる。`eml run` の `CTRL_CLOSE_EVENT` と `CTRL_SHUTDOWN_EVENT` は返らない答えで `TERMINATE` を立てるか保留にし、2回目も返らない答えのままビットを変えない。ほかの事象、REPL の閉じるとシャットダウン、static を置く前の事象は FALSE の答えになる。返らない答えを行う関数は、別のスレッドで動かして 50 ms 後もまだ終わっていないことを確かめる。Windows で本当の Ctrl-C や閉じる事象を送るテストは置かない。
+シグナルのハンドラは、bin の `interrupt` モジュールの単体テストが確かめる。テストは static を使わず、ハンドラが static から読む値を自分で作って渡す。`mod.rs` の `respond` のテストはどの OS でも流れ、1回目が `INTERRUPT` を立てること、2回目は終わること、`clear` の後は1回目に戻ることを確かめる。待つタスクがいればシグナルを保留にすること、保留の間の2回目は終わること、届けた後は1回目に戻ること、SIGTERM は 143 で終わること、2つの種類が互いの2回目にならないことも確かめる。Windows では `windows.rs` のテストが handler の判断の関数を直接呼ぶ。`CTRL_C_EVENT` は TRUE の答えで `INTERRUPT` を立て (待つタスクがいれば保留にし)、2回目は 130 で終わる答えになる。`CTRL_CLOSE_EVENT` と `CTRL_SHUTDOWN_EVENT` は返らない答えで `TERMINATE` を立てるか保留にし、2回目も返らない答えのままビットを変えない。ほかの事象と、static を置く前の事象は FALSE の答えになる。返らない答えを行う関数は、別のスレッドで動かして 50 ms 後もまだ終わっていないことを確かめる。Windows で本当の Ctrl-C や閉じる事象を送るテストは置かない。
 
 `default_limits()` のテストは `crates/eml_cli/tests/api.rs` にある。`max_depth` が 2^27 であることと、`max_bytes` の既定の値を確かめる。既定の上限まで実際に再帰するテストは、1 GiB を使うので置かない。
 
-`eml repl`のテスト (`crates/eml_cli/tests/terminal.rs`) は、標準入力をパイプにして流す。パイプからの読みではプロンプトを書かないので、標準出力は値だけになる。標準出力がパイプなので、結果は80列で整形される。結果の行を待ってから次の入力を送るテストは、結果を書いた後の書き出しを確かめる。入力を書き終えて標準入力を閉じ、EOFで終わらせる。SIGINTのテストは`cfg(unix)`で3本ある。どれも標準入力を開いたままにし、最初の入力の表示が出てからSIGINTを送る。ハンドラを入れる前のSIGINTは、既定の動作でプロセスを終わらせるためである。止めるテストは、標準エラーに`interrupted`が出るまで100 msごとに送り続ける。REPLはSIGINTで終わらないので、何回送ってもよい。決まった時間は待たない。
 
-`:load` と `:reload` のテストは、カレントディレクトリを選んで `eml repl` を起動し、相対パスのファイルと、そのディレクトリを import の根にする様子を確かめる。
 
 行のまとめ方 (`eml_cli::lines`) は、端末に依存しない状態機械なので、`crates/eml_cli/tests/lines.rs` が行の並びを渡して確かめる。
 
@@ -701,13 +689,13 @@ CI の対象 (OS、CPU、AddressSanitizer の脚) を足して落ちたテスト
 印を付けて Windows で流さないのは、確かめる動きが Windows に無いときだけである。POSIX のシェルを子のプロセスにすること、unix の signal、shebang での実行、fifo、unix の権限のビットと、誰も答えない loopback の番地への接続が進行中のまま残ること (Windows は `127.0.0.0/8` のどの番地にも答え、受けの列が詰まった待ち受けは列を広げて接続を終えることがある) がそれに当たる。機械に入っている道具の有無や、機械の設定で飛ばすことはしない。テストの合否が機械によってはならないためである。Linux に印はなく、Linux では印のあるテストも流れる。
 
 - Rustのテストは、`#[test]`の関数か、そうしたテストだけを持つ`mod`に`#[cfg(unix)]`を付ける。`src/`の中のテストの`mod`には`#[cfg(all(test, unix))]`を付ける。本体が`libc::kill`、`mkfifo`、`PermissionsExt`を使い、Windowsでコンパイルできないので、`cfg_attr(windows, ignore)`は使えない
-- UIテストとトランスクリプトは、エントリのファイルの先頭の印の行に印を書く。`.em`は`-- windows: skip (<理由>)`、`.repl`は`# windows: skip (<理由>)`である。理由は空にしない。先頭の印の行は、shebang (`#!…`) の行があればその後ろから続く、`<leader> windows:`、`<leader> signal:`、`<leader> workers:`、`<leader> clock:`、`<leader> stack:`、`<leader> max-bytes:`、`<leader> gui:`で始まる行の並びで、7種類をどの順に混ぜてもよい (シグナルの印、workerの印、時計の印、スタックの印、確保量の印、GUIの印は上の「UIテスト」)。印はエントリのファイル (1つのファイルか`main.em`、`main.repl`) にだけ書く
+- UIテストとトランスクリプトは、エントリのファイルの先頭の印の行に印を書く。`.em`は`-- windows: skip (<理由>)`である。理由は空にしない。先頭の印の行は、shebang (`#!…`) の行があればその後ろから続く、`<leader> windows:`、`<leader> signal:`、`<leader> workers:`、`<leader> clock:`、`<leader> stack:`、`<leader> max-bytes:`、`<leader> gui:`で始まる行の並びで、7種類をどの順に混ぜてもよい (シグナルの印、workerの印、時計の印、スタックの印、確保量の印、GUIの印は上の「UIテスト」)。印はエントリのファイル (1つのファイルか`main.em`) にだけ書く
 - `crates/eml_cli/tests/common/mod.rs` の `leading_marks` が先頭の印の行を読み、`windows_skip` が Windows の印を、`workers_skip` が worker の印を読む。`for_each_file` は `EML_UI_FILTER` の後でこれを使う。Windows では印のあるファイルを流さない。どの OS でも、`<leader> windows:` で始まって形の合わない行 (理由がない、`()`、`windows:skip` など) は panic する。綴りを誤った印が黙って流れ続けるのを防ぐためである
 
 一覧は印そのものなので、docs には写さない。数えるには次の2つを使う。
 
 ```sh
-git grep -n '^-- windows: skip (' -- tests/ui; git grep -n '^# windows: skip (' -- crates/eml_cli/tests/repl
+git grep -n '^-- windows: skip (' -- tests/ui
 git grep -n -A1 -e 'cfg(unix)\]' -e 'cfg(all(test, unix))\]' -- 'crates/*/tests/*.rs' 'crates/*/src/**/tests/*.rs' crates/eml_vm/src/hosts.rs
 ```
 
@@ -740,7 +728,7 @@ git grep -n -A1 -e 'cfg(unix)\]' -e 'cfg(all(test, unix))\]' -- 'crates/*/tests/
 
 本物の時計を使うテストは、時間の下限 (「以上」) と終わることだけを確かめる。上限は確かめず、止まらないときのための見張りだけを置く。見張りの長さは、測った時間の10倍以上にする。刻みに依って合否が決まるテストは置かない。
 
-ファイルを集めて流すテスト (`ui::run::<分類>`、`ui::run_workers::<分類>`、`ui::run_seeds::r#async`、`ui::run_counts`、`ui::run_fail`、`ui::run_fail_workers`、`ui::run_fail_seeds`、`ui::check_fail`、`repl::transcripts`、`lowering::every_program_lowers_to_the_same_text`) は、1つのファイルが1秒以内で、テスト全体が5秒以内であればよい。`run/`のファイルを流すテストは、この条件を守るために分類ごとに分けてある (上の「UIテスト」)。これらのテストはテストの中でファイルを並べて流すので、`.config/nextest.toml`で単独で流し、ほかのテストとコアを取り合わないようにする。テストの中に壁時計の上限を置くのは、止まったことを見つけるためだけにする。上限は測った時間の10倍以上にする。2つの条件に当たらないテストには`#[ignore = "<理由>"]`を付ける。流すコマンドを「よく使うコマンド」に書き、流す時 (何を変えたときか) をそのテストを説明する節に書く。
+ファイルを集めて流すテスト (`ui::run::<分類>`、`ui::run_workers::<分類>`、`ui::run_seeds::r#async`、`ui::run_counts`、`ui::run_fail`、`ui::run_fail_workers`、`ui::run_fail_seeds`、`ui::check_fail`、`lowering::every_program_lowers_to_the_same_text`) は、1つのファイルが1秒以内で、テスト全体が5秒以内であればよい。`run/`のファイルを流すテストは、この条件を守るために分類ごとに分けてある (上の「UIテスト」)。これらのテストはテストの中でファイルを並べて流すので、`.config/nextest.toml`で単独で流し、ほかのテストとコアを取り合わないようにする。テストの中に壁時計の上限を置くのは、止まったことを見つけるためだけにする。上限は測った時間の10倍以上にする。2つの条件に当たらないテストには`#[ignore = "<理由>"]`を付ける。流すコマンドを「よく使うコマンド」に書き、流す時 (何を変えたときか) をそのテストを説明する節に書く。
 
 nextestは2秒を超えて走るテストを`SLOW`と表示し、60秒で止めて失敗にする。集めて流すテストは10秒ごとに表示し、同じく60秒で止める。`eml_steps`の網羅のexplorerの行は`.config/nextest.toml`に自分のoverrideを持ち、テストを60秒ごとに`SLOW`と表示し、止まったときの備えとして行の上限の15分を過ぎてから止める。止めたテストの標準エラーは要約に出る。
 

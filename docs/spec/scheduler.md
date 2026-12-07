@@ -366,7 +366,7 @@ runは、どの道でも同じように終わる。成功、`exit`、どれか�
 | `max_bytes` | 物理メモリの 80% | GHC がスタックの上限 (`-K`) の既定を物理メモリの 80% にしているのに倣う。ヒープの上限としての前例ではなく、「機械を使い切る前に、分かる誤りで止める」という考え方を借りる。物理メモリを読めない OS では上限なし (`usize::MAX`) にする |
 | `max_evv` | 上限なし | `evv` はヒープの物体なので、確保量の上限で抑えられる |
 
-- 物理メモリは、unix では `sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGESIZE)` で読む。macOS と Linux のどちらもこの2つを持つ。Windows では `GlobalMemoryStatusEx` の `ullTotalPhys` で読む。`eml_cli` の `src/` の `unsafe` は、この関数と、bin の `interrupt` モジュールと、`terminal.rs` の `stdout_width` の中だけに置く
+- 物理メモリは、unix では `sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGESIZE)` で読む。macOS と Linux のどちらもこの2つを持つ。Windows では `GlobalMemoryStatusEx` の `ullTotalPhys` で読む。`eml_cli` の `src/` の `unsafe` は、この関数と、bin の `interrupt` モジュールの中だけに置く
 - Linux のコンテナでは、物理メモリは cgroup の上限を反映しない。上限が cgroup より大きくなり、分かる誤りの前に OOM で殺されうる。cgroup を読むのは要るときに足す
 - VM のスタックはヒープの外にあるので `max_bytes` に数えず、`max_depth` で抑える ([VM](vm.md)の「スロットとスタック」)
 - `Foreign` の Rust の値が別に確保するメモリも `max_bytes` に数えない。`Std.Net.TcpStream` と `Std.Stream.Reader` の `IoStream` の行の buffer ([タスク](tasks.md)の「操作の記録」) と、`Std.Tls.Conn` の平文の列、rustls の buffer、`pull_tls` が埋める `Vec` がこれに当たる。`Foreign` の物体そのものは数える。どれも読みの規則が量を抑える。`IoStream` の buffer は、残りが1行の上限 (1 048 576 バイト) を超えると読みを誤りで終える ([タスク](tasks.md)の「操作の記録」)。`Conn` の返していない平文は1つあたり 1 048 576 + 2 × 65 536 バイトまでである ([標準ライブラリ](stdlib.md) の「`Std.Tls`」)

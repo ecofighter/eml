@@ -12,10 +12,10 @@ use windows_sys::core::BOOL;
 
 use eml_cli::Control;
 
-use super::{INSTALLED, Installed, Mode, Response};
+use super::{INSTALLED, Installed, Response};
 
-/// 動き方によらず同じ handler を入れ、閉じることとシャットダウンを受けるかは handler が動き方で決める。
-pub(super) fn register(_: Mode) -> io::Result<()> {
+/// コンソールの handler を入れる。
+pub(super) fn register() -> io::Result<()> {
     // 関数を足すだけで、ほかの前提を持たない
     if unsafe { SetConsoleCtrlHandler(Some(on_console_event), TRUE) } != 0 {
         Ok(())
@@ -58,7 +58,7 @@ fn act(action: Action) -> BOOL {
     }
 }
 
-/// Ctrl-C は `Interrupt`、閉じることとシャットダウンは `eml run` でだけ `Terminate` にする。ほかは OS の既定の handler に
+/// Ctrl-C は `Interrupt`、閉じることとシャットダウンは `Terminate` にする。ほかは OS の既定の handler に
 /// 任せる。閉じることとシャットダウンは2回目でも終わらせない。人が送り直すものでなく、安全点に来ない処理からは OS の
 /// 待ち時間が出口になるためである (docs/spec/scheduler.md の「上限と割り込み」)。
 fn console_event(installed: Option<&Installed>, event: u32) -> Action {
@@ -70,7 +70,7 @@ fn console_event(installed: Option<&Installed>, event: u32) -> Action {
             Response::Handled => Action::Handled,
             Response::Exit(code) => Action::Exit(code),
         },
-        CTRL_CLOSE_EVENT | CTRL_SHUTDOWN_EVENT if matches!(installed.mode, Mode::Run) => {
+        CTRL_CLOSE_EVENT | CTRL_SHUTDOWN_EVENT => {
             // 2回目の `Exit` は何も書き換えずに返るので、捨ててよい
             let _ = installed.respond(Control::TERMINATE);
             Action::Hold
@@ -95,7 +95,7 @@ mod tests {
 
     #[test]
     fn the_console_handler_takes_ctrl_c_and_ends_a_run_on_the_second() {
-        let installed = installed(Mode::Run);
+        let installed = installed();
         assert_eq!(
             console_event(Some(&installed), CTRL_C_EVENT),
             Action::Handled
@@ -109,7 +109,7 @@ mod tests {
 
     #[test]
     fn a_watched_ctrl_c_is_handled_without_exit() {
-        let installed = installed(Mode::Run);
+        let installed = installed();
         installed.control.set_watched(Control::INTERRUPT);
         assert_eq!(
             console_event(Some(&installed), CTRL_C_EVENT),
@@ -122,7 +122,7 @@ mod tests {
     #[test]
     fn close_and_shutdown_raise_terminate_and_hold_even_when_repeated() {
         for event in [CTRL_CLOSE_EVENT, CTRL_SHUTDOWN_EVENT] {
-            let installed = installed(Mode::Run);
+            let installed = installed();
             assert_eq!(console_event(Some(&installed), event), Action::Hold);
             assert_eq!(installed.control.stop_bits(), Control::TERMINATE);
             assert_eq!(console_event(Some(&installed), event), Action::Hold);
@@ -132,7 +132,7 @@ mod tests {
 
     #[test]
     fn a_watched_close_is_deferred_and_holds_the_handler() {
-        let installed = installed(Mode::Run);
+        let installed = installed();
         installed.control.set_watched(Control::TERMINATE);
         assert_eq!(
             console_event(Some(&installed), CTRL_CLOSE_EVENT),
@@ -149,21 +149,11 @@ mod tests {
 
     #[test]
     fn the_console_handler_leaves_the_other_events_to_the_system() {
-        let run = installed(Mode::Run);
+        let run = installed();
         for event in [CTRL_BREAK_EVENT, CTRL_LOGOFF_EVENT] {
             assert_eq!(console_event(Some(&run), event), Action::Pass);
         }
-        let repl = installed(Mode::Repl);
-        for event in [
-            CTRL_BREAK_EVENT,
-            CTRL_CLOSE_EVENT,
-            CTRL_LOGOFF_EVENT,
-            CTRL_SHUTDOWN_EVENT,
-        ] {
-            assert_eq!(console_event(Some(&repl), event), Action::Pass);
-        }
         assert_eq!(run.control.stop_bits(), 0);
-        assert_eq!(repl.control.stop_bits(), 0);
         assert_eq!(console_event(None, CTRL_C_EVENT), Action::Pass);
         assert_eq!(console_event(None, CTRL_CLOSE_EVENT), Action::Pass);
     }

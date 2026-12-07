@@ -7,8 +7,6 @@
 mod fs_provider;
 pub mod lines;
 pub mod pretty;
-#[cfg(feature = "run")]
-mod repl;
 
 #[cfg(feature = "core")]
 use std::collections::BTreeSet;
@@ -40,8 +38,6 @@ pub use eml_syntax::{InputStatus, input_status};
 #[cfg(feature = "run")]
 pub use eml_vm::{Capture, CaptureHost, Written, capture_host, execute};
 pub use fs_provider::FsProvider;
-#[cfg(feature = "run")]
-pub use repl::{Closed, Evaluated, Outcome, Repl, Typed};
 
 /// `DefMap` と、読み込みの段と def_map の段の診断。
 pub struct DefMapped {
@@ -111,8 +107,8 @@ impl Session {
 
     /// REPL の受け付けた入力と今の入力を、入力ごとのモジュールとして読む
     /// (docs/spec/modules.md の「REPL のセッション」)。`entry_file` は `:load` のファイル名で、なければ空である。
-    /// 返す`ImportCache`は、この読み込みで新しく読んだモジュールで、`Repl`は、入力を受け付けなかったときも、その入力の
-    /// プログラムをマシンに読み込んだなら足す。
+    /// 返す`ImportCache`は、この読み込みで新しく読んだモジュールで、入力を受け付けなかったときも、その入力のプログラムを
+    /// マシンに読み込んだなら、呼ぶ側は足す。
     pub fn load_session(
         inputs: &[eml_hir::SessionInput],
         file: Option<&str>,
@@ -136,7 +132,7 @@ impl Session {
         &self.loaded.files
     }
 
-    /// 診断を表示するファイルを、セッションを手放して返す。`Repl` は入力ごとにセッションを作り直すので、その入力の診断と
+    /// 診断を表示するファイルを、セッションを手放して返す。REPL は入力ごとにセッションを作り直すので、その入力の診断と
     /// 一緒に渡す。
     pub fn into_files(self) -> SourceFiles {
         self.loaded.files
@@ -311,20 +307,9 @@ pub fn default_limits() -> Limits {
     }
 }
 
-/// `eml repl` の上限。確保量は物理メモリの 40% で、深さは `default_limits()` と同じである。回復は写す間に古いヒープと
-/// 写しを同時に持つので、合わせて `eml run` と同じ 80% に収める (docs/spec/repl.md の「コマンドライン」)。
-#[cfg(feature = "run")]
-pub fn repl_limits() -> Limits {
-    Limits {
-        max_bytes: physical_memory().map_or(usize::MAX, |bytes| bytes / 5 * 2),
-        ..default_limits()
-    }
-}
-
 /// `eml_rt`はvstdだけに依存したままにするため、OSに問い合わせるのはここである。`src/`の`unsafe`の呼び出しは、
-/// この関数、`lower_trusted`、`Session::compile`、`Repl::evaluate`、`Repl::run`、binの
-/// `interrupt`モジュールと`terminal.rs`の`stdout_width`の中だけに置く。`unsafe fn`は`Session::load_with_std`と
-/// `lower_trusted`だけである。
+/// この関数、`lower_trusted`、`Session::compile`、binの`interrupt`モジュールの中だけに置く。`unsafe fn`は
+/// `Session::load_with_std`と`lower_trusted`だけである。
 #[cfg(all(feature = "run", unix))]
 fn physical_memory() -> Option<usize> {
     // sysconf は名前のほかに前提を持たず、読めなければ -1 を返す

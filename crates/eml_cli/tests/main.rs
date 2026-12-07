@@ -9,12 +9,10 @@ mod citations;
 mod cli;
 mod lines;
 mod pretty;
-mod repl;
 mod scaling;
 mod spawns;
 mod std_invariants;
 mod surface;
-mod terminal;
 #[cfg(feature = "tls")]
 mod tls;
 mod ui;

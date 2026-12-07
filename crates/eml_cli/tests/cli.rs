@@ -736,7 +736,7 @@ fn a_misspelled_flag_is_a_usage_error() {
 fn workers_flag_is_accepted_and_rejected() {
     let dir = temp_project("cli-workers", &[("main.em", SHOW_ARGS)]);
     // (引数, 環境変数 EML_WORKERS, 終了コード, 標準出力)
-    let cases: [(&[&str], Option<&str>, i32, &str); 24] = [
+    let cases: [(&[&str], Option<&str>, i32, &str); 23] = [
         (&["run", "--workers", "1", "main.em"], None, 0, "[]\n"),
         (
             &["run", "--workers", "2", "main.em", "a"],
@@ -766,7 +766,6 @@ fn workers_flag_is_accepted_and_rejected() {
         (&["run", "--workers", "1025", "main.em"], None, 2, ""),
         (&["run", "main.em"], Some("0"), 2, ""),
         (&["run", "main.em"], Some("many"), 2, ""),
-        (&["repl", "--workers", "2"], None, 2, ""),
         (
             &["run", "--workers", "1", "--debug-heap", "main.em"],
             None,
@@ -867,7 +866,6 @@ fn a_bogus_gui_backend_is_a_usage_error() {
     // フラグが環境変数に勝つ
     let flag_wins = run(&["run", "--gui", "stub", file], Some("bogus"));
     assert_eq!(flag_wins.status.code(), Some(0), "{flag_wins:?}");
-    assert_eq!(run(&["repl", "--gui", "stub"], None).status.code(), Some(2));
 }
 
 /// 筋書きのないstubは、窓を開くと閉じる要求を1回送る。`EML_GUI`でも選べる。
@@ -1757,23 +1755,17 @@ fn an_unknown_link_key_is_a_link_error() {
     }
 }
 
-/// `=` のない値と、空の KEY か VALUE は、`run` でも `repl` でも使い方の誤りである (docs/spec/stdlib.md の「起動」)。
+/// `=` のない値と、空の KEY か VALUE は、使い方の誤りである (docs/spec/stdlib.md の「起動」)。
 #[test]
 fn a_malformed_link_flag_is_a_usage_error() {
     for value in ["libm", "=libm", "libm="] {
-        for command in ["run", "repl"] {
-            let output = eml(&[command, "--link", value, "run/ffi/libm_sqrt.em"]);
-            assert_eq!(
-                output.status.code(),
-                Some(2),
-                "{command} {value}: {output:?}"
-            );
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            assert!(
-                stderr.contains(&format!("`{value}` is not KEY=VALUE")),
-                "{command} {value}: {stderr}"
-            );
-        }
+        let output = eml(&["run", "--link", value, "run/ffi/libm_sqrt.em"]);
+        assert_eq!(output.status.code(), Some(2), "run {value}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(&format!("`{value}` is not KEY=VALUE")),
+            "run {value}: {stderr}"
+        );
     }
 }
 
