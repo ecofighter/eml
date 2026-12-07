@@ -222,6 +222,7 @@ impl<M: Engine> Session<M> {
             None => {
                 let Some(zero) = retired.into_iter().find(|r| r.place == Place::Worker(0)) else {
                     // factoryは`Ctx`を取ったら必ず`Retired`で返すので、ここには来ない
+                    self.lose();
                     return Err(internal("the session's heap did not come back"));
                 };
                 (false, zero.ctx, zero.marked, zero.ran, zero.shown)
@@ -320,8 +321,8 @@ impl<M: Engine> Session<M> {
     /// 表の回復の行。`exit`か続けられる誤りで終わったrunの後、根から届く物体を新しいヒープに写し、検査モードでは
     /// 新しいヒープの不変条件を確かめる。どちらも通れば、ヒープを残して`marked`を0にし、`verdict`をそのまま返す。
     /// どちらかが理由`reason`で失敗すれば、ヒープを落とす。誤りで終わったrunは`Unrecovered`を返し、`exit`で終わった
-    /// runは、ヒープを失っても終了コードを返す (docs/spec/native.mdの「セッション」、
-    /// docs/spec/object-model.mdの「回復」)。
+    /// runは、ヒープを失っても終了コードを返す。どちらも通っても、置いた失敗が残っていればヒープを落とし、誤りで
+    /// 終わったrunは`parked`の誤りを返す (docs/spec/native.mdの「セッション」、docs/spec/object-model.mdの「回復」)。
     fn recover(
         &mut self,
         mut ctx: Ctx<M>,
@@ -343,6 +344,16 @@ impl<M: Engine> Session<M> {
         // 根が`Foreign`の物体に届けば、`recover`は`Unrecoverable`を返し、下でヒープを落とす
         let recovered = unsafe { ctx.recover() }.and_then(|()| M::recovered(&mut ctx));
         match recovered {
+            // 回復は置いた失敗を消さない。残っていれば、3の行の終わりの確かめと同じく、その内部の誤りがrunの誤りに
+            // 代わってヒープを落とす (docs/spec/native.mdの「セッション」)
+            Ok(()) if ctx.take_fault().is_some() => {
+                drop(ctx);
+                self.lose();
+                match verdict {
+                    Ok(code) => Ok(code),
+                    Err(_) => Err(parked()),
+                }
+            }
             Ok(()) => {
                 self.ctx = Some(ctx);
                 self.marked = 0;
@@ -394,9 +405,14 @@ fn ended<M: Engine>(ctx: &mut Ctx<M>, host: &HostRef) -> Result<(), RuntimeError
         return Err(internal("the evidence list or a yield is left at the end"));
     }
     if ctx.take_fault().is_some() {
-        return Err(internal("a fault is left parked at the end"));
+        return Err(parked());
     }
     M::kept(ctx)
+}
+
+/// ヒープに失敗が置いたまま残っていたときの誤り。終わりの確かめと回復の後の確かめが同じものを返す。
+fn parked() -> RuntimeError {
+    internal("a fault is left parked at the end")
 }
 
 /// 閉じるときの根の手放しと、終わりの検査。
@@ -405,7 +421,8 @@ fn release<M: Engine>(ctx: &mut Ctx<M>, census: Census) -> Result<(), RuntimeErr
         // SAFETY: 根の語は`Ctx::root_set`の約束により、即値か、このヒープか付けた塊の生きている物体で、根がその参照を
         // 1つ持つ。取り出したので、`Ctx`はもうその語を持たず、参照は呼ぶ側にある。`heap_mut`の約束 (`evv`とyieldの語
         // から届く物体を手放さない) も守る。セッションが持つヒープは、作ったばかりで`evv`が空か、最後のrunの後に
-        // `ended`の`check_finished`を通ったもので、`evv`は空でyieldの状態もない
+        // `ended`の`check_finished`を通ったものか、回復が`evv`とyieldの状態を空に戻したもので、`evv`は空でyieldの
+        // 状態もない
         unsafe { ctx.heap_mut().decref(root) }.map_err(|e| fault(e.into()))?;
     }
     let host = ctx.host().clone();
