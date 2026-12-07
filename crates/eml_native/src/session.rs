@@ -26,12 +26,15 @@ impl NativeSession {
         config.main_park = None;
         NativeSession {
             heap: SessionHeap::new(&config, host.clone()),
-            machine: NativeMachine::make(&config, host, None),
+            machine: NativeMachine::for_session(&config, host),
         }
     }
 
-    /// `program`をマシンに読み込み、その読み込み時の値をセッションのヒープに作る。マシンは1回だけ読み込むので、2回目の
-    /// 呼び出しは、1回目が失敗していても`LoadError::Loaded`を返す。値を作れなければヒープを落とし、その後のrunは断られる。
+    /// `program`をマシンに追記し、新しく定義した値の読み込み時の値をセッションのヒープに作る。マシンは、すでにある名前の
+    /// ものを定義し直さず、まだない名前のものだけを足す。何も書く前に断った誤り (形の誤り、`LinkMismatch`、
+    /// `CMismatch`) の後は、マシンもヒープも元のままで、後の`extend`もできる。書き始めた後の誤りの後と、ヒープを失った
+    /// 後は、`extend`は`LoadError::Unusable`を返す。値を作れなければヒープを落とし、`LoadError::Heap`を返す
+    /// (docs/spec/lir.mdの「追記」、docs/spec/native.mdの「セッション」)。
     ///
     /// # Safety
     /// P2 (docs/spec/lir.mdの「エンジンの約束」)。
@@ -40,12 +43,16 @@ impl NativeSession {
         program: &Trusted,
         linked: &Linked,
     ) -> Result<Loaded, LoadError> {
-        let loaded = self.machine.load(program, linked)?;
+        if !self.heap.has_heap() {
+            return Err(LoadError::Unusable);
+        }
+        let loaded = self.machine.append(program, linked)?;
         let image = *self.machine.image().expect("a program is loaded");
-        // SAFETY: `image`の表はマシンの`Tables`のもので、マシンが終わるまで動かず変わらず、どの`Str`も`String`から作る。
-        // ヒープはマシンより先に落ちるので、セッションのどのrunの間も表は生きている。どのデータのslotも、moduleが値ごとに
-        // 1つ定義した8バイトにそろえた書ける語で、書くのはここの1回だけである。セッションのrunはslotを書かず、マシンの
-        // 1回のrun (`NativeMachine::run`) はセッションの外から呼べない。`&mut self`なので、書く間に動くrunはない
+        // SAFETY: `image`の表は、この追記がマシンの`Tables`に足したもので、マシンが終わるまで動かず変わらず、どの`Str`も
+        // `String`から作る。ヒープはマシンより先に落ちるので、セッションのどのrunの間も表は生きている。どのデータの
+        // slotも、この追記が値ごとに1つ新しく定義した8バイトにそろえた書ける語で、書くのはここの1回だけである。
+        // すでにある名前の値は定義し直さないので、この`Image`の行にない。セッションのrunはslotを書かず、マシンの1回の
+        // run (`NativeMachine::run`) はセッションの外から呼べない。`&mut self`なので、書く間に動くrunはない
         let attached = unsafe { self.heap.attach(&image) };
         attached.map_err(|error| LoadError::Heap(error.to_string()))?;
         Ok(loaded)

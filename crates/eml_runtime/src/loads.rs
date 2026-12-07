@@ -11,6 +11,11 @@ use crate::worker::{At, NATIVE_CODE};
 #[derive(Default)]
 pub struct Loads {
     loads: Vec<Load>,
+    /// `rest`個の引数を待つPAPのアダプタの、読み込みの添字と、その`image.paps`の行の添字。添字が`rest - 1`で、マシン全体で
+    /// 1つの表である。PAPは呼ぶ先より少ない
+    /// 引数を待つので、どの読み込みが呼ぶ先を作り、どの読み込みのコードがPAPを適用しても、要るアダプタはどれかの読み込みが
+    /// 定義した (docs/spec/native.mdの「関数の値」)。
+    paps: Vec<Option<(usize, usize)>>,
 }
 
 /// 読み込み1つの`Image`と、それを引く並べ替えた添字。どれも`push`で1回だけ作る。
@@ -18,8 +23,6 @@ struct Load {
     image: Image,
     /// `image.functions`の添字をコードのアドレスの順に並べたもの。アドレスから関数を探す冷たい道が使う。
     by_code: Vec<usize>,
-    /// `image.paps`の添字を`rest`の順に並べたもの。部分適用がアダプタを探す。
-    by_pap: Vec<usize>,
     /// `image.entries`を (アドレス, 署名の語) の組にして、アドレスの順に並べたもの。`code`の監査が、呼び出しの先をここで探す。
     by_entry: Vec<(usize, u64)>,
     /// この読み込みの`image.c`の最初の行の、マシンを通した番号。前の読み込みの行の数の和である。
@@ -52,9 +55,17 @@ impl Loads {
         let mut by_code: Vec<usize> = (0..functions.len()).collect();
         by_code.sort_by_key(|&i| functions[i].code.addr());
         // SAFETY: 呼ぶ側の約束
-        let paps = unsafe { image.paps.as_slice() };
-        let mut by_pap: Vec<usize> = (0..paps.len()).collect();
-        by_pap.sort_by_key(|&i| paps[i].rest);
+        for (row, pap) in unsafe { image.paps.as_slice() }.iter().enumerate() {
+            // 引数を待たないPAPはないので、`rest`が0の行は引かれない
+            let Some(index) = pap.rest.checked_sub(1) else {
+                continue;
+            };
+            let index = index as usize;
+            if self.paps.len() <= index {
+                self.paps.resize(index + 1, None);
+            }
+            self.paps[index] = Some((self.loads.len(), row));
+        }
         // SAFETY: 呼ぶ側の約束
         let rows = unsafe { image.entries.as_slice() };
         let mut by_entry: Vec<(usize, u64)> =
@@ -67,7 +78,6 @@ impl Loads {
         self.loads.push(Load {
             image: *image,
             by_code,
-            by_pap,
             by_entry,
             c_base,
         });
@@ -136,15 +146,9 @@ impl Loads {
 
     /// `rest`個の引数を待つPAPのアダプタのコード。
     pub(crate) fn pap(&self, rest: u32) -> Option<*const u8> {
-        self.loads.iter().find_map(|load| {
-            // SAFETY: `push`の約束
-            let paps = unsafe { load.image.paps.as_slice() };
-            let i = load
-                .by_pap
-                .binary_search_by_key(&rest, |&i| paps[i].rest)
-                .ok()?;
-            Some(paps[load.by_pap[i]].code)
-        })
+        let (load, row) = (*self.paps.get((rest as usize).checked_sub(1)?)?)?;
+        // SAFETY: `push`の約束
+        Some(unsafe { self.loads[load].image.paps.as_slice() }[row].code)
     }
 
     /// `at`での`fault`の誤り。関数の名前は、そのアドレスをコードに含む関数のもので、位置のファイルは、その関数を持つ

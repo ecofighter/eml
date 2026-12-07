@@ -405,6 +405,98 @@ mod tests {
         }
     }
 
+    /// 時計を受け継ぐことのテスト。`eml_enter`を通るので、Miriでは流さない。
+    #[cfg(not(miri))]
+    mod carried {
+        use eml_heap::{Buffering, Checked, Fast, StdHost, Word};
+        use eml_sched::driver::RunClock;
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        use super::*;
+        use crate::image::Door;
+
+        /// 何もせずに戻るthunk。
+        ///
+        /// # Safety
+        /// `eml_enter`が`Thunk`として呼ぶだけである。
+        unsafe extern "C" fn returns(
+            _ctx: *mut std::ffi::c_void,
+            _entry: *const u8,
+            _argv: *mut u64,
+        ) {
+        }
+
+        /// セッションが次のrunに渡す仮想の時計。
+        fn clock<M: Engine>(session: &Session<M>) -> Arc<AtomicU64> {
+            match &session
+                .carried
+                .as_ref()
+                .expect("the session holds its clock")
+                .clock
+            {
+                RunClock::Virtual(clock) => Arc::clone(clock),
+                other => panic!("not a virtual clock: {:?}", other.kind()),
+            }
+        }
+
+        /// 仮想の時計のセッションは、どのrunにも同じ時計を渡し、runはそれを返す。時計を進めておくと、2つのrunの後も
+        /// 同じ時計がその時刻を持つ。runごとに時計を作り直せば、別の`Arc`が0から始まる。2つのモードで、16 MiBの
+        /// 呼ぶスレッドで流す。
+        #[test]
+        fn a_session_carries_its_clock_across_runs() {
+            carries::<Checked>(true);
+            carries::<Fast>(false);
+        }
+
+        fn carries<M: Engine>(debug_heap: bool) {
+            std::thread::scope(|scope| {
+                std::thread::Builder::new()
+                    .stack_size(16 << 20)
+                    .spawn_scoped(scope, || {
+                        let host = HostRef::new(Arc::new(StdHost::new(
+                            Box::new(std::io::sink()),
+                            Box::new(std::io::sink()),
+                            std::path::PathBuf::new(),
+                            Buffering::Block,
+                        )));
+                        let config = RunConfig::default().with_debug_heap(debug_heap);
+                        let mut session = Session::<M>::new(&config, host.clone());
+                        let first = clock(&session);
+                        first.store(40, Ordering::Relaxed);
+                        let mut argv = [Word::UNIT.bits() as u64];
+                        let entrances = Entrances {
+                            main: Door {
+                                thunk: returns,
+                                code: std::ptr::null(),
+                                params: 0,
+                            },
+                            argv: argv.as_mut_ptr(),
+                            result_rc: false,
+                            root_result: None,
+                            start: None,
+                            resume: None,
+                            resume_io: None,
+                            job: None,
+                        };
+                        let loads = Loads::new();
+                        for _ in 0..2 {
+                            // SAFETY: 読み込みはなく、`main`のthunkは何もせずに戻る
+                            let ran =
+                                unsafe { session.run(&loads, &entrances, &config, host.clone()) };
+                            assert!(ran.is_ok(), "{ran:?}");
+                            let carried = clock(&session);
+                            assert!(Arc::ptr_eq(&first, &carried));
+                            assert_eq!(carried.load(Ordering::Relaxed), 40);
+                        }
+                        assert_eq!(session.close(Census::Check), Ok(()));
+                    })
+                    .expect("the calling thread starts")
+                    .join()
+                    .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+            });
+        }
+    }
+
     /// ヒープを漏らすテスト。AddressSanitizerのジョブは、`fatal::`をleakの検出を切ったstepで流す
     /// (docs/implementation/testing.mdの「`eml_runtime`の検証」)。`eml_enter`を通るので、Miriでは流さない。
     #[cfg(not(miri))]

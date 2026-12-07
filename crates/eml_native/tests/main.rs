@@ -1,6 +1,7 @@
 mod abi;
 mod abort;
 mod api;
+mod append;
 mod apply;
 mod atomic;
 mod c;

@@ -4,11 +4,14 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use cranelift_jit::JITModule;
 use cranelift_module::{Module, ModuleError};
 use eml_cabi::{CCall, Dtor, Linked};
-use eml_extern::{CFunction, CRet, Extern, ExternEffect, ExternRef, RuntimeEntry};
+use eml_extern::{
+    CFunction, CHandleId, CHandleType, CParam, CRet, Extern, ExternEffect, ExternRef, RuntimeEntry,
+};
 use eml_lir::{LirFn, OpRet, Program, Repr, Rhs, Stmt, Trusted};
 use eml_runtime::image::{
     CRow, CodeRow, DATUM_BIG_INT, DATUM_C, DATUM_EFFECT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT,
@@ -73,9 +76,16 @@ pub enum LoadError {
     /// プログラムのエフェクトの表の`Prelude.Panic`か`Prelude.IO`が、`eml$raise`が呼ぶ決まった形の操作をちょうど1つ
     /// 持たない。
     Prelude { effect: String },
-    /// セッションが、読み込み時の値を自分のヒープに作れなかった。文はその誤りである。セッションはヒープを失う
-    /// (docs/spec/native.mdの「セッション」)。
+    /// セッションが、読み込み時の値を自分のヒープに作れなかった。文はその誤りである。セッションはヒープを失い、後の
+    /// `extend`は`Unusable`を返す (docs/spec/native.mdの「セッション」)。
     Heap(String),
+    /// 前の読み込みが書き始めた後に失敗したマシンか、ヒープを失ったセッションには、もう読み込めない。
+    Unusable,
+    /// すでにある名前のCの関数かハンドルの型が、宣言、呼ぶ先、橋渡し、dtorのどれかで前と違う。何も書く前に断るので、
+    /// マシンは元のままである。
+    CMismatch(String),
+    /// すでにある名前の関数か補助の関数が、別のシグネチャか、debugビルドでは別のコードを持つ。マシンは使えなくなる。
+    CodeMismatch(String),
 }
 
 impl LoadError {
@@ -92,6 +102,9 @@ impl LoadError {
                 "the program's Prelude effects do not have their fixed shape"
             }
             LoadError::Heap(_) => "the session cannot build the load-time values",
+            LoadError::Unusable => "the machine cannot load after a failed load or a lost heap",
+            LoadError::CMismatch(_) => "a C function or handle type changed between loads",
+            LoadError::CodeMismatch(_) => "the code changed between loads",
         }
     }
 
@@ -100,13 +113,33 @@ impl LoadError {
         match self {
             LoadError::Entry { function }
             | LoadError::Start { function }
-            | LoadError::Door { function } => Some(function),
+            | LoadError::Door { function }
+            | LoadError::CMismatch(function)
+            | LoadError::CodeMismatch(function) => Some(function),
             LoadError::Loaded
             | LoadError::RegionFull
             | LoadError::Module(_)
             | LoadError::LinkMismatch
             | LoadError::Prelude { .. }
-            | LoadError::Heap(_) => None,
+            | LoadError::Heap(_)
+            | LoadError::Unusable => None,
+        }
+    }
+}
+
+impl std::fmt::Display for LoadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LoadError::CodeMismatch(name) => {
+                write!(f, "the code of `{name}` changed between loads")
+            }
+            LoadError::CMismatch(name) => {
+                write!(f, "the C declaration of `{name}` changed between loads")
+            }
+            error => match error.function() {
+                Some(function) => write!(f, "{} in `{function}`", error.what()),
+                None => f.write_str(error.what()),
+            },
         }
     }
 }
@@ -130,23 +163,45 @@ struct Function {
     /// 関数は数える語を1つ返し、runがそれを手放す。
     counted: bool,
     code: *const u8,
-    size: u32,
-    sites: Vec<SiteRow>,
 }
 
-/// 静的なクロージャのエントリのコードと、その値の待つ引数の数。下ろしはエントリのシグネチャを同じ数から決めたので、
-/// タグとシグネチャは食い違わない。
-#[derive(Clone, Copy)]
-struct Static {
+/// 読み込み1つが新しく作った値のslot1つと、その行の中身。
+struct Slot {
+    datum: Datum,
+    slot: *mut u64,
+    kind: u32,
+    bits: u64,
+    /// 関数の値のエントリのコード。ほかの値ではnullである。
     code: *const u8,
-    arity: u16,
+    /// slotがこの読み込みの関数の行の静的なクロージャなら、その行の添字。
+    row: Option<usize>,
+    /// slotがこの読み込みのCの行の番地を持つなら、その行の添字。`bits`はここで番地になる。
+    c: Option<usize>,
+    /// マスクの項目。マシンのエフェクトの番号の順である。
+    items: Vec<MaskRow>,
 }
 
-/// 読み込んだプログラムの表。`image`は`functions`、`files`、`rows`、`data`、`masks`、`paps`、`c_rows`と、各関数の`sites`と各値の
-/// 文字列の中を指す。どれも`new`の後で変わらず、`Vec`を動かしてもその要素は動かない。`data`のslotはmoduleのデータの
-/// 物を指す。
+/// 読み込み1つが新しく定義したものから作る`Image`の部品。
+struct Parts {
+    /// 新しく定義した関数の名前、コード、大きさ、位置の行。
+    functions: Vec<(String, *const u8, u32, Vec<SiteRow>)>,
+    /// このプログラムの位置のファイル。新しい関数の位置の行は、このプログラムが下ろしたので、この表を引く。
+    files: Vec<String>,
+    data: Vec<Slot>,
+    paps: Vec<PapRow>,
+    /// 新しく定義したクロージャのエントリのコードと署名。検査モードでだけ`Some`である。
+    entries: Option<Vec<(*const u8, EntrySig)>>,
+    /// 新しいCの関数の宣言と、つないだ呼び出しと、結果がハンドルならその型のdtor。
+    c: Vec<(CFunction, CCall, Option<Dtor>)>,
+    /// `Prelude.Panic`と`Prelude.IO`のマシンの番号か`NO_EFFECT`。
+    raise_effects: (u32, u32),
+}
+
+/// 読み込み1つの表。`image`は`files`、`rows`、`data`、`masks`、`paps`、`c_rows`と、各関数の位置の行と各値の文字列の中を
+/// 指す。どれも`new`の後で変わらず、`Vec`を動かしてもその要素は動かない。`data`のslotはmoduleのデータの物を指す。
 struct Tables {
-    functions: Vec<Function>,
+    _sites: Vec<Vec<SiteRow>>,
+    _names: Vec<String>,
     _files: Vec<String>,
     _file_rows: Vec<Str>,
     _rows: Vec<FnRow>,
@@ -156,28 +211,22 @@ struct Tables {
     _paps: Vec<PapRow>,
     _entries: Vec<CodeRow>,
     _c_functions: Vec<CFunction>,
-    _c_rows: Vec<CRow>,
+    c_rows: Vec<CRow>,
     image: Image,
 }
 
 impl Tables {
-    /// `data`は値ごとに、そのslotと、関数の値ならそのエントリのコードと待つ引数の数を持つ。`number`はプログラムの
-    /// エフェクトの添字をマシンの番号にする。`entries`は、クロージャのエントリごとに、そのコードと署名を持つ。検査モードで
-    /// だけ`Some`で、速いモードでは`None`である。`raise_effects`は`Prelude.Panic`と`Prelude.IO`のマシンの番号か
-    /// `NO_EFFECT`である。
-    #[expect(clippy::too_many_arguments, reason = "the parts of one loaded image")]
-    fn new(
-        functions: Vec<Function>,
-        files: Vec<String>,
-        data: Vec<(Datum, *mut u64, Static)>,
-        paps: Vec<PapRow>,
-        entries: Option<Vec<(*const u8, EntrySig)>>,
-        c: Vec<(CFunction, CCall, Option<Dtor>)>,
-        number: impl Fn(u32) -> u16,
-        raise_effects: (u32, u32),
-    ) -> Tables {
-        // `Image.entries`の行と`w:`のslotは1つの表から語を取るので、呼び出しの所と、そこが呼びうるエントリは同じ語を見る
-        let mut words = SigWords::default();
+    /// `words`はマシンの署名の語の表で、`Image.entries`の行と、どの読み込みの`w:`のslotも同じ表から語を取る。
+    fn new(parts: Parts, words: &mut SigWords) -> Tables {
+        let Parts {
+            functions,
+            files,
+            data,
+            paps,
+            entries,
+            c,
+            raise_effects,
+        } = parts;
         let entries: Vec<CodeRow> = match &entries {
             // `rest`個の引数を待つPAPのアダプタは`rest`個の引数の一様な署名を持ち、`sig_word`はその語を`rest`と書くので、
             // 鍵は要らない
@@ -209,63 +258,50 @@ impl Tables {
             })
             .collect();
         let file_rows: Vec<Str> = files.iter().map(|file| Str::new(file)).collect();
+        let (names, sites): (Vec<String>, Vec<Vec<SiteRow>>) = functions
+            .iter()
+            .map(|(name, _, _, sites)| (name.clone(), sites.clone()))
+            .unzip();
         let mut rows: Vec<FnRow> = functions
             .iter()
-            .map(|function| FnRow {
-                name: Str::new(&function.name),
-                code: function.code,
-                size: function.size,
-                sites: Slice::new(&function.sites),
+            .zip(&names)
+            .zip(&sites)
+            .map(|((&(_, code, size, _), name), sites)| FnRow {
+                name: Str::new(name),
+                code,
+                size,
+                sites: Slice::new(sites),
                 value: std::ptr::null_mut(),
             })
             .collect();
-        let masks: Vec<Vec<MaskRow>> = data
-            .iter()
-            .map(|(datum, _, _)| match datum {
-                Datum::Mask(items) => items
-                    .iter()
-                    .map(|item| MaskRow {
-                        effect: number(item.effect),
-                        keep: item.keep,
-                        skip: item.skip,
-                    })
-                    .collect(),
-                _ => Vec::new(),
-            })
-            .collect();
-        let datum_rows: Vec<DatumRow> = data
-            .iter()
-            .zip(&masks)
-            .map(|(&(ref datum, slot, Static { code, arity }), items)| {
-                let (kind, bits, text) = match datum {
-                    Datum::String(text) => (DATUM_STRING, 0, text.as_str()),
-                    Datum::BigInt(n) => (DATUM_BIG_INT, *n as u64, ""),
-                    Datum::Float(bits) => (DATUM_FLOAT, *bits, ""),
-                    Datum::EmptyMutArray => (DATUM_EMPTY_MUT_ARRAY, 0, ""),
-                    Datum::Fn(function) => {
-                        rows[function.0 as usize].value = slot;
-                        (DATUM_FN, u64::from(arity), "")
-                    }
-                    Datum::Effect(effect) => (DATUM_EFFECT, u64::from(number(*effect)), ""),
-                    Datum::Mask(_) => (DATUM_MASK, 0, ""),
-                    Datum::Sig(entry) => (DATUM_SIG, words.word(entry), ""),
-                    Datum::C(id) => (
-                        DATUM_C,
-                        (&raw const c_rows[id.0 as usize]).addr() as u64,
-                        "",
-                    ),
-                    Datum::Keep(_) => unreachable!("the loader never writes a keep datum"),
-                };
-                DatumRow {
-                    kind,
-                    bits,
-                    text: Str::new(text),
-                    code,
-                    slot,
-                    items: Slice::new(items),
-                }
-            })
-            .collect();
+        let mut masks = Vec::with_capacity(data.len());
+        let mut kept = Vec::with_capacity(data.len());
+        let mut datum_rows = Vec::with_capacity(data.len());
+        for slot in data {
+            if let Some(row) = slot.row {
+                rows[row].value = slot.slot;
+            }
+            let bits = match slot.c {
+                Some(row) => (&raw const c_rows[row]).addr() as u64,
+                None => slot.bits,
+            };
+            masks.push(slot.items);
+            kept.push((slot.datum, slot.kind, bits, slot.code, slot.slot));
+        }
+        for ((datum, kind, bits, code, slot), items) in kept.iter().zip(&masks) {
+            let text = match datum {
+                Datum::String(text) => text.as_str(),
+                _ => "",
+            };
+            datum_rows.push(DatumRow {
+                kind: *kind,
+                bits: *bits,
+                text: Str::new(text),
+                code: *code,
+                slot: *slot,
+                items: Slice::new(items),
+            });
+        }
         let image = Image {
             functions: Slice::new(&rows),
             files: Slice::new(&file_rows),
@@ -277,64 +313,136 @@ impl Tables {
             io_effect: raise_effects.1,
         };
         Tables {
-            functions,
+            _sites: sites,
+            _names: names,
             _files: files,
             _file_rows: file_rows,
             _rows: rows,
-            _data: data.into_iter().map(|(datum, _, _)| datum).collect(),
+            _data: kept.into_iter().map(|(datum, ..)| datum).collect(),
             _datum_rows: datum_rows,
             _masks: masks,
             _paps: paps,
             _entries: entries,
             _c_functions: c_functions,
-            _c_rows: c_rows,
+            c_rows,
             image,
         }
     }
 }
 
-/// プログラムのCの関数ごとの、宣言と、つないだ呼び出しと、結果がハンドルならその型のdtor。`load`が`Linked::fits`を
-/// 確かめた後で作るので、`Linked`の約束により、呼び出しは宣言の橋渡しと記号を解決した関数で、dtorは宣言のdtorである。
-fn c_rows(program: &Program, linked: &Linked) -> Vec<(CFunction, CCall, Option<Dtor>)> {
-    program
-        .c_functions
-        .iter()
-        .zip(linked.calls())
-        .map(|(function, &call)| {
-            let dtor = match function.ret {
-                CRet::Handle(handle) => linked.dtors()[handle.0 as usize],
-                _ => None,
-            };
-            (function.clone(), call, dtor)
-        })
-        .collect()
+/// Cの関数の宣言を、ハンドルの型を番号でなく名前で書いた形。ハンドルの型の番号はプログラムの表の位置で、プログラムごとに
+/// 違うので、追記はこの形で比べる (docs/spec/native.mdの「Cの関数の呼び出し」)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CDecl {
+    /// ハンドルの型の番号をどれも0にした宣言。
+    function: CFunction,
+    /// 宣言が名指すハンドルの型の名前。引数の順で、最後が結果である。
+    handles: Vec<String>,
 }
 
-/// JITのホスト。マシン1つがmodule 1つと領域1つを持ち、`load`で作り、マシンが終わるときに`close`でも`Drop`でも返す。
-/// マシンのworkerはそれを共有し、プロセス全体のmoduleはない (docs/spec/native.md の「関数の形」)。
+impl CDecl {
+    fn new(program: &Program, function: &CFunction) -> CDecl {
+        let mut handles = Vec::new();
+        let mut name = |id: CHandleId| {
+            handles.push(program.c_handles[id.0 as usize].name.clone());
+            CHandleId(0)
+        };
+        let params = function
+            .params
+            .iter()
+            .map(|&param| match param {
+                CParam::Handle(id) => CParam::Handle(name(id)),
+                param => param,
+            })
+            .collect();
+        let ret = match function.ret {
+            CRet::Handle(id) => CRet::Handle(name(id)),
+            ret => ret,
+        };
+        CDecl {
+            function: CFunction::new(
+                function.name.clone(),
+                function.symbol.clone(),
+                function.links.clone(),
+                function.pure,
+                function.blocking,
+                params,
+                ret,
+            ),
+            handles,
+        }
+    }
+}
+
+/// マシンが知っているCの関数1つ。宣言と、つないだ橋渡しと呼ぶ先と、結果のハンドルの型のdtorの番地は、後の追記が比べる。
+struct KnownC {
+    decl: CDecl,
+    bridge: usize,
+    callee: usize,
+    dtor: Option<usize>,
+    /// その関数の`Image.c`の行の番地。行は、その関数を初めて持った読み込みの表にある。
+    row: u64,
+}
+
+/// マシンが知っているハンドルの型1つ。宣言と、dtorの番地である。
+struct KnownHandle {
+    handle: CHandleType,
+    dtor: Option<usize>,
+}
+
+/// `program`のCの関数`index`の結果のハンドルの型のdtor。`linked`は`fits`を満たす。
+fn c_dtor(program: &Program, linked: &Linked, index: usize) -> Option<Dtor> {
+    match program.c_functions[index].ret {
+        CRet::Handle(handle) => linked.dtors()[handle.0 as usize],
+        _ => None,
+    }
+}
+
+/// JITのホスト。マシン1つがmodule 1つと領域1つを持ち、最初の読み込みで作り、マシンが終わるときに`close`でも`Drop`でも
+/// 返す。マシンのworkerはそれを共有し、プロセス全体のmoduleはない。追記するマシンは、読み込みごとに、まだない名前の
+/// ものだけを同じmoduleに定義し、読み込みの表を足す (docs/spec/native.md の「関数の形」、docs/spec/lir.mdの「追記」)。
 pub struct NativeMachine {
     /// このマシンの印。`Loaded`に入れ、`run`が自分の返した`Loaded`かを見分ける。
     id: u64,
     config: RunConfig,
     host: HostRef,
     keep_clif: bool,
-    /// `load`を呼んだか。マシンは1回だけ読み込む。
+    /// `load`を呼んだか。`load`は1回だけ読み込む。
     asked: bool,
     module: Option<JITModule>,
-    /// 定義かfinalizeが失敗した。その後の`finalize_definitions`は途中まで定義したmoduleをfinalizeすることになるので、
-    /// マシンはもう何も定義しない。
+    /// 書き始めた後の読み込みが失敗した。moduleと表が書きかけで残りうるので、マシンはもう何も定義せず、読み込みも
+    /// runもしない。
     spent: bool,
-    tables: Option<Tables>,
+    /// 関数の記録。名前ごとに1つで、追記はすでにある名前の添字を変えない。`Loaded`はこの添字を持つ。
+    functions: Vec<Function>,
+    by_name: HashMap<String, u32>,
+    /// マシンが定義した記号と、そのコードかデータの物の番地。
+    addresses: HashMap<String, usize>,
+    /// 定義した記号ごとの、名前で書いたCLIFのハッシュ。debugビルドの追記するマシンだけが持つ。
+    hashes: Option<HashMap<String, u64>>,
+    /// 定義した`eml$apply$<m>`の`m`の最大。どの`m`も1からこれまで定義してある。
+    applies: usize,
+    /// 定義した`eml$pap$<r>`の`r`の最大。どの`r`も1からこれまで定義してある。
+    adapters: u32,
+    /// 知っているCの関数とハンドルの型。名前で引く。
+    c_functions: HashMap<String, KnownC>,
+    c_handles: HashMap<String, KnownHandle>,
+    /// Cの関数の呼ぶ先とdtorの記号の番地。moduleの外の記号を引く関数がこれを読み、追記が新しい名前を足す。
+    c_symbols: Arc<Mutex<HashMap<String, usize>>>,
+    /// `w:`の値とエントリの行が使う署名の語。マシンに1つなので、どの読み込みの語も同じ表から取る。
+    words: SigWords,
+    /// 読み込みごとの表。足すだけで、動かさず変えない。
+    tables: Vec<Tables>,
     /// runが読む読み込みの列。`tables`の`Image`を持つ。
     loads: Loads,
-    /// マシンのエフェクトの番号を名前で引く表。`load`が`program.effects`の順に振る。
+    /// マシンのエフェクトの番号を名前で引く表。読み込みが、まだない名前に`program.effects`の順で次の番号を振る。
     /// `Image`がそれを実行系に運ぶので、生成したコードはプログラムのエフェクトの番号を持たない
     /// (docs/spec/native.mdの「エフェクト」)。
     effects: HashMap<String, u16>,
     thunks: HashMap<(Vec<Kind>, Vec<Kind>), Thunk>,
-    /// タスクの項が入る所。`DOORS`の順で、プログラムがその関数を持つときだけある。`load`が作る。
+    /// タスクの項が入る所。`DOORS`の順で、その関数を持つプログラムを初めて読み込んだときに作る。
     doors: [Option<Door>; 3],
-    /// 取られた`par`の右の子が入る所。プログラムが`par`を持つときだけある。`load`が作る。
+    /// 取られた`par`の右の子が入る所。`par`か`compute`の仕事を持つプログラムを初めて読み込んだときに作る。
     job: Option<Door>,
     clif: HashMap<String, String>,
     symbols: Vec<Symbol>,
@@ -366,11 +474,7 @@ impl NativeMachine {
         NativeMachine::make(config, host, Some(driver))
     }
 
-    pub(crate) fn make(
-        config: &RunConfig,
-        host: HostRef,
-        driver: Option<Box<dyn IoDriver>>,
-    ) -> NativeMachine {
+    fn make(config: &RunConfig, host: HostRef, driver: Option<Box<dyn IoDriver>>) -> NativeMachine {
         NativeMachine {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             config: config.clone(),
@@ -380,7 +484,17 @@ impl NativeMachine {
             asked: false,
             module: None,
             spent: false,
-            tables: None,
+            functions: Vec::new(),
+            by_name: HashMap::new(),
+            addresses: HashMap::new(),
+            hashes: None,
+            applies: 0,
+            adapters: 0,
+            c_functions: HashMap::new(),
+            c_handles: HashMap::new(),
+            c_symbols: Arc::default(),
+            words: SigWords::default(),
+            tables: Vec::new(),
             loads: Loads::new(),
             effects: HashMap::new(),
             thunks: HashMap::new(),
@@ -389,6 +503,14 @@ impl NativeMachine {
             clif: HashMap::new(),
             symbols: Vec::new(),
         }
+    }
+
+    /// セッションのマシン。debugビルドでは、定義した記号ごとにCLIFのハッシュを持ち、追記のたびにすでにある記号を
+    /// 比べる。releaseビルドはすでにある記号を下ろさない (docs/spec/lir.mdの「追記」)。
+    pub(crate) fn for_session(config: &RunConfig, host: HostRef) -> NativeMachine {
+        let mut machine = NativeMachine::make(config, host, None);
+        machine.hashes = cfg!(debug_assertions).then(HashMap::new);
+        machine
     }
 
     /// 読み込むどの関数のCLIFも`clif`のために残すマシン。
@@ -400,15 +522,28 @@ impl NativeMachine {
     }
 
     /// `program`のすべての関数をコンパイルする。マシンは1回だけ読み込むので、2回目の呼び出しは、1回目が失敗していても
-    /// `LoadError::Loaded`を返す。`load`は`program`を信頼する。その約束は`Trusted`を作った側が負う
-    /// (docs/spec/lir.mdの「エンジンの約束」)。速いモードのネイティブのコードは実行時に何も確かめず、検査モードのコードは
-    /// 監査で確かめる (docs/spec/native.mdの「関数の形」「検査モード」)。巻き戻しの表は`Trusted`のものを使う。`Trusted`は、
-    /// すでにverifierを通ったものか、P6の下で作ったものである。`linked`は
+    /// `LoadError::Loaded`を返す。追記するのは`NativeSession::extend`だけである。`load`は`program`を信頼する。その約束は
+    /// `Trusted`を作った側が負う (docs/spec/lir.mdの「エンジンの約束」)。速いモードのネイティブのコードは実行時に何も
+    /// 確かめず、検査モードのコードは監査で確かめる (docs/spec/native.mdの「関数の形」「検査モード」)。巻き戻しの表は
+    /// `Trusted`のものを使う。`Trusted`は、すでにverifierを通ったものか、P6の下で作ったものである。`linked`は
     /// プログラムのCの関数をつないだ結果で、その宣言がプログラムの表と違えば、何も作らずに`LoadError::LinkMismatch`を返す。
     pub fn load(&mut self, program: &Trusted, linked: &Linked) -> Result<Loaded, LoadError> {
-        let checked = self.checked();
         if std::mem::replace(&mut self.asked, true) {
             return Err(LoadError::Loaded);
+        }
+        self.append(program, linked)
+    }
+
+    /// `program`のうち、マシンがまだ定義していない名前のものを定義し、新しく定義したものの表を読み込みの列に足す。
+    /// 何かを書く前に、形と、知っている名前のCの関数とハンドルの型を確かめる。そこで断れば、マシンは元のままで、後の
+    /// 追記もできる。書き始めた後の誤りはマシンを使えなくする (docs/spec/lir.mdの「追記」)。
+    pub(crate) fn append(
+        &mut self,
+        program: &Trusted,
+        linked: &Linked,
+    ) -> Result<Loaded, LoadError> {
+        if self.spent {
+            return Err(LoadError::Unusable);
         }
         prelude_shape(program)?;
         if !linked.fits(&program.c_functions, &program.c_handles) {
@@ -435,66 +570,160 @@ impl NativeMachine {
                 function: program.functions[function.0].name.clone(),
             });
         }
-        // `Door`のthunkはプログラムの関数と同じ1回のfinalizeで作る。種類の並びが同じ`Door`は1つのthunkを使う
-        let mut door_kinds: Vec<(Vec<Kind>, Vec<Kind>)> = Vec::new();
-        for &(index, _) in doors.iter().flatten() {
-            let function = &program.functions[index];
-            let kinds = (lower::params(function), lower::rets(function));
-            if !door_kinds.contains(&kinds) {
-                door_kinds.push(kinds);
+        self.compare_c(program, linked)?;
+        if self.module.is_none() {
+            self.module = Some(self.module_for(self.checked())?);
+        }
+        let written = self.write(program, linked, doors);
+        if written.is_err() {
+            self.spent = true;
+        }
+        written
+    }
+
+    /// 知っている名前のCの関数とハンドルの型を、宣言、橋渡し、呼ぶ先、dtorの値ごとに比べる。どのビルドでも、何かを
+    /// 書く前に比べる。生成したコードはCの関数を記号の名前だけで名指し、記号は最初の呼ぶ先に解決したままなので、
+    /// 違えば後の読み込みのコードが別の宣言で呼ぶことになる (docs/spec/native.mdの「Cの関数の呼び出し」)。
+    fn compare_c(&self, program: &Program, linked: &Linked) -> Result<(), LoadError> {
+        // ハンドルの型を先に比べる。ハンドルを返す関数はその型のdtorも持つので、型が変われば関数も違って見えるが、
+        // 誤りは変わった型を名指す
+        for (handle, dtor) in program.c_handles.iter().zip(linked.dtors()) {
+            let Some(known) = self.c_handles.get(&handle.name) else {
+                continue;
+            };
+            if known.handle != *handle || known.dtor != dtor.map(|dtor| dtor as usize) {
+                return Err(LoadError::CMismatch(handle.name.clone()));
             }
         }
-        // 仕事の項は、`par`の右の子と`compute`の仕事の閉包に入る (docs/spec/native.mdの「`Image`」)
-        let jobs = program.forks() || submits_jobs(program);
+        for (index, (function, call)) in program.c_functions.iter().zip(linked.calls()).enumerate()
+        {
+            let Some(known) = self.c_functions.get(&function.name) else {
+                continue;
+            };
+            let dtor = c_dtor(program, linked, index).map(|dtor| dtor as usize);
+            if known.decl != CDecl::new(program, function)
+                || known.bridge != call.bridge as usize
+                || known.callee != call.callee.addr()
+                || known.dtor != dtor
+            {
+                return Err(LoadError::CMismatch(function.name.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    /// マシンのmodule。moduleの外の記号は、Cの関数の表、モードのエントリの表、既定の`dlsym`の順に引く。ビルダーは後から
+    /// 渡した引く関数を先に試す。Cの記号は`builder.symbol`で登録せず、追記が足していく表を1つの関数で引く。ビルダーの
+    /// 表はmoduleを作った後に足せないためである (docs/spec/native.mdの「Cの関数の呼び出し」)。
+    fn module_for(&self, checked: bool) -> Result<JITModule, LoadError> {
+        let mut builder = jit_builder().map_err(|error| LoadError::Module(error.to_string()))?;
+        builder.symbol_lookup_fn(if checked {
+            Box::new(entry_address::<Checked>)
+        } else {
+            Box::new(entry_address::<Fast>)
+        });
+        let symbols = Arc::clone(&self.c_symbols);
+        builder.symbol_lookup_fn(Box::new(move |name| {
+            let symbols = symbols.lock().unwrap_or_else(PoisonError::into_inner);
+            symbols
+                .get(name)
+                .map(|&address| std::ptr::with_exposed_provenance(address))
+        }));
+        Ok(JITModule::new(builder))
+    }
+
+    /// 追記の書く段。ここからの誤りはマシンを使えなくする。
+    fn write(
+        &mut self,
+        program: &Trusted,
+        linked: &Linked,
+        doors: [Option<(usize, bool)>; 3],
+    ) -> Result<Loaded, LoadError> {
+        let checked = self.checked();
         for effect in &program.effects {
             let next = self.effects.len();
             self.effects
                 .entry(effect.name.clone())
                 .or_insert_with(|| effect_number(next));
         }
-        let mut builder = jit_builder().map_err(|error| LoadError::Module(error.to_string()))?;
-        // ビルダーは後から渡した引く関数を先に試すので、エントリの名前は`dlsym`より先にマシンのモードの表で引く
-        builder.symbol_lookup_fn(if checked {
-            Box::new(entry_address::<Checked>)
-        } else {
-            Box::new(entry_address::<Fast>)
-        });
         // `fits`が成り立ったので、`Linked`の約束により、どの呼ぶ先もそのCの関数の宣言の記号を解決した関数で、どのdtorも
-        // そのハンドルの型の宣言のdtorである。生成したコードは、それらを記号の名前でだけ名指す
-        // (docs/spec/native.md の「Cの関数の呼び出し」)
-        for (function, call) in program.c_functions.iter().zip(linked.calls()) {
-            builder.symbol(names::c_function(&function.name), call.callee.cast());
-        }
-        for (handle, dtor) in program.c_handles.iter().zip(linked.dtors()) {
-            if let &Some(dtor) = dtor {
-                builder.symbol(names::c_dtor(&handle.name), dtor as *const u8);
+        // そのハンドルの型の宣言のdtorである。知っている名前は`compare_c`が同じ値と確かめた。生成したコードは、それらを
+        // 記号の名前でだけ名指す (docs/spec/native.md の「Cの関数の呼び出し」)
+        let fresh_c: Vec<bool> = program
+            .c_functions
+            .iter()
+            .map(|function| !self.c_functions.contains_key(&function.name))
+            .collect();
+        {
+            let mut symbols = self
+                .c_symbols
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            for (function, call) in program.c_functions.iter().zip(linked.calls()) {
+                symbols
+                    .entry(names::c_function(&function.name))
+                    .or_insert_with(|| call.callee.expose_provenance());
+            }
+            for (handle, dtor) in program.c_handles.iter().zip(linked.dtors()) {
+                if let &Some(dtor) = dtor {
+                    symbols
+                        .entry(names::c_dtor(&handle.name))
+                        .or_insert_with(|| (dtor as *const u8).expose_provenance());
+                }
             }
         }
-        let module = self.module.insert(JITModule::new(builder));
-        let lowering = lower::Lowering { checked };
-        let defined =
-            lower::program(module, program, self.keep_clif, lowering).and_then(|defined| {
-                let thunks = door_kinds
-                    .iter()
-                    .map(|(params, rets)| {
-                        let name = names::thunk(params, rets);
-                        define_thunk(module, &name, params, rets).map(|thunk| (name, thunk))
-                    })
-                    .collect::<Built<Vec<_>>>()?;
-                let job = match jobs {
-                    true => Some(define_job_thunk(module, names::JOB_THUNK)?),
-                    false => None,
-                };
-                module.finalize_definitions()?;
-                Ok((defined, thunks, job))
-            });
-        let (lowered, thunks, job) = match defined {
-            Ok(lowered) => lowered,
-            Err(error) => {
-                self.spent = true;
-                return Err(module_error(*error));
+        // `Door`のthunkはプログラムの関数と同じ1回のfinalizeで作る。種類の並びが同じ`Door`は1つのthunkを使う
+        let mut door_kinds: Vec<(Vec<Kind>, Vec<Kind>)> = Vec::new();
+        for (slot, door) in self.doors.iter().zip(&doors) {
+            if let (None, Some((index, _))) = (slot, door) {
+                let function = &program.functions[*index];
+                let kinds = (lower::params(function), lower::rets(function));
+                if !self.thunks.contains_key(&kinds) && !door_kinds.contains(&kinds) {
+                    door_kinds.push(kinds);
+                }
             }
+        }
+        // 仕事の項は、`par`の右の子と`compute`の仕事の閉包に入る (docs/spec/native.mdの「`Image`」)
+        let jobs = self.job.is_none() && (program.forks() || submits_jobs(program));
+        let module = self
+            .module
+            .as_mut()
+            .expect("the module is made before writing");
+        let addresses = &self.addresses;
+        let defined = |symbol: &str| addresses.contains_key(symbol);
+        let known = lower::Known {
+            defined: &defined,
+            hashes: self.hashes.as_ref(),
+            applies: self.applies,
+            adapters: self.adapters,
         };
+        let lowering = lower::Lowering { checked };
+        let lowered = lower::program(module, program, &known, self.keep_clif, lowering).map_err(
+            |failure| match failure {
+                lower::Failure::Module(error) => module_error(*error),
+                lower::Failure::Mismatch(name) => LoadError::CodeMismatch(name),
+            },
+        )?;
+        let defined = (|| {
+            let thunks = door_kinds
+                .iter()
+                .map(|(params, rets)| {
+                    let name = names::thunk(params, rets);
+                    define_thunk(module, &name, params, rets).map(|thunk| (name, thunk))
+                })
+                .collect::<Built<Vec<_>>>()?;
+            let job = match jobs {
+                true => Some(define_job_thunk(module, names::JOB_THUNK)?),
+                false => None,
+            };
+            module.finalize_definitions()?;
+            Ok((thunks, job))
+        })();
+        let (thunks, job) = defined.map_err(|error: Box<ModuleError>| module_error(*error))?;
+        let module = self
+            .module
+            .as_ref()
+            .expect("the module is made before writing");
         for ((params, rets), (name, (id, size))) in door_kinds.into_iter().zip(thunks) {
             let address = module.get_finalized_function(id);
             self.symbols.push(Symbol {
@@ -516,112 +745,116 @@ impl NativeMachine {
             // SAFETY: `define_job_thunk`が定義し、moduleはfinalizeしてある
             unsafe { thunk_at(address) }
         });
-        if let Some(clif) = lowered.raise.clif {
-            self.clif.insert(names::RAISE.to_string(), clif);
+        if let Some(hashes) = &mut self.hashes {
+            hashes.extend(lowered.hashes);
         }
-        self.symbols.push(Symbol {
-            name: names::RAISE.to_string(),
-            address: module.get_finalized_function(lowered.raise.id),
-            size: lowered.raise.size,
-        });
-        let mut functions = Vec::with_capacity(lowered.functions.len());
-        for (function, defined) in program.functions.iter().zip(lowered.functions) {
+        // 新しく定義した記号。名前、`clif`の鍵、CLIF、番地、大きさである
+        let mut new: Vec<(String, String, Option<String>, *const u8, u32)> = Vec::new();
+        if let Some(raise) = lowered.raise {
+            let name = names::RAISE.to_string();
+            let address = module.get_finalized_function(raise.id);
+            new.push((name.clone(), name, raise.clif, address, raise.size));
+        }
+        // プログラムの関数の`FnIdx`ごとの、この読み込みの関数の行の添字。すでにある関数は行を持たない
+        let mut fn_rows: Vec<Option<usize>> = vec![None; program.functions.len()];
+        let mut functions = Vec::new();
+        for (index, (function, lowered)) in
+            program.functions.iter().zip(lowered.functions).enumerate()
+        {
+            let Some(defined) = lowered else {
+                continue;
+            };
             let code = module.get_finalized_function(defined.id);
-            let name = names::function(&function.name);
-            if let Some(clif) = defined.clif {
-                self.clif.insert(function.name.clone(), clif);
-            }
-            self.symbols.push(Symbol {
-                name,
-                address: code,
-                size: defined.size,
-            });
+            new.push((
+                names::function(&function.name),
+                function.name.clone(),
+                defined.clif,
+                code,
+                defined.size,
+            ));
             let scalar = |&var: &eml_lir::VarId| {
                 matches!(function.repr(var), Repr::Int | Repr::Float | Repr::Enum)
             };
-            functions.push(Function {
+            self.by_name
+                .insert(function.name.clone(), self.functions.len() as u32);
+            self.functions.push(Function {
                 name: function.name.clone(),
                 params: lower::params(function),
                 rets: lower::rets(function),
                 scalar_params: function.params().iter().all(scalar),
                 counted: matches!(&function.rets[..], [(repr, _)] if repr.is_rc()),
                 code,
-                size: defined.size,
-                sites: defined.sites,
             });
+            fn_rows[index] = Some(functions.len());
+            functions.push((function.name.clone(), code, defined.size, defined.sites));
         }
-        let mut statics = HashMap::with_capacity(lowered.closures.len());
         let mut entries = Vec::new();
-        for (closure, arity, sig, defined) in lowered.closures {
+        for (closure, _, sig, defined) in lowered.closures {
             let code = module.get_finalized_function(defined.id);
             if let Some(sig) = sig {
                 entries.push((code, sig));
             }
             let name =
                 names::closure_entry(closure.captures, &program.function(closure.function).name);
-            if let Some(clif) = defined.clif {
-                self.clif.insert(name.clone(), clif);
-            }
-            self.symbols.push(Symbol {
-                name,
-                address: code,
-                size: defined.size,
-            });
-            if closure.captures == 0 {
-                statics.insert(closure.function, Static { code, arity });
-            }
+            new.push((name.clone(), name, defined.clif, code, defined.size));
         }
-        // `job`の`Door`の`code`は`eml$apply$1`で、どのプログラムも持つ。`par`の右の子も`compute`の仕事も、`()`を1つ待つ
-        // 閉包である
-        let apply_one = module.get_finalized_function(lowered.applies[0].id);
-        self.job = job.map(|thunk| Door {
-            thunk,
-            code: apply_one,
-            params: 1,
-        });
-        for (index, defined) in lowered.applies.into_iter().enumerate() {
-            if let Some(clif) = defined.clif {
-                self.clif.insert(names::apply(index + 1), clif);
-            }
-            self.symbols.push(Symbol {
-                name: names::apply(index + 1),
-                address: module.get_finalized_function(defined.id),
-                size: defined.size,
-            });
+        for (args, defined) in lowered.applies {
+            let name = names::apply(args);
+            let address = module.get_finalized_function(defined.id);
+            new.push((name.clone(), name, defined.clif, address, defined.size));
         }
         let mut paps = Vec::with_capacity(lowered.paps.len());
         for (rest, defined) in lowered.paps {
             let code = module.get_finalized_function(defined.id);
-            if let Some(clif) = defined.clif {
-                self.clif.insert(names::pap(rest), clif);
-            }
-            self.symbols.push(Symbol {
-                name: names::pap(rest),
-                address: code,
-                size: defined.size,
-            });
+            let name = names::pap(rest);
+            new.push((name.clone(), name, defined.clif, code, defined.size));
             paps.push(PapRow { rest, code });
         }
-        // どの値のslotも、moduleが定義した8バイトの書けるデータの物で、領域とともにマシンが終わるまで生きる
-        let data = lowered
-            .data
+        // どの値のslotも、moduleが定義した8バイトの書けるデータの物で、領域とともにマシンが終わるまで生きる。`keep`の
+        // バイトの物はslotを持たないが、その記号も定義した名前に入れ、後の追記が定義し直さないようにする
+        let mut data: Vec<(Datum, *mut u64)> = Vec::new();
+        for (datum, id) in lowered.data {
+            let (slot, _) = module.get_finalized_data(id);
+            if datum.loaded() {
+                data.push((datum, slot.cast_mut().cast::<u64>()));
+            } else {
+                self.addresses.insert(datum.symbol(program), slot.addr());
+            }
+        }
+        for (name, key, clif, address, size) in new {
+            self.addresses.insert(name.clone(), address.addr());
+            if let Some(clif) = clif {
+                self.clif.insert(key, clif);
+            }
+            self.symbols.push(Symbol {
+                name,
+                address,
+                size,
+            });
+        }
+        self.applies = self.applies.max(lowered.largest_apply);
+        self.adapters = self
+            .adapters
+            .max(u32::from(lowered.largest_arity.saturating_sub(1)));
+        // 新しいCの関数は、この読み込みの`Image.c`の行を持つ
+        let mut c = Vec::new();
+        let mut c_rows: Vec<Option<usize>> = vec![None; program.c_functions.len()];
+        for (index, (function, &call)) in program.c_functions.iter().zip(linked.calls()).enumerate()
+        {
+            if fresh_c[index] {
+                c_rows[index] = Some(c.len());
+                c.push((function.clone(), call, c_dtor(program, linked, index)));
+            }
+        }
+        let slots: Vec<Slot> = data
             .into_iter()
-            .map(|(datum, id)| {
-                let (slot, _) = module.get_finalized_data(id);
-                let fn_value = match datum {
-                    Datum::Fn(function) => statics[&function],
-                    _ => Static {
-                        code: std::ptr::null(),
-                        arity: 0,
-                    },
-                };
-                (datum, slot.cast_mut().cast::<u64>(), fn_value)
+            .map(|(datum, slot)| {
+                self.addresses.insert(datum.symbol(program), slot.addr());
+                self.slot(program, datum, slot, &fn_rows, &c_rows)
             })
             .collect();
-        let effects = &self.effects;
-        let number = |effect: u32| effects[&program.effects[effect as usize].name];
         let machine_number = |effect: ExternEffect| {
-            effects
+            self.effects
                 .get(effect.row().name)
                 .map_or(NO_EFFECT, |&number| u32::from(number))
         };
@@ -629,36 +862,139 @@ impl NativeMachine {
             machine_number(ExternEffect::Panic),
             machine_number(ExternEffect::Io),
         );
-        // `Door`の`code`は、`DOORS`の関数をコンパイルしたもので、そのthunkは上で作った、関数の種類の並びのものである
-        self.doors = doors.map(|door| {
-            door.map(|(index, _)| {
-                let function = &functions[index];
-                Door {
-                    thunk: self.thunks[&(function.params.clone(), function.rets.clone())],
-                    code: function.code,
-                    params: function.params.len() as u32,
-                }
-            })
-        });
-        self.tables = Some(Tables::new(
+        let parts = Parts {
             functions,
-            program.files.clone(),
-            data,
+            files: program.files.clone(),
+            data: slots,
             paps,
-            checked.then_some(entries),
-            c_rows(program, linked),
-            number,
+            entries: checked.then_some(entries),
+            c,
             raise_effects,
-        ));
-        let image = &self.tables.as_ref().expect("the tables are built").image;
+        };
+        let tables = Tables::new(parts, &mut self.words);
+        for (index, function) in program.c_functions.iter().enumerate() {
+            let Some(row) = c_rows[index] else {
+                continue;
+            };
+            let call = linked.calls()[index];
+            self.c_functions.insert(
+                function.name.clone(),
+                KnownC {
+                    decl: CDecl::new(program, function),
+                    bridge: call.bridge as usize,
+                    callee: call.callee.addr(),
+                    dtor: c_dtor(program, linked, index).map(|dtor| dtor as usize),
+                    row: (&raw const tables.c_rows[row]).addr() as u64,
+                },
+            );
+        }
+        for (handle, dtor) in program.c_handles.iter().zip(linked.dtors()) {
+            self.c_handles
+                .entry(handle.name.clone())
+                .or_insert_with(|| KnownHandle {
+                    handle: handle.clone(),
+                    dtor: dtor.map(|dtor| dtor as usize),
+                });
+        }
+        self.tables.push(tables);
+        let image = &self.tables.last().expect("the tables are pushed").image;
         // SAFETY: `image`の表は`self.tables`のもので、マシンが終わるまで動かず変わらない。`loads`もマシンとともに終わる。
         // どの`Str`も`String`から作る
         unsafe { self.loads.push(image) };
+        // `job`の`Door`の`code`は`eml$apply$1`で、最初の追記が定義し、マシンが終わるまである。`par`の右の子も`compute`の
+        // 仕事も、`()`を1つ待つ閉包である
+        if let Some(thunk) = job {
+            self.job = Some(Door {
+                thunk,
+                code: std::ptr::with_exposed_provenance(self.addresses[&names::apply(1)]),
+                params: 1,
+            });
+        }
+        // `Door`の`code`は、`DOORS`の関数をコンパイルしたもので、そのthunkは上で作った、関数の種類の並びのものである
+        for (slot, door) in self.doors.iter_mut().zip(doors) {
+            if let (None, Some((index, _))) = (&slot, door) {
+                let function =
+                    &self.functions[self.by_name[&program.functions[index].name] as usize];
+                *slot = Some(Door {
+                    thunk: self.thunks[&(function.params.clone(), function.rets.clone())],
+                    code: function.code,
+                    params: function.params.len() as u32,
+                });
+            }
+        }
+        let index = |function: eml_lir::FnIdx| self.by_name[&program.function(function).name];
         Ok(Loaded {
             machine: self.id,
-            entry: program.entry.0,
-            root: program.root.map(|root| root.0),
+            entry: index(program.entry),
+            root: program.root.map(index),
         })
+    }
+
+    /// この読み込みが新しく作った値`datum`のslotの行。`fn_rows`と`c_rows`は、プログラムの関数とCの関数ごとの、この
+    /// 読み込みの行の添字である。
+    fn slot(
+        &mut self,
+        program: &Program,
+        datum: Datum,
+        slot: *mut u64,
+        fn_rows: &[Option<usize>],
+        c_rows: &[Option<usize>],
+    ) -> Slot {
+        let number = |effect: u32| self.effects[&program.effects[effect as usize].name];
+        let mut row = Slot {
+            datum: Datum::EmptyMutArray,
+            slot,
+            kind: DATUM_EMPTY_MUT_ARRAY,
+            bits: 0,
+            code: std::ptr::null(),
+            row: None,
+            c: None,
+            items: Vec::new(),
+        };
+        match &datum {
+            Datum::String(_) => row.kind = DATUM_STRING,
+            Datum::BigInt(n) => (row.kind, row.bits) = (DATUM_BIG_INT, *n as u64),
+            Datum::Float(bits) => (row.kind, row.bits) = (DATUM_FLOAT, *bits),
+            Datum::EmptyMutArray => {}
+            Datum::Fn(function) => {
+                // 静的なクロージャのエントリ`c0:<f>`は、値と同じ下ろしか、前の追記が定義した
+                row.row = fn_rows[function.0 as usize];
+                let function = program.function(*function);
+                let entry = names::closure_entry(0, &function.name);
+                row.kind = DATUM_FN;
+                row.bits = u64::from(lower::value_arity(function));
+                row.code = std::ptr::with_exposed_provenance(self.addresses[&entry]);
+            }
+            Datum::Effect(effect) => {
+                (row.kind, row.bits) = (DATUM_EFFECT, u64::from(number(*effect)));
+            }
+            Datum::Mask(items) => {
+                row.kind = DATUM_MASK;
+                // 行はマシンのエフェクトの番号の昇順で、項目を1つの単位として動かす。並べ替えは安定である
+                row.items = items
+                    .iter()
+                    .map(|item| MaskRow {
+                        effect: number(item.effect),
+                        keep: item.keep,
+                        skip: item.skip,
+                    })
+                    .collect();
+                row.items.sort_by_key(|item| item.effect);
+            }
+            Datum::Sig(entry) => (row.kind, row.bits) = (DATUM_SIG, self.words.word(entry)),
+            Datum::C(id) => {
+                row.kind = DATUM_C;
+                match c_rows[id.0 as usize] {
+                    Some(local) => row.c = Some(local),
+                    None => {
+                        row.bits = self.c_functions[&program.c_functions[id.0 as usize].name].row
+                    }
+                }
+            }
+            Datum::Keep(_) => unreachable!("the loader never writes a keep datum"),
+        }
+        row.datum = datum;
+        row
     }
 
     /// 読み込んだプログラムを実行する。始めの関数があればそれを引数なしで呼び、その結果を入口に渡す。
@@ -681,7 +1017,15 @@ impl NativeMachine {
     /// 根の項を呼ぶ準備をする。入る関数のthunkを定義し、根の項の`Door`と`argv`の語の数と、結果を数えるかどうかを返す。
     /// 始めの関数があれば`main`はそれで、`root_result`は入口である。どの`Door`の`params`も関数の仮引数の数で、数が
     /// runの渡すものと合わなければ、runがどのコードにも入る前に断る (docs/spec/lir.mdの「エンジンの約束」のR-17)。
+    /// 書く段で失敗したマシンは、どの`Loaded`も断る。
     pub(crate) fn prepare(&mut self, loaded: Loaded) -> Result<Prepared, RuntimeError> {
+        if self.spent {
+            // 書きかけのmoduleと表のコードには入らない (docs/spec/lir.mdの「追記」)
+            return Err(internal(
+                "<native code>",
+                "the machine failed in an earlier load",
+            ));
+        }
         if loaded.machine != self.id {
             // ほかのマシンの添字は、このマシンのどの関数も指しうる。その関数は、入口でないので`evv`に要る証拠がない
             // まま動く (docs/spec/native.mdの「関数の形」)
@@ -709,8 +1053,7 @@ impl NativeMachine {
 
     /// 根の項で入る関数`index`の`Door`。thunkは関数の種類の並びのものである。
     fn door_of(&mut self, index: u32) -> Result<RootDoor, RuntimeError> {
-        let tables = self.tables.as_ref().expect("a program is loaded");
-        let function = &tables.functions[index as usize];
+        let function = &self.functions[index as usize];
         let (name, params, rets, code, counted) = (
             function.name.clone(),
             function.params.clone(),
@@ -832,17 +1175,17 @@ impl NativeMachine {
         &self.symbols
     }
 
-    /// 読み込んだプログラムの`Image`。
+    /// 最後に読み込んだプログラムの`Image`。
     #[doc(hidden)]
     pub fn image(&self) -> Option<&Image> {
-        self.tables.as_ref().map(|tables| &tables.image)
+        self.tables.last().map(|tables| &tables.image)
     }
 
     /// 読み込んだmoduleのどのデータの物についても、記号の名前、番地、moduleがそれを書ける物として宣言したか。テストが、
     /// `keep`のバイトの物の置き場所と共有を確かめるためにある。
     #[doc(hidden)]
     pub fn data_symbols(&self) -> Vec<(String, *const u8, bool)> {
-        let (Some(_), Some(module)) = (&self.tables, &self.module) else {
+        let Some(module) = self.module.as_ref().filter(|_| !self.tables.is_empty()) else {
             return Vec::new();
         };
         module
@@ -863,13 +1206,11 @@ impl NativeMachine {
 
     /// 読み込んだ関数`name`。読み込んでいない名前ではpanicする。
     fn function(&self, name: &str) -> &Function {
-        self.tables
-            .as_ref()
-            .expect("a program is loaded")
-            .functions
-            .iter()
-            .find(|function| function.name == name)
-            .unwrap_or_else(|| panic!("no function `{name}` is loaded"))
+        let index = self
+            .by_name
+            .get(name)
+            .unwrap_or_else(|| panic!("no function `{name}` is loaded"));
+        &self.functions[*index as usize]
     }
 
     /// 種類の並び`params -> rets`のthunk。初めて要るときに定義するので、runのコードは使うthunkだけを持つ。
@@ -1201,7 +1542,7 @@ fn supported(function: &str) -> Result<(), RuntimeError> {
     }
 }
 
-fn internal(function: &str, what: &'static str) -> RuntimeError {
+pub(crate) fn internal(function: &str, what: &'static str) -> RuntimeError {
     RuntimeError::Fault {
         fault: RunFault::Internal(what),
         function: function.to_string(),

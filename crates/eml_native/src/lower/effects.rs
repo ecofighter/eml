@@ -125,7 +125,15 @@ impl<M: Module> FnLower<'_, '_, M> {
                     "`{}` masks no evidence",
                     self.function.name
                 );
-                let address = self.datum_address(Datum::Mask(items.clone()));
+                // 同じ名前の項目が2つあれば前の項目を使うので、並べ替えは安定でなければならない
+                let mut sorted = items.clone();
+                let effects = &self.callees.program.effects;
+                sorted.sort_by(|a, b| {
+                    effects[a.effect as usize]
+                        .name
+                        .cmp(&effects[b.effect as usize].name)
+                });
+                let address = self.datum_address(Datum::Mask(sorted));
                 (0, vec![address, constant(self, items.len())])
             }
             &Prim::RootGet(root) | &Prim::RootSet(root) => (0, vec![constant(self, root as usize)]),

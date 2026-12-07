@@ -31,7 +31,8 @@ pub enum Datum {
     /// エフェクトのマシンの番号。値は`Program.effects`でのエフェクトの添字を持ち、slotはそのマシンの番号を持つ
     /// (docs/spec/native.mdの「エフェクト」)。
     Effect(u32),
-    /// `evv_mask`の項目。LIRの順で、エフェクトは`Program.effects`の添字である。
+    /// `evv_mask`の項目。エフェクトの名前の順に並べ、エフェクトは`Program.effects`の添字である。項目の順はLIRに書いた順にも
+    /// プログラムのエフェクトの添字にもよらないので、記号の名前は中身だけで決まる (docs/spec/native.mdの「エフェクト」)。
     Mask(Vec<MaskItem>),
     /// `sig_word`が書けないエントリの署名に、ホストが与える語 (docs/spec/native.mdの「`Image`」)。
     Sig(EntrySig),
@@ -70,7 +71,7 @@ impl Datum {
     }
 
     /// ローダーが値を書く物か。`keep`のバイトだけは、moduleが中身を定義し、ローダーは書かない。
-    fn loaded(&self) -> bool {
+    pub fn loaded(&self) -> bool {
         !matches!(self, Datum::Keep(_))
     }
 }
@@ -121,10 +122,22 @@ impl Data {
         id
     }
 
-    /// 宣言したどの記号も、8バイトにそろえた、そのバイト数の物として定義する。読み込み時の値は0で埋め、`keep`のバイトは
-    /// 中身を0を足したバイトで書く。ローダーが書く読み込み時の値と、その記号を返す。
-    pub fn define<M: Module>(self, module: &mut M) -> Built<Vec<(Datum, DataId)>> {
-        for (datum, id) in &self.declared {
+    /// 宣言した記号のうちマシンがまだ定義していないものを、8バイトにそろえた、そのバイト数の物として定義する。読み込み時の
+    /// 値は0で埋め、`keep`のバイトは中身を0を足したバイトで書く。新しく定義した物と、その記号を返す。
+    /// すでにある記号の物は前の追記が定義して値を書いたので、名前と中身が同じこの値はそれを使う (docs/spec/native.mdの
+    /// 「値と定数」)。
+    pub fn define<M: Module>(
+        self,
+        module: &mut M,
+        program: &Program,
+        defined: &dyn Fn(&str) -> bool,
+    ) -> Built<Vec<(Datum, DataId)>> {
+        let fresh: Vec<(Datum, DataId)> = self
+            .declared
+            .into_iter()
+            .filter(|(datum, _)| !defined(&datum.symbol(program)))
+            .collect();
+        for (datum, id) in &fresh {
             let mut description = DataDescription::new();
             match datum {
                 Datum::Keep(keep) => {
@@ -139,11 +152,7 @@ impl Data {
             description.set_align(8);
             module.define_data(*id, &description)?;
         }
-        Ok(self
-            .declared
-            .into_iter()
-            .filter(|(datum, _)| datum.loaded())
-            .collect())
+        Ok(fresh)
     }
 }
 

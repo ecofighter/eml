@@ -19,20 +19,21 @@ mod unwind;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use cranelift_codegen::Context;
 use cranelift_codegen::ir::{
     ExternalName, Function, GlobalValueData, Signature, UserExternalNameRef, UserFuncName,
 };
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
-use cranelift_module::{DataId, FuncId, Linkage, Module};
+use cranelift_module::{DataId, FuncId, Linkage, Module, ModuleError};
 use eml_lir::{FnIdx, LirFn, Program, Repr, Trusted};
 use eml_runtime::Kind;
 use eml_runtime::image::SiteRow;
 
 use self::apply::{ClosureEntries, ClosureEntry};
 use self::consts::{Data, Datum};
-use crate::abi::{self, Built, EntrySig, Import, declare_import, tail_signature};
+use crate::abi::{self, EntrySig, Import, declare_import, tail_signature};
 
 pub struct Defined {
     pub id: FuncId,
@@ -43,19 +44,26 @@ pub struct Defined {
     pub sites: Vec<SiteRow>,
 }
 
-/// moduleが定義したもの。プログラムの関数は`Program.functions`の順で、読み込み時の値は最初に使った順である。
+/// moduleが新しく定義したもの。プログラムの関数は`Program.functions`の順で、マシンがすでに定義した関数は`None`である。
+/// 読み込み時の値は最初に使った順である。
 pub struct Lowered {
-    pub functions: Vec<Defined>,
-    pub raise: Defined,
+    pub functions: Vec<Option<Defined>>,
+    pub raise: Option<Defined>,
     /// クロージャのエントリ`c<k>:<f>`と、その値の待つ引数の数と、エントリの署名 (`abi::EntrySig`。検査モードの下ろし方で
     /// だけ作る。語はホストが読み込みのときに決める)。最初に使った順である。
     pub closures: Vec<(ClosureEntry, u16, Option<EntrySig>, Defined)>,
-    /// `eml$apply$<m>`。添字が`m - 1`である。
-    pub applies: Vec<Defined>,
+    /// `eml$apply$<m>`と、その`m`。
+    pub applies: Vec<(usize, Defined)>,
     /// PAPのアダプタ`eml$pap$<r>`と、その`r`。
     pub paps: Vec<(u32, Defined)>,
-    /// ローダーが書く読み込み時の値。`keep`のバイトの物は入らない。
+    /// 新しく定義したデータの物。ローダーが書く読み込み時の値と、`keep`のバイトの物である。
     pub data: Vec<(Datum, DataId)>,
+    /// 新しく定義した記号の、名前で書いたCLIFのハッシュ。`Known.hashes`があるときだけ持つ。
+    pub hashes: Vec<(String, u64)>,
+    /// プログラムの`apply`の引数の数の最大と1の大きい方。
+    pub largest_apply: usize,
+    /// 下ろしで宣言したクロージャのエントリの待つ引数の数の最大。
+    pub largest_arity: u16,
 }
 
 /// 下ろしたコードが名指す、プログラムの関数でない関数。コードは名前と形だけで決まる。
@@ -139,6 +147,11 @@ pub fn rets(function: &LirFn) -> Vec<Kind> {
     function.rets.iter().map(|&(repr, _)| kind(repr)).collect()
 }
 
+/// 関数`function`の静的なクロージャが待つ引数の数で、その値のタグである。
+pub fn value_arity(function: &LirFn) -> u16 {
+    apply::arity(function, 0)
+}
+
 pub fn signature_of(function: &LirFn) -> Signature {
     tail_signature(&params(function), &rets(function))
 }
@@ -151,25 +164,123 @@ pub struct Lowering {
     pub checked: bool,
 }
 
-/// 巻き戻しの表は`Trusted`のものを使う (docs/spec/native.mdの「巻き戻しの地点」)。
+/// 追記の前にマシンが持つもの。`lower::program`は、マシンがすでに定義した記号をもう一度定義しない
+/// (docs/spec/native.mdの「関数の形」)。
+pub struct Known<'a> {
+    /// 記号をマシンがすでに定義したか。
+    pub defined: &'a dyn Fn(&str) -> bool,
+    /// 定義した記号ごとの、名前で書いたCLIFのハッシュ。debugビルドの追記するマシンだけが持つ。持つときは、すでにある
+    /// 記号も下ろし直してハッシュを比べ、新しく定義する記号のハッシュを返す。
+    pub hashes: Option<&'a HashMap<String, u64>>,
+    /// 定義した`eml$apply$<m>`の`m`の最大。どの`m`も1からこれまで定義してある。
+    pub applies: usize,
+    /// 定義した`eml$pap$<r>`の`r`の最大。どの`r`も1からこれまで定義してある。
+    pub adapters: u32,
+}
+
+/// 下ろしの失敗。
+pub enum Failure {
+    Module(Box<ModuleError>),
+    /// すでにある名前の関数か補助の関数が、別のシグネチャか、debugビルドでは別のコードを持つ。名前はLIRの関数の名前か、
+    /// 補助の関数の記号である。
+    Mismatch(String),
+}
+
+impl From<Box<ModuleError>> for Failure {
+    fn from(error: Box<ModuleError>) -> Failure {
+        Failure::Module(error)
+    }
+}
+
+/// 下ろした本体を定義するか、すでにある記号なら比べるだけにする。
+struct Definer<'k, 'a> {
+    known: &'k Known<'a>,
+    keep_clif: bool,
+    /// 新しく定義した記号のハッシュ。`known.hashes`があるときだけ集める。
+    hashes: Vec<(String, u64)>,
+}
+
+impl Definer<'_, '_> {
+    /// 記号`symbol`の本体を下ろすか。新しい記号は下ろし、すでにある記号はdebugビルドの比べるマシンでだけ下ろす。
+    fn lowers(&self, symbol: &str) -> bool {
+        !(self.known.defined)(symbol) || self.known.hashes.is_some()
+    }
+
+    /// `ctx`に下ろした記号`symbol`を、新しければ定義し、すでにあれば前のハッシュと比べて捨てる。食い違えば`name`を
+    /// 名指して断る。
+    fn settle<M: Module>(
+        &mut self,
+        module: &mut M,
+        ctx: &mut Context,
+        symbol: &str,
+        name: &str,
+        id: FuncId,
+        sites: Vec<SiteRow>,
+    ) -> Result<Option<Defined>, Failure> {
+        let text = (self.keep_clif || self.known.hashes.is_some()).then(|| clif(module, &ctx.func));
+        let hash = text.as_deref().map(hash);
+        if (self.known.defined)(symbol) {
+            module.clear_context(ctx);
+            let before = self.known.hashes.and_then(|hashes| hashes.get(symbol));
+            return match before == hash.as_ref() {
+                true => Ok(None),
+                false => Err(Failure::Mismatch(name.to_string())),
+            };
+        }
+        if let (Some(hash), Some(_)) = (hash, self.known.hashes) {
+            self.hashes.push((symbol.to_string(), hash));
+        }
+        module.define_function(id, ctx).map_err(Box::new)?;
+        let size = ctx
+            .compiled_code()
+            .expect("a defined function has its code")
+            .code_buffer()
+            .len();
+        module.clear_context(ctx);
+        Ok(Some(Defined {
+            id,
+            size: u32::try_from(size).expect("a function's code fits in 4 GiB"),
+            clif: text.filter(|_| self.keep_clif),
+            sites,
+        }))
+    }
+}
+
+/// 名前で書いたCLIFの文のハッシュ。`DefaultHasher::new`は鍵が決まっているので、同じ文はいつも同じハッシュになる。
+fn hash(text: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// プログラムを`module`に下ろす。マシンがすでに定義した記号は定義し直さない。巻き戻しの表は`Trusted`のものを使う
+/// (docs/spec/native.mdの「巻き戻しの地点」)。
 pub fn program<M: Module>(
     module: &mut M,
     trusted: &Trusted,
+    known: &Known,
     keep_clif: bool,
     lowering: Lowering,
-) -> Built<Lowered> {
+) -> Result<Lowered, Failure> {
     let program: &Program = trusted;
+    let mut definer = Definer {
+        known,
+        keep_clif,
+        hashes: Vec::new(),
+    };
     // `eml$raise`は、プログラムの関数より前に宣言するので、どの本体も名指せる。エントリは、コードが初めて名指したときに
-    // 宣言する (`Imports::entry`)
-    let raise =
-        module.declare_function(names::RAISE, Linkage::Local, &unwind::raise_signature())?;
+    // 宣言する (`Imports::entry`)。すでにある名前を同じシグネチャで宣言し直すと、moduleは前の宣言を返す
+    let raise = module
+        .declare_function(names::RAISE, Linkage::Local, &unwind::raise_signature())
+        .map_err(Box::new)?;
+    let largest_apply = apply::largest_apply(program);
     let mut applies = Vec::new();
-    for args in 1..=apply::largest_apply(program) {
-        applies.push(module.declare_function(
-            &names::apply(args),
-            Linkage::Local,
-            &apply::uniform(args),
-        )?);
+    for args in 1..=largest_apply {
+        applies.push(
+            module
+                .declare_function(&names::apply(args), Linkage::Local, &apply::uniform(args))
+                .map_err(Box::new)?,
+        );
     }
     let mut c_functions = Vec::with_capacity(program.c_functions.len());
     for function in &program.c_functions {
@@ -192,11 +303,18 @@ pub fn program<M: Module>(
     };
     let mut ids = Vec::with_capacity(program.functions.len());
     for function in &program.functions {
-        ids.push(module.declare_function(
-            &names::function(&function.name),
-            Linkage::Local,
-            &signature_of(function),
-        )?);
+        // すでにある名前の関数が別のシグネチャを持てば、どのビルドでも断る
+        let id = module
+            .declare_function(
+                &names::function(&function.name),
+                Linkage::Local,
+                &signature_of(function),
+            )
+            .map_err(|error| match error {
+                ModuleError::IncompatibleSignature(..) => Failure::Mismatch(function.name.clone()),
+                error => Failure::Module(Box::new(error)),
+            })?;
+        ids.push(id);
     }
     let mut ctx = module.make_context();
     let mut fctx = FunctionBuilderContext::new();
@@ -210,8 +328,13 @@ pub fn program<M: Module>(
         .zip(&callees.ids)
         .zip(trusted.unwinds())
     {
+        let symbol = names::function(&function.name);
+        if !definer.lowers(&symbol) {
+            functions.push(None);
+            continue;
+        }
         ctx.func.signature = signature_of(function);
-        ctx.func.name = UserFuncName::testcase(names::function(&function.name));
+        ctx.func.name = UserFuncName::testcase(&symbol);
         let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
         let sites = function::lower(
             b,
@@ -224,20 +347,35 @@ pub fn program<M: Module>(
             function,
             unwinds,
         );
-        functions.push(define(module, &mut ctx, id, keep_clif, sites)?);
+        functions.push(definer.settle(module, &mut ctx, &symbol, &function.name, id, sites)?);
     }
-    ctx.func.signature = unwind::raise_signature();
-    ctx.func.name = UserFuncName::testcase(names::RAISE);
-    let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
-    unwind::define_raise(b, module, &imports);
-    let raise = define(module, &mut ctx, raise, keep_clif, Vec::new())?;
+    let mut raise = None;
+    if definer.lowers(names::RAISE) {
+        ctx.func.signature = unwind::raise_signature();
+        ctx.func.name = UserFuncName::testcase(names::RAISE);
+        let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
+        unwind::define_raise(b, module, &imports);
+        raise = definer.settle(
+            module,
+            &mut ctx,
+            names::RAISE,
+            names::RAISE,
+            imports.raise,
+            Vec::new(),
+        )?;
+    }
     let mut closures = Vec::new();
-    // どの関数の値もクロージャのエントリを持つので、エントリの待つ引数の数の最大が、関数の値の待ちうる数の最大である
+    // どの関数の値もクロージャのエントリを持つので、エントリの待つ引数の数の最大が、関数の値の待ちうる数の最大である。
+    // 下ろさなかったすでにある関数だけが名指すエントリは、前の追記が定義し、アダプタもそのとき足した
     let mut largest = 0;
     for (closure, id) in closure_entries.declared() {
         let function = program.function(closure.function);
         let args = apply::arity(function, closure.captures as usize);
         largest = largest.max(args);
+        let symbol = names::closure_entry(closure.captures, &function.name);
+        if !definer.lowers(&symbol) {
+            continue;
+        }
         let signature = abi::closure_entry_signature(function, closure.captures as usize);
         // 節の呼び出しはシグネチャを操作の表から、エントリは関数から取るので、2つは等しくなければならない。どのビルド
         // でも、エントリを定義する前に確かめる (docs/spec/native.mdの「関数の値」)
@@ -250,40 +388,55 @@ pub fn program<M: Module>(
             );
         }
         ctx.func.signature = signature;
-        ctx.func.name =
-            UserFuncName::testcase(names::closure_entry(closure.captures, &function.name));
+        ctx.func.name = UserFuncName::testcase(&symbol);
         let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
         apply::define_closure_entry(b, module, &imports, &callees, closure);
-        closures.push((
-            closure,
-            args,
-            lowering
-                .checked
-                .then(|| EntrySig::closure_entry(function, closure.captures as usize)),
-            define(module, &mut ctx, id, keep_clif, Vec::new())?,
-        ));
+        if let Some(defined) = definer.settle(module, &mut ctx, &symbol, &symbol, id, Vec::new())? {
+            closures.push((
+                closure,
+                args,
+                lowering
+                    .checked
+                    .then(|| EntrySig::closure_entry(function, closure.captures as usize)),
+                defined,
+            ));
+        }
     }
-    let mut applies = Vec::with_capacity(imports.applies.len());
+    let mut applies = Vec::new();
     for (index, &id) in imports.applies.iter().enumerate() {
         let args = index + 1;
+        let symbol = names::apply(args);
+        // 補助の関数の組はいつも1から数までなので、数以下のものはすでにある (docs/spec/native.mdの「関数の値」)
+        if args <= known.applies && known.hashes.is_none() {
+            continue;
+        }
         ctx.func.signature = apply::uniform(args);
-        ctx.func.name = UserFuncName::testcase(names::apply(args));
+        ctx.func.name = UserFuncName::testcase(&symbol);
         let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
         apply::define_apply(b, module, &imports, args);
-        applies.push(define(module, &mut ctx, id, keep_clif, Vec::new())?);
+        if let Some(defined) = definer.settle(module, &mut ctx, &symbol, &symbol, id, Vec::new())? {
+            applies.push((args, defined));
+        }
     }
     let mut paps = Vec::new();
     for rest in apply::pap_rests(largest) {
-        let name = names::pap(rest);
+        if rest <= known.adapters && known.hashes.is_none() {
+            continue;
+        }
+        let symbol = names::pap(rest);
         let signature = apply::uniform(rest as usize);
-        let id = module.declare_function(&name, Linkage::Local, &signature)?;
+        let id = module
+            .declare_function(&symbol, Linkage::Local, &signature)
+            .map_err(Box::new)?;
         ctx.func.signature = signature;
-        ctx.func.name = UserFuncName::testcase(name);
+        ctx.func.name = UserFuncName::testcase(&symbol);
         let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
         apply::define_pap_adapter(b, module, &imports, rest);
-        paps.push((rest, define(module, &mut ctx, id, keep_clif, Vec::new())?));
+        if let Some(defined) = definer.settle(module, &mut ctx, &symbol, &symbol, id, Vec::new())? {
+            paps.push((rest, defined));
+        }
     }
-    let data = data.define(module)?;
+    let data = data.define(module, program, known.defined)?;
     Ok(Lowered {
         functions,
         raise,
@@ -291,29 +444,9 @@ pub fn program<M: Module>(
         applies,
         paps,
         data,
-    })
-}
-
-fn define<M: Module>(
-    module: &mut M,
-    ctx: &mut Context,
-    id: FuncId,
-    keep_clif: bool,
-    sites: Vec<SiteRow>,
-) -> Built<Defined> {
-    let clif = keep_clif.then(|| clif(module, &ctx.func));
-    module.define_function(id, ctx)?;
-    let size = ctx
-        .compiled_code()
-        .expect("a defined function has its code")
-        .code_buffer()
-        .len();
-    module.clear_context(ctx);
-    Ok(Defined {
-        id,
-        size: u32::try_from(size).expect("a function's code fits in 4 GiB"),
-        clif,
-        sites,
+        hashes: definer.hashes,
+        largest_apply,
+        largest_arity: largest,
     })
 }
 

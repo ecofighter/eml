@@ -1005,3 +1005,190 @@ main () = body ()
         assert_eq!(out.contents(), "");
     }
 }
+
+/// `program`を`session`に、このファイルのCの関数でつないで追記する。
+fn extend_linked(
+    session: &mut eml_native::NativeSession,
+    program: &Trusted,
+) -> Result<eml_native::Loaded, eml_native::LoadError> {
+    // SAFETY: P2はテストが負う。どのプログラムも、同じ名前の関数を同じコードで書き、根を使わない。Cの表は P2 に入らず、
+    // 違えば`extend`が何も書く前に`CMismatch`で断る
+    unsafe { session.extend(program, &linked_all(program)) }
+}
+
+/// 検査モードと速いモードの空のセッションを順に作り、`f`に渡す。どのセッションも`f`の後で閉じ、漏れがないことを
+/// 確かめる。セッションは呼ぶスレッドの上で動くので、`on_run_thread`のスレッドで作る。
+fn with_sessions(f: impl Fn(&mut eml_native::NativeSession, &eml_test_support::Capture) + Sync) {
+    eml_test_support::on_run_thread(|| {
+        for debug_heap in [true, false] {
+            let host = capture();
+            let out = host.output();
+            let config = RunConfig::default().with_debug_heap(debug_heap);
+            let mut session = eml_native::NativeSession::new(&config, host.into_ref());
+            f(&mut session, &out);
+            assert_eq!(
+                session.close(eml_runtime::image::Census::Check),
+                Ok(()),
+                "debug_heap {debug_heap}"
+            );
+        }
+    });
+}
+
+/// `Main.abs`で-5の絶対値を出力する`first`。
+const ABS_FIRST: &str = "\
+cfn \"Main.abs\" symbol \"rs_abs\" pure link [] (i64) -> i64
+fn first() -> unit {
+  let n.0: int = extern \"Prelude.Num Int.-\"(0, 5)
+  let a.1: int = extern Main.abs(n.0)
+  let s.2: obj = extern \"Prelude.Show Int.show\"(a.1)
+  let u.3: unit = extern Prelude.println(s.2)
+  return u.3
+}
+";
+
+/// `Main.abs`で-7の絶対値を出力する`second`。
+const ABS_SECOND: &str = "\
+cfn \"Main.abs\" symbol \"rs_abs\" pure link [] (i64) -> i64
+fn second() -> unit {
+  let n.0: int = extern \"Prelude.Num Int.-\"(0, 7)
+  let a.1: int = extern Main.abs(n.0)
+  let s.2: obj = extern \"Prelude.Show Int.show\"(a.1)
+  let u.3: unit = extern Prelude.println(s.2)
+  return u.3
+}
+";
+
+/// 同じCの関数を宣言する3つの追記は、どれも受け付けられる。3つ目は1つ目と同じプログラムで、debugのビルドは`first`を
+/// 下ろし直して比べる。
+#[test]
+fn loading_the_same_c_function_twice_keeps_one_entry() {
+    let programs = [ABS_FIRST, ABS_SECOND, ABS_FIRST].map(crate::common::native::program);
+    with_sessions(|session, out| {
+        let loaded: Vec<_> = programs
+            .iter()
+            .map(|program| {
+                extend_linked(session, program).unwrap_or_else(|error| panic!("{error:?}"))
+            })
+            .collect();
+        for loaded in loaded {
+            session
+                .run(loaded)
+                .unwrap_or_else(|error| panic!("{error}"));
+        }
+        assert_eq!(out.contents(), "5\n7\n5\n");
+    });
+}
+
+/// 知っている名前のCの関数かハンドルの型を別の宣言で読み込む追記は、どのビルドでも、何も書く前に`CMismatch`で断る。
+/// マシンは元のままなので、前の`Loaded`も、同じプログラムのもう一度の追記も動く。
+#[test]
+fn a_redeclared_c_function_with_another_signature_is_a_mismatch() {
+    let other = "\
+cfn \"Main.abs\" symbol \"rs_abs\" pure link [] (i32) -> i32
+fn other() -> unit {
+  let a.0: int = extern Main.abs(5)
+  let s.1: obj = extern \"Prelude.Show Int.show\"(a.0)
+  let u.2: unit = extern Prelude.println(s.1)
+  return u.2
+}
+";
+    // ハンドルの型も名前で照らす。2つ目の宣言はdtorを持たない
+    let handle = |drop: &str, f: &str| {
+        format!(
+            "\
+chandle \"Main.Handle\"{drop} link []
+cfn \"Main.new\" symbol \"rs_handle_new\" link [] (i64, i64) -> handle \"Main.Handle\"
+fn {f}() -> unit {{
+  let h.0: obj lin = extern Main.new(100040, 1)
+  let u.1: unit = drop h.0
+  return u.1
+}}
+"
+        )
+    };
+    let first = crate::common::native::program(ABS_FIRST);
+    let with_drop = crate::common::native::program(&handle(" drop \"rs_handle_free\"", "keep"));
+    let other = crate::common::native::program(other);
+    let without_drop = crate::common::native::program(&handle("", "lose"));
+    with_sessions(|session, out| {
+        let loaded = extend_linked(session, &first).unwrap();
+        extend_linked(session, &with_drop).unwrap();
+        assert_eq!(
+            extend_linked(session, &other),
+            Err(eml_native::LoadError::CMismatch("Main.abs".to_string()))
+        );
+        assert_eq!(
+            extend_linked(session, &without_drop),
+            Err(eml_native::LoadError::CMismatch("Main.Handle".to_string()))
+        );
+        assert!(session.is_usable());
+        session
+            .run(loaded)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let again = extend_linked(session, &first).unwrap();
+        session.run(again).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(out.contents(), "5\n5\n");
+    });
+}
+
+/// `CMismatch`で断った追記の後も、新しいプログラムの追記は受け付けられ、そのプログラムが動く。
+#[test]
+fn a_later_append_runs_after_a_c_mismatch() {
+    let first = crate::common::native::program(ABS_FIRST);
+    let other = crate::common::native::program(&ABS_SECOND.replace("(i64) -> i64", "(i32) -> i32"));
+    let fresh = crate::common::native::program(
+        "\
+fn fresh() -> unit {
+  let s.0: obj = const \"fresh\"
+  let u.1: unit = extern Prelude.println(s.0)
+  return u.1
+}
+",
+    );
+    with_sessions(|session, out| {
+        extend_linked(session, &first).unwrap();
+        assert_eq!(
+            extend_linked(session, &other),
+            Err(eml_native::LoadError::CMismatch("Main.abs".to_string()))
+        );
+        let loaded = extend_linked(session, &fresh).unwrap_or_else(|error| panic!("{error:?}"));
+        session
+            .run(loaded)
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(out.contents(), "fresh\n");
+    });
+}
+
+/// `blocking`の行の受け付けと取り出しの形は宣言から決まるので、同じプログラムを同じ`Linked`でもう一度追記しても、
+/// 宣言は同じに比べられる。Cが書いた配列は、取り出しの後の組で受け取り直す同じ配列である。
+#[test]
+fn two_appends_of_a_blocking_row_compare_equal() {
+    let src = format!(
+        "import MutUnboxedArray
+{BLOCKING}
+extern \"C\" blocking symbol \"rs_fill\" fill : MutUnboxedArray Float -> Int -> Float -> <IO, Async> (Unit, MutUnboxedArray Float)
+
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  let m = MutUnboxedArray.make 3 0.0
+  let ((), m) = fill m 3 1.5
+  let (x, m) = MutUnboxedArray.read m 2
+  drop m
+  println (show x)
+  println (show (sub 7 2))
+"
+    );
+    let program = eml_test_support::lir(&src);
+    with_sessions(|session, out| {
+        let loaded: Vec<_> = (0..2)
+            .map(|_| extend_linked(session, &program).unwrap_or_else(|error| panic!("{error:?}")))
+            .collect();
+        for loaded in loaded {
+            session
+                .run(loaded)
+                .unwrap_or_else(|error| panic!("{error}"));
+        }
+        assert_eq!(out.contents(), "3.0\n5\n3.0\n5\n");
+    });
+}

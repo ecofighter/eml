@@ -412,9 +412,9 @@ fn datum_rows(text: &str, kind: u32) -> Vec<DatumRow> {
     rows
 }
 
-/// マスクのデータの行は、項目をLIRの順に、マシンのエフェクトの番号で持つ。
+/// マスクのデータの行は、項目をマシンのエフェクトの番号の昇順に、その番号で持つ。
 #[test]
-fn a_mask_datum_holds_its_items_in_lir_order() {
+fn a_mask_datum_holds_its_items_in_effect_order() {
     let text = "\
 effect A { a(unit) -> tobj }
 effect B { b(unit) -> tobj }
@@ -457,6 +457,72 @@ fn f(w.0: evv) -> unit {
                 effect: 1,
                 keep: 1,
                 skip: 2
+            },
+        ]]
+    );
+}
+
+/// 同じ項目を2つの順に書いた2つのマスクは、データの物1つを共有する。記号の名前は項目をエフェクトの名前で並べて
+/// 決め、行はマシンのエフェクトの番号の昇順に並ぶ。プログラムは`B`を先に宣言するので、`B`の番号は0、`A`は1で、
+/// 名前の順と番号の順は違う。verifierは項目がエフェクトの表の順に並ぶことを求め、`g`の順を拒むので、`unverified`で
+/// 包む。マシンは読み込むだけで、何も動かさない。
+#[test]
+fn two_item_orders_share_one_mask_datum() {
+    let text = "\
+effect B { b(unit) -> tobj }
+effect A { a(unit) -> tobj }
+fn main() -> unit {
+  return ()
+}
+fn f(w.0: evv) -> unit {
+  let m.1: evv = prim evv_mask[B@1*2, A](w.0)
+  decref w.0
+  let u.2: unit = prim evv_set(m.1)
+  return u.2
+}
+fn g(w.0: evv) -> unit {
+  let m.1: evv = prim evv_mask[A, B@1*2](w.0)
+  decref w.0
+  let u.2: unit = prim evv_set(m.1)
+  return u.2
+}
+";
+    let program = crate::common::native::unverified(text);
+    let mut machine = machine();
+    machine
+        .load(&program, &eml_test_support::link(&program))
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let masks: Vec<String> = machine
+        .data_symbols()
+        .into_iter()
+        .map(|(name, ..)| name)
+        .filter(|name| name.starts_with("m:"))
+        .collect();
+    assert_eq!(masks.len(), 1, "{masks:?}");
+    let image = machine.image().expect("a program is loaded");
+    // SAFETY: マシンが生きている間、`Image`の表はマシンのもので変わらない
+    let items: Vec<Vec<MaskRow>> = unsafe {
+        image
+            .data
+            .as_slice()
+            .iter()
+            .filter(|row| row.kind == DATUM_MASK)
+            .map(|row| row.items.as_slice().to_vec())
+            .collect()
+    };
+    machine.close();
+    assert_eq!(
+        items,
+        [vec![
+            MaskRow {
+                effect: 0,
+                keep: 1,
+                skip: 2
+            },
+            MaskRow {
+                effect: 1,
+                keep: 0,
+                skip: 1
             },
         ]]
     );

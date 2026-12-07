@@ -39,8 +39,7 @@ fn configs() -> [RunConfig; 2] {
 
 /// `program`を`session`に読み込む。
 fn extend(session: &mut NativeSession, program: &Trusted) -> Result<Loaded, LoadError> {
-    // SAFETY: P2はテストが負う。どのテストも、セッションが読み込むプログラムは1つで、前のrunの根を読まないか、自分が
-    // 置いた型のまま読む
+    // SAFETY: P2はテストが負う。どのテストも、同じ名前の関数を同じコードで書き、前の入力の根は置いた型のまま読む
     unsafe { session.extend(program, &link(program)) }
 }
 
@@ -274,7 +273,7 @@ fn entry$main(n.0: int) -> unit {
 }
 
 /// 誤りで終わったrunの後、セッションはヒープを持たない。`RootMisuse`は表の最後の行で落とし、回復できる誤りも、
-/// 回復をまだしないので落とす。その後のrunと`extend`は断られ、`close`は何もせずに終わる。
+/// 回復をまだしないので落とす。その後のrunは断られ、`extend`は`LoadError::Unusable`を返し、`close`は何もせずに終わる。
 #[test]
 fn a_run_ended_by_an_error_leaves_no_heap() {
     on_run_thread(|| {
@@ -317,7 +316,7 @@ main () = println (show (1 / zero 3))
                     session.run(loaded).map_err(|error| error.to_string()),
                     Err("internal error: the session has no heap in `<native code>`".to_string())
                 );
-                assert!(extend(&mut session, program).is_err());
+                assert_eq!(extend(&mut session, program), Err(LoadError::Unusable));
                 assert_eq!(session.close(Census::Check), Ok(()));
             }
         }
@@ -341,6 +340,169 @@ fn an_async_expression_input_runs_on_a_session_twice() {
                 assert_eq!(out.contents(), expected, "{input}");
                 assert_eq!(session.close(Census::Check), Ok(()), "{input}");
             }
+        }
+    })
+}
+
+/// 出力する関数`say`。
+const SAY: &str = "\
+fn say(s.0: obj) -> unit {
+  let u.1: unit = extern Prelude.println(s.0)
+  return u.1
+}
+";
+
+/// 根の項を持つプログラムで、引数を取る始めの関数と、引数がちょうど1つでない入口は、runがどちらのモードでも何も
+/// 実行せずに断る。セッションは使い続けられ、後の追記が動く。verifierも拒むので`unverified`で包む。始めの2つの
+/// 入口の`t.0`は所有する値で、本体が`decref`する。残りの引数 (始めの関数の`n.0`と入口の`u.1`) は貸された値で、
+/// 本体は読まない (docs/spec/lir.mdの「エンジンの約束」のR-17)。
+#[test]
+fn a_root_with_other_arities_is_refused() {
+    let start = |params: &str| {
+        format!(
+            "\
+root start
+fn start({params}) -> obj {{
+  let s.1: obj = const \"start\"
+  let u.2: unit = call say(s.1)
+  let t.3: obj = const \"handle\"
+  return t.3
+}}
+"
+        )
+    };
+    let entry = |params: &str, head: &str| {
+        format!(
+            "\
+fn entry$main({params}) -> unit {{
+{head}  let s.5: obj = const \"entry\"
+  tail call say(s.5)
+}}
+{SAY}"
+        )
+    };
+    let cases = [
+        (
+            format!(
+                "{}{}",
+                start("borrowed n.0: int"),
+                entry("t.0: obj", "  decref t.0\n")
+            ),
+            "the start function takes parameters",
+        ),
+        (
+            format!(
+                "{}{}",
+                start(""),
+                entry("t.0: obj, borrowed u.1: obj", "  decref t.0\n")
+            ),
+            "the entry function does not take one parameter",
+        ),
+        (
+            format!("{}{}", start(""), entry("", "")),
+            "the entry function does not take one parameter",
+        ),
+    ];
+    let after = program(&format!(
+        "\
+fn after() -> unit {{
+  let s.0: obj = const \"after\"
+  tail call say(s.0)
+}}
+{SAY}"
+    ));
+    on_run_thread(|| {
+        for (text, expected) in &cases {
+            for config in configs() {
+                let (mut session, refused, out) = loaded(&config, &unverified(text));
+                let error = session.run(refused).unwrap_err().to_string();
+                assert!(error.contains(expected), "{error}\n{text}");
+                assert!(session.is_usable());
+                assert_eq!(out.contents(), "");
+                let loaded = extend(&mut session, &after).unwrap();
+                ok(session.run(loaded));
+                assert_eq!(out.contents(), "after\n");
+                assert_eq!(session.close(Census::Check), Ok(()));
+            }
+        }
+    })
+}
+
+/// 1つ目の追記が根に置いた文字列を、2つ目の追記の`Loaded`が2回のrunで読む。根はrunをまたいで残り、読むrunは
+/// 根を変えない。`close`が根を手放すので漏れはない。
+#[test]
+fn a_root_persists_across_runs() {
+    let keep = program(
+        "\
+fn entry$main() -> unit {
+  let s.0: obj = extern \"Prelude.Show Int.show\"(56)
+  let u.1: unit = prim root_set[0](s.0)
+  return u.1
+}
+",
+    );
+    let read = program(
+        "\
+fn read() -> unit {
+  let t.0: obj = prim root_get[0]()
+  let u.1: unit = extern Prelude.println(t.0)
+  return u.1
+}
+",
+    );
+    on_run_thread(|| {
+        for config in configs() {
+            let (mut session, loaded, out) = loaded(&config, &keep);
+            ok(session.run(loaded));
+            let loaded = extend(&mut session, &read).unwrap();
+            ok(session.run(loaded));
+            ok(session.run(loaded));
+            assert_eq!(out.contents(), "56\n56\n");
+            assert!(session.is_usable());
+            assert_eq!(session.close(Census::Check), Ok(()));
+        }
+    })
+}
+
+/// セッションのrunは、前のrunのchannelのgenerationを受け継ぐ。根に置いた`Chan Int`は、置いたrunの終わりに放される。
+/// 後のrunは同じslotに`Chan Bool`を開くが、generationが違うので、古いハンドルは閉じて空のchannelとして読める。同じ
+/// slotになるのは、登録表が空いた添字の小さいものから使い、`c`を作るrunでも`probe`のrunでも、`Async`の行がなく
+/// タスクのセルを持たないので、そのchannelがrunで最初のセルになるからである。眠る入力は、セッションのrunで
+/// タイマーが動くことだけを示す。時計そのものを受け継ぐことは、`eml_runtime::session`の
+/// `a_session_carries_its_clock_across_runs`が確かめる (docs/spec/stdlib.mdの「`Std.Chan`」)。
+#[test]
+fn clock_and_generations_continue_across_runs() {
+    let inputs = [
+        "import Async",
+        "import Chan",
+        "let c : Chan.Chan Int = Chan.new 1",
+        "Async.sleep_ms 5",
+        "\
+probe : Chan.Chan Int -> Chan.Chan Bool -> <IO> Unit
+probe old live =
+  let _ = Chan.try_send True live
+  println \"\\{show (Chan.try_recv old)} \\{show (Chan.try_recv live)}\"
+",
+        "probe c (Chan.new 1)",
+        "Async.sleep_ms 5",
+    ];
+    // 宣言だけの入力は関数を持たないので、REPLと同じく、式と`let`の入力だけを追記して流す
+    let programs: Vec<Trusted> = [3, 4, 6, 7]
+        .into_iter()
+        .map(|count| eml_test_support::lir_inputs(&inputs[..count]))
+        .collect();
+    on_run_thread(|| {
+        for config in configs() {
+            let host = capture();
+            let out = host.output();
+            let mut session = NativeSession::new(&config, host.into_ref());
+            for program in &programs {
+                let loaded =
+                    extend(&mut session, program).unwrap_or_else(|error| panic!("{error:?}"));
+                ok(session.run(loaded));
+            }
+            assert_eq!(out.contents(), "Drained Got True\n");
+            assert_eq!(session.close(Census::Check), Ok(()));
         }
     })
 }
