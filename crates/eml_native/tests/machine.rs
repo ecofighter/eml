@@ -8,7 +8,7 @@ use eml_nrt::image::Options;
 use eml_test_support::capture;
 
 use crate::common::native::{
-    agree, agree_lowered, call, clif, machine, native, native_options, native_unverified, program,
+    agree, agree_lowered, call, clif, machine, native, native_unverified, options, program,
     unverified,
 };
 
@@ -165,10 +165,10 @@ fn a_second_load_is_refused() {
     let loaded = m.load(&program, &Linked::default()).unwrap();
     assert_eq!(m.load(&program, &Linked::default()), Err(LoadError::Loaded));
     // 断った後も、読み込んだプログラムはそのまま動く
-    assert_eq!(m.run(loaded, native_options()).unwrap().exit, None);
+    assert_eq!(m.run(loaded, options()).unwrap().exit, None);
     assert_eq!(
         // SAFETY: R-5: `f`はエフェクトを使わず、`int`の引数に前提はない
-        unsafe { m.call("f", &[Arg::I64(4)], native_options()) }.unwrap(),
+        unsafe { m.call("f", &[Arg::I64(4)], options()) }.unwrap(),
         [Arg::I64(4)]
     );
     m.close();
@@ -193,14 +193,14 @@ fn a_loaded_of_another_machine_is_refused() {
     let mut other = machine();
     let own = m.load(&program, &Linked::default()).unwrap();
     let foreign = other.load(&program, &Linked::default()).unwrap();
-    let error = m.run(foreign, native_options()).unwrap_err();
+    let error = m.run(foreign, options()).unwrap_err();
     assert!(
         error
             .to_string()
             .contains("a loaded entry of another machine"),
         "{error}"
     );
-    assert_eq!(m.run(own, native_options()).unwrap().exit, None);
+    assert_eq!(m.run(own, options()).unwrap().exit, None);
     m.close();
     other.close();
 }
@@ -222,9 +222,9 @@ fn symbols_cover_every_function() {
     let mut m = machine();
     let loaded = m.load(&program, &Linked::default()).unwrap();
     // runと`call`が作るthunkも記号を持つ
-    m.run(loaded, native_options()).unwrap();
+    m.run(loaded, options()).unwrap();
     // SAFETY: R-5: `f`はエフェクトを使わず、`int`の引数に前提はない
-    unsafe { m.call("f", &[Arg::I64(1)], native_options()) }.unwrap();
+    unsafe { m.call("f", &[Arg::I64(1)], options()) }.unwrap();
 
     let image = m.image().unwrap();
     // SAFETY: マシンが生きている間、`Image`の表は生きていて変わらない
@@ -254,9 +254,9 @@ fn symbols_cover_every_function() {
 
     let mut fresh = machine();
     let loaded = fresh.load(&program, &Linked::default()).unwrap();
-    fresh.run(loaded, native_options()).unwrap();
+    fresh.run(loaded, options()).unwrap();
     // SAFETY: R-5: `f`はエフェクトを使わず、`int`の引数に前提はない
-    unsafe { fresh.call("f", &[Arg::I64(1)], native_options()) }.unwrap();
+    unsafe { fresh.call("f", &[Arg::I64(1)], options()) }.unwrap();
     assert_eq!(names(&m), names(&fresh));
     m.close();
     fresh.close();
@@ -414,7 +414,7 @@ mod fatal {
     use eml_nrt::image::Options;
 
     use super::run_with;
-    use crate::common::native::{interrupting_host, native_options, program};
+    use crate::common::native::{interrupting_host, options, program};
 
     #[test]
     fn deep_recursion_hits_the_stack_limit() {
@@ -432,7 +432,7 @@ fn entry$main() -> unit {
 ";
         let options = Options {
             stack: 64 << 20,
-            ..native_options()
+            ..options()
         };
         assert_eq!(
             run_with(text, &RunConfig::default(), options),
@@ -457,7 +457,7 @@ fn entry$main() -> unit {
         let config = RunConfig::default();
         config.control.interrupt();
         assert_eq!(
-            run_with(text, &config, native_options()),
+            run_with(text, &config, options()),
             (
                 String::new(),
                 Err("interrupted in `<native code>`".to_string())
@@ -468,7 +468,7 @@ fn entry$main() -> unit {
     #[test]
     fn an_interrupt_during_the_run_names_the_function_at_its_safepoint() {
         // 表示の書き込みが割り込みを立てる。次の関数の入口の安全点がそれを読み、その関数を名指してrunを止める。
-        // `eml run --native`と同じ分かれた席で流す。メインのworkerのループが先に止まりを記録しても、誤りは安全点で
+        // `eml run`と同じ分かれた席で流す。メインのworkerのループが先に止まりを記録しても、誤りは安全点で
         // 止まったworkerの関数を名指す (docs/spec/native.mdの「実行の始めと終わり」)
         let text = "\
 fn entry$main() -> unit {
@@ -487,7 +487,7 @@ fn f() -> unit {
         let loaded = machine
             .load(&program(text), &Linked::default())
             .unwrap_or_else(|error| panic!("{error:?}"));
-        let finished = machine.run(loaded, native_options());
+        let finished = machine.run(loaded, options());
         machine.close();
         assert_eq!(
             finished.map_err(|error| error.to_string()),

@@ -10,7 +10,7 @@ use std::sync::Arc;
 use eml_cabi::Linked;
 use eml_nrt::{Finished, RunConfig};
 use eml_sched::{Control, Limits};
-use eml_test_support::{capture, execute_native, lir};
+use eml_test_support::{capture, lir};
 
 use crate::common::native::{execute, run, run_stats};
 
@@ -356,7 +356,7 @@ fn run_at(src: &str, workers: usize) -> (String, Finished) {
     let run = |debug_heap: bool| {
         let host = capture();
         let out = host.output();
-        let result = execute_native(
+        let result = eml_test_support::execute(
             &program,
             &Linked::default(),
             &config(debug_heap),

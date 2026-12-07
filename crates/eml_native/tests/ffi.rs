@@ -1,6 +1,6 @@
 //! `eml_vm`の`ffi`のテストを、ネイティブのコードで流す。同期のCの関数の呼び出しと、`blocking`の
 //! Cの関数の受け付けと取り出しである (docs/spec/native.mdの「Cの関数の呼び出し」、docs/spec/native.mdの「`blocking`の
-//! 呼び出し」)。テストは元と同じ名前と期待する値を持つ。VMの`eml_vm::execute`には同じ引数を取る`execute_native`が、
+//! 呼び出し」)。テストは元と同じ名前と期待する値を持つ。VMの`eml_vm::execute`には同じ引数を取る`execute`が、
 //! `with_driver`の`Machine`には`common::native::run_driven_linked`が当たる。VMの`Machine::close`の漏れの検査には、成功した
 //! 検査モードのrunの終わりの検査が当たる。`Panic`で終わるネイティブのrunは、その検査をせずにヒープを落とすので、
 //! `fatal::a_failing_scope_waits_for_its_cancelled_blocking_call`は元の閉じたときの検査を持たない
@@ -18,7 +18,7 @@ use eml_nrt::{Finished, RunConfig, RuntimeError};
 use eml_rt::{Completion, Done, HandleBin, IoDriver, IoHandle, IoWaker, Op, OpKey, Submit};
 use eml_sched::driver::Clock;
 use eml_sched::{Control, Limits};
-use eml_test_support::{capture, execute_native};
+use eml_test_support::{capture, execute};
 
 use crate::common::c::{ADD_I32_CALLS, calls, dtors, linked, published, rs_gate_wait};
 use crate::common::native::run_driven_linked;
@@ -38,7 +38,7 @@ fn run_mode(
     let config = RunConfig::default()
         .with_debug_heap(debug_heap)
         .with_control(control);
-    let result = execute_native(program, &linked_all(program), &config, host.into_ref());
+    let result = execute(program, &linked_all(program), &config, host.into_ref());
     (out.contents(), result)
 }
 
@@ -459,7 +459,7 @@ fn run_real(src: &str, workers: usize) -> (String, Finished) {
         .with_control(control)
         .with_clock(Clock::Real)
         .with_job_budget(Duration::from_millis(20));
-    let finished = execute_native(&program, &linked_all(&program), &config, host.into_ref())
+    let finished = execute(&program, &linked_all(&program), &config, host.into_ref())
         .unwrap_or_else(|error| panic!("{error}"));
     (out.contents(), finished)
 }
@@ -647,7 +647,7 @@ fn run_real_both(src: &str, workers: usize) -> String {
                 .with_job_budget(Duration::from_millis(20));
             let host = capture();
             let out = host.output();
-            execute_native(&program, &linked_all(&program), &config, host.into_ref())
+            execute(&program, &linked_all(&program), &config, host.into_ref())
                 .unwrap_or_else(|error| panic!("debug_heap {debug_heap}: {error}"));
             out.contents()
         })
@@ -914,11 +914,11 @@ main () = body ()
 /// (docs/implementation/testing.mdの「`eml_native` の検証」)。
 mod fatal {
     use eml_native::NativeMachine;
-    use eml_test_support::on_native_caller;
+    use eml_test_support::on_run_thread;
 
     use super::*;
     use crate::common::c::{rs_frees, rs_gate_open};
-    use crate::common::native::native_options;
+    use crate::common::native::options;
 
     #[test]
     fn an_uncaught_range_panic_is_a_runtime_error_at_the_call() {
@@ -982,7 +982,7 @@ main () = body ()
             .with_debug_heap(true)
             .with_clock(Clock::Real)
             .with_job_budget(Duration::from_millis(20));
-        on_native_caller(|| {
+        on_run_thread(|| {
             let mut machine = NativeMachine::new(&config, host.into_ref());
             let loaded = machine.load(&program, &linked_all(&program)).unwrap();
             // `b`が`panic`を呼ぶ直前に開く合図を待ってから、`a`の鍵を開ける
@@ -996,7 +996,7 @@ main () = body ()
                 );
                 rs_gate_open(100026);
             });
-            let result = machine.run(loaded, native_options());
+            let result = machine.run(loaded, options());
             opener.join().unwrap();
             let error = result.unwrap_err();
             assert!(!error.interrupted(), "{error:?}");

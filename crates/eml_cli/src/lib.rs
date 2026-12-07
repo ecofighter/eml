@@ -20,6 +20,8 @@ pub use eml_clink::{LinkError, Linked, Linker};
 pub use eml_hir::{MemorySource, ModulePath, ModuleSource, ReadError};
 #[cfg(feature = "run")]
 pub use eml_io::{Masked, script_host, stdio_host};
+#[cfg(feature = "run")]
+pub use eml_native::{Options, execute};
 #[cfg(feature = "gui")]
 pub use eml_rows::gui::{Backend, Script, park as gui_park};
 #[cfg(feature = "run")]
@@ -36,7 +38,7 @@ pub use eml_sched::park::ParkFactory;
 pub use eml_sched::{Control, HostRef, Limits, Stop};
 pub use eml_syntax::{InputStatus, input_status};
 #[cfg(feature = "run")]
-pub use eml_vm::{Capture, CaptureHost, Written, capture_host, execute};
+pub use eml_vm::{Capture, CaptureHost, Written, capture_host};
 pub use fs_provider::FsProvider;
 
 /// `DefMap` と、読み込みの段と def_map の段の診断。
@@ -105,10 +107,10 @@ impl Session {
         Session::new(eml_hir::load_with_std(std, entry_path, entry_text, source))
     }
 
-    /// REPL の受け付けた入力と今の入力を、入力ごとのモジュールとして読む
-    /// (docs/spec/modules.md の「REPL のセッション」)。`entry_file` は `:load` のファイル名で、なければ空である。
+    /// セッションの受け付けた入力と今の入力を、入力ごとのモジュールとして読む
+    /// (docs/spec/modules.mdの「REPL のセッション」)。`file`は`:load`のファイル名で、なければ`None`である。
     /// 返す`ImportCache`は、この読み込みで新しく読んだモジュールで、入力を受け付けなかったときも、その入力のプログラムを
-    /// マシンに読み込んだなら、呼ぶ側は足す。
+    /// 実行系に読み込んだなら、呼ぶ側は足す。
     pub fn load_session(
         inputs: &[eml_hir::SessionInput],
         file: Option<&str>,
@@ -132,8 +134,7 @@ impl Session {
         &self.loaded.files
     }
 
-    /// 診断を表示するファイルを、セッションを手放して返す。REPL は入力ごとにセッションを作り直すので、その入力の診断と
-    /// 一緒に渡す。
+    /// 診断を表示するファイルを、セッションを手放して返す。診断と一緒にファイルを持ち運ぶ呼び出し側のため。
     pub fn into_files(self) -> SourceFiles {
         self.loaded.files
     }
@@ -268,30 +269,6 @@ pub(crate) unsafe fn lower_trusted(input: eml_core_ir::Input) -> eml_lir::Truste
     // 「実行の前提」はこのパイプラインが守る (docs/spec/lir.mdの「エンジンの約束」)
     unsafe { eml_lir::Trusted::new(program) }
         .unwrap_or_else(|error| panic!("internal error: invalid LIR: {error}"))
-}
-
-/// 同じ`Linked`のプログラムを流す実行系 (docs/spec/native.md の「VMとの違い」)。
-#[cfg(feature = "run")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Engine {
-    Vm,
-    Native,
-}
-
-/// `program`を`engine`で1回流す。ネイティブは既定の`Options`で、分かれた席で流す。呼ぶスレッドはメインのworkerに
-/// なる (docs/implementation/architecture.mdの「CLI と lib API」)。
-#[cfg(feature = "run")]
-pub fn execute_on(
-    engine: Engine,
-    program: &eml_lir::Trusted,
-    linked: &Linked,
-    config: &RunConfig,
-    host: HostRef,
-) -> Result<Finished, RuntimeError> {
-    match engine {
-        Engine::Vm => execute(program, linked, config, host),
-        Engine::Native => eml_native::execute(program, linked, config, host, Default::default()),
-    }
 }
 
 /// `eml run` の既定の上限。深さは 2^27 語 (1 GiB 分のスタック) で、OCaml 5 のスタックの既定の上限と同じ量である。

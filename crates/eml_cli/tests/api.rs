@@ -1,5 +1,5 @@
 use eml_cli::{
-    FsProvider, MemorySource, ModulePath, ModuleSource, ReadError, RunConfig, Session,
+    FsProvider, MemorySource, ModulePath, ModuleSource, Options, ReadError, RunConfig, Session,
     capture_host, execute,
 };
 use eml_diagnostics::{Diagnostic, has_errors};
@@ -108,7 +108,8 @@ fn execute_runs_a_compiled_program() {
             &program,
             &eml_cli::Linked::default(),
             &RunConfig::default(),
-            host
+            host,
+            Options::default()
         )
         .map(|_| ()),
         Ok(())
@@ -291,9 +292,15 @@ fn execute_counts_its_work() {
     let program = single(TWICE).compile().program.unwrap();
     let (host, output) = capture_host(std::path::PathBuf::new());
     let config = RunConfig::default().with_debug_heap(true);
-    let stats: eml_cli::RunStats = execute(&program, &eml_cli::Linked::default(), &config, host)
-        .unwrap()
-        .stats;
+    let stats: eml_cli::RunStats = execute(
+        &program,
+        &eml_cli::Linked::default(),
+        &config,
+        host,
+        Options::default(),
+    )
+    .unwrap()
+    .stats;
     assert_eq!(output.contents(), "xx\n");
     assert!(stats.string_bytes_copied > 0);
 }

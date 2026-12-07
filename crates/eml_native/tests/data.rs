@@ -8,8 +8,8 @@ use eml_nrt::image::{DATUM_BIG_INT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT, DATUM_ST
 use eml_rt::{Ctx, Fast, Kind, Word, layout};
 
 use crate::common::native::{
-    Lin, Visit, agree, agree_fast, agree_source, call, call_visited, clif, host, lin_bit, native,
-    program, visit,
+    Lin, Visit, agree, agree_source, call, call_visited, clif, host, lin_bit, native, program,
+    visit,
 };
 
 const MAIN: &str = "fn entry$main() -> unit {\n  return ()\n}\n";
@@ -691,7 +691,7 @@ fn keep_patterns_up_to_64_fields_agree_across_modes() {
     let mut seen = String::new();
     for n in [0, 1, 2, 3, 8, 9, 31, 64] {
         let text = keep_program(n);
-        agree_fast(&text);
+        agree(&text);
         let (out, end) = native(&text);
         // 出力は行が多いので、1行に並べて固定する
         seen += &format!(
@@ -750,11 +750,12 @@ fn the_yielding_struct_program_releases_the_dummy() {
     agree_source(source);
     let host = eml_test_support::capture();
     let out = host.output();
-    let finished = eml_test_support::execute_finished(
-        &eml_test_support::lir(source),
+    let program = eml_test_support::lir(source);
+    let finished = eml_test_support::execute(
+        &program,
+        &eml_test_support::link(&program),
         &RunConfig::default(),
         host.into_ref(),
-        eml_test_support::Engine::Native,
     );
     insta::assert_snapshot!(out.contents(), @"picked picked 3 13 6 30 .");
     insta::assert_debug_snapshot!(finished.map(|finished| finished.exit).map_err(|error| error.to_string()), @"

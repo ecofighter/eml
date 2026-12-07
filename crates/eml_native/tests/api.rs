@@ -2,7 +2,7 @@
 //! 割り込みで止まるrunと、本物のdriverの`Std.Net`と、渡したdriverのrunと、通常のファイルでないものを開く
 //! `Std.Stream`である。テストは元と同じ名前と期待する値を持ち、補助は`common::native`の同じ名前のものである
 //! (docs/implementation/testing.mdの「`eml_native`の検証」)。VMの`eml_vm::execute`には、同じ引数を取る
-//! `execute_native`が当たり、`with_driver`の`Machine`には`common::native::run_driven`が当たる。VMの`Machine::close`の
+//! `execute`が当たり、`with_driver`の`Machine`には`common::native::run_driven`が当たる。VMの`Machine::close`の
 //! 漏れの検査には、成功した検査モードのrunの終わりの検査が当たる。止まりか`exit`で終わるネイティブのrunは、その検査を
 //! せずにヒープを落とし、そうしたrunの後のVMの検査は、回復が作ったヒープだけを見る。そのため、割り込みで止まる
 //! 2つのテストと`io::an_op_record_left_at_an_exit_does_not_leak`は、元の閉じたときの検査を持たない
@@ -16,7 +16,7 @@ use eml_nrt::{Finished, RunConfig, RuntimeError};
 use eml_sched::config::Sched;
 use eml_sched::driver::Clock;
 use eml_sched::{Control, Limits};
-use eml_test_support::{capture, execute_native};
+use eml_test_support::{capture, execute};
 
 use crate::common::native::{Shared, program as trusted, run_driven};
 
@@ -37,7 +37,7 @@ fn an_exit_is_written_to_the_end_field() {
             .with_debug_heap(debug_heap)
             .with_control(Arc::clone(&control));
         let host = capture().into_ref();
-        let finished = execute_native(&trusted(EXIT), &Linked::default(), &config, host).unwrap();
+        let finished = execute(&trusted(EXIT), &Linked::default(), &config, host).unwrap();
         assert_eq!(finished.exit, Some(3));
         assert_eq!(control.exit_code(), Some(3));
     }
@@ -67,7 +67,7 @@ main () = Async.sleep_ms 100000
     });
     let host = capture().into_ref();
     let start = Instant::now();
-    let result = execute_native(&program, &Linked::default(), &config, host);
+    let result = execute(&program, &Linked::default(), &config, host);
     let elapsed = start.elapsed();
     interrupter.join().unwrap();
     let error = result.unwrap_err();
@@ -100,7 +100,7 @@ main () = Async.sleep_ms 100000
             .with_doorbell(Arc::clone(&doorbell));
         std::thread::spawn(move || {
             let host = capture().into_ref();
-            execute_native(&program, &Linked::default(), &config, host)
+            execute(&program, &Linked::default(), &config, host)
         })
     };
     let has_monitor = || {
@@ -281,7 +281,7 @@ unsafe fn run_real_on(
     let result = match driver {
         // SAFETY: R-3: 呼ぶ側が`driver`について約束する
         Some(driver) => unsafe { run_driven(&program, &config, host.into_ref(), driver) },
-        None => execute_native(&program, &Linked::default(), &config, host.into_ref()),
+        None => execute(&program, &Linked::default(), &config, host.into_ref()),
     };
     let elapsed = start.elapsed();
     drop(done);
@@ -685,7 +685,7 @@ fn run_on_files(src: &str, root: &std::path::Path, workers: usize) -> String {
         .with_clock(Clock::Real)
         .with_debug_heap(true)
         .with_control(control);
-    execute_native(
+    execute(
         &eml_test_support::lir(src),
         &Linked::default(),
         &config,

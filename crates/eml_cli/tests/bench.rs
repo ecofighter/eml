@@ -3,8 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-use eml_cli::{CaptureHost, RunConfig, RunStats, RuntimeError, Sched};
-use eml_test_support::{Engine, capture, execute_on, lir, schedule_independent, with_modules};
+use eml_cli::{RunConfig, RunStats, Sched};
+use eml_test_support::{
+    capture, execute, link, lir, run_stats_on, schedule_independent, with_modules,
+};
 
 /// テストを持つ基準のプログラム。`bench/` にプログラムを足したら、ここと下のテストの関数の両方に足す。
 const PROGRAMS: [&str; 50] = [
@@ -89,7 +91,7 @@ fn stats_with_args(name: &str, args: &[&str], expected: &str) -> RunStats {
     let path = bench_dir().join(format!("{name}.em"));
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-    let (out, result) = native_stats(
+    let (out, result) = run_stats_on(
         &text,
         capture().with_args(args.iter().map(std::ffi::OsString::from).collect()),
     );
@@ -103,20 +105,10 @@ fn ui_stats(path: &str, expected: &str) -> RunStats {
     stats_at(&ui.join(path), expected)
 }
 
-/// `text`を検査モードのネイティブのコードで`host`に流し、出力と回数を返す。
-fn native_stats(text: &str, host: CaptureHost) -> (String, Result<RunStats, RuntimeError>) {
-    execute_on(
-        &lir(text),
-        &RunConfig::default().with_debug_heap(true),
-        host,
-        Engine::Native,
-    )
-}
-
 fn stats_at(path: &Path, expected: &str) -> RunStats {
     let text =
         std::fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-    let (out, result) = native_stats(&text, capture());
+    let (out, result) = run_stats_on(&text, capture());
     // 実行時エラーやリークで止まると出力も欠けるので、出力の差だけでなく止まった理由も見せる
     assert_eq!(out, expected, "{result:?}");
     result.unwrap_or_else(|error| panic!("{error}"))
@@ -1478,8 +1470,11 @@ fn par_tree() {
         let config = RunConfig::default()
             .with_debug_heap(true)
             .with_sched(Sched::Seeded(seed));
-        let (out, result) = execute_on(&program, &config, capture(), Engine::Native);
-        assert_eq!(out, "8394750\n", "seed {seed}: {result:?}");
+        let host = capture();
+        let out = host.output();
+        let result = execute(&program, &link(&program), &config, host.into_ref())
+            .map(|finished| finished.stats);
+        assert_eq!(out.contents(), "8394750\n", "seed {seed}: {result:?}");
         assert_eq!(
             schedule_independent(result.unwrap_or_else(|error| panic!("seed {seed}: {error}"))),
             schedule_independent(sequential),

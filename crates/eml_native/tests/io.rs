@@ -15,7 +15,7 @@ use eml_rt::{Completion, Done, HandleBin, IoDriver, IoHandle, IoWaker, Op, OpKey
 use eml_sched::config::Sched;
 use eml_sched::driver::Clock;
 use eml_sched::{Control, Limits};
-use eml_test_support::{capture, execute_native};
+use eml_test_support::capture;
 
 use crate::common::native::{self, Shared, execute, run, run_stats};
 
@@ -53,7 +53,7 @@ fn run_plain(program: &eml_lir::Trusted) -> (String, Finished) {
     let host = capture();
     let out = host.output();
     let config = RunConfig::default().with_debug_heap(true);
-    let finished = execute_native(program, &Linked::default(), &config, host.into_ref())
+    let finished = eml_test_support::execute(program, &Linked::default(), &config, host.into_ref())
         .unwrap_or_else(|error| panic!("{error}"));
     (out.contents(), finished)
 }
@@ -1276,7 +1276,7 @@ fn run_exec(src: &str, workers: usize, sched: Sched) -> (String, Finished) {
         .with_debug_heap(true)
         .with_sched(sched)
         .with_control(control);
-    let finished = execute_native(
+    let finished = eml_test_support::execute(
         &eml_test_support::lir(&with_exec_child(src)),
         &Linked::default(),
         &config,
@@ -1334,7 +1334,7 @@ fn run_on(src: &str, workers: usize, config: RunConfig) -> (String, Finished) {
     let config = config.with_debug_heap(true).with_control(control);
     let host = capture();
     let out = host.output();
-    let finished = execute_native(
+    let finished = eml_test_support::execute(
         &eml_test_support::lir(src),
         &Linked::default(),
         &config,
@@ -1902,7 +1902,7 @@ main () =
                 .with_sched(Sched::Normal)
                 .with_debug_heap(true)
                 .with_control(control);
-            let finished = execute_native(
+            let finished = eml_test_support::execute(
                 &eml_test_support::lir(src),
                 &Linked::default(),
                 &config,

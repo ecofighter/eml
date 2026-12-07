@@ -8,7 +8,7 @@ use std::sync::Arc;
 use eml_nrt::{Finished, RunConfig, RunFault, RuntimeError};
 use eml_rt::{Control, Fault, HeapError, Limits};
 use eml_sched::config::Sched;
-use eml_test_support::{Engine, capture, execute_finished};
+use eml_test_support::{capture, execute, link};
 
 use crate::common::native::{
     clif, interrupting_host, program, run_lir, run_shallow, run_unverified,
@@ -455,7 +455,7 @@ fn set(c.0: int, p.1: unit) -> tobj {
                 workers: 2,
                 ..Limits::default()
             })));
-        let result = execute_finished(&program, &config, host.into_ref(), Engine::Native);
+        let result = execute(&program, &link(&program), &config, host.into_ref());
         let finished: Result<Finished, RuntimeError> = result;
         assert!(finished.is_ok(), "{debug_heap}: {finished:?}");
         assert_eq!(out.contents(), "1\n2\n", "{debug_heap}");
@@ -736,7 +736,7 @@ fn forever(n.0: int) -> tobj {
             let config = RunConfig::default()
                 .with_debug_heap(debug_heap)
                 .with_control(control);
-            let result = execute_finished(&program, &config, host, Engine::Native);
+            let result = execute(&program, &link(&program), &config, host);
             assert_eq!(
                 result.map(|_| ()).map_err(|error| error.to_string()),
                 Err("interrupted in `<native code>`".to_string()),
@@ -816,7 +816,7 @@ fn quit(c.0: int, p.1: unit) -> tobj {
                         workers,
                         ..Limits::default()
                     })));
-                let result = execute_finished(&program, &config, host.into_ref(), Engine::Native);
+                let result = execute(&program, &link(&program), &config, host.into_ref());
                 assert_eq!(out.contents(), "", "{text}, {debug_heap}");
                 assert_eq!(
                     result.map(|_| ()).map_err(|error| error.to_string()),
@@ -858,7 +858,7 @@ fn noisy(p.0: unit) -> tobj {
                 .with_debug_heap(true)
                 .with_control(control)
                 .with_sched(sched);
-            let result = execute_finished(&program, &config, host.into_ref(), Engine::Native);
+            let result = execute(&program, &link(&program), &config, host.into_ref());
             assert_eq!(out.contents(), "", "{sched:?}");
             assert!(
                 result.as_ref().is_err_and(RuntimeError::interrupted),
@@ -897,7 +897,7 @@ fn noisy(p.0: unit) -> tobj {
             let config = RunConfig::default()
                 .with_debug_heap(debug_heap)
                 .with_control(control);
-            let result = execute_finished(&program, &config, host, Engine::Native);
+            let result = execute(&program, &link(&program), &config, host);
             assert_eq!(
                 result.map(|_| ()).map_err(|error| error.to_string()),
                 Err("interrupted in `noisy`".to_string()),

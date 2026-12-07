@@ -498,7 +498,7 @@ fn stderr_of(child: &mut std::process::Child) -> String {
     stderr
 }
 
-/// 1回目の SIGINT で、VM は次の安全点で止まり、終了コード 130 で終わる。標準出力はパイプなので 64 KiB ごとにしか
+/// 1回目の SIGINT で、run は次の安全点で止まり、終了コード 130 で終わる。標準出力はパイプなので 64 KiB ごとにしか
 /// 書かれない。パイプが詰まると子は `write` の中で止まって安全点に来ないので、別のスレッドで読み続ける。
 #[cfg(unix)]
 #[test]
@@ -1848,8 +1848,8 @@ fn blas_dgesv() {
     assert_eq!(String::from_utf8_lossy(&output.stderr), "");
 }
 
-/// `--native`の run。環境変数は呼び手のものを引き継がない。
-fn native(args: &[&str], dir: &Path, env: &[(&str, &str)]) -> Output {
+/// 環境変数を呼び手から引き継がない run。
+fn isolated(args: &[&str], dir: &Path, env: &[(&str, &str)]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_eml"));
     command
         .args(args)
@@ -1862,15 +1862,15 @@ fn native(args: &[&str], dir: &Path, env: &[(&str, &str)]) -> Output {
     command.output().unwrap()
 }
 
-/// `--native`の run の引数と環境変数。
-type NativeCase<'a> = (&'a [&'a str], &'a [(&'a str, &'a str)]);
+/// `isolated`の run の引数と環境変数。
+type Case<'a> = (&'a [&'a str], &'a [(&'a str, &'a str)]);
 
 /// 独立した run を並べて流し、プロセスの起動を待つ時間を重ねる。
-fn native_each(cases: &[NativeCase], dir: &Path) -> Vec<Output> {
+fn isolated_each(cases: &[Case], dir: &Path) -> Vec<Output> {
     std::thread::scope(|scope| {
         let handles: Vec<_> = cases
             .iter()
-            .map(|(args, env)| scope.spawn(|| native(args, dir, env)))
+            .map(|(args, env)| scope.spawn(|| isolated(args, dir, env)))
             .collect();
         handles
             .into_iter()
@@ -1883,35 +1883,6 @@ const COUNTED: &str = "import List\n\nmain : Unit -> <IO, Panic> Unit\nmain () =
 
 const PAR: &str = "import Std.Par\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let (a, b) = Par.par (fn () -> 1) (fn () -> 2)\n  println (show (a + b))\n";
 
-#[test]
-fn native_runs_a_program() {
-    let dir = temp_project(
-        "native-runs",
-        &[(
-            "a.em",
-            "main : Unit -> <IO> Unit\nmain () = println \"hello\"\n",
-        )],
-    );
-    let outputs = native_each(
-        &[
-            (&["run", "--native", "a.em"], &[]),
-            (&["run", "--native", "--workers", "1", "a.em"], &[]),
-            (&["run", "--native", "a.em"], &[("EML_WORKERS", "1")]),
-            // `--workers`が`EML_WORKERS`に勝つ
-            (
-                &["run", "--native", "--workers", "1", "a.em"],
-                &[("EML_WORKERS", "2")],
-            ),
-        ],
-        &dir,
-    );
-    for output in outputs {
-        assert_eq!(output.status.code(), Some(0), "{output:?}");
-        assert_eq!(String::from_utf8_lossy(&output.stdout), "hello\n");
-    }
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
 /// `--load-only`は検査とコンパイルとロードをして、`main`を実行せずに終了コード0で終わる。
 #[test]
 fn load_only_loads_without_running_main() {
@@ -1922,11 +1893,10 @@ fn load_only_loads_without_running_main() {
             "main : Unit -> <IO> Unit\nmain () = println \"hello\"\n",
         )],
     );
-    let outputs = native_each(
+    let outputs = isolated_each(
         &[
             (&["run", "--load-only", "a.em"], &[]),
             (&["run", "--load-only", "--debug-heap", "a.em"], &[]),
-            (&["run", "--native", "--load-only", "a.em"], &[]),
         ],
         &dir,
     );
@@ -1942,13 +1912,7 @@ fn load_only_loads_without_running_main() {
 #[test]
 fn load_only_still_reports_errors() {
     let dir = temp_project("load-only-errors", &[("a.em", "main () = 1 +\n")]);
-    let outputs = native_each(
-        &[
-            (&["run", "--load-only", "a.em"], &[]),
-            (&["run", "--native", "--load-only", "a.em"], &[]),
-        ],
-        &dir,
-    );
+    let outputs = isolated_each(&[(&["run", "--load-only", "a.em"], &[])], &dir);
     for output in outputs {
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         assert!(output.stdout.is_empty(), "{output:?}");
@@ -1960,52 +1924,9 @@ fn load_only_still_reports_errors() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// `--native --debug-heap`は使い方の誤りにならず、プログラムが流れる。
-#[test]
-fn native_runs_checked() {
-    let dir = temp_project("native-checked", &[("a.em", COUNTED)]);
-    let output = native(&["run", "--native", "--debug-heap", "a.em"], &dir, &[]);
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "3\n");
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// `--native --stats`は検査モードのネイティブのコードの数を出す。ネイティブのコードが測らない`peak_stack`のほかは、
-/// VMの数と同じである (docs/spec/native.mdの「VMとの違い」)。
-#[test]
-fn native_prints_the_vms_stats() {
-    let dir = temp_project("native-stats", &[("a.em", COUNTED)]);
-    let outputs = native_each(
-        &[
-            (&["run", "--native", "--stats", "a.em"], &[]),
-            (&["run", "--stats", "a.em"], &[]),
-        ],
-        &dir,
-    );
-    // `peak_stack`のない`stats:`の行
-    let stats = |output: &Output| {
-        assert_eq!(output.status.code(), Some(0), "{output:?}");
-        assert_eq!(String::from_utf8_lossy(&output.stdout), "3\n");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let line = stderr
-            .lines()
-            .find_map(|line| line.strip_prefix("stats: "))
-            .unwrap_or_else(|| panic!("no stats line: {stderr}"))
-            .to_string();
-        line.split(' ')
-            .filter(|field| !field.starts_with("peak_stack="))
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
-    let (native, vm) = (stats(&outputs[0]), stats(&outputs[1]));
-    assert!(native.contains("allocations="), "{native}");
-    assert_eq!(native, vm);
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// `--native --stats`の`stats:`の行から、`skipped`の欄を除いたもの。プログラムは`3`を出して成功する。
-fn native_stats_without(dir: &Path, args: &[&str], skipped: &[&str]) -> String {
-    let output = native(args, dir, &[]);
+/// `--stats`の`stats:`の行から、`skipped`の欄を除いたもの。プログラムは`3`を出して成功する。
+fn stats_without(dir: &Path, args: &[&str], skipped: &[&str]) -> String {
+    let output = isolated(args, dir, &[]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "3\n");
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -2023,16 +1944,11 @@ fn native_stats_without(dir: &Path, args: &[&str], skipped: &[&str]) -> String {
         .join(" ")
 }
 
-/// `--native --stats`は検査モードのネイティブのコードの数を出す。ネイティブのコードが測らない`peak_stack`のほかの欄を、
-/// 固定した行と比べる (docs/spec/native.mdの「検査モード」)。
+/// `--stats`は検査モードの数を出す。ネイティブのコードが測らない`peak_stack`のほかの欄を、固定した行と比べる (docs/spec/native.mdの「検査モード」)。
 #[test]
 fn stats_of_a_counted_program() {
     let dir = temp_project("stats-counted", &[("a.em", COUNTED)]);
-    let stats = native_stats_without(
-        &dir,
-        &["run", "--native", "--stats", "a.em"],
-        &["peak_stack"],
-    );
+    let stats = stats_without(&dir, &["run", "--stats", "a.em"], &["peak_stack"]);
     assert_eq!(
         stats,
         "evidence_steps=0 yields=0 yield_frames=0 unwound_frames=0 string_bytes_copied=1 \
@@ -2043,14 +1959,14 @@ fn stats_of_a_counted_program() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// 4つのworkerの`--native --stats`を、スケジュールで決まる欄を除いて、固定した行と比べる。除くのは、ネイティブの
+/// 4つのworkerの`--stats`を、スケジュールで決まる欄を除いて、固定した行と比べる。除くのは、ネイティブの
 /// コードが測らない`peak_stack`と、`peak_objects`、`cancels` (docs/implementation/testing.mdの「workerとseed」) である。
 #[test]
 fn stats_at_four_workers() {
     let dir = temp_project("stats-four", &[("a.em", PAR)]);
-    let stats = native_stats_without(
+    let stats = stats_without(
         &dir,
-        &["run", "--native", "--stats", "--workers", "4", "a.em"],
+        &["run", "--stats", "--workers", "4", "a.em"],
         &["peak_stack", "peak_objects", "cancels"],
     );
     assert_eq!(
@@ -2086,37 +2002,26 @@ main () =
   println (show (sum_all (start_all 8) 0))
 ";
 
-/// `--native`も、VMと同じく`--workers`を読む。4つのworkerのrunは、VMと同じ出力を出す (docs/spec/stdlib.mdの「起動」)。
+/// `--workers 4`のrunは、タスクと`par`の子をworkerに置いて流し、同じ結果を出す (docs/spec/stdlib.mdの「起動」)。
 #[test]
-fn native_runs_at_four_workers() {
-    let dir = temp_project("native-four-workers", &[("a.em", TASKS_AND_PAR)]);
-    let outputs = native_each(
-        &[
-            (&["run", "--native", "--workers", "4", "a.em"], &[]),
-            (&["run", "--workers", "4", "a.em"], &[]),
-        ],
-        &dir,
-    );
-    for output in &outputs {
-        assert_eq!(output.status.code(), Some(0), "{output:?}");
-        assert_eq!(String::from_utf8_lossy(&output.stdout), "1597\n369\n");
-    }
+fn runs_at_four_workers() {
+    let dir = temp_project("four-workers", &[("a.em", TASKS_AND_PAR)]);
+    let output = isolated(&["run", "--workers", "4", "a.em"], &dir, &[]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "1597\n369\n");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// `--workers`がなければ、`--native`もVMと同じ規則で`EML_WORKERS`を読む。フラグが環境変数に勝ち、誤った値は環境変数を
+/// `--workers`がなければ`EML_WORKERS`を読む。フラグが環境変数に勝ち、誤った値は環境変数を
 /// 名指す使い方の誤りである (docs/spec/stdlib.mdの「起動」)。
 #[test]
-fn native_takes_eml_workers() {
-    let dir = temp_project("native-eml-workers", &[("a.em", TASKS_AND_PAR)]);
-    let outputs = native_each(
+fn takes_eml_workers() {
+    let dir = temp_project("eml-workers", &[("a.em", TASKS_AND_PAR)]);
+    let outputs = isolated_each(
         &[
-            (&["run", "--native", "a.em"], &[("EML_WORKERS", "4")]),
-            (
-                &["run", "--native", "--workers", "4", "a.em"],
-                &[("EML_WORKERS", "0")],
-            ),
-            (&["run", "--native", "a.em"], &[("EML_WORKERS", "0")]),
+            (&["run", "a.em"], &[("EML_WORKERS", "4")]),
+            (&["run", "--workers", "4", "a.em"], &[("EML_WORKERS", "0")]),
+            (&["run", "a.em"], &[("EML_WORKERS", "0")]),
         ],
         &dir,
     );
@@ -2135,20 +2040,17 @@ fn native_takes_eml_workers() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// `--native --gui stub`はstubのbackendを開く。窓はVMと同じく閉じる要求を1回受ける (docs/spec/stdlib.mdの「起動」)。
+/// `--gui stub`はstubのbackendを開く。窓は閉じる要求を1回受ける (docs/spec/stdlib.mdの「起動」)。
 #[cfg(feature = "gui")]
 #[test]
-fn native_opens_the_stub_gui() {
+fn opens_the_stub_gui() {
     let ui = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/ui"));
     let counter = "run/gui/counter.em";
-    let outputs = native_each(
+    let outputs = isolated_each(
         &[
-            (&["run", "--native", "--gui", "stub", counter], &[]),
+            (&["run", "--gui", "stub", counter], &[]),
             // `--gui`が`EML_GUI`に勝つ
-            (
-                &["run", "--native", "--gui", "stub", counter],
-                &[("EML_GUI", "bogus")],
-            ),
+            (&["run", "--gui", "stub", counter], &[("EML_GUI", "bogus")]),
         ],
         ui,
     );
@@ -2158,17 +2060,17 @@ fn native_opens_the_stub_gui() {
     }
 }
 
-/// `--gui`がなければ、`--native`もVMと同じ規則で`EML_GUI`を読む。誤った値は環境変数を名指す使い方の誤りである
+/// `--gui`がなければ`EML_GUI`を読む。誤った値は環境変数を名指す使い方の誤りである
 /// (docs/spec/stdlib.mdの「起動」)。
 #[cfg(feature = "gui")]
 #[test]
-fn native_takes_eml_gui() {
+fn takes_eml_gui() {
     let ui = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/ui"));
     let counter = "run/gui/counter.em";
-    let outputs = native_each(
+    let outputs = isolated_each(
         &[
-            (&["run", "--native", counter], &[("EML_GUI", "stub")]),
-            (&["run", "--native", counter], &[("EML_GUI", "bogus")]),
+            (&["run", counter], &[("EML_GUI", "stub")]),
+            (&["run", counter], &[("EML_GUI", "bogus")]),
         ],
         ui,
     );
@@ -2185,46 +2087,6 @@ fn native_takes_eml_gui() {
     );
 }
 
-/// 4つのworkerの`--native --stats`は、スケジュールで決まる欄のほかはVMと同じ数を出す。比べないのは、ネイティブの
-/// コードが数えない`peak_stack` (docs/spec/native.mdの「VMとの違い」の2) と、`peak_objects`、`cancels`
-/// (docs/implementation/testing.mdの「workerとseed」) である。
-#[test]
-fn native_prints_stats_at_four_workers() {
-    let dir = temp_project("native-stats-four", &[("a.em", PAR)]);
-    let outputs = native_each(
-        &[
-            (
-                &["run", "--native", "--stats", "--workers", "4", "a.em"],
-                &[],
-            ),
-            (&["run", "--stats", "--workers", "4", "a.em"], &[]),
-        ],
-        &dir,
-    );
-    let skipped = ["peak_stack", "peak_objects", "cancels"];
-    let stats = |output: &Output| {
-        assert_eq!(output.status.code(), Some(0), "{output:?}");
-        assert_eq!(String::from_utf8_lossy(&output.stdout), "3\n");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let line = stderr
-            .lines()
-            .find_map(|line| line.strip_prefix("stats: "))
-            .unwrap_or_else(|| panic!("no stats line: {stderr}"))
-            .to_string();
-        line.split(' ')
-            .filter(|field| {
-                let name = field.split('=').next().unwrap_or_default();
-                !skipped.contains(&name)
-            })
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
-    let (native, vm) = (stats(&outputs[0]), stats(&outputs[1]));
-    assert!(native.contains("allocations="), "{native}");
-    assert_eq!(native, vm);
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
 /// 50万段の再帰をする固定したタスク。ネイティブのコードは1段におよそ32バイトを使うので、およそ16 MiBが要る。Linuxの
 /// 最初のスレッドの8 MiBより多く、macOSの`eml`が最初のスレッドにリンクする64 MiBよりずっと少ない。
 const DEEP_PINNED: &str = "\
@@ -2237,13 +2099,13 @@ main : Unit -> <IO, Panic, Async> Unit
 main () = Async.scope (fn _ -> println (show (Async.run_on_main (fn () -> deep 500000))))
 ";
 
-/// 深い固定したタスクは`--native --gui stub`で通る。LinuxとWindowsではrunは`Options.stack`の始めたスレッドで動く。
+/// 深い固定したタスクは`--gui stub`で通る。LinuxとWindowsではrunは`Options.stack`の始めたスレッドで動く。
 /// macOSでは最初のスレッドがrunを持ち、このテストはリンクしたスタックの大きさとスタックの問い合わせを確かめる
 /// (docs/spec/native.mdの「メインのworker」)。
 #[test]
-fn native_runs_a_deep_pinned_task() {
-    let dir = temp_project("native-deep-pinned", &[("a.em", DEEP_PINNED)]);
-    let output = native(&["run", "--native", "--gui", "stub", "a.em"], &dir, &[]);
+fn runs_a_deep_pinned_task() {
+    let dir = temp_project("deep-pinned", &[("a.em", DEEP_PINNED)]);
+    let output = isolated(&["run", "--gui", "stub", "a.em"], &dir, &[]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "500000\n");
     std::fs::remove_dir_all(&dir).unwrap();
@@ -2254,9 +2116,9 @@ fn native_runs_a_deep_pinned_task() {
 /// (docs/implementation/architecture.mdの「CLI と lib API」)。
 #[cfg(all(feature = "gui-native", not(target_os = "macos")))]
 #[test]
-fn native_keeps_the_first_thread_for_the_native_backend() {
-    let dir = temp_project("native-first-thread", &[("a.em", DEEP_PINNED)]);
-    let output = native(&["run", "--native", "a.em"], &dir, &[]);
+fn keeps_the_first_thread_for_the_native_backend() {
+    let dir = temp_project("first-thread", &[("a.em", DEEP_PINNED)]);
+    let output = isolated(&["run", "a.em"], &dir, &[]);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(output.stdout.is_empty(), "{output:?}");
     assert!(
@@ -2272,13 +2134,13 @@ fn native_keeps_the_first_thread_for_the_native_backend() {
 /// タスクはシグナルでなく深さの誤りで終わる (docs/spec/native.mdの「安全点」)。
 #[cfg(all(target_os = "linux", feature = "gui-native"))]
 #[test]
-fn native_clamps_the_first_thread_under_an_unlimited_stack() {
-    let dir = temp_project("native-clamped", &[("a.em", DEEP_PINNED)]);
+fn clamps_the_first_thread_under_an_unlimited_stack() {
+    let dir = temp_project("clamped", &[("a.em", DEEP_PINNED)]);
     // 上限を上げられなければ、シェルは125で終わり、テストは落ちる
     let output = Command::new("sh")
         .args([
             "-c",
-            "ulimit -s unlimited || exit 125; exec \"$0\" run --native a.em",
+            "ulimit -s unlimited || exit 125; exec \"$0\" run a.em",
             env!("CARGO_BIN_EXE_eml"),
         ])
         .current_dir(&dir)
@@ -2293,19 +2155,6 @@ fn native_clamps_the_first_thread_under_an_unlimited_stack() {
             .contains("runtime error: the call depth limit is exceeded"),
         "{output:?}"
     );
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// 終了コードは`exit`の引数の下の8ビットで、VMと同じである (docs/spec/stdlib.md の「`exit`」)。
-#[test]
-fn native_exit_code_is_the_low_byte() {
-    let dir = temp_project(
-        "native-exit",
-        &[("a.em", "main : Unit -> <IO> Unit\nmain () = exit 300\n")],
-    );
-    let output = native(&["run", "--native", "a.em"], &dir, &[]);
-    assert_eq!(output.status.code(), Some(44), "{output:?}");
-    assert!(output.stderr.is_empty(), "{output:?}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

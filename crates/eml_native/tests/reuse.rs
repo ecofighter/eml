@@ -7,7 +7,7 @@ use eml_native::Arg;
 use eml_nrt::{RunConfig, RunStats};
 use eml_rt::rc::LOCAL_MAX;
 use eml_rt::{Ctx, Fast, Kind, Token, Word, layout};
-use eml_test_support::{Engine, capture, execute_finished};
+use eml_test_support::{capture, execute, link};
 
 use crate::common::native::{
     Visit, agree, call, call_visited, clif, native, program, run_lir, run_lir_stats,
@@ -1020,7 +1020,7 @@ fn a_live_token_is_dropped_on_exit() {
         let host = capture();
         let out = host.output();
         let config = RunConfig::default().with_debug_heap(debug_heap);
-        let finished = execute_finished(&program, &config, host.into_ref(), Engine::Native)
+        let finished = execute(&program, &link(&program), &config, host.into_ref())
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!((finished.exit, out.contents()), (Some(3), String::new()));
     }

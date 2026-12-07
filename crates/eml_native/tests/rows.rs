@@ -9,7 +9,7 @@ use eml_nrt::{Kind, RunFault};
 use eml_rows::rows::{self, Value};
 use eml_rt::{Control, Ctx, Fast, Limits, Word};
 
-use crate::common::native::{agree, clif, host, machine, native, native_options, program};
+use crate::common::native::{agree, clif, host, machine, native, options, program};
 
 const MAIN: &str = "fn entry$main() -> unit {\n  return ()\n}\n";
 
@@ -507,7 +507,7 @@ fn agree_with_the_shared_functions(group: impl Fn(Extern) -> bool) -> usize {
         let Ok(expected) = expected else { continue };
         // SAFETY: R-5: `r<i>`は物体を取らないインラインの行を1つ呼ぶだけで、エフェクトを使わない。
         // `Bool`の行には範囲の外の値も渡すが、その行は語を比べるだけで`switch`を持たない
-        let got = unsafe { m.call(&name, &args, native_options()) }
+        let got = unsafe { m.call(&name, &args, options()) }
             .unwrap_or_else(|error| panic!("`{ext:?}` {args:?}: {error}"));
         assert_eq!(
             got.iter().copied().map(bits).collect::<Vec<_>>(),
@@ -553,7 +553,7 @@ mod fatal {
     use eml_rt::{Buffering, StdHost};
 
     use super::{Case, every_case};
-    use crate::common::native::{agree, agree_on, machine, native, native_options, program};
+    use crate::common::native::{agree, agree_on, machine, native, options, program};
 
     #[test]
     fn every_failing_pair_gives_the_fault_text() {
@@ -576,8 +576,7 @@ mod fatal {
             let Err(fault) = expected else { continue };
             // SAFETY: R-5: `r<i>`は物体を取らないインラインの行を1つ呼ぶだけで、エフェクトを使わない。
             // `Bool`の行には範囲の外の値も渡すが、その行は語を比べるだけで`switch`を持たない
-            let got = unsafe { m.call(&name, &args, native_options()) }
-                .map_err(|error| error.to_string());
+            let got = unsafe { m.call(&name, &args, options()) }.map_err(|error| error.to_string());
             assert_eq!(
                 got,
                 Err(format!("{fault} in `{name}`")),
@@ -610,8 +609,7 @@ mod fatal {
             let Err(fault) = expected else { continue };
             // SAFETY: R-5: `r<i>`は物体を取らないインラインの行を1つ呼ぶだけで、エフェクトを使わない。
             // `Bool`の行には範囲の外の値も渡すが、その行は語を比べるだけで`switch`を持たない
-            let got = unsafe { m.call(&name, &args, native_options()) }
-                .map_err(|error| error.to_string());
+            let got = unsafe { m.call(&name, &args, options()) }.map_err(|error| error.to_string());
             assert_eq!(
                 got,
                 Err(format!("{fault} in `{name}`")),
@@ -959,7 +957,7 @@ fn agree_with_eml_rt(group: impl Fn(Extern) -> bool) -> usize {
         let Ok(expected) = expected else { continue };
         // SAFETY: R-5: `r<i>`は物体を取らないインラインの行を1つ呼ぶだけで、エフェクトを使わない。
         // `Bool`の行には範囲の外の値も渡すが、その行は語を比べるだけで`switch`を持たない
-        let got = unsafe { m.call(&name, &args, native_options()) }
+        let got = unsafe { m.call(&name, &args, options()) }
             .unwrap_or_else(|error| panic!("`{ext:?}` {args:?}: {error}"));
         assert_eq!(
             got.iter().copied().map(bits).collect::<Vec<_>>(),

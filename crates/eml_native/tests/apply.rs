@@ -8,8 +8,7 @@ use eml_nrt::image::{DATUM_FN, Options};
 use eml_rt::{Ctx, Fast, Word, layout};
 
 use crate::common::native::{
-    Lin, Visit, agree, call, call_visited, clif, lin_bit, machine, native, native_options, program,
-    visit,
+    Lin, Visit, agree, call, call_visited, clif, lin_bit, machine, native, options, program, visit,
 };
 
 #[test]
@@ -138,7 +137,7 @@ fn count_in_8_mib(text: &str) -> i64 {
         .unwrap_or_else(|error| panic!("{error:?}"));
     let options = Options {
         stack: 8 << 20,
-        ..native_options()
+        ..options()
     };
     // SAFETY: R-5: `start`はエフェクトを使わず、`int`の引数に前提はない
     let result = unsafe { m.call("start", &[Arg::I64(1_000_000)], options) }
@@ -500,7 +499,7 @@ fn a_wide_over_application_checks_the_stack() {
         .unwrap_or_else(|error| panic!("{error:?}"));
     let options = Options {
         stack: (4 << 20) + (256 << 10),
-        ..native_options()
+        ..options()
     };
     // SAFETY: R-5: `start`はエフェクトを使わず、`int`の引数に前提はない
     let error = unsafe { m.call(start, &[Arg::I64(0)], options) }
@@ -523,7 +522,7 @@ fn a_very_wide_over_application_stops_with_the_depth_error() {
         .unwrap_or_else(|error| panic!("{error:?}"));
     let options = Options {
         stack: (4 << 20) + (32 << 10),
-        ..native_options()
+        ..options()
     };
     // SAFETY: R-5: `start`はエフェクトを使わず、`int`の引数に前提はない
     let error = unsafe { m.call(start, &[Arg::I64(0)], options) }

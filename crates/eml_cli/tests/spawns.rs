@@ -18,7 +18,7 @@ use std::path::Path;
 /// スレッドの塞ぎを外す。`eml_vm`の`hosts.rs`の1つは`CaptureHost`の呼び出しで、`eml_io`の`hosts.rs`の1つは
 /// `script_host`と`stdio_host`が`with_around_spawn`に渡す関数の中身であり、渡す所も数える。`eml_rt`の`host.rs`の3つは、
 /// `Host::spawn`の呼び出しと、`StdHost`が子を作る所と、`StdHost::with_around_spawn`の定義である。`eml_test_support`の
-/// `lib.rs`の1つは、テストがネイティブのrunを呼ぶスレッドを塞がずに始める`on_native_caller`である。`eml_cli`の
+/// `lib.rs`の1つは、テストがネイティブのrunを呼ぶスレッドを塞がずに始める`on_run_thread`である。`eml_cli`の
 /// `main.rs`のスレッドと同じく、そのスレッドは`eml_sched`のrunの手順が自分で塞ぐ。
 const EXPECTED: &[(&str, &str, usize)] = &[
     ("eml_cli/src/main.rs", "Masked::new", 2),

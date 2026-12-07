@@ -8,7 +8,7 @@ use eml_nrt::{Finished, RunConfig, RunFault, RuntimeError};
 use eml_rt::{Fault, HeapError};
 
 use crate::common::native::{
-    host, native, native_checked, native_options, native_unverified, program, unverified,
+    host, native, native_checked, native_unverified, options, program, unverified,
 };
 
 #[test]
@@ -52,8 +52,8 @@ fn run_twice(first: &Trusted) -> [Result<Finished, RuntimeError>; 3] {
     let config = RunConfig::default().with_debug_heap(true);
     let mut machine = NativeMachine::new(&config, host());
     let loaded = machine.load(first, &eml_test_support::link(first)).unwrap();
-    let a = machine.run(loaded, native_options());
-    let b = machine.run(loaded, native_options());
+    let a = machine.run(loaded, options());
+    let b = machine.run(loaded, options());
     machine.close();
     let clean = program(CLEAN);
     let c = eml_native::execute(
@@ -61,7 +61,7 @@ fn run_twice(first: &Trusted) -> [Result<Finished, RuntimeError>; 3] {
         &eml_test_support::link(&clean),
         &config,
         host(),
-        native_options(),
+        options(),
     );
     [a, b, c]
 }
@@ -376,7 +376,7 @@ fn f(n.0: int) -> unit {
 }
 ";
     let program = unverified(text);
-    let fast = eml_test_support::on_native_caller(|| {
+    let fast = eml_test_support::on_run_thread(|| {
         eml_native::execute(
             &program,
             &eml_cabi::Linked::default(),

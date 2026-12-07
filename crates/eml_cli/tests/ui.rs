@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use eml_cli::{
-    CaptureHost, Clock, Control, Engine, Finished, FsProvider, Limits, RunConfig, RunFault,
-    RunStats, RuntimeError, Sched, Session, Signal, Stop, VirtualSignal, default_limits, execute,
+    CaptureHost, Clock, Control, Finished, FsProvider, Limits, RunConfig, RunFault, RunStats,
+    RuntimeError, Sched, Session, Signal, Stop, VirtualSignal, default_limits, execute,
 };
 use eml_diagnostics::{has_errors, render};
 use eml_extern::{Extern, ExternRef};
@@ -202,12 +202,8 @@ fn stub_park(path: &Path) -> eml_sched::park::ParkFactory {
 /// `Control::clear`でしか下りないので、実行ごとに新しい`Control`を持つ設定を作る。使い回すと、前の実行で立ったビットで
 /// 次の実行がすぐ止まる。`marks`はファイルの先頭の印で、シグナルの予定と確保量の上限とworkerのスタックをどのrunにも
 /// 同じように当てる (docs/implementation/testing.mdの「UI テスト」)。
-/// ハーネスのrunはどれも`engine`に`Engine::Native`を渡し、`eml_test_support::on_native_caller`のスレッドで流す。
-/// 成功した速いモードの実行はcensusで、成功した検査モードの実行は検査モードの終わりの検査で終わる。
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each run of a file sets the engine, the mode, the policy and the workers"
-)]
+/// ハーネスのrunはどれも`eml_test_support::on_run_thread`のスレッドで流す。成功した速いモードの実行はcensusで、成功した
+/// 検査モードの実行は検査モードの終わりの検査で終わる。
 fn execute_in(
     program: &eml_lir::Trusted,
     path: &Path,
@@ -216,7 +212,6 @@ fn execute_in(
     debug_heap: bool,
     sched: Sched,
     workers: usize,
-    engine: Engine,
 ) -> Ran {
     let host = host_for(path, root);
     let (out, err, files) = (host.output(), host.errors(), host.written());
@@ -240,23 +235,15 @@ fn execute_in(
         config
     };
     let linked = eml_test_support::link(program);
-    let outcome = match engine {
-        Engine::Vm => execute(program, &linked, &config, host.into_ref()),
-        // メインのworkerはrunを呼ぶスレッドで動くので、GUIのstubの`Park`もそのスレッドで回る
-        // (docs/implementation/testing.mdの「モード」)
-        Engine::Native => {
-            let options = eml_native::Options {
-                stack: marks
-                    .stack
-                    .unwrap_or(eml_test_support::native_options().stack),
-                ..eml_test_support::native_options()
-            };
-            let host = host.into_ref();
-            eml_test_support::on_native_caller(|| {
-                eml_native::execute(program, &linked, &config, host, options)
-            })
-        }
+    let options = eml_native::Options {
+        stack: marks.stack.unwrap_or(eml_test_support::options().stack),
+        ..eml_test_support::options()
     };
+    let host = host.into_ref();
+    // メインのworkerはrunを呼ぶスレッドで動くので、GUIのstubの`Park`もそのスレッドで回る
+    // (docs/implementation/testing.mdの「モード」)
+    let outcome =
+        eml_test_support::on_run_thread(|| execute(program, &linked, &config, host, options));
     let finished = outcome.as_ref().ok().copied();
     let result = outcome.map(|finished| finished.exit);
     let written = files
@@ -277,28 +264,6 @@ fn execute_in(
         result,
         finished,
     }
-}
-
-/// ファイルの1つのrunを、`execute_in`に`Engine::Native`を渡して流す。
-fn run_native(
-    program: &eml_lir::Trusted,
-    path: &Path,
-    root: &Path,
-    marks: &Marks,
-    debug_heap: bool,
-    sched: Sched,
-    workers: usize,
-) -> Ran {
-    execute_in(
-        program,
-        path,
-        root,
-        marks,
-        debug_heap,
-        sched,
-        workers,
-        Engine::Native,
-    )
 }
 
 /// 1つのworkerの逐次の検査モードの結果`checked`をスナップショットと比べた後で、同じプログラムを別の設定で流した結果
@@ -351,7 +316,7 @@ fn assert_fast_mode_agrees(
     marks: &Marks,
     checked: &Ran,
 ) {
-    let fast = run_native(program, path, root, marks, false, Sched::Normal, 1);
+    let fast = execute_in(program, path, root, marks, false, Sched::Normal, 1);
     assert_agrees(suffix, "the fast mode", &fast, checked, Compare::Nothing);
 }
 
@@ -491,7 +456,7 @@ fn assert_workers_agree(
 ) {
     for &(workers, sched) in worker_runs(suffix) {
         for debug_heap in [true, false] {
-            let ran = run_native(program, path, root, marks, debug_heap, sched, workers);
+            let ran = execute_in(program, path, root, marks, debug_heap, sched, workers);
             let compare = if !debug_heap || suffix.starts_with("async/") {
                 Compare::Nothing
             } else {
@@ -540,7 +505,7 @@ fn assert_seeds_agree(
     let compare_stats = !matches!(checked.result, Ok(Some(_)));
     for (seed, reordered) in SEEDS.into_iter().zip(reordered) {
         for debug_heap in [true, false] {
-            let ran = run_native(
+            let ran = execute_in(
                 program,
                 path,
                 root,
@@ -813,7 +778,7 @@ fn run_file(path: &Path, marks: &Marks) {
     };
     extra_runs(&suffix, marks);
     let (program, root, diagnostics) = compile(path, &suffix);
-    let ran = run_native(&program, path, &root, marks, true, Sched::Sequential, 1);
+    let ran = execute_in(&program, path, &root, marks, true, Sched::Sequential, 1);
     assert!(ran.result.is_ok(), "{:?}\n{diagnostics}", ran.result);
     let (stdout, stderr, written) = (&ran.stdout, &ran.stderr, &ran.written);
     let exit = match ran.result {
@@ -862,7 +827,7 @@ fn run_fail_file(path: &Path, marks: &Marks) -> Option<String> {
     };
     extra_runs(&suffix, marks);
     let (program, root, diagnostics) = compile(path, &suffix);
-    let ran = run_native(&program, path, &root, marks, true, Sched::Sequential, 1);
+    let ran = execute_in(&program, path, &root, marks, true, Sched::Sequential, 1);
     let Err(error) = &ran.result else {
         panic!("expected a runtime error");
     };
@@ -905,7 +870,7 @@ fn extra_entries(
             return;
         }
         let (program, root, _) = compile(path, &suffix);
-        let checked = run_native(&program, path, &root, marks, true, Sched::Sequential, 1);
+        let checked = execute_in(&program, path, &root, marks, true, Sched::Sequential, 1);
         match &checked.result {
             Ok(_) => assert!(top == "run", "expected a runtime error"),
             Err(error) => {
@@ -1055,16 +1020,7 @@ fn a_seed_reorders_two_ready_tasks() {
     let root = ui_root().join("run/async");
     let path = root.join("two_ready.em");
     let run = |sched| {
-        let ran = execute_in(
-            &program,
-            &path,
-            &root,
-            &Marks::default(),
-            true,
-            sched,
-            1,
-            Engine::Native,
-        );
+        let ran = execute_in(&program, &path, &root, &Marks::default(), true, sched, 1);
         let finished = ran.finished.expect("the run finishes");
         (ran.stdout, finished.reorders)
     };
@@ -1120,7 +1076,7 @@ fn the_layout_decides_what_each_file_is() {
 }
 
 #[test]
-fn seeded_runs_cover_par_and_async() {
+fn seeded_runs_cover_only_async() {
     assert!(!seeded("par/x.em"));
     assert!(!seeded("par/dir"));
     assert!(seeded("async/x.em"));
@@ -1158,7 +1114,7 @@ fn workers_runs_cover_par_and_async() {
 
 /// workerのrunは`par/`と`async/`の表`WORKER_RUNS`で、seedのrunは`async/`だけである。どちらも印で外れる。
 #[test]
-fn native_extra_runs_cover_par_and_async() {
+fn extra_runs_cover_par_and_async() {
     let none = Marks::default();
     let skip = Marks {
         workers_skip: true,
@@ -1487,7 +1443,6 @@ fn an_async_file_that_places_no_task_fails() {
         true,
         Sched::Sequential,
         1,
-        Engine::Native,
     );
     assert_workers_agree(
         "async/short.em",
@@ -1695,16 +1650,7 @@ fn the_stack_mark_sets_the_stack() {
         stack: Some(256 << 10),
         ..Marks::default()
     };
-    let ran = execute_in(
-        &program,
-        &path,
-        &root,
-        &limited,
-        true,
-        Sched::Sequential,
-        1,
-        Engine::Native,
-    );
+    let ran = execute_in(&program, &path, &root, &limited, true, Sched::Sequential, 1);
     assert!(ran.result.is_err(), "the mark did not lower the stack");
     let free = execute_in(
         &program,
@@ -1714,7 +1660,6 @@ fn the_stack_mark_sets_the_stack() {
         true,
         Sched::Sequential,
         1,
-        Engine::Native,
     );
     assert!(free.result.is_ok(), "{:?}", free.result);
 }
@@ -1789,7 +1734,6 @@ fn the_max_bytes_mark_sets_the_limit() {
         false,
         Sched::Sequential,
         1,
-        Engine::Vm,
     );
     assert!(ran.result.is_err(), "the mark did not lower the hard limit");
     let free = execute_in(
@@ -1800,7 +1744,6 @@ fn the_max_bytes_mark_sets_the_limit() {
         false,
         Sched::Sequential,
         1,
-        Engine::Vm,
     );
     assert!(free.result.is_ok(), "{:?}", free.result);
 }
@@ -1970,7 +1913,6 @@ mod stress {
                     debug_heap,
                     Sched::Sequential,
                     workers,
-                    Engine::Native,
                 )
             };
             let checked = run(true, 1);

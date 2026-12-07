@@ -5,7 +5,7 @@
 #![cfg(not(miri))]
 use eml_native::LoadError;
 use eml_nrt::RunConfig;
-use eml_test_support::{Engine, capture, execute_finished};
+use eml_test_support::{capture, execute, link};
 
 use crate::common::native::{agree, agree_source, machine, native, program};
 
@@ -16,11 +16,11 @@ fn agree_prints(source: &str, expected: &str) {
     let host = capture();
     let out = host.output();
     let program = eml_test_support::lir(source);
-    let finished = execute_finished(
+    let finished = execute(
         &program,
+        &link(&program),
         &RunConfig::default(),
         host.into_ref(),
-        Engine::Native,
     );
     assert!(
         finished.is_ok(),
@@ -34,11 +34,11 @@ fn agree_prints(source: &str, expected: &str) {
 fn agree_fails(source: &str, expected: &str) {
     agree_source(source);
     let program = eml_test_support::lir(source);
-    let finished = execute_finished(
+    let finished = execute(
         &program,
+        &link(&program),
         &RunConfig::default(),
         capture().into_ref(),
-        Engine::Native,
     );
     let error = finished.map(|_| ()).expect_err("the run fails");
     assert_eq!(error.to_string(), expected);

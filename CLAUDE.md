@@ -37,7 +37,7 @@ cargo nextest run -p eml_cli --test integration -E 'test(ui::)'   # UI tests
 cargo insta review                   # accept snapshots
 cargo clippy --all-targets -- -D warnings && cargo fmt
 bash nix/crate-graph.sh [--check]    # the crate graph: --check compares the edges, the `[features]` sections and the re-exports with the script's tables (CI's step `crate graph`); without an argument it prints the tables to paste in after a change
-cargo run -p eml_cli -- check <file.em>    # or: run [--debug-heap] [--stats] [--load-only] [--native] [--workers N] [--gui native|stub] [--link KEY=VALUE]... <file.em> [args...] (`eml <file.em>` is the same); the flags are in docs/implementation/architecture.md の「CLI と lib API」
+cargo run -p eml_cli -- check <file.em>    # or: run [--debug-heap] [--stats] [--load-only] [--workers N] [--gui native|stub] [--link KEY=VALUE]... <file.em> [args...] (`eml <file.em>` is the same); the flags are in docs/implementation/architecture.md の「CLI と lib API」
 cargo verus verify -p eml_rt         # Verus proofs of eml_rt
 cargo verus verify -p eml_steps      # Verus proofs of eml_steps (docs/implementation/testing.md の「`eml_steps`の検証」)
 nix build                            # build the eml binary (eml_cli); $out/share/doc/eml/ gets LICENSE.txt and THIRD-PARTY-LICENSES.md

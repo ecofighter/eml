@@ -21,9 +21,9 @@ mod fixtures;
 pub use fixtures::{eml_fixture_gate_open, eml_fixture_gate_wait, fixture_symbols};
 
 #[cfg(feature = "run")]
-pub use eml_cli::Engine;
+use eml_cli::CaptureHost;
 #[cfg(feature = "run")]
-use eml_clink::Linker;
+use eml_clink::{Linked, Linker};
 #[cfg(feature = "run")]
 use eml_nrt::image::{Census, Options};
 #[cfg(feature = "run")]
@@ -32,8 +32,6 @@ use eml_sched::HostRef;
 use eml_sched::config::{Finished, RunConfig, RunStats};
 #[cfg(feature = "run")]
 use eml_sched::error::RuntimeError;
-#[cfg(feature = "run")]
-use eml_vm::{CaptureHost, Linked};
 
 pub struct Parsed {
     pub files: SourceFiles,
@@ -301,7 +299,7 @@ pub fn run<'a>(sources: impl Into<Sources<'a>>) -> (String, Result<(), RuntimeEr
     (out, result.map(|_| ()))
 }
 
-/// `RunStats` (仕事の回数と、ヒープの物体とスタックの語の数の最大) も返す。数を比べるテストのため。
+/// `RunStats` (仕事の回数と、ヒープの物体の数の最大) も返す。数を比べるテストのため。
 #[cfg(feature = "run")]
 pub fn run_stats<'a>(sources: impl Into<Sources<'a>>) -> (String, Result<RunStats, RuntimeError>) {
     run_stats_on(sources, capture())
@@ -358,7 +356,11 @@ pub fn run_stats_on<'a>(
     sources: impl Into<Sources<'a>>,
     host: CaptureHost,
 ) -> (String, Result<RunStats, RuntimeError>) {
-    execute_on(&lir(sources), &checked(), host, Engine::Vm)
+    let program = lir(sources);
+    let out = host.output();
+    let result = execute(&program, &link(&program), &checked(), host.into_ref())
+        .map(|finished| finished.stats);
+    (out.contents(), result)
 }
 
 /// 上限のない新しい `Control` を持つ、検査モードの設定。止める理由のビットは `Control::clear` でしか下りないので、
@@ -386,7 +388,9 @@ pub struct RecordingHost {
 #[cfg(feature = "run")]
 impl RecordingHost {
     /// Hostと、その標準出力の写し。
-    pub fn new(panic_on: Option<&'static str>) -> (std::sync::Arc<RecordingHost>, eml_vm::Capture) {
+    pub fn new(
+        panic_on: Option<&'static str>,
+    ) -> (std::sync::Arc<RecordingHost>, eml_cli::Capture) {
         let inner = capture();
         let out = inner.output();
         let host = std::sync::Arc::new(RecordingHost {
@@ -433,80 +437,41 @@ impl eml_rt::Host for RecordingHost {
     }
 }
 
-/// LIR を `capture()` の Host で実行する。上限の値に頼るテストは、`RunConfig` を自分で作って渡す。
+/// テストのrunは、どれもこれを通る。runは`on_run_thread`のスレッドで、`options()`の`Options`で呼ぶ。
 #[cfg(feature = "run")]
 pub fn execute(
-    program: &eml_lir::Trusted,
-    config: &RunConfig,
-) -> (String, Result<RunStats, RuntimeError>) {
-    execute_on(program, config, capture(), Engine::Vm)
-}
-
-/// LIRを`engine`で`host`に実行し、捕まえた標準出力を返す。速いネイティブのコードは数えないので、その`RunStats`は
-/// 既定の値になる。
-#[cfg(feature = "run")]
-pub fn execute_on(
-    program: &eml_lir::Trusted,
-    config: &RunConfig,
-    host: CaptureHost,
-    engine: Engine,
-) -> (String, Result<RunStats, RuntimeError>) {
-    let out = host.output();
-    let result =
-        execute_finished(program, config, host.into_ref(), engine).map(|finished| finished.stats);
-    (out.contents(), result)
-}
-
-/// `execute_on` と同じく流し、`Finished` のまま返す。終了コードを両方の実行系で比べるテストのため。
-#[cfg(feature = "run")]
-pub fn execute_finished(
-    program: &eml_lir::Trusted,
-    config: &RunConfig,
-    host: HostRef,
-    engine: Engine,
-) -> Result<Finished, RuntimeError> {
-    let linked = link(program);
-    match engine {
-        Engine::Vm => eml_cli::execute_on(engine, program, &linked, config, host),
-        Engine::Native => execute_native(program, &linked, config, host),
-    }
-}
-
-/// ネイティブのテストの実行は、どれもこれを通る。runは`on_native_caller`のスレッドで呼ぶ。
-#[cfg(feature = "run")]
-pub fn execute_native(
     program: &eml_lir::Trusted,
     linked: &Linked,
     config: &RunConfig,
     host: HostRef,
 ) -> Result<Finished, RuntimeError> {
-    on_native_caller(|| eml_native::execute(program, linked, config, host, native_options()))
+    on_run_thread(|| eml_native::execute(program, linked, config, host, options()))
 }
 
-/// `f`を`NATIVE_CALLER_STACK`のスタックを持つスレッドで呼び、その値を返す。`f`のpanicはそのまま呼ぶ側へ伝える。テストの
+/// `f`を`RUN_THREAD_STACK`のスタックを持つスレッドで呼び、その値を返す。`f`のpanicはそのまま呼ぶ側へ伝える。テストの
 /// スレッドのスタックの大きさはテストの道具が決めるので、呼ぶスレッドを使うrunが頼れる大きさをここで1つに決める。
-/// 分かれた席のメインのworkerは呼ぶスレッドで動くので、ネイティブのrunを呼ぶテストは、`execute_native`を通るか、
-/// runを呼ぶ本体をここで動かす (docs/spec/native.mdの「メインのworker」)。
+/// 分かれた席のメインのworkerは呼ぶスレッドで動くので、runを呼ぶテストは、`execute`を通るか、runを呼ぶ本体をここで
+/// 動かす (docs/spec/native.mdの「メインのworker」)。
 #[cfg(feature = "run")]
-pub fn on_native_caller<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+pub fn on_run_thread<R: Send>(f: impl FnOnce() -> R + Send) -> R {
     std::thread::scope(|scope| {
         std::thread::Builder::new()
-            .name("eml-native-caller".to_string())
-            .stack_size(NATIVE_CALLER_STACK)
+            .name("eml-run-caller".to_string())
+            .stack_size(RUN_THREAD_STACK)
             .spawn_scoped(scope, f)
-            .expect("the thread of a native run starts")
+            .expect("the thread of a run starts")
             .join()
             .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
     })
 }
 
-/// `execute_native`がrunを呼ぶスレッドのスタックのバイト数。
+/// `execute`がrunを呼ぶスレッドのスタックのバイト数。
 #[cfg(feature = "run")]
-const NATIVE_CALLER_STACK: usize = 16 << 20;
+const RUN_THREAD_STACK: usize = 16 << 20;
 
-/// テストのネイティブのrunの`Options`を決める唯一の所。どのrunも終わりにcensusで漏れを確かめる。
+/// テストのrunの`Options`を決める唯一の所。どのrunも終わりにcensusで漏れを確かめる。
 #[cfg(feature = "run")]
-pub fn native_options() -> Options {
+pub fn options() -> Options {
     Options {
         census: Census::Check,
         ..Options::default()

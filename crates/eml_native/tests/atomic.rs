@@ -8,7 +8,7 @@ use eml_native::{Arg, NativeMachine};
 use eml_nrt::{Kind, RunConfig};
 use eml_rt::{Control, Ctx, Fast, Limits};
 
-use crate::common::native::{clif, clif_checked, host, native_options, program};
+use crate::common::native::{clif, clif_checked, host, options, program};
 
 const ADD: &str = "\
 fn f(c.0: int) -> int {
@@ -339,7 +339,7 @@ fn runs_on(mode: &str, config: &RunConfig) {
     let mut call = |name: &str, args: &[i64]| -> i64 {
         let args: Vec<Arg> = args.iter().map(|&n| Arg::I64(n)).collect();
         // SAFETY: R-5: 関数は空の`evv`で前提を満たし、`Counter`の位置の引数はどれも`new_counter`が返した語である
-        let results = unsafe { machine.call(name, &args, native_options()) }
+        let results = unsafe { machine.call(name, &args, options()) }
             .unwrap_or_else(|error| panic!("{name}: {error}"));
         let [Arg::I64(n)] = results[..] else {
             panic!("{name} returns {results:?}");

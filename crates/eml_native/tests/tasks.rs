@@ -7,7 +7,7 @@ use eml_cabi::Linked;
 use eml_native::{LoadError, NativeMachine};
 use eml_nrt::RunConfig;
 use eml_sched::config::Sched;
-use eml_test_support::{execute_native, lir, schedule_independent};
+use eml_test_support::{lir, schedule_independent};
 
 use crate::common::native::{
     agree_source, execute, host, native, native_checked, program, run, run_source_stats, run_stats,
@@ -183,7 +183,7 @@ fn run_on_stack(
         .unwrap_or_else(|error| panic!("{error:?}"));
     let options = eml_native::Options {
         stack,
-        ..crate::common::native::native_options()
+        ..crate::common::native::options()
     };
     let finished = machine.run(loaded, options);
     machine.close();
@@ -1031,7 +1031,8 @@ main () =
         let config = RunConfig::default()
             .with_debug_heap(debug_heap)
             .with_sched(Sched::Sequential);
-        let finished = execute_native(&program, &Linked::default(), &config, host.into_ref());
+        let finished =
+            eml_test_support::execute(&program, &Linked::default(), &config, host.into_ref());
         finished.unwrap_or_else(|error| panic!("{debug_heap}: {error}"));
         assert_eq!(out.contents(), "t1\n1\nt2\n", "{debug_heap}");
     }
@@ -1053,7 +1054,8 @@ main () =
     let config = RunConfig::default()
         .with_debug_heap(true)
         .with_sched(Sched::Sequential);
-    let finished = execute_native(&lir(src), &Linked::default(), &config, host.into_ref()).unwrap();
+    let finished =
+        eml_test_support::execute(&lir(src), &Linked::default(), &config, host.into_ref()).unwrap();
     assert_eq!(out.contents(), "");
     assert_eq!(finished.exit, Some(3));
     assert_eq!(finished.stats.parks, 2);
@@ -1063,7 +1065,7 @@ main () =
 mod fatal {
     use eml_cabi::Linked;
     use eml_nrt::RunConfig;
-    use eml_test_support::{execute_native, lir};
+    use eml_test_support::lir;
 
     use crate::common::native::{execute, program as trusted, run};
 
@@ -1094,7 +1096,8 @@ main () = println (show (Async.compute (fn () -> 41)))
             let host = eml_test_support::capture();
             let out = host.output();
             let config = RunConfig::default().with_debug_heap(debug_heap);
-            let result = execute_native(&program, &Linked::default(), &config, host.into_ref());
+            let result =
+                eml_test_support::execute(&program, &Linked::default(), &config, host.into_ref());
             assert_eq!(out.contents(), "", "{debug_heap}");
             assert_eq!(
                 result.map(|f| f.exit).map_err(|error| error.to_string()),

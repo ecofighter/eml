@@ -7,7 +7,7 @@ use eml_syntax::{InputStatus, input_status};
 pub enum Step {
     /// 次の行を `prompt()` で読む。
     Read,
-    /// 入力が終わった。`Repl::eval` に渡す。
+    /// 入力が終わった。評価する側に渡す。
     Eval(String),
     Command(Command),
     /// 入力の誤り。標準エラーに書き、何も評価しない。

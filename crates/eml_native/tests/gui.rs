@@ -1,7 +1,7 @@
 //! `eml_rows`の`gui`のテストを、元と同じ名前、プログラム、期待する値でネイティブのコードで流す
 //! (docs/implementation/testing.mdの「`eml_native` の検証」)。GUIの`Park`はメインのworkerの1回の待ちの中でネイティブの
 //! ループを回し、メインのworkerはrunを呼んだスレッドで動く (docs/spec/native.mdの「メインのworker」)。
-//! stubの記録はそのスレッドのものなので、どのテストも本体を`on_native_caller`のスレッドで動かす。ネイティブのbackendの
+//! stubの記録はそのスレッドのものなので、どのテストも本体を`on_run_thread`のスレッドで動かす。ネイティブのbackendの
 //! テストは、このcrateのfeature `gui-native`で`eml_rows`のfeature `gui-native`を入れたときだけ組む。JITしたコードを
 //! 動かすので、Miriでは流さない。
 #![cfg(not(miri))]
@@ -14,7 +14,7 @@ use eml_nrt::{Finished, RunConfig, RuntimeError};
 use eml_sched::driver::{Clock, Signal, VirtualSignal};
 use eml_sched::park::{DefaultPark, ParkFactory};
 use eml_sched::{Control, Limits};
-use eml_test_support::{RecordingHost, link, native_options, on_native_caller};
+use eml_test_support::{RecordingHost, link, on_run_thread, options};
 
 fn limits(workers: usize) -> Arc<Control> {
     Arc::new(Control::new(Limits {
@@ -47,7 +47,7 @@ fn run_with(src: &str, config: RunConfig) -> Ran {
         &link(&program),
         &config.with_debug_heap(true),
         host.host_ref(),
-        native_options(),
+        options(),
     );
     (host.lines(), stub::take_transcript(), result)
 }
@@ -119,7 +119,7 @@ main () =
 /// 筋書きのクリックで数を変え、閉じる要求で終わる。ループは1回だけで、印は1回立てて1回下ろす。
 #[test]
 fn counter() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let (lines, transcript, result) =
             run(COUNTER, "click 1:4\nclick 1:4\nclick 1:3\nclose 1:0\n", 1);
         let finished = finished(result);
@@ -213,7 +213,7 @@ fn with_app(main: &str) -> String {
 /// 呼ぶと回収が先になりうるので、この形で数を決める。
 #[test]
 fn two_sequential_runs_share_one_loop_and_one_holds_period() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = with_app(
             "\
 main : Unit -> <IO, Panic, Async.Async> Unit
@@ -240,7 +240,7 @@ main () =
 /// 指さず、`NotFound`で失敗する。
 #[test]
 fn a_widget_from_an_earlier_gui_run_fails_not_found() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = with_app(
             "\
 first : Unit -> <Gui Msg, IO, Panic, Async> Gui.Label
@@ -284,7 +284,7 @@ main () =
 /// `ResourceLimit`で失敗し、それまでに送ったメッセージは`wait`で取り出せる。
 #[test]
 fn a_post_from_the_gui_task_fails_when_the_queue_is_full() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = with_app(
             "\
 flood : Unit -> <Gui Msg, IO, Panic, Async> Unit
@@ -325,7 +325,7 @@ main () = Gui.run flood
 /// 本体のpanicも`Ui`を手放すので、回収がウィンドウを閉じて印を下ろす。後のデッドロックはまた判定される。
 #[test]
 fn a_panicking_run_is_reaped_and_a_later_deadlock_is_reported() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = with_app(
             "\
 boom : Unit -> <Gui Msg, IO, Panic, Async> Unit
@@ -357,7 +357,7 @@ main () =
 /// `Async.timeout`の取り消しは`Gui.wait`の待ちに届き、回収が閉じる。後のデッドロックはまた判定される。
 #[test]
 fn a_cancelled_run_is_reaped_and_a_later_deadlock_is_reported() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = with_app(
             "\
 main : Unit -> <IO, Panic, Async.Async> Unit
@@ -385,7 +385,7 @@ main () =
 /// 求めた期間と開いた期間で、印は2回立てて2回下ろす。
 #[test]
 fn a_run_cancelled_before_the_open_leaves_the_gui_usable() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = with_app(
             "\
 main : Unit -> <IO, Panic, Async.Async> Unit
@@ -411,7 +411,7 @@ main () =
 /// (`cells::a_poke_before_a_park_sets_the_flag`)が確かめる。
 #[test]
 fn native_events_come_before_posted_messages() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = with_app(
             "\
 flood : Unit -> <Gui Msg, IO, Panic, Async> Unit
@@ -442,7 +442,7 @@ main () = Gui.run flood
 /// 仮想のシグナルの割り込みは、`Ui`を開いたまま待つrunも終わらせる。ループは`Stop`で戻る。
 #[test]
 fn a_virtual_interrupt_ends_a_run_with_an_open_ui() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = with_app(
             "\
 main : Unit -> <IO, Panic, Async.Async> Unit
@@ -482,7 +482,7 @@ main () = Gui.run (app \"wait\")
 /// `Ui`が開いていれば、OSの終了の操作はウィンドウごとの閉じる要求になる。
 #[test]
 fn quit_with_an_open_ui_requests_every_window_to_close() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = with_app(
             "\
 main : Unit -> <IO, Panic, Async.Async> Unit
@@ -499,7 +499,7 @@ main () = Gui.run (app \"quit\")
 /// 開きかけか開いたGUIがあるうちの2つ目の`Gui.run`は失敗する。
 #[test]
 fn a_second_concurrent_run_fails() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = with_app(
         "\
 report : Result IOError Unit -> <IO> Unit
@@ -533,7 +533,7 @@ main () =
 /// GUIの`Park`のないrunでは、`Gui.run`は`NotAvailable`で失敗する。
 #[test]
 fn without_the_gui_park_the_gui_is_not_available() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = with_app(
             "\
 main : Unit -> <IO, Panic, Async.Async> Unit
@@ -563,7 +563,7 @@ main () =
 )))]
 #[test]
 fn a_failed_backend_creation_fails_each_run_and_lowers_the_holds() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let attempt = "\
 main : Unit -> <IO, Panic, Async.Async> Unit
 main () = Async.scope (fn _ ->
@@ -660,7 +660,7 @@ main () =
 #[cfg(all(feature = "gui-native", target_os = "macos"))]
 #[test]
 fn the_appkit_backend_is_made_only_when_a_run_asks_for_a_gui() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         assert_the_native_backend_is_made_only_when_a_run_asks_for_a_gui(
             "IOError { kind = NotAvailable, message = \"cannot open the GUI: AppKit needs the main thread\" }",
         );
@@ -671,7 +671,7 @@ fn the_appkit_backend_is_made_only_when_a_run_asks_for_a_gui() {
 #[cfg(all(feature = "gui-native", target_os = "linux"))]
 #[test]
 fn the_qt_backend_is_made_only_when_a_run_asks_for_a_gui() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         assert_the_native_backend_is_made_only_when_a_run_asks_for_a_gui(
             "IOError { kind = NotAvailable, message = \"cannot open the GUI: Qt needs the main thread\" }",
         );
@@ -682,7 +682,7 @@ fn the_qt_backend_is_made_only_when_a_run_asks_for_a_gui() {
 #[cfg(all(feature = "gui-native", windows))]
 #[test]
 fn the_winui_backend_is_made_only_when_a_run_asks_for_a_gui() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         assert_the_native_backend_is_made_only_when_a_run_asks_for_a_gui(
             "IOError { kind = NotAvailable, message = \"cannot open the GUI: the GUI opens only on the main thread\" }",
         );
@@ -693,7 +693,7 @@ fn the_winui_backend_is_made_only_when_a_run_asks_for_a_gui() {
 /// タスクの`Std.Net`のやりとりが終わる。源がなければ、stubはdriverの完了で起こされない。
 #[test]
 fn pinned_net_io_completes_inside_a_gui_run_on_the_real_clock() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = "\
 import Async (Async)
 import Async
@@ -744,7 +744,7 @@ main () =
             .load(&program, &link(&program))
             .unwrap_or_else(|error| panic!("{error:?}"));
         let start = std::time::Instant::now();
-        let result = machine.run(loaded, native_options());
+        let result = machine.run(loaded, options());
         let elapsed = start.elapsed();
         machine.close();
         let (lines, transcript) = (host.lines(), stub::take_transcript());
@@ -760,7 +760,7 @@ main () =
 /// GUIを求めないプログラムでは、GUIの`Park`は`DefaultPark`と同じである。backendを作らず、数も変わらない。
 #[test]
 fn a_program_without_a_gui_runs_as_under_the_default_park() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = "\
 import Async
 main : Unit -> <IO, Panic, Async.Async> Unit
@@ -794,7 +794,7 @@ main () =
 /// 空くまで待つので、どのメッセージも落ちずに届く。
 #[test]
 fn posts_from_other_tasks_wait_for_room_and_all_arrive() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = with_app(
             "\
 posts : Gui.Sink Msg -> Int -> <IO, Panic, Async> Unit
@@ -884,7 +884,7 @@ main () =
 /// 重い仕事はメインのworkerの外で動き、結果は`Gui.post`で戻る。
 #[test]
 fn progress_posts_from_off_main_work() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let (lines, transcript, result) = run(PROGRESS, "click 1:3\n", 2);
         let finished = finished(result);
         assert_eq!(lines, ["total 10000"]);
@@ -901,7 +901,7 @@ mod fatal {
     /// `Gui.run`が戻った後のOSの終了の操作は、runの割り込みになる。
     #[test]
     fn quit_after_the_run_returned_interrupts_the_program() {
-        on_native_caller(|| {
+        on_run_thread(|| {
             let src = with_app(
                 "\
 main : Unit -> <IO, Panic, Async.Async> Unit

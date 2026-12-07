@@ -1,7 +1,7 @@
 //! `eml_vm`の`seat`のテストのうち、ネイティブの形を持つものを、元と同じ名前、プログラム、期待する値でネイティブの
 //! コードで流す (docs/implementation/testing.mdの「`eml_native` の検証」)。`NativeMachine::new`のマシンは分かれた席で
 //! 流れ、`main`はrunが作るworker 0で動く (docs/spec/native.mdの「メインのworker」)。どのテストも本体を
-//! `on_native_caller`のスレッドで動かす。JITしたコードを動かすので、Miriでは流さない。
+//! `on_run_thread`のスレッドで動かす。JITしたコードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
 
 use std::sync::Arc;
@@ -10,7 +10,7 @@ use eml_native::NativeMachine;
 use eml_nrt::RunConfig;
 use eml_sched::driver::Clock;
 use eml_sched::{Control, Limits};
-use eml_test_support::{RecordingHost, capture, link, native_options, on_native_caller};
+use eml_test_support::{RecordingHost, capture, link, on_run_thread, options};
 
 const HELLO: &str = "\
 main : Unit -> <IO, Panic> Unit
@@ -36,7 +36,7 @@ main () =
 /// `each_run_of_a_machine_starts_its_virtual_clock_at_zero`が確かめる (docs/spec/scheduler.mdの「時計」)。
 #[test]
 fn a_separate_machine_runs_twice() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let program = eml_test_support::lir(SLEEP);
         let host = capture();
         let out = host.output();
@@ -47,7 +47,7 @@ fn a_separate_machine_runs_twice() {
         let entry = machine.load(&program, &link(&program)).unwrap();
         for _ in 0..2 {
             machine
-                .run(entry, native_options())
+                .run(entry, options())
                 .unwrap_or_else(|error| panic!("{error}"));
         }
         machine.close();
@@ -60,7 +60,7 @@ fn a_separate_machine_runs_twice() {
 /// (docs/spec/scheduler.mdの「時計」)。
 #[test]
 fn each_run_of_a_machine_starts_its_virtual_clock_at_zero() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let program = eml_test_support::lir(SLEEP);
         let host = capture();
         let out = host.output();
@@ -74,7 +74,7 @@ fn each_run_of_a_machine_starts_its_virtual_clock_at_zero() {
         let entry = machine.load(&program, &link(&program)).unwrap();
         for _ in 0..2 {
             machine
-                .run(entry, native_options())
+                .run(entry, options())
                 .unwrap_or_else(|error| panic!("{error}"));
         }
         machine.close();
@@ -85,7 +85,7 @@ fn each_run_of_a_machine_starts_its_virtual_clock_at_zero() {
 /// `execute`の`main`は、呼んだスレッドでなく、runが作るworker 0のスレッドで動く。
 #[test]
 fn worker_0_is_a_spawned_thread_in_a_separate_run() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let (host, _) = RecordingHost::new(None);
         let program = eml_test_support::lir(HELLO);
         eml_native::execute(
@@ -93,7 +93,7 @@ fn worker_0_is_a_spawned_thread_in_a_separate_run() {
             &link(&program),
             &RunConfig::default(),
             host.host_ref(),
-            native_options(),
+            options(),
         )
         .unwrap_or_else(|error| panic!("{error}"));
         let lines = host.lines();

@@ -26,7 +26,7 @@ eml_rt:
 eml_sched: eml_io eml_rt eml_steps
 eml_steps:
 eml_syntax: eml_diagnostics
-eml_test_support: eml_cli eml_clink eml_core_ir eml_diagnostics eml_hir eml_lir eml_native eml_nrt eml_rt eml_sched eml_syntax eml_types eml_vm
+eml_test_support: eml_cli eml_clink eml_core_ir eml_diagnostics eml_hir eml_lir eml_native eml_nrt eml_rt eml_sched eml_syntax eml_types
 eml_tls:
 eml_types: eml_diagnostics eml_extern eml_hir
 eml_vm: eml_cabi eml_extern eml_io eml_lir eml_rows eml_rt eml_sched'
@@ -69,7 +69,7 @@ default = ["run"]
 hir = ["dep:eml_hir", "dep:eml_cli"]
 types = ["hir", "dep:eml_types", "eml_cli/types"]
 core = ["types", "dep:eml_core_ir", "dep:eml_lir", "eml_cli/core"]
-run = ["core", "dep:eml_vm", "dep:eml_clink", "dep:eml_native", "dep:eml_nrt", "dep:eml_rt", "dep:eml_sched", "eml_cli/run"]'
+run = ["core", "dep:eml_clink", "dep:eml_native", "dep:eml_nrt", "dep:eml_rt", "dep:eml_sched", "eml_cli/run"]'
 
 # eml_cliとeml_test_support以外のcrateが、ほかのworkspaceのcrateから再exportする項目。再exportするのは自分の公開の
 # シグネチャの型と、公開の総称な関数を具体化する型だけで、moduleはeml_nrtの__rtだけである

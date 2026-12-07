@@ -1,7 +1,7 @@
 //! `eml_vm`の`ffi_abandon`のテストを、ネイティブのコードで流す。静止の予算を過ぎても戻らない
 //! `blocking`の呼び出しを見捨てるrunである (docs/spec/io.mdの「時計と driver」、docs/spec/native.mdの「Cの関数の呼び出し」)。
 //! runはほかと同じく終わり、仕事は貸されたものをCが戻るまで持つ。テストは元と同じ名前と期待する値を持つ。VMの
-//! `Machine`には`on_native_caller`のスレッドの`NativeMachine`が、`eml_vm::execute`には同じ引数を取る`execute_native`が
+//! `Machine`には`on_run_thread`のスレッドの`NativeMachine`が、`eml_vm::execute`には同じ引数を取る`execute`が
 //! 当たる。VMの`Machine::close`の漏れの検査には、成功した検査モードのrunの終わりの検査が当たる。止まりか`exit`で終わる
 //! ネイティブのrunは、その検査をせずにヒープを落とし、そうしたrunの後のVMの検査は、回復が作ったヒープだけを見る。
 //! そのため、`exit`か割り込みで終わるテストは、閉じたときの検査を持たない (docs/spec/native.mdの「実行の始めと
@@ -22,7 +22,7 @@ use eml_nrt::{Finished, RunConfig, RuntimeError};
 use eml_rt::PagePin;
 use eml_sched::driver::Clock;
 use eml_sched::{Control, Limits};
-use eml_test_support::{capture, execute_native, native_options, on_native_caller};
+use eml_test_support::{capture, execute, on_run_thread, options};
 
 use crate::common::c::{calls, dtors, linked, published, rs_frees, rs_gate_open, rs_gate_wait};
 
@@ -55,10 +55,10 @@ fn run_and_close(src: &str, control: &Arc<Control>) -> Result<Finished, RuntimeE
     let program = eml_test_support::lir(src);
     let config = config(control);
     let host = capture();
-    on_native_caller(|| {
+    on_run_thread(|| {
         let mut machine = NativeMachine::new(&config, host.into_ref());
         let loaded = machine.load(&program, &linked_all(&program)).unwrap();
-        let finished = machine.run(loaded, native_options());
+        let finished = machine.run(loaded, options());
         machine.close();
         finished
     })
@@ -196,7 +196,7 @@ fn execute_keeps_the_exit_code_of_a_run_that_abandoned_a_job() {
     let config = RunConfig::default()
         .with_clock(Clock::Real)
         .with_job_budget(BUDGET);
-    let result = execute_native(
+    let result = execute(
         &program,
         &linked_all(&program),
         &config,

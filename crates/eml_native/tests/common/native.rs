@@ -8,7 +8,7 @@ use eml_native::{Arg, NativeMachine};
 use eml_nrt::image::{Door, Entrances, Options};
 use eml_nrt::{Finished, HostRef, RunConfig, RunStats, RuntimeError, Thunk};
 use eml_rt::{Buffering, Control, Ctx, Fast, StdHost, Word};
-use eml_test_support::{Engine, Sources, capture, execute_finished, execute_on, lir};
+use eml_test_support::{Sources, capture, link, lir};
 
 /// 書いたバイトを持つ、複製できる出力。`StdHost`の標準出力に渡し、runの後で読む。
 #[derive(Clone, Default)]
@@ -92,7 +92,7 @@ pub fn machine() -> NativeMachine {
     NativeMachine::new(&RunConfig::default(), host())
 }
 
-pub use eml_test_support::native_options;
+pub use eml_test_support::options;
 
 /// `text`のプログラムを新しいマシンに読み込み、関数`name`を`args`で呼んで結果を返す。
 pub fn call(text: &str, name: &str, args: &[Arg]) -> Vec<Arg> {
@@ -102,8 +102,8 @@ pub fn call(text: &str, name: &str, args: &[Arg]) -> Vec<Arg> {
         .load(&program, &eml_test_support::link(&program))
         .unwrap_or_else(|error| panic!("{error:?}"));
     // SAFETY: R-5: 手書きのLIRの約束はテストが負う。呼ぶテストの関数は、空の`evv`と渡す引数で前提を満たす
-    let results = unsafe { machine.call(name, args, native_options()) }
-        .unwrap_or_else(|error| panic!("{error}"));
+    let results =
+        unsafe { machine.call(name, args, options()) }.unwrap_or_else(|error| panic!("{error}"));
     machine.close();
     results
 }
@@ -288,7 +288,7 @@ fn run_stand_in<V>(
             &entrances,
             &config,
             host(),
-            native_options(),
+            options(),
             None,
         )
     }
@@ -384,13 +384,8 @@ pub unsafe fn call_visited<R>(ctx: *mut Ctx<Fast>, visit: &Visit<R>, argv: &mut 
 }
 
 /// LIRのテキストを検査モードと速いモードのネイティブのコードで流し、標準出力と結果の文と終了コードが同じで、censusが
-/// きれいなことを確かめる。ネイティブのcensusの漏れは`execute_native`が誤りにするので、結果の文が違えば漏れも見つかる。
+/// きれいなことを確かめる。ネイティブのcensusの漏れは`eml_test_support::execute`が誤りにするので、結果の文が違えば漏れも見つかる。
 pub fn agree(text: &str) {
-    agree_program(&program(text));
-}
-
-/// `agree`と同じ。速いモードだけの列を確かめるテストが、元の名前のまま呼ぶ。
-pub fn agree_fast(text: &str) {
     agree_program(&program(text));
 }
 
@@ -411,10 +406,10 @@ pub fn agree_lowered(text: &str) {
 pub fn agree_on(text: &str, host: impl Fn() -> HostRef) -> Result<Option<i64>, String> {
     let program = program(text);
     let checked = RunConfig::default().with_debug_heap(true);
-    let checked = execute_finished(&program, &checked, host(), Engine::Native)
+    let checked = execute_linked(&program, &checked, host())
         .map(|finished| finished.exit)
         .map_err(|error| error.to_string());
-    let fast = execute_finished(&program, &RunConfig::default(), host(), Engine::Native)
+    let fast = execute_linked(&program, &RunConfig::default(), host())
         .map(|finished| finished.exit)
         .map_err(|error| error.to_string());
     assert_eq!(fast, checked, "result and exit code");
@@ -434,12 +429,7 @@ pub fn native_source(source: &str) -> (String, Result<Option<i64>, String>) {
 fn ended(program: &Trusted) -> (String, Result<Option<i64>, String>) {
     let host = capture();
     let out = host.output();
-    let finished = execute_finished(
-        program,
-        &RunConfig::default(),
-        host.into_ref(),
-        Engine::Native,
-    );
+    let finished = execute_linked(program, &RunConfig::default(), host.into_ref());
     (
         out.contents(),
         finished
@@ -453,20 +443,10 @@ fn agree_program(program: &Trusted) {
     let checked_host = capture();
     let checked_out = checked_host.output();
     let checked_config = RunConfig::default().with_debug_heap(true);
-    let checked = execute_finished(
-        program,
-        &checked_config,
-        checked_host.into_ref(),
-        Engine::Native,
-    );
+    let checked = execute_linked(program, &checked_config, checked_host.into_ref());
     let host = capture();
     let out = host.output();
-    let fast = execute_finished(
-        program,
-        &RunConfig::default(),
-        host.into_ref(),
-        Engine::Native,
-    );
+    let fast = execute_linked(program, &RunConfig::default(), host.into_ref());
     assert_eq!(out.contents(), checked_out.contents(), "stdout");
     assert_eq!(
         fast.map(|finished| finished.exit)
@@ -514,7 +494,7 @@ fn run_checked(program: &Trusted) -> (String, Result<Finished, RuntimeError>) {
     let host = capture();
     let out = host.output();
     let config = RunConfig::default().with_debug_heap(true);
-    let result = execute_finished(program, &config, host.into_ref(), Engine::Native);
+    let result = execute_linked(program, &config, host.into_ref());
     (out.contents(), result)
 }
 
@@ -565,12 +545,7 @@ fn run_both(program: &Trusted) -> (String, Result<RunStats, RuntimeError>) {
     if result.is_ok() {
         let host = capture();
         let fast_out = host.output();
-        let fast = execute_finished(
-            program,
-            &RunConfig::default(),
-            host.into_ref(),
-            Engine::Native,
-        );
+        let fast = execute_linked(program, &RunConfig::default(), host.into_ref());
         assert_eq!(fast.map(|_| ()), Ok(()), "the fast mode failed");
         assert_eq!(
             fast_out.contents(),
@@ -618,7 +593,7 @@ pub unsafe fn run_driven_linked(
                 let loaded = machine
                     .load(program, linked)
                     .unwrap_or_else(|error| panic!("{error:?}"));
-                let result = machine.run(loaded, native_options());
+                let result = machine.run(loaded, options());
                 machine.close();
                 result
             })
@@ -633,7 +608,7 @@ pub unsafe fn run_driven_linked(
 pub const SHALLOW_STACK: usize = (4 << 20) + (256 << 10);
 
 /// `program`を、workerのスタックが`SHALLOW_STACK`のrunで`config`のとおりに1回流し、標準出力と結果を返す。runは
-/// `on_native_caller`のスレッドから呼ぶ。
+/// `on_run_thread`のスレッドから呼ぶ。
 pub fn run_shallow(
     program: &Trusted,
     config: &RunConfig,
@@ -643,9 +618,9 @@ pub fn run_shallow(
     let host = host.into_ref();
     let options = Options {
         stack: SHALLOW_STACK,
-        ..native_options()
+        ..options()
     };
-    let result = eml_test_support::on_native_caller(|| {
+    let result = eml_test_support::on_run_thread(|| {
         eml_native::execute(
             program,
             &eml_test_support::link(program),
@@ -671,5 +646,17 @@ pub fn run_stats<'a>(sources: impl Into<Sources<'a>>) -> (String, Result<RunStat
 /// LIRを`config`のネイティブのコードで、`capture()`のHostに流す。速いモードは数えないので、その`RunStats`は既定の
 /// 値になる。
 pub fn execute(program: &Trusted, config: &RunConfig) -> (String, Result<RunStats, RuntimeError>) {
-    execute_on(program, config, capture(), Engine::Native)
+    let host = capture();
+    let out = host.output();
+    let result = execute_linked(program, config, host.into_ref()).map(|finished| finished.stats);
+    (out.contents(), result)
+}
+
+/// `program`のCの関数をつなぎ、`eml_test_support::execute`で`config`のとおりに`host`へ流す。
+fn execute_linked(
+    program: &Trusted,
+    config: &RunConfig,
+    host: HostRef,
+) -> Result<Finished, RuntimeError> {
+    eml_test_support::execute(program, &link(program), config, host)
 }

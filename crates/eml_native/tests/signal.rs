@@ -15,7 +15,7 @@ use eml_sched::config::Sched;
 use eml_sched::doorbell::Doorbell;
 use eml_sched::driver::{Clock, Signal, VirtualSignal};
 use eml_sched::{Control, Limits};
-use eml_test_support::{capture, execute_native};
+use eml_test_support::{capture, execute};
 
 use crate::common::native::run_driven;
 
@@ -54,7 +54,7 @@ main () = Async.sleep_ms 2000
         })
     };
     let host = capture().into_ref();
-    let result = execute_native(&program, &Linked::default(), &config, host);
+    let result = execute(&program, &Linked::default(), &config, host);
     drop(done);
     watchdog.join().unwrap();
     let error = result.unwrap_err();
@@ -157,7 +157,7 @@ fn run_real_with(
         true
     });
     let start = Instant::now();
-    let result = execute_native(&program, &Linked::default(), &config, host.into_ref());
+    let result = execute(&program, &Linked::default(), &config, host.into_ref());
     let elapsed = start.elapsed();
     drop(done);
     let poked = poker.join().unwrap();

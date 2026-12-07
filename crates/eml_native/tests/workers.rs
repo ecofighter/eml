@@ -20,7 +20,7 @@ use eml_rt::{Fault, HeapError, Host, HostRef, Opened, Stream};
 use eml_sched::config::Sched;
 use eml_sched::driver::Clock;
 use eml_sched::{Control, Limits};
-use eml_test_support::{capture, execute_native, native_options, on_native_caller};
+use eml_test_support::{capture, execute, on_run_thread, options};
 
 use crate::common::c::{calls, dtors, linked};
 use crate::common::native::{SHALLOW_STACK, run_shallow};
@@ -56,7 +56,7 @@ fn run_program(
     let config = RunConfig::default()
         .with_debug_heap(true)
         .with_control(control);
-    let result = execute_native(program, &Linked::default(), &config, host.into_ref());
+    let result = execute(program, &Linked::default(), &config, host.into_ref());
     (out.contents(), result)
 }
 
@@ -76,7 +76,7 @@ fn interrupted(src: &str, config: impl FnOnce(RunConfig) -> RunConfig) {
     });
     let host = capture();
     let start = Instant::now();
-    let result = execute_native(&program, &Linked::default(), &config, host.into_ref());
+    let result = execute(&program, &Linked::default(), &config, host.into_ref());
     let elapsed = start.elapsed();
     interrupter.join().unwrap();
     let error = result.unwrap_err();
@@ -409,7 +409,7 @@ main () =
             .with_clock(Clock::Real)
             .with_sched(sched)
             .with_control(limits(2));
-        let result = execute_native(
+        let result = execute(
             &eml_test_support::lir(src),
             &Linked::default(),
             &config,
@@ -492,7 +492,7 @@ main () = println (show (sum_all (start_all 16) 0))
         let config = RunConfig::default()
             .with_sched(Sched::Normal)
             .with_control(limits(4));
-        let finished = execute_native(&program, &Linked::default(), &config, host.into_ref())
+        let finished = execute(&program, &Linked::default(), &config, host.into_ref())
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(out.contents(), alone);
         assert!(finished.placed_tasks >= 1, "{finished:?}");
@@ -516,7 +516,7 @@ fn run_within_the_bound(src: &str, stdout: &str) {
     let host = capture();
     let out = host.output();
     let config = RunConfig::default().with_control(control);
-    execute_native(&program, &Linked::default(), &config, host.into_ref())
+    execute(&program, &Linked::default(), &config, host.into_ref())
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(out.contents(), stdout);
 }
@@ -624,7 +624,7 @@ fn the_fast_mode_runs_the_data_parallel_functions_on_four_workers() {
         let config = RunConfig::default()
             .with_sched(Sched::Normal)
             .with_control(limits(4));
-        execute_native(&program, &Linked::default(), &config, host.into_ref())
+        execute(&program, &Linked::default(), &config, host.into_ref())
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(out.contents(), alone);
     }
@@ -696,7 +696,7 @@ main () =
     let config = RunConfig::default()
         .with_sched(Sched::Sequential)
         .with_control(limits(2));
-    let finished = execute_native(
+    let finished = execute(
         &eml_test_support::lir(src),
         &Linked::default(),
         &config,
@@ -1038,9 +1038,9 @@ fn late(p.0: unit) -> tobj {{
                 .with_control(control);
             let options = Options {
                 stack: SHALLOW_STACK,
-                ..native_options()
+                ..options()
             };
-            let result = on_native_caller(|| {
+            let result = on_run_thread(|| {
                 eml_native::execute(
                     &program,
                     &Linked::default(),
@@ -1097,7 +1097,7 @@ main () =
         let config = RunConfig::default()
             .with_debug_heap(true)
             .with_control(limits(2));
-        let finished = execute_native(&program, &linked_all(&program), &config, host.into_ref())
+        let finished = execute(&program, &linked_all(&program), &config, host.into_ref())
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(out.contents(), "");
         assert_eq!(finished.exit, Some(3));

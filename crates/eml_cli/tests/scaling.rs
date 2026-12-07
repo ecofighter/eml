@@ -4,26 +4,16 @@
 
 use std::fmt::Write;
 
-use eml_cli::{CaptureHost, RunConfig, RunStats, RuntimeError};
-use eml_test_support::{Engine, capture, execute_on, lir};
+use eml_cli::{RunConfig, RunStats, RuntimeError};
+use eml_test_support::{capture, link, lir, run, run_stats, run_stats_on};
 
-/// `text`を検査モードのネイティブのコードで`host`に流し、出力と回数を返す。
-fn run_stats_on(text: &str, host: CaptureHost) -> (String, Result<RunStats, RuntimeError>) {
-    execute_on(&lir(text), &checked(), host, Engine::Native)
-}
-
-fn run_stats(text: &str) -> (String, Result<RunStats, RuntimeError>) {
-    run_stats_on(text, capture())
-}
-
-fn run(text: &str) -> (String, Result<(), RuntimeError>) {
-    let (out, result) = run_stats(text);
-    (out, result.map(|_| ()))
-}
-
-/// 作ったLIRを検査モードのネイティブのコードで流す。
+/// 作ったLIRを検査モードで流す。
 fn execute(program: &eml_lir::Trusted) -> (String, Result<RunStats, RuntimeError>) {
-    execute_on(program, &checked(), capture(), Engine::Native)
+    let host = capture();
+    let out = host.output();
+    let result = eml_test_support::execute(program, &link(program), &checked(), host.into_ref())
+        .map(|finished| finished.stats);
+    (out.contents(), result)
 }
 
 /// 検査モードの設定。止める理由を持つ`Control`を使い回さないよう、実行ごとに作る。

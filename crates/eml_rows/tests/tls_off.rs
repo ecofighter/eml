@@ -19,25 +19,3 @@ fn std_tls_is_not_available() {
         "IOError { kind = NotAvailable, message = \"cannot set up TLS for tls.localhost: not available\" }\n"
     );
 }
-
-/// 同じプログラムをネイティブのコードで流しても、`Std.Tls`の接続は同じ`NotAvailable`を投げる。
-mod native {
-    #[test]
-    fn std_tls_is_not_available() {
-        let program = eml_test_support::lir(super::SRC);
-        let host = eml_test_support::capture();
-        let out = host.output();
-        let config = eml_sched::config::RunConfig::default().with_debug_heap(true);
-        let result = eml_test_support::execute_native(
-            &program,
-            &eml_test_support::link(&program),
-            &config,
-            host.into_ref(),
-        );
-        assert!(result.is_ok(), "{result:?}");
-        assert_eq!(
-            out.contents(),
-            "IOError { kind = NotAvailable, message = \"cannot set up TLS for tls.localhost: not available\" }\n"
-        );
-    }
-}

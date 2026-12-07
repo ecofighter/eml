@@ -9,7 +9,7 @@ use eml_nrt::{Finished, RunConfig, RuntimeError};
 use eml_rt::{Control, Limits};
 use eml_test_support::capture;
 
-use crate::common::native::{native_options, program};
+use crate::common::native::{options, program};
 
 const HELLO: &str = "\
 fn entry$main() -> unit {
@@ -58,9 +58,7 @@ fn runs_on(
                 let loaded = machine
                     .load(&program(HELLO), &Linked::default())
                     .unwrap_or_else(|error| panic!("{error:?}"));
-                let finished = (0..runs)
-                    .map(|_| machine.run(loaded, native_options()))
-                    .collect();
+                let finished = (0..runs).map(|_| machine.run(loaded, options())).collect();
                 machine.close();
                 (out.contents(), finished)
             })

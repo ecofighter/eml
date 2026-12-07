@@ -1,6 +1,6 @@
 //! `eml_vm`の`pinned`のテストを、元と同じ名前、プログラム、期待する値でネイティブのコードで流す。ネイティブのコードは
 //! `placed`と`placed_jobs`を数えないので、それを読む行は外す (docs/implementation/testing.mdの「`eml_native` の検証」)。
-//! 固定したタスクは、分かれたrunでrunを呼んだスレッドで動く (docs/spec/native.mdの「メインのworker」)。どのテストも本体を`on_native_caller`のスレッドで動かすので、
+//! 固定したタスクは、分かれたrunでrunを呼んだスレッドで動く (docs/spec/native.mdの「メインのworker」)。どのテストも本体を`on_run_thread`のスレッドで動かすので、
 //! 本体の`std::thread::current()`はrunを呼んだスレッドで、そのスタックは固定したタスクに足りる。JITしたコードを動かすので、
 //! Miriでは流さない。
 #![cfg(not(miri))]
@@ -18,7 +18,7 @@ use eml_sched::driver::Clock;
 use eml_sched::error::RunFault;
 use eml_sched::park::{DefaultPark, Park, ParkFactory, Pending, Progress};
 use eml_sched::{Control, Limits};
-use eml_test_support::{RecordingHost, link, native_options, on_native_caller};
+use eml_test_support::{RecordingHost, link, on_run_thread, options};
 
 fn limits(workers: usize) -> Arc<Control> {
     Arc::new(Control::new(Limits {
@@ -33,7 +33,7 @@ fn execute(
     config: &RunConfig,
     host: HostRef,
 ) -> Result<Finished, RuntimeError> {
-    eml_native::execute(program, &link(program), config, host, native_options())
+    eml_native::execute(program, &link(program), config, host, options())
 }
 
 /// 検査モードで`config`のrunを`execute`で1回行う。書いた行と、行ごとに書いたスレッドを返す。
@@ -85,7 +85,7 @@ fn finished(result: Result<Finished, RuntimeError>) -> Finished {
 /// 固定したタスクは`execute`を呼んだスレッドで動き、`main`はworker 0のスレッドで動く。
 #[test]
 fn run_on_main_runs_on_the_caller_thread() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = "\
 import Async
 main : Unit -> <IO, Panic, Async.Async> Unit
@@ -107,7 +107,7 @@ main () =
 /// 期限20が後である (docs/spec/io.mdの「時計とdriver」)。
 #[test]
 fn a_pinned_timer_advances_the_virtual_clock() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = "\
 import Async
 main : Unit -> <IO, Panic, Async.Async> Unit
@@ -129,7 +129,7 @@ main () =
 /// 本物の時計でも固定したタスクのタイマーは満ちる。メインのworkerは自分のdriverで期限まで待つ。時間は確かめない。
 #[test]
 fn a_pinned_timer_fires_on_the_real_clock() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = "\
 import Async
 main : Unit -> <IO, Panic, Async.Async> Unit
@@ -148,7 +148,7 @@ main () =
 /// 固定したタスクが作ったリスナーはメインのworkerのdriverにあり、固定したタスクがworker 0のクライアントを受ける。
 #[test]
 fn a_pinned_listener_serves_a_worker_0_client() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = "\
 import Async
 import Net
@@ -182,7 +182,7 @@ main () =
 /// メインのworkerが出す (docs/spec/io.mdの「時計とdriver」)。
 #[test]
 fn a_socket_moves_from_a_pinned_task_to_worker_0() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = "\
 import Async
 import Net
@@ -213,7 +213,7 @@ main () =
 /// EOFで戻り、眠っていたworker 0は起きる (docs/spec/io.mdの「時計とdriver」)。
 #[test]
 fn a_pinned_task_closing_a_socket_wakes_a_sleeping_worker_0() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = "\
 import Async
 import Bytes
@@ -353,7 +353,7 @@ fn park(mode: Mode, log: &Arc<Log>) -> ParkFactory {
 /// 時計でも同じである。
 #[test]
 fn a_main_park_runs_on_the_caller_thread() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = "\
 import Async
 main : Unit -> <IO, Panic, Async.Async> Unit
@@ -385,7 +385,7 @@ main () =
 /// ままでいる。出力もrunの数も既定の`Park`と同じである。
 #[test]
 fn a_park_that_returns_at_once_changes_nothing() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = "\
 import Async
 main : Unit -> <IO, Panic, Async.Async> Unit
@@ -459,7 +459,7 @@ fn defers_the_verdict(src: &str, clock: Clock) {
 /// 終わる。本物の時計の判定は保留の操作のない場合である。
 #[test]
 fn a_holding_park_defers_the_deadlock_verdict() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         defers_the_verdict(CHAN_DEADLOCK, Clock::Real);
     })
 }
@@ -467,7 +467,7 @@ fn a_holding_park_defers_the_deadlock_verdict() {
 /// 仮想の時計でも同じである。channelの待ちは保留の操作のない判定で、`accept`は終わりえない操作が残る判定である。
 #[test]
 fn a_holding_park_defers_the_deadlock_verdict_on_the_virtual_clock() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         defers_the_verdict(CHAN_DEADLOCK, Clock::Virtual);
         defers_the_verdict(ACCEPT_DEADLOCK, Clock::Virtual);
     })
@@ -522,7 +522,7 @@ impl Park for WindowPark {
 /// 待つ。runはデッドロックで終わるが、判定は`Park`が下ろした後である。
 #[test]
 fn a_park_that_raises_holds_once_a_window_is_open_defers_the_verdict() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = "\
 import Async
 import Chan
@@ -622,7 +622,7 @@ impl Park for ProtocolPark {
 /// `a_window_opened_by_the_first_pinned_task_is_held`が確かめる。
 #[test]
 fn a_park_that_raises_holds_before_run_defers_the_verdict() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = "\
 import Async
 import Chan
@@ -706,7 +706,7 @@ impl Park for ReturningPark {
 /// たいていタスクが置かれる前に動くので、タイミングの差し込みなしには落ちない。
 #[test]
 fn a_window_opened_by_the_first_pinned_task_is_held() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = "\
 import Async
 import Chan
@@ -768,7 +768,7 @@ main () =
 /// 過ぎるとメインのworkerは待ちを抜け、`drive`がタイマーを拾う。
 #[test]
 fn a_park_that_returns_at_its_timeout_collects_a_pinned_timer() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = "\
 import Async
 main : Unit -> <IO, Panic, Async.Async> Unit
@@ -793,7 +793,7 @@ main () =
 /// 既定の`Park`では、メインのworkerは自分のdriverで待つので、固定したタスクのソケットの読みが終わる。
 #[test]
 fn a_pinned_socket_read_completes_under_the_default_park() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = "\
 import Async
 import Net
@@ -923,7 +923,7 @@ mod io_source {
     /// 続く集める地点がその完了を渡す。
     #[test]
     fn a_park_waiting_on_the_io_source_finishes_a_pinned_exchange() {
-        on_native_caller(|| {
+        on_run_thread(|| {
             let src = "\
 import Async
 import Net
@@ -970,7 +970,7 @@ main () =
     /// 固定したタスクが眠る間、`Park`は回り続けず、`run`を数回だけ呼ぶ。
     #[test]
     fn a_wake_with_nothing_in_flight_does_not_leave_the_source_ready() {
-        on_native_caller(|| {
+        on_run_thread(|| {
             let src = "\
 import Async
 import Net
@@ -1025,7 +1025,7 @@ impl Park for FailingPark {
 /// 固定したタスクが始めるタスクも、その中の`Async.scope`が始めるタスクも固定する。どれもメインのworkerで動く。
 #[test]
 fn children_of_a_pinned_task_stay_on_the_main_worker() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = "\
 import Async
 main : Unit -> <IO, Panic, Async.Async> Unit
@@ -1056,7 +1056,7 @@ main () =
 /// 決まる。ネイティブのコードは`placed`を数えないので、置いたことは確かめない (docs/spec/native.mdの「実行の始めと終わり」)。
 #[test]
 fn par_in_a_pinned_task_is_placed_on_a_worker() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = "\
 import Std.Par
 import Async
@@ -1078,7 +1078,7 @@ main () =
 /// (docs/spec/native.mdの「実行の始めと終わり」)。
 #[test]
 fn compute_in_a_pinned_task_is_placed_on_a_worker() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = "\
 import Async
 main : Unit -> <IO, Panic, Async.Async> Unit
@@ -1096,7 +1096,7 @@ main () =
 /// workerの数によらない。
 #[test]
 fn pinned_tasks_are_counted() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = "\
 import Async
 main : Unit -> <IO, Panic, Async.Async> Unit
@@ -1121,7 +1121,7 @@ main () =
 /// `Finished.pinned_tasks`は固定した親の1つだけを数える (docs/spec/stdlib.mdの「メインのworker」)。
 #[test]
 fn spawn_off_main_from_a_pinned_task_runs_on_a_worker() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = "\
 import Async
 main : Unit -> <IO, Panic, Async.Async> Unit
@@ -1148,7 +1148,7 @@ main () =
 /// 固定したスコープを閉じるときは、輪に置いた固定しない子の終わりも待つ。
 #[test]
 fn closing_a_pinned_scope_waits_for_an_unpinned_child() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = "\
 import Async
 main : Unit -> <IO, Panic, Async.Async> Unit
@@ -1172,7 +1172,7 @@ main () =
 /// 固定したスコープを取り消すと、輪に置いた固定しない子にも届き、スコープはその終わりを待って閉じる。
 #[test]
 fn cancelling_a_pinned_scope_reaches_an_unpinned_child() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = "\
 import Async
 main : Unit -> <IO, Panic, Async.Async> Unit
@@ -1202,7 +1202,7 @@ main () =
 /// ときだけである。
 #[test]
 fn a_park_that_never_runs_pending_still_ends_main() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = "\
 import Async
 main : Unit -> <IO, Panic, Async.Async> Unit
@@ -1254,7 +1254,7 @@ impl Drop for DropPanicPark {
 /// faultだけで比べる。
 #[test]
 fn a_park_whose_drop_panics_fails_the_run_as_a_park_failure() {
-    on_native_caller(|| {
+    on_run_thread(|| {
         let src = "\
 import Async
 main : Unit -> <IO, Panic, Async.Async> Unit
@@ -1290,7 +1290,7 @@ mod fatal {
     /// 固定したタスクの`exit`は、ほかのworkerのタスクと同じくrunを捨て、runはその終了コードで終わる。
     #[test]
     fn exit_in_a_pinned_task_ends_the_run() {
-        on_native_caller(|| {
+        on_run_thread(|| {
             let src = "\
 import Async
 main : Unit -> <IO, Panic, Async.Async> Unit
@@ -1308,7 +1308,7 @@ main () =
     /// 固定したタスクが眠っている間の`main`の`exit`も、runを終わらせる。メインのworkerは`END`で起きて抜ける。
     #[test]
     fn exit_in_main_ends_a_run_with_a_sleeping_pinned_task() {
-        on_native_caller(|| {
+        on_run_thread(|| {
             let src = "\
 import Async
 main : Unit -> <IO, Panic, Async.Async> Unit
@@ -1332,7 +1332,7 @@ main () =
     /// の256 KiB上までにして`main`を深さの上限で止める (docs/spec/native.mdの「VMとの違い」の1)。
     #[test]
     fn an_error_in_main_ends_a_run_with_a_pinned_read_in_flight() {
-        on_native_caller(|| {
+        on_run_thread(|| {
             let src = "\
 import Async
 import Bytes
@@ -1363,7 +1363,7 @@ main () =
                 .with_debug_heap(true);
             let options = Options {
                 stack: (4 << 20) + (256 << 10),
-                ..native_options()
+                ..options()
             };
             let (host, _) = RecordingHost::new(None);
             let program = eml_test_support::lir(src);
@@ -1385,7 +1385,7 @@ main () =
     /// 畳み込む (docs/spec/native.mdの「安全点」、docs/spec/scheduler.mdの「runの終わり」)。
     #[test]
     fn a_memory_limit_in_main_ends_a_run_with_a_pinned_read_in_flight() {
-        on_native_caller(|| {
+        on_run_thread(|| {
             let src = "\
 import Async
 import Bytes
@@ -1434,7 +1434,7 @@ main () =
     /// (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
     #[test]
     fn an_error_of_the_park_stops_the_run_as_a_park_failure() {
-        on_native_caller(|| {
+        on_run_thread(|| {
             let src = "\
 import Async
 main : Unit -> <IO, Panic, Async.Async> Unit
@@ -1461,7 +1461,7 @@ main () =
     /// 送るのは、`Park`がそのタイマーの期限で待った後である。
     #[test]
     fn an_interrupt_reaches_a_main_worker_in_a_custom_park() {
-        on_native_caller(|| {
+        on_run_thread(|| {
             let src = "\
 import Async
 main : Unit -> <IO, Panic, Async.Async> Unit

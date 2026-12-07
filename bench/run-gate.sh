@@ -1,18 +1,17 @@
 #!/usr/bin/env bash
-# ネイティブのコードか実行の道を変えたコミットの門 (docs/implementation/benchmarks.mdの「ネイティブの数値」)。1つの作業ツリーで
-# BASEと今のHEADを交互にcheckoutしてbench/native.shを流し、行ごとにプロセス全体のネイティブの命令の数 (「native 命令」の列) の
+# ネイティブのコードか実行の道を変えたコミットの門 (docs/implementation/benchmarks.mdの「命令の数の測り方」)。1つの作業ツリーで
+# BASEと今のHEADを交互にcheckoutしてbench/run.shを流し、行ごとにプロセス全体の命令の数 (「命令の数 (Ir)」の列) の
 # 差 (%) の中央値を出す。どの行の中央値も+0.5%以下なら0で終わる。組の数を渡さないと、まず各側を1回ずつ測り、超えた行を
 # 3組の交互の組で、その中央値も超えた行を15回の交互の組で測り直す。組の数を渡すと、その数の組で測り、超えた行を15回の
-# 交互の組で測り直す。15回の組の中央値も超えたときだけ門を落とす。どちらかの側で`rejected`か`differs`の行と、片方の側の表に
-# しかない行は、表に出して判定しない。両方の側の表にあって、`rejected`でも`differs`でもないのに数がない行は、測れなかった行
-# なので門を落とす。`--displaced '行=命令 行=命令…'`を付けると、挙げた行の差から配置の差 (命令の数) を引いてから判定する
+# 交互の組で測り直す。15回の組の中央値も超えたときだけ門を落とす。片方の側の表にしかない行は、表に出して判定しない。
+# 両方の側の表にあるのに数がない行は、測れなかった行なので門を落とす。`--displaced '行=命令 行=命令…'`を付けると、挙げた行の差から配置の差 (命令の数) を引いてから判定する
 # (docs/implementation/benchmarks.mdの「命令の数の測り方」)。配置の差は符号が付いてよく、その大きさは行のBASEの命令の数の
 # 1.0%までしか認めない。
-# 使い方: bench/native-gate.sh [--displaced '行=命令 行=命令…'] BASE [組の数]
+# 使い方: bench/run-gate.sh [--displaced '行=命令 行=命令…'] BASE [組の数]
 set -euo pipefail
 
 usage() {
-  echo "使い方: bench/native-gate.sh [--displaced '行=命令 行=命令…'] BASE [組の数]。BASEはコミット、組の数は1以上の整数、命令は符号の付いてよい整数" >&2
+  echo "使い方: bench/run-gate.sh [--displaced '行=命令 行=命令…'] BASE [組の数]。BASEはコミット、組の数は1以上の整数、命令は符号の付いてよい整数" >&2
   exit 2
 }
 
@@ -54,7 +53,7 @@ main() {
     rounds=(1 3 15)
   fi
   if [[ -n "$(git -C "$root" status --porcelain)" ]]; then
-    echo "bench/native-gate.sh: 作業ツリーに変更がある" >&2
+    echo "bench/run-gate.sh: 作業ツリーに変更がある" >&2
     exit 1
   fi
   new="$(git -C "$root" rev-parse HEAD)"
@@ -64,7 +63,7 @@ main() {
   # trapを止めるので、checkoutをifの条件に置き、失敗しても一時ディレクトリを消して、作業ツリーが残ったコミットを示す
   # shellcheck disable=SC2064
   trap "if ! git -C '$root' checkout -q '$back'; then
-    echo \"bench/native-gate.sh: ${back}に戻せなかった。作業ツリーは\$(git -C '$root' rev-parse --short HEAD)にある\" >&2
+    echo \"bench/run-gate.sh: ${back}に戻せなかった。作業ツリーは\$(git -C '$root' rev-parse --short HEAD)にある\" >&2
     rm -rf '$out'
     exit 1
   fi
@@ -94,14 +93,14 @@ main() {
 }
 
 # measure <リポジトリ> <BASE> <HEAD> <表を置くディレクトリ> <組の数>: 交互の組で両方の側を測る。各側はcheckoutした
-# コミットのbench/native.shで測る
+# コミットのbench/run.shで測る
 measure() {
   local i
   for i in $(seq "$5"); do
     git -C "$1" checkout -q "$2"
-    "$1/bench/native.sh" >"$4/base.$i"
+    "$1/bench/run.sh" >"$4/base.$i"
     git -C "$1" checkout -q "$3"
-    "$1/bench/native.sh" >"$4/new.$i"
+    "$1/bench/run.sh" >"$4/new.$i"
   done
 }
 
@@ -114,7 +113,7 @@ compare() {
     function row(line,    f) {
       if (line !~ /^\| `/) return 0
       split(line, f, "|")
-      name = f[2]; count = f[4]
+      name = f[2]; count = f[3]
       gsub(/[` ]/, "", name); gsub(/ /, "", count)
       return 1
     }
@@ -137,14 +136,14 @@ compare() {
     END {
       # 表にない行の名前は書き誤りなので、何も判定せずに断る
       for (k = 1; k <= nd; k++)
-        if (!(dname[k] in seen)) { printf "bench/native-gate.sh: --displacedの行`%s`は表にない\n", dname[k] > "/dev/stderr"; exit 3 }
+        if (!(dname[k] in seen)) { printf "bench/run-gate.sh: --displacedの行`%s`は表にない\n", dname[k] > "/dev/stderr"; exit 3 }
       # 配置の差は向きによらず大きさがBASEの1.0%までで、それを超える差は測ったまま仕事として読む
       for (k = 1; k <= nd; k++)
         for (p = 1; p <= pairs; p++) {
           b = v["base", p, dname[k]]
           mag = shift[dname[k]] < 0 ? -shift[dname[k]] : shift[dname[k]]
           if (b ~ /^[0-9]+$/ && 100 * mag > b + 0) {
-            printf "bench/native-gate.sh: `%s`の配置の差%+d命令の大きさはBASEの命令の数%dの1.0%%を超える\n", dname[k], shift[dname[k]], b > "/dev/stderr"
+            printf "bench/run-gate.sh: `%s`の配置の差%+d命令の大きさはBASEの命令の数%dの1.0%%を超える\n", dname[k], shift[dname[k]], b > "/dev/stderr"
             exit 3
           }
         }
@@ -169,8 +168,7 @@ compare() {
         n = 0; verdict = ""
         for (p = 1; p <= pairs; p++) {
           b = v["base", p, name]; h = v["new", p, name]
-          if (b ~ /^(rejected|differs)$/ || h ~ /^(rejected|differs)$/) { verdict = "見ない"; break }
-          # 空の数や、ある組の表にない行は、bench/native.shが測れなかった行なので、判定せずに門を落とす
+          # 空の数や、ある組の表にない行は、bench/run.shが測れなかった行なので、判定せずに門を落とす
           if (b !~ /^[0-9]+$/ || h !~ /^[0-9]+$/) { verdict = "数がない"; break }
           n++
           abs[n] = h - b

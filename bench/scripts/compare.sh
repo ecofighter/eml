@@ -13,7 +13,7 @@
 #
 # 引数の `@OUT` は各側の一時ファイルのパスに置き換え、実行の後でその中身を標準出力の後ろに足して比べる。書き出す
 # ファイルも比べるためである。eml は `$EML` (既定は debug ビルドの `target/debug/eml`) を使う。`$EML_RUN_FLAGS` (既定は
-# 空) は空白で分けて `run` の直後に足す (`--native` でネイティブの実行を比べる)。
+# 空) は空白で分けて `run` の直後に足す。
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -119,15 +119,7 @@ if [[ $rust == 1 ]]; then
   other_label=rust
 fi
 
-# `--native`の行は、呼び手の`EML_WORKERS`によらずworkerを1つにして測る
-eml_env=()
-for flag in ${run_flags[@]+"${run_flags[@]}"}; do
-  if [[ "$flag" == "--native" ]]; then
-    eml_env=(env EML_WORKERS=1)
-  fi
-done
-
-run_side eml ${eml_env[@]+"${eml_env[@]}"} "$eml" run ${run_flags[@]+"${run_flags[@]}"} "$eml_file" ${args[@]+"${args[@]}"}
+run_side eml "$eml" run ${run_flags[@]+"${run_flags[@]}"} "$eml_file" ${args[@]+"${args[@]}"}
 run_side "$other_label" "${other[@]}" ${args[@]+"${args[@]}"}
 
 if cmp -s "$work/eml" "$work/$other_label"; then

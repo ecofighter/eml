@@ -7,7 +7,7 @@ use eml_native::Arg;
 use eml_cabi::Linked;
 use eml_nrt::image::Options;
 
-use crate::common::native::{agree, call, clif, machine, native, native_options, program};
+use crate::common::native::{agree, call, clif, machine, native, options, program};
 
 const MAIN: &str = "fn entry$main() -> unit {\n  return ()\n}\n";
 
@@ -109,7 +109,7 @@ fn a_self_tail_call_runs_in_constant_stack() {
         .unwrap_or_else(|error| panic!("{error:?}"));
     let options = Options {
         stack: 8 << 20,
-        ..native_options()
+        ..options()
     };
     assert_eq!(
         // SAFETY: R-5: `count`はエフェクトを使わず、`int`の引数に前提はない
@@ -438,13 +438,7 @@ fn a_growing_heap_hits_the_memory_limit() {
             let config = eml_nrt::RunConfig::default()
                 .with_debug_heap(debug_heap)
                 .with_control(control);
-            eml_test_support::execute_on(
-                &program(&cons_loop(n)),
-                &config,
-                eml_test_support::capture(),
-                eml_test_support::Engine::Native,
-            )
-            .1
+            crate::common::native::execute(&program(&cons_loop(n)), &config).1
         };
         assert!(run(100).is_ok(), "debug_heap = {debug_heap}");
         assert_eq!(
