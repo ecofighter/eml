@@ -276,23 +276,23 @@ echo
 echo "スクリプト"
 echo
 header
-script_row '`wc`' log 9000 wc
+script_row '`wc`' log 43000 wc
 # 約 0.5% の行が一致する。末尾の空白で `/api/v1/items/70` などを除く
 script_row '`grep -n`' log 70000 grep -n "/api/v1/items/7 "
 script_row '`logstat`' log 6700 logstat
 script_row '`logstat --whole`' log 6700 logstat --whole
-script_row '`csv2jsonl`' csv 2900 csv2jsonl --columns id,name,score @IN @OUT
+script_row '`csv2jsonl`' csv 9400 csv2jsonl --columns id,name,score @IN @OUT
 https_row '`https-get`' 600
 echo
 echo "数値計算"
 echo
 header
-numeric_row nbody nbody nbody 140000
-numeric_row spectral-norm spectral_norm spectral_norm 430
-numeric_row mandelbrot mandelbrot mandelbrot 480
-# n が1つ増えると実時間が約9倍になり、300 ms に近い n がない。300 ms との比が最も小さい 9 にする
+numeric_row nbody nbody nbody 265000
+numeric_row spectral-norm spectral_norm spectral_norm 1020
+numeric_row mandelbrot mandelbrot mandelbrot 1490
+# n が1つ増えると実時間が約9倍になり、250 msに近いnがない。250 msとの比が最も小さい9にする (docs/implementation/benchmarks.mdの「大きさ」)
 numeric_row fannkuch-redux fannkuch_var fannkuch 9
-numeric_row sieve sieve_var sieve 2750000
+numeric_row sieve sieve_var sieve 6400000
 
 echo
 echo "C/Rust との比"

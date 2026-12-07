@@ -4,7 +4,7 @@ python3 -I run.py [--peer 'MODE ARGS'] [--strace] [--runs R] [--pin CPUS] [--pee
 
 CMD の引数の `{port}` は、相手 (peer.py) が出したポートに置き換える。
 --strace がなければ、実時間、user と sys の CPU、最大の常駐メモリ (KiB)、自発と非自発の切り替えを測る。
---strace なら `strace -f` の下で流し、スレッドごと (main、eml-monitor など PR_SET_NAME の名前、ほかは thread) に
+--strace なら `strace -f` の下で流し、スレッドごと (main、process、eml-monitor など PR_SET_NAME の名前、ほかは thread) に
 syscall の名前ごとの数と、失敗の数 (`名前!ERRNO`) を出す。eventfd と timerfd の `read` は `read(eventfd)` と
 `read(timerfd)` に分ける。時間は歪むので記録しない。Linux でだけ使える。
 CMD の標準エラーに `stats: name=value ...` の行 (`eml run --stats`) があれば、その欄をすべて出す。
@@ -64,8 +64,12 @@ RESUMED = re.compile(r"^(\d+)\s+<\.\.\. (\w+) resumed>(.*)$")
 RESULT = re.compile(r"=\s+(-?\d+|\?)(?:\s+(E[A-Z0-9]+))?")
 
 
+# `main`と根のタスクを動かすworker 0のスレッドの名前 (docs/implementation/benchmarks.mdの「主指標」)
+MAIN_WORKER = "eml-worker-0"
+
+
 def strace_counts(path):
-    main = None
+    first = None
     names = {}
     eventfds, timerfds = set(), set()
     counts = {}
@@ -97,8 +101,8 @@ def strace_counts(path):
         if not m:
             continue
         tid, name, rest = m.groups()
-        if main is None:
-            main = tid
+        if first is None:
+            first = tid
         if name == "prctl":
             n = re.search(r'PR_SET_NAME, "([^"]*)"', rest)
             if n:
@@ -117,10 +121,17 @@ def strace_counts(path):
             pending[tid] = key
         else:
             result(tid, key, rest, rest)
-    # 名前は PR_SET_NAME の後で分かるので、スレッドの番号で数えてから名前にまとめる
+    # 名前は PR_SET_NAME の後で分かるので、スレッドの番号で数えてから名前にまとめる。`main` はworker 0の
+    # スレッド `eml-worker-0` である。`main`と根のタスクはプロセスの最初のスレッドでなくworker 0で動き、そのI/Oも
+    # そこで出る (docs/spec/scheduler.mdの「根」)。最初のスレッドは `process` にまとめる
     out = {}
     for tid, d in counts.items():
-        who = "main" if tid == main else names.get(tid, "thread")
+        if names.get(tid) == MAIN_WORKER:
+            who = "main"
+        elif tid == first:
+            who = "process"
+        else:
+            who = names.get(tid, "thread")
         o = out.setdefault(who, {})
         for k, v in d.items():
             o[k] = o.get(k, 0) + v
