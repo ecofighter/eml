@@ -174,7 +174,7 @@
 - 操作の予算を使うのは、`check_cancelled` と、`Std.Chan` の速い道と、`Std.Net` の待ちである。`Std.Net` の待ちは操作が終わっていたかによらず1回ごとに使い、書きの待ちは長さに応じて多く使う。64 KiB の書きは1回で予算を使い切る。`try_send` と `try_recv` は使うだけで譲らない ([標準ライブラリ](../spec/stdlib.md) の「操作の予算」)
 - 閉じない channel は run の終わりまで登録表に残り、残った品物もそのときまで落とさない (`RunStats.channels_swept`。[ロードマップ](../future/roadmap.md) の「非同期」)
 - `Counter`の表はプロセスに1つで、どのrunよりも長く生き、`Counter`を放さない ([スケジューラ](../spec/scheduler.md)の「`Std.Atomic`の数の表」、[ロードマップ](../future/roadmap.md)の「非同期」)
-- `Async`のタスクの中でも、`par`の子 (左も右も)の深さの超過はrunを止める。子のrowは`IO`を含められず、`ResourceLimit`を起こす先がないためである ([ネイティブの実行系](../spec/native.md)の「タスクの上限」、[ネイティブの実行系](../spec/native.md)の「タスクの上限」、[ロードマップ](../future/roadmap.md)の「非同期」と「マルチコア対応」)
+- `Async`のタスクの中でも、`par`の子 (左も右も)の深さの超過はrunを止める。子のrowは`IO`を含められず、`ResourceLimit`を起こす先がないためである ([ネイティブの実行系](../spec/native.md)の「タスクの上限」、[ロードマップ](../future/roadmap.md)の「非同期」と「マルチコア対応」)
 - `IOErrorKind` の `Cancelled`、`TimedOut`、`ConnectionReset`、`AddrInUse`、`ResourceLimit`、`ConnectionRefused` を出すのは `fail_io` と、`Async` のタスクの上限の `ResourceLimit` だけで、extern の誤りはこれらの種類を出さない ([標準ライブラリ](../spec/stdlib.md) の「`try_io`」と「タスクの上限」)
 
 ### メインのworker
@@ -216,7 +216,7 @@
 
 ### 実行系と検証
 
-- 実行系はネイティブのコードだけである。検査モードと速いモードは同じ下ろし方とエントリを共有するので、両方に共通する下ろし方の誤りを、別の実装と比べて見つけることはできない。それを見つけるのは、UIテストのスナップショットとテストのリテラルの期待値、LIRとCraneliftのverifier、検査モードのヒープとcensusだけである。LIRの参照の評価器はない
+- 実行系はネイティブのコードだけである。検査モードと速いモードは同じ下ろし方とエントリを共有するので、両方に共通する下ろし方の誤りを、別の実装と比べて見つけることはできない。それを見つけるのは、UIテストのスナップショットとテストのリテラルの期待値、LIRとCraneliftのverifier、検査モードのヒープとcensusだけである。LIRの参照の評価器はない ([ロードマップ](../future/roadmap.md)の「処理系」)
 - Miriは、ネイティブのコードが実行系を呼ぶ一連の呼び出しを見ない。ネイティブのコードはMiriで流せないので、Miriが流すのは、実行系のRustのコードをエントリの単位で直接呼ぶテストだけである ([テスト戦略](testing.md)の「`eml_runtime`の検証」)
 - 呼び出しの深さの上限はworkerのスタックの大きさで、語の数で決まる決定的な深さではない。どの深さで上限に届くかは、対象とコードの形で変わる ([ネイティブの実行系](../spec/native.md)の「安全点」)
 - ネイティブのコード生成器を持たない対象と、実行できる記憶を確保できない環境では、`eml run`は動かない。`eml check`は動く ([ネイティブの実行系](../spec/native.md)の「対象」)

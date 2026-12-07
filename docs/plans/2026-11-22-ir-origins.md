@@ -14,7 +14,7 @@
   - O-5: lowering with source locations set gives byte-identical machine code to lowering without, as a test in the ordinary run over the `bench/` programs and the programs of `crates/eml_native/tests`.
   - Through the test API `NativeMachine::points`: a user lambda inlined into a std copy resolves to the lambda's source and line under the std function's scope; a clause expanded by handler specialisation resolves to a `Clause` source under the performing line; a continuation function (`f$kN`, `f{H}$hN`) and an `$owned` copy resolve to the original source; a `dup` has role `Rc`.
   - A placement test: only `lower/origin.rs` calls `set_srcloc`.
-  - Encoded tables are at most 0.6 x the code bytes on the `bench/` programs; the `bench/native.sh` load rows with tables are within +3 % instructions of the baseline, and without tables within noise.
+  - Encoded tables are at most 0.6 x the code bytes on the `bench/` programs; the `bench/run.sh` load column (ロード (Ir)) with tables are within +3 % instructions of the baseline, and without tables within noise.
 
 ## 2. Scope
 
@@ -27,7 +27,7 @@
 - `native-checked`: the entry descriptor's `class` as a `#[repr(u8)]` enum with fixed discriminants and a `name()`; `lower/audit.rs` emitting through the `FnLower`'s builder, so the audit calls fall under the statement's point; the twin CLIF pins, which stay byte-identical through this stage.
 - `jit-tasks`: the task layer's lowerings (the `par` sequence, `ACTION_RAISE`, `Lowering::Atomic`, the task rows, the blocking C calls) and the root entry of JT-5 (`Program.root`, `root$main`, the split `entry$main`).
 - `jit-repl`: the REPL's machine on the session thread, `NativeMachine::extend`, the debug-build comparison of appended code, and the root entry of inputs (JR-5: the split `entry$input$N`).
-- `vm-retire`: one engine; the rows in `eml_runtime`; `Options.stack`; `bench/run.sh` on native code; `bench/native.sh` native-only, with the native whole-process and `--load-only` rows this stage's load condition reads (00 §D D-21 (g)).
+- `vm-retire`: one engine; the rows in `eml_runtime`; `Options.stack`; `bench/run.sh` on native code, with the whole-process and `--load-only` columns this stage's load condition reads (00 §D D-21 (g), D-25); `bench/native.sh` is gone.
 - The invariant "a function's name fixes its code and ABI" and the name-keyed decisions of optimize, on which "a function's origins are fixed by its name up to the numbering of files and sources" rests.
 
 ## 4. Decisions (design sections 4 and 5)
@@ -85,4 +85,4 @@ docs/spec/lir.md 「出どころ」 (new: the types, O-1..O-6, the general rules
 
 ## 10. Refresh at the stage's first commit
 
-Re-read `optimize/mod.rs`'s pass order and the file headers named in design F-2, F-3 and F-20 against the base; re-count the `Stmt::` and `Term::` sites (the design counted 370 in the IR crates, 36 in `eml_native` and 14 in `eml_vm`; the 14 are gone with the crate, and the sites `jit-tasks` and `jit-repl` added are counted); confirm that the earlier stages delivered what section 3 lists; record the baseline (IR and CLIF snapshot hashes, `bench/native.sh` load rows).
+Re-read `optimize/mod.rs`'s pass order and the file headers named in design F-2, F-3 and F-20 against the base; re-count the `Stmt::` and `Term::` sites (the design counted 370 in the IR crates, 36 in `eml_native` and 14 in `eml_vm`; the 14 are gone with the crate, and the sites `jit-tasks` and `jit-repl` added are counted); confirm that the earlier stages delivered what section 3 lists; record the baseline (IR and CLIF snapshot hashes, `bench/run.sh` load column).

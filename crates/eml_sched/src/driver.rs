@@ -56,7 +56,7 @@ pub enum RunClock {
 }
 
 impl RunClock {
-    /// この基準のdriverの出どころ。runのどのworkerの`Scheduler`もここから読むので、出どころとそれで決まるTLSの根は
+    /// この基準のdriverの出どころ。runのどのworkerの`WorkerCore`も`Run`を通してここから読むので、出どころとそれで決まるTLSの根は
     /// どのworkerでも同じである (docs/spec/io.mdの「時計と driver」)。
     pub fn kind(&self) -> DriverKind {
         match self {

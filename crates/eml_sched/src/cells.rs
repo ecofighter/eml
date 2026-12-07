@@ -2,7 +2,7 @@
 //! タスクの表現もフレームも知らず、走らせる仕事を`Runnable`で返す。ネイティブのコードが
 //! 同じ核を`extern "C"`のエントリから呼べるように、`std`と`eml_heap`だけに依存する。
 //!
-//! 登録表`Registry`はrunに1つで、`Shared`のlockの下にあり、runのすべての`Scheduler`が同じものを持つ。lockの
+//! 登録表`Registry`はrunに1つで、`Shared`のlockの下にあり、runのどのworkerも`Run`を通して同じものを持つ。lockの
 //! 下では`Ctx`も`Heap`もdriverも呼ばない。例外は`start`の`fork_worker`と`share`、`settle_op`と`advance`が
 //! `with_worker`の下で行う確保である。捨てる語と退かせるIDは`Discards`、driverに出す操作と取り消しは`IoWork`に
 //! 並べ、lockを放してから並べた順に行う。channelの預かり先の操作は、実行系がlockの外で行う
@@ -775,7 +775,7 @@ impl Mail {
     }
 }
 
-/// run の worker が共有する、登録表とその mail。`run_scheduled` が run ごとに作り、すべての `Scheduler` に配る。
+/// runのworkerが共有する、登録表とそのmail。`Run`がrunごとに1つ作り、どのworkerの`WorkerCore`も`Run`を通して読む。
 pub struct Shared {
     pub cells: Mutex<Registry>,
     pub mail: Mail,

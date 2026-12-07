@@ -90,7 +90,7 @@ eml build --prof prog.em ; EML_PROF=FILE ./prog ; eml prof report FILE --symbols
 | Time profile at 1 kHz, ordinary depth | at most 2 % wall on `bench/` | F-6: 0.15..0.9 % |
 | Time profile, deep recursion | at most 5 % wall spent walking, by the governor of 6.4 | F-18: 1 ns per record |
 | Offset tables | built only on request (`--prof*`, the test API, later a backtrace consumer); encoded size at most 0.6 x the code bytes, expected about 0.3 x | section 5.4's computation from F-9 |
-| Compile time with tables | `bench/native.sh` load rows within +3 % instructions | F-10 is too small to bind; `ir-origins` measures |
+| Compile time with tables | `bench/run.sh` load column within +3 % instructions | F-10 is too small to bind; `ir-origins` measures |
 | Compile time without tables | unchanged apart from copying a 16-byte field | 5.6 |
 | Count and heap profiles | checked mode's cost plus one increment per LIR segment | they are deterministic recordings, not timings |
 
@@ -295,7 +295,7 @@ sources (per load): name, kind, std, file (index into this load's `files`), star
 
 - Memory: 16 bytes per statement and terminator, a few scopes per function.
 - Code size: none in generated code; tables as 5.4, on request.
-- Compile time: copies of a `Copy` field; with tables, one hash lookup per statement in the lowering and one pass over the source-location ranges per function. `ir-origins` records `bench/native.sh` load rows before and after (budget of 2.3).
+- Compile time: copies of a `Copy` field; with tables, one hash lookup per statement in the lowering and one pass over the source-location ranges per function. `ir-origins` records the `bench/run.sh` load column before and after (budget of 2.3).
 
 ## 6. The runtime: sampling (`native-prof`, Linux and macOS)
 
@@ -503,7 +503,7 @@ Order: `native-checked`, `ir-origins`, `sched-core`, `jit-tasks`, `native-prof`,
 
 **`ir-origins`** (prerequisite: none; placed after `native-checked` by 8.1 item 3). Units:
 
-1. Plan; baseline (`bench/native.sh` load rows, the IR and CLIF snapshot hashes).
+1. Plan; baseline (`bench/run.sh` load column, the IR and CLIF snapshot hashes).
 2. `eml_lir`: `At`, `Scope`, `Source`, `Stmt { at, kind }`, `term_at`, both printers, `parse`, O-1 and O-2 in the verifiers; the mechanical adaptation of every crate with `At::NONE` everywhere (kind 3: every snapshot byte-identical).
 3. translate: sources, root scopes, the builder's current `At`, O-4 as its own check, O-6.
 4. optimize: `specialize`, `known`, `fuse` (5.3's rows), O-3 on.
