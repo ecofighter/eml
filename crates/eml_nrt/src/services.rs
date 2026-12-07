@@ -272,9 +272,9 @@ enum Class {
     Io(i64),
 }
 
-/// `purity`の行の失敗`fault`を捕まえうるハンドラの類。VMの`failed`と同じ規則で、`Pure`の行の失敗はどちらも捕まえず、
-/// `try_io`は`Effectful`の行の失敗だけを捕まえる。エンジンのpanic (`panic`の行とCの関数の補助) はVMと同じく
-/// 純粋さによらず`Panic`である (docs/spec/vm.mdの「`IO` と `Panic` への中断」)。
+/// `purity`の行の失敗`fault`を捕まえうるハンドラの類。`Pure`の行の失敗はどちらも捕まえず、
+/// `try_io`は`Effectful`の行の失敗だけを捕まえる。エンジンのpanic (`panic`の行とCの関数の補助) は
+/// 純粋さによらず`Panic`である (docs/spec/native.mdの「externの失敗」)。
 fn class(fault: &Fault, purity: i64) -> Option<Class> {
     let engine = *fault == Fault::Engine;
     if engine || (fault.panics() && purity != CAUSE_PURE) {

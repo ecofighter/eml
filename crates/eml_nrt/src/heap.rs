@@ -17,7 +17,7 @@ fn data_shape(tag: i64, scanned: i64, raw: i64) -> (u16, usize, usize) {
     (tag as u16, scanned as usize, raw as usize)
 }
 
-/// `eml_rt_audit_data`の`what`が選ぶ内部の誤りの文言。VMの`check_data`の4つと同じである。
+/// `eml_rt_audit_data`の`what`が選ぶ内部の誤りの文言。
 fn data_text(what: i64) -> &'static str {
     match what {
         DATA_UNPACK => "an unpack names a tag and number of fields the value does not have",
@@ -252,7 +252,7 @@ crate::entries! {
     }
 
     /// 構成子を名指す文のフィールドの読みの前の監査。値は、この`tag`と`scanned`個の走査する語を持つ`Data`の物体である。
-    /// 食い違えば、`what` (`DATA_*`) が選ぶ、VMと同じ文言の内部の誤りを置く。
+    /// 食い違えば、`what` (`DATA_*`) が選ぶ文言の内部の誤りを置く。
     ///
     /// # Safety
     /// `w`は`Heap::meta`と同じ。生成したコードはrunの中でだけ呼ぶ。そこでは`ctx.runtime()`がrunの`Worker`を指す。
@@ -349,8 +349,8 @@ crate::entries! {
 
     /// 箱を呼ぶ側だけが持つのでないときの`release`と同じに、呼ぶ側の`x`の参照を手放す。参照が最後なら、`keep`のバイトが
     /// 0の走査する語を小さい順に手放し、その後に箱を空ける。そうでなければ、バイトが0でない走査する語を小さい順に`dup`し、
-    /// その後に`x`を手放す。ほかのヒープのエントリが包むヒープの操作の列で、VMの`release`と同じ順に呼ぶ
-    /// (docs/spec/native.md の「ヒープのエントリ」)。
+    /// その後に`x`を手放す。ほかのヒープのエントリが包むヒープの操作の列である
+    /// (docs/spec/native.mdの「ヒープのエントリ」)。
     ///
     /// # Safety
     /// `ctx`はこのworkerの生きている`Ctx`である。`x`は、このヒープか付けた塊の生きている`Data`の物体で、走査する語を

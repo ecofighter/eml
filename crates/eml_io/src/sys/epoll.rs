@@ -137,7 +137,7 @@ impl Poller for Epoll {
         };
         if n < 0 {
             let e = io::Error::last_os_error();
-            // 割り込みは VM が確かめ直すだけである (docs/spec/scheduler.md の「上限と割り込み」)
+            // 割り込みは実行系が確かめ直すだけである (docs/spec/scheduler.mdの「上限と割り込み」)
             return if e.kind() == io::ErrorKind::Interrupted {
                 Ok(())
             } else {

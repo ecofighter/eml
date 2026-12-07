@@ -1,4 +1,4 @@
-//! 実行の設定と結果の型 (docs/spec/scheduler.md の「`RunStats`」docs/spec/vm.md の「置き場所」)。VMとネイティブのコードが同じ型で実行を頼み、結果を受け取る。
+//! 実行の設定と結果の型 (docs/spec/scheduler.mdの「`RunStats`」と「runの手順」)。実行系はこの型で実行を頼み、結果を受け取る。
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -95,10 +95,11 @@ impl RunStats {
 pub struct Finished {
     pub stats: RunStats,
     pub exit: Option<i64>,
-    /// 方針が安全点で始めたタスクの切り替えの数 (docs/spec/vm.md の「タスクとスケジュール」)。
+    /// 方針が安全点で始めたタスクの切り替えの数。ネイティブのコードはこれをしないので、いつも0である
+    /// (docs/spec/scheduler.mdの「`RunStats`」)。
     pub preemptions: u64,
     /// このrunが始めに作ったworkerの数。worker 0とメインのworkerは数えない
-    /// (docs/spec/vm.mdの「タスクとスケジュール」)。
+    /// (docs/spec/scheduler.mdの「runの手順」)。
     pub workers: usize,
     /// この run がほかの worker に置いた `par` の右の子の数。どの worker の fork も数える
     /// (docs/spec/scheduler.md の「`par` の fork と join」)。
@@ -117,14 +118,14 @@ pub struct Finished {
     /// (docs/spec/native.mdの「GUIのPark」)。
     pub holds_raised: u64,
     pub holds_lowered: u64,
-    /// workerがほかのworkerの開いた一覧から取った仕事の数。スケジューラが`sequence::Counts`の`claims`に数えるもので、
-    /// VMは0を報告する (docs/spec/scheduler.mdの「runの手順」)。
+    /// workerがほかのworkerの開いた一覧から取った仕事の数。スケジューラが`sequence::Counts`の`claims`に数えるもの
+    /// (docs/spec/scheduler.mdの「runの手順」)。
     pub claims: u64,
-    /// `fork::wait_join`の呼び出しの数。スケジューラが`sequence::Counts`の`join_waits`に数えるもので、VMは0を報告する
+    /// `fork::wait_join`の呼び出しの数。スケジューラが`sequence::Counts`の`join_waits`に数えるもの
     /// (docs/spec/scheduler.mdの「runの手順」)。
     pub join_waits: u64,
     /// 準備のできた列の頭でない項の選びの数と、128より短い予算が切れた数 (エントリごとに1回) の和。スケジューラが
-    /// `sequence::Counts`の`reorders`に数えるもので、VMは0を報告する (docs/spec/scheduler.mdの「runの手順」)。
+    /// `sequence::Counts`の`reorders`に数えるもの (docs/spec/scheduler.mdの「runの手順」)。
     pub reorders: u64,
 }
 impl Finished {
@@ -148,7 +149,7 @@ impl Finished {
     }
 }
 
-/// スケジュールの方針の選び方。`RunConfig::with_sched` で選ぶ。`eml run` と `eml repl` はいつも `Normal` で動く。
+/// スケジュールの方針の選び方。`RunConfig::with_sched`で選ぶ。`eml run`はいつも`Normal`で動く。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Sched {
     /// 自分からは切り替えない。起こしたタスクを列の後ろに入れ、メモリは監視のスレッドが見る。
@@ -170,18 +171,18 @@ impl Sched {
     }
 }
 
-/// `Machine`を持つスレッドと、`main`を動かすworker 0の関係。
+/// runを呼んだスレッドと、`main`を動かすworker 0の関係。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Seat {
-    /// `Machine`を持つスレッドがworker 0を兼ねる。`eml repl`と`Machine`の既定である。
+    /// runを呼んだスレッドがworker 0を兼ねる。
     Merged,
-    /// `Machine`を持つスレッドがメインのworkerになり、worker 0は別のスレッドで動く。
+    /// runを呼んだスレッドがメインのworkerになり、worker 0は別のスレッドで動く。
     Separate,
 }
 
-/// 実行の設定。上限は `Control` が持つので、ここに上限の欄は置かない。`file_root` は Host が持つ
-/// (docs/spec/vm.md の「置き場所」)。写した設定は同じ `Control` を分け合うので、写した設定で2つの `Machine` を同時に
-/// 動かさない (docs/spec/object-model.md の「実行の制御」)。
+/// 実行の設定。上限は`Control`が持つので、ここに上限の欄は置かない。`file_root`はHostが持つ
+/// (docs/spec/scheduler.mdの「runの手順」)。写した設定は同じ`Control`を分け合うので、写した設定で2つのrunを同時に
+/// 動かさない (docs/spec/object-model.mdの「実行の制御」)。
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct RunConfig {
@@ -196,16 +197,16 @@ pub struct RunConfig {
     /// タイマーが使う時計。既定はすべてのタスクが待つときにだけ進む `Clock::Virtual` である。
     pub clock: Clock,
     /// 監視のスレッドを起こす自己パイプ。シグナルのハンドラと同じものを渡す。既定はなしで、監視のスレッドは刻みで
-    /// シグナルを見に行く。`Clock::Real` の run と worker を2つ以上持てる run に渡すと、run の始めに監視のスレッドが
-    /// 起き、VM は空きの待ちを切らない。そのため、止める語を立てる者は時計によらず自己パイプも鳴らす
-    /// (docs/spec/vm.md の「タスクとスケジュール」)。
+    /// シグナルを見に行く。`Clock::Real`のrunとworkerを2つ以上持てるrunに渡すと、runの始めに監視のスレッドが
+    /// 起きる。そのため、止める語を立てる者は時計によらず自己パイプも鳴らす
+    /// (docs/spec/scheduler.mdの「シグナルと監視のスレッド」)。
     pub doorbell: Option<Arc<Doorbell>>,
     /// 仮想のシグナルの予定。既定は空で、テストのハーネスだけが使う (docs/spec/tasks.md の「時間の待ち」)。
     pub signals: Vec<VirtualSignal>,
     /// 静止が走っている`Op::Job`を待つ長さで、runのすべての静止が分け合う。既定は1秒である。過ぎても残る仕事は
     /// 見捨て、runはそれでもほかと同じ終わり方で終わる (docs/spec/io.mdの「時計と driver」)。
     pub job_budget: Duration,
-    /// `Machine`を持つスレッドとworker 0の関係。既定は`Seat::Merged`で、`execute`はいつも`Seat::Separate`にする
+    /// runを呼んだスレッドとworker 0の関係。既定は`Seat::Merged`で、`execute`はいつも`Seat::Separate`にする
     /// (docs/spec/scheduler.mdの「メインのworker」)。
     pub seat: Seat,
     /// 分かれたrunのメインのworkerの`Park`を作るもの。既定は`None`で、`DefaultPark`を使う。合わせたrunは使わない

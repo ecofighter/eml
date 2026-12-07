@@ -193,8 +193,8 @@ fn run_on_stack(
 /// 深さ`n`の再帰の底でIOの失敗を上げ、`try_io`で受ける試みを、タスクの中で深さを2分して繰り返す。`c`は底に着いたかを
 /// 記録する。底に着く最も深い`n`では、底のフレームはまだ`real`より上にあり、1つ深いフレームの入口は`real`を越える。
 /// そこで上げたふつうの失敗は、`eml$raise`のフレームの下で`try_io`の節のエントリに入り、その入口の安全点が`real`を越えて
-/// いるので、類`Task`のまま`ResourceLimit`を上げる。上限の失敗は上げていたふつうの失敗に置き換わる。VMの`abort_to`は
-/// 安全点を通らずに節に入るので、元の失敗を届ける (docs/spec/native.mdの「VMとの違い」の1)。
+/// いるので、類`Task`のまま`ResourceLimit`を上げる。上限の失敗は上げていたふつうの失敗に置き換わる
+/// (docs/spec/native.mdの「タスクの上限」)。
 const NEST: &str = "\
 import Async (Async)
 import Async
@@ -276,8 +276,8 @@ main () =
     assert_eq!(both(source), "made in a task: 7\n[1, 2, 3]\n");
 }
 
-/// `root`のないプログラムのエントリが引数を取れば、`NativeMachine::run`はどちらのモードでも何も実行せずに、VMと同じ
-/// 文言の内部の誤りで断る。verifierはこのエントリの引数に規則を持たないので、断るのはrunの確かめだけである。断りが
+/// `root`のないプログラムのエントリが引数を取れば、`NativeMachine::run`はどちらのモードでも何も実行せずに、
+/// 内部の誤りで断る。verifierはこのエントリの引数に規則を持たないので、断るのはrunの確かめだけである。断りが
 /// なければ、本体は`exit 3`を実行する (docs/spec/lir.mdの「エンジンの約束」のR-17)。
 #[test]
 fn an_entry_with_parameters_is_refused_without_a_root() {
@@ -304,9 +304,9 @@ fn entry$main(borrowed s.0: obj) -> unit {
     );
 }
 
-/// 離れたスコープへの`start_in`は、VMと同じくpanic `the scope is closed`を起こし、`try_panic`がそれを受ける。行は
+/// 離れたスコープへの`start_in`は、panic `the scope is closed`を起こし、`try_panic`がそれを受ける。行は
 /// 閉包を呼ばずに手放すので、検査モードの終わりの検査とcensusが何も残っていないことを確かめる
-/// (docs/spec/tasks.mdの「`Async` のタスク」)。
+/// (docs/spec/tasks.mdの「`Async`のタスク」)。
 #[test]
 fn a_start_in_a_left_scope_panics_with_the_pinned_text() {
     let source = "\
@@ -351,7 +351,7 @@ main () =
 }
 
 /// スコープに属するタスクが`shield`の中でそのスコープを待つと、どのタスクも進めず、runはデッドロックで止まる。
-/// ネイティブのコードもVMと同じく、どの関数も名指さない誤りで止まる (docs/spec/native.mdの「VMとの違い」)。
+/// 誤りはどの関数も名指さない (docs/spec/scheduler.mdの「誤り、止めること、終わり」)。
 #[test]
 fn a_deadlock_ends_the_run_with_the_pinned_error() {
     let source = "\
@@ -1008,8 +1008,7 @@ main () =
 
 /// 1つのworkerでは、ループは通りが終わると自分の開いた一覧から`compute`の仕事を取り、その通りの間に準備のできたタスクより
 /// 先に動かす (docs/spec/scheduler.mdの「workerのループ」の`Detached`、「仕事の一覧」)。根のタスクは仕事を出して待ち、
-/// 仕事が起こした根は`t1`と同じ通りで再開して、`t1`が始めた`t2`より先に`1`を出す。VMは仕事を実行待ちの列の後ろに置くので、
-/// `t1 / t2 / 1`を出す (docs/spec/native.mdの「VMとの違い」の2)。どちらの順も言語の約束ではない
+/// 仕事が起こした根は`t1`と同じ通りで再開して、`t1`が始めた`t2`より先に`1`を出す。どちらの順も言語の約束ではない
 /// (docs/spec/stdlib.mdの「`compute`」)。
 #[test]
 fn a_compute_job_runs_before_the_tasks_readied_in_its_pass() {
@@ -1071,11 +1070,11 @@ mod fatal {
 
     use super::run_both;
 
-    /// `compute`の仕事の中の`exit`は、`par`の子の中と同じく、runを終える`exit`にならず、内部の誤りでrunを終える。VMの
-    /// 仕事は左の子のない`par`の右の子と同じ形で動き、中断は子の境目に着くからである (docs/spec/vm.mdの「巻き戻しの手順」、
-    /// docs/spec/scheduler.mdの「`compute` の仕事」)。仕事の行の`f`は`<Panic>`なので、型を通ったプログラムは仕事の中で`exit`を呼べない。LIRは
+    /// `compute`の仕事の中の`exit`は、`par`の子の中と同じく、runを終える`exit`にならず、内部の誤りでrunを終える。仕事は
+    /// 左の子のない`par`の右の子と同じ形で動き、中断は子の境目に着くからである (docs/spec/native.mdの「`par`」、
+    /// docs/spec/scheduler.mdの「`compute`の仕事」)。仕事の行の`f`は`<Panic>`なので、型を通ったプログラムは仕事の中で`exit`を呼べない。LIRは
     /// エフェクトに型を付けないので、コンパイルしたLIRの仕事の本体に`exit`を足す。ネイティブのコードは位置のない誤りで
-    /// `<native code>`を名指す (docs/spec/native.mdの「VMとの違い」の4)。
+    /// `<native code>`を名指す (docs/spec/scheduler.mdの「誤り、止めること、終わり」)。
     #[test]
     fn an_exit_in_a_compute_job_is_an_internal_error() {
         let src = "\

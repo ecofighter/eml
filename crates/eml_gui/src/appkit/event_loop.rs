@@ -1,4 +1,4 @@
-//! `NSApplication::run`の上のループ。VMの`step`はrun loopの源から呼ぶ。起こしは`CFRunLoopSource`、I/Oは
+//! `NSApplication::run`の上のループ。実行系の`step`はrun loopの源から呼ぶ。起こしは`CFRunLoopSource`、I/Oは
 //! `CFFileDescriptor`、時間切れは`CFRunLoopTimer`で、callbackが積んだイベントは眠る前の`CFRunLoopObserver`が拾う
 //! (docs/implementation/architecture.mdの「`eml_gui`の内部」)。
 

@@ -1793,8 +1793,8 @@ b2:
             unboxed: false,
         }
     );
-    // 生存解析と VM のスロットの割り当ては、定義を `defs` から知る。token がここに出ないと、token の変数がスロットを
-    // 持たない
+    // 生存解析は、定義を`defs`から知る。tokenがここに出ないと、tokenの変数が生存の
+    // 集合に入らない
     assert_eq!(stmts[0].defs().collect::<Vec<_>>(), [VarId(7)]);
     assert_eq!(program.functions[0].repr(VarId(7)), Repr::Token);
     assert_eq!(program.functions[0].mark(VarId(7)), Mark::Unr);

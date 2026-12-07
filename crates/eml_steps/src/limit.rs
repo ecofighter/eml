@@ -116,7 +116,7 @@ pub proof fn hit_keeps_the_rules(p: Probe)
 mod tests {
     use super::{Hit, Limit, Probe, Site, hit};
 
-    // docs/spec/native.mdの「タスクの上限」の表の状態ごとに1行を確かめ、VMの写しとこちらがずれたら分かるようにする
+    // docs/spec/native.mdの「タスクの上限」の表の状態ごとに1行を確かめ、実行系の写しとこちらがずれたら分かるようにする
     #[test]
     fn the_three_rows_of_the_spec_table() {
         let probe = |class, beyond_grace, over_real| Probe {

@@ -41,8 +41,8 @@ impl<M: Mode> Ctx<M> {
         }
     }
 
-    /// `text` の文字列を作り、呼ぶ側がその参照を持つ。Host から写した文言のほか、VM が `io_failed` の節に渡す文言を
-    /// 作るのにも使う (docs/spec/vm.md の「extern の中断」)。
+    /// `text`の文字列を作り、呼ぶ側がその参照を持つ。Hostから写した文言のほか、実行系が`io_failed`の節に渡す文言を
+    /// 作るのにも使う (docs/spec/native.mdの「externの失敗」)。
     pub fn fresh_string(&mut self, text: &str) -> (w: Word)
         requires
             old(self).wf(),

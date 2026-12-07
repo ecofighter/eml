@@ -46,7 +46,6 @@ fn record_of(record: *const Word) -> *mut Record {
 /// そこへ着く。
 pub(crate) fn at_boundary<M: Mode>(ctx: &Ctx<M>) -> Result<(), RunFault> {
     if ctx.yielding() != 0 {
-        // VMと同じ文言である (docs/spec/vm.mdの「巻き戻しの手順」)
         Err(RunFault::Internal(
             "an abort reached the boundary of a par child",
         ))

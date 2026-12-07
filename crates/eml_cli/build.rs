@@ -1,7 +1,7 @@
 //! `eml`のプロセスの最初のスレッドのスタックをリンクで決める。`eml.exe`は8 MiBを予約する。フロントエンドは最初の
-//! スレッドで動き、そのスレッドはVMのrunの間メインのworkerなので、フロントエンドをほかのスレッドへ移さない。macOSの
+//! スレッドで動くので、フロントエンドをほかのスレッドへ移さない。macOSの
 //! `eml`は64 MiBを持つ。macOSではネイティブのrunも最初のスレッドに残り、メインのworkerの固定したタスクはそのスタックの
-//! 上で動く (docs/implementation/architecture.mdの「CLI と lib API」)。1つのバイナリだけにリンクの
+//! 上で動く (docs/implementation/architecture.mdの「CLIとlib API」)。1つのバイナリだけにリンクの
 //! 引数を渡せるのはbuild scriptの`cargo:rustc-link-arg-bin=eml`だけで、`RUSTFLAGS`に書くとテストのバイナリを含む
 //! すべてのバイナリに効く。CIのASanとTSanのjobも`RUSTFLAGS`を設定するので、cargoの設定の`[target]`のrustflagsは
 //! 置き換わる。

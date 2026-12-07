@@ -234,8 +234,8 @@ pub(crate) fn move_owned(owned: &mut IdCounts, from: u32, to: u32) {
     }
 }
 
-// 出していない ID や退いた ID をまた退かせると、退いた ID の列に同じ ID が2つ入り、2つの子が同じ ID で動いて、子の間の
-// 所有者の検査が効かなくなる。呼ぶ側 (VM) の誤りなので、新しい誤りの種類を足さずに止める (信頼の一覧の T5)。
+// 出していないIDや退いたIDをまた退かせると、退いたIDの列に同じIDが2つ入り、2つの子が同じIDで動いて、子の間の
+// 所有者の検査が効かなくなる。呼ぶ側 (実行系) の誤りなので、新しい誤りの種類を足さずに止める (信頼の一覧のT5)。
 // 状態を変える前に呼ぶ (T7)
 #[verifier::external_body]
 #[cold]
@@ -2882,8 +2882,8 @@ impl<M: Mode> Heap<M> {
             return Ok(());
         }
         let h = self.header_of(w);
-        // `dup` と同じく、局所の数を減らすだけの道を呼ぶ側に展開する。一意な物体を空けることは VM でよく起きるので、
-        // 遅い道に入れず、ここから解放の連鎖を直に呼ぶ (docs/implementation/benchmarks.md の「`decref` が一意な物体を空ける道」)
+        // `dup`と同じく、局所の数を減らすだけの道を呼ぶ側に展開する。一意な物体を空けることはよく起きるので、
+        // 遅い道に入れず、ここから解放の連鎖を直に呼ぶ (docs/implementation/benchmarks.mdの「`decref`が一意な物体を空ける道」)
         if !M::CHECKED {
             let n = self.core.rc_get(h);
             match rc::decref_step(n) {

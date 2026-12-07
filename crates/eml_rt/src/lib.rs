@@ -1,5 +1,5 @@
-//! VM とネイティブで共有するランタイムの核 (docs/spec/object-model.md)。語、ヘッダ、
-//! 確保器、RC、`share`、reuse の部品、検査モードを持つ。まだどの crate からも使わない。
+//! 実行系が使うランタイムの核 (docs/spec/object-model.md)。語、ヘッダ、
+//! 確保器、RC、`share`、reuseの部品、検査モードを持つ。まだどのcrateからも使わない。
 
 // Verus の `while let` では条件で取り出す前の値を ghost の値に取れないので、`loop` と `match` で書くループがある
 #![allow(clippy::while_let_loop)]

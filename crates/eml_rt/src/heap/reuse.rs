@@ -29,8 +29,8 @@ use crate::word::imm_value_spec;
 
 verus! {
 
-/// reuse の token。どちらのモードでも1語で、VM のレジスタと後のネイティブの値の大きさをモードで変えない。速いモードでは
-/// 箱を指す語、検査モードでは token の表の添字の即値、空の token は `Word::EMPTY` である。
+/// reuseのtoken。どちらのモードでも1語で、ネイティブの値の大きさをモードで変えない。速いモードでは
+/// 箱を指す語、検査モードではtokenの表の添字の即値、空のtokenは`Word::EMPTY`である。
 #[must_use]
 #[derive(Debug, PartialEq, Eq)]
 pub struct Token(Word);
@@ -55,7 +55,7 @@ impl Token {
         self.0.is_empty()
     }
 
-    /// VM のレジスタに置くための語。
+    /// 値として持つための語。
     #[inline]
     pub fn into_word(self) -> (w: Word)
         ensures

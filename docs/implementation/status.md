@@ -2,7 +2,7 @@
 
 位置づけ: 手引き。
 
-この文書は、`.em` を書く人から見た今の言語の範囲 (実装したもの、まだないもの) と、既知の制限をまとめる。規則は `spec/` が定め、ここでは1行で挙げてリンクする。制限は、まだ作っていないことと遅いことを書き、直し方の見当があれば添える。いつ直すかは書かず、予定がある項目は [ロードマップ](../future/roadmap.md) を引く。`eml check` は検査だけを行い、`eml run` は VM で実行し ([VM](../spec/vm.md))、`eml repl` は REPL を開く ([REPL の端末](../spec/repl.md))。`tests/ui/run/scripts/` の5本のスクリプト (`wc`、`grep`、`logstat`、`csv2jsonl`、`deploy`) は、今の言語で書いた実用のプログラムの例である。
+この文書は、`.em`を書く人から見た今の言語の範囲 (実装したもの、まだないもの) と、既知の制限をまとめる。規則は`spec/`が定め、ここでは1行で挙げてリンクする。制限は、まだ作っていないことと遅いことを書き、直し方の見当があれば添える。いつ直すかは書かず、予定がある項目は[ロードマップ](../future/roadmap.md)を引く。`eml check`は検査だけを行い、`eml run`はネイティブのコードで実行し ([ネイティブの実行系](../spec/native.md))、`eml repl`はREPLを開く ([REPL の端末](../spec/repl.md))。`tests/ui/run/scripts/`の5本のスクリプト (`wc`、`grep`、`logstat`、`csv2jsonl`、`deploy`) は、今の言語で書いた実用のプログラムの例である。
 
 ## 今の言語の範囲
 
@@ -23,7 +23,7 @@
 - エフェクトの宣言 (`never` / `once` / `multi`、型引数)、`handle` (deep)、`k`の呼び出しによる再開、`drop k`、パラメータ付きhandler (`handle ... from ... with`)、`ctl`の節と`fn`の節 ([式](../spec/expressions.md)の「handler」)
 - 位置つきの`mask`: `Yield Int`を受けて`Yield String`を出すような、型を変換するhandlerを書ける ([エフェクトとhandler](../spec/effects.md)の「handler の意味」、[型とKind](../spec/types.md)の「推論」)
 - `extern`の宣言と`eml_extern`の表。ユーザーは`IO`をhandleできず (Preludeの`try_io`だけがhandleする)、ABIのない`extern`を書けない (E1033) ([エフェクトとhandler](../spec/effects.md)の「組み込みの `IO`」、[エフェクトとhandler](../spec/effects.md)の「組み込みの `Panic`」)
-- Cの関数の呼び出し: ユーザーのモジュールに`extern "C"`でCの関数と不透明なハンドルの型 (`extern "C" data T drop "f"`) を宣言し、VMから呼ぶ。`eml run --native`のネイティブのコードは、`blocking`でない関数を直接呼び、`blocking`の関数をプールの仕事として呼ぶ ([宣言](../spec/declarations.md)の「`extern "C"`」、[ネイティブの実行系](../spec/native.md)の「C の関数の呼び出し」、[ネイティブの実行系](../spec/native.md)の「`blocking` の呼び出し」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[オブジェクトモデル](../spec/object-model.md)の「ページの留め」)
+- Cの関数の呼び出し: ユーザーのモジュールに`extern "C"`でCの関数と不透明なハンドルの型 (`extern "C" data T drop "f"`) を宣言して呼ぶ。ネイティブのコードは、`blocking`でない関数を直接呼び、`blocking`の関数をプールの仕事として呼ぶ ([宣言](../spec/declarations.md)の「`extern "C"`」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[ネイティブの実行系](../spec/native.md)の「`blocking`の呼び出し」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[オブジェクトモデル](../spec/object-model.md)の「ページの留め」)
 - IOの失敗と終了: Preludeの`try_io`、`fail_io`、`exit` ([標準ライブラリ](../spec/stdlib.md)の「`try_io`」、[標準ライブラリ](../spec/stdlib.md)の「`fail_io`」、[標準ライブラリ](../spec/stdlib.md)の「`exit`」)
 - 標準ライブラリのツリー: リポジトリの`std/`をバイナリに埋め込む。Preludeはいつも読み込み、ほかのモジュールはimportしたものだけを読み込む ([モジュールと名前解決](../spec/modules.md)の「標準ライブラリ」)
 - stdのエフェクトと`Iter`: エフェクトのモジュール`Yield`、`Fail`、`State`と、`once`の継続で作る引いて使うジェネレータ`Iter` ([標準ライブラリ](../spec/stdlib.md)の「エフェクトのモジュール」、[標準ライブラリ](../spec/stdlib.md)の「`FileIn`」)
@@ -33,7 +33,7 @@
 - `Float` (IEEE 754の倍精度) のリテラル、算術、比較と、Pythonの`repr`の形の表示。変換と数学の関数は`Std.Float`にある ([宣言](../spec/declarations.md)の「Prelude のクラス」、[標準ライブラリ](../spec/stdlib.md)の「`Std.Float`」)
 - 配列: 変えられない`Array a`と線形な`MutArray a`、要素を箱に入れない`UnboxedArray a`と線形な`MutUnboxedArray a` ([標準ライブラリ](../spec/stdlib.md)の「`Std.Array`」、[標準ライブラリ](../spec/stdlib.md)の「`Std.MutArray`」、[標準ライブラリ](../spec/stdlib.md)の「`Std.UnboxedArray`」、[標準ライブラリ](../spec/stdlib.md)の「`Std.MutUnboxedArray`」)。要素を箱に入れない配列の要素の型は`Float`と`Int`だけで、添字の式`e[i]`と`var`の配列の変数は使えない
 - 連想配列と集合: キーの順の`Map k v` (`Std.Map`) と`Set a` (`Std.Set`) ([標準ライブラリ](../spec/stdlib.md)の「`Std.Map`」、[標準ライブラリ](../spec/stdlib.md)の「`Std.Set`」)
-- 2つの計算の組: `Std.Par`の`par`は2つの子を動かして両方を待ち、子の`Panic`を親で起こし直す。`eml run`の`--workers`でworkerのスレッドの数を選ぶ ([標準ライブラリ](../spec/stdlib.md)の「`Std.Par`」、[標準ライブラリ](../spec/stdlib.md)の「起動」、[VM](../spec/vm.md)の「タスクとスケジュール」)
+- 2つの計算の組: `Std.Par`の`par`は2つの子を動かして両方を待ち、子の`Panic`を親で起こし直す。`eml run`の`--workers`でworkerのスレッドの数を選ぶ ([標準ライブラリ](../spec/stdlib.md)の「`Std.Par`」、[標準ライブラリ](../spec/stdlib.md)の「起動」、[スケジューラ](../spec/scheduler.md)の「runの手順」)
 - データ並列の関数: `Std.Par`は`for_range`、`reduce_range`とその`_grain`の形、`tabulate`、`tabulate_unboxed`、`map`、`mapi`、`reduce`、`try_map`、`for_mut`、`for_mut_unboxed`を持ち、どれも`par`の上にemlで書いている ([標準ライブラリ](../spec/stdlib.md)の「`Std.Par`」)
 - 非同期のタスク: rowに`Async`を持つ`main`と、REPLの入力がrunの根のタスクで、`start`と`spawn`が今のスコープにタスクを足し、`await`がタスクの値を受け取るか失敗を起こし直す ([型とKind](../spec/types.md)の「REPL の入力」、[標準ライブラリ](../spec/stdlib.md)の「`Std.Async`」、[タスク](../spec/tasks.md)の「`Async`のタスク」)
 - メインのworker: `eml run`では、プロセスのメインのスレッドがメインのworkerになり、`Async.start_on_main`と`Async.run_on_main`で始めた固定したタスクを動かす ([標準ライブラリ](../spec/stdlib.md)の「メインのworker」、[スケジューラ](../spec/scheduler.md)の「メインのworker」)
@@ -43,8 +43,8 @@
 - TLS: `Std.Tls`のクライアントが、`Std.Net`のストリームの上でhandshakeし、暗号にして読み書きする ([標準ライブラリ](../spec/stdlib.md)の「`Std.Tls`」)
 - HTTP: `Std.Http`のHTTP/1.1のクライアントが、`Std.Net`と`Std.Tls`の上で`http`と`https`のURLに要求を出す ([標準ライブラリ](../spec/stdlib.md)の「`Std.Http`」)
 - GUI: `Std.Gui`のウィンドウとウィジェット。ネイティブのbackendはfeature `gui-native`で組み、既定のビルドは画面を開かないstubのbackendだけを持つ ([標準ライブラリ](../spec/stdlib.md)の「`Std.Gui`」、[ネイティブの実行系](../spec/native.md)の「GUIのPark」、[配布とGUIの前提](distribution.md))
-- ネイティブのコード: `eml run --native`は、プログラムをCraneliftのJITでネイティブのコードにして走らせる。`Std.Async`のタスク、`par`、`compute`、`blocking`のCの関数、GUIを含めてどのプログラムも、`--workers`で選んだどのworkerの数でも走らせる ([ネイティブの実行系](../spec/native.md)の「VMとの違い」、[ネイティブの実行系](../spec/native.md)の「タスク」、[ネイティブの実行系](../spec/native.md)の「`par`」、[ネイティブの実行系](../spec/native.md)の「メインのworker」、[ネイティブの実行系](../spec/native.md)の「関数の値」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[ネイティブの実行系](../spec/native.md)の「エフェクト」)
-- ネイティブのコードが動くスケジューラ: `eml_sched`にあり、エンジンなしでもテストする。ネイティブのコードはこのスケジューラの上で動き、VMは自分のスケジューラで動く ([スケジューラ](../spec/scheduler.md)、[VM](../spec/vm.md)の「タスクとスケジュール」)
+- ネイティブのコード: `eml run`は、プログラムをCraneliftのJITでネイティブのコードにして走らせる。`Std.Async`のタスク、`par`、`compute`、`blocking`のCの関数、GUIを含めてどのプログラムも、`--workers`で選んだどのworkerの数でも走らせる ([ネイティブの実行系](../spec/native.md)の「タスク」、[ネイティブの実行系](../spec/native.md)の「`par`」、[ネイティブの実行系](../spec/native.md)の「メインのworker」、[ネイティブの実行系](../spec/native.md)の「関数の値」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[ネイティブの実行系](../spec/native.md)の「エフェクト」)
+- ネイティブのコードが動くスケジューラ: `eml_sched`にあり、エンジンなしでもテストする。ネイティブのコードはこのスケジューラの上で動く ([スケジューラ](../spec/scheduler.md))
 - シグナル: `Std.Signal`の`wait`で、タスクがCtrl-CとSIGTERMを待てる。待つタスクがなければ、`eml run`はCtrl-Cで終了コード130、SIGTERMで143で終わる ([標準ライブラリ](../spec/stdlib.md)の「`Std.Signal`」)
 - ブロックの中の`var`と代入`x <- e`、添字の読み`x[i]`と書き込み`x[i] <- e`、Preludeの`for`と`while` ([式](../spec/expressions.md)の「`var`」、[標準ライブラリ](../spec/stdlib.md)の「`for` と `while`」)
 - 線形性、持ち越し規則、網羅性の検査。`fail`や`exit`のような戻らない呼び出しで終わる経路では、消費しない`Lin`の値を手放さなくてよい ([線形性](../spec/linearity.md)の「暗黙の後始末」)
@@ -97,7 +97,7 @@
 
 - 操作は evidence passing で実装し、evidence を `evv` の先頭から探す ([LIR](../spec/lir.md) の「evidence を探す」)。探す費用は今有効な handler の数に比例し、呼び出しの深さにはよらない。すぐに再開する操作 (状態の `get` と `put` など) は、その場で節を実行するので、yield も継続の組み立てもない。ただし、再帰の各段で別のエフェクトの handler を設ける形では、`evv` の長さが深さに比例するので、1回の探す費用も深さに比例する。探す場所ごとのキャッシュか静的な添字で解く ([ロードマップ](../future/roadmap.md) の「処理系」)
 - すぐに再開しない操作は handler まで yield し、戻る途中の各段が自分の続きを継続に足す。1回の yield の費用は、操作と handler の間のフレームの数に比例する。これは方式の性質である
-- 中断 (`never` の操作、`try_io` が捕まえる IO の失敗、`exit`) は継続を組み立てず、タスクのスタックを巻き戻す ([VM](../spec/vm.md) の「巻き戻し」)。費用は外すフレームの数と手放す値の数に比例する。`IO` と `never` の操作だけのエフェクトは yield の地点に数えないので ([型と Kind](../spec/types.md) の「row の具体化の記録」)、`<IO>` の中で呼んだ総称な handler は、`println` を呼ぶコールバックを渡しても yield しない。外側にユーザーのエフェクト (`State` など) の handler がある所でも、純粋なコールバックを渡せば yield しない。呼び出し先の row が今の row を受けず、どの引数からもエフェクトが入らなければ `<>` に閉じるためである ([型と Kind](../spec/types.md) の「呼び出しの包含を解く」)。ただし、`Yield a` を `Yield b` に変える handler の `yield` の節は、節が外側の `yield` を起こすので、1要素ごとに yield する ([計測の基準](benchmarks.md) の「`Yield` を変える handler の yield」)
+- 中断 (`never`の操作、`try_io`が捕まえるIOの失敗、`exit`) は継続を組み立てず、タスクのスタックを巻き戻す ([ネイティブの実行系](../spec/native.md)の「巻き戻しの地点」)。費用は外すフレームの数と手放す値の数に比例する。`IO`と`never`の操作だけのエフェクトはyieldの地点に数えないので ([型と Kind](../spec/types.md)の「rowの具体化の記録」)、`<IO>`の中で呼んだ総称なhandlerは、`println`を呼ぶコールバックを渡してもyieldしない。外側にユーザーのエフェクト (`State`など) のhandlerがある所でも、純粋なコールバックを渡せばyieldしない。呼び出し先のrowが今のrowを受けず、どの引数からもエフェクトが入らなければ`<>`に閉じるためである ([型と Kind](../spec/types.md)の「呼び出しの包含を解く」)。ただし、`Yield a`を`Yield b`に変えるhandlerの`yield`の節は、節が外側の`yield`を起こすので、1要素ごとにyieldする ([計測の基準](benchmarks.md)の「`Yield`を変えるhandlerのyield」)
 - すぐに再開する操作は、1回の操作で、evidence を探す基本操作とエントリを読む基本操作、エントリの関数の呼び出し、状態の出し入れの基本操作、yield の確認を実行する。節の本体が何かを呼ぶときは、エントリの under の基本操作 (`evv_get`、`ev_evv`、`evv_set` と、戻す `evv_set`) も加わる ([Core IR](../spec/core-ir.md) の「`perform` と節の3つの形」)。
 - yield しうる要素を n 個並べたリストのリテラルでは、yield の地点ごとの遅い道が生きている変数を捕獲するので、遅い道の捕獲の大きさが n の2乗になる ([Core IR](../spec/core-ir.md) の「継続の関数」)
 - `++` は一意な左辺をその場で伸ばすが、先頭に足す連結 (`"x" ++ acc`) と、共有された左辺への連結は、両辺を写した新しい文字列を作る。ループで先頭に足していくと、伸びていく右辺を毎回写すので、全体で2乗の時間がかかる ([オブジェクトモデル](../spec/object-model.md) の「文字列の操作」)
@@ -146,7 +146,7 @@
 ### `par`
 
 - VMで`par`の右の子をほかのworkerで動かすのは、空いているworkerがあるときだけである。forkは右の子を空いているworkerの受け箱に置き、なければ親のworkerの上で切り替えて動かす。盗みはなく、置く粒度の下限もない。ネイティブのコードでは、forkは右の子を自分のworkerの開いた一覧に載せ、空いたworkerがそれを取る。取られた子を待つjoinは自分のworkerを止めて待ち、その間ほかの仕事を動かさない ([スケジューラ](../spec/scheduler.md)の「`par` の fork と join」、[ネイティブの実行系](../spec/native.md)の「`par`」、[スケジューラ](../spec/scheduler.md)の「仕事の一覧」、[ロードマップ](../future/roadmap.md)の「マルチコア対応」)
-- REPL と、セッションの根を持つ run は worker 1つで動くので、そこでは `par` で計算は速くならない。ライブラリの既定も worker 1つである ([VM](../spec/vm.md) の「タスクとスケジュール」)
+- REPLと、セッションの根を持つrunはworker 1つで動くので、そこでは`par`で計算は速くならない。ライブラリの既定もworker 1つである ([スケジューラ](../spec/scheduler.md)の「runの手順」)
 - `Async`のrowを持つ`main` (REPLでは入力) で捕まえられなかった失敗は、ソースの位置を持たず、エントリの名前 (`main`、`input$N`) を付けた実行時エラーになる。根のタスクの結果を取る所で起こし直すためである ([標準ライブラリ](../spec/stdlib.md)の「`Std.Async`」)
 - 捕まえられなかった子の`Panic`はstdの`par`が起こし直すので、その実行時エラーは`<std>/Par.em`の`panic`の位置を持つ ([スケジューラ](../spec/scheduler.md) の「子の誤り」)
 - `par`と`compute`の子は全域で、利用者のエフェクトの操作は子の外へ出ない。子の`Panic`でない実行時エラーはrunを終わらせ、2つの子が失敗したときに報告するのは先に書かれた誤りである ([スケジューラ](../spec/scheduler.md) の「子の誤り」)
@@ -179,7 +179,7 @@
 - 閉じない channel は run の終わりまで登録表に残り、残った品物もそのときまで落とさない (`RunStats.channels_swept`。[ロードマップ](../future/roadmap.md) の「非同期」)
 - `Counter` の表は `Machine` が持ち、放さない ([標準ライブラリ](../spec/stdlib.md) の「`Std.Atomic`」、[ロードマップ](../future/roadmap.md) の「非同期」)
 - `Async`のタスクの中でも、`par`の子 (左も右も)の深さの超過はrunを止める。子のrowは`IO`を含められず、`ResourceLimit`を起こす先がないためである ([ネイティブの実行系](../spec/native.md)の「タスクの上限」、[ネイティブの実行系](../spec/native.md)の「タスクの上限」、[ロードマップ](../future/roadmap.md)の「非同期」と「マルチコア対応」)
-- VMでは、上限の近くで待ちに入ったタスクを再開すると、再開の後の深さは待ちに入る前より大きくなる。深さが上限と猶予 (2^18語) の和を超えると、タスクの失敗でなくrunの誤りで止まる。上限との間なら、論理的な深さが上限に届いていなくても`the call depth limit is exceeded`の`ResourceLimit`が起きる。ネイティブのコードの深さの上限はスタックである ([ネイティブの実行系](../spec/native.md)の「タスクの上限」、[ネイティブの実行系](../spec/native.md)の「VMとの違い」、[ロードマップ](../future/roadmap.md)の「非同期」)
+- VMでは、上限の近くで待ちに入ったタスクを再開すると、再開の後の深さは待ちに入る前より大きくなる。深さが上限と猶予 (2^18語) の和を超えると、タスクの失敗でなくrunの誤りで止まる。上限との間なら、論理的な深さが上限に届いていなくても`the call depth limit is exceeded`の`ResourceLimit`が起きる。ネイティブのコードの深さの上限はスタックである ([ネイティブの実行系](../spec/native.md)の「タスクの上限」、[ロードマップ](../future/roadmap.md)の「非同期」)
 - `IOErrorKind` の `Cancelled`、`TimedOut`、`ConnectionReset`、`AddrInUse`、`ResourceLimit`、`ConnectionRefused` を出すのは `fail_io` と、`Async` のタスクの上限の `ResourceLimit` だけで、extern の誤りはこれらの種類を出さない ([標準ライブラリ](../spec/stdlib.md) の「`try_io`」と「タスクの上限」)
 
 ### メインのworker

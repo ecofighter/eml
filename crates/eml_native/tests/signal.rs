@@ -1,9 +1,7 @@
-//! `eml_vm`の`signal`のテストを、ネイティブのコードで書き直したもの。シグナルを届ける道
-//! (docs/spec/vm.mdの「タスクとスケジュール」とdocs/spec/scheduler.mdの「上限と割り込み」) を本物のdriverの上で流し、テストのスレッドが
-//! ハンドラの代わりに`Control`を書く。テストは元と同じ名前と期待する値を持つ。VMの`Machine::close`の漏れの検査には、
-//! 成功した検査モードのrunの終わりの検査が当たる。シグナルで止まるrunはその検査を通らない
-//! (docs/implementation/testing.mdの「`eml_native`の検証」)。そのため、ここに書き直したテストは元の閉じたときの検査を
-//! 持たない。JITしたコードを動かすので、Miriでは流さない。
+//! シグナルを届ける道のテスト (docs/spec/scheduler.mdの「シグナルと監視のスレッド」と「上限と割り込み」)。本物のdriverの
+//! 上で流し、テストのスレッドがハンドラの代わりに`Control`を書く。シグナルで止まるrunは、成功した検査モードのrunの
+//! 終わりの検査を通らないので、ここのテストは漏れを確かめない (docs/implementation/testing.mdの「`eml_native`の検証」)。
+//! JITしたコードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -138,7 +136,7 @@ fn run_real_with(
     let poker = thread::spawn(move || {
         let poked = poke(&control, &doorbell);
         // 自己パイプのあるrunでは、止める語を立てた後に鳴らさないと眠るworkerに届かない
-        // (docs/spec/vm.mdの「タスクとスケジュール」)
+        // (docs/spec/scheduler.mdの「シグナルと監視のスレッド」)
         if !poked {
             control.interrupt();
             doorbell.ring();
@@ -185,7 +183,7 @@ fn no_poke(_: &Control, _: &Doorbell) -> bool {
 }
 
 /// 保留のシグナルは、監視のスレッドの中継を通って待つタスクに届く。本物の時計のrunでは、監視のスレッドは方針に
-/// よらずrunの始めに始まる (docs/spec/vm.mdの「タスクとスケジュール」)。
+/// よらずrunの始めに始まる (docs/spec/scheduler.mdの「シグナルと監視のスレッド」)。
 #[test]
 fn a_pending_signal_reaches_a_waiter_through_the_monitor() {
     let src = "\
@@ -430,7 +428,7 @@ main () =
 
     /// 1つのworkerが立てたメモリの上限は、長い期限で眠るworkerにも届く。自己パイプのある監視のスレッドは鳴るまで眠るので、
     /// 眠るworkerを起こすのは、立てたworkerが抜けるときの`wake_all`だけで、runは期限よりずっと前に終わる
-    /// (docs/spec/vm.mdの「タスクとスケジュール」)。タスクはworker 1に置き、`main`はworker 0で眠る。
+    /// (docs/spec/scheduler.mdの「シグナルと監視のスレッド」)。タスクはworker 1に置き、`main`はworker 0で眠る。
     #[test]
     fn the_memory_limit_wakes_a_worker_sleeping_on_a_long_deadline() {
         let src = "\

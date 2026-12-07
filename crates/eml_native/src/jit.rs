@@ -318,8 +318,8 @@ pub struct NativeMachine {
     /// マシンはもう何も定義しない。
     spent: bool,
     tables: Option<Tables>,
-    /// マシンのエフェクトの番号を名前で引く表。`load`が`program.effects`の順に振る。VMが読み込みのエフェクトに番号を
-    /// 振るのと同じで、`Image`がそれを実行系に運ぶので、生成したコードはプログラムのエフェクトの番号を持たない
+    /// マシンのエフェクトの番号を名前で引く表。`load`が`program.effects`の順に振る。
+    /// `Image`がそれを実行系に運ぶので、生成したコードはプログラムのエフェクトの番号を持たない
     /// (docs/spec/native.mdの「エフェクト」)。
     effects: HashMap<String, u16>,
     thunks: HashMap<(Vec<Kind>, Vec<Kind>), Thunk>,
@@ -1063,7 +1063,7 @@ fn entry_address<M: Engine>(name: &str) -> Option<*const u8> {
 }
 
 /// マシンの`next`番目のエフェクトの番号。evidenceのtagはエフェクトの番号に1を足したものなので、番号は65535より
-/// 小さい。VMが番号を振るときと同じく、超えればpanicする (docs/spec/object-model.mdの「evidence の3つの物体」)。
+/// 小さい。超えればpanicする (docs/spec/object-model.mdの「evidenceの3つの物体」)。
 fn effect_number(next: usize) -> u16 {
     u16::try_from(next)
         .ok()
@@ -1125,7 +1125,7 @@ fn prelude_shape(program: &Program) -> Result<(), LoadError> {
     Ok(())
 }
 
-/// `program`を新しいマシンで1回実行する。VMの`eml_vm::execute`に当たる。
+/// `program`を新しいマシンで1回実行する。
 pub fn execute(
     program: &Trusted,
     linked: &Linked,

@@ -1,8 +1,8 @@
-//! 実行文脈 `Ctx` (docs/spec/object-model.md の「実行文脈 `Ctx`」)。ヒープと、今の `evv` と、yield の状態を持ち、
-//! 基本操作 (docs/spec/lir.md の「基本操作」) をメソッドにする。ヒープの spec の関数の中を開けるため、`heap` の子に置く。
+//! 実行文脈`Ctx` (docs/spec/object-model.mdの「実行文脈`Ctx`」)。ヒープと、今の`evv`と、yieldの状態を持ち、
+//! 基本操作 (docs/spec/lir.mdの「基本操作」) をメソッドにする。ヒープのspecの関数の中を開けるため、`heap`の子に置く。
 //!
-//! `Ctx` は ghost の状態を持たず、`evv` のリストや evidence をヒープの上の spec の関数で表す。VM は検証しないコードで、
-//! 基本操作の合間にヒープを変えるので、ghost のリストを保ち続けられないためである。
+//! `Ctx`はghostの状態を持たず、`evv`のリストやevidenceをヒープの上のspecの関数で表す。実行系は検証しないコードで、
+//! 基本操作の合間にヒープを変えるので、ghostのリストを保ち続けられないためである。
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -63,10 +63,10 @@ pub struct CtxStats {
     /// (docs/spec/scheduler.md の「`RunStats`」)。
     pub yields: u64,
     pub yield_frames: u64,
-    /// extern がヒープの文字列とバイト列に写したバイト数。検査モードだけで数える。`Int.show` は数字の列の長さを、
-    /// `String.show` は結果の長さを数える。`++` は、左が一意 (rc 1 の局所の物体) なら右の長さだけを数え、容量が足りずに
+    /// externがヒープの文字列とバイト列に写したバイト数。検査モードだけで数える。`Int.show`は数字の列の長さを、
+    /// `String.show`は結果の長さを数える。`++`は、左が一意 (rc 1の局所の物体) なら右の長さだけを数え、容量が足りずに
     /// 作り直しても同じである。左が共有か不死なら両辺の長さを数える。バイト列の操作の数え方も同じ形である
-    /// (docs/spec/object-model.md の「仕事の回数」)。VM の `RunStats::string_bytes_copied` はこの数である。
+    /// (docs/spec/object-model.mdの「仕事の回数」)。`RunStats::string_bytes_copied`はこの数である。
     pub string_bytes_copied: u64,
 }
 
@@ -870,8 +870,8 @@ fn stop_of(word: &Arc<AtomicU32>) -> StopPtr {
     StopPtr(Arc::as_ptr(word))
 }
 
-/// 実行文脈。VM はこれだけを持ち回す。`evv` と yield の状態の語は、`Ctx` が持つ数えた参照である。`Ctx` を落としても
-/// これらの語には触れず、ヒープと一緒に消える。Host はセッションに1つで、`par` の子の `Ctx` は同じ Host を写して持つ。
+/// 実行文脈。実行系はこれだけを持ち回す。`evv`とyieldの状態の語は、`Ctx`が持つ数えた参照である。`Ctx`を落としても
+/// これらの語には触れず、ヒープと一緒に消える。Hostはセッションに1つで、`par`の子の`Ctx`は同じHostを写して持つ。
 #[repr(C)]
 pub struct Ctx<M: Mode> {
     native: Native,
@@ -1205,8 +1205,8 @@ impl<M: Mode> Ctx<M> {
         &self.heap
     }
 
-    /// この文脈の Host。VM が driver に渡すファイルを開くために読む。ヒープに触れない (docs/spec/object-model.md の
-    /// 「`unsafe` の核」の T11)。
+    /// この文脈のHost。実行系がdriverに渡すファイルを開くために読む。ヒープに触れない (docs/spec/object-model.mdの
+    /// 「`unsafe`の核」のT11)。
     pub fn host(&self) -> &HostRef {
         &self.host
     }
@@ -1223,7 +1223,7 @@ impl<M: Mode> Ctx<M> {
         &mut self.heap
     }
 
-    /// VM がリークを確かめる前に呼ぶ (docs/spec/lir.md の「`evv` の不変条件」)。
+    /// 実行系がリークを確かめる前に呼ぶ (docs/spec/lir.mdの「`evv`の不変条件」)。
     pub fn check_finished(&self) -> (r: bool)
         ensures
             r == self.finished(),
@@ -1605,11 +1605,11 @@ impl<M: Mode> Ctx<M> {
         self.start_yield(ev, clause, unit, true)
     }
 
-    /// `exit` の中断を始める。宛先は不死のダミーの物体で、どの `prompt$` の evidence とも違うので、中断は実行の底
-    /// (`Finish`) まで届く。節と κ は `()` である (docs/spec/vm.md の「extern の中断」)。
+    /// `exit`の中断を始める。宛先は不死のダミーの物体で、どの`prompt$`のevidenceとも違うので、中断は実行の底
+    /// まで届く。節と κ は`()`である (docs/spec/native.mdの「externの失敗」)。
     ///
     /// # Safety
-    /// `heap_mut` の前提を守っている。yield していない (検査モードは `YieldMisuse` を返す)。
+    /// `heap_mut`の前提を守っている。yieldしていない (検査モードは`YieldMisuse`を返す)。
     pub unsafe fn exit_abort(&mut self) -> (r: Result<(), HeapError>)
         requires
             old(self).wf(),
@@ -1983,8 +1983,8 @@ impl<M: Mode> Ctx<M> {
         r
     }
 
-    /// 今のタスクの深さの上限を書く。VM がタスクごとの上限の保留と猶予に使う
-    /// (docs/spec/object-model.md の「タスクの切り替え」)。
+    /// 今のタスクの深さの上限を書く。タスクごとの上限の保留と猶予に使う
+    /// (docs/spec/object-model.mdの「タスクの切り替え」)。
     #[verifier::spinoff_prover]
     pub fn set_depth_limit(&mut self, limit: usize)
         requires
@@ -3340,12 +3340,12 @@ impl<M: Mode> Ctx<M> {
         Ok(e)
     }
 
-    /// `ev_lookup` と同じく今の `evv` を先頭からたどり、エフェクト `effect` の最初の evidence を `dup` して返す。
-    /// なければ `None` を返す。VM は、IO の失敗を届ける `try_io` があるかをこれで確かめる
-    /// (docs/spec/vm.md の「extern の中断」)。`evidence_steps` は、見つからなくてもたどった節点を数える。
+    /// `ev_lookup`と同じく今の`evv`を先頭からたどり、エフェクト`effect`の最初のevidenceを`dup`して返す。
+    /// なければ`None`を返す。実行系は、IOの失敗を届ける`try_io`があるかをこれで確かめる
+    /// (docs/spec/native.mdの「externの失敗」)。`evidence_steps`は、見つからなくてもたどった節点を数える。
     ///
     /// # Safety
-    /// `heap_mut` の前提を守っている。検査モードは、形の違う節点や上限を超える長さに `BadEvidence` を返す。
+    /// `heap_mut`の前提を守っている。検査モードは、形の違う節点や上限を超える長さに`BadEvidence`を返す。
     pub unsafe fn ev_find(&mut self, effect: u16) -> (r: Result<Option<Word>, HeapError>)
         requires
             old(self).wf(),
@@ -3525,16 +3525,16 @@ impl<M: Mode> Ctx<M> {
         Ok(Some(e))
     }
 
-    /// 各項目のエフェクトについて、`w` の先頭から合う evidence を数え、`keep` 個を残して続く `skip` 個を除いたリストを
+    /// 各項目のエフェクトについて、`w`の先頭から合うevidenceを数え、`keep`個を残して続く`skip`個を除いたリストを
     /// 返す (`mask_spec`)。除いた最後の節点までに残す節点を先頭から順に写し、その後ろは元のリストを共有する。
-    /// evidence の物体は写さない (docs/spec/lir.md の「evidence を探す」)。`w` は借りる。項目の順や重なりは verifier が
-    /// 確かめるが、VM がセッションでエフェクトの番号を引き直すので、ここには前提として求めない。
+    /// evidenceの物体は写さない (docs/spec/lir.mdの「evidenceを探す」)。`w`は借りる。項目の順や重なりはverifierが
+    /// 確かめるが、コードを追記するエンジンがセッションでエフェクトの番号を引き直すので、ここには前提として求めない。
     ///
     /// # Safety
-    /// `heap_mut` の前提を守っている。`w` は即値か、このヒープか付けた塊の生きている物体を指す。速いモードでは、`w` は
-    /// `evv` のリストで、各エフェクトの最初の項目について合う evidence を `keep + skip` 個以上持つ (`mask_spec` と
+    /// `heap_mut`の前提を守っている。`w`は即値か、このヒープか付けた塊の生きている物体を指す。速いモードでは、`w`は
+    /// `evv`のリストで、各エフェクトの最初の項目について合うevidenceを`keep + skip`個以上持つ (`mask_spec`と
     /// `skip_total`)。同じエフェクトの後の項目は使わないので、その数は求めない。検査モードは写す前にリストをたどって
-    /// 確かめ、合う evidence が足りなければ `NoHandler` を、形の違う節点や上限を超える長さには `BadEvidence` を
+    /// 確かめ、合うevidenceが足りなければ`NoHandler`を、形の違う節点や上限を超える長さには`BadEvidence`を
     /// 返す。
     #[verifier::spinoff_prover]
     pub unsafe fn evv_mask(&mut self, items: &[MaskItem], w: Word) -> (r: Result<Word, HeapError>)
@@ -4207,8 +4207,8 @@ const _: () = {
 // 安全点の確かめは何も約束しないので、`verus!` の外に書く (docs/spec/object-model.md の「実行の制御」)。止める語は
 // 「止めよ」のビットだけを伝えるので、Relaxed で読む
 impl<M: Mode> Ctx<M> {
-    /// 安全点の確かめ。`depth` は VM のタスクのスタックの語の数で、タスクの深さの起点を含まない。起点は
-    /// `switch_task` が上限から引いてある。
+    /// 安全点の確かめ。`depth`はタスクのスタックの語の数で、タスクの深さの起点を含まない。起点は
+    /// `switch_task`が上限から引いてある。
     #[inline]
     pub fn poll(&self, depth: usize) -> Result<(), Stop> {
         let bits = self.word.load(Ordering::Relaxed);

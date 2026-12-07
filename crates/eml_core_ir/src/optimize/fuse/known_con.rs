@@ -1,13 +1,13 @@
-//! 既知のコンストラクタ (docs/spec/core-ir.md の「既知のコンストラクタ」)。
-//! 同じ関数の中の `con` で作った値への `switch` と `unpack` をその場で解き、合流のブロックの引数を通って届く場合は
-//! `jump` の側で決める。解いた `con` の
-//! フィールドにある既知の閉包への `apply` は、既知の閉包と同じ規則 (docs/spec/core-ir.md の「既知の閉包」) で
+//! 既知のコンストラクタ (docs/spec/core-ir.mdの「既知のコンストラクタ」)。
+//! 同じ関数の中の`con`で作った値への`switch`と`unpack`をその場で解き、合流のブロックの引数を通って届く場合は
+//! `jump`の側で決める。解いた`con`の
+//! フィールドにある既知の閉包への`apply`は、既知の閉包と同じ規則 (docs/spec/core-ir.mdの「既知の閉包」) で
 //! 直接の呼び出しにする。
 //!
-//! `con` の変数を開くのは、その `switch` か `unpack` が唯一の使いのときだけである。translate が `Unr` でない `con` の
-//! 変数を開く規則と同じで (docs/spec/core-ir.md)、引数の所有権はちょうど1回だけ移る。`switch` では、選ばれない
-//! 行き先のブロックの使いも許す。その使いは、`switch` を解くと届かなくなって消えるためである (`scrutinee_skipped`)。
-//! どの規則も関数自身のコードだけを読むので、書き換えた後のコードは名前で決まる (docs/spec/vm.md の「追記」)。
+//! `con`の変数を開くのは、その`switch`か`unpack`が唯一の使いのときだけである。translateが`Unr`でない`con`の
+//! 変数を開く規則と同じで (docs/spec/core-ir.md)、引数の所有権はちょうど1回だけ移る。`switch`では、選ばれない
+//! 行き先のブロックの使いも許す。その使いは、`switch`を解くと届かなくなって消えるためである (`scrutinee_skipped`)。
+//! どの規則も関数自身のコードだけを読むので、書き換えた後のコードは名前で決まる (docs/spec/lir.mdの「追記」)。
 
 use crate::optimize::known::{Callee, KnownClosure, apply_rewritable, known_closures, replace};
 use crate::{Block, Call, CoreFn, Rhs, Stmt, Term};

@@ -32,8 +32,8 @@ pub fn may_yield(program: &Program, function: &LirFn, call: &Call) -> bool {
         }
 }
 
-/// Perceus の後に、プログラム全体に1回だけかける。関数のコードはその関数の LIR だけで決まる
-/// (docs/spec/vm.md の「追記」の「同じ名前なら同じコード」)。
+/// Perceusの後に、プログラム全体に1回だけかける。関数のコードはその関数のLIRだけで決まる
+/// (docs/spec/lir.mdの「追記」)。
 pub fn reuse(program: &mut Program) {
     let shapes: Vec<Vec<Shape>> = program
         .layouts

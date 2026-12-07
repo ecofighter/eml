@@ -262,8 +262,8 @@ fn equations_allocate_no_tuple_for_their_arguments() {
 }
 
 /// 補間は穴を評価するたびにつなぐので、穴の呼び出しをまたいで生きているのは組み立て中の文字列だけである
-/// (docs/spec/core-ir.md の「変換の規則」)。`n` を最初の穴でだけ使い、ほかの穴の引数を定数にして、組み立て中の
-/// 文字列のほかに生きている変数をなくす。生存は、VM のスロットの割り当てと同じく、Perceus の後の LIR で文の単位に
+/// (docs/spec/core-ir.mdの「変換の規則」)。`n`を最初の穴でだけ使い、ほかの穴の引数を定数にして、組み立て中の
+/// 文字列のほかに生きている変数をなくす。生存は、Perceusの後のLIRで文の単位に
 /// 求める。
 #[test]
 fn interpolation_keeps_only_the_accumulator_live_across_holes() {

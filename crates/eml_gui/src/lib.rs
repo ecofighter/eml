@@ -216,8 +216,8 @@ pub struct Rect {
     pub h: f32,
 }
 
-/// ネイティブのループが待つOSの源。`eml_gui`はworkspaceのcrateに依存しないので、VMの`PollSource`と同じ形の型を自分で持つ
-/// (docs/implementation/architecture.md の「crate の依存関係」)。
+/// ネイティブのループが待つOSの源。`eml_gui`はworkspaceのcrateに依存しないので、`eml_sched`の`PollSource`と同じ形の型を自分で持つ
+/// (docs/implementation/architecture.mdの「crateの依存関係」)。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IoSource {
     #[cfg(unix)]

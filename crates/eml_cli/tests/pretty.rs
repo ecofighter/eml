@@ -1,4 +1,4 @@
-//! REPL の結果の整形 (docs/spec/repl.md の「整形の規則」)。`eml_cli::pretty` は端末にも VM にも依存しない純粋な関数
+//! REPLの結果の整形 (docs/spec/repl.mdの「整形の規則」)。`eml_cli::pretty`は端末にも実行系にも依存しない純粋な関数
 //! なので、文字列を渡して確かめる。
 
 use eml_cli::pretty::{LIMIT, OUTPUT_LIMIT, format};

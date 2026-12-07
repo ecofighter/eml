@@ -42,7 +42,7 @@ mod trusted;
 mod unboxed;
 mod workers;
 
-/// 生存の列挙の検査と、ID ごとの数の数え直し。VM の検査モードが run の後に確かめるものと同じである。
+/// 生存の列挙の検査と、IDごとの数の数え直し。検査モードの実行系がrunの後に確かめるものと同じである。
 pub(super) fn check_all<L: Live<M = Checked>>(live: &mut L) -> Result<(), HeapError> {
     let heap = live.heap_for_walk();
     heap.check_invariants()?;

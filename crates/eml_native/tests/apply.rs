@@ -13,9 +13,8 @@ use crate::common::native::{
 
 #[test]
 fn a_static_function_value_takes_no_rc() {
-    // `&inc`は不死の静的なクロージャで、`twice`はそれを`dup`して2回適用し、`main`はそれを落とす。runは漏れなく終わり、
-    // VMと同じ結果になる。不死の物体の数の操作は0の数の枝を通るので、このテストは数の動きそのものは見ない。見るのは
-    // 下の`Image`の行である
+    // `&inc`は不死の静的なクロージャで、`twice`はそれを`dup`して2回適用し、`main`はそれを落とす。runは漏れなく終わる。
+    // 不死の物体の数の操作は0の数の枝を通るので、このテストは数の動きそのものは見ない。見るのは下の`Image`の行である
     let text = "\
 fn inc(x.0: tobj) -> tobj {
   let n.1: int = unbox x.0
@@ -982,7 +981,7 @@ fn add(a.0: int, s.1: obj, b.2: tobj) -> unit {
 /// 1つの`apply`が`make`と、`make`の返すクロージャの両方に引数を渡す。余る引数は適用が預かる。`leave`の中で`exit`
 /// すると、巻き戻しは預かった参照の引数を手放す。参照の引数は`++`で作った文字列なので、手放さなければ検査モードが
 /// リークとして報告する。余る引数が2つあるので、巻き戻しは`leave`のフレームと、残る引数ごとの補助のフレーム2つを外す
-/// (docs/spec/native.mdの「VMとの違い」の3)。
+/// (docs/spec/native.mdの「関数の値」)。
 #[test]
 fn apply_rest_releases_its_reference_arguments_on_unwinding() {
     let text = format!(

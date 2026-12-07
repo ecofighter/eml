@@ -527,7 +527,7 @@ fn assert_seeds_agree(
             assert_agrees(suffix, &label, &ran, checked, Compare::Nothing);
             if compare != Compare::Nothing {
                 // seedの下では、項の予算が切れて譲ったタスクの再開がタスクの予算を戻すので、`parks`は逐次のrunと
-                // 違いうる。そこで`parks`を除いて比べる (docs/spec/native.mdの「VMとの違い」の2)
+                // 違いうる。そこで`parks`を除いて比べる (docs/spec/scheduler.mdの「操作の予算」)
                 let stats = |ran: &Ran| {
                     ran.finished.map(|finished| RunStats {
                         parks: 0,

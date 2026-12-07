@@ -1,5 +1,5 @@
 //! 巻き戻しの点 (`Trusted::unwinds()`)。入力は所有の段のverifierを通る、Perceusの後のLIRのテキストである
-//! (docs/spec/vm.mdの「巻き戻しの表」)。
+//! (docs/spec/lir.mdの「巻き戻しの地点」)。
 
 use eml_lir::unwind::{UnwindPoint, Unwinds};
 use eml_lir::{BlockId, Trusted, VarId, parse};
@@ -147,8 +147,8 @@ fn f(n.0: int, s.1: obj) -> obj {
     assert_eq!(points_of(text, "f"), []);
 }
 
-/// `Panic` を起こす extern (`Panics`) も、誤りのとき `try_panic` まで巻き戻すので点である
-/// (docs/spec/vm.md の「巻き戻しの表」)。
+/// `Panic`を起こすextern (`Panics`) も、誤りのとき`try_panic`まで巻き戻すので点である
+/// (docs/spec/lir.mdの「巻き戻しの地点」)。
 #[test]
 fn panicking_extern_is_a_point() {
     let text = "\
@@ -279,7 +279,7 @@ fn h(c.0: tobj) -> tobj {
 #[test]
 fn leaves_of_a_multi_value_call_are_not_owned() {
     // 複数の値を返す呼び出しの結果は、呼び出しが戻らなければまだないので、どの葉も数えない
-    // (docs/spec/vm.md の「巻き戻しの表」)
+    // (docs/spec/lir.mdの「巻き戻しの地点」)
     let text = "\
 fn g(x.0: obj) -> (obj, obj) {
   let z.1: obj = extern Prelude.exit(1)

@@ -468,7 +468,7 @@ mod stands {
     /// タスク2が何も来ないソケットの読みを`AsyncParkIo`で待つ間に、タスク1が`exit`でrunを終える。待ちの継続は
     /// 接続した側のストリームで、記録は受けた側のストリームと貸したbufferを持つ。`exit`が捨てたrunは、driverを静止させて
     /// 落としてからヒープを落とし、登録表には触れない。runは終了コード3で終わり、待つタスクは再開しない。`exit`のrunは
-    /// censusをしない (docs/spec/vm.mdの「タスクとスケジュール」)。
+    /// censusをしない (docs/spec/scheduler.mdの「runの終わり」)。
     #[test]
     fn a_read_in_flight_at_an_exit_is_released() {
         let handle = Mutex::new(None::<Word>);

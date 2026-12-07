@@ -1,8 +1,8 @@
-//! セッションの根 (docs/spec/object-model.md の「実行文脈 `Ctx`」)。
+//! セッションの根 (docs/spec/object-model.mdの「実行文脈`Ctx`」)。
 //!
-//! 根は REPL の `let` の束縛の値を入力をまたいで持つ。根の語は、VM のスタックの語と同じく、呼ぶ側 (VM) が参照を
-//! 持つと約束する数えた参照である。根を `Ctx` の不変条件 (`wf`、`held_ok`) に入れないのは、根を読み書きしない
-//! 基本操作の証明を変えずに済ませるためである。そのため `root_get` は、根の語が生きていることを前提で受ける。
+//! 根はREPLの`let`の束縛の値を入力をまたいで持つ。根の語は、呼ぶ側 (実行系) が参照を
+//! 持つと約束する数えた参照である。根を`Ctx`の不変条件 (`wf`、`held_ok`) に入れないのは、根を読み書きしない
+//! 基本操作の証明を変えずに済ませるためである。そのため`root_get`は、根の語が生きていることを前提で受ける。
 
 #[cfg(verus_only)]
 use super::proof::*;
@@ -60,8 +60,8 @@ impl<M: Mode> Ctx<M> {
         }
     }
 
-    /// 根の表を番号の順に読む。空の根は `None` である。参照の数には触れない。VM が `par` の fork で根に共有の印を付ける
-    /// のに使う (docs/spec/object-model.md の「セッションの根」)。
+    /// 根の表を番号の順に読む。空の根は`None`である。参照の数には触れない。実行系が`par`のforkで根に共有の印を付ける
+    /// のに使う (docs/spec/object-model.mdの「セッションの根」)。
     pub fn roots(&self) -> std::slice::Iter<'_, Option<Word>> {
         self.roots.as_slice().iter()
     }

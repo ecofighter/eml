@@ -238,7 +238,7 @@ fn skipping_transfer_back_leaks_the_list_of_the_child<M: Mode>() {
     let _ = l;
 }
 
-/// 受け手が今の worker である `share` の後、別の ID が `transfer_back` で受け取れる。VM がタスクの結果を預かる ID に
+/// 受け手が今のworkerである`share`の後、別のIDが`transfer_back`で受け取れる。実行系がタスクの結果を預かるIDに
 /// 預けて受け取る道で、持ち主の数は検査モードだけで動く。
 fn a_value_shared_to_the_current_id_is_received_by_another_id<M: Mode>() {
     let mut heap = Heap::<M>::new();

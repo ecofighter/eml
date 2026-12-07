@@ -103,7 +103,7 @@ windows-time = "0.100"
 opt-level = 1
 
 # releaseはthin LTOで組む。速い道にあるcrateの境界 (今は`eml_sched`、後にはネイティブの実行系のcrate) で
-# インライン化を失わないためである。コードでなくビルドの設定で解く (docs/spec/vm.md の「置き場所」)
+# インライン化を失わないためである。コードでなくビルドの設定で解く (docs/implementation/benchmarks.md の「releaseのthin LTO」)
 [profile.release]
 lto = "thin"
 

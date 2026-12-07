@@ -49,7 +49,7 @@ pub enum Lowering {
     Atomic(Atomic),
 }
 
-/// CLIFの演算に下ろす行。VMの算術と比較の専用の命令から`FloatMod`を除いたものである。Craneliftの`LibCall`には
+/// CLIFの演算に下ろす行。算術と比較の行から`FloatMod`を除いたものである。Craneliftの`LibCall`には
 /// `fmod`がないので、`FloatMod`は呼ぶ行にする。
 pub const INLINE: &[(Extern, Inline)] = &[
     (Extern::IntAdd, Inline::Add),

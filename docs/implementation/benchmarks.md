@@ -465,7 +465,7 @@ C/Rust との比
 
 ### `bench/native.sh`
 
-`bench/native.sh`は`bench/`のすべてのプログラムを、VM (`eml run`) とネイティブ (`eml run --native`) の両方で、releaseビルドの`EML_WORKERS=1`で、プロセス全体と`--load-only` (プログラムを実行系にロードして、`main`を実行せずに終わる) を走らせ、命令の数と実時間を出す。測り方は`bench/run.sh`と同じで、命令の数はvalgrindの下で1回数え、実時間はvalgrindを通さない3回の実行の中央値である。測る前に2つの標準出力を比べ、違えば数値の代わりに`differs`と出す。表は、プロセス全体の命令の数 (「VM 命令」「native 命令」) と、2つのロードの命令の数 (「VM ロード」「native ロード」) を持つ。ネイティブのロードは、フロントエンド、コンパイラ、機械語の生成とその書き込みのすべてを含み、`--load-only`もエントリのthunkまでコンパイルする。比は「native / VM (実行)」の1つで、(「native 命令」-「native ロード」) / (「VM 命令」-「VM ロード」)、つまりそのプログラム自身のロードを引いた実行の分どうしの比である。ネイティブのコードはリリースのための実行系で、その物差しはロードを除いた実行である。ただし、ネイティブの行の実行の分は、ロードとその実行ごとの揺れに比べて小さい。そのため、ネイティブのコードの変更はプロセス全体の命令で判断し、実行の分は記録にとどめる。JITのコンパイルを実行に混ぜた比は、この比べに答えない。全体の命令の数とロードは表に残るので、全体の比は行から計算できる。実時間の列はプロセス全体の値である。実時間をPythonと比べる数値計算の行は、`bench/scripts.sh`の数値計算の表の`(native)`の行にある (上の「スクリプトの計測」)。
+`bench/native.sh`は`bench/`のすべてのプログラムを、VM (`eml run`) とネイティブ (`--native`を付けた`eml run`) の両方で、releaseビルドの`EML_WORKERS=1`で、プロセス全体と`--load-only` (プログラムを実行系にロードして、`main`を実行せずに終わる) を走らせ、命令の数と実時間を出す。測り方は`bench/run.sh`と同じで、命令の数はvalgrindの下で1回数え、実時間はvalgrindを通さない3回の実行の中央値である。測る前に2つの標準出力を比べ、違えば数値の代わりに`differs`と出す。表は、プロセス全体の命令の数 (「VM命令」「native命令」) と、2つのロードの命令の数 (「VMロード」「nativeロード」) を持つ。ネイティブのロードは、フロントエンド、コンパイラ、機械語の生成とその書き込みのすべてを含み、`--load-only`もエントリのthunkまでコンパイルする。比は「native / VM (実行)」の1つで、(「native命令」-「nativeロード」) / (「VM命令」-「VMロード」)、つまりそのプログラム自身のロードを引いた実行の分どうしの比である。ネイティブのコードはリリースのための実行系で、その物差しはロードを除いた実行である。ただし、ネイティブの行の実行の分は、ロードとその実行ごとの揺れに比べて小さい。そのため、ネイティブのコードの変更はプロセス全体の命令で判断し、実行の分は記録にとどめる。JITのコンパイルを実行に混ぜた比は、この比べに答えない。全体の命令の数とロードは表に残るので、全体の比は行から計算できる。実時間の列はプロセス全体の値である。実時間をPythonと比べる数値計算の行は、`bench/scripts.sh`の数値計算の表の`(native)`の行にある (上の「スクリプトの計測」)。
 
 速いモードのネイティブのコードは仕事の数を数えず、この表のために生成するコードに数える命令を足すこともしない。検査モードのネイティブのコードは検査モードのVMと同じ`RunStats`を数えるが、この表は速いモードを測る。そこで、最後の4列には同じプログラムのVMの`RunStats` (`--stats`。`rc_increments`、`rc_decrements`、`allocations`、`reuses`) を置く。列の名前に`(VM)`と付けたとおり、これはプログラムがヒープに対してする仕事の多さを表すもので、ネイティブのコードが実際にした仕事ではない。`RunStats`には解放の数がない。`--stats`は検査モードなので、命令の数を測る速いモードと数が少し違うことがある。
 
@@ -536,7 +536,7 @@ C/Rust との比
 
 ネイティブのコードの`par`の費用と速さの伸びを記録する。[ロードマップ](../future/roadmap.md)の`par-direct`、「joinでの手伝い」、「CASでの仕事の取り」はここの数で条件を読み、[標準ライブラリ](../spec/stdlib.md)の「`Std.Par`」はネスト1段あたりのバイト数を引く。
 
-機種、OS、rustc、valgrindは上の表と同じで、`eml`のコミットは78110541である。実時間は、releaseの`EML_WORKERS=N eml run --native bench/<ファイル> 30`のプロセス全体を、条件を交互にして7回ずつ測った中央値で、単位は1 msである。実行の分は、全体から`--load-only`の値を引いたものである。命令の数は`EML_WORKERS=1`のvalgrindの`Ir` (cachegrind) で、内訳は行の表を持つビルド (`CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`) のcallgrindで数えた。efc6f4e7がforkの道を変えた (取られた子の終わりを印なしで移す) ので、それより前のforkの費用の読みとは比べられない。下の「所見」の「`par`のforkの費用」はVMの数で、これとも比べない。
+機種、OS、rustc、valgrindは上の表と同じで、`eml`のコミットは78110541である。実時間は、releaseの`EML_WORKERS=N eml run bench/<ファイル> 30` (当時は`--native`を付けた) のプロセス全体を、条件を交互にして7回ずつ測った中央値で、単位は1 msである。実行の分は、全体から`--load-only`の値を引いたものである。命令の数は`EML_WORKERS=1`のvalgrindの`Ir` (cachegrind) で、内訳は行の表を持つビルド (`CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`) のcallgrindで数えた。efc6f4e7がforkの道を変えた (取られた子の終わりを印なしで移す) ので、それより前のforkの費用の読みとは比べられない。下の「所見」の「`par`のforkの費用」はVMの数で、これとも比べない。
 
 - カットオフ2の`pfib 30` (1,346,268回のfork) の実時間は、N = 1、2、4、8で0.278、0.184、0.127、0.103秒で、`--load-only`は0.014秒である。実行の分の速さの伸びは、N = 2、4、8で1.55、2.34、2.97倍である。VMはN = 1で1.854秒、N = 4で1.428秒かかる
 - N = 1の`pfib 30`は6,060,827,178命令で、`--load-only`は110,646,660命令である。実行の分の5,950,180,518命令は、forkあたり約4,420命令になる
@@ -916,7 +916,7 @@ driverが保留のkeyへの`submit`をどのビルドでも断るようにした
   - `into_token` と `drop_token` に付ける前後で、26の計測のどれも 0.5% より大きくは増えなかった (最大は `println-line` の +0.227%)。M4、e5f86d8 の前の未コミットの木。コミットからは再現できない
   - VM の繰り返しから「definition is unavailable」で展開されなかった `eml_rt` の20の関数は、どれも繰り返しの外か冷えた道にあった。M4、73e31d1
   - `work`の前にある8バイトの欄を消すと、`work`はオフセット0x3c0から0x3b8に動き、`map`が+1.1%、`map-reuse`が+1.5%になった (要素ごとに2命令と1命令の増え)。`work`を先頭に置くと、同じ木は消す前の木に比べて`map`が-1.1%、`map-reuse`が-3.0%になった。MシリーズのMac、2026-11-20
-- 根拠にしている所: `crates/eml_rt/src/heap/release.rs`の`release_children`、`heap/mod.rs`の`region`の欄と`work`の欄と`checked_unshared`と`set_field`、`alloc.rs`の`Pages`の`control`の欄、`control.rs`の`unbounded`、`host.rs`の`release_host`、`examples/rt_extern_bench.rs`の先頭のコメント。[オブジェクトモデル](../spec/object-model.md)の「核の操作」、「extern」の`Ctx`を取らない算術の項、「`unsafe`の核」のT4の行。[VM](../spec/vm.md)の「置き場所」の`eml_rt`の項
+- 根拠にしている所: `crates/eml_rt/src/heap/release.rs`の`release_children`、`heap/mod.rs`の`region`の欄と`work`の欄と`checked_unshared`と`set_field`、`alloc.rs`の`Pages`の`control`の欄、`control.rs`の`unbounded`、`host.rs`の`release_host`、`examples/rt_extern_bench.rs`の先頭のコメント。[オブジェクトモデル](../spec/object-model.md)の「核の操作」、「extern」の`Ctx`を取らない算術の項、「`unsafe`の核」のT4の行
 
 ### 出力のバッファと Host の呼び出し
 
@@ -935,25 +935,21 @@ driverが保留のkeyへの`submit`をどのビルドでも断るようにした
 
 - 主張: releaseのプロファイルの`codegen-units`は既定の値のままにする。1にすると、VMの実行の分はプログラムによって減ったり増えたりする。ベンチマークの門も既定の値でビルドする (「命令の数の測り方」)
 - 数値: `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1` の `bench/run.sh` を既定のビルドと比べると、実行の分は35のプログラムのうち22で減り、13で増えた。減りの最大は `fannkuch_by_hand` -6.89%、`fannkuch_var` -5.08%、`sieve_by_hand` -4.29%、増えの最大は `std_list` +3.89%、`list` +3.51%、`tree_by_hand` +3.45%、`tree` +3.32%。`state` -0.70%、`loop` -0.86%、`fib` -0.05% (M5、64c16c8)
-- 根拠にしている所: [VM](../spec/vm.md) の「置き場所」の `codegen-units` の項
 
 ### `eml_vm` のインライン化
 
 - 主張: `eml_vm` の関数には、`vm::run` に「definition is unavailable」で展開されていないことと、付けると `bench/run.sh` で命令の数が減ることの2つが分かったときだけ `#[inline]` を付ける。`data` と `apply` の9つの関数は両方に当たった。`apply::apply` は付けても変わらなかったので付けない
 - 数値: 9つに付けると実行の分が `tree` 約5.4%、`list` 約3.8%、`state` 約2.8%、`fib` と `loop` 約1.2〜1.3% 減った。`apply::apply` は 0.2% 以内で、`fib` は約0.2% 増えた。基本操作の命令を `vm::step` の `match` に移すと、`state` が約17%、ほかが1〜4% 減った。M4、33cd286 から 4b5ef6c2 の間の未コミットの木。コミットからは再現できず、今のコードでは測り直していない
-- 根拠にしている所: [VM](../spec/vm.md) の「置き場所」の `eml_vm` の項
 
 ### reuse の命令の関数の置き方
 
 - 主張: `release_reuse` と `con_reuse` は `#[inline]` にして token を使う道だけを `vm::run` に展開し、値が共有されていた道 (`release_shared`) と token が空の道 (`con_fresh`) は `#[cold]` と `#[inline(never)]` の関数に出す。3つの置き方のうち、reuse するプログラムで最も減り、reuse しないプログラムの増え方も 0.5% 以内に収まった
 - 数値: 基準 9ed9a349 からの実行の分の増減。`#[inline(never)]` では `tree` -4.93% (試作は -9.03%)。全部を `#[inline]` にすると reuse しない `iter_pipeline` +1.49%、`iter_pipeline_by_hand` +1.59%。採った形は `tree` -11.12%、`std_list` -14.28%、reuse しないプログラムは最大 +0.33% (`fib`)。M4、e5f86d8 の前の未コミットの木。コミットからは再現できない
-- 根拠にしている所: [VM](../spec/vm.md) の「置き場所」の reuse の命令の項
 
 ### モードと方針を束ねた型
 
 - 主張: VM の繰り返しを方針ごとに写すとき、`step` から呼ぶ補助の関数をモードだけで総称にすると、補助の関数の呼び手が写しの数だけでき、`vm::run` に展開されなくなる。モードと方針を束ねた1つの型で総称にすると、写しごとに呼び手が1つに戻り、逐次の命令の数は写しのない繰り返しと同じになる
 - 数値: 同じ機種で測った c8ec310f の `bench/run.sh` を基準にした、逐次の実行の分の増減。モードだけで総称にした形は `records_wide` +9.81%、`std_list` +6.84%、`tree` +5.84%、`list` +5.55%、`fib` と `loop` は ±0.6% 以内で、`-C remark=inline` では `con`、`release`、`unpack`、`con_reuse`、`release_reuse`、`switch_int`、`switch_string`、`apply_rest`、`make_closure`、`extern_call`、`finish` が `vm::run` に展開されなくなった。seed の方針の写しを逐次の写しに置き換えると、基準と同じ数に戻った。束ねた型の形では、増えたプログラムはどれも 0.43% 以内である (最大は `state`)。M5、c8ec310f の上の未コミットの木。束ねた型の形は、この所見を入れたコミットのコードである
-- 根拠にしている所: [VM](../spec/vm.md) の「置き場所」の VM の繰り返しの写しの項
 
 ### `INLINE_LIMIT` と `GROWTH_FACTOR`
 
@@ -985,13 +981,12 @@ driverが保留のkeyへの`submit`をどのビルドでも断るようにした
 
 - 主張: `String.char_at` には専用の VM の命令を置かず、汎用の `Op::Extern` で動かす。専用の命令 `StrCharAt` を足しても、文字を読むループの命令の数は 10% も減らない。一方、区切りがすべて ASCII の走査を `char_at` で書くと、専用の命令を持つ `byte_at` で書くより遅いので、`wc` はバイトで走査する
 - 数値: `bench/char_loop.em` は、汎用の `Op::Extern` で 207,838,220 命令、`StrCharAt` を足すと 200,857,118 命令で、実行の分で 4.4% の減りだった。文字列を伸ばすだけのプログラム (131,419,002 命令) を引いた読みのループの分では、約 9.1% の減りである (M5、4364489a の木と、それに `StrCharAt` を足した未コミットの木)。`bench/scripts.sh` の `wc` の行 (9000 KiB) は、`char_at` と `String.next` で読む形で eml 0.40 秒、`byte_at` で読む形で 0.28 秒だった (M5、64e6248 と be27bf7)
-- 根拠にしている所: [VM](../spec/vm.md) の「基本操作と extern」の `byte_at` と `byte_length` の項、[標準ライブラリ](../spec/stdlib.md) の「`String`」の走査の方針、`tests/ui/run/scripts/wc/main.em` の `is_space`、[ロードマップ](../future/roadmap.md) の「処理系」の、`Char`、`Byte`、`Bits`、`String` の行に VM の命令を足す項目
+- 根拠にしている所: [標準ライブラリ](../spec/stdlib.md)の「`String`」の走査の方針、`tests/ui/run/scripts/wc/main.em`の`is_space`
 
 ### 生の要素の配列の専用の命令
 
 - 主張: `UnboxedArray` と `MutUnboxedArray` の `get`、`length`、`set` は、汎用の `Op::Extern` を通さず、専用の命令 (`UnboxedGet`、`UnboxedLength`、`UnboxedSet`) で動かす。汎用の extern を通すと、行の番号の `match` を通る分だけ1回ごとの命令が増える。`get` だけに専用の命令を置いても、`length` と `set` の分が残る
 - 数値: 100万反復のループで、汎用の extern を通すと1回ごとに `get` が 67.1 命令、`length` が 62.8 命令、`set` が 59.0 命令増える (release、3回の中央値)。`bench/spectral_norm.em` では、`get` だけでも 2690万命令 (4.7%) 増える
-- 根拠にしている所: [VM](../spec/vm.md) の「基本操作と extern」の `UnboxedGet`、`UnboxedLength`、`UnboxedSet` の項
 - 受け入れた理由: 命令が3つ増える費用より、よく通る読み書きが `match` を通らなくなる得のほうが大きいため
 
 ### `String` を import するプログラムの前段の分
@@ -1057,7 +1052,7 @@ driverが保留のkeyへの`submit`をどのビルドでも断るようにした
   - `bench/` と `tests/ui/run*` のプログラムの reuse の後の LIR は、関数が 3685、文が 33432 で、変種が 54、そのうち写しの形が 17 である ([テスト戦略](testing.md) の「開発用の数え方」)
   - d650bdec の値。`RunStats` の値なので機種によらず、`bench.rs` のスナップショットと同じ
 - 根拠にしている所: `crates/eml_cli/tests/bench.rs`の`trade_offs`、`bench/apply_int.em`、`bench/apply_float.em`、`bench/ep_float.em`と`tests/ui/run/functions/unspecialized_map_passes_floats.em`の先頭のコメント
-- 受け入れた理由: 実行時に Repr を変える仕組みが要らず、`apply` は引数の数だけを比べればよい ([VM](../spec/vm.md) の「呼び出しと戻り」)。末尾の位置の呼び出しの鎖ごとに残るフレームは多くとも1つで ([LIR](../spec/lir.md) の「末尾の位置の呼び出し」)、ネイティブ化では Cranelift の `return_call` をそのまま使える。ABI は名前で決まるので、REPL の追記とネイティブのコードの使い回しで食い違わない
+- 受け入れた理由: 実行時にReprを変える仕組みが要らず、`apply`は引数の数だけを比べればよい ([ネイティブの実行系](../spec/native.md)の「関数の値」)。末尾の位置の呼び出しの鎖ごとに残るフレームは多くとも1つで ([LIR](../spec/lir.md)の「末尾の位置の呼び出し」)、ネイティブ化ではCraneliftの`return_call`をそのまま使える。ABIは名前で決まるので、REPLの追記とネイティブのコードの使い回しで食い違わない
 
 ### 構造体の表現の引き換え
 
@@ -1087,7 +1082,7 @@ driverが保留のkeyへの`submit`をどのビルドでも断るようにした
 - 数値:
   - `bench/run.sh` の実行の分は、前の表 (dbd4450。`eml_vm` と `eml_rt` は、列を移す前の f969e3c0 と同じ) と比べて、どの行も ±0.9% の中にある。`par` の行の `par_tree` は 23,091,448 から 22,944,477 命令 (-0.64%) になった。fork が15回しかないので、切り替えの費用はこの行では見えない
   - 切り替えだけを繰り返す2つのプログラムを、f969e3c0 と 72b2916 の release の `eml run --workers 1` で7回ずつ走らせ、命令の数の中央値を比べた。子が定数を返す `Par.par` を200,000回呼ぶプログラムは 1,419,625,773 から 1,604,854,522 命令 (+13.0%) に、`Async.yield_now` を200,000回呼ぶプログラムは 2,787,830,953 から 2,874,439,527 命令 (+3.1%) になった。空のプログラムは 59,291,072 と 58,949,344 命令である。worker が1つの `par` は、join の待ちと子の終わりで2回切り替わる。差には列の lock のほかに、集める地点の後始末 (セルの `entries` を減らすことと、欄の数を書くこと) も入り、この計測ではそれらを分けていない。2つのプログラムは使い捨てで、コミットからは再現できない
-- 根拠にしている所: [VM](../spec/vm.md)の「タスクとスケジュール」の走れるタスクの列の項、[ロードマップ](../future/roadmap.md)の「マルチコア対応」の「workerの間でのタスクの移動」
+- 根拠にしている所: [スケジューラ](../spec/scheduler.md)の「workerのループ」の準備のできた列の項、[ロードマップ](../future/roadmap.md)の「マルチコア対応」の「workerの間でのタスクの移動」
 
 ### `Ctx`の欄の順
 
@@ -1147,7 +1142,7 @@ driverが保留のkeyへの`submit`をどのビルドでも断るようにした
   - LTOなしで、タスクのセルの核とdriverの選び方を`eml_vm`から`eml_sched`へ移すと (c03bf93dから2abc1c4a)、`bench/run.sh`の実行の分はほぼすべてのプログラムで+0.4%から+2.4%増え、`wc`のCPU時間は0.56秒から0.66秒 (+18%) になった。`CARGO_PROFILE_RELEASE_LTO=thin`では、`wc`は分ける前も後も0.58秒だった
   - thin LTOの表 (42444e5) を、分けた後のLTOなしの表 (382cf2f) と比べると、`bench/run.sh`の実行の分は-3.15% (`sieve_var`) から+0.33% (`state_loop`) の間で動き、41のプログラムのうち29で減った。`bench/scripts.sh`の`wc`は0.30秒から0.27秒に、Rustとの比べの`wc`は3.26秒から2.93秒になった
   - `bench/rt.sh`では、`find-byte`が1,308,540,578から998,419,481命令に、`slice-short`が2,778,827,555から1,938,665,090命令に減り、`eml_enter`の1回の往復は約54から約41命令になった。どの関数が新しく展開されたかは、インライン化の注釈で確かめていない
-- 根拠にしている所: ルートの`Cargo.toml`の`[profile.release]`のコメント、[VM](../spec/vm.md)の「置き場所」のthin LTOの項
+- 根拠にしている所: ルートの`Cargo.toml`の`[profile.release]`のコメント
 
 ### `release`の一意でない道とロード
 

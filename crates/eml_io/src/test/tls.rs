@@ -126,9 +126,9 @@ impl Terminator {
             .drain(..)
             .collect();
         let mut moved = !bytes.is_empty();
-        // クライアントのバイトを受ける前にサーバーが閉じたときだけ、TLS のバイトを送らずに EOF を見せる。
-        // handshake の途中で閉じたときは、handshake を終えてから close_notify を送る。どちらになるかは受けが
-        // ClientHello を汲む前に終わるかで決まり、その順は VM のスケジュールが決めない (docs/spec/io.md の「時計と driver」)
+        // クライアントのバイトを受ける前にサーバーが閉じたときだけ、TLSのバイトを送らずにEOFを見せる。
+        // handshakeの途中で閉じたときは、handshakeを終えてからclose_notifyを送る。どちらになるかは受けが
+        // ClientHelloを汲む前に終わるかで決まり、その順はスケジュールが決めない (docs/spec/io.mdの「時計とdriver」)
         if !self.stopped
             && !self.started
             && net.ends[&s].closed

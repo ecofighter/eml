@@ -21,8 +21,8 @@ static INSTALLED: OnceLock<Installed> = OnceLock::new();
 
 struct Installed {
     control: Arc<Control>,
-    /// 監視のスレッドを起こす自己パイプ。run の設定にも同じものを渡す。作れなかったときは `None` で、監視のスレッドは
-    /// 刻みでシグナルを見に行く (docs/spec/vm.md の「タスクとスケジュール」)。
+    /// 監視のスレッドを起こす自己パイプ。runの設定にも同じものを渡す。作れなかったときは`None`で、監視のスレッドは
+    /// 刻みでシグナルを見に行く (docs/spec/scheduler.mdの「シグナルと監視のスレッド」)。
     doorbell: Option<Arc<Doorbell>>,
 }
 

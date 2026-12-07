@@ -27,7 +27,7 @@ fn limits(workers: usize) -> Arc<Control> {
     }))
 }
 
-/// `program`を`config`のネイティブのコードで1回流す。VMの`eml_vm::execute`に当たり、呼ぶスレッドで動く。
+/// `program`を`config`のネイティブのコードで1回流す。`execute`と同じく、呼ぶスレッドで動く。
 fn execute(
     program: &eml_lir::Trusted,
     config: &RunConfig,
@@ -1249,8 +1249,8 @@ impl Drop for DropPanicPark {
 }
 
 /// `Drop`でpanicする`Park`は、runを`Park`の失敗で終える。どのpanicもrunの外に出ないので、呼び出しは戻り、プログラムの
-/// 出力は残る (docs/spec/scheduler.mdの「メインのworkerの待ち」、docs/spec/native.mdの「実行の始めと終わり」)。VMの
-/// `execute`はそのpanicを起こし直す (docs/spec/native.mdの「VMとの違い」の4)。次のrunはいつもどおり動く。runの終わり方は
+/// 出力は残る (docs/spec/scheduler.mdの「メインのworkerの待ち」、docs/spec/native.mdの「実行の始めと終わり」)。
+/// 次のrunはいつもどおり動く。runの終わり方は
 /// faultだけで比べる。
 #[test]
 fn a_park_whose_drop_panics_fails_the_run_as_a_park_failure() {
@@ -1329,7 +1329,7 @@ main () =
     /// 固定したタスクの読みがdriverに出ている間に`main`のタスクが誤りで止まっても、runはその誤りで終わる。メインの
     /// workerは`END`で起き、自分のスレッドでdriverを静止させてから戻り、呼んだスレッドはその後にworker 0をjoinして
     /// 畳み込む。ネイティブのコードは`max_depth`を読まず、深さの上限はworkerのスタックなので、ここではスタックを`real`
-    /// の256 KiB上までにして`main`を深さの上限で止める (docs/spec/native.mdの「VMとの違い」の1)。
+    /// の256 KiB上までにして`main`を深さの上限で止める (docs/spec/native.mdの「安全点」)。
     #[test]
     fn an_error_in_main_ends_a_run_with_a_pinned_read_in_flight() {
         on_run_thread(|| {
@@ -1447,7 +1447,7 @@ main () =
             let (lines, result) = run_with(src, config);
             let error = result.unwrap_err();
             // 関数の名前は比べない。ネイティブのコードでは、runの終わりに駆動が作る誤りは`<native code>`を名指す
-            // (docs/spec/native.mdの「VMとの違い」の4)
+            // (docs/spec/scheduler.mdの「誤り、止めること、終わり」)
             let RuntimeError::Fault { fault, .. } = &error else {
                 panic!("{error}")
             };

@@ -112,7 +112,7 @@ pub const COUNT_UNWOUND_FRAMES: i64 = 2;
 pub const COUNT_REUSES: i64 = 3;
 pub(crate) const COUNTS: usize = 4;
 
-/// `eml_rt_audit_data`の`what`の語。VMの`check_data`が誤りに付ける4つの文言を選ぶ。
+/// `eml_rt_audit_data`の`what`の語。誤りに付ける4つの文言を選ぶ。
 pub const DATA_UNPACK: i64 = 0;
 pub const DATA_SWITCH: i64 = 1;
 pub const DATA_RELEASE: i64 = 2;
@@ -279,7 +279,7 @@ pub unsafe fn record<M: Mode>(ctx: &mut Ctx<M>, fault: RunFault, at: Option<At>)
 }
 
 /// `record`と同じだが、誤りは根のタスクの失敗である。根の結果の項で捕まえられなかった失敗は、エントリの関数が
-/// `root_result`で起こし直したもので、VMと同じく位置を持たず、`entry$`を除いたエントリの関数の名前を付ける
+/// `root_result`で起こし直したもので、位置を持たず、`entry$`を除いたエントリの関数の名前を付ける
 /// (docs/spec/scheduler.mdの「誤り、止めること、終わり」)。
 ///
 /// # Safety

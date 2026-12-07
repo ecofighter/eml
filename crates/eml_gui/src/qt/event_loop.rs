@@ -109,7 +109,7 @@ impl EventLoop for QtLoop {
             reason = loop {
                 shim.process(!pushed);
                 pushed |= self.queue.take_pushed();
-                // `step`は1回ごとにVMを1回動かし、それが起こし、I/O、期限をすべて見るので、立った印はまとめて1回の
+                // `step`は1回ごとに実行系を1回動かし、それが起こし、I/O、期限をすべて見るので、立った印はまとめて1回の
                 // `step`で扱う
                 let rang = bell.take();
                 let ready = shim.take_io();

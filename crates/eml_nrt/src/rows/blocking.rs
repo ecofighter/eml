@@ -1,5 +1,5 @@
-//! `blocking`のCの関数の受け付けと取り出しの本体 (docs/spec/native.mdの「Cの関数の呼び出し」)。どちらもVMの
-//! `Op::FfiSubmit`と`Op::FfiTake`の腕と同じに動く (docs/spec/native.mdの「`blocking` の呼び出し」)。仕事は
+//! `blocking`のCの関数の受け付けと取り出しの本体 (docs/spec/native.mdの「Cの関数の呼び出し」、
+//! docs/spec/native.mdの「`blocking`の呼び出し」)。仕事は
 //! `eml_sched::pool`のプールの仕事で、受け付けと取り出しの間の待ちは`AsyncParkIo`の行である。エントリは`crate::c`にある。
 #![allow(unsafe_code)]
 

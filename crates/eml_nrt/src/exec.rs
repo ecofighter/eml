@@ -278,8 +278,8 @@ unsafe fn opened<M: Engine>(
 
 /// runがエントリに渡すものを、入るコードが取らなければ、その誤り。始めの関数がなければ`main`はエントリで、何も
 /// 取らない。あれば`main`は始めの関数で何も取らず、`root_result`のエントリは根の`Task`を1つ取る。数の合わない
-/// 関数を走らせると、引数でない語を物体として読みうるので、どのビルドでも、根の項がコードに入る前に断る。文言は
-/// VMと同じである (docs/spec/lir.mdの「エンジンの約束」)。タスクの項と仕事の項の`Door`も、あれば同じときに確かめる。
+/// 関数を走らせると、引数でない語を物体として読みうるので、どのビルドでも、根の項がコードに入る前に断る
+/// (docs/spec/lir.mdの「エンジンの約束」)。タスクの項と仕事の項の`Door`も、あれば同じときに確かめる。
 /// `enter`はそれらに決まった数の語を渡すので (`start`と`job`は1つ、`resume`は2つ、`resume_io`は3つ)、数の違う
 /// `Door`は最初のタスクを待たずに断る (docs/spec/native.mdの「`Image`」)。
 fn refused(worker: &Worker<'_>, entrances: &Entrances) -> Option<RuntimeError> {
@@ -397,9 +397,9 @@ unsafe fn returned<M: Engine>(
     argv: *mut Word,
 ) -> Result<(), Ended> {
     if let Running::Job(_) = worker.cur.kind {
-        // 取られた`par`の子は、その場で動いた子と同じ境目の確かめを通る。`compute`の仕事も、VMでは左の子のない`par`の
+        // 取られた`par`の子は、その場で動いた子と同じ境目の確かめを通る。`compute`の仕事も、左の子のない`par`の
         // 右の子と同じ形で動くので、同じ確かめを通る。中断の途中の`exit`もrunを終える`exit`にしない
-        // (docs/spec/native.mdの「`par`」、docs/spec/vm.mdの「巻き戻しの手順」)
+        // (docs/spec/native.mdの「`par`」)
         par::at_boundary(ctx).map_err(|f| Ended::Error(fault(f)))?;
     }
     if ctx.yielding() != 0 {
@@ -409,7 +409,7 @@ unsafe fn returned<M: Engine>(
             )));
         };
         // 途中のフレームは巻き戻しで片付けてある。エントリの結果は仮の値なので手放さない。中断の途中の`evv`には意味が
-        // ないので、空に戻す (docs/spec/vm.mdの「extern の中断」)
+        // ないので、空に戻す (docs/spec/native.mdの「externの失敗」)
         // SAFETY: 中断の途中で、`Ctx`がevidenceの列を持つ
         unsafe {
             ctx.yield_finish()
@@ -441,8 +441,8 @@ unsafe fn returned<M: Engine>(
             "the evidence list or a yield is left at the end",
         )));
     }
-    // 項は予約と確定の間で終わらないので (docs/spec/tasks.mdの「channel」)、予約を残した終わりも誤りにする。VMはこれを
-    // debugのビルドでだけ確かめるが、ここでは`check_finished`と同じく、どのビルドでも確かめる。1回の比較で済み、
+    // 項は予約と確定の間で終わらないので (docs/spec/tasks.mdの「channel」)、予約を残した終わりも誤りにする。
+    // `check_finished`と同じく、どのビルドでも確かめる。1回の比較で済み、
     // 残った予約は送りの予約の数を上げたままにするか品物を漏らすので、見逃すと、原因から遠い所で別の形で現れるためである
     if worker.cur.hold.is_some() {
         return Err(Ended::Error(internal(
@@ -465,7 +465,7 @@ unsafe fn returned<M: Engine>(
         }
         Running::Root(root) => {
             // runの終わりはworker 0を数えないので、それが残したタスク、出したままの操作、仕事のセルは、エンジンが最後の
-            // 根の項で登録表を確かめて見つける。VMの`main`が`Finish`で確かめるのと同じである (docs/spec/scheduler.mdの
+            // 根の項で登録表を確かめて見つける (docs/spec/scheduler.mdの
             // 「runの終わり」)。最後の根の項は`Root::Result`か、根を置かなかった`main`である。lockはこの文の中で取って
             // 放し、その間に核のメソッドを呼ばない
             let last = root == Root::Result || !worker.cur.rooted;
@@ -1750,7 +1750,7 @@ pub(crate) mod tasks {
     }
 
     /// `compute`の仕事の項の中の`exit`は、取られた`par`の子の中と同じく、その終了コードでrunを終えず、内部の誤りで
-    /// runを止める。仕事を待つタスクは再開しない (docs/spec/vm.mdの「巻き戻しの手順」、docs/spec/native.mdの「タスク」)。
+    /// runを止める。仕事を待つタスクは再開しない (docs/spec/native.mdの「`par`」と「タスク」)。
     #[test]
     fn an_exit_in_a_job_item_does_not_finish_the_job() {
         let resumed = Mutex::new(0);
@@ -2184,7 +2184,7 @@ pub(crate) mod tasks {
             unsafe { run_configured(main, [None; 4], result, config(1), Room::default()) }
         }
 
-        /// 始めの関数のない`main`が仮引数を取れば、runはそれに入る前に断る。文言はVMと同じである。
+        /// 始めの関数のない`main`が仮引数を取れば、runはそれに入る前に断る。
         #[test]
         fn an_entry_that_takes_a_parameter_is_refused() {
             let main = never("the entry runs");

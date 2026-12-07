@@ -1081,8 +1081,8 @@ pub trait Host: Send + Sync {
 }
 
 impl HostRef {
-    /// Host の `open_raw`。`Ctx` を通さずに VM が呼ぶ。開いたファイルはヒープの物体でなく、driver に渡すためである
-    /// (docs/spec/object-model.md の「`unsafe` の核」の T11)。
+    /// Hostの`open_raw`。`Ctx`を通さずに実行系が呼ぶ。開いたファイルはヒープの物体でなく、driverに渡すためである
+    /// (docs/spec/object-model.mdの「`unsafe`の核」のT11)。
     pub fn open_raw(&self, path: &str, mode: OpenMode) -> io::Result<RawFile> {
         self.host.open_raw(path, mode)
     }
@@ -2166,9 +2166,9 @@ fn directory_error(path: &Path, error: io::Error) -> io::Error {
     }
 }
 
-/// I/O の誤りの理由 (`read_text`、`open_write`、`FileOut` の書き込み、`spawn` の失敗を `Fault` の理由に
-/// する。VM は `open_raw` の失敗の文言にも使う)。止める語が立った後の `Interrupted` は `fill` と `read_all` が止めたことにし、立っていない `Interrupted` は
-/// 読み直す。読み以外の `Interrupted` は止める語と関係なく、ここで `Other` になる。
+/// I/Oの誤りの理由 (`read_text`、`open_write`、`FileOut`の書き込み、`spawn`の失敗を`Fault`の理由に
+/// する。実行系は`open_raw`の失敗の文言にも使う)。止める語が立った後の`Interrupted`は`fill`と`read_all`が止めたことにし、立っていない`Interrupted`は
+/// 読み直す。読み以外の`Interrupted`は止める語と関係なく、ここで`Other`になる。
 pub fn io_reason(e: &io::Error) -> IoReason {
     match e.kind() {
         io::ErrorKind::NotFound => IoReason::NotFound,

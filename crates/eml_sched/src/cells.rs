@@ -1,15 +1,15 @@
-//! `Async` のタスクとスコープと channel の意味の核 (docs/spec/tasks.md の「`Async` のタスク」、「channel」)。VM の
-//! `Task`、`Scheduler`、フレームを知らず、走らせる仕事を `Runnable` と不透明な `WaitToken` で返す。ネイティブのコードが
-//! 同じ核を `extern "C"` のエントリから呼べるように、`std` と `eml_rt` だけに依存する。
+//! `Async`のタスクとスコープとchannelの意味の核 (docs/spec/tasks.mdの「`Async`のタスク」、「channel」)。実行系の
+//! タスクの表現もフレームも知らず、走らせる仕事を`Runnable`と不透明な`WaitToken`で返す。ネイティブのコードが
+//! 同じ核を`extern "C"`のエントリから呼べるように、`std`と`eml_rt`だけに依存する。
 //!
-//! 登録表 `Registry` は run に1つで、`Shared` の lock の下にあり、run のすべての `Scheduler` が同じものを持つ。lock の
-//! 下では `Ctx` も `Heap` も driver も呼ばない。例外は `start` の `fork_worker` と `share`、`settle_op` と `advance` が
-//! `with_worker` の下で行う確保である。捨てる語と退かせる ID は `Discards`、driver に出す操作と取り消しは `IoWork` に
-//! 並べ、lock を放してから並べた順に行う。channel の預かり先の操作は、実行系が lock の外で行う
-//! (docs/spec/tasks.md の「セルと登録表」)。
+//! 登録表`Registry`はrunに1つで、`Shared`のlockの下にあり、runのすべての`Scheduler`が同じものを持つ。lockの
+//! 下では`Ctx`も`Heap`もdriverも呼ばない。例外は`start`の`fork_worker`と`share`、`settle_op`と`advance`が
+//! `with_worker`の下で行う確保である。捨てる語と退かせるIDは`Discards`、driverに出す操作と取り消しは`IoWork`に
+//! 並べ、lockを放してから並べた順に行う。channelの預かり先の操作は、実行系がlockの外で行う
+//! (docs/spec/tasks.mdの「セルと登録表」)。
 //!
-//! セルが持つ語は数えた参照で、VM が1回入れて1回出す。`Registry` はヒープに触れる `Drop` を持たないので、誤りで終わった
-//! run と捨てた run では、触れずに捨てる。
+//! セルが持つ語は数えた参照で、実行系が1回入れて1回出す。`Registry`はヒープに触れる`Drop`を持たないので、誤りで終わった
+//! runと捨てたrunでは、触れずに捨てる。
 //!
 //! 不変条件: スコープの`members`と`nested`の項は、いつも生きているセルを指す。`waiters`の項は古くてもよく、
 //! `wake_waiter`が`wait`で確かめる。`k.is_some()`と、`wait`が`Some(Cell(_))`、`Some(Time(_))`、`Some(Io(_))`、
@@ -24,27 +24,27 @@
 //! タスクのセルを放すのは、ハンドルを持つ側の`take`、自分のハンドルを落とした項の処理、`sweep_all`の3つだけで、
 //! 待つ側はハンドルを持つので、待つ相手のセルはその`take`の前に放されない。
 //!
-//! channel の不変条件: タスクが `senders` か `receivers` にあるのは、そのタスクが止まっていて
-//! `wait == Some(Cell(その channel))` のときだけで、1回だけ現れる。`closed` の後に列に待ち手がいるのは、送りの予約
-//! `sends` が残っていて受け手が待つときだけである。予約 (`sends`、`recvs`) の残る channel は放さず、channel のセルを
-//! 放すのは `settle` と `sweep_all` だけである。品物があるのに受け手が待っている状態は、受け手を起こす
+//! channelの不変条件: タスクが`senders`か`receivers`にあるのは、そのタスクが止まっていて
+//! `wait == Some(Cell(その channel))`のときだけで、1回だけ現れる。`closed`の後に列に待ち手がいるのは、送りの予約
+//! `sends`が残っていて受け手が待つときだけである。予約 (`sends`、`recvs`) の残るchannelは放さず、channelのセルを
+//! 放すのは`settle`と`sweep_all`だけである。品物があるのに受け手が待っている状態は、受け手を起こす
 //! 仕事が実行待ちにあるときにだけありうる。積めるのに送り手が待っている状態も同じである。起こす側は枠も品物も取って
-//! おかないので、起こされたタスクが速い道をやり直す (docs/spec/tasks.md の「channel」)。
+//! おかないので、起こされたタスクが速い道をやり直す (docs/spec/tasks.mdの「channel」)。
 //!
-//! 操作の記録の不変条件: driver の鍵は記録の番号 (`CellRef`) で、記録は受け付けから取り出しまで1つの番号を持つ。
-//! 記録の状態は、操作のない `Idle`、`pending_op` に操作を置いた `Queued`、host が driver に出した `InDriver`
-//! (`submitted`)、結果を `arrival` に置いた `Arrived` で、持ち主 (`owner`) が結果を当てて段階を進める。host は操作を
-//! driver に出し入れするだけで語に触れず、持ち主がほかの worker なら `Submit`、`CancelIo`、`Completion` の知らせで
-//! 受け渡す。`Arrived` の記録は、持ち主が `Completion` を受けるか、次に待つか続けるときに当てる。区画 `k` の `in_flight` は、
-//! worker `k` が host で `InDriver` にある記録の数である。記録の `waiter` が `t` を指して完了が
-//! まだなら、`t` の `wait` は `Some(Io(その記録))` である。1つの token に記録は1つで、1つのタスクの待ちの登録は1つである。
-//! 記録を放すのは、受け付けたタスクの `take_op` と `sweep_all` だけである。
+//! 操作の記録の不変条件: driverの鍵は記録の番号 (`CellRef`) で、記録は受け付けから取り出しまで1つの番号を持つ。
+//! 記録の状態は、操作のない`Idle`、`pending_op`に操作を置いた`Queued`、hostがdriverに出した`InDriver`
+//! (`submitted`)、結果を`arrival`に置いた`Arrived`で、持ち主 (`owner`) が結果を当てて段階を進める。hostは操作を
+//! driverに出し入れするだけで語に触れず、持ち主がほかのworkerなら`Submit`、`CancelIo`、`Completion`の知らせで
+//! 受け渡す。`Arrived`の記録は、持ち主が`Completion`を受けるか、次に待つか続けるときに当てる。区画`k`の`in_flight`は、
+//! worker `k`がhostで`InDriver`にある記録の数である。記録の`waiter`が`t`を指して完了が
+//! まだなら、`t`の`wait`は`Some(Io(その記録))`である。1つのtokenに記録は1つで、1つのタスクの待ちの登録は1つである。
+//! 記録を放すのは、受け付けたタスクの`take_op`と`sweep_all`だけである。
 //!
-//! 仕事のセルの不変条件: 仕事の `waiter` が `t` を指すのは、仕事がまだ終わっていないときだけで、`t` は仕事を出した
-//! `submitter` であり、`t` の `wait` は `Some(Job(その仕事))` である。仕事を待てるのは出したタスクだけである。
-//! 仕事のセルを放すのは、`take_job` と `drop_job` の行が呼ぶ `take_job` と、run の終わりの `sweep_all` だけである。
-//! park したタスクを途中で捨てる仕組みは、捨てるタスクを `submitter` に持つ仕事のセルを、`with_worker(仕事の ID)` と
-//! `retire_worker` の下で落とさなければならない (docs/spec/tasks.md の「セルと登録表」)。
+//! 仕事のセルの不変条件: 仕事の`waiter`が`t`を指すのは、仕事がまだ終わっていないときだけで、`t`は仕事を出した
+//! `submitter`であり、`t`の`wait`は`Some(Job(その仕事))`である。仕事を待てるのは出したタスクだけである。
+//! 仕事のセルを放すのは、`take_job`と`drop_job`の行が呼ぶ`take_job`と、runの終わりの`sweep_all`だけである。
+//! parkしたタスクを途中で捨てる仕組みは、捨てるタスクを`submitter`に持つ仕事のセルを、`with_worker(仕事の ID)`と
+//! `retire_worker`の下で落とさなければならない (docs/spec/tasks.mdの「セルと登録表」)。
 //!
 //! 取り消しは、印を付ける`mark`と、持ち主がmailか受け箱の`Cancel`の知らせを処理して待ちを外す`unpark`の2段で行う。`CANCELLED`で再開する
 //! 仕事をほかのタスクのために作るのは、`unpark`と、取り消しを頼んだ操作の結果を当てる`settle_op`だけである。外からの印付けは`shield`の境目`boundary`で止まる。
@@ -53,7 +53,7 @@
 //! そのタスクを動かすか取り消しを処理する持ち主だけが読み書きする (docs/spec/tasks.mdの「取り消しの届け方」)。
 //!
 //! 呼ぶ側の約束: このモジュールの`Ctx`を取る公開の関数は`unsafe fn`で、呼ぶ側は、関数の`# Safety`が挙げる次の約束を守る
-//! (docs/spec/lir.md の「エンジンの約束」)。例外はfeature `testing`の`test_ctx`と`stream_on`で、物体を作るだけなので
+//! (docs/spec/lir.mdの「エンジンの約束」)。例外はfeature `testing`の`test_ctx`と`stream_on`で、物体を作るだけなので
 //! 安全である。`Ctx`を取らない関数は語と完了を置くか返すだけで、それを読むのはどれも`Ctx`を取る関数なので、安全な
 //! ままにする。
 //!
@@ -69,9 +69,9 @@
 //!   中の語はどれもC2の下で渡したもので、継続はどれもparkしたタスクの生きている継続であり、`Registry::arrive`か
 //!   `complete`に渡した完了はどれも、その鍵で出した操作へのdriverの完了である。また、このモジュールの安全な関数を
 //!   それらに対して呼んだのは、上の不変条件を保つ形だけである。タスク、スコープ、channelと預かり先、操作の記録、
-//!   取り消しの手順は、docs/spec/tasks.md の「セルと登録表」、docs/spec/tasks.md の「channel」、docs/spec/tasks.md の
-//!   「操作の記録」、docs/spec/tasks.md の「取り消しの届け方」にある。
-//! - C4: `driver`はrunの`RunClock`が作ったものか、それを渡す側が`Machine::with_driver`の約束をしたものである。
+//!   取り消しの手順は、docs/spec/tasks.mdの「セルと登録表」、docs/spec/tasks.mdの「channel」、docs/spec/tasks.mdの
+//!   「操作の記録」、docs/spec/tasks.mdの「取り消しの届け方」にある。
+//! - C4: `driver`はrunの`RunClock`が作ったものか、それを渡す側が`NativeMachine::with_driver`の約束をしたものである。
 //!   これらの関数がdriverに出す操作は、`RawBuf::new`の約束の下で記憶を貸す。貸すのは、受け付けたworkerのヒープの
 //!   `Bytes`か、そこにあるストリームの物体のbufferである。呼ぶ側は呼び出しが戻った後もその約束を守る。この登録表の
 //!   操作を渡されたどのdriverも、`pending()`を0にした`quiesce`から戻るか落とされるまで、呼ぶ側は記録のbufferか
@@ -127,7 +127,7 @@ impl CellRef {
     }
 }
 
-/// token で待つものの番号。実行系が自分の単位 (VM では `TaskId`) に写す。
+/// tokenで待つものの番号。実行系が自分の単位に写す。ネイティブのコードはtokenで待たない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WaitToken(pub u64);
 
@@ -164,7 +164,7 @@ pub enum Runnable {
 enum Waiter {
     /// 継続だけになって待つタスク。継続は待つタスクのセルが持つ。
     Task(CellRef),
-    /// スタックを持ったまま待つもの。`root_start`を呼んだエントリの関数のVMの`Task`で、`owner`はその`Task`を持つworkerである。
+    /// スタックを持ったまま待つもの。`owner`はそれを持つworkerである。ネイティブのコードは作らない。
     Token { token: WaitToken, owner: u32 },
 }
 
@@ -291,8 +291,8 @@ struct TaskCell {
     current: CellRef,
     wait: Option<Wait>,
     cancel: bool,
-    /// `shield` の深さ。std にはタスクごとの動的な値を持つ仕組みがなく (タスクは閉じた row で始まり、`var` を
-    /// 捕まえられない)、VM の `Task` は起きるたびに作り直すので、タスクのセルに持つ。
+    /// `shield`の深さ。stdにはタスクごとの動的な値を持つ仕組みがなく (タスクは閉じたrowで始まり、`var`を
+    /// 捕まえられない) ので、タスクのセルに持つ。
     shield: u32,
     /// 速い道の残りの予算。始めるときと、操作の待ちでない再開のときと、予算を使い切った操作の待ちからの再開のときに
     /// 戻す (docs/spec/stdlib.md の「操作の予算」)。
@@ -821,7 +821,7 @@ impl Shared {
         }
     }
 
-    /// 登録表の lock を取る。lock の下で panic した worker は run を致命的な誤りにし、`Machine` も使わなくするので、
+    /// 登録表のlockを取る。lockの下でpanicしたworkerはrunを致命的な誤りにするので、
     /// 毒が付いても続けてよい。
     pub fn lock(&self) -> MutexGuard<'_, Registry> {
         self.cells.lock().unwrap_or_else(PoisonError::into_inner)
@@ -1312,10 +1312,10 @@ pub trait Post {
     fn completion(&self, k: u32, op: CellRef);
 }
 
-/// 登録表を触る worker と、取り消しと起こしの宛先。持ち主が自分なら取り消しは mail に積み、起こしはその場で走らせる。
-/// ほかの worker なら `post` で持ち主の受け箱に送る (docs/spec/vm.md の「タスクとスケジュール」)。`host` は、この
-/// worker のタスクが新しいハンドルを作る操作を受け付ける worker である。既にあるハンドルを引く操作は、ハンドルを
-/// 縛った worker が受け付ける (docs/spec/io.md の「時計と driver」)。
+/// 登録表を触るworkerと、取り消しと起こしの宛先。持ち主が自分なら取り消しはmailに積み、起こしはその場で走らせる。
+/// ほかのworkerなら`post`で持ち主の受け箱に送る (docs/spec/tasks.mdの「セルと登録表」)。`host`は、この
+/// workerのタスクが新しいハンドルを作る操作を受け付けるworkerである。既にあるハンドルを引く操作は、ハンドルを
+/// 縛ったworkerが受け付ける (docs/spec/io.mdの「時計とdriver」)。
 #[derive(Clone, Copy)]
 pub struct Here<'a> {
     pub me: u32,
@@ -1441,8 +1441,8 @@ pub struct Registry {
     parts: Vec<Part>,
     /// シグナルの番号ごとの、待ち始めた順の待ち手。項はいつも生きていて、`wait == Some(Wait::Signal(その番号))` である。
     signal_waiters: [Vec<CellRef>; 2],
-    /// 届けたときに待つタスクのいなかったシグナルのビット。集める地点の後で run を止める
-    /// (docs/spec/vm.md の「タスクとスケジュール」)。
+    /// 届けたときに待つタスクのいなかったシグナルのビット。集める地点の後でrunを止める
+    /// (docs/spec/scheduler.mdの「シグナルと監視のスレッド」)。
     pub unheard: u32,
     /// OS のシグナルを待つタスクへ中継する run か。worker 0 が run の始めに1回だけ書く。見張りの語を書くのは集める
     /// worker のどれでもよいが、中継を決める監視のスレッドは worker 0 だけが持つので、ここに置く
@@ -1982,7 +1982,7 @@ impl Registry {
 
     /// 受け箱の`Place`が名指すタスクが、始まるのを待っているかを確かめる。置いたタスクは始まるまで放されないので、
     /// 始まるのを待っていないセルは内部の誤りである。受けたworker `me`は持ち主である。`start`が持ち主に送り、
-    /// 持ち主は変わらないためである (docs/spec/vm.mdの「タスクとスケジュール」)。
+    /// 持ち主は変わらないためである (docs/spec/tasks.mdの「`Async`のタスク」)。
     pub fn placed(&mut self, cell: CellRef, worker: u32, me: u32) -> Result<(), CellFault> {
         let task = self.task_mut(cell)?;
         if !matches!(task.phase, Phase::Placed) || task.worker != worker {
@@ -2198,8 +2198,8 @@ impl Registry {
         })
     }
 
-    /// タスク `me` が、継続 `k` で `ms` ミリ秒眠る。`now_ms` は切り上げて読んだ今の時刻である。0 以下は譲りにして
-    /// 輪に載せないので、VM は時計を読まず、次に集める地点までの遅れもない (docs/spec/tasks.md の「時間の待ち」)。
+    /// タスク`me`が、継続`k`で`ms`ミリ秒眠る。`now_ms`は切り上げて読んだ今の時刻である。0以下は譲りにして
+    /// 輪に載せないので、実行系は時計を読まず、次に集める地点までの遅れもない (docs/spec/tasks.mdの「時間の待ち」)。
     pub fn park_time(
         &mut self,
         now_ms: u64,
@@ -2764,7 +2764,7 @@ impl Registry {
     /// mailの項を1つ処理する。落ちたハンドルとシグナルの項はどのworkerが処理してもよく、取り消しの項は
     /// 持ち主の項だけを受け取る (`Mail::take`)。取り消しで待ちを外したタスクの起こしを`out`に、driverへの取り消しを
     /// `work`に、放したセルの値とIDを`discards`に積み、保留から下ろすシグナルのビットを返す。処理が新しい項をmailに積むことがある
-    /// (docs/spec/vm.mdの「タスクとスケジュール」)。
+    /// (docs/spec/tasks.mdの「セルと登録表」)。
     pub fn receive_mail(
         &mut self,
         here: &Here,
@@ -4616,7 +4616,7 @@ pub struct JobTaken {
 }
 
 impl JobTaken {
-    /// 箱を、仕事を受け付けた行が入れた型に戻す。仕事の誤りはそのまま返す。違う型はVMの誤りである。
+    /// 箱を、仕事を受け付けた行が入れた型に戻す。仕事の誤りはそのまま返す。違う型は実行系の誤りである。
     pub fn answer<T: 'static>(self) -> Result<io::Result<T>, CellFault> {
         match self.result {
             Ok(answer) => answer

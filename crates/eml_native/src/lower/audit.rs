@@ -33,7 +33,7 @@ pub(super) enum Audit {
     Code { expect: Expect },
     /// `load_box`の前。
     Boxed { float: bool },
-    /// 構築子を名指す文の欄のロードの前。`what` (`DATA_*`) は、食い違ったときのVMの文言を選ぶ。
+    /// 構築子を名指す文の欄のロードの前。`what` (`DATA_*`) は、食い違ったときの文言を選ぶ。
     Data { tag: u32, scanned: u32, what: i64 },
 }
 

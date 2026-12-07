@@ -17,7 +17,7 @@ eml の目的、言語の性格、確定した設計判断の一覧、文書全�
 - 副作用は `IO` エフェクトとして管理する。
 - 線形型と代数的エフェクトを持つ。
 - 構文は Haskell 流を基本にし、F# からいくつかの書き方を借りる。構文で迷ったときは Haskell の慣習に寄せる。
-- ネイティブコンパイルする。CraneliftのJITのコード生成器が、タスク、`par`、`blocking`のCの関数を含めてどのプログラムも`eml run --native`で動かす。ネイティブのコードにも検査モードがある。将来はAOTのコードも出す。VMは次に消し、REPLはその後でネイティブのコードで動かす ([ネイティブの実行系](spec/native.md)、[ネイティブ化の設計](future/native.md)、[ロードマップ](future/roadmap.md))。
+- ネイティブコンパイルする。CraneliftのJITのコード生成器が、タスク、`par`、`blocking`のCの関数を含めてどのプログラムも`eml run`で動かす。実行系はこの1つで、検査モードもネイティブのコードで動く。将来はAOTのコードも出す。REPLはまだなく、後でネイティブのコードで動かす ([ネイティブの実行系](spec/native.md)、[ネイティブ化の設計](future/native.md)、[ロードマップ](future/roadmap.md))。
 - rowan (Red-Green Tree) の上に、リッチな診断と LSP を整える。
 
 ## 確定した設計判断
@@ -47,7 +47,7 @@ eml の目的、言語の性格、確定した設計判断の一覧、文書全�
 | バイト列 | `Bytes` は `Unr` で意味の上で書き換わらないバイトの列である。`String` と同じ物体の形を持つ別の種類で、変換は中身を写すか、一意なら種類だけを書き換える。更新は、RC が 1 ならその場で書き換え、そうでなければ写す | [標準ライブラリ](spec/stdlib.md) の「`Bytes`」、[オブジェクトモデル](spec/object-model.md) の「バイト列と文字列」 |
 | ハンドル | 標準入出力のハンドル `Stdin`、`Stdout`、`Stderr` とファイルのハンドル `FileIn.FileIn`、`FileOut.FileOut` は `Lin` の型で、型ごとに1つのモジュールを持つ。文字列を読み書きする関数が短い名前を持ち、バイト列向けの関数は `_bytes` を足す。読む関数はハンドルを借りて結果を先に返し、書く関数はデータを借りてハンドルを返す。標準のストリームごとに、生きているハンドルは高々1つである。標準出力の書き込みの buffer は Host が持ち、`println` と共有する。`FileOut` は自分の buffer を持ち、閉じずに手放しても書き出す | [標準ライブラリ](spec/stdlib.md) の「ハンドル」 |
 | 配列 | `Array a` と `MutArray a` は Prelude の extern の型である。`Array` は意味の上で書き換わらず、Kind は要素に従う。`MutArray` は Kind が常に `Lin` で、線形に受け渡して使う。`UnboxedArray a` と `MutUnboxedArray a` も同じ形の型で、要素の型は `Float` と `Int` だけである。要素は箱に入らず、生の 8 バイトの語で並ぶ | [標準ライブラリ](spec/stdlib.md) の「`Std.Array`」「`Std.MutArray`」「`Std.UnboxedArray`」「`Std.MutUnboxedArray`」 |
-| 取り消しと時間 | `shield` に入ってからタスクが最初に開くスコープは境目で、外からの取り消しは境目で止まる。境目とその内側のスコープ自身の旗 (期限、子の失敗、`cancel_scope`) は `shield` の中でも届く。時間は今からの長さを `Int` のミリ秒で表す。時計は `eml run` と `eml repl` ではいつも本物で、ライブラリの既定は仮想である。仮想の時計とテストの driver はテストのハーネスが選ぶ。仮想の時計はすべてのタスクが待つときだけ進む | [標準ライブラリ](spec/stdlib.md) の「取り消し」「時間」、[I/O](spec/io.md) の「時計と driver」 |
+| 取り消しと時間 | `shield`に入ってからタスクが最初に開くスコープは境目で、外からの取り消しは境目で止まる。境目とその内側のスコープ自身の旗 (期限、子の失敗、`cancel_scope`) は`shield`の中でも届く。時間は今からの長さを`Int`のミリ秒で表す。時計は`eml run`ではいつも本物で、ライブラリの既定は仮想である。仮想の時計とテストのdriverはテストのハーネスが選ぶ。仮想の時計はすべてのタスクが待つときだけ進む | [標準ライブラリ](spec/stdlib.md)の「取り消し」「時間」、[I/O](spec/io.md)の「時計とdriver」 |
 | CPUの仕事 | `Async.compute f`は`f ()`を、子が1つの`par`と同じ仕事として動かし、呼んだタスクだけを継続として待たせる。待つ間、workerはほかのタスクを動かす。`f`のrowは`<Panic>`なので、`IO`と`Async`は起こせない。仕事の`Panic`は、呼んだタスクで起こし直す。取り消しは仕事が終わってから届く。`Panic`でない実行時エラーはrunを止める | [標準ライブラリ](spec/stdlib.md) の「`compute`」、[スケジューラ](spec/scheduler.md) の「`compute`の仕事」 |
 | タスクごとの上限 | `Async`のタスクの中で深さの上限を超えると、runを止めずに、そのタスクにIOの失敗`ResourceLimit`を起こす。`try_io`と`try_all`で捕まえられる。失敗は関数のエントリで起こし、継続の再開とhandlerの出入りのためにEPが作る補助の関数のエントリでは、次の関数まで延ばす。タスクの外の深さの上限と、メモリの上限はrunを止める | [標準ライブラリ](spec/stdlib.md)の「タスクの上限」、[ネイティブの実行系](spec/native.md)の「タスクの上限」 |
 | channel と共有の数 | `Std.Chan` の `Chan a` は登録表の添字を持つ `Unr` の即値で、Kind は `a` によらず `Unr` である。channel は `close` で放す資源で、閉じて空になった時点でその場で放し、閉じないままの channel は run の終わりに放す。受け手の決まらない値 (channel の品物とタスクの結果) は、値を預かる構造の論理的な worker ID を途中の持ち主にして移す。共有して書き換える数は `Std.Atomic.Counter` だけである | [標準ライブラリ](spec/stdlib.md) の「`Std.Chan`」「`Std.Atomic`」、[タスク](spec/tasks.md) の「channel」、[オブジェクトモデル](spec/object-model.md) の「論理的な worker ID」 |
@@ -56,7 +56,7 @@ eml の目的、言語の性格、確定した設計判断の一覧、文書全�
 | TLS | `Std.Tls`はクライアントだけを持つ。TLSの状態`Tls.Conn`はI/Oを持たない`Lin`の`Foreign`で、ソケットの読み書き、待ち、取り消し、期限は`Std.Net`のものを使い、`std/Tls.em`が両者の間でバイトを汲む。close_notifyのないEOFはIOの失敗にする。サーバーの証明書はOSの検証器で確かめ、OSの根に加えて渡したPEMのCAを信頼する。接続の設定とhandshakeはブロックする呼び出しのプールで動く | [標準ライブラリ](spec/stdlib.md) の「`Std.Tls`」 |
 | HTTP | `Std.Http` は `Net` と `Tls` の上に eml で書いた HTTP/1.1 のクライアントで、extern を持たない。要求ごとに `Connection: close` で接続を開いて閉じる。本文は `Transfer-Encoding`、`Content-Length`、EOF の順に区切り、1つの `Bytes` に読む。リダイレクトは回数の上限まで追い、https から http へは追わない | [標準ライブラリ](spec/stdlib.md) の「`Std.Http`」 |
 | GUI | `Std.Gui`は、OSのtoolkit (Qt 6、Windows App SDK 2のWinUI 3、AppKit) を1つの汎用の層で包み、3つに共通のウィジェットだけを持つ。配置は自動で置くTaffyのgridである。プログラムはhandler `Gui.run`の下で直接の形でUIを1回だけ組み、ハンドルを通してウィジェットを変え、`Gui.wait`でメッセージを取り出す。ネイティブのループはメインのworkerの1回の`Park::wait`の中で回る。toolkitはcfgのfeatureで切り替え、`Plugin`のtraitは持たない。Qtは動的にだけリンクする | [標準ライブラリ](spec/stdlib.md)の「`Std.Gui`」、[ネイティブの実行系](spec/native.md)の「GUIのPark」、[配布とGUIの前提](implementation/distribution.md) |
-| C の関数 | 利用者のモジュールに `extern "C"` で C の関数と不透明なハンドルの型を宣言する。型の対応は決まった表だけで、C の整数の幅は `Int as int` と書く。配列、`String`、`Bytes` は本体のポインタだけを渡し、`Lin` の引数は借りて結果の組で返す。`blocking` を付けた関数は、呼んだタスクだけを止めて driver のプールのスレッドで呼ぶ。ライブラリは `link on <os>` と `--link` で指定する。VM は、`eml_clink` が Cranelift で作る橋渡しの関数を通して呼ぶ | [宣言](spec/declarations.md) の「`extern "C"`」、[ネイティブの実行系](spec/native.md) の「C の関数の呼び出し」 |
+| Cの関数 | 利用者のモジュールに`extern "C"`でCの関数と不透明なハンドルの型を宣言する。型の対応は決まった表だけで、Cの整数の幅は`Int as int`と書く。配列、`String`、`Bytes`は本体のポインタだけを渡し、`Lin`の引数は借りて結果の組で返す。`blocking`を付けた関数は、呼んだタスクだけを止めてdriverのプールのスレッドで呼ぶ。ライブラリは`link on <os>`と`--link`で指定する。ネイティブのコードはCの関数を直に呼ぶ | [宣言](spec/declarations.md)の「`extern "C"`」、[ネイティブの実行系](spec/native.md)の「Cの関数の呼び出し」 |
 
 ### 構文
 
@@ -91,7 +91,7 @@ eml の目的、言語の性格、確定した設計判断の一覧、文書全�
 
 ### コンパイラと実行系
 
-処理系はバッチ型のパイプラインで、各段階を純粋な関数にし、後でクエリ化 (salsaなど) できるようにしてある。実行系は、型付きCore IR (前向きの辺だけを持つ基本ブロックの列で、エフェクトを明示する) をEPの後にLIR (RCとboxを明示し、エフェクトの命令を持たない) に写し、LIRをレジスタ型のバイトコードのVMで実行する。メモリはPerceus方式の参照カウントで管理し、`Lin`の値を2回消費することはない。VMはworkerごとにOSのスレッドとヒープを持ち、`par`の右の子を空いているworkerで動かす ([スケジューラ](spec/scheduler.md)の「`par`のforkとjoin」)。`Async`のタスクは`start`のときにworker 1..N-1を順に回して置き、終わるまでそこで動く ([タスク](spec/tasks.md)の「`Async`のタスク」)。`Machine`を持つスレッドの上のメインのworkerは、`Async.start_on_main`で始めたタスクを動かす ([スケジューラ](spec/scheduler.md)の「メインのworker」)。並列化は、VMとネイティブのランタイムの両方に入れ、複数のworkerがOSのスレッドの上でタスクを動かす。詳細は[コンパイラの構成](implementation/architecture.md)、[Core IR](spec/core-ir.md)、[LIR](spec/lir.md)、[VM](spec/vm.md)、[オブジェクトモデル](spec/object-model.md)、[マルチコア対応の設計](future/multicore.md)にある。
+処理系はバッチ型のパイプラインで、各段階を純粋な関数にし、後でクエリ化 (salsaなど) できるようにしてある。実行系は、型付きCore IR (前向きの辺だけを持つ基本ブロックの列で、エフェクトを明示する) をEPの後にLIR (RCとboxを明示し、エフェクトの命令を持たない) に写し、LIRをCraneliftで機械語にして実行する。メモリはPerceus方式の参照カウントで管理し、`Lin`の値を2回消費することはない。実行系はworkerごとにOSのスレッドとヒープを持ち、`par`の右の子を開いた仕事の一覧に載せ、空いているworkerがそれを取る ([スケジューラ](spec/scheduler.md)の「`par`のforkとjoin」)。`Async`のタスクは`start`のときにworker 1..N-1を順に回して置き、終わるまでそこで動く ([タスク](spec/tasks.md)の「`Async`のタスク」)。runを呼んだスレッドの上のメインのworkerは、`Async.start_on_main`で始めたタスクを動かす ([スケジューラ](spec/scheduler.md)の「メインのworker」)。複数のworkerがOSのスレッドの上でタスクを動かす。詳細は[コンパイラの構成](implementation/architecture.md)、[Core IR](spec/core-ir.md)、[LIR](spec/lir.md)、[ネイティブの実行系](spec/native.md)、[オブジェクトモデル](spec/object-model.md)、[マルチコア対応の設計](future/multicore.md)にある。
 
 | 領域 | 決定 | 詳細 |
 |---|---|---|
@@ -114,5 +114,5 @@ eml の目的、言語の性格、確定した設計判断の一覧、文書全�
 | レイアウト段 | lexer と parser の間で、仮想トークン `OPEN` / `SEP` / `CLOSE` (コードでは `LAYOUT_OPEN` / `LAYOUT_SEP` / `LAYOUT_CLOSE`) を挿入する段 |
 | Perceus | 参照カウントの`dup` / `decref` / `release`を静的に挿入する方式。reuse analysisも持つ ([LIR](spec/lir.md)の「reuse」)。読むだけの関数は引数を借りて受け取る ([LIR](spec/lir.md)の「借用の推論」) |
 | Core IR | 型付き HIR から変換する、前向きの辺だけを持つ基本ブロックの列の IR。すべての中間値に名前を付け、エフェクトの命令を明示する。RC と box は持たない |
-| LIR | EPの後のCore IRから写す、基本ブロックの列のIR。エフェクトの命令を持たず、box、RCの命令、末尾呼び出しを明示する。VMとネイティブのコード生成器の入力である |
-| worker | タスクを動かすOSのスレッド1つ。自分の`Ctx`とヒープを持ち、スケジューラの下で仕事を取る。分かれたrunでは、`Machine`を持つスレッドの上のメインのworkerが、固定したタスクだけを動かすworkerとして1つ加わる。[マルチコア対応の設計](future/multicore.md)の「スレッドとworker」にある |
+| LIR | EPの後のCore IRから写す、基本ブロックの列のIR。エフェクトの命令を持たず、box、RCの命令、末尾呼び出しを明示する。ネイティブのコード生成器の入力である |
+| worker | タスクを動かすOSのスレッド1つ。自分の`Ctx`とヒープを持ち、スケジューラの下で仕事を取る。分かれたrunでは、runを呼んだスレッドの上のメインのworkerが、固定したタスクだけを動かすworkerとして1つ加わる。[マルチコア対応の設計](future/multicore.md)の「スレッドとworker」にある |

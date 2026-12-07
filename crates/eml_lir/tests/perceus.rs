@@ -23,7 +23,7 @@ fn perceus_text(text: &str) -> String {
 
 #[test]
 fn live_in_holds_every_variable_used_later() {
-    // RC の対象でない変数も入る。VM のスロットの割り当てが使うためである。jump の引数と case のフィールドは行き先のエントリで生きている
+    // RCの対象でない変数も入る。jumpの引数とcaseのフィールドは行き先のエントリで生きている
     let program = parse(
         "\
 layout Prelude.Bool { False, True }

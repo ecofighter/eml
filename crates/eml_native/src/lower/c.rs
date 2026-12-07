@@ -259,7 +259,7 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
         self.b.ins().brif(out, cold, &[], hot, &[]);
         self.b.switch_to_block(cold);
         let name = self.datum_word(Datum::String(name.to_string()), types::I64);
-        // 引数はVMと同じく、引数のない関数のUnitの引数も含めて1から数える
+        // 引数は、引数のない関数のUnitの引数も含めて1から数える
         let arg = self.b.ins().iconst(types::I64, k as i64 + 1);
         let code = self.b.ins().iconst(types::I64, int.code());
         self.call_entry("eml_x_c_narrow", &[name, arg, code, v]);

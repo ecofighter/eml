@@ -31,9 +31,9 @@ pub data Ordering =
   | GT
   deriving (Eq, Ord, Show)
 
--- 組み込みの `IO`。下の extern の関数がこのエフェクトを起こし、handler を通らずにその場で実行する。操作の
--- `io_failed` は Prelude の外から見えず、`try_io` だけが handle する。IO の失敗は、VM がこの操作の節を呼んで
--- `try_io` まで中断する (docs/spec/effects.md の「組み込みの `IO`」)
+-- 組み込みの`IO`。下のexternの関数がこのエフェクトを起こし、handlerを通らずにその場で実行する。操作の
+-- `io_failed`はPreludeの外から見えず、`try_io`だけがhandleする。IOの失敗は、実行系がこの操作の節を呼んで
+-- `try_io`まで中断する (docs/spec/effects.mdの「組み込みの`IO`」)
 pub extern effect IO where
   never io_failed : IOErrorKind -> String -> a
 pub extern println : String -> <IO> Unit
@@ -201,7 +201,7 @@ pub data Either a b =
   | Right b
   deriving (Eq, Ord, Show)
 
--- `try_io` が捕まえる IO の失敗の種類。VM は宣言の順のタグで渡す (docs/spec/stdlib.md の「`try_io`」)
+-- `try_io`が捕まえるIOの失敗の種類。実行系は宣言の順のタグで渡す (docs/spec/stdlib.mdの「`try_io`」)
 pub data IOErrorKind =
   | NotFound
   | PermissionDenied

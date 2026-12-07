@@ -900,8 +900,8 @@ fn the_ordering_tags_match_the_prelude_declaration() {
     );
 }
 
-/// VM は `try_io` の `io_failed` の節に `IOErrorKind` のタグを渡す。そのタグが Prelude の宣言の順と一致することを
-/// 確かめる (docs/spec/stdlib.md の「`try_io`」)。
+/// 実行系は`try_io`の`io_failed`の節に`IOErrorKind`のタグを渡す。そのタグがPreludeの宣言の順と一致することを
+/// 確かめる (docs/spec/stdlib.mdの「`try_io`」)。
 #[test]
 fn the_io_error_kind_tags_match_the_prelude_declaration() {
     let lowered = eml_test_support::lower("");

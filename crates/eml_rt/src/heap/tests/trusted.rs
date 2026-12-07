@@ -795,7 +795,7 @@ fn lent_room_is_written_and_committed<M: Mode>() {
     assert_eq!(mortal(&mut heap), 0);
 }
 
-/// `bytes_lend` で貸した後、外から書く前に、ほかの物体を確保して解放する (VM が完了を待つ間にほかのタスクを
+/// `bytes_lend`で貸した後、外から書く前に、ほかの物体を確保して解放する (実行系が完了を待つ間にほかのタスクを
 /// 流す形)。貸した位置に書いて確定し、貸した物体とほかの物体をどちらも読み戻す。
 fn lent_room_outlives_other_allocations<M: Mode>() {
     let mut heap = Heap::<M>::new();
@@ -1449,7 +1449,7 @@ fn recovery_copies_from_another_heaps_pages<M: Mode>() {
         ctx.heap_mut().transfer_back(top, child).unwrap();
         ctx.root_set(0, top).unwrap();
         ctx.root_set(1, s).unwrap();
-        // VM は回復の前にすべてのヒープの解放を取り込み、回復の後にほかのヒープを落とす
+        // 実行系は回復の前にすべてのヒープの解放を取り込み、回復の後にほかのヒープを落とす
         b.reclaim();
         ctx.recover().unwrap();
     }
@@ -2706,9 +2706,9 @@ unsafe extern "C" fn c_copy(p: *const u8, n: usize, out: *mut u8) {
 /// 大きい物体のページの末尾で終わる要素の数。ペイロードは要素の数の語とあわせて `LARGE_BODY` の中身と同じ語数になる
 const LARGE_ELEMENTS: usize = LARGE_BODY / 8;
 
-/// C が `unboxed_ptr_mut` の位置から書いた要素を、ヒープの操作が読む。小さい物体と、大きい物体のページの末尾まで
-/// 書く物体で通す。VM が C の関数の引数を組むときと同じく、位置は `&Heap` から借り、その共有の参照を生かしたまま
-/// 書く。書き込みの来歴が `Heap` への参照でなくページの確保から来ることを、2つの借用の規則で確かめるためである。
+/// Cが`unboxed_ptr_mut`の位置から書いた要素を、ヒープの操作が読む。小さい物体と、大きい物体のページの末尾まで
+/// 書く物体で通す。実行系がCの関数の引数を組むときと同じく、位置は`&Heap`から借り、その共有の参照を生かしたまま
+/// 書く。書き込みの来歴が`Heap`への参照でなくページの確保から来ることを、2つの借用の規則で確かめるためである。
 fn c_writes_through_unboxed_ptr_mut_and_the_heap_reads_it<M: Mode>() {
     let mut heap = Heap::<M>::new();
     for n in [1, 3, LARGE_ELEMENTS] {

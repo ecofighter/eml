@@ -287,7 +287,7 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
 
     /// 着地の印`marker`を持つ地点の冷たいブロック。`target`を印と比べ、等しければ中断はここで終わるので、
     /// `eml_nrt_landed`が返すダミーを持って熱いブロックへ戻る。そうでなければ、中断が外すhandlerの状態を取り出して
-    /// 手放してから、地点の後始末へ進む。VMと同じ順である (docs/spec/native.mdの「巻き戻しの地点」)。
+    /// 手放してから、地点の後始末へ進む (docs/spec/native.mdの「巻き戻しの地点」)。
     fn fill_landing(&mut self, cold: Block, hot: Block, marker: VarId, point: &Point) {
         self.b.switch_to_block(cold);
         let target = mem::yield_target(&mut self.b, self.ctx);
@@ -323,7 +323,7 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
         self.release_point(point);
     }
 
-    /// `never`の節の末尾の位置の呼び出しの後始末。VMはこのフレームを節のフレームで置き換えてあるので、中断はこれを
+    /// `never`の節の末尾の位置の呼び出しの後始末。末尾の呼び出しはこのフレームを節のフレームで置き換えてあるので、中断はこれを
     /// 外さず、`unwound_frames`にも数えない。
     pub(super) fn fill_tail_cleanup(&mut self, block: Block) {
         self.b.switch_to_block(block);

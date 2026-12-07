@@ -1,6 +1,6 @@
-//! `Std.Net`の19の行 (docs/spec/native.mdの「タスク」)。どの行の振る舞いも、VMの`Async`の命令の腕と同じである
-//! (docs/spec/tasks.mdの「操作の記録」)。読み、1行の読み、書き、記録を読む行と消費する行は、VMが`Std.Stream`の行と
-//! 1つの腕で動かすのと同じく、`Std.Stream`の行の本体を呼ぶ。新しいハンドルを作る受け付けは、`Std.Stream`の行と
+//! `Std.Net`の19の行 (docs/spec/native.mdの「タスク」、
+//! docs/spec/tasks.mdの「操作の記録」)。読み、1行の読み、書き、記録を読む行と消費する行は、
+//! `Std.Stream`の行の本体を呼ぶ。新しいハンドルを作る受け付けは、`Std.Stream`の行と
 //! 同じく、driverの借用と`Here`を`cells`の受け付けの関数にだけ渡す。
 #![allow(unsafe_code)]
 

@@ -1903,7 +1903,7 @@ impl Args {
         }
     }
 
-    /// 文字列の引数の参照を1つ作る。定数は VM の `const` と同じく不死の物体にする
+    /// 文字列の引数の参照を1つ作る。定数は読み込み時の値と同じく不死の物体にする
     unsafe fn string<M: Mode>(&mut self, ctx: &mut crate::Ctx<M>, arg: &Arg, root: &Path) -> Word {
         unsafe {
             match arg {

@@ -51,7 +51,7 @@ mod stands {
         })
     }
 
-    /// テストのdriverのrunでは、`ExecSpawnRaw`はdriverに触れずに、VMと同じ文言の種類`NotAvailable`のIOの失敗を
+    /// テストのdriverのrunでは、`ExecSpawnRaw`はdriverに触れずに、種類`NotAvailable`のIOの失敗を
     /// 起こす。読んだ3つの文字列は手放し、runの終わりのcensusが漏れのないことを確かめる。
     #[test]
     fn a_child_is_refused_on_the_test_driver() {

@@ -1,12 +1,8 @@
-//! `eml_vm`の`ffi_abandon`のテストを、ネイティブのコードで流す。静止の予算を過ぎても戻らない
-//! `blocking`の呼び出しを見捨てるrunである (docs/spec/io.mdの「時計と driver」、docs/spec/native.mdの「Cの関数の呼び出し」)。
-//! runはほかと同じく終わり、仕事は貸されたものをCが戻るまで持つ。テストは元と同じ名前と期待する値を持つ。VMの
-//! `Machine`には`on_run_thread`のスレッドの`NativeMachine`が、`eml_vm::execute`には同じ引数を取る`execute`が
-//! 当たる。VMの`Machine::close`の漏れの検査には、成功した検査モードのrunの終わりの検査が当たる。止まりか`exit`で終わる
-//! ネイティブのrunは、その検査をせずにヒープを落とし、そうしたrunの後のVMの検査は、回復が作ったヒープだけを見る。
-//! そのため、`exit`か割り込みで終わるテストは、閉じたときの検査を持たない (docs/spec/native.mdの「実行の始めと
-//! 終わり」)。`a_handle_returned_by_an_abandoned_call_is_destroyed_after_it_returns`はVMの同じ名前のテストと対になり、
-//! 最後の2つのテストは元を持たない。JITしたコードを動かすので、Miriでは流さない。
+//! 静止の予算を過ぎても戻らない`blocking`の呼び出しを見捨てるrunのテスト (docs/spec/io.mdの「時計とdriver」、
+//! docs/spec/native.mdの「Cの関数の呼び出し」)。runはほかと同じく終わり、仕事は貸されたものをCが戻るまで持つ。マシンは
+//! `on_run_thread`のスレッドの`NativeMachine`である。漏れは、成功した検査モードのrunの終わりの検査が確かめる。止まりか
+//! `exit`で終わるrunは、その検査をせずにヒープを落とすので、`exit`か割り込みで終わるテストは漏れを確かめない
+//! (docs/spec/native.mdの「実行の始めと終わり」)。JITしたコードを動かすので、Miriでは流さない。
 //!
 //! タスクは`gate_open`で合図の鍵を開けてから、開かない鍵を`gate_wait`で待つ。2つの呼び出しの間に安全点はないので、
 //! 合図を受けてからrunを終わらせても、その前に仕事はもう出ている。

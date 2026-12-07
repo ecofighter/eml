@@ -1,4 +1,4 @@
-//! タスクの行のエントリ (docs/spec/native.mdの「タスク」)。VMはタスクの行を`Async`の命令で動かすので、
+//! タスクの行のエントリ (docs/spec/native.mdの「タスク」)。タスクの行はスケジューラに触れるので、
 //! `eml_rows`の一覧`extern_rows!`はその本体を持たない。ネイティブのエントリは、ここの`task_rows!`で書く。
 #![allow(unsafe_code)]
 
@@ -25,14 +25,14 @@ pub(crate) struct TaskCx<'a, M: Mode> {
     /// 印`[spends]`の行で、エントリが本体の前に呼んだ`WorkerCore::spend`の答え。ほかの行では偽である。stdが譲りに
     /// 変える答えを持つ行は、この答えが真のときにも同じ答えを返す (docs/spec/native.mdの「タスク」)。
     pub(crate) spent: bool,
-    /// runのdriverの出どころ。`ExecSpawnRaw`は、VMと同じく、テストのdriverではdriverに触れる前に断る
+    /// runのdriverの出どころ。`ExecSpawnRaw`は、テストのdriverではdriverに触れる前に断る
     /// (docs/spec/stdlib.mdの「`Std.Exec`」)。
     pub(crate) drivers: DriverKind,
 }
 
 impl<M: Mode> TaskCx<'_, M> {
-    /// 動いているタスクのセル。タスクの項の外で呼ぶと内部の誤りである。VMと同じく、根の項と仕事の項は`Async`の
-    /// 操作をしない (docs/spec/tasks.mdの「`Async` のタスク」)。
+    /// 動いているタスクのセル。タスクの項の外で呼ぶと内部の誤りである。根の項と仕事の項は`Async`の
+    /// 操作をしない (docs/spec/tasks.mdの「`Async`のタスク」)。
     pub(crate) fn cell(&self) -> Result<CellRef, Aside> {
         match self.cur.kind {
             Running::Task(cell) => Ok(cell),
@@ -43,7 +43,7 @@ impl<M: Mode> TaskCx<'_, M> {
     }
 }
 
-/// driverの誤りの種類を`IOErrorKind`のタグにする。VMの腕と同じく、最初の5つの種類のうちI/Oの4つだけを出す
+/// driverの誤りの種類を`IOErrorKind`のタグにする。最初の5つの種類のうちI/Oの4つだけを出す
 /// (docs/spec/stdlib.mdの「`Std.Net`」)。
 pub(crate) fn io_kind(e: &std::io::Error) -> i64 {
     use eml_rt::externs::{IO_NOT_AVAILABLE, IO_NOT_FOUND, IO_OTHER, IO_PERMISSION_DENIED};

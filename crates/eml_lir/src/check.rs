@@ -975,8 +975,8 @@ impl<'a> Context<'a> {
         }
     }
 
-    /// `par` の組の構築子は、`tobj` のフィールドをちょうど2つ持つ。VM は子の一様な結果を2つ並べて組を作るためである
-    /// (docs/spec/lir.md の「verifier」)。
+    /// `par`の組の構築子は、`tobj`のフィールドをちょうど2つ持つ。実行系は子の一様な結果を2つ並べて組を作るためである
+    /// (docs/spec/lir.mdの「verifier」)。
     pub fn check_par_pair(&self, pair: Ctor) -> Result<(), String> {
         let (layout, _, constructor) = self.ctor(pair, "the pair of a par")?;
         if constructor.fields != [Repr::TObj, Repr::TObj] {

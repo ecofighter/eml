@@ -630,8 +630,8 @@ impl Converter<'_> {
                     OpRet::Never => None,
                 }
             }
-            // 子は `apply` と同じく一様な関数値で、組は VM が作る箱なので `obj` である。構造体の束縛は受け直しの
-            // `unbox` が取り出す
+            // 子は`apply`と同じく一様な関数値で、組は実行系が作る箱なので`obj`である。構造体の束縛は受け直しの
+            // `unbox`が取り出す
             Call::Par { left, right, .. } => {
                 *left = self.convert(*left, Repr::TObj, out);
                 *right = self.convert(*right, Repr::TObj, out);

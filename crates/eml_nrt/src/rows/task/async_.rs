@@ -1,5 +1,5 @@
-//! `Std.Async`の行のうち、ランタイムのエントリを持つ行 (docs/spec/native.mdの「タスク」)。どの行の振る舞いも、VMの
-//! `Async`の命令の腕と同じである (docs/spec/tasks.mdの「`Async` のタスク」)。ただし、`AsyncRootStart`は`main`を待たせず、
+//! `Std.Async`の行のうち、ランタイムのエントリを持つ行 (docs/spec/native.mdの「タスク」)。振る舞いは
+//! docs/spec/tasks.mdの「`Async`のタスク」にある。`AsyncRootStart`は`main`を待たせず、
 //! `AsyncOpReady`は`FAST_YIELD`の後に集めず、`AsyncSpendBudget`は項の予算が切れたときにも真を答える。
 //! 待つ行は、`cells`が返した再開の仕事を`WorkerCore::schedule`で積んで戻る。タスクの項は、行が戻った後に生成した
 //! コードが戻ることで終わる。
@@ -304,7 +304,7 @@ task_rows! {
         Ok(())
     }
 
-    /// 速い道。token `token`の操作を待たずに続けてよいかを答える。`FAST_YIELD`は、VMとは違い、OSを見ずにそのまま返す。
+    /// 速い道。token `token`の操作を待たずに続けてよいかを答える。`FAST_YIELD`は、OSを見ずにそのまま返す。
     /// stdの包みはそれを受けて譲る (docs/spec/native.mdの「タスク」)。
     [spends] fn AsyncOpReady(cx, token: int, ms: int) -> int {
         let me = cx.cell()?;
@@ -349,10 +349,10 @@ task_rows! {
     }
 
     /// スコープ`s`に閉包`g`のタスクを置き、ハンドルを返す。持ち主の決め方は`AsyncStartRaw`と同じである。スコープが
-    /// 閉じているか離れたものなら、VMと同じく、閉包を呼ばずに手放してからpanic `the scope is closed`を起こす
-    /// (docs/spec/tasks.mdの「`Async` のタスク」)。
+    /// 閉じているか離れたものなら、閉包を呼ばずに手放してからpanic `the scope is closed`を起こす
+    /// (docs/spec/tasks.mdの「`Async`のタスク」)。
     [spends] fn AsyncStartInRaw(cx, s: int, g: tobj) -> obj {
-        // VMと同じく、タスクの外では内部の誤りである。今のタスクの固定を引き継ぐ
+        // タスクの外では内部の誤りである。今のタスクの固定を引き継ぐ
         let cell = cx.cell()?;
         let pinned = cx.core.shared().lock().pinned(cell)?;
         let owner = cx.core.next_owner(pinned);
@@ -418,7 +418,7 @@ task_rows! {
             .fail_scope(&here, s, Outcome::Panic(message))?)
     }
 
-    /// 取り消しの地点が投げるかを答える。VMと同じく、タスクの外では偽である (`Registry::cancel_point`)。
+    /// 取り消しの地点が投げるかを答える。タスクの外では偽である (`Registry::cancel_point`)。
     [spends] fn AsyncCancelPoint(cx, _u: unit) -> enum {
         let me = match cx.cur.kind {
             Running::Task(cell) => Some(cell),
@@ -431,7 +431,7 @@ task_rows! {
     /// ときに真である。stdの`check_cancelled`は、真の答えで譲る (docs/spec/native.mdの「タスク」)。
     [spends] fn AsyncSpendBudget(cx, _u: unit) -> enum {
         let me = cx.cell()?;
-        // タスクの予算は項の予算によらず使うので、それが切れる位置はVMと同じである
+        // タスクの予算は項の予算によらず使うので、それが切れる位置はプログラムで決まる
         let spent = cx.core.shared().lock().spend_budget(me, 1)?;
         Ok(i64::from(spent || cx.spent))
     }
@@ -492,9 +492,9 @@ task_rows! {
     }
 }
 
-/// 今のタスクが、token `j`の終わった仕事のセルを放し、終わりの語を今のIDの局所の値にして返す。VMの`take_job`と
-/// `drop_job`の腕と同じ順で、登録表のlockを放してから移し戻し、仕事のIDを退かせる (docs/spec/scheduler.mdの「`compute` の仕事」、
-/// docs/spec/object-model.mdの「論理的な worker ID」)。
+/// 今のタスクが、token `j`の終わった仕事のセルを放し、終わりの語を今のIDの局所の値にして返す。
+/// 登録表のlockを放してから移し戻し、仕事のIDを退かせる (docs/spec/scheduler.mdの「`compute`の仕事」、
+/// docs/spec/object-model.mdの「論理的なworker ID」)。
 ///
 /// # Safety
 /// `TaskCx`の約束。

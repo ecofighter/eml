@@ -15,13 +15,13 @@ eml run --link openblas=/opt/lib/libopenblas.so solve.em
 ./wc.em -l input.txt            # 1行目が #!/usr/bin/env eml で、実行できるファイル
 ```
 
-- 最初の引数が `-` で始まらず、サブコマンドの名前 (`check`、`run`、`repl`、`help`) でもなければ、`run` として扱う。`run` という名前のファイルを動かすときは `eml run run` と書く。`-` で始まる最初の引数はフラグとして読むので、`eml --verison` は使い方の誤り (終了コード 2) である
+- 最初の引数が`-`で始まらず、サブコマンドの名前 (`check`、`run`、`help`) でもなければ、`run`として扱う。`run`という名前のファイルを動かすときは`eml run run`と書く。`-`で始まる最初の引数はフラグとして読むので、`eml --verison`は使い方の誤り (終了コード2) である
 - `run`の後のファイルは、値を取るフラグの値でない、`-`で始まらない最初の引数である。値を取るフラグ (`--workers`、`--link`、`--gui`) と同じ引数は、次の引数を値として取る。そのほかの`-`で始まる引数 (`--debug-heap`、`--stats`、`--workers=4`) は、その引数だけでフラグになる。値を取るフラグはclapの`run`の定義から読む
 - ファイルより後ろの引数は、`-`で始まるものも含めてそのままスクリプトに渡す。`--debug-heap`、`--stats`、`--workers`、`--link`、`--gui`はファイルより前にだけ書ける。`eml run main.em --workers 4`は、スクリプトに`--workers`と`4`を渡す
-- `eml run`は、タスクを切り替える方針をいつも`Normal`にする。タスクは`Async`の操作でだけ切り替わる ([VM](vm.md)の「タスクとスケジュール」)
-- `--workers <N>`は、`par`の右の子と`Async`のタスクと`compute`の仕事を走らせるworkerのスレッドの数 (worker 0を含む) を選ぶ ([VM](vm.md)の「タスクとスケジュール」)。`N`は1以上1024以下の整数である。runはworkerごとに止める語と欄を確保するので、上限を置いて、大きすぎる数を確保の失敗でなく使い方の誤りにする。`--workers`がなければ環境変数`EML_WORKERS`を同じ規則で読み、それもなければ`available_parallelism()`の値にする (読めなければ1、1024を超えれば1024)。0と1024を超える数と数でない値は、フラグでも`EML_WORKERS`でも使い方の誤り (終了コード2) で、2回書いた`--workers`も同じである。`run`だけが持ち、`repl`と`check`は持たない。`repl`は常に1である ([REPLの端末](repl.md)の「コマンドライン」)。ライブラリの`Limits::default()`と`eml_cli::default_limits()`も1で、UIテストは1で走らせる。`par/`と`async/`のUIテストは2と8でも走らせる ([テスト戦略](../implementation/testing.md)の「workerとseed」)
-- `--gui <native|stub>`は、`Std.Gui`がウィンドウを開くbackendを選ぶ ([ネイティブの実行系](native.md)の「GUIのPark」)。`native`はOSのtoolkitで、`stub`は何も開かず、表示したウィンドウごとに閉じる要求を1回送るので、プログラムはウィンドウを待たずに終わりまで動く。`--gui`がなければ環境変数`EML_GUI`を同じ規則で読み、それもなければ`native`にする。ほかの値は、フラグでも`EML_GUI`でも使い方の誤り (`` `{値}` is not a GUI backend (native or stub) ``、終了コード2) で、`EML_GUI`の誤りは`EML_GUI: `を前に付ける。`run`だけが持ち、`repl`と`check`は持たない。`repl`にはGUIの`Park`がないので、`Gui.run`は`NotAvailable`で失敗する (下の「`Std.Gui`」)
-- `--link KEY=VALUE` は、`link` の item に KEY と書いたライブラリの代わりに、VALUE を開く ([ネイティブの実行系](native.md) の「ライブラリと記号」)。何回でも書け、`run` と `repl` が持つ。同じ KEY を2回以上書くと、後に書いたものが効く。`check` はライブラリを開かないので持たない。KEY は `link` の item に書いた文字列そのもので、VALUE は `link` の item の名前と同じ規則で飾る。最初の `=` で KEY と VALUE に分け、`=` のない値と、KEY か VALUE が空の値は使い方の誤り (`` `{text}` is not KEY=VALUE ``、終了コード 2) である。`run` は、読み込んだどのモジュールの `link` の item にも合わない KEY を、`link error: --link names no library "{key}"` で断る (終了コード 1。[ネイティブの実行系](native.md) の「`--link`」)。`repl` は断らない ([REPL の端末](repl.md) の「C の関数」)
+- `eml run`は、タスクを切り替える方針をいつも`Normal`にする。タスクは`Async`の操作でだけ切り替わる ([スケジューラ](scheduler.md)の「操作の予算」)
+- `--workers <N>`は、`par`の右の子と`Async`のタスクと`compute`の仕事を走らせるworkerのスレッドの数 (worker 0を含む) を選ぶ ([スケジューラ](scheduler.md)の「runの手順」)。`N`は1以上1024以下の整数である。runはworkerごとに止める語と欄を確保するので、上限を置いて、大きすぎる数を確保の失敗でなく使い方の誤りにする。`--workers`がなければ環境変数`EML_WORKERS`を同じ規則で読み、それもなければ`available_parallelism()`の値にする (読めなければ1、1024を超えれば1024)。0と1024を超える数と数でない値は、フラグでも`EML_WORKERS`でも使い方の誤り (終了コード2) で、2回書いた`--workers`も同じである。`run`だけが持ち、`check`は持たない。`eml repl`が戻ったときは、`repl`は持たず、常に1である ([REPLの端末](repl.md)の「コマンドライン」)。ライブラリの`Limits::default()`と`eml_cli::default_limits()`も1で、UIテストは1で走らせる。`par/`と`async/`のUIテストは2と8でも走らせる ([テスト戦略](../implementation/testing.md)の「workerとseed」)
+- `--gui <native|stub>`は、`Std.Gui`がウィンドウを開くbackendを選ぶ ([ネイティブの実行系](native.md)の「GUIのPark」)。`native`はOSのtoolkitで、`stub`は何も開かず、表示したウィンドウごとに閉じる要求を1回送るので、プログラムはウィンドウを待たずに終わりまで動く。`--gui`がなければ環境変数`EML_GUI`を同じ規則で読み、それもなければ`native`にする。ほかの値は、フラグでも`EML_GUI`でも使い方の誤り (`` `{値}` is not a GUI backend (native or stub) ``、終了コード2) で、`EML_GUI`の誤りは`EML_GUI: `を前に付ける。`run`だけが持ち、`check`は持たない。`eml repl`が戻ったときは、`repl`は持たず、GUIの`Park`がないので、`Gui.run`は`NotAvailable`で失敗する (下の「`Std.Gui`」)
+- `--link KEY=VALUE`は、`link`のitemにKEYと書いたライブラリの代わりに、VALUEを開く ([ネイティブの実行系](native.md)の「ライブラリと記号」)。何回でも書け、`run`が持つ。同じKEYを2回以上書くと、後に書いたものが効く。`check`はライブラリを開かないので持たない。KEYは`link`のitemに書いた文字列そのもので、VALUEは`link`のitemの名前と同じ規則で飾る。最初の`=`でKEYとVALUEに分け、`=`のない値と、KEYかVALUEが空の値は使い方の誤り (`` `{text}` is not KEY=VALUE ``、終了コード2) である。`run`は、読み込んだどのモジュールの`link`のitemにも合わないKEYを、`link error: --link names no library "{key}"`で断る (終了コード1。[ネイティブの実行系](native.md)の「`--link`」)。`eml repl`は今はないが、戻ったときは`--link`を持ち、合わないKEYを断らない ([REPL の端末](repl.md)の「Cの関数」)
 - `Env.args ()` は、ファイルより後ろの引数を返す。`eml` とスクリプトのパスは含めない
 - shebang は `#!/usr/bin/env eml` と書く。Linux の `env` は `#!` の行の残りを1つの引数として渡すので、`#!/usr/bin/env eml run` は動かない
 - ファイルの相対パスと子のプロセスの作業ディレクトリは、プロセスの今のディレクトリである
@@ -126,7 +126,7 @@ try_panic action =
 - `try_panic` は、IO の失敗、`exit`、書き出しの失敗、割り込み、確保量と深さの上限、検査モードのヒープの誤りを捕まえない。`try_io` も `Panic` を捕まえない
 - `try_panic` で捕まえなかった `Panic` は、実行時エラーになる (下の「実行時エラー」)。`panic message` は `panicked: message` の文言に位置を付けて表示する
 
-`Panic` を起こすのは、`panic` と、次の誤りを返す組み込みの関数である。VM は、`Pure` でない行の誤りのうち `Fault::panics` が真のものを `Panic` に届ける。`Pure` の行は巻き戻しの地点を持たないので届けない ([VM](vm.md) の「`IO` と `Panic` への中断」)。`message` は、[LIR](lir.md) の「実行時エラー」の文言と1文字も違わない。
+`Panic`を起こすのは、`panic`と、次の誤りを返す組み込みの関数である。実行系は、`Pure`でない行の誤りのうち`Fault::panics`が真のものを`Panic`に届ける。`Pure`の行は巻き戻しの地点を持たないので届けない ([ネイティブの実行系](native.md)の「externの失敗」)。`message`は、[LIR](lir.md)の「実行時エラー」の文言と1文字も違わない。
 
 | `Fault` | 起こす関数 |
 |---|---|
@@ -204,7 +204,7 @@ pub while : (Unit -> <e> Bool) -> (Unit -> <e> Unit) -> <e> Unit
 - `sort` は `sort_by compare` である。`sort_by cmp xs` は安定な並べ替えで、`cmp x y` が `GT` のときだけ `y` を `x` より先に置くので、等しい要素は元の順に残る。下からのマージソートで、どのループも末尾再帰であり、長さを数えないので `Panic` を起こさない
 - `sort_by` が比較の関数を呼ぶ順と回数は決めない。エフェクトのある比較の関数も渡せるが、そのエフェクトの起きる順は決まらない。`Array` には並べ替えを置かない
 - `drop` は置かない。線形の値を捨てる `drop` と名前が重なるためである
-- どの関数も末尾再帰で書き、逆順に積んで最後に `reverse` する。長いリストでも VM の深さの上限に当たらないようにするためである
+- どの関数も末尾再帰で書き、逆順に積んで最後に`reverse`する。長いリストでもスタックの上限に当たらないようにするためである
 
 ## `String`
 
@@ -443,7 +443,7 @@ pub while : (Unit -> <e> Bool) -> (Unit -> <e> Unit) -> <e> Unit
 型 `UnboxedArray a` と `MutUnboxedArray a` は Prelude の extern の型で、関数は `Std.UnboxedArray` と `Std.MutUnboxedArray` に置く。`Std.Array` と同じく、モジュールで修飾して使う (`UnboxedArray.length a`)。
 
 - 要素は生の 8 バイトの語で並び、`Float` の要素も箱に入らない。物体の形は [オブジェクトモデル](object-model.md) の「配列」にある
-- 値の位置に要素の型が現れる関数は、クラス `MutUnboxed a => Unboxed a` のメソッドである。instance は `Float` と `Int` だけで、ほかの型の instance は意味を持たない。どちらの instance のメソッドも extern の行に結んであり、要素の Repr はそれぞれ `float` と `int` になる。2つの行は実行時の同じ操作を使う ([VM](vm.md) の「基本操作と extern」)。`MutUnboxed` は `Std.MutUnboxedArray` のクラスで、`Std.UnboxedArray` が import する
+- 値の位置に要素の型が現れる関数は、クラス`MutUnboxed a => Unboxed a`のメソッドである。instanceは`Float`と`Int`だけで、ほかの型のinstanceは意味を持たない。どちらのinstanceのメソッドもexternの行に結んであり、要素のReprはそれぞれ`float`と`int`になる。2つの行は実行時の同じ操作を使う ([ネイティブの実行系](native.md)の「行の下ろし方」)。`MutUnboxed`は`Std.MutUnboxedArray`のクラスで、`Std.UnboxedArray`がimportする
 - 型を `Float` 用と `Int` 用の4つに分けず、多相な2つの型にクラスを掛けて extern の行に結ぶのは、4つに分けると、配列を扱う std の関数がどれも型ごとに2つずつ要り、`Float` と `Int` のどちらにも使える関数を書けなくなるためである。instance ごとに行を持つので、`Float` と `Int` は実行時の同じ操作を使いながら、要素の Repr だけを分けられる。そのため、新しい Repr は要らない
 - クラスを Prelude に置かず、それぞれのモジュールに置くのは、`get`、`set`、`make`、`write` が修飾なしの名前としてどこからも見えるのを避けるためである
 - `length`、`thaw`、`concat`は要素の値を扱わないので、ふつうの多相なexternである
@@ -990,14 +990,14 @@ main () =
 | `for_mut` | `(Int -> a -> <Panic> a) -> MutArray a -> <Panic> MutArray a` | eml |
 | `for_mut_unboxed` | `Unboxed a => (Int -> a -> <Panic> a) -> MutUnboxedArray a -> <Panic> MutUnboxedArray a` | eml |
 
-- `par f g` は、`f ()` と `g ()` を2つの子として動かし、両方が終わるのを待って結果の組を返す。VM は、空いている worker があれば右の子をその worker で動かし、なければ2つの子を同じ worker の上で切り替えて動かす ([スケジューラ](scheduler.md) の「`par` の fork と join」)。`par` の意味は [マルチコア対応の設計](../future/multicore.md) の「`par` の意味」にある
+- `par f g`は、`f ()`と`g ()`を2つの子として動かし、両方が終わるのを待って結果の組を返す。右の子は自分のworkerの開いた一覧に載り、空いたworkerが取る。どのworkerも取らなければ、joinが親のフレームで動かす ([スケジューラ](scheduler.md)の「`par`のforkとjoin」、[ネイティブの実行系](native.md)の「`par`」)。`par`の意味は[マルチコア対応の設計](../future/multicore.md)の「`par`の意味」にある
 - 子のrowは`<Panic>`である。子が起こせるのは`Panic`だけで、`IO`、`Async`、`var`のエフェクト、ユーザーのエフェクトを子が起こしうる呼び出しは、呼び出しの所で型エラー (E2001かE2002) になる。子の中のhandlerは、子の中で起こした操作を捕まえる。エフェクトは`par`をまたげず、どの操作も`never`のエフェクトも同じである
 - `par`は、非公開の`fork_join : (Unit -> a) -> (Unit -> b) -> (a, b)`の上に書いたstdのコードで、`fork_join`の子は全域である。`par`は子をそれぞれ`try_panic`の下で動かす。子が`Panic`を起こしても両方の子は最後まで走り、その後で`par`が左の子の`Panic`を起こし直す。左の子が値を返していれば右の子のものを起こし直し、もう一方の結果は捨てる。文言は保たれ、位置はstdにある`par`自身の`panic`のものになる
 - `fork_join`の子が全域である理由は、`try_panic`が`panic`と、`Panic`を起こすすべてのexternの失敗を捕まえることにある。子で起こりうるそれ以外は、runを終わらせる実行時エラーである。ヒープの誤りと内部の誤り、呼び出しの深さの上限、メモリの上限、停止がそれにあたる。`exit`と`fail_io`は`IO`を要し、子のrowに`IO`はない
 - 子の実行時エラーはrunをすぐに終わらせ、もう一方の子が走っている間も同じである。呼んだ側の`try_panic`や`try_all`はそれを見ない。両方の子がこのように失敗したときは、最初に書かれた誤りを報告する。どちらの子の誤りが先かは、タイミングで変わりうる ([スケジューラ](scheduler.md) の「子の誤り」)
-- すべての子は、runを終わらせる上限の状態で動く。`Async`のタスクの中でも、呼び出しの深さの上限を超えた子は`ResourceLimit`を起こさず、runを終わらせる ([VM](vm.md) の「深さ」)
+- すべての子は、runを終わらせる上限の状態で動く。`Async`のタスクの中でも、呼び出しの深さの上限を超えた子は`ResourceLimit`を起こさず、runを終わらせる ([ネイティブの実行系](native.md)の「タスクの上限」)
 - タスクの中の`par`は、joinまでそのタスクのworkerを持ち続ける。その間、workerはほかのタスクを動かさない。固定したタスク (下の「メインのworker」) の中の`par`は、joinまでメインのworkerの仕事 (GUIの応答など) も止める。待つ間もworkerにほかのタスクを動かさせるには、`compute`を使う
-- ネイティブのコードでは、固定したタスクの`par`の子は呼ぶスレッドのスタックの上で動きうるので、固定したタスクが通せる範囲の深さは呼ぶスレッドの大きさで決まる ([ネイティブの実行系](native.md)の「VMとの違い」の1)。データ並列の関数は、`par`のネスト1段あたり約296バイトのスタックを使い、ネストは下の「分割」の`2 * w`段ほどになる ([計測の基準](../implementation/benchmarks.md)の「`par`の計測」)。呼ぶスレッドのスタックの大きさから、`real`より下に残す4 MiB ([ネイティブの実行系](native.md)の「安全点」) を引いた量をSバイトとすると、固定したタスクの中で通せる範囲は約(S / 592)の2乗個の塊までである。`eml run --native`の呼ぶスレッド`eml-run` (1 GiB) では約3兆個、macOSの最初のスレッド (64 MiB) では約110億個、8 MiBの最初のスレッドでは約5000万個 (`grain`が既定の1024なら約510億個の添字) である。8 MiBの最初のスレッドで動くのは、LinuxとWindowsでnativeのGUIのbackendを選んだrunである
+- 固定したタスクの`par`の子は呼ぶスレッドのスタックの上で動きうるので、固定したタスクが通せる範囲の深さは呼ぶスレッドの大きさで決まる ([ネイティブの実行系](native.md)の「タスクの上限」と「メインのworker」)。データ並列の関数は、`par`のネスト1段あたり約296バイトのスタックを使い、ネストは下の「分割」の`2 * w`段ほどになる ([計測の基準](../implementation/benchmarks.md)の「`par`の計測」)。呼ぶスレッドのスタックの大きさから、`real`より下に残す4 MiB ([ネイティブの実行系](native.md)の「安全点」) を引いた量をSバイトとすると、固定したタスクの中で通せる範囲は約(S / 592)の2乗個の塊までである。`eml run`の呼ぶスレッド`eml-run` (1 GiB) では約3兆個、macOSの最初のスレッド (64 MiB) では約110億個、8 MiBの最初のスレッドでは約5000万個 (`grain`が既定の1024なら約510億個の添字) である。8 MiBの最初のスレッドで動くのは、LinuxとWindowsでnativeのGUIのbackendを選んだrunである
 - 子の閉包は`Lin`の値を捕まえて消費でき、`Lin`の値を返してもよい。返った値は組に1回入るか、もう一方の子が`Panic`を起こしたときに落とされる。`both`はどのrowも受け付け、`par`は`<Panic>`の子だけを受け付ける
 - `par` は Prelude から出さない。`import Std.Par` と書いて `Par.par` で呼ぶか、`import Par (par, both)` で修飾せずに使う
 - `both f g`は、呼んだ側の文脈で`f ()`、`g ()`の順に呼び、結果の組を返す。rowを閉じていないので、`IO`を起こす計算も渡せる。`par`と同じ組を逐次に作る関数である
@@ -1112,7 +1112,7 @@ pub data Failure =
 - `Job a` は仕事の token の即値 `(generation << 32) | index` を持つ型で、Kind は `a` によらず `Lin`、Repr は `int` である。`Chan a` と同じく型引数は `Unr` に固定しないが、`Chan a` と違って `Lin` なので、1回だけ使うことは型検査が守る
 - ランタイムが名前で呼ぶエントリは、std の3つの関数 `start_task : (Unit -> <IO, Async> Unit) -> <IO> Unit`、`resume_task : (once Wake -> <IO> Unit) -> Wake -> <IO> Unit`、`resume_io : (once (Wake, OpId) -> <IO> Unit) -> Wake -> OpId -> <IO> Unit` である (`eml_extern::RuntimeEntry`)。どれも単相なので、名前で ABI が決まり、instance の名前が正式な名前のままになる。`start_task` はタスクの本体に handler をかぶせ、`await_cell` の節は継続を `park` に、`reschedule` の節は継続を `ready` に、`await_time` の節は継続を `park_time` に、`await_drain` の節は継続を `park_drain` に、`await_send` の節は継続を `park_send` に、`await_recv` の節は継続を `park_recv` に、`await_io` の節は token と継続を `park_io` に、`await_io_until` の節は token と期限と継続を `park_io_until` に、`await_signal` の節はシグナルの番号と継続を `park_signal` に預けて戻る。`resume_task k w` は預けた継続 `k` に `w` を渡す。`resume_io k w op` は `k` に組 `(w, op)` を渡す。extern は組を作らない ([Core IR](core-ir.md) の「translate の配置」) ので、組は eml のエントリが作る。`Panic` はタスクの底で捕まえるので、継続の row は `<IO>` である。3つのエントリが単相の std の関数であることもテストで確かめる
 - タスクの底 (`bottom`) は、`try_all` で本体の失敗を捕まえ、成功した結果を `finish_ok` に、IO の失敗を種類と文言のまま `finish_io` に、`Panic` を文言のまま `finish_panic` に渡す
-- externの行は次の38行である。どれも`pub`でない。VMはこれらの行を汎用のexternの命令でなく、`Scheduler`を受ける`Async`の命令で実行する ([タスク](tasks.md)の「`Async`のタスク」)。ただし`job_cell`は、`chan_cell`と同じく即値を写すだけの普通のexternである
+- externの行は次の38行である。どれも`pub`でない。`job_cell`は、`chan_cell`と同じく即値を写すだけの普通のexternである ([ネイティブの実行系](native.md)の「タスク」)
 
 | 行 | 型 | 預かる引数 |
 |---|---|---|
@@ -1226,7 +1226,7 @@ body () =
 
 `Std.Net` の待ちは、操作がもう終わっていて待たずに続けるときも、終わっていなくて park するときも、1回ごとに予算を使う。`shutdown_write` と `set_nodelay` は、別の worker の driver に回して待つときだけ予算を使う (下の「`Std.Net`」)。読みとほかの待ちは1つ使う。書きの待ちは、1 に、プログラムが渡した長さを 512 で割った商を足した数を使い、残りより多ければ残りをすべて使う。64 KiB の書きは1回で予算を使い切る。読めた量はスケジュールで変わるが、書く長さはプログラムが決めるので、書きだけを重くする。予算を使い切った待ちは譲る。終わっていない操作の待ちは park して譲る。終わった操作の待ちは、まず OS を1回見て、届いた完了を集める ([I/O](io.md) の「時計と driver」)。そのうえで走れるタスクがあれば `reschedule ()` で譲り、その `Wake` を見ない。操作の結果を受け取ってから、次の取り消しの地点で投げるためである。走れるタスクがなければ、譲らずに予算を戻して続ける。譲るか続けるかはスケジュールで変わるが、どちらでも予算を戻し、待ちを1つ数えるので、予算の切れる位置と `RunStats.parks` は変わらない。同じ worker の上で書き手の書きが受け付けで終わり続けると、読み手は OS を見るまで起きず、書いたバイトが送りの列にたまって、読むときの写しが重くなる。書きの重みと OS の確かめで、書き手は 64 KiB ごとに読み手を起こす。予算は、タスクが始まるときと、操作の待ちでない再開のときと、予算を使い切った操作の待ちからの再開のときと、予算を使い切った待ちが譲らずに続けるときに 128 に戻す。予算の残る操作の待ちからの再開では戻さない。操作の待ちが park するかは、操作が受け付けで終わったかでスケジュールによって変わる。そこで予算を戻したり、終わった操作の待ちだけで予算を使ったりすると、予算の切れる位置と `RunStats.parks` もスケジュールで変わるためである。`parks` は、どの `Std.Net` の待ちも1つずつ数える。
 
-`try_send`と`try_recv`のrowは`Async`を持たないので、予算を使うだけで譲らず、次に予算を見る`send`、`recv`、`check_cancelled`が譲る。待ちから起こされた直後のやり直しは、予算を使っても譲らない。譲った後のやり直しは予算をもう1つ使う。`cancel_requested`は予算を使わない。この予算は、テストのための方針`Seeded`が切り替える安全点を数える予算とは別で、VMはその切り替えでは戻さない。戻す時点は上のとおりプログラムだけで決まるので、channelを使わないrunでは`RunStats.parks`はスケジュールによらない。ネイティブのコードも、seedがなければ同じに動く。seedの下では、ネイティブのコードは`check_cancelled`と、`Std.Chan`の`send`と`recv`の速い道で項の予算が切れたときにも譲り、その再開が予算を戻すので、戻す位置と`RunStats.parks`はスケジュールで変わる ([ネイティブのコード](native.md)の「VMとの違い」)。予算はタスクのセルに持ち、`Ctx`には置かない。予算を使う行はどれも登録表に触れるので、`eml_rt`を変えずに済むためである。
+`try_send`と`try_recv`のrowは`Async`を持たないので、予算を使うだけで譲らず、次に予算を見る`send`、`recv`、`check_cancelled`が譲る。待ちから起こされた直後のやり直しは、予算を使っても譲らない。譲った後のやり直しは予算をもう1つ使う。`cancel_requested`は予算を使わない。seedがなければ、戻す時点は上のとおりプログラムだけで決まるので、channelを使わないrunでは`RunStats.parks`はスケジュールによらない。seedの下では、`check_cancelled`と、`Std.Chan`の`send`と`recv`の速い道で項の予算が切れたときにも譲り、その再開が予算を戻すので、戻す位置と`RunStats.parks`はスケジュールで変わる ([スケジューラ](scheduler.md)の「操作の予算」)。予算はタスクのセルに持ち、`Ctx`には置かない。予算を使う行はどれも登録表に触れるので、`eml_rt`を変えずに済むためである。
 
 ### 時間
 
@@ -1291,7 +1291,7 @@ body () =
 - 仕事は`par`の右の子と同じ仕事で、どれかのworkerが1回だけ、終わるまで動かす。それまで仕事がどこで待つかは実行系が決める ([スケジューラ](scheduler.md)の「`compute`の仕事」、[スケジューラ](scheduler.md)の「仕事の一覧」)。仕事がほかの準備のできたタスクに対していつ動くかはスケジュールが決め、約束しない。そのため、呼んだタスクが`compute`の後で行うことと、そのタスクが待たないタスクが行うことの順は決まらない。workerが1つのrun (REPL、`--workers 1`) では、仕事はそのworkerのほかのタスクと交互に動く
 - `f`のrowは、`par`の子と同じく`<Panic>`である。`f`が`Panic`を起こせなくても、`compute`自身のrowは`Panic`を持つ。`f`は`Lin`の値を捕まえて消費でき、`Lin`の値を返してもよい
 - 仕事が捕まえない`Panic`は、仕事が終わった後で、`compute`が呼んだタスクで起こし直す。呼んだタスクの`try_panic`か`try_all`が捕まえ、捕まえなければタスクの失敗`Panicked`になる。仕事の中のhandlerは、仕事の中の操作を捕まえる。ユーザーのエフェクトは`compute`をまたげない
-- ネイティブのコードでは、分かれた席のメインのworkerは仕事を動かさない。メインのworkerは一覧から仕事を取らないので ([スケジューラ](scheduler.md)の「メインのworker」)、固定したタスクが出した仕事も、worker 0..N-1のどれかが取るまで待つ。そのworkerがほかのタスクで忙しい間は仕事が遅れるが、その間もメインのworkerは固定したタスクを動かし続ける。VMは、空いたworkerがなければ、仕事を呼んだworkerで動かす ([スケジューラ](scheduler.md)の「`compute` の仕事」)
+- 分かれた席のメインのworkerは仕事を動かさない。メインのworkerは一覧から仕事を取らないので ([スケジューラ](scheduler.md)の「メインのworker」)、固定したタスクが出した仕事も、worker 0..N-1のどれかが取るまで待つ。そのworkerがほかのタスクで忙しい間は仕事が遅れるが、その間もメインのworkerは固定したタスクを動かし続ける ([スケジューラ](scheduler.md)の「`compute`の仕事」)
 - 仕事の中の、`Panic` でない実行時エラー (呼び出しの深さの上限など) は、その場で run を止める。呼んだタスクの `try_all` も捕まえない。仕事はタスクの外なので、深さの上限は上の「タスクの上限」の `ResourceLimit` にならない
 - `compute` は取り消しの地点だが、取り消しは仕事が終わってからでないと届かない。仕事の前や途中に立った取り消しは、仕事を止めない。仕事が終わった後、呼んだタスクが再開するときに取り消しの地点の規則 (上の「取り消し」) を満たしていれば、`compute` は仕事の結果を落として `Cancelled` を投げる。仕事が終わってから再開するまでに立った取り消しも、この規則で届く。`shield` の中では外の取り消しが届かないので、結果を返す
 - そのため、`timeout` で囲んだ `compute` は、期限が過ぎても仕事が終わるまで戻らず、仕事の後で `None` を返す。`race` で負けた腕の仕事も最後まで動く
@@ -1306,7 +1306,7 @@ body () =
   println (show n)
 ```
 
-- `start_on_main f`は、`f`をメインのworkerのタスクとして始め、そのハンドルを返す。メインのworkerは`Machine`を持つスレッドで、`eml run`ではプロセスのメインのスレッド、`eml repl`ではworker 0である ([スケジューラ](scheduler.md)の「メインのworker」)。`run_on_main f`は`await (start_on_main f)`である
+- `start_on_main f`は、`f`をメインのworkerのタスクとして始め、そのハンドルを返す。メインのworkerはrunを呼んだスレッドである ([スケジューラ](scheduler.md)の「メインのworker」)。`run_on_main f`は`await (start_on_main f)`である
 - `start_on_main`で始めたタスクを固定したタスクと呼ぶ。固定したタスクが始めるタスクも固定し、`par`の子と`compute`の仕事は固定しない ([タスク](tasks.md)の「`Async` のタスク」)。固定したタスクはほかのworkerへ動かない
 - `start_off_main f`と`spawn_off_main f`は`start`と`spawn`と同じだが、呼んだタスクが固定したタスクでも、新しいタスクを固定せずにworkerの輪に置く。新しいタスクは`Finished.pinned_tasks`に数えず、そのタスクが始めるタスクも固定しない。固定したタスクが開いたスコープの子にもなり、スコープを閉じるときはその終わりを待ち、取り消しも届く。メインのworkerの外で動かす仕事 (GUIを待たせないI/Oなど) に使う
 - スレッドに結び付いた資源 (GUIのツールキット) は、固定したタスクからだけ使う
@@ -1436,7 +1436,7 @@ body () =
 | `load` | `Counter -> <IO> Int` | extern |
 | `store` | `Int -> Counter -> <IO> Unit` | extern |
 
-- `Counter` は、run をまたいで `Machine` が持つ表の添字を持つ `Unr` の即値である。表の項は `SeqCst` の atomic で、どの worker のタスクも lock を取らずに `add`、`load`、`store` を行う。`add n c` は `fetch_add` で足して、足した後の値を返し、64 ビットで巻き戻る。`Counter` は放さない。数の少ない共有の状態のためのものである
+- `Counter`は、プロセスに1つの表の項を指す`Unr`の即値である ([スケジューラ](scheduler.md)の「`Std.Atomic`の数の表」)。表の項は`SeqCst`のatomicで、どのworkerのタスクもlockを取らずに`add`、`load`、`store`を行う。`add n c`は`fetch_add`で足して、足した後の値を返し、64ビットで巻き戻る。`Counter`は放さない。数の少ない共有の状態のためのものである
 - 行は `Async` の命令で動くので、`Std.Atomic` は `Std.Async` を読み込む。row は `IO` だけで、タスクの外でも、REPL の入力をまたいでも使え、実行時エラーで捨てた run の `add` も残る
 - ネイティブのコードでは、`Counter`の語はプロセスに1つの表の欄の番地である ([スケジューラ](scheduler.md)の「`Std.Atomic`の数の表」)。速いコードは`add`、`load`、`store`をインラインのアトミックな命令1つにし、検査モードのコードは語を表で確かめるエントリを呼ぶ ([ネイティブの実行系](native.md)の「行の下ろし方」)。`new`の行は、エントリの呼び出しに下ろす
 
@@ -1513,7 +1513,7 @@ main () =
 | ほかの誤り | 6 | `finish` が、driver の誤りの種類を最初の5つに写して投げる |
 
 - 期限と競った本物の誤りは、期限に負けたとせずに報告する。誤りはそれを報告した syscall が消費するので、後の操作は同じ誤りを見られない。番号 1 は期限があるときだけ出るので、見るのは `_within` の包みだけである
-- extern の行は次の19行である。`local_port` と `peer_addr` のほかは `pub` でない。VM は `Std.Async` の行と同じく `Async` の命令で実行する ([タスク](tasks.md) の「`Async` のタスク」)
+- externの行は次の19行である。`local_port`と`peer_addr`のほかは`pub`でない
 
 | 行 | 型 | 借りる引数 |
 |---|---|---|
@@ -1591,7 +1591,7 @@ main () =
 - 走り出したファイルの仕事は取り消せない。読みか書きを待つタスクが取り消されると、そのタスクは仕事が終わるまで待ち、終わってから読み手か書き手を落として種類 `Cancelled` の失敗を投げる。読みの仕事が読んだバイトは確定してから捨てる。`Async.timeout ms (fn () -> Stream.read_chunk b r)` も、期限が来たときに仕事が走っていれば、仕事が終わってから戻る。テストの driver は待ちの区切りでファイルの仕事を終え、仮想の時計はそれを待ってから進むので、仮想の時計の期限が走っている仕事より先に来ることはない ([I/O](io.md) の「時計と driver」)
 - ファイルの読み書きはdriverのプールの仕事で、`blocking`のCの呼び出しと同じプールを使う。`blocking`の呼び出しは、タスクを置いたworkerのdriverのプールで走る。1つのdriverで同時に走る`blocking`の呼び出しは24までで、この上限は`Std.Tls`の仕事と分け合う。それを超えた呼び出しは順に待つ。ファイルの読み書きのために、別に8本を残す。workerをN個使うrunでは上限はdriverごとにあり、タスクをどのworkerに置くかはランタイムが決める。仮想の時計 (テスト) では、仕事はworker 0の上でその場で動き、上限はない。`blocking`の呼び出しの中で、同じrunのほかの`blocking`の呼び出しの結果を待つCの関数は、上限に達するとデッドロックする ([宣言](declarations.md) の「`extern "C"`」)
 - 待つ関数の包みは `Std.Net` と同じ形で、結果の番号も同じ 0 から 6 である (上の「`Std.Net`」の表)。番号 2 (OS の誤りの種類が ConnectionReset、BrokenPipe、ConnectionAborted) は、種類 `ConnectionReset` の ``<prefix>: broken pipe`` にする。番号 3 から 5 は `Std.Net` と同じ種類と文言である。番号 6 は `finish` が投げ、種類は `Std.Net` と同じく OS の誤りから最初の5つに写す。文言は prefix と OS の誤りの表示を `: ` でつないだもので、OS の文言を保つ。そのため、ディスクの満杯や読み取り専用の書き先は `Other`、書く権限のないファイルは `PermissionDenied` である。prefix は、開くことでは ``cannot open `<path>` ``、読みでは ``cannot read `<path>` ``、書きでは ``cannot write to `<path>` `` で、パスは開いたときに渡したままのものである。番号 2 から 5 の文言の prefix は、包みが `op_prefix` で記録から読む
-- extern の行は次の15行で、どれも `pub` でない。VM は `Std.Net` の行と同じく `Async` の命令で実行する ([タスク](tasks.md) の「`Async` のタスク」)
+- externの行は次の15行で、どれも`pub`でない
 
 | 行 | 型 | 借りる引数 |
 |---|---|---|
@@ -1661,7 +1661,7 @@ main () =
 - pidfd のない Linux (5.3 より前のカーネル) では、driver が子の終わりを待てないので、`wait` が種類 `NotAvailable` で失敗する
 - 起動の誤りは `Proc` と同じ文言と、4つの理由の語を使う (上の「失敗」)。driver の読み、書き、待ちの番号 6 の誤りは、`Std.Stream` と同じく OS の文言を保つ。待ちの prefix は ``cannot wait for `<program>` `` で、名前は待てなかった段のプログラムである。知らせの後の回収が失敗したときは、`Proc` と同じく理由の語を使う (``cannot wait for `sort`: I/O error``)
 - 待つ関数の包みは `Std.Stream` と同じ形で、結果の番号も同じ 0 から 6 である。`wait_all` は段ごとに `submit_wait`、`Async.io_wait`、`op_child`、`op_outcome` の順に呼び、番号 0 なら `finish` で記録を放してから `reap` で回収する。`wait` は `wait_all` の最後の要素である。`+` は `Panic` を持つので、段の番号は `try_panic` で包んで数える
-- extern の行は次の11行で、`stdin`、`stdout`、`stderr` のほかは `pub` でない。VM は `Std.Stream` の行と同じく `Async` の命令で実行する ([タスク](tasks.md) の「`Async` のタスク」)
+- externの行は次の11行で、`stdin`、`stdout`、`stderr`のほかは`pub`でない
 
 | 行 | 型 | 借りる引数 |
 |---|---|---|
@@ -1763,7 +1763,7 @@ main () =
 - 押し込みは、呼び手が直前に読んだ`status`のhandshakingで行を選ぶ。handshakingが立っていれば`submit_push`と`take_conn`で、立っていなければ`push_tls`で押し込む
 - 押し込みの後に failed が立てば、`error_message` で理由を読み、alert を `try_io` の中で書き出してから、種類 `Other` の IO の失敗を投げる。alert を書けなくても TLS の誤りのほうを報告する。書き出しが `Cancelled` で失敗したときだけは `Cancelled` を投げる。failed が立たなければ、書き出すもの (TLS 1.3 の KeyUpdate への応答など) を書き出す
 - `line_ready` は、`Conn` の平文の先頭の行の状態を 0 (行も EOF もまだない)、1 (行がある)、2 (中身が上限を超えた)、3 (UTF-8 でない) で返す。EOF とみなすのは peer_closed のときだけである。`Conn` は前の `line_ready` が探し終えた位置を持ち、次は新しく届いた平文だけを探す。平文を返すと位置を先頭に戻す。1 のときだけ `take_line` を呼び、行を終わりの改行ごと文字列にして返す。残りのない EOF では空の文字列で、包みがそれを `None` にする
-- externの行は次の13行で、どれも`pub`でない。`submit_client`、`submit_push`、`take_conn`はプールの仕事の行 ([スケジューラ](scheduler.md)の「プールの仕事」) で、VMは`Async`の命令として実行する。ほかの行は待たず、普通のexternの行として実行する。投げるのは`take_conn`だけで、ほかの行のTLSの誤りは`status`のfailedと`error_message`に残る
+- externの行は次の13行で、どれも`pub`でない。`submit_client`、`submit_push`、`take_conn`はプールの仕事の行である ([スケジューラ](scheduler.md)の「プールの仕事」)。ほかの行は待たず、普通のexternの行として実行する。投げるのは`take_conn`だけで、ほかの行のTLSの誤りは`status`のfailedと`error_message`に残る
 
 | 行 | 型 | 借りる引数 |
 |---|---|---|
@@ -1898,7 +1898,7 @@ main () = Gui.run counter
 - `wait ()`は次の順に見る。取り消しの地点、flush (変わったウィンドウの配置と新しいウィンドウの表示)、次のネイティブのイベント、次に送られたメッセージ、そしてウィンドウが1つも開いておらず`sink`も取っていなければ失敗`Other "gui: wait with no open window and no sink"`。どれもなければゲートで待ち、初めから見直す。引き出しと待ちの間に届いた知らせはゲートの旗を立てるので、待ちはすぐに戻る
 - `sink ()`は、`run`のchannel (容量64) とゲートを持つ`Sink msg`を返す。`post sink m`は、どのworkerのどのタスクからも呼べ、`m`を送ってからゲートに知らせる。GUIのタスクでないタスクは、channelが満ちていれば空くまで待つ。GUIのタスク (`app`を動かすタスク) は待たず、channelが満ちていれば`post`はすぐに`ResourceLimit "cannot post: the GUI's message queue is full"`で失敗する。そのタスクはchannelのただ1つの受け手なので、待てば誰も空けないからである。`app`が始めたタスクは、固定したタスクでもGUIのタスクではない。GUIのタスクが待つタスク (`await`するタスクや、`app`の中の`Async.scope`の本体) も、満ちたchannelで待つ。channelを空けるのはGUIのタスクだけなので、runはデッドロックの報告なしに止まったままになる。`run`が戻った後に送ったメッセージは捨てる。channelは閉じていて、放したゲートへの知らせは何もしないからである
 - `app`が戻るか、失敗するか、取り消されると、`run`はchannelを閉じて`Ui`を手放す。`Ui`を手放すことは旗を立てるだけで、ウィンドウは`Park`が次の段ですべて閉じる。そのため、正常な終わり、panic、取り消しのどれでもウィンドウは閉じる
-- 求めるか開いているGUIは一度に1つだけである。ほかの`run`が開くのを待っているか`Ui`を開いている間の`run`は、`Other "cannot open the GUI: it is already open"`で失敗する。GUIの`Park`のないrun (`eml repl`、`eml run`の`Park`を置かないrun、feature `gui`のない処理系) では、`run`は`NotAvailable "cannot open the GUI: not available"`で失敗する
+- 求めるか開いているGUIは一度に1つだけである。ほかの`run`が開くのを待っているか`Ui`を開いている間の`run`は、`Other "cannot open the GUI: it is already open"`で失敗する。GUIの`Park`のないrun (`eml run`の`Park`を置かないrun、feature `gui`のない処理系) では、`run`は`NotAvailable "cannot open the GUI: not available"`で失敗する
 - GUIを求めるか開いている間は、プログラムをデッドロックと判定しない。利用者を待っていることがあるからである。開くのに失敗したか、ウィンドウができる前に取り消された`run`はその期間を終えるので、その後のデッドロックはまた報告される
 
 ウィジェットのidは`(window_no << 32) | seq`である。`window_no`はプログラムのrunを通して、その中で開いたどの`Ui`のウィンドウも続けて1から数え、`seq`の0はウィンドウ自身である。idは使い回さない。閉じたウィジェットのidは`NotFound`で失敗し、閉じたウィジェットのイベントは捨てる。`close_window`は、idの上位32ビットがそのウィンドウと同じウィジェットのhandlerをすべて忘れる。
@@ -1930,7 +1930,7 @@ main () = Gui.run counter
 
 配置はTaffyが置くgridで、置き方は自動だけである。gridはtrack (`Auto | Fr n | Px n`) の列と行を持ち、`rows = []`は暗黙の`Auto`の行である。子は行の順に埋める。子は直前の`cell`の`col_span`、`row_span`、`halign`、`valign` (なければ`default_cell`) を持ち、gridは入れ子にできる。間隔は8、ウィンドウの余白は12の論理pxで、どちらも固定である。ウィンドウは自然な大きさで開き、最小の幅はmin-contentの幅である。座標、大きさ、DPIの値はemlに渡らない。
 
-externの行は次の20行で、どれも`pub`でない。`want_gui_raw`、`open_ui_raw`、`poke_raw`、`abandon_raw`は登録表のゲートのセルに触れ、`is_gui_task_raw`は今のタスクを読むので、VMは`Async`の命令として実行する ([ネイティブの実行系](native.md)の「GUIのPark」)。`is_gui_task_raw g`が真になるのは、呼んだタスクが、ゲートが`g`の開いている`Ui`を開いたタスクのときだけである。ほかの行は待たず、普通のexternの行としてメインのスレッドのtoolkitに触れる。`Ui`を消費して返す行は、失敗するときは`Ui`を手放してから投げる。
+externの行は次の20行で、どれも`pub`でない。`want_gui_raw`、`open_ui_raw`、`poke_raw`、`abandon_raw`は登録表のゲートのセルに触れ、`is_gui_task_raw`は今のタスクを読む ([ネイティブの実行系](native.md)の「GUIのPark」)。`is_gui_task_raw g`が真になるのは、呼んだタスクが、ゲートが`g`の開いている`Ui`を開いたタスクのときだけである。ほかの行は待たず、普通のexternの行としてメインのスレッドのtoolkitに触れる。`Ui`を消費して返す行は、失敗するときは`Ui`を手放してから投げる。
 
 | 行 | 型 |
 |---|---|
@@ -1977,8 +1977,8 @@ main () =
 - 届ける前に同じシグナルが続けて来ると、1つにまとまる。`eml run` では、前の同じシグナルをまだ届けていない間か、それがもう run を止めている間に来たシグナルは、その場でプロセスを終わらせる。unix では Ctrl-C は `_exit(130)`、SIGTERM は `_exit(143)` で、Windows の Ctrl-C は `TerminateProcess` で 130 である。Windows の閉じることとシャットダウンは続けて来ても終わらせず、OS の待ち時間に任せる。届けた後のシグナルは1回目として扱う。2つの種類は互いを数えない ([スケジューラ](scheduler.md) の「上限と割り込み」)
 - worker が別のタスクを動かしていても、シグナルは次の安全点で届く。届けるのは最初に安全点に着くか起こされた worker で、待つタスクはそのタスクを動かす worker の実行待ちの列の後ろに入る。どの worker も標準入力、`FileIn`、`Child` の同期の読みで止まっている間に来たシグナルは、読みが戻ってから届く
 - 本物のシグナル (Ctrl-C、SIGTERM、Windows の閉じることとシャットダウン) が `wait` に届くのは、本物の driver の run だけである。シグナルを待つタスクのいる run は、ほかに進むものがなくてもデッドロックにならず、シグナルが来るまで眠る ([I/O](io.md) の「時計と driver」)。来ることのないシグナルを待つタスクも同じで、`eml repl` の `Terminate` の待ちは、ほかに進むものがなければいつまでも眠る。そのような run は Ctrl-C かプロセスを殺すことでしか終わらない
-- テストの driver の run では、本物のシグナルはいつも既定の動きをする。そこで `wait` に届くのは、テストのハーネスが `RunConfig::with_signals` か `Machine::with_signals` で予定した仮想のシグナルだけである。予定は本物の driver の run でも同じに満ちる ([タスク](tasks.md) の「時間の待ち」)。テストの driver の run では、予定の残っていないシグナルだけを待つ run は、ほかに進むものがなければデッドロックで止まる
-- `eml repl` は SIGTERM も Windows の閉じることとシャットダウンも受けず、OS の既定の動作でプロセスが終わる。`Signal.wait Interrupt` は REPL でも使える
+- テストのdriverのrunでは、本物のシグナルはいつも既定の動きをする。そこで`wait`に届くのは、テストのハーネスが`RunConfig::with_signals`で予定した仮想のシグナルだけである。予定は本物のdriverのrunでも同じに満ちる ([タスク](tasks.md)の「時間の待ち」)。テストのdriverのrunでは、予定の残っていないシグナルだけを待つrunは、ほかに進むものがなければデッドロックで止まる
+- `eml repl`は今はない。戻ったときは、SIGTERMもWindowsの閉じることとシャットダウンも受けず、OSの既定の動作でプロセスが終わる。`Signal.wait Interrupt`はREPLでも使える
 - Windows でコンソールを閉じた後は、コンソールへの書き込みと読みが失敗しうる。そのときは先に起きた誤りで run が終わる (書き込みの誤りなら終了コード 1)。出力をファイルか pipe に向けていれば、`Terminate` の後も 143 かプログラムの終了コードで終わる
 
 ## 実行時エラー

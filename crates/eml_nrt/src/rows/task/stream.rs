@@ -1,5 +1,5 @@
-//! `Std.Stream`の15の行 (docs/spec/native.mdの「タスク」)。どの行の振る舞いも、VMの`Async`の命令の腕と同じである
-//! (docs/spec/tasks.mdの「操作の記録」)。受け付けの行は、driverの借用と`Here`を`cells`の受け付けの関数にだけ渡す。
+//! `Std.Stream`の15の行 (docs/spec/native.mdの「タスク」、
+//! docs/spec/tasks.mdの「操作の記録」)。受け付けの行は、driverの借用と`Here`を`cells`の受け付けの関数にだけ渡す。
 //! 貸す記憶 (`RawBuf`) を作り、操作が終わるまで記録でその物体を生かすのは`cells`である。行は記録の語に触れない。
 //! `Std.Exec`のpipeの端も同じ行で読み書きする。
 #![allow(unsafe_code)]

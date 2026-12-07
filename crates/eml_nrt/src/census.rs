@@ -1,5 +1,5 @@
-//! census。成功したrunの後にworkerのヒープに残った、数える物体を数える (docs/spec/native.md の「実行の始めと終わり」)。
-//! VMの検査モードに代わる、ネイティブのコードの参照の数の安全網である。
+//! census。成功したrunの後にworkerのヒープに残った、数える物体を数える (docs/spec/native.mdの「実行の始めと終わり」)。
+//! 速いモードのネイティブのコードの参照の数の安全網である。
 #![allow(unsafe_code)]
 
 use std::collections::BTreeMap;

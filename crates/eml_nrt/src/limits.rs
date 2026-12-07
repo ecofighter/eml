@@ -6,11 +6,11 @@ pub(crate) use eml_steps::limit::Limit;
 use crate::run::LIMIT_HEADROOM_BYTES;
 use crate::worker::Worker;
 
-/// `IOErrorKind`の`ResourceLimit`のタグ。Preludeの宣言の順で、VMが起こす`eml_lir::IO_RESOURCE_LIMIT`と同じ値である
+/// `IOErrorKind`の`ResourceLimit`のタグ。Preludeの宣言の順で、`eml_lir::IO_RESOURCE_LIMIT`と同じ値である
 /// (docs/spec/stdlib.mdの「`try_io`」)。`eml_native`の`tests/placement.rs`がこの行を確かめる。
 pub(crate) const IO_RESOURCE_LIMIT: i64 = 9;
 
-/// 安全点が`ResourceLimit`として起こす失敗の文言。VMと同じ文言である。
+/// 安全点が`ResourceLimit`として起こす失敗の文言。
 pub(crate) const DEPTH_MESSAGE: &str = "the call depth limit is exceeded";
 
 /// workerのスタックの2つの限度。`hard`は`base`に余白を足した所で、`real`は`hard`に`LIMIT_HEADROOM_BYTES`を足した所

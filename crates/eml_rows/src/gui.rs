@@ -1,6 +1,6 @@
 //! `Std.Gui`のexternの腕と、メインのworkerの`Park`であるGUIの`Park` (docs/spec/stdlib.mdの「`Std.Gui`」、
 //! docs/spec/native.mdの「GUIのPark」)。toolkitはメインのスレッドのスロット`GUI_SLOT`にあり、腕はそこからだけ触れる。
-//! ネイティブのループは1回の`Park::wait`の中で動き、VMには`Pending`とwakerを通してだけ入る。
+//! ネイティブのループは1回の`Park::wait`の中で動き、実行系には`Pending`とwakerを通してだけ入る。
 //!
 //! feature `gui`を外した処理系では、`UiToken`を値のない型にし、`want`がいつも`not available`で失敗する。`Ui`を
 //! 作れないので、ほかの腕には届かない。呼び出し側にcfgを置かないため、両方で同じ名前を使う。
@@ -15,7 +15,7 @@ use eml_sched::error::RunFault;
 #[cfg(feature = "gui")]
 pub use eml_gui::{Backend, Script};
 
-/// GUIの腕が求めるスケジューラの操作。スケジューラとworkerの表はまだVMにあるので、腕はこのtraitを通してそこに
+/// GUIの腕が求めるスケジューラの操作。腕はこのtraitを通してスケジューラに
 /// 触れ、このcrateはエンジンの型を名指さない (docs/spec/native.mdの「GUIのPark」)。
 pub trait GateHost {
     /// 本物の時計では、ネイティブのループがメインのworkerのdriverを待つので、`want`はゲートを開く前にここで作らせる。

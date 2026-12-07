@@ -432,7 +432,7 @@ main () =
     "#);
 }
 
-/// 複製の名前とコードは鍵だけで決まり、ほかの関数の有無や作った順によらない (docs/spec/vm.md の「追記」)。
+/// 複製の名前とコードは鍵だけで決まり、ほかの関数の有無や作った順によらない (docs/spec/lir.mdの「追記」)。
 #[test]
 fn a_copy_does_not_depend_on_the_rest_of_the_program() {
     let a = "import List\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  println (show (List.map (fn x -> x + 1) [1, 2]))";
@@ -545,7 +545,7 @@ main () =
 }
 
 /// 同じ関数の閉包でも、捕獲の数が違えば鍵が違う。名前にも捕獲の数を書き、同じ名前の関数が2つにならないようにする
-/// (docs/spec/vm.md の「追記」)。`core_text` は表示を読み直すので、名前が重なれば失敗する。
+/// (docs/spec/lir.mdの「追記」)。`core_text`は表示を読み直すので、名前が重なれば失敗する。
 #[test]
 fn closures_with_different_capture_counts_get_different_copies() {
     let text = "\
@@ -929,7 +929,7 @@ main () =
     assert!(!shown.contains("{H="), "{shown}");
 }
 
-/// handler の複製の名前とコードは、handle を含む関数と経路の関数のコードだけで決まる (docs/spec/vm.md の「追記」)。
+/// handlerの複製の名前とコードは、handleを含む関数と経路の関数のコードだけで決まる (docs/spec/lir.mdの「追記」)。
 #[test]
 fn handler_copies_do_not_depend_on_the_rest_of_the_program() {
     let a = format!(
@@ -1007,7 +1007,7 @@ fn nested_handlers_are_specialized_inside_out() {
     "#);
 }
 
-/// 後の回の複製も、その回の初めのコードから作るので、名前でコードが決まる (docs/spec/vm.md の「追記」)。
+/// 後の回の複製も、その回の初めのコードから作るので、名前でコードが決まる (docs/spec/lir.mdの「追記」)。
 #[test]
 fn nested_handler_copies_do_not_depend_on_the_rest_of_the_program() {
     let main = "main : Unit -> <IO, Panic> Unit
@@ -1382,7 +1382,7 @@ main () =
 }
 
 /// インライン化した関数のコードは、その関数と呼び出し先の凍らせたコードだけで決まり、ほかの関数の有無によらない
-/// (docs/spec/vm.md の「追記」)。
+/// (docs/spec/lir.mdの「追記」)。
 #[test]
 fn inlining_does_not_depend_on_the_rest_of_the_program() {
     let a = "import List\n\
@@ -1790,8 +1790,8 @@ fn inlining_fusion_created_calls_stays_within_a_budget() {
 }
 
 /// 予算は関数ごとに決まる。予算を使い切る関数があっても、同じプログラムのほかの関数の融合は変わらない。
-/// プログラム全体の予算にすると、名前が同じ関数のコードがプログラムの残りに依って変わる (docs/spec/vm.md の
-/// 「追記」)。
+/// プログラム全体の予算にすると、名前が同じ関数のコードがプログラムの残りに依って変わる
+/// (docs/spec/lir.mdの「追記」)。
 #[test]
 fn the_growth_budget_binds_per_function() {
     let text = format!(
@@ -1811,7 +1811,7 @@ main () =
     assert_fused(&text);
 }
 
-/// 融合した複製の名前とコードは鍵だけで決まり、ほかの関数の有無によらない (docs/spec/vm.md の「追記」)。
+/// 融合した複製の名前とコードは鍵だけで決まり、ほかの関数の有無によらない (docs/spec/lir.mdの「追記」)。
 #[test]
 fn fusion_does_not_depend_on_the_rest_of_the_program() {
     let a = format!(
@@ -1888,11 +1888,11 @@ fn shared_functions(a: &str, b: &str) -> Vec<String> {
     shared
 }
 
-/// 自分の閉包を値として参照する複製 (`Iter.map` の写し) と、互いを参照する複製の輪 (`ping` と `pong` の閉包の写し)
-/// は、引く側が違っても、輪にどちらの端から入っても、同じ名前なら同じコードになる (docs/spec/core-ir.md の
-/// 「融合が止まること」と docs/spec/vm.md の「追記」)。複製を作る順は入り方で変わるので、書き換えている複製を含む組の
+/// 自分の閉包を値として参照する複製 (`Iter.map`の写し) と、互いを参照する複製の輪 (`ping`と`pong`の閉包の写し)
+/// は、引く側が違っても、輪にどちらの端から入っても、同じ名前なら同じコードになる (docs/spec/core-ir.mdの
+/// 「融合が止まること」とdocs/spec/lir.mdの「追記」)。複製を作る順は入り方で変わるので、書き換えている複製を含む組の
 /// 複製を読まない規則 (`settled`) がこれを守る。この規則を外して、書き換え終えた複製をいつも読んでよいことにすると、
-/// 輪の `Iter.map` の写しのコードが入り方で変わり、このテストは失敗する。
+/// 輪の`Iter.map`の写しのコードが入り方で変わり、このテストは失敗する。
 #[test]
 fn copies_in_cycles_do_not_depend_on_the_entry_into_the_cycle() {
     let a = format!(

@@ -1,5 +1,5 @@
-//! REPL の結果の整形 (docs/spec/repl.md の「整形の規則」)。端末にも VM にも依存しない純粋な関数なので、`lines` と
-//! 同じく feature によらず組み立てる。
+//! REPLの結果の整形 (docs/spec/repl.mdの「整形の規則」)。端末にも実行系にも依存しない純粋な関数なので、`lines`と
+//! 同じくfeatureによらず組み立てる。
 
 /// 整形する前に残す文字の数 (docs/spec/repl.md の「上限」)。超えた結果は、ここまでを残して ` ...` を足す。
 pub const LIMIT: usize = 10_000;

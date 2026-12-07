@@ -17,7 +17,7 @@ use crate::park::PollSource;
 /// (docs/spec/io.md の「時計と driver」)。
 pub const JOB_QUIESCE_LIMIT: Duration = Duration::from_secs(1);
 
-/// タイマーが使う時計の選び方。`RunConfig::with_clock` と `Machine::with_clock` で選ぶ。
+/// タイマーが使う時計の選び方。`RunConfig::with_clock`で選ぶ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Clock {
     /// 単調な本物の時計で眠る本物の driver。
@@ -28,8 +28,8 @@ pub enum Clock {
 }
 
 impl Clock {
-    /// この時計で始める run の時間の基準。本物の時計は今から数え、仮想の時計は 0 から数える。`Machine` が driver を
-    /// 作るときに1回だけ作り、その driver と同じ基準で run が時刻を読む (docs/spec/io.md の「時計と driver」)。
+    /// この時計で始めるrunの時間の基準。本物の時計は今から数え、仮想の時計は0から数える。実行系がdriverを
+    /// 作るときに1回だけ作り、そのdriverと同じ基準でrunが時刻を読む (docs/spec/io.mdの「時計とdriver」)。
     pub fn start(self) -> RunClock {
         match self {
             Clock::Real => RunClock::Real {
@@ -43,15 +43,15 @@ impl Clock {
 /// 作ったdriverと、それが待つOSの源。
 pub type MadeDriver = (Box<dyn IoDriver>, Option<PollSource>);
 
-/// run の時間の基準。run の driver はどれもこの基準で作り、VM はここからだけ時刻を読む
-/// (docs/spec/io.md の「時計と driver」)。
+/// runの時間の基準。runのdriverはどれもこの基準で作り、実行系はここからだけ時刻を読む
+/// (docs/spec/io.mdの「時計とdriver」)。
 #[derive(Debug, Clone)]
 pub enum RunClock {
     /// `epoch` から数える本物の時計。
     Real { epoch: Instant },
     /// run の driver が共有する仮想の時計。ミリ秒の整数である。
     Virtual(Arc<AtomicU64>),
-    /// `Machine::with_driver` で渡した driver の時計。基準を知らないので、時刻は driver に聞く。
+    /// `NativeMachine::with_driver`で渡したdriverの時計。基準を知らないので、時刻はdriverに聞く。
     Injected,
 }
 
@@ -101,11 +101,11 @@ impl RunClock {
 /// 決める (docs/spec/io.mdの「時計と driver」)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DriverKind {
-    /// `Machine` が `Clock::Real` から作った本物の driver。
+    /// 実行系が`Clock::Real`から作った本物のdriver。
     Real,
-    /// `Machine` が `Clock::Virtual` から作ったテストの driver。空きのループで時計を進める。
+    /// 実行系が`Clock::Virtual`から作ったテストのdriver。空きのループで時計を進める。
     Virtual,
-    /// `Machine::with_driver` で渡した driver。眠る driver として扱い、OS のシグナルは中継しない。
+    /// `NativeMachine::with_driver`で渡したdriver。眠るdriverとして扱い、OSのシグナルは中継しない。
     Injected,
 }
 
@@ -126,8 +126,8 @@ impl Signal {
     }
 }
 
-/// 仮想のシグナルの予定の1項。`at_ms` は run の時間の基準の始まりからのミリ秒で、run の時計で数える。テストの
-/// ハーネスが `RunConfig::with_signals` と `Machine::with_signals` で渡す (docs/spec/tasks.md の「時間の待ち」)。
+/// 仮想のシグナルの予定の1項。`at_ms`はrunの時間の基準の始まりからのミリ秒で、runの時計で数える。テストの
+/// ハーネスが`RunConfig::with_signals`で渡す (docs/spec/tasks.mdの「時間の待ち」)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VirtualSignal {
     pub at_ms: u64,

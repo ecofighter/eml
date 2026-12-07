@@ -150,9 +150,9 @@ struct Fields<'a> {
     lends: Lends<'a>,
     rc: Vec<bool>,
     marks: Vec<Mark>,
-    /// 構造体の `unbox` が読む箱。箱は構造体の変数の印を持ち、`lin` か `poly` なら `decref` できない (V1) ので、
-    /// 手放す所で `drop` にする。名前を書いて解く `release` には印を付ける。VM がダミーを受けても何もしない命令に
-    /// するためである (docs/spec/lir.md の「ダミーの値」)。
+    /// 構造体の`unbox`が読む箱。箱は構造体の変数の印を持ち、`lin`か`poly`なら`decref`できない (V1) ので、
+    /// 手放す所で`drop`にする。名前を書いて解く`release`には印を付ける。コード生成がダミーを受けても何もしない形に
+    /// するためである (docs/spec/lir.mdの「ダミーの値」)。
     unboxed: Vec<bool>,
     parent: Vec<Option<Parent>>,
     /// 束縛の時点の持ち主。verifier と同じく、親が所有されていれば親、そうでなければ親の持ち主である

@@ -1,4 +1,4 @@
-//! 下ろしたコードの`par` (docs/spec/native.mdの「`par`」)。VMの`par`のテストのうち1つのworkerのものを、手書きのLIRで
+//! 下ろしたコードの`par` (docs/spec/native.mdの「`par`」)。1つのworkerの`par`のテストを、手書きのLIRで
 //! ネイティブのコードに流す。右の子がほかのworkerで`job`の`Door`を通って動くテストも置く。`fatal::`には、深さの上限を
 //! workerのスタックで起こし、子の誤りの規則 (docs/spec/stdlib.mdの「`Std.Par`」) をネイティブのコードの値で確かめる
 //! テストもある。JITしたコードを動かすので、Miriでは流さない。
@@ -14,7 +14,7 @@ use crate::common::native::{
     clif, interrupting_host, program, run_lir, run_shallow, run_unverified,
 };
 
-/// 組の構築子、`Panic`と`Fail`のエフェクト、`prompt$`とその補助の関数。VMの`par`のテストと同じものである。
+/// 組の構築子、`Panic`と`Fail`のエフェクト、`prompt$`とその補助の関数である。
 const PRELUDE: &str = "\
 layout (,) { (,)(tobj, tobj) }
 effect Prelude.Panic { never panicked(obj) -> never }
@@ -466,7 +466,7 @@ fn set(c.0: int, p.1: unit) -> tobj {
 mod fatal {
     use super::*;
 
-    /// 深さの上限で止まる2つの子と、表示してから値を返す子。VMの`par`のテストと同じものである。
+    /// 深さの上限で止まる2つの子と、表示してから値を返す子である。
     const DEEP: &str = "\
 fn deep_left(p.0: unit) -> tobj {
   let t.1: tobj = call deep_left(())
@@ -500,7 +500,7 @@ fn noisy(p.0: unit) -> tobj {
     }
 
     /// 子の`evv`は空である。子が行う操作は親のhandlerに届かず、runはevidenceのない誤りで止まる。誤りはランタイムの
-    /// エントリが報告するので、`<native code>`を名指す (docs/spec/native.mdの「VMとの違い」の4)。
+    /// エントリが報告するので、`<native code>`を名指す (docs/spec/scheduler.mdの「誤り、止めること、終わり」)。
     #[test]
     fn a_child_operation_finds_no_evidence_of_the_parents_handler() {
         for (left, right) in [("fail7", "two"), ("one", "fail7")] {

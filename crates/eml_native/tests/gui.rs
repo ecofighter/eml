@@ -734,7 +734,7 @@ main () =
             .with_clock(Clock::Real)
             .with_control(Arc::clone(&control))
             .with_main_park(gui_park("", &control));
-        // 測るのはrunだけである。VMの元のテストの区間にはJITのコンパイルがないので、読み込みの後で測り始める
+        // 測るのはrunだけである。JITのコンパイルを含めないように、読み込みの後で測り始める
         stub::take_transcript();
         let (host, _) = RecordingHost::new(None);
         let program = eml_test_support::lir(src);

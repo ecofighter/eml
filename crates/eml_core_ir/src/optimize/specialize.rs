@@ -1,7 +1,7 @@
 //! 既知の閉包を受ける関数と閉包の複製と、関数ごとの作業リスト
-//! (docs/spec/core-ir.md の「鍵と名前」と「複製」)。
-//! 複製は鍵だけで名前を決め、呼び出し先の translate の出力から作る。そのため、どの関数をどの順に書き換えても、同じ
-//! 名前の複製は同じコードになる (docs/spec/vm.md の「追記」)。
+//! (docs/spec/core-ir.mdの「鍵と名前」と「複製」)。
+//! 複製は鍵だけで名前を決め、呼び出し先のtranslateの出力から作る。そのため、どの関数をどの順に書き換えても、同じ
+//! 名前の複製は同じコードになる (docs/spec/lir.mdの「追記」)。
 
 use super::known::{self, Callee, KnownClosure};
 use crate::fnv::Fnv;
@@ -250,14 +250,14 @@ pub(crate) fn key_depth(depths: &[usize], key: &Key) -> usize {
         .unwrap_or(0)
 }
 
-/// `<callee>{<i>=<closure fn>/<captures>, …}`。捕獲のない閉包は `/<captures>` を省く。`con` の形は
-/// `<配置> #<タグ>(<フィールド>, …)` で、フィールドは閉包の形か、値のまま渡すフィールドの `_` である。handle の節の
-/// 複製は `<callee>@{…} via <owner>` である。上限を超えた名前は、呼び出し先の `@` より前の部分に、名前全体のハッシュを
-/// 付けた `<base>@#<16 hex>` にする。
+/// `<callee>{<i>=<closure fn>/<captures>, …}`。捕獲のない閉包は`/<captures>`を省く。`con`の形は
+/// `<配置> #<タグ>(<フィールド>, …)`で、フィールドは閉包の形か、値のまま渡すフィールドの`_`である。handleの節の
+/// 複製は`<callee>@{…} via <owner>`である。上限を超えた名前は、呼び出し先の`@`より前の部分に、名前全体のハッシュを
+/// 付けた`<base>@#<16 hex>`にする。
 ///
-/// 捕獲の Repr と印は閉包の関数と捕獲の数で決まり (`Specializer::shape`)、値のフィールドの Repr と印はコンストラクタで
+/// 捕獲のReprと印は閉包の関数と捕獲の数で決まり (`Specializer::shape`)、値のフィールドのReprと印はコンストラクタで
 /// 決まるので、名前は鍵を区別する。同じ関数の部分適用でも、捕獲の数が違えば複製の引数が違う。数を書かないと、同じ
-/// 名前の関数が2つできる (docs/spec/vm.md の「追記」)。
+/// 名前の関数が2つできる (docs/spec/lir.mdの「追記」)。
 pub(crate) fn copy_name(callees: &[Callee], layouts: &[Layout], key: &Key) -> String {
     let closure = |shape: &ClosureShape| {
         let function = &callees[shape.function.0 as usize].name;

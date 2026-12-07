@@ -350,7 +350,7 @@ fn read_plain_moves_everything() {
     assert_eq!(c.read_plain(&mut out), 0);
 }
 
-// VM は `Conn` を `alloc_foreign` で値のまま置くので、alignment が8を超えてはならない
+// 実行系は`Conn`を`alloc_foreign`で値のまま置くので、alignmentが8を超えてはならない
 #[test]
 fn the_box_fits_alloc_foreign() {
     assert!(std::mem::align_of::<Conn>() <= 8);

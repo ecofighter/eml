@@ -1,4 +1,4 @@
-//! `Std.Gui`の行のうち、ゲートとタスクに触れる行 (docs/spec/native.mdの「タスク」)。振る舞いはVMの腕と同じで、本体は
+//! `Std.Gui`の行のうち、ゲートとタスクに触れる行 (docs/spec/native.mdの「タスク」)。本体は
 //! `eml_rows::gui`の関数を、登録表のlockを持たずに`Gate`で呼ぶ (docs/spec/native.mdの「GUIのPark」)。toolkitはメインの
 //! スレッドにあるので、ほかのworkerでは`want_gui_raw`が`not available`で失敗する。
 #![allow(unsafe_code)]
@@ -10,7 +10,7 @@ use super::{Aside, TaskCx};
 use crate::gate::Gate;
 use crate::worker::Running;
 
-/// 動いているタスクのセル。根の項と仕事の項では`None`で、VMの腕が渡す`Task.cell`と同じである。
+/// 動いているタスクのセル。根の項と仕事の項では`None`である。
 fn task_of<M: eml_rt::Mode>(cx: &TaskCx<'_, M>) -> Option<eml_sched::cells::CellRef> {
     match cx.cur.kind {
         Running::Task(cell) => Some(cell),

@@ -312,7 +312,7 @@ macro_rules! extern_rows {
                 fn ArrayConcat(ctx, chunks: obj) -> obj { Ok(array_concat(ctx, chunks)?) }
                 fn MutArrayFreeze(ctx, m: obj) -> obj { Ok(ctx.array_freeze(m)?) }
                 // Floatの行とIntの行は、スロットの生のビットで同じ`Ctx`の操作を呼ぶ
-                // (docs/spec/vm.mdの「基本操作と extern」)
+                // (docs/spec/native.mdの「行の下ろし方」)
                 fn UnboxedArrayMakeFloat(ctx, n: int, x: float) -> obj {
                     Ok(ctx.unboxed_make(n, x.to_bits(), false)?)
                 }
@@ -345,7 +345,7 @@ macro_rules! extern_rows {
                 fn UnboxedArrayLength | MutUnboxedArrayLength(ctx, a: obj) -> int {
                     Ok(ctx.unboxed_length(a)?)
                 }
-                // Floatの行は`from_bits` / `to_bits`でビットをそのまま写すので、NaNのペイロードも残る。VMはFloatの
+                // Floatの行は`from_bits` / `to_bits`でビットをそのまま写すので、NaNのペイロードも残る。Floatの
                 // getとsetの行の代わりにIntの行を呼べる
                 fn UnboxedArrayGetFloat | MutUnboxedArrayReadFloat(ctx, a: obj, i: int) -> float {
                     Ok(f64::from_bits(ctx.unboxed_get(a, i)?))
@@ -491,7 +491,7 @@ macro_rules! extern_rows {
                 fn ProcStageCount(ctx, p: obj) -> int { Ok(ctx.proc_stage_count(p)?) }
                 fn ProcWaitStage(ctx, n: int, p: obj) -> int { Ok(ctx.proc_wait_stage(p, n)?) }
                 fn ProcCloseStdin(ctx, p: obj) -> obj { Ok(ctx.proc_close_stdin(p)?) }
-                // いつも誤りを返すので、結果はない。届け先は`failed`が決める (docs/spec/vm.mdの「extern の中断」)
+                // いつも誤りを返すので、結果はない。届け先は`failed`が決める (docs/spec/native.mdの「externの失敗」)
                 fn FailIo(ctx, kind: enum, message: obj) -> never {
                     let message = ctx.copy_string(message, usize::MAX)?;
                     Err(RunFault::Extern(Fault::Raised(Box::new(Raised {
@@ -1008,7 +1008,7 @@ mod tests {
         }
     }
 
-    /// Floatの行は、VMが代わりに呼ぶIntの行と同じビットを読み書きする。
+    /// Floatの行は、代わりに呼べるIntの行と同じビットを読み書きする。
     #[test]
     fn unboxed_float_rows_keep_their_bits() {
         // 正規のNaNではないので、NaNを正規化する変換があればビットが変わる

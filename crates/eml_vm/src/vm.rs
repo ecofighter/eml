@@ -1,6 +1,5 @@
-//! 命令を実行するループ (docs/spec/vm.md)。状態は `Ctx`、`Task`、`Scheduler` だけに置き、安全点をまたいで外に
-//! 持たない。呼び出しのスタックを Rust の再帰でなく `Task` のデータに持つので、安全点でタスクごとに取り替えられる
-//! (docs/future/multicore.md の「VM の並列化の備え」の制約5)。
+//! 命令を実行するループ (docs/spec/vm.md)。状態は`Ctx`、`Task`、`Scheduler`だけに置き、安全点をまたいで外に
+//! 持たない。呼び出しのスタックをRustの再帰でなく`Task`のデータに持つので、安全点でタスクごとに取り替えられる。
 
 use std::marker::PhantomData;
 use std::sync::atomic::Ordering;

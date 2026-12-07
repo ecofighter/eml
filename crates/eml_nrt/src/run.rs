@@ -36,7 +36,7 @@ pub const WORKER_STACK: usize = 1 << 30;
 pub const STACK_HARD_MARGIN: usize = 2 << 20;
 /// 呼ぶスレッドで、`base`から`hard`までのバイト数。始めたスレッドと同じである (docs/spec/native.mdの「安全点」)。
 pub const CALLER_HARD_MARGIN: usize = 2 << 20;
-/// `hard`から、ふつうに動くときの上限`real`までのバイト数。VMの余白の2^18語をバイトにしたものである。
+/// `hard`から、ふつうに動くときの上限`real`までのバイト数。
 pub const LIMIT_HEADROOM_BYTES: usize = 2 << 20;
 /// 呼ぶスレッドのスタックが`base`と`top`の間にこれだけしか持たなければ、そのスレッドではコードを動かさない。
 pub(crate) const CALLER_LEAST: usize = 4 << 20;
@@ -281,7 +281,7 @@ impl<'r, M: Engine> Workers for NativeWorkers<'r, M> {
             None => worker.limits.later = true,
         }
         limits::set(&mut worker, &mut *ctx, Limit::Stops);
-        // worker 0のほかのヒープは、作ったときの仕事を数えない。VMがほかのworkerのヒープを数えるのと同じである
+        // worker 0のほかのヒープは、作ったときの仕事を数えない
         // (docs/spec/native.mdの「実行の始めと終わり」)
         let base = match place {
             Place::Worker(0) => RunStats::default(),
@@ -369,7 +369,7 @@ fn settle<M: Engine>(
                 (None, None) => Err(internal("a worker halted without an error")),
             }
         }
-        // 判定のデッドロックは、VMと同じくどの関数も名指さない (docs/spec/io.mdの「時計と driver」)
+        // 判定のデッドロックは、どの関数も名指さない (docs/spec/scheduler.mdの「誤り、止めること、終わり」)
         Some(Stopped {
             cause: Cause::Fault(RunFault::Deadlock),
             ..
@@ -512,13 +512,13 @@ fn finish<M: Engine>(
     Ok(finished(retired, exit, counts))
 }
 
-/// workerの数と登録表の数を合わせた`Finished`。VMだけが数える欄は0である。
+/// workerの数と登録表の数を合わせた`Finished`。ネイティブのコードが数えない欄は0である。
 fn finished<M: Mode>(retired: &[Retired<M>], exit: Option<i64>, counts: Counts) -> Finished {
     let mut stats = RunStats::default();
     for r in retired {
         add(&mut stats, &r.stats);
     }
-    // 登録表はどのモードでも数えるが、VMと同じく、`RunStats`に写すのは検査モードだけである
+    // 登録表はどのモードでも数えるが、`RunStats`に写すのは検査モードだけである
     // (docs/spec/scheduler.mdの「`RunStats`」)
     if M::CHECKED {
         // 欄を残らず分けるので、登録表が数を足せば、ここで写し忘れずにコンパイルが止まる
@@ -1210,7 +1210,7 @@ mod end {
         })
     }
 
-    /// 準備のできた列にタスクを残して最後の根の項が終わると、runは成功せず、VMの`main`の`Finish`と同じ内部の誤りで
+    /// 準備のできた列にタスクを残して最後の根の項が終わると、runは成功せず、内部の誤りで
     /// 終わる (docs/spec/scheduler.mdの「runの終わり」)。`eml_enter`を通るので、Miriでは流さない。
     #[cfg(not(miri))]
     #[test]

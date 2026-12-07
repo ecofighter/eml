@@ -664,8 +664,8 @@ fn main() -> unit {
 
 #[test]
 fn a_struct_bound_to_a_par_is_unboxed_from_its_obj_pair() {
-    // `par` の組は VM が作る `obj` の箱なので、構造体の束縛は受け直しの `unbox` が取り出す。`obj` の束縛は変換しない
-    // (docs/spec/lir.md の「box の挿入」)
+    // `par`の組は実行系が作る`obj`の箱なので、構造体の束縛は受け直しの`unbox`が取り出す。`obj`の束縛は変換しない
+    // (docs/spec/lir.mdの「boxの挿入」)
     let text = "\
 layout (,) { (,)(tobj, tobj) }
 fn f(a.0: tobj, b.1: tobj) -> float {

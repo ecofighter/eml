@@ -763,9 +763,9 @@ struct Checker<'a> {
     origins: Vec<Option<Origin>>,
     /// token ごとの、元の値とそのコンストラクタ。`owners` と同じく、変数は1回だけ定義されるので関数に1つの表にする。
     token_sources: Vec<Option<(VarId, Ctor)>>,
-    /// 構造体の `unbox` が読む箱。その `release` だけが `unboxed` の印を持ち、いつも持つ。VM は印の付いた `release`
-    /// を、ダミーを受けても何もしない命令にするためである
-    /// (docs/spec/lir.md の「ダミーの値」)。変数は1回だけ
+    /// 構造体の`unbox`が読む箱。その`release`だけが`unboxed`の印を持ち、いつも持つ。コード生成は印の付いた`release`
+    /// を、ダミーを受けても何もしない形にするためである
+    /// (docs/spec/lir.mdの「ダミーの値」)。変数は1回だけ
     /// 定義されるので (R5)、関数に1つの表にする。
     unboxed: Vec<bool>,
     /// 巻き戻しの地点ごとの所有を書き留める先。表を求める走査だけが与える。
@@ -1974,8 +1974,8 @@ impl<'a> Checker<'a> {
             // `apply` の結果は一様な `tobj` である。関数の値は型変数の位置なので、結果の印はいつも `poly` で、どの受け手
             // とも合う (docs/spec/lir.md の「関数の ABI」)
             Call::Apply { .. } => Some(vec![(Repr::TObj, Mark::Poly)]),
-            // 組は VM が子の一様な結果を2つの `tobj` のフィールドに入れて作るので、結果は `obj` である。子の値の型は
-            // 型変数の位置なので、印は `apply` と同じく `poly` である (docs/spec/lir.md の「LIR の命令」)
+            // 組は実行系が子の一様な結果を2つの`tobj`のフィールドに入れて作るので、結果は`obj`である。子の値の型は
+            // 型変数の位置なので、印は`apply`と同じく`poly`である (docs/spec/lir.mdの「LIRの命令」)
             Call::Par { pair, .. } => {
                 match receiver {
                     Receiver::Tail => {

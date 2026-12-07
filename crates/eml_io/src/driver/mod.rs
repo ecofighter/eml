@@ -42,8 +42,8 @@ const HELD_LIMIT: Duration = Duration::from_secs(1);
 pub(super) const HELD_ABORT: &str =
     "eml_io: the kernel may still write memory of a dropped I/O driver; aborting";
 
-/// 保留の操作の向き。1つのハンドルの1つの向きには保留を1つしか置かない。std のストリームとリスナーは `Lin` で、VM は
-/// 1つのハンドルに同時に2つの操作を出さないので、backend の待ち手は向きごとに1つで済む。
+/// 保留の操作の向き。1つのハンドルの1つの向きには保留を1つしか置かない。stdのストリームとリスナーは`Lin`で、実行系は
+/// 1つのハンドルに同時に2つの操作を出さないので、backendの待ち手は向きごとに1つで済む。
 #[derive(Clone, Copy)]
 enum Dir {
     Read,

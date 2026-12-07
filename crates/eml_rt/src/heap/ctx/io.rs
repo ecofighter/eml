@@ -264,7 +264,7 @@ impl<M: Mode> Ctx<M> {
         }
     }
 
-    /// Host がまとめて持っている出力を書かせる。VM は、プログラムの終わり、実行時エラーを出す前、止めたときに呼ぶ。
+    /// Hostがまとめて持っている出力を書かせる。実行系は、プログラムの終わり、実行時エラーを出す前、止めたときに呼ぶ。
     pub fn flush(&mut self) -> (r: Result<(), Fault>)
         ensures
             *final(self) == *old(self),

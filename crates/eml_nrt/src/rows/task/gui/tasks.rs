@@ -150,7 +150,7 @@ mod stands {
         );
     }
 
-    /// タスクが待つゲートを`GuiAbandonRaw`で放すと、VMと同じく内部の誤りでrunが止まる。放さない行では、待つタスクが
+    /// タスクが待つゲートを`GuiAbandonRaw`で放すと、内部の誤りでrunが止まる。放さない行では、待つタスクが
     /// 残ってデッドロックになる。
     #[test]
     fn abandoning_a_gate_with_a_waiter_stops_the_run() {

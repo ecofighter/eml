@@ -110,7 +110,7 @@ b1(p.2: int, q.3: int):
 #[test]
 fn a_call_resumes_at_the_next_statement_of_its_block() {
     // エントリでないブロックの2つの呼び出しから、それぞれ次の文に戻り、呼ぶ側のスロットに残る`n.0`を合流のブロック
-    // まで持ち越す (docs/spec/vm.mdの「呼び出しと戻り」)
+    // まで持ち越す
     let text = "\
 fn main() -> unit {
   let r.0: int = call pick(1)

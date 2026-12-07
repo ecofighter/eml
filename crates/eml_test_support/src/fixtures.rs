@@ -77,7 +77,7 @@ pub extern "C" fn eml_fixture_neg() -> i32 {
 }
 
 /// # Safety
-/// `a` と `b` は `n` 個の `f64` を読める。VM が貸した配列で、呼び手が `n` を長さ以下にする。
+/// `a`と`b`は`n`個の`f64`を読める。実行系が貸した配列で、呼び手が`n`を長さ以下にする。
 pub unsafe extern "C" fn eml_fixture_dot(a: *const f64, b: *const f64, n: i64) -> f64 {
     // SAFETY: 上の約束による
     let (a, b) = unsafe {
@@ -89,10 +89,10 @@ pub unsafe extern "C" fn eml_fixture_dot(a: *const f64, b: *const f64, n: i64) -
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-/// `p[i] = x * i` を書く。
+/// `p[i] = x * i`を書く。
 ///
 /// # Safety
-/// `p` は `n` 個の `f64` を書ける。VM が一意に貸した配列で、呼び手が `n` を長さ以下にする。
+/// `p`は`n`個の`f64`を書ける。実行系が一意に貸した配列で、呼び手が`n`を長さ以下にする。
 pub unsafe extern "C" fn eml_fixture_fill(p: *mut f64, n: i64, x: f64) {
     // SAFETY: 上の約束による
     let a = unsafe { std::slice::from_raw_parts_mut(p, n as usize) };
@@ -102,7 +102,7 @@ pub unsafe extern "C" fn eml_fixture_fill(p: *mut f64, n: i64, x: f64) {
 }
 
 /// # Safety
-/// `p` は `n` バイトを読める。VM が貸した文字列かバイト列で、呼び手が `n` を長さ以下にする。
+/// `p`は`n`バイトを読める。実行系が貸した文字列かバイト列で、呼び手が`n`を長さ以下にする。
 pub unsafe extern "C" fn eml_fixture_bytes_sum(p: *const u8, n: i64) -> i64 {
     // SAFETY: 上の約束による
     let bytes = unsafe { std::slice::from_raw_parts(p, n as usize) };
@@ -123,7 +123,7 @@ pub extern "C" fn eml_fixture_handle_new(tag: i64, value: i64) -> *mut c_void {
 }
 
 /// # Safety
-/// `h` は `eml_fixture_handle_new` が返し、まだ解放していない。VM は貸している間だけ使う。
+/// `h`は`eml_fixture_handle_new`が返し、まだ解放していない。実行系は貸している間だけ使う。
 pub unsafe extern "C" fn eml_fixture_handle_get(h: *mut c_void) -> i64 {
     // SAFETY: 上の約束による
     unsafe { (*h.cast::<Handle>()).value }
@@ -189,10 +189,10 @@ pub extern "C" fn eml_fixture_gate_wait(id: i64) -> i64 {
     }
 }
 
-/// 鍵 `id` を待ってから、ハンドル `h` の値 (`eml_fixture_handle_get` と同じ) を返す。見張りで開かなければ -1。
+/// 鍵`id`を待ってから、ハンドル`h`の値 (`eml_fixture_handle_get`と同じ) を返す。見張りで開かなければ -1。
 ///
 /// # Safety
-/// `h` は `eml_fixture_handle_new` が返し、まだ解放していない。VM は貸している間だけ使う。
+/// `h`は`eml_fixture_handle_new`が返し、まだ解放していない。実行系は貸している間だけ使う。
 pub unsafe extern "C" fn eml_fixture_handle_wait(h: *mut c_void, id: i64) -> i64 {
     if eml_fixture_gate_wait(id) != 0 {
         return -1;

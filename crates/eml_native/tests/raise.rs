@@ -10,7 +10,7 @@ use eml_test_support::{capture, execute, link};
 use crate::common::native::{agree, agree_source, machine, native, program};
 
 /// `agree_source`と同じだが、ネイティブのrunの標準出力が`expected`であることも確かめる。ハンドラが失敗を捕まえたことを、
-/// VMと同じだというだけでなく文で確かめるためである。
+/// 文で確かめるためである。
 fn agree_prints(source: &str, expected: &str) {
     agree_source(source);
     let host = capture();
@@ -86,7 +86,7 @@ fn prelude_whose_panicked_returns_a_value_is_refused() {
     assert_eq!(load_with(effects), refused("Prelude.IO"));
 }
 
-/// `try_io`の節は、VMと同じ`IOErrorKind`を受ける。`PermissionDenied`は、どのOSでも同じに起こせる`fail_io`で起こす。
+/// `try_io`の節は、Preludeの宣言の順のタグの`IOErrorKind`を受ける。`PermissionDenied`は、どのOSでも同じに起こせる`fail_io`で起こす。
 #[test]
 fn try_io_sees_the_pinned_kind_for_not_found_and_permission_denied() {
     agree_prints(
@@ -106,7 +106,7 @@ main () =
     );
 }
 
-/// `Prelude.Panic`をエフェクトの表に持たないプログラムでは、失敗はハンドラを探さずにrunを終え、文はVMと同じである。
+/// `Prelude.Panic`をエフェクトの表に持たないプログラムでは、失敗はハンドラを探さずにrunを終える。
 /// runは致命的な誤りの道で終わるので、censusは取らない。
 #[test]
 fn an_overflow_without_prelude_panic_ends_with_the_pinned_text() {
@@ -224,7 +224,7 @@ main () =
     );
 }
 
-/// 捕まえるハンドラがなければ、runはVMと同じ文で終わる。runは致命的な誤りの道で終わるので、censusは取らない。
+/// 捕まえるハンドラがなければ、runはその文で終わる。runは致命的な誤りの道で終わるので、censusは取らない。
 #[test]
 fn no_handler_gives_the_pinned_text() {
     agree_fails(

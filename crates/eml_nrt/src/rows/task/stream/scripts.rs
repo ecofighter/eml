@@ -417,7 +417,7 @@ pub(in crate::rows) mod workers {
     /// 根のタスク1がタスク2を始めて譲る。タスク2は仮想のネットワークのストリームの対を作り、受けた側の何も来ない読みを
     /// `AsyncParkIo`で待つ。継続は接続した側のストリームである。タスク1は再開すると、ハンドルを手放し、`exit`のように
     /// `Control`に終了コードを書いて止まる。`exit`が捨てたrunは、workerが`Ctx`を返す前にdriverを静止させて落とし、
-    /// 登録表には触れない。貸したbufferはヒープとともに落ちる (docs/spec/vm.mdの「タスクとスケジュール」)。driverが
+    /// 登録表には触れない。貸したbufferはヒープとともに落ちる (docs/spec/scheduler.mdの「runの終わり」)。driverが
     /// 記憶をまだ借りている間にヒープを落とせば、Miriが解放の後の使用を見つける。`exit`のrunはcensusをしない。
     #[test]
     fn a_lent_buffer_in_flight_at_an_exit_is_released() {

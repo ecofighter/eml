@@ -1,5 +1,5 @@
-//! LIR (docs/spec/lir.md)。EP の後の Core IR から写す、エフェクトの命令を持たない層で、box、RC、末尾呼び出しを
-//! 明示する。VM とネイティブの共通の入力になる。
+//! LIR (docs/spec/lir.md)。EPの後のCore IRから写す、エフェクトの命令を持たない層で、box、RC、末尾呼び出しを
+//! 明示する。ネイティブのコード生成器の入力になる。
 
 use std::fmt;
 
@@ -48,8 +48,8 @@ pub struct Program {
     /// 始めの関数。あれば、エンジンはエントリより先にこれを引数なしで呼び、その結果をエントリに渡す
     /// (docs/spec/core-ir.mdの「変換の規則」、docs/spec/lir.mdの「エンジンの約束」)。
     pub root: Option<FnIdx>,
-    /// 文字列リテラルの定数表。`ConstString` と `CasePattern::String` が添字で引く。VM のコード生成は項目ごとに
-    /// 凍結した領域の物体を1つ作り、`ConstString` はその物体の参照を1つ作る (docs/spec/vm.md の「値と定数」)。
+    /// 文字列リテラルの定数表。`ConstString`と`CasePattern::String`が添字で引く。コード生成は項目ごとに
+    /// 凍結した領域の物体を1つ作り、`ConstString`はその物体の参照を1つ作る (docs/spec/native.mdの「値と定数」)。
     pub strings: Vec<String>,
     /// データの配置の表。`con`、`switch`、`unpack`、`release` が `LayoutId` で引く。translate は最初に使った順に入れる
     /// (docs/spec/core-ir.md の「translate の配置」)。
@@ -297,9 +297,9 @@ pub enum Stmt {
         ctor: Ctor,
         fields: Vec<Option<VarId>>,
         token: Option<VarId>,
-        /// 構造体の `unbox` で葉を借りた箱を手放す印。VM はダミーを受けても何もしない別の命令にする。ふつうの
-        /// `release` の速い道に確かめの分岐を足さないためである。テキストの形では `release unboxed` と書く
-        /// (docs/spec/lir.md の「ダミーの値」)。
+        /// 構造体の`unbox`で葉を借りた箱を手放す印。コード生成はダミーを受けても何もしない別の形にする。ふつうの
+        /// `release`の速い道に確かめの分岐を足さないためである。テキストの形では`release unboxed`と書く
+        /// (docs/spec/lir.mdの「ダミーの値」)。
         unboxed: bool,
     },
     /// `drop_token r`。使わなかった token を手放す。
@@ -698,8 +698,8 @@ impl Rhs {
     }
 }
 
-/// `con` が受け取る token と、その箱の使い方。どちらにするかも、どの引数を書かないかも LIR に書き、VM とネイティブの
-/// コード生成が同じ判断に従うようにする (docs/spec/object-model.md の「reuse」)。
+/// `con`が受け取るtokenと、その箱の使い方。どちらにするかも、どの引数を書かないかもLIRに書き、コード生成が
+/// 同じ判断に従うようにする (docs/spec/object-model.mdの「reuse」)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reuse {
     pub token: VarId,
@@ -723,8 +723,8 @@ pub enum Call {
         callee: Atom,
         args: Vec<Atom>,
         yields: bool,
-        /// 着地の印。この呼び出しの中で始まった abort は、`prompt$` が使う evidence `v` を持つ呼び出しの
-        /// フレームまで VM のスタックを巻き戻す。`v` は呼び出しが消費も読みもしないので `for_each_atom` は
+        /// 着地の印。この呼び出しの中で始まったabortは、`prompt$`が使うevidence `v`を持つ呼び出しの
+        /// フレームまでスタックを巻き戻す。`v`は呼び出しが消費も読みもしないので`for_each_atom`は
         /// 見せず、呼び出しの後も生きている`ev`の変数である (docs/spec/lir.mdの「着地の印」)。
         prompt: Option<VarId>,
     },
@@ -873,8 +873,8 @@ impl Layout {
     }
 }
 
-/// コンストラクタのフィールドの物理的な形 (docs/spec/object-model.md の「ペイロード」)。走査する語 (`obj` と `tobj`)
-/// を宣言の順に並べ、その後に残りを宣言の順に並べる。VM と reuse のパスが同じ規則を使うように、規則はここに
+/// コンストラクタのフィールドの物理的な形 (docs/spec/object-model.mdの「ペイロード」)。走査する語 (`obj`と`tobj`)
+/// を宣言の順に並べ、その後に残りを宣言の順に並べる。コード生成とreuseのパスが同じ規則を使うように、規則はここに
 /// 1つだけ置く。走査する語が多いときにペイロードの先頭に置く数の語は`eml_rt`の形なので、ここでは数えない
 /// (docs/spec/object-model.mdの「語の位置」)。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1222,8 +1222,8 @@ pub const IO_OTHER: u32 = 4;
 pub const IO_CANCELLED: u32 = 5;
 pub const IO_RESOURCE_LIMIT: u32 = 9;
 
-/// EP が作る補助の関数の名前 (docs/spec/core-ir.md の「EP が作る補助の関数」)。`mask$[..]` は飛ばす項目ごとに
-/// 1つあるので、名前の頭だけを持つ。EP が関数を作るときも、VM がエントリの行の種類を決めるときもこれを使う。
+/// EPが作る補助の関数の名前 (docs/spec/core-ir.mdの「EPが作る補助の関数」)。`mask$[..]`は飛ばす項目ごとに
+/// 1つあるので、名前の頭だけを持つ。EPが関数を作るときも、実行系がエントリの行の種類を決めるときもこれを使う。
 pub const EP_ID: &str = "id$";
 pub const EP_COMPOSE: &str = "compose$";
 pub const EP_PROMPT: &str = "prompt$";
@@ -1231,8 +1231,8 @@ pub const EP_RESUME: &str = "resume$";
 pub const EP_REWIND: &str = "rewind$";
 pub const EP_MASK_PREFIX: &str = "mask$[";
 
-/// `name` が EP の補助の関数か。そのエントリの `evv` は利用者のプログラムのどの地点の `evv` でもないので、VM は
-/// タスクの上限をそこでは起こさない (docs/spec/native.md の「タスクの上限」)。名前は `$` を含み利用者が書けないので、
+/// `name`がEPの補助の関数か。そのエントリの`evv`は利用者のプログラムのどの地点の`evv`でもないので、実行系は
+/// タスクの上限をそこでは起こさない (docs/spec/native.mdの「タスクの上限」)。名前は`$`を含み利用者が書けないので、
 /// 名前だけで決まる。
 pub fn ep_helper(name: &str) -> bool {
     [EP_ID, EP_COMPOSE, EP_PROMPT, EP_RESUME, EP_REWIND].contains(&name)

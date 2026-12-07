@@ -1,12 +1,9 @@
-//! `eml_vm`の`workers`のテストを、元と同じ名前、プログラム、期待する値でネイティブのコードで流す。workerはrunの始め、
-//! 最初の項の前に作り、runの終わりにjoinする (docs/spec/native.mdの「実行の始めと終わり」、「止める手順」)。VMの
-//! `placed`と`placed_jobs`はネイティブのコードでは数えないので、それを確かめる行は外し、スケジュールによらない事実だけを
-//! 確かめる。2つと8つのworkerのrunの`RunStats`を1つのworkerのrunと比べるのは、
-//! `the_counts_at_two_and_eight_workers_equal_one_worker`と`a_taken_childs_result_is_counted_as_at_one_worker`である。
-//! VMの`Machine::close`の漏れの検査には、成功した検査モードのrunの終わりの
-//! 検査が当たる (docs/implementation/testing.mdの「`eml_native` の検証」)。`fatal::`の、VMのテストと名前の違うテストは、
-//! 子の誤りの規則 (docs/spec/stdlib.mdの「`Std.Par`」) をネイティブのコードの値で確かめる。JITしたコードを動かすので、
-//! Miriでは流さない。
+//! 複数のworkerのrunのテスト。workerはrunの始め、最初の項の前に作り、runの終わりにjoinする
+//! (docs/spec/native.mdの「実行の始めと終わり」、「止める手順」)。スケジュールによらない事実だけを確かめる。2つと8つの
+//! workerのrunの`RunStats`を1つのworkerのrunと比べるのは、`the_counts_at_two_and_eight_workers_equal_one_worker`と
+//! `a_taken_childs_result_is_counted_as_at_one_worker`である。漏れは、成功した検査モードのrunの終わりの検査が確かめる
+//! (docs/implementation/testing.mdの「`eml_native`の検証」)。`fatal::`は、子の誤りの規則
+//! (docs/spec/stdlib.mdの「`Std.Par`」) をネイティブのコードの値で確かめる。JITしたコードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -503,8 +500,8 @@ main () = println (show (sum_all (start_all 16) 0))
 const BOUND: usize = 4 << 20;
 
 /// 速いモードで`src`を2つのworkerで、ヒープのページの上限を`BOUND`にして走らせ、runが成功して`stdout`を書くことを
-/// 確かめる。VMのテストはrunの後でworker 0のヒープが持つページを数えるが、ネイティブのrunは戻る前にどのworkerの
-/// ヒープも捨てるので、その数は残らない。だから、ページの増え方は上限で確かめる。上限を超えたrunはメモリの上限の
+/// 確かめる。runは戻る前にどのworkerの
+/// ヒープも捨てるので、ページの数は残らない。だから、ページの増え方は上限で確かめる。上限を超えたrunはメモリの上限の
 /// 誤りで終わる (docs/spec/object-model.mdの「確保と解放」、docs/spec/scheduler.mdの「上限と割り込み」)。
 fn run_within_the_bound(src: &str, stdout: &str) {
     let program = eml_test_support::lir(src);
@@ -846,7 +843,7 @@ main () =
 
     /// 右の子が同じ物体を2回手放す。左の子は回り続けるので、右の子はworker 1が取るときだけ動く。検査モードの監査の
     /// ヒープの誤りはworker 1の上で起き、左の子が走り続けていてもrunを終わらせる (docs/spec/stdlib.mdの「`Std.Par`」)。
-    /// 監査が報告するfaultなので、`<native code>`を名指す (docs/spec/native.mdの「VMとの違い」の4)。verifierはこの
+    /// 監査が報告するfaultなので、`<native code>`を名指す (docs/spec/scheduler.mdの「誤り、止めること、終わり」)。verifierはこの
     /// IRを断るので、検査モードだけで流す。
     #[test]
     fn a_heap_fault_in_a_taken_child_ends_the_run() {

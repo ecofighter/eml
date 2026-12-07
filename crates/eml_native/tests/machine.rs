@@ -446,7 +446,7 @@ fn entry$main() -> unit {
     #[test]
     fn a_stop_bit_set_before_the_run_stops_it_before_any_code() {
         // 止めるビットはrunの始めでも下りない。ループは根の項を開く前にそれを読んで止まりを記録するので、どのコードも
-        // 動かず、誤りはコードのアドレスを持たない`<native code>`を名指す (docs/spec/native.mdの「VMとの違い」)
+        // 動かず、誤りはコードのアドレスを持たない`<native code>`を名指す (docs/spec/scheduler.mdの「誤り、止めること、終わり」)
         let text = "\
 fn entry$main() -> unit {
   let s.0: obj = extern \"Prelude.Show Int.show\"(1)

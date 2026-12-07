@@ -39,8 +39,8 @@ pub struct Program {
     /// 始めの関数。あれば、エンジンはエントリより先にこれを引数なしで呼び、その結果をエントリに渡す
     /// (docs/spec/core-ir.mdの「変換の規則」)。
     pub root: Option<FnIdx>,
-    /// 文字列リテラルの定数表。`ConstString` と `CasePattern::String` が添字で引く。VM のコード生成は項目ごとに
-    /// 凍結した領域の物体を1つ作り、`ConstString` はその物体の参照を1つ作る (docs/spec/vm.md の「値と定数」)。
+    /// 文字列リテラルの定数表。`ConstString`と`CasePattern::String`が添字で引く。コード生成は項目ごとに
+    /// 凍結した領域の物体を1つ作り、`ConstString`はその物体の参照を1つ作る (docs/spec/native.mdの「値と定数」)。
     pub strings: Vec<String>,
     /// データの配置の表。`con`、`switch`、`unpack` (LIR では `release` も) が `LayoutId` で引く。translate は最初に
     /// 使った順に入れる (docs/spec/core-ir.md の「translate の配置」)。
@@ -507,8 +507,8 @@ pub enum Call {
         callee: Atom,
         args: Vec<Atom>,
         yields: bool,
-        /// 着地の印。この呼び出しの中で始まった abort は、`prompt$` が使う evidence `v` を持つ呼び出しの
-        /// フレームまで VM のスタックを巻き戻す。`v` は呼び出しが消費も読みもしないので `for_each_atom` は
+        /// 着地の印。この呼び出しの中で始まったabortは、`prompt$`が使うevidence `v`を持つ呼び出しの
+        /// フレームまでスタックを巻き戻す。`v`は呼び出しが消費も読みもしないので`for_each_atom`は
         /// 見せず、呼び出しの後も生きている`ev`の変数である (docs/spec/lir.mdの「着地の印」)。
         prompt: Option<VarId>,
     },

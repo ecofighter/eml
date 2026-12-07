@@ -24,7 +24,7 @@ verus! {
 pub struct Limits {
     /// セッションのヒープが OS から取るページのバイト数の上限。
     pub max_bytes: usize,
-    /// 深さの上限。VM のタスクのスタックの語の数で数える。
+    /// 深さの上限。語の数で数える。ネイティブのコードは読まず、深さの上限はworkerのスタックである。
     pub max_depth: usize,
     /// `evv` の長さの上限。
     pub max_evv: usize,
@@ -407,7 +407,7 @@ impl Control {
 }
 
 } // verus!
-// VM も、安全点で止めたときにこの文言を出す
+// 実行系は、安全点で止めたときにこの文言を出す
 impl fmt::Display for Stop {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -571,7 +571,7 @@ impl Control {
         self.watched.store(0, Ordering::Relaxed);
     }
 
-    // `Ctx::poll` は VM の呼び出しと戻りごとにこれを読む。総称でない関数は、`#[inline]` がないとほかの crate から
+    // `Ctx::poll`は安全点ごとにこれを読む。総称でない関数は、`#[inline]`がないとほかのcrateから
     // 展開できない
     #[inline]
     pub fn stop_bits(&self) -> u32 {

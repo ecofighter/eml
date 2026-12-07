@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Bash で .em を timeout なしに走らせる呼び出しを止める PreToolUse フック。
 # 末尾呼び出しの無限ループは max_depth にも max_bytes にも当たらないので
-# (docs/spec/vm.md の「上限と割り込み」)、timeout がないと Claude Code が
+# (docs/spec/scheduler.md の「上限と割り込み」)、timeout がないと Claude Code が
 # 120 秒後にバックグラウンドへ移し、プロセスとサブエージェントが残り続ける。
 import json
 import os

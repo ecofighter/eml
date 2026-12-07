@@ -471,7 +471,7 @@ impl<M: Module> FnLower<'_, '_, M> {
     }
 
     /// `switch`。`int`の値とタグは`cranelift_frontend::Switch`で比べ、文字列は定数とcaseの順に比べる。定数の
-    /// scrutineeは、VMと同じくコンパイルの時点で行き先を決める。`default`のない`switch`は、合うcaseがなければtrapする。
+    /// scrutineeは、コンパイルの時点で行き先を決める。`default`のない`switch`は、合うcaseがなければtrapする。
     pub(super) fn switch(&mut self, scrutinee: Atom, cases: &[Case], default: Option<BlockId>) {
         let key = |pattern: CasePattern| match pattern {
             CasePattern::Int(n) => n,

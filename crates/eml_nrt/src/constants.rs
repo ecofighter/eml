@@ -20,7 +20,7 @@ pub(crate) enum Datum<'a> {
         arity: u16,
         code: *const u8,
     },
-    /// 長さ0の`MutArray`。VMの定数と同じ関数で作る。
+    /// 長さ0の`MutArray`。定数と同じ関数で作る。
     EmptyMutArray,
 }
 
@@ -30,7 +30,7 @@ pub(crate) struct Built<M: Mode> {
     pub(crate) region: Option<Arc<Frozen<M>>>,
 }
 
-/// `data`を、VMが定数を作るのと同じ関数で作る。だから定数の表現は、どちらのエンジンでも同じ1つである。
+/// `data`を、定数を作る関数で作る。だから定数の表現は、どちらのモードでも同じ1つである。
 pub(crate) fn build<M: Mode>(
     control: &Arc<Control>,
     data: &[Datum],

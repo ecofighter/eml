@@ -1,6 +1,4 @@
--- 子は自分の handler を持てる。子の中の `Fail.to_result` は子の中断を子の中で捕まえる。再開する節が継続を末尾で
--- ない位置で呼ぶ handler は、子が yield している途中に方針が横取りを求めても、yield を終えてから切り替える
--- (docs/spec/vm.md の「タスクとスケジュール」)。
+-- 子は自分のhandlerを持てる。子の中の`Fail.to_result`は子の中断を子の中で捕まえる。
 import Std.Par
 import Fail (Fail(..))
 

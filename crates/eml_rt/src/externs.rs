@@ -16,7 +16,7 @@ use vstd::std_specs::convert::FromSpecImpl;
 
 verus! {
 
-// `Bool` と `Ordering` のタグ。VM のレジスタは生の 64 ビットの語なので、`i64` で持つと VM の側で型を変えずに済む
+// `Bool`と`Ordering`のタグ。ネイティブの値は生の64ビットの語なので、`i64`で持つと呼ぶ側で型を変えずに済む
 pub const FALSE: i64 = 0;
 
 pub const TRUE: i64 = 1;
@@ -197,8 +197,8 @@ pub struct Launch {
     pub reason: IoReason,
 }
 
-/// extern の誤り。位置は VM が付けるので持たない。24 バイトに収めるため (`faults_stay_small`)、まれな誤りの中身は
-/// `Box` に入れる。
+/// externの誤り。位置は実行系が付けるので持たない。24バイトに収めるため (`faults_stay_small`)、まれな誤りの中身は
+/// `Box`に入れる。
 #[derive(Debug, PartialEq, Eq)]
 pub enum Fault {
     Heap(HeapError),
@@ -221,7 +221,7 @@ pub enum Fault {
     InUse(StdStream),
     /// タスクの失敗として起こし直された `IO` の誤り。`kind` は `IOErrorKind` のタグで、`message` は元の誤りの文言である。
     Raised(Box<Raised>),
-    /// 中身をエンジンが持つ失敗 (たとえばネイティブのコードの`panic`の文言)。失敗を置いたことを示す印にすぎず、VMは作らない。
+    /// 中身をエンジンが持つ失敗 (たとえばネイティブのコードの`panic`の文言)。失敗を置いたことを示す印にすぎない。
     Engine,
 }
 

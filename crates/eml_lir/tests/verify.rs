@@ -4288,9 +4288,9 @@ fn f(x.0: float) -> (float, float) {{
     );
 }
 
-/// 構造体の `unbox` の箱を手放す `release` だけが `unboxed` の印を持ち、その箱の `release` はいつも印を持つ。VM は
-/// 印の付いた `release` を、ダミーを受けても何もしない別の命令にする
-/// (docs/spec/lir.md の「ダミーの値」)。
+/// 構造体の`unbox`の箱を手放す`release`だけが`unboxed`の印を持ち、その箱の`release`はいつも印を持つ。コード生成は
+/// 印の付いた`release`を、ダミーを受けても何もしない別の形にする
+/// (docs/spec/lir.mdの「ダミーの値」)。
 #[test]
 fn only_the_box_of_a_struct_unbox_is_released_unboxed() {
     let text = |unbox: &str, release: &str| {

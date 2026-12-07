@@ -496,7 +496,7 @@ fn entry$main() -> unit {
 
     #[test]
     fn a_release_that_names_another_constructor() {
-        // `release`の`data`の監査は、値を作ったのでない構築子について、VMの内部の誤りを報告する
+        // `release`の`data`の監査は、値を作ったのでない構築子について、内部の誤りを報告する
         let text = "\
 layout T { A(int), B(int, int) }
 fn entry$main() -> unit {
@@ -640,7 +640,7 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
     }
 
     /// 位置を持たない内部の誤り。監査はランタイムのエントリの中で失敗するので、関数は`<native code>`である
-    /// (docs/spec/native.mdの「VMとの違い」の4)。
+    /// (docs/spec/scheduler.mdの「誤り、止めること、終わり」)。
     fn internal(message: &'static str) -> RuntimeError {
         RuntimeError::Fault {
             fault: RunFault::Internal(message),

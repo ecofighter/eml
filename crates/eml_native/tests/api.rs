@@ -1,12 +1,9 @@
-//! `eml_vm`の`api`のテストのうちプログラムを流すものを、ネイティブのコードで流す。`exit`が書く終わりの欄と、眠る間の
-//! 割り込みで止まるrunと、本物のdriverの`Std.Net`と、渡したdriverのrunと、通常のファイルでないものを開く
-//! `Std.Stream`である。テストは元と同じ名前と期待する値を持ち、補助は`common::native`の同じ名前のものである
-//! (docs/implementation/testing.mdの「`eml_native`の検証」)。VMの`eml_vm::execute`には、同じ引数を取る
-//! `execute`が当たり、`with_driver`の`Machine`には`common::native::run_driven`が当たる。VMの`Machine::close`の
-//! 漏れの検査には、成功した検査モードのrunの終わりの検査が当たる。止まりか`exit`で終わるネイティブのrunは、その検査を
-//! せずにヒープを落とし、そうしたrunの後のVMの検査は、回復が作ったヒープだけを見る。そのため、割り込みで止まる
-//! 2つのテストと`io::an_op_record_left_at_an_exit_does_not_leak`は、元の閉じたときの検査を持たない
-//! (docs/spec/native.mdの「実行の始めと終わり」)。JITしたコードを動かすので、Miriでは流さない。
+//! プログラムを流すAPIのテスト。`exit`が書く終わりの欄と、眠る間の割り込みで止まるrunと、本物のdriverの`Std.Net`と、
+//! 渡したdriverのrunと、通常のファイルでないものを開く`Std.Stream`である。補助は`common::native`にある
+//! (docs/implementation/testing.mdの「`eml_native`の検証」)。漏れは、成功した検査モードのrunの終わりの検査が確かめる。
+//! 止まりか`exit`で終わるrunは、その検査をせずにヒープを落とすので、割り込みで止まる2つのテストと
+//! `io::an_op_record_left_at_an_exit_does_not_leak`は漏れを確かめない (docs/spec/native.mdの「実行の始めと終わり」)。
+//! JITしたコードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,7 +25,7 @@ fn main() -> unit {
 ";
 
 /// `main`の底は`exit`の終了コードを`Control`の終わりの欄に書き、`Finished.exit`はそこから来る
-/// (docs/spec/vm.mdの「`exit`」)。
+/// (docs/spec/scheduler.mdの「runの終わり」)。
 #[test]
 fn an_exit_is_written_to_the_end_field() {
     for debug_heap in [true, false] {
@@ -76,7 +73,7 @@ main () = Async.sleep_ms 100000
 }
 
 /// 自己パイプのある本物のdriverのrunは、タスクが1つでもrunの始めから監視のスレッドを持ち、割り込みは自己パイプ
-/// から監視のスレッドのwakerを通って眠るworkerに届く (docs/spec/vm.mdの「タスクとスケジュール」)。`cargo test`
+/// から監視のスレッドのwakerを通って眠るworkerに届く (docs/spec/scheduler.mdの「シグナルと監視のスレッド」)。`cargo test`
 /// は1つのプロセスでテストを並べるので、ほかのテストの監視のスレッドを見つけて偽に通りうる。nextestの結果で確かめる。
 #[cfg(target_os = "linux")]
 #[test]
@@ -231,8 +228,8 @@ fn slow_lookups() -> MakeDriver {
 /// 数秒かかるので、止まったrunだけを捕まえる長さにする。
 const WATCHDOG: Duration = Duration::from_secs(30);
 
-/// `run_real_on`の結果。出力、runの結果、経過である。VMの閉じたときの漏れの検査には、成功した検査モードの
-/// runの終わりの検査が当たる。
+/// `run_real_on`の結果。出力、runの結果、経過である。漏れは、成功した検査モードの
+/// runの終わりの検査が確かめる。
 type RealRun = (String, Result<Finished, RuntimeError>, std::time::Duration);
 
 /// 本物の時計の検査モードのネイティブのコードで`src`を流し、終わるまでの経過を測る。`interrupt_on`があれば、出力に
@@ -590,8 +587,8 @@ count n s =
 }
 
 /// 接続の来ないリスナーで受けを待つrunは、空きのループが割り込みを読むので、別のスレッドの割り込みで止まる
-/// (docs/spec/io.mdの「時計とdriver」)。止まったネイティブのrunは検査モードの終わりの検査を通らないので、VMの
-/// テストが閉じたときに確かめる受けの操作の後始末は、ここでは確かめない。
+/// (docs/spec/io.mdの「時計とdriver」)。止まったrunは検査モードの終わりの検査を通らないので、
+/// 受けの操作の後始末は、ここでは確かめない。
 /// 割り込みは`waiting`が出てから送るので、受けの待ちの間に届く。
 #[test]
 fn an_interrupt_stops_a_run_blocked_in_a_real_accept() {

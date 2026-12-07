@@ -907,9 +907,8 @@ fn a_cancelled_fast_path_loop_stops_at_its_next_wait() {
 
 /// 操作の予算を使い切る、終わった操作の待ちは、ほかに走れるタスクがなくても譲る。`AsyncOpReady`はOSを見ずに
 /// `FAST_YIELD`を答え、stdの包みが譲り、workerのループが譲りの後でOSを1回見る。受けを待つタスクが保留の操作を持つ間に、
-/// 本体が速い道だけで`n`周回る。64周のrunは、63周のrunよりdriverの待ちが1回、yieldが1回多い。`parks`はVMと同じく
-/// 1周につき2つずつ増える。VMでは、タスクは譲らずに続ける (docs/spec/native.mdの「タスク」と「VMとの違い」の5、
-/// docs/spec/stdlib.mdの「操作の予算」)。
+/// 本体が速い道だけで`n`周回る。64周のrunは、63周のrunよりdriverの待ちが1回、yieldが1回多い。`parks`は
+/// 1周につき2つずつ増える (docs/spec/native.mdの「タスク」、docs/spec/stdlib.mdの「操作の予算」)。
 #[test]
 fn a_spent_budget_yields_and_the_loop_looks_at_the_os() {
     let run = |n: u32| {

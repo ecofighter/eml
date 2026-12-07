@@ -165,9 +165,8 @@ impl Word {
         imm_value_bits(self.0.addr())
     }
 
-    /// 整数のビット列を入れた語。数の語、`BigInt` の値、生の語をペイロードに書くときと、VM が生の `int` と `enum` の値を
-    /// スロットに置くときに使う。provenance を持たないので、ポインタとして使えない
-    /// (docs/spec/vm.md の「スロットとスタック」)。
+    /// 整数のビット列を入れた語。数の語、`BigInt`の値、生の語をペイロードに書くときに使う。
+    /// provenanceを持たないので、ポインタとして使えない。
     #[inline]
     pub const fn from_bits(bits: usize) -> (w: Word)
         ensures
@@ -204,7 +203,7 @@ impl Word {
         self.0 as *mut Header
     }
 
-    /// 語のビット列。VM が生のスロットに置くときに使う。
+    /// 語のビット列。生の語として渡すときに使う。
     #[inline]
     pub fn bits(self) -> (r: usize)
         ensures

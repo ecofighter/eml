@@ -1,5 +1,5 @@
-//! 実行時エラー (docs/spec/lir.md の「実行時エラー」)。表示は CLI と UI テストが使う文言である。`eml_cli` はこの型を
-//! 再公開する (docs/spec/vm.md の「置き場所」)。
+//! 実行時エラー (docs/spec/lir.mdの「実行時エラー」)。表示はCLIとUIテストが使う文言である。`eml_cli`はこの型を
+//! 再公開する (docs/spec/scheduler.mdの「runの手順」)。
 
 use std::fmt;
 
@@ -11,7 +11,7 @@ use crate::cells::CellFault;
 pub enum RunFault {
     /// extern、基本操作、ヒープの操作の誤り。
     Extern(Fault),
-    /// 捕まえる `try_panic` のない利用者の `panic` と、その文言 (docs/spec/vm.md の「`IO` と `Panic` への中断」)。
+    /// 捕まえる`try_panic`のない利用者の`panic`と、その文言 (docs/spec/native.mdの「externの失敗」)。
     Panicked(String),
     /// 安全点で、割り込みか上限で止めた。
     Stopped(Stop),
@@ -97,8 +97,8 @@ pub enum RuntimeError {
     Leak(Vec<(String, u64)>),
     /// すべてのタスクが待ち、満ちるタイマーもない。関数の名前も位置も持たない。
     Deadlock,
-    /// 続けられる誤り `cause` の後の回復が `reason` で失敗した。根から届く物体を写せなかったか、検査モードで回復の後の
-    /// ヒープの不変条件が崩れていた (docs/spec/vm.md の「追記」)。
+    /// 続けられる誤り`cause`の後の回復が`reason`で失敗した。根から届く物体を写せなかったか、検査モードで回復の後の
+    /// ヒープの不変条件が崩れていた (docs/spec/object-model.mdの「回復」)。
     Unrecovered {
         cause: Box<RuntimeError>,
         reason: HeapError,
@@ -133,10 +133,10 @@ impl RuntimeError {
     }
 
     /// 続けて実行できない誤りか。ヒープの誤り (根の誤った読み書き`RootMisuse`を含む) と内部の誤りと、中身をエンジンが
-    /// 持つ失敗`Fault::Engine`の後と、回復が失敗した後は、ヒープを信用できない。driverの誤りの後は、その`Machine`の
+    /// 持つ失敗`Fault::Engine`の後と、回復が失敗した後は、ヒープを信用できない。driverの誤りの後は、そのマシンの
     /// I/Oを信用することも続けることもできない。
-    /// driverを作れなかったときも、その`Machine`ではI/Oを動かせないので同じに扱う。REPLはこの後の入力を受け付けない
-    /// (docs/spec/vm.mdの「追記」とdocs/spec/io.mdの「時計と driver」)。
+    /// driverを作れなかったときも、そのrunではI/Oを動かせないので同じに扱う。コードを追記するエンジンはこの後の入力を
+    /// 受け付けない (docs/spec/lir.mdの「追記」とdocs/spec/io.mdの「時計とdriver」)。
     pub fn is_broken(&self) -> bool {
         matches!(
             self,

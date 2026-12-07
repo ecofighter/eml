@@ -395,7 +395,7 @@ fn one_row_functions() -> String {
     text
 }
 
-/// `eml_rows::rows::call`へ渡す行の引数。VMの側も同じ`call`で行を流す。
+/// `eml_rows::rows::call`へ渡す行の引数。
 struct Args<'a>(&'a [Arg]);
 
 impl rows::Args for Args<'_> {

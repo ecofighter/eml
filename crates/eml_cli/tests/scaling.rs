@@ -559,9 +559,9 @@ main () =
     assert_eq!((deep.yields, deep.yield_frames), (0, 0), "{deep:?}");
 }
 
-/// すぐに再開しない操作は handler まで yield し、戻る途中の各段が自分の続きを継続に足す。VM のフレームはスタックに
-/// あるので、継続に足した続きはヒープのクロージャになり、`peak_objects` が段の数に比例して伸びる。これは方式の性質で
-/// あり、上限ではない (docs/spec/scheduler.md の「`RunStats`」)。
+/// すぐに再開しない操作はhandlerまでyieldし、戻る途中の各段が自分の続きを継続に足す。フレームはスタックに
+/// あるので、継続に足した続きはヒープのクロージャになり、`peak_objects`が段の数に比例して伸びる。これは方式の性質で
+/// あり、上限ではない (docs/spec/scheduler.mdの「`RunStats`」)。
 #[test]
 fn a_resuming_operation_builds_a_frame_per_level() {
     let at = |depth: u64| {
@@ -593,8 +593,8 @@ main () =
     );
 }
 
-/// `fail` による中断は継続を作らず、タスクのスタックを巻き戻す。仕事は外したフレームの数で、深さに比例する
-/// (docs/spec/vm.md の「巻き戻しの手順」)。再帰は末尾でないので、段ごとに
+/// `fail`による中断は継続を作らず、タスクのスタックを巻き戻す。仕事は外したフレームの数で、深さに比例する
+/// (docs/spec/native.mdの「巻き戻しの地点」)。再帰は末尾でないので、段ごとに
 /// フレームが1つ残る。
 #[test]
 fn unwinding_work_is_linear_in_depth() {

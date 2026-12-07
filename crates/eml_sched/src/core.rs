@@ -308,7 +308,7 @@ impl<P: Policy> WorkerCore<P> {
                 wake,
                 op,
             } => (cell, worker, EntryKind::ResumeIo { wake, op }, k),
-            // tokenで待つのはVMのスタックを持ったエントリだけで、このスケジューラのエンジンはtokenで待たない
+            // このスケジューラのエンジンはtokenで待たない
             Runnable::Token(_) => {
                 self.run.record(
                     self.index,

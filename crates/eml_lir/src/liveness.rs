@@ -8,8 +8,6 @@ use crate::{Atom, BlockId, LirFn, Rhs, Stmt, Term, VarId};
 
 /// ブロックごとのエントリの生存集合。`BlockId` の番号で引き、各集合は昇順に並ぶ。エントリは、ブロックの引数と case の
 /// フィールドを束縛した後の位置なので、使う引数とフィールドも集合に入る。RC の対象に限らず、すべての変数を持つ。
-/// VM のスロットの割り当てが、文の単位の干渉を作るのに RC でない変数も数えるためである
-/// (docs/spec/vm.md の「スロットの割り当て」)。
 pub fn live_in(function: &LirFn) -> Vec<Vec<VarId>> {
     let mut live_in = vec![Vec::new(); function.blocks.len()];
     for (index, block) in function.blocks.iter().enumerate().rev() {
@@ -55,9 +53,8 @@ pub fn live_after_term(function: &LirFn, term: &Term, live_in: &[Vec<VarId>]) ->
     live
 }
 
-/// 文の前で生きている変数に更新する。`dup`、`decref`、`release` も変数を使うものとして数え、Perceus の後の IR にも
-/// 使えるようにする。token も、`con` の受け取りと `drop_token` を使いとして数える。VM のスロットの割り当てが、文の
-/// 単位の干渉を作るのに使い、token にもスロットを与える (docs/spec/vm.md の「スロットの割り当て」)。
+/// 文の前で生きている変数に更新する。`dup`、`decref`、`release`も変数を使うものとして数え、Perceusの後のIRにも
+/// 使えるようにする。tokenも、`con`の受け取りと`drop_token`を使いとして数える。
 pub fn step_back(stmt: &Stmt, live: &mut BTreeSet<VarId>) {
     for var in stmt.defs() {
         live.remove(&var);

@@ -1,4 +1,4 @@
-//! `Application::Start`の上のループ。VMの`step`は、どれもメインのスレッドの`DispatcherQueue`に積んだ仕事から呼ぶ。
+//! `Application::Start`の上のループ。実行系の`step`は、どれもメインのスレッドの`DispatcherQueue`に積んだ仕事から呼ぶ。
 //! 起こしは`TryEnqueue`、時間切れは1回だけの`DispatcherQueueTimer`で、callbackが積んだイベントはcallbackが予約した
 //! 仕事が拾う (docs/implementation/architecture.mdの「`eml_gui`の内部」)。
 //!

@@ -63,7 +63,7 @@ unsafe fn internal<M: Mode>(ctx: &mut Ctx<M>, fault: impl Into<RunFault>) -> Fat
     unsafe { worker::record(ctx, fault.into(), None) }
 }
 
-/// 関数`name`の呼び出しが`why`で上げる`Panic`を置く。文言はVMと同じ`Raise::text`が作る。
+/// 関数`name`の呼び出しが`why`で上げる`Panic`を置く。文言は`Raise::text`が作る。
 ///
 /// # Safety
 /// - `worker::park_panic`と同じ。ただしメッセージの語はここで作る

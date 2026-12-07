@@ -115,7 +115,7 @@ fn show_boxed(s.0: tobj) -> unit {
 }
 ";
 
-/// `yield_status`はVMと同じに読める。yieldの前と後は0、宛先のevidenceでは1 (中断なら2)、ほかのevidenceでは3である。
+/// `yield_status`は次のように読める。yieldの前と後は0、宛先のevidenceでは1 (中断なら2)、ほかのevidenceでは3である。
 /// `yield_to`と`yield_abort`は節が呼ばれるときに受けるevidenceを取るので、`Ask.ask`の節がyieldを、`Ask.quit`の節が中断
 /// を始める。中断の状態は、中断が着地する、着地の印の付いた`apply`の直後に呼ぶ小さな`prompt$`で読む (docs/spec/lir.mdの
 /// 「着地の印」)。
@@ -230,7 +230,7 @@ fn main() -> unit {{
     ");
 }
 
-/// handlerを設ける基本操作と、節の呼び出しと、evidenceを読み書きする基本操作を、VMと同じに走らせる。
+/// handlerを設ける基本操作と、節の呼び出しと、evidenceを読み書きする基本操作を走らせる。
 #[test]
 fn a_handler_is_installed_and_found() {
     let text = format!(
@@ -572,12 +572,11 @@ fn fault_of(result: Result<eml_nrt::Finished, RuntimeError>) -> RunFault {
     }
 }
 
-/// 根の誤った読み書きでrunを終えるfault。表の外の根については、VMの誤りを`eml_vm`の
-/// `roots::reading_an_empty_root_is_an_error` (根のない表での`root_get[3]`) が固定する。ほかの場合 (表の中の空の根と、
-/// 置いてある根への`root_set`) を固定するのは`eml_rt`の`RootMisuse`だけで、VMも同じfaultを報告する。
+/// 根の誤った読み書きでrunを終えるfault。どの場合 (表の外の根、表の中の空の根、置いてある根への`root_set`) も
+/// `eml_rt`の`RootMisuse`が固定する。
 const ROOT_MISUSE: RunFault = RunFault::Extern(Fault::Heap(HeapError::RootMisuse));
 
-/// 空の根と表の外の根の`root_get`は`RootMisuse`でrunを終える。VMが固定するのは表の外の根の場合である (`ROOT_MISUSE`)。
+/// 空の根と表の外の根の`root_get`は`RootMisuse`でrunを終える (`ROOT_MISUSE`)。
 #[test]
 fn root_get_of_an_empty_root_ends_with_the_vm_error() {
     let text = "\
@@ -606,7 +605,7 @@ fn main() -> unit {
     );
 }
 
-/// 置いてある根への`root_set`は`RootMisuse`でrunを終える。VMのテストはこの場合を固定せず、`eml_rt`の`RootMisuse`が固定する (`ROOT_MISUSE`)。
+/// 置いてある根への`root_set`は`RootMisuse`でrunを終える (`ROOT_MISUSE`)。
 #[test]
 fn root_set_of_a_set_root_ends_with_the_vm_error() {
     let text = "\
@@ -810,7 +809,7 @@ internal clause Scale.scale fn times(k.0: tobj, e.1: cev, x.2: float) -> float {
 
 /// 節の呼び出しは`evv`からevidenceを探す。`Counter`のevidenceを2つ積み、その後に`Other`のevidenceを積む。
 /// `clause Counter.get`は`Other`を飛ばして内側の`Counter` (状態2) を見つけ、`clause Other.ask`は`Other` (状態3) を
-/// 見つける。ネイティブのコードはVMと同じに走る (docs/spec/lir.mdの「節の呼び出し」)。
+/// 見つける (docs/spec/lir.mdの「節の呼び出し」)。
 #[test]
 fn a_clause_finds_its_evidence() {
     let text = format!(
@@ -1281,7 +1280,7 @@ main () =
 }
 
 /// 外側のhandlerへの中断が内側のhandleのフレームを通ると、そのフレームは内側のhandlerの状態を取り出して手放してから
-/// 抜ける。VMと同じ順である。この`prompt$`は`evv`を戻さないので、内側のevidenceは`evv`の中で生きたままである。代役は、
+/// 抜ける。この`prompt$`は`evv`を戻さないので、内側のevidenceは`evv`の中で生きたままである。代役は、
 /// `probe`が戻った後、`evv`を戻す前に、状態の物体が生きていないことを確かめる。
 #[test]
 fn an_abort_through_a_handler_frame_releases_its_state() {

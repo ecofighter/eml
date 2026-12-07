@@ -1,8 +1,8 @@
--- `lin` ビットのない入れ物が `Lin` の `MutArray` を持ち、入れ子の `par` で2回送られる。`(pick 2) arr` は VM が
--- 部分適用で作る閉包で、元が即値の関数なので `lin` ビットを持たない (docs/spec/object-model.md の「クロージャ」)。
--- `outer` と `inner` の中の子の閉包も、引数の関数の Kind が決まらないので `poly` の印で作る。外の fork は閉包に
--- 共有の印を付け、中の `MutArray` を子へ移す。内の fork では、閉包は rc == -1 で届き、検査モードは中の `MutArray`
--- を2つ目の受け手の持ち物にする (docs/spec/object-model.md の「`share`」)。子が書いて返した `MutArray` を親がまた書く。
+-- `lin`ビットのない入れ物が`Lin`の`MutArray`を持ち、入れ子の`par`で2回送られる。`(pick 2) arr`は
+-- 部分適用で作る閉包で、元が静的なクロージャなので`lin`ビットを持たない (docs/spec/object-model.mdの「クロージャ」)。
+-- `outer`と`inner`の中の子の閉包も、引数の関数のKindが決まらないので`poly`の印で作る。外のforkは閉包に
+-- 共有の印を付け、中の`MutArray`を子へ移す。内のforkでは、閉包はrc == -1で届き、検査モードは中の`MutArray`
+-- を2つ目の受け手の持ち物にする (docs/spec/object-model.mdの「`share`」)。子が書いて返した`MutArray`を親がまた書く。
 import Std.Par
 import Std.MutArray
 import Std.Array

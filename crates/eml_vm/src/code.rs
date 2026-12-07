@@ -62,8 +62,7 @@ pub(crate) fn builtins() -> Vec<Op> {
     code
 }
 
-/// 実行中は読むだけの表。後の並列VMのworkerがそのまま共有できるように、`Sync`に保つ
-/// (docs/future/multicore.mdの「VM の並列化の備え」の制約2)。入力の境目では`extend`で追記する
+/// 実行中は読むだけの表。後の並列VMのworkerがそのまま共有できるように、`Sync`に保つ。入力の境目では`extend`で追記する
 /// (docs/spec/vm.mdの「追記」)。
 pub struct CodeBase<M: Mode> {
     pub(crate) functions: Vec<FnEntry>,

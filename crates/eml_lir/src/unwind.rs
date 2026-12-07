@@ -75,7 +75,7 @@ pub(crate) fn unowned(function: &LirFn, c: &[CFunction]) -> Unwinds {
 }
 
 /// 文が巻き戻しの地点なら、文が束縛する変数と着地の印を返す。複数の値を返す呼び出しは、葉をすべて束縛する
-/// (docs/spec/vm.md の「巻き戻しの表」)。
+/// (docs/spec/lir.mdの「巻き戻しの地点」)。
 pub(crate) fn point<'a>(stmt: &'a Stmt, c: &[CFunction]) -> Option<(&'a [VarId], Option<VarId>)> {
     match stmt {
         Stmt::Let { var, rhs } => {

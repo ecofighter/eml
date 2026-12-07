@@ -1,9 +1,7 @@
-//! `eml_vm`の`ffi`のテストを、ネイティブのコードで流す。同期のCの関数の呼び出しと、`blocking`の
-//! Cの関数の受け付けと取り出しである (docs/spec/native.mdの「Cの関数の呼び出し」、docs/spec/native.mdの「`blocking`の
-//! 呼び出し」)。テストは元と同じ名前と期待する値を持つ。VMの`eml_vm::execute`には同じ引数を取る`execute`が、
-//! `with_driver`の`Machine`には`common::native::run_driven_linked`が当たる。VMの`Machine::close`の漏れの検査には、成功した
-//! 検査モードのrunの終わりの検査が当たる。`Panic`で終わるネイティブのrunは、その検査をせずにヒープを落とすので、
-//! `fatal::a_failing_scope_waits_for_its_cancelled_blocking_call`は元の閉じたときの検査を持たない
+//! 同期のCの関数の呼び出しと、`blocking`のCの関数の受け付けと取り出しのテスト (docs/spec/native.mdの
+//! 「Cの関数の呼び出し」、docs/spec/native.mdの「`blocking`の呼び出し」)。漏れは、成功した検査モードのrunの終わりの検査が
+//! 確かめる。`Panic`で終わるrunはその検査をせずにヒープを落とすので、
+//! `fatal::a_failing_scope_waits_for_its_cancelled_blocking_call`は漏れを確かめない
 //! (docs/spec/native.mdの「実行の始めと終わり」)。Cの関数は`common::c`のRustの呼ばれる関数で、`Linked`は手で作る。
 //! JITしたコードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]

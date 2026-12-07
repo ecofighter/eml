@@ -1,14 +1,14 @@
-//! extern の表。標準ライブラリ (`std/`) の extern の宣言ごとに、処理系が知る性質を1行に持つ。HIR、型検査、Core IR、
-//! LIR、VM はこの表を引き、名前の文字列を照らし合わせない。ネイティブ化では、この表がランタイムとの ABI の一覧に
-//! なる (docs/future/native.md の「IR の層」)。
+//! externの表。標準ライブラリ (`std/`) のexternの宣言ごとに、処理系が知る性質を1行に持つ。HIR、型検査、Core IR、
+//! LIRとネイティブのコード生成器はこの表を引き、名前の文字列を照らし合わせない。ネイティブ化では、この表がランタイムとのABIの一覧に
+//! なる (docs/future/native.mdの「IRの層」)。
 //!
-//! 行の正式な名前は、`std/` の宣言をモジュールの正式な名前で修飾したもの (`Prelude.Int`、`Prelude.++`) である。
-//! instance の `extern` で結ぶメソッドの行は、モジュール、クラス、型、メソッドの名前を並べた `Prelude.Eq Int.==` の
-//! 形である。どの行も、`std/` の extern の宣言か instance の `extern` のちょうど1つから指されることは、`eml_hir` の
-//! 結合テストが確かめる。行の Repr が std の宣言の型の Repr と同じであることは、`eml_core_ir` の結合テストが確かめる。
+//! 行の正式な名前は、`std/`の宣言をモジュールの正式な名前で修飾したもの (`Prelude.Int`、`Prelude.++`) である。
+//! instanceの`extern`で結ぶメソッドの行は、モジュール、クラス、型、メソッドの名前を並べた`Prelude.Eq Int.==`の
+//! 形である。どの行も、`std/`のexternの宣言かinstanceの`extern`のちょうど1つから指されることは、`eml_hir`の
+//! 結合テストが確かめる。行のReprがstdの宣言の型のReprと同じであることは、`eml_core_ir`の結合テストが確かめる。
 //!
-//! 利用者の `extern "C"` の宣言も、`c` モジュールの型でここに記述する。標準ライブラリの行と違って表には載らず、
-//! プログラムごとに作る (docs/spec/native.md の「C の関数の呼び出し」)。
+//! 利用者の`extern "C"`の宣言も、`c`モジュールの型でここに記述する。標準ライブラリの行と違って表には載らず、
+//! プログラムごとに作る (docs/spec/native.mdの「Cの関数の呼び出し」)。
 
 mod c;
 
@@ -288,8 +288,7 @@ table! {
         Job => TypeRow { linearity: Lin, ..handle_type_row("Std.Async.Job") },
         // 登録表の添字の即値。Kind は中身の型によらない (docs/spec/stdlib.md の「`Std.Chan`」)
         Chan => handle_type_row("Std.Chan.Chan"),
-        // 登録表の添字ではない。VMではrunをまたいで`Machine`が持つ`Counters`の表の添字の即値で、ネイティブのコードでは
-        // プロセスの数の表の欄の番地である (docs/spec/stdlib.mdの「`Std.Atomic`」)
+        // 登録表の添字ではない。プロセスに1つの数の表の欄の番地である (docs/spec/stdlib.mdの「`Std.Atomic`」)
         Counter => TypeRow {
             address: Some(Address {
                 made_by: &[Extern::AtomicNew],
@@ -396,7 +395,7 @@ pub struct EffectRow {
 }
 
 table! {
-    /// extern の関数。表の行は宣言の順に並び、`Extern::ALL` の添字は `*self as usize` と同じである。VM のコード生成は
+    /// externの関数。表の行は宣言の順に並び、`Extern::ALL`の添字は`*self as usize`と同じである。コード生成は
     /// これを行の番号に使う。
     pub enum Extern: FunctionRow<'static>, use {Mark::{Lin, Poly, Unr}, Repr::{Enum, Float, Int, Obj, TObj, Unit}} {
         Println => row("Prelude.println", &[Obj], Unit, Purity::Effectful),
@@ -1001,7 +1000,7 @@ table! {
                 )
             },
         ),
-        // 戻らない extern。VM が実行の底まで中断する (docs/spec/vm.md の「extern の中断」)
+        // 戻らないextern。実行系が実行の底まで中断する (docs/spec/native.mdの「externの失敗」)
         Exit => FunctionRow {
             name: "Prelude.exit",
             params: &[Repr::Int],
@@ -1015,8 +1014,8 @@ table! {
             with_args: &[],
             held: &[false],
         },
-        // いつも `IO` の失敗で終わる戻らない行。宛先には書かず、届け先は VM の `failed` が決める
-        // (docs/spec/vm.md の「extern の中断」)
+        // いつも`IO`の失敗で終わる戻らない行。宛先には書かず、届け先は実行系が決める
+        // (docs/spec/native.mdの「externの失敗」)
         FailIo => FunctionRow {
             name: "Prelude.fail_io",
             params: &[Repr::Enum, Repr::Obj],
@@ -1030,8 +1029,8 @@ table! {
             with_args: &[],
             held: &[false, false],
         },
-        // `exit` と同じく VM が自分で実行し、文字列を `Panic` の `panicked` の節に渡す
-        // (docs/spec/vm.md の「extern の中断」)
+        // `exit`と同じく実行系が自分で実行し、文字列を置いて`Panic`のhandlerへ中断する
+        // (docs/spec/native.mdの「externの失敗」)
         Panic => FunctionRow {
             name: "Prelude.panic",
             params: &[Repr::Obj],
@@ -1126,8 +1125,8 @@ table! {
             Unr,
             Purity::Pure,
         ),
-        // 要素は生の `int` か `float` なので、型変数の位置にある要素も、instance ごとの行でその Repr にする。Float と
-        // Int の行は、VM と eml_rt で1つの操作を共有する (docs/spec/stdlib.md の「`Std.UnboxedArray`」)
+        // 要素は生の`int`か`float`なので、型変数の位置にある要素も、instanceごとの行でそのReprにする。Floatと
+        // Intの行は、実行系とeml_rtで1つの操作を共有する (docs/spec/stdlib.mdの「`Std.UnboxedArray`」)
         UnboxedArrayLength => borrowing(
             &[true],
             kinded("Std.UnboxedArray.length", &[Obj], &[Unr], Int, Unr, Purity::Pure),
@@ -1289,8 +1288,8 @@ table! {
             Poly,
             Purity::Pure,
         ),
-        // `Std.Async` の行は VM の `Async` の命令が実行する (docs/spec/tasks.md の「`Async` のタスク」)。預かる
-        // 引数の型変数は `Unr` に固定せず、その矢印には閉じた row を書ける (docs/spec/stdlib.md の「`Std.Async`」)
+        // `Std.Async`の行は実行系のタスクのエントリが実行する (docs/spec/tasks.mdの「`Async`のタスク」)。預かる
+        // 引数の型変数は`Unr`に固定せず、その矢印には閉じたrowを書ける (docs/spec/stdlib.mdの「`Std.Async`」)
         AsyncStartRaw => holding(
             &[true],
             kinded(
@@ -2299,9 +2298,9 @@ impl Extern {
 
     /// `job_cell`を除く`Std.Async`の行と、`chan_cell`を除く`Std.Chan`の行と、`Std.Atomic`、`Std.Net`、`Std.Stream`、
     /// `Std.Exec`の行と、`Std.Tls`の`submit_client`、`submit_push`、`take_conn`と、`Std.Gui`の`want_gui_raw`、
-    /// `open_ui_raw`、`poke_raw`、`abandon_raw`、`is_gui_task_raw`。VMはこれらの行を汎用のexternの命令で
-    /// なく`Async`の命令で実行する。登録表に触れるか、runのdriverの種類か今のタスクを読むためである
-    /// (docs/spec/tasks.mdの「`Async` のタスク」)。
+    /// `open_ui_raw`、`poke_raw`、`abandon_raw`、`is_gui_task_raw`。これらの行は
+    /// 登録表に触れるか、runのdriverの種類か今のタスクを読むためである
+    /// (docs/spec/tasks.mdの「`Async`のタスク」)。
     /// `job_cell`と`chan_cell`は即値を写すだけの普通のexternである。
     pub fn is_async(self) -> bool {
         matches!(

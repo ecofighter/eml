@@ -56,7 +56,7 @@ pub trait Pending {
     fn release_gate(&mut self, gate: i64);
 }
 
-/// メインのworkerの眠る道。`Machine`を持つスレッドで作り、そのスレッドから動かない。実装が下の規則を破っても、runが
+/// メインのworkerの眠る道。runを呼んだスレッドで作り、そのスレッドから動かない。実装が下の規則を破っても、runが
 /// 止まったままになるか誤った待ちになるだけで、安全の約束ではない (docs/spec/lir.mdの「エンジンの約束」)。
 pub trait Park {
     /// wakerが鳴るか、`timeout`が過ぎるか、`run`が`Stopping`を返すまで止まる。`pending.run()`を呼んでよい。待ちを
@@ -76,7 +76,7 @@ pub trait Park {
     fn waker(&self) -> Option<Arc<dyn IoWaker>>;
 }
 
-/// 分かれたrunごとに、メインのworkerの`Park`を作る。`Machine`を持つスレッドで呼ぶ。
+/// 分かれたrunごとに、メインのworkerの`Park`を作る。runを呼んだスレッドで呼ぶ。
 pub type ParkFactory = Arc<dyn Fn() -> Box<dyn Park> + Send + Sync>;
 
 /// 既定の`Park`。`Pending::default_wait`だけで待つので、メインのworkerのI/Oのdriverでも待ち、それから戻る。積まれた

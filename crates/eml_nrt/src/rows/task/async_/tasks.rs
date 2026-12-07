@@ -1113,9 +1113,9 @@ mod stands {
         );
     }
 
-    /// 閉じたスコープと離れたスコープへの`AsyncStartInRaw`は、VMと同じく閉包を呼ばずに手放し、panic
+    /// 閉じたスコープと離れたスコープへの`AsyncStartInRaw`は、閉包を呼ばずに手放し、panic
     /// `the scope is closed`を起こす。行は仮のハンドルを返し、生成したコードがpanicを上げる。閉包は項のヒープの物体
-    /// なので、runの終わりのcensusが、どちらも手放したことを確かめる (docs/spec/tasks.mdの「`Async` のタスク」)。
+    /// なので、runの終わりのcensusが、どちらも手放したことを確かめる (docs/spec/tasks.mdの「`Async`のタスク」)。
     #[test]
     fn a_start_in_a_closed_scope_releases_the_closure_and_panics() {
         let seen = Mutex::new(Vec::new());
@@ -1463,7 +1463,7 @@ mod stands {
         assert_eq!(*points.lock().unwrap(), [1, 0, 1, 1]);
     }
 
-    /// タスクの外の`AsyncCancelPoint`は、VMの`cancel_point(None)`と同じく偽を答える。`main`の項と結果の項で呼ぶ。
+    /// タスクの外の`AsyncCancelPoint`は、`cancel_point(None)`と同じく偽を答える。`main`の項と結果の項で呼ぶ。
     #[test]
     fn a_cancel_point_outside_a_task_answers_false() {
         let points = Mutex::new(Vec::new());
@@ -1556,8 +1556,8 @@ mod stands {
         assert!(first < 128, "{first}");
     }
 
-    /// 根のスコープのセルを待つタスクは、ほかに誰も起こさないので、判定がrunをデッドロックで止める。VMと同じく、
-    /// デッドロックはどの関数も名指さない (docs/spec/io.mdの「時計と driver」、docs/spec/native.mdの「VMとの違い」)。
+    /// 根のスコープのセルを待つタスクは、ほかに誰も起こさないので、判定がrunをデッドロックで止める。
+    /// デッドロックはどの関数も名指さない (docs/spec/scheduler.mdの「判定」と「誤り、止めること、終わり」)。
     #[test]
     fn a_deadlock_names_no_function() {
         let stands = Stands {
