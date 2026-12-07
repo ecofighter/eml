@@ -29,6 +29,9 @@ pub struct Session<M: Engine> {
     marked: usize,
     /// 次のrunに渡す時計とgeneration。`None`になるのは、runがそれを持っている間だけである。
     carried: Option<Carried>,
+    /// 回復で捨てたヒープが数えた、同時に生きていた物体の数の最大。検査モードの`peak_objects`は、これと今のヒープの
+    /// 最大の大きい方である (docs/spec/scheduler.mdの「`RunStats`」)。
+    peak: u64,
 }
 
 /// runの終わりにヒープをどうするか (docs/spec/native.mdの「セッション」の表)。
@@ -82,6 +85,7 @@ impl<M: Engine> Session<M> {
             chunk: None,
             marked: 0,
             carried: Some(Carried::new(config)),
+            peak: 0,
         }
     }
 
@@ -129,8 +133,7 @@ impl<M: Engine> Session<M> {
     }
 
     /// `loads`のプログラムを、セッションのヒープの上で、合わせた席の1つのworkerで1回走らせる。呼ぶスレッドがworker 0で
-    /// ある。終わった後、ヒープをどうするかは`disposal`の表が決める。回復はまだしないので、回復の行のrunはヒープを落とす
-    /// (docs/spec/native.mdの「セッション」)。
+    /// ある。終わった後、ヒープをどうするかは`disposal`の表が決める (docs/spec/native.mdの「セッション」)。
     ///
     /// # Safety
     /// `run::run`の約束のうち、`loads`、`entrances`、`config`、`host`についてのものと同じ。ただし`DatumRow.slot`は、
@@ -187,8 +190,9 @@ impl<M: Engine> Session<M> {
         // 行うことは呼ぶ側の約束K-1からK-4による。worker 0の`Ctx`はセッションの`Ctx`で、`shape`がこのrunの
         // `config.control`の上に作ったことを確かめた。`owners`はその`Ctx`のヒープの表で、runの`Ctx`はそれだけである
         // (合わせた席の1つのworker)。`start.session`は、前のrunが`Outcome.carried`で返したもの (最初のrunでは
-        // `Carried::new`) である。前のrunが止まったか、どれかのdriverが操作を残したなら、そのヒープは`disposal`が落とすか
-        // 漏らしたので、ここには来ない
+        // `Carried::new`) である。前のrunが止まったなら、そのヒープは回復したものか、`disposal`が落としたものである。
+        // どれかのdriverが操作を残したなら、`disposal`がヒープを漏らしたので、ここには来ない。`owners`は回復の後の
+        // ヒープから取るので、新しい表を指す
         let outcome = unsafe { sequence::run(&workers, start) };
         let Outcome {
             stop,
@@ -208,6 +212,9 @@ impl<M: Engine> Session<M> {
         let clean = !kept && retired.iter().all(|r| r.ran == Ok(()));
         let verdict = verdict(stop, exit, clean, &mut retired, n);
         let mut finished = run::finished(&retired, None, counts);
+        if M::CHECKED {
+            finished.stats.peak_objects = finished.stats.peak_objects.max(self.peak);
+        }
         let (refused, ctx, marked, ran0) = match left {
             Some((ctx, marked)) => (true, ManuallyDrop::new(ctx), marked, Ok(())),
             None => {
@@ -240,21 +247,29 @@ impl<M: Engine> Session<M> {
                         Ok(finished)
                     }
                     Err(error) => {
-                        // 終わりの検査の失敗は、その誤りで終わったrunとして表をもう1度引く。回復の行も今は落とす
+                        // 終わりの検査の失敗は、その誤りで終わったrunとして表をもう1度引く
                         let again = Err(error);
-                        match disposal(false, false, Ok(()), &again) {
-                            Disposal::Recover | Disposal::Drop => {
+                        let again = match disposal(false, false, Ok(()), &again) {
+                            Disposal::Recover => self.recover(ctx, again),
+                            Disposal::Drop => {
                                 drop(ctx);
                                 self.lose();
+                                again
                             }
                             other => unreachable!("an ended run is disposed by {other:?}"),
-                        }
+                        };
                         again.map(|_| finished)
                     }
                 };
             }
-            // 回復はまだしないので、回復の行もヒープを落とす (docs/spec/native.mdの「セッション」)
-            Disposal::Recover | Disposal::Drop => {
+            Disposal::Recover => {
+                let verdict = self.recover(ManuallyDrop::into_inner(ctx), verdict);
+                return verdict.map(|code| {
+                    finished.exit = code;
+                    finished
+                });
+            }
+            Disposal::Drop => {
                 drop(ManuallyDrop::into_inner(ctx));
                 self.lose();
             }
@@ -293,11 +308,58 @@ impl<M: Engine> Session<M> {
         run::caller_stack()
     }
 
+    /// 表の回復の行。`exit`か続けられる誤りで終わったrunの後、根から届く物体を新しいヒープに写し、検査モードでは
+    /// 新しいヒープの不変条件を確かめる。どちらも通れば、ヒープを残して`marked`を0にし、`verdict`をそのまま返す。
+    /// どちらかが理由`reason`で失敗すれば、ヒープを落とす。誤りで終わったrunは`Unrecovered`を返し、`exit`で終わった
+    /// runは、ヒープを失っても終了コードを返す (docs/spec/native.mdの「セッション」、
+    /// docs/spec/object-model.mdの「回復」)。
+    fn recover(
+        &mut self,
+        mut ctx: Ctx<M>,
+        verdict: Result<Option<i64>, RuntimeError>,
+    ) -> Result<Option<i64>, RuntimeError> {
+        // 写すための確保は新しいヒープの数に入るが、次のrunは自分の始めからを数える。最大だけは捨てるヒープの分を残す
+        let peak = ctx.heap().stats().peak_live;
+        // SAFETY: `recover`の前提を1つずつ満たす。
+        // - 根の語を置くのは`eml_rt_root_set`の`Ctx::root_set`だけで、その約束により、語は即値か、このヒープか付けた
+        //   塊の生きている物体を指し、根がその参照を1つ持つ。誤りか`exit`で止まったrunは、RCの規則の外で項を
+        //   切るが、根の参照は手放さない。根の表から語を取り出すのは`close`の`take_roots`だけである
+        // - ほかのヒープはない。セッションのrunは合わせた席の1つのworkerで動く (`shape`と`sequence::run`が確かめる)
+        //   ので、このrunのヒープはこの`Ctx`のヒープだけで、根から届く物体はこのヒープか付けた塊にある
+        // - どのスレッドもこのヒープに触れない。`sequence::run`は、始めたスレッドをすべてjoinし、runのdriverを静止させて
+        //   落とし、登録表もヒープに触れずに落としてから戻る。保留の操作を残したdriverは`driver_kept`で、表の2の行が
+        //   漏らすので、ここには来ない。見捨てた`blocking`の呼び出しが触れるのは、留めたページと、引数の写しと、
+        //   `Arc<HandleCell>`だけで、このヒープに解放を積まない (docs/spec/object-model.mdの「回復」)
+        // - worker 0の`Ctx`は、panicで止まっていない (2の行が先に当たる) ので、ヒープの操作の途中で切られていない
+        // 根が`Foreign`の物体に届けば、`recover`は`Unrecoverable`を返し、下でヒープを落とす
+        let recovered = unsafe { ctx.recover() }.and_then(|()| M::recovered(&mut ctx));
+        match recovered {
+            Ok(()) => {
+                self.ctx = Some(ctx);
+                self.marked = 0;
+                self.peak = self.peak.max(peak);
+                verdict
+            }
+            Err(reason) => {
+                drop(ctx);
+                self.lose();
+                match verdict {
+                    Ok(code) => Ok(code),
+                    Err(cause) => Err(RuntimeError::Unrecovered {
+                        cause: Box::new(cause),
+                        reason,
+                    }),
+                }
+            }
+        }
+    }
+
     /// ヒープと塊の鎖を手放す。後のrunは断られる。
     fn lose(&mut self) {
         self.ctx = None;
         self.chunk = None;
         self.marked = 0;
+        self.peak = 0;
     }
 
     /// セッションを閉じる。ヒープがなければ何もしない。あれば根を取り出して手放し、1回のrunの終わりと同じ検査をする。

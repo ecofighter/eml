@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 pub use eml_heap::{Checked, Fast};
-use eml_heap::{Ctx, Mode};
+use eml_heap::{Ctx, HeapError, Mode};
 use eml_sched::config::RunStats;
 use eml_sched::error::{RunFault, RuntimeError};
 
@@ -21,6 +21,9 @@ pub trait Engine: Mode + Sized {
     /// セッションのrunがきれいに終わった後、続けて使うヒープの検査。根が物体を生かしているので、漏れは数えない
     /// (docs/spec/native.mdの「セッション」)。ヒープは、ほかのスレッドからの解放を取り込み終えている。
     fn kept(ctx: &mut Ctx<Self>) -> Result<(), RuntimeError>;
+    /// 回復した直後のヒープの検査。検査モードは新しいヒープの不変条件を確かめ、速いモードは何もしない
+    /// (docs/spec/native.mdの「セッション」)。
+    fn recovered(ctx: &mut Ctx<Self>) -> Result<(), HeapError>;
     /// runの数。速いモードは何も数えない。
     fn stats(ctx: &Ctx<Self>, worker: &Worker) -> RunStats;
 }
@@ -42,6 +45,10 @@ impl Engine for Fast {
     }
 
     fn kept(_ctx: &mut Ctx<Fast>) -> Result<(), RuntimeError> {
+        Ok(())
+    }
+
+    fn recovered(_ctx: &mut Ctx<Fast>) -> Result<(), HeapError> {
         Ok(())
     }
 
@@ -79,6 +86,11 @@ impl Engine for Checked {
         ctx.check_invariants().map_err(fault)?;
         let heap = ctx.heap();
         heap.owners().check(&[heap]).map_err(fault)
+    }
+
+    #[inline]
+    fn recovered(ctx: &mut Ctx<Checked>) -> Result<(), HeapError> {
+        ctx.check_invariants()
     }
 
     #[inline]

@@ -1,8 +1,10 @@
 //! 静止の予算を過ぎても戻らない`blocking`の呼び出しを見捨てるrunのテスト (docs/spec/io.mdの「時計とdriver」、
-//! docs/spec/native.mdの「Cの関数の呼び出し」)。runはほかと同じく終わり、仕事は貸されたものをCが戻るまで持つ。マシンは
-//! `on_run_thread`のスレッドの`NativeMachine`である。漏れは、成功した検査モードのrunの終わりの検査が確かめる。止まりか
-//! `exit`で終わるrunは、その検査をせずにヒープを落とすので、`exit`か割り込みで終わるテストは漏れを確かめない
-//! (docs/spec/native.mdの「実行の始めと終わり」)。JITしたコードを動かすので、Miriでは流さない。
+//! docs/spec/native.mdの「Cの関数の呼び出し」)。runはほかと同じく終わり、仕事は貸されたものをCが戻るまで持つ。
+//! マシンは`on_run_thread`のスレッドの`NativeMachine`か`NativeSession`である。漏れは、成功した検査モードのrunの
+//! 終わりの検査が確かめる。止まりか`exit`で終わるrunは、その検査をせずにヒープを落とすので、`exit`か割り込みで
+//! 終わる`NativeMachine`のテストは漏れを確かめない (docs/spec/native.mdの「実行の始めと終わり」)。セッションの
+//! テストは、回復した後の`close`で確かめる (docs/spec/native.mdの「セッション」)。JITしたコードを動かすので、
+//! Miriでは流さない。
 //!
 //! タスクは`gate_open`で合図の鍵を開けてから、開かない鍵を`gate_wait`で待つ。2つの呼び出しの間に安全点はないので、
 //! 合図を受けてからrunを終わらせても、その前に仕事はもう出ている。
@@ -14,7 +16,9 @@ use std::time::Duration;
 use eml_cabi::Linked;
 use eml_heap::PagePin;
 use eml_lir::Program;
-use eml_native::NativeMachine;
+use eml_lir::Trusted;
+use eml_native::{NativeMachine, NativeSession};
+use eml_runtime::image::Census;
 use eml_runtime::{Finished, RunConfig, RuntimeError};
 use eml_sched::driver::Clock;
 use eml_sched::{Control, Limits};
@@ -404,6 +408,114 @@ main () = println (show (Async.await (Async.start (fn () -> hang {ready} {gate})
             !matches!(error, RuntimeError::Unrecovered { .. }),
             "{error:?}"
         );
+    }
+
+    /// 名前が同じなら同じコードでなければならないので、後の追記は`entry$main`を持たない手書きのLIRにする。
+    fn again() -> Trusted {
+        crate::common::native::program(
+            "\
+fn again() -> unit {
+  let s.0: obj = const \"again\"
+  let u.1: unit = extern Prelude.println(s.0)
+  return u.1
+}
+",
+        )
+    }
+
+    /// `src`を`NativeSession`で流し、`ready`の合図の後に割り込んでrunを止める。割り込みのビットは`clear`でしか
+    /// 下りないので、REPLと同じく次のrunの前に下ろし、`again`を追記して流す。`before_close`は2つ目のrunの後、
+    /// `close`の前に呼ぶ。最初のrunの誤り、2つ目のrunの結果、`close`の結果、標準出力を返す。
+    fn interrupted_then_again<T>(
+        src: &str,
+        ready: i64,
+        before_close: impl FnOnce() -> T + Send,
+    ) -> (
+        RuntimeError,
+        Result<(), String>,
+        Result<(), RuntimeError>,
+        String,
+        T,
+    )
+    where
+        T: Send,
+    {
+        let program = eml_test_support::lir(src);
+        let again = again();
+        let control = control(1);
+        let config = config(&control);
+        let host = capture();
+        let out = host.output();
+        let interrupter = interrupt_after(ready, &control);
+        let (first, second, closed, value) = on_run_thread(|| {
+            let mut session = NativeSession::new(&config, host.into_ref());
+            // SAFETY: P2はテストが負う。2つの追記は同じ名前の関数を持たず、根を使わない
+            let loaded = unsafe { session.extend(&program, &linked_all(&program)) }.unwrap();
+            let first = session.run(loaded);
+            interrupter.join().unwrap();
+            control.clear();
+            // SAFETY: 上と同じ
+            let second = unsafe { session.extend(&again, &Linked::default()) }
+                .map_err(|error| format!("{error:?}"))
+                .and_then(|loaded| session.run(loaded).map(|_| ()).map_err(|e| e.to_string()));
+            let value = before_close();
+            let closed = session.close(Census::Check);
+            (first, second, closed, value)
+        });
+        let error = first.unwrap_err();
+        (error, second, closed, out.contents(), value)
+    }
+
+    /// 仕事を見捨てたrunの後もセッションは回復するので、誤りはrun自身の割り込みで、`Unrecovered`にならない。その後の
+    /// 追記とrunはふつうに動き、`close`は漏れを報告しない。
+    #[test]
+    fn a_session_that_abandoned_a_job_runs_again() {
+        let (error, second, closed, out, ()) =
+            interrupted_then_again(&hangs(100044, 100045), 100044, || ());
+        rs_gate_open(100045);
+        assert!(error.interrupted(), "{error:?}");
+        assert!(
+            !matches!(error, RuntimeError::Unrecovered { .. }),
+            "{error:?}"
+        );
+        second.unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(closed, Ok(()));
+        assert_eq!(out, "again\n");
+    }
+
+    /// 割り込みで止めたrunが見捨てた呼び出しに貸した大きい文字列は、回復と次のrunの後も取り置かれ、Cはそれから
+    /// 読む。読んだバイトの和は元の文字列のものである (docs/spec/object-model.mdの「回復」)。
+    #[test]
+    fn a_large_string_lent_to_an_abandoned_call_is_read_after_recovery() {
+        let src = format!(
+            "{HEAD}
+extern \"C\" blocking symbol \"rs_sum_gated\" sum_gated : String -> Int -> Int -> <IO, Async> Unit
+
+grow : Int -> String -> <Panic> String
+grow k s = if k == 0 then s else grow (k - 1) (s ++ s)
+
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () = sum_gated (grow 10 \"ab\") 2048 100156
+"
+        );
+        let (error, second, closed, out, (parked, read)) =
+            interrupted_then_again(&src, 100156, || {
+                // 鍵を開けるとCが戻って留めを落とすので、取り置きはその前に見る
+                let parked = published(100156).map(|at| PagePin::parked(at as usize));
+                rs_gate_open(100157);
+                (parked, rs_gate_wait(100158))
+            });
+        assert!(error.interrupted(), "{error:?}");
+        assert!(
+            !matches!(error, RuntimeError::Unrecovered { .. }),
+            "{error:?}"
+        );
+        second.unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(closed, Ok(()));
+        assert_eq!(out, "again\n");
+        assert_eq!(parked, Some(true), "the lent page was not parked");
+        assert_eq!(read, 0, "C did not read the string");
+        assert_eq!(published(100158), Some(199_680));
     }
 
     #[test]

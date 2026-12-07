@@ -9,6 +9,7 @@ use eml_lir::Trusted;
 use eml_native::{LoadError, Loaded, NativeSession};
 use eml_runtime::image::Census;
 use eml_runtime::{Finished, RunConfig, RunFault, RuntimeError};
+use eml_sched::config::Sched;
 use eml_sched::{Control, Limits};
 use eml_test_support::{RecordingHost, capture, link, on_run_thread};
 
@@ -60,7 +61,8 @@ fn ok(result: Result<Finished, RuntimeError>) -> Finished {
 }
 
 /// 止めるビットは、`extend`の前に立てても後に立てても、runの始めのループがどのコードより先に読み、runを止める。
-/// 誤りはコードのアドレスを持たない`<native code>`を名指す。止まったrunのヒープは今は落とす。
+/// 誤りはコードのアドレスを持たない`<native code>`を名指す。割り込みは続けられる誤りなので、セッションは回復して
+/// 使い続けられる。
 #[test]
 fn an_interrupt_set_before_a_session_run_stops_it_before_any_code() {
     on_run_thread(|| {
@@ -85,7 +87,7 @@ fn an_interrupt_set_before_a_session_run_stops_it_before_any_code() {
                     config.debug_heap
                 );
                 assert_eq!(out.contents(), "");
-                assert!(!session.is_usable());
+                assert!(session.is_usable());
                 assert_eq!(session.close(Census::Check), Ok(()));
             }
         }
@@ -272,8 +274,9 @@ fn entry$main(n.0: int) -> unit {
     });
 }
 
-/// 誤りで終わったrunの後、セッションはヒープを持たない。`RootMisuse`は表の最後の行で落とし、回復できる誤りも、
-/// 回復をまだしないので落とす。その後のrunは断られ、`extend`は`LoadError::Unusable`を返し、`close`は何もせずに終わる。
+/// 壊れた誤りで終わったrunの後、セッションはヒープを持たない。`RootMisuse`は表の最後の行で落とし、その後のrunは
+/// 断られ、`extend`は`LoadError::Unusable`を返し、`close`は何もせずに終わる。続けられる誤りのゼロ除算は回復の行に
+/// 入るので、セッションは使い続けられ、後のrunが前の入力の根を読み、`close`は漏れを報告しない。
 #[test]
 fn a_run_ended_by_an_error_leaves_no_heap() {
     on_run_thread(|| {
@@ -286,6 +289,23 @@ fn entry$main() -> unit {
 }
 ",
         );
+        for config in configs() {
+            let (mut session, loaded, out) = loaded(&config, &misuse);
+            let error = session.run(loaded).unwrap_err();
+            match &error {
+                RuntimeError::Fault { fault, .. } => assert_eq!(*fault, ROOT_MISUSE, "{error:?}"),
+                other => panic!("{other:?}"),
+            }
+            assert!(error.is_broken());
+            assert_eq!(out.contents(), "");
+            assert!(!session.is_usable());
+            assert_eq!(
+                session.run(loaded).map_err(|error| error.to_string()),
+                Err("internal error: the session has no heap in `<native code>`".to_string())
+            );
+            assert_eq!(extend(&mut session, &misuse), Err(LoadError::Unusable));
+            assert_eq!(session.close(Census::Check), Ok(()));
+        }
         let division = eml_test_support::lir(
             "\
 zero : Int -> <Panic> Int
@@ -294,34 +314,45 @@ main : Unit -> <IO, Panic> Unit
 main () = println (show (1 / zero 3))
 ",
         );
-        for (program, misused) in [(&misuse, true), (&division, false)] {
-            for config in configs() {
-                let (mut session, loaded, out) = loaded(&config, program);
-                let error = session.run(loaded).unwrap_err();
-                // `RootMisuse`は表の最後の行に入る壊れた誤りで、ゼロ除算は回復の行に入る続けられる誤りである。回復の行も
-                // 今はヒープを落とす
-                let expected = if misused {
-                    ROOT_MISUSE
-                } else {
-                    DIVISION_BY_ZERO
-                };
-                match &error {
-                    RuntimeError::Fault { fault, .. } => assert_eq!(*fault, expected, "{error:?}"),
-                    other => panic!("{other:?}"),
+        let (keep, read) = (program(KEEP_56), program(READ_ROOT_0));
+        for config in configs() {
+            let (mut session, kept, out) = loaded(&config, &keep);
+            ok(session.run(kept));
+            let loaded = extend(&mut session, &division).unwrap();
+            let error = session.run(loaded).unwrap_err();
+            match &error {
+                RuntimeError::Fault { fault, .. } => {
+                    assert_eq!(*fault, DIVISION_BY_ZERO, "{error:?}")
                 }
-                assert_eq!(error.is_broken(), misused, "{error:?}");
-                assert_eq!(out.contents(), "");
-                assert!(!session.is_usable());
-                assert_eq!(
-                    session.run(loaded).map_err(|error| error.to_string()),
-                    Err("internal error: the session has no heap in `<native code>`".to_string())
-                );
-                assert_eq!(extend(&mut session, program), Err(LoadError::Unusable));
-                assert_eq!(session.close(Census::Check), Ok(()));
+                other => panic!("{other:?}"),
             }
+            assert!(!error.is_broken());
+            assert!(session.is_usable());
+            let loaded = extend(&mut session, &read).unwrap();
+            ok(session.run(loaded));
+            assert_eq!(out.contents(), "56\n");
+            assert_eq!(session.close(Census::Check), Ok(()));
         }
     })
 }
+
+/// 根0に文字列`56`を置く入力。
+const KEEP_56: &str = "\
+fn keep() -> unit {
+  let s.0: obj = extern \"Prelude.Show Int.show\"(56)
+  let u.1: unit = prim root_set[0](s.0)
+  return u.1
+}
+";
+
+/// 根0の文字列を出力する入力。
+const READ_ROOT_0: &str = "\
+fn read() -> unit {
+  let t.0: obj = prim root_get[0]()
+  let u.1: unit = extern Prelude.println(t.0)
+  return u.1
+}
+";
 
 /// rowに`Async`を持つ入力は根のタスクとして動き、同じ`Loaded`をセッションで2回動かせる。
 #[test]
@@ -502,6 +533,485 @@ probe old live =
                 ok(session.run(loaded));
             }
             assert_eq!(out.contents(), "Drained Got True\n");
+            assert_eq!(session.close(Census::Check), Ok(()));
+        }
+    })
+}
+
+/// 回復の行の後のrunを流す入力の列。`prefix`の後に`fail`を置き、最後の入力で根の`x`を読む。どの読み込みも、前の
+/// 入力を同じ番号で持つので、同じ名前の関数は同じコードである。
+fn recovery_inputs<'a>(prefix: &[&'a str], fail: &'a str, last: &'a str) -> [Trusted; 3] {
+    let mut inputs = prefix.to_vec();
+    let first = eml_test_support::lir_inputs(&inputs);
+    inputs.push(fail);
+    let failing = eml_test_support::lir_inputs(&inputs);
+    inputs.push(last);
+    [first, failing, eml_test_support::lir_inputs(&inputs)]
+}
+
+/// 続けられる終わりのどれの後も、セッションは回復し、後の入力が前の入力の根を読み、`close`は漏れを報告しない。
+/// 終わりは、externの誤り (ゼロ除算)、`exit`、割り込み、デッドロック、確保量の上限である。止めるビットは`clear`で
+/// しか下りないので、REPLと同じく次のrunの前に下ろす。確保量の上限は、回復の後の小さいヒープには当たらない。
+#[test]
+fn every_recoverable_end_recovers_and_reads_an_earlier_root() {
+    let prefix = [
+        "import Async",
+        "\
+zero : Int -> <Panic> Int
+zero n = if n == 0 then 0 else zero (n - 1)
+",
+        "\
+grow : Int -> String -> <Panic> String
+grow k s = if k == 0 then s else grow (k - 1) (s ++ s)
+",
+        "let x = show 56",
+    ];
+    let cases = [
+        ("println (show (1 / zero 3))", "division by zero"),
+        ("(exit 3 : Unit)", "exit 3"),
+        ("println \"never\"", "interrupted"),
+        (
+            "Async.scope (fn s -> Async.spawn_in s (fn () -> Async.shield (fn () -> Async.drain_within 10 s)))",
+            "deadlock",
+        ),
+        ("println (grow 40 \"ab\")", "the memory limit is exceeded"),
+    ];
+    on_run_thread(|| {
+        for (fail, expected) in cases {
+            let programs = recovery_inputs(&prefix, fail, "println x");
+            for debug_heap in [true, false] {
+                let control = Arc::new(Control::new(Limits {
+                    max_bytes: 16 << 20,
+                    ..Limits::default()
+                }));
+                let config = RunConfig::default()
+                    .with_debug_heap(debug_heap)
+                    .with_control(Arc::clone(&control));
+                let (mut session, loaded, out) = loaded(&config, &programs[0]);
+                ok(session.run(loaded));
+                let loaded = extend(&mut session, &programs[1]).unwrap();
+                if expected == "interrupted" {
+                    control.interrupt();
+                }
+                let ended = match session.run(loaded) {
+                    Ok(finished) => format!("exit {}", finished.exit.unwrap_or(-1)),
+                    Err(error) => {
+                        assert!(!error.is_broken(), "{error:?}");
+                        error.to_string()
+                    }
+                };
+                assert!(ended.starts_with(expected), "{ended}");
+                assert!(session.is_usable(), "{fail}");
+                control.clear();
+                let loaded = extend(&mut session, &programs[2]).unwrap();
+                ok(session.run(loaded));
+                assert_eq!(out.contents(), "56\n", "{fail}");
+                assert_eq!(session.close(Census::Check), Ok(()), "{fail}");
+            }
+        }
+    })
+}
+
+/// `Async`の行を持つ入力のタスクが前の入力の根を読んでから誤りで終わる。回復の後、次の`Async`の入力のタスクが
+/// また根を読む。回復は印の付いた根を局所の物体として写し、印を付け終えた根の数を0に戻すので、次のタスクの始めが
+/// 根にまた印を付ける。
+#[test]
+fn an_async_input_fails_recovers_and_the_next_reads_a_root() {
+    let prefix = [
+        "import Async",
+        "\
+zero : Int -> <Panic> Int
+zero n = if n == 0 then 0 else zero (n - 1)
+",
+        "let x = show (20 + 1)",
+    ];
+    let programs = recovery_inputs(
+        &prefix,
+        "\
+Async.await (Async.start (fn () ->
+  println x
+  1 / zero 3))
+",
+        "Async.await (Async.start (fn () -> println x))",
+    );
+    assert!(programs[1].root.is_some());
+    assert!(programs[2].root.is_some());
+    on_run_thread(|| {
+        for config in configs() {
+            let (mut session, loaded, out) = loaded(&config, &programs[0]);
+            ok(session.run(loaded));
+            let loaded = extend(&mut session, &programs[1]).unwrap();
+            // タスクの誤りは、`await`が根のタスクで起こし直す`Panic`になる
+            let error = session.run(loaded).unwrap_err();
+            assert_eq!(error.to_string(), "panicked: division by zero in `input$4`");
+            assert!(!error.is_broken());
+            assert!(session.is_usable());
+            let loaded = extend(&mut session, &programs[2]).unwrap();
+            ok(session.run(loaded));
+            assert_eq!(out.contents(), "21\n21\n");
+            assert_eq!(session.close(Census::Check), Ok(()));
+        }
+    })
+}
+
+/// `evv`にevidenceを置いたままゼロ除算で止まったrunの後、セッションは回復する。次のrunは終わりの確かめを通り、
+/// 捨てたスタックと`evv`に残った物体も消えるので、`close`の漏れの検査も通る (docs/spec/object-model.mdの「回復」)。
+#[test]
+fn a_continuable_error_recovers_the_heap_for_the_next_run() {
+    let first = program(
+        "\
+effect A { a(unit) -> unit }
+fn main() -> unit {
+  let w.0: evv = prim evv_get()
+  dup w.0
+  let e.1: ev lin = evidence A((), w.0) [&a$entry]
+  let w.2: evv = prim evv_enter(w.0, e.1)
+  let u.3: unit = prim evv_set(w.2)
+  let u.6: unit = drop e.1
+  let n.4: int = extern \"Prelude.Div Int.%\"(1, 0)
+  return ()
+}
+internal clause A.a fn a$entry(e.0: cev, u.1: unit) -> unit {
+  decref e.0
+  return ()
+}
+",
+    );
+    let second = program(
+        "\
+fn second() -> unit {
+  let s.0: obj = const \"after\"
+  let u.1: unit = extern Prelude.println(s.0)
+  return u.1
+}
+",
+    );
+    on_run_thread(|| {
+        for config in configs() {
+            let (mut session, loaded, out) = loaded(&config, &first);
+            let error = session.run(loaded).unwrap_err();
+            assert_eq!(error.to_string(), "division by zero in `main`");
+            assert!(!error.is_broken());
+            assert!(session.is_usable());
+            let loaded = extend(&mut session, &second).unwrap();
+            ok(session.run(loaded));
+            assert_eq!(out.contents(), "after\n");
+            assert_eq!(session.close(Census::Check), Ok(()));
+        }
+    })
+}
+
+/// 回復の写しの確保と`dup`は`RunStats`に数えない。1つ目のrunは根に共有のある値を置き (写すと子に`dup`が要る)、根に
+/// 置かない物体も作る。RCの仕事をしないrunで失敗させて回復しても、何もしない3つ目のrunの数は、失敗するrunを
+/// はさまないセッションの3つ目のrunと同じである (docs/spec/scheduler.mdの「`RunStats`」)。
+#[test]
+fn recovery_work_is_not_counted_in_run_stats() {
+    let first = program(
+        "\
+layout (,) { (,)(tobj, tobj) }
+fn first() -> unit {
+  let s.0: obj = const \"leaf\"
+  dup s.0
+  dup s.0
+  dup s.0
+  let x.1: obj = con (,) #0(s.0, s.0)
+  dup x.1
+  let y.2: obj = con (,) #0(x.1, x.1)
+  let z.3: obj = con (,) #0(s.0, s.0)
+  decref z.3
+  let u.4: unit = prim root_set[1](y.2)
+  return u.4
+}
+",
+    );
+    let fail = program(
+        "\
+fn fail() -> unit {
+  let n.0: int = extern \"Prelude.Div Int.%\"(1, 0)
+  return ()
+}
+",
+    );
+    let third = program(
+        "\
+fn third() -> unit {
+  return ()
+}
+",
+    );
+    let stats = |programs: &[&Trusted]| {
+        let host = capture();
+        let mut session =
+            NativeSession::new(&RunConfig::default().with_debug_heap(true), host.into_ref());
+        let mut last = None;
+        for program in programs {
+            let loaded = extend(&mut session, program).unwrap();
+            last = Some(session.run(loaded).map(|finished| finished.stats));
+        }
+        assert_eq!(session.close(Census::Check), Ok(()));
+        last.expect("one run")
+    };
+    on_run_thread(|| {
+        let with_fail = stats(&[&first, &fail, &third]).unwrap_or_else(|e| panic!("{e}"));
+        let without = stats(&[&first, &third]).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(with_fail, without);
+        assert_eq!(
+            stats(&[&first, &fail]).map_err(|error| error.to_string()),
+            Err("division by zero in `fail`".to_string())
+        );
+    })
+}
+
+/// 根の値は`Unr`なので、検証を通ったプログラムの根は`FileIn`に届かない。検証を通らない手書きのLIRで`FileIn`を根に
+/// 置き、続けられる誤りで止めると、回復は`FileIn`を写せずに失敗する。その誤りは元の誤りと回復できない理由を持ち、
+/// 壊れた誤りで、セッションはヒープを失う (docs/spec/native.mdの「セッション」)。
+#[test]
+fn a_failed_recovery_breaks_the_session() {
+    let root = std::env::temp_dir().join(format!("eml_native-unrecovered-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("a.txt"), "abc").unwrap();
+    // 根に`lin`の値を置くのはわざと入れた誤りで、回復が断る
+    let text = unverified(
+        "\
+fn main() -> unit {
+  let p.0: obj = const \"a.txt\"
+  let h.1: obj lin = extern \"Std.FileIn.open\"(p.0)
+  let u.2: unit = prim root_set[1](h.1)
+  let n.3: int = extern \"Prelude.Div Int.%\"(1, 0)
+  return ()
+}
+",
+    );
+    let errors = on_run_thread(|| {
+        configs().map(|config| {
+            let host = eml_test_support::CaptureHost::new(root.clone());
+            let mut session = NativeSession::new(&config, host.into_ref());
+            let loaded = extend(&mut session, &text).unwrap();
+            let error = session.run(loaded).unwrap_err();
+            assert!(!session.is_usable());
+            assert_eq!(session.close(Census::Check), Ok(()));
+            error
+        })
+    });
+    std::fs::remove_dir_all(&root).unwrap();
+    for error in errors {
+        assert!(
+            matches!(
+                &error,
+                RuntimeError::Unrecovered {
+                    cause,
+                    reason: HeapError::Unrecoverable,
+                } if matches!(
+                    **cause,
+                    RuntimeError::Fault { fault: DIVISION_BY_ZERO, .. }
+                )
+            ),
+            "{error:?}"
+        );
+        assert!(error.is_broken());
+        assert_eq!(
+            error.to_string(),
+            "division by zero in `main`\n\
+             recovery failed: a session root reaches an object that recovery cannot copy"
+        );
+    }
+}
+
+/// `exit 3`で終わるプログラム。
+const EXIT: &str = "\
+fn main() -> unit {
+  let z.0: unit = extern Prelude.exit(3)
+  return z.0
+}
+";
+
+/// 終わりの欄はrunごとに開くので、`exit`で終わったセッションの次のrunは`exit`を報告しない
+/// (docs/spec/scheduler.mdの「誤り、止めること、終わり」)。
+#[test]
+fn a_session_runs_again_after_an_exit() {
+    let quiet = program(
+        "\
+fn second() -> unit {
+  return ()
+}
+",
+    );
+    on_run_thread(|| {
+        let control = Arc::new(Control::new(Limits::default()));
+        let config = RunConfig::default()
+            .with_debug_heap(true)
+            .with_control(Arc::clone(&control));
+        let (mut session, first, _) = loaded(&config, &program(EXIT));
+        let second = extend(&mut session, &quiet).unwrap();
+        assert_eq!(ok(session.run(first)).exit, Some(3));
+        assert!(session.is_usable());
+        assert_eq!(ok(session.run(second)).exit, None);
+        assert_eq!(control.exit_code(), None);
+        assert_eq!(session.close(Census::Check), Ok(()));
+    })
+}
+
+/// 本体が`FileIn`を持ち、別のタスクが中の`Async.scope`で待つ間に、タスク`t`が`exit 3`を呼ぶ。タスクの底の`exit`は
+/// ほかのタスクを動かさずにrunを捨て、回復がヒープを入れ替えるので、`close`は漏れを報告せず、同じセッションの次の
+/// runも動く (docs/spec/scheduler.mdの「誤り、止めること、終わり」)。
+#[test]
+fn an_exit_from_a_task_recovers_and_reports_the_code() {
+    let src = "\
+import Async
+import FileIn
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  let f = FileIn.open \"a.txt\"
+  let t = Async.start (fn () ->
+    Async.yield_now ()
+    println \"exiting\"
+    (exit 3 : Unit))
+  let u = Async.start (fn () ->
+    Async.scope (fn _ ->
+      Async.yield_now ()
+      Async.yield_now ()
+      println \"never\"))
+  Async.await t
+  Async.await u
+  FileIn.close f
+";
+    let quiet = program(
+        "\
+fn second() -> unit {
+  return ()
+}
+",
+    );
+    let first = eml_test_support::lir(src);
+    let root = std::env::temp_dir().join(format!("eml_native-task-exit-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("a.txt"), "abc").unwrap();
+    let outputs = on_run_thread(|| {
+        configs().map(|config| {
+            let host = eml_test_support::CaptureHost::new(root.clone());
+            let out = host.output();
+            let mut session = NativeSession::new(&config, host.into_ref());
+            let first = extend(&mut session, &first).unwrap();
+            let second = extend(&mut session, &quiet).unwrap();
+            assert_eq!(ok(session.run(first)).exit, Some(3));
+            assert!(session.is_usable());
+            assert_eq!(ok(session.run(second)).exit, None);
+            assert_eq!(session.close(Census::Check), Ok(()));
+            out.contents()
+        })
+    });
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(outputs, ["exiting\n", "exiting\n"]);
+}
+
+/// 組の構築子。宣言はプログラムの先頭に要る。
+const LAYOUT: &str = "layout (,) { (,)(tobj, tobj) }\n";
+
+/// 根0の組を読む関数と、組を出力する関数。エントリは最初の関数なので、入力の後に置く。
+const READERS: &str = "\
+fn first(p.0: unit) -> tobj {
+  let a.1: obj = prim root_get[0]()
+  let (x.2: tobj, y.3: tobj) = unbox a.1 (,)
+  dup x.2
+  decref a.1
+  return x.2
+}
+fn show_pair(t.0: tobj) -> unit {
+  let (a.1: tobj, b.2: tobj) = unbox t.0 (,)
+  let m.3: int = unbox a.1
+  let n.4: int = unbox b.2
+  decref t.0
+  let s.5: obj = extern \"Prelude.Show Int.show\"(m.3)
+  let u.6: unit = extern Prelude.println(s.5)
+  let s.7: obj = extern \"Prelude.Show Int.show\"(n.4)
+  let u.8: unit = extern Prelude.println(s.7)
+  return u.8
+}
+";
+
+/// REPLの`let`のように、組を根0に置く入力。
+const KEEP_PAIR: &str = "\
+fn keep() -> unit {
+  let b.0: tobj = box 5
+  let c.1: tobj = box 6
+  let a.2: obj = con (,) #0(b.0, c.1)
+  let u.3: unit = prim root_set[0](a.2)
+  return u.3
+}
+";
+
+/// 右の子が根0を読んでから、0で割って止まる入力。
+const FAIL_IN_A_CHILD: &str = "\
+fn fail() -> unit {
+  let t.0: obj = par (,) #0(&first, &divide)
+  tail call show_pair(t.0)
+}
+fn divide(p.0: unit) -> tobj {
+  let x.1: tobj = call first(())
+  let n.2: int = unbox x.1
+  decref x.1
+  let m.3: int = extern \"Prelude.Div Int./\"(n.2, 0)
+  let b.4: tobj = box m.3
+  return b.4
+}
+";
+
+/// 両方の子が根0を読む入力。右の子は子のIDで読む。
+const READ_PAIR: &str = "\
+fn read() -> unit {
+  let t.0: obj = par (,) #0(&first, &first)
+  tail call show_pair(t.0)
+}
+";
+
+/// 子の誤りの後の回復は、共有の印の付いた根をエントリのタスクのIDの局所の物体として写し、印を付け終えた根の数を
+/// 0に戻す。次の入力のforkがまた印を付けるので、同じセッションの`par`の子がまた根を読む。2つのモードと、逐次と
+/// seedの方針で流し、どれも同じ結果になる。
+#[test]
+fn a_par_after_a_child_error_reads_the_roots_again() {
+    let programs: Vec<Trusted> = [KEEP_PAIR, FAIL_IN_A_CHILD, READ_PAIR]
+        .iter()
+        .map(|input| program(&format!("{LAYOUT}{input}{READERS}")))
+        .collect();
+    let configs: Vec<RunConfig> = configs()
+        .into_iter()
+        .flat_map(|config| {
+            [Sched::InOrder, Sched::Seeded(1)].map(|sched| config.clone().with_sched(sched))
+        })
+        .collect();
+    on_run_thread(|| {
+        for config in configs {
+            let host = capture();
+            let out = host.output();
+            let mut session = NativeSession::new(&config, host.into_ref());
+            let results: Vec<Result<(), String>> = programs
+                .iter()
+                .map(|program| {
+                    let loaded = extend(&mut session, program).unwrap();
+                    session.run(loaded).map(|_| ()).map_err(|error| {
+                        assert!(!error.is_broken(), "{error}");
+                        error.to_string()
+                    })
+                })
+                .collect();
+            assert_eq!(
+                results,
+                [
+                    Ok(()),
+                    Err("division by zero in `divide`".to_string()),
+                    Ok(())
+                ],
+                "{} {:?}",
+                config.debug_heap,
+                config.sched
+            );
+            assert_eq!(
+                out.contents(),
+                "5\n5\n",
+                "{} {:?}",
+                config.debug_heap,
+                config.sched
+            );
             assert_eq!(session.close(Census::Check), Ok(()));
         }
     })
