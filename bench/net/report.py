@@ -69,8 +69,9 @@ TARGETS = [
      lambda v, n: v["epoll_ctl"] / n, lambda x: x <= 0.005, "≤ 0.005"),
     ("epoll_ctl の総数", "echo-py-reuse", "main の epoll_ctl (床を引かない)",
      lambda v, n: v["raw epoll_ctl"], lambda x: x <= 2, "≤ 2"),
+    # 32本の1回りに失敗した accept4 を2回まで許す (docs/implementation/benchmarks.md の「driver の syscall の目標」)
     ("受けと登録", "conn-self-32", "accept4 / 接続",
-     lambda v, n: v["accept4"] / n, lambda x: x <= 1.05, "≤ 1.05"),
+     lambda v, n: v["accept4"] / n, lambda x: x <= 1.07, "≤ 1.07"),
     ("受けと登録", "conn-self-32", "epoll_ctl / 接続",
      lambda v, n: v["epoll_ctl"] / n, lambda x: x <= 2.005, "≤ 2.005"),
     ("待ち1回の費用", "echo-self-fresh", "(timerfd_settime + read(eventfd) + epoll_ctl) / 待ち",

@@ -4,7 +4,7 @@
 
 ## 範囲
 
-この文書は、コード生成器が出すネイティブのコードと、そのコードが呼ぶネイティブの実行系 (crate `eml_runtime`) との間の約束を定める。エントリ、LIRからのコードの下ろし方、タスクのエントリ、Cの関数の呼び出し、GUIの`Park`で、crateでは`eml_runtime`、`eml_native`、`eml_cabi`、`eml_clink`である。実装した部分ごとに1つの節を置く。語、物体、ヒープ、`Ctx`は[オブジェクトモデル](object-model.md)が、workerとrunの手順は[スケジューラ](scheduler.md)が、タスクのセルと登録表は[タスク](tasks.md)が、driverと時計は[I/O](io.md)が定める。ネイティブのコードが読む`Ctx`の欄は[オブジェクトモデル](object-model.md)の「欄」に、テストは[テスト戦略](../implementation/testing.md)の「`eml_runtime`の検証」に、計測は[計測の基準](../implementation/benchmarks.md)の「ネイティブの数値」にある。
+この文書は、コード生成器が出すネイティブのコードと、そのコードが呼ぶネイティブの実行系 (crate `eml_runtime`) との間の約束を定める。エントリ、LIRからのコードの下ろし方、タスクのエントリ、Cの関数の呼び出し、GUIの`Park`で、crateでは`eml_runtime`、`eml_native`、`eml_cabi`、`eml_clink`である。実装した部分ごとに1つの節を置く。語、物体、ヒープ、`Ctx`は[オブジェクトモデル](object-model.md)が、workerとrunの手順は[スケジューラ](scheduler.md)が、タスクのセルと登録表は[タスク](tasks.md)が、driverと時計は[I/O](io.md)が定める。ネイティブのコードが読む`Ctx`の欄は[オブジェクトモデル](object-model.md)の「欄」に、テストは[テスト戦略](../implementation/testing.md)の「`eml_runtime`の検証」に、計測は[計測の基準](../implementation/benchmarks.md)の「今の数値」にある。
 
 ### 用語
 
@@ -123,7 +123,7 @@
 - ポインタの規則が守るもの: エントリは`ctx.runtime`からworkerの構造体全体への`&mut`を作る。だから、持ち主から作った参照とエントリをまたいで持った参照は、その後で使うとRustのどちらの借用のモデルでも未定義の動作になる。参照を通して作ったポインタを`ctx.runtime`に置いたときも同じである。Miriは`exec::tests::with_then_an_entry_then_with`を両方のモデルで流す ([テスト戦略](../implementation/testing.md)の「`eml_runtime`の検証」)。`with`の中で`this`から作って`with`の中で終わる借用は、どちらのモデルでも未定義の動作ではない。それでも5は、エントリをまたぐ参照がないことを文字の検索で確かめられるように、それを禁じる。Miriは`eml_enter`を動かせないので、`enter`の側の3はplacementのテストとレビューが守る。`Halt::Panicked`の後は`Ctx`を読まず、guardが`ctx.runtime`を下ろすことが、それへのただ1つの書き込みである
 - `detached(ctx)`は、`jmp`と`runtime`がどちらもnullであること、つまり`Ctx`がどの`eml_enter`の外にもあり、ほかのスレッドへ移せる状態であることを返す ([オブジェクトモデル](object-model.md) の「`unsafe` の核」のT18)
 - stubのあるABIは、AAPCS64 (macOSとLinux)、SysV x86_64 (Windowsでないx86_64)、Win64 (Windowsのx86_64) である
-- 速い道の費用: 生成したコードは、`Native`の欄を`ctx + CTX_*`のロード1つで読む。エントリの呼び出しはCの直接の呼び出しで、間に包む層はない。速い道では`shim`と`plain`の費用は同じである。`eml_enter`の1回の往復は約36命令で、Rustがemlのコードに入るたびに払い、emlの関数どうしの呼び出しのたびには払わない ([計測の基準](../implementation/benchmarks.md)の「ネイティブの数値」)
+- 速い道の費用: 生成したコードは、`Native`の欄を`ctx + CTX_*`のロード1つで読む。エントリの呼び出しはCの直接の呼び出しで、間に包む層はない。速い道では`shim`と`plain`の費用は同じである。`eml_enter`の1回の往復は約36命令で、Rustがemlのコードに入るたびに払い、emlの関数どうしの呼び出しのたびには払わない ([計測の基準](../implementation/benchmarks.md)の「今の数値」)
 - 諦めた最適化: `Ctx`の`heap`を先に置くこと (理由は[計測の基準](../implementation/benchmarks.md) の「`Ctx`の欄の順」にある)。`catch_unwind`を使わない、失敗しうるエントリの形 (`shim`の速い道にはもう費用がないので、2つ目の失敗の手順を足すだけになる)。stubが保存するレジスタを減らすことや、フレームの記録を省くこと (致命的な誤りのlongjmpは呼ばれる側が保存するレジスタをすべて戻さなければならず、プロファイラはフレームの記録をたどる)。3つのstubのほかのasm
 - 見直す条件 (戻り): longjmpの側の手で書いた`ret`は、CIのどの対象もRustのバイナリにshadow stack (CET、GCS) やbranch protectionを強いないことを前提にする。rustcは、windows-msvcでは`/CETCOMPAT`を渡さず、aarch64のLinuxでは`branch-protection`を有効にしない。ある対象がこれらを強いると、その対象でだけ`fatal::`のテストが落ちる (Windowsでは終了コード`0xC0000409`、ほかではその`ret`でのSIGILLかSIGSEGV)。原因は保存するレジスタの一覧ではなく、この方針である。そのときはstubを設計し直す
 - 見直す条件 (巻き戻しの情報): `shim`の中の`catch_unwind`が捕まえるpanicは、その上のフレーム (stubと生成したコード) の巻き戻しの情報を要しない。要する対象があれば、その対象で`a_shim_cuts_to_enter_on_an_error_and_on_a_panic`が落ちる。そのときの代わりの手は、`shim`が生成したコードの確かめる状態を返し、生成したコードが`eml_fatal`を呼ぶ形である。変わるのは`eml_rt_*`の手順だけである

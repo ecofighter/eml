@@ -4,7 +4,7 @@
 #   python3 -I bench/scripts/gen.py {log|csv} KIB OUTPUT
 #
 # `log` はアクセスログ (`時刻 メソッド パス ステータス 応答時間`)、`csv` はヘッダ付きの CSV で、どちらも約 KIB KiB である。
-# 計測の行ごとに eml の実時間が約 300 ms になる大きさが違うので、ファイルを1つずつ作る
+# 計測の行ごとに、emlの実時間が空のプログラムより約250 ms長くなる大きさが違うので、ファイルを1つずつ作る (「大きさ」)
 import argparse
 import os
 import random
