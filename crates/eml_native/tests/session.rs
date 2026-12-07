@@ -1016,3 +1016,230 @@ fn a_par_after_a_child_error_reads_the_roots_again() {
         }
     })
 }
+
+/// `session`で`loaded`を表示するrunとして流す。
+fn shown(
+    session: &mut NativeSession,
+    loaded: Loaded,
+    max_chars: usize,
+) -> (Finished, Option<String>) {
+    // SAFETY: P4はテストが負う。表示するどのテストの入口も、結果を数える語で返すなら文字列を返す
+    unsafe { session.run_shown(loaded, max_chars) }.unwrap_or_else(|error| panic!("{error}"))
+}
+
+/// 文字列を返す入口。表示するrunが結果を写して手放すので、検査モードの`close`は漏れを報告しない。
+const SHOWN: &str = "\
+fn shown() -> obj {
+  let s.0: obj = const \"x = \"
+  let n.1: obj = extern \"Prelude.Show Int.show\"(42)
+  let t.2: obj = extern \"Prelude.++\"(s.0, n.1)
+  let u.3: obj = const \"printed\"
+  let v.4: unit = extern Prelude.println(u.3)
+  return t.2
+}
+";
+
+/// 表示するrunは、入口が書いた行を書き出した後で、入口の結果の先頭の`max_chars`文字を返す。
+#[test]
+fn a_shown_entry_returns_its_text_after_the_output() {
+    on_run_thread(|| {
+        for config in configs() {
+            let (mut session, loaded, out) = loaded(&config, &program(SHOWN));
+            let (_, text) = shown(&mut session, loaded, 100);
+            assert_eq!(text.as_deref(), Some("x = 42"));
+            assert_eq!(out.contents(), "printed\n");
+            let (_, text) = shown(&mut session, loaded, 3);
+            assert_eq!(text.as_deref(), Some("x ="));
+            assert_eq!(out.contents(), "printed\nprinted\n");
+            assert_eq!(session.close(Census::Check), Ok(()));
+        }
+    })
+}
+
+/// `Unit`を返す入口は文字列を返さないので、表示するrunは何も実行せずに内部の誤りで断る。速いモードで文字列でない
+/// 語を読まないためである。セッションは使い続けられ、同じ`Loaded`の普通のrunは動く。
+#[test]
+fn a_shown_entry_must_return_an_object() {
+    let program = program(PRINT_ONE);
+    on_run_thread(|| {
+        for config in configs() {
+            let (mut session, loaded, out) = loaded(&config, &program);
+            // SAFETY: P4: 入口の結果はRCのReprでないので約束に入らず、`run_shown`は実行する前に断る
+            let error = unsafe { session.run_shown(loaded, 10) }.unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    RuntimeError::Fault {
+                        fault: RunFault::Internal(_),
+                        ..
+                    }
+                ),
+                "{error:?}"
+            );
+            assert_eq!(
+                error.to_string(),
+                "internal error: the shown entry does not return an object in `entry$main`"
+            );
+            assert_eq!(out.contents(), "");
+            assert!(session.is_usable());
+            ok(session.run(loaded));
+            assert_eq!(out.contents(), "1\n");
+            assert_eq!(session.close(Census::Check), Ok(()));
+        }
+    })
+}
+
+/// `exit`で終わった表示するrunは、入口の結果の代わりの値を文字列として写さず、終了コードを返す。写すのは入口が戻った
+/// ときだけである。回復したセッションの次の表示するrunは、また結果を写す。
+#[test]
+fn a_shown_run_ended_by_exit_copies_nothing() {
+    let exits = program(
+        "\
+fn exits() -> tobj {
+  let x.0: tobj = extern Prelude.exit(3)
+  return x.0
+}
+",
+    );
+    on_run_thread(|| {
+        for config in configs() {
+            let (mut session, first, _) = loaded(&config, &exits);
+            let second = extend(&mut session, &program(SHOWN)).unwrap();
+            let (finished, text) = shown(&mut session, first, 10);
+            assert_eq!((finished.exit, text), (Some(3), None));
+            assert!(session.is_usable());
+            let (finished, text) = shown(&mut session, second, 10);
+            assert_eq!((finished.exit, text.as_deref()), (None, Some("x = 42")));
+            assert_eq!(session.close(Census::Check), Ok(()));
+        }
+    })
+}
+
+/// 表示するrunの結果の文字列は、`par`の右の子が子のIDで作ったものである。写して手放すと、子のIDの物体の解放が
+/// 積まれる。終わりの検査の前にそれを取り込むので、検査モードの確かめは通る。
+#[test]
+fn a_shown_result_from_a_child_is_released_before_the_checks() {
+    let program = program(&format!(
+        "{LAYOUT}\
+fn shown() -> obj {{
+  let t.0: obj = par (,) #0(&one, &text)
+  let (x.1: tobj, s.2: tobj) = unbox t.0 (,)
+  dup s.2
+  decref t.0
+  return s.2
+}}
+fn text(p.0: unit) -> tobj {{
+  let s.1: obj = extern \"Prelude.Show Int.show\"(12345)
+  return s.1
+}}
+fn one(p.0: unit) -> tobj {{
+  let n.1: tobj = box 1
+  return n.1
+}}
+"
+    ));
+    on_run_thread(|| {
+        for config in configs() {
+            let (mut session, loaded, _) = loaded(&config, &program);
+            let (_, text) = shown(&mut session, loaded, 100);
+            assert_eq!(text.as_deref(), Some("12345"));
+            assert!(session.is_usable());
+            assert_eq!(session.close(Census::Check), Ok(()));
+        }
+    })
+}
+
+/// 表示するrunは、入口が連結で作った文字列を写す。写す長さは文字で数える。
+#[test]
+fn a_shown_entry_copies_its_result() {
+    let program = program(
+        "\
+fn shown() -> obj {
+  let s.0: obj = const \"é\"
+  let n.1: obj = extern \"Prelude.Show Int.show\"(7)
+  let t.2: obj = extern \"Prelude.++\"(s.0, n.1)
+  return t.2
+}
+",
+    );
+    on_run_thread(|| {
+        for config in configs() {
+            let (mut session, loaded, _) = loaded(&config, &program);
+            let (_, text) = shown(&mut session, loaded, 10);
+            assert_eq!(text.as_deref(), Some("é7"));
+            let (_, text) = shown(&mut session, loaded, 1);
+            assert_eq!(text.as_deref(), Some("é"));
+            assert_eq!(session.close(Census::Check), Ok(()));
+        }
+    })
+}
+
+/// rowに`Async`を持つ式の入力は、根のタスクとして動く。表示するrunは、入口が根のタスクの結果から作った文字列を写す。
+/// 同じ`Loaded`を2回流しても、どちらのrunも写す。
+#[test]
+fn a_shown_task_entry_copies_the_root_tasks_result() {
+    let program = eml_test_support::lir_inputs(&[
+        "import Async",
+        "Async.await (Async.start (fn () -> 41)) + 1",
+    ]);
+    assert!(program.root.is_some());
+    on_run_thread(|| {
+        for config in configs() {
+            let (mut session, loaded, out) = loaded(&config, &program);
+            for _ in 0..2 {
+                let (_, text) = shown(&mut session, loaded, 100);
+                assert_eq!(text.as_deref(), Some("42"));
+            }
+            assert_eq!(out.contents(), "");
+            assert_eq!(session.close(Census::Check), Ok(()));
+        }
+    })
+}
+
+/// 検査モードの表示するrunは、写す前に結果の種類を確かめる。入口が文字列でない数える語 (データの物体か、即値の
+/// `tobj`) を返すと、何も写さずに`WrongKind`で終わる。ヒープの誤りは壊れた誤りなので、表の最後の行でヒープを落とし、
+/// セッションは使えなくなる。panicはしない。
+#[test]
+fn a_checked_shown_run_of_a_non_string_drops_the_heap() {
+    let entries = [
+        "\
+layout P { P(int) }
+fn shown() -> obj {
+  let d.0: obj = con P #0(1)
+  return d.0
+}
+",
+        "\
+fn shown() -> tobj {
+  let n.0: tobj = box 1
+  return n.0
+}
+",
+    ];
+    on_run_thread(|| {
+        for entry in entries {
+            let config = RunConfig::default().with_debug_heap(true);
+            let (mut session, loaded, out) = loaded(&config, &program(entry));
+            // SAFETY: P4を破るが、検査モードは写す前に種類を確かめて`WrongKind`で止めるので、文字列でない語を読まない
+            let error = unsafe { session.run_shown(loaded, 10) }.unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    RuntimeError::Fault {
+                        fault: RunFault::Extern(Fault::Heap(HeapError::WrongKind)),
+                        ..
+                    }
+                ),
+                "{error:?}"
+            );
+            assert!(error.is_broken());
+            assert_eq!(out.contents(), "");
+            assert!(!session.is_usable());
+            assert_eq!(
+                extend(&mut session, &program(PRINT_ONE)),
+                Err(LoadError::Unusable)
+            );
+            assert_eq!(session.close(Census::Check), Ok(()));
+        }
+    })
+}

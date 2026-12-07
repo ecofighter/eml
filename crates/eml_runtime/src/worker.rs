@@ -42,6 +42,8 @@ pub struct Worker<'t> {
     /// 根の表のうち、共有の印を付け終えた先頭の根の数。`mark_roots`が上げ、`root_set`が下げる
     /// (docs/spec/object-model.mdの「セッションの根」)。
     pub(crate) marked: usize,
+    /// 表示するrunで、根の結果の地点がエントリの結果から写した文字列。`Retired`でrunの呼び手へ戻る。
+    pub(crate) shown: Option<String>,
 }
 
 /// 動いている項の冷たい状態。項の種類と、タスクの項ではそのセルと、項が預けた終わり方である
@@ -115,6 +117,7 @@ impl<'t> Worker<'t> {
             counts: [0; COUNTS],
             drivers,
             marked: 0,
+            shown: None,
         }
     }
 

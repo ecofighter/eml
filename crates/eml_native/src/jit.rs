@@ -1259,7 +1259,7 @@ impl NativeMachine {
             Some(_) => Seat::Merged,
             None => Seat::Separate,
         };
-        let entrances = self.entrances(main, root_result, argv, result_rc);
+        let entrances = self.entrances(main, root_result, argv, result_rc, None);
         // SAFETY: `loads`の`Image`の表は`self`のもので、呼び出しの間生きていて変わらない。どの`Str`も`String`から作る。どの
         // データのslotも、moduleが値ごとに1つ定義した8バイトにそろえた書ける語で、領域はマシンが終わるまで返さない。
         // ここを呼ぶ`run`と`call`は`&mut self`を取るので、同じslotを使うrunは重ならない。どの`Door`の`thunk`も、その
@@ -1301,20 +1301,22 @@ impl NativeMachine {
         }
     }
 
-    /// 根の項の`main`と`root_result`、`argv`、結果を数えるかと、マシンのタスクの項と仕事の項の`Door`を合わせた
-    /// `Entrances`。
+    /// 根の項の`main`と`root_result`、`argv`、結果を数えるかと写す文字の数と、マシンのタスクの項と仕事の項の`Door`を
+    /// 合わせた`Entrances`。
     pub(crate) fn entrances(
         &self,
         main: Door,
         root_result: Option<Door>,
         argv: &mut [u64],
         result_rc: bool,
+        shown: Option<usize>,
     ) -> Entrances {
         let [start, resume, resume_io] = self.doors;
         Entrances {
             main,
             argv: argv.as_mut_ptr(),
             result_rc,
+            shown,
             root_result,
             start,
             resume,
@@ -1485,7 +1487,7 @@ impl SessionHeap {
         entrances: &Entrances,
         config: &RunConfig,
         host: HostRef,
-    ) -> Result<Finished, RuntimeError> {
+    ) -> Result<(Finished, Option<String>), RuntimeError> {
         // SAFETY: 呼ぶ側の約束
         unsafe {
             match self {

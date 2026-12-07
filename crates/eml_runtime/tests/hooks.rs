@@ -93,6 +93,7 @@ fn frame_of_a_run(seat: Seat) -> [u64; 3] {
             },
             argv: argv.as_mut_ptr(),
             result_rc: false,
+            shown: None,
             root_result: None,
             start: None,
             resume: None,

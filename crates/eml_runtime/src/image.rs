@@ -253,6 +253,9 @@ pub struct Entrances {
     pub argv: *mut u64,
     /// エントリの結果が、runの手放す数える語かどうか。エントリは、`root_result`があればそれで、なければ`main`である。
     pub result_rc: bool,
+    /// `Some(max)`なら、runはエントリの結果を手放す代わりに、先頭の`max`文字を`Ctx::copy_string`で写して返す。
+    /// 結果を数える語で返すエントリのときだけ使え、ほかはrunがどの項も動かす前に断る (docs/spec/native.mdの「セッション」)。
+    pub shown: Option<usize>,
     pub root_result: Option<Door>,
     /// タスクを始めるときに入る所。`argv[0]`はタスクの閉包で、始める行が`Registry::start`に渡した語を、タスクのIDへ
     /// 移し戻したものである。`std/Async.em`では、これは`Std.Async.start_task`の引数で、型は`Unit -> <IO, Async> Unit`

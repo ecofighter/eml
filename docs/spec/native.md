@@ -222,7 +222,7 @@ censusは、速いモードのrunの、参照の数の安全網である。検�
 
 ## セッション
 
-`eml_native::NativeSession`は、コードを追記するエンジンのセッションである。JITのマシン1つと、runをまたいで生きるヒープ1つ (`eml_runtime::session::Session<M>`) を持つ。関数は`new(config, host)`、`unsafe fn extend(program, linked)`、`run(loaded)`、`is_usable()`、`symbols()`、`close(census)`である。`extend`は、マシンにコードを追記し ([LIR](lir.md)の「追記」)、その読み込みの`Image`を`Session::attach`でヒープに付ける。何も書く前に断った追記の後は、マシンもヒープも元のままで、後の`extend`もできる。
+`eml_native::NativeSession`は、コードを追記するエンジンのセッションである。JITのマシン1つと、runをまたいで生きるヒープ1つ (`eml_runtime::session::Session<M>`) を持つ。関数は`new(config, host)`、`unsafe fn extend(program, linked)`、`run(loaded)`、`unsafe fn run_shown(loaded, max_chars)`、`is_usable()`、`symbols()`、`close(census)`である。`extend`は、マシンにコードを追記し ([LIR](lir.md)の「追記」)、その読み込みの`Image`を`Session::attach`でヒープに付ける。何も書く前に断った追記の後は、マシンもヒープも元のままで、後の`extend`もできる。
 
 どのrunも、合わせた席の1つのworkerで動く。呼ぶスレッドがworker 0で、メインのworkerでもあるので、固定したタスクもそこで動く。`Park`はなく、GUIのスロットもない。`new`は設定の席を合わせた席にし、`main_park`を使わない。`Start.session`を渡すのはセッションのrunだけである ([スケジューラ](scheduler.md)の「runの手順」)。セッションのrunはdriverを渡さず、設定の時計のdriverをrunごとに作る。
 
@@ -242,7 +242,7 @@ censusは、速いモードのrunの、参照の数の安全網である。検�
 
 `run`は次のとおりに動く。
 
-1. ヒープがなければ、内部の誤り`the session has no heap`で断る。ヒープがこのrunの`config.control`の上に作ったものでないとき、根の項の`Door`が渡す語の数を取らないとき ([LIR](lir.md)の「エンジンの約束」のR-17)、呼ぶスレッドのスタックが小さすぎるとき (`TOO_SMALL`。上の「実行の始めと終わり」) も、何も動かさずに断る。始めのものは、[スケジューラ](scheduler.md)の「信頼の一覧」のSM-9が求めることである
+1. ヒープがなければ、内部の誤り`the session has no heap`で断る。ヒープがこのrunの`config.control`の上に作ったものでないとき、根の項の`Door`が渡す語の数を取らないとき ([LIR](lir.md)の「エンジンの約束」のR-17)、呼ぶスレッドのスタックが小さすぎるとき (`TOO_SMALL`。上の「実行の始めと終わり」)、`run_shown`の入口が結果を数える語で返さないときも、何も動かさずに断る。始めのものは、[スケジューラ](scheduler.md)の「信頼の一覧」のSM-9が求めることである
 2. `Ctx`と`marked`をworkerのfactoryに預ける。worker 0は`Ctx::for_worker`の代わりにそれを使い、`Worker.marked`を`marked`から始める。workerが終わると、どちらも`Retired`で戻る
 3. `sequence::run`を`Start.session`で呼ぶ。返った`Carried`は、断られたrunでも次のrunに渡す
 4. runの結果は、1回だけのrunと同じ表で決める (上の「実行の始めと終わり」)。ヒープをどうするかは、次の表の上から最初に当たる行で決める。選ぶのは純粋な関数`eml_runtime::session::disposal`だけである
@@ -258,6 +258,8 @@ censusは、速いモードのrunの、参照の数の安全網である。検�
 3の行のほかでは、ヒープを扱う前にHostを書き出し、書き出しの誤りは捨てる。回復の失敗は表の入力でなく、4の行の続きである。後のどの入力も、回復していないヒープを使わない。
 
 4の行の回復の前に、セッションの側で静止させるものはない。`sequence::run`は、戻る前にrunのdriverを静止させて落とし、登録表も落としている。静止の後も保留の操作を残したdriverは`driver_kept`で、2の行がヒープを漏らす。見捨てた`blocking`の呼び出しは`driver_kept`に数えない。その呼び出しに貸したページは留めてあるので、古いヒープを落としても残る ([オブジェクトモデル](object-model.md)の「回復」)。回復したヒープは塊の鎖の先頭をそのまま持つので、付け直すものはない。所有者の表は回復で新しくなるが、`run`は表をrunごとにヒープから取るので、古い表を持ち越さない。検査モードの`peak_objects`は、回復で捨てたヒープの最大と、今のヒープの最大の大きい方である ([スケジューラ](scheduler.md)の「`RunStats`」)。
+
+`run_shown(loaded, max_chars)`は、`run`と同じく動き、入口の結果の文字列を写して返す。`Entrances.shown`に写す文字の数を置くと、根の結果の地点 (入口の結果を手放す所) は、結果を手放す代わりに`Ctx::copy_string`で先頭の`max_chars`文字を写し、worker 0の`Retired`で返す。結果を写すのはこの地点だけである。この地点に届くのは入口が戻ったときだけなので、`exit`で終わったrunは何も写さない。写した文字列は、表のどの行でも、runが`Finished`を返すときにだけ一緒に返る。`unsafe fn`なのは、速いモードが結果を確かめずに文字列として写すためである ([LIR](lir.md)の「エンジンの約束」のP4)。
 
 ヒープを失ったセッションでは、`is_usable()`が偽を返す。その後の`run`は、どのビルドでもpanicせず、何も動かさずに内部の誤り`the session has no heap`で断られる。`extend`は`LoadError::Unusable`を返す。`close`は何も確かめずに`Ok(())`を返す。
 

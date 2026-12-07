@@ -63,6 +63,34 @@ impl NativeSession {
     /// スタックは、何も実行せずに内部の誤りで断り、セッションは使い続けられる。runの後でヒープを失えば、`is_usable`は
     /// 偽になり、その後のrunは断られる (docs/spec/native.mdの「セッション」)。
     pub fn run(&mut self, loaded: Loaded) -> Result<Finished, RuntimeError> {
+        // SAFETY: 写す文字の数を渡さないので、P4の約束は要らない
+        unsafe { self.enter(loaded, None) }.map(|(finished, _)| finished)
+    }
+
+    /// `run`と同じく実行し、入口の結果の文字列の先頭`max_chars`文字を写して返す。写すのは入口が戻ったときだけで、
+    /// `exit`で終わったrunは`None`を返す。結果を数える語で返さない入口は、何も実行せずに内部の誤りで断り、セッションは
+    /// 使い続けられる (docs/spec/native.mdの「セッション」)。
+    ///
+    /// # Safety
+    /// P4 (docs/spec/lir.mdの「エンジンの約束」)。
+    pub unsafe fn run_shown(
+        &mut self,
+        loaded: Loaded,
+        max_chars: usize,
+    ) -> Result<(Finished, Option<String>), RuntimeError> {
+        // SAFETY: 呼ぶ側がP4を約束する
+        unsafe { self.enter(loaded, Some(max_chars)) }
+    }
+
+    /// `run`と`run_shown`の本体。
+    ///
+    /// # Safety
+    /// `shown`が`Some`なら、P4。
+    unsafe fn enter(
+        &mut self,
+        loaded: Loaded,
+        shown: Option<usize>,
+    ) -> Result<(Finished, Option<String>), RuntimeError> {
         let prepared = self.machine.prepare(loaded)?;
         let mut argv = vec![0u64; prepared.slots];
         let entrances = self.machine.entrances(
@@ -70,6 +98,7 @@ impl NativeSession {
             prepared.root_result,
             &mut argv,
             prepared.counted,
+            shown,
         );
         let (loads, config, host) = (
             self.machine.loads(),
@@ -84,7 +113,9 @@ impl NativeSession {
         // `main`と`root_result`の関数の引数と結果ごとにslotを持ち、少なくとも1語である。Cの行は`load`が`Linked::fits`で
         // 宣言と比べた`Linked`のもので、プロセスが終わるまで有効なコードを指す (`run`のK-5)。`entrances`のthunkと、コードが
         // 呼ぶエントリは、ヒープと同じモードのものである。`new`が1つの設定からヒープ (`SessionHeap::new`) とマシンを
-        // 作り、どちらも設定の`debug_heap`でモードを選ぶので、マシンの下ろし方と引くエントリの表はヒープのモードに合う
+        // 作り、どちらも設定の`debug_heap`でモードを選ぶので、マシンの下ろし方と引くエントリの表はヒープのモードに合う。
+        // `shown`があれば、入口が数える語で返す結果は文字列である (呼ぶ側の約束P4)。数える語で返さない入口は、
+        // `Session::run`が何も動かす前に断る
         unsafe { self.heap.run(loads, &entrances, config, host) }
     }
 

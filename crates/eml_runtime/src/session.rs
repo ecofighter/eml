@@ -134,6 +134,8 @@ impl<M: Engine> Session<M> {
 
     /// `loads`のプログラムを、セッションのヒープの上で、合わせた席の1つのworkerで1回走らせる。呼ぶスレッドがworker 0で
     /// ある。終わった後、ヒープをどうするかは`disposal`の表が決める (docs/spec/native.mdの「セッション」)。
+    /// `entrances.shown`があれば、根の結果の地点が写した文字列を`Finished`と一緒に返す。エントリが`exit`で切られた
+    /// runと、根の結果の地点に届かなかったrunでは`None`である。
     ///
     /// # Safety
     /// `run::run`の約束のうち、`loads`、`entrances`、`config`、`host`についてのものと同じ。ただし`DatumRow.slot`は、
@@ -145,7 +147,7 @@ impl<M: Engine> Session<M> {
         entrances: &Entrances,
         config: &RunConfig,
         host: HostRef,
-    ) -> Result<Finished, RuntimeError> {
+    ) -> Result<(Finished, Option<String>), RuntimeError> {
         let Some(ctx) = self.ctx.take() else {
             return Err(no_heap());
         };
@@ -215,14 +217,14 @@ impl<M: Engine> Session<M> {
         if M::CHECKED {
             finished.stats.peak_objects = finished.stats.peak_objects.max(self.peak);
         }
-        let (refused, ctx, marked, ran0) = match left {
-            Some((ctx, marked)) => (true, ManuallyDrop::new(ctx), marked, Ok(())),
+        let (refused, ctx, marked, ran0, shown) = match left {
+            Some((ctx, marked)) => (true, ManuallyDrop::new(ctx), marked, Ok(()), None),
             None => {
                 let Some(zero) = retired.into_iter().find(|r| r.place == Place::Worker(0)) else {
                     // factoryは`Ctx`を取ったら必ず`Retired`で返すので、ここには来ない
                     return Err(internal("the session's heap did not come back"));
                 };
-                (false, zero.ctx, zero.marked, zero.ran)
+                (false, zero.ctx, zero.marked, zero.ran, zero.shown)
             }
         };
         let row = disposal(refused, kept, ran0, &verdict);
@@ -230,26 +232,43 @@ impl<M: Engine> Session<M> {
             // runの誤りか終了コードが残るので、書き出しの誤りは捨てる
             let _ = host.flush();
         }
+        // 写した文字列は、表のどの行でも、runが`Finished`を返すときにだけ一緒に返す
+        self.dispose(row, ManuallyDrop::into_inner(ctx), marked, verdict, &host)
+            .map(|exit| {
+                finished.exit = exit;
+                (finished, shown)
+            })
+    }
+
+    /// 表の行`row`のとおりにヒープを扱い、runの終了コードか誤りを返す。`marked`はworker 0が戻した印の数である。
+    fn dispose(
+        &mut self,
+        row: Disposal,
+        ctx: Ctx<M>,
+        marked: usize,
+        verdict: Result<Option<i64>, RuntimeError>,
+        host: &HostRef,
+    ) -> Result<Option<i64>, RuntimeError> {
         match row {
-            Disposal::Untouched => self.ctx = Some(ManuallyDrop::into_inner(ctx)),
+            Disposal::Untouched => self.ctx = Some(ctx),
             Disposal::Leak => {
                 // 漏らすヒープは、これからどのコードも読まない。driverかプールのスレッドがまだ書きうるbufferは、
                 // 漏らすヒープのページか、それが自分の`Arc`で生かす塊にある (docs/spec/native.mdの「セッション」)
-                mem::forget(ManuallyDrop::into_inner(ctx));
+                mem::forget(ctx);
                 self.lose();
             }
             Disposal::Reuse => {
-                let mut ctx = ManuallyDrop::into_inner(ctx);
-                return match ended(&mut ctx, &host) {
+                let mut ctx = ctx;
+                return match ended(&mut ctx, host) {
                     Ok(()) => {
                         self.ctx = Some(ctx);
                         self.marked = marked;
-                        Ok(finished)
+                        verdict
                     }
                     Err(error) => {
                         // 終わりの検査の失敗は、その誤りで終わったrunとして表をもう1度引く
                         let again = Err(error);
-                        let again = match disposal(false, false, Ok(()), &again) {
+                        match disposal(false, false, Ok(()), &again) {
                             Disposal::Recover => self.recover(ctx, again),
                             Disposal::Drop => {
                                 drop(ctx);
@@ -257,27 +276,17 @@ impl<M: Engine> Session<M> {
                                 again
                             }
                             other => unreachable!("an ended run is disposed by {other:?}"),
-                        };
-                        again.map(|_| finished)
+                        }
                     }
                 };
             }
-            Disposal::Recover => {
-                let verdict = self.recover(ManuallyDrop::into_inner(ctx), verdict);
-                return verdict.map(|code| {
-                    finished.exit = code;
-                    finished
-                });
-            }
+            Disposal::Recover => return self.recover(ctx, verdict),
             Disposal::Drop => {
-                drop(ManuallyDrop::into_inner(ctx));
+                drop(ctx);
                 self.lose();
             }
         }
-        verdict.map(|code| {
-            finished.exit = code;
-            finished
-        })
+        verdict
     }
 
     /// runを始める前の確かめ。どれかに当たれば、ヒープに触れずに誤りを返す。セッションのヒープはこのrunの
@@ -534,6 +543,7 @@ mod tests {
                             },
                             argv: argv.as_mut_ptr(),
                             result_rc: false,
+                            shown: None,
                             root_result: None,
                             start: None,
                             resume: None,
@@ -628,6 +638,7 @@ mod tests {
                             },
                             argv: argv.as_mut_ptr(),
                             result_rc: false,
+                            shown: None,
                             root_result: None,
                             start: None,
                             resume: None,

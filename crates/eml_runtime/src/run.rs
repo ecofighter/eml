@@ -124,6 +124,7 @@ pub(crate) fn caller_stack() -> Result<(usize, usize), RuntimeError> {
 /// `entrances.argv`でなく、その1回の呼び出しの間だけ生きる、workerの自分の3語である。`start`、`resume`、
 /// `resume_io`、`job`のうちあるものは、戻った後にも切られた後にも、それへのポインタを持たない。`entrances.result_rc`が真なら、
 /// エントリ (`root_result`があればそれ、なければ`main`) が`argv[0]`に置く結果は、runが持って手放す数える語である。
+/// `entrances.shown`があれば、速いモードではその結果は文字列である。runは結果を手放す代わりに写す。
 /// `root_result`があれば、`main`が`argv[0]`に置く結果は、runが持つ根の`Task`の参照である。
 /// `driver`は、渡すなら、R-3の全体を守る (docs/spec/lir.mdの「エンジンの約束」)。
 pub unsafe fn run<M: Engine>(
@@ -291,6 +292,7 @@ impl<'r, M: Engine> Workers for NativeWorkers<'r, M> {
                 ctx,
                 stats: RunStats::default(),
                 marked,
+                shown: None,
             };
         };
         drop(env);
@@ -327,6 +329,7 @@ impl<'r, M: Engine> Workers for NativeWorkers<'r, M> {
         };
         let error = worker.error.take();
         let marked = worker.marked;
+        let shown = worker.shown.take();
         // 核はこのスレッドで落とす
         drop(worker);
         Retired {
@@ -336,6 +339,7 @@ impl<'r, M: Engine> Workers for NativeWorkers<'r, M> {
             ctx,
             stats,
             marked,
+            shown,
         }
     }
 }
@@ -349,6 +353,8 @@ pub(crate) struct Retired<M: Mode> {
     pub(crate) stats: RunStats,
     /// `ctx`の根の表のうち、共有の印を付け終えた先頭の根の数 (workerの`Worker.marked`)。セッションは次のrunへ渡す。
     pub(crate) marked: usize,
+    /// 表示するrunで、worker 0が根の結果から写した文字列。ほかのworkerと、写さなかったrunでは`None`である。
+    pub(crate) shown: Option<String>,
 }
 
 /// `outcome`からrunの結果を決める。判定は`verdict`が決める。ヒープを読むか落とすかは、`Retired.ran`と`driver_kept`だけで決める。driverが保留を残せばどの`Ctx`も漏らし、
@@ -742,6 +748,7 @@ mod end {
                 ctx: ManuallyDrop::new(ctx),
                 stats: RunStats::default(),
                 marked: 0,
+                shown: None,
             },
             driver_kept: false,
         }

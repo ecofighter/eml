@@ -295,6 +295,13 @@ fn refused(worker: &Worker<'_>, entrances: &Entrances) -> Option<RuntimeError> {
 
 /// `refused`の確かめで、数の合わない`Door`とその誤りの文。セッションのrunも、runを始める前に同じ確かめをする。
 pub(crate) fn misfit(entrances: &Entrances) -> Option<(Door, &'static str)> {
+    if entrances.shown.is_some() && !entrances.result_rc {
+        // 数える語でない結果を写すと、速いモードは物体でない語を文字列として読む (docs/spec/lir.mdの「エンジンの約束」のP4)
+        return Some((
+            entrances.root_result.unwrap_or(entrances.main),
+            "the shown entry does not return an object",
+        ));
+    }
     Some(match entrances.root_result {
         None if entrances.main.params != 0 => {
             (entrances.main, "the entry function takes parameters")
@@ -390,9 +397,10 @@ enum Ended {
 /// 書いたものはなく、`cur.outcome`を書いたのは、項が入った`Door`とそれが呼ぶものだけである。`argv`はその項が入った場所
 /// (`opened`の約束) で、`argv[0]`は読めて初期化された語で、エントリの結果を持つ (根の項では`run`の約束、ほかの項では
 /// K-2)。`main`の結果を根の`Task`として持つときを除き、`entrances.result_rc`が真なら、根の項の結果は`decref`の
-/// `# Safety`を満たす。つまり即値か、`ctx`のヒープか付けた塊の生きている物体を指す数える語で、runがその参照を1つ持つ
-/// (`run`の約束)。仕事の項の結果は、`run`の約束のK-4の両方を満たす。仕事のIDの下で即値か生きている物体で、runがその
-/// 参照を1つ受け取り、`Heap::share`の`# Safety`を満たして、`Ctx::heap_mut`の`# Safety`が`share`から除く物体に届かない。
+/// `# Safety`を満たす。つまり即値か、`ctx`のヒープか付けた塊の生きている物体を指す数える語で、runがその参照を1つ持つ。
+/// `entrances.shown`があれば、速いモードではその語は文字列でもある (`run`の約束)。仕事の項の結果は、`run`の約束の
+/// K-4の両方を満たす。仕事のIDの下で即値か生きている物体で、runがその参照を1つ受け取り、
+/// `Heap::share`の`# Safety`を満たして、`Ctx::heap_mut`の`# Safety`が`share`から除く物体に届かない。
 /// タスクの項の預けた終わり方は、K-3によりタスクのIDの下で`cells::finish`のC2を守る。`cells`と核はK-1のとおりにだけ
 /// 動いてきた。
 unsafe fn returned<M: Engine>(
@@ -433,10 +441,22 @@ unsafe fn returned<M: Engine>(
             // 始めの関数の結果は根の`Task`で、workerの構造体が結果の項まで持つ (docs/spec/native.mdの「実行の始めと終わり」)
             worker.root = Some(result);
         }
-        Running::Root(_) if entrances.result_rc => {
-            // SAFETY: 呼ぶ側の約束。結果はrunが持つ参照である
-            unsafe { ctx.heap_mut().decref(result) }.map_err(|e| Ended::Error(fault(e.into())))?;
-        }
+        Running::Root(_) if entrances.result_rc => match entrances.shown {
+            // 写すのはここだけである。`exit`で切られた項は上で戻るので、写すかどうかは`Control`の終わりの欄でなく、
+            // エントリが戻ったかで決まる (docs/spec/lir.mdの「エンジンの約束」のR-1)
+            Some(max) => {
+                // SAFETY: 呼ぶ側の約束。結果はrunが持つ参照で、速いモードでは文字列である (`run`の約束)。写した後は
+                // 結果を持たない
+                let text = unsafe { ctx.copy_string(result, max) }
+                    .map_err(|f| Ended::Error(fault(f.into())))?;
+                worker.shown = Some(text);
+            }
+            None => {
+                // SAFETY: 呼ぶ側の約束。結果はrunが持つ参照である
+                unsafe { ctx.heap_mut().decref(result) }
+                    .map_err(|e| Ended::Error(fault(e.into())))?;
+            }
+        },
         // タスクの項の結果は`()`で、終わり方は、あれば項が`Current`に預けてある (K-3)
         Running::Root(_) | Running::Task(_) | Running::Job(_) => {}
     }
@@ -660,6 +680,7 @@ pub(crate) mod tests {
                 main: door,
                 argv: argv.as_mut_ptr(),
                 result_rc: false,
+                shown: None,
                 root_result: None,
                 start: Some(door),
                 resume: Some(door),
@@ -746,6 +767,7 @@ pub(crate) mod tests {
                 main: door,
                 argv: argv.as_mut_ptr(),
                 result_rc: false,
+                shown: None,
                 root_result: None,
                 start: Some(door),
                 resume: Some(door),
@@ -1221,6 +1243,7 @@ pub(crate) mod tasks {
             main,
             argv: argv.as_mut_ptr(),
             result_rc: false,
+            shown: None,
             root_result: result,
             start,
             resume,

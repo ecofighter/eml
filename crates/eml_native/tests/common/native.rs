@@ -270,6 +270,7 @@ fn run_stand_in<V>(
         },
         argv: argv.as_mut_ptr(),
         result_rc: false,
+        shown: None,
         root_result: None,
         start: None,
         resume: None,
