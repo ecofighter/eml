@@ -10,7 +10,7 @@ use std::ptr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use eml_rt::IoWaker;
+use eml_heap::IoWaker;
 use libc::c_int;
 
 use super::unix::{Interest, Poller, Ready, WAKE, syscall};

@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use eml_cabi::Linked;
-use eml_nrt::{Finished, RunConfig};
+use eml_runtime::{Finished, RunConfig};
 use eml_sched::{Control, Limits};
 use eml_test_support::{capture, lir};
 

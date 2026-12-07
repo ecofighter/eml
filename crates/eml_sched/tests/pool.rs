@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, ThreadId};
 use std::time::Duration;
 
-use eml_rt::{
+use eml_heap::{
     Checked, Completion, Ctx, HandleBin, IoDriver, IoHandle, IoWaker, Op, OpKey, PipePair,
     RawResource, Submit,
 };

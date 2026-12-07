@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use eml_rt::{
+use eml_heap::{
     Buffering, Checked, Completion, Control, Ctx, Done, HandleBin, HostRef, IoDriver, IoHandle,
     IoWaker, Limits, Mode, Op, OpKey, Owners, PipePair, RawResource, StdHost, Submit, Word,
 };

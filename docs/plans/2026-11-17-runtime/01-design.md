@@ -5,11 +5,11 @@
 
 ## 0. Summary
 
-- **End-state crates (19 directories, today 20).** Runtime closure: `eml_extern`, `eml_rt` (Verus), `eml_steps` (new; Verus; no `unsafe`), `eml_io`, `eml_cabi`, `eml_sched`, `eml_nrt`, and `eml_tls` / `eml_gui` behind features. Tools: the front end, `eml_lir`, `eml_core_ir`, `eml_native`, `eml_clink`. Artifact: `eml_cli`; dev: `eml_test_support`. `eml_vm` is deleted and `eml_rows` is merged into `eml_nrt`.
+- **End-state crates (19 directories, today 20).** Runtime closure: `eml_extern`, `eml_heap` (Verus), `eml_steps` (new; Verus; no `unsafe`), `eml_io`, `eml_cabi`, `eml_sched`, `eml_runtime`, and `eml_tls` / `eml_gui` behind features. Tools: the front end, `eml_lir`, `eml_core_ir`, `eml_native`, `eml_clink`. Artifact: `eml_cli`; dev: `eml_test_support`. `eml_vm` is deleted and `eml_rows` is merged into `eml_runtime`.
 - **One engine.** Native code gets a checked mode, then tasks and `par`, then the REPL; then the VM is deleted. The VM's scheduler is never reshaped or moved: the new scheduler is written once, in `eml_sched`, for native code, and the VM keeps today's until it is deleted.
 - **Model.** `main` is the root task; `Async.run` does not exist. A `par` child is a total function; a `Panic` crosses as a value in std; a runtime error in a child ends the run. A fork lists a job in its worker's open list; an idle worker takes the oldest job of another worker; a join runs its own job in the parent's frames or blocks until the taker sends the value. Nothing but a join waits with frames. Memory has one limit, which ends the run.
 - **Stages (100 units before `native-aot`):** `engine-trust` 7 -> `async-root` 9 -> `par-total` 9 -> `task-limits` 5 -> `std-par` 6 -> `native-checked` 12 -> `sched-core` 15 -> `jit-tasks` 16 -> `jit-repl` 8 -> `vm-retire` 9 -> `sched-proofs` 4 -> `native-aot` -> `native-inline`.
-- **Proved (Verus).** In `eml_steps`: the open-job list, the worker loop's step choice, the limit table, the idle protocol and the deadlock verdict as step functions; an exhaustive explorer over those functions in the tree; `sched-proofs` proves the wake-up and verdict invariant for every N. In `eml_rt`: every checked operation is "audit, then body", and a passing audit implies the body's safety premise. `rt-concurrent-proofs` stays deferred.
+- **Proved (Verus).** In `eml_steps`: the open-job list, the worker loop's step choice, the limit table, the idle protocol and the deadlock verdict as step functions; an exhaustive explorer over those functions in the tree; `sched-proofs` proves the wake-up and verdict invariant for every N. In `eml_heap`: every checked operation is "audit, then body", and a passing audit implies the body's safety premise. `rt-concurrent-proofs` stays deferred.
 - **Profiler and meta mechanisms.** Section 15: one "code offset -> position" table per function; five hooks laid in the planned stages; the profiler as three later items.
 
 ## 1. The stage list
@@ -95,7 +95,7 @@ pub trait Policy { fn pick(..) -> usize; fn wake(..); fn budget(..) -> u32; fn a
 - A join's state (`id`, the parent's `evv`, the parent's limit class, the serial) is in the native `Child` record. There is no join table, generation or orphan mark.
 - `Job` has no depth and no limit class.
 - `take_own` is a `pop_back`, `take_detached` a `pop_front`, nothing scans. An own join job that is still listed is the newest join job: children have no `Async`, `wait_join` runs nothing, and a taken job's forks nest inside its item [V: V5 R4 C-1].
-- `Marked` has the only `unsafe impl Send` for a word carrier in `eml_sched`'s new files (`Word` itself is `Send` by an `unsafe impl` in `eml_rt` [V: word.rs L363], so a newtype with one constructor carries the rule).
+- `Marked` has the only `unsafe impl Send` for a word carrier in `eml_sched`'s new files (`Word` itself is `Send` by an `unsafe impl` in `eml_heap` [V: word.rs L363], so a newtype with one constructor carries the rule).
 - The ready queue is `VecDeque<Entry>` inside `WorkerCore`: owner-only by type. No queue item holds frames.
 - `WorkerCore::schedule(run: Runnable)` pushes an `Entry` for `Start` / `Resume` / `ResumeIo`.
 
@@ -182,7 +182,7 @@ Goal: every engine entry that takes a program takes `&eml_lir::Trusted`; caller-
 - D-ET-1: as written (P1..P5), now stated in docs/spec/lir.md 「エンジンの約束」 and docs/implementation/architecture.md 「公開の面と`unsafe`」.
 - D-ET-2: the promise list is re-checked at the Close of `jit-tasks`, `jit-repl` and `vm-retire`.
 
-- D-ET-3 (UJ-18 F-1): the guarantee covers every crate but `eml_test_support`; the runtime-layer cut is D-RL-1..D-RL-7 of the engine-trust plan (`git show 97cd579c:docs/plans/2026-11-17-engine-trust.md`; 00 §D D-9): the 49 `pub fn` of `eml_sched::cells` that take a `Ctx` become `unsafe fn` under one contract; `eml_rt::RawBuf` becomes unforgeable (an `eml_rt` change under its gate); architecture.md 「公開の面と`unsafe`」 states the classification rule and `crates/eml_cli/tests/surface.rs` keeps it (S-26, G-24).
+- D-ET-3 (UJ-18 F-1): the guarantee covers every crate but `eml_test_support`; the runtime-layer cut is D-RL-1..D-RL-7 of the engine-trust plan (`git show 97cd579c:docs/plans/2026-11-17-engine-trust.md`; 00 §D D-9): the 49 `pub fn` of `eml_sched::cells` that take a `Ctx` become `unsafe fn` under one contract; `eml_heap::RawBuf` becomes unforgeable (an `eml_heap` change under its gate); architecture.md 「公開の面と`unsafe`」 states the classification rule and `crates/eml_cli/tests/surface.rs` keeps it (S-26, G-24).
 
 Units: 1 plan; 2 `Trusted` and `Session::compile`; 3 VM entries; 4 native entries; 5 `extend` / `run_shown` / `Loaded` (two new tests; three by 00 §D D-8); 6 `load_with_std` and the remaining promises; 6a `cells` `unsafe fn` and the surface test; 6b `RawBuf`; 7 Close. Tests: kind 3. Spec: lir.md 「実行の前提」「エンジンの約束」, vm.md, object-model.md, architecture.md, testing.md.
 
@@ -224,23 +224,23 @@ Goal: `par` and `compute` children are total; nothing aborts across a child boun
 - D-PT-8: why `try_panic` makes a child total [V: V4]: it catches `panic` and every fault with `Fault::panics` raised by a row that is not `Pure`; everything else in a child (a `Pure` row's fault, heap and internal errors, the depth limit at class `Stops`, the memory limit, a stop) ends the run; `exit` and `fail_io` need `IO`, which `fork_join`'s empty row excludes.
 - D-PT-9: the cost is accepted: about +0.38 µs per empty fork (1.66 times) on the VM [V: V4]; under 0.1 % of a `GRAIN = 1024` leaf. Later item "a child result without a handler", condition: a `bench/` row of user-written `par` recursion with a cutoff below 100 work units per fork is added and is over 1.2 times today's. Gate: `bench/run.sh` rows within +0.5 % (`par_tree` has 15 forks and cannot move); `pfib 30` cutoff 2 at N = 1 is a record.
 
-Removed: `fork$E.op` / `reperform$E.op` and `evidence/forks.rs`; the fork evidence mirror, `fork_evv`, `Forks`, `ForkTable`, one allocation and one `share` per fork; `prim child_abort`; `JobEnd::Abort`, `Joined::Abort`, `reraise_mask`; `eml_rt`'s `alloc_fork_table`, `alloc_fork_tail`, `fork_ev`, `fork_of`; `eml_lir`'s `fork_effects`, the "has no fork entry" rule and `may_fork` (unless `root_get` marking needs it); `CompileError::MissingFork`.
+Removed: `fork$E.op` / `reperform$E.op` and `evidence/forks.rs`; the fork evidence mirror, `fork_evv`, `Forks`, `ForkTable`, one allocation and one `share` per fork; `prim child_abort`; `JobEnd::Abort`, `Joined::Abort`, `reraise_mask`; `eml_heap`'s `alloc_fork_table`, `alloc_fork_tail`, `fork_ev`, `fork_of`; `eml_lir`'s `fork_effects`, the "has no fork entry" rule and `may_fork` (unless `root_get` marking needs it); `CompileError::MissingFork`.
 
-Test changes: kind 1 (PT-1 reads and lists each): `run/par/abort_reraised`, `leftmost_abort_wins`, `mask_inside_the_child`, `mask_on_the_call`, `never_ops_with_arguments`, `continuation_reaches_live_handler`, `rewound_continuation_reaches_live_handler` (rewritten over `Panic` or values where the fact survives, deleted where the fact is the removed rule); `eml_rt`'s fork-evidence tests (`tests/trusted.rs` L402-465, `tests/ctx.rs` L904-1035); unit tests of the orphan path. Expected unchanged: `both`, `nested`, `handlers_inside_children`, `lin_through_children`, `poly_lin_resend`, `poly_lin_resend_shared_elements`; new `run/par/lin_result_dropped_on_panic`. Kind 2: check-fail files expecting E2020 at a `par` / `compute` call (the row-mismatch code; 13 files name E2020); the uncaught child `Panic` message (the `panic` call's position inside `<std>/Par.em` instead of `reperform$Prelude.Panic.panicked`); Core IR / LIR dumps and `RunStats` of programs that fork; `par/` run-fail files with two failing children at N >= 2 (same message in both, or `-- workers: skip`).
+Test changes: kind 1 (PT-1 reads and lists each): `run/par/abort_reraised`, `leftmost_abort_wins`, `mask_inside_the_child`, `mask_on_the_call`, `never_ops_with_arguments`, `continuation_reaches_live_handler`, `rewound_continuation_reaches_live_handler` (rewritten over `Panic` or values where the fact survives, deleted where the fact is the removed rule); `eml_heap`'s fork-evidence tests (`tests/trusted.rs` L402-465, `tests/ctx.rs` L904-1035); unit tests of the orphan path. Expected unchanged: `both`, `nested`, `handlers_inside_children`, `lin_through_children`, `poly_lin_resend`, `poly_lin_resend_shared_elements`; new `run/par/lin_result_dropped_on_panic`. Kind 2: check-fail files expecting E2020 at a `par` / `compute` call (the row-mismatch code; 13 files name E2020); the uncaught child `Panic` message (the `panic` call's position inside `<std>/Par.em` instead of `reperform$Prelude.Panic.panicked`); Core IR / LIR dumps and `RunStats` of programs that fork; `par/` run-fail files with two failing children at N >= 2 (same message in both, or `-- workers: skip`).
 
-Units: PT-1 plan and lists (reads `may_fork`'s three callers; probes E2020's replacement code); PT-2 std (`par`, `compute`) over the old instruction; PT-3 core IR: `evidence/forks.rs` deleted, `Call::Par` typed with total children; PT-4 LIR: `prim child_abort`, its unwind and verifier rules, `fork_effects`, `may_fork`; PT-5 VM: `compile/forks.rs`, the fork evidence mirror, `MissingFork`, the join's and the job's abort ends, class `Stops`; PT-6 VM: D-PT-7; PT-7 `eml_rt` (its gate): the four fork-evidence functions, their proofs (`ctx/proof.rs` L370, L413) and tests; `evv_step` only if another caller remains; object-model.md 「evidence の3つの物体」; PT-8 `eml_native`: the `Par` / `ChildAbort` forms' abort parts; `cells::JobEnd` reduced to a value; PT-9 docs and Close (`bench/rt.sh` re-measured). Spec: stdlib.md 「`Std.Par`」「`compute`」, core-ir.md, lir.md prims, vm.md 「fork」「子の終わりと join」「子の誤り」「深さ」, types.md (E2020), multicore.md 「`par` の意味」.
+Units: PT-1 plan and lists (reads `may_fork`'s three callers; probes E2020's replacement code); PT-2 std (`par`, `compute`) over the old instruction; PT-3 core IR: `evidence/forks.rs` deleted, `Call::Par` typed with total children; PT-4 LIR: `prim child_abort`, its unwind and verifier rules, `fork_effects`, `may_fork`; PT-5 VM: `compile/forks.rs`, the fork evidence mirror, `MissingFork`, the join's and the job's abort ends, class `Stops`; PT-6 VM: D-PT-7; PT-7 `eml_heap` (its gate): the four fork-evidence functions, their proofs (`ctx/proof.rs` L370, L413) and tests; `evv_step` only if another caller remains; object-model.md 「evidence の3つの物体」; PT-8 `eml_native`: the `Par` / `ChildAbort` forms' abort parts; `cells::JobEnd` reduced to a value; PT-9 docs and Close (`bench/heap.sh` re-measured). Spec: stdlib.md 「`Std.Par`」「`compute`」, core-ir.md, lir.md prims, vm.md 「fork」「子の終わりと join」「子の誤り」「深さ」, types.md (E2020), multicore.md 「`par` の意味」.
 
 ## 7. `task-limits`
 
 Goal: memory has one limit; the limit classes are `Stops`, `Task`, `Aborting`.
 - D-TL-1: `Aborting` has no field. The VM's `limit_hit` keeps its steps without the flag paths: the message choice of step 6 and step 8's `clear_limit` go; step 9 is "no `IO` evidence: end the run".
-- D-TL-2: deleted [V: V4 grep]: the monitor's pressure role (`pressure_tick`, `choose`, `claim_pressure`, the `pressure` argument of `Monitor::start`, the second trigger of `start_monitor`); `Notice::Limit`, `MailItem::Limit`, `Post::limit`; in `cells.rs` the cell fields `limit` and the byte count, `clear_limit`, `limit_task`, `limit_forwarded`, `add_bytes`, `TaskMarks.limit` / `.bytes`; in `eml_rt/src/control.rs` `Limits.soft_bytes`, the threshold `next`, its two readers, `claim_pressure`, and `Control::taken` if no reader remains; in `eml_vm` `Policy::MEMORY`, `Memory`, `Task.counted` / `.added`, `sched.mark`, `publish`, `clear_top`, `end_slice`, the classes `Pending` and `Aborting { pending }`, `flagged`, `mark_limited`, and the slot words `current`, `top`, `bytes`, `mark` with their version counter if no reader remains (TL-1 checks); `eml_cli`'s `soft_of`; `eml_rows/src/rows.rs` L922.
+- D-TL-2: deleted [V: V4 grep]: the monitor's pressure role (`pressure_tick`, `choose`, `claim_pressure`, the `pressure` argument of `Monitor::start`, the second trigger of `start_monitor`); `Notice::Limit`, `MailItem::Limit`, `Post::limit`; in `cells.rs` the cell fields `limit` and the byte count, `clear_limit`, `limit_task`, `limit_forwarded`, `add_bytes`, `TaskMarks.limit` / `.bytes`; in `eml_heap/src/control.rs` `Limits.soft_bytes`, the threshold `next`, its two readers, `claim_pressure`, and `Control::taken` if no reader remains; in `eml_vm` `Policy::MEMORY`, `Memory`, `Task.counted` / `.added`, `sched.mark`, `publish`, `clear_top`, `end_slice`, the classes `Pending` and `Aborting { pending }`, `flagged`, `mark_limited`, and the slot words `current`, `top`, `bytes`, `mark` with their version counter if no reader remains (TL-1 checks); `eml_cli`'s `soft_of`; `eml_rows/src/rows.rs` L922.
 - D-TL-3: kept: the monitor thread (signal relay, `wake_all` on stop bits), `max_bytes`, the depth deferral.
-- D-TL-4: gate: correctness; `bench/run.sh` rows within +0.5 %; the `eml_rt` gate for TL-3.
+- D-TL-4: gate: correctness; `bench/run.sh` rows within +0.5 %; the `eml_heap` gate for TL-3.
 
 Test changes: kind 1: `run/async/limit_memory_after_catch`, `limit_memory_caught`, `limit_memory_fails_scope`, `run-fail/async/limit_memory_uncaught`, the unit tests of the soft limit and of the monitor's pressure role (listed by TL-1). Kind 2: `limit::every_probe`'s table (what `class x yielding x row kind x beyond headroom x over real` leaves).
 
-Units: TL-1 plan and lists; TL-2 VM, `cells.rs`, `eml_cli`; TL-3 `eml_rt` `control.rs` (its gate); TL-4 docs (vm.md 「上限と割り込み」「タスクの上限」, stdlib.md 「タスクの上限」, object-model.md 「実行の制御」 and the trust list's sentence on the soft threshold); TL-5 Close (`bench/rt.sh` re-measured).
+Units: TL-1 plan and lists; TL-2 VM, `cells.rs`, `eml_cli`; TL-3 `eml_heap` `control.rs` (its gate); TL-4 docs (vm.md 「上限と割り込み」「タスクの上限」, stdlib.md 「タスクの上限」, object-model.md 「実行の制御」 and the trust list's sentence on the soft threshold); TL-5 Close (`bench/heap.sh` re-measured).
 
 ## 8. `std-par`
 
@@ -251,7 +251,7 @@ Units: TL-1 plan and lists; TL-2 VM, `cells.rs`, `eml_cli`; TL-3 `eml_rt` `contr
   pub extern concat : Array (Array a) -> <Panic> Array a                 -- std/Array.em
   pub extern concat : Array (UnboxedArray a) -> <Panic> UnboxedArray a   -- std/UnboxedArray.em
   ```
-  `Panic` because the summed length can exceed `MAX_LEN`. First version: one new reference per element, then the outer array is released; no `eml_rt` change.
+  `Panic` because the summed length can exceed `MAX_LEN`. First version: one new reference per element, then the outer array is released; no `eml_heap` change.
 - D-SP-4: `for_mut f a` = `freeze`, `mapi`, `thaw`; `for_mut_unboxed` copies once per pass.
 - D-SP-5: `try_map` evaluates every element and returns the leftmost `Err`.
 - D-SP-6: no runtime entry forks over a range.
@@ -281,8 +281,8 @@ Goal: native code has the VM's checked mode and `--stats` on the programs it acc
 - D-NC-2: operations whose representation differs in checked mode are calls in checked lowering: tokens (`into_token`, `con_at`, `reuse_in_place`, `drop_token`; the inline `token_of_box` / `box_of_token` sequences), allocation, the free on rc 1. These are the only sequences whose checked form is a different instruction sequence [V: V5 on data.rs L84-235, apply.rs L236-262].
 - D-NC-3 (switch sites): every module of `lower/` that names `mem::load_rc`, `store_rc`, `load_field`, `store_field`, `load_meta`, `load_tag`, `closure_code`, `load_box` or `is_big_int` emits the audit through one helper in `lower/audit.rs`. The list of modules is pinned by a placement test: `rc`, `data`, `apply`, `unwind` [V: V5 grep]. `mem.rs` stays the only module that knows offsets; `Ctx<Checked>` and `Ctx<Fast>` share the `Native` prefix at offset 0, so its `Ctx` offsets serve both lowerings [V: V5].
 - D-NC-4 (the table): NC-1 writes, for every lowering helper that calls a `mem::load_*` / `store_*`, the row "LIR statement or helper -> the VM's checked operations and counters -> the native checked sequence". The table also lists every direct entry call that is a heap operation (`eml_rt_decref`, `eml_rt_drop_token`, `eml_rt_free_block`, `eml_rt_release`, `eml_rt_is_last`, `eml_rt_con_at`) as "full checked operation, no audit". The units NC-5..NC-7 implement exactly that table.
-- D-NC-5 (audits in `eml_rt`, Verus): for each of the seven operations `x`, `Heap::<M>::audit_x(w)` has the `requires` of today's checked operation (`wf()`, `word_in(w)`) and `ensures r is Ok ==> x_passes(w)`; `x_body(w)` has `requires M::CHECKED ==> x_passes(w)`, `!M::CHECKED ==> x_ok(w)` and proves `wf()` kept and no error from the step (a `decref` body that frees can return its children's errors); the operation `x` is `audit_x; x_body` with today's contract unchanged. `x_passes` is the run-time-checkable part (`dup_passes`, `decref_passes`, `set_passes` exist; the field, unique, header and box predicates are new). The fast precondition `x_ok` (which contains `consistent()` and `holds(w)`, facts about the whole program) is not implied by an audit and is not claimed. `word_in(w)` stays a caller premise in both modes.
-- D-NC-6: `eml_nrt`'s `entries!` emits every entry generic over `M: Mode` and two tables (fast, checked); the descriptor row gains `class` (15.2 H-4). There is no `checked` cargo feature: a shipped app references no checked or audit symbol and the linker drops them as it drops unused rows; `native-aot`'s strip test adds "no `_checked` and no `eml_rt_audit_` symbol". Fallback if the runtime library's build time is the problem: the feature, declared by `eml_nrt` [I].
+- D-NC-5 (audits in `eml_heap`, Verus): for each of the seven operations `x`, `Heap::<M>::audit_x(w)` has the `requires` of today's checked operation (`wf()`, `word_in(w)`) and `ensures r is Ok ==> x_passes(w)`; `x_body(w)` has `requires M::CHECKED ==> x_passes(w)`, `!M::CHECKED ==> x_ok(w)` and proves `wf()` kept and no error from the step (a `decref` body that frees can return its children's errors); the operation `x` is `audit_x; x_body` with today's contract unchanged. `x_passes` is the run-time-checkable part (`dup_passes`, `decref_passes`, `set_passes` exist; the field, unique, header and box predicates are new). The fast precondition `x_ok` (which contains `consistent()` and `holds(w)`, facts about the whole program) is not implied by an audit and is not claimed. `word_in(w)` stays a caller premise in both modes.
+- D-NC-6: `eml_runtime`'s `entries!` emits every entry generic over `M: Mode` and two tables (fast, checked); the descriptor row gains `class` (15.2 H-4). There is no `checked` cargo feature: a shipped app references no checked or audit symbol and the linker drops them as it drops unused rows; `native-aot`'s strip test adds "no `_checked` and no `eml_rt_audit_` symbol". Fallback if the runtime library's build time is the problem: the feature, declared by `eml_runtime` [I].
 - D-NC-7 (`RunStats` natively): the fields `Ctx<Checked>` and `Heap` count come from them and from the audits. The three fields the VM's interpreter counts are tied to the LIR statement, as in the VM, not to an allocation or a load (the VM counts `boxes` at every box instruction, also when the result is an immediate or a constant, and `unboxes` at every unbox, also of an immediate [V: V5 r2]): checked lowering emits one count call `eml_rt_audit_count(ctx, which)` at the head of each `box` statement (`boxes`) and each `unbox` statement (`unboxes`). `unwound_frames`: the same count call inside `FnLower::cleanup`, which every non-landing exit of a function frame during an abort runs and the landing branch does not, as the VM counts one per frame popped by an abort and not the frame where it lands. Two placements are NC-1's stated decision, with these defaults: the cleanup block of `eml$apply$m` counts only when arguments remain (the VM's `ApplyRest` frame); thunk frames, which the VM does not have, do not count. NC-1 confirms each against ten `bench/` rows; a field whose native count cannot equal the VM's by construction is listed with its reason and is deleted from `RunStats` at `vm-retire` (kind 2, in that plan) instead of being approximated. `peak_stack` is bytes natively and is not compared.
 - D-NC-8: `eml run --native --debug-heap` and `--native --stats`: owner checks, leak and invariant checks at the end, `TransferLeak`, census.
 - D-NC-9 (rule for later stages): every inline memory access added to generated code is preceded by its audit in checked lowering through `lower/audit.rs`, with a twin CLIF pin showing the same instructions after the call.
@@ -290,7 +290,7 @@ Goal: native code has the VM's checked mode and `--stats` on the programs it acc
 
 Test changes: kind 3 for the `Mode`-generic entries; kind 2: the callee name of the inline decrement's cold call in the fast CLIF pins (`eml_rt_decref` -> `eml_rt_decref_slow`), otherwise byte-identical; new tests.
 
-Units: NC-1 plan, D-NC-4's table, the probes; NC-2 `eml_rt`: `audit_dup` / `audit_decref` and the bodies (gate); NC-3 `eml_rt`: the field, store, unique, header and box audits (gate); NC-4 `Mode`-generic entries, two tables, `class`, `eml_rt_decref_slow`, the checked table's two body entries, the placement test on `Step::slow()`; NC-5 `lower/audit.rs`, `lower/rc.rs`, twin pins; NC-6 `lower/data.rs` (fields, stores, boxes, tokens as calls), twin pins; NC-7 `lower/apply.rs`, `lower/unwind.rs`, the count calls for `boxes` / `unboxes` / `unwound_frames`; NC-8 end-of-run checks, census, `--debug-heap`; NC-9 `--stats`; NC-10 harness (D-NC-10); the negative tests `shared_capture`, `fresh_result`; the machine helper in `eml_test_support` is created here, and `crates/eml_vm/tests/evidence.rs` and `reuse.rs` and the hand-written LIR programs of `crates/eml_lir/tests` run through it on both engines, checked; NC-11 CI lines, docs; NC-12 Close. Spec: native.md 「検査モード」 (new), object-model.md 「検査モード」「核の操作」, testing.md 「ネイティブで流す」.
+Units: NC-1 plan, D-NC-4's table, the probes; NC-2 `eml_heap`: `audit_dup` / `audit_decref` and the bodies (gate); NC-3 `eml_heap`: the field, store, unique, header and box audits (gate); NC-4 `Mode`-generic entries, two tables, `class`, `eml_rt_decref_slow`, the checked table's two body entries, the placement test on `Step::slow()`; NC-5 `lower/audit.rs`, `lower/rc.rs`, twin pins; NC-6 `lower/data.rs` (fields, stores, boxes, tokens as calls), twin pins; NC-7 `lower/apply.rs`, `lower/unwind.rs`, the count calls for `boxes` / `unboxes` / `unwound_frames`; NC-8 end-of-run checks, census, `--debug-heap`; NC-9 `--stats`; NC-10 harness (D-NC-10); the negative tests `shared_capture`, `fresh_result`; the machine helper in `eml_test_support` is created here, and `crates/eml_vm/tests/evidence.rs` and `reuse.rs` and the hand-written LIR programs of `crates/eml_lir/tests` run through it on both engines, checked; NC-11 CI lines, docs; NC-12 Close. Spec: native.md 「検査モード」 (new), object-model.md 「検査モード」「核の操作」, testing.md 「ネイティブで流す」.
 
 ## 10. `sched-core`
 
@@ -327,33 +327,33 @@ pub(crate) struct Child { cur: Current, class: Limit, evv: Word, id: u32, serial
 `Current` is the cold state of the running item (its cell, its kind, its site). `split(ctx)` is the one derivation of `&mut Worker` from a `Ctx`'s `runtime` pointer. The `Worker` is boxed, never moved, and lives under a guard whose `Drop` does `ctx.set_runtime(null)`.
 
 ### 11.2 The loop
-The loop is `eml_sched::drive::<NativeExec<M>>` on the thread's own stack; `NativeExec::with` is `split` inside the closure and `NativeExec::enter` is the one caller of `eml_enter`. `eml_nrt` has no loop. A synchronous `main` is the first item of `drive(Until::Root)`. Job open: push `Child { serial: None, .. }`, `switch_task((), job.id)`, `limits::set(Stops)`, `argv = [g, ()]`. Job close: assert no yield; switch to the worker's own ID; pop; deliver by `Done`. Any fatal returns `Err`.
+The loop is `eml_sched::drive::<NativeExec<M>>` on the thread's own stack; `NativeExec::with` is `split` inside the closure and `NativeExec::enter` is the one caller of `eml_enter`. `eml_runtime` has no loop. A synchronous `main` is the first item of `drive(Until::Root)`. Job open: push `Child { serial: None, .. }`, `switch_task((), job.id)`, `limits::set(Stops)`, `argv = [g, ()]`. Job close: assert no yield; switch to the worker's own ID; pop; deliver by `Done`. Any fatal returns `Err`.
 
 ### 11.3 Task rows, fatal errors, panics
-- The task rows are written in `eml_nrt/src/rows/task.rs` (their final place) over `cells.rs` and
+- The task rows are written in `eml_runtime/src/rows/task.rs` (their final place) over `cells.rs` and
   ```rust
   pub struct TaskCx<'a, E: Exec> { pub core: &'a mut WorkerCore<E::P>, pub ctx: &'a mut Ctx<E::M>, pub cur: &'a mut Current, pub site: u64 }
   pub enum Aside { Fault(RunFault), Raise(cells::Raise) }     // 行が値を返す代わりにエンジンに求めること
   ```
   A body is `-> Result<ret, Aside>`. The VM's arms in `vm.rs` are read, not moved.
 - Each row's entry is a `shim` (prefix `eml_x_`): `Ok(v)` returns the value; `Err(Fault(RunFault::Extern(f)))` on a row that faults sets the fault in `ctx` and returns a placeholder; `Err(Raise(Io { .. }))` sets `Fault::Raised`; `Err(Raise(Panic(m)))` parks the panic; any other `Fault(e)` is recorded and is the fatal path. An entry names exactly its own row function; nothing on the run path reads a descriptor table; no `#[used]`.
-- Fatal errors: `eml_fatal` is called only from an entry's epilogue, after every guard the shim holds is dropped (`eml_nrt_join` calls it after `wait_join` returned). It cuts eml frames and thunks down to `NativeExec::enter`'s `eml_enter`; from there the fatal is a value: `drive` returns `Err(fatal)`, the worker's base turns it into a `RuntimeError` and retires the core; on the main worker it goes through `Pending::run` to the `Park`.
+- Fatal errors: `eml_fatal` is called only from an entry's epilogue, after every guard the shim holds is dropped (`eml_rt_join` calls it after `wait_join` returned). It cuts eml frames and thunks down to `NativeExec::enter`'s `eml_enter`; from there the fatal is a value: `drive` returns `Err(fatal)`, the worker's base turns it into a `RuntimeError` and retires the core; on the main worker it goes through `Pending::run` to the `Park`.
 - Rust panics: a panic in an entry is caught by its `shim` (`FATAL_PANICKED`); a panic in a worker's base by `on_own`; on the main worker `run_ready` wraps `drive` in `catch_unwind` and returns "a worker thread panicked" as a value. No panic unwinds through generated code or `Park` / toolkit frames.
 - `exit` under a task entry or a job: the item close sees the abort with `worker.exit == Some(n)`, does `yield_finish`, `evv_set(UNIT)`, `cells::end_with_exit`, `end_run()` when not worker 0, and returns the fatal `Stopped(Ended)`.
 
 ### 11.4 `fork_join` natively
 ```
-call eml_nrt_fork(ctx, g)                 ; shim: 2.5 fork; push Child { serial: Some(s), .. }; limits::set(Stops)
+call eml_rt_fork(ctx, g)                 ; shim: 2.5 fork; push Child { serial: Some(s), .. }; limits::set(Stops)
 l  = call eml$apply$1(ctx, f, Unit)
-g2 = call eml_nrt_left(ctx)               ; shim: assert no yield; take_own(s): Some -> switch to the child's ID, return g; None -> the nesting assert of 2.5, return Unit
+g2 = call eml_rt_left(ctx)               ; shim: assert no yield; take_own(s): Some -> switch to the child's ID, return g; None -> the nesting assert of 2.5, return Unit
 if g2 is a box: r = call eml$apply$1(ctx, g2, Unit) else r = Unit
-pair = call eml_nrt_join(ctx, l, r, tag)  ; shim: assert no yield; taken: r = wait_join(s), a stop is the fatal `Stopped`; restore the parent; fork::join; build the pair
+pair = call eml_rt_join(ctx, l, r, tag)  ; shim: assert no yield; taken: r = wait_join(s), a stop is the fatal `Stopped`; restore the parent; fork::join; build the pair
 ```
 A native function value is always an object, so the test is one compare [V: V3]. No cleanup path and no unwind point: nothing leaves the sequence but a value or the fatal path. Nothing interleaves between a fork and its join on a worker, so `children` is strict.
 
 ### 11.5 Limits
-- `eml_nrt/src/limits.rs`: `STACK_HARD_MARGIN = 1 << 20`, `LIMIT_HEADROOM_BYTES = 2 << 20`; `pub(crate) fn set(w, ctx, class)` is the one writer of `stack_limit`: `Stops` and `Task` -> `real`, `Aborting` -> `hard`. Callers: `drive`'s item open, the three `par` services, `eml_nrt_safepoint`, `eml_nrt_failed` (`set(class.aborting())`), `eml_nrt_landed` (`set(class.landed())`).
-- `eml_nrt_safepoint(ctx, function, defers) -> action`:
+- `eml_runtime/src/limits.rs`: `STACK_HARD_MARGIN = 1 << 20`, `LIMIT_HEADROOM_BYTES = 2 << 20`; `pub(crate) fn set(w, ctx, class)` is the one writer of `stack_limit`: `Stops` and `Task` -> `real`, `Aborting` -> `hard`. Callers: `drive`'s item open, the three `par` services, `eml_rt_safepoint`, `eml_rt_failed` (`set(class.aborting())`), `eml_rt_landed` (`set(class.landed())`).
+- `eml_rt_safepoint(ctx, function, defers) -> action`:
   1. `poll(0)`: a stop other than `NOTICE` -> fatal `Stopped(stop)`. `NOTICE`: if a yield is in flight leave the bit; else `take_notice(core.index)`, poll again, collect with one OS look.
   2. `SP >= stack_limit` -> `ACTION_CONTINUE`.
   3. `eml_steps::limit::hit(Probe { class, yielding, site: if defers { Defers } else { Entry }, beyond_grace: SP < hard, over_real: SP < real })`: `Stop` -> fatal `DepthLimit`; `Stay` -> `ACTION_CONTINUE`; `Raise { message }` -> `set(Aborting)`, then if `ev_find(io_effect)` finds a handler: park `Fault::Raised { kind: IO_RESOURCE_LIMIT, message }` and return `ACTION_RAISE`; if none: `set(Task)`, fatal `DepthLimit`.
@@ -363,8 +363,8 @@ A native function value is always an object, so the test is one compare [V: V3].
 - Class at creation: `main`, jobs and children `Stops`; task entries `Task`.
 
 ### 11.6 Blocking C, run orchestration, CLI
-- Blocking C: `Image.c: Slice<CRow>`, `CRow { function: *const CFunction, call: CCall, dtor: Option<Dtor> }`, built by `eml_native` at `load`; datum kind `DATUM_C` for `c:<Module.f>` holds the row's address (hence the edge `eml_nrt -> eml_cabi`). Two `shim` entries in `eml_nrt/src/c.rs`: `eml_x_c_submit(ctx, cfn, argv) -> int` (the token) and `eml_x_c_take(ctx, cfn, token, wake, argv, out) -> unit`; their bodies `submit` / `take` are in `eml_nrt/src/rows/blocking.rs`; the wait between them is the `AsyncParkIo` row. `JobSource::C(index)` is derived from the row address at run time. A blocking call runs on a pool thread's own stack.
-- Run (`eml_nrt::run::run`): (1) on the calling thread, before any thread exists: `control.begin_run()`, `Run::new`, the registry, the load-time constants and every data slot, the main worker's `Ctx`, the `Park` and its waker, the stack measurement of 11.1; (2) `threads::separate`: worker 0 behind a gate, the calling thread's two signals masked, the main worker's loop on the calling thread; (3) each worker's base makes its `Ctx` and `Worker`, runs `drive` (`Until::Root` on worker 0, `Until::Stop` on peers, `Until::Idle` under `main_loop` on the main worker), retires, asserts the `Ctx` detached; (4) on the calling thread after both joins: settle the result with the run's fatal slot, fold the heaps, end checks, census, build `Finished`; one local function holds the only `clear_end` call of `eml_nrt` and runs on both paths. `Options.masked` is deleted.
+- Blocking C: `Image.c: Slice<CRow>`, `CRow { function: *const CFunction, call: CCall, dtor: Option<Dtor> }`, built by `eml_native` at `load`; datum kind `DATUM_C` for `c:<Module.f>` holds the row's address (hence the edge `eml_runtime -> eml_cabi`). Two `shim` entries in `eml_runtime/src/c.rs`: `eml_x_c_submit(ctx, cfn, argv) -> int` (the token) and `eml_x_c_take(ctx, cfn, token, wake, argv, out) -> unit`; their bodies `submit` / `take` are in `eml_runtime/src/rows/blocking.rs`; the wait between them is the `AsyncParkIo` row. `JobSource::C(index)` is derived from the row address at run time. A blocking call runs on a pool thread's own stack.
+- Run (`eml_runtime::run::run`): (1) on the calling thread, before any thread exists: `control.begin_run()`, `Run::new`, the registry, the load-time constants and every data slot, the main worker's `Ctx`, the `Park` and its waker, the stack measurement of 11.1; (2) `threads::separate`: worker 0 behind a gate, the calling thread's two signals masked, the main worker's loop on the calling thread; (3) each worker's base makes its `Ctx` and `Worker`, runs `drive` (`Until::Root` on worker 0, `Until::Stop` on peers, `Until::Idle` under `main_loop` on the main worker), retires, asserts the `Ctx` detached; (4) on the calling thread after both joins: settle the result with the run's fatal slot, fold the heaps, end checks, census, build `Finished`; one local function holds the only `clear_end` call of `eml_runtime` and runs on both paths. `Options.masked` is deleted.
 - CLI: `--workers` / `EML_WORKERS`, `--gui` / `EML_GUI`, `--debug-heap`, `--stats` are accepted with `--native`. `Session::compile_native` loses the `unsupported` call; `eml_native::{Unsupported, Form, unsupported}` are deleted.
 - `GateHost` gets its second implementation (on the new `WorkerCore`); the trait is deleted at `vm-retire`.
 
@@ -386,7 +386,7 @@ Stays deferred (14.4). In this stage: the placement test of the three heap-store
 | JT-5 | `Image.tasks`, `Loaded`, `run.rs` at one worker, the main worker and `Park`, the root entry; the machine helper of NC-10 extended to run configurations; `run.rs`, `api.rs`, `spawns.rs` of 11.10 on both engines | 3; 1: `masked` hook tests; 2: `spawns.rs` site list; new `pinned::` | native.md 「Image」「実行の始めと終わり」「メインのworker」 |
 | JT-6 | Task rows (`rows/task.rs`), their entries; `Done::Cell` items | new `tasks::`, `tasks::fatal::`; Miri row scripts | native.md 「タスク」 |
 | JT-7 | Lowering of task rows; harness honours clock / signal / gui marks; `tasks.rs`, `chan.rs`, `roots.rs`, `memory.rs` on both engines | 2: snapshots; 1: two `unsupported::` tests | native.md 「VMとの違い」 |
-| JT-8 | `eml_nrt_fork` / `left` / `join`; `Done::Join` items | new `par::` (inline, taken, stop during the wait, record checks) | native.md 「`par`」 |
+| JT-8 | `eml_rt_fork` / `left` / `join`; `Done::Join` items | new `par::` (inline, taken, stop during the wait, record checks) | native.md 「`par`」 |
 | JT-9 | Lowering of the `par` instruction; `par.rs` on both engines | 2: snapshots, CLIF pin; 1: `unsupported::par_is_rejected` | native.md 「`par`」 |
 | JT-10 | Blocking C (`rows/blocking.rs`, `c.rs`); `Unsupported` deleted; `ffi.rs`, `ffi_abandon.rs` on both engines | 1: `unsupported.rs`; 2 | native.md 「Cの関数の呼び出し」 |
 | JT-11 | Workers 1..N-1; native taking; `workers.rs`, `seat.rs`, `signal.rs`, `io.rs`, `pinned.rs` on both engines | new `workers::`, `workers::fatal::`, `par::a_join_wait_with_a_compute_and_a_task` | native.md 「止める手順」 |
@@ -402,7 +402,7 @@ A form is accepted natively only when everything its files need at one worker is
 
 | File | Lines | Fate |
 |---|---|---|
-| `run.rs`, `api.rs`, `spawns.rs` | 422, 1,104, 134 | both engines at JT-5; moved at VR-2 (`spawns.rs`'s crate list becomes `eml_sched`, `eml_nrt`, `eml_test_support`) |
+| `run.rs`, `api.rs`, `spawns.rs` | 422, 1,104, 134 | both engines at JT-5; moved at VR-2 (`spawns.rs`'s crate list becomes `eml_sched`, `eml_runtime`, `eml_test_support`) |
 | `tasks.rs`, `chan.rs`, `roots.rs` | 724, 600, 260 | both engines at JT-7 (they run programs, so they need the lowering); moved at VR-2 |
 | `par.rs` | 973 | both engines at JT-9; placement asserts VM-only, deleted at VR-2 |
 | `ffi.rs`, `ffi_abandon.rs` | 1,171, 431 | both engines at JT-10; moved at VR-2 |
@@ -420,7 +420,7 @@ Which tests of `api.rs`, `run.rs`, `machine.rs` name VM-only surface is [I]; JT-
 
 ### 12.1 `jit-repl`
 - D-JR-1: the REPL's machine lives on a session thread; code is appended by name under "same name, same code"; session roots and the debug-build comparison of appended code are kept.
-- D-JR-2: recovery after a fatal error is `eml_sched::recover`; the reset also empties `children` and the worker's `open`. `c_links` and `renumbered` are written in `eml_nrt/src/rows/blocking.rs`.
+- D-JR-2: recovery after a fatal error is `eml_sched::recover`; the reset also empties `children` and the worker's `open`. `c_links` and `renumbered` are written in `eml_runtime/src/rows/blocking.rs`.
 - D-JR-3: an `Async` input runs as the root task of its run; one worker, merged seat.
 - D-JR-4: `eml repl --debug-heap` runs checked native code.
 - D-JR-5: at Close `eml run` and `eml repl` use native code; `--vm` selects the VM until `vm-retire`; `--native` is accepted and ignored until then.
@@ -429,23 +429,23 @@ Which tests of `api.rs`, `run.rs`, `machine.rs` name VM-only surface is [I]; JT-
 Units (8): plan; session thread and `NativeMachine::extend`; session roots; recovery; `run_shown` and the root entry for inputs; checked REPL; transcripts and `machine.rs` on both engines; Close with the default switch.
 
 ### 12.2 `vm-retire`
-Goal: delete `eml_vm`; merge `eml_rows` into `eml_nrt`; one engine in every document.
+Goal: delete `eml_vm`; merge `eml_rows` into `eml_runtime`; one engine in every document.
 - D-VR-1: precondition, run at VR-1 and recorded in the plan; if one item fails the stage does not start: (a) every UI file, seed and worker count passes checked native and fast native, the files of 11.7 listed with their native expectations; (b) every checked-mode negative test fires natively with the VM's error class; (c) the transcripts pass natively; (d) the Miri suite through `Script` names every row section and every `drive` path; (e) ASan and TSan lines are green on native tests; (f) the four CI targets pass; (g) the fast-mode census passes on every `run` file at 1, 2 and 8 workers; (h) every CLIF pin of an inline sequence has its checked twin; (i) the hand-written LIR programs of `crates/eml_lir/tests` and `crates/eml_vm/tests/miri.rs` run natively checked; (j) every test switched in `jit-tasks` and `jit-repl` passes on `NativeMachine`.
 - D-VR-2: tests: 11.10's table. `bench.rs`'s snapshots are re-pinned on checked native runs (kind 2: the fields of D-NC-7 expected unchanged; `peak_stack` in bytes; any field D-NC-7 listed for deletion goes).
 - D-VR-3: `ui::run` runs each file checked native then fast native (a native run of a small file takes 10-20 ms in the dev build [V: V5]); `ui::*_native`, parity, `native: skip`, `Engine`, `--native`, `--vm` go. Seed runs: `async/` only (two `par` children never interleave at one worker under any policy, so `par/` seed runs equal the `Sequential` run).
 - D-VR-4 (depth): `max_depth` (words) is replaced by `Options.stack` (bytes); every `-- max-depth:` mark becomes `-- stack:` (8 files carry one mark each at 4a2954c1 [V: `grep -rln 'max-depth' tests crates/eml_cli/tests/repl`]; an earlier count of 29 was wrong). A test may depend on the class of a depth error, never on the depth reached.
-- D-VR-5: `Finished` loses `preemptions`, `placed`, `placed_jobs`; `rows::call`, `SHARED`, `GateHost`, `eml_sched`'s feature `testing` and `cells.rs`'s `#[cfg(test)]` helpers behind it are deleted; `extern_rows!` and `entries!` become one list `rows!` (a line gives the row's body, its ABI form and its `class`); `eml_nrt/src/constants.rs` and the moved `rows/values.rs` are merged.
-- D-VR-5a: VR-5 moves the `eml_rows` paths of `surface.rs`'s `SAFE` by 13.3's file map; VR-6 makes every `pub` item of `cells.rs` that no crate but `eml_sched` names `pub(crate)` (architecture.md 「公開の面と`unsafe`」 step 3), checked by `grep -rn '<name>' crates/eml_nrt/src` being non-empty for each remaining `pub` item; `test_ctx` and `stream_on` go with the `testing` feature.
-- D-VR-6: docs: vm.md's scheduler, limits, I/O and run sections are merged into docs/spec/scheduler.md; its instruction and frame sections are deleted; native.md loses 「VMとの違い」; multicore.md, architecture.md, testing.md, CLAUDE.md, crates/eml_rt/CLAUDE.md, benchmarks.md (`bench/run.sh` on native code) follow.
+- D-VR-5: `Finished` loses `preemptions`, `placed`, `placed_jobs`; `rows::call`, `SHARED`, `GateHost`, `eml_sched`'s feature `testing` and `cells.rs`'s `#[cfg(test)]` helpers behind it are deleted; `extern_rows!` and `entries!` become one list `rows!` (a line gives the row's body, its ABI form and its `class`); `eml_runtime/src/constants.rs` and the moved `rows/values.rs` are merged.
+- D-VR-5a: VR-5 moves the `eml_rows` paths of `surface.rs`'s `SAFE` by 13.3's file map; VR-6 makes every `pub` item of `cells.rs` that no crate but `eml_sched` names `pub(crate)` (architecture.md 「公開の面と`unsafe`」 step 3), checked by `grep -rn '<name>' crates/eml_runtime/src` being non-empty for each remaining `pub` item; `test_ctx` and `stream_on` go with the `testing` feature.
+- D-VR-6: docs: vm.md's scheduler, limits, I/O and run sections are merged into docs/spec/scheduler.md; its instruction and frame sections are deleted; native.md loses 「VMとの違い」; multicore.md, architecture.md, testing.md, CLAUDE.md, crates/eml_heap/CLAUDE.md, benchmarks.md (`bench/run.sh` on native code) follow.
 - Stated losses: a second implementation; whole-run Miri (15 small runs); a deterministic word-count depth; an engine on a host that forbids executable memory (`native-aot` is the answer); targets without a Cranelift backend.
 
-Units: VR-1 plan and precondition run; VR-2 test moves and deletions; VR-3 harness, CLI, depth marks; VR-4 delete `eml_vm`, its CI lines (the `counters::` Miri and TSan lines now name only `eml_sched`); VR-5 move `eml_rows` into `eml_nrt` by 13.3's map, `nix/crate-graph.sh` tables; VR-6 `rows!`, the deletions of D-VR-5; VR-7 docs/spec (scheduler.md, vm.md deleted); VR-8 bench tables; VR-9 Close.
+Units: VR-1 plan and precondition run; VR-2 test moves and deletions; VR-3 harness, CLI, depth marks; VR-4 delete `eml_vm`, its CI lines (the `counters::` Miri and TSan lines now name only `eml_sched`); VR-5 move `eml_rows` into `eml_runtime` by 13.3's map, `nix/crate-graph.sh` tables; VR-6 `rows!`, the deletions of D-VR-5; VR-7 docs/spec (scheduler.md, vm.md deleted); VR-8 bench tables; VR-9 Close.
 
 ### 12.3 `sched-proofs`
 Section 14, P-4b. Units: 1 plan and the invariant on paper; 2 the model over `idle::step`, `verdict::step` and the publish steps; 3 the inductive proof; 4 Close (roadmap item 「協調的な配置のVerusの証明」's wake-up half closed).
 
 ### 12.4 `native-aot`, `native-inline`
-The roadmap items, with: the runtime library is built from `eml_nrt` (features `tls`, `gui`); the strip test of D-NC-6; the symbol rule of 15.2 H-5; `native-inline` follows D-NC-9.
+The roadmap items, with: the runtime library is built from `eml_runtime` (features `tls`, `gui`); the strip test of D-NC-6; the symbol rule of 15.2 H-5; `native-inline` follows D-NC-9.
 
 ## 13. Crate structure
 
@@ -458,36 +458,36 @@ eml_cli ─────────────┬──────────
    types, core_ir)   │    │                    │     │
         │            │  eml_lir                │     │
  ─ ─ ─ ─┼─ ─ ─ ─ ─ ─ ┼ ─ ─ tools above, runtime closure below ─ ─
-        │            eml_nrt ──(tls)── eml_tls │     │
+        │            eml_runtime ──(tls)── eml_tls │     │
         │            │  │ │ └─(gui)── eml_gui  │     │
         │            │  │ └────────── eml_cabi ┘     │
         │            │  eml_sched ── eml_io ─────────┘
         │            │  │   └── eml_steps
-        └──────────  eml_rt          eml_extern  (used by both strata)
+        └──────────  eml_heap          eml_extern  (used by both strata)
 ```
 
 | Crate | Stratum | Holds | Edges (workspace) |
 |---|---|---|---|
 | `eml_extern` | runtime | the built-in table, user C function descriptions; no `unsafe` | - |
-| `eml_rt` | runtime | object model, `Ctx`, `Control`, the driver and Host traits; Verus | - |
+| `eml_heap` | runtime | object model, `Ctx`, `Control`, the driver and Host traits; Verus | - |
 | `eml_steps` | runtime | the scheduler's decision kernels; Verus; no `unsafe`, no trust item | - |
-| `eml_io` | runtime | drivers, real hosts | `eml_rt`; `eml_tls` under `tls` |
+| `eml_io` | runtime | drivers, real hosts | `eml_heap`; `eml_tls` under `tls` |
 | `eml_tls`, `eml_gui` | runtime, behind features | as today | - |
 | `eml_cabi` | runtime | C code pointers (`Bridge`, `Dtor`, `CCall`, `Linked`) | `eml_extern` |
-| `eml_sched` | runtime | cells, `Run` / `Slot` / `WorkerCore`, `drive`, `fork`, I/O, clock, signals, limits, monitor, pool, main loop, counters, run interface types, `Exec`, `Script` | `eml_io`, `eml_rt`, `eml_steps` |
-| `eml_nrt` | runtime | `rows/` (one list `rows!`: bodies, entries fast and checked, descriptors; `task`, `blocking`, `handle`, `tls`, `gui`, `values`), the stubs, `Image`, `Worker`, `NativeExec`, the run driver, census | `eml_cabi`, `eml_extern`, `eml_rt`, `eml_sched`; `eml_tls`, `eml_gui` under features |
+| `eml_sched` | runtime | cells, `Run` / `Slot` / `WorkerCore`, `drive`, `fork`, I/O, clock, signals, limits, monitor, pool, main loop, counters, run interface types, `Exec`, `Script` | `eml_io`, `eml_heap`, `eml_steps` |
+| `eml_runtime` | runtime | `rows/` (one list `rows!`: bodies, entries fast and checked, descriptors; `task`, `blocking`, `handle`, `tls`, `gui`, `values`), the stubs, `Image`, `Worker`, `NativeExec`, the run driver, census | `eml_cabi`, `eml_extern`, `eml_heap`, `eml_sched`; `eml_tls`, `eml_gui` under features |
 | `eml_clink` | tool | C linker, bridges, libloading | `eml_cabi`, `eml_extern` |
 | `eml_lir`, `eml_core_ir`, front end, `eml_diagnostics` | tool | as today | as today |
-| `eml_native` | tool | code generator, JIT host | `eml_cabi`, `eml_clink`, `eml_extern`, `eml_lir`, `eml_nrt`, `eml_rt` |
-| `eml_cli` | artifact | as today, one engine | gains `eml_nrt` (it forwards `tls` / `gui` / `gui-native` to it); loses `eml_vm`, `eml_rows` |
+| `eml_native` | tool | code generator, JIT host | `eml_cabi`, `eml_clink`, `eml_extern`, `eml_lir`, `eml_runtime`, `eml_heap` |
+| `eml_cli` | artifact | as today, one engine | gains `eml_runtime` (it forwards `tls` / `gui` / `gui-native` to it); loses `eml_vm`, `eml_rows` |
 | `eml_test_support` | dev | `Session` wrapper, `RecordingHost`, fixtures, the machine helper | - |
 
 Decisions and reasons:
 - **`eml_vm` deleted.** JIT-only.
-- **`eml_rows` merged into `eml_nrt`.** Its reason to exist was two consumers. With one, a row's body and its entry are one line of one list, and `rows::call`, `SHARED` and the test tying two lists together go.
-- **`eml_cabi` stays.** Merging it would remove one 73-line leaf and add a tool edge (`eml_clink -> eml_nrt`) onto the whole runtime closure and its features for `Linked`, which only tools consume.
+- **`eml_rows` merged into `eml_runtime`.** Its reason to exist was two consumers. With one, a row's body and its entry are one line of one list, and `rows::call`, `SHARED` and the test tying two lists together go.
+- **`eml_cabi` stays.** Merging it would remove one 73-line leaf and add a tool edge (`eml_clink -> eml_runtime`) onto the whole runtime closure and its features for `Linked`, which only tools consume.
 - **`eml_sched` stays a crate.** Three properties are cargo-enforced by it and would be grep rules in a merged crate: (1) it cannot name `eml_fatal`, `eml_enter` or any entry, so no scheduler frame is under the fatal longjmp; (2) it has no `Extern`, no `extern "C"` and no asm, so Miri and both sanitizers run all of it (`grep 'extern "C"\|eml_fatal' crates/eml_sched/src` is empty today [V: V5]); (3) the `tls` / `gui` features never reach it.
-- **`eml_steps` is new and separate from `eml_rt`.** A crate fully inside `verus!` follows `eml_rt`'s precedent; `eml_rt`'s gate (Miri budget, `bench/rt-gate.sh`) is about the heap and should not run for scheduler kernels.
+- **`eml_steps` is new and separate from `eml_heap`.** A crate fully inside `verus!` follows `eml_heap`'s precedent; `eml_heap`'s gate (Miri budget, `bench/heap-gate.sh`) is about the heap and should not run for scheduler kernels.
 - **`eml_clink`, `eml_io` stay.** `eml_clink`'s reason (own Cranelift flags and libloading outside the code generator's placement rules) does not depend on the VM; `eml_io` has per-OS backends with their own sanitizer lines and a tool-only feature.
 - Rejected: one runtime crate; `eml_sched` + `eml_rows` merged (rows need `eml_extern`, `tls`, `gui`, which `eml_sched` must not reach).
 - Dead-stripping does not depend on crate boundaries: it needs no `#[used]`, no descriptor table on the run path and no dispatch over `Extern`, which stay rules with their grep [V: V5].
@@ -496,7 +496,7 @@ Decisions and reasons:
 
 | Crate | Features |
 |---|---|
-| `eml_nrt` | `tls`, `gui`, `gui-native` (it has the cfgs) |
+| `eml_runtime` | `tls`, `gui`, `gui-native` (it has the cfgs) |
 | `eml_io` | `tls` (tool-only terminator) |
 | `eml_gui` | `native` |
 | `eml_cli` | `types` < `core` < `run`; `tls`, `gui` (default), `gui-native`; the only crate that forwards |
@@ -508,15 +508,15 @@ Decisions and reasons:
 | Stage | Crate change | `nix/crate-graph.sh` |
 |---|---|---|
 | `sched-core` | new `eml_steps`; edge `eml_sched -> eml_steps`; new files in `eml_sched` | EDGES; `expect_tree`: `eml_steps` reaches no workspace crate; the `eml_sched` check keeps its list |
-| `jit-tasks` | `eml_nrt/src/rows/task.rs`, `rows/blocking.rs` born in place (`eml_nrt/src/rows.rs` is the module root); edge `eml_nrt -> eml_cabi` | EDGES |
-| `vm-retire` | `eml_vm` deleted; the map below; features move to `eml_nrt`; `eml_sched`'s `testing` deleted; edge `eml_cli -> eml_nrt` | EDGES, FEATURES, REEXPORTS rewritten; closure checks use `eml_nrt/tls`, `eml_nrt/gui-native`; the three `eml_vm` checks deleted; new: `grep -rn 'eml_fatal\|extern "C"' crates/eml_sched/src` empty |
+| `jit-tasks` | `eml_runtime/src/rows/task.rs`, `rows/blocking.rs` born in place (`eml_runtime/src/rows.rs` is the module root); edge `eml_runtime -> eml_cabi` | EDGES |
+| `vm-retire` | `eml_vm` deleted; the map below; features move to `eml_runtime`; `eml_sched`'s `testing` deleted; edge `eml_cli -> eml_runtime` | EDGES, FEATURES, REEXPORTS rewritten; closure checks use `eml_runtime/tls`, `eml_runtime/gui-native`; the three `eml_vm` checks deleted; new: `grep -rn 'eml_fatal\|extern "C"' crates/eml_sched/src` empty |
 
 The `vm-retire` file map (no target exists before the move):
 
-| From `crates/eml_rows/src/` | To `crates/eml_nrt/src/` |
+| From `crates/eml_rows/src/` | To `crates/eml_runtime/src/` |
 |---|---|
 | `rows.rs` | `rows/list.rs` |
-| `constants.rs` | `rows/values.rs` (merged with `eml_nrt/src/constants.rs` in VR-6) |
+| `constants.rs` | `rows/values.rs` (merged with `eml_runtime/src/constants.rs` in VR-6) |
 | `ffi.rs` | `rows/handle.rs` |
 | `tls.rs` | `rows/tls.rs` |
 | `gui.rs` | `rows/gui.rs` |
@@ -526,12 +526,12 @@ Never moved: the VM's `workers.rs`, `sched.rs`, `monitor.rs`, `jobs.rs`, `counte
 
 ### 13.4 Rules restated for CLAUDE.md and architecture.md (at `vm-retire`)
 
-- Three strata: the runtime closure (`eml_rt`, `eml_steps`, `eml_extern`, `eml_io`, `eml_cabi`, `eml_sched`, `eml_nrt`, plus `eml_tls` and `eml_gui` behind features); the tools (the front end, `eml_lir`, `eml_core_ir`, `eml_native`, `eml_clink`); the artifact (`eml_cli`). No edge from the runtime closure to a tool.
-- `eml_sched` names no `Extern`, entry, stub or `extern "C"`; `eml_fatal(` appears only in `eml_nrt`'s entry macro arms and `enter.rs`.
-- Re-exports: a crate re-exports from another workspace crate only types of its own public signatures; `eml_nrt`'s `__rt` stays the one exception.
+- Three strata: the runtime closure (`eml_heap`, `eml_steps`, `eml_extern`, `eml_io`, `eml_cabi`, `eml_sched`, `eml_runtime`, plus `eml_tls` and `eml_gui` behind features); the tools (the front end, `eml_lir`, `eml_core_ir`, `eml_native`, `eml_clink`); the artifact (`eml_cli`). No edge from the runtime closure to a tool.
+- `eml_sched` names no `Extern`, entry, stub or `extern "C"`; `eml_fatal(` appears only in `eml_runtime`'s entry macro arms and `enter.rs`.
+- Re-exports: a crate re-exports from another workspace crate only types of its own public signatures; `eml_runtime`'s `__rt` stays the one exception.
 - Features: 13.2; only `eml_cli` forwards.
-- `#[cfg(test)]` code in the `src/` of `eml_sched`, `eml_nrt`, `eml_io`, `eml_steps` names no tool crate and not `eml_test_support`.
-- Dead-strip: nothing on `eml_nrt`'s run path reads a descriptor table; no `#[used]`; no dispatch over `Extern` (`grep -rn '#\[used\]' crates/eml_nrt/src` empty; `rows::call` does not exist).
+- `#[cfg(test)]` code in the `src/` of `eml_sched`, `eml_runtime`, `eml_io`, `eml_steps` names no tool crate and not `eml_test_support`.
+- Dead-strip: nothing on `eml_runtime`'s run path reads a descriptor table; no `#[used]`; no dispatch over `Extern` (`grep -rn '#\[used\]' crates/eml_runtime/src` empty; `rows::call` does not exist).
 - Public surface: architecture.md 「公開の面と`unsafe`」: a safe function of any crate but `eml_test_support` reaches no undefined behaviour; a function is safe, carried by a type with establishing constructors, `pub(crate)`, or `unsafe fn` with `# Safety`, in that order; `crates/eml_cli/tests/surface.rs` pins the safe `pub fn` and `pub` fields that name runtime memory (trait methods are read by hand at the D-ET-2 re-checks).
 - `eml_steps`: all code inside `verus!`; `cargo verus verify -p eml_steps`, verusfmt, tests, clippy; `src/trust.rs` pins "no `external_body`, no `assume_specification`, no `unsafe`". No bench gate of its own.
 - The crate table, the Commands block (no `--vm`, no `eml_vm` lines, the `eml_steps` Verus line, the explorer line) and the Testing bullets (UI files run checked native then fast native; no `native: skip`) are rewritten in the commit that deletes the crate.
@@ -547,7 +547,7 @@ Never moved: the VM's `workers.rs`, `sched.rs`, `monitor.rs`, `jobs.rs`, `counte
 | P-3 | `limit::hit(Probe) -> Hit`: total; class `Stops` over `real` stops; no unwinding action while yielding or `Aborting`; a `Defers` site never gets a raise | Verus, finite case analysis; the test keeps three example rows chosen from the VM's table, so a drift between the two copies shows | `eml_steps` | SC-3 | ~150 lines |
 | P-4a | The wake-up protocol and the verdict, bounded: the three assertions of D-SC-7 | exhaustive explorer in Rust over the shipped `idle::step`, `verdict::step` and publish steps | `eml_steps/tests` | SC-3 | ~400 lines |
 | P-4b | The same for every N and any number of publishes | Verus: a spec state machine whose `next` is the specs of `idle::step`, `verdict::step`, `Sleepers` and `Open`; an inductive invariant; `init ==> inv`, `inv && next ==> inv'`, `inv ==> safe`. The Close states which of the three assertions the invariant covers | `eml_steps/src/proto.rs` | `sched-proofs` | 4 units; if the invariant is not found within the stage, P-4a stays the standing check and the item returns to the roadmap |
-| P-5 | For each of the seven audited operations: `audit_x` returns `Ok` implies `x_passes`; `x_body` under `x_passes` (checked) or `x_ok` (fast) keeps `wf()` and returns no error from the step; `x = audit_x; x_body` keeps today's contract | Verus `ensures` (D-NC-5) | `eml_rt` | `native-checked` NC-2, NC-3 | 2 units with the `eml_rt` gate |
+| P-5 | For each of the seven audited operations: `audit_x` returns `Ok` implies `x_passes`; `x_body` under `x_passes` (checked) or `x_ok` (fast) keeps `wf()` and returns no error from the step; `x = audit_x; x_body` keeps today's contract | Verus `ensures` (D-NC-5) | `eml_heap` | `native-checked` NC-2, NC-3 | 2 units with the `eml_heap` gate |
 | P-6 | `Sleepers` (the listed set): no duplicates; `enlist` / `delist` / `pop` are set operations | Verus | `eml_steps` | SC-3 | ~80 lines |
 
 By types, not proofs: a job is consumed at most once (`Job` is not `Clone`; `Open` returns it by value), exactly once at a successful end (D-SC-8); every word that crosses at a fork is marked (`Marked`); the ready queue is owner-only.
@@ -558,26 +558,26 @@ How the proofs are tied to the code (the `dup_step` pattern of object-model.md �
 
 | Proof | From | To | Stage |
 |---|---|---|---|
-| fork evidence (`alloc_fork_table`, `alloc_fork_tail`, `fork_ev`, `fork_of`) | `eml_rt` | deleted | `par-total` PT-7 |
-| the soft threshold's glue (`claim_pressure`, `next`) | `eml_rt` `control.rs` | deleted; the trust list's sentence shortened | `task-limits` TL-3 |
+| fork evidence (`alloc_fork_table`, `alloc_fork_tail`, `fork_ev`, `fork_of`) | `eml_heap` | deleted | `par-total` PT-7 |
+| the soft threshold's glue (`claim_pressure`, `next`) | `eml_heap` `control.rs` | deleted; the trust list's sentence shortened | `task-limits` TL-3 |
 | the limit decision | `eml_vm/src/vm.rs` `limit_hit`, a table test | `eml_steps::limit::hit`, proved; the VM keeps its copy until deleted | `sched-core` |
-| the checks of checked `dup`, `decref`, field, store, uniqueness, header, box | inside the checked operations of `eml_rt` | factored into `audit_x` with P-5 | `native-checked` |
+| the checks of checked `dup`, `decref`, field, store, uniqueness, header, box | inside the checked operations of `eml_heap` | factored into `audit_x` with P-5 | `native-checked` |
 | the wake-up argument | a Python model outside the tree | P-4a, then P-4b | `sched-core`, `sched-proofs` |
 
 ### 14.3 Trust after `vm-retire`
 
 | Layer | Checked by | Trusted |
 |---|---|---|
-| `eml_rt` | Verus; Miri `trusted::`; TSan | T0..T18 unchanged, with T18's `jmp` written by the stub only and the soft-threshold glue gone |
+| `eml_heap` | Verus; Miri `trusted::`; TSan | T0..T18 unchanged, with T18's `jmp` written by the stub only and the soft-threshold glue gone |
 | `eml_steps` | Verus | T9 only (the tools) |
 | `eml_sched` shell | hook tests through `Policy::at`; TSan; Miri (both borrow models) through `Script`; every-build end checks | ST-1: each `Effect` and each `Step` is performed as one atomic operation or one lock section, and the facts fed back are read in that section. ST-2: the model assumes sequential consistency; `sleepers` and `searching` are `SeqCst`; `running` is written under slot locks (`AcqRel`) and read `Acquire`; a scan reads a list only under that slot's lock; `listed` is read without the lock only by the verdict, after `running`. ST-3: `std::sync::Mutex` / `Condvar` and thread park. Written in scheduler.md 「信頼の一覧」 |
-| `eml_nrt` rows and entries | Miri through `Script`; ASan; UI tests checked and fast | the `shim` rule (no borrow or guard across `eml_fatal`); the three asm stubs |
+| `eml_runtime` rows and entries | Miri through `Script`; ASan; UI tests checked and fast | the `shim` rule (no borrow or guard across `eml_fatal`); the three asm stubs |
 | generated code | checked lowering: an audit before every inline access whose pass implies the body's safety premise `x_passes` (P-5), twin CLIF pins, the census in fast mode | Cranelift; the lowering's use of offsets (`mem.rs`); `word_in(w)` for every word it passes; `Trusted`'s premises (engine-trust P1), from which the fast preconditions `x_ok` follow |
 | C functions | - | the program's `extern "C"` declarations |
 
 ### 14.4 `rt-concurrent-proofs`: still deferred
 
-A concurrent proof is a rewrite of `eml_rt`'s sequential model, and a lending token for other heaps' objects moves the trust into ghost form without reducing it; one engine does not change that. What this design adds narrows what T0 carries: the isolation invariant is written; the crossings of a fork are `Marked`; generated code keeps three heap-store sites with dominance pins in both lowerings; native `par/` runs checked at N = 2 and 8 from `jit-tasks`' first `par` commit and repeatedly at N = 8. Evidence wording: TSan sees the shared Rust code, not generated code. Review condition: generated code gets a fourth heap-store site or an inline shared-count or cross-worker operation; or TSan / Miri finds a T0 / T14 error; or a native run at N >= 2 fails the census or the checked run without a logic cause; or stealing of frameless tasks is scheduled. The roadmap item 「協調的な配置のVerusの証明」 is split: its wake-up half is `sched-proofs`; its placement half ("the owner is decided once at `start`") stays with `rt-concurrent-proofs`.
+A concurrent proof is a rewrite of `eml_heap`'s sequential model, and a lending token for other heaps' objects moves the trust into ghost form without reducing it; one engine does not change that. What this design adds narrows what T0 carries: the isolation invariant is written; the crossings of a fork are `Marked`; generated code keeps three heap-store sites with dominance pins in both lowerings; native `par/` runs checked at N = 2 and 8 from `jit-tasks`' first `par` commit and repeatedly at N = 8. Evidence wording: TSan sees the shared Rust code, not generated code. Review condition: generated code gets a fourth heap-store site or an inline shared-count or cross-worker operation; or TSan / Miri finds a T0 / T14 error; or a native run at N >= 2 fails the census or the checked run without a logic cause; or stealing of frameless tasks is scheduled. The roadmap item 「協調的な配置のVerusの証明」 is split: its wake-up half is `sched-proofs`; its placement half ("the owner is decided once at `start`") stays with `rt-concurrent-proofs`.
 
 Not proposed: a VerusSync refinement proof of the scheduler's shell; the Kind-solver proof of docs/future/verification.md (unchanged; `eml_steps` is the precedent for its leaf crate).
 
@@ -613,8 +613,8 @@ Not laid now, and nothing is redone later: the frame-pointer build flag for the 
 | tracing | a `Policy` that records `Point`s with a timestamp to a ring per worker | H-6 | 2 units | later item; condition: a scheduling problem that counters and the profiler cannot explain |
 | REPL meta commands | `:load`, `:reload`, `:type` are `Session` queries and need nothing from the runtime; `:stats <input>` is available in a `--debug-heap` session | `jit-repl` | 1 unit | later item |
 | top-level values with `Panic` | evaluated once at load, before any thread (step 1 of `run`, where load-time constants are built), natively; a `Panic` there is a run error naming the value. There is no interpreter to evaluate at compile time, so "a compile error for a body that panics" is given by the tool running the initialisers natively under `eml check --eval`, or not at all. Constant folding of pure externs in Core IR stays its own roadmap item | step 1 of `run` | roadmap | unchanged item, restated |
-| symbol naming | unchanged: `f:<name>`, `c<k>:<name>`, `v:<name>`, `s:` / `i:` / `x:` data, `e:` / `m:` effects, `c:` C rows, `eml$apply$<m>`, `eml$pap$<m>$<r>`, entries `eml_rt_*`, `eml_x_*`, `eml_nrt_*`, C `eml_c$` / `eml_cd$`. The merge renames no symbol | - | - | - |
-| Rust-side generation | three lists become two: `eml_extern`'s `table!` (types and effects, for the front end) and `eml_nrt`'s `rows!` (body, ABI form, fast and checked entry, descriptor with `class`), tied by the existing const check | - | in `vm-retire` VR-6 | planned |
+| symbol naming | unchanged: `f:<name>`, `c<k>:<name>`, `v:<name>`, `s:` / `i:` / `x:` data, `e:` / `m:` effects, `c:` C rows, `eml$apply$<m>`, `eml$pap$<m>$<r>`, entries `eml_rt_*`, `eml_x_*`, C `eml_c$` / `eml_cd$`. The merge renames no symbol | - | - | - |
+| Rust-side generation | three lists become two: `eml_extern`'s `table!` (types and effects, for the front end) and `eml_runtime`'s `rows!` (body, ABI form, fast and checked entry, descriptor with `class`), tied by the existing const check | - | in `vm-retire` VR-6 | planned |
 
 Dropped, with reasons:
 - Debugging JIT code through the GDB / LLDB JIT interface: it needs an in-memory object file per load; the checked mode, the REPL and backtraces cover the use.
@@ -691,16 +691,16 @@ Forgone: a lock-free claim; help-on-join; moving unique chunks in `concat`; in-p
 | G-7 | MUST: checked native and the checked VM agree on error classes and on every `RunStats` field but `peak_stack` at one worker, and on the schedule-free fields at every worker count and seed | native-checked to vm-retire | the harness (D-NC-10, JT-13) |
 | G-8 | MUST: `eml_steps` is wholly inside `verus!` with no `unsafe`, `external_body` or `assume_specification`; the scheduler takes the decisions of P-1..P-3, the idle protocol and the verdict from it | sched-core on | `cargo verus verify -p eml_steps`; `trust.rs`; placement tests: `Open`'s operations, `plan::next`, `idle::step`, `verdict::step`, `limit::hit` each have one caller module in `eml_sched` |
 | G-9 | MUST: an unstarted job exists only in an `Open`; MUST NOT: placement of a child by inbox or a field `Run.in_flight` in `eml_sched`'s new files (`Registry::in_flight(k)`, the count of operations in a driver, is not this) | sched-core on | grep over `crates/eml_sched/src/{run,job,fork,drive}.rs` |
-| G-10 | MUST, until help-on-join is designed: `Exec::enter` is called only by `drive`; MUST NOT: asm other than the entry stubs, a stack switch, thread-locals in `eml_nrt` / `eml_native` | jit-tasks on | placement tests; `grep -rn 'strand\|Stacks\|CreateFiber' crates` empty |
-| G-11 | MUST: one worker loop, `eml_sched::drive`; MUST NOT: a loop over ready items in `eml_nrt` | sched-core on | `grep -rn 'fn drive' crates/eml_sched crates/eml_nrt` has one hit |
+| G-10 | MUST, until help-on-join is designed: `Exec::enter` is called only by `drive`; MUST NOT: asm other than the entry stubs, a stack switch, thread-locals in `eml_runtime` / `eml_native` | jit-tasks on | placement tests; `grep -rn 'strand\|Stacks\|CreateFiber' crates` empty |
+| G-11 | MUST: one worker loop, `eml_sched::drive`; MUST NOT: a loop over ready items in `eml_runtime` | sched-core on | `grep -rn 'fn drive' crates/eml_sched crates/eml_runtime` has one hit |
 | G-12 | MUST NOT: a `sched-core` commit change a file under `crates/eml_vm` other than the adapter SC-1 lists, a UI output or a snapshot | sched-core | `git diff --stat` |
 | G-13 | MUST: generated `par` code is the sequence of 11.4 with no unwind point | jit-tasks | CLIF pin |
 | G-14 | MUST: 「VMとの違い」 lists exactly the two items of 11.7; every `native: skip` names item 1; outputs are compared on every file but those with `-- workers: skip` | jit-tasks to vm-retire | read; a harness check on the mark's text |
 | G-15 | MUST: the `Park` is entered only from the main worker's idle loop; a fatal or a panic crosses toolkit frames only as a value | jit-tasks | `pinned::` |
 | G-16 | MUST: `stack_limit` has one writer; the safepoint's hot path is unchanged | jit-tasks | grep; CLIF pin |
-| G-17 | MUST: the end of a native run runs on the calling thread after both joins; one `clear_end` call site in `eml_nrt` | jit-tasks | grep; `pinned::` |
+| G-17 | MUST: the end of a native run runs on the calling thread after both joins; one `clear_end` call site in `eml_runtime` | jit-tasks | grep; `pinned::` |
 | G-18 | MUST: every commit passes `cargo nextest run`; a form is accepted natively only when everything its files need at one worker is in place; a test that reaches `eml_fatal` is in a module named `fatal` | all | unit order; sanitizer jobs |
-| G-19 | MUST: nothing on `eml_nrt`'s run path reads a descriptor table; no `#[used]`; no dispatch over `Extern` | jit-tasks on | grep |
+| G-19 | MUST: nothing on `eml_runtime`'s run path reads a descriptor table; no `#[used]`; no dispatch over `Extern` | jit-tasks on | grep |
 | G-20 | MUST: `eml_vm` is deleted only after D-VR-1's run is recorded in the plan; every file of `crates/eml_vm/tests` has the fate of 11.10 or a listed change of it | vm-retire | the plan |
 | G-21 | MUST: the end-state crate graph is 13.1; `eml_sched` names no entry, stub or `extern "C"` | vm-retire on | `nix/crate-graph.sh --check` with the tables and greps of 13.3 |
 | G-22 | MUST: the hooks H-1..H-4 and H-6 exist with their tests | their stages | `the_frame_chain_reaches_eml_enter`; a test that reads `Slot.current` and `Slot.stack` from another thread; a test over the descriptor rows' `class` |
@@ -720,7 +720,7 @@ Forgone: a lock-free claim; help-on-join; moving unique chunks in `concat`; in-p
 | `Seeded` | Shared policy code; natively from `jit-tasks`; the VM's keeps preempting until deleted. It gives no reproducible cross-worker interleaving; the hook tests and TSan carry the protocol |
 | The parity harness | From `jit-tasks` to `vm-retire`; from `native-checked` it also compares checked runs |
 | `eml_test_support` | Gains the machine helper (NC-10, extended at JT-5), loses `Engine` (`vm-retire`); `Script` is in `eml_sched`, so `eml_sched`'s Miri run does not build the compiler |
-| Gates | `eml_rt` units: its own gate. VM stages: `bench/run.sh` +0.5 %. Native: `bench/native.sh` is a record until `vm-retire`, then `bench/run.sh` runs native code and its gate applies |
+| Gates | `eml_heap` units: its own gate. VM stages: `bench/run.sh` +0.5 %. Native: `bench/native.sh` is a record until `vm-retire`, then `bench/run.sh` runs native code and its gate applies |
 
 ## 20. What earlier designs had that this one does not
 
@@ -759,7 +759,7 @@ The amendment list (A-1..A-40, "entry: old -> new" with the approving decisions)
 
 | # | Verdict | Where |
 |---|---|---|
-| V-1 | Accepted | D-NC-5, P-5, S-24, 14.3's row: a passing audit implies `x_passes`, the body's safety premise; `x_ok` and `word_in` stay premises. 2 `eml_rt` units (NC-2, NC-3) |
+| V-1 | Accepted | D-NC-5, P-5, S-24, 14.3's row: a passing audit implies `x_passes`, the body's safety premise; `x_ok` and `word_in` stay premises. 2 `eml_heap` units (NC-2, NC-3) |
 | V-2 (a) | Accepted | D-NC-1's seven audits (`header`, `box` added); D-NC-3: `lower/audit.rs` and the pinned module list `rc`, `data`, `apply`, `unwind`; G-6 |
 | V-2 (b) | Accepted | D-NC-1: the checked table's two cold entries (`eml_rt_dup_slow`, `eml_rt_decref_slow`) are bodies without the top-level audit and count |
 | V-2 (c) | Accepted | D-NC-1: the audit settles and counts immortals; `audit_store` is legal on a building object |
@@ -767,10 +767,10 @@ The amendment list (A-1..A-40, "entry: old -> new" with the approving decisions)
 | V-3 | Accepted | 2.2 (`running`, `woken`), 2.4 (`running` and waking; the verdict's four steps), `idle::step`'s `LeaveRunning`, `verdict::step`, D-SC-7's second assertion with worker 0 among the three, P-4b's Close statement, ST-2, S-6, scheduler.md 「眠りと起こし」 |
 | V-4 | Accepted | D-SC-2's file list (`io.rs`, `clock.rs`, `signals.rs`, the split of limits / monitor + pool / main loop), D-SC-6's tests, 15 units; section 1 states what exists twice |
 | V-5 | Accepted | `Finished.claims` / `join_waits` (2.2; added at JT-5, 00 §D D-6); `preemptions`, `placed`, `placed_jobs` leave `Finished` at `vm-retire` (D-VR-5) |
-| V-6 | Accepted | 13.3's file map; `rows/task.rs`, `rows/blocking.rs`; the edge `eml_cli -> eml_nrt` |
+| V-6 | Accepted | 13.3's file map; `rows/task.rs`, `rows/blocking.rs`; the edge `eml_cli -> eml_runtime` |
 | V-7 | Accepted | 11.9 (files switched in JT-5, JT-7, JT-9, JT-10, JT-11; NC-10; `jit-repl`), 11.10 (every file's fate), `eml_sched/src/counters.rs` in SC-13 with its CI lines |
 | V-8 | Accepted | 2.4 "a scan reads a list only under that slot's lock"; ST-2; G-23; S-25 |
-| V-9 | Accepted | P-1's completeness clause; `Open::newest_join`; the every-build assert in 2.5 / `eml_nrt_left`; S-2 |
+| V-9 | Accepted | P-1's completeness clause; `Open::newest_join`; the every-build assert in 2.5 / `eml_rt_left`; S-2 |
 | V-10 | Accepted | `WaitToken` and its relatives go in AR-7 (D-AR-4, G-2); G-9's pattern is the field `Run.in_flight`; D-TL-2 deletes the VM's `current` / `top` and H-2 is only in the new `run.rs`; native seed runs in JT-13; P-3's example rows come from the VM's table; section 1's Needs column |
 | V-11 | Accepted | 11.7 item 2 (the skip class is `-- workers: skip`, 2 files); the "over 20" fallback is gone; G-7, G-14 |
 | R4 B-1 | As ruled (refuted) | 2.5's last paragraph records why |
@@ -797,7 +797,7 @@ V5's second round (on the previous revision of this document):
 | V2-5 | Accepted | 11.9, 11.10: the four task files switch at JT-7, `par.rs` at JT-9; the machine helper is created at NC-10 and extended at JT-5 |
 | wording | Accepted | P-5 and D-NC-5 say "no error from the step"; D-NC-1 states where the audit sits relative to the immediate test |
 
-Earlier rounds, for the record (their required changes are all in the text above): V3 gave the four rules, the loop order, `listed` for the verdict, the spine split, the `async-root` scope, the main-thread geometry and the measurements at JT-14; V4 gave the named bindings of `par`, audit-before-inline, the `eml_rt` units of `par-total` and `task-limits`, SC-6's wording, `Exec::with`, `wait_join`'s wake sources and the budget points.
+Earlier rounds, for the record (their required changes are all in the text above): V3 gave the four rules, the loop order, `listed` for the verdict, the spine split, the `async-root` scope, the main-thread geometry and the measurements at JT-14; V4 gave the named bindings of `par`, audit-before-inline, the `eml_heap` units of `par-total` and `task-limits`, SC-6's wording, `Exec::with`, `wait_join`'s wake sources and the budget points.
 
 ## 24. Decisions taken by the user that this document implements
 
@@ -823,7 +823,7 @@ UJ-9 (E1, E3), UJ-10 (E2), UJ-11 (SC-1..SC-4), UJ-12 (help-on-join later), UJ-13
 - `sched-core` (V-4, V-7): `io.rs`, `clock.rs`, `signals.rs`, `main_loop.rs`, `threads.rs`, `counters.rs`; 10 -> 15 units.
 - `jit-tasks` (V-7): machine-API test files switch to both engines in the unit that enables them; every file of `crates/eml_vm/tests` has a fate (11.10); native seed runs; 17 -> 16 units.
 - `Finished.claims` / `join_waits` instead of `RunStats` fields (V-5).
-- Crates: `eml_cabi` stays (19 directories); the `vm-retire` file map; `rows/blocking.rs`; the edge `eml_cli -> eml_nrt` (V-6, R4 C-3).
+- Crates: `eml_cabi` stays (19 directories); the `vm-retire` file map; `rows/blocking.rs`; the edge `eml_cli -> eml_runtime` (V-6, R4 C-3).
 - `Open::newest_join`, P-1's completeness clause, the nesting assert (V-9).
 - `WaitToken` deleted in `async-root`; the VM's `Slot.current` deleted in `task-limits`; G-9's pattern; G-12's adapter exception; G-23 (V-10, V-8, R4 B-3).
 - 11.7: the skip class is the two `-- workers: skip` files (V-11).
@@ -848,8 +848,8 @@ UJ-9 (E1, E3), UJ-10 (E2), UJ-11 (SC-1..SC-4), UJ-12 (help-on-join later), UJ-13
 
 ## 28. Additional checks
 
-1. [V: read] the verification rounds V4 and V5 in full; the user decisions (UJ-17); the earlier decision record of the 2026-11-11 group (its section H); the previous plan's sections on ready items, the task rows' context, the limit table, threads and the main loop, the native task entries, fatal errors and panics, native limits, blocking C, run orchestration, CLI and harness, the cost table and later items (their substance is inlined in sections 10, 11 and 17); CLAUDE.md; `nix/crate-graph.sh`; architecture.md 「crate の依存関係」; crates/eml_rt/CLAUDE.md; object-model.md 「`unsafe` の核」 rows T0..T18; roadmap 「進め方」, 「段の列」 and the items named in section 21; the engine-trust design doc under docs/future (deleted at the Close; now docs/spec/lir.md 「エンジンの約束」) and verification.md; `cells.rs` L1-60, L1303-1322.
-2. [V: wc / ls / grep] lines per crate and per file of `crates/eml_vm/tests` (11.10); the files of `crates/eml_rows/src` and `crates/eml_nrt/src` (13.3's map has no existing target; `eml_nrt/src/rows.rs` exists and stays the module root); `RunStats` has 23 fields; 2 UI files carry `-- workers: skip`; the pinned vstd's `VecDeque` specs include `push_back`, `pop_back`, `pop_front`, `len`; `unsafe impl Send for Word` (word.rs L363); no `force-frame-pointers` in the workspace; `preserve_frame_pointers` in `abi.rs` L26.
+1. [V: read] the verification rounds V4 and V5 in full; the user decisions (UJ-17); the earlier decision record of the 2026-11-11 group (its section H); the previous plan's sections on ready items, the task rows' context, the limit table, threads and the main loop, the native task entries, fatal errors and panics, native limits, blocking C, run orchestration, CLI and harness, the cost table and later items (their substance is inlined in sections 10, 11 and 17); CLAUDE.md; `nix/crate-graph.sh`; architecture.md 「crate の依存関係」; crates/eml_heap/CLAUDE.md; object-model.md 「`unsafe` の核」 rows T0..T18; roadmap 「進め方」, 「段の列」 and the items named in section 21; the engine-trust design doc under docs/future (deleted at the Close; now docs/spec/lir.md 「エンジンの約束」) and verification.md; `cells.rs` L1-60, L1303-1322.
+2. [V: wc / ls / grep] lines per crate and per file of `crates/eml_vm/tests` (11.10); the files of `crates/eml_rows/src` and `crates/eml_runtime/src` (13.3's map has no existing target; `eml_runtime/src/rows.rs` exists and stays the module root); `RunStats` has 23 fields; 2 UI files carry `-- workers: skip`; the pinned vstd's `VecDeque` specs include `push_back`, `pop_back`, `pop_front`, `len`; `unsafe impl Send for Word` (word.rs L363); no `force-frame-pointers` in the workspace; `preserve_frame_pointers` in `abi.rs` L26.
 3. [I], confirmed where named: U-1, U-2, U-9; every size; P-4b's feasibility; that a count inside `FnLower::cleanup` matches the VM's `unwound_frames` for function frames, and the two placements D-NC-7 leaves to NC-1; the per-OS sampling mechanisms of 15.3; the build time of two entry tables.
 4. Not done: no build, test, Verus run or prototype by the designer (V5 ran a Verus probe for P-1 and timed native runs). Not read: `eml_vm`'s scheduler files, `lower/*.rs`, multicore.md, testing.md's sanitizer sections, the Sonnet review itself (V5's rulings were used).
 5. No repository file was changed; no background process was started.

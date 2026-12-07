@@ -7,11 +7,11 @@ use cranelift_codegen::ir::{InstBuilder, MemFlagsData, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_jit::JITModule;
 use cranelift_module::{DataDescription, FuncId, Linkage, Module, ModuleError};
+use eml_heap::{Buffering, Control, Ctx, Fast, HostRef, Limits, Mode, StdHost};
 use eml_native::abi::{Import, JIT_REGION_BYTES, declare_import, jit_builder, tail_signature};
 use eml_native::thunk::define_thunk;
-use eml_nrt::Kind::{self, F64, I64};
-use eml_nrt::{Entry, Fatal, Thunk, detached, eml_enter};
-use eml_rt::{Buffering, Control, Ctx, Fast, HostRef, Limits, Mode, StdHost};
+use eml_runtime::Kind::{self, F64, I64};
+use eml_runtime::{Entry, Fatal, Thunk, detached, eml_enter};
 
 /// `eml_enter`で`thunk`に入り、返った語を`Fatal::entered`で読む。
 ///
@@ -27,7 +27,7 @@ unsafe fn enter<M: Mode>(
     Fatal::entered(unsafe { eml_enter(ctx.cast(), thunk, entry, argv) })
 }
 
-eml_nrt::entries! {
+eml_runtime::entries! {
     const ECHO;
 
     plain[Service] fn eml_t_echo_none_i(ctx) -> i64 {
@@ -172,7 +172,7 @@ eml_nrt::entries! {
     plain[Service] fn eml_t_echo_obj_tobj(ctx, a: obj) -> tobj {
         let out = unsafe { (*ctx).runtime() }.cast::<u64>();
         unsafe { *out = a.bits() as u64 };
-        eml_rt::Word::imm(-7)
+        eml_heap::Word::imm(-7)
     }
 
     plain[Service] fn eml_t_echo6(ctx, a: i64, b: f64, c: i64, d: f64, e: i64, f: f64) -> f64 {
@@ -234,7 +234,9 @@ fn ctx() -> Box<Ctx<Fast>> {
 
 fn module() -> JITModule {
     let mut builder = jit_builder().unwrap();
-    for entry in eml_nrt::entries::<eml_nrt::mode::Fast>().chain(ECHO::<eml_nrt::mode::Fast>()) {
+    for entry in
+        eml_runtime::entries::<eml_runtime::mode::Fast>().chain(ECHO::<eml_runtime::mode::Fast>())
+    {
         builder.symbol(entry.symbol, (entry.address)());
     }
     JITModule::new(builder)
@@ -297,9 +299,9 @@ fn run(ctx: &mut Ctx<Fast>, m: &JITModule, thunk_id: FuncId, entry: FuncId, argv
 /// 記述子から作った呼び出しが、macroで宣言したRustのエントリに引数を1つずつ渡し、結果を受け取る。
 #[test]
 fn mixed_int_and_float_arguments_reach_an_entry() {
-    for entry in eml_nrt::entries::<eml_nrt::mode::Fast>() {
+    for entry in eml_runtime::entries::<eml_runtime::mode::Fast>() {
         assert!(
-            ECHO::<eml_nrt::mode::Fast>()
+            ECHO::<eml_runtime::mode::Fast>()
                 .iter()
                 .any(|echo| echo.params == entry.params && echo.result == entry.result),
             "no echo entry has the kinds of {}",
@@ -308,7 +310,7 @@ fn mixed_int_and_float_arguments_reach_an_entry() {
     }
     let mut m = module();
     let mut callers = Vec::new();
-    for entry in ECHO::<eml_nrt::mode::Fast>() {
+    for entry in ECHO::<eml_runtime::mode::Fast>() {
         let rets: Vec<Kind> = entry.result.into_iter().collect();
         let callee = declare_import(&mut m, Import::Entry(entry)).unwrap();
         let name = format!("call${}", entry.symbol);
@@ -368,8 +370,8 @@ fn mixed_int_and_float_arguments_reach_an_entry() {
             "eml_t_echo_iii_i" => assert_eq!(argv[0] as i64, -3),
             "eml_t_echo_none_i" => assert_eq!(argv[0] as i64, -10),
             "eml_t_echo_obj_tobj" => assert_eq!(
-                eml_rt::Word::from_bits(argv[0] as usize),
-                eml_rt::Word::imm(-7)
+                eml_heap::Word::from_bits(argv[0] as usize),
+                eml_heap::Word::imm(-7)
             ),
             "eml_t_echo_i_i" | "eml_t_echo_f_i" => assert_eq!(argv[0] as i64, -1),
             "eml_t_echo_ff_f" => assert_eq!(f64::from_bits(argv[0]), -2.5),
@@ -678,7 +680,7 @@ mod fatal {
     #[test]
     fn a_fatal_cuts_through_tail_frames() {
         let mut m = module();
-        let fatal_entry: &Entry = eml_nrt::entries::<eml_nrt::mode::Fast>()
+        let fatal_entry: &Entry = eml_runtime::entries::<eml_runtime::mode::Fast>()
             .find(|e| e.symbol == "eml_fatal")
             .unwrap();
         let fatal = declare_import(&mut m, Import::Entry(fatal_entry)).unwrap();

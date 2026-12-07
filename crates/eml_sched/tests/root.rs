@@ -9,7 +9,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use eml_rt::{Checked, Control, Ctx, Word};
+use eml_heap::{Checked, Control, Ctx, Word};
 use eml_sched::cells::{CellRef, Runnable, WOKE, WaitToken};
 use eml_sched::config::RunConfig;
 use eml_sched::driver::{Signal, VirtualSignal};

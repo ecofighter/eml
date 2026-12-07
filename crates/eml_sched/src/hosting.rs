@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use eml_rt::{Completion, IoDriver};
+use eml_heap::{Completion, IoDriver};
 
 use crate::cells::HostBin;
 use crate::error::RunFault;
@@ -140,7 +140,7 @@ impl Hosting {
 mod tests {
     use std::sync::Arc;
 
-    use eml_rt::{Control, Limits};
+    use eml_heap::{Control, Limits};
 
     use super::Hosting;
     use crate::driver::Clock;
@@ -166,7 +166,7 @@ mod tests {
     /// ないか源があれば切らない (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
     #[test]
     fn the_main_workers_wait_is_capped_only_without_an_os_source() {
-        use eml_rt::{Done, Op, Submit};
+        use eml_heap::{Done, Op, Submit};
 
         use super::MAIN_POLL_CAP;
 

@@ -9,7 +9,7 @@ use cranelift_module::{DataDescription, DataId, Linkage, Module};
 use eml_extern::CFnId;
 use eml_lir::syntax::{effect_text, mask_text};
 use eml_lir::{FnIdx, MaskItem, Program};
-use eml_nrt::image::mask_bytes;
+use eml_runtime::image::mask_bytes;
 
 use super::apply::{ClosureEntries, ClosureEntry};
 use super::function::FnLower;

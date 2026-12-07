@@ -8,7 +8,7 @@ use std::num::NonZeroU32;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use eml_rt::{Checked, Ctx};
+use eml_heap::{Checked, Ctx};
 use eml_sched::cells::CellRef;
 use eml_sched::config::Sched;
 use eml_sched::core::WorkerCore;

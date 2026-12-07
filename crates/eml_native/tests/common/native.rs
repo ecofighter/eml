@@ -3,11 +3,11 @@ use std::io::Write;
 use std::sync::{Arc, Mutex};
 
 use eml_cabi::Linked;
+use eml_heap::{Buffering, Control, Ctx, Fast, StdHost, Word};
 use eml_lir::Trusted;
 use eml_native::{Arg, NativeMachine};
-use eml_nrt::image::{Door, Entrances, Options};
-use eml_nrt::{Finished, HostRef, RunConfig, RunStats, RuntimeError, Thunk};
-use eml_rt::{Buffering, Control, Ctx, Fast, StdHost, Word};
+use eml_runtime::image::{Door, Entrances, Options};
+use eml_runtime::{Finished, HostRef, RunConfig, RunStats, RuntimeError, Thunk};
 use eml_test_support::{Sources, capture, link, lir};
 
 /// 書いたバイトを持つ、複製できる出力。`StdHost`の標準出力に渡し、runの後で読む。
@@ -279,11 +279,11 @@ fn run_stand_in<V>(
     let image = machine.image().expect("a program is loaded");
     // 代役はマシンと同じ分かれた席で、runが始めるworker 0のスレッドで動く
     let mut config = RunConfig::default();
-    config.seat = eml_nrt::Seat::Separate;
+    config.seat = eml_runtime::Seat::Separate;
     // SAFETY: `trampoline`は代役を呼ぶだけで、代役は`StandIn`の約束を守る。`stand`はrunの間生きていて、`trampoline`
     // だけがそれを使う
     unsafe {
-        eml_nrt::run::run::<eml_nrt::mode::Fast>(
+        eml_runtime::run::run::<eml_runtime::mode::Fast>(
             image,
             &entrances,
             &config,
@@ -567,7 +567,7 @@ pub unsafe fn run_driven(
     program: &Trusted,
     config: &RunConfig,
     host: HostRef,
-    driver: impl FnOnce() -> Box<dyn eml_rt::IoDriver> + Send,
+    driver: impl FnOnce() -> Box<dyn eml_heap::IoDriver> + Send,
 ) -> Result<Finished, RuntimeError> {
     // SAFETY: 呼ぶ側の約束
     unsafe { run_driven_linked(program, &Linked::default(), config, host, driver) }
@@ -582,7 +582,7 @@ pub unsafe fn run_driven_linked(
     linked: &Linked,
     config: &RunConfig,
     host: HostRef,
-    driver: impl FnOnce() -> Box<dyn eml_rt::IoDriver> + Send,
+    driver: impl FnOnce() -> Box<dyn eml_heap::IoDriver> + Send,
 ) -> Result<Finished, RuntimeError> {
     std::thread::scope(|scope| {
         std::thread::Builder::new()

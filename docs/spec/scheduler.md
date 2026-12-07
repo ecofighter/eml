@@ -299,11 +299,11 @@ runの登録表 (`cells::Shared`) とそのmailは、runの中にある。登録
 
 記録するのは`Stopped { worker, cause }`である。`cause`は、エンジンの`enter`が`Halt` (`Stopped`か`Panicked`) を返したときは`Cause::Halt`で、誤りはそのworkerの`Retired`にある。スケジューラ自身の理由のときは`Cause::Fault(RunFault)`である。最初に書いたものが勝つ。
 
-実行の関数は`eml_native::execute(program: &eml_lir::Trusted, linked: &Linked, config: &RunConfig, host: HostRef, options: Options) -> Result<Finished, RuntimeError>`である。新しい`NativeMachine`にプログラムを読み込み、エントリを実行する ([ネイティブの実行系](native.md)の「実行の始めと終わり」)。`linked`は、`eml_clink`がプログラムのCの関数をつないだ結果である ([ネイティブの実行系](native.md)の「Cの関数の呼び出し」)。`RunConfig`は、検査モードかどうか (`debug_heap`) と、実行を止める情報 (`control: Arc<Control>`) と、スケジュールの方針 (`sched: Sched`。「フック」) と、タイマーが使う時計 (`clock: Clock`。[I/O](io.md)の「時計とdriver」) を持つ。`file_root`はHostが持つので、`RunConfig`は持たない。実行時エラーの型は1つだけなので、`RuntimeError`と呼ぶ。誤りの種類は`RunFault`と呼ぶ。`Fault`にすると、包んでいる`eml_rt::Fault`と名前がぶつかるためである。
+実行の関数は`eml_native::execute(program: &eml_lir::Trusted, linked: &Linked, config: &RunConfig, host: HostRef, options: Options) -> Result<Finished, RuntimeError>`である。新しい`NativeMachine`にプログラムを読み込み、エントリを実行する ([ネイティブの実行系](native.md)の「実行の始めと終わり」)。`linked`は、`eml_clink`がプログラムのCの関数をつないだ結果である ([ネイティブの実行系](native.md)の「Cの関数の呼び出し」)。`RunConfig`は、検査モードかどうか (`debug_heap`) と、実行を止める情報 (`control: Arc<Control>`) と、スケジュールの方針 (`sched: Sched`。「フック」) と、タイマーが使う時計 (`clock: Clock`。[I/O](io.md)の「時計とdriver」) を持つ。`file_root`はHostが持つので、`RunConfig`は持たない。実行時エラーの型は1つだけなので、`RuntimeError`と呼ぶ。誤りの種類は`RunFault`と呼ぶ。`Fault`にすると、包んでいる`eml_heap::Fault`と名前がぶつかるためである。
 
 - 1つの`Control`は1回の実行に使う。止める理由のビットは`Control::clear`でしか下りないので、使い回すと、前の実行で立ったビットで次の実行がすぐ止まるためである。終わりの欄 (`exit`の終了コード) と`NOTICE`は、runの始めに`Control::begin_run`が開いて下ろすので、使い回しの妨げにならない (「誤り、止めること、終わり」)。`RunConfig`を`clone`すると`Control`を共有するので、UIテストの仕組みと`eml_test_support`は実行ごとに新しい`RunConfig`を作る
 - `RunConfig`に`Control`を持たせるのは、CLIがCtrl-Cのハンドラに同じ`Control`を渡すためである。上限は`Control`が持つので、`RunConfig`に上限の欄は作らない ([オブジェクトモデル](object-model.md)の「実行の制御」)
-- `eml_sched`は、`eml_rt`の`Control`、`Limits`、`Stop`、`HostRef`を再公開する。`eml_cli`のlibとbinは`eml_rt`に直接は依存せず (テストは依存する)、これらの名前を`eml_sched`から受け取る。`eml_cli`は、実行のインタフェースのほかの名前を、それを定義するcrateから再公開する ([アーキテクチャ](../implementation/architecture.md)の「CLIとlib API」)
+- `eml_sched`は、`eml_heap`の`Control`、`Limits`、`Stop`、`HostRef`を再公開する。`eml_cli`のlibとbinは`eml_heap`に直接は依存せず (テストは依存する)、これらの名前を`eml_sched`から受け取る。`eml_cli`は、実行のインタフェースのほかの名前を、それを定義するcrateから再公開する ([アーキテクチャ](../implementation/architecture.md)の「CLIとlib API」)
 
 ### panic
 
@@ -336,7 +336,7 @@ runは、どの道でも同じように終わる。成功、`exit`、どれか�
 - 関数の名前は、誤りが起きたコードのアドレスから引き、位置は地点から引く ([ネイティブの実行系](native.md)の「実行の始めと終わり」)。位置のないfaultは、ランタイムがコードのアドレスを知る所 (安全点、算術のfault) ではそのアドレスから関数を名指し、ほかでは`<native code>`を名指す。`<native code>`を名指すのは、runの終わりに駆動が作る誤りと、どのworkerもコードの中で当たらなかった止めるビットの止まりと、ランタイムのエントリか検査モードの監査が報告するfaultである ([ネイティブの実行系](native.md)の「externの失敗」)。デッドロックは、どの関数も名指さない。runの終わりに途中のまま残ったyieldは、内部の誤り`an abort reached the bottom of the task`である
 - 行`root_result`が起こし直した失敗は、根の失敗である。位置を付けず、エントリの関数の名前から`entry$`を除いた名前 (`main`) を付ける。根のタスクの中で起きた失敗はタスクの底を通って値として`root_result`に届くので、示す位置を持たない
 - runの中で起きたhostのコードのRustのpanic (エントリの中で呼んだ`Host`のメソッドや、メインのworkerの`Park`のpanic) は、runの外に出ず、runは`<native code>`を名指す誤りで終わる。エントリの中のpanicは内部の誤り`a runtime entry panicked`、`Park`のpanicは、落とすときのpanicも含めて`RunFault::Park`である (「メインのworkerの待ち」)
-- `Arith`、`Output`、`Io`、`NotUtf8`、`Heap(_)` の文言は `eml_rt` のものを使う ([オブジェクトモデル](object-model.md) の「誤り」)。extern の結果と文言は、`crates/eml_rt/src/heap/tests/expected.txt` の表が固定する ([テスト戦略](../implementation/testing.md) の「期待値の表」)
+- `Arith`、`Output`、`Io`、`NotUtf8`、`Heap(_)` の文言は `eml_heap` のものを使う ([オブジェクトモデル](object-model.md) の「誤り」)。extern の結果と文言は、`crates/eml_heap/src/heap/tests/expected.txt` の表が固定する ([テスト戦略](../implementation/testing.md) の「期待値の表」)
 - 安全点の `Ctx::poll` が返す `Stop` と extern の `Fault::Stopped` は、どちらも `Stop` の文言で表示する。`FileIn` の読み、標準入力の読み、子の起動と `Child` の読み書きと `Proc.wait` の `Fault::Stopped` は extern の誤りなので位置を付け、安全点の `Stop` には付けない
 - 割り込みで止めたときの表示も、ほかの実行時エラーと同じ形である。安全点で止めたときは ``interrupted in `f` `` (`f` は止めたときの関数)、extern (`FileIn` の読み、標準入力の読み、子の起動と `Child` の読み書きと `Proc.wait`) の中で止めたときは位置付きの `interrupted` である。`RuntimeError::interrupted()` は、安全点の `Stopped(Stop::Interrupted)` と、extern の中で止めた `Extern(Fault::Stopped(Stop::Interrupted))` の両方で真を返す。`RuntimeError::terminated()` は、同じ2つの形の `Stop::Terminated` で真を返す。CLI が終了コードを決めるのに使う (「上限と割り込み」)
 - runは、どの終わり方でもHostを書き出してから結果を返す。`> out 2>&1`のときに出力と誤りの順を保つためである ([ネイティブの実行系](native.md)の「実行の始めと終わり」)
@@ -344,7 +344,7 @@ runは、どの道でも同じように終わる。成功、`exit`、どれか�
 
 ## 上限と割り込み
 
-`eml run` の既定の上限は、`eml_cli::default_limits() -> Limits` が作る。`eml_rt` を vstd だけに依存したままにするため、OS に問い合わせるコードは `eml_cli` に置く。
+`eml run` の既定の上限は、`eml_cli::default_limits() -> Limits` が作る。`eml_heap` を vstd だけに依存したままにするため、OS に問い合わせるコードは `eml_cli` に置く。
 
 | 上限 | 既定の値 | 理由 |
 |---|---|---|
@@ -451,7 +451,7 @@ workerが複数あるrunでは、`RunStats`はrunが作ったすべてのworker�
 
 順位2のlockは、ほかの順位2のlockを持たないときにだけ取り、順位2のlockを持つ間は登録表を取らない。だからスレッドが持つのは、多くても登録表と、その下の1つの順位2のlockである。順位2のlockの下で条件変数を待つスレッドは、待つ間ほかのlockを取らないので、印はそのまま残る。登録表を中でlockする`cells`の関数を呼ぶことも、登録表を取ることに数える。デバッグのビルドでは、スレッドローカルな値がスレッドの持つlockを記録し、表明が違反を止める。同じ表明が、`Policy::at`をlockを持たずに呼ぶことを確かめる。リリースのビルドは何も記録しない。
 
-スケジューラのファイルは、登録表を`rank::registry`で取り、`&Shared`を取る`cells`の関数をどれも`rank::cells`を通して呼ぶ。どちらも、順位2のlockを持たず、登録表もまだ持たないことを表明する。`cells`は登録表を持ったまま`Mailer`のメソッドを呼ぶので、そのどれもが`rank::under_registry`で順位1の印を付ける。この印は真偽ではなく、guardが上げ下げする深さである。スケジューラのファイルの呼び出しは入れ子になり (`rank::cells`、`cells`、`Mailer`の順)、エンジンの行の呼び出しは`Mailer`で1回だけ印を付けるからである。`WorkerCore::shared`を通して登録表をlockするエンジンの行は、表明の外にある。それでよいのは、スケジューラのほかのlockが`eml_sched`の外に見えず、行はそのどれも持てないからである。登録表のlockを持つ行は、それを取る核のメソッドを呼ばない。`own_driver`の最初の呼び出し、`open_gate`、`release_gate`、タイマーのある区画の上の`now_floor`と`now_ceil`である。表明は行自身のlockを見ないので、そうした呼び出しは自分で行き詰まる。`Mail`と`HostBin`のlockは`cells`の中にあって何も呼び返さないので、順位の外にある。`eml_rt`の留めの表のlockも、ほかのlockを取らない葉のlockなので、順位の外にある。
+スケジューラのファイルは、登録表を`rank::registry`で取り、`&Shared`を取る`cells`の関数をどれも`rank::cells`を通して呼ぶ。どちらも、順位2のlockを持たず、登録表もまだ持たないことを表明する。`cells`は登録表を持ったまま`Mailer`のメソッドを呼ぶので、そのどれもが`rank::under_registry`で順位1の印を付ける。この印は真偽ではなく、guardが上げ下げする深さである。スケジューラのファイルの呼び出しは入れ子になり (`rank::cells`、`cells`、`Mailer`の順)、エンジンの行の呼び出しは`Mailer`で1回だけ印を付けるからである。`WorkerCore::shared`を通して登録表をlockするエンジンの行は、表明の外にある。それでよいのは、スケジューラのほかのlockが`eml_sched`の外に見えず、行はそのどれも持てないからである。登録表のlockを持つ行は、それを取る核のメソッドを呼ばない。`own_driver`の最初の呼び出し、`open_gate`、`release_gate`、タイマーのある区画の上の`now_floor`と`now_ceil`である。表明は行自身のlockを見ないので、そうした呼び出しは自分で行き詰まる。`Mail`と`HostBin`のlockは`cells`の中にあって何も呼び返さないので、順位の外にある。`eml_heap`の留めの表のlockも、ほかのlockを取らない葉のlockなので、順位の外にある。
 
 ## フック
 
@@ -463,7 +463,7 @@ workerが複数あるrunでは、`RunStats`はrunが作ったすべてのworker�
 
 ## 信頼の一覧
 
-Verusが`eml_rt`と`eml_steps`について証明することのほかに、スケジューラの記憶の安全が拠りどころにするもの。スケジューラ自身のファイルの`unsafe`のブロックはどれも、拠りどころにする行か約束を名指す。`doorbell.rs`のブロックはSM-8に、`cells`のブロックはそのmoduleの「呼ぶ側の約束」に拠る。
+Verusが`eml_heap`と`eml_steps`について証明することのほかに、スケジューラの記憶の安全が拠りどころにするもの。スケジューラ自身のファイルの`unsafe`のブロックはどれも、拠りどころにする行か約束を名指す。`doorbell.rs`のブロックはSM-8に、`cells`のブロックはそのmoduleの「呼ぶ側の約束」に拠る。
 
 A群、シェルによるカーネルの実行。
 
@@ -475,6 +475,6 @@ B群、スケジューラの境界の約束。
 
 - SM-5、`Exec`の約束: `with`は、このworkerのスレッドの核と`Ctx`を自分の閉包にだけ貸し、閉包が戻った後はどちらの借用も持たない。`enter`をまたいで、呼ぶ側は`Exec`のポインタから導いたものを何も持たない。`enter`はその`Ctx`の上で項を1つ動かし、panicを捕まえたときは`Halt::Panicked`を返す。`with`は、panicが`with`か`enter`から巻き戻った後と、`enter`が`Halt::Panicked`を返した後にもまた呼ばれうる。そのときスケジューラの閉包は核だけを読み書きする。ループの外で`Ctx`を借りる閉包は片付けのものだけで、それは`Ok`を返したループの後にだけ動く。仕事の項は、`enter`が`Ok`を返す前に、仕事のIDの下で参照を1つ持つ語を渡して`WorkerCore::set_end`を1回呼び、その後はその参照を持たない。`set_end`の後、項のworkerは終わりから届くどの局所の物体にも届かず、終わりは、それを受け取るworkerについて`Heap::transfer_back`の`# Safety`を満たす ([オブジェクトモデル](object-model.md)の「`transfer_back`」)。ほかの項は`set_end`を呼ばない
 - SM-6、`Marked`と`Moved`の作り方: `cells`の外では、語は`Marked`か`Moved`としてだけworkerの間を移る。`Marked`の作り方はどれも、語を移せる形にした`share`を名指す。作り方は2つある。`Marked::placed`は、`cells::Registry::start`が`Post::place`を呼ぶ前にタスクの論理的なIDへ`share`したタスクの閉包である。`fork::mark`は、送り手のスレッドで`reclaim_if_due`の後に受け手へ`share`した語で、`compute`の仕事の閉包と`par`の右の子の閉包である。`fork::mark`はそれを`Marked::shared`で作り、ほかにこれを呼ぶものはない。`Moved`は`share`を名指さない。その1つの参照は送り手から受け手へ移り、送り手は参照を持たない。作るのは`fork::send_back`だけで、項が終わりの1つの参照を核に渡した後に (SM-5)、取られた右の子の終わりを`Moved::end`で作る。`Done::Cell`の終わりがセルを通して移るのと同じである
-- SM-7、`cells`の約束の広げ方と`here`: `sequence::run`を呼ぶ側は、`cells`のC3が登録表について請け負うように、エンジンがrunの`WorkerCore`を通して行うことをすべて請け負う。`schedule`と`set_end`で置く語と、`Here`とともに`cells`の関数に渡す語はC2を、渡す`Ctx`はC1を守り、登録表はC1からC4を守る呼ぶ側だけが動かす。`WorkerCore::here`は`unsafe fn`で、その結果は`cells`の関数にだけ渡す。`WorkerCore::own_driver`も`unsafe fn`で、その借用がdriverの`submit`、`cancel`、`completions`、`wait`、`quiesce`に届くのは`cells`の関数を通してだけである。だから`Here`の`post` (`Mailer`) を呼ぶのは`cells`の関数だけで、登録表を持ったまま呼ぶ。プールの仕事が留めを通して読み書きする範囲は、`eml_rt`のT17に拠る
+- SM-7、`cells`の約束の広げ方と`here`: `sequence::run`を呼ぶ側は、`cells`のC3が登録表について請け負うように、エンジンがrunの`WorkerCore`を通して行うことをすべて請け負う。`schedule`と`set_end`で置く語と、`Here`とともに`cells`の関数に渡す語はC2を、渡す`Ctx`はC1を守り、登録表はC1からC4を守る呼ぶ側だけが動かす。`WorkerCore::here`は`unsafe fn`で、その結果は`cells`の関数にだけ渡す。`WorkerCore::own_driver`も`unsafe fn`で、その借用がdriverの`submit`、`cancel`、`completions`、`wait`、`quiesce`に届くのは`cells`の関数を通してだけである。だから`Here`の`post` (`Mailer`) を呼ぶのは`cells`の関数だけで、登録表を持ったまま呼ぶ。プールの仕事が留めを通して読み書きする範囲は、`eml_heap`のT17に拠る
 - SM-8、`doorbell.rs`の`libc`の呼び出し: doorbellが持つ2つのfdへの`pipe`、`fcntl`、`write`、`poll`、`read`、`close`と、OSの場所を返す関数を通した`errno`である
 - SM-9、`Workers`の約束: `on_worker`は、workerの自分のスレッドで1回だけ動く。callbackを呼ぶ前に、そのスレッドで、runの所有者の表の上に`Ctx::for_worker`で`Ctx`を作る。callbackは多くても1回呼ぶ。callbackの外でpanicせず (`Workers::policy`、`Workers::stack`、`Workers::session`も)、巻き戻しが`Ctx`をリークするように持つ。核をそのスレッドで落とし、`Ctx`を切り離して落とさずに`Retired`に入れて返す。ただし`Workers::session`が真なら、worker 0は呼ぶスレッドの、runより長く生きる`Ctx`を使ってよく、その`Ctx`は`Retired`に入れない。止まったrunの後、貸す側は、もう一度貸す前に`Ctx`を回復するか落とす。worker 0で`Halt::Panicked`があった後の貸した`Ctx`は、貸す側が落とさず、たどらず、回復しないものである

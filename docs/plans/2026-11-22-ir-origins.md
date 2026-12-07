@@ -27,7 +27,7 @@
 - `native-checked`: the entry descriptor's `class` as a `#[repr(u8)]` enum with fixed discriminants and a `name()`; `lower/audit.rs` emitting through the `FnLower`'s builder, so the audit calls fall under the statement's point; the twin CLIF pins, which stay byte-identical through this stage.
 - `jit-tasks`: the task layer's lowerings (the `par` sequence, `ACTION_RAISE`, `Lowering::Atomic`, the task rows, the blocking C calls) and the root entry of JT-5 (`Program.root`, `root$main`, the split `entry$main`).
 - `jit-repl`: the REPL's machine on the session thread, `NativeMachine::extend`, the debug-build comparison of appended code, and the root entry of inputs (JR-5: the split `entry$input$N`).
-- `vm-retire`: one engine; the rows in `eml_nrt`; `Options.stack`; `bench/run.sh` on native code; `bench/native.sh` native-only, with the native whole-process and `--load-only` rows this stage's load condition reads (00 §D D-21 (g)).
+- `vm-retire`: one engine; the rows in `eml_runtime`; `Options.stack`; `bench/run.sh` on native code; `bench/native.sh` native-only, with the native whole-process and `--load-only` rows this stage's load condition reads (00 §D D-21 (g)).
 - The invariant "a function's name fixes its code and ABI" and the name-keyed decisions of optimize, on which "a function's origins are fixed by its name up to the numbering of files and sources" rests.
 
 ## 4. Decisions (design sections 4 and 5)
@@ -70,7 +70,7 @@ docs/spec/lir.md 「出どころ」 (new: the types, O-1..O-6, the general rules
 
 - CLAUDE.md's gates (tests, clippy with the feature combinations, fmt, the crate graph check).
 - The completion conditions of section 1.
-- `bench/run.sh`, `bench/rt.sh` and `bench/scripts.sh` re-measured at Close (`eml_lir` and `eml_core_ir` change).
+- `bench/run.sh`, `bench/heap.sh` and `bench/scripts.sh` re-measured at Close (`eml_lir` and `eml_core_ir` change).
 - Roadmap: the `ir-origins` entry is deleted.
 
 ## 9. Risks with defaults

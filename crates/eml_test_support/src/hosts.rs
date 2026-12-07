@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::{self, JoinHandle};
 
-use eml_rt::{
+use eml_heap::{
     Buffering, Host, HostRef, LaunchCause, LaunchError, NOT_REGULAR, OpenMode, Opened, OsHandle,
     Process, RawFile, RawProcess, SPAWN_LOCK, Spawn, Spawned, Stage, StdHost, StderrSpec,
     StdinSlot, StdinSpec, StdoutSpec, Stream, WriteMode, exit_code, here_file, raw_process,

@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use eml_rt::IoWaker;
+use eml_heap::IoWaker;
 
 /// `Pending::run`が`Park`に返す答え。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

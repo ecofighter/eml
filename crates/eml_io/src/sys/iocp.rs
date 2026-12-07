@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use eml_rt::{
+use eml_heap::{
     IoWaker, NOT_REGULAR, OpKey, PipePair, RawBuf, RawPipe, RawProcess, RawResource, RawSocket,
     SPAWN_LOCK,
 };
@@ -2568,11 +2568,11 @@ mod tests {
         let PipePair { child, .. } = b.pipe(true).unwrap();
         let nul = std::fs::File::open("NUL").unwrap();
         for handle in [child, nul.into()] {
-            let e = match b.adopt(RawResource::File(eml_rt::RawFile::new(handle))) {
+            let e = match b.adopt(RawResource::File(eml_heap::RawFile::new(handle))) {
                 Ok(_) => panic!("a handle that is not a disk file was adopted"),
                 Err(e) => e,
             };
-            assert!(eml_rt::is_not_regular(&e), "{e}");
+            assert!(eml_heap::is_not_regular(&e), "{e}");
         }
     }
 

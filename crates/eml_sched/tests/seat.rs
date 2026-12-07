@@ -13,7 +13,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
-use eml_rt::{Checked, Control, Ctx, IoWaker, Word};
+use eml_heap::{Checked, Control, Ctx, IoWaker, Word};
 use eml_sched::cells::{self, CellRef, Made, WOKE};
 use eml_sched::config::{RunConfig, Seat};
 use eml_sched::core::WorkerCore;
@@ -762,7 +762,7 @@ fn worker_0_that_cannot_start_ends_the_run_before_it_begins() {
     assert_eq!(entered.load(Ordering::Relaxed), 0);
     assert_eq!(blocked(), before);
     for k in 0..2 {
-        assert_eq!(control.worker_bits(k) & eml_rt::Control::END, 0);
+        assert_eq!(control.worker_bits(k) & eml_heap::Control::END, 0);
     }
 }
 

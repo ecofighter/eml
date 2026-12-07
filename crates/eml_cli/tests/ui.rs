@@ -15,9 +15,9 @@ use eml_cli::{
 };
 use eml_diagnostics::{has_errors, render};
 use eml_extern::{Extern, ExternRef};
+use eml_heap::Fault;
 use eml_lir::{Rhs, Stmt};
 use eml_native::rows::lowering;
-use eml_rt::Fault;
 use eml_test_support::CaptureHost;
 
 use crate::common::{

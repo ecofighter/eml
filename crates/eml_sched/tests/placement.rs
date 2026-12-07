@@ -24,10 +24,10 @@ fn with_crate(crate_: &str, sources: Vec<Source>) -> Vec<(String, Source)> {
         .collect()
 }
 
-/// `eml_sched`と`eml_nrt`のファイルのうち、コードが`pattern`を持つものと、その数。
+/// `eml_sched`と`eml_runtime`のファイルのうち、コードが`pattern`を持つものと、その数。
 fn callers(pattern: &str) -> Vec<(String, usize)> {
     let mut all = with_crate("eml_sched", sources("eml_sched"));
-    all.extend(with_crate("eml_nrt", sources("eml_nrt")));
+    all.extend(with_crate("eml_runtime", sources("eml_runtime")));
     all.iter()
         .map(|(path, source)| (path.clone(), count(&source.code, pattern, false)))
         .filter(|&(_, n)| n > 0)
@@ -47,7 +47,7 @@ fn enter_has_one_caller() {
 fn clear_end_has_one_caller() {
     assert!(
         count(
-            &code_of(&sources("eml_rt"), "control.rs"),
+            &code_of(&sources("eml_heap"), "control.rs"),
             "fn clear_end(",
             false
         ) > 0
@@ -464,7 +464,7 @@ fn abort_has_one_site() {
     );
     // importした`abort`は、別の道の下の2つ目の場所になる
     let mut all = with_crate("eml_sched", sources("eml_sched"));
-    all.extend(with_crate("eml_nrt", sources("eml_nrt")));
+    all.extend(with_crate("eml_runtime", sources("eml_runtime")));
     let words: Vec<(String, usize)> = all
         .iter()
         .map(|(path, source)| (path.clone(), count(&source.code, "abort", true)))
@@ -634,7 +634,7 @@ fn the_new_files_name_no_token_wait() {
     );
     // `depth_offset`を取る関数と、`self`を除いたその引数の位置
     let mut takes = Vec::new();
-    for crate_ in ["eml_sched", "eml_rt"] {
+    for crate_ in ["eml_sched", "eml_heap"] {
         for source in sources(crate_) {
             let code = &source.code;
             for (at, _) in code.match_indices("fn ") {
@@ -945,7 +945,7 @@ fn calls_drive(code: &str) -> bool {
 #[test]
 fn drive_is_called_only_by_the_sequence() {
     let mut all = with_crate("eml_sched", sources("eml_sched"));
-    all.extend(with_crate("eml_nrt", sources("eml_nrt")));
+    all.extend(with_crate("eml_runtime", sources("eml_runtime")));
     let calling: Vec<&str> = all
         .iter()
         .filter(|(_, source)| calls_drive(&source.code))

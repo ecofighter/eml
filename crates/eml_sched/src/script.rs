@@ -3,7 +3,7 @@
 use std::mem::ManuallyDrop;
 use std::sync::Arc;
 
-use eml_rt::{Ctx, Mode};
+use eml_heap::{Ctx, Mode};
 
 use crate::core::WorkerCore;
 use crate::exec::{Env, Exec, Halt, Place, Workers};

@@ -2,7 +2,7 @@
 use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlagsData, Signature, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{FuncId, Linkage, Module};
-use eml_nrt::Kind;
+use eml_runtime::Kind;
 
 use crate::abi::{Built, clif, tail_signature};
 

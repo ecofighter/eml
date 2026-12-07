@@ -14,7 +14,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle, ThreadId};
 use std::time::Duration;
 
-use eml_rt::{
+use eml_heap::{
     Checked, Completion, Control, Ctx, Done, HandleBin, IoDriver, IoHandle, IoWaker, Op, OpKey,
     PagePin, PipePair, RawResource, Stop, Submit, Word, layout,
 };
@@ -151,7 +151,7 @@ impl Park for PanicsOnDrop {
         run_then_wait(pending)
     }
 
-    fn waker(&self) -> Option<Arc<dyn eml_rt::IoWaker>> {
+    fn waker(&self) -> Option<Arc<dyn eml_heap::IoWaker>> {
         None
     }
 }

@@ -27,7 +27,7 @@
 | 9 | 効果 | C の呼び出しは `pure` でなければ `<IO>` を持つ。範囲を確かめる引数かハンドルの結果を持つ行は `<Panic>` を持ち、中断を始めうる行 (`faults`) になる。`MutUnboxedArray` を貸す行は書き込む行 (`writes`) で、使われなくても消さない |
 | 10 | 長く走る呼び出し | `blocking` は型に `<IO, Async>` を要し、ブロックする呼び出しのプールへの受け付けと待ちと取り出しに下ろす |
 | 11 | Cの関数の呼び出し | ネイティブのコードは`eml_clink::c_signature`の署名でCの関数を直に呼ぶ。`blocking`の仕事は、`eml_clink`が`cranelift-jit`でCの型の並びごとに作る橋渡しの関数をプールのスレッドから呼ぶ。実行系は読み込みの前につないだ`Linked`の値を受け取る。libffiは使わない ([ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」) |
-| 12 | 拡張 | GUIは、Qt 6 (Linux)、Windows App SDK 2のWinUI 3 (Windows 11)、AppKit (macOS) を包むRustのtoolkitのcrate `eml_gui`である。ウィジェットはtoolkitのもので、`Send`でなく、メインのworkerの上でだけ触れる。toolkitの行は普通のexternの表の行で、腕は`eml_nrt`の`gui.rs`にあり、`Std.Tls`と同じくcfgのfeatureで切り替える。`Plugin`のtraitは置かない |
+| 12 | 拡張 | GUIは、Qt 6 (Linux)、Windows App SDK 2のWinUI 3 (Windows 11)、AppKit (macOS) を包むRustのtoolkitのcrate `eml_gui`である。ウィジェットはtoolkitのもので、`Send`でなく、メインのworkerの上でだけ触れる。toolkitの行は普通のexternの表の行で、腕は`eml_runtime`の`gui.rs`にあり、`Std.Tls`と同じくcfgのfeatureで切り替える。`Plugin`のtraitは置かない |
 | 13 | GUIのスレッド | toolkitのイベントループは、runの間ずっと、メインのworkerの1回の`Park::wait`の中で回る ([マルチコア対応の設計](multicore.md)の「スレッドとworker」)。開くのはゲートのセルを通した2段で、toolkitの呼び出しはどれもネイティブのループの中で動く。ループは`Pending::io()` (epollかkqueueのfd) を通してメインのworkerのI/Oのdriverでも待つ。源がない所 (Windows) では、操作が保留の間は1回の待ちを10 msまでにする。ループは時計もデッドロックの判定も受け持たない。GUIを求めるか開いている間は判定を控え、worker 0はイベントごとでなくGUIの期間ごとに1回起きる。`eml_io`はどのtoolkitも参照しない。GUIのタスクとその子はそのスレッドから動かず、エフェクトを持つ仕事は`Async.start_off_main`でその外へ出す |
 
 ## `extern "C"` の宣言
@@ -99,22 +99,22 @@ matmul n a b =
 
 - データの配置は eml 独自のものを保ち、C との間は境目で変換する。`repr(C)` の data、1語より小さいフィールド、宣言の順のフィールド、C の形の構造体の型は作らない
 - C との受け渡しは Repr で型を決めた 64 ビットの語のスカラー、文字列、バイト列、生の要素の配列、`Foreign` で行う。長さの語の後に連続した中身を置く物体 (`String`、`Bytes`、生の要素の配列) は、中身の先頭をそのまま渡せる
-- `eml_rt`は本体へのポインタを、検証したaccessor (`Heap::unboxed_ptr`、`Heap::unboxed_ptr_mut`、`Heap::text_payload`) でだけ出す。Cにポインタを貸している間の約束は信頼の行T16である。ヒープのポインタを貸すのは、同期の呼び出しと、大きい物体のページにある引数を留めて貸す`blocking`の呼び出しである ([オブジェクトモデル](../spec/object-model.md)の「`unsafe` の核」)
+- `eml_heap`は本体へのポインタを、検証したaccessor (`Heap::unboxed_ptr`、`Heap::unboxed_ptr_mut`、`Heap::text_payload`) でだけ出す。Cにポインタを貸している間の約束は信頼の行T16である。ヒープのポインタを貸すのは、同期の呼び出しと、大きい物体のページにある引数を留めて貸す`blocking`の呼び出しである ([オブジェクトモデル](../spec/object-model.md)の「`unsafe` の核」)
 - Cranelift にとって今の配置は障害にならない。オフセットは配置ごとに決まった定数で、生の葉はそのまま `i64` か `f64` になる。C と食い違うヘッダ、参照を前に寄せるフィールドの順、1語のフィールド、一様な位置のタグ付きの `Int` と箱の `Float`、構造体にメモリの形がないことは、どれも配置を型の具体化から独立させるためのものである
 - `Array a` の物体の形は要素の型によらない。要素の型で形を変える `Array a` は、一様なコードのすべての読み書きに種類の確かめが要るので採らない。要素を生で並べる配列は、別の型 `UnboxedArray a` と別の種類 `Raw` にしてある ([標準ライブラリ](../spec/stdlib.md) の「`Std.UnboxedArray`」、[オブジェクトモデル](../spec/object-model.md) の「配列」)。一様な位置の箱がネイティブでホットパスに目立つときに見直す
 
 ## C のハンドル
 
-- `extern "C" data`の型の値は、`eml_nrt::rows::handle`の`Foreign`の包み`CHandle`で、`Lin`である。`CHandle`は、Cのポインタと型のdtor (`drop`に書いたCの関数) を持つ`HandleCell`への共有の参照 (`Arc`) を持ち、dtorは最後の参照が消えたときに1回走る ([ネイティブの実行系](../spec/native.md)の「C の関数の呼び出し」)。`CHandle`を`eml_rt`に置かないのは、検証の核にCの後始末を持たせないためである。ほかの`Foreign`と同じく回収できない
+- `extern "C" data`の型の値は、`eml_runtime::rows::handle`の`Foreign`の包み`CHandle`で、`Lin`である。`CHandle`は、Cのポインタと型のdtor (`drop`に書いたCの関数) を持つ`HandleCell`への共有の参照 (`Arc`) を持ち、dtorは最後の参照が消えたときに1回走る ([ネイティブの実行系](../spec/native.md)の「C の関数の呼び出し」)。`CHandle`を`eml_heap`に置かないのは、検証の核にCの後始末を持たせないためである。ほかの`Foreign`と同じく回収できない
 - 中身のポインタは null にならない。NULL を返した C の関数は、物体を作らずに `Panic` を上げるためである
 - ヒープの外の物体や、動かない物体の型 (OCaml の Bigarray) は作らない。借りたポインタは呼び出しの間だけ有効で、それで足りるためである。呼び出しより長く生きるポインタが要るとき (mmap、C が持つ buffer、共有メモリ) か、2^32 語を超える大きさが要るときに見直す。そのときは新しい中身の種類でなく、`CHandle` のような `Foreign` の包みにする。物体を動かす仕組みを入れるときは、FFI の呼び出しの間の固定が要る
 
 ## 拡張
 
-- CのAPIを持たないライブラリ (今は`Std.Gui`) は、`eml_nrt`がcfgのfeatureを通して組み込むRustのcrateで、`Std.Tls`と同じ形である。`eml_nrt`の`gui.rs`が、toolkitの行の腕、GUIの`Park`、回収を持ち、ゲートのセルには実行系が実装するtrait `GateHost`を通して触れる。featureを外した処理系もそのモジュールを持ち、`Ui`の型は値を持たず、`Gui.run`は種類`NotAvailable`のIOの失敗になる ([標準ライブラリ](../spec/stdlib.md)の「`Std.Gui`」)
+- CのAPIを持たないライブラリ (今は`Std.Gui`) は、`eml_runtime`がcfgのfeatureを通して組み込むRustのcrateで、`Std.Tls`と同じ形である。`eml_runtime`の`gui.rs`が、toolkitの行の腕、GUIの`Park`、回収を持ち、ゲートのセルには実行系が実装するtrait `GateHost`を通して触れる。featureを外した処理系もそのモジュールを持ち、`Ui`の型は値を持たず、`Gui.run`は種類`NotAvailable`のIOの失敗になる ([標準ライブラリ](../spec/stdlib.md)の「`Std.Gui`」)
 - 行は普通の`eml_extern`の表の行で、Repr、Kind、純粋さ、借用、`Extern`の場合をそれぞれ持つ。そのため、型検査、LIR、コード生成のABI、表とstdを結ぶテストは変わらない
-- `eml_nrt`のfeature `gui`は、stubのbackendだけを持つ`eml_gui`を足し、`gui-native`はネイティブのbackendを足す。`eml_cli`は`gui`を既定のfeatureに入れ、`gui-native`は入れないので、既定のビルドはどのtoolkitの開発用のファイルも要らない ([コンパイラの構成](../implementation/architecture.md)の「外部 crate」)
-- `eml_rt`に`Plugin`のtraitは置かない。プラグインが1つでは、検証するcrateにtraitを入れる理由にならない。2つ目のプラグインが現れたとき、またはネイティブのコードがプラグインをまたいで行ごとに型の付いたエントリを要るときに入れる。形は`Host`と同じで、traitは`eml_rt`に置き、実装は検証する核の外に置き、信頼の一覧ではHostと同じT11の行に属する。`eml_rt`はvstdだけに依存したまま保つ。表から作る`extern "C"`の包みが、行ごとに型の付いた`dyn Plugin`のメソッドを呼ぶ。`Plugin`は`Send + Sync`で、`Send`でない状態は、所有者のworkerを確かめてから触れる入れ物に入れる
+- `eml_runtime`のfeature `gui`は、stubのbackendだけを持つ`eml_gui`を足し、`gui-native`はネイティブのbackendを足す。`eml_cli`は`gui`を既定のfeatureに入れ、`gui-native`は入れないので、既定のビルドはどのtoolkitの開発用のファイルも要らない ([コンパイラの構成](../implementation/architecture.md)の「外部 crate」)
+- `eml_heap`に`Plugin`のtraitは置かない。プラグインが1つでは、検証するcrateにtraitを入れる理由にならない。2つ目のプラグインが現れたとき、またはネイティブのコードがプラグインをまたいで行ごとに型の付いたエントリを要るときに入れる。形は`Host`と同じで、traitは`eml_heap`に置き、実装は検証する核の外に置き、信頼の一覧ではHostと同じT11の行に属する。`eml_heap`はvstdだけに依存したまま保つ。表から作る`extern "C"`の包みが、行ごとに型の付いた`dyn Plugin`のメソッドを呼ぶ。`Plugin`は`Send + Sync`で、`Send`でない状態は、所有者のworkerを確かめてから触れる入れ物に入れる
 - AOTがリンクする実行系の静的ライブラリは、選び方の規則が決める1つの変種だけである。`gui`の軸はビルドのプロファイルが、`tls`の軸はモジュールのグラフに`Std.Tls`が (直接か`Std.Http`を通して) あるかが決める。プラグインは自分のコードを`gui`のプロファイルの変種に足すか、新しいプロファイルになり、後から足すライブラリにはならない ([ネイティブ化の設計](native.md)の「AOT と配布」)
 
 ## GUI
@@ -167,7 +167,7 @@ main () = Gui.run counter
 ## 却下した案
 
 - C の shim を作り、GUI を C の FFI のライブラリとして扱う案: この FFI が扱わないもの (構造体、イベントループのスレッドの上のコールバック、ループの所有、境目を越えるクロージャ) がすべて要る
-- GUI を `eml_rt` の中に置く案: toolkit のコードが検証する crate に入る
+- GUI を `eml_heap` の中に置く案: toolkit のコードが検証する crate に入る
 - 既存のRustのGUIのframeworkのウィジェットと配置のcrateに依存する案: そのループは自分の非同期のruntimeで、プログラムの形はElmの形のコンポーネントで、backendをビルドごとに1つ選ぶ。どれも、実行系が持ち続けるウィジェットの木と、メインのworkerの`Park`であるループに合わない。stubとネイティブのbackendも1つのバイナリに同居させなければならない
 - APIの土台を、作り直して差分を取る形 (Elm、Compose) にする案: キーで照らし合わせる仕組みが要る。原始的な操作の上の層としてなら作れる
 - 操作されると戻るウィジェット (Concur) の案: 競わせるには何回も再開できる継続が要る
@@ -177,12 +177,12 @@ main () = Gui.run counter
 - イベントごとに戻る`Park`に`Pending::has_work()`を足す案: 自分でポンプを持つWinUIではできず、イベントごとにworker 0を起こす
 - runの始めからメインのworkerの全体を`Application::Start`の中で動かす案: GUIを使わないプログラムでもtoolkitを初期化する
 - WinUIだけ命令の列で遅らせる案: 1つのbackendだけ、配置と測り方が違う
-- `eml_rt`の`IoDriver`に`poll_fd`のメソッドを足す案: unixのための読み出しをVerusの検証の内側に置く。具体的なdriverは実行系が持つので、`eml_io`の`RealDriver::poll_fd`で足りる
+- `eml_heap`の`IoDriver`に`poll_fd`のメソッドを足す案: unixのための読み出しをVerusの検証の内側に置く。具体的なdriverは実行系が持つので、`eml_io`の`RealDriver::poll_fd`で足りる
 - `Plugin`のtraitを今入れる案: 実装が1つしかないのに、検証するcrateを変える
 - ヒープの外の配列 (OCaml の Bigarray の形): 物体の2つ目の世界ができる。見直す条件は上の「C のハンドル」にある
 - 配列の view: 小さい view が大きい buffer を生かし続け、物体の2つ目の形を作る ([ロードマップ](roadmap.md) の「処理系」の共有の O(1) の部分文字列の項目と同じ理由)
 - Cの関数の呼び出しにlibffiを使う案: Cへの依存が増え、値をCの型に直す実装が2つになる
-- `fn(ctx, argv: *const Word) -> Word` の形の橋渡し: `eml_clink` を `eml_rt` と `Ctx` に縛り、ヒープの配置を CLIF に写し、プールのスレッドに `Ctx` を求める
+- `fn(ctx, argv: *const Word) -> Word` の形の橋渡し: `eml_clink` を `eml_heap` と `Ctx` に縛り、ヒープの配置を CLIF に写し、プールのスレッドに `Ctx` を求める
 - linker の trait を `eml_extern` か新しい crate に置き、`RunConfig` に持たせる案: 葉の crate に lock と `unsafe` が入る。実装するのは `eml_clink` だけで、テストの linker もただの `Linked` の値で足りる
 - つなぐ失敗に診断の番号を付ける案と、すべての宣言をつなぐ案: ライブラリがあるかは機械の事実で、ソースの診断ではない。すべてつなぐと、使わない記号が1つないだけでプログラムが動かなくなる
 - `blocking`の呼び出しで、どの物体の引数もそのページを留めて貸す案: 見捨てた呼び出しの小さい引数ごとに64 KiBのページが残る。空けた小さいブロックは同じページの中で使い回されるので、安全が待つタスクの継続の参照だけに頼る

@@ -28,8 +28,8 @@ use cranelift_codegen::ir::{
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{DataId, FuncId, Linkage, Module};
 use eml_lir::{FnIdx, LirFn, Program, Repr, Trusted};
-use eml_nrt::Kind;
-use eml_nrt::image::SiteRow;
+use eml_runtime::Kind;
+use eml_runtime::image::SiteRow;
 
 use self::apply::{ClosureEntries, ClosureEntry};
 use self::consts::{Data, Datum};
@@ -76,12 +76,12 @@ struct Imports {
 
 impl Imports {
     /// エントリ`symbol`の宣言。下ろしたコードがエントリを名指すのは、どれもここを通る。2つのモードの行は記号と種類が
-    /// 同じ (`eml_nrt`の単体テストが固定する) なので、速いモードの表の宣言は検査モードのコードにも使える
+    /// 同じ (`eml_runtime`の単体テストが固定する) なので、速いモードの表の宣言は検査モードのコードにも使える
     fn entry<M: Module>(&self, module: &mut M, symbol: &str) -> FuncId {
         if let Some(&id) = self.entries.borrow().get(symbol) {
             return id;
         }
-        let entry = eml_nrt::entries::<eml_nrt::mode::Fast>()
+        let entry = eml_runtime::entries::<eml_runtime::mode::Fast>()
             .find(|entry| entry.symbol == symbol)
             .unwrap_or_else(|| panic!("no runtime entry `{symbol}`"));
         // 宣言は領域を使わず、エントリの記号はほかの種類の記号と重ならない接頭辞を持つので、宣言が失敗するのは下ろしの

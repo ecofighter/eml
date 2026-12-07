@@ -4,8 +4,8 @@ use std::io::ErrorKind;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use eml_heap::{Completion, Done, IoDriver, Op, OpKey, RawBuf, Submit};
 use eml_io::RealDriver;
-use eml_rt::{Completion, Done, IoDriver, Op, OpKey, RawBuf, Submit};
 
 /// リセットされた端の読みと覗きの誤りの種類。OS の誤りの写し方は docs/spec/io.md の「時計と driver」にある。
 const RESET_READ: &[ErrorKind] = &[ErrorKind::ConnectionReset];
@@ -592,7 +592,7 @@ fn loopback(port: u16) -> std::net::SocketAddr {
 }
 
 /// `127.0.0.1` の空いているポートで待ち受け、リスナーとポートを返す。
-fn listen(driver: &mut RealDriver, stash: &mut Vec<Completion>) -> (eml_rt::IoHandle, u16) {
+fn listen(driver: &mut RealDriver, stash: &mut Vec<Completion>) -> (eml_heap::IoHandle, u16) {
     let key = submit(driver, Op::Listen { addr: loopback(0) });
     match complete(driver, stash, key).result.unwrap() {
         Done::Listener { handle, port } => (handle, port),
@@ -600,7 +600,7 @@ fn listen(driver: &mut RealDriver, stash: &mut Vec<Completion>) -> (eml_rt::IoHa
     }
 }
 
-fn stream(completion: Completion) -> (eml_rt::IoHandle, std::net::SocketAddr) {
+fn stream(completion: Completion) -> (eml_heap::IoHandle, std::net::SocketAddr) {
     match completion.result.unwrap() {
         Done::Stream { handle, peer } => (handle, peer),
         other => panic!("a stream op ended with {other:?}"),
@@ -612,10 +612,10 @@ fn accepted(
     driver: &mut RealDriver,
     stash: &mut Vec<Completion>,
     op: Started,
-) -> (eml_rt::IoHandle, std::net::SocketAddr) {
+) -> (eml_heap::IoHandle, std::net::SocketAddr) {
     match complete(driver, stash, op).result.unwrap() {
         Done::Accepted { sock, peer } => (
-            driver.adopt(eml_rt::RawResource::Socket(sock)).unwrap(),
+            driver.adopt(eml_heap::RawResource::Socket(sock)).unwrap(),
             peer,
         ),
         other => panic!("an accept ended with {other:?}"),
@@ -626,7 +626,7 @@ fn accepted(
 fn connection(
     driver: &mut RealDriver,
     stash: &mut Vec<Completion>,
-) -> (eml_rt::IoHandle, eml_rt::IoHandle) {
+) -> (eml_heap::IoHandle, eml_heap::IoHandle) {
     let (listener, port) = listen(driver, stash);
     let accept = submit(driver, Op::Accept { listener });
     let connect = submit(
@@ -648,7 +648,7 @@ fn connection(
 /// 閉じた待ち受けが生き残って接続を受けることがあるためである (docs/spec/object-model.mdの「子のプロセス」)。
 /// bindだけしてlistenしないソケットは使わない。macOSはそこへのSYNをresetせずに捨てるので、接続が終わらない。
 fn closed_port() -> (u16, impl Sized) {
-    let spawning = eml_rt::SPAWN_LOCK
+    let spawning = eml_heap::SPAWN_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let listener = std::net::TcpListener::bind(loopback(0)).unwrap();
@@ -1447,7 +1447,7 @@ fn a_submit_closes_dropped_handles() {
     // リスナーは`SPAWN_LOCK`の中で作って閉じ、受けた接続を生かしておく。閉じたリスナーが、ほかのテストが起動した
     // 子の記述子の写しで生き残ることも、空いたポートを次の待ち受けや並行するテストのソケットに取られることもない
     // (`closed_port`)
-    let spawning = eml_rt::SPAWN_LOCK
+    let spawning = eml_heap::SPAWN_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (listener, port) = listen(&mut driver, &mut stash);
@@ -1540,7 +1540,7 @@ const WRITES_UNTIL_PENDING: usize = 8;
 
 fn write_until_pending(
     driver: &mut RealDriver,
-    handle: eml_rt::IoHandle,
+    handle: eml_heap::IoHandle,
     chunk: &mut [u8],
 ) -> OpKey {
     for _ in 0..WRITES_UNTIL_PENDING {
@@ -1565,7 +1565,7 @@ fn write_until_pending(
 fn connect_to_std(
     driver: &mut RealDriver,
     stash: &mut Vec<Completion>,
-) -> (eml_rt::IoHandle, std::net::TcpStream) {
+) -> (eml_heap::IoHandle, std::net::TcpStream) {
     let listener = std::net::TcpListener::bind(loopback(0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let connect = submit(
@@ -1809,7 +1809,7 @@ fn an_accepted_socket_is_used_by_the_driver_of_another_thread() {
     std::thread::spawn(move || {
         let mut other = RealDriver::new().unwrap();
         let mut stash = Vec::new();
-        let handle = other.adopt(eml_rt::RawResource::Socket(sock)).unwrap();
+        let handle = other.adopt(eml_heap::RawResource::Socket(sock)).unwrap();
         let mut got = Vec::new();
         while got.len() < 4 {
             let mut data = [0u8; 4];
@@ -1866,8 +1866,8 @@ fn a_dropped_accepted_socket_is_closed() {
 }
 
 /// `file` を `Op::Adopt` で取り込み、そのハンドルを返す。
-fn adopt_file(driver: &mut RealDriver, file: impl Into<eml_rt::OsHandle>) -> eml_rt::IoHandle {
-    let res = eml_rt::RawResource::File(eml_rt::RawFile::new(file.into()));
+fn adopt_file(driver: &mut RealDriver, file: impl Into<eml_heap::OsHandle>) -> eml_heap::IoHandle {
+    let res = eml_heap::RawResource::File(eml_heap::RawFile::new(file.into()));
     match driver.submit(next_key(), Op::Adopt { res }) {
         Submit::Done(Ok(Done::Handle(handle))) => handle,
         other => panic!("an adopt ended with {other:?}"),
@@ -2008,7 +2008,7 @@ impl Kid {
         // 同じプロセスのほかのテストのスレッドが Apple の `pipe` と `FD_CLOEXEC` の間に作った端を受け継がないよう、
         // eml の起動と同じく `SPAWN_LOCK` の中で起動する。lock の外のスレッドの起動はその端を受け継ぎうる
         // (docs/spec/object-model.md の「子のプロセス」)
-        let spawning = eml_rt::SPAWN_LOCK
+        let spawning = eml_heap::SPAWN_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let kid = Kid(command.spawn().unwrap());
@@ -2017,16 +2017,16 @@ impl Kid {
     }
 
     #[cfg(unix)]
-    fn process(&self) -> eml_rt::RawProcess {
-        eml_rt::RawProcess(self.0.id() as i32)
+    fn process(&self) -> eml_heap::RawProcess {
+        eml_heap::RawProcess(self.0.id() as i32)
     }
 
     /// Windows の `RawProcess` はハンドルを持つので、Host と同じく子のハンドルを写して渡す
     #[cfg(windows)]
-    fn process(&self) -> eml_rt::RawProcess {
+    fn process(&self) -> eml_heap::RawProcess {
         use std::os::windows::io::AsHandle;
 
-        eml_rt::RawProcess(self.0.as_handle().try_clone_to_owned().unwrap())
+        eml_heap::RawProcess(self.0.as_handle().try_clone_to_owned().unwrap())
     }
 }
 
@@ -2034,7 +2034,7 @@ impl Kid {
 fn read_to_end(
     driver: &mut RealDriver,
     stash: &mut Vec<Completion>,
-    handle: eml_rt::IoHandle,
+    handle: eml_heap::IoHandle,
 ) -> Vec<u8> {
     let mut got = Vec::new();
     loop {
@@ -2061,11 +2061,13 @@ fn read_to_end(
 fn a_pipe_reports_eof_after_the_child_exits() {
     let mut driver = RealDriver::new().unwrap();
     let mut stash = Vec::new();
-    let eml_rt::PipePair { parent, child } = driver.pipe(true).unwrap();
+    let eml_heap::PipePair { parent, child } = driver.pipe(true).unwrap();
     let mut kid = Kid::spawn("write", |c| {
         c.stderr(child);
     });
-    let handle = driver.adopt(eml_rt::RawResource::PipeRead(parent)).unwrap();
+    let handle = driver
+        .adopt(eml_heap::RawResource::PipeRead(parent))
+        .unwrap();
     assert_eq!(read_to_end(&mut driver, &mut stash, handle), CHILD_TEXT);
     assert!(kid.0.wait().unwrap().success());
 }
@@ -2075,13 +2077,13 @@ fn a_pipe_reports_eof_after_the_child_exits() {
 fn a_pipe_write_after_the_reader_exited_is_broken() {
     let mut driver = RealDriver::new().unwrap();
     let mut stash = Vec::new();
-    let eml_rt::PipePair { parent, child } = driver.pipe(false).unwrap();
+    let eml_heap::PipePair { parent, child } = driver.pipe(false).unwrap();
     let mut kid = Kid::spawn("exit", |c| {
         c.stdin(child);
     });
     assert!(kid.0.wait().unwrap().success());
     let handle = driver
-        .adopt(eml_rt::RawResource::PipeWrite(parent))
+        .adopt(eml_heap::RawResource::PipeWrite(parent))
         .unwrap();
     let mut data = *b"late";
     let e = run_op(
@@ -2100,8 +2102,10 @@ fn a_pipe_write_after_the_reader_exited_is_broken() {
 fn a_pipe_read_is_cancelled_at_once() {
     let mut driver = RealDriver::new().unwrap();
     let mut stash = Vec::new();
-    let eml_rt::PipePair { parent, child } = driver.pipe(true).unwrap();
-    let handle = driver.adopt(eml_rt::RawResource::PipeRead(parent)).unwrap();
+    let eml_heap::PipePair { parent, child } = driver.pipe(true).unwrap();
+    let handle = driver
+        .adopt(eml_heap::RawResource::PipeRead(parent))
+        .unwrap();
     let mut data = [0u8; 4];
     let read = pending(
         &mut driver,
@@ -2173,14 +2177,16 @@ fn a_pipe_end_is_used_by_the_driver_of_another_thread() {
     use std::io::Write;
 
     let mut driver = RealDriver::new().unwrap();
-    let eml_rt::PipePair { parent, child } = driver.pipe(true).unwrap();
+    let eml_heap::PipePair { parent, child } = driver.pipe(true).unwrap();
     let mut child = std::fs::File::from(child);
     child.write_all(b"ping").unwrap();
     drop(child);
     std::thread::spawn(move || {
         let mut other = RealDriver::new().unwrap();
         let mut stash = Vec::new();
-        let handle = other.adopt(eml_rt::RawResource::PipeRead(parent)).unwrap();
+        let handle = other
+            .adopt(eml_heap::RawResource::PipeRead(parent))
+            .unwrap();
         assert_eq!(read_to_end(&mut other, &mut stash, handle), b"ping");
     })
     .join()

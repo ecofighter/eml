@@ -5,8 +5,8 @@
 #![cfg(not(miri))]
 use std::sync::Arc;
 
-use eml_nrt::{Finished, RunConfig, RunFault, RuntimeError};
-use eml_rt::{Control, Fault, HeapError, Limits};
+use eml_heap::{Control, Fault, HeapError, Limits};
+use eml_runtime::{Finished, RunConfig, RunFault, RuntimeError};
 use eml_sched::config::Sched;
 use eml_test_support::{capture, execute, link};
 
@@ -170,8 +170,8 @@ fn error_text(result: Result<(), RuntimeError>) -> String {
     result.unwrap_err().to_string()
 }
 
-/// forkからjoinまでの列は、`eml_nrt_fork`、左の子の`eml$apply$1`、`eml_nrt_left`、取られていない右の子の
-/// `eml$apply$1`、`eml_nrt_join`で、どの呼び出しの後にも`abort`のバイトの確かめを持たない。子は全域なので中断を
+/// forkからjoinまでの列は、`eml_rt_fork`、左の子の`eml$apply$1`、`eml_rt_left`、取られていない右の子の
+/// `eml$apply$1`、`eml_rt_join`で、どの呼び出しの後にも`abort`のバイトの確かめを持たない。子は全域なので中断を
 /// 起こさず、子の誤りは致命的な誤りの道でフレームを切る。記録はフレームのスタックの領域である。
 #[test]
 fn the_sequence_has_no_unwind_point() {
@@ -203,10 +203,10 @@ fn one(p.0: unit) -> tobj {
         fn0 = colocated %f:f sig0
         fn1 = colocated %eml$raise sig1
         fn2 = %eml_rt_decref sig2
-        fn3 = %eml_nrt_fork sig3
+        fn3 = %eml_rt_fork sig3
         fn4 = colocated %eml$apply$1 sig4
-        fn5 = %eml_nrt_left sig5
-        fn6 = %eml_nrt_join sig6
+        fn5 = %eml_rt_left sig5
+        fn6 = %eml_rt_join sig6
 
     block0(v0: i64, v1: i64):
         v2 = load.i64 notrap aligned v0+40
@@ -748,7 +748,7 @@ fn forever(n.0: int) -> tobj {
 
     /// 中断の途中で戻る子は、その場で動いても、ほかのworkerに取られても、同じ内部の誤りでrunを終える。`exit`の
     /// 中断も、runを終える`exit`にはならない。LIRはエフェクトに型を付けないので、子に`exit`を書ける。1つの
-    /// workerでは、左の子の戻りを`eml_nrt_left`が確かめ、表示する右の子を動かさない。右の子の戻りは`eml_nrt_join`が
+    /// workerでは、左の子の戻りを`eml_rt_left`が確かめ、表示する右の子を動かさない。右の子の戻りは`eml_rt_join`が
     /// 確かめる。最後のプログラムでは、右の子が
     /// `Atomic`の数を1にするまで左の子が待つので、右の子はworker 1が取る。
     #[test]

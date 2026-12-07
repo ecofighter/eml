@@ -4,7 +4,7 @@
 use std::io;
 use std::process::{Command, Stdio};
 
-use eml_rt::{IoDriver, Op, RawBuf};
+use eml_heap::{IoDriver, Op, RawBuf};
 
 use super::super::HELD_ABORT;
 use super::super::backend::{Cancel, Hold};
@@ -29,7 +29,7 @@ fn in_child(path: &str, body: impl FnOnce()) {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     // ほかのテストが作るパイプの端を受け継がないよう、`SPAWN_LOCK` の中で起動する (fake.rs の `os_pipe`)
-    let spawning = eml_rt::SPAWN_LOCK
+    let spawning = eml_heap::SPAWN_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let child = command.spawn().unwrap();

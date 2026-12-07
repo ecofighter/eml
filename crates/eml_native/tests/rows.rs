@@ -2,12 +2,12 @@
 //! JITしたコードにエントリのstubを通して入るので、Miriでは流さない。
 #![cfg(not(miri))]
 use eml_extern::{Extern, OpRet};
+use eml_heap::{Control, Ctx, Fast, Limits, Word};
 use eml_lir::Repr;
 use eml_native::Arg;
 use eml_native::rows::{ATOMIC, INLINE, Lowering, TASK, lowering};
-use eml_nrt::rows::sync::{self as rows, Value};
-use eml_nrt::{Kind, RunFault};
-use eml_rt::{Control, Ctx, Fast, Limits, Word};
+use eml_runtime::rows::sync::{self as rows, Value};
+use eml_runtime::{Kind, RunFault};
 
 use crate::common::native::{agree, clif, host, machine, native, options, program};
 
@@ -131,7 +131,7 @@ fn the_rows_are_partitioned() {
     ];
     for &row in Extern::ALL {
         let symbol = format!("eml_x_{row:?}");
-        let entry = eml_nrt::entries::<eml_nrt::mode::Fast>().find(|e| e.symbol == symbol);
+        let entry = eml_runtime::entries::<eml_runtime::mode::Fast>().find(|e| e.symbol == symbol);
         let lowered = lowering(row);
         if let Some(&(_, how)) = ATOMIC.iter().find(|(r, _)| *r == row) {
             assert_eq!(lowered, Some(Lowering::Atomic(how)), "{row:?}");
@@ -178,7 +178,7 @@ fn the_rows_are_partitioned() {
         (inline, called, par, atomic, task_called, task),
         (45, 189, 1, 3, 98, 0)
     );
-    let rows = eml_nrt::entries::<eml_nrt::mode::Fast>()
+    let rows = eml_runtime::entries::<eml_runtime::mode::Fast>()
         .filter(|e| e.symbol.starts_with("eml_x_") && !e.symbol.starts_with("eml_x_c_"))
         .count();
     assert_eq!(rows, 335);
@@ -395,7 +395,7 @@ fn one_row_functions() -> String {
     text
 }
 
-/// `eml_nrt::rows::sync::call`へ渡す行の引数。
+/// `eml_runtime::rows::sync::call`へ渡す行の引数。
 struct Args<'a>(&'a [Arg]);
 
 impl rows::Args for Args<'_> {
@@ -549,8 +549,8 @@ mod every_inline_row_agrees_with_its_shared_function {
 mod fatal {
     use std::sync::Arc;
 
-    use eml_nrt::HostRef;
-    use eml_rt::{Buffering, StdHost};
+    use eml_heap::{Buffering, StdHost};
+    use eml_runtime::HostRef;
 
     use super::{Case, every_case};
     use crate::common::native::{agree, agree_on, machine, native, options, program};
@@ -589,8 +589,8 @@ mod fatal {
     }
 
     #[test]
-    fn every_failing_pair_gives_the_eml_rt_fault_text() {
-        // `eml_rt::externs`の関数が誤りを返す組では、行は算術の失敗を置いて上げる。関数`r<i>`の行は位置を持たないので、
+    fn every_failing_pair_gives_the_eml_heap_fault_text() {
+        // `eml_heap::externs`の関数が誤りを返す組では、行は算術の失敗を置いて上げる。関数`r<i>`の行は位置を持たないので、
         // 誤りは関数を名指す
         let mut m = machine();
         m.load(
@@ -604,7 +604,7 @@ mod fatal {
             name,
             args,
             expected,
-        } in super::every_eml_rt_case()
+        } in super::every_eml_heap_case()
         {
             let Err(fault) = expected else { continue };
             // SAFETY: R-5: `r<i>`は物体を取らないインラインの行を1つ呼ぶだけで、エフェクトを使わない。
@@ -814,12 +814,12 @@ fn the_inline_table_is_the_arithmetic_list_without_float_mod() {
     assert_eq!(rows, expected);
 }
 
-/// `Bool`、`Ordering`、`IOErrorKind`のタグの定数が`eml_rt::externs`と`eml_lir`で同じであること。比べる行は
-/// `eml_rt`の関数が返すタグを返し、ネイティブのコードはそれを`eml_lir`の配置のタグとして`switch`で読むので、これに頼る
+/// `Bool`、`Ordering`、`IOErrorKind`のタグの定数が`eml_heap::externs`と`eml_lir`で同じであること。比べる行は
+/// `eml_heap`の関数が返すタグを返し、ネイティブのコードはそれを`eml_lir`の配置のタグとして`switch`で読むので、これに頼る
 /// (docs/spec/object-model.mdの「語の ABI」)。
 #[test]
 fn the_tag_constants_agree() {
-    use eml_rt::externs;
+    use eml_heap::externs;
     assert_eq!(externs::FALSE, i64::from(eml_lir::FALSE));
     assert_eq!(externs::TRUE, i64::from(eml_lir::TRUE));
     assert_eq!(externs::LT, i64::from(eml_lir::LT));
@@ -838,10 +838,10 @@ fn the_tag_constants_agree() {
     assert_eq!(externs::IO_OTHER, i64::from(eml_lir::IO_OTHER));
 }
 
-/// `INLINE`の行`ext`を引数`args`に当てたときの、`eml_rt::externs`の関数の答え。インラインの行はどれも、その関数の1つか、
+/// `INLINE`の行`ext`を引数`args`に当てたときの、`eml_heap::externs`の関数の答え。インラインの行はどれも、その関数の1つか、
 /// 引数をそのまま返す移しである。
 fn eml_rt_answer(ext: Extern, args: &[Arg]) -> Result<Arg, RunFault> {
-    use eml_rt::externs;
+    use eml_heap::externs;
     let int = |i: usize| {
         let Arg::I64(n) = args[i] else {
             panic!("argument {i} of `{ext:?}` is not an int")
@@ -854,7 +854,7 @@ fn eml_rt_answer(ext: Extern, args: &[Arg]) -> Result<Arg, RunFault> {
         };
         x
     };
-    let checked = |r: Result<i64, eml_rt::ArithFault>| r.map(Arg::I64).map_err(RunFault::from);
+    let checked = |r: Result<i64, eml_heap::ArithFault>| r.map(Arg::I64).map_err(RunFault::from);
     let word = |n: i64| Ok(Arg::I64(n));
     let real = |x: f64| Ok(Arg::F64(x));
     match ext {
@@ -891,7 +891,7 @@ fn eml_rt_answer(ext: Extern, args: &[Arg]) -> Result<Arg, RunFault> {
     }
 }
 
-/// 行`ext`の引数の組と、`eml_rt::externs`の答え。組は、`int`と`enum`の引数には`INTS`を、`float`の引数には`floats()`を
+/// 行`ext`の引数の組と、`eml_heap::externs`の答え。組は、`int`と`enum`の引数には`INTS`を、`float`の引数には`floats()`を
 /// 並べたすべての組み合わせである。
 fn eml_rt_cases(ext: Extern) -> Vec<(Vec<Arg>, Result<Arg, RunFault>)> {
     let mut combos: Vec<Vec<Arg>> = vec![Vec::new()];
@@ -920,8 +920,8 @@ fn eml_rt_cases(ext: Extern) -> Vec<(Vec<Arg>, Result<Arg, RunFault>)> {
         .collect()
 }
 
-/// `INLINE`のすべての行の、引数の組と`eml_rt::externs`の答え。
-fn every_eml_rt_case() -> Vec<Case> {
+/// `INLINE`のすべての行の、引数の組と`eml_heap::externs`の答え。
+fn every_eml_heap_case() -> Vec<Case> {
     let mut all = Vec::new();
     for (i, &(ext, _)) in INLINE.iter().enumerate() {
         for (args, expected) in eml_rt_cases(ext) {
@@ -936,10 +936,10 @@ fn every_eml_rt_case() -> Vec<Case> {
     all
 }
 
-/// `INLINE`の行のうち`group`が真を返す行の、`eml_rt::externs`の関数が値を返す組をネイティブのコードで流し、同じ値に
-/// なることを確かめて、比べた組の数を返す。失敗する組は`fatal::every_failing_pair_gives_the_eml_rt_fault_text`が
+/// `INLINE`の行のうち`group`が真を返す行の、`eml_heap::externs`の関数が値を返す組をネイティブのコードで流し、同じ値に
+/// なることを確かめて、比べた組の数を返す。失敗する組は`fatal::every_failing_pair_gives_the_eml_heap_fault_text`が
 /// 確かめる。
-fn agree_with_eml_rt(group: impl Fn(Extern) -> bool) -> usize {
+fn agree_with_eml_heap(group: impl Fn(Extern) -> bool) -> usize {
     let mut m = machine();
     m.load(&program(&one_row_functions()), &eml_cabi::Linked::default())
         .unwrap_or_else(|error| panic!("{error:?}"));
@@ -949,7 +949,7 @@ fn agree_with_eml_rt(group: impl Fn(Extern) -> bool) -> usize {
         name,
         args,
         expected,
-    } in every_eml_rt_case()
+    } in every_eml_heap_case()
     {
         if !group(ext) {
             continue;
@@ -971,18 +971,18 @@ fn agree_with_eml_rt(group: impl Fn(Extern) -> bool) -> usize {
 }
 
 /// 2つのテストはどちらも2000より多くの組を比べるので、合わせて4000より多くの組を比べる。
-mod every_inline_row_agrees_with_eml_rt {
-    use super::{agree_with_eml_rt, int_or_float};
+mod every_inline_row_agrees_with_eml_heap {
+    use super::{agree_with_eml_heap, int_or_float};
 
     #[test]
     fn int_and_float_rows() {
-        let compared = agree_with_eml_rt(int_or_float);
+        let compared = agree_with_eml_heap(int_or_float);
         assert!(compared > 2000, "{compared}");
     }
 
     #[test]
     fn char_byte_and_bool_rows() {
-        let compared = agree_with_eml_rt(|ext| !int_or_float(ext));
+        let compared = agree_with_eml_heap(|ext| !int_or_float(ext));
         assert!(compared > 2000, "{compared}");
     }
 }

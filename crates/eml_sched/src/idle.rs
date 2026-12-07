@@ -1,7 +1,7 @@
 //! 空きのworkerのインタプリタ。`eml_steps::idle`を行い、worker 0の眠りとして`eml_steps::verdict`を行う (docs/spec/sched
 //! uler.mdの「眠りと起こし」「判定」)。
 
-use eml_rt::{Ctx, Mode};
+use eml_heap::{Ctx, Mode};
 use eml_steps::Label;
 use eml_steps::idle::{self, At as IdleAt, Effect as IdleEffect, Pc as IdlePc, Seen as IdleSeen};
 use eml_steps::verdict::{self, At, Effect, Pc, RootFact, Seen};
@@ -615,7 +615,7 @@ fn perform<P: Policy>(
 mod tests {
     use std::sync::Arc;
 
-    use eml_rt::{Control, Limits, Word};
+    use eml_heap::{Control, Limits, Word};
     use eml_steps::verdict::{Effect, Seen};
 
     use super::perform;

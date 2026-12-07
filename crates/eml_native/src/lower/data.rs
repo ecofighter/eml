@@ -8,7 +8,7 @@ use eml_lir::{
     Atom, BlockId, Case, CasePattern, Ctor, LayoutCtor, LirFn, Mark, Repr, Reuse, Shape, Term,
     VarId,
 };
-use eml_nrt::worker::{
+use eml_runtime::worker::{
     COUNT_BOXES, COUNT_REUSES, COUNT_UNBOXES, DATA_RELEASE, DATA_STRUCT_UNBOX, DATA_SWITCH,
     DATA_UNPACK,
 };

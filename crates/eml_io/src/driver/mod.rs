@@ -20,7 +20,7 @@ use std::process;
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
-use eml_rt::{
+use eml_heap::{
     Completion, Done, HandleBin, IoDriver, IoHandle, IoWaker, Op, OpKey, PipePair, RawBuf,
     RawProcess, RawResource, Submit,
 };

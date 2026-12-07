@@ -10,22 +10,22 @@ cd "$(dirname "$0")/.."
 
 # 直接の辺 (normal、optional、target固有)。crateごとに1行
 EDGES='eml_cabi: eml_extern
-eml_cli: eml_clink eml_core_ir eml_diagnostics eml_hir eml_io eml_lir eml_native eml_nrt eml_sched eml_syntax eml_tls eml_types
+eml_cli: eml_clink eml_core_ir eml_diagnostics eml_hir eml_io eml_lir eml_native eml_runtime eml_sched eml_syntax eml_tls eml_types
 eml_clink: eml_cabi eml_extern
 eml_core_ir: eml_diagnostics eml_extern eml_hir eml_lir eml_types
 eml_diagnostics:
 eml_extern:
 eml_gui:
+eml_heap:
 eml_hir: eml_diagnostics eml_extern eml_syntax
-eml_io: eml_rt eml_tls
+eml_io: eml_heap eml_tls
 eml_lir: eml_extern
-eml_native: eml_cabi eml_clink eml_extern eml_lir eml_nrt eml_rt
-eml_nrt: eml_cabi eml_extern eml_gui eml_rt eml_sched eml_steps eml_tls
-eml_rt:
-eml_sched: eml_io eml_rt eml_steps
+eml_native: eml_cabi eml_clink eml_extern eml_heap eml_lir eml_runtime
+eml_runtime: eml_cabi eml_extern eml_gui eml_heap eml_sched eml_steps eml_tls
+eml_sched: eml_heap eml_io eml_steps
 eml_steps:
 eml_syntax: eml_diagnostics
-eml_test_support: eml_cli eml_clink eml_core_ir eml_diagnostics eml_hir eml_io eml_lir eml_native eml_nrt eml_rt eml_sched eml_syntax eml_types
+eml_test_support: eml_cli eml_clink eml_core_ir eml_diagnostics eml_heap eml_hir eml_io eml_lir eml_native eml_runtime eml_sched eml_syntax eml_types
 eml_tls:
 eml_types: eml_diagnostics eml_extern eml_hir'
 
@@ -34,10 +34,10 @@ FEATURES='[eml_cli]
 default = ["run", "tls", "gui"]
 types = ["dep:eml_types"]
 core = ["types", "dep:eml_core_ir", "dep:eml_lir"]
-run = ["core", "dep:eml_clink", "dep:eml_io", "dep:eml_native", "dep:eml_nrt", "dep:eml_sched", "dep:libc", "dep:windows-sys"]
-tls = ["run", "eml_nrt/tls", "eml_io/tls", "dep:eml_tls"]
-gui = ["run", "eml_nrt/gui"]
-gui-native = ["gui", "eml_nrt/gui-native"]
+run = ["core", "dep:eml_clink", "dep:eml_io", "dep:eml_native", "dep:eml_runtime", "dep:eml_sched", "dep:libc", "dep:windows-sys"]
+tls = ["run", "eml_runtime/tls", "eml_io/tls", "dep:eml_tls"]
+gui = ["run", "eml_runtime/gui"]
+gui-native = ["gui", "eml_runtime/gui-native"]
 [eml_gui]
 native = [
     "dep:objc2",
@@ -54,7 +54,7 @@ native = [
 ]
 [eml_io]
 tls = ["dep:eml_tls"]
-[eml_nrt]
+[eml_runtime]
 tls = ["dep:eml_tls"]
 gui = ["dep:eml_gui"]
 gui-native = ["gui", "eml_gui/native"]
@@ -65,22 +65,22 @@ default = ["run"]
 hir = ["dep:eml_hir", "dep:eml_cli"]
 types = ["hir", "dep:eml_types", "eml_cli/types"]
 core = ["types", "dep:eml_core_ir", "dep:eml_lir", "eml_cli/core"]
-run = ["core", "dep:eml_clink", "dep:eml_io", "dep:eml_native", "dep:eml_nrt", "dep:eml_rt", "dep:eml_sched", "eml_cli/run"]'
+run = ["core", "dep:eml_clink", "dep:eml_io", "dep:eml_native", "dep:eml_runtime", "dep:eml_heap", "dep:eml_sched", "eml_cli/run"]'
 
 # eml_cliとeml_test_support以外のcrateが、ほかのworkspaceのcrateから再exportする項目。再exportするのは自分の公開の
-# シグネチャの型と、公開の総称な関数を具体化する型だけで、moduleはeml_nrtの__rtだけである
+# シグネチャの型と、公開の総称な関数を具体化する型だけで、moduleはeml_runtimeの__rtだけである
 REEXPORTS='crates/eml_clink/src/lib.rs: pub use eml_cabi::Linked;
 crates/eml_lir/src/lib.rs: pub use eml_extern::{FloatBits, Mark, OpRet, Repr, StructId};
-crates/eml_native/src/lib.rs: pub use eml_nrt::image::Options;
-crates/eml_native/src/mem.rs: pub use eml_rt::IoDriver;
-crates/eml_nrt/src/gui.rs: pub use eml_gui::{Backend, Script};
-crates/eml_nrt/src/lib.rs: pub use eml_rt as __rt;
-crates/eml_nrt/src/lib.rs: pub use eml_rt::HostRef;
-crates/eml_nrt/src/lib.rs: pub use eml_sched::config::{Finished, RunConfig, RunStats, Seat};
-crates/eml_nrt/src/lib.rs: pub use eml_sched::error::{RunFault, RuntimeError};
-crates/eml_nrt/src/mode.rs: pub use eml_rt::{Checked, Fast};
-crates/eml_nrt/src/rows/handle.rs: pub use eml_cabi::Dtor;
-crates/eml_sched/src/lib.rs: pub use eml_rt::{Control, HostRef, Limits, Stop};'
+crates/eml_native/src/lib.rs: pub use eml_runtime::image::Options;
+crates/eml_native/src/mem.rs: pub use eml_heap::IoDriver;
+crates/eml_runtime/src/gui.rs: pub use eml_gui::{Backend, Script};
+crates/eml_runtime/src/lib.rs: pub use eml_heap as __rt;
+crates/eml_runtime/src/lib.rs: pub use eml_heap::HostRef;
+crates/eml_runtime/src/lib.rs: pub use eml_sched::config::{Finished, RunConfig, RunStats, Seat};
+crates/eml_runtime/src/lib.rs: pub use eml_sched::error::{RunFault, RuntimeError};
+crates/eml_runtime/src/mode.rs: pub use eml_heap::{Checked, Fast};
+crates/eml_runtime/src/rows/handle.rs: pub use eml_cabi::Dtor;
+crates/eml_sched/src/lib.rs: pub use eml_heap::{Control, HostRef, Limits, Stop};'
 
 failed=0
 
@@ -187,26 +187,26 @@ TOOL='^(cranelift[a-z-]*|libloading|eml_lir|eml_core_ir|eml_types|eml_hir|eml_sy
 TLS='^(eml_tls|rustls[a-z-]*|aws-lc-rs|aws-lc-sys|ring|webpki-root-certs|security-framework[a-z-]*|schannel|openssl-probe|jni[a-z-]*) v'
 GUI='^(eml_gui|taffy|slotmap|cxx[a-z-]*|link-cplusplus|objc2[a-z-]*|windows-(core|collections|reference|time|implement|interface|result|strings)|qt-build-utils) v'
 
-expect_tree 0 '^eml_rt v' "eml_lir reaches eml_rt" -p eml_lir -e normal
-expect_tree 0 '^(eml_extern|eml_cabi|eml_tls|eml_gui|cranelift[a-z-]*|eml_lir|eml_nrt|eml_native) v' \
+expect_tree 0 '^eml_heap v' "eml_lir reaches eml_heap" -p eml_lir -e normal
+expect_tree 0 '^(eml_extern|eml_cabi|eml_tls|eml_gui|cranelift[a-z-]*|eml_lir|eml_runtime|eml_native) v' \
   "eml_sched reaches a crate above it" -p eml_sched -e normal
 # eml_stepsはworkspaceのcrateに届かない。木に出るeml_の行は自分の1行だけである
 expect_tree 1 '^eml_[a-z_]+ v' "eml_steps reaches a workspace crate" -p eml_steps -e normal
-expect_tree 0 '^(cc|cmake|cxx-build|bindgen|nasm|pkg-config) v' "the runtime closure needs a C toolchain" -p eml_nrt -e normal,build
-expect_tree 0 "$TOOL" "the runtime closure holds a compiler, an engine or a tool" -p eml_nrt -e normal
-expect_tree 0 "$TOOL" "the Tls runtime closure holds a compiler, an engine or a tool" -p eml_nrt -e normal --features eml_nrt/tls
-expect_tree 0 "$TOOL" "the Gui runtime closure holds a compiler, an engine or a tool" -p eml_nrt -e normal --features eml_nrt/gui-native
+expect_tree 0 '^(cc|cmake|cxx-build|bindgen|nasm|pkg-config) v' "the runtime closure needs a C toolchain" -p eml_runtime -e normal,build
+expect_tree 0 "$TOOL" "the runtime closure holds a compiler, an engine or a tool" -p eml_runtime -e normal
+expect_tree 0 "$TOOL" "the Tls runtime closure holds a compiler, an engine or a tool" -p eml_runtime -e normal --features eml_runtime/tls
+expect_tree 0 "$TOOL" "the Gui runtime closure holds a compiler, an engine or a tool" -p eml_runtime -e normal --features eml_runtime/gui-native
 expect_tree 0 "$TOOL" "the Tls and Gui runtime closure holds a compiler, an engine or a tool" \
-  -p eml_nrt -e normal --features eml_nrt/tls,eml_nrt/gui-native
+  -p eml_runtime -e normal --features eml_runtime/tls,eml_runtime/gui-native
 # 実行時の閉包のどの組み合わせも、自分のfeatureのTlsとGuiのcrateだけを持つ
-expect_tree 0 "$TLS" "the base runtime closure holds a Tls crate" -p eml_nrt -e normal
-expect_tree 0 "$GUI" "the base runtime closure holds a Gui crate" -p eml_nrt -e normal
-expect_tree 0 "$GUI" "the Tls runtime closure holds a Gui crate" -p eml_nrt -e normal --features eml_nrt/tls
-expect_tree_some '^eml_tls v' "the Tls runtime closure lacks eml_tls" -p eml_nrt -e normal --features eml_nrt/tls
-expect_tree 0 "$TLS" "the Gui runtime closure holds a Tls crate" -p eml_nrt -e normal --features eml_nrt/gui-native
-expect_tree_some '^eml_gui v' "the Gui runtime closure lacks eml_gui" -p eml_nrt -e normal --features eml_nrt/gui-native
-# eml_nrtのtlsはeml_ioのtlsを有効にしない。`tls.localhost`の終端はツールのテストの道具で、eml_cliが有効にする
-expect_tree 0 '^eml_io feature "tls"' "eml_nrt/tls enables eml_io/tls" -p eml_nrt -e features --features eml_nrt/tls -i eml_io
+expect_tree 0 "$TLS" "the base runtime closure holds a Tls crate" -p eml_runtime -e normal
+expect_tree 0 "$GUI" "the base runtime closure holds a Gui crate" -p eml_runtime -e normal
+expect_tree 0 "$GUI" "the Tls runtime closure holds a Gui crate" -p eml_runtime -e normal --features eml_runtime/tls
+expect_tree_some '^eml_tls v' "the Tls runtime closure lacks eml_tls" -p eml_runtime -e normal --features eml_runtime/tls
+expect_tree 0 "$TLS" "the Gui runtime closure holds a Tls crate" -p eml_runtime -e normal --features eml_runtime/gui-native
+expect_tree_some '^eml_gui v' "the Gui runtime closure lacks eml_gui" -p eml_runtime -e normal --features eml_runtime/gui-native
+# eml_runtimeのtlsはeml_ioのtlsを有効にしない。`tls.localhost`の終端はツールのテストの道具で、eml_cliが有効にする
+expect_tree 0 '^eml_io feature "tls"' "eml_runtime/tls enables eml_io/tls" -p eml_runtime -e features --features eml_runtime/tls -i eml_io
 got=$(cargo tree -p eml_cli -e features -i eml_io --target all --prefix none | tr -d '\r' | { grep -cE '^eml_io feature "tls"' || true; })
 if [ "$got" -lt 1 ]; then
   fail "eml_cli does not enable eml_io/tls"

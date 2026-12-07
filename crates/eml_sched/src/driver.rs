@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use std::thread::{Builder, Scope, ScopedJoinHandle};
 
+use eml_heap::{Control, IoDriver};
 use eml_io::{RealDriver, TestDriver};
-use eml_rt::{Control, IoDriver};
 
 use crate::error::RunFault;
 use crate::park::PollSource;

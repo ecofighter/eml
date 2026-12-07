@@ -1126,7 +1126,7 @@ table! {
             Purity::Pure,
         ),
         // 要素は生の`int`か`float`なので、型変数の位置にある要素も、instanceごとの行でそのReprにする。Floatと
-        // Intの行は、実行系とeml_rtで1つの操作を共有する (docs/spec/stdlib.mdの「`Std.UnboxedArray`」)
+        // Intの行は、実行系とeml_heapで1つの操作を共有する (docs/spec/stdlib.mdの「`Std.UnboxedArray`」)
         UnboxedArrayLength => borrowing(
             &[true],
             kinded("Std.UnboxedArray.length", &[Obj], &[Unr], Int, Unr, Purity::Pure),

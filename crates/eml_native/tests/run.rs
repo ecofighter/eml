@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use eml_cabi::Linked;
+use eml_heap::{Control, Limits};
 use eml_native::NativeMachine;
-use eml_nrt::{Finished, RunConfig, RuntimeError};
-use eml_rt::{Control, Limits};
+use eml_runtime::{Finished, RunConfig, RuntimeError};
 use eml_test_support::capture;
 
 use crate::common::native::{options, program};

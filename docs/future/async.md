@@ -25,7 +25,7 @@ std の `Async` (タスク、スコープ、取り消し、時間) と、I/O の
 | 7 | タスクごとの上限 | タスクの中で深さかスタックの上限を超えると、そのタスクのIOの失敗`ResourceLimit`になる。メモリの上限はrun全体を止める |
 | 8 | 失敗の種類 | `IOErrorKind` は `Cancelled`、`TimedOut`、`ConnectionReset`、`AddrInUse`、`ResourceLimit`、`ConnectionRefused` を持つ。extern はこの6種類を出さず、出すのは `fail_io` だけである ([標準ライブラリ](../spec/stdlib.md) の「`try_io`」) |
 | 9 | 時間 | 時間は今からの長さを `Int` のミリ秒で表す。名前を付けたスコープを期限付きで待つ関数は `Async.drain_within` である |
-| 10 | I/O | std の API は OS によらず完了型にする。buffer は所有ごと渡して返してもらい、受け付け、待ち、取り出しの3段で行う。`IoDriver` の trait を `eml_rt` に置き、`eml_io` が実装する。本物の driver は、OS を呼ばない核と OS ごとの backend (Linux は epoll、Apple は kqueue、Windows は IOCP) で作る |
+| 10 | I/O | std の API は OS によらず完了型にする。buffer は所有ごと渡して返してもらい、受け付け、待ち、取り出しの3段で行う。`IoDriver` の trait を `eml_heap` に置き、`eml_io` が実装する。本物の driver は、OS を呼ばない核と OS ごとの backend (Linux は epoll、Apple は kqueue、Windows は IOCP) で作る |
 | 11 | ハンドルと worker | ハンドルは最初に受け付けた worker の I/O の driver に縛る。別の worker からの受け付けはその worker の受け箱を通して回す |
 | 12 | 読みの buffer | 呼び手が渡した buffer に空きがあれば、受け付けでその空きを1回の読みに貸す。空きがなければ、容量はソケットが読めるようになってから確保する。IOCP ではまず0バイトの受信を出す |
 | 13 | ブロックする呼び出し | ブロックする呼び出しのプールはヒープを持たない。`blocking` の行は型に `<IO, Async>` を要する。std の今の同期の行はタスクの中でその場で動き、非同期のファイルとパイプは I/O の driver の上の `Std.Stream` と `Std.Exec` で書く |
@@ -233,7 +233,7 @@ read_chunk buf s =
 
 ### `IoDriver` と `eml_io`
 
-- `IoDriver` の trait は `eml_rt` の中で `Host` の隣に置く。今は `verus!` の外の安全なつなぎのコードで、`external_body` も信頼の一覧の行も持たない ([I/O](../spec/io.md) の「時計と driver」)。`eml_rt` の extern が driver を要るまでは実行系が持ち、`Ctx` には入れない。`eml_rt` の extern が I/O を持ち、`Ctx` が driver を持つときに、`external_body` と信頼の一覧の行を足す
+- `IoDriver` の trait は `eml_heap` の中で `Host` の隣に置く。今は `verus!` の外の安全なつなぎのコードで、`external_body` も信頼の一覧の行も持たない ([I/O](../spec/io.md) の「時計と driver」)。`eml_heap` の extern が driver を要るまでは実行系が持ち、`Ctx` には入れない。`eml_heap` の extern が I/O を持ち、`Ctx` が driver を持つときに、`external_body` と信頼の一覧の行を足す
 - 新しい crate `eml_io` が実装する。本物の driver は worker ごとに1つで、その worker の待ちと起こしを受け持つ。テストの driver は仮想の時計、メモリの上のストリーム、seed で決まる完了の順を持つ。どちらも同じ trait の後ろにあり、時計の選び方 (`Clock`) で選ぶ。driver は作ったスレッドから動かないので、`Session::run` は driver そのものでなく、`Copy + Send` の `Clock` と seed を渡し、各 worker が自分のスレッドの上で driver を作る
 - driverのどの待ちもworkerを起こす知らせと監視のスレッドの起こしで戻る。driverは内部の刻みを持たない ([I/O](../spec/io.md)の「時計とdriver」)
 - 本物の driver は、OS を呼ばない核と、`libc` と `windows-sys` で自前に書いた OS ごとの backend (Linux は epoll、Apple は kqueue、Windows は IOCP) からなり、io_uring は使わない (理由は [計測の基準](../implementation/benchmarks.md) の「io_uring と epoll」)。mio は Windows で AFD の readiness を真似るので採らない。核は保留の操作を呼ぶ側の鍵で引く1つの表で持ち、プールと名前の解決のスレッドも自前で持つ。構成は [アーキテクチャ](../implementation/architecture.md) の「`eml_io` の内部」にある
@@ -374,6 +374,6 @@ TLS のクライアント `Std.Tls` の面、失敗、包みの形は [標準ラ
 - `Counter` のほかの `Atomic`: 既定は作らない
 - タスクを置くworkerを選ぶAPI (`spawn_here`など): 既定は作らない。workerを名指しするプリミティブは`Async.start_on_main`だけである ([標準ライブラリ](../spec/stdlib.md)の「`Std.Async`」)
 - channel のキュー: 既定は mutex で、ロックフリーには後でランタイムの中だけで替える
-- `Lin` の closer token: 既定は作らない。`Chan.owned : Int -> <IO> (Chan a, ChanOwner)` のように `Lin` の `Foreign` の `ChanOwner` を足し、その `Drop` が run の mail に閉じる項を積む形である。`TaskHandle` の `Drop` と同じ仕組みなので、`eml_rt` は変わらず、送受信に費用を足さない。これで足りなければ、`Chan a` を `Unr` の `Foreign` のハンドルにする。channel の Rust の構造は変わらず、ハンドルの読みと放す引き金だけが変わる ([ロードマップ](roadmap.md) の「非同期」)
+- `Lin` の closer token: 既定は作らない。`Chan.owned : Int -> <IO> (Chan a, ChanOwner)` のように `Lin` の `Foreign` の `ChanOwner` を足し、その `Drop` が run の mail に閉じる項を積む形である。`TaskHandle` の `Drop` と同じ仕組みなので、`eml_heap` は変わらず、送受信に費用を足さない。これで足りなければ、`Chan a` を `Unr` の `Foreign` のハンドルにする。channel の Rust の構造は変わらず、ハンドルの読みと放す引き金だけが変わる ([ロードマップ](roadmap.md) の「非同期」)
 - `Time` のモジュール: 上の「時間」にある
 - UDP、`SO_REUSEPORT`、非同期の名前の解決、`Net.resolve`、Happy Eyeballs: 上の「ネットワークとシグナル」の「後で足すもの」にある

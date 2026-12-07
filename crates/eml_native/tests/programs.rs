@@ -244,8 +244,8 @@ main () =
 
 /// 捕まらない誤りで終わるrunは、致命的な誤りの道を通る。
 mod fatal {
-    use eml_nrt::RuntimeError;
-    use eml_rt::{ArithFault, Fault, HeapError};
+    use eml_heap::{ArithFault, Fault, HeapError};
+    use eml_runtime::RuntimeError;
     use eml_sched::error::{RunFault, SourceLocation};
 
     use crate::common::native::{run_lir, run_unverified};

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use eml_rt::{Control, Limits};
+use eml_heap::{Control, Limits};
 
 use crate::doorbell::Doorbell;
 use crate::driver::{Clock, JOB_QUIESCE_LIMIT, VirtualSignal};

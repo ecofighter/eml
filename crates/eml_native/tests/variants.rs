@@ -2,7 +2,7 @@
 //! 薄い形のフレームを通るyieldと再開、変種のフレームを通る巻き戻しを、ソースから作ったプログラムで確かめる。JITした
 //! コードにエントリのstubを通して入るので、Miriでは流さない。
 #![cfg(not(miri))]
-use eml_nrt::RunStats;
+use eml_runtime::RunStats;
 use eml_test_support::lir;
 
 use crate::common::native::run_stats;

@@ -23,7 +23,7 @@ pub use eml_io::{Masked, script_host, stdio_host};
 #[cfg(feature = "run")]
 pub use eml_native::{Options, execute};
 #[cfg(feature = "gui")]
-pub use eml_nrt::gui::{Backend, Script, park as gui_park};
+pub use eml_runtime::gui::{Backend, Script, park as gui_park};
 #[cfg(feature = "run")]
 pub use eml_sched::config::{Finished, RunConfig, RunStats, Sched};
 #[cfg(feature = "run")]
@@ -282,7 +282,7 @@ pub fn default_limits() -> Limits {
     }
 }
 
-/// `eml_rt`はvstdだけに依存したままにするため、OSに問い合わせるのはここである。`src/`の`unsafe`の呼び出しは、
+/// `eml_heap`はvstdだけに依存したままにするため、OSに問い合わせるのはここである。`src/`の`unsafe`の呼び出しは、
 /// この関数、`lower_trusted`、`Session::compile`、binの`interrupt`モジュールの中だけに置く。`unsafe fn`は
 /// `Session::load_with_std`と`lower_trusted`だけである。
 #[cfg(all(feature = "run", unix))]

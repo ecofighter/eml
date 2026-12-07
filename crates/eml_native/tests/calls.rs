@@ -5,7 +5,7 @@
 use eml_native::Arg;
 
 use eml_cabi::Linked;
-use eml_nrt::image::Options;
+use eml_runtime::image::Options;
 
 use crate::common::native::{agree, call, clif, machine, native, options, program};
 
@@ -431,11 +431,11 @@ b2:
 fn a_growing_heap_hits_the_memory_limit() {
     for debug_heap in [true, false] {
         let run = |n: u32| {
-            let control = std::sync::Arc::new(eml_rt::Control::new(eml_rt::Limits {
+            let control = std::sync::Arc::new(eml_heap::Control::new(eml_heap::Limits {
                 max_bytes: 4 * 0x1_0000,
-                ..eml_rt::Limits::default()
+                ..eml_heap::Limits::default()
             }));
-            let config = eml_nrt::RunConfig::default()
+            let config = eml_runtime::RunConfig::default()
                 .with_debug_heap(debug_heap)
                 .with_control(control);
             crate::common::native::execute(&program(&cons_loop(n)), &config).1

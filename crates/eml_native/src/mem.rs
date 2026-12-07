@@ -1,5 +1,5 @@
-//! `eml_rt`の物体の配置を読む唯一のmodule (docs/spec/object-model.md の「語の位置」)。メモリに触るコード生成をここに置き、
-//! 生成したコードが頼る配置の事実を1か所で`eml_rt`に結び付ける。
+//! `eml_heap`の物体の配置を読む唯一のmodule (docs/spec/object-model.md の「語の位置」)。メモリに触るコード生成をここに置き、
+//! 生成したコードが頼る配置の事実を1か所で`eml_heap`に結び付ける。
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{
     AtomicRmwOp, GlobalValue, InstBuilder, MemFlagsData, StackSlot, StackSlotData, StackSlotKind,
@@ -7,16 +7,16 @@ use cranelift_codegen::ir::{
 };
 use cranelift_frontend::FunctionBuilder;
 use eml_lir::Shape;
-// `NativeMachine::with_driver`の公開のシグネチャの型。`eml_rt`を名指すのはこのmoduleだけである
-pub use eml_rt::IoDriver;
-use eml_rt::rc::{DECREF_FAST_BIAS, DECREF_FAST_SPAN, DUP_FAST_BIAS, DUP_FAST_SPAN};
-use eml_rt::{
+// `NativeMachine::with_driver`の公開のシグネチャの型。`eml_heap`を名指すのはこのmoduleだけである
+pub use eml_heap::IoDriver;
+use eml_heap::rc::{DECREF_FAST_BIAS, DECREF_FAST_SPAN, DUP_FAST_BIAS, DUP_FAST_SPAN};
+use eml_heap::{
     CTX_FAULT, CTX_STACK_LIMIT, CTX_STOP, CTX_YIELD_ABORT, CTX_YIELD_TARGET, Kind, Meta, Word,
     layout,
 };
 
-// reuseは走査する語が`REUSE_SCANNED_LIMIT`個未満の形だけを組にし、ネイティブのコードはそれを数の語なしで`eml_rt`の上に
-// 下ろすので、上限は`eml_rt`の上限以下でなければならない (docs/spec/object-model.md の「ペイロード」)
+// reuseは走査する語が`REUSE_SCANNED_LIMIT`個未満の形だけを組にし、ネイティブのコードはそれを数の語なしで`eml_heap`の上に
+// 下ろすので、上限は`eml_heap`の上限以下でなければならない (docs/spec/object-model.md の「ペイロード」)
 const _: () = assert!(Shape::REUSE_SCANNED_LIMIT as usize <= layout::INLINE_SCAN_LIMIT);
 
 /// `n`の即値の語。呼ぶ側は、タグなど63ビットに収まる値を渡す。
@@ -169,7 +169,7 @@ pub fn box_of_token(_b: &mut FunctionBuilder, tok: Value) -> Value {
 }
 
 /// 走査する語を`scanned`個持つ`Data`の、ペイロードの`position`番目の欄 (`Shape::positions`の位置) のバイトのずれ。
-/// 走査する語が多い形は先頭に数の語を持つので、`eml_rt`の`data_first`の分だけずれる。
+/// 走査する語が多い形は先頭に数の語を持つので、`eml_heap`の`data_first`の分だけずれる。
 fn field_offset(scanned: u32, position: u32) -> i32 {
     let first = layout::data_first(scanned as usize, false);
     i32::try_from(layout::slot_byte_offset(first + position as usize))

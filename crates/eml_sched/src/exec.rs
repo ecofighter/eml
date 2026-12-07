@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use eml_rt::{Control, Ctx, HostRef, Mode, Owners};
+use eml_heap::{Control, Ctx, HostRef, Mode, Owners};
 
 use crate::core::WorkerCore;
 use crate::job::Item;

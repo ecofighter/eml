@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use eml_native::NativeMachine;
-use eml_nrt::RunConfig;
+use eml_runtime::RunConfig;
 use eml_sched::driver::Clock;
 use eml_sched::{Control, Limits};
 use eml_test_support::{RecordingHost, capture, link, on_run_thread, options};

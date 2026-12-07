@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, Thread};
 use std::time::Duration;
 
-use eml_rt::Control;
+use eml_heap::Control;
 
 use crate::cells::MailItem;
 use crate::doorbell::Doorbell;
@@ -91,7 +91,7 @@ fn relay(control: &Control, run: &Run) {
 mod tests {
     use std::sync::Arc;
 
-    use eml_rt::{Checked, Control, Heap, Limits};
+    use eml_heap::{Checked, Control, Heap, Limits};
 
     use super::relay;
     use crate::driver::Clock;

@@ -10,13 +10,13 @@ use cranelift_module::{Module, ModuleError};
 use eml_cabi::{CCall, Dtor, Linked};
 use eml_extern::{CFunction, CRet, Extern, ExternEffect, ExternRef, RuntimeEntry};
 use eml_lir::{LirFn, OpRet, Program, Repr, Rhs, Stmt, Trusted};
-use eml_nrt::image::{
+use eml_runtime::image::{
     CRow, CodeRow, DATUM_BIG_INT, DATUM_C, DATUM_EFFECT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT,
     DATUM_FN, DATUM_MASK, DATUM_SIG, DATUM_STRING, DatumRow, Door, Entrances, FnRow, Image,
     MaskRow, NO_EFFECT, Options, PapRow, SiteRow, Slice, Str,
 };
-use eml_nrt::mode::{Checked, Engine, Fast};
-use eml_nrt::{Finished, HostRef, Kind, RunConfig, RunFault, RuntimeError, Seat, Thunk};
+use eml_runtime::mode::{Checked, Engine, Fast};
+use eml_runtime::{Finished, HostRef, Kind, RunConfig, RunFault, RuntimeError, Seat, Thunk};
 
 use crate::abi::{Built, EntrySig, SigWords, jit_builder};
 use crate::lower::consts::Datum;
@@ -400,7 +400,7 @@ impl NativeMachine {
         if !linked.fits(&program.c_functions, &program.c_handles) {
             return Err(LoadError::LinkMismatch);
         }
-        // 始めの関数もrunが`argv[0]`の語を受け取る関数である (`eml_nrt::run::run`の約束)
+        // 始めの関数もrunが`argv[0]`の語を受け取る関数である (`eml_runtime::run::run`の約束)
         let entry = program.function(program.entry);
         if lower::rets(entry) != [Kind::I64] {
             return Err(LoadError::Entry {
@@ -710,7 +710,7 @@ impl NativeMachine {
                 code,
                 params: params.len() as u32,
             },
-            // `eml_nrt::run::run`は、結果のない入口でも`argv`に1語を求める
+            // `eml_runtime::run::run`は、結果のない入口でも`argv`に1語を求める
             words: params.len().max(rets.len()).max(1),
             counted,
         })
@@ -761,7 +761,7 @@ impl NativeMachine {
         }
         let (thunk, code) = self.entry_of(name)?;
         // `params`は0である。runは`root_result`のない`main`の`params`を根の確かめにだけ読み、`call`は引数を自分で
-        // `argv`に置くので、確かめを通すために0を渡す (`eml_nrt::run::run`の約束)
+        // `argv`に置くので、確かめを通すために0を渡す (`eml_runtime::run::run`の約束)
         let main = Door {
             thunk,
             code,
@@ -783,7 +783,7 @@ impl NativeMachine {
     ///
     /// `thunk(ctx, code, argv)`を呼ぶことはemlのコードへの呼び出しで、呼ぶ側は、`call`の約束 (R-5) と、
     /// `call`ならそれ自身が保証することを約束する。
-    /// 呼び出しは、マシンが生きている間に、このマシンの`Image`のrun (`eml_nrt::run::run`) の中で、そのrunのworkerの上で
+    /// 呼び出しは、マシンが生きている間に、このマシンの`Image`のrun (`eml_runtime::run::run`) の中で、そのrunのworkerの上で
     /// その`Ctx`を使って行う。`argv`は引数と結果ごとにslotを持ち、各引数の種類の語を入れてある。物体の語はどれも、即値か、
     /// その`Ctx`の (ヒープか付けた塊の) 生きている物体で、所有の引数なら、呼び出しが消費する参照を1つ持つ。数える結果は
     /// 呼ぶ側が持つ。
@@ -924,7 +924,7 @@ impl NativeMachine {
         // `Std.Async`の`start_task`、`resume_task`、`resume_io`の`Door`である。runは`Entrances`の文書の語をそれらの
         // 仮引数のReprで渡すので、どの語も同じReprの仮引数に届く。`job`は`par`か`Std.Async.fork_job`を持つプログラムの
         // `eml$apply$1`の`Door`で、そのthunkは`argv[0]`の語を1つ読み、`()`を足して渡す。runがそこに置くのは、
-        // `eml_nrt_fork`に渡った右の子の閉包か、`AsyncForkJob`の行に渡った`compute`の仕事の閉包である。どちらも
+        // `eml_rt_fork`に渡った右の子の閉包か、`AsyncForkJob`の行に渡った`compute`の仕事の閉包である。どちらも
         // 1つの`()`を待つ関数の値である (docs/spec/native.mdの「`par`」、「タスク」)。それらの関数とそれが呼ぶものは
         // emlのコードと行のエントリなので、K-1からK-3は行のエントリと`enter`が守る。仕事の項を作るのはこの2つだけで、
         // そのどちらかを持つプログラムでだけ`load`が`job`を作る。`image.c`のどの行も`Tables`が持つ宣言を指し、`call`と
@@ -1036,10 +1036,10 @@ unsafe fn thunk_at(address: *const u8) -> Thunk {
     unsafe { std::mem::transmute::<*const u8, Thunk>(address) }
 }
 
-/// モード`M`での`eml_nrt::run::run`。`M`はマシンの下ろし方のモードである。
+/// モード`M`での`eml_runtime::run::run`。`M`はマシンの下ろし方のモードである。
 ///
 /// # Safety
-/// `eml_nrt::run::run`と同じ。
+/// `eml_runtime::run::run`と同じ。
 unsafe fn run_in<M: Engine>(
     image: &Image,
     entrances: &Entrances,
@@ -1049,7 +1049,7 @@ unsafe fn run_in<M: Engine>(
     driver: Option<Box<dyn IoDriver>>,
 ) -> Result<Finished, RuntimeError> {
     // SAFETY: 呼ぶ側の約束
-    unsafe { eml_nrt::run::run::<M>(image, entrances, config, host, options, driver) }
+    unsafe { eml_runtime::run::run::<M>(image, entrances, config, host, options, driver) }
 }
 
 /// モード`M`のエントリ`name`のアドレス。`M`は、マシンの下ろし方とrunのモードである。ビルダーは、finalizeで
@@ -1057,7 +1057,7 @@ unsafe fn run_in<M: Engine>(
 /// 1回の呼び出しは多くてエントリの数だけ記号を比べる。呼ぶのは、コードが名指したエントリと、libcallのようなエントリで
 /// ない外の名前ごとに1回である。エントリでない名前は断り、ビルダーはそれを既定の`dlsym`で引く
 fn entry_address<M: Engine>(name: &str) -> Option<*const u8> {
-    eml_nrt::entries::<M>()
+    eml_runtime::entries::<M>()
         .find(|entry| entry.symbol == name)
         .map(|entry| (entry.address)())
 }
@@ -1081,7 +1081,7 @@ fn module_error(error: ModuleError) -> LoadError {
 /// `eml_enter`の対象でなければ、コードを作る前に断る。そこで`eml_enter`を呼ぶとプロセスが止まり、作ったコードも使わない
 /// ためである (docs/spec/native.md の「対象」)。
 fn supported(function: &str) -> Result<(), RuntimeError> {
-    if eml_nrt::SUPPORTED {
+    if eml_runtime::SUPPORTED {
         Ok(())
     } else {
         Err(internal(
@@ -1157,8 +1157,8 @@ mod tests {
     use cranelift_module::Module;
     use eml_cabi::Linked;
     use eml_lir::Trusted;
-    use eml_nrt::RunConfig;
-    use eml_nrt::mode::{Checked, Engine, Fast};
+    use eml_runtime::RunConfig;
+    use eml_runtime::mode::{Checked, Engine, Fast};
 
     use super::{NativeMachine, entry_address};
 
@@ -1176,7 +1176,7 @@ mod tests {
     }
 
     fn is_entry(symbol: &str) -> bool {
-        eml_nrt::entries::<Fast>().any(|entry| entry.symbol == symbol)
+        eml_runtime::entries::<Fast>().any(|entry| entry.symbol == symbol)
     }
 
     /// マシンのmoduleが宣言したエントリ。名前の順である。
@@ -1220,7 +1220,7 @@ fn entry$main() -> unit {
         assert_eq!(declared(&machine), named(&machine));
         assert_eq!(
             declared(&machine),
-            ["eml_nrt_failed", "eml_nrt_pap", "eml_nrt_safepoint"]
+            ["eml_rt_failed", "eml_rt_pap", "eml_rt_safepoint"]
         );
         let checked = loaded(EMPTY, &RunConfig::default().with_debug_heap(true));
         assert_eq!(declared(&checked), named(&checked));
@@ -1228,7 +1228,7 @@ fn entry$main() -> unit {
 
     #[test]
     fn an_entry_named_only_by_function_value_code_is_declared() {
-        // `apply &add(a.0)`は2つを待つ値に1つを渡すので、`eml$apply$1`が`eml_nrt_pap`でPAPを作る。そのエントリを
+        // `apply &add(a.0)`は2つを待つ値に1つを渡すので、`eml$apply$1`が`eml_rt_pap`でPAPを作る。そのエントリを
         // 名指すのは、プログラムのすべての関数の後で下ろす`apply`の補助の関数だけである
         let text = "\
 fn add(a.0: tobj, b.1: tobj) -> tobj {
@@ -1250,19 +1250,19 @@ fn entry$main() -> unit {
         let machine = loaded(text, &RunConfig::default());
         for function in ["add", "entry$main"] {
             let clif = &machine.clif[function];
-            assert!(!clif.contains("%eml_nrt_pap"), "{function}: {clif}");
+            assert!(!clif.contains("%eml_rt_pap"), "{function}: {clif}");
         }
-        assert!(machine.clif["eml$apply$1"].contains("%eml_nrt_pap"));
+        assert!(machine.clif["eml$apply$1"].contains("%eml_rt_pap"));
         let declared = declared(&machine);
         assert!(
-            declared.iter().any(|symbol| symbol == "eml_nrt_pap"),
+            declared.iter().any(|symbol| symbol == "eml_rt_pap"),
             "{declared:?}"
         );
         assert_eq!(declared, named(&machine));
     }
 
     fn resolves_each_entry_to_its_own_address<M: Engine>() {
-        for entry in eml_nrt::entries::<M>() {
+        for entry in eml_runtime::entries::<M>() {
             assert_eq!(
                 entry_address::<M>(entry.symbol),
                 Some((entry.address)()),

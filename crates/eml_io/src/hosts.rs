@@ -5,7 +5,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use eml_rt::{HostRef, StdHost};
+use eml_heap::{HostRef, StdHost};
 
 use crate::mask::Unmasked;
 

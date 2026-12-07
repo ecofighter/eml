@@ -146,7 +146,7 @@ R1 と R2 から、ブロックの番号の順は辺の向きに沿った順 (�
 - `Lin` のフィールドも `dup` されない。型の正しいプログラムでは、`Lin` のフィールドの持ち主 (下の「Perceus」) も `Lin` である。データの Kind はフィールドの Kind の上限で決まるためである ([型と Kind](types.md) の「Kind」)。`Lin` の持ち主は分解した後に使われないので、Perceus がフィールドの所有を取るどの時点でも、持ち主はその命令で必要でなく、解かれる。フィールドは `release` で受け取られる
   - 後の行のパターンが分解した値かその祖先を束縛する決定木 (`| other -> ..`、`| W h _ -> ..`) でも同じである。決定木の途中の行き先ではフィールドは借りたままで、所有を取る葉では持ち主が死んでいる
   - この議論は、決定木の途中にガードがないことに依る
-- `unr` でない変数の `dup` と `decref` は、V1 が静的に拒む (下の「verifier」)。`FileIn` を含む `Lin` のデータとクロージャの `dup` は、`lin` ビットが立っていないとほかの物体と区別できないので、この静的な検査が覆う。`lin` ビットの立った物体 (`FileIn` など) の参照を増やす違反は、検査モードの `eml_rt` も実行時に見つける ([オブジェクトモデル](object-model.md) の「`lin` ビット」)
+- `unr` でない変数の `dup` と `decref` は、V1 が静的に拒む (下の「verifier」)。`FileIn` を含む `Lin` のデータとクロージャの `dup` は、`lin` ビットが立っていないとほかの物体と区別できないので、この静的な検査が覆う。`lin` ビットの立った物体 (`FileIn` など) の参照を増やす違反は、検査モードの `eml_heap` も実行時に見つける ([オブジェクトモデル](object-model.md) の「`lin` ビット」)
 - 文字列のリテラル (`const`) の値は、凍結した領域の不死の物体を指す ([オブジェクトモデル](object-model.md) の「凍結した領域」)。それでも LIR は、リテラルについても `dup` と `decref` の釣り合いを保つ。値がリテラルだからといって `dup` や `decref` を消すパスは作らない
 
 ### Kind の印
@@ -312,16 +312,16 @@ R1 と R2 から、ブロックの番号の順は辺の向きに沿った順 (�
 
 ## 基本操作と実行の文脈
 
-EP ([Core IR](core-ir.md)の「evidence passing」) の出力は、普通の呼び出しと分岐、節の呼び出し、決まった表の基本操作だけになる。この節は、その基本操作と節の呼び出しの意味と、それが読み書きする実行時のモデルを定める。`eml_rt`の`Ctx`とネイティブの実行系が実装する。
+EP ([Core IR](core-ir.md)の「evidence passing」) の出力は、普通の呼び出しと分岐、節の呼び出し、決まった表の基本操作だけになる。この節は、その基本操作と節の呼び出しの意味と、それが読み書きする実行時のモデルを定める。`eml_heap`の`Ctx`とネイティブの実行系が実装する。
 
 ### 実行の文脈
 
-実行の文脈は、次の2つである。ネイティブの実行系は、これを実行の単位ごとに持つ。1つのworkerで`par`と`Async`のタスクを切り替えるので ([スケジューラ](scheduler.md)の「workerのループ」)、タスクごとに持つか、切り替えで退避する。`eml_rt`では、実行文脈`Ctx`が2つを持ち、タスクはyieldの状態がなしの安全点でだけ切り替えて、`evv`だけを退避する ([オブジェクトモデル](object-model.md)の「実行文脈`Ctx`」)。
+実行の文脈は、次の2つである。ネイティブの実行系は、これを実行の単位ごとに持つ。1つのworkerで`par`と`Async`のタスクを切り替えるので ([スケジューラ](scheduler.md)の「workerのループ」)、タスクごとに持つか、切り替えで退避する。`eml_heap`では、実行文脈`Ctx`が2つを持ち、タスクはyieldの状態がなしの安全点でだけ切り替えて、`evv`だけを退避する ([オブジェクトモデル](object-model.md)の「実行文脈`Ctx`」)。
 
 - `evv`: 今有効な evidence の並び。内側の handler を先頭にした永続リストで、書き換えない。handler を設けるたびに、先頭に足した新しいリストを作る。空のリストは `()` である
 - yield の状態: なし、yield 中、中断中のどれか。yield 中と中断中は、宛先の evidence と節の本体のクロージャを持ち、yield 中は組み立て中の継続 κ も持つ。中断は κ を組み立てずにタスクのスタックを巻き戻す (下の「実行の意味」)
 
-`eml_rt` の `Ctx` は、yield の状態を平らな記録 `{ target, clause, cont, abort }` で持ち、宛先 `target` が `()` のときを「なし」とする。ネイティブのコードが、決まった位置の語と即値の1回の比較で、yield 中かを読めるようにするためである。
+`eml_heap` の `Ctx` は、yield の状態を平らな記録 `{ target, clause, cont, abort }` で持ち、宛先 `target` が `()` のときを「なし」とする。ネイティブのコードが、決まった位置の語と即値の1回の比較で、yield 中かを読めるようにするためである。
 
 `evv` を関数の引数で渡す形は採らない。関数の値の呼び出しの規約が「yield しうるか」で分かれ、関数の値として使う関数に evidence の引数を足す一様化が要るためである。`mask` の包みが残すフレームは handler の数で抑えられる (下の「`evv` の不変条件」) ので、文脈に持つ形にした。
 
@@ -366,7 +366,7 @@ handle の実行と、継続の再開のたびに、新しい evidence を作る
   - 表は引数ごとの借用の印 (`PrimRow::borrowed`) を `params` と並べて持ち、長さは `params` と同じである
 - 表は `eml_lir` に置き (`Prim::row`)、`eml_extern` には入れない。`eml_extern` の表は `std/` と1対1に結び付けるテストを持ち、基本操作はソースに現れないためである。Core IR も同じ `Prim` を使う
 - 基本操作は純粋でないとみなし、縮約は消さない。例外は `root_get` と `empty_mut_array` で、根か定数を読むだけなので、結果を使わなければ消す
-- `eml_rt`の`Ctx`は、`dummy`、`empty_mut_array`を除く基本操作をメソッドとして実装し、動作をVerusで証明する ([オブジェクトモデル](object-model.md)の「実行文脈`Ctx`」)。`ev_last_state`は`ev_take_state`を走らせる。即値はメソッドの引数になる
+- `eml_heap`の`Ctx`は、`dummy`、`empty_mut_array`を除く基本操作をメソッドとして実装し、動作をVerusで証明する ([オブジェクトモデル](object-model.md)の「実行文脈`Ctx`」)。`ev_last_state`は`ev_take_state`を走らせる。即値はメソッドの引数になる
 
 | 基本操作 | 引数 | 借用 | 結果 | 動作 |
 |---|---|---|---|---|
@@ -450,7 +450,7 @@ handle の実行と、継続の再開のたびに、新しい evidence を作る
 
 - yield 中に返す値は、呼び出し元が使わずに捨てる
 - 関数の `ret` が `obj` か `tobj` なら `prim dummy()` の値を、`int` なら `0` を、`float` なら `0.0` を、`enum` なら `#0` を、`unit` なら `()` を返す。`tobj` にも物体を使うのは、互換の位置を通って `obj` の変数に入ることがあるためである (`ret` が `tobj` の関数の結果を `obj` の変数で受ける形)。`ret` が構造体なら、構造体の変数に `prim dummy()` を束縛して返す。box の挿入がこの束縛を `unbox` で受け直すので、開いた後は、下の構造体の `unbox` の約束で葉のダミーになる ([Core IR](core-ir.md) の「yield の地点」)
-- ダミーは、変換と RC の命令に当たる。EP は遅い道の先頭で、使わない x を `drop` し ([Core IR](core-ir.md) の「yield の地点」)、box の挿入は呼び出しの結果を受け直す `unbox` と `box` を呼び出しの直後 (yield の確認の前) に置く。そのため、実行時は次を守る。`eml_rt` も同じ約束を守る
+- ダミーは、変換と RC の命令に当たる。EP は遅い道の先頭で、使わない x を `drop` し ([Core IR](core-ir.md) の「yield の地点」)、box の挿入は呼び出しの結果を受け直す `unbox` と `box` を呼び出しの直後 (yield の確認の前) に置く。そのため、実行時は次を守る。`eml_heap` も同じ約束を守る
   - `dummy` の値は、`dup`、`decref`、`drop` で何も起こさない
   - `unbox` は、ダミーを受けても誤りにせず、何かの値を返す。その値は捨てられる
   - `box` は、ダミーを受けたらダミーを返す。`0`、`0.0`、`#0` は普通に箱に入れ、その値は捨てられる
@@ -679,7 +679,7 @@ Perceus は、`switch` と `unpack` のフィールドを借りたまま使い�
 
 ### reuse
 
-reuseのパスは、Perceusが手放す箱をtokenにし、同じ物理的な語の数の`con`がその箱を使うようにする。箱が一意なら、解放と確保をしないで済む。どの`con`がどのtokenを使うか、ヘッダを書くか、どの引数を書かないか、使わない道のどこでtokenを手放すかは、すべてLIRに書く。ネイティブのコード生成は、書かれたとおりに`eml_rt`の部品を並べるだけである ([オブジェクトモデル](object-model.md)の「reuse」、[ネイティブの実行系](native.md)の「データ」)。
+reuseのパスは、Perceusが手放す箱をtokenにし、同じ物理的な語の数の`con`がその箱を使うようにする。箱が一意なら、解放と確保をしないで済む。どの`con`がどのtokenを使うか、ヘッダを書くか、どの引数を書かないか、使わない道のどこでtokenを手放すかは、すべてLIRに書く。ネイティブのコード生成は、書かれたとおりに`eml_heap`の部品を並べるだけである ([オブジェクトモデル](object-model.md)の「reuse」、[ネイティブの実行系](native.md)の「データ」)。
 
 #### token と命令
 
@@ -702,7 +702,7 @@ reuseのパスは、Perceusが手放す箱をtokenにし、同じ物理的な語
 - 元は、Perceus の `release x L #t(..)` と、構築子がその道で分かっている x の `decref x` である。レコードの更新では、フィールドがみな借りたまま読まれるので、Perceus は `release` でなく `decref` を出す。`decref x` は、`release x L #t(_, .., _)` に書き換えてから token を定義する
 - 構築子が分かるのは、x を scrutinee とするタグの `switch` の case の行き先と、`unpack x` と構造体の `unbox` の箱 x の後である。合流するブロックへは、入るすべての道で分かっている構築子だけを渡す
 - x の Repr は `obj` か `tobj` で、構築子はフィールドを持つ。フィールドのない構築子の値は、箱でなく即値である
-- 組にする語の数は、構築子の`Shape::reuse_words` (走査する語と生の語の数の和) である ([オブジェクトモデル](object-model.md) の「ペイロード」)。走査する語が`Shape::REUSE_SCANNED_LIMIT` (255) 個以上の構築子は、元にも`con`の相手にもならない。`eml_rt`がそうした物体に数の語を付けることがあり、上限は`eml_lir`の方針である ([オブジェクトモデル](object-model.md) の「ペイロード」)
+- 組にする語の数は、構築子の`Shape::reuse_words` (走査する語と生の語の数の和) である ([オブジェクトモデル](object-model.md) の「ペイロード」)。走査する語が`Shape::REUSE_SCANNED_LIMIT` (255) 個以上の構築子は、元にも`con`の相手にもならない。`eml_heap`がそうした物体に数の語を付けることがあり、上限は`eml_lir`の方針である ([オブジェクトモデル](object-model.md) の「ペイロード」)
 - 構造体の `unbox` の箱の `decref` から作る token の `release` にも、Perceus の `release` と同じく `unboxed` の印を付ける。箱がダミーなら空の token を作るためである。`unr` でない箱を Perceus が `drop` で手放す所は、元にしない
 - translate と EP が出す `drop x` は元にしない。出る所が少なく、束縛が `()` の右辺を token の定義に変える手間に見合わないためである
 
@@ -903,7 +903,7 @@ LIRを実行する[ネイティブのコード](native.md)は、次の意味に�
 - 複数の値を返す呼び出しは、戻ったら結果を値の順に `let` の変数に入れる。`return (a1, .., an)` は値を並べて返す
 - 末尾呼び出しの結果は、Repr を変えずに呼び出し元の結果になる (上の「末尾の位置の呼び出し」)。`apply` は引数を一様な語のまま渡し、一様な語を受ける
 - `release x L #t(..)` は、x の参照を1つ手放し、名前を書いた位置のフィールドの参照を残す。x が一意なら箱を空け、残さないフィールドを手放す。そうでなければ、残すフィールドを `dup` してから x を手放す ([オブジェクトモデル](object-model.md) の「核の操作」)
-- tokenの命令は、次の`eml_rt`の部品の列になる ([オブジェクトモデル](object-model.md)の「reuse」)。ネイティブのコードはこの列を出す
+- tokenの命令は、次の`eml_heap`の部品の列になる ([オブジェクトモデル](object-model.md)の「reuse」)。ネイティブのコードはこの列を出す
   - `let r: token = release x L #t(..)`は、xが一意なら (`is_unique`)、残さないフィールドを`decref`してから、xの箱をtokenにしてrに書く (`into_token`)。そうでなければ`release`と同じ列 (`is_last`で分ける) でxを手放し、空のtokenをrに書く
   - `con L #k(..) reuse r`は、rが空なら`con`と同じく確保して (`alloc_data`)、書かない印の引数も含めてすべてのフィールドを書く。空でなければ、`in place`なら`reuse_in_place`で、そうでなければ`con_at`で`meta`を書いて箱を得てから、書かない印のない引数だけを書く
   - `drop_token r`は、tokenの箱を空ける (`drop_token`)。空のtokenなら何もしない
@@ -971,10 +971,10 @@ verifierは命令ごとに所有、Repr、印を確かめるが、値を作っ�
 - R-3: エンジンが作っていないdriverは、`unsafe fn`を通してエンジンに届く。`NativeMachine::with_driver`と、`eml_sched::sequence::run`の`Start.driver`である。driverは自分がしたことだけを報告する。`Op::Read`の完了`Ok(Done::Size(n))`は、driverがその前に`buf.ptr()`から`n`バイトを書いたことを表し、`n`は`buf.cap()`以下である。`Submit::Pending`で受け付けた鍵には、完了を高々1つ返す。driverが貸されたbufferを読み書きするのは、それを貸した`submit`からその操作の完了までの間だけで、`Submit::Done`の後、完了の後、`pending()`を0にした`quiesce`の後、落とされた後には触れない。driverは、bufferもその写しも、その間の外で使うものに渡さない。`Op::Write`のbufferも、完了の後はプログラムに戻るためである。保留の鍵か、完了をまだ集めていない鍵での`submit`は断られる。driverは新しい操作の何も貸さず、保留の操作は自分の完了と`pending()`の中の場所を保つ。`eml_io`のdriverはどのビルドでもpanicする ([I/O](io.md)の「時計とdriver」)。ほかのエントリはdriverを自分で作る
 - R-5: コード生成器のテストのための`unsafe fn NativeMachine::call`は、読み込んだ関数を、空の`evv`を持つ新しいrunの先頭で動かす。関数は、空の`evv`と渡した引数で入っても「実行の前提」を満たす。番地を読む行に届く`int`の引数は、`Std.Atomic.new`が返した語である。引数はスカラーだが、型の範囲の外の`enum`はコンパイルした`switch`のコードに届き、`clause`は関数が自分で入れないevidenceを見つけない。`entry_of`は`unsafe`の関数ポインタを返し、その呼び出しも同じ約束を負う
 - R-7: `eml_sched::cells`の`Ctx`を取る公開の関数は、1つの約束の下の`unsafe fn`で、その約束はモジュールの文書の「呼ぶ側の約束」(C1からC4) である。例外はfeature `testing`の`test_ctx`と`stream_on`で、物体を作るだけなので安全である。`ctx`は呼ぶworker自身の`Ctx`で、`Ctx::heap_mut`の契約の下で使う。`here.me`と`here.host`は呼ぶworkerの番号で、引数の`worker`と呼ぶタスクを名指すセルは呼ぶタスクのものであり、速いモードでは`ctx`のyieldの状態の語は即値か不死の物体である。引数の語と引数の中の語は、どれも関数が名指すReprと種類を持つ。登録表とそれに伴う値は、約束を守る呼ぶ側だけが動かしてきたので、中の語と継続はどれも生きていて、完了はどれもその鍵へのdriver自身の完了である。`driver`はrunの`RunClock`が作ったものか、`with_driver`を通して来たものである (R-3)。driverに出した操作が貸す記憶については、呼ぶ側は呼び出しの後も`RawBuf::new`の約束を守る。登録表の操作を渡したどのdriverも、`pending()`を0にした`quiesce`から戻るか落とされるまで、記録のbufferかストリームを持つヒープを落とさず、回復もせず、`sweep_all`を呼ばない。語を置くか返すだけの関数は安全なままにする。その語を読む関数は、どれも`unsafe`の関数だからである。置いた`Op`を返す`Registry::take_queued`は`pub(crate)`である。`WorkerCore::own_driver`と`WorkerCore::here`は同じ理由で`unsafe fn`である。返すものは`cells`の関数とともにだけ使う
-- R-8: driverに貸す記憶`eml_rt::RawBuf`は、欄をcrateの外から隠し、`unsafe fn RawBuf::new`だけが作る。その約束は次のとおりである。`cap == 0`なら番地は任意で、使わない。そうでなければ、`ptr`は`cap`バイトを指し、そのバイトは、その値か写しか一部で始めたどの操作も終わるまで (`Submit::Done`、完了の取り出し、`pending()`を0にした`quiesce`、driverを落とすこと)、確保されたまま動かない。それまで、driverのほかには何もそのバイトを書かず、`Read`のバイトはほかの何も読まず、`Write`のバイトは初期化されている。呼ぶ側は値をdriverにだけ渡す。`IoDriver::submit`を通すか、driverの中ではそのdriver自身のbackendに渡す。`head`と`tail`は元の範囲の中を指すので、安全なコードは貸された記憶の外の番地を作れない。`IoDriver::submit`は安全なままで、driverはどのビルドでも保留の鍵を断り (R-3)、`eml_io`のdriverが読み書きするのは、出された`RawBuf`が貸す記憶だけである ([I/O](io.md)の「時計と driver」)
-- R-9: 呼ぶ側の約束ではない。`eml_nrt`、`eml_cabi`の安全な公開の項目は、未定義の振る舞いに届かない。実行時の記憶を名指すものは、物体を作るか、語か番地を置くか返すか、`Ctx`の欄を読むだけで、`crates/eml_cli/tests/surface.rs`がそれぞれを理由とともに並べる ([アーキテクチャ](../implementation/architecture.md)の「公開の面と`unsafe`」)
+- R-8: driverに貸す記憶`eml_heap::RawBuf`は、欄をcrateの外から隠し、`unsafe fn RawBuf::new`だけが作る。その約束は次のとおりである。`cap == 0`なら番地は任意で、使わない。そうでなければ、`ptr`は`cap`バイトを指し、そのバイトは、その値か写しか一部で始めたどの操作も終わるまで (`Submit::Done`、完了の取り出し、`pending()`を0にした`quiesce`、driverを落とすこと)、確保されたまま動かない。それまで、driverのほかには何もそのバイトを書かず、`Read`のバイトはほかの何も読まず、`Write`のバイトは初期化されている。呼ぶ側は値をdriverにだけ渡す。`IoDriver::submit`を通すか、driverの中ではそのdriver自身のbackendに渡す。`head`と`tail`は元の範囲の中を指すので、安全なコードは貸された記憶の外の番地を作れない。`IoDriver::submit`は安全なままで、driverはどのビルドでも保留の鍵を断り (R-3)、`eml_io`のdriverが読み書きするのは、出された`RawBuf`が貸す記憶だけである ([I/O](io.md)の「時計と driver」)
+- R-9: 呼ぶ側の約束ではない。`eml_runtime`、`eml_cabi`の安全な公開の項目は、未定義の振る舞いに届かない。実行時の記憶を名指すものは、物体を作るか、語か番地を置くか返すか、`Ctx`の欄を読むだけで、`crates/eml_cli/tests/surface.rs`がそれぞれを理由とともに並べる ([アーキテクチャ](../implementation/architecture.md)の「公開の面と`unsafe`」)
 - R-15: 呼ぶ側の約束ではない。`eml_gui`のQtのbackendは、どのビルドでも、`QApplication`が生きている間は作るのを断り (`NotAvailable`)、Qtに渡す長さをどれもQtのウィジェットが取る範囲に収め、使っているidと形の違うidを断る。WinUIのbackendは、どのビルドでも、XAMLの`Application`が動いていない間は、ウィジェットを作る呼び出しと値を変える呼び出し (`create_window`、`create`、`add_item`、`set`) を断り、測る、置く、見せる呼び出しは知らないウィジェットと同じに扱う。`destroy`は確かめない。ループの前にはウィジェットがなく、ループの後はWinUIを呼ばずに参照を手放すだけだからである。2つ目のAppKitかWinUIのbackendはtoolkitのシングルトンを共有して置き換えないので、どちらにも`QApplication`のような約束はない ([アーキテクチャ](../implementation/architecture.md)の「`eml_gui`の内部」)
-- R-16: `eml_rt`の`unsafe fn Heap::share`は、送り手のスレッドが値を公開する前に、そこから届く物体を共有にする。その約束は時点の規則も持つ。`share`を呼んでから、ほかのどのスレッドも共有にした物体の参照を手放し、その解放を終えるまで、持ち主はそのヒープでページを歩く操作 (`live_objects`、`check_invariants`、`leaks`、`freeze`、`recover`、`Owners::check`) を呼ばず、ヒープを落とさない。`Control`のどのヒープを検査モードで歩くのも、その`Control`のヒープの物体をどのスレッドも書かない間だけである。ページを歩く操作は安全な関数のままで、スレッドをまたぐ`share`が約束を負う ([オブジェクトモデル](object-model.md)の「別のスレッドからの解放」)
+- R-16: `eml_heap`の`unsafe fn Heap::share`は、送り手のスレッドが値を公開する前に、そこから届く物体を共有にする。その約束は時点の規則も持つ。`share`を呼んでから、ほかのどのスレッドも共有にした物体の参照を手放し、その解放を終えるまで、持ち主はそのヒープでページを歩く操作 (`live_objects`、`check_invariants`、`leaks`、`freeze`、`recover`、`Owners::check`) を呼ばず、ヒープを落とさない。`Control`のどのヒープを検査モードで歩くのも、その`Control`のヒープの物体をどのスレッドも書かない間だけである。ページを歩く操作は安全な関数のままで、スレッドをまたぐ`share`が約束を負う ([オブジェクトモデル](object-model.md)の「別のスレッドからの解放」)
 - R-17: エンジンは、プログラムに`root`がなければエントリに引数を渡さず、あれば始めの関数の結果を渡す。エンジンは、どのビルドでも、プログラムのコードを実行する前にこれを確かめる。`root`がなければ、引数を取るエントリを内部の誤り`the entry function takes parameters`で断る。`root`があれば、引数を取る始めの関数と、引数がちょうど1つでないエントリを断る ([ネイティブの実行系](native.md)の「実行の始めと終わり」)。これはエンジンの確かめで、`Trusted::new`の前提ではない
 
 次のものは安全の約束ではない。破っても、未定義の振る舞いでなく、誤った結果、panic、止まったままのrunになる。それぞれのdocコメントが振る舞いを書く。
@@ -992,7 +992,7 @@ R-13: プログラムのCの宣言が正しいことは、プログラムを書�
 
 - コンパイラ (`eml_hir`から`eml_lir`まで)、埋め込んだ標準ライブラリ、エンジンが正しい。これらの誤りはemlの誤りで、呼ぶ側が破った約束ではない
 - プログラムの`extern "C"`の宣言が正しい。これはプログラムを書いた人がemlの言語の中でする約束で ([宣言](declarations.md)の「宣言する側の約束」)、RustのAPIは運ばない
-- `eml_rt`の信頼の一覧が成り立つ ([オブジェクトモデル](object-model.md)の「`unsafe` の核」)
+- `eml_heap`の信頼の一覧が成り立つ ([オブジェクトモデル](object-model.md)の「`unsafe` の核」)
 
 保証に入れないものは、テスト (`tests/`、`#[cfg(test)]`、`eml_test_support`) である。テストの補助の関数が、それぞれのテストに代わって約束する。検査モードも、任意のプログラムを安全に実行する囲いにはならない (上の「実行の前提」)。
 
@@ -1037,9 +1037,9 @@ R-13: プログラムのCの宣言が正しいことは、プログラムを書�
 
 `try_io`の中で起きたI/Oの失敗の一部は、実行時エラーにせず`try_io`に届ける。オーバーフロー、ゼロ除算、`Float`の変換と`to_fixed`の誤り、`Char.of_int`の誤り、妥当でないUTF-8のバイト列、範囲の外の位置、標準のストリームの2つ目の`open`は`Panic`で、`try_panic`の中で起きたら実行時エラーにせず`try_panic`に届ける ([ネイティブの実行系](native.md)の「externの失敗」)。上の一覧の文言は、捕まえる`try_io`か`try_panic`がないときの表示で、`try_panic`が返す`Err`の文言でもある。
 
-externの実装は、ネイティブのコードが使う`eml_rt`にある ([オブジェクトモデル](object-model.md)の「extern」)。誤りの文言は`eml_rt`のもので、上の一覧と1文字も違わない。
+externの実装は、ネイティブのコードが使う`eml_heap`にある ([オブジェクトモデル](object-model.md)の「extern」)。誤りの文言は`eml_heap`のもので、上の一覧と1文字も違わない。
 
-`eml_rt` の Host が出力をまとめて書くときは、書き込みの誤りが見つかるのは、後でバッファがあふれた `println` か、プログラムの終わりの flush である。そのため、`println` の誤りに付く位置は、書けなかった行を書いた `println` でなく、誤りを見つけた `println` の位置になる。終わりの flush の誤りは位置を持たない。
+`eml_heap` の Host が出力をまとめて書くときは、書き込みの誤りが見つかるのは、後でバッファがあふれた `println` か、プログラムの終わりの flush である。そのため、`println` の誤りに付く位置は、書けなかった行を書いた `println` でなく、誤りを見つけた `println` の位置になる。終わりの flush の誤りは位置を持たない。
 
 実行時エラーは、誤りの種類 (`fault`)、そのとき実行していた LIR の関数の名前 (`function`)、省略できる位置 (`at`) を持つ。位置を持つ `extern` 命令の実行が起こした誤り (その中のヒープの誤りを含む) にだけ、その命令の位置を付ける。位置は Core IR から写したもので ([Core IR](core-ir.md) の「位置」)、ファイルは `Program.files` の添字である。引数の読み出し、`dup`、`decref`、`release`、`switch`、`unpack`、`box`、`unbox` の誤りと、位置を持たない `extern` 命令の誤りには付けない。安全点で止めたときも位置を付けない。`FileIn` の読み、標準入力の読み、子の起動と `Child` の読み書きと `Proc.wait` の中で止めたときは、extern の誤りなので位置を付ける。標準ライブラリの関数の中の extern なら、位置は `<std>/…` を指す。
 

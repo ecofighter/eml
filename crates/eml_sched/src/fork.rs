@@ -1,6 +1,6 @@
 //! タスクが出す仕事と、仕事を取るworkerへ語が渡れるようにする印 (docs/spec/scheduler.mdの「仕事の一覧」)。
 
-use eml_rt::{Ctx, Mode, Stop, Word};
+use eml_heap::{Ctx, Mode, Stop, Word};
 
 use crate::cells::CellRef;
 use crate::core::WorkerCore;

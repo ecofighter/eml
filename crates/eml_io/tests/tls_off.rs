@@ -3,8 +3,8 @@
 use std::io::ErrorKind;
 use std::net::SocketAddr;
 
+use eml_heap::{Done, IoDriver, Op, Submit};
 use eml_io::TestDriver;
-use eml_rt::{Done, IoDriver, Op, Submit};
 
 /// 受け付けで決まる操作を出し、その結果を返す。
 fn run_op(driver: &mut TestDriver, key: u64, op: Op) -> std::io::Result<Done> {

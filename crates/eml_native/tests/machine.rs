@@ -3,8 +3,8 @@
 #![cfg(not(miri))]
 use eml_cabi::Linked;
 use eml_native::{Arg, LoadError, NativeMachine};
-use eml_nrt::RunConfig;
-use eml_nrt::image::Options;
+use eml_runtime::RunConfig;
+use eml_runtime::image::Options;
 use eml_test_support::capture;
 
 use crate::common::native::{
@@ -146,7 +146,7 @@ fn entry$main(t.0: int) -> unit {
     assert_eq!(out, "");
     let error = result.unwrap_err();
     assert!(
-        matches!(&error, eml_nrt::RuntimeError::Fault { function, .. } if function == "start"),
+        matches!(&error, eml_runtime::RuntimeError::Fault { function, .. } if function == "start"),
         "{error:?}"
     );
     assert!(
@@ -410,8 +410,8 @@ fn run_with(
 mod fatal {
     use eml_cabi::Linked;
     use eml_native::NativeMachine;
-    use eml_nrt::RunConfig;
-    use eml_nrt::image::Options;
+    use eml_runtime::RunConfig;
+    use eml_runtime::image::Options;
 
     use super::run_with;
     use crate::common::native::{interrupting_host, options, program};

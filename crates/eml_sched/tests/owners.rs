@@ -7,8 +7,8 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use eml_rt::layout::data_first;
-use eml_rt::{Checked, Ctx, HeapError, Word};
+use eml_heap::layout::data_first;
+use eml_heap::{Checked, Ctx, HeapError, Word};
 use eml_sched::config::Seat;
 use eml_sched::core::WorkerCore;
 use eml_sched::exec::Place;

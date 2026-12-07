@@ -11,9 +11,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use eml_cabi::Linked;
+use eml_heap::{Completion, Done, HandleBin, IoDriver, IoHandle, IoWaker, Op, OpKey, Submit};
 use eml_lir::{Program, Trusted};
-use eml_nrt::{Finished, RunConfig, RuntimeError};
-use eml_rt::{Completion, Done, HandleBin, IoDriver, IoHandle, IoWaker, Op, OpKey, Submit};
+use eml_runtime::{Finished, RunConfig, RuntimeError};
 use eml_sched::driver::Clock;
 use eml_sched::{Control, Limits};
 use eml_test_support::{capture, execute};
@@ -276,11 +276,11 @@ impl IoDriver for Jobs {
         self.inner.close(handle);
     }
 
-    fn adopt(&mut self, res: eml_rt::RawResource) -> io::Result<IoHandle> {
+    fn adopt(&mut self, res: eml_heap::RawResource) -> io::Result<IoHandle> {
         self.inner.adopt(res)
     }
 
-    fn pipe(&mut self, parent_reads: bool) -> io::Result<eml_rt::PipePair> {
+    fn pipe(&mut self, parent_reads: bool) -> io::Result<eml_heap::PipePair> {
         self.inner.pipe(parent_reads)
     }
 
@@ -830,7 +830,7 @@ main () =
         assert_eq!(out, "Cancelled\n", "debug_heap {debug_heap}");
         let at = published(100133).expect("the synchronous call did not publish");
         assert!(
-            !eml_rt::PagePin::parked(at as usize),
+            !eml_heap::PagePin::parked(at as usize),
             "debug_heap {debug_heap}: the dropped job left its page parked"
         );
         assert_eq!(published(100134), None, "debug_heap {debug_heap}: C ran");

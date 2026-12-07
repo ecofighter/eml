@@ -1,5 +1,5 @@
 //! moduleの記号の名前。名前はLIRの名前と種類だけで決まる (docs/spec/native.md の「関数の形」)。
-use eml_nrt::Kind;
+use eml_runtime::Kind;
 
 use crate::abi::EntrySig;
 

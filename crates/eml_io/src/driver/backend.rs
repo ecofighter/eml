@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use eml_rt::{Done, IoWaker, OpKey, PipePair, RawBuf, RawProcess, RawResource, RawSocket};
+use eml_heap::{Done, IoWaker, OpKey, PipePair, RawBuf, RawProcess, RawResource, RawSocket};
 
 /// backend が作るファイルの読み書きの仕事。
 pub(crate) type FileJob = Box<dyn FnOnce() -> io::Result<usize> + Send + 'static>;

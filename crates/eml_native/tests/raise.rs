@@ -4,7 +4,7 @@
 //! 確かめない (docs/spec/native.mdの「externの失敗」)。
 #![cfg(not(miri))]
 use eml_native::LoadError;
-use eml_nrt::RunConfig;
+use eml_runtime::RunConfig;
 use eml_test_support::{capture, execute, link};
 
 use crate::common::native::{agree, agree_source, machine, native, program};

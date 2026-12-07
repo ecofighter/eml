@@ -9,7 +9,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use eml_rt::{Checked, Ctx, Word};
+use eml_heap::{Checked, Ctx, Word};
 use eml_sched::cells::{CellRef, WOKE};
 use eml_sched::core::WorkerCore;
 use eml_sched::error::RunFault;
@@ -180,7 +180,7 @@ fn a_taken_cell_job_finishes_its_cell() {
             asleep.open();
         }
     });
-    let enter = |core: &mut eml_sched::core::WorkerCore<Hook>, ctx: &mut eml_rt::Ctx<_>, item| {
+    let enter = |core: &mut eml_sched::core::WorkerCore<Hook>, ctx: &mut eml_heap::Ctx<_>, item| {
         match item {
             Item::Root(Root::Main) => {
                 let scope = open_root(core);
@@ -285,7 +285,7 @@ fn a_job_published_after_the_detached_step_runs_before_idle() {
             between.lock().unwrap().push(point);
         }
     });
-    let enter = |core: &mut eml_sched::core::WorkerCore<Hook>, ctx: &mut eml_rt::Ctx<_>, item| {
+    let enter = |core: &mut eml_sched::core::WorkerCore<Hook>, ctx: &mut eml_heap::Ctx<_>, item| {
         match item {
             Item::Root(Root::Main) => {
                 let scope = open_root(core);
@@ -334,7 +334,7 @@ fn a_job_end_wakes_its_submitter_on_another_worker() {
             asleep.open();
         }
     });
-    let enter = |core: &mut eml_sched::core::WorkerCore<Hook>, ctx: &mut eml_rt::Ctx<_>, item| {
+    let enter = |core: &mut eml_sched::core::WorkerCore<Hook>, ctx: &mut eml_heap::Ctx<_>, item| {
         match item {
             Item::Root(Root::Main) => {
                 let scope = open_root(core);

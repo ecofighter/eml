@@ -543,12 +543,12 @@ dependencies = [
  "eml_core_ir",
  "eml_diagnostics",
  "eml_extern",
+ "eml_heap",
  "eml_hir",
  "eml_io",
  "eml_lir",
  "eml_native",
- "eml_nrt",
- "eml_rt",
+ "eml_runtime",
  "eml_sched",
  "eml_syntax",
  "eml_test_support",
@@ -619,6 +619,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "eml_heap"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
 name = "eml_hir"
 version = "0.1.0"
 dependencies = [
@@ -635,7 +642,7 @@ dependencies = [
 name = "eml_io"
 version = "0.1.0"
 dependencies = [
- "eml_rt",
+ "eml_heap",
  "eml_tls",
  "libc",
  "windows-sys 0.61.2",
@@ -663,10 +670,10 @@ dependencies = [
  "eml_clink",
  "eml_extern",
  "eml_gui",
+ "eml_heap",
  "eml_io",
  "eml_lir",
- "eml_nrt",
- "eml_rt",
+ "eml_runtime",
  "eml_sched",
  "eml_test_support",
  "insta",
@@ -674,14 +681,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "eml_nrt"
+name = "eml_runtime"
 version = "0.1.0"
 dependencies = [
  "eml_cabi",
  "eml_extern",
  "eml_gui",
+ "eml_heap",
  "eml_native",
- "eml_rt",
  "eml_sched",
  "eml_steps",
  "eml_test_support",
@@ -691,18 +698,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "eml_rt"
-version = "0.1.0"
-dependencies = [
- "vstd",
-]
-
-[[package]]
 name = "eml_sched"
 version = "0.1.0"
 dependencies = [
+ "eml_heap",
  "eml_io",
- "eml_rt",
  "eml_steps",
  "libc",
 ]
@@ -733,12 +733,12 @@ dependencies = [
  "eml_clink",
  "eml_core_ir",
  "eml_diagnostics",
+ "eml_heap",
  "eml_hir",
  "eml_io",
  "eml_lir",
  "eml_native",
- "eml_nrt",
- "eml_rt",
+ "eml_runtime",
  "eml_sched",
  "eml_syntax",
  "eml_types",

@@ -10,9 +10,9 @@ use eml_lir::{
     Atom, BlockId, Call, FnIdx, LayoutCtor, LirFn, Mark, OpRet, Program, Repr, Rhs, Stmt, Term,
     VarId,
 };
-use eml_nrt::Kind;
-use eml_nrt::image::CODE_OF_TAG;
-use eml_nrt::worker::COUNT_UNWOUND_FRAMES;
+use eml_runtime::Kind;
+use eml_runtime::image::CODE_OF_TAG;
+use eml_runtime::worker::COUNT_UNWOUND_FRAMES;
 
 use super::audit::{Audit, Expect, Glue};
 use super::consts::Datum;
@@ -284,7 +284,7 @@ fn release_box<M: Module>(
 /// PAPの走査する語の数。アダプタのコード、呼ぶ値、引数1つである。
 const PAP_SCANNED: u32 = 3;
 
-/// 関数の値が待つ引数の数の最大が`largest`のプログラムで、`eml_nrt_pap`が求めうるPAPのアダプタの、待つ引数の数。
+/// 関数の値が待つ引数の数の最大が`largest`のプログラムで、`eml_rt_pap`が求めうるPAPのアダプタの、待つ引数の数。
 /// PAPの呼ぶ値は、クロージャのエントリを持つ値か別のPAPで、PAPはその呼ぶ値より1つ少なく待つので、`largest - 1`を
 /// 超えない (docs/spec/native.md の「関数の値」)。
 pub(super) fn pap_rests(largest: u16) -> std::ops::Range<u32> {
@@ -306,7 +306,7 @@ pub(super) fn define_pap_adapter<M: Module>(
     let params = b.block_params(entry).to_vec();
     let (ctx, pap) = (params[0], params[1]);
     let mut glue = Glue::new(imports, ctx);
-    // `eml_nrt_pap`は即値の`callee`を断るので、`callee`はいつも物体である。引数は一様な語で、即値でありうる
+    // `eml_rt_pap`は即値の`callee`を断るので、`callee`はいつも物体である。引数は一様な語で、即値でありうる
     let loaded = [(1, Repr::Obj), (2, Repr::TObj)].map(|(position, repr)| {
         let load = Audit::Load {
             scanned: PAP_SCANNED,
@@ -373,11 +373,11 @@ pub(super) fn define_apply<M: Module>(
         .icmp_imm_u(IntCC::UnsignedGreaterThan, n, args as i64);
     b.ins().brif(waits, pap, &[], fewer, &[]);
 
-    // `eml_nrt_pap`は`clo`と引数を受け取るので、ここでは何も手放さない
+    // `eml_rt_pap`は`clo`と引数を受け取るので、ここでは何も手放さない
     b.switch_to_block(pap);
     let argv = mem::spill(&mut b, values);
     let count = b.ins().iconst(types::I64, args as i64);
-    let service = imports.entry(module, "eml_nrt_pap");
+    let service = imports.entry(module, "eml_rt_pap");
     let service = module.declare_func_in_func(service, b.func);
     let call = b.ins().call(service, &[ctx, clo, argv, count]);
     let made = b.inst_results(call)[0];
@@ -390,7 +390,7 @@ pub(super) fn define_apply<M: Module>(
     } else {
         // 入れ子の補助の関数のフレームは、emlの関数の入口が確かめるより前に`args`の2乗で積み重なるので、入れ子にする前に
         // 入口の安全点と同じ上限を確かめる。確かめる所で腕は`callee`と引数を持つが、それを手放す道を持たない。その
-        // ためEPの補助の関数の入口と同じく、失敗を起こさない`eml_nrt_safepoint`を呼ぶ。サービスは続けるか、深さの
+        // ためEPの補助の関数の入口と同じく、失敗を起こさない`eml_rt_safepoint`を呼ぶ。サービスは続けるか、深さの
         // 上限でrunを終えて戻らないかのどちらかで、結果を持たない。この関数は`Image`の関数の行にないので、誤りは
         // `<native code>`を名指す (docs/spec/native.mdの「関数の値」)
         let deep = mem::below_stack_limit(&mut b, ctx);
@@ -401,7 +401,7 @@ pub(super) fn define_apply<M: Module>(
         b.switch_to_block(check);
         let me = module.declare_func_in_func(own, b.func);
         let me = b.ins().func_addr(types::I64, me);
-        let safepoint = imports.entry(module, "eml_nrt_safepoint");
+        let safepoint = imports.entry(module, "eml_rt_safepoint");
         let safepoint = module.declare_func_in_func(safepoint, b.func);
         b.ins().call(safepoint, &[ctx, me]);
         b.ins().jump(nest, &[]);

@@ -3,9 +3,9 @@
 #![cfg(not(miri))]
 use eml_cabi::Linked;
 use eml_native::Arg;
-use eml_nrt::image::{DATUM_FN, Options};
+use eml_runtime::image::{DATUM_FN, Options};
 
-use eml_rt::{Ctx, Fast, Word, layout};
+use eml_heap::{Ctx, Fast, Word, layout};
 
 use crate::common::native::{
     Lin, Visit, agree, call, call_visited, clif, lin_bit, machine, native, options, program, visit,
@@ -172,7 +172,7 @@ fn entry$main() -> unit {
 
 #[test]
 fn an_entry_named_only_by_function_value_code_resolves() {
-    // `eml_nrt_pap`を名指すのは、プログラムのすべての関数の後で下ろす`eml$apply$1`だけなので、エントリはそこで宣言する。
+    // `eml_rt_pap`を名指すのは、プログラムのすべての関数の後で下ろす`eml$apply$1`だけなので、エントリはそこで宣言する。
     // runはそれを解決してPAPを作り、`eml$pap$1`が2つの引数で`add`を呼ぶ (docs/spec/native.mdの「関数の形」)
     let text = "\
 fn add(a.0: tobj, b.1: tobj) -> tobj {
@@ -197,9 +197,9 @@ fn entry$main() -> unit {
 }
 ";
     for function in ["add", "entry$main"] {
-        assert!(!clif(text, function).contains("%eml_nrt_pap"), "{function}");
+        assert!(!clif(text, function).contains("%eml_rt_pap"), "{function}");
     }
-    assert!(clif(text, "eml$apply$1").contains("%eml_nrt_pap"));
+    assert!(clif(text, "eml$apply$1").contains("%eml_rt_pap"));
     agree(text);
     assert_eq!(native(text), ("5\n".to_string(), Ok(None)));
 }
@@ -535,7 +535,7 @@ fn a_very_wide_over_application_stops_with_the_depth_error() {
 
 #[test]
 fn the_fewer_arm_never_raises() {
-    // `n < m`の腕と、EPの補助の関数とプログラムのエントリの関数の入口は、失敗を起こさない`eml_nrt_safepoint`を呼ぶ。
+    // `n < m`の腕と、EPの補助の関数とプログラムのエントリの関数の入口は、失敗を起こさない`eml_rt_safepoint`を呼ぶ。
     // 上限の表はそういう地点 (`Defers`) で起こさず (`eml_steps::limit::hit_keeps_the_rules`)、エントリの関数は
     // 根の項としてだけ動くので、どれもサービスの答えを持たず、失敗を上げる道も後始末の道も持たない
     // (docs/spec/native.mdの「安全点」、「関数の値」)
@@ -557,12 +557,12 @@ fn g(a.0: tobj, b.1: tobj) -> tobj {
     for name in ["eml$apply$2", "id$", "entry$main"] {
         let clif = clif(text, name);
         assert!(!clif.contains("%eml$raise"), "{clif}");
-        assert!(!clif.contains("%eml_nrt_failed"), "{clif}");
+        assert!(!clif.contains("%eml_rt_failed"), "{clif}");
         let lines: Vec<Vec<&str>> = clif.lines().map(tokens).collect();
-        // `fnK = %eml_nrt_safepoint sigJ`
+        // `fnK = %eml_rt_safepoint sigJ`
         let service = lines
             .iter()
-            .find(|line| line.get(1) == Some(&"eml_nrt_safepoint"))
+            .find(|line| line.get(1) == Some(&"eml_rt_safepoint"))
             .unwrap_or_else(|| panic!("no safepoint service in\n{clif}"))[0];
         // `call fnK(ctx, me)`: 結果がない
         let calls: Vec<&Vec<&str>> = lines
@@ -611,7 +611,7 @@ fn entry$main$k0(s.0: obj) -> unit {
 ";
     let clif = clif(text, "entry$main$k0");
     assert!(clif.contains("%eml$raise"), "{clif}");
-    assert!(!clif.contains("%eml_nrt_safepoint"), "{clif}");
+    assert!(!clif.contains("%eml_rt_safepoint"), "{clif}");
 }
 
 /// CLIFの1行の語。`%`、`=`、括弧、読点、型の`.`で区切る。
@@ -736,7 +736,7 @@ fn a_partial_application_of_a_partial_application() {
     // PAPを部分適用したPAPの呼ぶ値はPAPなので、外のアダプタは内のPAPのコードを`closure_code`で読んで呼び、内の
     // アダプタが`join4`を呼ぶ。外のPAPを2回適用するので、1回目はどのPAPも共有の道を、2回目はどれも最後の参照の道を
     // 通る。`ones`は`apply`を1つずつ重ね、さらに3つ、2つを待つPAP (`eml$pap$3`、`eml$pap$2`) を作る。`twos`は2つの
-    // 引数を1つの`apply`で渡し、`eml_nrt_pap`が2つのPAPの鎖を作って、その上にさらに1つを待つPAPを重ねる
+    // 引数を1つの`apply`で渡し、`eml_rt_pap`が2つのPAPの鎖を作って、その上にさらに1つを待つPAPを重ねる
     let head = "\
 fn entry$main() -> unit {
   let a.0: obj = const \"a\"

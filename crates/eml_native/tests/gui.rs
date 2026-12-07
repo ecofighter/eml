@@ -2,14 +2,14 @@
 //! GUIの`Park`はメインのworkerの1回の待ちの中でネイティブのループを回し、メインのworkerはrunを呼んだスレッドで動く
 //! (docs/spec/native.mdの「メインのworker」)。
 //! stubの記録はそのスレッドのものなので、どのテストも本体を`on_run_thread`のスレッドで動かす。ネイティブのbackendの
-//! テストは`eml_nrt`の`tests/gui_native.rs`にある。JITしたコードを動かすので、Miriでは流さない。
+//! テストは`eml_runtime`の`tests/gui_native.rs`にある。JITしたコードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
 
 use std::sync::Arc;
 use std::thread::ThreadId;
 
 use eml_gui::{Backend, Script, stub};
-use eml_nrt::{Finished, RunConfig, RuntimeError};
+use eml_runtime::{Finished, RunConfig, RuntimeError};
 use eml_sched::driver::{Clock, Signal, VirtualSignal};
 use eml_sched::park::{DefaultPark, ParkFactory};
 use eml_sched::{Control, Limits};
@@ -26,7 +26,7 @@ fn limits(workers: usize) -> Arc<Control> {
 fn gui_park(script: &str, control: &Arc<Control>) -> ParkFactory {
     let script = Script::parse(script).unwrap();
     let control = Arc::clone(control);
-    eml_nrt::gui::park(Backend::Stub(script), Arc::new(move || control.interrupt()))
+    eml_runtime::gui::park(Backend::Stub(script), Arc::new(move || control.interrupt()))
 }
 
 /// 書いた行と書いたスレッド、stubの記録、runの結果。

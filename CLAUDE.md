@@ -20,7 +20,7 @@ The documentation lives under `docs/`; start from `docs/README.md`. `docs/spec/`
 - Whenever you write Japanese text (docs under `docs/`, code comments, or anything else), draft it in English and translate it with PLaMo: the `plamo-translate` MCP server's `translate` tool when it is available, else the `plamo-translate` CLI (`plamo-translate --to ja --form plain`). Pass `form: plain` (the docs and comments use the plain style), put code identifiers and `docs/` section names in `glossary` or check them afterwards, and pass the earlier parts of the same document as `history` so terms stay consistent. Review the result before writing it.
 - Only where neither `plamo-translate` tool is available (e.g. cloud sessions), follow the `natural-japanese:natural-japanese` skill instead: invoke it before writing and apply its rules to everything you write.
 - In Japanese text, put no space between Japanese and Latin characters or inline code (`setup scriptはNixを入れ`, `` `CLAUDE.md`が求める ``). Older text still has such spaces; remove them from any paragraph you edit.
-- The CLAUDE.md files (this one and `crates/eml_rt/CLAUDE.md`) hold working rules and pointers into `docs/`. When a stage changes the design, write it in `docs/` and touch a CLAUDE.md only when a rule or a pointer changes, so the two never drift apart.
+- The CLAUDE.md files (this one and `crates/eml_heap/CLAUDE.md`) hold working rules and pointers into `docs/`. When a stage changes the design, write it in `docs/` and touch a CLAUDE.md only when a rule or a pointer changes, so the two never drift apart.
 - Run ad-hoc `.em` programs (`eml run`, `cargo run -p eml_cli -- run`, probes in a scratchpad) under `timeout` (e.g. `timeout 20`). An eml program can legitimately loop forever: a tail-recursive loop that does not allocate hits neither `max_depth` nor `max_bytes` (docs/spec/scheduler.md の「上限と割り込み」).
 - When a Bash call exceeds its timeout, Claude Code moves it to a background task instead of killing it. Before finishing (above all as a subagent), stop every such task with TaskStop or wait for it to complete; a task left running keeps a finished subagent listed as running and leaves its process behind.
 
@@ -38,7 +38,7 @@ cargo insta review                   # accept snapshots
 cargo clippy --all-targets -- -D warnings && cargo fmt
 bash nix/crate-graph.sh [--check]    # the crate graph: --check compares the edges, the `[features]` sections and the re-exports with the script's tables (CI's step `crate graph`); without an argument it prints the tables to paste in after a change
 cargo run -p eml_cli -- check <file.em>    # or: run [--debug-heap] [--stats] [--load-only] [--workers N] [--gui native|stub] [--link KEY=VALUE]... <file.em> [args...] (`eml <file.em>` is the same); the flags are in docs/implementation/architecture.md の「CLI と lib API」
-cargo verus verify -p eml_rt         # Verus proofs of eml_rt
+cargo verus verify -p eml_heap         # Verus proofs of eml_heap
 cargo verus verify -p eml_steps      # Verus proofs of eml_steps (docs/implementation/testing.md の「`eml_steps`の検証」)
 nix build                            # build the eml binary (eml_cli); $out/share/doc/eml/ gets LICENSE.txt and THIRD-PARTY-LICENSES.md
 ```
@@ -59,10 +59,10 @@ eml_tls          rustls client connection, sans-IO; depends on no eml crate
 eml_gui          the native GUI toolkit layer, the headless stub backend and, under its feature native, the AppKit, Qt 6 and WinUI 3 backends; depends on no workspace crate
 eml_clink        the C linker: the Cranelift bridges, `c_signature` and the C library and symbol resolution; the only libloading user
 eml_native       the native code generator: the JIT host and the LIR-to-CLIF lowering
-eml_nrt          the runtime native code calls: the entries, the entry stubs `eml_enter` / `eml_fatal`, the run driver, and what the built-ins are at run time (the extern row list, load-time constants, the `concat` bodies, the user C call pieces, the `Std.Tls` and `Std.Gui` arms)
+eml_runtime          the runtime native code calls: the entries, the entry stubs `eml_enter` / `eml_fatal`, the run driver, and what the built-ins are at run time (the extern row list, load-time constants, the `concat` bodies, the user C call pieces, the `Std.Tls` and `Std.Gui` arms)
 eml_cabi         the C call boundary: Bridge, Dtor, CCall, Linked
 eml_steps        the scheduler's decisions as functions proved with Verus; depends only on vstd
-eml_rt           runtime core under native code; depends only on vstd, verified with Verus
+eml_heap           runtime core under native code; depends only on vstd, verified with Verus
 eml_core_ir      typed HIR -> Core IR (translate -> optimize -> evidence), then `to_lir` and the LIR passes
 eml_lir          LIR (leaf crate on `eml_extern` only): types both IRs share, boxing -> flatten -> contract -> borrow -> Perceus -> reuse, verifier
 eml_types        Kind / type / row inference, class constraints; linearity, multiplicity, and exhaustiveness checks
@@ -83,7 +83,7 @@ These invariants hold across crates; keep them when you change anything:
 - Two IR layers with separate types: Core IR is the semantic layer, LIR is Core IR after evidence passing with RC, boxing and tail calls explicit. Each crate's `pipeline.rs` knows only its own pass order. Verifiers and linearity checks run in debug builds after the passes, so a pass that breaks an IR rule fails loudly there.
 - A function's name fixes its code and ABI: instance names depend only on type arguments, optimize's copies are keyed and named by what they specialize, `internal` marks the ABI by name, and the REPL appends code by name under "same name, same code". Do not make a function's code depend on the rest of the program.
 - Native code places work by fixed rules: a `par` right child or a `compute` job goes on its worker's open list, which that worker takes back itself or another worker (never the main worker) takes from when idle; `Async` tasks round-robin over workers 1..N-1 at `start`; pinned tasks run on the main worker. No task ever moves; each worker has its own `Ctx` and heap, and on the real clock its own I/O driver (docs/spec/scheduler.mdの「仕事の一覧」, docs/spec/scheduler.mdの「メインのworker」, docs/spec/native.mdの「`par`」, docs/spec/native.mdの「タスク」).
-- The crates fall into three strata, the runtime closure a shipped native app links, the compilers and engines, and the artifacts, and no edge points from the runtime closure to a compiler or an engine. Re-exports, feature declarations, `#[cfg(test)]` code in the runtime crates and what `eml_nrt`'s run path may reach follow docs/implementation/architecture.md の「crate の依存関係」; `nix/crate-graph.sh --check` pins the edges, features and re-exports, so a change to one edits the script's tables in the same commit.
+- The crates fall into three strata, the runtime closure a shipped native app links, the compilers and engines, and the artifacts, and no edge points from the runtime closure to a compiler or an engine. Re-exports, feature declarations, `#[cfg(test)]` code in the runtime crates and what `eml_runtime`'s run path may reach follow docs/implementation/architecture.md の「crate の依存関係」; `nix/crate-graph.sh --check` pins the edges, features and re-exports, so a change to one edits the script's tables in the same commit.
 - No safe function of any crate but `eml_test_support` reaches undefined behaviour, with any features and however it is called (docs/spec/lir.md の「エンジンの約束」). Classify each function, public or private, as docs/implementation/architecture.md の「公開の面と`unsafe`」 says; a safe public item that names runtime memory gets an entry with a reason in `crates/eml_cli/tests/surface.rs` (docs/implementation/testing.md の「公開の面の検査」).
 - Diagnostic codes are defined in a per-stage `codes` module (e.g. `eml_syntax::codes`, E0xxx). E0004 (not yet supported) means the same at every stage, so it lives in `eml_diagnostics` (`NOT_YET_SUPPORTED`, `Diagnostic::not_yet_supported`).
 
@@ -113,7 +113,7 @@ The crate-to-spec reading map is in `docs/README.md` (「読む順」). Topics t
 | Unwinding, limits | docs/spec/native.mdの「巻き戻しの地点」, docs/spec/native.mdの「タスクの上限」, docs/spec/scheduler.mdの「上限と割り込み」 |
 | Native runtime entries | docs/spec/native.md の「エントリ」 |
 | The public surface and `unsafe` (the classification rule, the surface test) | docs/implementation/architecture.md の「公開の面と`unsafe`」, docs/implementation/testing.md の「公開の面の検査」 |
-| Runtime objects, `Ctx`, externs in the word ABI | docs/spec/object-model.md, and `crates/eml_rt/CLAUDE.md` |
+| Runtime objects, `Ctx`, externs in the word ABI | docs/spec/object-model.md, and `crates/eml_heap/CLAUDE.md` |
 | The scheduler in `eml_sched` (the run sequence, the worker loop, sleep and wake, the verdict, `par` fork and join, I/O hosting, the clock, signals and the monitor, the pool, the locks' ranks, the hooks, the trust list) | docs/spec/scheduler.md; its files in docs/implementation/architecture.md の「`eml_sched`の内部」, its tests in docs/implementation/testing.md の「`eml_sched`のテスト」 |
 | The implemented language and its limits | docs/implementation/status.md; what comes next and why is in docs/future/roadmap.md |
 
@@ -130,8 +130,8 @@ The rules are in docs/implementation/testing.md; where a new test goes is docs/i
 - Every test in the ordinary run is independent of machine speed and finishes within 1 s when run alone (`cargo nextest run -j 1`); the tests that run a directory of files (listed in `.config/nextest.toml`) get 1 s per file and 5 s in all; a test that cannot meet this gets `#[ignore = "<reason>"]` (docs/implementation/testing.md の「性能のテスト」).
 - Each crate's integration tests build into one binary, `integration` (`autotests = false`; `tests/main.rs` declares every file as a module). A file not declared there does not run.
 - `eml_test_support` (dev-only; stage features `hir` < `types` < `core` < `run`) wraps `eml_cli::Session` for integration tests. Use it only from `tests/`, never from `#[cfg(test)]` in `src/`: the crate under test would be linked twice.
-- When a stage that touched `eml_rt`, `eml_lir`, `eml_core_ir`, `std/` or `bench/` closes, remeasure with `bench/run.sh`, `bench/rt.sh` and `bench/scripts.sh` and replace the tables in docs/implementation/benchmarks.md の「今の数値」 (at a native stage's Close also 「ネイティブの数値」), as docs/future/roadmap.md の「進め方」 says.
-- A change to `eml_rt` has a gate of its own: see `crates/eml_rt/CLAUDE.md`.
+- When a stage that touched `eml_heap`, `eml_lir`, `eml_core_ir`, `std/` or `bench/` closes, remeasure with `bench/run.sh`, `bench/heap.sh` and `bench/scripts.sh` and replace the tables in docs/implementation/benchmarks.md の「今の数値」 (at a native stage's Close also 「ネイティブの数値」), as docs/future/roadmap.md の「進め方」 says.
+- A change to `eml_heap` has a gate of its own: see `crates/eml_heap/CLAUDE.md`.
 
 ## Syntax
 

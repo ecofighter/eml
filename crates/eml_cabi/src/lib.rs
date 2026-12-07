@@ -1,5 +1,5 @@
 //! Cの関数を呼ぶコードのポインタ。`eml_clink`が作る。ネイティブのコードは呼ぶ先を直接呼び、`blocking`の仕事は橋渡しを通して呼ぶ。
-//! `Ctx`に関わらないので、`eml_rt`に依存せず、`eml_extern`だけに依存する葉のcrateにする。
+//! `Ctx`に関わらないので、`eml_heap`に依存せず、`eml_extern`だけに依存する葉のcrateにする。
 
 use eml_extern::{CFunction, CHandleType};
 

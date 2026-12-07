@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use eml_rt::{Checked, Ctx, Word};
+use eml_heap::{Checked, Ctx, Word};
 use eml_sched::cells::{CellRef, WOKE};
 use eml_sched::core::WorkerCore;
 use eml_sched::job::{EntryKind, Item, Root};

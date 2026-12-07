@@ -23,7 +23,7 @@ eml を実装するエージェントとプログラマのための文書群で�
 | [spec/exhaustiveness.md](spec/exhaustiveness.md) | 規範 | 網羅性の検査 |
 | [spec/core-ir.md](spec/core-ir.md) | 規範 | Core IR の命令、型の Repr、translate の配置、変換の規則 (単相化と row のビット、`yields` の印、メソッドの解決、導出の生成器)、パス (translate と evidence passing)、LIR への変換、Core IR の verifier |
 | [spec/lir.md](spec/lir.md) | 規範 | LIRの命令、2つのIRに共通する規則 (ブロックの列と構造の規則、値の表現、データの配置、位置の規則、末尾の位置の呼び出し)、基本操作と実行の文脈、LIRのパス (boxの挿入、開くパス、縮約、借用のパス、Perceus、reuse) とその境界の不変条件、LIRのverifier、実行の意味、実行の前提、エンジンの約束、追記、実行時エラー |
-| [spec/object-model.md](spec/object-model.md) | 規範 | `eml_rt` の核: 語、ヘッダと種類、物体の形、ページの確保器と生存の列挙、別のスレッドからの解放、局所と共有の RC、`share`、`transfer_back`、`lin` ビット、核の操作、バイト列と文字列、凍結した領域、reuse の部品、検査モード (論理的な worker ID とページの表を含む)、実行文脈 `Ctx` (タスクの切り替えを含む)、extern (語の ABI、誤り、Host と出力のバッファ、読み手と `FileIn`、仕事の回数)、受け入れる制約、配列、ダミーの値、`unsafe` の核 |
+| [spec/object-model.md](spec/object-model.md) | 規範 | `eml_heap` の核: 語、ヘッダと種類、物体の形、ページの確保器と生存の列挙、別のスレッドからの解放、局所と共有の RC、`share`、`transfer_back`、`lin` ビット、核の操作、バイト列と文字列、凍結した領域、reuse の部品、検査モード (論理的な worker ID とページの表を含む)、実行文脈 `Ctx` (タスクの切り替えを含む)、extern (語の ABI、誤り、Host と出力のバッファ、読み手と `FileIn`、仕事の回数)、受け入れる制約、配列、ダミーの値、`unsafe` の核 |
 | [spec/io.md](spec/io.md) | 規範 | I/O: 範囲、時計とdriver |
 | [spec/tasks.md](spec/tasks.md) | 規範 | タスク: 範囲、`Async`のタスク (核と実行系、セルと登録表、操作の記録、待ちの2種類、命令、時間の待ち、channel、終わり、取り消しの届け方) |
 | [spec/scheduler.md](spec/scheduler.md) | 規範 | スケジューラ: 範囲、もの、workerのループ、`par`のforkとjoin (子の`evv`、子の誤り、`compute`の仕事)、runの手順、誤り、止めること、終わり、上限と割り込み、`RunStats`、lockの順位、フック、信頼の一覧 |
@@ -32,7 +32,7 @@ eml を実装するエージェントとプログラマのための文書群で�
 | [spec/examples.md](spec/examples.md) | 説明 | 本番の構文で書いたプログラム例。実装していない構文を含む |
 | **implementation/** | 手引き | どう作るか、今どこまでできているか |
 | [implementation/architecture.md](implementation/architecture.md) | 手引き | プログラム全体の構成と採らなかった形、crate の構成、各段階の規律、エラー回復、各 crate の内部、CLI と lib API、translate の組み立て、継続と evidence、構文解析と名前解決の回復、リポジトリ、ソースファイルと位置、外部 crate |
-| [implementation/testing.md](implementation/testing.md) | 手引き | テスト戦略、テストの変更の運用、テストの置き場所、`eml_rt`の検証 (Verus、単体テスト、期待値の表、Miri)、`eml_steps`の検証、`eml_io`の検証 (`unsafe`の一覧、核のMiri、AddressSanitizer、ThreadSanitizer)、`eml_native`の検証、`eml_nrt`の検証、`eml_sched`のテスト、UIテスト (モード、workerとseed、数)、LIRとCore IRのテキストの形、文書の引用の検査、REPLのセッションのテスト、CLIのテスト、OSごとのテスト、性能のテスト、featureの組み合わせ、CI、よく使うコマンド |
+| [implementation/testing.md](implementation/testing.md) | 手引き | テスト戦略、テストの変更の運用、テストの置き場所、`eml_heap`の検証 (Verus、単体テスト、期待値の表、Miri)、`eml_steps`の検証、`eml_io`の検証 (`unsafe`の一覧、核のMiri、AddressSanitizer、ThreadSanitizer)、`eml_native`の検証、`eml_runtime`の検証、`eml_sched`のテスト、UIテスト (モード、workerとseed、数)、LIRとCore IRのテキストの形、文書の引用の検査、REPLのセッションのテスト、CLIのテスト、OSごとのテスト、性能のテスト、featureの組み合わせ、CI、よく使うコマンド |
 | [implementation/status.md](implementation/status.md) | 手引き | 今の言語の範囲 (実装したもの、まだないもの)、既知の制限 |
 | [implementation/distribution.md](implementation/distribution.md) | 手引き | 動かすのに要るもの (OSごと)、組むのに要るもの、Qtを配る規則 (通知と全文、配る側の3つの場合)、Windows App SDKのruntimeとbootstrap、macOSの署名と公証、AOTの出力の規則、他者のクレートのライセンス |
 | [implementation/benchmarks.md](implementation/benchmarks.md) | 手引き | 基準のプログラム、回数のテスト、測り方、今の数値、ネイティブの数値、ネットワークの計測、所見 |
@@ -61,11 +61,11 @@ eml を実装するエージェントとプログラマのための文書群で�
 | `eml_types` | types、linearity、effects、exhaustiveness、records |
 | `eml_core_ir` | core-ir、lir、effects |
 | `eml_lir` | lir |
-| `eml_rt` | object-model |
+| `eml_heap` | object-model |
 | `eml_sched` | [scheduler](spec/scheduler.md)、[tasks](spec/tasks.md)。crateの中は[architecture](implementation/architecture.md)の「`eml_sched`の内部」 |
 | `eml_io` | [io](spec/io.md) |
 | `eml_cabi`、`eml_native` | [native](spec/native.md)の「Cの関数の呼び出し」、[native](spec/native.md)の「関数の形」から「検査モード」まで。crateの中は[architecture](implementation/architecture.md)の「`eml_native`の内部」 |
-| `eml_nrt` | [native](spec/native.md)、[stdlib](spec/stdlib.md)の「extern の境界」。crateの中は[architecture](implementation/architecture.md) の「`eml_nrt`の内部」 |
+| `eml_runtime` | [native](spec/native.md)、[stdlib](spec/stdlib.md)の「extern の境界」。crateの中は[architecture](implementation/architecture.md) の「`eml_runtime`の内部」 |
 | `eml_tls` | [stdlib](spec/stdlib.md) の「`Std.Tls`」。crate の中は [architecture](implementation/architecture.md) の「`eml_tls` の内部」 |
 | `eml_gui` | [stdlib](spec/stdlib.md) の「`Std.Gui`」。crate の中は [architecture](implementation/architecture.md) の「`eml_gui`の内部」。配布とライセンスは [distribution](implementation/distribution.md) |
 | 診断を出すすべての段階 | diagnostics |

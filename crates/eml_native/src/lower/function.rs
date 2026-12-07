@@ -7,7 +7,7 @@ use cranelift_module::{DataId, FuncId, Module};
 use eml_extern::ExternRef;
 use eml_lir::unwind::Unwinds;
 use eml_lir::{Atom, BlockId, Call, EP_PROMPT, LirFn, Prim, Repr, Rhs, Stmt, Term, VarId};
-use eml_nrt::image::SiteRow;
+use eml_runtime::image::SiteRow;
 
 use super::apply::ClosureEntries;
 use super::consts::{Data, Datum};

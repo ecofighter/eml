@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use eml_rt::{ArithFault, Fault, HeapError, Stop};
+use eml_heap::{ArithFault, Fault, HeapError, Stop};
 
 use crate::cells::CellFault;
 

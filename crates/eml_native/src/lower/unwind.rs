@@ -7,12 +7,12 @@ use cranelift_module::Module;
 use eml_extern::Purity;
 use eml_lir::unwind::{UnwindPoint, Unwinds};
 use eml_lir::{BlockId, Loc, Prim, Repr, VarId};
-use eml_nrt::Kind;
-use eml_nrt::image::{
+use eml_runtime::Kind;
+use eml_runtime::image::{
     CAUSE_EFFECTFUL, CAUSE_OVERFLOW, CAUSE_PANICS, CAUSE_PURE, CAUSE_ZERO, NO_FILE, RAISE_IO,
     RAISE_PANIC, SiteRow, at_word,
 };
-use eml_nrt::worker::COUNT_UNWOUND_FRAMES;
+use eml_runtime::worker::COUNT_UNWOUND_FRAMES;
 
 use super::Imports;
 use super::audit::{Audit, Expect, Glue};
@@ -97,9 +97,9 @@ pub(super) fn define_raise<M: Module>(mut b: FunctionBuilder, module: &mut M, im
     let params = b.block_params(entry).to_vec();
     let ctx = params[0];
     let mut glue = Glue::new(imports, ctx);
-    // `eml_nrt_failed`は節と引数を4語まで書く
+    // `eml_rt_failed`は節と引数を4語まで書く
     let (out, address) = mem::out_words(&mut b, 4);
-    let failed = imports.entry(module, "eml_nrt_failed");
+    let failed = imports.entry(module, "eml_rt_failed");
     let failed = module.declare_func_in_func(failed, b.func);
     let mut args = params;
     args.push(address);
@@ -144,7 +144,7 @@ pub(super) fn define_raise<M: Module>(mut b: FunctionBuilder, module: &mut M, im
     b.finalize(module.target_config());
 }
 
-/// 失敗した行の純粋さの、`eml_nrt_failed`の`at`の原因の語。
+/// 失敗した行の純粋さの、`eml_rt_failed`の`at`の原因の語。
 fn cause_word(purity: Purity) -> i64 {
     match purity {
         Purity::Pure => CAUSE_PURE,
@@ -275,7 +275,7 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
         self.raise_at(at_word(site, cause_word(purity)), cleanup);
     }
 
-    /// 今のブロックで`eml$raise(ctx, self, at)`を呼び、後始末へ進む。`at`は`eml_nrt_failed`が受け取る語である。
+    /// 今のブロックで`eml$raise(ctx, self, at)`を呼び、後始末へ進む。`at`は`eml_rt_failed`が受け取る語である。
     fn raise_at(&mut self, at: i64, cleanup: Block) {
         let me = self.func_ref(self.id);
         let me = self.b.ins().func_addr(types::I64, me);
@@ -286,7 +286,7 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
     }
 
     /// 着地の印`marker`を持つ地点の冷たいブロック。`target`を印と比べ、等しければ中断はここで終わるので、
-    /// `eml_nrt_landed`が返すダミーを持って熱いブロックへ戻る。そうでなければ、中断が外すhandlerの状態を取り出して
+    /// `eml_rt_landed`が返すダミーを持って熱いブロックへ戻る。そうでなければ、中断が外すhandlerの状態を取り出して
     /// 手放してから、地点の後始末へ進む (docs/spec/native.mdの「巻き戻しの地点」)。
     fn fill_landing(&mut self, cold: Block, hot: Block, marker: VarId, point: &Point) {
         self.b.switch_to_block(cold);
@@ -299,8 +299,8 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
 
         self.b.switch_to_block(land);
         let dummy = self
-            .call_entry("eml_nrt_landed", &[])
-            .expect("`eml_nrt_landed` returns a word");
+            .call_entry("eml_rt_landed", &[])
+            .expect("`eml_rt_landed` returns a word");
         self.b.ins().jump(hot, &[dummy.into()]);
 
         self.b.switch_to_block(other);

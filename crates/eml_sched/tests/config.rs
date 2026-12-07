@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use eml_rt::Fault;
+use eml_heap::Fault;
 use eml_sched::config::{Finished, RunConfig, RunStats, Sched};
 use eml_sched::driver::Clock;
 use eml_sched::error::{RunFault, RuntimeError};
@@ -124,7 +124,12 @@ fn only_an_interrupt_is_interrupted() {
         assert!(!fault(RunFault::Stopped(stop)).interrupted());
         assert!(!fault(RunFault::Extern(Fault::Stopped(stop))).interrupted());
     }
-    assert!(!fault(RunFault::Extern(eml_rt::ArithFault::DivisionByZero.into())).interrupted());
+    assert!(
+        !fault(RunFault::Extern(
+            eml_heap::ArithFault::DivisionByZero.into()
+        ))
+        .interrupted()
+    );
     assert!(!fault(RunFault::Internal("x")).interrupted());
     assert!(!RuntimeError::Leak(vec![("String".to_string(), 1)]).interrupted());
 }

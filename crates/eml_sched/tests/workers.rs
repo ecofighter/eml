@@ -8,7 +8,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use eml_rt::Control;
+use eml_heap::Control;
 use eml_sched::cells::{CANCELLED, CellRef, Depot};
 use eml_sched::error::RunFault;
 use eml_sched::exec::{Env, Exec, Halt, Place, Workers};
@@ -81,7 +81,7 @@ fn a_task_placed_on_a_peer_runs_there() {
                 spawn_on(core, ctx, scope, 1);
             }
             Item::Entry(entry) => {
-                let ctx: &mut eml_rt::Ctx<eml_rt::Checked> = ctx;
+                let ctx: &mut eml_heap::Ctx<eml_heap::Checked> = ctx;
                 assert_eq!(entry.kind, EntryKind::Start);
                 assert_eq!(ctx.heap().worker(), entry.worker);
                 ran_on.lock().unwrap().push(core.index());
@@ -107,7 +107,7 @@ fn the_counts_carry_the_registry_task_stats() {
     let enter = |core: &mut eml_sched::core::WorkerCore<Hook>, ctx: &mut _, item| {
         match item {
             Item::Root(Root::Main) => {
-                let ctx: &mut eml_rt::Ctx<eml_rt::Checked> = ctx;
+                let ctx: &mut eml_heap::Ctx<eml_heap::Checked> = ctx;
                 let scope = open_root(core);
                 spawn_on(core, ctx, scope, 0);
                 spawn_on(core, ctx, scope, 0);
@@ -117,7 +117,7 @@ fn the_counts_carry_the_registry_task_stats() {
                 core.shared().lock().new_chan(1, depot);
             }
             Item::Entry(entry) => {
-                let ctx: &mut eml_rt::Ctx<eml_rt::Checked> = ctx;
+                let ctx: &mut eml_heap::Ctx<eml_heap::Checked> = ctx;
                 started(core, entry.cell);
                 finish(core, ctx, entry.cell);
             }
@@ -159,7 +159,7 @@ fn a_wake_for_a_task_on_a_peer_is_forwarded() {
                     let run = core
                         .shared()
                         .lock()
-                        .park(a.encode(), entry.cell, eml_rt::Word::imm(1))
+                        .park(a.encode(), entry.cell, eml_heap::Word::imm(1))
                         .unwrap();
                     assert!(run.is_none(), "the first task has not finished");
                     parked.open();
@@ -222,7 +222,7 @@ fn a_cancel_reaches_its_owner() {
                     let run = core
                         .shared()
                         .lock()
-                        .park(a.encode(), entry.cell, eml_rt::Word::imm(1))
+                        .park(a.encode(), entry.cell, eml_heap::Word::imm(1))
                         .unwrap();
                     assert!(run.is_none(), "the first task has not finished");
                     parked.open();
@@ -538,7 +538,7 @@ fn a_busy_worker_takes_no_foreign_job() {
                 let yielded = core
                     .shared()
                     .lock()
-                    .ready(entry.cell, eml_rt::Word::imm(1))
+                    .ready(entry.cell, eml_heap::Word::imm(1))
                     .unwrap();
                 core.schedule(yielded);
             }
@@ -546,12 +546,12 @@ fn a_busy_worker_takes_no_foreign_job() {
                 EntryKind::Start => {
                     started(core, entry.cell);
                     inside.wait();
-                    let cell = submit(core, ctx, entry.cell, eml_rt::Word::UNIT);
+                    let cell = submit(core, ctx, entry.cell, eml_heap::Word::UNIT);
                     *job.lock().unwrap() = Some(cell);
                     published.open();
                     // 仕事が動くまでタスクは項の中にいるので、worker 0は自分の一覧からそれを取らない。
                     ran.wait();
-                    wait_job(core, entry.cell, cell, eml_rt::Word::imm(1));
+                    wait_job(core, entry.cell, cell, eml_heap::Word::imm(1));
                 }
                 EntryKind::Resume { wake } => {
                     core.shared()
@@ -559,7 +559,7 @@ fn a_busy_worker_takes_no_foreign_job() {
                         .resumed(entry.cell, wake, false)
                         .unwrap();
                     let cell = job.lock().unwrap().unwrap();
-                    assert_eq!(take_end(core, ctx, entry.cell, cell), eml_rt::Word::UNIT);
+                    assert_eq!(take_end(core, ctx, entry.cell, cell), eml_heap::Word::UNIT);
                     finish(core, ctx, entry.cell);
                 }
                 EntryKind::ResumeIo { .. } => unreachable!("no task waits for an operation"),

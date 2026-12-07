@@ -13,7 +13,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use eml_rt::{IoWaker, OpKey, PipePair, RawBuf, RawPipe, RawResource, RawSocket};
+use eml_heap::{IoWaker, OpKey, PipePair, RawBuf, RawPipe, RawResource, RawSocket};
 
 use crate::driver::backend::{Backend, Cancel, Event, FileJob, Hold, Outcome, Start, Step};
 
@@ -201,7 +201,7 @@ impl Fake {
 /// close-on-exec を立てるので、その間に起動した子が端を受け継ぐと、閉じたはずの端が開いたまま見えるためである
 /// (docs/spec/object-model.md の「子のプロセス」)。
 pub(super) fn os_pipe() -> (std::io::PipeReader, std::io::PipeWriter) {
-    let _spawning = eml_rt::SPAWN_LOCK
+    let _spawning = eml_heap::SPAWN_LOCK
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
     std::io::pipe().expect("a pipe")

@@ -14,7 +14,7 @@ use std::sync::{Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use eml_rt::{
+use eml_heap::{
     Completion, Done, IoDriver, IoHandle, Op, OpKey, RawFile, RawPipe, RawProcess, RawResource,
     Submit,
 };
@@ -1194,7 +1194,7 @@ mod pool {
     use std::thread;
     use std::time::Duration;
 
-    use eml_rt::{Done, IoDriver, Op};
+    use eml_heap::{Done, IoDriver, Op};
 
     use super::super::backend::{Backend, Job};
     use super::super::inbox::{Answer, Inbox};

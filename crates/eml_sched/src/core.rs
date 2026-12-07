@@ -7,7 +7,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 use std::time::Duration;
 
-use eml_rt::{Control, Ctx, IoDriver, Mode, Stop, Word};
+use eml_heap::{Control, Ctx, IoDriver, Mode, Stop, Word};
 
 use crate::cells::{self, CellRef, Here, IoWork, Runnable, Shared};
 use crate::driver::{RunClock, ceil_ms, floor_ms};
@@ -788,7 +788,7 @@ fn raise_unheard(control: &Control, bits: u32) {
 mod tests {
     use std::sync::Arc;
 
-    use eml_rt::{Control, Limits};
+    use eml_heap::{Control, Limits};
 
     use super::WorkerCore;
     use crate::driver::Clock;

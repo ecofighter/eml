@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use eml_rt::IoWaker;
+use eml_heap::IoWaker;
 
 /// 鳴ったことだけを覚える waker。眠るスレッドは起こさず、次の `wait` がすぐに戻る (docs/spec/io.md の「時計と driver」)。
 #[derive(Default)]

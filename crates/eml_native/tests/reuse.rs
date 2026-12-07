@@ -3,10 +3,10 @@
 //! テストは、手書きのLIRとemlのソースの出力と、検査モードのネイティブのコードのreuseと確保の数 (`checked_stats`) を
 //! 固定する。JITしたコードにエントリのstubを通して入るので、Miriでは流さない。
 #![cfg(not(miri))]
+use eml_heap::rc::LOCAL_MAX;
+use eml_heap::{Ctx, Fast, Kind, Token, Word, layout};
 use eml_native::Arg;
-use eml_nrt::{RunConfig, RunStats};
-use eml_rt::rc::LOCAL_MAX;
-use eml_rt::{Ctx, Fast, Kind, Token, Word, layout};
+use eml_runtime::{RunConfig, RunStats};
 use eml_test_support::{capture, execute, link};
 
 use crate::common::native::{

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use eml_rt::{Control, Ctx, Mode, Word};
+use eml_heap::{Control, Ctx, Mode, Word};
 use eml_steps::Label;
 use eml_steps::plan::{self, Facts, RootState, Seat, Step};
 

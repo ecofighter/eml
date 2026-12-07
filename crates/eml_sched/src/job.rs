@@ -1,6 +1,6 @@
 //! workerのループが動かすもの。エンジンが入る項である (docs/spec/scheduler.mdの「もの」)。
 
-use eml_rt::Word;
+use eml_heap::Word;
 
 use crate::cells::CellRef;
 

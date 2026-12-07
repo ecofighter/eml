@@ -20,7 +20,7 @@
 ## 2. Scope
 
 - In: `eml_sched::prof` (the registry and `prof::registered`, the handler and its installation, the walk over `Words`, `Live` with one assembly load, the rings, the governor, the monitor's tick, state samples, the file); the `Io` phase guard around the rows that block synchronously; `--prof` and `--prof-hz`; the `Load` records written by `eml_cli`; `eml prof report` (function, line, role, worker, `--user`, `--split`), `eml prof folded`, `eml prof export` (Firefox Profiler JSON); the frame-pointer flag on x86_64 Linux; the trust rows SM-1, SM-3, SM-4; the user's guide.
-- Out: Windows (`prof-windows`, its own design and soundness review); the count profile (`prof-counts`); task events, waits, per-task views and the sampling of pool threads (`prof-tasks`); the heap profile (`prof-heap`); built apps (`prof-aot`); backtraces (`native-backtrace`); profiling the REPL (`:prof <input>`, a later item of design 8.2; the REPL's loads still write their tables); the exit anchor at C calls (not taken without the user, section 9); `eml_rt` (no change).
+- Out: Windows (`prof-windows`, its own design and soundness review); the count profile (`prof-counts`); task events, waits, per-task views and the sampling of pool threads (`prof-tasks`); the heap profile (`prof-heap`); built apps (`prof-aot`); backtraces (`native-backtrace`); profiling the REPL (`:prof <input>`, a later item of design 8.2; the REPL's loads still write their tables); the exit anchor at C calls (not taken without the user, section 9); `eml_heap` (no change).
 
 ## 3. Received from earlier stages
 
@@ -28,7 +28,7 @@
 - `sched-core`: `Slot.current` (H-2) and `Slot.phase` (H-8: `Run`, `Idle`, `Io`, `Join`, `Park`; `Io` is declared by `sched-core` and first written by this stage's guard), read through `Signs`; `Policy::at(worker, Point)` (H-6; `Point` is `Kernel(eml_steps::Label)` or one of four shell points); the monitor thread (it runs when N >= 2, the seat is separate or the clock is not virtual, and `--prof` adds a fourth condition here; its loop has one wait that takes a deadline, where the tick goes); docs/spec/scheduler.md 「信頼の一覧」 with a group for memory-safety assumptions (SM-5..SM-9; this stage adds SM-1, SM-3, SM-4).
 - `jit-tasks`: every program runs natively at any worker count; the worker thread bodies; the frame chain test (H-1); the stack headroom of a worker. `Signs::stack` exists from `jit-tasks` JT-4 (written by `WorkerCore::set_stack`, with the "not set" form JT-4 chose and CP-0 froze); this stage's sampler is its first production reader (DIR-9's exception).
 - `jit-repl`: the REPL's session thread and `NativeMachine::extend`, whose loads write their own tables.
-- `vm-retire`: one engine; the rows in `eml_nrt`; `Options.stack`.
+- `vm-retire`: one engine; the rows in `eml_runtime`; `Options.stack`.
 - `sched-proofs`: the proof over `eml_steps` (00 UJ-21); this stage adds nothing to `eml_steps`, and `cargo verus verify -p eml_steps` stays passing.
 - `native-checked`: the entry descriptor's `class` with fixed discriminants and names.
 
@@ -77,7 +77,7 @@ docs/spec/scheduler.md 「プロファイルの記録」 (new: the registry, the
 
 | Item | Default |
 |---|---|
-| Broken plus untrusted samples on x86_64 Linux exceed 2 % | stop; the measurement goes to the user with the exit anchor (a new `Native` field in `eml_rt` and a store before direct C calls) as the proposal. No change to `eml_rt` or fast code without the user's approval |
+| Broken plus untrusted samples on x86_64 Linux exceed 2 % | stop; the measurement goes to the user with the exit anchor (a new `Native` field in `eml_heap` and a store before direct C calls) as the proposal. No change to `eml_heap` or fast code without the user's approval |
 | The pinned std has no frame pointers on x86_64 Linux | found at NP-1; the same stop, with the anchor extended to runtime entries of class `Row` and `Task` as the proposal |
 | A libc function the handler calls is not async-signal-safe on a supported target | SM-4; the stage stops and takes the question to a strong advisor |
 | The executable plan changes the registry protocol, the reader or the signal state | the changed part is reviewed for soundness again before its unit |

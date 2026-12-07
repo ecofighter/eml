@@ -3,7 +3,7 @@ index 3a3c24d0..f1746544 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -694,6 +694,7 @@ dependencies = [
-  "eml_rt",
+  "eml_heap",
   "eml_test_support",
   "insta",
 + "libc",
@@ -46,7 +46,7 @@ diff --git a/crates/eml_native/src/lib.rs b/crates/eml_native/src/lib.rs
 index 695a5204..7a6aab13 100644
 --- a/crates/eml_native/src/lib.rs
 +++ b/crates/eml_native/src/lib.rs
-@@ -20,3 +20,6 @@ pub const SUPPORTED: bool = eml_nrt::SUPPORTED;
+@@ -20,3 +20,6 @@ pub const SUPPORTED: bool = eml_runtime::SUPPORTED;
  pub use jit::{Arg, LoadError, Loaded, NativeMachine, Symbol, execute};
  pub use lower::rows;
  pub use unsupported::{Form, Unsupported, unsupported};
@@ -183,7 +183,7 @@ index 00000000..e6890ca0
 +extern "C" fn handler(_sig: i32, _info: *mut libc::siginfo_t, uc: *mut libc::c_void) {
 +    unsafe {
 +        let me = libc::pthread_self();
-+        if me as usize != eml_nrt::run::PROTO_THREAD.load(SeqCst) {
++        if me as usize != eml_runtime::run::PROTO_THREAD.load(SeqCst) {
 +            FOREIGN.fetch_add(1, Relaxed);
 +            return;
 +        }
@@ -256,7 +256,7 @@ index 00000000..e6890ca0
 +    JIT_LO.store(symbols.iter().map(|s| s.address as usize).min().unwrap_or(0), Relaxed);
 +    JIT_HI.store(symbols.iter().map(|s| s.address as usize + s.size as usize).max().unwrap_or(0), Relaxed);
 +    if hz == 0 { return true; }
-+    ENTER_LO.store(eml_nrt::eml_enter as usize, Relaxed);
++    ENTER_LO.store(eml_runtime::eml_enter as usize, Relaxed);
 +    unsafe {
 +        let mut sa: libc::sigaction = std::mem::zeroed();
 +        sa.sa_sigaction = handler as usize;
@@ -268,7 +268,7 @@ index 00000000..e6890ca0
 +        let period = std::time::Duration::from_nanos(1_000_000_000 / hz);
 +        while !STOP.load(SeqCst) {
 +            std::thread::sleep(period);
-+            let t = eml_nrt::run::PROTO_THREAD.load(SeqCst);
++            let t = eml_runtime::run::PROTO_THREAD.load(SeqCst);
 +            if t != 0 {
 +                unsafe { libc::pthread_kill(t as libc::pthread_t, libc::SIGPROF) };
 +            }
@@ -360,10 +360,10 @@ index 00000000..e6890ca0
 +    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 +    *ON.get_or_init(|| std::env::var("EML_PF_NOSRC").is_err())
 +}
-diff --git a/crates/eml_nrt/src/run.rs b/crates/eml_nrt/src/run.rs
+diff --git a/crates/eml_runtime/src/run.rs b/crates/eml_runtime/src/run.rs
 index 94a87494..9efec6d6 100644
---- a/crates/eml_nrt/src/run.rs
-+++ b/crates/eml_nrt/src/run.rs
+--- a/crates/eml_runtime/src/run.rs
++++ b/crates/eml_runtime/src/run.rs
 @@ -69,8 +69,15 @@ pub unsafe fn run(
                          "the run's hook did not start the worker",
                      )));

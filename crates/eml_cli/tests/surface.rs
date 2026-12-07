@@ -1,4 +1,4 @@
-//! 公開の面のテスト (docs/implementation/testing.md の「公開の面の検査」)。`eml_rt`と`eml_test_support`を除くすべての
+//! 公開の面のテスト (docs/implementation/testing.md の「公開の面の検査」)。`eml_heap`と`eml_test_support`を除くすべての
 //! crateのソースを実行時に読み、実行時の記憶を名指す安全な`pub fn`と`pub`の欄を、安全である理由とともにすべて固定する
 //! (docs/implementation/architecture.md の「公開の面と`unsafe`」)。
 
@@ -39,14 +39,14 @@ const SAFE: &[(&str, Reason)] = &[
         Address,
     ),
     ("eml_native/src/jit.rs: NativeMachine::entry_of", Address),
-    ("eml_nrt/src/enter.rs: detached", ReadsCtx),
-    ("eml_nrt/src/constants.rs: empty_mut_array", Allocates),
-    ("eml_nrt/src/constants.rs: immortal_big_int", Allocates),
-    ("eml_nrt/src/constants.rs: immortal_float", Allocates),
-    ("eml_nrt/src/rows/handle.rs: CHandle::ptr", Address),
-    ("eml_nrt/src/rows/handle.rs: HandleCell::ptr", Address),
-    ("eml_nrt/src/gui.rs: open_ui", Allocates),
-    ("eml_nrt/src/gui.rs: open_ui", Allocates),
+    ("eml_runtime/src/enter.rs: detached", ReadsCtx),
+    ("eml_runtime/src/constants.rs: empty_mut_array", Allocates),
+    ("eml_runtime/src/constants.rs: immortal_big_int", Allocates),
+    ("eml_runtime/src/constants.rs: immortal_float", Allocates),
+    ("eml_runtime/src/rows/handle.rs: CHandle::ptr", Address),
+    ("eml_runtime/src/rows/handle.rs: HandleCell::ptr", Address),
+    ("eml_runtime/src/gui.rs: open_ui", Allocates),
+    ("eml_runtime/src/gui.rs: open_ui", Allocates),
     ("eml_sched/src/cells.rs: Hold::take_recv", Stores),
     ("eml_sched/src/cells.rs: IoWork::cancel_on", CallsDriver),
     ("eml_sched/src/cells.rs: Registry::finish_job", Stores),
@@ -82,25 +82,28 @@ const FIELDS: &[(&str, Reason)] = &[
     ("eml_cabi/src/lib.rs: CCall::bridge", Address),
     ("eml_cabi/src/lib.rs: CCall::callee", Address),
     ("eml_native/src/jit.rs: Symbol::address", Address),
-    ("eml_nrt/src/arch/aarch64.rs: JmpBuf::prev", Address),
-    ("eml_nrt/src/arch/unsupported.rs: JmpBuf::prev", Address),
-    ("eml_nrt/src/arch/x86_64_sysv.rs: JmpBuf::prev", Address),
-    ("eml_nrt/src/arch/x86_64_win64.rs: JmpBuf::prev", Address),
-    ("eml_nrt/src/entries.rs: Entry::address", Address),
-    ("eml_nrt/src/image.rs: CRow::dtor", Address),
-    ("eml_nrt/src/image.rs: CRow::function", Address),
-    ("eml_nrt/src/image.rs: CodeRow::code", Address),
-    ("eml_nrt/src/image.rs: DatumRow::code", Address),
-    ("eml_nrt/src/image.rs: DatumRow::slot", Address),
-    ("eml_nrt/src/image.rs: Door::code", Address),
-    ("eml_nrt/src/image.rs: Door::thunk", Address),
-    ("eml_nrt/src/image.rs: Entrances::argv", Address),
-    ("eml_nrt/src/image.rs: FnRow::code", Address),
-    ("eml_nrt/src/image.rs: FnRow::value", Address),
-    ("eml_nrt/src/image.rs: PapRow::code", Address),
-    ("eml_nrt/src/image.rs: Slice::ptr", Address),
-    ("eml_nrt/src/image.rs: Str::ptr", Address),
-    ("eml_nrt/src/rows/sync.rs: Value::Word::0", Stores),
+    ("eml_runtime/src/arch/aarch64.rs: JmpBuf::prev", Address),
+    ("eml_runtime/src/arch/unsupported.rs: JmpBuf::prev", Address),
+    ("eml_runtime/src/arch/x86_64_sysv.rs: JmpBuf::prev", Address),
+    (
+        "eml_runtime/src/arch/x86_64_win64.rs: JmpBuf::prev",
+        Address,
+    ),
+    ("eml_runtime/src/entries.rs: Entry::address", Address),
+    ("eml_runtime/src/image.rs: CRow::dtor", Address),
+    ("eml_runtime/src/image.rs: CRow::function", Address),
+    ("eml_runtime/src/image.rs: CodeRow::code", Address),
+    ("eml_runtime/src/image.rs: DatumRow::code", Address),
+    ("eml_runtime/src/image.rs: DatumRow::slot", Address),
+    ("eml_runtime/src/image.rs: Door::code", Address),
+    ("eml_runtime/src/image.rs: Door::thunk", Address),
+    ("eml_runtime/src/image.rs: Entrances::argv", Address),
+    ("eml_runtime/src/image.rs: FnRow::code", Address),
+    ("eml_runtime/src/image.rs: FnRow::value", Address),
+    ("eml_runtime/src/image.rs: PapRow::code", Address),
+    ("eml_runtime/src/image.rs: Slice::ptr", Address),
+    ("eml_runtime/src/image.rs: Str::ptr", Address),
+    ("eml_runtime/src/rows/sync.rs: Value::Word::0", Stores),
     ("eml_sched/src/cells.rs: Hold::Recv::item", Stores),
     ("eml_sched/src/cells.rs: Outcome::Value::0", Stores),
     ("eml_sched/src/cells.rs: Runnable::Resume::k", Stores),
@@ -116,9 +119,9 @@ const FIELDS: &[(&str, Reason)] = &[
 /// 字句を名指す型の別名は`tokens_of`が足す。
 const TOKENS: &[&str] = &["Ctx", "Heap", "Word", "RawBuf", "Op", "IoDriver"];
 
-/// 調べないもの。`eml_rt`はVerusと自分の信頼の一覧が確かめる (docs/spec/object-model.md の「`unsafe` の核」)。ほかは
+/// 調べないもの。`eml_heap`はVerusと自分の信頼の一覧が確かめる (docs/spec/object-model.md の「`unsafe` の核」)。ほかは
 /// テストだけのcrateと、生成したWinUIのbindingである。
-const SKIPPED_CRATES: &[&str] = &["eml_rt", "eml_test_support"];
+const SKIPPED_CRATES: &[&str] = &["eml_heap", "eml_test_support"];
 const SKIPPED_FILES: &[&str] = &["eml_gui/src/winui/bindings.rs"];
 
 fn crates_dir() -> PathBuf {

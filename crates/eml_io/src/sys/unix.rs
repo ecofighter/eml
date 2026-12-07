@@ -14,7 +14,7 @@ use std::sync::{Arc, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use eml_rt::{
+use eml_heap::{
     IoWaker, OpKey, PipePair, RawBuf, RawPipe, RawProcess, RawResource, RawSocket, SPAWN_LOCK,
 };
 use libc::c_int;

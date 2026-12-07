@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 
-use eml_rt::{Checked, Ctx, Word};
+use eml_heap::{Checked, Ctx, Word};
 use eml_sched::config::RunConfig;
 use eml_sched::core::WorkerCore;
 use eml_sched::error::RunFault;
@@ -79,7 +79,7 @@ fn a_panic_in_an_item_is_reported_as_a_value() {
     assert_eq!(*scripts.seen.lock().unwrap(), [Err(Halt::Panicked)]);
     assert_eq!(outcome.retired.len(), 1);
     assert_eq!(outcome.retired[0].place, Place::Worker(0));
-    assert_eq!(control.worker_bits(0) & eml_rt::Control::END, 0);
+    assert_eq!(control.worker_bits(0) & eml_heap::Control::END, 0);
 }
 
 #[test]
@@ -152,7 +152,7 @@ fn a_panic_on_a_peer_ends_the_run() {
     assert_eq!(outcome.stop, panicked_on(1));
     assert_eq!(outcome.retired.len(), 2);
     for k in 0..2 {
-        assert_eq!(control.worker_bits(k) & eml_rt::Control::END, 0);
+        assert_eq!(control.worker_bits(k) & eml_heap::Control::END, 0);
     }
 }
 
@@ -249,7 +249,11 @@ fn a_panicking_policy_hook_ends_the_run() {
             assert_eq!(mains.load(Ordering::Relaxed), ran, "{case:?}");
         }
         for k in 0..3 {
-            assert_eq!(control.worker_bits(k) & eml_rt::Control::END, 0, "{case:?}");
+            assert_eq!(
+                control.worker_bits(k) & eml_heap::Control::END,
+                0,
+                "{case:?}"
+            );
         }
     }
     a_panicking_policy_ends_the_run(PanickingPick, "pick");
@@ -298,7 +302,7 @@ fn a_panicking_policy_ends_the_run<P: Policy + Clone + Sync>(policy: P, case: &s
     assert_eq!(outcome.retired.len(), 2, "{case}");
     assert!(!ran.load(Ordering::Relaxed), "{case}");
     for k in 0..3 {
-        assert_eq!(control.worker_bits(k) & eml_rt::Control::END, 0, "{case}");
+        assert_eq!(control.worker_bits(k) & eml_heap::Control::END, 0, "{case}");
     }
 }
 

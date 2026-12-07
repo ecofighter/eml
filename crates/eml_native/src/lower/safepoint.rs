@@ -2,7 +2,7 @@
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{Block, InstBuilder, types};
 use cranelift_module::Module;
-use eml_nrt::image::{ENTRY_AT, RAISE_NONE};
+use eml_runtime::image::{ENTRY_AT, RAISE_NONE};
 
 use super::function::FnLower;
 use super::unwind::Point;
@@ -12,7 +12,7 @@ impl<M: Module> FnLower<'_, '_, M> {
     /// 入口のブロックに安全点を出し、関数の本体の最初のブロックを返す。速い道は止める語と`stack_limit`を読み、どちらも
     /// 何も求めなければ本体へ進む。冷たい側は、失敗を起こしうる入口では`eml$raise(ctx, self, ENTRY_AT)`で、類が
     /// `RAISE_NONE`でなければ入口で持つ引数を手放して戻る。EPの補助の関数とプログラムのエントリの関数の入口は
-    /// 失敗を起こさないので、`eml_nrt_safepoint(ctx, self)`を呼んで本体へ進み、後始末の道を持たない
+    /// 失敗を起こさないので、`eml_rt_safepoint(ctx, self)`を呼んで本体へ進み、後始末の道を持たない
     /// (docs/spec/native.mdの「安全点」)。
     pub(super) fn entry_safepoint(&mut self) -> Block {
         let name = &self.function.name;
@@ -32,7 +32,7 @@ impl<M: Module> FnLower<'_, '_, M> {
         let me = self.func_ref(self.id);
         let me = self.b.ins().func_addr(types::I64, me);
         let Some(leave) = leave else {
-            self.call_entry("eml_nrt_safepoint", &[me]);
+            self.call_entry("eml_rt_safepoint", &[me]);
             self.b.ins().jump(body, &[]);
             return body;
         };

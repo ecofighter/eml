@@ -8,7 +8,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use eml_rt::{
+use eml_heap::{
     Completion, HandleBin, IoDriver, IoHandle, IoWaker, Op, OpKey, PipePair, RawResource, Submit,
 };
 

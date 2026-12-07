@@ -5,8 +5,8 @@ use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use eml_heap::{Done, IoDriver, IoHandle, Op, OpKey, RawBuf, Submit};
 use eml_io::TestDriver;
-use eml_rt::{Done, IoDriver, IoHandle, Op, OpKey, RawBuf, Submit};
 use eml_tls::fixtures::{CA_PEM, OTHER_CA_PEM};
 use eml_tls::{Conn, FAILED, HANDSHAKING, Name, PEER_CLOSED, TRUNCATED, Trust};
 

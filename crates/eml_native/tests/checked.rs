@@ -2,10 +2,10 @@
 //! 通る中断、検査モードのコードが数える4つの数を確かめる (docs/spec/native.mdの「検査モード」)。verifierが拒むLIRは
 //! `Trusted::unverified`で包む (`native_unverified`)。どのテストも、その誤りか数をリテラルで固定する。
 #![cfg(not(miri))]
+use eml_heap::{Fault, HeapError};
 use eml_lir::Trusted;
 use eml_native::NativeMachine;
-use eml_nrt::{Finished, RunConfig, RunFault, RuntimeError};
-use eml_rt::{Fault, HeapError};
+use eml_runtime::{Finished, RunConfig, RunFault, RuntimeError};
 
 use crate::common::native::{
     host, native, native_checked, native_unverified, options, program, unverified,
@@ -382,7 +382,7 @@ fn f(n.0: int) -> unit {
             &eml_cabi::Linked::default(),
             &RunConfig::default(),
             host(),
-            eml_nrt::image::Options::default(),
+            eml_runtime::image::Options::default(),
         )
     });
     assert_eq!(fast.map(|finished| finished.exit), Ok(None));

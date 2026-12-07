@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, OnceLock};
 use std::time::Duration;
 
-use eml_rt::{Control, IoWaker, Stop, Word};
+use eml_heap::{Control, IoWaker, Stop, Word};
 use eml_steps::open::Open;
 use eml_steps::sleepers::Sleepers;
 
@@ -356,7 +356,7 @@ impl Run {
     }
 
     /// ループが出た理由を、止まりがまだ記録されていなければ記録する。`bits`は、ループが`Stop`の手順のために読んだ止める
-    /// 語である。順は`eml_rt`の`stop_reason`と同じで、語は読み直さない。その間にほかのスレッドが語を変えうるからである。
+    /// 語である。順は`eml_heap`の`stop_reason`と同じで、語は読み直さない。その間にほかのスレッドが語を変えうるからである。
     /// ENDだけでは何も記録しない。ENDは理由にならない。立てた者が理由を記録したか、runが成功したかのどちらかだからで
     /// ある (docs/spec/scheduler.mdの「workerのループ」)。
     pub(crate) fn record_bits(&self, worker: u32, bits: u32) {
@@ -899,7 +899,7 @@ fn rung(wake: impl FnOnce()) -> bool {
     }
 }
 
-/// `bits`の止めるビットの止まり。順は`eml_rt`のもの (`INTERRUPT`、`TERMINATE`、`MEMORY`、`END`) で、`NOTICE`は止まりで
+/// `bits`の止めるビットの止まり。順は`eml_heap`のもの (`INTERRUPT`、`TERMINATE`、`MEMORY`、`END`) で、`NOTICE`は止まりで
 /// はない。
 fn stop_of(bits: u32) -> Option<Stop> {
     if bits & Control::INTERRUPT != 0 {
@@ -1082,7 +1082,7 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    use eml_rt::{Control, IoWaker, Limits};
+    use eml_heap::{Control, IoWaker, Limits};
 
     use super::{Cause, Run, Stopped};
     use crate::cells::HostBin;

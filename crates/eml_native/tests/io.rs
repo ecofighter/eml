@@ -9,8 +9,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use eml_cabi::Linked;
-use eml_nrt::{Finished, RunConfig};
-use eml_rt::{Completion, Done, HandleBin, IoDriver, IoHandle, IoWaker, Op, OpKey, RawBuf, Submit};
+use eml_heap::{
+    Completion, Done, HandleBin, IoDriver, IoHandle, IoWaker, Op, OpKey, RawBuf, Submit,
+};
+use eml_runtime::{Finished, RunConfig};
 use eml_sched::config::Sched;
 use eml_sched::driver::Clock;
 use eml_sched::{Control, Limits};
@@ -371,11 +373,11 @@ impl IoDriver for HoldingDriver {
 
     fn close(&mut self, _handle: IoHandle) {}
 
-    fn adopt(&mut self, _res: eml_rt::RawResource) -> std::io::Result<IoHandle> {
+    fn adopt(&mut self, _res: eml_heap::RawResource) -> std::io::Result<IoHandle> {
         Err(std::io::ErrorKind::Unsupported.into())
     }
 
-    fn pipe(&mut self, _parent_reads: bool) -> std::io::Result<eml_rt::PipePair> {
+    fn pipe(&mut self, _parent_reads: bool) -> std::io::Result<eml_heap::PipePair> {
         Err(std::io::ErrorKind::Unsupported.into())
     }
 
@@ -582,11 +584,11 @@ impl IoDriver for Recorder {
         self.inner.close(handle);
     }
 
-    fn adopt(&mut self, res: eml_rt::RawResource) -> std::io::Result<IoHandle> {
+    fn adopt(&mut self, res: eml_heap::RawResource) -> std::io::Result<IoHandle> {
         self.inner.adopt(res)
     }
 
-    fn pipe(&mut self, parent_reads: bool) -> std::io::Result<eml_rt::PipePair> {
+    fn pipe(&mut self, parent_reads: bool) -> std::io::Result<eml_heap::PipePair> {
         self.inner.pipe(parent_reads)
     }
 
@@ -1126,11 +1128,11 @@ impl IoDriver for FileWatch {
         self.inner.close(handle);
     }
 
-    fn adopt(&mut self, res: eml_rt::RawResource) -> std::io::Result<IoHandle> {
+    fn adopt(&mut self, res: eml_heap::RawResource) -> std::io::Result<IoHandle> {
         self.inner.adopt(res)
     }
 
-    fn pipe(&mut self, parent_reads: bool) -> std::io::Result<eml_rt::PipePair> {
+    fn pipe(&mut self, parent_reads: bool) -> std::io::Result<eml_heap::PipePair> {
         self.inner.pipe(parent_reads)
     }
 
@@ -1263,11 +1265,11 @@ fn run_exec(src: &str, workers: usize, sched: Sched) -> (String, Finished) {
         ..Limits::default()
     }));
     let out = Shared::default();
-    let host = eml_rt::StdHost::new(
+    let host = eml_heap::StdHost::new(
         Box::new(out.clone()),
         Box::new(std::io::sink()),
         std::env::temp_dir(),
-        eml_rt::Buffering::Block,
+        eml_heap::Buffering::Block,
     );
     let config = RunConfig::default()
         .with_clock(Clock::Real)
@@ -1278,7 +1280,7 @@ fn run_exec(src: &str, workers: usize, sched: Sched) -> (String, Finished) {
         &eml_test_support::lir(&with_exec_child(src)),
         &Linked::default(),
         &config,
-        eml_rt::HostRef::new(Arc::new(host)),
+        eml_heap::HostRef::new(Arc::new(host)),
     )
     .unwrap_or_else(|error| panic!("{error}"));
     (out.contents(), finished)

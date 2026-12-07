@@ -12,10 +12,10 @@ use std::thread;
 use std::time::Duration;
 
 use eml_cabi::Linked;
+use eml_heap::PagePin;
 use eml_lir::Program;
 use eml_native::NativeMachine;
-use eml_nrt::{Finished, RunConfig, RuntimeError};
-use eml_rt::PagePin;
+use eml_runtime::{Finished, RunConfig, RuntimeError};
 use eml_sched::driver::Clock;
 use eml_sched::{Control, Limits};
 use eml_test_support::{capture, execute, on_run_thread, options};

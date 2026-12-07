@@ -27,7 +27,7 @@ pub use hosts::{Capture, CaptureHost, Written, capture_host, join_child_path};
 #[cfg(feature = "run")]
 use eml_clink::{Linked, Linker};
 #[cfg(feature = "run")]
-use eml_nrt::image::{Census, Options};
+use eml_runtime::image::{Census, Options};
 #[cfg(feature = "run")]
 use eml_sched::HostRef;
 #[cfg(feature = "run")]
@@ -402,7 +402,7 @@ impl RecordingHost {
     }
 
     pub fn host_ref(self: &std::sync::Arc<RecordingHost>) -> HostRef {
-        HostRef::new(std::sync::Arc::clone(self) as std::sync::Arc<dyn eml_rt::Host>)
+        HostRef::new(std::sync::Arc::clone(self) as std::sync::Arc<dyn eml_heap::Host>)
     }
 
     /// 書いた行と、書いたスレッド。
@@ -415,8 +415,8 @@ impl RecordingHost {
 }
 
 #[cfg(feature = "run")]
-impl eml_rt::Host for RecordingHost {
-    fn write_line(&self, stream: eml_rt::Stream, line: &str) -> std::io::Result<()> {
+impl eml_heap::Host for RecordingHost {
+    fn write_line(&self, stream: eml_heap::Stream, line: &str) -> std::io::Result<()> {
         if self.panic_on == Some(line) {
             panic!("{line}");
         }
@@ -426,13 +426,13 @@ impl eml_rt::Host for RecordingHost {
             .push((line.to_string(), std::thread::current().id()));
         self.inner.write_line(stream, line)
     }
-    fn write(&self, stream: eml_rt::Stream, bytes: &[u8]) -> std::io::Result<()> {
+    fn write(&self, stream: eml_heap::Stream, bytes: &[u8]) -> std::io::Result<()> {
         self.inner.write(stream, bytes)
     }
     fn flush(&self) -> std::io::Result<()> {
         self.inner.flush()
     }
-    fn open(&self, path: &str) -> std::io::Result<eml_rt::Opened> {
+    fn open(&self, path: &str) -> std::io::Result<eml_heap::Opened> {
         self.inner.open(path)
     }
 }

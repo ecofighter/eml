@@ -1,9 +1,9 @@
 //! エフェクトの基本操作のテスト (docs/spec/native.mdの「エフェクト」)。
+use eml_heap::{Ctx, Fast, Fault, HeapError, Word};
 use eml_lir::{Prim, Repr, Step};
 use eml_native::Arg;
-use eml_nrt::image::{DATUM_EFFECT, DATUM_FN, DATUM_MASK, DatumRow, MaskRow};
-use eml_nrt::{RunFault, RuntimeError};
-use eml_rt::{Ctx, Fast, Fault, HeapError, Word};
+use eml_runtime::image::{DATUM_EFFECT, DATUM_FN, DATUM_MASK, DatumRow, MaskRow};
+use eml_runtime::{RunFault, RuntimeError};
 
 use crate::common::native::{
     Visit, Visits, agree, agree_source, call_visited, call_visited_at, clif, machine, native,
@@ -28,7 +28,7 @@ fn every_prim_entry_is_named_after_its_prim() {
     const NO_ENTRY: [&str; 3] = ["yielding", "yield_status", "empty_mut_array"];
     for prim in Prim::KINDS {
         let symbol = format!("eml_rt_{}", prim.name());
-        let entry = eml_nrt::entries::<eml_nrt::mode::Fast>().find(|e| e.symbol == symbol);
+        let entry = eml_runtime::entries::<eml_runtime::mode::Fast>().find(|e| e.symbol == symbol);
         if NO_ENTRY.contains(&prim.name()) {
             assert!(entry.is_none(), "{symbol}");
             continue;
@@ -44,7 +44,7 @@ fn every_prim_entry_is_named_after_its_prim() {
     }
     for step in Step::ALL {
         let symbol = format!("eml_rt_{}", step.name());
-        let entry = eml_nrt::entries::<eml_nrt::mode::Fast>()
+        let entry = eml_runtime::entries::<eml_runtime::mode::Fast>()
             .find(|e| e.symbol == symbol)
             .unwrap_or_else(|| panic!("no entry {symbol}"));
         assert_eq!(entry.params.len(), step.operands(), "{symbol}");
@@ -565,7 +565,7 @@ fn probe() -> tobj {
 }
 
 /// ネイティブのrunの誤りのfault。
-fn fault_of(result: Result<eml_nrt::Finished, RuntimeError>) -> RunFault {
+fn fault_of(result: Result<eml_runtime::Finished, RuntimeError>) -> RunFault {
     match result {
         Err(RuntimeError::Fault { fault, .. }) => fault,
         other => panic!("the run ends with a fault: {other:?}"),
@@ -573,7 +573,7 @@ fn fault_of(result: Result<eml_nrt::Finished, RuntimeError>) -> RunFault {
 }
 
 /// 根の誤った読み書きでrunを終えるfault。どの場合 (表の外の根、表の中の空の根、置いてある根への`root_set`) も
-/// `eml_rt`の`RootMisuse`が固定する。
+/// `eml_heap`の`RootMisuse`が固定する。
 const ROOT_MISUSE: RunFault = RunFault::Extern(Fault::Heap(HeapError::RootMisuse));
 
 /// 空の根と表の外の根の`root_get`は`RootMisuse`でrunを終える (`ROOT_MISUSE`)。

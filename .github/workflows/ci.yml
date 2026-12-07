@@ -61,10 +61,10 @@ jobs:
         id: test
         run: cargo nextest run --failure-output immediate-final
       # ワークスペースの実行ではeml_cliの既定がtlsとguiを有効にするので、それらを外した処理系の振る舞いは
-      # eml_ioとeml_nrtだけを選んで流す (docs/implementation/testing.mdの「feature の組み合わせの確認」)
+      # eml_ioとeml_runtimeだけを選んで流す (docs/implementation/testing.mdの「feature の組み合わせの確認」)
       - name: cargo nextest run without tls and gui
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
-        run: cargo nextest run -p eml_io -p eml_nrt --failure-output immediate-final -E 'test(tls_off::) | test(gui_off::)'
+        run: cargo nextest run -p eml_io -p eml_runtime --failure-output immediate-final -E 'test(tls_off::) | test(gui_off::)'
       # 時間の検査は runner の速さをそろえるため x86_64 の Linux だけで流す。ビルドは前の手順のものを使う
       - name: cargo nextest run --profile timing -j 1
         if: ${{ matrix.os == 'ubuntu-24.04' && !cancelled() && steps.test.outcome != 'skipped' }}
@@ -81,37 +81,37 @@ jobs:
           cargo clippy -p eml_cli --no-default-features --features core -- -D warnings
           cargo clippy -p eml_cli --no-default-features --features run -- -D warnings
           cargo clippy -p eml_cli --no-default-features --features run,gui -- -D warnings
-          cargo clippy -p eml_io -p eml_nrt --all-targets -- -D warnings
-          cargo clippy -p eml_nrt --all-targets --features tls -- -D warnings
-          cargo clippy -p eml_nrt --all-targets --features gui -- -D warnings
-          cargo clippy -p eml_nrt --all-targets --features tls,gui -- -D warnings
+          cargo clippy -p eml_io -p eml_runtime --all-targets -- -D warnings
+          cargo clippy -p eml_runtime --all-targets --features tls -- -D warnings
+          cargo clippy -p eml_runtime --all-targets --features gui -- -D warnings
+          cargo clippy -p eml_runtime --all-targets --features tls,gui -- -D warnings
           cargo clippy -p eml_sched --all-targets -- -D warnings
           cargo clippy -p eml_test_support --no-default-features -- -D warnings
           cargo clippy -p eml_test_support --no-default-features --features hir -- -D warnings
           cargo clippy -p eml_test_support --no-default-features --features types -- -D warnings
           cargo clippy -p eml_test_support --no-default-features --features core -- -D warnings
-      # ワークスペースの実行でeml_ioのtlsとeml_nrtのtlsが有効になり、MiriとASanが選ぶcrate (eml_rt、eml_sched、eml_io、
-      # eml_clink、eml_nrt、eml_native) にはeml_tlsが入らず、.#crossのclippyがeml_tlsなしで組めることを、featureの解決で確かめる。
-      # eml_nrtとeml_ioだけを選んだ木では、どちらのfeatureも有効にならない
+      # ワークスペースの実行でeml_ioのtlsとeml_runtimeのtlsが有効になり、MiriとASanが選ぶcrate (eml_heap、eml_sched、eml_io、
+      # eml_clink、eml_runtime、eml_native) にはeml_tlsが入らず、.#crossのclippyがeml_tlsなしで組めることを、featureの解決で確かめる。
+      # eml_runtimeとeml_ioだけを選んだ木では、どちらのfeatureも有効にならない
       # (docs/implementation/testing.mdの「feature の組み合わせの確認」)
       - name: feature resolution of tls
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
         run: |
           test "$(cargo tree --workspace -e features -i eml_io | grep -c 'eml_io feature "tls"')" -ge 1
-          test "$(cargo tree --workspace -e features -i eml_nrt | grep -c 'eml_nrt feature "tls"')" -ge 1
-          test "$(cargo tree -p eml_rt -p eml_sched -p eml_io -p eml_clink -p eml_nrt -p eml_native -e normal,dev,build --target all | grep -c -E 'eml_tls|aws-lc|ring v')" -eq 0
-          test "$(cargo tree -p eml_io -p eml_nrt -e features -i eml_nrt | grep -c -E 'eml_nrt feature "(tls|gui)"')" -eq 0
+          test "$(cargo tree --workspace -e features -i eml_runtime | grep -c 'eml_runtime feature "tls"')" -ge 1
+          test "$(cargo tree -p eml_heap -p eml_sched -p eml_io -p eml_clink -p eml_runtime -p eml_native -e normal,dev,build --target all | grep -c -E 'eml_tls|aws-lc|ring v')" -eq 0
+          test "$(cargo tree -p eml_io -p eml_runtime -e features -i eml_runtime | grep -c -E 'eml_runtime feature "(tls|gui)"')" -eq 0
           test "$(cargo tree --workspace --exclude eml_tls --no-default-features --features eml_cli/run,eml_test_support/run -e normal,dev,build --target all | grep -c -E 'eml_tls|aws-lc|ring v')" -eq 0
-      # eml_nrtのTlsの実行時の閉包が、4つのOSでそのまま組める
+      # eml_runtimeのTlsの実行時の閉包が、4つのOSでそのまま組める
       - name: cargo build of the Tls runtime closure
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
-        run: cargo build -p eml_nrt --features eml_nrt/tls
+        run: cargo build -p eml_runtime --features eml_runtime/tls
       # 速いモードのエントリと速いモードの実行の駆動だけを名指すプログラムのreleaseの実行ファイルに、検査モードの記号がない
-      # (docs/implementation/testing.mdの「`eml_nrt`の検証」)。`Fast`の記号も数えて、`nm`が動いてファイルを読んだことを確かめる
+      # (docs/implementation/testing.mdの「`eml_runtime`の検証」)。`Fast`の記号も数えて、`nm`が動いてファイルを読んだことを確かめる
       - name: fast-only code has no checked symbol
         if: ${{ runner.os != 'Windows' && !cancelled() && steps.test.outcome != 'skipped' }}
         run: |
-          cargo build --release -p eml_nrt --example fast_only
+          cargo build --release -p eml_runtime --example fast_only
           test "$(nm -C target/release/examples/fast_only | grep -c 'Fast')" -gt 0
           test "$(nm -C target/release/examples/fast_only | grep -c 'Checked')" -eq 0
       # crateの依存の辺とfeature、crateの木の閉包を、nix/crate-graph.shの表と検査に照らす
@@ -219,7 +219,7 @@ jobs:
         with:
           tool: cargo-nextest@0.9.146
           fallback: none
-      # eml_nrtのgui-nativeは、tests/gui_native.rsのうちnativeのbackendの下でだけ組むテストを、ネイティブのコードでも流すためにある
+      # eml_runtimeのgui-nativeは、tests/gui_native.rsのうちnativeのbackendの下でだけ組むテストを、ネイティブのコードでも流すためにある
       # (docs/implementation/testing.mdの「CI」)
       - name: cargo clippy --features gui-native
         id: clippy
@@ -273,16 +273,16 @@ jobs:
       - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
-      - name: cargo verus verify -p eml_rt
+      - name: cargo verus verify -p eml_heap
         id: verify
-        run: nix develop -c cargo verus verify -p eml_rt
+        run: nix develop -c cargo verus verify -p eml_heap
       - name: cargo verus verify -p eml_steps
         if: ${{ !cancelled() && steps.verify.outcome != 'skipped' }}
         run: nix develop -c cargo verus verify -p eml_steps
       - name: verusfmt --check
         if: ${{ !cancelled() && steps.verify.outcome != 'skipped' }}
         run: |
-          mapfile -t files < <(git ls-files 'crates/eml_rt/src/*.rs' 'crates/eml_steps/src/*.rs')
+          mapfile -t files < <(git ls-files 'crates/eml_heap/src/*.rs' 'crates/eml_steps/src/*.rs')
           nix develop -c verusfmt --verus-only --check "${files[@]}"
 
   # eml と一緒に配る THIRD-PARTY-LICENSES.md が、Cargo.lock と about.toml から生成した結果と同じことを確かめる。
@@ -324,10 +324,10 @@ jobs:
       - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
-      - name: "cargo miri test -p eml_rt trusted::"
+      - name: "cargo miri test -p eml_heap trusted::"
         id: rt
         run: |
-          nix develop .#miri -c cargo miri test -p eml_rt trusted::
+          nix develop .#miri -c cargo miri test -p eml_heap trusted::
       - name: "cargo miri test -p eml_sched --lib -- cells::a_read cells::a_write"
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |
@@ -352,16 +352,16 @@ jobs:
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |
           nix develop .#miri -c cargo miri test -p eml_io --lib -- driver::tests::
-      - name: "cargo miri test -p eml_nrt --lib -- entries:: census:: constants:: stack:: exec:: limits:: rows::task:: par::"
+      - name: "cargo miri test -p eml_runtime --lib -- entries:: census:: constants:: stack:: exec:: limits:: rows::task:: par::"
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |
-          nix develop .#miri -c cargo miri test -p eml_nrt --lib -- entries:: census:: constants:: stack:: exec:: limits:: rows::task:: par::
-      - name: "cargo miri test -p eml_nrt --lib -- scripts::"
+          nix develop .#miri -c cargo miri test -p eml_runtime --lib -- entries:: census:: constants:: stack:: exec:: limits:: rows::task:: par::
+      - name: "cargo miri test -p eml_runtime --lib -- scripts::"
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |
-          nix develop .#miri -c cargo miri test -p eml_nrt --lib -- scripts::
+          nix develop .#miri -c cargo miri test -p eml_runtime --lib -- scripts::
 
-  # OSを呼ぶunsafe (eml_ioのsys/) と、eml_nativeのJITのコードとeml_clinkの橋渡し、eml_nrtのエントリのstub、eml_schedのworkerのスレッドを
+  # OSを呼ぶunsafe (eml_ioのsys/) と、eml_nativeのJITのコードとeml_clinkの橋渡し、eml_runtimeのエントリのstub、eml_schedのworkerのスレッドを
   # AddressSanitizerの下で流す。RustのASanはWindowsのmsvcを対象にしないので、3つの対象で流す
   # (docs/implementation/testing.md の「AddressSanitizer」)
   asan:
@@ -400,24 +400,24 @@ jobs:
         if: ${{ !cancelled() && steps.io.outcome != 'skipped' }}
         run: |
           nix develop .#miri -c cargo test -Zbuild-std --target ${{ matrix.target }} -p eml_native
-      # eml_nrtの致命的な誤りの道のテスト (fatal::) はヒープを持ったままrunを終えるので、leakの検出を切った別のstepで流す
-      # (docs/implementation/testing.mdの「`eml_nrt`の検証」)
-      - name: "cargo test -p eml_nrt -- --skip fatal::"
+      # eml_runtimeの致命的な誤りの道のテスト (fatal::) はヒープを持ったままrunを終えるので、leakの検出を切った別のstepで流す
+      # (docs/implementation/testing.mdの「`eml_runtime`の検証」)
+      - name: "cargo test -p eml_runtime -- --skip fatal::"
         if: ${{ !cancelled() && steps.io.outcome != 'skipped' }}
         run: |
-          nix develop .#miri -c cargo test -Zbuild-std --target ${{ matrix.target }} -p eml_nrt -- --skip fatal::
-      - name: "cargo test -p eml_nrt -- fatal:: (detect_leaks=0)"
+          nix develop .#miri -c cargo test -Zbuild-std --target ${{ matrix.target }} -p eml_runtime -- --skip fatal::
+      - name: "cargo test -p eml_runtime -- fatal:: (detect_leaks=0)"
         if: ${{ !cancelled() && steps.io.outcome != 'skipped' }}
         env:
           ASAN_OPTIONS: detect_leaks=0
         run: |
-          nix develop .#miri -c cargo test -Zbuild-std --target ${{ matrix.target }} -p eml_nrt -- fatal::
+          nix develop .#miri -c cargo test -Zbuild-std --target ${{ matrix.target }} -p eml_runtime -- fatal::
       - name: "cargo test -p eml_sched"
         if: ${{ !cancelled() && steps.io.outcome != 'skipped' }}
         run: |
           nix develop .#miri -c cargo test -Zbuild-std --target ${{ matrix.target }} -p eml_sched
 
-  # workerのスレッドの間で共有する記憶 (eml_rtのremote解放、runの登録表、mail、channel、eml_schedの欄と眠りとCounterの表、ネイティブの実行系がworkerごとに入るタスクの項と仕事の項) と、
+  # workerのスレッドの間で共有する記憶 (eml_heapのremote解放、runの登録表、mail、channel、eml_schedの欄と眠りとCounterの表、ネイティブの実行系がworkerごとに入るタスクの項と仕事の項) と、
   # driverのプールのスレッドが書く貸した記憶をThreadSanitizerの下で流す。
   # 合否は終了コードで決める (docs/implementation/testing.mdの「ThreadSanitizer」)
   tsan:
@@ -433,10 +433,10 @@ jobs:
       - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
-      - name: "cargo test -p eml_rt trusted::"
+      - name: "cargo test -p eml_heap trusted::"
         id: rt
         run: |
-          nix develop .#miri -c cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p eml_rt trusted::
+          nix develop .#miri -c cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p eml_heap trusted::
       - name: "cargo test -p eml_io --lib -- driver::tests::"
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |
@@ -449,10 +449,10 @@ jobs:
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |
           nix develop .#miri -c cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p eml_sched --lib -- counters::
-      - name: "cargo test -p eml_nrt --lib -- exec::tasks:: limits:: par::stands:: rows::task:: rows::blocking:: run::end::"
+      - name: "cargo test -p eml_runtime --lib -- exec::tasks:: limits:: par::stands:: rows::task:: rows::blocking:: run::end::"
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |
-          nix develop .#miri -c cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p eml_nrt --lib -- exec::tasks:: limits:: par::stands:: rows::task:: rows::blocking:: run::end::
+          nix develop .#miri -c cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p eml_runtime --lib -- exec::tasks:: limits:: par::stands:: rows::task:: rows::blocking:: run::end::
       - name: "cargo test -p eml_native --test integration -- par:: tasks:: api:: chan:: io:: signal:: pinned:: seat:: gui:: ffi:: ffi_abandon:: workers::"
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |

@@ -875,7 +875,7 @@ impl Layout {
 
 /// コンストラクタのフィールドの物理的な形 (docs/spec/object-model.mdの「ペイロード」)。走査する語 (`obj`と`tobj`)
 /// を宣言の順に並べ、その後に残りを宣言の順に並べる。コード生成とreuseのパスが同じ規則を使うように、規則はここに
-/// 1つだけ置く。走査する語が多いときにペイロードの先頭に置く数の語は`eml_rt`の形なので、ここでは数えない
+/// 1つだけ置く。走査する語が多いときにペイロードの先頭に置く数の語は`eml_heap`の形なので、ここでは数えない
 /// (docs/spec/object-model.mdの「語の位置」)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shape {
@@ -886,9 +886,9 @@ pub struct Shape {
 }
 
 impl Shape {
-    /// reuseの組に入れる形の、走査する語の数の上限 (これ未満だけが入る)。`eml_rt`は走査する語が多い形に数の語を
-    /// 付けて物理的な語の数を変えるので、そうした形は組に入れない。上限は`eml_lir`の方針で、reuseを`eml_rt`の上に
-    /// 下ろすcrateが`eml_rt`の上限以下であることを確かめる (docs/spec/object-model.mdの「ペイロード」)。
+    /// reuseの組に入れる形の、走査する語の数の上限 (これ未満だけが入る)。`eml_heap`は走査する語が多い形に数の語を
+    /// 付けて物理的な語の数を変えるので、そうした形は組に入れない。上限は`eml_lir`の方針で、reuseを`eml_heap`の上に
+    /// 下ろすcrateが`eml_heap`の上限以下であることを確かめる (docs/spec/object-model.mdの「ペイロード」)。
     pub const REUSE_SCANNED_LIMIT: u32 = 255;
 
     /// reuseの組を作るときに比べる、ペイロードの物理的な語の数。
@@ -1212,7 +1212,7 @@ pub const GT: u32 = 2;
 /// タプルの値のタグ。タプルは、コンストラクタが1つの `data` と同じオブジェクトで表す (docs/spec/core-ir.md)。
 pub const TUPLE: u32 = 0;
 
-/// `IOErrorKind` のタグ。`eml_rt::externs` と同じ値で、Prelude の宣言の順である (`eml_core_ir` の `tests/externs.rs` が
+/// `IOErrorKind` のタグ。`eml_heap::externs` と同じ値で、Prelude の宣言の順である (`eml_core_ir` の `tests/externs.rs` が
 /// 確かめる)。
 pub const IO_NOT_FOUND: u32 = 0;
 pub const IO_PERMISSION_DENIED: u32 = 1;

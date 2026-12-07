@@ -10,10 +10,10 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use eml_cabi::Linked;
+use eml_heap::{Fault, HeapError, Host, HostRef, Opened, Stream};
 use eml_lir::Program;
-use eml_nrt::image::Options;
-use eml_nrt::{Finished, RunConfig, RunFault, RuntimeError};
-use eml_rt::{Fault, HeapError, Host, HostRef, Opened, Stream};
+use eml_runtime::image::Options;
+use eml_runtime::{Finished, RunConfig, RunFault, RuntimeError};
 use eml_sched::config::Sched;
 use eml_sched::driver::Clock;
 use eml_sched::{Control, Limits};
@@ -630,7 +630,7 @@ fn the_fast_mode_runs_the_data_parallel_functions_on_four_workers() {
 /// 行 "a" の書き込みを、別のスレッドが "b" を書くまで止めるHost。lockは持たずに条件変数で待ち、10秒で自分から抜ける。
 /// ほかは中の`capture()`のHostに任せる。
 struct BlockingHost {
-    inner: Box<dyn eml_rt::Host>,
+    inner: Box<dyn eml_heap::Host>,
     /// "a" が`write_line`に入った時刻と、"b" を書いた時刻。
     times: Mutex<(Option<Instant>, Option<Instant>)>,
     wrote_b: Condvar,
@@ -642,8 +642,8 @@ impl BlockingHost {
     }
 }
 
-impl eml_rt::Host for BlockingHost {
-    fn write_line(&self, stream: eml_rt::Stream, line: &str) -> std::io::Result<()> {
+impl eml_heap::Host for BlockingHost {
+    fn write_line(&self, stream: eml_heap::Stream, line: &str) -> std::io::Result<()> {
         if line == "a" {
             let mut times = self.times();
             times.0 = Some(Instant::now());
@@ -660,13 +660,13 @@ impl eml_rt::Host for BlockingHost {
             written
         }
     }
-    fn write(&self, stream: eml_rt::Stream, bytes: &[u8]) -> std::io::Result<()> {
+    fn write(&self, stream: eml_heap::Stream, bytes: &[u8]) -> std::io::Result<()> {
         self.inner.write(stream, bytes)
     }
     fn flush(&self) -> std::io::Result<()> {
         self.inner.flush()
     }
-    fn open(&self, path: &str) -> std::io::Result<eml_rt::Opened> {
+    fn open(&self, path: &str) -> std::io::Result<eml_heap::Opened> {
         self.inner.open(path)
     }
 }
@@ -697,7 +697,7 @@ main () =
         &eml_test_support::lir(src),
         &Linked::default(),
         &config,
-        eml_rt::HostRef::new(Arc::clone(&host) as Arc<dyn eml_rt::Host>),
+        eml_heap::HostRef::new(Arc::clone(&host) as Arc<dyn eml_heap::Host>),
     )
     .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(out.contents(), "b\na\n");

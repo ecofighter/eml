@@ -1,11 +1,11 @@
 //! コード生成器とネイティブの実行系の置き場所の規則のテスト (docs/implementation/architecture.md の「`eml_native` の内部」
-//! 「`eml_nrt`の内部」)。テスト1つが規則1つをソースのファイルで確かめる。`src/trust.rs`と同じく、走査はまずコメントと
+//! 「`eml_runtime`の内部」)。テスト1つが規則1つをソースのファイルで確かめる。`src/trust.rs`と同じく、走査はまずコメントと
 //! 文字列のリテラルを空白にするので、規則が見るのはコードだけである。Craneliftの設定の名前を探す規則は文字列も見て、
 //! 全文を読むのは引用の規則だけである。
 use std::path::{Path, PathBuf};
 
 const NATIVE: &str = "docs/implementation/architecture.md の「`eml_native` の内部」";
-const NRT: &str = "docs/implementation/architecture.md の「`eml_nrt`の内部」";
+const NRT: &str = "docs/implementation/architecture.md の「`eml_runtime`の内部」";
 
 struct Source {
     /// crateの`src/`からの道。区切りは`/`である。
@@ -62,7 +62,7 @@ fn is_ident(c: char) -> bool {
 }
 
 /// `src/trust.rs`の`blank_comments_and_strings`と同じである。`strings`が偽なら、文字列のリテラルは残す。生の文字列は
-/// 扱わない。どのソースのファイルにも生の文字列がないことは、`eml_native`と`eml_nrt`の`trust.rs`がそれぞれ確かめる。
+/// 扱わない。どのソースのファイルにも生の文字列がないことは、`eml_native`と`eml_runtime`の`trust.rs`がそれぞれ確かめる。
 fn blank(text: &str, strings: bool) -> String {
     let s: Vec<char> = text.chars().collect();
     let mut out = s.clone();
@@ -178,16 +178,19 @@ fn native() -> Vec<Source> {
 }
 
 fn nrt() -> Vec<Source> {
-    sources("eml_nrt")
+    sources("eml_runtime")
 }
 
 #[test]
 fn no_thread_locals() {
-    for (crate_, sources, doc) in [("eml_native", native(), NATIVE), ("eml_nrt", nrt(), NRT)] {
+    for (crate_, sources, doc) in [
+        ("eml_native", native(), NATIVE),
+        ("eml_runtime", nrt(), NRT),
+    ] {
         assert!(count(&code_of("eml_gui", "src/stub.rs"), "thread_local", false) > 0);
         let found = files_with(&sources, "thread_local", false);
-        // `eml_nrt`の`gui.rs`のスロットは、メインのworkerのスレッドだけのものである (docs/spec/native.mdの「GUIのPark」)
-        let allowed: &[&str] = if crate_ == "eml_nrt" {
+        // `eml_runtime`の`gui.rs`のスロットは、メインのworkerのスレッドだけのものである (docs/spec/native.mdの「GUIのPark」)
+        let allowed: &[&str] = if crate_ == "eml_runtime" {
             &["gui.rs"]
         } else {
             &[]
@@ -238,9 +241,9 @@ fn checked_mode_is_named_only_where_the_mode_is_chosen() {
     for (crate_, sources, allowed, doc) in [
         ("eml_native", native(), &["jit.rs"][..], NATIVE),
         // `gui.rs`の`Prop::Checked`はウィジェットの属性で、モードではない
-        ("eml_nrt", nrt(), &["gui.rs", "mode.rs"][..], NRT),
+        ("eml_runtime", nrt(), &["gui.rs", "mode.rs"][..], NRT),
     ] {
-        assert!(count(&code_of("eml_rt", "src/mode.rs"), "Checked", true) > 0);
+        assert!(count(&code_of("eml_heap", "src/mode.rs"), "Checked", true) > 0);
         let found: Vec<&str> = sources
             .iter()
             .filter(|source| count(&outside_tests(source), "Checked", true) > 0)
@@ -341,7 +344,7 @@ fn the_slow_count_entries_are_named_only_by_step_slow() {
 }
 
 #[test]
-fn ctx_offsets_are_defined_only_in_eml_rt() {
+fn ctx_offsets_are_defined_only_in_eml_heap() {
     // `CTX_X:`か`CTX_X =`の形の定義を探す。`CTX_X::`、`CTX_X ==`、`CTX_X =>`は使う所なので数えない
     let defines = |code: &str| {
         code.match_indices("CTX_").any(|(at, _)| {
@@ -356,8 +359,11 @@ fn ctx_offsets_are_defined_only_in_eml_rt() {
                         && !rest.starts_with("=>")))
         })
     };
-    assert!(defines(&code_of("eml_rt", "src/heap/ctx.rs")));
-    for (crate_, sources, doc) in [("eml_native", native(), NATIVE), ("eml_nrt", nrt(), NRT)] {
+    assert!(defines(&code_of("eml_heap", "src/heap/ctx.rs")));
+    for (crate_, sources, doc) in [
+        ("eml_native", native(), NATIVE),
+        ("eml_runtime", nrt(), NRT),
+    ] {
         let found: Vec<&str> = sources
             .iter()
             .filter(|source| defines(&source.code))
@@ -406,20 +412,21 @@ fn jit_module_is_named_only_in_jit() {
 }
 
 #[test]
-fn only_mem_names_eml_rt() {
+fn only_mem_names_eml_heap() {
     assert_eq!(
-        files_with(&native(), "eml_rt", true),
+        files_with(&native(), "eml_heap", true),
         ["mem.rs"],
-        "only mem.rs names eml_rt ({NATIVE})"
+        "only mem.rs names eml_heap ({NATIVE})"
     );
 }
 
 #[test]
 fn eml_native_has_no_edge_to_the_shared_runtime() {
-    let nrt_manifest = std::fs::read_to_string(crate_dir("eml_nrt").join("Cargo.toml")).unwrap();
+    let nrt_manifest =
+        std::fs::read_to_string(crate_dir("eml_runtime").join("Cargo.toml")).unwrap();
     assert!(
         nrt_manifest.contains("eml_sched"),
-        "eml_nrt's Cargo.toml lacks eml_sched"
+        "eml_runtime's Cargo.toml lacks eml_sched"
     );
     // dev-dependencies は検査の道具なので、読むのは `[dependencies]` の節だけにする
     let manifest = std::fs::read_to_string(crate_dir("eml_native").join("Cargo.toml")).unwrap();
@@ -640,7 +647,7 @@ fn heap_stores_have_three_sites() {
 fn ctx_and_heap_are_not_named() {
     let sources = native();
     let mut found = Vec::new();
-    for name in ["eml_rt::Ctx", "eml_rt::Heap", "Ctx<"] {
+    for name in ["eml_heap::Ctx", "eml_heap::Heap", "Ctx<"] {
         found.extend(files_with(&sources, name, false));
     }
     assert!(!files_with(&nrt(), "Ctx<", false).is_empty());
@@ -656,7 +663,7 @@ fn code_cites_only_spec_and_implementation() {
     let docs = ["docs", ""].join("/");
     let mut cited = 0;
     let mut found = Vec::new();
-    for name in ["eml_native", "eml_nrt", "eml_sched", "eml_clink"] {
+    for name in ["eml_native", "eml_runtime", "eml_sched", "eml_clink"] {
         let mut paths = Vec::new();
         walk(&crate_dir(name), &mut paths);
         for path in paths {
@@ -701,12 +708,12 @@ fn the_stack_limit_is_set_once() {
     );
 }
 
-/// 安全点が上限で起こす失敗の種類のタグは、`eml_lir::IO_RESOURCE_LIMIT`と同じ値である。`eml_nrt`は
+/// 安全点が上限で起こす失敗の種類のタグは、`eml_lir::IO_RESOURCE_LIMIT`と同じ値である。`eml_runtime`は
 /// `eml_lir`に依存しないので、`limits.rs`の定義の行をここで結ぶ。`limits::tests::stands::a_task_over_real_raises`は、
 /// 起こした失敗のタグが9であることを確かめる (docs/spec/native.mdの「タスクの上限」)。
 #[test]
 fn the_limit_raise_kind_is_io_resource_limit() {
-    let text = std::fs::read_to_string(crate_dir("eml_nrt").join("src/limits.rs")).unwrap();
+    let text = std::fs::read_to_string(crate_dir("eml_runtime").join("src/limits.rs")).unwrap();
     let line = format!(
         "pub(crate) const IO_RESOURCE_LIMIT: i64 = {};",
         eml_lir::IO_RESOURCE_LIMIT
@@ -721,13 +728,13 @@ fn the_limit_raise_kind_is_io_resource_limit() {
     );
 }
 
-/// `eml_nrt`の1つのファイルのテストでないコード。
+/// `eml_runtime`の1つのファイルのテストでないコード。
 fn nrt_outside_tests(path: &str) -> String {
     let sources = nrt();
     let source = sources
         .iter()
         .find(|source| source.path == path)
-        .unwrap_or_else(|| panic!("eml_nrt has no {path}"));
+        .unwrap_or_else(|| panic!("eml_runtime has no {path}"));
     outside_tests(source)
 }
 
@@ -830,7 +837,7 @@ fn set_runtime_has_one_setter_and_one_clearing_site() {
     );
 }
 
-/// `eml_nrt`のrunはスレッドを始めず、ENDを下ろさない。どちらも`eml_sched`のrunの手順のものである (docs/spec/native.mdの
+/// `eml_runtime`のrunはスレッドを始めず、ENDを下ろさない。どちらも`eml_sched`のrunの手順のものである (docs/spec/native.mdの
 /// 「実行の始めと終わり」)。テストのmoduleはスレッドを始めてよい。
 #[test]
 fn the_run_path_starts_no_thread() {
@@ -858,7 +865,7 @@ fn the_run_path_starts_no_thread() {
         .collect();
     assert!(
         found.is_empty(),
-        "eml_nrt starts a thread: {found:?} ({NRT})"
+        "eml_runtime starts a thread: {found:?} ({NRT})"
     );
 }
 
@@ -902,12 +909,12 @@ fn indirect_calls_are_only_in_apply_and_thunk() {
 #[test]
 fn the_scanner_sees_only_code() {
     let text =
-        "// JITModule\nlet s = \"Ctx<\";\nb\n    .ins()\n    .load(x);\nuse eml_rt::layout;\n";
+        "// JITModule\nlet s = \"Ctx<\";\nb\n    .ins()\n    .load(x);\nuse eml_heap::layout;\n";
     let code = squeeze(&blank(text, true));
     assert_eq!(count(&code, "JITModule", false), 0);
     assert_eq!(count(&code, "Ctx<", false), 0);
     assert_eq!(count(&squeeze(&blank(text, false)), "Ctx<", false), 1);
     assert_eq!(count(&code, "ins().load", false), 1);
-    assert_eq!(count(&code, "eml_rt", true), 1);
-    assert_eq!(count("eml_rt_x eml_rtx", "eml_rt", true), 0);
+    assert_eq!(count(&code, "eml_heap", true), 1);
+    assert_eq!(count("eml_heap_x eml_heapx", "eml_heap", true), 0);
 }

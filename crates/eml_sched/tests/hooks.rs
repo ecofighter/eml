@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use eml_rt::{Checked, Ctx, Word};
+use eml_heap::{Checked, Ctx, Word};
 use eml_sched::core::WorkerCore;
 use eml_sched::fork;
 use eml_sched::job::{Item, Root};

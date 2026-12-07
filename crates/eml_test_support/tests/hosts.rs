@@ -7,9 +7,9 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use eml_rt::{Host, WriteMode};
+use eml_heap::{Host, WriteMode};
 #[cfg(unix)]
-use eml_rt::{Spawn, Spawned, Stage, StderrSpec, StdinSpec, StdoutSpec};
+use eml_heap::{Spawn, Spawned, Stage, StderrSpec, StdinSpec, StdoutSpec};
 use eml_test_support::{CaptureHost, join_child_path};
 
 #[cfg(unix)]

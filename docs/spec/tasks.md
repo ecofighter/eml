@@ -12,7 +12,7 @@
 
 ### 核と実行系
 
-- `eml_sched`の`cells.rs`は、`std`と`eml_rt`だけをimportする。実行系のフレームを知らず、走らせる仕事を`Runnable`で返す。`Runnable`は、タスクを始める`Start { cell, closure }`、待っていたタスクを再開する`Resume { cell, k, wake }`、driverの操作を待っていたタスクを再開する`ResumeIo { cell, k, wake, op }`、tokenで待つものを起こす`Token(WaitToken)`の4つである。`WaitToken`は不透明な番号である。実行系が核を`extern "C"`のエントリから呼べるようにするためである。importの制限はテスト (`crates/eml_sched/tests/imports.rs`) で確かめる
+- `eml_sched`の`cells.rs`は、`std`と`eml_heap`だけをimportする。実行系のフレームを知らず、走らせる仕事を`Runnable`で返す。`Runnable`は、タスクを始める`Start { cell, closure }`、待っていたタスクを再開する`Resume { cell, k, wake }`、driverの操作を待っていたタスクを再開する`ResumeIo { cell, k, wake, op }`、tokenで待つものを起こす`Token(WaitToken)`の4つである。`WaitToken`は不透明な番号である。実行系が核を`extern "C"`のエントリから呼べるようにするためである。importの制限はテスト (`crates/eml_sched/tests/imports.rs`) で確かめる
 
 ### セルと登録表
 

@@ -14,10 +14,10 @@ doctest = false
 [features]
 testing = []
 
-# Cranelift、eml_lir、eml_nrt、eml_nativeには依存しない (docs/implementation/architecture.md の「crate の依存関係」)
+# Cranelift、eml_lir、eml_runtime、eml_nativeには依存しない (docs/implementation/architecture.md の「crate の依存関係」)
 [dependencies]
 eml_io.workspace = true
-eml_rt.workspace = true
+eml_heap.workspace = true
 eml_steps.workspace = true
 
 [target.'cfg(unix)'.dependencies]

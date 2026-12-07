@@ -2,10 +2,10 @@
 //! 「データ」)。JITしたコードにエントリのstubを通して入るので、Miriでは流さない。
 #![cfg(not(miri))]
 use eml_cabi::Linked;
+use eml_heap::{Ctx, Fast, Kind, Word, layout};
 use eml_native::{Arg, NativeMachine};
-use eml_nrt::RunConfig;
-use eml_nrt::image::{DATUM_BIG_INT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT, DATUM_STRING};
-use eml_rt::{Ctx, Fast, Kind, Word, layout};
+use eml_runtime::RunConfig;
+use eml_runtime::image::{DATUM_BIG_INT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT, DATUM_STRING};
 
 use crate::common::native::{
     Lin, Visit, agree, agree_source, call, call_visited, clif, host, lin_bit, native, program,

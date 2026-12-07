@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
-use eml_rt::{Done, IoWaker};
+use eml_heap::{Done, IoWaker};
 
 /// driver の中で1度しか使わない番号。鍵は呼ぶ側が使い回すので、スレッドの答えは鍵でなくこれで当てる。
 pub(crate) type Ticket = u64;

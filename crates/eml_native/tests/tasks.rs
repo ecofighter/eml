@@ -5,7 +5,7 @@
 #![cfg(not(miri))]
 use eml_cabi::Linked;
 use eml_native::{LoadError, NativeMachine};
-use eml_nrt::RunConfig;
+use eml_runtime::RunConfig;
 use eml_sched::config::Sched;
 use eml_test_support::{lir, schedule_independent};
 
@@ -172,7 +172,10 @@ fn run_on_stack(
     source: &str,
     checked: bool,
     stack: usize,
-) -> (String, Result<eml_nrt::Finished, eml_nrt::RuntimeError>) {
+) -> (
+    String,
+    Result<eml_runtime::Finished, eml_runtime::RuntimeError>,
+) {
     let program = eml_test_support::lir(source);
     let host = eml_test_support::capture();
     let out = host.output();
@@ -1063,7 +1066,7 @@ main () =
 /// 根のタスクの失敗で終わるrunは、致命的な誤りの道を通る。
 mod fatal {
     use eml_cabi::Linked;
-    use eml_nrt::RunConfig;
+    use eml_runtime::RunConfig;
     use eml_test_support::lir;
 
     use crate::common::native::{execute, program as trusted, run};

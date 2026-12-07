@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use eml_native::{LoadError, NativeMachine};
-use eml_nrt::RunConfig;
+use eml_runtime::RunConfig;
 
 use crate::common::native::{agree_source, host, native_source};
 

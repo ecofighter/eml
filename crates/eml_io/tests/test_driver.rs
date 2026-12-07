@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
+use eml_heap::{Completion, Done, IoDriver, IoHandle, Op, OpKey, RawBuf, Submit};
 use eml_io::TestDriver;
-use eml_rt::{Completion, Done, IoDriver, IoHandle, Op, OpKey, RawBuf, Submit};
 
 fn raw(bytes: &mut [u8]) -> RawBuf {
     // SAFETY: このファイルのテストは、出した操作の完了を取り出すまで`bytes`を生かし、ほかから読み書きしない
@@ -771,9 +771,11 @@ fn the_test_driver_adopts_no_socket() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let _near = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     let (far, _) = listener.accept().unwrap();
-    let sock = eml_rt::RawSocket::new(eml_rt::OsSocket::from(far));
+    let sock = eml_heap::RawSocket::new(eml_heap::OsSocket::from(far));
     let mut driver = TestDriver::new(None);
-    let e = driver.adopt(eml_rt::RawResource::Socket(sock)).unwrap_err();
+    let e = driver
+        .adopt(eml_heap::RawResource::Socket(sock))
+        .unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Unsupported);
 }
 
@@ -783,7 +785,7 @@ fn scratch_path(name: &str) -> std::path::PathBuf {
 }
 
 fn adopt_file(driver: &mut TestDriver, file: std::fs::File) -> IoHandle {
-    let res = eml_rt::RawResource::File(eml_rt::RawFile::new(file.into()));
+    let res = eml_heap::RawResource::File(eml_heap::RawFile::new(file.into()));
     match run_op(driver, Op::Adopt { res }) {
         Ok(Done::Handle(handle)) => handle,
         other => panic!("an adopt ended with {other:?}"),
@@ -955,8 +957,8 @@ fn the_test_driver_has_no_pipes() {
     no_processes(driver.pipe(true).unwrap_err());
     let (read, write) = std::io::pipe().unwrap();
     for res in [
-        eml_rt::RawResource::PipeRead(eml_rt::RawPipe::new(read.into())),
-        eml_rt::RawResource::PipeWrite(eml_rt::RawPipe::new(write.into())),
+        eml_heap::RawResource::PipeRead(eml_heap::RawPipe::new(read.into())),
+        eml_heap::RawResource::PipeWrite(eml_heap::RawPipe::new(write.into())),
     ] {
         no_processes(driver.adopt(res).unwrap_err());
     }
@@ -969,13 +971,13 @@ fn the_test_driver_has_no_pipes() {
 
 /// 待つ子の代わり。テストの driver は中を見ない。
 #[cfg(unix)]
-fn process() -> eml_rt::RawProcess {
-    eml_rt::RawProcess(std::process::id() as i32)
+fn process() -> eml_heap::RawProcess {
+    eml_heap::RawProcess(std::process::id() as i32)
 }
 
 /// Windows ではプロセスのハンドルの代わりに、テストの driver が見ないパイプの端を渡す。
 #[cfg(windows)]
-fn process() -> eml_rt::RawProcess {
+fn process() -> eml_heap::RawProcess {
     let (read, _write) = std::io::pipe().unwrap();
-    eml_rt::RawProcess(read.into())
+    eml_heap::RawProcess(read.into())
 }

@@ -4,7 +4,7 @@
 
 use std::io;
 
-use eml_rt::IoHandle;
+use eml_heap::IoHandle;
 use eml_tls::{Conn, FAILED, HANDSHAKING, PEER_CLOSED, TRUNCATED, fixtures};
 
 use super::net::{Connection, Network};

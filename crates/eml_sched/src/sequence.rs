@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar};
 use std::thread::{Builder, ScopedJoinHandle};
 
-use eml_rt::{Control, HostRef, IoDriver, IoWaker, Owners};
+use eml_heap::{Control, HostRef, IoDriver, IoWaker, Owners};
 
 use crate::cells::{self, CellFault, TaskStats};
 use crate::config::{RunConfig, Seat};

@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::net::IpAddr;
 
-use eml_rt::{Done, IoHandle};
+use eml_heap::{Done, IoHandle};
 
 /// 待ち受けのポートと接続する側のポートに振る範囲。
 const FIRST_PORT: u16 = 49152;

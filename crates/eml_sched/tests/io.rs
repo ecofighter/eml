@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use std::any::Any;
 
-use eml_rt::{Checked, Ctx, Op, Word};
+use eml_heap::{Checked, Ctx, Op, Word};
 use eml_sched::cells::{self, CellRef, Made};
 use eml_sched::config::{RunConfig, Seat};
 use eml_sched::core::WorkerCore;

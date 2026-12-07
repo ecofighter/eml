@@ -6,7 +6,7 @@ use std::io;
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
-use eml_rt::{OsHandle, RawFile};
+use eml_heap::{OsHandle, RawFile};
 
 /// driver の時計の始まり。単調な時計の時刻で、OS の時計を読むのは backend の側だけにするため、核はこの別名と
 /// `now` を通してだけ扱う (docs/implementation/architecture.md の「`eml_io` の内部」)。

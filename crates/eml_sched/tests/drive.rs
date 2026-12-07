@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use eml_rt::{Checked, Control, Ctx, Stop, Word};
+use eml_heap::{Checked, Control, Ctx, Stop, Word};
 use eml_sched::cells::CellRef;
 use eml_sched::core::WorkerCore;
 use eml_sched::error::RunFault;

@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use eml_cabi::Linked;
-use eml_nrt::{Finished, RunConfig, RuntimeError};
+use eml_runtime::{Finished, RunConfig, RuntimeError};
 use eml_sched::config::Sched;
 use eml_sched::doorbell::Doorbell;
 use eml_sched::driver::{Clock, Signal, VirtualSignal};

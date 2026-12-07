@@ -6,7 +6,7 @@ use std::io;
 use std::mem;
 use std::panic::{self, AssertUnwindSafe};
 
-use eml_rt::{Ctx, Mode, Op};
+use eml_heap::{Ctx, Mode, Op};
 
 use crate::cells::{self, CellRef, JobSource};
 use crate::core::WorkerCore;

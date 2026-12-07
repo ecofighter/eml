@@ -11,8 +11,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread;
 
-use eml_rt::layout::data_first;
-use eml_rt::{Checked, Control, Ctx, Limits, Stop, Word};
+use eml_heap::layout::data_first;
+use eml_heap::{Checked, Control, Ctx, Limits, Stop, Word};
 use eml_sched::cells::CellRef;
 use eml_sched::config::{self, RunConfig};
 use eml_sched::core::WorkerCore;

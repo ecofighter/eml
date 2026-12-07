@@ -4,9 +4,9 @@
 #![cfg(not(miri))]
 use std::sync::Arc;
 
+use eml_heap::{Control, Ctx, Fast, Limits};
 use eml_native::{Arg, NativeMachine};
-use eml_nrt::{Kind, RunConfig};
-use eml_rt::{Control, Ctx, Fast, Limits};
+use eml_runtime::{Kind, RunConfig};
 
 use crate::common::native::{clif, clif_checked, host, options, program};
 
@@ -293,7 +293,7 @@ fn store(n.0: int, c.1: int) -> int {
 /// 記号`symbol`のエントリを速いモードの記述子から取る。呼ぶ側はそれを`ctx`と`int`を1つ取って`int`を返す関数として
 /// 呼ぶので、記述子がその型を述べることを先に確かめる。
 fn entry(symbol: &str) -> *const u8 {
-    let entry = eml_nrt::entries::<Fast>()
+    let entry = eml_runtime::entries::<Fast>()
         .find(|entry| entry.symbol == symbol)
         .unwrap_or_else(|| panic!("no entry {symbol}"));
     assert_eq!(

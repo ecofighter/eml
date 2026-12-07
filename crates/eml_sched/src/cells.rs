@@ -1,6 +1,6 @@
 //! `Async`のタスクとスコープとchannelの意味の核 (docs/spec/tasks.mdの「`Async`のタスク」、「channel」)。実行系の
 //! タスクの表現もフレームも知らず、走らせる仕事を`Runnable`と不透明な`WaitToken`で返す。ネイティブのコードが
-//! 同じ核を`extern "C"`のエントリから呼べるように、`std`と`eml_rt`だけに依存する。
+//! 同じ核を`extern "C"`のエントリから呼べるように、`std`と`eml_heap`だけに依存する。
 //!
 //! 登録表`Registry`はrunに1つで、`Shared`のlockの下にあり、runのすべての`Scheduler`が同じものを持つ。lockの
 //! 下では`Ctx`も`Heap`もdriverも呼ばない。例外は`start`の`fork_worker`と`share`、`settle_op`と`advance`が
@@ -86,7 +86,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::ThreadId;
 
-use eml_rt::{
+use eml_heap::{
     Completion, Control, Ctx, Done, Fault, HandleBin, HeapError, IoDriver, IoHandle, Mode, Op,
     OpKey, OpenMode, Process, RawBuf, RawResource, Submit, Word,
 };
@@ -1093,7 +1093,7 @@ impl ExecChild {
 
     /// 段 `k` の子が、driver が終わりを待てる OS の子なら、その形。回収した段と、OS の子を持たない Host の段は `None`
     /// である。
-    fn raw(&self, k: usize) -> Result<Option<eml_rt::RawProcess>, CellFault> {
+    fn raw(&self, k: usize) -> Result<Option<eml_heap::RawProcess>, CellFault> {
         Ok(self.stage(k)?.process.as_ref().and_then(|p| p.raw()))
     }
 }
@@ -4268,13 +4268,13 @@ pub unsafe fn submit_open<M: Mode>(
     let file = match ctx.host().open_raw(&path, mode) {
         Ok(file) => file,
         Err(e) => {
-            let message = if eml_rt::is_not_regular(&e) {
-                format!("cannot open `{path}`: {}", eml_rt::NOT_REGULAR)
+            let message = if eml_heap::is_not_regular(&e) {
+                format!("cannot open `{path}`: {}", eml_heap::NOT_REGULAR)
             } else {
                 Fault::Io {
-                    op: eml_rt::IoOp::Open,
+                    op: eml_heap::IoOp::Open,
                     name: path.into(),
-                    reason: eml_rt::io_reason(&e),
+                    reason: eml_heap::io_reason(&e),
                 }
                 .to_string()
             };
@@ -4844,7 +4844,7 @@ pub unsafe fn exec_reap<M: Mode>(
                 let message = format!(
                     "cannot wait for `{}`: {}",
                     stage.program,
-                    eml_rt::io_reason(&e)
+                    eml_heap::io_reason(&e)
                 );
                 stage.process = Some(process);
                 return Ok(Err((e, message)));
@@ -6003,7 +6003,7 @@ pub fn end_with_exit(control: &Control, n: i64) -> bool {
 }
 
 // 輪の単体テストは子のモジュールに置かない。子のモジュールは親を`super`の道で読むが、このファイルは`std`と
-// `eml_rt`だけを読む約束で、`crates/eml_sched/tests/imports.rs`がそれを行ごとに確かめる
+// `eml_heap`だけを読む約束で、`crates/eml_sched/tests/imports.rs`がそれを行ごとに確かめる
 //
 // SAFETY: 下のテストが`Ctx`を取る関数を呼ぶ`unsafe`のブロックは、どれもこの理由による (モジュールの文書の
 // 「呼ぶ側の約束」)。テストは、同じ`Ctx`の上で自分が確保した語だけを、各関数が名指す種類で渡し、登録表はこの
@@ -6464,7 +6464,7 @@ fn lent_content(buf: RawBuf) -> Vec<u8> {
 struct NoWaker;
 
 #[cfg(test)]
-impl eml_rt::IoWaker for NoWaker {
+impl eml_heap::IoWaker for NoWaker {
     fn wake(&self) {}
 }
 
@@ -6521,7 +6521,7 @@ impl IoDriver for NoDriver {
         0
     }
 
-    fn waker(&self) -> Arc<dyn eml_rt::IoWaker> {
+    fn waker(&self) -> Arc<dyn eml_heap::IoWaker> {
         Arc::new(NoWaker)
     }
 
@@ -6539,7 +6539,7 @@ impl IoDriver for NoDriver {
         Ok(99 + self.adopted)
     }
 
-    fn pipe(&mut self, _parent_reads: bool) -> io::Result<eml_rt::PipePair> {
+    fn pipe(&mut self, _parent_reads: bool) -> io::Result<eml_heap::PipePair> {
         Err(io::ErrorKind::Unsupported.into())
     }
 
@@ -6548,22 +6548,22 @@ impl IoDriver for NoDriver {
 
 /// 出力を捨てる Host の上の、検査モードの `Ctx`。
 #[cfg(any(test, feature = "testing"))]
-pub fn test_ctx() -> Ctx<eml_rt::Checked> {
+pub fn test_ctx() -> Ctx<eml_heap::Checked> {
     mode_ctx()
 }
 
 /// 出力を捨てる Host の上の、モード `M` の `Ctx`。
 #[cfg(any(test, feature = "testing"))]
 fn mode_ctx<M: Mode>() -> Ctx<M> {
-    let host = eml_rt::StdHost::new(
+    let host = eml_heap::StdHost::new(
         Box::new(io::sink()),
         Box::new(io::sink()),
         std::path::PathBuf::new(),
-        eml_rt::Buffering::Block,
+        eml_heap::Buffering::Block,
     );
     Ctx::new(
-        Arc::new(Control::new(eml_rt::Limits::default())),
-        eml_rt::HostRef::new(Arc::new(host)),
+        Arc::new(Control::new(eml_heap::Limits::default())),
+        eml_heap::HostRef::new(Arc::new(host)),
     )
 }
 
@@ -6621,7 +6621,7 @@ fn park_until_on<M: Mode>(
 #[cfg(test)]
 fn submit_x(
     registry: &Shared,
-    ctx: &mut Ctx<eml_rt::Checked>,
+    ctx: &mut Ctx<eml_heap::Checked>,
     driver: &mut NoDriver,
     worker: u32,
 ) -> i64 {
@@ -6632,7 +6632,7 @@ fn submit_x(
 #[cfg(test)]
 fn submit_bytes(
     registry: &Shared,
-    ctx: &mut Ctx<eml_rt::Checked>,
+    ctx: &mut Ctx<eml_heap::Checked>,
     driver: &mut NoDriver,
     worker: u32,
     bytes: &[u8],
@@ -6687,7 +6687,7 @@ fn a_cancelled_park_on_a_finished_op_marks_the_record_cancelling() {
 #[cfg(test)]
 fn submit_ffi_job(
     registry: &Shared,
-    ctx: &mut Ctx<eml_rt::Checked>,
+    ctx: &mut Ctx<eml_heap::Checked>,
     driver: &mut NoDriver,
     me: CellRef,
 ) -> i64 {
@@ -7047,7 +7047,7 @@ fn sweep_all_frees_the_continuation_of_a_parked_task() {
             let heap = ctx.heap_mut();
             let inner = heap.alloc_data(0, 0, 1, false);
             let k = heap.alloc_data(0, 1, 0, false);
-            heap.set_field(k, eml_rt::layout::data_first(1, false), inner)
+            heap.set_field(k, eml_heap::layout::data_first(1, false), inner)
                 .unwrap();
             k
         })
@@ -7334,7 +7334,7 @@ fn a_cancel_and_a_submit_meet_on_the_owner_and_host_paths() {
 #[cfg(test)]
 fn probed_read(
     registry: &Shared,
-    ctx: &mut Ctx<eml_rt::Checked>,
+    ctx: &mut Ctx<eml_heap::Checked>,
     driver: &mut NoDriver,
     me: CellRef,
     buf: Word,
@@ -7389,7 +7389,7 @@ fn probed_read(
 
 /// 中身 `ab` を持ち、長さの後ろに `room` バイト以上の空きがある一意な `Bytes`。
 #[cfg(test)]
-fn bytes_ab(ctx: &mut Ctx<eml_rt::Checked>, room: usize) -> Word {
+fn bytes_ab(ctx: &mut Ctx<eml_heap::Checked>, room: usize) -> Word {
     let heap = unsafe { ctx.heap_mut() };
     let w = heap.alloc_bytes_room(room + 2);
     unsafe { heap.bytes_extend(w, b"ab") }.unwrap()
@@ -7564,10 +7564,10 @@ fn a_read_cancelled_during_its_transfer_commits_the_bytes_it_got() {
 /// 読んだ中身は、もう1つの参照から読む中身と同じである (docs/spec/tasks.md の「操作の記録」)。
 #[test]
 fn a_write_of_a_shared_buffer_makes_no_copy() {
-    let mut ctx = write_of_a_shared_buffer::<eml_rt::Checked>();
+    let mut ctx = write_of_a_shared_buffer::<eml_heap::Checked>();
     let leaks = ctx.leaks();
     assert!(leaks.is_empty(), "{leaks:?}");
-    write_of_a_shared_buffer::<eml_rt::Fast>();
+    write_of_a_shared_buffer::<eml_heap::Fast>();
 }
 
 #[cfg(test)]
@@ -7612,10 +7612,10 @@ fn write_of_a_shared_buffer<M: Mode>() -> Ctx<M> {
 /// (docs/spec/object-model.md の T10 の行)。
 #[test]
 fn a_write_held_by_the_driver_is_not_changed_by_its_alias() {
-    let mut ctx = held_write_and_its_alias::<eml_rt::Checked>();
+    let mut ctx = held_write_and_its_alias::<eml_heap::Checked>();
     let leaks = ctx.leaks();
     assert!(leaks.is_empty(), "{leaks:?}");
-    held_write_and_its_alias::<eml_rt::Fast>();
+    held_write_and_its_alias::<eml_heap::Fast>();
 }
 
 #[cfg(test)]
@@ -8412,7 +8412,7 @@ impl Post for OpMail {
 fn open_on_worker_1(
     shared: &Shared,
     here: &Here,
-    ctx: &mut Ctx<eml_rt::Checked>,
+    ctx: &mut Ctx<eml_heap::Checked>,
     driver: Option<&mut (dyn IoDriver + 'static)>,
 ) -> i64 {
     let path =
@@ -8427,7 +8427,7 @@ fn open_on_worker_1(
 fn host_takes_submit(
     shared: &Shared,
     here: &Here,
-    ctx: &mut Ctx<eml_rt::Checked>,
+    ctx: &mut Ctx<eml_heap::Checked>,
     driver: &mut NoDriver,
     op: CellRef,
 ) {
@@ -8444,7 +8444,7 @@ fn host_takes_submit(
 #[test]
 fn an_open_record_binds_the_file_to_the_openers_host() {
     let mut ctx = test_ctx();
-    let host_of = |ctx: &Ctx<eml_rt::Checked>, stream: Word| {
+    let host_of = |ctx: &Ctx<eml_heap::Checked>, stream: Word| {
         unsafe { &*ctx.heap().foreign_unique::<IoStream>(stream).unwrap() }
             .bind
             .host()
@@ -8543,19 +8543,22 @@ fn an_open_cancelled_after_adoption_bins_its_handle() {
 
 /// ループバックで受けた、どの driver にも取り込んでいない OS のソケットと、その相手。
 #[cfg(test)]
-fn accepted_socket() -> (eml_rt::RawSocket, std::net::TcpStream) {
+fn accepted_socket() -> (eml_heap::RawSocket, std::net::TcpStream) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let near = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     let (far, _) = listener.accept().unwrap();
-    (eml_rt::RawSocket::new(eml_rt::OsSocket::from(far)), near)
+    (
+        eml_heap::RawSocket::new(eml_heap::OsSocket::from(far)),
+        near,
+    )
 }
 
 /// worker 0 が受けた記録の完了 `Done::Accepted` を当てて、縛っていないストリームを取り出す。
 #[cfg(test)]
 fn accept_unbound(
     shared: &Shared,
-    ctx: &mut Ctx<eml_rt::Checked>,
-    sock: eml_rt::RawSocket,
+    ctx: &mut Ctx<eml_heap::Checked>,
+    sock: eml_heap::RawSocket,
 ) -> Word {
     let mut driver_0 = NoDriver::default();
     let listener = unsafe { ctx.heap_mut() }.alloc_foreign(
@@ -8711,7 +8714,7 @@ fn a_stream_that_a_driver_refuses_fails_every_op() {
 
 /// ストリーム `stream` の buffer。
 #[cfg(test)]
-fn net_rest(ctx: &Ctx<eml_rt::Checked>, stream: Word) -> &IoStream {
+fn net_rest(ctx: &Ctx<eml_heap::Checked>, stream: Word) -> &IoStream {
     unsafe { &*ctx.heap().foreign_unique::<IoStream>(stream).unwrap() }
 }
 
@@ -8719,7 +8722,7 @@ fn net_rest(ctx: &Ctx<eml_rt::Checked>, stream: Word) -> &IoStream {
 #[cfg(test)]
 fn complete_op(
     registry: &Shared,
-    ctx: &mut Ctx<eml_rt::Checked>,
+    ctx: &mut Ctx<eml_heap::Checked>,
     driver: &mut NoDriver,
     op: CellRef,
     result: io::Result<Done>,
@@ -8752,7 +8755,7 @@ fn complete_op(
 #[cfg(test)]
 fn read_line_round(
     registry: &Shared,
-    ctx: &mut Ctx<eml_rt::Checked>,
+    ctx: &mut Ctx<eml_heap::Checked>,
     driver: &mut NoDriver,
     op: CellRef,
     bytes: &[u8],
@@ -9782,14 +9785,14 @@ impl Process for FakeProcess {
 
     // テストの driver は受け付けた `Op::Wait` の中身を見ないので、Windows のハンドルは、この crate の `Cargo.toml` を
     // 開いたもので代える
-    fn raw(&self) -> Option<eml_rt::RawProcess> {
+    fn raw(&self) -> Option<eml_heap::RawProcess> {
         if !self.raw {
             return None;
         }
         #[cfg(unix)]
-        let raw = eml_rt::RawProcess(4242);
+        let raw = eml_heap::RawProcess(4242);
         #[cfg(windows)]
-        let raw = eml_rt::RawProcess(
+        let raw = eml_heap::RawProcess(
             std::fs::File::open(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
                 .unwrap()
                 .into(),

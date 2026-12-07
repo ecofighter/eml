@@ -11,9 +11,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::ThreadId;
 use std::time::Duration;
 
-use eml_nrt::image::Options;
-use eml_nrt::{Finished, RunConfig, RuntimeError};
-use eml_rt::{HostRef, IoWaker};
+use eml_heap::{HostRef, IoWaker};
+use eml_runtime::image::Options;
+use eml_runtime::{Finished, RunConfig, RuntimeError};
 use eml_sched::driver::Clock;
 use eml_sched::error::RunFault;
 use eml_sched::park::{DefaultPark, Park, ParkFactory, Pending, Progress};

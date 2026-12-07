@@ -4,7 +4,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use eml_rt::Word;
+use eml_heap::Word;
 use eml_sched::cells::CellRef;
 use eml_sched::core::WorkerCore;
 use eml_sched::exec::Halt;
@@ -334,7 +334,7 @@ fn submitting<'a, P: Policy>(
     before: impl Fn() + Send + Sync + 'a,
     after: impl Fn() + Send + Sync + 'a,
     ran: impl Fn(u32) + Send + Sync + 'a,
-) -> impl Fn(&mut WorkerCore<P>, &mut eml_rt::Ctx<eml_rt::Checked>, Item) -> Result<(), Halt>
+) -> impl Fn(&mut WorkerCore<P>, &mut eml_heap::Ctx<eml_heap::Checked>, Item) -> Result<(), Halt>
 + Send
 + Sync
 + 'a {

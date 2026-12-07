@@ -4,7 +4,7 @@
 use std::ffi::c_void;
 
 use eml_cabi::Linked;
-use eml_nrt::image::ENTRY_AT;
+use eml_runtime::image::ENTRY_AT;
 
 use crate::common::native::twin;
 use crate::common::native::{clif, clif_linked, machine, program};
@@ -825,9 +825,9 @@ fn g(a.0: tobj, b.1: tobj) -> tobj {
         sig4 = (i64, i64, i64) -> i64 tail
         sig5 = (i64, i64) c
         sig6 = (i64, i64, i64) -> i64 tail
-        fn0 = %eml_nrt_pap sig1
+        fn0 = %eml_rt_pap sig1
         fn1 = colocated %eml$apply$2 sig2
-        fn2 = %eml_nrt_safepoint sig3
+        fn2 = %eml_rt_safepoint sig3
         fn3 = colocated %eml$apply$1 sig4
         fn4 = %eml_rt_decref sig5
         fn5 = colocated %eml$apply$1 sig6
@@ -1209,7 +1209,7 @@ b2:
 #[test]
 fn a_landing_point() {
     // 着地の印を持つ`apply`の後、中断の確かめの冷たいブロックは`target`をロードして印`ev.0`と比べる。着地のブロックは
-    // `eml_nrt_landed`を呼び、そのダミーを結果として熱いブロックへ飛ぶ。もう一方のブロックは`eml_rt_ev_last_state`で
+    // `eml_rt_landed`を呼び、そのダミーを結果として熱いブロックへ飛ぶ。もう一方のブロックは`eml_rt_ev_last_state`で
     // handlerの状態を取り出して手放し、フレームが持つものを手放して戻る。熱い道はほかの呼び出しと同じである
     let text = "\
 effect Land { land(unit) -> tobj }
@@ -1254,7 +1254,7 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
         fn3 = %eml_rt_ev_new sig3
         fn4 = %eml_rt_ev_set_clause sig4
         fn5 = colocated %eml$apply$1 sig6
-        fn6 = %eml_nrt_landed sig7
+        fn6 = %eml_rt_landed sig7
         fn7 = %eml_rt_ev_last_state sig8
         fn8 = colocated %f:prompt$ sig9
         fn9 = %eml_rt_decref_slow sig10
@@ -1397,7 +1397,7 @@ fn the_raise_helper() {
         sig0 = (i64, i64, i64, i64) -> i64 c
         sig1 = (i64, i64, i64, i64) -> i64 tail
         sig2 = (i64, i64, i64, i64, i64) -> i64 tail
-        fn0 = %eml_nrt_failed sig0
+        fn0 = %eml_rt_failed sig0
 
     block0(v0: i64, v1: i64, v2: i64):
         v3 = stack_addr.i64 ss0
@@ -4085,9 +4085,9 @@ fn g(a.0: tobj, b.1: tobj) -> tobj {
             sig7 = (i64, i64) c
             sig8 = (i64, i64, i64) -> i64 tail
             fn0 = %eml_rt_audit_code sig0
-            fn1 = %eml_nrt_pap sig2
+            fn1 = %eml_rt_pap sig2
             fn2 = colocated %eml$apply$2 sig3
-            fn3 = %eml_nrt_safepoint sig4
+            fn3 = %eml_rt_safepoint sig4
             fn4 = colocated %eml$apply$1 sig5
             fn5 = %eml_rt_audit_count sig6
             fn6 = %eml_rt_decref sig7
@@ -4223,7 +4223,7 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
             fn5 = %eml_rt_ev_set_clause sig5
             fn6 = %eml_rt_audit_code sig6
             fn7 = colocated %eml$apply$1 sig8
-            fn8 = %eml_nrt_landed sig9
+            fn8 = %eml_rt_landed sig9
             fn9 = %eml_rt_ev_last_state sig10
             fn10 = colocated %f:prompt$ sig11
             fn11 = %eml_rt_decref_slow sig12
@@ -4490,7 +4490,7 @@ b2:
             sig1 = (i64, i64, i64) c
             sig2 = (i64, i64, i64, i64) -> i64 tail
             sig3 = (i64, i64, i64, i64, i64) -> i64 tail
-            fn0 = %eml_nrt_failed sig0
+            fn0 = %eml_rt_failed sig0
             fn1 = %eml_rt_audit_code sig1
 
         block0(v0: i64, v1: i64, v2: i64):

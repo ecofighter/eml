@@ -276,7 +276,7 @@ REPL は Ctrl-C で終わらない ([スケジューラ](scheduler.md) の「上
 
 1. 前端の検査と回復。どちらも有限の時間で終わるので、終わるのを待つ。検査の間の割り込みは、上のとおり入力を取り消す
 2. import で読むファイルと `:load` のファイルが、FIFO か遅いファイルのとき。std の読みが `EINTR` で読み直すためである
-3. 書き手のいない FIFO を開く `FileIn.open`。std の `File::open` が `EINTR` で開き直すためである。止めるには `O_NONBLOCK` で開いてから `fcntl` で戻す必要があり、`eml_rt` に `libc` の依存が要る
+3. 書き手のいない FIFO を開く `FileIn.open`。std の `File::open` が `EINTR` で開き直すためである。止めるには `O_NONBLOCK` で開いてから `fcntl` で戻す必要があり、`eml_heap` に `libc` の依存が要る
 4. 詰まった標準出力への書き込み (`eml repl | less` で `less` を止めたときなど)。std の `write_all` が `EINTR` で書き直すためである
 5. SIGINT が、止める語を見た後で `read` のシステムコールに入る前に届くと、`read` は待ち続ける。次の SIGINT の `EINTR` で止まる。防ぐには `ppoll` か self-pipe が要る
 6. Windows の、待っている読み (標準入力、`FileIn`、`Child`) と、詰まった書き込み。std がコンソールの読みを読み直し、pipe とファイルの読み書きは Ctrl-C で戻らないためである ([スケジューラ](scheduler.md) の「上限と割り込み」)

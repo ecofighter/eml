@@ -2,8 +2,8 @@
 //! 速いネイティブのコードで確かめる (docs/spec/core-ir.mdの「evidence passing」とdocs/spec/lir.mdの「基本操作」)。
 //! JITしたコードにエントリのstubを通して入るので、Miriでは流さない。
 #![cfg(not(miri))]
-use eml_nrt::{RunFault, RuntimeError};
-use eml_rt::{Fault, HeapError};
+use eml_heap::{Fault, HeapError};
+use eml_runtime::{RunFault, RuntimeError};
 
 use crate::common::native::{run_lir, run_unverified};
 
@@ -507,7 +507,7 @@ fn an_inner_handle_returns_through_each_resumption_of_an_outer_multi_operation()
 mod fatal {
     use super::*;
 
-    /// 2つ目のyieldは、1つ目が終わる前には始まらない。`yield_abort`は検査モードで`YieldMisuse`を返す (`eml_rt`の`Ctx`)。
+    /// 2つ目のyieldは、1つ目が終わる前には始まらない。`yield_abort`は検査モードで`YieldMisuse`を返す (`eml_heap`の`Ctx`)。
     #[test]
     fn a_yield_does_not_start_during_another_yield() {
         let text = format!(

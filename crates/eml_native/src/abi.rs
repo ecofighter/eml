@@ -9,7 +9,7 @@ use cranelift_module::{FuncId, Linkage, Module, ModuleError, default_libcall_nam
 use eml_clink::c_signature;
 use eml_extern::{CFunction, CHandleType};
 use eml_lir::{LirFn, OpRet, Program};
-use eml_nrt::{Entry, Kind};
+use eml_runtime::{Entry, Kind};
 
 use crate::lower::{self, names};
 
@@ -137,7 +137,7 @@ impl EntrySig {
 
     /// `sig_word`がこの署名に書く語。書けなければ`None`。
     pub fn written(&self) -> Option<u64> {
-        eml_nrt::image::sig_word(&self.params, self.ret)
+        eml_runtime::image::sig_word(&self.params, self.ret)
     }
 }
 
@@ -201,7 +201,7 @@ pub fn declare_import<M: Module>(module: &mut M, import: Import<'_>) -> Built<Fu
 
 #[cfg(test)]
 mod tests {
-    use eml_nrt::Kind::{self, F64, I64};
+    use eml_runtime::Kind::{self, F64, I64};
 
     use super::{EntrySig, SigWords};
 

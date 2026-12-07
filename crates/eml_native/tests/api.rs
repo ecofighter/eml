@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use eml_cabi::Linked;
-use eml_nrt::{Finished, RunConfig, RuntimeError};
+use eml_runtime::{Finished, RunConfig, RuntimeError};
 use eml_sched::config::Sched;
 use eml_sched::driver::Clock;
 use eml_sched::{Control, Limits};
@@ -138,11 +138,11 @@ struct DeadlineRecorder {
 
 struct NoWaker;
 
-impl eml_rt::IoWaker for NoWaker {
+impl eml_heap::IoWaker for NoWaker {
     fn wake(&self) {}
 }
 
-impl eml_rt::IoDriver for DeadlineRecorder {
+impl eml_heap::IoDriver for DeadlineRecorder {
     fn now(&self) -> std::time::Duration {
         std::time::Duration::from_millis(self.now_ms)
     }
@@ -158,33 +158,33 @@ impl eml_rt::IoDriver for DeadlineRecorder {
         }
     }
 
-    fn submit(&mut self, _key: eml_rt::OpKey, _op: eml_rt::Op) -> eml_rt::Submit {
+    fn submit(&mut self, _key: eml_heap::OpKey, _op: eml_heap::Op) -> eml_heap::Submit {
         unreachable!("the program submits no ops")
     }
 
-    fn cancel(&mut self, _key: eml_rt::OpKey) {}
+    fn cancel(&mut self, _key: eml_heap::OpKey) {}
 
-    fn completions(&mut self, _out: &mut Vec<eml_rt::Completion>) {}
+    fn completions(&mut self, _out: &mut Vec<eml_heap::Completion>) {}
 
     fn pending(&self) -> usize {
         0
     }
 
-    fn waker(&self) -> Arc<dyn eml_rt::IoWaker> {
+    fn waker(&self) -> Arc<dyn eml_heap::IoWaker> {
         Arc::new(NoWaker)
     }
 
-    fn bin(&self) -> Arc<eml_rt::HandleBin> {
-        Arc::new(eml_rt::HandleBin::default())
+    fn bin(&self) -> Arc<eml_heap::HandleBin> {
+        Arc::new(eml_heap::HandleBin::default())
     }
 
-    fn close(&mut self, _handle: eml_rt::IoHandle) {}
+    fn close(&mut self, _handle: eml_heap::IoHandle) {}
 
-    fn adopt(&mut self, _res: eml_rt::RawResource) -> std::io::Result<eml_rt::IoHandle> {
+    fn adopt(&mut self, _res: eml_heap::RawResource) -> std::io::Result<eml_heap::IoHandle> {
         Err(std::io::ErrorKind::Unsupported.into())
     }
 
-    fn pipe(&mut self, _parent_reads: bool) -> std::io::Result<eml_rt::PipePair> {
+    fn pipe(&mut self, _parent_reads: bool) -> std::io::Result<eml_heap::PipePair> {
         Err(std::io::ErrorKind::Unsupported.into())
     }
 
@@ -217,7 +217,7 @@ main () = Async.sleep_ms 50
 }
 
 /// runのスレッドでdriverを作る関数。本物のdriverは、macOSとWindowsでは`Send`でない。
-type MakeDriver = Box<dyn FnOnce() -> Box<dyn eml_rt::IoDriver> + Send>;
+type MakeDriver = Box<dyn FnOnce() -> Box<dyn eml_heap::IoDriver> + Send>;
 
 /// 名前の解決が`block_10_s`で待つ`RealDriver`を作る関数。
 fn slow_lookups() -> MakeDriver {
@@ -364,10 +364,10 @@ fn a_real_connection_carries_bytes_between_tasks() {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum DriverCall {
     /// 受け付けた操作の鍵、`Readable`か (偽なら`Read`)、`Submit::Done`を返したか。ほかの操作は記録しない。
-    Submit(eml_rt::OpKey, bool, bool),
+    Submit(eml_heap::OpKey, bool, bool),
     Wait,
     /// `completions`が返した完了の鍵。
-    Completed(eml_rt::OpKey),
+    Completed(eml_heap::OpKey),
 }
 
 /// 本物のdriverを包み、読みの受け付けとその結果、`wait`の呼び出し、`completions`が返した鍵を順に記録するdriver。
@@ -376,7 +376,7 @@ struct ProbeRecorder {
     calls: Arc<std::sync::Mutex<Vec<DriverCall>>>,
 }
 
-impl eml_rt::IoDriver for ProbeRecorder {
+impl eml_heap::IoDriver for ProbeRecorder {
     fn now(&self) -> std::time::Duration {
         self.inner.now()
     }
@@ -386,26 +386,26 @@ impl eml_rt::IoDriver for ProbeRecorder {
         self.inner.wait(deadline_ms)
     }
 
-    fn submit(&mut self, key: eml_rt::OpKey, op: eml_rt::Op) -> eml_rt::Submit {
+    fn submit(&mut self, key: eml_heap::OpKey, op: eml_heap::Op) -> eml_heap::Submit {
         let probe = match op {
-            eml_rt::Op::Readable { .. } => Some(true),
-            eml_rt::Op::Read { .. } => Some(false),
+            eml_heap::Op::Readable { .. } => Some(true),
+            eml_heap::Op::Read { .. } => Some(false),
             _ => None,
         };
         let submit = self.inner.submit(key, op);
         if let Some(probe) = probe {
-            let done = matches!(submit, eml_rt::Submit::Done(_));
+            let done = matches!(submit, eml_heap::Submit::Done(_));
             let call = DriverCall::Submit(key, probe, done);
             self.calls.lock().unwrap().push(call);
         }
         submit
     }
 
-    fn cancel(&mut self, key: eml_rt::OpKey) {
+    fn cancel(&mut self, key: eml_heap::OpKey) {
         self.inner.cancel(key);
     }
 
-    fn completions(&mut self, out: &mut Vec<eml_rt::Completion>) {
+    fn completions(&mut self, out: &mut Vec<eml_heap::Completion>) {
         let from = out.len();
         self.inner.completions(out);
         let mut calls = self.calls.lock().unwrap();
@@ -416,23 +416,23 @@ impl eml_rt::IoDriver for ProbeRecorder {
         self.inner.pending()
     }
 
-    fn waker(&self) -> Arc<dyn eml_rt::IoWaker> {
+    fn waker(&self) -> Arc<dyn eml_heap::IoWaker> {
         self.inner.waker()
     }
 
-    fn bin(&self) -> Arc<eml_rt::HandleBin> {
+    fn bin(&self) -> Arc<eml_heap::HandleBin> {
         self.inner.bin()
     }
 
-    fn close(&mut self, handle: eml_rt::IoHandle) {
+    fn close(&mut self, handle: eml_heap::IoHandle) {
         self.inner.close(handle);
     }
 
-    fn adopt(&mut self, res: eml_rt::RawResource) -> std::io::Result<eml_rt::IoHandle> {
+    fn adopt(&mut self, res: eml_heap::RawResource) -> std::io::Result<eml_heap::IoHandle> {
         self.inner.adopt(res)
     }
 
-    fn pipe(&mut self, parent_reads: bool) -> std::io::Result<eml_rt::PipePair> {
+    fn pipe(&mut self, parent_reads: bool) -> std::io::Result<eml_heap::PipePair> {
         self.inner.pipe(parent_reads)
     }
 
@@ -672,11 +672,11 @@ fn run_on_files(src: &str, root: &std::path::Path, workers: usize) -> String {
         ..Limits::default()
     }));
     let out = Shared::default();
-    let host = eml_rt::StdHost::new(
+    let host = eml_heap::StdHost::new(
         Box::new(out.clone()),
         Box::new(std::io::sink()),
         root.to_path_buf(),
-        eml_rt::Buffering::Block,
+        eml_heap::Buffering::Block,
     );
     let config = RunConfig::default()
         .with_clock(Clock::Real)
@@ -686,7 +686,7 @@ fn run_on_files(src: &str, root: &std::path::Path, workers: usize) -> String {
         &eml_test_support::lir(src),
         &Linked::default(),
         &config,
-        eml_rt::HostRef::new(Arc::new(host)),
+        eml_heap::HostRef::new(Arc::new(host)),
     )
     .unwrap_or_else(|error| panic!("{error}"));
     out.contents()

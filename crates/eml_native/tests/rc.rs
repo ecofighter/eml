@@ -2,8 +2,8 @@
 //! 物体にも生成した`dup`と`decref`を流し、その後の物体を、`Heap::dup`と`Heap::decref`で同じ操作をした対の物体と比べる。
 //! JITしたコードにエントリのstubを通して入るので、Miriでは流さない。
 #![cfg(not(miri))]
-use eml_rt::rc::LOCAL_MAX;
-use eml_rt::{Ctx, Fast, Word, layout};
+use eml_heap::rc::LOCAL_MAX;
+use eml_heap::{Ctx, Fast, Word, layout};
 
 use crate::common::native::{Visit, agree, call_visited, clif, clif_checked, native, visit};
 

@@ -16,7 +16,7 @@ use std::path::Path;
 /// `main.rs`のCのライブラリのつなぎと、runを呼ぶスレッドを待つ最初のスレッド、`eml_sched`の`driver.rs`の分かれた席の
 /// 呼ぶスレッドがそれである。`Unmasked::new`は、Hostが子を作る間、呼んだスレッドの塞ぎを外す。`eml_test_support`の
 /// `hosts.rs`の1つは`CaptureHost`の呼び出しで、`eml_io`の`hosts.rs`の1つは`script_host`と`stdio_host`が
-/// `with_around_spawn`に渡す関数の中身であり、渡す所も数える。`eml_rt`の`host.rs`の3つは、`Host::spawn`の呼び出しと、`StdHost`が子を作る所と、`StdHost::with_around_spawn`の定義である。`eml_test_support`の
+/// `with_around_spawn`に渡す関数の中身であり、渡す所も数える。`eml_heap`の`host.rs`の3つは、`Host::spawn`の呼び出しと、`StdHost`が子を作る所と、`StdHost::with_around_spawn`の定義である。`eml_test_support`の
 /// `lib.rs`の1つは、テストがネイティブのrunを呼ぶスレッドを塞がずに始める`on_run_thread`である。`eml_cli`の
 /// `main.rs`のスレッドと同じく、そのスレッドは`eml_sched`のrunの手順が自分で塞ぐ。
 const EXPECTED: &[(&str, &str, usize)] = &[
@@ -30,9 +30,9 @@ const EXPECTED: &[(&str, &str, usize)] = &[
     ("eml_io/src/mask.rs", "builder.spawn_scoped", 1),
     ("eml_io/src/threads.rs", "builder.spawn_scoped", 1),
     ("eml_io/src/threads.rs", "own.spawn", 1),
-    ("eml_rt/src/host.rs", "command.spawn", 1),
-    ("eml_rt/src/host.rs", "host.spawn", 1),
-    ("eml_rt/src/host.rs", "with_around_spawn", 1),
+    ("eml_heap/src/host.rs", "command.spawn", 1),
+    ("eml_heap/src/host.rs", "host.spawn", 1),
+    ("eml_heap/src/host.rs", "with_around_spawn", 1),
     ("eml_sched/src/driver.rs", "Masked::new", 1),
     ("eml_sched/src/sequence.rs", "threads.spawn", 1),
     ("eml_test_support/src/hosts.rs", "command.spawn", 1),
