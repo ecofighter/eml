@@ -140,7 +140,7 @@ pub enum Sched {
     /// 準備のできた列の頭を取り、項の予算は切れない (docs/spec/scheduler.mdの「フック」)。
     #[default]
     InOrder,
-    /// seedで決まる擬似乱数で、切り替える安全点と次のタスクを選ぶ。
+    /// seedで決まる擬似乱数で、次の項と各項の予算を引く (docs/spec/scheduler.mdの「フック」)。
     Seeded(u64),
 }
 

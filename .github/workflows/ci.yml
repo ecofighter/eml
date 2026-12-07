@@ -85,7 +85,6 @@ jobs:
           cargo clippy -p eml_runtime --all-targets --features tls -- -D warnings
           cargo clippy -p eml_runtime --all-targets --features gui -- -D warnings
           cargo clippy -p eml_runtime --all-targets --features tls,gui -- -D warnings
-          cargo clippy -p eml_sched --all-targets -- -D warnings
           cargo clippy -p eml_test_support --no-default-features -- -D warnings
           cargo clippy -p eml_test_support --no-default-features --features hir -- -D warnings
           cargo clippy -p eml_test_support --no-default-features --features types -- -D warnings

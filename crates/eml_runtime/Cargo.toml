@@ -38,11 +38,9 @@ libc.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
 
-# eml_sched/testingは、tls.rsの単体テストがcells.rsのtest_ctxを使うためにある
 [dev-dependencies]
 eml_gui.workspace = true
 eml_native.workspace = true
-eml_sched = { workspace = true, features = ["testing"] }
 eml_test_support = { workspace = true, features = ["run"] }
 
 [[test]]

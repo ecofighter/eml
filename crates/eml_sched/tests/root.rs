@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use eml_heap::{Checked, Control, Ctx, Word};
-use eml_sched::cells::{CellRef, Runnable, WOKE, WaitToken};
+use eml_sched::cells::{CellRef, WOKE};
 use eml_sched::config::RunConfig;
 use eml_sched::driver::{Signal, VirtualSignal};
 use eml_sched::error::RunFault;
@@ -176,31 +176,6 @@ fn a_resumed_task_gets_its_wake() {
     let outcome = run(&scripts, &control(1));
     assert_eq!(outcome.stop, None);
     assert_eq!(*resumed.lock().unwrap(), Some((WOKE, k)));
-}
-
-/// tokenで待つものはこのスケジューラにはないので、tokenの起こしは内部の誤りでrunを終わらせる。
-#[test]
-fn a_token_runnable_is_an_internal_error() {
-    let after = AtomicU32::new(0);
-    let scripts = one(|core, _, item| {
-        match item {
-            Item::Root(Root::Main) => core.schedule(Runnable::Token(WaitToken(7))),
-            _ => {
-                after.fetch_add(1, Ordering::Relaxed);
-            }
-        }
-        Ok(())
-    });
-    let control = control(1);
-    let outcome = run(&scripts, &control);
-    assert_eq!(
-        outcome.stop,
-        fault(RunFault::Internal(
-            "a token wait reached the native scheduler"
-        ))
-    );
-    assert_eq!(after.load(Ordering::Relaxed), 0);
-    assert_eq!(control.worker_bits(0) & Control::END, 0);
 }
 
 /// どの項も、空の`evv`で、yieldの途中でなく、置いた失敗なしに開く。タスクの項はタスクのIDの下で、根の項はworkerの

@@ -58,8 +58,6 @@ tls = ["dep:eml_tls"]
 tls = ["dep:eml_tls"]
 gui = ["dep:eml_gui"]
 gui-native = ["gui", "eml_gui/native"]
-[eml_sched]
-testing = []
 [eml_test_support]
 default = ["run"]
 hir = ["dep:eml_hir", "dep:eml_cli"]
@@ -210,12 +208,6 @@ expect_tree 0 '^eml_io feature "tls"' "eml_runtime/tls enables eml_io/tls" -p em
 got=$(cargo tree -p eml_cli -e features -i eml_io --target all --prefix none | tr -d '\r' | { grep -cE '^eml_io feature "tls"' || true; })
 if [ "$got" -lt 1 ]; then
   fail "eml_cli does not enable eml_io/tls"
-fi
-
-# 実行のバイナリの依存の木に、eml_schedのtestingはない
-testing=$(cargo tree -p eml_cli -e normal,build -f '{p} {f}' | tr -d '\r' | { grep -c 'eml_sched.*testing' || true; })
-if [ "$testing" -ne 0 ]; then
-  fail "eml_sched's feature testing is in eml_cli's tree"
 fi
 
 if grep -rn unsafe crates/eml_extern/src; then

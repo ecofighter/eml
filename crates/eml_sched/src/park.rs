@@ -104,7 +104,7 @@ const STOPPING_CALLS: u32 = 64;
 /// メインのworkerの`Pending::run`の状態。入れるのは眠った待ちからだけで、`run`の中からと待ちの外からの呼び出しは
 /// `Busy`である。`Stopping`の後は、待ちが終わるまでどの呼び出しにも`Stopping`を返す。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Guard {
+pub(crate) enum Guard {
     Outside,
     Parked,
     Running,

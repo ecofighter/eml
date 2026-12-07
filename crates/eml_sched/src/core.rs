@@ -308,16 +308,6 @@ impl<P: Policy> WorkerCore<P> {
                 wake,
                 op,
             } => (cell, worker, EntryKind::ResumeIo { wake, op }, k),
-            // このスケジューラのエンジンはtokenで待たない
-            Runnable::Token(_) => {
-                self.run.record(
-                    self.index,
-                    Cause::Fault(RunFault::Internal(
-                        "a token wait reached the native scheduler",
-                    )),
-                );
-                return;
-            }
         };
         self.ready.push_back(Entry {
             cell,

@@ -400,10 +400,26 @@ mod tests {
 
 #[cfg(all(test, feature = "tls"))]
 mod on_tests {
-    use eml_heap::Checked;
+    use std::sync::Arc;
+
+    use eml_heap::{Buffering, Checked, Control, HostRef, Limits, StdHost};
     use eml_tls::fixtures::{CA_PEM, CERT_PEM, KEY_PEM};
 
     use super::*;
+
+    /// 出力を捨てるHostの上の、検査モードの`Ctx`。
+    fn test_ctx() -> Ctx<Checked> {
+        let host = StdHost::new(
+            Box::new(std::io::sink()),
+            Box::new(std::io::sink()),
+            std::path::PathBuf::new(),
+            Buffering::Block,
+        );
+        Ctx::new(
+            Arc::new(Control::new(Limits::default())),
+            HostRef::new(Arc::new(host)),
+        )
+    }
 
     fn new_client(ctx: &mut Ctx<Checked>) -> Word {
         let c = client_conn(Roots::Fixtures, "tls.localhost", CA_PEM);
@@ -454,7 +470,7 @@ mod on_tests {
     /// までを返す。
     #[test]
     fn read_plain_and_lines_interleave() {
-        let mut ctx = cells::test_ctx();
+        let mut ctx = test_ctx();
         let (client, mut server) = connected(&mut ctx);
 
         server.write_plain(b"ab");
@@ -484,7 +500,7 @@ mod on_tests {
 
     #[test]
     fn pull_tls_on_an_idle_conn_is_empty() {
-        let mut ctx = cells::test_ctx();
+        let mut ctx = test_ctx();
         let (client, _server) = connected(&mut ctx);
         let out = unsafe { pull_tls(&mut ctx, client) }.unwrap();
         assert!(unsafe { &*ctx.heap().bytes(out).unwrap() }.is_empty());
@@ -497,7 +513,7 @@ mod on_tests {
     /// handshakeの間の押し込みはstdがプールで行うので、`push_tls`の腕では内部の誤りである。
     #[test]
     fn push_tls_during_the_handshake_is_an_internal_error() {
-        let mut ctx = cells::test_ctx();
+        let mut ctx = test_ctx();
         let client = new_client(&mut ctx);
         let b = unsafe { ctx.heap_mut() }.alloc_bytes(b"x");
         let Err(RunFault::Internal(m)) = (unsafe { push_tls(&mut ctx, b, client) }) else {

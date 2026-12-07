@@ -71,8 +71,8 @@ bottom f () =
     | Err (IOFailed (IOError { kind = k, message = m })) -> finish_io k m
     | Err (Panicked m) -> finish_panic m
 
--- 名前付きのスコープのセルの番号を持つ即値で、`Cell` と同じ形である。Kind は `Unr` で、子のタスクにも渡せる。閉じて
--- 離れたスコープの番号と前の run の番号は、閉じたスコープとして扱う (docs/spec/stdlib.md の「スコープ」)
+-- 名前付きのスコープのセルの番号を持つ即値で、`Cell`と同じ形である。Kindは`Unr`で、子のタスクにも渡せる。閉じて
+-- 離れたスコープと放したスコープの番号は、閉じたスコープとして扱う (docs/spec/stdlib.mdの「スコープ」)
 pub extern data Scope
 
 -- driver の操作の記録の番号 `(generation << 32) | index` を持つ即値。Kind は `Lin` である。受け付けた包みが同じ

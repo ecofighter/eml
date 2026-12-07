@@ -379,7 +379,6 @@ cargo test -p eml_steps --release --test integration -- --ignored explore::long_
 - この3つの走査器`tests/scan.rs`は、わざと`crates/eml_native/tests/placement.rs`の走査器の2つ目の写しにしてある。共有の補助を置くと、このcrateのMiriのビルドにコンパイラを引き込むからである
 - `tests/end.rs`の、`a_foreign_end`のrunを使う4つのテストは、runの外から`Control`を使う者が起こせることを確かめる ([スケジューラ](../spec/scheduler.md)の「runの手順」)。2つのworkerのrunで、タスクがゲートを待つ間に、`Policy::at`の地点でテストのスレッドがENDを立てるか、終了コードを書くか、その両方をする。待つタスクは、worker 0のヒープから来た閉包を入れた継続を持つ。ENDだけなら、どのworkerもコードの中でそれに当たらず、worker 0の根も終わっていないので、runはworker 0の内部の誤り`a run was ended from outside`で終わり、何も片付けない。待つタスクが物体を持てば継続と閉包はヒープに残り、即値しか持たなければ何も残らない。終了コードだけでは何も終わらず、runはデッドロックで止まり、終了コードを持つ。両方なら、runは`exit`と同じく終わる。どのrunも止まったままにはならない。終わらないrunのworkerは起こされずに眠り続けうるので、見張りのスレッドが20秒でプロセスを落とす。Miriは2つ目の行 (`end::`) でこれらを流し、ThreadSanitizerは結合テストのバイナリ全体で流す
 - `rank::tests`のうち表明のpanicを待つテストは、`#[cfg_attr(not(debug_assertions), ignore = "debug-build assertion")]`を付ける。リリースのビルドにはその表明がないからである。CIは`eml_sched`のテストをreleaseで流さないので、このテストは「CI」が挙げる`#[ignore]`の行に入らない
-- `eml_runtime`の単体テストが使う`cells.rs`のテストの道具は、`cfg(any(test, feature = "testing"))`の下で組む。`testing`を有効にするのは`eml_runtime`のdev-dependencyだけである ([アーキテクチャ](architecture.md)の「crate の依存関係」)
 - `cells.rs`にただ1つある`cfg!(test)`の式 (`Registry::host_bin`) は、`cfg!(test)`のままにする。featureに広げると、結合テストとUIテストの下のライブラリが、releaseのビルドより甘くなるためである
 
 ## `eml_runtime`の行の層のテスト
@@ -759,7 +758,7 @@ macOSでは、プロセスで最初にOSの検証器(`SecPolicyCreateSSL`)を通
 
 ## feature の組み合わせの確認
 
-ワークスペースの`cargo clippy --all-targets`は、各crateを既定のfeatureでしか検査しない。`eml_cli`と`eml_test_support`のfeatureや、featureで切り替えるコードを変えたときは、既定でない組み合わせのlibも検査する。組み合わせは、`eml_cli`のfeatureなし、`types`、`core`と、`eml_test_support`のfeatureなし、`hir`、`types`、`core`の7個に、`eml_cli`の`--no-default-features --features run` (lib、`tls`と`gui`なし) と`--no-default-features --features run,gui` (lib、`tls`なし)、`-p eml_io -p eml_runtime --all-targets` (`tls`と`gui`なし、テストも含む)、`-p eml_runtime --all-targets --features tls`、`-p eml_runtime --all-targets --features gui`、`-p eml_runtime --all-targets --features tls,gui`、`-p eml_sched --all-targets` (`testing`なし、テストも含む) を足した14個である。前の7個は`cargo clippy -p <crate> --no-default-features [--features <feature>] -- -D warnings`で流す。テストとbinは`run`を前提にするので、`--all-targets`は付けない。上流のcrateのテストが下流のcrateを組み立てないことは、`cargo tree -p eml_hir -e normal,dev`と`cargo tree -p eml_types -e normal,dev`に下流の段階のcrateが出ないことで確かめる。
+ワークスペースの`cargo clippy --all-targets`は、各crateを既定のfeatureでしか検査しない。`eml_cli`と`eml_test_support`のfeatureや、featureで切り替えるコードを変えたときは、既定でない組み合わせのlibも検査する。組み合わせは、`eml_cli`のfeatureなし、`types`、`core`と、`eml_test_support`のfeatureなし、`hir`、`types`、`core`の7個に、`eml_cli`の`--no-default-features --features run` (lib、`tls`と`gui`なし) と`--no-default-features --features run,gui` (lib、`tls`なし)、`-p eml_io -p eml_runtime --all-targets` (`tls`と`gui`なし、テストも含む)、`-p eml_runtime --all-targets --features tls`、`-p eml_runtime --all-targets --features gui`、`-p eml_runtime --all-targets --features tls,gui`を足した13個である。前の7個は`cargo clippy -p <crate> --no-default-features [--features <feature>] -- -D warnings`で流す。テストとbinは`run`を前提にするので、`--all-targets`は付けない。上流のcrateのテストが下流のcrateを組み立てないことは、`cargo tree -p eml_hir -e normal,dev`と`cargo tree -p eml_types -e normal,dev`に下流の段階のcrateが出ないことで確かめる。
 
 各crateが宣言するfeatureは次のとおりである。成果物でないcrateがfeatureを宣言するのは、自分の`src/`か`tests/`にそのfeatureの`cfg`があるときだけで、中身がほかのcrateのfeatureだけのfeatureを宣言するのは成果物の`eml_cli`だけである。例外は`eml_test_support`の段階のfeatureである ([アーキテクチャ](architecture.md)の「crate の依存関係」)。`eml_runtime`、`eml_clink`、`eml_cabi`、`eml_heap`、`eml_extern`はfeatureを宣言しない。
 
@@ -774,7 +773,6 @@ macOSでは、プロセスで最初にOSの検証器(`SecPolicyCreateSSL`)を通
 | `eml_runtime` | `gui-native` | `gui`、`eml_gui/native` |
 | `eml_io` | `tls` | `eml_tls` (テストのdriverの`tls.localhost`の終端器) |
 | `eml_gui` | `native` | AppKit、Qt 6、WinUI 3のbackend |
-| `eml_sched` | `testing` | `cells.rs`のテストの道具 (`eml_runtime`のdev-dependencyだけが有効にする) |
 | `eml_test_support` | `hir`、`types`、`core`、`run` | 段階のcrateと、`eml_cli`の同じ段階 |
 
 `eml_runtime`のfeatureを有効にするか外すかを要るテストは、`crates/eml_runtime/tests/`に`cfg(feature = …)`か`cfg(not(feature = …))`の下で置く。`eml_sched`、`eml_runtime`、`eml_io`の`src/`にある`#[cfg(test)]`のモジュールは、エンジンのcrateも`eml_test_support`も名指さない。dev-dependencyの循環で、テストするcrateの2つ目のコピーがリンクされるためである。そのようなテストは`tests/`の結合テストにする。

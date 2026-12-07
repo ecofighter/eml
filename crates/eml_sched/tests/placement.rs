@@ -613,25 +613,10 @@ fn the_hooks_decide_nothing() {
     }
 }
 
-/// tokenの待ちを扱うのは、内部の誤りを返す1つの腕だけで、`depth_offset`の引数はどれも`0`である
-/// (docs/spec/scheduler.mdの「workerのループ」)。
+/// `depth_offset`の引数はどれも`0`である (docs/spec/scheduler.mdの「workerのループ」)。
 #[test]
 fn the_new_files_name_no_token_wait() {
     let files = new_files();
-    let tokens: Vec<(String, usize)> = files
-        .iter()
-        .map(|source| (source.path.clone(), count(&source.code, "Token", true)))
-        .filter(|&(_, n)| n > 0)
-        .collect();
-    assert_eq!(tokens, [("core.rs".to_string(), 1)]);
-    let core = files
-        .iter()
-        .find(|source| source.path == "core.rs")
-        .unwrap();
-    assert!(
-        core.text
-            .contains("a token wait reached the native scheduler")
-    );
     // `depth_offset`を取る関数と、`self`を除いたその引数の位置
     let mut takes = Vec::new();
     for crate_ in ["eml_sched", "eml_heap"] {

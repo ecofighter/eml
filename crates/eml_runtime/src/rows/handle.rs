@@ -114,7 +114,7 @@ pub unsafe fn handle_new<M: Mode>(ctx: &mut Ctx<M>, ptr: i64, dtor: Option<Dtor>
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use eml_sched::cells;
+    use eml_heap::{Buffering, Checked, Control, HostRef, Limits, StdHost};
 
     use super::*;
 
@@ -130,9 +130,23 @@ mod tests {
         ONCE_DTORS.fetch_add(1, Ordering::SeqCst);
     }
 
+    /// 出力を捨てるHostの上の、検査モードの`Ctx`。
+    fn test_ctx() -> Ctx<Checked> {
+        let host = StdHost::new(
+            Box::new(std::io::sink()),
+            Box::new(std::io::sink()),
+            std::path::PathBuf::new(),
+            Buffering::Block,
+        );
+        Ctx::new(
+            Arc::new(Control::new(Limits::default())),
+            HostRef::new(Arc::new(host)),
+        )
+    }
+
     #[test]
     fn a_null_pointer_makes_no_handle() {
-        let mut ctx = cells::test_ctx();
+        let mut ctx = test_ctx();
         assert!(unsafe { handle_new(&mut ctx, 0, Some(count_null)) }.is_none());
         assert_eq!(NULL_DTORS.load(Ordering::SeqCst), 0);
         let leaks = ctx.leaks();
@@ -141,7 +155,7 @@ mod tests {
 
     #[test]
     fn a_handle_runs_its_dtor_once() {
-        let mut ctx = cells::test_ctx();
+        let mut ctx = test_ctx();
         let w = unsafe { handle_new(&mut ctx, 8, Some(count_once)) }.expect("a handle");
         assert_eq!(ONCE_DTORS.load(Ordering::SeqCst), 0);
         unsafe { ctx.heap_mut().decref(w) }.unwrap();

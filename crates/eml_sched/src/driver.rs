@@ -15,7 +15,7 @@ use crate::park::PollSource;
 
 /// 静止が `Op::Job` の仕事を待つ予算の既定の値。run のすべての静止が分け合い、過ぎたら残る仕事を見捨てる
 /// (docs/spec/io.md の「時計と driver」)。
-pub const JOB_QUIESCE_LIMIT: Duration = Duration::from_secs(1);
+pub(crate) const JOB_QUIESCE_LIMIT: Duration = Duration::from_secs(1);
 
 /// タイマーが使う時計の選び方。`RunConfig::with_clock`で選ぶ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -41,7 +41,7 @@ impl Clock {
 }
 
 /// 作ったdriverと、それが待つOSの源。
-pub type MadeDriver = (Box<dyn IoDriver>, Option<PollSource>);
+pub(crate) type MadeDriver = (Box<dyn IoDriver>, Option<PollSource>);
 
 /// runの時間の基準。runのdriverはどれもこの基準で作り、実行系はここからだけ時刻を読む
 /// (docs/spec/io.mdの「時計とdriver」)。
@@ -118,7 +118,7 @@ pub enum Signal {
 
 impl Signal {
     /// 止める語と同じ `Control` のビット。
-    pub fn bit(self) -> u32 {
+    pub(crate) fn bit(self) -> u32 {
         match self {
             Signal::Interrupt => Control::INTERRUPT,
             Signal::Terminate => Control::TERMINATE,
@@ -135,12 +135,12 @@ pub struct VirtualSignal {
 }
 
 /// 満期の判定で読む今の時刻。切り捨てるので、期限より早くは満ちない (docs/spec/io.md の「時計と driver」)。
-pub fn floor_ms(d: Duration) -> u64 {
+pub(crate) fn floor_ms(d: Duration) -> u64 {
     d.as_millis() as u64
 }
 
 /// 登録で読む今の時刻。切り上げるので、本物の時計で期限が `ms` より早く来ない (docs/spec/io.md の「時計と driver」)。
-pub fn ceil_ms(d: Duration) -> u64 {
+pub(crate) fn ceil_ms(d: Duration) -> u64 {
     d.as_millis() as u64 + u64::from(!d.subsec_nanos().is_multiple_of(1_000_000))
 }
 
@@ -172,7 +172,7 @@ pub(crate) fn mask_calling_thread() -> MaskGuard {
 }
 
 /// driver を持たない worker が driver に触れようとした。
-pub const NO_DRIVER: RunFault = RunFault::Internal("a worker without a driver");
+pub(crate) const NO_DRIVER: RunFault = RunFault::Internal("a worker without a driver");
 
 #[cfg(test)]
 mod tests {

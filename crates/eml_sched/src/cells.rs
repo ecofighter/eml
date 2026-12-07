@@ -1,5 +1,5 @@
 //! `Async`のタスクとスコープとchannelの意味の核 (docs/spec/tasks.mdの「`Async`のタスク」、「channel」)。実行系の
-//! タスクの表現もフレームも知らず、走らせる仕事を`Runnable`と不透明な`WaitToken`で返す。ネイティブのコードが
+//! タスクの表現もフレームも知らず、走らせる仕事を`Runnable`で返す。ネイティブのコードが
 //! 同じ核を`extern "C"`のエントリから呼べるように、`std`と`eml_heap`だけに依存する。
 //!
 //! 登録表`Registry`はrunに1つで、`Shared`のlockの下にあり、runのすべての`Scheduler`が同じものを持つ。lockの
@@ -53,9 +53,8 @@
 //! そのタスクを動かすか取り消しを処理する持ち主だけが読み書きする (docs/spec/tasks.mdの「取り消しの届け方」)。
 //!
 //! 呼ぶ側の約束: このモジュールの`Ctx`を取る公開の関数は`unsafe fn`で、呼ぶ側は、関数の`# Safety`が挙げる次の約束を守る
-//! (docs/spec/lir.mdの「エンジンの約束」)。例外はfeature `testing`の`test_ctx`と`stream_on`で、物体を作るだけなので
-//! 安全である。`Ctx`を取らない関数は語と完了を置くか返すだけで、それを読むのはどれも`Ctx`を取る関数なので、安全な
-//! ままにする。
+//! (docs/spec/lir.mdの「エンジンの約束」)。`Ctx`を取らない関数は語と完了を置くか返すだけで、それを読むのはどれも
+//! `Ctx`を取る関数なので、安全なままにする。
 //!
 //! - C1: `ctx`は呼ぶworkerのスレッド自身の`Ctx`で、呼ぶ側は呼び出しの間`Ctx::heap_mut`の契約を守る
 //!   (docs/spec/object-model.mdの「基本操作の契約」)。`here.me`と`here.host`は、このrunでの呼ぶworkerの番号である。
@@ -127,10 +126,6 @@ impl CellRef {
     }
 }
 
-/// tokenで待つものの番号。実行系が自分の単位に写す。ネイティブのコードはtokenで待たない。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct WaitToken(pub u64);
-
 /// 核が実行系に渡す仕事。`worker` はどの腕でもタスクの論理的な ID で、セルを触る区間で読んでおく。実行系が仕事を積むときに
 /// 登録表を読み直さないためである。
 pub enum Runnable {
@@ -156,16 +151,12 @@ pub enum Runnable {
         wake: i64,
         op: i64,
     },
-    /// token で待つものを起こす。
-    Token(WaitToken),
 }
 
 /// セルが終わるか閉じるのを待つもの。
 enum Waiter {
     /// 継続だけになって待つタスク。継続は待つタスクのセルが持つ。
     Task(CellRef),
-    /// スタックを持ったまま待つもの。`owner`はそれを持つworkerである。ネイティブのコードは作らない。
-    Token { token: WaitToken, owner: u32 },
 }
 
 /// タスクの終わり方。
@@ -715,9 +706,6 @@ pub enum MailItem {
     Signal(u32),
 }
 
-#[cfg(any(test, feature = "testing"))]
-type Hook = Box<dyn FnOnce(&Mail) + Send>;
-
 impl MailItem {
     /// worker `me`が取り出してよい項か。取り消しの項は持ち主だけが取り出す。中継したシグナルは、分かれたrunの
     /// メインのworker `main`のほかのworker (worker 0..N-1) が取り出す。ほかの項はどのworkerも取り出す
@@ -740,9 +728,6 @@ pub struct Mail {
     pending: AtomicBool,
     /// 分かれたrunのメインのworkerの番号。runの始めに1回だけ書く。
     main: OnceLock<u32>,
-    /// デッドロックの判定が登録表を読んだ後、欄を読み直す前に1回だけ呼ぶ。その間に項が積まれる順序をテストで作る。
-    #[cfg(any(test, feature = "testing"))]
-    hook: Mutex<Option<Hook>>,
 }
 
 impl Mail {
@@ -753,30 +738,13 @@ impl Mail {
     }
 
     /// 分かれたrunのメインのworker `k`を覚える。そのworkerは中継したシグナルを取り出さない。
-    pub fn set_main(&self, k: u32) {
+    pub(crate) fn set_main(&self, k: u32) {
         let _ = self.main.set(k);
     }
 
     /// まだ取り出していない項がある。ほかの worker の取り消しの項だけが残っていても真である。
     pub fn pending(&self) -> bool {
         self.pending.load(Ordering::Acquire)
-    }
-
-    #[cfg(any(test, feature = "testing"))]
-    pub fn set_hook(&self, hook: impl FnOnce(&Mail) + Send + 'static) {
-        *self.hook.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(hook));
-    }
-
-    #[cfg(any(test, feature = "testing"))]
-    pub fn run_hook(&self) {
-        let hook = self
-            .hook
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        if let Some(hook) = hook {
-            hook(self);
-        }
     }
 
     /// worker `me` が取り出してよい項を、積んだ順に取り出す。ほかの worker の取り消しの項は順を保って残す。持ち主が
@@ -800,7 +768,7 @@ impl Mail {
     }
 
     /// 残った項をすべて取り出す。run の終わりに捨てるときに使う。
-    pub fn take_all(&self) -> Vec<MailItem> {
+    pub(crate) fn take_all(&self) -> Vec<MailItem> {
         let mut items = self.items.lock().unwrap_or_else(PoisonError::into_inner);
         self.pending.store(false, Ordering::Release);
         std::mem::take(&mut *items)
@@ -829,7 +797,7 @@ impl Shared {
 }
 
 /// `Task a` の `Foreign` の中身。
-pub struct TaskHandle {
+pub(crate) struct TaskHandle {
     cell: CellRef,
     shared: Arc<Shared>,
     /// `take` が受け取った。受け取ったハンドルはセルをもう指さないので、落ちても知らせない。
@@ -849,7 +817,7 @@ impl Drop for TaskHandle {
 /// リスナーとストリームが、どの worker の driver のハンドルかを表す。ハンドルを引く操作はその worker (host) が driver に
 /// 出す。`listen` と `connect` の結果は受け付けた worker の driver に縛る。`accept` が `Done::Accepted` で返したソケットは
 /// 縛らずに持ち、最初に操作を受け付ける worker の driver に縛る (docs/spec/tasks.md の「操作の記録」)。
-pub enum Bind {
+pub(crate) enum Bind {
     /// worker `host` の driver のハンドル `handle`。落ちたら、その driver の bin `bin` に積む。
     Bound {
         host: u32,
@@ -889,7 +857,7 @@ impl Bind {
 }
 
 /// `Std.Net.TcpListener` の `Foreign` の中身。driver のハンドルと、待ち受けるポートを持つ。
-pub struct NetListener {
+pub(crate) struct NetListener {
     bind: Bind,
     port: u16,
 }
@@ -1128,7 +1096,7 @@ impl Drop for ExecChild {
 /// 閉じないので、ほかの worker の driver で EOF を待つ相手が止まったままになる。そのため `close_own` の bin では、host
 /// も印を立てる。立てるのは各 worker が自分の driver を持つ run だけなので、worker が1つの run の振る舞いは変わらない
 /// (docs/spec/io.md の「時計と driver」)。
-pub struct HostBin {
+pub(crate) struct HostBin {
     pub bin: Arc<HandleBin>,
     /// host の worker のスレッド。
     host: ThreadId,
@@ -1179,7 +1147,7 @@ impl HostBin {
     }
 
     /// ほかの worker が積んで、まだ host を起こしていなければ、起こす役を取って真を返す。
-    pub fn take_ring(&self) -> bool {
+    pub(crate) fn take_ring(&self) -> bool {
         self.state.load(Ordering::Relaxed) == CLOSE_DROPPED
             && self
                 .state
@@ -1193,7 +1161,7 @@ impl HostBin {
     }
 
     /// host が印を下ろし、印があれば真を返す。真なら host は driver に bin を空にさせる。
-    pub fn take_dropped(&self) -> bool {
+    pub(crate) fn take_dropped(&self) -> bool {
         self.state.load(Ordering::Relaxed) != CLOSE_NONE
             && self.state.swap(CLOSE_NONE, Ordering::Acquire) != CLOSE_NONE
     }
@@ -1237,7 +1205,7 @@ pub struct TaskStats {
 }
 
 /// 登録表の中の、物理的な worker ごとの区画 (docs/spec/tasks.md の「セルと登録表」)。
-pub struct Part {
+pub(crate) struct Part {
     /// 時間の輪。項は時間を待つタスクのセルの番号か予定したシグナルで、語を持たない (docs/spec/tasks.md の「時間の待ち」)。
     /// タスクの項は、そのタスクの持ち主の区画に置く。
     timers: BTreeMap<TimerKey, Due>,
@@ -1269,7 +1237,7 @@ impl Part {
     }
 }
 
-/// 待ちを外したタスクか token を、持ち主が再開するための起こし。継続は持たず、持ち主が `take_wake` でセルから取り出す
+/// 待ちを外したタスクを、持ち主が再開するための起こし。継続は持たず、持ち主が `take_wake` でセルから取り出す
 /// (docs/spec/tasks.md の「セルと登録表」)。
 pub enum Woken {
     /// タスク `cell` を `wake` で再開する。`op` は操作の待ちからの再開のときの記録である。
@@ -1278,14 +1246,10 @@ pub enum Woken {
         wake: i64,
         op: Option<CellRef>,
     },
-    Token {
-        owner: u32,
-        token: WaitToken,
-    },
 }
 
 /// `take_wake` の答え。
-pub enum Route {
+pub(crate) enum Route {
     /// 持ち主が自分なので、この仕事を走らせる。
     Run(Runnable),
     /// 持ち主はほかの worker で、値はその番号である。起こしはその worker へ回す。
@@ -1406,7 +1370,7 @@ impl IoWork {
 
 /// `arrive` の答え。結果を当てるのは記録の持ち主だけである (docs/spec/tasks.md の「操作の記録」)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Arrival {
+pub(crate) enum Arrival {
     /// 持ち主が自分なので、同じ区間で当てる。
     Settle,
     /// 持ち主はほかの worker で、待つタスクがいる。値はその番号で、持ち主へ `Completion` を送る。
@@ -1417,7 +1381,7 @@ pub enum Arrival {
 
 /// `cancel_io` の答え。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CancelPath {
+pub(crate) enum CancelPath {
     /// まだ driver に出していない。host が出す区間で印を読み、出した後に取り消す。
     Flag,
     /// 自分が host なので、lock を放してから自分の driver に頼む。
@@ -1454,9 +1418,8 @@ pub struct Registry {
 }
 
 impl Registry {
-    /// `generations` は前の run までに使った添字の、次に出す generation である (`next_generations`)。前の run の
-    /// `Scope` と `Chan a` の値がこの run のセルを指さないように、添字ごとに generation を続ける。`workers` は run の
-    /// worker の数で、区画をその数だけ作る。
+    /// `generations`は、添字ごとに最初に出すgenerationである。実行系はいつも空で渡し、テストは一周の手前の
+    /// generationを置くために使う。`workers`はrunのworkerの数で、区画をその数だけ作る。
     pub fn new(generations: Vec<u32>, workers: usize) -> Registry {
         // 小さい添字から使うように、逆の順に積む
         let free = (0..generations.len())
@@ -1479,7 +1442,7 @@ impl Registry {
     }
 
     /// worker `k` の driver の bin を覚える。driver を持つ worker が run の始めに1回だけ書く。
-    pub fn set_bin(&mut self, k: usize, bin: Arc<HostBin>) {
+    pub(crate) fn set_bin(&mut self, k: usize, bin: Arc<HostBin>) {
         self.bins[k] = Some(bin);
     }
 
@@ -1498,7 +1461,7 @@ impl Registry {
     /// 予定した仮想のシグナル (期限のミリ秒とビットの組) を、並びの順に worker 0 の時間の輪へ載せる。run の始めに、
     /// どのタイマーよりも先に呼ぶので、同じ期限ではプログラムのタイマーより先に満ちる。`timers` には数えない
     /// (docs/spec/tasks.md の「時間の待ち」)。
-    pub fn schedule_signals(&mut self, signals: impl IntoIterator<Item = (u64, u32)>) {
+    pub(crate) fn schedule_signals(&mut self, signals: impl IntoIterator<Item = (u64, u32)>) {
         for (deadline, bit) in signals {
             self.parts[0].add_timer(deadline, Due::Signal(bit));
         }
@@ -1511,12 +1474,12 @@ impl Registry {
 
     /// driver に出してまだ結果を受け取っていない操作の、すべての区画の和。driver の約束から、host ごとの数はその
     /// driver の `pending()` に等しい (docs/spec/io.md の「時計と driver」)。
-    pub fn in_flight_all(&self) -> usize {
+    pub(crate) fn in_flight_all(&self) -> usize {
         self.parts.iter().map(|part| part.in_flight).sum()
     }
 
     /// 輪が空でない区画ごとの、持ち主の番号といちばん早い期限。
-    pub fn deadlines(&self) -> impl Iterator<Item = (usize, u64)> + '_ {
+    pub(crate) fn deadlines(&self) -> impl Iterator<Item = (usize, u64)> + '_ {
         self.parts.iter().enumerate().filter_map(|(owner, part)| {
             part.timers
                 .first_key_value()
@@ -1536,7 +1499,7 @@ impl Registry {
     /// 起こしを `out` に積む。輪の項と待ちの登録は、どちらが先に外れても他方を残さない (docs/spec/tasks.md の「時間の待ち」)。
     /// 操作の待ちの期限は再開せず、driver への取り消しを `work` に積む。driver が記憶を使い終わるまで buffer を返せない
     /// ので、再開は結果を当てる `settle_op` が行う。予定したシグナルは、そのときの待ち手に届ける。
-    pub fn expire(
+    pub(crate) fn expire(
         &mut self,
         now_ms: u64,
         k: usize,
@@ -1581,7 +1544,7 @@ impl Registry {
 
     /// 待っているタスク `cell` の待ちを外し、`wake` で再開する起こしを返す。継続はセルに残し、持ち主が `take_wake` で
     /// 取り出す。止まっていないタスクには何もしない。
-    pub fn wake_cell(
+    pub(crate) fn wake_cell(
         &mut self,
         cell: CellRef,
         wake: i64,
@@ -1596,13 +1559,8 @@ impl Registry {
     }
 
     /// 起こし `w` を worker `me` が受け取る。持ち主が自分なら、セルから継続を取り出して走らせる仕事を返す。
-    pub fn take_wake(&mut self, w: &Woken, me: u32) -> Result<Route, CellFault> {
+    pub(crate) fn take_wake(&mut self, w: &Woken, me: u32) -> Result<Route, CellFault> {
         match *w {
-            Woken::Token { owner, token } => Ok(if owner == me {
-                Route::Run(Runnable::Token(token))
-            } else {
-                Route::Forward(owner)
-            }),
             Woken::Task { cell, wake, op } => {
                 let Some(CellKind::Task(task)) = self.live(cell) else {
                     return Ok(Route::Stale);
@@ -1655,23 +1613,10 @@ impl Registry {
         Ok(())
     }
 
-    /// 受け箱から取った起こし`w`が、worker `me`が持ち主のタスクか、`me`の上で待つ`Task`を名指すか。`take_async`が
-    /// debugのビルドで確かめる。もう生きていないセルへの起こしは`route`が内部の誤りにするので、真を返す。
-    pub fn wake_is_for(&mut self, w: &Woken, me: u32) -> bool {
-        match *w {
-            Woken::Token { owner, .. } => owner == me,
-            Woken::Task { cell, .. } => match self.live(cell) {
-                Some(CellKind::Task(task)) => task.owner == me,
-                _ => true,
-            },
-        }
-    }
-
     /// 受け箱の起こし `w` を worker `me` が受け取れば、走らせる仕事になるか。継続は取り出さない。run の終わりに残った
     /// 知らせを数えるために使う (docs/spec/scheduler.md の「誤り、止めること、終わり」)。
-    pub fn would_run(&mut self, w: &Woken, me: u32) -> bool {
+    pub(crate) fn would_run(&mut self, w: &Woken, me: u32) -> bool {
         match *w {
-            Woken::Token { owner, .. } => owner == me,
             Woken::Task { cell, .. } => match self.live(cell) {
                 Some(CellKind::Task(task)) => {
                     task.owner == me
@@ -1700,7 +1645,7 @@ impl Registry {
     /// worker `k` の driver を静止させた後に、driver が返した完了を記録に置き、`k` が host の操作の数を 0 にする。
     /// 静止させた driver はもう記憶に触れないので、置いた結果は当てずに `sweep_all` が記録ごと捨てる
     /// (docs/spec/scheduler.md の「誤り、止めること、終わり」)。
-    pub fn quiesced(&mut self, k: usize, completed: &mut Vec<Completion>) {
+    pub(crate) fn quiesced(&mut self, k: usize, completed: &mut Vec<Completion>) {
         for Completion {
             key,
             result,
@@ -1807,15 +1752,6 @@ impl Registry {
                 "a job cell reference names another kind of cell",
             )),
         }
-    }
-
-    /// 次の run の `generations`。添字ごとに、この run までに出したどの generation よりも大きい。誤りで止まった run は
-    /// セルを残すので、残ったセルの generation も1つ進める。`slots` は run の間に縮まない。
-    pub fn next_generations(&self) -> Vec<u32> {
-        self.slots
-            .iter()
-            .map(|(generation, kind)| generation + u32::from(kind.is_some()))
-            .collect()
     }
 
     /// タスクが新しいタスクを加える今のスコープ。
@@ -2127,8 +2063,8 @@ impl Registry {
         Ok(None)
     }
 
-    /// タスク `me` が、継続 `k` でスコープ `s` に属するタスクがなくなるまで待つ。`s` は閉じない。閉じたスコープ、
-    /// 離れたスコープ、前の run のスコープ、空のスコープでは、すぐ再開する仕事を返す (docs/spec/tasks.md の「命令」)。
+    /// タスク`me`が、継続`k`でスコープ`s`に属するタスクがなくなるまで待つ。`s`は閉じない。閉じたスコープ、
+    /// 離れたスコープ、放したスコープ、空のスコープでは、すぐ再開する仕事を返す (docs/spec/tasks.mdの「命令」)。
     pub fn park_drain(
         &mut self,
         s: i64,
@@ -2174,7 +2110,6 @@ impl Registry {
                         && matches!(self.live(t), Some(CellKind::Task(task))
                             if matches!(task.wait, Some(Wait::Cell(c)) if c == target))
                 }
-                Waiter::Token { .. } => true,
             };
             if keep {
                 kept.push(waiter);
@@ -2270,7 +2205,7 @@ impl Registry {
     }
 
     /// 待ち手の列が空でないシグナルのビット。
-    pub fn signal_bits(&self) -> u32 {
+    pub(crate) fn signal_bits(&self) -> u32 {
         SIGNAL_BITS
             .iter()
             .zip(&self.signal_waiters)
@@ -2310,19 +2245,6 @@ impl Registry {
         }
         task.phase = Phase::Parked;
         Ok(task.worker)
-    }
-
-    /// `cell` が終わるか閉じるまで、worker `owner` の token で待つ。
-    pub fn wait(&mut self, cell: CellRef, token: WaitToken, owner: u32) -> Result<(), CellFault> {
-        let waiters = match self.cell_mut(cell)? {
-            CellKind::Task(task) => &mut task.waiters,
-            CellKind::Scope(scope) => &mut scope.waiters,
-            CellKind::Chan(_) | CellKind::Op(_) | CellKind::Job(_) | CellKind::Gate(_) => {
-                return Err(CellFault::Internal("a cell of the wrong kind"));
-            }
-        };
-        waiters.push(Waiter::Token { token, owner });
-        Ok(())
     }
 
     /// タスク `cell` を `outcome` で終える。起こしを `out` に積む。失敗はスコープの最初の失敗として記録する。
@@ -2390,7 +2312,6 @@ impl Registry {
                     out.extend(self.wake_cell(t, WOKE, None)?);
                 }
             }
-            Waiter::Token { token, owner } => out.push(Woken::Token { owner, token }),
         }
         Ok(())
     }
@@ -2465,7 +2386,7 @@ impl Registry {
 
     /// `detach` と `cancel_raw`。ハンドルを手放したタスクのセルを、終わっていれば放し、そうでなければ持ち手のないタスクに
     /// する。
-    pub fn let_go(
+    pub(crate) fn let_go(
         &mut self,
         here: &Here,
         cell: CellRef,
@@ -2514,7 +2435,7 @@ impl Registry {
         Ok(task.budget == 0)
     }
 
-    /// 生きているスコープのセル。閉じていても返す。離れたスコープと前の run のスコープは `None` である。
+    /// 生きているスコープのセル。閉じていても返す。離れたスコープと放したスコープは`None`である。
     pub fn scope_cell(&mut self, s: i64) -> Option<CellRef> {
         let cell = CellRef::decode(s);
         match self.live(cell) {
@@ -2692,7 +2613,7 @@ impl Registry {
     /// channel の待ち手の列の項はいつも生きているので、ここで外す。操作を待つタスクは、driver が記憶を使い終わるまで
     /// 再開できないので、待ちを外さずに取り消しを `work` に積み、結果を当てるときに `Cancelled` として再開する
     /// (docs/spec/tasks.md の「取り消しの届け方」)。
-    pub fn unpark(
+    pub(crate) fn unpark(
         &mut self,
         cell: CellRef,
         here: &Here,
@@ -2765,7 +2686,7 @@ impl Registry {
     /// 持ち主の項だけを受け取る (`Mail::take`)。取り消しで待ちを外したタスクの起こしを`out`に、driverへの取り消しを
     /// `work`に、放したセルの値とIDを`discards`に積み、保留から下ろすシグナルのビットを返す。処理が新しい項をmailに積むことがある
     /// (docs/spec/tasks.mdの「セルと登録表」)。
-    pub fn receive_mail(
+    pub(crate) fn receive_mail(
         &mut self,
         here: &Here,
         item: MailItem,
@@ -2949,7 +2870,7 @@ impl Registry {
 /// `finish_job` で終わりを置いて待ち手を起こし、出したタスクの `take_job` か `drop_job` の行が放す。
 impl Registry {
     /// タスク `submitter` が出した、論理的な ID `worker` で動く仕事のセルを作る。
-    pub fn new_job(&mut self, worker: u32, submitter: CellRef) -> CellRef {
+    pub(crate) fn new_job(&mut self, worker: u32, submitter: CellRef) -> CellRef {
         self.alloc(CellKind::Job(JobCell {
             worker,
             submitter,
@@ -2959,7 +2880,7 @@ impl Registry {
     }
 
     /// 仕事 `cell` の終わり `end` を置き、待っているタスクがいれば起こしを `out` に積む。
-    pub fn finish_job(
+    pub(crate) fn finish_job(
         &mut self,
         cell: CellRef,
         end: Word,
@@ -3034,9 +2955,9 @@ impl Registry {
         }
     }
 
-    /// token `raw` が指す記録。token を受ける行はどれもここを通る。放した記録と前の run の記録は generation で見分ける。
-    /// 記録に触れるのは受け付けたタスク `worker` だけである。速いモードでは worker ID がいつも 0 なので、この比べは
-    /// 検査モードでだけ効く (docs/spec/tasks.md の「操作の記録」)。
+    /// token `raw`が指す記録。tokenを受ける行はどれもここを通る。放した記録はgenerationで見分ける。記録に触れるのは
+    /// 受け付けたタスク`worker`だけである。速いモードではworker IDがいつも0なので、この比べは検査モードでだけ効く
+    /// (docs/spec/tasks.mdの「操作の記録」)。
     fn op_of(&mut self, raw: i64, worker: u32) -> Result<CellRef, CellFault> {
         let op = CellRef::decode(raw);
         let Some(CellKind::Op(record)) = self.live(op) else {
@@ -3091,7 +3012,7 @@ impl Registry {
     }
 
     /// 持ち主が、記録 `c` に次の操作 `op` を置く。記録は driver に出しておらず、置いた操作もない。
-    pub fn queue_op(&mut self, c: CellRef, op: Op) -> Result<(), CellFault> {
+    pub(crate) fn queue_op(&mut self, c: CellRef, op: Op) -> Result<(), CellFault> {
         let record = self.op_mut(c)?;
         if record.submitted || record.pending_op.is_some() || record.arrival.is_some() {
             return Err(CellFault::Internal("an op is queued while it is busy"));
@@ -3116,7 +3037,7 @@ impl Registry {
     /// host `me` が、driver から受け取った記録 `c` の結果を置く。記録は driver に出したもので、まだ結果を置いていない。
     /// そうでない鍵の結果は内部の誤りである。結果を当てるのは持ち主なので、持ち主がほかの worker なら、待つタスクが
     /// いるときだけ `Completion` を送らせ、いなければ持ち主が次に待つか続けるときに当てる (docs/spec/tasks.md の「操作の記録」)。
-    pub fn arrive(
+    pub(crate) fn arrive(
         &mut self,
         c: CellRef,
         result: io::Result<Done>,
@@ -3140,7 +3061,7 @@ impl Registry {
 
     /// 持ち主 `me` が、記録 `c` の driver の操作を取り消す道を決める。取り消しの印 (`cancelling` か `timed_out`) は
     /// 呼ぶ側が先に立てる。まだ driver に出していなければ、host が出す区間で印を読むので、ここでは何も頼まない。
-    pub fn cancel_io(&mut self, c: CellRef, me: u32) -> Result<CancelPath, CellFault> {
+    pub(crate) fn cancel_io(&mut self, c: CellRef, me: u32) -> Result<CancelPath, CellFault> {
         let record = self.op_mut(c)?;
         Ok(match (record.submitted, record.host) {
             (false, _) => CancelPath::Flag,
@@ -3179,7 +3100,7 @@ impl Registry {
     /// host `me` が、受け箱の `CancelIo` を受ける。記録がまだ driver に出したままなら、lock を放してから自分の driver に
     /// 取り消しを頼むよう `work` に積む。結果をもう置いた記録と放した記録には何もしない。持ち主が送った区間の後に、
     /// driver の完了が先に届きうるからである。host でない worker への `CancelIo` は内部の誤りである。
-    pub fn cancel_hosted(
+    pub(crate) fn cancel_hosted(
         &mut self,
         op: CellRef,
         me: u32,
@@ -3202,7 +3123,7 @@ impl Registry {
     ///
     /// # Safety
     /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1とC3を守る (docs/spec/lir.md の「エンジンの約束」)。
-    pub unsafe fn take_completion<M: Mode>(
+    pub(crate) unsafe fn take_completion<M: Mode>(
         &mut self,
         ctx: &mut Ctx<M>,
         depth_offset: usize,
@@ -3223,7 +3144,7 @@ impl Registry {
     ///
     /// # Safety
     /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1とC3を守る (docs/spec/lir.md の「エンジンの約束」)。
-    pub unsafe fn settle_arrived<M: Mode>(
+    pub(crate) unsafe fn settle_arrived<M: Mode>(
         &mut self,
         ctx: &mut Ctx<M>,
         depth_offset: usize,
@@ -3426,7 +3347,7 @@ impl Registry {
     ///
     /// # Safety
     /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1とC3を守る (docs/spec/lir.md の「エンジンの約束」)。
-    pub unsafe fn settle_op<M: Mode>(
+    pub(crate) unsafe fn settle_op<M: Mode>(
         &mut self,
         ctx: &mut Ctx<M>,
         bin: &Arc<HostBin>,
@@ -4871,7 +4792,10 @@ unsafe fn stream_prefix<M: Mode>(ctx: &Ctx<M>, stream: Word) -> Result<Prefix, C
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1とC2を守る (docs/spec/lir.md の「エンジンの約束」)。
-pub unsafe fn stream_handle<M: Mode>(ctx: &Ctx<M>, stream: Word) -> Result<IoHandle, CellFault> {
+pub(crate) unsafe fn stream_handle<M: Mode>(
+    ctx: &Ctx<M>,
+    stream: Word,
+) -> Result<IoHandle, CellFault> {
     // ストリームは持ち主のただ1つの参照である (`TcpStream` は `Lin`。docs/spec/tasks.md の「操作の記録」)
     unsafe {
         (*ctx.heap().foreign_unique::<IoStream>(stream)?)
@@ -5201,10 +5125,10 @@ unsafe fn grow_read_room<M: Mode>(
     Ok((fresh, handle, raw))
 }
 
-/// channel の操作 (docs/spec/tasks.md の「channel」)。channel の引数は `Std.Chan.Chan` の即値で、放したセルと前の run の
-/// 値は閉じて空の channel として振る舞う。
+/// channelの操作 (docs/spec/tasks.mdの「channel」)。channelの引数は`Std.Chan.Chan`の即値で、放したセルの値は閉じて
+/// 空のchannelとして振る舞う。
 impl Registry {
-    /// 生きた channel のセル。放したセル、前の run の値、タスクかスコープのセルは `None` である。
+    /// 生きたchannelのセル。放したセル、タスクかスコープのセルは`None`である。
     fn chan_mut(&mut self, c: CellRef) -> Option<&mut ChanCell> {
         match self.live(c) {
             Some(CellKind::Chan(chan)) => Some(chan),
@@ -5537,7 +5461,7 @@ enum Side {
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1、C2とC3を守る (docs/spec/lir.md の「エンジンの約束」)。
-pub unsafe fn handle_cell<M: Mode>(
+pub(crate) unsafe fn handle_cell<M: Mode>(
     ctx: &Ctx<M>,
     shared: &Arc<Shared>,
     handle: Word,
@@ -5676,7 +5600,7 @@ pub unsafe fn finish<M: Mode>(
 
 /// 仕事 `cell` を `end` で終え、待っていたタスクの起こしを worker `here.me` で走らせる仕事にして `out` に積むか、
 /// ほかの worker の持ち主へ送る。語には触れないので、lock の下では `Ctx` もヒープも呼ばない。
-pub fn finish_job(
+pub(crate) fn finish_job(
     shared: &Shared,
     here: &Here,
     cell: CellRef,
@@ -5697,7 +5621,7 @@ pub fn finish_job(
 ///
 /// # Safety
 /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1、C3とC4を守る (docs/spec/lir.mdの「エンジンの約束」)。
-pub unsafe fn drain<M: Mode>(
+pub(crate) unsafe fn drain<M: Mode>(
     shared: &Shared,
     here: &Here,
     ctx: &mut Ctx<M>,
@@ -5760,10 +5684,10 @@ fn expire(
 }
 
 /// ほかの worker へ何も送らないはずのテストの宛先。送れば失敗にする。
-#[cfg(any(test, feature = "testing"))]
+#[cfg(test)]
 struct Unposted;
 
-#[cfg(any(test, feature = "testing"))]
+#[cfg(test)]
 impl Post for Unposted {
     fn wake(&self, k: u32, _w: Woken) {
         panic!("a wake is sent to worker {k}");
@@ -5791,8 +5715,8 @@ impl Post for Unposted {
 }
 
 /// worker 0 だけの run の、ほかの worker へ何も送らない `Here`。driver の操作は worker 0 が受け付ける。
-#[cfg(any(test, feature = "testing"))]
-pub fn solo(shared: &Shared) -> Here<'_> {
+#[cfg(test)]
+pub(crate) fn solo(shared: &Shared) -> Here<'_> {
     Here {
         me: 0,
         host: 0,
@@ -5943,7 +5867,7 @@ impl Depot {
     ///
     /// # Safety
     /// 呼ぶ側は、モジュールの文書の「呼ぶ側の約束」のC1、C2とC3を守る (docs/spec/lir.md の「エンジンの約束」)。
-    pub unsafe fn discard<M: Mode>(
+    pub(crate) unsafe fn discard<M: Mode>(
         &mut self,
         ctx: &mut Ctx<M>,
         w: Word,
@@ -6010,8 +5934,8 @@ pub fn end_with_exit(control: &Control, n: i64) -> bool {
 // モジュールの関数だけで動かす。どれも検査モードで走り、速いモードでも走る2つは、検査モードで通った同じ手順を繰り返す
 
 /// 根のスコープに、動いているタスクのセルを1つ置く。輪だけを確かめるので、ヒープの ID は持たない。
-#[cfg(any(test, feature = "testing"))]
-pub fn running_task(registry: &Shared, scope: CellRef) -> CellRef {
+#[cfg(test)]
+pub(crate) fn running_task(registry: &Shared, scope: CellRef) -> CellRef {
     registry.lock().alloc(CellKind::Task(TaskCell {
         owner: 0,
         phase: Phase::Running,
@@ -6404,24 +6328,6 @@ fn a_slot_retires_instead_of_wrapping_its_generation() {
         }
     );
     assert!(registry.live(scope).is_none() && registry.live(last).is_none());
-    // 退いた添字は次の run でも使わず、ほかの添字は generation を続ける
-    assert_eq!(registry.next_generations(), [RETIRED, 1]);
-    let mut later = Registry::new(registry.next_generations(), 1);
-    let reused = later.open_root().unwrap();
-    assert_eq!(
-        reused,
-        CellRef {
-            index: 1,
-            generation: 1
-        }
-    );
-    assert_eq!(
-        later.open_root().unwrap(),
-        CellRef {
-            index: 2,
-            generation: 0
-        }
-    );
 }
 
 /// 操作を受け付けるだけで、テストが積んだ完了だけを返す driver。核の単体テストが driver の crate に頼らないための
@@ -6547,13 +6453,13 @@ impl IoDriver for NoDriver {
 }
 
 /// 出力を捨てる Host の上の、検査モードの `Ctx`。
-#[cfg(any(test, feature = "testing"))]
-pub fn test_ctx() -> Ctx<eml_heap::Checked> {
+#[cfg(test)]
+pub(crate) fn test_ctx() -> Ctx<eml_heap::Checked> {
     mode_ctx()
 }
 
 /// 出力を捨てる Host の上の、モード `M` の `Ctx`。
-#[cfg(any(test, feature = "testing"))]
+#[cfg(test)]
 fn mode_ctx<M: Mode>() -> Ctx<M> {
     let host = eml_heap::StdHost::new(
         Box::new(io::sink()),
@@ -9091,7 +8997,6 @@ impl Post for Posted {
     fn wake(&self, k: u32, w: Woken) {
         let cell = match w {
             Woken::Task { cell, .. } => cell,
-            Woken::Token { .. } => panic!("a token is sent to worker {k}"),
         };
         self.wakes.borrow_mut().push((k, cell));
     }
@@ -9115,16 +9020,6 @@ impl Post for Posted {
     fn completion(&self, k: u32, _op: CellRef) {
         panic!("a completion is sent to worker {k}");
     }
-}
-
-/// worker 0 が持ち主で、`Terminate` を待って止まっているタスクのセル。継続は即値で、誰も取り出さない。
-#[cfg(any(test, feature = "testing"))]
-pub fn terminate_waiter(shared: &Shared) -> CellRef {
-    let scope = shared.lock().open_root().unwrap();
-    let cell = running_task(shared, scope);
-    let run = shared.lock().park_signal(1, cell, Word::UNIT).unwrap();
-    assert!(run.is_none());
-    cell
 }
 
 /// 登録表の lock を持ったままハンドルを落としても、破棄処理は mail の葉の lock だけを取るので止まらない
@@ -9225,29 +9120,13 @@ fn mail_keeps_arrival_order() {
 }
 
 /// 持ち主 `owner` で、今から `ms` ミリ秒の時間を待って止まっているタスクのセル。継続は即値である。
-#[cfg(any(test, feature = "testing"))]
-pub fn sleeping_task(shared: &Shared, owner: u32, ms: i64) -> CellRef {
+#[cfg(test)]
+pub(crate) fn sleeping_task(shared: &Shared, owner: u32, ms: i64) -> CellRef {
     let scope = shared.lock().open_root().unwrap();
     let cell = running_task(shared, scope);
     shared.lock().task_mut(cell).unwrap().owner = owner;
     let run = shared.lock().park_time(0, ms, cell, Word::UNIT).unwrap();
     assert!(run.is_none());
-    cell
-}
-
-/// スコープ `scope` に属し、論理的な ID `worker` で動いている、worker 0 が持ち主のタスクのセル。`finish` で終えられる。
-#[cfg(any(test, feature = "testing"))]
-pub fn member_task(shared: &Shared, scope: CellRef, worker: u32) -> CellRef {
-    let cell = running_task(shared, scope);
-    let mut cells = shared.lock();
-    let at = {
-        let s = cells.scope_mut(scope).unwrap();
-        s.members.push(cell);
-        s.members.len() as u32 - 1
-    };
-    let task = cells.task_mut(cell).unwrap();
-    task.member_at = at;
-    task.worker = worker;
     cell
 }
 
@@ -9284,7 +9163,7 @@ fn a_cancel_in_the_mail_waits_for_its_owner() {
 }
 
 /// 持ち主 `owner` で動いているタスクのセル。持ち主の違う場合をスレッドなしで作るためである。
-#[cfg(any(test, feature = "testing"))]
+#[cfg(test)]
 fn owned_task(shared: &Shared, owner: u32) -> CellRef {
     let scope = shared.lock().open_root().unwrap();
     let cell = running_task(shared, scope);
@@ -9293,8 +9172,8 @@ fn owned_task(shared: &Shared, owner: u32) -> CellRef {
 }
 
 /// worker `owner` が持ち主で、論理的な ID が `worker` の、動いているタスクのセル。`cancel` なら取り消しの印を付ける。
-#[cfg(any(test, feature = "testing"))]
-pub fn task_on(shared: &Shared, owner: u32, worker: u32, cancel: bool) -> CellRef {
+#[cfg(test)]
+pub(crate) fn task_on(shared: &Shared, owner: u32, worker: u32, cancel: bool) -> CellRef {
     let cell = owned_task(shared, owner);
     let mut cells = shared.lock();
     let task = cells.task_mut(cell).unwrap();
@@ -9303,17 +9182,9 @@ pub fn task_on(shared: &Shared, owner: u32, worker: u32, cancel: bool) -> CellRe
     cell
 }
 
-/// worker `owner` が持ち主の、`start` が置いてまだ始まっていないタスクのセル。論理的な ID は 0 である。
-#[cfg(any(test, feature = "testing"))]
-pub fn placed_task(shared: &Shared, owner: u32) -> CellRef {
-    let cell = owned_task(shared, owner);
-    shared.lock().task_mut(cell).unwrap().phase = Phase::Placed;
-    cell
-}
-
 /// worker 0 の driver のハンドル `handle` の `TcpStream` の `Foreign`。落ちたら `bin` に積む。
-#[cfg(any(test, feature = "testing"))]
-pub fn stream_on<M: Mode>(ctx: &mut Ctx<M>, handle: IoHandle, bin: Arc<HostBin>) -> Word {
+#[cfg(test)]
+pub(crate) fn stream_on<M: Mode>(ctx: &mut Ctx<M>, handle: IoHandle, bin: Arc<HostBin>) -> Word {
     let stream = IoStream {
         bind: Bind::Bound {
             host: 0,
@@ -9327,37 +9198,15 @@ pub fn stream_on<M: Mode>(ctx: &mut Ctx<M>, handle: IoHandle, bin: Arc<HostBin>)
     unsafe { ctx.heap_mut() }.alloc_foreign(stream, true)
 }
 
-/// 記録 `token` に host が置いた、まだ当てていない結果の、取り消しだけで終わったかの印。置いていなければ `None` である。
-#[cfg(any(test, feature = "testing"))]
-pub fn arrival_of(shared: &Shared, token: i64) -> Option<bool> {
-    let mut cells = shared.lock();
-    let record = cells.op_mut(CellRef::decode(token)).unwrap();
-    record.arrival.as_ref().map(|&(_, cancelled)| cancelled)
-}
-
-/// タスク `cell` に取り消しの印を付ける。待ちは外さない。
-#[cfg(any(test, feature = "testing"))]
-pub fn flag_cancel(shared: &Shared, cell: CellRef) {
-    shared.lock().task_mut(cell).unwrap().cancel = true;
-}
-
-/// 記録 `token` が、`main` の `Finish` で残ったタスクとみなす状態 (driver に出したままか置いたまま) か。
-#[cfg(any(test, feature = "testing"))]
-pub fn op_left(shared: &Shared, token: i64) -> bool {
-    let mut cells = shared.lock();
-    let record = cells.op_mut(CellRef::decode(token)).unwrap();
-    record.submitted || record.pending_op.is_some()
-}
-
 /// 預かる ID を開かない channel。品物は即値だけを使い、預かり先を閉じないテストで使う。
-#[cfg(any(test, feature = "testing"))]
-pub fn test_chan(shared: &Shared, cap: i64) -> i64 {
+#[cfg(test)]
+pub(crate) fn test_chan(shared: &Shared, cap: i64) -> i64 {
     shared.lock().new_chan(cap, Depot::of(0))
 }
 
 /// ほかの worker の送りを表す。予約して、同じ worker が即値 `n` を積んで確定する。起こした待ち手を返す。
-#[cfg(any(test, feature = "testing"))]
-pub fn send_now(shared: &Shared, c: i64, n: i64) -> Vec<Woken> {
+#[cfg(test)]
+pub(crate) fn send_now(shared: &Shared, c: i64, n: i64) -> Vec<Woken> {
     let mut hold = None;
     assert_eq!(
         shared
@@ -9388,8 +9237,8 @@ fn push_held(shared: &Shared, hold: &mut Option<Hold>, c: i64, n: i64) -> Vec<Wo
 }
 
 /// タスク `me` を channel `c` の受け手として待たせる。
-#[cfg(any(test, feature = "testing"))]
-pub fn park_receiver(shared: &Shared, c: i64, me: CellRef) {
+#[cfg(test)]
+pub(crate) fn park_receiver(shared: &Shared, c: i64, me: CellRef) {
     let mut out = Vec::new();
     let run = shared
         .lock()
@@ -9433,7 +9282,6 @@ fn woken_cells(out: &[Woken]) -> Vec<CellRef> {
                 assert!(wake == WOKE && op.is_none());
                 cell
             }
-            Woken::Token { .. } => panic!("expected a task"),
         })
         .collect()
 }
