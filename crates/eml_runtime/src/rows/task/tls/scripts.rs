@@ -44,6 +44,7 @@ mod workers {
             cur,
             spent: false,
             drivers: eml_sched::driver::DriverKind::Virtual,
+            marked: &mut 0,
         };
         match f(&mut cx) {
             Err(Aside::Raise(Raise::Io { kind, message })) => (kind, message),

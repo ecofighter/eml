@@ -29,6 +29,8 @@ pub(crate) struct TaskCx<'a, M: Mode> {
     /// runのdriverの出どころ。`ExecSpawnRaw`は、テストのdriverではdriverに触れる前に断る
     /// (docs/spec/stdlib.mdの「`Std.Exec`」)。
     pub(crate) drivers: DriverKind,
+    /// このworkerの`Worker.marked`。forkの行が`worker::mark_roots`に渡す (docs/spec/object-model.mdの「セッションの根」)。
+    pub(crate) marked: &'a mut usize,
 }
 
 impl<M: Mode> TaskCx<'_, M> {

@@ -50,6 +50,7 @@ unsafe fn with_row<M: Mode, T>(
         cur: &mut worker.cur,
         spent,
         drivers: worker.drivers,
+        marked: &mut worker.marked,
     };
     body(&mut cx, row, index)
 }

@@ -58,6 +58,7 @@ mod workers {
             cur,
             spent: false,
             drivers: eml_sched::driver::DriverKind::Virtual,
+            marked: &mut 0,
         };
         f(&mut cx)
     }

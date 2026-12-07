@@ -24,6 +24,7 @@ mod programs;
 mod raise;
 mod rc;
 mod reuse;
+mod roots;
 mod rows;
 mod run;
 mod seat;

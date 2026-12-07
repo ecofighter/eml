@@ -183,6 +183,7 @@ macro_rules! rows {
             cur: &mut worker.cur,
             spent,
             drivers: worker.drivers,
+            marked: &mut worker.marked,
         };
         // SAFETY: 行のエントリを呼ぶのは`NativeExec::enter`が入ったコードだけなので、`cx`はこのworkerの核と`Ctx`と、
         // ループが開いた項の`Current`である。生成したコードは、行の仮引数のReprで語を渡す

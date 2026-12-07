@@ -11,7 +11,7 @@ use eml_sched::error::RunFault;
 use eml_sched::fork;
 
 use super::{Aside, TaskCx};
-use crate::worker::Running;
+use crate::worker::{self, Running};
 
 /// `cells`が返した仕事があれば、準備のできた列の後ろに積む。
 fn schedule_some<M: eml_heap::Mode>(cx: &mut TaskCx<'_, M>, run: Option<Runnable>) {
@@ -61,6 +61,10 @@ unsafe fn start<M: eml_heap::Mode>(
     // `Registry::start`は登録表のlockの下で閉包に印を付けるので、ほかのスレッドから受けた解放はlockの前に取り込む
     // (docs/spec/object-model.mdの「別のスレッドからの解放」)
     cx.ctx.reclaim_if_due();
+    // 根の印は`Registry::start`の前に付けるので、スコープが閉じていても付く
+    // SAFETY: `TaskCx`の約束により、`ctx`はこのworkerの`Ctx`である。行はヒープを入れ替えず、`Ctx`の持つ語に触れない
+    // ので、`heap_mut`の前提を守っている。根の語は`root_set`が置いた生きている語である
+    unsafe { worker::mark_roots(cx.marked, cx.ctx) }?;
     let spawner = cx.ctx.heap().worker();
     let started = {
         // SAFETY: `Here`は`Registry::start`にだけ渡す (docs/spec/scheduler.mdの「信頼の一覧」のSM-7)
@@ -469,6 +473,8 @@ rows! {
     /// (docs/spec/scheduler.mdの「仕事の一覧」、「workerのループ」)。
     [spends] fn AsyncForkJob(cx, g: tobj) -> int {
         let me = cx.cell()?;
+        // SAFETY: `start`の`mark_roots`と同じ
+        unsafe { worker::mark_roots(cx.marked, cx.ctx) }?;
         // SAFETY: `fork::fork_cell`の`# Safety`による。`ctx`はこのworkerの`Ctx`で、項は出すタスクのIDの下で動く。`g`は
         // 生成したコードが参照を1つ渡した、このIDの生きている閉包で、`cells`のC2を守る。`g`は値なので、届くevidenceは
         // 退いたものだけである (docs/spec/object-model.mdの「evidence の3つの物体」)。だから`g`は、`Ctx::heap_mut`の

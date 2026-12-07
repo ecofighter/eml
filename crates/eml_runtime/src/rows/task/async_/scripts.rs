@@ -41,6 +41,7 @@ mod root {
             cur,
             spent: false,
             drivers: eml_sched::driver::DriverKind::Virtual,
+            marked: &mut 0,
         };
         match f(&mut cx) {
             Ok(r) => r,
@@ -279,6 +280,7 @@ mod root {
             cur,
             spent: false,
             drivers: eml_sched::driver::DriverKind::Virtual,
+            marked: &mut 0,
         })
     }
 

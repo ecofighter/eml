@@ -74,6 +74,17 @@ crate::entries! {
             // SAFETY: 呼ぶ側の約束
             return Err(unsafe { worker::record(ctx, fault, None) });
         }
+        let marked = {
+            // SAFETY: 呼ぶ側の約束。どちらの借用もこのブロックで終わる
+            let (worker, ctx) = unsafe { worker::split(&mut *ctx) };
+            // SAFETY: `ctx`はこのworkerの生きている`Ctx`で、呼ぶ側の約束により`heap_mut`の前提を守っている。根の語は
+            // `root_set`が置いた生きている語である
+            unsafe { worker::mark_roots(&mut worker.marked, ctx) }
+        };
+        if let Err(fault) = marked {
+            // SAFETY: 呼ぶ側の約束
+            return Err(unsafe { worker::record(ctx, fault, None) });
+        }
         let parent = ctx.heap().worker();
         // SAFETY: `ctx`はこのworkerの生きている`Ctx`で、呼ぶ側の約束により`heap_mut`の前提を守っている。IDは変えず、
         // 入れる語は即値の`()`である。yieldの途中でないことは上で確かめたので、切り替えた後の文脈で`Ctx`が持つ語は

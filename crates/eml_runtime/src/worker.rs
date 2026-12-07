@@ -75,6 +75,9 @@ pub struct Worker<'t> {
     pub(crate) counts: [u64; COUNTS],
     /// runのdriverの出どころ。どのworkerもrunのものを持ち、タスクの行が`TaskCx`で読む (docs/spec/native.mdの「タスク」)。
     pub(crate) drivers: DriverKind,
+    /// 根の表のうち、共有の印を付け終えた先頭の根の数。`mark_roots`が上げ、`root_set`が下げる
+    /// (docs/spec/object-model.mdの「セッションの根」)。
+    pub(crate) marked: usize,
 }
 
 /// 動いている項の冷たい状態。項の種類と、タスクの項ではそのセルと、項が預けた終わり方である
@@ -147,6 +150,7 @@ impl<'t> Worker<'t> {
             error: None,
             counts: [0; COUNTS],
             drivers,
+            marked: 0,
         }
     }
 
@@ -264,6 +268,35 @@ pub(crate) unsafe fn split<'a, M: Mode>(
     assert!(!worker.is_null(), "no native run holds this context");
     // SAFETY: 呼ぶ側の約束。workerは`ctx`の外にある別の場所で、ほかに借りるものはない
     (unsafe { &mut *worker }, ctx)
+}
+
+/// 根の表のうち、先頭の`marked`個より後ろの根に共有の印を付け、`marked`を表の長さにする。forkの3か所
+/// (`eml_rt_fork`、`AsyncForkJob`の行、`Async`のタスクを始める行) が、ほかのIDへ値を渡す前に呼ぶ。こうすれば、子の
+/// IDも根を読める (docs/spec/object-model.mdの「セッションの根」)。受け手はヒープの今のworkerである。根の値は`Unr`
+/// なので`lin`の物体に届かず、`share`は印を付けるだけである。新しい根がなければ、確保も`share`もしない。
+///
+/// # Safety
+/// `ctx`はこのworkerの生きている`Ctx`で、呼ぶ側は`Ctx::heap_mut`の前提を守っている。根の語は、`Ctx::root_set`の前提の
+/// とおり、即値か、このヒープか付けた塊の生きている物体を指す。根から届くevidenceは退いたものだけなので、根は
+/// `heap_mut`の前提が`share`から外す物体に届かない (docs/spec/object-model.mdの「evidenceの3つの物体」)。
+pub(crate) unsafe fn mark_roots<M: Mode>(
+    marked: &mut usize,
+    ctx: &mut Ctx<M>,
+) -> Result<(), RunFault> {
+    let len = ctx.roots().len();
+    if *marked >= len {
+        return Ok(());
+    }
+    let id = ctx.heap().worker();
+    for i in *marked..len {
+        let Some(&Some(root)) = ctx.roots().nth(i) else {
+            continue;
+        };
+        // SAFETY: 呼ぶ側の約束
+        unsafe { ctx.heap_mut().share(root, id) }?;
+    }
+    *marked = len;
+    Ok(())
 }
 
 /// `at`での`fault`の誤りをworkerの構造体へ移し、駆動にそれを伝える符号を返す。誤りは`Err`が`shim`に届く前に移す。

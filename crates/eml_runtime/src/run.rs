@@ -268,6 +268,7 @@ impl<'r, M: Engine> Workers for NativeWorkers<'r, M> {
                 error: Some(internal("the worker's core is taken twice")),
                 ctx,
                 stats: RunStats::default(),
+                marked: 0,
             };
         };
         drop(env);
@@ -302,6 +303,7 @@ impl<'r, M: Engine> Workers for NativeWorkers<'r, M> {
             _ => since(M::stats(&ctx, &worker), &base),
         };
         let error = worker.error.take();
+        let marked = worker.marked;
         // 核はこのスレッドで落とす
         drop(worker);
         Retired {
@@ -310,6 +312,7 @@ impl<'r, M: Engine> Workers for NativeWorkers<'r, M> {
             error,
             ctx,
             stats,
+            marked,
         }
     }
 }
@@ -321,6 +324,9 @@ pub(crate) struct Retired<M: Mode> {
     error: Option<RuntimeError>,
     ctx: ManuallyDrop<Ctx<M>>,
     stats: RunStats,
+    /// `ctx`の根の表のうち、共有の印を付け終えた先頭の根の数 (workerの`Worker.marked`)。
+    #[expect(dead_code, reason = "a one-shot run drops the count with its heap")]
+    marked: usize,
 }
 
 /// `outcome`からrunの結果を決める (docs/spec/native.mdの「実行の始めと終わり」の表)。最初に記録した止まりが決め、
@@ -690,6 +696,7 @@ mod end {
                 error: None,
                 ctx: ManuallyDrop::new(ctx),
                 stats: RunStats::default(),
+                marked: 0,
             },
             driver_kept: false,
         }

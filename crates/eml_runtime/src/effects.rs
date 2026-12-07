@@ -1,8 +1,11 @@
 //! 生成したコードが呼ぶエフェクトのエントリ (docs/spec/native.mdの「エフェクト」)。`Ctx`の基本操作1つずつの薄い包みで、
-//! 記号は`eml_rt_`に`Prim::name()`を続けたものである。workerの構造体には触れず、失敗はすべて致命的である。
+//! 記号は`eml_rt_`に`Prim::name()`を続けたものである。workerの構造体に触れるのは、印を付け終えた根の数を下げる
+//! `root_set`だけで、失敗はすべて致命的である。
 #![allow(unsafe_code)]
 
 use eml_heap::{HeapError, MaskItem, Word};
+
+use crate::worker;
 
 /// エフェクトの番号。65535は番号ではない (`Ctx::ev_new`の前提で、`+ 1`が0の印に回り込むため)。
 fn effect_number(effect: i64) -> Result<u16, HeapError> {
@@ -236,11 +239,17 @@ crate::entries! {
     /// 根`index`に`w`を置く。`w`の参照は根に移る。
     ///
     /// # Safety
-    /// `Ctx::root_set`の前提を守っている (docs/spec/object-model.mdの「基本操作の契約」)。置いてある根への書き込みは
-    /// 致命的な誤りで終わる。
+    /// `Ctx::root_set`の前提を守っている (docs/spec/object-model.mdの「基本操作の契約」)。`ctx.runtime`は`worker::of`の
+    /// 前提を満たす。置いてある根への書き込みは致命的な誤りで終わる。
     pub(crate) shim[Service] fn root_set(ctx, index: i64, w: tobj) {
         let index = root_index(index)?;
         // SAFETY: 呼ぶ側の約束
-        unsafe { ctx.root_set(index, w) }
+        unsafe { ctx.root_set(index, w) }?;
+        // 印を付け終えた根より前の空の根に置いたなら、次のforkがそこから印を付ける
+        // (docs/spec/object-model.mdの「セッションの根」)
+        // SAFETY: 呼ぶ側の約束
+        let worker = unsafe { worker::of(ctx) };
+        worker.marked = worker.marked.min(index as usize);
+        Ok::<(), HeapError>(())
     }
 }
