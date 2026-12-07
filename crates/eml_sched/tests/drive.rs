@@ -175,17 +175,24 @@ fn the_first_stop_bit_in_order_names_the_stop() {
     }
 }
 
-/// ENDは理由にならない。立てた者が理由を記録したか、runが成功したかのどちらかである。ENDを立てて戻る項は、runに止まり
-/// を残さない。
+/// ENDは理由にならない。ENDを立てるのはrun自身の手順だけで、そのときは立てる前に理由を記録したか、worker 0の根が
+/// 終わっている。止まりも終了コードもなく、根が終わる前にENDでループを出たrunは、内部の誤りで終わる
+/// (docs/spec/scheduler.mdの「runの終わり」)。ENDはrunの終わりに下りる。
 #[test]
-fn end_alone_is_not_a_stop() {
+fn an_end_without_a_stop_fails_the_run() {
     let scripts = one(|core, _, _| {
         core.control().end_run();
         Ok(())
     });
     let control = control(1);
     let outcome = run(&scripts, &control);
-    assert_eq!(outcome.stop, None);
+    assert_eq!(
+        outcome.stop,
+        Some(Stopped {
+            worker: 0,
+            cause: Cause::Fault(RunFault::Internal("a run was ended from outside"))
+        })
+    );
     assert_eq!(control.worker_bits(0) & Control::END, 0);
 }
 

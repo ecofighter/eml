@@ -751,8 +751,10 @@ fn worker_0_that_cannot_start_ends_the_run_before_it_begins() {
     assert!(
         matches!(
             &outcome.stop,
-            Some(Stopped { worker: 0, cause: Cause::Fault(RunFault::Driver(what)) })
-                if what.starts_with("cannot start a thread: ")
+            Some(Stopped {
+                worker: 0,
+                cause: Cause::Fault(RunFault::Spawn(_))
+            })
         ),
         "{:?}",
         outcome.stop

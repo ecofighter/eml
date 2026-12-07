@@ -42,8 +42,10 @@ enum Flow {
 /// ループが`Halt`なしに戻った理由。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Left {
-    /// workerは終わった。止まりか、worker 0の根が終わった。
+    /// worker 0の根が終わった。
     Done,
+    /// 止める事実でループを出た。
+    Stopped,
     /// メインのworkerには準備のできたものがなく、`Park`へ行く。ループはその後、同じ状態から続く。
     Parked,
 }
@@ -106,9 +108,9 @@ impl Loop {
     }
 }
 
-/// worker `this`のループを、戻るまで動かす。`enter`の`Halt`は記録して、変えずに返す。止める事実で出るループは、止まり
-/// がまだ記録されていなければ、止めるビットのそれを記録する。メインのworkerのループは、準備のできたものがないときにも
-/// `Left::Parked`で戻る。`state`は次の呼び出しのために事実を持つ。
+/// worker `this`のループを、戻るまで動かす。`enter`の`Halt`は記録して、変えずに返す。止める事実で出るループは
+/// `Left::Stopped`で戻り、止まりがまだ記録されていなければ、止めるビットのそれを記録する。メインのworkerのループは、
+/// 準備のできたものがないときにも`Left::Parked`で戻る。`state`は次の呼び出しのために事実を持つ。
 ///
 /// # Safety
 /// `this`はrunのcallbackが受け取ったポインタで、呼ぶのは`sequence::run`である。`Exec`の約束が成り立つ
@@ -166,7 +168,7 @@ unsafe fn perform<E: Exec>(
         Step::Stop => {
             // SAFETY: `drive`の`# Safety`による (SM-5)。
             unsafe { E::with(this, |core, _| core.run().record_bits(k, bits)) };
-            return Flow::Leave(Ok(Left::Done));
+            return Flow::Leave(Ok(Left::Stopped));
         }
         Step::Return => {
             return Flow::Leave(Ok(match seat {

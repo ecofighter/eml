@@ -391,8 +391,12 @@ fn a_peer_that_cannot_start_ends_the_run_before_it_begins() {
     let stop = outcome.stop.expect("the run is stopped");
     assert_eq!(stop.worker, 1);
     match stop.cause {
-        Cause::Fault(RunFault::Driver(what)) => {
-            assert!(what.starts_with("cannot start a thread: "), "{what}")
+        Cause::Fault(fault @ RunFault::Spawn(_)) => {
+            let shown = fault.to_string();
+            assert!(
+                shown.starts_with("cannot start a worker thread: "),
+                "{shown}"
+            )
         }
         cause => panic!("{cause:?}"),
     }

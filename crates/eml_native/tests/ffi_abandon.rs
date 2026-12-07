@@ -326,9 +326,8 @@ fn a_call_the_run_abandoned_still_reads_its_lent_argument() {
 
 /// 検査モードの`exit`のrunが見捨てた呼び出しに貸した大きい文字列のバイトは、Cが呼ばれたときのものと、runと`close`が
 /// ヒープを落とした後のもので同じである。空けること、ヒープを落とすこと、回復が書くのはブロックのヘッダと前置きと
-/// ページの頭だけである (docs/spec/object-model.mdの「`unsafe` の核」のT16)。ネイティブのrunでCが戻る前に貸した物体を
-/// 空けるのは、外から立てたENDの後の片付けだけで、その道は`eml_sched`の`end::`のテストが確かめる。ここで空けるのは、
-/// `exit`の中断で抜けるもう1つのタスクの物体と、落とすヒープである。
+/// ページの頭だけである (docs/spec/object-model.mdの「`unsafe` の核」のT16)。ネイティブのどのrunも、Cが戻る前に貸した
+/// 物体を空けない。ここで空けるのは、`exit`の中断で抜けるもう1つのタスクの物体と、落とすヒープである。
 #[test]
 fn the_pinned_bytes_are_unchanged_after_the_free_and_after_the_heap_is_dropped() {
     let src = format!(

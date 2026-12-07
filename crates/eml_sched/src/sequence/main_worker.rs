@@ -167,7 +167,7 @@ impl<E: Exec> Main<'_, E> {
         loop {
             // SAFETY: この関数の`# Safety`による。
             match unsafe { drive(self.this, self.state) } {
-                Ok(Left::Done) => return Some(Ok(())),
+                Ok(Left::Done | Left::Stopped) => return Some(Ok(())),
                 Err(halt) => return Some(Err(halt)),
                 Ok(Left::Parked) => {}
             }

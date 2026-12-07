@@ -21,6 +21,8 @@ pub enum RunFault {
     Deadlock,
     /// I/O の driver を作れなかったか、driver が壊れた (docs/spec/io.md の「時計と driver」)。
     Driver(String),
+    /// runのスレッドを始められなかった。driverの誤りではない (docs/spec/scheduler.mdの「runの手順」)。
+    Spawn(String),
     /// メインのworkerの`Park`が、自分の待ちの誤りを返した (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
     Park(String),
 }
@@ -41,6 +43,7 @@ impl fmt::Display for RunFault {
             RunFault::Internal(what) => write!(f, "internal error: {what}"),
             RunFault::Deadlock => f.write_str(DEADLOCK),
             RunFault::Driver(error) => write!(f, "the I/O driver failed: {error}"),
+            RunFault::Spawn(error) => write!(f, "cannot start a worker thread: {error}"),
             RunFault::Park(error) => write!(f, "the main worker's park failed: {error}"),
         }
     }
@@ -135,14 +138,16 @@ impl RuntimeError {
     /// 続けて実行できない誤りか。ヒープの誤り (根の誤った読み書き`RootMisuse`を含む) と内部の誤りと、中身をエンジンが
     /// 持つ失敗`Fault::Engine`の後と、回復が失敗した後は、ヒープを信用できない。driverの誤りの後は、そのマシンの
     /// I/Oを信用することも続けることもできない。
-    /// driverを作れなかったときも、そのrunではI/Oを動かせないので同じに扱う。コードを追記するエンジンはこの後の入力を
-    /// 受け付けない (docs/spec/lir.mdの「追記」とdocs/spec/io.mdの「時計とdriver」)。
+    /// driverを作れなかったときも、runのスレッドを始められなかったときも、そのrunではI/Oを動かせないので同じに扱う。
+    /// コードを追記するエンジンはこの後の入力を受け付けない (docs/spec/lir.mdの「追記」と
+    /// docs/spec/io.mdの「時計とdriver」)。
     pub fn is_broken(&self) -> bool {
         matches!(
             self,
             RuntimeError::Fault {
                 fault: RunFault::Internal(_)
                     | RunFault::Driver(_)
+                    | RunFault::Spawn(_)
                     | RunFault::Extern(Fault::Heap(_) | Fault::Engine),
                 ..
             } | RuntimeError::Unrecovered { .. }

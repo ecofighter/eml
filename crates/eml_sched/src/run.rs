@@ -357,8 +357,9 @@ impl Run {
 
     /// ループが出た理由を、止まりがまだ記録されていなければ記録する。`bits`は、ループが`Stop`の手順のために読んだ止める
     /// 語である。順は`eml_heap`の`stop_reason`と同じで、語は読み直さない。その間にほかのスレッドが語を変えうるからである。
-    /// ENDだけでは何も記録しない。ENDは理由にならない。立てた者が理由を記録したか、runが成功したかのどちらかだからで
-    /// ある (docs/spec/scheduler.mdの「workerのループ」)。
+    /// ENDだけでは何も記録しない。ENDは理由にならない。立てた者が理由を記録したか、runが成功したか、runの外から立った
+    /// かのどれかで、最後のものは`finish`が内部の誤りにするからである (docs/spec/scheduler.mdの「workerのループ」と
+    /// 「runの終わり」)。
     pub(crate) fn record_bits(&self, worker: u32, bits: u32) {
         match stop_of(bits) {
             Some(Stop::Ended) | None => {}

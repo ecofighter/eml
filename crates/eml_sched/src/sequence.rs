@@ -15,7 +15,7 @@ use crate::cells::{self, CellFault, TaskStats};
 use crate::config::{RunConfig, Seat};
 use crate::core::WorkerCore;
 use crate::doorbell::Doorbell;
-use crate::drive::{Loop, drive};
+use crate::drive::{Left, Loop, drive};
 use crate::driver::{self, MaskGuard, RunClock, Threads};
 use crate::error::{KEPT_PENDING, RunFault};
 use crate::exec::{Env, Exec, Halt, Place, Workers};
@@ -107,6 +107,9 @@ struct Shell<'s> {
     entered: Box<[AtomicBool]>,
     /// 門を通ったworker 1..N-1の数。
     started: AtomicUsize,
+    /// worker 0のループが、根が終わって`Left::Done`で戻ったか。止まりも終了コードもないのに偽なら、ENDはrunの外から
+    /// 立った (docs/spec/scheduler.mdの「runの終わり」)。
+    rooted: AtomicBool,
     /// 始めたスレッドが待つ門。すべてのスレッドを始めるまでは`None`で、その後は始めるかどうかである。
     gate: Ranked<Option<bool>>,
     gate_ring: Condvar,
@@ -163,8 +166,9 @@ type Parking = RefCell<Option<Box<dyn Park>>>;
 /// 0は自分のスレッドで動く。ほかのworkerはそれぞれ自分のスレッドで動く。
 ///
 /// このrunが動く間に、ほかのrunかほかのスレッドが`start.config.control`を使うことはありうる (docs/spec/lir.mdの
-/// 「エンジンの約束」のR-1)。そのときは止まり、終了コード、END、`NOTICE`が狂い、runは早く終わるか、違う誤りで止まるか、
-/// 終わらないことがある。`Control`をそう使わせないのは呼ぶ側の振る舞いの務めで、安全の約束には入らない。スケジューラの
+/// 「エンジンの約束」のR-1)。そのときは止まり、終了コード、`NOTICE`が狂い、runは早く終わるか、違う誤りで止まるか、
+/// 終わらないことがある。外から立てたENDは、どのworkerもコードの中でそれに当たらなければ、runを内部の誤りで終わらせる
+/// (docs/spec/scheduler.mdの「runの終わり」)。`Control`をそう使わせないのは呼ぶ側の振る舞いの務めで、安全の約束には入らない。スケジューラの
 /// どの`unsafe`の操作も、`Control`から読んだ値では守っていない。
 ///
 /// # Safety
@@ -558,7 +562,7 @@ unsafe fn callback<E: Exec, R>(
 ) -> Result<(), Halt> {
     let ran = catch(|| match shell.arrive(k) {
         // SAFETY: この関数の`# Safety`による (SM-5)。
-        true => unsafe { work(this, parking) },
+        true => unsafe { work(this, parking, &shell.rooted) },
         false => Err(Halt::Panicked),
     });
     let ended = catch(|| {
@@ -639,10 +643,11 @@ unsafe fn callback<E: Exec, R>(
 type Sweep<'a> = &'a mut dyn FnMut() -> Result<(), CellFault>;
 
 /// worker `this`のループ。`drive`か、メインのworkerでは`Park`を囲むループで、それは`parking`から`Park`を取る。
+/// `Left::Done`で戻るのは根を動かすworker 0のループだけなので、そのときに`rooted`を立てる。
 ///
 /// # Safety
 /// `callback`と同じ。
-unsafe fn work<E: Exec>(this: *mut E, parking: &Parking) -> Result<(), Halt> {
+unsafe fn work<E: Exec>(this: *mut E, parking: &Parking, rooted: &AtomicBool) -> Result<(), Halt> {
     // SAFETY: この関数の`# Safety`による (SM-5)。
     let mut state = unsafe { Loop::start(this) };
     let park = parking.take();
@@ -650,7 +655,12 @@ unsafe fn work<E: Exec>(this: *mut E, parking: &Parking) -> Result<(), Halt> {
         // SAFETY: この関数の`# Safety`による (SM-5)。
         Some(park) => unsafe { main_worker::run(this, &mut state, park) },
         // SAFETY: この関数の`# Safety`による (SM-5)。
-        None => unsafe { drive(this, &mut state) }.map(|_| ()),
+        None => unsafe { drive(this, &mut state) }.map(|left| {
+            if left == Left::Done {
+                // 読むのは呼ぶスレッドの`finish`で、worker 0をjoinした後か、worker 0そのものである
+                rooted.store(true, Ordering::Relaxed);
+            }
+        }),
     }
 }
 
@@ -682,6 +692,7 @@ impl<'s> Shell<'s> {
             workers,
             entered: (0..workers).map(|_| AtomicBool::new(false)).collect(),
             started: AtomicUsize::new(0),
+            rooted: AtomicBool::new(false),
             gate: Ranked::new(None),
             gate_ring: Condvar::new(),
             arrived: Ranked::new(0),
@@ -752,10 +763,8 @@ impl<'s> Shell<'s> {
 
     /// スレッドを始められなかった。その理由をworker `k`に記録し、「始めない」で門を開く。falseを返す。
     fn cannot_start(&self, k: u32, error: io::Error) -> bool {
-        self.run.record(
-            k,
-            Cause::Fault(RunFault::Driver(format!("cannot start a thread: {error}"))),
-        );
+        self.run
+            .record(k, Cause::Fault(RunFault::Spawn(error.to_string())));
         self.open_gate(false);
         false
     }
@@ -851,16 +860,24 @@ impl<'s> Shell<'s> {
     /// 呼ぶスレッドで、ほかのすべてのスレッドをjoinした後に、runを確定させる。最初に記録した止まりが勝ち、終了コードは
     /// `Control::exit_code`である。確定はcatchの下で動き、ENDはcatchが何を返してもその後で下ろすので、確定の中のpanicは
     /// ENDを残さない。確定がpanicしたら`None`を返す。
-    /// 止まりが記録されておらず、終了コードもない成功したrunは、`end_checks`が確かめ、確かめが通れば`sweep`で片付ける。
-    /// 呼ぶスレッドのcallbackが動かなかったか、そのループが`Ok`を返さなかった所では`sweep`は`None`で、そのrunは片付
-    /// けない。
+    /// 止まりが記録されておらず、終了コードもないrunは、worker 0の根が終わっていれば成功で、`end_checks`が確かめ、
+    /// 確かめが通れば`sweep`で片付ける。根が終わっていなければ、ENDはrunの外から立ったので、worker 0に内部の誤りを
+    /// 記録し、確かめも片付けもしない。呼ぶスレッドのcallbackが動かなかったか、そのループが`Ok`を返さなかった所では
+    /// `sweep`は`None`で、そのrunは片付けない。
     fn finish(&self, k: u32, panicked: bool, sweep: Option<Sweep<'_>>) -> Option<()> {
         let settled = catch(|| {
             if panicked {
                 self.run.record(k, PANICKED);
             }
             if !self.run.has_stop() && self.control.exit_code().is_none() {
-                self.end_checks(k, sweep);
+                if self.rooted.load(Ordering::Relaxed) {
+                    self.end_checks(k, sweep);
+                } else {
+                    self.run.record(
+                        0,
+                        Cause::Fault(RunFault::Internal("a run was ended from outside")),
+                    );
+                }
             }
             // 片付けは残ったchannelを`channels_swept`に数えるので、登録表の数はその後に読む
             let (placed_tasks, pinned_tasks, tasks) = {

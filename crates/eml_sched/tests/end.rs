@@ -917,7 +917,7 @@ fn a_start_failure_clears_end() {
     let outcome = run(&scripts, &control);
     assert!(matches!(
         outcome.stop.map(|stop| stop.cause),
-        Some(Cause::Fault(RunFault::Driver(_)))
+        Some(Cause::Fault(RunFault::Spawn(_)))
     ));
     for k in 0..3 {
         assert_eq!(control.worker_bits(k) & Control::END, 0, "worker {k}");
@@ -1158,25 +1158,28 @@ fn a_foreign_end(boxed: bool, raise: fn(&Control)) -> ForeignEnd {
     (outcome.stop, outcome.exit, left)
 }
 
-/// 外から立てたENDは理由にならず、どのworkerにも止まりを記録しない。runは早く終わるが、成功したrunとして確かめられ、
-/// ゲートを待つタスクは残ったものとして数えないので、片付けが動く。片付けは待つタスクの継続をタスクのIDの下で落として
-/// からIDを退かせるので、runは止まりも終了コードもなしに終わり、継続もその中の閉包もどのヒープにも残らない。
+/// 外から立てたENDは理由にならず、どのworkerも止まりを記録しない。worker 0の根は終わっていないので、runはworker 0の
+/// 内部の誤りで終わり、確かめも片付けもしない。止まったrunと同じく、継続とその中の閉包はヒープに残る
+/// (docs/spec/scheduler.mdの「runの終わり」)。
 #[test]
-fn a_foreign_end_with_a_task_suspended_on_objects_ends_the_run_clean() {
+fn a_foreign_end_with_a_task_suspended_on_objects_fails_the_run() {
     assert_eq!(
         a_foreign_end(true, |control| control.end_run()),
-        (None, None, 0)
+        (stopped(0, internal(ENDED_OUTSIDE)), None, LEFT)
     );
 }
 
-/// 待つタスクが物体を持たなければ、外から立てたENDのrunは、止まりも終了コードもなしに早く終わる。
+/// 待つタスクが物体を持たなくても、外から立てたENDのrunは同じ内部の誤りで終わる。ヒープには何も残らない。
 #[test]
-fn a_foreign_end_with_a_task_suspended_on_immediates_ends_the_run_early() {
+fn a_foreign_end_with_a_task_suspended_on_immediates_fails_the_run() {
     assert_eq!(
         a_foreign_end(false, |control| control.end_run()),
-        (None, None, 0)
+        (stopped(0, internal(ENDED_OUTSIDE)), None, 0)
     );
 }
+
+/// 外から立てたENDで終わったrunの内部の誤り。
+const ENDED_OUTSIDE: &str = "a run was ended from outside";
 
 /// 外から書いた終了コードだけでは、どのworkerもループを出ない。runは待つタスクを残したまま進み、デッドロックで止まる。
 /// 終了コードはそのまま戻る。止まったrunは片付けないので、継続と閉包はヒープに数えられたまま残る。
@@ -1202,7 +1205,7 @@ fn a_foreign_exit_code_and_end_with_a_task_suspended_end_the_run() {
     assert_eq!(ended, (None, Some(7), LEFT));
 }
 
-/// 片付けなかったrunに残る物体の数。継続と閉包である。
+/// 片付けなかったrunに残る物体の数。継続と、その欄の物体 (閉包か貸した物体) である。
 const LEFT: u64 = 2;
 
 /// 貸す`Raw`の物体の要素の数。ブロックは小さいブロックの語数を超えるので、物体は大きい物体のページに載る。
@@ -1380,9 +1383,10 @@ impl IoDriver for Pool {
 }
 
 /// 継続に物体を持つタスクが、その物体に留めを通して書くプールの仕事を待つ間に、外から立てたENDでrunが終わる。タスクは
-/// 最後のworkerにある。静止は走っている仕事を見捨て、成功したrunの片付けは継続を放し、仕事がまだ走っている間に貸した
-/// 物体を空ける。空けることとヒープを落とすことはペイロードに書かず、留めは仕事が自分のスレッドで落とすまでページを
-/// 残す (docs/spec/object-model.mdの「`unsafe`の核」のT16と「ページの留め」)。`driver`はworker 0に渡すdriverである。
+/// 最後のworkerにある。静止は走っている仕事を見捨て、runは内部の誤りで終わって何も片付けないので、継続と貸した物体は
+/// ヒープに残り、そのヒープは仕事がまだ走っている間に落ちる。ヒープを落とすことはペイロードに書かず、留めは仕事が
+/// 自分のスレッドで落とすまでページを残す (docs/spec/object-model.mdの「`unsafe`の核」のT16と「ページの留め」)。
+/// `driver`はworker 0に渡すdriverである。
 fn a_foreign_end_with_a_pinned_job(config: &RunConfig, driver: Option<Box<dyn IoDriver>>) {
     let control = config.control.clone();
     let last = control.limits().workers as u32 - 1;
@@ -1502,8 +1506,11 @@ fn a_foreign_end_with_a_pinned_job(config: &RunConfig, driver: Option<Box<dyn Io
             ctx.leaks().values().sum::<u64>()
         })
         .sum();
-    assert_eq!((outcome.stop, outcome.exit, left), (None, None, 0));
-    // 仕事はまだ`go`を待っている。物体を空けてどのヒープも落とした後も、留めがページを残している
+    assert_eq!(
+        (outcome.stop, outcome.exit, left),
+        (stopped(0, internal(ENDED_OUTSIDE)), None, LEFT)
+    );
+    // 仕事はまだ`go`を待っている。どのヒープも落とした後も、留めがページを残している
     let page = *page.lock().unwrap();
     assert!(PagePin::parked(page));
     go.open();
@@ -1520,9 +1527,9 @@ fn a_foreign_end_with_a_pinned_job(config: &RunConfig, driver: Option<Box<dyn Io
     assert!(!PagePin::parked(page));
 }
 
-/// 渡されたdriverを持つworkerが1つのrun。driverは静止で仕事を見捨て、片付けは物体を持ち主のworkerで空ける。
+/// 渡されたdriverを持つworkerが1つのrun。driverは静止で仕事を見捨てる。
 #[test]
-fn a_foreign_end_sweeps_a_task_waiting_on_a_pinned_job() {
+fn a_foreign_end_fails_a_run_waiting_on_a_pinned_job() {
     let pool = Arc::new(PoolShared::default());
     let driver = Box::new(Pool {
         shared: pool.clone(),
@@ -1535,11 +1542,11 @@ fn a_foreign_end_sweeps_a_task_waiting_on_a_pinned_job() {
     }
 }
 
-/// 本物の時計の、workerが2つのrun。worker 1のdriverは静止で仕事の予算を待ってから仕事を見捨て、片付けは物体を
-/// 持ち主でないworkerで空ける。
+/// 本物の時計の、workerが2つのrun。worker 1のdriverは静止で仕事の予算を待ってから仕事を見捨てる。物体は持ち主で
+/// ないworkerのヒープに残り、そのヒープとともに落ちる。
 #[test]
 #[cfg_attr(miri, ignore = "the real driver makes OS calls Miri does not support")]
-fn a_foreign_end_sweeps_a_task_waiting_on_a_pinned_job_on_another_worker() {
+fn a_foreign_end_fails_a_run_waiting_on_a_pinned_job_on_another_worker() {
     let config = RunConfig::default()
         .with_control(control(2))
         .with_clock(Clock::Real)

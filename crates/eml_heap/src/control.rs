@@ -463,7 +463,9 @@ impl Control {
         self.raise(Self::TERMINATE);
     }
 
-    /// run の終わりをすべての worker に知らせる。`stop` にも終わりの欄にも書かない。
+    /// runの終わりをすべてのworkerに知らせる。`stop`にも終わりの欄にも書かない。呼ぶのはrun自身の手順だけである。
+    /// runを外から止めるには`interrupt`か`terminate`を使う。外から立てたENDは、どのworkerもコードの中でそれに当たら
+    /// なければ、runを内部の誤りで終わらせる (docs/spec/scheduler.mdの「runの終わり」)。
     pub fn end_run(&self) {
         self.raise_words(Self::END);
     }
