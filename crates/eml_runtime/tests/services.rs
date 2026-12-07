@@ -9,7 +9,7 @@ use eml_runtime::image::{
     Door, ENTRY_AT, Entrances, FnRow, Image, NO_EFFECT, Options, RAISE_NONE, SiteRow, Slice, Str,
 };
 use eml_runtime::{
-    Finished, HostRef, RunConfig, RuntimeError, Thunk, eml_rt_failed, eml_rt_safepoint,
+    Finished, HostRef, RunConfig, RunFault, RuntimeError, Thunk, eml_rt_failed, eml_rt_safepoint,
 };
 
 fn host() -> HostRef {
@@ -110,6 +110,32 @@ fn a_notice_is_taken_and_the_run_continues() {
     let mut argv = [code(), u64::MAX];
     run_f(&[], notice_then_safepoint, &mut argv).unwrap();
     assert_eq!(argv, [RAISE_NONE as u64, 0]);
+}
+
+fn fault_in_f(fault: RunFault) -> RuntimeError {
+    RuntimeError::Fault {
+        fault,
+        function: "f".to_string(),
+        at: None,
+    }
+}
+
+/// 内部の誤り、driverの誤り、ヒープの誤りは壊れた誤りで、算術の失敗と漏れは壊れた誤りではない
+/// (docs/spec/lir.mdの「追記」)。
+#[test]
+fn a_broken_error_is_a_heap_or_internal_fault() {
+    use eml_heap::{ArithFault, Fault, HeapError};
+    assert!(fault_in_f(RunFault::Internal("x")).is_broken());
+    assert!(fault_in_f(RunFault::Driver("x".to_string())).is_broken());
+    assert!(fault_in_f(RunFault::Extern(Fault::Heap(HeapError::UseAfterFree))).is_broken());
+    assert!(!fault_in_f(RunFault::Extern(Fault::Arith(ArithFault::DivisionByZero))).is_broken());
+    assert!(!RuntimeError::Leak(Vec::new()).is_broken());
+}
+
+/// 中身をエンジンが持つ失敗の後は、ヒープを信用できない。
+#[test]
+fn an_engine_held_failure_is_broken() {
+    assert!(fault_in_f(RunFault::Extern(eml_heap::Fault::Engine)).is_broken());
 }
 
 mod fatal {

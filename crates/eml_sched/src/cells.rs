@@ -1412,8 +1412,9 @@ pub struct Registry {
 }
 
 impl Registry {
-    /// `generations`は、添字ごとに最初に出すgenerationである。実行系はいつも空で渡し、テストは一周の手前の
-    /// generationを置くために使う。`workers`はrunのworkerの数で、区画をその数だけ作る。
+    /// `generations`は、添字ごとに最初に出すgenerationである。セッションのrunは前のrunの`next_generations`を渡し、
+    /// ほかのrunは空で渡す。前のrunの`Scope`と`Chan a`の値がこのrunのセルを指さないように、添字ごとにgenerationを
+    /// 続ける (docs/spec/tasks.mdの「セルと登録表」)。`workers`はrunのworkerの数で、区画をその数だけ作る。
     pub fn new(generations: Vec<u32>, workers: usize) -> Registry {
         // 小さい添字から使うように、逆の順に積む
         let free = (0..generations.len())
@@ -1748,6 +1749,15 @@ impl Registry {
         }
     }
 
+    /// 次のrunの`generations`。添字ごとに、このrunまでに出したどのgenerationよりも大きい。誤りで止まったrunは
+    /// セルを残すので、残ったセルのgenerationも1つ進める。`slots`はrunの間に縮まない。
+    pub fn next_generations(&self) -> Vec<u32> {
+        self.slots
+            .iter()
+            .map(|(generation, kind)| generation + u32::from(kind.is_some()))
+            .collect()
+    }
+
     /// タスクが新しいタスクを加える今のスコープ。
     pub fn current_of(&mut self, cell: CellRef) -> Result<CellRef, CellFault> {
         Ok(self.task_mut(cell)?.current)
@@ -1841,8 +1851,7 @@ impl Registry {
     /// 同じ区間でその受け箱に `Place` を送り、仕事は返さない。ハンドルは呼ぶ側が lock を放してから `task_handle` で作る。
     /// `spawner` は呼んだタスクの論理的な ID で、`owner` はタスクを動かす worker、`g` はエントリに渡す閉包である。
     /// `pinned`なら、タスクをメインのworkerに固定したものとして数える。
-    /// 新しい ID に渡す前に、`g` とまだ印のないセッションの根 `roots` に共有の印を付ける (`par` の fork と同じ。
-    /// docs/spec/tasks.md の「`Async` のタスク」)。
+    /// 新しいIDに渡す前に、`g`に共有の印を付ける (`par`のforkと同じ。docs/spec/tasks.mdの「`Async`のタスク」)。
     /// 呼ぶ側は、登録表のlockを取る前に、同じ`Ctx`で`Ctx::reclaim_if_due`を呼ぶ (docs/spec/object-model.md の「別のスレッドからの解放」)。
     ///
     /// # Safety
@@ -1856,7 +1865,6 @@ impl Registry {
         spawner: u32,
         owner: u32,
         g: Word,
-        roots: &[Word],
         pinned: bool,
     ) -> Result<Option<(CellRef, Option<Runnable>)>, CellFault> {
         let s = self.scope_mut(scope)?;
@@ -1868,9 +1876,6 @@ impl Registry {
         // (docs/spec/object-model.md の「evidence の3つの物体」)
         let heap = unsafe { ctx.heap_mut() };
         let worker = heap.fork_worker();
-        for &root in roots {
-            unsafe { heap.share(root, worker) }?;
-        }
         unsafe { heap.share(g, worker) }?;
         let cell = self.alloc(CellKind::Task(TaskCell {
             owner,
@@ -2058,7 +2063,8 @@ impl Registry {
     }
 
     /// タスク`me`が、継続`k`でスコープ`s`に属するタスクがなくなるまで待つ。`s`は閉じない。閉じたスコープ、
-    /// 離れたスコープ、放したスコープ、空のスコープでは、すぐ再開する仕事を返す (docs/spec/tasks.mdの「命令」)。
+    /// 離れたスコープ、放したスコープ、前のrunのスコープ、空のスコープでは、すぐ再開する仕事を返す
+    /// (docs/spec/tasks.mdの「命令」)。
     pub fn park_drain(
         &mut self,
         s: i64,
@@ -2429,7 +2435,7 @@ impl Registry {
         Ok(task.budget == 0)
     }
 
-    /// 生きているスコープのセル。閉じていても返す。離れたスコープと放したスコープは`None`である。
+    /// 生きているスコープのセル。閉じていても返す。離れたスコープ、放したスコープ、前のrunのスコープは`None`である。
     pub fn scope_cell(&mut self, s: i64) -> Option<CellRef> {
         let cell = CellRef::decode(s);
         match self.live(cell) {
@@ -2949,9 +2955,9 @@ impl Registry {
         }
     }
 
-    /// token `raw`が指す記録。tokenを受ける行はどれもここを通る。放した記録はgenerationで見分ける。記録に触れるのは
-    /// 受け付けたタスク`worker`だけである。速いモードではworker IDがいつも0なので、この比べは検査モードでだけ効く
-    /// (docs/spec/tasks.mdの「操作の記録」)。
+    /// token `raw`が指す記録。tokenを受ける行はどれもここを通る。放した記録と前のrunの記録はgenerationで見分ける。
+    /// 記録に触れるのは受け付けたタスク`worker`だけである。速いモードではworker IDがいつも0なので、この比べは
+    /// 検査モードでだけ効く (docs/spec/tasks.mdの「操作の記録」)。
     fn op_of(&mut self, raw: i64, worker: u32) -> Result<CellRef, CellFault> {
         let op = CellRef::decode(raw);
         let Some(CellKind::Op(record)) = self.live(op) else {
@@ -5011,10 +5017,10 @@ unsafe fn grow_read_room<M: Mode>(
     Ok((fresh, handle, raw))
 }
 
-/// channelの操作 (docs/spec/tasks.mdの「channel」)。channelの引数は`Std.Chan.Chan`の即値で、放したセルの値は閉じて
-/// 空のchannelとして振る舞う。
+/// channelの操作 (docs/spec/tasks.mdの「channel」)。channelの引数は`Std.Chan.Chan`の即値で、放したセルと前のrunの
+/// 値は閉じて空のchannelとして振る舞う。
 impl Registry {
-    /// 生きたchannelのセル。放したセル、タスクかスコープのセルは`None`である。
+    /// 生きたchannelのセル。放したセル、前のrunの値、タスクかスコープのセルは`None`である。
     fn chan_mut(&mut self, c: CellRef) -> Option<&mut ChanCell> {
         match self.live(c) {
             Some(CellKind::Chan(chan)) => Some(chan),
@@ -6193,6 +6199,24 @@ fn a_slot_retires_instead_of_wrapping_its_generation() {
         }
     );
     assert!(registry.live(scope).is_none() && registry.live(last).is_none());
+    // 退いた添字は次のrunでも使わず、ほかの添字はgenerationを続ける
+    assert_eq!(registry.next_generations(), [RETIRED, 1]);
+    let mut later = Registry::new(registry.next_generations(), 1);
+    let reused = later.open_root().unwrap();
+    assert_eq!(
+        reused,
+        CellRef {
+            index: 1,
+            generation: 1
+        }
+    );
+    assert_eq!(
+        later.open_root().unwrap(),
+        CellRef {
+            index: 2,
+            generation: 0
+        }
+    );
 }
 
 /// 操作を受け付けるだけで、テストが積んだ完了だけを返す driver。核の単体テストが driver の crate に頼らないための

@@ -795,14 +795,14 @@ fn share_follows_reclaim_if_due() {
         );
     }
     // 登録表の`cells.rs`は`NEW`に入れずにここで読む。`NEW`に入れると、`new_files`を読むほかの規則の範囲も変わる。
-    // 例外は`Registry::start`の2つだけで、その文書のとおり、呼ぶ側が登録表のlockを取る前に`reclaim_if_due`を呼ぶ。
+    // 例外は`Registry::start`の1つだけで、その文書のとおり、呼ぶ側が登録表のlockを取る前に`reclaim_if_due`を呼ぶ。
     // 一覧を丸ごと比べるので、`Depot::publish`の印付けが見つからない走査は通らず、新しい印付けは人が見ることになる
     let cells = sources("eml_sched")
         .into_iter()
         .find(|source| source.path == "cells.rs")
         .expect("cells.rs");
     let found = shares(&outside_tests(&cells.code));
-    let expected = [("start", false), ("start", false), ("publish", true)];
+    let expected = [("start", false), ("publish", true)];
     assert_eq!(
         found
             .iter()
@@ -1169,14 +1169,14 @@ fn every_worker_records_a_panic_of_its_end() {
     );
 }
 
-/// `run`の外で動くfactoryのコード (`Workers::session`、`Workers::stack`、`Workers::policy`) は、`None`の腕が中止する
+/// `run`の外で動くfactoryのコード (`Workers::stack`、`Workers::policy`) は、`None`の腕が中止する
 /// `catch`の閉包の中でだけ呼ぶので、そこでのpanicは準備のpanicと同じくプロセスを終える (docs/spec/scheduler.mdの
 /// 「panic」)。
 #[test]
 fn the_factorys_calls_outside_run_are_caught() {
     let files = new_files();
     // 受け手の名前によらず、factoryのどの束縛を通した呼び出しも見る
-    for call in [".session(", ".stack(", ".policy("] {
+    for call in [".stack(", ".policy("] {
         let mut sites = 0;
         for path in ["sequence.rs", "sequence/main_worker.rs"] {
             let code = code_of(&files, path);

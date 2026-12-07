@@ -38,6 +38,27 @@ pub struct Start<'s> {
     /// worker 0のdriver。渡すと`config.clock`は読まず、時刻はこのdriverに聞く。そのrunは、合わせた席でworkerを1つだけ
     /// 持つ (docs/spec/scheduler.mdの「I/Oの受け持ち」)。
     pub driver: Option<Box<dyn IoDriver>>,
+    /// `Some`なら、runはセッションを続けるrunである。前のrunが返した時計とgenerationから始め、合わせた席でworkerを
+    /// 1つだけ持ち、driverを渡さない (docs/spec/scheduler.mdの「runの手順」)。
+    pub session: Option<Carried>,
+}
+
+/// セッションのrunが次のrunへ渡すもの。時計と、登録表の添字ごとに次に出すgenerationである。同じ時計で続けるので、
+/// セッションの時刻は戻らない。generationを続けるので、前のrunの`Scope`と`Chan a`の値は後のrunのセルを指さない
+/// (docs/spec/tasks.mdの「セルと登録表」)。
+pub struct Carried {
+    pub clock: RunClock,
+    pub generations: Vec<u32>,
+}
+
+impl Carried {
+    /// セッションの最初のrunに渡すもの。`config.clock`で始めた時計と、空のgenerationである。
+    pub fn new(config: &RunConfig) -> Carried {
+        Carried {
+            clock: config.clock.start(),
+            generations: Vec::new(),
+        }
+    }
 }
 
 /// workerの`Retired`と、それが動いた場所。
@@ -87,6 +108,9 @@ pub struct Outcome<R> {
     pub exit: Option<i64>,
     pub counts: Counts,
     pub retired: Vec<Retiree<R>>,
+    /// セッションのrunでは、次のrunに渡すもの。runが使った時計と、登録表を落とすときに読んだ
+    /// `Registry::next_generations`で、断ったrunでは渡された`Carried`そのものである。ほかのrunでは`None`である。
+    pub carried: Option<Carried>,
 }
 
 /// runの確定した終わり。
@@ -176,7 +200,10 @@ type Parking = RefCell<Option<Box<dyn Park>>>;
 /// 通して行うことはどれも`cells`の「呼ぶ側の約束」を守る (SM-7)。置く語と、`Here`とともに`cells`の関数に渡す語はC2を、
 /// それを渡す`Ctx`はC1を守り、runの登録表はC3を守る呼ぶ側だけが動かし、渡すdriverはC4を守る。
 /// `WorkerCore`に対するどの呼び出しもスケジューラの不変条件を守る。`start.owners`は、runのすべての`Ctx`の所有者の表で、
-/// 貸す`Ctx`の表も含む。`start.driver`は、渡されたなら、
+/// 前のrunから続く`Ctx`の表も含む。`start.session`は、前のrunの値をまだ持ちうる`Ctx`で動くrunでは、そのセッションの
+/// 前のrunが`Outcome.carried`で返したもの (最初のrunでは`Carried::new`) で、断られたrunの後も同じである。前のrunの
+/// `Chan a`の値が、別の型の品物を持つこのrunのchannelを指さないためである (docs/spec/tasks.mdの「セルと登録表」)。
+/// `start.driver`は、渡されたなら、
 /// スケジューラが作っていないdriverで、R-3の全体 (docs/spec/lir.mdの「エンジンの約束」) を守る。報告すること、貸された
 /// bufferに触れてよい時、保留の鍵をどう扱うかである。
 pub unsafe fn run<W: Workers>(workers: &W, start: Start<'_>) -> Outcome<W::Retired> {
@@ -185,20 +212,29 @@ pub unsafe fn run<W: Workers>(workers: &W, start: Start<'_>) -> Outcome<W::Retir
         host,
         config,
         driver: injected,
+        session,
     } = start;
     let control = &config.control;
     let n = control.limits().workers;
     let merged = config.seat == Seat::Merged;
-    // `Workers::session`と`Workers::stack`も`run`の外のfactoryのコードなので、そのpanicは準備のpanicと同じように
-    // 中止する
-    let session = match catch(|| workers.session()) {
-        Some(session) => session,
-        None => set_up_panicked(),
-    };
-    // 生き残るヒープの物体がほかのworkerのページにあると、後の回復がほかのヒープのページを読むことになる
-    if session && !(n == 1 && merged) {
-        let _ = catch(|| drop(injected));
-        return refused("a session run has one worker");
+    let continues = session.is_some();
+    if continues {
+        // 生き残るヒープの物体がほかのworkerのページにあると、後の回復がほかのヒープのページを読むことになる。渡された
+        // driverは自分の時間の基準を持つが、セッションの時間の基準は`Carried`にある
+        let refusal = if !(n == 1 && merged) {
+            Some("a session run has one worker")
+        } else if injected.is_some() {
+            Some("a session run makes its own driver")
+        } else {
+            None
+        };
+        if let Some(what) = refusal {
+            let _ = catch(|| drop(injected));
+            return Outcome {
+                carried: session,
+                ..refused(what)
+            };
+        }
     }
     // 渡されたdriverは時刻を自分で答え、それを持つのはworker 0だけなので、ほかのworkerは時刻を読めない
     if injected.is_some() && !(n == 1 && merged) {
@@ -223,9 +259,10 @@ pub unsafe fn run<W: Workers>(workers: &W, start: Start<'_>) -> Outcome<W::Retir
         },
     };
     control.begin_run();
-    let clock = match injected {
-        Some(_) => RunClock::Injected,
-        None => config.clock.start(),
+    let (clock, generations) = match (&injected, session) {
+        (Some(_), _) => (RunClock::Injected, Vec::new()),
+        (None, Some(Carried { clock, generations })) => (clock, generations),
+        (None, None) => (config.clock.start(), Vec::new()),
     };
     // OSのシグナルを待つタスクへ中継するのは、本物の時計のrunだけである。テストのdriverと渡されたdriverのrunでは、見張り
     // の語は0のままで、OSのシグナルは既定の動きをする (docs/spec/scheduler.mdの「シグナルと監視のスレッド」)
@@ -237,12 +274,28 @@ pub unsafe fn run<W: Workers>(workers: &W, start: Start<'_>) -> Outcome<W::Retir
     // ないことだけで、それらのlockは`eml_sched`の外に見えない
     let (shell, parking, waker) = match park {
         None => (
-            Shell::new(control, n, io, config.seat, None, &config.doorbell),
+            Shell::new(
+                control,
+                n,
+                io,
+                generations,
+                config.seat,
+                None,
+                &config.doorbell,
+            ),
             RefCell::new(None),
             None,
         ),
         Some((park, waker)) => (
-            Shell::new(control, n, io, config.seat, waker.clone(), &config.doorbell),
+            Shell::new(
+                control,
+                n,
+                io,
+                generations,
+                config.seat,
+                waker.clone(),
+                &config.doorbell,
+            ),
             RefCell::new(Some(park)),
             waker,
         ),
@@ -269,6 +322,14 @@ pub unsafe fn run<W: Workers>(workers: &W, start: Start<'_>) -> Outcome<W::Retir
     // 渡されたdriverがまだここにあるのは、`own_worker`に届かなかった道だけである。`own_worker`はfactoryが核を受け取る
     // かによらずそれを核に移し、`Env`を落とすfactoryは自分のフレームでdriverを落とす
     let _ = catch(|| drop(injected.take()));
+    // 次のrunに渡すgenerationは、すべてのスレッドをjoinした後、登録表を落とす直前に読む。登録表のlockを持つものはもう
+    // なく、読むのは添字の列だけなので、catchの外で動く
+    if continues {
+        outcome.carried = Some(Carried {
+            clock: shell.run.clock().clone(),
+            generations: rank::registry(shell.run.shared()).next_generations(),
+        });
+    }
     // runの状態はほかのコードの`Drop` (driverのwakerや仕事の値) に届きうるので、catchの下で落とし、そのpanicも
     // `sequence::run`の外に出ない。確定した`Outcome`はcatchの外にある
     let _ = catch(|| drop(shell));
@@ -312,6 +373,7 @@ fn refused_park<R>(n: usize) -> Outcome<R> {
         exit: None,
         counts: Counts::default(),
         retired: Vec::new(),
+        carried: None,
     }
 }
 
@@ -325,6 +387,7 @@ fn refused<R>(what: &'static str) -> Outcome<R> {
         exit: None,
         counts: Counts::default(),
         retired: Vec::new(),
+        carried: None,
     }
 }
 
@@ -666,11 +729,12 @@ unsafe fn work<E: Exec>(this: *mut E, parking: &Parking, rooted: &AtomicBool) ->
 
 impl<'s> Shell<'s> {
     /// 分かれた席では、`waker`はメインのworkerの`Park`のwakerである。`io`は、runの時間の基準、テストのdriverのseed、
-    /// 静止の仕事の予算である。
+    /// 静止の仕事の予算である。`generations`は、登録表が添字ごとに最初に出すgenerationである。
     fn new(
         control: &'s Arc<Control>,
         n: usize,
         (clock, seed, job_budget): (RunClock, Option<u64>, std::time::Duration),
+        generations: Vec<u32>,
         seat: Seat,
         waker: Option<Arc<dyn IoWaker>>,
         doorbell: &Option<Arc<Doorbell>>,
@@ -679,7 +743,8 @@ impl<'s> Shell<'s> {
             Seat::Merged => Run::new(control.clone(), n, clock),
             Seat::Separate => Run::separate(control.clone(), n, clock, waker),
         }
-        .with_io(seed, job_budget);
+        .with_io(seed, job_budget)
+        .with_generations(generations);
         let workers = run.workers() as usize;
         // 監視のスレッドのないrunは、仮想の時計でworkerが1つの、合わせた席のrunだけである。そのworker 0は、外から止めるビッ
         // トが届きうる間に眠ることがない (docs/spec/scheduler.mdの「シグナルと監視のスレッド」)
@@ -1031,6 +1096,7 @@ fn outcome<R>(
         exit,
         counts,
         retired,
+        carried: None,
     }
 }
 

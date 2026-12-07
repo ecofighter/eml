@@ -167,6 +167,7 @@ pub unsafe fn run<M: Engine>(
         host: &host,
         config,
         driver,
+        session: None,
     };
     // SAFETY: `NativeWorkers`と`NativeExec`はSM-5とSM-9を守る。エンジンが`WorkerCore`を通して行うのは4つである
     // (SM-7)。ループが`enter`に渡したエントリでの`Registry::started`と`resumed`、このworkerの`Ctx`と`Here`とタスクが
@@ -342,6 +343,7 @@ fn settle<M: Engine>(
         exit,
         counts,
         retired,
+        carried: _,
     } = outcome;
     let kept = retired.iter().any(|r| r.driver_kept);
     let mut retired: Vec<Retired<M>> = retired.into_iter().map(|r| r.retired).collect();
@@ -704,6 +706,7 @@ mod end {
                 retired(Place::Worker(0), Ok(()), zero),
                 retired(Place::Main, Ok(()), main),
             ],
+            carried: None,
         }
     }
 
@@ -775,6 +778,7 @@ mod end {
                 halted(Place::Worker(0), zero, e0),
                 retired(Place::Main, Ok(()), main),
             ],
+            carried: None,
         }
     }
 

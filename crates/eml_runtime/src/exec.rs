@@ -769,7 +769,7 @@ pub(crate) mod tests {
                         let (cell, run) = core
                             .shared()
                             .lock()
-                            .start(ctx, &here, scope, home, core.index(), g, &[], false)
+                            .start(ctx, &here, scope, home, core.index(), g, false)
                             .unwrap()
                             .unwrap();
                         let Some(Runnable::Start {
@@ -1281,7 +1281,7 @@ pub(crate) mod tasks {
             unsafe {
                 core.shared()
                     .lock()
-                    .start(ctx, &here, scope, spawner, owner, closure, &[], false)
+                    .start(ctx, &here, scope, spawner, owner, closure, false)
             }
             .unwrap()
             .expect("the scope is open")

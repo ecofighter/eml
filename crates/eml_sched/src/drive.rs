@@ -66,7 +66,7 @@ impl Loop {
     /// # Safety
     /// `drive`と同じ。
     pub(crate) unsafe fn start<E: Exec>(this: *mut E) -> Loop {
-        // workerは項の間をこのIDで過ごす。新しいヒープでは0で、貸した`Ctx`ではセッションの今のIDである
+        // workerは項の間をこのIDで過ごす。新しいヒープでは0で、前のrunから続く`Ctx`ではセッションの今のIDである
         // SAFETY: この関数の`# Safety`による。閉包は借用を残さない (SM-5)。
         let (k, control, home, main) = unsafe {
             E::with(this, |core, ctx| {

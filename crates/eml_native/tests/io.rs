@@ -1,11 +1,11 @@
 //! `Std.Net`と`Std.Stream`のテストと、`Std.Exec`のテストとその子である。2つ以上のworkerのテストは、出力と置いた
-//! タスクの数だけを確かめる。渡したdriverのテスト (`HoldingDriver`、`Recorder`、`FileWatch`) は、`with_driver`の
-//! マシンの合わせた席で流す。`Exec`のテストはテストのバイナリを`--exact io::child_main`で起こし直すので、このファイルの
+//! タスクの数だけを確かめる。テストが書いたdriverを渡すテストは、`with_driver`のマシンの合わせた席で流す。`Exec`のテストはテストのバイナリを`--exact io::child_main`で起こし直すので、このファイルの
 //! 名前と`child_main`のパスを変えるときは、起こし直す引数も直す (docs/implementation/testing.mdの「`eml_native`の検証」)。
 //! JITしたコードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
 use std::io;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use eml_cabi::Linked;
@@ -1861,6 +1861,494 @@ main () =
             "{workers} workers: the child was not killed"
         );
     }
+}
+
+/// 完了を返さないdriver。`wait`はいつも壊れたdriverの誤りを返す。`quiesce`は呼ばれた回数を数え、`drains`のときだけ
+/// 保留の操作を空にする。落とされると`dropped`を立てる。
+struct FakeDriver {
+    drains: bool,
+    pending: usize,
+    quiesces: Arc<AtomicUsize>,
+    dropped: Arc<AtomicBool>,
+}
+
+impl FakeDriver {
+    fn new(drains: bool) -> (FakeDriver, Arc<AtomicUsize>) {
+        let quiesces = Arc::new(AtomicUsize::new(0));
+        let driver = FakeDriver {
+            drains,
+            pending: 0,
+            quiesces: Arc::clone(&quiesces),
+            dropped: Arc::default(),
+        };
+        (driver, quiesces)
+    }
+}
+
+impl Drop for FakeDriver {
+    fn drop(&mut self) {
+        self.dropped.store(true, Ordering::SeqCst);
+    }
+}
+
+impl IoDriver for FakeDriver {
+    fn now(&self) -> Duration {
+        Duration::ZERO
+    }
+
+    fn wait(&mut self, _deadline_ms: Option<u64>) -> io::Result<bool> {
+        Err(io::Error::other("broken"))
+    }
+
+    fn submit(&mut self, _key: OpKey, _op: Op) -> Submit {
+        self.pending += 1;
+        Submit::Pending
+    }
+
+    fn cancel(&mut self, _key: OpKey) {}
+
+    fn completions(&mut self, _out: &mut Vec<Completion>) {}
+
+    fn pending(&self) -> usize {
+        self.pending
+    }
+
+    fn waker(&self) -> Arc<dyn IoWaker> {
+        Arc::new(NoWaker)
+    }
+
+    fn bin(&self) -> Arc<HandleBin> {
+        Arc::default()
+    }
+
+    fn close(&mut self, _handle: IoHandle) {}
+
+    fn adopt(&mut self, _res: eml_heap::RawResource) -> std::io::Result<IoHandle> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+
+    fn pipe(&mut self, _parent_reads: bool) -> std::io::Result<eml_heap::PipePair> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+
+    fn quiesce(&mut self, _jobs: Duration) {
+        self.quiesces.fetch_add(1, Ordering::SeqCst);
+        if self.drains {
+            self.pending = 0;
+        }
+    }
+}
+
+/// `program`を`driver`の`with_driver`のマシンで、`config`のとおりに流して閉じ、標準出力とrunの結果を返す。
+///
+/// # Safety
+/// `driver`はR-3の全体を守る (`NativeMachine::with_driver`の約束)。
+unsafe fn run_driven_with<D: IoDriver + Send + 'static>(
+    program: &eml_lir::Trusted,
+    config: &RunConfig,
+    driver: D,
+) -> (String, Result<Finished, eml_runtime::RuntimeError>) {
+    let host = capture();
+    let out = host.output();
+    // SAFETY: 呼ぶ側の約束
+    let result = unsafe {
+        native::run_driven(
+            program,
+            config,
+            host.into_ref(),
+            move || -> Box<dyn IoDriver> { Box::new(driver) },
+        )
+    };
+    (out.contents(), result)
+}
+
+const SAY: &str = "\
+fn say(s.0: obj) -> unit {
+  let u.1: unit = extern Prelude.println(s.0)
+  return u.1
+}
+";
+
+/// `ran`を書いて終わるプログラム。
+fn says_ran() -> eml_lir::Trusted {
+    native::program(&format!(
+        "\
+fn main() -> unit {{
+  let s.0: obj = const \"ran\"
+  tail call say(s.0)
+}}
+{SAY}"
+    ))
+}
+
+/// 0で割って終わるプログラム。
+fn divides_by_zero() -> eml_lir::Trusted {
+    native::program(
+        "\
+fn main() -> unit {
+  let n.0: int = extern \"Prelude.Div Int.%\"(1, 0)
+  return ()
+}
+",
+    )
+}
+
+/// 誤りで終わるrunでも、workerはrunの終わりにdriverを1回静止させる (docs/spec/io.mdの「時計とdriver」)。
+#[test]
+fn a_failed_run_quiesces_its_driver() {
+    let (driver, quiesces) = FakeDriver::new(true);
+    let config = RunConfig::default().with_debug_heap(true);
+    // SAFETY: R-3: `FakeDriver`は完了を返さず、貸された記憶に書かない
+    let (_, result) = unsafe { run_driven_with(&divides_by_zero(), &config, driver) };
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "division by zero in `main`"
+    );
+    assert_eq!(quiesces.load(Ordering::SeqCst), 1);
+}
+
+/// `Net.listen`で待つプログラム。待つ操作のほかに走れるタスクも期限もないので、空きのループがdriverを待つ。
+const WAITS_ON_A_LISTEN: &str = "\
+import Async
+import Net
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () = Net.close_listener (Net.listen \"127.0.0.1\" 0)
+";
+
+/// 待ちの中でdriverの`wait`が誤りを返すと、runは壊れたrunとしてdriverの誤りで終わる
+/// (docs/spec/io.mdの「時計とdriver」)。
+#[test]
+fn a_failing_driver_breaks_the_run() {
+    let (driver, _) = FakeDriver::new(true);
+    let config = RunConfig::default().with_debug_heap(true);
+    // SAFETY: R-3: `FakeDriver`は完了を返さず、貸された記憶に書かない
+    let (_, result) =
+        unsafe { run_driven_with(&eml_test_support::lir(WAITS_ON_A_LISTEN), &config, driver) };
+    let error = result.unwrap_err();
+    assert!(error.is_broken(), "{error}");
+    assert!(
+        error
+            .to_string()
+            .starts_with("the I/O driver failed: broken"),
+        "{error}"
+    );
+}
+
+/// `quiesce`の後も保留の操作が残ると、runはどのヒープにも触れる前にそのdriverを落とす。runは壊れたrunとして
+/// driverの誤りで終わる。driverを落とすのはrunで、マシンを閉じる前に落ちている (docs/spec/io.mdの「時計とdriver」)。
+#[test]
+fn a_driver_left_pending_is_dropped_with_the_run() {
+    let (driver, _) = FakeDriver::new(false);
+    let dropped = Arc::clone(&driver.dropped);
+    let program = eml_test_support::lir(WAITS_ON_A_LISTEN);
+    eml_test_support::on_run_thread(|| {
+        let config = RunConfig::default().with_debug_heap(true);
+        // SAFETY: R-3: `FakeDriver`は完了を返さず、貸された記憶に書かない
+        let mut machine = unsafe {
+            eml_native::NativeMachine::with_driver(&config, native::host(), Box::new(driver))
+        };
+        let loaded = machine
+            .load(&program, &Linked::default())
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        let error = machine
+            .run(loaded, eml_test_support::options())
+            .unwrap_err();
+        assert!(error.is_broken(), "{error}");
+        assert!(
+            error
+                .to_string()
+                .starts_with("the I/O driver failed: broken"),
+            "{error}"
+        );
+        assert!(dropped.load(Ordering::SeqCst), "the run dropped the driver");
+        machine.close();
+    });
+}
+
+/// 操作を持ったまま終わらせないdriver。`cancel`は記録するだけで操作を終わらせず、取り消しを頼まれた操作は次の
+/// `wait`で成功として終わる。`wait`は期限まで時計を進める。`quiesce`は保留の操作をすべて終わらせて捨てる。
+/// 受け付け、取り消し、完了の受け渡し、`quiesce`を順に`log`に書く。
+#[derive(Default)]
+struct StubDriver {
+    now_ms: u64,
+    held: Vec<OpKey>,
+    cancelled: Vec<OpKey>,
+    done: Vec<Completion>,
+    log: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl StubDriver {
+    fn note(&self, event: String) {
+        self.log.lock().unwrap().push(event);
+    }
+}
+
+impl IoDriver for StubDriver {
+    fn now(&self) -> Duration {
+        Duration::from_millis(self.now_ms)
+    }
+
+    fn wait(&mut self, deadline_ms: Option<u64>) -> io::Result<bool> {
+        if let Some(deadline) = deadline_ms {
+            self.now_ms = self.now_ms.max(deadline);
+        }
+        let cancelled = std::mem::take(&mut self.cancelled);
+        for key in cancelled {
+            self.held.retain(|&k| k != key);
+            self.done.push(Completion {
+                key,
+                result: Ok(Done::Listener {
+                    handle: key,
+                    port: 1,
+                }),
+                cancelled: false,
+            });
+        }
+        Ok(deadline_ms.is_some() || !self.done.is_empty())
+    }
+
+    fn submit(&mut self, key: OpKey, _op: Op) -> Submit {
+        self.note("submit".to_string());
+        self.held.push(key);
+        Submit::Pending
+    }
+
+    fn cancel(&mut self, key: OpKey) {
+        self.note("cancel".to_string());
+        self.cancelled.push(key);
+    }
+
+    fn completions(&mut self, out: &mut Vec<Completion>) {
+        if !self.done.is_empty() {
+            self.note("completed".to_string());
+        }
+        out.append(&mut self.done);
+    }
+
+    fn pending(&self) -> usize {
+        self.held.len() + self.done.len()
+    }
+
+    fn waker(&self) -> Arc<dyn IoWaker> {
+        Arc::new(NoWaker)
+    }
+
+    fn bin(&self) -> Arc<HandleBin> {
+        Arc::default()
+    }
+
+    fn close(&mut self, _handle: IoHandle) {}
+
+    fn adopt(&mut self, _res: eml_heap::RawResource) -> std::io::Result<IoHandle> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+
+    fn pipe(&mut self, _parent_reads: bool) -> std::io::Result<eml_heap::PipePair> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+
+    fn quiesce(&mut self, _jobs: Duration) {
+        self.note(format!("quiesce {}", self.pending()));
+        self.held.clear();
+        self.cancelled.clear();
+        self.done.clear();
+    }
+}
+
+/// `StubDriver`の上で`src`を検査モードで流して閉じ、出力、結果、`log`を返す。
+fn run_on_stub(src: &str) -> (String, Finished, Vec<String>) {
+    let driver = StubDriver::default();
+    let log = Arc::clone(&driver.log);
+    // SAFETY: R-3: `StubDriver`は貸された記憶に書かず、受け付けた鍵ごとに完了を高々1つ返す
+    let (out, finished) =
+        unsafe { run_driven(&eml_test_support::lir(src), true, Box::new(driver)) };
+    let log = log.lock().unwrap().clone();
+    (out, finished, log)
+}
+
+/// 期限で取り消されたタスクの待ちは、driverが取り消しを無視しても、操作の完了が届くまで続き、それから`Cancelled`で
+/// 再開する。driverが書き終えるまで記録の記憶を放さないためである。完了は成功でも、`timeout`は`None`を返し、
+/// 作られたリスナーは落とす (docs/spec/tasks.mdの「取り消しの届け方」)。
+#[test]
+fn a_cancelled_wait_resumes_only_after_the_driver_completes() {
+    let src = "\
+import Async
+import Net
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  match Async.timeout 20 (fn () -> Net.close_listener (Net.listen \"127.0.0.1\" 0)) with
+    | Some _ -> println \"Some\"
+    | None -> println \"None\"
+";
+    let (out, finished, log) = run_on_stub(src);
+    assert_eq!(out, "None\n");
+    assert_eq!((finished.stats.completions, finished.stats.cancels), (1, 1));
+    assert_eq!(log[..3], ["submit", "cancel", "completed"]);
+    assert!(log[3..].iter().all(|event| event == "quiesce 0"), "{log:?}");
+}
+
+/// 操作を待つタスクを残して`exit`で終わるrunは、ヒープを落とす前にdriverの`quiesce`で保留の操作を終わらせる。
+/// 終了コードはそのまま報告する (docs/spec/io.mdの「時計とdriver」)。
+#[test]
+fn an_exit_quiesces_pending_driver_work() {
+    let src = "\
+import Async
+import Net
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  let t = Async.start (fn () -> Net.listen \"127.0.0.1\" 0)
+  Async.yield_now ()
+  println \"exiting\"
+  (exit 3 : Unit)
+  Net.close_listener (Async.await t)
+";
+    let (out, finished, log) = run_on_stub(src);
+    assert_eq!(finished.exit, Some(3));
+    assert_eq!(out, "exiting\n");
+    assert_eq!(log[..2], ["submit", "quiesce 1"]);
+    assert!(log[2..].iter().all(|event| event == "quiesce 0"), "{log:?}");
+}
+
+/// 時計の止まったdriver。`wait`はすぐ戻り、受け付けた操作は終わらせない。`quiesce`は受け取った待ちの長さを
+/// `jobs`に書き、`drains`のときだけ保留の操作を空にする。
+struct BudgetDriver {
+    drains: bool,
+    pending: usize,
+    jobs: Arc<std::sync::Mutex<Vec<Duration>>>,
+}
+
+impl BudgetDriver {
+    fn new(drains: bool) -> (BudgetDriver, Arc<std::sync::Mutex<Vec<Duration>>>) {
+        let jobs = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let driver = BudgetDriver {
+            drains,
+            pending: 0,
+            jobs: Arc::clone(&jobs),
+        };
+        (driver, jobs)
+    }
+}
+
+impl IoDriver for BudgetDriver {
+    fn now(&self) -> Duration {
+        Duration::from_millis(7)
+    }
+
+    fn wait(&mut self, _deadline_ms: Option<u64>) -> io::Result<bool> {
+        Ok(true)
+    }
+
+    fn submit(&mut self, _key: OpKey, _op: Op) -> Submit {
+        self.pending += 1;
+        Submit::Pending
+    }
+
+    fn cancel(&mut self, _key: OpKey) {}
+
+    fn completions(&mut self, _out: &mut Vec<Completion>) {}
+
+    fn pending(&self) -> usize {
+        self.pending
+    }
+
+    fn waker(&self) -> Arc<dyn IoWaker> {
+        Arc::new(NoWaker)
+    }
+
+    fn bin(&self) -> Arc<HandleBin> {
+        Arc::default()
+    }
+
+    fn close(&mut self, _handle: IoHandle) {}
+
+    fn adopt(&mut self, _res: eml_heap::RawResource) -> std::io::Result<IoHandle> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+
+    fn pipe(&mut self, _parent_reads: bool) -> std::io::Result<eml_heap::PipePair> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+
+    fn quiesce(&mut self, jobs: Duration) {
+        self.jobs.lock().unwrap().push(jobs);
+        if self.drains {
+            self.pending = 0;
+        }
+    }
+}
+
+/// runの静止は予算をまるごと受け取る。既定の予算は1秒で、`with_job_budget`で変わる。誤りで終わるrunの静止も
+/// 予算をまるごと受け取る (docs/spec/io.mdの「時計とdriver」)。
+#[test]
+fn every_quiesce_gets_the_job_budget() {
+    let quiesced = |budget: Option<Duration>, program: &eml_lir::Trusted| {
+        let (driver, jobs) = BudgetDriver::new(true);
+        let config = RunConfig::default().with_debug_heap(true);
+        let config = match budget {
+            Some(budget) => config.with_job_budget(budget),
+            None => config,
+        };
+        // SAFETY: R-3: `BudgetDriver`は完了を返さず、貸された記憶に書かない
+        let (_, result) = unsafe { run_driven_with(program, &config, driver) };
+        let jobs = jobs.lock().unwrap().clone();
+        (result.map(|_| ()).map_err(|error| error.to_string()), jobs)
+    };
+    let ms = Duration::from_millis;
+    assert_eq!(quiesced(None, &says_ran()), (Ok(()), vec![ms(1000)]));
+    assert_eq!(quiesced(Some(ms(5)), &says_ran()), (Ok(()), vec![ms(5)]));
+    let (ran, jobs) = quiesced(Some(ms(5)), &divides_by_zero());
+    assert_eq!(ran.unwrap_err(), "division by zero in `main`");
+    assert_eq!(jobs, [ms(5)]);
+}
+
+/// `exit`で終わったrunは、静止の後に操作が残っても終了コードを返す (docs/spec/io.mdの「時計とdriver」)。
+fn exit_keeps_its_code(src: &str) {
+    let (driver, _) = BudgetDriver::new(false);
+    let config = RunConfig::default().with_debug_heap(true);
+    // SAFETY: R-3: `BudgetDriver`は完了を返さず、貸された記憶に書かない
+    let (_, result) = unsafe { run_driven_with(&eml_test_support::lir(src), &config, driver) };
+    let finished = result.unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(finished.exit, Some(3));
+}
+
+/// 待つタスクとは別のタスクの`exit`がrunを捨てる。
+#[test]
+fn an_exit_with_an_op_left_pending_keeps_its_code() {
+    exit_keeps_its_code(
+        "\
+import Async (Async)
+import Async
+import Net
+body : Unit -> <IO, Panic, Async> Unit
+body () =
+  let x = Async.start (fn () -> Net.close_listener (Net.listen \"127.0.0.1\" 0))
+  let y = Async.start (fn () -> (exit 3 : Unit))
+  Async.await x
+  Async.await y
+main : Unit -> <IO, Panic, Async> Unit
+main () = body ()
+",
+    );
+}
+
+/// 待つタスクを始めた後に、`body`が`exit`する。
+#[test]
+fn a_main_exit_with_an_op_left_pending_keeps_its_code() {
+    exit_keeps_its_code(
+        "\
+import Async (Async)
+import Async
+import Net
+body : Unit -> <IO, Panic, Async> Unit
+body () =
+  let x = Async.start (fn () -> Net.close_listener (Net.listen \"127.0.0.1\" 0))
+  Async.yield_now ()
+  (exit 3 : Unit)
+  Async.await x
+main : Unit -> <IO, Panic, Async> Unit
+main () = body ()
+",
+    );
 }
 
 /// `exit`で終わる2つのworkerのrun。致命的な誤りの道を通るので、module `fatal`に置く

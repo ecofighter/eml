@@ -270,6 +270,7 @@ mod workers {
                     host: &host,
                     config: &config,
                     driver: None,
+                    session: None,
                 },
             )
         };

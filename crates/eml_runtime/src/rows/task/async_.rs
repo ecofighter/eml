@@ -74,10 +74,10 @@ unsafe fn start<M: eml_heap::Mode>(
         };
         match scope {
             // SAFETY: C1: `ctx`はこのworkerのスレッドの`Ctx`で、`here`はこのworkerの核のもので、`spawner`はヒープの今の
-            // workerである。C2: `g`は呼ぶ側の約束により閉包の参照で、セッションの根は渡さない。C3: 登録表はこのrunの
-            // もので、lockを持つ間は核のメソッドを呼ばない
+            // workerである。C2: `g`は呼ぶ側の約束により閉包の参照である。C3: 登録表はこのrunのもので、lockを持つ間は
+            // 核のメソッドを呼ばない
             Some(scope) => {
-                unsafe { registry.start(cx.ctx, &here, scope, spawner, owner, g, &[], pinned) }?
+                unsafe { registry.start(cx.ctx, &here, scope, spawner, owner, g, pinned) }?
             }
             None => None,
         }

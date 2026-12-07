@@ -256,6 +256,15 @@ impl Run {
         self
     }
 
+    /// 登録表が添字ごとに最初に出すgenerationを`generations`にしたrun。セッションのrunだけが、前のrunの
+    /// `Registry::next_generations`を渡す (docs/spec/tasks.mdの「セルと登録表」)。
+    pub(crate) fn with_generations(self, generations: Vec<u32>) -> Run {
+        if !generations.is_empty() {
+            *rank::registry(&self.shared) = Registry::new(generations, self.slots.len());
+        }
+        self
+    }
+
     /// 判定が仮想の時計の規則で動くか。渡されたdriverの時計は、眠るdriverとして本物の時計の規則で扱う。
     pub(crate) fn virtual_clock(&self) -> bool {
         matches!(self.clock, RunClock::Virtual(_))

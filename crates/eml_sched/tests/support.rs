@@ -3,8 +3,8 @@
 
 // SAFETY: このmoduleの`unsafe`の呼び出しは、`sequence::run`、項がタスクの行の代わりに呼ぶ`cells`の関数と
 // `WorkerCore::here`、`fork::fork_cell`、項が自分の`Ctx`で行う取り戻しである。渡す`Workers`は`Scripts`か、`Scripts`に任
-// せるテストの型である。`Start.owners`はそのrunのために作った表か、貸した`Ctx`のヒープの表である。項は`Here`を、借りた
-// coreと`Ctx`の上で`cells`の関数にだけ渡し、`WorkerCore`を通して置く語は、即値か、項がその`Ctx`に割り当てて
+// せるテストの型である。`Start.owners`はそのrunのために作った表か、`Scripts::resuming`に渡す`Ctx`のヒープの表である。
+// 項は`Here`を、借りたcoreと`Ctx`の上で`cells`の関数にだけ渡し、`WorkerCore`を通して置く語は、即値か、項がその`Ctx`に割り当てて
 // `spawn_with`、`submit`、`park_op_with`、`WorkerCore::set_end`に渡したオブジェクトである。本物のdriverに貸す記憶は
 // `cells`が作る`RawBuf`だけである。
 
@@ -66,6 +66,7 @@ pub fn run_config<W: Workers>(
                 host: &host(),
                 config,
                 driver,
+                session: None,
             },
         )
     }
@@ -92,6 +93,7 @@ pub fn run_with<W: Workers>(
                 host: &host(),
                 config: &config,
                 driver: None,
+                session: None,
             },
         )
     }
@@ -120,6 +122,7 @@ pub fn separate<W: Workers>(
                 host: &host(),
                 config: &config,
                 driver: None,
+                session: None,
             },
         )
     }
@@ -362,16 +365,9 @@ pub fn spawn_with<M: Mode, P: Policy>(
         let here = unsafe { core.here() };
         // SAFETY: このファイルの頭の約束による。
         unsafe {
-            core.shared().lock().start(
-                ctx,
-                &here,
-                scope,
-                spawner,
-                core.index(),
-                closure,
-                &[],
-                false,
-            )
+            core.shared()
+                .lock()
+                .start(ctx, &here, scope, spawner, core.index(), closure, false)
         }
         .unwrap()
         .expect("the scope is open")
@@ -409,7 +405,7 @@ pub fn spawn_on_with<M: Mode, P: Policy>(
         unsafe {
             core.shared()
                 .lock()
-                .start(ctx, &here, scope, spawner, owner, closure, &[], false)
+                .start(ctx, &here, scope, spawner, owner, closure, false)
         }
         .unwrap()
         .expect("the scope is open")
@@ -443,7 +439,7 @@ pub fn spawn_placed<M: Mode, P: Policy>(
         unsafe {
             core.shared()
                 .lock()
-                .start(ctx, &here, scope, spawner, owner, Word::UNIT, &[], pinned)
+                .start(ctx, &here, scope, spawner, owner, Word::UNIT, pinned)
         }
         .unwrap()
         .expect("the scope is open")

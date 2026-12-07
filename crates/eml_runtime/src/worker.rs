@@ -420,6 +420,7 @@ pub(crate) mod tests {
             host: &host,
             config: &config,
             driver: None,
+            session: None,
         };
         // SAFETY: factoryは`run`を呼ばず、`Exec`は動かない。`cells`に何も渡さない
         let _ = unsafe { sequence::run(&lend, start) };

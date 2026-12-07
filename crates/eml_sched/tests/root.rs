@@ -1,33 +1,33 @@
 //! 根のスコープとrunの終わり (docs/spec/scheduler.mdの「根」「判定」「workerのループ」)。
 
-// SAFETY: このファイルの`unsafe`の呼び出しは、`Scripts::lending`、項の`cells`の呼び出しと`WorkerCore::here`、テスト
-// が自分の`Ctx`に行うヒープの操作である。貸す`Ctx`は、このテストのスレッドで作り、runの間はほかの何も使わない。項は、
-// 自分が借りた核と`Ctx`の上で、`Here`を`cells`の関数にだけ渡し、置く語は即値だけである。例外は
-// `a_boxed_closure_is_released_by_its_item`と`a_boxed_closure_left_by_a_halt_stays_counted`である。`main`はその
-// `Ctx`に確保した物体1つを閉包として置き、タスクの項がそれをちょうど1回放すか、誰も放さない。
+// SAFETY: このファイルの`unsafe`の呼び出しは、`Scripts::resuming`、項の`cells`の呼び出しと`WorkerCore::here`、テスト
+// が自分の`Ctx`に行うヒープの操作である。`Scripts::resuming`に渡す`Ctx`は、このテストのスレッドで作るか前のrunから
+// 取り戻したもので、渡すrunは`Start.session`を持ち、このテストのスレッドで動く。項は、自分が借りた核と`Ctx`の上で、
+// `Here`を`cells`の関数にだけ渡し、置く語は即値だけである。例外は`a_boxed_closure_is_released_by_its_item`と
+// `a_boxed_closure_left_by_a_halt_stays_counted`である。`main`はその`Ctx`に確保した物体1つを閉包として置き、タスクの
+// 項がそれをちょうど1回放すか、誰も放さない。
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use eml_heap::{Checked, Control, Ctx, Word};
+use eml_heap::{Checked, Control, Ctx, Owners, Word};
 use eml_sched::cells::{CellRef, WOKE};
 use eml_sched::config::RunConfig;
-use eml_sched::driver::{Signal, VirtualSignal};
+use eml_sched::driver::{RunClock, Signal, VirtualSignal};
 use eml_sched::error::RunFault;
-use eml_sched::exec::Halt;
+use eml_sched::exec::{Halt, Workers};
 use eml_sched::job::{EntryKind, Item, Root};
 use eml_sched::policy::{InOrder, Point};
 use eml_sched::run::{Cause, Stopped};
 use eml_sched::script::Scripts;
-use eml_sched::sequence::{self, Start};
+use eml_sched::sequence::{self, Carried, Outcome, Start};
 use eml_steps::Label;
 use eml_steps::idle::Effect as Idle;
 use eml_steps::verdict::Effect as Verdict;
 
 use crate::support::{
     Behaviour, Fake, Hook, Latch, control, finish, host, job, many, one, open_root, park, park_op,
-    run, run_config, run_then_wait, run_with, separate, spawn, spawn_on, spawn_with, started,
-    submit_job,
+    run, run_config, run_then_wait, separate, spawn, spawn_on, spawn_with, started, submit_job,
 };
 
 fn fault(fault: RunFault) -> Option<Stopped> {
@@ -257,16 +257,9 @@ fn a_task_placed_on_another_worker_of_a_run_of_one_is_an_internal_error() {
                 let here = unsafe { core.here() };
                 // SAFETY: このファイルの頭の約束による。閉包は即値である。
                 let started = unsafe {
-                    core.shared().lock().start(
-                        ctx,
-                        &here,
-                        scope,
-                        spawner,
-                        1,
-                        Word::UNIT,
-                        &[],
-                        false,
-                    )
+                    core.shared()
+                        .lock()
+                        .start(ctx, &here, scope, spawner, 1, Word::UNIT, false)
                 };
                 assert!(matches!(started, Ok(Some((_, None)))));
             }
@@ -286,7 +279,7 @@ fn a_task_placed_on_another_worker_of_a_run_of_one_is_an_internal_error() {
     assert_eq!(entries.load(Ordering::Relaxed), 0);
 }
 
-/// 貸す`Ctx`で動く、根のスコープにタスクを1つ置く`main`の閉包。`halt`ならタスクの項が止まる。
+/// セッションの`Ctx`で動く、根のスコープにタスクを1つ置く`main`の閉包。`halt`ならタスクの項が止まる。
 fn session_main(
     halt: bool,
 ) -> impl Fn(&mut eml_sched::core::WorkerCore<InOrder>, &mut Ctx<Checked>, Item) -> Result<(), Halt>
@@ -316,6 +309,7 @@ fn session_main(
 fn two_runs_on_one_ctx_with_a_failure_between() {
     let control = control(1);
     let mut ctx = Ctx::<Checked>::new(control.clone(), host());
+    let mut carried = Carried::new(&RunConfig::default());
     let first = ctx.heap().worker();
     let mains = Mutex::new(Vec::new());
     for (halt, stop) in [
@@ -341,14 +335,18 @@ fn two_runs_on_one_ctx_with_a_failure_between() {
                 inner(core, ctx, item)
             };
             // SAFETY: このファイルの頭の約束による。
-            let scripts = unsafe { Scripts::lending(&mut ctx, |_| InOrder, vec![Box::new(enter)]) };
-            let outcome = run_with(&scripts, &control, &owners);
+            let scripts = unsafe { Scripts::resuming(ctx, |_| InOrder, vec![Box::new(enter)]) };
+            let outcome = run_session(&scripts, &control, &owners, carried);
             assert_eq!(outcome.stop, stop);
             assert_eq!(outcome.retired.len(), 1);
-            assert!(
-                outcome.retired[0].retired.is_none(),
-                "the lent Ctx is the caller's"
-            );
+            carried = outcome.carried.expect("a session run returns its carried");
+            ctx = outcome
+                .retired
+                .into_iter()
+                .next()
+                .unwrap()
+                .retired
+                .expect("the resumed Ctx comes back");
         }
         assert_eq!(control.worker_bits(0) & Control::END, 0);
         assert_eq!(ctx.heap().worker(), first);
@@ -361,7 +359,7 @@ fn two_runs_on_one_ctx_with_a_failure_between() {
     assert_eq!(*mains.lock().unwrap(), [first; 3]);
 }
 
-/// タスクの項が`Halt::Stopped`で止まっても、workerはループの始めのIDに戻る。貸した`Ctx`ではセッションのIDに、作った
+/// タスクの項が`Halt::Stopped`で止まっても、workerはループの始めのIDに戻る。前のrunから続く`Ctx`ではセッションのIDに、作った
 /// `Ctx`では0に戻る。
 #[test]
 fn a_halt_inside_a_task_returns_to_the_home_id() {
@@ -374,11 +372,16 @@ fn a_halt_inside_a_task_returns_to_the_home_id() {
         id
     };
     let owners = ctx.heap().owners();
-    {
+    let ctx = {
         // SAFETY: このファイルの頭の約束による。
         let scripts =
-            unsafe { Scripts::lending(&mut ctx, |_| InOrder, vec![Box::new(session_main(true))]) };
-        let outcome = run_with(&scripts, &control, &owners);
+            unsafe { Scripts::resuming(ctx, |_| InOrder, vec![Box::new(session_main(true))]) };
+        let outcome = run_session(
+            &scripts,
+            &control,
+            &owners,
+            Carried::new(&RunConfig::default()),
+        );
         assert_eq!(
             outcome.stop,
             Some(Stopped {
@@ -386,7 +389,8 @@ fn a_halt_inside_a_task_returns_to_the_home_id() {
                 cause: Cause::Halt
             })
         );
-    }
+        outcome.retired.into_iter().next().unwrap().retired.unwrap()
+    };
     assert_eq!(ctx.heap().worker(), session);
     let scripts = one(session_main(true));
     let outcome = run(&scripts, &control);
@@ -521,9 +525,9 @@ fn the_root_scope_is_read_once() {
     assert_eq!(outcome.stop, None);
 }
 
-/// 貸す`Ctx`のworkerは、runの始めのIDで項の間を過ごし、runの後もそのIDにいる。
+/// 前のrunから続く`Ctx`のworkerは、runの始めのIDで項の間を過ごし、runの後もそのIDにいる。
 #[test]
-fn a_lent_ctx_returns_to_the_sessions_id() {
+fn a_resumed_ctx_returns_to_the_sessions_id() {
     let control = control(1);
     let mut ctx = Ctx::<Checked>::new(control.clone(), host());
     // SAFETY: 切り替えるのは即値の`evv`で、yieldの途中ではない。
@@ -535,7 +539,7 @@ fn a_lent_ctx_returns_to_the_sessions_id() {
     assert_ne!(session, 0);
     let seen = Mutex::new(Vec::new());
     let owners = ctx.heap().owners();
-    {
+    let ctx = {
         let enter = |core: &mut eml_sched::core::WorkerCore<InOrder>,
                      ctx: &mut Ctx<Checked>,
                      item: Item| {
@@ -543,10 +547,16 @@ fn a_lent_ctx_returns_to_the_sessions_id() {
             session_main(false)(core, ctx, item)
         };
         // SAFETY: このファイルの頭の約束による。
-        let scripts = unsafe { Scripts::lending(&mut ctx, |_| InOrder, vec![Box::new(enter)]) };
-        let outcome = run_with(&scripts, &control, &owners);
+        let scripts = unsafe { Scripts::resuming(ctx, |_| InOrder, vec![Box::new(enter)]) };
+        let outcome = run_session(
+            &scripts,
+            &control,
+            &owners,
+            Carried::new(&RunConfig::default()),
+        );
         assert_eq!(outcome.stop, None);
-    }
+        outcome.retired.into_iter().next().unwrap().retired.unwrap()
+    };
     let seen = seen.into_inner().unwrap();
     assert_eq!(seen.len(), 3);
     assert_eq!(seen[0], session);
@@ -555,11 +565,11 @@ fn a_lent_ctx_returns_to_the_sessions_id() {
     assert_eq!(ctx.heap().worker(), session);
 }
 
-/// セッションの`Ctx`を貸すrunは、workerを1つだけ持つ。2つのworkerのrunは何も始めない。
+/// セッションのrunは、workerを1つだけ持つ。2つのworkerのrunは何も始めない。
 #[test]
 fn a_session_run_with_two_workers_does_not_start() {
     let control = control(2);
-    let mut ctx = Ctx::<Checked>::new(control.clone(), host());
+    let ctx = Ctx::<Checked>::new(control.clone(), host());
     let owners = ctx.heap().owners();
     let calls = AtomicU32::new(0);
     let enter = |_: &mut eml_sched::core::WorkerCore<InOrder>, _: &mut Ctx<Checked>, _: Item| {
@@ -567,13 +577,8 @@ fn a_session_run_with_two_workers_does_not_start() {
         Ok(())
     };
     // SAFETY: このファイルの頭の約束による。
-    let scripts = unsafe {
-        Scripts::lending(
-            &mut ctx,
-            |_| InOrder,
-            vec![Box::new(enter), Box::new(enter)],
-        )
-    };
+    let scripts =
+        unsafe { Scripts::resuming(ctx, |_| InOrder, vec![Box::new(enter), Box::new(enter)]) };
     let config = RunConfig::default().with_control(control.clone());
     // SAFETY: このファイルの頭の約束による。
     let outcome = unsafe {
@@ -584,6 +589,7 @@ fn a_session_run_with_two_workers_does_not_start() {
                 host: &host(),
                 config: &config,
                 driver: None,
+                session: Some(Carried::new(&config)),
             },
         )
     };
@@ -592,6 +598,148 @@ fn a_session_run_with_two_workers_does_not_start() {
         fault(RunFault::Internal("a session run has one worker"))
     );
     assert!(outcome.retired.is_empty());
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    assert_eq!(control.worker_bits(0) & Control::END, 0);
+}
+
+/// 所有者の表`owners`で、`carried`から続けるセッションのrunを動かす。
+fn run_session<W: Workers>(
+    workers: &W,
+    control: &Arc<Control>,
+    owners: &Owners,
+    carried: Carried,
+) -> Outcome<W::Retired> {
+    let config = RunConfig::default().with_control(control.clone());
+    // SAFETY: このファイルの頭の約束による。
+    unsafe {
+        sequence::run(
+            workers,
+            Start {
+                owners,
+                host: &host(),
+                config: &config,
+                driver: None,
+                session: Some(carried),
+            },
+        )
+    }
+}
+
+/// 時計`clock`が時刻`ms`にある、仮想の時計の`Carried`。
+fn virtual_carried(ms: u64, generations: Vec<u32>) -> (Carried, Arc<AtomicU64>) {
+    let clock = Arc::new(AtomicU64::new(ms));
+    let carried = Carried {
+        clock: RunClock::Virtual(clock.clone()),
+        generations,
+    };
+    (carried, clock)
+}
+
+/// `carried`の時計が、`clock`を読む仮想の時計か。
+fn same_clock(carried: &Carried, clock: &Arc<AtomicU64>) -> bool {
+    matches!(&carried.clock, RunClock::Virtual(c) if Arc::ptr_eq(c, clock))
+}
+
+/// セッションのrunは、渡された時計で動き、同じ時計と、登録表の添字ごとの次のgenerationを返す。次のrunの根のスコープ
+/// は、前のrunの根のスコープと同じ添字を、より大きいgenerationで使う。セッションでないrunは何も返さない
+/// (docs/spec/tasks.mdの「セルと登録表」)。
+#[test]
+fn a_session_run_returns_its_generations_and_clock() {
+    let control = control(1);
+    let roots = Mutex::new(Vec::new());
+    let enter =
+        |core: &mut eml_sched::core::WorkerCore<InOrder>, ctx: &mut Ctx<Checked>, item: Item| {
+            if item == Item::Root(Root::Main) {
+                let scope = open_root(core);
+                roots
+                    .lock()
+                    .unwrap()
+                    .push((scope.encode(), core.now_floor().unwrap()));
+                spawn(core, ctx, scope);
+                return Ok(());
+            }
+            session_main(false)(core, ctx, item)
+        };
+    let (mut carried, clock) = virtual_carried(7, Vec::new());
+    let mut ctx = Ctx::<Checked>::new(control.clone(), host());
+    for _ in 0..2 {
+        let owners = ctx.heap().owners();
+        // SAFETY: このファイルの頭の約束による。
+        let scripts = unsafe { Scripts::resuming(ctx, |_| InOrder, vec![Box::new(enter)]) };
+        let outcome = run_session(&scripts, &control, &owners, carried);
+        assert_eq!(outcome.stop, None);
+        carried = outcome.carried.expect("a session run returns its carried");
+        assert!(same_clock(&carried, &clock));
+        ctx = outcome.retired.into_iter().next().unwrap().retired.unwrap();
+    }
+    // 根のスコープとタスクの2つの添字はどちらも放したので、generationを1つ進めて返す
+    assert_eq!(carried.generations, [2, 2]);
+    // 番号は`(generation << 32) | index`である
+    assert_eq!(roots.into_inner().unwrap(), [(0, 7), (1 << 32, 7)]);
+    let outcome = run(&one(session_main(false)), &control);
+    assert_eq!(outcome.stop, None);
+    assert!(outcome.carried.is_none());
+}
+
+/// 何も始めずに断られたセッションのrunは、渡された`Carried`をそのまま返す。
+#[test]
+fn a_refused_session_run_returns_its_carried() {
+    let control = control(2);
+    let calls = AtomicU32::new(0);
+    let enter = |_: &mut eml_sched::core::WorkerCore<InOrder>, _: &mut Ctx<Checked>, _: Item| {
+        calls.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    };
+    let scripts = many(2, InOrder, &enter);
+    let (carried, clock) = virtual_carried(3, vec![4, u32::MAX, 9]);
+    let outcome = run_session(&scripts, &control, &Owners::new(), carried);
+    assert_eq!(
+        outcome.stop,
+        fault(RunFault::Internal("a session run has one worker"))
+    );
+    let carried = outcome.carried.expect("a refused run returns its carried");
+    assert!(same_clock(&carried, &clock));
+    assert_eq!(carried.generations, [4, u32::MAX, 9]);
+    assert_eq!(clock.load(Ordering::Relaxed), 3);
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+}
+
+/// セッションのrunは自分のdriverを作る。driverを渡したセッションのrunは何も始めず、driverを落とし、渡された
+/// `Carried`を返す。
+#[test]
+fn a_session_run_with_a_driver_is_refused() {
+    let control = control(1);
+    let calls = AtomicU32::new(0);
+    let enter = |_: &mut eml_sched::core::WorkerCore<InOrder>, _: &mut Ctx<Checked>, _: Item| {
+        calls.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    };
+    let scripts = one(enter);
+    let (driver, seen) = Fake::make(Behaviour::default());
+    let (carried, clock) = virtual_carried(0, vec![1]);
+    let config = RunConfig::default().with_control(control.clone());
+    // SAFETY: このファイルの頭の約束による。`Fake`はR-3の全体を守る。
+    let outcome = unsafe {
+        sequence::run(
+            &scripts,
+            Start {
+                owners: &Owners::new(),
+                host: &host(),
+                config: &config,
+                driver: Some(driver),
+                session: Some(carried),
+            },
+        )
+    };
+    assert_eq!(
+        outcome.stop,
+        fault(RunFault::Internal("a session run makes its own driver"))
+    );
+    assert!(outcome.retired.is_empty());
+    let carried = outcome.carried.expect("a refused run returns its carried");
+    assert!(same_clock(&carried, &clock));
+    assert_eq!(carried.generations, [1]);
+    assert!(seen.dropped.load(Ordering::Relaxed));
     assert_eq!(calls.load(Ordering::Relaxed), 0);
     assert_eq!(control.worker_bits(0) & Control::END, 0);
 }

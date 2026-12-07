@@ -391,6 +391,7 @@ pub(in crate::rows) mod workers {
                     host: &host,
                     config: &config,
                     driver: None,
+                    session: None,
                 },
             )
         };
@@ -494,6 +495,7 @@ pub(in crate::rows) mod workers {
                     host: &host,
                     config: &config,
                     driver: None,
+                    session: None,
                 },
             )
         };

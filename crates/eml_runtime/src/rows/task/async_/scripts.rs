@@ -241,6 +241,7 @@ mod root {
                     host: &host,
                     config: &config,
                     driver: None,
+                    session: None,
                 },
             )
         };
@@ -425,6 +426,7 @@ mod root {
                     host: &host,
                     config: &config,
                     driver: None,
+                    session: None,
                 },
             )
         };
@@ -551,6 +553,7 @@ mod root {
                     host: &host,
                     config: &config,
                     driver: None,
+                    session: None,
                 },
             )
         };
