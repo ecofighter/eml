@@ -724,7 +724,7 @@ git grep -n -A1 -e 'cfg(unix)\]' -e 'cfg(all(test, unix))\]' -- 'crates/*/tests/
 
 nextestは2秒を超えて走るテストを`SLOW`と表示し、60秒で止めて失敗にする。集めて流すテストは10秒ごとに表示し、同じく60秒で止める。`eml_steps`の網羅のexplorerの行は`.config/nextest.toml`に自分のoverrideを持ち、テストを60秒ごとに`SLOW`と表示し、止まったときの備えとして行の上限の15分を過ぎてから止める。止めたテストの標準エラーは要約に出る。
 
-CIは、`.config/nextest.toml`の`timing`のprofileで、テストを1つずつ流す (`cargo nextest run --profile timing -j 1`)。このprofileは、`SLOW`と表示する時間 (2秒、集めて流すテストは10秒) を過ぎたテストを止めて失敗にする。条件を破ったテストが、誰も気づかないまま残るのを防ぐためである。時間は開発機での条件の2倍にし、runnerが開発機より遅くても、条件を守るテストは通るようにする。閾値を1つの速さのrunnerに合わせるため、流すのはx86_64のLinuxのrunnerだけにする。
+CIは、`.config/nextest.toml`の`timing`のprofileで、テストを1つずつ流す (`cargo nextest run --profile timing -j 1`)。このprofileは、`SLOW`と表示する時間 (2秒、集めて流すテストは20秒) を過ぎたテストを止めて失敗にする。条件を破ったテストが、誰も気づかないまま残るのを防ぐためである。時間は開発機での条件の2倍にし、runnerが開発機より遅くても、条件を守るテストは通るようにする。集めて流すテストだけは4倍にする。workerやseedを変えて同じファイルを何度も流すので、コアの少ないrunnerでは開発機の3倍ほどかかるためである。閾値を1つの速さのrunnerに合わせるため、流すのはx86_64のLinuxのrunnerだけにする。
 
 macOSでは、プロセスで最初にOSの検証器(`SecPolicyCreateSSL`)を通して証明書を調べるとき、実行ファイルのあるディレクトリを読む。テストのバイナリは`target/debug/deps`に置かれるので、インクリメンタルビルドの古いファイルがそこに数十万個たまると、OSの検証器に届くテスト(`eml_tls`の`platform::`と`eml_cli`の`tls::`)は1つに数秒かかる。すると`tls::`はサーバーの5秒の見張りを超えて失敗する。`cargo clean --profile dev`で時間は戻る。CIは新しいツリーでビルドするので、これは起きない。
 
