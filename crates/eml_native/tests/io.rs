@@ -2034,37 +2034,6 @@ fn a_failing_driver_breaks_the_run() {
     );
 }
 
-/// `quiesce`の後も保留の操作が残ると、runはどのヒープにも触れる前にそのdriverを落とす。runは壊れたrunとして
-/// driverの誤りで終わる。driverを落とすのはrunで、マシンを閉じる前に落ちている (docs/spec/io.mdの「時計とdriver」)。
-#[test]
-fn a_driver_left_pending_is_dropped_with_the_run() {
-    let (driver, _) = FakeDriver::new(false);
-    let dropped = Arc::clone(&driver.dropped);
-    let program = eml_test_support::lir(WAITS_ON_A_LISTEN);
-    eml_test_support::on_run_thread(|| {
-        let config = RunConfig::default().with_debug_heap(true);
-        // SAFETY: R-3: `FakeDriver`は完了を返さず、貸された記憶に書かない
-        let mut machine = unsafe {
-            eml_native::NativeMachine::with_driver(&config, native::host(), Box::new(driver))
-        };
-        let loaded = machine
-            .load(&program, &Linked::default())
-            .unwrap_or_else(|error| panic!("{error:?}"));
-        let error = machine
-            .run(loaded, eml_test_support::options())
-            .unwrap_err();
-        assert!(error.is_broken(), "{error}");
-        assert!(
-            error
-                .to_string()
-                .starts_with("the I/O driver failed: broken"),
-            "{error}"
-        );
-        assert!(dropped.load(Ordering::SeqCst), "the run dropped the driver");
-        machine.close();
-    });
-}
-
 /// 操作を持ったまま終わらせないdriver。`cancel`は記録するだけで操作を終わらせず、取り消しを頼まれた操作は次の
 /// `wait`で成功として終わる。`wait`は期限まで時計を進める。`quiesce`は保留の操作をすべて終わらせて捨てる。
 /// 受け付け、取り消し、完了の受け渡し、`quiesce`を順に`log`に書く。
@@ -2301,21 +2270,57 @@ fn every_quiesce_gets_the_job_budget() {
     assert_eq!(jobs, [ms(5)]);
 }
 
-/// `exit`で終わったrunは、静止の後に操作が残っても終了コードを返す (docs/spec/io.mdの「時計とdriver」)。
-fn exit_keeps_its_code(src: &str) {
-    let (driver, _) = BudgetDriver::new(false);
-    let config = RunConfig::default().with_debug_heap(true);
-    // SAFETY: R-3: `BudgetDriver`は完了を返さず、貸された記憶に書かない
-    let (_, result) = unsafe { run_driven_with(&eml_test_support::lir(src), &config, driver) };
-    let finished = result.unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(finished.exit, Some(3));
-}
+/// 静止の後も操作を残すdriverのrun。そのrunはどのヒープもわざと漏らすので (docs/spec/scheduler.mdの「runの終わり」)、
+/// AddressSanitizerのジョブはこのmoduleをleakの検出を切ったstepで流す (docs/implementation/testing.mdの「AddressSanitizer」)。
+mod kept {
+    use super::*;
 
-/// 待つタスクとは別のタスクの`exit`がrunを捨てる。
-#[test]
-fn an_exit_with_an_op_left_pending_keeps_its_code() {
-    exit_keeps_its_code(
-        "\
+    /// `quiesce`の後も保留の操作が残ると、runはどのヒープにも触れる前にそのdriverを落とす。runは壊れたrunとして
+    /// driverの誤りで終わる。driverを落とすのはrunで、マシンを閉じる前に落ちている (docs/spec/io.mdの「時計とdriver」)。
+    #[test]
+    fn a_driver_left_pending_is_dropped_with_the_run() {
+        let (driver, _) = FakeDriver::new(false);
+        let dropped = Arc::clone(&driver.dropped);
+        let program = eml_test_support::lir(WAITS_ON_A_LISTEN);
+        eml_test_support::on_run_thread(|| {
+            let config = RunConfig::default().with_debug_heap(true);
+            // SAFETY: R-3: `FakeDriver`は完了を返さず、貸された記憶に書かない
+            let mut machine = unsafe {
+                eml_native::NativeMachine::with_driver(&config, native::host(), Box::new(driver))
+            };
+            let loaded = machine
+                .load(&program, &Linked::default())
+                .unwrap_or_else(|error| panic!("{error:?}"));
+            let error = machine
+                .run(loaded, eml_test_support::options())
+                .unwrap_err();
+            assert!(error.is_broken(), "{error}");
+            assert!(
+                error
+                    .to_string()
+                    .starts_with("the I/O driver failed: broken"),
+                "{error}"
+            );
+            assert!(dropped.load(Ordering::SeqCst), "the run dropped the driver");
+            machine.close();
+        });
+    }
+
+    /// `exit`で終わったrunは、静止の後に操作が残っても終了コードを返す (docs/spec/io.mdの「時計とdriver」)。
+    fn exit_keeps_its_code(src: &str) {
+        let (driver, _) = BudgetDriver::new(false);
+        let config = RunConfig::default().with_debug_heap(true);
+        // SAFETY: R-3: `BudgetDriver`は完了を返さず、貸された記憶に書かない
+        let (_, result) = unsafe { run_driven_with(&eml_test_support::lir(src), &config, driver) };
+        let finished = result.unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(finished.exit, Some(3));
+    }
+
+    /// 待つタスクとは別のタスクの`exit`がrunを捨てる。
+    #[test]
+    fn an_exit_with_an_op_left_pending_keeps_its_code() {
+        exit_keeps_its_code(
+            "\
 import Async (Async)
 import Async
 import Net
@@ -2328,14 +2333,14 @@ body () =
 main : Unit -> <IO, Panic, Async> Unit
 main () = body ()
 ",
-    );
-}
+        );
+    }
 
-/// 待つタスクを始めた後に、`body`が`exit`する。
-#[test]
-fn a_main_exit_with_an_op_left_pending_keeps_its_code() {
-    exit_keeps_its_code(
-        "\
+    /// 待つタスクを始めた後に、`body`が`exit`する。
+    #[test]
+    fn a_main_exit_with_an_op_left_pending_keeps_its_code() {
+        exit_keeps_its_code(
+            "\
 import Async (Async)
 import Async
 import Net
@@ -2348,7 +2353,8 @@ body () =
 main : Unit -> <IO, Panic, Async> Unit
 main () = body ()
 ",
-    );
+        );
+    }
 }
 
 /// `exit`で終わる2つのworkerのrun。致命的な誤りの道を通るので、module `fatal`に置く
