@@ -91,7 +91,8 @@ impl<E: Exec> Main<'_, E> {
     }
 
     /// メインのworkerの眠りが終わるまで`Park`で待ち、待ちの間にループが終わったらその終わり方を返す。`Park`の待ちが返す
-    /// 誤りとその中のpanicは、`RunFault::Park`でループを終える。
+    /// 誤りとその中のpanicは、`RunFault::Park`でループを終える。ループを終えるときにまだ眠っていれば、先に眠りを終えて
+    /// 時計の門を通る。どのworkerも`Work`からループを出るからである (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
     fn wait(&mut self, park: &mut dyn Park) -> Option<Result<(), Halt>> {
         loop {
             self.guard = Guard::Parked;
@@ -112,11 +113,17 @@ impl<E: Exec> Main<'_, E> {
                 self.run
                     .record(self.k, Cause::Fault(RunFault::Park(failed.clone())));
             }
-            if let Some(left) = self.left.take() {
+            // `fail`か`panicked`が書いた終わり方と、失敗した`Park`では、メインのworkerはまだ眠っていることがある。番の
+            // 中で書いた終わり方では眠っていない
+            let left = match self.left.take() {
+                Some(left) => Some(left),
+                None if failed.is_some() => Some(Ok(())),
+                None => None,
+            };
+            if let Some(left) = left {
+                // SAFETY: `run`の`# Safety`による。
+                unsafe { self.rise(true) };
                 return Some(left);
-            }
-            if failed.is_some() {
-                return Some(Ok(()));
             }
             // SAFETY: `run`の`# Safety`による。
             if unsafe { self.awake() } {
@@ -133,6 +140,16 @@ impl<E: Exec> Main<'_, E> {
     /// # Safety
     /// `run`と同じ。
     unsafe fn awake(&mut self) -> bool {
+        // SAFETY: この関数の`# Safety`による。
+        unsafe { self.rise(false) }
+    }
+
+    /// `awake`の本体。`leaving`なら、準備ができていなくても眠りを終える。`Run::rise`は止まりが記録されていなければ
+    /// 眠りのままと答えるが、`panicked`の記録はcatchの下で失敗しうるからである。
+    ///
+    /// # Safety
+    /// `run`と同じ。
+    unsafe fn rise(&mut self, leaving: bool) -> bool {
         if !self.asleep {
             return true;
         }
@@ -143,7 +160,8 @@ impl<E: Exec> Main<'_, E> {
         // SAFETY: この関数の`# Safety`による。閉包は借用を残さない (SM-5)。
         let risen = unsafe {
             E::with(self.this, |core, _| {
-                let ready = core.ready_len() != 0 || core.to_collect() || core.timer_due();
+                let ready =
+                    leaving || core.ready_len() != 0 || core.to_collect() || core.timer_due();
                 match run.rise(k, ready) {
                     Ok(Some(next)) => {
                         // 仮想の時計では、カーネルが`Work`の前に時計の門を求める

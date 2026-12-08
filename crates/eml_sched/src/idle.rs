@@ -31,7 +31,11 @@ enum Ended {
     /// ときだけである。カーネルが答えた空きの手順の次の効果を持つ。
     Restart(IdleEffect),
     RootClosed(IdleEffect),
-    /// workerは次の手順でループを出る。判定が止まりを記録したか、止まりを読んだ。
+    /// 判定は止まり (`Stop`か、記録した`Deadlock`) で終わった。眠った形は`Slot::end`が終え、空きの残りの手順が`Work`まで
+    /// 進み、ループは次の手順で止まりを読んで出る。カーネルが答えた空きの手順の次の効果を持つ。
+    Stop(IdleEffect),
+    /// 判定は誤りを記録し、続けるための事実を持たない。workerはその位置で止まり、ループは次の手順で出る。その位置は
+    /// `Work`でないので`leave`は断られ、最初に記録した止まりが勝つ (docs/spec/scheduler.mdの「眠りと起こし」)。
     Leave,
 }
 
@@ -73,7 +77,8 @@ pub(crate) unsafe fn idle<M: Mode, P: Policy>(
     let mut target = None;
     let mut taken = None;
     let mut closed = false;
-    // カーネルが誤用として断った効果は内部の誤りで、ループに戻る。ループは記録した止まりを次の手順で読む
+    // カーネルが誤用として断った効果は内部の誤りで、workerはその位置で止まってループに戻る。ループは記録した止まりを
+    // 次の手順で読む
     macro_rules! kernel {
         ($done:expr) => {
             match $done {
@@ -129,9 +134,10 @@ pub(crate) unsafe fn idle<M: Mode, P: Policy>(
                         k,
                         Cause::Fault(RunFault::Internal("the loop is idle without a root scope")),
                     );
-                    // カーネルの`Delist`と`DecSleepers`はわざと飛ばす。ここで止まりを記録したか読んだので、
-                    // ループは次の手順で出て、`Run::leave`が眠った形を終える。出す側は、抜けたworker 0をまだ眠りの
-                    // 集合から取り出し、その起こしを使うことがある。ENDが続いてすべてのworkerを起こすので、害はない
+                    // 続けるための事実がないので、workerはこの位置で止まり、カーネルの残りの効果は行わない。ループは
+                    // 次の手順で出て、その`leave`は断られ、最初に記録した止まりが勝つ。出す側は止まったworker 0をまだ
+                    // 眠りの集合から取り出し、その起こしを使うことがある。どの`leave`もすべてのworkerを起こすので、害は
+                    // ない (docs/spec/scheduler.mdの「眠りと起こし」)
                     break Verdict::Again;
                 };
                 // SAFETY: この関数の`# Safety`による。
@@ -147,7 +153,12 @@ pub(crate) unsafe fn idle<M: Mode, P: Policy>(
                         other = true;
                         next
                     }
-                    // 根のスコープのない所と同じく、カーネルの`Delist`と`DecSleepers`はわざと飛ばす
+                    // 止まりの後もworker 0は空きの手順を終え、ループは`Work`から出る (docs/spec/scheduler.mdの「判定」)
+                    Ended::Stop(next) => {
+                        other = true;
+                        next
+                    }
+                    // 根のスコープのない所と同じく、workerはその位置で止まる
                     Ended::Leave => break Verdict::Again,
                 }
             }
@@ -179,7 +190,7 @@ pub(crate) unsafe fn idle<M: Mode, P: Policy>(
                         "the idle kernel asked for a publish outside one",
                     )),
                 );
-                // 根のスコープのない所と同じく、カーネルの`Delist`と`DecSleepers`はわざと飛ばす
+                // 根のスコープのない所と同じく、workerはこの位置で止まる
                 break Verdict::Again;
             }
         };
@@ -599,13 +610,14 @@ fn perform<P: Policy>(
         }
         Effect::Own => kernel(run, k, run.own()),
         Effect::Wait => kernel(run, k, run.rest()),
-        Effect::Restart => Err(Ended::Restart(kernel(run, k, run.restart())?)),
-        Effect::RootClosed => Err(Ended::RootClosed(kernel(run, k, run.restart())?)),
+        Effect::Restart => Err(Ended::Restart(kernel(run, k, run.end())?)),
+        Effect::RootClosed => Err(Ended::RootClosed(kernel(run, k, run.end())?)),
+        // 誤りを先に記録するので、ループは空きの手順の後でそれを読んで出る
         Effect::Deadlock => {
             run.record(k, Cause::Fault(RunFault::Deadlock));
-            Err(Ended::Leave)
+            Err(Ended::Stop(kernel(run, k, run.end())?))
         }
-        Effect::Stop => Err(Ended::Leave),
+        Effect::Stop => Err(Ended::Stop(kernel(run, k, run.end())?)),
         // `judge`がdriverの待ちとして行う
         Effect::WaitUntil | Effect::Advance => {
             run.record(
@@ -716,14 +728,14 @@ mod tests {
         assert_eq!(run.registry(read).unwrap(), Effect::Own);
         run.wake(0);
         assert_eq!(run.own().unwrap(), Effect::Restart);
-        to_work(&run, 0, run.restart().unwrap());
+        to_work(&run, 0, run.end().unwrap());
         assert_eq!(count_in_turn(&run), Effect::Lists);
         assert_eq!(run.rise(1, true).unwrap(), Some(IdleEffect::Work));
         let (_, effect) = run.push(1, job, false).unwrap();
         to_work(&run, 1, effect);
         assert!(!matches!(run.park(1).unwrap(), Parked::Awake { .. }));
         assert!(lists());
-        to_work(&run, 0, run.restart().unwrap());
+        to_work(&run, 0, run.end().unwrap());
         assert!(matches!(run.scan_visit(0, 1), Ok(Some(_))));
         assert_eq!(count_in_turn(&run), Effect::Lists);
         assert!(!lists());

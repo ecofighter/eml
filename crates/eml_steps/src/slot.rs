@@ -825,9 +825,10 @@ impl<N, J> Slot<N, J> {
         true
     }
 
-    /// 判定がループに戻る (`Restart`と`RootClosed`)。worker 0がまだ眠った形なら形を終えて`running`に数え、`woken`を
-    /// 下ろす。答えはworker 0の空きの手順の次の効果で、`None`は誤用である。
-    pub fn restart(&mut self) -> Option<idle::Effect>
+    /// 判定を終える効果 (`Restart`、`RootClosed`、`Stop`、`Deadlock`) のどれでも行う。worker 0がまだ眠った形なら形を終えて
+    /// `running`に数え、`woken`を下ろす。答えはworker 0の空きの手順の次の効果 (`Delist`) で、`None`は誤用である。
+    /// 止まりで終えた判定もこの後の空きの手順を行い、worker 0は`Work`からループを出る (docs/spec/scheduler.mdの「判定」)。
+    pub fn end(&mut self) -> Option<idle::Effect>
         requires
             old(self).wf(),
         ensures
@@ -840,6 +841,8 @@ impl<N, J> Slot<N, J> {
         match x {
             Some((_, verdict::Effect::Restart, Mark::None)) => {},
             Some((_, verdict::Effect::RootClosed, Mark::None)) => {},
+            Some((_, verdict::Effect::Stop, Mark::None)) => {},
+            Some((_, verdict::Effect::Deadlock, Mark::None)) => {},
             Some(_) => {
                 self.board.place(0, v, Tracked(po));
                 return None;
@@ -877,7 +880,8 @@ impl<N, J> Slot<N, J> {
         }
     }
 
-    /// worker `k`がループを出る前に、worker 0の欄でworker 0を起こす。`None`は誤用である。
+    /// worker `k`がループを出る前に、worker 0の欄でworker 0を起こす。`k`は項と項の間 (`Work`) にいなければならず、
+    /// `None`は誤用である。
     pub fn bye(&mut self, k: usize) -> Option<Ring>
         requires
             old(self).wf(),
@@ -892,19 +896,20 @@ impl<N, J> Slot<N, J> {
             At::Out => {
                 return None;
             },
-            At::Leaving | At::Left => {
+            At::Work => {},
+            _ => {
                 self.board.place(k, v, Tracked(po));
                 return None;
             },
-            _ => {},
         }
         let ring = self.rouse();
         self.board.place(k, At::Leaving, Tracked(po));
         Some(ring)
     }
 
-    /// ループを出たworkerを、自分の欄で`running`から抜く。眠った形なら、もう数えられていないので形を終えるだけである。
-    /// worker 0のほかのworkerは先に`bye`をしている。worker 0は`advancing`も下ろす。偽は誤用である。
+    /// ループを出たworkerを、自分の欄で`running`から抜く。worker 0のほかのworkerは`bye`の後 (`Leaving`) から、worker 0
+    /// は項と項の間 (`Work`) から出る。どちらでもworkerは眠った形になく、worker 0は時計を持たないので、眠った形の印も
+    /// `advancing`も変えない。偽は誤用である。
     pub fn leave(&mut self) -> bool
         requires
             old(self).wf(),
@@ -913,28 +918,19 @@ impl<N, J> Slot<N, J> {
     {
         let k = self.k;
         let (v, Tracked(po)) = self.board.pick(k);
-        match v {
+        let accepted = match v {
             At::Out => {
                 return false;
             },
-            At::Leaving => {},
-            At::Left => {
-                self.board.place(k, v, Tracked(po));
-                return false;
-            },
-            other => {
-                if k != 0 {
-                    self.board.place(k, other, Tracked(po));
-                    return false;
-                }
-            },
+            At::Leaving => k != 0,
+            At::Work => k == 0,
+            _ => false,
+        };
+        if !accepted {
+            self.board.place(k, v, Tracked(po));
+            return false;
         }
-        self.advancing = false;
-        if self.sleeping {
-            self.sleeping = false;
-        } else {
-            self.board.running_sub();
-        }
+        self.board.running_sub();
         self.board.place(k, At::Left, Tracked(po));
         true
     }

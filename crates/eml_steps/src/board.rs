@@ -39,8 +39,9 @@ pub enum At {
     Idle { at: idle::At, e: idle::Effect, sub: Sub },
     /// worker 0の`Sleep`の中の判定: 次に行う効果`e`と、それが導く位置`at`、driverの待ちが行き詰まったか (`stalled`)。
     Verdict { at: verdict::At, stalled: bool, e: verdict::Effect, sub: Mark },
-    /// worker 0のほかのworkerがworker 0を起こし (`Slot::bye`)、まだ`running`から抜けていない。
+    /// worker 0のほかのworkerが`Work`からworker 0を起こし (`Slot::bye`)、まだ`running`から抜けていない。
     Leaving,
+    /// ループを出て`running`から抜けた。どのworkerも`Work`から出るので、眠りの集合にも`waiting`にも何も残さない。
     Left,
 }
 

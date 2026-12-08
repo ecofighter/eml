@@ -177,7 +177,7 @@ fn the_last_peer_owes_the_wake() {
     );
     assert_eq!(r.at(0).own_facts(false, false, false), Some(V::Restart));
     assert_eq!(r.at(0).wake_zero(2), Some((Ring::Sleeper, I::Sleep)));
-    assert_eq!(r.at(0).restart(), Some(I::Delist));
+    assert_eq!(r.at(0).end(), Some(I::Delist));
     // 誤用は前提で除かず、値で答える
     assert_eq!(r.at(1).park(false), Parked::Misuse);
     assert_eq!(r.at(0).wake_zero(1), None);
@@ -414,7 +414,7 @@ fn the_main_worker_sleeps_with_a_listed_job_and_rises_through_the_gate() {
     assert_eq!(r.at(0).carry_wake(2), Some((Ring::Quiet, I::Work)));
 }
 
-/// peerは、worker 0を起こしてからだけ`running`から抜ける。worker 0は位置によらず抜ける。
+/// peerは、worker 0を起こしてからだけ`running`から抜ける。worker 0は判定を終え、`Work`から抜ける。
 #[test]
 fn a_peer_leaves_after_it_woke_worker_zero() {
     let r = run(2, 0, true);
@@ -426,8 +426,114 @@ fn a_peer_leaves_after_it_woke_worker_zero() {
     assert!(r.at(1).leave());
     assert!(!r.at(1).leave());
     assert_eq!(r.board.count(), Some(V::Wait));
+    assert!(!r.at(0).leave());
+    assert_eq!(r.at(0).rest(), Rest::Woke(V::Restart));
+    assert_eq!(r.at(0).end(), Some(I::Delist));
+    assert_eq!(r.go_with(0, I::Delist, true), I::Work);
     assert!(r.at(0).leave());
     assert!(!r.at(0).leave());
+}
+
+/// `bye`はpeerが`Work`にいるときだけである。空きの手順の中や眠った形のpeerの`bye`は誤用で、位置を変えない。
+#[test]
+fn bye_is_only_from_work() {
+    let r = run(2, 0, true);
+    assert_eq!(r.board.raise_sleepers(1), Some(I::Enlist));
+    assert_eq!(r.at(0).bye(1), None);
+    assert_eq!(r.set().enlist(1), Some(I::Scan));
+    assert_eq!(r.scan(1), I::Park);
+    assert_eq!(r.at(1).park(false), Parked::Slept { next: I::Sleep });
+    assert_eq!(r.at(0).bye(1), None);
+    assert_eq!(r.at(1).wake(), Ring::Sleeper);
+    assert_eq!(
+        r.at(1).sleep_exit(false),
+        Exit::Woke {
+            other: false,
+            next: I::Gate
+        }
+    );
+    assert_eq!(r.at(0).bye(1), None);
+    assert_eq!(r.go(1, I::Gate), I::Park);
+    assert_eq!(
+        r.at(1).park(true),
+        Parked::Awake {
+            other: true,
+            next: I::Delist
+        }
+    );
+    assert_eq!(r.go_with(1, I::Delist, true), I::Work);
+    assert_eq!(r.at(0).bye(1), Some(Ring::Quiet));
+    assert!(r.at(1).leave());
+}
+
+/// worker 0は空きの手順の中からも判定の中からも抜けない。判定を終えて`Work`に戻ってから抜ける。
+#[test]
+fn worker_zero_leaves_only_from_work() {
+    let r = run(2, 0, true);
+    assert_eq!(r.board.raise_sleepers(0), Some(I::Enlist));
+    assert!(!r.at(0).leave());
+    assert_eq!(r.idle(1), Parked::Slept { next: I::Sleep });
+    assert_eq!(r.go(0, I::Enlist), I::Park);
+    assert!(!r.at(0).leave());
+    assert_eq!(r.at(0).park(false), Parked::Zero { next: I::Sleep });
+    assert!(!r.at(0).leave());
+    assert_eq!(r.board.count(), Some(V::Lists));
+    assert!(!r.at(0).leave());
+    assert_eq!(r.board.lists(), Some(V::Registry));
+    assert_eq!(r.board.registry(registered(false)), Some(V::Own));
+    assert!(!r.at(0).leave());
+    assert_eq!(r.own(false, false, true), Some(V::Stop));
+    assert!(!r.at(0).leave());
+    assert_eq!(r.at(0).end(), Some(I::Delist));
+    assert!(!r.at(0).leave());
+    assert_eq!(r.go_with(0, I::Delist, true), I::Work);
+    assert!(r.at(0).leave());
+}
+
+/// `end`は判定を終える4つの効果のどれでも行い、worker 0の眠った形を終えて`Delist`を答える。
+#[test]
+fn end_performs_every_ending_effect() {
+    for want in [V::Restart, V::RootClosed, V::Stop, V::Deadlock] {
+        let r = run(2, 0, true);
+        assert_eq!(r.idle(1), Parked::Slept { next: I::Sleep });
+        assert_eq!(r.idle(0), Parked::Zero { next: I::Sleep });
+        assert_eq!(r.board.count(), Some(V::Lists));
+        assert_eq!(r.board.lists(), Some(V::Registry));
+        let read = Registered {
+            root: if want == V::RootClosed {
+                RootFact::Closed
+            } else {
+                RootFact::None
+            },
+            ..registered(false)
+        };
+        assert_eq!(r.board.registry(read), Some(V::Own));
+        // `Restart`は判定の間の起こしが眠った形を終えた形で、ほかの3つではworker 0はまだ眠った形にある
+        if want == V::Restart {
+            assert_eq!(r.at(0).wake(), Ring::Sleeper);
+        }
+        assert_eq!(r.own(false, false, want == V::Stop), Some(want));
+        assert_eq!(r.at(0).sleeps(), want != V::Restart, "{want:?}");
+        assert_eq!(r.at(0).end(), Some(I::Delist), "{want:?}");
+        assert!(!r.at(0).sleeps(), "{want:?}");
+        assert_eq!(r.at(0).end(), None, "{want:?}");
+        // worker 0は`running`に1度だけ数え直されたので、次の`Park`が`running`を0にする
+        assert_eq!(r.go_with(0, I::Delist, true), I::Work, "{want:?}");
+        assert_eq!(r.idle(0), Parked::Zero { next: I::Sleep }, "{want:?}");
+    }
+}
+
+/// peerは`bye`なしに`running`から抜けない。`Work`のpeerの`leave`も誤用である。
+#[test]
+fn a_peer_leave_without_bye_is_misuse() {
+    let r = run(3, 0, true);
+    assert!(!r.at(1).leave());
+    assert!(!r.at(2).leave());
+    assert_eq!(r.board.raise_sleepers(2), Some(I::Enlist));
+    assert!(!r.at(2).leave());
+    assert_eq!(r.at(0).bye(1), Some(Ring::Quiet));
+    assert!(!r.at(2).leave());
+    assert!(r.at(1).leave());
 }
 
 /// joinの待ちは、受け箱の指した知らせだけを取る。
@@ -471,12 +577,12 @@ fn an_effect_other_than_the_pending_one_is_misuse() {
     assert_eq!(r.board.count(), None);
     assert_eq!(r.board.registry(registered(false)), None);
     assert_eq!(r.board.after_wait(false), None);
-    assert_eq!(r.at(0).restart(), None);
+    assert_eq!(r.at(0).end(), None);
     assert_eq!(r.at(0).rest(), Rest::Misuse);
     assert_eq!(r.at(1).park(false), Parked::Slept { next: I::Sleep });
     assert_eq!(r.idle(0), Parked::Zero { next: I::Sleep });
     assert_eq!(r.board.lists(), None);
-    assert_eq!(r.at(0).restart(), None);
+    assert_eq!(r.at(0).end(), None);
     assert_eq!(r.board.count(), Some(V::Lists));
     assert_eq!(r.board.count(), None);
     assert_eq!(r.board.lists(), Some(V::Registry));

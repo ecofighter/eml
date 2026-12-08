@@ -670,33 +670,39 @@ impl Run {
         }
     }
 
-    /// 判定がループに戻る区間。worker 0がまだ眠った形なら形を終えて`running`に数え、`woken`を下ろす。worker 0の空きの
-    /// 手順の次の効果を返す。
-    pub(crate) fn restart(&self) -> Result<IdleEffect, RunFault> {
-        let restarted = self.state(0).restart();
-        restarted.ok_or(RunFault::Internal("the verdict restarts outside a verdict"))
+    /// 判定を終える区間。終える効果 (`Restart`、`RootClosed`、`Stop`、`Deadlock`) のどれでも、worker 0がまだ眠った形なら
+    /// 形を終えて`running`に数え、`woken`を下ろす。worker 0の空きの手順の次の効果を返す (docs/spec/scheduler.mdの「判定」)。
+    pub(crate) fn end(&self) -> Result<IdleEffect, RunFault> {
+        let ended = self.state(0).end();
+        ended.ok_or(RunFault::Internal("the verdict ends outside a verdict"))
     }
 
-    /// ループを出たworker `k`を`running`から抜く。worker 0のほかのworkerは、先にworker 0を起こし (カーネルの`bye`)、
-    /// 次にほかのすべてのworkerを起こす。worker 0はすべてのworkerを起こす。止めるビットを立てた後に呼ぶので、眠った形の
-    /// workerはどれも起きて止まりを読む。
+    /// ループを出たworker `k`を`running`から抜く。worker 0のほかのworkerは、先にworker 0を起こす (カーネルの`bye`)。
+    /// カーネルが`bye`か`leave`を断っても、すべてのworkerを起こす。止めるビットを立てた後に呼ぶので、眠った形の
+    /// workerはどれも起きて止まりを読む。断りは内部の誤りとして返す (docs/spec/scheduler.mdの「眠りと起こし」)。
     pub(crate) fn leave(&self, k: u32) -> Result<(), RunFault> {
-        if k == 0 {
-            self.wake_all();
+        let said = if k == 0 {
+            true
         } else {
             let ring = self.state(0).bye(k as usize);
-            let ring = ring.ok_or(RunFault::Internal("a worker leaves twice"))?;
-            self.ring_after(0, ring);
-            for t in 1..self.workers() {
-                self.wake(t);
+            match ring {
+                Some(ring) => {
+                    self.ring_after(0, ring);
+                    true
+                }
+                None => false,
             }
+        };
+        self.wake_all();
+        if !said {
+            return Err(RunFault::Internal(
+                "a worker says goodbye from inside a step",
+            ));
         }
         if self.state(k as usize).leave() {
             Ok(())
         } else {
-            Err(RunFault::Internal(
-                "a worker leaves without waking worker 0",
-            ))
+            Err(RunFault::Internal("a worker leaves from inside a step"))
         }
     }
 
