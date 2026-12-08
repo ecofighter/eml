@@ -479,11 +479,15 @@ HIR への変換では、名前解決に加えて、名前の重複と未定義�
 
 ## `eml_steps`の内部
 
-`eml_steps`は、スケジューラの判断をVerusで証明した関数として持つ。6つのファイルと1つの型からなる。仕事の開いた一覧 (`open.rs`)、ループの次の手順 (`plan.rs`)、出す側の`Probe`と起こしを含む空きの手順 (`idle.rs`)、worker 0の判定 (`verdict.rs`)、眠っているworkerの集合 (`sleepers.rs`)、上限の表 (`limit.rs`。[ネイティブの実行系](../spec/native.md)の「タスクの上限」の表)、そしてループ、空きの手順、判定の3つの字母の和である`Label` (`Label::ALL`) である。`eml_sched`と`eml_runtime`がこれに依存する。
+`eml_steps`は、スケジューラの判断をVerusで証明した関数として持ち、runのプロトコルの状態を持つ。9つのファイルと1つの型からなる。仕事の開いた一覧 (`open.rs`)、ループの次の手順 (`plan.rs`)、出すことの読みと起こしを含む空きの手順 (`idle.rs`)、worker 0の判定 (`verdict.rs`)、眠っているworkerの集合 (`sleepers.rs`)、上限の表 (`limit.rs`。[ネイティブの実行系](../spec/native.md)の「タスクの上限」の表)、カーネルの状態の3つの型 (lockの外にあるrunの数とworkerの位置の`Board` (`board.rs`)、workerごとの欄の`Slot` (`slot.rs`)、眠りの集合の`Set` (`set.rs`))、そしてループ、空きの手順、判定の3つの字母の和である`Label` (`Label::ALL`) である。`eml_sched`と`eml_runtime`がこれに依存する。
 
 - すべての項目は`verus!`の中にある。crateは`unsafe`も信頼の項目も持たず、`src/trust.rs`が両方を固定する
 - step関数の結果は、どの引数でもそのspecに等しい (`limit::hit`と`hit_spec`、`plan::next`と`next_spec`、`idle::step`と`verdict::step`とそれぞれの`step_spec`)。`Open`と`Sleepers`の各操作の`ensures`は、前と後の列 (`Open`では通し番号の数え手も) をすべて述べる。そのため、後でこれらの仕様の上で証明すれば、それはコードの証明になる
-- `idle::step`と`verdict::step`の各効果は、1回のアトミックな操作、1つのlockの区間か1回の待ちで、シェルはそこで読んだものだけを返す。例外は仮想の時計の判定の`Registry`で、区間の後でworker 0のdriverを作る ([スケジューラ](../spec/scheduler.md)の「判定」)。カーネルを解釈する側は、カーネルが述べられない次の3つの決まりを守る
+- カーネルはプロトコルの状態を持ち、その読み書きをすべて行う。状態の語はどれも`Board`、`Slot`、`Set`の私的な欄である。シェルは`Slot`と`Set`を自分の`Mutex`の中に持って`&mut`でだけ触れ、`Board`は`Arc`で分け合う。シェルが守る規則は[スケジューラ](../spec/scheduler.md)の「眠りと起こし」にある
+- カーネルの各呼び出しは、プロトコルの状態を決まった順で読み書きする。1つの遷移は、状態を運ぶ1つのアトミックな語への高々1回の操作、呼び手が持つ1つのlock (1つの欄か集合) の下の状態、呼び手の位置からなる。位置は`Board`の私的な`pick`で取り、`place`で返す。ほかのworkerの眠りを終える`Slot::wake`と`Slot::send`は、どのスレッドもいつでも呼んでよい
+- `board.rs`、`slot.rs`、`set.rs`の公開のexecの関数は、構築子が立て、どの公開の関数も保つ閉じたwell-formednessのほかに前提を持たない。呼び手は検証されていないからである。誤った位置、誤った欄の番号、まだ眠っていることなどの誤用は、実行時に答えとして返す。数の算術はwrappingの操作を使う
+- それらの公開のexecの関数が持つカーネルの状態の引数は、高々1つで、それは受け手である。ほかの状態には受け手の`Board`を通して届く。別々に持った2つの状態が1つのrunのものであることを示す実行時の同一性がないからである
+- `idle::step`と`verdict::step`の各効果は、1回のアトミックな操作、1つのlockの区間か1回の待ちで、シェルはそこで読んだものだけを返す。例外は仮想の時計の判定の`Registry`で、区間の後でworker 0のdriverを作る ([スケジューラ](../spec/scheduler.md)の「判定」)。次の3つの決まりのうち、`Park`と`WakeZero`の中の順番はカーネル (`Slot::park`と`Slot::wake_zero`) が守り、残りの2つはカーネルを解釈する側が守る ([スケジューラ](../spec/scheduler.md)の「信頼の一覧」のST-1)
   - `Park`の中の順番。worker 0以外のworkerは、`running`を減らす前にrunの`owed`を上げ、減らしても0にならなかったときは同じ区間で下げ直す。`WakeZero`はworker 0の欄の区間でそれを下げる。`Own`は別のlockの下で`running`、次に`owed`を読むので、減らした後に上げると、`running`が0、`owed`が0で、worker 0がまだ起こされていない瞬間が残る。`owed`と`running`、および`Park`と`Own`でのそれぞれの2回のアクセスは`SeqCst`である
   - 自分から戻るdriverの待ち (本物の時計でのほかのworkerの`Sleep`、`WaitUntil`、`Advance`、メインのworkerの`Park`) は、起こす側がまだ終わらせていなければ自分の欄の区間で眠った形を終わらせ、カーネルの次の効果の前に、driverが満期にしたもの (その区画の期限が来たtimer、完了) を準備のできた列に、または持ち主への知らせとして集める。ループは`Look`をパスごとに1回しか出さないので、判定は過ぎた期限のためにループへ戻らず、すぐに戻る`WaitUntil`で待つ
   - `stalled`と答えたdriverの待ちは、眠った形をそのままにする。この答えの後、判定は`WaitUntil`をもう出さない。本物の時計では`Wait`で待ち、`Advance`はtimerがあるときにだけ出す
@@ -510,7 +514,7 @@ HIR への変換では、名前解決に加えて、名前の重複と未定義�
 - `sequence.rs`: runの手順`sequence::run`と、その型`Start`、`Carried` (セッションのrunが次のrunに渡す時計とgeneration)、`Outcome`、`Counts`、`Retiree`
 - `sequence/main_worker.rs`: `Park`を囲むメインのworkerのループと、`Park`が呼ぶ`Pending`
 
-`tests/layers.rs`が、意味のあるimportの辺を固定する。スケジューラに属さないファイル (`cells`、`config`、`error`、`park`、`doorbell`、`driver`) はスケジューラのファイルをimportしない。`counters`もスケジューラのファイルをimportしない。`rank`は`cells`だけをimportする。順位1のlockは登録表だからである。`sequence`と`script`をimportするものはない。runの手順はただ1つの入口で、`Script`はテストのエンジンだからである。`exec`は`drive`をimportしないので、エンジンの約束はループに依らない。スケジューラのファイルのimportの図に輪はない。`eml_steps::plan`を名指すのは`drive.rs`だけ、`eml_steps::idle`と`eml_steps::verdict`を名指すのは`idle.rs`だけ、`eml_steps::sleepers::Sleepers`を名指すのは`run.rs`だけで、`eml_steps::open::Open`の、仕事を積む操作と取る操作を行うのは`idle.rs`だけである (`tests/placement.rs`)。`Point`は`eml_steps::Label`を持つが、`eml_sched`はそれを再公開せず、呼ぶ側は`eml_steps`から名指す。
+`tests/layers.rs`が、意味のあるimportの辺を固定する。スケジューラに属さないファイル (`cells`、`config`、`error`、`park`、`doorbell`、`driver`) はスケジューラのファイルをimportしない。`counters`もスケジューラのファイルをimportしない。`rank`は`cells`だけをimportする。順位1のlockは登録表だからである。`sequence`と`script`をimportするものはない。runの手順はただ1つの入口で、`Script`はテストのエンジンだからである。`exec`は`drive`をimportしないので、エンジンの約束はループに依らない。スケジューラのファイルのimportの図に輪はない。`eml_steps::plan`を名指すのは`drive.rs`だけ、`eml_steps::idle`と`eml_steps::verdict`を名指すのは`idle.rs`だけ、カーネルの状態 (`eml_steps::board`、`eml_steps::slot`、`eml_steps::set`) を名指すのは`run.rs`だけで、ほかのファイルは`Run`の関数を通してそれに触れる (`tests/placement.rs`)。`tests/placement.rs`は、カーネルの状態の公開の関数がどれも`eml_sched`のテストでないコードから呼ばれることも固定する。`Point`は`eml_steps::Label`を持つが、`eml_sched`はそれを再公開せず、呼ぶ側は`eml_steps`から名指す。
 
 ## `eml_gui`の内部
 
