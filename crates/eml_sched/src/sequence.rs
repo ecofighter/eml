@@ -892,8 +892,9 @@ impl<'s> Shell<'s> {
         });
         self.control.end_run();
         let woke = catch(|| {
-            self.run.wake_all();
-            self.run.leave(k);
+            if let Err(fault) = self.run.leave(k) {
+                self.run.record(k, Cause::Fault(fault));
+            }
         });
         recorded.and(reported).and(noted).and(woke)
     }
@@ -908,8 +909,9 @@ impl<'s> Shell<'s> {
         });
         self.control.end_run();
         let woke = catch(|| {
-            self.run.wake_all();
-            self.run.leave(k);
+            if let Err(fault) = self.run.leave(k) {
+                self.run.record(k, Cause::Fault(fault));
+            }
             self.depart();
         });
         recorded.and(woke)

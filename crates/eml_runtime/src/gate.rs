@@ -33,7 +33,8 @@ impl Gate<'_> {
         self.0.release_gate(gate)
     }
 
-    /// 前の値を返す。呼ぶ側は、立っていた印を下ろしたときだけworker 0を起こし、デッドロックを判定し直させる。
+    /// 前の値を返す。立っていた印を下ろすときは、同じカーネルの呼び出しの中でworker 0を起こし、デッドロックを判定し直させる
+    /// (docs/spec/scheduler.mdの「ゲート」)。
     pub(crate) fn swap_holds(&mut self, on: bool) -> bool {
         self.0.swap_holds(on)
     }
@@ -44,9 +45,5 @@ impl Gate<'_> {
     )]
     pub(crate) fn holds(&self) -> bool {
         self.0.holds()
-    }
-
-    pub(crate) fn wake(&mut self, worker: u32) {
-        self.0.wake(worker);
     }
 }

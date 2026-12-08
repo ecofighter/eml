@@ -63,7 +63,6 @@ mod stands {
                         let raised = gate.swap_holds(true);
                         let during = gate.holds();
                         let lowered = gate.swap_holds(false);
-                        gate.wake(0);
                         let c = gate.open_gate();
                         gate.release_gate(c).unwrap();
                         seen.lock()

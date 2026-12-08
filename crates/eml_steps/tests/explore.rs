@@ -77,6 +77,9 @@ enum Ctl {
     Item,
     /// 次に行う空きの効果と、その後のカーネルの状態。
     Kernel(idle::Pc, idle::Effect),
+    /// 出す側は`Push`で仕事を積み、まだ`sleepers`と`searching`を読んでいない。シェルは2つを1つの呼び出しで行うが、
+    /// モデルはその間のインターリーブも探す。
+    Pushed(idle::Pc),
     /// 空きのカーネルの走査。ほかの欄の`start`番目から、1回の遷移で1つの欄を訪れる。
     Scan {
         pc: idle::Pc,
@@ -469,20 +472,18 @@ impl State {
             .all(|w| w.sleeping || w.ctl == Ctl::Gone)
     }
 
-    /// 決めたがまだ行っていない起こし。worker 0への中継の起こしは、そのmailがまだ取られていない間だけ数える。worker 0が
-    /// ループでmailを取った後は、その起こしは何も運ばない。
+    /// 決めたがまだ行っていない起こし。積んだがまだ読んでいない出す側も数える。worker 0への中継の起こしは、そのmailが
+    /// まだ取られていない間だけ数える。worker 0がループでmailを取った後は、その起こしは何も運ばない。
     fn in_flight(&self) -> bool {
         (self.relay && self.mail)
             || self.w.iter().any(|w| {
                 matches!(
                     w.ctl,
-                    Ctl::Kernel(
-                        _,
-                        idle::Effect::Probe
-                            | idle::Effect::PassOn
-                            | idle::Effect::Wake
-                            | idle::Effect::WakeZero
-                    )
+                    Ctl::Pushed(_)
+                        | Ctl::Kernel(
+                            _,
+                            idle::Effect::PassOn | idle::Effect::Wake | idle::Effect::WakeZero
+                        )
                 )
             })
     }
@@ -700,6 +701,12 @@ impl Explorer<'_> {
             Ctl::Loop => self.loop_step(s, k, main),
             Ctl::Item => self.item(s, k, main),
             Ctl::Kernel(pc, effect) => self.idle_effect(s, k, pc, effect)?,
+            Ctl::Pushed(pc) => {
+                let mut t = s.clone();
+                let probe = t.sleepers > 0 && t.searching == 0;
+                self.kernel(&mut t, k, pc, idle::Seen { probe, ..nothing() });
+                self.push(t);
+            }
             Ctl::Scan { pc, start, done } => {
                 let mut t = s.clone();
                 let others = s.others(k);
@@ -943,6 +950,7 @@ impl Explorer<'_> {
                 let pc = idle::Pc {
                     at: idle::At::Idle,
                     worker_0: k == 0,
+                    virtual_clock: self.b.virtual_clock,
                 };
                 self.kernel(&mut t, k, pc, nothing());
             }
@@ -951,6 +959,7 @@ impl Explorer<'_> {
                 let pc = idle::Pc {
                     at: idle::At::MainPark,
                     worker_0: false,
+                    virtual_clock: self.b.virtual_clock,
                 };
                 self.kernel(&mut t, k, pc, nothing());
             }
@@ -975,6 +984,7 @@ impl Explorer<'_> {
                 let pc = idle::Pc {
                     at: idle::At::Publish,
                     worker_0: k == 0,
+                    virtual_clock: b.virtual_clock,
                 };
                 self.kernel(&mut t, k, pc, nothing());
                 self.push(t);
@@ -1075,8 +1085,10 @@ impl Explorer<'_> {
                         t.w[k].own = true;
                     }
                 }
+                t.w[k].ctl = Ctl::Pushed(pc);
+                self.push(t);
+                return Ok(());
             }
-            idle::Effect::Probe => seen.probe = t.sleepers > 0 && t.searching == 0,
             idle::Effect::PassOn => {
                 t.w[k].target = t.set.pop();
                 seen.popped = t.w[k].target.is_some();
@@ -1144,6 +1156,8 @@ impl Explorer<'_> {
                 self.push(t);
                 return Ok(());
             }
+            // モデルは時計の値を持たないので、門はすぐに通る
+            idle::Effect::Gate => {}
             idle::Effect::Work => {
                 t.w[k].ctl = if let Some(j) = t.w[k].taken.take() {
                     self.start_item(&mut t, k, Body::Job(j));
@@ -1691,7 +1705,7 @@ fn both_clocks(b: Bound) -> [usize; 2] {
 
 #[test]
 fn two_workers_two_publishes() {
-    assert_eq!(both_clocks(bound(2, false, 2, NONE)), [44_235, 45_770]);
+    assert_eq!(both_clocks(bound(2, false, 2, NONE)), [45_219, 45_770]);
 }
 
 fn breadth(b: Bound) -> usize {
@@ -1702,7 +1716,7 @@ fn breadth(b: Bound) -> usize {
 
 #[test]
 fn two_workers_with_every_source_virtual() {
-    assert_eq!(breadth(bound(2, false, 0, EVERY)), 110_279);
+    assert_eq!(breadth(bound(2, false, 0, EVERY)), 114_248);
 }
 
 #[test]
@@ -1716,7 +1730,7 @@ fn two_workers_with_every_source_real() {
 
 #[test]
 fn the_main_worker_parks_and_returns() {
-    assert_eq!(both_clocks(bound(2, true, 0, NONE)), [13_009, 13_537]);
+    assert_eq!(both_clocks(bound(2, true, 0, NONE)), [13_854, 13_537]);
 }
 
 #[test]
@@ -1725,7 +1739,7 @@ fn a_stopped_worker_with_a_listed_job() {
         stop: true,
         ..bound(2, false, 2, NONE)
     };
-    assert_eq!(both_clocks(b), [45_315, 46_854]);
+    assert_eq!(both_clocks(b), [46_331, 46_854]);
 }
 
 #[test]
@@ -1756,25 +1770,30 @@ fn the_labels_are_the_kernel_alphabet() {
     let missing: Vec<&Label> = Label::ALL.iter().filter(|l| !labels.contains(l)).collect();
     assert_eq!(missing, Vec::<&Label>::new());
     assert_eq!(labels.len(), Label::ALL.len());
-    assert_eq!(counts, [5_364, 5_602, 928, 6_345]);
+    assert_eq!(counts, [5_494, 5_602, 932, 6_539]);
 }
 
-/// 出す側の`Probe`を忘れるカーネルのシェル。publishしても起こしを渡さない。
+/// `Push`の読みにいつも`probe = false`と答えるシェル。publishしても起こしを渡さない。
 fn without_probe(pc: idle::Pc, seen: idle::Seen) -> (idle::Pc, idle::Effect) {
-    let (next, effect) = idle::step(pc, seen);
-    if effect == idle::Effect::Probe {
-        idle::step(next, nothing())
+    if pc.at == idle::At::Pushed {
+        idle::step(
+            pc,
+            idle::Seen {
+                probe: false,
+                ..seen
+            },
+        )
     } else {
-        (next, effect)
+        idle::step(pc, seen)
     }
 }
 
 #[test]
 fn a_dropped_probe_is_found() {
-    // ほかの出す側はどれも眠る前に自分の仕事を取り戻すので、`Probe`に頼るのはメインのworkerのpublishだけである。
+    // ほかの出す側はどれも眠る前に自分の仕事を取り戻すので、`Push`の読みに頼るのはメインのworkerのpublishだけである。
     let b = bound(1, true, 1, NONE);
     let shipped = explore(b, idle::step, verdict::step, Order::Breadth).unwrap();
-    assert_eq!(shipped.states, 6_153);
+    assert_eq!(shipped.states, 6_341);
     let found = explore(b, without_probe, verdict::step, Order::Breadth).unwrap_err();
     assert!(found.contains("(1)"), "{found}");
 }
@@ -1857,7 +1876,7 @@ fn a_wake_passed_on_without_one_taken_is_found() {
 fn the_main_worker_holds() {
     assert_eq!(
         both_clocks(bound(1, true, 0, HOLDS | ROOT | TIMER)),
-        [19_384, 11_463]
+        [20_407, 11_463]
     );
 }
 
@@ -1972,7 +1991,7 @@ fn inbox_finds_nothing() -> Vec<Bound> {
 fn exhaustive_the_end_stays_reachable() {
     assert_eq!(
         both_clocks(bound(2, false, 1, EVERY)),
-        [3_180_557, 3_332_662]
+        [3_319_763, 3_332_662]
     );
 }
 
@@ -1996,7 +2015,7 @@ fn the_relay_wakes_every_worker() -> Vec<Bound> {
 fn exhaustive_the_relay_wakes_every_worker_virtual() {
     assert_eq!(
         exhaustive(&the_relay_wakes_every_worker(), true, None),
-        [1_858_433, 1_838_202]
+        [1_959_945, 2_124_120]
     );
 }
 
@@ -2015,7 +2034,7 @@ fn exhaustive_the_relay_wakes_every_worker_real() {
 fn long_the_main_worker_keeps_progress() {
     assert_eq!(
         both_clocks(worker_0_relay(bound(2, true, 0, EVERY))),
-        [7_131_850, 4_508_640]
+        [7_546_288, 4_508_640]
     );
 }
 
@@ -2025,7 +2044,7 @@ fn long_the_main_worker_keeps_progress() {
 fn long_three_workers_three_publishes_look() {
     let counts = [true, false]
         .map(|virtual_clock| exhaustive(&three_by_three_looking(), virtual_clock, None));
-    assert_eq!(counts, [[143_593_375], [147_748_615]]);
+    assert_eq!(counts, [[149_812_917], [147_748_615]]);
 }
 
 #[test]
@@ -2033,7 +2052,7 @@ fn long_three_workers_three_publishes_look() {
 fn exhaustive_an_inbox_finds_nothing_virtual() {
     assert_eq!(
         exhaustive(&inbox_finds_nothing(), true, None),
-        [9_787_877, 9_899_409, 12_046_300, 7_131_850]
+        [10_224_632, 10_343_824, 12_337_787, 7_546_288]
     );
 }
 
@@ -2049,7 +2068,7 @@ fn exhaustive_an_inbox_finds_nothing_real() {
 #[test]
 #[ignore = "exhaustive"]
 fn exhaustive_three_workers_three_publishes_virtual() {
-    assert_eq!(exhaustive(&three_by_three(), true, None), [55_576_839]);
+    assert_eq!(exhaustive(&three_by_three(), true, None), [58_475_714]);
 }
 
 #[test]
@@ -2063,7 +2082,7 @@ fn exhaustive_three_workers_three_publishes_real() {
 fn exhaustive_a_worker_stops_with_a_listed_job_virtual() {
     assert_eq!(
         exhaustive(&three_by_three_stopping(), true, None),
-        [56_706_905]
+        [59_679_468]
     );
 }
 
@@ -2082,8 +2101,8 @@ fn exhaustive_the_main_worker_publishes_virtual_join_first() {
     assert_eq!(
         exhaustive(&main_publishes(), true, Some(Kind::Join)),
         [
-            3_655_577, 4_280_423, 4_226_772, 4_959_131, 3_865_698, 4_506_257, 4_422_283, 5_171_048,
-            12_219_062
+            3_808_838, 4_445_715, 4_391_107, 5_141_341, 4_031_797, 4_686_037, 4_598_171, 5_366_628,
+            13_008_702
         ]
     );
 }
@@ -2094,8 +2113,8 @@ fn exhaustive_the_main_worker_publishes_virtual_cell_first() {
     assert_eq!(
         exhaustive(&main_publishes(), true, Some(Kind::Cell)),
         [
-            3_822_954, 4_470_088, 4_468_163, 5_167_837, 4_081_223, 4_740_536, 4_707_757, 5_419_262,
-            15_491_420
+            3_981_855, 4_645_180, 4_643_954, 5_360_813, 4_259_237, 4_936_442, 4_901_024, 5_631_400,
+            16_521_271
         ]
     );
 }
@@ -2129,7 +2148,7 @@ fn exhaustive_the_main_worker_publishes_real_cell_first() {
 fn exhaustive_two_workers_every_source_virtual() {
     assert_eq!(
         exhaustive(&two_workers_every_source(), true, None),
-        [48_955_832, 6_309_952]
+        [50_135_455, 6_500_532]
     );
 }
 
@@ -2147,7 +2166,7 @@ fn exhaustive_two_workers_every_source_real() {
 fn exhaustive_three_workers_every_source_virtual_join_first() {
     assert_eq!(
         exhaustive(&three_workers_every_source(), true, Some(Kind::Join)),
-        [21_281_178]
+        [22_547_586]
     );
 }
 
@@ -2156,7 +2175,7 @@ fn exhaustive_three_workers_every_source_virtual_join_first() {
 fn exhaustive_three_workers_every_source_virtual_cell_first() {
     assert_eq!(
         exhaustive(&three_workers_every_source(), true, Some(Kind::Cell)),
-        [39_115_178]
+        [40_862_978]
     );
 }
 
@@ -2183,7 +2202,7 @@ fn exhaustive_three_workers_every_source_real_cell_first() {
 fn exhaustive_the_main_worker_with_every_source_virtual() {
     assert_eq!(
         exhaustive(&main_with_every_source(), true, None),
-        [4_217_462, 18_011_541, 5_892_993, 6_965_256, 9_580_848]
+        [4_510_016, 19_104_387, 6_292_813, 7_459_124, 10_228_926]
     );
 }
 

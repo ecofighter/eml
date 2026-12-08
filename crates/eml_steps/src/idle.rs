@@ -8,10 +8,9 @@ verus! {
 /// シェルの1回のアトミックな操作か、1つのlockの区間。
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Effect {
-    /// 出す側の自分の欄の区間: 仕事を積み、`listed`を上げる。
+    /// 出す側の自分の欄の区間: 仕事を積んで`listed`を上げ、同じ呼び出しの中で`sleepers > 0 && searching == 0`を1回の
+    /// 読みで読む。
     Push,
-    /// 出す側が`sleepers > 0 && searching == 0`を読む。
-    Probe,
     /// 眠りの集合の区間: 載ったworkerを1つ取り出す。
     PassOn,
     /// 取り出したworkerの欄の区間: `woken`を立て、眠った形なら形を終えて`running`に数える。鳴らすのは区間の後である。
@@ -33,6 +32,9 @@ pub enum Effect {
     WakeZero,
     /// 眠った形が終わるまで待つ。worker 0ではこれが判定である。
     Sleep,
+    /// 時計の門。仮想の時計で、眠りを終えたworker 0のほかのworkerが、ほかの何よりも先に通る。worker 0の欄の区間で
+    /// `advancing`を読み、立っている間はその欄の条件変数で待つ。
+    Gate,
     /// 取った仕事があればそれを持って、ループに戻る。
     Work,
 }
@@ -42,7 +44,6 @@ pub enum Effect {
 pub enum At {
     Publish,
     Pushed,
-    Probed,
     PassedOn,
     Woke,
     Idle,
@@ -54,6 +55,9 @@ pub enum At {
     Parked,
     WokeZero,
     Slept,
+    /// 仮想の時計で眠りを終え、まだ時計の門を通っていない。`other`は`Sleep`が読んだもので、門の後の`Delist`の決め方に
+    /// 渡る。
+    Risen { other: bool },
     /// `search`: workerはほかの仕事なしに眠りを抜け、また眠る前に探索する。`took`: workerは走査で仕事を取った。
     Delisted { search: bool, took: bool },
     /// `pass`: workerは起こしを渡す。仕事を取ったか、`PassOn`がworkerを眠りの集合から取り出したからである。
@@ -65,17 +69,20 @@ pub enum At {
     MainParked,
     MainWokeZero,
     MainSlept,
+    MainRisen,
     Done,
 }
 
-/// `worker_0`: workerは判定を眠りとして流すので、worker 0を自分で起こすことはない。
+/// `worker_0`: workerは判定を眠りとして流すので、worker 0を自分で起こすことはない。`virtual_clock`: runは仮想の時計で
+/// 動き、worker 0のほかのworkerは眠りの後に時計の門を通る。runの間変わらない。
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub struct Pc {
     pub at: At,
     pub worker_0: bool,
+    pub virtual_clock: bool,
 }
 
-/// シェルが直前の効果で読んだもの: `Probe`で`probe`、`PassOn`で`popped`、`Scan`で`took`、`Park`で`quiet` (workerが眠っ
+/// シェルが直前の効果で読んだもの: `Push`で`probe`、`PassOn`で`popped`、`Scan`で`took`、`Park`で`quiet` (workerが眠っ
 /// た形になった) と`zero` (`running`から抜けて0にした)、`Delist`で`present`。
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub struct Seen {
@@ -97,14 +104,13 @@ pub struct Seen {
 }
 
 pub open spec fn to(pc: Pc, at: At, e: Effect) -> (Pc, Effect) {
-    (Pc { at, worker_0: pc.worker_0 }, e)
+    (Pc { at, worker_0: pc.worker_0, virtual_clock: pc.virtual_clock }, e)
 }
 
 pub open spec fn step_spec(pc: Pc, seen: Seen) -> (Pc, Effect) {
     match pc.at {
         At::Publish => to(pc, At::Pushed, Effect::Push),
-        At::Pushed => to(pc, At::Probed, Effect::Probe),
-        At::Probed => if seen.probe {
+        At::Pushed => if seen.probe {
             to(pc, At::PassedOn, Effect::PassOn)
         } else {
             to(pc, At::Done, Effect::Work)
@@ -136,9 +142,18 @@ pub open spec fn step_spec(pc: Pc, seen: Seen) -> (Pc, Effect) {
             to(pc, At::Slept, Effect::Sleep)
         },
         At::WokeZero => to(pc, At::Slept, Effect::Sleep),
-        At::Slept => to(
+        At::Slept => if pc.virtual_clock && !pc.worker_0 {
+            to(pc, At::Risen { other: seen.other }, Effect::Gate)
+        } else {
+            to(
+                pc,
+                At::Delisted { search: !(pc.worker_0 || seen.other), took: false },
+                Effect::Delist,
+            )
+        },
+        At::Risen { other } => to(
             pc,
-            At::Delisted { search: !(pc.worker_0 || seen.other), took: false },
+            At::Delisted { search: !(pc.worker_0 || other || seen.other), took: false },
             Effect::Delist,
         ),
         At::Delisted { search, took } => to(
@@ -169,19 +184,26 @@ pub open spec fn step_spec(pc: Pc, seen: Seen) -> (Pc, Effect) {
             to(pc, At::MainSlept, Effect::Sleep)
         },
         At::MainWokeZero => to(pc, At::MainSlept, Effect::Sleep),
-        At::MainSlept => to(pc, At::Done, Effect::Work),
+        At::MainSlept => if pc.virtual_clock {
+            to(pc, At::MainRisen, Effect::Gate)
+        } else {
+            to(pc, At::Done, Effect::Work)
+        },
+        At::MainRisen => to(pc, At::Done, Effect::Work),
         At::Done => to(pc, At::Done, Effect::Work),
     }
 }
 
+// `par`のforkの道 (docs/spec/scheduler.mdの「`par`のforkとjoin」) で呼び手に畳まれたままでなければならない。
+// ただの`#[inline]`では外に置かれた
+#[inline(always)]
 pub fn step(pc: Pc, seen: Seen) -> (r: (Pc, Effect))
     ensures
         r == step_spec(pc, seen),
 {
     let (at, e) = match pc.at {
         At::Publish => (At::Pushed, Effect::Push),
-        At::Pushed => (At::Probed, Effect::Probe),
-        At::Probed => if seen.probe {
+        At::Pushed => if seen.probe {
             (At::PassedOn, Effect::PassOn)
         } else {
             (At::Done, Effect::Work)
@@ -213,8 +235,13 @@ pub fn step(pc: Pc, seen: Seen) -> (r: (Pc, Effect))
             (At::Slept, Effect::Sleep)
         },
         At::WokeZero => (At::Slept, Effect::Sleep),
-        At::Slept => (
-            At::Delisted { search: !(pc.worker_0 || seen.other), took: false },
+        At::Slept => if pc.virtual_clock && !pc.worker_0 {
+            (At::Risen { other: seen.other }, Effect::Gate)
+        } else {
+            (At::Delisted { search: !(pc.worker_0 || seen.other), took: false }, Effect::Delist)
+        },
+        At::Risen { other } => (
+            At::Delisted { search: !(pc.worker_0 || other || seen.other), took: false },
             Effect::Delist,
         ),
         At::Delisted { search, took } => (
@@ -244,10 +271,15 @@ pub fn step(pc: Pc, seen: Seen) -> (r: (Pc, Effect))
             (At::MainSlept, Effect::Sleep)
         },
         At::MainWokeZero => (At::MainSlept, Effect::Sleep),
-        At::MainSlept => (At::Done, Effect::Work),
+        At::MainSlept => if pc.virtual_clock {
+            (At::MainRisen, Effect::Gate)
+        } else {
+            (At::Done, Effect::Work)
+        },
+        At::MainRisen => (At::Done, Effect::Work),
         At::Done => (At::Done, Effect::Work),
     };
-    (Pc { at, worker_0: pc.worker_0 }, e)
+    (Pc { at, worker_0: pc.worker_0, virtual_clock: pc.virtual_clock }, e)
 }
 
 } // verus!

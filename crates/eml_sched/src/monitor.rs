@@ -101,9 +101,9 @@ mod tests {
     fn parked(control: &Arc<Control>) -> Run {
         let run = Run::new(control.clone(), 2, Clock::Virtual.start());
         for k in [1, 0] {
-            assert!(run.park(k).quiet);
+            assert!(run.park(k).unwrap().quiet);
         }
-        assert!(!run.running());
+        assert!(!run.running().unwrap());
         run
     }
 
@@ -125,7 +125,7 @@ mod tests {
         control.defer(Control::INTERRUPT);
         relay(&control, &run);
         assert_ne!(control.worker_bits(1) & Control::NOTICE, 0);
-        assert!(!run.park(1).quiet);
+        assert!(!run.park(1).unwrap().quiet);
     }
 
     /// 止めるビットは眠ったすべてのworkerを起こすので、眠った形のworkerは止まりを読む。両方のworkerが静かにparkし、
@@ -147,8 +147,8 @@ mod tests {
             }
             assert_ne!(control.stop_bits() & bit, 0);
             relay(&control, &run);
-            assert!(run.running(), "{bit}");
-            assert!(!run.park(1).quiet, "{bit}");
+            assert!(run.running().unwrap(), "{bit}");
+            assert!(!run.park(1).unwrap().quiet, "{bit}");
         }
     }
 }

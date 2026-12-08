@@ -3,12 +3,15 @@
 
 /// 調べるファイル。`src/`のこのファイル以外のすべてを載せる (`every_source_file_is_listed`が確かめる)。
 const FILES: &[(&str, &str)] = &[
+    ("board.rs", include_str!("board.rs")),
     ("idle.rs", include_str!("idle.rs")),
     ("lib.rs", include_str!("lib.rs")),
     ("limit.rs", include_str!("limit.rs")),
     ("open.rs", include_str!("open.rs")),
     ("plan.rs", include_str!("plan.rs")),
+    ("set.rs", include_str!("set.rs")),
     ("sleepers.rs", include_str!("sleepers.rs")),
+    ("slot.rs", include_str!("slot.rs")),
     ("verdict.rs", include_str!("verdict.rs")),
 ];
 

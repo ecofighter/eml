@@ -245,12 +245,17 @@ unsafe fn perform<E: Exec>(
         Step::Foreign => {
             pass.foreign = true;
             // SAFETY: `drive`の`# Safety`による (SM-5)。
-            match unsafe { E::with(this, |core, _| idle::foreign(core)) } {
-                Some((job, from, taken)) => {
+            let taken = unsafe {
+                E::with(this, |core, _| {
+                    idle::foreign(core).map_err(|fault| core.run().record(k, Cause::Fault(fault)))
+                })
+            };
+            match taken {
+                Ok(Some((job, from, taken))) => {
                     serial = Some(taken);
                     (Item::Job(job), JOB_TAG | u64::from(from))
                 }
-                None => return Flow::Next,
+                Ok(None) | Err(()) => return Flow::Next,
             }
         }
         Step::Look => {

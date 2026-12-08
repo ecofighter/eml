@@ -362,8 +362,8 @@ impl<P: Policy> WorkerCore<P> {
         Ok(())
     }
 
-    /// runの`holds`を`on`にし、前の値を返す。それを下ろす呼び出し側はworker 0を起こし、判定はそれを読み直す
-    /// (docs/spec/scheduler.mdの「ゲート」)。
+    /// runの`holds`を`on`にし、前の値を返す。立っていたものを下ろすときは、同じカーネルの呼び出しの中でworker 0を起こす
+    /// ので、判定はそれを読み直す (docs/spec/scheduler.mdの「ゲート」)。
     pub fn swap_holds(&mut self, on: bool) -> bool {
         self.run.swap_holds(on)
     }

@@ -536,7 +536,7 @@ Each unit adds its rows (file, edit, reason) in its own commit and names them in
 |---|---|---|---|---|
 | F-1 | SP-D | `eml_sched`: `src/idle.rs`, `tests/clock.rs` | `wake_due` after the collect; new test | U5 (D-17) |
 | F-2 | SP-D2 | `eml_sched`: `src/run.rs`, `src/idle.rs`, `src/sequence/main_worker.rs`, `tests/clock.rs` | `hold`/`free` on slot 0, `pass`, `rise` without the wait; new test | U4 (D-4, D-18) |
-| F-3 | SP-2 | `eml_steps`: `src/{idle,lib,trust}.rs`, new `src/{board,slot,set}.rs`, `tests/{explore,main}.rs`, new `tests/kernel.rs`; `eml_sched`: `src/{run,idle,drive,fork,core,sequence,monitor}.rs`, `src/sequence/main_worker.rs` and the call sites the move touches, `tests/*` per Appendix A | the kernel owns the protocol state; `idle::step` changes; `Label` | D-1, D-19, D-20 |
+| F-3 | SP-2 | `eml_steps`: `Cargo.toml` (`'cfg(verus_keep_ghost_body)'` in `check-cfg`, needed by the kernel's `struct_with_invariants!`), `src/{idle,lib,trust}.rs`, new `src/{board,slot,set}.rs`, `tests/{explore,main}.rs`, new `tests/kernel.rs`; `eml_sched`: `src/{run,idle,drive,fork,core,sequence,monitor}.rs`, `src/sequence/main_worker.rs` and the call sites the move touches, `tests/*` per Appendix A | the kernel owns the protocol state; `idle::step` changes; `Label` | D-1, D-19, D-20 |
 | F-4 | SP-3a..SP-3c | `eml_steps`: `Cargo.toml`, `src/{proto,board,slot,set,trust,lib}.rs`, `tests/kernel.rs`; `eml_sched`: call sites only | the binding | D-1, D-11 |
 | F-5 | SP-4..SP-7 | `eml_steps`: `src/{proto,claims,world,trust,lib}.rs` | invariants and claims | D-13, D-14 |
 | F-6 | SP-8 | `eml_steps`: `tests/explore.rs` | the K1 deletions (conditional) | D-21 |

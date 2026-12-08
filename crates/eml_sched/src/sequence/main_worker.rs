@@ -144,14 +144,20 @@ impl<E: Exec> Main<'_, E> {
         let risen = unsafe {
             E::with(self.this, |core, _| {
                 let ready = core.ready_len() != 0 || core.to_collect() || core.timer_due();
-                let risen = run.rise(k, ready);
-                if risen {
-                    // 仮想の時計では、眠りを終えた区間の後、ループに戻る前に時計の門を通る
-                    // (docs/spec/scheduler.mdの「メインのworkerの待ち」「時計」)
-                    run.pass();
-                    idle::main_woke(core, pc);
+                match run.rise(k, ready) {
+                    Ok(true) => {
+                        // 仮想の時計では、カーネルが`Work`の前に時計の門を求める
+                        // (docs/spec/scheduler.mdの「メインのworkerの待ち」「時計」)
+                        idle::main_woke(core, pc);
+                        true
+                    }
+                    Ok(false) => false,
+                    // 誤用は内部の誤りである。眠りを終えたとして番に戻り、番は記録した止まりを読む
+                    Err(fault) => {
+                        run.record(k, Cause::Fault(fault));
+                        true
+                    }
                 }
-                risen
             })
         };
         if risen {
@@ -297,9 +303,8 @@ impl<E: Exec> Pending for Main<'_, E> {
 
     fn set_holds(&mut self, holds: bool) {
         let set = catch(|| {
-            if self.run.swap_holds(holds) && !holds {
-                self.run.wake(0);
-            }
+            // 下ろすときにworker 0を起こすのは`Run::swap_holds`である
+            self.run.swap_holds(holds);
         });
         match set {
             Some(()) => {}
