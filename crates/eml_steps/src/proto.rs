@@ -175,6 +175,44 @@ pub open spec fn unlist(s: Seq<nat>, k: nat) -> Seq<nat> {
     }
 }
 
+/// `delist`が`k`を除いても、`pass_on`が`drop_last`で末尾を取り出しても、ほかの載ったworkerは残る。集合から消える
+/// のは遷移が名指すworkerだけなので、ほかのworkerは起こされる当てを失わない。
+pub proof fn set_keeps(s: Seq<nat>, k: nat)
+    ensures
+        forall|t: nat| #[trigger] s.contains(t) && t != k ==> unlist(s, k).contains(t),
+        forall|t: nat| #[trigger] s.contains(t) ==> s.push(k).contains(t),
+        s.push(k).contains(k),
+        s.len() > 0 ==> forall|t: nat| #[trigger]
+            s.contains(t) && t != s.last() ==> s.drop_last().contains(t),
+{
+    assert(s.push(k)[s.len() as int] == k);
+    assert forall|t: nat| #[trigger] s.contains(t) implies s.push(k).contains(t) by {
+        let j = choose|j: int| 0 <= j < s.len() && s[j] == t;
+        assert(s.push(k)[j] == t);
+    }
+    assert forall|t: nat| #[trigger] s.contains(t) && t != k implies unlist(s, k).contains(t) by {
+        let j = choose|j: int| 0 <= j < s.len() && s[j] == t;
+        if s.contains(k) {
+            let i = s.index_of(k);
+            s.remove_ensures(i);
+            if j < i {
+                assert(s.remove(i)[j] == t);
+            } else {
+                assert(j != i);
+                assert(s.remove(i)[j - 1] == t);
+            }
+        }
+    }
+    if s.len() > 0 {
+        assert forall|t: nat| #[trigger]
+            s.contains(t) && t != s.last() implies s.drop_last().contains(t) by {
+            let j = choose|j: int| 0 <= j < s.len() && s[j] == t;
+            assert(j < s.len() - 1);
+            assert(s.drop_last()[j] == t);
+        }
+    }
+}
+
 /// 取る側 (分かれた席のメインのworkerでないworker)。worker 0はいつも取る側である。
 pub open spec fn taker(mw: nat, k: nat) -> bool {
     k == 0 || k != mw
@@ -301,6 +339,57 @@ pub open spec fn carrying(h: Pos) -> bool {
     &&& h is Idle
     &&& h->Idle_sub is Pushed || h->Idle_e == idle::Effect::PassOn || h->Idle_e
         == idle::Effect::Wake
+}
+
+/// 眠りの集合に載る位置: `Enlist`を行ってから`Delist`を行うまで。worker 0の判定は`Sleep`の中にある。
+pub open spec fn enrolled(h: Pos) -> bool {
+    match h {
+        Pos::Idle { pc, .. } => match pc.at {
+            idle::At::LoweredSearching
+            | idle::At::Scanned
+            | idle::At::Parked
+            | idle::At::WokeZero
+            | idle::At::Slept
+            | idle::At::Risen
+            | idle::At::Delisted { .. } => true,
+            _ => false,
+        },
+        Pos::Verdict { .. } => true,
+        _ => false,
+    }
+}
+
+/// `h`は`t`を起こす相手として持ち (`Carry`)、次の効果`Wake`でそれを起こす。効果も含めるのは、ほかの効果を求める遷移
+/// では、動く位置が誰も運んでいないことがすぐ分かるようにするためである。
+pub open spec fn carries(h: Pos, t: nat) -> bool {
+    h is Idle && h->Idle_e == idle::Effect::Wake && h->Idle_sub == (ISub::Carry { t })
+}
+
+/// どれかの位置が`t`を起こす相手として持つ。集合から取り出されたworkerは、この位置がまだ起こしを負うので見失われない。
+pub open spec fn carried(h: Map<nat, Pos>, n: nat, t: nat) -> bool {
+    exists|p: nat| p < n && #[trigger] carries(h[p], t)
+}
+
+/// 眠りの走査の中 (`Enlist`か`DecSearching`の後の`Scan`)。訪れた欄の数は見ない。集合に載っていることは、どの欄を
+/// もう見たかによらないからである。
+pub open spec fn sleep_scan(h: Pos) -> bool {
+    h is Idle && h->Idle_e == idle::Effect::Scan && h->Idle_pc.at is Scanned
+}
+
+/// 起こされなければ仕事を取らずに眠る形: 眠りの走査の中か、`Park`を行うところかその中か、`WakeZero`を負うか、眠った
+/// 形にある。`woken`は`popped`の結論の側に置く。受け箱を見ないのは、受け箱を空けること (`drain`) が位置を使わず、
+/// 受け箱を当てにすると不変条件が保てないからである。
+pub open spec fn doomed(h: Pos, s: SlotG) -> bool {
+    ||| sleep_scan(h)
+    ||| h is Idle && h->Idle_e == idle::Effect::Park
+    ||| owes(h)
+    ||| s.sleeping
+}
+
+/// 探索で何も取らずに集合に載り直したworkerが、`searching`を下げて眠りの走査に入る前。このworkerはもう`Enlist`を
+/// 行ったので、`popped`はここから眠りの走査へ事実を運ぶ。
+pub open spec fn rescanning(h: Pos) -> bool {
+    h is Idle && h->Idle_e == idle::Effect::DecSearching && h->Idle_pc.at is LoweredSearching
 }
 
 /// 欄`s`と位置`h`の組で、runが休んでいる: ループを出ていないworkerはみな眠った形にあり、`WakeZero`を負う者も起こしを
@@ -700,6 +789,23 @@ pub proof fn owing_kept(h1: Map<nat, Pos>, h2: Map<nat, Pos>, k: nat, n: nat)
     }
 }
 
+/// `k`のほかは同じ位置で、`k`の位置が`t`を起こす相手として持っていなかったなら、`t`を持つ位置はまだある。
+pub proof fn carried_kept(h1: Map<nat, Pos>, h2: Map<nat, Pos>, k: nat, n: nat)
+    requires
+        forall|j: nat| j < n && j != k ==> h1[j] == h2[j],
+    ensures
+        forall|t: nat| #[trigger] carried(h1, n, t) && !carries(h1[k], t) ==> carried(h2, n, t),
+{
+    assert forall|t: nat| #[trigger] carried(h1, n, t) && !carries(h1[k], t) implies carried(
+        h2,
+        n,
+        t,
+    ) by {
+        let p = choose|p: nat| p < n && #[trigger] carries(h1[p], t);
+        assert(carries(h2[p], t));
+    }
+}
+
 /// `WakeZero`を負う位置があれば`owed`は0でない。
 pub proof fn owing_counts(h: Map<nat, Pos>, n: nat)
     requires
@@ -785,6 +891,28 @@ tokenized_state_machine!{ proto {
     pub fn waits(&self) -> bool {
         &&& self.waiting.sleepers == sleep_sum(self.hands, self.n)
         &&& self.waiting.searching == search_sum(self.hands, self.n)
+    }
+
+    /// 眠りの集合には同じworkerが2度載らず、載ったworkerは`Enlist`から`Delist`までの位置にある。
+    #[invariant]
+    pub fn members(&self) -> bool {
+        &&& self.set.no_duplicates()
+        &&& forall|i: int| 0 <= i < self.set.len() ==> (#[trigger] self.set[i]) < self.n && enrolled(
+            self.hands[self.set[i]],
+        )
+    }
+
+    /// 起こされなければ眠る形の取る側のworkerと、探索の後に集合に載り直して眠りの走査に入る前の取る側のworkerは、
+    /// 眠りの集合に載っているか、取り出されて誰かがそれを起こす相手として持つか、もう起こされている (`woken`)。
+    /// 受け箱は見ない (`doomed`)。
+    #[invariant]
+    pub fn popped(&self) -> bool {
+        forall|t: nat|
+            #![trigger self.hands[t]]
+            #![trigger self.slots[t]]
+            t < self.n && taker(self.mw, t) && (doomed(self.hands[t], self.slots[t]) || rescanning(
+                self.hands[t],
+            )) ==> self.set.contains(t) || self.slots[t].woken || carried(self.hands, self.n, t)
     }
 
     /// `listed`は各欄の開いた一覧の長さに等しい。
@@ -1737,6 +1865,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, k, pre.n);
         waits_at(pre.hands, post.hands, k, pre.n);
         owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
         ipair_step(idle::Pc { at: idle::At::Publish, worker_0: k == 0, virtual_clock: pre.virt }, unread());
     }
 
@@ -1747,6 +1876,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, k, pre.n);
         waits_at(pre.hands, post.hands, k, pre.n);
         owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
         ipair_step(pre.hands[k]->Idle_pc, idle::Seen { probe: seen, ..unread() });
     }
 
@@ -1761,6 +1891,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, k, pre.n);
         waits_at(pre.hands, post.hands, k, pre.n);
         owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
         let h = pre.hands[k];
         let pc = if h is Work { entry(k, pre.virt, idle::At::Idle).0 } else { h->Idle_pc };
         ipair_step(idle::Pc { at: idle::At::Idle, worker_0: k == 0, virtual_clock: pre.virt }, unread());
@@ -1773,6 +1904,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, k, pre.n);
         waits_at(pre.hands, post.hands, k, pre.n);
         owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
         ipair_step(pre.hands[k]->Idle_pc, unread());
     }
 
@@ -1782,6 +1914,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, k, pre.n);
         waits_at(pre.hands, post.hands, k, pre.n);
         owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
         ipair_step(pre.hands[k]->Idle_pc, unread());
     }
 
@@ -1791,35 +1924,45 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, k, pre.n);
         waits_at(pre.hands, post.hands, k, pre.n);
         owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
         ipair_step(pre.hands[k]->Idle_pc, unread());
     }
 
     #[inductive(enlist)]
     fn enlist_inductive(pre: Self, post: Self, k: nat) {
+        set_keeps(pre.set, k);
         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
         owe_sum_at(pre.hands, post.hands, k, pre.n);
         waits_at(pre.hands, post.hands, k, pre.n);
         owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
         ipair_step(pre.hands[k]->Idle_pc, unread());
     }
 
     #[inductive(delist)]
     fn delist_inductive(pre: Self, post: Self, k: nat, other: bool) {
+        set_keeps(pre.set, k);
         let present = pre.set.contains(k);
         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
         owe_sum_at(pre.hands, post.hands, k, pre.n);
         waits_at(pre.hands, post.hands, k, pre.n);
         owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
         ipair_step(pre.hands[k]->Idle_pc, idle::Seen { other: other, present: present, ..unread() });
     }
 
     #[inductive(pass_on)]
     fn pass_on_inductive(pre: Self, post: Self, k: nat) {
         let popped = pre.set.len() > 0;
+        set_keeps(pre.set, k);
+        if popped {
+            assert(carries(post.hands[k], pre.set.last()));
+        }
         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
         owe_sum_at(pre.hands, post.hands, k, pre.n);
         waits_at(pre.hands, post.hands, k, pre.n);
         owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
         ipair_step(pre.hands[k]->Idle_pc, idle::Seen { popped: popped, ..unread() });
     }
 
@@ -1830,6 +1973,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, k, pre.n);
         waits_at(pre.hands, post.hands, k, pre.n);
         owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
         ipair_step(pre.hands[k]->Idle_pc, unread());
     }
 
@@ -1840,6 +1984,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, k, pre.n);
         waits_at(pre.hands, post.hands, k, pre.n);
         owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
         ipair_step(pre.hands[k]->Idle_pc, unread());
     }
 
@@ -1850,6 +1995,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, k, pre.n);
         waits_at(pre.hands, post.hands, k, pre.n);
         owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
         ipair_step(pre.hands[k]->Idle_pc, idle::Seen { took: true, ..unread() });
     }
 
@@ -1859,6 +2005,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, k, pre.n);
         waits_at(pre.hands, post.hands, k, pre.n);
         owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
     }
 
     #[inductive(foreign)]
@@ -1872,6 +2019,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, k, pre.n);
         waits_at(pre.hands, post.hands, k, pre.n);
         owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
         ipair_step(pre.hands[k]->Idle_pc, unread());
     }
 
@@ -1883,6 +2031,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, k, pre.n);
         waits_at(pre.hands, post.hands, k, pre.n);
         owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
         ipair_step(idle::Pc { at: idle::At::MainPark, worker_0: k == 0, virtual_clock: pre.virt }, unread());
         ipair_step(pc, idle::Seen { quiet: false, ..unread() });
     }
@@ -1893,6 +2042,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, k, pre.n);
         waits_at(pre.hands, post.hands, k, pre.n);
         owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
         ipair_step(idle::Pc { at: idle::At::MainPark, worker_0: k == 0, virtual_clock: pre.virt }, unread());
     }
 
@@ -1902,6 +2052,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, k, pre.n);
         waits_at(pre.hands, post.hands, k, pre.n);
         owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
         ipair_step(pre.hands[k]->Idle_pc, idle::Seen { quiet: true, zero: true, ..unread() });
         if pre.running == 1 {
             assert(owes(post.hands[k]));
@@ -1914,6 +2065,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, k, pre.n);
         waits_at(pre.hands, post.hands, k, pre.n);
         owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
         ipair_step(pre.hands[k]->Idle_pc, idle::Seen { quiet: true, zero: false, ..unread() });
     }
 
@@ -1923,6 +2075,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, 0, pre.n);
         waits_at(pre.hands, post.hands, 0, pre.n);
         owing_kept(pre.hands, post.hands, 0, pre.n);
+        carried_kept(pre.hands, post.hands, 0, pre.n);
         ipair_step(pre.hands[0]->Idle_pc, idle::Seen { quiet: true, zero: pre.running == 1, ..unread() });
     }
 
@@ -1931,6 +2084,7 @@ tokenized_state_machine!{ proto {
         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
         owe_sum_at(pre.hands, post.hands, k, pre.n);
         waits_at(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
         ipair_step(pre.hands[k]->Idle_pc, unread());
     }
 
@@ -1940,6 +2094,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, k, pre.n);
         waits_at(pre.hands, post.hands, k, pre.n);
         owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
         ipair_step(pre.hands[k]->Idle_pc, unread());
     }
 
@@ -1949,6 +2104,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, k, pre.n);
         waits_at(pre.hands, post.hands, k, pre.n);
         owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
         ipair_step(pre.hands[k]->Idle_pc, unread());
     }
 
@@ -1968,6 +2124,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, k, pre.n);
         waits_at(pre.hands, post.hands, k, pre.n);
         owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
         ipair_step(pre.hands[k]->Idle_pc, unread());
     }
 
@@ -1977,6 +2134,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, k, pre.n);
         waits_at(pre.hands, post.hands, k, pre.n);
         owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
         ipair_step(pre.hands[k]->Idle_pc, unread());
     }
 
@@ -1986,6 +2144,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, 0, pre.n);
         waits_at(pre.hands, post.hands, 0, pre.n);
         owing_kept(pre.hands, post.hands, 0, pre.n);
+        carried_kept(pre.hands, post.hands, 0, pre.n);
         let h = pre.hands[0];
         let pc = if h is Verdict { h->Verdict_pc } else { start(pre.virt).0 };
         vpair_step(verdict::Pc { at: verdict::At::Start, virtual_clock: pre.virt, stalled: false }, verdict::unread());
@@ -2007,6 +2166,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, 0, pre.n);
         waits_at(pre.hands, post.hands, 0, pre.n);
         owing_kept(pre.hands, post.hands, 0, pre.n);
+        carried_kept(pre.hands, post.hands, 0, pre.n);
     }
 
     #[inductive(lists_end)]
@@ -2015,6 +2175,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, 0, pre.n);
         waits_at(pre.hands, post.hands, 0, pre.n);
         owing_kept(pre.hands, post.hands, 0, pre.n);
+        carried_kept(pre.hands, post.hands, 0, pre.n);
         let sub = pre.hands[0]->Verdict_sub;
         vpair_step(
             pre.hands[0]->Verdict_pc,
@@ -2028,6 +2189,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, 0, pre.n);
         waits_at(pre.hands, post.hands, 0, pre.n);
         owing_kept(pre.hands, post.hands, 0, pre.n);
+        carried_kept(pre.hands, post.hands, 0, pre.n);
         vpair_step(
             pre.hands[0]->Verdict_pc,
             verdict::Seen {
@@ -2046,6 +2208,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, 0, pre.n);
         waits_at(pre.hands, post.hands, 0, pre.n);
         owing_kept(pre.hands, post.hands, 0, pre.n);
+        carried_kept(pre.hands, post.hands, 0, pre.n);
         vpair_step(pre.hands[0]->Verdict_pc, verdict::unread());
     }
 
@@ -2055,6 +2218,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, 0, pre.n);
         waits_at(pre.hands, post.hands, 0, pre.n);
         owing_kept(pre.hands, post.hands, 0, pre.n);
+        carried_kept(pre.hands, post.hands, 0, pre.n);
         vpair_step(pre.hands[0]->Verdict_pc, verdict::Seen { stalled: stalled, ..verdict::unread() });
     }
 
@@ -2064,6 +2228,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, 0, pre.n);
         waits_at(pre.hands, post.hands, 0, pre.n);
         owing_kept(pre.hands, post.hands, 0, pre.n);
+        carried_kept(pre.hands, post.hands, 0, pre.n);
         if pre.running == 0 && pre.calm && !pre.owing() {
             assert forall|k: nat| k < pre.n implies (#[trigger] pre.slots[k]).sleeping
                 || pre.hands[k] is Left by {
@@ -2091,6 +2256,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, 0, pre.n);
         waits_at(pre.hands, post.hands, 0, pre.n);
         owing_kept(pre.hands, post.hands, 0, pre.n);
+        carried_kept(pre.hands, post.hands, 0, pre.n);
         if pre.owing() {
             owing_counts(pre.hands, pre.n);
         }
@@ -2102,6 +2268,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, 0, pre.n);
         waits_at(pre.hands, post.hands, 0, pre.n);
         owing_kept(pre.hands, post.hands, 0, pre.n);
+        carried_kept(pre.hands, post.hands, 0, pre.n);
     }
 
     #[inductive(own_slot)]
@@ -2110,6 +2277,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, 0, pre.n);
         waits_at(pre.hands, post.hands, 0, pre.n);
         owing_kept(pre.hands, post.hands, 0, pre.n);
+        carried_kept(pre.hands, post.hands, 0, pre.n);
     }
 
     #[inductive(own_facts)]
@@ -2118,6 +2286,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, 0, pre.n);
         waits_at(pre.hands, post.hands, 0, pre.n);
         owing_kept(pre.hands, post.hands, 0, pre.n);
+        carried_kept(pre.hands, post.hands, 0, pre.n);
         let o = pre.hands[0]->Verdict_sub;
         vpair_step(
             pre.hands[0]->Verdict_pc,
@@ -2141,6 +2310,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, 0, pre.n);
         waits_at(pre.hands, post.hands, 0, pre.n);
         owing_kept(pre.hands, post.hands, 0, pre.n);
+        carried_kept(pre.hands, post.hands, 0, pre.n);
         assert forall|k: nat| 0 < k < post.n implies resting(#[trigger] post.hands[k])
             || post.hands[k] is Left by {
             run_sum_ge(pre.slots, pre.hands, k, pre.n);
@@ -2153,6 +2323,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, 0, pre.n);
         waits_at(pre.hands, post.hands, 0, pre.n);
         owing_kept(pre.hands, post.hands, 0, pre.n);
+        carried_kept(pre.hands, post.hands, 0, pre.n);
     }
 
     #[inductive(end_sleeping)]
@@ -2161,6 +2332,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, 0, pre.n);
         waits_at(pre.hands, post.hands, 0, pre.n);
         owing_kept(pre.hands, post.hands, 0, pre.n);
+        carried_kept(pre.hands, post.hands, 0, pre.n);
         ipair_step(idle::Pc { at: idle::At::Slept, worker_0: true, virtual_clock: pre.virt }, unread());
     }
 
@@ -2170,6 +2342,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, 0, pre.n);
         waits_at(pre.hands, post.hands, 0, pre.n);
         owing_kept(pre.hands, post.hands, 0, pre.n);
+        carried_kept(pre.hands, post.hands, 0, pre.n);
         ipair_step(idle::Pc { at: idle::At::Slept, worker_0: true, virtual_clock: pre.virt }, unread());
     }
 
@@ -2188,6 +2361,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, k, pre.n);
         waits_at(pre.hands, post.hands, k, pre.n);
         owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
     }
 
     #[inductive(bye_awake)]
@@ -2197,6 +2371,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, k, pre.n);
         waits_at(pre.hands, post.hands, k, pre.n);
         owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
     }
 
     #[inductive(leave_peer)]
@@ -2205,6 +2380,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, k, pre.n);
         waits_at(pre.hands, post.hands, k, pre.n);
         owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
     }
 
     #[inductive(leave_zero)]
@@ -2213,6 +2389,7 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, 0, pre.n);
         waits_at(pre.hands, post.hands, 0, pre.n);
         owing_kept(pre.hands, post.hands, 0, pre.n);
+        carried_kept(pre.hands, post.hands, 0, pre.n);
     }
 }}
 
