@@ -248,6 +248,54 @@ pub open spec fn step_spec(pc: Pc, seen: Seen) -> (Pc, Effect) {
     }
 }
 
+/// 次の効果がこの位置に導くworkerは`IncSleepers`を行い、まだ`DecSleepers`を行っていない。`sleepers`はそのworkerを
+/// 数える。
+pub open spec fn sleeper_at(at: At) -> bool {
+    match at {
+        At::Enlisted { .. }
+        | At::LoweredSearching
+        | At::Scanned
+        | At::Parked
+        | At::WokeZero
+        | At::Slept
+        | At::Risen
+        | At::Delisted { .. }
+        | At::LoweredSleepers { .. } => true,
+        _ => false,
+    }
+}
+
+/// 次の効果がこの位置に導くworkerは`IncSearching`を行い、まだ`DecSearching`を行っていない。`searching`はそのworkerを
+/// 数える。
+pub open spec fn searcher_at(at: At) -> bool {
+    match at {
+        At::Searched | At::Found | At::LoweredSearching => true,
+        At::RaisedSleepers { rescan } | At::Enlisted { rescan } => rescan,
+        _ => false,
+    }
+}
+
+/// workerが2つの数に入るか出るかは、それを上げ下げする効果を行ったときだけ変わる。`pc.at`は次の効果が導く位置で、
+/// `step_spec`はその効果を行った後の次の位置を答える。
+pub proof fn the_counts_move_only_at_their_effects(pc: Pc, seen: Seen)
+    ensures
+        sleeper_at(step_spec(pc, seen).0.at) == if pc.at is RaisedSleepers {
+            true
+        } else if pc.at is LoweredSleepers {
+            false
+        } else {
+            sleeper_at(pc.at)
+        },
+        searcher_at(step_spec(pc, seen).0.at) == if pc.at is RaisedSearching {
+            true
+        } else if pc.at is LoweredSearching || pc.at is Found {
+            false
+        } else {
+            searcher_at(pc.at)
+        },
+{
+}
+
 // `par`のforkの道 (docs/spec/scheduler.mdの「`par`のforkとjoin」) で呼び手に畳まれたままでなければならない。
 // ただの`#[inline]`では外に置かれた
 #[inline(always)]

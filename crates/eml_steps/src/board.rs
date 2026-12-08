@@ -166,7 +166,7 @@ struct_with_invariants!{
         pub(crate) main: usize,
         pub(crate) virt: bool,
         pub(crate) running: AtomicUsize<_, proto::running, _>,
-        pub(crate) waiting: AtomicU64<_, (), _>,
+        pub(crate) waiting: AtomicU64<_, proto::waiting, _>,
         pub(crate) owed: AtomicUsize<_, proto::owed, _>,
         pub(crate) holds: AtomicBool<_, (), _>,
         pub(crate) seats: Vec<Seat>,
@@ -180,8 +180,9 @@ struct_with_invariants!{
             g.instance_id() == inst@.id() && g.value() == v as nat
         }
 
-        invariant on waiting is (v: u64, g: ()) {
-            true
+        invariant on waiting with (inst) is (v: u64, g: proto::waiting) {
+            g.instance_id() == inst@.id() && v as nat == g.value().sleepers * 0x1_0000_0000
+                + g.value().searching
         }
 
         invariant on owed with (inst) is (v: usize, g: proto::owed) {
@@ -197,6 +198,7 @@ struct_with_invariants!{
             &&& self.inst@.mw() == self.main as nat
             &&& self.inst@.virt() == self.virt
             &&& 2 * self.n <= usize::MAX
+            &&& self.n <= u32::MAX
             &&& self.seats@.len() == self.n
             &&& forall|i: int| 0 <= i < self.seats@.len() ==> (#[trigger] self.seats@[i]).wf()
             &&& forall|i: int| 0 <= i < self.seats@.len() ==> (#[trigger] self.seats@[i]).id@ == self.inst@.id()
@@ -566,17 +568,13 @@ impl Board {
         }
     }
 
-    /// worker `k`の`waiting`の効果`want`。`waiting`に`d`を足すか (`up`)、引く。どちらもwrappingである。答えは次の効果
-    /// で、`None`は誤用である。
+    /// worker `k`の`waiting`の効果`want`。`IncSleepers`と`DecSleepers`は上の32ビットに、`IncSearching`と
+    /// `DecSearching`は下の32ビットに1を足すか引く。どれもwrappingの操作で、機械が数を`n`以下に保ち、`Board::new`が
+    /// `n`を`u32::MAX`以下に限るので溢れない。答えは次の効果で、`None`は誤用である。
     #[inline(always)]
-    fn wait_count(
-        &self,
-        k: usize,
-        want: idle::Effect,
-        entry: Option<idle::At>,
-        d: u64,
-        up: bool,
-    ) -> Option<idle::Effect>
+    fn wait_count(&self, k: usize, want: idle::Effect, entry: Option<idle::At>) -> Option<
+        idle::Effect,
+    >
         requires
             want == idle::Effect::IncSleepers && entry == Some(idle::At::Idle) || (want
                 == idle::Effect::DecSleepers || want == idle::Effect::IncSearching || want
@@ -592,31 +590,48 @@ impl Board {
         proof {
             use_type_invariant(self);
         }
-        if up {
-            atomic_with_ghost!(
-                &self.waiting => fetch_add_wrapping(d);
-                ghost w => {}
-            );
-        } else {
-            atomic_with_ghost!(
-                &self.waiting => fetch_sub_wrapping(d);
-                ghost w => {}
-            );
-        }
-        let r = idle::step(pc, idle::none());
+        let ghost gk = k as nat;
         let tracked (t, p) = g.tracked_unwrap();
         let tracked mut t2;
+        match want {
+            idle::Effect::IncSleepers => {
+                atomic_with_ghost!(
+                    &self.waiting => fetch_add_wrapping(SLEEPER);
+                    ghost w => {
+                        t2 = self.inst.borrow().inc_sleepers(gk, &mut w, t);
+                        self.inst.borrow().waiting_room(&w);
+                    }
+                );
+            },
+            idle::Effect::DecSleepers => {
+                atomic_with_ghost!(
+                    &self.waiting => fetch_sub_wrapping(SLEEPER);
+                    ghost w => {
+                        t2 = self.inst.borrow().dec_sleepers(gk, &mut w, t);
+                    }
+                );
+            },
+            idle::Effect::IncSearching => {
+                atomic_with_ghost!(
+                    &self.waiting => fetch_add_wrapping(1);
+                    ghost w => {
+                        t2 = self.inst.borrow().inc_searching(gk, &mut w, t);
+                        self.inst.borrow().waiting_room(&w);
+                    }
+                );
+            },
+            _ => {
+                atomic_with_ghost!(
+                    &self.waiting => fetch_sub_wrapping(1);
+                    ghost w => {
+                        t2 = self.inst.borrow().dec_searching(gk, &mut w, t);
+                    }
+                );
+            },
+        }
+        let r = idle::step(pc, idle::none());
         proof {
             crate::proto::ipair_step(pc, idle::unread());
-            if want == idle::Effect::IncSleepers {
-                t2 = self.inst.borrow().inc_sleepers(k as nat, t);
-            } else if want == idle::Effect::DecSleepers {
-                t2 = self.inst.borrow().dec_sleepers(k as nat, t);
-            } else if want == idle::Effect::IncSearching {
-                t2 = self.inst.borrow().inc_searching(k as nat, t);
-            } else {
-                t2 = self.inst.borrow().dec_searching(k as nat, t);
-            }
         }
         self.settle(k, r, Sub::None, Tracked(Some((t2, p))));
         Some(r.1)
@@ -624,22 +639,22 @@ impl Board {
 
     /// worker `k`の`IncSleepers`。空きの手順の入口`Idle`の最初の効果でもある。答えは次の効果で、`None`は誤用である。
     pub fn raise_sleepers(&self, k: usize) -> Option<idle::Effect> {
-        self.wait_count(k, idle::Effect::IncSleepers, Some(idle::At::Idle), SLEEPER, true)
+        self.wait_count(k, idle::Effect::IncSleepers, Some(idle::At::Idle))
     }
 
     /// worker `k`の`DecSleepers`。答えは次の効果で、`None`は誤用である。
     pub fn lower_sleepers(&self, k: usize) -> Option<idle::Effect> {
-        self.wait_count(k, idle::Effect::DecSleepers, None, SLEEPER, false)
+        self.wait_count(k, idle::Effect::DecSleepers, None)
     }
 
     /// worker `k`の`IncSearching`。答えは次の効果で、`None`は誤用である。
     pub fn raise_searching(&self, k: usize) -> Option<idle::Effect> {
-        self.wait_count(k, idle::Effect::IncSearching, None, 1, true)
+        self.wait_count(k, idle::Effect::IncSearching, None)
     }
 
     /// worker `k`の`DecSearching`。答えは次の効果で、`None`は誤用である。
     pub fn lower_searching(&self, k: usize) -> Option<idle::Effect> {
-        self.wait_count(k, idle::Effect::DecSearching, None, 1, false)
+        self.wait_count(k, idle::Effect::DecSearching, None)
     }
 
     /// worker `k`の走査の`done`回目の訪問 (0から数える) の欄。走査は欄`start`から始め、ほかの欄を番号の巡る順に訪れる。
@@ -861,14 +876,16 @@ impl Board {
                 &&& set.wf()
             },
     {
-        if n == 0 || n > usize::MAX / 2 {
+        if n == 0 || n > usize::MAX / 2 || n > u32::MAX as usize {
             return None;
         }
         let tracked (
             Tracked(inst),
             Tracked(running),
+            Tracked(waiting),
             Tracked(owed),
             Tracked(slot_toks),
+            Tracked(set_tok),
             Tracked(hand_toks),
         ) = proto::Instance::initialize(n as nat, main as nat, virt);
         let tracked mut slot_toks = slot_toks;
@@ -934,7 +951,7 @@ impl Board {
                 main,
                 virt,
                 running: AtomicUsize::new(Ghost(inst), n, Tracked(running)),
-                waiting: AtomicU64::new(Ghost(()), 0, Tracked(())),
+                waiting: AtomicU64::new(Ghost(inst), 0, Tracked(waiting)),
                 owed: AtomicUsize::new(Ghost(inst), 0, Tracked(owed)),
                 holds: AtomicBool::new(Ghost(()), false, Tracked(())),
                 seats,
@@ -975,7 +992,7 @@ impl Board {
             assert(forall|j: int| 0 <= j < i ==> #[trigger] slots@[j] == before[j]);
             i += 1;
         }
-        let set = Set::fresh(board.clone());
+        let set = Set::fresh(board.clone(), Tracked(set_tok));
         Some((board, slots, set))
     }
 }

@@ -179,7 +179,7 @@ impl Run {
             main.unwrap_or(0) as usize,
             matches!(clock, RunClock::Virtual(_)),
         )
-        .expect("a run has at least one worker");
+        .expect("sequence::run refuses a worker count the kernel does not accept");
         Run {
             control,
             shared: Arc::new(Shared::new(Registry::new(Vec::new(), workers))),

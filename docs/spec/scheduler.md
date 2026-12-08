@@ -317,6 +317,8 @@ runは、runのどのスレッドも始まる前に呼ぶスレッドで、`RunC
 
 セッションのrunは、合わせた席でworkerを1つだけ持ち、driverを渡さない。ほかの数のworkerか分かれた席では、`sequence::run`は何も始めず、`Internal("a session run has one worker")`を返す。ほかのworkerを持つrunの後では、生き残るヒープの物体がほかのworkerのページにありうるので、後の`Ctx::recover`がそのページを読むことになるからである。driverを渡すと、同じく何も始めず、`Internal("a session run makes its own driver")`を返す。渡されたdriverは自分の時間の基準を持つが、セッションの時間の基準は`Carried`にあるからである。渡されたdriverを持つほかのrunも、合わせた席でworkerを1つ持つ (「I/Oの受け持ち」)。
 
+workerの数Nは1以上で、`u32::MAX`未満かつ`usize::MAX / 2`未満である。そうでなければ、`sequence::run`は何も始めず、`Internal("a run has from 1 to u32::MAX - 1 workers")`を返す。カーネルの`waiting`は眠るworkerと探すworkerを32ビットずつで数え、分かれた席ではメインのworkerの欄も1つ加わるからである。
+
 セッションのrunの`Outcome.carried`は、そのrunの時計と、すべてのスレッドをjoinした後で登録表を落とす直前に読んだ`Registry::next_generations`を持つ。断ったrunでは、渡された`Carried`そのものである。ほかのrunでは`None`である。呼ぶ側は、失敗したrunか断られたrunの後も、返った`Carried`を次のrunに渡す。時計を続けるのでセッションの時刻は戻らず、generationを続けるので前のrunの`Scope`と`Chan a`の値は後のrunのセルを指さない。止まったrunの後、呼ぶ側は、次のrunに渡す前に`Ctx`を回復するか落とす。worker 0で`Halt::Panicked`があった後と、どれかの`driver_kept`が真のrunの後の`Ctx`は、呼ぶ側が落とさず、たどらず、回復せずに漏らす (「信頼の一覧」のSM-9)。
 
 1. `Workers::stack`が、runが始める各スレッドのスタックの大きさを、どのスレッドも始まる前に呼ぶスレッドで返す。分かれた席のrunでは、次に`Park`を作る (「メインのworkerの待ち」)。その後で`Control::begin_run`がrunの終わりの欄を開く

@@ -148,6 +148,13 @@ fn a_board_refuses_no_workers_and_too_many() {
     assert_eq!((board.n(), slots.len()), (3, 3));
 }
 
+/// `waiting`の2つの数は、それぞれ32ビットに収まらなければならない。
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn a_board_refuses_more_workers_than_waiting_counts() {
+    assert!(Board::new::<u32, u8>(u32::MAX as usize + 1, 0, true).is_none());
+}
+
 /// 位置は16バイトに収まる。
 #[test]
 fn a_position_fits_sixteen_bytes() {
