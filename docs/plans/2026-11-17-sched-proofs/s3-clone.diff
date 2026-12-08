@@ -1,0 +1,372 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 77fb5954..4c7ee016 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -736,6 +736,7 @@ dependencies = [
+ name = "eml_steps"
+ version = "0.1.0"
+ dependencies = [
++ "verus_state_machines_macros",
+  "vstd",
+ ]
+ 
+diff --git a/crates/eml_sched/src/idle.rs b/crates/eml_sched/src/idle.rs
+index 62161b82..7e2d5b94 100644
+--- a/crates/eml_sched/src/idle.rs
++++ b/crates/eml_sched/src/idle.rs
+@@ -348,6 +348,7 @@ unsafe fn sleep<M: Mode, P: Policy>(core: &mut WorkerCore<P>, ctx: &mut Ctx<M>,
+     let deadline = core.own_deadline().unwrap_or(u64::MAX);
+     let Some(waited) = core.wait_in_driver(Some(deadline)) else {
+         let other = run.sleep(k);
++        run.pass();
+         // 仮想の時計のworkerの期限は、時計を進めたworker 0のただの起こしが運ぶ
+         // SAFETY: この関数の`# Safety`による。
+         let collected = unsafe { collect_woken(core, ctx) };
+@@ -398,6 +399,12 @@ unsafe fn judge<M: Mode, P: Policy>(
+                 run.record(k, Cause::Fault(fault));
+                 return Ended::Leave;
+             }
++            if effect == Effect::Advance
++                && let Err(fault) = wake_due(core, run)
++            {
++                run.record(k, Cause::Fault(fault));
++                return Ended::Leave;
++            }
+         }
+         match read {
+             Ok(read) => {
+@@ -479,9 +486,6 @@ fn wait<P: Policy>(core: &WorkerCore<P>, run: &Run, effect: Effect) -> Result<bo
+         }
+         Some(Ok(true)) => {
+             run.woke(k);
+-            if advance {
+-                wake_due(core, run)?;
+-            }
+             Ok(false)
+         }
+     }
+diff --git a/crates/eml_sched/src/run.rs b/crates/eml_sched/src/run.rs
+index 4e17f9a6..6f496637 100644
+--- a/crates/eml_sched/src/run.rs
++++ b/crates/eml_sched/src/run.rs
+@@ -677,9 +677,6 @@ impl Run {
+     /// docs/spec/scheduler.mdの「メインのworkerの待ち」「時計」)。
+     pub(crate) fn rise(&self, k: u32, ready: bool) -> bool {
+         let mut state = self.state(k as usize);
+-        while state.advancing {
+-            state.wait(&self.slots[k as usize].ring);
+-        }
+         let asleep = state.sleeping;
+         if asleep && !state.woken && state.inbox.is_empty() && !ready && !self.stopping(k as usize)
+         {
+@@ -698,10 +695,7 @@ impl Run {
+     /// えられていれば偽を返し、時計は進まない。そうでなければ、`free_main`までメインのworkerが起きるのを止める。分かれ
+     /// た席でないrunには止めるものがない (docs/spec/scheduler.mdの「判定」「時計」)。
+     pub(crate) fn hold_main(&self) -> bool {
+-        let Some(main) = self.main else {
+-            return true;
+-        };
+-        let mut state = self.state(main as usize);
++        let mut state = self.state(0);
+         if self.running.load(Ordering::SeqCst) != 0 {
+             return false;
+         }
+@@ -709,14 +703,23 @@ impl Run {
+         true
+     }
+ 
+-    /// `hold_main`の止めを終え、待っている`rise`を進める。判定は`Advance`のどの出口でも、集めた後にこれを呼ぶ。
++    /// `hold_main`の止めを終え、門で待つworkerを進める。判定は`Advance`のどの出口でも、集めた後にこれを呼ぶ。
+     pub(crate) fn free_main(&self) {
+-        let Some(main) = self.main else {
+-            return;
+-        };
+-        let held = std::mem::replace(&mut self.state(main as usize).advancing, false);
++        let held = std::mem::replace(&mut self.state(0).advancing, false);
+         if held {
+-            self.slots[main as usize].ring.notify_all();
++            self.slots[0].ring.notify_all();
++        }
++    }
++
++    /// 時計の門。眠りを終えたworkerは、worker 0が仮想の時計を持つ間、worker 0の欄の条件変数で待つ
++    /// (docs/spec/scheduler.mdの「時計」)。
++    pub(crate) fn pass(&self) {
++        if !self.virtual_clock() {
++            return;
++        }
++        let mut state = self.state(0);
++        while state.advancing {
++            state.wait(&self.slots[0].ring);
+         }
+     }
+ 
+diff --git a/crates/eml_sched/src/sequence/main_worker.rs b/crates/eml_sched/src/sequence/main_worker.rs
+index 38a259a9..1ebc5977 100644
+--- a/crates/eml_sched/src/sequence/main_worker.rs
++++ b/crates/eml_sched/src/sequence/main_worker.rs
+@@ -146,6 +146,7 @@ impl<E: Exec> Main<'_, E> {
+                 let ready = core.ready_len() != 0 || core.to_collect() || core.timer_due();
+                 let risen = run.rise(k, ready);
+                 if risen {
++                    run.pass();
+                     idle::main_woke(core, pc);
+                 }
+                 risen
+diff --git a/crates/eml_sched/tests/clock.rs b/crates/eml_sched/tests/clock.rs
+index 9af80b9d..883c08c7 100644
+--- a/crates/eml_sched/tests/clock.rs
++++ b/crates/eml_sched/tests/clock.rs
+@@ -1245,3 +1245,208 @@ fn a_panic_in_the_advance_lets_the_main_worker_rise() {
+         })
+     );
+ }
++
++/// worker 1のタスクが5 ms眠り、起きてから5 msに予定した割り込みを待つ。worker 0は時計を進めた後、まず集めて割り込みを満たし、
++/// それからworker 1を起こすので、割り込みを聞く者はなく、runは止まる。worker 0のタスクは相手の来ない受け付けを待つ。それで
++/// worker 0は操作のhostになり、その集めは割り込みが満ちる前に`HandBack`を通る。worker 0はそこで、worker 1のタスクが割り込
++/// みを待ち始めるのを高々100 ms待つ。待ちに上限があるのはrunを終わらせるためだけである。
++#[test]
++fn a_scheduled_signal_fills_before_another_workers_timer_of_the_same_millisecond() {
++    let advances = AtomicU32::new(0);
++    let bound = bounded(&advances);
++    let waiting = (Mutex::new(false), Condvar::new());
++    let advanced = AtomicBool::new(false);
++    let hook = Hook::opening(Vec::new(), |k, point| {
++        bound.at(k, point);
++        if (k, point) == (0, Point::Kernel(Label::Verdict(Verdict::Advance))) {
++            advanced.store(true, Ordering::SeqCst);
++        }
++        if (k, point) == (0, Point::Shell(ShellPoint::HandBack))
++            && advanced.swap(false, Ordering::SeqCst)
++        {
++            wait_flag(&waiting, Duration::from_millis(100));
++        }
++    });
++    let listened = Mutex::new(0);
++    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
++        match item {
++            Item::Root(Root::Main) => {
++                let scope = open_root(core);
++                spawn_on(core, ctx, scope, 0);
++                spawn_on(core, ctx, scope, 1);
++            }
++            Item::Entry(entry) => match entry.kind {
++                EntryKind::Start if core.index() == 0 => {
++                    started(core, entry.cell);
++                    let t = listen(core, ctx, "127.0.0.1");
++                    *listened.lock().unwrap() = t;
++                    park_op(core, ctx, entry.cell, t);
++                }
++                EntryKind::Start => {
++                    started(core, entry.cell);
++                    sleep_for(core, entry.cell, 5, Word::imm(1));
++                }
++                EntryKind::ResumeIo { wake, op } => {
++                    assert_eq!(op, *listened.lock().unwrap(), "the accept never completes");
++                    resume_io(core, entry.cell, wake);
++                    let (_, t) = accept(core, ctx, op);
++                    park_op(core, ctx, entry.cell, t);
++                }
++                EntryKind::Resume { wake } => {
++                    assert_eq!(resumed(core, entry.cell, wake), WOKE);
++                    let heard = {
++                        let mut registry = core.shared().lock();
++                        let run = registry.park_signal(0, entry.cell, Word::imm(1)).unwrap();
++                        registry.watch(core.control());
++                        run.is_some()
++                    };
++                    raise_flag(&waiting);
++                    if heard {
++                        finish(core, ctx, entry.cell);
++                    }
++                }
++            },
++            Item::Root(Root::Result) => {}
++            Item::Job(_) => unreachable!("no job is listed"),
++        }
++        Ok(())
++    };
++    let scripts = many(2, hook, &enter);
++    let config = RunConfig::default()
++        .with_control(control(2))
++        .with_signals(vec![VirtualSignal {
++            at_ms: 5,
++            signal: Signal::Interrupt,
++        }]);
++    let outcome = run_config(&scripts, &config, None);
++    assert_eq!(
++        outcome.stop,
++        Some(Stopped {
++            worker: 0,
++            cause: Cause::Fault(RunFault::Stopped(Stop::Interrupted)),
++        })
++    );
++    assert!(!*waiting.0.lock().unwrap());
++}
++
++/// worker 0が時計を5 msの予定の割り込みまで進め、その後の集めで割り込みが満ちる前にいるときに、メインのworkerの`Park`が
++/// worker 1のタスクのゲートを知らせる。知らせはworker 1の眠った形を終えるが、worker 1はworker 0が集め終わるまで時計の門
++/// を通らないので、割り込みがrunを止め、知らせたタスクは動かない。worker 0は集めの中でタスクが動くのを高々100 ms待つ。
++/// 待ちに上限があるのはrunを終わらせるためだけで、時計を進める間にworker 1が動けば、タスクはその間に動く。
++#[test]
++fn a_peer_woken_in_the_advance_waits_for_the_collect() {
++    let advances = AtomicU32::new(0);
++    let bound = bounded(&advances);
++    let (gated, parked, collecting) = (
++        Arc::new(Latch::default()),
++        Arc::new(Latch::default()),
++        Arc::new(Latch::default()),
++    );
++    let gate = Arc::new(Mutex::new(None::<i64>));
++    let armed = Arc::new(AtomicBool::new(true));
++    let factory = {
++        let (gated, parked, collecting, gate, armed) = (
++            gated.clone(),
++            parked.clone(),
++            collecting.clone(),
++            gate.clone(),
++            armed.clone(),
++        );
++        park(move |pending| {
++            loop {
++                match pending.run() {
++                    // メインのworkerが眠ったら1回だけ、worker 1のタスクがゲートで待ち、worker 0が時計を進めた後の集めに
++                    // 来るのを待つ
++                    Progress::Wait(_) if armed.swap(false, Ordering::SeqCst) => {
++                        gated.wait();
++                        parked.open();
++                        collecting.wait();
++                        if let Some(gate) = *gate.lock().unwrap() {
++                            pending.poke(gate);
++                        }
++                    }
++                    Progress::Wait(_) => return pending.default_wait(),
++                    Progress::Stopping | Progress::Busy => return Ok(()),
++                }
++            }
++        })
++    };
++    let ran = (Mutex::new(false), Condvar::new());
++    let advanced = AtomicBool::new(false);
++    let leaves = vec![(0, vec![&*collecting, &*parked]), (1, vec![&*gated])];
++    let hook = Hook::opening(leaves, |k, point| {
++        bound.at(k, point);
++        if (k, point) == (0, Point::Kernel(Label::Verdict(Verdict::Advance))) {
++            advanced.store(true, Ordering::SeqCst);
++        }
++        if (k, point) == (0, Point::Shell(ShellPoint::HandBack))
++            && advanced.swap(false, Ordering::SeqCst)
++        {
++            collecting.open();
++            wait_flag(&ran, Duration::from_millis(100));
++        }
++    });
++    let seen = Mutex::new(Vec::new());
++    let listened = Mutex::new(0);
++    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
++        match item {
++            Item::Root(Root::Main) => {
++                let scope = open_root(core);
++                spawn_on(core, ctx, scope, 1);
++                spawn_on(core, ctx, scope, 0);
++            }
++            Item::Entry(entry) => match entry.kind {
++                EntryKind::Start if core.index() == 1 => {
++                    started(core, entry.cell);
++                    let g = core.open_gate();
++                    wait_gate(core, entry.cell, g, Word::imm(1));
++                    *gate.lock().unwrap() = Some(g);
++                    gated.open();
++                }
++                // メインのworkerとworker 1が眠った後に操作を出す
++                EntryKind::Start => {
++                    started(core, entry.cell);
++                    parked.wait();
++                    let t = listen(core, ctx, "127.0.0.1");
++                    *listened.lock().unwrap() = t;
++                    park_op(core, ctx, entry.cell, t);
++                }
++                EntryKind::ResumeIo { wake, op } => {
++                    assert_eq!(op, *listened.lock().unwrap(), "the accept never completes");
++                    resume_io(core, entry.cell, wake);
++                    let (_, t) = accept(core, ctx, op);
++                    park_op(core, ctx, entry.cell, t);
++                }
++                EntryKind::Resume { wake } => {
++                    assert_eq!(resumed(core, entry.cell, wake), WOKE);
++                    seen.lock()
++                        .unwrap()
++                        .push((core.index(), core.now_floor().unwrap()));
++                    raise_flag(&ran);
++                    finish(core, ctx, entry.cell);
++                }
++            },
++            Item::Root(Root::Result) => {}
++            Item::Job(_) => unreachable!("no job is listed"),
++        }
++        Ok(())
++    };
++    let scripts = many(3, hook, &enter);
++    let config = RunConfig::default()
++        .with_control(control(2))
++        .with_seat(Seat::Separate)
++        .with_main_park(factory)
++        .with_signals(vec![VirtualSignal {
++            at_ms: 5,
++            signal: Signal::Interrupt,
++        }]);
++    let outcome = run_config(&scripts, &config, None);
++    assert_eq!(
++        outcome.stop,
++        Some(Stopped {
++            worker: 0,
++            cause: Cause::Fault(RunFault::Stopped(Stop::Interrupted)),
++        })
++    );
++    assert_eq!(*seen.lock().unwrap(), []);
++}
+diff --git a/crates/eml_steps/Cargo.toml b/crates/eml_steps/Cargo.toml
+index f429fa96..ec2d876f 100644
+--- a/crates/eml_steps/Cargo.toml
++++ b/crates/eml_steps/Cargo.toml
+@@ -12,6 +12,7 @@ doctest = false
+ # vstdのほかには依存しない (docs/implementation/architecture.mdの「`eml_steps`の内部」)
+ [dependencies]
+ vstd = "=0.0.0-2026-10-25-0158"
++verus_state_machines_macros = "=0.0.0-2026-10-25-0158"
+ 
+ [package.metadata.verus]
+ verify = true
+diff --git a/crates/eml_steps/src/lib.rs b/crates/eml_steps/src/lib.rs
+index ae71fab6..427f191d 100644
+--- a/crates/eml_steps/src/lib.rs
++++ b/crates/eml_steps/src/lib.rs
+@@ -20,6 +20,7 @@ pub mod sleepers;
+ #[cfg(test)]
+ mod trust;
+ pub mod verdict;
++pub mod slice;
+ 
+ verus! {
+ 
+diff --git a/crates/eml_steps/src/trust.rs b/crates/eml_steps/src/trust.rs
+index 04847b30..0cad020a 100644
+--- a/crates/eml_steps/src/trust.rs
++++ b/crates/eml_steps/src/trust.rs
+@@ -9,6 +9,7 @@ const FILES: &[(&str, &str)] = &[
+     ("open.rs", include_str!("open.rs")),
+     ("plan.rs", include_str!("plan.rs")),
+     ("sleepers.rs", include_str!("sleepers.rs")),
++    ("slice.rs", include_str!("slice.rs")),
+     ("verdict.rs", include_str!("verdict.rs")),
+ ];
+ 
+diff --git a/crates/eml_steps/tests/main.rs b/crates/eml_steps/tests/main.rs
+index ad956a31..dd96bcc9 100644
+--- a/crates/eml_steps/tests/main.rs
++++ b/crates/eml_steps/tests/main.rs
+@@ -1,2 +1,3 @@
+ // 結合テストは1つのバイナリにまとめる (docs/implementation/testing.mdの「crate の中の置き方」)
+ mod explore;
++mod slice;
