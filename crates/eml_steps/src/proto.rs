@@ -279,6 +279,40 @@ pub open spec fn quiet(h: Pos) -> bool {
     &&& !h->Verdict_sub->Owned_owed
 }
 
+/// `Own`が`running`を0と読んだ: `Own`の1つ目の呼び出しの中か、それが読んだもの。
+pub open spec fn read_zero(h: Pos) -> bool {
+    ||| h is Verdict && h->Verdict_sub == (VSub::OwnA { zero: true })
+    ||| h is Verdict && h->Verdict_sub is OwnB && h->Verdict_sub->OwnB_zero
+    ||| h is Verdict && h->Verdict_sub is OwnC && h->Verdict_sub->OwnC_zero
+    ||| h is Verdict && h->Verdict_sub is Owned && !h->Verdict_sub->Owned_running
+}
+
+/// 判定が`Own`の後にrunを終えるか時計を進めると決めた: 次の効果が`RootClosed`、`Deadlock`か`Advance`である。
+/// これらを答えるのは`own_facts`だけである。
+pub open spec fn decided(h: Pos) -> bool {
+    &&& h is Verdict
+    &&& h->Verdict_e == verdict::Effect::RootClosed || h->Verdict_e == verdict::Effect::Deadlock
+        || h->Verdict_e == verdict::Effect::Advance
+}
+
+/// 起こしを運んでいる: 出す呼び出しの中で仕事を積んでまだ`waiting`を読んでいないか、受け渡しを決めてまだ行って
+/// いないか、起こす相手 (`Carry`) を持つ。
+pub open spec fn carrying(h: Pos) -> bool {
+    &&& h is Idle
+    &&& h->Idle_sub is Pushed || h->Idle_e == idle::Effect::PassOn || h->Idle_e
+        == idle::Effect::Wake
+}
+
+/// 欄`s`と位置`h`の組で、runが休んでいる: ループを出ていないworkerはみな眠った形にあり、`WakeZero`を負う者も起こしを
+/// 運ぶ者もなく、どの一覧も空で、ループを出ていないworkerの受け箱は空で、joinで待つworkerはいない。
+pub open spec fn rested(n: nat, s: Map<nat, SlotG>, h: Map<nat, Pos>) -> bool {
+    &&& forall|k: nat| k < n ==> (#[trigger] s[k]).sleeping || h[k] is Left
+    &&& forall|k: nat| k < n ==> !owes(#[trigger] h[k]) && !carrying(h[k])
+    &&& forall|k: nat| k < n ==> (#[trigger] s[k]).open == 0
+    &&& forall|k: nat| k < n && !(h[k] is Left) ==> (#[trigger] s[k]).inbox == 0
+    &&& forall|k: nat| k < n ==> !(#[trigger] s[k]).joining
+}
+
 pub open spec fn terminal(e: verdict::Effect) -> bool {
     e == verdict::Effect::Restart || e == verdict::Effect::RootClosed || e == verdict::Effect::Stop
         || e == verdict::Effect::Deadlock
@@ -715,6 +749,15 @@ tokenized_state_machine!{ proto {
         /// 最後の`Own`が`running`を読んだとき、どれかの位置が`WakeZero`を負っていた。
         #[sharding(not_tokenized)]
         pub owing1: bool,
+        /// 最後の`Own`が`running`を読んだときの欄。
+        #[sharding(not_tokenized)]
+        pub slots1: Map<nat, SlotG>,
+        /// 最後の`Own`が`running`を読んだときの位置。
+        #[sharding(not_tokenized)]
+        pub hands1: Map<nat, Pos>,
+        /// 最後の`Own`が自分の欄を読んだとき、worker 0の受け箱に知らせがあった。
+        #[sharding(not_tokenized)]
+        pub inbox0: bool,
     }
 
     pub open spec fn owing(&self) -> bool {
@@ -727,6 +770,8 @@ tokenized_state_machine!{ proto {
         &&& forall|k: nat| self.slots.dom().contains(k) <==> k < self.n
         &&& forall|k: nat| self.listed.dom().contains(k) <==> k < self.n
         &&& forall|k: nat| self.hands.dom().contains(k) <==> k < self.n
+        &&& forall|k: nat| self.slots1.dom().contains(k) <==> k < self.n
+        &&& forall|k: nat| self.hands1.dom().contains(k) <==> k < self.n
         &&& forall|k: nat| k < self.n ==> typed(k, #[trigger] self.hands[k], self.virt)
     }
 
@@ -808,6 +853,7 @@ tokenized_state_machine!{ proto {
             || self.owing() || w
         &&& both_zero(h) ==> self.calm1 || w
         &&& quiet(h) ==> self.calm1
+        &&& decided(h) ==> self.calm1
     }
 
     #[invariant]
@@ -818,6 +864,30 @@ tokenized_state_machine!{ proto {
             ==> self.owing() || w)
         &&& both_zero(h) ==> (self.owing1 ==> w)
         &&& quiet(h) ==> !self.owing1
+        &&& decided(h) ==> !self.owing1
+    }
+
+    /// `Count`の後、ほかのworkerがみな眠った形のままなら、`Lists`が読み終えた欄の一覧は空で、`Lists`の後はどの一覧も
+    /// 空である。
+    #[invariant]
+    pub fn lists(&self) -> bool {
+        let h = self.hands[0];
+        &&& self.calm && h is Verdict && h->Verdict_e == verdict::Effect::Lists && !lists_any(
+            h->Verdict_sub,
+        ) ==> forall|j: nat| j < lists_next(h->Verdict_sub) ==> (#[trigger] self.slots[j]).open == 0
+        &&& self.calm && counted(h) && h->Verdict_e != verdict::Effect::Lists ==> forall|j: nat|
+            j < self.n ==> (#[trigger] self.slots[j]).open == 0
+    }
+
+    /// `Own`が`running`を0と読み、そのとき`calm`で、`WakeZero`を負う者がいなかったなら、そのときrunは休んでいた。
+    /// 判定が`Own`の後にrunを終えるか時計を進めると決めたなら、`Own`が自分の欄を読んだときworker 0の受け箱は空だった。
+    #[invariant]
+    pub fn at_t1(&self) -> bool {
+        let h = self.hands[0];
+        &&& read_zero(h) && self.calm1 && !self.owing1 ==> rested(self.n, self.slots1, self.hands1)
+        &&& decided(h) ==> rested(self.n, self.slots1, self.hands1)
+        &&& h is Verdict && h->Verdict_sub is Owned ==> self.inbox0 == h->Verdict_sub->Owned_inbox
+        &&& decided(h) ==> !self.inbox0
     }
 
     init!{
@@ -837,6 +907,9 @@ tokenized_state_machine!{ proto {
             init calm = false;
             init calm1 = false;
             init owing1 = false;
+            init slots1 = fill(n, fresh_slot());
+            init hands1 = fill(n, Pos::Work);
+            init inbox0 = false;
         }
     }
 
@@ -1382,6 +1455,8 @@ tokenized_state_machine!{ proto {
             }];
             update calm1 = pre.calm;
             update owing1 = pre.owing();
+            update slots1 = pre.slots;
+            update hands1 = pre.hands;
         }
     }
 
@@ -1429,6 +1504,7 @@ tokenized_state_machine!{ proto {
                     holds: h->Verdict_sub->OwnC_holds,
                 },
             }];
+            update inbox0 = s.inbox > 0;
         }
     }
 
@@ -1988,6 +2064,25 @@ tokenized_state_machine!{ proto {
         owe_sum_at(pre.hands, post.hands, 0, pre.n);
         waits_at(pre.hands, post.hands, 0, pre.n);
         owing_kept(pre.hands, post.hands, 0, pre.n);
+        if pre.running == 0 && pre.calm && !pre.owing() {
+            assert forall|k: nat| k < pre.n implies (#[trigger] pre.slots[k]).sleeping
+                || pre.hands[k] is Left by {
+                run_sum_ge(pre.slots, pre.hands, k, pre.n);
+            }
+            assert forall|k: nat| k < pre.n implies !owes(#[trigger] pre.hands[k]) && !carrying(
+                pre.hands[k],
+            ) by {
+                run_sum_ge(pre.slots, pre.hands, k, pre.n);
+                assert(!owing_any(pre.hands, pre.n));
+            }
+            assert forall|k: nat| k < pre.n && !(pre.hands[k] is Left) implies (
+            #[trigger] pre.slots[k]).inbox == 0 by {
+                run_sum_ge(pre.slots, pre.hands, k, pre.n);
+            }
+            assert forall|k: nat| k < pre.n implies !(#[trigger] pre.slots[k]).joining by {
+                run_sum_ge(pre.slots, pre.hands, k, pre.n);
+            }
+        }
     }
 
     #[inductive(own_owed)]

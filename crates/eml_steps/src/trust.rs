@@ -4,6 +4,7 @@
 /// 調べるファイル。`src/`のこのファイル以外のすべてを載せる (`every_source_file_is_listed`が確かめる)。
 const FILES: &[(&str, &str)] = &[
     ("board.rs", include_str!("board.rs")),
+    ("claims.rs", include_str!("claims.rs")),
     ("idle.rs", include_str!("idle.rs")),
     ("lib.rs", include_str!("lib.rs")),
     ("limit.rs", include_str!("limit.rs")),

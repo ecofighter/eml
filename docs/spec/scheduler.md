@@ -498,6 +498,12 @@ workerが複数あるrunでは、`RunStats`はrunが作ったすべてのworker�
 
 Verusは、workerの数がいくつでも、どちらの時計でも、カーネルの呼び出しのどの並びも、誰が呼んでも、カーネルの値 (`Board`、`Slot`、`Set`) をどう組み合わせても、それぞれの値が属するインスタンスの機械`proto`の実行であることを証明する。また、`running`、`sleepers`、`searching`、`owed`と一覧の長さ`listed`が、数えるものに等しく、溢れないことも証明する。機械とその不変条件は`eml_steps`の`proto.rs`にある。カーネルの関数は、状態を変えるたびとworkerの位置を動かすたびにその遷移を行い、状態を読むときはそのトークンを持つ。位置を動かさないただの読み (`Board::holds()`、`Slot::sleeps()`、`Slot::open_len()`など) は、トークンを持って読むが遷移を行わない ([アーキテクチャ](../implementation/architecture.md)の「`eml_steps`の内部」)。カーネルのアトミックな語はvstdのアトミックな型で、どの操作も`SeqCst`である。
 
+Verusはまた、3つの主張を証明する (`eml_steps`の`claims.rs`)。1つ目は判定の手順の関数`verdict::step_spec`についての主張である。残りの2つは機械の到達できるどの状態でも成り立つので、機械がいつでも認める`wake`と`send`はそれらを偽にしない。
+
+- `claims::a_closed_root_ends_the_verdict`: `Count`がほかのworkerを読まず、`Lists`が載った仕事を読まず、`Registry`が閉じた根を読み、`Own`の読みがみな静かなら (止めるビットがなく、受け箱、`woken`、ほかのworkerの`running`、`owed`、mail、`NOTICE`のどれもない)、`Start`から進めた判定は`RootClosed`で終わる。期限、操作、シグナルを待つタスク、`holds`が何であっても、driverが進めないと答えていてもいなくても同じである
+- `claims::the_verdict_ends_only_when_quiet`: 判定が`Own`の後に`RootClosed`、`Deadlock`か`Advance`と答えるとき、`Own`が`running`を読んだ時点で次が成り立っていた。(1) ループを出ていないworkerはみな眠った形にあり、worker 0のほかのworkerは、同じ判定の`Count`が0を読んでから途切れずにそうだった。(2) `WakeZero`を負うworkerはなく、起こしを運ぶworker (積んだ後でまだ`waiting`を読んでいない出す側、受け渡しを決めてまだ行っていないworker、`Wake`の相手を持つworker) もなかった。(3) ループを出たworkerのものも含め、どの開いた一覧も空だった。(4) ループを出ていないworkerの受け箱はどれも空だった。worker 0の受け箱は、`Own`が自分の欄を読んだときにも空だった。(5) joinで待つworkerはなかった。`Own`が`running`を読んだ後の`wake`と`send`は除かない。どの行も、ループを出たworkerがいてもいなくても成り立つ
+- `claims::the_clock_is_held_at_rest`: worker 0が時計を持つ間 (`hold`から`free`まで)、runは仮想の時計で動き、ループを出ていないほかのworkerはみな休んでいる。休むとは、位置が`Park`の最初の手順の後から時計の門を通るまでにあることである。これは位置についての主張である。休むworkerが項を動かさず何も集めないことはST-2に拠る。位置を使わない手順 (受け箱を空けること、自分の一覧から取ること、join、`holds`) を、機械はいつでも認めるからである
+
 証明が捕まえないもの。これらはシェルのテスト、TSan、Miriが確かめる。
 
 - 眠りを終えた区間の後の鳴らしが届かないこと (ST-2)。カーネルは鳴らしを`#[must_use]`の値として返すだけである
@@ -509,7 +515,7 @@ Verusは、workerの数がいくつでも、どちらの時計でも、カーネ
 - 誤用の答えか誤りの後、workerのスレッドは止まるか、記録した止まりを読むまで動き続ける。どちらでもworkerは機械の中でその位置に残り、機械についての主張は、そのとき、その位置から動かないworkerについて述べる。誤りはその前に記録し、どのworkerが去るときもすべてのworkerを起こす
 - `cells`の意味 (タスクの持ち主の置き方と、起こしたタスクが知らせを受けること)
 
-載った仕事が取り残されないこと、判定が静かなときにだけrunを終えること、閉じた根が判定を終えることは、取る側が3つまでのrunについて、explorerが確かめる ([テスト戦略](../implementation/testing.md)の「`eml_steps`の検証」)。
+載った仕事が取り残されないことは、取る側が3つまでのrunについて、explorerが確かめる ([テスト戦略](../implementation/testing.md)の「`eml_steps`の検証」)。
 
 ## 信頼の一覧
 

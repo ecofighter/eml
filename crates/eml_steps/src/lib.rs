@@ -13,6 +13,7 @@
 use vstd::prelude::*;
 
 pub mod board;
+pub mod claims;
 pub mod idle;
 pub mod limit;
 pub mod open;
