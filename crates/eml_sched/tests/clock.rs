@@ -1331,8 +1331,10 @@ fn a_scheduled_signal_fills_before_another_workers_timer_of_the_same_millisecond
 
 /// worker 0が時計を5 msの予定の割り込みまで進め、その後の集めで割り込みが満ちる前にいるときに、メインのworkerの`Park`が
 /// worker 1のタスクのゲートを知らせる。知らせはworker 1の眠った形を終えるが、worker 1はworker 0が集め終わるまで時計の門
-/// を通らないので、割り込みがrunを止め、知らせたタスクは動かない。worker 0は集めの中でタスクが動くのを高々100 ms待つ。
-/// 待ちに上限があるのはrunを終わらせるためだけで、時計を進める間にworker 1が動けば、タスクはその間に動く。
+/// を通らないので、割り込みがrunを止め、知らせたタスクは5 msには動かない。worker 0は集めの中でタスクが動くのを高々
+/// 100 ms待つ。待ちに上限があるのはrunを終わらせるためだけで、時計を進める間にworker 1が動けば、タスクはその間に5 msで
+/// 動く。前に鳴ったwakerのためにdriverの待ちが時計を進めずに戻ると、知らせはその`Advance`の集めに来て、門は閉じていない
+/// ので、タスクは0 msで動く (docs/spec/scheduler.mdの「時計」)。それは許すので、新しい時刻で動いたかだけを確かめる。
 #[test]
 fn a_peer_woken_in_the_advance_waits_for_the_collect() {
     let advances = AtomicU32::new(0);
@@ -1448,5 +1450,12 @@ fn a_peer_woken_in_the_advance_waits_for_the_collect() {
             cause: Cause::Fault(RunFault::Stopped(Stop::Interrupted)),
         })
     );
-    assert_eq!(*seen.lock().unwrap(), []);
+    let late: Vec<_> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .copied()
+        .filter(|&(_, at)| at != 0)
+        .collect();
+    assert_eq!(late, []);
 }
