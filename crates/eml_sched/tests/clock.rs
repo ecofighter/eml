@@ -1245,3 +1245,86 @@ fn a_panic_in_the_advance_lets_the_main_worker_rise() {
         })
     );
 }
+
+/// worker 1のタスクが5 ms眠り、起きてから5 msに予定した割り込みを待つ。worker 0は時計を進めた後、まず集めて割り込みを満たし、
+/// それからworker 1を起こすので、割り込みを聞く者はなく、runは止まる。worker 0のタスクは相手の来ない受け付けを待つ。それで
+/// worker 0は操作のhostになり、その集めは割り込みが満ちる前に`HandBack`を通る。worker 0はそこで、worker 1のタスクが割り込
+/// みを待ち始めるのを高々100 ms待つ。待ちに上限があるのはrunを終わらせるためだけである。
+#[test]
+fn a_scheduled_signal_fills_before_another_workers_timer_of_the_same_millisecond() {
+    let advances = AtomicU32::new(0);
+    let bound = bounded(&advances);
+    let waiting = (Mutex::new(false), Condvar::new());
+    let advanced = AtomicBool::new(false);
+    let hook = Hook::opening(Vec::new(), |k, point| {
+        bound.at(k, point);
+        if (k, point) == (0, Point::Kernel(Label::Verdict(Verdict::Advance))) {
+            advanced.store(true, Ordering::SeqCst);
+        }
+        if (k, point) == (0, Point::Shell(ShellPoint::HandBack))
+            && advanced.swap(false, Ordering::SeqCst)
+        {
+            wait_flag(&waiting, Duration::from_millis(100));
+        }
+    });
+    let listened = Mutex::new(0);
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let scope = open_root(core);
+                spawn_on(core, ctx, scope, 0);
+                spawn_on(core, ctx, scope, 1);
+            }
+            Item::Entry(entry) => match entry.kind {
+                EntryKind::Start if core.index() == 0 => {
+                    started(core, entry.cell);
+                    let t = listen(core, ctx, "127.0.0.1");
+                    *listened.lock().unwrap() = t;
+                    park_op(core, ctx, entry.cell, t);
+                }
+                EntryKind::Start => {
+                    started(core, entry.cell);
+                    sleep_for(core, entry.cell, 5, Word::imm(1));
+                }
+                EntryKind::ResumeIo { wake, op } => {
+                    assert_eq!(op, *listened.lock().unwrap(), "the accept never completes");
+                    resume_io(core, entry.cell, wake);
+                    let (_, t) = accept(core, ctx, op);
+                    park_op(core, ctx, entry.cell, t);
+                }
+                EntryKind::Resume { wake } => {
+                    assert_eq!(resumed(core, entry.cell, wake), WOKE);
+                    let heard = {
+                        let mut registry = core.shared().lock();
+                        let run = registry.park_signal(0, entry.cell, Word::imm(1)).unwrap();
+                        registry.watch(core.control());
+                        run.is_some()
+                    };
+                    raise_flag(&waiting);
+                    if heard {
+                        finish(core, ctx, entry.cell);
+                    }
+                }
+            },
+            Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is listed"),
+        }
+        Ok(())
+    };
+    let scripts = many(2, hook, &enter);
+    let config = RunConfig::default()
+        .with_control(control(2))
+        .with_signals(vec![VirtualSignal {
+            at_ms: 5,
+            signal: Signal::Interrupt,
+        }]);
+    let outcome = run_config(&scripts, &config, None);
+    assert_eq!(
+        outcome.stop,
+        Some(Stopped {
+            worker: 0,
+            cause: Cause::Fault(RunFault::Stopped(Stop::Interrupted)),
+        })
+    );
+    assert!(!*waiting.0.lock().unwrap());
+}

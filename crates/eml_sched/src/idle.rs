@@ -398,6 +398,15 @@ unsafe fn judge<M: Mode, P: Policy>(
                 run.record(k, Cause::Fault(fault));
                 return Ended::Leave;
             }
+            // 期限の来たほかの区画の持ち主は、集めの後で起こす。worker 0自身のタイマーと予定のシグナルが先に満ちるので、
+            // 予定のシグナルは、同じミリ秒のほかのworkerのタイマーがタスクを再開するより前に満ちる
+            // (docs/spec/scheduler.mdの「時計」)
+            if effect == Effect::Advance
+                && let Err(fault) = wake_due(core, run)
+            {
+                run.record(k, Cause::Fault(fault));
+                return Ended::Leave;
+            }
         }
         match read {
             Ok(read) => {
@@ -424,8 +433,8 @@ impl Drop for Advancing<'_> {
 /// で`stalled`を返す。ほかのrunの`WaitUntil`は、保留がなくても戻らない期限なしの待ち (`u64::MAX`) で待つ。期限があれば
 /// driverを作ってから待つ。期限のある`Advance`は、まず期限なしに1回待ち、それが何も返さなければメインのworkerの欄で
 /// `running`を読み直してから (`Run::hold_main`) 期限まで待つ。driverのない`WaitUntil`は欄の条件変数で待つ。driverの
-/// 待ちが戻ったら、欄の区間で眠った形を終え、仮想の時計では期限の来た区画の持ち主を起こす (docs/spec/scheduler.mdの
-/// 「判定」「時計」)。行き詰まったかを返す。
+/// 待ちが戻ったら、欄の区間で眠った形を終える。期限の来たほかの区画の持ち主はここでは起こさず、判定が集めの後で起こす
+/// (`wake_due`、docs/spec/scheduler.mdの「判定」「時計」)。行き詰まったかを返す。
 fn wait<P: Policy>(core: &WorkerCore<P>, run: &Run, effect: Effect) -> Result<bool, RunFault> {
     let k = core.index();
     let advance = effect == Effect::Advance;
@@ -479,16 +488,14 @@ fn wait<P: Policy>(core: &WorkerCore<P>, run: &Run, effect: Effect) -> Result<bo
         }
         Some(Ok(true)) => {
             run.woke(k);
-            if advance {
-                wake_due(core, run)?;
-            }
             Ok(false)
         }
     }
 }
 
-/// 仮想の時計を進めた後、期限が今までに来たほかの区画の持ち主を起こす。ほかのworkerは自分の区画のタイマー
-/// を、起きた後の集めで外す (docs/spec/scheduler.mdの「時計」)。
+/// `Advance`でworker 0が集めた後、期限が今までに来たほかの区画の持ち主を起こす。時計が進まなかったときに呼んでも、
+/// 期限の来た持ち主を起こすだけで害はない。ほかのworkerは自分の区画のタイマーを、起きた後の集めで外す (docs/spec/scheduler.mdの
+/// 「時計」)。
 fn wake_due<P: Policy>(core: &WorkerCore<P>, run: &Run) -> Result<(), RunFault> {
     let (k, now) = (core.index() as usize, core.now_floor()?);
     let due: Vec<u32> = rank::registry(core.shared())
