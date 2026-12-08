@@ -684,6 +684,23 @@ fn a_sleeper_does_not_join_and_a_joiner_does_not_park() {
     assert!(!r.at(1).join_begin());
 }
 
+/// joinを待つworkerはループを出ず、ループを出たworkerはjoinを待たない。
+#[test]
+fn a_joiner_does_not_leave_and_a_left_worker_does_not_join() {
+    let r = run(2, 0, true);
+    assert!(r.at(1).join_begin());
+    assert_eq!(r.at(0).bye(1), Some(Ring::Quiet));
+    assert!(!r.at(1).leave());
+    r.at(1).join_stop();
+    assert!(r.at(1).leave());
+    assert!(!r.at(1).join_begin());
+    assert!(r.at(0).join_begin());
+    assert!(!r.at(0).leave());
+    r.at(0).join_stop();
+    assert!(r.at(0).leave());
+    assert!(!r.at(0).join_begin());
+}
+
 /// メインのworkerのparkの入口は、メインのworkerだけのものである。worker 0は空きの手順の`Park`からだけparkする。
 #[test]
 fn only_the_main_worker_parks_from_work() {

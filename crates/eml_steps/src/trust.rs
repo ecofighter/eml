@@ -16,7 +16,8 @@ const FILES: &[(&str, &str)] = &[
     ("verdict.rs", include_str!("verdict.rs")),
 ];
 
-/// Verusに確かめさせない項目を表す語と、`unsafe`。
+/// Verusに確かめさせない項目を表す語と、`unsafe`。`spinoff_prover`、`opaque`、`truncate`は、検証の仕方を変える属性で
+/// ある。
 const PATTERNS: &[&str] = &[
     "unsafe",
     "external_body",
@@ -36,6 +37,11 @@ const PATTERNS: &[&str] = &[
     "admit (",
     "Tracked::assume_new",
     "Ghost::assume_new",
+    "verifier::trusted",
+    "proof_from_false",
+    "spinoff_prover",
+    "opaque",
+    "truncate",
 ];
 
 fn is_ident(c: char) -> bool {

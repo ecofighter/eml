@@ -108,7 +108,7 @@ workerは項を動かすか完了を集めると、mailを見る借りを負う�
 5. `idle::step`、`verdict::step`、`plan::next`の各効果の前に、lockを持たずに`Policy::at(Point::Kernel(label))`を呼ぶ。効果でないカーネルの呼び出し (`rise`、`take_own`、`take_detached`、`raise_holds`、`lower_holds`、`Slot::wake`、`Slot::send`、`Slot::sleeps`、`bye`、`leave`、`scan_end`、`hold`、`free`、`woke`、`after_wait`) は知らせない。後の5つは、知らせた効果の一部である。時計の門は効果`Gate`なので、この規則に例外はない
 6. 「信頼の一覧」のST-1とST-2を守る
 
-各workerは、順位2のlockの下に欄を1つ持つ。lockの中身はカーネルの`Slot`で、知らせの受け箱、workerが眠った形にあるか (`sleeping`)、誰かが起こしたか (`woken`)、`wait_join`で待つか (`joining`)、worker 0が仮想の時計を進めているか (`advancing`)、開いた一覧を持つ。欄はほかに条件変数を持つ。`advancing`を使うのはworker 0の欄だけである (「時計」)。開いた一覧の仕事の数 (`listed`) とworkerの位置はカーネルの`Board`にあり、`listed`を書くのはその欄の区間の中だけである。`Board`はrunの4つの数もアトミックな語として持ち、どれも`SeqCst`で読み書きする (「証明すること」)。眠った形にないworkerの数で欄の数 (Nで、分かれた席のrunではN+1) から始まる`running`、`sleepers`、`searching`、`running`を0にしてまだworker 0を起こしていない`Park`の数`owed`である。`sleepers`と`searching`は1つのアトミックな語を分け合い、出すことはその`Push`の呼び出しの中で2つを1回の読みで読む。カーネルのモデルは2つを1つの遷移で読むからである。
+各workerは、順位2のlockの下に欄を1つ持つ。lockの中身はカーネルの`Slot`で、知らせの受け箱、workerが眠った形にあるか (`sleeping`)、誰かが起こしたか (`woken`)、`wait_join`で待つか (`joining`)、worker 0が仮想の時計を進めているか (`advancing`)、workerがループを出たか (`left`)、開いた一覧を持つ。欄はほかに条件変数を持つ。`advancing`を使うのはworker 0の欄だけである (「時計」)。開いた一覧の仕事の数 (`listed`) とworkerの位置はカーネルの`Board`にあり、`listed`を書くのはその欄の区間の中だけである。`Board`はrunの4つの数もアトミックな語として持ち、どれも`SeqCst`で読み書きする (「証明すること」)。眠った形にないworkerの数で欄の数 (Nで、分かれた席のrunではN+1) から始まる`running`、`sleepers`、`searching`、`running`を0にしてまだworker 0を起こしていない`Park`の数`owed`である。`sleepers`と`searching`は1つのアトミックな語を分け合い、出すことはその`Push`の呼び出しの中で2つを1回の読みで読む。カーネルのモデルは2つを1つの遷移で読むからである。
 
 知らせ (`Notice`) は、タスクの持ち主のworkerに届く。`Place`は、`cells::Registry::start`がこのworkerを持ち主にしたタスクで、その閉包はタスクの論理的なIDへ共有にした`Marked`である (SM-6)。`Wake`は持ち主のタスクの起こし、`Cancel`は持ち主のタスクの取り消しで、受けたworkerがタスクを待ちから外す。`cells`は登録表を持ったまま`Mailer`を通してこれらを送るので、相手の欄のlockは登録表の下の順位2のlockである。持ち主は受け箱を取るとき (`Inbox`か集め) にこれらを処理する。`Joined`は取られた右の子の値を親のworkerに運び、それを取るのは`wait_join`だけである (「`par`のforkとjoin」)。runにないworkerへの知らせは内部の誤りである。`Submit`と`CancelIo`は操作のhostに届き、hostは操作を自分のdriverに出すか、driverに取り消しを求める。`Completion`は記録の持ち主に届き、持ち主はhostがそこに置いた結果を適用する (「I/Oの受け持ち」)。
 
@@ -506,7 +506,7 @@ Verusは、workerの数がいくつでも、どちらの時計でも、カーネ
 - 誰が行うか。機械は行う者を区別しないので、呼び手自身でないworkerの番号での呼び出しも機械の実行である。そのworkerがちょうどその位置にいなければ、カーネルは誤用と答える (ST-2)
 - `Listed`などの誤用の答えが起きないこと。これはループと生成したコードの性質 (項は戻る前に自分のforkをjoinする) である
 - runが進み続けること (explorerの表明 (6) と (7)、[テスト戦略](../implementation/testing.md)の「`eml_steps`の検証」)
-- 誤用の答えか誤りの後でスレッドが止まったworkerは、機械の中でその位置に残る。機械についての主張は、そのとき、もう動かないworkerについて述べる。誤りはその前に記録し、どのworkerが去るときもすべてのworkerを起こす
+- 誤用の答えか誤りの後、workerのスレッドは止まるか、記録した止まりを読むまで動き続ける。どちらでもworkerは機械の中でその位置に残り、機械についての主張は、そのとき、その位置から動かないworkerについて述べる。誤りはその前に記録し、どのworkerが去るときもすべてのworkerを起こす
 - `cells`の意味 (タスクの持ち主の置き方と、起こしたタスクが知らせを受けること)
 
 載った仕事が取り残されないこと、判定が静かなときにだけrunを終えること、閉じた根が判定を終えることは、取る側が3つまでのrunについて、explorerが確かめる ([テスト戦略](../implementation/testing.md)の「`eml_steps`の検証」)。

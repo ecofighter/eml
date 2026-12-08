@@ -12,18 +12,28 @@ use crate::verdict;
 verus! {
 
 /// 欄のうち機械が見るもの。`inbox`は受け箱の長さ、`open`は開いた一覧の長さで、`advancing`はworker 0の欄だけで使う。
+/// `left`はworkerがループを出たことで、欄の区間の中で読める位置の写しである。
 pub ghost struct SlotG {
     pub sleeping: bool,
     pub woken: bool,
     pub joining: bool,
     pub advancing: bool,
+    pub left: bool,
     pub inbox: nat,
     pub open: nat,
 }
 
 /// 新しい欄。
 pub open spec fn fresh_slot() -> SlotG {
-    SlotG { sleeping: false, woken: false, joining: false, advancing: false, inbox: 0, open: 0 }
+    SlotG {
+        sleeping: false,
+        woken: false,
+        joining: false,
+        advancing: false,
+        left: false,
+        inbox: 0,
+        open: 0,
+    }
 }
 
 /// runの語`waiting`の2つの数。
@@ -767,6 +777,21 @@ tokenized_state_machine!{ proto {
             || self.hands[k] is Left
     }
 
+    /// 欄の`left`は、位置が`Left`であることに等しい。
+    #[invariant]
+    pub fn left_means(&self) -> bool {
+        forall|k: nat| k < self.n ==> ((#[trigger] self.slots[k]).left <==> self.hands[k] is Left)
+    }
+
+    /// joinで待つworkerは、眠った形になく、ループを出ていない。
+    #[invariant]
+    pub fn join(&self) -> bool {
+        forall|k: nat| k < self.n && (#[trigger] self.slots[k]).joining ==> {
+            &&& !self.slots[k].sleeping
+            &&& !(self.hands[k] is Left)
+        }
+    }
+
     /// `bye`から`leave`までのworkerは、0を読んだ判定のためにworker 0の欄に`woken`を残している。
     #[invariant]
     pub fn leaving(&self) -> bool {
@@ -858,11 +883,11 @@ tokenized_state_machine!{ proto {
         }
     }
 
-    /// `wait_join`の待ちに入る。眠った形のworkerは項を動かしていない。
+    /// `wait_join`の待ちに入る。眠った形のworkerとループを出たworkerは項を動かしていない。
     transition!{
         join_begin(k: nat) {
             remove slots -= [k => let s];
-            require !s.sleeping;
+            require !s.sleeping && !s.left;
             add slots += [k => SlotG { joining: true, ..s }];
         }
     }
@@ -1524,26 +1549,30 @@ tokenized_state_machine!{ proto {
 
     transition!{
         leave_peer(k: nat) {
-            have slots >= [k => let s];
+            remove slots -= [k => let s];
             remove hands -= [k => Pos::Leaving];
+            require !s.joining;
             assert(!s.sleeping);
             assert(pre.running >= 1) by {
                 run_sum_ge(pre.slots, pre.hands, k, pre.n);
             };
             update running = (pre.running - 1) as nat;
+            add slots += [k => SlotG { left: true, ..s }];
             add hands += [k => Pos::Left];
         }
     }
 
     transition!{
         leave_zero() {
-            have slots >= [0 => let s];
+            remove slots -= [0 => let s];
             remove hands -= [0 => Pos::Work];
+            require !s.joining;
             assert(!s.sleeping);
             assert(pre.running >= 1) by {
                 run_sum_ge(pre.slots, pre.hands, 0, pre.n);
             };
             update running = (pre.running - 1) as nat;
+            add slots += [0 => SlotG { left: true, ..s }];
             add hands += [0 => Pos::Left];
         }
     }

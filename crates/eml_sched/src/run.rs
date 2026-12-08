@@ -521,7 +521,9 @@ impl Run {
                 drop(state);
                 self.record(
                     k,
-                    Cause::Fault(RunFault::Internal("a worker waits at a join while asleep")),
+                    Cause::Fault(RunFault::Internal(
+                        "a worker waits at a join while asleep or after it left",
+                    )),
                 );
                 signs.set_phase(k, Phase::Run);
                 return Err(Stop::Ended);

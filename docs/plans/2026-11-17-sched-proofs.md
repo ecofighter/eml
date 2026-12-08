@@ -294,10 +294,10 @@ One row = one transition (or a pair split on the slot's own `sleeping`); at most
 | `free()` (`advancing_0 := false`; the same pending step, `sub` cleared) | `Slot::free(&mut self) -> bool` (the ring) on slot 0 | slot 0 | none | 0 | SP-D2's `Run::free` | SP-3a [V] |
 | `raise_holds` | `Board::raise_holds(&self) -> bool` | none | `holds` swap | none | run.rs:775-783 | SP-3b-2 |
 | `lower_holds` then `wake(0)` | `Slot::lower_holds(&mut self) -> bool` on slot 0 | slot 0 | `holds` swap, then `running` | none | main_worker.rs:297-298 | SP-3b-2 |
-| `join_begin(k)`, `join_take(k)` (`inbox` -1), `join_stop(k)`; the read `has_join` (drive.rs:343) | `Slot::join_begin`, `join_take`, `join_stop` (the shell waits between calls), `Slot::has_join(&self)` | slot k | none | none [I; A-6] | run.rs:560-584, drive.rs:343 | SP-3b-2 |
+| `join_begin(k)` (`require !sleeping && !left`), `join_take(k)` (`inbox` -1), `join_stop(k)`; the read `has_join` (drive.rs:343) | `Slot::join_begin`, `join_take`, `join_stop` (the shell waits between calls), `Slot::has_join(&self)` | slot k | none | none [I; A-6] | run.rs:560-584, drive.rs:343 | SP-3b-2 (`left`: the CP-2 fix) |
 | `bye_sleeping(k)` / `bye_awake(k)` (`k != 0`; = `wake(0)`; k from `Work` to `Leaving`) | `Slot::bye(&mut self /* slot 0 */, k) -> Option<bool>` | slot 0 | `running` (+1 if 0 sleeps) | k | `Run::leave` run.rs:683-706, called at sequence.rs:895, :912 | SP-3a [V] |
-| `leave_peer(k)` (`require Leaving`; `running` -1; to `Left`) | `Slot::leave(&mut self)` on its own slot | slot k | `running` | k | `Run::leave` run.rs:683-706 | SP-3a [V machine only] |
-| `leave_zero()` (worker 0 from `Work`; `running` -1) | `Slot::leave(&mut self)` on slot 0 | slot 0 | `running` | 0 | `Run::leave` run.rs:683-706 | SP-3a [V: a restriction of the slice's row] |
+| `leave_peer(k)` (`require Leaving` and `!joining`; `running` -1; `left := true`; to `Left`) | `Slot::leave(&mut self)` on its own slot | slot k | `running` | k | `Run::leave` run.rs:683-706 | SP-3a [V machine only] |
+| `leave_zero()` (worker 0 from `Work`, `require !joining`; `running` -1; `left := true`) | `Slot::leave(&mut self)` on slot 0 | slot 0 | `running` | 0 | `Run::leave` run.rs:683-706 | SP-3a [V: a restriction of the slice's row] |
 
 - As built in SP-3a: every row that moves a position is already a machine transition, because the `hands` token sits in `at[k]` with `t.value() == p.value().pos(..)` (D-19). The rows of later units exist as hand-only transitions (the hand's pending effect required, the normalized `step_spec` answer added, the read facts as ghost arguments): `inc_*`/`dec_*`, `enlist`, `delist(other, present)`, `pass_on(popped, t)`, `scan_visit(start, took)`, `scan_end`, `publish(probe)` (one transition, no `Pushed`), `lists(any)` (one transition), `registry(r)`, `after_wait(stalled)`, `own_facts`, and `own_slot(holds)` (no `own_holds`). `join_take` (`inbox` -1) and the `Wait` exit (`rest`, `require !sleeping` on slot 0) are already transitions with their slot state. `carry_wake` is the pair `carry_wake_sleeping`/`carry_wake_awake`; worker 0's driver-wait return in the verdict is the pair `zero_woke_sleeping`/`zero_woke_awake` (hand read with `have`). Later units add state to these transitions or reshape them (SP-3b-1, SP-3b-2, SP-3c).
 - No row models a lock. The machine admits every interleaving the locks forbid; slot-0 fields that `Own` reads under its guard are recorded by the last `Own` transition, sound because the exec function holds `&mut` to slot 0 for the whole call [V: the slice has no "held" state].
@@ -343,7 +343,7 @@ One row = one transition (or a pair split on the slot's own `sleeping`); at most
 | OWING1 | `OwnA{zero}`: `owing1 ==> owing \|\| woken_0`; `OwnB{zero, owed0}`: `owing1 ==> woken_0`; `Owned{quiet}`: `!owing1` | [V] slice `trace1` | SP-3a |
 | WAIT | `sleepers`, `searching` equal the number of hands between `inc_*` and `dec_*`; `set` has no duplicate and holds only hands between `enlist` and `delist`/a pop | [I] | SP-3b-1 (counts), SP-5a (the set's membership) |
 | LISTED | `listed[j] == open_j` | [I] (the same transition changes both) | SP-3b-2 |
-| JOIN | `joining_k ==> !sleeping_k && hand k is not Left` (with a `Join` position if A-6 fails: `joining_k ==>` hand k is `Join`) | [I] | SP-4 |
+| JOIN | `joining_k ==> !sleeping_k && hand k is not Left` (with a `Join` position if A-6 fails: `joining_k ==>` hand k is `Join`) | [V] invariants `join` and `left_means` (`left_k <==> hand k is Left`); dropping `join_begin`'s `require !s.left` fails `join` | the CP-2 fix (A-6 holds: no `Join` position) |
 | LISTS | hand 0 at `Lists{next, any: false}` or later in the same pass, with `calm`: `open_j == 0` for every `j < next` | [I] | SP-4 |
 | POPPED | no hand Left: a taker t in a doomed shape (below, flags ignored) satisfies: `t` in `set`, or some hand has `Carry{t}`, or `woken_t`, or `inbox_t > 0` | [I] | SP-5a |
 | GUARD | no hand Left or Leaving, `open_j > 0` imply one of: (g0) j is a taker and not sleeping; (g1) hand j is inside its publish call after the push (`Pushed`), has decided a pass-on after a true probe and not performed it, or holds a `Carry`; (g2) some taker `k != j` is not doomed for j | [I] | SP-5b |
@@ -399,7 +399,7 @@ Function names in `claims.rs` are descriptive (defaults below; the implementer m
   3. every list is empty (LISTS + LISTED: nobody pushed in [t0, t1]); lists of Left workers included;
   4. every inbox of a peer not Left is empty (ASLEEP), so no undelivered `Joined` waits there; worker 0's inbox is empty at `own_slot`;
   5. no worker waits at a join (JOIN).
-  A `wake` or `send` after t1 does not falsify any line. Lines 1 and the `Owing` half of line 2 hold after a leave for any stop argument [V slice]; lines 3 and 5 after a leave are proved in SP-4 or stated as not covered (Appendix B).
+  A `wake` or `send` after t1 does not falsify any line. Lines 1 and the `Owing` half of line 2 hold after a leave for any stop argument [V slice]; line 3 after a leave is proved in SP-4 or stated as not covered (Appendix B); line 5 after a leave follows from JOIN (a left worker is not joining) [I].
 - **P3-core** (`claims::the_clock_is_held_at_rest`): in every reachable state in which worker 0's position is `Holding`, the run is on the virtual clock and every other worker that has not left rests: its position is between the first step of its `Park` and its pass of the gate (inside `Park` after its first step, or pending `WakeZero`, `Sleep` or `Gate`). A `wake` or a `send` at any time does not falsify it. [V slice: `hold_rests`, lemma `the_clock_is_held_at_rest`.]
 - **P5** (`claims::a_closed_root_ends_the_verdict`; explorer (5); pure): for `seen` with `running == 0`, nothing listed, own facts quiet, root closed: iterating `verdict::step_spec` from `Start` ends in `RootClosed` for both values of `stalled`.
 - **P2-full** (`claims::a_deadlock_has_no_source`; world; explorer (4) "Deadlock with a source raised"): `Deadlock` only when `holds` read false at `own_holds`, the registry's `timer`, `ops`, `signal_waiters` read quiet at `Registry` and unchanged up to t1 (ST-6 with P2-core line 1), and `mail` and `NOTICE` read quiet under slot 0's guard (ST-1).
@@ -429,7 +429,7 @@ Written in SP-3c in this wording (English; translate into Japanese per CLAUDE.md
 - who performs: the machine has no performer identity, so a call with a worker index that is not the caller's own is a run of the machine; it is answered as misuse unless that worker is at exactly that position (ST-2);
 - that the `Listed` and other misuse answers never fire (a property of the loop and of generated code: "an item joins its forks before it returns");
 - (6), (7): progress;
-- a worker whose thread stops after a misuse answer or a fault stays in the machine at its position; the claims then speak of a worker that will not move. The fault is recorded before, and every leave wakes every worker;
+- after a misuse answer or a fault a worker's thread stops, or runs on until it reads the recorded stop (the main worker after a refused `rise`: `Main.asleep` is cleared and the turn goes on); either way the worker stays in the machine at its position, and the claims then speak of a worker that does not move from it. The fault is recorded before, and every leave wakes every worker;
 - `cells` semantics (owner placement; that a woken task gets a notice): the placement half of the roadmap item.
 
 #### D-17: The U5 fix (SP-D)
@@ -480,7 +480,7 @@ Over SP-D, about 20 lines (`s3-clone.diff`'s `run.rs`, `idle.rs` `sleep`, `main_
 - `Slot::sleeps(&self) -> bool`: a non-effect read of `sleeping` (no transition; total, `wf()` only), used only by the main worker's condition-variable wait without a driver (`Run::wait`), so `Main::awake` stays the only path that ends that sleep (D-20). It is not the removed `asleep`, which served worker 0's verdict wait (now the `Wait` exit). SP-3a binds it as a read of `sleeping` under the slot token.
 - The scan: `Slot::scan_visit(k)` on slot j requires `j != k` and j next in the cyclic order from the first visited slot (`WorkerCore::victims`, core.rs:409-421, already visits that way); a take ends the scan and answers the next effect; `Board::scan_end(k)` ends a scan that took nothing after n-1 visits. From `Work` a visit is the loop's `Foreign` and tracks nothing.
 - The shell keeps no `pc` and no `Seen`. The first effect of an entry comes from `idle::first(entry, ..)` / `verdict::first(..)` (pure, `#[inline(always)]`, `ensures` against `step_spec`); `eml_sched` names no `idle::step`, `verdict::step`, `idle::Pc`, `verdict::Pc`, `idle::Seen`, `verdict::Seen` (G-6). `Main.asleep` becomes a `bool`.
-- Refusals added with the pending steps: `hold` and `free` (no forged `Owned { quiet: true }`), `scan_visit`'s `j != k`, `join_begin` refusing a sleeping slot, `park` refusing a joining one, worker 0's `park` reaching `Sleep` only from `pc.at` `Parked`: the main worker's `MainPark` entry is refused for every worker but `mw`, so worker 0 never reaches `MainParked` (ASLEEP for worker 0 needs `Parked`; SP-3a's mutation); the arm `At::Slept if !self.sleeping` of `Slot::park` goes (K2-5).
+- Refusals added with the pending steps: `hold` and `free` (no forged `Owned { quiet: true }`), `scan_visit`'s `j != k`, `join_begin` refusing a sleeping slot or a left one (the CP-2 fix: `left` in `SlotG` and `Slot`, set by `Slot::leave` under its own slot; `Run::join_wait` unchanged but for its fault text), `leave` refusing a joining slot (the CP-2 fix: JOIN must survive `leave_*`), `park` refusing a joining one, worker 0's `park` reaching `Sleep` only from `pc.at` `Parked`: the main worker's `MainPark` entry is refused for every worker but `mw`, so worker 0 never reaches `MainParked` (ASLEEP for worker 0 needs `Parked`; SP-3a's mutation); the arm `At::Slept if !self.sleeping` of `Slot::park` goes (K2-5).
 - The fork path keeps one `pick`/`place` in `Slot::publish` and none in `take_own`; inside `publish` the entry step folds to a constant and the second `step` is one branch on the probe; the shell's `publish` loses its two `step` calls.
 - Each worker's `seats[k]`, `at[k]`, `listed[k]` sit on a cache line of their own (default: one `Box` per worker, A-10).
 - A step of worker `k` is a method of the object whose lock it holds, taking `k` where the object is not `k`'s own (`slot_j.scan_visit(k)`, `slot0.wake_zero(k)`, `slot0.pass(k)`, `slot0.bye(k)`, `set.enlist(k)`); lock-free steps are `Board` methods (`board.count()`, `board.raise_sleepers(k)`). Rows of D-11 give the names.
@@ -580,6 +580,7 @@ Each unit adds its rows (file, edit, reason) in its own commit and names them in
 | F-11 | SP-3b-1 | `eml_steps`: `src/idle.rs` | the spec predicates `sleeper_at`, `searcher_at` and the lemma `the_counts_move_only_at_their_effects` (no exec change) | WAIT's counting conjunct; predicates over positions live in `idle.rs` with a lemma against `step_spec` (G-6) |
 | F-12 | SP-3b-1 | `eml_sched`: `src/sequence.rs`, `src/run.rs` | `sequence::run` refuses a worker count outside `Board::new`'s bounds with `Internal`; `Run::with_seat`'s `expect` message names an internal error | `Board::new` refuses `n > u32::MAX` (`waiting`'s 32-bit counts); the documented `Limits.workers` range and the shell agree |
 | F-13 | SP-3c | `eml_sched`: `tests/gates.rs`, `tests/end.rs`, `tests/support.rs`, `tests/placement.rs` | the new tests `gates::lowering_holds_alone_wakes_worker_0` (ST-5's item for the gate and GUI wakes: `lowering_holds_wakes_worker_0` also wakes worker 0 itself, so it does not isolate the kernel's wake) and `end::a_leaving_worker_wakes_a_sleeping_peer` (ST-5's END `wake_all`, with a doorbell so the monitor does not mask it, and a 20 s watchdog); `Latch::wait_for` in `support.rs`, used by both `lowering_holds_*` tests so a missing wake fails instead of hanging; the doc comment of `listed_is_read_only_by_the_verdict_and_under_its_lock` cites 「判定」 instead of the old ST-2 | D-15 (ST-5 names a test per item), Work 3 (the sweep of the old ST-2 citations) |
+| F-14 | the CP-2 fix | `eml_steps`: `src/{proto,slot,trust}.rs`, `tests/kernel.rs` (new test `a_joiner_does_not_leave_and_a_left_worker_does_not_join`); `eml_sched`: `src/run.rs` (`join_wait`'s fault text only) | `left` in `SlotG` and `Slot`; JOIN and `left_means` as invariants; `join_begin` refuses a left slot, `leave` a joining one; `#[must_use]` on `wake_zero`, `carry_wake`, `lower_holds`, `bye`, `free`; five more `PATTERNS` | CP-2's F1, F4, F5 |
 | | other units | `eml_heap` | none | out of scope |
 
 ### 6.2 Test rules and kinds
@@ -922,7 +923,11 @@ Every unit's completion criteria start with G-std. The lists below give only the
 
 - Purpose: the first claims; P2-core is half of the success condition.
 - Targets: `crates/eml_steps/src/{claims.rs (new), proto.rs, lib.rs, trust.rs}`; scheduler.md 「証明すること」.
-- Work: LISTS and JOIN (D-13); `claims.rs` with the three statements of D-14; `FILES` gains `claims.rs`; D-22's SP-4 text.
+- Work: LISTS (D-13; JOIN is already an invariant since the CP-2 fix); `claims.rs` with the three statements of D-14; `FILES` gains `claims.rs`; D-22's SP-4 text.
+- Notes from CP-2:
+  - P3-core's "rests" means the position. That a resting worker runs no item and collects nothing during the hold rests on ST-2 (`drain`, `take`, the joins, `raise_holds`, `lower_holds` take no position, so the machine admits them); 「証明すること」 says so.
+  - LISTS in this shape verified at CP-2 with no proof text, on every transition, and is not vacuous (it fails at `lists_visit` when the visit records `any: false` regardless): `calm` and pending `Lists` with `!any` imply `open_j == 0` for `j < next`; `calm` and `counted(h)` with `e != Lists` imply every `open_j == 0`. It needs no Left hypothesis, so line 3's after-leave form comes with it.
+  - P2-core at t1: lines 2 (the publish/`Carry` half), 3, 4, 5 need a record of t1 beyond `calm1`/`owing1`. Add `not_tokenized` history written in `own_running` (a bool such as "every list empty at t1", or one snapshot of `slots`/`hands` replacing the two bools), and extend `trace` to the positions after `own_facts` (`(End, RootClosed)`, `(End, Deadlock)`, `(Advanced, Advance)`). At t1, `running == 0` gives "every worker not Left sleeps" from `counts`; ASLEEP then gives the inboxes, OWN and the positions.
 - Test changes: K2-4 (`FILES`).
 - Left to the implementer: the proof structure; the claim functions' names (D-14 defaults).
 - Condition: always.
@@ -939,6 +944,7 @@ Every unit's completion criteria start with G-std. The lists below give only the
 - Purpose: the set's membership part of WAIT and POPPED (D-13).
 - Targets: `crates/eml_steps/src/proto.rs`.
 - Work: the conjuncts and their induction over every transition.
+- Notes from CP-2: GUARD is not inductive under a position-less `drain` if "doomed" includes `inbox_k == 0`. The recommendation, to be verified here: drop `inbox` from "doomed" and from POPPED instead of giving `drain` a position (A-4); on paper no GUARD or POPPED step uses `inbox > 0` as its witness. `set.no_duplicates()` and "members `< n`" verified at CP-2 with no proof text.
 - Test changes: none.
 - Left to the implementer: the proof structure.
 - Condition: always.
@@ -951,6 +957,7 @@ Every unit's completion criteria start with G-std. The lists below give only the
 - Purpose: GUARD and the claim P1; with it the success condition is met.
 - Targets: `crates/eml_steps/src/{proto,claims}.rs`; scheduler.md 「証明すること」.
 - Work: GUARD (D-13); `claims::no_listed_job_is_stranded`; D-22's SP-5b text.
+- Notes from CP-2: `inc_sleepers` from `Work` has no `k == 0 || k != mw`, so the machine lets the main worker take the peer `Idle` entry. Add the taker `require` (and an exec refusal in `Board::raise_sleepers`) only if the proof needs "set members are takers", after checking that the shell's main worker never calls `idle()`.
 - Test changes: none.
 - Left to the implementer: the proof structure.
 - Condition: always.
@@ -1040,7 +1047,7 @@ Checkpoint record (filled in the commit after each checkpoint; CP-4's in SP-9's 
 | Checkpoint | Result |
 |---|---|
 | CP-1 | |
-| CP-2 (findings and verdicts) | |
+| CP-2 (findings and verdicts) | Sound for what 「証明すること」 claims; no high finding. F1 (medium, JOIN not inductive): fixed by option (b), `left` in the slot, JOIN in full now, plus `leave` refusing a joining slot (the review's option (b) alone left `leave_*` breaking JOIN). F2 (low): no code; SP-4 words P3-core. F3 (low): D-16's bullet and 「証明すること」 reworded; `Main.asleep` kept (D-19). F4 (low): `#[must_use]` on the five functions. F5 (low): five patterns added (`verifier::trusted`, `proof_from_false`, `spinoff_prover`, `opaque`, `truncate`); none hits current code; `rlimit` stays with G-12's grep (its `rlimit(20)` allowance). F6 (low): deferred to SP-5b. All in the CP-2 fix commit |
 | CP-3 (findings and verdicts) | |
 | CP-4 | |
 

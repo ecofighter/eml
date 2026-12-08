@@ -122,10 +122,12 @@ pub struct Slot<N, J> {
     joining: bool,
     /// worker 0の欄だけ: worker 0が仮想の時計を持つ。
     advancing: bool,
+    /// workerはループを出た (位置が`Left`である)。joinの待ちは欄の区間の中でこれを見て断る。
+    left: bool,
     inbox: Vec<N>,
     open: Open<J>,
-    /// 機械の欄`k`のトークン。値はこの欄の眠った形の印、`woken`、`joining`、`advancing`、受け箱の長さ、開いた一覧の長さ
-    /// である。
+    /// 機械の欄`k`のトークン。値はこの欄の眠った形の印、`woken`、`joining`、`advancing`、`left`、受け箱の長さ、開いた
+    /// 一覧の長さである。
     #[allow(dead_code, reason = "検証だけが読む")]
     tok: Tracked<Option<proto::slots>>,
 }
@@ -147,6 +149,7 @@ impl<N, J> Slot<N, J> {
             woken: self.woken,
             joining: self.joining,
             advancing: self.advancing,
+            left: self.left,
             inbox: self.inbox@.len(),
             open,
         })
@@ -174,6 +177,7 @@ impl<N, J> Slot<N, J> {
             woken: false,
             joining: false,
             advancing: false,
+            left: false,
             inbox: Vec::new(),
             open: Open::new(),
             tok: Tracked(Some(st)),
@@ -346,14 +350,14 @@ impl<N, J> Slot<N, J> {
         self.inbox.as_slice()
     }
 
-    /// `wait_join`の待ちに入る。眠った形のworkerは項を動かしていないので、偽 (誤用) である。
+    /// `wait_join`の待ちに入る。眠った形のworkerとループを出たworkerは項を動かしていないので、偽 (誤用) である。
     pub fn join_begin(&mut self) -> bool
         requires
             old(self).wf(),
         ensures
             final(self).wf(),
     {
-        if self.sleeping {
+        if self.sleeping || self.left {
             return false;
         }
         self.joining = true;
@@ -795,6 +799,7 @@ impl<N, J> Slot<N, J> {
 
     /// worker `k`の`WakeZero`。worker 0の欄で、`wake`と同じくworker 0を起こし、それから`owed`を下げる。答えは鳴らすもの
     /// と次の効果で、`None`は誤用である。
+    #[must_use]
     pub fn wake_zero(&mut self, k: usize) -> Option<(Ring, idle::Effect)>
         requires
             old(self).wf(),
@@ -1270,6 +1275,7 @@ impl<N, J> Slot<N, J> {
 
     /// `hold`の止めを終え、`advancing`を下ろす。位置は同じ`Advance`である。真なら、シェルはこの欄の条件変数で門を待つ
     /// workerを鳴らす。止めていなければ何もしない。
+    #[must_use]
     pub fn free(&mut self) -> bool
         requires
             old(self).wf(),
@@ -1370,6 +1376,7 @@ impl<N, J> Slot<N, J> {
 
     /// `holds`を下ろす。立っていたなら、同じ区間でworker 0を起こす。worker 0の欄で呼び、`None`は誤用である。
     /// `Some((before, ring))`の`before`は前の値である。
+    #[must_use]
     pub fn lower_holds(&mut self) -> Option<(bool, Ring)>
         requires
             old(self).wf(),
@@ -1399,6 +1406,7 @@ impl<N, J> Slot<N, J> {
 
     /// worker `k`がループを出る前に、worker 0の欄でworker 0を起こす。`k`は項と項の間 (`Work`) にいなければならず、
     /// `None`は誤用である。
+    #[must_use]
     pub fn bye(&mut self, k: usize) -> Option<Ring>
         requires
             old(self).wf(),
@@ -1455,9 +1463,10 @@ impl<N, J> Slot<N, J> {
         Some(ring)
     }
 
-    /// ループを出たworkerを、自分の欄で`running`から抜く。worker 0のほかのworkerは`bye`の後 (`Leaving`) から、worker 0
-    /// は項と項の間 (`Work`) から出る。どちらでもworkerは眠った形になく、worker 0は時計を持たないので、眠った形の印も
-    /// `advancing`も変えない。偽は誤用である。
+    /// ループを出たworkerを、自分の欄で`running`から抜き、`left`を立てる。worker 0のほかのworkerは`bye`の後
+    /// (`Leaving`) から、worker 0は項と項の間 (`Work`) から出る。どちらでもworkerは眠った形になく、worker 0は時計を持
+    /// たないので、眠った形の印も`advancing`も変えない。joinで待つworkerは項の中にいるので、その`leave`は偽 (誤用)
+    /// である。
     pub fn leave(&mut self) -> bool
         requires
             old(self).wf(),
@@ -1465,6 +1474,9 @@ impl<N, J> Slot<N, J> {
             final(self).wf(),
     {
         let k = self.k;
+        if self.joining {
+            return false;
+        }
         let (v, Tracked(g)) = self.board.pick(k);
         let accepted = match v {
             At::Out => {
@@ -1483,23 +1495,34 @@ impl<N, J> Slot<N, J> {
             use_type_invariant(b);
         }
         let tracked (t, p) = g.tracked_unwrap();
+        let tracked st = self.tok.borrow_mut().tracked_take();
+        let tracked mut st2;
         let tracked mut t2;
+        self.left = true;
         atomic_with_ghost!(
             &b.running => fetch_sub_wrapping(1);
             ghost rg => {
                 if k == 0 {
-                    t2 = b.inst.borrow().leave_zero(&mut rg, self.tok.borrow().tracked_borrow(), t);
+                    let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().leave_zero(&mut rg, st, t);
+                    st2 = s2;
+                    t2 = h2;
                 } else {
-                    t2 = b.inst.borrow().leave_peer(k as nat, &mut rg, self.tok.borrow().tracked_borrow(), t);
+                    let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().leave_peer(k as nat, &mut rg, st, t);
+                    st2 = s2;
+                    t2 = h2;
                 }
             }
         );
+        proof {
+            self.tok = Tracked(Some(st2));
+        }
         b.place(k, At::Left, Tracked(Some((t2, p))));
         true
     }
 
     /// worker `k`の`Wake`。このworkerは`k`の`PassOn`が眠りの集合から取り出したもので、ここで起こす。答えは鳴らすものと
     /// 次の効果で、`None`は誤用である。
+    #[must_use]
     pub fn carry_wake(&mut self, k: usize) -> Option<(Ring, idle::Effect)>
         requires
             old(self).wf(),

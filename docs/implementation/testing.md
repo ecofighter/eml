@@ -181,7 +181,7 @@ extern の結果を1つの期待値の表に固定し、`eml_heap` の回帰を�
 
 `eml_steps` ([アーキテクチャ](architecture.md)の「`eml_steps`の内部」) は、Verus、単体テスト、信頼の検査で確かめる。証明は各操作の結果をすべて約束する。`Open`の操作は仕様が名指す仕事をそのまま返し、一覧をちょうどその仕事の分だけ変える。`limit::hit`はその仕様`hit_spec`に等しい。単体テストは規則の読み方を固定する例で、全域であることと仕様の節は証明が受け持つ。
 
-`src/trust.rs`は、`src/`のファイルがすべて一覧に載っていること、`verus!`の外のコードが`use`とmoduleの宣言だけであること、テストでないコードに`unsafe`がなく、Verusに確かめさせない項目を表す語もないこと、`proto.rs`の機械の遷移がどれも`board.rs`、`slot.rs`、`set.rs`のどこかで呼ばれることを確かめる。crateが信頼するのは、Verus、vstd、VerusSyncのトークンの規則だけである。
+`src/trust.rs`は、`src/`のファイルがすべて一覧に載っていること、`verus!`の外のコードが`use`とmoduleの宣言だけであること、テストでないコードに`unsafe`がなく、Verusに確かめさせない項目を表す語も、検証の仕方を変える属性 (`spinoff_prover`、`opaque`、`truncate`) もないこと、`proto.rs`の機械の遷移がどれも`board.rs`、`slot.rs`、`set.rs`のどこかで呼ばれることを確かめる。crateが信頼するのは、Verus、vstd、VerusSyncのトークンの規則だけである。
 
 `cargo verus verify -p eml_heap`と同じく、`cargo verus verify -p eml_steps`は0 errorsのほかに警告もtriggerの注記も出さない。`verus!`の中は`verusfmt --verus-only`で、外は`cargo fmt`で整える。Verusの書き方から出るclippyの警告は、`lib.rs`の頭で理由を書いて`allow`する。
 
