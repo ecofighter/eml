@@ -479,7 +479,7 @@ HIR への変換では、名前解決に加えて、名前の重複と未定義�
 
 ## `eml_steps`の内部
 
-`eml_steps`は、スケジューラの判断をVerusで証明した関数として持ち、runのプロトコルの状態を持つ。11のファイルと1つの型からなる。仕事の開いた一覧 (`open.rs`)、ループの次の手順 (`plan.rs`)、出すことの読みと起こしを含む空きの手順 (`idle.rs`)、worker 0の判定 (`verdict.rs`)、眠っているworkerの集合 (`sleepers.rs`)、上限の表 (`limit.rs`。[ネイティブの実行系](../spec/native.md)の「タスクの上限」の表)、カーネルの状態の3つの型 (lockの外にあるrunの数とworkerの位置の`Board` (`board.rs`)、workerごとの欄の`Slot` (`slot.rs`)、眠りの集合の`Set` (`set.rs`))、カーネルが行う手順の状態機械`proto` (`proto.rs`。VerusSyncの`tokenized_state_machine!`で書いた機械、その不変条件、遷移ごとの`#[inductive]`の証明)、その機械について証明する主張 (`claims.rs`。[スケジューラ](../spec/scheduler.md)の「証明すること」)、そしてループ、空きの手順、判定の3つの字母の和である`Label` (`Label::ALL`) である。`eml_sched`と`eml_runtime`がこれに依存する。
+`eml_steps`は、スケジューラの判断をVerusで証明した関数として持ち、runのプロトコルの状態を持つ。12のファイルと1つの型からなる。仕事の開いた一覧 (`open.rs`)、ループの次の手順 (`plan.rs`)、出すことの読みと起こしを含む空きの手順 (`idle.rs`)、worker 0の判定 (`verdict.rs`)、眠っているworkerの集合 (`sleepers.rs`)、上限の表 (`limit.rs`。[ネイティブの実行系](../spec/native.md)の「タスクの上限」の表)、カーネルの状態の3つの型 (lockの外にあるrunの数とworkerの位置の`Board` (`board.rs`)、workerごとの欄の`Slot` (`slot.rs`)、眠りの集合の`Set` (`set.rs`))、カーネルが行う手順の状態機械`proto` (`proto.rs`。VerusSyncの`tokenized_state_machine!`で書いた機械、その不変条件、遷移ごとの`#[inductive]`の証明)、runの外のもの (登録表の事実、mail、`NOTICE`、止まり、時計) を環境の手順として書くモデル (`world.rs`)、機械とそのモデルについて証明する主張 (`claims.rs`。[スケジューラ](../spec/scheduler.md)の「証明すること」)、そしてループ、空きの手順、判定の3つの字母の和である`Label` (`Label::ALL`) である。`eml_sched`と`eml_runtime`がこれに依存する。
 
 - すべての項目は`verus!`の中にある。crateは`unsafe`も信頼の項目も持たず、`src/trust.rs`が両方を固定する
 - step関数の結果は、どの引数でもそのspecに等しい (`limit::hit`と`hit_spec`、`plan::next`と`next_spec`、`idle::step`と`verdict::step`とそれぞれの`step_spec`)。`Open`と`Sleepers`の各操作の`ensures`は、前と後の列 (`Open`では通し番号の数え手も) をすべて述べる。そのため、後でこれらの仕様の上で証明すれば、それはコードの証明になる
@@ -493,6 +493,7 @@ HIR への変換では、名前解決に加えて、名前の重複と未定義�
   - `Park`の中の順番。worker 0以外のworkerは、`running`を減らす前にrunの`owed`を上げ、減らしても0にならなかったときは同じ区間で下げ直す。`WakeZero`はworker 0の欄の区間でそれを下げる。`Own`は別のlockの下で`running`、次に`owed`を読むので、減らした後に上げると、`running`が0、`owed`が0で、worker 0がまだ起こされていない瞬間が残る。`owed`と`running`、および`Park`と`Own`でのそれぞれの2回のアクセスは`SeqCst`である
   - 自分から戻るdriverの待ち (本物の時計でのほかのworkerの`Sleep`、`WaitUntil`、`Advance`、メインのworkerの`Park`) は、起こす側がまだ終わらせていなければ自分の欄の区間で眠った形を終わらせ、カーネルの次の効果の前に、driverが満期にしたもの (その区画の期限が来たtimer、完了) を準備のできた列に、または持ち主への知らせとして集める。ループは`Look`をパスごとに1回しか出さないので、判定は過ぎた期限のためにループへ戻らず、すぐに戻る`WaitUntil`で待つ
   - `stalled`と答えたdriverの待ちは、眠った形をそのままにする。この答えの後、判定は`WaitUntil`をもう出さない。本物の時計では`Wait`で待ち、`Advance`はtimerがあるときにだけ出す
+- 主張の文は`claims.rs`にだけ置き、その証明に使う補題は`proto.rs`か`world.rs`に置く。環境の手順と仮定した事実は`world.rs`にだけ置き、どれもそれが拠る[スケジューラ](../spec/scheduler.md)の「信頼の一覧」の行を名指す。環境の状態は機械`proto`に入れない。`world.rs`の手順は機械の遷移でなく、カーネルは行わないので、遷移がどれもカーネルで呼ばれることの確かめの外にある
 - 変更のゲートは`cargo verus verify -p eml_steps`、verusfmt、テスト、clippyで、benchのゲートはない ([テスト戦略](testing.md)の「`eml_steps`の検証」)
 
 ## `eml_sched`の内部

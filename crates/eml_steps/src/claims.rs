@@ -1,7 +1,9 @@
 //! スケジューラについて証明する主張 (docs/spec/scheduler.mdの「証明すること」)。`a_closed_root_ends_the_verdict`は
 //! 判定の`verdict::step_spec`だけについて述べる。ほかの主張は機械`proto`の`invariant()`を満たす状態について述べ、機械の
-//! 到達できる状態はどれもそれを満たす。`wake`と`send`の遷移はいつでも起きうるが、その後の状態も到達できる状態なので、
-//! それらの主張を偽にしない。主張の証明に使う補題は`proto.rs`に置く。
+//! 到達できる状態はどれもそれを満たす。`a_deadlock_has_no_source`と`the_clock_moves_only_while_held`はさらに、機械と
+//! runの外のもの (`world.rs`) の組について述べ、組の到達できる状態はどれも`world::agrees`を満たす。`wake`と`send`の
+//! 遷移はいつでも起きうるが、その後の状態も到達できる状態なので、それらの主張を偽にしない。主張の証明に使う補題は
+//! `proto.rs`か`world.rs`に置く。
 
 #[allow(unused_imports)]
 use vstd::prelude::*;
@@ -10,6 +12,8 @@ use vstd::prelude::*;
 use crate::proto::{self, proto::State};
 #[allow(unused_imports)]
 use crate::verdict;
+#[allow(unused_imports)]
+use crate::world::{self, World};
 
 verus! {
 
@@ -129,6 +133,67 @@ pub proof fn the_clock_is_held_at_rest(s: State)
         s.virt,
         forall|k: nat| 0 < k < s.n ==> proto::resting(#[trigger] s.hands[k]) || s.hands[k] is Left,
 {
+}
+
+/// デッドロックには源がない。worker 0の次の効果が`Deadlock`なら、それを決めた`own_facts`の読み`seen_own`と、判定の
+/// 手順に渡した位置`pc_own`について次が成り立つ。
+///
+/// - `Registry`は、期限もシグナルを待つタスクも読まず、根は閉じていなかった。進行中の操作も読まなかったか、driverが
+///   何も進められないと答えていた (`stalled`)。
+/// - 登録表の事実は、その判定の`Count`から`Own`が`running`を読んだ時点t1まで変わらず (`since1`)、`Registry`が読んだ
+///   ものはt1の事実である (`reg1`)。環境が事実を変えるのは、眠った形にないworkerによるときと、ENDの後にループを
+///   終えたworkerか呼ぶスレッドが片付けるときだけである (ST-6)。前者は`the_verdict_ends_only_when_quiet`の1行目か
+///   `Own`の`woken`の読みが見て、後者は`Own`の止まりの読みが見る。モデルは`holds`が真の間の変化も認め、それは`Own`の
+///   `woken`か`holds`の読みが見る。
+/// - `Own`は`holds`を偽と読んだ (t1の後の読みである)。mail、`NOTICE`、止まりもworker 0の欄の区間で静かと読んだ
+///   (ST-1)。受け箱、`woken`、ほかのworkerの`running`、`owed`も静かだった。
+///
+/// 機械と世界の組の到達できるどの状態でも成り立つ (`world::agrees`)。
+pub proof fn a_deadlock_has_no_source(s: State, w: World)
+    requires
+        s.invariant(),
+        world::agrees(s, w),
+        s.hands[0] is Verdict,
+        s.hands[0]->Verdict_e == verdict::Effect::Deadlock,
+    ensures
+        w.pc_own.at is Owned,
+        ({
+            let r = w.pc_own.at->Owned_0;
+            &&& !r.timer
+            &&& !r.signal_waiters
+            &&& !r.ops || w.pc_own.stalled
+            &&& r.root != verdict::RootFact::Closed
+        }),
+        w.since1,
+        w.pc_own.at == verdict::At::Owned(w.reg1),
+        !w.seen_own.holds,
+        !w.seen_own.mail && !w.seen_own.notice && !w.seen_own.stop,
+        verdict::quiet_spec(w.seen_own),
+{
+    verdict::only_owned_decides(w.pc_own, w.seen_own);
+    verdict::step_keeps_the_rules(w.pc_own, w.seen_own);
+}
+
+/// 仮想の時計の値は、worker 0が時計を持つ間 (`hold`から`free`まで) だけ変わる。そのとき、ループを出ていないほかの
+/// workerはみな休んでいる (`the_clock_is_held_at_rest`)。休むworkerは項を動かさず何も集めない (ST-2) ので、時計が
+/// 変わるのは、worker 0のほかのworkerが項を動かさず集めない間だけである。時計を変えるのは環境の手順で、それが
+/// worker 0の時計を持つ間だけ起きることはST-4に拠る。機械の遷移は時計を変えない。
+pub proof fn the_clock_moves_only_while_held(s: State, w: World, s2: State, w2: World)
+    requires
+        s.invariant(),
+        world::next(s, w, s2, w2),
+        s.virt,
+        w2.clock != w.clock,
+    ensures
+        s2 == s,
+        proto::holding(s.hands[0]),
+        forall|k: nat| 0 < k < s.n ==> proto::resting(#[trigger] s.hands[k]) || s.hands[k] is Left,
+{
+    if !(s2 == s && world::env(s, w, w2)) {
+        let step = choose|step: proto::proto::Step| world::performs(s, w, s2, w2, step);
+        assert(w2.clock == w.clock);
+    }
+    the_clock_is_held_at_rest(s);
 }
 
 } // verus!

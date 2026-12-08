@@ -15,6 +15,7 @@ const FILES: &[(&str, &str)] = &[
     ("sleepers.rs", include_str!("sleepers.rs")),
     ("slot.rs", include_str!("slot.rs")),
     ("verdict.rs", include_str!("verdict.rs")),
+    ("world.rs", include_str!("world.rs")),
 ];
 
 /// Verusに確かめさせない項目を表す語と、`unsafe`。`spinoff_prover`、`opaque`、`truncate`は、検証の仕方を変える属性で

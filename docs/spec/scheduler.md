@@ -498,12 +498,14 @@ workerが複数あるrunでは、`RunStats`はrunが作ったすべてのworker�
 
 Verusは、workerの数がいくつでも、どちらの時計でも、カーネルの呼び出しのどの並びも、誰が呼んでも、カーネルの値 (`Board`、`Slot`、`Set`) をどう組み合わせても、それぞれの値が属するインスタンスの機械`proto`の実行であることを証明する。また、`running`、`sleepers`、`searching`、`owed`と一覧の長さ`listed`が、数えるものに等しく、溢れないことも証明する。機械とその不変条件は`eml_steps`の`proto.rs`にある。カーネルの関数は、状態を変えるたびとworkerの位置を動かすたびにその遷移を行い、状態を読むときはそのトークンを持つ。位置を動かさないただの読み (`Board::holds()`、`Slot::sleeps()`、`Slot::open_len()`など) は、トークンを持って読むが遷移を行わない ([アーキテクチャ](../implementation/architecture.md)の「`eml_steps`の内部」)。カーネルのアトミックな語はvstdのアトミックな型で、どの操作も`SeqCst`である。
 
-Verusはまた、4つの主張を証明する (`eml_steps`の`claims.rs`)。1つ目は判定の手順の関数`verdict::step_spec`についての主張である。残りの3つは機械の到達できるどの状態でも成り立つので、機械がいつでも認める`wake`と`send`はそれらを偽にしない。
+Verusはまた、6つの主張を証明する (`eml_steps`の`claims.rs`)。1つ目は判定の手順の関数`verdict::step_spec`についての主張である。次の3つは機械の到達できるどの状態でも成り立つので、機械がいつでも認める`wake`と`send`はそれらを偽にしない。最後の2つは、機械とrunの外のものの組について述べる。runの外のもの (登録表の事実、mail、`NOTICE`、止まり、時計) は`eml_steps`の`world.rs`が環境の手順として書き、どの手順も下の「信頼の一覧」の行に拠る。組は機械の遷移か環境の手順で動き、`world.rs`は、組の到達できるどの状態でも組の不変条件が成り立つことを証明する。`wake`と`send`も組の遷移なので、この2つも偽にしない。
 
 - `claims::a_closed_root_ends_the_verdict`: `Count`がほかのworkerを読まず、`Lists`が載った仕事を読まず、`Registry`が閉じた根を読み、`Own`の読みがみな静かなら (止めるビットがなく、受け箱、`woken`、ほかのworkerの`running`、`owed`、mail、`NOTICE`のどれもない)、`Start`から進めた判定は`RootClosed`で終わる。期限、操作、シグナルを待つタスク、`holds`が何であっても、driverが進めないと答えていてもいなくても同じである
 - `claims::the_verdict_ends_only_when_quiet`: 判定が`Own`の後に`RootClosed`、`Deadlock`か`Advance`と答えるとき、`Own`が`running`を読んだ時点で次が成り立っていた。(1) ループを出ていないworkerはみな眠った形にあり、worker 0のほかのworkerは、同じ判定の`Count`が0を読んでから途切れずにそうだった。(2) `WakeZero`を負うworkerはなく、起こしを運ぶworker (積んだ後でまだ`waiting`を読んでいない出す側、受け渡しを決めてまだ行っていないworker、`Wake`の相手を持つworker) もなかった。(3) ループを出たworkerのものも含め、どの開いた一覧も空だった。(4) ループを出ていないworkerの受け箱はどれも空だった。worker 0の受け箱は、`Own`が自分の欄を読んだときにも空だった。(5) joinで待つworkerはなかった。`Own`が`running`を読んだ後の`wake`と`send`は除かない。どの行も、ループを出たworkerがいてもいなくても成り立つ
 - `claims::the_clock_is_held_at_rest`: worker 0が時計を持つ間 (`hold`から`free`まで)、runは仮想の時計で動き、ループを出ていないほかのworkerはみな休んでいる。休むとは、位置が`Park`の最初の手順の後から時計の門を通るまでにあることである。これは位置についての主張である。休むworkerが項を動かさず何も集めないことはST-2に拠る。位置を使わない手順 (受け箱を空けること、自分の一覧から取ること、join、`holds`) を、機械はいつでも認めるからである
 - `claims::no_listed_job_is_stranded`: ループを出たworkerも去るところのworkerもいない間、どれかの開いた一覧に仕事があれば、眠った形にない取る側のworker (分かれた席のメインのworkerでないworker) がいるか、起こしを運ぶworker (積んだ後でまだ`waiting`を読んでいない出す側、受け渡しを決めてまだ行っていないworker、`Wake`の相手を持つworker) がいる。取る側は自分の一覧に仕事があるうちは眠らない (`Park`が拒む)。メインのworkerは自分の一覧を見ずに眠り、その一覧を守るのは出すことの`waiting`の読みである。取る側がどれも眠った形にあるなら、運ばれる起こしはその仕事のためのものである。仕事のある一覧はメインのworkerのもので、メインのworker自身が起こしを運び、`Wake`の相手を持つならそれは取る側である。workerがループを出た後については何も述べない
+- `claims::a_deadlock_has_no_source`: 判定が`Deadlock`と答えるとき、それを決めた判定の読みについて次が成り立つ。`Registry`は期限もシグナルを待つタスクも読まず、根は閉じていなかった。進行中の操作も読まなかったか、driverが何も進められないと答えていた。登録表の事実は、その判定の`Count`から`Own`が`running`を読んだ時点まで変わらず、`Registry`が読んだものはその時点の事実だった。登録表の事実を変えるのは、眠った形にないworkerと、ENDの後にループを出たworkerか呼ぶスレッドの片付けだけで (ST-6)、前者は`claims::the_verdict_ends_only_when_quiet`の (1) か`Own`の`woken`の読みが、後者はENDの後なので`Own`の止まりの読みが見るからである。`Own`は`holds`を偽と読み、mail、`NOTICE`、止まりもworker 0の欄の区間で静かと読んだ (ST-1)。`holds`を偽と読んだことはその読みについての事実で、その後に`holds`が立つことは除かない
+- `claims::the_clock_moves_only_while_held`: 仮想の時計の値が変わるのは、worker 0が時計を持つ間 (`hold`から`free`まで) だけである。それは環境の手順の仮定 (ST-4) で、主張の中身は`claims::the_clock_is_held_at_rest`との組み合わせである。時計が変わるとき、ループを出ていないほかのworkerはみな休んでいる。休むworkerは項を動かさず何も集めないので (ST-2)、時計が変わるのは、worker 0のほかのworkerが項を動かさず何も集めない間だけである
 
 証明が捕まえないもの。これらはシェルのテスト、TSan、Miriが確かめる。
 
@@ -516,7 +518,7 @@ Verusはまた、4つの主張を証明する (`eml_steps`の`claims.rs`)。1つ
 - 誤用の答えか誤りの後、workerのスレッドは止まるか、記録した止まりを読むまで動き続ける。どちらでもworkerは機械の中でその位置に残り、機械についての主張は、そのとき、その位置から動かないworkerについて述べる。誤りはその前に記録し、どのworkerが去るときもすべてのworkerを起こす
 - `cells`の意味 (タスクの持ち主の置き方と、起こしたタスクが知らせを受けること)
 
-動けない状態がどれもrunの終わりであることと、`Deadlock`が、読んだ事実だけでなくモデル自身の状態でもすべての源が静かなときにだけ来ることは、取る側が3つまでのrunについて、explorerが確かめる ([テスト戦略](../implementation/testing.md)の「`eml_steps`の検証」)。
+動けない状態がどれもrunの終わりであることは、取る側が3つまでのrunについて、explorerが確かめる ([テスト戦略](../implementation/testing.md)の「`eml_steps`の検証」)。
 
 ## 信頼の一覧
 
@@ -524,10 +526,10 @@ Verusが`eml_heap`と`eml_steps`について証明することのほかに、ス
 
 A群、シェルによるカーネルの実行。カーネルはプロトコルの状態とそのどの読み書きも機械`proto`に結びつける (「証明すること」)。A群は、その結びつけがカーネルの外で拠りどころにするものである。結びつけはほかに、Verus、vstd、`verus_state_machines_macros`のVerusSyncのトークンの規則に拠る。
 
-- ST-1、事実: シェルがカーネルの関数に渡す事実 (止めるビットと止まりの記録、`mail.pending`、`NOTICE`、登録表の`timer`、`ops`、`signal_waiters`、`root`、`ready`、`other`、driverの待ちの答え) は真で、仕様が定める所で読む。`Own`では、シェルはmail、`NOTICE`、止まりの事実を、2つのカーネルの呼び出しの間に、worker 0の欄の同じ区間の中で読む
+- ST-1、事実: シェルがカーネルの関数に渡す事実 (止めるビットと止まりの記録、`mail.pending`、`NOTICE`、登録表の`timer`、`ops`、`signal_waiters`、`root`、`ready`、`other`、driverの待ちの答え) は真で、仕様が定める所で読む。`Own`では、シェルはmail、`NOTICE`、止まりの事実を、2つのカーネルの呼び出しの間に、worker 0の欄の同じ区間の中で読む。シェルは、ENDを立ててからworkerをループから出す (`bye`と`leave`の前)。ENDは`finish`の中の`clear_end`まで下りない。`finish`は、ほかのすべてのworkerのスレッドをjoinした後に動く (join自身がpanicしたときを除く)。`world.rs`のモデルは`clear_end`の前までを扱い、その後はどのworkerのスレッドもカーネルを呼ばない
 - ST-2、待ち、鳴らし、行う者: シェルが待つのは、カーネルの関数が待てと答えた所だけで、待ちから戻るたびにカーネルに入り直す。鳴らしを返すカーネルの関数の区間の後には、その欄の条件変数、`Park`のwaker、driverのwakerを鳴らす。wakerは、鳴らしを後の待ちまで覚えている (`crates/eml_io/tests/real.rs`の`wakes_before_a_wait_end_only_that_wait`)。シェルはworker `k`の手順を、worker `k`のスレッドでだけ、手順の関数が与える順に呼ぶ。`Gate`が`Held`と答えた後、workerはworker 0の欄で待って聞き直し、`Passed`までほかに何もしない
 - ST-3: `std::sync::Mutex`、`Condvar`、スレッドのparkは、文書のとおりに動く
-- ST-4、時計: 仮想の時計の値が変わるのは、worker 0の期限のあるdriverの待ちの中だけで、その待ちに入るのは、真と答えた`hold`から`free`までの間だけである。仮想の時計のrunでは、worker 0のほかのworkerは自分のdriverの待ちを持たない
+- ST-4、時計: 仮想の時計の値が変わるのは、worker 0の期限のあるdriverの待ちの中だけで、その待ちに入るのは、真と答えた`hold`から`free`までの間だけである。仮想の時計のrunでは、worker 0のほかのworkerは自分のdriverの待ちを持たない。`world.rs`の環境の手順`the_clock_moves`がこれを書く
 - ST-5、外からの起こし: 次の起こしは行われる。各項目に、それを確かめるテストを挙げる。crateを書かない名前は`crates/eml_sched/tests`のものである
   - `ring_hosts`: `io::a_handle_dropped_for_an_awake_host_is_closed`、`io::a_handle_dropped_during_the_verdict_is_closed`
   - `wake_due`: `clock::a_timer_on_a_peer_advances_the_virtual_clock`
@@ -535,7 +537,7 @@ A群、シェルによるカーネルの実行。カーネルはプロトコル�
   - 止めるビットの後の監視のスレッド: `signals::an_interrupt_wakes_a_parked_worker_without_a_doorbell`と、`crates/eml_sched/src/monitor.rs`の`a_stop_bit_wakes_every_sleeping_worker`
   - ENDの`wake_all`: `end::a_leaving_worker_wakes_a_sleeping_peer`
   - `holds`を下ろすゲートとGUIの起こし: `gates::lowering_holds_alone_wakes_worker_0`と、`crates/eml_native/tests/gui.rs`の`a_panicking_run_is_reaped_and_a_later_deadlock_is_reported`
-- ST-6、登録表: 登録表の事実が変わるのは、`running`に数えられたworkerによるか、`rise`、`wake(0)`、mailか`NOTICE`で終わる呼び出しによるときだけである。runの外からメインのworkerのタスクを起こす`poke`は、`holds`が真の間だけ認める (`Park`が`Pending::set_holds`で守る約束、「ゲート」)
+- ST-6、登録表: 登録表の事実 (期限、進行中の操作、シグナルを待つタスク、根のスコープ) が変わるのは、眠った形にないworkerによるときと、ENDが立った後に、ループを終えたworker (カーネルが`bye`か`leave`を断ったworkerも含む) か呼ぶスレッドが片付けるとき (`quiesce_driver`の`Registry::quiesced`、`finish`の`sweep_all`) だけである。眠った形に入る途中の`Slot::park`の呼び出しの中のworkerは、`running`に数えられていても登録表を変えない。runの外から来るもの (メインのworkerのタスクを起こす`poke`とゲートを放すこと、監視のスレッドの中継、プールのスレッド、`Drop`) は、この4つの事実を変えない。runの外からメインのworkerのタスクを起こす`poke`は、`holds`が真の間だけ認める (`Park`が`Pending::set_holds`で守る約束、「ゲート」)。`world.rs`の環境の手順`a_worker_moves_the_registry`と`a_worker_after_end_moves_the_registry`がこれを書く。`the_outside_moves_the_registry`は`holds`が真の間の変化も認める。そうした書き手はないが、モデルを広く保ち、主張はそれでも成り立つ
 
 B群、スケジューラの境界の約束。
 

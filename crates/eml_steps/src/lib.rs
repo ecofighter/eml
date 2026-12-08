@@ -25,6 +25,7 @@ pub mod slot;
 #[cfg(test)]
 mod trust;
 pub mod verdict;
+pub mod world;
 
 verus! {
 
