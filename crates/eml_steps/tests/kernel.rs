@@ -421,6 +421,30 @@ fn the_main_worker_sleeps_with_a_listed_job_and_rises_through_the_gate() {
     assert_eq!(r.at(0).carry_wake(2), Some((Ring::Quiet, I::Work)));
 }
 
+/// `claims::no_listed_job_is_stranded`の前提が、取る側がみな眠った場合に成り立つ状態 (docs/spec/scheduler.mdの
+/// 「証明すること」)。メインのworker (worker 2) は自分の一覧を見ずに眠るので、それに仕事があってほかのworkerがみな
+/// 眠った形にあるとき、主張は`Carry`を持つworkerを答えなければならない。出すことの`waiting`の読みがその起こしを決める。
+#[test]
+fn a_job_listed_while_every_taker_sleeps_has_a_wake_in_flight() {
+    let r = run(3, 2, false);
+    assert_eq!(r.idle(1), Parked::Slept { next: I::Sleep });
+    assert_eq!(r.idle(0), Parked::Slept { next: I::Sleep });
+    assert_eq!(
+        r.at(2).publish(5, false),
+        Published::Pushed {
+            serial: 0,
+            next: I::PassOn
+        }
+    );
+    // メインのworkerは`Wake`を待ち、その相手を持つ。取る側はまだどれも眠った形にある
+    assert_eq!(r.set().pass_on(2), Some((I::Wake, Some(0))));
+    assert_eq!(r.at(2).open_len(), 1);
+    assert!(r.at(0).sleeps());
+    assert!(r.at(1).sleeps());
+    assert_eq!(r.at(0).carry_wake(2), Some((Ring::Sleeper, I::Work)));
+    assert!(!r.at(0).sleeps());
+}
+
 /// peerは、worker 0を起こしてからだけ`running`から抜ける。worker 0は判定を終え、`Work`から抜ける。
 #[test]
 fn a_peer_leaves_after_it_woke_worker_zero() {

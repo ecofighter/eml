@@ -82,6 +82,32 @@ pub proof fn the_verdict_ends_only_when_quiet(s: State)
 {
 }
 
+/// 載った仕事は取り残されない。ループを出たworkerも去るところのworkerもいない間 (worker 0はいつも取る側なので、runに
+/// 取る側はいる)、どれかの欄の開いた一覧に仕事があれば、眠った形にない取る側のworkerがいるか、起こしを運ぶworkerが
+/// いる (出す呼び出しの中で積んだ後でまだ`waiting`を読んでいないか、受け渡しを決めてまだ行っていないか、`Wake`の
+/// 相手を持つ)。取る側の自分の一覧は、`Park`が仕事のある一覧で眠らせないことが守る。メインのworkerは自分の一覧を
+/// 見ずに眠るので、その一覧を守るのは出すことの`waiting`の読みである。ループを出たworkerがいるときは何も述べない。
+pub proof fn no_listed_job_is_stranded(s: State, j: nat)
+    requires
+        s.invariant(),
+        forall|k: nat| k < s.n ==> !(#[trigger] s.hands[k] is Left) && !(s.hands[k] is Leaving),
+        j < s.n,
+        s.slots[j].open > 0,
+    ensures
+        (exists|k: nat| k < s.n && proto::taker(s.mw, k) && !(#[trigger] s.slots[k]).sleeping) || (
+        exists|k: nat| k < s.n && proto::carrying(#[trigger] s.hands[k])),
+{
+    if proto::rescued(s.mw, s.n, s.hands, s.slots, j) {
+        let k = choose|k: nat|
+            k < s.n && #[trigger] proto::rescuer(s.mw, s.n, s.hands, s.slots, k, j);
+        assert(!s.slots[k].sleeping);
+    } else if proto::carrying(s.hands[j]) {
+        assert(proto::carrying(s.hands[j]));
+    } else {
+        assert(!s.slots[j].sleeping);
+    }
+}
+
 /// worker 0が時計を持つ間 (`hold`から`free`まで)、runは仮想の時計で動き、ループを出ていないほかのworkerはみな休んで
 /// いる。休むとは位置のことで、`Park`の最初の手順の後から時計の門を通るまで (`Park`の中、または次の効果が`WakeZero`、
 /// `Sleep`か`Gate`) である。位置を持たない遷移 (受け箱を空けること、自分の一覧から取ること、join、`holds`) を休むworkerが
