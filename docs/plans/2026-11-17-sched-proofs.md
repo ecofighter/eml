@@ -525,11 +525,11 @@ All texts below are English drafts: translate into Japanese per CLAUDE.md (PLaMo
 | SP-2 | architecture.md 「`eml_sched`の内部」 :513 | `run.rs` alone names `eml_steps::{board, slot, set}`; the rest as before; `tests/placement.rs` also pins that every public kernel function is called |
 | SP-2 | testing.md 「`eml_steps`の検証」 :188-224 | the explorer's model of the publish (two model steps) and of `Gate`; the re-pinned row counts and times |
 | SP-2b-1 | scheduler.md 「眠りと起こし」 (the sentence on the answer `Seen.other` after the driver wait) | the answer is read by `Delist`: the shell passes, at `Delist`, the OR of what the kernel answered at `Park` or at the sleep's exit and what its collects found since |
-| SP-2b-1 | testing.md 「`eml_steps`の検証」 | the re-pinned state counts and times of the explorer |
+| SP-2b-1 | testing.md 「`eml_steps`の検証」 | none in the unit: testing.md pins no state count, and its explorer table's times and peak RSS belong to the dev machine; they are remeasured once there at the stage's close (SP-8's docs pass, or a manual check for the user if that machine is unavailable). The unit records its state counts, this machine's times and peak RSS in its commit message and checks the 3 GB limit per test |
 | SP-2b-2 | scheduler.md 「眠りと起こし」 (SR) | SR (1) and (5) as D-1 words them; "each kernel call that performs an effect checks that it is the effect the kernel answered last, performs it, and answers the next effect; the shell keeps no position of the step functions" |
 | SP-2b-2 | scheduler.md 「判定」 | each verdict effect is a kernel call that answers the next effect; the facts the shell reads (the registry, the driver's answer, mail, `NOTICE`, the stop facts) are arguments of the call that reads them |
 | SP-2b-3 | scheduler.md 「眠りと起こし」「判定」「メインのworkerの待ち」 | "every worker leaves its loop from the position between items (`Work`); worker 0 ends the verdict through one kernel call for every ending effect (`Restart`, `RootClosed`, `Stop`, `Deadlock`), finishes its idle steps and then leaves; a main worker asleep when it leaves first ends its sleep and passes the clock gate; a leave wakes every worker even when the kernel refuses it"; "a peer's leave is preceded by the wake of worker 0 (`bye`); a leave without it is an internal error" |
-| SP-2b-3 | testing.md 「`eml_steps`の検証」 | the re-pinned state counts and times of the explorer |
+| SP-2b-3 | testing.md 「`eml_steps`の検証」 | none in the unit: testing.md pins no state count, and its explorer table's times and peak RSS belong to the dev machine; they are remeasured once there at the stage's close (SP-8's docs pass, or a manual check for the user if that machine is unavailable). The unit records its state counts, this machine's times and peak RSS in its commit message and checks the 3 GB limit per test |
 | SP-3a | every place that says `eml_steps` depends only on vstd: `crates/eml_steps/Cargo.toml` comment (line 12, "vstdのほかには依存しない"), `docs/implementation/architecture.md`:55 and :91, `CLAUDE.md`:64 (the `eml_steps` line of the Architecture block), `README.md`:134, `docs/future/verification.md`:103 (the clause "vstdだけに依存し" only; the rest of that paragraph is SP-8's), `docs/future/multicore.md`:67 (the clause "`eml_steps`は`eml_heap`と同じくvstdだけに依存して" only; the `eml_heap` clause of the same line stays) [V: `git grep -n -E 'vstdのほか\|vstdだけ\|only on vstd' -- . ':!docs/plans'` at the base]; and testing.md:184 | "depends only on vstd" becomes "depends only on vstd and its state-machine macros (`verus_state_machines_macros`)". The Japanese text must contain neither `vstdだけ` nor `vstdのほか` (e.g. "vstdとその状態機械のマクロ (`verus_state_machines_macros`) だけに依存する"), so the completion grep stays exact. testing.md:184: the crate trusts Verus, vstd and the VerusSync token rules |
 | SP-3a | architecture.md 「`eml_steps`の内部」 | `proto.rs` (the machine, its invariant, its `#[inductive]` proofs) and the coverage test (G-9) |
 | SP-3a | scheduler.md 「眠りと起こし」 | "`WakeZero` wakes worker 0 and then lowers `owed`, in that order" |
@@ -625,7 +625,7 @@ Gates used below (each command exits 0 unless stated; one command at a time):
   4. `<miri> env MIRIFLAGS=… cargo miri test -p eml_sched --lib -- counters::` → 0 failed
   5. once: `<miri> env RUSTFLAGS=-Zsanitizer=thread TSAN_OPTIONS=halt_on_error=1 CARGO_TARGET_DIR=target/tsan cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p eml_sched --test integration` → 0 failed
   6. once: `<miri> env RUSTFLAGS=-Zsanitizer=thread TSAN_OPTIONS=halt_on_error=1 CARGO_TARGET_DIR=target/tsan cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p eml_sched --lib -- counters::` → 0 failed
-- G-explore (SP-2, SP-2b-1, SP-2b-3, and any unit that changes `idle::step`, `verdict::step`, `plan::next`, `Open` or `Sleepers`): `<dev> cargo nextest run -p eml_steps --release --run-ignored only -E 'test(/^explore::exhaustive_/)'` → 0 failed; `<dev> cargo test -p eml_steps --release --test integration -- --ignored explore::long_` → 0 failed (by hand; 7.9 GB and 480 s for the larger row; state counts and times in the commit message and testing.md).
+- G-explore (SP-2, SP-2b-1, SP-2b-3, and any unit that changes `idle::step`, `verdict::step`, `plan::next`, `Open` or `Sleepers`): `<dev> cargo nextest run -p eml_steps --release --run-ignored only -E 'test(/^explore::exhaustive_/)'` → 0 failed; `<dev> cargo test -p eml_steps --release --test integration -- --ignored explore::long_` → 0 failed (by hand; 7.9 GB and 480 s for the larger row; state counts, times and the largest row's peak RSS (at most 3 GB) in the commit message; testing.md's explorer table is remeasured on the dev machine at the stage's close, D-22).
 
 Every unit's completion criteria start with G-std. The lists below give only the further checks.
 
@@ -765,7 +765,7 @@ Every unit's completion criteria start with G-std. The lists below give only the
 - Left to the implementer: the comment wording; how the shell carries `other` from `Park` or the sleep's exit to `Delist` (a local of the interpreter).
 - Condition: always.
 - Completion criteria:
-  - G-verus; G-sched; G-sanitize; G-explore (the state counts and times in the commit message and testing.md).
+  - G-verus; G-sched; G-sanitize; G-explore (the state counts, times and peak RSS in the commit message).
   - `grep -rn 'Risen {' crates/eml_steps/src crates/eml_sched/src` → no output; `grep -n 'Delisted { search' crates/eml_steps/src/idle.rs` → no output.
   - The scratch check of Work 2 verifies; its count in the commit message.
   - `Label::ALL` still has 36 entries (G-10).
@@ -823,7 +823,7 @@ Every unit's completion criteria start with G-std. The lists below give only the
 - Left to the implementer: the `RunFault::Internal` texts; how `Main::wait` reaches the `awake` path.
 - Condition: always. A test whose pass/fail kind moves is a K1 change: stop.
 - Completion criteria:
-  - G-verus; G-sched; G-sanitize; G-explore (the state counts and times in the commit message and testing.md).
+  - G-verus; G-sched; G-sanitize; G-explore (the state counts, times and peak RSS in the commit message).
   - `grep -n 'fn restart' crates/eml_steps/src/slot.rs` → no output. (No check for a residue form here: the exec `At::Left` already has no fields (board.rs), and the residue lived only in the plan's ghost design; SP-3a checks that `proto.rs`'s `Left` has none.)
   - `Run::leave` has no early return before its wakes (review).
   - The `requires` review for the touched kernel files.

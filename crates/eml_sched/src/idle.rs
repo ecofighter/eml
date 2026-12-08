@@ -87,6 +87,9 @@ pub(crate) unsafe fn idle<M: Mode, P: Policy>(
         virtual_clock: run.virtual_clock(),
     };
     let mut seen = nothing();
+    // `Delist`が読む`other`: `Park`か眠りの出口の答えと、その後の集めが見つけたものの論理和
+    // (docs/spec/scheduler.mdの「眠りと起こし」)
+    let mut other = false;
     let mut target = None;
     let mut taken = None;
     let mut closed = false;
@@ -112,7 +115,10 @@ pub(crate) unsafe fn idle<M: Mode, P: Policy>(
             IdleEffect::IncSearching => kernel!(run.raise_searching(k)),
             IdleEffect::DecSearching => kernel!(run.lower_searching(k)),
             IdleEffect::Enlist => kernel!(run.enlist(k)),
-            IdleEffect::Delist => seen.present = kernel!(run.delist(k)),
+            IdleEffect::Delist => {
+                seen.present = kernel!(run.delist(k));
+                seen.other = std::mem::take(&mut other);
+            }
             IdleEffect::PassOn => {
                 target = kernel!(run.pass_on(k));
                 seen.popped = target.is_some();
@@ -130,10 +136,10 @@ pub(crate) unsafe fn idle<M: Mode, P: Policy>(
                 let parked = kernel!(run.park(k));
                 seen.quiet = parked.quiet;
                 seen.zero = parked.zero;
-                seen.other = parked.other;
+                other = parked.other;
                 if !parked.quiet {
                     // SAFETY: この関数の`# Safety`による。
-                    seen.other |= unsafe { collect_woken(core, ctx) };
+                    other |= unsafe { collect_woken(core, ctx) };
                 }
             }
             IdleEffect::WakeZero => kernel!(run.wake_zero(k)),
@@ -153,23 +159,23 @@ pub(crate) unsafe fn idle<M: Mode, P: Policy>(
                     Ended::Restart => {
                         // SAFETY: この関数の`# Safety`による。
                         unsafe { collect_woken(core, ctx) };
-                        seen.other = true;
+                        other = true;
                     }
                     Ended::RootClosed => {
                         closed = true;
-                        seen.other = true;
+                        other = true;
                     }
                     // 根のスコープのない所と同じく、カーネルの`Delist`と`DecSleepers`はわざと飛ばす
                     Ended::Leave => break Verdict::Again,
                 }
             }
             // SAFETY: この関数の`# Safety`による。
-            IdleEffect::Sleep => seen.other = kernel!(unsafe { sleep(core, ctx, &run) }),
+            IdleEffect::Sleep => other = kernel!(unsafe { sleep(core, ctx, &run) }),
             IdleEffect::Gate => {
                 kernel!(run.pass(k));
                 // 仮想の時計では、眠りの後の集めは門を通った後である (docs/spec/scheduler.mdの「時計」)
                 // SAFETY: この関数の`# Safety`による。
-                seen.other = unsafe { collect_woken(core, ctx) };
+                other |= unsafe { collect_woken(core, ctx) };
             }
             IdleEffect::Work => {
                 break match (taken.take(), closed) {
@@ -233,7 +239,6 @@ pub(crate) fn main_park<P: Policy>(core: &mut WorkerCore<P>) -> Rested {
                 let parked = kernel!(run.park(k));
                 seen.quiet = parked.quiet;
                 seen.zero = parked.zero;
-                seen.other = parked.other;
             }
             IdleEffect::WakeZero => kernel!(run.wake_zero(k)),
             IdleEffect::Sleep => break Rested::Asleep(Sleeping(next)),

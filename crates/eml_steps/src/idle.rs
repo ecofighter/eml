@@ -55,12 +55,14 @@ pub enum At {
     Parked,
     WokeZero,
     Slept,
-    /// 仮想の時計で眠りを終え、まだ時計の門を通っていない。`other`は`Sleep`が読んだもので、門の後の`Delist`の決め方に
-    /// 渡る。
-    Risen { other: bool },
-    /// `search`: workerはほかの仕事なしに眠りを抜け、また眠る前に探索する。`took`: workerは走査で仕事を取った。
-    Delisted { search: bool, took: bool },
-    /// `pass`: workerは起こしを渡す。仕事を取ったか、`PassOn`がworkerを眠りの集合から取り出したからである。
+    /// 仮想の時計で眠りを終え、まだ時計の門を通っていない。
+    Risen,
+    /// `took`: workerは走査で仕事を取った。`slept`: この`Delist`は眠りの後 (`Slept`か`Risen`から) に来た。拒まれた`Park`
+    /// や仕事を取った走査の後では偽である。
+    Delisted { took: bool, slept: bool },
+    /// `search`: workerはほかの仕事なしに眠りを抜け、また眠る前に探索する。`Delist`が読んだ`other`から決まる。worker 0は
+    /// 眠り (判定) の後には探索しない。`pass`: workerは起こしを渡す。仕事を取ったか、`PassOn`がworkerを眠りの集合から
+    /// 取り出したからである。
     LoweredSleepers { search: bool, pass: bool },
     RaisedSearching,
     Searched,
@@ -83,7 +85,8 @@ pub struct Pc {
 }
 
 /// シェルが直前の効果で読んだもの: `Push`で`probe`、`PassOn`で`popped`、`Scan`で`took`、`Park`で`quiet` (workerが眠っ
-/// た形になった) と`zero` (`running`から抜けて0にした)、`Delist`で`present`。
+/// た形になった) と`zero` (`running`から抜けて0にした)、`Delist`で`present`。`other`はこれとは別で、シェルが`Delist`
+/// より前に読んだ事実を`Delist`に渡す。
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub struct Seen {
     pub probe: bool,
@@ -91,12 +94,13 @@ pub struct Seen {
     pub took: bool,
     pub quiet: bool,
     pub zero: bool,
-    /// `other`は、何かを見つけた`Park`と`Sleep`が読む: ループにすることがある。これは片側の事実である。シェルは、カーネル
-    /// の次の手順の時点でworkerの準備のできた列が空でないか、受け箱の事実が立つか、止めるビットが立っているか、待ちが
-    /// 自分で戻ったときはいつも真と答え、そのどれももう成り立たないときにも真と答えてよい。シェルは知らせと止める語を
-    /// 区間の中で読み、区間の後にはこのworkerだけが変えるもの、つまり続く集めが準備のできた列に残したものと、workerが
-    /// 負うmailを見る借りを読む。理由のない真の答えはループの1周で、それはparkする前にまた集合に入って走査する。読んだ
-    /// 後に届いた知らせは起こしを伴うので、次の`Park`は静かでない。
+    /// `other`は`Delist`が読む: ループにすることがある。これは片側の事実である。シェルは、`Park`か眠りの出口でカーネルが
+    /// 答えたものと、その後の集めが見つけたものの論理和を渡す。シェルは、カーネルの次の手順の時点でworkerの準備のでき
+    /// た列が空でないか、受け箱の事実が立つか、止めるビットが立っているか、待ちが自分で戻ったときはいつも真と答え、その
+    /// どれももう成り立たないときにも真と答えてよい。シェルは知らせと止める語を区間の中で読み、区間の後にはこのworker
+    /// だけが変えるもの、つまり続く集めが準備のできた列に残したものと、workerが負うmailを見る借りを読む。理由のない真の
+    /// 答えはループの1周で、それはparkする前にまた集合に入って走査する。読んだ後に届いた知らせは起こしを伴うので、次の
+    /// `Park`は静かでない。
     pub other: bool,
     /// `present`は`Delist`が読む: workerはまだ眠りの集合にいた。それなら`PassOn`はworkerを取り出しておらず、渡す起こしは
     /// ない。
@@ -130,12 +134,12 @@ pub open spec fn step_spec(pc: Pc, seen: Seen) -> (Pc, Effect) {
         },
         At::LoweredSearching => to(pc, At::Scanned, Effect::Scan),
         At::Scanned => if seen.took {
-            to(pc, At::Delisted { search: false, took: true }, Effect::Delist)
+            to(pc, At::Delisted { took: true, slept: false }, Effect::Delist)
         } else {
             to(pc, At::Parked, Effect::Park)
         },
         At::Parked => if !seen.quiet {
-            to(pc, At::Delisted { search: !seen.other, took: false }, Effect::Delist)
+            to(pc, At::Delisted { took: false, slept: false }, Effect::Delist)
         } else if seen.zero && !pc.worker_0 {
             to(pc, At::WokeZero, Effect::WakeZero)
         } else {
@@ -143,22 +147,17 @@ pub open spec fn step_spec(pc: Pc, seen: Seen) -> (Pc, Effect) {
         },
         At::WokeZero => to(pc, At::Slept, Effect::Sleep),
         At::Slept => if pc.virtual_clock && !pc.worker_0 {
-            to(pc, At::Risen { other: seen.other }, Effect::Gate)
+            to(pc, At::Risen, Effect::Gate)
         } else {
-            to(
-                pc,
-                At::Delisted { search: !(pc.worker_0 || seen.other), took: false },
-                Effect::Delist,
-            )
+            to(pc, At::Delisted { took: false, slept: true }, Effect::Delist)
         },
-        At::Risen { other } => to(
+        At::Risen => to(pc, At::Delisted { took: false, slept: true }, Effect::Delist),
+        At::Delisted { took, slept } => to(
             pc,
-            At::Delisted { search: !(pc.worker_0 || other || seen.other), took: false },
-            Effect::Delist,
-        ),
-        At::Delisted { search, took } => to(
-            pc,
-            At::LoweredSleepers { search, pass: took || !seen.present },
+            At::LoweredSleepers {
+                search: !took && !seen.other && !(slept && pc.worker_0),
+                pass: took || !seen.present,
+            },
             Effect::DecSleepers,
         ),
         At::LoweredSleepers { search, pass } => if search {
@@ -223,12 +222,12 @@ pub fn step(pc: Pc, seen: Seen) -> (r: (Pc, Effect))
         },
         At::LoweredSearching => (At::Scanned, Effect::Scan),
         At::Scanned => if seen.took {
-            (At::Delisted { search: false, took: true }, Effect::Delist)
+            (At::Delisted { took: true, slept: false }, Effect::Delist)
         } else {
             (At::Parked, Effect::Park)
         },
         At::Parked => if !seen.quiet {
-            (At::Delisted { search: !seen.other, took: false }, Effect::Delist)
+            (At::Delisted { took: false, slept: false }, Effect::Delist)
         } else if seen.zero && !pc.worker_0 {
             (At::WokeZero, Effect::WakeZero)
         } else {
@@ -236,16 +235,16 @@ pub fn step(pc: Pc, seen: Seen) -> (r: (Pc, Effect))
         },
         At::WokeZero => (At::Slept, Effect::Sleep),
         At::Slept => if pc.virtual_clock && !pc.worker_0 {
-            (At::Risen { other: seen.other }, Effect::Gate)
+            (At::Risen, Effect::Gate)
         } else {
-            (At::Delisted { search: !(pc.worker_0 || seen.other), took: false }, Effect::Delist)
+            (At::Delisted { took: false, slept: true }, Effect::Delist)
         },
-        At::Risen { other } => (
-            At::Delisted { search: !(pc.worker_0 || other || seen.other), took: false },
-            Effect::Delist,
-        ),
-        At::Delisted { search, took } => (
-            At::LoweredSleepers { search, pass: took || !seen.present },
+        At::Risen => (At::Delisted { took: false, slept: true }, Effect::Delist),
+        At::Delisted { took, slept } => (
+            At::LoweredSleepers {
+                search: !took && !seen.other && !(slept && pc.worker_0),
+                pass: took || !seen.present,
+            },
             Effect::DecSleepers,
         ),
         At::LoweredSleepers { search, pass } => if search {

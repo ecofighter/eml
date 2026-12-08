@@ -130,6 +130,9 @@ struct W {
     taken: Option<u8>,
     pushing: Option<u8>,
     target: Option<u32>,
+    /// `other`: 次の`Delist`が読む事実。シェルと同じく、`Park`か眠りの出口で読み、`Delist`で使い切る。メインのworkerの
+    /// 手順は`Delist`に来ないので、持たない。
+    other: bool,
     /// `empty`: 次の`Inbox`は何も見つけない。項目の後 (workerはmailを1回見る) と、遅れて立った`NOTICE`が上げる。
     empty: bool,
     /// `ring`: このworkerが次の遷移で`NOTICE`を立てる相手。送りは区間の後でビットを立てるので、相手はもう知らせを取った
@@ -240,6 +243,7 @@ impl State {
             taken: None,
             pushing: None,
             target: None,
+            other: false,
             empty: false,
             ring: None,
         };
@@ -318,6 +322,7 @@ impl State {
                     taken,
                     pushing,
                     target,
+                    other,
                     empty,
                     ring,
                 } = worker;
@@ -325,7 +330,7 @@ impl State {
                 hash_open(open, &mut h);
                 (sleeping, woken, places, joined, ready, pass).hash(&mut h);
                 (detached, foreign, looked, own).hash(&mut h);
-                (item, taken, pushing, target, empty, ring).hash(&mut h);
+                (item, taken, pushing, target, other, empty, ring).hash(&mut h);
             }
             let mut i = 0;
             while let Some(k) = set.nth(i) {
@@ -440,6 +445,7 @@ impl State {
         w.taken = None;
         w.pushing = None;
         w.target = None;
+        w.other = false;
         w.empty = false;
         w.ring = None;
         self.stop = true;
@@ -755,8 +761,10 @@ impl Explorer<'_> {
                 if !w.sleeping {
                     let mut t = s.clone();
                     t.w[k].woken = false;
-                    let other = t.inbox(k) || t.stop;
-                    self.kernel(&mut t, k, pc, idle::Seen { other, ..nothing() });
+                    if !main {
+                        t.w[k].other = t.inbox(k) || t.stop;
+                    }
+                    self.kernel(&mut t, k, pc, nothing());
                     self.push(t);
                 } else if let Some(source) = s.own_source(b, k) {
                     let mut t = s.clone();
@@ -769,15 +777,10 @@ impl Explorer<'_> {
             Ctl::Woke(pc, source) => {
                 let mut t = s.clone();
                 t.lower(k, source);
-                self.kernel(
-                    &mut t,
-                    k,
-                    pc,
-                    idle::Seen {
-                        other: true,
-                        ..nothing()
-                    },
-                );
+                if !main {
+                    t.w[k].other = true;
+                }
+                self.kernel(&mut t, k, pc, nothing());
                 self.push(t);
             }
             Ctl::Verdict { pc, effect, idle } => self.verdict_effect(s, pc, effect, idle)?,
@@ -1108,7 +1111,10 @@ impl Explorer<'_> {
             idle::Effect::Enlist => {
                 t.set.enlist(k as u32);
             }
-            idle::Effect::Delist => seen.present = t.set.delist(k as u32),
+            idle::Effect::Delist => {
+                seen.present = t.set.delist(k as u32);
+                seen.other = std::mem::take(&mut t.w[k].other);
+            }
             idle::Effect::Scan => {
                 if s.w.len() == 1 {
                     self.kernel(&mut t, k, pc, nothing());
@@ -1126,7 +1132,9 @@ impl Explorer<'_> {
             idle::Effect::Park => {
                 if t.w[k].woken || t.inbox(k) || t.stop {
                     t.w[k].woken = false;
-                    seen.other = t.inbox(k) || t.stop;
+                    if !(self.b.main && k == self.b.workers) {
+                        t.w[k].other = t.inbox(k) || t.stop;
+                    }
                 } else {
                     t.w[k].sleeping = true;
                     t.uncount();
@@ -1205,15 +1213,8 @@ impl Explorer<'_> {
                 if effect == verdict::Effect::RootClosed {
                     t.root = RootState::Closed;
                 }
-                self.kernel(
-                    &mut t,
-                    0,
-                    idle,
-                    idle::Seen {
-                        other: true,
-                        ..nothing()
-                    },
-                );
+                t.w[0].other = true;
+                self.kernel(&mut t, 0, idle, nothing());
             }
             verdict::Effect::Deadlock | verdict::Effect::Stop => t.leave(0),
         }
@@ -1705,7 +1706,7 @@ fn both_clocks(b: Bound) -> [usize; 2] {
 
 #[test]
 fn two_workers_two_publishes() {
-    assert_eq!(both_clocks(bound(2, false, 2, NONE)), [45_219, 45_770]);
+    assert_eq!(both_clocks(bound(2, false, 2, NONE)), [46_179, 46_754]);
 }
 
 fn breadth(b: Bound) -> usize {
@@ -1716,7 +1717,7 @@ fn breadth(b: Bound) -> usize {
 
 #[test]
 fn two_workers_with_every_source_virtual() {
-    assert_eq!(breadth(bound(2, false, 0, EVERY)), 114_248);
+    assert_eq!(breadth(bound(2, false, 0, EVERY)), 116_916);
 }
 
 #[test]
@@ -1725,7 +1726,7 @@ fn two_workers_with_every_source_real() {
         virtual_clock: false,
         ..bound(2, false, 0, EVERY)
     };
-    assert_eq!(breadth(b), 122_758);
+    assert_eq!(breadth(b), 126_203);
 }
 
 #[test]
@@ -1739,7 +1740,7 @@ fn a_stopped_worker_with_a_listed_job() {
         stop: true,
         ..bound(2, false, 2, NONE)
     };
-    assert_eq!(both_clocks(b), [46_331, 46_854]);
+    assert_eq!(both_clocks(b), [47_327, 47_874]);
 }
 
 #[test]
@@ -1770,7 +1771,7 @@ fn the_labels_are_the_kernel_alphabet() {
     let missing: Vec<&Label> = Label::ALL.iter().filter(|l| !labels.contains(l)).collect();
     assert_eq!(missing, Vec::<&Label>::new());
     assert_eq!(labels.len(), Label::ALL.len());
-    assert_eq!(counts, [5_494, 5_602, 932, 6_539]);
+    assert_eq!(counts, [5_618, 5_730, 932, 6_541]);
 }
 
 /// `Push`の読みにいつも`probe = false`と答えるシェル。publishしても起こしを渡さない。
@@ -1991,7 +1992,7 @@ fn inbox_finds_nothing() -> Vec<Bound> {
 fn exhaustive_the_end_stays_reachable() {
     assert_eq!(
         both_clocks(bound(2, false, 1, EVERY)),
-        [3_319_763, 3_332_662]
+        [3_449_108, 3_452_050]
     );
 }
 
@@ -2015,7 +2016,7 @@ fn the_relay_wakes_every_worker() -> Vec<Bound> {
 fn exhaustive_the_relay_wakes_every_worker_virtual() {
     assert_eq!(
         exhaustive(&the_relay_wakes_every_worker(), true, None),
-        [1_959_945, 2_124_120]
+        [2_060_491, 2_173_109]
     );
 }
 
@@ -2024,7 +2025,7 @@ fn exhaustive_the_relay_wakes_every_worker_virtual() {
 fn exhaustive_the_relay_wakes_every_worker_real() {
     assert_eq!(
         exhaustive(&the_relay_wakes_every_worker(), false, None),
-        [1_932_842, 1_908_185]
+        [2_032_544, 1_952_797]
     );
 }
 
@@ -2044,7 +2045,7 @@ fn long_the_main_worker_keeps_progress() {
 fn long_three_workers_three_publishes_look() {
     let counts = [true, false]
         .map(|virtual_clock| exhaustive(&three_by_three_looking(), virtual_clock, None));
-    assert_eq!(counts, [[149_812_917], [147_748_615]]);
+    assert_eq!(counts, [[156_107_121], [154_123_289]]);
 }
 
 #[test]
@@ -2052,7 +2053,7 @@ fn long_three_workers_three_publishes_look() {
 fn exhaustive_an_inbox_finds_nothing_virtual() {
     assert_eq!(
         exhaustive(&inbox_finds_nothing(), true, None),
-        [10_224_632, 10_343_824, 12_337_787, 7_546_288]
+        [10_667_323, 10_795_395, 12_604_605, 7_546_288]
     );
 }
 
@@ -2061,20 +2062,20 @@ fn exhaustive_an_inbox_finds_nothing_virtual() {
 fn exhaustive_an_inbox_finds_nothing_real() {
     assert_eq!(
         exhaustive(&inbox_finds_nothing(), false, None),
-        [10_134_750, 10_247_094, 13_395_446, 4_508_640]
+        [10_584_343, 10_705_343, 13_631_550, 4_508_640]
     );
 }
 
 #[test]
 #[ignore = "exhaustive"]
 fn exhaustive_three_workers_three_publishes_virtual() {
-    assert_eq!(exhaustive(&three_by_three(), true, None), [58_475_714]);
+    assert_eq!(exhaustive(&three_by_three(), true, None), [61_417_557]);
 }
 
 #[test]
 #[ignore = "exhaustive"]
 fn exhaustive_three_workers_three_publishes_real() {
-    assert_eq!(exhaustive(&three_by_three(), false, None), [57_394_164]);
+    assert_eq!(exhaustive(&three_by_three(), false, None), [60_380_195]);
 }
 
 #[test]
@@ -2082,7 +2083,7 @@ fn exhaustive_three_workers_three_publishes_real() {
 fn exhaustive_a_worker_stops_with_a_listed_job_virtual() {
     assert_eq!(
         exhaustive(&three_by_three_stopping(), true, None),
-        [59_679_468]
+        [62_710_955]
     );
 }
 
@@ -2091,7 +2092,7 @@ fn exhaustive_a_worker_stops_with_a_listed_job_virtual() {
 fn exhaustive_a_worker_stops_with_a_listed_job_real() {
     assert_eq!(
         exhaustive(&three_by_three_stopping(), false, None),
-        [58_535_746]
+        [61_609_661]
     );
 }
 
@@ -2101,8 +2102,8 @@ fn exhaustive_the_main_worker_publishes_virtual_join_first() {
     assert_eq!(
         exhaustive(&main_publishes(), true, Some(Kind::Join)),
         [
-            3_808_838, 4_445_715, 4_391_107, 5_141_341, 4_031_797, 4_686_037, 4_598_171, 5_366_628,
-            13_008_702
+            3_936_809, 4_571_929, 4_524_946, 5_275_968, 4_172_027, 4_824_711, 4_743_005, 5_512_576,
+            13_419_871
         ]
     );
 }
@@ -2113,8 +2114,8 @@ fn exhaustive_the_main_worker_publishes_virtual_cell_first() {
     assert_eq!(
         exhaustive(&main_publishes(), true, Some(Kind::Cell)),
         [
-            3_981_855, 4_645_180, 4_643_954, 5_360_813, 4_259_237, 4_936_442, 4_901_024, 5_631_400,
-            16_521_271
+            4_091_403, 4_758_295, 4_761_003, 5_483_144, 4_382_564, 5_063_459, 5_030_382, 5_766_244,
+            16_939_546
         ]
     );
 }
@@ -2125,8 +2126,8 @@ fn exhaustive_the_main_worker_publishes_real_join_first() {
     assert_eq!(
         exhaustive(&main_publishes(), false, Some(Kind::Join)),
         [
-            3_768_668, 4_406_287, 4_351_165, 5_096_247, 3_981_512, 4_634_969, 4_549_140, 5_310_791,
-            12_663_378
+            3_899_987, 4_535_424, 4_488_274, 5_233_666, 4_124_956, 4_776_403, 4_697_130, 5_459_383,
+            13_071_095
         ]
     );
 }
@@ -2137,8 +2138,8 @@ fn exhaustive_the_main_worker_publishes_real_cell_first() {
     assert_eq!(
         exhaustive(&main_publishes(), false, Some(Kind::Cell)),
         [
-            3_938_234, 4_596_658, 4_594_368, 5_304_804, 4_199_798, 4_870_430, 4_836_944, 5_559_276,
-            16_021_196
+            4_050_243, 4_711_837, 4_713_810, 5_429_124, 4_325_334, 4_999_225, 4_968_473, 5_695_852,
+            16_434_102
         ]
     );
 }
@@ -2148,7 +2149,7 @@ fn exhaustive_the_main_worker_publishes_real_cell_first() {
 fn exhaustive_two_workers_every_source_virtual() {
     assert_eq!(
         exhaustive(&two_workers_every_source(), true, None),
-        [50_135_455, 6_500_532]
+        [51_249_639, 6_675_707]
     );
 }
 
@@ -2157,7 +2158,7 @@ fn exhaustive_two_workers_every_source_virtual() {
 fn exhaustive_two_workers_every_source_real() {
     assert_eq!(
         exhaustive(&two_workers_every_source(), false, None),
-        [55_830_799, 7_347_732]
+        [56_816_425, 7_506_586]
     );
 }
 
@@ -2166,7 +2167,7 @@ fn exhaustive_two_workers_every_source_real() {
 fn exhaustive_three_workers_every_source_virtual_join_first() {
     assert_eq!(
         exhaustive(&three_workers_every_source(), true, Some(Kind::Join)),
-        [22_547_586]
+        [23_756_450]
     );
 }
 
@@ -2175,7 +2176,7 @@ fn exhaustive_three_workers_every_source_virtual_join_first() {
 fn exhaustive_three_workers_every_source_virtual_cell_first() {
     assert_eq!(
         exhaustive(&three_workers_every_source(), true, Some(Kind::Cell)),
-        [40_862_978]
+        [42_535_890]
     );
 }
 
@@ -2184,7 +2185,7 @@ fn exhaustive_three_workers_every_source_virtual_cell_first() {
 fn exhaustive_three_workers_every_source_real_join_first() {
     assert_eq!(
         exhaustive(&three_workers_every_source(), false, Some(Kind::Join)),
-        [32_383_778]
+        [33_811_998]
     );
 }
 
@@ -2193,7 +2194,7 @@ fn exhaustive_three_workers_every_source_real_join_first() {
 fn exhaustive_three_workers_every_source_real_cell_first() {
     assert_eq!(
         exhaustive(&three_workers_every_source(), false, Some(Kind::Cell)),
-        [46_891_864]
+        [48_646_090]
     );
 }
 
@@ -2202,7 +2203,7 @@ fn exhaustive_three_workers_every_source_real_cell_first() {
 fn exhaustive_the_main_worker_with_every_source_virtual() {
     assert_eq!(
         exhaustive(&main_with_every_source(), true, None),
-        [4_510_016, 19_104_387, 6_292_813, 7_459_124, 10_228_926]
+        [4_510_016, 19_660_422, 6_432_037, 7_653_470, 10_476_424]
     );
 }
 
@@ -2211,6 +2212,6 @@ fn exhaustive_the_main_worker_with_every_source_virtual() {
 fn exhaustive_the_main_worker_with_every_source_real() {
     assert_eq!(
         exhaustive(&main_with_every_source(), false, None),
-        [2_643_372, 18_605_046, 6_165_871, 6_165_871, 9_919_503]
+        [2_643_372, 19_163_995, 6_304_498, 6_304_498, 10_167_137]
     );
 }
