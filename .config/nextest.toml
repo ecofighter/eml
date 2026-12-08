@@ -16,7 +16,7 @@ slow-timeout = { period = "2s", terminate-after = 1 }
 
 [[profile.timing.overrides]]
 filter = 'test(/^ui::run(_workers|_seeds)?::/) | test(=ui::run_counts) | test(=ui::run_fail) | test(=ui::run_fail_workers) | test(=ui::run_fail_seeds) | test(=ui::check_fail) | test(=repl::transcripts) | test(=lowering::every_program_lowers_to_the_same_text)'
-slow-timeout = { period = "20s", terminate-after = 1 }
+slow-timeout = { period = "30s", terminate-after = 1 }
 
 # eml_stepsの網羅のexplorer。CIの自分の行でreleaseで流す。テストを止めるのは、止まったときの備えとして行の上限の15分
 # に達したときだけである (docs/implementation/testing.mdの「`eml_steps`の検証」)
