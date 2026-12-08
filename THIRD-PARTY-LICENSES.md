@@ -37,13 +37,13 @@ platform's GUI toolkit. The toolkit is not one of the crates below, and the
 ## Crates
 
 - `aho-corasick` 1.1.5: Unlicense OR MIT
-- `allocator-api2` 0.2.21: MIT OR Apache-2.0
-- `anstream` 1.0.0: MIT OR Apache-2.0
-- `anstyle` 1.0.14: MIT OR Apache-2.0
-- `anstyle-parse` 1.0.0: MIT OR Apache-2.0
-- `anstyle-query` 1.1.5: MIT OR Apache-2.0
-- `anstyle-wincon` 3.0.11: MIT OR Apache-2.0
-- `anyhow` 1.0.104: MIT OR Apache-2.0
+- `allocator-api2` 0.2.22: MIT OR Apache-2.0
+- `anstream` 1.0.1: MIT OR Apache-2.0
+- `anstyle` 1.0.15: MIT OR Apache-2.0
+- `anstyle-parse` 1.0.1: MIT OR Apache-2.0
+- `anstyle-query` 1.1.6: MIT OR Apache-2.0
+- `anstyle-wincon` 3.0.12: MIT OR Apache-2.0
+- `anyhow` 1.0.105: MIT OR Apache-2.0
 - `arbitrary` 1.5.0: MIT OR Apache-2.0
 - `ariadne` 0.6.0: MIT
 - `aws-lc-rs` 1.19.0: ISC AND (Apache-2.0 OR ISC)
@@ -51,29 +51,29 @@ platform's GUI toolkit. The toolkit is not one of the crates below, and the
 - `bitflags` 1.3.2: MIT OR Apache-2.0
 - `bitflags` 2.13.2: MIT OR Apache-2.0
 - `buffer-redux` 1.1.0: MIT OR Apache-2.0
-- `bumpalo` 3.20.3: MIT OR Apache-2.0
+- `bumpalo` 3.20.4: MIT OR Apache-2.0
 - `cfg-if` 1.0.5: MIT OR Apache-2.0
-- `clap` 4.6.7: MIT OR Apache-2.0
-- `clap_builder` 4.6.7: MIT OR Apache-2.0
-- `clap_derive` 4.6.7: MIT OR Apache-2.0
-- `clap_lex` 1.1.1: MIT OR Apache-2.0
-- `clipboard-win` 5.4.3: BSL-1.0
-- `colorchoice` 1.0.5: MIT OR Apache-2.0
+- `clap` 4.6.10: MIT OR Apache-2.0
+- `clap_builder` 4.6.10: MIT OR Apache-2.0
+- `clap_derive` 4.6.9: MIT OR Apache-2.0
+- `clap_lex` 1.1.2: MIT OR Apache-2.0
+- `clipboard-win` 5.5.0: BSL-1.0
+- `colorchoice` 1.0.6: MIT OR Apache-2.0
 - `convert_case` 0.4.0: MIT
 - `core-foundation` 0.10.1: MIT OR Apache-2.0
 - `core-foundation-sys` 0.8.7: MIT OR Apache-2.0
 - `countme` 3.0.1: MIT OR Apache-2.0
-- `cranelift-assembler-x64` 0.137.1: Apache-2.0 WITH LLVM-exception
-- `cranelift-bforest` 0.137.1: Apache-2.0 WITH LLVM-exception
-- `cranelift-bitset` 0.137.1: Apache-2.0 WITH LLVM-exception
-- `cranelift-codegen` 0.137.1: Apache-2.0 WITH LLVM-exception
-- `cranelift-codegen-shared` 0.137.1: Apache-2.0 WITH LLVM-exception
-- `cranelift-control` 0.137.1: Apache-2.0 WITH LLVM-exception
-- `cranelift-entity` 0.137.1: Apache-2.0 WITH LLVM-exception
-- `cranelift-frontend` 0.137.1: Apache-2.0 WITH LLVM-exception
-- `cranelift-jit` 0.137.1: Apache-2.0 WITH LLVM-exception
-- `cranelift-module` 0.137.1: Apache-2.0 WITH LLVM-exception
-- `cranelift-native` 0.137.1: Apache-2.0 WITH LLVM-exception
+- `cranelift-assembler-x64` 0.137.4: Apache-2.0 WITH LLVM-exception
+- `cranelift-bforest` 0.137.4: Apache-2.0 WITH LLVM-exception
+- `cranelift-bitset` 0.137.4: Apache-2.0 WITH LLVM-exception
+- `cranelift-codegen` 0.137.4: Apache-2.0 WITH LLVM-exception
+- `cranelift-codegen-shared` 0.137.4: Apache-2.0 WITH LLVM-exception
+- `cranelift-control` 0.137.4: Apache-2.0 WITH LLVM-exception
+- `cranelift-entity` 0.137.4: Apache-2.0 WITH LLVM-exception
+- `cranelift-frontend` 0.137.4: Apache-2.0 WITH LLVM-exception
+- `cranelift-jit` 0.137.4: Apache-2.0 WITH LLVM-exception
+- `cranelift-module` 0.137.4: Apache-2.0 WITH LLVM-exception
+- `cranelift-native` 0.137.4: Apache-2.0 WITH LLVM-exception
 - `cxx` 1.0.205: MIT OR Apache-2.0
 - `cxxbridge-macro` 1.0.205: MIT OR Apache-2.0
 - `equivalent` 1.0.3: Apache-2.0 OR MIT
@@ -83,25 +83,25 @@ platform's GUI toolkit. The toolkit is not one of the crates below, and the
 - `gimli` 0.33.0: MIT OR Apache-2.0
 - `hashbrown` 0.14.5: MIT OR Apache-2.0
 - `hashbrown` 0.16.1: MIT OR Apache-2.0
-- `hashbrown` 0.17.1: MIT OR Apache-2.0
+- `hashbrown` 0.17.2: MIT OR Apache-2.0
 - `heck` 0.5.0: MIT OR Apache-2.0
 - `indexmap` 2.14.2: Apache-2.0 OR MIT
 - `is_terminal_polyfill` 1.70.2: MIT OR Apache-2.0
 - `la-arena` 0.3.1: MIT OR Apache-2.0
 - `libc` 0.2.191: MIT OR Apache-2.0
-- `libloading` 0.9.0: ISC
+- `libloading` 0.9.1: ISC
 - `libm` 0.2.16: MIT
 - `link-cplusplus` 1.0.12: MIT OR Apache-2.0
-- `log` 0.4.34: MIT OR Apache-2.0
-- `logos` 0.16.1: MIT OR Apache-2.0
-- `logos-codegen` 0.16.1: MIT OR Apache-2.0
-- `logos-derive` 0.16.1: MIT OR Apache-2.0
+- `log` 0.4.35: MIT OR Apache-2.0
+- `logos` 0.16.2: MIT OR Apache-2.0
+- `logos-codegen` 0.16.2: MIT OR Apache-2.0
+- `logos-derive` 0.16.2: MIT OR Apache-2.0
 - `mach2` 0.4.3: BSD-2-Clause OR MIT OR Apache-2.0
 - `mach2` 0.6.0: BSD-2-Clause OR MIT OR Apache-2.0
-- `memchr` 2.8.3: Unlicense OR MIT
+- `memchr` 2.8.4: Unlicense OR MIT
 - `memmap2` 0.9.12: MIT OR Apache-2.0
 - `memoffset` 0.9.1: MIT
-- `nix` 0.31.3: MIT
+- `nix` 0.31.4: MIT
 - `objc2` 0.6.5: MIT
 - `objc2-app-kit` 0.3.2: Zlib OR Apache-2.0 OR MIT
 - `objc2-core-foundation` 0.3.2: Zlib OR Apache-2.0 OR MIT
@@ -112,35 +112,35 @@ platform's GUI toolkit. The toolkit is not one of the crates below, and the
 - `openssl-probe` 0.2.2: MIT OR Apache-2.0
 - `proc-macro2` 1.0.107: MIT OR Apache-2.0
 - `quote` 1.0.47: MIT OR Apache-2.0
-- `regalloc2` 0.15.2: Apache-2.0 WITH LLVM-exception
-- `regex-automata` 0.4.18: MIT OR Apache-2.0
-- `regex-syntax` 0.8.11: MIT OR Apache-2.0
+- `regalloc2` 0.15.4: Apache-2.0 WITH LLVM-exception
+- `regex-automata` 0.4.19: MIT OR Apache-2.0
+- `regex-syntax` 0.8.12: MIT OR Apache-2.0
 - `region` 3.0.2: MIT
 - `rowan` 0.17.0: MIT OR Apache-2.0
 - `rustc-hash` 1.1.0: Apache-2.0 OR MIT
-- `rustc-hash` 2.1.3: Apache-2.0 OR MIT
-- `rustls` 0.23.46: Apache-2.0 OR ISC OR MIT
+- `rustc-hash` 2.1.4: Apache-2.0 OR MIT
+- `rustls` 0.23.48: Apache-2.0 OR ISC OR MIT
 - `rustls-native-certs` 0.8.5: Apache-2.0 OR ISC OR MIT
-- `rustls-pki-types` 1.15.1: MIT OR Apache-2.0
+- `rustls-pki-types` 1.16.0: MIT OR Apache-2.0
 - `rustls-platform-verifier` 0.7.1: MIT OR Apache-2.0
-- `rustls-webpki` 0.103.16: ISC
+- `rustls-webpki` 0.103.17: ISC
 - `rustyline` 19.0.0: MIT
 - `schannel` 0.1.30: MIT
 - `security-framework` 3.7.0: MIT OR Apache-2.0
 - `security-framework-sys` 2.17.0: MIT OR Apache-2.0
 - `slotmap` 1.1.1: Zlib
-- `smallvec` 1.16.4: MIT OR Apache-2.0
+- `smallvec` 1.16.6: MIT OR Apache-2.0
 - `strsim` 0.11.1: MIT
 - `subtle` 2.6.1: BSD-3-Clause
 - `syn` 2.0.119: MIT OR Apache-2.0
-- `syn` 3.0.9: MIT OR Apache-2.0
+- `syn` 3.0.10: MIT OR Apache-2.0
 - `synstructure` 0.13.2: MIT
-- `taffy` 0.15.1: MIT
-- `target-lexicon` 0.13.5: Apache-2.0 WITH LLVM-exception
+- `taffy` 0.16.1: MIT
+- `target-lexicon` 0.13.6: Apache-2.0 WITH LLVM-exception
 - `text-size` 1.1.1: MIT OR Apache-2.0
 - `unicode-ident` 1.0.27: (MIT OR Apache-2.0) AND Unicode-3.0
 - `unicode-segmentation` 1.13.3: MIT OR Apache-2.0
-- `unicode-width` 0.2.2: MIT OR Apache-2.0
+- `unicode-width` 0.2.3: MIT OR Apache-2.0
 - `untrusted` 0.9.0: ISC
 - `utf8parse` 0.2.2: Apache-2.0 OR MIT
 - `verus_builtin` 0.0.0-2026-11-22-0344: MIT
@@ -149,25 +149,27 @@ platform's GUI toolkit. The toolkit is not one of the crates below, and the
 - `verus_state_machines_macros` 0.0.0-2026-12-06-0432: MIT
 - `verus_syn` 0.0.0-2026-12-06-0432: MIT OR Apache-2.0
 - `vstd` 0.0.0-2026-12-06-0432: MIT
-- `wasmtime-internal-core` 50.0.1: Apache-2.0 WITH LLVM-exception
-- `wasmtime-internal-jit-icache-coherence` 50.0.1: Apache-2.0 WITH LLVM-exception
+- `wasmtime-internal-core` 50.0.4: Apache-2.0 WITH LLVM-exception
+- `wasmtime-internal-jit-icache-coherence` 50.0.4: Apache-2.0 WITH LLVM-exception
 - `windows-collections` 0.100.0: MIT OR Apache-2.0
 - `windows-core` 0.100.0: MIT OR Apache-2.0
 - `windows-implement` 0.100.0: MIT OR Apache-2.0
 - `windows-interface` 0.100.0: MIT OR Apache-2.0
 - `windows-link` 0.2.1: MIT OR Apache-2.0
 - `windows-link` 0.100.0: MIT OR Apache-2.0
+- `windows-link` 0.101.0: MIT OR Apache-2.0
 - `windows-reference` 0.100.0: MIT OR Apache-2.0
 - `windows-result` 0.100.0: MIT OR Apache-2.0
 - `windows-strings` 0.100.0: MIT OR Apache-2.0
 - `windows-sys` 0.52.0: MIT OR Apache-2.0
 - `windows-sys` 0.61.2: MIT OR Apache-2.0
+- `windows-sys` 0.101.0: MIT OR Apache-2.0
 - `windows-targets` 0.52.6: MIT OR Apache-2.0
 - `windows-time` 0.100.0: MIT OR Apache-2.0
 - `windows_x86_64_gnu` 0.52.6: MIT OR Apache-2.0
 - `windows_x86_64_msvc` 0.52.6: MIT OR Apache-2.0
 - `yansi` 1.0.1: MIT OR Apache-2.0
-- `zeroize` 1.9.1: Apache-2.0 OR MIT
+- `zeroize` 1.9.2: Apache-2.0 OR MIT
 
 ## License texts
 
@@ -175,17 +177,17 @@ platform's GUI toolkit. The toolkit is not one of the crates below, and the
 
 Used by:
 
-- `cranelift-bforest` 0.137.1
-- `cranelift-codegen-shared` 0.137.1
-- `cranelift-codegen` 0.137.1
-- `cranelift-control` 0.137.1
-- `cranelift-entity` 0.137.1
-- `cranelift-frontend` 0.137.1
-- `cranelift-jit` 0.137.1
-- `cranelift-module` 0.137.1
-- `cranelift-native` 0.137.1
-- `regalloc2` 0.15.2
-- `target-lexicon` 0.13.5
+- `cranelift-bforest` 0.137.4
+- `cranelift-codegen-shared` 0.137.4
+- `cranelift-codegen` 0.137.4
+- `cranelift-control` 0.137.4
+- `cranelift-entity` 0.137.4
+- `cranelift-frontend` 0.137.4
+- `cranelift-jit` 0.137.4
+- `cranelift-module` 0.137.4
+- `cranelift-native` 0.137.4
+- `regalloc2` 0.15.4
+- `target-lexicon` 0.13.6
 
 ````text
 
@@ -670,10 +672,10 @@ limitations under the License.
 
 Used by:
 
-- `cranelift-assembler-x64` 0.137.1
-- `cranelift-bitset` 0.137.1
-- `wasmtime-internal-core` 50.0.1
-- `wasmtime-internal-jit-icache-coherence` 50.0.1
+- `cranelift-assembler-x64` 0.137.4
+- `cranelift-bitset` 0.137.4
+- `wasmtime-internal-core` 50.0.4
+- `wasmtime-internal-jit-icache-coherence` 50.0.4
 
 ````text
 Apache License
@@ -872,7 +874,7 @@ DEALINGS IN THE SOFTWARE.
 
 Used by:
 
-- `clipboard-win` 5.4.3
+- `clipboard-win` 5.5.0
 
 ````text
 Boost Software License - Version 1.0 - August 17th, 2003
@@ -912,7 +914,7 @@ Used by:
 
 Used by:
 
-- `libloading` 0.9.0
+- `libloading` 0.9.1
 
 ````text
 Copyright © 2015, Simonas Kazlauskas
@@ -934,7 +936,7 @@ THIS SOFTWARE.
 
 Used by:
 
-- `rustls-webpki` 0.103.16
+- `rustls-webpki` 0.103.17
 
 ````text
 Except as otherwise noted, this project is licensed under the following
@@ -1200,7 +1202,9 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 Used by:
 
 - `windows-link` 0.100.0
+- `windows-link` 0.101.0
 - `windows-link` 0.2.1
+- `windows-sys` 0.101.0
 - `windows-sys` 0.52.0
 - `windows-sys` 0.61.2
 
@@ -1307,9 +1311,9 @@ Used by:
 
 - `bitflags` 1.3.2
 - `bitflags` 2.13.2
-- `log` 0.4.34
-- `regex-automata` 0.4.18
-- `regex-syntax` 0.8.11
+- `log` 0.4.35
+- `regex-automata` 0.4.19
+- `regex-syntax` 0.8.12
 
 ````text
 Copyright (c) 2014 The Rust Project Developers
@@ -1347,7 +1351,7 @@ Used by:
 - `gimli` 0.33.0
 - `heck` 0.5.0
 - `unicode-segmentation` 1.13.3
-- `unicode-width` 0.2.2
+- `unicode-width` 0.2.3
 
 ````text
 Copyright (c) 2015 The Rust Project Developers
@@ -1401,7 +1405,7 @@ Used by:
 
 - `hashbrown` 0.14.5
 - `hashbrown` 0.16.1
-- `hashbrown` 0.17.1
+- `hashbrown` 0.17.2
 
 ````text
 Copyright (c) 2016 Amanieu d'Antras
@@ -1507,7 +1511,7 @@ DEALINGS IN THE SOFTWARE.
 Used by:
 
 - `rustls-native-certs` 0.8.5
-- `rustls` 0.23.46
+- `rustls` 0.23.48
 
 ````text
 Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
@@ -1675,9 +1679,9 @@ SOFTWARE.
 
 Used by:
 
-- `logos-codegen` 0.16.1
-- `logos-derive` 0.16.1
-- `logos` 0.16.1
+- `logos-codegen` 0.16.2
+- `logos-derive` 0.16.2
+- `logos` 0.16.2
 
 ````text
 Copyright (c) 2018 Maciej Hirsz <maciej.hirsz@gmail.com>
@@ -1708,7 +1712,7 @@ SOFTWARE.
 
 Used by:
 
-- `smallvec` 1.16.4
+- `smallvec` 1.16.6
 
 ````text
 Copyright (c) 2018 The Servo Project Developers
@@ -1743,7 +1747,7 @@ DEALINGS IN THE SOFTWARE.
 
 Used by:
 
-- `zeroize` 1.9.1
+- `zeroize` 1.9.2
 
 ````text
 Copyright (c) 2018-2026 The RustCrypto Project Developers
@@ -1778,7 +1782,7 @@ DEALINGS IN THE SOFTWARE.
 
 Used by:
 
-- `bumpalo` 3.20.3
+- `bumpalo` 3.20.4
 
 ````text
 Copyright (c) 2019 Nick Fitzgerald
@@ -1885,7 +1889,7 @@ DEALINGS IN THE SOFTWARE.
 
 Used by:
 
-- `rustls-pki-types` 1.15.1
+- `rustls-pki-types` 1.16.0
 
 ````text
 Copyright (c) 2023 Dirkjan Ochtman <dirkjan@ochtman.nl>
@@ -1920,16 +1924,16 @@ DEALINGS IN THE SOFTWARE.
 
 Used by:
 
-- `anstream` 1.0.0
-- `anstyle-parse` 1.0.0
-- `anstyle-query` 1.1.5
-- `anstyle-wincon` 3.0.11
-- `anstyle` 1.0.14
-- `clap` 4.6.7
-- `clap_builder` 4.6.7
-- `clap_derive` 4.6.7
-- `clap_lex` 1.1.1
-- `colorchoice` 1.0.5
+- `anstream` 1.0.1
+- `anstyle-parse` 1.0.1
+- `anstyle-query` 1.1.6
+- `anstyle-wincon` 3.0.12
+- `anstyle` 1.0.15
+- `clap` 4.6.10
+- `clap_builder` 4.6.10
+- `clap_derive` 4.6.9
+- `clap_lex` 1.1.2
+- `colorchoice` 1.0.6
 - `is_terminal_polyfill` 1.70.2
 - `once_cell_polyfill` 1.70.2
 
@@ -2119,7 +2123,7 @@ Used by:
 - `objc2-encode` 4.1.0
 - `objc2-foundation` 0.3.2
 - `objc2` 0.6.5
-- `taffy` 0.15.1
+- `taffy` 0.16.1
 - `verus_builtin` 0.0.0-2026-11-22-0344
 - `verus_builtin_macros` 0.0.0-2026-12-06-0432
 - `verus_state_machines_macros` 0.0.0-2026-12-06-0432
@@ -2192,7 +2196,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 Used by:
 
-- `rustc-hash` 2.1.3
+- `rustc-hash` 2.1.4
 
 ````text
 Permission is hereby granted, free of charge, to any
@@ -2224,7 +2228,7 @@ DEALINGS IN THE SOFTWARE.
 
 Used by:
 
-- `anyhow` 1.0.104
+- `anyhow` 1.0.105
 - `countme` 3.0.1
 - `cxx` 1.0.205
 - `cxxbridge-macro` 1.0.205
@@ -2235,7 +2239,7 @@ Used by:
 - `rowan` 0.17.0
 - `rustc-hash` 1.1.0
 - `syn` 2.0.119
-- `syn` 3.0.9
+- `syn` 3.0.10
 - `unicode-ident` 1.0.27
 - `verus_prettyplease` 0.0.0-2026-12-06-0432
 - `verus_syn` 0.0.0-2026-12-06-0432
@@ -2271,7 +2275,7 @@ DEALINGS IN THE SOFTWARE.
 
 Used by:
 
-- `allocator-api2` 0.2.21
+- `allocator-api2` 0.2.22
 - `text-size` 1.1.1
 
 ````text
@@ -2306,7 +2310,7 @@ DEALINGS IN THE SOFTWARE.
 Used by:
 
 - `aho-corasick` 1.1.5
-- `memchr` 2.8.3
+- `memchr` 2.8.4
 
 ````text
 The MIT License (MIT)
@@ -2337,7 +2341,7 @@ THE SOFTWARE.
 
 Used by:
 
-- `nix` 0.31.3
+- `nix` 0.31.4
 
 ````text
 The MIT License (MIT)

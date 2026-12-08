@@ -606,7 +606,7 @@ HIR への変換では、名前解決に加えて、名前の重複と未定義�
 | `rustls-platform-verifier` | 0.7 | `eml_tls`の証明書の検証。OSの検証器 (macOSはSecurity.framework、WindowsはCryptoAPI、LinuxはOSの根のファイルの上のrustls) を呼ぶ |
 | `cranelift-codegen`、`cranelift-frontend`、`cranelift-module`、`cranelift-jit`、`cranelift-native` | 0.137 | `eml_clink`の橋渡しの関数の生成と、`eml_native`のコード生成器の土台 (`abi.rs`、`thunk.rs`)。`cranelift-native`が動いている機械のISAを選び、`cranelift-jit`がコードを置く (上の「`eml_clink`の内部」と「`eml_native` の内部」) |
 | `libloading` | 0.9 | `eml_clink` が C のライブラリを開いて記号を引く (unix の `dlopen` と `dlsym`、Windows の `LoadLibraryExW` と `GetProcAddress`) |
-| `taffy` | 0.15 (`std`、`taffy_tree`、`grid`) | `eml_gui`の配置。Taffyの格子だけを使い、flexboxとblockの配置は入れない (上の「`eml_gui`の内部」) |
+| `taffy` | 0.16 (`std`、`taffy_tree`、`grid`) | `eml_gui`の配置。Taffyの格子だけを使い、flexboxとblockの配置は入れない (上の「`eml_gui`の内部」) |
 | `objc2`、`objc2-foundation`、`objc2-app-kit`、`objc2-core-foundation` | 0.6、0.3 (既定のfeatureを外し、使うヘッダーのfeatureだけを入れる) | `eml_gui`のAppKitのbackend。feature `native`のmacOSだけで依存する (上の「`eml_gui`の内部」) |
 | `cxx`、`cxx-build`、`qt-build-utils` | 1.0、1.0、0.10 (`=0.10.0`に固定する) | `eml_gui`のQtのbackend。feature `native`だけで依存し、`cxx`はLinuxだけである。build-dependenciesのtargetの条件はhostで決まるので、`cxx-build`と`qt-build-utils`はOSで分けず、`build.rs`がtargetがLinuxのときだけ使う (上の「`eml_gui`の内部」) |
 | `windows-core`、`windows-collections`、`windows-reference`、`windows-time` | 0.100 | `eml_gui`のWinUIのbackendの、生成したbindingが使う。feature `native`のWindowsだけで依存する。bindingはwindows-bindgen 0.100が生成してコミットしてあるので、ビルドにWindows App SDKのファイルもwindows-bindgenも要らない (上の「`eml_gui`の内部」) |
