@@ -785,7 +785,7 @@ fn a_wake_before_the_advance_stops_it() {
 }
 
 /// worker 0が`Advance`の地点にいる間に、メインのworkerの`Park`が固定したタスクのゲートを知らせる。知らせはworker 0を
-/// 起こさずにメインのworkerの眠りを終えるので、`Advance`はメインのworkerの欄の区間で`running`を読み直し、時計を進めずに
+/// 起こさずにメインのworkerの眠りを終えるので、`Advance`はworker 0の欄の区間で`running`を読み直し、時計を進めずに
 /// 待ちを終える。知らせたタスクは、worker 0が次に`Wait`を決めるまで止まってから0 msを読み、眠ったタスクは後の
 /// `Advance`で5 msに起きる。
 #[test]
@@ -885,8 +885,8 @@ fn a_rise_before_the_advance_stops_it() {
 }
 
 /// worker 0が時計を5 msの予定の割り込みまで進め、その後の集めで割り込みが満ちる前にいるときに、メインのworkerの`Park`が
-/// 固定したタスクのゲートを知らせる。メインのworkerはworker 0が集め終わるまで起きないので、割り込みがrunを止め、知らせ
-/// たタスクは動かない。worker 0は集めの中でタスクが動くのを高々100 ms待つ。待ちに上限があるのはrunを終わらせるためだけ
+/// 固定したタスクのゲートを知らせる。メインのworkerは眠った形を終えても、worker 0が集め終わるまで時計の門で待つので、
+/// 割り込みがrunを止め、知らせたタスクは動かない。worker 0は集めの中でタスクが動くのを高々100 ms待つ。待ちに上限があるのはrunを終わらせるためだけ
 /// で、時計を進める間にメインのworkerが起きれば、タスクはその間に動く。worker 0のタスクは、メインのworkerが眠ってから相
 /// 手の来ない受け付けを待つ。それでworker 0は操作のhostになり、その集めは割り込みが満ちる前に`HandBack`を通る。
 #[test]
@@ -1142,7 +1142,7 @@ fn a_job_in_the_advance_runs_before_the_main_worker_is_held() {
 
 /// worker 0が時計を進めた後の集めでフックがpanicし、そのときメインのworkerの`Park`は固定したタスクのゲートを知らせる。
 /// 巻き戻しの中でguardが止めを終えるので、メインのworkerは起き、runはworker 0のpanicで終わる。guardがなければ、メインの
-/// workerは`Run::rise`で待ち続ける。
+/// workerは時計の門 (`Run::pass`) で待ち続ける。
 #[test]
 fn a_panic_in_the_advance_lets_the_main_worker_rise() {
     const MAIN: u32 = 1;
@@ -1327,4 +1327,126 @@ fn a_scheduled_signal_fills_before_another_workers_timer_of_the_same_millisecond
         })
     );
     assert!(!*waiting.0.lock().unwrap());
+}
+
+/// worker 0が時計を5 msの予定の割り込みまで進め、その後の集めで割り込みが満ちる前にいるときに、メインのworkerの`Park`が
+/// worker 1のタスクのゲートを知らせる。知らせはworker 1の眠った形を終えるが、worker 1はworker 0が集め終わるまで時計の門
+/// を通らないので、割り込みがrunを止め、知らせたタスクは動かない。worker 0は集めの中でタスクが動くのを高々100 ms待つ。
+/// 待ちに上限があるのはrunを終わらせるためだけで、時計を進める間にworker 1が動けば、タスクはその間に動く。
+#[test]
+fn a_peer_woken_in_the_advance_waits_for_the_collect() {
+    let advances = AtomicU32::new(0);
+    let bound = bounded(&advances);
+    let (gated, parked, collecting) = (
+        Arc::new(Latch::default()),
+        Arc::new(Latch::default()),
+        Arc::new(Latch::default()),
+    );
+    let gate = Arc::new(Mutex::new(None::<i64>));
+    let armed = Arc::new(AtomicBool::new(true));
+    let factory = {
+        let (gated, parked, collecting, gate, armed) = (
+            gated.clone(),
+            parked.clone(),
+            collecting.clone(),
+            gate.clone(),
+            armed.clone(),
+        );
+        park(move |pending| {
+            loop {
+                match pending.run() {
+                    // メインのworkerが眠ったら1回だけ、worker 1のタスクがゲートで待ち、worker 0が時計を進めた後の集めに
+                    // 来るのを待つ
+                    Progress::Wait(_) if armed.swap(false, Ordering::SeqCst) => {
+                        gated.wait();
+                        parked.open();
+                        collecting.wait();
+                        if let Some(gate) = *gate.lock().unwrap() {
+                            pending.poke(gate);
+                        }
+                    }
+                    Progress::Wait(_) => return pending.default_wait(),
+                    Progress::Stopping | Progress::Busy => return Ok(()),
+                }
+            }
+        })
+    };
+    let ran = (Mutex::new(false), Condvar::new());
+    let advanced = AtomicBool::new(false);
+    let leaves = vec![(0, vec![&*collecting, &*parked]), (1, vec![&*gated])];
+    let hook = Hook::opening(leaves, |k, point| {
+        bound.at(k, point);
+        if (k, point) == (0, Point::Kernel(Label::Verdict(Verdict::Advance))) {
+            advanced.store(true, Ordering::SeqCst);
+        }
+        if (k, point) == (0, Point::Shell(ShellPoint::HandBack))
+            && advanced.swap(false, Ordering::SeqCst)
+        {
+            collecting.open();
+            wait_flag(&ran, Duration::from_millis(100));
+        }
+    });
+    let seen = Mutex::new(Vec::new());
+    let listened = Mutex::new(0);
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let scope = open_root(core);
+                spawn_on(core, ctx, scope, 1);
+                spawn_on(core, ctx, scope, 0);
+            }
+            Item::Entry(entry) => match entry.kind {
+                EntryKind::Start if core.index() == 1 => {
+                    started(core, entry.cell);
+                    let g = core.open_gate();
+                    wait_gate(core, entry.cell, g, Word::imm(1));
+                    *gate.lock().unwrap() = Some(g);
+                    gated.open();
+                }
+                // メインのworkerとworker 1が眠った後に操作を出す
+                EntryKind::Start => {
+                    started(core, entry.cell);
+                    parked.wait();
+                    let t = listen(core, ctx, "127.0.0.1");
+                    *listened.lock().unwrap() = t;
+                    park_op(core, ctx, entry.cell, t);
+                }
+                EntryKind::ResumeIo { wake, op } => {
+                    assert_eq!(op, *listened.lock().unwrap(), "the accept never completes");
+                    resume_io(core, entry.cell, wake);
+                    let (_, t) = accept(core, ctx, op);
+                    park_op(core, ctx, entry.cell, t);
+                }
+                EntryKind::Resume { wake } => {
+                    assert_eq!(resumed(core, entry.cell, wake), WOKE);
+                    seen.lock()
+                        .unwrap()
+                        .push((core.index(), core.now_floor().unwrap()));
+                    raise_flag(&ran);
+                    finish(core, ctx, entry.cell);
+                }
+            },
+            Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is listed"),
+        }
+        Ok(())
+    };
+    let scripts = many(3, hook, &enter);
+    let config = RunConfig::default()
+        .with_control(control(2))
+        .with_seat(Seat::Separate)
+        .with_main_park(factory)
+        .with_signals(vec![VirtualSignal {
+            at_ms: 5,
+            signal: Signal::Interrupt,
+        }]);
+    let outcome = run_config(&scripts, &config, None);
+    assert_eq!(
+        outcome.stop,
+        Some(Stopped {
+            worker: 0,
+            cause: Cause::Fault(RunFault::Stopped(Stop::Interrupted)),
+        })
+    );
+    assert_eq!(*seen.lock().unwrap(), []);
 }

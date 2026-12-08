@@ -153,8 +153,8 @@ struct SlotState {
     woken: bool,
     /// workerは`wait_join`の中で欄の条件変数を待つ。`running`には数えられたままである。
     joining: bool,
-    /// worker 0が仮想の時計を進め、まだ集め終えていない。メインのworkerの欄でだけ立ち、立っている間、`Run::rise`は欄の
-    /// 条件変数で待つ (docs/spec/scheduler.mdの「時計」)。
+    /// worker 0が仮想の時計を持ち、まだ集めと期限の来た持ち主の起こしを終えていない。worker 0の欄でだけ立ち、立っている
+    /// 間、眠りを終えたほかのworkerは時計の門 (`Run::pass`) でこの欄の条件変数を待つ (docs/spec/scheduler.mdの「時計」)。
     advancing: bool,
 }
 
@@ -673,13 +673,10 @@ impl Run {
     /// メインのworker `k`が、`Park`が戻った後か`Pending::run`を呼んだ後に、眠りが終わったかを読む区間。何かが起こした
     /// か、受け箱に知らせがあるか、止まりの途中か、`ready` (準備のできた列が空でないか、driverに出した操作がある) なら、
     /// 眠った形にまだあれば形を終えて自分を`running`に数え、`woken`を下ろし、答えは真である。そうでなければ眠りのままで
-    /// ある。仮想の時計では、区間はまずworker 0が時計を進めて集め終えるまで待つ (`Run::hold_main`。
+    /// ある。仮想の時計では、真を受けた呼び手はこの区間の後で時計の門を通る (`Run::pass`。
     /// docs/spec/scheduler.mdの「メインのworkerの待ち」「時計」)。
     pub(crate) fn rise(&self, k: u32, ready: bool) -> bool {
         let mut state = self.state(k as usize);
-        while state.advancing {
-            state.wait(&self.slots[k as usize].ring);
-        }
         let asleep = state.sleeping;
         if asleep && !state.woken && state.inbox.is_empty() && !ready && !self.stopping(k as usize)
         {
@@ -693,15 +690,12 @@ impl Run {
         true
     }
 
-    /// 判定の`Advance`が時計を進める前の、メインのworkerの欄の区間。メインのworkerは`rise`でworker 0を起こさずに眠りを
-    /// 終えるので、判定の`Count`と`Own`の後に起きたことは、ここで`running`を読み直さないと見えない。どれかのworkerが数
-    /// えられていれば偽を返し、時計は進まない。そうでなければ、`free_main`までメインのworkerが起きるのを止める。分かれ
-    /// た席でないrunには止めるものがない (docs/spec/scheduler.mdの「判定」「時計」)。
-    pub(crate) fn hold_main(&self) -> bool {
-        let Some(main) = self.main else {
-            return true;
-        };
-        let mut state = self.state(main as usize);
+    /// 判定の`Advance`が時計を進める前の、worker 0の欄の区間。起こしや知らせ、メインのworkerの`rise`は判定の`Count`と
+    /// `Own`の後にもworkerを数えるので、ここで`running`を読み直す。どれかのworkerが数えられていれば偽を返し、時計は進
+    /// まない。そうでなければ同じ区間で`advancing`を立て、`free`まで、眠りを終えたほかのworkerを時計の門で止める。席に
+    /// よらず同じである (docs/spec/scheduler.mdの「判定」「時計」)。
+    pub(crate) fn hold(&self) -> bool {
+        let mut state = self.state(0);
         if self.running.load(Ordering::SeqCst) != 0 {
             return false;
         }
@@ -709,14 +703,25 @@ impl Run {
         true
     }
 
-    /// `hold_main`の止めを終え、待っている`rise`を進める。判定は`Advance`のどの出口でも、集めた後にこれを呼ぶ。
-    pub(crate) fn free_main(&self) {
-        let Some(main) = self.main else {
-            return;
-        };
-        let held = std::mem::replace(&mut self.state(main as usize).advancing, false);
+    /// `hold`の止めを終え、時計の門で待つworkerを進める。判定は`Advance`のどの出口でも、集めて期限の来た持ち主を起こし
+    /// た後にこれを呼ぶ。worker 0自身もこの条件変数で眠るので、鳴らすのは`notify_all`である。
+    pub(crate) fn free(&self) {
+        let held = std::mem::replace(&mut self.state(0).advancing, false);
         if held {
-            self.slots[main as usize].ring.notify_all();
+            self.slots[0].ring.notify_all();
+        }
+    }
+
+    /// 時計の門。worker 0が仮想の時計を持つ間 (`hold`から`free`まで)、眠りを終えたほかのworkerはループに戻る前にここで
+    /// worker 0の欄の条件変数を待つ。待つ間は何も動かさず、何も集めない。本物の時計では何も`advancing`を立てない
+    /// (docs/spec/scheduler.mdの「時計」)。
+    pub(crate) fn pass(&self) {
+        if !self.virtual_clock() {
+            return;
+        }
+        let mut state = self.state(0);
+        while state.advancing {
+            state.wait(&self.slots[0].ring);
         }
     }
 

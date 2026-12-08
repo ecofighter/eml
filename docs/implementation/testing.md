@@ -239,7 +239,7 @@ extern の結果を1つの期待値の表に固定し、`eml_heap` の回帰を�
 - 区間はそれぞれ1つの遷移で、ほかのlockの区間に対してもそうなので、区間の中の共有の語の読み書きの順番 (`Park`と`Own`の`owed`と`running`) は探さない。中継の最初の手順 (待つタスクを取り、mailを置き、`NOTICE`を上げる) も1つの遷移である。中継の印を立てた境界では、その`NOTICE`はすべてのworkerのものである
 - 止めるビットを上げるのは抜けるworkerだけで、すべてのworkerの起こしと一緒に上げる。外から上げ、後で監視のスレッドが起こす止めるビットは遷移にない
 - driverの待ちは`stalled`と答えない。`stalled`を立てて判定を流すのは (5) だけである
-- モデルは時計の値を持たず、`Advance`はタイマーか操作の源が終わらせる待ちである。そのため、ほかのworkerが数えられていない間だけ仮想の時計が進むという規則と、それを守る、メインのworkerの欄での`running`の読み直しと`Run::rise`の待ち ([スケジューラ](../spec/scheduler.md)の「時計」) は探さない。`eml_sched`の`clock::a_rise_before_the_advance_stops_it`と`clock::a_rise_in_the_advance_waits_for_the_collect`がそれを確かめる
+- モデルは時計の値を持たず、`Advance`はタイマーか操作の源が終わらせる待ちである。そのため、ほかのworkerがどれも休んでいる間だけ仮想の時計が進むという規則と、それを守る仕組み、つまり自分の欄でのworker 0の`hold`と`free`と、ほかのworkerが眠りの後に通る時計の門 ([スケジューラ](../spec/scheduler.md)の「時計」) は探さない。`eml_sched`の`clock::a_rise_before_the_advance_stops_it`、`clock::a_rise_in_the_advance_waits_for_the_collect`と`clock::a_peer_woken_in_the_advance_waits_for_the_collect`がそれを確かめる
 - モデルは項目の終わりにだけ`empty`を上げるので、何も見つけない`Inbox`はいつもworkerが空きになる前に来る。シェルのmailへの借りは、mailに項を見つけた`Look`か、次に受け箱を取るとき (`Inbox`か集め) まで続くので、空きになる前にmailが空だったworkerは、眠りを抜けた後に何も見つけない`Inbox`を取ることがある。worker 0では、判定の`Restart`、何も見つけない`Inbox`、`Detached`、`Foreign`、`Look`、`Idle`が間に項目なしに続く。モデルがこの形にたどり着くのは、worker 0への遅れた`NOTICE`を通してだけである
 - シェルは静かでなかった`Park`の後と判定の`Restart`の後に集め、メインのworkerは起き上がった後と静かでなかった`main_park`の後に自分のdriverを見る。モデルは同じ完了を、自分で戻る待ちを通してだけ届ける
 - すべてのworkerを起こす中継、つまりどのworkerの`Inbox`もmailを取り、取ったworkerがシグナルを待ち手の持ち主へ渡すものは、ふだんの境界、W2 M0 P1すべての源、シグナルの待ちと根だけを源とするW3 M0 P0とW2 M1 P0で探す。ほかの網羅の境界と手で流す行では、モデルの中継はworker 0だけを起こし、mailを取るのもworker 0だけである。そこでは、中継に起こされた眠ったpeerと、mailを取るpeerは探さない。すべてを起こす中継では、すべての源の行は2倍から16倍に増えて予算を超える

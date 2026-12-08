@@ -146,6 +146,9 @@ impl<E: Exec> Main<'_, E> {
                 let ready = core.ready_len() != 0 || core.to_collect() || core.timer_due();
                 let risen = run.rise(k, ready);
                 if risen {
+                    // 仮想の時計では、眠りを終えた区間の後、ループに戻る前に時計の門を通る
+                    // (docs/spec/scheduler.mdの「メインのworkerの待ち」「時計」)
+                    run.pass();
                     idle::main_woke(core, pc);
                 }
                 risen
