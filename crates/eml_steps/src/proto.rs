@@ -326,7 +326,7 @@ pub open spec fn read_zero(h: Pos) -> bool {
 }
 
 /// 判定が`Own`の後にrunを終えるか時計を進めると決めた: 次の効果が`RootClosed`、`Deadlock`か`Advance`である。
-/// これらを答えるのは`own_facts`だけである。
+/// これらを答えるのは`Owned`からの手順だけで (`verdict::only_owned_decides`)、それを行うのは`own_facts`だけである。
 pub open spec fn decided(h: Pos) -> bool {
     &&& h is Verdict
     &&& h->Verdict_e == verdict::Effect::RootClosed || h->Verdict_e == verdict::Effect::Deadlock

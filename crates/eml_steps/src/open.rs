@@ -58,6 +58,45 @@ impl<J> Open<J> {
         Open { joins: VecDeque::new(), cells: VecDeque::new(), next: 0 }
     }
 
+    /// `join`ならjoinの仕事を、そうでなければセルの仕事を積む。`None`: 通し番号を使い切っていて、何も変えなかった。
+    /// `Slot::publish`が`&mut`の枝を持たずに1回で呼ぶためのものである。枝があると、その後の検証の問いがどれも2つの
+    /// 一覧の状態を場合分けし、`publish`の検証の費用が大きく揺れる。
+    #[inline(always)]
+    pub(crate) fn push(&mut self, j: J, join: bool) -> (r: Option<u64>)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            match r {
+                Some(s) => {
+                    &&& s == old(self).next()
+                    &&& final(self).next() == s + 1
+                    &&& final(self).joins() == if join {
+                        old(self).joins().push((s, j))
+                    } else {
+                        old(self).joins()
+                    }
+                    &&& final(self).cells() == if join {
+                        old(self).cells()
+                    } else {
+                        old(self).cells().push((s, j))
+                    }
+                },
+                None => {
+                    &&& old(self).next() == u64::MAX
+                    &&& final(self).next() == old(self).next()
+                    &&& final(self).joins() == old(self).joins()
+                    &&& final(self).cells() == old(self).cells()
+                },
+            },
+    {
+        if join {
+            self.push_join(j)
+        } else {
+            self.push_cell(j)
+        }
+    }
+
     /// `None`: 通し番号を使い切っていて、何も変えなかった。
     pub fn push_join(&mut self, j: J) -> (r: Option<u64>)
         requires

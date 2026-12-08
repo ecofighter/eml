@@ -405,8 +405,9 @@ Function names in `claims.rs` are descriptive (defaults below; the implementer m
   A `wake` or `send` after t1 does not falsify any line. Lines 1 and the `Owing` half of line 2 hold after a leave for any stop argument [V slice]; line 3 after a leave is proved in SP-4 or stated as not covered (Appendix B); line 5 after a leave follows from JOIN (a left worker is not joining) [I].
 - **P3-core** (`claims::the_clock_is_held_at_rest`): in every reachable state in which worker 0's position is `Holding`, the run is on the virtual clock and every other worker that has not left rests: its position is between the first step of its `Park` and its pass of the gate (inside `Park` after its first step, or pending `WakeZero`, `Sleep` or `Gate`). A `wake` or a `send` at any time does not falsify it. [V slice: `hold_rests`, lemma `the_clock_is_held_at_rest`.]
 - **P5** (`claims::a_closed_root_ends_the_verdict`; explorer (5); pure): for `seen` with `running == 0`, nothing listed, own facts quiet, root closed: iterating `verdict::step_spec` from `Start` ends in `RootClosed` for both values of `stalled`.
-- **P2-full** (`claims::a_deadlock_has_no_source`; world; explorer (4) "Deadlock with a source raised"): `Deadlock` only when `holds` read false at `own_holds`, the registry's `timer`, `ops`, `signal_waiters` read quiet at `Registry` and unchanged up to t1 (ST-6 with P2-core line 1), and `mail` and `NOTICE` read quiet under slot 0's guard (ST-1).
+- **P2-full** (`claims::a_deadlock_has_no_source`; world; explorer (4) "Deadlock with a source raised"): `Deadlock` only when, at `Registry`, `timer` and `signal_waiters` read quiet, `holds` read false at `own_holds`, and `ops` read quiet or the driver had answered that it cannot advance (`stalled`: `decide_spec` takes `ops && !stalled`), these registry facts unchanged up to t1 (ST-6 with P2-core line 1), and `mail` and `NOTICE` read quiet under slot 0's guard (ST-1). (Amended after CP-3, its F-2: the earlier wording "`ops` read quiet" is false on the virtual clock with `stalled`.)
 - **P3-world** (`claims::the_clock_moves_only_while_held`; world, ST-4): the virtual clock's value changes only while worker 0's position is `Holding`. With P3-core and ST-2: the clock changes only while no other worker runs an item or collects.
+- Notes for SP-6 from CP-3: a decided hand no longer carries what was read (`judged` drops the `Owned` sub and `pc.at` is `End`), so the verdict side of P2-full is a pure claim over `verdict::step_spec` at `Owned(r)` (like P5), composed with P2-core's line 1 for "unchanged up to t1"; it adds nothing to `proto.rs` (the cost note of SP-6). `own_holds` comes after t1 and `raise_holds` is always enabled, so "`holds` read false" is a fact about that read only, not about `holds` at t1 or later. P3-world: the clock is environment state outside the machine (G-7), so "the clock changes only while `Holding`" is the ST-4 assumption on the world step; the claim's content is its composition with P3-core and ST-2, not ST-4 restated (the review checks this).
 - **P4** (`claims::every_block_is_the_end_or_waits_on_a_source`; world; explorer (3)): if every worker not Left is blocked (a peer sleeping with the pending effect `Sleep`; a joiner; worker 0 at the verdict's `Wait`/`WaitUntil`), then a source is raised or the root is closed and the next pass ends the run. Stop bound: after a leave, worker 0 is not blocked (`bye` woke it and it reads stop). World lemma `stop_after_leave` (`world.rs`): END is raised before the first leave (sequence.rs:893-896, 909-912) and read at `Own` (ST-1), so `verdict::step_spec` answers `Stop`.
 - Counting facts (the binding, SP-3a..SP-3c): `running`, `sleepers`, `searching`, `owed` equal what they count and never wrap; `listed[j]` equals the list's length.
 - The explorer's assertions mapped: (1) -> P1; (2), (4) -> P2-core and P2-full; (3) -> P4; (5) -> P5; (6), (7) -> the explorer stays (progress). The explorer's second error text under (5) is the instance of P1 with every taker asleep and no publish in flight.
@@ -584,6 +585,7 @@ Each unit adds its rows (file, edit, reason) in its own commit and names them in
 | F-12 | SP-3b-1 | `eml_sched`: `src/sequence.rs`, `src/run.rs` | `sequence::run` refuses a worker count outside `Board::new`'s bounds with `Internal`; `Run::with_seat`'s `expect` message names an internal error | `Board::new` refuses `n > u32::MAX` (`waiting`'s 32-bit counts); the documented `Limits.workers` range and the shell agree |
 | F-13 | SP-3c | `eml_sched`: `tests/gates.rs`, `tests/end.rs`, `tests/support.rs`, `tests/placement.rs` | the new tests `gates::lowering_holds_alone_wakes_worker_0` (ST-5's item for the gate and GUI wakes: `lowering_holds_wakes_worker_0` also wakes worker 0 itself, so it does not isolate the kernel's wake) and `end::a_leaving_worker_wakes_a_sleeping_peer` (ST-5's END `wake_all`, with a doorbell so the monitor does not mask it, and a 20 s watchdog); `Latch::wait_for` in `support.rs`, used by both `lowering_holds_*` tests so a missing wake fails instead of hanging; the doc comment of `listed_is_read_only_by_the_verdict_and_under_its_lock` cites 「判定」 instead of the old ST-2 | D-15 (ST-5 names a test per item), Work 3 (the sweep of the old ST-2 citations) |
 | F-14 | the CP-2 fix | `eml_steps`: `src/{proto,slot,trust}.rs`, `tests/kernel.rs` (new test `a_joiner_does_not_leave_and_a_left_worker_does_not_join`); `eml_sched`: `src/run.rs` (`join_wait`'s fault text only) | `left` in `SlotG` and `Slot`; JOIN and `left_means` as invariants; `join_begin` refuses a left slot, `leave` a joining one; `#[must_use]` on `wake_zero`, `carry_wake`, `lower_holds`, `bye`, `free`; five more `PATTERNS` | CP-2's F1, F4, F5 |
+| F-15 | the CP-3 fix | `eml_steps`: `src/{open,slot,claims,verdict,proto}.rs` | `Open::push(job, join)` (`pub(crate)`, `#[inline(always)]`, the full result in its `ensures`) and `Slot::publish` calls it instead of branching between `push_join` and `push_cell`; the stronger P1 as a second `ensures` group of `claims::no_listed_job_is_stranded`; the lemma `verdict::only_owned_decides` (moved out of `step_keeps_the_rules`) and its citation in two comments | CP-3's F-1 (a `&mut` call per branch made every later query of `publish` case-split: 21.3M of the 30M default rlimit, 2x swings), F-3, F-4 |
 | | other units | `eml_heap` | none | out of scope |
 
 ### 6.2 Test rules and kinds
@@ -631,6 +633,7 @@ Gates used below (each command exits 0 unless stated; one command at a time):
   5. `grep -rnE 'assume|external_body|admit' crates/eml_steps/src --include=*.rs | grep -v 'src/trust.rs'` → no output (G-13)
 - G-cold (SP-3a, SP-3c, SP-4, SP-5b, SP-6, SP-7): `<dev> bash -c 'd=$(mktemp -d); time CARGO_TARGET_DIR=$d cargo verus verify -p eml_steps; rm -rf $d'` → `real` at most 5 min; the time in the commit message (G-12).
 - G-warm (SP-5a, SP-5b): right after the unit's last edit of `crates/eml_steps/src` (vstd already built; changing only a file's mtime does not re-verify), `<dev> bash -c 'time cargo verus verify -p eml_steps'` → `real` under 2 min; otherwise stop for a redesign of the conjunct (G-12).
+- G-rlimit (SP-6, SP-7, and any later unit that edits `crates/eml_steps/src`; added after CP-3, its F-1): `<dev> cargo verus verify -p eml_steps -- --time-expanded --output-json` → no function's `rlimit` (the `function-breakdown` entries under `times-ms.smt.smt-run-module-times`) above 15,000,000, half the default budget of 30,000,000; the per-function top five, before and after the unit, in the commit message. A miss is a formulation cost, not a proof error: split the costly query (e.g. a `&mut` call per branch becomes one call), or move ghost reasoning into proof functions with narrow `requires`, before anything else.
 - G-sched (units that touch `eml_sched/src`): `<dev> cargo nextest run -p eml_sched` → 0 failed.
 - G-sanitize (SP-D2, SP-2, SP-2b-1, SP-2b-2, SP-2b-3, SP-3a, SP-3b-1, SP-3b-2, SP-3c; the `eml_sched` rows of testing.md 「よく使うコマンド」), one command at a time, each with `MIRIFLAGS="-Zmiri-strict-provenance"` and again with `MIRIFLAGS="-Zmiri-strict-provenance -Zmiri-tree-borrows"`:
   1. `<miri> env MIRIFLAGS=… cargo miri test -p eml_sched --test integration -- drive:: root:: jobs:: par::` → 0 failed
@@ -979,8 +982,9 @@ Every unit's completion criteria start with G-std. The lists below give only the
 - Test changes: K2-4 (`FILES`).
 - Left to the implementer: the shape of the world model.
 - Condition: always.
-- Completion criteria: G-verus; G-cold; each environment transition's comment names one ST row and each of ST-1..ST-6 is cited at least once (review, G-7); the two claims verify and 「証明すること」 names them.
+- Completion criteria: G-verus; G-cold; G-rlimit; each environment transition's comment names one ST row and each of ST-1..ST-6 is cited at least once (review, G-7); the two claims verify and 「証明すること」 names them.
 - Review: Opus, hard. Checkpoint: none.
+- Notes from CP-3: P2-full's wording and the verdict-side and P3-world notes are in D-14. Prefer claims that add no state to `proto.rs`: the solver's cost is sensitive to formulation (G-rlimit).
 - Pitfalls: G-4: world claims must survive a `wake`/`send` at any time.
 
 ### SP-7: P4
@@ -988,10 +992,11 @@ Every unit's completion criteria start with G-std. The lists below give only the
 - Purpose: explorer (3) for every N.
 - Targets: `crates/eml_steps/src/{world,proto,claims}.rs`; scheduler.md 「証明すること」.
 - Work: the "reason for `Wait`" ghost (designed here; S2-3 of 10); P4.
+- Notes from CP-3: "blocked" includes a joiner, and the machine knows only `joining: bool`. `guard` counts a joining taker as awake, which is right for P1 but gives P4 nothing: that a joiner's job is being run by a worker that is not blocked, or that its `Joined` is in the inbox, is not machine state. Decide in the unit's design step, together with the "reason for `Wait`" ghost, between new ghost state for taken jobs (it grows `proto.rs` and the queries that see it: G-rlimit) and an ST row for it.
 - Test changes: none.
 - Left to the implementer: the ghost's design.
 - Condition: always (P4 is a goal: Appendix B).
-- Completion criteria: G-verus; G-cold; the claim verifies and 「証明すること」 names it.
+- Completion criteria: G-verus; G-cold; G-rlimit; the claim verifies and 「証明すること」 names it.
 - Review: Opus, hard. Checkpoint: none.
 
 ### SP-8: The explorer and the documents
@@ -1002,6 +1007,7 @@ Every unit's completion criteria start with G-std. The lists below give only the
   1. K1 (Appendix A), only if its condition holds.
   2. CI: the job `explore` runs unpartitioned (drop the partition matrix and the `--partition` argument; the job name loses `(…/2)`), whether one or three `exhaustive_` rows remain [I: a partition with no test fails nextest's default no-tests check]. If K1 is not applied (its condition fails), CI is unchanged. ci.yml's header comment only points to testing.md 「CI」 and stays.
   3. D-22's SP-8 texts (in the fallback: Appendix B's documents).
+- Notes from CP-3: P1, P2-core and P5 are proved in D-14's wording, P2-core in every after-leave form, so K1's condition depends only on P4. Do not widen K1: the claims do not pin the rules that matter only for progress. Verified example: with `pass: took || !seen.present` changed to `pass: took` in `idle.rs` (a woken worker that does not search no longer passes the wake on), the crate still verifies; the breadth-first rows and the four mutation tests that K1 keeps are what catch it, consistent with 「証明すること」's exclusion of "runが進み続けること".
 - Test changes: Kind 1: K1 (conditional).
 - Left to the implementer: none.
 - Condition: always; the deletions only under K1's condition.
@@ -1051,7 +1057,7 @@ Checkpoint record (filled in the commit after each checkpoint; CP-4's in SP-9's 
 |---|---|
 | CP-1 | |
 | CP-2 (findings and verdicts) | Sound for what 「証明すること」 claims; no high finding. F1 (medium, JOIN not inductive): fixed by option (b), `left` in the slot, JOIN in full now, plus `leave` refusing a joining slot (the review's option (b) alone left `leave_*` breaking JOIN). F2 (low): no code; SP-4 words P3-core. F3 (low): D-16's bullet and 「証明すること」 reworded; `Main.asleep` kept (D-19). F4 (low): `#[must_use]` on the five functions. F5 (low): five patterns added (`verifier::trusted`, `proof_from_false`, `spinoff_prover`, `opaque`, `truncate`); none hits current code; `rlimit` stays with G-12's grep (its `rlimit(20)` allowance). F6 (low): deferred to SP-5b. All in the CP-2 fix commit |
-| CP-3 (findings and verdicts) | |
+| CP-3 (findings and verdicts) | Pass: each claim says what 「証明すること」 and D-14 say; no vacuous premise; G-4 holds. F-1 (medium, `Slot::publish` at 21.3M of the 30M default rlimit, swinging 2x on edits elsewhere): the cause was the `&mut` branch between `push_join` and `push_cell` (without it the function costs 0.87M); fixed by `Open::push(job, join)` (F-15), now 1.0M, the code of `eml_sched::idle::publish` unchanged; G-rlimit added for SP-6, SP-7 and later units. F-2 (medium): D-14's P2-full amended (`ops` quiet or `stalled`). F-3 (low): the stronger P1 as a second `ensures` group. F-4 (low): `verdict::only_owned_decides`, cited in `claims.rs` and `proto.rs`. Notes for SP-6, SP-7 and SP-8 in D-14 and the units. All in the CP-3 fix commit |
 | CP-4 | |
 
 ## 9. Verification

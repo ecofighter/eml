@@ -50,8 +50,9 @@ pub proof fn a_closed_root_ends_the_verdict(
 }
 
 /// 判定がrunを終えるか時計を進めるのは、runが休んでいたときだけである。worker 0の次の効果が`RootClosed`、`Deadlock`か
-/// `Advance`なら (これらを答えるのは`own_facts`だけである)、その判定の`Own`が`running`を読んだ時点t1で次が成り立つ。
-/// `slots1`と`hands1`はt1の欄と位置で、どちらも欄`0..n`を持つ。
+/// `Advance`なら、その判定の`Own`が`running`を読んだ時点t1で次が成り立つ。これらを答える手順は`Owned`からのものだけで
+/// (`verdict::only_owned_decides`)、それを行うのは`own_facts`だけである。`slots1`と`hands1`はt1の欄と位置で、
+/// どちらも欄`0..n`を持つ。
 ///
 /// 1. ループを出ていないworkerはみな眠った形にあり、worker 0のほかのworkerは、同じ判定の`Count`が0を読んでから途切れ
 ///    ずにそうである (`calm1`)。
@@ -86,7 +87,9 @@ pub proof fn the_verdict_ends_only_when_quiet(s: State)
 /// 取る側はいる)、どれかの欄の開いた一覧に仕事があれば、眠った形にない取る側のworkerがいるか、起こしを運ぶworkerが
 /// いる (出す呼び出しの中で積んだ後でまだ`waiting`を読んでいないか、受け渡しを決めてまだ行っていないか、`Wake`の
 /// 相手を持つ)。取る側の自分の一覧は、`Park`が仕事のある一覧で眠らせないことが守る。メインのworkerは自分の一覧を
-/// 見ずに眠るので、その一覧を守るのは出すことの`waiting`の読みである。ループを出たworkerがいるときは何も述べない。
+/// 見ずに眠るので、その一覧を守るのは出すことの`waiting`の読みである。取る側がどれも眠った形にあるなら、運ばれる起こしは
+/// その仕事のためのものである: 一覧はメインのworkerのもので、メインのworker自身が起こしを運び、`Carry`の相手は取る側で
+/// ある。ループを出たworkerがいるときは何も述べない。
 pub proof fn no_listed_job_is_stranded(s: State, j: nat)
     requires
         s.invariant(),
@@ -96,6 +99,12 @@ pub proof fn no_listed_job_is_stranded(s: State, j: nat)
     ensures
         (exists|k: nat| k < s.n && proto::taker(s.mw, k) && !(#[trigger] s.slots[k]).sleeping) || (
         exists|k: nat| k < s.n && proto::carrying(#[trigger] s.hands[k])),
+        (forall|k: nat| k < s.n && proto::taker(s.mw, k) ==> (#[trigger] s.slots[k]).sleeping) ==> {
+            &&& j != 0 && j == s.mw
+            &&& proto::carrying(s.hands[j])
+            &&& s.hands[j]->Idle_sub is Carry ==> s.hands[j]->Idle_sub->Carry_t < s.n
+                && proto::taker(s.mw, s.hands[j]->Idle_sub->Carry_t)
+        },
 {
     if proto::rescued(s.mw, s.n, s.hands, s.slots, j) {
         let k = choose|k: nat|

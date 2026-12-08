@@ -368,6 +368,15 @@ pub fn first(virtual_clock: bool) -> (e: Effect)
     step(Pc { at: At::Start, virtual_clock, stalled: false }, none()).1
 }
 
+/// 判定を`RootClosed`、`Deadlock`か`Advance`で終える手順は、`Owned`からのものだけである。カーネルでその手順を行うのは
+/// `Slot::own_facts`だけなので、worker 0の次の効果がこれらなら、それを決めたのはその判定の`Own`である。
+pub proof fn only_owned_decides(pc: Pc, seen: Seen)
+    ensures
+        step_spec(pc, seen).1 == Effect::Deadlock || step_spec(pc, seen).1 == Effect::RootClosed
+            || step_spec(pc, seen).1 == Effect::Advance ==> pc.at is Owned,
+{
+}
+
 /// 自分の欄が静かで止めるビットがなければ、期限、操作、シグナルを待つタスク、`holds`が何であっても、閉じた根が判定を終
 /// える。デッドロックにはすべての源が静かである必要がある。
 pub proof fn step_keeps_the_rules(pc: Pc, seen: Seen)
@@ -384,8 +393,6 @@ pub proof fn step_keeps_the_rules(pc: Pc, seen: Seen)
             &&& quiet_spec(seen)
             &&& !seen.stop
         },
-        step_spec(pc, seen).1 == Effect::Deadlock || step_spec(pc, seen).1 == Effect::RootClosed
-            || step_spec(pc, seen).1 == Effect::Advance ==> pc.at is Owned,
         !pc.virtual_clock ==> step_spec(pc, seen).1 != Effect::Advance,
         !pc.virtual_clock && !pc.stalled ==> step_spec(pc, seen).1 != Effect::Wait,
         pc.stalled && !(pc.at is Busy) ==> step_spec(pc, seen).1 != Effect::WaitUntil,

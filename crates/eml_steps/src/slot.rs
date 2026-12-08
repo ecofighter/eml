@@ -613,11 +613,7 @@ impl<N, J> Slot<N, J> {
             self.board.place(k, v, Tracked(g));
             return Published::Misuse;
         }
-        let pushed = if join {
-            self.open.push_join(job)
-        } else {
-            self.open.push_cell(job)
-        };
+        let pushed = self.open.push(job, join);
         let serial = match pushed {
             Some(serial) => serial,
             None => {
