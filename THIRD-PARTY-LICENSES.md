@@ -63,17 +63,17 @@ platform's GUI toolkit. The toolkit is not one of the crates below, and the
 - `core-foundation` 0.10.1: MIT OR Apache-2.0
 - `core-foundation-sys` 0.8.7: MIT OR Apache-2.0
 - `countme` 3.0.1: MIT OR Apache-2.0
-- `cranelift-assembler-x64` 0.137.4: Apache-2.0 WITH LLVM-exception
-- `cranelift-bforest` 0.137.4: Apache-2.0 WITH LLVM-exception
-- `cranelift-bitset` 0.137.4: Apache-2.0 WITH LLVM-exception
-- `cranelift-codegen` 0.137.4: Apache-2.0 WITH LLVM-exception
-- `cranelift-codegen-shared` 0.137.4: Apache-2.0 WITH LLVM-exception
-- `cranelift-control` 0.137.4: Apache-2.0 WITH LLVM-exception
-- `cranelift-entity` 0.137.4: Apache-2.0 WITH LLVM-exception
-- `cranelift-frontend` 0.137.4: Apache-2.0 WITH LLVM-exception
-- `cranelift-jit` 0.137.4: Apache-2.0 WITH LLVM-exception
-- `cranelift-module` 0.137.4: Apache-2.0 WITH LLVM-exception
-- `cranelift-native` 0.137.4: Apache-2.0 WITH LLVM-exception
+- `cranelift-assembler-x64` 0.138.1: Apache-2.0 WITH LLVM-exception
+- `cranelift-bforest` 0.138.1: Apache-2.0 WITH LLVM-exception
+- `cranelift-bitset` 0.138.1: Apache-2.0 WITH LLVM-exception
+- `cranelift-codegen` 0.138.1: Apache-2.0 WITH LLVM-exception
+- `cranelift-codegen-shared` 0.138.1: Apache-2.0 WITH LLVM-exception
+- `cranelift-control` 0.138.1: Apache-2.0 WITH LLVM-exception
+- `cranelift-entity` 0.138.1: Apache-2.0 WITH LLVM-exception
+- `cranelift-frontend` 0.138.1: Apache-2.0 WITH LLVM-exception
+- `cranelift-jit` 0.138.1: Apache-2.0 WITH LLVM-exception
+- `cranelift-module` 0.138.1: Apache-2.0 WITH LLVM-exception
+- `cranelift-native` 0.138.1: Apache-2.0 WITH LLVM-exception
 - `cxx` 1.0.205: MIT OR Apache-2.0
 - `cxxbridge-macro` 1.0.205: MIT OR Apache-2.0
 - `equivalent` 1.0.3: Apache-2.0 OR MIT
@@ -149,8 +149,8 @@ platform's GUI toolkit. The toolkit is not one of the crates below, and the
 - `verus_state_machines_macros` 0.0.0-2026-12-06-0432: MIT
 - `verus_syn` 0.0.0-2026-12-06-0432: MIT OR Apache-2.0
 - `vstd` 0.0.0-2026-12-06-0432: MIT
-- `wasmtime-internal-core` 50.0.4: Apache-2.0 WITH LLVM-exception
-- `wasmtime-internal-jit-icache-coherence` 50.0.4: Apache-2.0 WITH LLVM-exception
+- `wasmtime-internal-core` 51.0.1: Apache-2.0 WITH LLVM-exception
+- `wasmtime-internal-jit-icache-coherence` 51.0.1: Apache-2.0 WITH LLVM-exception
 - `windows-collections` 0.100.0: MIT OR Apache-2.0
 - `windows-core` 0.100.0: MIT OR Apache-2.0
 - `windows-implement` 0.100.0: MIT OR Apache-2.0
@@ -177,15 +177,15 @@ platform's GUI toolkit. The toolkit is not one of the crates below, and the
 
 Used by:
 
-- `cranelift-bforest` 0.137.4
-- `cranelift-codegen-shared` 0.137.4
-- `cranelift-codegen` 0.137.4
-- `cranelift-control` 0.137.4
-- `cranelift-entity` 0.137.4
-- `cranelift-frontend` 0.137.4
-- `cranelift-jit` 0.137.4
-- `cranelift-module` 0.137.4
-- `cranelift-native` 0.137.4
+- `cranelift-bforest` 0.138.1
+- `cranelift-codegen-shared` 0.138.1
+- `cranelift-codegen` 0.138.1
+- `cranelift-control` 0.138.1
+- `cranelift-entity` 0.138.1
+- `cranelift-frontend` 0.138.1
+- `cranelift-jit` 0.138.1
+- `cranelift-module` 0.138.1
+- `cranelift-native` 0.138.1
 - `regalloc2` 0.15.4
 - `target-lexicon` 0.13.6
 
@@ -672,10 +672,10 @@ limitations under the License.
 
 Used by:
 
-- `cranelift-assembler-x64` 0.137.4
-- `cranelift-bitset` 0.137.4
-- `wasmtime-internal-core` 50.0.4
-- `wasmtime-internal-jit-icache-coherence` 50.0.4
+- `cranelift-assembler-x64` 0.138.1
+- `cranelift-bitset` 0.138.1
+- `wasmtime-internal-core` 51.0.1
+- `wasmtime-internal-jit-icache-coherence` 51.0.1
 
 ````text
 Apache License
