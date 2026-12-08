@@ -295,9 +295,11 @@ pub fn repl_limits() -> Limits {
     }
 }
 
-/// `run`を`Options.stack`の大きさの始めたスレッドで動かし、終わるまで待つ。`eml run`と`Repl`のテストが使う。
-/// 最初のスレッドは待つだけなので、待つ間SIGINTとSIGTERMを塞ぐ。始めたスレッドはrunを呼ぶスレッドで、
-/// `eml_sched`のrunの手順が、worker 0を始めた後にそのスレッドで2つを塞ぐ (docs/spec/scheduler.mdの「runの手順」)。
+/// `run`を`Options.stack`の大きさの始めたスレッドで動かし、終わるまで待つ。`eml run`と`eml repl`と`Repl`のテストが使う。
+/// 最初のスレッドは待つだけなので、待つ間SIGINTとSIGTERMを塞ぐ。始めたスレッドはrunを呼ぶスレッドである。分かれた席の
+/// run (`eml run`) では、`eml_sched`のrunの手順がworker 0を始めた後にそのスレッドで2つを塞ぐ。合わせた席のrun
+/// (`eml repl`と`Repl`のテスト) では、そのスレッドがworker 0なので塞がず、シグナルを受けるのはそのスレッドである
+/// (docs/spec/scheduler.mdの「runの手順」、docs/spec/native.mdの「セッション」)。
 /// 始めたスレッドのpanicは、塞ぎを戻した後に最初のスレッドでもう一度起こし、runが最初のスレッドで動いたときと同じ
 /// 終わり方にする。
 #[cfg(feature = "run")]
@@ -321,8 +323,9 @@ pub fn on_the_run_thread<T: Send>(run: impl FnOnce() -> T + Send) -> std::io::Re
 }
 
 /// `eml_heap`はvstdだけに依存したままにするため、OSに問い合わせるのはここである。`src/`の`unsafe`の呼び出しは、
-/// この関数、`lower_trusted`、`Session::compile`、`Repl::evaluate`、`Repl::run`、binの`interrupt`モジュールの中だけに
-/// 置く。`unsafe fn`は`Session::load_with_std`と`lower_trusted`だけである。
+/// この関数、`lower_trusted`、`Session::compile`、`Repl::evaluate`、`Repl::run`、binの
+/// `interrupt`モジュールと`terminal.rs`の`stdout_width`の中だけに置く。`unsafe fn`は`Session::load_with_std`と
+/// `lower_trusted`だけである。
 #[cfg(all(feature = "run", unix))]
 fn physical_memory() -> Option<usize> {
     // sysconf は名前のほかに前提を持たず、読めなければ -1 を返す

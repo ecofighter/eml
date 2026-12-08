@@ -13,6 +13,7 @@ use eml_cli::{
 use eml_diagnostics::{has_errors, render};
 
 mod interrupt;
+mod terminal;
 
 #[derive(Parser)]
 #[command(name = "eml", version, about = "The eml programming language")]
@@ -48,10 +49,21 @@ enum Command {
         gui: Option<GuiChoice>,
         file: PathBuf,
     },
+    /// Start an interactive session
+    Repl {
+        /// Detect reference-count leaks and use-after-free
+        #[arg(long)]
+        debug_heap: bool,
+        /// Open VALUE in place of the library written as KEY in a `link` item (repeatable)
+        #[arg(long = "link", value_name = "KEY=VALUE", value_parser = parse_link)]
+        link: Vec<(String, String)>,
+        /// A file to load first, as with `:load`
+        file: Option<PathBuf>,
+    },
 }
 
 /// サブコマンドの名前。最初の引数がこのどれでもなく `-` で始まらなければ、`run` のファイルとして読む。
-const SUBCOMMANDS: [&str; 3] = ["check", "run", "help"];
+const SUBCOMMANDS: [&str; 4] = ["check", "run", "repl", "help"];
 
 /// 使い方の誤りに 2 を使うのは、clap が引数の誤りで返す値に合わせるため (docs/implementation/architecture.md)。
 fn main() -> ExitCode {
@@ -70,6 +82,17 @@ fn main() -> ExitCode {
                 ExitCode::SUCCESS
             }
         }
+        Command::Repl {
+            debug_heap,
+            link,
+            file,
+        } => match on_the_run_thread(|| terminal::run(debug_heap, link, file)) {
+            Ok(code) => code,
+            Err(error) => {
+                eprintln!("error: cannot start the run's thread: {error}");
+                ExitCode::from(1)
+            }
+        },
         Command::Run {
             debug_heap,
             stats,
@@ -105,7 +128,7 @@ fn main() -> ExitCode {
                 ..default_limits()
             }));
             let doorbell = interrupt::doorbell();
-            interrupt::install(Arc::clone(&control), doorbell.clone());
+            interrupt::install(Arc::clone(&control), doorbell.clone(), interrupt::Mode::Run);
             let Some(session) = load(&file) else {
                 return ExitCode::from(2);
             };

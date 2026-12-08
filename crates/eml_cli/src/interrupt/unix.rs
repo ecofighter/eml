@@ -6,20 +6,24 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use eml_cli::Control;
 
-use super::{INSTALLED, Response};
+use super::{INSTALLED, Mode, Response};
 
-/// SIGINT と SIGTERM のハンドラを入れる (docs/spec/scheduler.md の「上限と割り込み」)。
-pub(super) fn register() -> io::Result<()> {
+/// SIGINT はどちらの動き方でも入れ、SIGTERM は `eml run` でだけ入れる。REPL のプロンプトでは止める語を読む者が
+/// いないので、SIGTERM は既定の動作でプロセスを終わらせる (docs/spec/scheduler.md の「上限と割り込み」)。
+pub(super) fn register(mode: Mode) -> io::Result<()> {
     set(libc::SIGINT, on_sigint)?;
-    set(libc::SIGTERM, on_sigterm)?;
+    if matches!(mode, Mode::Run) {
+        set(libc::SIGTERM, on_sigterm)?;
+    }
     // 塞ぎはハンドラを入れた後で最後に外す。execの前から保留だったシグナルは、既定の動作でなく、ここでハンドラが受ける
     unblock();
     Ok(())
 }
 
 /// 呼んだスレッドでSIGINTとSIGTERMの塞ぎを外す。親のプロセスは塞ぎを子に受け継がせるので、emlは2つを塞いだまま
-/// 始まりうる。そのままでは、どのスレッドもCtrl-Cを受けない。どのスレッドもできる前にメインスレッドで呼ぶので、emlが
-/// 作るスレッドはどれも塞いでいない集合から始まる (docs/spec/scheduler.md の「上限と割り込み」)。
+/// 始まりうる。そのままでは、どのスレッドもCtrl-Cを受けない。`eml run`は、どのスレッドもできる前にメインスレッドで
+/// 呼ぶ。`eml repl`は、最初のスレッドが`Masked`で2つを塞いで待つ間に、`eml-run`のスレッドで呼ぶ。どちらでも、呼んだ
+/// スレッドがその後に作るスレッドは、塞いでいない集合から始まる (docs/spec/scheduler.mdの「上限と割り込み」)。
 fn unblock() {
     // SAFETY: 集合はこの関数の局所変数で、`pthread_sigmask`は渡した集合を読むだけである。正しい引数では失敗しない
     let status = unsafe {
