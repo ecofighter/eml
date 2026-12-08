@@ -48,7 +48,12 @@ impl Set {
         }
         self.set.enlist(k as u32);
         let r = idle::step(pc, idle::none());
-        self.board.settle(k, r, Sub::None, Tracked(po));
+        let tracked (t, p) = po.tracked_unwrap();
+        let tracked t2;
+        proof {
+            t2 = self.board.inst.borrow().enlist(k as nat, t);
+        }
+        self.board.settle(k, r, Sub::None, Tracked(Some((t2, p))));
         Some(r.1)
     }
 
@@ -73,7 +78,12 @@ impl Set {
         }
         let present = self.set.delist(k as u32);
         let r = idle::step(pc, idle::Seen { other, present, ..idle::none() });
-        self.board.settle(k, r, Sub::None, Tracked(po));
+        let tracked (t, p) = po.tracked_unwrap();
+        let tracked t2;
+        proof {
+            t2 = self.board.inst.borrow().delist(k as nat, other, present, t);
+        }
+        self.board.settle(k, r, Sub::None, Tracked(Some((t2, p))));
         Some(r.1)
     }
 
@@ -98,7 +108,16 @@ impl Set {
             Some(t) => Sub::To(t),
             None => Sub::None,
         };
-        self.board.settle(k, r, sub, Tracked(po));
+        let ghost to: nat = match popped {
+            Some(t) => t as nat,
+            None => 0,
+        };
+        let tracked (t, p) = po.tracked_unwrap();
+        let tracked t2;
+        proof {
+            t2 = self.board.inst.borrow().pass_on(k as nat, popped is Some, to, t);
+        }
+        self.board.settle(k, r, sub, Tracked(Some((t2, p))));
         Some((r.1, popped))
     }
 }

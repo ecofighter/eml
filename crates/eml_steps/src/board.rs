@@ -8,8 +8,12 @@ use vstd::cell::CellId;
 use vstd::cell::pcell::{PCell, PointsTo};
 #[allow(unused_imports)]
 use vstd::prelude::*;
+#[allow(unused_imports)]
+use vstd::tokens::InstanceId;
 
 use crate::idle;
+#[allow(unused_imports)]
+use crate::proto::{ISub, Pos, SlotG, VSub, proto};
 use crate::set::Set;
 use crate::slot::{Own, Slot};
 use crate::verdict;
@@ -19,8 +23,11 @@ verus! {
 /// 1つのrunのカーネルの状態: lockの外にあるもの、workerごとの欄、眠りの集合。
 pub type Parts<N, J> = (Arc<Board>, Vec<Slot<N, J>>, Set);
 
+/// 取り出した位置の権利: 機械のworkerの位置のトークンと、位置を書いた欄の許し。
+pub(crate) type Grip = Option<(proto::hands, PointsTo<At>)>;
+
 /// 位置を取り出す関数の答え: 取り出した位置、次の効果が求めたものなら`P`、位置の権利。
-pub(crate) type Taken<P> = (At, Option<P>, Tracked<Option<PointsTo<At>>>);
+pub(crate) type Taken<P> = (At, Option<P>, Tracked<Grip>);
 
 /// `waiting`の中の`sleepers`の単位。下の32ビットが`searching`である。
 pub(crate) const SLEEPER: u64 = 0x1_0000_0000;
@@ -65,20 +72,82 @@ pub enum Mark {
     Holding,
 }
 
-// workerごとの位置と一覧の長さ。ほかのworkerのものと同じキャッシュラインに載らないよう、128バイトにそろえる
+impl At {
+    /// 機械の位置。`At`と機械をつなぐのはこれだけである。
+    pub open spec fn pos(self, k: nat, virt: bool) -> Pos {
+        match self {
+            At::Out => arbitrary(),
+            At::Work => Pos::Work,
+            At::Idle { at, e, sub } => Pos::Idle {
+                pc: idle::Pc { at, worker_0: k == 0, virtual_clock: virt },
+                e,
+                sub: sub.ghost(),
+            },
+            At::Verdict { at, stalled, e, sub } => Pos::Verdict {
+                pc: verdict::Pc { at, virtual_clock: virt, stalled },
+                e,
+                sub: sub.ghost(),
+            },
+            At::Leaving => Pos::Leaving,
+            At::Left => Pos::Left,
+        }
+    }
+}
+
+impl Sub {
+    pub open spec fn ghost(self) -> ISub {
+        match self {
+            Sub::None => ISub::None,
+            Sub::Scan { start, done } => ISub::Scan { start: start as nat, done: done as nat },
+            Sub::To(t) => ISub::Carry { t: t as nat },
+        }
+    }
+}
+
+impl Mark {
+    pub open spec fn ghost(self) -> VSub {
+        match self {
+            Mark::None => VSub::None,
+            Mark::Counted(own) => VSub::Owned {
+                inbox: own.inbox,
+                woken: own.woken,
+                running: own.others_running,
+                owed: own.owed,
+                holds: own.holds,
+            },
+            Mark::Holding => VSub::Holding,
+        }
+    }
+}
+
+// workerごとの位置と一覧の長さ。ほかのworkerのものと同じキャッシュラインに載らないよう、128バイトにそろえる。`at`の
+// 中身は、機械のworker `k`の位置のトークンと、それに等しい位置を書いた欄の許しである
 struct_with_invariants!{
     #[repr(align(128))]
-    struct Seat {
-        cell: PCell<At>,
-        at: AtomicBool<_, Option<PointsTo<At>>, _>,
-        listed: AtomicUsize<_, (), _>,
+    pub(crate) struct Seat {
+        pub(crate) cell: PCell<At>,
+        pub(crate) at: AtomicBool<_, Grip, _>,
+        pub(crate) listed: AtomicUsize<_, (), _>,
+        #[allow(dead_code, reason = "検証だけが読む")]
+        pub(crate) id: Ghost<InstanceId>,
+        #[allow(dead_code, reason = "検証だけが読む")]
+        pub(crate) virt: Ghost<bool>,
+        #[allow(dead_code, reason = "検証だけが読む")]
+        pub(crate) k: Ghost<nat>,
     }
 
-    spec fn wf(&self) -> bool {
-        invariant on at with (cell) is (v: bool, g: Option<PointsTo<At>>) {
+    pub(crate) open spec fn wf(&self) -> bool {
+        invariant on at with (cell, id, virt, k) is (v: bool, g: Grip) {
             match g {
                 None => !v,
-                Some(p) => v && p.id() == cell.id() && !(*p.value() is Out),
+                Some((t, p)) => {
+                    &&& v
+                    &&& t.instance_id() == id@
+                    &&& t.key() == k@
+                    &&& p.id() == cell.id()
+                    &&& !(*p.value() is Out)
+                    &&& t.value() == p.value().pos(k@, virt@)
+                },
             }
         }
 
@@ -93,28 +162,30 @@ struct_with_invariants!{
     /// 下の32ビットが`searching`、`owed`は`running`を0にしてまだworker 0を起こしていない`Park`の数、`holds`はメイン
     /// のworkerの`Park`がrunの外の待ちを持つかである。どれも`SeqCst`で読み書きする。
     pub struct Board {
-        n: usize,
-        main: usize,
-        virt: bool,
-        running: AtomicUsize<_, (), _>,
-        waiting: AtomicU64<_, (), _>,
-        owed: AtomicUsize<_, (), _>,
-        holds: AtomicBool<_, (), _>,
-        seats: Vec<Seat>,
+        pub(crate) n: usize,
+        pub(crate) main: usize,
+        pub(crate) virt: bool,
+        pub(crate) running: AtomicUsize<_, proto::running, _>,
+        pub(crate) waiting: AtomicU64<_, (), _>,
+        pub(crate) owed: AtomicUsize<_, proto::owed, _>,
+        pub(crate) holds: AtomicBool<_, (), _>,
+        pub(crate) seats: Vec<Seat>,
+        #[allow(dead_code, reason = "検証だけが読む")]
+        pub(crate) inst: Tracked<proto::Instance>,
     }
 
     #[verifier::type_invariant]
-    spec fn wf(&self) -> bool {
-        invariant on running is (v: usize, g: ()) {
-            true
+    pub(crate) open spec fn wf(&self) -> bool {
+        invariant on running with (inst) is (v: usize, g: proto::running) {
+            g.instance_id() == inst@.id() && g.value() == v as nat
         }
 
         invariant on waiting is (v: u64, g: ()) {
             true
         }
 
-        invariant on owed is (v: usize, g: ()) {
-            true
+        invariant on owed with (inst) is (v: usize, g: proto::owed) {
+            g.instance_id() == inst@.id() && g.value() == v as nat
         }
 
         invariant on holds is (v: bool, g: ()) {
@@ -122,8 +193,15 @@ struct_with_invariants!{
         }
 
         predicate {
+            &&& self.inst@.n() == self.n as nat
+            &&& self.inst@.mw() == self.main as nat
+            &&& self.inst@.virt() == self.virt
+            &&& 2 * self.n <= usize::MAX
             &&& self.seats@.len() == self.n
             &&& forall|i: int| 0 <= i < self.seats@.len() ==> (#[trigger] self.seats@[i]).wf()
+            &&& forall|i: int| 0 <= i < self.seats@.len() ==> (#[trigger] self.seats@[i]).id@ == self.inst@.id()
+            &&& forall|i: int| 0 <= i < self.seats@.len() ==> (#[trigger] self.seats@[i]).virt@ == self.virt
+            &&& forall|i: int| 0 <= i < self.seats@.len() ==> (#[trigger] self.seats@[i]).k@ == i as nat
         }
     }
 }
@@ -137,6 +215,35 @@ impl Board {
         self.seats@[k].cell.id()
     }
 
+    pub(crate) open spec fn id(&self) -> InstanceId {
+        self.inst@.id()
+    }
+
+    /// `g`は、worker `k`の位置のトークンと、その欄の許しを持つ。
+    pub(crate) open spec fn tokened(&self, k: nat, g: Grip) -> bool {
+        match g {
+            Some((t, p)) => {
+                &&& k < self.n
+                &&& t.instance_id() == self.id()
+                &&& t.key() == k
+                &&& p.id() == self.seats@[k as int].cell.id()
+            },
+            None => false,
+        }
+    }
+
+    /// 権利`g`が持つ機械の位置。
+    pub(crate) open spec fn held(g: Grip) -> Pos {
+        g.unwrap().0.value()
+    }
+
+    /// `g`は、位置`v`にあるworker `k`の権利である。
+    pub(crate) open spec fn grips(&self, k: nat, v: At, g: Grip) -> bool {
+        &&& !(v is Out)
+        &&& self.tokened(k, g)
+        &&& Self::held(g) == v.pos(k, self.virt)
+    }
+
     /// runのworkerの数。worker 0を含む。
     pub fn n(&self) -> (r: usize)
         ensures
@@ -146,19 +253,25 @@ impl Board {
     }
 
     /// 分かれた席のrunのメインのworker。なければ0である (worker 0はメインのworkerでない)。
-    pub(crate) fn main(&self) -> usize {
+    pub(crate) fn main(&self) -> (r: usize)
+        ensures
+            r == self.main,
+    {
         self.main
     }
 
-    pub(crate) fn virt(&self) -> bool {
+    pub(crate) fn virt(&self) -> (r: bool)
+        ensures
+            r == self.virt,
+    {
         self.virt
     }
 
-    /// worker `k`の位置を取り出す。`k`がworkerでないか、位置がほかの呼び出しの中にあれば`Out`で、許しはない。
-    pub(crate) fn pick(&self, k: usize) -> (r: (At, Tracked<Option<PointsTo<At>>>))
+    /// worker `k`の位置を取り出す。`k`がworkerでないか、位置がほかの呼び出しの中にあれば`Out`で、権利はない。
+    pub(crate) fn pick(&self, k: usize) -> (r: (At, Tracked<Grip>))
         ensures
             r.0 is Out <==> r.1@ is None,
-            r.1@ matches Some(p) ==> k < self.workers() && p.id() == self.seat(k as int),
+            !(r.0 is Out) ==> self.grips(k as nat, r.0, r.1@),
     {
         proof {
             use_type_invariant(self);
@@ -167,7 +280,7 @@ impl Board {
             return (At::Out, Tracked(None));
         }
         let seat = &self.seats[k];
-        let tracked mut out: Option<PointsTo<At>> = None;
+        let tracked mut out: Grip = None;
         let there =
             atomic_with_ghost!(
             &seat.at => swap(false);
@@ -178,28 +291,27 @@ impl Board {
         if !there {
             return (At::Out, Tracked(None));
         }
-        let tracked p = out.tracked_unwrap();
+        let tracked (t, p) = out.tracked_unwrap();
         let v = seat.cell.read(Tracked(&p));
-        (v, Tracked(Some(p)))
+        (v, Tracked(Some((t, p))))
     }
 
     /// worker `k`の位置を`v`にして戻す。
-    pub(crate) fn place(&self, k: usize, v: At, Tracked(po): Tracked<Option<PointsTo<At>>>)
+    pub(crate) fn place(&self, k: usize, v: At, Tracked(g): Tracked<Grip>)
         requires
-            k < self.workers(),
-            !(v is Out),
-            po matches Some(p) && p.id() == self.seat(k as int),
+            self.grips(k as nat, v, g),
     {
         proof {
             use_type_invariant(self);
         }
-        let tracked mut p = po.tracked_unwrap();
+        let tracked (t, p0) = g.tracked_unwrap();
+        let tracked mut p = p0;
         let seat = &self.seats[k];
         seat.cell.write(Tracked(&mut p), v);
         atomic_with_ghost!(
             &seat.at => store(true);
-            ghost g => {
-                g = Some(p);
+            ghost g2 => {
+                g2 = Some((t, p));
             }
         );
     }
@@ -215,67 +327,6 @@ impl Board {
                 ghost g => {}
             );
         }
-    }
-
-    pub(crate) fn running_add(&self) {
-        proof {
-            use_type_invariant(self);
-        }
-        atomic_with_ghost!(
-            &self.running => fetch_add_wrapping(1);
-            ghost g => {}
-        );
-    }
-
-    /// `running`を1つ減らし、前の値を返す。
-    pub(crate) fn running_sub(&self) -> usize {
-        proof {
-            use_type_invariant(self);
-        }
-        atomic_with_ghost!(
-            &self.running => fetch_sub_wrapping(1);
-            ghost g => {}
-        )
-    }
-
-    pub(crate) fn running_load(&self) -> usize {
-        proof {
-            use_type_invariant(self);
-        }
-        atomic_with_ghost!(
-            &self.running => load();
-            ghost g => {}
-        )
-    }
-
-    pub(crate) fn owed_add(&self) {
-        proof {
-            use_type_invariant(self);
-        }
-        atomic_with_ghost!(
-            &self.owed => fetch_add_wrapping(1);
-            ghost g => {}
-        );
-    }
-
-    pub(crate) fn owed_sub(&self) {
-        proof {
-            use_type_invariant(self);
-        }
-        atomic_with_ghost!(
-            &self.owed => fetch_sub_wrapping(1);
-            ghost g => {}
-        );
-    }
-
-    pub(crate) fn owed_load(&self) -> usize {
-        proof {
-            use_type_invariant(self);
-        }
-        atomic_with_ghost!(
-            &self.owed => load();
-            ghost g => {}
-        )
     }
 
     pub(crate) fn holds_load(&self) -> bool {
@@ -312,20 +363,36 @@ impl Board {
     }
 
     #[inline(always)]
-    pub(crate) fn idle_pc(&self, k: usize, at: idle::At) -> idle::Pc {
+    pub(crate) fn idle_pc(&self, k: usize, at: idle::At) -> (r: idle::Pc)
+        ensures
+            r == (idle::Pc { at, worker_0: k == 0, virtual_clock: self.virt }),
+    {
         idle::Pc { at, worker_0: k == 0, virtual_clock: self.virt }
     }
 
     /// worker `k`の位置`v`での空きの手順の次の効果が`want`なら、それが導く`Pc`と覚えたもの。`Work`での次の手順は入口
     /// `entry`の最初の手順で、入口のない効果は`None`を渡す。
     #[inline(always)]
-    fn idle_on(&self, k: usize, v: At, entry: Option<idle::At>, want: idle::Effect) -> Option<
+    fn idle_on(&self, k: usize, v: At, entry: Option<idle::At>, want: idle::Effect) -> (r: Option<
         (idle::Pc, Sub),
-    > {
+    >)
+        ensures
+            r matches Some((pc, sub)) ==> pc.worker_0 == (k == 0) && pc.virtual_clock == self.virt
+                && ((v is Work && entry is Some && (pc, want) == crate::proto::entry(
+                k as nat,
+                self.virt,
+                entry->0,
+            ) && sub is None) || (v is Idle && v->Idle_e == want && pc.at == v->Idle_at && sub
+                == v->Idle_sub)),
+    {
         match v {
             At::Work => match entry {
                 Some(at) => {
-                    let r = idle::step(self.idle_pc(k, at), idle::none());
+                    let pc = self.idle_pc(k, at);
+                    let r = idle::step(pc, idle::none());
+                    proof {
+                        crate::proto::ipair_step(pc, idle::unread());
+                    }
                     if r.1.same(want) {
                         Some((r.0, Sub::None))
                     } else {
@@ -349,45 +416,63 @@ impl Board {
     pub(crate) fn take_idle(&self, k: usize, entry: Option<idle::At>, want: idle::Effect) -> (r:
         Taken<(idle::Pc, Sub)>)
         ensures
-            r.1 is Some ==> !(r.0 is Out) && k < self.workers() && (r.2@ matches Some(p) && p.id()
-                == self.seat(k as int)),
+            r.1 is None ==> r.2@ is None,
+            r.1 matches Some((pc, sub)) ==> self.grips(k as nat, r.0, r.2@) && pc.worker_0 == (k
+                == 0) && pc.virtual_clock == self.virt && ((r.0 is Work && entry is Some && (
+                pc,
+                want,
+            ) == crate::proto::entry(k as nat, self.virt, entry->0) && sub is None) || (r.0 is Idle
+                && r.0->Idle_e == want && pc.at == r.0->Idle_at && sub == r.0->Idle_sub)),
     {
-        let (v, Tracked(po)) = self.pick(k);
+        let (v, Tracked(g)) = self.pick(k);
         if matches!(v, At::Out) {
             return (v, None, Tracked(None));
         }
         match self.idle_on(k, v, entry, want) {
-            Some(x) => (v, Some(x), Tracked(po)),
+            Some(x) => (v, Some(x), Tracked(g)),
             None => {
-                self.place(k, v, Tracked(po));
+                self.place(k, v, Tracked(g));
                 (v, None, Tracked(None))
             },
         }
     }
 
-    /// `idle::step`の答え`r`を、worker `k`の位置として置く。効果`Work`の答えは`Work`である。
+    /// `idle::step`の答え`r`を、worker `k`の位置として置く。効果`Work`の答えは`Work`である。`g`の位置のトークンは、
+    /// もうその位置にある。
     #[inline(always)]
     pub(crate) fn settle(
         &self,
         k: usize,
         r: (idle::Pc, idle::Effect),
         sub: Sub,
-        Tracked(po): Tracked<Option<PointsTo<At>>>,
+        Tracked(g): Tracked<Grip>,
     )
         requires
-            k < self.workers(),
-            po matches Some(p) && p.id() == self.seat(k as int),
+            r.0.worker_0 == (k == 0),
+            r.0.virtual_clock == self.virt,
+            self.tokened(k as nat, g),
+            Self::held(g) == crate::proto::put(r, sub.ghost()),
     {
         let v = match r.1 {
             idle::Effect::Work => At::Work,
             e => At::Idle { at: r.0.at, e, sub },
         };
-        self.place(k, v, Tracked(po));
+        self.place(k, v, Tracked(g));
     }
 
     /// worker 0の位置`v`での判定の次の効果と、それが導く`Pc`と覚えたもの。worker 0の空きの手順の`Sleep`が判定で、その
     /// 次の手順は入口`Start`の最初の手順である。
-    fn verdict_next(&self, v: At) -> Option<(verdict::Pc, verdict::Effect, Mark)> {
+    fn verdict_next(&self, v: At) -> (r: Option<(verdict::Pc, verdict::Effect, Mark)>)
+        ensures
+            r matches Some((pc, e, m)) ==> pc.virtual_clock == self.virt && ((v is Idle
+                && v->Idle_at is Slept && v->Idle_e == idle::Effect::Sleep && (pc, e)
+                == crate::proto::start(self.virt) && m is None) || (v is Verdict && pc == (
+            verdict::Pc {
+                at: v->Verdict_at,
+                virtual_clock: self.virt,
+                stalled: v->Verdict_stalled,
+            }) && e == v->Verdict_e && m == v->Verdict_sub)),
+    {
         match v {
             At::Idle { at: idle::At::Slept, e: idle::Effect::Sleep, .. } => {
                 let r = verdict::step(
@@ -411,55 +496,70 @@ impl Board {
     /// 戻して`None`である。
     pub(crate) fn take_verdict(&self) -> (r: Taken<(verdict::Pc, verdict::Effect, Mark)>)
         ensures
-            r.1 is Some ==> !(r.0 is Out) && 0 < self.workers() && (r.2@ matches Some(p) && p.id()
-                == self.seat(0)),
+            r.1 is None ==> r.2@ is None,
+            r.1 matches Some((pc, e, m)) ==> self.grips(0, r.0, r.2@) && pc.virtual_clock
+                == self.virt && ((r.0 is Idle && r.0->Idle_at is Slept && r.0->Idle_e
+                == idle::Effect::Sleep && (pc, e) == crate::proto::start(self.virt) && m is None)
+                || (r.0 is Verdict && pc == (verdict::Pc {
+                at: r.0->Verdict_at,
+                virtual_clock: self.virt,
+                stalled: r.0->Verdict_stalled,
+            }) && e == r.0->Verdict_e && m == r.0->Verdict_sub)),
     {
-        let (v, Tracked(po)) = self.pick(0);
+        let (v, Tracked(g)) = self.pick(0);
         if matches!(v, At::Out) {
             return (v, None, Tracked(None));
         }
         match self.verdict_next(v) {
-            Some(x) => (v, Some(x), Tracked(po)),
+            Some(x) => (v, Some(x), Tracked(g)),
             None => {
-                self.place(0, v, Tracked(po));
+                self.place(0, v, Tracked(g));
                 (v, None, Tracked(None))
             },
         }
     }
 
-    /// `verdict::step`の答え`r`を、worker 0の位置として置く。
+    /// `verdict::step`の答え`r`を、worker 0の位置として置く。`g`の位置のトークンは、もうその位置にある。
     pub(crate) fn judged(
         &self,
         r: (verdict::Pc, verdict::Effect),
         sub: Mark,
-        Tracked(po): Tracked<Option<PointsTo<At>>>,
+        Tracked(g): Tracked<Grip>,
     )
         requires
-            0 < self.workers(),
-            po matches Some(p) && p.id() == self.seat(0),
+            r.0.virtual_clock == self.virt,
+            self.tokened(0, g),
+            Self::held(g) == (Pos::Verdict { pc: r.0, e: r.1, sub: sub.ghost() }),
     {
-        self.place(0, At::Verdict { at: r.0.at, stalled: r.0.stalled, e: r.1, sub }, Tracked(po));
+        self.place(0, At::Verdict { at: r.0.at, stalled: r.0.stalled, e: r.1, sub }, Tracked(g));
     }
 
     /// worker 0の位置を取り出し、判定の次の効果が`want`で何も覚えていなければ、`Some`でそれが導く`Pc`を答える。そうで
     /// なければ位置を戻して`None`である。
     pub(crate) fn take_effect(&self, want: verdict::Effect) -> (r: (
         Option<verdict::Pc>,
-        Tracked<Option<PointsTo<At>>>,
+        Tracked<Grip>,
     ))
         ensures
-            r.0 is Some ==> 0 < self.workers() && (r.1@ matches Some(p) && p.id() == self.seat(0)),
+            r.0 is None ==> r.1@ is None,
+            r.0 matches Some(pc) ==> self.tokened(0, r.1@) && pc.virtual_clock == self.virt && ({
+                let h = Self::held(r.1@);
+                ||| crate::proto::slept(h) && h->Idle_pc.at is Slept && (pc, want)
+                    == crate::proto::start(self.virt)
+                ||| h is Verdict && h->Verdict_pc == pc && h->Verdict_e == want
+                    && h->Verdict_sub is None
+            }),
     {
-        let (v, x, Tracked(po)) = self.take_verdict();
+        let (v, x, Tracked(g)) = self.take_verdict();
         match x {
             Some((pc, e, Mark::None)) => if e.same(want) {
-                (Some(pc), Tracked(po))
+                (Some(pc), Tracked(g))
             } else {
-                self.place(0, v, Tracked(po));
+                self.place(0, v, Tracked(g));
                 (None, Tracked(None))
             },
             Some(_) => {
-                self.place(0, v, Tracked(po));
+                self.place(0, v, Tracked(g));
                 (None, Tracked(None))
             },
             None => (None, Tracked(None)),
@@ -468,6 +568,7 @@ impl Board {
 
     /// worker `k`の`waiting`の効果`want`。`waiting`に`d`を足すか (`up`)、引く。どちらもwrappingである。答えは次の効果
     /// で、`None`は誤用である。
+    #[inline(always)]
     fn wait_count(
         &self,
         k: usize,
@@ -475,8 +576,13 @@ impl Board {
         entry: Option<idle::At>,
         d: u64,
         up: bool,
-    ) -> Option<idle::Effect> {
-        let (_, x, Tracked(po)) = self.take_idle(k, entry, want);
+    ) -> Option<idle::Effect>
+        requires
+            want == idle::Effect::IncSleepers && entry == Some(idle::At::Idle) || (want
+                == idle::Effect::DecSleepers || want == idle::Effect::IncSearching || want
+                == idle::Effect::DecSearching) && entry is None,
+    {
+        let (_, x, Tracked(g)) = self.take_idle(k, entry, want);
         let pc = match x {
             Some((pc, _)) => pc,
             None => {
@@ -489,16 +595,30 @@ impl Board {
         if up {
             atomic_with_ghost!(
                 &self.waiting => fetch_add_wrapping(d);
-                ghost g => {}
+                ghost w => {}
             );
         } else {
             atomic_with_ghost!(
                 &self.waiting => fetch_sub_wrapping(d);
-                ghost g => {}
+                ghost w => {}
             );
         }
         let r = idle::step(pc, idle::none());
-        self.settle(k, r, Sub::None, Tracked(po));
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked mut t2;
+        proof {
+            crate::proto::ipair_step(pc, idle::unread());
+            if want == idle::Effect::IncSleepers {
+                t2 = self.inst.borrow().inc_sleepers(k as nat, t);
+            } else if want == idle::Effect::DecSleepers {
+                t2 = self.inst.borrow().dec_sleepers(k as nat, t);
+            } else if want == idle::Effect::IncSearching {
+                t2 = self.inst.borrow().inc_searching(k as nat, t);
+            } else {
+                t2 = self.inst.borrow().dec_searching(k as nat, t);
+            }
+        }
+        self.settle(k, r, Sub::None, Tracked(Some((t2, p))));
         Some(r.1)
     }
 
@@ -557,7 +677,7 @@ impl Board {
     /// 何も取らなかった走査を、ほかの欄をすべて訪れた後に終える。ほかの欄のないrunの走査は、これだけである。答えは次の
     /// 効果で、`None`は誤用である。
     pub fn scan_end(&self, k: usize) -> Option<idle::Effect> {
-        let (v, x, Tracked(po)) = self.take_idle(k, None, idle::Effect::Scan);
+        let (v, x, Tracked(g)) = self.take_idle(k, None, idle::Effect::Scan);
         let (pc, sub) = match x {
             Some(x) => x,
             None => {
@@ -568,34 +688,53 @@ impl Board {
             Sub::None => 0,
             Sub::Scan { done, .. } => done as usize,
             Sub::To(_) => {
-                self.place(k, v, Tracked(po));
+                self.place(k, v, Tracked(g));
                 return None;
             },
         };
         if done != self.n - 1 {
-            self.place(k, v, Tracked(po));
+            self.place(k, v, Tracked(g));
             return None;
         }
+        proof {
+            use_type_invariant(self);
+        }
         let r = idle::step(pc, idle::Seen { took: false, ..idle::none() });
-        self.settle(k, r, Sub::None, Tracked(po));
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked t2;
+        proof {
+            t2 = self.inst.borrow().scan_end(k as nat, t);
+        }
+        self.settle(k, r, Sub::None, Tracked(Some((t2, p))));
         Some(r.1)
     }
 
     /// 判定の`Count`: 眠った形にないworkerがあるかを読む。答えは次の効果で、`None`は誤用である。
     pub fn count(&self) -> Option<verdict::Effect> {
-        let (x, Tracked(po)) = self.take_effect(verdict::Effect::Count);
+        let (x, Tracked(g)) = self.take_effect(verdict::Effect::Count);
         let pc = match x {
             Some(pc) => pc,
             None => {
                 return None;
             },
         };
-        let running = self.running_load();
+        proof {
+            use_type_invariant(self);
+        }
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked mut t2;
+        let running =
+            atomic_with_ghost!(
+            &self.running => load();
+            ghost rg => {
+                t2 = self.inst.borrow().count(&rg, t);
+            }
+        );
         let r = verdict::step(
             pc,
             verdict::Seen { others_running: running != 0, ..verdict::none() },
         );
-        self.judged(r, Mark::None, Tracked(po));
+        self.judged(r, Mark::None, Tracked(Some((t2, p))));
         Some(r.1)
     }
 
@@ -626,7 +765,7 @@ impl Board {
 
     /// 判定の`Lists`: どれかの欄の一覧に仕事があるかを読む。答えは次の効果で、`None`は誤用である。
     pub fn lists(&self) -> Option<verdict::Effect> {
-        let (x, Tracked(po)) = self.take_effect(verdict::Effect::Lists);
+        let (x, Tracked(g)) = self.take_effect(verdict::Effect::Lists);
         let pc = match x {
             Some(pc) => pc,
             None => {
@@ -635,20 +774,25 @@ impl Board {
         };
         let listed = self.listed_any();
         let r = verdict::step(pc, verdict::Seen { listed, ..verdict::none() });
-        self.judged(r, Mark::None, Tracked(po));
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked t2;
+        proof {
+            t2 = self.inst.borrow().lists(listed, t);
+        }
+        self.judged(r, Mark::None, Tracked(Some((t2, p))));
         Some(r.1)
     }
 
     /// 判定の`Registry`: シェルが登録表の区間で読んだもの`r`を受け取る。答えは次の効果で、`None`は誤用である。
     pub fn registry(&self, r: verdict::Registered) -> Option<verdict::Effect> {
-        let (x, Tracked(po)) = self.take_effect(verdict::Effect::Registry);
+        let (x, Tracked(g)) = self.take_effect(verdict::Effect::Registry);
         let pc = match x {
             Some(pc) => pc,
             None => {
                 return None;
             },
         };
-        let r = verdict::step(
+        let s = verdict::step(
             pc,
             verdict::Seen {
                 timer: r.timer,
@@ -658,24 +802,29 @@ impl Board {
                 ..verdict::none()
             },
         );
-        self.judged(r, Mark::None, Tracked(po));
-        Some(r.1)
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked t2;
+        proof {
+            t2 = self.inst.borrow().registry(r, t);
+        }
+        self.judged(s, Mark::None, Tracked(Some((t2, p))));
+        Some(s.1)
     }
 
     /// `WaitUntil`か`Advance`のdriverの待ちの後の手順。`stalled`は待ちが何も進められないと答えたかである。`Advance`では
     /// `free`の後に呼ぶ。答えは次の効果で、`None`は誤用である。
     pub fn after_wait(&self, stalled: bool) -> Option<verdict::Effect> {
-        let (v, x, Tracked(po)) = self.take_verdict();
+        let (v, x, Tracked(g)) = self.take_verdict();
         let pc = match x {
             Some((pc, e, Mark::None)) => match e {
                 verdict::Effect::WaitUntil | verdict::Effect::Advance => pc,
                 _ => {
-                    self.place(0, v, Tracked(po));
+                    self.place(0, v, Tracked(g));
                     return None;
                 },
             },
             Some(_) => {
-                self.place(0, v, Tracked(po));
+                self.place(0, v, Tracked(g));
                 return None;
             },
             None => {
@@ -683,7 +832,12 @@ impl Board {
             },
         };
         let r = verdict::step(pc, verdict::Seen { stalled, ..verdict::none() });
-        self.judged(r, Mark::None, Tracked(po));
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked t2;
+        proof {
+            t2 = self.inst.borrow().after_wait(stalled, t);
+        }
+        self.judged(r, Mark::None, Tracked(Some((t2, p))));
         Some(r.1)
     }
 
@@ -710,6 +864,21 @@ impl Board {
         if n == 0 || n > usize::MAX / 2 {
             return None;
         }
+        let tracked (
+            Tracked(inst),
+            Tracked(running),
+            Tracked(owed),
+            Tracked(slot_toks),
+            Tracked(hand_toks),
+        ) = proto::Instance::initialize(n as nat, main as nat, virt);
+        let tracked mut slot_toks = slot_toks;
+        let tracked mut hand_toks = hand_toks;
+        let ghost fresh = SlotG { sleeping: false, woken: false, inbox: 0, advancing: false };
+        let ghost id = inst.id();
+        proof {
+            crate::proto::fill_is(n as nat, fresh);
+            crate::proto::fill_is(n as nat, Pos::Work);
+        }
         let mut seats: Vec<Seat> = Vec::new();
         let mut i: usize = 0;
         while i < n
@@ -717,28 +886,59 @@ impl Board {
                 i <= n,
                 seats@.len() == i,
                 forall|j: int| 0 <= j < i ==> (#[trigger] seats@[j]).wf(),
+                forall|j: int| 0 <= j < i ==> (#[trigger] seats@[j]).id@ == id,
+                forall|j: int| 0 <= j < i ==> (#[trigger] seats@[j]).virt@ == virt,
+                forall|j: int| 0 <= j < i ==> (#[trigger] seats@[j]).k@ == j as nat,
+                hand_toks.instance_id() == id,
+                forall|k: nat| i <= k < n ==> (#[trigger] hand_toks.map().dom().contains(k)),
+                forall|k: nat| i <= k < n ==> (#[trigger] hand_toks.map()[k]) == Pos::Work,
             decreases n - i,
         {
+            assert(hand_toks.map().dom().contains(i as nat));
+            let ghost hands_were = hand_toks.map();
+            let tracked t = hand_toks.remove(i as nat);
+            proof {
+                crate::proto::rest_after_remove(
+                    hands_were,
+                    hand_toks.map(),
+                    i as nat,
+                    n as nat,
+                    Pos::Work,
+                );
+            }
             let (cell, Tracked(p)) = PCell::new(At::Work);
-            let at = AtomicBool::new(Ghost(cell), true, Tracked(Some(p)));
+            let at = AtomicBool::new(
+                Ghost((cell, Ghost(id), Ghost(virt), Ghost(i as nat))),
+                true,
+                Tracked(Some((t, p))),
+            );
             let listed = AtomicUsize::new(Ghost(()), 0, Tracked(()));
-            let seat = Seat { cell, at, listed };
+            let seat = Seat {
+                cell,
+                at,
+                listed,
+                id: Ghost(id),
+                virt: Ghost(virt),
+                k: Ghost(i as nat),
+            };
             assert(seat.wf());
             let ghost before = seats@;
             seats.push(seat);
             assert(forall|j: int| 0 <= j < i ==> #[trigger] seats@[j] == before[j]);
             i += 1;
         }
+        let inst = Tracked(inst);
         let board = Arc::new(
             Board {
                 n,
                 main,
                 virt,
-                running: AtomicUsize::new(Ghost(()), n, Tracked(())),
+                running: AtomicUsize::new(Ghost(inst), n, Tracked(running)),
                 waiting: AtomicU64::new(Ghost(()), 0, Tracked(())),
-                owed: AtomicUsize::new(Ghost(()), 0, Tracked(())),
+                owed: AtomicUsize::new(Ghost(inst), 0, Tracked(owed)),
                 holds: AtomicBool::new(Ghost(()), false, Tracked(())),
                 seats,
+                inst,
             },
         );
         let mut slots: Vec<Slot<N, J>> = Vec::new();
@@ -748,10 +948,28 @@ impl Board {
                 i <= n,
                 slots@.len() == i,
                 board.workers() == n,
+                board.id() == id,
+                fresh == (SlotG { sleeping: false, woken: false, inbox: 0, advancing: false }),
                 forall|j: int| 0 <= j < i ==> (#[trigger] slots@[j]).wf(),
+                slot_toks.instance_id() == id,
+                forall|k: nat|
+                    i <= k < n ==> (#[trigger] slot_toks.map().dom().contains(k))
+                        && slot_toks.map()[k] == fresh,
             decreases n - i,
         {
-            let slot = Slot::fresh(board.clone(), i);
+            assert(slot_toks.map().dom().contains(i as nat));
+            let ghost slots_were = slot_toks.map();
+            let tracked st = slot_toks.remove(i as nat);
+            proof {
+                crate::proto::rest_after_remove(
+                    slots_were,
+                    slot_toks.map(),
+                    i as nat,
+                    n as nat,
+                    fresh,
+                );
+            }
+            let slot = Slot::fresh(board.clone(), i, Tracked(st));
             let ghost before = slots@;
             slots.push(slot);
             assert(forall|j: int| 0 <= j < i ==> #[trigger] slots@[j] == before[j]);

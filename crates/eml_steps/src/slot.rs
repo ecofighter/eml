@@ -2,12 +2,15 @@
 //! の「`eml_steps`の内部」)。
 
 use std::sync::Arc;
+use vstd::atomic_ghost::*;
 #[allow(unused_imports)]
 use vstd::prelude::*;
 
 use crate::board::{At, Board, Mark, Sub};
 use crate::idle;
 use crate::open::Open;
+#[allow(unused_imports)]
+use crate::proto::{SlotG, proto};
 use crate::verdict;
 
 verus! {
@@ -121,17 +124,33 @@ pub struct Slot<N, J> {
     advancing: bool,
     inbox: Vec<N>,
     open: Open<J>,
+    /// 機械の欄`k`のトークン。値はこの欄の眠った形の印、`woken`、受け箱の長さ、`advancing`である。
+    #[allow(dead_code, reason = "検証だけが読む")]
+    tok: Tracked<Option<proto::slots>>,
 }
 
 impl<N, J> Slot<N, J> {
     pub closed spec fn wf(&self) -> bool {
-        &&& self.k < self.board.workers()
+        &&& self.k < self.board.n
         &&& self.open.wf()
+        &&& self.tok@ is Some
+        &&& self.tok@->0.instance_id() == self.board.id()
+        &&& self.tok@->0.key() == self.k as nat
+        &&& self.tok@->0.value() == (SlotG {
+            sleeping: self.sleeping,
+            woken: self.woken,
+            inbox: self.inbox@.len(),
+            advancing: self.advancing,
+        })
     }
 
-    pub(crate) fn fresh(board: Arc<Board>, k: usize) -> (r: Self)
+    pub(crate) fn fresh(board: Arc<Board>, k: usize, Tracked(st): Tracked<proto::slots>) -> (r:
+        Self)
         requires
-            k < board.workers(),
+            k < board.n,
+            st.instance_id() == board.id(),
+            st.key() == k as nat,
+            st.value() == (SlotG { sleeping: false, woken: false, inbox: 0, advancing: false }),
         ensures
             r.wf(),
     {
@@ -144,6 +163,7 @@ impl<N, J> Slot<N, J> {
             advancing: false,
             inbox: Vec::new(),
             open: Open::new(),
+            tok: Tracked(Some(st)),
         }
     }
 
@@ -165,12 +185,34 @@ impl<N, J> Slot<N, J> {
             final(self).wf(),
             final(self).board == old(self).board,
             final(self).k == old(self).k,
+            final(self).woken,
+            !final(self).sleeping,
     {
         let ring = self.ring();
-        self.woken = true;
+        let ghost t = self.k as nat;
+        let tracked st = self.tok.borrow_mut().tracked_take();
+        let tracked mut out;
+        let b: &Board = &self.board;
+        proof {
+            use_type_invariant(b);
+        }
         if self.sleeping {
             self.sleeping = false;
-            self.board.running_add();
+            atomic_with_ghost!(
+                &b.running => fetch_add_wrapping(1);
+                ghost g => {
+                    b.inst.borrow().running_room(t, &g, &st);
+                    out = b.inst.borrow().wake_sleeping(t, &mut g, st);
+                }
+            );
+        } else {
+            proof {
+                out = b.inst.borrow().wake_awake(t, st);
+            }
+        }
+        self.woken = true;
+        proof {
+            self.tok = Tracked(Some(out));
         }
         ring
     }
@@ -201,12 +243,34 @@ impl<N, J> Slot<N, J> {
         ensures
             final(self).wf(),
     {
+        let ring = self.ring();
+        let ghost t = self.k as nat;
+        let tracked st = self.tok.borrow_mut().tracked_take();
+        let tracked mut out;
         self.inbox.push(notice);
-        if self.sleeping {
-            self.rouse()
-        } else {
-            self.ring()
+        let b: &Board = &self.board;
+        proof {
+            use_type_invariant(b);
         }
+        if self.sleeping {
+            self.sleeping = false;
+            self.woken = true;
+            atomic_with_ghost!(
+                &b.running => fetch_add_wrapping(1);
+                ghost g => {
+                    b.inst.borrow().running_room(t, &g, &st);
+                    out = b.inst.borrow().send_sleeping(t, &mut g, st);
+                }
+            );
+        } else {
+            proof {
+                out = b.inst.borrow().send_awake(t, st);
+            }
+        }
+        proof {
+            self.tok = Tracked(Some(out));
+        }
+        ring
     }
 
     /// 受け箱の知らせを、届いた順にすべて取る。
@@ -218,13 +282,27 @@ impl<N, J> Slot<N, J> {
     {
         let mut out = Vec::new();
         std::mem::swap(&mut self.inbox, &mut out);
+        proof {
+            let tracked st = self.tok.borrow_mut().tracked_take();
+            self.tok = Tracked(Some(self.board.inst.borrow().drain(self.k as nat, st)));
+        }
         out
     }
 
     /// 眠った形にあるか。位置を変えない読みで、driverを持たないメインのworkerの待ちだけが、これが偽になるまで欄の条件
     /// 変数で待つ。眠りを終えるのはその後の`rise`である。
-    pub fn sleeps(&self) -> bool {
+    pub fn sleeps(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == self.sleep_mark(),
+    {
         self.sleeping
+    }
+
+    /// 機械の欄`k`のトークンが持つ、眠った形の印。
+    pub closed spec fn sleep_mark(&self) -> bool {
+        self.tok@->0.value().sleeping
     }
 
     /// 受け箱の知らせ。届いた順である。
@@ -267,7 +345,12 @@ impl<N, J> Slot<N, J> {
             return None;
         }
         self.joining = false;
-        Some(self.inbox.remove(at))
+        let n = self.inbox.remove(at);
+        proof {
+            let tracked st = self.tok.borrow_mut().tracked_take();
+            self.tok = Tracked(Some(self.board.inst.borrow().join_take(self.k as nat, st)));
+        }
+        Some(n)
     }
 
     /// 開いた一覧の仕事の数。
@@ -322,12 +405,12 @@ impl<N, J> Slot<N, J> {
         if k == self.k {
             return Visit::Misuse;
         }
-        let (v, Tracked(po)) = self.board.pick(k);
+        let (v, Tracked(g)) = self.board.pick(k);
         let (pc, start, done) = match v {
             At::Work => {
                 let taken = self.open.take_oldest();
                 self.listed();
-                self.board.place(k, v, Tracked(po));
+                self.board.place(k, v, Tracked(g));
                 return match taken {
                     Some((serial, job)) => Visit::Took { serial, job, next: idle::Effect::Work },
                     None => Visit::Empty,
@@ -339,7 +422,7 @@ impl<N, J> Slot<N, J> {
                     Sub::None => (pc, self.k, 0usize),
                     Sub::Scan { start, done } => (pc, start as usize, done as usize),
                     Sub::To(_) => {
-                        self.board.place(k, v, Tracked(po));
+                        self.board.place(k, v, Tracked(g));
                         return Visit::Misuse;
                     },
                 }
@@ -348,7 +431,7 @@ impl<N, J> Slot<N, J> {
                 return Visit::Misuse;
             },
             _ => {
-                self.board.place(k, v, Tracked(po));
+                self.board.place(k, v, Tracked(g));
                 return Visit::Misuse;
             },
         };
@@ -357,23 +440,33 @@ impl<N, J> Slot<N, J> {
             None => false,
         };
         if !due || start > u32::MAX as usize || done >= u32::MAX as usize {
-            self.board.place(k, v, Tracked(po));
+            self.board.place(k, v, Tracked(g));
             return Visit::Misuse;
         }
         let taken = self.open.take_oldest();
         self.listed();
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked t2;
         match taken {
             Some((serial, job)) => {
-                let r = idle::step(pc, idle::Seen { took: true, ..idle::none() });
-                self.board.settle(k, r, Sub::None, Tracked(po));
+                let s = idle::Seen { took: true, ..idle::none() };
+                let r = idle::step(pc, s);
+                proof {
+                    t2 = self.board.inst.borrow().scan_visit(k as nat, start as nat, true, t);
+                    crate::proto::ipair_step(pc, s);
+                }
+                self.board.settle(k, r, Sub::None, Tracked(Some((t2, p))));
                 Visit::Took { serial, job, next: r.1 }
             },
             None => {
                 let sub = Sub::Scan { start: start as u32, done: (done + 1) as u32 };
+                proof {
+                    t2 = self.board.inst.borrow().scan_visit(k as nat, start as nat, false, t);
+                }
                 self.board.place(
                     k,
                     At::Idle { at: pc.at, e: idle::Effect::Scan, sub },
-                    Tracked(po),
+                    Tracked(Some((t2, p))),
                 );
                 Visit::Empty
             },
@@ -391,20 +484,23 @@ impl<N, J> Slot<N, J> {
             final(self).wf(),
     {
         let k = self.k;
-        let (v, Tracked(po)) = self.board.pick(k);
+        let (v, Tracked(g)) = self.board.pick(k);
         match v {
             At::Work => {},
             At::Out => {
                 return Published::Misuse;
             },
             other => {
-                self.board.place(k, other, Tracked(po));
+                self.board.place(k, other, Tracked(g));
                 return Published::Misuse;
             },
         }
+        proof {
+            use_type_invariant(&*self.board);
+        }
         let (pc, e) = idle::step(self.board.idle_pc(k, idle::At::Publish), idle::none());
         if !matches!(e, idle::Effect::Push) {
-            self.board.place(k, v, Tracked(po));
+            self.board.place(k, v, Tracked(g));
             return Published::Misuse;
         }
         let pushed = if join {
@@ -413,16 +509,27 @@ impl<N, J> Slot<N, J> {
             self.open.push_cell(job)
         };
         self.listed();
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked t2;
         match pushed {
             None => {
                 let r = idle::step(pc, idle::none());
-                self.board.settle(k, r, Sub::None, Tracked(po));
+                proof {
+                    t2 = self.board.inst.borrow().publish(k as nat, false, t);
+                    crate::proto::ipair_step(pc, idle::unread());
+                }
+                self.board.settle(k, r, Sub::None, Tracked(Some((t2, p))));
                 Published::Full
             },
             Some(serial) => {
                 let probe = self.board.probe();
-                let r = idle::step(pc, idle::Seen { probe, ..idle::none() });
-                self.board.settle(k, r, Sub::None, Tracked(po));
+                let s = idle::Seen { probe, ..idle::none() };
+                let r = idle::step(pc, s);
+                proof {
+                    t2 = self.board.inst.borrow().publish(k as nat, probe, t);
+                    crate::proto::ipair_step(pc, s);
+                }
+                self.board.settle(k, r, Sub::None, Tracked(Some((t2, p))));
                 Published::Pushed { serial, next: r.1 }
             },
         }
@@ -447,7 +554,7 @@ impl<N, J> Slot<N, J> {
         } else {
             None
         };
-        let (v, x, Tracked(po)) = self.board.take_idle(k, entry, idle::Effect::Park);
+        let (v, x, Tracked(g)) = self.board.take_idle(k, entry, idle::Effect::Park);
         let pc = match x {
             Some((pc, _)) => pc,
             None => {
@@ -456,41 +563,107 @@ impl<N, J> Slot<N, J> {
         };
         // worker 0の眠った形は判定で、それは`Parked`の後にだけ来る
         if self.joining || (k == 0 && !matches!(pc.at, idle::At::Parked)) {
-            self.board.place(k, v, Tracked(po));
+            self.board.place(k, v, Tracked(g));
             return Parked::Misuse;
         }
+        if !self.woken && self.inbox.is_empty() && !stopping && !main && self.open.len() != 0 {
+            self.board.place(k, v, Tracked(g));
+            return Parked::Listed;
+        }
+        let ghost gk = k as nat;
+        let b: &Board = &self.board;
+        proof {
+            use_type_invariant(b);
+        }
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked st = self.tok.borrow_mut().tracked_take();
         if self.woken || !self.inbox.is_empty() || stopping {
             self.woken = false;
-            let r = idle::step(pc, idle::Seen { quiet: false, ..idle::none() });
-            self.board.settle(k, r, Sub::None, Tracked(po));
+            let s = idle::Seen { quiet: false, ..idle::none() };
+            let r = idle::step(pc, s);
+            let tracked t2;
+            proof {
+                let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().park_refuse(gk, st, t);
+                self.tok = Tracked(Some(s2));
+                t2 = h2;
+                crate::proto::ipair_step(pc, s);
+            }
+            b.settle(k, r, Sub::None, Tracked(Some((t2, p))));
             return Parked::Awake { other: !self.inbox.is_empty() || stopping, next: r.1 };
-        }
-        if !main && self.open.len() != 0 {
-            self.board.place(k, v, Tracked(po));
-            return Parked::Listed;
         }
         self.sleeping = true;
         if k == 0 {
-            let before = self.board.running_sub();
+            let tracked mut st2;
+            let tracked mut t2;
+            let before =
+                atomic_with_ghost!(
+                &b.running => fetch_sub_wrapping(1);
+                ghost rg => {
+                    let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().park_zero(&mut rg, st, t);
+                    st2 = s2;
+                    t2 = h2;
+                }
+            );
+            proof {
+                self.tok = Tracked(Some(st2));
+            }
             let zero = before == 1;
-            let r = idle::step(pc, idle::Seen { quiet: true, zero, ..idle::none() });
-            self.board.settle(k, r, Sub::None, Tracked(po));
+            let s = idle::Seen { quiet: true, zero, ..idle::none() };
+            let r = idle::step(pc, s);
+            proof {
+                crate::proto::ipair_step(pc, s);
+            }
+            b.settle(k, r, Sub::None, Tracked(Some((t2, p))));
             return if zero {
                 Parked::Zero { next: r.1 }
             } else {
                 Parked::Slept { next: r.1 }
             };
         }
-        self.board.owed_add();
-        let before = self.board.running_sub();
+        let tracked mut st2;
+        let tracked mut t2;
+        atomic_with_ghost!(
+            &b.owed => fetch_add_wrapping(1);
+            ghost og => {
+                b.inst.borrow().owed_room(gk, &og, &t);
+                let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().park_begin(gk, &mut og, st, t);
+                st2 = s2;
+                t2 = h2;
+            }
+        );
+        proof {
+            self.tok = Tracked(Some(st2));
+        }
+        let tracked mut t3;
+        let before =
+            atomic_with_ghost!(
+            &b.running => fetch_sub_wrapping(1);
+            ghost rg => {
+                t3 = b.inst.borrow().park_dec(gk, &mut rg, t2);
+            }
+        );
         if before == 1 {
-            let r = idle::step(pc, idle::Seen { quiet: true, zero: true, ..idle::none() });
-            self.board.settle(k, r, Sub::None, Tracked(po));
+            let s = idle::Seen { quiet: true, zero: true, ..idle::none() };
+            let r = idle::step(pc, s);
+            proof {
+                crate::proto::ipair_step(pc, s);
+            }
+            b.settle(k, r, Sub::None, Tracked(Some((t3, p))));
             return Parked::Zero { next: r.1 };
         }
-        self.board.owed_sub();
-        let r = idle::step(pc, idle::Seen { quiet: true, zero: false, ..idle::none() });
-        self.board.settle(k, r, Sub::None, Tracked(po));
+        let tracked mut t4;
+        atomic_with_ghost!(
+            &b.owed => fetch_sub_wrapping(1);
+            ghost og => {
+                t4 = b.inst.borrow().park_undo(gk, &mut og, t3);
+            }
+        );
+        let s = idle::Seen { quiet: true, zero: false, ..idle::none() };
+        let r = idle::step(pc, s);
+        proof {
+            crate::proto::ipair_step(pc, s);
+        }
+        b.settle(k, r, Sub::None, Tracked(Some((t4, p))));
         Parked::Slept { next: r.1 }
     }
 
@@ -505,7 +678,7 @@ impl<N, J> Slot<N, J> {
         if self.k != 0 {
             return None;
         }
-        let (_, x, Tracked(po)) = self.board.take_idle(k, None, idle::Effect::WakeZero);
+        let (_, x, Tracked(g)) = self.board.take_idle(k, None, idle::Effect::WakeZero);
         let pc = match x {
             Some((pc, _)) => pc,
             None => {
@@ -513,9 +686,23 @@ impl<N, J> Slot<N, J> {
             },
         };
         let ring = self.rouse();
-        self.board.owed_sub();
+        let b: &Board = &self.board;
+        proof {
+            use_type_invariant(b);
+        }
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked mut t2;
+        atomic_with_ghost!(
+            &b.owed => fetch_sub_wrapping(1);
+            ghost og => {
+                t2 = b.inst.borrow().wake_zero_lower(k as nat, &mut og, self.tok.borrow().tracked_borrow(), t);
+            }
+        );
         let r = idle::step(pc, idle::none());
-        self.board.settle(k, r, Sub::None, Tracked(po));
+        proof {
+            crate::proto::ipair_step(pc, idle::unread());
+        }
+        b.settle(k, r, Sub::None, Tracked(Some((t2, p))));
         Some((ring, r.1))
     }
 
@@ -531,7 +718,7 @@ impl<N, J> Slot<N, J> {
         if k == 0 {
             return Exit::Misuse;
         }
-        let (v, x, Tracked(po)) = self.board.take_idle(k, None, idle::Effect::Sleep);
+        let (v, x, Tracked(g)) = self.board.take_idle(k, None, idle::Effect::Sleep);
         let pc = match x {
             Some((pc, _)) => pc,
             None => {
@@ -539,16 +726,29 @@ impl<N, J> Slot<N, J> {
             },
         };
         if !matches!(pc.at, idle::At::Slept) {
-            self.board.place(k, v, Tracked(po));
+            self.board.place(k, v, Tracked(g));
             return Exit::Misuse;
         }
         if self.sleeping {
-            self.board.place(k, v, Tracked(po));
+            self.board.place(k, v, Tracked(g));
             return Exit::Asleep;
         }
         self.woken = false;
         let r = idle::step(pc, idle::none());
-        self.board.settle(k, r, Sub::None, Tracked(po));
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked t2;
+        proof {
+            let tracked st = self.tok.borrow_mut().tracked_take();
+            let tracked (Tracked(s2), Tracked(h2)) = self.board.inst.borrow().sleep_exit(
+                k as nat,
+                st,
+                t,
+            );
+            self.tok = Tracked(Some(s2));
+            t2 = h2;
+            crate::proto::ipair_step(pc, idle::unread());
+        }
+        self.board.settle(k, r, Sub::None, Tracked(Some((t2, p))));
         Exit::Woke { other: !self.inbox.is_empty() || stopping, next: r.1 }
     }
 
@@ -564,7 +764,7 @@ impl<N, J> Slot<N, J> {
             final(self).wf(),
     {
         let k = self.k;
-        let (v, Tracked(po)) = self.board.pick(k);
+        let (v, Tracked(g)) = self.board.pick(k);
         let next = match v {
             At::Idle { at: idle::At::Slept, e: idle::Effect::Sleep, .. } if k != 0
                 && !self.board.virt() => idle::step(
@@ -583,20 +783,60 @@ impl<N, J> Slot<N, J> {
                 return Exit::Misuse;
             },
             _ => {
-                self.board.place(k, v, Tracked(po));
+                self.board.place(k, v, Tracked(g));
                 return Exit::Misuse;
             },
         };
+        let ghost gk = k as nat;
+        let b: &Board = &self.board;
+        proof {
+            use_type_invariant(b);
+            crate::proto::ipair_step(
+                idle::Pc { at: idle::At::Slept, worker_0: k == 0, virtual_clock: b.virt },
+                idle::unread(),
+            );
+        }
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked st = self.tok.borrow_mut().tracked_take();
+        let tracked mut st2;
+        let tracked mut t2;
         let by_itself = self.sleeping;
         if by_itself {
             self.sleeping = false;
-            self.board.running_add();
+            atomic_with_ghost!(
+                &b.running => fetch_add_wrapping(1);
+                ghost rg => {
+                    b.inst.borrow().running_room(gk, &rg, &st);
+                    if k == 0 {
+                        st2 = b.inst.borrow().zero_woke_sleeping(&mut rg, st, &t);
+                        t2 = t;
+                    } else {
+                        let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().self_wake(gk, &mut rg, st, t);
+                        st2 = s2;
+                        t2 = h2;
+                    }
+                }
+            );
+        } else {
+            proof {
+                if k == 0 {
+                    st2 = b.inst.borrow().zero_woke_awake(st, &t);
+                    t2 = t;
+                } else {
+                    let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().sleep_exit(gk, st, t);
+                    st2 = s2;
+                    t2 = h2;
+                }
+            }
         }
         self.woken = false;
+        proof {
+            self.tok = Tracked(Some(st2));
+        }
         if k == 0 {
-            self.board.place(k, v, Tracked(po));
+            b.place(k, v, Tracked(Some((t2, p))));
         } else {
-            self.board.settle(k, next, Sub::None, Tracked(po));
+            b.settle(k, next, Sub::None, Tracked(Some((t2, p))));
         }
         Exit::Woke { other: by_itself || !self.inbox.is_empty() || stopping, next: next.1 }
     }
@@ -612,12 +852,12 @@ impl<N, J> Slot<N, J> {
         if self.k != 0 {
             return Rest::Misuse;
         }
-        let (v, x, Tracked(po)) = self.board.take_verdict();
+        let (v, x, Tracked(g)) = self.board.take_verdict();
         let pc = match x {
             Some((pc, verdict::Effect::Wait, Mark::None)) => pc,
             Some((pc, verdict::Effect::WaitUntil, Mark::None)) => pc,
             Some(_) => {
-                self.board.place(0, v, Tracked(po));
+                self.board.place(0, v, Tracked(g));
                 return Rest::Misuse;
             },
             None => {
@@ -625,11 +865,16 @@ impl<N, J> Slot<N, J> {
             },
         };
         if self.sleeping {
-            self.board.place(0, v, Tracked(po));
+            self.board.place(0, v, Tracked(g));
             return Rest::Asleep;
         }
         let r = verdict::step(pc, verdict::none());
-        self.board.judged(r, Mark::None, Tracked(po));
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked t2;
+        proof {
+            t2 = self.board.inst.borrow().rest(self.tok.borrow().tracked_borrow(), t);
+        }
+        self.board.judged(r, Mark::None, Tracked(Some((t2, p))));
         Rest::Woke(r.1)
     }
 
@@ -646,7 +891,7 @@ impl<N, J> Slot<N, J> {
         if k == 0 || k != self.board.main() {
             return Rise::Misuse;
         }
-        let (v, x, Tracked(po)) = self.board.take_idle(k, None, idle::Effect::Sleep);
+        let (v, x, Tracked(g)) = self.board.take_idle(k, None, idle::Effect::Sleep);
         let pc = match x {
             Some((pc, _)) => pc,
             None => {
@@ -654,21 +899,50 @@ impl<N, J> Slot<N, J> {
             },
         };
         if !matches!(pc.at, idle::At::MainSlept) {
-            self.board.place(k, v, Tracked(po));
+            self.board.place(k, v, Tracked(g));
             return Rise::Misuse;
         }
         let asleep = self.sleeping;
         if asleep && !self.woken && self.inbox.is_empty() && !ready {
-            self.board.place(k, v, Tracked(po));
+            self.board.place(k, v, Tracked(g));
             return Rise::Asleep;
         }
+        let ghost gk = k as nat;
+        let b: &Board = &self.board;
+        proof {
+            use_type_invariant(b);
+        }
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked st = self.tok.borrow_mut().tracked_take();
+        let tracked mut st2;
+        let tracked mut t2;
         if asleep {
             self.sleeping = false;
-            self.board.running_add();
+            atomic_with_ghost!(
+                &b.running => fetch_add_wrapping(1);
+                ghost rg => {
+                    b.inst.borrow().running_room(gk, &rg, &st);
+                    let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().rise_self(gk, &mut rg, st, t);
+                    st2 = s2;
+                    t2 = h2;
+                }
+            );
+        } else {
+            proof {
+                let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().sleep_exit(gk, st, t);
+                st2 = s2;
+                t2 = h2;
+            }
         }
         self.woken = false;
+        proof {
+            self.tok = Tracked(Some(st2));
+        }
         let r = idle::step(pc, idle::none());
-        self.board.settle(k, r, Sub::None, Tracked(po));
+        proof {
+            crate::proto::ipair_step(pc, idle::unread());
+        }
+        b.settle(k, r, Sub::None, Tracked(Some((t2, p))));
         Rise::Rose(r.1)
     }
 
@@ -682,7 +956,7 @@ impl<N, J> Slot<N, J> {
         if self.k != 0 || k == 0 {
             return Gate::Misuse;
         }
-        let (v, x, Tracked(po)) = self.board.take_idle(k, None, idle::Effect::Gate);
+        let (v, x, Tracked(g)) = self.board.take_idle(k, None, idle::Effect::Gate);
         let pc = match x {
             Some((pc, _)) => pc,
             None => {
@@ -690,11 +964,17 @@ impl<N, J> Slot<N, J> {
             },
         };
         if self.advancing {
-            self.board.place(k, v, Tracked(po));
+            self.board.place(k, v, Tracked(g));
             return Gate::Held;
         }
         let r = idle::step(pc, idle::none());
-        self.board.settle(k, r, Sub::None, Tracked(po));
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked t2;
+        proof {
+            t2 = self.board.inst.borrow().pass(k as nat, self.tok.borrow().tracked_borrow(), t);
+            crate::proto::ipair_step(pc, idle::unread());
+        }
+        self.board.settle(k, r, Sub::None, Tracked(Some((t2, p))));
         Gate::Passed(r.1)
     }
 
@@ -709,16 +989,39 @@ impl<N, J> Slot<N, J> {
         if self.k != 0 {
             return None;
         }
-        let (x, Tracked(po)) = self.board.take_effect(verdict::Effect::Own);
+        let (x, Tracked(g)) = self.board.take_effect(verdict::Effect::Own);
         let pc = match x {
             Some(pc) => pc,
             None => {
                 return None;
             },
         };
-        let running = self.board.running_load();
-        let owed = self.board.owed_load();
-        let holds = self.board.holds_load();
+        let b: &Board = &self.board;
+        proof {
+            use_type_invariant(b);
+        }
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked mut t2;
+        let running =
+            atomic_with_ghost!(
+            &b.running => load();
+            ghost rg => {
+                t2 = b.inst.borrow().own_running(&rg, t);
+            }
+        );
+        let tracked mut t3;
+        let owed =
+            atomic_with_ghost!(
+            &b.owed => load();
+            ghost og => {
+                t3 = b.inst.borrow().own_owed(&og, t2);
+            }
+        );
+        let holds = b.holds_load();
+        let tracked t4;
+        proof {
+            t4 = b.inst.borrow().own_slot(holds, self.tok.borrow().tracked_borrow(), t3);
+        }
         let own = Own {
             inbox: !self.inbox.is_empty(),
             woken: self.woken,
@@ -726,7 +1029,7 @@ impl<N, J> Slot<N, J> {
             owed: owed != 0,
             holds,
         };
-        self.board.judged((pc, verdict::Effect::Own), Mark::Counted(own), Tracked(po));
+        b.judged((pc, verdict::Effect::Own), Mark::Counted(own), Tracked(Some((t4, p))));
         Some(own)
     }
 
@@ -741,11 +1044,11 @@ impl<N, J> Slot<N, J> {
         if self.k != 0 {
             return None;
         }
-        let (v, x, Tracked(po)) = self.board.take_verdict();
+        let (v, x, Tracked(g)) = self.board.take_verdict();
         let (pc, own) = match x {
             Some((pc, verdict::Effect::Own, Mark::Counted(own))) => (pc, own),
             Some(_) => {
-                self.board.place(0, v, Tracked(po));
+                self.board.place(0, v, Tracked(g));
                 return None;
             },
             None => {
@@ -766,7 +1069,12 @@ impl<N, J> Slot<N, J> {
                 ..verdict::none()
             },
         );
-        self.board.judged(r, Mark::None, Tracked(po));
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked t2;
+        proof {
+            t2 = self.board.inst.borrow().own_facts(mail, notice, stop, t);
+        }
+        self.board.judged(r, Mark::None, Tracked(Some((t2, p))));
         Some(r.1)
     }
 
@@ -782,19 +1090,47 @@ impl<N, J> Slot<N, J> {
         if self.k != 0 || !self.board.virt() {
             return None;
         }
-        let (x, Tracked(po)) = self.board.take_effect(verdict::Effect::Advance);
+        let (x, Tracked(g)) = self.board.take_effect(verdict::Effect::Advance);
         let pc = match x {
             Some(pc) => pc,
             None => {
                 return None;
             },
         };
-        if self.board.running_load() != 0 {
-            self.board.judged((pc, verdict::Effect::Advance), Mark::None, Tracked(po));
+        let b: &Board = &self.board;
+        proof {
+            use_type_invariant(b);
+        }
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked st = self.tok.borrow_mut().tracked_take();
+        let tracked mut st2;
+        let tracked mut t2;
+        let running =
+            atomic_with_ghost!(
+            &b.running => load();
+            ghost rg => {
+                if rg.value() == 0 {
+                    let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().hold(&rg, st, t);
+                    st2 = s2;
+                    t2 = h2;
+                } else {
+                    st2 = st;
+                    t2 = t;
+                }
+            }
+        );
+        if running != 0 {
+            proof {
+                self.tok = Tracked(Some(st2));
+            }
+            b.judged((pc, verdict::Effect::Advance), Mark::None, Tracked(Some((t2, p))));
             return Some(false);
         }
         self.advancing = true;
-        self.board.judged((pc, verdict::Effect::Advance), Mark::Holding, Tracked(po));
+        proof {
+            self.tok = Tracked(Some(st2));
+        }
+        b.judged((pc, verdict::Effect::Advance), Mark::Holding, Tracked(Some((t2, p))));
         Some(true)
     }
 
@@ -809,11 +1145,11 @@ impl<N, J> Slot<N, J> {
         if self.k != 0 {
             return false;
         }
-        let (v, x, Tracked(po)) = self.board.take_verdict();
+        let (v, x, Tracked(g)) = self.board.take_verdict();
         let pc = match x {
             Some((pc, verdict::Effect::Advance, Mark::Holding)) => pc,
             Some(_) => {
-                self.board.place(0, v, Tracked(po));
+                self.board.place(0, v, Tracked(g));
                 return false;
             },
             None => {
@@ -821,7 +1157,15 @@ impl<N, J> Slot<N, J> {
             },
         };
         self.advancing = false;
-        self.board.judged((pc, verdict::Effect::Advance), Mark::None, Tracked(po));
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked t2;
+        proof {
+            let tracked st = self.tok.borrow_mut().tracked_take();
+            let tracked (Tracked(s2), Tracked(h2)) = self.board.inst.borrow().free(st, t);
+            self.tok = Tracked(Some(s2));
+            t2 = h2;
+        }
+        self.board.judged((pc, verdict::Effect::Advance), Mark::None, Tracked(Some((t2, p))));
         true
     }
 
@@ -837,27 +1181,56 @@ impl<N, J> Slot<N, J> {
         if self.k != 0 {
             return None;
         }
-        let (v, x, Tracked(po)) = self.board.take_verdict();
+        let (v, x, Tracked(g)) = self.board.take_verdict();
         match x {
             Some((_, verdict::Effect::Restart, Mark::None)) => {},
             Some((_, verdict::Effect::RootClosed, Mark::None)) => {},
             Some((_, verdict::Effect::Stop, Mark::None)) => {},
             Some((_, verdict::Effect::Deadlock, Mark::None)) => {},
             Some(_) => {
-                self.board.place(0, v, Tracked(po));
+                self.board.place(0, v, Tracked(g));
                 return None;
             },
             None => {
                 return None;
             },
         }
+        let b: &Board = &self.board;
+        proof {
+            use_type_invariant(b);
+        }
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked st = self.tok.borrow_mut().tracked_take();
+        let tracked mut st2;
+        let tracked mut t2;
         if self.sleeping {
             self.sleeping = false;
-            self.board.running_add();
+            atomic_with_ghost!(
+                &b.running => fetch_add_wrapping(1);
+                ghost rg => {
+                    b.inst.borrow().running_room(0, &rg, &st);
+                    let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().end_sleeping(&mut rg, st, t);
+                    st2 = s2;
+                    t2 = h2;
+                }
+            );
+        } else {
+            proof {
+                let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().end_awake(st, t);
+                st2 = s2;
+                t2 = h2;
+            }
         }
         self.woken = false;
-        let r = idle::step(self.board.idle_pc(0, idle::At::Slept), idle::none());
-        self.board.settle(0, r, Sub::None, Tracked(po));
+        proof {
+            self.tok = Tracked(Some(st2));
+        }
+        let pc = b.idle_pc(0, idle::At::Slept);
+        let r = idle::step(pc, idle::none());
+        proof {
+            crate::proto::ipair_step(pc, idle::unread());
+        }
+        b.settle(0, r, Sub::None, Tracked(Some((t2, p))));
         Some(r.1)
     }
 
@@ -891,19 +1264,50 @@ impl<N, J> Slot<N, J> {
         if self.k != 0 || k == 0 {
             return None;
         }
-        let (v, Tracked(po)) = self.board.pick(k);
+        let (v, Tracked(g)) = self.board.pick(k);
         match v {
             At::Out => {
                 return None;
             },
             At::Work => {},
             _ => {
-                self.board.place(k, v, Tracked(po));
+                self.board.place(k, v, Tracked(g));
                 return None;
             },
         }
-        let ring = self.rouse();
-        self.board.place(k, At::Leaving, Tracked(po));
+        let ring = self.ring();
+        let ghost gk = k as nat;
+        let b: &Board = &self.board;
+        proof {
+            use_type_invariant(b);
+        }
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked st = self.tok.borrow_mut().tracked_take();
+        let tracked mut st2;
+        let tracked mut t2;
+        if self.sleeping {
+            self.sleeping = false;
+            atomic_with_ghost!(
+                &b.running => fetch_add_wrapping(1);
+                ghost rg => {
+                    b.inst.borrow().running_room(0, &rg, &st);
+                    let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().bye_sleeping(gk, &mut rg, st, t);
+                    st2 = s2;
+                    t2 = h2;
+                }
+            );
+        } else {
+            proof {
+                let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().bye_awake(gk, st, t);
+                st2 = s2;
+                t2 = h2;
+            }
+        }
+        self.woken = true;
+        proof {
+            self.tok = Tracked(Some(st2));
+        }
+        b.place(k, At::Leaving, Tracked(Some((t2, p))));
         Some(ring)
     }
 
@@ -917,7 +1321,7 @@ impl<N, J> Slot<N, J> {
             final(self).wf(),
     {
         let k = self.k;
-        let (v, Tracked(po)) = self.board.pick(k);
+        let (v, Tracked(g)) = self.board.pick(k);
         let accepted = match v {
             At::Out => {
                 return false;
@@ -927,11 +1331,26 @@ impl<N, J> Slot<N, J> {
             _ => false,
         };
         if !accepted {
-            self.board.place(k, v, Tracked(po));
+            self.board.place(k, v, Tracked(g));
             return false;
         }
-        self.board.running_sub();
-        self.board.place(k, At::Left, Tracked(po));
+        let b: &Board = &self.board;
+        proof {
+            use_type_invariant(b);
+        }
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked mut t2;
+        atomic_with_ghost!(
+            &b.running => fetch_sub_wrapping(1);
+            ghost rg => {
+                if k == 0 {
+                    t2 = b.inst.borrow().leave_zero(&mut rg, self.tok.borrow().tracked_borrow(), t);
+                } else {
+                    t2 = b.inst.borrow().leave_peer(k as nat, &mut rg, self.tok.borrow().tracked_borrow(), t);
+                }
+            }
+        );
+        b.place(k, At::Left, Tracked(Some((t2, p))));
         true
     }
 
@@ -943,25 +1362,65 @@ impl<N, J> Slot<N, J> {
         ensures
             final(self).wf(),
     {
-        let (v, x, Tracked(po)) = self.board.take_idle(k, None, idle::Effect::Wake);
+        let (v, x, Tracked(g)) = self.board.take_idle(k, None, idle::Effect::Wake);
         let pc = match x {
             Some((pc, Sub::To(t))) => if t as usize == self.k {
                 pc
             } else {
-                self.board.place(k, v, Tracked(po));
+                self.board.place(k, v, Tracked(g));
                 return None;
             },
             Some(_) => {
-                self.board.place(k, v, Tracked(po));
+                self.board.place(k, v, Tracked(g));
                 return None;
             },
             None => {
                 return None;
             },
         };
-        let ring = self.rouse();
+        let ring = self.ring();
+        let ghost gk = k as nat;
+        let ghost to = self.k as nat;
+        let b: &Board = &self.board;
+        proof {
+            use_type_invariant(b);
+        }
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked st = self.tok.borrow_mut().tracked_take();
+        let tracked mut st2;
+        let tracked mut t2;
+        if self.sleeping {
+            self.sleeping = false;
+            atomic_with_ghost!(
+                &b.running => fetch_add_wrapping(1);
+                ghost rg => {
+                    b.inst.borrow().running_room(to, &rg, &st);
+                    let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().carry_wake_sleeping(gk, to, &mut rg, st, t);
+                    st2 = s2;
+                    t2 = h2;
+                }
+            );
+        } else {
+            proof {
+                let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().carry_wake_awake(
+                    gk,
+                    to,
+                    st,
+                    t,
+                );
+                st2 = s2;
+                t2 = h2;
+            }
+        }
+        self.woken = true;
+        proof {
+            self.tok = Tracked(Some(st2));
+        }
         let r = idle::step(pc, idle::none());
-        self.board.settle(k, r, Sub::None, Tracked(po));
+        proof {
+            crate::proto::ipair_step(pc, idle::unread());
+        }
+        b.settle(k, r, Sub::None, Tracked(Some((t2, p))));
         Some((ring, r.1))
     }
 }

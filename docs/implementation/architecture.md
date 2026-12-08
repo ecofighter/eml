@@ -52,7 +52,7 @@ eml/
     eml_tls/            # rustlsのクライアント接続を包むTLSの状態 (I/Oを持たない)。証明書はOSの検証器で確かめる。workspaceのcrateには依存しない
     eml_gui/            # ネイティブのGUIのtoolkitの共通の層と、画面を開かないstubのbackend。workspaceのcrateには依存しない
     eml_sched/          # 実行の方式によらない層 (タスクのセルの核、実行のインタフェース、時計、doorbell、Park、実行の設定と結果の型)。workspaceのcrateではeml_io、eml_heap、eml_stepsだけに依存し、Cranelift、eml_lir、eml_runtime、eml_nativeには依存しない
-    eml_steps/          # スケジューラの判断をVerusで証明した関数。vstdだけに依存する
+    eml_steps/          # スケジューラの判断をVerusで証明した関数。vstdとその状態機械のマクロ (`verus_state_machines_macros`) だけに依存する
     eml_cli/            # lib + バイナリ (バイナリ名 `eml`)
     eml_test_support/   # 開発専用。結合テストのパイプラインと診断の文字列、出力を捕まえるHost
   std/                  # 標準ライブラリ (Prelude.em、Fs.em、List.em など)。eml_hir がバイナリに埋め込む
@@ -88,7 +88,7 @@ eml_clink        Cの関数をつなぐ。Craneliftの橋渡しの関数と、C�
 eml_native       ネイティブのコード生成器の土台 (emlのコード、adapter、補助の関数、thunkのCraneliftのフラグを作る唯一の関数abi::isa、シグネチャ、thunk)。eml_extern、eml_cabi、eml_clink、eml_lir、eml_runtime、eml_heap (レイアウトの定数だけ) に依存する
 eml_runtime      ネイティブのコードが呼ぶエントリ (記述子の表、plainとshimの包み、利用者のCの関数の呼び出しの補助)、エントリのstub (eml_enter、eml_fatal)、実行の駆動 (Image、workerの構造体、run、census、上限の類)、組み込みの関数が実行時に何であるかを与える層。externの行の一覧 (行のmoduleごとにマクロ`rows!`で書く。スケジューラに触れない行はrows/sync.rs) と、組み込みが持つ値 (定数の箱と空の`MutArray`) を作る関数 (constants.rs) と、`concat`の2つの行の本体 (rows/concat.rs) と、利用者のCの関数の呼び出しの部品 (ハンドルの中身`CHandle`、`Panic`の理由`Raise`、`handle_new`。rows/handle.rs) と、`Std.Tls`の腕 (tls.rs) と、`Std.Gui`の腕とGUIの`Park` (gui.rs。スケジューラには`Gate`の操作を通して触れる) を持つ。eml_cabi、eml_extern、eml_heap、eml_sched、eml_stepsに依存し、feature `tls`の下ではeml_tlsに、feature `gui`の下ではeml_guiにも依存する。Cranelift、eml_lir、eml_core_ir、eml_nativeには依存しない
 eml_cabi         C の関数を呼ぶコードのポインタ (Bridge、Dtor、CCall、Linked)。eml_extern だけに依存する
-eml_steps        スケジューラの判断 (仕事の開いた一覧、ループの次の手順、空きの手順、判定、眠っているworkerの集合、上限の表) をVerusで証明した関数。vstdだけに依存する
+eml_steps        スケジューラの判断 (仕事の開いた一覧、ループの次の手順、空きの手順、判定、眠っているworkerの集合、上限の表) をVerusで証明した関数。vstdとその状態機械のマクロ (`verus_state_machines_macros`) だけに依存する
 eml_heap         ランタイムの核 (語、物体、確保器、RC、検査モード、Ctx、extern)。vstdだけに依存する
 eml_core_ir      型付き HIR → Core IR (基本ブロックの列)。最適化と evidence passing のパスと、LIR への変換
 eml_lir          LIR (box、RC、末尾呼び出しを明示する基本ブロックの列)。box/unbox の挿入、構造体を葉に開くパス、縮約、dup/decref/release の挿入、reuse のパス
@@ -479,7 +479,7 @@ HIR への変換では、名前解決に加えて、名前の重複と未定義�
 
 ## `eml_steps`の内部
 
-`eml_steps`は、スケジューラの判断をVerusで証明した関数として持ち、runのプロトコルの状態を持つ。9つのファイルと1つの型からなる。仕事の開いた一覧 (`open.rs`)、ループの次の手順 (`plan.rs`)、出すことの読みと起こしを含む空きの手順 (`idle.rs`)、worker 0の判定 (`verdict.rs`)、眠っているworkerの集合 (`sleepers.rs`)、上限の表 (`limit.rs`。[ネイティブの実行系](../spec/native.md)の「タスクの上限」の表)、カーネルの状態の3つの型 (lockの外にあるrunの数とworkerの位置の`Board` (`board.rs`)、workerごとの欄の`Slot` (`slot.rs`)、眠りの集合の`Set` (`set.rs`))、そしてループ、空きの手順、判定の3つの字母の和である`Label` (`Label::ALL`) である。`eml_sched`と`eml_runtime`がこれに依存する。
+`eml_steps`は、スケジューラの判断をVerusで証明した関数として持ち、runのプロトコルの状態を持つ。10のファイルと1つの型からなる。仕事の開いた一覧 (`open.rs`)、ループの次の手順 (`plan.rs`)、出すことの読みと起こしを含む空きの手順 (`idle.rs`)、worker 0の判定 (`verdict.rs`)、眠っているworkerの集合 (`sleepers.rs`)、上限の表 (`limit.rs`。[ネイティブの実行系](../spec/native.md)の「タスクの上限」の表)、カーネルの状態の3つの型 (lockの外にあるrunの数とworkerの位置の`Board` (`board.rs`)、workerごとの欄の`Slot` (`slot.rs`)、眠りの集合の`Set` (`set.rs`))、カーネルが行う手順の状態機械`proto` (`proto.rs`。VerusSyncの`tokenized_state_machine!`で書いた機械、その不変条件、遷移ごとの`#[inductive]`の証明)、そしてループ、空きの手順、判定の3つの字母の和である`Label` (`Label::ALL`) である。`eml_sched`と`eml_runtime`がこれに依存する。
 
 - すべての項目は`verus!`の中にある。crateは`unsafe`も信頼の項目も持たず、`src/trust.rs`が両方を固定する
 - step関数の結果は、どの引数でもそのspecに等しい (`limit::hit`と`hit_spec`、`plan::next`と`next_spec`、`idle::step`と`verdict::step`とそれぞれの`step_spec`)。`Open`と`Sleepers`の各操作の`ensures`は、前と後の列 (`Open`では通し番号の数え手も) をすべて述べる。そのため、後でこれらの仕様の上で証明すれば、それはコードの証明になる
@@ -487,6 +487,7 @@ HIR への変換では、名前解決に加えて、名前の重複と未定義�
 - カーネルの各呼び出しは、プロトコルの状態を決まった順で読み書きする。1つの遷移は、状態を運ぶ1つのアトミックな語への高々1回の操作、呼び手が持つ1つのlock (1つの欄か集合) の下の状態、呼び手の位置からなる。位置は`Board`の私的な`pick`で取り、`place`で返す。ほかのworkerの眠りを終える`Slot::wake`と`Slot::send`は、どのスレッドもいつでも呼んでよい
 - `board.rs`、`slot.rs`、`set.rs`の公開のexecの関数は、構築子が立て、どの公開の関数も保つ閉じたwell-formednessのほかに前提を持たない。呼び手は検証されていないからである。誤った位置、誤った欄の番号、まだ眠っていることなどの誤用は、実行時に答えとして返す。数の算術はwrappingの操作を使う
 - それらの公開のexecの関数が持つカーネルの状態の引数は、高々1つで、それは受け手である。ほかの状態には受け手の`Board`を通して届く。別々に持った2つの状態が1つのrunのものであることを示す実行時の同一性がないからである
+- カーネルの状態のトークンは機械`proto`のもので、`Board`の`running`と`owed`、workerごとの位置の語、各`Slot`がそれを持つ。workerの位置を動かす呼び出しと、`running`、`owed`、欄の眠った形の印、`woken`、受け箱の長さ、`advancing`に触れる呼び出しは、どれも機械の遷移を1つ行う。`waiting`、眠りの集合、`listed`、`holds`、開いた一覧、`joining`は、まだ機械の外にある。exec側の位置と機械の位置をつなぐのは`At::pos`だけである。機械の不変条件 (`running`と`owed`が数えるものに等しいこと、眠った形の印、時計の止め、`Count`と`Own`の読みの跡) は、どのworkerの数とどの呼び出しの並びでも保たれる。`src/trust.rs`は、機械の遷移がどれも`board.rs`、`slot.rs`、`set.rs`のどこかで呼ばれることも確かめる。確かめるのは呼び出しがあることだけである
 - カーネルは各workerの保留の手順 (`idle::step`か`verdict::step`が最後に答えた効果と、それが導く位置) を持つ。効果を行う各呼び出しは、それが保留の効果であることを確かめて行い、保留の手順に`step`を1回行い、答えを保留の手順として持ち、次の効果を返す。`eml_sched`はどちらの`step`も呼ばず、その`Pc`も`Seen`も名指さない
 - `idle::step`と`verdict::step`の各効果は、1回のアトミックな操作、1つのlockの区間か1回の待ちである。シェルは自分が読んだ事実を、それを読む呼び出しの引数として渡し、次の効果はカーネルが決める。例外は仮想の時計の判定の`Registry`で、区間の後でworker 0のdriverを作る ([スケジューラ](../spec/scheduler.md)の「判定」)。次の3つの決まりのうち、`Park`と`WakeZero`の中の順番はカーネル (`Slot::park`と`Slot::wake_zero`) が守り、残りの2つはカーネルを解釈する側が守る ([スケジューラ](../spec/scheduler.md)の「信頼の一覧」のST-1)
   - `Park`の中の順番。worker 0以外のworkerは、`running`を減らす前にrunの`owed`を上げ、減らしても0にならなかったときは同じ区間で下げ直す。`WakeZero`はworker 0の欄の区間でそれを下げる。`Own`は別のlockの下で`running`、次に`owed`を読むので、減らした後に上げると、`running`が0、`owed`が0で、worker 0がまだ起こされていない瞬間が残る。`owed`と`running`、および`Park`と`Own`でのそれぞれの2回のアクセスは`SeqCst`である

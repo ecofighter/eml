@@ -9,9 +9,10 @@ autotests = false
 [lib]
 doctest = false
 
-# vstdのほかには依存しない (docs/implementation/architecture.mdの「`eml_steps`の内部」)
+# vstdとその状態機械のマクロ (`verus_state_machines_macros`) だけに依存する (docs/implementation/architecture.mdの「`eml_steps`の内部」)
 [dependencies]
 vstd = "=0.0.0-2026-12-06-0432"
+verus_state_machines_macros = "=0.0.0-2026-12-06-0432"
 
 [package.metadata.verus]
 verify = true

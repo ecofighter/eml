@@ -17,6 +17,7 @@ pub mod idle;
 pub mod limit;
 pub mod open;
 pub mod plan;
+pub mod proto;
 pub mod set;
 pub mod sleepers;
 pub mod slot;

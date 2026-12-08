@@ -61,7 +61,7 @@ eml_clink        the C linker: the Cranelift bridges, `c_signature` and the C li
 eml_native       the native code generator: the JIT host (`NativeMachine`; `NativeSession` for the REPL, one machine and one heap kept across inputs) and the LIR-to-CLIF lowering
 eml_runtime      the runtime native code calls: the entries, the entry stubs `eml_enter` / `eml_fatal`, the run driver, and what the built-ins are at run time (the extern row list, load-time constants, the `concat` bodies, the user C call pieces, the `Std.Tls` and `Std.Gui` arms)
 eml_cabi         the C call boundary: Bridge, Dtor, CCall, Linked
-eml_steps        the scheduler's decisions as functions proved with Verus; depends only on vstd
+eml_steps        the scheduler's decisions as functions proved with Verus; depends on vstd and its state-machine macros (`verus_state_machines_macros`) alone
 eml_heap         runtime core under native code; depends only on vstd, verified with Verus
 eml_core_ir      typed HIR -> Core IR (translate -> optimize -> evidence), then `to_lir` and the LIR passes
 eml_lir          LIR (leaf crate on `eml_extern` only): types both IRs share, boxing -> flatten -> contract -> borrow -> Perceus -> reuse, verifier

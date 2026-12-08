@@ -736,6 +736,7 @@ dependencies = [
 name = "eml_steps"
 version = "0.1.0"
 dependencies = [
+ "verus_state_machines_macros",
  "vstd",
 ]
 
