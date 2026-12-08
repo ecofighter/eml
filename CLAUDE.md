@@ -37,7 +37,7 @@ cargo nextest run -p eml_cli --test integration -E 'test(ui::)'   # UI tests
 cargo insta review                   # accept snapshots
 cargo clippy --all-targets -- -D warnings && cargo fmt
 bash nix/crate-graph.sh [--check]    # the crate graph: --check compares the edges, the `[features]` sections and the re-exports with the script's tables (CI's step `crate graph`); without an argument it prints the tables to paste in after a change
-cargo run -p eml_cli -- check <file.em>    # or: run [--debug-heap] [--stats] [--load-only] [--workers N] [--gui native|stub] [--link KEY=VALUE]... <file.em> [args...] (`eml <file.em>` is the same); the flags are in docs/implementation/architecture.md の「CLI と lib API」
+cargo run -p eml_cli -- check <file.em>    # or: run [--debug-heap] [--stats] [--load-only] [--workers N] [--gui native|stub] [--link KEY=VALUE]... <file.em> [args...] (`eml <file.em>` is the same), repl [--debug-heap] [--link KEY=VALUE]... [file.em]; the flags are in docs/implementation/architecture.md の「CLI と lib API」
 cargo verus verify -p eml_heap       # Verus proofs of eml_heap
 cargo verus verify -p eml_steps      # Verus proofs of eml_steps (docs/implementation/testing.md の「`eml_steps`の検証」)
 nix build                            # build the eml binary (eml_cli); $out/share/doc/eml/ gets LICENSE.txt and THIRD-PARTY-LICENSES.md
@@ -52,13 +52,13 @@ Cloud sessions need the setup script of docs/implementation/testing.md の「ク
 A batch pipeline whose dependencies flow strictly top to bottom. Each crate's dependencies, features and contents are in docs/implementation/architecture.md の「crate の依存関係」 and its per-crate sections.
 
 ```
-eml_cli          check / run; the only pipeline driver (`Session`); stage features types < core < run, plus tls and gui (default) and gui-native
+eml_cli          check / run / repl; the only pipeline driver (`Session`), and the REPL front end (`Repl`) over `eml_native::NativeSession`; stage features types < core < run, plus tls and gui (default) and gui-native
 eml_sched        the runtime layer under native code (the task-cell core, run errors, clock choice, the main worker's `Park`, run config and results) and the scheduler native code runs on (docs/spec/scheduler.md)
 eml_io           IoDriver implementations (the real driver over epoll, kqueue and IOCP, and the deterministic test driver) and the real hosts
 eml_tls          rustls client connection, sans-IO; depends on no eml crate
 eml_gui          the native GUI toolkit layer, the headless stub backend and, under its feature native, the AppKit, Qt 6 and WinUI 3 backends; depends on no workspace crate
 eml_clink        the C linker: the Cranelift bridges, `c_signature` and the C library and symbol resolution; the only libloading user
-eml_native       the native code generator: the JIT host and the LIR-to-CLIF lowering
+eml_native       the native code generator: the JIT host (`NativeMachine`; `NativeSession` for the REPL, one machine and one heap kept across inputs) and the LIR-to-CLIF lowering
 eml_runtime      the runtime native code calls: the entries, the entry stubs `eml_enter` / `eml_fatal`, the run driver, and what the built-ins are at run time (the extern row list, load-time constants, the `concat` bodies, the user C call pieces, the `Std.Tls` and `Std.Gui` arms)
 eml_cabi         the C call boundary: Bridge, Dtor, CCall, Linked
 eml_steps        the scheduler's decisions as functions proved with Verus; depends only on vstd
@@ -93,6 +93,7 @@ The crate-to-spec reading map is in `docs/README.md` (「読む順」). Topics t
 |---|---|
 | Crate internals, CLI and lib API | docs/implementation/architecture.md の「CLI と lib API」 and the per-crate sections |
 | Module loading, the std modules, REPL sessions | docs/spec/modules.md の「標準ライブラリ」, docs/spec/modules.md の「REPL のセッション」 |
+| The REPL (`eml repl`, `Repl`, `NativeSession`) | docs/spec/repl.md, docs/spec/native.md の「セッション」, docs/spec/object-model.md の「セッションの根」, docs/spec/object-model.md の「回復」, docs/implementation/testing.md の「REPL のセッションのテスト」 |
 | Externs, the std signatures, runtime errors | docs/spec/stdlib.md の「extern の境界」, docs/spec/stdlib.md の「実行時エラー」 |
 | `IO` and `Panic` | docs/spec/effects.mdの「組み込みの`IO`」, docs/spec/effects.mdの「組み込みの`Panic`」, docs/spec/native.mdの「externの失敗」 |
 | Inference, inclusions, Kind export | docs/spec/types.md の「推論」, docs/spec/types.md の「呼び出しの包含を解く」, docs/spec/types.md の「Kind の書き出し」 |

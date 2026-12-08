@@ -2,7 +2,7 @@
 
 位置づけ: 手引き。
 
-この文書は、`.em`を書く人から見た今の言語の範囲 (実装したもの、まだないもの) と、既知の制限をまとめる。規則は`spec/`が定め、ここでは1行で挙げてリンクする。制限は、まだ作っていないことと遅いことを書き、直し方の見当があれば添える。いつ直すかは書かず、予定がある項目は[ロードマップ](../future/roadmap.md)を引く。`eml check`は検査だけを行い、`eml run`はネイティブのコードで実行する ([ネイティブの実行系](../spec/native.md))。REPLは今はない (下の「まだないもの」)。`tests/ui/run/scripts/`の5本のスクリプト (`wc`、`grep`、`logstat`、`csv2jsonl`、`deploy`) は、今の言語で書いた実用のプログラムの例である。
+この文書は、`.em`を書く人から見た今の言語の範囲 (実装したもの、まだないもの) と、既知の制限をまとめる。規則は`spec/`が定め、ここでは1行で挙げてリンクする。制限は、まだ作っていないことと遅いことを書き、直し方の見当があれば添える。いつ直すかは書かず、予定がある項目は[ロードマップ](../future/roadmap.md)を引く。`eml check`は検査だけを行い、`eml run`はネイティブのコードで実行し ([ネイティブの実行系](../spec/native.md))、`eml repl`はREPLを開く ([REPLの端末](../spec/repl.md))。`tests/ui/run/scripts/`の5本のスクリプト (`wc`、`grep`、`logstat`、`csv2jsonl`、`deploy`) は、今の言語で書いた実用のプログラムの例である。
 
 ## 今の言語の範囲
 
@@ -35,7 +35,7 @@
 - 連想配列と集合: キーの順の`Map k v` (`Std.Map`) と`Set a` (`Std.Set`) ([標準ライブラリ](../spec/stdlib.md)の「`Std.Map`」、[標準ライブラリ](../spec/stdlib.md)の「`Std.Set`」)
 - 2つの計算の組: `Std.Par`の`par`は2つの子を動かして両方を待ち、子の`Panic`を親で起こし直す。`eml run`の`--workers`でworkerのスレッドの数を選ぶ ([標準ライブラリ](../spec/stdlib.md)の「`Std.Par`」、[標準ライブラリ](../spec/stdlib.md)の「起動」、[スケジューラ](../spec/scheduler.md)の「runの手順」)
 - データ並列の関数: `Std.Par`は`for_range`、`reduce_range`とその`_grain`の形、`tabulate`、`tabulate_unboxed`、`map`、`mapi`、`reduce`、`try_map`、`for_mut`、`for_mut_unboxed`を持ち、どれも`par`の上にemlで書いている ([標準ライブラリ](../spec/stdlib.md)の「`Std.Par`」)
-- 非同期のタスク: rowに`Async`を持つ`main`がrunの根のタスクで、`start`と`spawn`が今のスコープにタスクを足し、`await`がタスクの値を受け取るか失敗を起こし直す ([標準ライブラリ](../spec/stdlib.md)の「`Std.Async`」、[タスク](../spec/tasks.md)の「`Async`のタスク」)
+- 非同期のタスク: rowに`Async`を持つ`main`と、REPLの入力がrunの根のタスクで、`start`と`spawn`が今のスコープにタスクを足し、`await`がタスクの値を受け取るか失敗を起こし直す ([標準ライブラリ](../spec/stdlib.md)の「`Std.Async`」、[タスク](../spec/tasks.md)の「`Async`のタスク」)
 - メインのworker: `eml run`では、プロセスのメインのスレッドがメインのworkerになり、`Async.start_on_main`と`Async.run_on_main`で始めた固定したタスクを動かす ([標準ライブラリ](../spec/stdlib.md)の「メインのworker」、[スケジューラ](../spec/scheduler.md)の「メインのworker」)
 - タスクごとの上限: `Async`のタスクの中で呼び出しの深さが上限を超えると、runは止まらず、そのタスクに種類`ResourceLimit`のIOの失敗が起きる ([標準ライブラリ](../spec/stdlib.md)の「タスクの上限」、[スケジューラ](../spec/scheduler.md)の「上限と割り込み」、[ネイティブの実行系](../spec/native.md)の「タスクの上限」、[オブジェクトモデル](../spec/object-model.md)の「バイト列の操作」)
 - タスクの間のchannelと共有の数: `Std.Chan`のchannel (`send`、`recv`、`try_send`、`try_recv`、`close`、`merge`) と、`Std.Atomic`の`Counter`がある。どちらもworkerをまたいで使える ([標準ライブラリ](../spec/stdlib.md)の「`Std.Chan`」、[標準ライブラリ](../spec/stdlib.md)の「`Std.Atomic`」、[タスク](../spec/tasks.md)の「channel」)
@@ -44,6 +44,7 @@
 - HTTP: `Std.Http`のHTTP/1.1のクライアントが、`Std.Net`と`Std.Tls`の上で`http`と`https`のURLに要求を出す ([標準ライブラリ](../spec/stdlib.md)の「`Std.Http`」)
 - GUI: `Std.Gui`のウィンドウとウィジェット。ネイティブのbackendはfeature `gui-native`で組み、既定のビルドは画面を開かないstubのbackendだけを持つ ([標準ライブラリ](../spec/stdlib.md)の「`Std.Gui`」、[ネイティブの実行系](../spec/native.md)の「GUIのPark」、[配布とGUIの前提](distribution.md))
 - ネイティブのコード: `eml run`は、プログラムをCraneliftのJITでネイティブのコードにして走らせる。`Std.Async`のタスク、`par`、`compute`、`blocking`のCの関数、GUIを含めてどのプログラムも、`--workers`で選んだどのworkerの数でも走らせる ([ネイティブの実行系](../spec/native.md)の「タスク」、[ネイティブの実行系](../spec/native.md)の「`par`」、[ネイティブの実行系](../spec/native.md)の「メインのworker」、[ネイティブの実行系](../spec/native.md)の「関数の値」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[ネイティブの実行系](../spec/native.md)の「エフェクト」)
+- REPLの`eml repl`: ネイティブのコードで動き、次を備える。入力をまたいで定義と`let`の束縛を残すセッション、定義し直し、実行時エラーと割り込みの後の回復、`:load` / `:reload` / `:type`、型に従う結果の表示器 (予算と深さと長さの上限、幅に合わせた整形) ([REPLの端末](../spec/repl.md)、[ネイティブの実行系](../spec/native.md)の「セッション」)
 - ネイティブのコードが動くスケジューラ: `eml_sched`にあり、エンジンなしでもテストする。ネイティブのコードはこのスケジューラの上で動く ([スケジューラ](../spec/scheduler.md))
 - シグナル: `Std.Signal`の`wait`で、タスクがCtrl-CとSIGTERMを待てる。待つタスクがなければ、`eml run`はCtrl-Cで終了コード130、SIGTERMで143で終わる ([標準ライブラリ](../spec/stdlib.md)の「`Std.Signal`」)
 - ブロックの中の`var`と代入`x <- e`、添字の読み`x[i]`と書き込み`x[i] <- e`、Preludeの`for`と`while` ([式](../spec/expressions.md)の「`var`」、[標準ライブラリ](../spec/stdlib.md)の「`for` と `while`」)
@@ -60,7 +61,7 @@
 - Unicode の表が要る文字の操作 (ASCII でない大文字と小文字の変換、文字の分類)、置換付きの UTF-8 のデコード、`Lin` の要素の配列の API ([ロードマップ](../future/roadmap.md) の「言語機能と構文」)
 - コマンドの組み合わせ: `Proc` で標準エラーを別の文字列に取ること、環境変数の削除 ([ロードマップ](../future/roadmap.md) の「言語機能と構文」)
 - 可変参照 `Ref`、再エクスポート (`pub import`)、修飾した演算子の構文、`data` のフィールドの矢印の線形性の多相、`: Unr` の宣言、row の型引数の省略、`Lin` の型を受けるクラス、or パターン、ガード、as パターン、関数をまたぐ reuse、LSP、フォーマッタ ([ロードマップ](../future/roadmap.md) の「その後の項目」)
-- REPL (`eml repl`。[REPLの端末](../spec/repl.md))、AOTのコンパイル ([ロードマップ](../future/roadmap.md)の「段の列」)
+- AOTのコンパイル ([ロードマップ](../future/roadmap.md)の「段の列」)
 - GUIのウィジェットの追加、ダイアログ、メニュー、gridの明示の置き方、宣言的な層 ([ロードマップ](../future/roadmap.md)の「GUI」)
 
 ## 既知の制限
@@ -145,8 +146,8 @@
 ### `par`
 
 - forkは`par`の右の子を自分のworkerの開いた一覧に載せ、空いたworkerがそれを取る。置く粒度の下限はない。取られた子を待つjoinは自分のworkerを止めて待ち、その間ほかの仕事を動かさない ([スケジューラ](../spec/scheduler.md)の「`par`のforkとjoin」、[ネイティブの実行系](../spec/native.md)の「`par`」、[スケジューラ](../spec/scheduler.md)の「仕事の一覧」、[ロードマップ](../future/roadmap.md)の「マルチコア対応」)
-- ライブラリの既定のrunはworker 1つで動くので、そこでは`par`で計算は速くならない ([スケジューラ](../spec/scheduler.md)の「runの手順」)
-- `Async`のrowを持つ`main`で捕まえられなかった失敗は、ソースの位置を持たず、エントリの名前`main`を付けた実行時エラーになる。根のタスクの結果を取る所で起こし直すためである ([標準ライブラリ](../spec/stdlib.md)の「`Std.Async`」)
+- REPLのrunと、ライブラリの既定のrunはworker 1つで動くので、そこでは`par`で計算は速くならない ([スケジューラ](../spec/scheduler.md)の「runの手順」)
+- `Async`のrowを持つ`main` (REPLでは入力) で捕まえられなかった失敗は、ソースの位置を持たず、エントリの名前 (`main`、`input$N`) を付けた実行時エラーになる。根のタスクの結果を取る所で起こし直すためである ([標準ライブラリ](../spec/stdlib.md)の「`Std.Async`」)
 - 捕まえられなかった子の`Panic`はstdの`par`が起こし直すので、その実行時エラーは`<std>/Par.em`の`panic`の位置を持つ ([スケジューラ](../spec/scheduler.md) の「子の誤り」)
 - `par`と`compute`の子は全域で、利用者のエフェクトの操作は子の外へ出ない。子の`Panic`でない実行時エラーはrunを終わらせ、2つの子が失敗したときに報告するのは先に書かれた誤りである ([スケジューラ](../spec/scheduler.md) の「子の誤り」)
 
@@ -160,7 +161,7 @@
 - feature `gui-native`で組んだWindowsの`eml`は、WinUIのbackendがuser32.dllを`raw-dylib`でつなぐ ([配布とGUIの前提](distribution.md))。user32.dllを読み込んだプロセスには、Windows 10まではOSがログオフとシャットダウンの事象を送らないので、そのビルドで`Terminate`を起こすのはコンソールを閉じることだけである。既定のビルドがuser32.dllを読み込むかは確かめていない。本物の閉じる事象を送るテストはなく、handlerの判断の関数と返らないことを単体テストで確かめる ([スケジューラ](../spec/scheduler.md)の「上限と割り込み」)
 - 本物の driver の epoll と kqueue の backend は、ソケットを1回だけ edge で登録して以後変えない。1回の待ちは、知らせのあった操作とスレッドの答えが当たった操作にだけ触れるので、その手間は保留の操作の数によらない ([I/O](../spec/io.md) の「時計と driver」、[計測の基準](benchmarks.md) の「driver の syscall の目標」)
 - 本物のdriverはブロックする仕事のプールを持ち、driverごとに32本までのスレッドで、`Std.Stream`のファイルの読み書きと、`Op::Job` (`blocking`のCの関数の呼び出しと、`Std.Tls`の接続の設定とhandshakeの押し込み) を動かす。同時に走る`Op::Job`は24までで、すべてのスレッドが仕事中なら、仕事はdriverの中の列で待つ ([I/O](../spec/io.md) の「時計と driver」)
-- 時間は`sleep_ms`、`timeout`、`race`、`drain_within`で扱う。`eml run`はいつも本物の時計で動く。テストとライブラリの既定は仮想の時計で、すべてのタスクが待つときだけ進む ([標準ライブラリ](../spec/stdlib.md)の「時間」、[I/O](../spec/io.md)の「時計とdriver」)
+- 時間は`sleep_ms`、`timeout`、`race`、`drain_within`で扱う。`eml run`と`eml repl`はいつも本物の時計で動く。テストとライブラリの既定は仮想の時計で、すべてのタスクが待つときだけ進む ([標準ライブラリ](../spec/stdlib.md)の「時間」、[I/O](../spec/io.md)の「時計とdriver」)
 - 取り消しは協調的で、取り消しの地点 (`await`、`yield_now`、`sleep_ms`、`drain_within`、`check_cancelled` と、`Std.Chan` の `send`、`recv` と、`Std.Net` と `Std.Stream` と `Std.Exec` の待つ関数と、`blocking` の C の関数の呼び出しと、仕事が終わってから届く `compute`) でだけ届く。読み書きの extern と `par` の子は取り消しの地点でない ([標準ライブラリ](../spec/stdlib.md) の「取り消し」)
 - `compute` の仕事は取り消せない。取り消しは仕事が終わってから届くので、`timeout` で囲んだ `compute` は期限が過ぎても仕事が終わるまで戻らず、仕事の後で `None` を返す。`race` で負けた腕の仕事も最後まで動く ([標準ライブラリ](../spec/stdlib.md) の「`compute`」)
 - `compute` の仕事の中の、`Panic` でない実行時エラーは、呼んだタスクの `try_all` も捕まえず、その場で run を止める。捕まえない `Panic` は、呼んだタスクの `Panicked` になる ([標準ライブラリ](../spec/stdlib.md) の「`compute`」)
@@ -187,6 +188,7 @@
 
 ### GUI
 
+- `eml repl`ではGUIを開けず、`Gui.run`は`NotAvailable`で失敗する ([標準ライブラリ](../spec/stdlib.md)の「`Std.Gui`」)
 - AppKitのbackendの画面は、まだ手で確かめていない。CIはネイティブのbackendを組んでつなぐが、テストはどれもstubで流す ([テスト戦略](testing.md)の「GUIの手での確認」)
 - Qtのbackendを動かしたのは、WSL2のWSLg (X11とWayland) の上だけである。devShellで組んだ`eml`で、「GUIの手での確認」の1から5が通った。8は、WSLgのHiDPIの拡大を切った4Kの画面で、`QT_SCALE_FACTOR=2`を置いて確かめた。6は試していない。`nix build`のラッパーと、X11かWaylandのふつうのデスクトップでは確かめていない ([テスト戦略](testing.md)の「GUIの手での確認」)
 - WinUIのbackendを動かしたのは、Windows App SDK 2.7.0.0のruntimeを入れたWindows 11だけである。そこでは、bootstrapがruntimeを見つけ、表示の拡大率100%と150%で「GUIの手での確認」の1から8が通った ([テスト戦略](testing.md)の「GUIの手での確認」)。9は、runtimeのないWindowsが要るので確かめていない。モニターは1つだけで、拡大率の違うモニターへウィンドウを動かすことは試していない。そのとき最小の大きさは前のモニターの物理的なpxのまま残る ([ロードマップ](../future/roadmap.md)の「その後の項目」)。CIのrunnerにはruntimeがないので、CIでは確かめない ([配布とGUIの前提](distribution.md)の「Windows App SDKのruntime」)
