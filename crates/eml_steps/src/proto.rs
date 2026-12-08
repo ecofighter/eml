@@ -1,5 +1,6 @@
 //! カーネルが行う手順の状態機械`proto`とその不変条件 (docs/implementation/architecture.mdの「`eml_steps`の内部」)。
-//! カーネルの状態のトークンはこの機械のもので、カーネルの関数が状態に触れるたびに機械の遷移を1つ行う。
+//! カーネルの状態のトークンはこの機械のもので、カーネルの関数は、状態を変えるたびとworkerの位置を動かすたびに機械の
+//! 遷移を行い、状態を読むときはそのトークンを持つ。
 
 use verus_state_machines_macros::tokenized_state_machine;
 #[allow(unused_imports)]
@@ -43,10 +44,12 @@ pub ghost enum ISub {
     Mid2,
 }
 
-/// 判定の効果が覚えるもの。`OwnA`、`OwnB`、`OwnC`は`Own`の1つ目の呼び出しの中だけにあり、`Owned`はその呼び出しが
-/// 読んだものである。`Holding`は`hold`から`free`までである。
+/// 判定の効果が覚えるもの。`Lists`は`Lists`の呼び出しの中だけにあり、欄`0..next`の`listed`を読み終え、そのどれかが
+/// 0でなかったか (`any`) を覚える。`OwnA`、`OwnB`、`OwnC`は`Own`の1つ目の呼び出しの中だけにあり、`Owned`はその
+/// 呼び出しが読んだものである。`Holding`は`hold`から`free`までである。
 pub ghost enum VSub {
     None,
+    Lists { next: nat, any: bool },
     OwnA { zero: bool },
     OwnB { zero: bool, owed0: bool },
     OwnC { zero: bool, owed0: bool, holds: bool },
@@ -218,12 +221,27 @@ pub open spec fn holding(h: Pos) -> bool {
     h is Verdict && h->Verdict_sub is Holding
 }
 
-/// worker 0が`Count`で0を読んだ後、`Own`の1つ目の呼び出しの前。
+/// worker 0が`Count`で0を読んだ後、`Own`の1つ目の呼び出しの前。`Lists`の呼び出しの中も含む。
 pub open spec fn counted(h: Pos) -> bool {
     &&& h is Verdict
-    &&& h->Verdict_sub is None
+    &&& h->Verdict_sub is None || (h->Verdict_sub is Lists && h->Verdict_e
+        == verdict::Effect::Lists)
     &&& h->Verdict_e == verdict::Effect::Lists || (h->Verdict_e == verdict::Effect::Registry
         && h->Verdict_pc.at is Registered) || h->Verdict_e == verdict::Effect::Own
+}
+
+/// `Lists`の呼び出しが次に読む欄。まだ何も読んでいなければ0である。
+pub open spec fn lists_next(sub: VSub) -> nat {
+    if sub is Lists {
+        sub->Lists_next
+    } else {
+        0
+    }
+}
+
+/// `Lists`の呼び出しが、読んだ欄のどれかの`listed`を0でないと読んだ。
+pub open spec fn lists_any(sub: VSub) -> bool {
+    sub is Lists && sub->Lists_any
 }
 
 /// worker 0が`Count`で0を読んだ後、`Own`がまだ自分の欄を読んでいない。
@@ -310,6 +328,7 @@ pub open spec fn typed(k: nat, h: Pos, virt: bool) -> bool {
             &&& vpair(pc.at, e)
             &&& (sub is OwnA || sub is OwnB || sub is OwnC || sub is Owned) ==> e
                 == verdict::Effect::Own
+            &&& sub is Lists ==> e == verdict::Effect::Lists
             &&& sub is Holding ==> e == verdict::Effect::Advance
         },
         Pos::Leaving => k != 0,
@@ -1254,13 +1273,32 @@ tokenized_state_machine!{ proto {
         }
     }
 
+    /// `Lists`の1回の読み: 欄`j`の`listed`を読む。欄は0から順に読み、0でないものを読んだら読むのをやめる。
     transition!{
-        lists(any: bool) {
+        lists_visit(j: nat) {
+            have listed >= [j => let l];
             remove hands -= [0 => let h];
-            require h is Verdict && h->Verdict_e == verdict::Effect::Lists && h->Verdict_sub is None;
+            require h is Verdict && h->Verdict_e == verdict::Effect::Lists;
+            require h->Verdict_sub is None || h->Verdict_sub is Lists;
+            require lists_next(h->Verdict_sub) == j && !lists_any(h->Verdict_sub);
+            add hands += [0 => Pos::Verdict {
+                pc: h->Verdict_pc,
+                e: h->Verdict_e,
+                sub: VSub::Lists { next: j + 1, any: l > 0 },
+            }];
+        }
+    }
+
+    /// `Lists`の終わり: 0でない`listed`を読んだか、すべての欄を読んだ。
+    transition!{
+        lists_end() {
+            remove hands -= [0 => let h];
+            require h is Verdict && h->Verdict_e == verdict::Effect::Lists;
+            require h->Verdict_sub is None || h->Verdict_sub is Lists;
+            require lists_any(h->Verdict_sub) || lists_next(h->Verdict_sub) == pre.n;
             add hands += [0 => judged(verdict::step_spec(
                 h->Verdict_pc,
-                verdict::Seen { listed: any, ..verdict::unread() },
+                verdict::Seen { listed: lists_any(h->Verdict_sub), ..verdict::unread() },
             ))];
         }
     }
@@ -1371,6 +1409,7 @@ tokenized_state_machine!{ proto {
 
     transition!{
         own_facts(mail: bool, notice: bool, stop: bool) {
+            have slots >= [0 => let s];
             remove hands -= [0 => let h];
             require h is Verdict && h->Verdict_sub is Owned;
             let o = h->Verdict_sub;
@@ -1857,13 +1896,25 @@ tokenized_state_machine!{ proto {
         }
     }
 
-    #[inductive(lists)]
-    fn lists_inductive(pre: Self, post: Self, any: bool) {
+    #[inductive(lists_visit)]
+    fn lists_visit_inductive(pre: Self, post: Self, j: nat) {
         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n);
         owe_sum_at(pre.hands, post.hands, 0, pre.n);
         waits_at(pre.hands, post.hands, 0, pre.n);
         owing_kept(pre.hands, post.hands, 0, pre.n);
-        vpair_step(pre.hands[0]->Verdict_pc, verdict::Seen { listed: any, ..verdict::unread() });
+    }
+
+    #[inductive(lists_end)]
+    fn lists_end_inductive(pre: Self, post: Self) {
+        run_sum_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n);
+        owe_sum_at(pre.hands, post.hands, 0, pre.n);
+        waits_at(pre.hands, post.hands, 0, pre.n);
+        owing_kept(pre.hands, post.hands, 0, pre.n);
+        let sub = pre.hands[0]->Verdict_sub;
+        vpair_step(
+            pre.hands[0]->Verdict_pc,
+            verdict::Seen { listed: lists_any(sub), ..verdict::unread() },
+        );
     }
 
     #[inductive(registry)]

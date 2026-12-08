@@ -1205,7 +1205,8 @@ impl<N, J> Slot<N, J> {
         let tracked (t, p) = g.tracked_unwrap();
         let tracked t2;
         proof {
-            t2 = self.board.inst.borrow().own_facts(mail, notice, stop, t);
+            let tracked s0 = self.tok.borrow().tracked_borrow();
+            t2 = self.board.inst.borrow().own_facts(mail, notice, stop, s0, t);
         }
         self.board.judged(r, Mark::None, Tracked(Some((t2, p))));
         Some(r.1)

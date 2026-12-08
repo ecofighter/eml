@@ -795,7 +795,7 @@ fn cells_is_entered_only_through_rank() {
 }
 
 /// 一覧の`listed`をlockなしで読むのは判定の`Lists`の効果だけで、それは`running`を読んだ後である。ほかの読み書きは欄の
-/// lockの下で行う (docs/spec/scheduler.mdの「信頼の一覧」のST-2)。`listed`はカーネルの状態にあり、シェルはそれを名指さず、
+/// lockの下で行う (docs/spec/scheduler.mdの「判定」)。`listed`はカーネルの状態にあり、シェルはそれを名指さず、
 /// lockなしの読み (カーネルの`lists`) を呼ぶのは`Run::any_listed`だけである。
 #[test]
 fn listed_is_read_only_by_the_verdict_and_under_its_lock() {

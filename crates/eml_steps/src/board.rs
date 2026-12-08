@@ -719,32 +719,8 @@ impl Board {
         Some(r.1)
     }
 
-    /// どれかの欄の一覧に仕事があるか。各欄の長さをlockなしで読む。
-    fn listed_any(&self) -> bool {
-        proof {
-            use_type_invariant(self);
-        }
-        let mut i: usize = 0;
-        while i < self.seats.len()
-            invariant
-                i <= self.seats@.len(),
-                forall|j: int| 0 <= j < self.seats@.len() ==> (#[trigger] self.seats@[j]).wf(),
-            decreases self.seats@.len() - i,
-        {
-            let listed =
-                atomic_with_ghost!(
-                &self.seats[i].listed => load();
-                ghost g => {}
-            );
-            if listed != 0 {
-                return true;
-            }
-            i += 1;
-        }
-        false
-    }
-
-    /// 判定の`Lists`: どれかの欄の一覧に仕事があるかを読む。答えは次の効果で、`None`は誤用である。
+    /// 判定の`Lists`: どれかの欄の一覧に仕事があるかを読む。各欄の長さを欄0から順にlockなしで読み、0でないものを読んだら
+    /// 読むのをやめる。1回の読みが機械の遷移を1つ行う。答えは次の効果で、`None`は誤用である。
     pub fn lists(&self) -> Option<verdict::Effect> {
         let (x, Tracked(g)) = self.take_effect(verdict::Effect::Lists);
         let pc = match x {
@@ -753,12 +729,57 @@ impl Board {
                 return None;
             },
         };
-        let listed = self.listed_any();
-        let r = verdict::step(pc, verdict::Seen { listed, ..verdict::none() });
-        let tracked (t, p) = g.tracked_unwrap();
+        proof {
+            use_type_invariant(self);
+        }
+        let tracked (t0, p) = g.tracked_unwrap();
+        let tracked mut t = t0;
+        assert(t.value() == (Pos::Verdict { pc, e: verdict::Effect::Lists, sub: VSub::None }));
+        let mut i: usize = 0;
+        let mut any = false;
+        while i < self.seats.len() && !any
+            invariant
+                i <= self.seats@.len(),
+                self.seats@.len() == self.n,
+                self.inst@.n() == self.n as nat,
+                forall|j: int| 0 <= j < self.seats@.len() ==> (#[trigger] self.seats@[j]).wf(),
+                forall|j: int|
+                    0 <= j < self.seats@.len() ==> (#[trigger] self.seats@[j]).id@
+                        == self.inst@.id(),
+                forall|j: int|
+                    0 <= j < self.seats@.len() ==> (#[trigger] self.seats@[j]).k@ == j as nat,
+                t.instance_id() == self.inst@.id(),
+                t.key() == 0,
+                any ==> i > 0,
+                i == 0 ==> t.value() == (Pos::Verdict {
+                    pc,
+                    e: verdict::Effect::Lists,
+                    sub: VSub::None,
+                }),
+                i > 0 ==> t.value() == (Pos::Verdict {
+                    pc,
+                    e: verdict::Effect::Lists,
+                    sub: VSub::Lists { next: i as nat, any },
+                }),
+            decreases self.seats@.len() - i,
+        {
+            let ghost gi = i as nat;
+            assert(self.seats@[i as int].id@ == self.inst@.id());
+            assert(self.seats@[i as int].k@ == gi);
+            let listed =
+                atomic_with_ghost!(
+                &self.seats[i].listed => load();
+                ghost l => {
+                    t = self.inst.borrow().lists_visit(gi, &l, t);
+                }
+            );
+            any = listed != 0;
+            i += 1;
+        }
+        let r = verdict::step(pc, verdict::Seen { listed: any, ..verdict::none() });
         let tracked t2;
         proof {
-            t2 = self.inst.borrow().lists(listed, t);
+            t2 = self.inst.borrow().lists_end(t);
         }
         self.judged(r, Mark::None, Tracked(Some((t2, p))));
         Some(r.1)

@@ -21,6 +21,7 @@ use eml_heap::{
 use eml_sched::cells::{self, CellRef, IoWork, JobSource, WOKE, Woken};
 use eml_sched::config::{RunConfig, Seat};
 use eml_sched::core::WorkerCore;
+use eml_sched::doorbell::Doorbell;
 use eml_sched::driver::Clock;
 use eml_sched::error::{KEPT_PENDING, RunFault};
 use eml_sched::exec::{Env, Exec, Halt, Place, Workers};
@@ -445,6 +446,47 @@ mod separate {
             (stopped(1, internal(NEVER_RAN)), None)
         );
     }
+}
+
+/// ループを出るworker 0は、眠ったほかのworkerを起こす (`Run::leave`の`wake_all`、docs/spec/scheduler.mdの「眠りと起こし」)。
+/// 呼び鈴のある監視のスレッドは鳴らされるまで起きず、ENDを立てても呼び鈴は鳴らないので、この起こしのほかにworker 1を
+/// 起こすものはない。worker 0の`main`は、worker 1が`Sleep`を知らせるのを待ってから止まる。起こしがなければworker 1は
+/// 眠り続け、見張りがプロセスを落とす。
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "Miri does not support the doorbell's `fcntl` and `poll`"
+)]
+fn a_leaving_worker_wakes_a_sleeping_peer() {
+    let asleep = Latch::default();
+    let hook = Hook::new(|k, point| {
+        if (k, point) == (1, Point::Kernel(Label::Idle(Idle::Sleep))) {
+            asleep.open();
+        }
+    });
+    let enter = |_: &mut WorkerCore<Hook>, _: &mut Ctx<Checked>, item| -> Result<(), Halt> {
+        match item {
+            Item::Root(Root::Main) => {
+                asleep.wait();
+                Err(Halt::Stopped)
+            }
+            _ => unreachable!("worker 0 stops in main and nothing else runs"),
+        }
+    };
+    let config = RunConfig::default()
+        .with_control(control(2))
+        .with_doorbell(Doorbell::new().unwrap());
+    let (done, watched) = mpsc::channel::<()>();
+    let watchdog = thread::spawn(move || {
+        if let Err(RecvTimeoutError::Timeout) = watched.recv_timeout(WATCH) {
+            eprintln!("the sleeping peer was not woken within {WATCH:?}");
+            std::process::abort();
+        }
+    });
+    let outcome = run_config(&many(2, hook, &enter), &config, None);
+    drop(done);
+    watchdog.join().unwrap();
+    assert_eq!(outcome.stop, stopped(0, Cause::Halt));
 }
 
 /// どの道でも、ENDは、ほかの各workerのcallbackが戻るときには立っていて、呼ぶスレッドのcallbackが戻るときには下りてい

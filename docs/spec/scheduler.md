@@ -108,7 +108,7 @@ workerは項を動かすか完了を集めると、mailを見る借りを負う�
 5. `idle::step`、`verdict::step`、`plan::next`の各効果の前に、lockを持たずに`Policy::at(Point::Kernel(label))`を呼ぶ。効果でないカーネルの呼び出し (`rise`、`take_own`、`take_detached`、`raise_holds`、`lower_holds`、`Slot::wake`、`Slot::send`、`Slot::sleeps`、`bye`、`leave`、`scan_end`、`hold`、`free`、`woke`、`after_wait`) は知らせない。後の5つは、知らせた効果の一部である。時計の門は効果`Gate`なので、この規則に例外はない
 6. 「信頼の一覧」のST-1とST-2を守る
 
-各workerは、順位2のlockの下に欄を1つ持つ。lockの中身はカーネルの`Slot`で、知らせの受け箱、workerが眠った形にあるか (`sleeping`)、誰かが起こしたか (`woken`)、`wait_join`で待つか (`joining`)、worker 0が仮想の時計を進めているか (`advancing`)、開いた一覧を持つ。欄はほかに条件変数を持つ。`advancing`を使うのはworker 0の欄だけである (「時計」)。開いた一覧の仕事の数 (`listed`) とworkerの位置はカーネルの`Board`にあり、`listed`を書くのはその欄の区間の中だけである。`Board`はrunの4つの数もアトミックな語として持ち、どれも`SeqCst`で読み書きする (「信頼の一覧」のST-2)。眠った形にないworkerの数で欄の数 (Nで、分かれた席のrunではN+1) から始まる`running`、`sleepers`、`searching`、`running`を0にしてまだworker 0を起こしていない`Park`の数`owed`である。`sleepers`と`searching`は1つのアトミックな語を分け合い、出すことはその`Push`の呼び出しの中で2つを1回の読みで読む。カーネルのモデルは2つを1つの遷移で読むからである。
+各workerは、順位2のlockの下に欄を1つ持つ。lockの中身はカーネルの`Slot`で、知らせの受け箱、workerが眠った形にあるか (`sleeping`)、誰かが起こしたか (`woken`)、`wait_join`で待つか (`joining`)、worker 0が仮想の時計を進めているか (`advancing`)、開いた一覧を持つ。欄はほかに条件変数を持つ。`advancing`を使うのはworker 0の欄だけである (「時計」)。開いた一覧の仕事の数 (`listed`) とworkerの位置はカーネルの`Board`にあり、`listed`を書くのはその欄の区間の中だけである。`Board`はrunの4つの数もアトミックな語として持ち、どれも`SeqCst`で読み書きする (「証明すること」)。眠った形にないworkerの数で欄の数 (Nで、分かれた席のrunではN+1) から始まる`running`、`sleepers`、`searching`、`running`を0にしてまだworker 0を起こしていない`Park`の数`owed`である。`sleepers`と`searching`は1つのアトミックな語を分け合い、出すことはその`Push`の呼び出しの中で2つを1回の読みで読む。カーネルのモデルは2つを1つの遷移で読むからである。
 
 知らせ (`Notice`) は、タスクの持ち主のworkerに届く。`Place`は、`cells::Registry::start`がこのworkerを持ち主にしたタスクで、その閉包はタスクの論理的なIDへ共有にした`Marked`である (SM-6)。`Wake`は持ち主のタスクの起こし、`Cancel`は持ち主のタスクの取り消しで、受けたworkerがタスクを待ちから外す。`cells`は登録表を持ったまま`Mailer`を通してこれらを送るので、相手の欄のlockは登録表の下の順位2のlockである。持ち主は受け箱を取るとき (`Inbox`か集め) にこれらを処理する。`Joined`は取られた右の子の値を親のworkerに運び、それを取るのは`wait_join`だけである (「`par`のforkとjoin」)。runにないworkerへの知らせは内部の誤りである。`Submit`と`CancelIo`は操作のhostに届き、hostは操作を自分のdriverに出すか、driverに取り消しを求める。`Completion`は記録の持ち主に届き、持ち主はhostがそこに置いた結果を適用する (「I/Oの受け持ち」)。
 
@@ -178,7 +178,7 @@ joinはまず、自分の欄の1つの区間で、`fork::take_own(serial)`によ
 準備のできた項がないとき、worker 0の眠りは判定である。判定は`eml_steps::verdict::step`の手順で、その位置はカーネルが持ち、それが動く間、phaseは`Idle`である。判定は`verdict::first`が与える効果から入る。シェルは効果を行う前に、それを`Point::Kernel(Label::Verdict(effect))`として方針に知らせる。判定の各効果は次の効果を答えるカーネルの呼び出しで、1回のアトミックな読みか1つの区間である。シェルが読む事実 (登録表、driverの答え、mail、`NOTICE`、止まり) は、それを読む呼び出しの引数である。例外は仮想の時計の`Registry`である。期限を読んだとき、worker 0は区間の後でdriverを作り、そのwakerとbinを置くので、登録表をもう1回取る (「時計」)。事実はそれでも1つの区間で読み、driverは`Own`より前に置くので、判定の決めることは変わらない。もう1つの例外は期限のある`Advance`で、2つのdriverの待ちの間にworker 0の欄の区間を1回取る (下)。runの時計 (仮想か本物か) はrunの間変わらず、カーネルはそれを`Board`に持つ。効果は次の事実を読む。
 
 - `Count`: worker 0のほかのworkerが`running`に数えられているか
-- `Lists`: どれかの欄の開いた一覧に仕事があるか。`listed`をlockなしで読むのはここだけで、`Count`の後である (ST-2)
+- `Lists`: どれかの欄の開いた一覧に仕事があるか。各欄の`listed`を欄0から順にlockなしで読み、0でないものを読んだらやめる。読みごとに機械の遷移を1つ行い、終わりにもう1つ行う (「証明すること」)。`listed`をlockなしで読むのはここだけで、`Count`の後である
 - `Registry`: 1つの登録表の区間で、根のスコープが閉じたか、どれかの区画に期限 (予定のシグナルも含む) があるか、進行中の操作があるか、中継するシグナルを待つタスクがあるかを読む
 - `Own`: worker 0の欄の1つの区間で、カーネルを2回呼ぶ。1回目 (`Slot::own_counts`) は`running`、次に`owed`、次に`holds`を読み、欄の受け箱と`woken`を記す。シェルは次にmailに項があるか、`NOTICE`、止まり (止めるビットか、このworkerが記録した止まり) を読み、2回目 (`Slot::own_facts`) に渡し、それが決める
 
@@ -307,7 +307,7 @@ runは、runのどのスレッドも始まる前に呼ぶスレッドで、`RunC
 
 ゲートは、旗と高々1つの待ち手を持つ登録表のセルである。`WorkerCore::open_gate`はゲートを開いてその番号を返し、`WorkerCore::release_gate`はそれを放す。もう放したゲートはそのままにし、タスクが待つゲートを放すのは、runを止める内部の誤りである。`Pending::poke(gate)`は、ゲートで待つタスクを`Woke`で起こし、待つタスクがなければ旗を立てる。放したゲートはそのままにする。起こしたタスクがメインのworkerのものなら準備のできた列に積み、ほかのworkerのものなら持ち主に送る。メインのworkerのタスクを起こす`poke`は、同じ呼び出しの中でメインのworkerの眠った形を終え、wakerを鳴らさない。`poke`が終えた眠りは、その`poke`の呼び出しの中で時計の門を通る (「時計」)。ゲートを満たすこととその知らせは外からの出来事なので、`advancing`が立っている間にも起こりうる。そのため`Park`は、`poke`の後、同じ待ちの中で`run`を呼ぶか戻る。`poke`の後でwakerを待つ`Park`は、起こすもののないままメインのworkerを`running`に数えたままにし、判定と仮想の時計はそれを待つ。`Pending::release_gate`は`WorkerCore::release_gate`と同じことをする。どちらの誤りもメインのworkerに記録し、その待ちの後の`run`の呼び出しは`Stopping`を返す。
 
-`holds`は、GUIのように`Park`がrunの外の待ちを持つことを表すrunの旗である。ゲートで待つタスクは判定のどの事実にも数えないので、`holds`が判定にデッドロックを決めさせない (「判定」)。判定の`Own`は`running`と`owed`の後にそれを読み、それへのどのアクセスも`SeqCst`である (「信頼の一覧」のST-2)。`Pending::set_holds`と`WorkerCore::swap_holds`がそれを書く。`swap_holds`は、真から下ろすとき、worker 0の欄の同じ区間でworker 0を起こす (カーネルの`Slot::lower_holds`) ので、それを待っていた判定はそれを読み直す。立てても誰も起こさない。`Counts.holds_raised`と`Counts.holds_lowered`は、`holds`を偽から真にした書き込みと、真から偽にした書き込みを数える。`WorkerCore::holds`はそれを読み、`WorkerCore::wake(k)`は、受け渡しの起こしと同じく、worker `k`をその欄の1つの区間で起こす。
+`holds`は、GUIのように`Park`がrunの外の待ちを持つことを表すrunの旗である。ゲートで待つタスクは判定のどの事実にも数えないので、`holds`が判定にデッドロックを決めさせない (「判定」)。判定の`Own`は`running`と`owed`の後にそれを読み、それへのどのアクセスも`SeqCst`である (「証明すること」)。`Pending::set_holds`と`WorkerCore::swap_holds`がそれを書く。`swap_holds`は、真から下ろすとき、worker 0の欄の同じ区間でworker 0を起こす (カーネルの`Slot::lower_holds`) ので、それを待っていた判定はそれを読み直す。立てても誰も起こさない。`Counts.holds_raised`と`Counts.holds_lowered`は、`holds`を偽から真にした書き込みと、真から偽にした書き込みを数える。`WorkerCore::holds`はそれを読み、`WorkerCore::wake(k)`は、受け渡しの起こしと同じく、worker `k`をその欄の1つの区間で起こす。
 
 ## runの手順
 
@@ -494,15 +494,41 @@ workerが複数あるrunでは、`RunStats`はrunが作ったすべてのworker�
 
 `Signs`は各workerのフックの値を自分の`Arc`に持つので、runの後もそれを持つ読み手が届くのは、workerごとのアトミックな値だけで、ヒープの語には届かない。`WorkerCore::signs`がそれを返す。`current`は、エントリが動いているタスクのセルの番号の即値、仕事の項では`JOB_TAG`と仕事を取った一覧のworkerの番号の和、どちらでもなければ`NO_CELL`で、項を開くときと閉じるときに書く。phase (`Phase`) は、項を開いてから`Run`、workerが空きの手順を動かす間 (worker 0では判定も含む) は`Idle`、その後でまた`Run`である。workerが`wait_join`で待つ間、phaseは`Join`である。メインのworkerのphaseは、`Park`で待ち、`Pending::run`の中にいない間は`Park`である。`Phase::Io`は宣言してあり、このスケジューラは書かない。空きの手順の間にdriverの中で眠るworkerは、`Idle`を示す。スタックの範囲は、workerのスタックの組`(base, top)`である。エンジンはそのworkerのスレッドでスタックを測ったときに、`WorkerCore::set_stack`で1回だけ書く。それまで`Signs::stack(k)`は`None`を返し、エンジンが測らないworkerでは、runの間ずっと`None`である。書き手は`top`を最後に`Release`で書き、読み手は`top`を先に`Acquire`で読むので、`top`が見えれば一緒に書いた`base`も見える。スケジューラのどれも、これらの値を読まない。
 
+## 証明すること
+
+Verusは、workerの数がいくつでも、どちらの時計でも、カーネルの呼び出しのどの並びも、誰が呼んでも、カーネルの値 (`Board`、`Slot`、`Set`) をどう組み合わせても、それぞれの値が属するインスタンスの機械`proto`の実行であることを証明する。また、`running`、`sleepers`、`searching`、`owed`と一覧の長さ`listed`が、数えるものに等しく、溢れないことも証明する。機械とその不変条件は`eml_steps`の`proto.rs`にある。カーネルの関数は、状態を変えるたびとworkerの位置を動かすたびにその遷移を行い、状態を読むときはそのトークンを持つ。位置を動かさないただの読み (`Board::holds()`、`Slot::sleeps()`、`Slot::open_len()`など) は、トークンを持って読むが遷移を行わない ([アーキテクチャ](../implementation/architecture.md)の「`eml_steps`の内部」)。カーネルのアトミックな語はvstdのアトミックな型で、どの操作も`SeqCst`である。
+
+証明が捕まえないもの。これらはシェルのテスト、TSan、Miriが確かめる。
+
+- 眠りを終えた区間の後の鳴らしが届かないこと (ST-2)。カーネルは鳴らしを`#[must_use]`の値として返すだけである
+- 偽の引数の事実。`Delist`での`other`と、次の効果の前に集める決まりも含む (ST-1)
+- 行われないままの外からの起こし (ST-5)
+- 誰が行うか。機械は行う者を区別しないので、呼び手自身でないworkerの番号での呼び出しも機械の実行である。そのworkerがちょうどその位置にいなければ、カーネルは誤用と答える (ST-2)
+- `Listed`などの誤用の答えが起きないこと。これはループと生成したコードの性質 (項は戻る前に自分のforkをjoinする) である
+- runが進み続けること (explorerの表明 (6) と (7)、[テスト戦略](../implementation/testing.md)の「`eml_steps`の検証」)
+- 誤用の答えか誤りの後でスレッドが止まったworkerは、機械の中でその位置に残る。機械についての主張は、そのとき、もう動かないworkerについて述べる。誤りはその前に記録し、どのworkerが去るときもすべてのworkerを起こす
+- `cells`の意味 (タスクの持ち主の置き方と、起こしたタスクが知らせを受けること)
+
+載った仕事が取り残されないこと、判定が静かなときにだけrunを終えること、閉じた根が判定を終えることは、取る側が3つまでのrunについて、explorerが確かめる ([テスト戦略](../implementation/testing.md)の「`eml_steps`の検証」)。
+
 ## 信頼の一覧
 
 Verusが`eml_heap`と`eml_steps`について証明することのほかに、スケジューラの記憶の安全が拠りどころにするもの。スケジューラ自身のファイルの`unsafe`のブロックはどれも、拠りどころにする行か約束を名指す。`doorbell.rs`のブロックはSM-8に、`cells`のブロックはそのmoduleの「呼ぶ側の約束」に拠る。
 
-A群、シェルによるカーネルの実行。
+A群、シェルによるカーネルの実行。カーネルはプロトコルの状態とそのどの読み書きも機械`proto`に結びつける (「証明すること」)。A群は、その結びつけがカーネルの外で拠りどころにするものである。結びつけはほかに、Verus、vstd、`verus_state_machines_macros`のVerusSyncのトークンの規則に拠る。
 
-- ST-1: カーネルが返す効果と手順はどれも、1回のアトミックな操作か1つのlockの区間として行い、返す事実はその区間の中で読む。例外は「眠りと起こし」と「判定」が挙げるものだけである
-- ST-2: カーネルのモデルは逐次一貫性を前提にする。`sleepers`、`searching`、`running`、`owed`、`holds`は`SeqCst`である。走査は一覧を、その欄のlockの下でだけ読む。`listed`をlockなしで読むのは判定の`Lists`だけで、`running`の後である
+- ST-1、事実: シェルがカーネルの関数に渡す事実 (止めるビットと止まりの記録、`mail.pending`、`NOTICE`、登録表の`timer`、`ops`、`signal_waiters`、`root`、`ready`、`other`、driverの待ちの答え) は真で、仕様が定める所で読む。`Own`では、シェルはmail、`NOTICE`、止まりの事実を、2つのカーネルの呼び出しの間に、worker 0の欄の同じ区間の中で読む
+- ST-2、待ち、鳴らし、行う者: シェルが待つのは、カーネルの関数が待てと答えた所だけで、待ちから戻るたびにカーネルに入り直す。鳴らしを返すカーネルの関数の区間の後には、その欄の条件変数、`Park`のwaker、driverのwakerを鳴らす。wakerは、鳴らしを後の待ちまで覚えている (`crates/eml_io/tests/real.rs`の`wakes_before_a_wait_end_only_that_wait`)。シェルはworker `k`の手順を、worker `k`のスレッドでだけ、手順の関数が与える順に呼ぶ。`Gate`が`Held`と答えた後、workerはworker 0の欄で待って聞き直し、`Passed`までほかに何もしない
 - ST-3: `std::sync::Mutex`、`Condvar`、スレッドのparkは、文書のとおりに動く
+- ST-4、時計: 仮想の時計の値が変わるのは、worker 0の期限のあるdriverの待ちの中だけで、その待ちに入るのは、真と答えた`hold`から`free`までの間だけである。仮想の時計のrunでは、worker 0のほかのworkerは自分のdriverの待ちを持たない
+- ST-5、外からの起こし: 次の起こしは行われる。各項目に、それを確かめるテストを挙げる。crateを書かない名前は`crates/eml_sched/tests`のものである
+  - `ring_hosts`: `io::a_handle_dropped_for_an_awake_host_is_closed`、`io::a_handle_dropped_during_the_verdict_is_closed`
+  - `wake_due`: `clock::a_timer_on_a_peer_advances_the_virtual_clock`
+  - 中継の後の監視のスレッド: `signals::a_relayed_signal_wakes_a_waiter_on_another_worker`と、`crates/eml_sched/src/monitor.rs`の`a_relay_wakes_every_sleeping_worker`
+  - 止めるビットの後の監視のスレッド: `signals::an_interrupt_wakes_a_parked_worker_without_a_doorbell`と、`crates/eml_sched/src/monitor.rs`の`a_stop_bit_wakes_every_sleeping_worker`
+  - ENDの`wake_all`: `end::a_leaving_worker_wakes_a_sleeping_peer`
+  - `holds`を下ろすゲートとGUIの起こし: `gates::lowering_holds_alone_wakes_worker_0`と、`crates/eml_native/tests/gui.rs`の`a_panicking_run_is_reaped_and_a_later_deadlock_is_reported`
+- ST-6、登録表: 登録表の事実が変わるのは、`running`に数えられたworkerによるか、`rise`、`wake(0)`、mailか`NOTICE`で終わる呼び出しによるときだけである。runの外からメインのworkerのタスクを起こす`poke`は、`holds`が真の間だけ認める (`Park`が`Pending::set_holds`で守る約束、「ゲート」)
 
 B群、スケジューラの境界の約束。
 

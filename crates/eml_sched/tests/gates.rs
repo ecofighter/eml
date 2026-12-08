@@ -5,6 +5,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use eml_heap::{Checked, Ctx, Word};
 use eml_sched::cells::{CellRef, WOKE};
@@ -19,6 +20,10 @@ use crate::support::{
     Hook, Latch, control, finish, many, open_root, park, run_then_wait, separate, spawn_placed,
     started, wait_gate,
 };
+
+/// 起こしを待つ上限。起こしが来なければ止まり続けるテストを落とすための見張りで、測った時間 (1つのrunで数ミリ秒) より
+/// ずっと長く、nextestがテストを止める60秒より短い。
+const WATCH: Duration = Duration::from_secs(20);
 
 /// 固定したタスクが開いたゲート。テストの`Park`が使う。
 #[derive(Default)]
@@ -178,7 +183,54 @@ fn lowering_holds_wakes_worker_0() {
                     core.wake(0);
                 }
                 assert!(!core.holds());
-                restarted.wait();
+                assert!(
+                    restarted.wait_for(WATCH),
+                    "worker 0 was not woken within {WATCH:?}"
+                );
+                finish(core, ctx, entry.cell);
+            }
+            Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is listed"),
+        }
+        Ok(())
+    };
+    let scripts = many(2, hook, &enter);
+    let outcome = separate(&scripts, &control(1), Some(park(run_then_wait)));
+    assert_eq!(outcome.stop, None);
+}
+
+/// `holds`を下ろすカーネルの呼び出しは、それだけでworker 0を起こす。項はほかに誰も起こさず、メインのworkerは項の中で
+/// 数えられたままなので、`WakeZero`も起きない。判定が待っていたworker 0は起きてやり直す (docs/spec/scheduler.mdの
+/// 「ゲート」)。
+#[test]
+fn lowering_holds_alone_wakes_worker_0() {
+    let (waiting, restarted) = (Latch::default(), Latch::default());
+    let lowered = AtomicBool::new(false);
+    let hook = Hook::new(|k, point| match (k, point) {
+        (0, Point::Kernel(Label::Verdict(Verdict::Wait))) => waiting.open(),
+        (0, Point::Kernel(Label::Verdict(Verdict::Restart))) if lowered.load(Ordering::SeqCst) => {
+            restarted.open()
+        }
+        _ => {}
+    });
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let scope = open_root(core);
+                spawn_placed(core, ctx, scope, true);
+            }
+            Item::Entry(entry) => {
+                started(core, entry.cell);
+                assert!(!core.swap_holds(true));
+                assert!(core.holds());
+                waiting.wait();
+                lowered.store(true, Ordering::SeqCst);
+                assert!(core.swap_holds(false));
+                assert!(!core.holds());
+                assert!(
+                    restarted.wait_for(WATCH),
+                    "worker 0 was not woken within {WATCH:?}"
+                );
                 finish(core, ctx, entry.cell);
             }
             Item::Root(Root::Result) => {}
