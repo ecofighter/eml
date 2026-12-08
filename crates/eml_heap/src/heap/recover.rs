@@ -547,10 +547,12 @@ impl<M: Mode> Heap<M> {
         Ghost(out): Ghost<Seq<Option<Word>>>,
     ) -> (r: Result<(), HeapError>)
         requires
+            old(done).well_formed(),
             self.source_ok(old(done)@, old(frames)@),
             old(new).target_ok(*self, old(words)@, out, old(done)@),
             self.source_word(w),
         ensures
+            final(done).well_formed(),
             final(new).wf(),
             final(new).settled(),
             final(new).worker == self.worker,
@@ -1349,11 +1351,13 @@ impl<M: Mode> Heap<M> {
         Ghost(out): Ghost<Seq<Option<Word>>>,
     ) -> (r: Result<(), HeapError>)
         requires
+            old(done).well_formed(),
             self.source_ok(old(done)@, frames),
             self.frame_ok(f, old(done)@),
             forall|i: int| 0 <= i < frames.len() ==> #[trigger] frames[i].h@.addr != f.h@.addr,
             old(new).target_ok(*self, old(words)@, out, old(done)@),
         ensures
+            final(done).well_formed(),
             final(new).wf(),
             final(new).settled(),
             final(new).worker == self.worker,
@@ -1402,6 +1406,7 @@ impl<M: Mode> Heap<M> {
         let mut j: usize = 0;
         while j < raw
             invariant
+                done.well_formed(),
                 new.build_ok(
                     *self,
                     ws0,
@@ -1462,6 +1467,7 @@ impl<M: Mode> Heap<M> {
         let mut k: usize = f.count;
         while k > 0
             invariant
+                done.well_formed(),
                 new.build_ok(
                     *self,
                     words@,
@@ -1572,9 +1578,11 @@ impl<M: Mode> Heap<M> {
         Ghost(out): Ghost<Seq<Option<Word>>>,
     ) -> (r: Result<(), HeapError>)
         requires
+            old(done).well_formed(),
             self.source_ok(old(done)@, old(frames)@),
             old(new).target_ok(*self, old(words)@, out, old(done)@),
         ensures
+            final(done).well_formed(),
             final(new).wf(),
             final(new).settled(),
             final(new).worker == self.worker,
@@ -1586,6 +1594,7 @@ impl<M: Mode> Heap<M> {
     {
         while !frames.is_empty()
             invariant
+                done.well_formed(),
                 self.source_ok(done@, frames@),
                 new.target_ok(*self, words@, out, done@),
             decreases
@@ -1748,6 +1757,7 @@ impl<M: Mode> Heap<M> {
             invariant
                 self.wf(),
                 *self == *old(self),
+                done.well_formed(),
                 self.source_ok(done@, frames@),
                 frames@.len() == 0,
                 words@.len() == 0,

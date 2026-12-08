@@ -7,12 +7,13 @@
 - Notation: [V: how] verified during planning (by reading the base or in a scratch clone with the prototype); [I] inferred. `<dev>` is `nix --extra-experimental-features 'nix-command flakes' develop -c`; `<base>` and `<miri>` are the same with `.#base` and `.#miri`. All commands run from the repository root (this machine has no direnv). `<first>` is the parent of a unit's first commit: at the start of each unit run `git rev-parse HEAD` and record the SHA (in the unit's first commit message); a unit that splits into several commits keeps the same `<first>`. IDs: G-n are the long-term guidelines (5.1), D-n the decisions, SP-n the units, CP-n the checkpoints, ST-n the trust rows (these are repository names: they stay in `docs/`), SR the shell rule (D-1), P1, P2-core, P3-core, P3-world, P5, P2-full, P4 the claims (D-14; in code they are `claims::` functions with the names of D-14, never these IDs), K1-n/K2-n/K3-n the test-change ledger (Appendix A), A-n/Q-n the risks (10).
 - Branch: `plan/sched-proofs`, created from e322d411 by SP-1. One commit per unit; a unit may split into several commits and the commit limit may grow (execution decisions).
 - Execution decisions (the user, 2026-12-08):
-  1. The frozen crates `eml_heap`, `eml_sched`, `eml_steps` may be edited and redesigned where a unit needs it. Each edit is recorded in the unit's commit message and as a row of 6.1. This stage plans no `eml_heap` edit.
+  1. The frozen crates `eml_heap`, `eml_sched`, `eml_steps` may be edited and redesigned where a unit needs it. Each edit is recorded in the unit's commit message and as a row of 6.1. This stage plans no `eml_heap` edit other than SP-U's (F-7).
   2. Units may split and the commit limit may grow instead of stopping.
   3. A protocol defect found later (by a proof unit, a review, or a test) stops the unit; a Fable advisor is consulted; the fix lands as a further SP-D unit (SP-D3, ...) before the stopped unit resumes.
   4. Fable advice and Fable reviews are pre-authorized for soundness questions, including CP-2 and CP-3.
   5. Pushing `plan/sched-proofs` is allowed at the checkpoints CP-1 and CP-4 (no further ask); pushing or merging to `main` is always asked.
   6. At every stop where this plan says "the user chooses" or "the user decides" (Q-1, A-3, A-5, Appendix B), the default when the user cannot be reached is to stop and wait. No unit proceeds on a default there: each option changes the trust list or the cost.
+  7. The user (2026-12-08): 「必要であればflakeを更新してください。同時にfenixやverusもバージョンを上げてください。」 and 「他のクレートもある程度リリースから時間が経っていたらアップデートしておいて」. This adds the unit SP-U (bump the flake inputs, Rust, Verus, vstd and verusfmt; update the other crates). It runs after SP-2, so SP-2's cost gate compares builds of one toolchain, and before SP-3a, so SP-3a pins `verus_state_machines_macros` at the new version. The prototype diffs of the appendix directory keep the old pin; SP-3a writes the version of 3a's Work step 2.
 
 ## 1. Goal and success criteria
 
@@ -540,7 +541,8 @@ Each unit adds its rows (file, edit, reason) in its own commit and names them in
 | F-4 | SP-3a..SP-3c | `eml_steps`: `Cargo.toml`, `src/{proto,board,slot,set,trust,lib}.rs`, `tests/kernel.rs`; `eml_sched`: call sites only | the binding | D-1, D-11 |
 | F-5 | SP-4..SP-7 | `eml_steps`: `src/{proto,claims,world,trust,lib}.rs` | invariants and claims | D-13, D-14 |
 | F-6 | SP-8 | `eml_steps`: `tests/explore.rs` | the K1 deletions (conditional) | D-21 |
-| | any | `eml_heap` | none | out of scope |
+| F-7 | SP-U | `eml_heap`: `Cargo.toml` (the vstd pin), `src/heap/{graph,mod,share,transfer}.rs` (the visited set becomes `Seen`, a wrapper whose type invariant carries vstd's `HashSetWithView::well_formed`), `src/heap/{walk,recover}.rs` (`well_formed` in the requires, ensures and loop invariants of the local sets and maps), `src/heap/string.rs` (a proof block reads `tail->0` instead of moving `tail`), `src/heap/ctx.rs` (one `assert(seq![c][0] == c)` hint); `eml_steps`: `Cargo.toml` (the vstd pin) | proofs only: the new vstd requires `well_formed()` of every `HashSetWithView`/`HashMapWithView` operation, the new Verus rejects moving an exec value in a proof block, and one postcondition needs the hint under the new Verus; the exec behaviour is unchanged | execution decision 7 |
+| | other units | `eml_heap` | none | out of scope |
 
 ### 6.2 Test rules and kinds
 
@@ -554,7 +556,8 @@ Kinds follow testing.md 「テストの変更の運用」: Kind 1 pass/fail chan
 | SP-D | Fix the order of `wake_due` and worker 0's collect | D-17 | SP-1 | no |
 | SP-D2 | Gate the virtual clock in worker 0's slot | D-4, D-18, G-16 | SP-D | no |
 | SP-2 | The kernel owns the protocol state (no proofs yet); `Gate` and the one-call publish; cost gate | D-1, D-2, D-19, D-20, D-21, G-1..G-6, G-9..G-11, G-15 | SP-D2, CP-1 | no |
-| SP-3a | Bind the sleeping form, the clock and the leave | D-10, D-11, D-13, G-2..G-5, G-9, G-12, G-14, G-16 | SP-2 | no |
+| SP-U | Bump the flake inputs, Rust, Verus, vstd and verusfmt; update the other crates | execution decision 7 | SP-2 | no |
+| SP-3a | Bind the sleeping form, the clock and the leave | D-10, D-11, D-13, G-2..G-5, G-9, G-12, G-14, G-16 | SP-U | no |
 | SP-3b-1 | Bind `waiting` and the set | D-11, D-13 | SP-3a | no |
 | SP-3b-2 | Bind `listed`, `Open`, `holds`, the joins; the list test | D-11, D-13 | SP-3b-1 | no |
 | SP-3c | Bind the verdict; 「信頼の一覧」 and 「証明すること」 | D-11, D-15, D-16, G-8 | SP-3b-2 | no |
@@ -693,13 +696,33 @@ Every unit's completion criteria start with G-std. The lists below give only the
 - Review: Opus, hard. Checkpoint: none.
 - Pitfalls: Appendix D (S1, S2, S3 notes). `PCell` is `Send + Sync` for any `T` (`cell/pcell.rs:89-94`); `Mutex<Slot<..>>` and `Arc<Board>` must stay `Send + Sync` (a `tests/kernel.rs` test). Verus cannot see through closures passed to `Option::map`: use `match` (lib.rs:3-9). A `&mut self` method called inside another needs an `ensures` that the slot is the same. The `Foreign` step uses `scan_visit` from `Work`.
 
+### SP-U: Bump the flake inputs, Rust, Verus, vstd and verusfmt; update the other crates
+
+- Purpose: execution decision 7. The toolchain moves to the versions Verus 0.2026.12.06 asks for, and the other dependencies to their current releases, before the binding pins `verus_state_machines_macros`.
+- Targets: `flake.nix`, `flake.lock`, `rust-toolchain.toml`, `nix/verus.nix`, `nix/verusfmt.nix`, `crates/eml_heap/Cargo.toml`, `crates/eml_steps/Cargo.toml`, `Cargo.lock`, `THIRD-PARTY-LICENSES.md`, testing.md 「Verus」 (the two version paragraphs); the `eml_heap` proof files of F-7; the `Cargo.toml` files of the crates whose dependencies move.
+- Work:
+  1. The toolchain (first commit): Verus 0.2026.10.26.d17fbd0 -> 0.2026.12.06.d8ac11a (the two release URLs and `nix/verus.nix`'s `version`), verusfmt v0.7.4 -> v0.7.5 (the two URLs and `nix/verusfmt.nix`'s `version`), Rust 1.99.1 -> 1.100.1 (`rust-toolchain.toml` and the `stable` `sha256`), `nix flake update` (fenix, nixpkgs, flake-parts), vstd =0.0.0-2026-10-25-0158 -> =0.0.0-2026-12-06-0432 in `eml_heap` and `eml_steps` with `Cargo.lock`'s `vstd` and `verus_*` entries; the proof changes the new vstd and Verus need (F-7); testing.md's version text; `THIRD-PARTY-LICENSES.md` regenerated; `dontCargoUseSystemLibs = true` on the `eml` package of `flake.nix` (the new nixpkgs' cargo hook sets `AWS_LC_SYS_USE_SYSTEM=1`, and `nix build` then fails for want of a system AWS-LC; the package keeps building the AWS-LC that `aws-lc-sys` bundles, as the devShell does).
+  2. The other crates (a second commit with the same `<first>` if large): `cargo update` (semver-compatible; the vstd family stays at Verus's pin). Then each direct dependency of a workspace crate whose newest crates.io release is incompatible with its requirement (a new major, or a new minor for 0.x): upgrade it when that release is about two weeks old or more and the migration is mechanical; keep an exact pin (`=`) only where the repository already pins one for a reason. Leave it, with the reason, when the migration would change a design, a public API of ours, the crate graph's edges or the run-time behaviour so that tests would change. Cranelift, rustls and the Windows bindings upgrade only when mechanical and every test stays byte-identical. A new license kind stops the unit (no `about.toml` acceptance without the orchestrator). The updated crates (old -> new) and the ones left (with the reason) are recorded below and in the commit message.
+- Test changes: none. An expected-value change stops the unit.
+- Left to the implementer: how the proofs carry `well_formed` (F-7 records the choice).
+- Condition: always.
+- Completion criteria:
+  - G-verus (the count may differ from SP-2's because the new Verus counts differently; recorded); `<dev> cargo verus verify --check-toolchain -p eml_heap` and `-p eml_steps` → 0 errors.
+  - `crates/eml_heap/CLAUDE.md`'s gate: `<dev> bash -c "verusfmt --verus-only --check \$(git ls-files 'crates/eml_heap/src/*.rs')"` → exit 0; `<dev> bash bench/heap-gate.sh <first>` on the clean tree after the commit → exit 0 (both sides built by the new toolchain).
+  - `<dev> nix/third-party-licenses.sh --check` → exit 0; `nix --extra-experimental-features 'nix-command flakes' build` → exit 0.
+  - G-std, except step 6: this unit edits `eml_heap` (F-7).
+- Review: Opus, hard. Checkpoint: none (CI runs at CP-4; the macOS jobs see the new toolchain there first).
+- Pitfalls: `HashSetWithView::new()` needs `obeys_key_model` and `obeys_view_eq` for `usize`, which vstd's broadcast axioms give. A type-invariant struct cannot be destructured with a field pattern without clippy's `non_shorthand_field_patterns` firing on Verus's expansion: read the field instead.
+- Record:
+  - Toolchain commit: `cargo verus verify -p eml_heap` 1361 verified, 0 errors; `-p eml_steps` 199 verified, 0 errors (129 under the old Verus at `<first>`; the new Verus counts more items, the source is unchanged).
+
 ### SP-3a: Bind the sleeping form, the clock and the leave
 
 - Purpose: `proto.rs` with `running`, `owed`, per-slot `sleeping`/`woken`/`advancing`/inbox, the positions, and the history fields; tokens for every D-11 row bound in SP-3a; the counting invariant and the [V] conjuncts of D-13 (SHAPE, RUN, OWE, ASLEEP without OWN, HOLD, CALM, TRACE, LEAVING, OWING1).
 - Targets: `crates/eml_steps/{Cargo.toml, src/proto.rs (new), src/board.rs, src/slot.rs, src/lib.rs, src/trust.rs, tests/kernel.rs}`; `crates/eml_sched/src` call sites; `CLAUDE.md`:64, `README.md`:134, architecture.md:55, :91, 「`eml_steps`の内部」, testing.md:184, `docs/future/verification.md`:103, `docs/future/multicore.md`:67, scheduler.md 「眠りと起こし」.
 - Work:
   1. Start from `docs/plans/2026-11-17-sched-proofs/slice.rs`: its machine becomes `proto.rs`, its exec bodies move into `board.rs`/`slot.rs`; SP-2's ghost shape migrates as D-19 says (`at[k]` gains the `hands` token, the atomics and `Slot` gain their tokens); add the rows the slice lacks for this unit (`self_wake`, `drain`, the exec side of `bye`/`leave`, `leave` from `Risen`/`Holding`, the real-clock exits).
-  2. Dependency `verus_state_machines_macros = "=0.0.0-2026-10-25-0158"` in `crates/eml_steps/Cargo.toml`; `'cfg(verus_keep_ghost_body)'` added to its `check-cfg`; `Cargo.lock` gains the line under `eml_steps`.
+  2. Dependency `verus_state_machines_macros = "=0.0.0-2026-12-06-0432"` (the version of vstd's pin after SP-U) in `crates/eml_steps/Cargo.toml`; `'cfg(verus_keep_ghost_body)'` added to its `check-cfg`; `Cargo.lock` gains the line under `eml_steps`.
   3. The G-9 coverage test in `trust.rs`; `proto.rs` in `FILES`.
   4. C-4: a peer's `leave` without a preceding `bye` answers misuse; the shell records `RunFault::Internal`. New kernel test in `tests/kernel.rs`.
   5. Read the three real `eml_io` backends' `IoWaker::wake` and `wait` (epoll, kqueue, IOCP) for "a waker remembers a ring across a later wait"; if no test pins it, add one in `crates/eml_io/tests` (new test); ST-2 (SP-3c) names it.
@@ -869,7 +892,7 @@ Every unit's completion criteria start with G-std. The lists below give only the
 
 ## 8. Execution order and checkpoints
 
-Linear: SP-1, SP-D, SP-D2, CP-1, SP-2, SP-3a, SP-3b-1, SP-3b-2, SP-3c, CP-2, SP-4, SP-5a, SP-5b, CP-3, SP-6, SP-7, SP-8, CP-4, SP-9. Nothing in parallel.
+Linear: SP-1, SP-D, SP-D2, CP-1, SP-2, SP-U, SP-3a, SP-3b-1, SP-3b-2, SP-3c, CP-2, SP-4, SP-5a, SP-5b, CP-3, SP-6, SP-7, SP-8, CP-4, SP-9. Nothing in parallel.
 
 | Checkpoint | After | Condition before the next unit |
 |---|---|---|

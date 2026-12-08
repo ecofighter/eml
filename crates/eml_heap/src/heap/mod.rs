@@ -55,7 +55,7 @@ use crate::rc::{self, DecrefStep, DupStep};
 use crate::rc::{Obj, decref_next};
 use crate::remote::{page_sink_of, remote_push, sink_enter, sink_pushing};
 use crate::word::Word;
-use vstd::hash_set::HashSetWithView;
+use graph::Seen;
 use vstd::prelude::*;
 use vstd::raw_ptr::ptr_mut_write;
 #[cfg(verus_keep_ghost)]
@@ -191,7 +191,7 @@ pub struct Heap<M: Mode> {
     move_stack: Vec<*mut Header>,
     own_stack: Vec<*mut Header>,
     /// 検査モードの `share` と `transfer_back` が訪れた物体の番地。最初に使うときに作り、その後は使い回す。
-    seen: Option<HashSetWithView<usize>>,
+    seen: Seen,
     /// 検査モードの token の表。項目は箱と、`into_token` のときの世代の番号である。
     tokens: Vec<Option<(*mut Header, u32)>>,
     dummy: Word,
@@ -751,7 +751,7 @@ impl<M: Mode> Heap<M> {
             mark_stack: Vec::new(),
             move_stack: Vec::new(),
             own_stack: Vec::new(),
-            seen: None,
+            seen: Seen::none(),
             tokens: Vec::new(),
             dummy: Word::EMPTY,
             quarantined: 0,

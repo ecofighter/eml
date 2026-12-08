@@ -2749,6 +2749,11 @@ impl<M: Mode> Ctx<M> {
                 return Err(HeapError::BadEvidence);
             }
             if c.is_ptr() {
+                proof {
+                    if k {
+                        assert(seq![c][0] == c);
+                    }
+                }
                 let cm = (unsafe { self.heap.meta(c) })?;
                 proof {
                     cm.lemma_fields();

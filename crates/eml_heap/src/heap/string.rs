@@ -676,9 +676,9 @@ impl<M: Mode> Heap<M> {
             }
             if kind == Kind::String {
                 s1.core.lemma_tail_utf8(head);
-                if let Some(t) = tail {
-                    s1.core.lemma_tail_utf8(t);
-                    valid_utf8_concat(s1.core.tail_bytes(head), s1.core.tail_bytes(t));
+                if tail is Some {
+                    s1.core.lemma_tail_utf8(tail->0);
+                    valid_utf8_concat(s1.core.tail_bytes(head), s1.core.tail_bytes(tail->0));
                 }
             }
             assert(perm.text() =~= s1.core.tail_bytes(head) + s1.core.opt_bytes(tail));

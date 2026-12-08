@@ -11,7 +11,7 @@ use super::graph::{
     lemma_reached_root, lemma_reached_weaken, lemma_same_frame_graph, lemma_shaped, node_ok,
     owners_ok, reached, same_frame, same_shape, shaped,
 };
-use super::graph::{Graph, Objects};
+use super::graph::{Graph, Objects, Seen};
 #[cfg(verus_only)]
 use super::inv::{p_code, p_init, p_owner, p_scanned, prefix_recounted};
 #[cfg(verus_only)]
@@ -2371,17 +2371,10 @@ impl<M: Mode> Heap<M> {
         let mut own = Vec::new();
         mem::swap(&mut own, &mut self.own_stack);
         // 訪問済みの集まりは検査モードだけが使う。速いモードでは作らず、触れない
-        let mut seen = None;
+        let mut seen = Seen::none();
         if M::CHECKED {
             mem::swap(&mut seen, &mut self.seen);
-            seen =
-            match seen {
-                Some(mut set) => {
-                    set.clear();
-                    Some(set)
-                },
-                None => None,
-            };
+            seen.clear();
         }
         let mut owned = IdCounts::detached();
         if M::CHECKED {

@@ -143,12 +143,12 @@ platform's GUI toolkit. The toolkit is not one of the crates below, and the
 - `unicode-width` 0.2.2: MIT OR Apache-2.0
 - `untrusted` 0.9.0: ISC
 - `utf8parse` 0.2.2: Apache-2.0 OR MIT
-- `verus_builtin` 0.0.0-2026-10-11-0230: MIT
-- `verus_builtin_macros` 0.0.0-2026-10-25-0158: MIT
-- `verus_prettyplease` 0.0.0-2026-09-06-0133: MIT OR Apache-2.0
-- `verus_state_machines_macros` 0.0.0-2026-10-25-0158: MIT
-- `verus_syn` 0.0.0-2026-09-06-0133: MIT OR Apache-2.0
-- `vstd` 0.0.0-2026-10-25-0158: MIT
+- `verus_builtin` 0.0.0-2026-11-22-0344: MIT
+- `verus_builtin_macros` 0.0.0-2026-12-06-0432: MIT
+- `verus_prettyplease` 0.0.0-2026-12-06-0432: MIT OR Apache-2.0
+- `verus_state_machines_macros` 0.0.0-2026-12-06-0432: MIT
+- `verus_syn` 0.0.0-2026-12-06-0432: MIT OR Apache-2.0
+- `vstd` 0.0.0-2026-12-06-0432: MIT
 - `wasmtime-internal-core` 50.0.1: Apache-2.0 WITH LLVM-exception
 - `wasmtime-internal-jit-icache-coherence` 50.0.1: Apache-2.0 WITH LLVM-exception
 - `windows-collections` 0.100.0: MIT OR Apache-2.0
@@ -2120,10 +2120,10 @@ Used by:
 - `objc2-foundation` 0.3.2
 - `objc2` 0.6.5
 - `taffy` 0.15.1
-- `verus_builtin` 0.0.0-2026-10-11-0230
-- `verus_builtin_macros` 0.0.0-2026-10-25-0158
-- `verus_state_machines_macros` 0.0.0-2026-10-25-0158
-- `vstd` 0.0.0-2026-10-25-0158
+- `verus_builtin` 0.0.0-2026-11-22-0344
+- `verus_builtin_macros` 0.0.0-2026-12-06-0432
+- `verus_state_machines_macros` 0.0.0-2026-12-06-0432
+- `vstd` 0.0.0-2026-12-06-0432
 - `windows-collections` 0.100.0
 - `windows-core` 0.100.0
 - `windows-implement` 0.100.0
@@ -2237,8 +2237,8 @@ Used by:
 - `syn` 2.0.119
 - `syn` 3.0.9
 - `unicode-ident` 1.0.27
-- `verus_prettyplease` 0.0.0-2026-09-06-0133
-- `verus_syn` 0.0.0-2026-09-06-0133
+- `verus_prettyplease` 0.0.0-2026-12-06-0432
+- `verus_syn` 0.0.0-2026-12-06-0432
 
 ````text
 Permission is hereby granted, free of charge, to any
