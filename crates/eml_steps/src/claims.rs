@@ -1,9 +1,9 @@
 //! スケジューラについて証明する主張 (docs/spec/scheduler.mdの「証明すること」)。`a_closed_root_ends_the_verdict`は
 //! 判定の`verdict::step_spec`だけについて述べる。ほかの主張は機械`proto`の`invariant()`を満たす状態について述べ、機械の
-//! 到達できる状態はどれもそれを満たす。`a_deadlock_has_no_source`と`the_clock_moves_only_while_held`はさらに、機械と
-//! runの外のもの (`world.rs`) の組について述べ、組の到達できる状態はどれも`world::agrees`を満たす。`wake`と`send`の
-//! 遷移はいつでも起きうるが、その後の状態も到達できる状態なので、それらの主張を偽にしない。主張の証明に使う補題は
-//! `proto.rs`か`world.rs`に置く。
+//! 到達できる状態はどれもそれを満たす。`a_deadlock_has_no_source`、`the_clock_moves_only_while_held`、
+//! `every_block_is_the_end_or_waits_on_a_source`はさらに、機械とrunの外のもの (`world.rs`) の組について述べ、組の
+//! 到達できる状態はどれも`world::agrees`を満たす。`wake`と`send`の遷移はいつでも起きうるが、その後の状態も到達できる
+//! 状態なので、それらの主張を偽にしない。主張の証明に使う補題は`proto.rs`か`world.rs`に置く。
 
 #[allow(unused_imports)]
 use vstd::prelude::*;
@@ -194,6 +194,62 @@ pub proof fn the_clock_moves_only_while_held(s: State, w: World, s2: State, w2: 
         assert(w2.clock == w.clock);
     }
     the_clock_is_held_at_rest(s);
+}
+
+/// 動けない状態はrunの終わりか、源を待つ。ループを出ていないworkerがみな動けない (値がまだ送られていないjoinで待つか、
+/// worker 0なら判定の`Wait`か`WaitUntil`で、ほかのworkerなら`Sleep`で眠った形にある) なら、次が成り立つ。
+///
+/// - worker 0が判定で眠った形にあるなら、ループを出たworkerも去るところのworkerもいない。workerがループを出る前に
+///   worker 0を起こし (`bye`)、worker 0は止まりを読んだ区間で眠った形にならないからである (ST-1)。
+/// - 止まりが立っていなければ、joinで待つworkerはなく、worker 0は判定で、ほかのworkerは`Sleep`で眠った形にある。
+///   joinで待つworkerの仕事を持つworkerは眠った形にないので、動けないならそれもjoinで待ち、その列は続かない (ST-2)。
+/// - 止まりが立っていなければ、判定の待つ源が立っている: どこかの区画の期限、進行中の操作、シグナルを待つタスク、
+///   `holds`か、`holds`を下ろした呼び出しがまだworker 0を起こしていないこと。
+/// - 止まりが立っていれば、`Own`の後の判定は、その止まりを読んで`Stop`と答える。
+///
+/// 機械と世界の組の到達できるどの状態でも成り立つ (`world::agrees`)。
+pub proof fn every_block_is_the_end_or_waits_on_a_source(s: State, w: World)
+    requires
+        s.invariant(),
+        world::agrees(s, w),
+        forall|k: nat| k < s.n && !(s.hands[k] is Left) ==> #[trigger] world::blocked(s, w, k),
+    ensures
+        world::waiting(s.hands[0]) && s.slots[0].sleeping ==> forall|k: nat|
+            k < s.n ==> !(#[trigger] s.hands[k] is Leaving) && !(s.hands[k] is Left),
+        !w.stop ==> world::waiting(s.hands[0]) && s.slots[0].sleeping,
+        !w.stop ==> forall|k: nat|
+            0 < k < s.n ==> (#[trigger] s.slots[k]).sleeping && proto::slept(s.hands[k]),
+        !w.stop ==> w.reg.timer || w.reg.ops || w.reg.signal_waiters || s.holds || w.lowering,
+        w.stop ==> forall|pc: verdict::Pc, seen: verdict::Seen|
+            pc.at is Owned && seen.stop == w.stop ==> (#[trigger] verdict::step_spec(pc, seen)).1
+                == verdict::Effect::Stop,
+{
+    if !w.stop {
+        assert(!(s.hands[0] is Left));
+        assert(world::blocked(s, w, 0));
+        if !(world::waiting(s.hands[0]) && s.slots[0].sleeping) {
+            world::no_chain(s, w, w.awaits[0]);
+        }
+        assert forall|k: nat| 0 < k < s.n implies (#[trigger] s.slots[k]).sleeping && proto::slept(
+            s.hands[k],
+        ) by {
+            assert(!(s.hands[k] is Left));
+            assert(world::blocked(s, w, k));
+            if !(s.slots[k].sleeping && proto::slept(s.hands[k])) {
+                world::no_chain(s, w, w.awaits[k]);
+            }
+        }
+        assert forall|k: nat| k < s.n implies ((#[trigger] s.slots[k]).sleeping && !proto::mid1(
+            s.hands[k],
+        )) || s.hands[k] is Left by {
+            assert(!(s.hands[k] is Left) ==> world::blocked(s, w, k));
+        }
+        world::nobody_runs(s.slots, s.hands, s.n);
+        assert(!s.owing());
+        assert(s.calm);
+        verdict::step_keeps_the_rules(w.pc_own, w.seen_own);
+        world::waits_on_a_source(w.pc_own, w.seen_own);
+    }
 }
 
 } // verus!

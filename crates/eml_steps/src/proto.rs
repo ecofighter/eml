@@ -1010,6 +1010,9 @@ tokenized_state_machine!{ proto {
         /// 最後の`Own`が自分の欄を読んだとき、worker 0の受け箱に知らせがあった。
         #[sharding(not_tokenized)]
         pub inbox0: bool,
+        /// どれかのworkerがループを出た。
+        #[sharding(not_tokenized)]
+        pub gone: bool,
     }
 
     pub open spec fn owing(&self) -> bool {
@@ -1162,6 +1165,16 @@ tokenized_state_machine!{ proto {
             ==> self.slots[0].woken
     }
 
+    /// `Count`の後の判定のworker 0は、ほかのworkerがみな眠った形のままでいるか (`calm`)、いずれ起こされる: `running`に
+    /// 数えられたworkerが眠るときは、`running`を0にした者が`WakeZero`を負う。そうでなければ、worker 0はもう眠った形に
+    /// ないか、どれかのworkerがループを出た。
+    #[invariant]
+    pub fn rouse(&self) -> bool {
+        let h = self.hands[0];
+        h is Verdict && h->Verdict_e != verdict::Effect::Count ==> self.calm || self.running >= 1
+            || self.owing() || !self.slots[0].sleeping || self.gone
+    }
+
     #[invariant]
     pub fn trace(&self) -> bool {
         let h = self.hands[0];
@@ -1228,6 +1241,7 @@ tokenized_state_machine!{ proto {
             init slots1 = fill(n, fresh_slot());
             init hands1 = fill(n, Pos::Work);
             init inbox0 = false;
+            init gone = false;
         }
     }
 
@@ -1559,7 +1573,8 @@ tokenized_state_machine!{ proto {
 
     /// worker 0の`Park`。worker 0は`owed`を使わず、その眠りは`Parked`からだけ判定に入る。
     transition!{
-        park_zero() {
+        park_zero(stopping: bool) {
+            require !stopping;
             remove slots -= [0 => let s];
             require !s.woken && s.inbox == 0 && !s.joining && s.open == 0;
             remove hands -= [0 => let h];
@@ -1953,6 +1968,7 @@ tokenized_state_machine!{ proto {
             update running = (pre.running - 1) as nat;
             add slots += [k => SlotG { left: true, ..s }];
             add hands += [k => Pos::Left];
+            update gone = true;
         }
     }
 
@@ -1968,6 +1984,7 @@ tokenized_state_machine!{ proto {
             update running = (pre.running - 1) as nat;
             add slots += [0 => SlotG { left: true, ..s }];
             add hands += [0 => Pos::Left];
+            update gone = true;
         }
     }
 
@@ -2337,7 +2354,7 @@ tokenized_state_machine!{ proto {
     }
 
     #[inductive(park_zero)]
-    fn park_zero_inductive(pre: Self, post: Self) {
+    fn park_zero_inductive(pre: Self, post: Self, stopping: bool) {
         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n);
         owe_sum_at(pre.hands, post.hands, 0, pre.n);
         waits_at(pre.hands, post.hands, 0, pre.n);

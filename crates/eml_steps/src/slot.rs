@@ -725,7 +725,7 @@ impl<N, J> Slot<N, J> {
                 atomic_with_ghost!(
                 &b.running => fetch_sub_wrapping(1);
                 ghost rg => {
-                    let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().park_zero(&mut rg, st, t);
+                    let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().park_zero(stopping, &mut rg, st, t);
                     st2 = s2;
                     t2 = h2;
                 }
