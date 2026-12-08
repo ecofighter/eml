@@ -121,13 +121,14 @@ impl Mark {
 }
 
 // workerごとの位置と一覧の長さ。ほかのworkerのものと同じキャッシュラインに載らないよう、128バイトにそろえる。`at`の
-// 中身は、機械のworker `k`の位置のトークンと、それに等しい位置を書いた欄の許しである
+// 中身は、機械のworker `k`の位置のトークンと、それに等しい位置を書いた欄の許しである。`listed`は機械の`listed[k]`の
+// トークンを持つ
 struct_with_invariants!{
     #[repr(align(128))]
     pub(crate) struct Seat {
         pub(crate) cell: PCell<At>,
         pub(crate) at: AtomicBool<_, Grip, _>,
-        pub(crate) listed: AtomicUsize<_, (), _>,
+        pub(crate) listed: AtomicU64<_, proto::listed, _>,
         #[allow(dead_code, reason = "検証だけが読む")]
         pub(crate) id: Ghost<InstanceId>,
         #[allow(dead_code, reason = "検証だけが読む")]
@@ -151,8 +152,10 @@ struct_with_invariants!{
             }
         }
 
-        invariant on listed is (v: usize, g: ()) {
-            true
+        invariant on listed with (id, k) is (v: u64, g: proto::listed) {
+            &&& g.instance_id() == id@
+            &&& g.key() == k@
+            &&& g.value() == v as nat
         }
     }
 }
@@ -168,7 +171,7 @@ struct_with_invariants!{
         pub(crate) running: AtomicUsize<_, proto::running, _>,
         pub(crate) waiting: AtomicU64<_, proto::waiting, _>,
         pub(crate) owed: AtomicUsize<_, proto::owed, _>,
-        pub(crate) holds: AtomicBool<_, (), _>,
+        pub(crate) holds: AtomicBool<_, proto::holds, _>,
         pub(crate) seats: Vec<Seat>,
         #[allow(dead_code, reason = "検証だけが読む")]
         pub(crate) inst: Tracked<proto::Instance>,
@@ -189,8 +192,8 @@ struct_with_invariants!{
             g.instance_id() == inst@.id() && g.value() == v as nat
         }
 
-        invariant on holds is (v: bool, g: ()) {
-            true
+        invariant on holds with (inst) is (v: bool, g: proto::holds) {
+            g.instance_id() == inst@.id() && g.value() == v
         }
 
         predicate {
@@ -316,52 +319,6 @@ impl Board {
                 g2 = Some((t, p));
             }
         );
-    }
-
-    /// 欄`k`の一覧の長さを書く。欄の区間の中でだけ呼ぶ。
-    pub(crate) fn list(&self, k: usize, len: u64) {
-        proof {
-            use_type_invariant(self);
-        }
-        if k < self.seats.len() {
-            atomic_with_ghost!(
-                &self.seats[k].listed => store(len as usize);
-                ghost g => {}
-            );
-        }
-    }
-
-    pub(crate) fn holds_load(&self) -> bool {
-        proof {
-            use_type_invariant(self);
-        }
-        atomic_with_ghost!(
-            &self.holds => load();
-            ghost g => {}
-        )
-    }
-
-    pub(crate) fn holds_swap(&self, on: bool) -> bool {
-        proof {
-            use_type_invariant(self);
-        }
-        atomic_with_ghost!(
-            &self.holds => swap(on);
-            ghost g => {}
-        )
-    }
-
-    /// 眠ったworkerがいて探すworkerがいないかを、1回の読みで読む。
-    pub(crate) fn probe(&self) -> bool {
-        proof {
-            use_type_invariant(self);
-        }
-        let waiting =
-            atomic_with_ghost!(
-            &self.waiting => load();
-            ghost g => {}
-        );
-        waiting >= SLEEPER && waiting % SLEEPER == 0
     }
 
     #[inline(always)]
@@ -659,7 +616,16 @@ impl Board {
 
     /// worker `k`の走査の`done`回目の訪問 (0から数える) の欄。走査は欄`start`から始め、ほかの欄を番号の巡る順に訪れる。
     /// 範囲の外なら`None`である。
-    pub(crate) fn scan_slot(&self, k: usize, start: usize, done: usize) -> Option<usize> {
+    pub(crate) fn scan_slot(&self, k: usize, start: usize, done: usize) -> (r: Option<usize>)
+        ensures
+            r matches Some(j) ==> crate::proto::visits(
+                self.n as nat,
+                k as nat,
+                start as nat,
+                done as nat,
+                j as nat,
+            ),
+    {
         let n = self.n;
         if k >= n || start >= n || start == k || n < 2 {
             return None;
@@ -858,12 +824,26 @@ impl Board {
 
     /// `holds`を立て、前の値を返す。
     pub fn raise_holds(&self) -> bool {
-        self.holds_swap(true)
+        proof {
+            use_type_invariant(self);
+        }
+        atomic_with_ghost!(
+            &self.holds => swap(true);
+            ghost g => {
+                self.inst.borrow().raise_holds(&mut g);
+            }
+        )
     }
 
-    /// `holds`を読む。
+    /// `holds`を読む。状態を変えない読みである。
     pub fn holds(&self) -> bool {
-        self.holds_load()
+        proof {
+            use_type_invariant(self);
+        }
+        atomic_with_ghost!(
+            &self.holds => load();
+            ghost g => {}
+        )
     }
 
     /// `n`個のworkerのrunのカーネルの状態。`main`は分かれた席のメインのworkerで、なければ0、`virt`はrunが仮想の時計で
@@ -884,17 +864,21 @@ impl Board {
             Tracked(running),
             Tracked(waiting),
             Tracked(owed),
+            Tracked(holds),
+            Tracked(listed_toks),
             Tracked(slot_toks),
             Tracked(set_tok),
             Tracked(hand_toks),
         ) = proto::Instance::initialize(n as nat, main as nat, virt);
+        let tracked mut listed_toks = listed_toks;
         let tracked mut slot_toks = slot_toks;
         let tracked mut hand_toks = hand_toks;
-        let ghost fresh = SlotG { sleeping: false, woken: false, inbox: 0, advancing: false };
+        let ghost fresh = crate::proto::fresh_slot();
         let ghost id = inst.id();
         proof {
             crate::proto::fill_is(n as nat, fresh);
             crate::proto::fill_is(n as nat, Pos::Work);
+            crate::proto::fill_is(n as nat, 0nat);
         }
         let mut seats: Vec<Seat> = Vec::new();
         let mut i: usize = 0;
@@ -909,11 +893,17 @@ impl Board {
                 hand_toks.instance_id() == id,
                 forall|k: nat| i <= k < n ==> (#[trigger] hand_toks.map().dom().contains(k)),
                 forall|k: nat| i <= k < n ==> (#[trigger] hand_toks.map()[k]) == Pos::Work,
+                listed_toks.instance_id() == id,
+                forall|k: nat| i <= k < n ==> (#[trigger] listed_toks.map().dom().contains(k)),
+                forall|k: nat| i <= k < n ==> (#[trigger] listed_toks.map()[k]) == 0nat,
             decreases n - i,
         {
             assert(hand_toks.map().dom().contains(i as nat));
             let ghost hands_were = hand_toks.map();
             let tracked t = hand_toks.remove(i as nat);
+            assert(listed_toks.map().dom().contains(i as nat));
+            let ghost listed_were = listed_toks.map();
+            let tracked l = listed_toks.remove(i as nat);
             proof {
                 crate::proto::rest_after_remove(
                     hands_were,
@@ -922,6 +912,13 @@ impl Board {
                     n as nat,
                     Pos::Work,
                 );
+                crate::proto::rest_after_remove(
+                    listed_were,
+                    listed_toks.map(),
+                    i as nat,
+                    n as nat,
+                    0nat,
+                );
             }
             let (cell, Tracked(p)) = PCell::new(At::Work);
             let at = AtomicBool::new(
@@ -929,7 +926,7 @@ impl Board {
                 true,
                 Tracked(Some((t, p))),
             );
-            let listed = AtomicUsize::new(Ghost(()), 0, Tracked(()));
+            let listed = AtomicU64::new(Ghost((Ghost(id), Ghost(i as nat))), 0, Tracked(l));
             let seat = Seat {
                 cell,
                 at,
@@ -953,7 +950,7 @@ impl Board {
                 running: AtomicUsize::new(Ghost(inst), n, Tracked(running)),
                 waiting: AtomicU64::new(Ghost(inst), 0, Tracked(waiting)),
                 owed: AtomicUsize::new(Ghost(inst), 0, Tracked(owed)),
-                holds: AtomicBool::new(Ghost(()), false, Tracked(())),
+                holds: AtomicBool::new(Ghost(inst), false, Tracked(holds)),
                 seats,
                 inst,
             },
@@ -966,7 +963,7 @@ impl Board {
                 slots@.len() == i,
                 board.workers() == n,
                 board.id() == id,
-                fresh == (SlotG { sleeping: false, woken: false, inbox: 0, advancing: false }),
+                fresh == crate::proto::fresh_slot(),
                 forall|j: int| 0 <= j < i ==> (#[trigger] slots@[j]).wf(),
                 slot_toks.instance_id() == id,
                 forall|k: nat|
