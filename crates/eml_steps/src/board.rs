@@ -9,41 +9,59 @@ use vstd::cell::pcell::{PCell, PointsTo};
 #[allow(unused_imports)]
 use vstd::prelude::*;
 
+use crate::idle;
 use crate::set::Set;
-use crate::slot::Slot;
+use crate::slot::{Own, Slot};
+use crate::verdict;
 
 verus! {
 
 /// 1つのrunのカーネルの状態: lockの外にあるもの、workerごとの欄、眠りの集合。
 pub type Parts<N, J> = (Arc<Board>, Vec<Slot<N, J>>, Set);
 
+/// 位置を取り出す関数の答え: 取り出した位置、次の効果が求めたものなら`P`、位置の権利。
+pub(crate) type Taken<P> = (At, Option<P>, Tracked<Option<PointsTo<At>>>);
+
 /// `waiting`の中の`sleepers`の単位。下の32ビットが`searching`である。
 pub(crate) const SLEEPER: u64 = 0x1_0000_0000;
 
-/// カーネルの呼び出しの間の、workerの位置。呼び出しは`pick`で取り、`place`で戻す。
+/// カーネルの呼び出しの間の、workerの位置。位置は次に行う手順で、`idle::step`か`verdict::step`が最後に答えた効果と、
+/// それが導く位置である。呼び出しは`pick`で取り、`place`で戻す (docs/spec/scheduler.mdの「眠りと起こし」)。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[allow(inconsistent_fields)]
 pub enum At {
     /// `pick`だけがこれを答える: そのworkerはいないか、位置がほかの呼び出しの中にある。
     Out,
-    /// 起きて`running`に数えられ、ループか項か空きの手順を動かす。
+    /// 起きて`running`に数えられ、ループか項を動かす。次の手順は入口の最初の手順である: 出すことは`Publish`、空きの
+    /// 手順は`Idle`、メインのworkerのparkは`MainPark`から入る。
     Work,
-    /// 眠りの集合から`t`を取り出し、まだ`t`を起こしていない (`Slot::carry_wake`)。
-    Carry { t: usize },
-    /// worker 0のほかのworkerの`Park`が`running`を0にし、まだ`WakeZero`をしていない。
-    Owing,
-    /// worker 0のほかのworkerが眠った形に入り、まだ眠りを終えていない。
-    Slept,
-    /// 仮想の時計で眠りを終え、まだ時計の門を通っていない。
-    Risen,
-    /// worker 0が`Park`で眠った形に入り、判定を動かす。
-    Judging,
-    /// worker 0の判定の`Own`が事実を決めた。`quiet`: どれも静かだった。
-    Owned { quiet: bool },
-    /// worker 0が仮想の時計を持つ (`hold`から`free`まで)。
-    Holding,
+    /// 空きの手順の中: 次に行う効果`e`と、それが導く位置`at`。
+    Idle { at: idle::At, e: idle::Effect, sub: Sub },
+    /// worker 0の`Sleep`の中の判定: 次に行う効果`e`と、それが導く位置`at`、driverの待ちが行き詰まったか (`stalled`)。
+    Verdict { at: verdict::At, stalled: bool, e: verdict::Effect, sub: Mark },
     /// worker 0のほかのworkerがworker 0を起こし (`Slot::bye`)、まだ`running`から抜けていない。
     Leaving,
     Left,
+}
+
+/// 空きの手順の効果が、2つ以上の呼び出しにまたがって覚えるもの。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sub {
+    None,
+    /// 走査が、欄`start`から巡る順にほかの欄を`done`個訪れ、まだ何も取っていない。
+    Scan { start: u32, done: u32 },
+    /// `PassOn`が眠りの集合から取り出したworker。`Wake`がそれを起こす。
+    To(u32),
+}
+
+/// 判定の効果が、2つ以上の呼び出しにまたがって覚えるもの。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mark {
+    None,
+    /// `Own`の1つ目の呼び出しが読んだもの。2つ目の呼び出しがシェルの事実と合わせて決める。
+    Counted(Own),
+    /// `Advance`の中で、worker 0が仮想の時計を持つ (`hold`から`free`まで)。
+    Holding,
 }
 
 // workerごとの位置と一覧の長さ。ほかのworkerのものと同じキャッシュラインに載らないよう、128バイトにそろえる
@@ -292,75 +310,296 @@ impl Board {
         waiting >= SLEEPER && waiting % SLEEPER == 0
     }
 
-    /// worker `k`が`Work`にいれば、`waiting`に`d`を足すか (`up`)、引く。どちらもwrappingである。
-    fn wait_count(&self, k: usize, d: u64, up: bool) -> bool {
-        let (v, Tracked(po)) = self.pick(k);
+    #[inline(always)]
+    pub(crate) fn idle_pc(&self, k: usize, at: idle::At) -> idle::Pc {
+        idle::Pc { at, worker_0: k == 0, virtual_clock: self.virt }
+    }
+
+    /// worker `k`の位置`v`での空きの手順の次の効果が`want`なら、それが導く`Pc`と覚えたもの。`Work`での次の手順は入口
+    /// `entry`の最初の手順で、入口のない効果は`None`を渡す。
+    #[inline(always)]
+    fn idle_on(&self, k: usize, v: At, entry: Option<idle::At>, want: idle::Effect) -> Option<
+        (idle::Pc, Sub),
+    > {
         match v {
-            At::Work => {
-                proof {
-                    use_type_invariant(self);
-                }
-                if up {
-                    atomic_with_ghost!(
-                        &self.waiting => fetch_add_wrapping(d);
-                        ghost g => {}
-                    );
-                } else {
-                    atomic_with_ghost!(
-                        &self.waiting => fetch_sub_wrapping(d);
-                        ghost g => {}
-                    );
-                }
-                self.place(k, At::Work, Tracked(po));
-                true
+            At::Work => match entry {
+                Some(at) => {
+                    let r = idle::step(self.idle_pc(k, at), idle::none());
+                    if r.1.same(want) {
+                        Some((r.0, Sub::None))
+                    } else {
+                        None
+                    }
+                },
+                None => None,
             },
-            At::Out => false,
-            other => {
-                self.place(k, other, Tracked(po));
-                false
-            },
-        }
-    }
-
-    /// worker `k`の`IncSleepers`。偽は誤用である。
-    pub fn raise_sleepers(&self, k: usize) -> bool {
-        self.wait_count(k, SLEEPER, true)
-    }
-
-    /// worker `k`の`DecSleepers`。偽は誤用である。
-    pub fn lower_sleepers(&self, k: usize) -> bool {
-        self.wait_count(k, SLEEPER, false)
-    }
-
-    /// worker `k`の`IncSearching`。偽は誤用である。
-    pub fn raise_searching(&self, k: usize) -> bool {
-        self.wait_count(k, 1, true)
-    }
-
-    /// worker `k`の`DecSearching`。偽は誤用である。
-    pub fn lower_searching(&self, k: usize) -> bool {
-        self.wait_count(k, 1, false)
-    }
-
-    /// 判定の`Count`: 眠った形にないworkerがあるか。`None`は誤用である。
-    pub fn count(&self) -> Option<bool> {
-        let (v, Tracked(po)) = self.pick(0);
-        match v {
-            At::Judging | At::Owned { .. } => {
-                let running = self.running_load();
-                self.place(0, At::Judging, Tracked(po));
-                Some(running != 0)
-            },
-            At::Out => None,
-            other => {
-                self.place(0, other, Tracked(po));
+            At::Idle { at, e, sub } => if e.same(want) {
+                Some((self.idle_pc(k, at), sub))
+            } else {
                 None
             },
+            _ => None,
         }
     }
 
-    /// 判定の`Lists`: どれかの欄の一覧に仕事があるか。各欄の長さをlockなしで読む。
-    pub fn lists(&self) -> bool {
+    /// worker `k`の位置を取り出し、次の効果が`want`なら`Some`で、それが導く`Pc`と覚えたものを答える。そうでなければ
+    /// 位置を戻して`None`である。
+    #[inline(always)]
+    pub(crate) fn take_idle(&self, k: usize, entry: Option<idle::At>, want: idle::Effect) -> (r:
+        Taken<(idle::Pc, Sub)>)
+        ensures
+            r.1 is Some ==> !(r.0 is Out) && k < self.workers() && (r.2@ matches Some(p) && p.id()
+                == self.seat(k as int)),
+    {
+        let (v, Tracked(po)) = self.pick(k);
+        if matches!(v, At::Out) {
+            return (v, None, Tracked(None));
+        }
+        match self.idle_on(k, v, entry, want) {
+            Some(x) => (v, Some(x), Tracked(po)),
+            None => {
+                self.place(k, v, Tracked(po));
+                (v, None, Tracked(None))
+            },
+        }
+    }
+
+    /// `idle::step`の答え`r`を、worker `k`の位置として置く。効果`Work`の答えは`Work`である。
+    #[inline(always)]
+    pub(crate) fn settle(
+        &self,
+        k: usize,
+        r: (idle::Pc, idle::Effect),
+        sub: Sub,
+        Tracked(po): Tracked<Option<PointsTo<At>>>,
+    )
+        requires
+            k < self.workers(),
+            po matches Some(p) && p.id() == self.seat(k as int),
+    {
+        let v = match r.1 {
+            idle::Effect::Work => At::Work,
+            e => At::Idle { at: r.0.at, e, sub },
+        };
+        self.place(k, v, Tracked(po));
+    }
+
+    /// worker 0の位置`v`での判定の次の効果と、それが導く`Pc`と覚えたもの。worker 0の空きの手順の`Sleep`が判定で、その
+    /// 次の手順は入口`Start`の最初の手順である。
+    fn verdict_next(&self, v: At) -> Option<(verdict::Pc, verdict::Effect, Mark)> {
+        match v {
+            At::Idle { at: idle::At::Slept, e: idle::Effect::Sleep, .. } => {
+                let r = verdict::step(
+                    verdict::Pc {
+                        at: verdict::At::Start,
+                        virtual_clock: self.virt,
+                        stalled: false,
+                    },
+                    verdict::none(),
+                );
+                Some((r.0, r.1, Mark::None))
+            },
+            At::Verdict { at, stalled, e, sub } => Some(
+                (verdict::Pc { at, virtual_clock: self.virt, stalled }, e, sub),
+            ),
+            _ => None,
+        }
+    }
+
+    /// worker 0の位置を取り出し、判定の中なら`Some`で、次の効果、それが導く`Pc`、覚えたものを答える。そうでなければ位置を
+    /// 戻して`None`である。
+    pub(crate) fn take_verdict(&self) -> (r: Taken<(verdict::Pc, verdict::Effect, Mark)>)
+        ensures
+            r.1 is Some ==> !(r.0 is Out) && 0 < self.workers() && (r.2@ matches Some(p) && p.id()
+                == self.seat(0)),
+    {
+        let (v, Tracked(po)) = self.pick(0);
+        if matches!(v, At::Out) {
+            return (v, None, Tracked(None));
+        }
+        match self.verdict_next(v) {
+            Some(x) => (v, Some(x), Tracked(po)),
+            None => {
+                self.place(0, v, Tracked(po));
+                (v, None, Tracked(None))
+            },
+        }
+    }
+
+    /// `verdict::step`の答え`r`を、worker 0の位置として置く。
+    pub(crate) fn judged(
+        &self,
+        r: (verdict::Pc, verdict::Effect),
+        sub: Mark,
+        Tracked(po): Tracked<Option<PointsTo<At>>>,
+    )
+        requires
+            0 < self.workers(),
+            po matches Some(p) && p.id() == self.seat(0),
+    {
+        self.place(0, At::Verdict { at: r.0.at, stalled: r.0.stalled, e: r.1, sub }, Tracked(po));
+    }
+
+    /// worker 0の位置を取り出し、判定の次の効果が`want`で何も覚えていなければ、`Some`でそれが導く`Pc`を答える。そうで
+    /// なければ位置を戻して`None`である。
+    pub(crate) fn take_effect(&self, want: verdict::Effect) -> (r: (
+        Option<verdict::Pc>,
+        Tracked<Option<PointsTo<At>>>,
+    ))
+        ensures
+            r.0 is Some ==> 0 < self.workers() && (r.1@ matches Some(p) && p.id() == self.seat(0)),
+    {
+        let (v, x, Tracked(po)) = self.take_verdict();
+        match x {
+            Some((pc, e, Mark::None)) => if e.same(want) {
+                (Some(pc), Tracked(po))
+            } else {
+                self.place(0, v, Tracked(po));
+                (None, Tracked(None))
+            },
+            Some(_) => {
+                self.place(0, v, Tracked(po));
+                (None, Tracked(None))
+            },
+            None => (None, Tracked(None)),
+        }
+    }
+
+    /// worker `k`の`waiting`の効果`want`。`waiting`に`d`を足すか (`up`)、引く。どちらもwrappingである。答えは次の効果
+    /// で、`None`は誤用である。
+    fn wait_count(
+        &self,
+        k: usize,
+        want: idle::Effect,
+        entry: Option<idle::At>,
+        d: u64,
+        up: bool,
+    ) -> Option<idle::Effect> {
+        let (_, x, Tracked(po)) = self.take_idle(k, entry, want);
+        let pc = match x {
+            Some((pc, _)) => pc,
+            None => {
+                return None;
+            },
+        };
+        proof {
+            use_type_invariant(self);
+        }
+        if up {
+            atomic_with_ghost!(
+                &self.waiting => fetch_add_wrapping(d);
+                ghost g => {}
+            );
+        } else {
+            atomic_with_ghost!(
+                &self.waiting => fetch_sub_wrapping(d);
+                ghost g => {}
+            );
+        }
+        let r = idle::step(pc, idle::none());
+        self.settle(k, r, Sub::None, Tracked(po));
+        Some(r.1)
+    }
+
+    /// worker `k`の`IncSleepers`。空きの手順の入口`Idle`の最初の効果でもある。答えは次の効果で、`None`は誤用である。
+    pub fn raise_sleepers(&self, k: usize) -> Option<idle::Effect> {
+        self.wait_count(k, idle::Effect::IncSleepers, Some(idle::At::Idle), SLEEPER, true)
+    }
+
+    /// worker `k`の`DecSleepers`。答えは次の効果で、`None`は誤用である。
+    pub fn lower_sleepers(&self, k: usize) -> Option<idle::Effect> {
+        self.wait_count(k, idle::Effect::DecSleepers, None, SLEEPER, false)
+    }
+
+    /// worker `k`の`IncSearching`。答えは次の効果で、`None`は誤用である。
+    pub fn raise_searching(&self, k: usize) -> Option<idle::Effect> {
+        self.wait_count(k, idle::Effect::IncSearching, None, 1, true)
+    }
+
+    /// worker `k`の`DecSearching`。答えは次の効果で、`None`は誤用である。
+    pub fn lower_searching(&self, k: usize) -> Option<idle::Effect> {
+        self.wait_count(k, idle::Effect::DecSearching, None, 1, false)
+    }
+
+    /// worker `k`の走査の`done`回目の訪問 (0から数える) の欄。走査は欄`start`から始め、ほかの欄を番号の巡る順に訪れる。
+    /// 範囲の外なら`None`である。
+    pub(crate) fn scan_slot(&self, k: usize, start: usize, done: usize) -> Option<usize> {
+        let n = self.n;
+        if k >= n || start >= n || start == k || n < 2 {
+            return None;
+        }
+        let others = n - 1;
+        if done >= others {
+            return None;
+        }
+        // `k`を除いたほかの欄の並びでの、`start`の位置
+
+        let first = if start < k {
+            start
+        } else {
+            start - 1
+        };
+        let i = if first < others - done {
+            first + done
+        } else {
+            first - (others - done)
+        };
+        Some(
+            if i < k {
+                i
+            } else {
+                i + 1
+            },
+        )
+    }
+
+    /// 何も取らなかった走査を、ほかの欄をすべて訪れた後に終える。ほかの欄のないrunの走査は、これだけである。答えは次の
+    /// 効果で、`None`は誤用である。
+    pub fn scan_end(&self, k: usize) -> Option<idle::Effect> {
+        let (v, x, Tracked(po)) = self.take_idle(k, None, idle::Effect::Scan);
+        let (pc, sub) = match x {
+            Some(x) => x,
+            None => {
+                return None;
+            },
+        };
+        let done: usize = match sub {
+            Sub::None => 0,
+            Sub::Scan { done, .. } => done as usize,
+            Sub::To(_) => {
+                self.place(k, v, Tracked(po));
+                return None;
+            },
+        };
+        if done != self.n - 1 {
+            self.place(k, v, Tracked(po));
+            return None;
+        }
+        let r = idle::step(pc, idle::Seen { took: false, ..idle::none() });
+        self.settle(k, r, Sub::None, Tracked(po));
+        Some(r.1)
+    }
+
+    /// 判定の`Count`: 眠った形にないworkerがあるかを読む。答えは次の効果で、`None`は誤用である。
+    pub fn count(&self) -> Option<verdict::Effect> {
+        let (x, Tracked(po)) = self.take_effect(verdict::Effect::Count);
+        let pc = match x {
+            Some(pc) => pc,
+            None => {
+                return None;
+            },
+        };
+        let running = self.running_load();
+        let r = verdict::step(
+            pc,
+            verdict::Seen { others_running: running != 0, ..verdict::none() },
+        );
+        self.judged(r, Mark::None, Tracked(po));
+        Some(r.1)
+    }
+
+    /// どれかの欄の一覧に仕事があるか。各欄の長さをlockなしで読む。
+    fn listed_any(&self) -> bool {
         proof {
             use_type_invariant(self);
         }
@@ -382,6 +621,69 @@ impl Board {
             i += 1;
         }
         false
+    }
+
+    /// 判定の`Lists`: どれかの欄の一覧に仕事があるかを読む。答えは次の効果で、`None`は誤用である。
+    pub fn lists(&self) -> Option<verdict::Effect> {
+        let (x, Tracked(po)) = self.take_effect(verdict::Effect::Lists);
+        let pc = match x {
+            Some(pc) => pc,
+            None => {
+                return None;
+            },
+        };
+        let listed = self.listed_any();
+        let r = verdict::step(pc, verdict::Seen { listed, ..verdict::none() });
+        self.judged(r, Mark::None, Tracked(po));
+        Some(r.1)
+    }
+
+    /// 判定の`Registry`: シェルが登録表の区間で読んだもの`r`を受け取る。答えは次の効果で、`None`は誤用である。
+    pub fn registry(&self, r: verdict::Registered) -> Option<verdict::Effect> {
+        let (x, Tracked(po)) = self.take_effect(verdict::Effect::Registry);
+        let pc = match x {
+            Some(pc) => pc,
+            None => {
+                return None;
+            },
+        };
+        let r = verdict::step(
+            pc,
+            verdict::Seen {
+                timer: r.timer,
+                ops: r.ops,
+                signal_waiters: r.signal_waiters,
+                root: r.root,
+                ..verdict::none()
+            },
+        );
+        self.judged(r, Mark::None, Tracked(po));
+        Some(r.1)
+    }
+
+    /// `WaitUntil`か`Advance`のdriverの待ちの後の手順。`stalled`は待ちが何も進められないと答えたかである。`Advance`では
+    /// `free`の後に呼ぶ。答えは次の効果で、`None`は誤用である。
+    pub fn after_wait(&self, stalled: bool) -> Option<verdict::Effect> {
+        let (v, x, Tracked(po)) = self.take_verdict();
+        let pc = match x {
+            Some((pc, e, Mark::None)) => match e {
+                verdict::Effect::WaitUntil | verdict::Effect::Advance => pc,
+                _ => {
+                    self.place(0, v, Tracked(po));
+                    return None;
+                },
+            },
+            Some(_) => {
+                self.place(0, v, Tracked(po));
+                return None;
+            },
+            None => {
+                return None;
+            },
+        };
+        let r = verdict::step(pc, verdict::Seen { stalled, ..verdict::none() });
+        self.judged(r, Mark::None, Tracked(po));
+        Some(r.1)
     }
 
     /// `holds`を立て、前の値を返す。

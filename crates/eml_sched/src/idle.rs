@@ -3,8 +3,8 @@
 
 use eml_heap::{Ctx, Mode};
 use eml_steps::Label;
-use eml_steps::idle::{self, At as IdleAt, Effect as IdleEffect, Pc as IdlePc, Seen as IdleSeen};
-use eml_steps::verdict::{self, At, Effect, Pc, RootFact, Seen};
+use eml_steps::idle::{self, At as IdleAt, Effect as IdleEffect};
+use eml_steps::verdict::{self, Effect, Registered, RootFact};
 
 use crate::cells::CellRef;
 use crate::core::WorkerCore;
@@ -12,7 +12,7 @@ use crate::error::RunFault;
 use crate::job::{Done, Job};
 use crate::policy::{Point, Policy};
 use crate::rank;
-use crate::run::{Cause, Phase, Run};
+use crate::run::{Cause, Parked, Phase, Run};
 
 /// 空きの終わり。
 pub(crate) enum Verdict {
@@ -28,9 +28,9 @@ pub(crate) enum Verdict {
 /// worker 0の判定の終わり方。
 enum Ended {
     /// 判定は空きの手順に戻り、空きの手順は眠りを終える。起こしを渡すのは、`PassOn`がworker 0を眠りの集合から取り出した
-    /// ときだけである。
-    Restart,
-    RootClosed,
+    /// ときだけである。カーネルが答えた空きの手順の次の効果を持つ。
+    Restart(IdleEffect),
+    RootClosed(IdleEffect),
     /// workerは次の手順でループを出る。判定が止まりを記録したか、止まりを読んだ。
     Leave,
 }
@@ -39,29 +39,14 @@ enum Ended {
 pub(crate) enum Rested {
     /// `Park`の区間が静かでなかったか、誤りを記録した。メインのworkerはループに戻る。
     Awake,
-    /// メインのworkerは眠った形にあり、カーネルは`Sleep`を求めた。これは`Park`の待ちである。待ちの後、`main_woke`がそこ
-    /// からカーネルを続ける。
-    Asleep(Sleeping),
-}
-
-/// 空きの手順が、メインのworkerの`Sleep`のどこで待つか。
-#[derive(Clone, Copy)]
-pub(crate) struct Sleeping(IdlePc);
-
-fn nothing() -> IdleSeen {
-    IdleSeen {
-        probe: false,
-        popped: false,
-        took: false,
-        quiet: false,
-        zero: false,
-        other: false,
-        present: false,
-    }
+    /// メインのworkerは眠った形にあり、カーネルは`Sleep`を求めた。これは`Park`の待ちである。待ちの後、`main_woke`が
+    /// カーネルの答えから続ける。
+    Asleep,
 }
 
 /// worker `core`の空きの手順を、ループに戻るまで動かす。worker 0は眠りとして、根のスコープ`scope`の上で判定を動かす。ど
-/// の効果も、行う前に方針に知らせる。driverで待つworkerは、待ちが戻った後、カーネルの次の効果の前に`ctx`の上で集める。
+/// の効果も、行う前に方針に知らせる。効果はカーネルが前の呼び出しで答えたもので、最初の効果は入口`Idle`のものである。
+/// driverで待つworkerは、待ちが戻った後、カーネルの次の効果の前に`ctx`の上で集める。
 ///
 /// # Safety
 /// `ctx`はこのworkerのスレッドの`Ctx`で、`Exec::with`が貸したものである (docs/spec/scheduler.mdの「信頼の一覧」の
@@ -81,12 +66,7 @@ pub(crate) unsafe fn idle<M: Mode, P: Policy>(
         return Verdict::Again;
     }
     core.signs().set_phase(k, Phase::Idle);
-    let mut pc = IdlePc {
-        at: IdleAt::Idle,
-        worker_0: k == 0,
-        virtual_clock: run.virtual_clock(),
-    };
-    let mut seen = nothing();
+    let mut effect = idle::first(IdleAt::Idle, k == 0, run.virtual_clock());
     // `Delist`が読む`other`: `Park`か眠りの出口の答えと、その後の集めが見つけたものの論理和
     // (docs/spec/scheduler.mdの「眠りと起こし」)
     let mut other = false;
@@ -106,42 +86,42 @@ pub(crate) unsafe fn idle<M: Mode, P: Policy>(
         };
     }
     let end = loop {
-        let (next, effect) = idle::step(pc, seen);
         core.at(Point::Kernel(Label::Idle(effect)));
-        seen = nothing();
-        match effect {
+        effect = match effect {
             IdleEffect::IncSleepers => kernel!(run.raise_sleepers(k)),
             IdleEffect::DecSleepers => kernel!(run.lower_sleepers(k)),
             IdleEffect::IncSearching => kernel!(run.raise_searching(k)),
             IdleEffect::DecSearching => kernel!(run.lower_searching(k)),
             IdleEffect::Enlist => kernel!(run.enlist(k)),
-            IdleEffect::Delist => {
-                seen.present = kernel!(run.delist(k));
-                seen.other = std::mem::take(&mut other);
-            }
+            IdleEffect::Delist => kernel!(run.delist(k, std::mem::take(&mut other))),
             IdleEffect::PassOn => {
-                target = kernel!(run.pass_on(k));
-                seen.popped = target.is_some();
+                let (next, popped) = kernel!(run.pass_on(k));
+                target = popped;
+                next
             }
             IdleEffect::Wake => {
-                if let Some(t) = target.take() {
-                    kernel!(run.carry_wake(k, t));
-                }
+                let woke = match target.take() {
+                    Some(t) => run.carry_wake(k, t),
+                    None => Err(RunFault::Internal("a worker wakes nobody it took out")),
+                };
+                kernel!(woke)
             }
             IdleEffect::Scan => {
-                taken = kernel!(scan(core, &run));
-                seen.took = taken.is_some();
+                let (took, next) = kernel!(scan(core, &run));
+                taken = took;
+                next
             }
-            IdleEffect::Park => {
-                let parked = kernel!(run.park(k));
-                seen.quiet = parked.quiet;
-                seen.zero = parked.zero;
-                other = parked.other;
-                if !parked.quiet {
+            IdleEffect::Park => match kernel!(run.park(k)) {
+                Parked::Awake { other: read, next } => {
                     // SAFETY: この関数の`# Safety`による。
-                    other |= unsafe { collect_woken(core, ctx) };
+                    other = read | unsafe { collect_woken(core, ctx) };
+                    next
                 }
-            }
+                Parked::Slept { next } | Parked::Zero { next } => {
+                    other = false;
+                    next
+                }
+            },
             IdleEffect::WakeZero => kernel!(run.wake_zero(k)),
             IdleEffect::Sleep if k == 0 => {
                 let Some(scope) = scope else {
@@ -156,26 +136,33 @@ pub(crate) unsafe fn idle<M: Mode, P: Policy>(
                 };
                 // SAFETY: この関数の`# Safety`による。
                 match unsafe { judge(core, ctx, &run, scope) } {
-                    Ended::Restart => {
+                    Ended::Restart(next) => {
                         // SAFETY: この関数の`# Safety`による。
                         unsafe { collect_woken(core, ctx) };
                         other = true;
+                        next
                     }
-                    Ended::RootClosed => {
+                    Ended::RootClosed(next) => {
                         closed = true;
                         other = true;
+                        next
                     }
                     // 根のスコープのない所と同じく、カーネルの`Delist`と`DecSleepers`はわざと飛ばす
                     Ended::Leave => break Verdict::Again,
                 }
             }
-            // SAFETY: この関数の`# Safety`による。
-            IdleEffect::Sleep => other = kernel!(unsafe { sleep(core, ctx, &run) }),
+            IdleEffect::Sleep => {
+                // SAFETY: この関数の`# Safety`による。
+                let (woke, next) = kernel!(unsafe { sleep(core, ctx, &run) });
+                other = woke;
+                next
+            }
             IdleEffect::Gate => {
-                kernel!(run.pass(k));
+                let next = kernel!(run.pass(k));
                 // 仮想の時計では、眠りの後の集めは門を通った後である (docs/spec/scheduler.mdの「時計」)
                 // SAFETY: この関数の`# Safety`による。
                 other |= unsafe { collect_woken(core, ctx) };
+                next
             }
             IdleEffect::Work => {
                 break match (taken.take(), closed) {
@@ -195,8 +182,7 @@ pub(crate) unsafe fn idle<M: Mode, P: Policy>(
                 // 根のスコープのない所と同じく、カーネルの`Delist`と`DecSleepers`はわざと飛ばす
                 break Verdict::Again;
             }
-        }
-        pc = next;
+        };
     };
     core.signs().set_phase(k, Phase::Run);
     end
@@ -213,12 +199,7 @@ pub(crate) fn main_park<P: Policy>(core: &mut WorkerCore<P>) -> Rested {
         return Rested::Awake;
     }
     core.signs().set_phase(k, Phase::Idle);
-    let mut pc = IdlePc {
-        at: IdleAt::MainPark,
-        worker_0: false,
-        virtual_clock: run.virtual_clock(),
-    };
-    let mut seen = nothing();
+    let mut effect = idle::first(IdleAt::MainPark, false, run.virtual_clock());
     macro_rules! kernel {
         ($done:expr) => {
             match $done {
@@ -231,17 +212,13 @@ pub(crate) fn main_park<P: Policy>(core: &mut WorkerCore<P>) -> Rested {
         };
     }
     let rested = loop {
-        let (next, effect) = idle::step(pc, seen);
         core.at(Point::Kernel(Label::Idle(effect)));
-        seen = nothing();
-        match effect {
-            IdleEffect::Park => {
-                let parked = kernel!(run.park(k));
-                seen.quiet = parked.quiet;
-                seen.zero = parked.zero;
-            }
+        effect = match effect {
+            IdleEffect::Park => match kernel!(run.park(k)) {
+                Parked::Awake { next, .. } | Parked::Slept { next } | Parked::Zero { next } => next,
+            },
             IdleEffect::WakeZero => kernel!(run.wake_zero(k)),
-            IdleEffect::Sleep => break Rested::Asleep(Sleeping(next)),
+            IdleEffect::Sleep => break Rested::Asleep,
             IdleEffect::Work => break Rested::Awake,
             _ => {
                 run.record(
@@ -252,21 +229,19 @@ pub(crate) fn main_park<P: Policy>(core: &mut WorkerCore<P>) -> Rested {
                 );
                 break Rested::Awake;
             }
-        }
-        pc = next;
+        };
     };
     core.signs().set_phase(k, Phase::Run);
     rested
 }
 
-/// 待ちの後の、メインのworkerのparkの残り。`sleeping`から続くカーネルの効果で、仮想の時計では時計の門、次に`Work`である
-/// 。どれも先に方針に知らせる (docs/spec/scheduler.mdの「メインのworkerの待ち」「時計」)。
-pub(crate) fn main_woke<P: Policy>(core: &mut WorkerCore<P>, sleeping: Sleeping) {
+/// 眠りを終えた後の、メインのworkerのparkの残り。`effect`は眠りを終えた区間でカーネルが答えた次の効果で、仮想の時計では
+/// 時計の門、次に`Work`である。どれも先に方針に知らせる (docs/spec/scheduler.mdの「メインのworkerの待ち」「時計」)。
+pub(crate) fn main_woke<P: Policy>(core: &mut WorkerCore<P>, effect: IdleEffect) {
     let k = core.index();
     let run = core.run().clone();
-    let mut pc = sleeping.0;
+    let mut effect = effect;
     loop {
-        let (next, effect) = idle::step(pc, nothing());
         core.at(Point::Kernel(Label::Idle(effect)));
         let done = match effect {
             IdleEffect::Gate => run.pass(k),
@@ -275,64 +250,56 @@ pub(crate) fn main_woke<P: Policy>(core: &mut WorkerCore<P>, sleeping: Sleeping)
                 "the idle kernel asked the main worker for another effect",
             )),
         };
-        if let Err(fault) = done {
-            run.record(k, Cause::Fault(fault));
-            return;
+        match done {
+            Ok(next) => effect = next,
+            Err(fault) => {
+                run.record(k, Cause::Fault(fault));
+                return;
+            }
         }
-        pc = next;
     }
 }
 
 /// worker `core`が、項の中から`job`を出す。`Push`が自分の欄の1つの区間で仕事を積んで`listed`を上げ、同じ呼び出しで、
-/// 眠ったworkerがいて探すworkerがいないかを読む。そうなら起こしを渡す。仕事の通し番号を返す
+/// 眠ったworkerがいて探すworkerがいないかを読む。そうならカーネルは次に起こしを渡させる。仕事の通し番号を返す
 /// (docs/spec/scheduler.mdの「仕事の一覧」)。
 pub(crate) fn publish<P: Policy>(core: &mut WorkerCore<P>, job: Job) -> Result<u64, RunFault> {
     let k = core.index();
     // `Run`の`Arc`は複製せずに`core.run()`から呼ぶ。複製はforkごとにlockの付いた操作を2回足す
     // (docs/spec/scheduler.mdの「`par`のforkとjoin」)
-    let mut pc = IdlePc {
-        at: IdleAt::Publish,
-        worker_0: k == 0,
-        virtual_clock: core.run().virtual_clock(),
-    };
-    let mut job = Some(job);
-    let mut seen = nothing();
-    let mut serial = None;
+    let first = idle::first(IdleAt::Publish, k == 0, core.run().virtual_clock());
+    core.at(Point::Kernel(Label::Idle(first)));
+    if first != IdleEffect::Push {
+        return Err(RunFault::Internal(
+            "the idle kernel asked a publisher for another effect",
+        ));
+    }
+    let join = matches!(job.done, Done::Join { .. });
+    if !join {
+        core.set_own(true);
+    }
+    let (serial, mut effect) = core.run().push(k, job, join)?;
     let mut target = None;
     loop {
-        let (next, effect) = idle::step(pc, seen);
         core.at(Point::Kernel(Label::Idle(effect)));
-        seen = nothing();
-        match effect {
-            IdleEffect::Push => {
-                let job = job.take().expect("a publish pushes once");
-                let join = matches!(job.done, Done::Join { .. });
-                if !join {
-                    core.set_own(true);
-                }
-                let (pushed, probe) = core.run().push(k, job, join)?;
-                serial = Some(pushed);
-                seen.probe = probe;
-            }
+        effect = match effect {
             IdleEffect::PassOn => {
-                target = core.run().pass_on(k)?;
-                seen.popped = target.is_some();
+                let (next, popped) = core.run().pass_on(k)?;
+                target = popped;
+                next
             }
-            IdleEffect::Wake => {
-                if let Some(t) = target.take() {
-                    core.run().carry_wake(k, t)?;
-                }
-            }
-            IdleEffect::Work => break,
+            IdleEffect::Wake => match target.take() {
+                Some(t) => core.run().carry_wake(k, t)?,
+                None => return Err(RunFault::Internal("a worker wakes nobody it took out")),
+            },
+            IdleEffect::Work => return Ok(serial),
             _ => {
                 return Err(RunFault::Internal(
                     "the idle kernel asked a publisher for another effect",
                 ));
             }
-        }
-        pc = next;
+        };
     }
-    serial.ok_or(RunFault::Internal("a publish ends without a push"))
 }
 
 /// ループの`Detached`。workerの自分の一覧の最も古いセルの仕事を、その欄の1つの区間で取る。
@@ -341,29 +308,39 @@ pub(crate) fn detached<P: Policy>(core: &mut WorkerCore<P>) -> Option<Job> {
     core.run().take_detached(k)
 }
 
-/// ループの`Foreign`。空きの手順の`Scan`と同じく、仕事のある最初のほかのworkerの一覧の最も古い仕事を取る。
+/// ループの`Foreign`。空きの手順の`Scan`と同じく、仕事のある最初のほかのworkerの一覧の最も古い仕事を取る。ループは
+/// `Work`にいるので、カーネルは位置を変えない。
 pub(crate) fn foreign<P: Policy>(
     core: &mut WorkerCore<P>,
 ) -> Result<Option<(Job, u32, u64)>, RunFault> {
-    let run = core.run().clone();
-    scan(core, &run)
-}
-
-/// 次の始めの欄から、ほかのすべてのworkerの一覧をそれぞれその欄の1つの区間で1回ずつ訪れ、仕事のある最初の一覧の最も古い
-/// 仕事を取る。取ったものは`claims`に数える。
-/// 仕事は、それを持っていた一覧のworkerと、そこでの通し番号とともに返る。
-fn scan<P: Policy>(
-    core: &mut WorkerCore<P>,
-    run: &Run,
-) -> Result<Option<(Job, u32, u64)>, RunFault> {
     let k = core.index();
+    let run = core.run().clone();
     for from in core.victims() {
-        if let Some((serial, job)) = run.scan_visit(k, from)? {
+        if let Some((serial, job, _)) = run.scan_visit(k, from)? {
             run.claimed();
             return Ok(Some((job, from, serial)));
         }
     }
     Ok(None)
+}
+
+/// 空きの手順の`Scan`。次の始めの欄から、ほかのすべてのworkerの一覧をそれぞれその欄の1つの区間で1回ずつ、番号の巡る順
+/// に訪れ、仕事のある最初の一覧の最も古い仕事を取る。取ったものは`claims`に数える。仕事は、それを持っていた一覧の
+/// workerと、そこでの通し番号とともに返る。何も取らなかった走査は、カーネルの`scan_end`で終える。どちらでも次の効果を
+/// 返す。
+#[allow(clippy::type_complexity)]
+fn scan<P: Policy>(
+    core: &mut WorkerCore<P>,
+    run: &Run,
+) -> Result<(Option<(Job, u32, u64)>, IdleEffect), RunFault> {
+    let k = core.index();
+    for from in core.victims() {
+        if let Some((serial, job, next)) = run.scan_visit(k, from)? {
+            run.claimed();
+            return Ok((Some((job, from, serial)), next));
+        }
+    }
+    Ok((None, run.scan_end(k)?))
 }
 
 /// `woken`を下ろした区間の後の集め。ただの起こしが運ぶのは`woken`だけである。driverは次の`wait`、`completions`、
@@ -390,7 +367,7 @@ unsafe fn collect_woken<M: Mode, P: Policy>(core: &mut WorkerCore<P>, ctx: &mut 
 /// 早い期限が来るまでそのdriverで、ほかは眠った形が終わるまで欄の条件変数で待つ。driverの待ちが戻ったら、欄の区間で形
 /// を終える。本物の時計では、カーネルの次の効果の前にここで集める。仮想の時計では次の効果が時計の門で、集めるのはその
 /// 後である (docs/spec/scheduler.mdの「時計」)。受け箱に知らせがあるか、止まりがあるか、待ちが自分で戻ったか、集めた後
-/// で準備のできた列が空でないかループの受け箱の事実が立つかを返す (docs/spec/scheduler.mdの「眠りと起こし」)。
+/// で準備のできた列が空でないかループの受け箱の事実が立つかと、次の効果を返す (docs/spec/scheduler.mdの「眠りと起こし」)。
 ///
 /// # Safety
 /// `idle`と同じ。
@@ -398,34 +375,35 @@ unsafe fn sleep<M: Mode, P: Policy>(
     core: &mut WorkerCore<P>,
     ctx: &mut Ctx<M>,
     run: &Run,
-) -> Result<bool, RunFault> {
+) -> Result<(bool, IdleEffect), RunFault> {
     let k = core.index();
     // 自分の区画の期限まで待つ。期限がなければ、保留がなくても戻らない。起こしはdriverのwakerを鳴らす
     let deadline = core.own_deadline().unwrap_or(u64::MAX);
-    let other = match core.wait_in_driver(Some(deadline)) {
+    let (other, next) = match core.wait_in_driver(Some(deadline)) {
         // 仮想の時計のworkerの期限は、時計を進めたworker 0のただの起こしが運ぶ
         None => run.sleep(k)?,
         Some(waited) => {
-            let other = run.woke(k)?;
+            let woke = run.woke(k)?;
             if let Err(fault) = waited {
                 run.record(k, Cause::Fault(fault));
-                return Ok(true);
+                return Ok((true, woke.1));
             }
-            other
+            woke
         }
     };
     if run.virtual_clock() {
-        return Ok(other);
+        return Ok((other, next));
     }
     // ほかのworkerのただの起こしで戻った待ちでも、集めた完了がタスクを積んだか、項を開いたmailの借りができていれば、
     // ループにすることがある。`Park`はどちらも読まないので、ここで答えないとworkerはまた眠る
     // SAFETY: この関数の`# Safety`による。
     let collected = unsafe { collect_woken(core, ctx) };
-    Ok(other || collected)
+    Ok((other || collected, next))
 }
 
-/// 根のスコープ`scope`の上で、worker 0の判定を終わりまで動かす。行き詰まらなかったdriverの待ちの後は、次の効果の前に
-/// 集める (docs/spec/scheduler.mdの「判定」)。
+/// 根のスコープ`scope`の上で、worker 0の判定を終わりまで動かす。効果はカーネルが前の呼び出しで答えたもので、最初の効果
+/// は入口`Start`のものである。行き詰まらなかったdriverの待ちの後は、次の効果の前に集める (docs/spec/scheduler.mdの
+/// 「判定」)。
 ///
 /// # Safety
 /// `idle`と同じ。
@@ -436,42 +414,49 @@ unsafe fn judge<M: Mode, P: Policy>(
     scope: CellRef,
 ) -> Ended {
     let k = core.index();
-    let mut pc = Pc {
-        at: At::Start,
-        virtual_clock: run.virtual_clock(),
-        stalled: false,
-    };
-    let mut seen = quiet();
+    let mut effect = verdict::first(run.virtual_clock());
     loop {
-        let (next, effect) = verdict::step(pc, seen);
         core.at(Point::Kernel(Label::Verdict(effect)));
-        // 集めと期限の来た持ち主の起こしの後で落ちる。早く戻るときも巻き戻しでも落ちるので、時計の門をこの`Advance`
-        // より後まで閉じたままにすることはない (docs/spec/scheduler.mdの「時計」)
-        let _advancing = (effect == Effect::Advance).then(|| Advancing(run));
-        let read = perform(core, run, scope, effect);
-        if let (Effect::WaitUntil | Effect::Advance, Ok(read)) = (effect, &read)
-            && !read.stalled
-        {
-            // SAFETY: この関数の`# Safety`による。
-            if let Err(fault) = unsafe { core.collect(ctx, false) } {
-                run.record(k, Cause::Fault(fault));
-                return Ended::Leave;
+        let next = match effect {
+            Effect::WaitUntil | Effect::Advance => {
+                // 集めと期限の来た持ち主の起こしの後で落ちる。早く戻るときも巻き戻しでも落ちるので、時計の門をこの
+                // `Advance`より後まで閉じたままにすることはない (docs/spec/scheduler.mdの「時計」)
+                let advancing = (effect == Effect::Advance).then(|| Advancing(run));
+                let waited = match wait(core, run, effect) {
+                    Ok(waited) => waited,
+                    Err(fault) => {
+                        run.record(k, Cause::Fault(fault));
+                        return Ended::Leave;
+                    }
+                };
+                if !matches!(waited, Waited::Stalled) {
+                    // SAFETY: この関数の`# Safety`による。
+                    if let Err(fault) = unsafe { core.collect(ctx, false) } {
+                        run.record(k, Cause::Fault(fault));
+                        return Ended::Leave;
+                    }
+                    // 期限の来たほかの区画の持ち主は、集めの後で起こす。worker 0自身のタイマーと予定のシグナルが先に
+                    // 満ちるので、予定のシグナルは、同じミリ秒のほかのworkerのタイマーがタスクを再開するより前に満ちる
+                    // (docs/spec/scheduler.mdの「時計」)
+                    if effect == Effect::Advance
+                        && let Err(fault) = wake_due(core, run)
+                    {
+                        run.record(k, Cause::Fault(fault));
+                        return Ended::Leave;
+                    }
+                }
+                // 待ちの後の手順は`free`の後である。カーネルは時計を持つ間の位置を`Advance`のままにする
+                drop(advancing);
+                match waited {
+                    Waited::Next(next) => Ok(next),
+                    Waited::Stalled => kernel(run, k, run.after_wait(true)),
+                    Waited::Woke => kernel(run, k, run.after_wait(false)),
+                }
             }
-            // 期限の来たほかの区画の持ち主は、集めの後で起こす。worker 0自身のタイマーと予定のシグナルが先に満ちるので、
-            // 予定のシグナルは、同じミリ秒のほかのworkerのタイマーがタスクを再開するより前に満ちる
-            // (docs/spec/scheduler.mdの「時計」)
-            if effect == Effect::Advance
-                && let Err(fault) = wake_due(core, run)
-            {
-                run.record(k, Cause::Fault(fault));
-                return Ended::Leave;
-            }
-        }
-        match read {
-            Ok(read) => {
-                pc = next;
-                seen = read;
-            }
+            _ => perform(core, run, scope, effect),
+        };
+        match next {
+            Ok(next) => effect = next,
             Err(ended) => return ended,
         }
     }
@@ -486,15 +471,25 @@ impl Drop for Advancing<'_> {
     }
 }
 
+/// 判定の2つのdriverの待ちの終わり方。
+enum Waited {
+    /// driverが何も進められないと答えた。眠った形はそのままである。
+    Stalled,
+    /// 待ちが戻り、欄の区間で眠った形を終えた。
+    Woke,
+    /// driverのない`WaitUntil`の、欄の条件変数の待ちが終わった。カーネルは判定の次の効果を答えた。
+    Next(Effect),
+}
+
 /// 判定の2つのdriverの待ち。`WaitUntil`はworker 0自身の区画のいちばん早い期限まで、`Advance`はどの区画かのいちばん早い
 /// 期限まで待ち、仮想の時計を`Advance`はそこまで進める。期限がなければ、`Advance`と、worker 0のdriverがrunのすべての
 /// 操作を持つとき (`!Run::hosts_apart`) の`WaitUntil`は期限なしで待ち、driverが`Ok(false)`で答えたら眠った形はそのまま
-/// で`stalled`を返す。ほかのrunの`WaitUntil`は、保留がなくても戻らない期限なしの待ち (`u64::MAX`) で待つ。期限があれば
+/// で`Stalled`を返す。ほかのrunの`WaitUntil`は、保留がなくても戻らない期限なしの待ち (`u64::MAX`) で待つ。期限があれば
 /// driverを作ってから待つ。期限のある`Advance`は、まず期限なしに1回待ち、それが何も返さなければworker 0の欄で
 /// `running`を読み直して時計の門を閉じてから (`Run::hold`) 期限まで待つ。driverのない`WaitUntil`は欄の条件変数で
 /// 待つ。driverの待ちが戻ったら、欄の区間で眠った形を終える。期限の来たほかの区画の持ち主はここでは起こさず、判定が集め
-/// の後で起こす (`wake_due`、docs/spec/scheduler.mdの「判定」「時計」)。行き詰まったかを返す。
-fn wait<P: Policy>(core: &WorkerCore<P>, run: &Run, effect: Effect) -> Result<bool, RunFault> {
+/// の後で起こす (`wake_due`、docs/spec/scheduler.mdの「判定」「時計」)。
+fn wait<P: Policy>(core: &WorkerCore<P>, run: &Run, effect: Effect) -> Result<Waited, RunFault> {
     let k = core.index();
     let advance = effect == Effect::Advance;
     let alone = !run.hosts_apart();
@@ -521,29 +516,26 @@ fn wait<P: Policy>(core: &WorkerCore<P>, run: &Run, effect: Effect) -> Result<bo
             Some(Ok(false)) | None => {}
             Some(Ok(true)) => {
                 run.woke(k)?;
-                return Ok(false);
+                return Ok(Waited::Woke);
             }
             Some(Err(fault)) => return Err(fault),
         }
         if !run.hold()? {
             run.woke(k)?;
-            return Ok(false);
+            return Ok(Waited::Woke);
         }
     }
     match core.wait_in_driver(deadline) {
-        None if !advance => {
-            run.wait(k);
-            Ok(false)
-        }
+        None if !advance => Ok(Waited::Next(run.rest()?)),
         None => Err(RunFault::Internal(
             "the verdict advances a clock without a driver",
         )),
         Some(Err(fault)) => Err(fault),
-        // `stalled`として返さない`Ok(false)`は眠った形を終えるので、workerは集める前に数えられる
-        Some(Ok(false)) if alone => Ok(true),
+        // `Stalled`として返さない`Ok(false)`は眠った形を終えるので、workerは集める前に数えられる
+        Some(Ok(false)) if alone => Ok(Waited::Stalled),
         Some(Ok(false)) | Some(Ok(true)) => {
             run.woke(k)?;
-            Ok(false)
+            Ok(Waited::Woke)
         }
     }
 }
@@ -564,44 +556,18 @@ fn wake_due<P: Policy>(core: &WorkerCore<P>, run: &Run) -> Result<(), RunFault> 
     Ok(())
 }
 
-/// 何も読んでいない事実。判定の最初の効果は何も読まない。
-fn quiet() -> Seen {
-    Seen {
-        others_running: false,
-        listed: false,
-        timer: false,
-        ops: false,
-        signal_waiters: false,
-        root: RootFact::Open,
-        inbox: false,
-        woken: false,
-        mail: false,
-        notice: false,
-        stop: false,
-        holds: false,
-        owed: false,
-        stalled: false,
-    }
-}
-
-/// 判定の効果を1つ行い、そこで読んだものか、判定の終わり方を返す。
+/// 判定の効果のうちdriverの待ちでないものを1つ行い、そこで読んだものをカーネルに渡す。カーネルが答えた次の効果か、判定
+/// の終わり方を返す。
 fn perform<P: Policy>(
     core: &WorkerCore<P>,
     run: &Run,
     scope: CellRef,
     effect: Effect,
-) -> Result<Seen, Ended> {
+) -> Result<Effect, Ended> {
     let k = core.index();
-    let read = quiet();
     match effect {
-        Effect::Count => Ok(Seen {
-            others_running: kernel(run, k, run.running())?,
-            ..read
-        }),
-        Effect::Lists => Ok(Seen {
-            listed: run.any_listed(),
-            ..read
-        }),
+        Effect::Count => kernel(run, k, run.running()),
+        Effect::Lists => kernel(run, k, run.any_listed()),
         Effect::Registry => {
             let mut registry = rank::registry(core.shared());
             let root = match registry.closed(scope) {
@@ -613,63 +579,43 @@ fn perform<P: Policy>(
                     return Err(Ended::Leave);
                 }
             };
-            let seen = Seen {
+            let read = Registered {
                 timer: registry.deadlines().next().is_some(),
                 ops: registry.in_flight_all() > 0,
                 signal_waiters: registry.relay && registry.signal_bits() != 0,
                 root,
-                ..read
             };
             drop(registry);
             // 仮想の時計のworker 0は、どの区画の期限のためのdriverも、期限を読んだここで作る。`Own`より前なので、`Own`の
             // 後の起こしはそのdriverのwakerを鳴らし、`Advance`に時計を進めさせない (docs/spec/scheduler.mdの「時計」)
-            if seen.timer
+            if read.timer
                 && run.virtual_clock()
                 && let Err(fault) = core.make_driver()
             {
                 run.record(k, Cause::Fault(fault));
                 return Err(Ended::Leave);
             }
-            Ok(seen)
+            kernel(run, k, run.registry(read))
         }
-        Effect::Own => {
-            let own = kernel(run, k, run.own())?;
-            Ok(Seen {
-                inbox: own.inbox,
-                woken: own.woken,
-                others_running: own.others_running,
-                mail: own.mail,
-                notice: own.notice,
-                stop: own.stop,
-                owed: own.owed,
-                holds: own.holds,
-                ..read
-            })
-        }
-        Effect::Wait => {
-            run.wait(k);
-            Ok(read)
-        }
-        Effect::Restart => {
-            kernel(run, k, run.restart())?;
-            Err(Ended::Restart)
-        }
-        Effect::RootClosed => {
-            kernel(run, k, run.restart())?;
-            Err(Ended::RootClosed)
-        }
+        Effect::Own => kernel(run, k, run.own()),
+        Effect::Wait => kernel(run, k, run.rest()),
+        Effect::Restart => Err(Ended::Restart(kernel(run, k, run.restart())?)),
+        Effect::RootClosed => Err(Ended::RootClosed(kernel(run, k, run.restart())?)),
         Effect::Deadlock => {
             run.record(k, Cause::Fault(RunFault::Deadlock));
             Err(Ended::Leave)
         }
         Effect::Stop => Err(Ended::Leave),
-        Effect::WaitUntil | Effect::Advance => match wait(core, run, effect) {
-            Ok(stalled) => Ok(Seen { stalled, ..read }),
-            Err(fault) => {
-                run.record(k, Cause::Fault(fault));
-                Err(Ended::Leave)
-            }
-        },
+        // `judge`がdriverの待ちとして行う
+        Effect::WaitUntil | Effect::Advance => {
+            run.record(
+                k,
+                Cause::Fault(RunFault::Internal(
+                    "the verdict waits outside its driver wait",
+                )),
+            );
+            Err(Ended::Leave)
+        }
     }
 }
 
@@ -686,7 +632,8 @@ mod tests {
     use std::sync::Arc;
 
     use eml_heap::{Control, Limits, Word};
-    use eml_steps::verdict::{Effect, Seen};
+    use eml_steps::idle::Effect as IdleEffect;
+    use eml_steps::verdict::{Effect, Registered, RootFact};
 
     use super::perform;
     use crate::cells::CellRef;
@@ -694,20 +641,60 @@ mod tests {
     use crate::driver::Clock;
     use crate::job::{Done, Job, Marked};
     use crate::policy::InOrder;
-    use crate::run::{Run, Signs};
+    use crate::run::{Parked, Run, Signs};
+
+    /// worker `k`が効果`effect`から空きの手順を順に行い、仕事に戻る。
+    fn to_work(run: &Run, k: u32, mut effect: IdleEffect) {
+        let mut target = None;
+        loop {
+            effect = match effect {
+                IdleEffect::Delist => run.delist(k, false).unwrap(),
+                IdleEffect::DecSleepers => run.lower_sleepers(k).unwrap(),
+                IdleEffect::PassOn => {
+                    let (next, t) = run.pass_on(k).unwrap();
+                    target = t;
+                    next
+                }
+                IdleEffect::Wake => run.carry_wake(k, target.take().unwrap()).unwrap(),
+                IdleEffect::Work => return,
+                other => panic!("{other:?}"),
+            };
+        }
+    }
+
+    /// worker 0が空きの手順を順に行い、何も見つけずにparkしてrunの最後の眠り手になり、判定の`Count`を行う。
+    fn count_in_turn(run: &Run) -> Effect {
+        let mut effect = run.raise_sleepers(0).unwrap();
+        loop {
+            effect = match effect {
+                IdleEffect::Enlist => run.enlist(0).unwrap(),
+                IdleEffect::Scan => {
+                    assert!(run.scan_visit(0, 1).unwrap().is_none());
+                    run.scan_end(0).unwrap()
+                }
+                IdleEffect::Park => {
+                    assert!(matches!(run.park(0).unwrap(), Parked::Zero { .. }));
+                    return run.running().unwrap();
+                }
+                other => panic!("{other:?}"),
+            };
+        }
+    }
 
     /// 判定の`Lists`は、ほかのworkerの一覧に載った仕事を読み、仕事が取られた後は何も読まない。このスケジューラのrunで
     /// は、ほかのworkerが動いていないのに仕事が載っている形はまだ起きないので、この単体テストがその読みを固定する
-    /// (docs/spec/scheduler.mdの「判定」)。
+    /// (docs/spec/scheduler.mdの「判定」)。どのworkerも手順の順に効果を行う。仕事を載せるのは、仕事を載せたまま眠れる
+    /// メインのworkerである。
     #[test]
     fn the_verdict_reads_a_listed_job() {
         let control = Arc::new(Control::new(Limits::default()));
-        let run = Arc::new(Run::new(control.clone(), 2, Clock::Real.start()));
+        let run = Arc::new(Run::separate(control.clone(), 1, Clock::Real.start(), None));
         let core = WorkerCore::new(0, InOrder, control, run.clone(), Arc::new(Signs::new(2)));
         let scope = CellRef::decode(0);
         let lists = || match perform(&core, &run, scope, Effect::Lists) {
-            Ok(Seen { listed, .. }) => listed,
-            Err(_) => panic!("`Lists` ends the verdict"),
+            Ok(Effect::Restart) => true,
+            Ok(Effect::Registry) => false,
+            _ => panic!("`Lists` ends the verdict"),
         };
         let job = Job {
             // SAFETY: 即値は`share`なしにworkerの間を渡り、参照を持たないので、この`Marked`はSM-6が守るものを何も持たな
@@ -717,10 +704,28 @@ mod tests {
             site: 0,
             done: Done::Cell(scope),
         };
+        assert!(matches!(run.park(1).unwrap(), Parked::Slept { .. }));
+        assert_eq!(count_in_turn(&run), Effect::Lists);
         assert!(!lists());
-        assert!(run.push(1, job, false).is_ok());
+        let read = Registered {
+            timer: false,
+            ops: false,
+            signal_waiters: false,
+            root: RootFact::None,
+        };
+        assert_eq!(run.registry(read).unwrap(), Effect::Own);
+        run.wake(0);
+        assert_eq!(run.own().unwrap(), Effect::Restart);
+        to_work(&run, 0, run.restart().unwrap());
+        assert_eq!(count_in_turn(&run), Effect::Lists);
+        assert_eq!(run.rise(1, true).unwrap(), Some(IdleEffect::Work));
+        let (_, effect) = run.push(1, job, false).unwrap();
+        to_work(&run, 1, effect);
+        assert!(!matches!(run.park(1).unwrap(), Parked::Awake { .. }));
         assert!(lists());
+        to_work(&run, 0, run.restart().unwrap());
         assert!(matches!(run.scan_visit(0, 1), Ok(Some(_))));
+        assert_eq!(count_in_turn(&run), Effect::Lists);
         assert!(!lists());
     }
 }

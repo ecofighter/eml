@@ -107,6 +107,61 @@ pub struct Seen {
     pub present: bool,
 }
 
+/// 何も読んでいない`Seen`。入口の手順は何も読まない。
+pub open spec fn unread() -> Seen {
+    Seen {
+        probe: false,
+        popped: false,
+        took: false,
+        quiet: false,
+        zero: false,
+        other: false,
+        present: false,
+    }
+}
+
+pub(crate) fn none() -> (r: Seen)
+    ensures
+        r == unread(),
+{
+    Seen {
+        probe: false,
+        popped: false,
+        took: false,
+        quiet: false,
+        zero: false,
+        other: false,
+        present: false,
+    }
+}
+
+impl Effect {
+    /// `self == o`の実行できる形。導いた`PartialEq`には仕様がないので、カーネルはこれで比べる。
+    pub fn same(self, o: Effect) -> (r: bool)
+        ensures
+            r == (self == o),
+    {
+        matches!(
+            (self, o),
+            (Effect::Push, Effect::Push)
+            | (Effect::PassOn, Effect::PassOn)
+            | (Effect::Wake, Effect::Wake)
+            | (Effect::IncSleepers, Effect::IncSleepers)
+            | (Effect::DecSleepers, Effect::DecSleepers)
+            | (Effect::IncSearching, Effect::IncSearching)
+            | (Effect::DecSearching, Effect::DecSearching)
+            | (Effect::Enlist, Effect::Enlist)
+            | (Effect::Delist, Effect::Delist)
+            | (Effect::Scan, Effect::Scan)
+            | (Effect::Park, Effect::Park)
+            | (Effect::WakeZero, Effect::WakeZero)
+            | (Effect::Sleep, Effect::Sleep)
+            | (Effect::Gate, Effect::Gate)
+            | (Effect::Work, Effect::Work)
+        )
+    }
+}
+
 pub open spec fn to(pc: Pc, at: At, e: Effect) -> (Pc, Effect) {
     (Pc { at, worker_0: pc.worker_0, virtual_clock: pc.virtual_clock }, e)
 }
@@ -279,6 +334,16 @@ pub fn step(pc: Pc, seen: Seen) -> (r: (Pc, Effect))
         At::Done => (At::Done, Effect::Work),
     };
     (Pc { at, worker_0: pc.worker_0, virtual_clock: pc.virtual_clock }, e)
+}
+
+/// 入口`entry`の最初の効果。入口の手順は何も読まないので、シェルはこれを`step`なしに求める。カーネルはその後の手順を
+/// 自分の記録の上で決める (docs/spec/scheduler.mdの「眠りと起こし」)。
+#[inline(always)]
+pub fn first(entry: At, worker_0: bool, virtual_clock: bool) -> (e: Effect)
+    ensures
+        e == step_spec(Pc { at: entry, worker_0, virtual_clock }, unread()).1,
+{
+    step(Pc { at: entry, worker_0, virtual_clock }, none()).1
 }
 
 } // verus!

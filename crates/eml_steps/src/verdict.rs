@@ -5,8 +5,9 @@ use vstd::prelude::*;
 
 verus! {
 
-/// 各効果はシェルの1回のアトミックな読み、1つの区間か1回の待ちで、シェルはそこで読んだものだけを返す。worker 0は`Park`
-/// から、起こす側か自分から戻るdriverの待ちが終わらせるまで眠った形のままであり、遅くとも判定の最後の効果で終わる。
+/// 各効果は、1回のアトミックな読み、1つの区間か1回の待ちを行うカーネルの呼び出しである。シェルは自分が読んだ事実を、
+/// それを読む呼び出しの引数として渡し、次の効果はカーネルが決める。worker 0は`Park`から、起こす側か自分から戻るdriverの
+/// 待ちが終わらせるまで眠った形のままであり、遅くとも判定の最後の効果で終わる。
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Effect {
     /// `running`を読む。
@@ -29,6 +30,29 @@ pub enum Effect {
     RootClosed,
     Deadlock,
     Stop,
+}
+
+impl Effect {
+    /// `self == o`の実行できる形。導いた`PartialEq`には仕様がないので、カーネルはこれで比べる。
+    pub fn same(self, o: Effect) -> (r: bool)
+        ensures
+            r == (self == o),
+    {
+        matches!(
+            (self, o),
+            (Effect::Count, Effect::Count)
+            | (Effect::Lists, Effect::Lists)
+            | (Effect::Registry, Effect::Registry)
+            | (Effect::Own, Effect::Own)
+            | (Effect::Wait, Effect::Wait)
+            | (Effect::WaitUntil, Effect::WaitUntil)
+            | (Effect::Advance, Effect::Advance)
+            | (Effect::Restart, Effect::Restart)
+            | (Effect::RootClosed, Effect::RootClosed)
+            | (Effect::Deadlock, Effect::Deadlock)
+            | (Effect::Stop, Effect::Stop)
+        )
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -91,6 +115,48 @@ pub struct Pc {
     pub at: At,
     pub virtual_clock: bool,
     pub stalled: bool,
+}
+
+/// 何も読んでいない`Seen`。判定の最初の効果は何も読まない。
+pub open spec fn unread() -> Seen {
+    Seen {
+        others_running: false,
+        listed: false,
+        timer: false,
+        ops: false,
+        signal_waiters: false,
+        root: RootFact::Open,
+        inbox: false,
+        woken: false,
+        mail: false,
+        notice: false,
+        stop: false,
+        holds: false,
+        owed: false,
+        stalled: false,
+    }
+}
+
+pub(crate) fn none() -> (r: Seen)
+    ensures
+        r == unread(),
+{
+    Seen {
+        others_running: false,
+        listed: false,
+        timer: false,
+        ops: false,
+        signal_waiters: false,
+        root: RootFact::Open,
+        inbox: false,
+        woken: false,
+        mail: false,
+        notice: false,
+        stop: false,
+        holds: false,
+        owed: false,
+        stalled: false,
+    }
 }
 
 pub open spec fn to(pc: Pc, at: At, e: Effect) -> (Pc, Effect) {
@@ -290,6 +356,16 @@ pub fn step(pc: Pc, seen: Seen) -> (r: (Pc, Effect))
         At::Advanced => after_wait(pc, seen),
         At::End => go(pc, At::End, Effect::Restart),
     }
+}
+
+/// 判定の最初の効果。入口`Start`は何も読まないので、シェルはこれを`step`なしに求める。カーネルはその後の効果を自分の
+/// 記録の上で決める (docs/spec/scheduler.mdの「判定」)。
+#[inline(always)]
+pub fn first(virtual_clock: bool) -> (e: Effect)
+    ensures
+        e == step_spec(Pc { at: At::Start, virtual_clock, stalled: false }, unread()).1,
+{
+    step(Pc { at: At::Start, virtual_clock, stalled: false }, none()).1
 }
 
 /// 自分の欄が静かで止めるビットがなければ、期限、操作、シグナルを待つタスク、`holds`が何であっても、閉じた根が判定を終

@@ -10,7 +10,7 @@ use super::catch;
 use crate::drive::{Left, Loop, drive};
 use crate::error::RunFault;
 use crate::exec::{Exec, Halt};
-use crate::idle::{self, Rested, Sleeping};
+use crate::idle::{self, Rested};
 use crate::park::{Guard, Park, Pending, PollSource, Progress};
 use crate::run::{Cause, PANICKED, Phase, Run, Signs};
 
@@ -21,8 +21,8 @@ struct Main<'a, E: Exec> {
     run: Arc<Run>,
     signs: Arc<Signs>,
     state: &'a mut Loop,
-    /// メインのworkerが`Park`で眠る間、空きの手順が`Sleep`のどこで止まったか。起きている間は`None`である。
-    asleep: Option<Sleeping>,
+    /// メインのworkerが`Park`で眠り、空きの手順の次の効果が`Sleep`である。位置はカーネルが持つ。
+    asleep: bool,
     guard: Guard,
     /// ループが`Pending::run`の中で終わったときの、その終わり方。
     left: Option<Result<(), Halt>>,
@@ -51,7 +51,7 @@ pub(super) unsafe fn run<E: Exec>(
         run: run.clone(),
         signs,
         state,
-        asleep: None,
+        asleep: false,
         guard: Guard::Outside,
         left: None,
     };
@@ -133,9 +133,9 @@ impl<E: Exec> Main<'_, E> {
     /// # Safety
     /// `run`と同じ。
     unsafe fn awake(&mut self) -> bool {
-        let Some(pc) = self.asleep else {
+        if !self.asleep {
             return true;
-        };
+        }
         let (k, run) = (self.k, self.run.clone());
         // ここでは集めない。集めることは`in_flight`を下げ、判定は`running`を登録表の操作より先に読むので、まず眠りを終えて
         // `running`に数えられてから、番の`Look`が集める (docs/spec/scheduler.mdの「メインのworkerの待ち」)。driverに集める
@@ -145,13 +145,13 @@ impl<E: Exec> Main<'_, E> {
             E::with(self.this, |core, _| {
                 let ready = core.ready_len() != 0 || core.to_collect() || core.timer_due();
                 match run.rise(k, ready) {
-                    Ok(true) => {
+                    Ok(Some(next)) => {
                         // 仮想の時計では、カーネルが`Work`の前に時計の門を求める
                         // (docs/spec/scheduler.mdの「メインのworkerの待ち」「時計」)
-                        idle::main_woke(core, pc);
+                        idle::main_woke(core, next);
                         true
                     }
-                    Ok(false) => false,
+                    Ok(None) => false,
                     // 誤用は内部の誤りである。眠りを終えたとして番に戻り、番は記録した止まりを読む
                     Err(fault) => {
                         run.record(k, Cause::Fault(fault));
@@ -161,7 +161,7 @@ impl<E: Exec> Main<'_, E> {
             })
         };
         if risen {
-            self.asleep = None;
+            self.asleep = false;
             self.state.look_again();
         }
         risen
@@ -185,8 +185,8 @@ impl<E: Exec> Main<'_, E> {
                 // 静かでなかったparkは`woken`を下ろしたので、binのためのただの起こしかもしれない。次のループが`Look`で
                 // 集める (docs/spec/scheduler.mdの「I/Oの受け持ち」)
                 Rested::Awake => self.state.look_again(),
-                Rested::Asleep(pc) => {
-                    self.asleep = Some(pc);
+                Rested::Asleep => {
+                    self.asleep = true;
                     return None;
                 }
             }
@@ -289,6 +289,8 @@ impl<E: Exec> Pending for Main<'_, E> {
                 })
             };
             match waited {
+                // driverがなければ欄の条件変数で、眠った形が終わるまで待つ。眠りを終えるのは待ちの後の`awake`である
+                // (docs/spec/scheduler.mdの「メインのworkerの待ち」)
                 None => run.wait(k),
                 Some(Ok(_)) => {}
                 Some(Err(fault)) => self.fail(Cause::Fault(fault)),

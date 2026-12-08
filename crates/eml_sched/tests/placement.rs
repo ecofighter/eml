@@ -67,8 +67,8 @@ fn each_kernel_function_has_one_caller_module() {
     // 名指すのは`run.rs`だけで、ほかのmoduleは`Run`の関数を通してそれに触れる
     let kernels: &[(&str, &[&str])] = &[
         ("plan::", &["drive.rs"]),
-        ("idle::step", &["idle.rs"]),
-        ("verdict::step", &["idle.rs"]),
+        ("idle::step", &[]),
+        ("verdict::step", &[]),
         ("eml_steps::board", &["run.rs"]),
         ("eml_steps::slot", &["run.rs"]),
         ("eml_steps::set", &["run.rs"]),
@@ -105,6 +105,45 @@ fn each_kernel_function_has_one_caller_module() {
             found.iter().all(|path| allowed.contains(&path.as_str())),
             "{kernel} is named in {found:?}, outside {allowed:?} ({RUNTIME})"
         );
+    }
+}
+
+/// シェルは手順の関数も、その位置も、手順が読むものの組も名指さない。シェルはカーネルが答えた効果を行い、位置はカーネル
+/// が持つ (docs/spec/scheduler.mdの「眠りと起こし」)。`use`の組の中で`as`で付け替えた名前も数える。
+#[test]
+fn the_shell_names_no_step_position() {
+    const HIDDEN: [&str; 3] = ["step", "Pc", "Seen"];
+    for source in sources("eml_sched") {
+        let code = &source.code;
+        for module in ["idle", "verdict"] {
+            for name in HIDDEN {
+                let path = format!("{module}::{name}");
+                assert_eq!(
+                    count(code, &path, true),
+                    0,
+                    "{} names {path} ({RUNTIME})",
+                    source.path
+                );
+            }
+            let glob = format!("{module}::*");
+            assert_eq!(count(code, &glob, true), 0, "{}: {glob}", source.path);
+            let group = format!("{module}::{{");
+            for (at, _) in code.match_indices(&group) {
+                if code[..at].chars().next_back().is_some_and(is_ident) {
+                    continue;
+                }
+                let open = at + group.len() - 1;
+                let inner = &code[open + 1..open + closing(&code[open..]) - 1];
+                for item in inner.split(',') {
+                    let name = item.split(" as ").next().unwrap_or(item);
+                    assert!(
+                        !HIDDEN.contains(&name),
+                        "{} imports {module}::{name} ({RUNTIME})",
+                        source.path
+                    );
+                }
+            }
+        }
     }
 }
 

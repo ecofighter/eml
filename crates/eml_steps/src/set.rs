@@ -4,7 +4,8 @@ use std::sync::Arc;
 #[allow(unused_imports)]
 use vstd::prelude::*;
 
-use crate::board::{At, Board};
+use crate::board::{Board, Sub};
+use crate::idle;
 use crate::sleepers::Sleepers;
 
 verus! {
@@ -27,81 +28,78 @@ impl Set {
         Set { board, set: Sleepers::new() }
     }
 
-    /// worker `k`が`Work`にいれば、その番号を返す。いなければ位置を戻して`None`である。
-    fn at_work(&self, k: usize) -> (r: Option<u32>) {
-        let (v, Tracked(po)) = self.board.pick(k);
-        match v {
-            At::Work => {
-                self.board.place(k, At::Work, Tracked(po));
-                if k <= u32::MAX as usize {
-                    Some(k as u32)
-                } else {
-                    None
-                }
-            },
-            At::Out => None,
-            other => {
-                self.board.place(k, other, Tracked(po));
-                None
-            },
-        }
-    }
-
-    /// worker `k`の`Enlist`。偽は誤用である。
-    pub fn enlist(&mut self, k: usize) -> bool
+    /// worker `k`の`Enlist`。答えは次の効果で、`None`は誤用である。
+    pub fn enlist(&mut self, k: usize) -> Option<idle::Effect>
         requires
             old(self).wf(),
         ensures
             final(self).wf(),
     {
-        match self.at_work(k) {
-            Some(w) => {
-                self.set.enlist(w);
-                true
-            },
-            None => false,
-        }
-    }
-
-    /// worker `k`の`Delist`。`k`がまだ集合にいたかを返し、`None`は誤用である。
-    pub fn delist(&mut self, k: usize) -> Option<bool>
-        requires
-            old(self).wf(),
-        ensures
-            final(self).wf(),
-    {
-        match self.at_work(k) {
-            Some(w) => Some(self.set.delist(w)),
-            None => None,
-        }
-    }
-
-    /// worker `k`の`PassOn`。集合からworkerを1つ取り出して返す。`k`はその起こし (`Slot::carry_wake`) を負う。`None`は
-    /// 誤用で、`Some(None)`は集合が空だった。
-    pub fn pass_on(&mut self, k: usize) -> Option<Option<u32>>
-        requires
-            old(self).wf(),
-        ensures
-            final(self).wf(),
-    {
-        let (v, Tracked(po)) = self.board.pick(k);
-        match v {
-            At::Work => {},
-            At::Out => {
+        let (v, x, Tracked(po)) = self.board.take_idle(k, None, idle::Effect::Enlist);
+        let pc = match x {
+            Some((pc, _)) => pc,
+            None => {
                 return None;
             },
-            other => {
-                self.board.place(k, other, Tracked(po));
-                return None;
-            },
-        }
-        let popped = self.set.pop();
-        let to = match popped {
-            Some(t) => At::Carry { t: t as usize },
-            None => At::Work,
         };
-        self.board.place(k, to, Tracked(po));
-        Some(popped)
+        if k > u32::MAX as usize {
+            self.board.place(k, v, Tracked(po));
+            return None;
+        }
+        self.set.enlist(k as u32);
+        let r = idle::step(pc, idle::none());
+        self.board.settle(k, r, Sub::None, Tracked(po));
+        Some(r.1)
+    }
+
+    /// worker `k`の`Delist`。`k`がまだ集合にいたかを読み、シェルの事実`other` (ループにすることがある) と合わせて次の
+    /// 効果を決める。`None`は誤用である。
+    pub fn delist(&mut self, k: usize, other: bool) -> Option<idle::Effect>
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+    {
+        let (v, x, Tracked(po)) = self.board.take_idle(k, None, idle::Effect::Delist);
+        let pc = match x {
+            Some((pc, _)) => pc,
+            None => {
+                return None;
+            },
+        };
+        if k > u32::MAX as usize {
+            self.board.place(k, v, Tracked(po));
+            return None;
+        }
+        let present = self.set.delist(k as u32);
+        let r = idle::step(pc, idle::Seen { other, present, ..idle::none() });
+        self.board.settle(k, r, Sub::None, Tracked(po));
+        Some(r.1)
+    }
+
+    /// worker `k`の`PassOn`。集合からworkerを1つ取り出す。答えは次の効果と取り出したworkerで、`k`はその起こし
+    /// (`Slot::carry_wake`) を次の効果`Wake`として行う。`None`は誤用である。
+    pub fn pass_on(&mut self, k: usize) -> Option<(idle::Effect, Option<u32>)>
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+    {
+        let (_, x, Tracked(po)) = self.board.take_idle(k, None, idle::Effect::PassOn);
+        let pc = match x {
+            Some((pc, _)) => pc,
+            None => {
+                return None;
+            },
+        };
+        let popped = self.set.pop();
+        let r = idle::step(pc, idle::Seen { popped: popped.is_some(), ..idle::none() });
+        let sub = match popped {
+            Some(t) => Sub::To(t),
+            None => Sub::None,
+        };
+        self.board.settle(k, r, sub, Tracked(po));
+        Some((r.1, popped))
     }
 }
 

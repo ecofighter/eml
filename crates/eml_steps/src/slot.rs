@@ -5,8 +5,10 @@ use std::sync::Arc;
 #[allow(unused_imports)]
 use vstd::prelude::*;
 
-use crate::board::{At, Board};
+use crate::board::{At, Board, Mark, Sub};
+use crate::idle;
 use crate::open::Open;
+use crate::verdict;
 
 verus! {
 
@@ -21,17 +23,17 @@ pub enum Ring {
     Joiner,
 }
 
-/// `Park`の答え。
+/// `Park`の答え。`next`は次の効果である。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Parked {
     Misuse,
     /// 取る側 (メインのworkerでないworker) の自分の一覧に仕事がある: ループは仕事を載せたまま眠らせようとした。
     Listed,
     /// 何かがあった: `woken`を下ろし、workerは起きたままである。`other`: 受け箱に知らせがあるか、止まりがある。
-    Awake { other: bool },
-    Slept,
-    /// workerは眠り、`running`を0にした。worker 0のほかのworkerは`WakeZero`を負う。
-    Zero,
+    Awake { other: bool, next: idle::Effect },
+    Slept { next: idle::Effect },
+    /// workerは眠り、`running`を0にした。worker 0のほかのworkerは次に`WakeZero`を行う。
+    Zero { next: idle::Effect },
 }
 
 /// 眠りの出口の答え。
@@ -40,8 +42,9 @@ pub enum Exit {
     Misuse,
     /// まだ眠った形にある: 欄の条件変数で待ち、また呼ぶ。
     Asleep,
-    /// 眠りを終えた。`other`: 受け箱に知らせがあるか、止まりがある。
-    Woke { other: bool },
+    /// 眠りを終えた。`other`: 受け箱に知らせがあるか、止まりがある。`next`は次の効果で、判定の中のworker 0ではまだ
+    /// `Sleep`である。
+    Woke { other: bool, next: idle::Effect },
 }
 
 /// 時計の門の答え。
@@ -50,19 +53,48 @@ pub enum Gate {
     Misuse,
     /// worker 0が時計を持つ: worker 0の欄の条件変数で待ち、また呼ぶ。
     Held,
-    Passed,
+    /// 門を通った。次の効果を持つ。
+    Passed(idle::Effect),
 }
 
-/// 出すことの答え。`Done`と`PassOn`は仕事の通し番号を持つ。
+/// メインのworkerの眠りの出口の答え。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Rise {
+    Misuse,
+    /// 眠りのままである。
+    Asleep,
+    /// 眠りを終えた。次の効果を持つ。
+    Rose(idle::Effect),
+}
+
+/// 判定の条件変数の待ちの出口の答え。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Rest {
+    Misuse,
+    /// まだ眠った形にある: 欄の条件変数で待ち、また呼ぶ。
+    Asleep,
+    /// 眠った形が終わった。判定の次の効果を持つ。
+    Woke(verdict::Effect),
+}
+
+/// 出すことの答え。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Published {
     Misuse,
     /// 通し番号を使い切っていて、仕事は載らなかった。
     Full,
-    /// 載せた。眠ったworkerがいないか、探すworkerがいる。
-    Done(u64),
-    /// 載せた。眠ったworkerがいて探すworkerがいないので、出す側は起こしを渡す。
-    PassOn(u64),
+    /// 載せた。`serial`は仕事の通し番号で、`next`は次の効果である。眠ったworkerがいて探すworkerがいなければ、出す側は
+    /// 次に起こしを渡す (`PassOn`)。
+    Pushed { serial: u64, next: idle::Effect },
+}
+
+/// 走査の1回の訪問の答え。
+pub enum Visit<J> {
+    Misuse,
+    /// この欄の一覧に仕事はなかった。
+    Empty,
+    /// 最も古い仕事を取った。`serial`はこの一覧での通し番号で、`next`は次の効果である。
+    Took { serial: u64, job: J, next: idle::Effect },
 }
 
 /// 判定の`Own`の1つ目の呼び出しが読んだもの。
@@ -189,19 +221,29 @@ impl<N, J> Slot<N, J> {
         out
     }
 
+    /// 眠った形にあるか。位置を変えない読みで、driverを持たないメインのworkerの待ちだけが、これが偽になるまで欄の条件
+    /// 変数で待つ。眠りを終えるのはその後の`rise`である。
+    pub fn sleeps(&self) -> bool {
+        self.sleeping
+    }
+
     /// 受け箱の知らせ。届いた順である。
     pub fn notices(&self) -> &[N] {
         self.inbox.as_slice()
     }
 
-    /// `wait_join`の待ちに入る。
-    pub fn join_begin(&mut self)
+    /// `wait_join`の待ちに入る。眠った形のworkerは項を動かしていないので、偽 (誤用) である。
+    pub fn join_begin(&mut self) -> bool
         requires
             old(self).wf(),
         ensures
             final(self).wf(),
     {
+        if self.sleeping {
+            return false;
+        }
         self.joining = true;
+        true
     }
 
     /// `wait_join`の待ちを止まりで出る。
@@ -269,73 +311,80 @@ impl<N, J> Slot<N, J> {
         r
     }
 
-    /// worker `k`の走査がこの欄を訪れ、最も古い仕事を取る。`None`は誤用で、`Some(None)`は何もなかった。
-    pub fn scan_visit(&mut self, k: usize) -> Option<Option<(u64, J)>>
+    /// worker `k`の走査がこの欄を訪れ、最も古い仕事を取る。空きの手順の`Scan`では、走査はほかの欄を最初に訪れた欄から
+    /// 番号の巡る順に訪れ、仕事を取った訪問が走査を終える。ループの`Foreign`は`Work`から訪れ、位置は変わらない。
+    pub fn scan_visit(&mut self, k: usize) -> Visit<J>
         requires
             old(self).wf(),
         ensures
             final(self).wf(),
     {
+        if k == self.k {
+            return Visit::Misuse;
+        }
         let (v, Tracked(po)) = self.board.pick(k);
-        match v {
-            At::Work => {},
-            At::Out => {
-                return None;
+        let (pc, start, done) = match v {
+            At::Work => {
+                let taken = self.open.take_oldest();
+                self.listed();
+                self.board.place(k, v, Tracked(po));
+                return match taken {
+                    Some((serial, job)) => Visit::Took { serial, job, next: idle::Effect::Work },
+                    None => Visit::Empty,
+                };
             },
-            other => {
-                self.board.place(k, other, Tracked(po));
-                return None;
+            At::Idle { at, e: idle::Effect::Scan, sub } => {
+                let pc = self.board.idle_pc(k, at);
+                match sub {
+                    Sub::None => (pc, self.k, 0usize),
+                    Sub::Scan { start, done } => (pc, start as usize, done as usize),
+                    Sub::To(_) => {
+                        self.board.place(k, v, Tracked(po));
+                        return Visit::Misuse;
+                    },
+                }
+            },
+            At::Out => {
+                return Visit::Misuse;
+            },
+            _ => {
+                self.board.place(k, v, Tracked(po));
+                return Visit::Misuse;
+            },
+        };
+        let due = match self.board.scan_slot(k, start, done) {
+            Some(j) => j == self.k,
+            None => false,
+        };
+        if !due || start > u32::MAX as usize || done >= u32::MAX as usize {
+            self.board.place(k, v, Tracked(po));
+            return Visit::Misuse;
+        }
+        let taken = self.open.take_oldest();
+        self.listed();
+        match taken {
+            Some((serial, job)) => {
+                let r = idle::step(pc, idle::Seen { took: true, ..idle::none() });
+                self.board.settle(k, r, Sub::None, Tracked(po));
+                Visit::Took { serial, job, next: r.1 }
+            },
+            None => {
+                let sub = Sub::Scan { start: start as u32, done: (done + 1) as u32 };
+                self.board.place(
+                    k,
+                    At::Idle { at: pc.at, e: idle::Effect::Scan, sub },
+                    Tracked(po),
+                );
+                Visit::Empty
             },
         }
-        let r = self.open.take_oldest();
-        self.listed();
-        self.board.place(k, At::Work, Tracked(po));
-        Some(r)
     }
 
-    /// 欄の持ち主が、項の中から`job`を出す (`join`ならjoinの仕事、そうでなければセルの仕事)。1つの区間で仕事を積んで
-    /// `listed`を書き、眠ったworkerがいて探すworkerがいないかを1回の読みで読む。
+    /// 欄の持ち主の`Push`: 項の中から`job`を出す (`join`ならjoinの仕事、そうでなければセルの仕事)。1つの区間で仕事を積んで
+    /// `listed`を書き、眠ったworkerがいて探すworkerがいないかを1回の読みで読む。出すことの入口`Publish`の最初の効果で、
+    /// `Work`からだけ行う。
     #[inline]
     pub fn publish(&mut self, job: J, join: bool) -> Published
-        requires
-            old(self).wf(),
-        ensures
-            final(self).wf(),
-    {
-        let (v, Tracked(po)) = self.board.pick(self.k);
-        match v {
-            At::Work => {},
-            At::Out => {
-                return Published::Misuse;
-            },
-            other => {
-                self.board.place(self.k, other, Tracked(po));
-                return Published::Misuse;
-            },
-        }
-        let pushed = if join {
-            self.open.push_join(job)
-        } else {
-            self.open.push_cell(job)
-        };
-        self.listed();
-        let r = match pushed {
-            None => Published::Full,
-            Some(serial) => if self.board.probe() {
-                Published::PassOn(serial)
-            } else {
-                Published::Done(serial)
-            },
-        };
-        self.board.place(self.k, At::Work, Tracked(po));
-        r
-    }
-
-    /// `Park`。受け箱、`woken`、止まり (`stopping`) を読み直す。どれかがあれば`woken`を下ろして答える。取る側 (メインの
-    /// workerでないworker) は自分の一覧に仕事があれば眠らない。どれも静かなら眠った形になり、`running`から抜ける。worker 0のほかのworkerは、`running`を減らす前に`owed`を上げ、減らしても0に
-    /// ならなかったら下げ直す。`Own`は`running`、次に`owed`を読むので、減らした後に上げると、どちらも0でworker 0がまだ
-    /// 起こされていない瞬間が残るからである (docs/spec/scheduler.mdの「眠りと起こし」)。
-    pub fn park(&mut self, stopping: bool) -> Parked
         requires
             old(self).wf(),
         ensures
@@ -345,49 +394,109 @@ impl<N, J> Slot<N, J> {
         let (v, Tracked(po)) = self.board.pick(k);
         match v {
             At::Work => {},
-            // 起こしが眠った形を終えたworkerは、眠りの出口の前にまたparkしてよい。そのparkは`woken`を読んで断る
-            At::Slept if !self.sleeping => {},
             At::Out => {
-                return Parked::Misuse;
+                return Published::Misuse;
             },
             other => {
                 self.board.place(k, other, Tracked(po));
+                return Published::Misuse;
+            },
+        }
+        let (pc, e) = idle::step(self.board.idle_pc(k, idle::At::Publish), idle::none());
+        if !matches!(e, idle::Effect::Push) {
+            self.board.place(k, v, Tracked(po));
+            return Published::Misuse;
+        }
+        let pushed = if join {
+            self.open.push_join(job)
+        } else {
+            self.open.push_cell(job)
+        };
+        self.listed();
+        match pushed {
+            None => {
+                let r = idle::step(pc, idle::none());
+                self.board.settle(k, r, Sub::None, Tracked(po));
+                Published::Full
+            },
+            Some(serial) => {
+                let probe = self.board.probe();
+                let r = idle::step(pc, idle::Seen { probe, ..idle::none() });
+                self.board.settle(k, r, Sub::None, Tracked(po));
+                Published::Pushed { serial, next: r.1 }
+            },
+        }
+    }
+
+    /// `Park`。受け箱、`woken`、止まり (`stopping`) を読み直す。どれかがあれば`woken`を下ろして答える。取る側 (メインの
+    /// workerでないworker) は自分の一覧に仕事があれば眠らない。どれも静かなら眠った形になり、`running`から抜ける。worker
+    /// 0のほかのworkerは、`running`を減らす前に`owed`を上げ、減らしても0にならなかったら下げ直す。`Own`は`running`、次に
+    /// `owed`を読むので、減らした後に上げると、どちらも0でworker 0がまだ起こされていない瞬間が残るからである
+    /// (docs/spec/scheduler.mdの「眠りと起こし」)。メインのworkerは入口`MainPark`から`Work`で入り、ほかのworkerは空きの
+    /// 手順の中から入る。joinを待つworkerは項の中にいるので、誤用である。
+    pub fn park(&mut self, stopping: bool) -> Parked
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+    {
+        let k = self.k;
+        let main = k != 0 && k == self.board.main();
+        let entry = if main {
+            Some(idle::At::MainPark)
+        } else {
+            None
+        };
+        let (v, x, Tracked(po)) = self.board.take_idle(k, entry, idle::Effect::Park);
+        let pc = match x {
+            Some((pc, _)) => pc,
+            None => {
                 return Parked::Misuse;
             },
+        };
+        // worker 0の眠った形は判定で、それは`Parked`の後にだけ来る
+        if self.joining || (k == 0 && !matches!(pc.at, idle::At::Parked)) {
+            self.board.place(k, v, Tracked(po));
+            return Parked::Misuse;
         }
         if self.woken || !self.inbox.is_empty() || stopping {
             self.woken = false;
-            self.board.place(k, At::Work, Tracked(po));
-            return Parked::Awake { other: !self.inbox.is_empty() || stopping };
+            let r = idle::step(pc, idle::Seen { quiet: false, ..idle::none() });
+            self.board.settle(k, r, Sub::None, Tracked(po));
+            return Parked::Awake { other: !self.inbox.is_empty() || stopping, next: r.1 };
         }
-        if (k == 0 || k != self.board.main()) && self.open.len() != 0 {
-            self.board.place(k, At::Work, Tracked(po));
+        if !main && self.open.len() != 0 {
+            self.board.place(k, v, Tracked(po));
             return Parked::Listed;
         }
         self.sleeping = true;
         if k == 0 {
             let before = self.board.running_sub();
-            self.board.place(k, At::Judging, Tracked(po));
-            return if before == 1 {
-                Parked::Zero
+            let zero = before == 1;
+            let r = idle::step(pc, idle::Seen { quiet: true, zero, ..idle::none() });
+            self.board.settle(k, r, Sub::None, Tracked(po));
+            return if zero {
+                Parked::Zero { next: r.1 }
             } else {
-                Parked::Slept
+                Parked::Slept { next: r.1 }
             };
         }
         self.board.owed_add();
         let before = self.board.running_sub();
         if before == 1 {
-            self.board.place(k, At::Owing, Tracked(po));
-            return Parked::Zero;
+            let r = idle::step(pc, idle::Seen { quiet: true, zero: true, ..idle::none() });
+            self.board.settle(k, r, Sub::None, Tracked(po));
+            return Parked::Zero { next: r.1 };
         }
         self.board.owed_sub();
-        self.board.place(k, At::Slept, Tracked(po));
-        Parked::Slept
+        let r = idle::step(pc, idle::Seen { quiet: true, zero: false, ..idle::none() });
+        self.board.settle(k, r, Sub::None, Tracked(po));
+        Parked::Slept { next: r.1 }
     }
 
-    /// worker `k`の`WakeZero`。worker 0の欄で、`wake`と同じくworker 0を起こし、それから`owed`を下げる。`None`は誤用で
-    /// ある。
-    pub fn wake_zero(&mut self, k: usize) -> Option<Ring>
+    /// worker `k`の`WakeZero`。worker 0の欄で、`wake`と同じくworker 0を起こし、それから`owed`を下げる。答えは鳴らすもの
+    /// と次の効果で、`None`は誤用である。
+    pub fn wake_zero(&mut self, k: usize) -> Option<(Ring, idle::Effect)>
         requires
             old(self).wf(),
         ensures
@@ -396,21 +505,18 @@ impl<N, J> Slot<N, J> {
         if self.k != 0 {
             return None;
         }
-        let (v, Tracked(po)) = self.board.pick(k);
-        match v {
-            At::Owing => {},
-            At::Out => {
+        let (_, x, Tracked(po)) = self.board.take_idle(k, None, idle::Effect::WakeZero);
+        let pc = match x {
+            Some((pc, _)) => pc,
+            None => {
                 return None;
             },
-            other => {
-                self.board.place(k, other, Tracked(po));
-                return None;
-            },
-        }
+        };
         let ring = self.rouse();
         self.board.owed_sub();
-        self.board.place(k, At::Slept, Tracked(po));
-        Some(ring)
+        let r = idle::step(pc, idle::none());
+        self.board.settle(k, r, Sub::None, Tracked(po));
+        Some((ring, r.1))
     }
 
     /// worker 0のほかのworkerの眠りの出口。眠った形が終わっていれば`woken`を下ろす。仮想の時計では、workerは次に時計の
@@ -421,37 +527,37 @@ impl<N, J> Slot<N, J> {
         ensures
             final(self).wf(),
     {
-        if self.k == 0 {
+        let k = self.k;
+        if k == 0 {
+            return Exit::Misuse;
+        }
+        let (v, x, Tracked(po)) = self.board.take_idle(k, None, idle::Effect::Sleep);
+        let pc = match x {
+            Some((pc, _)) => pc,
+            None => {
+                return Exit::Misuse;
+            },
+        };
+        if !matches!(pc.at, idle::At::Slept) {
+            self.board.place(k, v, Tracked(po));
             return Exit::Misuse;
         }
         if self.sleeping {
+            self.board.place(k, v, Tracked(po));
             return Exit::Asleep;
         }
-        let (v, Tracked(po)) = self.board.pick(self.k);
-        match v {
-            At::Slept => {},
-            At::Out => {
-                return Exit::Misuse;
-            },
-            other => {
-                self.board.place(self.k, other, Tracked(po));
-                return Exit::Misuse;
-            },
-        }
         self.woken = false;
-        let to = if self.board.virt() {
-            At::Risen
-        } else {
-            At::Work
-        };
-        self.board.place(self.k, to, Tracked(po));
-        Exit::Woke { other: !self.inbox.is_empty() || stopping }
+        let r = idle::step(pc, idle::none());
+        self.board.settle(k, r, Sub::None, Tracked(po));
+        Exit::Woke { other: !self.inbox.is_empty() || stopping, next: r.1 }
     }
 
     /// driverの待ちが戻った後の区間。まだ眠った形なら、待ちは自分で戻ったので、形を終えて`running`に数える。`woken`を
-    /// 下ろし、待ちが自分で戻ったか、受け箱に知らせがあるか、止まり (`stopping`) があるかを返す。worker 0では判定の
-    /// 待ちの後で、位置は変わらない。`None`は誤用である。
-    pub fn woke(&mut self, stopping: bool) -> Option<bool>
+    /// 下ろし、待ちが自分で戻ったか、受け箱に知らせがあるか、止まり (`stopping`) があるかを答える。worker 0のほかの
+    /// workerでは眠りの出口で、次の効果を答える。そのworkerがdriverの中で眠るのは本物の時計だけなので、仮想の時計では
+    /// 誤用である (docs/spec/scheduler.mdの「眠りと起こし」)。worker 0では判定の`WaitUntil`か`Advance`の待ちの後で、
+    /// 位置は変わらず、次の効果はまだ`Sleep`である。
+    pub fn woke(&mut self, stopping: bool) -> Exit
         requires
             old(self).wf(),
         ensures
@@ -459,21 +565,26 @@ impl<N, J> Slot<N, J> {
     {
         let k = self.k;
         let (v, Tracked(po)) = self.board.pick(k);
-        let to = match v {
-            At::Slept if k != 0 => if self.board.virt() {
-                At::Risen
-            } else {
-                At::Work
-            },
-            At::Judging if k == 0 => At::Judging,
-            At::Owned { quiet } if k == 0 => At::Owned { quiet },
-            At::Holding if k == 0 => At::Holding,
+        let next = match v {
+            At::Idle { at: idle::At::Slept, e: idle::Effect::Sleep, .. } if k != 0
+                && !self.board.virt() => idle::step(
+                self.board.idle_pc(k, idle::At::Slept),
+                idle::none(),
+            ),
+            At::Verdict { e: verdict::Effect::WaitUntil, .. } if k == 0 => (
+                self.board.idle_pc(0, idle::At::Slept),
+                idle::Effect::Sleep,
+            ),
+            At::Verdict { e: verdict::Effect::Advance, .. } if k == 0 => (
+                self.board.idle_pc(0, idle::At::Slept),
+                idle::Effect::Sleep,
+            ),
             At::Out => {
-                return None;
+                return Exit::Misuse;
             },
-            other => {
-                self.board.place(k, other, Tracked(po));
-                return None;
+            _ => {
+                self.board.place(k, v, Tracked(po));
+                return Exit::Misuse;
             },
         };
         let by_itself = self.sleeping;
@@ -482,20 +593,50 @@ impl<N, J> Slot<N, J> {
             self.board.running_add();
         }
         self.woken = false;
-        self.board.place(k, to, Tracked(po));
-        Some(by_itself || !self.inbox.is_empty() || stopping)
+        if k == 0 {
+            self.board.place(k, v, Tracked(po));
+        } else {
+            self.board.settle(k, next, Sub::None, Tracked(po));
+        }
+        Exit::Woke { other: by_itself || !self.inbox.is_empty() || stopping, next: next.1 }
     }
 
-    /// 眠った形にあるか。判定の`Wait`とメインのworkerの待ちは、これが偽になるまで欄の条件変数で待つ。
-    pub fn asleep(&self) -> bool {
-        self.sleeping
+    /// 判定の条件変数の待ち (`Wait`と、driverのない`WaitUntil`) の出口。worker 0の欄で、眠った形が終わっていれば次の効果
+    /// を答える。
+    pub fn rest(&mut self) -> Rest
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+    {
+        if self.k != 0 {
+            return Rest::Misuse;
+        }
+        let (v, x, Tracked(po)) = self.board.take_verdict();
+        let pc = match x {
+            Some((pc, verdict::Effect::Wait, Mark::None)) => pc,
+            Some((pc, verdict::Effect::WaitUntil, Mark::None)) => pc,
+            Some(_) => {
+                self.board.place(0, v, Tracked(po));
+                return Rest::Misuse;
+            },
+            None => {
+                return Rest::Misuse;
+            },
+        };
+        if self.sleeping {
+            self.board.place(0, v, Tracked(po));
+            return Rest::Asleep;
+        }
+        let r = verdict::step(pc, verdict::none());
+        self.board.judged(r, Mark::None, Tracked(po));
+        Rest::Woke(r.1)
     }
 
     /// メインのworkerが、`Park`が戻った後か`Pending::run`を呼んだ後に、眠りが終わったかを読む。何かが起こしたか、受け箱
     /// に知らせがあるか、`ready` (ループにすることがあるか止まりの途中) なら、眠った形にまだあれば形を終えて`running`に
-    /// 数え、`woken`を下ろし、`Some(true)`である。仮想の時計では次に時計の門を通る。`Some(false)`は眠りのままで、
-    /// `None`は誤用である。
-    pub fn rise(&mut self, ready: bool) -> Option<bool>
+    /// 数え、`woken`を下ろし、次の効果を答える。仮想の時計では次に時計の門を通る。
+    pub fn rise(&mut self, ready: bool) -> Rise
         requires
             old(self).wf(),
         ensures
@@ -503,35 +644,32 @@ impl<N, J> Slot<N, J> {
     {
         let k = self.k;
         if k == 0 || k != self.board.main() {
-            return None;
+            return Rise::Misuse;
+        }
+        let (v, x, Tracked(po)) = self.board.take_idle(k, None, idle::Effect::Sleep);
+        let pc = match x {
+            Some((pc, _)) => pc,
+            None => {
+                return Rise::Misuse;
+            },
+        };
+        if !matches!(pc.at, idle::At::MainSlept) {
+            self.board.place(k, v, Tracked(po));
+            return Rise::Misuse;
         }
         let asleep = self.sleeping;
         if asleep && !self.woken && self.inbox.is_empty() && !ready {
-            return Some(false);
-        }
-        let (v, Tracked(po)) = self.board.pick(k);
-        match v {
-            At::Slept => {},
-            At::Out => {
-                return None;
-            },
-            other => {
-                self.board.place(k, other, Tracked(po));
-                return None;
-            },
+            self.board.place(k, v, Tracked(po));
+            return Rise::Asleep;
         }
         if asleep {
             self.sleeping = false;
             self.board.running_add();
         }
         self.woken = false;
-        let to = if self.board.virt() {
-            At::Risen
-        } else {
-            At::Work
-        };
-        self.board.place(k, to, Tracked(po));
-        Some(true)
+        let r = idle::step(pc, idle::none());
+        self.board.settle(k, r, Sub::None, Tracked(po));
+        Rise::Rose(r.1)
     }
 
     /// 時計の門。worker 0の欄で、眠りを終えたworker `k`は、worker 0が時計を持たない間だけ進む。
@@ -544,27 +682,24 @@ impl<N, J> Slot<N, J> {
         if self.k != 0 || k == 0 {
             return Gate::Misuse;
         }
-        let (v, Tracked(po)) = self.board.pick(k);
-        match v {
-            At::Risen => {},
-            At::Out => {
+        let (v, x, Tracked(po)) = self.board.take_idle(k, None, idle::Effect::Gate);
+        let pc = match x {
+            Some((pc, _)) => pc,
+            None => {
                 return Gate::Misuse;
             },
-            other => {
-                self.board.place(k, other, Tracked(po));
-                return Gate::Misuse;
-            },
-        }
+        };
         if self.advancing {
-            self.board.place(k, At::Risen, Tracked(po));
+            self.board.place(k, v, Tracked(po));
             return Gate::Held;
         }
-        self.board.place(k, At::Work, Tracked(po));
-        Gate::Passed
+        let r = idle::step(pc, idle::none());
+        self.board.settle(k, r, Sub::None, Tracked(po));
+        Gate::Passed(r.1)
     }
 
     /// 判定の`Own`の1つ目の呼び出し。worker 0の欄で、`running`、`owed`、`holds`をこの順に読み、次に欄の受け箱と
-    /// `woken`を読む。`None`は誤用である。
+    /// `woken`を読んで覚える。`None`は誤用である。
     pub fn own_counts(&mut self) -> Option<Own>
         requires
             old(self).wf(),
@@ -574,17 +709,13 @@ impl<N, J> Slot<N, J> {
         if self.k != 0 {
             return None;
         }
-        let (v, Tracked(po)) = self.board.pick(0);
-        match v {
-            At::Judging => {},
-            At::Out => {
+        let (x, Tracked(po)) = self.board.take_effect(verdict::Effect::Own);
+        let pc = match x {
+            Some(pc) => pc,
+            None => {
                 return None;
             },
-            other => {
-                self.board.place(0, other, Tracked(po));
-                return None;
-            },
-        }
+        };
         let running = self.board.running_load();
         let owed = self.board.owed_load();
         let holds = self.board.holds_load();
@@ -595,14 +726,13 @@ impl<N, J> Slot<N, J> {
             owed: owed != 0,
             holds,
         };
-        let quiet = !(own.inbox || own.woken || own.others_running || own.owed);
-        self.board.place(0, At::Owned { quiet }, Tracked(po));
+        self.board.judged((pc, verdict::Effect::Own), Mark::Counted(own), Tracked(po));
         Some(own)
     }
 
-    /// 判定の`Own`の2つ目の呼び出し。同じ区間で、シェルが読んだmail、`NOTICE`、止まりを受け取り、`Own`の事実を決める。
-    /// 答えはすべての事実が静かかで、`None`は誤用である。
-    pub fn own_facts(&mut self, mail: bool, notice: bool, stop: bool) -> Option<bool>
+    /// 判定の`Own`の2つ目の呼び出し。同じ区間で、シェルが読んだmail、`NOTICE`、止まりを受け取り、1つ目の呼び出しが
+    /// 読んだものと合わせて判定の次の効果を決める。`None`は誤用である。
+    pub fn own_facts(&mut self, mail: bool, notice: bool, stop: bool) -> Option<verdict::Effect>
         requires
             old(self).wf(),
         ensures
@@ -611,24 +741,38 @@ impl<N, J> Slot<N, J> {
         if self.k != 0 {
             return None;
         }
-        let (v, Tracked(po)) = self.board.pick(0);
-        let counted = match v {
-            At::Owned { quiet } => quiet,
-            At::Out => {
+        let (v, x, Tracked(po)) = self.board.take_verdict();
+        let (pc, own) = match x {
+            Some((pc, verdict::Effect::Own, Mark::Counted(own))) => (pc, own),
+            Some(_) => {
+                self.board.place(0, v, Tracked(po));
                 return None;
             },
-            other => {
-                self.board.place(0, other, Tracked(po));
+            None => {
                 return None;
             },
         };
-        let quiet = counted && !mail && !notice && !stop;
-        self.board.place(0, At::Owned { quiet }, Tracked(po));
-        Some(quiet)
+        let r = verdict::step(
+            pc,
+            verdict::Seen {
+                inbox: own.inbox,
+                woken: own.woken,
+                others_running: own.others_running,
+                mail,
+                notice,
+                stop,
+                holds: own.holds,
+                owed: own.owed,
+                ..verdict::none()
+            },
+        );
+        self.board.judged(r, Mark::None, Tracked(po));
+        Some(r.1)
     }
 
     /// `Advance`の止め。worker 0の欄で`running`を読み、どのworkerも数えられていなければ`advancing`を立てる。
-    /// `Some(false)`: どれかのworkerが数えられている。`None`は誤用で、本物の時計のrunでもそうである。
+    /// `Some(false)`: どれかのworkerが数えられている。判定の次の効果が`Advance`でなければ`None` (誤用) で、本物の時計の
+    /// runでもそうである。
     pub fn hold(&mut self) -> Option<bool>
         requires
             old(self).wf(),
@@ -638,28 +782,24 @@ impl<N, J> Slot<N, J> {
         if self.k != 0 || !self.board.virt() {
             return None;
         }
-        let (v, Tracked(po)) = self.board.pick(0);
-        match v {
-            At::Owned { .. } => {},
-            At::Out => {
+        let (x, Tracked(po)) = self.board.take_effect(verdict::Effect::Advance);
+        let pc = match x {
+            Some(pc) => pc,
+            None => {
                 return None;
             },
-            other => {
-                self.board.place(0, other, Tracked(po));
-                return None;
-            },
-        }
+        };
         if self.board.running_load() != 0 {
-            self.board.place(0, v, Tracked(po));
+            self.board.judged((pc, verdict::Effect::Advance), Mark::None, Tracked(po));
             return Some(false);
         }
         self.advancing = true;
-        self.board.place(0, At::Holding, Tracked(po));
+        self.board.judged((pc, verdict::Effect::Advance), Mark::Holding, Tracked(po));
         Some(true)
     }
 
-    /// `hold`の止めを終え、`advancing`を下ろす。真なら、シェルはこの欄の条件変数で門を待つworkerを鳴らす。止めて
-    /// いなければ何もしない。
+    /// `hold`の止めを終え、`advancing`を下ろす。位置は同じ`Advance`である。真なら、シェルはこの欄の条件変数で門を待つ
+    /// workerを鳴らす。止めていなければ何もしない。
     pub fn free(&mut self) -> bool
         requires
             old(self).wf(),
@@ -669,42 +809,43 @@ impl<N, J> Slot<N, J> {
         if self.k != 0 {
             return false;
         }
-        let (v, Tracked(po)) = self.board.pick(0);
-        match v {
-            At::Holding => {},
-            At::Out => {
+        let (v, x, Tracked(po)) = self.board.take_verdict();
+        let pc = match x {
+            Some((pc, verdict::Effect::Advance, Mark::Holding)) => pc,
+            Some(_) => {
+                self.board.place(0, v, Tracked(po));
                 return false;
             },
-            other => {
-                self.board.place(0, other, Tracked(po));
+            None => {
                 return false;
             },
-        }
+        };
         self.advancing = false;
-        self.board.place(0, At::Owned { quiet: true }, Tracked(po));
+        self.board.judged((pc, verdict::Effect::Advance), Mark::None, Tracked(po));
         true
     }
 
     /// 判定がループに戻る (`Restart`と`RootClosed`)。worker 0がまだ眠った形なら形を終えて`running`に数え、`woken`を
-    /// 下ろす。偽は誤用である。
-    pub fn restart(&mut self) -> bool
+    /// 下ろす。答えはworker 0の空きの手順の次の効果で、`None`は誤用である。
+    pub fn restart(&mut self) -> Option<idle::Effect>
         requires
             old(self).wf(),
         ensures
             final(self).wf(),
     {
         if self.k != 0 {
-            return false;
+            return None;
         }
-        let (v, Tracked(po)) = self.board.pick(0);
-        match v {
-            At::Judging | At::Owned { .. } => {},
-            At::Out => {
-                return false;
+        let (v, x, Tracked(po)) = self.board.take_verdict();
+        match x {
+            Some((_, verdict::Effect::Restart, Mark::None)) => {},
+            Some((_, verdict::Effect::RootClosed, Mark::None)) => {},
+            Some(_) => {
+                self.board.place(0, v, Tracked(po));
+                return None;
             },
-            other => {
-                self.board.place(0, other, Tracked(po));
-                return false;
+            None => {
+                return None;
             },
         }
         if self.sleeping {
@@ -712,8 +853,9 @@ impl<N, J> Slot<N, J> {
             self.board.running_add();
         }
         self.woken = false;
-        self.board.place(0, At::Work, Tracked(po));
-        true
+        let r = idle::step(self.board.idle_pc(0, idle::At::Slept), idle::none());
+        self.board.settle(0, r, Sub::None, Tracked(po));
+        Some(r.1)
     }
 
     /// `holds`を下ろす。立っていたなら、同じ区間でworker 0を起こす。worker 0の欄で呼び、`None`は誤用である。
@@ -797,32 +939,34 @@ impl<N, J> Slot<N, J> {
         true
     }
 
-    /// worker `k`の`Wake`。このworkerは`k`が眠りの集合から取り出したもので、ここで起こす。`None`は誤用である。
-    pub fn carry_wake(&mut self, k: usize) -> Option<Ring>
+    /// worker `k`の`Wake`。このworkerは`k`の`PassOn`が眠りの集合から取り出したもので、ここで起こす。答えは鳴らすものと
+    /// 次の効果で、`None`は誤用である。
+    pub fn carry_wake(&mut self, k: usize) -> Option<(Ring, idle::Effect)>
         requires
             old(self).wf(),
         ensures
             final(self).wf(),
     {
-        let (v, Tracked(po)) = self.board.pick(k);
-        match v {
-            At::Carry { t } => {
-                if t != self.k {
-                    self.board.place(k, v, Tracked(po));
-                    return None;
-                }
-            },
-            At::Out => {
+        let (v, x, Tracked(po)) = self.board.take_idle(k, None, idle::Effect::Wake);
+        let pc = match x {
+            Some((pc, Sub::To(t))) => if t as usize == self.k {
+                pc
+            } else {
+                self.board.place(k, v, Tracked(po));
                 return None;
             },
-            other => {
-                self.board.place(k, other, Tracked(po));
+            Some(_) => {
+                self.board.place(k, v, Tracked(po));
                 return None;
             },
-        }
+            None => {
+                return None;
+            },
+        };
         let ring = self.rouse();
-        self.board.place(k, At::Work, Tracked(po));
-        Some(ring)
+        let r = idle::step(pc, idle::none());
+        self.board.settle(k, r, Sub::None, Tracked(po));
+        Some((ring, r.1))
     }
 }
 
