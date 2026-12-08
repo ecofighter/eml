@@ -446,7 +446,7 @@ fn a_file_right_under_the_top_directory_fails() {
 }
 
 /// 仕事を見捨てた入力の結果はそのまま返り、セッションは続く。その後の入力はふつうに動き、`close`も成功する
-/// (docs/spec/lir.mdの「追記」)。本物の時計と短い予算が要るので、トランスクリプトにしない。
+/// (docs/spec/native.mdの「セッション」、docs/spec/object-model.mdの「回復」)。本物の時計と短い予算が要るので、トランスクリプトにしない。
 #[test]
 fn the_session_continues_after_an_input_that_abandoned_a_job() {
     eml_cli::on_the_run_thread(|| {

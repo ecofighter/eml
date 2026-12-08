@@ -138,7 +138,7 @@ From 01 §21, restated without the locations that this group deletes. "Old" name
 | 04 U-S3-4 `GateHost` vs `WorkerCore` | b | 01 §11.6 (second implementation), D-VR-5 (deleted) |
 | 05 D-7..D-19, the old `jit-tasks` / `jit-repl` designs | c | A-2, A-5, A-6, A-7, A-17, A-20 (replaced by 01 §10-§12) |
 | 05 "native-aot uses the same key function for its cache" | a | docs/future/native.md 「AOT と配布」; roadmap 「ネイティブのコードの使い回し」 |
-| 06 §5.12: a stage that loads more than once must replace the `JITBuilder::symbol` registration of C callees made at `load`, not add to it | d | `jit-repl` JR-2 (`NativeMachine::extend`) |
+| 06 §5.12: a stage that loads more than once must replace the `JITBuilder::symbol` registration of C callees made at `load`, not add to it | d, superseded | superseded by what `jit-repl` built: C callees are never registered with `JITBuilder::symbol`; the machine's module has one `symbol_lookup_fn` that reads a table each append adds to, and the REPL appends through `NativeSession::extend` (docs/spec/native.md 「Cの関数の呼び出し」, docs/spec/lir.md 「追記」) |
 | 06 §5.12 the blocking-C path (`Image` C table of `{ CFunction, CCall }`, `c:` datum) | b | 01 §11.6 |
 | 07 G-C15..G-C17, U-3, U-7, U-8, `eml_rtlib`, notices, the driver factory | a | roadmap `native-aot` item |
 | 07 residue: `Box<dyn IoDriver>` and `HostRef` keep the real driver and `StdHost` in every app through their vtables | d | carried into the roadmap `native-aot` item by ET-1 (one sentence, next to the driver factory) |
