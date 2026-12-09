@@ -88,11 +88,13 @@ pub enum Rest {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Leave {
     Misuse,
-    /// workerは`Work`にいて、すべての欄が終わっていた: `running`から抜けた。
+    /// workerは`Work`にいて、終えた欄の数が欄の数に達していた: `running`から抜けた。
     Left,
-    /// すべての欄が終わっているが、workerは手順の中にいる: その位置に留まり、`running`に数えられたままである。
+    /// 終えた欄の数は欄の数に達しているが、workerは手順の中にいる: その位置に留まり、`running`に数えられたままで
+    /// ある。
     Stranded,
-    /// 終わっていない欄がある。
+    /// 終えた欄の数が欄の数に達していない。数は欄を順に終えたときだけ進むので、終わっていない欄があるか、前の欄より
+    /// 先に終えた欄がある。シェルは欄を順に終えるので、これを受け取らない。
     Unswept,
 }
 
@@ -1994,7 +1996,7 @@ impl<N, J> Slot<N, J> {
     }
 
     /// ループを出るworkerを、自分の欄で`running`から抜く。答えは`Leave`のとおりで、`Left`のほかは何も変えない。終えた
-    /// 欄の数を毎回読むので、すべての欄を終えずに出ようとしたworkerは、位置がどこでも`Unswept`になる
+    /// 欄の数を毎回読むので、すべての欄を順に終えずに出ようとしたworkerは、位置がどこでも`Unswept`になる
     /// (docs/spec/scheduler.mdの「眠りと起こし」)。
     pub fn leave(&mut self) -> Leave
         requires

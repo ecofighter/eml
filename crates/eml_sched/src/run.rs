@@ -1341,8 +1341,8 @@ mod tests {
         );
     }
 
-    /// カーネルが`leave`を断ったworkerも、すべての欄を終えている。眠った形のworkerは起き、ほかのworkerは`Work`から
-    /// 抜けられる (docs/spec/scheduler.mdの「眠りと起こし」)。
+    /// カーネルが`leave`に`Left`と答えなかったworkerも、すべての欄を終えている。眠った形のworkerは起き、ほかの
+    /// workerは`Work`から抜けられる (docs/spec/scheduler.mdの「眠りと起こし」)。
     #[test]
     fn a_stranded_leave_still_ends_every_slot() {
         let control = Arc::new(Control::new(Limits {

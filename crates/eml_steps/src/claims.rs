@@ -1,15 +1,16 @@
 //! スケジューラについて証明する主張 (docs/spec/scheduler.mdの「証明すること」)。`a_closed_root_ends_the_verdict`は
-//! 判定の`verdict::step_spec`だけについて述べる。ほかの主張は機械`proto`の`invariant()`を満たす状態について述べ、機械の
-//! 到達できる状態はどれもそれを満たす。`a_deadlock_has_no_source`、`the_clock_moves_only_while_held`、
-//! `every_block_is_the_end_or_waits_on_a_source`はさらに、機械とrunの外のもの (`world.rs`) の組について述べ、組の
-//! 到達できる状態はどれも`world::agrees`を満たす。`wake`と`send`の遷移はいつでも起きうるが、その後の状態も到達できる
-//! 状態なので、それらの主張を偽にしない。主張の証明に使う補題は`proto.rs`か`world.rs`に置く。
+//! 判定の`verdict::step_spec`だけについて述べ、`an_end_is_never_undone`は機械の1つの遷移の前後について述べる。ほかの
+//! 主張は機械`proto`の`invariant()`を満たす状態について述べ、機械の到達できる状態はどれもそれを満たす。
+//! `a_deadlock_has_no_source`、`the_clock_moves_only_while_held`、`every_block_is_the_end_or_waits_on_a_source`は
+//! さらに、機械とrunの外のもの (`world.rs`) の組について述べ、組の到達できる状態はどれも`world::agrees`を満たす。
+//! `wake`と`send`の遷移はいつでも起きうるが、その後の状態も到達できる状態なので、それらの主張を偽にしない。主張の
+//! 証明に使う補題は`proto.rs`か`world.rs`に置く。
 
 #[allow(unused_imports)]
 use vstd::prelude::*;
 
 #[allow(unused_imports)]
-use crate::proto::{self, proto::State};
+use crate::proto::{self, proto::State, proto::Step};
 #[allow(unused_imports)]
 use crate::verdict;
 #[allow(unused_imports)]
@@ -305,6 +306,88 @@ pub proof fn every_block_is_the_end_or_waits_on_a_source(s: State, w: World)
         assert(s.calm);
         verdict::step_keeps_the_rules(w.pc_own, w.seen_own);
         world::waits_on_a_source(w.pc_own, w.seen_own);
+    }
+}
+
+/// 欄を終えたことは取り消されない。機械のどの遷移の後も、終わった欄は終わったままで、終えた欄の数`swept`は減らない。
+/// だから、ほかのrunの終わりの主張は、`swept`が欄の数に達した時点から後のどの状態でも成り立つ。
+/// 遷移は`world::performs`と同じく`next_strong_by`で読む。弱い`next_by`では、遷移の中の`assert`が偽になる前の状態の
+/// 後は何も縛られないからである。到達できる状態では、どの`assert`も機械の不変条件の証明が確かめている。
+pub proof fn an_end_is_never_undone(s: State, s2: State, step: Step, t: nat)
+    requires
+        State::next_strong_by(s, s2, step),
+    ensures
+        s.slots.dom().contains(t) && s.slots[t].ended ==> s2.slots.dom().contains(t)
+            && s2.slots[t].ended,
+        s.swept <= s2.swept,
+{
+    reveal(State::next_strong_by);
+    match step {
+        Step::wake_sleeping(_) => {},
+        Step::wake_awake(_) => {},
+        Step::send_sleeping(_) => {},
+        Step::send_awake(_) => {},
+        Step::send_joined_sleeping(_, _, _) => {},
+        Step::send_joined_awake(_, _, _) => {},
+        Step::drain(_) => {},
+        Step::join_begin(_, _) => {},
+        Step::join_stop(_) => {},
+        Step::join_take(_, _, _) => {},
+        Step::push(_, _) => {},
+        Step::probe(_) => {},
+        Step::take(_, _) => {},
+        Step::inc_sleepers(_) => {},
+        Step::dec_sleepers(_) => {},
+        Step::inc_searching(_) => {},
+        Step::dec_searching(_) => {},
+        Step::enlist(_) => {},
+        Step::delist(_, _) => {},
+        Step::pass_on(_) => {},
+        Step::carry_wake_sleeping(_, _) => {},
+        Step::carry_wake_awake(_, _) => {},
+        Step::scan_take(_, _) => {},
+        Step::scan_take_join(_, _, _) => {},
+        Step::scan_miss(_, _) => {},
+        Step::foreign(_, _) => {},
+        Step::foreign_join(_, _, _) => {},
+        Step::roam(_) => {},
+        Step::unroam(_) => {},
+        Step::scan_end(_) => {},
+        Step::park_refuse(_) => {},
+        Step::park_begin(_) => {},
+        Step::park_dec(_) => {},
+        Step::park_undo(_) => {},
+        Step::park_zero() => {},
+        Step::wake_zero_lower(_) => {},
+        Step::sleep_exit(_) => {},
+        Step::self_wake(_) => {},
+        Step::zero_woke_sleeping() => {},
+        Step::zero_woke_awake() => {},
+        Step::rise_self(_) => {},
+        Step::pass(_) => {},
+        Step::count() => {},
+        Step::lists_visit(_) => {},
+        Step::lists_end() => {},
+        Step::registry(_) => {},
+        Step::rest() => {},
+        Step::after_wait(_) => {},
+        Step::own_running() => {},
+        Step::own_owed() => {},
+        Step::own_holds() => {},
+        Step::own_slot() => {},
+        Step::own_facts(_, _, _) => {},
+        Step::hold() => {},
+        Step::free() => {},
+        Step::end_sleeping() => {},
+        Step::end_awake() => {},
+        Step::raise_holds() => {},
+        Step::lower_holds() => {},
+        Step::ended_sleeping(_) => {},
+        Step::ended_awake(_) => {},
+        Step::sweep(_) => {},
+        Step::swept_seen(_) => {},
+        Step::leave(_) => {},
+        _ => {},
     }
 }
 

@@ -476,19 +476,51 @@ fn a_job_listed_while_every_taker_sleeps_has_a_wake_in_flight() {
 }
 
 /// 欄を終えることは、眠った形のworkerを起こし、joinで待つworkerの待ちを終える。鳴らすものは、終える前のその欄の
-/// 形が決める。
+/// 形が決める。起こされたworkerは手順を続けて`Work`に戻り、そこから抜ける。
 #[test]
 fn a_close_wakes_a_sleeper_and_a_joiner() {
-    let r = run(3, 0, true);
-    let a = r.lend(0, 1, 1);
-    assert_eq!(r.at(0).join_begin(a), Join::Waiting);
-    assert_eq!(r.idle(2), Parked::Slept { next: I::Sleep });
-    assert_eq!(r.close_all(), [Ring::Joiner, Ring::Quiet, Ring::Sleeper]);
-    assert!(!r.at(2).sleeps());
-    // worker 0の欄はもうjoinで待たないので、受け箱を取れる
-    assert_eq!(r.at(0).take_notices(), Some(vec![]));
+    let r = run(4, 0, true);
+    let a = r.lend(1, 2, 1);
+    assert_eq!(r.at(1).join_begin(a), Join::Waiting);
+    assert_eq!(r.idle(3), Parked::Slept { next: I::Sleep });
+    assert_eq!(r.idle(0), Parked::Slept { next: I::Sleep });
+    assert_eq!(
+        r.close_all(),
+        [Ring::Sleeper, Ring::Joiner, Ring::Quiet, Ring::Sleeper]
+    );
+    assert!(!r.at(0).sleeps());
+    assert!(!r.at(3).sleeps());
+    // worker 1の欄はもうjoinで待たないので、受け箱を取れる
+    assert_eq!(r.at(1).take_notices(), Some(vec![]));
     // 終えた欄をもう一度終えても、鳴らすものはない
-    assert_eq!(r.close_all(), [Ring::Quiet, Ring::Quiet, Ring::Quiet]);
+    assert_eq!(r.close_all(), [Ring::Quiet; 4]);
+    // worker 0は判定の中で起こされた。判定は`Wait`と答えるが、起こされたことを読んで`Restart`で終わり、worker 0は
+    // `Work`に戻る
+    assert_eq!(r.board.count(), Some(V::Wait));
+    assert_eq!(r.at(0).rest(), Rest::Woke(V::Restart));
+    assert_eq!(r.at(0).end(), Some(I::Delist));
+    assert_eq!(r.go_with(0, I::Delist, true), I::Work);
+    assert_eq!(r.at(0).leave(), Leave::Left);
+    // 起こされたpeerは門を通って`Park`に戻るが、終わった欄なので眠らずに`Work`に戻る
+    assert_eq!(
+        r.at(3).sleep_exit(true),
+        Exit::Woke {
+            other: true,
+            next: I::Gate
+        }
+    );
+    assert_eq!(r.go(3, I::Gate), I::Park);
+    assert_eq!(
+        r.at(3).park(false),
+        Parked::Awake {
+            other: true,
+            next: I::Delist
+        }
+    );
+    assert_eq!(r.go_with(3, I::Delist, true), I::Work);
+    assert_eq!(r.at(3).leave(), Leave::Left);
+    assert_eq!(r.at(1).leave(), Leave::Left);
+    assert_eq!(r.at(2).leave(), Leave::Left);
 }
 
 /// 欄を終えることは、誰が頼んでも、その欄のworkerの位置がどこでも同じである。空きの手順の中のworkerの欄も、
@@ -508,11 +540,12 @@ fn a_close_ends_the_slot_whoever_asks() {
 }
 
 /// 手順の中からループを出るworkerは、すべての欄が終わっていても`Stranded`で、その位置に留まり、何度聞いても
-/// 同じ答えである。worker 0も、ほかのworkerも同じで、`Work`にいるworkerはそのまま抜ける。
+/// 同じ答えである。worker 0も、ほかのworkerも同じで、`Work`にいるworkerはそのまま抜ける。worker 0は9つの位置
+/// (手順の中の8つと`Work`) で、worker 1は6つの位置 (手順の中の5つと`Work`。`Sleep`は眠った形のままと起こされた後の
+/// 2回) で聞く。
 #[test]
 fn a_leave_from_inside_a_step_is_stranded() {
-    // worker 0の位置: 空きの手順の中、`Park`の前、判定の中、判定を終えた後、`Work`
-    for p in 0..9 {
+    for p in 0..=8 {
         let r = run(2, 0, true);
         let walked = zero_to(&r, p);
         r.close_all();
@@ -523,8 +556,7 @@ fn a_leave_from_inside_a_step_is_stranded() {
             assert_eq!(r.at(0).leave(), Leave::Stranded, "{p}");
         }
     }
-    // worker 1の位置: 空きの手順の中、眠った形、起こされた後、`Work`
-    for p in 0..5 {
+    for p in 0..=6 {
         let r = run(2, 0, true);
         let walked = peer_to(&r, p);
         r.close_all();
@@ -538,12 +570,14 @@ fn a_leave_from_inside_a_step_is_stranded() {
     }
 }
 
-/// worker 0を`Roam`から判定を経て`Work`まで、`p`手順だけ進める。答えは`Work`に戻ったかである。
+/// worker 1を眠らせてから、worker 0を`Roam`から判定を経て`Work`まで、`p`手順だけ進める。位置は順に、`Enlist`の前、
+/// `Park`の前、判定の`Count`、`Lists`、`Registry`、`Own`の前、判定を終える前、`Delist`の前、`Work`である。答えは
+/// `Work`に戻ったかである。
 fn zero_to(r: &Run, p: usize) -> bool {
+    assert_eq!(r.idle(1), Parked::Slept { next: I::Sleep });
     assert!(r.at(0).roam());
     assert_eq!(r.board.raise_sleepers(0), Some(I::Enlist));
     let steps: [&dyn Fn(); 8] = [
-        &|| assert_eq!(r.idle(1), Parked::Slept { next: I::Sleep }),
         &|| assert_eq!(r.go(0, I::Enlist), I::Park),
         &|| assert_eq!(r.at(0).park(false), Parked::Zero { next: I::Sleep }),
         &|| assert_eq!(r.board.count(), Some(V::Lists)),
@@ -551,22 +585,20 @@ fn zero_to(r: &Run, p: usize) -> bool {
         &|| assert_eq!(r.board.registry(registered(false)), Some(V::Own)),
         &|| assert_eq!(r.own(false, false, true), Some(V::Stop)),
         &|| assert_eq!(r.at(0).end(), Some(I::Delist)),
+        &|| assert_eq!(r.go_with(0, I::Delist, true), I::Work),
     ];
     for step in steps.iter().take(p) {
         step();
     }
-    if p < steps.len() {
-        return false;
-    }
-    assert_eq!(r.go_with(0, I::Delist, true), I::Work);
-    true
+    p == steps.len()
 }
 
-/// worker 1を`Roam`から眠った形を経て`Work`まで、`p`手順だけ進める。答えは`Work`に戻ったかである。
+/// worker 1を`Roam`から眠った形を経て`Work`まで、`p`手順だけ進める。位置は順に、`Enlist`の前、`Sleep` (眠った形)、
+/// `Sleep` (起こされた後)、`Gate`の前、`Park`の前、`Delist`の前、`Work`である。答えは`Work`に戻ったかである。
 fn peer_to(r: &Run, p: usize) -> bool {
     assert!(r.at(1).roam());
     assert_eq!(r.board.raise_sleepers(1), Some(I::Enlist));
-    let steps: [&dyn Fn(); 4] = [
+    let steps: [&dyn Fn(); 6] = [
         &|| {
             assert_eq!(r.set().enlist(1), Some(I::Scan));
             assert_eq!(r.scan(1), I::Park);
@@ -580,9 +612,9 @@ fn peer_to(r: &Run, p: usize) -> bool {
                     other: false,
                     next: I::Gate
                 }
-            );
-            assert_eq!(r.go(1, I::Gate), I::Park);
+            )
         },
+        &|| assert_eq!(r.go(1, I::Gate), I::Park),
         &|| {
             assert_eq!(
                 r.at(1).park(true),
@@ -592,15 +624,12 @@ fn peer_to(r: &Run, p: usize) -> bool {
                 }
             )
         },
+        &|| assert_eq!(r.go_with(1, I::Delist, true), I::Work),
     ];
     for step in steps.iter().take(p) {
         step();
     }
-    if p < steps.len() {
-        return false;
-    }
-    assert_eq!(r.go_with(1, I::Delist, true), I::Work);
-    true
+    p == steps.len()
 }
 
 /// `end`は判定を終える4つの効果のどれでも行い、worker 0の眠った形を終えて`Delist`を答える。
