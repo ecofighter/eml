@@ -11,6 +11,7 @@ mod data;
 mod effects;
 mod function;
 pub mod names;
+mod origin;
 pub mod par;
 mod rc;
 pub mod rows;
@@ -34,6 +35,7 @@ use eml_runtime::image::SiteRow;
 use self::apply::{ClosureEntries, ClosureEntry};
 use self::consts::{Data, Datum};
 use crate::abi::{self, EntrySig, Import, declare_import, tail_signature};
+use crate::origins::Table;
 
 pub struct Defined {
     pub id: FuncId,
@@ -42,6 +44,8 @@ pub struct Defined {
     pub clif: Option<String>,
     /// 関数の位置の行 (`FnRow.sites`)。失敗を上げる文ごとに1つで、文の順である。
     pub sites: Vec<SiteRow>,
+    /// 出どころの点と行。表を求めた読み込みのプログラムの関数だけが持つ。
+    pub origins: Option<Table>,
 }
 
 /// moduleが新しく定義したもの。プログラムの関数は`Program.functions`の順で、マシンがすでに定義した関数は`None`である。
@@ -162,6 +166,8 @@ pub struct Lowering {
     /// 検査モードの下ろし方か。ヒープの物体へのインラインの読み書きの前に監査を置く
     /// (docs/spec/native.mdの「検査モード」)。
     pub checked: bool,
+    /// 出どころの表を作るか (docs/spec/native.mdの「出どころの表」)。
+    pub origins: bool,
 }
 
 /// 追記の前にマシンが持つもの。`lower::program`は、マシンがすでに定義した記号をもう一度定義しない
@@ -184,6 +190,9 @@ pub enum Failure {
     /// すでにある名前の関数か補助の関数が、別のシグネチャか、debugビルドでは別のコードを持つ。名前はLIRの関数の名前か、
     /// 補助の関数の記号である。
     Mismatch(String),
+    /// debugビルドで、出どころの表を作るためのソースの位置がコードを変えた。名前は関数の記号である
+    /// (docs/spec/native.mdの「出どころの表」)。
+    Origins(String),
 }
 
 impl From<Box<ModuleError>> for Failure {
@@ -192,12 +201,14 @@ impl From<Box<ModuleError>> for Failure {
     }
 }
 
-/// 関数の地点の表と出どころのダイジェスト。補助の関数はどちらも持たない。
+/// 関数の地点の表と出どころのダイジェストと点。補助の関数はどれも持たない。
 #[derive(Default)]
 struct Placed {
     sites: Vec<SiteRow>,
     /// 比べるマシンだけが求める (docs/spec/lir.mdの「追記」)。
     origins: Option<u64>,
+    /// 表を求めた読み込みだけが持つ。
+    points: Option<Vec<(eml_lir::At, crate::origins::Role)>>,
 }
 
 /// 下ろした本体を定義するか、すでにある記号なら比べるだけにする。
@@ -225,7 +236,11 @@ impl Definer<'_, '_> {
         id: FuncId,
         placed: Placed,
     ) -> Result<Option<Defined>, Failure> {
-        let Placed { sites, origins } = placed;
+        let Placed {
+            sites,
+            origins,
+            points,
+        } = placed;
         let text = (self.keep_clif || self.known.hashes.is_some()).then(|| clif(module, &ctx.func));
         // 出どころはコードを変えないが、名前が出どころも決めるので、比べるハッシュには入れる
         // (docs/spec/lir.mdの「追記」)。補助の関数は出どころを持たない
@@ -241,18 +256,31 @@ impl Definer<'_, '_> {
         if let (Some(hash), Some(_)) = (hash, self.known.hashes) {
             self.hashes.push((symbol.to_string(), hash));
         }
+        // ソースの位置はコードを変えないはずだが、debugビルドでは位置を消した写しもコンパイルして確かめる
+        // (docs/spec/native.mdの「出どころの表」)。写しは、コンパイルが関数を書き換える前に取る
+        let bare = (cfg!(debug_assertions) && points.is_some())
+            .then(|| origin::without_origins(&ctx.func));
         module.define_function(id, ctx).map_err(Box::new)?;
-        let size = ctx
+        let compiled = ctx
             .compiled_code()
-            .expect("a defined function has its code")
-            .code_buffer()
-            .len();
+            .expect("a defined function has its code");
+        let size = compiled.code_buffer().len();
+        if let Some(bare) = bare
+            && !origin::same_code_without_origins(module.isa(), bare, compiled)
+        {
+            return Err(Failure::Origins(symbol.to_string()));
+        }
+        let origins = points.map(|points| Table {
+            points,
+            rows: origin::rows(compiled.buffer.get_srclocs_sorted()),
+        });
         module.clear_context(ctx);
         Ok(Some(Defined {
             id,
             size: u32::try_from(size).expect("a function's code fits in 4 GiB"),
             clif: text.filter(|_| self.keep_clif),
             sites,
+            origins,
         }))
     }
 }
@@ -349,7 +377,7 @@ pub fn program<M: Module>(
         ctx.func.signature = signature_of(function);
         ctx.func.name = UserFuncName::testcase(&symbol);
         let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
-        let sites = function::lower(
+        let (sites, points) = function::lower(
             b,
             module,
             &mut data,
@@ -359,6 +387,7 @@ pub fn program<M: Module>(
             id,
             function,
             unwinds,
+            lowering.origins,
         );
         let origins = definer
             .known
@@ -370,7 +399,11 @@ pub fn program<M: Module>(
             &symbol,
             &function.name,
             id,
-            Placed { sites, origins },
+            Placed {
+                sites,
+                origins,
+                points,
+            },
         )?);
     }
     let mut raise = None;
@@ -483,8 +516,10 @@ pub fn program<M: Module>(
 /// `func`のCLIFの文。呼ぶ関数とデータの記号を、記号の名前で書く。moduleの中の番号は宣言の順で決まり、プログラムの
 /// ほかの関数と値の数で変わるが、記号の名前はLIRの名前と値の中身だけで決まるためである (docs/spec/native.md の
 /// 「関数の形」)。
+/// ソースの位置は書かないので、文は出どころの表を作るかによらない (docs/spec/native.mdの「出どころの表」)。
 fn clif<M: Module>(module: &M, func: &Function) -> String {
     let mut shown = func.clone();
+    shown.srclocs.clear();
     for data in shown.dfg.ext_funcs.values_mut() {
         if let ExternalName::User(name) = data.name {
             data.name = symbol_name(module, func, name);

@@ -27,6 +27,7 @@ use crate::abi::{Built, EntrySig, SigWords, jit_builder};
 use crate::lower::consts::Datum;
 use crate::lower::{self, names};
 use crate::mem::IoDriver;
+use crate::origins::{Builder, Origins};
 use crate::thunk::{define_job_thunk, define_thunk};
 
 /// マシンが定義した関数かthunkと、そのコードの範囲`[address, address + size)`。
@@ -86,6 +87,9 @@ pub enum LoadError {
     CMismatch(String),
     /// すでにある名前の関数か補助の関数が、別のシグネチャか、debugビルドでは別のコードを持つ。マシンは使えなくなる。
     CodeMismatch(String),
+    /// debugビルドで、出どころの表を作る読み込みのコードが、表を作らない読み込みのコードと違った。名前は関数の記号で
+    /// ある。マシンは使えなくなる (docs/spec/native.mdの「出どころの表」)。
+    OriginCheck(String),
 }
 
 impl LoadError {
@@ -112,6 +116,7 @@ impl LoadError {
             LoadError::Unusable => "the machine cannot load after a failed load or a lost heap",
             LoadError::CMismatch(_) => "a C function or handle type changed between loads",
             LoadError::CodeMismatch(_) => "the code changed between loads",
+            LoadError::OriginCheck(_) => "the origin tables changed the code",
         }
     }
 
@@ -122,7 +127,8 @@ impl LoadError {
             | LoadError::Start { function }
             | LoadError::Door { function }
             | LoadError::CMismatch(function)
-            | LoadError::CodeMismatch(function) => Some(function),
+            | LoadError::CodeMismatch(function)
+            | LoadError::OriginCheck(function) => Some(function),
             LoadError::Loaded
             | LoadError::RegionFull
             | LoadError::Module(_)
@@ -142,6 +148,9 @@ impl std::fmt::Display for LoadError {
             }
             LoadError::CMismatch(name) => {
                 write!(f, "the C declaration of `{name}` changed between loads")
+            }
+            LoadError::OriginCheck(name) => {
+                write!(f, "the origin tables changed the code of `{name}`")
             }
             error => match error.function() {
                 Some(function) => write!(f, "{} in `{function}`", error.what()),
@@ -453,6 +462,8 @@ pub struct NativeMachine {
     job: Option<Door>,
     clif: HashMap<String, String>,
     symbols: Vec<Symbol>,
+    /// 読み込みごとの出どころの表。設定が求めたときだけ、成功した読み込みの順に足す。
+    origins: Vec<Origins>,
     /// `with_driver`が渡したworker 0のdriver。次のrunが持っていく。
     driver: Option<Box<dyn IoDriver>>,
 }
@@ -509,6 +520,7 @@ impl NativeMachine {
             job: None,
             clif: HashMap::new(),
             symbols: Vec::new(),
+            origins: Vec::new(),
         }
     }
 
@@ -704,11 +716,15 @@ impl NativeMachine {
             applies: self.applies,
             adapters: self.adapters,
         };
-        let lowering = lower::Lowering { checked };
+        let lowering = lower::Lowering {
+            checked,
+            origins: self.config.origins,
+        };
         let lowered = lower::program(module, program, &known, self.keep_clif, lowering).map_err(
             |failure| match failure {
                 lower::Failure::Module(error) => module_error(*error),
                 lower::Failure::Mismatch(name) => LoadError::CodeMismatch(name),
+                lower::Failure::Origins(name) => LoadError::OriginCheck(name),
             },
         )?;
         let defined = (|| {
@@ -765,6 +781,7 @@ impl NativeMachine {
         // プログラムの関数の`FnIdx`ごとの、この読み込みの関数の行の添字。すでにある関数は行を持たない
         let mut fn_rows: Vec<Option<usize>> = vec![None; program.functions.len()];
         let mut functions = Vec::new();
+        let mut origins = self.config.origins.then(|| Builder::new(program));
         for (index, (function, lowered)) in
             program.functions.iter().zip(lowered.functions).enumerate()
         {
@@ -772,6 +789,9 @@ impl NativeMachine {
                 continue;
             };
             let code = module.get_finalized_function(defined.id);
+            if let (Some(origins), Some(table)) = (&mut origins, defined.origins) {
+                origins.add(names::function(&function.name), function, table);
+            }
             new.push((
                 names::function(&function.name),
                 function.name.clone(),
@@ -904,6 +924,9 @@ impl NativeMachine {
                 });
         }
         self.tables.push(tables);
+        if let Some(origins) = origins {
+            self.origins.push(origins.finish());
+        }
         let image = &self.tables.last().expect("the tables are pushed").image;
         // SAFETY: `image`の表は`self.tables`のもので、マシンが終わるまで動かず変わらない。`loads`もマシンとともに終わる。
         // どの`Str`も`String`から作る
@@ -1180,6 +1203,12 @@ impl NativeMachine {
     /// マシンが定義した関数とthunkの記号。プロファイラとスタックをたどる道具のためにある。
     pub fn symbols(&self) -> &[Symbol] {
         &self.symbols
+    }
+
+    /// 読み込みごとの出どころの表。読み込みの順で、設定が表を求めたときだけ、成功した読み込みごとに1つある。後の
+    /// 読み込みは前の表を変えない (docs/spec/native.mdの「出どころの表」)。
+    pub fn origins(&self) -> &[Origins] {
+        &self.origins
     }
 
     /// 最後に読み込んだプログラムの`Image`。

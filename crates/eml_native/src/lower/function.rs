@@ -7,20 +7,22 @@ use cranelift_module::{DataId, FuncId, Module};
 use eml_extern::ExternRef;
 use eml_lir::unwind::Unwinds;
 use eml_lir::{
-    At, Atom, BlockId, Call, EP_PROMPT, LirFn, Prim, Repr, Rhs, Stmt, StmtKind, Term, TermKind,
-    VarId,
+    At, Atom, BlockId, Call, EP_PROMPT, LirFn, Prim, Repr, Rhs, ScopeId, Stmt, StmtKind, Term,
+    TermKind, VarId,
 };
 use eml_runtime::image::SiteRow;
 
 use super::apply::ClosureEntries;
 use super::consts::{Data, Datum};
 use super::data::CaseFields;
+use super::origin::{self, Points};
 use super::rows::{self, Lowering};
 use super::{Callees, Imports, kind};
 use crate::abi::clif;
 use crate::mem;
+use crate::origins::Role;
 
-/// `function`を下ろし、その位置の行 (`FnRow.sites`) を返す。
+/// `function`を下ろし、その位置の行 (`FnRow.sites`) と、`origins`なら出どころの点を番号の順に返す。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn lower<M: Module>(
     b: FunctionBuilder,
@@ -32,21 +34,22 @@ pub(super) fn lower<M: Module>(
     id: FuncId,
     function: &LirFn,
     unwinds: &Unwinds,
-) -> Vec<SiteRow> {
+    origins: bool,
+) -> (Vec<SiteRow>, Option<Vec<(At, Role)>>) {
     let config = module.target_config();
     let mut fx = FnLower::new(
-        b, module, data, closures, imports, callees, id, function, unwinds,
+        b, module, data, closures, imports, callees, id, function, unwinds, origins,
     );
     for (index, lir) in function.blocks.iter().enumerate() {
         fx.b.switch_to_block(fx.blocks[index]);
         fx.case_fields(BlockId(index as u32));
         let mut landed = None;
         for (position, stmt) in lir.stmts.iter().enumerate() {
-            fx.at = stmt.at;
+            fx.at(stmt.at, || origin::stmt_role(stmt));
             landed = fx.landing_after(landed, Step::of(stmt));
             fx.stmt(BlockId(index as u32), position, stmt);
         }
-        fx.at = lir.term.at;
+        fx.at(lir.term.at, || origin::term_role(&lir.term));
         let landed = fx.landing_after(landed, Step::of_term(&lir.term));
         fx.landing_after(landed, Step::End);
         fx.term(&lir.term);
@@ -54,7 +57,7 @@ pub(super) fn lower<M: Module>(
     // 値をfrontendの変数でなくブロックの引数に置くので、すべてのブロックを下ろした後で1回sealすれば足りる
     fx.b.seal_all_blocks();
     fx.b.finalize(config);
-    fx.sites
+    (fx.sites, fx.origin.finish())
 }
 
 /// 着地の印の確かめ (`FnLower::landing_after`) から見た、ブロックの文か終端。
@@ -110,8 +113,8 @@ pub(super) struct FnLower<'a, 'b, M: Module> {
     pub ctx: Value,
     /// 関数の位置の行。添字が`eml$raise`に渡す`site`である。巻き戻しの地点のうち、失敗を上げるものだけが行を持つ。
     pub sites: Vec<SiteRow>,
-    /// 下ろしている文か終端の出どころ。失敗を上げる文の位置の行 (`site`) はこれの位置である。
-    pub at: At,
+    /// 下ろしている文か終端の出どころと、関数の出どころの点。
+    pub(super) origin: Points,
     /// `VarId`ごとのCLIFの値。LIRは変数を1回だけ束縛する。
     vars: Vec<Option<Value>>,
     pub(super) blocks: Vec<Block>,
@@ -135,6 +138,7 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
         id: FuncId,
         function: &'a LirFn,
         unwinds: &'a Unwinds,
+        origins: bool,
     ) -> Self {
         let mut vars = vec![None; function.vars.len()];
         // CLIFの入口のブロックは安全点だけを持ち、LIRの入口のブロックへ進む。LIRの入口のブロックはどの辺の行き先でも
@@ -158,13 +162,15 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
             unwinds,
             ctx: params[0],
             sites: Vec::new(),
-            at: At::NONE,
+            origin: Points::new(origins),
             vars,
             blocks: Vec::with_capacity(function.blocks.len()),
             refs: HashMap::new(),
             slots: HashMap::new(),
             cases: CaseFields::of(function),
         };
+        // 入口の安全点は、どの文の出どころも持たない
+        fx.at(At::unplaced(ScopeId::ROOT), || Role::Check);
         let body = fx.entry_safepoint();
         fx.blocks.push(body);
         for lir in function.blocks.iter().skip(1) {

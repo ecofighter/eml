@@ -18,6 +18,7 @@ mod ffi_abandon;
 mod gui;
 mod io;
 mod machine;
+mod origins;
 mod par;
 mod pinned;
 mod placement;

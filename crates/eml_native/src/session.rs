@@ -8,6 +8,7 @@ use eml_runtime::image::Census;
 use eml_runtime::{Finished, HostRef, RunConfig, RuntimeError, Seat};
 
 use crate::jit::{LoadError, Loaded, NativeMachine, SessionHeap, Symbol};
+use crate::origins::Origins;
 
 /// セッション。どのrunも合わせた席の1つのworkerで動き、呼ぶスレッドがworker 0である。runの終わりにヒープをどうするかは
 /// `eml_runtime::session`の表が決める。
@@ -127,6 +128,11 @@ impl NativeSession {
     /// マシンが定義した関数とthunkの記号。プロファイラとスタックをたどる道具のためにある。
     pub fn symbols(&self) -> &[Symbol] {
         self.machine.symbols()
+    }
+
+    /// 追記ごとの出どころの表 (`NativeMachine::origins`)。
+    pub fn origins(&self) -> &[Origins] {
+        self.machine.origins()
     }
 
     /// セッションを閉じる。ヒープがあれば根を手放し、1回のrunの終わりと同じ検査をしてから、ヒープを落とす。

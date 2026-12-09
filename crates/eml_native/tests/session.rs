@@ -1243,3 +1243,56 @@ fn shown() -> tobj {
         }
     })
 }
+
+/// 追記ごとに、その追記が定義した関数の出どころの表が1つ足される。すでにある関数は前の表にだけあり、前の表は変わらない
+/// (docs/spec/native.mdの「出どころの表」)。
+#[test]
+fn each_extend_adds_its_own_origins() {
+    let first = "\
+fn entry$main() -> unit {
+  let n.0: int = call one()
+  return ()
+}
+fn one() -> int {
+  return 1
+}
+";
+    let second = "\
+fn entry$two() -> unit {
+  let n.0: int = call one()
+  let m.1: int = call two()
+  return ()
+}
+fn one() -> int {
+  return 1
+}
+fn two() -> int {
+  return 2
+}
+";
+    on_run_thread(|| {
+        let symbols = |session: &NativeSession, load: usize| -> Vec<String> {
+            session.origins()[load]
+                .functions()
+                .map(|function| function.symbol().to_string())
+                .collect()
+        };
+        for config in configs() {
+            let config = config.with_origins(true);
+            let mut session = NativeSession::new(&config, capture().into_ref());
+            extend(&mut session, &program(first)).unwrap();
+            assert_eq!(session.origins().len(), 1);
+            let before = format!("{:?}", session.origins()[0]);
+            extend(&mut session, &program(second)).unwrap();
+            assert_eq!(session.origins().len(), 2);
+            assert_eq!(format!("{:?}", session.origins()[0]), before);
+            assert_eq!(symbols(&session, 0), ["f:entry$main", "f:one"]);
+            assert_eq!(symbols(&session, 1), ["f:entry$two", "f:two"]);
+            assert_eq!(session.close(Census::Check), Ok(()));
+        }
+        let mut session = NativeSession::new(&RunConfig::default(), capture().into_ref());
+        extend(&mut session, &program(first)).unwrap();
+        assert!(session.origins().is_empty());
+        assert_eq!(session.close(Census::Check), Ok(()));
+    })
+}

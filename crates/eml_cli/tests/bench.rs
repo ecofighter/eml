@@ -2160,3 +2160,87 @@ fn spectral_norm_does_not_box_elements() {
 /// の `allocations` と `reuses`。葉の単位の覗き穴と reuse で、構造体の後も同じ数になる
 /// (docs/implementation/benchmarks.md の「構造体の表現の引き換え」)。
 const SWAP_MAP_BEFORE_STRUCTS: (u64, u64) = (32, 50);
+
+/// 基準のプログラムを、どれも両方のモードで、出どころの表を求めて読み込む。debugビルドの読み込みは、表を作るときに
+/// 関数ごとにコードをもう一度コンパイルして比べるので、それが通ることを確かめる。プログラムごとに、行の数、点の数
+/// (値の違う点)、コードのバイト数、文と終端の数、関数のスコープの表の大きさの最大と和を書き、最後にそれぞれの最大を
+/// 書く (docs/spec/native.mdの「出どころの表」)。
+#[test]
+#[ignore = "a sweep over every bench program in both modes; run by hand in the dev profile (docs/implementation/testing.md の「`eml_native` の検証」)"]
+fn origins_do_not_change_the_code() {
+    // 比べるのはdebugビルドの読み込みだけなので、releaseで流しても何も確かめない
+    if !cfg!(debug_assertions) {
+        panic!("the code check runs only in debug builds");
+    }
+    let mut maxima = [0usize; 6];
+    for name in PROGRAMS {
+        let path = bench_dir().join(format!("{name}.em"));
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        let program = lir(text.as_str());
+        let statements: usize = program
+            .functions
+            .iter()
+            .flat_map(|function| &function.blocks)
+            .map(|block| block.stmts.len() + 1)
+            .sum();
+        let largest_scopes = program
+            .functions
+            .iter()
+            .map(|function| function.scopes.len())
+            .max()
+            .unwrap_or(0);
+        let scopes: usize = program
+            .functions
+            .iter()
+            .map(|function| function.scopes.len())
+            .sum();
+        for checked in [false, true] {
+            let config = RunConfig::default()
+                .with_debug_heap(checked)
+                .with_origins(true);
+            let mut machine = eml_native::NativeMachine::new(&config, capture().into_ref());
+            machine
+                .load(&program, &link(&program))
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+            let origins = &machine.origins()[0];
+            let mut rows = 0;
+            let mut points = 0;
+            for function in origins.functions() {
+                let mut seen = std::collections::HashSet::new();
+                for (_, point) in function.rows() {
+                    rows += 1;
+                    let frames: Vec<_> = point
+                        .frames()
+                        .map(|frame| {
+                            (
+                                std::ptr::from_ref(frame.source),
+                                frame.at.map(|at| (at.path, at.line, at.column)),
+                            )
+                        })
+                        .collect();
+                    seen.insert((point.role as u8, frames));
+                }
+                points += seen.len();
+            }
+            let code: usize = machine
+                .symbols()
+                .iter()
+                .filter(|symbol| origins.function(&symbol.name).is_some())
+                .map(|symbol| symbol.size as usize)
+                .sum();
+            let figures = [rows, points, code, statements, largest_scopes, scopes];
+            println!(
+                "{name} checked={checked}: rows {rows}, points {points}, code bytes {code}, statements {statements}, largest scope table {largest_scopes}, scope tables {scopes}"
+            );
+            for (max, figure) in maxima.iter_mut().zip(figures) {
+                *max = (*max).max(figure);
+            }
+            machine.close();
+        }
+    }
+    let [rows, points, code, statements, largest_scopes, scopes] = maxima;
+    println!(
+        "max: rows {rows}, points {points}, code bytes {code}, statements {statements}, largest scope table {largest_scopes}, scope tables {scopes}"
+    );
+}

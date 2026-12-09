@@ -172,7 +172,7 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
     /// 関数の位置の行に、下ろしている文の出どころの位置の行を足し、その添字を返す。失敗を上げる文だけが呼ぶ
     /// (docs/spec/native.mdの「externの失敗」)。
     pub fn site(&mut self) -> u32 {
-        let row = match self.at.loc {
+        let row = match self.origin.at().loc {
             Some(at) => SiteRow {
                 file: at.file,
                 line: at.line.get(),
