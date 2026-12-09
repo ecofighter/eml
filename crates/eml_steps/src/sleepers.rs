@@ -236,6 +236,69 @@ impl Clone for Sleepers {
     }
 }
 
+/// 並びは同じworkerを2度持たない。closedにしてあるのは、この事実を運ぶだけの証明に量化子を見せないためである。
+pub closed spec fn distinct(s: Seq<nat>) -> bool {
+    s.no_duplicates()
+}
+
+pub proof fn distinct_empty()
+    ensures
+        distinct(Seq::<nat>::empty()),
+{
+}
+
+pub proof fn distinct_push(s: Seq<nat>, k: nat)
+    requires
+        distinct(s),
+        !s.contains(k),
+    ensures
+        distinct(s.push(k)),
+{
+    assert forall|i: int, j: int|
+        0 <= i < s.push(k).len() && 0 <= j < s.push(k).len() && i != j implies s.push(k)[i]
+        != s.push(k)[j] by {
+        if i < s.len() && j < s.len() {
+        } else if i < s.len() {
+            assert(s.contains(s[i]));
+        } else {
+            assert(s.contains(s[j]));
+        }
+    }
+}
+
+pub proof fn distinct_unlist(s: Seq<nat>, k: nat)
+    requires
+        distinct(s),
+    ensures
+        distinct(crate::proto::unlist(s, k)),
+        !crate::proto::unlist(s, k).contains(k),
+{
+    if s.contains(k) {
+        let i = s.index_of(k);
+        lemma_remove_keeps_no_duplicates(s, i);
+        let r = s.remove(i);
+        if r.contains(k) {
+            let j = choose|j: int| 0 <= j < r.len() && r[j] == k;
+            if j < i {
+                assert(s[j] == k);
+            } else {
+                assert(s[j + 1] == k);
+            }
+        }
+    }
+}
+
+pub proof fn distinct_drop_last(s: Seq<nat>)
+    requires
+        distinct(s),
+        s.len() > 0,
+    ensures
+        distinct(s.drop_last()),
+{
+    lemma_remove_keeps_no_duplicates(s, s.len() - 1);
+    assert(s.drop_last() =~= s.remove(s.len() - 1));
+}
+
 /// 重なりのない並びから1つ除いても重なりはなく、除いた値のほかは残る。
 pub(crate) proof fn lemma_remove_keeps_no_duplicates<A>(s: Seq<A>, i: int)
     requires

@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use eml_steps::board::{At, Board};
 use eml_steps::idle::Effect as I;
 use eml_steps::set::Set;
-use eml_steps::slot::{Exit, Gate, Own, Parked, Published, Rest, Ring, Rise, Slot, Visit};
+use eml_steps::slot::{
+    Exit, Gate, Join, Leave, Own, Parked, Published, Rest, Ring, Rise, Slot, Visit,
+};
 use eml_steps::verdict::{Effect as V, Registered, RootFact};
 
 type S = Slot<u32, u8>;
@@ -134,6 +136,11 @@ impl Run {
             panic!("the take is refused");
         };
         serial
+    }
+
+    /// ループを出るworkerと同じく、すべての欄を順に終える。答えは欄ごとの鳴らすものである。
+    fn close_all(&self) -> Vec<Ring> {
+        (0..self.board.n()).map(|t| self.at(t).close()).collect()
     }
 
     /// worker 0が判定の`Own`を行う。
@@ -468,82 +475,132 @@ fn a_job_listed_while_every_taker_sleeps_has_a_wake_in_flight() {
     assert!(!r.at(0).sleeps());
 }
 
-/// peerは、worker 0を起こしてからだけ`running`から抜ける。worker 0は判定を終え、`Work`から抜ける。
+/// 欄を終えることは、眠った形のworkerを起こし、joinで待つworkerの待ちを終える。鳴らすものは、終える前のその欄の
+/// 形が決める。
 #[test]
-fn a_peer_leaves_after_it_woke_worker_zero() {
-    let r = run(2, 0, true);
-    assert_eq!(r.idle(0), Parked::Slept { next: I::Sleep });
-    assert!(!r.at(1).leave());
-    assert_eq!(r.at(1).bye(0), None);
-    assert_eq!(r.at(0).bye(1), Some(Ring::Sleeper));
-    assert_eq!(r.at(0).bye(1), None);
-    assert!(r.at(1).leave());
-    assert!(!r.at(1).leave());
-    assert_eq!(r.board.count(), Some(V::Wait));
-    assert!(!r.at(0).leave());
-    assert_eq!(r.at(0).rest(), Rest::Woke(V::Restart));
-    assert_eq!(r.at(0).end(), Some(I::Delist));
-    assert_eq!(r.go_with(0, I::Delist, true), I::Work);
-    assert!(r.at(0).leave());
-    assert!(!r.at(0).leave());
+fn a_close_wakes_a_sleeper_and_a_joiner() {
+    let r = run(3, 0, true);
+    let a = r.lend(0, 1, 1);
+    assert_eq!(r.at(0).join_begin(a), Join::Waiting);
+    assert_eq!(r.idle(2), Parked::Slept { next: I::Sleep });
+    assert_eq!(r.close_all(), [Ring::Joiner, Ring::Quiet, Ring::Sleeper]);
+    assert!(!r.at(2).sleeps());
+    // worker 0の欄はもうjoinで待たないので、受け箱を取れる
+    assert_eq!(r.at(0).take_notices(), Some(vec![]));
+    // 終えた欄をもう一度終えても、鳴らすものはない
+    assert_eq!(r.close_all(), [Ring::Quiet, Ring::Quiet, Ring::Quiet]);
 }
 
-/// `bye`はpeerが`Work`にいるときだけである。空きの手順の中や眠った形のpeerの`bye`は誤用で、位置を変えない。
+/// 欄を終えることは、誰が頼んでも、その欄のworkerの位置がどこでも同じである。空きの手順の中のworkerの欄も、
+/// 眠った形のworkerの欄も終わり、終えた欄の`Park`は眠った形にならない。
 #[test]
-fn bye_is_only_from_work() {
-    let r = run(2, 0, true);
+fn a_close_ends_the_slot_whoever_asks() {
+    let r = run(3, 0, true);
     assert!(r.at(1).roam());
     assert_eq!(r.board.raise_sleepers(1), Some(I::Enlist));
-    assert_eq!(r.at(0).bye(1), None);
-    assert_eq!(r.set().enlist(1), Some(I::Scan));
-    assert_eq!(r.scan(1), I::Park);
-    assert_eq!(r.at(1).park(false), Parked::Slept { next: I::Sleep });
-    assert_eq!(r.at(0).bye(1), None);
-    assert_eq!(r.at(1).wake(), Ring::Sleeper);
-    assert_eq!(
-        r.at(1).sleep_exit(false),
-        Exit::Woke {
-            other: false,
-            next: I::Gate
-        }
-    );
-    assert_eq!(r.at(0).bye(1), None);
-    assert_eq!(r.go(1, I::Gate), I::Park);
-    assert_eq!(
-        r.at(1).park(true),
-        Parked::Awake {
-            other: true,
-            next: I::Delist
-        }
-    );
-    assert_eq!(r.go_with(1, I::Delist, true), I::Work);
-    assert_eq!(r.at(0).bye(1), Some(Ring::Quiet));
-    assert!(r.at(1).leave());
+    assert_eq!(r.idle(2), Parked::Slept { next: I::Sleep });
+    assert!(r.at(2).sleeps());
+    r.close_all();
+    assert!(!r.at(2).sleeps());
+    assert_eq!(r.go(1, I::Enlist), I::Park);
+    assert!(matches!(r.at(1).park(false), Parked::Awake { .. }));
+    assert!(!r.at(1).sleeps());
 }
 
-/// worker 0は空きの手順の中からも判定の中からも抜けない。判定を終えて`Work`に戻ってから抜ける。
+/// 手順の中からループを出るworkerは、すべての欄が終わっていても`Stranded`で、その位置に留まり、何度聞いても
+/// 同じ答えである。worker 0も、ほかのworkerも同じで、`Work`にいるworkerはそのまま抜ける。
 #[test]
-fn worker_zero_leaves_only_from_work() {
-    let r = run(2, 0, true);
+fn a_leave_from_inside_a_step_is_stranded() {
+    // worker 0の位置: 空きの手順の中、`Park`の前、判定の中、判定を終えた後、`Work`
+    for p in 0..9 {
+        let r = run(2, 0, true);
+        let walked = zero_to(&r, p);
+        r.close_all();
+        if walked {
+            assert_eq!(r.at(0).leave(), Leave::Left, "{p}");
+        } else {
+            assert_eq!(r.at(0).leave(), Leave::Stranded, "{p}");
+            assert_eq!(r.at(0).leave(), Leave::Stranded, "{p}");
+        }
+    }
+    // worker 1の位置: 空きの手順の中、眠った形、起こされた後、`Work`
+    for p in 0..5 {
+        let r = run(2, 0, true);
+        let walked = peer_to(&r, p);
+        r.close_all();
+        if walked {
+            assert_eq!(r.at(1).leave(), Leave::Left, "{p}");
+        } else {
+            assert_eq!(r.at(1).leave(), Leave::Stranded, "{p}");
+            assert_eq!(r.at(1).leave(), Leave::Stranded, "{p}");
+        }
+        assert_eq!(r.at(0).leave(), Leave::Left, "{p}");
+    }
+}
+
+/// worker 0を`Roam`から判定を経て`Work`まで、`p`手順だけ進める。答えは`Work`に戻ったかである。
+fn zero_to(r: &Run, p: usize) -> bool {
     assert!(r.at(0).roam());
     assert_eq!(r.board.raise_sleepers(0), Some(I::Enlist));
-    assert!(!r.at(0).leave());
-    assert_eq!(r.idle(1), Parked::Slept { next: I::Sleep });
-    assert_eq!(r.go(0, I::Enlist), I::Park);
-    assert!(!r.at(0).leave());
-    assert_eq!(r.at(0).park(false), Parked::Zero { next: I::Sleep });
-    assert!(!r.at(0).leave());
-    assert_eq!(r.board.count(), Some(V::Lists));
-    assert!(!r.at(0).leave());
-    assert_eq!(r.board.lists(), Some(V::Registry));
-    assert_eq!(r.board.registry(registered(false)), Some(V::Own));
-    assert!(!r.at(0).leave());
-    assert_eq!(r.own(false, false, true), Some(V::Stop));
-    assert!(!r.at(0).leave());
-    assert_eq!(r.at(0).end(), Some(I::Delist));
-    assert!(!r.at(0).leave());
+    let steps: [&dyn Fn(); 8] = [
+        &|| assert_eq!(r.idle(1), Parked::Slept { next: I::Sleep }),
+        &|| assert_eq!(r.go(0, I::Enlist), I::Park),
+        &|| assert_eq!(r.at(0).park(false), Parked::Zero { next: I::Sleep }),
+        &|| assert_eq!(r.board.count(), Some(V::Lists)),
+        &|| assert_eq!(r.board.lists(), Some(V::Registry)),
+        &|| assert_eq!(r.board.registry(registered(false)), Some(V::Own)),
+        &|| assert_eq!(r.own(false, false, true), Some(V::Stop)),
+        &|| assert_eq!(r.at(0).end(), Some(I::Delist)),
+    ];
+    for step in steps.iter().take(p) {
+        step();
+    }
+    if p < steps.len() {
+        return false;
+    }
     assert_eq!(r.go_with(0, I::Delist, true), I::Work);
-    assert!(r.at(0).leave());
+    true
+}
+
+/// worker 1を`Roam`から眠った形を経て`Work`まで、`p`手順だけ進める。答えは`Work`に戻ったかである。
+fn peer_to(r: &Run, p: usize) -> bool {
+    assert!(r.at(1).roam());
+    assert_eq!(r.board.raise_sleepers(1), Some(I::Enlist));
+    let steps: [&dyn Fn(); 4] = [
+        &|| {
+            assert_eq!(r.set().enlist(1), Some(I::Scan));
+            assert_eq!(r.scan(1), I::Park);
+            assert_eq!(r.at(1).park(false), Parked::Slept { next: I::Sleep });
+        },
+        &|| assert_eq!(r.at(1).wake(), Ring::Sleeper),
+        &|| {
+            assert_eq!(
+                r.at(1).sleep_exit(false),
+                Exit::Woke {
+                    other: false,
+                    next: I::Gate
+                }
+            );
+            assert_eq!(r.go(1, I::Gate), I::Park);
+        },
+        &|| {
+            assert_eq!(
+                r.at(1).park(true),
+                Parked::Awake {
+                    other: true,
+                    next: I::Delist
+                }
+            )
+        },
+    ];
+    for step in steps.iter().take(p) {
+        step();
+    }
+    if p < steps.len() {
+        return false;
+    }
+    assert_eq!(r.go_with(1, I::Delist, true), I::Work);
+    true
 }
 
 /// `end`は判定を終える4つの効果のどれでも行い、worker 0の眠った形を終えて`Delist`を答える。
@@ -579,18 +636,30 @@ fn end_performs_every_ending_effect() {
     }
 }
 
-/// peerは`bye`なしに`running`から抜けない。`Work`のpeerの`leave`も誤用である。
+/// workerが`running`から抜けるのは、すべての欄が終わった後だけである。終えた欄が先頭からつながっていなければ、
+/// 欄の数はそこで止まる。抜けた後の`leave`は誤用である。
 #[test]
-fn a_peer_leave_without_bye_is_misuse() {
+fn a_leave_needs_every_slot_ended() {
     let r = run(3, 0, true);
-    assert!(!r.at(1).leave());
-    assert!(!r.at(2).leave());
-    assert!(r.at(2).roam());
-    assert_eq!(r.board.raise_sleepers(2), Some(I::Enlist));
-    assert!(!r.at(2).leave());
-    assert_eq!(r.at(0).bye(1), Some(Ring::Quiet));
-    assert!(!r.at(2).leave());
-    assert!(r.at(1).leave());
+    assert_eq!(r.at(1).leave(), Leave::Unswept);
+    for t in 0..2 {
+        let _ = r.at(t).close();
+        assert_eq!(r.at(1).leave(), Leave::Unswept, "{t}");
+    }
+    let _ = r.at(2).close();
+    assert_eq!(r.at(1).leave(), Leave::Left);
+    assert_eq!(r.at(1).leave(), Leave::Misuse);
+    assert_eq!(r.at(0).leave(), Leave::Left);
+    assert_eq!(r.at(2).leave(), Leave::Left);
+
+    // 欄1を欄0より先に終えると、欄1は数に入らない。数は、欄1をもう一度終えたときに進む
+    let r = run(3, 0, true);
+    let _ = r.at(1).close();
+    let _ = r.at(0).close();
+    let _ = r.at(2).close();
+    assert_eq!(r.at(1).leave(), Leave::Unswept);
+    r.close_all();
+    assert_eq!(r.at(1).leave(), Leave::Left);
 }
 
 /// joinの待ちは、受け箱の指した知らせだけを取る。
@@ -600,14 +669,14 @@ fn a_join_takes_its_own_notice() {
     let a = r.lend(1, 0, 1);
     let b = r.lend(1, 2, 2);
     let at = |k| r.at(k);
-    assert!(at(1).join_begin(a));
+    assert_eq!(at(1).join_begin(a), Join::Waiting);
     assert_eq!(at(1).send(3), Ring::Joiner);
     assert_eq!(at(1).send_joined(0, 4), Some(Ring::Joiner));
     assert_eq!(at(1).notices(), [3, 4]);
     assert_eq!(at(1).join_take(2, a), None);
     assert_eq!(at(1).join_take(1, a), Some(4));
     assert_eq!(at(1).send(5), Ring::Quiet);
-    assert!(at(1).join_begin(b));
+    assert_eq!(at(1).join_begin(b), Join::Waiting);
     at(1).join_stop();
     assert_eq!(at(1).send(6), Ring::Quiet);
     assert_eq!(at(1).take_notices(), Some(vec![3, 5, 6]));
@@ -756,7 +825,7 @@ fn a_scan_does_not_visit_its_own_slot() {
 fn a_sleeper_does_not_join_and_a_joiner_does_not_park() {
     let r = run(2, 0, true);
     let a = r.lend(1, 0, 1);
-    assert!(r.at(1).join_begin(a));
+    assert_eq!(r.at(1).join_begin(a), Join::Waiting);
     // 値は届いたが、worker 1はまだ取っていない。もう何も貸していないので、`Roam`に移れる
     assert_eq!(r.at(1).send_joined(0, 9), Some(Ring::Joiner));
     assert!(r.at(1).roam());
@@ -766,26 +835,40 @@ fn a_sleeper_does_not_join_and_a_joiner_does_not_park() {
     r.at(1).join_stop();
     assert_eq!(r.at(1).take_notices(), Some(vec![9]));
     assert_eq!(r.at(1).park(false), Parked::Slept { next: I::Sleep });
-    assert!(!r.at(1).join_begin(a));
+    assert_eq!(r.at(1).join_begin(a), Join::Misuse);
 }
 
-/// joinを待つworkerはループを出ず、ループを出たworkerはjoinを待たない。
+/// 終えた欄はjoinで待たず、parkしても眠った形にならない。自分の欄がjoinで待っていたworkerも、すべての欄を終えた
+/// 後は`Work`から抜け、抜けたworkerの`join_begin`は誤用である。
 #[test]
-fn a_joiner_does_not_leave_and_a_left_worker_does_not_join() {
-    let r = run(3, 0, true);
+fn an_ended_slot_neither_parks_nor_joins() {
+    let r = run(4, 0, true);
     let a = r.lend(0, 1, 1);
     let b = r.lend(1, 2, 2);
-    assert!(r.at(1).join_begin(b));
-    assert_eq!(r.at(0).bye(1), Some(Ring::Quiet));
-    assert!(!r.at(1).leave());
-    r.at(1).join_stop();
-    assert!(r.at(1).leave());
-    assert!(!r.at(1).join_begin(b));
-    assert!(r.at(0).join_begin(a));
-    assert!(!r.at(0).leave());
-    r.at(0).join_stop();
-    assert!(r.at(0).leave());
-    assert!(!r.at(0).join_begin(a));
+    assert_eq!(r.at(1).join_begin(b), Join::Waiting);
+    r.close_all();
+    assert_eq!(r.at(0).join_begin(a), Join::Ended);
+    assert_eq!(r.at(1).leave(), Leave::Left);
+    assert_eq!(r.at(1).join_begin(b), Join::Misuse);
+    assert!(r.at(3).roam());
+    assert_eq!(r.board.raise_sleepers(3), Some(I::Enlist));
+    assert_eq!(r.go(3, I::Enlist), I::Park);
+    assert!(matches!(r.at(3).park(false), Parked::Awake { .. }));
+    assert!(!r.at(3).sleeps());
+}
+
+/// ループを出る2つのworkerがすべての欄を欄ごとに交互に終えても、欄の数はすべての欄まで進み、どちらも抜ける。
+#[test]
+fn two_leavers_both_leave() {
+    let r = run(3, 0, true);
+    for t in 0..3 {
+        for _ in [1, 2] {
+            let _ = r.at(t).close();
+        }
+    }
+    assert_eq!(r.at(1).leave(), Leave::Left);
+    assert_eq!(r.at(2).leave(), Leave::Left);
+    assert_eq!(r.at(0).leave(), Leave::Left);
 }
 
 /// joinの仕事が自分の一覧にあるか、それを持つworkerがいるか、ほかのworkerの仕事を持つworkerは、`Roam`に移らない。
@@ -857,7 +940,7 @@ fn only_the_holder_sends_joined() {
 #[test]
 fn a_join_waits_only_for_a_lent_job() {
     let r = run(2, 0, true);
-    assert!(!r.at(1).join_begin(0));
+    assert_eq!(r.at(1).join_begin(0), Join::Misuse);
     let Published::Pushed {
         serial,
         next: I::Work,
@@ -865,15 +948,15 @@ fn a_join_waits_only_for_a_lent_job() {
     else {
         panic!("the push is refused");
     };
-    assert!(!r.at(1).join_begin(serial));
+    assert_eq!(r.at(1).join_begin(serial), Join::Misuse);
     assert!(r.at(0).roam());
     assert!(matches!(r.at(1).scan_visit(0), Visit::Took { job: 1, .. }));
-    assert!(r.at(1).join_begin(serial));
+    assert_eq!(r.at(1).join_begin(serial), Join::Waiting);
     assert_eq!(r.at(1).send(3), Ring::Joiner);
     assert_eq!(r.at(1).join_take(0, serial), None);
     assert_eq!(r.at(1).send_joined(0, 4), Some(Ring::Joiner));
     assert_eq!(r.at(1).join_take(1, serial), Some(4));
-    assert!(!r.at(1).join_begin(serial));
+    assert_eq!(r.at(1).join_begin(serial), Join::Misuse);
 }
 
 /// joinで待つworkerの受け箱は取れない。断られた取り出しは何も変えない。
@@ -882,7 +965,7 @@ fn a_joiner_does_not_take_its_notices() {
     let r = run(2, 0, true);
     let a = r.lend(1, 0, 1);
     assert_eq!(r.at(1).send(3), Ring::Quiet);
-    assert!(r.at(1).join_begin(a));
+    assert_eq!(r.at(1).join_begin(a), Join::Waiting);
     assert_eq!(r.at(1).take_notices(), None);
     assert_eq!(r.at(1).notices(), [3]);
     assert_eq!(r.at(1).send_joined(0, 4), Some(Ring::Joiner));
@@ -898,14 +981,14 @@ fn a_join_waits_for_its_own_job() {
     let a = r.lend(1, 0, 1);
     let b = r.lend(1, 2, 2);
     // まだ誰も持たない通し番号は待てない
-    assert!(!r.at(1).join_begin(b + 1));
-    assert!(r.at(1).join_begin(b));
+    assert_eq!(r.at(1).join_begin(b + 1), Join::Misuse);
+    assert_eq!(r.at(1).join_begin(b), Join::Waiting);
     assert_eq!(r.at(1).send_joined(0, 4), Some(Ring::Joiner));
     // 受け箱にあるのは`a`の`Joined`で、`b`のものではない
     assert_eq!(r.at(1).join_take(0, b), None);
     assert_eq!(r.at(1).send_joined(2, 5), Some(Ring::Joiner));
     assert_eq!(r.at(1).join_take(1, b), Some(5));
-    assert!(!r.at(1).join_begin(a));
+    assert_eq!(r.at(1).join_begin(a), Join::Misuse);
     assert_eq!(r.at(1).join_take(0, a), Some(4));
 }
 

@@ -84,6 +84,28 @@ pub enum Rest {
     Woke(verdict::Effect),
 }
 
+/// `leave`の答え。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Leave {
+    Misuse,
+    /// workerは`Work`にいて、すべての欄が終わっていた: `running`から抜けた。
+    Left,
+    /// すべての欄が終わっているが、workerは手順の中にいる: その位置に留まり、`running`に数えられたままである。
+    Stranded,
+    /// 終わっていない欄がある。
+    Unswept,
+}
+
+/// `join_begin`の答え。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Join {
+    Misuse,
+    /// 欄は終わっている: workerは待たない。
+    Ended,
+    /// 待ち始めた。
+    Waiting,
+}
+
 /// 出すことの答え。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Published {
@@ -128,6 +150,8 @@ pub struct Slot<N, J> {
     advancing: bool,
     /// workerはループを出た (位置が`Left`である)。joinの待ちは欄の区間の中でこれを見て断る。
     left: bool,
+    /// 欄は終わった (`close`)。一度立つと下りず、終わった欄は眠った形にならず、joinでも待たない。
+    ended: bool,
     inbox: Vec<N>,
     /// 受け箱の知らせごとに、それが`Joined`ならその仕事の通し番号。`inbox`と同じ長さである。
     joined: Vec<Option<u64>>,
@@ -290,6 +314,7 @@ impl<N, J> Slot<N, J> {
             joining: self.joining,
             advancing: self.advancing,
             left: self.left,
+            ended: self.ended,
             inbox: self.inbox@.len(),
             open,
             joins,
@@ -325,6 +350,7 @@ impl<N, J> Slot<N, J> {
             joining: false,
             advancing: false,
             left: false,
+            ended: false,
             inbox: Vec::new(),
             joined: Vec::new(),
             open: Open::new(),
@@ -378,6 +404,50 @@ impl<N, J> Slot<N, J> {
             }
         }
         self.woken = true;
+        proof {
+            self.tok = Tracked(Some(out));
+        }
+        ring
+    }
+
+    /// 欄を終える。`rouse`と同じく眠った形を終え、そのうえjoinの印を下ろして`ended`を立てる。
+    fn finish(&mut self) -> (r: Ring)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).board == old(self).board,
+            final(self).k == old(self).k,
+            final(self).woken,
+            final(self).ended,
+            !final(self).sleeping,
+            !final(self).joining,
+    {
+        let ring = self.ring();
+        let ghost t = self.k as nat;
+        let tracked st = self.tok.borrow_mut().tracked_take();
+        let tracked mut out;
+        let b: &Board = &self.board;
+        proof {
+            use_type_invariant(b);
+        }
+        if self.sleeping {
+            self.sleeping = false;
+            atomic_with_ghost!(
+                &b.running => fetch_add_wrapping(1);
+                ghost g => {
+                    b.inst.borrow().running_room(t, &g, &st);
+                    out = b.inst.borrow().ended_sleeping(t, &mut g, st);
+                }
+            );
+        } else {
+            proof {
+                out = b.inst.borrow().ended_awake(t, st);
+            }
+        }
+        self.woken = true;
+        self.joining = false;
+        self.ended = true;
         proof {
             self.tok = Tracked(Some(out));
         }
@@ -633,17 +703,21 @@ impl<N, J> Slot<N, J> {
         self.inbox.as_slice()
     }
 
-    /// `wait_join`で通し番号`serial`の仕事を待ち始める。眠った形のworkerとループを出たworkerは項を動かしていないので、
-    /// 偽 (誤用) である。待つのはほかのworkerが持つ仕事だけなので、その仕事をほかのworkerが持たなければ偽 (誤用) で
-    /// ある。
-    pub fn join_begin(&mut self, serial: u64) -> bool
+    /// `wait_join`で通し番号`serial`の仕事を待ち始める (`Waiting`)。眠った形のworkerとループを出たworkerは項を動かして
+    /// いないので、誤用である。待つのはほかのworkerが持つ仕事だけなので、その仕事をほかのworkerが持たなければ誤用で
+    /// ある。欄が終わっていれば、待たずに`Ended`と答える。終わった欄を後で起こす者はいないからである
+    /// (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+    pub fn join_begin(&mut self, serial: u64) -> Join
         requires
             old(self).wf(),
         ensures
             final(self).wf(),
     {
         if self.sleeping || self.left || !self.lent.has(serial) {
-            return false;
+            return Join::Misuse;
+        }
+        if self.ended {
+            return Join::Ended;
         }
         self.joining = true;
         self.want = serial;
@@ -653,7 +727,7 @@ impl<N, J> Slot<N, J> {
                 Some(self.board.inst.borrow().join_begin(self.k as nat, serial, st)),
             );
         }
-        true
+        Join::Waiting
     }
 
     /// `wait_join`の待ちを止まりで出る。
@@ -1160,6 +1234,8 @@ impl<N, J> Slot<N, J> {
         } else {
             None
         };
+        // 終わった欄は眠った形にならない。後で起こす者はいないからである
+        let stopping = stopping || self.ended;
         let (v, x, Tracked(g)) = self.board.take_idle(k, entry, idle::Effect::Park);
         let pc = match x {
             Some((pc, _)) => pc,
@@ -1209,7 +1285,7 @@ impl<N, J> Slot<N, J> {
                 atomic_with_ghost!(
                 &b.running => fetch_sub_wrapping(1);
                 ghost rg => {
-                    let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().park_zero(stopping, &mut rg, st, t, &p.1);
+                    let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().park_zero(&mut rg, st, t, &p.1);
                     st2 = s2;
                     t2 = h2;
                 }
@@ -1890,97 +1966,78 @@ impl<N, J> Slot<N, J> {
         }
     }
 
-    /// worker `k`がループを出る前に、worker 0の欄でworker 0を起こす。`k`は項と項の間 (`Work`) にいなければならず、
-    /// `None`は誤用である。
-    #[must_use]
-    pub fn bye(&mut self, k: usize) -> Option<Ring>
+    /// この欄を終え、区間の後に鳴らすものを答える。誰が頼んでも、この欄のworkerの位置がどこでも同じで、断ることは
+    /// ない。この欄より前の欄がみな終わっていれば、終えた欄の数をこの欄の分だけ進める。ループを出るworkerは、すべての
+    /// 欄をこれで順に終えてから`leave`を呼ぶ (docs/spec/scheduler.mdの「眠りと起こし」)。
+    pub fn close(&mut self) -> Ring
         requires
             old(self).wf(),
         ensures
             final(self).wf(),
     {
-        if self.k != 0 || k == 0 {
-            return None;
-        }
-        let (v, Tracked(g)) = self.board.pick(k);
-        match v {
-            At::Out => {
-                return None;
-            },
-            At::Work => {},
-            _ => {
-                self.board.place(k, v, Tracked(g));
-                return None;
-            },
-        }
-        let ring = self.ring();
-        let ghost gk = k as nat;
+        let t = self.k;
+        let ring = self.finish();
         let b: &Board = &self.board;
         proof {
             use_type_invariant(b);
         }
-        let tracked (t, p) = g.tracked_unwrap();
-        let tracked st = self.tok.borrow_mut().tracked_take();
-        let tracked mut st2;
-        let tracked mut t2;
-        if self.sleeping {
-            self.sleeping = false;
+        let _ =
             atomic_with_ghost!(
-                &b.running => fetch_add_wrapping(1);
-                ghost rg => {
-                    b.inst.borrow().running_room(0, &rg, &st);
-                    let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().bye_sleeping(gk, &mut rg, st, t);
-                    st2 = s2;
-                    t2 = h2;
-                }
-            );
-        } else {
-            proof {
-                let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().bye_awake(gk, st, t);
-                st2 = s2;
-                t2 = h2;
+            &b.end.swept => compare_exchange(t, t + 1);
+            update prev -> next;
+            returning ret;
+            ghost g => {
+                b.inst.borrow().sweep(t as nat, self.tok.borrow().tracked_borrow(), &mut g);
             }
-        }
-        self.woken = true;
-        proof {
-            self.tok = Tracked(Some(st2));
-        }
-        b.place(k, At::Leaving, Tracked(Some((t2, p))));
-        Some(ring)
+        );
+        ring
     }
 
-    /// ループを出たworkerを、自分の欄で`running`から抜き、`left`を立てる。worker 0のほかのworkerは`bye`の後
-    /// (`Leaving`) から、worker 0は項と項の間 (`Work`) から出る。どちらでもworkerは眠った形になく、worker 0は時計を持
-    /// たないので、眠った形の印も`advancing`も変えない。joinで待つworkerは項の中にいるので、その`leave`は偽 (誤用)
-    /// である。
-    pub fn leave(&mut self) -> bool
+    /// ループを出るworkerを、自分の欄で`running`から抜く。答えは`Leave`のとおりで、`Left`のほかは何も変えない。終えた
+    /// 欄の数を毎回読むので、すべての欄を終えずに出ようとしたworkerは、位置がどこでも`Unswept`になる
+    /// (docs/spec/scheduler.mdの「眠りと起こし」)。
+    pub fn leave(&mut self) -> Leave
         requires
             old(self).wf(),
         ensures
             final(self).wf(),
     {
         let k = self.k;
-        if self.joining {
-            return false;
-        }
         let (v, Tracked(g)) = self.board.pick(k);
-        let accepted = match v {
+        let work = match v {
             At::Out => {
-                return false;
+                return Leave::Misuse;
             },
-            At::Leaving => k != 0,
-            At::Work => k == 0,
+            At::Left => {
+                self.board.place(k, v, Tracked(g));
+                return Leave::Misuse;
+            },
+            At::Work => true,
             _ => false,
         };
-        if !accepted {
-            self.board.place(k, v, Tracked(g));
-            return false;
-        }
         let b: &Board = &self.board;
         proof {
             use_type_invariant(b);
         }
         let tracked (t, p) = g.tracked_unwrap();
+        let tracked mut t1 = t;
+        let swept =
+            atomic_with_ghost!(
+            &b.end.swept => load();
+            ghost sg => {
+                if work && sg.value() == b.inst@.n() {
+                    t1 = b.inst.borrow().swept_seen(k as nat, t1, &sg);
+                }
+            }
+        );
+        if swept != b.n {
+            b.place(k, v, Tracked(Some((t1, p))));
+            return Leave::Unswept;
+        }
+        if !work {
+            b.place(k, v, Tracked(Some((t1, p))));
+            return Leave::Stranded;
+        }
         let tracked st = self.tok.borrow_mut().tracked_take();
         let tracked mut st2;
         let tracked mut t2;
@@ -1988,22 +2045,16 @@ impl<N, J> Slot<N, J> {
         atomic_with_ghost!(
             &b.running => fetch_sub_wrapping(1);
             ghost rg => {
-                if k == 0 {
-                    let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().leave_zero(&mut rg, st, t);
-                    st2 = s2;
-                    t2 = h2;
-                } else {
-                    let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().leave_peer(k as nat, &mut rg, st, t);
-                    st2 = s2;
-                    t2 = h2;
-                }
+                let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().leave(k as nat, &mut rg, st, t1);
+                st2 = s2;
+                t2 = h2;
             }
         );
         proof {
             self.tok = Tracked(Some(st2));
         }
         b.place(k, At::Left, Tracked(Some((t2, p))));
-        true
+        Leave::Left
     }
 
     /// worker `k`の`Wake`。このworkerは`k`の`PassOn`が眠りの集合から取り出したもので、ここで起こす。答えは鳴らすものと

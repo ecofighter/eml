@@ -60,8 +60,6 @@ pub enum At {
     Idle { at: idle::At, e: idle::Effect, sub: Sub },
     /// worker 0の`Sleep`の中の判定: 次に行う効果`e`と、それが導く位置`at`、driverの待ちが行き詰まったか (`stalled`)。
     Verdict { at: verdict::At, stalled: bool, e: verdict::Effect, sub: Mark },
-    /// worker 0のほかのworkerが`Work`からworker 0を起こし (`Slot::bye`)、まだ`running`から抜けていない。
-    Leaving,
     /// ループを出て`running`から抜けた。どのworkerも`Work`から出るので、眠りの集合にも`waiting`にも何も残さない。
     Left,
 }
@@ -109,7 +107,6 @@ impl At {
                 e,
                 sub: sub.ghost(),
             },
-            At::Leaving => Pos::Leaving,
             At::Left => Pos::Left,
         }
     }
@@ -187,6 +184,22 @@ struct_with_invariants!{
 }
 
 struct_with_invariants!{
+    /// runの終わりに終えた欄の数。欄`0..swept`は終わっていて、`swept`は増えるだけである。書くのは`Slot::close`、読むのは
+    /// `Slot::leave`で、どちらもENDの後に動くので、runの間は誰もこの語を書かない。
+    pub(crate) struct End {
+        pub(crate) swept: AtomicUsize<_, proto::swept, _>,
+        #[allow(dead_code, reason = "検証だけが読む")]
+        pub(crate) id: Ghost<InstanceId>,
+    }
+
+    pub(crate) open spec fn wf(&self) -> bool {
+        invariant on swept with (id) is (v: usize, g: proto::swept) {
+            g.instance_id() == id@ && g.value() == v as nat
+        }
+    }
+}
+
+struct_with_invariants!{
     /// runのworkerが分け合うカーネルの状態。`running`は眠った形にないworkerの数、`waiting`は上の32ビットが`sleepers`で
     /// 下の32ビットが`searching`、`owed`は`running`を0にしてまだworker 0を起こしていない`Park`の数、`holds`はメイン
     /// のworkerの`Park`がrunの外の待ちを持つかである。どれも`SeqCst`で読み書きする。
@@ -198,6 +211,9 @@ struct_with_invariants!{
         pub(crate) waiting: AtomicU64<_, proto::waiting, _>,
         pub(crate) owed: AtomicUsize<_, proto::owed, _>,
         pub(crate) holds: AtomicBool<_, proto::holds, _>,
+        /// 終えた欄の数。`Board`の不変条件の原子にすると、これを読まない呼び出し (`Slot::publish`など) の証明も
+        /// その不変条件を運んで費用が上がるので、構造体を分けてある。
+        pub(crate) end: End,
         pub(crate) seats: Vec<Seat>,
         #[allow(dead_code, reason = "検証だけが読む")]
         pub(crate) inst: Tracked<proto::Instance>,
@@ -229,6 +245,8 @@ struct_with_invariants!{
             &&& 2 * self.n <= usize::MAX
             &&& self.n <= u32::MAX
             &&& self.seats@.len() == self.n
+            &&& self.end.wf()
+            &&& self.end.id@ == self.inst@.id()
             &&& forall|i: int| 0 <= i < self.seats@.len() ==> (#[trigger] self.seats@[i]).wf()
             &&& forall|i: int| 0 <= i < self.seats@.len() ==> (#[trigger] self.seats@[i]).id@ == self.inst@.id()
             &&& forall|i: int| 0 <= i < self.seats@.len() ==> (#[trigger] self.seats@[i]).virt@ == self.virt
@@ -968,6 +986,7 @@ impl Board {
             Tracked(set_tok),
             Tracked(hand_toks),
             Tracked(held_toks),
+            Tracked(swept),
         ) = proto::Instance::initialize(n as nat, main as nat, virt);
         let tracked mut held_toks = held_toks;
         let tracked mut listed_toks = listed_toks;
@@ -1058,6 +1077,10 @@ impl Board {
             assert(forall|j: int| 0 <= j < i ==> #[trigger] seats@[j] == before[j]);
             i += 1;
         }
+        let end = End {
+            swept: AtomicUsize::new(Ghost(Ghost(id)), 0, Tracked(swept)),
+            id: Ghost(id),
+        };
         let inst = Tracked(inst);
         let board = Arc::new(
             Board {
@@ -1068,6 +1091,7 @@ impl Board {
                 waiting: AtomicU64::new(Ghost(inst), 0, Tracked(waiting)),
                 owed: AtomicUsize::new(Ghost(inst), 0, Tracked(owed)),
                 holds: AtomicBool::new(Ghost(inst), false, Tracked(holds)),
+                end,
                 seats,
                 inst,
             },

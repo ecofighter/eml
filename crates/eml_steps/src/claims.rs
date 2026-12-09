@@ -121,6 +121,36 @@ pub proof fn no_listed_job_is_stranded(s: State, j: nat)
     }
 }
 
+/// すべての欄が終われば (`swept == n`)、眠った形のworkerもjoinで待つworkerもなく、動けないworker (`world::blocked`)
+/// もいない。誰が欄を終えたかにも、そのworkerの位置にもよらない。
+pub proof fn the_end_blocks_nobody(s: State)
+    requires
+        s.invariant(),
+        s.swept == s.n,
+    ensures
+        forall|t: nat|
+            t < s.n ==> (#[trigger] s.slots[t]).ended && !s.slots[t].sleeping && !s.slots[t].joining
+                && !world::blocked(s, t),
+{
+    assert forall|t: nat| t < s.n implies (#[trigger] s.slots[t]).ended && !s.slots[t].sleeping
+        && !s.slots[t].joining && !world::blocked(s, t) by {
+        proto::ends_has(s.slots, s.hands, s.swept, s.n, s.n, t);
+    }
+}
+
+/// workerが`running`から抜けるのは、すべての欄が終わった後だけである。去るところのworkerと去ったworkerがいれば、
+/// すべての欄は終わっている。
+pub proof fn a_worker_leaves_after_the_end(s: State, k: nat)
+    requires
+        s.invariant(),
+        k < s.n,
+        s.hands[k] is Leaving || s.hands[k] is Left,
+    ensures
+        s.swept == s.n,
+{
+    proto::ends_has(s.slots, s.hands, s.swept, s.n, s.n, k);
+}
+
 /// worker 0が時計を持つ間 (`hold`から`free`まで)、runは仮想の時計で動き、ループを出ていないほかのworkerはみな休んで
 /// いる。休むとは位置のことで、`Park`の最初の手順の後から時計の門を通るまで (`Park`の中、または次の効果が`WakeZero`、
 /// `Sleep`か`Gate`) である。位置を持たない遷移 (受け箱を空けること、自分の一覧から取ること、join、`holds`) を休むworkerが
@@ -201,8 +231,8 @@ pub proof fn the_clock_moves_only_while_held(s: State, w: World, s2: State, w2: 
 /// 門で止められているなら、次が成り立つ。待つ仕事の`Joined`が受け箱にあれば、待つworkerはそれを取れる。
 ///
 /// - 門で止められたworkerはいない。門が閉じているのはworker 0が時計を持つ間で、そのworker 0は動けない形にない。
-/// - worker 0が判定で眠った形にあるなら、ループを出たworkerも去るところのworkerもいない。workerがループを出る前に
-///   worker 0を起こし (`bye`)、worker 0は止まりを読んだ区間で眠った形にならないからである (ST-1)。
+/// - worker 0が判定で眠った形にあるなら、ループを出たworkerも去るところのworkerもいない。去るworkerはすべての欄が
+///   終わった後にいて、終わったworker 0の欄は眠った形にないからである (`world::nobody_leaves_while_zero_sleeps`)。
 /// - 止まりが立っていなければ、joinで待つworkerはなく、worker 0は判定で、ほかのworkerは`Sleep`で眠った形にある。
 ///   joinで待つworkerの仕事を持つworkerは眠った形になく、ループを出ていないので、動けないならそれもjoinで待つ。その
 ///   列は、取った時刻が増える向きに続くので終わる。
@@ -241,6 +271,7 @@ pub proof fn every_block_is_the_end_or_waits_on_a_source(s: State, w: World)
                 == verdict::Effect::Stop,
 {
     world::nobody_is_gated(s);
+    world::nobody_leaves_while_zero_sleeps(s);
     assert forall|k: nat| k < s.n && !(s.hands[k] is Left) implies #[trigger] world::blocked(
         s,
         k,
@@ -274,6 +305,43 @@ pub proof fn every_block_is_the_end_or_waits_on_a_source(s: State, w: World)
         assert(s.calm);
         verdict::step_keeps_the_rules(w.pc_own, w.seen_own);
         world::waits_on_a_source(w.pc_own, w.seen_own);
+    }
+}
+
+/// 終わった欄は眠った形になく、joinでも待たない。誰が終えたかにも、その欄のworkerの位置にもよらない。
+pub proof fn an_ended_slot_stays_awake(s: State, t: nat)
+    requires
+        s.invariant(),
+        t < s.n,
+        s.slots[t].ended,
+    ensures
+        !s.slots[t].sleeping,
+        !s.slots[t].joining,
+{
+}
+
+/// すべての欄が終わった後に動けない状態は、runの終わりである。ループを出ていないworkerがみな動けないか時計の門で
+/// 止められているなら、そのworkerはいない。門で止められたworkerがいないのは`world::nobody_is_gated`による。
+pub proof fn a_block_after_the_end_is_the_end(s: State)
+    requires
+        s.invariant(),
+        s.swept == s.n,
+        forall|k: nat|
+            k < s.n && !(s.hands[k] is Left) ==> #[trigger] world::blocked(s, k) || world::gated(
+                s,
+                k,
+            ),
+    ensures
+        forall|k: nat| k < s.n ==> #[trigger] s.hands[k] is Left,
+{
+    world::nobody_is_gated(s);
+    the_end_blocks_nobody(s);
+    assert forall|k: nat| k < s.n implies #[trigger] s.hands[k] is Left by {
+        if !(s.hands[k] is Left) {
+            assert(world::blocked(s, k) || world::gated(s, k));
+            assert(!world::gated(s, k));
+            assert(!s.slots[k].sleeping && !s.slots[k].joining);
+        }
     }
 }
 
