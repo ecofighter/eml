@@ -197,9 +197,12 @@ impl Fake {
     }
 }
 
-/// OS のパイプ。同じバイナリのテストは子を起こすので、`SPAWN_LOCK` の中で作る。Apple の std は `pipe` の後で
-/// close-on-exec を立てるので、その間に起動した子が端を受け継ぐと、閉じたはずの端が開いたまま見えるためである
-/// (docs/spec/object-model.md の「子のプロセス」)。
+/// OSのパイプ。同じバイナリのテストは子を起こすので、`SPAWN_LOCK`の中で作る。Appleのstdは`pipe`の後で
+/// close-on-execを立てるので、その間に起動した子が端を受け継ぐと、閉じたはずの端が開いたまま見えるためである
+/// (docs/spec/object-model.mdの「子のプロセス」)。閉じたかを確かめる`Probe::closed`の書きも`SPAWN_LOCK`の中で
+/// 行い、子を起こすテストは子が終わるまで`SPAWN_LOCK`を持つ。起動した子は、受け継いだ記述子をexecが閉じるまで
+/// 読む端の写しを持ち、その間の書きは端を閉じた後でも通ってしまう。Linuxの`spawn`はexecがそれを閉じる前に
+/// 戻るので、戻ったところでは手放さない。
 pub(super) fn os_pipe() -> (std::io::PipeReader, std::io::PipeWriter) {
     let _spawning = eml_heap::SPAWN_LOCK
         .lock()
@@ -235,6 +238,10 @@ impl Probe {
     #[cfg(unix)]
     pub(super) fn closed(&mut self) -> bool {
         use std::io::Write;
+        // 起動した子が読む端の写しを持つ間に書かないよう、`SPAWN_LOCK`の中で書く (`os_pipe`)
+        let _spawning = eml_heap::SPAWN_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         // 読む端が閉じたパイプへの書きは `BrokenPipe` になる。Rust のプロセスは SIGPIPE を無視する
         match self.0.write_all(b"x") {
             Ok(_) => false,

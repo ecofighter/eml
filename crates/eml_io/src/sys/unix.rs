@@ -1347,13 +1347,14 @@ mod tests {
     #[test]
     fn a_wait_on_an_unreaped_zombie_ends_at_once() {
         let mut backend = backend();
-        // 同じバイナリのほかのテストが作る pipe の端を受け継がないよう、eml の起動と同じく lock の中で起動する
-        // (docs/spec/object-model.md の「子のプロセス」)
+        // 同じバイナリのほかのテストが作るpipeの端を受け継がないよう、emlの起動と同じくlockの中で起動する
+        // (docs/spec/object-model.mdの「子のプロセス」)。子が終わるまでlockを持つのは、受け継いだ端の写しを、
+        // 閉じたかを確かめるテストに見せないためである (driver/tests/fake.rsの`os_pipe`)
         let spawning = SPAWN_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         let mut child = std::process::Command::new("true").spawn().unwrap();
-        drop(spawning);
         let pid = child.id() as i32;
         wait_until_exited(pid);
+        drop(spawning);
         let process = RawProcess(pid);
         let key = 1;
         let mut start = backend.start(key, Step::Wait { process: &process });
@@ -1371,11 +1372,12 @@ mod tests {
     #[test]
     fn a_wait_on_a_reaped_child_ends_at_once() {
         let mut backend = backend();
+        // 上のテストと同じく、子が終わるまでlockを持つ
         let spawning = SPAWN_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         let mut child = std::process::Command::new("true").spawn().unwrap();
-        drop(spawning);
         let pid = child.id() as i32;
         assert!(child.wait().unwrap().success());
+        drop(spawning);
         let start = backend.start(
             1,
             Step::Wait {

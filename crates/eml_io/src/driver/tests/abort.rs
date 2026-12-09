@@ -28,13 +28,14 @@ fn in_child(path: &str, body: impl FnOnce()) {
         .env(CHILD, "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // ほかのテストが作るパイプの端を受け継がないよう、`SPAWN_LOCK` の中で起動する (fake.rs の `os_pipe`)
+    // ほかのテストが作るパイプの端を受け継がないよう、`SPAWN_LOCK`の中で起動する。子が終わるまで持つのは、
+    // 受け継いだ端の写しを、閉じたかを確かめるテストに見せないためである (fake.rsの`os_pipe`)
     let spawning = eml_heap::SPAWN_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let child = command.spawn().unwrap();
-    drop(spawning);
     let out = child.wait_with_output().unwrap();
+    drop(spawning);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "the child did not abort: {stderr}");
     assert!(stderr.contains(HELD_ABORT), "{stderr}");
