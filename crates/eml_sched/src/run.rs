@@ -12,7 +12,7 @@ use eml_steps::board::Board;
 use eml_steps::idle::Effect as IdleEffect;
 use eml_steps::set::Set;
 use eml_steps::slot::{
-    Exit, Gate, Parked as Answer, Published, Rest, Ring, Rise, Slot as Kernel, Visit,
+    Exit, Gate, Join, Leave, Parked as Answer, Published, Rest, Ring, Rise, Slot as Kernel, Visit,
 };
 use eml_steps::verdict::{Effect as VerdictEffect, Registered};
 
@@ -542,7 +542,8 @@ impl Run {
     /// `wait_join`の、通し番号`serial`の値の待ち。worker `k`の欄の区間で行う。各区間は、その`Joined`の知らせが受け箱に
     /// あれば取ってその値を返し、なければ止める語を読んで`NOTICE`のほかの止めるビットの止まりを返し、どちらでもなければ
     /// workerにjoinで待つ印を付け、`Phase::Join`を書いて条件変数で待つ。lockを放すのはその待ちだけである。待ちを出る区
-    /// 間は印を下ろし、`Phase::Run`を書く。ほかの知らせと`woken`はそのままで、workerは`running`に数えられたままである (
+    /// 間は印を下ろし、`Phase::Run`を書く。欄が終わっていれば待たず、止める語を読み直してその止まりかENDを返し、何も記録
+    /// しない。ほかの知らせと`woken`はそのままで、workerは`running`に数えられたままである (
     /// docs/spec/scheduler.mdの「`par`のforkとjoin」)。
     pub(crate) fn join_wait(&self, k: u32, serial: u64, signs: &Signs) -> Result<Moved, Stop> {
         self.join_waits.fetch_add(1, Ordering::Relaxed);
@@ -573,18 +574,28 @@ impl Run {
                 signs.set_phase(k, Phase::Run);
                 return Err(stop);
             }
-            if !state.join_begin(serial) {
-                // 2回目からの断りでは前の回で立てた`joining`が残るので、ほかの出口と同じく下ろしてから出る
-                state.join_stop();
-                drop(state);
-                self.record(
-                    k,
-                    Cause::Fault(RunFault::Internal(
-                        "a worker waits at a join while asleep, after it left or for a job nobody holds",
-                    )),
-                );
-                signs.set_phase(k, Phase::Run);
-                return Err(Stop::Ended);
+            match state.join_begin(serial) {
+                Join::Waiting => {}
+                Join::Ended => {
+                    state.join_stop();
+                    signs.set_phase(k, Phase::Run);
+                    // 上で読んだ後に止めるビットが立ったかもしれない。読み直して、順に最初のビットで止まりを名指す
+                    let stop = stop_of(self.control.worker_bits(k as usize));
+                    return Err(stop.unwrap_or(Stop::Ended));
+                }
+                Join::Misuse => {
+                    // 2回目からの断りでは前の回で立てた`joining`が残るので、ほかの出口と同じく下ろしてから出る
+                    state.join_stop();
+                    drop(state);
+                    self.record(
+                        k,
+                        Cause::Fault(RunFault::Internal(
+                            "a worker waits at a join while asleep, after it left or for a job nobody holds",
+                        )),
+                    );
+                    signs.set_phase(k, Phase::Run);
+                    return Err(Stop::Ended);
+                }
             }
             signs.set_phase(k, Phase::Join);
             state.wait(&self.slots[k as usize].ring);
@@ -746,32 +757,24 @@ impl Run {
         ended.ok_or(RunFault::Internal("the verdict ends outside a verdict"))
     }
 
-    /// ループを出たworker `k`を`running`から抜く。worker 0のほかのworkerは、先にworker 0を起こす (カーネルの`bye`)。
-    /// カーネルが`bye`か`leave`を断っても、すべてのworkerを起こす。止めるビットを立てた後に呼ぶので、眠った形の
-    /// workerはどれも起きて止まりを読む。断りは内部の誤りとして返す (docs/spec/scheduler.mdの「眠りと起こし」)。
+    /// ループを出たworker `k`を`running`から抜く。先にすべての欄を順に、それぞれの欄の区間で終え (カーネルの`close`)、
+    /// 答えの鳴らすものを区間の後に鳴らす。この繰り返しに条件はなく、どの出口でも同じである。カーネルが`Left`と答える
+    /// のは、すべての欄が終わった (`swept`が欄の数に達した) 後の`Work`のworkerだけである。手順の中のworkerは
+    /// `Stranded`で、その位置に留まるが、もう誰も眠った形にならずjoinでも待たない。`Left`のほかの答えは内部の誤りとして
+    /// 返す (docs/spec/scheduler.mdの「眠りと起こし」)。
     pub(crate) fn leave(&self, k: u32) -> Result<(), RunFault> {
-        let said = if k == 0 {
-            true
-        } else {
-            let ring = self.state(0).bye(k as usize);
-            match ring {
-                Some(ring) => {
-                    self.ring_after(0, ring);
-                    true
-                }
-                None => false,
-            }
-        };
-        self.wake_all();
-        if !said {
-            return Err(RunFault::Internal(
-                "a worker says goodbye from inside a step",
-            ));
+        for t in 0..self.workers() as usize {
+            let ring = self.state(t).close();
+            self.ring_after(t, ring);
         }
-        if self.state(k as usize).leave() {
-            Ok(())
-        } else {
-            Err(RunFault::Internal("a worker leaves from inside a step"))
+        match self.state(k as usize).leave() {
+            Leave::Left => Ok(()),
+            Leave::Stranded | Leave::Misuse => {
+                Err(RunFault::Internal("a worker leaves from inside a step"))
+            }
+            Leave::Unswept => Err(RunFault::Internal(
+                "a worker leaves before every slot is ended",
+            )),
         }
     }
 
@@ -1226,6 +1229,7 @@ mod tests {
     use eml_heap::{Control, IoWaker, Limits};
 
     use eml_steps::idle::Effect as IdleEffect;
+    use eml_steps::slot::Leave;
 
     use super::{Cause, Parked, Run, Stopped};
     use crate::cells::HostBin;
@@ -1336,6 +1340,214 @@ mod tests {
                 "a worker returns from a roam it is not in"
             ))
         );
+    }
+
+    /// 即値を閉包に持つjoinの仕事。
+    fn join_job() -> crate::job::Job {
+        use eml_heap::Word;
+
+        use crate::cells::CellRef;
+        use crate::job::{Done, Job, Marked};
+
+        Job {
+            // SAFETY: 即値は`share`なしにworkerの間を渡り、参照を持たないので、この`Marked`はSM-6が守るものを何も持たな
+            // い。これはテストのコードで、保証の外である (docs/spec/lir.mdの「エンジンの約束」)。
+            g: unsafe { Marked::shared(Word::UNIT) },
+            id: 1,
+            site: 0,
+            done: Done::Cell(CellRef::decode(0)),
+        }
+    }
+
+    /// 即値の、取られた右の子の値。
+    fn unit_value() -> crate::job::Moved {
+        use eml_heap::Word;
+
+        // SAFETY: 即値は局所の物体に届かず、参照を持たないので、この`Moved`はSM-5とSM-6が守るものを何も持たない。これは
+        // テストのコードで、保証の外である (docs/spec/lir.mdの「エンジンの約束」)。
+        unsafe { crate::job::Moved::end(Word::UNIT) }
+    }
+
+    /// worker `k`が空きの手順を順に行い、走査の訪問で欄`from`の最も古い仕事を取って`Work`に戻る。その通し番号を返す。
+    fn take_in_turn(run: &Run, k: u32, from: u32) -> u64 {
+        run.roam(k).unwrap();
+        let mut effect = run.raise_sleepers(k).unwrap();
+        let mut serial = None;
+        let mut woken = None;
+        loop {
+            effect = match effect {
+                IdleEffect::Enlist => run.enlist(k).unwrap(),
+                IdleEffect::Scan => {
+                    let (s, _, next) = run.scan_visit(k, from).unwrap().unwrap();
+                    serial = Some(s);
+                    next
+                }
+                IdleEffect::Delist => run.delist(k, true).unwrap(),
+                IdleEffect::DecSleepers => run.lower_sleepers(k).unwrap(),
+                IdleEffect::DecSearching => run.lower_searching(k).unwrap(),
+                IdleEffect::PassOn => {
+                    let (next, t) = run.pass_on(k).unwrap();
+                    woken = t;
+                    next
+                }
+                IdleEffect::Wake => run.carry_wake(k, woken.take().unwrap()).unwrap(),
+                IdleEffect::Work => return serial.unwrap(),
+                other => panic!("{other:?}"),
+            };
+        }
+    }
+
+    /// カーネルが断った`send_joined`を、シェルは送り手の内部の誤りとして記録する。ここでは送り手が受け手のjoinの仕事を
+    /// 持たないので、カーネルが断る (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+    #[test]
+    fn a_refused_send_joined_is_internal() {
+        let control = Arc::new(Control::new(Limits {
+            workers: 2,
+            ..Limits::default()
+        }));
+        let run = Run::new(control, 2, Clock::Real.start());
+        run.joined(1, 0, 1, unit_value());
+        assert_eq!(
+            run.take_stop(),
+            Some(Stopped {
+                worker: 1,
+                cause: Cause::Fault(RunFault::Internal(
+                    "a worker sends the value of a join job it does not hold"
+                )),
+            })
+        );
+        assert!(!run.has_notices(0));
+    }
+
+    /// カーネルが`Parked::Holding`と答えた`park`は、シェルでは内部の誤りである。ほかのworkerのjoinの仕事を持つworker
+    /// は、その値を送るまで眠らない (docs/spec/scheduler.mdの「`par`のforkとjoin」)。`Work`から直に`Park`へ行けるの
+    /// はメインのworkerだけなので、仕事を取るのはメインのworkerである。メインのworkerは本当のループでは一覧を走査しない
+    /// ので、この形はシェルの写し方を固定するためだけに作る。
+    #[test]
+    fn a_park_holding_a_join_job_is_internal() {
+        let control = Arc::new(Control::new(Limits {
+            workers: 2,
+            ..Limits::default()
+        }));
+        let run = Run::separate(control, 1, Clock::Real.start(), None);
+        let (serial, _) = run.push(0, join_job(), true).unwrap();
+        assert_eq!(take_in_turn(&run, 1, 0), serial);
+        assert!(matches!(
+            run.park(1),
+            Err(RunFault::Internal("a worker parks holding a join job"))
+        ));
+    }
+
+    /// joinで待つworkerの受け箱を取る呼び出しをカーネルは断り、シェルはそれを内部の誤りとする
+    /// (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+    #[test]
+    fn a_refused_take_notices_is_internal() {
+        use eml_steps::slot::Join;
+
+        let control = Arc::new(Control::new(Limits {
+            workers: 2,
+            ..Limits::default()
+        }));
+        let run = Run::new(control, 2, Clock::Real.start());
+        let (serial, _) = run.push(0, join_job(), true).unwrap();
+        assert_eq!(take_in_turn(&run, 1, 0), serial);
+        assert!(matches!(run.state(0).join_begin(serial), Join::Waiting));
+        assert!(matches!(
+            run.take_notices(0),
+            Err(RunFault::Internal(
+                "a worker takes its notices while it waits at a join"
+            ))
+        ));
+    }
+
+    /// 受け箱の`Notice::Joined`が、その通し番号の仕事を取ったworkerの送ったものでなければ、カーネルは`join_take`を断
+    /// る。joinは待たずに止まり、シェルはそのworkerの内部の誤りを記録する (docs/spec/scheduler.mdの「`par`のforkと
+    /// join」)。
+    #[test]
+    fn a_refused_join_take_is_internal() {
+        use eml_heap::Stop;
+
+        use super::{Notice, Signs};
+
+        let control = Arc::new(Control::new(Limits {
+            workers: 2,
+            ..Limits::default()
+        }));
+        let run = Run::new(control, 2, Clock::Real.start());
+        let serial = 1;
+        run.send(
+            1,
+            0,
+            Notice::Joined {
+                serial,
+                value: unit_value(),
+            },
+        );
+        let signs = Signs::new(2);
+        assert!(matches!(run.join_wait(0, serial, &signs), Err(Stop::Ended)));
+        assert_eq!(
+            run.take_stop(),
+            Some(Stopped {
+                worker: 0,
+                cause: Cause::Fault(RunFault::Internal(
+                    "a join takes a notice that is not the joined value of its job"
+                )),
+            })
+        );
+    }
+
+    /// カーネルが`leave`に`Left`と答えなかったworkerも、すべての欄を終えている。眠った形のworkerは起き、ほかの
+    /// workerは`Work`から抜けられる (docs/spec/scheduler.mdの「眠りと起こし」)。
+    #[test]
+    fn a_stranded_leave_still_ends_every_slot() {
+        let control = Arc::new(Control::new(Limits {
+            workers: 3,
+            ..Limits::default()
+        }));
+        let run = Run::separate(control, 2, Clock::Real.start(), None);
+        assert!(matches!(run.park(2).unwrap(), Parked::Slept { .. }));
+        assert!(run.state(2).sleeps());
+        // worker 1は`Roam`にいる。それでもすべての欄を終え、その`leave`には`Stranded`が返る
+        run.roam(1).unwrap();
+        assert_eq!(
+            run.leave(1),
+            Err(RunFault::Internal("a worker leaves from inside a step"))
+        );
+        assert!(!run.state(2).sleeps());
+        // worker 1の繰り返しだけで`swept`は欄の数に達しているので、`Work`のworker 0は自分で欄を終えなくても`Left`を受け取る
+        assert_eq!(run.state(0).leave(), Leave::Left);
+    }
+
+    /// 欄が終わった後にjoinで待とうとするworkerは待たない。止めるビットが何であってもカーネルは欄が終わったと答え、
+    /// 何も記録しない (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+    #[test]
+    fn a_join_at_an_ended_slot_stops() {
+        use eml_heap::Stop;
+
+        use super::Signs;
+
+        let control = Arc::new(Control::new(Limits {
+            workers: 3,
+            ..Limits::default()
+        }));
+        let run = Run::separate(control, 2, Clock::Real.start(), None);
+        let (serial, _) = run.push(0, join_job(), true).unwrap();
+        // worker 1が走査の訪問でjoinの仕事を取る
+        run.roam(1).unwrap();
+        let mut effect = run.raise_sleepers(1).unwrap();
+        let taken = loop {
+            effect = match effect {
+                IdleEffect::Enlist => run.enlist(1).unwrap(),
+                IdleEffect::Scan => break run.scan_visit(1, 0).unwrap(),
+                other => panic!("{other:?}"),
+            };
+        };
+        assert!(matches!(taken, Some((s, _, _)) if s == serial));
+        // worker 2がすべての欄を終える。止めるビットは立てない
+        assert_eq!(run.leave(2), Ok(()));
+        let signs = Signs::new(3);
+        assert!(matches!(run.join_wait(0, serial, &signs), Err(Stop::Ended)));
+        assert_eq!(run.take_stop(), None);
     }
 
     /// 静止で仕事を待てる残りは、runの最初の静止が決めた1つの期限から測る。後の静止はその期限までの残りを受け取り、

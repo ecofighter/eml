@@ -52,8 +52,8 @@ pub open spec fn a_worker_moves_the_registry(s: State, w: World, w2: World) -> b
 }
 
 /// 登録表の事実が、ENDの後に、ループを終えたworkerか呼ぶスレッドの片付けで変わる。`quiesce_driver`の
-/// `Registry::quiesced`は進行中の操作を0にし、`finish`の`sweep_all`は登録表を片付ける。カーネルが`bye`か`leave`を
-/// 断ったworkerも、位置に残ったまま`quiesce_driver`を動かすので、位置は問わない (ST-6)。
+/// `Registry::quiesced`は進行中の操作を0にし、`finish`の`sweep_all`は登録表を片付ける。カーネルが`leave`に`Left`と
+/// 答えなかったworkerも、位置に残ったまま`quiesce_driver`を動かすので、位置は問わない (ST-6)。
 pub open spec fn a_worker_after_end_moves_the_registry(s: State, w: World, w2: World) -> bool {
     &&& w.stop
     &&& w2 == World { reg: w2.reg, since: false, ..w }
@@ -119,9 +119,8 @@ pub open spec fn own_seen(o: VSub, mail: bool, notice: bool, stop: bool) -> verd
 /// - `Own`の呼び出しと`Slot::lower_holds`は、どれもworker 0の欄を`&mut Slot`で持ち、`lower_holds`は`holds`を
 ///   下ろすこととworker 0を起こすことを1つの呼び出しで行う。だから、その間に`Own`の遷移は来ない。これはカーネルの
 ///   `&mut Slot`の排他で、シェルはその`&mut`を欄の`Mutex`から得る (ST-3)。
-/// - `bye`と`leave`: シェルはENDを立ててからworkerをループから出す (ST-1)。
-/// - `park_zero(stop)`: `Park`はworker 0の止まりの事実を欄の同じ区間で読んでカーネルに渡す (ST-1)。読んだ後の環境の
-///   手順は`own_facts`と同じく入れ替えられる。
+/// - 欄を終える遷移 (`ended_sleeping`、`ended_awake`、`sweep`) と`swept_seen`: シェルは、ENDを立ててから最初の
+///   `close`を呼ぶ (ST-1)。worker 0の欄を終えることは、起こすことと同じく`lowering`を終える。
 pub open spec fn performs(s: State, w: World, s2: State, w2: World, step: Step) -> bool {
     &&& State::next_strong_by(s, s2, step)
     &&& match step {
@@ -148,10 +147,10 @@ pub open spec fn performs(s: State, w: World, s2: State, w2: World, step: Step) 
         Step::lower_holds() => !w.lowering && w2 == World { lowering: s.holds, ..w },
         Step::wake_sleeping(t) => w2 == World { lowering: w.lowering && t != 0, ..w },
         Step::wake_awake(t) => w2 == World { lowering: w.lowering && t != 0, ..w },
-        Step::bye_sleeping(_) => w.stop && w2 == w,
-        Step::bye_awake(_) => w.stop && w2 == w,
-        Step::leave_zero() => w.stop && w2 == w,
-        Step::park_zero(stop) => stop == w.stop && w2 == w,
+        Step::ended_sleeping(t) => w.stop && w2 == World { lowering: w.lowering && t != 0, ..w },
+        Step::ended_awake(t) => w.stop && w2 == World { lowering: w.lowering && t != 0, ..w },
+        Step::sweep(_) => w.stop && w2 == w,
+        Step::swept_seen(_) => w.stop && w2 == w,
         _ => w2 == w,
     }
 }
@@ -249,9 +248,6 @@ pub open spec fn why(s: State, w: World) -> bool {
         &&& w.since ==> w.pc_own.at == verdict::At::Owned(w.reg)
     }
     &&& s.gone ==> w.stop
-    &&& forall|k: nat|
-        0 < k < s.n && ((#[trigger] s.hands[k]) is Leaving || s.hands[k] is Left)
-            ==> !s.slots[0].sleeping
 }
 
 /// 世界と機械の組の不変条件。
@@ -377,7 +373,7 @@ pub proof fn the_rest_frames(s: State, w: World, s2: State, w2: World, step: Ste
         !(step is count || step is lists_visit || step is lists_end || step is registry
             || step is own_running || step is own_owed || step is own_holds || step is own_slot
             || step is own_facts || step is lower_holds || step is wake_sleeping
-            || step is wake_awake),
+            || step is wake_awake || step is ended_sleeping || step is ended_awake),
     ensures
         frames(s, s2, w.stop),
 {
@@ -404,8 +400,7 @@ pub proof fn the_rest_frames(s: State, w: World, s2: State, w2: World, step: Ste
     } else if step is pass || step is rest || step is after_wait || step is hold || step is free
         || step is end_sleeping || step is end_awake || step is raise_holds {
         the_rest_frames_verdicts(s, w, s2, w2, step);
-    } else if step is bye_sleeping || step is bye_awake || step is leave_peer
-        || step is leave_zero {
+    } else if step is sweep || step is swept_seen || step is leave {
         the_rest_frames_leaves(s, w, s2, w2, step);
     } else {
         reveal(State::next_strong_by);
@@ -517,7 +512,7 @@ proof fn the_rest_frames_parks(s: State, w: World, s2: State, w2: World, step: S
         Step::park_begin(_) => {},
         Step::park_dec(_) => {},
         Step::park_undo(_) => {},
-        Step::park_zero(_) => {},
+        Step::park_zero() => {},
         _ => {},
     }
 }
@@ -570,16 +565,15 @@ proof fn the_rest_frames_leaves(s: State, w: World, s2: State, w2: World, step: 
     requires
         proto::typed(0, s.hands[0], s.virt),
         performs(s, w, s2, w2, step),
-        step is bye_sleeping || step is bye_awake || step is leave_peer || step is leave_zero,
+        step is sweep || step is swept_seen || step is leave,
     ensures
         frames(s, s2, w.stop),
 {
     reveal(State::next_strong_by);
     match step {
-        Step::bye_sleeping(_) => {},
-        Step::bye_awake(_) => {},
-        Step::leave_peer(_) => {},
-        Step::leave_zero() => {},
+        Step::sweep(_) => {},
+        Step::swept_seen(_) => {},
+        Step::leave(_) => {},
         _ => {},
     }
 }
@@ -767,6 +761,10 @@ proof fn wake_keeps(s: State, w: World, s2: State, t: nat)
             s,
             s2,
             Step::wake_awake(t),
+        ) || State::next_strong_by(s, s2, Step::ended_sleeping(t)) || State::next_strong_by(
+            s,
+            s2,
+            Step::ended_awake(t),
         ),
     ensures
         reads(s2, World { lowering: w.lowering && t != 0, ..w }),
@@ -805,6 +803,10 @@ pub proof fn performs_keeps(s: State, w: World, s2: State, w2: World, step: Step
         wake_keeps(s, w, s2, step->wake_sleeping_0);
     } else if step is wake_awake {
         wake_keeps(s, w, s2, step->wake_awake_0);
+    } else if step is ended_sleeping {
+        wake_keeps(s, w, s2, step->ended_sleeping_0);
+    } else if step is ended_awake {
+        wake_keeps(s, w, s2, step->ended_awake_0);
     } else {
         the_rest_frames(s, w, s2, w2, step);
         frame_keeps(s, w, s2);
@@ -818,7 +820,8 @@ proof fn unmoved(s: State, w: World, s2: State, w2: World, step: Step)
         performs(s, w, s2, w2, step),
         !(step is count || step is registry || step is own_running || step is own_owed
             || step is own_holds || step is own_slot || step is own_facts || step is lower_holds
-            || step is wake_sleeping || step is wake_awake),
+            || step is wake_sleeping || step is wake_awake || step is ended_sleeping
+            || step is ended_awake),
     ensures
         w2 == w,
 {
@@ -834,9 +837,6 @@ pub open spec fn frames2(s: State, s2: State) -> bool {
     &&& s.holds ==> s2.holds
     &&& s2.gone == s.gone
     &&& forall|k: nat| k < s.n && (#[trigger] s2.slots[k]).sleeping ==> s.slots[k].sleeping
-    &&& forall|k: nat|
-        0 < k < s.n && ((#[trigger] s2.hands[k]) is Leaving || s2.hands[k] is Left)
-            ==> s.hands[k] is Leaving || s.hands[k] is Left
 }
 
 pub proof fn frame2_keeps(s: State, w: World, s2: State)
@@ -858,9 +858,8 @@ pub proof fn the_rest_frames2(s: State, w: World, s2: State, w2: World, step: St
         performs(s, w, s2, w2, step),
         !(step is count || step is registry || step is own_running || step is own_owed
             || step is own_holds || step is own_slot || step is own_facts || step is lower_holds
-            || step is wake_sleeping || step is wake_awake || step is bye_sleeping
-            || step is bye_awake || step is leave_peer || step is leave_zero || step is park_begin
-            || step is park_zero),
+            || step is wake_sleeping || step is wake_awake || step is ended_sleeping
+            || step is ended_awake || step is leave || step is park_begin || step is park_zero),
     ensures
         frames2(s, s2),
 {
@@ -1210,6 +1209,10 @@ proof fn wake_moves(s: State, w: World, s2: State, t: nat)
             s,
             s2,
             Step::wake_awake(t),
+        ) || State::next_strong_by(s, s2, Step::ended_sleeping(t)) || State::next_strong_by(
+            s,
+            s2,
+            Step::ended_awake(t),
         ),
     ensures
         why(s2, World { lowering: w.lowering && t != 0, ..w }),
@@ -1230,6 +1233,10 @@ proof fn wake_frames2(s: State, s2: State, t: nat)
             s,
             s2,
             Step::wake_awake(t),
+        ) || State::next_strong_by(s, s2, Step::ended_sleeping(t)) || State::next_strong_by(
+            s,
+            s2,
+            Step::ended_awake(t),
         ),
     ensures
         frames2(s, s2),
@@ -1248,35 +1255,37 @@ proof fn unlowered2(s: State, w: World)
 {
 }
 
-/// `bye`はworker 0を起こし、ループを出るのは止まりの後である。
+/// ループを出るのは止まりの後で、待ちの理由を崩さない。
 proof fn leave_why(s: State, w: World, s2: State, w2: World, step: Step)
     requires
         forall|k: nat| s.hands.dom().contains(k) <==> k < s.n,
         reads(s, w),
         why(s, w),
         performs(s, w, s2, w2, step),
-        step is bye_sleeping || step is bye_awake || step is leave_peer || step is leave_zero,
+        step is leave,
     ensures
         why(s2, w2),
 {
     reveal(State::next_strong_by);
     assert(w2 == w);
-    match step {
-        Step::bye_sleeping(k) => {
-            assert(why(s2, w2));
-        },
-        Step::bye_awake(k) => {
-            assert(why(s2, w2));
-        },
-        Step::leave_peer(k) => {
-            assert(k < s.n);
-            assert(w.stop);
-            assert(why(s2, w2));
-        },
-        Step::leave_zero() => {
-            assert(why(s2, w2));
-        },
-        _ => {},
+    let k = step->leave_0;
+    assert(k < s.n);
+    assert(w.stop);
+}
+
+proof fn ended_why(s: State, w: World, s2: State, w2: World, step: Step)
+    requires
+        s.n >= 1,
+        why(s, w),
+        performs(s, w, s2, w2, step),
+        step is ended_sleeping || step is ended_awake,
+    ensures
+        why(s2, w2),
+{
+    if step is ended_sleeping {
+        wake_moves(s, w, s2, step->ended_sleeping_0);
+    } else {
+        wake_moves(s, w, s2, step->ended_awake_0);
     }
 }
 
@@ -1290,7 +1299,38 @@ proof fn park_why(s: State, w: World, s2: State, w2: World, step: Step)
     ensures
         why(s2, w2),
 {
+    if step is park_begin {
+        park_begin_why(s, w, s2, w2, step->park_begin_0);
+    } else {
+        park_zero_why(s, w, s2, w2);
+    }
+}
+
+proof fn park_begin_why(s: State, w: World, s2: State, w2: World, k: nat)
+    requires
+        reads(s, w),
+        why(s, w),
+        performs(s, w, s2, w2, Step::park_begin(k)),
+    ensures
+        why(s2, w2),
+{
     reveal(State::next_strong_by);
+    assert(w2 == w);
+    assert(s2.hands[0] == s.hands[0]);
+    assert(s2.slots[0] == s.slots[0]);
+}
+
+proof fn park_zero_why(s: State, w: World, s2: State, w2: World)
+    requires
+        reads(s, w),
+        why(s, w),
+        performs(s, w, s2, w2, Step::park_zero()),
+    ensures
+        why(s2, w2),
+{
+    reveal(State::next_strong_by);
+    assert(w2 == w);
+    assert(!(s2.hands[0] is Verdict));
 }
 
 /// 環境の手順は、判定の待ちの理由について不変条件を保つ。登録表を動かすworkerは、`calm`を落とすか、
@@ -1395,8 +1435,9 @@ proof fn more_keeps(s: State, w: World, s2: State, w2: World, step: Step)
         lower_why(s, w, s2, w2, step);
     } else if step is wake_sleeping || step is wake_awake {
         wake_why(s, w, s2, w2, step);
-    } else if step is bye_sleeping || step is bye_awake || step is leave_peer
-        || step is leave_zero {
+    } else if step is ended_sleeping || step is ended_awake {
+        ended_why(s, w, s2, w2, step);
+    } else if step is leave {
         leave_why(s, w, s2, w2, step);
     } else if step is park_begin || step is park_zero {
         park_why(s, w, s2, w2, step);
@@ -1532,6 +1573,26 @@ pub proof fn nobody_is_gated(s: State)
         assert(blocked(s, 0) || gated(s, 0));
         if s.slots[0].joining && !s.slots[0].joined.contains(Some(s.slots[0].want)) {
             vstd::set::lemma_set_contains_len(s.slots[0].lent.dom(), s.slots[0].want);
+        }
+    }
+}
+
+/// worker 0が眠った形にある間は、去るところのworkerも去ったworkerもいない。去るworkerはすべての欄が終わった
+/// (`swept`が欄の数に達した) 後にいて、終わったworker 0の欄は眠った形にないからである。
+pub proof fn nobody_leaves_while_zero_sleeps(s: State)
+    requires
+        s.invariant(),
+    ensures
+        s.slots[0].sleeping ==> forall|k: nat|
+            k < s.n ==> !(#[trigger] s.hands[k] is Leaving) && !(s.hands[k] is Left),
+{
+    if s.slots[0].sleeping {
+        assert forall|k: nat| k < s.n implies !(#[trigger] s.hands[k] is Leaving) && !(
+        s.hands[k] is Left) by {
+            if s.hands[k] is Leaving || s.hands[k] is Left {
+                proto::ends_has(s.slots, s.hands, s.swept, s.n, s.n, k);
+                proto::ends_has(s.slots, s.hands, s.swept, s.n, s.n, 0);
+            }
         }
     }
 }

@@ -35,7 +35,7 @@ enum Ended {
     /// 進み、ループは次の手順で止まりを読んで出る。カーネルが答えた空きの手順の次の効果を持つ。
     Stop(IdleEffect),
     /// 判定は誤りを記録し、続けるための事実を持たない。workerはその位置で止まり、ループは次の手順で出る。その位置は
-    /// `Work`でないので`leave`は断られ、最初に記録した止まりが勝つ (docs/spec/scheduler.mdの「眠りと起こし」)。
+    /// `Work`でないので`leave`は`Left`と答えず、最初に記録した止まりが勝つ (docs/spec/scheduler.mdの「眠りと起こし」)。
     Leave,
 }
 
@@ -141,9 +141,9 @@ pub(crate) unsafe fn idle<M: Mode, P: Policy>(
                         Cause::Fault(RunFault::Internal("the loop is idle without a root scope")),
                     );
                     // 続けるための事実がないので、workerはこの位置で止まり、カーネルの残りの効果は行わない。ループは
-                    // 次の手順で出て、その`leave`は断られ、最初に記録した止まりが勝つ。出す側は止まったworker 0をまだ
-                    // 眠りの集合から取り出し、その起こしを使うことがある。どの`leave`もすべてのworkerを起こすので、害は
-                    // ない (docs/spec/scheduler.mdの「眠りと起こし」)
+                    // 次の手順で出て、その`leave`は`Left`と答えず、最初に記録した止まりが勝つ。出す側は止まったworker 0を
+                    // まだ眠りの集合から取り出し、その起こしを使うことがある。ループを出るworkerはどれもすべての欄を
+                    // 終えるので、害はない (docs/spec/scheduler.mdの「眠りと起こし」)
                     break Verdict::Again;
                 };
                 // SAFETY: この関数の`# Safety`による。

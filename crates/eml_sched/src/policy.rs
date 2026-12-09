@@ -23,7 +23,7 @@ pub enum ShellPoint {
     Submit,
     /// hostが完了を持ち主に渡すために`cells`を呼ぶ前。
     HandBack,
-    /// workerの最後の`wake_all`の前。
+    /// ループを出るworkerがすべての欄を終える (`Run::leave`) 前。
     Leave,
 }
 

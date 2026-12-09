@@ -1,9 +1,8 @@
 //! ループ、空き、判定のカーネルのexplorer (docs/implementation/testing.mdの「`eml_steps`の検証」)。出荷する`plan::next`
 //! 、`idle::step`、`verdict::step`、`Open`、`Sleepers`を呼ぶシェルのモデルのすべてのインターリーブを列挙し、たどり着い
-//! たすべての状態で表明 (1) から (5) を確かめる。幅優先の実行は、グラフ全体で (6) と (7) も確かめる。深さ優先の実行は止ま
-//! るworkerのある大きな境界に使い、止まりの後の (3) を確かめる。
+//! たすべての状態で表明 (1) から (5) を、グラフ全体で (6) と (7) を確かめる。
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
 
 use eml_steps::Label;
@@ -108,6 +107,14 @@ enum Ctl {
         source: Option<(Source, usize)>,
     },
     JoinWait(u8),
+    /// joinの待ちのcondvarでの待ち。workerが次に動くのは、自分の`Joined`の知らせか、ループを出るworkerがこの欄を訪れた後
+    /// だけである (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+    JoinBlocked(u8),
+    /// ループを出るworkerが欄を順に終えている途中。欄`0..at`は訪れ終えている。`at`はシェルの`Run::leave`のループの添え字
+    /// に当たる (docs/spec/scheduler.mdの「眠りと起こし」)。
+    Leaving {
+        at: usize,
+    },
     Gone,
 }
 
@@ -137,6 +144,13 @@ struct W {
     /// `ring`: このworkerが次の遷移で`NOTICE`を立てる相手。送りは区間の後でビットを立てるので、相手はもう知らせを取った
     /// かもしれない。
     ring: Option<usize>,
+}
+
+impl W {
+    /// workerがループの外にいる。欄を終えている途中か、去った後である。
+    fn out(&self) -> bool {
+        matches!(self.ctl, Ctl::Leaving { .. } | Ctl::Gone)
+    }
 }
 
 const TIMER: u8 = 1;
@@ -395,15 +409,22 @@ impl State {
         self.running = self.running.checked_sub(1).expect("running underflows");
     }
 
-    /// 起こしの受け渡し、`WakeZero`、中継、`wake_all`の起こし: 相手の欄の1つの区間。
+    /// 起こしの受け渡し、`WakeZero`、中継、ループを出るworkerの訪れの起こし: 相手の欄の1つの区間。
     fn wake(&mut self, t: usize) {
-        if self.w[t].ctl == Ctl::Gone {
+        if self.w[t].out() {
             return;
         }
         self.w[t].woken = true;
         if self.w[t].sleeping {
             self.w[t].sleeping = false;
             self.count();
+        }
+    }
+
+    /// `Joined`の知らせか、ループを出るworkerの訪れが、joinのcondvarでの待ちを終わらせる。
+    fn unblock(&mut self, t: usize) {
+        if let Ctl::JoinBlocked(j) = self.w[t].ctl {
+            self.w[t].ctl = Ctl::JoinWait(j);
         }
     }
 
@@ -414,7 +435,10 @@ impl State {
             self.w[by].ring = Some(t);
         }
         match joined {
-            Some(j) => self.w[t].joined |= 1 << j,
+            Some(j) => {
+                self.w[t].joined |= 1 << j;
+                self.unblock(t);
+            }
             None => self.w[t].places += 1,
         }
         if self.w[t].sleeping {
@@ -433,13 +457,14 @@ impl State {
         }
     }
 
-    /// workerがループを出る。どのworkerも`Work`から出るので眠った形になく、`running`から抜けるだけである。
+    /// workerがループを出て、欄を順に終え始める。どのworkerも眠った形からは出ない。止めるビットを最初の訪れより前に立てる
+    /// ので、終わった欄は止まりを意味し、モデルは欄ごとの終わりの印を持たない。workerが`running`から抜けるのは、すべての欄
+    /// を訪れた後である (docs/spec/scheduler.mdの「眠りと起こし」)。
     fn leave(&mut self, k: usize) {
         assert!(!self.w[k].sleeping, "a worker leaves asleep");
-        self.uncount();
         let w = &mut self.w[k];
         w.woken = false;
-        w.ctl = Ctl::Gone;
+        w.ctl = Ctl::Leaving { at: 0 };
         w.places = 0;
         w.joined = 0;
         w.ready = 0;
@@ -452,9 +477,6 @@ impl State {
         w.empty = false;
         w.ring = None;
         self.stop = true;
-        for t in 0..self.w.len() {
-            self.wake(t);
-        }
     }
 
     fn inbox(&self, k: usize) -> bool {
@@ -635,7 +657,7 @@ impl Explorer<'_> {
             || job_runs
             || s.w
                 .iter()
-                .any(|w| w.joined != 0 || matches!(w.ctl, Ctl::JoinWait(_)))
+                .any(|w| w.joined != 0 || matches!(w.ctl, Ctl::JoinWait(_) | Ctl::JoinBlocked(_)))
         {
             return Err(format!("(2) {effect:?} with work left"));
         }
@@ -669,7 +691,7 @@ impl Explorer<'_> {
             t.mail = true;
             t.notice = true;
             if self.b.relay_all {
-                for w in t.w[1..].iter_mut().filter(|w| w.ctl != Ctl::Gone) {
+                for w in t.w[1..].iter_mut().filter(|w| !w.out()) {
                     w.empty = true;
                 }
             }
@@ -704,7 +726,7 @@ impl Explorer<'_> {
             t.w[k].ring = None;
             if target == 0 {
                 t.notice = true;
-            } else if t.w[target].ctl != Ctl::Gone {
+            } else if !t.w[target].out() {
                 t.w[target].empty = true;
             }
             self.push(t);
@@ -712,6 +734,19 @@ impl Explorer<'_> {
         }
         match w.ctl {
             Ctl::Gone => {}
+            Ctl::Leaving { at } => {
+                // 1回の遷移で欄を1つ、その欄の区間で終える (`Slot::close`)。その欄の眠った形とjoinの待ちが終わる。
+                let mut t = s.clone();
+                if at < t.w.len() {
+                    t.wake(at);
+                    t.unblock(at);
+                    t.w[k].ctl = Ctl::Leaving { at: at + 1 };
+                } else {
+                    t.uncount();
+                    t.w[k].ctl = Ctl::Gone;
+                }
+                self.push(t);
+            }
             Ctl::Loop => self.loop_step(s, k, main),
             Ctl::Item => self.item(s, k, main),
             Ctl::Kernel(pc, effect) => self.idle_effect(s, k, pc, effect)?,
@@ -848,8 +883,13 @@ impl Explorer<'_> {
                     let mut t = s.clone();
                     t.leave(k);
                     self.push(t);
+                } else {
+                    let mut t = s.clone();
+                    t.w[k].ctl = Ctl::JoinBlocked(j);
+                    self.push(t);
                 }
             }
+            Ctl::JoinBlocked(_) => {}
         }
         Ok(())
     }
@@ -1294,58 +1334,7 @@ impl Hasher for Low {
     }
 }
 
-/// 訪れた状態の集合。部分の伸びで全体の記憶が2倍にならないよう、256の部分に分ける。部分の大きさを1オクターブの幅に
-/// 散らすので、部分が表を広げる時がそろわない。状態が飛ばされるのは、その128ビットのdigestがほかの状態と等しいときだけである。
-struct Visited {
-    parts: Vec<HashSet<u128, BuildHasherDefault<Low>>>,
-    /// i番目の部分が受け持つdigestの上位16ビットの上端。部分iの重みは2^(i/256)である。
-    ends: Vec<u32>,
-    len: usize,
-}
-
-impl Visited {
-    fn new() -> Visited {
-        let weights: Vec<f64> = (0..256).map(|i| (f64::from(i) / 256.0).exp2()).collect();
-        let total: f64 = weights.iter().sum();
-        let mut sum = 0.0;
-        let ends = weights
-            .iter()
-            .map(|w| {
-                sum += w;
-                (sum / total * 65536.0).round() as u32
-            })
-            .collect();
-        Visited {
-            parts: (0..256).map(|_| HashSet::default()).collect(),
-            ends,
-            len: 0,
-        }
-    }
-
-    fn insert(&mut self, s: &State) -> bool {
-        let d = s.digest();
-        let top = (d >> 112) as u32;
-        let part = self.ends.partition_point(|&end| end <= top);
-        let fresh = self.parts[part].insert(d);
-        self.len += usize::from(fresh);
-        fresh
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Order {
-    /// 幅優先。すべての状態とその辺を持ち、最後に (6) を確かめ、失敗のときにはその状態までの最短の道を出す。
-    Breadth,
-    /// 深さ優先。digestとスタックだけを持ち、大きな境界に使う。
-    Depth,
-}
-
-fn explore(
-    b: Bound,
-    idle_step: IdleStep,
-    verdict_step: VerdictStep,
-    order: Order,
-) -> Result<Report, String> {
+fn explore(b: Bound, idle_step: IdleStep, verdict_step: VerdictStep) -> Result<Report, String> {
     let mut x = Explorer {
         b: &b,
         idle_step,
@@ -1356,32 +1345,16 @@ fn explore(
         parties: Vec::new(),
     };
     let start = State::new(&b);
-    let mut visited = Visited::new();
-    // 幅優先では状態の番号をdigestから引き、辺を (元, 先) の組で持つ。
+    // 状態の番号をdigestから引き、辺を (元, 先) の組で持つ。
     let mut index: HashMap<u128, u32, BuildHasherDefault<Low>> = HashMap::default();
     let mut edges: Vec<(u32, u32)> = Vec::new();
-    // 幅優先では、辺ごとにそれを進めた当事者を、状態ごとにそこで進める当事者の集合を持つ。
+    // 辺ごとにそれを進めた当事者を、状態ごとにそこで進める当事者の集合を持つ。
     let mut by: Vec<u8> = Vec::new();
     let mut enabled: Vec<u16> = Vec::new();
-    match order {
-        Order::Breadth => {
-            index.insert(start.digest(), 0);
-        }
-        Order::Depth => {
-            visited.insert(&start);
-        }
-    }
-    // 幅優先では各状態を親の番号とともに持ち、深さ優先ではスタックだけを持つ。
-    let mut all: Vec<(State, usize)> = Vec::new();
-    let mut queue: VecDeque<usize> = VecDeque::new();
-    let mut stack: Vec<State> = Vec::new();
-    match order {
-        Order::Breadth => {
-            all.push((start, usize::MAX));
-            queue.push_back(0);
-        }
-        Order::Depth => stack.push(start),
-    }
+    index.insert(start.digest(), 0);
+    // 各状態を親の番号とともに持つ。
+    let mut all: Vec<(State, usize)> = vec![(start, usize::MAX)];
+    let mut queue: VecDeque<usize> = VecDeque::from([0]);
     let path = |all: &Vec<(State, usize)>, mut i: usize| -> String {
         let mut lines = Vec::new();
         while i != usize::MAX {
@@ -1391,91 +1364,57 @@ fn explore(
         lines.reverse();
         lines.join("\n")
     };
-    loop {
-        let (s, at) = match order {
-            Order::Breadth => match queue.pop_front() {
-                Some(i) => (all[i].0.clone(), i),
-                None => break,
-            },
-            Order::Depth => match stack.pop() {
-                Some(s) => (s, usize::MAX),
-                None => break,
-            },
-        };
-        let shown = |all: &Vec<(State, usize)>, s: &State| match order {
-            Order::Breadth => path(all, at),
-            Order::Depth => s.summary(),
-        };
-        let fail = |e: String, all: &Vec<(State, usize)>, s: &State| {
-            format!("{b:?}: {e}\n{}", shown(all, s))
-        };
-        check_root(&s, &b, verdict_step).map_err(|e| fail(e, &all, &s))?;
+    while let Some(at) = queue.pop_front() {
+        let s = all[at].0.clone();
+        let fail = |e: String, all: &Vec<(State, usize)>| format!("{b:?}: {e}\n{}", path(all, at));
+        check_root(&s, &b, verdict_step).map_err(|e| fail(e, &all))?;
         x.out.clear();
         x.parties.clear();
-        x.moves(&s).map_err(|e| fail(e, &all, &s))?;
+        x.moves(&s).map_err(|e| fail(e, &all))?;
         if x.out.is_empty() && s.w.iter().any(|w| w.ctl != Ctl::Gone) {
             return Err(fail(
                 "(3) a stuck state that is not the end of the run".into(),
                 &all,
-                &s,
             ));
         }
-        if let Order::Breadth = order {
-            if enabled.len() <= at {
-                enabled.resize(at + 1, 0);
-            }
-            enabled[at] = x.parties.iter().fold(0, |m, &p| m | 1 << (p & !ITEM));
+        if enabled.len() <= at {
+            enabled.resize(at + 1, 0);
         }
+        enabled[at] = x.parties.iter().fold(0, |m, &p| m | 1 << (p & !ITEM));
         let parties = std::mem::take(&mut x.parties);
         for (t, party) in std::mem::take(&mut x.out).into_iter().zip(parties) {
             if let Err(e) = check_state(&t, &b) {
-                return Err(format!("{}\n{}", fail(e, &all, &s), t.summary()));
+                return Err(format!("{}\n{}", fail(e, &all), t.summary()));
             }
-            match order {
-                Order::Breadth => {
-                    let fresh = all.len() as u32;
-                    let to = *index.entry(t.digest()).or_insert(fresh);
-                    if to == fresh {
-                        all.push((t, at));
-                        queue.push_back(all.len() - 1);
-                    }
-                    edges.push((at as u32, to));
-                    by.push(party);
-                }
-                Order::Depth => {
-                    if visited.insert(&t) {
-                        stack.push(t);
-                    }
-                }
+            let fresh = all.len() as u32;
+            let to = *index.entry(t.digest()).or_insert(fresh);
+            if to == fresh {
+                all.push((t, at));
+                queue.push_back(all.len() - 1);
             }
+            edges.push((at as u32, to));
+            by.push(party);
         }
     }
-    match order {
-        Order::Breadth => {
-            let parties = all[0].0.w.len() + 1;
-            let graph = Graph::new(all.len(), &edges, &by);
-            if let Some(i) = cannot_end(&all, &graph) {
-                return Err(format!(
-                    "{b:?}: (6) the run cannot end from a reached state\n{}",
-                    path(&all, i)
-                ));
-            }
-            if let Some(cycle) = fair_cycle(&graph, &enabled, parties) {
-                let steps: Vec<String> = cycle
-                    .iter()
-                    .map(|&(v, party)| {
-                        format!("{}  by {}", all[v].0.summary(), party_name(party, parties))
-                    })
-                    .collect();
-                return Err(format!(
-                    "{b:?}: (7) a fair cycle in which no item steps; the shortest through its first state:\n{}",
-                    steps.join("\n")
-                ));
-            }
-            x.report.states = all.len();
-        }
-        Order::Depth => x.report.states = visited.len,
+    let parties = all[0].0.w.len() + 1;
+    let graph = Graph::new(all.len(), &edges, &by);
+    if let Some(i) = cannot_end(&all, &graph) {
+        return Err(format!(
+            "{b:?}: (6) the run cannot end from a reached state\n{}",
+            path(&all, i)
+        ));
     }
+    if let Some(cycle) = fair_cycle(&graph, &enabled, parties) {
+        let steps: Vec<String> = cycle
+            .iter()
+            .map(|&(v, party)| format!("{}  by {}", all[v].0.summary(), party_name(party, parties)))
+            .collect();
+        return Err(format!(
+            "{b:?}: (7) a fair cycle in which no item steps; the shortest through its first state:\n{}",
+            steps.join("\n")
+        ));
+    }
+    x.report.states = all.len();
     Ok(x.report)
 }
 
@@ -1716,18 +1655,16 @@ fn both_clocks(b: Bound) -> [usize; 2] {
 
 #[test]
 fn two_workers_two_publishes() {
-    assert_eq!(both_clocks(bound(2, false, 2, NONE)), [46_251, 46_838]);
+    assert_eq!(both_clocks(bound(2, false, 2, NONE)), [46_643, 47_218]);
 }
 
 fn breadth(b: Bound) -> usize {
-    explore(b, idle::step, verdict::step, Order::Breadth)
-        .unwrap()
-        .states
+    explore(b, idle::step, verdict::step).unwrap().states
 }
 
 #[test]
 fn two_workers_with_every_source_virtual() {
-    assert_eq!(breadth(bound(2, false, 0, EVERY)), 118_024);
+    assert_eq!(breadth(bound(2, false, 0, EVERY)), 120_516);
 }
 
 #[test]
@@ -1736,12 +1673,12 @@ fn two_workers_with_every_source_real() {
         virtual_clock: false,
         ..bound(2, false, 0, EVERY)
     };
-    assert_eq!(breadth(b), 127_271);
+    assert_eq!(breadth(b), 129_089);
 }
 
 #[test]
 fn the_main_worker_parks_and_returns() {
-    assert_eq!(both_clocks(bound(2, true, 0, NONE)), [13_928, 13_638]);
+    assert_eq!(both_clocks(bound(2, true, 0, NONE)), [15_330, 14_859]);
 }
 
 #[test]
@@ -1750,7 +1687,7 @@ fn a_stopped_worker_with_a_listed_job() {
         stop: true,
         ..bound(2, false, 2, NONE)
     };
-    assert_eq!(both_clocks(b), [47_399, 47_958]);
+    assert_eq!(both_clocks(b), [53_443, 53_866]);
 }
 
 #[test]
@@ -1770,7 +1707,7 @@ fn the_labels_are_the_kernel_alphabet() {
     let mut labels: Vec<Label> = Vec::new();
     let mut counts = Vec::new();
     for b in runs {
-        let report = explore(b, idle::step, verdict::step, Order::Breadth).unwrap();
+        let report = explore(b, idle::step, verdict::step).unwrap();
         counts.push(report.states);
         for label in report.labels {
             if !labels.contains(&label) {
@@ -1781,7 +1718,7 @@ fn the_labels_are_the_kernel_alphabet() {
     let missing: Vec<&Label> = Label::ALL.iter().filter(|l| !labels.contains(l)).collect();
     assert_eq!(missing, Vec::<&Label>::new());
     assert_eq!(labels.len(), Label::ALL.len());
-    assert_eq!(counts, [5_636, 5_751, 946, 7_034]);
+    assert_eq!(counts, [5_702, 5_814, 1_000, 8_504]);
 }
 
 /// `Push`の読みにいつも`probe = false`と答えるシェル。publishしても起こしを渡さない。
@@ -1803,9 +1740,9 @@ fn without_probe(pc: idle::Pc, seen: idle::Seen) -> (idle::Pc, idle::Effect) {
 fn a_dropped_probe_is_found() {
     // ほかの出す側はどれも眠る前に自分の仕事を取り戻すので、`Push`の読みに頼るのはメインのworkerのpublishだけである。
     let b = bound(1, true, 1, NONE);
-    let shipped = explore(b, idle::step, verdict::step, Order::Breadth).unwrap();
-    assert_eq!(shipped.states, 6_812);
-    let found = explore(b, without_probe, verdict::step, Order::Breadth).unwrap_err();
+    let shipped = explore(b, idle::step, verdict::step).unwrap();
+    assert_eq!(shipped.states, 7_292);
+    let found = explore(b, without_probe, verdict::step).unwrap_err();
     assert!(found.contains("(1)"), "{found}");
 }
 
@@ -1822,13 +1759,7 @@ fn without_owed(pc: verdict::Pc, seen: verdict::Seen) -> (verdict::Pc, verdict::
 
 #[test]
 fn an_ignored_owed_is_found() {
-    let found = explore(
-        bound(2, false, 0, NONE),
-        idle::step,
-        without_owed,
-        Order::Breadth,
-    )
-    .unwrap_err();
+    let found = explore(bound(2, false, 0, NONE), idle::step, without_owed).unwrap_err();
     assert!(found.contains("(4)"), "{found}");
 }
 
@@ -1854,9 +1785,9 @@ fn a_verdict_that_never_waits_is_found() {
         virtual_clock: false,
         ..bound(1, true, 1, TIMER)
     };
-    let shipped = explore(b, idle::step, verdict::step, Order::Breadth).unwrap();
-    assert_eq!(shipped.states, 21_576);
-    let found = explore(b, idle::step, never_waits, Order::Breadth).unwrap_err();
+    let shipped = explore(b, idle::step, verdict::step).unwrap();
+    assert_eq!(shipped.states, 22_697);
+    let found = explore(b, idle::step, never_waits).unwrap_err();
     assert!(found.contains("(6)"), "{found}");
 }
 
@@ -1873,13 +1804,7 @@ fn always_passes(pc: idle::Pc, seen: idle::Seen) -> (idle::Pc, idle::Effect) {
 
 #[test]
 fn a_wake_passed_on_without_one_taken_is_found() {
-    let found = explore(
-        bound(2, false, 0, EVERY),
-        always_passes,
-        verdict::step,
-        Order::Breadth,
-    )
-    .unwrap_err();
+    let found = explore(bound(2, false, 0, EVERY), always_passes, verdict::step).unwrap_err();
     assert!(found.contains("(7)"), "{found}");
 }
 
@@ -1887,24 +1812,8 @@ fn a_wake_passed_on_without_one_taken_is_found() {
 fn the_main_worker_holds() {
     assert_eq!(
         both_clocks(bound(1, true, 0, HOLDS | ROOT | TIMER)),
-        [21_775, 12_543]
+        [23_821, 14_004]
     );
-}
-
-/// 網羅のテストの行を1つの時計で深さ優先に流し、各行の状態の数を順に返す。
-fn exhaustive(rows: &[Bound], virtual_clock: bool) -> Vec<usize> {
-    rows.iter()
-        .map(|&row| {
-            let b = Bound {
-                virtual_clock,
-                ..row
-            };
-            match explore(b, idle::step, verdict::step, Order::Depth) {
-                Ok(report) => report.states,
-                Err(e) => panic!("{e}"),
-            }
-        })
-        .collect()
 }
 
 /// 何も見つけない`Inbox`を持たない境界 (`looks`を下ろす)。
@@ -1928,17 +1837,13 @@ fn stopping(b: Bound) -> Bound {
     Bound { stop: true, ..b }
 }
 
-fn three_by_three_stopping() -> Vec<Bound> {
-    vec![stopping(plain(3, false, 3, NONE))]
-}
-
 /// 中くらいの境界を幅優先に流し、publishがすべての源と出会うところでも (6) と (7) を確かめる。
 #[test]
 #[ignore = "exhaustive"]
 fn exhaustive_the_end_stays_reachable() {
     assert_eq!(
         both_clocks(bound(2, false, 1, EVERY)),
-        [3_454_652, 3_457_334]
+        [3_477_338, 3_487_569]
     );
 }
 
@@ -1948,18 +1853,27 @@ fn exhaustive_the_end_stays_reachable() {
 fn long_the_main_worker_keeps_progress() {
     assert_eq!(
         both_clocks(worker_0_relay(bound(2, true, 0, EVERY))),
-        [7_590_324, 4_542_998]
+        [8_157_020, 4_855_534]
     );
 }
 
+/// 止まるworkerのいる、取る側が3つの境界。証明が述べない進みと、すべての欄が終わる前の状態を、2つの取る側より広い境界で
+/// 確かめる。(6) と (7) も確かめる。
 #[test]
 #[ignore = "exhaustive"]
-fn exhaustive_a_worker_stops_with_a_listed_job_virtual() {
-    assert_eq!(exhaustive(&three_by_three_stopping(), true), [62_706_431]);
+fn exhaustive_three_workers_keep_progress_past_a_stop() {
+    assert_eq!(
+        both_clocks(stopping(bound(3, false, 1, NONE))),
+        [633_764, 629_860]
+    );
 }
 
+/// 同じ境界でpublishを2回にし、何も見つけない`Inbox`を持たない。約6 GBを使うので、手で流す。
 #[test]
-#[ignore = "exhaustive"]
-fn exhaustive_a_worker_stops_with_a_listed_job_real() {
-    assert_eq!(exhaustive(&three_by_three_stopping(), false), [61_608_443]);
+#[ignore = "long"]
+fn long_three_workers_keep_progress_with_two_publishes() {
+    assert_eq!(
+        both_clocks(stopping(plain(3, false, 2, NONE))),
+        [5_882_559, 5_785_298]
+    );
 }

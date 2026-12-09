@@ -1,15 +1,17 @@
 //! スケジューラについて証明する主張 (docs/spec/scheduler.mdの「証明すること」)。`a_closed_root_ends_the_verdict`は
-//! 判定の`verdict::step_spec`だけについて述べる。ほかの主張は機械`proto`の`invariant()`を満たす状態について述べ、機械の
-//! 到達できる状態はどれもそれを満たす。`a_deadlock_has_no_source`、`the_clock_moves_only_while_held`、
-//! `every_block_is_the_end_or_waits_on_a_source`はさらに、機械とrunの外のもの (`world.rs`) の組について述べ、組の
-//! 到達できる状態はどれも`world::agrees`を満たす。`wake`と`send`の遷移はいつでも起きうるが、その後の状態も到達できる
-//! 状態なので、それらの主張を偽にしない。主張の証明に使う補題は`proto.rs`か`world.rs`に置く。
+//! 判定の`verdict::step_spec`だけについて述べ、`an_end_is_never_undone`は機械の1つの遷移の前後について述べる。ほかの
+//! 主張は機械`proto`の`invariant()`を満たす状態について述べ、機械の到達できる状態はどれもそれを満たす。
+//! `a_deadlock_has_no_source`、`the_clock_moves_only_while_held`、`every_block_is_the_end_or_waits_on_a_source`は
+//! さらに、機械とrunの外のもの (`world.rs`) の組について述べ、組の到達できる状態はどれも`world::agrees`を満たす。
+//! そのうち`the_clock_moves_only_while_held`は、組の1つの手順の前後について述べる。`wake`と`send`の遷移はいつでも
+//! 起きうるが、その後の状態も到達できる状態なので、それらの主張を偽にしない。主張の証明に使う補題は`proto.rs`か
+//! `world.rs`に置く。
 
 #[allow(unused_imports)]
 use vstd::prelude::*;
 
 #[allow(unused_imports)]
-use crate::proto::{self, proto::State};
+use crate::proto::{self, proto::State, proto::Step};
 #[allow(unused_imports)]
 use crate::verdict;
 #[allow(unused_imports)]
@@ -121,6 +123,36 @@ pub proof fn no_listed_job_is_stranded(s: State, j: nat)
     }
 }
 
+/// すべての欄が終われば (`swept == n`)、眠った形のworkerもjoinで待つworkerもなく、動けないworker (`world::blocked`)
+/// もいない。誰が欄を終えたかにも、そのworkerの位置にもよらない。
+pub proof fn the_end_blocks_nobody(s: State)
+    requires
+        s.invariant(),
+        s.swept == s.n,
+    ensures
+        forall|t: nat|
+            t < s.n ==> (#[trigger] s.slots[t]).ended && !s.slots[t].sleeping && !s.slots[t].joining
+                && !world::blocked(s, t),
+{
+    assert forall|t: nat| t < s.n implies (#[trigger] s.slots[t]).ended && !s.slots[t].sleeping
+        && !s.slots[t].joining && !world::blocked(s, t) by {
+        proto::ends_has(s.slots, s.hands, s.swept, s.n, s.n, t);
+    }
+}
+
+/// workerが`running`から抜けるのは、すべての欄が終わった後だけである。去るところのworkerと去ったworkerがいれば、
+/// すべての欄は終わっている。
+pub proof fn a_worker_leaves_after_the_end(s: State, k: nat)
+    requires
+        s.invariant(),
+        k < s.n,
+        s.hands[k] is Leaving || s.hands[k] is Left,
+    ensures
+        s.swept == s.n,
+{
+    proto::ends_has(s.slots, s.hands, s.swept, s.n, s.n, k);
+}
+
 /// worker 0が時計を持つ間 (`hold`から`free`まで)、runは仮想の時計で動き、ループを出ていないほかのworkerはみな休んで
 /// いる。休むとは位置のことで、`Park`の最初の手順の後から時計の門を通るまで (`Park`の中、または次の効果が`WakeZero`、
 /// `Sleep`か`Gate`) である。位置を持たない遷移 (受け箱を空けること、自分の一覧から取ること、join、`holds`) を休むworkerが
@@ -201,8 +233,8 @@ pub proof fn the_clock_moves_only_while_held(s: State, w: World, s2: State, w2: 
 /// 門で止められているなら、次が成り立つ。待つ仕事の`Joined`が受け箱にあれば、待つworkerはそれを取れる。
 ///
 /// - 門で止められたworkerはいない。門が閉じているのはworker 0が時計を持つ間で、そのworker 0は動けない形にない。
-/// - worker 0が判定で眠った形にあるなら、ループを出たworkerも去るところのworkerもいない。workerがループを出る前に
-///   worker 0を起こし (`bye`)、worker 0は止まりを読んだ区間で眠った形にならないからである (ST-1)。
+/// - worker 0が判定で眠った形にあるなら、ループを出たworkerも去るところのworkerもいない。去るworkerはすべての欄が
+///   終わった後にいて、終わったworker 0の欄は眠った形にないからである (`world::nobody_leaves_while_zero_sleeps`)。
 /// - 止まりが立っていなければ、joinで待つworkerはなく、worker 0は判定で、ほかのworkerは`Sleep`で眠った形にある。
 ///   joinで待つworkerの仕事を持つworkerは眠った形になく、ループを出ていないので、動けないならそれもjoinで待つ。その
 ///   列は、取った時刻が増える向きに続くので終わる。
@@ -241,6 +273,7 @@ pub proof fn every_block_is_the_end_or_waits_on_a_source(s: State, w: World)
                 == verdict::Effect::Stop,
 {
     world::nobody_is_gated(s);
+    world::nobody_leaves_while_zero_sleeps(s);
     assert forall|k: nat| k < s.n && !(s.hands[k] is Left) implies #[trigger] world::blocked(
         s,
         k,
@@ -274,6 +307,126 @@ pub proof fn every_block_is_the_end_or_waits_on_a_source(s: State, w: World)
         assert(s.calm);
         verdict::step_keeps_the_rules(w.pc_own, w.seen_own);
         world::waits_on_a_source(w.pc_own, w.seen_own);
+    }
+}
+
+/// 欄を終えたことは取り消されない。機械のどの遷移の後も、欄の数は変わらず、終わった欄は終わったままで、終えた欄の
+/// 数`swept`は減らない。だから、ほかのrunの終わりの主張は、`swept`が欄の数に達した時点から後のどの状態でも成り立つ。
+/// 遷移は`world::performs`と同じく`next_strong_by`で読む。弱い`next_by`では、遷移の中の`assert`が偽になる前の状態の
+/// 後は何も縛られないからである。到達できる状態では、どの`assert`も機械の不変条件の証明が確かめている。
+pub proof fn an_end_is_never_undone(s: State, s2: State, step: Step, t: nat)
+    requires
+        State::next_strong_by(s, s2, step),
+    ensures
+        s.slots.dom().contains(t) && s.slots[t].ended ==> s2.slots.dom().contains(t)
+            && s2.slots[t].ended,
+        s2.n == s.n,
+        s.swept <= s2.swept,
+{
+    reveal(State::next_strong_by);
+    match step {
+        Step::wake_sleeping(_) => {},
+        Step::wake_awake(_) => {},
+        Step::send_sleeping(_) => {},
+        Step::send_awake(_) => {},
+        Step::send_joined_sleeping(_, _, _) => {},
+        Step::send_joined_awake(_, _, _) => {},
+        Step::drain(_) => {},
+        Step::join_begin(_, _) => {},
+        Step::join_stop(_) => {},
+        Step::join_take(_, _, _) => {},
+        Step::push(_, _) => {},
+        Step::probe(_) => {},
+        Step::take(_, _) => {},
+        Step::inc_sleepers(_) => {},
+        Step::dec_sleepers(_) => {},
+        Step::inc_searching(_) => {},
+        Step::dec_searching(_) => {},
+        Step::enlist(_) => {},
+        Step::delist(_, _) => {},
+        Step::pass_on(_) => {},
+        Step::carry_wake_sleeping(_, _) => {},
+        Step::carry_wake_awake(_, _) => {},
+        Step::scan_take(_, _) => {},
+        Step::scan_take_join(_, _, _) => {},
+        Step::scan_miss(_, _) => {},
+        Step::foreign(_, _) => {},
+        Step::foreign_join(_, _, _) => {},
+        Step::roam(_) => {},
+        Step::unroam(_) => {},
+        Step::scan_end(_) => {},
+        Step::park_refuse(_) => {},
+        Step::park_begin(_) => {},
+        Step::park_dec(_) => {},
+        Step::park_undo(_) => {},
+        Step::park_zero() => {},
+        Step::wake_zero_lower(_) => {},
+        Step::sleep_exit(_) => {},
+        Step::self_wake(_) => {},
+        Step::zero_woke_sleeping() => {},
+        Step::zero_woke_awake() => {},
+        Step::rise_self(_) => {},
+        Step::pass(_) => {},
+        Step::count() => {},
+        Step::lists_visit(_) => {},
+        Step::lists_end() => {},
+        Step::registry(_) => {},
+        Step::rest() => {},
+        Step::after_wait(_) => {},
+        Step::own_running() => {},
+        Step::own_owed() => {},
+        Step::own_holds() => {},
+        Step::own_slot() => {},
+        Step::own_facts(_, _, _) => {},
+        Step::hold() => {},
+        Step::free() => {},
+        Step::end_sleeping() => {},
+        Step::end_awake() => {},
+        Step::raise_holds() => {},
+        Step::lower_holds() => {},
+        Step::ended_sleeping(_) => {},
+        Step::ended_awake(_) => {},
+        Step::sweep(_) => {},
+        Step::swept_seen(_) => {},
+        Step::leave(_) => {},
+        _ => {},
+    }
+}
+
+/// 終わった欄は眠った形になく、joinでも待たない。誰が終えたかにも、その欄のworkerの位置にもよらない。
+pub proof fn an_ended_slot_stays_awake(s: State, t: nat)
+    requires
+        s.invariant(),
+        t < s.n,
+        s.slots[t].ended,
+    ensures
+        !s.slots[t].sleeping,
+        !s.slots[t].joining,
+{
+}
+
+/// すべての欄が終わった後に動けない状態は、runの終わりである。ループを出ていないworkerがみな動けないか時計の門で
+/// 止められているなら、そのworkerはいない。門で止められたworkerがいないのは`world::nobody_is_gated`による。
+pub proof fn a_block_after_the_end_is_the_end(s: State)
+    requires
+        s.invariant(),
+        s.swept == s.n,
+        forall|k: nat|
+            k < s.n && !(s.hands[k] is Left) ==> #[trigger] world::blocked(s, k) || world::gated(
+                s,
+                k,
+            ),
+    ensures
+        forall|k: nat| k < s.n ==> #[trigger] s.hands[k] is Left,
+{
+    world::nobody_is_gated(s);
+    the_end_blocks_nobody(s);
+    assert forall|k: nat| k < s.n implies #[trigger] s.hands[k] is Left by {
+        if !(s.hands[k] is Left) {
+            assert(world::blocked(s, k) || world::gated(s, k));
+            assert(!world::gated(s, k));
+            assert(!s.slots[k].sleeping && !s.slots[k].joining);
+        }
     }
 }
 

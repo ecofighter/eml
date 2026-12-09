@@ -427,7 +427,7 @@ main () =
     }
 
     /// 1つのworkerが立てたメモリの上限は、長い期限で眠るworkerにも届く。自己パイプのある監視のスレッドは鳴るまで眠るので、
-    /// 眠るworkerを起こすのは、立てたworkerが抜けるときの`wake_all`だけで、runは期限よりずっと前に終わる
+    /// 眠るworkerを起こすのは、立てたworkerが抜けるときに欄を終える`close` (`Run::leave`) だけで、runは期限よりずっと前に終わる
     /// (docs/spec/scheduler.mdの「シグナルと監視のスレッド」)。タスクはworker 1に置き、`main`はworker 0で眠る。
     #[test]
     fn the_memory_limit_wakes_a_worker_sleeping_on_a_long_deadline() {

@@ -335,7 +335,7 @@ fn a_waiter_on(
 }
 
 /// runの終わりは、joinで待つworkerに、worker 0でも、worker 1..N-1のworkerでも、メインのworkerでも届く。待つworkerが待つ
-/// 間に取ったworkerが止まり、そのループがENDを立ててすべてのworkerを起こし、待ちは`Stop::Ended`で出る。
+/// 間に取ったworkerが止まり、そのループがENDを立て、すべての欄を終えてすべてのworkerを起こし、待ちは`Stop::Ended`で出る。
 #[test]
 fn a_join_wait_sees_end() {
     for seat in SEATS {

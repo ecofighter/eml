@@ -875,8 +875,8 @@ impl<'s> Shell<'s> {
     }
 
     /// runを終わらせる出来事。理由によらず、worker `k`のループが戻った。ループのpanicを記録し、方針に`Leave`を知らせ、
-    /// ENDを立て、すべてのworkerを起こし、`k`を`running`から抜く。ENDは記録と知らせのcatchの後で立てるので、そのどちら
-    /// がpanicしてもENDは立つ。どれかがpanicしたら`None`を返す。
+    /// ENDを立て、すべての欄を終えてすべてのworkerを起こし、`k`を`running`から抜く。ENDは記録と知らせのcatchの後で
+    /// 立てるので、そのどちらがpanicしてもENDは立つ。どれかがpanicしたら`None`を返す。
     ///
     /// # Safety
     /// `this`は`callback`が受け取ったポインタで、`callback`の`# Safety`が成り立つ。

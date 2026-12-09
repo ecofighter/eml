@@ -448,7 +448,8 @@ mod separate {
     }
 }
 
-/// ループを出るworker 0は、眠ったほかのworkerを起こす (`Run::leave`の`wake_all`、docs/spec/scheduler.mdの「眠りと起こし」)。
+/// ループを出るworker 0は、眠ったほかのworkerを起こす (`Run::leave`が欄ごとに呼ぶカーネルの`close`、
+/// docs/spec/scheduler.mdの「眠りと起こし」)。
 /// 呼び鈴のある監視のスレッドは鳴らされるまで起きず、ENDを立てても呼び鈴は鳴らないので、この起こしのほかにworker 1を
 /// 起こすものはない。worker 0の`main`は、worker 1が`Sleep`を知らせるのを待ってから止まる。起こしがなければworker 1は
 /// 眠り続け、見張りがプロセスを落とす。
