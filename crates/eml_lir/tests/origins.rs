@@ -1,7 +1,7 @@
 //! 出どころの表の操作 (docs/spec/lir.mdの「出どころ」)。インライン化が使う`graft`と、切り出した関数が使う`compact`を
 //! 確かめる。LIRのパスが足す文と終端の出どころも、出どころつきのテキストで確かめる。
 
-use eml_lir::origins::{compact, graft};
+use eml_lir::origins::{compact, digest, graft};
 use std::num::NonZeroU32;
 
 use crate::common::function;
@@ -437,4 +437,90 @@ b2:
       return s.5 @"m.em":8:3
     }
     "#);
+}
+
+/// `name`の関数のダイジェスト。
+fn digest_of(text: &str, name: &str) -> u64 {
+    let program = parse(text).unwrap_or_else(|error| panic!("{error}\n{text}"));
+    verify_scopes(&program).unwrap_or_else(|error| panic!("{error}\n{text}"));
+    let function = program
+        .functions
+        .iter()
+        .find(|function| function.name == name)
+        .unwrap_or_else(|| panic!("no `{name}` in\n{text}"));
+    digest(&program, function)
+}
+
+/// ダイジェストは、`files`と`sources`の順、スコープを足した順、どの文も届かないスコープに依らない。
+#[test]
+fn the_digest_ignores_numbering() {
+    let first = "\
+fn g() -> int {
+  scope s0: function \"g\" @\"b.em\":1:1..9:9
+  return 1 @\"b.em\":2:1
+}
+fn f() -> int {
+  scope s0: function \"f\" @\"a.em\":1:1..9:9
+  scope s1: lambda \"f\" @\"a.em\":2:1..3:9 <- @\"a.em\":2:1
+  scope s2: local \"h\" \"f\" @\"a.em\":4:1..5:9 <- @\"a.em\":4:1
+  let x.0: int = extern \"Prelude.Num Int.+\"(1, 2) @\"a.em\":2:5 s1
+  let y.1: int = extern \"Prelude.Num Int.+\"(x.0, 2) @\"a.em\":4:5 s2
+  return y.1 @\"a.em\":6:1
+}
+";
+    // 関数の順が逆で、`files`と`sources`の順が変わる。s1 と s2 は逆の順で足し、どの文も届かないスコープが1つある
+    let second = "\
+fn f() -> int {
+  scope s0: function \"f\" @\"a.em\":1:1..9:9
+  scope s1: local \"h\" \"f\" @\"a.em\":4:1..5:9 <- @\"a.em\":4:1
+  scope s2: lambda \"f\" @\"a.em\":2:1..3:9 <- @\"a.em\":2:1
+  scope s3: generated \"unused\" <- @\"a.em\":7:1
+  let x.0: int = extern \"Prelude.Num Int.+\"(1, 2) @\"a.em\":2:5 s2
+  let y.1: int = extern \"Prelude.Num Int.+\"(x.0, 2) @\"a.em\":4:5 s1
+  return y.1 @\"a.em\":6:1
+}
+fn g() -> int {
+  scope s0: function \"g\" @\"b.em\":1:1..9:9
+  return 1 @\"b.em\":2:1
+}
+";
+    assert_eq!(digest_of(first, "f"), digest_of(second, "f"));
+    assert_eq!(digest_of(first, "g"), digest_of(second, "g"));
+    assert_ne!(digest_of(first, "f"), digest_of(first, "g"));
+}
+
+/// 文の位置か、文が届くスコープの親の位置か、親のスコープが違えば、ダイジェストも違う。
+#[test]
+fn the_digest_sees_a_moved_statement() {
+    let base = "\
+fn f() -> int {
+  scope s0: function \"f\" @\"a.em\":1:1..9:9
+  scope s1: lambda \"f\" @\"a.em\":2:1..3:9 <- @\"a.em\":2:1
+  scope s2: local \"h\" \"f\" @\"a.em\":2:1..3:9 <- @\"a.em\":2:2 s1
+  let x.0: int = extern \"Prelude.Num Int.+\"(1, 2) @\"a.em\":2:5 s2
+  return x.0 @\"a.em\":6:1
+}
+";
+    let original = digest_of(base, "f");
+    let variants = [
+        // 文の位置
+        base.replace("@\"a.em\":2:5 s2", "@\"a.em\":2:6 s2"),
+        // 終端の位置
+        base.replace("@\"a.em\":6:1", "@\"a.em\":6:2"),
+        // 文のスコープ
+        base.replace("@\"a.em\":2:5 s2", "@\"a.em\":2:5 s1"),
+        // スコープの親の位置
+        base.replace("<- @\"a.em\":2:2 s1", "<- @\"a.em\":2:3 s1"),
+        // スコープの親のスコープ
+        base.replace("<- @\"a.em\":2:2 s1", "<- @\"a.em\":2:2"),
+        // 届くスコープのソースの名前、種類、範囲
+        base.replace("lambda \"f\"", "lambda \"q\""),
+        base.replace("lambda \"f\"", "handle \"f\""),
+        base.replace("@\"a.em\":2:1..3:9 <-", "@\"a.em\":2:1..3:8 <-"),
+        // ファイルのパス
+        base.replace("a.em", "c.em"),
+    ];
+    for variant in &variants {
+        assert_ne!(original, digest_of(variant, "f"), "{variant}");
+    }
 }

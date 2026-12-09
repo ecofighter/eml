@@ -861,3 +861,81 @@ fn f(borrowed c.0: obj, x.1: tobj) -> tobj {
         assert_eq!(session.close(Census::Check), Ok(()));
     });
 }
+
+/// `one`が、`shift`行だけ位置をずらした`a.em`のスコープを持つプログラム。コードは`shift`に依らない。
+fn one_placed(shift: u32) -> Trusted {
+    program(&format!(
+        "\
+fn one() -> int {{
+  scope s0: function \"one\" @\"a.em\":1:1..99:9
+  scope s1: lambda \"one\" @\"a.em\":2:1..99:9 <- @\"a.em\":2:1
+  let n.0: int = extern \"Prelude.Num Int.+\"(1, 2) @\"a.em\":{}:5 s1
+  return n.0 @\"a.em\":{}:1
+}}
+",
+        3 + shift,
+        4 + shift
+    ))
+}
+
+/// コードが同じで出どころだけが違う関数は、debugのビルドの比べが`CodeMismatch`で断る。
+#[cfg(debug_assertions)]
+#[test]
+fn a_function_whose_origins_changed_is_refused() {
+    let first = one_placed(0);
+    let second = one_placed(1);
+    on_run_thread(|| {
+        let (mut session, _) = session(&RunConfig::default());
+        extend(&mut session, &first).unwrap();
+        assert_eq!(
+            extend(&mut session, &second),
+            Err(LoadError::CodeMismatch("one".to_string()))
+        );
+        assert_eq!(session.close(Census::Check), Ok(()));
+    });
+}
+
+/// `files`と`sources`の順、スコープを足した順、使わないスコープが違うだけの追記は、同じ出どころとして通る。
+#[cfg(debug_assertions)]
+#[test]
+fn renumbered_files_sources_and_scopes_compare_equal() {
+    let first = program(
+        "\
+fn two() -> int {
+  scope s0: function \"two\" @\"b.em\":1:1..9:9
+  return 2 @\"b.em\":2:1
+}
+fn one() -> int {
+  scope s0: function \"one\" @\"a.em\":1:1..99:9
+  scope s1: lambda \"one\" @\"a.em\":2:1..99:9 <- @\"a.em\":2:1
+  scope s2: local \"h\" \"one\" @\"a.em\":5:1..99:9 <- @\"a.em\":5:1
+  let n.0: int = extern \"Prelude.Num Int.+\"(1, 2) @\"a.em\":3:5 s1
+  let m.1: int = extern \"Prelude.Num Int.+\"(n.0, 2) @\"a.em\":6:5 s2
+  return n.0 @\"a.em\":7:1
+}
+",
+    );
+    let second = program(
+        "\
+fn one() -> int {
+  scope s0: function \"one\" @\"a.em\":1:1..99:9
+  scope s1: local \"h\" \"one\" @\"a.em\":5:1..99:9 <- @\"a.em\":5:1
+  scope s2: lambda \"one\" @\"a.em\":2:1..99:9 <- @\"a.em\":2:1
+  scope s3: generated \"unused\" <- @\"a.em\":8:1
+  let n.0: int = extern \"Prelude.Num Int.+\"(1, 2) @\"a.em\":3:5 s2
+  let m.1: int = extern \"Prelude.Num Int.+\"(n.0, 2) @\"a.em\":6:5 s1
+  return n.0 @\"a.em\":7:1
+}
+fn two() -> int {
+  scope s0: function \"two\" @\"b.em\":1:1..9:9
+  return 2 @\"b.em\":2:1
+}
+",
+    );
+    on_run_thread(|| {
+        let (mut session, _) = session(&RunConfig::default());
+        extend(&mut session, &first).unwrap();
+        extend(&mut session, &second).unwrap();
+        assert_eq!(session.close(Census::Check), Ok(()));
+    });
+}

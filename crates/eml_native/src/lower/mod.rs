@@ -192,6 +192,14 @@ impl From<Box<ModuleError>> for Failure {
     }
 }
 
+/// 関数の地点の表と出どころのダイジェスト。補助の関数はどちらも持たない。
+#[derive(Default)]
+struct Placed {
+    sites: Vec<SiteRow>,
+    /// 比べるマシンだけが求める (docs/spec/lir.mdの「追記」)。
+    origins: Option<u64>,
+}
+
 /// 下ろした本体を定義するか、すでにある記号なら比べるだけにする。
 struct Definer<'k, 'a> {
     known: &'k Known<'a>,
@@ -215,10 +223,13 @@ impl Definer<'_, '_> {
         symbol: &str,
         name: &str,
         id: FuncId,
-        sites: Vec<SiteRow>,
+        placed: Placed,
     ) -> Result<Option<Defined>, Failure> {
+        let Placed { sites, origins } = placed;
         let text = (self.keep_clif || self.known.hashes.is_some()).then(|| clif(module, &ctx.func));
-        let hash = text.as_deref().map(hash);
+        // 出どころはコードを変えないが、名前が出どころも決めるので、比べるハッシュには入れる
+        // (docs/spec/lir.mdの「追記」)。補助の関数は出どころを持たない
+        let hash = text.as_deref().map(|text| hash(text, origins));
         if (self.known.defined)(symbol) {
             module.clear_context(ctx);
             let before = self.known.hashes.and_then(|hashes| hashes.get(symbol));
@@ -246,10 +257,12 @@ impl Definer<'_, '_> {
     }
 }
 
-/// 名前で書いたCLIFの文のハッシュ。`DefaultHasher::new`は鍵が決まっているので、同じ文はいつも同じハッシュになる。
-fn hash(text: &str) -> u64 {
+/// 名前で書いたCLIFの文と、あれば出どころのダイジェストのハッシュ。`DefaultHasher::new`は鍵が決まっているので、同じ入力は
+/// いつも同じハッシュになる。
+fn hash(text: &str, origins: Option<u64>) -> u64 {
     let mut hasher = DefaultHasher::new();
     text.hash(&mut hasher);
+    origins.hash(&mut hasher);
     hasher.finish()
 }
 
@@ -347,7 +360,18 @@ pub fn program<M: Module>(
             function,
             unwinds,
         );
-        functions.push(definer.settle(module, &mut ctx, &symbol, &function.name, id, sites)?);
+        let origins = definer
+            .known
+            .hashes
+            .map(|_| eml_lir::origins::digest(program, function));
+        functions.push(definer.settle(
+            module,
+            &mut ctx,
+            &symbol,
+            &function.name,
+            id,
+            Placed { sites, origins },
+        )?);
     }
     let mut raise = None;
     if definer.lowers(names::RAISE) {
@@ -361,7 +385,7 @@ pub fn program<M: Module>(
             names::RAISE,
             names::RAISE,
             imports.raise,
-            Vec::new(),
+            Placed::default(),
         )?;
     }
     let mut closures = Vec::new();
@@ -391,7 +415,9 @@ pub fn program<M: Module>(
         ctx.func.name = UserFuncName::testcase(&symbol);
         let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
         apply::define_closure_entry(b, module, &imports, &callees, closure);
-        if let Some(defined) = definer.settle(module, &mut ctx, &symbol, &symbol, id, Vec::new())? {
+        if let Some(defined) =
+            definer.settle(module, &mut ctx, &symbol, &symbol, id, Placed::default())?
+        {
             closures.push((
                 closure,
                 args,
@@ -414,7 +440,9 @@ pub fn program<M: Module>(
         ctx.func.name = UserFuncName::testcase(&symbol);
         let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
         apply::define_apply(b, module, &imports, args);
-        if let Some(defined) = definer.settle(module, &mut ctx, &symbol, &symbol, id, Vec::new())? {
+        if let Some(defined) =
+            definer.settle(module, &mut ctx, &symbol, &symbol, id, Placed::default())?
+        {
             applies.push((args, defined));
         }
     }
@@ -432,7 +460,9 @@ pub fn program<M: Module>(
         ctx.func.name = UserFuncName::testcase(&symbol);
         let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
         apply::define_pap_adapter(b, module, &imports, rest);
-        if let Some(defined) = definer.settle(module, &mut ctx, &symbol, &symbol, id, Vec::new())? {
+        if let Some(defined) =
+            definer.settle(module, &mut ctx, &symbol, &symbol, id, Placed::default())?
+        {
             paps.push((rest, defined));
         }
     }

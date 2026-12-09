@@ -2,7 +2,9 @@
 //! 関数の中のインラインのスコープの組である。スコープの表は関数ごとに持ち、スコープが指すソースの表はプログラムに
 //! 1つ持つ。
 
-use crate::Loc;
+use crate::{LirFn, Loc, Program};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 
 /// 関数の`scopes`の添字。0は関数そのもののスコープ (根) である。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -301,4 +303,59 @@ fn placed(files: &[String], sources: &[Source], scopes: &[Scope], at: At) -> Res
         ));
     }
     Ok(())
+}
+
+/// 関数の出どころのダイジェスト (docs/spec/lir.mdの「追記」)。文と終端を順に、出どころのフレームの列を値で畳む。
+/// フレームは、ソース (種類、名前、`std`、範囲とそのパス) と位置 (パス、行、列) の組である。ファイル、ソース、
+/// スコープの番号は畳まないので、番号の振り方が違っても、同じ名前の関数が同じ出どころを持てば同じ値になる。
+/// スコープごとに親の鎖のハッシュを1回だけ求めるので、長さは文の数とスコープの数の和に比例する。
+pub fn digest(program: &Program, function: &LirFn) -> u64 {
+    let path = |file: u32| program.files.get(file as usize).map(String::as_str);
+    let hash_loc = |hasher: &mut DefaultHasher, loc: Option<Loc>| {
+        loc.map(|loc| (path(loc.file), loc.line, loc.column))
+            .hash(hasher)
+    };
+    // 鎖のハッシュは親が先に決まる (親の番号は自分より小さい)。表の外を指す番号は、検査が先に断るので0に畳む
+    let mut chains: Vec<u64> = Vec::with_capacity(function.scopes.len());
+    for scope in &function.scopes {
+        let mut hasher = DefaultHasher::new();
+        match program.sources.get(scope.source.0 as usize) {
+            Some(source) => {
+                (&source.name, &source.kind, source.std).hash(&mut hasher);
+                source
+                    .span
+                    .map(|span| (path(span.file), span.start, span.end))
+                    .hash(&mut hasher);
+            }
+            None => 0u8.hash(&mut hasher),
+        }
+        match scope.parent {
+            Some(parent) => {
+                1u8.hash(&mut hasher);
+                hash_loc(&mut hasher, parent.loc);
+                chains
+                    .get(parent.scope.0 as usize)
+                    .copied()
+                    .unwrap_or(0)
+                    .hash(&mut hasher);
+            }
+            None => 0u8.hash(&mut hasher),
+        }
+        chains.push(hasher.finish());
+    }
+    let mut hasher = DefaultHasher::new();
+    for block in &function.blocks {
+        let ats = block
+            .stmts
+            .iter()
+            .map(|stmt| stmt.at)
+            .chain([block.term.at]);
+        for at in ats {
+            hash_loc(&mut hasher, at.loc);
+            chains.get(at.scope.0 as usize).copied().hash(&mut hasher);
+        }
+        // 文の数の違いを、ブロックの境で区別する
+        u8::MAX.hash(&mut hasher);
+    }
+    hasher.finish()
 }
