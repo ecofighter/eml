@@ -5,7 +5,7 @@
 use std::mem;
 
 use crate::{Block, CoreFn, Rhs, Stmt, StmtKind, Term, TermKind};
-use eml_lir::origins::{At, Scope, ScopeId, Source, SourceId};
+use eml_lir::origins::{At, Scope, ScopeId, SourceId};
 use eml_lir::{
     Atom, BlockId, Case, CasePattern, FALSE, LayoutId, Loc, Mark, Repr, TRUE, VarId, VarInfo,
     push_var,
@@ -240,25 +240,10 @@ impl FnBuilder {
     /// 印の互換は推移的でないので、`a` が定数か、`a` の印が `p` の印と同じときだけ変える
     /// (docs/spec/lir.md の「Kind の印」、docs/spec/core-ir.md の「変換の規則」)。
     /// `internal` は内部の関数の印 (`CoreFn::internal`) である。作る関数は一様な位置を持たない。一様な位置を
-    /// 持つ関数は、呼ぶ側が`split`を付ける。関数は既定のスコープの表を持ち、そのソースを`sources`に足す
-    /// (docs/spec/lir.mdの「出どころ」)。`return`に変えた`jump`は、`jump`の出どころを保つ。
+    /// 持つ関数は、呼ぶ側が`split`を付ける。関数は`root`を根のソースに持つスコープだけを表に持つ。ソースは呼ぶ側が
+    /// 決める (docs/spec/core-ir.mdの「位置」、docs/spec/lir.mdの「出どころ」)。`return`に変えた`jump`は、`jump`の
+    /// 出どころを保つ。
     pub(crate) fn finish(
-        self,
-        name: String,
-        internal: bool,
-        yields: bool,
-        ret: Repr,
-        ret_mark: Mark,
-        sources: &mut Vec<Source>,
-    ) -> CoreFn {
-        sources.push(Source::generated(&name));
-        let root = SourceId(sources.len() as u32 - 1);
-        self.finish_rooted(name, internal, yields, ret, ret_mark, root)
-    }
-
-    /// `finish`と同じく関数を組み、根のスコープのソースを`root`にする。translateが、宣言から決めたソースを関数に
-    /// 持たせるのに使う (docs/spec/core-ir.mdの「位置」)。
-    pub(crate) fn finish_rooted(
         self,
         name: String,
         internal: bool,
@@ -415,7 +400,7 @@ mod tests {
             false,
             Repr::TObj,
             Mark::Poly,
-            &mut Vec::new(),
+            SourceId(0),
         );
         let terms: Vec<&TermKind> = function
             .blocks
@@ -500,7 +485,7 @@ mod tests {
             false,
             Repr::TObj,
             Mark::Poly,
-            &mut Vec::new(),
+            SourceId(0),
         );
         let terms: Vec<(&TermKind, u32)> = function
             .blocks

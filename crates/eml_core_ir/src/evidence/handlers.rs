@@ -454,15 +454,19 @@ fn into_entry(program: &mut Program, clause: FnIdx, effect: u32, op: u32) {
             }),
             "no statement after the tail resume reads its result"
         );
-        block.stmts[at].kind = StmtKind::Let {
+        // `resume`に代わる文は`resume`の出どころを保ち、足す`evv`の戻しはそれを受ける
+        // (docs/spec/core-ir.mdの「`perform` と節の3つの形」)
+        let stmt = &mut block.stmts[at];
+        stmt.kind = StmtKind::Let {
             var: unit,
             rhs: Rhs::Prim(Prim::EvSetState, vec![Atom::Var(evidence), resumed]),
         };
+        let resumed_at = stmt.at;
         if let Some((unit, w)) = restore {
             block.stmts.insert(
                 at + 1,
                 Stmt::new(
-                    At::NONE,
+                    resumed_at,
                     StmtKind::Let {
                         var: unit,
                         rhs: Rhs::Prim(Prim::EvvSet, vec![Atom::Var(w)]),
@@ -516,9 +520,11 @@ fn into_entry(program: &mut Program, clause: FnIdx, effect: u32, op: u32) {
     entry_params.extend_from_slice(&params[captures..captures + operation_params]);
     let entry = &mut function.blocks[BlockId::ENTRY.0 as usize];
     entry.params = entry_params;
+    // 先頭に足す文は、ブロックの最初の文か、文がなければ終端の出どころを持つ (docs/spec/lir.mdの「出どころ」)
+    let first = entry.stmts.first().map_or(entry.term.at, |stmt| stmt.at);
     entry.stmts.splice(
         0..0,
-        prologue.into_iter().map(|kind| Stmt::new(At::NONE, kind)),
+        prologue.into_iter().map(|kind| Stmt::new(first, kind)),
     );
     function.ret = ret;
     function.ret_mark = ret_mark;
@@ -608,14 +614,17 @@ fn yielding_entry(
     // `yield_to` のエントリはいつも yield を始めるので、g の印によらず `yields` を立てる。`never` のエントリは中断を始めるだけで、
     // 中断は継続を作らずに巻き戻すので立てない (docs/spec/core-ir.md の「`perform` と節の3つの形」)。
     // 戻り値の印は操作の表から写す。`never` の操作の表の印は `poly` である
+    // エントリは節の宣言から作る関数なので、gの根のソースを持ち、文は位置を持たない (docs/spec/core-ir.mdの
+    // 「`perform` と節の3つの形」)
     let name = format!("{}$entry", function.name);
+    let root = function.scopes[0].source;
     let mut entry = b.finish(
         name,
         true,
         operation.resumable,
         ret,
         operation.ret_mark,
-        &mut program.sources,
+        root,
     );
     entry.clause = Some((effect, op));
     entry

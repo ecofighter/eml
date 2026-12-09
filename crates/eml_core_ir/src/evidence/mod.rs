@@ -12,7 +12,7 @@ mod tests;
 use crate::{Call, CoreFn, Program, Rhs, TermKind};
 use eml_lir::{
     Atom, BlockId, Case, CasePattern, EP_COMPOSE, EP_ID, EP_PROMPT, EP_RESUME, EP_REWIND,
-    FloatBits, FnIdx, Mark, MaskItem, Prim, Repr, VarId, VarInfo,
+    FloatBits, FnIdx, Mark, MaskItem, Prim, Repr, SourceId, VarId, VarInfo,
 };
 use rustc_hash::FxHashMap;
 
@@ -50,21 +50,23 @@ pub(crate) struct Helpers {
 
 impl Helpers {
     /// `slot` の関数を返す。まだなければ番号を取って記録してから、`build` で中身を作る。`prompt$`、`resume$`、
-    /// `rewind$` は互いを参照するので、記録が中身より先にある必要がある。
+    /// `rewind$` は互いを参照するので、記録が中身より先にある必要がある。`build`は、番号を取るときに足したソースを
+    /// 受けて根にする。
     fn get_or_build(
         &mut self,
         program: &mut Program,
         slot: fn(&mut Helpers) -> &mut Option<FnIdx>,
         name: &str,
-        build: impl FnOnce(&mut Helpers, &mut Program, FnIdx) -> CoreFn,
+        build: impl FnOnce(&mut Helpers, &mut Program, FnIdx, SourceId) -> CoreFn,
     ) -> FnIdx {
         if let Some(function) = *slot(self) {
             return function;
         }
         let scopes = eml_lir::origins::default_scopes(&mut program.sources, name);
+        let root = scopes[0].source;
         let function = reserve(program, name, scopes);
         *slot(self) = Some(function);
-        let body = build(self, program, function);
+        let body = build(self, program, function, root);
         fill(program, function, body);
         function
     }
@@ -74,7 +76,7 @@ impl Helpers {
             program,
             |h| &mut h.id,
             EP_ID,
-            |_, program, _| helpers::id(&mut program.sources),
+            |_, _, _, root| helpers::id(root),
         )
     }
 
@@ -83,7 +85,7 @@ impl Helpers {
             program,
             |h| &mut h.compose,
             EP_COMPOSE,
-            |_, program, compose| helpers::compose(compose, &mut program.sources),
+            |_, _, compose, root| helpers::compose(compose, root),
         )
     }
 
@@ -92,10 +94,10 @@ impl Helpers {
             program,
             |h| &mut h.prompt,
             EP_PROMPT,
-            |h, program, _| {
+            |h, program, _, root| {
                 let resume = h.resume(program);
                 let rewind = h.rewind(program);
-                helpers::prompt(resume, rewind, &mut program.sources)
+                helpers::prompt(resume, rewind, root)
             },
         )
     }
@@ -105,9 +107,9 @@ impl Helpers {
             program,
             |h| &mut h.resume,
             EP_RESUME,
-            |h, program, _| {
+            |h, program, _, root| {
                 let prompt = h.prompt(program);
-                helpers::resume(prompt, &mut program.sources)
+                helpers::resume(prompt, root)
             },
         )
     }
@@ -117,9 +119,9 @@ impl Helpers {
             program,
             |h| &mut h.rewind,
             EP_REWIND,
-            |h, program, _| {
+            |h, program, _, root| {
                 let resume = h.resume(program);
-                helpers::rewind(resume, &mut program.sources)
+                helpers::rewind(resume, root)
             },
         )
     }
@@ -137,9 +139,10 @@ impl Helpers {
         }
         let name = helpers::mask_name(program, items);
         let scopes = eml_lir::origins::default_scopes(&mut program.sources, &name);
+        let root = scopes[0].source;
         let mask = reserve(program, &name, scopes);
         self.masks.insert(items.to_vec(), mask);
-        let body = helpers::mask(mask, name, items, &mut program.sources);
+        let body = helpers::mask(mask, name, items, root);
         fill(program, mask, body);
         mask
     }

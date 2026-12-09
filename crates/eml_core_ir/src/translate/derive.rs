@@ -101,7 +101,7 @@ pub(super) fn generate(
     // 生成した関数は多くの関数から呼ばれるので、内部の関数にしない
     generator
         .builder
-        .finish_rooted(name.to_string(), false, false, ret, Mark::Unr, root)
+        .finish(name.to_string(), false, false, ret, Mark::Unr, root)
 }
 
 pub(super) fn shape(

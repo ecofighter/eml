@@ -446,7 +446,7 @@ impl ProgramBuilder {
         });
         builder.terminate(TermKind::Return(Atom::Var(var)));
         let root = self.generated(&name, std);
-        let mut core = builder.finish_rooted(name, true, yields, ret, ret_mark, root);
+        let mut core = builder.finish(name, true, yields, ret, ret_mark, root);
         core.split = Some(0);
         self.finish(function, core);
         function
@@ -606,7 +606,7 @@ impl ProgramBuilder {
         // 引数と結果は一様である
         let yields = matches!(row, ExternRef::C(id) if self.c_functions[id.0 as usize].blocking);
         let root = self.generated(&name, std);
-        let mut core = builder.finish_rooted(name, true, yields, info.repr, info.mark, root);
+        let mut core = builder.finish(name, true, yields, info.repr, info.mark, root);
         core.split = Some(0);
         self.finish(function, core);
         function
@@ -819,7 +819,7 @@ impl ProgramBuilder {
         builder.terminate(TermKind::Return(returned));
         // エントリの関数は実行系が外から呼ぶので、内部の関数でない
         let root = self.generated(&name, false);
-        let core = builder.finish_rooted(name, false, yields, ret, ret_mark, root);
+        let core = builder.finish(name, false, yields, ret, ret_mark, root);
         self.finish(function, core);
         function
     }
@@ -858,7 +858,7 @@ impl ProgramBuilder {
         builder.terminate(TermKind::Return(Atom::Var(task)));
         // 始めの関数もエンジンが外から呼ぶので、内部の関数でない
         let root = self.generated(&name, false);
-        let core = builder.finish_rooted(name, false, false, repr, mark, root);
+        let core = builder.finish(name, false, false, repr, mark, root);
         self.finish(function, core);
         function
     }

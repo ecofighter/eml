@@ -298,7 +298,7 @@ impl<'a> Splitter<'a> {
     /// `f$jJ` は内部の関数にしない (`internal`)。`f$kN` は捕獲 (生きている変数) より後ろの再開の値と結果を一様にする。
     /// `f$jJ` は継続のコードからだけ末尾で呼ばれるので、結果だけを一様にし、そこで末尾呼び出しを保つ
     /// (docs/spec/lir.mdの「関数のABI」、docs/spec/core-ir.mdの「継続の関数」)。どちらも元の関数のスコープの表を
-    /// 持つ(docs/spec/lir.mdの「出どころ」)。
+    /// 受け、本体が届くスコープだけに詰める(docs/spec/lir.mdの「出どころ」)。
     fn continuation(&self, idx: FnIdx, program: &Program, body: Out, internal: bool) -> CoreFn {
         let (vars, blocks) = body.compact();
         let mut function = CoreFn {
@@ -313,6 +313,7 @@ impl<'a> Splitter<'a> {
             blocks,
             scopes: self.source.scopes.clone(),
         };
+        function.compact_scopes();
         let captured = function.params().len() - usize::from(internal);
         function.split = Some(captured as u32);
         function
@@ -369,18 +370,20 @@ impl<'a> Splitter<'a> {
         for index in segment.points.clone() {
             let point = &self.points[index];
             let continuation = self.continuations[index];
+            // yieldの確認、遅い道、続きの呼び出しは、地点の呼び出しの出どころを持つ (docs/spec/core-ir.mdの「yield の地点」)
+            let at = block.stmts[point.call].at;
             stmts.extend_from_slice(&block.stmts[next..=point.call]);
-            let yielding = out.prim(&mut stmts, "y", Prim::Yielding, Vec::new());
+            let yielding = out.prim(&mut stmts, at, "y", Prim::Yielding, Vec::new());
             let here = out.blocks.len() as u32;
             out.blocks.push(Block {
                 params: mem::take(&mut params),
                 stmts: mem::take(&mut stmts),
                 term: Term::new(
-                    At::NONE,
+                    at,
                     yield_switch(yielding, BlockId(here + 2), BlockId(here + 1)),
                 ),
             });
-            let slow = slow_path(program, helpers, out, point, continuation, ret);
+            let slow = slow_path(program, helpers, out, point, at, continuation, ret);
             out.blocks.push(slow);
             next = point.call + 1;
             if out.mode == Mode::Interval {
@@ -388,11 +391,18 @@ impl<'a> Splitter<'a> {
                 stmts.extend_from_slice(&block.stmts[next..point.resume]);
                 let mut args: Vec<Atom> = point.live.iter().copied().map(Atom::Var).collect();
                 args.push(Atom::Var(point.result));
-                let r = out.bind(&mut stmts, "r", ret, ret_mark, direct(continuation, args));
+                let r = out.bind(
+                    &mut stmts,
+                    at,
+                    "r",
+                    ret,
+                    ret_mark,
+                    direct(continuation, args),
+                );
                 out.blocks.push(Block {
                     params: Vec::new(),
                     stmts,
-                    term: Term::new(At::NONE, TermKind::Return(Atom::Var(r))),
+                    term: Term::new(at, TermKind::Return(Atom::Var(r))),
                 });
                 return;
             }
@@ -404,8 +414,10 @@ impl<'a> Splitter<'a> {
                 let mut call_args: Vec<Atom> =
                     self.join_live(*target).into_iter().map(Atom::Var).collect();
                 call_args.extend_from_slice(args);
-                let r = out.bind(&mut stmts, "r", ret, ret_mark, direct(join, call_args));
-                Term::new(At::NONE, TermKind::Return(Atom::Var(r)))
+                // `jump`に代わる呼び出しと`return`は、`jump`の出どころを持つ
+                let at = block.term.at;
+                let r = out.bind(&mut stmts, at, "r", ret, ret_mark, direct(join, call_args));
+                Term::new(at, TermKind::Return(Atom::Var(r)))
             }
             _ => {
                 let mut term = block.term.clone();
@@ -471,6 +483,7 @@ impl Out<'_> {
     fn bind(
         &mut self,
         stmts: &mut Vec<Stmt>,
+        at: At,
         name: &str,
         repr: Repr,
         mark: Mark,
@@ -478,20 +491,35 @@ impl Out<'_> {
     ) -> VarId {
         let var = VarId((self.source.len() + self.added.len()) as u32);
         self.added.push(VarInfo::new(name, repr, mark));
-        stmts.push(Stmt::new(At::NONE, StmtKind::Let { var, rhs }));
+        stmts.push(Stmt::new(at, StmtKind::Let { var, rhs }));
         var
     }
 
     /// 結果のReprと印は基本操作の表の行のものである。
-    fn prim(&mut self, stmts: &mut Vec<Stmt>, name: &str, prim: Prim, args: Vec<Atom>) -> VarId {
+    fn prim(
+        &mut self,
+        stmts: &mut Vec<Stmt>,
+        at: At,
+        name: &str,
+        prim: Prim,
+        args: Vec<Atom>,
+    ) -> VarId {
         let row = prim.row();
-        self.bind(stmts, name, row.ret, row.ret_mark, Rhs::Prim(prim, args))
+        self.bind(
+            stmts,
+            at,
+            name,
+            row.ret,
+            row.ret_mark,
+            Rhs::Prim(prim, args),
+        )
     }
 
     /// 印は捕まえた値の印の結びである。
     fn closure(
         &mut self,
         stmts: &mut Vec<Stmt>,
+        at: At,
         name: &str,
         target: FnIdx,
         captures: Vec<Atom>,
@@ -499,6 +527,7 @@ impl Out<'_> {
         let mark = captured_mark(|var| self.info(var).mark, &captures);
         self.bind(
             stmts,
+            at,
             name,
             Repr::TObj,
             mark,
@@ -517,6 +546,7 @@ fn slow_path(
     helpers: &mut Helpers,
     out: &mut Out,
     point: &Point,
+    at: At,
     continuation: FnIdx,
     ret: Repr,
 ) -> Block {
@@ -525,38 +555,40 @@ fn slow_path(
     if program.structs.rc_target(result.repr) && result.mark != Mark::Unr {
         out.bind(
             &mut stmts,
+            at,
             "u",
             Repr::Unit,
             Mark::Unr,
             Rhs::Drop(Atom::Var(point.result)),
         );
     }
-    let mut k = out.prim(&mut stmts, "k", Prim::YieldContTake, Vec::new());
+    let mut k = out.prim(&mut stmts, at, "k", Prim::YieldContTake, Vec::new());
     if let Some(items) = &point.mask {
         let mask = helpers.mask(program, items);
-        k = out.closure(&mut stmts, "k", mask, vec![Atom::Var(k)]);
+        k = out.closure(&mut stmts, at, "k", mask, vec![Atom::Var(k)]);
     }
     // `closure` は引数を1つ以上とるので、捕まえる変数がなければ関数の値にする
     let rest = if point.live.is_empty() {
         Atom::Fn(continuation)
     } else {
         let captured = point.live.iter().copied().map(Atom::Var).collect();
-        Atom::Var(out.closure(&mut stmts, "c", continuation, captured))
+        Atom::Var(out.closure(&mut stmts, at, "c", continuation, captured))
     };
     let compose = helpers.compose(program);
-    let composed = out.closure(&mut stmts, "k", compose, vec![Atom::Var(k), rest]);
+    let composed = out.closure(&mut stmts, at, "k", compose, vec![Atom::Var(k), rest]);
     out.prim(
         &mut stmts,
+        at,
         "u",
         Prim::YieldContSet,
         vec![Atom::Var(composed)],
     );
     let value = dummy(ret, |info, rhs| {
-        out.bind(&mut stmts, &info.name, info.repr, info.mark, rhs)
+        out.bind(&mut stmts, at, &info.name, info.repr, info.mark, rhs)
     });
     Block {
         params: Vec::new(),
         stmts,
-        term: Term::new(At::NONE, TermKind::Return(value)),
+        term: Term::new(at, TermKind::Return(value)),
     }
 }

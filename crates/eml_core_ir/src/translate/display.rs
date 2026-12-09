@@ -88,7 +88,7 @@ pub(super) fn generate(
     }
     let root = this.program.generated(name, std);
     this.builder
-        .finish_rooted(name.to_string(), false, false, Repr::Obj, Mark::Unr, root)
+        .finish(name.to_string(), false, false, Repr::Obj, Mark::Unr, root)
 }
 
 struct Display<'a> {
@@ -385,7 +385,7 @@ impl Display<'_> {
         let root = this.program.generated(&name, self.std);
         let core = this
             .builder
-            .finish_rooted(name, false, false, Repr::Obj, Mark::Unr, root);
+            .finish(name, false, false, Repr::Obj, Mark::Unr, root);
         self.program.finish(function, core);
         function
     }

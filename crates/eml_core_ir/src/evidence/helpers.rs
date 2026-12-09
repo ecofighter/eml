@@ -2,35 +2,29 @@
 //! い。多くの定義から直接呼ばれるためである。`prompt$`はフレーム自身のevidenceを`ev`で受け、その印は`lin`である。
 //! `resume$`と`rewind$`は退いたevidenceを`rev`で受ける。ほかの引数と`ret`は`tobj`で、印は`poly`である。κや状態は
 //! `FileIn`を持ちうるためである (docs/spec/core-ir.mdの「EP が足す変数の印」)。中の`apply`はどれも印を立てる。補助の関
-//! 数は作るときに最終の形にするので、yieldの確認と遅い道もここで置き、後で分けない。
+//! 数は作るときに最終の形にするので、yieldの確認と遅い道もここで置き、後で分けない。どれも、番号を取るときに足した
+//! 生成のソース`root`を根のスコープに持ち、文と終端は位置を持たない (docs/spec/core-ir.mdの「EP が作る補助の関数」)。
 
 use crate::builder::FnBuilder;
 use crate::{Call, CoreFn, Program, Rhs, StmtKind, TermKind};
 use eml_lir::syntax::mask_text;
 use eml_lir::{
     Atom, BlockId, Case, CasePattern, EP_COMPOSE, EP_ID, EP_MASK_PREFIX, EP_PROMPT, EP_RESUME,
-    EP_REWIND, FnIdx, Mark, MaskItem, Prim, Repr, Source, VarId, VarInfo,
+    EP_REWIND, FnIdx, Mark, MaskItem, Prim, Repr, SourceId, VarId, VarInfo,
 };
 
 use super::{captured_mark, direct, dummy, yield_switch};
 
 /// `x` をそのまま返す。yield を始めるときの κ である。
-pub(super) fn id(sources: &mut Vec<Source>) -> CoreFn {
+pub(super) fn id(root: SourceId) -> CoreFn {
     let mut b = FnBuilder::new();
     let x = b.param(VarInfo::new("x", Repr::TObj, Mark::Poly));
     b.terminate(TermKind::Return(Atom::Var(x)));
-    b.finish(
-        EP_ID.to_string(),
-        false,
-        true,
-        Repr::TObj,
-        Mark::Poly,
-        sources,
-    )
+    b.finish(EP_ID.to_string(), false, true, Repr::TObj, Mark::Poly, root)
 }
 
 /// `compose$(κ, c, x)`。κ を先に呼び、その結果で c を呼ぶ。κ が yield したら、取り出した κ' と c で作り直す。
-pub(super) fn compose(compose: FnIdx, sources: &mut Vec<Source>) -> CoreFn {
+pub(super) fn compose(compose: FnIdx, root: SourceId) -> CoreFn {
     let mut b = FnBuilder::new();
     let k = b.param(VarInfo::new("k", Repr::TObj, Mark::Poly));
     let c = b.param(VarInfo::new("c", Repr::TObj, Mark::Poly));
@@ -52,7 +46,7 @@ pub(super) fn compose(compose: FnIdx, sources: &mut Vec<Source>) -> CoreFn {
         true,
         Repr::TObj,
         Mark::Poly,
-        sources,
+        root,
     )
 }
 
@@ -62,7 +56,7 @@ pub(super) fn compose(compose: FnIdx, sources: &mut Vec<Source>) -> CoreFn {
 /// docs/spec/object-model.mdの「evidence の3つの物体」)。状態1、2、3の道では`x`はダミーで使われないので、道の先頭でdrop
 /// する。`x`は`poly`なので、Perceusの`decref`には任せない。ダミーのdropは何もしない。中断の道では`ret`も使われないので
 /// dropする。捕まえたハンドルを閉じる本当の後始末はこれだけである (docs/spec/core-ir.mdの「EP の明示の `drop`」)。
-pub(super) fn prompt(resume: FnIdx, rewind: FnIdx, sources: &mut Vec<Source>) -> CoreFn {
+pub(super) fn prompt(resume: FnIdx, rewind: FnIdx, root: SourceId) -> CoreFn {
     let mut b = FnBuilder::new();
     let ev = b.param(VarInfo::new("ev", Repr::Ev, Mark::Lin));
     let ret = b.param(VarInfo::new("ret", Repr::TObj, Mark::Poly));
@@ -145,13 +139,13 @@ pub(super) fn prompt(resume: FnIdx, rewind: FnIdx, sources: &mut Vec<Source>) ->
         true,
         Repr::TObj,
         Mark::Poly,
-        sources,
+        root,
     )
 }
 
 /// `resume$(ev, ret, κ, v, s)`。状態 `s` の新しい evidence を今の `evv` の先頭に足してから κ を再開し、その結果を
 /// `prompt$` に渡す (docs/spec/core-ir.md の「再開と状態」)。
-pub(super) fn resume(prompt: FnIdx, sources: &mut Vec<Source>) -> CoreFn {
+pub(super) fn resume(prompt: FnIdx, root: SourceId) -> CoreFn {
     let mut b = FnBuilder::new();
     let retired = b.param(VarInfo::new("h", Repr::Rev, Mark::Unr));
     let ret = b.param(VarInfo::new("ret", Repr::TObj, Mark::Poly));
@@ -190,13 +184,13 @@ pub(super) fn resume(prompt: FnIdx, sources: &mut Vec<Source>) -> CoreFn {
         true,
         Repr::TObj,
         Mark::Poly,
-        sources,
+        root,
     )
 }
 
 /// `rewind$(ev, ret, s, κ, v)`。外側のフレームの yield で handler の外へ出たときに `prompt$` が取り出した状態 `s` で、
 /// `resume$` を呼ぶ。
-pub(super) fn rewind(resume: FnIdx, sources: &mut Vec<Source>) -> CoreFn {
+pub(super) fn rewind(resume: FnIdx, root: SourceId) -> CoreFn {
     let mut b = FnBuilder::new();
     let retired = b.param(VarInfo::new("h", Repr::Rev, Mark::Unr));
     let ret = b.param(VarInfo::new("ret", Repr::TObj, Mark::Poly));
@@ -220,7 +214,7 @@ pub(super) fn rewind(resume: FnIdx, sources: &mut Vec<Source>) -> CoreFn {
         true,
         Repr::TObj,
         Mark::Poly,
-        sources,
+        root,
     )
 }
 
@@ -231,12 +225,7 @@ pub(super) fn mask_name(program: &Program, items: &[MaskItem]) -> String {
 
 /// `mask$[items](κ, v)`。再開されたときに `evv` から `items` の項目を飛ばしてから κ を呼び、戻ったら `evv` を戻す。
 /// κ が yield したら、もう一度包む (docs/spec/core-ir.md の「`mask` の包み」)。
-pub(super) fn mask(
-    mask: FnIdx,
-    name: String,
-    items: &[MaskItem],
-    sources: &mut Vec<Source>,
-) -> CoreFn {
+pub(super) fn mask(mask: FnIdx, name: String, items: &[MaskItem], root: SourceId) -> CoreFn {
     let mut b = FnBuilder::new();
     let k = b.param(VarInfo::new("k", Repr::TObj, Mark::Poly));
     let v = b.param(VarInfo::new("v", Repr::TObj, Mark::Poly));
@@ -259,7 +248,7 @@ pub(super) fn mask(
     b.reopen(fast);
     prim(&mut b, "u", Prim::EvvSet, vec![Atom::Var(w)]);
     b.terminate(TermKind::Return(Atom::Var(r)));
-    b.finish(name, false, true, Repr::TObj, Mark::Poly, sources)
+    b.finish(name, false, true, Repr::TObj, Mark::Poly, root)
 }
 
 fn bind(b: &mut FnBuilder, name: &str, repr: Repr, mark: Mark, rhs: Rhs) -> VarId {

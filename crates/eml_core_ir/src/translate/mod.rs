@@ -887,7 +887,7 @@ impl<'a> FnLowering<'a> {
         }
         self.tail_expr(root, Exit::Return);
         let (ret, ret_mark) = ret;
-        self.builder.finish_rooted(
+        self.builder.finish(
             name.to_string(),
             internal,
             self.yields,

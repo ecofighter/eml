@@ -1160,7 +1160,7 @@ impl FnLowering<'_> {
         builder.terminate(TermKind::Return(value));
         // 宣言は変数を書いた関数にある
         let root = self.program.generated(&name, self.ctx.std);
-        let mut core = builder.finish_rooted(name, true, self.yields, ret.0, ret.1, root);
+        let mut core = builder.finish(name, true, self.yields, ret.0, ret.1, root);
         core.split = Some(0);
         self.program.finish(function, core);
         Atom::Fn(function)

@@ -2,7 +2,7 @@
 //! docs/spec/lir.mdの「出どころ」)。
 
 use eml_core_ir::{Pass, Program, parse, pretty_with_origins, verify_placed, verify_translated};
-use eml_lir::origins::{At, Scope, SourceKind};
+use eml_lir::origins::{At, Scope, ScopeId, SourceKind};
 
 use crate::common::{core_text_with_origins, core_text_with_origins_until, function, session_lir};
 
@@ -867,6 +867,246 @@ main () =
       let s.12: obj = const "stopped" @"test.em":16:30 s2
       let t.13: unit = extern Prelude.println(s.12) @"test.em":16:22 s2
       return t.13 @"test.em":16:22 s2
+    }
+    "#);
+}
+
+const ASK: &str = "effect Ask where\n  ask : Unit -> Int\n\n";
+
+/// 関数の値をデータに通して隠す。取り出した値の呼び出しは特殊化されないので、handle、`perform`、`resume`はEPまで
+/// 残る (docs/spec/core-ir.mdの「既知の閉包」)。
+const HIDE: &str = "data Box a = | Box a\n\nhide : Int -> a -> <Panic> Box a\nhide n x = if n <= 0 then Box x else hide (n - 1) x\n\n";
+
+/// handleの本体の`ask`を呼ぶラムダ。`main$lambda0`の`perform`がyieldの地点になる。
+fn asking(clause: &str) -> String {
+    format!(
+        "{ASK}{HIDE}main : Unit -> <IO, Panic> Unit\nmain () =\n  let Box b = hide 0 (fn () -> ask () + 1)\n  let r =\n    handle b () with\n      | ctl ask () k ->{clause}\n  println (show r)"
+    )
+}
+
+/// 継続の関数`f$kN`と合流のブロックの関数`f$jJ`は、`f`のソースを根に持ち、本体が届くスコープだけを持つ。`f`に
+/// 展開した`twice`のスコープは、地点より前の文しか使わないので、どちらの表にも残らない。`f$jJ`を呼ぶ文と`return`は、
+/// 置き換えた`jump`の出どころを持つ (docs/spec/core-ir.mdの「継続の関数」)。
+#[test]
+fn a_continuation_function_has_its_functions_source_and_only_its_scopes() {
+    let text = format!(
+        "{ASK}{HIDE}twice : Int -> <Panic> Int\ntwice x = x * 2\n\nf : Int -> <Ask, Panic> Int\nf n =\n  let a = twice n\n  let b = if n > 0 then ask () else 0\n  a + b + 1\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box g = hide 0 f\n  let r =\n    handle g 3 with\n      | ctl ask () k -> k 41\n  println (show r)"
+    );
+    let shown = core_text_with_origins_until(&text, &[], Pass::Evidence);
+    insta::assert_snapshot!(
+        format!("{}\n{}", function(&shown, "f$k0"), function(&shown, "f$j3")),
+        @r#"
+    internal yields uniform from 1 fn f$k0(t.1: int, t.0: int) -> int {
+      scope s0: function "f" @"test.em":13:3..16:12
+      let r.2: int = call f$j3(t.1, t.0) @"test.em":15:25
+      return r.2 @"test.em":15:25
+    }
+
+    yields uniform from 2 fn f$j3(t.3: int, t.0: int) -> int {
+      scope s0: function "f" @"test.em":13:3..16:12
+      let t.1: int = extern "Prelude.Num Int.+"(t.3, t.0) @"test.em":16:5
+      let t.2: int = extern "Prelude.Num Int.+"(t.1, 1) @"test.em":16:9
+      return t.2 @"test.em":16:3
+    }
+    "#
+    );
+}
+
+/// yieldの確認と遅い道は、地点の呼び出しの出どころを持つ (docs/spec/core-ir.mdの「yield の地点」)。
+#[test]
+fn the_yield_test_takes_the_calls_origin() {
+    let shown = core_text_with_origins_until(&asking(" k 41"), &[], Pass::Evidence);
+    insta::assert_snapshot!(function(&shown, "main$lambda0"), @r#"
+    internal yields fn main$lambda0(p.0: unit) -> int {
+      scope s0: lambda "main" @"test.em":11:23..11:42
+      let t.1: int = clause Ask.ask(()) @"test.em":11:32
+      let y.3: int = prim yielding() @"test.em":11:32
+      switch y.3 { 0 -> b2, _ -> b1 } @"test.em":11:32
+    b1:
+      let k.4: tobj poly = prim yield_cont_take() @"test.em":11:32
+      let k.5: tobj poly = closure compose$(k.4, &main$lambda0$k0) @"test.em":11:32
+      let u.6: unit = prim yield_cont_set(k.5) @"test.em":11:32
+      return 0 @"test.em":11:32
+    b2:
+      let t.2: int = extern "Prelude.Num Int.+"(t.1, 1) @"test.em":11:39
+      return t.2 @"test.em":11:32
+    }
+    "#);
+}
+
+/// `perform`に代わる`clause`の文は`perform`の出どころを保ち、handleに代わる文はどれもhandleの出どころを持つ
+/// (docs/spec/core-ir.mdの「`perform` と節の3つの形」、「handle と `prompt$`」)。
+#[test]
+fn a_lowered_perform_keeps_its_origin() {
+    let text = asking(" k 41");
+    let line = |last: Pass, needle: &str| {
+        let shown = core_text_with_origins_until(&text, &[], last);
+        let lambda = function(&shown, "main$lambda0");
+        let line = lambda.lines().find(|line| line.contains(needle)).unwrap();
+        line[line.rfind(" @").unwrap()..].to_string()
+    };
+    assert_eq!(
+        line(Pass::Optimize, "perform Ask.ask"),
+        line(Pass::Evidence, "clause Ask.ask")
+    );
+    let shown = core_text_with_origins_until(&text, &[], Pass::Evidence);
+    insta::assert_snapshot!(function(&shown, "main"), @r#"
+    fn main(p.0: unit) -> unit {
+      scope s0: function "main" @"test.em":10:6..15:19
+      let t.1: Box{tobj} = call "hide@[Unit -> <Ask, Panic> Int]{1=main$lambda0}"(0) @"test.em":11:15
+      unpack t.1 Box #0(b.2: tobj) @"test.em":11:7
+      let c.3: tobj = closure main$handle0(b.2) @"test.em":13:5
+      let w.7: evv = prim evv_get() @"test.em":13:5
+      let ev.8: ev lin = evidence Ask((), w.7) [&main$handle0$ask$entry] @"test.em":13:5
+      let w.9: evv = prim evv_enter(w.7, ev.8) @"test.em":13:5
+      let u.10: unit = prim evv_set(w.9) @"test.em":13:5
+      let x.11: tobj poly = yields apply c.3(()) prompt ev.8 @"test.em":13:5
+      let t.4: int = call prompt$(ev.8, &main$handle0$return, x.11) @"test.em":13:5
+      let t.5: obj = extern "Prelude.Show Int.show"(t.4) @"test.em":15:12
+      let t.6: unit = extern Prelude.println(t.5) @"test.em":15:3
+      return t.6 @"test.em":15:3
+    }
+    "#);
+}
+
+/// yieldを始めるエントリ`g$entry`は、節のソースを根に持ち、文は位置を持たない。その場で書き換えるunderの形の
+/// エントリは節の表を保ち、先頭に足す文は最初の文の出どころを、`evv`の戻しは`resume`の出どころを受ける
+/// (docs/spec/core-ir.mdの「`perform` と節の3つの形」)。
+#[test]
+fn an_entry_function_is_unplaced_under_its_clauses_source() {
+    let yielding = core_text_with_origins_until(
+        &asking("\n        let v = k 10\n        v * 2"),
+        &[],
+        Pass::Evidence,
+    );
+    let in_place = core_text_with_origins_until(
+        &asking("\n        println \"a\"\n        k 41"),
+        &[],
+        Pass::Evidence,
+    );
+    insta::assert_snapshot!(
+        format!(
+            "{}\n{}\n{}",
+            function(&yielding, "main$handle0$ask$entry"),
+            function(&yielding, "main$handle0$ask"),
+            function(&in_place, "main$handle0$ask$entry")
+        ),
+        @r#"
+    internal yields clause Ask.ask fn main$handle0$ask$entry(e.0: cev, p.1: unit) -> int {
+      scope s0: clause "Ask.ask" "main" @"test.em":14:7..16:14
+      let c.2: tobj = closure main$handle0$ask(p.1)
+      let u.3: unit = prim yield_to(e.0, c.2, &id$)
+      return 0
+    }
+
+    internal uniform from 0 fn main$handle0$ask(p.0: unit, k.1: tobj lin, p.2: unit) -> int {
+      scope s0: clause "Ask.ask" "main" @"test.em":14:7..16:14
+      let t.3: int = apply k.1(10, ()) @"test.em":15:17
+      let t.4: int = extern "Prelude.Num Int.*"(t.3, 2) @"test.em":16:11
+      return t.4 @"test.em":16:9
+    }
+
+    internal clause Ask.ask fn main$handle0$ask$entry(e.6: cev, p.0: unit) -> int {
+      scope s0: clause "Ask.ask" "main" @"test.em":14:7..16:13
+      let w.7: evv = prim evv_get() @"test.em":15:17
+      let o.8: evv = prim ev_evv(e.6) @"test.em":15:17
+      let u.11: unit = prim evv_set(o.8) @"test.em":15:17
+      let p.2: unit = prim ev_take_state(e.6) @"test.em":15:17
+      let s.3: obj = const "a" @"test.em":15:17
+      let t.4: unit = extern Prelude.println(s.3) @"test.em":15:9
+      let u.9: unit = prim ev_set_state(e.6, ()) @"test.em":16:9
+      let u.10: unit = prim evv_set(w.7) @"test.em":16:9
+      return 41 @"test.em":16:9
+    }
+    "#
+    );
+}
+
+/// EPの補助の関数は、関数と同じ名前の`generated`のソースを根に持ち、`std`は偽で、文と終端は位置を持たない
+/// (docs/spec/core-ir.mdの「EP が作る補助の関数」)。
+#[test]
+fn helpers_are_generated() {
+    let text = format!(
+        "effect State s where\n  get : Unit -> s\n  put : s -> Unit\n\n{HIDE}run : (Unit -> <e> String) -> <State Int | e> String\nrun cb =\n  let n = get ()\n  let s = cb ()\n  s ++ show n\n\ncb : Unit -> <State String> String\ncb () = get () ++ \"!\"\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box f = hide 0 cb\n  let r = handle (handle run f with\n                    | ctl get () k -> k 42\n                    | ctl put _ k -> k ()) with\n            | ctl get () k -> k \"str\"\n            | ctl put _ k -> k ()\n  println r"
+    );
+    let program = eml_test_support::core_until(text.as_str(), Pass::Evidence);
+    for name in ["prompt$", "resume$", "mask$[State]"] {
+        let function = program
+            .functions
+            .iter()
+            .find(|function| function.name == name)
+            .unwrap_or_else(|| panic!("no `{name}`"));
+        let [
+            Scope {
+                source,
+                parent: None,
+            },
+        ] = function.scopes[..]
+        else {
+            panic!("`{name}` has one root scope: {:?}", function.scopes);
+        };
+        let source = &program.sources[source.0 as usize];
+        assert_eq!(
+            (source.name.as_str(), &source.kind, source.std, source.span),
+            (name, &SourceKind::Generated, false, None)
+        );
+        assert!(
+            function.ats().all(|at| at == At::unplaced(ScopeId::ROOT)),
+            "`{name}` is unplaced"
+        );
+    }
+}
+
+/// `resume`に代わる`apply`は、`resume`の出どころを保つ (docs/spec/core-ir.mdの「再開と状態」)。
+#[test]
+fn a_resume_becomes_an_apply_with_its_origin() {
+    let text = asking("\n        let v = k 10\n        v * 2");
+    let line = |last: Pass, needle: &str| {
+        let shown = core_text_with_origins_until(&text, &[], last);
+        let clause = function(&shown, "main$handle0$ask");
+        let line = clause.lines().find(|line| line.contains(needle)).unwrap();
+        line[line.rfind(" @").unwrap()..].to_string()
+    };
+    let resumed = line(Pass::Optimize, "resume k.1");
+    assert!(resumed.starts_with(" @\"test.em\""), "{resumed}");
+    assert_eq!(resumed, line(Pass::Evidence, "apply k.1"));
+}
+
+/// `mask`の包みの文は`mask`付きの呼び出しの出どころを持つ。継続の関数の中の地点で次の継続の関数を呼ぶ文と
+/// `return`も、その地点の呼び出しの出どころを持つ (docs/spec/core-ir.mdの「`mask` の包み」、「継続の関数」)。
+#[test]
+fn the_mask_wrapper_and_the_next_continuation_call_take_the_calls_origin() {
+    let text = format!(
+        "effect State s where\n  get : Unit -> s\n  put : s -> Unit\n\n{HIDE}run : (Unit -> <e> String) -> <State Int | e> String\nrun cb =\n  let a = cb ()\n  let b = cb ()\n  a ++ b\n\ncb : Unit -> <State String> String\ncb () = get ()\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box f = hide 0 cb\n  let Box run = hide 0 run\n  let r = handle (handle run f with\n                    | ctl get () k -> k 42\n                    | ctl put _ k -> k ()) with\n            | ctl get () k -> k \"str\"\n            | ctl put _ k -> k ()\n  println r"
+    );
+    let shown = core_text_with_origins_until(&text, &[], Pass::Evidence);
+    let run = shown
+        .lines()
+        .find_map(|line| line.split("fn \"run").nth(1))
+        .and_then(|rest| rest.split('"').next())
+        .map(|rest| format!("run{rest}$k0"))
+        .unwrap();
+    insta::assert_snapshot!(function(&shown, &run), @r#"
+    internal yields uniform from 1 fn "run<e>$k0"(cb.0: tobj, t.1: obj) -> obj {
+      scope s0: function "run" @"test.em":11:5..14:9
+      let w.3: evv = prim evv_get() @"test.em":13:11
+      let w.4: evv = prim evv_mask[State](w.3) @"test.em":13:11
+      let u.5: unit = prim evv_set(w.4) @"test.em":13:11
+      let t.2: obj = yields apply cb.0(()) @"test.em":13:11
+      let y.7: int = prim yielding() @"test.em":13:11
+      switch y.7 { 0 -> b2, _ -> b1 } @"test.em":13:11
+    b1:
+      let k.8: tobj poly = prim yield_cont_take() @"test.em":13:11
+      let k.9: tobj poly = closure "mask$[State]"(k.8) @"test.em":13:11
+      let c.10: tobj = closure "run<e>$k1"(t.1) @"test.em":13:11
+      let k.11: tobj poly = closure compose$(k.9, c.10) @"test.em":13:11
+      let u.12: unit = prim yield_cont_set(k.11) @"test.em":13:11
+      let d.13: obj poly = prim dummy() @"test.em":13:11
+      return d.13 @"test.em":13:11
+    b2:
+      let u.6: unit = prim evv_set(w.3) @"test.em":13:11
+      let r.14: obj = call "run<e>$k1"(t.1, t.2) @"test.em":13:11
+      return r.14 @"test.em":13:11
     }
     "#);
 }
