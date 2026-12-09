@@ -196,15 +196,19 @@ pub proof fn the_clock_moves_only_while_held(s: State, w: World, s2: State, w2: 
     the_clock_is_held_at_rest(s);
 }
 
-/// 動けない状態はrunの終わりか、源を待つ。ループを出ていないworkerがみな動けない (値がまだ送られていないjoinで待つか、
-/// worker 0なら判定の`Wait`か`WaitUntil`で、ほかのworkerなら`Sleep`で眠った形にある) なら、次が成り立つ。
+/// 動けない状態はrunの終わりか、源を待つ。ループを出ていないworkerがみな動けない (受け箱に`Joined`のないjoinで待つか、
+/// worker 0なら判定の`Wait`か`WaitUntil`で、ほかのworkerなら`Sleep`で眠った形にある) か、worker 0の門で止められて
+/// いるなら、次が成り立つ。
 ///
+/// - 門で止められたworkerはいない。門が閉じているのはworker 0が時計を持つ間で、そのworker 0は動けない形にない。
 /// - worker 0が判定で眠った形にあるなら、ループを出たworkerも去るところのworkerもいない。workerがループを出る前に
 ///   worker 0を起こし (`bye`)、worker 0は止まりを読んだ区間で眠った形にならないからである (ST-1)。
 /// - 止まりが立っていなければ、joinで待つworkerはなく、worker 0は判定で、ほかのworkerは`Sleep`で眠った形にある。
-///   joinで待つworkerの仕事を持つworkerは眠った形にないので、動けないならそれもjoinで待ち、その列は続かない (ST-2)。
+///   joinで待つworkerの仕事を持つworkerは眠った形になく、ループを出ていないので、動けないならそれもjoinで待つ。その
+///   列は、取った時刻が増える向きに続くので終わる。
 /// - 止まりが立っていなければ、判定の待つ源が立っている: どこかの区画の期限、進行中の操作、シグナルを待つタスク、
-///   `holds`か、`holds`を下ろした呼び出しがまだworker 0を起こしていないこと。
+///   `holds`か、`holds`を下ろした呼び出しがまだworker 0を起こしていないこと。さらに、`holds`かその下ろしがなければ、
+///   worker 0の待ちは、今の登録表の事実から`verdict::decide_spec`が決める効果である。
 /// - 止まりが立っていれば、`Own`の後の判定は、その止まりを読んで`Stop`と答える。
 ///
 /// 機械と世界の組の到達できるどの状態でも成り立つ (`world::agrees`)。
@@ -212,43 +216,87 @@ pub proof fn every_block_is_the_end_or_waits_on_a_source(s: State, w: World)
     requires
         s.invariant(),
         world::agrees(s, w),
-        forall|k: nat| k < s.n && !(s.hands[k] is Left) ==> #[trigger] world::blocked(s, w, k),
+        forall|k: nat|
+            k < s.n && !(s.hands[k] is Left) ==> #[trigger] world::blocked(s, k) || world::gated(
+                s,
+                k,
+            ),
     ensures
+        forall|k: nat| k < s.n ==> !(#[trigger] world::gated(s, k)),
         world::waiting(s.hands[0]) && s.slots[0].sleeping ==> forall|k: nat|
             k < s.n ==> !(#[trigger] s.hands[k] is Leaving) && !(s.hands[k] is Left),
         !w.stop ==> world::waiting(s.hands[0]) && s.slots[0].sleeping,
         !w.stop ==> forall|k: nat|
             0 < k < s.n ==> (#[trigger] s.slots[k]).sleeping && proto::slept(s.hands[k]),
         !w.stop ==> w.reg.timer || w.reg.ops || w.reg.signal_waiters || s.holds || w.lowering,
+        !w.stop ==> s.holds || w.lowering || s.hands[0]->Verdict_e == verdict::decide_spec(
+            w.pc_own.virtual_clock,
+            w.pc_own.stalled,
+            w.reg,
+            w.seen_own.holds,
+        ),
         w.stop ==> forall|pc: verdict::Pc, seen: verdict::Seen|
             pc.at is Owned && seen.stop == w.stop ==> (#[trigger] verdict::step_spec(pc, seen)).1
                 == verdict::Effect::Stop,
 {
+    nobody_is_gated(s);
+    assert forall|k: nat| k < s.n && !(s.hands[k] is Left) implies #[trigger] world::blocked(
+        s,
+        k,
+    ) by {
+        assert(world::blocked(s, k) || world::gated(s, k));
+    }
     if !w.stop {
         assert(!(s.hands[0] is Left));
-        assert(world::blocked(s, w, 0));
+        assert(world::blocked(s, 0));
         if !(world::waiting(s.hands[0]) && s.slots[0].sleeping) {
-            world::no_chain(s, w, w.awaits[0]);
+            let u = world::lent_to(s, 0);
+            world::no_chain(s, w, u);
         }
         assert forall|k: nat| 0 < k < s.n implies (#[trigger] s.slots[k]).sleeping && proto::slept(
             s.hands[k],
         ) by {
             assert(!(s.hands[k] is Left));
-            assert(world::blocked(s, w, k));
+            assert(world::blocked(s, k));
             if !(s.slots[k].sleeping && proto::slept(s.hands[k])) {
-                world::no_chain(s, w, w.awaits[k]);
+                let u = world::lent_to(s, k);
+                world::no_chain(s, w, u);
             }
         }
         assert forall|k: nat| k < s.n implies ((#[trigger] s.slots[k]).sleeping && !proto::mid1(
             s.hands[k],
         )) || s.hands[k] is Left by {
-            assert(!(s.hands[k] is Left) ==> world::blocked(s, w, k));
+            assert(!(s.hands[k] is Left) ==> world::blocked(s, k));
         }
         world::nobody_runs(s.slots, s.hands, s.n);
         assert(!s.owing());
         assert(s.calm);
         verdict::step_keeps_the_rules(w.pc_own, w.seen_own);
         world::waits_on_a_source(w.pc_own, w.seen_own);
+    }
+}
+
+/// 門で止められたworkerがいれば、worker 0は時計を持ち、動けない形にも門にもない。
+proof fn nobody_is_gated(s: State)
+    requires
+        s.invariant(),
+        forall|k: nat|
+            k < s.n && !(s.hands[k] is Left) ==> #[trigger] world::blocked(s, k) || world::gated(
+                s,
+                k,
+            ),
+    ensures
+        forall|k: nat| k < s.n ==> !(#[trigger] world::gated(s, k)),
+{
+    if exists|k: nat| k < s.n && #[trigger] world::gated(s, k) {
+        assert(proto::holding(s.hands[0]));
+        assert(proto::roaming(s.hands[0]));
+        assert(s.slots[0].lent.len() == 0);
+        assert(!(s.hands[0] is Left));
+        assert(world::blocked(s, 0) || world::gated(s, 0));
+        if s.slots[0].joining && !s.slots[0].joined.contains(true) {
+            assert(s.slots[0].lent.len() > 0);
+        }
     }
 }
 

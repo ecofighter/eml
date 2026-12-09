@@ -1,7 +1,6 @@
 //! runの外のもの: 機械`proto`の外にあり、カーネルが引数として読む事実 (登録表、mail、`NOTICE`、止まり) と時計を、
 //! 環境の手順として書く (docs/spec/scheduler.mdの「証明すること」「信頼の一覧」)。環境の手順は機械の遷移でなく、
-//! カーネルは行わない。どの手順も、拠りどころにする信頼の一覧の行を名指す。`par`のjoinの仕事を誰が持つかも、機械が
-//! 知らないシェルとエンジンの決まりなので、ここで世界の記録にする (ST-2)。世界の状態`World`は機械の状態と組になり、
+//! カーネルは行わない。どの手順も、拠りどころにする信頼の一覧の行を名指す。世界の状態`World`は機械の状態と組になり、
 //! 組は機械の遷移 (`performs`) か環境の手順 (`env`) で動く (`next`)。`agrees`は、組の到達できるどの状態でも成り立つ
 //! (`init_keeps`、`next_keeps`)。機械がいつでも認める`wake`と`send`も組の遷移なので、それを偽にしない。休むworkerが
 //! 項を動かさず何も集めないこと (ST-2) と、外からの起こしが行われること (ST-5) は、ここでは手順にしない。前者は
@@ -13,6 +12,8 @@
 #[allow(unused_imports)]
 use vstd::prelude::*;
 
+#[allow(unused_imports)]
+use crate::idle;
 #[allow(unused_imports)]
 use crate::proto::{self, Pos, SlotG, VSub, proto::State, proto::Step};
 use crate::verdict;
@@ -41,19 +42,6 @@ pub ghost struct World {
     pub pc_own: verdict::Pc,
     /// 最後の`own_facts`が判定の手順に渡した読み。
     pub seen_own: verdict::Seen,
-    /// 取った`par`のjoinの仕事: 取ったworkerから、その記録へ。取ったworkerはそれを項として動かし、終わりの`Joined`を
-    /// まだ送っていない (ST-2)。
-    pub held: Map<nat, Hold>,
-    /// 次に取る仕事の時刻。
-    pub tick: nat,
-    /// joinで待つworkerから、それが待つ仕事を持つworkerへ。値はまだ送られていない。
-    pub awaits: Map<nat, nat>,
-}
-
-/// 取った`par`のjoinの仕事の記録。`owner`は仕事を出したworker、`at`は取った時刻である。
-pub ghost struct Hold {
-    pub owner: nat,
-    pub at: nat,
 }
 
 // ---- 環境の手順。機械の状態は変えない ----
@@ -131,9 +119,6 @@ pub open spec fn own_seen(o: VSub, mail: bool, notice: bool, stop: bool) -> verd
 /// - `bye`と`leave`: シェルはENDを立ててからworkerをループから出す (ST-1)。
 /// - `park_zero(stop)`: `Park`はworker 0の止まりの事実を欄の同じ区間で読んでカーネルに渡す (ST-1)。読んだ後の環境の
 ///   手順は`own_facts`と同じく入れ替えられる。
-/// - `par`のjoinの仕事 (ST-2): 取ることは`took`、その`Joined`を送ることは`joined`、joinで待つことは`awaited`である。
-///   取った仕事を持つworkerは、その`Joined`を送るまで`Park`に入らない。worker 0の止まりの事実が立った後は、これらを
-///   求めない。
 pub open spec fn performs(s: State, w: World, s2: State, w2: World, step: Step) -> bool {
     &&& State::next_strong_by(s, s2, step)
     &&& match step {
@@ -163,61 +148,14 @@ pub open spec fn performs(s: State, w: World, s2: State, w2: World, step: Step) 
         Step::bye_sleeping(_) => w.stop && w2 == w,
         Step::bye_awake(_) => w.stop && w2 == w,
         Step::leave_zero() => w.stop && w2 == w,
-        Step::send_sleeping(t) => w2 == w || exists|h: nat| #[trigger] joined(w, w2, t, h),
-        Step::send_awake(t) => w2 == w || exists|h: nat| #[trigger] joined(w, w2, t, h),
-        Step::send_joined_sleeping(h, t) => w2 == w || joined(w, w2, t, h),
-        Step::send_joined_awake(h, t) => w2 == w || joined(w, w2, t, h),
-        Step::scan_take(k, j) => w2 == w || took(w, w2, k, j),
-        Step::foreign(k, j) => w2 == w || took(w, w2, k, j),
-        Step::scan_take_join(k, j) => w2 == w || took(w, w2, k, j),
-        Step::foreign_join(k, j) => w2 == w || took(w, w2, k, j),
-        Step::join_begin(k) => (w.stop && w2 == w) || exists|t: nat| #[trigger]
-            awaited(w, w2, k, t),
-        Step::park_begin(k) => (w.stop || !w.held.contains_key(k)) && w2 == w,
-        Step::park_zero(stop) => stop == w.stop && !w.held.contains_key(0) && w2 == w,
+        Step::park_zero(stop) => stop == w.stop && w2 == w,
         _ => w2 == w,
     }
 }
 
-// ---- `par`のjoinの仕事。機械は仕事の種類も項も知らないので、シェルとエンジンの決まりをここに書く (ST-2) ----
-/// ほかのworker `j`の一覧のjoinの仕事を、worker `k`が取る (`Foreign`か空きの手順の走査)。仕事を取るのは項と項の間
-/// だけで、そこではworkerは何も持たず、自分の出したjoinの仕事をほかのworkerが持つこともない。項は戻る前に自分の
-/// forkをどれもjoinするからである。
-pub open spec fn took(w: World, w2: World, k: nat, j: nat) -> bool {
-    &&& !w.held.contains_key(k)
-    &&& forall|u: nat| #[trigger] w.held.contains_key(u) ==> w.held[u].owner != k
-    &&& w2 == World { held: w.held.insert(k, Hold { owner: j, at: w.tick }), tick: w.tick + 1, ..w }
-}
-
-/// `send`がworker `t`の受け箱に入れる知らせが、worker `h`の持つ`t`の仕事の`Joined`である。それを送るのは、仕事の項を
-/// 閉じた`h`のループである。
-pub open spec fn joined(w: World, w2: World, t: nat, h: nat) -> bool {
-    &&& w.held.contains_key(h)
-    &&& w.held[h].owner == t
-    &&& w2 == World {
-        held: w.held.remove(h),
-        awaits: if w.awaits.contains_key(t) && w.awaits[t] == h {
-            w.awaits.remove(t)
-        } else {
-            w.awaits
-        },
-        ..w
-    }
-}
-
-/// worker `k`がjoinで待つ。待つのは、ほかのworker `t`が取ってまだ`Joined`を送っていない自分の仕事だけである。
-/// `Joined`が受け箱にあれば、待たずにそれを取る。
-pub open spec fn awaited(w: World, w2: World, k: nat, t: nat) -> bool {
-    &&& w.held.contains_key(t)
-    &&& w.held[t].owner == k
-    &&& w2 == World { awaits: w.awaits.insert(k, t), ..w }
-}
-
 /// 組の最初の状態。
 pub open spec fn init(s: State, w: World) -> bool {
-    &&& exists|n: nat, mw: nat, virt: bool| State::initialize(s, n, mw, virt)
-    &&& w.held == Map::<nat, Hold>::empty()
-    &&& w.awaits == Map::<nat, nat>::empty()
+    exists|n: nat, mw: nat, virt: bool| State::initialize(s, n, mw, virt)
 }
 
 /// 組の遷移: 機械の遷移か、環境の手順。
@@ -312,26 +250,10 @@ pub open spec fn why(s: State, w: World) -> bool {
             ==> !s.slots[0].sleeping
 }
 
-/// 組の不変条件のうち、joinの仕事についてのもの。止まりが立つまで、仕事を持つworkerは眠った形になく、持つworkerの
-/// 出した仕事を持つworkerは、それより後に取った。joinで待つworkerの仕事は、ほかのworkerが持っている。
-pub open spec fn jobs(s: State, w: World) -> bool {
-    !w.stop ==> {
-        &&& forall|t: nat| #[trigger]
-            w.held.contains_key(t) ==> t < s.n && !s.slots[t].sleeping && w.held[t].at < w.tick
-        &&& forall|u: nat| #[trigger]
-            w.held.contains_key(u) && w.held.contains_key(w.held[u].owner)
-                ==> w.held[w.held[u].owner].at < w.held[u].at
-        &&& forall|k: nat| #[trigger]
-            w.awaits.contains_key(k) ==> w.held.contains_key(w.awaits[k])
-                && w.held[w.awaits[k]].owner == k
-    }
-}
-
 /// 世界と機械の組の不変条件。
 pub open spec fn agrees(s: State, w: World) -> bool {
     &&& reads(s, w)
     &&& why(s, w)
-    &&& jobs(s, w)
 }
 
 /// 組の最初の状態は不変条件を満たす。
@@ -476,6 +398,12 @@ pub proof fn the_rest_frames(s: State, w: World, s2: State, w2: World, step: Ste
         Step::scan_take(_, _) => {},
         Step::scan_miss(_, _) => {},
         Step::foreign(_, _) => {},
+        Step::foreign_join(_, _) => {},
+        Step::scan_take_join(_, _) => {},
+        Step::roam(_) => {},
+        Step::unroam(_) => {},
+        Step::send_joined_sleeping(_, _) => {},
+        Step::send_joined_awake(_, _) => {},
         Step::scan_end(_) => {},
         Step::park_refuse(_) => {},
         Step::park_begin(_) => {},
@@ -728,45 +656,23 @@ pub proof fn performs_keeps(s: State, w: World, s2: State, w2: World, step: Step
     } else {
         the_rest_frames(s, w, s2, w2, step);
         frame_keeps(s, w, s2);
-        join_only(s, w, s2, w2, step);
+        unmoved(s, w, s2, w2, step);
     }
 }
 
-/// 判定の読みについての特別な遷移のほかは、遷移が世界に変えるのはjoinの仕事の記録だけで、`send`、仕事を取ること、
-/// `join_begin`のほかはそれも変えない。
-proof fn join_only(s: State, w: World, s2: State, w2: World, step: Step)
+/// 判定の読みについての特別な遷移のほかは、遷移は世界を変えない。
+proof fn unmoved(s: State, w: World, s2: State, w2: World, step: Step)
     requires
         performs(s, w, s2, w2, step),
         !(step is count || step is registry || step is own_running || step is own_owed
             || step is own_holds || step is own_slot || step is own_facts || step is lower_holds
             || step is wake_sleeping || step is wake_awake),
     ensures
-        w2 == (World { held: w2.held, tick: w2.tick, awaits: w2.awaits, ..w }),
-        !(step is send_sleeping || step is send_awake || step is send_joined_sleeping
-            || step is send_joined_awake || step is scan_take || step is foreign
-            || step is scan_take_join || step is foreign_join || step is join_begin) ==> w2 == w,
+        w2 == w,
 {
-    match step {
-        Step::send_sleeping(t) => {
-            if w2 != w {
-                let h = choose|h: nat| #[trigger] joined(w, w2, t, h);
-            }
-        },
-        Step::send_awake(t) => {
-            if w2 != w {
-                let h = choose|h: nat| #[trigger] joined(w, w2, t, h);
-            }
-        },
-        Step::join_begin(k) => {
-            if w2 != w {
-                let t = choose|t: nat| #[trigger] awaited(w, w2, k, t);
-            }
-        },
-        _ => {},
-    }
 }
 
-/// 判定の待ちの理由とjoinの仕事について何も変えない遷移。worker 0の待ちの位置、`Own`の中の位置、`Busy`は同じままで、
+/// 判定の待ちの理由について何も変えない遷移。worker 0の待ちの位置、`Own`の中の位置、`Busy`は同じままで、
 /// `calm`は上がらず、`holds`は下りず、眠った形になるworkerはなく、新たにループを出るworkerもいない。
 pub open spec fn frames2(s: State, s2: State) -> bool {
     &&& s2.n == s.n
@@ -785,17 +691,15 @@ pub proof fn frame2_keeps(s: State, w: World, s2: State)
     requires
         s.n >= 1,
         why(s, w),
-        jobs(s, w),
         frames2(s, s2),
     ensures
         why(s2, w),
-        jobs(s2, w),
 {
     assert(s2.slots[0].sleeping ==> s.slots[0].sleeping);
 }
 
 /// 判定の`count`、`registry`、`Own`の遷移、`holds`、`wake`、ループを出ること、`Park`のほかの遷移は、判定の待ちの
-/// 理由とjoinの仕事について何も変えない。
+/// 理由について何も変えない。
 pub proof fn the_rest_frames2(s: State, w: World, s2: State, w2: World, step: Step)
     requires
         proto::typed(0, s.hands[0], s.virt),
@@ -831,6 +735,12 @@ pub proof fn the_rest_frames2(s: State, w: World, s2: State, w2: World, step: St
         Step::scan_take(_, _) => {},
         Step::scan_miss(_, _) => {},
         Step::foreign(_, _) => {},
+        Step::foreign_join(_, _) => {},
+        Step::scan_take_join(_, _) => {},
+        Step::roam(_) => {},
+        Step::unroam(_) => {},
+        Step::send_joined_sleeping(_, _) => {},
+        Step::send_joined_awake(_, _) => {},
         Step::scan_end(_) => {},
         Step::park_refuse(_) => {},
         Step::park_dec(_) => {},
@@ -855,78 +765,15 @@ pub proof fn the_rest_frames2(s: State, w: World, s2: State, w2: World, step: St
     }
 }
 
-/// `send`の`Joined`、仕事を取ること、`join_begin`は、joinの仕事の記録を動かす。取るworkerは`Work`か走査の中にいて、
-/// 眠った形にない。
-proof fn jobs_moves(s: State, w: World, s2: State, w2: World, step: Step)
-    requires
-        s.invariant(),
-        jobs(s, w),
-        frames2(s, s2),
-        performs(s, w, s2, w2, step),
-        step is send_sleeping || step is send_awake || step is send_joined_sleeping
-            || step is send_joined_awake || step is scan_take || step is foreign
-            || step is scan_take_join || step is foreign_join || step is join_begin,
-    ensures
-        jobs(s2, w2),
-{
-    reveal(State::next_strong_by);
-    match step {
-        Step::send_sleeping(t) => {
-            if w2 != w {
-                let h = choose|h: nat| #[trigger] joined(w, w2, t, h);
-            }
-        },
-        Step::send_awake(t) => {
-            if w2 != w {
-                let h = choose|h: nat| #[trigger] joined(w, w2, t, h);
-            }
-        },
-        Step::scan_take(k, _) => {
-            assert(k < s.n);
-            assert(!s.slots[k].sleeping);
-        },
-        Step::scan_take_join(k, _) => {
-            assert(k < s.n);
-            assert(!s.slots[k].sleeping);
-        },
-        Step::foreign_join(k, _) => {
-            assert(k < s.n);
-            assert(!s.slots[k].sleeping);
-        },
-        Step::send_joined_sleeping(_, t) => {
-            if w2 != w {
-                let h = choose|h: nat| #[trigger] joined(w, w2, t, h);
-            }
-        },
-        Step::send_joined_awake(_, t) => {
-            if w2 != w {
-                let h = choose|h: nat| #[trigger] joined(w, w2, t, h);
-            }
-        },
-        Step::foreign(k, _) => {
-            assert(k < s.n);
-            assert(!s.slots[k].sleeping);
-        },
-        Step::join_begin(k) => {
-            if !(w.stop && w2 == w) {
-                let t = choose|t: nat| #[trigger] awaited(w, w2, k, t);
-            }
-        },
-        _ => {},
-    }
-}
-
 /// `Count`はほかのworkerを`running`に読んだときだけ`Busy`か`Wait`に進み、そのとき`calm`を下ろす。
 proof fn count_why(s: State, w: World, s2: State, w2: World, step: Step)
     requires
         proto::typed(0, s.hands[0], s.virt),
         why(s, w),
-        jobs(s, w),
         performs(s, w, s2, w2, step),
         step is count,
     ensures
         why(s2, w2),
-        jobs(s2, w2),
 {
     reveal(State::next_strong_by);
 }
@@ -936,29 +783,101 @@ proof fn registry_why(s: State, w: World, s2: State, w2: World, step: Step)
     requires
         proto::typed(0, s.hands[0], s.virt),
         why(s, w),
-        jobs(s, w),
         performs(s, w, s2, w2, step),
         step is registry,
     ensures
         why(s2, w2),
-        jobs(s2, w2),
 {
     reveal(State::next_strong_by);
 }
 
-/// `Own`の遷移は、`Count`からの登録表の事実と`holds`の読みを運び、`own_facts`は決めた待ちの読みを記す。
+/// `Own`の遷移は、`Count`からの登録表の事実と`holds`の読みを運び、`own_facts`は決めた待ちの読みを記す。証明の費用を
+/// 抑えるため、遷移ごとの補題に分ける。
 proof fn own_why(s: State, w: World, s2: State, w2: World, step: Step)
     requires
         proto::typed(0, s.hands[0], s.virt),
         reads(s, w),
         why(s, w),
-        jobs(s, w),
         performs(s, w, s2, w2, step),
         step is own_running || step is own_owed || step is own_holds || step is own_slot
             || step is own_facts,
     ensures
         why(s2, w2),
-        jobs(s2, w2),
+{
+    if step is own_running {
+        own_running_why(s, w, s2, w2, step);
+    } else if step is own_owed {
+        own_owed_why(s, w, s2, w2, step);
+    } else if step is own_holds {
+        own_holds_why(s, w, s2, w2, step);
+    } else if step is own_slot {
+        own_slot_why(s, w, s2, w2, step);
+    } else {
+        own_facts_why(s, w, s2, w2, step);
+    }
+}
+
+proof fn own_running_why(s: State, w: World, s2: State, w2: World, step: Step)
+    requires
+        proto::typed(0, s.hands[0], s.virt),
+        reads(s, w),
+        why(s, w),
+        performs(s, w, s2, w2, step),
+        step is own_running,
+    ensures
+        why(s2, w2),
+{
+    reveal(State::next_strong_by);
+}
+
+proof fn own_owed_why(s: State, w: World, s2: State, w2: World, step: Step)
+    requires
+        proto::typed(0, s.hands[0], s.virt),
+        reads(s, w),
+        why(s, w),
+        performs(s, w, s2, w2, step),
+        step is own_owed,
+    ensures
+        why(s2, w2),
+{
+    reveal(State::next_strong_by);
+}
+
+proof fn own_holds_why(s: State, w: World, s2: State, w2: World, step: Step)
+    requires
+        proto::typed(0, s.hands[0], s.virt),
+        reads(s, w),
+        why(s, w),
+        performs(s, w, s2, w2, step),
+        step is own_holds,
+    ensures
+        why(s2, w2),
+{
+    reveal(State::next_strong_by);
+}
+
+proof fn own_slot_why(s: State, w: World, s2: State, w2: World, step: Step)
+    requires
+        proto::typed(0, s.hands[0], s.virt),
+        reads(s, w),
+        why(s, w),
+        performs(s, w, s2, w2, step),
+        step is own_slot,
+    ensures
+        why(s2, w2),
+{
+    reveal(State::next_strong_by);
+}
+
+proof fn own_facts_why(s: State, w: World, s2: State, w2: World, step: Step)
+    requires
+        proto::typed(0, s.hands[0], s.virt),
+        reads(s, w),
+        why(s, w),
+        performs(s, w, s2, w2, step),
+        step is own_facts,
+    ensures
+        why(s2, w2),
 {
     reveal(State::next_strong_by);
 }
@@ -967,12 +886,10 @@ proof fn own_why(s: State, w: World, s2: State, w2: World, step: Step)
 proof fn lower_why(s: State, w: World, s2: State, w2: World, step: Step)
     requires
         why(s, w),
-        jobs(s, w),
         performs(s, w, s2, w2, step),
         step is lower_holds,
     ensures
         why(s2, w2),
-        jobs(s2, w2),
 {
     reveal(State::next_strong_by);
 }
@@ -982,24 +899,38 @@ proof fn wake_why(s: State, w: World, s2: State, w2: World, step: Step)
     requires
         s.n >= 1,
         why(s, w),
-        jobs(s, w),
         performs(s, w, s2, w2, step),
         step is wake_sleeping || step is wake_awake,
     ensures
         why(s2, w2),
-        jobs(s2, w2),
 {
     let t = if step is wake_sleeping {
         step->wake_sleeping_0
     } else {
         step->wake_awake_0
     };
+    wake_moves(s, w, s2, t);
+}
+
+/// 欄`t`の起こしの後も`why`は成り立ち、欄0の起こしは`lowering`の待つ起こしである。
+proof fn wake_moves(s: State, w: World, s2: State, t: nat)
+    requires
+        s.n >= 1,
+        why(s, w),
+        State::next_strong_by(s, s2, Step::wake_sleeping(t)) || State::next_strong_by(
+            s,
+            s2,
+            Step::wake_awake(t),
+        ),
+    ensures
+        why(s2, World { lowering: w.lowering && t != 0, ..w }),
+{
     wake_frames2(s, s2, t);
     frame2_keeps(s, w, s2);
     if t == 0 {
         unlowered2(s2, w);
     } else {
-        assert(w2 == w);
+        assert(World { lowering: w.lowering && t != 0, ..w } == w);
     }
 }
 
@@ -1022,11 +953,9 @@ proof fn wake_frames2(s: State, s2: State, t: nat)
 proof fn unlowered2(s: State, w: World)
     requires
         why(s, w),
-        jobs(s, w),
         !s.slots[0].sleeping,
     ensures
         why(s, World { lowering: false, ..w }),
-        jobs(s, World { lowering: false, ..w }),
 {
 }
 
@@ -1036,12 +965,10 @@ proof fn leave_why(s: State, w: World, s2: State, w2: World, step: Step)
         forall|k: nat| s.hands.dom().contains(k) <==> k < s.n,
         reads(s, w),
         why(s, w),
-        jobs(s, w),
         performs(s, w, s2, w2, step),
         step is bye_sleeping || step is bye_awake || step is leave_peer || step is leave_zero,
     ensures
         why(s2, w2),
-        jobs(s2, w2),
 {
     reveal(State::next_strong_by);
     assert(w2 == w);
@@ -1064,32 +991,28 @@ proof fn leave_why(s: State, w: World, s2: State, w2: World, step: Step)
     }
 }
 
-/// 仕事を持つworkerは眠った形にならない。worker 0は止まりの後に眠った形にならない (ST-1)。
+/// worker 0は止まりの後に眠った形にならない (ST-1)。
 proof fn park_why(s: State, w: World, s2: State, w2: World, step: Step)
     requires
         reads(s, w),
         why(s, w),
-        jobs(s, w),
         performs(s, w, s2, w2, step),
         step is park_begin || step is park_zero,
     ensures
         why(s2, w2),
-        jobs(s2, w2),
 {
     reveal(State::next_strong_by);
 }
 
-/// 環境の手順は、判定の待ちの理由とjoinの仕事について不変条件を保つ。登録表を動かすworkerは、`calm`を落とすか、
+/// 環境の手順は、判定の待ちの理由について不変条件を保つ。登録表を動かすworkerは、`calm`を落とすか、
 /// worker 0自身である。
 proof fn env_more(s: State, w: World, w2: World)
     requires
         s.calm_means(),
         why(s, w),
-        jobs(s, w),
         env(s, w, w2),
     ensures
         why(s, w2),
-        jobs(s, w2),
 {
     if a_worker_moves_the_registry(s, w, w2) {
         let k = choose|k: nat|
@@ -1113,24 +1036,20 @@ proof fn env_more(s: State, w: World, w2: World)
 proof fn since_falls(s: State, w: World, w2: World)
     requires
         why(s, w),
-        jobs(s, w),
         w2 == (World { reg: w2.reg, since: false, ..w }),
         !s.calm || stirs(s, w),
     ensures
         why(s, w2),
-        jobs(s, w2),
 {
 }
 
-/// mail、`NOTICE`、時計は判定の待ちの理由にもjoinの仕事にも現れず、止まりは条件を弱めるだけである。
+/// mail、`NOTICE`、時計は判定の待ちの理由に現れず、止まりは条件を弱めるだけである。
 proof fn quiet_more(s: State, w: World, w2: World)
     requires
         why(s, w),
-        jobs(s, w),
         mail_moves(w, w2) || stop_rises(w, w2) || the_clock_moves(s, w, w2),
     ensures
         why(s, w2),
-        jobs(s, w2),
 {
     if stop_rises(w, w2) {
         stop_more(s, w, w2);
@@ -1139,45 +1058,39 @@ proof fn quiet_more(s: State, w: World, w2: World)
     }
 }
 
-/// 止まりが立てば、joinの仕事について求めることはなく、worker 0は`stirs`を満たす。
+/// 止まりが立てば、worker 0は`stirs`を満たす。
 proof fn stop_more(s: State, w: World, w2: World)
     requires
         why(s, w),
         stop_rises(w, w2),
     ensures
         why(s, w2),
-        jobs(s, w2),
 {
     assert(stirs(s, w2));
 }
 
-/// 判定の待ちの理由とjoinの仕事が読まない欄だけが変わる。
+/// 判定の待ちの理由が読まない欄だけが変わる。
 proof fn unread_moves(s: State, w: World, w2: World)
     requires
         why(s, w),
-        jobs(s, w),
         mail_moves(w, w2) || the_clock_moves(s, w, w2),
     ensures
         why(s, w2),
-        jobs(s, w2),
 {
     assert(w2.since == w.since && w2.reg == w.reg && w2.lowering == w.lowering && w2.stop
         == w.stop);
     assert(w2.pc_own == w.pc_own && w2.seen_own == w.seen_own);
-    assert(w2.held == w.held && w2.tick == w.tick && w2.awaits == w.awaits);
 }
 
-/// 機械の遷移は、判定の待ちの理由とjoinの仕事について不変条件を保つ。
+/// 機械の遷移は、判定の待ちの理由について不変条件を保つ。
 proof fn more_keeps(s: State, w: World, s2: State, w2: World, step: Step)
     requires
         s.invariant(),
         reads(s, w),
         why(s, w),
-        jobs(s, w),
         performs(s, w, s2, w2, step),
     ensures
         why(s2, w2),
-        jobs(s2, w2),
 {
     assert(proto::typed(0, s.hands[0], s.virt));
     assert(s.n >= 1);
@@ -1201,12 +1114,7 @@ proof fn more_keeps(s: State, w: World, s2: State, w2: World, step: Step)
     } else {
         the_rest_frames2(s, w, s2, w2, step);
         frame2_keeps(s, w, s2);
-        join_only(s, w, s2, w2, step);
-        if step is send_sleeping || step is send_awake || step is send_joined_sleeping
-            || step is send_joined_awake || step is scan_take || step is foreign
-            || step is scan_take_join || step is foreign_join || step is join_begin {
-            jobs_moves(s, w, s2, w2, step);
-        }
+        unmoved(s, w, s2, w2, step);
     }
 }
 
@@ -1247,35 +1155,65 @@ pub proof fn stop_after_leave(s: State, w: World, k: nat, pc: verdict::Pc, seen:
 }
 
 // ---- 動けない状態 ----
-/// worker `k`が動けない。値がまだ送られていないjoinで待つか、worker 0なら判定の`Wait`か`WaitUntil`で眠った形に、
-/// ほかのworkerなら`Sleep`で眠った形にある。
-pub open spec fn blocked(s: State, w: World, k: nat) -> bool {
+/// worker `k`が動けない。受け箱に`Joined`のないjoinで待つか、worker 0なら判定の`Wait`か`WaitUntil`で眠った形に、
+/// ほかのworkerなら`Sleep`で眠った形にある。受け箱に`Joined`があれば、待つworkerはそれを取れる。
+pub open spec fn blocked(s: State, k: nat) -> bool {
     if k == 0 {
         ||| waiting(s.hands[0]) && s.slots[0].sleeping
-        ||| s.slots[0].joining && w.awaits.contains_key(0)
+        ||| s.slots[0].joining && !s.slots[0].joined.contains(true)
     } else {
         ||| s.slots[k].sleeping && proto::slept(s.hands[k])
-        ||| s.slots[k].joining && w.awaits.contains_key(k)
+        ||| s.slots[k].joining && !s.slots[k].joined.contains(true)
     }
 }
 
-/// 止まりのない間、ループを出ていないworkerがみな動けないなら、仕事を持つworkerはない。
-/// 持つworkerは眠った形にないので、動けないならjoinで待ち、その仕事を持つworkerは後に取った。取った時刻は`tick`より
-/// 前なので、この列は続かない。
+/// worker 0のほかのworker `k`が、worker 0の門で止められている: 次の効果が`Gate`で、worker 0が時計を進めている。
+pub open spec fn gated(s: State, k: nat) -> bool {
+    &&& k != 0
+    &&& s.hands[k] is Idle
+    &&& s.hands[k]->Idle_e == idle::Effect::Gate
+    &&& s.slots[0].advancing
+}
+
+/// 受け箱に`Joined`のないjoinで待つworker `k`の仕事は、ほかのworkerが持つ。
+pub proof fn lent_to(s: State, k: nat) -> (u: nat)
+    requires
+        s.invariant(),
+        k < s.n,
+        s.slots[k].joining,
+        !s.slots[k].joined.contains(true),
+    ensures
+        u < s.n,
+        s.held[u] == Some(k),
+{
+    assert(s.slots[k].lent.len() > 0);
+    vstd::set::lemma_set_choose_len(s.slots[k].lent);
+    let u = s.slots[k].lent.choose();
+    assert(s.slots[k].lent.contains(u));
+    u
+}
+
+/// 止まりのない間、ループを出ていないworkerがみな動けないなら、joinの仕事を持つworkerはない。持つworkerは眠った
+/// 形になく、止まりのない間はループを出ていないので、動けないならjoinで待つ。その仕事を持つworkerは後に取った。
+/// 取った時刻は`tick`より前なので、この列は続かない。
 pub proof fn no_chain(s: State, w: World, t: nat)
     requires
+        s.invariant(),
         agrees(s, w),
         !w.stop,
-        forall|k: nat| k < s.n && !(s.hands[k] is Left) ==> #[trigger] blocked(s, w, k),
-        w.held.contains_key(t),
+        forall|k: nat| k < s.n && !(s.hands[k] is Left) ==> #[trigger] blocked(s, k),
+        t < s.n,
+        s.held[t] is Some,
     ensures
         false,
-    decreases w.tick - w.held[t].at,
+    decreases s.tick - s.stamp[t],
 {
-    assert(t < s.n && !s.slots[t].sleeping);
+    assert(!s.slots[t].sleeping);
     assert(!(s.hands[t] is Left));
-    assert(blocked(s, w, t));
-    let u = w.awaits[t];
+    assert(blocked(s, t));
+    let u = lent_to(s, t);
+    assert(s.stamp[t] < s.stamp[u]);
+    assert(s.stamp[u] < s.tick);
     no_chain(s, w, u);
 }
 
