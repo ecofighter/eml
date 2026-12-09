@@ -133,14 +133,10 @@ jobs:
           grep -q 'windows-collections v' "$RUNNER_TEMP/gui-native-tree.txt"
           grep -q 'qt-build-utils v' "$RUNNER_TEMP/gui-native-tree.txt"
 
-  # eml_stepsの網羅のexplorerは、CIが`#[ignore]`のテストを流す行の1つで、x86_64のLinuxで自分のジョブとして、
-  # 同じコマンドを2つの分割に分けて流す (docs/implementation/testing.mdの「CI」)
+  # eml_stepsの網羅のexplorerは、CIが`#[ignore]`のテストを流す行の1つで、x86_64のLinuxで自分のジョブとして流す
+  # (docs/implementation/testing.mdの「CI」)
   explore:
-    name: explore (${{ matrix.partition }}/2)
-    strategy:
-      fail-fast: false
-      matrix:
-        partition: [1, 2]
+    name: explore
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -161,7 +157,7 @@ jobs:
           tool: cargo-nextest@0.9.146
           fallback: none
       - name: cargo nextest run of the exhaustive explorer
-        run: cargo nextest run -p eml_steps --release --run-ignored only -E 'test(/^explore::exhaustive_/)' --partition count:${{ matrix.partition }}/2
+        run: cargo nextest run -p eml_steps --release --run-ignored only -E 'test(/^explore::exhaustive_/)'
 
   # `run/par/`をネイティブのコードで2つと8つのworkerで繰り返し流すstressのテストも`#[ignore]`で、x86_64のLinuxで
   # 自分のジョブとしてreleaseで流す (docs/implementation/testing.mdの「CI」)

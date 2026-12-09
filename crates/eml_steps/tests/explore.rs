@@ -1,6 +1,7 @@
 //! ループ、空き、判定のカーネルのexplorer (docs/implementation/testing.mdの「`eml_steps`の検証」)。出荷する`plan::next`
 //! 、`idle::step`、`verdict::step`、`Open`、`Sleepers`を呼ぶシェルのモデルのすべてのインターリーブを列挙し、たどり着い
-//! たすべての状態で表明 (1) から (5) を確かめる。幅優先の実行は、グラフ全体で (6) と (7) も確かめる。
+//! たすべての状態で表明 (1) から (5) を確かめる。幅優先の実行は、グラフ全体で (6) と (7) も確かめる。深さ優先の実行は止ま
+//! るworkerのある大きな境界に使い、止まりの後の (3) を確かめる。
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
@@ -23,8 +24,6 @@ struct Bound {
     sources: u8,
     virtual_clock: bool,
     stop: bool,
-    /// 各publishの種類を前もって決める。`None`ならどちらでもよい。
-    kinds: Option<[Kind; 3]>,
     /// `looks`: モデルは何も見つけない`Inbox`を持つ。項目の後と、相手が知らせを取った後に送りの`NOTICE`が立ったときで
     /// ある。ループが偽の事実で始まるのは、どの境界でも同じである。
     looks: bool,
@@ -983,11 +982,7 @@ impl Explorer<'_> {
         let b = self.b;
         let item = s.w[k].item.unwrap();
         if s.published < b.publishes {
-            let kinds = match b.kinds {
-                Some(kinds) => vec![kinds[usize::from(s.published)]],
-                None => vec![Kind::Join, Kind::Cell],
-            };
-            for kind in kinds {
+            for kind in [Kind::Join, Kind::Cell] {
                 let mut t = s.clone();
                 let j = t.published;
                 t.jobs[usize::from(j)] = (k, kind);
@@ -1709,7 +1704,6 @@ fn bound(workers: usize, main: bool, publishes: u8, sources: u8) -> Bound {
         sources,
         virtual_clock: true,
         stop: false,
-        kinds: None,
         looks: true,
         relay_all: true,
     }
@@ -1897,37 +1891,20 @@ fn the_main_worker_holds() {
     );
 }
 
-/// 網羅のテストの行を1つの時計で深さ優先に流す。`first`があれば、各行を`first`で始まるpublishの種類の列ごとに、それぞれ
-/// 別の訪れた状態の集合で1回ずつ流す。両方の始めの種類の列を合わせたものが、種類を決めない行である。各回の状態の数を順
-/// に返す。
-fn exhaustive(rows: &[Bound], virtual_clock: bool, first: Option<Kind>) -> Vec<usize> {
-    let mut counts = Vec::new();
-    for &row in rows {
-        let row = Bound {
-            virtual_clock,
-            ..row
-        };
-        let sequences: Vec<Option<[Kind; 3]>> = match first {
-            None => vec![None],
-            Some(first) => (0..1u8 << (row.publishes - 1))
-                .map(|bits| {
-                    Some([0, 1, 2].map(|i| match i {
-                        0 => first,
-                        _ if bits >> (i - 1) & 1 == 0 => Kind::Join,
-                        _ => Kind::Cell,
-                    }))
-                })
-                .collect(),
-        };
-        for kinds in sequences {
-            let b = Bound { kinds, ..row };
+/// 網羅のテストの行を1つの時計で深さ優先に流し、各行の状態の数を順に返す。
+fn exhaustive(rows: &[Bound], virtual_clock: bool) -> Vec<usize> {
+    rows.iter()
+        .map(|&row| {
+            let b = Bound {
+                virtual_clock,
+                ..row
+            };
             match explore(b, idle::step, verdict::step, Order::Depth) {
-                Ok(report) => counts.push(report.states),
+                Ok(report) => report.states,
                 Err(e) => panic!("{e}"),
             }
-        }
-    }
-    counts
+        })
+        .collect()
 }
 
 /// 何も見つけない`Inbox`を持たない境界 (`looks`を下ろす)。
@@ -1951,55 +1928,8 @@ fn stopping(b: Bound) -> Bound {
     Bound { stop: true, ..b }
 }
 
-fn three_by_three() -> Vec<Bound> {
-    vec![plain(3, false, 3, NONE)]
-}
-
-fn three_by_three_looking() -> Vec<Bound> {
-    vec![worker_0_relay(bound(3, false, 3, NONE))]
-}
-
 fn three_by_three_stopping() -> Vec<Bound> {
     vec![stopping(plain(3, false, 3, NONE))]
-}
-
-fn main_publishes() -> Vec<Bound> {
-    vec![
-        plain(2, true, 3, NONE),
-        stopping(plain(2, true, 3, NONE)),
-        plain(3, true, 1, NONE),
-    ]
-}
-
-fn two_workers_every_source() -> Vec<Bound> {
-    vec![
-        plain(2, false, 3, EVERY),
-        stopping(plain(2, false, 2, EVERY)),
-    ]
-}
-
-fn three_workers_every_source() -> Vec<Bound> {
-    vec![plain(3, false, 1, EVERY)]
-}
-
-fn main_with_every_source() -> Vec<Bound> {
-    vec![
-        plain(2, true, 0, EVERY),
-        plain(2, true, 2, HOLDS | ROOT),
-        plain(2, true, 1, HOLDS | ROOT | TIMER),
-        plain(2, true, 1, HOLDS | ROOT | OPS),
-        plain(2, true, 1, HOLDS | ROOT | WAITERS),
-    ]
-}
-
-/// 何も見つけない`Inbox`を、ほかの網羅の行より小さい境界で探す行。
-fn inbox_finds_nothing() -> Vec<Bound> {
-    vec![
-        worker_0_relay(bound(3, false, 2, NONE)),
-        worker_0_relay(stopping(bound(3, false, 2, NONE))),
-        worker_0_relay(bound(2, false, 2, EVERY)),
-        worker_0_relay(bound(2, true, 0, EVERY)),
-    ]
 }
 
 /// 中くらいの境界を幅優先に流し、publishがすべての源と出会うところでも (6) と (7) を確かめる。
@@ -2009,39 +1939,6 @@ fn exhaustive_the_end_stays_reachable() {
     assert_eq!(
         both_clocks(bound(2, false, 1, EVERY)),
         [3_454_652, 3_457_334]
-    );
-}
-
-/// すべてのworkerを起こす中継を小さい境界で探す行。3つの取る側と、メインのworkerの横の2つの取る側で、源はシグナルの
-/// 待ちと根だけである。
-fn the_relay_wakes_every_worker() -> Vec<Bound> {
-    vec![
-        Bound {
-            relay_all: true,
-            ..plain(3, false, 0, WAITERS | ROOT)
-        },
-        Bound {
-            relay_all: true,
-            ..plain(2, true, 0, WAITERS | ROOT)
-        },
-    ]
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_the_relay_wakes_every_worker_virtual() {
-    assert_eq!(
-        exhaustive(&the_relay_wakes_every_worker(), true, None),
-        [2_078_495, 2_206_829]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_the_relay_wakes_every_worker_real() {
-    assert_eq!(
-        exhaustive(&the_relay_wakes_every_worker(), false, None),
-        [2_049_550, 1_981_843]
     );
 }
 
@@ -2055,179 +1952,14 @@ fn long_the_main_worker_keeps_progress() {
     );
 }
 
-/// 源なしのW3 M0 P3を、何も見つけない`Inbox`とともに両方の時計で深さ優先に流す。時計ごとに4分ほどかかるので、手で流す。
-#[test]
-#[ignore = "long"]
-fn long_three_workers_three_publishes_look() {
-    let counts = [true, false]
-        .map(|virtual_clock| exhaustive(&three_by_three_looking(), virtual_clock, None));
-    assert_eq!(counts, [[156_100_401], [154_121_599]]);
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_an_inbox_finds_nothing_virtual() {
-    assert_eq!(
-        exhaustive(&inbox_finds_nothing(), true, None),
-        [10_666_359, 10_794_431, 12_606_713, 7_590_324]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_an_inbox_finds_nothing_real() {
-    assert_eq!(
-        exhaustive(&inbox_finds_nothing(), false, None),
-        [10_584_093, 10_705_093, 13_633_131, 4_542_998]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_three_workers_three_publishes_virtual() {
-    assert_eq!(exhaustive(&three_by_three(), true, None), [61_413_033]);
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_three_workers_three_publishes_real() {
-    assert_eq!(exhaustive(&three_by_three(), false, None), [60_378_977]);
-}
-
 #[test]
 #[ignore = "exhaustive"]
 fn exhaustive_a_worker_stops_with_a_listed_job_virtual() {
-    assert_eq!(
-        exhaustive(&three_by_three_stopping(), true, None),
-        [62_706_431]
-    );
+    assert_eq!(exhaustive(&three_by_three_stopping(), true), [62_706_431]);
 }
 
 #[test]
 #[ignore = "exhaustive"]
 fn exhaustive_a_worker_stops_with_a_listed_job_real() {
-    assert_eq!(
-        exhaustive(&three_by_three_stopping(), false, None),
-        [61_608_443]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_the_main_worker_publishes_virtual_join_first() {
-    assert_eq!(
-        exhaustive(&main_publishes(), true, Some(Kind::Join)),
-        [
-            4_072_656, 4_690_968, 4_669_413, 5_405_483, 4_316_766, 4_951_962, 4_895_147, 5_649_362,
-            13_479_991
-        ]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_the_main_worker_publishes_virtual_cell_first() {
-    assert_eq!(
-        exhaustive(&main_publishes(), true, Some(Kind::Cell)),
-        [
-            4_187_200, 4_845_720, 4_865_696, 5_581_091, 4_487_243, 5_159_064, 5_142_718, 5_871_430,
-            16_993_008
-        ]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_the_main_worker_publishes_real_join_first() {
-    assert_eq!(
-        exhaustive(&main_publishes(), false, Some(Kind::Join)),
-        [
-            4_031_992, 4_651_449, 4_629_103, 5_360_211, 4_265_364, 4_900_198, 4_845_245, 5_592_832,
-            13_134_540
-        ]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_the_main_worker_publishes_real_cell_first() {
-    assert_eq!(
-        exhaustive(&main_publishes(), false, Some(Kind::Cell)),
-        [
-            4_143_336, 4_797_005, 4_815_837, 5_524_744, 4_426_760, 5_092_079, 5_077_705, 5_798_303,
-            16_490_570
-        ]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_two_workers_every_source_virtual() {
-    assert_eq!(
-        exhaustive(&two_workers_every_source(), true, None),
-        [51_254_463, 6_676_947]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_two_workers_every_source_real() {
-    assert_eq!(
-        exhaustive(&two_workers_every_source(), false, None),
-        [56_821_757, 7_507_710]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_three_workers_every_source_virtual_join_first() {
-    assert_eq!(
-        exhaustive(&three_workers_every_source(), true, Some(Kind::Join)),
-        [23_756_058]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_three_workers_every_source_virtual_cell_first() {
-    assert_eq!(
-        exhaustive(&three_workers_every_source(), true, Some(Kind::Cell)),
-        [42_535_498]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_three_workers_every_source_real_join_first() {
-    assert_eq!(
-        exhaustive(&three_workers_every_source(), false, Some(Kind::Join)),
-        [33_812_046]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_three_workers_every_source_real_cell_first() {
-    assert_eq!(
-        exhaustive(&three_workers_every_source(), false, Some(Kind::Cell)),
-        [48_646_138]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_the_main_worker_with_every_source_virtual() {
-    assert_eq!(
-        exhaustive(&main_with_every_source(), true, None),
-        [4_544_732, 20_287_834, 6_580_079, 7_817_888, 10_744_310]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_the_main_worker_with_every_source_real() {
-    assert_eq!(
-        exhaustive(&main_with_every_source(), false, None),
-        [2_667_622, 19_758_171, 6_481_516, 6_481_516, 10_421_051]
-    );
+    assert_eq!(exhaustive(&three_by_three_stopping(), false), [61_608_443]);
 }

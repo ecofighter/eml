@@ -185,74 +185,54 @@ extern の結果を1つの期待値の表に固定し、`eml_heap` の回帰を�
 
 `cargo verus verify -p eml_heap`と同じく、`cargo verus verify -p eml_steps`は0 errorsのほかに警告もtriggerの注記も出さない。`verus!`の中は`verusfmt --verus-only`で、外は`cargo fmt`で整える。Verusの書き方から出るclippyの警告は、`lib.rs`の頭で理由を書いて`allow`する。
 
-`tests/explore.rs` (module `explore`) はexplorerである。出荷する`plan::next`、`idle::step`、`verdict::step`、`Open`、`Sleepers`を呼ぶスケジューラのシェルのモデルについて、すべてのインターリーブを列挙し、たどり着いたすべての状態で表明 (1) から (5) を確かめ、幅優先の実行ではグラフ全体で (6) と (7) も確かめる。モデルは、workerごとにループと空きの状態、開いた仕事の一覧、`woken`、眠った形、joinの待ち、抜けたかを持ち、runとして`running`、`sleepers`、`searching`、眠りの集合、`owed`を持つ。さらに、worker 0の判定、`holds`を持つメインのworker (境界によっては持たない)、項目が上げてよい源 (タイマー、操作、監視のスレッドの2段の中継を伴うシグナルの待ち、根を閉じること) を持ち、源はそれぞれ届けた起こしか、自分で戻った待ちが下げる。遷移は、1つのworkerの1つの効果か手順、走査が1つの欄を訪れること (どの欄から始めるものも)、publish、`Joined`を送るか送らない仕事の終わり、環境の1つの手順である。モデルは出す側の`Push`を2つの遷移として行う。仕事を積むことと、その後の眠ったworkerの読みである。カーネルはこの2つを1回の呼び出しで行うが、その間のインターリーブも探すためである。2つの遷移の間にあるworkerは、届く途中の起こしに数える。仮想の時計でworker 0のほかのworkerとメインのworkerが`Sleep`の後に行う`Gate`は、すぐに通る1つの遷移である。各workerのループは、源を見た3つの事実が偽で始まる。`Bound`には中継の印がある。立てれば中継はすべてのworkerに`NOTICE`を立ててすべてのworkerを起こし、下ろせばworker 0だけを起こす。境界の印`looks`を立てると、モデルは何も見つけない`Inbox`も持つ。項目の後、workerはmailを1回見て何も見つけないことがあり、送りは相手の`NOTICE`を送り手の次の遷移で立てるので、相手はもう知らせを取ったかもしれない。どちらでも、workerは空きになる前に何も見つけない`Inbox`を取り、3つの事実はまた偽になる。
+`cargo verus verify -p eml_steps`は、新しいtargetのディレクトリからでも開発機で5分以内に終わるように保つ。関数の`rlimit`を既定の2倍より上げない。上げるのは`rlimit(20)`までで、理由をコメントに書く (`grep -rn rlimit crates/eml_steps/src`で見る)。関数ごとの費用は`cargo verus verify -p eml_steps -- --time-expanded --output-json`の`rlimit`で見る。既定の予算の半分を超えた関数は、重い問い合わせを分けるか、推論を狭い`requires`を持つ証明の関数に移す。
+
+`tests/explore.rs` (module `explore`) はexplorerである。出荷する`plan::next`、`idle::step`、`verdict::step`、`Open`、`Sleepers`を呼ぶスケジューラのシェルのモデルについて、すべてのインターリーブを列挙し、たどり着いたすべての状態で表明 (1) から (5) を、グラフ全体で (6) と (7) を確かめる。モデルは、workerごとにループと空きの状態、開いた仕事の一覧、`woken`、眠った形、joinの待ち、抜けたかを持ち、runとして`running`、`sleepers`、`searching`、眠りの集合、`owed`を持つ。さらに、worker 0の判定、`holds`を持つメインのworker (境界によっては持たない)、項目が上げてよい源 (タイマー、操作、監視のスレッドの2段の中継を伴うシグナルの待ち、根を閉じること) を持ち、源はそれぞれ届けた起こしか、自分で戻った待ちが下げる。遷移は、1つのworkerの1つの効果か手順、走査が1つの欄を訪れること (どの欄から始めるものも)、publish、`Joined`を送るか送らない仕事の終わり、環境の1つの手順である。モデルは出す側の`Push`を2つの遷移として行う。仕事を積むことと、その後の眠ったworkerの読みである。カーネルはこの2つを1回の呼び出しで行うが、その間のインターリーブも探すためである。2つの遷移の間にあるworkerは、届く途中の起こしに数える。仮想の時計でworker 0のほかのworkerとメインのworkerが`Sleep`の後に行う`Gate`は、すぐに通る1つの遷移である。各workerのループは、源を見た3つの事実が偽で始まる。`Bound`には中継の印がある。立てれば中継はすべてのworkerに`NOTICE`を立ててすべてのworkerを起こし、下ろせばworker 0だけを起こす。境界の印`looks`を立てると、モデルは何も見つけない`Inbox`も持つ。項目の後、workerはmailを1回見て何も見つけないことがあり、送りは相手の`NOTICE`を送り手の次の遷移で立てるので、相手はもう知らせを取ったかもしれない。どちらでも、workerは空きになる前に何も見つけない`Inbox`を取り、3つの事実はまた偽になる。
 
 - (1) 載った仕事があり、取る側のworkerがどれも眠り、届く途中の起こしがない状態はない
 - (2) 判定がrunを終えるか時計を進めるのは、載った仕事も流れている仕事もなく、届いていない`Joined`もなく、joinで待つworkerもいないときだけである
 - (3) 動けない状態はどれもrunの終わりである
 - (4) `RootClosed`、`Deadlock`、`Advance`は、すべてのworkerが眠った形で、届く途中の起こしがないときにだけ来る。`Deadlock`では、読んだ事実だけでなくモデル自身の状態でもすべての源が静かである。届く途中の起こしは、取り出したがまだ起こしていないworker、まだ行っていない`WakeZero`、mailがまだ取られていない間の中継の起こしである
 - (5) 根が閉じてすべてのworkerが眠った状態から、worker 0の判定を単独で、`stalled`を下ろしても立てても流すと、源が何であっても`RootClosed`で終わる
-- (6) たどり着いたすべての状態から、すべてのworkerが抜けた状態にたどり着ける (ふだんのテスト、`exhaustive_the_end_stays_reachable`、`long_the_main_worker_keeps_progress`だけ)。これは公平さを仮定しない到達の表明である。runが終われない状態は見つけるが、runが通らなくてよい出口を持つ輪は見つけない。(7) がその輪を見つける
-- (7) どの項目も進まず、進めるままの当事者がどれも進み続ける終わらない実行はない ((6) と同じテストだけ)。当事者は各workerと環境である。項目の中のworkerの歩みは進みなので除き、残りのグラフの強連結成分のうち、中に辺を持ち、どの当事者もその中の辺を進むか、そのどこかの状態で遷移を持たないものがあれば落ちる。極大の成分だけを見れば、当事者についての弱い公平さには足りる。落ちたときは、その成分の最初の状態を通る最短の輪を、各歩みの当事者とともに出す
+- (6) たどり着いたすべての状態から、すべてのworkerが抜けた状態にたどり着ける。これは公平さを仮定しない到達の表明である。runが終われない状態は見つけるが、runが通らなくてよい出口を持つ輪は見つけない。(7) がその輪を見つける
+- (7) どの項目も進まず、進めるままの当事者がどれも進み続ける終わらない実行はない。当事者は各workerと環境である。項目の中のworkerの歩みは進みなので除き、残りのグラフの強連結成分のうち、中に辺を持ち、どの当事者もその中の辺を進むか、そのどこかの状態で遷移を持たないものがあれば落ちる。極大の成分だけを見れば、当事者についての弱い公平さには足りる。落ちたときは、その成分の最初の状態を通る最短の輪を、各歩みの当事者とともに出す
+
+(1) から (5) は、止まりの後の (3) を除いて、Verusがworkerの数とpublishの数によらず`claims.rs`の主張として証明する ([スケジューラ](../spec/scheduler.md)の「証明すること」)。(1) は`claims::no_listed_job_is_stranded`、(2) と (4) は`claims::the_verdict_ends_only_when_quiet`と`claims::a_deadlock_has_no_source`、(5) は`claims::a_closed_root_ends_the_verdict`である。止まりのない (3) は、主張`claims::every_block_is_the_end_or_waits_on_a_source`が証明する。モデルが動けなくなる形は、`Sleep`で眠ったworker 0のほかのworker、判定の`Wait`か`WaitUntil`で眠ったworker 0、待つ仕事の`Joined`が受け箱にないjoinの待ちの3つで、どれもこの主張の前提にある動けない形である。モデルの門はすぐに通り、モデルには断りがないので、ほかの待ちにはたどり着かない。止まりの後の (3) は主張にない。それは、去るworkerがすべてのworkerを起こすこと (ENDの`wake_all`、[スケジューラ](../spec/scheduler.md)の「信頼の一覧」のST-5) と、joinの待ちが止まりで出ることに拠る。どちらもシェルのコードで、explorerが止まるworkerのある境界 (ふだんのテストと`exhaustive_a_worker_stops_with_a_listed_job`の行) で確かめる。主張が述べないのはrunが進み続けること、つまり (6) と (7) で、explorerはそれを確かめる。小さい境界では (1) から (5) も一緒に確かめる。
+
+主張は、進みにだけ効く規則を固定しない。たとえば`idle::step`で`Delist`の後の`pass: took || !seen.present`を`pass: took`に変え、起こしで眠りを抜けたworkerが仕事を取っていなければ起こしを渡さないようにしても、crateは検証を通る。explorerでも、この変更で落ちる表明はない。落ちるのは状態の数の検査である。`two_workers_two_publishes`、`a_stopped_worker_with_a_listed_job`、`the_labels_are_the_kernel_alphabet`の数と、`a_dropped_probe_is_found`と`a_verdict_that_never_waits_is_found`の出荷するカーネルの数、`exhaustive_the_end_stays_reachable`と2つの`exhaustive_a_worker_stops_with_a_listed_job`の数が変わる。`a_wake_passed_on_without_one_taken_is_found`も落ちる。変えたカーネルがそのテストのカーネルと同じ振る舞いになり、(7) で落ちなくなるからである。`long_the_main_worker_keeps_progress`は通る。
 
 ふだんのテストは小さい境界を幅優先で流し、それぞれdevプロファイルで500 ms以内 (`cargo nextest run -j 1`) に終わり、状態の数を確かめる。`a_dropped_probe_is_found`は、出すことがいつも眠ったworkerを読まない (`probe = false`) カーネルで、`an_ignored_owed_is_found`は`owed`を読まない判定で同じ列挙を流し、それぞれ (1) と (4) で落ちることを確かめる。explorerが落ちうることを示すためである。(1) がこの読みに頼るのは、取る側でない出す側、つまりメインのworkerのpublishだけである。ほかの出す側はどれも、眠る前に自分の仕事を取り戻す。ふだんのテストはどれも (6) と (7) も確かめる。`a_verdict_that_never_waits_is_found`は、カーネルが`WaitUntil`で待つところでループに戻る判定を流し、(6) で落ちることを確かめる。その境界は本物の時計のW1 M1 P1タイマーである。worker 0は`Look`の後の空きの走査でメインのworkerの仕事を取り、その仕事がworker 0のタイマーを上げるが、待たない判定はそれを集めない。`a_wake_passed_on_without_one_taken_is_found`は、`Delist`で`present`を偽と読むカーネルを流す。ほかの仕事を持って眠りを抜けたworkerがいつも起こしを渡すので、(7) で落ちることを確かめる。`the_main_worker_holds`は、`holds`を持つただ1つのふだんの境界である。
 
-名前が`exhaustive_`で始まるテストは`#[ignore = "exhaustive"]`を付け、CIの行 (「CI」) でreleaseで流す。digestとスタックだけを持って深さ優先で探し、時計ごとに、分けたものはpublishの種類の列ごとに状態の数を確かめるので、探す空間を狭める変更は落ちる。`exhaustive_the_end_stays_reachable`は例外で、W2 M0 P1すべての源を両方の時計で幅優先に流して (6) と (7) も確かめ、外すことはない。`looks`を立てるのは、ふだんのテスト、`exhaustive_the_end_stays_reachable`、`exhaustive_an_inbox_finds_nothing`の行、2つの`long_`の行だけで、ほかの網羅のテストは偽の事実で始まるループだけを探す。名前が`long_`で始まるテストは`#[ignore = "long"]`を付け、CIの行の外にあり、releaseで手で流す。`long_the_main_worker_keeps_progress`はW2 M1 P0すべての源を両方の時計で幅優先に流し、(6) と (7) も確かめる。`long_three_workers_three_publishes_look`は、`looks`を立てたW3 M0 P3源なしを両方の時計で深さ優先に流す。1つのテストは開発機で150秒と3 GB以内に収め、超えたら時計で分け、次に始めのpublishの種類で分ける。収まらない行は、`exhaustive_the_main_worker_publishes`の (c) のP2、その (b)、`exhaustive_three_workers_every_source`の (a) ((b) は残す)、`exhaustive_the_main_worker_with_every_source`の (c) の順にだけ外し、外したものをここに書く。今は外した行はない。分けずに流すと、この行はCIのrunnerで4つのCPUをすべて使って974秒かかったので、CIは2つの分割で流す。表のWは取る側 (worker 0とpeer) の数、Mはメインのworker、Pはpublishの数で、「源なし」はどの源も上げず、「すべての源」はタイマー、操作、シグナルの待ち、`holds`、根を閉じることを1回ずつ上げる。時間は、開発機 (10コア、32 GB) のreleaseで行の全体を`-j 4`で流したときの各テストの値で、1つずつ流せばこれより短い。分けたテストの行には時間をテストごとに並べ、いくつかの行を持つテストの時間はその最初の行に書く。
+名前が`exhaustive_`で始まるテストは`#[ignore = "exhaustive"]`を付け、CIの行 (「CI」) でreleaseで流す。名前が`long_`で始まるテストは`#[ignore = "long"]`を付け、CIの行の外にあり、releaseで手で流す。どれも時計ごとに状態の数を確かめるので、探す空間を狭める変更は落ちる。`exhaustive_the_end_stays_reachable`はW2 M0 P1すべての源を、`long_the_main_worker_keeps_progress`はW2 M1 P0すべての源を、両方の時計で幅優先に流して (6) と (7) も確かめる。`exhaustive_a_worker_stops_with_a_listed_job_{virtual,real}`は、止まるworkerのあるW3 M0 P3源なしを時計ごとに深さ優先に流し、止まりの後の (3) を (1) から (5) とともに確かめる。深さ優先の実行はdigestとスタックだけを持つ。この2つの行は`looks`を下ろし、ほかの境界はどれも`looks`を立てる。表のWは取る側 (worker 0とpeer) の数、Mはメインのworker、Pはpublishの数で、「すべての源」はタイマー、操作、シグナルの待ち、`holds`、根を閉じることを1回ずつ上げる。時間とpeak RSSは、開発機 (i7-13700K、24スレッド、32 GB) のreleaseで1つずつ流したときの値である。
 
-| テスト | 境界 | 時間 |
-|---|---|---|
-| `exhaustive_the_end_stays_reachable` | W2 M0 P1 (すべての源)、幅優先、`looks`、中継の印 | 8.6 s (両方) |
-| `exhaustive_the_relay_wakes_every_worker_{virtual,real}` | (a) W3 M0 P0 (シグナルの待ちと根)、中継の印 | 6.3 / 6.5 s |
-| | (b) W2 M1 P0 (シグナルの待ちと根)、中継の印 | |
-| `exhaustive_an_inbox_finds_nothing_{virtual,real}` | (a) W3 M0 P2 (源なし)、`looks` | 64 / 62 s |
-| | (b) W3 M0 P2 (源なし)、止まるworker、`looks` | |
-| | (c) W2 M0 P2 (すべての源)、`looks` | |
-| | (d) W2 M1 P0 (すべての源)、`looks` | |
-| `exhaustive_three_workers_three_publishes_{virtual,real}` | W3 M0 P3 (源なし) | 97 / 102 s |
-| `exhaustive_a_worker_stops_with_a_listed_job_{virtual,real}` | W3 M0 P3 (源なし)、止まるworker | 104 / 107 s |
-| `exhaustive_the_main_worker_publishes_{virtual,real}_{join,cell}_first` | (a) W2 M1 P3 (源なし) | 92、102 / 94、106 s |
-| | (b) W2 M1 P3 (源なし)、止まるworker | |
-| | (c) W3 M1 P1 (源なし) | |
-| `exhaustive_two_workers_every_source_{virtual,real}` | (a) W2 M0 P3 (すべての源) | 71 / 84 s |
-| | (b) W2 M0 P2 (すべての源)、止まるworker | |
-| `exhaustive_three_workers_every_source_{virtual,real}_{join,cell}_first` | (a) W3 M0 P1 (すべての源) | 42、78 / 65、96 s |
-| `exhaustive_the_main_worker_with_every_source_{virtual,real}` | (a) W2 M1 P0 (すべての源) | 81 / 79 s |
-| | (b) W2 M1 P2 `holds`と根 | |
-| | (c) W2 M1 P1 `holds`と根と、タイマー、操作、シグナルの待ちの1つ | |
-| `long_the_main_worker_keeps_progress` (手で) | W2 M1 P0 (すべての源)、幅優先、`looks` | 22 s (両方、1つで) |
-| `long_three_workers_three_publishes_look` (手で) | W3 M0 P3 (源なし)、`looks` | 480 s (両方、1つで) |
+| テスト | 境界 | 時間 | peak RSS |
+|---|---|---|---|
+| `exhaustive_the_end_stays_reachable` | W2 M0 P1 (すべての源)、`looks`、中継の印 | 13 s (両方) | 2.6 GB |
+| `exhaustive_a_worker_stops_with_a_listed_job_{virtual,real}` | W3 M0 P3 (源なし)、止まるworker、深さ優先 | 150 / 148 s | 1.8 / 1.7 GB |
+| `long_the_main_worker_keeps_progress` (手で) | W2 M1 P0 (すべての源)、`looks` | 37 s (両方) | 7.6 GB |
 
-行の全体は、開発機で`-j 4`で6.7分 (user 1,577秒) かかり、1つのテストのpeak RSSは2.8 GB以下である。手で流す`long_`の行は、1つで流して`long_the_main_worker_keeps_progress`が7.9 GB、`long_three_workers_three_publishes_look`が5.0 GBを使う。大きいテストでは、たどり着いた状態1つあたり40バイトほどである。
-
-次の組み合わせはどの境界も覆わず、それを要する欠陥はexplorerでは見つからない。
-
-- 源を上げた3つの取る側と、2つ以上のpublish
-- 2つの取る側の横のメインのworkerで、どれかの源と3つのpublish。タイマー、操作、シグナルの待ちのどれかと2つのpublish。その3つのうち2つ以上を合わせたものと1つのpublish
-- 3つの取る側の横のメインのworkerで、2つ以上のpublishか、どれかの源
-- 止まるworkerと源。すべての源を上げた2つの取る側と3つのpublish、メインのworkerの横でどれかの源、3つの取る側でどれかの源
-- 境界を超えるもの。4つ以上の取る側、4つ以上のpublish、2回上げる源
-- 何も見つけない`Inbox`と遅れた`NOTICE`は、ふだんの境界、W2 M0 P1すべての源、`an_inbox_finds_nothing`の行で探す。ほかの網羅の境界では偽の事実で始まるループだけを探し、それらを伴うW3 M0 P3は手で流す行である
+explorerが進みを確かめるのは、ふだんの境界 (2つまでの取る側と2つまでのpublish、メインのworkerの横では1つの取る側と1つまでのpublishか、2つの取る側とpublishなし)、W2 M0 P1すべての源、手で流すW2 M1 P0すべての源だけである。これを超える境界、たとえば3つ以上の取る側、3つ以上のpublish、源を上げた2つ以上のpublish、止まるworkerと源の組み合わせでだけ進みを損なう欠陥は、explorerでは見つからない。
 
 モデル自身が外しているもの:
 
-- (6) と (7) を確かめるのは、ふだんのテスト、W2 M0 P1すべての源、手で流すW2 M1 P0すべての源だけで、ほかの網羅のテストは (1) から (5) を確かめる
 - 区間はそれぞれ1つの遷移で、ほかのlockの区間に対してもそうなので、区間の中の共有の語の読み書きの順番 (`Park`と`Own`の`owed`と`running`) は探さない。中継の最初の手順 (待つタスクを取り、mailを置き、`NOTICE`を上げる) も1つの遷移である。中継の印を立てた境界では、その`NOTICE`はすべてのworkerのものである
 - 止めるビットを上げるのは抜けるworkerだけで、すべてのworkerの起こしと一緒に上げる。外から上げ、後で監視のスレッドが起こす止めるビットは遷移にない
 - driverの待ちは`stalled`と答えない。`stalled`を立てて判定を流すのは (5) だけである
 - モデルは時計の値を持たず、`Advance`はタイマーか操作の源が終わらせる待ちである。そのため、ほかのworkerがどれも休んでいる間だけ仮想の時計が進むという規則と、それを守る仕組み、つまり自分の欄でのworker 0の`hold`と`free`と、ほかのworkerが眠りの後に通る時計の門 ([スケジューラ](../spec/scheduler.md)の「時計」) は探さない。モデルの`Gate`はすぐに通る。`eml_sched`の`clock::a_rise_before_the_advance_stops_it`、`clock::a_rise_in_the_advance_waits_for_the_collect`と`clock::a_peer_woken_in_the_advance_waits_for_the_collect`がそれを確かめる
 - モデルは項目の終わりにだけ`empty`を上げるので、何も見つけない`Inbox`はいつもworkerが空きになる前に来る。シェルのmailへの借りは、mailに項を見つけた`Look`か、次に受け箱を取るとき (`Inbox`か集め) まで続くので、空きになる前にmailが空だったworkerは、眠りを抜けた後に何も見つけない`Inbox`を取ることがある。worker 0では、判定の`Restart`、何も見つけない`Inbox`、`Detached`、`Foreign`、`Look`、`Idle`が間に項目なしに続く。モデルがこの形にたどり着くのは、worker 0への遅れた`NOTICE`を通してだけである
 - シェルは静かでなかった`Park`の後と判定の`Restart`の後に集め、メインのworkerは起き上がった後と静かでなかった`main_park`の後に自分のdriverを見る。モデルは同じ完了を、自分で戻る待ちを通してだけ届ける
-- すべてのworkerを起こす中継、つまりどのworkerの`Inbox`もmailを取り、取ったworkerがシグナルを待ち手の持ち主へ渡すものは、ふだんの境界、W2 M0 P1すべての源、シグナルの待ちと根だけを源とするW3 M0 P0とW2 M1 P0で探す。ほかの網羅の境界と手で流す行では、モデルの中継はworker 0だけを起こし、mailを取るのもworker 0だけである。そこでは、中継に起こされた眠ったpeerと、mailを取るpeerは探さない。すべてを起こす中継では、すべての源の行は2倍から16倍に増えて予算を超える
+- すべてのworkerを起こす中継、つまりどのworkerの`Inbox`もmailを取り、取ったworkerがシグナルを待ち手の持ち主へ渡すものは、ふだんの境界とW2 M0 P1すべての源で探す。手で流すW2 M1 P0すべての源では、モデルの中継はworker 0だけを起こし、mailを取るのもworker 0だけである。そこでは、中継に起こされた眠ったpeerと、mailを取るpeerは探さない
 - シェルは、受け箱に知らせがあればどの集めでも受け箱 (知らせと、自分が取ってよいmailの項) を取り、`Look`ではmailへの借りがあってmailに項があるときにも取る。モデルは知らせもmailも`Inbox`でだけ取るので、集めでの取り出しは探さない。取るworkerは起きていて`running`に数えられる。取ったものは、準備のできた項になってループにその後の`Inbox`を求めさせるか、同じ区間で済むか、渡す先への起こしとともにほかのworkerへ渡る。`Submit`、`CancelIo`、どのタスクも待ちから外さない`Cancel`、ほかの持ち主へ渡すシグナルだけを取った集めは、準備のできた列を空のまま残し、workerは`Inbox`を挟まずに進む。そこで省かれるのは何も見つけない`Inbox`で、モデルは境界の印`looks`でそれを持つ。集めでの取り出しは、`eml_sched`の`pool::a_cancel_posted_in_the_pass_is_taken_before_the_completion`、`pool::a_cancel_from_another_worker_is_taken_before_the_completion`、`pool::a_cancel_that_arrives_while_worker_0_judges_is_taken_before_the_completion`と、`claims::`の2つのラベルのテスト (`an_idle_worker_sleeps_past_another_workers_own_cancel`、`a_look_pays_the_mail_debt_past_another_workers_own_cancel`) が確かめる
 - 動いている項目は、ほかのworkerに知らせを送らない。モデルには、項目の中からほかのworkerにタスクを置くことも起こすことも、取り消しも、hostへ送る操作もなく、peerのただの起こしは、カーネルの`Wake`と`WakeZero`、中継、`holds`を下ろすことのほかにない。そのため本物の時計で、中継の印を下ろした行では、眠った形のworkerが知らせで起きることはない
 - モデルはいつも根を開くので、根のscopeのないrun (`RootState::None`) と、その中のworker 0の`Return`は探さない
 
 たどり着く状態が飛ばされるのは、2つの状態が128ビットのdigestを共有するときだけである。digestは異なる接頭辞の上の2つのSipHashの値で、独立な乱数の関数のように振る舞うなら、10^9個の状態でその確率は10^-20を下回る。`State::digest`は`State`とworkerの構造体を`..`なしで分解するので、どちらかに足したフィールドは、ハッシュに入れるまでエラーか、clippyが拒む使わない変数の警告になる。`Open`と`Sleepers`は読むための関数を通してハッシュする。`Open`の通し番号の数え手は、publishし積んだ仕事から決まるのでハッシュしない。どちらの型に足したフィールドも、手でハッシュに足す。
 
-`idle::step`、`verdict::step`、`plan::next`、`Open`、`Sleepers`を変えたら、ふだんのテスト、網羅の行、2つの`long_`の行を流し直す。W3 M0 P2すべての源は開発機の1時間に収まらず、テストを持たない。
+`idle::step`、`verdict::step`、`plan::next`、`Open`、`Sleepers`を変えたら、ふだんのテスト、網羅の行、`long_`の行を流し直す。
 
 ```sh
 cargo verus verify -p eml_steps                                            # Verusの証明
+cargo verus verify -p eml_steps -- --time-expanded --output-json          # 関数ごとのrlimitと時間
 verusfmt --verus-only --check $(git ls-files 'crates/eml_steps/src/*.rs')   # verus!の中の書式
 cargo test -p eml_steps                                                    # 単体テストと信頼の検査
 cargo clippy -p eml_steps --all-targets -- -D warnings
@@ -380,6 +360,7 @@ cargo test -p eml_steps --release --test integration -- --ignored explore::long_
 - `tests/placement.rs`、`tests/layers.rs`、`tests/trust.rs`は、crateのソースのファイルを読んで規則を確かめる。[スケジューラ](../spec/scheduler.md)の置き場所の規則 (呼ぶ側の規則では`eml_runtime`のソースも読む)、[アーキテクチャ](architecture.md)の「`eml_sched`の内部」のimportの辺、`unsafe`を持ってよいファイルである。[アーキテクチャ](architecture.md)の「公開の面と`unsafe`」の、`eml_sched`のどの安全な関数も置いた語を核から取り出さないという規則も確かめる。`crates/eml_cli/tests/surface.rs`はtraitのメソッドを読まないので、`Exec`と`Workers`のメソッドの`# Safety`は`trust.rs`が固定する
 - この3つの走査器`tests/scan.rs`は、わざと`crates/eml_native/tests/placement.rs`の走査器の2つ目の写しにしてある。共有の補助を置くと、このcrateのMiriのビルドにコンパイラを引き込むからである
 - `tests/end.rs`の、`a_foreign_end`のrunを使う4つのテストは、runの外から`Control`を使う者が起こせることを確かめる ([スケジューラ](../spec/scheduler.md)の「runの手順」)。2つのworkerのrunで、タスクがゲートを待つ間に、`Policy::at`の地点でテストのスレッドがENDを立てるか、終了コードを書くか、その両方をする。待つタスクは、worker 0のヒープから来た閉包を入れた継続を持つ。ENDだけなら、どのworkerもコードの中でそれに当たらず、worker 0の根も終わっていないので、runはworker 0の内部の誤り`a run was ended from outside`で終わり、何も片付けない。待つタスクが物体を持てば継続と閉包はヒープに残り、即値しか持たなければ何も残らない。終了コードだけでは何も終わらず、runはデッドロックで止まり、終了コードを持つ。両方なら、runは`exit`と同じく終わる。どのrunも止まったままにはならない。終わらないrunのworkerは起こされずに眠り続けうるので、見張りのスレッドが20秒でプロセスを落とす。Miriは2つ目の行 (`end::`) でこれらを流し、ThreadSanitizerは結合テストのバイナリ全体で流す
+- カーネルが断った呼び出しを、シェルは`RunFault::Internal`として記録する。断ることそのものは`eml_steps`の`tests/kernel.rs`が確かめる。シェルがそれを記録することを確かめるテストは、すべての断りにはない。`roam`の断りは`run.rs`の`a_refused_roam_is_internal`が確かめるが、断られた`send_joined`、`Parked::Holding`、joinで待つ間の受け箱の取り出し (`Slot::take_notices`) の断り、断られた`join_take`は、その形を作るのに`unsafe`のコードが要るので、シェルのテストを持たない
 - `rank::tests`のうち表明のpanicを待つテストは、`#[cfg_attr(not(debug_assertions), ignore = "debug-build assertion")]`を付ける。リリースのビルドにはその表明がないからである。CIは`eml_sched`のテストをreleaseで流さないので、このテストは「CI」が挙げる`#[ignore]`の行に入らない
 - `cells.rs`にただ1つある`cfg!(test)`の式 (`Registry::host_bin`) は、`cfg!(test)`のままにする。featureに広げると、結合テストとUIテストの下のライブラリが、releaseのビルドより甘くなるためである
 
@@ -845,7 +826,7 @@ Windows 11では、Microsoftから入れたWindows App SDK 2のruntime (`Get-App
 `.github/workflows/ci.yml`は、mainへのpush、pull request、手動の起動で、次の11のジョブを流す。
 
 - `test`: macOS (macos-15)、Linux (ubuntu-24.04と、aarch64のubuntu-24.04-arm)、Windows (windows-2025) のそれぞれで、`cargo nextest run`、`cargo clippy --all-targets -- -D warnings`、`tls`と`gui`を外した`tls_off::`と`gui_off::`のテスト、既定でないfeatureのclippy (「feature の組み合わせの確認」の14個) と、段「feature resolution of tls」、4つのOSで`eml_runtime`のTlsの実行時の閉包を組む段「cargo build of the Tls runtime closure」 (`cargo build -p eml_runtime --features eml_runtime/tls`)、段「crate graph」、段「dependency edges of eml_gui」の検査を流す。段「crate graph」は`nix/crate-graph.sh --check`を流し、crate間の直接の辺とfeatureの表、crateの木の閉包を守る ([アーキテクチャ](architecture.md)の「crate の依存関係」)。段「dependency edges of eml_gui」は、`eml_gui`がワークスペースのどのcrateにも依存しないことと、`eml_cli`の既定の依存の木にnativeのtoolkitのcrate (`cxx`、`objc2`、`qt-build-utils`と、生成したWinUIのbindingだけが使う`windows-collections`、`windows-reference`、`windows-time`) が入らないことを`cargo tree`で守る。`gui-native`を足した木 (`--target all`) は1度書き出し、`cxx v`、`objc2 v`、WinUIの印の`windows-collections v`、`qt-build-utils v`がそれぞれ出ることを、crateごとの`grep -q`で確かめる。まとめて数えると、1つのtoolkitのcrateだけでも数が足りてしまうからである。LinuxとmacOSでは、段「fast-only code has no checked symbol」が、`cargo build --release -p eml_runtime --example fast_only`で組んだ実行ファイルを`nm -C`で調べ、記号に`Checked`を含むものが1つもないことを確かめる (「`eml_runtime`の検証」)。ubuntu-24.04では、同じビルドで時間の検査 (「性能のテスト」) も流す
-- `explore`: Linux (ubuntu-24.04)で、`eml_steps`の網羅のexplorerの行 (「`eml_steps`の検証」) を2つの分割で流し、分割ごとに1つのrunnerを使う。`test`のジョブを待たないので、ふだんのテストが落ちてもexplorerは流れる
+- `explore`: Linux (ubuntu-24.04)で、`eml_steps`の網羅のexplorerの行 (「`eml_steps`の検証」) を、分けずに1つのrunnerで流す。`test`のジョブを待たないので、ふだんのテストが落ちてもexplorerは流れる
 - `stress`: Linux (ubuntu-24.04)で、`run/par/`をネイティブのコードで繰り返し流すstressのテストの行を流す。`test`のジョブを待たない
 - `gui-native`: macOS (macos-15)、Linux (ubuntu-24.04)、Windows (windows-2025) で、`eml_cli`の`gui-native` (`eml_runtime`の`gui-native`を有効にする) を足した`cargo clippy --all-targets -- -D warnings`と`cargo nextest run`を流す。`eml_runtime`の`gui-native`は、`crates/eml_runtime/tests/gui_native.rs`のうちnativeのbackendの下でだけ組むテストを流す。nativeのGUIのbackendを組んでつなぐことを確かめるジョブで、テストはどれもstubで流れ、画面を開かない (「GUIの手での確認」)。テストは開発機と同じくプロセスのメインのスレッドで走らないので、AppKit、Qt、WinUIのbackendはテストの中では作れない。WindowsではWindows App SDKのファイルなしに組み、`eml_gui`のbootstrapのテストは、runnerにruntimeがなければ文言がMicrosoftの配布のページを示すことを確かめ、あれば`skipped: the Windows App SDK 2 runtime is installed`と書いて通る。Windowsでは、この行をログに出すため、別の段でこのテストだけを`--no-capture`でもう1度流す。全体の実行には`--no-capture`を付けない。nextestがテストを1つずつ流すようになるからである。Linuxでは、Qt 6の入ったdevShell `.#base`を通して流す。rustcはx86_64のLinuxで既定に自分のLLDでリンクし、nixのldのラッパーを通らないので、Qtとlibstdc++へのRUNPATHが付かない。そこでdevShellと`nix build`は`CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-Clinker-features=-lld`でラッパーのldに戻し、ラッパーがRUNPATHを付ける
 - `nix-build`: Linux (ubuntu-24.04) で`nix build -L`を流す。パッケージは`eml_cli`を`gui-native`を足したreleaseで組み、組み立ての中でテストを流す (「nix build の中で流さないテスト」)。10分を超えるので、ほかのジョブと並べて自分のジョブで流す。`-L`は組み立ての出力をログに出す。続けて、`result/bin/.eml-wrapped`が`libQt6Widgets.so.6`に動的にリンクすること (`readelf -d`) と、`result`に`libQt6*`、`*.dll`、`*.msix`のファイルがないことを確かめる
@@ -856,7 +837,7 @@ Windows 11では、Microsoftから入れたWindows App SDK 2のruntime (`Get-App
 - `asan`: x86_64のLinux、aarch64のLinux、aarch64のmacOSのそれぞれで、上の「AddressSanitizer」が挙げるテストをAddressSanitizerの下で流す
 - `tsan`: x86_64のLinuxで、上の「ThreadSanitizer」が挙げる手順をThreadSanitizerの下で流す
 
-CIが時間を見るのは、時間の検査 (「性能のテスト」) だけである。テストの1秒の条件とMiriのCPU時間の予算は開発機で確かめ、runnerの速さに合わせて緩めない。ほかの手順では、nextestがテストを止める60秒 (自分のoverrideを持つ網羅のexplorerとstressの行のテストを除く。「性能のテスト」) が1秒の条件より十分に長い。落ちたテストは流し直さない。合否が速さや順序で変わるテストは、流し直しで隠さずに直す。CIが`#[ignore]`を付けたテストを流すのは、ここに挙げる行だけである。行ごとにコマンド、ジョブ、時間を書く: `eml_steps`の網羅のexplorer (`cargo nextest run -p eml_steps --release --run-ignored only -E 'test(/^explore::exhaustive_/)' --partition count:K/2`、Kは1と2。ubuntu-24.04の`explore`のジョブで、分割ごとに1つのrunner。開発機の`-j 4`で分けずに6.8分、CIのrunnerで1/2が8.0分、2/2が10.1分で、時間の上限は分割ごとに15分)。`run/par/`のstressのテスト (`cargo nextest run -p eml_cli --release --run-ignored only -E 'test(stress::par_at_eight_workers_checked)'`。ubuntu-24.04の`stress`のジョブで、開発機で9秒、2コアに絞ると20秒。nextestは`.config/nextest.toml`のoverrideで10分で止め、ジョブの時間の上限は30分) は、`-- workers: skip`の印のない`run/par/`の各ファイルを、2つと8つのworkerの検査モードと速いモードで20回ずつ流し、1つのworkerの逐次の検査モードのrunと比べる。比べるのは出力、標準エラー、書いたファイル、終わり方で、検査モードのrunは`ui::run_workers`と同じ`RunStats`の欄も比べる (「workerとseed」)。検査モードのrunは終わりの検査で、速いモードのrunはcensusで終わる。`bench/`の計測はCIで流さない。`nix/winui-bindings.sh`はメタデータとcrateをネットワークから取るので、CIで流さない。WinUIのbackendが使うAPIかメタデータの版を変えたときに手で流し、`--check`で比べる ([コンパイラの構成](architecture.md)の「`eml_gui`の内部」)。`nix build`は`nix-build`のジョブ (x86_64のLinux) でだけ流し、aarch64-darwinの`nix build`は手で確かめる。
+CIが時間を見るのは、時間の検査 (「性能のテスト」) だけである。テストの1秒の条件とMiriのCPU時間の予算は開発機で確かめ、runnerの速さに合わせて緩めない。ほかの手順では、nextestがテストを止める60秒 (自分のoverrideを持つ網羅のexplorerとstressの行のテストを除く。「性能のテスト」) が1秒の条件より十分に長い。落ちたテストは流し直さない。合否が速さや順序で変わるテストは、流し直しで隠さずに直す。CIが`#[ignore]`を付けたテストを流すのは、ここに挙げる行だけである。行ごとにコマンド、ジョブ、時間を書く: `eml_steps`の網羅のexplorer (`cargo nextest run -p eml_steps --release --run-ignored only -E 'test(/^explore::exhaustive_/)'`。ubuntu-24.04の`explore`のジョブで、分けずに1つのrunnerで流す。テストは`exhaustive_the_end_stays_reachable`と2つの`exhaustive_a_worker_stops_with_a_listed_job`の3つで、開発機ではnextestがそれらを並べて流し、全体で2.6分かかる。nextestは`.config/nextest.toml`のoverrideで1つのテストを15分で止め、ジョブの時間の上限は30分)。`run/par/`のstressのテスト (`cargo nextest run -p eml_cli --release --run-ignored only -E 'test(stress::par_at_eight_workers_checked)'`。ubuntu-24.04の`stress`のジョブで、開発機で9秒、2コアに絞ると20秒。nextestは`.config/nextest.toml`のoverrideで10分で止め、ジョブの時間の上限は30分) は、`-- workers: skip`の印のない`run/par/`の各ファイルを、2つと8つのworkerの検査モードと速いモードで20回ずつ流し、1つのworkerの逐次の検査モードのrunと比べる。比べるのは出力、標準エラー、書いたファイル、終わり方で、検査モードのrunは`ui::run_workers`と同じ`RunStats`の欄も比べる (「workerとseed」)。検査モードのrunは終わりの検査で、速いモードのrunはcensusで終わる。`bench/`の計測はCIで流さない。`nix/winui-bindings.sh`はメタデータとcrateをネットワークから取るので、CIで流さない。WinUIのbackendが使うAPIかメタデータの版を変えたときに手で流し、`--check`で比べる ([コンパイラの構成](architecture.md)の「`eml_gui`の内部」)。`nix build`は`nix-build`のジョブ (x86_64のLinux) でだけ流し、aarch64-darwinの`nix build`は手で確かめる。
 
 アクションはcommitのSHAで固定し、バージョンの名前をコメントに書く。runnerのimageは名前で固定し、上げるのは手で行う。nixのストアはキャッシュしない。devShell `.#base`は、ふだんのdevShellからVerusとverusfmtを除いたものである。Verusのreleaseのzip (約490 MB) はflakeのinputで、それを使うshellに入るときだけ取るので、Verusを使わないジョブは`.#base`を通して取得を省く。install-nix-actionには`GITHUB_TOKEN`を渡し、`github:`のinputの取得が率の制限に当たらないようにする。tokenはnix.confに入ってジョブの中で動くものから読めるが、権限は`contents: read`だけで、ジョブとともに切れるので受け入れる。cargoの依存のビルドをキャッシュするのは、`test`と`explore`と`stress`のジョブと、devShellを通さない`gui-native`のジョブ (macOSとWindows) だけで、保存するのはmainの実行だけである。ワークフローは`CARGO_PROFILE_DEV_DEBUG=line-tables-only`を置き、devプロファイルのdebug情報を行の表だけにする。CIは変数の単位のdebug情報を使わず、ビルドの時間と`target`の大きさが減るからである。panicのbacktraceはファイルと行を保つ。ワークフローを変えたら、`nix shell nixpkgs#shellcheck -c nix run nixpkgs#actionlint -- .github/workflows/ci.yml`で検査する。
 
