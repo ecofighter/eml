@@ -1577,8 +1577,8 @@ pub proof fn nobody_is_gated(s: State)
     }
 }
 
-/// worker 0が眠った形にある間は、去るところのworkerも去ったworkerもいない。去るworkerはすべての欄が終わった後に
-/// いて、終わったworker 0の欄は眠った形にないからである。
+/// worker 0が眠った形にある間は、去るところのworkerも去ったworkerもいない。去るworkerはすべての欄が終わった
+/// (`swept`が欄の数に達した) 後にいて、終わったworker 0の欄は眠った形にないからである。
 pub proof fn nobody_leaves_while_zero_sleeps(s: State)
     requires
         s.invariant(),

@@ -3,8 +3,9 @@
 //! 主張は機械`proto`の`invariant()`を満たす状態について述べ、機械の到達できる状態はどれもそれを満たす。
 //! `a_deadlock_has_no_source`、`the_clock_moves_only_while_held`、`every_block_is_the_end_or_waits_on_a_source`は
 //! さらに、機械とrunの外のもの (`world.rs`) の組について述べ、組の到達できる状態はどれも`world::agrees`を満たす。
-//! `wake`と`send`の遷移はいつでも起きうるが、その後の状態も到達できる状態なので、それらの主張を偽にしない。主張の
-//! 証明に使う補題は`proto.rs`か`world.rs`に置く。
+//! そのうち`the_clock_moves_only_while_held`は、組の1つの手順の前後について述べる。`wake`と`send`の遷移はいつでも
+//! 起きうるが、その後の状態も到達できる状態なので、それらの主張を偽にしない。主張の証明に使う補題は`proto.rs`か
+//! `world.rs`に置く。
 
 #[allow(unused_imports)]
 use vstd::prelude::*;
@@ -309,8 +310,8 @@ pub proof fn every_block_is_the_end_or_waits_on_a_source(s: State, w: World)
     }
 }
 
-/// 欄を終えたことは取り消されない。機械のどの遷移の後も、終わった欄は終わったままで、終えた欄の数`swept`は減らない。
-/// だから、ほかのrunの終わりの主張は、`swept`が欄の数に達した時点から後のどの状態でも成り立つ。
+/// 欄を終えたことは取り消されない。機械のどの遷移の後も、欄の数は変わらず、終わった欄は終わったままで、終えた欄の
+/// 数`swept`は減らない。だから、ほかのrunの終わりの主張は、`swept`が欄の数に達した時点から後のどの状態でも成り立つ。
 /// 遷移は`world::performs`と同じく`next_strong_by`で読む。弱い`next_by`では、遷移の中の`assert`が偽になる前の状態の
 /// 後は何も縛られないからである。到達できる状態では、どの`assert`も機械の不変条件の証明が確かめている。
 pub proof fn an_end_is_never_undone(s: State, s2: State, step: Step, t: nat)
@@ -319,6 +320,7 @@ pub proof fn an_end_is_never_undone(s: State, s2: State, step: Step, t: nat)
     ensures
         s.slots.dom().contains(t) && s.slots[t].ended ==> s2.slots.dom().contains(t)
             && s2.slots[t].ended,
+        s2.n == s.n,
         s.swept <= s2.swept,
 {
     reveal(State::next_strong_by);

@@ -759,9 +759,9 @@ impl Run {
 
     /// ループを出たworker `k`を`running`から抜く。先にすべての欄を順に、それぞれの欄の区間で終え (カーネルの`close`)、
     /// 答えの鳴らすものを区間の後に鳴らす。この繰り返しに条件はなく、どの出口でも同じである。カーネルが`Left`と答える
-    /// のは、すべての欄が終わった後の`Work`のworkerだけである。手順の中のworkerは`Stranded`で、その位置に留まるが、
-    /// もう誰も眠った形にならずjoinでも待たない。`Left`のほかの答えは内部の誤りとして返す
-    /// (docs/spec/scheduler.mdの「眠りと起こし」)。
+    /// のは、すべての欄が終わった (`swept`が欄の数に達した) 後の`Work`のworkerだけである。手順の中のworkerは
+    /// `Stranded`で、その位置に留まるが、もう誰も眠った形にならずjoinでも待たない。`Left`のほかの答えは内部の誤りとして
+    /// 返す (docs/spec/scheduler.mdの「眠りと起こし」)。
     pub(crate) fn leave(&self, k: u32) -> Result<(), RunFault> {
         for t in 0..self.workers() as usize {
             let ring = self.state(t).close();
@@ -1229,6 +1229,7 @@ mod tests {
     use eml_heap::{Control, IoWaker, Limits};
 
     use eml_steps::idle::Effect as IdleEffect;
+    use eml_steps::slot::Leave;
 
     use super::{Cause, Parked, Run, Stopped};
     use crate::cells::HostBin;
@@ -1513,8 +1514,8 @@ mod tests {
             Err(RunFault::Internal("a worker leaves from inside a step"))
         );
         assert!(!run.state(2).sleeps());
-        // すべての欄はもう終わっているので、worker 0は`Work`から抜ける
-        assert_eq!(run.leave(0), Ok(()));
+        // worker 1の繰り返しだけで`swept`は欄の数に達しているので、`Work`のworker 0は自分で欄を終えなくても`Left`を受け取る
+        assert_eq!(run.state(0).leave(), Leave::Left);
     }
 
     /// 欄が終わった後にjoinで待とうとするworkerは待たない。止めるビットが何であってもカーネルは欄が終わったと答え、
