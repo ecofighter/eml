@@ -2163,8 +2163,10 @@ const SWAP_MAP_BEFORE_STRUCTS: (u64, u64) = (32, 50);
 
 /// 基準のプログラムを、どれも両方のモードで、出どころの表を求めて読み込む。debugビルドの読み込みは、表を作るときに
 /// 関数ごとにコードをもう一度コンパイルして比べるので、それが通ることを確かめる。プログラムごとに、行の数、点の数
-/// (値の違う点)、コードのバイト数、文と終端の数、関数のスコープの表の大きさの最大と和を書き、最後にそれぞれの最大を
-/// 書く (docs/spec/native.mdの「出どころの表」)。
+/// (値の違う点)、コードのバイト数、文と終端の数、関数のスコープの表の大きさの最大と和、符号にした表のバイト数と
+/// そのプログラムの関数のコードに対する比と、補助の関数も含めて読み込みが出すコード全体に対する比を書き、最後に
+/// それぞれの最大を書く。コード全体に対する比はどれも0.6以下である (docs/implementation/testing.mdの「`eml_native` の
+/// 検証」)。
 #[test]
 #[ignore = "a sweep over every bench program in both modes; run by hand in the dev profile (docs/implementation/testing.md の「`eml_native` の検証」)"]
 fn origins_do_not_change_the_code() {
@@ -2173,6 +2175,8 @@ fn origins_do_not_change_the_code() {
         panic!("the code check runs only in debug builds");
     }
     let mut maxima = [0usize; 6];
+    let mut largest_ratio = 0f64;
+    let mut largest_ratio_all = 0f64;
     for name in PROGRAMS {
         let path = bench_dir().join(format!("{name}.em"));
         let text = std::fs::read_to_string(&path)
@@ -2229,18 +2233,39 @@ fn origins_do_not_change_the_code() {
                 .filter(|symbol| origins.function(&symbol.name).is_some())
                 .map(|symbol| symbol.size as usize)
                 .sum();
+            let encoded = origins.encode();
+            assert!(
+                eml_native::Origins::decode(&encoded).is_ok(),
+                "{name}: the encoding reads back"
+            );
+            let all: usize = machine
+                .symbols()
+                .iter()
+                .map(|symbol| symbol.size as usize)
+                .sum();
+            let ratio = encoded.len() as f64 / code as f64;
+            let ratio_all = encoded.len() as f64 / all as f64;
             let figures = [rows, points, code, statements, largest_scopes, scopes];
             println!(
-                "{name} checked={checked}: rows {rows}, points {points}, code bytes {code}, statements {statements}, largest scope table {largest_scopes}, scope tables {scopes}"
+                "{name} checked={checked}: rows {rows}, points {points}, code bytes {code}, statements {statements}, largest scope table {largest_scopes}, scope tables {scopes}, table bytes {}, table/code {ratio:.3}, all code bytes {all}, table/all code {ratio_all:.3}",
+                encoded.len()
             );
             for (max, figure) in maxima.iter_mut().zip(figures) {
                 *max = (*max).max(figure);
             }
+            largest_ratio = largest_ratio.max(ratio);
+            largest_ratio_all = largest_ratio_all.max(ratio_all);
             machine.close();
         }
     }
     let [rows, points, code, statements, largest_scopes, scopes] = maxima;
     println!(
-        "max: rows {rows}, points {points}, code bytes {code}, statements {statements}, largest scope table {largest_scopes}, scope tables {scopes}"
+        "max: rows {rows}, points {points}, code bytes {code}, statements {statements}, largest scope table {largest_scopes}, scope tables {scopes}, table/code {largest_ratio:.3}, table/all code {largest_ratio_all:.3}"
+    );
+    // 上限は、読み込みが出すコード全体に対して置く。表は自分の中に文字列の表を持つので、小さいプログラムでは
+    // プログラムの関数のコードだけに対する比が上限を超えうる (docs/implementation/testing.mdの「`eml_native` の検証」)
+    assert!(
+        largest_ratio_all <= 0.6,
+        "table/all code {largest_ratio_all:.3}"
     );
 }

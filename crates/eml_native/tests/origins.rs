@@ -4,9 +4,9 @@
 use std::collections::BTreeSet;
 
 use eml_extern::ExternRef;
-use eml_lir::{Call, Prim, Program, Rhs, SourceKind, StmtKind, TermKind, Trusted};
+use eml_lir::{Call, Prim, Program, Rhs, StmtKind, TermKind, Trusted};
 use eml_native::rows::{self, Lowering};
-use eml_native::{Callee, Frame, NativeMachine, Origins, Role};
+use eml_native::{Callee, Frame, NativeMachine, Origins, Role, SourceKind};
 use eml_runtime::RunConfig;
 use eml_test_support::{link, lir};
 
@@ -38,7 +38,7 @@ fn shown<'a>(frames: impl Iterator<Item = Frame<'a>>) -> Shown {
         .map(|frame| {
             (
                 frame.source.kind.clone(),
-                frame.source.name.clone(),
+                frame.source.name.to_string(),
                 frame.at.map(|at| (at.path.to_string(), at.line, at.column)),
             )
         })
@@ -419,7 +419,7 @@ fn entry$main() -> unit {
         let machine = loaded(&program, &config);
         let origins = &machine.origins()[0];
         let main = origins.function("f:entry$main").expect("main has a table");
-        assert_eq!(main.root().name, "main");
+        assert_eq!(&*main.root().name, "main");
         assert_eq!(main.root().kind, SourceKind::Function);
         let at = |line, column| Some(("a.em".to_string(), line, column));
         let (range, point) = main
@@ -429,11 +429,7 @@ fn entry$main() -> unit {
         assert_eq!(
             shown(point.frames()),
             [
-                (
-                    SourceKind::Local("h".to_string()),
-                    "main".to_string(),
-                    at(3, 7)
-                ),
+                (SourceKind::Local("h".into()), "main".to_string(), at(3, 7)),
                 (SourceKind::Lambda, "main".to_string(), at(3, 4)),
                 (SourceKind::Function, "main".to_string(), at(2, 3)),
             ]
@@ -898,4 +894,176 @@ fn every_call_site_resolves_to_a_call_or_a_callee() {
         .map(String::from)
         .collect();
     assert_eq!(kinds, every);
+}
+
+/// 表の、読み手が見るものすべて。関数ごとに、記号、根のソース、行ごとの範囲、役割、入る先、フレームである。
+fn observed(origins: &Origins) -> Vec<String> {
+    origins
+        .functions()
+        .map(|function| {
+            let rows: Vec<String> = function
+                .rows()
+                .map(|(range, point)| {
+                    format!(
+                        "{range:?} {:?} {:?} {:?}",
+                        point.role,
+                        point.callee,
+                        point.frames().collect::<Vec<_>>()
+                    )
+                })
+                .collect();
+            format!("{} {:?} {rows:?}", function.symbol(), function.root())
+        })
+        .collect()
+}
+
+/// 表を符号にして読み戻すと、読み手が見るものはどれも元の表と同じで、記号で関数を引け、行のオフセットは同じ点になる。
+#[test]
+fn the_encoding_round_trips() {
+    for (name, program) in programs() {
+        for config in configs(true) {
+            let machine = loaded(&program, &config);
+            let origins = &machine.origins()[0];
+            let decoded = Origins::decode(&origins.encode())
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert_eq!(observed(&decoded), observed(origins), "{name}");
+            assert_eq!(decoded.encode(), origins.encode(), "{name}");
+            for function in origins.functions() {
+                let read = decoded
+                    .function(function.symbol())
+                    .expect("a decoded table finds its functions");
+                for (range, point) in function.rows() {
+                    let resolved = read.resolve(range.start).expect("a row resolves");
+                    assert_eq!(
+                        format!("{:?}", resolved.frames().collect::<Vec<_>>()),
+                        format!("{:?}", point.frames().collect::<Vec<_>>()),
+                        "{name}"
+                    );
+                }
+            }
+            machine.close();
+        }
+    }
+}
+
+/// 小さな表の符号。
+fn small_encoding() -> Vec<u8> {
+    let program = program(STRUCTS);
+    let machine = loaded(&program, &configs(true)[0]);
+    let bytes = machine.origins()[0].encode();
+    machine.close();
+    bytes
+}
+
+/// 符号のどの切れ端も読み戻せない。
+#[test]
+fn every_truncation_is_refused() {
+    for (name, program) in programs() {
+        let machine = loaded(&program, &configs(true)[1]);
+        let bytes = machine.origins()[0].encode();
+        for end in 0..bytes.len() {
+            assert!(Origins::decode(&bytes[..end]).is_err(), "{name}: {end}");
+        }
+        machine.close();
+    }
+}
+
+/// 符号のどのバイトをどの値に変えても、読み戻しは断るか、読み手が最後まで読める表を返す。受け入れたバイト列は、
+/// 読み戻した表の符号そのものである。
+#[test]
+fn bit_flips_never_panic() {
+    let bytes = small_encoding();
+    let mut accepted = 0;
+    for index in 0..bytes.len() {
+        for value in 0..=u8::MAX {
+            if value == bytes[index] {
+                continue;
+            }
+            let mut changed = bytes.clone();
+            changed[index] = value;
+            let Ok(decoded) = Origins::decode(&changed) else {
+                continue;
+            };
+            accepted += 1;
+            assert_eq!(decoded.encode(), changed, "{index}: {value}");
+            for function in decoded.functions() {
+                let found = decoded.function(function.symbol()).expect("found");
+                assert_eq!(found.symbol(), function.symbol());
+                let _ = function.root();
+                for (range, point) in function.rows() {
+                    assert!(range.start < range.end);
+                    assert!(function.resolve(range.start).is_some());
+                    assert!(point.frames().count() > 0);
+                }
+                let _ = function.resolve(u32::MAX);
+            }
+        }
+    }
+    // 位置の列を変えたものなどは、正しい符号のまま読み戻せる
+    assert!(accepted > 0);
+}
+
+/// 版のバイトが違う符号と、空のバイト列は読み戻せない。
+#[test]
+fn a_wrong_version_is_refused() {
+    let mut bytes = small_encoding();
+    assert!(Origins::decode(&bytes).is_ok());
+    bytes[0] = bytes[0].wrapping_add(1);
+    assert!(Origins::decode(&bytes).is_err());
+    assert!(Origins::decode(&[]).is_err());
+}
+
+/// LEB128の数。
+fn leb128(out: &mut Vec<u8>, mut value: u64) {
+    while value >= 0x80 {
+        out.push(value as u8 | 0x80);
+        value >>= 7;
+    }
+    out.push(value as u8);
+}
+
+/// 長い文字列を1つだけ持ち、たくさんのパスとソースがそれを指すバイト列。指すたびに文字列を写すか比べる読み戻しなら、
+/// バイト列の長さの2乗のメモリか時間を使う。文字列を分け合うので、読み戻しはすぐ断る。
+#[test]
+fn many_references_to_one_long_string_stay_small() {
+    let length = 1 << 20;
+    let references = 1 << 20;
+    let mut bytes = vec![1];
+    leb128(&mut bytes, 1);
+    leb128(&mut bytes, length);
+    bytes.resize(bytes.len() + length as usize, b'a');
+    leb128(&mut bytes, references);
+    bytes.resize(bytes.len() + references as usize, 0);
+    leb128(&mut bytes, references);
+    for _ in 0..references {
+        // 範囲を持つ局所の関数のソース。名前、種類の名前、範囲のパスがどれも長い文字列を指す
+        bytes.extend_from_slice(&[0x11, 0, 0, 0, 1, 1, 0, 1]);
+    }
+    assert!(Origins::decode(&bytes).is_err());
+}
+
+/// 長い文字列を1つだけ持ち、たくさんの関数の記号がそれを指すバイト列。記号が同じかは文字列の番号で分かるので、
+/// 読み戻しは2つめの関数ですぐ断る。
+#[test]
+fn many_functions_with_one_long_symbol_are_refused_at_once() {
+    let length = 1 << 20;
+    let functions = 1 << 18;
+    let mut bytes = vec![1];
+    leb128(&mut bytes, 1);
+    leb128(&mut bytes, length);
+    bytes.resize(bytes.len() + length as usize, b'a');
+    // パスはなく、ソースは名前が長い文字列の生成された関数1つで、入る先の名前はない
+    bytes.extend_from_slice(&[0, 1, 6, 0, 0]);
+    leb128(&mut bytes, functions);
+    for _ in 0..functions {
+        // 記号、根のスコープ1つ、点と行はない
+        bytes.extend_from_slice(&[0, 1, 0, 0, 0, 0]);
+    }
+    assert!(Origins::decode(&bytes).is_err());
+    let one = bytes.len() - 6 * (functions as usize - 1);
+    let mut single = bytes[..one].to_vec();
+    // 関数の数を1にすると、正しい符号になる
+    let count = single.len() - 6 - 3;
+    single.splice(count..count + 3, [1]);
+    assert!(Origins::decode(&single).is_ok());
 }

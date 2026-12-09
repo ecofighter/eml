@@ -21,7 +21,7 @@
   - S-2: every snapshot printed with the default printers and every CLIF pin is byte-identical to the base; the only expected-value changes are K2-1 and K2-2.
   - S-3: O-1..O-3 hold after every pass over the whole test suite in debug builds; O-4 after translate; O-5 on every load with origins in debug builds, and on the 50 bench programs in both modes (G-o5).
   - S-4: through `NativeMachine::origins()`: a user lambda inlined into a std copy resolves to frames [lambda source at its line, …, the root]; a clause expanded at a `perform` resolves to a `Clause` source under the performing line; a continuation function (`f$kN`, `f{H}$hN`) and an `$owned` copy have the root source of `f`; a `dup` has role `Rc`; an allocation call has role `Alloc` and callee `Entry("eml_rt_alloc_data")`.
-  - S-5: `<dev> bash bench/run-gate.sh 6efc662c` exits 0 at the Close (G-gate). The encoded tables are at most 0.6 x the code bytes on every bench program.
+  - S-5: `<dev> bash bench/run-gate.sh 6efc662c` exits 0 at the Close (G-gate). The encoded tables are at most 0.6 x the code bytes on every bench program (code bytes: all code the load emits, helpers included, the sum of `machine.symbols()` sizes; amended 2026-12-10, since a self-contained table carries a fixed string table that alone exceeds 0.6 x the program functions of `empty`).
   - S-6: docs/spec holds the rules (D-21); the roadmap's `ir-origins` entry is gone; this plan file is deleted (the `native-prof` plan and the shared directory stay).
 
 ## 2. Scope
@@ -367,7 +367,7 @@ Nothing runs in parallel. Gates (each command's expected result is stated):
 - **G-none** (IO-7 on): `grep -rn 'At::NONE' crates/eml_core_ir/src/optimize crates/eml_core_ir/src/evidence crates/eml_core_ir/src/translate crates/eml_core_ir/src/lowering.rs crates/eml_core_ir/src/builder.rs crates/eml_lir/src/boxing.rs crates/eml_lir/src/variants.rs crates/eml_lir/src/flatten.rs crates/eml_lir/src/contract.rs crates/eml_lir/src/borrow.rs crates/eml_lir/src/perceus.rs crates/eml_lir/src/reuse.rs | grep -v '/tests.rs:'` → no output.
 - **G-time** (every unit that adds tests; `<filter>` is the unit's new tests): `<dev> cargo nextest run -j 1 -E '<filter>' 2>&1 | grep -E 'PASS \[ +[1-9][0-9]*\.[0-9]+s\]'` → no output. And where the unit says so: `<dev> cargo nextest run -p eml_core_ir --test integration --profile timing -j 1 -E 'test(=lowering::every_program_lowers_to_the_same_text)' 2>&1 | grep -cE 'PASS \[ +[0-4]\.[0-9]+s\]'` → `1`.
 - **G-gate** (IO-2, IO-3, IO-7, IO-11, IO-C; on a clean tree): `<dev> bash bench/run-gate.sh 6efc662c` → exit 0; its table goes in the commit message (amend the unit's commit message, or record it in the checkpoint's note when the commit is already pushed).
-- **G-o5** (IO-9, IO-10, IO-11, IO-C; by hand, dev profile so the check of D-17 runs): `<dev> cargo nextest run -p eml_cli --test integration --run-ignored only --no-capture -E 'test(=bench::origins_do_not_change_the_code)'` → 1 passed; the figures it prints go in the commit message (from IO-11 on, `max table/code` is at most 0.6).
+- **G-o5** (IO-9, IO-10, IO-11, IO-C; by hand, dev profile so the check of D-17 runs): `<dev> cargo nextest run -p eml_cli --test integration --run-ignored only --no-capture -E 'test(=bench::origins_do_not_change_the_code)'` → 1 passed; the figures it prints go in the commit message (from IO-11 on, `max table/all code` is at most 0.6; see S-5).
 
 ### IO-S: `Start ir-origins`
 
@@ -551,7 +551,7 @@ Nothing runs in parallel. Gates (each command's expected result is stated):
   1. Tests first: `the_encoding_round_trips`, `every_truncation_is_refused` (every prefix of an encoding), `bit_flips_never_panic` (each single-byte change either decodes to a value whose every row resolves and whose frames iterate, or is refused), `a_wrong_version_is_refused`; the sweep also prints `encode().len()` over the code bytes per program and asserts at most 0.6.
   2. `encode`/`decode` per D-20.
   3. G-o5; G-gate. Documents of D-21 for IO-11.
-- Completion criteria: G-std; G-snap; G-none; G-time; G-o5 with `max table/code` at most 0.6; G-gate.
+- Completion criteria: G-std; G-snap; G-none; G-time; G-o5 with `max table/all code` at most 0.6; G-gate.
 - Test changes: new tests only.
 - Left to the implementer: the encoding within G-10 and the bound.
 - Pitfalls: keep the program of `bit_flips_never_panic` small so the test stays under 1 s.

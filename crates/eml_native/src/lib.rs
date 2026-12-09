@@ -21,5 +21,8 @@ pub const SUPPORTED: bool = eml_runtime::SUPPORTED;
 pub use jit::{Arg, LoadError, Loaded, NativeMachine, Symbol, execute};
 pub use lower::rows;
 pub use mem::IoDriver;
-pub use origins::{Callee, FnOrigins, Frame, Origins, Point, Position, Role, Source, SourceSpan};
+pub use origins::{
+    Callee, FnOrigins, Frame, Malformed, Origins, Point, Position, Role, Source, SourceKind,
+    SourceSpan,
+};
 pub use session::NativeSession;

@@ -1,8 +1,8 @@
 //! パイプライン全体を通した出どころの表 (docs/spec/native.mdの「出どころの表」)。`.em`のテキストを`eml_test_support`で
 //! LIRにし、表を求めたマシンに読み込み、表の点を読む。コードは動かさない。
 #![cfg(not(miri))]
-use eml_lir::{Rhs, SourceKind, StmtKind, Trusted};
-use eml_native::{Callee, NativeMachine, Point, Role};
+use eml_lir::{Rhs, StmtKind, Trusted};
+use eml_native::{Callee, NativeMachine, Point, Role, SourceKind};
 use eml_runtime::RunConfig;
 use eml_test_support::{capture, link, lir};
 
@@ -25,7 +25,7 @@ fn shown(point: &Point<'_>) -> Shown {
         .map(|frame| {
             (
                 frame.source.kind.clone(),
-                frame.source.name.clone(),
+                frame.source.name.to_string(),
                 frame.at.map(|at| (at.line, at.column)),
             )
         })
@@ -65,7 +65,7 @@ main () =
             assert_eq!(root, function.root(), "{}", function.symbol());
             assert!(root.std, "{}", function.symbol());
             assert!(root.name.starts_with("Std.List."), "{}", root.name);
-            assert_eq!(frames[0].source.name, "main");
+            assert_eq!(&*frames[0].source.name, "main");
             assert!(!frames[0].source.std);
             let line = frames[0]
                 .at
@@ -111,7 +111,7 @@ main () =
     for function in machine.origins()[0].functions() {
         for (_, point) in function.rows() {
             let frames = shown(&point);
-            if frames[0].0 != SourceKind::Clause("Walk.step".to_string()) {
+            if frames[0].0 != SourceKind::Clause("Walk.step".into()) {
                 continue;
             }
             assert_eq!(frames[0].1, "main");
@@ -211,7 +211,7 @@ main () = println (go (Fix go) 1)
         for function in copies {
             let root = function.root();
             assert_eq!(
-                (&root.kind, root.name.as_str()),
+                (&root.kind, &*root.name),
                 (&SourceKind::Function, of),
                 "{}",
                 function.symbol()
