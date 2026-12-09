@@ -639,3 +639,234 @@ main () = println (show (outer 4))";
     }
     "#);
 }
+
+/// 状態を渡す形の複製で、展開した節の`resume`から作る`jump`は、その`resume`の出どころを節のスコープで持つ
+/// (docs/spec/core-ir.mdの「handler の複製」)。
+#[test]
+fn the_jump_that_replaces_a_resume_keeps_its_origin() {
+    let text = "\
+effect Ask where
+  ask : Int -> Int
+
+sum : Int -> <Ask, Panic> Int
+sum n = if n == 0 then 0 else ask n + sum (n - 1)
+
+main : Unit -> <IO, Panic> Unit
+main () = println (show (handle sum 5 with | ctl ask x k -> if x > 2 then k x else k 0))";
+    let shown = core_text_with_origins_until(text, &[], Pass::Optimize);
+    insta::assert_snapshot!(function(&shown, "\"sum{H=main$handle0$return}\""), @r#"
+    fn "sum{H=main$handle0$return}"(n.0: int) -> int {
+      scope s0: function "sum" @"test.em":5:5..5:50
+      scope s1: clause "Ask.ask" "main" @"test.em":8:44..8:87 <- @"test.em":5:31
+      let t.1: enum = extern "Prelude.Eq Int.=="(n.0, 0) @"test.em":5:14
+      switch t.1 Prelude.Bool { #0 -> b1, #1 -> b5 } @"test.em":5:9
+    b1:
+      let t.6: enum = extern "Prelude.Ord Int.>"(n.0, 2) @"test.em":8:66 s1
+      switch t.6 Prelude.Bool { #0 -> b2, #1 -> b3 } @"test.em":8:61 s1
+    b2:
+      jump b4(0) @"test.em":8:84 s1
+    b3:
+      jump b4(n.0) @"test.em":8:75 s1
+    b4(t.2: int):
+      let t.3: int = extern "Prelude.Num Int.-"(n.0, 1) @"test.em":5:46
+      let t.4: int = call "sum{H=main$handle0$return}"(t.3) @"test.em":5:39
+      let t.5: int = extern "Prelude.Num Int.+"(t.2, t.4) @"test.em":5:37
+      return t.5 @"test.em":5:31
+    b5:
+      return 0 @"test.em":5:24
+    }
+    "#);
+}
+
+/// 継続の関数`f{H}$hN`と合流のブロックの関数`f{H}$hjJ`は、`f`のソースを根に持ち、本体が届くスコープだけを持つ。
+/// 切り出す前に展開した節のスコープは、ほかの続きにしか届かなければ表に残らない (docs/spec/core-ir.mdの
+/// 「handler の複製」)。
+#[test]
+fn a_region_function_has_its_functions_source_and_only_its_scopes() {
+    let text = "\
+effect Walk where
+  step : Int -> Unit
+  never stop : Unit -> a
+
+walk : Int -> <Walk, Panic> Unit
+walk i =
+  if i > 9 then stop ()
+  else
+    let j = if i == 4 then
+        step i
+        i + 1
+      else
+        step (0 - i)
+        i + 2
+    walk j
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  handle walk 1 with
+    | fn step n -> println (show n)
+    | ctl stop () -> println \"stopped\"
+";
+    let shown = core_text_with_origins_until(text, &[], Pass::Optimize);
+    let regions: Vec<String> = shown
+        .lines()
+        .filter(|line| line.starts_with("fn \"") && line.contains("}$h"))
+        .map(|line| function(&shown, line.split('"').nth(1).unwrap()))
+        .collect();
+    insta::assert_snapshot!(regions.join("\n"), @r#"
+    fn "walk{H=main$handle0$return}$h2"(i.0: int, t.1: unit) -> unit {
+      scope s0: function "walk" @"test.em":6:6..15:11
+      let t.2: int = extern "Prelude.Num Int.+"(i.0, 1) @"test.em":11:11
+      let t.3: unit = call "walk{H=main$handle0$return}$hj5"(t.2) @"test.em":11:9
+      return t.3 @"test.em":11:9
+    }
+
+    fn "walk{H=main$handle0$return}$hj5"(t.0: int) -> unit {
+      scope s0: function "walk" @"test.em":6:6..15:11
+      let t.1: unit = call "walk{H=main$handle0$return}"(t.0) @"test.em":15:5
+      return t.1 @"test.em":15:5
+    }
+
+    fn "walk{H=main$handle0$return}$h1"(i.0: int, t.1: unit) -> unit {
+      scope s0: function "walk" @"test.em":6:6..15:11
+      let t.2: int = extern "Prelude.Num Int.+"(i.0, 2) @"test.em":14:11
+      let t.3: unit = call "walk{H=main$handle0$return}$hj5"(t.2) @"test.em":14:9
+      return t.3 @"test.em":14:9
+    }
+    "#);
+}
+
+/// 状態を渡す形の複製で、経路の関数の複製の呼び出しが受けた組を開く`unpack`は呼び出しの出どころを持ち、`return`に
+/// 代わって組を作る`con`と`return`は、もとの`return`の出どころを持つ。handleの地点で組を開く文は、handleの出どころを
+/// 持つ (docs/spec/core-ir.mdの「handler の複製」)。
+#[test]
+fn state_threading_takes_the_origin_it_serves() {
+    let text = "\
+effect Count where
+  bump : Unit -> Int
+
+count : Int -> <Count, Panic> Int
+count n = if n == 0 then 0 else bump () + count (n - 1)
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let r = handle count 3 from 0 with
+    | fn bump () s -> (s, s + 1)
+    | return x s -> x + s
+  println (show r)";
+    let shown = core_text_with_origins_until(text, &[], Pass::Optimize);
+    insta::assert_snapshot!(
+        format!(
+            "{}\n{}",
+            function(&shown, "entry$main"),
+            function(&shown, "\"count{H=main$handle0$return}\"")
+        ),
+        @r#"
+    fn entry$main() -> unit {
+      scope s0: generated "entry$main"
+      scope s1: function "main" @"test.em":8:6..12:19 <- @s0
+      scope s2: handle "main" @"test.em":9:18..9:25 <- @"test.em":9:11 s1
+      scope s3: return "main" @"test.em":11:5..11:26 <- @"test.em":9:11 s1
+      let t.1: (,){int, int} = call "count{H=main$handle0$return}"(3, 0) @"test.em":9:18 s2
+      unpack t.1 (,) #0(t.2: int, s.3: int) @"test.em":9:11 s1
+      let t.4: int = extern "Prelude.Num Int.+"(t.2, s.3) @"test.em":11:23 s3
+      let t.5: obj = extern "Prelude.Show Int.show"(t.4) @"test.em":12:12 s1
+      let t.6: unit = extern Prelude.println(t.5) @"test.em":12:3 s1
+      return t.6 @"test.em":12:3 s1
+    }
+
+    fn "count{H=main$handle0$return}"(n.0: int, s.6: int) -> (,){int, int} {
+      scope s0: function "count" @"test.em":5:7..5:56
+      scope s1: clause "Count.bump" "main" @"test.em":10:5..10:33 <- @"test.em":5:33
+      let t.1: enum = extern "Prelude.Eq Int.=="(n.0, 0) @"test.em":5:16
+      switch t.1 Prelude.Bool { #0 -> b1, #1 -> b2 } @"test.em":5:11
+    b1:
+      let t.7: int = extern "Prelude.Num Int.+"(s.6, 1) @"test.em":10:29 s1
+      let t.3: int = extern "Prelude.Num Int.-"(n.0, 1) @"test.em":5:52
+      let t.9: (,){int, int} = call "count{H=main$handle0$return}"(t.3, t.7) @"test.em":5:43
+      unpack t.9 (,) #0(t.4: int, s.10: int) @"test.em":5:43
+      let t.5: int = extern "Prelude.Num Int.+"(s.6, t.4) @"test.em":5:41
+      let d.11: (,){int, int} = con (,) #0(t.5, s.10) @"test.em":5:33
+      return d.11 @"test.em":5:33
+    b2:
+      let d.12: (,){int, int} = con (,) #0(0, s.6) @"test.em":5:26
+      return d.12 @"test.em":5:26
+    }
+    "#
+    );
+}
+
+/// 状態を渡す形のhandleの地点で呼ぶ`return`の節は、handleの出どころを持つ。融合がその呼び出しを展開するので、
+/// `return`の節のスコープの親がhandleの位置になる (docs/spec/core-ir.mdの「handler の複製」)。
+#[test]
+fn the_return_clause_call_has_the_handles_origin() {
+    let text = "\
+effect Ask where
+  ask : Int -> Int
+
+sum : Int -> <Ask, Panic> Int
+sum n = if n == 0 then 0 else ask n + sum (n - 1)
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let r = handle sum 5 with
+    | fn ask x -> x * 2
+    | return r -> r + 1
+  println (show r)";
+    let shown = core_text_with_origins_until(text, &[], Pass::Optimize);
+    insta::assert_snapshot!(function(&shown, "entry$main"), @r#"
+    fn entry$main() -> unit {
+      scope s0: generated "entry$main"
+      scope s1: function "main" @"test.em":8:6..12:19 <- @s0
+      scope s2: handle "main" @"test.em":9:18..9:23 <- @"test.em":9:11 s1
+      scope s3: return "main" @"test.em":11:5..11:24 <- @"test.em":9:11 s1
+      let t.1: int = call "sum{H=main$handle0$return}"(5) @"test.em":9:18 s2
+      let t.2: int = extern "Prelude.Num Int.+"(t.1, 1) @"test.em":11:21 s3
+      let t.3: obj = extern "Prelude.Show Int.show"(t.2) @"test.em":12:12 s1
+      let t.4: unit = extern Prelude.println(t.3) @"test.em":12:3 s1
+      return t.4 @"test.em":12:3 s1
+    }
+    "#);
+}
+
+/// 末尾の経路の形の複製で、`never`の操作の`perform`に代わる節の関数の呼び出しは、`perform`の出どころを持つ。融合が
+/// その呼び出しを展開するので、節のスコープの親が`perform`の位置になる (docs/spec/core-ir.mdの「handler の複製」)。
+#[test]
+fn a_never_operations_clause_call_has_the_performs_origin() {
+    let text = "\
+effect Walk where
+  step : Int -> Unit
+  never stop : Unit -> a
+
+walk : Int -> <Walk, Panic> Unit
+walk i =
+  if i == 3 then stop ()
+  else
+    step i
+    walk (i + 1)
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  handle walk 1 with
+    | fn step n -> println (show n)
+    | ctl stop () -> println \"stopped\"
+";
+    let shown = core_text_with_origins_until(text, &[], Pass::Optimize);
+    insta::assert_snapshot!(function(&shown, "\"walk{H=main$handle0$return}\""), @r#"
+    fn "walk{H=main$handle0$return}"(i.0: int) -> unit {
+      scope s0: function "walk" @"test.em":6:6..10:17
+      scope s1: clause "Walk.step" "main" @"test.em":15:5..15:36 <- @"test.em":9:5
+      scope s2: clause "Walk.stop" "main" @"test.em":16:5..16:39 <- @"test.em":7:18
+      let t.1: enum = extern "Prelude.Eq Int.=="(i.0, 3) @"test.em":7:8
+      switch t.1 Prelude.Bool { #0 -> b1, #1 -> b2 } @"test.em":7:3
+    b1:
+      let t.9: obj = extern "Prelude.Show Int.show"(i.0) @"test.em":15:29 s1
+      let t.10: unit = extern Prelude.println(t.9) @"test.em":15:20 s1
+      let t.11: unit = call "walk{H=main$handle0$return}$h0"(i.0, t.10) @"test.em":15:20 s1
+      return t.11 @"test.em":15:20 s1
+    b2:
+      let s.12: obj = const "stopped" @"test.em":16:30 s2
+      let t.13: unit = extern Prelude.println(s.12) @"test.em":16:22 s2
+      return t.13 @"test.em":16:22 s2
+    }
+    "#);
+}

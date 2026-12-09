@@ -200,6 +200,21 @@ impl CoreFn {
         })
     }
 
+    /// 文も終端も届かないスコープを表から除く。別の関数から切り出した関数は、元の表を受けてからこれで詰める
+    /// (docs/spec/lir.mdの「出どころ」)。
+    pub(crate) fn compact_scopes(&mut self) {
+        eml_lir::origins::compact(
+            &mut self.scopes,
+            self.blocks.iter_mut().flat_map(|block| {
+                block
+                    .stmts
+                    .iter_mut()
+                    .map(|stmt| &mut stmt.at)
+                    .chain(std::iter::once(&mut block.term.at))
+            }),
+        );
+    }
+
     pub fn params(&self) -> &[VarId] {
         &self.blocks[BlockId::ENTRY.0 as usize].params
     }
