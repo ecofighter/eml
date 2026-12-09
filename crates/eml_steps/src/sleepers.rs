@@ -236,14 +236,15 @@ impl Clone for Sleepers {
     }
 }
 
-proof fn lemma_remove_keeps_no_duplicates(s: Seq<u32>, i: int)
+/// 重なりのない並びから1つ除いても重なりはなく、除いた値のほかは残る。
+pub(crate) proof fn lemma_remove_keeps_no_duplicates<A>(s: Seq<A>, i: int)
     requires
         s.no_duplicates(),
         0 <= i < s.len(),
     ensures
         s.remove(i).no_duplicates(),
         !s.remove(i).contains(s[i]),
-        forall|x: u32|
+        forall|x: A|
             #![trigger s.remove(i).contains(x)]
             #![trigger s.contains(x)]
             x != s[i] ==> (s.remove(i).contains(x) <==> s.contains(x)),
@@ -270,7 +271,7 @@ proof fn lemma_remove_keeps_no_duplicates(s: Seq<u32>, i: int)
         };
         assert(r[j] == s[ij]);
     };
-    assert forall|x: u32| x != s[i] implies (r.contains(x) <==> s.contains(x)) by {
+    assert forall|x: A| x != s[i] implies (r.contains(x) <==> s.contains(x)) by {
         if r.contains(x) {
             let j = choose|j: int| 0 <= j < r.len() && r[j] == x;
             let ij = if j < i {

@@ -118,17 +118,22 @@ impl Run {
         self.at(k).park(false)
     }
 
-    /// worker `o`がjoinの仕事`job`を出し、worker `h`が`Roam`からそれを取って持つ。
-    fn lend(&self, o: usize, h: usize, job: u8) {
+    /// worker `o`がjoinの仕事`job`を出し、worker `h`が`Roam`からそれを取って持つ。答えはその仕事の通し番号である。
+    fn lend(&self, o: usize, h: usize, job: u8) -> u64 {
         assert!(matches!(
             self.at(o).publish(job, true),
             Published::Pushed { next: I::Work, .. }
         ));
         assert!(self.at(h).roam());
-        assert!(matches!(
-            self.at(o).scan_visit(h),
-            Visit::Took { next: I::Work, .. }
-        ));
+        let Visit::Took {
+            serial,
+            next: I::Work,
+            ..
+        } = self.at(o).scan_visit(h)
+        else {
+            panic!("the take is refused");
+        };
+        serial
     }
 
     /// worker 0が判定の`Own`を行う。
@@ -592,17 +597,17 @@ fn a_peer_leave_without_bye_is_misuse() {
 #[test]
 fn a_join_takes_its_own_notice() {
     let r = run(3, 0, true);
-    r.lend(1, 0, 1);
-    r.lend(1, 2, 2);
+    let a = r.lend(1, 0, 1);
+    let b = r.lend(1, 2, 2);
     let at = |k| r.at(k);
-    assert!(at(1).join_begin());
+    assert!(at(1).join_begin(a));
     assert_eq!(at(1).send(3), Ring::Joiner);
     assert_eq!(at(1).send_joined(0, 4), Some(Ring::Joiner));
     assert_eq!(at(1).notices(), [3, 4]);
-    assert_eq!(at(1).join_take(2), None);
-    assert_eq!(at(1).join_take(1), Some(4));
+    assert_eq!(at(1).join_take(2, a), None);
+    assert_eq!(at(1).join_take(1, a), Some(4));
     assert_eq!(at(1).send(5), Ring::Quiet);
-    assert!(at(1).join_begin());
+    assert!(at(1).join_begin(b));
     at(1).join_stop();
     assert_eq!(at(1).send(6), Ring::Quiet);
     assert_eq!(at(1).take_notices(), Some(vec![3, 5, 6]));
@@ -724,8 +729,8 @@ fn a_scan_does_not_visit_its_own_slot() {
 #[test]
 fn a_sleeper_does_not_join_and_a_joiner_does_not_park() {
     let r = run(2, 0, true);
-    r.lend(1, 0, 1);
-    assert!(r.at(1).join_begin());
+    let a = r.lend(1, 0, 1);
+    assert!(r.at(1).join_begin(a));
     // 値は届いたが、worker 1はまだ取っていない。もう何も貸していないので、`Roam`に移れる
     assert_eq!(r.at(1).send_joined(0, 9), Some(Ring::Joiner));
     assert!(r.at(1).roam());
@@ -735,26 +740,26 @@ fn a_sleeper_does_not_join_and_a_joiner_does_not_park() {
     r.at(1).join_stop();
     assert_eq!(r.at(1).take_notices(), Some(vec![9]));
     assert_eq!(r.at(1).park(false), Parked::Slept { next: I::Sleep });
-    assert!(!r.at(1).join_begin());
+    assert!(!r.at(1).join_begin(a));
 }
 
 /// joinを待つworkerはループを出ず、ループを出たworkerはjoinを待たない。
 #[test]
 fn a_joiner_does_not_leave_and_a_left_worker_does_not_join() {
     let r = run(3, 0, true);
-    r.lend(0, 1, 1);
-    r.lend(1, 2, 2);
-    assert!(r.at(1).join_begin());
+    let a = r.lend(0, 1, 1);
+    let b = r.lend(1, 2, 2);
+    assert!(r.at(1).join_begin(b));
     assert_eq!(r.at(0).bye(1), Some(Ring::Quiet));
     assert!(!r.at(1).leave());
     r.at(1).join_stop();
     assert!(r.at(1).leave());
-    assert!(!r.at(1).join_begin());
-    assert!(r.at(0).join_begin());
+    assert!(!r.at(1).join_begin(b));
+    assert!(r.at(0).join_begin(a));
     assert!(!r.at(0).leave());
     r.at(0).join_stop();
     assert!(r.at(0).leave());
-    assert!(!r.at(0).join_begin());
+    assert!(!r.at(0).join_begin(a));
 }
 
 /// joinの仕事が自分の一覧にあるか、それを持つworkerがいるか、ほかのworkerの仕事を持つworkerは、`Roam`に移らない。
@@ -826,35 +831,56 @@ fn only_the_holder_sends_joined() {
 #[test]
 fn a_join_waits_only_for_a_lent_job() {
     let r = run(2, 0, true);
-    assert!(!r.at(1).join_begin());
-    assert!(matches!(
-        r.at(1).publish(1, true),
-        Published::Pushed { next: I::Work, .. }
-    ));
-    assert!(!r.at(1).join_begin());
+    assert!(!r.at(1).join_begin(0));
+    let Published::Pushed {
+        serial,
+        next: I::Work,
+    } = r.at(1).publish(1, true)
+    else {
+        panic!("the push is refused");
+    };
+    assert!(!r.at(1).join_begin(serial));
     assert!(r.at(0).roam());
     assert!(matches!(r.at(1).scan_visit(0), Visit::Took { job: 1, .. }));
-    assert!(r.at(1).join_begin());
+    assert!(r.at(1).join_begin(serial));
     assert_eq!(r.at(1).send(3), Ring::Joiner);
-    assert_eq!(r.at(1).join_take(0), None);
+    assert_eq!(r.at(1).join_take(0, serial), None);
     assert_eq!(r.at(1).send_joined(0, 4), Some(Ring::Joiner));
-    assert_eq!(r.at(1).join_take(1), Some(4));
-    assert!(!r.at(1).join_begin());
+    assert_eq!(r.at(1).join_take(1, serial), Some(4));
+    assert!(!r.at(1).join_begin(serial));
 }
 
 /// joinで待つworkerの受け箱は取れない。断られた取り出しは何も変えない。
 #[test]
 fn a_joiner_does_not_take_its_notices() {
     let r = run(2, 0, true);
-    r.lend(1, 0, 1);
+    let a = r.lend(1, 0, 1);
     assert_eq!(r.at(1).send(3), Ring::Quiet);
-    assert!(r.at(1).join_begin());
+    assert!(r.at(1).join_begin(a));
     assert_eq!(r.at(1).take_notices(), None);
     assert_eq!(r.at(1).notices(), [3]);
     assert_eq!(r.at(1).send_joined(0, 4), Some(Ring::Joiner));
     assert_eq!(r.at(1).take_notices(), None);
-    assert_eq!(r.at(1).join_take(1), Some(4));
+    assert_eq!(r.at(1).join_take(1, a), Some(4));
     assert_eq!(r.at(1).take_notices(), Some(vec![3]));
+}
+
+/// joinの待ちは、ほかのworkerが持つ仕事だけを待ち、渡した通し番号の仕事の`Joined`だけを取る。
+#[test]
+fn a_join_waits_for_its_own_job() {
+    let r = run(3, 0, true);
+    let a = r.lend(1, 0, 1);
+    let b = r.lend(1, 2, 2);
+    // まだ誰も持たない通し番号は待てない
+    assert!(!r.at(1).join_begin(b + 1));
+    assert!(r.at(1).join_begin(b));
+    assert_eq!(r.at(1).send_joined(0, 4), Some(Ring::Joiner));
+    // 受け箱にあるのは`a`の`Joined`で、`b`のものではない
+    assert_eq!(r.at(1).join_take(0, b), None);
+    assert_eq!(r.at(1).send_joined(2, 5), Some(Ring::Joiner));
+    assert_eq!(r.at(1).join_take(1, b), Some(5));
+    assert!(!r.at(1).join_begin(a));
+    assert_eq!(r.at(1).join_take(0, a), Some(4));
 }
 
 /// メインのworkerのparkの入口は、メインのworkerだけのものである。worker 0は空きの手順の`Park`からだけparkする。

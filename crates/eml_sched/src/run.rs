@@ -542,8 +542,18 @@ impl Run {
             );
             if let Some(at) = own {
                 signs.set_phase(k, Phase::Run);
-                let Some(Notice::Joined { value, .. }) = state.join_take(at) else {
-                    unreachable!("the position is a joined notice");
+                // カーネルは、受け箱のその知らせが、その通し番号の仕事を取ったworkerの送った`Joined`であることを
+                // 確かめる (docs/spec/scheduler.mdの「`par`のforkとjoin」)
+                let Some(Notice::Joined { value, .. }) = state.join_take(at, serial) else {
+                    state.join_stop();
+                    drop(state);
+                    self.record(
+                        k,
+                        Cause::Fault(RunFault::Internal(
+                            "a join takes a notice that is not the joined value of its job",
+                        )),
+                    );
+                    return Err(Stop::Ended);
                 };
                 return Ok(value);
             }
@@ -552,12 +562,12 @@ impl Run {
                 signs.set_phase(k, Phase::Run);
                 return Err(stop);
             }
-            if !state.join_begin() {
+            if !state.join_begin(serial) {
                 drop(state);
                 self.record(
                     k,
                     Cause::Fault(RunFault::Internal(
-                        "a worker waits at a join while asleep, after it left or with nothing lent",
+                        "a worker waits at a join while asleep, after it left or for a job nobody holds",
                     )),
                 );
                 signs.set_phase(k, Phase::Run);

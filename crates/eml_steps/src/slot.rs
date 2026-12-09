@@ -127,15 +127,147 @@ pub struct Slot<N, J> {
     /// workerはループを出た (位置が`Left`である)。joinの待ちは欄の区間の中でこれを見て断る。
     left: bool,
     inbox: Vec<N>,
-    /// 受け箱の知らせごとに、それが`Joined`か。`inbox`と同じ長さである。
-    joined: Vec<bool>,
+    /// 受け箱の知らせごとに、それが`Joined`ならその仕事の通し番号。`inbox`と同じ長さである。
+    joined: Vec<Option<u64>>,
     open: Open<J>,
-    /// このworkerが出したjoinの仕事を取って持つworkerの数。
-    lent: usize,
+    /// このworkerが出したjoinの仕事のうち、ほかのworkerが取って持つものの通し番号。
+    lent: Lent,
+    /// joinで待つ仕事の通し番号。`joining`の間だけ意味を持つ。
+    want: u64,
     /// 機械の欄`k`のトークン。値はこの欄の眠った形の印、`woken`、`joining`、`advancing`、`left`、受け箱の長さ、開いた
-    /// 一覧の長さ、そのjoinの仕事の数、持つworkerの集合 (`lent`はその数)、受け箱の知らせごとの`Joined`の印である。
+    /// 一覧の長さ、そのjoinの仕事の数、ほかのworkerが持つ仕事の通し番号からそのworkerへの写像 (`lent`はその定義域)、
+    /// 受け箱の知らせごとの`Joined`の通し番号、待つ仕事の通し番号である。
     #[allow(dead_code, reason = "検証だけが読む")]
     tok: Tracked<Option<proto::slots>>,
+}
+
+/// このworkerが出したjoinの仕事のうち、ほかのworkerが取って持つものの通し番号。重なりはない。
+struct Lent {
+    serials: Vec<u64>,
+}
+
+impl Lent {
+    /// 通し番号の集合。
+    closed spec fn set(&self) -> Set<u64> {
+        self.serials@.to_set()
+    }
+
+    closed spec fn wf(&self) -> bool {
+        self.serials@.no_duplicates()
+    }
+
+    fn new() -> (r: Self)
+        ensures
+            r.wf(),
+            r.set() == Set::<u64>::empty(),
+    {
+        let r = Lent { serials: Vec::new() };
+        assert(r.serials@.to_set() =~= Set::<u64>::empty()) by {
+            broadcast use Seq::to_set_ensures;
+
+        };
+        r
+    }
+
+    fn position(&self, x: u64) -> (r: Option<usize>)
+        ensures
+            match r {
+                Some(i) => i < self.serials@.len() && self.serials@[i as int] == x,
+                None => !self.serials@.contains(x),
+            },
+    {
+        let mut i = 0;
+        while i < self.serials.len()
+            invariant
+                0 <= i <= self.serials@.len(),
+                forall|j: int| 0 <= j < i ==> self.serials@[j] != x,
+            decreases self.serials@.len() - i,
+        {
+            if self.serials[i] == x {
+                return Some(i);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    fn has(&self, x: u64) -> (r: bool)
+        ensures
+            r == self.set().contains(x),
+    {
+        broadcast use Seq::to_set_ensures;
+
+        self.position(x).is_some()
+    }
+
+    fn is_empty(&self) -> (r: bool)
+        ensures
+            r == (self.set().len() == 0),
+    {
+        broadcast use Seq::to_set_ensures;
+
+        if self.serials.len() == 0 {
+            assert(self.serials@.to_set() =~= Set::<u64>::empty());
+            true
+        } else {
+            proof {
+                assert(self.set().contains(self.serials@[0]));
+                vstd::set::lemma_set_contains_len(self.set(), self.serials@[0]);
+            }
+            false
+        }
+    }
+
+    fn add(&mut self, x: u64)
+        requires
+            old(self).wf(),
+            !old(self).set().contains(x),
+        ensures
+            final(self).wf(),
+            final(self).set() == old(self).set().insert(x),
+    {
+        broadcast use Seq::to_set_ensures;
+
+        let ghost before = self.serials@;
+        self.serials.push(x);
+        assert forall|y: u64| #[trigger]
+            self.serials@.contains(y) <==> (before.contains(y) || y == x) by {
+            if before.contains(y) {
+                let j = choose|j: int| 0 <= j < before.len() && before[j] == y;
+                assert(self.serials@[j] == y);
+            }
+            if y == x {
+                assert(self.serials@[before.len() as int] == x);
+            }
+            if self.serials@.contains(y) {
+                let j = choose|j: int| 0 <= j < self.serials@.len() && self.serials@[j] == y;
+                if j < before.len() {
+                    assert(before[j] == y);
+                }
+            }
+        };
+        assert(self.set() =~= old(self).set().insert(x));
+    }
+
+    fn take(&mut self, x: u64)
+        requires
+            old(self).wf(),
+            old(self).set().contains(x),
+        ensures
+            final(self).wf(),
+            final(self).set() == old(self).set().remove(x),
+    {
+        broadcast use Seq::to_set_ensures;
+
+        if let Some(i) = self.position(x) {
+            let ghost before = self.serials@;
+            self.serials.remove(i);
+            proof {
+                crate::sleepers::lemma_remove_keeps_no_duplicates(before, i as int);
+            }
+            assert(self.set() =~= old(self).set().remove(x));
+        }
+    }
 }
 
 impl<N, J> Slot<N, J> {
@@ -161,8 +293,10 @@ impl<N, J> Slot<N, J> {
             joins,
             lent: self.tok@->0.value().lent,
             joined: self.joined@,
+            want: self.want,
         })
-        &&& self.tok@->0.value().lent.len() == self.lent as nat
+        &&& self.lent.wf()
+        &&& self.lent.set() == self.tok@->0.value().lent.dom()
         &&& self.joined@.len() == self.inbox@.len()
     }
 
@@ -192,7 +326,8 @@ impl<N, J> Slot<N, J> {
             inbox: Vec::new(),
             joined: Vec::new(),
             open: Open::new(),
-            lent: 0,
+            lent: Lent::new(),
+            want: 0,
             tok: Tracked(Some(st)),
         }
     }
@@ -309,7 +444,7 @@ impl<N, J> Slot<N, J> {
         let tracked st = self.tok.borrow_mut().tracked_take();
         let tracked mut out;
         self.inbox.push(notice);
-        self.joined.push(false);
+        self.joined.push(None);
         let b: &Board = &self.board;
         proof {
             use_type_invariant(b);
@@ -349,14 +484,13 @@ impl<N, J> Slot<N, J> {
         if matches!(v, At::Out) {
             return None;
         }
-        let ok = match self.board.owner(h, Tracked(&g)) {
-            Some(o) => o as usize == t,
-            None => false,
+        let sr = match self.board.owner(h, Tracked(&g)) {
+            Some((o, sr)) if o as usize == t => sr,
+            _ => {
+                self.board.place(h, v, Tracked(g));
+                return None;
+            },
         };
-        if !ok {
-            self.board.place(h, v, Tracked(g));
-            return None;
-        }
         let ring = self.ring();
         let b: &Board = &self.board;
         proof {
@@ -367,14 +501,12 @@ impl<N, J> Slot<N, J> {
         let tracked mut po = po;
         let tracked st = self.tok.borrow_mut().tracked_take();
         proof {
-            b.inst.borrow().lent_has(h as nat, t as nat, &st, &ph);
-            vstd::set::lemma_set_contains_len(st.value().lent, h as nat);
-            vstd::set::lemma_set_remove_len(st.value().lent, h as nat);
+            b.inst.borrow().lent_has(h as nat, t as nat, sr, &st, &ph);
         }
-        self.lent -= 1;
+        self.lent.take(sr);
         b.seats[h].owner.write(Tracked(&mut po), None);
         self.inbox.push(notice);
-        self.joined.push(true);
+        self.joined.push(Some(sr));
         let tracked mut out;
         let tracked mut ph2;
         if self.sleeping {
@@ -387,6 +519,7 @@ impl<N, J> Slot<N, J> {
                     let tracked (Tracked(s2), Tracked(d2)) = b.inst.borrow().send_joined_sleeping(
                         h as nat,
                         t as nat,
+                        sr,
                         &mut rg,
                         st,
                         ph,
@@ -400,6 +533,7 @@ impl<N, J> Slot<N, J> {
                 let tracked (Tracked(s2), Tracked(d2)) = b.inst.borrow().send_joined_awake(
                     h as nat,
                     t as nat,
+                    sr,
                     st,
                     ph,
                 );
@@ -435,7 +569,7 @@ impl<N, J> Slot<N, J> {
                 return false;
             },
         }
-        if self.open.join_count() != 0 || self.lent != 0 || self.board.owner(
+        if self.open.join_count() != 0 || !self.lent.is_empty() || self.board.owner(
             k,
             Tracked(&g),
         ).is_some() {
@@ -497,21 +631,25 @@ impl<N, J> Slot<N, J> {
         self.inbox.as_slice()
     }
 
-    /// `wait_join`の待ちに入る。眠った形のworkerとループを出たworkerは項を動かしていないので、偽 (誤用) である。待つのは
-    /// ほかのworkerが持つ仕事だけなので、このworkerの仕事を持つworkerがいなければ偽 (誤用) である。
-    pub fn join_begin(&mut self) -> bool
+    /// `wait_join`で通し番号`serial`の仕事を待ち始める。眠った形のworkerとループを出たworkerは項を動かしていないので、
+    /// 偽 (誤用) である。待つのはほかのworkerが持つ仕事だけなので、その仕事をほかのworkerが持たなければ偽 (誤用) で
+    /// ある。
+    pub fn join_begin(&mut self, serial: u64) -> bool
         requires
             old(self).wf(),
         ensures
             final(self).wf(),
     {
-        if self.sleeping || self.left || self.lent == 0 {
+        if self.sleeping || self.left || !self.lent.has(serial) {
             return false;
         }
         self.joining = true;
+        self.want = serial;
         proof {
             let tracked st = self.tok.borrow_mut().tracked_take();
-            self.tok = Tracked(Some(self.board.inst.borrow().join_begin(self.k as nat, st)));
+            self.tok = Tracked(
+                Some(self.board.inst.borrow().join_begin(self.k as nat, serial, st)),
+            );
         }
         true
     }
@@ -530,15 +668,22 @@ impl<N, J> Slot<N, J> {
         }
     }
 
-    /// `wait_join`の待ちを、受け箱の`at`番目の知らせを取って出る。`None`: そこに`Joined`の知らせはない。
-    pub fn join_take(&mut self, at: usize) -> Option<N>
+    /// `wait_join`の待ちを、受け箱の`at`番目の知らせを取って出る。`None`: そこに通し番号`serial`の仕事の`Joined`の
+    /// 知らせはない。
+    pub fn join_take(&mut self, at: usize, serial: u64) -> Option<N>
         requires
             old(self).wf(),
         ensures
             final(self).wf(),
     {
-        if at >= self.inbox.len() || !self.joined[at] {
+        if at >= self.inbox.len() {
             return None;
+        }
+        match self.joined[at] {
+            Some(sr) if sr == serial => {},
+            _ => {
+                return None;
+            },
         }
         self.joining = false;
         let n = self.inbox.remove(at);
@@ -546,7 +691,7 @@ impl<N, J> Slot<N, J> {
         proof {
             let tracked st = self.tok.borrow_mut().tracked_take();
             self.tok = Tracked(
-                Some(self.board.inst.borrow().join_take(self.k as nat, at as nat, st)),
+                Some(self.board.inst.borrow().join_take(self.k as nat, at as nat, serial, st)),
             );
         }
         Some(n)
@@ -633,19 +778,29 @@ impl<N, J> Slot<N, J> {
             final(self).wf(),
     {
         let j = self.k;
-        if self.board.owner(k, Tracked(&g)).is_some() || self.lent == usize::MAX {
+        if self.board.owner(k, Tracked(&g)).is_some() {
             self.board.place(k, At::Roam, Tracked(g));
             return Visit::Misuse;
         }
-        let before = self.open.join_count();
-        let (serial, job) = match self.open.take_oldest() {
+        let (serial, join) = match self.open.oldest() {
             Some(x) => x,
             None => {
                 self.board.place(k, At::Roam, Tracked(g));
                 return Visit::Empty;
             },
         };
-        let join = self.open.join_count() != before;
+        // 一覧の通し番号は重ならないので、持たれた仕事の番号と同じものはない。カーネルはそれを確かめてから取る
+        if join && self.lent.has(serial) {
+            self.board.place(k, At::Roam, Tracked(g));
+            return Visit::Misuse;
+        }
+        let job = match self.open.take_oldest() {
+            Some((_, job)) => job,
+            None => {
+                self.board.place(k, At::Roam, Tracked(g));
+                return Visit::Misuse;
+            },
+        };
         let len = self.open.len();
         let b: &Board = &self.board;
         proof {
@@ -659,17 +814,13 @@ impl<N, J> Slot<N, J> {
         let tracked mut t2;
         let tracked mut ph2;
         if join {
-            proof {
-                b.inst.borrow().unlent(k as nat, j as nat, &st, &ph);
-                vstd::set::lemma_set_insert_len(st.value().lent, k as nat);
-            }
-            self.lent += 1;
-            b.seats[k].owner.write(Tracked(&mut po), Some(j as u32));
+            self.lent.add(serial);
+            b.seats[k].owner.write(Tracked(&mut po), Some((j as u32, serial)));
             atomic_with_ghost!(
                 &b.seats[j].listed => store(len);
                 ghost l => {
                     let tracked (Tracked(l2), Tracked(s2), Tracked(h2), Tracked(d2)) =
-                        b.inst.borrow().foreign_join(k as nat, j as nat, l, st, t, ph);
+                        b.inst.borrow().foreign_join(k as nat, j as nat, serial, l, st, t, ph);
                     l = l2;
                     st2 = s2;
                     t2 = h2;
@@ -729,12 +880,11 @@ impl<N, J> Slot<N, J> {
         if !due || start > u32::MAX as usize || done >= u32::MAX as usize || self.board.owner(
             k,
             Tracked(&g),
-        ).is_some() || self.lent == usize::MAX {
+        ).is_some() {
             self.board.place(k, v, Tracked(g));
             return Visit::Misuse;
         }
-        let before = self.open.join_count();
-        let (serial, job) = match self.open.take_oldest() {
+        let (serial, join) = match self.open.oldest() {
             Some(x) => x,
             None => {
                 let b: &Board = &self.board;
@@ -761,7 +911,19 @@ impl<N, J> Slot<N, J> {
                 return Visit::Empty;
             },
         };
-        if self.open.join_count() != before {
+        // 一覧の通し番号は重ならないので、持たれた仕事の番号と同じものはない。カーネルはそれを確かめてから取る
+        if join && self.lent.has(serial) {
+            self.board.place(k, v, Tracked(g));
+            return Visit::Misuse;
+        }
+        let job = match self.open.take_oldest() {
+            Some((_, job)) => job,
+            None => {
+                self.board.place(k, v, Tracked(g));
+                return Visit::Misuse;
+            },
+        };
+        if join {
             self.scan_lend(k, at, Ghost(sub), serial, job, Tracked(g))
         } else {
             self.scan_cell(k, at, Ghost(sub), serial, job, Tracked(g))
@@ -843,7 +1005,7 @@ impl<N, J> Slot<N, J> {
             k != old(self).k,
             old(self).board.grips(k as nat, At::Idle { at, e: idle::Effect::Scan, sub }, g),
             Board::holder(g) is None,
-            old(self).lent < usize::MAX,
+            !old(self).lent.set().contains(serial),
             sub is None || sub is Scan,
             crate::proto::visits(
                 old(self).board.n as nat,
@@ -869,17 +1031,13 @@ impl<N, J> Slot<N, J> {
         let tracked mut st2;
         let tracked mut t2;
         let tracked mut ph2;
-        proof {
-            b.inst.borrow().unlent(k as nat, j as nat, &st, &ph);
-            vstd::set::lemma_set_insert_len(st.value().lent, k as nat);
-        }
-        self.lent += 1;
-        b.seats[k].owner.write(Tracked(&mut po), Some(j as u32));
+        self.lent.add(serial);
+        b.seats[k].owner.write(Tracked(&mut po), Some((j as u32, serial)));
         atomic_with_ghost!(
             &b.seats[j].listed => store(len);
             ghost l => {
                 let tracked (Tracked(l2), Tracked(s2), Tracked(h2), Tracked(d2)) =
-                    b.inst.borrow().scan_take_join(k as nat, j as nat, l, st, t, ph);
+                    b.inst.borrow().scan_take_join(k as nat, j as nat, serial, l, st, t, ph);
                 l = l2;
                 st2 = s2;
                 t2 = h2;

@@ -380,9 +380,9 @@ pub proof fn the_rest_frames(s: State, w: World, s2: State, w2: World, step: Ste
         Step::send_sleeping(_) => {},
         Step::send_awake(_) => {},
         Step::drain(_) => {},
-        Step::join_begin(_) => {},
+        Step::join_begin(_, _) => {},
         Step::join_stop(_) => {},
-        Step::join_take(_, _) => {},
+        Step::join_take(_, _, _) => {},
         Step::push(_, _) => {},
         Step::probe(_) => {},
         Step::take(_, _) => {},
@@ -398,12 +398,12 @@ pub proof fn the_rest_frames(s: State, w: World, s2: State, w2: World, step: Ste
         Step::scan_take(_, _) => {},
         Step::scan_miss(_, _) => {},
         Step::foreign(_, _) => {},
-        Step::foreign_join(_, _) => {},
-        Step::scan_take_join(_, _) => {},
+        Step::foreign_join(_, _, _) => {},
+        Step::scan_take_join(_, _, _) => {},
         Step::roam(_) => {},
         Step::unroam(_) => {},
-        Step::send_joined_sleeping(_, _) => {},
-        Step::send_joined_awake(_, _) => {},
+        Step::send_joined_sleeping(_, _, _) => {},
+        Step::send_joined_awake(_, _, _) => {},
         Step::scan_end(_) => {},
         Step::park_refuse(_) => {},
         Step::park_begin(_) => {},
@@ -717,9 +717,9 @@ pub proof fn the_rest_frames2(s: State, w: World, s2: State, w2: World, step: St
         Step::send_sleeping(_) => {},
         Step::send_awake(_) => {},
         Step::drain(_) => {},
-        Step::join_begin(_) => {},
+        Step::join_begin(_, _) => {},
         Step::join_stop(_) => {},
-        Step::join_take(_, _) => {},
+        Step::join_take(_, _, _) => {},
         Step::push(_, _) => {},
         Step::probe(_) => {},
         Step::take(_, _) => {},
@@ -735,12 +735,12 @@ pub proof fn the_rest_frames2(s: State, w: World, s2: State, w2: World, step: St
         Step::scan_take(_, _) => {},
         Step::scan_miss(_, _) => {},
         Step::foreign(_, _) => {},
-        Step::foreign_join(_, _) => {},
-        Step::scan_take_join(_, _) => {},
+        Step::foreign_join(_, _, _) => {},
+        Step::scan_take_join(_, _, _) => {},
         Step::roam(_) => {},
         Step::unroam(_) => {},
-        Step::send_joined_sleeping(_, _) => {},
-        Step::send_joined_awake(_, _) => {},
+        Step::send_joined_sleeping(_, _, _) => {},
+        Step::send_joined_awake(_, _, _) => {},
         Step::scan_end(_) => {},
         Step::park_refuse(_) => {},
         Step::park_dec(_) => {},
@@ -1177,16 +1177,15 @@ pub proof fn stop_after_leave(s: State, w: World, k: nat, pc: verdict::Pc, seen:
 }
 
 // ---- 動けない状態 ----
-/// worker `k`が動けない。joinで待ち、その仕事のどれかをほかのworkerがまだ持つか、worker 0なら判定の`Wait`か
-/// `WaitUntil`で眠った形に、ほかのworkerなら`Sleep`で眠った形にある。持つworkerのいないjoinの待ちは動ける。取られた
-/// 仕事の`Joined`はみな受け箱にあるからである。
+/// worker `k`が動けない。joinで待ち、待つ仕事の`Joined`が受け箱にないか、worker 0なら判定の`Wait`か`WaitUntil`で
+/// 眠った形に、ほかのworkerなら`Sleep`で眠った形にある。受け箱にその`Joined`があれば、待つworkerはそれを取れる。
 pub open spec fn blocked(s: State, k: nat) -> bool {
     if k == 0 {
         ||| waiting(s.hands[0]) && s.slots[0].sleeping
-        ||| s.slots[0].joining && s.slots[0].lent.len() > 0
+        ||| s.slots[0].joining && !s.slots[0].joined.contains(Some(s.slots[0].want))
     } else {
         ||| s.slots[k].sleeping && proto::slept(s.hands[k])
-        ||| s.slots[k].joining && s.slots[k].lent.len() > 0
+        ||| s.slots[k].joining && !s.slots[k].joined.contains(Some(s.slots[k].want))
     }
 }
 
@@ -1198,21 +1197,19 @@ pub open spec fn gated(s: State, k: nat) -> bool {
     &&& s.slots[0].advancing
 }
 
-/// joinで待つworker `k`の仕事を、ほかのworker `u`が持つ。
+/// joinで待つworker `k`の待つ仕事の`Joined`が受け箱になければ、その仕事をほかのworker `u`が持つ。
 pub proof fn lent_to(s: State, k: nat) -> (u: nat)
     requires
         s.invariant(),
         k < s.n,
         s.slots[k].joining,
-        s.slots[k].lent.len() > 0,
+        !s.slots[k].joined.contains(Some(s.slots[k].want)),
     ensures
         u < s.n,
-        s.held[u] == Some(k),
+        s.held[u] == Some((k, s.slots[k].want)),
 {
-    vstd::set::lemma_set_choose_len(s.slots[k].lent);
-    let u = s.slots[k].lent.choose();
-    assert(s.slots[k].lent.contains(u));
-    u
+    assert(s.slots[k].lent.dom().contains(s.slots[k].want));
+    s.slots[k].lent[s.slots[k].want]
 }
 
 /// 止まりのない間、ループを出ていないworkerがみな動けないなら、joinの仕事を持つworkerはない。持つworkerは眠った

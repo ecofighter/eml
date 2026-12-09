@@ -152,15 +152,16 @@ joinはまず、自分の欄の1つの区間で、`fork::take_own(serial)`によ
 
 項は戻る前に自分のしたforkをどれもjoinするので、項の間のworkerの一覧にjoinの仕事はない。`Ok`を返した項を閉じるとき、ループはworkerの自分の一覧をその欄の1つの区間で読み、まだそこに載っているjoinの仕事は`Internal("an item returns with a fork it did not join")`である。閉じる前にほかのworkerが取った仕事は、`Joined`の規則が見つける。
 
-joinの仕事はカーネルの事実である。カーネルは、各一覧のjoinの仕事の数と、各workerの出したjoinの仕事を取って持つworkerの集合 (`lent`) と、受け箱のどの知らせが`Joined`かを持つ。joinの仕事を取ったworkerはそれを持つworkerになり、その`Joined`を`Slot::send_joined`で送るまで持つ。持つ仕事の持ち主は、workerの位置とともに`Board`の席にある。カーネルは次の呼び出しを何も変えずに断り、シェルはどれも`RunFault::Internal`として記録する。
+joinの仕事はカーネルの事実である。カーネルは、各一覧のjoinの仕事の数と、各workerの出したjoinの仕事のうちほかのworkerが取って持つものの通し番号とそれを持つworker (`lent`) と、受け箱のどの知らせがどの仕事の`Joined`かと、joinで待つworkerが待つ仕事の通し番号を持つ。joinの仕事を取ったworkerはそれを持つworkerになり、その`Joined`を`Slot::send_joined`で送るまで持つ。持つ仕事の持ち主と通し番号は、workerの位置とともに`Board`の席にあり、`send_joined`は知らせにその通し番号を記す。カーネルは次の呼び出しを何も変えずに断り、シェルはどれも`RunFault::Internal`として記録する。
 
 - `Roam`にも空きの手順の走査の中にもないworkerが、ほかのworkerの一覧から取ること
 - joinの仕事を持つworkerが、ほかのworkerの一覧から取ること
 - 自分の一覧にjoinの仕事があるか、自分の仕事を持つworkerがいるか、ほかのworkerの仕事を持つworkerの`roam`
 - joinの仕事を持つworkerの`Park`
 - 受け手の仕事を持たないworkerからの`Joined` (`send_joined`)
-- 自分の仕事を持つworkerのいないjoinの待ち (`join_begin`)
-- `Joined`でない知らせを取るjoinの待ち (`join_take`)
+- ほかのworkerがもう持つ仕事と同じ通し番号のjoinの仕事を取ること (一覧の通し番号は重ならないので起きない)
+- ほかのworkerが持たない仕事を待つjoinの待ち (`join_begin`)
+- 渡した通し番号の仕事の`Joined`でない知らせを取るjoinの待ち (`join_take`)
 - joinで待つworkerが受け箱を取ること (`Slot::take_notices`)
 
 ### 子の `evv`
@@ -517,7 +518,7 @@ Verusはまた、7つの主張を証明する (`eml_steps`の`claims.rs`)。1つ
 - `claims::no_listed_job_is_stranded`: ループを出たworkerも去るところのworkerもいない間、どれかの開いた一覧に仕事があれば、眠った形にない取る側のworker (分かれた席のメインのworkerでないworker) がいるか、起こしを運ぶworker (積んだ後でまだ`waiting`を読んでいない出す側、受け渡しを決めてまだ行っていないworker、`Wake`の相手を持つworker) がいる。取る側は自分の一覧に仕事があるうちは眠らない (`Park`が拒む)。メインのworkerは自分の一覧を見ずに眠り、その一覧を守るのは出すことの`waiting`の読みである。取る側がどれも眠った形にあるなら、運ばれる起こしはその仕事のためのものである。仕事のある一覧はメインのworkerのもので、メインのworker自身が起こしを運び、`Wake`の相手を持つならそれは取る側である。workerがループを出た後については何も述べない
 - `claims::a_deadlock_has_no_source`: 判定が`Deadlock`と答えるとき、それを決めた判定の読みについて次が成り立つ。`Registry`は期限もシグナルを待つタスクも読まず、根は閉じていなかった。進行中の操作も読まなかったか、driverが何も進められないと答えていた。登録表の事実は、その判定の`Count`から`Own`が`running`を読んだ時点まで変わらず、`Registry`が読んだものはその時点の事実だった。登録表の事実を変えるのは、眠った形にないworkerと、ENDの後にループを出たworkerか呼ぶスレッドの片付けだけで (ST-6)、前者は`claims::the_verdict_ends_only_when_quiet`の (1) か`Own`の`woken`の読みが、後者はENDの後なので`Own`の止まりの読みが見るからである。`Own`は`holds`を偽と読み、mail、`NOTICE`、止まりもworker 0の欄の区間で静かと読んだ (ST-1)。`holds`を偽と読んだことはその読みについての事実で、その後に`holds`が立つことは除かない
 - `claims::the_clock_moves_only_while_held`: 仮想の時計の値が変わるのは、worker 0が時計を持つ間 (`hold`から`free`まで) だけである。それは環境の手順の仮定 (ST-4) で、主張の中身は`claims::the_clock_is_held_at_rest`との組み合わせである。時計が変わるとき、ループを出ていないほかのworkerはみな休んでいる。休むworkerは項を動かさず何も集めないので (ST-2)、時計が変わるのは、worker 0のほかのworkerが項を動かさず何も集めない間だけである
-- `claims::every_block_is_the_end_or_waits_on_a_source`: ループを出ていないworkerがみな動けないか時計の門で止められているとき、次が成り立つ。動けないとは、joinで待ち、その仕事をほかのworkerがまだ持つか、worker 0なら判定の`Wait`か`WaitUntil`で、ほかのworkerなら`Sleep`で眠った形にあることで、門で止められているとは、worker 0が時計を進める間に`Gate`の前にいることである。持つworkerのいないjoinの待ちは、取られた仕事の`Joined`をみな受け箱に持ち、自分の`Joined`を取る (ST-1)。門で止められたworkerはいない。門が閉じているのはworker 0が時計を持つ間だけで、そのworker 0は動けない形にないからである。時計を持つことは、期限のあるdriverの待ちである (ST-4)。worker 0が判定で眠った形にあるなら、ループを出たworkerも去るところのworkerもいない。`bye`がworker 0を起こし、`Park`は止まりを読んだ区間で眠った形を断るからである。止まりがなければ、joinで待つworkerはなく、worker 0は判定で眠った形にあり、判定の待つ源が立っている。源とは、期限、進行中の操作、シグナルを待つタスク、`holds`のどれかか、`holds`を下ろした呼び出しがまだworker 0を起こしていないことである。joinで待つworkerの仕事を持つworkerは、カーネルが持つworkerの`Park`を断るので眠った形になく、止まりがなければループを出ていないので、動けないならそれもjoinで待つ。ほかの一覧から取るのは何も出さず何も持たないworkerだけなので、この待ちの列は仕事を取った順に進み、どこかで動けるworkerに行き着く。ほかのworkerが眠った形のままでいる間の待ちは、最後の`Own`の読みが決めたもので、その読みは今の登録表の事実か、worker 0を起こすものを読んだ。`holds`もその下ろしもなければ、worker 0の待ちは、今の登録表の事実に`verdict::decide_spec`が答える効果である。止まりがあれば、その止まりを読んだ`Own`の後の判定は`Stop`と答える
+- `claims::every_block_is_the_end_or_waits_on_a_source`: ループを出ていないworkerがみな動けないか時計の門で止められているとき、次が成り立つ。動けないとは、joinで待ち、待つ仕事の`Joined`が受け箱にないか、worker 0なら判定の`Wait`か`WaitUntil`で、ほかのworkerなら`Sleep`で眠った形にあることで、門で止められているとは、worker 0が時計を進める間に`Gate`の前にいることである。待つ仕事の`Joined`が受け箱にあれば、待つworkerはそれを取れる。門で止められたworkerはいない。門が閉じているのはworker 0が時計を持つ間だけで、そのworker 0は動けない形にないからである。時計を持つことは、期限のあるdriverの待ちである (ST-4)。worker 0が判定で眠った形にあるなら、ループを出たworkerも去るところのworkerもいない。`bye`がworker 0を起こし、`Park`は止まりを読んだ区間で眠った形を断るからである。止まりがなければ、joinで待つworkerはなく、worker 0は判定で眠った形にあり、判定の待つ源が立っている。源とは、期限、進行中の操作、シグナルを待つタスク、`holds`のどれかか、`holds`を下ろした呼び出しがまだworker 0を起こしていないことである。joinで待つworkerの仕事を持つworkerは、カーネルが持つworkerの`Park`を断るので眠った形になく、止まりがなければループを出ていないので、動けないならそれもjoinで待つ。ほかの一覧から取るのは何も出さず何も持たないworkerだけなので、この待ちの列は仕事を取った順に進み、どこかで動けるworkerに行き着く。ほかのworkerが眠った形のままでいる間の待ちは、最後の`Own`の読みが決めたもので、その読みは今の登録表の事実か、worker 0を起こすものを読んだ。`holds`もその下ろしもなければ、worker 0の待ちは、今の登録表の事実に`verdict::decide_spec`が答える効果である。止まりがあれば、その止まりを読んだ`Own`の後の判定は`Stop`と答える
 
 証明が捕まえないもの。これらはシェルのテスト、TSan、Miriが確かめる。
 
@@ -536,7 +537,7 @@ Verusが`eml_heap`と`eml_steps`について証明することのほかに、ス
 
 A群、シェルによるカーネルの実行。カーネルはプロトコルの状態とそのどの読み書きも機械`proto`に結びつける (「証明すること」)。A群は、その結びつけがカーネルの外で拠りどころにするものである。結びつけはほかに、Verus、vstd、`verus_state_machines_macros`のVerusSyncのトークンの規則に拠る。
 
-- ST-1、事実: シェルがカーネルの関数に渡す事実 (止めるビットと止まりの記録、`mail.pending`、`NOTICE`、登録表の`timer`、`ops`、`signal_waiters`、`root`、`ready`、`other`、driverの待ちの答え) は真で、仕様が定める所で読む。`Own`では、シェルはmail、`NOTICE`、止まりの事実を、2つのカーネルの呼び出しの間に、worker 0の欄の同じ区間の中で読む。シェルは、ENDを立ててからworkerをループから出す (`bye`と`leave`の前)。ENDは`finish`の中の`clear_end`まで下りない。`finish`は、ほかのすべてのworkerのスレッドをjoinした後に動く (join自身がpanicしたときを除く)。`Park`では、シェルは止まりの事実を欄の同じ区間の中で読む。シェルが`Slot::publish`に渡す`join`は、仕事がjoinの仕事であるかのとおりで、`Slot::send_joined`に渡す知らせは`Joined`で、それだけである。`world.rs`のモデルは`clear_end`の前までを扱い、その後はどのworkerのスレッドもカーネルを呼ばない
+- ST-1、事実: シェルがカーネルの関数に渡す事実 (止めるビットと止まりの記録、`mail.pending`、`NOTICE`、登録表の`timer`、`ops`、`signal_waiters`、`root`、`ready`、`other`、driverの待ちの答え) は真で、仕様が定める所で読む。`Own`では、シェルはmail、`NOTICE`、止まりの事実を、2つのカーネルの呼び出しの間に、worker 0の欄の同じ区間の中で読む。シェルは、ENDを立ててからworkerをループから出す (`bye`と`leave`の前)。ENDは`finish`の中の`clear_end`まで下りない。`finish`は、ほかのすべてのworkerのスレッドをjoinした後に動く (join自身がpanicしたときを除く)。`Park`では、シェルは止まりの事実を欄の同じ区間の中で読む。シェルが`Slot::publish`に渡す`join`は、仕事がjoinの仕事であるかのとおりである。`world.rs`のモデルは`clear_end`の前までを扱い、その後はどのworkerのスレッドもカーネルを呼ばない
 - ST-2、待ち、鳴らし、行う者: シェルが待つのは、カーネルの関数が待てと答えた所だけで、待ちから戻るたびにカーネルに入り直す。鳴らしを返すカーネルの関数の区間の後には、その欄の条件変数、`Park`のwaker、driverのwakerを鳴らす。wakerは、鳴らしを後の待ちまで覚えている (`crates/eml_io/tests/real.rs`の`wakes_before_a_wait_end_only_that_wait`)。シェルはworker `k`の手順を、worker `k`のスレッドでだけ、手順の関数が与える順に呼ぶ。`Gate`が`Held`と答えた後、workerはworker 0の欄で待って聞き直し、`Passed`までほかに何もしない。
 - ST-3: `std::sync::Mutex`、`Condvar`、スレッドのparkは、文書のとおりに動く
 - ST-4、時計: 仮想の時計の値が変わるのは、worker 0の期限のあるdriverの待ちの中だけで、その待ちに入るのは、真と答えた`hold`から`free`までの間だけである。仮想の時計のrunでは、worker 0のほかのworkerは自分のdriverの待ちを持たない。`world.rs`の環境の手順`the_clock_moves`がこれを書く

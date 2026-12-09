@@ -27,12 +27,12 @@ pub type Parts<N, J> = (Arc<Board>, Vec<Slot<N, J>>, Set);
 pub(crate) type Grip = Option<(proto::hands, Perm)>;
 
 /// 位置とともに動く許し: 位置を書いた欄の許し、機械の`held[k]`のトークン、その写しを書いた欄の許し。
-pub(crate) type Perm = (PointsTo<At>, proto::held, PointsTo<Option<u32>>);
+pub(crate) type Perm = (PointsTo<At>, proto::held, PointsTo<Option<(u32, u64)>>);
 
-/// 持つjoinの仕事の持ち主の写しが表す機械の値。
-pub open spec fn lift(o: Option<u32>) -> Option<nat> {
+/// 持つjoinの仕事の持ち主と通し番号の写しが表す機械の値。
+pub open spec fn lift(o: Option<(u32, u64)>) -> Option<(nat, u64)> {
     match o {
-        Some(x) => Some(x as nat),
+        Some((x, sr)) => Some((x as nat, sr)),
         None => None,
     }
 }
@@ -148,7 +148,7 @@ struct_with_invariants!{
     #[repr(align(128))]
     pub(crate) struct Seat {
         pub(crate) cell: PCell<At>,
-        pub(crate) owner: PCell<Option<u32>>,
+        pub(crate) owner: PCell<Option<(u32, u64)>>,
         pub(crate) at: AtomicBool<_, Grip, _>,
         pub(crate) listed: AtomicU64<_, proto::listed, _>,
         #[allow(dead_code, reason = "検証だけが読む")]
@@ -267,14 +267,14 @@ impl Board {
         }
     }
 
-    /// 権利`g`のworkerが持つjoinの仕事の持ち主 (機械の`held[k]`)。
-    pub(crate) open spec fn holder(g: Grip) -> Option<nat> {
+    /// 権利`g`のworkerが持つjoinの仕事の持ち主と通し番号 (機械の`held[k]`)。
+    pub(crate) open spec fn holder(g: Grip) -> Option<(nat, u64)> {
         g.unwrap().1.1.value()
     }
 
-    /// 位置の権利`g`のworker `k`が持つjoinの仕事の持ち主を、写しから読む。
+    /// 位置の権利`g`のworker `k`が持つjoinの仕事の持ち主と通し番号を、写しから読む。
     #[inline(always)]
-    pub(crate) fn owner(&self, k: usize, Tracked(g): Tracked<&Grip>) -> (r: Option<u32>)
+    pub(crate) fn owner(&self, k: usize, Tracked(g): Tracked<&Grip>) -> (r: Option<(u32, u64)>)
         requires
             self.tokened(k as nat, *g),
         ensures
@@ -979,7 +979,7 @@ impl Board {
             crate::proto::fill_is(n as nat, fresh);
             crate::proto::fill_is(n as nat, Pos::Work);
             crate::proto::fill_is(n as nat, 0nat);
-            crate::proto::fill_is(n as nat, Option::<nat>::None);
+            crate::proto::fill_is(n as nat, Option::<(nat, u64)>::None);
         }
         let mut seats: Vec<Seat> = Vec::new();
         let mut i: usize = 0;
@@ -1000,7 +1000,7 @@ impl Board {
                 held_toks.instance_id() == id,
                 forall|k: nat| i <= k < n ==> (#[trigger] held_toks.map().dom().contains(k)),
                 forall|k: nat|
-                    i <= k < n ==> (#[trigger] held_toks.map()[k]) == Option::<nat>::None,
+                    i <= k < n ==> (#[trigger] held_toks.map()[k]) == Option::<(nat, u64)>::None,
             decreases n - i,
         {
             assert(hand_toks.map().dom().contains(i as nat));
@@ -1018,7 +1018,7 @@ impl Board {
                     held_toks.map(),
                     i as nat,
                     n as nat,
-                    Option::<nat>::None,
+                    Option::<(nat, u64)>::None,
                 );
                 crate::proto::rest_after_remove(
                     hands_were,

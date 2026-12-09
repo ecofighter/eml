@@ -299,6 +299,44 @@ impl<J> Open<J> {
         }
     }
 
+    /// `take_oldest`が次に取る仕事の通し番号と、それがjoinの仕事か。取る前に読むので、カーネルは取りを断るかを先に
+    /// 決められる。
+    pub(crate) fn oldest(&self) -> (r: Option<(u64, bool)>)
+        requires
+            self.wf(),
+        ensures
+            match r {
+                Some((sr, join)) => if join {
+                    &&& self.joins().len() > 0
+                    &&& self.cells().len() == 0 || self.joins()[0].0 < self.cells()[0].0
+                    &&& sr == self.joins()[0].0
+                } else {
+                    &&& self.cells().len() > 0
+                    &&& self.joins().len() == 0 || self.cells()[0].0 <= self.joins()[0].0
+                    &&& sr == self.cells()[0].0
+                },
+                None => self.joins().len() == 0 && self.cells().len() == 0,
+            },
+    {
+        let nj = self.joins.len();
+        let nc = self.cells.len();
+        if nj == 0 && nc == 0 {
+            return None;
+        }
+        let from_joins = if nj == 0 {
+            false
+        } else if nc == 0 {
+            true
+        } else {
+            self.joins[0].0 < self.cells[0].0
+        };
+        if from_joins {
+            Some((self.joins[0].0, true))
+        } else {
+            Some((self.cells[0].0, false))
+        }
+    }
+
     /// joinの仕事の数。
     pub(crate) fn join_count(&self) -> (r: usize)
         ensures
