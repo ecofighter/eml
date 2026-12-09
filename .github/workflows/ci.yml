@@ -271,9 +271,14 @@ jobs:
       - name: cargo verus verify -p eml_heap
         id: verify
         run: nix develop -c cargo verus verify -p eml_heap
+      # 関数ごとの証明の費用は、この検証の出力から読む。検証を2回流さないためである (docs/implementation/testing.mdの「`eml_steps`の検証」)
       - name: cargo verus verify -p eml_steps
+        id: verify_steps
         if: ${{ !cancelled() && steps.verify.outcome != 'skipped' }}
-        run: nix develop -c cargo verus verify -p eml_steps
+        run: nix develop -c cargo verus verify -p eml_steps -- --time-expanded --output-json > verus-steps.json
+      - name: per-function proof cost of eml_steps
+        if: ${{ !cancelled() && steps.verify_steps.outcome == 'success' }}
+        run: python3 nix/verus-cost.py verus-steps.json
       - name: verusfmt --check
         if: ${{ !cancelled() && steps.verify.outcome != 'skipped' }}
         run: |
