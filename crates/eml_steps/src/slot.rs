@@ -70,6 +70,8 @@ pub enum Rise {
     Asleep,
     /// 眠りを終えた。次の効果を持つ。
     Rose(idle::Effect),
+    /// 眠りはもう終わっていて、位置は`Work`である。何も変えていない。
+    Awake,
 }
 
 /// 判定の条件変数の待ちの出口の答え。
@@ -1489,7 +1491,9 @@ impl<N, J> Slot<N, J> {
 
     /// メインのworkerが、`Park`が戻った後か`Pending::run`を呼んだ後に、眠りが終わったかを読む。何かが起こしたか、受け箱
     /// に知らせがあるか、`ready` (ループにすることがあるか止まりの途中) なら、眠った形にまだあれば形を終えて`running`に
-    /// 数え、`woken`を下ろし、次の効果を答える。仮想の時計では次に時計の門を通る。
+    /// 数え、`woken`を下ろし、次の効果を答える。仮想の時計では次に時計の門を通る。もう眠りを終えたメインのworker (位置
+    /// `Work`) には、何も変えずに`Awake`と答える。シェルは眠りの写しを持たず、`Park`の中からいつでもこれを呼ぶからである
+    /// (docs/spec/scheduler.mdの「メインのworkerの待ち」)。ほかの位置からの呼び出しは誤用である。
     pub fn rise(&mut self, ready: bool) -> Rise
         requires
             old(self).wf(),
@@ -1503,7 +1507,11 @@ impl<N, J> Slot<N, J> {
         let (v, x, Tracked(g)) = self.board.take_idle(k, None, idle::Effect::Sleep);
         let pc = match x {
             Some((pc, _)) => pc,
+            // `take_idle`は位置を戻した
             None => {
+                if matches!(v, At::Work) {
+                    return Rise::Awake;
+                }
                 return Rise::Misuse;
             },
         };

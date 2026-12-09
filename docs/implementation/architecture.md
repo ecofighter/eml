@@ -88,7 +88,7 @@ eml_clink        Cの関数をつなぐ。Craneliftの橋渡しの関数と、C�
 eml_native       ネイティブのコード生成器の土台 (emlのコード、adapter、補助の関数、thunkのCraneliftのフラグを作る唯一の関数abi::isa、シグネチャ、thunk)。eml_extern、eml_cabi、eml_clink、eml_lir、eml_runtime、eml_heap (レイアウトの定数だけ) に依存する
 eml_runtime      ネイティブのコードが呼ぶエントリ (記述子の表、plainとshimの包み、利用者のCの関数の呼び出しの補助)、エントリのstub (eml_enter、eml_fatal)、実行の駆動 (Image、workerの構造体、run、census、上限の類)、組み込みの関数が実行時に何であるかを与える層。externの行の一覧 (行のmoduleごとにマクロ`rows!`で書く。スケジューラに触れない行はrows/sync.rs) と、組み込みが持つ値 (定数の箱と空の`MutArray`) を作る関数 (constants.rs) と、`concat`の2つの行の本体 (rows/concat.rs) と、利用者のCの関数の呼び出しの部品 (ハンドルの中身`CHandle`、`Panic`の理由`Raise`、`handle_new`。rows/handle.rs) と、`Std.Tls`の腕 (tls.rs) と、`Std.Gui`の腕とGUIの`Park` (gui.rs。スケジューラには`Gate`の操作を通して触れる) を持つ。eml_cabi、eml_extern、eml_heap、eml_sched、eml_stepsに依存し、feature `tls`の下ではeml_tlsに、feature `gui`の下ではeml_guiにも依存する。Cranelift、eml_lir、eml_core_ir、eml_nativeには依存しない
 eml_cabi         C の関数を呼ぶコードのポインタ (Bridge、Dtor、CCall、Linked)。eml_extern だけに依存する
-eml_steps        スケジューラの判断 (仕事の開いた一覧、ループの次の手順、空きの手順、判定、眠っているworkerの集合、上限の表) をVerusで証明した関数。vstdとその状態機械のマクロ (`verus_state_machines_macros`) だけに依存する
+eml_steps        スケジューラの判断 (仕事の開いた一覧、ループの次の手順、空きの手順、判定、眠っているworkerの集合、上限の表) をVerusで証明した関数と、プロトコルの状態を持つカーネル (`Board`、`Slot`、`Set`)。カーネルの状態機械 (`proto`)、runの外のもの (`world`)、スケジューラについての主張 (`claims`) もVerusで証明する。vstdとその状態機械のマクロ (`verus_state_machines_macros`) だけに依存する
 eml_heap         ランタイムの核 (語、物体、確保器、RC、検査モード、Ctx、extern)。vstdだけに依存する
 eml_core_ir      型付き HIR → Core IR (基本ブロックの列)。最適化と evidence passing のパスと、LIR への変換
 eml_lir          LIR (box、RC、末尾呼び出しを明示する基本ブロックの列)。box/unbox の挿入、構造体を葉に開くパス、縮約、dup/decref/release の挿入、reuse のパス
@@ -496,7 +496,7 @@ HIR への変換では、名前解決に加えて、名前の重複と未定義�
   - 自分から戻るdriverの待ち (本物の時計でのほかのworkerの`Sleep`、`WaitUntil`、`Advance`、メインのworkerの`Park`) は、起こす側がまだ終わらせていなければ自分の欄の区間で眠った形を終わらせ、カーネルの次の効果の前に、driverが満期にしたもの (その区画の期限が来たtimer、完了) を準備のできた列に、または持ち主への知らせとして集める。ループは`Look`をパスごとに1回しか出さないので、判定は過ぎた期限のためにループへ戻らず、すぐに戻る`WaitUntil`で待つ
   - `stalled`と答えたdriverの待ちは、眠った形をそのままにする。この答えの後、判定は`WaitUntil`をもう出さない。本物の時計では`Wait`で待ち、`Advance`はtimerがあるときにだけ出す
 - 主張の文は`claims.rs`にだけ置き、その証明に使う補題は`proto.rs`か`world.rs`に置く。環境の手順と仮定した事実は`world.rs`にだけ置き、どれもそれが拠る[スケジューラ](../spec/scheduler.md)の「信頼の一覧」の行を名指す。環境の状態は機械`proto`に入れない。`world.rs`の手順は機械の遷移でなく、カーネルは行わないので、遷移がどれもカーネルで呼ばれることの確かめの外にある
-- 変更のゲートは`cargo verus verify -p eml_steps`、verusfmt、テスト、clippyで、benchのゲートはない ([テスト戦略](testing.md)の「`eml_steps`の検証」)
+- 変更のゲートは`cargo verus verify -p eml_steps`、verusfmt、テスト、clippyである。`Slot::publish`、`Open::push`、`Slot::take_own`、`idle::step`を変えたときは、forkの道の費用も確かめる。1つのworkerの`pfib 30`を親のコミットと比べて2%以内に収め、forkの道が呼び手に畳まれていることを見る ([テスト戦略](testing.md)の「`eml_steps`の検証」)
 
 ## `eml_sched`の内部
 

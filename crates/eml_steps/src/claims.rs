@@ -240,7 +240,7 @@ pub proof fn every_block_is_the_end_or_waits_on_a_source(s: State, w: World)
             pc.at is Owned && seen.stop == w.stop ==> (#[trigger] verdict::step_spec(pc, seen)).1
                 == verdict::Effect::Stop,
 {
-    nobody_is_gated(s);
+    world::nobody_is_gated(s);
     assert forall|k: nat| k < s.n && !(s.hands[k] is Left) implies #[trigger] world::blocked(
         s,
         k,
@@ -274,30 +274,6 @@ pub proof fn every_block_is_the_end_or_waits_on_a_source(s: State, w: World)
         assert(s.calm);
         verdict::step_keeps_the_rules(w.pc_own, w.seen_own);
         world::waits_on_a_source(w.pc_own, w.seen_own);
-    }
-}
-
-/// 門で止められたworkerがいれば、worker 0は時計を持ち、動けない形にも門にもない。
-proof fn nobody_is_gated(s: State)
-    requires
-        s.invariant(),
-        forall|k: nat|
-            k < s.n && !(s.hands[k] is Left) ==> #[trigger] world::blocked(s, k) || world::gated(
-                s,
-                k,
-            ),
-    ensures
-        forall|k: nat| k < s.n ==> !(#[trigger] world::gated(s, k)),
-{
-    if exists|k: nat| k < s.n && #[trigger] world::gated(s, k) {
-        assert(proto::holding(s.hands[0]));
-        assert(proto::roaming(s.hands[0]));
-        assert(s.slots[0].lent.len() == 0);
-        assert(!(s.hands[0] is Left));
-        assert(world::blocked(s, 0) || world::gated(s, 0));
-        if s.slots[0].joining && !s.slots[0].joined.contains(Some(s.slots[0].want)) {
-            vstd::set::lemma_set_contains_len(s.slots[0].lent.dom(), s.slots[0].want);
-        }
     }
 }
 

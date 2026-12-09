@@ -147,6 +147,17 @@ pub(crate) enum Parked {
     Zero { next: IdleEffect },
 }
 
+/// メインのworkerの眠りの出口 (`Run::rise`) の答え。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Risen {
+    /// 眠りを終えた。次の効果を持つ。
+    Rose(IdleEffect),
+    /// 眠りのままである。
+    Asleep,
+    /// 眠りはもう終わっていた。カーネルは何も変えていない。
+    Awake,
+}
+
 impl Run {
     /// `workers`個のworkerの、合わせた席のrunの状態。時間の基準は`clock`である。
     pub(crate) fn new(control: Arc<Control>, workers: usize, clock: RunClock) -> Run {
@@ -667,11 +678,19 @@ impl Run {
     /// メインのworker `k`が、`Park`が戻った後か`Pending::run`を呼んだ後に、眠りが終わったかを読む区間。何かが起こした
     /// か、受け箱に知らせがあるか、止まりの途中か、`ready` (準備のできた列が空でないか、driverに出した操作がある) なら、
     /// 眠った形にまだあれば形を終えて自分を`running`に数え、`woken`を下ろし、次の効果を返す。そうでなければ眠りのままで
-    /// `None`である。仮想の時計では、次の効果は時計の門である (docs/spec/scheduler.mdの「メインのworkerの待ち」「時計」)。
-    pub(crate) fn rise(&self, k: u32, ready: bool) -> Result<Option<IdleEffect>, RunFault> {
+    /// ある。仮想の時計では、次の効果は時計の門である。もう眠りを終えたメインのworkerには、何も変えずに`Awake`と答える
+    /// (docs/spec/scheduler.mdの「メインのworkerの待ち」「時計」)。
+    pub(crate) fn rise(&self, k: u32, ready: bool) -> Result<Risen, RunFault> {
         let mut state = self.state(k as usize);
         let stopping = self.stopping(k as usize);
-        rose(state.rise(ready || stopping))
+        match state.rise(ready || stopping) {
+            Rise::Rose(next) => Ok(Risen::Rose(next)),
+            Rise::Asleep => Ok(Risen::Asleep),
+            Rise::Awake => Ok(Risen::Awake),
+            Rise::Misuse => Err(RunFault::Internal(
+                "a rise of a worker that is not the parked main worker",
+            )),
+        }
     }
 
     /// driverを持たないメインのworker `k`の`Park`の待ち。眠った形が終わるまで欄の条件変数で待つ。位置は変えず、眠りを
@@ -1008,17 +1027,6 @@ impl Run {
 /// `waiting`を数える関数の答え。`None`は誤用である。
 fn counted(next: Option<IdleEffect>) -> Result<IdleEffect, RunFault> {
     next.ok_or(RunFault::Internal("a worker counts itself out of its turn"))
-}
-
-/// メインのworkerの眠りの出口の答え。`None`は眠りのままである。
-fn rose(rise: Rise) -> Result<Option<IdleEffect>, RunFault> {
-    match rise {
-        Rise::Rose(next) => Ok(Some(next)),
-        Rise::Asleep => Ok(None),
-        Rise::Misuse => Err(RunFault::Internal(
-            "a rise of a worker that is not the parked main worker",
-        )),
-    }
 }
 
 /// `wake`を動かし、panicせずに戻ったかを返す。panicのpayloadは自分のcatchの下で落とし、その2度目のpanicのpayloadは

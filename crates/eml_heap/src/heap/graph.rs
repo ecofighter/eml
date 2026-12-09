@@ -651,7 +651,7 @@ pub(crate) struct Objects<M> {
     /// たどりが rc を負にした物体の数 (`Stats` の `shared`)。検査モードだけで数え、速いモードでは 0 のまま触れない。
     /// 証明する不変条件の外にある
     pub(crate) shared: u64,
-    /// 検査モードで訪れた節点の番地 (`Heap` の `seen`)。速いモードでは作らないまま触れない。
+    /// 検査モードで訪れた節点の番地 (`Heap`の`seen`)。速いモードでは作らないまま触れない。
     pub(crate) seen: Seen,
     /// たどりの間ヒープから預かる、付けた塊の権限の写し。塊の節点はここから読む。
     pub(crate) env: Tracked<Env>,

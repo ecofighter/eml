@@ -668,7 +668,7 @@ mod tests {
     use crate::driver::Clock;
     use crate::job::{Done, Job, Marked};
     use crate::policy::InOrder;
-    use crate::run::{Parked, Run, Signs};
+    use crate::run::{Parked, Risen, Run, Signs};
 
     /// worker `k`が効果`effect`から空きの手順を順に行い、仕事に戻る。
     fn to_work(run: &Run, k: u32, mut effect: IdleEffect) {
@@ -746,7 +746,7 @@ mod tests {
         assert_eq!(run.own().unwrap(), Effect::Restart);
         to_work(&run, 0, run.end().unwrap());
         assert_eq!(count_in_turn(&run), Effect::Lists);
-        assert_eq!(run.rise(1, true).unwrap(), Some(IdleEffect::Work));
+        assert_eq!(run.rise(1, true).unwrap(), Risen::Rose(IdleEffect::Work));
         let (_, effect) = run.push(1, job, false).unwrap();
         to_work(&run, 1, effect);
         assert!(!matches!(run.park(1).unwrap(), Parked::Awake { .. }));

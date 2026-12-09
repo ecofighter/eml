@@ -1516,6 +1516,26 @@ pub proof fn nobody_runs(s: Map<nat, SlotG>, h: Map<nat, Pos>, i: nat)
     }
 }
 
+/// 門で止められたworkerがいれば、worker 0は時計を持ち、動けない形にも門にもない。
+pub proof fn nobody_is_gated(s: State)
+    requires
+        s.invariant(),
+        forall|k: nat| k < s.n && !(s.hands[k] is Left) ==> #[trigger] blocked(s, k) || gated(s, k),
+    ensures
+        forall|k: nat| k < s.n ==> !(#[trigger] gated(s, k)),
+{
+    if exists|k: nat| k < s.n && #[trigger] gated(s, k) {
+        assert(proto::holding(s.hands[0]));
+        assert(proto::roaming(s.hands[0]));
+        assert(s.slots[0].lent.len() == 0);
+        assert(!(s.hands[0] is Left));
+        assert(blocked(s, 0) || gated(s, 0));
+        if s.slots[0].joining && !s.slots[0].joined.contains(Some(s.slots[0].want)) {
+            vstd::set::lemma_set_contains_len(s.slots[0].lent.dom(), s.slots[0].want);
+        }
+    }
+}
+
 /// `Own`の後に決めた`Wait`か`WaitUntil`は、期限、操作、シグナルを待つタスクか、真と読んだ`holds`を待つ。
 pub proof fn waits_on_a_source(pc: verdict::Pc, seen: verdict::Seen)
     ensures

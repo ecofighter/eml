@@ -712,6 +712,32 @@ fn sleeps_reads_the_sleeping_form_without_moving() {
     assert_eq!(r.at(2).rise(false), Rise::Rose(I::Gate));
 }
 
+/// もう眠りを終えたメインのworker (位置`Work`) への`rise`は、何も変えずに`Awake`と答える。シェルは眠りの写しを
+/// 持たず、`Park`の中からいつでも`rise`を呼ぶからである。時計の門の前や`Roam`など、ほかの位置からは誤用である。
+#[test]
+fn a_rise_of_a_risen_main_worker_answers_awake() {
+    let r = run(3, 2, true);
+    // runの始めのメインのworkerは起きていて、位置は`Work`である
+    assert_eq!(r.at(2).rise(true), Rise::Awake);
+    assert_eq!(r.at(2).park(false), Parked::Slept { next: I::Sleep });
+    assert_eq!(r.at(2).rise(true), Rise::Rose(I::Gate));
+    // 時計の門の前は`Work`でない
+    assert_eq!(r.at(2).rise(true), Rise::Misuse);
+    assert_eq!(r.at(0).pass(2), Gate::Passed(I::Work));
+    assert_eq!(r.at(2).rise(false), Rise::Awake);
+    assert_eq!(r.at(2).rise(true), Rise::Awake);
+    // `Awake`は位置を変えないので、メインのworkerはそのまま出せる
+    assert_eq!(
+        r.at(2).publish(5, false),
+        Published::Pushed {
+            serial: 0,
+            next: I::Work
+        }
+    );
+    assert!(r.at(2).roam());
+    assert_eq!(r.at(2).rise(true), Rise::Misuse);
+}
+
 /// 走査は自分の欄を訪れない。
 #[test]
 fn a_scan_does_not_visit_its_own_slot() {

@@ -17,8 +17,8 @@
       url = "https://github.com/verus-lang/verus/releases/download/release%2F0.2026.12.06.d8ac11a/verus-0.2026.12.06.d8ac11a-x86-linux.zip";
       flake = false;
     };
-    # verusfmtのreleaseのtar.xz。rustfmtは`verus!`の中を整えないので、`eml_heap`のコードはこれで整える。バージョンを上げるときは、
-    # 2つのinputのURLと`nix/verusfmt.nix`の`version`を揃えて変える (docs/implementation/testing.mdの「Verus」)
+    # verusfmtのreleaseのtar.xz。rustfmtは`verus!`の中を整えないので、`eml_heap`と`eml_steps`のコードはこれで整える。
+    # バージョンを上げるときは、2つのinputのURLと`nix/verusfmt.nix`の`version`を揃えて変える (docs/implementation/testing.mdの「Verus」)
     verusfmt-aarch64-darwin = {
       url = "https://github.com/verus-lang/verusfmt/releases/download/v0.7.5/verusfmt-aarch64-apple-darwin.tar.xz";
       flake = false;

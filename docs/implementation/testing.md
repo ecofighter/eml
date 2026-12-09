@@ -122,7 +122,7 @@
 
 Verus (0.2026.12.06.d8ac11a)は、ふだんのdevShellが`verus`と`cargo-verus`を入れる。flakeは、releaseのzipを系ごとのinput (`verus-aarch64-darwin`、`verus-x86_64-linux`) にし、`nix/verus.nix`が要る部品 (`libvstd.rlib`と`vstd.vir`を含む) だけを展開する。Verusの起動の部分はrustupでtoolchainを探すが、devShellの`verus`はrustupを使わない (`VERUS_USE_RUSTUP=0`)。代わりに、Verusが求めるバージョンのfenixの`rustc`の`lib`を、rust_verifyが読むライブラリの道 (macOSは`DYLD_FALLBACK_LIBRARY_PATH`、LinuxはautoPatchelfと`LD_LIBRARY_PATH`) に足す。rust_verifyは公式のバージョンのlibrustc_driverに繋がるので、sourceから組むnixpkgsのrustcでは動かないためである。Verusのバージョンを上げるときは、2つのinputのURL、`nix/verus.nix`の`version`、`rust-toolchain.toml`の`channel`と`flake.nix`の`stable`の`sha256`、`eml_heap`と`eml_steps`のvstdのバージョン (cargo-verusのtoolchainの表が指すバージョン) を揃えて変え、`cargo verus verify --check-toolchain`で確かめる。`sha256`が古いままだと、評価がhashの食い違いで止まる。
 
-rustfmtは`verus!`の中を整えないので、`eml_heap`の`verus!`の中は`verusfmt --verus-only`で整え、外は`cargo fmt`で整える。verusfmtは`verus!`の外をedition 2021の書式で整え、edition 2024の`cargo fmt`とimportの並びが食い違うためである。verusfmt (0.7.5) もreleaseのarchiveをflakeのinputにし、`nix/verusfmt.nix`がdevShellに入れる。バージョンを上げるときは、2つのinputのURLと`nix/verusfmt.nix`の`version`を揃えて変える。clippyは`verus!`の展開の後のコードも見るので、Verusの書き方から出る警告は、`lib.rs`の頭で理由を書いて`allow`する。
+rustfmtは`verus!`の中を整えないので、`eml_heap`と`eml_steps`の`verus!`の中は`verusfmt --verus-only`で整え、外は`cargo fmt`で整える。verusfmtは`verus!`の外をedition 2021の書式で整え、edition 2024の`cargo fmt`とimportの並びが食い違うためである。verusfmt (0.7.5) もreleaseのarchiveをflakeのinputにし、`nix/verusfmt.nix`がdevShellに入れる。バージョンを上げるときは、2つのinputのURLと`nix/verusfmt.nix`の`version`を揃えて変える。clippyは`verus!`の展開の後のコードも見るので、Verusの書き方から出る警告は、`lib.rs`の頭で理由を書いて`allow`する。
 
 ### 単体テスト
 
@@ -229,6 +229,8 @@ explorerが進みを確かめるのは、ふだんの境界 (2つまでの取る
 たどり着く状態が飛ばされるのは、2つの状態が128ビットのdigestを共有するときだけである。digestは異なる接頭辞の上の2つのSipHashの値で、独立な乱数の関数のように振る舞うなら、10^9個の状態でその確率は10^-20を下回る。`State::digest`は`State`とworkerの構造体を`..`なしで分解するので、どちらかに足したフィールドは、ハッシュに入れるまでエラーか、clippyが拒む使わない変数の警告になる。`Open`と`Sleepers`は読むための関数を通してハッシュする。`Open`の通し番号の数え手は、publishし積んだ仕事から決まるのでハッシュしない。どちらの型に足したフィールドも、手でハッシュに足す。
 
 `idle::step`、`verdict::step`、`plan::next`、`Open`、`Sleepers`を変えたら、ふだんのテスト、網羅の行、`long_`の行を流し直す。
+
+`par`のforkは毎回`Slot::publish`、`Open::push`、`Slot::take_own`、`idle::step`を通り、その費用はインライン化に左右される。どれかを変えたら、1つのworkerの`pfib 30`を親のコミットと比べて測り直す。両方のコミットでreleaseの`eml_cli`をビルドし、`timeout 20 taskset -c 0-7 <eml> run --workers 1 bench/pfib.em 30`を21回ずつ、2つのバイナリで交互に3巡流す。どの巡でも、変更の側の実時間の中央値が親の中央値より2%を超えて増えてはならない。さらに、`idle::step`と`Slot::publish`が呼び手に畳まれていることを確かめる。`objdump -d -C --no-show-raw-insn target/release/eml`で、`eml_sched::idle::publish`の本体 (その記号がなければ、forkの道を含む呼び手) に、`eml_steps::idle::step`と`eml_steps::slot::Slot<..>::publish`への`call`がないことを見る。
 
 ```sh
 cargo verus verify -p eml_steps                                            # Verusの証明
