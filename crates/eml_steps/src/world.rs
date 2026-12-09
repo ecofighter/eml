@@ -71,7 +71,9 @@ pub open spec fn mail_moves(w: World, w2: World) -> bool {
     w2 == World { mail: w2.mail, notice: w2.notice, ..w }
 }
 
-/// 止まりはいつでも立つ。ENDは`clear_end`まで下りない (ST-1)。そこはモデルの外である。
+/// 止まりはいつでも立ち、下りない。止めるビットと止まりの記録はrunの始まりから`clear_end`までどれも下りず、runの間は
+/// 誰も`Control::clear`も`begin_run`も呼ばない。ENDも`clear_end`まで下りない (ST-1)。`clear_end`の後はモデルの外
+/// である。
 pub open spec fn stop_rises(w: World, w2: World) -> bool {
     w2 == World { stop: true, ..w }
 }
@@ -114,8 +116,9 @@ pub open spec fn own_seen(o: VSub, mail: bool, notice: bool, stop: bool) -> verd
 ///   等しい。
 /// - `own_facts`: mail、`NOTICE`、止まりは、2つの`Own`の呼び出しの間に、worker 0の欄の同じ区間で読む (ST-1)。
 ///   読んだ後の環境の手順は`own_facts`と入れ替えられるので、読みは`own_facts`の時点の値とする。
-/// - `Own`の呼び出しと`Slot::lower_holds`は、どれもworker 0の欄をシェルの`Mutex`の下で持つ (ST-3)。だから
-///   `lower_holds`が`holds`を下ろしてからworker 0を起こすまでの間に、`Own`の遷移は来ない。
+/// - `Own`の呼び出しと`Slot::lower_holds`は、どれもworker 0の欄を`&mut Slot`で持ち、`lower_holds`は`holds`を
+///   下ろすこととworker 0を起こすことを1つの呼び出しで行う。だから、その間に`Own`の遷移は来ない。これはカーネルの
+///   `&mut Slot`の排他で、シェルはその`&mut`を欄の`Mutex`から得る (ST-3)。
 /// - `bye`と`leave`: シェルはENDを立ててからworkerをループから出す (ST-1)。
 /// - `park_zero(stop)`: `Park`はworker 0の止まりの事実を欄の同じ区間で読んでカーネルに渡す (ST-1)。読んだ後の環境の
 ///   手順は`own_facts`と同じく入れ替えられる。
@@ -153,7 +156,8 @@ pub open spec fn performs(s: State, w: World, s2: State, w2: World, step: Step) 
     }
 }
 
-/// 組の最初の状態。
+/// 組の最初の状態。世界の欄 (登録表の事実、mail、`NOTICE`、止まり、時計、履歴) はわざと縛らない。どんな値から
+/// 始まる実行もモデルに含まれ、主張はそのすべてについて成り立つ。
 pub open spec fn init(s: State, w: World) -> bool {
     exists|n: nat, mw: nat, virt: bool| State::initialize(s, n, mw, virt)
 }
@@ -364,6 +368,8 @@ pub proof fn frame_keeps(s: State, w: World, s2: State)
 }
 
 /// 判定の`count`から`own_facts`までの遷移、`lower_holds`、`wake`のほかの遷移は、`reads`について何も変えない。
+/// 1つの問いで全部の遷移を場合分けすると、解く側の費用がほかの宣言に引きずられて倍ほどに揺れるので、遷移の組ごとの
+/// 補題に分ける。
 pub proof fn the_rest_frames(s: State, w: World, s2: State, w2: World, step: Step)
     requires
         proto::typed(0, s.hands[0], s.virt),
@@ -375,47 +381,179 @@ pub proof fn the_rest_frames(s: State, w: World, s2: State, w2: World, step: Ste
     ensures
         frames(s, s2, w.stop),
 {
+    if step is send_sleeping || step is send_awake || step is send_joined_sleeping
+        || step is send_joined_awake || step is drain || step is join_begin || step is join_stop
+        || step is join_take {
+        the_rest_frames_sends(s, w, s2, w2, step);
+    } else if step is push || step is probe || step is take || step is enlist || step is delist
+        || step is roam || step is unroam {
+        the_rest_frames_lists(s, w, s2, w2, step);
+    } else if step is inc_sleepers || step is dec_sleepers || step is inc_searching
+        || step is dec_searching || step is pass_on || step is carry_wake_sleeping
+        || step is carry_wake_awake {
+        the_rest_frames_counts(s, w, s2, w2, step);
+    } else if step is scan_take || step is scan_take_join || step is scan_miss || step is foreign
+        || step is foreign_join || step is scan_end {
+        the_rest_frames_scans(s, w, s2, w2, step);
+    } else if step is park_refuse || step is park_begin || step is park_dec || step is park_undo
+        || step is park_zero {
+        the_rest_frames_parks(s, w, s2, w2, step);
+    } else if step is wake_zero_lower || step is sleep_exit || step is self_wake
+        || step is zero_woke_sleeping || step is zero_woke_awake || step is rise_self {
+        the_rest_frames_rises(s, w, s2, w2, step);
+    } else if step is pass || step is rest || step is after_wait || step is hold || step is free
+        || step is end_sleeping || step is end_awake || step is raise_holds {
+        the_rest_frames_verdicts(s, w, s2, w2, step);
+    } else if step is bye_sleeping || step is bye_awake || step is leave_peer
+        || step is leave_zero {
+        the_rest_frames_leaves(s, w, s2, w2, step);
+    } else {
+        reveal(State::next_strong_by);
+    }
+}
+
+proof fn the_rest_frames_sends(s: State, w: World, s2: State, w2: World, step: Step)
+    requires
+        proto::typed(0, s.hands[0], s.virt),
+        performs(s, w, s2, w2, step),
+        step is send_sleeping || step is send_awake || step is send_joined_sleeping
+            || step is send_joined_awake || step is drain || step is join_begin || step is join_stop
+            || step is join_take,
+    ensures
+        frames(s, s2, w.stop),
+{
     reveal(State::next_strong_by);
     match step {
         Step::send_sleeping(_) => {},
         Step::send_awake(_) => {},
+        Step::send_joined_sleeping(_, _, _) => {},
+        Step::send_joined_awake(_, _, _) => {},
         Step::drain(_) => {},
         Step::join_begin(_, _) => {},
         Step::join_stop(_) => {},
         Step::join_take(_, _, _) => {},
+        _ => {},
+    }
+}
+
+proof fn the_rest_frames_lists(s: State, w: World, s2: State, w2: World, step: Step)
+    requires
+        proto::typed(0, s.hands[0], s.virt),
+        performs(s, w, s2, w2, step),
+        step is push || step is probe || step is take || step is enlist || step is delist
+            || step is roam || step is unroam,
+    ensures
+        frames(s, s2, w.stop),
+{
+    reveal(State::next_strong_by);
+    match step {
         Step::push(_, _) => {},
         Step::probe(_) => {},
         Step::take(_, _) => {},
+        Step::enlist(_) => {},
+        Step::delist(_, _) => {},
+        Step::roam(_) => {},
+        Step::unroam(_) => {},
+        _ => {},
+    }
+}
+
+proof fn the_rest_frames_counts(s: State, w: World, s2: State, w2: World, step: Step)
+    requires
+        proto::typed(0, s.hands[0], s.virt),
+        performs(s, w, s2, w2, step),
+        step is inc_sleepers || step is dec_sleepers || step is inc_searching
+            || step is dec_searching || step is pass_on || step is carry_wake_sleeping
+            || step is carry_wake_awake,
+    ensures
+        frames(s, s2, w.stop),
+{
+    reveal(State::next_strong_by);
+    match step {
         Step::inc_sleepers(_) => {},
         Step::dec_sleepers(_) => {},
         Step::inc_searching(_) => {},
         Step::dec_searching(_) => {},
-        Step::enlist(_) => {},
-        Step::delist(_, _) => {},
         Step::pass_on(_) => {},
         Step::carry_wake_sleeping(_, _) => {},
         Step::carry_wake_awake(_, _) => {},
+        _ => {},
+    }
+}
+
+proof fn the_rest_frames_scans(s: State, w: World, s2: State, w2: World, step: Step)
+    requires
+        proto::typed(0, s.hands[0], s.virt),
+        performs(s, w, s2, w2, step),
+        step is scan_take || step is scan_take_join || step is scan_miss || step is foreign
+            || step is foreign_join || step is scan_end,
+    ensures
+        frames(s, s2, w.stop),
+{
+    reveal(State::next_strong_by);
+    match step {
         Step::scan_take(_, _) => {},
+        Step::scan_take_join(_, _, _) => {},
         Step::scan_miss(_, _) => {},
         Step::foreign(_, _) => {},
         Step::foreign_join(_, _, _) => {},
-        Step::scan_take_join(_, _, _) => {},
-        Step::roam(_) => {},
-        Step::unroam(_) => {},
-        Step::send_joined_sleeping(_, _, _) => {},
-        Step::send_joined_awake(_, _, _) => {},
         Step::scan_end(_) => {},
+        _ => {},
+    }
+}
+
+proof fn the_rest_frames_parks(s: State, w: World, s2: State, w2: World, step: Step)
+    requires
+        proto::typed(0, s.hands[0], s.virt),
+        performs(s, w, s2, w2, step),
+        step is park_refuse || step is park_begin || step is park_dec || step is park_undo
+            || step is park_zero,
+    ensures
+        frames(s, s2, w.stop),
+{
+    reveal(State::next_strong_by);
+    match step {
         Step::park_refuse(_) => {},
         Step::park_begin(_) => {},
         Step::park_dec(_) => {},
         Step::park_undo(_) => {},
         Step::park_zero(_) => {},
+        _ => {},
+    }
+}
+
+proof fn the_rest_frames_rises(s: State, w: World, s2: State, w2: World, step: Step)
+    requires
+        proto::typed(0, s.hands[0], s.virt),
+        performs(s, w, s2, w2, step),
+        step is wake_zero_lower || step is sleep_exit || step is self_wake
+            || step is zero_woke_sleeping || step is zero_woke_awake || step is rise_self,
+    ensures
+        frames(s, s2, w.stop),
+{
+    reveal(State::next_strong_by);
+    match step {
         Step::wake_zero_lower(_) => {},
         Step::sleep_exit(_) => {},
         Step::self_wake(_) => {},
         Step::zero_woke_sleeping() => {},
         Step::zero_woke_awake() => {},
         Step::rise_self(_) => {},
+        _ => {},
+    }
+}
+
+proof fn the_rest_frames_verdicts(s: State, w: World, s2: State, w2: World, step: Step)
+    requires
+        proto::typed(0, s.hands[0], s.virt),
+        performs(s, w, s2, w2, step),
+        step is pass || step is rest || step is after_wait || step is hold || step is free
+            || step is end_sleeping || step is end_awake || step is raise_holds,
+    ensures
+        frames(s, s2, w.stop),
+{
+    reveal(State::next_strong_by);
+    match step {
         Step::pass(_) => {},
         Step::rest() => {},
         Step::after_wait(_) => {},
@@ -424,6 +562,20 @@ pub proof fn the_rest_frames(s: State, w: World, s2: State, w2: World, step: Ste
         Step::end_sleeping() => {},
         Step::end_awake() => {},
         Step::raise_holds() => {},
+        _ => {},
+    }
+}
+
+proof fn the_rest_frames_leaves(s: State, w: World, s2: State, w2: World, step: Step)
+    requires
+        proto::typed(0, s.hands[0], s.virt),
+        performs(s, w, s2, w2, step),
+        step is bye_sleeping || step is bye_awake || step is leave_peer || step is leave_zero,
+    ensures
+        frames(s, s2, w.stop),
+{
+    reveal(State::next_strong_by);
+    match step {
         Step::bye_sleeping(_) => {},
         Step::bye_awake(_) => {},
         Step::leave_peer(_) => {},
@@ -699,7 +851,7 @@ pub proof fn frame2_keeps(s: State, w: World, s2: State)
 }
 
 /// 判定の`count`、`registry`、`Own`の遷移、`holds`、`wake`、ループを出ること、`Park`のほかの遷移は、判定の待ちの
-/// 理由について何も変えない。
+/// 理由について何も変えない。`the_rest_frames`と同じく、遷移の組ごとの補題に分ける。
 pub proof fn the_rest_frames2(s: State, w: World, s2: State, w2: World, step: Step)
     requires
         proto::typed(0, s.hands[0], s.virt),
@@ -712,36 +864,135 @@ pub proof fn the_rest_frames2(s: State, w: World, s2: State, w2: World, step: St
     ensures
         frames2(s, s2),
 {
+    if step is send_sleeping || step is send_awake || step is send_joined_sleeping
+        || step is send_joined_awake || step is drain || step is join_begin || step is join_stop
+        || step is join_take {
+        the_rest_frames2_sends(s, w, s2, w2, step);
+    } else if step is push || step is probe || step is take || step is enlist || step is delist
+        || step is roam || step is unroam {
+        the_rest_frames2_lists(s, w, s2, w2, step);
+    } else if step is inc_sleepers || step is dec_sleepers || step is inc_searching
+        || step is dec_searching || step is pass_on || step is carry_wake_sleeping
+        || step is carry_wake_awake {
+        the_rest_frames2_counts(s, w, s2, w2, step);
+    } else if step is scan_take || step is scan_take_join || step is scan_miss || step is foreign
+        || step is foreign_join || step is scan_end {
+        the_rest_frames2_scans(s, w, s2, w2, step);
+    } else if step is park_refuse || step is park_dec || step is park_undo
+        || step is wake_zero_lower || step is sleep_exit || step is self_wake
+        || step is zero_woke_sleeping || step is zero_woke_awake || step is rise_self {
+        the_rest_frames2_parks(s, w, s2, w2, step);
+    } else if step is pass || step is lists_visit || step is lists_end || step is rest
+        || step is after_wait || step is hold || step is free || step is end_sleeping
+        || step is end_awake || step is raise_holds {
+        the_rest_frames2_verdicts(s, w, s2, w2, step);
+    } else {
+        reveal(State::next_strong_by);
+    }
+}
+
+proof fn the_rest_frames2_sends(s: State, w: World, s2: State, w2: World, step: Step)
+    requires
+        proto::typed(0, s.hands[0], s.virt),
+        performs(s, w, s2, w2, step),
+        step is send_sleeping || step is send_awake || step is send_joined_sleeping
+            || step is send_joined_awake || step is drain || step is join_begin || step is join_stop
+            || step is join_take,
+    ensures
+        frames2(s, s2),
+{
     reveal(State::next_strong_by);
     match step {
         Step::send_sleeping(_) => {},
         Step::send_awake(_) => {},
+        Step::send_joined_sleeping(_, _, _) => {},
+        Step::send_joined_awake(_, _, _) => {},
         Step::drain(_) => {},
         Step::join_begin(_, _) => {},
         Step::join_stop(_) => {},
         Step::join_take(_, _, _) => {},
+        _ => {},
+    }
+}
+
+proof fn the_rest_frames2_lists(s: State, w: World, s2: State, w2: World, step: Step)
+    requires
+        proto::typed(0, s.hands[0], s.virt),
+        performs(s, w, s2, w2, step),
+        step is push || step is probe || step is take || step is enlist || step is delist
+            || step is roam || step is unroam,
+    ensures
+        frames2(s, s2),
+{
+    reveal(State::next_strong_by);
+    match step {
         Step::push(_, _) => {},
         Step::probe(_) => {},
         Step::take(_, _) => {},
+        Step::enlist(_) => {},
+        Step::delist(_, _) => {},
+        Step::roam(_) => {},
+        Step::unroam(_) => {},
+        _ => {},
+    }
+}
+
+proof fn the_rest_frames2_counts(s: State, w: World, s2: State, w2: World, step: Step)
+    requires
+        proto::typed(0, s.hands[0], s.virt),
+        performs(s, w, s2, w2, step),
+        step is inc_sleepers || step is dec_sleepers || step is inc_searching
+            || step is dec_searching || step is pass_on || step is carry_wake_sleeping
+            || step is carry_wake_awake,
+    ensures
+        frames2(s, s2),
+{
+    reveal(State::next_strong_by);
+    match step {
         Step::inc_sleepers(_) => {},
         Step::dec_sleepers(_) => {},
         Step::inc_searching(_) => {},
         Step::dec_searching(_) => {},
-        Step::enlist(_) => {},
-        Step::delist(_, _) => {},
         Step::pass_on(_) => {},
         Step::carry_wake_sleeping(_, _) => {},
         Step::carry_wake_awake(_, _) => {},
+        _ => {},
+    }
+}
+
+proof fn the_rest_frames2_scans(s: State, w: World, s2: State, w2: World, step: Step)
+    requires
+        proto::typed(0, s.hands[0], s.virt),
+        performs(s, w, s2, w2, step),
+        step is scan_take || step is scan_take_join || step is scan_miss || step is foreign
+            || step is foreign_join || step is scan_end,
+    ensures
+        frames2(s, s2),
+{
+    reveal(State::next_strong_by);
+    match step {
         Step::scan_take(_, _) => {},
+        Step::scan_take_join(_, _, _) => {},
         Step::scan_miss(_, _) => {},
         Step::foreign(_, _) => {},
         Step::foreign_join(_, _, _) => {},
-        Step::scan_take_join(_, _, _) => {},
-        Step::roam(_) => {},
-        Step::unroam(_) => {},
-        Step::send_joined_sleeping(_, _, _) => {},
-        Step::send_joined_awake(_, _, _) => {},
         Step::scan_end(_) => {},
+        _ => {},
+    }
+}
+
+proof fn the_rest_frames2_parks(s: State, w: World, s2: State, w2: World, step: Step)
+    requires
+        proto::typed(0, s.hands[0], s.virt),
+        performs(s, w, s2, w2, step),
+        step is park_refuse || step is park_dec || step is park_undo || step is wake_zero_lower
+            || step is sleep_exit || step is self_wake || step is zero_woke_sleeping
+            || step is zero_woke_awake || step is rise_self,
+    ensures
+        frames2(s, s2),
+{
+    reveal(State::next_strong_by);
+    match step {
         Step::park_refuse(_) => {},
         Step::park_dec(_) => {},
         Step::park_undo(_) => {},
@@ -751,6 +1002,22 @@ pub proof fn the_rest_frames2(s: State, w: World, s2: State, w2: World, step: St
         Step::zero_woke_sleeping() => {},
         Step::zero_woke_awake() => {},
         Step::rise_self(_) => {},
+        _ => {},
+    }
+}
+
+proof fn the_rest_frames2_verdicts(s: State, w: World, s2: State, w2: World, step: Step)
+    requires
+        proto::typed(0, s.hands[0], s.virt),
+        performs(s, w, s2, w2, step),
+        step is pass || step is lists_visit || step is lists_end || step is rest
+            || step is after_wait || step is hold || step is free || step is end_sleeping
+            || step is end_awake || step is raise_holds,
+    ensures
+        frames2(s, s2),
+{
+    reveal(State::next_strong_by);
+    match step {
         Step::pass(_) => {},
         Step::lists_visit(_) => {},
         Step::lists_end() => {},

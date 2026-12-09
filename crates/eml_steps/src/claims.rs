@@ -228,6 +228,7 @@ pub proof fn every_block_is_the_end_or_waits_on_a_source(s: State, w: World)
         !w.stop ==> world::waiting(s.hands[0]) && s.slots[0].sleeping,
         !w.stop ==> forall|k: nat|
             0 < k < s.n ==> (#[trigger] s.slots[k]).sleeping && proto::slept(s.hands[k]),
+        !w.stop ==> forall|k: nat| k < s.n ==> !(#[trigger] s.slots[k]).joining,
         !w.stop ==> w.reg.timer || w.reg.ops || w.reg.signal_waiters || s.holds || w.lowering,
         !w.stop ==> s.holds || w.lowering || s.hands[0]->Verdict_e == verdict::decide_spec(
             w.pc_own.virtual_clock,

@@ -65,6 +65,17 @@ fn a_virtual_clock_advances_only_forward() {
     assert_eq!(driver.now(), Duration::from_millis(5));
 }
 
+/// 期限が今の待ちは時計を動かさない。スケジューラは時計を持たない間にもこの待ちでdriverに問う
+/// (docs/spec/scheduler.mdの「信頼の一覧」のST-4)。
+#[test]
+fn a_wait_until_now_leaves_the_clock() {
+    let mut driver = TestDriver::new(None);
+    assert!(driver.wait(Some(7)).unwrap());
+    let now = driver.now().as_millis() as u64;
+    assert!(driver.wait(Some(now)).unwrap());
+    assert_eq!(driver.now(), Duration::from_millis(7));
+}
+
 #[test]
 fn a_wait_without_work_or_deadline_cannot_progress() {
     let mut driver = TestDriver::new(None);

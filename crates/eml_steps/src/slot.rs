@@ -1124,6 +1124,11 @@ impl<N, J> Slot<N, J> {
                 t3 = b.inst.borrow().probe(k as nat, &wg, t2);
             }
         );
+        // 欄はもう変わらないので、`wf`をここで示す。`idle::step`と`settle`の事実が加わった後で示すと、解く側が
+        // それらの間を探して、検証の費用が数倍になる
+        proof {
+            assert(self.wf());
+        }
         let probe = waiting >= SLEEPER && waiting % SLEEPER == 0;
         let s = idle::Seen { probe, ..idle::none() };
         let r = idle::step(pc, s);

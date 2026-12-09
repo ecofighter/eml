@@ -2963,6 +2963,14 @@ tokenized_state_machine!{ proto {
         let pc = if h is Verdict { h->Verdict_pc } else { start(pre.virt).0 };
         vpair_step(verdict::Pc { at: verdict::At::Start, virtual_clock: pre.virt, stalled: false }, verdict::unread());
         vpair_step(pc, verdict::Seen { others_running: pre.running != 0, ..verdict::unread() });
+        // `Count`の後の位置が決めた効果でなく、0を読んだなら`counted`であることを先に示す。多くの不変条件がこの2つを
+        // 読み、示さなければ解く側がそれを不変条件ごとに導き直して、検証の費用が大きくなる
+        verdict::only_owned_decides(
+            pc,
+            verdict::Seen { others_running: pre.running != 0, ..verdict::unread() },
+        );
+        assert(!decided(post.hands[0]));
+        assert(pre.running == 0 ==> counted(post.hands[0]));
         if pre.running == 0 {
             assert forall|k: nat| 0 < k < post.n implies (#[trigger] post.slots[k]).sleeping
                 || post.hands[k] is Left by {
@@ -2977,6 +2985,8 @@ tokenized_state_machine!{ proto {
 
     #[inductive(lists_visit)]
     fn lists_visit_inductive(pre: Self, post: Self, j: nat) {
+        // `count_inductive`と同じく、位置の2つの事実を先に示して費用を抑える
+        assert(counted(post.hands[0]) && !decided(post.hands[0]));
         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n);
         owe_sum_at(pre.hands, post.hands, 0, pre.n);
         waits_at(pre.hands, post.hands, 0, pre.n);

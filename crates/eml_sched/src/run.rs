@@ -563,6 +563,8 @@ impl Run {
                 return Err(stop);
             }
             if !state.join_begin(serial) {
+                // 2回目からの断りでは前の回で立てた`joining`が残るので、ほかの出口と同じく下ろしてから出る
+                state.join_stop();
                 drop(state);
                 self.record(
                     k,
