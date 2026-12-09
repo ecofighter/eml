@@ -975,3 +975,70 @@ fn wakes_from_many_threads() {
         t.join().unwrap();
     }
 }
+
+/// 起こしを渡されたworker (ほかのworkerの`PassOn`が眠りの集合から取り出していた: `present`が偽) は、探さずに空きの
+/// 手順を出るなら、その起こしを次のworkerに渡す。
+#[test]
+fn a_handed_wake_is_passed_on_by_a_worker_that_does_not_search() {
+    use eml_steps::idle::{At as I, Effect as E, Pc, Seen, step};
+    let none = || Seen {
+        probe: false,
+        popped: false,
+        took: false,
+        quiet: false,
+        zero: false,
+        other: false,
+        present: false,
+    };
+    for virtual_clock in [false, true] {
+        let pc = |worker_0| Pc {
+            at: I::Delisted {
+                took: false,
+                slept: true,
+            },
+            worker_0,
+            virtual_clock,
+        };
+        let seen = |other, present| Seen {
+            other,
+            present,
+            ..none()
+        };
+        // 知らせか止まりがあって探さないworker: 渡された起こしを渡す
+        let (next, e) = step(pc(false), seen(true, false));
+        assert_eq!(
+            (next.at, e),
+            (
+                I::LoweredSleepers {
+                    search: false,
+                    pass: true
+                },
+                E::DecSleepers
+            )
+        );
+        assert_eq!(step(next, none()).1, E::PassOn);
+        // 眠りの後のworker 0も探さない
+        let (next, _) = step(pc(true), seen(false, false));
+        assert_eq!(
+            next.at,
+            I::LoweredSleepers {
+                search: false,
+                pass: true
+            }
+        );
+        assert_eq!(step(next, none()).1, E::PassOn);
+        // まだ集合にいたworkerは何も渡されておらず、何も渡さない
+        let (next, _) = step(pc(false), seen(true, true));
+        assert_eq!(
+            next.at,
+            I::LoweredSleepers {
+                search: false,
+                pass: false
+            }
+        );
+        assert_eq!(step(next, none()).1, E::Work);
+        // 探すworkerは、見つけるまで渡さない
+        let (next, _) = step(pc(false), seen(false, false));
+        assert_eq!(step(next, none()).1, E::IncSearching);
+    }
+}
