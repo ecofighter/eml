@@ -93,17 +93,39 @@ mod tests {
 
     use eml_heap::{Checked, Control, Heap, Limits};
 
+    use eml_steps::idle::Effect as IdleEffect;
+    use eml_steps::verdict::Effect;
+
     use super::relay;
     use crate::driver::Clock;
-    use crate::run::Run;
+    use crate::run::{Parked, Run};
 
-    /// 2つのworkerのrunで、どちらのworkerも静かにparkして眠った形になったもの。
-    fn parked(control: &Arc<Control>) -> Run {
-        let run = Run::new(control.clone(), 2, Clock::Virtual.start());
-        for k in [1, 0] {
-            assert!(run.park(k).quiet);
+    /// worker `k`の空きの手順を、入口から`Park`まで順に行う。走査はほかの欄を番号の巡る順に訪れる。
+    fn park_in_turn(run: &Run, k: u32) -> Parked {
+        let n = run.workers();
+        run.roam(k).unwrap();
+        let mut effect = run.raise_sleepers(k).unwrap();
+        loop {
+            effect = match effect {
+                IdleEffect::Enlist => run.enlist(k).unwrap(),
+                IdleEffect::Scan => {
+                    for i in 1..n {
+                        assert!(run.scan_visit(k, (k + i) % n).unwrap().is_none());
+                    }
+                    run.scan_end(k).unwrap()
+                }
+                IdleEffect::Park => return run.park(k).unwrap(),
+                other => panic!("{other:?}"),
+            };
         }
-        assert!(!run.running());
+    }
+
+    /// 本物の時計の2つのworkerのrunで、どちらのworkerも空きの手順を順に行って静かにparkし、眠った形になったもの。
+    /// worker 0のparkが`running`を0にした。
+    fn parked(control: &Arc<Control>) -> Run {
+        let run = Run::new(control.clone(), 2, Clock::Real.start());
+        assert!(matches!(park_in_turn(&run, 1), Parked::Slept { .. }));
+        assert!(matches!(park_in_turn(&run, 0), Parked::Zero { .. }));
         run
     }
 
@@ -116,8 +138,8 @@ mod tests {
     }
 
     /// 中継はworker 0だけでなく、眠ったすべてのworkerを起こす。worker 0はjoinを待つか項の中にいて、mailを取らないことが
-    /// ある。両方のworkerが静かにparkし、シグナルを保留にする。中継の後、worker 1の語には`NOTICE`があり、次のparkは
-    /// 静かでない。
+    /// ある。両方のworkerが静かにparkし、シグナルを保留にする。中継の後、worker 1の語には`NOTICE`があり、worker 1の
+    /// driverの待ちの出口は偽を答える。偽は、待ちが自分で戻ったのでなく、ほかの誰かが眠った形を終えたことを表す。
     #[test]
     fn a_relay_wakes_every_sleeping_worker() {
         let control = control(Limits::default().max_bytes);
@@ -125,11 +147,12 @@ mod tests {
         control.defer(Control::INTERRUPT);
         relay(&control, &run);
         assert_ne!(control.worker_bits(1) & Control::NOTICE, 0);
-        assert!(!run.park(1).quiet);
+        assert!(!run.woke(1).unwrap().0);
     }
 
     /// 止めるビットは眠ったすべてのworkerを起こすので、眠った形のworkerは止まりを読む。両方のworkerが静かにparkし、
-    /// シグナルを保留にせずにビットを立てて中継すると、runはまたworkerを動いているものとして数える。
+    /// シグナルを保留にせずにビットを立てて中継すると、runはまたworkerを動いているものとして数える。判定の最初の
+    /// `Count`がそれを読み、本物の時計の判定は次に`Registry`を行う。
     #[test]
     fn a_stop_bit_wakes_every_sleeping_worker() {
         let memory = |control: &Arc<Control>| {
@@ -147,8 +170,8 @@ mod tests {
             }
             assert_ne!(control.stop_bits() & bit, 0);
             relay(&control, &run);
-            assert!(run.running(), "{bit}");
-            assert!(!run.park(1).quiet, "{bit}");
+            assert_eq!(run.running().unwrap(), Effect::Registry, "{bit}");
+            assert!(run.woke(1).unwrap().0, "{bit}");
         }
     }
 }

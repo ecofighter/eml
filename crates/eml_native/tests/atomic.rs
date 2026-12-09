@@ -82,7 +82,7 @@ fn add_is_one_instruction() {
 
     block3:
         v14 = iconst.i64 3
-        v15 = atomic_rmw.i64 add v1, v14  ; v14 = 3
+        v15 = atomic_rmw.i64 notrap aligned add v1, v14  ; v14 = 3
         v16 = iadd v15, v14  ; v14 = 3
         return v16
     }

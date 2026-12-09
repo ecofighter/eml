@@ -3,16 +3,23 @@
 
 /// 調べるファイル。`src/`のこのファイル以外のすべてを載せる (`every_source_file_is_listed`が確かめる)。
 const FILES: &[(&str, &str)] = &[
+    ("board.rs", include_str!("board.rs")),
+    ("claims.rs", include_str!("claims.rs")),
     ("idle.rs", include_str!("idle.rs")),
     ("lib.rs", include_str!("lib.rs")),
     ("limit.rs", include_str!("limit.rs")),
     ("open.rs", include_str!("open.rs")),
     ("plan.rs", include_str!("plan.rs")),
+    ("proto.rs", include_str!("proto.rs")),
+    ("set.rs", include_str!("set.rs")),
     ("sleepers.rs", include_str!("sleepers.rs")),
+    ("slot.rs", include_str!("slot.rs")),
     ("verdict.rs", include_str!("verdict.rs")),
+    ("world.rs", include_str!("world.rs")),
 ];
 
-/// Verusに確かめさせない項目を表す語と、`unsafe`。
+/// Verusに確かめさせない項目を表す語と、`unsafe`。`spinoff_prover`、`opaque`、`truncate`は、検証の仕方を変える属性で
+/// ある。
 const PATTERNS: &[&str] = &[
     "unsafe",
     "external_body",
@@ -32,6 +39,11 @@ const PATTERNS: &[&str] = &[
     "admit (",
     "Tracked::assume_new",
     "Ghost::assume_new",
+    "verifier::trusted",
+    "proof_from_false",
+    "spinoff_prover",
+    "opaque",
+    "truncate",
 ];
 
 fn is_ident(c: char) -> bool {
@@ -252,4 +264,62 @@ fn the_scanner_finds_what_it_must_and_skips_comments_strings_and_tests() {
         outside,
         ["const S: &str = ;", "const Q: char = ;", "fn k() {}"]
     );
+}
+
+/// `proto.rs`の、`macro_name`の後の`{`に続く名前すべて (`transition!{ name(`、`readonly!{ name(`、`init!{ name(`の`name`)。
+fn machine_steps(text: &str, macro_name: &str) -> Vec<String> {
+    let s = prepare(text);
+    let mut names = Vec::new();
+    for at in 0..s.len() {
+        if !word_at(&s, at, macro_name) {
+            continue;
+        }
+        let open = skip_space(&s, at + macro_name.len());
+        if s.get(open) != Some(&'{') {
+            continue;
+        }
+        let start = skip_space(&s, open + 1);
+        let name: String = s[start..].iter().take_while(|&&c| is_ident(c)).collect();
+        assert!(!name.is_empty(), "{macro_name} without a name");
+        names.push(name);
+    }
+    names
+}
+
+/// 空白を除いた、テストでないコード。
+fn squeezed(text: &str) -> String {
+    prepare(text)
+        .into_iter()
+        .filter(|c| !c.is_whitespace())
+        .collect()
+}
+
+/// 機械の遷移はどれも、カーネルのコード (`board.rs`、`slot.rs`、`set.rs`) のどこかで呼ばれる
+/// (docs/implementation/architecture.mdの「`eml_steps`の内部」)。あるかどうかだけを見る。
+#[test]
+fn every_machine_step_is_called_by_the_kernel() {
+    let text = |name: &str| FILES.iter().find(|(f, _)| *f == name).unwrap().1;
+    let proto = text("proto.rs");
+    let kernel: String = ["board.rs", "slot.rs", "set.rs"]
+        .into_iter()
+        .map(|f| squeezed(text(f)))
+        .collect();
+    // 遷移の書き方は`transition!`と、状態を変えない`readonly!`である。`property!`は遷移でなく、事実を取り出すだけである
+    let mut transitions = machine_steps(proto, "transition!");
+    transitions.extend(machine_steps(proto, "readonly!"));
+    assert!(transitions.iter().any(|t| t == "wake_sleeping"));
+    for name in &transitions {
+        assert!(
+            kernel.contains(&format!("inst.borrow().{name}(")),
+            "the transition {name} is never called"
+        );
+    }
+    let inits = machine_steps(proto, "init!");
+    assert_eq!(inits, ["initialize"]);
+    for name in &inits {
+        assert!(
+            kernel.contains(&format!("proto::Instance::{name}(")),
+            "the initialization {name} is never called"
+        );
+    }
 }

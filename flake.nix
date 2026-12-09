@@ -6,23 +6,25 @@
       url = "github:nix-community/fenix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # Verus の release の zip。バージョンを上げるときは、2つの URL、`rust-toolchain.toml` の `channel`、下の `stable` の `sha256` を一緒に変える
-    # (docs/implementation/testing.md の「Verus」)
+    # Verusのreleaseのzip。バージョンを上げるときは、2つのinputのURL、`nix/verus.nix`の`version`、`rust-toolchain.toml`の`channel`と
+    # 下の`stable`の`sha256`、`eml_heap`と`eml_steps`のvstdのバージョンを揃えて変え、`cargo verus verify --check-toolchain`で確かめる
+    # (docs/implementation/testing.mdの「Verus」)
     verus-aarch64-darwin = {
-      url = "https://github.com/verus-lang/verus/releases/download/release%2F0.2026.10.26.d17fbd0/verus-0.2026.10.26.d17fbd0-arm64-macos.zip";
+      url = "https://github.com/verus-lang/verus/releases/download/release%2F0.2026.12.06.d8ac11a/verus-0.2026.12.06.d8ac11a-arm64-macos.zip";
       flake = false;
     };
     verus-x86_64-linux = {
-      url = "https://github.com/verus-lang/verus/releases/download/release%2F0.2026.10.26.d17fbd0/verus-0.2026.10.26.d17fbd0-x86-linux.zip";
+      url = "https://github.com/verus-lang/verus/releases/download/release%2F0.2026.12.06.d8ac11a/verus-0.2026.12.06.d8ac11a-x86-linux.zip";
       flake = false;
     };
-    # verusfmt の release の tar.xz。rustfmt は `verus!` の中を整えないので、eml_heap のコードはこれで整える
+    # verusfmtのreleaseのtar.xz。rustfmtは`verus!`の中を整えないので、`eml_heap`と`eml_steps`のコードはこれで整える。
+    # バージョンを上げるときは、2つのinputのURLと`nix/verusfmt.nix`の`version`を揃えて変える (docs/implementation/testing.mdの「Verus」)
     verusfmt-aarch64-darwin = {
-      url = "https://github.com/verus-lang/verusfmt/releases/download/v0.7.4/verusfmt-aarch64-apple-darwin.tar.xz";
+      url = "https://github.com/verus-lang/verusfmt/releases/download/v0.7.5/verusfmt-aarch64-apple-darwin.tar.xz";
       flake = false;
     };
     verusfmt-x86_64-linux = {
-      url = "https://github.com/verus-lang/verusfmt/releases/download/v0.7.4/verusfmt-x86_64-unknown-linux-gnu.tar.xz";
+      url = "https://github.com/verus-lang/verusfmt/releases/download/v0.7.5/verusfmt-x86_64-unknown-linux-gnu.tar.xz";
       flake = false;
     };
   };
@@ -44,7 +46,7 @@
           # devShell、`nix build`、Verus と、nix の外の rustup が同じバージョンを使う (docs/implementation/testing.md の「Verus」)
           pin = {
             channel = (pkgs.lib.importTOML ./rust-toolchain.toml).toolchain.channel;
-            sha256 = "sha256-+xUr6Al1wZSqX8aEsq7DpuFOK4Ve/i+qTl+K5uWQ9GM=";
+            sha256 = "sha256-W3A3rtdDaQW5yOvFr5JVTfngRUCKKUqPCPIW/3aH0nM=";
           };
           stable = fenix.toolchainOf pin;
           devToolchain = stable.withComponents [
@@ -148,6 +150,9 @@
               postInstall = ''
                 install -Dm644 -t $out/share/doc/eml LICENSE.txt THIRD-PARTY-LICENSES.md licenses/GPL-3.0.txt licenses/LGPL-3.0.txt
               '';
+              # nixpkgsのcargoのhookは、既定でaws-lc-sysなどにシステムのライブラリを求めさせる。devShellの`cargo build`と
+              # 同じく、rustlsの暗号の実装はcrateが組むAWS-LCを使い、バイナリに入れる
+              dontCargoUseSystemLibs = true;
               env = systemLinker;
               meta.license = pkgs.lib.licenses.mit;
             };

@@ -30,7 +30,7 @@ let
 in
 stdenv.mkDerivation {
   pname = "verus";
-  version = "0.2026.10.26.d17fbd0";
+  version = "0.2026.12.06.d8ac11a";
   inherit src;
 
   nativeBuildInputs = [ makeWrapper ] ++ lib.optional stdenv.hostPlatform.isLinux autoPatchelfHook;

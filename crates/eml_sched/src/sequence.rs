@@ -241,6 +241,11 @@ pub unsafe fn run<W: Workers>(workers: &W, start: Start<'_>) -> Outcome<W::Retir
         let _ = catch(|| drop(injected));
         return refused("an injected driver runs one worker");
     }
+    // カーネルの`waiting`は眠るworkerと探すworkerを32ビットずつで数えるので、runの欄の数 (分かれた席ではメインの
+    // workerの欄も入れる) は`u32::MAX`を超えられない (docs/spec/scheduler.mdの「runの手順」)
+    if !(1..u32::MAX as usize).contains(&n) || n > usize::MAX / 2 - 1 {
+        return refused("a run has from 1 to u32::MAX - 1 workers");
+    }
     let first = usize::from(merged);
     let stacks = match catch(|| {
         (first..n)
@@ -892,8 +897,9 @@ impl<'s> Shell<'s> {
         });
         self.control.end_run();
         let woke = catch(|| {
-            self.run.wake_all();
-            self.run.leave(k);
+            if let Err(fault) = self.run.leave(k) {
+                self.run.record(k, Cause::Fault(fault));
+            }
         });
         recorded.and(reported).and(noted).and(woke)
     }
@@ -908,8 +914,9 @@ impl<'s> Shell<'s> {
         });
         self.control.end_run();
         let woke = catch(|| {
-            self.run.wake_all();
-            self.run.leave(k);
+            if let Err(fault) = self.run.leave(k) {
+                self.run.record(k, Cause::Fault(fault));
+            }
             self.depart();
         });
         recorded.and(woke)

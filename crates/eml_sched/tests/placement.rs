@@ -63,45 +63,123 @@ fn clear_end_has_one_caller() {
 
 #[test]
 fn each_kernel_function_has_one_caller_module() {
-    // `eml_steps`の各カーネルと`Open`の各操作と、それを行ってよいただ1つのmodule
+    // `eml_steps`の各カーネルと`Open`の各操作と、それを行ってよいmodule。カーネルの状態 (`board`、`slot`、`set`) を
+    // 名指すのは`run.rs`だけで、ほかのmoduleは`Run`の関数を通してそれに触れる
     let kernels: &[(&str, &[&str])] = &[
         ("plan::", &["drive.rs"]),
-        ("idle::step", &["idle.rs"]),
-        ("verdict::step", &["idle.rs"]),
-        // 眠りの集合は`Run`の欄で、その区間を開くのは`idle.rs`だけである
-        ("Sleepers", &["idle.rs", "run.rs"]),
-        ("sleepers_set(", &["idle.rs", "run.rs"]),
-        ("push_join(", &["idle.rs"]),
-        ("push_cell(", &["idle.rs"]),
-        ("take_oldest(", &["idle.rs"]),
-        ("take_detached(", &["idle.rs"]),
-        ("take_own(", &["fork.rs"]),
-        ("newest_join(", &["fork.rs"]),
+        ("idle::step", &[]),
+        ("verdict::step", &[]),
+        ("eml_steps::board", &["run.rs"]),
+        ("eml_steps::slot", &["run.rs"]),
+        ("eml_steps::set", &["run.rs"]),
+        ("eml_steps::open", &[]),
+        ("eml_steps::sleepers", &[]),
+        ("Sleepers::", &[]),
+        ("push_join(", &[]),
+        ("push_cell(", &[]),
+        ("take_oldest(", &[]),
+        ("take_detached(", &["idle.rs", "run.rs"]),
+        ("take_own(", &["fork.rs", "run.rs"]),
+        ("newest_join(", &["run.rs"]),
         ("limit::", &[]),
     ];
     let sources = sources("eml_sched");
     assert!(count(&code_of(&sources, "drive.rs"), "plan::next(", false) > 0);
     let run = code_of(&sources, "run.rs");
-    assert_eq!(
-        count(&run, "sleepers_set(", false),
-        count(&run, "fn sleepers_set(", false),
-        "run.rs opens the section of the sleeper set ({RUNTIME})"
-    );
+    // 眠りの集合の区間を開くのは、それを行う3つの関数だけである
     assert_eq!(
         count(&run, ".set.hold()", false),
-        1,
-        "run.rs locks the sleeper set only in sleepers_set ({RUNTIME})"
+        3,
+        "run.rs locks the sleeper set outside enlist, delist and pass_on ({RUNTIME})"
     );
-    assert_eq!(
-        count(body_of(&run, "sleepers_set"), ".set.hold()", false),
-        1
-    );
+    for name in ["enlist", "delist", "pass_on"] {
+        assert_eq!(
+            count(body_of(&run, name), ".set.hold()", false),
+            1,
+            "{name}"
+        );
+    }
     for (kernel, allowed) in kernels {
         let found = files_with(&sources, kernel, false);
         assert!(
             found.iter().all(|path| allowed.contains(&path.as_str())),
             "{kernel} is named in {found:?}, outside {allowed:?} ({RUNTIME})"
         );
+    }
+}
+
+/// シェルは手順の関数も、その位置も、手順が読むものの組も名指さない。シェルはカーネルが答えた効果を行い、位置はカーネル
+/// が持つ (docs/spec/scheduler.mdの「眠りと起こし」)。`use`の組の中で`as`で付け替えた名前も数える。
+#[test]
+fn the_shell_names_no_step_position() {
+    const HIDDEN: [&str; 3] = ["step", "Pc", "Seen"];
+    for source in sources("eml_sched") {
+        let code = &source.code;
+        for module in ["idle", "verdict"] {
+            for name in HIDDEN {
+                let path = format!("{module}::{name}");
+                assert_eq!(
+                    count(code, &path, true),
+                    0,
+                    "{} names {path} ({RUNTIME})",
+                    source.path
+                );
+            }
+            let glob = format!("{module}::*");
+            assert_eq!(count(code, &glob, true), 0, "{}: {glob}", source.path);
+            let group = format!("{module}::{{");
+            for (at, _) in code.match_indices(&group) {
+                if code[..at].chars().next_back().is_some_and(is_ident) {
+                    continue;
+                }
+                let open = at + group.len() - 1;
+                let inner = &code[open + 1..open + closing(&code[open..]) - 1];
+                for item in inner.split(',') {
+                    let name = item.split(" as ").next().unwrap_or(item);
+                    assert!(
+                        !HIDDEN.contains(&name),
+                        "{} imports {module}::{name} ({RUNTIME})",
+                        source.path
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// `code`の`pub fn`の名前。`pub(crate) fn`は`pub fn`を含まないので数えない。
+fn public_functions(code: &str) -> Vec<&str> {
+    code.match_indices("pub fn ")
+        .map(|(at, pattern)| {
+            let name = &code[at + pattern.len()..];
+            &name[..name.find(|c: char| !is_ident(c)).unwrap_or(name.len())]
+        })
+        .collect()
+}
+
+/// カーネルの状態の公開の関数は、どれもスケジューラのコード (テストの外) から呼ばれる。シェルが使わない入口はカーネルに
+/// 置かない (docs/implementation/architecture.mdの「`eml_steps`の内部」)。
+#[test]
+fn every_kernel_state_function_is_called_by_the_shell() {
+    let steps = sources("eml_steps");
+    let shell: Vec<String> = sources("eml_sched")
+        .iter()
+        .map(|source| outside_tests(&source.code))
+        .collect();
+    for file in ["board.rs", "slot.rs", "set.rs"] {
+        let code = code_of(&steps, file);
+        let names = public_functions(&code);
+        assert!(!names.is_empty(), "{file}");
+        for name in names {
+            let called = shell.iter().any(|code| {
+                count(code, &format!(".{name}("), false) + count(code, &format!("::{name}("), false)
+                    > 0
+            });
+            assert!(
+                called,
+                "{file}: {name} has no caller in eml_sched ({ARCHITECTURE})"
+            );
+        }
     }
 }
 
@@ -717,22 +795,21 @@ fn cells_is_entered_only_through_rank() {
 }
 
 /// 一覧の`listed`をlockなしで読むのは判定の`Lists`の効果だけで、それは`running`を読んだ後である。ほかの読み書きは欄の
-/// lockの下で行う (docs/spec/scheduler.mdの「信頼の一覧」のST-2)。
+/// lockの下で行う (docs/spec/scheduler.mdの「判定」)。`listed`はカーネルの状態にあり、シェルはそれを名指さず、
+/// lockなしの読み (カーネルの`lists`) を呼ぶのは`Run::any_listed`だけである。
 #[test]
 fn listed_is_read_only_by_the_verdict_and_under_its_lock() {
     let files = new_files();
     let named: Vec<String> = files_with(&files, ".listed", false);
-    assert_eq!(named, ["run.rs"], "listed is reached outside run.rs");
+    assert!(named.is_empty(), "listed is reached in {named:?}");
     let run = code_of(&files, "run.rs");
-    let reads: Vec<usize> = run
-        .match_indices(".listed.load(")
-        .map(|(at, _)| at)
-        .collect();
-    assert!(!reads.is_empty());
+    assert_eq!(files_with(&files, ".lists(", false), ["run.rs"]);
+    let reads = count(&run, ".lists(", false);
+    assert!(reads > 0);
     let unlocked = body_of(&run, "any_listed");
     assert_eq!(
-        count(unlocked, ".listed.load(", false),
-        reads.len(),
+        count(unlocked, ".lists(", false),
+        reads,
         "listed is read outside any_listed ({RUNTIME})"
     );
     let callers: Vec<String> = files_with(&files, "any_listed(", false)

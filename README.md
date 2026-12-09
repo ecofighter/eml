@@ -131,7 +131,7 @@ claude plugin install ecoskills@ecoskills --scope user
 | `eml_native` | ネイティブのコード生成器。LIR を Cranelift で機械語にして JIT で動かす |
 | `eml_runtime` | ネイティブのコードが呼ぶ実行系のエントリ、エントリのstub、実行の駆動、組み込みの関数が実行時に何であるかを与える層 (externの行の本体、組み込みの定数、利用者のCの関数の呼び出しの部品、`Std.Tls`と`Std.Gui`の腕) |
 | `eml_cabi` | Cの関数を呼ぶコードのポインタ (`eml_clink`が作り、ネイティブのコードの読み込みが使う) |
-| `eml_steps` | スケジューラの判断を関数にし、Verusで証明する。vstdだけに依存する |
+| `eml_steps` | スケジューラの判断を関数にし、Verusで証明する。vstdとその状態機械のマクロ (`verus_state_machines_macros`) だけに依存する |
 | `eml_heap` | ランタイムの核 (物体、ヒープ、参照カウント、検査モード、extern)。Verus で検証する |
 | `eml_core_ir` | 型付き HIR から Core IR (基本ブロックの列) への変換、evidence passing、LIR への変換 |
 | `eml_lir` | LIR と、`box` / `unbox` の挿入、縮約、`dup` / `decref` / `release` の挿入 |

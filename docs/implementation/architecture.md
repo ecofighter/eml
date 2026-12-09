@@ -52,7 +52,7 @@ eml/
     eml_tls/            # rustlsのクライアント接続を包むTLSの状態 (I/Oを持たない)。証明書はOSの検証器で確かめる。workspaceのcrateには依存しない
     eml_gui/            # ネイティブのGUIのtoolkitの共通の層と、画面を開かないstubのbackend。workspaceのcrateには依存しない
     eml_sched/          # 実行の方式によらない層 (タスクのセルの核、実行のインタフェース、時計、doorbell、Park、実行の設定と結果の型)。workspaceのcrateではeml_io、eml_heap、eml_stepsだけに依存し、Cranelift、eml_lir、eml_runtime、eml_nativeには依存しない
-    eml_steps/          # スケジューラの判断をVerusで証明した関数。vstdだけに依存する
+    eml_steps/          # スケジューラの判断をVerusで証明した関数。vstdとその状態機械のマクロ (`verus_state_machines_macros`) だけに依存する
     eml_cli/            # lib + バイナリ (バイナリ名 `eml`)
     eml_test_support/   # 開発専用。結合テストのパイプラインと診断の文字列、出力を捕まえるHost
   std/                  # 標準ライブラリ (Prelude.em、Fs.em、List.em など)。eml_hir がバイナリに埋め込む
@@ -88,7 +88,7 @@ eml_clink        Cの関数をつなぐ。Craneliftの橋渡しの関数と、C�
 eml_native       ネイティブのコード生成器の土台 (emlのコード、adapter、補助の関数、thunkのCraneliftのフラグを作る唯一の関数abi::isa、シグネチャ、thunk)。eml_extern、eml_cabi、eml_clink、eml_lir、eml_runtime、eml_heap (レイアウトの定数だけ) に依存する
 eml_runtime      ネイティブのコードが呼ぶエントリ (記述子の表、plainとshimの包み、利用者のCの関数の呼び出しの補助)、エントリのstub (eml_enter、eml_fatal)、実行の駆動 (Image、workerの構造体、run、census、上限の類)、組み込みの関数が実行時に何であるかを与える層。externの行の一覧 (行のmoduleごとにマクロ`rows!`で書く。スケジューラに触れない行はrows/sync.rs) と、組み込みが持つ値 (定数の箱と空の`MutArray`) を作る関数 (constants.rs) と、`concat`の2つの行の本体 (rows/concat.rs) と、利用者のCの関数の呼び出しの部品 (ハンドルの中身`CHandle`、`Panic`の理由`Raise`、`handle_new`。rows/handle.rs) と、`Std.Tls`の腕 (tls.rs) と、`Std.Gui`の腕とGUIの`Park` (gui.rs。スケジューラには`Gate`の操作を通して触れる) を持つ。eml_cabi、eml_extern、eml_heap、eml_sched、eml_stepsに依存し、feature `tls`の下ではeml_tlsに、feature `gui`の下ではeml_guiにも依存する。Cranelift、eml_lir、eml_core_ir、eml_nativeには依存しない
 eml_cabi         C の関数を呼ぶコードのポインタ (Bridge、Dtor、CCall、Linked)。eml_extern だけに依存する
-eml_steps        スケジューラの判断 (仕事の開いた一覧、ループの次の手順、空きの手順、判定、眠っているworkerの集合、上限の表) をVerusで証明した関数。vstdだけに依存する
+eml_steps        スケジューラの判断 (仕事の開いた一覧、ループの次の手順、空きの手順、判定、眠っているworkerの集合、上限の表) をVerusで証明した関数と、プロトコルの状態を持つカーネル (`Board`、`Slot`、`Set`)。カーネルの状態機械 (`proto`)、runの外のもの (`world`)、スケジューラについての主張 (`claims`) もVerusで証明する。vstdとその状態機械のマクロ (`verus_state_machines_macros`) だけに依存する
 eml_heap         ランタイムの核 (語、物体、確保器、RC、検査モード、Ctx、extern)。vstdだけに依存する
 eml_core_ir      型付き HIR → Core IR (基本ブロックの列)。最適化と evidence passing のパスと、LIR への変換
 eml_lir          LIR (box、RC、末尾呼び出しを明示する基本ブロックの列)。box/unbox の挿入、構造体を葉に開くパス、縮約、dup/decref/release の挿入、reuse のパス
@@ -479,15 +479,24 @@ HIR への変換では、名前解決に加えて、名前の重複と未定義�
 
 ## `eml_steps`の内部
 
-`eml_steps`は、スケジューラの判断をVerusで証明した関数として持つ。6つのファイルと1つの型からなる。仕事の開いた一覧 (`open.rs`)、ループの次の手順 (`plan.rs`)、出す側の`Probe`と起こしを含む空きの手順 (`idle.rs`)、worker 0の判定 (`verdict.rs`)、眠っているworkerの集合 (`sleepers.rs`)、上限の表 (`limit.rs`。[ネイティブの実行系](../spec/native.md)の「タスクの上限」の表)、そしてループ、空きの手順、判定の3つの字母の和である`Label` (`Label::ALL`) である。`eml_sched`と`eml_runtime`がこれに依存する。
+`eml_steps`は、スケジューラの判断をVerusで証明した関数として持ち、runのプロトコルの状態を持つ。12のファイルと1つの型からなる。仕事の開いた一覧 (`open.rs`)、ループの次の手順 (`plan.rs`)、出すことの読みと起こしを含む空きの手順 (`idle.rs`)、worker 0の判定 (`verdict.rs`)、眠っているworkerの集合 (`sleepers.rs`)、上限の表 (`limit.rs`。[ネイティブの実行系](../spec/native.md)の「タスクの上限」の表)、カーネルの状態の3つの型 (lockの外にあるrunの数とworkerの位置の`Board` (`board.rs`)、workerごとの欄の`Slot` (`slot.rs`)、眠りの集合の`Set` (`set.rs`))、カーネルが行う手順の状態機械`proto` (`proto.rs`。VerusSyncの`tokenized_state_machine!`で書いた機械、その不変条件、遷移ごとの`#[inductive]`の証明)、runの外のもの (登録表の事実、mail、`NOTICE`、止まり、時計) を環境の手順と世界の記録として書くモデル (`world.rs`)、機械とそのモデルについて証明する主張 (`claims.rs`。[スケジューラ](../spec/scheduler.md)の「証明すること」)、そしてループ、空きの手順、判定の3つの字母の和である`Label` (`Label::ALL`) である。`eml_sched`と`eml_runtime`がこれに依存する。
 
 - すべての項目は`verus!`の中にある。crateは`unsafe`も信頼の項目も持たず、`src/trust.rs`が両方を固定する
+- カーネルは待たず、鳴らさず、シェルの関数も閉包も呼ばない。`Mutex`、`Condvar`、waker、driver、`NOTICE`、止めるビット、mailはシェルが持つ。これらにはvstdの仕様がなく、カーネルは信頼の項目を持たないからである。カーネルが返す鳴らしは、どれも`#[must_use]`の値である。カーネルはテストのためのフック、旗、読み出しも持たない。シェルのテストは、効果ごとの`Label`の知らせで交互の並びを決める ([スケジューラ](../spec/scheduler.md)の「フック」)
 - step関数の結果は、どの引数でもそのspecに等しい (`limit::hit`と`hit_spec`、`plan::next`と`next_spec`、`idle::step`と`verdict::step`とそれぞれの`step_spec`)。`Open`と`Sleepers`の各操作の`ensures`は、前と後の列 (`Open`では通し番号の数え手も) をすべて述べる。そのため、後でこれらの仕様の上で証明すれば、それはコードの証明になる
-- `idle::step`と`verdict::step`の各効果は、1回のアトミックな操作、1つのlockの区間か1回の待ちで、シェルはそこで読んだものだけを返す。例外は仮想の時計の判定の`Registry`で、区間の後でworker 0のdriverを作る ([スケジューラ](../spec/scheduler.md)の「判定」)。カーネルを解釈する側は、カーネルが述べられない次の3つの決まりを守る
+- カーネルはプロトコルの状態を持ち、その読み書きをすべて行う。状態の語はどれも`Board`、`Slot`、`Set`の私的な欄である。シェルは`Slot`と`Set`を自分の`Mutex`の中に持って`&mut`でだけ触れ、`Board`は`Arc`で分け合う。シェルが守る規則は[スケジューラ](../spec/scheduler.md)の「眠りと起こし」にある
+- カーネルの各呼び出しは、プロトコルの状態を決まった順で読み書きする。1つの遷移は、状態を運ぶ1つのアトミックな語への高々1回の操作、呼び手が持つ1つのlock (1つの欄か集合) の下の状態、呼び手の位置からなる。位置は`Board`の私的な`pick`で取り、`place`で返す。ほかのworkerの眠りを終える`Slot::wake`と`Slot::send`は、どのスレッドもいつでも呼んでよい
+- `board.rs`、`slot.rs`、`set.rs`の公開のexecの関数は、構築子が立て、どの公開の関数も保つ閉じたwell-formednessのほかに前提を持たない。呼び手は検証されていないからである。誤った位置、誤った欄の番号、まだ眠っていることなどの誤用は、実行時に答えとして返す。数の算術はwrappingの操作を使う
+- それらの公開のexecの関数が持つカーネルの状態の引数は、高々1つで、それは受け手である。ほかの状態には受け手の`Board`を通して届く。別々に持った2つの状態が1つのrunのものであることを示す実行時の同一性がないからである
+- カーネルの状態のトークンは機械`proto`のもので、`Board`の`running`、`waiting`、`owed`、`holds`、workerごとの位置の語と`listed`、各`Slot`、`Set`がそれを持つ。workerごとの位置の語は、そのworkerが持つjoinの仕事の持ち主と通し番号 (`held`) のトークンと、その写しを書いた席の欄の許しも持ち、それは位置とともに`pick`と`place`で動く。workerの位置を動かす呼び出しと、`running`、`waiting`、`owed`、`holds`、`listed`、欄の眠った形の印、`woken`、`joining`、`left`、受け箱と開いた一覧の長さ、一覧のjoinの仕事の数、ほかのworkerが持つその仕事の通し番号とそのworker (`lent`)、受け箱の知らせごとの`Joined`の通し番号、待つ仕事の通し番号、`held`、`advancing`、眠りの集合を変える呼び出しは、どれも機械の遷移を行う。アトミックな語や欄に触れるたびに遷移を1つ行うので、出すことは2つ、`Slot::own_counts`は4つの遷移を行い、判定の`Lists`は読んだ欄ごとに1つと終わりに1つの遷移を行う。位置を動かさないただの読み (`Board::holds()`、`Slot::sleeps()`、`Slot::open_len()`など) は、トークンを持って読むが遷移を行わない。ほかのworkerの眠りを終える`wake`と`send`の遷移は、相手の欄の`sleeping`で2つに分かれ、ほかに何も求めないので、機械の不変条件はいつ起きる起こしの下でも保たれる。exec側の位置と機械の位置をつなぐのは`At::pos`だけである。機械の不変条件 (`running`、`owed`、`sleepers`、`searching`が数えるものに等しいこと、`listed`が開いた一覧の長さに等しいこと、眠った形の印と、眠った形にある取る側の開いた一覧が空であること、joinで待つworkerが眠った形になくループを出ていないこと、joinの仕事を持つworkerが眠った形になく持ち主の`lent`にその通し番号で載ること、持つworkerの仕事を持つworkerはそれより後に取ったこと、joinで待つworkerが待つ仕事はほかのworkerが持つかその`Joined`が受け箱にあること、`Roam`か空きの手順のworkerが何も出しておらず、その仕事を持つworkerもないこと、眠りの集合に同じworkerが2度載らず、載ったworkerが`Enlist`から`Delist`までの位置にあること、起こされなければ眠る形の取る側のworkerと、探索の後に集合に載り直して眠りの走査に入る前の取る側のworkerが、集合に載っているか、取り出されて誰かが起こす相手として持つか、もう起こされていること、仕事のある開いた一覧の持ち主が眠った形にない取る側か、起こしを運ぶか、ほかにその仕事をまだ取りうる取る側のworkerがいること、時計の止め、`Count`と`Own`の読みの跡) は、どのworkerの数とどの呼び出しの並びでも保たれる。`src/trust.rs`は、機械の遷移がどれも`board.rs`、`slot.rs`、`set.rs`のどこかで呼ばれることも確かめる。確かめるのは呼び出しがあることだけである。この結びつけが何を証明し、何を捕まえないかは、[スケジューラ](../spec/scheduler.md)の「証明すること」が述べ、それはいつも検証したものに等しい
+- ループは、ほかの一覧から取る前と空きの手順に入る前に`Roam`に移る (`Slot::roam`)。カーネルは、joinの仕事を出したままか持ったままの`roam`、`Roam`でも走査の中でもない取り、持つworkerの取りと`Park`、持たないworkerからの`Joined`、ほかのworkerが持たない仕事を待つjoinの待ち、待つ仕事の`Joined`でない知らせを取るjoinの待ち、joinで待つworkerが受け箱を取ることを断る ([スケジューラ](../spec/scheduler.md)の「`par`のforkとjoin」)
+- カーネルは各workerの保留の手順 (`idle::step`か`verdict::step`が最後に答えた効果と、それが導く位置) を持つ。効果を行う各呼び出しは、それが保留の効果であることを確かめて行い、保留の手順に`step`を1回行い、答えを保留の手順として持ち、次の効果を返す。`eml_sched`はどちらの`step`も呼ばず、その`Pc`も`Seen`も名指さない
+- `idle::step`と`verdict::step`の各効果は、1回のアトミックな操作、1つのlockの区間か1回の待ちである。シェルは自分が読んだ事実を、それを読む呼び出しの引数として渡し、次の効果はカーネルが決める。例外は仮想の時計の判定の`Registry`で、区間の後でworker 0のdriverを作る ([スケジューラ](../spec/scheduler.md)の「判定」)。次の3つの決まりのうち、`Park`と`WakeZero`の中の順番はカーネル (`Slot::park`と`Slot::wake_zero`) が守り、残りの2つはカーネルを解釈する側が守る ([スケジューラ](../spec/scheduler.md)の「信頼の一覧」のST-1)
   - `Park`の中の順番。worker 0以外のworkerは、`running`を減らす前にrunの`owed`を上げ、減らしても0にならなかったときは同じ区間で下げ直す。`WakeZero`はworker 0の欄の区間でそれを下げる。`Own`は別のlockの下で`running`、次に`owed`を読むので、減らした後に上げると、`running`が0、`owed`が0で、worker 0がまだ起こされていない瞬間が残る。`owed`と`running`、および`Park`と`Own`でのそれぞれの2回のアクセスは`SeqCst`である
   - 自分から戻るdriverの待ち (本物の時計でのほかのworkerの`Sleep`、`WaitUntil`、`Advance`、メインのworkerの`Park`) は、起こす側がまだ終わらせていなければ自分の欄の区間で眠った形を終わらせ、カーネルの次の効果の前に、driverが満期にしたもの (その区画の期限が来たtimer、完了) を準備のできた列に、または持ち主への知らせとして集める。ループは`Look`をパスごとに1回しか出さないので、判定は過ぎた期限のためにループへ戻らず、すぐに戻る`WaitUntil`で待つ
   - `stalled`と答えたdriverの待ちは、眠った形をそのままにする。この答えの後、判定は`WaitUntil`をもう出さない。本物の時計では`Wait`で待ち、`Advance`はtimerがあるときにだけ出す
-- 変更のゲートは`cargo verus verify -p eml_steps`、verusfmt、テスト、clippyで、benchのゲートはない ([テスト戦略](testing.md)の「`eml_steps`の検証」)
+- 主張の文は`claims.rs`にだけ置き、その証明に使う補題は`proto.rs`か`world.rs`に置く。環境の手順と仮定した事実は`world.rs`にだけ置き、どれもそれが拠る[スケジューラ](../spec/scheduler.md)の「信頼の一覧」の行を名指す。環境の状態は機械`proto`に入れない。`world.rs`の手順は機械の遷移でなく、カーネルは行わないので、遷移がどれもカーネルで呼ばれることの確かめの外にある
+- 変更のゲートは`cargo verus verify -p eml_steps`、verusfmt、テスト、clippyである。`Slot::publish`、`Open::push`、`Slot::take_own`、`idle::step`と、それらが呼ぶ`#[inline(always)]`の`Board`の補助 (`pick`、`place`、`settle`、`take_idle`、席の読み書き) を変えたときは、forkの道の費用も確かめる。1つのworkerの`pfib 30`を親のコミットと比べて2%以内に収め、forkの道が呼び手に畳まれていることを見る ([テスト戦略](testing.md)の「`eml_steps`の検証」)
 
 ## `eml_sched`の内部
 
@@ -510,7 +519,7 @@ HIR への変換では、名前解決に加えて、名前の重複と未定義�
 - `sequence.rs`: runの手順`sequence::run`と、その型`Start`、`Carried` (セッションのrunが次のrunに渡す時計とgeneration)、`Outcome`、`Counts`、`Retiree`
 - `sequence/main_worker.rs`: `Park`を囲むメインのworkerのループと、`Park`が呼ぶ`Pending`
 
-`tests/layers.rs`が、意味のあるimportの辺を固定する。スケジューラに属さないファイル (`cells`、`config`、`error`、`park`、`doorbell`、`driver`) はスケジューラのファイルをimportしない。`counters`もスケジューラのファイルをimportしない。`rank`は`cells`だけをimportする。順位1のlockは登録表だからである。`sequence`と`script`をimportするものはない。runの手順はただ1つの入口で、`Script`はテストのエンジンだからである。`exec`は`drive`をimportしないので、エンジンの約束はループに依らない。スケジューラのファイルのimportの図に輪はない。`eml_steps::plan`を名指すのは`drive.rs`だけ、`eml_steps::idle`と`eml_steps::verdict`を名指すのは`idle.rs`だけ、`eml_steps::sleepers::Sleepers`を名指すのは`run.rs`だけで、`eml_steps::open::Open`の、仕事を積む操作と取る操作を行うのは`idle.rs`だけである (`tests/placement.rs`)。`Point`は`eml_steps::Label`を持つが、`eml_sched`はそれを再公開せず、呼ぶ側は`eml_steps`から名指す。
+`tests/layers.rs`が、意味のあるimportの辺を固定する。スケジューラに属さないファイル (`cells`、`config`、`error`、`park`、`doorbell`、`driver`) はスケジューラのファイルをimportしない。`counters`もスケジューラのファイルをimportしない。`rank`は`cells`だけをimportする。順位1のlockは登録表だからである。`sequence`と`script`をimportするものはない。runの手順はただ1つの入口で、`Script`はテストのエンジンだからである。`exec`は`drive`をimportしないので、エンジンの約束はループに依らない。スケジューラのファイルのimportの図に輪はない。`eml_steps::plan`を名指すのは`drive.rs`だけ、`eml_steps::idle`と`eml_steps::verdict`を名指すのは`idle.rs`だけ、カーネルの状態 (`eml_steps::board`、`eml_steps::slot`、`eml_steps::set`) を名指すのは`run.rs`だけで、ほかのファイルは`Run`の関数を通してそれに触れる (`tests/placement.rs`)。`tests/placement.rs`は、カーネルの状態の公開の関数がどれも`eml_sched`のテストでないコードから呼ばれることも固定する。`Point`は`eml_steps::Label`を持つが、`eml_sched`はそれを再公開せず、呼ぶ側は`eml_steps`から名指す。
 
 ## `eml_gui`の内部
 
@@ -600,9 +609,9 @@ HIR への変換では、名前解決に加えて、名前の重複と未定義�
 | `rustyline` | 19.0 | `eml repl`の行の編集。既定のfeatureは使わず、先に打った入力を次の読みに渡す`buffer-redux`だけを入れる |
 | `rustls` | 0.23 (`aws_lc_rs`、`std`、`tls12`) | `eml_tls` の TLS の接続。provider は aws-lc-rs だけで、接続ごとに `builder_with_provider` で渡す。aws-lc-rs は rustls の既定で推奨の provider で、組むのに要るのは C のツールチェーンだけである (上の「crate の依存関係」) |
 | `rustls-platform-verifier` | 0.7 | `eml_tls`の証明書の検証。OSの検証器 (macOSはSecurity.framework、WindowsはCryptoAPI、LinuxはOSの根のファイルの上のrustls) を呼ぶ |
-| `cranelift-codegen`、`cranelift-frontend`、`cranelift-module`、`cranelift-jit`、`cranelift-native` | 0.137 | `eml_clink`の橋渡しの関数の生成と、`eml_native`のコード生成器の土台 (`abi.rs`、`thunk.rs`)。`cranelift-native`が動いている機械のISAを選び、`cranelift-jit`がコードを置く (上の「`eml_clink`の内部」と「`eml_native` の内部」) |
+| `cranelift-codegen`、`cranelift-frontend`、`cranelift-module`、`cranelift-jit`、`cranelift-native` | 0.138 | `eml_clink`の橋渡しの関数の生成と、`eml_native`のコード生成器の土台 (`abi.rs`、`thunk.rs`)。`cranelift-native`が動いている機械のISAを選び、`cranelift-jit`がコードを置く (上の「`eml_clink`の内部」と「`eml_native` の内部」) |
 | `libloading` | 0.9 | `eml_clink` が C のライブラリを開いて記号を引く (unix の `dlopen` と `dlsym`、Windows の `LoadLibraryExW` と `GetProcAddress`) |
-| `taffy` | 0.15 (`std`、`taffy_tree`、`grid`) | `eml_gui`の配置。Taffyの格子だけを使い、flexboxとblockの配置は入れない (上の「`eml_gui`の内部」) |
+| `taffy` | 0.16 (`std`、`taffy_tree`、`grid`) | `eml_gui`の配置。Taffyの格子だけを使い、flexboxとblockの配置は入れない (上の「`eml_gui`の内部」) |
 | `objc2`、`objc2-foundation`、`objc2-app-kit`、`objc2-core-foundation` | 0.6、0.3 (既定のfeatureを外し、使うヘッダーのfeatureだけを入れる) | `eml_gui`のAppKitのbackend。feature `native`のmacOSだけで依存する (上の「`eml_gui`の内部」) |
 | `cxx`、`cxx-build`、`qt-build-utils` | 1.0、1.0、0.10 (`=0.10.0`に固定する) | `eml_gui`のQtのbackend。feature `native`だけで依存し、`cxx`はLinuxだけである。build-dependenciesのtargetの条件はhostで決まるので、`cxx-build`と`qt-build-utils`はOSで分けず、`build.rs`がtargetがLinuxのときだけ使う (上の「`eml_gui`の内部」) |
 | `windows-core`、`windows-collections`、`windows-reference`、`windows-time` | 0.100 | `eml_gui`のWinUIのbackendの、生成したbindingが使う。feature `native`のWindowsだけで依存する。bindingはwindows-bindgen 0.100が生成してコミットしてあるので、ビルドにWindows App SDKのファイルもwindows-bindgenも要らない (上の「`eml_gui`の内部」) |

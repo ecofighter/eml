@@ -12,14 +12,20 @@
 #[allow(unused_imports)]
 use vstd::prelude::*;
 
+pub mod board;
+pub mod claims;
 pub mod idle;
 pub mod limit;
 pub mod open;
 pub mod plan;
+pub mod proto;
+pub mod set;
 pub mod sleepers;
+pub mod slot;
 #[cfg(test)]
 mod trust;
 pub mod verdict;
+pub mod world;
 
 verus! {
 
@@ -44,7 +50,6 @@ impl Label {
         Label::Loop(plan::Step::Idle),
         Label::Loop(plan::Step::Return),
         Label::Idle(idle::Effect::Push),
-        Label::Idle(idle::Effect::Probe),
         Label::Idle(idle::Effect::PassOn),
         Label::Idle(idle::Effect::Wake),
         Label::Idle(idle::Effect::IncSleepers),
@@ -57,6 +62,7 @@ impl Label {
         Label::Idle(idle::Effect::Park),
         Label::Idle(idle::Effect::WakeZero),
         Label::Idle(idle::Effect::Sleep),
+        Label::Idle(idle::Effect::Gate),
         Label::Idle(idle::Effect::Work),
         Label::Verdict(verdict::Effect::Count),
         Label::Verdict(verdict::Effect::Lists),

@@ -10,9 +10,9 @@ use super::catch;
 use crate::drive::{Left, Loop, drive};
 use crate::error::RunFault;
 use crate::exec::{Exec, Halt};
-use crate::idle::{self, Rested, Sleeping};
+use crate::idle::{self, Rested};
 use crate::park::{Guard, Park, Pending, PollSource, Progress};
-use crate::run::{Cause, PANICKED, Phase, Run, Signs};
+use crate::run::{Cause, PANICKED, Phase, Risen, Run, Signs};
 
 /// 待ちと待ちの間のメインのworker。ループと、`Park`が呼ぶ`Pending`が分け合う。
 struct Main<'a, E: Exec> {
@@ -21,8 +21,6 @@ struct Main<'a, E: Exec> {
     run: Arc<Run>,
     signs: Arc<Signs>,
     state: &'a mut Loop,
-    /// メインのworkerが`Park`で眠る間、空きの手順が`Sleep`のどこで止まったか。起きている間は`None`である。
-    asleep: Option<Sleeping>,
     guard: Guard,
     /// ループが`Pending::run`の中で終わったときの、その終わり方。
     left: Option<Result<(), Halt>>,
@@ -51,7 +49,6 @@ pub(super) unsafe fn run<E: Exec>(
         run: run.clone(),
         signs,
         state,
-        asleep: None,
         guard: Guard::Outside,
         left: None,
     };
@@ -91,7 +88,8 @@ impl<E: Exec> Main<'_, E> {
     }
 
     /// メインのworkerの眠りが終わるまで`Park`で待ち、待ちの間にループが終わったらその終わり方を返す。`Park`の待ちが返す
-    /// 誤りとその中のpanicは、`RunFault::Park`でループを終える。
+    /// 誤りとその中のpanicは、`RunFault::Park`でループを終える。ループを終えるときにまだ眠っていれば、先に眠りを終えて
+    /// 時計の門を通る。どのworkerも`Work`からループを出るからである (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
     fn wait(&mut self, park: &mut dyn Park) -> Option<Result<(), Halt>> {
         loop {
             self.guard = Guard::Parked;
@@ -112,11 +110,17 @@ impl<E: Exec> Main<'_, E> {
                 self.run
                     .record(self.k, Cause::Fault(RunFault::Park(failed.clone())));
             }
-            if let Some(left) = self.left.take() {
+            // `fail`か`panicked`が書いた終わり方と、失敗した`Park`では、メインのworkerはまだ眠っていることがある。番の
+            // 中で書いた終わり方では眠っていない
+            let left = match self.left.take() {
+                Some(left) => Some(left),
+                None if failed.is_some() => Some(Ok(())),
+                None => None,
+            };
+            if let Some(left) = left {
+                // SAFETY: `run`の`# Safety`による。
+                unsafe { self.rise(true) };
                 return Some(left);
-            }
-            if failed.is_some() {
-                return Some(Ok(()));
             }
             // SAFETY: `run`の`# Safety`による。
             if unsafe { self.awake() } {
@@ -133,29 +137,53 @@ impl<E: Exec> Main<'_, E> {
     /// # Safety
     /// `run`と同じ。
     unsafe fn awake(&mut self) -> bool {
-        let Some(pc) = self.asleep else {
-            return true;
-        };
+        // SAFETY: この関数の`# Safety`による。
+        unsafe { self.rise(false) }
+    }
+
+    /// `awake`の本体。`leaving`なら、準備ができていなくても眠りを終える。`Run::rise`は止まりが記録されていなければ
+    /// 眠りのままと答えるが、`panicked`の記録はcatchの下で失敗しうるからである。眠っているかはカーネルだけが持つので、
+    /// 起きたメインのworkerでもカーネルに問い、カーネルは`Awake`と答える (docs/spec/scheduler.mdの「眠りと起こし」
+    /// 「メインのworkerの待ち」)。
+    ///
+    /// # Safety
+    /// `run`と同じ。
+    unsafe fn rise(&mut self, leaving: bool) -> bool {
         let (k, run) = (self.k, self.run.clone());
         // ここでは集めない。集めることは`in_flight`を下げ、判定は`running`を登録表の操作より先に読むので、まず眠りを終えて
         // `running`に数えられてから、番の`Look`が集める (docs/spec/scheduler.mdの「メインのworkerの待ち」)。driverに集める
         // ものか期限の来たタイマーがあれば眠りを終え、何も準備ができなければ、番の後でまたparkする
         // SAFETY: この関数の`# Safety`による。閉包は借用を残さない (SM-5)。
+        // `Some(true)`はこの区間が眠りを終えたか誤用で、次の番はまず自分のdriverを見る。`Some(false)`は起きていた
         let risen = unsafe {
             E::with(self.this, |core, _| {
-                let ready = core.ready_len() != 0 || core.to_collect() || core.timer_due();
-                let risen = run.rise(k, ready);
-                if risen {
-                    idle::main_woke(core, pc);
+                let ready =
+                    leaving || core.ready_len() != 0 || core.to_collect() || core.timer_due();
+                match run.rise(k, ready) {
+                    Ok(Risen::Rose(next)) => {
+                        // 仮想の時計では、カーネルが`Work`の前に時計の門を求める
+                        // (docs/spec/scheduler.mdの「メインのworkerの待ち」「時計」)
+                        idle::main_woke(core, next);
+                        Some(true)
+                    }
+                    Ok(Risen::Asleep) => None,
+                    Ok(Risen::Awake) => Some(false),
+                    // 誤用は内部の誤りである。起きているとして番に戻り、番は記録した止まりを読む
+                    Err(fault) => {
+                        run.record(k, Cause::Fault(fault));
+                        Some(true)
+                    }
                 }
-                risen
             })
         };
-        if risen {
-            self.asleep = None;
-            self.state.look_again();
+        match risen {
+            Some(true) => {
+                self.state.look_again();
+                true
+            }
+            Some(false) => true,
+            None => false,
         }
-        risen
     }
 
     /// メインのworkerの番。準備のできたものがなくなるまでのループと、その後のparkである。ループの終わり方を返し、メイン
@@ -176,10 +204,7 @@ impl<E: Exec> Main<'_, E> {
                 // 静かでなかったparkは`woken`を下ろしたので、binのためのただの起こしかもしれない。次のループが`Look`で
                 // 集める (docs/spec/scheduler.mdの「I/Oの受け持ち」)
                 Rested::Awake => self.state.look_again(),
-                Rested::Asleep(pc) => {
-                    self.asleep = Some(pc);
-                    return None;
-                }
+                Rested::Asleep => return None,
             }
         }
     }
@@ -280,6 +305,8 @@ impl<E: Exec> Pending for Main<'_, E> {
                 })
             };
             match waited {
+                // driverがなければ欄の条件変数で、眠った形が終わるまで待つ。眠りを終えるのは待ちの後の`awake`である
+                // (docs/spec/scheduler.mdの「メインのworkerの待ち」)
                 None => run.wait(k),
                 Some(Ok(_)) => {}
                 Some(Err(fault)) => self.fail(Cause::Fault(fault)),
@@ -294,9 +321,8 @@ impl<E: Exec> Pending for Main<'_, E> {
 
     fn set_holds(&mut self, holds: bool) {
         let set = catch(|| {
-            if self.run.swap_holds(holds) && !holds {
-                self.run.wake(0);
-            }
+            // 下ろすときにworker 0を起こすのは`Run::swap_holds`である
+            self.run.swap_holds(holds);
         });
         match set {
             Some(()) => {}

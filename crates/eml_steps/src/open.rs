@@ -58,6 +58,45 @@ impl<J> Open<J> {
         Open { joins: VecDeque::new(), cells: VecDeque::new(), next: 0 }
     }
 
+    /// `join`ならjoinの仕事を、そうでなければセルの仕事を積む。`None`: 通し番号を使い切っていて、何も変えなかった。
+    /// `Slot::publish`が`&mut`の枝を持たずに1回で呼ぶためのものである。枝があると、その後の検証の問いがどれも2つの
+    /// 一覧の状態を場合分けし、`publish`の検証の費用が大きく揺れる。
+    #[inline(always)]
+    pub(crate) fn push(&mut self, j: J, join: bool) -> (r: Option<u64>)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            match r {
+                Some(s) => {
+                    &&& s == old(self).next()
+                    &&& final(self).next() == s + 1
+                    &&& final(self).joins() == if join {
+                        old(self).joins().push((s, j))
+                    } else {
+                        old(self).joins()
+                    }
+                    &&& final(self).cells() == if join {
+                        old(self).cells()
+                    } else {
+                        old(self).cells().push((s, j))
+                    }
+                },
+                None => {
+                    &&& old(self).next() == u64::MAX
+                    &&& final(self).next() == old(self).next()
+                    &&& final(self).joins() == old(self).joins()
+                    &&& final(self).cells() == old(self).cells()
+                },
+            },
+    {
+        if join {
+            self.push_join(j)
+        } else {
+            self.push_cell(j)
+        }
+    }
+
     /// `None`: 通し番号を使い切っていて、何も変えなかった。
     pub fn push_join(&mut self, j: J) -> (r: Option<u64>)
         requires
@@ -258,6 +297,52 @@ impl<J> Open<J> {
         } else {
             self.cells.pop_front()
         }
+    }
+
+    /// `take_oldest`が次に取る仕事の通し番号と、それがjoinの仕事か。取る前に読むので、カーネルは取りを断るかを先に
+    /// 決められる。
+    pub(crate) fn oldest(&self) -> (r: Option<(u64, bool)>)
+        requires
+            self.wf(),
+        ensures
+            match r {
+                Some((sr, join)) => if join {
+                    &&& self.joins().len() > 0
+                    &&& self.cells().len() == 0 || self.joins()[0].0 < self.cells()[0].0
+                    &&& sr == self.joins()[0].0
+                } else {
+                    &&& self.cells().len() > 0
+                    &&& self.joins().len() == 0 || self.cells()[0].0 <= self.joins()[0].0
+                    &&& sr == self.cells()[0].0
+                },
+                None => self.joins().len() == 0 && self.cells().len() == 0,
+            },
+    {
+        let nj = self.joins.len();
+        let nc = self.cells.len();
+        if nj == 0 && nc == 0 {
+            return None;
+        }
+        let from_joins = if nj == 0 {
+            false
+        } else if nc == 0 {
+            true
+        } else {
+            self.joins[0].0 < self.cells[0].0
+        };
+        if from_joins {
+            Some((self.joins[0].0, true))
+        } else {
+            Some((self.cells[0].0, false))
+        }
+    }
+
+    /// joinの仕事の数。
+    pub(crate) fn join_count(&self) -> (r: usize)
+        ensures
+            r == self.joins().len(),
+    {
+        self.joins.len()
     }
 
     pub fn len(&self) -> (r: u64)

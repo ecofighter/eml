@@ -761,6 +761,7 @@ impl<M: Mode> Heap<M> {
                 self.wf(),
                 self.safe_settleable(),
                 M::CHECKED,
+                seen.well_formed(),
                 k <= blocks@.len(),
                 forall|i: int|
                     0 <= i < blocks@.len() ==> self.core.pages.carved_block(
@@ -850,9 +851,12 @@ impl<M: Mode> Heap<M> {
             self.wf(),
             self.safe_settleable(),
             M::CHECKED,
+            old(seen).well_formed(),
             forall|i: int|
                 0 <= i < stack@.len() ==> self.core.has(#[trigger] stack@[i]@.addr) && stack@[i]
                     == self.core.block(stack@[i]@.addr),
+        ensures
+            final(seen).well_formed(),
     {
         let mut stack = stack;
         // 積むのは最初の `stack` の物体と、`seen` に入れたばかりの物体の子だけで、同じ番地を `seen` に2度は入れないので、
@@ -863,6 +867,7 @@ impl<M: Mode> Heap<M> {
                 self.wf(),
                 self.safe_settleable(),
                 M::CHECKED,
+                seen.well_formed(),
                 forall|i: int|
                     0 <= i < stack@.len() ==> self.core.has(#[trigger] stack@[i]@.addr) && stack@[i]
                         == self.core.block(stack@[i]@.addr),

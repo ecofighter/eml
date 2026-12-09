@@ -62,8 +62,9 @@ fn a_notice_woken_worker_wakes_nobody() {
     let first = hook.labels(1);
     let slept = after(&first, 0, Label::Idle(Idle::Sleep));
     assert_eq!(
-        first[slept + 1..slept + 4],
+        first[slept + 1..slept + 5],
         [
+            Label::Idle(Idle::Gate),
             Label::Idle(Idle::Delist),
             Label::Idle(Idle::DecSleepers),
             Label::Idle(Idle::Work),
@@ -74,6 +75,7 @@ fn a_notice_woken_worker_wakes_nobody() {
     assert_eq!(
         second[slept + 1..],
         [
+            Label::Idle(Idle::Gate),
             Label::Idle(Idle::Delist),
             Label::Idle(Idle::DecSleepers),
             Label::Idle(Idle::Work),
@@ -374,8 +376,8 @@ fn submitting<'a, P: Policy>(
     }
 }
 
-/// worker 1は走査して何も見つけず、`Park`の前で止められている。そこでworker 0のタスクが仕事を出す。出す側の`Probe`は眠
-/// ったworkerがいて探すworkerがいないのを見てworker 1を起こすので、`Park`は`woken`を読み、worker 1は探し、仕事を取り、
+/// worker 1は走査して何も見つけず、`Park`の前で止められている。そこでworker 0のタスクが仕事を出す。出す側の`Push`は眠
+/// ったworkerがいて探すworkerがいないのを読んでworker 1を起こすので、`Park`は`woken`を読み、worker 1は探し、仕事を取り、
 /// 眠らずにそれを動かす。
 #[test]
 fn a_publish_between_scan_and_sleep_wakes() {
@@ -410,10 +412,9 @@ fn a_publish_between_scan_and_sleep_wakes() {
     let publisher = hook.labels(0);
     let pushed = after(&publisher, 0, Label::Idle(Idle::Push));
     assert_eq!(
-        publisher[pushed..pushed + 5],
+        publisher[pushed..pushed + 4],
         [
             Label::Idle(Idle::Push),
-            Label::Idle(Idle::Probe),
             Label::Idle(Idle::PassOn),
             Label::Idle(Idle::Wake),
             Label::Idle(Idle::Work),
@@ -493,12 +494,8 @@ fn a_take_before_sleep_passes_the_wake_on() {
     let publisher = hook.labels(0);
     let pushed = after(&publisher, 0, Label::Idle(Idle::Push));
     assert_eq!(
-        publisher[pushed..pushed + 3],
-        [
-            Label::Idle(Idle::Push),
-            Label::Idle(Idle::Probe),
-            Label::Idle(Idle::Work),
-        ]
+        publisher[pushed..pushed + 2],
+        [Label::Idle(Idle::Push), Label::Idle(Idle::Work),]
     );
     let taker = hook.labels(1);
     let scan = after(&taker, 0, Label::Idle(Idle::Scan));
@@ -557,8 +554,9 @@ fn a_searcher_that_gives_up_rescans() {
     let searcher = hook.labels(1);
     let slept = after(&searcher, 0, Label::Idle(Idle::Sleep));
     assert_eq!(
-        searcher[slept + 1..slept + 10],
+        searcher[slept + 1..slept + 11],
         [
+            Label::Idle(Idle::Gate),
             Label::Idle(Idle::Delist),
             Label::Idle(Idle::DecSleepers),
             Label::Idle(Idle::IncSearching),
@@ -581,13 +579,17 @@ fn the_verdict_waits_for_a_listed_job() {
     let (counting, listed, waited) = (Latch::default(), Latch::default(), Latch::default());
     let firsts = [AtomicBool::new(false), AtomicBool::new(false)];
     let first = |n: usize| !firsts[n].swap(true, Ordering::Relaxed);
+    let pushed = AtomicBool::new(false);
     let order = Mutex::new(Vec::new());
     let hook = Hook::new(|k, point| match (k, point) {
         (0, Point::Kernel(Label::Verdict(Verdict::Count))) if first(0) => {
             counting.open();
             listed.wait();
         }
-        (1, Point::Kernel(Label::Idle(Idle::Probe))) if first(1) => {
+        (1, Point::Kernel(Label::Idle(Idle::Push))) => pushed.store(true, Ordering::Relaxed),
+        (1, Point::Kernel(Label::Idle(Idle::PassOn | Idle::Work)))
+            if pushed.load(Ordering::Relaxed) && first(1) =>
+        {
             listed.open();
             waited.wait();
         }
@@ -707,8 +709,9 @@ fn a_worker_a_pass_on_took_out_passes_it_on() {
     let noticed = hook.labels(3);
     let slept = after(&noticed, 0, Label::Idle(Idle::Sleep));
     assert_eq!(
-        noticed[slept + 1..slept + 6],
+        noticed[slept + 1..slept + 7],
         [
+            Label::Idle(Idle::Gate),
             Label::Idle(Idle::Delist),
             Label::Idle(Idle::DecSleepers),
             Label::Idle(Idle::PassOn),
@@ -719,8 +722,9 @@ fn a_worker_a_pass_on_took_out_passes_it_on() {
     let passed_to = hook.labels(2);
     let slept = after(&passed_to, 0, Label::Idle(Idle::Sleep));
     assert_eq!(
-        passed_to[slept + 1..slept + 4],
+        passed_to[slept + 1..slept + 5],
         [
+            Label::Idle(Idle::Gate),
             Label::Idle(Idle::Delist),
             Label::Idle(Idle::DecSleepers),
             Label::Idle(Idle::IncSearching),

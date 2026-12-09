@@ -47,22 +47,13 @@ pub unsafe fn fork<M: Mode, P: Policy>(
 /// り新しいjoinの仕事は、どのビルドでも内部の誤りで、待ちではない。
 pub fn take_own<P: Policy>(core: &mut WorkerCore<P>, serial: u64) -> Result<Option<Job>, RunFault> {
     let k = core.index();
-    core.run().list(k, |open| match open.take_own(serial) {
-        Some(job) => Ok(Some(job)),
-        None => match open.newest_join() {
-            Some(newest) if newest > serial => {
-                Err(RunFault::Internal("a join's own job is behind a newer one"))
-            }
-            _ => Ok(None),
-        },
-    })
+    core.run().take_own(k, serial)
 }
 
 /// このworkerの自分の一覧にまだjoinの仕事があるか。その欄の1つの区間で読む。項は戻る前に自分のしたforkをどれもjoinす
 /// るので、項の間にはjoinの仕事は載っていない (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
 pub(crate) fn unjoined<P: Policy>(core: &WorkerCore<P>) -> bool {
-    core.run()
-        .list(core.index(), |open| open.newest_join().is_some())
+    core.run().unjoined(core.index())
 }
 
 /// 通し番号`serial`の取られた右の子が値を送るまで待ってそれを返すか、`NOTICE`のほかの止めるビットが立つまで待ってその止

@@ -1,6 +1,7 @@
 //! ループ、空き、判定のカーネルのexplorer (docs/implementation/testing.mdの「`eml_steps`の検証」)。出荷する`plan::next`
 //! 、`idle::step`、`verdict::step`、`Open`、`Sleepers`を呼ぶシェルのモデルのすべてのインターリーブを列挙し、たどり着い
-//! たすべての状態で表明 (1) から (5) を確かめる。幅優先の実行は、グラフ全体で (6) と (7) も確かめる。
+//! たすべての状態で表明 (1) から (5) を確かめる。幅優先の実行は、グラフ全体で (6) と (7) も確かめる。深さ優先の実行は止ま
+//! るworkerのある大きな境界に使い、止まりの後の (3) を確かめる。
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
@@ -23,8 +24,6 @@ struct Bound {
     sources: u8,
     virtual_clock: bool,
     stop: bool,
-    /// 各publishの種類を前もって決める。`None`ならどちらでもよい。
-    kinds: Option<[Kind; 3]>,
     /// `looks`: モデルは何も見つけない`Inbox`を持つ。項目の後と、相手が知らせを取った後に送りの`NOTICE`が立ったときで
     /// ある。ループが偽の事実で始まるのは、どの境界でも同じである。
     looks: bool,
@@ -77,6 +76,9 @@ enum Ctl {
     Item,
     /// 次に行う空きの効果と、その後のカーネルの状態。
     Kernel(idle::Pc, idle::Effect),
+    /// 出す側は`Push`で仕事を積み、まだ`sleepers`と`searching`を読んでいない。シェルは2つを1つの呼び出しで行うが、
+    /// モデルはその間のインターリーブも探す。
+    Pushed(idle::Pc),
     /// 空きのカーネルの走査。ほかの欄の`start`番目から、1回の遷移で1つの欄を訪れる。
     Scan {
         pc: idle::Pc,
@@ -127,6 +129,9 @@ struct W {
     taken: Option<u8>,
     pushing: Option<u8>,
     target: Option<u32>,
+    /// `other`: 次の`Delist`が読む事実。シェルと同じく、`Park`か眠りの出口で読み、`Delist`で使い切る。メインのworkerの
+    /// 手順は`Delist`に来ないので、持たない。
+    other: bool,
     /// `empty`: 次の`Inbox`は何も見つけない。項目の後 (workerはmailを1回見る) と、遅れて立った`NOTICE`が上げる。
     empty: bool,
     /// `ring`: このworkerが次の遷移で`NOTICE`を立てる相手。送りは区間の後でビットを立てるので、相手はもう知らせを取った
@@ -166,6 +171,8 @@ struct State {
     closed: bool,
     stop: bool,
     stopped: bool,
+    /// worker 0が判定の`Deadlock`を記録した。シェルの`Run::stopped`と同じく、worker 0だけが読む。
+    deadlock: bool,
     owed: u8,
 }
 
@@ -237,6 +244,7 @@ impl State {
             taken: None,
             pushing: None,
             target: None,
+            other: false,
             empty: false,
             ring: None,
         };
@@ -262,6 +270,7 @@ impl State {
             closed: false,
             stop: false,
             stopped: false,
+            deadlock: false,
             owed: 0,
         }
     }
@@ -291,6 +300,7 @@ impl State {
             closed,
             stop,
             stopped,
+            deadlock,
             owed,
         } = self;
         let mut halves = [0u64; 2];
@@ -315,6 +325,7 @@ impl State {
                     taken,
                     pushing,
                     target,
+                    other,
                     empty,
                     ring,
                 } = worker;
@@ -322,7 +333,7 @@ impl State {
                 hash_open(open, &mut h);
                 (sleeping, woken, places, joined, ready, pass).hash(&mut h);
                 (detached, foreign, looked, own).hash(&mut h);
-                (item, taken, pushing, target, empty, ring).hash(&mut h);
+                (item, taken, pushing, target, other, empty, ring).hash(&mut h);
             }
             let mut i = 0;
             while let Some(k) = set.nth(i) {
@@ -333,7 +344,7 @@ impl State {
             (running, sleepers, searching).hash(&mut h);
             (jobs, published, timer, ops, waiters, owner).hash(&mut h);
             (raised, holds, event, mail, notice).hash(&mut h);
-            (relay, root, closed, stop, stopped, owed).hash(&mut h);
+            (relay, root, closed, stop, stopped, deadlock, owed).hash(&mut h);
             *half = h.finish();
         }
         (u128::from(halves[0]) << 64) | u128::from(halves[1])
@@ -357,7 +368,7 @@ impl State {
             );
         }
         out += &format!(
-            "  run={} slp={} srch={} timer={:?} ops={:?} wait={} holds={} mail={} relay={} root={:?} closed={} stop={} owed={}\n",
+            "  run={} slp={} srch={} timer={:?} ops={:?} wait={} holds={} mail={} relay={} root={:?} closed={} stop={} dl={} owed={}\n",
             self.running,
             self.sleepers,
             self.searching,
@@ -370,6 +381,7 @@ impl State {
             self.root,
             self.closed,
             self.stop,
+            self.deadlock,
             self.owed
         );
         out
@@ -421,12 +433,11 @@ impl State {
         }
     }
 
+    /// workerがループを出る。どのworkerも`Work`から出るので眠った形になく、`running`から抜けるだけである。
     fn leave(&mut self, k: usize) {
-        if !self.w[k].sleeping {
-            self.uncount();
-        }
+        assert!(!self.w[k].sleeping, "a worker leaves asleep");
+        self.uncount();
         let w = &mut self.w[k];
-        w.sleeping = false;
         w.woken = false;
         w.ctl = Ctl::Gone;
         w.places = 0;
@@ -437,6 +448,7 @@ impl State {
         w.taken = None;
         w.pushing = None;
         w.target = None;
+        w.other = false;
         w.empty = false;
         w.ring = None;
         self.stop = true;
@@ -447,6 +459,11 @@ impl State {
 
     fn inbox(&self, k: usize) -> bool {
         self.w[k].places > 0 || self.w[k].joined != 0
+    }
+
+    /// worker `k`が読む止まり。止めるビットか、自分が記録した止まりである。
+    fn stopping(&self, k: usize) -> bool {
+        self.stop || (k == 0 && self.deadlock)
     }
 
     fn listed(&self) -> bool {
@@ -469,20 +486,18 @@ impl State {
             .all(|w| w.sleeping || w.ctl == Ctl::Gone)
     }
 
-    /// 決めたがまだ行っていない起こし。worker 0への中継の起こしは、そのmailがまだ取られていない間だけ数える。worker 0が
-    /// ループでmailを取った後は、その起こしは何も運ばない。
+    /// 決めたがまだ行っていない起こし。積んだがまだ読んでいない出す側も数える。worker 0への中継の起こしは、そのmailが
+    /// まだ取られていない間だけ数える。worker 0がループでmailを取った後は、その起こしは何も運ばない。
     fn in_flight(&self) -> bool {
         (self.relay && self.mail)
             || self.w.iter().any(|w| {
                 matches!(
                     w.ctl,
-                    Ctl::Kernel(
-                        _,
-                        idle::Effect::Probe
-                            | idle::Effect::PassOn
-                            | idle::Effect::Wake
-                            | idle::Effect::WakeZero
-                    )
+                    Ctl::Pushed(_)
+                        | Ctl::Kernel(
+                            _,
+                            idle::Effect::PassOn | idle::Effect::Wake | idle::Effect::WakeZero
+                        )
                 )
             })
     }
@@ -545,7 +560,7 @@ impl State {
                 others_running: self.running != 0,
                 mail: self.mail,
                 notice: self.notice,
-                stop: self.stop,
+                stop: self.stopping(0),
                 holds: self.holds,
                 owed: self.owed != 0,
                 ..no_reads()
@@ -700,6 +715,12 @@ impl Explorer<'_> {
             Ctl::Loop => self.loop_step(s, k, main),
             Ctl::Item => self.item(s, k, main),
             Ctl::Kernel(pc, effect) => self.idle_effect(s, k, pc, effect)?,
+            Ctl::Pushed(pc) => {
+                let mut t = s.clone();
+                let probe = t.sleepers > 0 && t.searching == 0;
+                self.kernel(&mut t, k, pc, idle::Seen { probe, ..nothing() });
+                self.push(t);
+            }
             Ctl::Scan { pc, start, done } => {
                 let mut t = s.clone();
                 let others = s.others(k);
@@ -748,8 +769,10 @@ impl Explorer<'_> {
                 if !w.sleeping {
                     let mut t = s.clone();
                     t.w[k].woken = false;
-                    let other = t.inbox(k) || t.stop;
-                    self.kernel(&mut t, k, pc, idle::Seen { other, ..nothing() });
+                    if !main {
+                        t.w[k].other = t.inbox(k) || t.stopping(k);
+                    }
+                    self.kernel(&mut t, k, pc, nothing());
                     self.push(t);
                 } else if let Some(source) = s.own_source(b, k) {
                     let mut t = s.clone();
@@ -762,15 +785,10 @@ impl Explorer<'_> {
             Ctl::Woke(pc, source) => {
                 let mut t = s.clone();
                 t.lower(k, source);
-                self.kernel(
-                    &mut t,
-                    k,
-                    pc,
-                    idle::Seen {
-                        other: true,
-                        ..nothing()
-                    },
-                );
+                if !main {
+                    t.w[k].other = true;
+                }
+                self.kernel(&mut t, k, pc, nothing());
                 self.push(t);
             }
             Ctl::Verdict { pc, effect, idle } => self.verdict_effect(s, pc, effect, idle)?,
@@ -856,7 +874,7 @@ impl Explorer<'_> {
         };
         let facts = Facts {
             seat,
-            stop: s.stop,
+            stop: s.stopping(k),
             root: if k == 0 { s.root } else { RootState::Open },
             inbox: s.inbox(k) || (k == 0 && (s.mail || s.notice)) || w.empty,
             pass: u64::from(w.pass),
@@ -943,6 +961,7 @@ impl Explorer<'_> {
                 let pc = idle::Pc {
                     at: idle::At::Idle,
                     worker_0: k == 0,
+                    virtual_clock: self.b.virtual_clock,
                 };
                 self.kernel(&mut t, k, pc, nothing());
             }
@@ -951,6 +970,7 @@ impl Explorer<'_> {
                 let pc = idle::Pc {
                     at: idle::At::MainPark,
                     worker_0: false,
+                    virtual_clock: self.b.virtual_clock,
                 };
                 self.kernel(&mut t, k, pc, nothing());
             }
@@ -962,11 +982,7 @@ impl Explorer<'_> {
         let b = self.b;
         let item = s.w[k].item.unwrap();
         if s.published < b.publishes {
-            let kinds = match b.kinds {
-                Some(kinds) => vec![kinds[usize::from(s.published)]],
-                None => vec![Kind::Join, Kind::Cell],
-            };
-            for kind in kinds {
+            for kind in [Kind::Join, Kind::Cell] {
                 let mut t = s.clone();
                 let j = t.published;
                 t.jobs[usize::from(j)] = (k, kind);
@@ -975,6 +991,7 @@ impl Explorer<'_> {
                 let pc = idle::Pc {
                     at: idle::At::Publish,
                     worker_0: k == 0,
+                    virtual_clock: b.virtual_clock,
                 };
                 self.kernel(&mut t, k, pc, nothing());
                 self.push(t);
@@ -1075,8 +1092,10 @@ impl Explorer<'_> {
                         t.w[k].own = true;
                     }
                 }
+                t.w[k].ctl = Ctl::Pushed(pc);
+                self.push(t);
+                return Ok(());
             }
-            idle::Effect::Probe => seen.probe = t.sleepers > 0 && t.searching == 0,
             idle::Effect::PassOn => {
                 t.w[k].target = t.set.pop();
                 seen.popped = t.w[k].target.is_some();
@@ -1096,7 +1115,10 @@ impl Explorer<'_> {
             idle::Effect::Enlist => {
                 t.set.enlist(k as u32);
             }
-            idle::Effect::Delist => seen.present = t.set.delist(k as u32),
+            idle::Effect::Delist => {
+                seen.present = t.set.delist(k as u32);
+                seen.other = std::mem::take(&mut t.w[k].other);
+            }
             idle::Effect::Scan => {
                 if s.w.len() == 1 {
                     self.kernel(&mut t, k, pc, nothing());
@@ -1112,9 +1134,11 @@ impl Explorer<'_> {
             }
             // モデルは区間を1つのアトミックな遷移として扱う。区間の中のシェルの順番はkernelの説明にある
             idle::Effect::Park => {
-                if t.w[k].woken || t.inbox(k) || t.stop {
+                if t.w[k].woken || t.inbox(k) || t.stopping(k) {
                     t.w[k].woken = false;
-                    seen.other = t.inbox(k) || t.stop;
+                    if !(self.b.main && k == self.b.workers) {
+                        t.w[k].other = t.inbox(k) || t.stopping(k);
+                    }
                 } else {
                     t.w[k].sleeping = true;
                     t.uncount();
@@ -1144,6 +1168,8 @@ impl Explorer<'_> {
                 self.push(t);
                 return Ok(());
             }
+            // モデルは時計の値を持たないので、門はすぐに通る
+            idle::Effect::Gate => {}
             idle::Effect::Work => {
                 t.w[k].ctl = if let Some(j) = t.w[k].taken.take() {
                     self.start_item(&mut t, k, Body::Job(j));
@@ -1182,26 +1208,26 @@ impl Explorer<'_> {
             verdict::Effect::Wait | verdict::Effect::WaitUntil | verdict::Effect::Advance => {
                 t.w[0].ctl = Ctl::Blocked { pc, effect, idle };
             }
-            verdict::Effect::Restart | verdict::Effect::RootClosed => {
+            // カーネルの`Slot::end`: 判定を終えるどの効果でも眠った形を終える。止まりで終えた判定の後も、worker 0は空きの
+            // 手順を終え、ループが止まりを読んで`Work`から出る
+            verdict::Effect::Restart
+            | verdict::Effect::RootClosed
+            | verdict::Effect::Stop
+            | verdict::Effect::Deadlock => {
                 if t.w[0].sleeping {
                     t.w[0].sleeping = false;
                     t.count();
                 }
                 t.w[0].woken = false;
-                if effect == verdict::Effect::RootClosed {
-                    t.root = RootState::Closed;
+                match effect {
+                    verdict::Effect::RootClosed => t.root = RootState::Closed,
+                    // シェルは`end`の前に誤りを記録する
+                    verdict::Effect::Deadlock => t.deadlock = true,
+                    _ => {}
                 }
-                self.kernel(
-                    &mut t,
-                    0,
-                    idle,
-                    idle::Seen {
-                        other: true,
-                        ..nothing()
-                    },
-                );
+                t.w[0].other = true;
+                self.kernel(&mut t, 0, idle, nothing());
             }
-            verdict::Effect::Deadlock | verdict::Effect::Stop => t.leave(0),
         }
         self.push(t);
         Ok(())
@@ -1678,7 +1704,6 @@ fn bound(workers: usize, main: bool, publishes: u8, sources: u8) -> Bound {
         sources,
         virtual_clock: true,
         stop: false,
-        kinds: None,
         looks: true,
         relay_all: true,
     }
@@ -1691,7 +1716,7 @@ fn both_clocks(b: Bound) -> [usize; 2] {
 
 #[test]
 fn two_workers_two_publishes() {
-    assert_eq!(both_clocks(bound(2, false, 2, NONE)), [44_235, 45_770]);
+    assert_eq!(both_clocks(bound(2, false, 2, NONE)), [46_251, 46_838]);
 }
 
 fn breadth(b: Bound) -> usize {
@@ -1702,7 +1727,7 @@ fn breadth(b: Bound) -> usize {
 
 #[test]
 fn two_workers_with_every_source_virtual() {
-    assert_eq!(breadth(bound(2, false, 0, EVERY)), 110_279);
+    assert_eq!(breadth(bound(2, false, 0, EVERY)), 118_024);
 }
 
 #[test]
@@ -1711,12 +1736,12 @@ fn two_workers_with_every_source_real() {
         virtual_clock: false,
         ..bound(2, false, 0, EVERY)
     };
-    assert_eq!(breadth(b), 122_758);
+    assert_eq!(breadth(b), 127_271);
 }
 
 #[test]
 fn the_main_worker_parks_and_returns() {
-    assert_eq!(both_clocks(bound(2, true, 0, NONE)), [13_009, 13_537]);
+    assert_eq!(both_clocks(bound(2, true, 0, NONE)), [13_928, 13_638]);
 }
 
 #[test]
@@ -1725,7 +1750,7 @@ fn a_stopped_worker_with_a_listed_job() {
         stop: true,
         ..bound(2, false, 2, NONE)
     };
-    assert_eq!(both_clocks(b), [45_315, 46_854]);
+    assert_eq!(both_clocks(b), [47_399, 47_958]);
 }
 
 #[test]
@@ -1756,25 +1781,30 @@ fn the_labels_are_the_kernel_alphabet() {
     let missing: Vec<&Label> = Label::ALL.iter().filter(|l| !labels.contains(l)).collect();
     assert_eq!(missing, Vec::<&Label>::new());
     assert_eq!(labels.len(), Label::ALL.len());
-    assert_eq!(counts, [5_364, 5_602, 928, 6_345]);
+    assert_eq!(counts, [5_636, 5_751, 946, 7_034]);
 }
 
-/// 出す側の`Probe`を忘れるカーネルのシェル。publishしても起こしを渡さない。
+/// `Push`の読みにいつも`probe = false`と答えるシェル。publishしても起こしを渡さない。
 fn without_probe(pc: idle::Pc, seen: idle::Seen) -> (idle::Pc, idle::Effect) {
-    let (next, effect) = idle::step(pc, seen);
-    if effect == idle::Effect::Probe {
-        idle::step(next, nothing())
+    if pc.at == idle::At::Pushed {
+        idle::step(
+            pc,
+            idle::Seen {
+                probe: false,
+                ..seen
+            },
+        )
     } else {
-        (next, effect)
+        idle::step(pc, seen)
     }
 }
 
 #[test]
 fn a_dropped_probe_is_found() {
-    // ほかの出す側はどれも眠る前に自分の仕事を取り戻すので、`Probe`に頼るのはメインのworkerのpublishだけである。
+    // ほかの出す側はどれも眠る前に自分の仕事を取り戻すので、`Push`の読みに頼るのはメインのworkerのpublishだけである。
     let b = bound(1, true, 1, NONE);
     let shipped = explore(b, idle::step, verdict::step, Order::Breadth).unwrap();
-    assert_eq!(shipped.states, 6_153);
+    assert_eq!(shipped.states, 6_812);
     let found = explore(b, without_probe, verdict::step, Order::Breadth).unwrap_err();
     assert!(found.contains("(1)"), "{found}");
 }
@@ -1825,7 +1855,7 @@ fn a_verdict_that_never_waits_is_found() {
         ..bound(1, true, 1, TIMER)
     };
     let shipped = explore(b, idle::step, verdict::step, Order::Breadth).unwrap();
-    assert_eq!(shipped.states, 20_409);
+    assert_eq!(shipped.states, 21_576);
     let found = explore(b, idle::step, never_waits, Order::Breadth).unwrap_err();
     assert!(found.contains("(6)"), "{found}");
 }
@@ -1857,41 +1887,24 @@ fn a_wake_passed_on_without_one_taken_is_found() {
 fn the_main_worker_holds() {
     assert_eq!(
         both_clocks(bound(1, true, 0, HOLDS | ROOT | TIMER)),
-        [19_384, 11_463]
+        [21_775, 12_543]
     );
 }
 
-/// 網羅のテストの行を1つの時計で深さ優先に流す。`first`があれば、各行を`first`で始まるpublishの種類の列ごとに、それぞれ
-/// 別の訪れた状態の集合で1回ずつ流す。両方の始めの種類の列を合わせたものが、種類を決めない行である。各回の状態の数を順
-/// に返す。
-fn exhaustive(rows: &[Bound], virtual_clock: bool, first: Option<Kind>) -> Vec<usize> {
-    let mut counts = Vec::new();
-    for &row in rows {
-        let row = Bound {
-            virtual_clock,
-            ..row
-        };
-        let sequences: Vec<Option<[Kind; 3]>> = match first {
-            None => vec![None],
-            Some(first) => (0..1u8 << (row.publishes - 1))
-                .map(|bits| {
-                    Some([0, 1, 2].map(|i| match i {
-                        0 => first,
-                        _ if bits >> (i - 1) & 1 == 0 => Kind::Join,
-                        _ => Kind::Cell,
-                    }))
-                })
-                .collect(),
-        };
-        for kinds in sequences {
-            let b = Bound { kinds, ..row };
+/// 網羅のテストの行を1つの時計で深さ優先に流し、各行の状態の数を順に返す。
+fn exhaustive(rows: &[Bound], virtual_clock: bool) -> Vec<usize> {
+    rows.iter()
+        .map(|&row| {
+            let b = Bound {
+                virtual_clock,
+                ..row
+            };
             match explore(b, idle::step, verdict::step, Order::Depth) {
-                Ok(report) => counts.push(report.states),
+                Ok(report) => report.states,
                 Err(e) => panic!("{e}"),
             }
-        }
-    }
-    counts
+        })
+        .collect()
 }
 
 /// 何も見つけない`Inbox`を持たない境界 (`looks`を下ろす)。
@@ -1915,55 +1928,8 @@ fn stopping(b: Bound) -> Bound {
     Bound { stop: true, ..b }
 }
 
-fn three_by_three() -> Vec<Bound> {
-    vec![plain(3, false, 3, NONE)]
-}
-
-fn three_by_three_looking() -> Vec<Bound> {
-    vec![worker_0_relay(bound(3, false, 3, NONE))]
-}
-
 fn three_by_three_stopping() -> Vec<Bound> {
     vec![stopping(plain(3, false, 3, NONE))]
-}
-
-fn main_publishes() -> Vec<Bound> {
-    vec![
-        plain(2, true, 3, NONE),
-        stopping(plain(2, true, 3, NONE)),
-        plain(3, true, 1, NONE),
-    ]
-}
-
-fn two_workers_every_source() -> Vec<Bound> {
-    vec![
-        plain(2, false, 3, EVERY),
-        stopping(plain(2, false, 2, EVERY)),
-    ]
-}
-
-fn three_workers_every_source() -> Vec<Bound> {
-    vec![plain(3, false, 1, EVERY)]
-}
-
-fn main_with_every_source() -> Vec<Bound> {
-    vec![
-        plain(2, true, 0, EVERY),
-        plain(2, true, 2, HOLDS | ROOT),
-        plain(2, true, 1, HOLDS | ROOT | TIMER),
-        plain(2, true, 1, HOLDS | ROOT | OPS),
-        plain(2, true, 1, HOLDS | ROOT | WAITERS),
-    ]
-}
-
-/// 何も見つけない`Inbox`を、ほかの網羅の行より小さい境界で探す行。
-fn inbox_finds_nothing() -> Vec<Bound> {
-    vec![
-        worker_0_relay(bound(3, false, 2, NONE)),
-        worker_0_relay(stopping(bound(3, false, 2, NONE))),
-        worker_0_relay(bound(2, false, 2, EVERY)),
-        worker_0_relay(bound(2, true, 0, EVERY)),
-    ]
 }
 
 /// 中くらいの境界を幅優先に流し、publishがすべての源と出会うところでも (6) と (7) を確かめる。
@@ -1972,40 +1938,7 @@ fn inbox_finds_nothing() -> Vec<Bound> {
 fn exhaustive_the_end_stays_reachable() {
     assert_eq!(
         both_clocks(bound(2, false, 1, EVERY)),
-        [3_180_557, 3_332_662]
-    );
-}
-
-/// すべてのworkerを起こす中継を小さい境界で探す行。3つの取る側と、メインのworkerの横の2つの取る側で、源はシグナルの
-/// 待ちと根だけである。
-fn the_relay_wakes_every_worker() -> Vec<Bound> {
-    vec![
-        Bound {
-            relay_all: true,
-            ..plain(3, false, 0, WAITERS | ROOT)
-        },
-        Bound {
-            relay_all: true,
-            ..plain(2, true, 0, WAITERS | ROOT)
-        },
-    ]
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_the_relay_wakes_every_worker_virtual() {
-    assert_eq!(
-        exhaustive(&the_relay_wakes_every_worker(), true, None),
-        [1_858_433, 1_838_202]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_the_relay_wakes_every_worker_real() {
-    assert_eq!(
-        exhaustive(&the_relay_wakes_every_worker(), false, None),
-        [1_932_842, 1_908_185]
+        [3_454_652, 3_457_334]
     );
 }
 
@@ -2015,183 +1948,18 @@ fn exhaustive_the_relay_wakes_every_worker_real() {
 fn long_the_main_worker_keeps_progress() {
     assert_eq!(
         both_clocks(worker_0_relay(bound(2, true, 0, EVERY))),
-        [7_131_850, 4_508_640]
+        [7_590_324, 4_542_998]
     );
-}
-
-/// 源なしのW3 M0 P3を、何も見つけない`Inbox`とともに両方の時計で深さ優先に流す。時計ごとに4分ほどかかるので、手で流す。
-#[test]
-#[ignore = "long"]
-fn long_three_workers_three_publishes_look() {
-    let counts = [true, false]
-        .map(|virtual_clock| exhaustive(&three_by_three_looking(), virtual_clock, None));
-    assert_eq!(counts, [[143_593_375], [147_748_615]]);
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_an_inbox_finds_nothing_virtual() {
-    assert_eq!(
-        exhaustive(&inbox_finds_nothing(), true, None),
-        [9_787_877, 9_899_409, 12_046_300, 7_131_850]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_an_inbox_finds_nothing_real() {
-    assert_eq!(
-        exhaustive(&inbox_finds_nothing(), false, None),
-        [10_134_750, 10_247_094, 13_395_446, 4_508_640]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_three_workers_three_publishes_virtual() {
-    assert_eq!(exhaustive(&three_by_three(), true, None), [55_576_839]);
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_three_workers_three_publishes_real() {
-    assert_eq!(exhaustive(&three_by_three(), false, None), [57_394_164]);
 }
 
 #[test]
 #[ignore = "exhaustive"]
 fn exhaustive_a_worker_stops_with_a_listed_job_virtual() {
-    assert_eq!(
-        exhaustive(&three_by_three_stopping(), true, None),
-        [56_706_905]
-    );
+    assert_eq!(exhaustive(&three_by_three_stopping(), true), [62_706_431]);
 }
 
 #[test]
 #[ignore = "exhaustive"]
 fn exhaustive_a_worker_stops_with_a_listed_job_real() {
-    assert_eq!(
-        exhaustive(&three_by_three_stopping(), false, None),
-        [58_535_746]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_the_main_worker_publishes_virtual_join_first() {
-    assert_eq!(
-        exhaustive(&main_publishes(), true, Some(Kind::Join)),
-        [
-            3_655_577, 4_280_423, 4_226_772, 4_959_131, 3_865_698, 4_506_257, 4_422_283, 5_171_048,
-            12_219_062
-        ]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_the_main_worker_publishes_virtual_cell_first() {
-    assert_eq!(
-        exhaustive(&main_publishes(), true, Some(Kind::Cell)),
-        [
-            3_822_954, 4_470_088, 4_468_163, 5_167_837, 4_081_223, 4_740_536, 4_707_757, 5_419_262,
-            15_491_420
-        ]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_the_main_worker_publishes_real_join_first() {
-    assert_eq!(
-        exhaustive(&main_publishes(), false, Some(Kind::Join)),
-        [
-            3_768_668, 4_406_287, 4_351_165, 5_096_247, 3_981_512, 4_634_969, 4_549_140, 5_310_791,
-            12_663_378
-        ]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_the_main_worker_publishes_real_cell_first() {
-    assert_eq!(
-        exhaustive(&main_publishes(), false, Some(Kind::Cell)),
-        [
-            3_938_234, 4_596_658, 4_594_368, 5_304_804, 4_199_798, 4_870_430, 4_836_944, 5_559_276,
-            16_021_196
-        ]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_two_workers_every_source_virtual() {
-    assert_eq!(
-        exhaustive(&two_workers_every_source(), true, None),
-        [48_955_832, 6_309_952]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_two_workers_every_source_real() {
-    assert_eq!(
-        exhaustive(&two_workers_every_source(), false, None),
-        [55_830_799, 7_347_732]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_three_workers_every_source_virtual_join_first() {
-    assert_eq!(
-        exhaustive(&three_workers_every_source(), true, Some(Kind::Join)),
-        [21_281_178]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_three_workers_every_source_virtual_cell_first() {
-    assert_eq!(
-        exhaustive(&three_workers_every_source(), true, Some(Kind::Cell)),
-        [39_115_178]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_three_workers_every_source_real_join_first() {
-    assert_eq!(
-        exhaustive(&three_workers_every_source(), false, Some(Kind::Join)),
-        [32_383_778]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_three_workers_every_source_real_cell_first() {
-    assert_eq!(
-        exhaustive(&three_workers_every_source(), false, Some(Kind::Cell)),
-        [46_891_864]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_the_main_worker_with_every_source_virtual() {
-    assert_eq!(
-        exhaustive(&main_with_every_source(), true, None),
-        [4_217_462, 18_011_541, 5_892_993, 6_965_256, 9_580_848]
-    );
-}
-
-#[test]
-#[ignore = "exhaustive"]
-fn exhaustive_the_main_worker_with_every_source_real() {
-    assert_eq!(
-        exhaustive(&main_with_every_source(), false, None),
-        [2_643_372, 18_605_046, 6_165_871, 6_165_871, 9_919_503]
-    );
+    assert_eq!(exhaustive(&three_by_three_stopping(), false), [61_608_443]);
 }

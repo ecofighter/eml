@@ -47,16 +47,14 @@ pub(crate) fn abandon(host: &mut Gate<'_>, gate: i64) -> Result<(), RunFault> {
     Ok(())
 }
 
-/// GUIを求めても開いてもいなくなったので、runの外の待ちの印を下ろす。`Pending::set_holds`と同じく、下ろしたら
-/// worker 0に判定し直させる (docs/spec/native.mdの「GUIのPark」)。
+/// GUIを求めても開いてもいなくなったので、runの外の待ちの印を下ろす。`Pending::set_holds`と同じく、下ろすことがworker 0を
+/// 起こして判定し直させる (docs/spec/native.mdの「GUIのPark」)。
 #[cfg_attr(
     not(feature = "gui"),
     allow(dead_code, reason = "only an opened GUI raises holds")
 )]
 fn lower_holds(host: &mut Gate<'_>) {
-    if host.swap_holds(false) {
-        host.wake(0);
-    }
+    host.swap_holds(false);
 }
 
 #[cfg(not(feature = "gui"))]

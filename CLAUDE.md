@@ -61,7 +61,7 @@ eml_clink        the C linker: the Cranelift bridges, `c_signature` and the C li
 eml_native       the native code generator: the JIT host (`NativeMachine`; `NativeSession` for the REPL, one machine and one heap kept across inputs) and the LIR-to-CLIF lowering
 eml_runtime      the runtime native code calls: the entries, the entry stubs `eml_enter` / `eml_fatal`, the run driver, and what the built-ins are at run time (the extern row list, load-time constants, the `concat` bodies, the user C call pieces, the `Std.Tls` and `Std.Gui` arms)
 eml_cabi         the C call boundary: Bridge, Dtor, CCall, Linked
-eml_steps        the scheduler's decisions as functions proved with Verus; depends only on vstd
+eml_steps        the scheduler's decisions as functions proved with Verus, and the kernel that owns the protocol state (`Board`, `Slot`, `Set`), proved against its state machine (`proto`), the world outside the run (`world`) and the claims (`claims`); depends on vstd and its state-machine macros (`verus_state_machines_macros`) alone
 eml_heap         runtime core under native code; depends only on vstd, verified with Verus
 eml_core_ir      typed HIR -> Core IR (translate -> optimize -> evidence), then `to_lir` and the LIR passes
 eml_lir          LIR (leaf crate on `eml_extern` only): types both IRs share, boxing -> flatten -> contract -> borrow -> Perceus -> reuse, verifier
@@ -115,7 +115,7 @@ The crate-to-spec reading map is in `docs/README.md` (「読む順」). Topics t
 | Native runtime entries | docs/spec/native.md の「エントリ」 |
 | The public surface and `unsafe` (the classification rule, the surface test) | docs/implementation/architecture.md の「公開の面と`unsafe`」, docs/implementation/testing.md の「公開の面の検査」 |
 | Runtime objects, `Ctx`, externs in the word ABI | docs/spec/object-model.md, and `crates/eml_heap/CLAUDE.md` |
-| The scheduler in `eml_sched` (the run sequence, the worker loop, sleep and wake, the verdict, `par` fork and join, I/O hosting, the clock, signals and the monitor, the pool, the locks' ranks, the hooks, the trust list) | docs/spec/scheduler.md; its files in docs/implementation/architecture.md の「`eml_sched`の内部」, its tests in docs/implementation/testing.md の「`eml_sched`のテスト」 |
+| The scheduler in `eml_sched` (the run sequence, the worker loop, sleep and wake, the verdict, `par` fork and join, I/O hosting, the clock, signals and the monitor, the pool, the locks' ranks, the hooks, what the kernel's proof covers, the trust list) | docs/spec/scheduler.md (the proof in docs/spec/scheduler.md の「証明すること」); its files in docs/implementation/architecture.md の「`eml_sched`の内部」, its tests in docs/implementation/testing.md の「`eml_sched`のテスト」 |
 | The implemented language and its limits | docs/implementation/status.md; what comes next and why is in docs/future/roadmap.md |
 
 ## Testing

@@ -7,7 +7,7 @@
 }:
 stdenv.mkDerivation {
   pname = "verusfmt";
-  version = "0.7.4";
+  version = "0.7.5";
   inherit src;
 
   nativeBuildInputs = lib.optional stdenv.hostPlatform.isLinux autoPatchelfHook;

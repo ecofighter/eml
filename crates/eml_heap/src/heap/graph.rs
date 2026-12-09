@@ -567,6 +567,77 @@ pub(crate) proof fn lemma_same_frame_graph(
     assert(g1.children =~= g0.children);
 }
 
+/// 訪れた物体の番地の集まり。検査モードの`share`と`transfer_back`が使う。
+pub(crate) struct Seen {
+    set: Option<HashSetWithView<usize>>,
+}
+
+impl View for Seen {
+    type V = Set<usize>;
+
+    closed spec fn view(&self) -> Set<usize> {
+        match self.set {
+            Some(set) => set@,
+            None => Set::empty(),
+        }
+    }
+}
+
+impl Seen {
+    // vstdの`HashSetWithView`の操作はどれも`well_formed`を前提にするので、作った集まりが満たすことを型の不変条件で持ち運ぶ
+    #[verifier::type_invariant]
+    closed spec fn inv(self) -> bool {
+        self.set matches Some(set) ==> set.well_formed()
+    }
+
+    /// まだ作っていない空の集まり。
+    pub(crate) fn none() -> (r: Seen)
+        ensures
+            r@ == Set::<usize>::empty(),
+    {
+        Seen { set: None }
+    }
+
+    /// 番地を足し、初めてなら真を返す。
+    pub(crate) fn insert(&mut self, a: usize) -> (fresh: bool)
+        ensures
+            final(self)@ == old(self)@.insert(a),
+            fresh == !old(self)@.contains(a),
+    {
+        let mut taken = Seen::none();
+        mem::swap(&mut taken, self);
+        proof {
+            use_type_invariant(&taken);
+        }
+        let set = taken.set;
+        // 集まりは初めて使うときに作る。速いモードはここを通らないので、たどりのたびに作る費用を払わない
+        let mut set = match set {
+            Some(set) => set,
+            None => HashSetWithView::new(),
+        };
+        let fresh = set.insert(a);
+        *self = Seen { set: Some(set) };
+        fresh
+    }
+
+    /// 集まりを空にする。まだ作っていなければ作らない。
+    pub(crate) fn clear(&mut self)
+        ensures
+            final(self)@ == Set::<usize>::empty(),
+    {
+        let mut taken = Seen::none();
+        mem::swap(&mut taken, self);
+        proof {
+            use_type_invariant(&taken);
+        }
+        let set = taken.set;
+        if let Some(mut set) = set {
+            set.clear();
+            *self = Seen { set: Some(set) };
+        }
+    }
+}
+
 /// ヒープの物体のグラフ。`share` と `transfer_back` のたどりの間、ヒープのブロックの権限と、検査モードの ID ごとの数と訪問済みの
 /// 集まりを預かる。節点は生きている物体のヘッダである。
 // 数と訪問済みの欄は速いモードでも大きさを持つが、空のまま触れない。ほかの欄はどれも ghost と権限で、実行の時には
@@ -580,8 +651,8 @@ pub(crate) struct Objects<M> {
     /// たどりが rc を負にした物体の数 (`Stats` の `shared`)。検査モードだけで数え、速いモードでは 0 のまま触れない。
     /// 証明する不変条件の外にある
     pub(crate) shared: u64,
-    /// 検査モードで訪れた節点の番地 (`Heap` の `seen`)。速いモードでは `None` のまま触れない。
-    pub(crate) seen: Option<HashSetWithView<usize>>,
+    /// 検査モードで訪れた節点の番地 (`Heap`の`seen`)。速いモードでは作らないまま触れない。
+    pub(crate) seen: Seen,
     /// たどりの間ヒープから預かる、付けた塊の権限の写し。塊の節点はここから読む。
     pub(crate) env: Tracked<Env>,
     /// 物体の持ち主。速いモードでも ghost の値として持ち、たどりの後でモデルに戻す。
@@ -594,10 +665,7 @@ pub(crate) struct Objects<M> {
 impl<M> Objects<M> {
     /// 訪れた番地。集まりをまだ作っていなければ空である。
     pub(crate) open spec fn seen_addrs(&self) -> Set<usize> {
-        match self.seen {
-            Some(set) => set@,
-            None => Set::empty(),
-        }
+        self.seen@
     }
 
     /// 節点を決めるヒープ。たどりの前のヒープに、預かった塊の権限を戻したものである。
@@ -991,15 +1059,7 @@ impl<M: Mode> Graph for Objects<M> {
             reveal(graph_of);
             lemma_node(self.view(), self.perms@, M::CHECKED, h);
         }
-        // 集まりは初めて使うときに作る。速いモードはここを通らないので、たどりのたびに作る費用を払わない
-        let mut taken = None;
-        mem::swap(&mut taken, &mut self.seen);
-        let mut set = match taken {
-            Some(set) => set,
-            None => HashSetWithView::new(),
-        };
-        let fresh = set.insert(h.addr());
-        self.seen = Some(set);
+        let fresh = self.seen.insert(h.addr());
         proof {
             // 番地の同じ節点は同じヘッダなので、番地を足すと節点がちょうど1つ足される
             assert forall|n: *mut Header| #[trigger]

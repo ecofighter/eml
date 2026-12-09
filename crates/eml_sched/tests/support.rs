@@ -227,6 +227,16 @@ impl Latch {
             open = self.ring.wait(open).unwrap();
         }
     }
+
+    /// 開くまで高々`bound`待ち、開いたかを返す。起こしが来なければ止まり続ける待ちを、落ちるテストにするためにある。
+    pub fn wait_for(&self, bound: Duration) -> bool {
+        let open = self.open.lock().unwrap();
+        let (open, _) = self
+            .ring
+            .wait_timeout_while(open, bound, |open| !*open)
+            .unwrap();
+        *open
+    }
 }
 
 /// 落とすときに`latches`を開くguard。項かフックのどの出口でも、それを待つほかのworkerを放すためにある。`on_panic`の
