@@ -1,0 +1,1759 @@
+diff --git a/crates/eml_steps/src/board.rs b/crates/eml_steps/src/board.rs
+index 4eb81855..bbeb812f 100644
+--- a/crates/eml_steps/src/board.rs
++++ b/crates/eml_steps/src/board.rs
+@@ -60,8 +60,6 @@ pub enum At {
+     Idle { at: idle::At, e: idle::Effect, sub: Sub },
+     /// worker 0の`Sleep`の中の判定: 次に行う効果`e`と、それが導く位置`at`、driverの待ちが行き詰まったか (`stalled`)。
+     Verdict { at: verdict::At, stalled: bool, e: verdict::Effect, sub: Mark },
+-    /// worker 0のほかのworkerが`Work`からworker 0を起こし (`Slot::bye`)、まだ`running`から抜けていない。
+-    Leaving,
+     /// ループを出て`running`から抜けた。どのworkerも`Work`から出るので、眠りの集合にも`waiting`にも何も残さない。
+     Left,
+ }
+@@ -109,7 +107,6 @@ impl At {
+                 e,
+                 sub: sub.ghost(),
+             },
+-            At::Leaving => Pos::Leaving,
+             At::Left => Pos::Left,
+         }
+     }
+@@ -186,6 +183,21 @@ struct_with_invariants!{
+     }
+ }
+ 
++struct_with_invariants!{
++    /// slots `0..swept` are ended; `swept` only grows.
++    pub(crate) struct End {
++        pub(crate) swept: AtomicUsize<_, proto::swept, _>,
++        #[allow(dead_code, reason = "検証だけが読む")]
++        pub(crate) id: Ghost<InstanceId>,
++    }
++
++    pub(crate) open spec fn wf(&self) -> bool {
++        invariant on swept with (id) is (v: usize, g: proto::swept) {
++            g.instance_id() == id@ && g.value() == v as nat
++        }
++    }
++}
++
+ struct_with_invariants!{
+     /// runのworkerが分け合うカーネルの状態。`running`は眠った形にないworkerの数、`waiting`は上の32ビットが`sleepers`で
+     /// 下の32ビットが`searching`、`owed`は`running`を0にしてまだworker 0を起こしていない`Park`の数、`holds`はメイン
+@@ -198,6 +210,9 @@ struct_with_invariants!{
+         pub(crate) waiting: AtomicU64<_, proto::waiting, _>,
+         pub(crate) owed: AtomicUsize<_, proto::owed, _>,
+         pub(crate) holds: AtomicBool<_, proto::holds, _>,
++        /// the count of ended slots. It has a struct of its own so that the calls that never read it do not carry
++        /// its invariant.
++        pub(crate) end: End,
+         pub(crate) seats: Vec<Seat>,
+         #[allow(dead_code, reason = "検証だけが読む")]
+         pub(crate) inst: Tracked<proto::Instance>,
+@@ -229,6 +244,8 @@ struct_with_invariants!{
+             &&& 2 * self.n <= usize::MAX
+             &&& self.n <= u32::MAX
+             &&& self.seats@.len() == self.n
++            &&& self.end.wf()
++            &&& self.end.id@ == self.inst@.id()
+             &&& forall|i: int| 0 <= i < self.seats@.len() ==> (#[trigger] self.seats@[i]).wf()
+             &&& forall|i: int| 0 <= i < self.seats@.len() ==> (#[trigger] self.seats@[i]).id@ == self.inst@.id()
+             &&& forall|i: int| 0 <= i < self.seats@.len() ==> (#[trigger] self.seats@[i]).virt@ == self.virt
+@@ -968,6 +985,7 @@ impl Board {
+             Tracked(set_tok),
+             Tracked(hand_toks),
+             Tracked(held_toks),
++            Tracked(swept),
+         ) = proto::Instance::initialize(n as nat, main as nat, virt);
+         let tracked mut held_toks = held_toks;
+         let tracked mut listed_toks = listed_toks;
+@@ -1058,6 +1076,10 @@ impl Board {
+             assert(forall|j: int| 0 <= j < i ==> #[trigger] seats@[j] == before[j]);
+             i += 1;
+         }
++        let end = End {
++            swept: AtomicUsize::new(Ghost(Ghost(id)), 0, Tracked(swept)),
++            id: Ghost(id),
++        };
+         let inst = Tracked(inst);
+         let board = Arc::new(
+             Board {
+@@ -1068,6 +1090,7 @@ impl Board {
+                 waiting: AtomicU64::new(Ghost(inst), 0, Tracked(waiting)),
+                 owed: AtomicUsize::new(Ghost(inst), 0, Tracked(owed)),
+                 holds: AtomicBool::new(Ghost(inst), false, Tracked(holds)),
++                end,
+                 seats,
+                 inst,
+             },
+diff --git a/crates/eml_steps/src/claims.rs b/crates/eml_steps/src/claims.rs
+index a280bc1d..0efd6f5b 100644
+--- a/crates/eml_steps/src/claims.rs
++++ b/crates/eml_steps/src/claims.rs
+@@ -121,6 +121,35 @@ pub proof fn no_listed_job_is_stranded(s: State, j: nat)
+     }
+ }
+ 
++/// once every slot is ended (`swept == n`), no worker is asleep or waits at a join, whoever ended the slots and wherever
++/// that worker's position is.
++pub proof fn the_end_blocks_nobody(s: State)
++    requires
++        s.invariant(),
++        s.swept == s.n,
++    ensures
++        forall|t: nat|
++            t < s.n ==> (#[trigger] s.slots[t]).ended && !s.slots[t].sleeping && !s.slots[t].joining
++                && !world::blocked(s, t),
++{
++    assert forall|t: nat| t < s.n implies (#[trigger] s.slots[t]).ended && !s.slots[t].sleeping
++        && !s.slots[t].joining && !world::blocked(s, t) by {
++        proto::ends_has(s.slots, s.hands, s.swept, s.n, s.n, t);
++    }
++}
++
++/// a worker leaves `running` only after every slot is ended.
++pub proof fn a_worker_leaves_after_the_end(s: State, k: nat)
++    requires
++        s.invariant(),
++        k < s.n,
++        s.hands[k] is Leaving || s.hands[k] is Left,
++    ensures
++        s.swept == s.n,
++{
++    proto::ends_has(s.slots, s.hands, s.swept, s.n, s.n, k);
++}
++
+ /// worker 0が時計を持つ間 (`hold`から`free`まで)、runは仮想の時計で動き、ループを出ていないほかのworkerはみな休んで
+ /// いる。休むとは位置のことで、`Park`の最初の手順の後から時計の門を通るまで (`Park`の中、または次の効果が`WakeZero`、
+ /// `Sleep`か`Gate`) である。位置を持たない遷移 (受け箱を空けること、自分の一覧から取ること、join、`holds`) を休むworkerが
+@@ -241,6 +270,7 @@ pub proof fn every_block_is_the_end_or_waits_on_a_source(s: State, w: World)
+                 == verdict::Effect::Stop,
+ {
+     world::nobody_is_gated(s);
++    world::nobody_leaves_while_zero_sleeps(s);
+     assert forall|k: nat| k < s.n && !(s.hands[k] is Left) implies #[trigger] world::blocked(
+         s,
+         k,
+@@ -277,4 +307,41 @@ pub proof fn every_block_is_the_end_or_waits_on_a_source(s: State, w: World)
+     }
+ }
+ 
++/// an ended slot is neither asleep nor waiting at a join, whoever ended it and wherever that worker's position is.
++pub proof fn an_ended_slot_stays_awake(s: State, t: nat)
++    requires
++        s.invariant(),
++        t < s.n,
++        s.slots[t].ended,
++    ensures
++        !s.slots[t].sleeping,
++        !s.slots[t].joining,
++{
++}
++
++/// a block after the end is the end of the run: once every slot is ended, a state in which every worker that has not
++/// left is blocked or held at the gate has no such worker.
++pub proof fn a_block_after_the_end_is_the_end(s: State)
++    requires
++        s.invariant(),
++        s.swept == s.n,
++        forall|k: nat|
++            k < s.n && !(s.hands[k] is Left) ==> #[trigger] world::blocked(s, k) || world::gated(
++                s,
++                k,
++            ),
++    ensures
++        forall|k: nat| k < s.n ==> #[trigger] s.hands[k] is Left,
++{
++    world::nobody_is_gated(s);
++    the_end_blocks_nobody(s);
++    assert forall|k: nat| k < s.n implies #[trigger] s.hands[k] is Left by {
++        if !(s.hands[k] is Left) {
++            assert(world::blocked(s, k) || world::gated(s, k));
++            assert(!world::gated(s, k));
++            assert(!s.slots[k].sleeping && !s.slots[k].joining);
++        }
++    }
++}
++
+ } // verus!
+diff --git a/crates/eml_steps/src/proto.rs b/crates/eml_steps/src/proto.rs
+index 9d54ed65..94f13b58 100644
+--- a/crates/eml_steps/src/proto.rs
++++ b/crates/eml_steps/src/proto.rs
+@@ -22,6 +22,7 @@ pub ghost struct SlotG {
+     pub joining: bool,
+     pub advancing: bool,
+     pub left: bool,
++    pub ended: bool,
+     pub inbox: nat,
+     pub open: nat,
+     pub joins: nat,
+@@ -38,6 +39,7 @@ pub open spec fn fresh_slot() -> SlotG {
+         joining: false,
+         advancing: false,
+         left: false,
++        ended: false,
+         inbox: 0,
+         open: 0,
+         joins: 0,
+@@ -88,6 +90,7 @@ pub ghost enum Pos {
+     Roam,
+     Idle { pc: idle::Pc, e: idle::Effect, sub: ISub },
+     Verdict { pc: verdict::Pc, e: verdict::Effect, sub: VSub },
++    /// at `Work`, having read that every slot is ended (`swept == n`); only `leave` follows.
+     Leaving,
+     Left,
+ }
+@@ -658,7 +661,6 @@ pub open spec fn typed(k: nat, h: Pos, virt: bool) -> bool {
+             &&& sub is Lists ==> e == verdict::Effect::Lists
+             &&& sub is Holding ==> e == verdict::Effect::Advance
+         },
+-        Pos::Leaving => k != 0,
+         _ => true,
+     }
+ }
+@@ -669,6 +671,9 @@ pub proof fn ipair_step(pc: idle::Pc, s: idle::Seen)
+         main_at(idle::step_spec(pc, s).0.at) ==> main_at(pc.at),
+         idle::step_spec(pc, s).0.worker_0 == pc.worker_0,
+         idle::step_spec(pc, s).0.virtual_clock == pc.virtual_clock,
++        forall|sub: ISub|
++            #![trigger put(idle::step_spec(pc, s), sub)]
++            put(idle::step_spec(pc, s), sub) is Work || put(idle::step_spec(pc, s), sub) is Idle,
+ {
+ }
+ 
+@@ -676,6 +681,7 @@ pub proof fn vpair_step(pc: verdict::Pc, s: verdict::Seen)
+     ensures
+         vpair(verdict::step_spec(pc, s).0.at, verdict::step_spec(pc, s).1),
+         verdict::step_spec(pc, s).0.virtual_clock == pc.virtual_clock,
++        judged(verdict::step_spec(pc, s)) is Verdict,
+ {
+ }
+ 
+@@ -900,6 +906,77 @@ pub proof fn decode(v: nat, sleepers: nat, searching: nat)
+     );
+ }
+ 
++/// what the end asks of slot `j` and its worker's position: a slot below `swept` is ended, a leaving worker's sweep has
++/// visited at least slot 0 and no slot at or above `swept`, and a worker has left only after every slot was swept.
++pub open spec fn end1(s: SlotG, h: Pos, j: nat, swept: nat, n: nat) -> bool {
++    &&& j < swept ==> s.ended
++    &&& h is Leaving ==> swept == n
++    &&& h is Left ==> swept == n
++}
++
++pub open spec fn ends_ok(s: Map<nat, SlotG>, h: Map<nat, Pos>, swept: nat, n: nat, i: nat) -> bool
++    decreases i,
++{
++    i == 0 || (ends_ok(s, h, swept, n, (i - 1) as nat) && end1(
++        s[(i - 1) as nat],
++        h[(i - 1) as nat],
++        (i - 1) as nat,
++        swept,
++        n,
++    ))
++}
++
++pub proof fn ends_at(
++    s1: Map<nat, SlotG>,
++    h1: Map<nat, Pos>,
++    s2: Map<nat, SlotG>,
++    h2: Map<nat, Pos>,
++    k: nat,
++    i: nat,
++    swept: nat,
++    n: nat,
++)
++    requires
++        forall|j: nat| j < i && j != k ==> s1[j] == s2[j] && h1[j] == h2[j],
++        ends_ok(s1, h1, swept, n, i),
++    ensures
++        k < i ==> end1(s1[k], h1[k], k, swept, n),
++        k < i && end1(s2[k], h2[k], k, swept, n) ==> ends_ok(s2, h2, swept, n, i),
++        k >= i ==> ends_ok(s2, h2, swept, n, i),
++    decreases i,
++{
++    if i > 0 {
++        ends_at(s1, h1, s2, h2, k, (i - 1) as nat, swept, n);
++    }
++}
++
++pub proof fn ends_has(s: Map<nat, SlotG>, h: Map<nat, Pos>, swept: nat, n: nat, i: nat, j: nat)
++    requires
++        ends_ok(s, h, swept, n, i),
++        j < i,
++    ensures
++        end1(s[j], h[j], j, swept, n),
++    decreases i,
++{
++    if j + 1 < i {
++        ends_has(s, h, swept, n, (i - 1) as nat, j);
++    }
++}
++
++pub proof fn ends_more(s: Map<nat, SlotG>, h: Map<nat, Pos>, swept: nat, n: nat, i: nat)
++    requires
++        ends_ok(s, h, swept, n, i),
++        swept < n,
++        s[swept].ended,
++    ensures
++        ends_ok(s, h, swept + 1, n, i),
++    decreases i,
++{
++    if i > 0 {
++        ends_more(s, h, swept, n, (i - 1) as nat);
++    }
++}
++
+ pub open spec fn fill<V>(n: nat, v: V) -> Map<nat, V>
+     decreases n,
+ {
+@@ -965,6 +1042,18 @@ pub proof fn fresh_sums(s: Map<nat, SlotG>, h: Map<nat, Pos>, i: nat)
+     }
+ }
+ 
++pub proof fn fresh_ends(s: Map<nat, SlotG>, h: Map<nat, Pos>, n: nat, i: nat)
++    requires
++        forall|k: nat| k < i ==> (#[trigger] h[k]) is Work,
++    ensures
++        ends_ok(s, h, 0, n, i),
++    decreases i,
++{
++    if i > 0 {
++        fresh_ends(s, h, n, (i - 1) as nat);
++    }
++}
++
+ /// どれかの位置の次の効果が`WakeZero`である。
+ pub open spec fn owing_any(h: Map<nat, Pos>, n: nat) -> bool {
+     exists|k: nat| k < n && owes(#[trigger] h[k])
+@@ -1267,6 +1356,9 @@ tokenized_state_machine!{ proto {
+         /// 次に取る仕事の時刻。
+         #[sharding(not_tokenized)]
+         pub tick: nat,
++        /// slots `0..swept` are ended.
++        #[sharding(variable)]
++        pub swept: nat,
+     }
+ 
+     pub open spec fn owing(&self) -> bool {
+@@ -1300,7 +1392,7 @@ tokenized_state_machine!{ proto {
+     /// 眠りの集合には同じworkerが2度載らず、載ったworkerは`Enlist`から`Delist`までの位置にある。
+     #[invariant]
+     pub fn members(&self) -> bool {
+-        &&& self.set.no_duplicates()
++        &&& crate::sleepers::distinct(self.set)
+         &&& forall|i: int| 0 <= i < self.set.len() ==> (#[trigger] self.set[i]) < self.n && enrolled(
+             self.hands[self.set[i]],
+         )
+@@ -1377,6 +1469,7 @@ tokenized_state_machine!{ proto {
+     pub fn asleep(&self) -> bool {
+         forall|k: nat| k < self.n && (#[trigger] self.slots[k]).sleeping ==> {
+             &&& parked(k, self.hands[k])
++            &&& !self.slots[k].ended
+             &&& !self.slots[k].woken
+             &&& self.slots[k].inbox == 0
+             &&& taker(self.mw, k) ==> self.slots[k].open == 0
+@@ -1409,17 +1502,11 @@ tokenized_state_machine!{ proto {
+     pub fn join(&self) -> bool {
+         forall|k: nat| k < self.n && (#[trigger] self.slots[k]).joining ==> {
+             &&& !self.slots[k].sleeping
++            &&& !self.slots[k].ended
+             &&& !(self.hands[k] is Left)
+         }
+     }
+ 
+-    /// `bye`から`leave`までのworkerは、0を読んだ判定のためにworker 0の欄に`woken`を残している。
+-    #[invariant]
+-    pub fn leaving(&self) -> bool {
+-        forall|k: nat| k < self.n && #[trigger] self.hands[k] is Leaving && zeroed(self.hands[0])
+-            ==> self.slots[0].woken
+-    }
+-
+     /// `Count`の後の判定のworker 0は、ほかのworkerがみな眠った形のままでいるか (`calm`)、いずれ起こされる: `running`に
+     /// 数えられたworkerが眠るときは、`running`を0にした者が`WakeZero`を負う。そうでなければ、worker 0はもう眠った形に
+     /// ないか、どれかのworkerがループを出た。
+@@ -1530,6 +1617,13 @@ tokenized_state_machine!{ proto {
+                 && self.slots[k].lent.len() == 0
+     }
+ 
++    /// the end
++    #[invariant]
++    pub fn ends(&self) -> bool {
++        &&& self.swept <= self.n
++        &&& ends_ok(self.slots, self.hands, self.swept, self.n, self.n)
++    }
++
+     init!{
+         initialize(n: nat, mw: nat, virt: bool) {
+             require n >= 1;
+@@ -1554,6 +1648,7 @@ tokenized_state_machine!{ proto {
+             init held = fill(n, Option::<(nat, u64)>::None);
+             init stamp = Map::empty();
+             init tick = 0;
++            init swept = 0;
+         }
+     }
+ 
+@@ -1649,7 +1744,7 @@ tokenized_state_machine!{ proto {
+     transition!{
+         join_begin(k: nat, sr: u64) {
+             remove slots -= [k => let s];
+-            require !s.sleeping && !s.left && s.lent.dom().contains(sr);
++            require !s.sleeping && !s.left && !s.ended && s.lent.dom().contains(sr);
+             add slots += [k => SlotG { joining: true, want: sr, ..s }];
+         }
+     }
+@@ -1967,7 +2062,7 @@ tokenized_state_machine!{ proto {
+         park_begin(k: nat) {
+             require k != 0;
+             remove slots -= [k => let s];
+-            require !s.woken && s.inbox == 0 && !s.joining && (k == pre.mw || s.open == 0);
++            require !s.woken && s.inbox == 0 && !s.joining && !s.ended && (k == pre.mw || s.open == 0);
+             remove hands -= [k => let h];
+             require (h is Work && k == pre.mw) || (h is Idle && h->Idle_e == idle::Effect::Park
+                 && !mid(h));
+@@ -2013,10 +2108,9 @@ tokenized_state_machine!{ proto {
+ 
+     /// worker 0の`Park`。worker 0は`owed`を使わず、その眠りは`Parked`からだけ判定に入る。
+     transition!{
+-        park_zero(stopping: bool) {
+-            require !stopping;
++        park_zero() {
+             remove slots -= [0 => let s];
+-            require !s.woken && s.inbox == 0 && !s.joining && s.open == 0;
++            require !s.woken && s.inbox == 0 && !s.joining && !s.ended && s.open == 0;
+             remove hands -= [0 => let h];
+             require h is Idle && h->Idle_e == idle::Effect::Park && !mid(h);
+             require h->Idle_pc.at is Parked;
+@@ -2375,34 +2469,48 @@ tokenized_state_machine!{ proto {
+     // ---- workerの終わり: worker 0のほかのworkerはworker 0を起こし (`bye`)、それから去る ----
+ 
+     transition!{
+-        bye_sleeping(k: nat) {
+-            require k != 0;
+-            remove slots -= [0 => let s];
++        ended_sleeping(t: nat) {
++            remove slots -= [t => let s];
+             require s.sleeping;
+-            remove hands -= [k => Pos::Work];
+             update running = pre.running + 1;
+-            add slots += [0 => SlotG { sleeping: false, woken: true, ..s }];
+-            add hands += [k => Pos::Leaving];
++            add slots += [t => SlotG { sleeping: false, woken: true, joining: false, ended: true, ..s }];
++            update calm = pre.calm && t == 0;
+         }
+     }
+ 
+     transition!{
+-        bye_awake(k: nat) {
+-            require k != 0;
+-            remove slots -= [0 => let s];
++        ended_awake(t: nat) {
++            remove slots -= [t => let s];
+             require !s.sleeping;
+-            remove hands -= [k => Pos::Work];
+-            add slots += [0 => SlotG { woken: true, ..s }];
++            add slots += [t => SlotG { woken: true, joining: false, ended: true, ..s }];
++        }
++    }
++
++    transition!{
++        sweep(t: nat) {
++            have slots >= [t => let s];
++            require s.ended;
++            update swept = if t == pre.swept { t + 1 } else { pre.swept };
++        }
++    }
++
++    transition!{
++        swept_seen(k: nat) {
++            require pre.swept == pre.n;
++            remove hands -= [k => let h];
++            require h is Work;
+             add hands += [k => Pos::Leaving];
+         }
+     }
+ 
+     transition!{
+-        leave_peer(k: nat) {
++        leave(k: nat) {
+             remove slots -= [k => let s];
+-            remove hands -= [k => Pos::Leaving];
+-            require !s.joining;
+-            assert(!s.sleeping);
++            remove hands -= [k => let h];
++            require h is Leaving;
++            assert(!s.sleeping && !s.joining && s.ended) by {
++                ends_has(pre.slots, pre.hands, pre.swept, pre.n, pre.n, k);
++            };
+             assert(pre.running >= 1) by {
+                 run_sum_ge(pre.slots, pre.hands, k, pre.n);
+             };
+@@ -2413,22 +2521,6 @@ tokenized_state_machine!{ proto {
+         }
+     }
+ 
+-    transition!{
+-        leave_zero() {
+-            remove slots -= [0 => let s];
+-            remove hands -= [0 => Pos::Work];
+-            require !s.joining;
+-            assert(!s.sleeping);
+-            assert(pre.running >= 1) by {
+-                run_sum_ge(pre.slots, pre.hands, 0, pre.n);
+-            };
+-            update running = (pre.running - 1) as nat;
+-            add slots += [0 => SlotG { left: true, ..s }];
+-            add hands += [0 => Pos::Left];
+-            update gone = true;
+-        }
+-    }
+-
+     // ---- 実行のコードが要るもの: 数は溢れない ----
+ 
+     property!{
+@@ -2475,17 +2567,21 @@ tokenized_state_machine!{ proto {
+         fill_is(n, Pos::Work);
+         fill_is(n, Option::<(nat, u64)>::None);
+         fresh_sums(post.slots, post.hands, n);
++        crate::sleepers::distinct_empty();
++        fresh_ends(post.slots, post.hands, n, n);
+     }
+ 
+     #[inductive(wake_sleeping)]
+     fn wake_sleeping_inductive(pre: Self, post: Self, t: nat) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, t, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, t, pre.n, pre.swept, pre.n);
+         rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, t, pre.n);
+     }
+ 
+     #[inductive(wake_awake)]
+     fn wake_awake_inductive(pre: Self, post: Self, t: nat) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, t, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, t, pre.n, pre.swept, pre.n);
+         rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, t, pre.n);
+     }
+ 
+@@ -2493,6 +2589,7 @@ tokenized_state_machine!{ proto {
+     fn send_sleeping_inductive(pre: Self, post: Self, t: nat) {
+         pushed_keeps(pre.slots[t].joined, None, Some(pre.slots[t].want));
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, t, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, t, pre.n, pre.swept, pre.n);
+         rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, t, pre.n);
+     }
+ 
+@@ -2500,12 +2597,14 @@ tokenized_state_machine!{ proto {
+     fn send_awake_inductive(pre: Self, post: Self, t: nat) {
+         pushed_keeps(pre.slots[t].joined, None, Some(pre.slots[t].want));
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, t, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, t, pre.n, pre.swept, pre.n);
+         rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, t, pre.n);
+     }
+ 
+     #[inductive(send_joined_sleeping)]
+     fn send_joined_sleeping_inductive(pre: Self, post: Self, h: nat, t: nat, sr: u64) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, t, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, t, pre.n, pre.swept, pre.n);
+         rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, t, pre.n);
+         assert(post.held =~= pre.held.insert(h, None));
+         joined_kept(pre, post, h, t, sr);
+@@ -2514,6 +2613,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(send_joined_awake)]
+     fn send_joined_awake_inductive(pre: Self, post: Self, h: nat, t: nat, sr: u64) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, t, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, t, pre.n, pre.swept, pre.n);
+         rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, t, pre.n);
+         assert(post.held =~= pre.held.insert(h, None));
+         joined_kept(pre, post, h, t, sr);
+@@ -2522,30 +2622,35 @@ tokenized_state_machine!{ proto {
+     #[inductive(drain)]
+     fn drain_inductive(pre: Self, post: Self, k: nat) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, k, pre.n);
+     }
+ 
+     #[inductive(join_begin)]
+     fn join_begin_inductive(pre: Self, post: Self, k: nat, sr: u64) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, k, pre.n);
+     }
+ 
+     #[inductive(join_stop)]
+     fn join_stop_inductive(pre: Self, post: Self, k: nat) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, k, pre.n);
+     }
+ 
+     #[inductive(join_take)]
+     fn join_take_inductive(pre: Self, post: Self, k: nat, at: nat, sr: u64) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, k, pre.n);
+     }
+ 
+     #[inductive(push)]
+     fn push_inductive(pre: Self, post: Self, k: nat, join: bool) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -2558,6 +2663,7 @@ tokenized_state_machine!{ proto {
+     fn probe_inductive(pre: Self, post: Self, k: nat) {
+         let seen = pre.waiting.sleepers >= 1 && pre.waiting.searching == 0;
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -2579,12 +2685,14 @@ tokenized_state_machine!{ proto {
+     #[inductive(take)]
+     fn take_inductive(pre: Self, post: Self, k: nat, join: bool) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, k, pre.n);
+     }
+ 
+     #[inductive(inc_sleepers)]
+     fn inc_sleepers_inductive(pre: Self, post: Self, k: nat) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -2599,6 +2707,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(dec_sleepers)]
+     fn dec_sleepers_inductive(pre: Self, post: Self, k: nat) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -2610,6 +2719,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(inc_searching)]
+     fn inc_searching_inductive(pre: Self, post: Self, k: nat) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -2621,6 +2731,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(dec_searching)]
+     fn dec_searching_inductive(pre: Self, post: Self, k: nat) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -2632,7 +2743,11 @@ tokenized_state_machine!{ proto {
+     #[inductive(enlist)]
+     fn enlist_inductive(pre: Self, post: Self, k: nat) {
+         set_keeps(pre.set, k);
++        if !pre.set.contains(k) {
++            crate::sleepers::distinct_push(pre.set, k);
++        }
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -2644,8 +2759,10 @@ tokenized_state_machine!{ proto {
+     #[inductive(delist)]
+     fn delist_inductive(pre: Self, post: Self, k: nat, other: bool) {
+         set_keeps(pre.set, k);
++        crate::sleepers::distinct_unlist(pre.set, k);
+         let present = pre.set.contains(k);
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -2658,10 +2775,14 @@ tokenized_state_machine!{ proto {
+     fn pass_on_inductive(pre: Self, post: Self, k: nat) {
+         let popped = pre.set.len() > 0;
+         set_keeps(pre.set, k);
++        if popped {
++            crate::sleepers::distinct_drop_last(pre.set);
++        }
+         if popped {
+             assert(carries(post.hands[k], pre.set.last()));
+         }
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -2686,7 +2807,9 @@ tokenized_state_machine!{ proto {
+     #[inductive(carry_wake_sleeping)]
+     fn carry_wake_sleeping_inductive(pre: Self, post: Self, k: nat, t: nat) {
+         run_sum_at(pre.slots, pre.hands, post.slots, pre.hands, t, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, pre.hands, t, pre.n, pre.swept, pre.n);
+         run_sum_at(post.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(post.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -2701,7 +2824,9 @@ tokenized_state_machine!{ proto {
+     #[inductive(carry_wake_awake)]
+     fn carry_wake_awake_inductive(pre: Self, post: Self, k: nat, t: nat) {
+         run_sum_at(pre.slots, pre.hands, post.slots, pre.hands, t, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, pre.hands, t, pre.n, pre.swept, pre.n);
+         run_sum_at(post.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(post.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -2716,7 +2841,9 @@ tokenized_state_machine!{ proto {
+     #[inductive(scan_take)]
+     fn scan_take_inductive(pre: Self, post: Self, k: nat, j: nat) {
+         run_sum_at(pre.slots, pre.hands, post.slots, pre.hands, j, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, pre.hands, j, pre.n, pre.swept, pre.n);
+         run_sum_at(post.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(post.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -2728,7 +2855,9 @@ tokenized_state_machine!{ proto {
+     #[inductive(scan_take_join)]
+     fn scan_take_join_inductive(pre: Self, post: Self, k: nat, j: nat, sr: u64) {
+         run_sum_at(pre.slots, pre.hands, post.slots, pre.hands, j, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, pre.hands, j, pre.n, pre.swept, pre.n);
+         run_sum_at(post.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(post.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -2742,6 +2871,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(scan_miss)]
+     fn scan_miss_inductive(pre: Self, post: Self, k: nat, j: nat) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -2762,7 +2892,9 @@ tokenized_state_machine!{ proto {
+     #[inductive(foreign)]
+     fn foreign_inductive(pre: Self, post: Self, k: nat, j: nat) {
+         run_sum_at(pre.slots, pre.hands, post.slots, pre.hands, j, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, pre.hands, j, pre.n, pre.swept, pre.n);
+         run_sum_at(post.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(post.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -2773,7 +2905,9 @@ tokenized_state_machine!{ proto {
+     #[inductive(foreign_join)]
+     fn foreign_join_inductive(pre: Self, post: Self, k: nat, j: nat, sr: u64) {
+         run_sum_at(pre.slots, pre.hands, post.slots, pre.hands, j, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, pre.hands, j, pre.n, pre.swept, pre.n);
+         run_sum_at(post.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(post.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -2786,6 +2920,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(roam)]
+     fn roam_inductive(pre: Self, post: Self, k: nat) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -2796,6 +2931,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(unroam)]
+     fn unroam_inductive(pre: Self, post: Self, k: nat) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -2806,6 +2942,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(scan_end)]
+     fn scan_end_inductive(pre: Self, post: Self, k: nat) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -2829,6 +2966,7 @@ tokenized_state_machine!{ proto {
+         let h = pre.hands[k];
+         let pc = if h is Work { entry(k, pre.virt, idle::At::MainPark).0 } else { h->Idle_pc };
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -2841,6 +2979,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(park_begin)]
+     fn park_begin_inductive(pre: Self, post: Self, k: nat) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -2852,6 +2991,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(park_dec)]
+     fn park_dec_inductive(pre: Self, post: Self, k: nat) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -2866,6 +3006,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(park_undo)]
+     fn park_undo_inductive(pre: Self, post: Self, k: nat) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -2875,8 +3016,9 @@ tokenized_state_machine!{ proto {
+     }
+ 
+     #[inductive(park_zero)]
+-    fn park_zero_inductive(pre: Self, post: Self, stopping: bool) {
++    fn park_zero_inductive(pre: Self, post: Self) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, 0, pre.n);
+         waits_at(pre.hands, post.hands, 0, pre.n);
+         owing_kept(pre.hands, post.hands, 0, pre.n);
+@@ -2888,6 +3030,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(wake_zero_lower)]
+     fn wake_zero_lower_inductive(pre: Self, post: Self, k: nat) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         carried_kept(pre.hands, post.hands, k, pre.n);
+@@ -2898,6 +3041,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(sleep_exit)]
+     fn sleep_exit_inductive(pre: Self, post: Self, k: nat) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -2909,6 +3053,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(self_wake)]
+     fn self_wake_inductive(pre: Self, post: Self, k: nat) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -2920,18 +3065,21 @@ tokenized_state_machine!{ proto {
+     #[inductive(zero_woke_sleeping)]
+     fn zero_woke_sleeping_inductive(pre: Self, post: Self) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n, pre.swept, pre.n);
+         rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, 0, pre.n);
+     }
+ 
+     #[inductive(zero_woke_awake)]
+     fn zero_woke_awake_inductive(pre: Self, post: Self) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n, pre.swept, pre.n);
+         rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, 0, pre.n);
+     }
+ 
+     #[inductive(rise_self)]
+     fn rise_self_inductive(pre: Self, post: Self, k: nat) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -2943,6 +3091,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(pass)]
+     fn pass_inductive(pre: Self, post: Self, k: nat) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -2954,6 +3103,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(count)]
+     fn count_inductive(pre: Self, post: Self) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, 0, pre.n);
+         waits_at(pre.hands, post.hands, 0, pre.n);
+         owing_kept(pre.hands, post.hands, 0, pre.n);
+@@ -2988,6 +3138,7 @@ tokenized_state_machine!{ proto {
+         // `count_inductive`と同じく、位置の2つの事実を先に示して費用を抑える
+         assert(counted(post.hands[0]) && !decided(post.hands[0]));
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, 0, pre.n);
+         waits_at(pre.hands, post.hands, 0, pre.n);
+         owing_kept(pre.hands, post.hands, 0, pre.n);
+@@ -2998,6 +3149,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(lists_end)]
+     fn lists_end_inductive(pre: Self, post: Self) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, 0, pre.n);
+         waits_at(pre.hands, post.hands, 0, pre.n);
+         owing_kept(pre.hands, post.hands, 0, pre.n);
+@@ -3013,6 +3165,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(registry)]
+     fn registry_inductive(pre: Self, post: Self, r: verdict::Registered) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, 0, pre.n);
+         waits_at(pre.hands, post.hands, 0, pre.n);
+         owing_kept(pre.hands, post.hands, 0, pre.n);
+@@ -3033,6 +3186,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(rest)]
+     fn rest_inductive(pre: Self, post: Self) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, 0, pre.n);
+         waits_at(pre.hands, post.hands, 0, pre.n);
+         owing_kept(pre.hands, post.hands, 0, pre.n);
+@@ -3044,6 +3198,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(after_wait)]
+     fn after_wait_inductive(pre: Self, post: Self, stalled: bool) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, 0, pre.n);
+         waits_at(pre.hands, post.hands, 0, pre.n);
+         owing_kept(pre.hands, post.hands, 0, pre.n);
+@@ -3055,6 +3210,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(own_running)]
+     fn own_running_inductive(pre: Self, post: Self) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, 0, pre.n);
+         waits_at(pre.hands, post.hands, 0, pre.n);
+         owing_kept(pre.hands, post.hands, 0, pre.n);
+@@ -3084,6 +3240,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(own_owed)]
+     fn own_owed_inductive(pre: Self, post: Self) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, 0, pre.n);
+         waits_at(pre.hands, post.hands, 0, pre.n);
+         owing_kept(pre.hands, post.hands, 0, pre.n);
+@@ -3097,6 +3254,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(own_holds)]
+     fn own_holds_inductive(pre: Self, post: Self) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, 0, pre.n);
+         waits_at(pre.hands, post.hands, 0, pre.n);
+         owing_kept(pre.hands, post.hands, 0, pre.n);
+@@ -3107,6 +3265,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(own_slot)]
+     fn own_slot_inductive(pre: Self, post: Self) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, 0, pre.n);
+         waits_at(pre.hands, post.hands, 0, pre.n);
+         owing_kept(pre.hands, post.hands, 0, pre.n);
+@@ -3117,6 +3276,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(own_facts)]
+     fn own_facts_inductive(pre: Self, post: Self, mail: bool, notice: bool, stop: bool) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, 0, pre.n);
+         waits_at(pre.hands, post.hands, 0, pre.n);
+         owing_kept(pre.hands, post.hands, 0, pre.n);
+@@ -3142,6 +3302,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(hold)]
+     fn hold_inductive(pre: Self, post: Self) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, 0, pre.n);
+         waits_at(pre.hands, post.hands, 0, pre.n);
+         owing_kept(pre.hands, post.hands, 0, pre.n);
+@@ -3156,6 +3317,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(free)]
+     fn free_inductive(pre: Self, post: Self) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, 0, pre.n);
+         waits_at(pre.hands, post.hands, 0, pre.n);
+         owing_kept(pre.hands, post.hands, 0, pre.n);
+@@ -3166,6 +3328,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(end_sleeping)]
+     fn end_sleeping_inductive(pre: Self, post: Self) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, 0, pre.n);
+         waits_at(pre.hands, post.hands, 0, pre.n);
+         owing_kept(pre.hands, post.hands, 0, pre.n);
+@@ -3177,6 +3340,7 @@ tokenized_state_machine!{ proto {
+     #[inductive(end_awake)]
+     fn end_awake_inductive(pre: Self, post: Self) {
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, 0, pre.n);
+         waits_at(pre.hands, post.hands, 0, pre.n);
+         owing_kept(pre.hands, post.hands, 0, pre.n);
+@@ -3195,21 +3359,32 @@ tokenized_state_machine!{ proto {
+         rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, 0, pre.n);
+     }
+ 
+-    #[inductive(bye_sleeping)]
+-    fn bye_sleeping_inductive(pre: Self, post: Self, k: nat) {
+-        run_sum_at(pre.slots, pre.hands, post.slots, pre.hands, 0, pre.n);
+-        run_sum_at(post.slots, pre.hands, post.slots, post.hands, k, pre.n);
+-        owe_sum_at(pre.hands, post.hands, k, pre.n);
+-        waits_at(pre.hands, post.hands, k, pre.n);
+-        owing_kept(pre.hands, post.hands, k, pre.n);
+-        carried_kept(pre.hands, post.hands, k, pre.n);
+-        rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, k, pre.n);
++    #[inductive(ended_sleeping)]
++    fn ended_sleeping_inductive(pre: Self, post: Self, t: nat) {
++        run_sum_at(pre.slots, pre.hands, post.slots, post.hands, t, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, t, pre.n, pre.swept, pre.n);
++        rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, t, pre.n);
+     }
+ 
+-    #[inductive(bye_awake)]
+-    fn bye_awake_inductive(pre: Self, post: Self, k: nat) {
+-        run_sum_at(pre.slots, pre.hands, post.slots, pre.hands, 0, pre.n);
+-        run_sum_at(post.slots, pre.hands, post.slots, post.hands, k, pre.n);
++    #[inductive(ended_awake)]
++    fn ended_awake_inductive(pre: Self, post: Self, t: nat) {
++        run_sum_at(pre.slots, pre.hands, post.slots, post.hands, t, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, t, pre.n, pre.swept, pre.n);
++        rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, t, pre.n);
++    }
++
++    #[inductive(sweep)]
++    fn sweep_inductive(pre: Self, post: Self, t: nat) {
++        if t == pre.swept {
++            ends_more(pre.slots, pre.hands, pre.swept, pre.n, pre.n);
++        }
++    }
++
++    #[inductive(swept_seen)]
++    fn swept_seen_inductive(pre: Self, post: Self, k: nat) {
++        run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
++        ends_has(pre.slots, pre.hands, pre.swept, pre.n, pre.n, 0);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+@@ -3217,25 +3392,22 @@ tokenized_state_machine!{ proto {
+         rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, k, pre.n);
+     }
+ 
+-    #[inductive(leave_peer)]
+-    fn leave_peer_inductive(pre: Self, post: Self, k: nat) {
++    #[inductive(leave)]
++    fn leave_inductive(pre: Self, post: Self, k: nat) {
++        ends_has(pre.slots, pre.hands, pre.swept, pre.n, pre.n, k);
++        ends_has(pre.slots, pre.hands, pre.swept, pre.n, pre.n, 0);
++        if k != 0 {
++            // worker 0's slot is ended, so worker 0 is counted and `running` stays at least 1
++            run_sum_ge(post.slots, post.hands, 0, post.n);
++        }
+         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
++        ends_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n, pre.swept, pre.n);
+         owe_sum_at(pre.hands, post.hands, k, pre.n);
+         waits_at(pre.hands, post.hands, k, pre.n);
+         owing_kept(pre.hands, post.hands, k, pre.n);
+         carried_kept(pre.hands, post.hands, k, pre.n);
+         rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, k, pre.n);
+     }
+-
+-    #[inductive(leave_zero)]
+-    fn leave_zero_inductive(pre: Self, post: Self) {
+-        run_sum_at(pre.slots, pre.hands, post.slots, post.hands, 0, pre.n);
+-        owe_sum_at(pre.hands, post.hands, 0, pre.n);
+-        waits_at(pre.hands, post.hands, 0, pre.n);
+-        owing_kept(pre.hands, post.hands, 0, pre.n);
+-        carried_kept(pre.hands, post.hands, 0, pre.n);
+-        rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, 0, pre.n);
+-    }
+ }}
+ 
+ } // verus!
+diff --git a/crates/eml_steps/src/sleepers.rs b/crates/eml_steps/src/sleepers.rs
+index d86b6709..a9939567 100644
+--- a/crates/eml_steps/src/sleepers.rs
++++ b/crates/eml_steps/src/sleepers.rs
+@@ -237,6 +237,69 @@ impl Clone for Sleepers {
+ }
+ 
+ /// 重なりのない並びから1つ除いても重なりはなく、除いた値のほかは残る。
++/// the sequence holds no worker twice. Closed, so that a proof that only carries the fact does not see the quantifier.
++pub closed spec fn distinct(s: Seq<nat>) -> bool {
++    s.no_duplicates()
++}
++
++pub proof fn distinct_empty()
++    ensures
++        distinct(Seq::<nat>::empty()),
++{
++}
++
++pub proof fn distinct_push(s: Seq<nat>, k: nat)
++    requires
++        distinct(s),
++        !s.contains(k),
++    ensures
++        distinct(s.push(k)),
++{
++    assert forall|i: int, j: int|
++        0 <= i < s.push(k).len() && 0 <= j < s.push(k).len() && i != j implies s.push(k)[i]
++        != s.push(k)[j] by {
++        if i < s.len() && j < s.len() {
++        } else if i < s.len() {
++            assert(s.contains(s[i]));
++        } else {
++            assert(s.contains(s[j]));
++        }
++    }
++}
++
++pub proof fn distinct_unlist(s: Seq<nat>, k: nat)
++    requires
++        distinct(s),
++    ensures
++        distinct(crate::proto::unlist(s, k)),
++        !crate::proto::unlist(s, k).contains(k),
++{
++    if s.contains(k) {
++        let i = s.index_of(k);
++        lemma_remove_keeps_no_duplicates(s, i);
++        let r = s.remove(i);
++        if r.contains(k) {
++            let j = choose|j: int| 0 <= j < r.len() && r[j] == k;
++            if j < i {
++                assert(s[j] == k);
++            } else {
++                assert(s[j + 1] == k);
++            }
++        }
++    }
++}
++
++pub proof fn distinct_drop_last(s: Seq<nat>)
++    requires
++        distinct(s),
++        s.len() > 0,
++    ensures
++        distinct(s.drop_last()),
++{
++    lemma_remove_keeps_no_duplicates(s, s.len() - 1);
++    assert(s.drop_last() =~= s.remove(s.len() - 1));
++}
++
+ pub(crate) proof fn lemma_remove_keeps_no_duplicates<A>(s: Seq<A>, i: int)
+     requires
+         s.no_duplicates(),
+diff --git a/crates/eml_steps/src/slot.rs b/crates/eml_steps/src/slot.rs
+index 46499c5a..588268ff 100644
+--- a/crates/eml_steps/src/slot.rs
++++ b/crates/eml_steps/src/slot.rs
+@@ -84,6 +84,24 @@ pub enum Rest {
+     Woke(verdict::Effect),
+ }
+ 
++/// the answer of `leave`.
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub enum Leave {
++    Misuse,
++    Left,
++    Stranded,
++    Unswept,
++}
++
++/// 出すことの答え。
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub enum Join {
++    Misuse,
++    /// the slot is ended: the worker does not wait.
++    Ended,
++    Waiting,
++}
++
+ /// 出すことの答え。
+ #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+ pub enum Published {
+@@ -128,6 +146,8 @@ pub struct Slot<N, J> {
+     advancing: bool,
+     /// workerはループを出た (位置が`Left`である)。joinの待ちは欄の区間の中でこれを見て断る。
+     left: bool,
++    /// a leaving worker visited this slot.
++    ended: bool,
+     inbox: Vec<N>,
+     /// 受け箱の知らせごとに、それが`Joined`ならその仕事の通し番号。`inbox`と同じ長さである。
+     joined: Vec<Option<u64>>,
+@@ -290,6 +310,7 @@ impl<N, J> Slot<N, J> {
+             joining: self.joining,
+             advancing: self.advancing,
+             left: self.left,
++            ended: self.ended,
+             inbox: self.inbox@.len(),
+             open,
+             joins,
+@@ -325,6 +346,7 @@ impl<N, J> Slot<N, J> {
+             joining: false,
+             advancing: false,
+             left: false,
++            ended: false,
+             inbox: Vec::new(),
+             joined: Vec::new(),
+             open: Open::new(),
+@@ -384,6 +406,50 @@ impl<N, J> Slot<N, J> {
+         ring
+     }
+ 
++    /// ends the slot: as `rouse`, and the join mark falls and `ended` rises.
++    fn finish(&mut self) -> (r: Ring)
++        requires
++            old(self).wf(),
++        ensures
++            final(self).wf(),
++            final(self).board == old(self).board,
++            final(self).k == old(self).k,
++            final(self).woken,
++            final(self).ended,
++            !final(self).sleeping,
++            !final(self).joining,
++    {
++        let ring = self.ring();
++        let ghost t = self.k as nat;
++        let tracked st = self.tok.borrow_mut().tracked_take();
++        let tracked mut out;
++        let b: &Board = &self.board;
++        proof {
++            use_type_invariant(b);
++        }
++        if self.sleeping {
++            self.sleeping = false;
++            atomic_with_ghost!(
++                &b.running => fetch_add_wrapping(1);
++                ghost g => {
++                    b.inst.borrow().running_room(t, &g, &st);
++                    out = b.inst.borrow().ended_sleeping(t, &mut g, st);
++                }
++            );
++        } else {
++            proof {
++                out = b.inst.borrow().ended_awake(t, st);
++            }
++        }
++        self.woken = true;
++        self.joining = false;
++        self.ended = true;
++        proof {
++            self.tok = Tracked(Some(out));
++        }
++        ring
++    }
++
+     /// 持ち主が自分の一覧から仕事を1つ取った後、同じ区間で一覧の長さを`listed`に書く。`join`は、取ったのがjoinの仕事
+     /// であることである。
+     #[inline(always)]
+@@ -636,14 +702,17 @@ impl<N, J> Slot<N, J> {
+     /// `wait_join`で通し番号`serial`の仕事を待ち始める。眠った形のworkerとループを出たworkerは項を動かしていないので、
+     /// 偽 (誤用) である。待つのはほかのworkerが持つ仕事だけなので、その仕事をほかのworkerが持たなければ偽 (誤用) で
+     /// ある。
+-    pub fn join_begin(&mut self, serial: u64) -> bool
++    pub fn join_begin(&mut self, serial: u64) -> Join
+         requires
+             old(self).wf(),
+         ensures
+             final(self).wf(),
+     {
+         if self.sleeping || self.left || !self.lent.has(serial) {
+-            return false;
++            return Join::Misuse;
++        }
++        if self.ended {
++            return Join::Ended;
+         }
+         self.joining = true;
+         self.want = serial;
+@@ -653,7 +722,7 @@ impl<N, J> Slot<N, J> {
+                 Some(self.board.inst.borrow().join_begin(self.k as nat, serial, st)),
+             );
+         }
+-        true
++        Join::Waiting
+     }
+ 
+     /// `wait_join`の待ちを止まりで出る。
+@@ -1160,6 +1229,7 @@ impl<N, J> Slot<N, J> {
+         } else {
+             None
+         };
++        let stopping = stopping || self.ended;
+         let (v, x, Tracked(g)) = self.board.take_idle(k, entry, idle::Effect::Park);
+         let pc = match x {
+             Some((pc, _)) => pc,
+@@ -1209,7 +1279,7 @@ impl<N, J> Slot<N, J> {
+                 atomic_with_ghost!(
+                 &b.running => fetch_sub_wrapping(1);
+                 ghost rg => {
+-                    let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().park_zero(stopping, &mut rg, st, t, &p.1);
++                    let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().park_zero(&mut rg, st, t, &p.1);
+                     st2 = s2;
+                     t2 = h2;
+                 }
+@@ -1890,97 +1960,78 @@ impl<N, J> Slot<N, J> {
+         }
+     }
+ 
+-    /// worker `k`がループを出る前に、worker 0の欄でworker 0を起こす。`k`は項と項の間 (`Work`) にいなければならず、
+-    /// `None`は誤用である。
++    /// the end of this slot: the slot is ended whoever asks and wherever that worker's position is. When the slots
++    /// below this one are ended too, the run's count of ended slots grows by this one.
+     #[must_use]
+-    pub fn bye(&mut self, k: usize) -> Option<Ring>
++    pub fn close(&mut self) -> Ring
+         requires
+             old(self).wf(),
+         ensures
+             final(self).wf(),
+     {
+-        if self.k != 0 || k == 0 {
+-            return None;
+-        }
+-        let (v, Tracked(g)) = self.board.pick(k);
+-        match v {
+-            At::Out => {
+-                return None;
+-            },
+-            At::Work => {},
+-            _ => {
+-                self.board.place(k, v, Tracked(g));
+-                return None;
+-            },
+-        }
+-        let ring = self.ring();
+-        let ghost gk = k as nat;
++        let t = self.k;
++        let ring = self.finish();
+         let b: &Board = &self.board;
+         proof {
+             use_type_invariant(b);
+         }
+-        let tracked (t, p) = g.tracked_unwrap();
+-        let tracked st = self.tok.borrow_mut().tracked_take();
+-        let tracked mut st2;
+-        let tracked mut t2;
+-        if self.sleeping {
+-            self.sleeping = false;
++        let _ =
+             atomic_with_ghost!(
+-                &b.running => fetch_add_wrapping(1);
+-                ghost rg => {
+-                    b.inst.borrow().running_room(0, &rg, &st);
+-                    let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().bye_sleeping(gk, &mut rg, st, t);
+-                    st2 = s2;
+-                    t2 = h2;
+-                }
+-            );
+-        } else {
+-            proof {
+-                let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().bye_awake(gk, st, t);
+-                st2 = s2;
+-                t2 = h2;
++            &b.end.swept => compare_exchange(t, (t + 1) as usize);
++            update prev -> next;
++            returning ret;
++            ghost g => {
++                b.inst.borrow().sweep(t as nat, self.tok.borrow().tracked_borrow(), &mut g);
+             }
+-        }
+-        self.woken = true;
+-        proof {
+-            self.tok = Tracked(Some(st2));
+-        }
+-        b.place(k, At::Leaving, Tracked(Some((t2, p))));
+-        Some(ring)
++        );
++        ring
+     }
+ 
+-    /// ループを出たworkerを、自分の欄で`running`から抜き、`left`を立てる。worker 0のほかのworkerは`bye`の後
+-    /// (`Leaving`) から、worker 0は項と項の間 (`Work`) から出る。どちらでもworkerは眠った形になく、worker 0は時計を持
+-    /// たないので、眠った形の印も`advancing`も変えない。joinで待つworkerは項の中にいるので、その`leave`は偽 (誤用)
+-    /// である。
+-    pub fn leave(&mut self) -> bool
++    /// leaves the loop. `Left`: the worker was at `Work` and every slot is ended; it is out of `running`. `Stranded`:
++    /// every slot is ended, but the worker is inside a step; it stays where it is and counted. `Unswept`: some slot is
++    /// not ended.
++    pub fn leave(&mut self) -> Leave
+         requires
+             old(self).wf(),
+         ensures
+             final(self).wf(),
+     {
+         let k = self.k;
+-        if self.joining {
+-            return false;
+-        }
+         let (v, Tracked(g)) = self.board.pick(k);
+-        let accepted = match v {
++        let work = match v {
+             At::Out => {
+-                return false;
++                return Leave::Misuse;
+             },
+-            At::Leaving => k != 0,
+-            At::Work => k == 0,
++            At::Left => {
++                self.board.place(k, v, Tracked(g));
++                return Leave::Misuse;
++            },
++            At::Work => true,
+             _ => false,
+         };
+-        if !accepted {
+-            self.board.place(k, v, Tracked(g));
+-            return false;
+-        }
+         let b: &Board = &self.board;
+         proof {
+             use_type_invariant(b);
+         }
+         let tracked (t, p) = g.tracked_unwrap();
++        let tracked mut t1 = t;
++        let swept =
++            atomic_with_ghost!(
++            &b.end.swept => load();
++            ghost sg => {
++                if work && sg.value() == b.inst@.n() {
++                    t1 = b.inst.borrow().swept_seen(k as nat, t1, &sg);
++                }
++            }
++        );
++        if swept != b.n {
++            b.place(k, v, Tracked(Some((t1, p))));
++            return Leave::Unswept;
++        }
++        if !work {
++            b.place(k, v, Tracked(Some((t1, p))));
++            return Leave::Stranded;
++        }
+         let tracked st = self.tok.borrow_mut().tracked_take();
+         let tracked mut st2;
+         let tracked mut t2;
+@@ -1988,22 +2039,16 @@ impl<N, J> Slot<N, J> {
+         atomic_with_ghost!(
+             &b.running => fetch_sub_wrapping(1);
+             ghost rg => {
+-                if k == 0 {
+-                    let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().leave_zero(&mut rg, st, t);
+-                    st2 = s2;
+-                    t2 = h2;
+-                } else {
+-                    let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().leave_peer(k as nat, &mut rg, st, t);
+-                    st2 = s2;
+-                    t2 = h2;
+-                }
++                let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().leave(k as nat, &mut rg, st, t1);
++                st2 = s2;
++                t2 = h2;
+             }
+         );
+         proof {
+             self.tok = Tracked(Some(st2));
+         }
+         b.place(k, At::Left, Tracked(Some((t2, p))));
+-        true
++        Leave::Left
+     }
+ 
+     /// worker `k`の`Wake`。このworkerは`k`の`PassOn`が眠りの集合から取り出したもので、ここで起こす。答えは鳴らすものと
+diff --git a/crates/eml_steps/src/world.rs b/crates/eml_steps/src/world.rs
+index 06500ec9..20235750 100644
+--- a/crates/eml_steps/src/world.rs
++++ b/crates/eml_steps/src/world.rs
+@@ -148,10 +148,10 @@ pub open spec fn performs(s: State, w: World, s2: State, w2: World, step: Step)
+         Step::lower_holds() => !w.lowering && w2 == World { lowering: s.holds, ..w },
+         Step::wake_sleeping(t) => w2 == World { lowering: w.lowering && t != 0, ..w },
+         Step::wake_awake(t) => w2 == World { lowering: w.lowering && t != 0, ..w },
+-        Step::bye_sleeping(_) => w.stop && w2 == w,
+-        Step::bye_awake(_) => w.stop && w2 == w,
+-        Step::leave_zero() => w.stop && w2 == w,
+-        Step::park_zero(stop) => stop == w.stop && w2 == w,
++        Step::ended_sleeping(t) => w.stop && w2 == World { lowering: w.lowering && t != 0, ..w },
++        Step::ended_awake(t) => w.stop && w2 == World { lowering: w.lowering && t != 0, ..w },
++        Step::sweep(_) => w.stop && w2 == w,
++        Step::swept_seen(_) => w.stop && w2 == w,
+         _ => w2 == w,
+     }
+ }
+@@ -249,9 +249,6 @@ pub open spec fn why(s: State, w: World) -> bool {
+         &&& w.since ==> w.pc_own.at == verdict::At::Owned(w.reg)
+     }
+     &&& s.gone ==> w.stop
+-    &&& forall|k: nat|
+-        0 < k < s.n && ((#[trigger] s.hands[k]) is Leaving || s.hands[k] is Left)
+-            ==> !s.slots[0].sleeping
+ }
+ 
+ /// 世界と機械の組の不変条件。
+@@ -377,7 +374,7 @@ pub proof fn the_rest_frames(s: State, w: World, s2: State, w2: World, step: Ste
+         !(step is count || step is lists_visit || step is lists_end || step is registry
+             || step is own_running || step is own_owed || step is own_holds || step is own_slot
+             || step is own_facts || step is lower_holds || step is wake_sleeping
+-            || step is wake_awake),
++            || step is wake_awake || step is ended_sleeping || step is ended_awake),
+     ensures
+         frames(s, s2, w.stop),
+ {
+@@ -404,8 +401,7 @@ pub proof fn the_rest_frames(s: State, w: World, s2: State, w2: World, step: Ste
+     } else if step is pass || step is rest || step is after_wait || step is hold || step is free
+         || step is end_sleeping || step is end_awake || step is raise_holds {
+         the_rest_frames_verdicts(s, w, s2, w2, step);
+-    } else if step is bye_sleeping || step is bye_awake || step is leave_peer
+-        || step is leave_zero {
++    } else if step is sweep || step is swept_seen || step is leave {
+         the_rest_frames_leaves(s, w, s2, w2, step);
+     } else {
+         reveal(State::next_strong_by);
+@@ -517,7 +513,7 @@ proof fn the_rest_frames_parks(s: State, w: World, s2: State, w2: World, step: S
+         Step::park_begin(_) => {},
+         Step::park_dec(_) => {},
+         Step::park_undo(_) => {},
+-        Step::park_zero(_) => {},
++        Step::park_zero() => {},
+         _ => {},
+     }
+ }
+@@ -570,16 +566,15 @@ proof fn the_rest_frames_leaves(s: State, w: World, s2: State, w2: World, step:
+     requires
+         proto::typed(0, s.hands[0], s.virt),
+         performs(s, w, s2, w2, step),
+-        step is bye_sleeping || step is bye_awake || step is leave_peer || step is leave_zero,
++        step is sweep || step is swept_seen || step is leave,
+     ensures
+         frames(s, s2, w.stop),
+ {
+     reveal(State::next_strong_by);
+     match step {
+-        Step::bye_sleeping(_) => {},
+-        Step::bye_awake(_) => {},
+-        Step::leave_peer(_) => {},
+-        Step::leave_zero() => {},
++        Step::sweep(_) => {},
++        Step::swept_seen(_) => {},
++        Step::leave(_) => {},
+         _ => {},
+     }
+ }
+@@ -767,6 +762,10 @@ proof fn wake_keeps(s: State, w: World, s2: State, t: nat)
+             s,
+             s2,
+             Step::wake_awake(t),
++        ) || State::next_strong_by(s, s2, Step::ended_sleeping(t)) || State::next_strong_by(
++            s,
++            s2,
++            Step::ended_awake(t),
+         ),
+     ensures
+         reads(s2, World { lowering: w.lowering && t != 0, ..w }),
+@@ -805,6 +804,10 @@ pub proof fn performs_keeps(s: State, w: World, s2: State, w2: World, step: Step
+         wake_keeps(s, w, s2, step->wake_sleeping_0);
+     } else if step is wake_awake {
+         wake_keeps(s, w, s2, step->wake_awake_0);
++    } else if step is ended_sleeping {
++        wake_keeps(s, w, s2, step->ended_sleeping_0);
++    } else if step is ended_awake {
++        wake_keeps(s, w, s2, step->ended_awake_0);
+     } else {
+         the_rest_frames(s, w, s2, w2, step);
+         frame_keeps(s, w, s2);
+@@ -818,7 +821,8 @@ proof fn unmoved(s: State, w: World, s2: State, w2: World, step: Step)
+         performs(s, w, s2, w2, step),
+         !(step is count || step is registry || step is own_running || step is own_owed
+             || step is own_holds || step is own_slot || step is own_facts || step is lower_holds
+-            || step is wake_sleeping || step is wake_awake),
++            || step is wake_sleeping || step is wake_awake || step is ended_sleeping
++            || step is ended_awake),
+     ensures
+         w2 == w,
+ {
+@@ -834,9 +838,6 @@ pub open spec fn frames2(s: State, s2: State) -> bool {
+     &&& s.holds ==> s2.holds
+     &&& s2.gone == s.gone
+     &&& forall|k: nat| k < s.n && (#[trigger] s2.slots[k]).sleeping ==> s.slots[k].sleeping
+-    &&& forall|k: nat|
+-        0 < k < s.n && ((#[trigger] s2.hands[k]) is Leaving || s2.hands[k] is Left)
+-            ==> s.hands[k] is Leaving || s.hands[k] is Left
+ }
+ 
+ pub proof fn frame2_keeps(s: State, w: World, s2: State)
+@@ -858,8 +859,8 @@ pub proof fn the_rest_frames2(s: State, w: World, s2: State, w2: World, step: St
+         performs(s, w, s2, w2, step),
+         !(step is count || step is registry || step is own_running || step is own_owed
+             || step is own_holds || step is own_slot || step is own_facts || step is lower_holds
+-            || step is wake_sleeping || step is wake_awake || step is bye_sleeping
+-            || step is bye_awake || step is leave_peer || step is leave_zero || step is park_begin
++            || step is wake_sleeping || step is wake_awake || step is ended_sleeping
++            || step is ended_awake || step is leave || step is park_begin
+             || step is park_zero),
+     ensures
+         frames2(s, s2),
+@@ -1210,6 +1211,10 @@ proof fn wake_moves(s: State, w: World, s2: State, t: nat)
+             s,
+             s2,
+             Step::wake_awake(t),
++        ) || State::next_strong_by(s, s2, Step::ended_sleeping(t)) || State::next_strong_by(
++            s,
++            s2,
++            Step::ended_awake(t),
+         ),
+     ensures
+         why(s2, World { lowering: w.lowering && t != 0, ..w }),
+@@ -1230,6 +1235,10 @@ proof fn wake_frames2(s: State, s2: State, t: nat)
+             s,
+             s2,
+             Step::wake_awake(t),
++        ) || State::next_strong_by(s, s2, Step::ended_sleeping(t)) || State::next_strong_by(
++            s,
++            s2,
++            Step::ended_awake(t),
+         ),
+     ensures
+         frames2(s, s2),
+@@ -1248,35 +1257,37 @@ proof fn unlowered2(s: State, w: World)
+ {
+ }
+ 
+-/// `bye`はworker 0を起こし、ループを出るのは止まりの後である。
++/// leave after the stop.
+ proof fn leave_why(s: State, w: World, s2: State, w2: World, step: Step)
+     requires
+         forall|k: nat| s.hands.dom().contains(k) <==> k < s.n,
+         reads(s, w),
+         why(s, w),
+         performs(s, w, s2, w2, step),
+-        step is bye_sleeping || step is bye_awake || step is leave_peer || step is leave_zero,
++        step is leave,
+     ensures
+         why(s2, w2),
+ {
+     reveal(State::next_strong_by);
+     assert(w2 == w);
+-    match step {
+-        Step::bye_sleeping(k) => {
+-            assert(why(s2, w2));
+-        },
+-        Step::bye_awake(k) => {
+-            assert(why(s2, w2));
+-        },
+-        Step::leave_peer(k) => {
+-            assert(k < s.n);
+-            assert(w.stop);
+-            assert(why(s2, w2));
+-        },
+-        Step::leave_zero() => {
+-            assert(why(s2, w2));
+-        },
+-        _ => {},
++    let k = step->leave_0;
++    assert(k < s.n);
++    assert(w.stop);
++}
++
++proof fn ended_why(s: State, w: World, s2: State, w2: World, step: Step)
++    requires
++        s.n >= 1,
++        why(s, w),
++        performs(s, w, s2, w2, step),
++        step is ended_sleeping || step is ended_awake,
++    ensures
++        why(s2, w2),
++{
++    if step is ended_sleeping {
++        wake_moves(s, w, s2, step->ended_sleeping_0);
++    } else {
++        wake_moves(s, w, s2, step->ended_awake_0);
+     }
+ }
+ 
+@@ -1289,8 +1300,39 @@ proof fn park_why(s: State, w: World, s2: State, w2: World, step: Step)
+         step is park_begin || step is park_zero,
+     ensures
+         why(s2, w2),
++{
++    if step is park_begin {
++        park_begin_why(s, w, s2, w2, step->park_begin_0);
++    } else {
++        park_zero_why(s, w, s2, w2);
++    }
++}
++
++proof fn park_begin_why(s: State, w: World, s2: State, w2: World, k: nat)
++    requires
++        reads(s, w),
++        why(s, w),
++        performs(s, w, s2, w2, Step::park_begin(k)),
++    ensures
++        why(s2, w2),
+ {
+     reveal(State::next_strong_by);
++    assert(w2 == w);
++    assert(s2.hands[0] == s.hands[0]);
++    assert(s2.slots[0] == s.slots[0]);
++}
++
++proof fn park_zero_why(s: State, w: World, s2: State, w2: World)
++    requires
++        reads(s, w),
++        why(s, w),
++        performs(s, w, s2, w2, Step::park_zero()),
++    ensures
++        why(s2, w2),
++{
++    reveal(State::next_strong_by);
++    assert(w2 == w);
++    assert(!(s2.hands[0] is Verdict));
+ }
+ 
+ /// 環境の手順は、判定の待ちの理由について不変条件を保つ。登録表を動かすworkerは、`calm`を落とすか、
+@@ -1395,8 +1437,9 @@ proof fn more_keeps(s: State, w: World, s2: State, w2: World, step: Step)
+         lower_why(s, w, s2, w2, step);
+     } else if step is wake_sleeping || step is wake_awake {
+         wake_why(s, w, s2, w2, step);
+-    } else if step is bye_sleeping || step is bye_awake || step is leave_peer
+-        || step is leave_zero {
++    } else if step is ended_sleeping || step is ended_awake {
++        ended_why(s, w, s2, w2, step);
++    } else if step is leave {
+         leave_why(s, w, s2, w2, step);
+     } else if step is park_begin || step is park_zero {
+         park_why(s, w, s2, w2, step);
+@@ -1536,6 +1579,25 @@ pub proof fn nobody_is_gated(s: State)
+     }
+ }
+ 
++/// while worker 0 is asleep, nobody is leaving and nobody has left.
++pub proof fn nobody_leaves_while_zero_sleeps(s: State)
++    requires
++        s.invariant(),
++    ensures
++        s.slots[0].sleeping ==> forall|k: nat|
++            k < s.n ==> !(#[trigger] s.hands[k] is Leaving) && !(s.hands[k] is Left),
++{
++    if s.slots[0].sleeping {
++        assert forall|k: nat| k < s.n implies !(#[trigger] s.hands[k] is Leaving) && !(
++        s.hands[k] is Left) by {
++            if s.hands[k] is Leaving || s.hands[k] is Left {
++                proto::ends_has(s.slots, s.hands, s.swept, s.n, s.n, k);
++                proto::ends_has(s.slots, s.hands, s.swept, s.n, s.n, 0);
++            }
++        }
++    }
++}
++
+ /// `Own`の後に決めた`Wait`か`WaitUntil`は、期限、操作、シグナルを待つタスクか、真と読んだ`holds`を待つ。
+ pub proof fn waits_on_a_source(pc: verdict::Pc, seen: verdict::Seen)
+     ensures
