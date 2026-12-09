@@ -175,7 +175,7 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
         let row = match self.at.loc {
             Some(at) => SiteRow {
                 file: at.file,
-                line: at.line,
+                line: at.line.get(),
                 column: at.column,
             },
             None => SiteRow {

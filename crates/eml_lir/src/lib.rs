@@ -2,6 +2,7 @@
 //! 明示する。ネイティブのコード生成器の入力になる。
 
 use std::fmt;
+use std::num::NonZeroU32;
 
 use eml_extern::RuntimeEntry;
 use eml_extern::{CFunction, CHandleType, ExternRef, FunctionRow};
@@ -1200,11 +1201,12 @@ pub enum CasePattern {
     String(u32),
 }
 
-/// ソースの位置。`file` は `Program.files` の添字で、`line` と `column` は1から数える (`column` は文字の位置)。
+/// ソースの位置。`file`は`Program.files`の添字で、`line`と`column`は1から数える (`column`は文字の位置)。
+/// `line`が0にならないので、`Option<Loc>`は`Loc`と同じ大きさになり、どの文も持つ`At`が16バイトに収まる。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Loc {
     pub file: u32,
-    pub line: u32,
+    pub line: NonZeroU32,
     pub column: u32,
 }
 

@@ -43,6 +43,28 @@ pub fn verify_translated(program: &Program) -> Result<(), VerifyError> {
     verify_at(program, Level::Translated)
 }
 
+/// translateの直後の関数のうち、根のソースが範囲を持つ関数は、どの文と終端も位置を持つ (docs/spec/core-ir.mdの
+/// 「位置」)。パスが作る文はまだ位置を持たないことがあるので、translateの直後にだけ確かめる。`verify_translated`は
+/// 最適化の後と、位置を書かないテキストを読み直したIRにもかけるので、この検査を含めない。
+pub fn verify_placed(program: &Program) -> Result<(), VerifyError> {
+    for function in &program.functions {
+        let spanned = function
+            .scopes
+            .first()
+            .and_then(|root| program.sources.get(root.source.0 as usize))
+            .is_some_and(|source| source.span.is_some());
+        if spanned && function.ats().any(|at| at.loc.is_none()) {
+            return Err(VerifyError {
+                function: function.name.clone(),
+                message:
+                    "a statement or terminator of a function with a source range has no position"
+                        .to_string(),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// 検査の段。translate の直後の IR には、EP が作るものがまだない。EP の後の IR には、エフェクトの命令がもうない。
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Level {

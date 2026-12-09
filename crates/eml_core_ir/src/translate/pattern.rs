@@ -218,6 +218,13 @@ impl FnLowering<'_> {
     /// 値を調べるか分解する `let` と引数のパターン。枝が1つの `match` と同じに変換し、葉が1つなら今のブロックで、
     /// 2つ以上なら変数を引数にした続きのブロックで、後を続ける (docs/spec/core-ir.md)。
     pub(super) fn destructure(&mut self, pat: PatId, scrutinee: Scrutinee) {
+        let previous = self.enter(self.ctx.body.pats[pat].range.start());
+        self.destructure_here(pat, scrutinee);
+        self.builder.set_at(previous);
+    }
+
+    /// `destructure`の本体。決定木の文と終端は、パターンの位置を持つ。
+    fn destructure_here(&mut self, pat: PatId, scrutinee: Scrutinee) {
         let [label] = self.scrutinize(scrutinee, vec![pat], None, vec![false])[..] else {
             unreachable!("one pattern has one label");
         };

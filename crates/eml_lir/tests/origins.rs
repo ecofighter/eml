@@ -2,12 +2,14 @@
 //! 確かめる。
 
 use eml_lir::origins::{compact, graft};
+use std::num::NonZeroU32;
+
 use eml_lir::{At, Loc, Scope, ScopeId, SourceId};
 
 fn loc(line: u32) -> Loc {
     Loc {
         file: 0,
-        line,
+        line: NonZeroU32::new(line).unwrap(),
         column: 1,
     }
 }

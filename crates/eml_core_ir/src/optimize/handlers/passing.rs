@@ -423,7 +423,8 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
                     let rest = BlockId(here + clause.blocks.len() as u32);
                     let stateful = shape.stateful;
                     let copied = piece::clause_blocks(
-                        &mut code.vars,
+                        (&mut code.vars, &mut code.scopes),
+                        origin,
                         clause,
                         &clause_args,
                         current_state.map_or(Atom::Unit, Atom::Var),

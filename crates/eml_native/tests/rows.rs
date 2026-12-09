@@ -189,10 +189,12 @@ fn the_same_function_has_the_same_code_in_two_programs() {
     // ほかの関数は、それぞれ自分の地点と、別のファイルの位置を持つ
     let others: String = (0..10)
         .map(|i| {
+            // 行は1から数える
+            let line = i + 1;
             format!(
                 "fn g{i}(n.0: int) -> unit {{\n  \
                  let s.1: obj = extern \"Prelude.Show Int.show\"(n.0)\n  \
-                 let u.2: unit = extern Prelude.println(s.1) @\"g{i}.em\":{i}:1\n  \
+                 let u.2: unit = extern Prelude.println(s.1) @\"g{i}.em\":{line}:1\n  \
                  return u.2\n}}\n"
             )
         })

@@ -3,6 +3,7 @@
 //! 入るブロックを片付ける。本体を写すときの変数の付け替え (`Renamer`) もここに置く。
 
 use crate::{Block, CoreFn, Stmt, StmtKind, Term, TermKind};
+use eml_lir::origins::{self, Scope, Shift};
 use eml_lir::{At, Atom, BlockId, CasePattern, ScopeId, VarId, VarInfo, push_var};
 
 /// エントリから届かないブロックを落とし、残ったブロックに元の順のまま番号を振り直す。展開や `switch` の畳み込みで
@@ -233,21 +234,36 @@ fn substitute(block: &mut Block, substitution: &[Option<Atom>]) {
     block.term.kind.for_each_atom_mut(atom);
 }
 
-/// 関数の本体を別の関数へ写すときの変数の付け替え。展開 (`fuse`) と節の写し (`handlers`) が使う。写した先の変数は
-/// `vars` に足し、`map` は写す元の変数ごとの写した先の値である。
+/// 関数の本体を別の関数へ写すときの変数と出どころの付け替え。展開 (`fuse`) と節の写し (`handlers`) が使う。写した先の
+/// 変数は`vars`に足し、`map`は写す元の変数ごとの写した先の値である。写した文と終端の出どころは、写す元のスコープの表を
+/// 写した先の表に継いだ`shift`の分だけ番号をずらす (docs/spec/lir.mdの「出どころ」)。
 pub(crate) struct Renamer<'a> {
     pub(crate) vars: &'a mut Vec<VarInfo>,
     source: &'a [VarInfo],
     map: Vec<Option<Atom>>,
+    shift: Shift,
 }
 
 impl<'a> Renamer<'a> {
-    pub(crate) fn new(vars: &'a mut Vec<VarInfo>, source: &'a [VarInfo]) -> Self {
+    /// `source`の関数の本体を、変数の表が`vars`でスコープの表が`scopes`の関数の文`at`に写す。`source`のスコープの
+    /// 表をここで`scopes`に継ぐ。
+    pub(crate) fn new(
+        vars: &'a mut Vec<VarInfo>,
+        scopes: &mut Vec<Scope>,
+        at: At,
+        source: &'a CoreFn,
+    ) -> Self {
         Renamer {
             vars,
-            source,
-            map: vec![None; source.len()],
+            source: &source.vars,
+            map: vec![None; source.vars.len()],
+            shift: origins::graft(scopes, &source.scopes, at),
         }
+    }
+
+    /// 写す元の出どころを、写した先の表の番号にする。
+    pub(crate) fn at(&self, at: At) -> At {
+        self.shift.apply(at)
     }
 
     /// 写す元の変数 `var` を、定義を写さずに値 `atom` に置き換える。引数を実引数にするのに使う。
@@ -311,12 +327,13 @@ impl<'a> Renamer<'a> {
                 fields: fields.iter().map(|&field| self.define(field)).collect(),
             },
         };
-        stmt.with(kind)
+        Stmt::new(self.at(stmt.at), kind)
     }
 
     /// 終端を写す。辺が入らなくなる case のブロックも写すので、そのフィールドも定義する。
     pub(crate) fn term(&mut self, term: &Term, block_of: impl Fn(BlockId) -> BlockId) -> Term {
         let mut term = term.clone();
+        term.at = self.at(term.at);
         term.kind.for_each_atom_mut(|atom| *atom = self.atom(*atom));
         term.kind
             .for_each_successor_mut(|target| *target = block_of(*target));

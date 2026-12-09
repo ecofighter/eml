@@ -89,15 +89,19 @@ pub(super) fn generate(
         GeneratedMethod::Tag => generator.tag(&shape),
     };
     debug_assert_eq!(generator.next, generator.calls.len(), "every call is used");
+    // 導出した instance は宣言のモジュールから、タプルの instance は名前を修飾する Prelude から、標準ライブラリかを
+    // 決める (docs/spec/core-ir.mdの「位置」)
+    let module = match instance.generated.node {
+        InstanceNode::Declared(id) => id.module,
+        InstanceNode::Tuple(_) => hir.prelude,
+    };
+    let root = generator
+        .program
+        .generated(name, hir.modules[module].origin.is_std());
     // 生成した関数は多くの関数から呼ばれるので、内部の関数にしない
-    generator.builder.finish(
-        name.to_string(),
-        false,
-        false,
-        ret,
-        Mark::Unr,
-        &mut generator.program.sources,
-    )
+    generator
+        .builder
+        .finish_rooted(name.to_string(), false, false, ret, Mark::Unr, root)
 }
 
 pub(super) fn shape(

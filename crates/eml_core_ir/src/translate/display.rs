@@ -50,6 +50,14 @@ pub(super) fn generate(
         DisplayForm::List(fields) => ShapeOf::Data(hir.lang.list, fields),
     };
     let shape = shape(hir, store, program, of);
+    // 表示関数は表示する型の宣言から作るので、その型のモジュールで標準ライブラリかを決める。タプルの型は Prelude の
+    // ものとして扱う (docs/spec/core-ir.mdの「位置」)
+    let module = match &display.form {
+        DisplayForm::Tuple(_) => hir.prelude,
+        DisplayForm::Data(ty, _) => ty.module,
+        DisplayForm::List(_) => hir.lang.list.module,
+    };
+    let std = hir.modules[module].origin.is_std();
     let mut builder = FnBuilder::new();
     let acc = Atom::Var(builder.param(named("acc", Repr::Obj)));
     let budget = Atom::Var(builder.param(named("budget", Repr::Int)));
@@ -63,6 +71,7 @@ pub(super) fn generate(
         indices,
         builder,
         child: Atom::Unit,
+        std,
     };
     let at = this.enter(Written { acc, budget }, depth);
     match &display.form {
@@ -77,14 +86,9 @@ pub(super) fn generate(
             this.list(at, &shape, x, element, rest);
         }
     }
-    this.builder.finish(
-        name.to_string(),
-        false,
-        false,
-        Repr::Obj,
-        Mark::Unr,
-        &mut this.program.sources,
-    )
+    let root = this.program.generated(name, std);
+    this.builder
+        .finish_rooted(name.to_string(), false, false, Repr::Obj, Mark::Unr, root)
 }
 
 struct Display<'a> {
@@ -95,6 +99,8 @@ struct Display<'a> {
     builder: FnBuilder,
     /// 部分の段 (`depth + 1`)。関数の始めで1回だけ求める。
     child: Atom,
+    /// 表示する型の宣言が標準ライブラリのモジュールにあるか。補助の関数のソースも同じ値を持つ。
+    std: bool,
 }
 
 impl Display<'_> {
@@ -358,6 +364,7 @@ impl Display<'_> {
             indices: self.indices,
             builder,
             child,
+            std: self.std,
         };
         let layout = shape.layout.expect("a list has a layout");
         let all: Vec<&Constructor> = shape.constructors.iter().collect();
@@ -374,14 +381,11 @@ impl Display<'_> {
         this.builder.reopen(*cons);
         let acc = this.append(acc, ", ");
         this.element(Written { acc, budget }, fields, element, function);
-        let core = this.builder.finish(
-            format!("{name}$rest"),
-            false,
-            false,
-            Repr::Obj,
-            Mark::Unr,
-            &mut this.program.sources,
-        );
+        let name = format!("{name}$rest");
+        let root = this.program.generated(&name, self.std);
+        let core = this
+            .builder
+            .finish_rooted(name, false, false, Repr::Obj, Mark::Unr, root);
         self.program.finish(function, core);
         function
     }

@@ -19,8 +19,16 @@ pub fn core_text_files(entry: &str, modules: &[(&str, &str)], last: Pass) -> Str
 
 /// 文と終端の出どころも表示する。
 pub fn core_text_with_origins(text: &str) -> String {
-    let shown = pretty_with_origins(&eml_test_support::core_until(text, Pass::Translate));
-    read_back(&shown, Pass::Translate, pretty_with_origins);
+    core_text_with_origins_until(text, &[], Pass::Translate)
+}
+
+/// `last`のパスの直後のCore IRを、出どころも付けて表示する。`modules`は`core_text_files`と同じである。
+pub fn core_text_with_origins_until(entry: &str, modules: &[(&str, &str)], last: Pass) -> String {
+    let shown = pretty_with_origins(&eml_test_support::core_until(
+        eml_test_support::with_modules(entry, modules),
+        last,
+    ));
+    read_back(&shown, last, pretty_with_origins);
     shown
 }
 

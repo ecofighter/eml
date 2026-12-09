@@ -14,6 +14,7 @@ mod instances;
 mod local_functions;
 mod lowering;
 mod optimize;
+mod origins;
 mod perceus;
 mod session;
 mod text;

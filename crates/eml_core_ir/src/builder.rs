@@ -5,7 +5,7 @@
 use std::mem;
 
 use crate::{Block, CoreFn, Rhs, Stmt, StmtKind, Term, TermKind};
-use eml_lir::origins::{self, At, Source};
+use eml_lir::origins::{At, Scope, ScopeId, Source, SourceId};
 use eml_lir::{
     Atom, BlockId, Case, CasePattern, FALSE, LayoutId, Loc, Mark, Repr, TRUE, VarId, VarInfo,
     push_var,
@@ -50,7 +50,8 @@ impl FnBuilder {
             blocks: Vec::new(),
             current: None,
             labels: Vec::new(),
-            at: At::NONE,
+            // 作るのは根のスコープだけで、位置は変換が式に入るときに置く
+            at: At::unplaced(ScopeId::ROOT),
         };
         let entry = builder.new_block();
         builder.reopen(entry);
@@ -78,6 +79,11 @@ impl FnBuilder {
         let var = self.bind(info, rhs);
         self.set_at(previous);
         var
+    }
+
+    /// これから足す文と終端の出どころ。
+    pub(crate) fn at(&self) -> At {
+        self.at
     }
 
     /// これから足す文と終端の出どころを`at`にし、前の出どころを返す。
@@ -245,6 +251,22 @@ impl FnBuilder {
         ret_mark: Mark,
         sources: &mut Vec<Source>,
     ) -> CoreFn {
+        sources.push(Source::generated(&name));
+        let root = SourceId(sources.len() as u32 - 1);
+        self.finish_rooted(name, internal, yields, ret, ret_mark, root)
+    }
+
+    /// `finish`と同じく関数を組み、根のスコープのソースを`root`にする。translateが、宣言から決めたソースを関数に
+    /// 持たせるのに使う (docs/spec/core-ir.mdの「位置」)。
+    pub(crate) fn finish_rooted(
+        self,
+        name: String,
+        internal: bool,
+        yields: bool,
+        ret: Repr,
+        ret_mark: Mark,
+        root: SourceId,
+    ) -> CoreFn {
         debug_assert!(
             self.labels.iter().all(|label| label.pending.is_empty()),
             "every label is resolved"
@@ -316,7 +338,10 @@ impl FnBuilder {
                 }
             })
             .collect();
-        let scopes = origins::default_scopes(sources, &name);
+        let scopes = vec![Scope {
+            source: root,
+            parent: None,
+        }];
         CoreFn {
             name,
             internal,
@@ -411,7 +436,7 @@ mod tests {
         At::at(
             eml_lir::Loc {
                 file: 0,
-                line,
+                line: std::num::NonZeroU32::new(line).unwrap(),
                 column: 1,
             },
             eml_lir::ScopeId::ROOT,
@@ -483,7 +508,7 @@ mod tests {
             .map(|block| {
                 (
                     &block.term.kind,
-                    block.term.at.loc.map_or(0, |loc| loc.line),
+                    block.term.at.loc.map_or(0, |loc| loc.line.get()),
                 )
             })
             .collect();

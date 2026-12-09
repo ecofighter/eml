@@ -293,7 +293,7 @@ fn placed(files: &[String], sources: &[Source], scopes: &[Scope], at: At) -> Res
     else {
         return Ok(());
     };
-    let point = (loc.line, loc.column);
+    let point = (loc.line.get(), loc.column);
     if loc.file != span.file || point < span.start || point > span.end {
         return Err(format!(
             "the position {}:{} in scope s{} is outside its source",

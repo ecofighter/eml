@@ -28,7 +28,7 @@ pub use pipeline::{Input, Pass, core_until, lower, lower_until};
 pub use pretty::{pretty, pretty_with_origins};
 pub use text::parse;
 pub use translate::boxed_repr;
-pub use verify::{verify_evidence, verify_translated};
+pub use verify::{verify_evidence, verify_placed, verify_translated};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Program {

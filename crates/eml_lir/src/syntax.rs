@@ -6,6 +6,7 @@
 
 use std::borrow::Cow;
 use std::fmt::Write as _;
+use std::num::NonZeroU32;
 
 use eml_extern::{
     CFnId, CFunction, CHandleId, CHandleType, CInt, CLibrary, CLink, CParam, CRet, ExternRef, Os,
@@ -1208,6 +1209,7 @@ impl<'t> Reader<'t> {
         let (row, column) = word
             .strip_prefix(':')
             .and_then(line_column)
+            .and_then(|(row, column)| Some((NonZeroU32::new(row)?, column)))
             .ok_or_else(|| error(line, format!("expected `:line:column`, found `{word}`")))?;
         Ok(Some(Loc {
             file: self.file(path),

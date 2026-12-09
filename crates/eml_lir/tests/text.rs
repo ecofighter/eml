@@ -1,6 +1,8 @@
 //! LIR のテキストの形 (docs/implementation/testing.md の「LIR のテキストの形」)。`parse` が読んだものを
 //! `pretty` で表示すると元のテキストに戻ることと、構文の誤りの報告を確かめる。
 
+use std::num::NonZeroU32;
+
 use eml_lir::Lends;
 use eml_lir::{At, Call, Program, Rhs, ScopeId, Stmt, StmtKind, Term, TermKind};
 use eml_lir::{Atom, CasePattern, Ctor, FloatBits, FnIdx, LayoutId, MaskItem, OpRet, Prim, VarId};
@@ -61,7 +63,7 @@ fn positions_are_printed_only_on_request() {
             At::at(
                 Loc {
                     file: 0,
-                    line: 2,
+                    line: NonZeroU32::new(2).unwrap(),
                     column: 20,
                 },
                 ScopeId::ROOT,
@@ -2072,7 +2074,7 @@ fn par_round_trips() {
             At::at(
                 Loc {
                     file: 0,
-                    line: 3,
+                    line: NonZeroU32::new(3).unwrap(),
                     column: 5,
                 },
                 ScopeId::ROOT,
@@ -2346,7 +2348,7 @@ fn h(x.0: int) -> (int, int) {
         Some(At::at(
             Loc {
                 file: 1,
-                line: 3,
+                line: NonZeroU32::new(3).unwrap(),
                 column: 1,
             },
             ScopeId(1),
@@ -2355,7 +2357,7 @@ fn h(x.0: int) -> (int, int) {
     assert_eq!(f.scopes[2].parent, Some(At::unplaced(ScopeId(1))));
     assert_eq!(f.blocks[0].stmts[1].at, At::unplaced(ScopeId(2)));
     assert_eq!(f.blocks[1].term.at, At::unplaced(ScopeId(4)));
-    assert_eq!(f.blocks[2].term.at.loc.map(|loc| loc.line), Some(5));
+    assert_eq!(f.blocks[2].term.at.loc.map(|loc| loc.line.get()), Some(5));
     assert_eq!(program.files, ["main.em", "lib/Std.em"]);
     // 根の出どころだけを持つ文は後置きを書かない。`@s0` は読めるが、表示は何も書かない
     let rooted =
@@ -2429,7 +2431,30 @@ fn f(a.0: tobj, b.1: tobj, s.2: obj) -> obj {
     let program = parse(text).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(pretty_with_origins(&program), text);
     let ats: Vec<At> = program.functions[0].ats().collect();
-    let at = |file, line, column| At::at(Loc { file, line, column }, ScopeId::ROOT);
+    let at = |file, line, column| {
+        At::at(
+            Loc {
+                file,
+                line: NonZeroU32::new(line).unwrap(),
+                column,
+            },
+            ScopeId::ROOT,
+        )
+    };
     assert_eq!(ats, [at(0, 3, 5), at(1, 7, 1), At::NONE, At::NONE]);
     assert_eq!(program.files, ["main.em", "lib/Util.em"]);
+}
+
+/// 行は1から数えるので、0行目の位置は読まない。
+#[test]
+fn a_position_on_line_zero_is_rejected() {
+    let text = "\
+fn f(s.0: obj) -> unit {
+  let u.1: unit = extern Prelude.println(s.0) @\"main.em\":0:1
+  return u.1
+}
+";
+    let error = parse(text).expect_err("line 0 is not a position");
+    assert_eq!(error.line, 2);
+    assert_eq!(error.message, "expected `:line:column`, found `:0:1`");
 }

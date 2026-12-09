@@ -684,7 +684,7 @@ fn f(a.0: tobj, b.1: tobj) -> obj {
             At::at(
                 eml_lir::Loc {
                     file: 0,
-                    line: 4,
+                    line: std::num::NonZeroU32::new(4).unwrap(),
                     column: 7,
                 },
                 ScopeId::ROOT,
@@ -856,7 +856,7 @@ b2:
     assert_eq!(f.scopes.len(), 3);
     let main = |line, column| eml_lir::Loc {
         file: 0,
-        line,
+        line: std::num::NonZeroU32::new(line).unwrap(),
         column,
     };
     let ats: Vec<At> = f.ats().collect();

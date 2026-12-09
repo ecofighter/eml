@@ -12,9 +12,11 @@ mod pattern;
 mod program;
 mod types;
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
+use std::num::NonZeroU32;
 
-use eml_diagnostics::{FileId, SourceFiles};
+use eml_diagnostics::{FileId, SourceFiles, TextRange, TextSize};
 use eml_extern::Extern;
 use eml_hir::{
     Body, Closure, ExprId, ExprKind, FunctionId, FunctionKind, InputKind, LocalId, MatchArm, PatId,
@@ -27,11 +29,12 @@ use la_arena::ArenaMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{CoreFn, Program, Rhs, TermKind};
+use eml_lir::origins::{At, Source as Origin, SourceId, SourceKind, Span};
 use eml_lir::{Atom, FALSE, FnIdx, Loc, Mark, Repr, TRUE, VarId, VarInfo};
 
 use crate::builder::{FnBuilder, Label};
 use expr::{ExternTarget, extern_target};
-use instances::{InstanceKind, Part, Target, wrapper_name};
+use instances::{InstanceKind, Part, Target, function_base, wrapper_name};
 use names::NameTable;
 use pattern::{Known, MatchCtx, Occ, Scrutinee, destructures};
 use program::{
@@ -299,6 +302,8 @@ fn lower_local_functions(ctx: BodyCtx<'_>, program: &mut ProgramBuilder) {
                 .expect("every lambda has its row classified"),
         );
         let captured = ctx.typed_captures(program, &function.captured);
+        let kind = SourceKind::Local(ctx.body.locals[local].name.clone());
+        let root = ctx.nested_source(program, kind, ctx.body.exprs[lambda].range);
         // ローカル関数は直接呼ばれるために生まれるので、内部の関数でない。値として使う所も、型どおりの ABI のまま
         // 同じ関数を指す (docs/spec/lir.md の「関数の ABI」)
         let core = FnLowering::new(ctx, program, yields).lower(
@@ -308,6 +313,7 @@ fn lower_local_functions(ctx: BodyCtx<'_>, program: &mut ProgramBuilder) {
             &params,
             closure.body,
             ret,
+            root,
         );
         program.finish(function.target, core);
     }
@@ -392,6 +398,10 @@ pub(crate) fn translate(
             .unwrap_or_else(|| typed.bodies.get(id).expect("every body is type-checked"));
         let references = references(body, &types.implicit_drops);
         let ret = (builder.repr(hir, store, ret), mark(store, ret, hir));
+        let file_id = hir.modules[id.module].file;
+        let file = builder.files.intern(files.path(file_id));
+        let line = Cell::new(None);
+        let function_name = function_base(hir, &instances.names, id);
         let ctx = BodyCtx {
             hir,
             body,
@@ -409,11 +419,21 @@ pub(crate) fn translate(
             c_shapes: &typed.c_shapes,
             source: Source {
                 files,
-                file_id: hir.modules[id.module].file,
+                file_id,
+                file,
+                line: &line,
             },
+            function: &function_name,
+            std: hir.modules[id.module].origin.is_std(),
         };
         lower_local_functions(ctx, &mut builder);
         let yields = ctx.resolve(types.body_yield);
+        let root = builder.source(Origin {
+            name: function_name.clone(),
+            kind: SourceKind::Function,
+            std: ctx.std,
+            span: Some(ctx.span(body_range(body))),
+        });
         let core = FnLowering::new(ctx, &mut builder, yields).lower(
             &instance.name,
             false,
@@ -421,6 +441,7 @@ pub(crate) fn translate(
             &params,
             body.root,
             ret,
+            root,
         );
         builder.finish(index, core);
     }
@@ -542,12 +563,38 @@ enum Ctx {
     Match(MatchCtx),
 }
 
-/// 位置 (`Loc`) を作るための、本体のファイル。`Program.files` には、位置を作るときに初めて入れる
-/// (docs/implementation/architecture.md)。
+/// 位置 (`Loc`) を作るための、本体のファイル。`file`は、そのパスの`Program.files`での番号である。本体のどの文も
+/// 位置を持つので、本体を変換する前に表に入れる (docs/spec/core-ir.mdの「位置」)。
 #[derive(Clone, Copy)]
 struct Source<'a> {
     files: &'a SourceFiles,
     file_id: FileId,
+    file: u32,
+    /// 最後に求めた位置の行。本体の文はほとんどが前の文と同じ行か近くにあるので、同じ行なら行の表を探さずに、
+    /// 前の位置から列を数え足す。
+    line: &'a Cell<Option<Line>>,
+}
+
+/// `Source::line`の中身。`start`から`end`までが1つの行で、`end`は改行かファイルの終わりの位置である。
+/// その中の位置`offset`が`column`列目にある。
+#[derive(Clone, Copy)]
+struct Line {
+    start: TextSize,
+    end: TextSize,
+    number: NonZeroU32,
+    offset: TextSize,
+    column: u32,
+}
+
+/// 本体の式とパターンをすべて含む、いちばん小さい範囲。トップレベルの関数のソースの範囲にする
+/// (docs/spec/core-ir.mdの「位置」)。
+fn body_range(body: &Body) -> TextRange {
+    body.exprs
+        .iter()
+        .map(|(_, expr)| expr.range)
+        .chain(body.pats.iter().map(|(_, pat)| pat.range))
+        .reduce(|joined, range| joined.cover(range))
+        .unwrap_or_else(|| body.exprs[body.root].range)
 }
 
 /// トップレベルの本体1つを変換する間に変わらない参照。持ち上げた入れ子の関数も同じものを使う。
@@ -578,9 +625,83 @@ struct BodyCtx<'a> {
     /// 型検査が確かめた C の関数の形。呼び出しを変換するときに C の表の行を作る。
     c_shapes: &'a FxHashMap<FunctionId, CShape>,
     source: Source<'a>,
+    /// トップレベルの関数の、型引数を付ける前の名前。本体から持ち上げる関数のソースも、この名前を持つ
+    /// (docs/spec/core-ir.mdの「位置」)。
+    function: &'a str,
+    /// トップレベルの関数の宣言が標準ライブラリのモジュールにあるか。
+    std: bool,
 }
 
 impl BodyCtx<'_> {
+    /// 本体のファイルの中の位置`offset`。
+    fn loc(&self, offset: TextSize) -> Loc {
+        let Source {
+            files,
+            file_id,
+            file,
+            line: cache,
+        } = self.source;
+        let text = files.text(file_id);
+        let line = match cache.get() {
+            Some(mut line) if line.start <= offset && offset <= line.end => {
+                let (from, column) = if line.offset <= offset {
+                    (line.offset, line.column)
+                } else {
+                    (line.start, 1)
+                };
+                let count = text[usize::from(from)..usize::from(offset)].chars().count();
+                line.offset = offset;
+                line.column = column + u32::try_from(count).expect("line too long");
+                line
+            }
+            _ => {
+                let position = files.line_col(file_id, offset);
+                let at = usize::from(offset);
+                let start = text[..at].rfind('\n').map_or(0, |index| index + 1);
+                let end = text[at..].find('\n').map_or(text.len(), |index| at + index);
+                let size = |index: usize| TextSize::try_from(index).expect("source file too large");
+                Line {
+                    start: size(start),
+                    end: size(end),
+                    number: NonZeroU32::new(position.line).expect("lines count from 1"),
+                    offset,
+                    column: position.column,
+                }
+            }
+        };
+        cache.set(Some(line));
+        Loc {
+            file,
+            line: line.number,
+            column: line.column,
+        }
+    }
+
+    /// 本体のファイルの中の範囲。終わりは範囲の後ろの端の位置である。
+    fn span(&self, range: TextRange) -> Span {
+        let (start, end) = (self.loc(range.start()), self.loc(range.end()));
+        Span {
+            file: self.source.file,
+            start: (start.line.get(), start.column),
+            end: (end.line.get(), end.column),
+        }
+    }
+
+    /// 本体から持ち上げる関数の、範囲`range`を持つ種類`kind`のソース。名前と`std`はトップレベルの関数のものである。
+    fn nested_source(
+        &self,
+        program: &mut ProgramBuilder,
+        kind: SourceKind,
+        range: TextRange,
+    ) -> SourceId {
+        program.source(Origin {
+            name: self.function.to_string(),
+            kind,
+            std: self.std,
+            span: Some(self.span(range)),
+        })
+    }
+
     /// 本体の中で記録した row の分類を、この instance の row のビットで解く。
     fn resolve(&self, row: RowYield) -> bool {
         instances::resolve(row, self.bits)
@@ -712,6 +833,8 @@ impl<'a> FnLowering<'a> {
     /// ラムダと handle の本体と節は、捕まえた変数を先頭の引数に持つ (docs/spec/core-ir.md)。トップレベルの関数では
     /// `captured` は空である。捕まえた変数と引数は、その値の Repr と印と組にして渡す。`ret` は本体の値の Repr と印で、
     /// 関数の `ret` と `ret_mark` になる。`internal` は、値として生まれる関数 (ラムダ、handle の本体と節) なら真である。
+    /// `source`は関数の根のスコープのソースである。
+    #[expect(clippy::too_many_arguments, reason = "the parts of one function")]
     fn lower(
         mut self,
         name: &str,
@@ -720,8 +843,11 @@ impl<'a> FnLowering<'a> {
         params: &[Param],
         root: ExprId,
         ret: (Repr, Mark),
+        source: SourceId,
     ) -> CoreFn {
         let body = self.ctx.body;
+        // 本体より前の文 (`k`を包む閉包) は本体の式の位置を持つ。分解する引数の決定木は、そのパターンの位置に移る
+        self.enter(body.exprs[root].range.start());
         for &(local, repr, mark) in captured {
             let var = self
                 .builder
@@ -761,13 +887,13 @@ impl<'a> FnLowering<'a> {
         }
         self.tail_expr(root, Exit::Return);
         let (ret, ret_mark) = ret;
-        self.builder.finish(
+        self.builder.finish_rooted(
             name.to_string(),
             internal,
             self.yields,
             ret,
             ret_mark,
-            &mut self.program.sources,
+            source,
         )
     }
 
@@ -792,7 +918,7 @@ impl<'a> FnLowering<'a> {
     /// `yields` は持ち上げた関数の印である。クロージャの印は、型のあるラムダなら `typed` で、型のない handle の本体と
     /// 節では捕まえた値の印の結びにする
     /// (docs/spec/core-ir.md の「translate が決める印」)。持ち上げた関数は値として生まれるので、捕獲より後ろの引数と
-    /// 結果を一様にする (docs/spec/lir.md の「関数の ABI」)。
+    /// 結果を一様にする (docs/spec/lir.md の「関数の ABI」)。`source`は持ち上げた関数のソースである。
     #[expect(
         clippy::too_many_arguments,
         reason = "the parts of one lifted function"
@@ -806,13 +932,14 @@ impl<'a> FnLowering<'a> {
         root: ExprId,
         ret: (Repr, Mark),
         typed: Option<Mark>,
+        source: SourceId,
     ) -> Atom {
         let captured = self
             .ctx
             .typed_captures(self.program, &lifted_captures(self.ctx.lifted, captured));
         let function = self.program.reserve(captured.len() + params.len());
         let mut core = FnLowering::new(self.ctx, &mut *self.program, yields)
-            .lower(&name, true, &captured, params, root, ret);
+            .lower(&name, true, &captured, params, root, ret, source);
         core.split = Some(captured.len() as u32);
         self.program.finish(function, core);
         let closure_mark = typed.unwrap_or_else(|| {
@@ -846,20 +973,27 @@ impl<'a> FnLowering<'a> {
     }
 
     /// 式の位置。呼ばれる側の範囲の先頭 (演算子のトークンか extern の名前) を渡す (docs/spec/core-ir.md)。
-    fn loc(&mut self, expr: ExprId) -> Loc {
-        let Source { files, file_id } = self.ctx.source;
-        let start = self.ctx.body.exprs[expr].range.start();
-        let position = files.line_col(file_id, start);
-        Loc {
-            file: self.program.files.intern(files.path(file_id)),
-            line: position.line,
-            column: position.column,
-        }
+    fn loc(&self, expr: ExprId) -> Loc {
+        self.ctx.loc(self.ctx.body.exprs[expr].range.start())
+    }
+
+    /// これから足す文と終端に、今のスコープで位置`offset`を持たせ、前の出どころを返す。式とパターンを変換し終えたら
+    /// 前の出どころに戻す (docs/spec/core-ir.mdの「位置」)。
+    pub(super) fn enter(&mut self, offset: TextSize) -> At {
+        let at = At::at(self.ctx.loc(offset), self.builder.at().scope);
+        self.builder.set_at(at)
     }
 
     /// 式の値を `exit` に渡す。`if`、`match` と、文の後に続く値は、同じ行き先のまま中へ進む。条件の `if` が入れ子でも、
     /// 内側の枝は外側の文脈に直接値を渡すので、真偽値を作らずに分かれる。
     fn tail_expr(&mut self, id: ExprId, exit: Exit) {
+        let previous = self.enter(self.ctx.body.exprs[id].range.start());
+        self.tail_expr_here(id, exit);
+        self.builder.set_at(previous);
+    }
+
+    /// `tail_expr`の本体。出どころは式の位置にしてある。
+    fn tail_expr_here(&mut self, id: ExprId, exit: Exit) {
         let body = self.ctx.body;
         match &body.exprs[id].kind {
             ExprKind::If {

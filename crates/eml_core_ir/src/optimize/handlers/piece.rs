@@ -11,6 +11,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::tail::tail_position_call;
 use crate::{Block, Call, CoreFn, Rhs, Stmt, StmtKind, Term, TermKind};
 use eml_extern::CFunction;
+use eml_lir::origins::Scope;
 use eml_lir::{At, Atom, BlockId, FnIdx, Mark, Repr, VarId, VarInfo, push_var};
 
 use super::super::blocks::{Renamer, constant_target};
@@ -161,8 +162,10 @@ pub(crate) fn inline_clause(
         mark: target.ret_mark,
     };
     let base = target.blocks.len() as u32;
+    let perform = target.block(at.0).stmts[at.1].at;
     let copied = clause_blocks(
-        &mut target.vars,
+        (&mut target.vars, &mut target.scopes),
+        perform,
         clause,
         args,
         state,
@@ -192,12 +195,15 @@ pub(crate) fn inline_clause(
 /// `args` は捕獲と操作の引数で、状態の引数は `state` にする。返すブロックの 0 番目はエントリで、その文と終端は呼ぶ側が
 /// 地点のブロックに続ける。節の i 番目 (i > 0) のブロックは `BlockId(base + i - 1)` に置く前提で行き先を振る。
 /// 末尾の`resume k(v, s)`は、`resume(vars, v, s)`が返す文と終端にする。それらは`resume`の出どころを持つ。
-/// `resume`から`return`までの純粋な`let`は使われないので写さない。
+/// `resume`から`return`までの純粋な`let`は使われないので写さない。節のスコープの表は、`perform`の出どころ`at`の下に
+/// `scopes`へ継ぎ、写した出どころはどれもその番号にする (docs/spec/core-ir.mdの「handler の複製」)。
 ///
 /// 写した文は、どれも H 宛てとして書き換えない。節の中の `perform` は、もとの意味でも handler の外側で動くためである
 /// (docs/spec/core-ir.md の「handler の特殊化で意味が変わらない理由」)。
+#[expect(clippy::too_many_arguments, reason = "the parts of one expansion")]
 pub(crate) fn clause_blocks(
-    vars: &mut Vec<VarInfo>,
+    (vars, scopes): (&mut Vec<VarInfo>, &mut Vec<Scope>),
+    at: At,
     clause: &CoreFn,
     args: &[Atom],
     state: Atom,
@@ -210,7 +216,7 @@ pub(crate) fn clause_blocks(
     // 捕獲の引数は複製の引数そのもので、展開した本体と、続きに渡す値の両方に現れうる。2か所で使ってよいのは、操作の
     // 節の捕獲が `Unr` に限られるためである (E3001、docs/spec/linearity.md)。呼ぶ側が確かめる。`k` (`count - 2` 番目)
     // は置き換えないので、末尾の `resume` のほかで使えば `Renamer::atom` が止まる
-    let mut copy = Renamer::new(vars, &clause.vars);
+    let mut copy = Renamer::new(vars, scopes, at, clause);
     for (&param, &arg) in params[..count - 2].iter().zip(args) {
         copy.substitute(param, arg);
     }
@@ -247,8 +253,9 @@ pub(crate) fn clause_blocks(
                 };
                 let (value, state) = (copy.atom(*arg), copy.atom(*state));
                 let (tail, end) = resume(&mut *copy.vars, value, state);
-                stmts.extend(tail.into_iter().map(|kind| stmt.with(kind)));
-                term = Some(Term::new(stmt.at, end));
+                let resumed = copy.at(stmt.at);
+                stmts.extend(tail.into_iter().map(|kind| Stmt::new(resumed, kind)));
+                term = Some(Term::new(resumed, end));
                 break;
             }
             stmts.push(copy.stmt(stmt));

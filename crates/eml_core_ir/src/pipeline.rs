@@ -5,7 +5,10 @@ use eml_diagnostics::SourceFiles;
 use eml_hir::{FunctionId, Program as HirProgram};
 use eml_types::TypedProgram;
 
-use crate::{Program, evidence, optimize, to_lir, translate, verify_evidence, verify_translated};
+use crate::{
+    Program, evidence, optimize, to_lir, translate, verify_evidence, verify_placed,
+    verify_translated,
+};
 use eml_lir::VerifyError;
 
 /// Core IR を作るエントリの入力。どのエントリも同じ4つを受け取るので、1つにまとめて渡す。
@@ -75,8 +78,10 @@ fn check(program: &Program, pass: Pass) {
     if !cfg!(debug_assertions) {
         return;
     }
+    // 位置がそろっていることは、translateの直後にだけ確かめる (docs/spec/core-ir.mdの「位置」)
     let result = match pass {
-        Pass::Translate | Pass::Optimize => verify_translated(program),
+        Pass::Translate => verify_translated(program).and_then(|()| verify_placed(program)),
+        Pass::Optimize => verify_translated(program),
         Pass::Evidence => verify_evidence(program),
     };
     if let Err(error) = result {
