@@ -441,13 +441,17 @@ fn thread_switch(
         .map(|&field| jump_arg(function, uses, field))
         .collect();
     let join = BlockId((function.blocks.len() + added.len()) as u32);
+    // 辺のブロックの`jump`はブロックの入口に足す終端なので、移す本体の最初の文か終端の出どころを持つ
+    // (docs/spec/lir.mdの「出どころ」)
+    let moved = &function.blocks[chosen];
+    let entered = moved.stmts.first().map_or(moved.term.at, |stmt| stmt.at);
     let body = std::mem::replace(
         &mut function.blocks[chosen],
         Block {
             params: Vec::new(),
             stmts: Vec::new(),
             term: Term::new(
-                At::NONE,
+                entered,
                 TermKind::Jump {
                     target: join,
                     args: copies.iter().map(|&copy| Atom::Var(copy)).collect(),
@@ -583,7 +587,7 @@ fn thread_unpack(
     }
     let values = values.clone();
     let fields = fields.clone();
-    // 作り直す`unpack`は元の`unpack`の出どころを持つ
+    // 作り直す`unpack`と、ブロックをそこで分ける`jump`は、元の`unpack`の出どころを持つ
     let unpacked_at = block.stmts[0].at;
     let join = BlockId((function.blocks.len() + added.len()) as u32);
     let params = function.blocks[target].params.clone();
@@ -615,7 +619,7 @@ fn thread_unpack(
                 },
             )],
             term: Term::new(
-                At::NONE,
+                unpacked_at,
                 TermKind::Jump {
                     target: join,
                     args: renamed
@@ -886,5 +890,99 @@ fn applies_known(stmt: &Stmt, known: &FxHashMap<VarId, KnownClosure>) -> bool {
             _ => false,
         },
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// jump threadingが分けたブロックの`jump`の出どころ。`switch`の行き先Cの`jump N(f')`は、Nへ移す本体の最初の
+    /// 文の出どころを受け、文がなければ終端の出どころを受ける。`unpack`で始まるMの`jump N(…)`は、作り直す
+    /// `unpack`と同じく元の`unpack`の出どころを持つ。融合は分けたブロックをすぐにつなぎ直すので、パスの出力では
+    /// 見えない(docs/spec/core-ir.mdの「既知のコンストラクタ」)。
+    #[test]
+    fn threading_gives_the_split_blocks_jumps_their_origins() {
+        let text = "\
+layout Option { None, Some(tobj) }
+fn switched(x.0: tobj) -> tobj {
+  scope s0: function \"switched\" @\"main.em\":1:1..9:9
+  let d.1: tobj = con Option #1(x.0) @\"main.em\":2:3
+  jump b1(d.1) @\"main.em\":3:3
+b1(p.2: tobj):
+  switch p.2 Option { #0 -> b2, #1(y.3: tobj) -> b3 } @\"main.em\":4:3
+b2:
+  return x.0 @\"main.em\":5:5
+b3:
+  let z.4: tobj = con Option #1(y.3) @\"main.em\":6:5
+  return z.4 @\"main.em\":7:5
+}
+fn bare(x.0: tobj) -> tobj {
+  scope s0: function \"bare\" @\"main.em\":1:1..9:9
+  let d.1: tobj = con Option #1(x.0) @\"main.em\":2:3
+  jump b1(d.1) @\"main.em\":3:3
+b1(p.2: tobj):
+  switch p.2 Option { #0 -> b2, #1(y.3: tobj) -> b3 } @\"main.em\":4:3
+b2:
+  return x.0 @\"main.em\":5:5
+b3:
+  return y.3 @\"main.em\":7:5
+}
+fn unpacked(x.0: tobj) -> tobj {
+  scope s0: function \"unpacked\" @\"main.em\":1:1..9:9
+  let d.1: tobj = con Option #1(x.0) @\"main.em\":2:3
+  jump b1(d.1) @\"main.em\":3:3
+b1(p.2: tobj):
+  unpack p.2 Option #1(y.3: tobj) @\"main.em\":4:3
+  let z.4: tobj = con Option #1(y.3) @\"main.em\":6:5
+  return z.4 @\"main.em\":7:5
+}
+";
+        let mut program = crate::parse(text).unwrap_or_else(|error| panic!("{error}"));
+        for function in &mut program.functions {
+            assert!(
+                thread_jumps(function, &program.structs),
+                "{}",
+                function.name
+            );
+        }
+        insta::assert_snapshot!(crate::pretty_with_origins(&program), @r#"
+        layout Option { None, Some(tobj) }
+        fn switched(x.0: tobj) -> tobj {
+          scope s0: function "switched" @"main.em":1:1..9:9
+          jump b4(x.0) @"main.em":3:3
+        b1(p.2: tobj):
+          switch p.2 Option { #0 -> b2, #1(y.5: tobj) -> b3 } @"main.em":4:3
+        b2:
+          return x.0 @"main.em":5:5
+        b3:
+          jump b4(y.5) @"main.em":6:5
+        b4(y.3: tobj):
+          let z.4: tobj = con Option #1(y.3) @"main.em":6:5
+          return z.4 @"main.em":7:5
+        }
+        fn bare(x.0: tobj) -> tobj {
+          scope s0: function "bare" @"main.em":1:1..9:9
+          jump b4(x.0) @"main.em":3:3
+        b1(p.2: tobj):
+          switch p.2 Option { #0 -> b2, #1(y.4: tobj) -> b3 } @"main.em":4:3
+        b2:
+          return x.0 @"main.em":5:5
+        b3:
+          jump b4(y.4) @"main.em":7:5
+        b4(y.3: tobj):
+          return y.3 @"main.em":7:5
+        }
+        fn unpacked(x.0: tobj) -> tobj {
+          scope s0: function "unpacked" @"main.em":1:1..9:9
+          jump b2(x.0) @"main.em":3:3
+        b1(p.2: tobj):
+          unpack p.2 Option #1(y.5: tobj) @"main.em":4:3
+          jump b2(y.5) @"main.em":4:3
+        b2(y.3: tobj):
+          let z.4: tobj = con Option #1(y.3) @"main.em":6:5
+          return z.4 @"main.em":7:5
+        }
+        "#);
     }
 }

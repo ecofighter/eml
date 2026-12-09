@@ -349,3 +349,38 @@ impl<'a> Renamer<'a> {
         term
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 畳んだ`switch`が残す`jump`は、`switch`の出どころを持つ。融合はすぐにその`jump`の行き先をつなげて`jump`を
+    /// 消すので、パスの出力では見えない(docs/spec/core-ir.mdの「融合」)。
+    #[test]
+    fn a_folded_switch_leaves_a_jump_with_its_origin() {
+        let text = "\
+layout Prelude.Bool { False, True }
+fn f() -> int {
+  scope s0: function \"f\" @\"main.em\":1:1..4:9
+  switch #1 Prelude.Bool { #0 -> b1, #1 -> b2 } @\"main.em\":2:3
+b1:
+  return 0 @\"main.em\":3:5
+b2:
+  return 1 @\"main.em\":4:5
+}
+";
+        let mut program = crate::parse(text).unwrap_or_else(|error| panic!("{error}"));
+        assert!(fold_constant_switches(&mut program.functions[0]));
+        insta::assert_snapshot!(crate::pretty_with_origins(&program), @r#"
+        layout Prelude.Bool { False, True }
+        fn f() -> int {
+          scope s0: function "f" @"main.em":1:1..4:9
+          jump b2() @"main.em":2:3
+        b1:
+          return 0 @"main.em":3:5
+        b2:
+          return 1 @"main.em":4:5
+        }
+        "#);
+    }
+}

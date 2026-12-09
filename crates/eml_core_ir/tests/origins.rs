@@ -495,3 +495,147 @@ main () =
         );
     }
 }
+
+/// 標準ライブラリの関数の複製に展開したラムダは、複製の中でラムダのスコープを持つ。複製の根は呼び出し先のソースの
+/// ままである(docs/spec/core-ir.mdの「既知の閉包」)。
+#[test]
+fn a_lambda_inlined_into_a_std_copy_keeps_its_source() {
+    let text = "\
+import List
+
+main : Unit -> <IO, Panic> Unit
+main () = println (show (List.map (fn x -> x + 1) [1, 2]))";
+    let shown = core_text_with_origins_until(text, &[], Pass::Optimize);
+    insta::assert_snapshot!(function(&shown, "Std.List.map@[Int, Int]$let$go{0=main$lambda0}"), @r#"
+    fn "Std.List.map@[Int, Int]$let$go{0=main$lambda0}"(acc.1: tobj, ys.2: tobj) -> tobj {
+      scope s0: std local "go" "Std.List.map" @"<std>/List.em":25:3..28:42
+      scope s1: std function "Std.List.reverse" @"<std>/List.em":5:9..5:33 <- @"<std>/List.em":27:16
+      scope s2: lambda "main" @"test.em":4:36..4:49 <- @"<std>/List.em":28:26
+      switch ys.2 Prelude.List { #0 -> b1, #1(x.3: int, rest.4: tobj) -> b2 } @"<std>/List.em":26:5
+    b1:
+      let t.9: tobj = call "Std.List.reverse_onto@[Int]"(#0, acc.1) @"<std>/List.em":5:14 s1
+      return t.9 @"<std>/List.em":5:14 s1
+    b2:
+      let t.10: int = extern "Prelude.Num Int.+"(x.3, 1) @"test.em":4:46 s2
+      let d.7: tobj = con Prelude.List #1(t.10, acc.1) @"<std>/List.em":28:26
+      let t.8: tobj = call "Std.List.map@[Int, Int]$let$go{0=main$lambda0}"(d.7, rest.4) @"<std>/List.em":28:22
+      return t.8 @"<std>/List.em":28:22
+    }
+    "#);
+}
+
+/// 既知の閉包についての複製も、`con`の値の形についての複製も、呼び出し先の根のソースを保つ。複製に展開した閉包の
+/// 本体は、呼び出しの下のスコープを持つ(docs/spec/core-ir.mdの「複製」)。
+#[test]
+fn a_copy_has_the_source_of_its_callee() {
+    let root = |program: &Program, name: &str| {
+        let function = program
+            .functions
+            .iter()
+            .find(|function| function.name == name)
+            .unwrap_or_else(|| panic!("no `{name}`"));
+        program.sources[function.scopes[0].source.0 as usize].clone()
+    };
+    let lambda = "\
+import List
+
+main : Unit -> <IO, Panic> Unit
+main () = println (show (List.map (fn x -> x + 1) [1, 2]))";
+    let translated = eml_test_support::core_until(lambda, Pass::Translate);
+    let optimized = eml_test_support::core_until(lambda, Pass::Optimize);
+    assert_eq!(
+        root(&optimized, "Std.List.map@[Int, Int]$let$go{0=main$lambda0}"),
+        root(&translated, "Std.List.map@[Int, Int]$let$go")
+    );
+    let con = "\
+apply_n : (Int -> <Panic> Int, Int) -> Int -> <Panic> Int
+apply_n (f, x) n = if n == 0 then x else apply_n (f, f x) (n - 1)
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let k = 3
+  println (show (apply_n ((fn y -> y + k), 1) 10))";
+    let translated = eml_test_support::core_until(con, Pass::Translate);
+    let optimized = eml_test_support::core_until(con, Pass::Optimize);
+    let copy = "apply_n{0=(,) #0(main$lambda0/1, _)}";
+    assert_eq!(root(&optimized, copy), root(&translated, "apply_n"));
+    let shown = core_text_with_origins_until(con, &[], Pass::Optimize);
+    insta::assert_snapshot!(function(&shown, copy), @r#"
+    fn "apply_n{0=(,) #0(main$lambda0/1, _)}"(k.9: int, p.11: int, n.1: int) -> int {
+      scope s0: function "apply_n" @"test.em":2:9..2:66
+      scope s1: lambda "main" @"test.em":7:28..7:41 <- @"test.em":2:54
+      let t.4: enum = extern "Prelude.Eq Int.=="(n.1, 0) @"test.em":2:25
+      switch t.4 Prelude.Bool { #0 -> b1, #1 -> b2 } @"test.em":2:20
+    b1:
+      let t.12: int = extern "Prelude.Num Int.+"(p.11, k.9) @"test.em":7:38 s1
+      let t.7: int = extern "Prelude.Num Int.-"(n.1, 1) @"test.em":2:62
+      let t.8: int = call "apply_n{0=(,) #0(main$lambda0/1, _)}"(k.9, t.12, t.7) @"test.em":2:42
+      return t.8 @"test.em":2:42
+    b2:
+      return p.11 @"test.em":2:35
+    }
+    "#);
+}
+
+/// 包む関数への`apply`を命令に戻した文は、`apply`の出どころを持つ(docs/spec/core-ir.mdの「既知の閉包」)。
+#[test]
+fn a_reopened_wrapper_call_keeps_the_calls_origin() {
+    let text = "\
+import List
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let f = Some
+  println (show (List.length [f 1]))";
+    let line = |last: Pass, needle: &str| {
+        let shown = core_text_with_origins_until(text, &[], last);
+        shown
+            .lines()
+            .find(|line| line.contains(needle))
+            .unwrap_or_else(|| panic!("no `{needle}` in\n{shown}"))
+            .trim()
+            .to_string()
+    };
+    let applied = line(Pass::Translate, "apply &");
+    let reopened = line(Pass::Optimize, "con Prelude.Option");
+    insta::assert_snapshot!(format!("{applied}\n{reopened}"), @r#"
+    let t.1: tobj = apply &"$con$Prelude.Some@[Int]"(1) @"test.em":6:31
+    let t.1: tobj = con Prelude.Option #1(1) @"test.em":6:31 s1
+    "#);
+}
+
+/// 展開した本体の`return`から作る`jump`は、その`return`の出どころを、呼び出しの下のスコープで持つ
+/// (docs/spec/core-ir.mdの「インライン化」)。
+#[test]
+fn the_jump_out_of_an_inlined_body_has_the_returns_origin() {
+    let text = "\
+inner : Int -> <Panic> Int
+inner x = if x > 0 then x else 0 - x
+
+outer : Int -> <Panic> Int
+outer y = inner y + 1
+
+main : Unit -> <IO, Panic> Unit
+main () = println (show (outer 4))";
+    let shown = core_text_with_origins_until(text, &[], Pass::Optimize);
+    insta::assert_snapshot!(function(&shown, "entry$main"), @r#"
+    fn entry$main() -> unit {
+      scope s0: generated "entry$main"
+      scope s1: function "main" @"test.em":8:6..8:35 <- @s0
+      scope s2: function "outer" @"test.em":5:7..5:22 <- @"test.em":8:26 s1
+      scope s3: function "inner" @"test.em":2:7..2:37 <- @"test.em":5:11 s2
+      let t.1: enum = extern "Prelude.Ord Int.>"(4, 0) @"test.em":2:16 s3
+      switch t.1 Prelude.Bool { #0 -> b1, #1 -> b2 } @"test.em":2:11 s3
+    b1:
+      let t.2: int = extern "Prelude.Num Int.-"(0, 4) @"test.em":2:34 s3
+      jump b3(t.2) @"test.em":2:32 s3
+    b2:
+      jump b3(4) @"test.em":2:25 s3
+    b3(t.3: int):
+      let t.4: int = extern "Prelude.Num Int.+"(t.3, 1) @"test.em":5:19 s2
+      let t.5: obj = extern "Prelude.Show Int.show"(t.4) @"test.em":8:20 s1
+      let t.6: unit = extern Prelude.println(t.5) @"test.em":8:11 s1
+      return t.6 @"test.em":8:11 s1
+    }
+    "#);
+}
