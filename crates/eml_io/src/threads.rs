@@ -265,13 +265,15 @@ mod own {
             let guard = GUARD.next_multiple_of(page);
             let len = guard.checked_add(size).ok_or_else(overflow)?;
             // `MAP_NORESERVE`で予約をコミットに数えさせない。`vm.overcommit_memory = 2`のLinuxはこの印を無視し、
-            // 全体を数える (docs/spec/native.mdの「安全点」)
+            // スタックの部分を開くときに数える (docs/spec/native.mdの「安全点」)。全体を`PROT_NONE`で写してから
+            // スタックの部分を開くのは、glibcのスタックと同じく、ガードのない書ける範囲を一瞬も作らないためである。
+            // 逆の順では、ほかのスレッドが同時に写した予約が、ガードを置く前にすぐ下のスタックと1つの写しにまとまる
             // SAFETY: 新しい範囲を写すだけで、既存の記憶に触れない
             let addr = unsafe {
                 libc::mmap(
                     ptr::null_mut(),
                     len,
-                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::PROT_NONE,
                     libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE | libc::MAP_STACK,
                     -1,
                     0,
@@ -286,8 +288,15 @@ mod own {
                 guard,
             };
             // 誤りは`stack`が落ちて外す前に読む
-            // SAFETY: 範囲は今写した`stack`の頭の`guard`バイトである (U1)
-            if unsafe { libc::mprotect(addr, guard, libc::PROT_NONE) } != 0 {
+            // SAFETY: 範囲は今写した`stack`の、頭の`guard`バイトより上の部分である (U1)
+            if unsafe {
+                libc::mprotect(
+                    (stack.addr + guard) as *mut c_void,
+                    size,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                )
+            } != 0
+            {
                 return Err(std::io::Error::last_os_error());
             }
             Ok(stack)
