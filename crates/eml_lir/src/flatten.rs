@@ -12,8 +12,8 @@
 
 use crate::{
     At, Atom, BlockId, Call, Case, CasePattern, Ctor, EffectInfo, FloatBits, Layout, LirFn, Mark,
-    OpRet, Prim, Program, Repr, Rhs, Stmt, StmtKind, StructId, Structs, Term, TermKind, VarId,
-    VarInfo, operation, push_var,
+    OpRet, Prim, Program, Repr, Rhs, ScopeId, Stmt, StmtKind, StructId, Structs, Term, TermKind,
+    VarId, VarInfo, operation, push_var,
 };
 use eml_extern::CFunction;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -93,7 +93,7 @@ impl<'a> Flattener<'a> {
             from_field: FxHashMap::default(),
             nested_boxes: FxHashSet::default(),
             folded: false,
-            at: At::NONE,
+            at: At::unplaced(ScopeId::ROOT),
         }
     }
 
@@ -136,7 +136,7 @@ impl<'a> Flattener<'a> {
             }
             let term = std::mem::replace(
                 &mut self.function.blocks[index].term,
-                Term::new(At::NONE, TermKind::Return(Atom::Unit)),
+                Term::new(At::unplaced(ScopeId::ROOT), TermKind::Return(Atom::Unit)),
             );
             let term = self.term(term, &original_params);
             let block = &mut self.function.blocks[index];

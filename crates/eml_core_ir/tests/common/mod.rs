@@ -57,18 +57,24 @@ pub fn lir_text_files(entry: &str, modules: &[(&str, &str)], last: eml_lir::Pass
         eml_test_support::with_modules(entry, modules),
         last,
     ));
-    lir_read_back(&shown, last);
+    lir_read_back(&shown, last, eml_lir::pretty);
+    shown
+}
+
+/// `last`のパスの直後のLIRを、出どころも付けて表示する。
+pub fn lir_text_with_origins_until(text: &str, last: eml_lir::Pass) -> String {
+    let shown = eml_lir::pretty_with_origins(&eml_test_support::lir_until(
+        eml_test_support::with_modules(text, &[]),
+        last,
+    ));
+    lir_read_back(&shown, last, eml_lir::pretty_with_origins);
     shown
 }
 
 /// `read_back` の LIR の側。
-fn lir_read_back(shown: &str, last: eml_lir::Pass) {
+fn lir_read_back(shown: &str, last: eml_lir::Pass, show: fn(&eml_lir::Program) -> String) {
     let parsed = eml_lir::parse(shown).unwrap_or_else(|error| panic!("{error}\n{shown}"));
-    assert_eq!(
-        eml_lir::pretty(&parsed),
-        shown,
-        "the printed LIR must read back"
-    );
+    assert_eq!(show(&parsed), shown, "the printed LIR must read back");
     let verified = match last {
         eml_lir::Pass::Boxing => eml_lir::verify_scopes(&parsed),
         eml_lir::Pass::Flatten => eml_lir::verify_flattened(&parsed),
@@ -114,7 +120,7 @@ pub fn session_lir(inputs: &[&str]) -> eml_lir::Program {
 /// `session_core_text` の、Perceus の後の LIR の形。
 pub fn session_lir_text(inputs: &[&str]) -> String {
     let shown = eml_lir::pretty(&session_lir(inputs));
-    lir_read_back(&shown, eml_lir::Pass::Reuse);
+    lir_read_back(&shown, eml_lir::Pass::Reuse, eml_lir::pretty);
     shown
 }
 

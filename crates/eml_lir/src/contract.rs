@@ -5,7 +5,7 @@
 use crate::boxing::tail_position_call;
 use crate::{
     Atom, Block, Call, EffectInfo, LirFn, Mark, OpRet, Program, Repr, Rhs, Stmt, StmtKind, Structs,
-    TermKind, VarId, operation,
+    Term, TermKind, VarId, operation,
 };
 use eml_extern::CFunction;
 
@@ -107,15 +107,19 @@ fn tail_call(
     if !passes {
         return;
     }
-    let call = match block.stmts.pop().map(|stmt| stmt.kind) {
-        Some(StmtKind::Let {
+    let Some(stmt) = block.stmts.pop() else {
+        unreachable!("the last statement was checked above")
+    };
+    let call = match stmt.kind {
+        StmtKind::Let {
             var: _,
             rhs: Rhs::Call(call),
-        })
-        | Some(StmtKind::LetMany { vars: _, call }) => call,
+        }
+        | StmtKind::LetMany { vars: _, call } => call,
         _ => unreachable!("the last statement was checked above"),
     };
-    block.term = block.term.with(TermKind::TailCall(call));
+    // 文から作る終端なので、呼び出しの文の出どころを受ける (docs/spec/lir.mdの「出どころ」)
+    block.term = Term::new(stmt.at, TermKind::TailCall(call));
 }
 
 /// 使われない純粋な `let` を消し、1つでも消したかを返す。定義は使う位置を支配し、辺は番号の大きい

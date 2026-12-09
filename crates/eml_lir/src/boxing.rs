@@ -18,8 +18,8 @@ use crate::variants;
 use crate::verify::block_shapes;
 use crate::{
     At, Atom, Block, BlockId, Call, CasePattern, EffectInfo, Layout, LirFn, Mark, OpRet,
-    OperationInfo, Program, Repr, Rhs, Stmt, StmtKind, Structs, Term, TermKind, VarId, VarInfo,
-    operation, push_var,
+    OperationInfo, Program, Repr, Rhs, ScopeId, Stmt, StmtKind, Structs, Term, TermKind, VarId,
+    VarInfo, operation, push_var,
 };
 use eml_extern::CFunction;
 use rustc_hash::FxHashMap;
@@ -52,7 +52,7 @@ pub fn boxing(program: &mut Program) {
             unboxed_from: FxHashMap::default(),
             boxed_from: FxHashMap::default(),
             never,
-            at: At::NONE,
+            at: At::unplaced(ScopeId::ROOT),
         }
         .run();
     }
@@ -207,6 +207,9 @@ fn conform_clause(function: &mut LirFn, structs: &Structs, operation: &Operation
 /// `let p = unbox p'` (または `box`) を置いて元の変数を定義する。p' は p と同じ値なので、p の印を写す。`ret` を替えた
 /// ときの `return` の変換は `Converter` に任せる。
 pub(crate) fn conform(function: &mut LirFn, structs: &Structs, expected: &[Repr], ret: Repr) {
+    // エントリのブロックの先頭に置くので、その最初の文か終端の出どころを受ける (docs/spec/lir.mdの「出どころ」)
+    let entry = &function.blocks[BlockId::ENTRY.0 as usize];
+    let at = entry.stmts.first().map_or(entry.term.at, |stmt| stmt.at);
     let mut conversions = Vec::new();
     for (position, &wanted) in expected.iter().enumerate() {
         let param = function.params()[position];
@@ -231,7 +234,7 @@ pub(crate) fn conform(function: &mut LirFn, structs: &Structs, expected: &[Repr]
         let fresh = VarId(function.vars.len() as u32 - 1);
         function.blocks[BlockId::ENTRY.0 as usize].params[position] = fresh;
         conversions.push(Stmt::new(
-            At::NONE,
+            at,
             StmtKind::Let {
                 var: param,
                 rhs: conversion.rhs(Atom::Var(fresh)),
@@ -293,7 +296,7 @@ impl Converter<'_> {
             }
             let mut term = std::mem::replace(
                 &mut self.function.blocks[index].term,
-                Term::new(At::NONE, TermKind::Return(Atom::Unit)),
+                Term::new(At::unplaced(ScopeId::ROOT), TermKind::Return(Atom::Unit)),
             );
             self.term(&mut term, &mut out, &mut fields);
             let block = &mut self.function.blocks[index];
@@ -360,7 +363,16 @@ impl Converter<'_> {
             }
             heads[site as usize].push(stmt);
         }
-        for (block, head) in self.function.blocks.iter_mut().zip(heads) {
+        for (block, mut head) in self.function.blocks.iter_mut().zip(heads) {
+            if head.is_empty() {
+                continue;
+            }
+            // 置いたブロックのエントリに入るので、そのブロックの最初の文か終端の出どころを受ける
+            // (docs/spec/lir.mdの「出どころ」)
+            let at = block.stmts.first().map_or(block.term.at, |stmt| stmt.at);
+            for stmt in &mut head {
+                stmt.at = at;
+            }
             block.stmts.splice(0..0, head);
         }
     }

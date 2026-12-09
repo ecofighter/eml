@@ -1,10 +1,15 @@
 //! 出どころの表の操作 (docs/spec/lir.mdの「出どころ」)。インライン化が使う`graft`と、切り出した関数が使う`compact`を
-//! 確かめる。
+//! 確かめる。LIRのパスが足す文と終端の出どころも、出どころつきのテキストで確かめる。
 
 use eml_lir::origins::{compact, graft};
 use std::num::NonZeroU32;
 
-use eml_lir::{At, Loc, Scope, ScopeId, SourceId};
+use crate::common::function;
+use eml_lir::{
+    At, Loc, Pass, Program, Scope, ScopeId, SourceId, VerifyError, borrow, boxing, parse,
+    passes_until, perceus, pretty_with_origins, reuse, verify, verify_borrowed, verify_flattened,
+    verify_scopes,
+};
 
 fn loc(line: u32) -> Loc {
     Loc {
@@ -85,4 +90,351 @@ fn compact_keeps_the_reached_scopes_in_order() {
     compact(&mut scopes, ats.iter_mut());
     assert_eq!(scopes, [scope(0, None)]);
     assert_eq!(ats, [At::unplaced(ScopeId(9))]);
+}
+
+type Check = fn(&Program) -> Result<(), VerifyError>;
+
+/// 手で書いた出どころつきのLIRに`pass`をかけ、出どころつきで表示する。表示は読み直すと同じ表示に戻り、出力と
+/// 読み直したものはどちらも`check`を通る。
+fn after(text: &str, pass: fn(&mut Program), check: Check) -> String {
+    let mut program = parse(text).unwrap_or_else(|error| panic!("{error}\n{text}"));
+    pass(&mut program);
+    let shown = pretty_with_origins(&program);
+    if let Err(error) = check(&program) {
+        panic!("the output must verify: {error}\n{shown}");
+    }
+    let parsed = parse(&shown).unwrap_or_else(|error| panic!("{error}\n{shown}"));
+    assert_eq!(
+        pretty_with_origins(&parsed),
+        shown,
+        "the printed LIR must read back"
+    );
+    if let Err(error) = check(&parsed) {
+        panic!("the LIR read back must verify: {error}\n{shown}");
+    }
+    shown
+}
+
+/// 関数`name`の根のスコープの行。範囲は`m.em`の1行目から40行目までである。
+fn root(name: &str) -> String {
+    format!("  scope s0: function \"{name}\" @\"m.em\":1:1..40:80\n")
+}
+
+const SHOW: &str = "extern \"Prelude.Show Int.show\"";
+const LENGTH: &str = "extern Std.String.byte_length";
+
+#[test]
+fn a_conversion_takes_the_origin_of_its_consumer() {
+    // 引数と`return`の変換は、それを使う文と終端の出どころを受ける。caseのフィールドの受け直しは、置いたブロックの
+    // エントリに入るので、そのブロックの最初の文の出どころを受ける
+    let text = format!(
+        "\
+layout Option {{ None, Some(tobj) }}
+fn g(x.0: tobj) -> tobj {{
+  return x.0
+}}
+fn f(o.0: tobj, n.1: int) -> int {{
+{}  let a.2: tobj = call g(n.1) @\"m.em\":2:3
+  switch o.0 Option {{ #0 -> b1, #1(y.3: int) -> b2 }} @\"m.em\":3:3
+b1:
+  return a.2 @\"m.em\":4:3
+b2:
+  let t.4: int = extern \"Prelude.Num Int.+\"(y.3, 1) @\"m.em\":5:3
+  return t.4 @\"m.em\":6:3
+}}
+",
+        root("f")
+    );
+    insta::assert_snapshot!(function(&after(&text, boxing, verify_scopes), "f"), @r#"
+    fn f(o.0: tobj, n.1: int) -> int {
+      scope s0: function "f" @"m.em":1:1..40:80
+      let n.5: tobj = box n.1 @"m.em":2:3
+      let a.2: tobj = call g(n.5) @"m.em":2:3
+      switch o.0 Option { #0 -> b1, #1(y.6: tobj) -> b2 } @"m.em":3:3
+    b1:
+      let a.7: int = unbox a.2 @"m.em":4:3
+      return a.7 @"m.em":4:3
+    b2:
+      let y.3: int = unbox y.6 @"m.em":5:3
+      let t.4: int = extern "Prelude.Num Int.+"(y.3, 1) @"m.em":5:3
+      return t.4 @"m.em":6:3
+    }
+    "#);
+}
+
+#[test]
+fn a_conversion_at_the_entry_of_a_block_without_statements_takes_its_terminators_origin() {
+    // 文のないブロックのエントリに置く変換は、終端の出どころを受ける。引数を合わせる変換も、caseのフィールドの
+    // 受け直しも同じである
+    let text = format!(
+        "\
+layout Option {{ None, Some(tobj) }}
+internal uniform from 0 fn g(n.0: int) -> int {{
+{}  return n.0 @\"m.em\":2:3
+}}
+fn f(o.0: tobj) -> int {{
+{}  switch o.0 Option {{ #0 -> b1, #1(y.1: int) -> b2 }} @\"m.em\":3:3
+b1:
+  return 0 @\"m.em\":4:3
+b2:
+  return y.1 @\"m.em\":5:3
+}}
+",
+        root("g"),
+        root("f")
+    );
+    insta::assert_snapshot!(after(&text, boxing, verify_scopes), @r#"
+    layout Option { None, Some(tobj) }
+    internal uniform from 0 fn g(n.1: tobj) -> tobj {
+      scope s0: function "g" @"m.em":1:1..40:80
+      let n.0: int = unbox n.1 @"m.em":2:3
+      return n.1 @"m.em":2:3
+    }
+    fn f(o.0: tobj) -> int {
+      scope s0: function "f" @"m.em":1:1..40:80
+      switch o.0 Option { #0 -> b1, #1(y.2: tobj) -> b2 } @"m.em":3:3
+    b1:
+      return 0 @"m.em":4:3
+    b2:
+      let y.1: int = unbox y.2 @"m.em":5:3
+      return y.1 @"m.em":5:3
+    }
+    "#);
+}
+
+#[test]
+fn the_copy_form_keeps_origins_and_the_thin_form_is_unplaced() {
+    // 写しの形は元の関数の出どころを写し、引数の`unbox`はエントリの最初の文の出どころを受ける。薄い形は元の関数の
+    // 根のソースを根に持ち、位置を持たない
+    let text = format!(
+        "\
+fn thin(n.0: int) -> int {{
+{}  let r.1: int = extern \"Prelude.Num Int.+\"(n.0, 1) @\"m.em\":2:3
+  return r.1 @\"m.em\":3:3
+}}
+fn copied(n.0: int, c.1: tobj) -> tobj {{
+{}  let r.2: tobj = apply c.1(n.0) @\"m.em\":11:3
+  return r.2 @\"m.em\":12:3
+}}
+fn pick(a.0: tobj, b.1: tobj) -> tobj {{
+  return a.0
+}}
+fn main() -> tobj {{
+  let p.0: tobj = call pick(&thin, &copied)
+  return p.0
+}}
+",
+        root("thin"),
+        root("copied")
+    );
+    let shown = after(&text, boxing, verify_scopes);
+    insta::assert_snapshot!(function(&shown, "thin$uniform"), @r#"
+    fn thin$uniform(n.2: tobj) -> tobj {
+      scope s0: function "thin" @"m.em":1:1..40:80
+      let n.0: int = unbox n.2
+      let r.1: int = call thin(n.0)
+      let r.3: tobj = box r.1
+      return r.3
+    }
+    "#);
+    insta::assert_snapshot!(function(&shown, "copied$uniform"), @r#"
+    fn copied$uniform(n.3: tobj, c.1: tobj) -> tobj {
+      scope s0: function "copied" @"m.em":1:1..40:80
+      let n.0: int = unbox n.3 @"m.em":11:3
+      let r.2: tobj = apply c.1(n.3) @"m.em":11:3
+      return r.2 @"m.em":12:3
+    }
+    "#);
+}
+
+#[test]
+fn the_leaves_of_a_statement_share_its_origin() {
+    // 開くパスが1つの文の代わりに置く文は、どれもその文の出どころを受ける。構造体の箱は、それを使う文の所で作るので、
+    // 使う文の出どころを受ける
+    let text = format!(
+        "\
+layout Vec3 {{ Vec3(float, float, float) }}
+layout Option {{ None, Some(tobj) }}
+fn f(v.0: Vec3{{float, float, float}}, x.1: float) -> tobj {{
+{}  let w.2: Vec3{{float, float, float}} = con Vec3 #0(x.1, x.1, 1.5) @\"m.em\":2:3
+  let o.3: tobj = con Option #1(w.2) @\"m.em\":3:3
+  let p.4: tobj = con Option #1(v.0) @\"m.em\":4:3
+  let q.5: tobj = con Option #1(p.4) @\"m.em\":5:3
+  return q.5 @\"m.em\":6:3
+}}
+",
+        root("f")
+    );
+    let flatten: fn(&mut Program) = |program| passes_until(program, Pass::Flatten);
+    insta::assert_snapshot!(function(&after(&text, flatten, verify_flattened), "f"), @r#"
+    fn f(v.0.8: float, v.1.9: float, v.2.10: float, x.1: float) -> tobj {
+      scope s0: function "f" @"m.em":1:1..40:80
+      let w.6: obj = con Vec3 #0(x.1, x.1, 1.5) @"m.em":3:3
+      let o.3: tobj = con Option #1(w.6) @"m.em":3:3
+      let v.7: obj = con Vec3 #0(v.0.8, v.1.9, v.2.10) @"m.em":4:3
+      let p.4: tobj = con Option #1(v.7) @"m.em":4:3
+      let q.5: tobj = con Option #1(p.4) @"m.em":5:3
+      return q.5 @"m.em":6:3
+    }
+    "#);
+}
+
+#[test]
+fn a_tail_call_takes_the_calls_origin() {
+    // 末尾呼び出しは呼び出しの文から作る終端なので、`return`でなく呼び出しの文の出どころを受ける
+    let text = format!(
+        "\
+fn g(x.0: int) -> int {{
+  return x.0
+}}
+fn f(n.0: int) -> int {{
+{}  let r.1: int = call g(n.0) @\"m.em\":2:3
+  return r.1 @\"m.em\":3:3
+}}
+",
+        root("f")
+    );
+    let contract: fn(&mut Program) = |program| passes_until(program, Pass::Contract);
+    insta::assert_snapshot!(function(&after(&text, contract, verify_flattened), "f"), @r#"
+    fn f(n.0: int) -> int {
+      scope s0: function "f" @"m.em":1:1..40:80
+      tail call g(n.0) @"m.em":2:3
+    }
+    "#);
+}
+
+#[test]
+fn an_owned_copy_keeps_origins() {
+    // `$owned`の写しは、元の関数のスコープの表と出どころをそのまま写す
+    let text = format!(
+        "\
+fn g(s.0: obj, k.1: tobj) -> tobj {{
+{}  let n.2: int = {LENGTH}(s.0) @\"m.em\":2:3
+  let t.3: obj = {SHOW}(n.2) @\"m.em\":3:3
+  tail apply k.1(t.3) @\"m.em\":4:3
+}}
+fn h(n.0: int, k.1: tobj) -> tobj {{
+  let s.2: obj = {SHOW}(n.0)
+  tail call g(s.2, k.1)
+}}
+",
+        root("g")
+    );
+    insta::assert_snapshot!(function(&after(&text, borrow, verify_borrowed), "g$owned"), @r#"
+    fn g$owned(s.0: obj, k.1: tobj) -> tobj {
+      scope s0: function "g" @"m.em":1:1..40:80
+      let n.2: int = extern Std.String.byte_length(s.0) @"m.em":2:3
+      let t.3: obj = extern "Prelude.Show Int.show"(n.2) @"m.em":3:3
+      tail apply k.1(t.3) @"m.em":4:3
+    }
+    "#);
+}
+
+#[test]
+fn a_demoted_tail_call_gives_both_statements_its_origin() {
+    // 降格した末尾呼び出しの`let`と`return`は、どちらも末尾呼び出しの出どころを受ける
+    let text = format!(
+        "\
+fn reader(s.0: obj) -> int {{
+  let k.1: int = {LENGTH}(s.0)
+  return k.1
+}}
+fn caller(n.0: int) -> int {{
+{}  let s.1: obj = {SHOW}(n.0) @\"m.em\":2:3
+  tail call reader(s.1) @\"m.em\":3:3
+}}
+",
+        root("caller")
+    );
+    insta::assert_snapshot!(function(&after(&text, borrow, verify_borrowed), "caller"), @r#"
+    fn caller(n.0: int) -> int {
+      scope s0: function "caller" @"m.em":1:1..40:80
+      let s.1: obj = extern "Prelude.Show Int.show"(n.0) @"m.em":2:3
+      let r.2: int = call reader(s.1) @"m.em":3:3
+      return r.2 @"m.em":3:3
+    }
+    "#);
+}
+
+#[test]
+fn rc_statements_take_the_origin_they_are_inserted_for() {
+    // 使う前の`dup`と、最後に使った後の`decref`は、その使いの文の出どころを受ける。ブロックのエントリで落とす
+    // `decref`は、そのブロックの最初の文の出どころを受ける
+    let text = format!(
+        "\
+layout Prelude.Bool {{ False, True }}
+fn take(s.0: obj) -> int {{
+  let k.1: int = {LENGTH}(s.0)
+  return k.1
+}}
+fn f(s.0: obj, t.1: obj, c.2: enum) -> int {{
+{}  let a.3: int = call take(s.0) @\"m.em\":2:3
+  let b.4: int = {LENGTH}(s.0) @\"m.em\":3:3
+  switch c.2 Prelude.Bool {{ #0 -> b1, #1 -> b2 }} @\"m.em\":4:3
+b1:
+  let d.5: int = call take(t.1) @\"m.em\":5:3
+  return d.5 @\"m.em\":6:3
+b2:
+  let e.6: int = extern \"Prelude.Num Int.+\"(a.3, b.4) @\"m.em\":7:3
+  return e.6 @\"m.em\":8:3
+}}
+",
+        root("f")
+    );
+    insta::assert_snapshot!(function(&after(&text, perceus, verify), "f"), @r#"
+    fn f(s.0: obj, t.1: obj, c.2: enum) -> int {
+      scope s0: function "f" @"m.em":1:1..40:80
+      dup s.0 @"m.em":2:3
+      let a.3: int = call take(s.0) @"m.em":2:3
+      let b.4: int = extern Std.String.byte_length(s.0) @"m.em":3:3
+      decref s.0 @"m.em":3:3
+      switch c.2 Prelude.Bool { #0 -> b1, #1 -> b2 } @"m.em":4:3
+    b1:
+      let d.5: int = call take(t.1) @"m.em":5:3
+      return d.5 @"m.em":6:3
+    b2:
+      decref t.1 @"m.em":7:3
+      let e.6: int = extern "Prelude.Num Int.+"(a.3, b.4) @"m.em":7:3
+      return e.6 @"m.em":8:3
+    }
+    "#);
+}
+
+#[test]
+fn a_drop_token_takes_the_next_origin() {
+    // 使わない行き先のエントリで手放すtokenは、そのブロックの最初の文の出どころを受ける。tokenの形になった文は
+    // 自身の出どころを保つ
+    let text = format!(
+        "\
+layout Prelude.Bool {{ False, True }}
+layout P {{ P(obj, obj) }}
+fn f(x.0: obj, c.1: enum) -> obj {{
+{}  unpack x.0 P #0(a.2: obj, b.3: obj) @\"m.em\":2:3
+  release x.0 P #0(a.2, b.3) @\"m.em\":3:3
+  switch c.1 Prelude.Bool {{ #0 -> b1, #1 -> b2 }} @\"m.em\":4:3
+b1:
+  let d.4: obj = con P #0(b.3, a.2) @\"m.em\":5:3
+  return d.4 @\"m.em\":6:3
+b2:
+  let s.5: obj = extern Prelude.++(a.2, b.3) @\"m.em\":7:3
+  return s.5 @\"m.em\":8:3
+}}
+",
+        root("f")
+    );
+    insta::assert_snapshot!(function(&after(&text, reuse, verify), "f"), @r#"
+    fn f(x.0: obj, c.1: enum) -> obj {
+      scope s0: function "f" @"m.em":1:1..40:80
+      unpack x.0 P #0(a.2: obj, b.3: obj) @"m.em":2:3
+      let r.6: token = release x.0 P #0(a.2, b.3) @"m.em":3:3
+      switch c.1 Prelude.Bool { #0 -> b1, #1 -> b2 } @"m.em":4:3
+    b1:
+      let d.4: obj = con P #0(b.3, a.2) reuse r.6 in place @"m.em":5:3
+      return d.4 @"m.em":6:3
+    b2:
+      drop_token r.6 @"m.em":7:3
+      let s.5: obj = extern Prelude.++(a.2, b.3) @"m.em":7:3
+      return s.5 @"m.em":8:3
+    }
+    "#);
 }

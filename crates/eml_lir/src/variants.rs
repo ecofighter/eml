@@ -7,8 +7,8 @@ use rustc_hash::FxHashMap;
 
 use crate::boxing::{conform, tail_position_call, uniform_repr};
 use crate::{
-    At, Atom, Block, Call, FnIdx, LirFn, Program, Repr, Rhs, Scope, Stmt, StmtKind, Term, TermKind,
-    VarId,
+    At, Atom, Block, Call, FnIdx, LirFn, Program, Repr, Rhs, Scope, ScopeId, Stmt, StmtKind, Term,
+    TermKind, VarId,
 };
 use eml_extern::CFunction;
 
@@ -324,7 +324,7 @@ fn build(program: &Program, source: FnIdx, copy: bool) -> LirFn {
                 params: args.clone(),
                 borrowed: Vec::new(),
                 stmts: vec![Stmt::new(
-                    At::NONE,
+                    At::unplaced(ScopeId::ROOT),
                     StmtKind::Let {
                         var: result,
                         rhs: Rhs::Call(Call::Direct(
@@ -333,9 +333,13 @@ fn build(program: &Program, source: FnIdx, copy: bool) -> LirFn {
                         )),
                     },
                 )],
-                term: Term::new(At::NONE, TermKind::Return(Atom::Var(result))),
+                term: Term::new(
+                    At::unplaced(ScopeId::ROOT),
+                    TermKind::Return(Atom::Var(result)),
+                ),
             }],
-            // 薄い形は`source`の代わりに入られるので、`source`の根のソースを根に持つ (docs/spec/lir.mdの「出どころ」)
+            // 薄い形は`source`の代わりに入られるので、`source`の根のソースを根に持つ。どの文も`source`のどこかの式から
+            // 来たのではないので、位置を持たない (docs/spec/lir.mdの「出どころ」)
             scopes: vec![Scope {
                 source: original.scopes[0].source,
                 parent: None,
@@ -370,7 +374,7 @@ fn placeholder(scopes: Vec<crate::origins::Scope>) -> LirFn {
             params: Vec::new(),
             borrowed: Vec::new(),
             stmts: Vec::new(),
-            term: Term::new(At::NONE, TermKind::Return(Atom::Unit)),
+            term: Term::new(At::unplaced(ScopeId::ROOT), TermKind::Return(Atom::Unit)),
         }],
         scopes,
     }

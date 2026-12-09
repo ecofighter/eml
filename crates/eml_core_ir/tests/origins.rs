@@ -4,7 +4,10 @@
 use eml_core_ir::{Pass, Program, parse, pretty_with_origins, verify_placed, verify_translated};
 use eml_lir::origins::{At, Scope, ScopeId, SourceKind};
 
-use crate::common::{core_text_with_origins, core_text_with_origins_until, function, session_lir};
+use crate::common::{
+    core_text_with_origins, core_text_with_origins_until, function, lir_text_with_origins_until,
+    session_lir,
+};
 
 /// 関数`name`の、根から展開の地点をたどったソースの種類の並び。文ごとに、内側から順に並べる。
 fn frames(program: &Program, name: &str) -> Vec<Vec<String>> {
@@ -493,6 +496,37 @@ main () =
             shown.contains("scope s1:") == (last == Pass::Optimize),
             "{shown}"
         );
+    }
+}
+
+/// LIRのパスを通した後も、出どころ付きの表示は読み直すと同じ表示に戻り、読み直したLIRはその段のverifierを通る。
+/// 関数が多く、インライン化したスコープを持つ実際のプログラムで、LIRのパスごとに確かめる。
+#[test]
+fn real_lir_reads_back_with_its_origins() {
+    let text = "\
+import List
+
+twice : Int -> <Panic> Int
+twice x = x * 2
+
+apply : (Int -> <Panic> Int) -> Int -> <Panic> Int
+apply f x = f x
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let ys = List.map twice [1, 2]
+  println (show (apply twice 3))
+  println (show ys)";
+    for last in [
+        eml_lir::Pass::Boxing,
+        eml_lir::Pass::Flatten,
+        eml_lir::Pass::Contract,
+        eml_lir::Pass::Borrow,
+        eml_lir::Pass::Perceus,
+        eml_lir::Pass::Reuse,
+    ] {
+        let shown = lir_text_with_origins_until(text, last);
+        assert!(shown.contains("scope s1:"), "{shown}");
     }
 }
 

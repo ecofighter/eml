@@ -22,7 +22,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::liveness::{insert_var, live_after_term, live_in, step_back};
 use crate::{
     At, Atom, Block, BlockId, CasePattern, Ctor, Layout, Lends, LirFn, Mark, Program, Repr, Rhs,
-    Stmt, StmtKind, Term, TermKind, VarId, VarInfo,
+    ScopeId, Stmt, StmtKind, Term, TermKind, VarId, VarInfo,
 };
 
 /// 変換と contract の後に、プログラム全体に1回だけかける。入力は RC の命令を持たない。
@@ -46,7 +46,7 @@ fn insert_rc(function: &mut LirFn, layouts: &[Layout], lends: Lends) {
         parent: vec![None; function.vars.len()],
         owner: vec![None; function.vars.len()],
         drops: Vec::new(),
-        at: At::NONE,
+        at: At::unplaced(ScopeId::ROOT),
     };
     // `switch` の行き先には、その `switch` の辺1本だけが入る (R3)。行き先は `switch` のブロックを前からたどり終えた
     // 所有を引き継ぐので、行き先に着くまでここに置く
