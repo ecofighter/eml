@@ -44,6 +44,7 @@
 - HTTP: `Std.Http`のHTTP/1.1のクライアントが、`Std.Net`と`Std.Tls`の上で`http`と`https`のURLに要求を出す ([標準ライブラリ](../spec/stdlib.md)の「`Std.Http`」)
 - GUI: `Std.Gui`のウィンドウとウィジェット。ネイティブのbackendはfeature `gui-native`で組み、既定のビルドは画面を開かないstubのbackendだけを持つ ([標準ライブラリ](../spec/stdlib.md)の「`Std.Gui`」、[ネイティブの実行系](../spec/native.md)の「GUIのPark」、[配布とGUIの前提](distribution.md))
 - ネイティブのコード: `eml run`は、プログラムをCraneliftのJITでネイティブのコードにして走らせる。`Std.Async`のタスク、`par`、`compute`、`blocking`のCの関数、GUIを含めてどのプログラムも、`--workers`で選んだどのworkerの数でも走らせる ([ネイティブの実行系](../spec/native.md)の「タスク」、[ネイティブの実行系](../spec/native.md)の「`par`」、[ネイティブの実行系](../spec/native.md)の「メインのworker」、[ネイティブの実行系](../spec/native.md)の「関数の値」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[ネイティブの実行系](../spec/native.md)の「エフェクト」)
+- 出どころ: Core IRとLIRのどの文と終端も、ソースの位置と、通ってきた展開のスコープを持つ。実行時エラーの位置は、失敗した文の出どころの位置である。ネイティブのコードは、`RunConfig.origins`が求めたときだけ、読み込みごとに出どころの表を作る。表を求めるCLIのフラグはまだない ([LIR](../spec/lir.md)の「出どころ」、[Core IR](../spec/core-ir.md)の「位置」、[ネイティブの実行系](../spec/native.md)の「出どころの表」)
 - REPLの`eml repl`: ネイティブのコードで動き、次を備える。入力をまたいで定義と`let`の束縛を残すセッション、定義し直し、実行時エラーと割り込みの後の回復、`:load` / `:reload` / `:type`、型に従う結果の表示器 (予算と深さと長さの上限、幅に合わせた整形) ([REPLの端末](../spec/repl.md)、[ネイティブの実行系](../spec/native.md)の「セッション」)
 - ネイティブのコードが動くスケジューラ: `eml_sched`にあり、エンジンなしでもテストする。ネイティブのコードはこのスケジューラの上で動く ([スケジューラ](../spec/scheduler.md))
 - シグナル: `Std.Signal`の`wait`で、タスクがCtrl-CとSIGTERMを待てる。待つタスクがなければ、`eml run`はCtrl-Cで終了コード130、SIGTERMで143で終わる ([標準ライブラリ](../spec/stdlib.md)の「`Std.Signal`」)
