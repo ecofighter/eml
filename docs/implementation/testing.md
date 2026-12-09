@@ -916,6 +916,7 @@ cargo nextest run --release -p eml_hir --test integration --run-ignored ignored-
 cargo nextest run --release -p eml_core_ir --test integration --run-ignored ignored-only instances::lowering   # 単相化の lower の時間の伸び (性能のテスト)
 cargo nextest run --release -p eml_lir --test integration --run-ignored ignored-only borrow::   # 借用のパスの時間 (性能のテスト)
 cargo nextest run -p eml_native --test integration --run-ignored ignored-only apply::   # 引数が余る適用の補助の関数のスタックの確かめ (`eml_native` の検証)
+cargo nextest run -p eml_core_ir --test integration --run-ignored only --no-capture -E 'test(=lowering::faulting_extern_positions)' 2>/dev/null | grep '^fault '   # UIプログラムごとの、reuseの後のLIRで失敗しうるexternの文の関数、extern、位置 (1行に`fault <プログラム>`、タブ区切りで関数、extern、`パス:行:列`か`-`)。文の位置の持ち方を変えたときに、変える前と後の出力を比べる (`| sha256sum`で比べやすい)
 bench/run.sh                                                                   # 基準のプログラムのプロセス全体とロードの命令の数、実行の分、実時間、--statsの仕事の数 (Linux、valgrind、release。計測の基準の「命令の数の測り方」)
 bench/scripts.sh                                                               # スクリプトと、手元のTLSのserverから`Std.Http`で本文を取る行`https-get`と、数値計算のプログラムをPythonと比べた実時間と常駐メモリ (大きさは計測の基準の「大きさ」) と、大きい入力のスクリプトのRustの実装との比 (Linux、release)
 bench/net.sh LABEL=EML[@DIR] [LABEL=EML[@DIR]] [--only REGEX] [--stats] [--workers 1,2,4]   # Std.Net を本物の driver の上で流した CPU、syscall (strace、Linux)、RSS、RunStats (release)

@@ -5,6 +5,7 @@
 use eml_core_ir::{Pass, parse, pretty_with_positions, to_lir};
 
 use std::num::NonZeroUsize;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
@@ -45,6 +46,66 @@ fn lowers_to_the_same_text(program: &UiProgram) {
     if let Err(error) = eml_lir::verify_lowered(&lir) {
         panic!("{}: {error}", program.name);
     }
+}
+
+/// 失敗しうる行の extern の文の位置は、実行時エラーの報告の位置になる (docs/spec/native.md の「externの失敗」)。
+/// 文の位置の持ち方を変えたときに、変える前と後の出力を比べる (docs/implementation/testing.md の「よく使うコマンド」)。
+#[test]
+#[ignore = "prints the positions of faulting externs; compared by hand when the positions of statements change"]
+fn faulting_extern_positions() {
+    let programs = ui_programs();
+    let next = AtomicUsize::new(0);
+    let workers = thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    let lines = Mutex::new(Vec::new());
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                while let Some(program) = programs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let lir = eml_test_support::lir_until(
+                        eml_test_support::with_modules(&program.entry, &program.module_refs()),
+                        eml_lir::Pass::Reuse,
+                    );
+                    let found = fault_lines(&program.name, &lir);
+                    lines.lock().unwrap().extend(found);
+                }
+            });
+        }
+    });
+    let mut lines = lines.into_inner().unwrap();
+    lines.sort();
+    for line in lines {
+        println!("{line}");
+    }
+}
+
+/// `fault <プログラム>\t<関数>\t<extern>\t<パス>:<行>:<列>` の行。位置のない文は `-` と書く。
+fn fault_lines(program: &str, lir: &eml_lir::Program) -> Vec<String> {
+    let mut lines = Vec::new();
+    for function in &lir.functions {
+        for block in &function.blocks {
+            for stmt in &block.stmts {
+                let eml_lir::Stmt::Let {
+                    rhs: eml_lir::Rhs::Extern { ext, at, .. },
+                    ..
+                } = stmt
+                else {
+                    continue;
+                };
+                let row = lir.row(*ext);
+                if !row.faults {
+                    continue;
+                }
+                let position = at.map_or("-".to_string(), |at| {
+                    format!("{}:{}:{}", lir.files[at.file as usize], at.line, at.column)
+                });
+                lines.push(format!(
+                    "fault {program}\t{}\t{}\t{position}",
+                    function.name, row.name
+                ));
+            }
+        }
+    }
+    lines
 }
 
 #[test]
