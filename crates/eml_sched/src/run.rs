@@ -1341,6 +1341,159 @@ mod tests {
         );
     }
 
+    /// 即値を閉包に持つjoinの仕事。
+    fn join_job() -> crate::job::Job {
+        use eml_heap::Word;
+
+        use crate::cells::CellRef;
+        use crate::job::{Done, Job, Marked};
+
+        Job {
+            // SAFETY: 即値は`share`なしにworkerの間を渡り、参照を持たないので、この`Marked`はSM-6が守るものを何も持たな
+            // い。これはテストのコードで、保証の外である (docs/spec/lir.mdの「エンジンの約束」)。
+            g: unsafe { Marked::shared(Word::UNIT) },
+            id: 1,
+            site: 0,
+            done: Done::Cell(CellRef::decode(0)),
+        }
+    }
+
+    /// 即値の、取られた右の子の値。
+    fn unit_value() -> crate::job::Moved {
+        use eml_heap::Word;
+
+        // SAFETY: 即値は局所の物体に届かず、参照を持たないので、この`Moved`はSM-5とSM-6が守るものを何も持たない。これは
+        // テストのコードで、保証の外である (docs/spec/lir.mdの「エンジンの約束」)。
+        unsafe { crate::job::Moved::end(Word::UNIT) }
+    }
+
+    /// worker `k`が空きの手順を順に行い、走査の訪問で欄`from`の最も古い仕事を取って`Work`に戻る。その通し番号を返す。
+    fn take_in_turn(run: &Run, k: u32, from: u32) -> u64 {
+        run.roam(k).unwrap();
+        let mut effect = run.raise_sleepers(k).unwrap();
+        let mut serial = None;
+        let mut woken = None;
+        loop {
+            effect = match effect {
+                IdleEffect::Enlist => run.enlist(k).unwrap(),
+                IdleEffect::Scan => {
+                    let (s, _, next) = run.scan_visit(k, from).unwrap().unwrap();
+                    serial = Some(s);
+                    next
+                }
+                IdleEffect::Delist => run.delist(k, true).unwrap(),
+                IdleEffect::DecSleepers => run.lower_sleepers(k).unwrap(),
+                IdleEffect::DecSearching => run.lower_searching(k).unwrap(),
+                IdleEffect::PassOn => {
+                    let (next, t) = run.pass_on(k).unwrap();
+                    woken = t;
+                    next
+                }
+                IdleEffect::Wake => run.carry_wake(k, woken.take().unwrap()).unwrap(),
+                IdleEffect::Work => return serial.unwrap(),
+                other => panic!("{other:?}"),
+            };
+        }
+    }
+
+    /// カーネルが断った`send_joined`を、シェルは送り手の内部の誤りとして記録する。ここでは送り手が受け手のjoinの仕事を
+    /// 持たないので、カーネルが断る (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+    #[test]
+    fn a_refused_send_joined_is_internal() {
+        let control = Arc::new(Control::new(Limits {
+            workers: 2,
+            ..Limits::default()
+        }));
+        let run = Run::new(control, 2, Clock::Real.start());
+        run.joined(1, 0, 1, unit_value());
+        assert_eq!(
+            run.take_stop(),
+            Some(Stopped {
+                worker: 1,
+                cause: Cause::Fault(RunFault::Internal(
+                    "a worker sends the value of a join job it does not hold"
+                )),
+            })
+        );
+        assert!(!run.has_notices(0));
+    }
+
+    /// カーネルが`Parked::Holding`と答えた`park`は、シェルでは内部の誤りである。ほかのworkerのjoinの仕事を持つworker
+    /// は、その値を送るまで眠らない (docs/spec/scheduler.mdの「`par`のforkとjoin」)。`Work`から直に`Park`へ行けるの
+    /// はメインのworkerだけなので、仕事を取るのはメインのworkerである。
+    #[test]
+    fn a_park_holding_a_join_job_is_internal() {
+        let control = Arc::new(Control::new(Limits {
+            workers: 2,
+            ..Limits::default()
+        }));
+        let run = Run::separate(control, 1, Clock::Real.start(), None);
+        let (serial, _) = run.push(0, join_job(), true).unwrap();
+        assert_eq!(take_in_turn(&run, 1, 0), serial);
+        assert!(matches!(
+            run.park(1),
+            Err(RunFault::Internal("a worker parks holding a join job"))
+        ));
+    }
+
+    /// joinで待つworkerの受け箱を取る呼び出しをカーネルは断り、シェルはそれを内部の誤りとする
+    /// (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+    #[test]
+    fn a_refused_take_notices_is_internal() {
+        use eml_steps::slot::Join;
+
+        let control = Arc::new(Control::new(Limits {
+            workers: 2,
+            ..Limits::default()
+        }));
+        let run = Run::new(control, 2, Clock::Real.start());
+        let (serial, _) = run.push(0, join_job(), true).unwrap();
+        assert_eq!(take_in_turn(&run, 1, 0), serial);
+        assert!(matches!(run.state(0).join_begin(serial), Join::Waiting));
+        assert!(matches!(
+            run.take_notices(0),
+            Err(RunFault::Internal(
+                "a worker takes its notices while it waits at a join"
+            ))
+        ));
+    }
+
+    /// 受け箱の`Notice::Joined`が、その通し番号の仕事を取ったworkerの送ったものでなければ、カーネルは`join_take`を断
+    /// る。joinは待たずに止まり、シェルはそのworkerの内部の誤りを記録する (docs/spec/scheduler.mdの「`par`のforkと
+    /// join」)。
+    #[test]
+    fn a_refused_join_take_is_internal() {
+        use eml_heap::Stop;
+
+        use super::{Notice, Signs};
+
+        let control = Arc::new(Control::new(Limits {
+            workers: 2,
+            ..Limits::default()
+        }));
+        let run = Run::new(control, 2, Clock::Real.start());
+        let serial = 1;
+        run.send(
+            1,
+            0,
+            Notice::Joined {
+                serial,
+                value: unit_value(),
+            },
+        );
+        let signs = Signs::new(2);
+        assert!(matches!(run.join_wait(0, serial, &signs), Err(Stop::Ended)));
+        assert_eq!(
+            run.take_stop(),
+            Some(Stopped {
+                worker: 0,
+                cause: Cause::Fault(RunFault::Internal(
+                    "a join takes a notice that is not the joined value of its job"
+                )),
+            })
+        );
+    }
+
     /// カーネルが`leave`に`Left`と答えなかったworkerも、すべての欄を終えている。眠った形のworkerは起き、ほかの
     /// workerは`Work`から抜けられる (docs/spec/scheduler.mdの「眠りと起こし」)。
     #[test]
