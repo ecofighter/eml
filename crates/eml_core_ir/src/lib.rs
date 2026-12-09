@@ -4,8 +4,8 @@
 
 use eml_extern::{CFunction, CHandleType, ExternRef, FunctionRow};
 use eml_lir::{
-    Atom, BlockId, Case, Ctor, EffectInfo, FnIdx, Layout, LayoutCtor, LayoutId, Loc, Mark,
-    MaskItem, Prim, Repr, Structs, VarId, VarInfo,
+    At, Atom, BlockId, Case, Ctor, EffectInfo, FnIdx, Layout, LayoutCtor, LayoutId, Mark, MaskItem,
+    Prim, Repr, Scope, Source, Structs, VarId, VarInfo,
 };
 
 mod builder;
@@ -25,7 +25,7 @@ pub use evidence::evidence;
 pub use lowering::to_lir;
 pub use optimize::optimize;
 pub use pipeline::{Input, Pass, core_until, lower, lower_until};
-pub use pretty::{pretty, pretty_with_positions};
+pub use pretty::{pretty, pretty_with_origins};
 pub use text::parse;
 pub use translate::boxed_repr;
 pub use verify::{verify_evidence, verify_translated};
@@ -50,8 +50,10 @@ pub struct Program {
     /// エフェクトの表。添字は `Call::Handle`、`Call::Perform`、`Call::Clause`、基本操作の即値のエフェクトの番号で、
     /// HIR の `EffectId` の添字と同じである。
     pub effects: Vec<EffectInfo>,
-    /// 表示用のパスの表。`Loc.file` が添字で引く。
+    /// 表示用のパスの表。`Loc.file`と`Span.file`が添字で引く。
     pub files: Vec<String>,
+    /// 出どころのソースの表。`Scope.source`が添字で引く(docs/spec/lir.mdの「出どころ」)。
+    pub sources: Vec<Source>,
     /// 利用者の C の関数の表。`ExternRef` が引き、`to_lir` が LIR へ写す。
     pub c_functions: Vec<CFunction>,
     /// 利用者の C のハンドルの型の表。
@@ -109,6 +111,8 @@ pub struct CoreFn {
     pub ret_mark: Mark,
     /// `blocks[0]` がエントリで、その引数が関数の引数である。辺はすべて番号の大きいブロックへ向かう。
     pub blocks: Vec<Block>,
+    /// 出どころのスコープの表。空でなく、`scopes[0]`が関数そのものの根である(docs/spec/lir.mdの「出どころ」)。
+    pub scopes: Vec<Scope>,
 }
 
 impl CoreFn {
@@ -136,7 +140,7 @@ impl CoreFn {
         }
         for block in &self.blocks {
             for stmt in &block.stmts {
-                let Stmt::Let { var: _, rhs } = stmt else {
+                let StmtKind::Let { var: _, rhs } = &stmt.kind else {
                     continue;
                 };
                 match rhs {
@@ -152,7 +156,7 @@ impl CoreFn {
                 }
                 rhs.for_each_atom(|a| atom(a, &mut f));
             }
-            block.term.for_each_atom(|a| atom(a, &mut f));
+            block.term.kind.for_each_atom(|a| atom(a, &mut f));
         }
     }
 
@@ -165,7 +169,7 @@ impl CoreFn {
         }
         for block in &mut self.blocks {
             for stmt in &mut block.stmts {
-                let Stmt::Let { var: _, rhs } = stmt else {
+                let StmtKind::Let { var: _, rhs } = &mut stmt.kind else {
                     continue;
                 };
                 if let Rhs::MakeClosure(target, _)
@@ -181,8 +185,19 @@ impl CoreFn {
                 }
                 rhs.for_each_atom_mut(|a| atom(a, &mut f));
             }
-            block.term.for_each_atom_mut(|a| atom(a, &mut f));
+            block.term.kind.for_each_atom_mut(|a| atom(a, &mut f));
         }
+    }
+
+    /// 文と終端の出どころを、ブロックの順に返す。
+    pub fn ats(&self) -> impl Iterator<Item = At> + '_ {
+        self.blocks.iter().flat_map(|block| {
+            block
+                .stmts
+                .iter()
+                .map(|stmt| stmt.at)
+                .chain(std::iter::once(block.term.at))
+        })
     }
 
     pub fn params(&self) -> &[VarId] {
@@ -224,8 +239,8 @@ impl Block {
     pub(crate) fn for_each_var_mut(&mut self, mut f: impl FnMut(&mut VarId)) {
         self.params.iter_mut().for_each(&mut f);
         for stmt in &mut self.stmts {
-            match stmt {
-                Stmt::Let { var, rhs } => {
+            match &mut stmt.kind {
+                StmtKind::Let { var, rhs } => {
                     f(var);
                     rhs.for_each_atom_mut(|atom| {
                         if let Atom::Var(var) = atom {
@@ -245,7 +260,7 @@ impl Block {
                         f(marker);
                     }
                 }
-                Stmt::Unpack {
+                StmtKind::Unpack {
                     value,
                     ctor: _,
                     fields,
@@ -255,12 +270,12 @@ impl Block {
                 }
             }
         }
-        self.term.for_each_atom_mut(|atom| {
+        self.term.kind.for_each_atom_mut(|atom| {
             if let Atom::Var(var) = atom {
                 f(var);
             }
         });
-        if let Term::Switch { cases, .. } = &mut self.term {
+        if let TermKind::Switch { cases, .. } = &mut self.term.kind {
             for case in cases {
                 case.fields.iter_mut().for_each(&mut f);
             }
@@ -268,8 +283,26 @@ impl Block {
     }
 }
 
+/// 文。命令と、その出どころ(docs/spec/lir.mdの「出どころ」)。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Stmt {
+pub struct Stmt {
+    pub at: At,
+    pub kind: StmtKind,
+}
+
+impl Stmt {
+    pub fn new(at: At, kind: StmtKind) -> Stmt {
+        Stmt { at, kind }
+    }
+
+    /// 同じ出どころの別の命令。
+    pub fn with(&self, kind: StmtKind) -> Stmt {
+        Stmt { at: self.at, kind }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StmtKind {
     Let {
         var: VarId,
         rhs: Rhs,
@@ -284,12 +317,12 @@ pub enum Stmt {
     },
 }
 
-impl Stmt {
+impl StmtKind {
     /// 文が定義する変数。
     pub fn defs(&self) -> &[VarId] {
         match self {
-            Stmt::Let { var, rhs: _ } => std::slice::from_ref(var),
-            Stmt::Unpack {
+            StmtKind::Let { var, rhs: _ } => std::slice::from_ref(var),
+            StmtKind::Unpack {
                 value: _,
                 ctor: _,
                 fields,
@@ -300,8 +333,8 @@ impl Stmt {
     /// 文が値として使う変数と定数。
     pub fn for_each_atom(&self, mut f: impl FnMut(Atom)) {
         match self {
-            Stmt::Let { var: _, rhs } => rhs.for_each_atom(f),
-            Stmt::Unpack {
+            StmtKind::Let { var: _, rhs } => rhs.for_each_atom(f),
+            StmtKind::Unpack {
                 value,
                 ctor: _,
                 fields: _,
@@ -310,8 +343,26 @@ impl Stmt {
     }
 }
 
+/// 終端。命令と、その出どころ(docs/spec/lir.mdの「出どころ」)。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Term {
+pub struct Term {
+    pub at: At,
+    pub kind: TermKind,
+}
+
+impl Term {
+    pub fn new(at: At, kind: TermKind) -> Term {
+        Term { at, kind }
+    }
+
+    /// 同じ出どころの別の終端。
+    pub fn with(&self, kind: TermKind) -> Term {
+        Term { at: self.at, kind }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TermKind {
     Return(Atom),
     /// 並列な代入。実引数をすべて読んでから、行き先の引数に書く。
     Jump {
@@ -328,18 +379,18 @@ pub enum Term {
     },
 }
 
-impl Term {
+impl TermKind {
     /// 行き先のブロック。`Switch` は case の順に、続けて `default` を返す。
     pub fn successors(&self) -> impl Iterator<Item = BlockId> + '_ {
         let (jump, cases, default) = match self {
-            Term::Jump { target, args: _ } => (Some(*target), &[][..], None),
-            Term::Switch {
+            TermKind::Jump { target, args: _ } => (Some(*target), &[][..], None),
+            TermKind::Switch {
                 scrutinee: _,
                 layout: _,
                 cases,
                 default,
             } => (None, &cases[..], *default),
-            Term::Return(_) => (None, &[][..], None),
+            TermKind::Return(_) => (None, &[][..], None),
         };
         jump.into_iter()
             .chain(cases.iter().map(|case| case.target))
@@ -348,8 +399,8 @@ impl Term {
 
     pub fn for_each_successor_mut(&mut self, mut f: impl FnMut(&mut BlockId)) {
         match self {
-            Term::Jump { target, args: _ } => f(target),
-            Term::Switch {
+            TermKind::Jump { target, args: _ } => f(target),
+            TermKind::Switch {
                 scrutinee: _,
                 layout: _,
                 cases,
@@ -360,15 +411,15 @@ impl Term {
                     f(default);
                 }
             }
-            Term::Return(_) => {}
+            TermKind::Return(_) => {}
         }
     }
 
     pub fn for_each_atom(&self, mut f: impl FnMut(Atom)) {
         match self {
-            Term::Return(atom) => f(*atom),
-            Term::Jump { target: _, args } => args.iter().for_each(|&atom| f(atom)),
-            Term::Switch {
+            TermKind::Return(atom) => f(*atom),
+            TermKind::Jump { target: _, args } => args.iter().for_each(|&atom| f(atom)),
+            TermKind::Switch {
                 scrutinee,
                 layout: _,
                 cases: _,
@@ -379,9 +430,9 @@ impl Term {
 
     pub fn for_each_atom_mut(&mut self, mut f: impl FnMut(&mut Atom)) {
         match self {
-            Term::Return(atom) => f(atom),
-            Term::Jump { target: _, args } => args.iter_mut().for_each(f),
-            Term::Switch {
+            TermKind::Return(atom) => f(atom),
+            TermKind::Jump { target: _, args } => args.iter_mut().for_each(f),
+            TermKind::Switch {
                 scrutinee,
                 layout: _,
                 cases: _,
@@ -397,13 +448,9 @@ pub enum Rhs {
     Call { call: Call, mask: Vec<MaskItem> },
     /// 関数と先頭の引数の並びからクロージャを作る。ラムダの捕獲と部分適用は、どちらもこの形になる。
     MakeClosure(FnIdx, Vec<Atom>),
-    /// extern の関数をその場で実行する。eml のコードを呼び返さず、継続のフレームも積まない。`at` を持つ呼び出しが
-    /// 起こした実行時エラーには、その位置を付ける (docs/spec/core-ir.md)。
-    Extern {
-        ext: ExternRef,
-        args: Vec<Atom>,
-        at: Option<Loc>,
-    },
+    /// externの関数をその場で実行する。emlのコードを呼び返さず、継続のフレームも積まない。呼び出しが起こした
+    /// 実行時エラーには、文の出どころの位置を付ける(docs/spec/core-ir.md)。
+    Extern { ext: ExternRef, args: Vec<Atom> },
     /// 文字列リテラルの参照を1つ作る。リテラルは不死の物体だが、LIR の `dup` と `decref` は釣り合いを保つ
     /// (docs/spec/lir.md の「値の表現」)。
     ConstString(u32),
@@ -440,11 +487,7 @@ impl Rhs {
         match self {
             Rhs::Call { call, mask: _ } => call.for_each_atom(f),
             Rhs::MakeClosure(_, args)
-            | Rhs::Extern {
-                ext: _,
-                args,
-                at: _,
-            }
+            | Rhs::Extern { ext: _, args }
             | Rhs::Con { ctor: _, args }
             | Rhs::Prim(_, args) => args.iter().for_each(|&atom| f(atom)),
             Rhs::Drop(atom) => f(*atom),
@@ -469,11 +512,7 @@ impl Rhs {
         match self {
             Rhs::Call { call, mask: _ } => call.for_each_atom_mut(f),
             Rhs::MakeClosure(_, args)
-            | Rhs::Extern {
-                ext: _,
-                args,
-                at: _,
-            }
+            | Rhs::Extern { ext: _, args }
             | Rhs::Con { ctor: _, args }
             | Rhs::Prim(_, args) => args.iter_mut().for_each(f),
             Rhs::Drop(atom) => f(atom),
@@ -545,12 +584,7 @@ pub enum Call {
     },
     /// `par` の fork と join。`left` と `right` の関数値に `()` を適用する子を作り、両方の値を `pair` の構築子で組にして
     /// 返す。`mask` を持てる呼び出しで、末尾の位置の呼び出しにはならない (docs/spec/core-ir.md の「Core IR の命令」)。
-    Par {
-        left: Atom,
-        right: Atom,
-        pair: Ctor,
-        at: Option<Loc>,
-    },
+    Par { left: Atom, right: Atom, pair: Ctor },
 }
 
 impl Call {
@@ -607,7 +641,6 @@ impl Call {
                 left,
                 right,
                 pair: _,
-                at: _,
             } => {
                 f(*left);
                 f(*right);
@@ -659,7 +692,6 @@ impl Call {
                 left,
                 right,
                 pair: _,
-                at: _,
             } => {
                 f(left);
                 f(right);

@@ -9,7 +9,7 @@ mod split;
 #[cfg(test)]
 mod tests;
 
-use crate::{Call, CoreFn, Program, Rhs, Term};
+use crate::{Call, CoreFn, Program, Rhs, TermKind};
 use eml_lir::{
     Atom, BlockId, Case, CasePattern, EP_COMPOSE, EP_ID, EP_PROMPT, EP_RESUME, EP_REWIND,
     FloatBits, FnIdx, Mark, MaskItem, Prim, Repr, VarId, VarInfo,
@@ -61,7 +61,8 @@ impl Helpers {
         if let Some(function) = *slot(self) {
             return function;
         }
-        let function = reserve(program, name);
+        let scopes = eml_lir::origins::default_scopes(&mut program.sources, name);
+        let function = reserve(program, name, scopes);
         *slot(self) = Some(function);
         let body = build(self, program, function);
         fill(program, function, body);
@@ -69,7 +70,12 @@ impl Helpers {
     }
 
     pub(crate) fn id(&mut self, program: &mut Program) -> FnIdx {
-        self.get_or_build(program, |h| &mut h.id, EP_ID, |_, _, _| helpers::id())
+        self.get_or_build(
+            program,
+            |h| &mut h.id,
+            EP_ID,
+            |_, program, _| helpers::id(&mut program.sources),
+        )
     }
 
     pub(crate) fn compose(&mut self, program: &mut Program) -> FnIdx {
@@ -77,7 +83,7 @@ impl Helpers {
             program,
             |h| &mut h.compose,
             EP_COMPOSE,
-            |_, _, compose| helpers::compose(compose),
+            |_, program, compose| helpers::compose(compose, &mut program.sources),
         )
     }
 
@@ -89,7 +95,7 @@ impl Helpers {
             |h, program, _| {
                 let resume = h.resume(program);
                 let rewind = h.rewind(program);
-                helpers::prompt(resume, rewind)
+                helpers::prompt(resume, rewind, &mut program.sources)
             },
         )
     }
@@ -99,7 +105,10 @@ impl Helpers {
             program,
             |h| &mut h.resume,
             EP_RESUME,
-            |h, program, _| helpers::resume(h.prompt(program)),
+            |h, program, _| {
+                let prompt = h.prompt(program);
+                helpers::resume(prompt, &mut program.sources)
+            },
         )
     }
 
@@ -108,7 +117,10 @@ impl Helpers {
             program,
             |h| &mut h.rewind,
             EP_REWIND,
-            |h, program, _| helpers::rewind(h.resume(program)),
+            |h, program, _| {
+                let resume = h.resume(program);
+                helpers::rewind(resume, &mut program.sources)
+            },
         )
     }
 
@@ -124,9 +136,11 @@ impl Helpers {
             return mask;
         }
         let name = helpers::mask_name(program, items);
-        let mask = reserve(program, &name);
+        let scopes = eml_lir::origins::default_scopes(&mut program.sources, &name);
+        let mask = reserve(program, &name, scopes);
         self.masks.insert(items.to_vec(), mask);
-        fill(program, mask, helpers::mask(mask, name, items));
+        let body = helpers::mask(mask, name, items, &mut program.sources);
+        fill(program, mask, body);
         mask
     }
 }
@@ -135,7 +149,9 @@ impl Helpers {
 /// 印だけを最終の形と同じにする。yield の地点を集めるときに、呼ばれる関数の `yields` を読むためである。戻り値の Repr
 /// と Kind の印は補助の関数と同じにしておくが、仮の中身から読む所はない。補助の関数のほかに、継続の関数 (`f$kN`) と
 /// 合流のブロックの関数 (`f$jJ`) も、中身を作る前にここで番号を取る。どれも、中身を作るときに関数全体を置き換える。
-fn reserve(program: &mut Program, name: &str) -> FnIdx {
+/// 仮の中身も、スコープの表は空にしない (docs/spec/lir.mdの「出どころ」)。補助の関数は既定の表を、切り出す関数は
+/// 元の関数の表を`scopes`に受ける。
+fn reserve(program: &mut Program, name: &str, scopes: Vec<eml_lir::Scope>) -> FnIdx {
     program.functions.push(CoreFn {
         name: name.to_string(),
         internal: false,
@@ -146,6 +162,7 @@ fn reserve(program: &mut Program, name: &str) -> FnIdx {
         ret: Repr::TObj,
         ret_mark: Mark::Poly,
         blocks: Vec::new(),
+        scopes,
     });
     FnIdx(program.functions.len() as u32 - 1)
 }
@@ -167,8 +184,8 @@ fn captured_mark(mark: impl Fn(VarId) -> Mark, captures: &[Atom]) -> Mark {
 }
 
 /// `yielding` の結果で分ける。0 (yield していない) なら速い道へ、ほかは遅い道へ進む。
-fn yield_switch(yielding: VarId, fast: BlockId, slow: BlockId) -> Term {
-    Term::Switch {
+fn yield_switch(yielding: VarId, fast: BlockId, slow: BlockId) -> TermKind {
+    TermKind::Switch {
         scrutinee: Atom::Var(yielding),
         layout: None,
         cases: vec![Case {

@@ -5,25 +5,32 @@
 //! 数は作るときに最終の形にするので、yieldの確認と遅い道もここで置き、後で分けない。
 
 use crate::builder::FnBuilder;
-use crate::{Call, CoreFn, Program, Rhs, Stmt, Term};
+use crate::{Call, CoreFn, Program, Rhs, StmtKind, TermKind};
 use eml_lir::syntax::mask_text;
 use eml_lir::{
     Atom, BlockId, Case, CasePattern, EP_COMPOSE, EP_ID, EP_MASK_PREFIX, EP_PROMPT, EP_RESUME,
-    EP_REWIND, FnIdx, Mark, MaskItem, Prim, Repr, VarId, VarInfo,
+    EP_REWIND, FnIdx, Mark, MaskItem, Prim, Repr, Source, VarId, VarInfo,
 };
 
 use super::{captured_mark, direct, dummy, yield_switch};
 
 /// `x` をそのまま返す。yield を始めるときの κ である。
-pub(super) fn id() -> CoreFn {
+pub(super) fn id(sources: &mut Vec<Source>) -> CoreFn {
     let mut b = FnBuilder::new();
     let x = b.param(VarInfo::new("x", Repr::TObj, Mark::Poly));
-    b.terminate(Term::Return(Atom::Var(x)));
-    b.finish(EP_ID.to_string(), false, true, Repr::TObj, Mark::Poly)
+    b.terminate(TermKind::Return(Atom::Var(x)));
+    b.finish(
+        EP_ID.to_string(),
+        false,
+        true,
+        Repr::TObj,
+        Mark::Poly,
+        sources,
+    )
 }
 
 /// `compose$(κ, c, x)`。κ を先に呼び、その結果で c を呼ぶ。κ が yield したら、取り出した κ' と c で作り直す。
-pub(super) fn compose(compose: FnIdx) -> CoreFn {
+pub(super) fn compose(compose: FnIdx, sources: &mut Vec<Source>) -> CoreFn {
     let mut b = FnBuilder::new();
     let k = b.param(VarInfo::new("k", Repr::TObj, Mark::Poly));
     let c = b.param(VarInfo::new("c", Repr::TObj, Mark::Poly));
@@ -38,8 +45,15 @@ pub(super) fn compose(compose: FnIdx) -> CoreFn {
     yield_dummy(&mut b, rebuilt);
     b.reopen(fast);
     let t = apply(&mut b, "t", c, vec![Atom::Var(r)]);
-    b.terminate(Term::Return(Atom::Var(t)));
-    b.finish(EP_COMPOSE.to_string(), false, true, Repr::TObj, Mark::Poly)
+    b.terminate(TermKind::Return(Atom::Var(t)));
+    b.finish(
+        EP_COMPOSE.to_string(),
+        false,
+        true,
+        Repr::TObj,
+        Mark::Poly,
+        sources,
+    )
 }
 
 /// `prompt$(ev, ret, x)`。`ev`の外側の`evv`を`ev_take_evv`で取り出して`evv`に戻し、`yield_status(ev)`で4つに分ける (
@@ -48,7 +62,7 @@ pub(super) fn compose(compose: FnIdx) -> CoreFn {
 /// docs/spec/object-model.mdの「evidence の3つの物体」)。状態1、2、3の道では`x`はダミーで使われないので、道の先頭でdrop
 /// する。`x`は`poly`なので、Perceusの`decref`には任せない。ダミーのdropは何もしない。中断の道では`ret`も使われないので
 /// dropする。捕まえたハンドルを閉じる本当の後始末はこれだけである (docs/spec/core-ir.mdの「EP の明示の `drop`」)。
-pub(super) fn prompt(resume: FnIdx, rewind: FnIdx) -> CoreFn {
+pub(super) fn prompt(resume: FnIdx, rewind: FnIdx, sources: &mut Vec<Source>) -> CoreFn {
     let mut b = FnBuilder::new();
     let ev = b.param(VarInfo::new("ev", Repr::Ev, Mark::Lin));
     let ret = b.param(VarInfo::new("ret", Repr::TObj, Mark::Poly));
@@ -57,7 +71,7 @@ pub(super) fn prompt(resume: FnIdx, rewind: FnIdx) -> CoreFn {
     prim(&mut b, "u", Prim::EvvSet, vec![Atom::Var(w)]);
     let status = prim(&mut b, "s", Prim::YieldStatus, vec![Atom::Var(ev)]);
     let targets: Vec<_> = (0..4).map(|_| b.new_block()).collect();
-    b.terminate(Term::Switch {
+    b.terminate(TermKind::Switch {
         scrutinee: Atom::Var(status),
         layout: None,
         cases: (0..3)
@@ -75,7 +89,7 @@ pub(super) fn prompt(resume: FnIdx, rewind: FnIdx) -> CoreFn {
     let state = last_state(&mut b, ev);
     drop(&mut b, ev);
     let r = apply(&mut b, "r", ret, vec![Atom::Var(x), Atom::Var(state)]);
-    b.terminate(Term::Return(Atom::Var(r)));
+    b.terminate(TermKind::Return(Atom::Var(r)));
 
     // `ev` 宛ての yield。節の本体に、再開すると `resume$` で handler をつなぎ直す継続を渡す
     b.reopen(targets[1]);
@@ -95,7 +109,7 @@ pub(super) fn prompt(resume: FnIdx, rewind: FnIdx) -> CoreFn {
         clause,
         vec![Atom::Var(resumption), Atom::Var(state)],
     );
-    b.terminate(Term::Return(Atom::Var(r)));
+    b.terminate(TermKind::Return(Atom::Var(r)));
 
     // `ev` 宛ての中断。巻き戻しで着地したので、κ はない
     // (docs/spec/core-ir.md の「handle と `prompt$`」)
@@ -106,7 +120,7 @@ pub(super) fn prompt(resume: FnIdx, rewind: FnIdx) -> CoreFn {
     let state = last_state(&mut b, ev);
     drop(&mut b, ev);
     let r = apply(&mut b, "r", clause, vec![Atom::Var(state)]);
-    b.terminate(Term::Return(Atom::Var(r)));
+    b.terminate(TermKind::Return(Atom::Var(r)));
 
     // ほかの宛先。再開されたら `rewind$` が今の状態で handler をつなぎ直す
     b.reopen(targets[3]);
@@ -125,12 +139,19 @@ pub(super) fn prompt(resume: FnIdx, rewind: FnIdx) -> CoreFn {
         ],
     );
     yield_dummy(&mut b, rebuilt);
-    b.finish(EP_PROMPT.to_string(), false, true, Repr::TObj, Mark::Poly)
+    b.finish(
+        EP_PROMPT.to_string(),
+        false,
+        true,
+        Repr::TObj,
+        Mark::Poly,
+        sources,
+    )
 }
 
 /// `resume$(ev, ret, κ, v, s)`。状態 `s` の新しい evidence を今の `evv` の先頭に足してから κ を再開し、その結果を
 /// `prompt$` に渡す (docs/spec/core-ir.md の「再開と状態」)。
-pub(super) fn resume(prompt: FnIdx) -> CoreFn {
+pub(super) fn resume(prompt: FnIdx, sources: &mut Vec<Source>) -> CoreFn {
     let mut b = FnBuilder::new();
     let retired = b.param(VarInfo::new("h", Repr::Rev, Mark::Unr));
     let ret = b.param(VarInfo::new("ret", Repr::TObj, Mark::Poly));
@@ -162,13 +183,20 @@ pub(super) fn resume(prompt: FnIdx) -> CoreFn {
             vec![Atom::Var(renewed), Atom::Var(ret), Atom::Var(x)],
         ),
     );
-    b.terminate(Term::Return(Atom::Var(r)));
-    b.finish(EP_RESUME.to_string(), false, true, Repr::TObj, Mark::Poly)
+    b.terminate(TermKind::Return(Atom::Var(r)));
+    b.finish(
+        EP_RESUME.to_string(),
+        false,
+        true,
+        Repr::TObj,
+        Mark::Poly,
+        sources,
+    )
 }
 
 /// `rewind$(ev, ret, s, κ, v)`。外側のフレームの yield で handler の外へ出たときに `prompt$` が取り出した状態 `s` で、
 /// `resume$` を呼ぶ。
-pub(super) fn rewind(resume: FnIdx) -> CoreFn {
+pub(super) fn rewind(resume: FnIdx, sources: &mut Vec<Source>) -> CoreFn {
     let mut b = FnBuilder::new();
     let retired = b.param(VarInfo::new("h", Repr::Rev, Mark::Unr));
     let ret = b.param(VarInfo::new("ret", Repr::TObj, Mark::Poly));
@@ -185,8 +213,15 @@ pub(super) fn rewind(resume: FnIdx) -> CoreFn {
             [retired, ret, k, v, s].into_iter().map(Atom::Var).collect(),
         ),
     );
-    b.terminate(Term::Return(Atom::Var(r)));
-    b.finish(EP_REWIND.to_string(), false, true, Repr::TObj, Mark::Poly)
+    b.terminate(TermKind::Return(Atom::Var(r)));
+    b.finish(
+        EP_REWIND.to_string(),
+        false,
+        true,
+        Repr::TObj,
+        Mark::Poly,
+        sources,
+    )
 }
 
 /// `mask$[items]` の名前。項目をテキストの形で書く。
@@ -196,7 +231,12 @@ pub(super) fn mask_name(program: &Program, items: &[MaskItem]) -> String {
 
 /// `mask$[items](κ, v)`。再開されたときに `evv` から `items` の項目を飛ばしてから κ を呼び、戻ったら `evv` を戻す。
 /// κ が yield したら、もう一度包む (docs/spec/core-ir.md の「`mask` の包み」)。
-pub(super) fn mask(mask: FnIdx, name: String, items: &[MaskItem]) -> CoreFn {
+pub(super) fn mask(
+    mask: FnIdx,
+    name: String,
+    items: &[MaskItem],
+    sources: &mut Vec<Source>,
+) -> CoreFn {
     let mut b = FnBuilder::new();
     let k = b.param(VarInfo::new("k", Repr::TObj, Mark::Poly));
     let v = b.param(VarInfo::new("v", Repr::TObj, Mark::Poly));
@@ -218,8 +258,8 @@ pub(super) fn mask(mask: FnIdx, name: String, items: &[MaskItem]) -> CoreFn {
     yield_dummy(&mut b, rebuilt);
     b.reopen(fast);
     prim(&mut b, "u", Prim::EvvSet, vec![Atom::Var(w)]);
-    b.terminate(Term::Return(Atom::Var(r)));
-    b.finish(name, false, true, Repr::TObj, Mark::Poly)
+    b.terminate(TermKind::Return(Atom::Var(r)));
+    b.finish(name, false, true, Repr::TObj, Mark::Poly, sources)
 }
 
 fn bind(b: &mut FnBuilder, name: &str, repr: Repr, mark: Mark, rhs: Rhs) -> VarId {
@@ -290,8 +330,8 @@ fn yield_dummy(b: &mut FnBuilder, k: VarId) {
     prim(b, "u", Prim::YieldContSet, vec![Atom::Var(k)]);
     let value = dummy(Repr::TObj, |info, rhs| {
         let var = b.var(info);
-        b.emit(Stmt::Let { var, rhs });
+        b.emit(StmtKind::Let { var, rhs });
         var
     });
-    b.terminate(Term::Return(value));
+    b.terminate(TermKind::Return(value));
 }

@@ -11,7 +11,7 @@ use eml_hir::{
 };
 use rustc_hash::FxHashSet;
 
-use crate::{Rhs, Stmt, Term};
+use crate::{Rhs, StmtKind, TermKind};
 use eml_lir::{
     Atom, BlockId, Case, CasePattern, Ctor, LayoutId, Mark, Repr, TUPLE, VarId, VarInfo,
 };
@@ -701,7 +701,7 @@ impl FnLowering<'_> {
                         }
                     })
                     .collect();
-                self.builder.terminate(Term::Switch {
+                self.builder.terminate(TermKind::Switch {
                     scrutinee,
                     layout,
                     cases,
@@ -724,7 +724,7 @@ impl FnLowering<'_> {
             } => {
                 let split = matches!(self.builder.repr(value), Repr::Struct(_));
                 let previous = split.then(|| self.unpacked.insert(value, fields.clone()));
-                self.builder.emit(Stmt::Unpack {
+                self.builder.emit(StmtKind::Unpack {
                     value,
                     ctor,
                     fields,

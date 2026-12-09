@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::{Block, CoreFn, Stmt, Term};
+use crate::{Block, CoreFn, Stmt, Term, TermKind};
 use eml_lir::{Atom, BlockId, VarId};
 
 /// ブロックごとのエントリの生存集合。`BlockId` の番号で引き、各集合は昇順に並ぶ。エントリは、ブロックの引数と case の
@@ -37,10 +37,10 @@ pub(crate) fn live_after_term(
                 .filter(|var| !bound.contains(var)),
         );
     };
-    match term {
-        Term::Return(_) => {}
-        Term::Jump { target, args: _ } => add(*target, &function.block(*target).params),
-        Term::Switch {
+    match &term.kind {
+        TermKind::Return(_) => {}
+        TermKind::Jump { target, args: _ } => add(*target, &function.block(*target).params),
+        TermKind::Switch {
             scrutinee: _,
             layout: _,
             cases,
@@ -64,7 +64,10 @@ pub(crate) fn live_before_term(
     live_in: &[Vec<VarId>],
 ) -> BTreeSet<VarId> {
     let mut live = live_after_term(function, &block.term, live_in);
-    block.term.for_each_atom(|atom| insert_var(&mut live, atom));
+    block
+        .term
+        .kind
+        .for_each_atom(|atom| insert_var(&mut live, atom));
     live
 }
 
@@ -84,10 +87,10 @@ pub(crate) fn join_live<'a>(
 
 /// 文の前で生きている変数に更新する。
 pub(crate) fn step_back(stmt: &Stmt, live: &mut BTreeSet<VarId>) {
-    for var in stmt.defs() {
+    for var in stmt.kind.defs() {
         live.remove(var);
     }
-    stmt.for_each_atom(|atom| insert_var(live, atom));
+    stmt.kind.for_each_atom(|atom| insert_var(live, atom));
 }
 
 fn insert_var(live: &mut BTreeSet<VarId>, atom: Atom) {

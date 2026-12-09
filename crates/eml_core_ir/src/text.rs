@@ -1,10 +1,11 @@
 //! Core IR のテキストを読む (docs/implementation/testing.md の「Core IR のテキストの形」)。`pretty` の表示をそのまま
-//! 読むので、表示したものを読み直すと同じ表示に戻る。手で書く IR のテストもこの形で書く。
+//! 読むので、表示したものを読み直すと同じ表示に戻る。出どころの表示(`pretty_with_origins`)も同じく読み直せる
+//! (docs/spec/lir.mdの「出どころ」)。手で書くIRのテストもこの形で書く。
 //! 構文だけを検査する。後ろ向きの `jump`、引数の数の誤り、見えない変数の使用などは verifier に報告させるため読める。
 //! ブロックも文も平らに並ぶので、プログラムの大きさに比例して再帰しない (docs/spec/core-ir.md)。
 //! 字句解析と、2つの IR に共通する形の読み方は `eml_lir::syntax` の部品を使い、ここは命令の列だけを読む。
 
-use crate::{Block, Call, CoreFn, Program, Rhs, Stmt, Term};
+use crate::{Block, Call, CoreFn, Program, Rhs, Stmt, StmtKind, Term, TermKind};
 use eml_lir::syntax::{self, FnState, Reader, error};
 use eml_lir::{MaskItem, ParseError, VarId};
 
@@ -29,6 +30,7 @@ pub fn parse(text: &str) -> Result<Program, ParseError> {
         structs: tables.structs,
         effects: tables.effects,
         files: tables.files,
+        sources: tables.sources,
         c_functions: tables.c_functions,
         c_handles: tables.c_handles,
     })
@@ -44,6 +46,7 @@ impl Parser<'_> {
         let mut state = FnState::default();
         let line = self.reader.line();
         let header = self.reader.function_header(&mut state)?;
+        let scopes = self.reader.scopes(&header.name)?;
         // Core IR の関数は値を1つ返す。構造体は1つの変数のまま扱い、葉に開くのは LIR の開くパスである
         // (docs/spec/lir.md の「開く」)
         let [(ret, ret_mark)] = header.rets[..] else {
@@ -75,10 +78,11 @@ impl Parser<'_> {
             ret,
             ret_mark,
             blocks,
+            scopes,
         })
     }
 
-    /// 文の並びと、それを終える終端。
+    /// 文の並びと、それを終える終端。文と終端はそれぞれ後置きの出どころを持てる。
     fn block(&mut self, state: &mut FnState, params: Vec<VarId>) -> Result<Block, ParseError> {
         let mut stmts = Vec::new();
         let term = loop {
@@ -92,34 +96,38 @@ impl Parser<'_> {
                 }
             };
             self.reader.bump();
-            match keyword {
+            let stmt = match keyword {
                 "let" => {
                     let var = self.reader.binder(state)?;
                     self.reader.expect_word("=")?;
                     let rhs = self.rhs(state)?;
-                    stmts.push(Stmt::Let { var, rhs });
+                    StmtKind::Let { var, rhs }
                 }
                 "unpack" => {
                     let (value, ctor, fields) = self.reader.unpack(state)?;
-                    stmts.push(Stmt::Unpack {
+                    StmtKind::Unpack {
                         value,
                         ctor,
                         fields,
-                    });
+                    }
                 }
-                "return" => break Term::Return(self.reader.atom(state)?),
+                "return" => {
+                    let term = TermKind::Return(self.reader.atom(state)?);
+                    break Term::new(self.reader.origin()?, term);
+                }
                 "jump" => {
                     let (target, args) = self.reader.jump(state)?;
-                    break Term::Jump { target, args };
+                    break Term::new(self.reader.origin()?, TermKind::Jump { target, args });
                 }
                 "switch" => {
                     let (scrutinee, layout, cases, default) = self.reader.switch(state)?;
-                    break Term::Switch {
+                    let term = TermKind::Switch {
                         scrutinee,
                         layout,
                         cases,
                         default,
                     };
+                    break Term::new(self.reader.origin()?, term);
                 }
                 other => {
                     return Err(error(
@@ -127,7 +135,8 @@ impl Parser<'_> {
                         format!("expected a statement, found `{other}`"),
                     ));
                 }
-            }
+            };
+            stmts.push(Stmt::new(self.reader.origin()?, stmt));
         };
         Ok(Block {
             params,
@@ -166,8 +175,7 @@ impl Parser<'_> {
             }
             "extern" => {
                 let (ext, args) = self.reader.extern_call(state)?;
-                let at = self.reader.position()?;
-                Rhs::Extern { ext, args, at }
+                Rhs::Extern { ext, args }
             }
             "prim" => {
                 let (prim, args) = self.reader.prim_call(state)?;
@@ -298,13 +306,7 @@ impl Parser<'_> {
                 self.reader.expect_punct(',')?;
                 let right = self.reader.atom(state)?;
                 self.reader.expect_punct(')')?;
-                let at = self.reader.position()?;
-                Ok(Call::Par {
-                    left,
-                    right,
-                    pair,
-                    at,
-                })
+                Ok(Call::Par { left, right, pair })
             }
             _ => Err(error(line, format!("expected a call, found `{word}`"))),
         }

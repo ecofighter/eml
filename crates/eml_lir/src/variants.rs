@@ -142,8 +142,11 @@ impl Maker {
         for source in sources {
             self.variant(program, source);
         }
-        let mut function =
-            std::mem::replace(&mut program.functions[index.0 as usize], placeholder());
+        let scopes = program.functions[index.0 as usize].scopes.clone();
+        let mut function = std::mem::replace(
+            &mut program.functions[index.0 as usize],
+            placeholder(scopes),
+        );
         for block in &mut function.blocks {
             for stmt in &mut block.stmts {
                 stmt.kind
@@ -352,8 +355,9 @@ fn build(program: &Program, source: FnIdx, copy: bool) -> LirFn {
     function
 }
 
-/// 関数を取り出している間に、並びの同じ位置に置く空の関数。
-fn placeholder() -> LirFn {
+/// 関数を取り出している間に、並びの同じ位置に置く空の関数。スコープの表は空にせず、取り出す関数の表を写す
+/// (docs/spec/lir.mdの「出どころ」)。
+fn placeholder(scopes: Vec<crate::origins::Scope>) -> LirFn {
     LirFn {
         name: String::new(),
         internal: false,
@@ -368,7 +372,6 @@ fn placeholder() -> LirFn {
             stmts: Vec::new(),
             term: Term::new(At::NONE, TermKind::Return(Atom::Unit)),
         }],
-        // 取り出した関数を戻すまで、だれも読まない
-        scopes: Vec::new(),
+        scopes,
     }
 }

@@ -1,7 +1,7 @@
 //! 書き換えた後の `yields` の印の付け直し (docs/spec/core-ir.md の「`yields` の印」と
 //! docs/spec/core-ir.md の「`yields` の付け直し」)。
 
-use crate::{Call, CoreFn, FnRef, Program, Rhs, Stmt};
+use crate::{Call, CoreFn, FnRef, Program, Rhs, StmtKind};
 use eml_lir::{Atom, FnIdx};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -26,7 +26,7 @@ fn kept_marks(program: &Program) -> FxHashSet<FnIdx> {
             _ => None,
         };
         for stmt in function.blocks.iter().flat_map(|block| &block.stmts) {
-            if let Stmt::Let {
+            if let StmtKind::Let {
                 var: _,
                 rhs:
                     Rhs::Call {
@@ -40,7 +40,7 @@ fn kept_marks(program: &Program) -> FxHashSet<FnIdx> {
                             },
                         mask: _,
                     },
-            } = stmt
+            } = &stmt.kind
             {
                 let atoms = std::iter::once(*body).chain(clauses.iter().copied());
                 keep.extend(atoms.chain([*ret]).filter_map(target));
@@ -110,8 +110,8 @@ fn yields_locally(function: &CoreFn) -> bool {
         .blocks
         .iter()
         .flat_map(|block| &block.stmts)
-        .any(|stmt| match stmt {
-            Stmt::Let {
+        .any(|stmt| match &stmt.kind {
+            StmtKind::Let {
                 var: _,
                 rhs: Rhs::Call { call, mask: _ },
             } => match call {

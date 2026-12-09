@@ -30,7 +30,7 @@
 - `perform`、`handle`、`resume`、呼び出しの`mask`はtranslateだけが出し、evidence passing (EP) が基本操作と`evidence`と節の呼び出しに置き換える (下の「evidence passing」)。`clause`、`evidence`と、REPLの根の2つ (`root_get`、`root_set`) と`var`の節の空の配列 (`empty_mut_array`) を除く`prim`はEPだけが出す
 - LIR との違いは、RC の命令 (`dup`、`decref`、`release`)、`box` と `unbox`、末尾呼び出し `tail` を持たないことと、エフェクトの命令と `mask` を持つことである。RC の命令などは LIR のパスだけが入れる
 - `par` (`Call::Par`) はLIRと同じ命令で、テキストの形も同じである ([LIR](lir.md) の「LIRの命令」)。`call`、`apply`、`resume`と同じく`mask`を持てる (`mask [State] par (,) #0(f.1, g.2)`)。EPは`mask`のある`par`をほかの呼び出しと同じく包み、`mask`のない`par`はそのまま残す。子は値を返すか、`try_panic`が捕まえた`Panic`を返すだけで、`par`は継続を作らない。そのため`par`はyieldの地点にならない。最適化も、`par`をhandlerに触れない文として扱う (下の「handlerへの特殊化」)。その場で動く節の本体に`par`があれば、ほかの呼び出しと同じくunderの形にする (下の「`perform`と節の3つの形」)
-- 関数は、名前、内部の関数かどうかの印 (`internal`。[LIR](lir.md)の「関数の ABI」)、一様な位置の始まり (`split`。[LIR](lir.md)の「関数の ABI」)、yieldしうるかの印 (`yields`。下の「`yields` の印」)、エントリの関数の印 (`clause`。[LIR](lir.md)の「エントリの関数の印」)、変数の表、`ret`と`ret_mark`、ブロックの列を持つ。プログラムは、関数、エントリ、始めの関数 (`root`。ないこともある。下の「変換の規則」)、文字列の表、配置の表、構造体の形の表、エフェクトの表、ファイルの表、Cの関数の表、Cのハンドルの型の表を持つ。externの行は、`extern`命令が持つ`ExternRef`と、プログラムのCの関数の表から引く (`Program::row`)。どちらもLIRと同じ欄で、LIRへの変換がそのまま写す (下の「Core IR から LIR への変換」)
+- 関数は、名前、内部の関数かどうかの印 (`internal`。[LIR](lir.md)の「関数の ABI」)、一様な位置の始まり (`split`。[LIR](lir.md)の「関数の ABI」)、yieldしうるかの印 (`yields`。下の「`yields` の印」)、エントリの関数の印 (`clause`。[LIR](lir.md)の「エントリの関数の印」)、変数の表、`ret`と`ret_mark`、ブロックの列、スコープの表 (`scopes`。下の「位置」)を持つ。プログラムは、関数、エントリ、始めの関数 (`root`。ないこともある。下の「変換の規則」)、文字列の表、配置の表、構造体の形の表、エフェクトの表、ファイルの表、ソースの表 (`sources`)、Cの関数の表、Cのハンドルの型の表を持つ。externの行は、`extern`命令が持つ`ExternRef`と、プログラムのCの関数の表から引く (`Program::row`)。どちらもLIRと同じ欄で、LIRへの変換がそのまま写す (下の「Core IR から LIR への変換」)
 - ブロックの列の意味 (アトム、`con`、`jump`、`switch`、`unpack`、フィールドの束縛、消費と読む) は、LIR と同じである ([LIR](lir.md) の「ブロックの列」)。RC の命令、`box`、`unbox`、`tail` の項目は Core IR に当たらない。エフェクトの命令の引数は、ほかの呼び出しの引数と同じく消費である
 - Core IR は、[LIR](lir.md) の「構造の規則」のうち印のない部分に従う。R1〜R5、R6 の支配の半分、R7 と R8 のうち境界の検査でない部分である。下の「verifier」の引き継ぐ検査も受ける。境界の検査に従わないのは、translate と EP の出力が、box の挿入より前には境界に合わないためである
 - 値の表現、データの配置、構造体の形、位置の規則、関数の ABI、末尾の位置の呼び出しの定義は、LIR と同じである ([LIR](lir.md))。この文書は、translate がそれをどう決めるかを書く (下の「型の Repr」、「構造体にする型」、「translate の配置」)
@@ -300,12 +300,12 @@ Perceus は、`unr` でない変数に `decref` を置く所がある。V1 と�
 - 射影と更新で、`unpack` する値の印が `unr` でなく、`unpack` のフィールドの印がどれも `unr` なら、`unpack` の直後に `drop v` を置く。`Lin` と宣言した型のフィールドが `unr` だけの値 (`data Ledger : Lin = | Ledger { entries : List Int }` の `l.entries`) である。Perceus はフィールドの消費で v を `release` で解かないので、残る `decref` を V1 が拒むためである。上の「決定木の葉の `drop`」と同じ規則で、`drop` の後で使う `unr` の RC のフィールドは、Perceus が `dup` で所有を取る
 - 更新 `{ e | f = v }` は、`e` を評価し、フィールドの式を書いた順に評価してから、`unpack` で古いフィールドを取り出し、置き換えるもの以外の古いフィールドと新しい値を宣言の順に並べて、新しい `con` を作る。`unpack` の変数の Repr は、残すフィールドの変数を、型引数で具体化したフィールドの型の Repr にする。作る式の `con` の引数と同じく、後の決定木はこの `con` の引数をパターンの変数にそのまま渡すためである。置き換えるフィールドの変数は、配置のフィールドの Repr のままにする。意味は写しで、残したフィールドは Perceus が所有にし、上書きされる古い値と元の値は手放す。一意な値をその場で書き換えるのは、Perceus の reuse ([LIR](lir.md) の「reuse」) に任せる
 - レコードの分解のパターンは、HIR がコンストラクタのパターンに組むので、決定木の規則は変わらない。フィールドのセクションは、ほかのラムダと同じく変換する
-- 穴のある文字列は、本文と穴を左から1つずつ処理する ([式](expressions.md) の「補間」)。最初の部分 (本文の文字列の定数か、穴の結果) を、組み立て中の文字列にする。それ以降の部分は、評価するたびに `extern` 命令の `Prelude.++` (`Extern::StrConcat`) で組み立て中の文字列につなぐ。部分が1つだけなら (`"\{x}"`)、連結はしない。連結の命令は、導出した `Show` と同じく表の行を直接指し、位置を持たない。ユーザーが自分の `++` を定義しても変わらない
+- 穴のある文字列は、本文と穴を左から1つずつ処理する ([式](expressions.md)の「補間」)。最初の部分 (本文の文字列の定数か、穴の結果)を、組み立て中の文字列にする。それ以降の部分は、評価するたびに`extern`命令の`Prelude.++` (`Extern::StrConcat`)で組み立て中の文字列につなぐ。部分が1つだけなら (`"\{x}"`)、連結はしない。連結の命令は、導出した`Show`と同じく表の行を直接指し、その文は位置を持たない。ユーザーが自分の`++`を定義しても変わらない
 - 評価の途中でつなぐので、穴の呼び出しをまたいで生きているのは組み立て中の文字列だけである。リストのリテラルのように、すべての部分を評価してから組むと、呼び出しをまたいで生きている変数の数の合計が部分の数の2乗になる
 - 最初の連結は、左辺が不死のリテラルか共有された文字列なら、写して新しい文字列を作る。2つ目からは、一意な左辺をその場で伸ばす ([オブジェクトモデル](object-model.md) の「文字列の操作」)。そのため、全体の長さに比例する時間で済む
 - コンストラクタを部分適用したときと関数値として使ったときは、コンストラクタの値を作るだけの関数 (`$con$…`) で包む。包む関数は参照の型ごとの instance で、名前に型引数を書く (`$con$Pair@[Int, Int]`)。引数と結果の Repr を具体化した型から決めるので、型ごとに分けないと、名前が同じ関数が違うコードになるためである。
 - クラスのメソッドへの参照は、instance のメソッドの関数、既定のメソッドの関数、`extern` 命令、生成した関数のどれかに変換する (下の「メソッドの解決」)。
-- extern の関数を値として使うとき (引数が足りないときを含む) は、参照する場所ごとに、それを呼ぶだけの関数 `<外側の関数>$externN` で包む。本体は `let t.1: unit = extern Prelude.println(p.0) @"main.em":6:9` と `return t.1` のような形で、`extern` 命令はその参照の場所の位置を持つ (下の「位置」)。instance の `extern` で結んだメソッドを値として使うときも、同じく包む。包む関数の型は参照の型から取り、名前は外側の instance の名前を根にする。メソッドの参照が extern になるかは instance によるので、`$externN` の番号は、同じ本体でも instance ごとに変わりうる。
+- externの関数を値として使うとき (引数が足りないときを含む)は、参照する場所ごとに、それを呼ぶだけの関数`<外側の関数>$externN`で包む。本体は`let t.1: unit = extern Prelude.println(p.0) @"main.em":6:9`と`return t.1`のような形で、`extern`の文はその参照の場所の位置を出どころに持つ (下の「位置」)。instanceの`extern`で結んだメソッドを値として使うときも、同じく包む。包む関数の型は参照の型から取り、名前は外側のinstanceの名前を根にする。メソッドの参照がexternになるかはinstanceによるので、`$externN`の番号は、同じ本体でもinstanceごとに変わりうる。
 - `if c then a else b` は `match c with | True -> a | False -> b` と同じ分岐にする。条件 (`&&`、`||`、入れ子の `if`、条件の位置の `match`) は `Bool` の値を作らずに分岐し、短絡評価の順を保つ。値が静的に決まる条件は、`switch` を出さずにその枝だけを変換する。
 - 末尾にない分岐の値は、引数を持つ合流のブロックで受ける。各枝は値を `jump` で合流のブロックに渡し、合流のブロックが続きを実行する。値を返す枝が1つだけなら、合流のブロックを作らず、その枝のブロックで続きを変換する。末尾の分岐は合流のブロックを作らず、各枝が直接返す。
 - `match` は決定木にコンパイルする。決定木は、最初の行でコンストラクタ、タプル、リテラルのどれかのパターンを持ついちばん左の列を選ぶ。コンストラクタの列は、その列の値で `switch` する。列のどの行にも現れないコンストラクタは、case を作らず `default` にまとめる。リテラルの列は、列に現れる異なるリテラルを case に持つ1つの `switch` にし、リテラルに当たらない値の行列を `default` で続ける。リテラルを比べる命令の連なりにしないのは、枝の数だけ入れ子を深くしないためである。`match` は網羅性の検査を通っているので、どの枝にも当たらない値の受け皿は作らない。
@@ -357,8 +357,8 @@ Perceus は、`unr` でない変数に `decref` を置く所がある。V1 と�
 
 #### `par` の呼び出し
 
-- `Std.Par.fork_join`の引数のそろった呼び出しは、`extern`命令でなく`par`の呼び出し (`Rhs::Call { call: Call::Par { left, right, pair, at }, mask }`、`mask`は空) にする。externはemlのコードを呼び返さないが、`par`は2つの子の閉包を呼ぶためである。呼び出しの一種にするので、2つの子の閉包を呼ぶ呼び出しとして、ほかの呼び出しと同じ`Rhs::Call`の形で扱える。`eml_extern`の`Extern::Par`の行はstdの宣言を型検査に結ぶためだけにあり、`Rhs::Extern`にならない。verifierは`extern Std.Par.fork_join`をどの段でも拒む ([LIR](lir.md) の「verifier」)
-- `left`と`right`は2つの引数、`pair`は`tuple_layout(2)`の`TUPLE`の構築子、`at`は`par`の名前の位置である。結果は組の型の変数 (`obj`か構造体) にそのまま束ねる。構造体なら、boxの挿入が`obj`からの`unbox`を足す ([LIR](lir.md)の「boxの挿入」)。タプルの配置の欄はどれも`tobj`なので (上の「translateの配置」)、構造体の箱は実行系が作る組と同じ形である
+- `Std.Par.fork_join`の引数のそろった呼び出しは、`extern`命令でなく`par`の呼び出し (`Rhs::Call { call: Call::Par { left, right, pair }, mask }`、`mask`は空)にする。externはemlのコードを呼び返さないが、`par`は2つの子の閉包を呼ぶためである。呼び出しの一種にするので、2つの子の閉包を呼ぶ呼び出しとして、ほかの呼び出しと同じ`Rhs::Call`の形で扱える。`eml_extern`の`Extern::Par`の行はstdの宣言を型検査に結ぶためだけにあり、`Rhs::Extern`にならない。verifierは`extern Std.Par.fork_join`をどの段でも拒む ([LIR](lir.md)の「verifier」)
+- `left`と`right`は2つの引数、`pair`は`tuple_layout(2)`の`TUPLE`の構築子である。`par`の文は、`par`の名前の位置を出どころに持つ (下の「位置」)。結果は組の型の変数 (`obj`か構造体)にそのまま束ねる。構造体なら、boxの挿入が`obj`からの`unbox`を足す ([LIR](lir.md)の「box の挿入」)。タプルの配置の欄はどれも`tobj`なので (上の「translate の配置」)、構造体の箱は実行系が作る組と同じ形である
 - `fork_join`は`std/Par.em`の非公開のexternで、`std/Par.em`が2つの引数をそろえて呼ぶ。型検査はexternの呼び出しに`mask`を記録しない
 - 最適化は`par`をほかの文と同じく扱う。yieldの地点でなく、handlerに触れず (下の「handlerへの特殊化」)、到達の解析は2つの子をたどる
 
@@ -556,9 +556,17 @@ V2 は、`lin` の値を `unr` の受け手に渡すことだけを拒む。`unr
 
 ### 位置
 
-- `extern` 命令は、呼ばれる側の位置 (`Loc`) を持てる。位置は、呼ばれる側の範囲の先頭 (演算子のトークンか extern の名前) である。値として使う extern は、参照した場所の位置を包む関数の `extern` 命令が持つ
-- `Loc` は、ファイル、行、列を持つ。ファイルは `Program.files` (表示用のパスの表) の添字で、行と列は1から数える。列は行の中の文字の位置である
-- 位置を持つのは `extern` 命令だけである。実行時エラーの表示に使う ([LIR](lir.md) の「実行時エラー」)
+- Core IRの文と終端は、LIRと同じく、どれも出どころ (`At`)を持つ。関数はスコープの表 (`scopes`)を、プログラムはソースの表 (`sources`)を持つ。型、3つの不変条件、テキストの形は[LIR](lir.md)の「出どころ」と同じで、命令はどれも位置を持たない
+- translateが位置を付ける文は次のものだけで、位置は根のスコープに置く (`At::at(loc, ROOT)`)。ほかの文と終端は`At::NONE`を持つ
+  - 書いたexternの引数のそろった呼び出し。利用者のCの関数も含み、`blocking`の行では受け付けと取り出しの両方である。位置は、呼ばれる側の範囲の先頭 (演算子のトークンかexternの名前) である
+  - 値として使うexternを包む`$externN`の本体の`extern`の文。位置は参照した場所である
+  - 配列の添字の式の`Std.Array.get`と、配列の変数の添字の検査 (`check_index`)。位置は添字の式である
+  - `par`の呼び出し。位置は`par`の名前である
+  - translateが自分で作るほかのexternの文は位置を持たない。文字列の補間の連結、根のタスクの`AsyncRootStart`と`AsyncRootResult`、パターンと導出した関数の中の比較と算術、`var`の配列の長さ、読み出し、書き込みがこれに当たる
+- translateが作る関数は、どれも関数と同じ名前の`generated`のソースだけを持つ既定の表を持つ
+- `Loc`は、ファイル、行、列を持つ。ファイルは`Program.files` (表示用のパスの表)の添字で、行と列は1から数える。列は行の中の文字の位置である
+- 最適化とevidence passingは、残す文と終端の出どころを保つ。ほかの関数の写しの関数と、ほかの関数から切り出した関数は、元の関数の表を写す。それ以外にパスが新しく作る関数は、既定の表を持つ
+- 出どころの位置は、実行時エラーの表示に使う ([LIR](lir.md)の「実行時エラー」)。どちらの段のverifierも、出どころの不変条件を確かめる (下の「verifier」)
 
 ### REPL の入力
 
@@ -797,7 +805,7 @@ handler への特殊化と2回目の `yields` の付け直しの後に、融合�
 - 最初の走査で展開するのは、書き換え終えた展開してよい関数への直接の呼び出しである。値の参照も辺にした同じ SCC の中の関数でも、直接の呼び出しの呼ばれる関数は先に書き換えてあるので展開する (`Iter.map` のラムダが `map` を呼ぶ形)
 - 書き換えで生まれた呼び出し (既知の閉包への `apply` を書き換えた呼び出しと、複製に向けた呼び出し) は、呼ぶ側で新しく展開する。呼び出し先は、コードを読んでよい関数 (下の「融合が止まること」) に限る。同じ SCC の元の関数は、書き換えの順がプログラムによって変わるので読まない。この展開は最初の走査と違って、展開した本体がまた展開する呼び出しを持ち込むので、関数ごとの大きさの予算の中でだけ行う (下の「融合が止まること」)
 - 呼び出しのあるブロックは、呼び出しの前の文に本体のエントリのブロックを続けたものになり、呼び出しの後ろは結果を引数に受ける新しいブロックに移る。本体の `return r` はそのブロックへの `jump` になる。末尾の位置の呼び出しで、本体の `return` の値が呼ぶ側の `ret` に渡せるなら、`return` のまま残す
-- 展開した extern の呼び出しは、もとの位置 (`at`) を持ったまま写す。実行時エラーの位置 (`at path:line:column`) を変えないためである
+- 展開した文と終端は、もとの出どころを持ったまま写す。externの文の実行時エラーの位置 (`at path:line:column`)を変えないためである
 - Prelude の `|>`、`>>`、`<|` のような合成子も、この規則で展開する
 
 #### 既知のコンストラクタ
@@ -1109,14 +1117,14 @@ b_fast:
 
 ## Core IR から LIR への変換
 
-- `to_lir(eml_core_ir::Program) -> eml_lir::Program`は、関数、ブロック、変数の表、配置の表、文字列の表、エフェクトの表、ファイルの表、Cの関数とハンドルの型の表を、番号と名前を変えずに写す。エントリと始めの関数も同じ関数を指す。関数の印 (`internal`、`yields`、`clause`)、`split`、構造体の形の表と`extern`命令の位置も写す。Core IRの`ret`と`ret_mark`は、LIRの値1つの`rets`になる
+- `to_lir(eml_core_ir::Program) -> eml_lir::Program`は、関数、ブロック、変数の表、配置の表、文字列の表、エフェクトの表、ファイルの表、Cの関数とハンドルの型の表を、番号と名前を変えずに写す。エントリと始めの関数も同じ関数を指す。関数の印 (`internal`、`yields`、`clause`)、`split`、構造体の形の表、文と終端の出どころ、関数のスコープの表、ソースの表も写す。Core IRの`ret`と`ret_mark`は、LIRの値1つの`rets`になる
 - 写すだけで、命令を足しも消しもしない。`handle`、`perform`、`resume` か空でない `mask` が残っていれば、内部の誤りとしてパニックする。EP の段の verifier が先に拒む形なので、捨てて先へ進むことはしない
 - 配置の表は、変換で LIR に移る。変換の直後の LIR は、RC の命令、`box`、`unbox`、`tail` を持たない。LIR のパスがそれを入れる ([LIR](lir.md) の「パスの順番」)
 - 変数の名前と番号が変わらないので、EP の後の Core IR の表示と、それを写した LIR の表示は同じ文字列になる。2つのテキスト形式は、共通の命令を同じに書く ([テスト戦略](../implementation/testing.md) の「Core IR のテキストの形」)。`crates/eml_core_ir/tests/lowering.rs` が、UI テストのすべてのプログラムでこれを確かめる
 
 ## verifier
 
-- Core IR の verifier は2つの段を持つ。段はパスの順に並ぶ
+- Core IRのverifierは2つの段を持つ。段はパスの順に並ぶ。どちらの段も、共有の道で`origins::check`を1回呼び、出どころの3つの不変条件を確かめる ([LIR](lir.md)の「出どころ」)
   - 変換の段 (`verify_translated`) はtranslateと`optimize`の後にかける。[LIR](lir.md)の「構造の規則」の印のない部分と、引き継ぐ検査を確かめる。EPが作るもの (REPLの根の`root_get`と`root_set`と、`var`の節の`empty_mut_array`を除く`prim`、`evidence`、`clause`、`clause`の印の関数) を拒む (`` `prim evv_get` is used before the evidence pass ``、`an evidence is made before the evidence pass`、`a clause call is used before the evidence pass`、``a clause of `Counter.get` is defined before the evidence pass``)
   - EPの段 (`verify_evidence`) はEPの後にかける。変換の段の検査からEPが作るものの拒否を除き、基本操作と`evidence`と`clause`の検査 (`evidence`のエントリの数、エントリの関数の印、捕獲の数を含む。[LIR](lir.md)の「verifier」) を足す。`handle`、`perform`、`resume`と、呼び出しの`mask`を拒む (``a perform remains after the evidence pass``。`a handler`、`a resume`、`a mask`も同じ形)。EPの段は、LIRのverifierのエントリの規則と`callee`の規則とevidenceの役の規則を、同じ部品 (`eml_lir::check`) で確かめる ([LIR](lir.md)の「verifier」)
 - 着地の印 ([LIR](lir.md)の「着地の印」) もEPが作るものなので、変換の段は拒む (`a prompt marker appears before the evidence pass`)。EPの段は、`apply`のほかの検査の後に、印の変数vが見えること、印の付いた`apply`が末尾の位置 ([LIR](lir.md)の「末尾の位置の呼び出し」) にないこと、vのReprが`ev`であること、vが呼び出しの直後で生きていることを、この順に確かめる (``an apply with the prompt marker `ev.2` is in a tail position, which leaves no frame to land on``、`` `ev.2` is the prompt marker of an apply, but it is tobj, not ev ``、`` `ev.2` is the prompt marker of an apply, but it is not used after the call ``)。生きているかは、生存解析のエントリの集合を関数ごとに1回だけ求め、ブロックの終端と後ろの文から逆にたどって決める。印の変数は呼び出しの使いではないので、生存解析は印を使いに数えない

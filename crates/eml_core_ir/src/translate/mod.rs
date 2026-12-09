@@ -26,7 +26,7 @@ use eml_types::{
 use la_arena::ArenaMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::{CoreFn, Program, Rhs, Term};
+use crate::{CoreFn, Program, Rhs, TermKind};
 use eml_lir::{Atom, FALSE, FnIdx, Loc, Mark, Repr, TRUE, VarId, VarInfo};
 
 use crate::builder::{FnBuilder, Label};
@@ -475,6 +475,7 @@ pub(crate) fn translate(
         structs: builder.structs,
         effects: effect_table(hir, store, typed),
         files: builder.files.values,
+        sources: builder.sources,
         c_functions: builder.c_functions,
         c_handles: builder.c_handles,
     }
@@ -760,8 +761,14 @@ impl<'a> FnLowering<'a> {
         }
         self.tail_expr(root, Exit::Return);
         let (ret, ret_mark) = ret;
-        self.builder
-            .finish(name.to_string(), internal, self.yields, ret, ret_mark)
+        self.builder.finish(
+            name.to_string(),
+            internal,
+            self.yields,
+            ret,
+            ret_mark,
+            &mut self.program.sources,
+        )
     }
 
     /// 節の `k` (局所変数 `local`) を包む、`k` の型ごとの関数。名前の型引数は、再開の値と状態 (状態のある handler
@@ -916,7 +923,7 @@ impl<'a> FnLowering<'a> {
         match exit {
             Exit::Return => {
                 let value = self.materialize(value);
-                self.builder.terminate(Term::Return(value));
+                self.builder.terminate(TermKind::Return(value));
             }
             Exit::Jump(label) => {
                 let value = self.materialize(value);

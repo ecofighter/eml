@@ -2,7 +2,7 @@
 //! (docs/spec/core-ir.md の「Core IR から LIR への変換」)。2つの IR に共通する命令は
 //! 同じ表示になるので、EP の後の Core IR と、それを変換した LIR の表示は同じ文字列になる。
 
-use eml_core_ir::{Pass, parse, pretty_with_positions, to_lir};
+use eml_core_ir::{Pass, parse, pretty_with_origins, to_lir};
 
 use std::num::NonZeroUsize;
 use std::sync::Mutex;
@@ -35,7 +35,7 @@ fn lowers_to_the_same_text(program: &UiProgram) {
         eml_test_support::with_modules(&program.entry, &program.module_refs()),
         Pass::Evidence,
     );
-    let shown = pretty_with_positions(&core);
+    let shown = pretty_with_origins(&core);
     let lir = to_lir(core);
     assert_eq!(
         eml_lir::pretty_with_origins(&lir),

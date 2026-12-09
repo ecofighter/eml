@@ -8,9 +8,11 @@ use super::super::blocks;
 use super::{Copies, KnownFn, Shape, Table, piece, targeted};
 use crate::tail::tail_position_call;
 use crate::translate::tuple_struct;
-use crate::{Block, Call, CoreFn, Program, Rhs, Stmt, Term};
+use crate::{Block, Call, CoreFn, Program, Rhs, Stmt, StmtKind, Term, TermKind};
 use eml_lir::push_var;
-use eml_lir::{Atom, BlockId, Ctor, FnIdx, LayoutId, Mark, Repr, Structs, TUPLE, VarId, VarInfo};
+use eml_lir::{
+    At, Atom, BlockId, Ctor, FnIdx, LayoutId, Mark, Repr, ScopeId, Structs, TUPLE, VarId, VarInfo,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// 複製 `f{H}` が返す値の並び。複製の元の名前と handler で決まるので、名前が同じ複製はいつも同じ形の結果を返す
@@ -133,11 +135,11 @@ pub(super) fn receive(
     value: impl FnOnce(&mut Vec<VarInfo>) -> VarId,
     state: Option<&VarInfo>,
     tuples: &Tuples,
-) -> (Vec<Stmt>, Option<VarId>, Option<VarId>) {
+) -> (Vec<StmtKind>, Option<VarId>, Option<VarId>) {
     let Some(state) = state else {
         let value = value(vars);
         return (
-            vec![Stmt::Let {
+            vec![StmtKind::Let {
                 var: value,
                 rhs: call,
             }],
@@ -149,7 +151,7 @@ pub(super) fn receive(
     if count == 0 {
         let next = push_var(vars, state.clone());
         return (
-            vec![Stmt::Let {
+            vec![StmtKind::Let {
                 var: next,
                 rhs: call,
             }],
@@ -160,14 +162,14 @@ pub(super) fn receive(
     let mut values = base.values.clone();
     values.push((state.repr, state.mark));
     let received = push_var(vars, Returned { values }.info(tuples));
-    let mut stmts = vec![Stmt::Let {
+    let mut stmts = vec![StmtKind::Let {
         var: received,
         rhs: call,
     }];
     if count == 1 {
         let value = value(vars);
         let next = push_var(vars, state.clone());
-        stmts.push(Stmt::Unpack {
+        stmts.push(StmtKind::Unpack {
             value: received,
             ctor: tuples.ctor(2),
             fields: vec![value, next],
@@ -191,13 +193,13 @@ pub(super) fn receive(
     let next = push_var(vars, state.clone());
     let mut unpacked = fields.clone();
     unpacked.push(next);
-    stmts.push(Stmt::Unpack {
+    stmts.push(StmtKind::Unpack {
         value: received,
         ctor: tuples.ctor(count + 1),
         fields: unpacked,
     });
     let value = value(vars);
-    stmts.push(Stmt::Let {
+    stmts.push(StmtKind::Let {
         var: value,
         rhs: Rhs::Con {
             ctor: tuples.ctor(count),
@@ -220,14 +222,14 @@ pub(super) fn resumes_fit(
     path.iter().all(|&function| {
         let function = program.function(function);
         targeted(function, effect).all(|(block, stmt)| {
-            let Stmt::Let {
+            let StmtKind::Let {
                 var: result,
                 rhs:
                     Rhs::Call {
                         call: Call::Perform { op, args, .. },
                         mask: _,
                     },
-            } = &function.blocks[block.0 as usize].stmts[stmt]
+            } = &function.blocks[block.0 as usize].stmts[stmt].kind
             else {
                 unreachable!("a targeted statement is a perform");
             };
@@ -301,6 +303,7 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
         ret: result.repr,
         ret_mark: result.mark,
         blocks: Vec::new(),
+        scopes: source.scopes.clone(),
     };
     let (_, operations) = shape
         .clauses
@@ -334,8 +337,8 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
 
     let performs: Vec<(BlockId, usize)> = targeted(source, shape.effect).collect();
     let clause_of = |op: u32| program.function(operations[op as usize].0);
-    let op_of = |(block, stmt): (BlockId, usize)| match &source.block(block).stmts[stmt] {
-        Stmt::Let {
+    let op_of = |(block, stmt): (BlockId, usize)| match &source.block(block).stmts[stmt].kind {
+        StmtKind::Let {
             var: _,
             rhs:
                 Rhs::Call {
@@ -358,7 +361,7 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
     }
     let mut jumped = vec![false; source.blocks.len()];
     for block in &source.blocks {
-        if let Term::Jump { target, args: _ } = block.term {
+        if let TermKind::Jump { target, args: _ } = block.term.kind {
             jumped[target.0 as usize] = true;
         }
     }
@@ -389,19 +392,21 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
         let mut current = Block {
             params,
             stmts: Vec::new(),
-            term: Term::Return(Atom::Unit),
+            term: placeholder(),
         };
         let tail = tail_position_call(original, &program.c_functions).map(|(at, _)| at);
         let mut ended = false;
         for (at, stmt) in original.stmts.iter().enumerate() {
             let mut stmt = stmt.clone();
-            if let Stmt::Let { var: _, rhs } = &mut stmt {
+            if let StmtKind::Let { var: _, rhs } = &mut stmt.kind {
                 rhs.for_each_atom_mut(|atom| unit(&units, atom));
             }
-            let Stmt::Let {
+            // 呼び出しか`perform`に代わる文と終端は、その出どころを持つ(docs/spec/lir.mdの「出どころ」)
+            let origin = stmt.at;
+            let StmtKind::Let {
                 var,
                 rhs: Rhs::Call { call, mask },
-            } = &stmt
+            } = &stmt.kind
             else {
                 current.stmts.push(stmt);
                 continue;
@@ -429,7 +434,7 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
                             if stateful {
                                 args.push(next);
                             }
-                            (Vec::new(), Term::Jump { target: rest, args })
+                            (Vec::new(), TermKind::Jump { target: rest, args })
                         },
                     );
                     let mut copied = copied.into_iter();
@@ -445,7 +450,7 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
                     current = Block {
                         params,
                         stmts: Vec::new(),
-                        term: Term::Return(Atom::Unit),
+                        term: placeholder(),
                     };
                 }
                 // H に触れない関数は経路の外なので、呼び出しをそのまま残す (`path`)
@@ -464,11 +469,14 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
                     // 決まるので、大きさが同じでも並びが違えば結果の形が違う
                     if tail == Some(at) && (!shape.stateful || callee.values == base.values) {
                         let returned = push_var(&mut code.vars, result.clone());
-                        current.stmts.push(Stmt::Let {
-                            var: returned,
-                            rhs: call(args),
-                        });
-                        current.term = Term::Return(Atom::Var(returned));
+                        current.stmts.push(Stmt::new(
+                            origin,
+                            StmtKind::Let {
+                                var: returned,
+                                rhs: call(args),
+                            },
+                        ));
+                        current.term = Term::new(origin, TermKind::Return(Atom::Var(returned)));
                         ended = true;
                         break;
                     }
@@ -480,7 +488,9 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
                         state.as_ref(),
                         tuples,
                     );
-                    current.stmts.extend(stmts);
+                    current
+                        .stmts
+                        .extend(stmts.into_iter().map(|kind| Stmt::new(origin, kind)));
                     if value.is_none() {
                         units.insert(var);
                     }
@@ -493,13 +503,14 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
         }
         if !ended {
             let mut term = original.term.clone();
-            term.for_each_atom_mut(|atom| unit(&units, atom));
-            match &mut term {
-                Term::Return(value) => {
+            term.kind.for_each_atom_mut(|atom| unit(&units, atom));
+            match &mut term.kind {
+                TermKind::Return(value) => {
                     let value = *value;
-                    term = finish(
+                    term.kind = finish(
                         &mut code,
                         &mut current,
+                        term.at,
                         &base,
                         value,
                         current_state,
@@ -508,11 +519,11 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
                         (&mut extra, next),
                     );
                 }
-                Term::Jump { target, args } => {
+                TermKind::Jump { target, args } => {
                     *target = starts[target.0 as usize];
                     args.extend(current_state.map(Atom::Var));
                 }
-                Term::Switch { .. } => term.for_each_successor_mut(|target| {
+                TermKind::Switch { .. } => term.kind.for_each_successor_mut(|target| {
                     entered[target.0 as usize] = current_state;
                     *target = starts[target.0 as usize];
                 }),
@@ -550,15 +561,16 @@ fn unit(units: &FxHashSet<VarId>, atom: &mut Atom) {
 fn finish(
     code: &mut CoreFn,
     block: &mut Block,
+    at: At,
     base: &Returned,
     value: Atom,
     state: Option<VarId>,
     tuples: &Tuples,
     structs: &Structs,
     extra: (&mut Vec<Block>, u32),
-) -> Term {
+) -> TermKind {
     let Some(state) = state else {
-        return Term::Return(value);
+        return TermKind::Return(value);
     };
     let mark = |code: &CoreFn, atom: Atom| match atom {
         Atom::Var(var) => code.mark(var),
@@ -575,12 +587,15 @@ fn finish(
                         mark: Mark::Unr,
                     },
                 );
-                block.stmts.push(Stmt::Let {
-                    var: dropped,
-                    rhs: Rhs::Drop(value),
-                });
+                block.stmts.push(Stmt::new(
+                    at,
+                    StmtKind::Let {
+                        var: dropped,
+                        rhs: Rhs::Drop(value),
+                    },
+                ));
             }
-            return Term::Return(Atom::Var(state));
+            return TermKind::Return(Atom::Var(state));
         }
         1 => {
             let (repr, _) = base.values[0];
@@ -602,11 +617,12 @@ fn finish(
                 let mut built = Block {
                     params: vec![param, next],
                     stmts: Vec::new(),
-                    term: Term::Return(Atom::Unit),
+                    term: placeholder(),
                 };
-                built.term = build_tuple(code, &mut built, vec![Atom::Var(param)], next, tuples);
+                let tuple = build_tuple(code, &mut built, at, vec![Atom::Var(param)], next, tuples);
+                built.term = Term::new(at, tuple);
                 extra.push(built);
-                return Term::Jump {
+                return TermKind::Jump {
                     target,
                     args: vec![value, Atom::Var(state)],
                 };
@@ -631,25 +647,29 @@ fn finish(
                     )
                 })
                 .collect();
-            block.stmts.push(Stmt::Unpack {
-                value: returned,
-                ctor: tuples.ctor(count),
-                fields: fields.clone(),
-            });
+            block.stmts.push(Stmt::new(
+                at,
+                StmtKind::Unpack {
+                    value: returned,
+                    ctor: tuples.ctor(count),
+                    fields: fields.clone(),
+                },
+            ));
             fields.into_iter().map(Atom::Var).collect()
         }
     };
-    build_tuple(code, block, args, state, tuples)
+    build_tuple(code, block, at, args, state, tuples)
 }
 
 /// f の並び `args` と今の状態のタプルを作って返す。
 fn build_tuple(
     code: &mut CoreFn,
     block: &mut Block,
+    at: At,
     mut args: Vec<Atom>,
     state: VarId,
     tuples: &Tuples,
-) -> Term {
+) -> TermKind {
     args.push(Atom::Var(state));
     let built_mark = args.iter().fold(code.ret_mark, |joined, &arg| {
         joined.join(match arg {
@@ -665,12 +685,20 @@ fn build_tuple(
             mark: built_mark,
         },
     );
-    block.stmts.push(Stmt::Let {
-        var: built,
-        rhs: Rhs::Con {
-            ctor: tuples.ctor(args.len()),
-            args,
+    block.stmts.push(Stmt::new(
+        at,
+        StmtKind::Let {
+            var: built,
+            rhs: Rhs::Con {
+                ctor: tuples.ctor(args.len()),
+                args,
+            },
         },
-    });
-    Term::Return(Atom::Var(built))
+    ));
+    TermKind::Return(Atom::Var(built))
+}
+
+/// 置き換えるまでの終端。ブロックを閉じる前に上書きする。
+fn placeholder() -> Term {
+    Term::new(At::unplaced(ScopeId::ROOT), TermKind::Return(Atom::Unit))
 }

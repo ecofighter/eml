@@ -9,9 +9,9 @@ use std::collections::BTreeSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::tail::tail_position_call;
-use crate::{Block, Call, CoreFn, Rhs, Stmt, Term};
+use crate::{Block, Call, CoreFn, Rhs, Stmt, StmtKind, Term, TermKind};
 use eml_extern::CFunction;
-use eml_lir::{Atom, BlockId, FnIdx, Mark, Repr, VarId, VarInfo, push_var};
+use eml_lir::{At, Atom, BlockId, FnIdx, Mark, Repr, VarId, VarInfo, push_var};
 
 use super::super::blocks::{Renamer, constant_target};
 use super::super::known::{Callee, KnownClosure, apply_rewritable_to};
@@ -22,7 +22,7 @@ use super::super::known::{Callee, KnownClosure, apply_rewritable_to};
 pub(crate) fn joins(blocks: &[Block]) -> Vec<bool> {
     let mut edges = vec![0usize; blocks.len()];
     for block in blocks {
-        for target in block.term.successors() {
+        for target in block.term.kind.successors() {
             edges[target.0 as usize] += 1;
         }
     }
@@ -56,7 +56,11 @@ pub(crate) fn region(
 ) -> CoreFn {
     let source = function.block(block);
     let follow = |term: &Term, pending: &mut Vec<BlockId>| {
-        pending.extend(term.successors().filter(|target| !joins[target.0 as usize]));
+        pending.extend(
+            term.kind
+                .successors()
+                .filter(|target| !joins[target.0 as usize]),
+        );
     };
     let mut seen = BTreeSet::new();
     let mut pending = Vec::new();
@@ -79,8 +83,8 @@ pub(crate) fn region(
     blocks.extend(seen.iter().map(|&index| function.block(index).clone()));
     let mut added = Vec::new();
     for block in &mut blocks {
-        match &block.term {
-            Term::Jump { target, args } if joins[target.0 as usize] => {
+        match &block.term.kind {
+            TermKind::Jump { target, args } if joins[target.0 as usize] => {
                 let call = exit(*target, args);
                 let var = VarId((function.vars.len() + added.len()) as u32);
                 added.push(VarInfo {
@@ -88,14 +92,20 @@ pub(crate) fn region(
                     repr: function.ret,
                     mark: function.ret_mark,
                 });
-                block.stmts.push(Stmt::Let {
-                    var,
-                    rhs: Rhs::call(call),
-                });
-                block.term = Term::Return(Atom::Var(var));
+                // 区間を閉じる呼び出しと`return`は、区間を切った`jump`の出どころを持つ
+                let at = block.term.at;
+                block.stmts.push(Stmt::new(
+                    at,
+                    StmtKind::Let {
+                        var,
+                        rhs: Rhs::call(call),
+                    },
+                ));
+                block.term.kind = TermKind::Return(Atom::Var(var));
             }
             _ => block
                 .term
+                .kind
                 .for_each_successor_mut(|target| *target = renumber[target]),
         }
     }
@@ -128,6 +138,7 @@ pub(crate) fn region(
         ret: function.ret,
         ret_mark: function.ret_mark,
         blocks,
+        scopes: function.scopes.clone(),
     }
 }
 
@@ -160,11 +171,11 @@ pub(crate) fn inline_clause(
         |vars, value, state| {
             let var = push_var(vars, returned.clone());
             (
-                vec![Stmt::Let {
+                vec![StmtKind::Let {
                     var,
                     rhs: resume(value, state),
                 }],
-                Term::Return(Atom::Var(var)),
+                TermKind::Return(Atom::Var(var)),
             )
         },
     );
@@ -180,8 +191,8 @@ pub(crate) fn inline_clause(
 /// すぐに再開する節の関数 `clause` の本体のブロックを写す。節の変数は `vars` に足す新しい変数にし、引数は置き換える。
 /// `args` は捕獲と操作の引数で、状態の引数は `state` にする。返すブロックの 0 番目はエントリで、その文と終端は呼ぶ側が
 /// 地点のブロックに続ける。節の i 番目 (i > 0) のブロックは `BlockId(base + i - 1)` に置く前提で行き先を振る。
-/// 末尾の `resume k(v, s)` は、`resume(vars, v, s)` が返す文と終端にする。`resume` から `return` までの純粋な
-/// `let` は使われないので写さない。
+/// 末尾の`resume k(v, s)`は、`resume(vars, v, s)`が返す文と終端にする。それらは`resume`の出どころを持つ。
+/// `resume`から`return`までの純粋な`let`は使われないので写さない。
 ///
 /// 写した文は、どれも H 宛てとして書き換えない。節の中の `perform` は、もとの意味でも handler の外側で動くためである
 /// (docs/spec/core-ir.md の「handler の特殊化で意味が変わらない理由」)。
@@ -192,7 +203,7 @@ pub(crate) fn clause_blocks(
     state: Atom,
     base: u32,
     c_functions: &[CFunction],
-    mut resume: impl FnMut(&mut Vec<VarInfo>, Atom, Atom) -> (Vec<Stmt>, Term),
+    mut resume: impl FnMut(&mut Vec<VarInfo>, Atom, Atom) -> (Vec<StmtKind>, TermKind),
 ) -> Vec<Block> {
     let params = clause.params();
     let count = params.len();
@@ -212,15 +223,15 @@ pub(crate) fn clause_blocks(
     let mut copied = Vec::with_capacity(clause.blocks.len());
     for (index, block) in clause.blocks.iter().enumerate() {
         let params = copy.params(index, block);
-        let resumed = match block.term {
-            Term::Return(_) => tail_position_call(block, c_functions).map(|(at, _)| at),
+        let resumed = match block.term.kind {
+            TermKind::Return(_) => tail_position_call(block, c_functions).map(|(at, _)| at),
             _ => None,
         };
         let mut stmts = Vec::with_capacity(block.stmts.len());
         let mut term = None;
         for (position, stmt) in block.stmts.iter().enumerate() {
             if resumed == Some(position) {
-                let Stmt::Let {
+                let StmtKind::Let {
                     var: _,
                     rhs:
                         Rhs::Call {
@@ -230,14 +241,14 @@ pub(crate) fn clause_blocks(
                                 },
                             mask: _,
                         },
-                } = stmt
+                } = &stmt.kind
                 else {
                     panic!("an immediately resuming clause ends in `resume`");
                 };
                 let (value, state) = (copy.atom(*arg), copy.atom(*state));
                 let (tail, end) = resume(&mut *copy.vars, value, state);
-                stmts.extend(tail);
-                term = Some(end);
+                stmts.extend(tail.into_iter().map(|kind| stmt.with(kind)));
+                term = Some(Term::new(stmt.at, end));
                 break;
             }
             stmts.push(copy.stmt(stmt));
@@ -246,10 +257,10 @@ pub(crate) fn clause_blocks(
             let term = copy.term(&block.term, block_of);
             // 飛ばした case のブロックは辺が入らなくなり、`prune` が落とす
             match constant_target(&term) {
-                Some(target) => Term::Jump {
+                Some(target) => term.with(TermKind::Jump {
                     target,
                     args: Vec::new(),
-                },
+                }),
                 None => term,
             }
         });
@@ -285,8 +296,8 @@ pub(crate) fn clause_with_k(
     copy.vars[k.0 as usize].repr = Repr::TObj;
     let mut wrapped = FxHashSet::default();
     for block in &mut copy.blocks {
-        block.stmts.retain(|stmt| match stmt {
-            Stmt::Let {
+        block.stmts.retain(|stmt| match &stmt.kind {
+            StmtKind::Let {
                 var,
                 rhs: Rhs::MakeClosure(function, captures),
             } if resumes(*function) && captures[..] == [Atom::Var(k)] => {
@@ -303,10 +314,10 @@ pub(crate) fn clause_with_k(
             }
         });
         for stmt in &mut block.stmts {
-            if let Stmt::Let {
+            if let StmtKind::Let {
                 var: _,
                 rhs: Rhs::Call { call, mask: _ },
-            } = stmt
+            } = &mut stmt.kind
                 && let Call::Resume {
                     k: callee,
                     arg,
@@ -383,15 +394,19 @@ pub(crate) fn clause_with_continuation(
         .copied()
         .filter(|&capture| copy.mark(capture) != Mark::Unr)
         .collect();
-    let rebuild = |vars: &mut Vec<VarInfo>, out: &mut Vec<Stmt>| {
+    // 作り直す閉包と、書き換えた文は、書き換えている文か終端の出どころ`at`を持つ
+    let rebuild = |vars: &mut Vec<VarInfo>, out: &mut Vec<Stmt>, at: At| {
         if captures.is_empty() {
             return Atom::Fn(continuation);
         }
         let var = push_var(vars, info.clone());
-        out.push(Stmt::Let {
-            var,
-            rhs: Rhs::MakeClosure(continuation, closure.captures.clone()),
-        });
+        out.push(Stmt::new(
+            at,
+            StmtKind::Let {
+                var,
+                rhs: Rhs::MakeClosure(continuation, closure.captures.clone()),
+            },
+        ));
         Atom::Var(var)
     };
     // 捕獲がどれも `unr` の `drop k` は文ごと消え、その結果の `()` の変数は `()` に置き換える
@@ -400,8 +415,9 @@ pub(crate) fn clause_with_continuation(
         let stmts = std::mem::take(&mut copy.blocks[block].stmts);
         let mut out = Vec::with_capacity(stmts.len());
         for mut stmt in stmts {
-            match &mut stmt {
-                Stmt::Let {
+            let at = stmt.at;
+            match &mut stmt.kind {
+                StmtKind::Let {
                     var,
                     rhs:
                         Rhs::Call {
@@ -418,25 +434,31 @@ pub(crate) fn clause_with_continuation(
                 {
                     let mut given = closure.captures.clone();
                     given.extend(args.iter().copied());
-                    out.push(Stmt::Let {
-                        var: *var,
-                        rhs: Rhs::Call {
-                            call: Call::Direct(continuation, given),
-                            mask: std::mem::take(mask),
+                    out.push(Stmt::new(
+                        at,
+                        StmtKind::Let {
+                            var: *var,
+                            rhs: Rhs::Call {
+                                call: Call::Direct(continuation, given),
+                                mask: std::mem::take(mask),
+                            },
                         },
-                    });
+                    ));
                     continue;
                 }
-                Stmt::Let {
+                StmtKind::Let {
                     var,
                     rhs: Rhs::Drop(Atom::Var(target)),
                 } if *target == k => {
                     let mut vars = released.iter().copied();
                     match vars.next() {
-                        Some(first) => out.push(Stmt::Let {
-                            var: *var,
-                            rhs: Rhs::Drop(Atom::Var(first)),
-                        }),
+                        Some(first) => out.push(Stmt::new(
+                            at,
+                            StmtKind::Let {
+                                var: *var,
+                                rhs: Rhs::Drop(Atom::Var(first)),
+                            },
+                        )),
                         None => {
                             dropped.insert(*var);
                         }
@@ -450,20 +472,23 @@ pub(crate) fn clause_with_continuation(
                                 mark: Mark::Unr,
                             },
                         );
-                        out.push(Stmt::Let {
-                            var: unit,
-                            rhs: Rhs::Drop(Atom::Var(capture)),
-                        });
+                        out.push(Stmt::new(
+                            at,
+                            StmtKind::Let {
+                                var: unit,
+                                rhs: Rhs::Drop(Atom::Var(capture)),
+                            },
+                        ));
                     }
                     continue;
                 }
                 _ => {}
             }
             let mut uses = false;
-            stmt.for_each_atom(|atom| uses |= atom == Atom::Var(k));
+            stmt.kind.for_each_atom(|atom| uses |= atom == Atom::Var(k));
             if uses {
-                let value = rebuild(&mut copy.vars, &mut out);
-                if let Stmt::Let { var: _, rhs } = &mut stmt {
+                let value = rebuild(&mut copy.vars, &mut out, at);
+                if let StmtKind::Let { var: _, rhs } = &mut stmt.kind {
                     rhs.for_each_atom_mut(|atom| {
                         if *atom == Atom::Var(k) {
                             *atom = value;
@@ -476,10 +501,12 @@ pub(crate) fn clause_with_continuation(
         let mut uses = false;
         copy.blocks[block]
             .term
+            .kind
             .for_each_atom(|atom| uses |= atom == Atom::Var(k));
         if uses {
-            let value = rebuild(&mut copy.vars, &mut out);
-            copy.blocks[block].term.for_each_atom_mut(|atom| {
+            let at = copy.blocks[block].term.at;
+            let value = rebuild(&mut copy.vars, &mut out, at);
+            copy.blocks[block].term.kind.for_each_atom_mut(|atom| {
                 if *atom == Atom::Var(k) {
                     *atom = value;
                 }
@@ -490,7 +517,7 @@ pub(crate) fn clause_with_continuation(
     if !dropped.is_empty() {
         for block in &mut copy.blocks {
             for stmt in &mut block.stmts {
-                if let Stmt::Let { var: _, rhs } = stmt {
+                if let StmtKind::Let { var: _, rhs } = &mut stmt.kind {
                     rhs.for_each_atom_mut(|atom| {
                         if matches!(atom, Atom::Var(var) if dropped.contains(var)) {
                             *atom = Atom::Unit;
@@ -498,7 +525,7 @@ pub(crate) fn clause_with_continuation(
                     });
                 }
             }
-            block.term.for_each_atom_mut(|atom| {
+            block.term.kind.for_each_atom_mut(|atom| {
                 if matches!(atom, Atom::Var(var) if dropped.contains(var)) {
                     *atom = Atom::Unit;
                 }

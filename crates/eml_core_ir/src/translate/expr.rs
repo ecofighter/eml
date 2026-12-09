@@ -9,7 +9,7 @@ use eml_hir::{
 use eml_types::{FieldTarget, IndexTarget, TypeId, TypeKind, VarClass};
 
 use crate::builder::FnBuilder;
-use crate::{Call, Rhs, Stmt, Term};
+use crate::{Call, Rhs, StmtKind, TermKind};
 use eml_lir::{Atom, Ctor, FnIdx, Mark, MaskItem, Prim, Repr, TUPLE, VarId, VarInfo};
 
 use super::instances::wrapper_name;
@@ -129,7 +129,7 @@ impl FnLowering<'_> {
             };
             self.cons.insert(var, known);
         }
-        self.builder.emit(Stmt::Let { var, rhs });
+        self.builder.emit(StmtKind::Let { var, rhs });
         Atom::Var(var)
     }
 
@@ -174,7 +174,7 @@ impl FnLowering<'_> {
                 self.builder.var(VarInfo::new("f", repr, marks[index]))
             })
             .collect();
-        self.builder.emit(Stmt::Unpack {
+        self.builder.emit(StmtKind::Unpack {
             value,
             ctor,
             fields: fields.clone(),
@@ -1103,8 +1103,15 @@ impl FnLowering<'_> {
             .map(|&(name, (repr, mark))| Atom::Var(builder.param(VarInfo::new(name, repr, mark))))
             .collect();
         let value = body(&mut builder, &mut *self.program, &args);
-        builder.terminate(Term::Return(value));
-        let mut core = builder.finish(name, true, self.yields, ret.0, ret.1);
+        builder.terminate(TermKind::Return(value));
+        let mut core = builder.finish(
+            name,
+            true,
+            self.yields,
+            ret.0,
+            ret.1,
+            &mut self.program.sources,
+        );
         core.split = Some(0);
         self.program.finish(function, core);
         Atom::Fn(function)
@@ -1168,7 +1175,7 @@ impl FnLowering<'_> {
                         builder.var(VarInfo::new("f", value.0, value.1)),
                         builder.var(VarInfo::new("st", state.0, state.1)),
                     ];
-                    builder.emit(Stmt::Unpack {
+                    builder.emit(StmtKind::Unpack {
                         value: pair,
                         ctor: Ctor { layout, tag: TUPLE },
                         fields: fields.clone(),
@@ -1181,7 +1188,6 @@ impl FnLowering<'_> {
                         Rhs::Extern {
                             ext: Extern::MutArrayWrite.into(),
                             args: vec![st, args[0], args[1]],
-                            at: None,
                         },
                     ));
                     (Atom::Unit, written)
@@ -1247,9 +1253,9 @@ impl FnLowering<'_> {
         let rhs = Rhs::Extern {
             ext: Extern::CheckIndex.into(),
             args: vec![index, length],
-            at,
         };
-        self.bind("u", Repr::Unit, Mark::Unr, rhs);
+        self.builder
+            .bind_at(at, VarInfo::new("u", Repr::Unit, Mark::Unr), rhs);
     }
 
     /// `e[i]`。配列の変数は長さで確かめてから `read` を `perform` する。`Array` の値は `Std.Array.get` の行を直接

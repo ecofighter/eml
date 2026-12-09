@@ -1,6 +1,6 @@
 pub mod programs;
 
-use eml_core_ir::{Pass, Program, parse, pretty, pretty_with_positions};
+use eml_core_ir::{Pass, Program, parse, pretty, pretty_with_origins};
 
 /// 誤りのないプログラムを、`last` のパスの直後の Core IR にして表示する。
 pub fn core_text(text: &str, last: Pass) -> String {
@@ -17,10 +17,10 @@ pub fn core_text_files(entry: &str, modules: &[(&str, &str)], last: Pass) -> Str
     shown
 }
 
-/// extern の呼び出しの位置も表示する。
-pub fn core_text_with_positions(text: &str) -> String {
-    let shown = pretty_with_positions(&eml_test_support::core_until(text, Pass::Translate));
-    read_back(&shown, Pass::Translate, pretty_with_positions);
+/// 文と終端の出どころも表示する。
+pub fn core_text_with_origins(text: &str) -> String {
+    let shown = pretty_with_origins(&eml_test_support::core_until(text, Pass::Translate));
+    read_back(&shown, Pass::Translate, pretty_with_origins);
     shown
 }
 

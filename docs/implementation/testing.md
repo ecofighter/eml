@@ -442,7 +442,7 @@ b3(t.3: int):
 - 操作は名前のほかに `#N` (操作の番号) でも書ける。エフェクトにない番号も書けるので、誤りを含む IR を verifier に渡すテストに使う。`pretty` も、エフェクトにない番号の操作を `#N` で表示する。
 - `parse` は構文だけを検査する。後ろ向きの `jump`、引数の数の誤り、見えない変数の使用などの不正な IR を書け、verifier のテストに使う。空の `evv_mask[]`、末尾のカンマ、0 で始まる番号と整数、`-0`、表示と違う形の浮動小数 (`1.50`、`1e+16`、`1.`) は誤りにする。どれも、読み直して表示すると表示が変わる形だからである。
 - 往復 (pretty → parse → pretty) は、配置の名前が重ならない Program で同じテキストに戻る。
-- 出どころの表示も往復する。`pretty_with_origins`の表示を`parse`で読んで`pretty_with_origins`で表示すると同じテキストに戻り、読み直したプログラムは同じverifierを通る。出どころとスコープの行の形は[LIR](../spec/lir.md)の「出どころ」にある。出どころはLIRだけが持ち、Core IRの表示は`extern`と`par`の位置だけを呼び出しの後に書く
+- 出どころの表示も往復する。`pretty_with_origins`の表示を`parse`で読んで`pretty_with_origins`で表示すると同じテキストに戻り、読み直したプログラムは同じverifierを通る。出どころとスコープの行の形は[LIR](../spec/lir.md)の「出どころ」にある
 - `parse` と `pretty` は、ブロックと文の並びをループでたどり、プログラムの大きさに比例して再帰しない。
 
 ## Core IR のテキストの形
@@ -457,6 +457,7 @@ Core IR のテキストは `eml_core_ir::pretty` が書き、`eml_core_ir::parse
 - 印の立った `apply` に `mask` があれば、`mask [State] yields apply …` の順に書く。`handle`、`perform`、`clause` の前の `mask` の誤りの文言は `a mask is only on call, apply, resume and par` である
 - `resume ()(…)` は、呼ばれる値が `()` の `resume` である。`handle` と節のオペランドの関数の値も、`&` の規則に従う。`handle` の中で `#N` と書いた節は、`N` がその節の 0 から数えた位置と同じでなければならない
 - 空の `mask []` と、項目の `@0`、`*1`、0 で始まる数は誤りにする (``write `A` for `A@0` ``、``write `A@1` for `A@1*1` ``)。読み直して表示すると表示が変わる形だからである。`*0` は何も飛ばさない項目なので、これも誤りにする (``line 3: `A*0` skips no handler``)。`mask` と `evv_mask` の即値の項目に共通の規則である
+- Core IRの文と終端も、LIRと同じく出どころを持つ ([LIR](../spec/lir.md)の「出どころ」)。`pretty_with_origins`はLIRと同じ形でスコープの行と出どころを書き、`parse`はどちらも読む。往復の規則は上の「LIR のテキストの形」と同じで、読み直したプログラムはその段のverifierを通る。`extern`と`par`の位置は文の出どころの位置で、命令は位置を持たない ([Core IR](../spec/core-ir.md)の「位置」)
 - 相手の IR にしかない命令の語は、ほかの未知の語と同じ形の誤りになる。Core IR では ``expected a statement, found `tail` ``、``expected a right-hand side, found `box` `` など、LIR では ``expected a right-hand side, found `perform` ``、``expected a right-hand side, found `mask` `` などである
 
 ## UI テスト
@@ -917,7 +918,7 @@ cargo nextest run --release -p eml_hir --test integration --run-ignored ignored-
 cargo nextest run --release -p eml_core_ir --test integration --run-ignored ignored-only instances::lowering   # 単相化の lower の時間の伸び (性能のテスト)
 cargo nextest run --release -p eml_lir --test integration --run-ignored ignored-only borrow::   # 借用のパスの時間 (性能のテスト)
 cargo nextest run -p eml_native --test integration --run-ignored ignored-only apply::   # 引数が余る適用の補助の関数のスタックの確かめ (`eml_native` の検証)
-cargo nextest run -p eml_core_ir --test integration --run-ignored only --no-capture -E 'test(=lowering::faulting_extern_positions)' 2>/dev/null | grep '^fault '   # UIプログラムごとの、reuseの後のLIRで失敗しうるexternの文の関数、extern、位置 (1行に`fault <プログラム>`、タブ区切りで関数、extern、`パス:行:列`か`-`)。文の位置の持ち方を変えたときに、変える前と後の出力を比べる (`| sha256sum`で比べやすい)
+cargo nextest run -p eml_core_ir --test integration --run-ignored only --no-capture -E 'test(=lowering::faulting_extern_positions)' 2>/dev/null | grep '^fault '   # UIプログラムごとの、reuseの後のLIRで失敗しうるexternの文の関数、extern、位置。各行は`fault <プログラム>`、関数、extern、`パス:行:列`(位置がなければ`-`)をタブで区切る。文の位置の持ち方を変えたときに、変える前と後の出力を比べる (`| sha256sum`で比べやすい)
 bench/run.sh                                                                   # 基準のプログラムのプロセス全体とロードの命令の数、実行の分、実時間、--statsの仕事の数 (Linux、valgrind、release。計測の基準の「命令の数の測り方」)
 bench/scripts.sh                                                               # スクリプトと、手元のTLSのserverから`Std.Http`で本文を取る行`https-get`と、数値計算のプログラムをPythonと比べた実時間と常駐メモリ (大きさは計測の基準の「大きさ」) と、大きい入力のスクリプトのRustの実装との比 (Linux、release)
 bench/net.sh LABEL=EML[@DIR] [LABEL=EML[@DIR]] [--only REGEX] [--stats] [--workers 1,2,4]   # Std.Net を本物の driver の上で流した CPU、syscall (strace、Linux)、RSS、RunStats (release)

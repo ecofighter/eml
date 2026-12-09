@@ -1,9 +1,9 @@
 //! 型付き HIR からブロックの列への変換 (docs/spec/core-ir.md)。translate の直後の形を見る。
 
 use crate::common::{
-    core_text, core_text_files, core_text_with_positions, function, if_switches, lir_text,
+    core_text, core_text_files, core_text_with_origins, function, if_switches, lir_text,
 };
-use eml_core_ir::{Pass, parse, pretty_with_positions};
+use eml_core_ir::{Pass, parse, pretty_with_origins};
 use eml_lir::{Mark, StmtKind, TermKind};
 
 #[test]
@@ -199,7 +199,7 @@ fn a_chain_of_returned_continuations_folds_in_one_pass() {
 fn every_extern_call_carries_the_position_of_its_callee() {
     // 演算子の呼び出しは演算子のトークンの位置を、名前で呼ぶ extern は名前の位置を持つ
     let text = "main : Unit -> <IO, Panic> Unit\nmain () =\n  let n = 10 / 2\n  println (show n)";
-    insta::assert_snapshot!(function(&core_text_with_positions(text), "main"), @r#"
+    insta::assert_snapshot!(function(&core_text_with_origins(text), "main"), @r#"
     fn main(p.0: unit) -> unit {
       let t.1: int = extern "Prelude.Div Int./"(10, 2) @"test.em":3:14
       let t.2: obj = extern "Prelude.Show Int.show"(t.1) @"test.em":4:12
@@ -213,7 +213,7 @@ fn every_extern_call_carries_the_position_of_its_callee() {
 fn each_reference_to_an_extern_as_a_value_gets_its_own_wrapper() {
     // 包む関数は参照の場所ごとに作り、その場所の位置を持つ。実行時エラーが参照した場所を指すようにするためである
     let text = "apply : (a -> <e> b) -> a -> <e> b\napply f x = f x\n\nmain : Unit -> <IO> Unit\nmain () =\n  apply println \"a\"\n  let say = println\n  say \"b\"";
-    insta::assert_snapshot!(core_text_with_positions(text), @r#"
+    insta::assert_snapshot!(core_text_with_origins(text), @r#"
     effect Prelude.IO { never io_failed(enum, obj) -> never }
     effect Prelude.Panic { never panicked(obj) -> never }
     fn "apply@[String, Unit]"(f.0: tobj poly, x.1: obj) -> unit {
@@ -251,7 +251,7 @@ fn the_file_table_holds_only_the_paths_that_positions_use() {
         "main : Unit -> <IO> Unit\nmain () = if not True then println \"a\" else println \"b\"";
     let program = eml_test_support::core_until(text, Pass::Translate);
     assert_eq!(program.files, ["test.em"]);
-    let read = parse(&pretty_with_positions(&program)).unwrap_or_else(|error| panic!("{error}"));
+    let read = parse(&pretty_with_origins(&program)).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(read.files, program.files);
 }
 
@@ -1877,7 +1877,7 @@ fn arrows_with_different_masks_are_applied_apart() {
 #[test]
 fn a_saturated_fork_join_is_a_par_call() {
     let text = "import Std.Par\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let (y, m) = Par.par (fn () -> 0.25) (fn () -> 7)\n  println (show (y, m))";
-    insta::assert_snapshot!(function(&core_text_with_positions(text), "Std.Par.par@[Float, Int]"), @r#"
+    insta::assert_snapshot!(function(&core_text_with_origins(text), "Std.Par.par@[Float, Int]"), @r#"
     fn "Std.Par.par@[Float, Int]"(f.0: tobj poly, g.1: tobj poly) -> (,){float, int} {
       let c.2: tobj poly = closure "Std.Par.par@[Float, Int]$lambda0"(f.0)
       let c.3: tobj poly = closure "Std.Par.par@[Float, Int]$lambda1"(g.1)

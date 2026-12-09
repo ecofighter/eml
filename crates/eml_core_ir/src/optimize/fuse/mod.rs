@@ -20,7 +20,7 @@ mod inline;
 mod known_con;
 
 use crate::tail::pure;
-use crate::{CoreFn, FnRef, Program, Rhs, Stmt};
+use crate::{CoreFn, FnRef, Program, Rhs, StmtKind};
 use eml_extern::CFunction;
 use eml_lir::{Atom, FnIdx, Layout, Structs, VarId};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -126,7 +126,8 @@ pub(crate) fn fuse(program: &mut Program) {
 }
 
 /// 書き換えている間だけ関数の表に置く空の関数。書き換えている関数は再帰しないので、自分を展開しようとはしない。
-fn placeholder() -> CoreFn {
+/// スコープの表は空にせず、書き換える関数の表を写す (docs/spec/lir.mdの「出どころ」)。
+fn placeholder(scopes: Vec<eml_lir::Scope>) -> CoreFn {
     CoreFn {
         name: String::new(),
         internal: false,
@@ -137,6 +138,7 @@ fn placeholder() -> CoreFn {
         ret: eml_lir::Repr::Unit,
         ret_mark: eml_lir::Mark::Unr,
         blocks: Vec::new(),
+        scopes,
     }
 }
 
@@ -145,7 +147,8 @@ impl Fuser<'_> {
     /// 後のコードなので、その中の呼び出しは呼び出し先で決めてあり、展開し直さない。そのあと片付け、既知の
     /// コンストラクタ、既知の閉包、複製の規則を、どれも当たらなくなるまで繰り返す。
     fn fuse_at(&mut self, index: usize) {
-        let mut function = std::mem::replace(&mut self.functions[index], placeholder());
+        let scopes = self.functions[index].scopes.clone();
+        let mut function = std::mem::replace(&mut self.functions[index], placeholder(scopes));
         self.status[index] = Status::Active;
         self.stack.push(index);
         if index < self.base {
@@ -333,14 +336,14 @@ fn drop_dead_pure_lets(function: &mut CoreFn, c_functions: &[CFunction]) -> bool
         block
             .stmts
             .iter()
-            .for_each(|stmt| stmt.for_each_atom(&mut count));
-        block.term.for_each_atom(&mut count);
+            .for_each(|stmt| stmt.kind.for_each_atom(&mut count));
+        block.term.kind.for_each_atom(&mut count);
     }
     let mut dropped = false;
     for block in function.blocks.iter_mut().rev() {
         let mut keep = vec![true; block.stmts.len()];
         for (position, stmt) in block.stmts.iter().enumerate().rev() {
-            if let Stmt::Let { var, rhs } = stmt
+            if let StmtKind::Let { var, rhs } = &stmt.kind
                 && uses[var.0 as usize] == 0
                 && (pure(rhs, c_functions) || drops_constant(rhs))
             {

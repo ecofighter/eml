@@ -27,7 +27,7 @@ use super::recompute_yields;
 use super::specialize::limited;
 use crate::liveness::{join_live, live_before_term, step_back};
 use crate::tail::tail_position_call;
-use crate::{Call, CoreFn, Program, Rhs, Stmt, Term};
+use crate::{Call, CoreFn, Program, Rhs, Stmt, StmtKind, Term, TermKind};
 use eml_extern::CFunction;
 use eml_lir::{Atom, BlockId, FnIdx, Mark, OperationInfo, Repr, VarId, VarInfo, push_var};
 
@@ -68,10 +68,10 @@ impl ClauseForm {
         }
         let mut returns = 0;
         for block in &clause.blocks {
-            if let Term::Return(_) = block.term {
+            if let TermKind::Return(_) = block.term.kind {
                 let resumed = tail_position_call(block, c_functions).is_some_and(|(at, call)| {
                     matches!(call, Call::Resume { k: Atom::Var(var), .. } if *var == k)
-                        && matches!(&block.stmts[at], Stmt::Let {
+                        && matches!(&block.stmts[at].kind, StmtKind::Let {
                             var: _,
                             rhs: Rhs::Call { call: _, mask },
                         } if mask.is_empty())
@@ -88,8 +88,8 @@ impl ClauseForm {
             block
                 .stmts
                 .iter()
-                .for_each(|stmt| stmt.for_each_atom(&mut count));
-            block.term.for_each_atom(&mut count);
+                .for_each(|stmt| stmt.kind.for_each_atom(&mut count));
+            block.term.kind.for_each_atom(&mut count);
         }
         if uses == returns {
             ClauseForm::Resuming
@@ -107,8 +107,8 @@ fn handles(function: &CoreFn) -> bool {
         .flat_map(|block| &block.stmts)
         .any(|stmt| {
             matches!(
-                stmt,
-                Stmt::Let {
+                &stmt.kind,
+                StmtKind::Let {
                     var: _,
                     rhs: Rhs::Call {
                         call: Call::Handle { .. },
@@ -140,8 +140,9 @@ fn keeps_k(program: &Program, clause: &CoreFn, stateful: bool) -> bool {
     let mut fitting = 0;
     for block in &clause.blocks {
         for stmt in &block.stmts {
-            stmt.for_each_atom(|atom| uses += usize::from(atom == k));
-            let Stmt::Let { var: _, rhs } = stmt else {
+            stmt.kind
+                .for_each_atom(|atom| uses += usize::from(atom == k));
+            let StmtKind::Let { var: _, rhs } = &stmt.kind else {
                 continue;
             };
             fitting += usize::from(match rhs {
@@ -158,6 +159,7 @@ fn keeps_k(program: &Program, clause: &CoreFn, stateful: bool) -> bool {
         }
         block
             .term
+            .kind
             .for_each_atom(|atom| uses += usize::from(atom == k));
     }
     uses == fitting
@@ -340,8 +342,14 @@ fn round(program: &mut Program, translated: &[bool], table: &mut Table) -> bool 
         .iter()
         .zip(calls)
         .map(|(handler, copy)| {
-            let stmts = site_stmts(program, table, handler, copy, &tuples);
-            (handler.site, stmts)
+            // handleの文に代わる文は、その出どころを持つ(docs/spec/lir.mdの「出どころ」)
+            let site = handler.site;
+            let at = program.function(site.owner).block(site.block).stmts[site.stmt].at;
+            let stmts = site_stmts(program, table, handler, copy, &tuples)
+                .into_iter()
+                .map(|kind| Stmt::new(at, kind))
+                .collect();
+            (site, stmts)
         })
         .collect();
     rewrites.sort_by_key(|(site, _)| std::cmp::Reverse((site.owner.0, site.block.0, site.stmt)));
@@ -354,8 +362,8 @@ fn round(program: &mut Program, translated: &[bool], table: &mut Table) -> bool 
     for handler in &handlers {
         let owner = &mut program.functions[handler.site.owner.0 as usize];
         for block in &mut owner.blocks {
-            block.stmts.retain(|stmt| match stmt {
-                Stmt::Let {
+            block.stmts.retain(|stmt| match &stmt.kind {
+                StmtKind::Let {
                     var,
                     rhs: Rhs::MakeClosure(..),
                 } => !handler.closures.contains(var),
@@ -380,10 +388,10 @@ fn site_stmts(
     handler: &Handler,
     copy: FnIdx,
     tuples: &Tuples,
-) -> Vec<Stmt> {
+) -> Vec<StmtKind> {
     let owner = &program.functions[handler.site.owner.0 as usize];
-    let Stmt::Let { var: x, rhs: _ } =
-        owner.blocks[handler.site.block.0 as usize].stmts[handler.site.stmt]
+    let StmtKind::Let { var: x, rhs: _ } =
+        owner.blocks[handler.site.block.0 as usize].stmts[handler.site.stmt].kind
     else {
         unreachable!("a site is a `let`");
     };
@@ -399,7 +407,7 @@ fn site_stmts(
         if handler.stateful() {
             args.push(handler.init);
         }
-        return vec![Stmt::Let {
+        return vec![StmtKind::Let {
             var: x,
             rhs: call(copy, args),
         }];
@@ -431,7 +439,7 @@ fn site_stmts(
         value.map_or(Atom::Unit, Atom::Var),
         state.map_or(Atom::Unit, Atom::Var),
     ]);
-    stmts.push(Stmt::Let {
+    stmts.push(StmtKind::Let {
         var: x,
         rhs: call(ret.function, ret_args),
     });
@@ -445,14 +453,14 @@ fn sites(program: &Program, owner: FnIdx) -> Vec<Site> {
     let mut sites = Vec::new();
     for (index, block) in function.blocks.iter().enumerate() {
         for (stmt, statement) in block.stmts.iter().enumerate() {
-            if let Stmt::Let {
+            if let StmtKind::Let {
                 var: _,
                 rhs:
                     Rhs::Call {
                         call: Call::Handle { body, .. },
                         mask: _,
                     },
-            } = statement
+            } = &statement.kind
                 && (matches!(body, Atom::Fn(_))
                     || matches!(body, Atom::Var(var) if known.contains_key(var)))
             {
@@ -475,7 +483,7 @@ fn eligible(
     touch: &mut FxHashMap<u32, Vec<bool>>,
 ) -> Option<Handler> {
     let owner = program.function(site.owner);
-    let Stmt::Let {
+    let StmtKind::Let {
         var: _,
         rhs:
             Rhs::Call {
@@ -489,7 +497,7 @@ fn eligible(
                     },
                 mask,
             },
-    } = &owner.blocks[site.block.0 as usize].stmts[site.stmt]
+    } = &owner.blocks[site.block.0 as usize].stmts[site.stmt].kind
     else {
         unreachable!("a site is a handle");
     };
@@ -507,8 +515,8 @@ fn eligible(
         block
             .stmts
             .iter()
-            .for_each(|stmt| stmt.for_each_atom(&mut count));
-        block.term.for_each_atom(&mut count);
+            .for_each(|stmt| stmt.kind.for_each_atom(&mut count));
+        block.term.kind.for_each_atom(&mut count);
     }
     // 捕獲を複製の引数に開くので、閉包をほかの所でも使うと、`unr` でない捕獲を2か所で消費することになる
     let mut closures = Vec::new();
@@ -644,10 +652,10 @@ fn path(
         for block in &program.function(function).blocks {
             let tail = tail_position_call(block, &program.c_functions).map(|(at, _)| at);
             for (at, stmt) in block.stmts.iter().enumerate() {
-                let Stmt::Let {
+                let StmtKind::Let {
                     var: _,
                     rhs: Rhs::Call { call, mask },
-                } = stmt
+                } = &stmt.kind
                 else {
                     continue;
                 };
@@ -697,14 +705,14 @@ fn performs_fit(
     path.iter().all(|&function| {
         let function = program.function(function);
         targeted(function, effect).all(|(block, stmt)| {
-            let Stmt::Let {
+            let StmtKind::Let {
                 var: _,
                 rhs:
                     Rhs::Call {
                         call: Call::Perform { op, args, .. },
                         mask: _,
                     },
-            } = &function.blocks[block.0 as usize].stmts[stmt]
+            } = &function.blocks[block.0 as usize].stmts[stmt].kind
             else {
                 unreachable!("a targeted statement is a perform");
             };
@@ -738,8 +746,8 @@ fn targeted(function: &CoreFn, effect: u32) -> impl Iterator<Item = (BlockId, us
                 .stmts
                 .iter()
                 .enumerate()
-                .filter_map(move |(at, stmt)| match stmt {
-                    Stmt::Let {
+                .filter_map(move |(at, stmt)| match &stmt.kind {
+                    StmtKind::Let {
                         var: _,
                         rhs:
                             Rhs::Call {
@@ -934,7 +942,7 @@ impl Copies<'_> {
 
         let performs: Vec<(BlockId, usize)> = targeted(&code, shape.effect).collect();
         for block in 0..code.blocks.len() {
-            let Term::Return(value) = code.blocks[block].term else {
+            let TermKind::Return(value) = code.blocks[block].term.kind else {
                 continue;
             };
             let tail = match tail_position_call(&code.blocks[block], &program.c_functions) {
@@ -944,25 +952,31 @@ impl Copies<'_> {
                 _ => None,
             };
             let var = push_var(&mut code.vars, returned.clone());
-            let rhs = match tail {
+            // 末尾の呼び出しを複製への呼び出しに替えるなら、元の呼び出しの文の出どころを保つ。`return`から
+            // `return`の節の呼び出しを作るなら、`return`の出どころを受ける (docs/spec/lir.mdの「出どころ」)
+            let (rhs, origin) = match tail {
                 Some((at, target, mut args)) => {
+                    let origin = code.blocks[block].stmts[at].at;
                     code.blocks[block].stmts.truncate(at);
                     args.extend(all_captures.iter().copied());
                     args.extend(state.map(Atom::Var));
-                    Call::Direct(self.copy(target, shape), args)
+                    (Call::Direct(self.copy(target, shape), args), origin)
                 }
                 None => {
                     let mut args = captures.last().expect("a return clause").clone();
                     args.extend([value, state.map_or(Atom::Unit, Atom::Var)]);
-                    Call::Direct(shape.ret(), args)
+                    (Call::Direct(shape.ret(), args), code.blocks[block].term.at)
                 }
             };
             let block = &mut code.blocks[block];
-            block.stmts.push(Stmt::Let {
-                var,
-                rhs: Rhs::call(rhs),
-            });
-            block.term = Term::Return(Atom::Var(var));
+            block.stmts.push(Stmt::new(
+                origin,
+                StmtKind::Let {
+                    var,
+                    rhs: Rhs::call(rhs),
+                },
+            ));
+            block.term.kind = TermKind::Return(Atom::Var(var));
         }
 
         let mut copy = Rewrite {
@@ -988,7 +1002,7 @@ impl Copies<'_> {
                 for later in source.stmts[stmt + 1..end].iter().rev() {
                     step_back(later, &mut live);
                 }
-                let Stmt::Let { var: result, .. } = source.stmts[stmt] else {
+                let StmtKind::Let { var: result, .. } = source.stmts[stmt].kind else {
                     unreachable!("a targeted statement is a `let`");
                 };
                 live.remove(&result);
@@ -1039,14 +1053,14 @@ impl Copies<'_> {
         live: Vec<VarId>,
     ) {
         let program = self.program;
-        let Stmt::Let {
+        let StmtKind::Let {
             var: result,
             rhs:
                 Rhs::Call {
                     call: Call::Perform { op, args, .. },
                     mask: _,
                 },
-        } = &copy.code.block(block).stmts[stmt]
+        } = &copy.code.block(block).stmts[stmt].kind
         else {
             unreachable!("a targeted statement is a perform");
         };
@@ -1258,14 +1272,16 @@ fn end(
         repr: Repr::Unit,
         mark: Mark::Unr,
     };
+    // `perform`に代わる文と`return`は、その出どころを持つ(docs/spec/lir.mdの「出どころ」)
+    let at = code.block(block).stmts[stmt].at;
     let mut stmts = Vec::new();
     for var in released {
-        stmts.push(Stmt::Let {
+        stmts.push(StmtKind::Let {
             var: push_var(&mut code.vars, unit.clone()),
             rhs: Rhs::Drop(Atom::Var(var)),
         });
     }
-    stmts.extend(closure.map(|(var, rhs)| Stmt::Let { var, rhs }));
+    stmts.extend(closure.map(|(var, rhs)| StmtKind::Let { var, rhs }));
     let var = push_var(
         &mut code.vars,
         VarInfo {
@@ -1274,14 +1290,15 @@ fn end(
             mark: returned.ret_mark,
         },
     );
-    stmts.push(Stmt::Let {
+    stmts.push(StmtKind::Let {
         var,
         rhs: Rhs::call(call),
     });
     let host = &mut code.blocks[block.0 as usize];
     host.stmts.truncate(stmt);
-    host.stmts.extend(stmts);
-    host.term = Term::Return(Atom::Var(var));
+    host.stmts
+        .extend(stmts.into_iter().map(|kind| Stmt::new(at, kind)));
+    host.term = Term::new(at, TermKind::Return(Atom::Var(var)));
 }
 
 /// 複製を `perform` の地点で終えるときに手放す、`unr` でない値。節と `return` の節の捕獲と、`perform` の後で

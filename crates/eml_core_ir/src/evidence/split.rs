@@ -11,8 +11,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::liveness::{join_live, live_before_term, live_in, step_back};
 use crate::tail::tail_position_call;
-use crate::{Block, Call, CoreFn, Program, Rhs, Stmt, Term};
-use eml_lir::{Atom, BlockId, FnIdx, Mark, MaskItem, Prim, Repr, VarId, VarInfo, operation};
+use crate::{Block, Call, CoreFn, Program, Rhs, Stmt, StmtKind, Term, TermKind};
+use eml_lir::{At, Atom, BlockId, FnIdx, Mark, MaskItem, Prim, Repr, VarId, VarInfo, operation};
 
 use super::{Helpers, captured_mark, direct, dummy, reserve, yield_switch};
 
@@ -57,7 +57,10 @@ pub(crate) fn split(
     }
     let source = original.clone();
     let continuations = (0..points.len())
-        .map(|n| reserve(program, &format!("{}$k{n}", source.name)))
+        .map(|n| {
+            let name = format!("{}$k{n}", source.name);
+            reserve(program, &name, source.scopes.clone())
+        })
         .collect();
     // 地点はブロックの順に並ぶので、ブロックごとの範囲は二分探索で決まる
     let by_block = (0..source.blocks.len() as u32)
@@ -131,10 +134,10 @@ fn yield_points(
         for (at, stmt) in block.stmts.iter().enumerate() {
             // `IO` の extern と `never` の操作の節の呼び出しは、中断しても継続を作らずに巻き戻すので、地点にしない
             // (docs/spec/core-ir.md の「IO の extern」「`perform` と節の3つの形」)
-            let Stmt::Let {
+            let StmtKind::Let {
                 var,
                 rhs: Rhs::Call { call, mask: _ },
-            } = stmt
+            } = &stmt.kind
             else {
                 continue;
             };
@@ -164,8 +167,8 @@ fn yield_points(
             debug_assert!(
                 mask.is_none()
                     || matches!(
-                        block.stmts.get(at + 1),
-                        Some(Stmt::Let {
+                        block.stmts.get(at + 1).map(|stmt| &stmt.kind),
+                        Some(StmtKind::Let {
                             var: _,
                             rhs: Rhs::Prim(Prim::EvvSet, _),
                         })
@@ -247,9 +250,9 @@ impl<'a> Splitter<'a> {
         let mut stack = Vec::new();
         let follow = |segment: &Segment, stack: &mut Vec<BlockId>| {
             if segment.points.is_empty()
-                && let Term::Switch { .. } = &self.source.block(segment.block).term
+                && let TermKind::Switch { .. } = &self.source.block(segment.block).term.kind
             {
-                stack.extend(self.source.block(segment.block).term.successors());
+                stack.extend(self.source.block(segment.block).term.kind.successors());
             }
         };
         follow(&first, &mut stack);
@@ -284,7 +287,8 @@ impl<'a> Splitter<'a> {
         if let Some(&join) = self.joins.get(&block) {
             return join;
         }
-        let join = reserve(program, &format!("{}$j{}", self.source.name, block.0));
+        let name = format!("{}$j{}", self.source.name, block.0);
+        let join = reserve(program, &name, self.source.scopes.clone());
         self.joins.insert(block, join);
         self.pending.push(block);
         join
@@ -293,7 +297,8 @@ impl<'a> Splitter<'a> {
     /// 継続の関数 `f$kN` は κ に合成する値として生まれるので内部の関数にし、直接呼ばれるだけの合流のブロックの関数
     /// `f$jJ` は内部の関数にしない (`internal`)。`f$kN` は捕獲 (生きている変数) より後ろの再開の値と結果を一様にする。
     /// `f$jJ` は継続のコードからだけ末尾で呼ばれるので、結果だけを一様にし、そこで末尾呼び出しを保つ
-    /// (docs/spec/lir.md の「関数の ABI」、docs/spec/core-ir.md の「継続の関数」)。
+    /// (docs/spec/lir.mdの「関数のABI」、docs/spec/core-ir.mdの「継続の関数」)。どちらも元の関数のスコープの表を
+    /// 持つ(docs/spec/lir.mdの「出どころ」)。
     fn continuation(&self, idx: FnIdx, program: &Program, body: Out, internal: bool) -> CoreFn {
         let (vars, blocks) = body.compact();
         let mut function = CoreFn {
@@ -306,6 +311,7 @@ impl<'a> Splitter<'a> {
             ret: self.source.ret,
             ret_mark: self.source.ret_mark,
             blocks,
+            scopes: self.source.scopes.clone(),
         };
         let captured = function.params().len() - usize::from(internal);
         function.split = Some(captured as u32);
@@ -369,7 +375,10 @@ impl<'a> Splitter<'a> {
             out.blocks.push(Block {
                 params: mem::take(&mut params),
                 stmts: mem::take(&mut stmts),
-                term: yield_switch(yielding, BlockId(here + 2), BlockId(here + 1)),
+                term: Term::new(
+                    At::NONE,
+                    yield_switch(yielding, BlockId(here + 2), BlockId(here + 1)),
+                ),
             });
             let slow = slow_path(program, helpers, out, point, continuation, ret);
             out.blocks.push(slow);
@@ -383,24 +392,25 @@ impl<'a> Splitter<'a> {
                 out.blocks.push(Block {
                     params: Vec::new(),
                     stmts,
-                    term: Term::Return(Atom::Var(r)),
+                    term: Term::new(At::NONE, TermKind::Return(Atom::Var(r))),
                 });
                 return;
             }
         }
         stmts.extend_from_slice(&block.stmts[next..]);
-        let term = match &block.term {
-            Term::Jump { target, args } if out.mode == Mode::Interval => {
+        let term = match &block.term.kind {
+            TermKind::Jump { target, args } if out.mode == Mode::Interval => {
                 let join = self.join(program, *target);
                 let mut call_args: Vec<Atom> =
                     self.join_live(*target).into_iter().map(Atom::Var).collect();
                 call_args.extend_from_slice(args);
                 let r = out.bind(&mut stmts, "r", ret, ret_mark, direct(join, call_args));
-                Term::Return(Atom::Var(r))
+                Term::new(At::NONE, TermKind::Return(Atom::Var(r)))
             }
-            term => {
-                let mut term = term.clone();
-                term.for_each_successor_mut(|target| *target = out.starts[target]);
+            _ => {
+                let mut term = block.term.clone();
+                term.kind
+                    .for_each_successor_mut(|target| *target = out.starts[target]);
                 term
             }
         };
@@ -468,7 +478,7 @@ impl Out<'_> {
     ) -> VarId {
         let var = VarId((self.source.len() + self.added.len()) as u32);
         self.added.push(VarInfo::new(name, repr, mark));
-        stmts.push(Stmt::Let { var, rhs });
+        stmts.push(Stmt::new(At::NONE, StmtKind::Let { var, rhs }));
         var
     }
 
@@ -547,6 +557,6 @@ fn slow_path(
     Block {
         params: Vec::new(),
         stmts,
-        term: Term::Return(value),
+        term: Term::new(At::NONE, TermKind::Return(value)),
     }
 }

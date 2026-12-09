@@ -7,7 +7,7 @@ use eml_extern::Extern;
 use eml_hir::{Program as HirProgram, TypeDefId, TypeDefKind};
 use eml_types::{InstanceNode, TypeId, TypeStore};
 
-use crate::{Call, CoreFn, Rhs, Stmt, Term};
+use crate::{Call, CoreFn, Rhs, StmtKind, TermKind};
 use eml_lir::{
     Atom, BlockId, Case, CasePattern, Ctor, EQ, FALSE, FnIdx, LayoutId, Mark, Repr, TRUE, TUPLE,
     VarId, VarInfo,
@@ -90,9 +90,14 @@ pub(super) fn generate(
     };
     debug_assert_eq!(generator.next, generator.calls.len(), "every call is used");
     // 生成した関数は多くの関数から呼ばれるので、内部の関数にしない
-    generator
-        .builder
-        .finish(name.to_string(), false, false, ret, Mark::Unr)
+    generator.builder.finish(
+        name.to_string(),
+        false,
+        false,
+        ret,
+        Mark::Unr,
+        &mut generator.program.sources,
+    )
 }
 
 pub(super) fn shape(
@@ -180,7 +185,7 @@ impl Generator<'_> {
             x,
             y,
             |this, a, b| this.eq_fields(a, b),
-            |this, _, _| this.builder.terminate(Term::Return(Atom::Tag(FALSE))),
+            |this, _, _| this.builder.terminate(TermKind::Return(Atom::Tag(FALSE))),
         );
         Repr::Enum
     }
@@ -188,16 +193,16 @@ impl Generator<'_> {
     /// フィールドの組を左から `==` で比べ、`False` が出たら `False` を返す。最後の組の結果は全体の結果である。
     fn eq_fields(&mut self, a: &[VarId], b: &[VarId]) {
         let Some(last) = a.len().checked_sub(1) else {
-            return self.builder.terminate(Term::Return(Atom::Tag(TRUE)));
+            return self.builder.terminate(TermKind::Return(Atom::Tag(TRUE)));
         };
         for (k, (&a, &b)) in a.iter().zip(b).enumerate() {
             let result = self.call(vec![Atom::Var(a), Atom::Var(b)], Repr::Enum);
             if k == last {
-                return self.builder.terminate(Term::Return(result));
+                return self.builder.terminate(TermKind::Return(result));
             }
             let (on_false, on_true) = self.branch_bool(result);
             self.builder.reopen(on_false);
-            self.builder.terminate(Term::Return(Atom::Tag(FALSE)));
+            self.builder.terminate(TermKind::Return(Atom::Tag(FALSE)));
             self.builder.reopen(on_true);
         }
     }
@@ -223,10 +228,9 @@ impl Generator<'_> {
                     Rhs::Extern {
                         ext: Extern::IntCompare.into(),
                         args: vec![left, right],
-                        at: None,
                     },
                 );
-                this.builder.terminate(Term::Return(result));
+                this.builder.terminate(TermKind::Return(result));
             },
         );
         Repr::Enum
@@ -235,16 +239,16 @@ impl Generator<'_> {
     /// フィールドの組を左から `compare` し、最初に `EQ` でない結果を返す。すべて `EQ` なら `EQ` である。
     fn compare_fields(&mut self, a: &[VarId], b: &[VarId]) {
         let Some(last) = a.len().checked_sub(1) else {
-            return self.builder.terminate(Term::Return(Atom::Tag(EQ)));
+            return self.builder.terminate(TermKind::Return(Atom::Tag(EQ)));
         };
         for (k, (&a, &b)) in a.iter().zip(b).enumerate() {
             let result = self.call(vec![Atom::Var(a), Atom::Var(b)], Repr::Enum);
             if k == last {
-                return self.builder.terminate(Term::Return(result));
+                return self.builder.terminate(TermKind::Return(result));
             }
             let (same, other) = self.branch_eq(result);
             self.builder.reopen(other);
-            self.builder.terminate(Term::Return(result));
+            self.builder.terminate(TermKind::Return(result));
             self.builder.reopen(same);
         }
     }
@@ -258,7 +262,7 @@ impl Generator<'_> {
         for (constructor, (_, block)) in all.iter().zip(cases) {
             self.builder.reopen(block);
             let tag = Atom::Int(i64::from(constructor.tag));
-            self.builder.terminate(Term::Return(tag));
+            self.builder.terminate(TermKind::Return(tag));
         }
         Repr::Int
     }
@@ -270,7 +274,7 @@ impl Generator<'_> {
         let x = self.builder.param(named("x", shape.repr));
         let Some(layout) = shape.layout else {
             let unit = self.string("()");
-            self.builder.terminate(Term::Return(unit));
+            self.builder.terminate(TermKind::Return(unit));
             return Repr::Obj;
         };
         match shape.constructors.as_slice() {
@@ -309,7 +313,7 @@ impl Generator<'_> {
         }
         let close = self.string(")");
         let shown = self.concat(shown, close);
-        self.builder.terminate(Term::Return(shown));
+        self.builder.terminate(TermKind::Return(shown));
     }
 
     /// コンストラクタの名前は修飾しない。
@@ -319,7 +323,7 @@ impl Generator<'_> {
         }
         if fields.is_empty() {
             let name = self.string(&constructor.name);
-            return self.builder.terminate(Term::Return(name));
+            return self.builder.terminate(TermKind::Return(name));
         }
         let (shown, precedence) = match constructor.infix {
             Some(precedence) => {
@@ -352,18 +356,17 @@ impl Generator<'_> {
             Rhs::Extern {
                 ext: Extern::IntGt.into(),
                 args: vec![Atom::Var(d), Atom::Int(i64::from(precedence))],
-                at: None,
             },
         );
         let (plain, wrapped) = self.branch_bool(outer);
         self.builder.reopen(plain);
-        self.builder.terminate(Term::Return(shown));
+        self.builder.terminate(TermKind::Return(shown));
         self.builder.reopen(wrapped);
         let open = self.string("(");
         let shown = self.concat(open, shown);
         let close = self.string(")");
         let shown = self.concat(shown, close);
-        self.builder.terminate(Term::Return(shown));
+        self.builder.terminate(TermKind::Return(shown));
     }
 
     /// `Name { f1 = …, f2 = … }`。値は中括弧の中なので `show_prec 0` で書く。`Name { … }` は atom なので、`d` によらず
@@ -372,7 +375,7 @@ impl Generator<'_> {
     fn show_record(&mut self, name: &str, names: &[String], fields: &[VarId]) {
         if fields.is_empty() {
             let shown = self.string(&format!("{name} {{}}"));
-            return self.builder.terminate(Term::Return(shown));
+            return self.builder.terminate(TermKind::Return(shown));
         }
         let mut shown = self.string(&format!("{name} {{ "));
         for (k, (field_name, &field)) in names.iter().zip(fields).enumerate() {
@@ -388,14 +391,14 @@ impl Generator<'_> {
         }
         let close = self.string(" }");
         let shown = self.concat(shown, close);
-        self.builder.terminate(Term::Return(shown));
+        self.builder.terminate(TermKind::Return(shown));
     }
 
     /// `show x = show_prec 0 x`。
     fn show(&mut self, shape: &Shape) -> Repr {
         let x = self.builder.param(named("x", shape.repr));
         let shown = self.call(vec![Atom::Int(0), Atom::Var(x)], Repr::Obj);
-        self.builder.terminate(Term::Return(shown));
+        self.builder.terminate(TermKind::Return(shown));
         Repr::Obj
     }
 
@@ -445,7 +448,7 @@ impl Generator<'_> {
             .program
             .data_layout(self.hir, self.store, self.hir.lang.ordering);
         let (same, other) = (self.builder.new_block(), self.builder.new_block());
-        self.builder.terminate(Term::Switch {
+        self.builder.terminate(TermKind::Switch {
             scrutinee: value,
             layout: Some(layout),
             cases: vec![Case {
@@ -516,7 +519,7 @@ impl FnBuilder {
             })
             .collect();
         let default = default.then(|| self.new_block());
-        self.terminate(Term::Switch {
+        self.terminate(TermKind::Switch {
             scrutinee: Atom::Var(scrutinee),
             layout: Some(layout),
             cases: constructors
@@ -543,7 +546,7 @@ impl FnBuilder {
     ) -> Vec<VarId> {
         let fields = self.field_vars(constructor, field);
         if !fields.is_empty() {
-            self.emit(Stmt::Unpack {
+            self.emit(StmtKind::Unpack {
                 value,
                 ctor: Ctor {
                     layout,
@@ -585,7 +588,6 @@ pub(super) fn call_target(
             Rhs::Extern {
                 ext: row.into(),
                 args,
-                at: None,
             },
         ),
         Target::Function(instance) => {

@@ -21,7 +21,7 @@
 
 use crate::liveness;
 use crate::tail::tail_position_call;
-use crate::{Block, Call, CoreFn, Program, Rhs, Stmt, Term};
+use crate::{Block, Call, CoreFn, Program, Rhs, StmtKind, TermKind};
 use eml_extern::RuntimeEntry;
 use eml_lir::check::{
     BlockShape, Context, Dominators, FnSummary, Site, Tables, TermShape, shape, with_tables,
@@ -73,6 +73,19 @@ fn verify_at(program: &Program, level: Level) -> Result<(), VerifyError> {
                 )
             }),
     )?;
+    // 出どころの番号は、LIRへ写す前にどの段でも確かめる(docs/spec/lir.mdの「出どころ」)
+    eml_lir::origins::check(
+        &program.files,
+        &program.sources,
+        program.functions.iter().map(|function| {
+            (
+                function.name.as_str(),
+                function.scopes.as_slice(),
+                function.ats(),
+            )
+        }),
+    )
+    .map_err(|(function, message)| VerifyError { function, message })?;
     // `clause` の印の関数の ABI と `split` は、参照ごとでなく関数ごとに1回だけ確かめる
     for function in &program.functions {
         clause_function(program, function, level)
@@ -142,14 +155,14 @@ fn block_shapes(function: &CoreFn) -> Vec<BlockShape> {
         .iter()
         .map(|block| BlockShape {
             params: block.params.len(),
-            term: match &block.term {
-                Term::Return(_) => TermShape::Exit,
-                Term::Jump { target, args } => TermShape::Jump {
+            term: match &block.term.kind {
+                TermKind::Return(_) => TermShape::Exit,
+                TermKind::Jump { target, args } => TermShape::Jump {
                     target: *target,
                     args: args.len(),
                 },
-                Term::Switch { .. } => TermShape::Switch {
-                    targets: block.term.successors().collect(),
+                TermKind::Switch { .. } => TermShape::Switch {
+                    targets: block.term.kind.successors().collect(),
                 },
             },
         })
@@ -202,18 +215,18 @@ impl<'a> Checker<'a> {
                 block: index,
                 index: at as i64,
             };
-            self.check_stmt(stmt)?;
+            self.check_stmt(&stmt.kind)?;
         }
         self.cx.at = Site {
             block: index,
             index: block.stmts.len() as i64,
         };
-        self.check_term(&block.term)
+        self.check_term(&block.term.kind)
     }
 
-    fn check_stmt(&mut self, stmt: &Stmt) -> Result<(), String> {
+    fn check_stmt(&mut self, stmt: &StmtKind) -> Result<(), String> {
         match stmt {
-            Stmt::Let { var, rhs } => {
+            StmtKind::Let { var, rhs } => {
                 self.check_rhs(*var, rhs)?;
                 match rhs {
                     Rhs::Call { call, mask: _ } => {
@@ -223,11 +236,7 @@ impl<'a> Checker<'a> {
                     Rhs::MakeClosure(target, args) => {
                         self.cx.note_closure(*var, *target, args.len());
                     }
-                    Rhs::Extern {
-                        ext,
-                        args: _,
-                        at: _,
-                    } => {
+                    Rhs::Extern { ext, args: _ } => {
                         self.cx
                             .note_never(*var, self.program.row(*ext).ret == OpRet::Never);
                     }
@@ -239,7 +248,7 @@ impl<'a> Checker<'a> {
                 }
                 self.cx.define(*var, self.cx.at)
             }
-            Stmt::Unpack {
+            StmtKind::Unpack {
                 value,
                 ctor,
                 fields,
@@ -251,14 +260,14 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn check_term(&mut self, term: &Term) -> Result<(), String> {
+    fn check_term(&mut self, term: &TermKind) -> Result<(), String> {
         match term {
-            Term::Return(atom) => {
+            TermKind::Return(atom) => {
                 self.use_atom(*atom)?;
                 self.cx
                     .check_returned(*atom, self.function.ret, self.function.ret_mark)
             }
-            Term::Jump { target, args } => {
+            TermKind::Jump { target, args } => {
                 let params = &self.function.block(*target).params;
                 for (&arg, &param) in args.iter().zip(params) {
                     self.cx.check_passed(*target, arg, param)?;
@@ -268,7 +277,7 @@ impl<'a> Checker<'a> {
                 }
                 Ok(())
             }
-            Term::Switch {
+            TermKind::Switch {
                 scrutinee,
                 layout,
                 cases,
@@ -344,7 +353,7 @@ impl<'a> Checker<'a> {
                     "captures",
                 )?;
             }
-            Rhs::Extern { ext, args, at: _ } => self.cx.check_extern(var, *ext, args)?,
+            Rhs::Extern { ext, args } => self.cx.check_extern(var, *ext, args)?,
             Rhs::Prim(prim, args) => {
                 // 根の基本操作と、`var` の節の空の配列は translate が作る (docs/spec/lir.md の「基本操作」)
                 if self.level == Level::Translated

@@ -1,8 +1,8 @@
 //! Core IR のテキストの形 (docs/implementation/testing.md の「Core IR のテキストの形」)。`parse` が読んだものを
 //! `pretty` で表示すると元のテキストに戻ることと、構文の誤りの報告を確かめる。
 
-use eml_core_ir::{Call, Program, Rhs, Stmt, parse, pretty};
-use eml_lir::{Atom, BlockId, Mark, MaskItem, ParseError, Repr, VarId};
+use eml_core_ir::{Call, Program, Rhs, Stmt, StmtKind, parse, pretty};
+use eml_lir::{At, Atom, BlockId, Mark, MaskItem, ParseError, Repr, ScopeId, VarId};
 
 /// 読んで表示し直すと元に戻ることを確かめ、読んだプログラムを返す。
 fn round_trip(text: &str) -> Program {
@@ -38,19 +38,22 @@ fn h(s.0: int, b.1: tobj, a.2: tobj, x.3: tobj, r.4: tobj) -> int {
     let f = &program.functions[0];
     assert_eq!(
         f.blocks[0].stmts[0],
-        Stmt::Let {
-            var: VarId(5),
-            rhs: Rhs::Call {
-                call: Call::Handle {
-                    effect: 0,
-                    init: v(0),
-                    body: v(1),
-                    clauses: vec![v(2), v(3)],
-                    ret: v(4),
+        Stmt::new(
+            At::NONE,
+            StmtKind::Let {
+                var: VarId(5),
+                rhs: Rhs::Call {
+                    call: Call::Handle {
+                        effect: 0,
+                        init: v(0),
+                        body: v(1),
+                        clauses: vec![v(2), v(3)],
+                        ret: v(4),
+                    },
+                    mask: Vec::new(),
                 },
-                mask: Vec::new(),
             },
-        }
+        )
     );
 }
 
@@ -94,34 +97,40 @@ fn f(x.0: int) -> int {
     let f = &program.functions[0];
     assert_eq!(
         f.blocks[0].stmts[0],
-        Stmt::Let {
-            var: VarId(1),
-            rhs: Rhs::Call {
-                call: Call::Perform {
-                    effect: 0,
-                    op: 0,
-                    resumable: true,
-                    args: vec![v(0)],
+        Stmt::new(
+            At::NONE,
+            StmtKind::Let {
+                var: VarId(1),
+                rhs: Rhs::Call {
+                    call: Call::Perform {
+                        effect: 0,
+                        op: 0,
+                        resumable: true,
+                        args: vec![v(0)],
+                    },
+                    mask: Vec::new(),
                 },
-                mask: Vec::new(),
             },
-        }
+        )
     );
     // `never` はテキストに書いたとおりに読む。エフェクトの表と合うかは verifier が確かめる
     assert_eq!(
         f.blocks[0].stmts[1],
-        Stmt::Let {
-            var: VarId(2),
-            rhs: Rhs::Call {
-                call: Call::Perform {
-                    effect: 0,
-                    op: 1,
-                    resumable: false,
-                    args: vec![v(1)],
+        Stmt::new(
+            At::NONE,
+            StmtKind::Let {
+                var: VarId(2),
+                rhs: Rhs::Call {
+                    call: Call::Perform {
+                        effect: 0,
+                        op: 1,
+                        resumable: false,
+                        args: vec![v(1)],
+                    },
+                    mask: Vec::new(),
                 },
-                mask: Vec::new(),
             },
-        }
+        )
     );
     round_trip(
         "effect Ask { ask(tobj) -> tobj }\nfn f() -> int {\n  let t.0: int = perform never Ask.ask(1)\n  return t.0\n}\n",
@@ -176,21 +185,24 @@ fn f(k.0: tobj, s.1: int) -> int {
     let f = &program.functions[0];
     assert_eq!(
         f.blocks[0].stmts[0],
-        Stmt::Let {
-            var: VarId(2),
-            rhs: Rhs::Call {
-                call: Call::Resume {
-                    k: v(0),
-                    arg: Atom::Int(1),
-                    state: v(1),
+        Stmt::new(
+            At::NONE,
+            StmtKind::Let {
+                var: VarId(2),
+                rhs: Rhs::Call {
+                    call: Call::Resume {
+                        k: v(0),
+                        arg: Atom::Int(1),
+                        state: v(1),
+                    },
+                    mask: vec![MaskItem {
+                        effect: 0,
+                        keep: 0,
+                        skip: 1,
+                    }],
                 },
-                mask: vec![MaskItem {
-                    effect: 0,
-                    keep: 0,
-                    skip: 1,
-                }],
             },
-        }
+        )
     );
 }
 
@@ -386,29 +398,35 @@ b3:
     .unwrap_or_else(|error| panic!("{error}"));
     let f = &program.functions[0];
 
-    let successors: Vec<BlockId> = f.blocks[0].term.successors().collect();
+    let successors: Vec<BlockId> = f.blocks[0].term.kind.successors().collect();
     assert_eq!(successors, [2, 1, 3].map(BlockId));
-    let successors: Vec<BlockId> = f.blocks[1].term.successors().collect();
+    let successors: Vec<BlockId> = f.blocks[1].term.kind.successors().collect();
     assert_eq!(successors, [BlockId(3)]);
-    assert_eq!(f.blocks[2].term.successors().count(), 0);
+    assert_eq!(f.blocks[2].term.kind.successors().count(), 0);
 
     let mut atoms = Vec::new();
-    f.blocks[0].stmts[0].for_each_atom(|atom| atoms.push(atom));
+    f.blocks[0].stmts[0]
+        .kind
+        .for_each_atom(|atom| atoms.push(atom));
     assert_eq!(atoms, [1, 2, 3, 4].map(v));
     let mut atoms = Vec::new();
-    f.blocks[0].stmts[1].for_each_atom(|atom| atoms.push(atom));
+    f.blocks[0].stmts[1]
+        .kind
+        .for_each_atom(|atom| atoms.push(atom));
     assert_eq!(atoms, [v(0)]);
     let mut atoms = Vec::new();
-    f.blocks[1].term.for_each_atom(|atom| atoms.push(atom));
+    f.blocks[1].term.kind.for_each_atom(|atom| atoms.push(atom));
     assert_eq!(atoms, [v(6), Atom::Int(7)]);
     let mut atoms = Vec::new();
-    f.blocks[2].stmts[0].for_each_atom(|atom| atoms.push(atom));
+    f.blocks[2].stmts[0]
+        .kind
+        .for_each_atom(|atom| atoms.push(atom));
     assert_eq!(atoms, [v(2), v(6)]);
 
-    assert_eq!(f.blocks[0].stmts[0].defs(), [VarId(5)]);
-    assert_eq!(f.blocks[0].stmts[1].defs(), [VarId(6)]);
+    assert_eq!(f.blocks[0].stmts[0].kind.defs(), [VarId(5)]);
+    assert_eq!(f.blocks[0].stmts[1].kind.defs(), [VarId(6)]);
 
-    let mut term = f.blocks[0].term.clone();
+    let mut term = f.blocks[0].term.kind.clone();
     term.for_each_successor_mut(|target| target.0 += 10);
     let successors: Vec<BlockId> = term.successors().collect();
     assert_eq!(successors, [12, 11, 13].map(BlockId));
@@ -582,10 +600,10 @@ fn f(c.0: tobj) -> tobj {
 }
 ",
     );
-    let Stmt::Let {
+    let StmtKind::Let {
         var: _,
         rhs: Rhs::Call { mask, .. },
-    } = &program.functions[0].blocks[0].stmts[0]
+    } = &program.functions[0].blocks[0].stmts[0].kind
     else {
         panic!("not a call");
     };
@@ -602,10 +620,10 @@ fn prompt_marker_round_trips() {
     let program = round_trip(
         "fn f(b.1: tobj, ev.2: obj) -> obj {\n  let x.3: tobj poly = yields apply b.1(()) prompt ev.2\n  return ev.2\n}\n",
     );
-    let Stmt::Let {
+    let StmtKind::Let {
         rhs: Rhs::Call { call, .. },
         ..
-    } = &program.functions[0].blocks[0].stmts[0]
+    } = &program.functions[0].blocks[0].stmts[0].kind
     else {
         panic!("expected a call");
     };
@@ -658,33 +676,38 @@ fn f(a.0: tobj, b.1: tobj) -> obj {
 }
 ";
     let program = parse(text).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(eml_core_ir::pretty_with_positions(&program), text);
+    assert_eq!(eml_core_ir::pretty_with_origins(&program), text);
     round_trip(&text.replace(" @\"main.em\":4:7", ""));
     assert_eq!(
         program.functions[0].blocks[0].stmts[0],
-        Stmt::Let {
-            var: VarId(2),
-            rhs: Rhs::Call {
-                call: Call::Par {
-                    left: v(0),
-                    right: v(1),
-                    pair: eml_lir::Ctor {
-                        layout: eml_lir::LayoutId(0),
-                        tag: 0,
-                    },
-                    at: Some(eml_lir::Loc {
-                        file: 0,
-                        line: 4,
-                        column: 7,
-                    }),
+        Stmt::new(
+            At::at(
+                eml_lir::Loc {
+                    file: 0,
+                    line: 4,
+                    column: 7,
                 },
-                mask: vec![MaskItem {
-                    effect: 0,
-                    keep: 0,
-                    skip: 1,
-                }],
+                ScopeId::ROOT,
+            ),
+            StmtKind::Let {
+                var: VarId(2),
+                rhs: Rhs::Call {
+                    call: Call::Par {
+                        left: v(0),
+                        right: v(1),
+                        pair: eml_lir::Ctor {
+                            layout: eml_lir::LayoutId(0),
+                            tag: 0,
+                        },
+                    },
+                    mask: vec![MaskItem {
+                        effect: 0,
+                        keep: 0,
+                        skip: 1,
+                    }],
+                },
             },
-        }
+        )
     );
 }
 
@@ -705,25 +728,29 @@ fn f(s.0: obj, w.1: enum) -> int {
     let stmts = &program.functions[0].blocks[0].stmts;
     assert_eq!(
         stmts[0],
-        Stmt::Let {
-            var: VarId(2),
-            rhs: Rhs::Extern {
-                ext: ExternRef::CSubmit(CFnId(0)),
-                args: vec![v(0), Atom::Int(3)],
-                at: None,
+        Stmt::new(
+            At::NONE,
+            StmtKind::Let {
+                var: VarId(2),
+                rhs: Rhs::Extern {
+                    ext: ExternRef::CSubmit(CFnId(0)),
+                    args: vec![v(0), Atom::Int(3)],
+                },
             },
-        }
+        )
     );
     assert_eq!(
         stmts[1],
-        Stmt::Let {
-            var: VarId(3),
-            rhs: Rhs::Extern {
-                ext: ExternRef::CTake(CFnId(0)),
-                args: vec![v(2), v(1), v(0)],
-                at: None,
+        Stmt::new(
+            At::NONE,
+            StmtKind::Let {
+                var: VarId(3),
+                rhs: Rhs::Extern {
+                    ext: ExternRef::CTake(CFnId(0)),
+                    args: vec![v(2), v(1), v(0)],
+                },
             },
-        }
+        )
     );
 }
 
@@ -745,14 +772,16 @@ fn f(x.0: int, s.1: obj) -> obj {
     assert_eq!(program.c_functions.len(), 2);
     assert_eq!(
         program.functions[0].blocks[0].stmts[0],
-        Stmt::Let {
-            var: VarId(2),
-            rhs: Rhs::Extern {
-                ext: ExternRef::C(CFnId(1)),
-                args: vec![v(0), v(1), Atom::Unit],
-                at: None,
+        Stmt::new(
+            At::NONE,
+            StmtKind::Let {
+                var: VarId(2),
+                rhs: Rhs::Extern {
+                    ext: ExternRef::C(CFnId(1)),
+                    args: vec![v(0), v(1), Atom::Unit],
+                },
             },
-        }
+        )
     );
 }
 
@@ -794,4 +823,60 @@ fn entry$main(t.0: obj lin) -> obj lin {
     assert_eq!(program.entry, eml_lir::FnIdx(1));
     let program = round_trip("fn f() -> unit {\n  return ()\n}\n");
     assert_eq!(program.root, None);
+}
+
+/// 文と終端の出どころと、関数のスコープの表を`pretty_with_origins`で書いて読み戻す。`pretty`はどちらも書かない。
+/// 書き方はLIRと同じである(docs/spec/lir.mdの「出どころ」)。
+#[test]
+fn origins_round_trip() {
+    let text = "\
+layout (,) { (,)(tobj, tobj) }
+fn g(a.0: int) -> int {
+  return a.0
+}
+fn f(x.0: int, a.1: tobj, b.2: tobj) -> int {
+  scope s0: function \"Main.f\" @\"main.em\":1:1..9:20
+  scope s1: std local \"go\" \"Main.f\" @\"lib/Std.em\":2:3..4:5 <- @\"main.em\":3:4
+  scope s2: lambda \"Main.f\" <- @s1
+  let t.3: int = extern \"Prelude.Num Int.+\"(x.0, 1) @\"main.em\":3:4
+  let t.4: int = call g(t.3) @s2
+  let t.5: obj = par (,) #0(a.1, b.2) @\"lib/Std.em\":2:4 s1
+  switch t.4 { 0 -> b1, _ -> b2 } @\"main.em\":5:1
+b1:
+  jump b2() @s2
+b2:
+  return t.4 @\"lib/Std.em\":4:1 s1
+}
+";
+    let program = parse(text).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(eml_core_ir::pretty_with_origins(&program), text);
+    let shown = pretty(&program);
+    assert!(!shown.contains("scope") && !shown.contains('@'), "{shown}");
+    let f = &program.functions[1];
+    assert_eq!(f.scopes.len(), 3);
+    let main = |line, column| eml_lir::Loc {
+        file: 0,
+        line,
+        column,
+    };
+    let ats: Vec<At> = f.ats().collect();
+    assert_eq!(ats[0], At::at(main(3, 4), ScopeId::ROOT));
+    assert_eq!(ats[1], At::unplaced(ScopeId(2)));
+    assert_eq!(ats[2].scope, ScopeId(1));
+    assert_eq!(ats[3], At::at(main(5, 1), ScopeId::ROOT));
+    // 位置は、`extern`と`par`の命令でなく、それを束縛する文が持つ
+    assert!(matches!(
+        &f.blocks[0].stmts[2].kind,
+        StmtKind::Let {
+            rhs: Rhs::Call {
+                call: Call::Par { .. },
+                ..
+            },
+            ..
+        }
+    ));
+    // 表を書かない関数は既定の表を持ち、出どころのない終端は何も書かない
+    let g = &program.functions[0];
+    assert_eq!(g.scopes.len(), 1);
+    assert_eq!(g.blocks[0].term.at, At::NONE);
 }

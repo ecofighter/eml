@@ -5,7 +5,7 @@
 
 use super::known::{self, Callee, KnownClosure};
 use crate::fnv::Fnv;
-use crate::{Call, CoreFn, Program, Rhs, Stmt};
+use crate::{Call, CoreFn, Program, Rhs, StmtKind};
 use eml_lir::{Atom, Ctor, FnIdx, Layout, Mark, Repr, VarId, VarInfo, push_var};
 use rustc_hash::FxHashMap;
 
@@ -334,7 +334,7 @@ fn passed_params(function: &CoreFn, callees: &[Callee]) -> Vec<bool> {
     };
     let plain = |target: &FnIdx| callees[target.0 as usize].wrapper.is_none();
     for stmt in function.blocks.iter().flat_map(|block| &block.stmts) {
-        let Stmt::Let { var: _, rhs } = stmt else {
+        let StmtKind::Let { var: _, rhs } = &stmt.kind else {
             continue;
         };
         match rhs {

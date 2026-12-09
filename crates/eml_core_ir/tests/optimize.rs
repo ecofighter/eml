@@ -1,6 +1,6 @@
 //! `optimize` パスの骨組み (docs/spec/core-ir.md)。
 
-use eml_core_ir::{Call, Pass, Rhs, Stmt, optimize, parse, pretty};
+use eml_core_ir::{Call, Pass, Rhs, StmtKind, optimize, parse, pretty};
 use eml_lir::Atom;
 
 use crate::common::{core_text, function};
@@ -474,8 +474,8 @@ main () =
             .blocks
             .iter()
             .flat_map(|block| &block.stmts)
-            .filter_map(|stmt| match stmt {
-                Stmt::Let {
+            .filter_map(|stmt| match &stmt.kind {
+                StmtKind::Let {
                     var,
                     rhs: Rhs::MakeClosure(target, _),
                 } => Some((*var, *target)),
@@ -483,7 +483,7 @@ main () =
             })
             .collect();
         for stmt in function.blocks.iter().flat_map(|block| &block.stmts) {
-            if let Stmt::Let {
+            if let StmtKind::Let {
                 rhs:
                     Rhs::Call {
                         call:
@@ -495,7 +495,7 @@ main () =
                         ..
                     },
                 ..
-            } = stmt
+            } = &stmt.kind
             {
                 for atom in atoms.iter().chain([ret]) {
                     clauses.push(match *atom {
@@ -1629,7 +1629,7 @@ fn loops(text: &str) -> Vec<String> {
                 .iter()
                 .flat_map(|block| &block.stmts)
                 .any(|stmt| {
-                    matches!(stmt, Stmt::Let {
+                    matches!(&stmt.kind, StmtKind::Let {
                         var: _,
                         rhs: Rhs::Call { call: Call::Direct(target, _), mask: _ },
                     } if target.0 as usize == *index)
@@ -2415,8 +2415,8 @@ fn handler_specialization_functions_are_typed() {
         copy.blocks
             .iter()
             .flat_map(|block| &block.stmts)
-            .filter(|stmt| match stmt {
-                Stmt::Let {
+            .filter(|stmt| match &stmt.kind {
+                StmtKind::Let {
                     rhs:
                         Rhs::Call {
                             call: Call::Apply { .. },
@@ -2424,7 +2424,7 @@ fn handler_specialization_functions_are_typed() {
                         },
                     ..
                 } => !continued,
-                Stmt::Let {
+                StmtKind::Let {
                     rhs:
                         Rhs::Call {
                             call: Call::Direct(target, _),

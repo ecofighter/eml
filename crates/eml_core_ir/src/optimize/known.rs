@@ -2,8 +2,8 @@
 //! (docs/spec/core-ir.md の「既知の閉包」)。
 
 use super::specialize::{ClosureShape, Key, Specializer};
-use crate::{Call, CoreFn, Rhs, Stmt, Term};
-use eml_lir::{Atom, Ctor, FnIdx, Mark, MaskItem, Repr, VarId, VarInfo, push_var};
+use crate::{Call, CoreFn, Rhs, Stmt, StmtKind, TermKind};
+use eml_lir::{At, Atom, Ctor, FnIdx, Mark, MaskItem, Repr, ScopeId, VarId, VarInfo, push_var};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// 呼ぶ相手と、すでに渡した先頭の引数が分かっている関数の値。
@@ -20,8 +20,8 @@ pub(crate) fn known_closures(function: &CoreFn) -> FxHashMap<VarId, KnownClosure
         .blocks
         .iter()
         .flat_map(|block| &block.stmts)
-        .filter_map(|stmt| match stmt {
-            Stmt::Let {
+        .filter_map(|stmt| match &stmt.kind {
+            StmtKind::Let {
                 var,
                 rhs: Rhs::MakeClosure(target, captures),
             } => Some((
@@ -61,10 +61,13 @@ pub(crate) fn wrapper(function: &CoreFn) -> Option<Wrapper> {
     let [block] = &function.blocks[..] else {
         return None;
     };
-    let [Stmt::Let { var, rhs }] = &block.stmts[..] else {
+    let [stmt] = &block.stmts[..] else {
         return None;
     };
-    if block.term != Term::Return(Atom::Var(*var)) {
+    let StmtKind::Let { var, rhs } = &stmt.kind else {
+        return None;
+    };
+    if block.term.kind != TermKind::Return(Atom::Var(*var)) {
         return None;
     }
     let params: Vec<Atom> = block.params.iter().map(|&param| Atom::Var(param)).collect();
@@ -170,20 +173,25 @@ pub(crate) fn rewrite(
         rewritten: FxHashSet::default(),
         vars: std::mem::take(&mut function.vars),
         cx,
+        at: At::unplaced(ScopeId::ROOT),
     };
     for block in &mut function.blocks {
         let mut out = Vec::with_capacity(block.stmts.len());
         for stmt in std::mem::take(&mut block.stmts) {
-            match stmt {
-                Stmt::Let { var, rhs } => rewriter.statement(var, rhs, &mut out),
-                Stmt::Unpack { .. } => out.push(stmt),
+            rewriter.at = stmt.at;
+            match stmt.kind {
+                StmtKind::Let { var, rhs } => rewriter.statement(var, rhs, &mut out),
+                kind @ StmtKind::Unpack { .. } => out.push(Stmt::new(stmt.at, kind)),
             }
         }
+        rewriter.at = block.term.at;
         block
             .term
+            .kind
             .for_each_atom_mut(|atom| rewriter.substitute(atom));
         block
             .term
+            .kind
             .for_each_atom_mut(|atom| rewriter.materialize(atom, &mut out));
         block.stmts = out;
     }
@@ -198,14 +206,14 @@ pub(crate) fn rewrite(
 fn handled_closures(function: &CoreFn) -> FxHashSet<VarId> {
     let mut owned = FxHashSet::default();
     for stmt in function.blocks.iter().flat_map(|block| &block.stmts) {
-        if let Stmt::Let {
+        if let StmtKind::Let {
             var: _,
             rhs:
                 Rhs::Call {
                     call: Call::Handle { clauses, ret, .. },
                     mask: _,
                 },
-        } = stmt
+        } = &stmt.kind
         {
             owned.extend(clauses.iter().chain([ret]).filter_map(|atom| match atom {
                 Atom::Var(var) => Some(*var),
@@ -230,6 +238,9 @@ struct Rewriter<'a> {
     rewritten: FxHashSet<VarId>,
     vars: Vec<VarInfo>,
     cx: &'a mut Specializer,
+    /// 書き換えている文か終端の出どころ。書き換えた文と、その前に作り直す`closure`はこれを持つ
+    /// (docs/spec/lir.mdの「出どころ」)。
+    at: At,
 }
 
 impl Rewriter<'_> {
@@ -256,7 +267,14 @@ impl Rewriter<'_> {
         match rhs {
             Rhs::MakeClosure(target, captures) => self.closure(var, target, captures, out),
             Rhs::Call { .. } => {
-                let replaced = replace(&mut self.vars, &self.known, &self.cx.callees, var, &rhs);
+                let replaced = replace(
+                    &mut self.vars,
+                    &self.known,
+                    &self.cx.callees,
+                    self.at,
+                    var,
+                    &rhs,
+                );
                 let Some(replaced) = replaced else {
                     return self.call(var, rhs, out);
                 };
@@ -272,13 +290,13 @@ impl Rewriter<'_> {
                     self.rewritten.insert(callee);
                 }
                 for stmt in replaced {
-                    match stmt {
-                        Stmt::Let {
+                    match stmt.kind {
+                        StmtKind::Let {
                             var,
                             rhs: Rhs::MakeClosure(target, captures),
                         } => self.closure(var, target, captures, out),
-                        Stmt::Let { var, rhs } => self.call(var, rhs, out),
-                        Stmt::Unpack { .. } => unreachable!("a rewrite emits only lets"),
+                        StmtKind::Let { var, rhs } => self.call(var, rhs, out),
+                        StmtKind::Unpack { .. } => unreachable!("a rewrite emits only lets"),
                     }
                 }
             }
@@ -341,10 +359,13 @@ impl Rewriter<'_> {
         if self.safe(var, &closure) {
             self.known.insert(var, closure);
         }
-        out.push(Stmt::Let {
-            var,
-            rhs: Rhs::MakeClosure(target, captures),
-        });
+        out.push(Stmt::new(
+            self.at,
+            StmtKind::Let {
+                var,
+                rhs: Rhs::MakeClosure(target, captures),
+            },
+        ));
     }
 
     /// `target` の引数か捕獲の位置ごとの、特殊化する既知の閉包。
@@ -446,10 +467,13 @@ impl Rewriter<'_> {
         // 組み立ての検査を通る
         let info = self.vars[var.0 as usize].clone();
         let rebuilt = push_var(&mut self.vars, info);
-        out.push(Stmt::Let {
-            var: rebuilt,
-            rhs: Rhs::MakeClosure(closure.function, closure.captures),
-        });
+        out.push(Stmt::new(
+            self.at,
+            StmtKind::Let {
+                var: rebuilt,
+                rhs: Rhs::MakeClosure(closure.function, closure.captures),
+            },
+        ));
         *atom = Atom::Var(rebuilt);
     }
 
@@ -457,7 +481,7 @@ impl Rewriter<'_> {
         let mut before = Vec::new();
         rhs.for_each_atom_mut(|atom| self.materialize(atom, &mut before));
         out.extend(before);
-        out.push(Stmt::Let { var, rhs });
+        out.push(Stmt::new(self.at, StmtKind::Let { var, rhs }));
     }
 }
 
@@ -478,16 +502,16 @@ fn drop_unused_closures(function: &mut CoreFn, rewritten: &FxHashSet<VarId>) {
         block
             .stmts
             .iter()
-            .for_each(|stmt| stmt.for_each_atom(&mut count));
-        block.term.for_each_atom(&mut count);
+            .for_each(|stmt| stmt.kind.for_each_atom(&mut count));
+        block.term.kind.for_each_atom(&mut count);
     }
     for block in function.blocks.iter_mut().rev() {
         let mut kept = Vec::with_capacity(block.stmts.len());
         for stmt in block.stmts.drain(..).rev() {
-            if let Stmt::Let {
+            if let StmtKind::Let {
                 var,
                 rhs: Rhs::MakeClosure(_, captures),
-            } = &stmt
+            } = &stmt.kind
                 && rewritten.contains(var)
                 && uses[var.0 as usize] == 0
             {
@@ -515,8 +539,8 @@ fn uses(function: &CoreFn) -> FxHashMap<VarId, Vec<Use>> {
     };
     for block in &function.blocks {
         for stmt in &block.stmts {
-            match stmt {
-                Stmt::Let {
+            match &stmt.kind {
+                StmtKind::Let {
                     var: result,
                     rhs:
                         Rhs::Call {
@@ -541,7 +565,7 @@ fn uses(function: &CoreFn) -> FxHashMap<VarId, Vec<Use>> {
                     );
                     args.iter().for_each(|&arg| add(arg, Use::Other));
                 }
-                Stmt::Let {
+                StmtKind::Let {
                     var: _,
                     rhs:
                         Rhs::Call {
@@ -555,10 +579,10 @@ fn uses(function: &CoreFn) -> FxHashMap<VarId, Vec<Use>> {
                         add(arg, Use::Passed { target, position });
                     }
                 }
-                _ => stmt.for_each_atom(|atom| add(atom, Use::Other)),
+                _ => stmt.kind.for_each_atom(|atom| add(atom, Use::Other)),
             }
         }
-        block.term.for_each_atom(|atom| add(atom, Use::Other));
+        block.term.kind.for_each_atom(|atom| add(atom, Use::Other));
     }
     uses
 }
@@ -665,14 +689,27 @@ fn is_perform(wrapper: Option<Wrapper>) -> bool {
     matches!(wrapper, Some(Wrapper::Perform { .. }))
 }
 
-/// `let var = rhs` を置き換える文。書き換えないなら `None`。
+/// `let var = rhs`を置き換える文。書き換えないなら`None`。置き換える文はどれも、元の文の出どころ`at`を持つ
+/// (docs/spec/lir.mdの「出どころ」)。
 pub(crate) fn replace(
+    vars: &mut Vec<VarInfo>,
+    known: &FxHashMap<VarId, KnownClosure>,
+    callees: &[Callee],
+    at: At,
+    var: VarId,
+    rhs: &Rhs,
+) -> Option<Vec<Stmt>> {
+    let kinds = replace_kinds(vars, known, callees, var, rhs)?;
+    Some(kinds.into_iter().map(|kind| Stmt::new(at, kind)).collect())
+}
+
+fn replace_kinds(
     vars: &mut Vec<VarInfo>,
     known: &FxHashMap<VarId, KnownClosure>,
     callees: &[Callee],
     var: VarId,
     rhs: &Rhs,
-) -> Option<Vec<Stmt>> {
+) -> Option<Vec<StmtKind>> {
     let Rhs::Call { call, mask } = rhs else {
         return None;
     };
@@ -680,7 +717,7 @@ pub(crate) fn replace(
         Call::Direct(target, args) => {
             let callee = &callees[target.0 as usize];
             let rhs = instruction(callee, args.clone(), mask)?;
-            Some(vec![Stmt::Let { var, rhs }])
+            Some(vec![StmtKind::Let { var, rhs }])
         }
         Call::Apply {
             callee,
@@ -704,7 +741,7 @@ pub(crate) fn replace(
             given.extend(args.iter().copied());
             if given.len() < callee.arity {
                 // 部分適用はエフェクトを起こさないので `mask` を落とす (docs/spec/core-ir.md の「変換の規則」)
-                return Some(vec![Stmt::Let {
+                return Some(vec![StmtKind::Let {
                     var,
                     rhs: Rhs::MakeClosure(closure.function, given),
                 }]);
@@ -712,7 +749,7 @@ pub(crate) fn replace(
             let rest = given.split_off(callee.arity);
             let rhs = saturated(closure.function, callee, given, mask);
             if rest.is_empty() {
-                return Some(vec![Stmt::Let { var, rhs }]);
+                return Some(vec![StmtKind::Let { var, rhs }]);
             }
             // 余った引数は、translate の既知の呼び出しと同じく、結果の関数の値に `apply` する。`mask` が空のときだけ
             // ここに来るので、分けても `mask` の掛かる範囲は変わらない
@@ -725,8 +762,8 @@ pub(crate) fn replace(
                 },
             );
             Some(vec![
-                Stmt::Let { var: result, rhs },
-                Stmt::Let {
+                StmtKind::Let { var: result, rhs },
+                StmtKind::Let {
                     var,
                     rhs: Rhs::call(Call::Apply {
                         callee: Atom::Var(result),

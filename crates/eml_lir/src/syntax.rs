@@ -1194,7 +1194,7 @@ impl<'t> Reader<'t> {
     }
 
     /// `@"path":line:column`。パスは現れた順に `Program.files` に入れる。
-    pub fn position(&mut self) -> Result<Option<Loc>, ParseError> {
+    fn position(&mut self) -> Result<Option<Loc>, ParseError> {
         if !self.at_word("@") {
             return Ok(None);
         }
@@ -2174,14 +2174,6 @@ impl<'p> Writer<'p> {
             "{}".to_string()
         } else {
             format!("{{ {} }}", arms.join(", "))
-        }
-    }
-
-    /// 位置を書く表示なら ` @"path":line:column`、書かない表示なら空である。
-    pub fn position(&self, at: Option<Loc>) -> String {
-        match at {
-            Some(at) if self.positions => format!(" @{}", self.loc(at)),
-            _ => String::new(),
         }
     }
 

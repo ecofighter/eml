@@ -8,7 +8,7 @@ use eml_extern::Extern;
 use eml_hir::Program as HirProgram;
 use eml_types::TypeStore;
 
-use crate::{Call, CoreFn, Rhs, Stmt, Term};
+use crate::{Call, CoreFn, Rhs, StmtKind, TermKind};
 use eml_lir::{Atom, BlockId, Ctor, FnIdx, Mark, Repr, TUPLE, VarId, VarInfo};
 
 use super::derive::{Constructor, Shape, ShapeOf, call_target, shape};
@@ -77,8 +77,14 @@ pub(super) fn generate(
             this.list(at, &shape, x, element, rest);
         }
     }
-    this.builder
-        .finish(name.to_string(), false, false, Repr::Obj, Mark::Unr)
+    this.builder.finish(
+        name.to_string(),
+        false,
+        false,
+        Repr::Obj,
+        Mark::Unr,
+        &mut this.program.sources,
+    )
 }
 
 struct Display<'a> {
@@ -368,9 +374,14 @@ impl Display<'_> {
         this.builder.reopen(*cons);
         let acc = this.append(acc, ", ");
         this.element(Written { acc, budget }, fields, element, function);
-        let core = this
-            .builder
-            .finish(format!("{name}$rest"), false, false, Repr::Obj, Mark::Unr);
+        let core = this.builder.finish(
+            format!("{name}$rest"),
+            false,
+            false,
+            Repr::Obj,
+            Mark::Unr,
+            &mut this.program.sources,
+        );
         self.program.finish(function, core);
         function
     }
@@ -389,7 +400,7 @@ impl Display<'_> {
         let at = self.part(at, element, Atom::Var(*head), None);
         let args = vec![at.acc, at.budget, self.child, Atom::Var(*tail)];
         let pair = self.bind("r", Repr::Obj, Rhs::call(Call::Direct(rest, args)));
-        self.builder.terminate(Term::Return(pair));
+        self.builder.terminate(TermKind::Return(pair));
     }
 
     /// `wrap` が真なら `text` を足す。
@@ -417,7 +428,7 @@ impl Display<'_> {
                 args: vec![at.acc, at.budget],
             },
         );
-        self.builder.terminate(Term::Return(pair));
+        self.builder.terminate(TermKind::Return(pair));
     }
 
     /// 表示関数が返した組を分ける。組を手放した後の文字列は一意なので、次の連結もその場で伸ばせる。
@@ -428,7 +439,7 @@ impl Display<'_> {
         let acc = self.builder.var(named("acc", Repr::Obj));
         let budget = self.builder.var(named("budget", Repr::Int));
         let ctor = self.pair_ctor();
-        self.builder.emit(Stmt::Unpack {
+        self.builder.emit(StmtKind::Unpack {
             value,
             ctor,
             fields: vec![acc, budget],
@@ -461,7 +472,6 @@ impl Display<'_> {
             Rhs::Extern {
                 ext: ext.into(),
                 args: vec![a, Atom::Int(n)],
-                at: None,
             },
         )
     }
@@ -474,7 +484,6 @@ impl Display<'_> {
             Rhs::Extern {
                 ext: ext.into(),
                 args: vec![a, Atom::Int(n)],
-                at: None,
             },
         )
     }
