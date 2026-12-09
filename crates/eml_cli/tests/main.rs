@@ -8,6 +8,7 @@ mod bench;
 mod citations;
 mod cli;
 mod lines;
+mod origins;
 mod pretty;
 mod repl;
 mod scaling;

@@ -1,27 +1,32 @@
 //! 関数の出どころの点と、builderのソースの位置 (docs/spec/native.mdの「出どころの表」)。下ろしは文と終端の出どころを
-//! ここに渡す。表を求めたときだけ、出どころと役割の組を点として番号を振り、その番号をbuilderのソースの位置にする。
-//! 位置はCraneliftがコードのオフセットの範囲に写すだけで、コードを変えない。builderの位置を置くのはここだけである。
+//! ここに渡し、文の中の部分の役割と、呼び出し命令の入る先もここに渡す。表を求めたときだけ、出どころ、役割、入る先の組を
+//! 点として番号を振り、その番号をbuilderのソースの位置にする。位置はCraneliftがコードのオフセットの範囲に写すだけで、
+//! コードを変えない。builderの位置を置くのはここだけである。
 use std::collections::HashMap;
 use std::ops::Range;
 
 use cranelift_codegen::control::ControlPlane;
-use cranelift_codegen::ir::{Function, SourceLoc};
+use cranelift_codegen::ir::{Function, Opcode, SourceLoc};
 use cranelift_codegen::isa::TargetIsa;
 use cranelift_codegen::{CompiledCode, Context, MachReloc, MachSrcLoc};
+use cranelift_frontend::FunctionBuilder;
 use cranelift_module::Module;
 use eml_extern::ExternRef;
 use eml_lir::{At, Call, Prim, Rhs, Stmt, StmtKind, Term, TermKind};
 
 use super::function::FnLower;
 use super::rows::{self, Lowering};
-use crate::origins::Role;
+use crate::origins::{Called, PointKey, Role};
 
 /// 関数の点。表を求めないときも、下ろしている文の出どころを持つ。失敗を上げる文の位置の行はそれの位置である。
 pub(super) struct Points {
     on: bool,
     at: At,
-    points: Vec<(At, Role)>,
-    interned: HashMap<(At, Role), u32>,
+    /// 今の部分の役割と、builderに置いた今の点。表を求めたときだけ意味を持つ。
+    role: Role,
+    current: u32,
+    points: Vec<PointKey>,
+    interned: HashMap<PointKey, u32>,
 }
 
 impl Points {
@@ -30,6 +35,8 @@ impl Points {
         Points {
             on,
             at: At::NONE,
+            role: Role::Code,
+            current: 0,
             points: Vec::new(),
             interned: HashMap::new(),
         }
@@ -41,21 +48,64 @@ impl Points {
     }
 
     /// 番号の順の点。表を求めなければ`None`である。
-    pub fn finish(self) -> Option<Vec<(At, Role)>> {
+    pub fn finish(self) -> Option<Vec<PointKey>> {
         self.on.then_some(self.points)
     }
 
-    fn intern(&mut self, at: At, role: Role) -> u32 {
-        let points = &mut self.points;
-        *self.interned.entry((at, role)).or_insert_with(|| {
-            points.push((at, role));
-            // 既定のソースの位置`0x7fff_ffff`はどの点の番号にもならない
-            u32::try_from(points.len() - 1)
-                .ok()
-                .filter(|&index| index < SourceLoc::default().bits())
-                .expect("a function has fewer than 2^31 - 1 origin points")
-        })
+    /// 今の出どころを役割`role`の点にし、builderの位置に置く。表を求めたときだけ呼ぶ。
+    fn enter(&mut self, b: &mut FunctionBuilder, role: Role) {
+        self.role = role;
+        self.current = self.intern(self.at, role, None);
+        place(b, self.current);
     }
+
+    /// これから出す呼び出し命令1つの点を、今の出どころ、役割`role`、入る先`callee`にする。builderを通さずに部分を出す
+    /// 関数 (`rc::counted`) も使えるように、builderを横に受け取る。呼び出しの後で`after_call`を呼ぶ。
+    pub fn calling(
+        &mut self,
+        b: &mut FunctionBuilder,
+        role: Role,
+        callee: impl FnOnce() -> Called,
+    ) {
+        if self.on {
+            let point = self.intern(self.at, role, Some(callee()));
+            place(b, point);
+        }
+    }
+
+    /// 呼び出しの前の点に戻す。呼び出しの間にブロックを変えても、位置はbuilderが持つので、今のブロックの続きに効く。
+    pub fn after_call(&mut self, b: &mut FunctionBuilder) {
+        if self.on {
+            place(b, self.current);
+        }
+    }
+
+    /// 今の部分の役割。
+    pub fn role(&self) -> Role {
+        self.role
+    }
+
+    fn intern(&mut self, at: At, role: Role, callee: Option<Called>) -> u32 {
+        let key = (at, role, callee);
+        if let Some(&index) = self.interned.get(&key) {
+            return index;
+        }
+        // 既定のソースの位置`0x7fff_ffff`はどの点の番号にもならない
+        let index = u32::try_from(self.points.len())
+            .ok()
+            .filter(|&index| index < SourceLoc::default().bits())
+            .expect("a function has fewer than 2^31 - 1 origin points");
+        self.points.push(key.clone());
+        self.interned.insert(key, index);
+        index
+    }
+}
+
+/// 点`point`をbuilderのソースの位置にする。Craneliftは位置を、関数で最初に置いた位置からの差で持ち、差が`0x7fff_ffff`に
+/// なる位置を既定の位置と見分けられない。基準を点0に決めておけば、どの番号も置いた順によらずそのまま読み戻せる。
+fn place(b: &mut FunctionBuilder, point: u32) {
+    b.func.params.ensure_base_srcloc(SourceLoc::new(0));
+    b.set_srcloc(SourceLoc::new(point));
 }
 
 impl<M: Module> FnLower<'_, '_, M> {
@@ -64,13 +114,86 @@ impl<M: Module> FnLower<'_, '_, M> {
     pub(super) fn at(&mut self, at: At, role: impl FnOnce() -> Role) {
         self.origin.at = at;
         if self.origin.on {
-            // Craneliftは位置を、関数で最初に置いた位置からの差で持ち、差が`0x7fff_ffff`になる位置を既定の位置と
-            // 見分けられない。基準を点0に決めておけば、どの番号も置いた順によらずそのまま読み戻せる
-            self.b.func.params.ensure_base_srcloc(SourceLoc::new(0));
-            let point = self.origin.intern(at, role());
-            self.b.set_srcloc(SourceLoc::new(point));
+            self.origin.enter(&mut self.b, role());
         }
     }
+
+    /// 文の中の部分の役割を`role`にし、前の役割を返す。出どころは変わらない。部分を出し終えた呼び手は、返った役割を
+    /// 渡して戻す。表を求めなければ何もせず、`role`をそのまま返す。
+    pub(super) fn role(&mut self, role: Role) -> Role {
+        if !self.origin.on {
+            return role;
+        }
+        let previous = self.origin.role;
+        self.origin.enter(&mut self.b, role);
+        previous
+    }
+
+    /// `emit`が出す呼び出し命令1つを、今の役割と入る先`callee`の点に置き、その後で前の点に戻す。`emit`はブロックを
+    /// 変えてもよい。表を求めなければ`callee`を求めない。
+    pub(super) fn calling<R>(
+        &mut self,
+        callee: impl FnOnce() -> Called,
+        emit: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let role = self.origin.role;
+        self.origin.calling(&mut self.b, role, callee);
+        let result = emit(self);
+        self.origin.after_call(&mut self.b);
+        result
+    }
+
+    /// `emit`が出す部分を役割`role`にし、その後で前の役割に戻す。
+    pub(super) fn in_role<R>(&mut self, role: Role, emit: impl FnOnce(&mut Self) -> R) -> R {
+        let previous = self.role(role);
+        let result = emit(self);
+        self.role(previous);
+        result
+    }
+}
+
+/// コンパイルした関数`func`の呼び出しの命令 (`call`、`call_indirect`、`return_call`、`return_call_indirect`) が、
+/// Craneliftが記録した呼び出しの地点の数`sites`と同じだけあるか。地点が欠けると、戻りアドレスの確かめは欠けた
+/// 呼び出しを見ない。debugビルドで表を作る読み込みだけが呼ぶ (docs/spec/native.mdの「出どころの表」)。
+pub(super) fn every_call_is_recorded(func: &Function, sites: usize) -> bool {
+    let calls = func
+        .layout
+        .blocks()
+        .flat_map(|block| func.layout.block_insts(block))
+        .filter(|&inst| {
+            matches!(
+                func.dfg.insts[inst].opcode(),
+                Opcode::Call
+                    | Opcode::CallIndirect
+                    | Opcode::ReturnCall
+                    | Opcode::ReturnCallIndirect
+            )
+        })
+        .count();
+    calls == sites
+}
+
+/// 戻りアドレス`returns` (コードのオフセット) のどれもが、その1つ前のバイトで、役割が`Call`か入る先のある点の行に
+/// あるか。行はオフセットの昇順で重ならない。debugビルドで表を作る読み込みだけが呼ぶ (docs/spec/native.mdの
+/// 「出どころの表」)。
+pub(super) fn calls_resolve(
+    returns: impl IntoIterator<Item = u32>,
+    rows: &[(Range<u32>, u32)],
+    points: &[PointKey],
+) -> bool {
+    returns.into_iter().all(|ret| {
+        let Some(offset) = ret.checked_sub(1) else {
+            return false;
+        };
+        let index = rows.partition_point(|(range, _)| range.end <= offset);
+        match rows.get(index) {
+            Some((range, point)) if range.contains(&offset) => matches!(
+                points.get(*point as usize),
+                Some((_, Role::Call, _) | (_, _, Some(_)))
+            ),
+            _ => false,
+        }
+    })
 }
 
 /// 文の最初の命令の役割。文の種類が名指す命令の役割である。
@@ -177,7 +300,15 @@ pub(super) fn without_origins(func: &Function) -> Function {
 
 #[cfg(test)]
 mod tests {
-    use super::same_code;
+    use cranelift_codegen::cursor::{Cursor, FuncCursor};
+    use cranelift_codegen::ir::{
+        AbiParam, ExtFuncData, ExternalName, Function, InstBuilder, Signature, UserFuncName, types,
+    };
+    use cranelift_codegen::isa::CallConv;
+    use eml_lir::At;
+
+    use super::{calls_resolve, every_call_is_recorded, same_code};
+    use crate::origins::{Called, Role};
 
     #[test]
     fn differing_code_is_not_the_same() {
@@ -185,5 +316,48 @@ mod tests {
         assert!(same_code((&code, &[]), (&code, &[])));
         assert!(!same_code((&code, &[]), (&[0x90, 0x90], &[])));
         assert!(!same_code((&code, &[]), (&code[..1], &[])));
+    }
+
+    #[test]
+    fn a_call_site_under_a_code_point_is_refused() {
+        let points = [
+            (At::NONE, Role::Code, None),
+            (At::NONE, Role::Call, None),
+            (
+                At::NONE,
+                Role::Alloc,
+                Some(Called::Entry("eml_rt_alloc_data".into())),
+            ),
+        ];
+        let rows = [(0..4, 0), (4..9, 1), (9..12, 2), (12..16, 0)];
+        assert!(calls_resolve([9, 12], &rows, &points));
+        assert!(!calls_resolve([13], &rows, &points));
+        assert!(!calls_resolve([5, 3], &rows, &points));
+        // 行のない所と、オフセット0の戻りアドレス
+        assert!(!calls_resolve([17], &rows, &points));
+        assert!(!calls_resolve([0], &rows, &points));
+    }
+
+    #[test]
+    fn a_missing_call_site_is_refused() {
+        let mut sig = Signature::new(CallConv::SystemV);
+        sig.returns.push(AbiParam::new(types::I64));
+        let mut func = Function::with_name_signature(UserFuncName::default(), sig.clone());
+        let signature = func.import_signature(sig);
+        let callee = func.import_function(ExtFuncData {
+            name: ExternalName::testcase("g"),
+            signature,
+            colocated: true,
+            patchable: false,
+        });
+        let block = func.dfg.make_block();
+        let mut cursor = FuncCursor::new(&mut func);
+        cursor.insert_block(block);
+        let call = cursor.ins().call(callee, &[]);
+        let result = cursor.func.dfg.inst_results(call)[0];
+        cursor.ins().return_(&[result]);
+        assert!(every_call_is_recorded(&func, 1));
+        assert!(!every_call_is_recorded(&func, 0));
+        assert!(!every_call_is_recorded(&func, 2));
     }
 }

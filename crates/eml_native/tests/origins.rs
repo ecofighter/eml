@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use eml_extern::ExternRef;
 use eml_lir::{Call, Prim, Program, Rhs, SourceKind, StmtKind, TermKind, Trusted};
 use eml_native::rows::{self, Lowering};
-use eml_native::{Frame, NativeMachine, Origins, Role};
+use eml_native::{Callee, Frame, NativeMachine, Origins, Role};
 use eml_runtime::RunConfig;
 use eml_test_support::{link, lir};
 
@@ -444,9 +444,10 @@ fn entry$main() -> unit {
             let resolved = main.resolve(offset).expect("an offset in a row resolves");
             assert_eq!(shown(resolved.frames()), shown(point.frames()));
         }
+        // 検査モードでは、`decref`の最初の行はその監査の`Check`である
         let decref = main
             .rows()
-            .find(|(_, point)| shown(point.frames())[0].2 == at(4, 2))
+            .find(|(_, point)| shown(point.frames())[0].2 == at(4, 2) && point.role != Role::Check)
             .expect("the decref has a row");
         assert_eq!(
             shown(decref.1.frames()),
@@ -619,4 +620,282 @@ b2:
         assert_eq!(positions[last - 1], at(2, 3), "{positions:?}");
         machine.close();
     }
+}
+
+/// 関数`symbol`の行ごとの、点の役割、呼び出しの入る先、最初のフレームの行と列。
+type Part<'m> = (Role, Option<Callee<'m>>, Option<(u32, u32)>);
+
+fn parts<'m>(machine: &'m NativeMachine, symbol: &str) -> Vec<Part<'m>> {
+    machine.origins()[0]
+        .function(symbol)
+        .unwrap_or_else(|| panic!("`{symbol}` has a table"))
+        .rows()
+        .map(|(_, point)| {
+            let first = point.frames().next().expect("a point has a frame");
+            (
+                point.role,
+                point.callee,
+                first.at.map(|at| (at.line, at.column)),
+            )
+        })
+        .collect()
+}
+
+/// 関数`symbol`の、最初のフレームが`line`行`column`列の行の部分。
+fn parts_at<'m>(machine: &'m NativeMachine, symbol: &str, line: u32, column: u32) -> Vec<Part<'m>> {
+    parts(machine, symbol)
+        .into_iter()
+        .filter(|(_, _, at)| *at == Some((line, column)))
+        .collect()
+}
+
+/// 数える物体の`dup`。インラインの速い道と遅い道の呼び出しは`Rc`で、検査モードの監査は`Check`である。
+#[test]
+fn a_dup_is_rc() {
+    let program = program(
+        "\
+layout P { P(int) }
+fn entry$main() -> unit {
+  scope s0: function \"main\" @\"a.em\":1:1..9:9
+  let p.0: obj = con P #0(1) @\"a.em\":2:1
+  dup p.0 @\"a.em\":3:1
+  decref p.0 @\"a.em\":4:1
+  decref p.0 @\"a.em\":4:5
+  return () @\"a.em\":5:1
+}
+",
+    );
+    for (checked, config) in [false, true].into_iter().zip(configs(true)) {
+        let machine = loaded(&program, &config);
+        let dup = parts_at(&machine, "f:entry$main", 3, 1);
+        assert!(dup.contains(&(Role::Rc, None, Some((3, 1)))), "{dup:?}");
+        let slow = Some(Callee::Entry("eml_rt_dup_slow"));
+        assert!(dup.contains(&(Role::Rc, slow, Some((3, 1)))), "{dup:?}");
+        let audit = Some(Callee::Entry("eml_rt_audit_dup"));
+        for (role, callee, _) in &dup {
+            let expected = if *callee == audit {
+                Role::Check
+            } else {
+                Role::Rc
+            };
+            assert_eq!(*role, expected, "{dup:?}");
+        }
+        assert_eq!(dup.iter().any(|part| part.1 == audit), checked);
+        machine.close();
+    }
+}
+
+/// `con`は`Alloc`で、確保の呼び出しはエントリ`eml_rt_alloc_data`に入る。
+#[test]
+fn an_allocation_is_alloc_with_its_entry() {
+    let program = program(
+        "\
+layout P { P(obj, int) }
+fn entry$main() -> unit {
+  scope s0: function \"main\" @\"a.em\":1:1..9:9
+  let s.0: obj = const \"x\" @\"a.em\":2:1
+  let p.1: obj = con P #0(s.0, 1) @\"a.em\":3:1
+  decref p.1 @\"a.em\":4:1
+  return () @\"a.em\":5:1
+}
+",
+    );
+    for config in configs(true) {
+        let machine = loaded(&program, &config);
+        let con = parts_at(&machine, "f:entry$main", 3, 1);
+        let alloc = Some(Callee::Entry("eml_rt_alloc_data"));
+        assert!(con.contains(&(Role::Alloc, alloc, Some((3, 1)))), "{con:?}");
+        assert!(
+            con.iter()
+                .all(|(role, _, _)| matches!(role, Role::Alloc | Role::Check)),
+            "{con:?}"
+        );
+        machine.close();
+    }
+}
+
+/// 利用者のCの関数の呼び出しは`Call`で、その関数の正規の名前を入る先に持つ。
+#[test]
+fn a_c_call_names_its_function() {
+    let program = lir(C_CALL);
+    for config in configs(true) {
+        let machine = loaded(&program, &config);
+        let calls: Vec<_> = machine.origins()[0]
+            .functions()
+            .flat_map(|function| parts(&machine, function.symbol()))
+            .filter_map(|(role, callee, _)| match callee {
+                Some(Callee::C(name)) => Some((role, name)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(calls, [(Role::Call, "Main.add")]);
+        machine.close();
+    }
+}
+
+/// 戻る呼び出しの後の中断の確かめは`Yield`である。呼び出しそのものは入る先のない`Call`である。
+#[test]
+fn the_yield_test_is_yield() {
+    let program = program(
+        "\
+fn entry$main() -> unit {
+  scope s0: function \"main\" @\"a.em\":1:1..9:9
+  let (a.0: int, b.1: int) = call pair(1) @\"a.em\":2:1
+  return () @\"a.em\":3:1
+}
+fn pair(n.0: int) -> (int, int) {
+  return (n.0, n.0)
+}
+",
+    );
+    for config in configs(true) {
+        let machine = loaded(&program, &config);
+        let call = parts_at(&machine, "f:entry$main", 2, 1);
+        assert!(call.contains(&(Role::Call, None, Some((2, 1)))), "{call:?}");
+        assert!(
+            call.contains(&(Role::Yield, None, Some((2, 1)))),
+            "{call:?}"
+        );
+        machine.close();
+    }
+}
+
+/// 入口の安全点は、根のスコープの位置のない出どころの`Check`で、冷たい側は`eml$raise`か`eml_rt_safepoint`を呼ぶ。
+#[test]
+fn the_entry_safepoint_is_check() {
+    let program = program(MANY);
+    for config in configs(true) {
+        let machine = loaded(&program, &config);
+        for (symbol, callee) in [
+            ("f:entry$main", Callee::Entry("eml_rt_safepoint")),
+            ("f:pair", Callee::Helper("eml$raise")),
+        ] {
+            let parts = parts(&machine, symbol);
+            assert_eq!(parts[0], (Role::Check, None, None), "{symbol}: {parts:?}");
+            assert!(
+                parts.contains(&(Role::Check, Some(callee), None)),
+                "{symbol}: {parts:?}"
+            );
+        }
+        machine.close();
+    }
+}
+
+/// 検査モードの監査と数の呼び出しはどれも`Check`で、そのエントリを入る先に持つ。速いモードには監査がない。
+#[test]
+fn audits_are_check_in_checked_mode() {
+    for (name, program) in programs() {
+        for (checked, config) in [false, true].into_iter().zip(configs(true)) {
+            let machine = loaded(&program, &config);
+            let mut audits = 0;
+            for function in machine.origins()[0].functions() {
+                for (role, callee, _) in parts(&machine, function.symbol()) {
+                    if let Some(Callee::Entry(entry)) = callee
+                        && entry.starts_with("eml_rt_audit_")
+                    {
+                        assert_eq!(role, Role::Check, "{name}: {entry}");
+                        audits += 1;
+                    }
+                }
+            }
+            assert_eq!(audits > 0, checked, "{name}");
+            machine.close();
+        }
+    }
+}
+
+/// 失敗するインラインの行の計算は`Code`で、失敗の分岐とその`eml$raise`の呼び出しは`Check`である。
+#[test]
+fn the_failing_branch_of_an_inline_row_is_check() {
+    let program = program(
+        "\
+fn entry$main() -> unit {
+  scope s0: function \"main\" @\"a.em\":1:1..9:9
+  let n.0: int = call add(1, 2) @\"a.em\":2:1
+  return () @\"a.em\":3:1
+}
+fn add(a.0: int, b.1: int) -> int {
+  scope s0: function \"add\" @\"a.em\":5:1..9:9
+  let t.2: int = extern \"Prelude.Num Int.+\"(a.0, b.1) @\"a.em\":6:3
+  return t.2 @\"a.em\":7:1
+}
+",
+    );
+    for config in configs(true) {
+        let machine = loaded(&program, &config);
+        let row = parts_at(&machine, "f:add", 6, 3);
+        assert!(row.contains(&(Role::Code, None, Some((6, 3)))), "{row:?}");
+        let raise = Some(Callee::Helper("eml$raise"));
+        assert!(row.contains(&(Role::Check, raise, Some((6, 3)))), "{row:?}");
+        assert!(
+            row.iter()
+                .all(|(role, _, _)| matches!(role, Role::Code | Role::Check | Role::Yield)),
+            "{row:?}"
+        );
+        machine.close();
+    }
+}
+
+/// 補助の関数を入る先に持つのは、失敗を上げる`eml$raise`の呼び出しだけで、どれも`Check`である。
+#[test]
+fn a_raise_call_names_its_helper() {
+    let mut raises = 0;
+    for (name, program) in programs() {
+        for config in configs(true) {
+            let machine = loaded(&program, &config);
+            for function in machine.origins()[0].functions() {
+                for (role, callee, _) in parts(&machine, function.symbol()) {
+                    if let Some(Callee::Helper(helper)) = callee {
+                        assert_eq!((role, helper), (Role::Check, "eml$raise"), "{name}");
+                        raises += 1;
+                    }
+                }
+            }
+            machine.close();
+        }
+    }
+    assert!(raises > 0);
+}
+
+/// debugビルドの読み込みは、どの戻りアドレスも`Call`の点か入る先のある点の行にあることを確かめ、そうでなければ断る。
+/// どの種類の呼び出しも持つプログラムの組がそれを通り、呼び出しの種類ごとに、そういう点の行がある。
+#[test]
+fn every_call_site_resolves_to_a_call_or_a_callee() {
+    let kept = [
+        "eml_rt_alloc_data",
+        "eml_rt_fork",
+        "eml_rt_left",
+        "eml_rt_join",
+        "eml_rt_ev_lookup",
+        "eml_rt_ev_clause",
+    ];
+    let mut kinds = BTreeSet::new();
+    for (name, program) in programs() {
+        for config in configs(true) {
+            let machine = loaded(&program, &config);
+            for function in machine.origins()[0].functions() {
+                for (role, callee, _) in parts(&machine, function.symbol()) {
+                    let kind = match callee {
+                        None if role == Role::Call => "call".to_string(),
+                        Some(Callee::Entry(entry)) if kept.contains(&entry) => entry.to_string(),
+                        Some(Callee::Entry(entry)) if entry.starts_with("eml_x_") => {
+                            "called row".to_string()
+                        }
+                        Some(Callee::C(_)) => "c".to_string(),
+                        Some(Callee::Helper(helper)) => helper.to_string(),
+                        _ => continue,
+                    };
+                    kinds.insert(kind);
+                }
+            }
+            assert_eq!(machine.origins().len(), 1, "{name}");
+            machine.close();
+        }
+    }
+    let every: BTreeSet<String> = ["call", "called row", "c", "eml$raise"]
+        .into_iter()
+        .chain(kept)
+        .map(String::from)
+        .collect();
+    assert_eq!(kinds, every);
 }

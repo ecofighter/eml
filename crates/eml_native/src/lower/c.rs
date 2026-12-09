@@ -9,6 +9,7 @@ use super::consts::Datum;
 use super::function::FnLower;
 use super::unwind::Point;
 use crate::mem;
+use crate::origins::{Called, Role};
 
 /// 範囲の確かめの後の、Cの関数の引数。
 #[derive(Clone, Copy)]
@@ -98,7 +99,8 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
             };
             c_args.push(c_arg);
         }
-        let result = self.lend_and_call(self.imports.c_functions[id.0 as usize], &c_args);
+        let callee = self.imports.c_functions[id.0 as usize];
+        let result = self.lend_and_call(callee, &function.name, &c_args);
         let returned = || result.expect("a C function with a result returns it");
         let value = match function.ret {
             CRet::Void => self.b.ins().iconst(types::I64, mem::UNIT),
@@ -116,13 +118,7 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
                 let w = self
                     .call_entry("eml_x_c_handle_new", &[name, dtor, returned()])
                     .expect("a handle is a word");
-                let fault = mem::fault(&mut self.b, self.ctx);
-                let raise = self.cold_block();
-                let hot = self.b.create_block();
-                self.b.ins().brif(fault, raise, &[], hot, &[]);
-                self.b.switch_to_block(raise);
-                self.raise_to_cleanup(&mut unwind);
-                self.b.switch_to_block(hot);
+                self.check_fault(&mut unwind);
                 w
             }
         };
@@ -216,13 +212,7 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
         let (slot, out) = mem::out_words(&mut self.b, 1);
         let cfn = self.datum_word(Datum::C(id), types::I64);
         self.call_entry("eml_x_c_take", &[cfn, token, wake, argv, out]);
-        let fault = mem::fault(&mut self.b, self.ctx);
-        let raise = self.cold_block();
-        let hot = self.b.create_block();
-        self.b.ins().brif(fault, raise, &[], hot, &[]);
-        self.b.switch_to_block(raise);
-        self.raise_to_cleanup(&mut unwind);
-        self.b.switch_to_block(hot);
+        self.check_fault(&mut unwind);
         let word = mem::load_out(&mut self.b, slot, 0);
         let value = match function.ret {
             CRet::Float => self.b.ins().bitcast(types::F64, MemFlagsData::new(), word),
@@ -240,8 +230,22 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
         }
     }
 
+    /// エントリが置いたfaultの語を確かめ、立っていれば冷たい道で上げる。builderは熱い続きに置いて戻る。確かめと上げる道は
+    /// `Check`の部分である。
+    fn check_fault(&mut self, unwind: &mut Option<Unwind<'a>>) {
+        self.in_role(Role::Check, |fx| {
+            let fault = mem::fault(&mut fx.b, fx.ctx);
+            let raise = fx.cold_block();
+            let hot = fx.b.create_block();
+            fx.b.ins().brif(fault, raise, &[], hot, &[]);
+            fx.b.switch_to_block(raise);
+            fx.raise_to_cleanup(unwind);
+            fx.b.switch_to_block(hot);
+        });
+    }
+
     /// Cの関数`name`の引数`k` (0から数える) の範囲の確かめ。`out`が真なら、冷たい道で範囲のpanicを置いて上げる。
-    /// builderは熱い続きに置いて戻る。
+    /// builderは熱い続きに置いて戻る。冷たい道は`Check`の部分である。
     fn narrow(
         &mut self,
         unwind: &mut Option<Unwind<'a>>,
@@ -255,12 +259,14 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
         let hot = self.b.create_block();
         self.b.ins().brif(out, cold, &[], hot, &[]);
         self.b.switch_to_block(cold);
-        let name = self.datum_word(Datum::String(name.to_string()), types::I64);
-        // 引数は、引数のない関数のUnitの引数も含めて1から数える
-        let arg = self.b.ins().iconst(types::I64, k as i64 + 1);
-        let code = self.b.ins().iconst(types::I64, int.code());
-        self.call_entry("eml_x_c_narrow", &[name, arg, code, v]);
-        self.raise_to_cleanup(unwind);
+        self.in_role(Role::Check, |fx| {
+            let name = fx.datum_word(Datum::String(name.to_string()), types::I64);
+            // 引数は、引数のない関数のUnitの引数も含めて1から数える
+            let arg = fx.b.ins().iconst(types::I64, k as i64 + 1);
+            let code = fx.b.ins().iconst(types::I64, int.code());
+            fx.call_entry("eml_x_c_narrow", &[name, arg, code, v]);
+            fx.raise_to_cleanup(unwind);
+        });
         self.b.switch_to_block(hot);
     }
 
@@ -283,7 +289,8 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
     /// 生かし、`MutUnboxedArray`は一意でこのworkerのものである。これで、ポインタのエントリと`eml_x_c_handle_ptr`の
     /// 約束を守る。`eml_x_c_handle_ptr`は、ポインタをCに渡す者に、Cがそのポインタを使う間ハンドルを生かしておくことを
     /// 求める (docs/spec/native.mdの「Cの関数の呼び出し」、docs/spec/object-model.mdの「`unsafe` の核」のT16)。
-    fn lend_and_call(&mut self, callee: FuncId, args: &[CArg]) -> Option<Value> {
+    /// 呼び出しの入る先は、Cの関数の正規の名前`name`である。
+    fn lend_and_call(&mut self, callee: FuncId, name: &str, args: &[CArg]) -> Option<Value> {
         let mut values = Vec::with_capacity(args.len());
         for &arg in args {
             values.push(match arg {
@@ -294,7 +301,10 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
             });
         }
         let callee = self.func_ref(callee);
-        let call = self.b.ins().call(callee, &values);
+        let call = self.calling(
+            || Called::C(name.to_string()),
+            |fx| fx.b.ins().call(callee, &values),
+        );
         self.b.inst_results(call).first().copied()
     }
 }

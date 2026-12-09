@@ -20,7 +20,7 @@ use super::rows::{self, Lowering};
 use super::{Callees, Imports, kind};
 use crate::abi::clif;
 use crate::mem;
-use crate::origins::Role;
+use crate::origins::{Called, PointKey, Role};
 
 /// `function`を下ろし、その位置の行 (`FnRow.sites`) と、`origins`なら出どころの点を番号の順に返す。
 #[allow(clippy::too_many_arguments)]
@@ -35,7 +35,7 @@ pub(super) fn lower<M: Module>(
     function: &LirFn,
     unwinds: &Unwinds,
     origins: bool,
-) -> (Vec<SiteRow>, Option<Vec<(At, Role)>>) {
+) -> (Vec<SiteRow>, Option<Vec<PointKey>>) {
     let config = module.target_config();
     let mut fx = FnLower::new(
         b, module, data, closures, imports, callees, id, function, unwinds, origins,
@@ -195,14 +195,17 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
         r
     }
 
-    /// エントリ`symbol`を`args`で呼び、結果を返す。
+    /// エントリ`symbol`を`args`で呼び、結果を返す。呼び出しの点は今の役割で、入る先はそのエントリである。
     pub fn call_entry(&mut self, symbol: &str, args: &[Value]) -> Option<Value> {
         let id = self.imports.entry(self.module, symbol);
         let callee = self.func_ref(id);
         let mut all = Vec::with_capacity(args.len() + 1);
         all.push(self.ctx);
         all.extend_from_slice(args);
-        let call = self.b.ins().call(callee, &all);
+        let call = self.calling(
+            || Called::Entry(symbol.to_string()),
+            |fx| fx.b.ins().call(callee, &all),
+        );
         self.b.inst_results(call).first().copied()
     }
 

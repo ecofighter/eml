@@ -87,8 +87,8 @@ pub enum LoadError {
     CMismatch(String),
     /// すでにある名前の関数か補助の関数が、別のシグネチャか、debugビルドでは別のコードを持つ。マシンは使えなくなる。
     CodeMismatch(String),
-    /// debugビルドで、出どころの表を作る読み込みのコードが、表を作らない読み込みのコードと違った。名前は関数の記号で
-    /// ある。マシンは使えなくなる (docs/spec/native.mdの「出どころの表」)。
+    /// debugビルドで、出どころの表を作る読み込みのコードが表を作らない読み込みのコードと違ったか、戻りアドレスが
+    /// 呼び出しの点の行になかった。名前は関数の記号である。マシンは使えなくなる (docs/spec/native.mdの「出どころの表」)。
     OriginCheck(String),
 }
 
@@ -116,7 +116,7 @@ impl LoadError {
             LoadError::Unusable => "the machine cannot load after a failed load or a lost heap",
             LoadError::CMismatch(_) => "a C function or handle type changed between loads",
             LoadError::CodeMismatch(_) => "the code changed between loads",
-            LoadError::OriginCheck(_) => "the origin tables changed the code",
+            LoadError::OriginCheck(_) => "the origin tables failed their check",
         }
     }
 
@@ -150,7 +150,7 @@ impl std::fmt::Display for LoadError {
                 write!(f, "the C declaration of `{name}` changed between loads")
             }
             LoadError::OriginCheck(name) => {
-                write!(f, "the origin tables changed the code of `{name}`")
+                write!(f, "the origin tables of `{name}` failed their check")
             }
             error => match error.function() {
                 Some(function) => write!(f, "{} in `{function}`", error.what()),

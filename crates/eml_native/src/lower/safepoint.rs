@@ -41,9 +41,7 @@ impl<M: Module> FnLower<'_, '_, M> {
         // 使わない。分岐が読むのは呼び出しの結果だけで、呼び出しをまたいで生きているのは、本体がどのみち使う`ctx`と
         // 引数だけである (docs/spec/native.mdの「安全点」)
         let at = self.b.ins().iconst(types::I64, ENTRY_AT);
-        let raise = self.func_ref(self.imports.raise);
-        let call = self.b.ins().call(raise, &[self.ctx, me, at]);
-        let raised = self.b.inst_results(call)[0];
+        let raised = self.call_raise(&[self.ctx, me, at]);
         // `brif`は0でない類を、上げたことと読む。比べる定数を作らないので、`RAISE_NONE`は0でなければならない
         const _: () = assert!(RAISE_NONE == 0);
         self.b.ins().brif(raised, leave, &[], body, &[]);

@@ -190,8 +190,8 @@ pub enum Failure {
     /// すでにある名前の関数か補助の関数が、別のシグネチャか、debugビルドでは別のコードを持つ。名前はLIRの関数の名前か、
     /// 補助の関数の記号である。
     Mismatch(String),
-    /// debugビルドで、出どころの表を作るためのソースの位置がコードを変えた。名前は関数の記号である
-    /// (docs/spec/native.mdの「出どころの表」)。
+    /// debugビルドで、出どころの表を作るためのソースの位置がコードを変えたか、戻りアドレスが呼び出しの点の行に
+    /// なかった。名前は関数の記号である (docs/spec/native.mdの「出どころの表」)。
     Origins(String),
 }
 
@@ -208,7 +208,7 @@ struct Placed {
     /// 比べるマシンだけが求める (docs/spec/lir.mdの「追記」)。
     origins: Option<u64>,
     /// 表を求めた読み込みだけが持つ。
-    points: Option<Vec<(eml_lir::At, crate::origins::Role)>>,
+    points: Option<Vec<crate::origins::PointKey>>,
 }
 
 /// 下ろした本体を定義するか、すでにある記号なら比べるだけにする。
@@ -270,10 +270,25 @@ impl Definer<'_, '_> {
         {
             return Err(Failure::Origins(symbol.to_string()));
         }
-        let origins = points.map(|points| Table {
-            points,
-            rows: origin::rows(compiled.buffer.get_srclocs_sorted()),
-        });
+        let origins = match points {
+            Some(points) => {
+                let rows = origin::rows(compiled.buffer.get_srclocs_sorted());
+                // 戻りアドレスをたどる道具が呼び出しをほかの命令と見分けられるように、debugビルドでは、どの戻りアドレスも
+                // 呼び出しの点の行にあることと、記録した地点が呼び出しの命令の数だけあることを確かめる
+                // (docs/spec/native.mdの「出どころの表」)
+                if cfg!(debug_assertions) {
+                    let sites = compiled.buffer.call_sites();
+                    let returns: Vec<u32> = sites.map(|site| site.ret_addr).collect();
+                    if !origin::every_call_is_recorded(&ctx.func, returns.len())
+                        || !origin::calls_resolve(returns, &rows, &points)
+                    {
+                        return Err(Failure::Origins(symbol.to_string()));
+                    }
+                }
+                Some(Table { points, rows })
+            }
+            None => None,
+        };
         module.clear_context(ctx);
         Ok(Some(Defined {
             id,

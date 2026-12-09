@@ -17,9 +17,10 @@ use eml_runtime::worker::COUNT_UNWOUND_FRAMES;
 use super::Imports;
 use super::audit::{Audit, Expect, Glue};
 use super::function::FnLower;
-use super::{apply, effects};
+use super::{apply, effects, names};
 use crate::abi::tail_signature;
 use crate::mem;
+use crate::origins::{Called, Role};
 
 /// 巻き戻しの地点の命令の後に出すもの。`site`は関数自身の位置の行 (`FnRow.sites`) の添字である。
 #[derive(Debug, Clone, Copy)]
@@ -189,8 +190,19 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
     }
 
     /// 巻き戻しの地点の命令の直後に置く。`Call`、`Faults`、`Arith`ではbuilderを熱い続きに置き、`Never`では前のブロックのない新しい
-    /// ブロックに置いて戻る。
+    /// ブロックに置いて戻る。呼び出しの後の中断の確かめと着地は`Yield`、faultの語の確かめは`Check`の部分で、どちらも
+    /// 出した後で前の役割に戻す (docs/spec/native.mdの「出どころの表」)。
     pub fn after_unwind_point(&mut self, point: &Point, after: After) {
+        match after {
+            After::Call | After::Land { .. } => {
+                self.in_role(Role::Yield, |fx| fx.unwind_after(point, after));
+            }
+            After::Faults { .. } => self.in_role(Role::Check, |fx| fx.unwind_after(point, after)),
+            After::Arith { .. } | After::Never { .. } => self.unwind_after(point, after),
+        }
+    }
+
+    fn unwind_after(&mut self, point: &Point, after: After) {
         match after {
             After::Call => {
                 let (cleanup, hot) = if_aborting(&mut self.b, self.ctx, &[]);
@@ -276,14 +288,26 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
         self.raise_at(at_word(site, cause_word(purity)), cleanup);
     }
 
-    /// 今のブロックで`eml$raise(ctx, self, at)`を呼び、後始末へ進む。`at`は`eml_rt_failed`が受け取る語である。
+    /// 今のブロックで`eml$raise(ctx, self, at)`を呼び、後始末へ進む。`at`は`eml_rt_failed`が受け取る語である。上げる道は
+    /// `Check`の部分である。
     fn raise_at(&mut self, at: i64, cleanup: Block) {
-        let me = self.func_ref(self.id);
-        let me = self.b.ins().func_addr(types::I64, me);
-        let at = self.b.ins().iconst(types::I64, at);
+        self.in_role(Role::Check, |fx| {
+            let me = fx.func_ref(fx.id);
+            let me = fx.b.ins().func_addr(types::I64, me);
+            let at = fx.b.ins().iconst(types::I64, at);
+            fx.call_raise(&[fx.ctx, me, at]);
+            fx.b.ins().jump(cleanup, &[]);
+        });
+    }
+
+    /// `eml$raise`を`args`で呼び、その結果を返す。呼び出しの点は今の役割で、入る先はその補助の関数である。
+    pub(super) fn call_raise(&mut self, args: &[Value]) -> Value {
         let raise = self.func_ref(self.imports.raise);
-        self.b.ins().call(raise, &[self.ctx, me, at]);
-        self.b.ins().jump(cleanup, &[]);
+        let call = self.calling(
+            || Called::Helper(names::RAISE),
+            |fx| fx.b.ins().call(raise, args),
+        );
+        self.b.inst_results(call)[0]
     }
 
     /// 着地の印`marker`を持つ地点の冷たいブロック。`target`を印と比べ、等しければ中断はここで終わるので、
@@ -312,10 +336,10 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
         self.cleanup(point);
     }
 
-    /// 地点の後始末を`block`に置く。
+    /// 地点の後始末を`block`に置く。後始末は`Yield`の部分である。
     pub(super) fn fill_cleanup(&mut self, block: Block, point: &Point) {
         self.b.switch_to_block(block);
-        self.cleanup(point);
+        self.in_role(Role::Yield, |fx| fx.cleanup(point));
     }
 
     /// 地点の後始末。持っている参照を数だけ手放し、tokenを捨て、関数の結果の仮の値を返す。
@@ -328,10 +352,12 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
     /// 外さず、`unwound_frames`にも数えない。
     pub(super) fn fill_tail_cleanup(&mut self, block: Block) {
         self.b.switch_to_block(block);
-        self.release_point(&Point {
-            owned: &[],
-            tokens: &[],
-            landing: None,
+        self.in_role(Role::Yield, |fx| {
+            fx.release_point(&Point {
+                owned: &[],
+                tokens: &[],
+                landing: None,
+            });
         });
     }
 

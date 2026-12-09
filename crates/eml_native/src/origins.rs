@@ -43,6 +43,31 @@ pub enum Callee<'a> {
     Helper(&'a str),
 }
 
+/// 下ろしが点に付ける、呼び出し命令の入る先。表に入るときに`Callee`の名前の表へ移す。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum Called {
+    Entry(String),
+    C(String),
+    Helper(&'static str),
+}
+
+/// 下ろしが作る点。出どころ、役割、呼び出しの入る先の組である。
+pub(crate) type PointKey = (At, Role, Option<Called>);
+
+/// 表の中の入る先。`name`は`Origins.names`の添字である。
+#[derive(Debug, Clone, Copy)]
+struct CalleeRow {
+    kind: CalleeKind,
+    name: u32,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum CalleeKind {
+    Entry,
+    C,
+    Helper,
+}
+
 /// 出どころのソース。`std`は、宣言が標準ライブラリのモジュールにあることである。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Source {
@@ -80,6 +105,8 @@ pub struct Frame<'a> {
 pub struct Origins {
     paths: Vec<String>,
     sources: Vec<Source>,
+    /// 入る先の名前。点が持つものだけを、初めて持った順に入れる。
+    names: Vec<String>,
     functions: Vec<FnTable>,
     /// 記号の名前の順に並べた`functions`の添字。
     by_symbol: Vec<u32>,
@@ -105,6 +132,7 @@ struct PointRow {
     at: Option<Place>,
     scope: u32,
     role: Role,
+    callee: Option<CalleeRow>,
 }
 
 /// 関数1つの表。スコープは、点が届くものだけを元の順で持つ。行はオフセットの昇順で、重ならない。
@@ -172,7 +200,7 @@ impl<'a> FnOrigins<'a> {
     }
 
     /// 行。オフセットの昇順で、重ならない。
-    pub fn rows(&self) -> impl Iterator<Item = (Range<u32>, Point<'a>)> + 'a {
+    pub fn rows(&self) -> impl Iterator<Item = (Range<u32>, Point<'a>)> + use<'a> {
         let this = *self;
         self.table
             .rows
@@ -181,12 +209,22 @@ impl<'a> FnOrigins<'a> {
     }
 
     fn point(self, index: u32) -> Point<'a> {
+        let row = &self.table.points[index as usize];
         Point {
-            role: self.table.points[index as usize].role,
-            callee: None,
+            role: row.role,
+            callee: row.callee.and_then(|callee| self.callee(callee)),
             function: self,
             index,
         }
+    }
+
+    fn callee(self, row: CalleeRow) -> Option<Callee<'a>> {
+        let name = self.origins.names.get(row.name as usize)?.as_str();
+        Some(match row.kind {
+            CalleeKind::Entry => Callee::Entry(name),
+            CalleeKind::C => Callee::C(name),
+            CalleeKind::Helper => Callee::Helper(name),
+        })
     }
 
     fn position(self, place: Option<Place>) -> Option<Position<'a>> {
@@ -210,7 +248,7 @@ pub struct Point<'a> {
 
 impl<'a> Point<'a> {
     /// インラインで展開されたフレームの列。内側から外側の順で、空でなく、最後は関数そのもののスコープである。
-    pub fn frames(&self) -> impl Iterator<Item = Frame<'a>> + 'a {
+    pub fn frames(&self) -> impl Iterator<Item = Frame<'a>> + use<'a> {
         let function = self.function;
         let point = function.table.points.get(self.index as usize);
         let mut next = point.map(|point| (point.scope, point.at));
@@ -230,19 +268,23 @@ impl<'a> Point<'a> {
     }
 }
 
-/// 下ろしが関数1つについて残すもの。点は出どころと役割の組で、行はコードのオフセットの範囲と点の番号である。
+/// 下ろしが関数1つについて残すもの。点は出どころ、役割、呼び出しの入る先の組で、行はコードのオフセットの範囲と
+/// 点の番号である。
 pub(crate) struct Table {
-    pub points: Vec<(At, Role)>,
+    pub points: Vec<PointKey>,
     pub rows: Vec<(Range<u32>, u32)>,
 }
 
-/// 読み込み1回の`Origins`を、関数ごとに足して作る。パスとソースは、点が届くものだけを、初めて届いた順に入れる。
+/// 読み込み1回の`Origins`を、関数ごとに足して作る。パス、ソース、入る先の名前は、点が届くものだけを、初めて届いた順に
+/// 入れる。
 pub(crate) struct Builder<'p> {
     program: &'p Program,
     paths: Vec<String>,
     path_of: HashMap<u32, u32>,
     sources: Vec<Source>,
     source_of: HashMap<SourceId, u32>,
+    names: Vec<String>,
+    name_of: HashMap<String, u32>,
     functions: Vec<FnTable>,
 }
 
@@ -254,6 +296,8 @@ impl<'p> Builder<'p> {
             path_of: HashMap::new(),
             sources: Vec::new(),
             source_of: HashMap::new(),
+            names: Vec::new(),
+            name_of: HashMap::new(),
             functions: Vec::new(),
         }
     }
@@ -263,7 +307,7 @@ impl<'p> Builder<'p> {
         let scopes = &function.scopes;
         let mut reached = vec![false; scopes.len()];
         reached[0] = true;
-        for (at, _) in &table.points {
+        for (at, _, _) in &table.points {
             reached[at.scope.0 as usize] = true;
         }
         // 親の番号は自分より小さいので、後ろからたどれば、親の印は自分を見た後に付き、まだ見ていない所に付く
@@ -290,10 +334,11 @@ impl<'p> Builder<'p> {
         let points = table
             .points
             .iter()
-            .map(|&(at, role)| PointRow {
+            .map(|(at, role, callee)| PointRow {
                 at: self.place(at.loc),
                 scope: renumbered[at.scope.0 as usize],
-                role,
+                role: *role,
+                callee: callee.as_ref().map(|callee| self.callee(callee)),
             })
             .collect();
         self.functions.push(FnTable {
@@ -314,6 +359,7 @@ impl<'p> Builder<'p> {
         Origins {
             paths: self.paths,
             sources: self.sources,
+            names: self.names,
             functions: self.functions,
             by_symbol,
         }
@@ -334,6 +380,24 @@ impl<'p> Builder<'p> {
             line: loc.line.get(),
             column: loc.column,
         })
+    }
+
+    fn callee(&mut self, callee: &Called) -> CalleeRow {
+        let (kind, name) = match callee {
+            Called::Entry(name) => (CalleeKind::Entry, name.as_str()),
+            Called::C(name) => (CalleeKind::C, name.as_str()),
+            Called::Helper(name) => (CalleeKind::Helper, *name),
+        };
+        let name = match self.name_of.get(name) {
+            Some(&index) => index,
+            None => {
+                self.names.push(name.to_string());
+                let index = self.names.len() as u32 - 1;
+                self.name_of.insert(name.to_string(), index);
+                index
+            }
+        };
+        CalleeRow { kind, name }
     }
 
     fn source(&mut self, id: SourceId) -> u32 {
