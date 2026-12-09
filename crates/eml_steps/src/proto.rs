@@ -12,7 +12,8 @@ use crate::verdict;
 verus! {
 
 /// 欄のうち機械が見るもの。`inbox`は受け箱の長さ、`open`は開いた一覧の長さで、`advancing`はworker 0の欄だけで使う。
-/// `left`はworkerがループを出たことで、欄の区間の中で読める位置の写しである。
+/// `left`はworkerがループを出たことで、欄の区間の中で読める位置の写しである。`joins`は開いた一覧のjoinの仕事の数、
+/// `lent`はこの欄のworkerが出したjoinの仕事を取って持つworker、`joined`は受け箱の知らせごとにそれが`Joined`かである。
 pub ghost struct SlotG {
     pub sleeping: bool,
     pub woken: bool,
@@ -21,6 +22,9 @@ pub ghost struct SlotG {
     pub left: bool,
     pub inbox: nat,
     pub open: nat,
+    pub joins: nat,
+    pub lent: Set<nat>,
+    pub joined: Seq<bool>,
 }
 
 /// 新しい欄。
@@ -33,6 +37,9 @@ pub open spec fn fresh_slot() -> SlotG {
         left: false,
         inbox: 0,
         open: 0,
+        joins: 0,
+        lent: Set::empty(),
+        joined: Seq::empty(),
     }
 }
 
@@ -72,6 +79,9 @@ pub ghost enum VSub {
 #[allow(inconsistent_fields)]
 pub ghost enum Pos {
     Work,
+    /// 項と項の間で、何も出しておらず (自分の一覧にjoinの仕事がなく、それを持つworkerもなく)、何も持たず、ほかの一覧から
+    /// 取るか空きの手順に入るところ。
+    Roam,
     Idle { pc: idle::Pc, e: idle::Effect, sub: ISub },
     Verdict { pc: verdict::Pc, e: verdict::Effect, sub: VSub },
     Leaving,
@@ -527,6 +537,41 @@ pub proof fn some_searcher(h: Map<nat, Pos>, i: nat) -> (k: nat)
     }
 }
 
+/// 空きの手順の入口`Idle`から入り、`PassOn`か`Work`に進むまでの位置。出すことの位置とメインのworkerの位置は
+/// 含まない。
+pub open spec fn wander_at(at: idle::At) -> bool {
+    match at {
+        idle::At::RaisedSleepers { .. }
+        | idle::At::Enlisted { .. }
+        | idle::At::LoweredSearching
+        | idle::At::Scanned
+        | idle::At::Parked
+        | idle::At::WokeZero
+        | idle::At::Slept
+        | idle::At::Risen
+        | idle::At::Delisted { .. }
+        | idle::At::LoweredSleepers { .. }
+        | idle::At::RaisedSearching
+        | idle::At::Searched
+        | idle::At::Found => true,
+        _ => false,
+    }
+}
+
+/// `Roam`から空きの手順に入った位置。worker 0の判定は空きの手順の`Sleep`の中にある。
+pub open spec fn roaming(h: Pos) -> bool {
+    ||| h is Roam
+    ||| h is Idle && wander_at(h->Idle_pc.at)
+    ||| h is Verdict
+}
+
+/// 空きの手順で入口`Idle`のほかから`wander_at`の位置へは進まない。
+pub proof fn wander_step(pc: idle::Pc, s: idle::Seen)
+    ensures
+        wander_at(idle::step_spec(pc, s).0.at) ==> wander_at(pc.at) || pc.at is Idle,
+{
+}
+
 /// メインのworkerだけの位置 (入口`MainPark`から`Work`に戻るまで)。
 pub open spec fn main_at(at: idle::At) -> bool {
     ||| at is MainPark
@@ -963,6 +1008,179 @@ pub proof fn owing_counts(h: Map<nat, Pos>, n: nat)
     owe_sum_ge(h, w, n);
 }
 
+/// 何も持たないworker `k`が欄`j`のjoinの仕事を取る: `k`は`j`の`lent`に載り、`held[k]`が`j`になり、今の時刻を
+/// 受け取る。`k`は取る形 (`Roam`か走査) にあるので眠った形になく、`k`の仕事を持つworkerはいない。
+pub proof fn lend_kept(pre: proto::State, post: proto::State, k: nat, j: nat)
+    requires
+        pre.invariant(),
+        k < pre.n,
+        j < pre.n,
+        k != j,
+        roaming(pre.hands[k]),
+        !parked(k, pre.hands[k]),
+        pre.held[k] is None,
+        post.n == pre.n,
+        post.held == pre.held.insert(k, Some(j)),
+        post.stamp == pre.stamp.insert(k, pre.tick),
+        post.tick == pre.tick + 1,
+        post.slots.dom() == pre.slots.dom(),
+        forall|i: nat| i != j ==> post.slots[i] == pre.slots[i],
+        post.slots[j] == (SlotG {
+            open: (pre.slots[j].open - 1) as nat,
+            joins: (pre.slots[j].joins - 1) as nat,
+            lent: pre.slots[j].lent.insert(k),
+            ..pre.slots[j]
+        }),
+        pre.slots[j].joins > 0,
+        forall|i: nat| i < pre.n && i != k ==> post.hands[i] == pre.hands[i],
+    ensures
+        post.holders(),
+        post.lenders(),
+        post.stamps(),
+        post.joiners(),
+        post.roams(),
+{
+    assert(!pre.slots[k].sleeping);
+    assert(pre.slots[k].lent.len() == 0);
+    vstd::set::lemma_set_insert_len(pre.slots[j].lent, k);
+    assert forall|u: nat| #![trigger pre.held[u]] u < pre.n implies pre.held[u] != Some(k) by {
+        if pre.held[u] == Some(k) {
+            vstd::set::lemma_set_contains_len(pre.slots[k].lent, u);
+        }
+    }
+    assert forall|u: nat, o: nat|
+        #![trigger post.held[u], post.held[o]]
+        u < post.n && post.held[u] == Some(o) && post.held[o] is Some implies post.stamp[o]
+        < post.stamp[u] by {
+        if u != k {
+            assert(pre.held[u] == Some(o));
+            assert(o != k);
+            assert(pre.held[o] is Some);
+        } else {
+            assert(pre.held[j] is Some);
+        }
+    }
+    assert forall|o: nat, x: nat|
+        #![trigger post.slots[o].lent.contains(x)]
+        o < post.n && post.slots[o].lent.contains(x) implies x < post.n && post.held[x] == Some(
+        o,
+    ) by {
+        if o != j || x != k {
+            assert(pre.slots[o].lent.contains(x));
+        }
+    }
+    assert forall|i: nat|
+        #![trigger post.hands[i]]
+        i < post.n && roaming(post.hands[i]) implies post.slots[i].joins == 0
+        && post.slots[i].lent.len() == 0 by {
+        if i == j {
+            assert(!roaming(pre.hands[j]));
+        }
+    }
+}
+
+/// 位置だけが`k`で変わる: 新しい位置が`Roam`から空きの手順に入った位置なら、前もそうであったか、`k`は何も出して
+/// いない。
+pub proof fn hands_kept(pre: proto::State, post: proto::State, k: nat)
+    requires
+        pre.invariant(),
+        k < pre.n,
+        post.n == pre.n,
+        post.slots == pre.slots,
+        post.held == pre.held,
+        post.stamp == pre.stamp,
+        post.tick == pre.tick,
+        forall|i: nat| i < pre.n && i != k ==> post.hands[i] == pre.hands[i],
+        roaming(post.hands[k]) ==> roaming(pre.hands[k]) || (pre.slots[k].joins == 0
+            && pre.slots[k].lent.len() == 0),
+    ensures
+        post.holders(),
+        post.lenders(),
+        post.stamps(),
+        post.joiners(),
+        post.roams(),
+{
+    assert forall|i: nat|
+        #![trigger post.hands[i]]
+        i < post.n && roaming(post.hands[i]) implies post.slots[i].joins == 0
+        && post.slots[i].lent.len() == 0 by {
+        if i != k {
+            assert(roaming(pre.hands[i]));
+        }
+    }
+}
+
+/// `false`を積んでも、`true`のある並びには`true`が残る。
+pub proof fn pushed_keeps(q: Seq<bool>, b: bool)
+    ensures
+        q.contains(true) ==> q.push(b).contains(true),
+{
+    if q.contains(true) {
+        let i = choose|i: int| 0 <= i < q.len() && q[i] == true;
+        assert(q.push(b)[i] == true);
+    }
+}
+
+/// worker `h`が、持つ欄`t`の仕事の`Joined`を送る: `h`は`t`の`lent`から降り、何も持たなくなる。受け箱には`Joined`が
+/// 1つ積まれる。
+pub proof fn joined_kept(pre: proto::State, post: proto::State, h: nat, t: nat)
+    requires
+        pre.invariant(),
+        t < pre.n,
+        pre.held.dom().contains(h),
+        pre.held[h] == Some(t),
+        post.n == pre.n,
+        post.held == pre.held.insert(h, None),
+        post.stamp == pre.stamp,
+        post.tick == pre.tick,
+        post.slots.dom() == pre.slots.dom(),
+        forall|i: nat| i != t ==> post.slots[i] == pre.slots[i],
+        post.slots[t] == (SlotG {
+            sleeping: false,
+            woken: post.slots[t].woken,
+            inbox: pre.slots[t].inbox + 1,
+            joined: pre.slots[t].joined.push(true),
+            lent: pre.slots[t].lent.remove(h),
+            ..pre.slots[t]
+        }),
+        post.hands == pre.hands,
+    ensures
+        post.holders(),
+        post.lenders(),
+        post.stamps(),
+        post.joiners(),
+        post.roams(),
+{
+    assert(h < pre.n);
+    assert(pre.slots[t].lent.contains(h));
+    vstd::set::lemma_set_contains_len(pre.slots[t].lent, h);
+    assert(post.slots[t].joined[pre.slots[t].joined.len() as int]);
+    assert forall|u: nat| #![trigger post.held[u]] u < post.n && post.held[u] is Some implies {
+        let o = post.held[u]->Some_0;
+        &&& o < post.n
+        &&& post.slots[o].lent.contains(u)
+        &&& !post.slots[u].sleeping
+        &&& post.stamp.dom().contains(u)
+        &&& post.stamp[u] < post.tick
+    } by {
+        assert(pre.held[u] is Some);
+    }
+    assert forall|o: nat, x: nat|
+        #![trigger post.slots[o].lent.contains(x)]
+        o < post.n && post.slots[o].lent.contains(x) implies x < post.n && post.held[x] == Some(
+        o,
+    ) by {
+        assert(pre.slots[o].lent.contains(x));
+    }
+    assert forall|u: nat, o: nat|
+        #![trigger post.held[u], post.held[o]]
+        u < post.n && post.held[u] == Some(o) && post.held[o] is Some implies post.stamp[o]
+        < post.stamp[u] by {
+        assert(pre.held[u] == Some(o));
+        assert(pre.held[o] is Some);
+    }
+}
+
 tokenized_state_machine!{ proto {
     fields {
         #[sharding(constant)]
@@ -992,6 +1210,10 @@ tokenized_state_machine!{ proto {
         pub set: Seq<nat>,
         #[sharding(map)]
         pub hands: Map<nat, Pos>,
+        /// 取ったjoinの仕事: 取ったworkerから、仕事を出したworkerへ。持つworkerはそれを項として動かし、終わりの`Joined`を
+        /// まだ送っていない。
+        #[sharding(map)]
+        pub held: Map<nat, Option<nat>>,
         /// worker 0が0を読んだ最後の`Count`から、worker 0のほかのworkerはみな眠った形のままである。
         #[sharding(not_tokenized)]
         pub calm: bool,
@@ -1013,6 +1235,12 @@ tokenized_state_machine!{ proto {
         /// どれかのworkerがループを出た。
         #[sharding(not_tokenized)]
         pub gone: bool,
+        /// 持つworkerがjoinの仕事を取った時刻。
+        #[sharding(not_tokenized)]
+        pub stamp: Map<nat, nat>,
+        /// 次に取る仕事の時刻。
+        #[sharding(not_tokenized)]
+        pub tick: nat,
     }
 
     pub open spec fn owing(&self) -> bool {
@@ -1025,6 +1253,7 @@ tokenized_state_machine!{ proto {
         &&& forall|k: nat| self.slots.dom().contains(k) <==> k < self.n
         &&& forall|k: nat| self.listed.dom().contains(k) <==> k < self.n
         &&& forall|k: nat| self.hands.dom().contains(k) <==> k < self.n
+        &&& forall|k: nat| self.held.dom().contains(k) <==> k < self.n
         &&& forall|k: nat| self.slots1.dom().contains(k) <==> k < self.n
         &&& forall|k: nat| self.hands1.dom().contains(k) <==> k < self.n
         &&& forall|k: nat| k < self.n ==> typed(k, #[trigger] self.hands[k], self.virt)
@@ -1221,6 +1450,56 @@ tokenized_state_machine!{ proto {
         &&& decided(h) ==> !self.inbox0
     }
 
+    /// joinの仕事を持つworkerは、仕事を出したworkerの`lent`に載り、眠った形になく、取った時刻は`tick`より前である。
+    #[invariant]
+    pub fn holders(&self) -> bool {
+        forall|t: nat|
+            #![trigger self.held[t]]
+            t < self.n && self.held[t] is Some ==> {
+                let o = self.held[t]->Some_0;
+                &&& o < self.n
+                &&& self.slots[o].lent.contains(t)
+                &&& !self.slots[t].sleeping
+                &&& self.stamp.dom().contains(t)
+                &&& self.stamp[t] < self.tick
+            }
+    }
+
+    /// `lent`に載ったworkerは、その欄のworkerのjoinの仕事を持つ。
+    #[invariant]
+    pub fn lenders(&self) -> bool {
+        forall|o: nat, h: nat|
+            #![trigger self.slots[o].lent.contains(h)]
+            o < self.n && self.slots[o].lent.contains(h) ==> h < self.n && self.held[h] == Some(o)
+    }
+
+    /// 仕事を持つworkerの仕事を持つworkerは、それより後に取った。
+    #[invariant]
+    pub fn stamps(&self) -> bool {
+        forall|u: nat, o: nat|
+            #![trigger self.held[u], self.held[o]]
+            u < self.n && self.held[u] == Some(o) && self.held[o] is Some ==> self.stamp[o]
+                < self.stamp[u]
+    }
+
+    /// joinで待つworkerの仕事は、ほかのworkerが持つか、その`Joined`が受け箱にある。
+    #[invariant]
+    pub fn joiners(&self) -> bool {
+        forall|k: nat|
+            #![trigger self.slots[k].joining]
+            k < self.n && self.slots[k].joining ==> self.slots[k].lent.len() > 0
+                || self.slots[k].joined.contains(true)
+    }
+
+    /// `Roam`から空きの手順に入ったworkerは、自分の一覧にjoinの仕事がなく、それを持つworkerもない。
+    #[invariant]
+    pub fn roams(&self) -> bool {
+        forall|k: nat|
+            #![trigger self.hands[k]]
+            k < self.n && roaming(self.hands[k]) ==> self.slots[k].joins == 0
+                && self.slots[k].lent.len() == 0
+    }
+
     init!{
         initialize(n: nat, mw: nat, virt: bool) {
             require n >= 1;
@@ -1242,6 +1521,9 @@ tokenized_state_machine!{ proto {
             init hands1 = fill(n, Pos::Work);
             init inbox0 = false;
             init gone = false;
+            init held = fill(n, Option::<nat>::None);
+            init stamp = Map::empty();
+            init tick = 0;
         }
     }
 
@@ -1268,7 +1550,13 @@ tokenized_state_machine!{ proto {
             remove slots -= [t => let s];
             require s.sleeping;
             update running = pre.running + 1;
-            add slots += [t => SlotG { sleeping: false, woken: true, inbox: s.inbox + 1, ..s }];
+            add slots += [t => SlotG {
+                sleeping: false,
+                woken: true,
+                inbox: s.inbox + 1,
+                joined: s.joined.push(false),
+                ..s
+            }];
             update calm = pre.calm && t == 0;
         }
     }
@@ -1277,22 +1565,60 @@ tokenized_state_machine!{ proto {
         send_awake(t: nat) {
             remove slots -= [t => let s];
             require !s.sleeping;
-            add slots += [t => SlotG { inbox: s.inbox + 1, ..s }];
+            add slots += [t => SlotG { inbox: s.inbox + 1, joined: s.joined.push(false), ..s }];
         }
     }
 
+    /// worker `h`が、持つjoinの仕事の`Joined`を、仕事を出したworker `t`に送る。`send`と同じく受け箱に積み、眠った形なら
+    /// 形を終える。
+    transition!{
+        send_joined_sleeping(h: nat, t: nat) {
+            remove slots -= [t => let s];
+            require s.sleeping;
+            remove held -= [h => Option::Some(t)];
+            update running = pre.running + 1;
+            add slots += [t => SlotG {
+                sleeping: false,
+                woken: true,
+                inbox: s.inbox + 1,
+                joined: s.joined.push(true),
+                lent: s.lent.remove(h),
+                ..s
+            }];
+            add held += [h => Option::<nat>::None];
+            update calm = pre.calm && t == 0;
+        }
+    }
+
+    transition!{
+        send_joined_awake(h: nat, t: nat) {
+            remove slots -= [t => let s];
+            require !s.sleeping;
+            remove held -= [h => Option::Some(t)];
+            add slots += [t => SlotG {
+                inbox: s.inbox + 1,
+                joined: s.joined.push(true),
+                lent: s.lent.remove(h),
+                ..s
+            }];
+            add held += [h => Option::<nat>::None];
+        }
+    }
+
+    /// 受け箱を空ける。joinの待ちの印も下ろす: 待つworkerはまた`join_begin`から入り、持つworkerがいなければ断られる。
     transition!{
         drain(k: nat) {
             remove slots -= [k => let s];
-            add slots += [k => SlotG { inbox: 0, ..s }];
+            add slots += [k => SlotG { inbox: 0, joined: Seq::empty(), joining: false, ..s }];
         }
     }
 
-    /// `wait_join`の待ちに入る。眠った形のworkerとループを出たworkerは項を動かしていない。
+    /// `wait_join`の待ちに入る。眠った形のworkerとループを出たworkerは項を動かしていない。待つのは、ほかのworkerが
+    /// 持つ仕事だけである。
     transition!{
         join_begin(k: nat) {
             remove slots -= [k => let s];
-            require !s.sleeping && !s.left;
+            require !s.sleeping && !s.left && s.lent.len() > 0;
             add slots += [k => SlotG { joining: true, ..s }];
         }
     }
@@ -1304,22 +1630,32 @@ tokenized_state_machine!{ proto {
         }
     }
 
+    /// 受け箱の`at`番目の知らせの`Joined`を取って、joinの待ちを出る。
     transition!{
-        join_take(k: nat) {
+        join_take(k: nat, at: nat) {
             remove slots -= [k => let s];
-            require s.inbox > 0;
-            add slots += [k => SlotG { joining: false, inbox: (s.inbox - 1) as nat, ..s }];
+            require s.inbox > 0 && at < s.joined.len() && s.joined[at as int];
+            add slots += [k => SlotG {
+                joining: false,
+                inbox: (s.inbox - 1) as nat,
+                joined: s.joined.remove(at as int),
+                ..s
+            }];
         }
     }
 
     /// 出す呼び出しの前半: 自分の欄の区間で仕事を積み、`listed`を書く。
     transition!{
-        push(k: nat) {
+        push(k: nat, join: bool) {
             remove listed -= [k => let l];
             remove slots -= [k => let s];
             remove hands -= [k => Pos::Work];
             add listed += [k => s.open + 1];
-            add slots += [k => SlotG { open: s.open + 1, ..s }];
+            add slots += [k => SlotG {
+                open: s.open + 1,
+                joins: if join { s.joins + 1 } else { s.joins },
+                ..s
+            }];
             add hands += [k => Pos::Idle {
                 pc: entry(k, pre.virt, idle::At::Publish).0,
                 e: idle::Effect::Push,
@@ -1338,22 +1674,26 @@ tokenized_state_machine!{ proto {
         }
     }
 
-    /// 持ち主が自分の一覧の仕事を1つ取る (`take_own`、`take_detached`)。位置は使わない。
+    /// 持ち主が自分の一覧の仕事を1つ取る (`take_own`はjoinの仕事、`take_detached`はセルの仕事)。位置は使わない。
     transition!{
-        take(k: nat) {
+        take(k: nat, join: bool) {
             remove listed -= [k => let l];
             remove slots -= [k => let s];
-            require s.open > 0;
+            require s.open > 0 && (join ==> s.joins > 0);
             add listed += [k => (s.open - 1) as nat];
-            add slots += [k => SlotG { open: (s.open - 1) as nat, ..s }];
+            add slots += [k => SlotG {
+                open: (s.open - 1) as nat,
+                joins: if join { (s.joins - 1) as nat } else { s.joins },
+                ..s
+            }];
         }
     }
 
     transition!{
         inc_sleepers(k: nat) {
             remove hands -= [k => let h];
-            require h is Work || (h is Idle && h->Idle_e == idle::Effect::IncSleepers);
-            let pc = if h is Work { entry(k, pre.virt, idle::At::Idle).0 } else { h->Idle_pc };
+            require h is Roam || (h is Idle && h->Idle_e == idle::Effect::IncSleepers);
+            let pc = if h is Roam { entry(k, pre.virt, idle::At::Idle).0 } else { h->Idle_pc };
             update waiting = Waiting { sleepers: pre.waiting.sleepers + 1, ..pre.waiting };
             add hands += [k => norm(idle::step_spec(pc, unread()))];
         }
@@ -1469,6 +1809,31 @@ tokenized_state_machine!{ proto {
         }
     }
 
+    /// 走査の訪問が欄`j`のjoinの仕事を取る。`k`は何も持たず、その仕事を持つworkerになる。
+    transition!{
+        scan_take_join(k: nat, j: nat) {
+            remove listed -= [j => let l];
+            remove slots -= [j => let s];
+            require s.open > 0 && s.joins > 0;
+            remove hands -= [k => let h];
+            require h is Idle && h->Idle_e == idle::Effect::Scan;
+            require h->Idle_sub is None || h->Idle_sub is Scan;
+            require visits(pre.n, k, scan_start(h, j), scan_done(h), j);
+            remove held -= [k => Option::<nat>::None];
+            add listed += [j => (s.open - 1) as nat];
+            add slots += [j => SlotG {
+                open: (s.open - 1) as nat,
+                joins: (s.joins - 1) as nat,
+                lent: s.lent.insert(k),
+                ..s
+            }];
+            add hands += [k => norm(idle::step_spec(h->Idle_pc, idle::Seen { took: true, ..unread() }))];
+            add held += [k => Option::Some(j)];
+            update stamp = pre.stamp.insert(k, pre.tick);
+            update tick = pre.tick + 1;
+        }
+    }
+
     /// 走査の訪問が、欄`j`の一覧を空と読む。
     transition!{
         scan_miss(k: nat, j: nat) {
@@ -1486,16 +1851,59 @@ tokenized_state_machine!{ proto {
         }
     }
 
-    /// ループの`Foreign`: 項と項の間 (`Work`) のworker `k`が、ほかの欄`j`の仕事を取る。位置は変わらない。
+    /// ループの`Foreign`: `Roam`のworker `k`が、ほかの欄`j`のセルの仕事を取り、項を動かす`Work`に戻る。
     transition!{
         foreign(k: nat, j: nat) {
             require k != j;
             remove listed -= [j => let l];
             remove slots -= [j => let s];
             require s.open > 0;
-            have hands >= [k => Pos::Work];
+            remove hands -= [k => Pos::Roam];
             add listed += [j => (s.open - 1) as nat];
             add slots += [j => SlotG { open: (s.open - 1) as nat, ..s }];
+            add hands += [k => Pos::Work];
+        }
+    }
+
+    /// ループの`Foreign`がjoinの仕事を取る。`k`はその仕事を持つworkerになる。
+    transition!{
+        foreign_join(k: nat, j: nat) {
+            require k != j;
+            remove listed -= [j => let l];
+            remove slots -= [j => let s];
+            require s.open > 0 && s.joins > 0;
+            remove hands -= [k => Pos::Roam];
+            remove held -= [k => Option::<nat>::None];
+            add listed += [j => (s.open - 1) as nat];
+            add slots += [j => SlotG {
+                open: (s.open - 1) as nat,
+                joins: (s.joins - 1) as nat,
+                lent: s.lent.insert(k),
+                ..s
+            }];
+            add hands += [k => Pos::Work];
+            add held += [k => Option::Some(j)];
+            update stamp = pre.stamp.insert(k, pre.tick);
+            update tick = pre.tick + 1;
+        }
+    }
+
+    /// ループがほかの一覧から取るか空きの手順に入る前: 項と項の間で、何も出しておらず、何も持たない。
+    transition!{
+        roam(k: nat) {
+            have slots >= [k => let s];
+            require s.joins == 0 && s.lent.len() == 0;
+            remove hands -= [k => Pos::Work];
+            have held >= [k => Option::<nat>::None];
+            add hands += [k => Pos::Roam];
+        }
+    }
+
+    /// `Foreign`が何も取らずに`Work`に戻る。
+    transition!{
+        unroam(k: nat) {
+            remove hands -= [k => Pos::Roam];
+            add hands += [k => Pos::Work];
         }
     }
 
@@ -1532,6 +1940,7 @@ tokenized_state_machine!{ proto {
             remove hands -= [k => let h];
             require (h is Work && k == pre.mw) || (h is Idle && h->Idle_e == idle::Effect::Park
                 && !mid(h));
+            have held >= [k => Option::<nat>::None];
             let pc = if h is Work { entry(k, pre.virt, idle::At::MainPark).0 } else { h->Idle_pc };
             assert(!s.sleeping);
             update owed = pre.owed + 1;
@@ -1580,6 +1989,7 @@ tokenized_state_machine!{ proto {
             remove hands -= [0 => let h];
             require h is Idle && h->Idle_e == idle::Effect::Park && !mid(h);
             require h->Idle_pc.at is Parked;
+            have held >= [0 => Option::<nat>::None];
             assert(!s.sleeping);
             assert(pre.running >= 1) by {
                 run_sum_ge(pre.slots, pre.hands, 0, pre.n);
@@ -2000,6 +2410,24 @@ tokenized_state_machine!{ proto {
         }
     }
 
+    /// 何も持たないworkerは、どの欄の`lent`にも載っていない。
+    property!{
+        unlent(k: nat, j: nat) {
+            have slots >= [j => let s];
+            have held >= [k => Option::<nat>::None];
+            assert(!s.lent.contains(k));
+        }
+    }
+
+    /// 欄`t`の仕事を持つworkerは、その`lent`に載っている。
+    property!{
+        lent_has(h: nat, t: nat) {
+            have slots >= [t => let s];
+            have held >= [h => Option::Some(t)];
+            assert(s.lent.contains(h));
+        }
+    }
+
     property!{
         waiting_room() {
             assert(pre.waiting.sleepers <= pre.n && pre.waiting.searching <= pre.n) by {
@@ -2023,6 +2451,7 @@ tokenized_state_machine!{ proto {
         fill_is(n, fresh_slot());
         fill_is(n, 0nat);
         fill_is(n, Pos::Work);
+        fill_is(n, Option::<nat>::None);
         fresh_sums(post.slots, post.hands, n);
     }
 
@@ -2040,14 +2469,32 @@ tokenized_state_machine!{ proto {
 
     #[inductive(send_sleeping)]
     fn send_sleeping_inductive(pre: Self, post: Self, t: nat) {
+        pushed_keeps(pre.slots[t].joined, false);
         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, t, pre.n);
         rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, t, pre.n);
     }
 
     #[inductive(send_awake)]
     fn send_awake_inductive(pre: Self, post: Self, t: nat) {
+        pushed_keeps(pre.slots[t].joined, false);
         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, t, pre.n);
         rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, t, pre.n);
+    }
+
+    #[inductive(send_joined_sleeping)]
+    fn send_joined_sleeping_inductive(pre: Self, post: Self, h: nat, t: nat) {
+        run_sum_at(pre.slots, pre.hands, post.slots, post.hands, t, pre.n);
+        rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, t, pre.n);
+        assert(post.held =~= pre.held.insert(h, None));
+        joined_kept(pre, post, h, t);
+    }
+
+    #[inductive(send_joined_awake)]
+    fn send_joined_awake_inductive(pre: Self, post: Self, h: nat, t: nat) {
+        run_sum_at(pre.slots, pre.hands, post.slots, post.hands, t, pre.n);
+        rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, t, pre.n);
+        assert(post.held =~= pre.held.insert(h, None));
+        joined_kept(pre, post, h, t);
     }
 
     #[inductive(drain)]
@@ -2069,13 +2516,13 @@ tokenized_state_machine!{ proto {
     }
 
     #[inductive(join_take)]
-    fn join_take_inductive(pre: Self, post: Self, k: nat) {
+    fn join_take_inductive(pre: Self, post: Self, k: nat, at: nat) {
         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
         rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, k, pre.n);
     }
 
     #[inductive(push)]
-    fn push_inductive(pre: Self, post: Self, k: nat) {
+    fn push_inductive(pre: Self, post: Self, k: nat, join: bool) {
         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
         owe_sum_at(pre.hands, post.hands, k, pre.n);
         waits_at(pre.hands, post.hands, k, pre.n);
@@ -2108,7 +2555,7 @@ tokenized_state_machine!{ proto {
     }
 
     #[inductive(take)]
-    fn take_inductive(pre: Self, post: Self, k: nat) {
+    fn take_inductive(pre: Self, post: Self, k: nat, join: bool) {
         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
         rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, k, pre.n);
     }
@@ -2121,7 +2568,7 @@ tokenized_state_machine!{ proto {
         owing_kept(pre.hands, post.hands, k, pre.n);
         carried_kept(pre.hands, post.hands, k, pre.n);
         let h = pre.hands[k];
-        let pc = if h is Work { entry(k, pre.virt, idle::At::Idle).0 } else { h->Idle_pc };
+        let pc = if h is Roam { entry(k, pre.virt, idle::At::Idle).0 } else { h->Idle_pc };
         ipair_step(idle::Pc { at: idle::At::Idle, worker_0: k == 0, virtual_clock: pre.virt }, unread());
         ipair_step(pc, unread());
         rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, k, pre.n);
@@ -2256,6 +2703,20 @@ tokenized_state_machine!{ proto {
         rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, k, pre.n);
     }
 
+    #[inductive(scan_take_join)]
+    fn scan_take_join_inductive(pre: Self, post: Self, k: nat, j: nat) {
+        run_sum_at(pre.slots, pre.hands, post.slots, pre.hands, j, pre.n);
+        run_sum_at(post.slots, pre.hands, post.slots, post.hands, k, pre.n);
+        owe_sum_at(pre.hands, post.hands, k, pre.n);
+        waits_at(pre.hands, post.hands, k, pre.n);
+        owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
+        ipair_step(pre.hands[k]->Idle_pc, idle::Seen { took: true, ..unread() });
+        rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, k, pre.n);
+        assert(post.held =~= pre.held.insert(k, Some(j)));
+        lend_kept(pre, post, k, j);
+    }
+
     #[inductive(scan_miss)]
     fn scan_miss_inductive(pre: Self, post: Self, k: nat, j: nat) {
         run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
@@ -2278,7 +2739,45 @@ tokenized_state_machine!{ proto {
 
     #[inductive(foreign)]
     fn foreign_inductive(pre: Self, post: Self, k: nat, j: nat) {
-        run_sum_at(pre.slots, pre.hands, post.slots, post.hands, j, pre.n);
+        run_sum_at(pre.slots, pre.hands, post.slots, pre.hands, j, pre.n);
+        run_sum_at(post.slots, pre.hands, post.slots, post.hands, k, pre.n);
+        owe_sum_at(pre.hands, post.hands, k, pre.n);
+        waits_at(pre.hands, post.hands, k, pre.n);
+        owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
+        rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, k, pre.n);
+    }
+
+    #[inductive(foreign_join)]
+    fn foreign_join_inductive(pre: Self, post: Self, k: nat, j: nat) {
+        run_sum_at(pre.slots, pre.hands, post.slots, pre.hands, j, pre.n);
+        run_sum_at(post.slots, pre.hands, post.slots, post.hands, k, pre.n);
+        owe_sum_at(pre.hands, post.hands, k, pre.n);
+        waits_at(pre.hands, post.hands, k, pre.n);
+        owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
+        rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, k, pre.n);
+        assert(post.held =~= pre.held.insert(k, Some(j)));
+        lend_kept(pre, post, k, j);
+    }
+
+    #[inductive(roam)]
+    fn roam_inductive(pre: Self, post: Self, k: nat) {
+        run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
+        owe_sum_at(pre.hands, post.hands, k, pre.n);
+        waits_at(pre.hands, post.hands, k, pre.n);
+        owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
+        rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, k, pre.n);
+    }
+
+    #[inductive(unroam)]
+    fn unroam_inductive(pre: Self, post: Self, k: nat) {
+        run_sum_at(pre.slots, pre.hands, post.slots, post.hands, k, pre.n);
+        owe_sum_at(pre.hands, post.hands, k, pre.n);
+        waits_at(pre.hands, post.hands, k, pre.n);
+        owing_kept(pre.hands, post.hands, k, pre.n);
+        carried_kept(pre.hands, post.hands, k, pre.n);
         rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, k, pre.n);
     }
 
@@ -2437,6 +2936,7 @@ tokenized_state_machine!{ proto {
         waits_at(pre.hands, post.hands, 0, pre.n);
         owing_kept(pre.hands, post.hands, 0, pre.n);
         carried_kept(pre.hands, post.hands, 0, pre.n);
+        hands_kept(pre, post, 0);
         let h = pre.hands[0];
         let pc = if h is Verdict { h->Verdict_pc } else { start(pre.virt).0 };
         vpair_step(verdict::Pc { at: verdict::At::Start, virtual_clock: pre.virt, stalled: false }, verdict::unread());

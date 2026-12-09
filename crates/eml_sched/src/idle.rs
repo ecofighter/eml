@@ -70,6 +70,11 @@ pub(crate) unsafe fn idle<M: Mode, P: Policy>(
         return Verdict::Again;
     }
     core.signs().set_phase(k, Phase::Idle);
+    // 空きの手順には`Roam`から入る (docs/spec/scheduler.mdの「`par`のforkとjoin」)
+    if let Err(fault) = run.roam(k) {
+        run.record(k, Cause::Fault(fault));
+        return Verdict::Again;
+    }
     let mut effect = idle::first(IdleAt::Idle, k == 0, run.virtual_clock());
     // `Delist`が読む`other`: `Park`か眠りの出口の答えと、その後の集めが見つけたものの論理和
     // (docs/spec/scheduler.mdの「眠りと起こし」)
@@ -319,18 +324,27 @@ pub(crate) fn detached<P: Policy>(core: &mut WorkerCore<P>) -> Option<Job> {
     core.run().take_detached(k)
 }
 
-/// ループの`Foreign`。空きの手順の`Scan`と同じく、仕事のある最初のほかのworkerの一覧の最も古い仕事を取る。ループは
-/// `Work`にいるので、カーネルは位置を変えない。
+/// ループの`Foreign`。空きの手順の`Scan`と同じく、仕事のある最初のほかのworkerの一覧の最も古い仕事を取る。最初の
+/// 訪問の前に`Roam`に移り、取ればカーネルが`Work`に戻し、何も取らなければ`unroam`で戻る。ほかのworkerのないworkerは
+/// 移らない (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
 pub(crate) fn foreign<P: Policy>(
     core: &mut WorkerCore<P>,
 ) -> Result<Option<(Job, u32, u64)>, RunFault> {
     let k = core.index();
     let run = core.run().clone();
+    let mut roamed = false;
     for from in core.victims() {
+        if !roamed {
+            run.roam(k)?;
+            roamed = true;
+        }
         if let Some((serial, job, _)) = run.scan_visit(k, from)? {
             run.claimed();
             return Ok(Some((job, from, serial)));
         }
+    }
+    if roamed {
+        run.unroam(k)?;
     }
     Ok(None)
 }
@@ -676,6 +690,7 @@ mod tests {
 
     /// worker 0が空きの手順を順に行い、何も見つけずにparkしてrunの最後の眠り手になり、判定の`Count`を行う。
     fn count_in_turn(run: &Run) -> Effect {
+        run.roam(0).unwrap();
         let mut effect = run.raise_sleepers(0).unwrap();
         loop {
             effect = match effect {
@@ -736,6 +751,7 @@ mod tests {
         assert!(!matches!(run.park(1).unwrap(), Parked::Awake { .. }));
         assert!(lists());
         to_work(&run, 0, run.end().unwrap());
+        run.roam(0).unwrap();
         assert!(matches!(run.scan_visit(0, 1), Ok(Some(_))));
         assert_eq!(count_in_turn(&run), Effect::Lists);
         assert!(!lists());

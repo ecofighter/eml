@@ -299,6 +299,14 @@ impl<J> Open<J> {
         }
     }
 
+    /// joinの仕事の数。
+    pub(crate) fn join_count(&self) -> (r: usize)
+        ensures
+            r == self.joins().len(),
+    {
+        self.joins.len()
+    }
+
     pub fn len(&self) -> (r: u64)
         requires
             self.wf(),

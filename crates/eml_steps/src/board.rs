@@ -23,8 +23,19 @@ verus! {
 /// 1つのrunのカーネルの状態: lockの外にあるもの、workerごとの欄、眠りの集合。
 pub type Parts<N, J> = (Arc<Board>, Vec<Slot<N, J>>, Set);
 
-/// 取り出した位置の権利: 機械のworkerの位置のトークンと、位置を書いた欄の許し。
-pub(crate) type Grip = Option<(proto::hands, PointsTo<At>)>;
+/// 取り出した位置の権利: 機械のworkerの位置のトークンと、その許し。
+pub(crate) type Grip = Option<(proto::hands, Perm)>;
+
+/// 位置とともに動く許し: 位置を書いた欄の許し、機械の`held[k]`のトークン、その写しを書いた欄の許し。
+pub(crate) type Perm = (PointsTo<At>, proto::held, PointsTo<Option<u32>>);
+
+/// 持つjoinの仕事の持ち主の写しが表す機械の値。
+pub open spec fn lift(o: Option<u32>) -> Option<nat> {
+    match o {
+        Some(x) => Some(x as nat),
+        None => None,
+    }
+}
 
 /// 位置を取り出す関数の答え: 取り出した位置、次の効果が求めたものなら`P`、位置の権利。
 pub(crate) type Taken<P> = (At, Option<P>, Tracked<Grip>);
@@ -40,8 +51,11 @@ pub enum At {
     /// `pick`だけがこれを答える: そのworkerはいないか、位置がほかの呼び出しの中にある。
     Out,
     /// 起きて`running`に数えられ、ループか項を動かす。次の手順は入口の最初の手順である: 出すことは`Publish`、空きの
-    /// 手順は`Idle`、メインのworkerのparkは`MainPark`から入る。
+    /// 手順は`Roam`から`Idle`、メインのworkerのparkは`MainPark`から入る。
     Work,
+    /// 項と項の間で、何も出しておらず、何も持たず、ほかの一覧から取るか空きの手順に入るところ
+    /// (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+    Roam,
     /// 空きの手順の中: 次に行う効果`e`と、それが導く位置`at`。
     Idle { at: idle::At, e: idle::Effect, sub: Sub },
     /// worker 0の`Sleep`の中の判定: 次に行う効果`e`と、それが導く位置`at`、driverの待ちが行き詰まったか (`stalled`)。
@@ -72,12 +86,19 @@ pub enum Mark {
     Holding,
 }
 
+/// 位置`v`から入口`entry`に入る: メインのworkerのparkは`Work`から、空きの手順は`Roam`から入る。
+pub open spec fn entered(v: At, entry: Option<idle::At>) -> bool {
+    ||| v is Work && entry == Some(idle::At::MainPark)
+    ||| v is Roam && entry == Some(idle::At::Idle)
+}
+
 impl At {
     /// 機械の位置。`At`と機械をつなぐのはこれだけである。
     pub open spec fn pos(self, k: nat, virt: bool) -> Pos {
         match self {
             At::Out => arbitrary(),
             At::Work => Pos::Work,
+            At::Roam => Pos::Roam,
             At::Idle { at, e, sub } => Pos::Idle {
                 pc: idle::Pc { at, worker_0: k == 0, virtual_clock: virt },
                 e,
@@ -121,12 +142,13 @@ impl Mark {
 }
 
 // workerごとの位置と一覧の長さ。ほかのworkerのものと同じキャッシュラインに載らないよう、128バイトにそろえる。`at`の
-// 中身は、機械のworker `k`の位置のトークンと、それに等しい位置を書いた欄の許しである。`listed`は機械の`listed[k]`の
-// トークンを持つ
+// 中身は、機械のworker `k`の位置のトークンと、それに等しい位置を書いた欄の許し、`held[k]`のトークンと、その写しを
+// 書いた欄`owner`の許しである。`listed`は機械の`listed[k]`のトークンを持つ
 struct_with_invariants!{
     #[repr(align(128))]
     pub(crate) struct Seat {
         pub(crate) cell: PCell<At>,
+        pub(crate) owner: PCell<Option<u32>>,
         pub(crate) at: AtomicBool<_, Grip, _>,
         pub(crate) listed: AtomicU64<_, proto::listed, _>,
         #[allow(dead_code, reason = "検証だけが読む")]
@@ -138,16 +160,20 @@ struct_with_invariants!{
     }
 
     pub(crate) open spec fn wf(&self) -> bool {
-        invariant on at with (cell, id, virt, k) is (v: bool, g: Grip) {
+        invariant on at with (cell, owner, id, virt, k) is (v: bool, g: Grip) {
             match g {
                 None => !v,
                 Some((t, p)) => {
                     &&& v
                     &&& t.instance_id() == id@
                     &&& t.key() == k@
-                    &&& p.id() == cell.id()
-                    &&& !(*p.value() is Out)
-                    &&& t.value() == p.value().pos(k@, virt@)
+                    &&& p.0.id() == cell.id()
+                    &&& !(*p.0.value() is Out)
+                    &&& t.value() == p.0.value().pos(k@, virt@)
+                    &&& p.1.instance_id() == id@
+                    &&& p.1.key() == k@
+                    &&& p.2.id() == owner.id()
+                    &&& p.1.value() == lift(*p.2.value())
                 },
             }
         }
@@ -224,17 +250,41 @@ impl Board {
         self.inst@.id()
     }
 
-    /// `g`は、worker `k`の位置のトークンと、その欄の許しを持つ。
+    /// `g`は、worker `k`の位置のトークンと、その欄の許しと、`held[k]`のトークンとその写しの許しを持つ。
     pub(crate) open spec fn tokened(&self, k: nat, g: Grip) -> bool {
         match g {
             Some((t, p)) => {
                 &&& k < self.n
                 &&& t.instance_id() == self.id()
                 &&& t.key() == k
-                &&& p.id() == self.seats@[k as int].cell.id()
+                &&& p.0.id() == self.seats@[k as int].cell.id()
+                &&& p.1.instance_id() == self.id()
+                &&& p.1.key() == k
+                &&& p.2.id() == self.seats@[k as int].owner.id()
+                &&& p.1.value() == lift(*p.2.value())
             },
             None => false,
         }
+    }
+
+    /// 権利`g`のworkerが持つjoinの仕事の持ち主 (機械の`held[k]`)。
+    pub(crate) open spec fn holder(g: Grip) -> Option<nat> {
+        g.unwrap().1.1.value()
+    }
+
+    /// 位置の権利`g`のworker `k`が持つjoinの仕事の持ち主を、写しから読む。
+    #[inline(always)]
+    pub(crate) fn owner(&self, k: usize, Tracked(g): Tracked<&Grip>) -> (r: Option<u32>)
+        requires
+            self.tokened(k as nat, *g),
+        ensures
+            lift(r) == Self::holder(*g),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        let tracked p = &g.tracked_borrow().1;
+        *self.seats[k].owner.borrow(Tracked(&p.2))
     }
 
     /// 権利`g`が持つ機械の位置。
@@ -297,7 +347,7 @@ impl Board {
             return (At::Out, Tracked(None));
         }
         let tracked (t, p) = out.tracked_unwrap();
-        let v = seat.cell.read(Tracked(&p));
+        let v = seat.cell.read(Tracked(&p.0));
         (v, Tracked(Some((t, p))))
     }
 
@@ -312,7 +362,7 @@ impl Board {
         let tracked (t, p0) = g.tracked_unwrap();
         let tracked mut p = p0;
         let seat = &self.seats[k];
-        seat.cell.write(Tracked(&mut p), v);
+        seat.cell.write(Tracked(&mut p.0), v);
         atomic_with_ghost!(
             &seat.at => store(true);
             ghost g2 => {
@@ -337,7 +387,7 @@ impl Board {
     >)
         ensures
             r matches Some((pc, sub)) ==> pc.worker_0 == (k == 0) && pc.virtual_clock == self.virt
-                && ((v is Work && entry is Some && (pc, want) == crate::proto::entry(
+                && ((crate::board::entered(v, entry) && (pc, want) == crate::proto::entry(
                 k as nat,
                 self.virt,
                 entry->0,
@@ -345,8 +395,14 @@ impl Board {
                 == v->Idle_sub)),
     {
         match v {
-            At::Work => match entry {
+            At::Work | At::Roam => match entry {
                 Some(at) => {
+                    let from_work = matches!(v, At::Work);
+                    let to_park = matches!(at, idle::At::MainPark);
+                    let to_idle = matches!(at, idle::At::Idle);
+                    if !((from_work && to_park) || (!from_work && to_idle)) {
+                        return None;
+                    }
                     let pc = self.idle_pc(k, at);
                     let r = idle::step(pc, idle::none());
                     proof {
@@ -377,7 +433,7 @@ impl Board {
         ensures
             r.1 is None ==> r.2@ is None,
             r.1 matches Some((pc, sub)) ==> self.grips(k as nat, r.0, r.2@) && pc.worker_0 == (k
-                == 0) && pc.virtual_clock == self.virt && ((r.0 is Work && entry is Some && (
+                == 0) && pc.virtual_clock == self.virt && ((crate::board::entered(r.0, entry) && (
                 pc,
                 want,
             ) == crate::proto::entry(k as nat, self.virt, entry->0) && sub is None) || (r.0 is Idle
@@ -612,6 +668,27 @@ impl Board {
     /// worker `k`の`DecSearching`。答えは次の効果で、`None`は誤用である。
     pub fn lower_searching(&self, k: usize) -> Option<idle::Effect> {
         self.wait_count(k, idle::Effect::DecSearching, None)
+    }
+
+    /// `Foreign`が何も取らなかったworker `k`を、`Roam`から項を動かす`Work`に戻す。`Roam`になければ誤用で、偽である。
+    pub fn unroam(&self, k: usize) -> bool {
+        let (v, Tracked(g)) = self.pick(k);
+        match v {
+            At::Out => false,
+            At::Roam => {
+                proof {
+                    use_type_invariant(self);
+                }
+                let tracked (t, p) = g.tracked_unwrap();
+                let tracked t2 = self.inst.borrow().unroam(k as nat, t);
+                self.place(k, At::Work, Tracked(Some((t2, p))));
+                true
+            },
+            other => {
+                self.place(k, other, Tracked(g));
+                false
+            },
+        }
     }
 
     /// worker `k`の走査の`done`回目の訪問 (0から数える) の欄。走査は欄`start`から始め、ほかの欄を番号の巡る順に訪れる。
@@ -890,7 +967,9 @@ impl Board {
             Tracked(slot_toks),
             Tracked(set_tok),
             Tracked(hand_toks),
+            Tracked(held_toks),
         ) = proto::Instance::initialize(n as nat, main as nat, virt);
+        let tracked mut held_toks = held_toks;
         let tracked mut listed_toks = listed_toks;
         let tracked mut slot_toks = slot_toks;
         let tracked mut hand_toks = hand_toks;
@@ -900,6 +979,7 @@ impl Board {
             crate::proto::fill_is(n as nat, fresh);
             crate::proto::fill_is(n as nat, Pos::Work);
             crate::proto::fill_is(n as nat, 0nat);
+            crate::proto::fill_is(n as nat, Option::<nat>::None);
         }
         let mut seats: Vec<Seat> = Vec::new();
         let mut i: usize = 0;
@@ -917,6 +997,10 @@ impl Board {
                 listed_toks.instance_id() == id,
                 forall|k: nat| i <= k < n ==> (#[trigger] listed_toks.map().dom().contains(k)),
                 forall|k: nat| i <= k < n ==> (#[trigger] listed_toks.map()[k]) == 0nat,
+                held_toks.instance_id() == id,
+                forall|k: nat| i <= k < n ==> (#[trigger] held_toks.map().dom().contains(k)),
+                forall|k: nat|
+                    i <= k < n ==> (#[trigger] held_toks.map()[k]) == Option::<nat>::None,
             decreases n - i,
         {
             assert(hand_toks.map().dom().contains(i as nat));
@@ -925,7 +1009,17 @@ impl Board {
             assert(listed_toks.map().dom().contains(i as nat));
             let ghost listed_were = listed_toks.map();
             let tracked l = listed_toks.remove(i as nat);
+            assert(held_toks.map().dom().contains(i as nat));
+            let ghost held_were = held_toks.map();
+            let tracked hd = held_toks.remove(i as nat);
             proof {
+                crate::proto::rest_after_remove(
+                    held_were,
+                    held_toks.map(),
+                    i as nat,
+                    n as nat,
+                    Option::<nat>::None,
+                );
                 crate::proto::rest_after_remove(
                     hands_were,
                     hand_toks.map(),
@@ -942,14 +1036,16 @@ impl Board {
                 );
             }
             let (cell, Tracked(p)) = PCell::new(At::Work);
+            let (owner, Tracked(q)) = PCell::new(None);
             let at = AtomicBool::new(
-                Ghost((cell, Ghost(id), Ghost(virt), Ghost(i as nat))),
+                Ghost((cell, owner, Ghost(id), Ghost(virt), Ghost(i as nat))),
                 true,
-                Tracked(Some((t, p))),
+                Tracked(Some((t, (p, hd, q)))),
             );
             let listed = AtomicU64::new(Ghost((Ghost(id), Ghost(i as nat))), 0, Tracked(l));
             let seat = Seat {
                 cell,
+                owner,
                 at,
                 listed,
                 id: Ghost(id),

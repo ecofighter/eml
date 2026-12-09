@@ -103,6 +103,7 @@ mod tests {
     /// worker `k`の空きの手順を、入口から`Park`まで順に行う。走査はほかの欄を番号の巡る順に訪れる。
     fn park_in_turn(run: &Run, k: u32) -> Parked {
         let n = run.workers();
+        run.roam(k).unwrap();
         let mut effect = run.raise_sleepers(k).unwrap();
         loop {
             effect = match effect {

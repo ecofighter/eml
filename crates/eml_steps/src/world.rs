@@ -165,8 +165,12 @@ pub open spec fn performs(s: State, w: World, s2: State, w2: World, step: Step) 
         Step::leave_zero() => w.stop && w2 == w,
         Step::send_sleeping(t) => w2 == w || exists|h: nat| #[trigger] joined(w, w2, t, h),
         Step::send_awake(t) => w2 == w || exists|h: nat| #[trigger] joined(w, w2, t, h),
+        Step::send_joined_sleeping(h, t) => w2 == w || joined(w, w2, t, h),
+        Step::send_joined_awake(h, t) => w2 == w || joined(w, w2, t, h),
         Step::scan_take(k, j) => w2 == w || took(w, w2, k, j),
         Step::foreign(k, j) => w2 == w || took(w, w2, k, j),
+        Step::scan_take_join(k, j) => w2 == w || took(w, w2, k, j),
+        Step::foreign_join(k, j) => w2 == w || took(w, w2, k, j),
         Step::join_begin(k) => (w.stop && w2 == w) || exists|t: nat| #[trigger]
             awaited(w, w2, k, t),
         Step::park_begin(k) => (w.stop || !w.held.contains_key(k)) && w2 == w,
@@ -456,10 +460,10 @@ pub proof fn the_rest_frames(s: State, w: World, s2: State, w2: World, step: Ste
         Step::drain(_) => {},
         Step::join_begin(_) => {},
         Step::join_stop(_) => {},
-        Step::join_take(_) => {},
-        Step::push(_) => {},
+        Step::join_take(_, _) => {},
+        Step::push(_, _) => {},
         Step::probe(_) => {},
-        Step::take(_) => {},
+        Step::take(_, _) => {},
         Step::inc_sleepers(_) => {},
         Step::dec_sleepers(_) => {},
         Step::inc_searching(_) => {},
@@ -738,8 +742,9 @@ proof fn join_only(s: State, w: World, s2: State, w2: World, step: Step)
             || step is wake_sleeping || step is wake_awake),
     ensures
         w2 == (World { held: w2.held, tick: w2.tick, awaits: w2.awaits, ..w }),
-        !(step is send_sleeping || step is send_awake || step is scan_take || step is foreign
-            || step is join_begin) ==> w2 == w,
+        !(step is send_sleeping || step is send_awake || step is send_joined_sleeping
+            || step is send_joined_awake || step is scan_take || step is foreign
+            || step is scan_take_join || step is foreign_join || step is join_begin) ==> w2 == w,
 {
     match step {
         Step::send_sleeping(t) => {
@@ -810,10 +815,10 @@ pub proof fn the_rest_frames2(s: State, w: World, s2: State, w2: World, step: St
         Step::drain(_) => {},
         Step::join_begin(_) => {},
         Step::join_stop(_) => {},
-        Step::join_take(_) => {},
-        Step::push(_) => {},
+        Step::join_take(_, _) => {},
+        Step::push(_, _) => {},
         Step::probe(_) => {},
-        Step::take(_) => {},
+        Step::take(_, _) => {},
         Step::inc_sleepers(_) => {},
         Step::dec_sleepers(_) => {},
         Step::inc_searching(_) => {},
@@ -858,8 +863,9 @@ proof fn jobs_moves(s: State, w: World, s2: State, w2: World, step: Step)
         jobs(s, w),
         frames2(s, s2),
         performs(s, w, s2, w2, step),
-        step is send_sleeping || step is send_awake || step is scan_take || step is foreign
-            || step is join_begin,
+        step is send_sleeping || step is send_awake || step is send_joined_sleeping
+            || step is send_joined_awake || step is scan_take || step is foreign
+            || step is scan_take_join || step is foreign_join || step is join_begin,
     ensures
         jobs(s2, w2),
 {
@@ -878,6 +884,24 @@ proof fn jobs_moves(s: State, w: World, s2: State, w2: World, step: Step)
         Step::scan_take(k, _) => {
             assert(k < s.n);
             assert(!s.slots[k].sleeping);
+        },
+        Step::scan_take_join(k, _) => {
+            assert(k < s.n);
+            assert(!s.slots[k].sleeping);
+        },
+        Step::foreign_join(k, _) => {
+            assert(k < s.n);
+            assert(!s.slots[k].sleeping);
+        },
+        Step::send_joined_sleeping(_, t) => {
+            if w2 != w {
+                let h = choose|h: nat| #[trigger] joined(w, w2, t, h);
+            }
+        },
+        Step::send_joined_awake(_, t) => {
+            if w2 != w {
+                let h = choose|h: nat| #[trigger] joined(w, w2, t, h);
+            }
         },
         Step::foreign(k, _) => {
             assert(k < s.n);
@@ -1178,8 +1202,9 @@ proof fn more_keeps(s: State, w: World, s2: State, w2: World, step: Step)
         the_rest_frames2(s, w, s2, w2, step);
         frame2_keeps(s, w, s2);
         join_only(s, w, s2, w2, step);
-        if step is send_sleeping || step is send_awake || step is scan_take || step is foreign
-            || step is join_begin {
+        if step is send_sleeping || step is send_awake || step is send_joined_sleeping
+            || step is send_joined_awake || step is scan_take || step is foreign
+            || step is scan_take_join || step is foreign_join || step is join_begin {
             jobs_moves(s, w, s2, w2, step);
         }
     }

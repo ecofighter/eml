@@ -429,9 +429,27 @@ impl Run {
         self.ring_after(k as usize, ring);
     }
 
-    /// 取られた右の子の値を、`Notice::Joined`として親のworker `k`に送る。
+    /// 取られた右の子の値を、`Notice::Joined`として親のworker `k`に送る。カーネルは、`from`がその子の仕事を持つことを
+    /// 同じ区間で確かめ、`from`はもう何も持たない (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
     pub(crate) fn joined(&self, from: u32, k: u32, serial: u64, value: Moved) {
-        self.send(from, k, Notice::Joined { serial, value });
+        let sent = match self.slots.get(k as usize) {
+            Some(slot) => slot
+                .state
+                .hold()
+                .send_joined(from as usize, Notice::Joined { serial, value }),
+            None => None,
+        };
+        let Some(ring) = sent else {
+            self.record(
+                from,
+                Cause::Fault(RunFault::Internal(
+                    "a worker sends the value of a join job it does not hold",
+                )),
+            );
+            return;
+        };
+        self.control.notice(k as usize);
+        self.ring_after(k as usize, ring);
     }
 
     /// worker `t`の欄の区間の後。眠った形から出したworkerは`ring`と同じく鳴らし、joinで待つworkerはその欄の条件変数だけ
@@ -522,7 +540,7 @@ impl Run {
                 self.record(
                     k,
                     Cause::Fault(RunFault::Internal(
-                        "a worker waits at a join while asleep or after it left",
+                        "a worker waits at a join while asleep, after it left or with nothing lent",
                     )),
                 );
                 signs.set_phase(k, Phase::Run);
@@ -567,6 +585,7 @@ impl Run {
             Answer::Slept { next } => Ok(Parked::Slept { next }),
             Answer::Zero { next } => Ok(Parked::Zero { next }),
             Answer::Listed => Err(RunFault::Internal("a taker parks with a job listed")),
+            Answer::Holding => Err(RunFault::Internal("a worker parks holding a join job")),
             Answer::Misuse => Err(RunFault::Internal("a worker parks out of its turn")),
         }
     }
@@ -801,6 +820,30 @@ impl Run {
         match peers {
             0 | 1 => 0,
             _ => 1 + (self.next_place.fetch_add(1, Ordering::Relaxed) % (peers - 1)) as u32,
+        }
+    }
+
+    /// worker `k`が、項と項の間でほかの一覧から取るか空きの手順に入る前に、`Roam`に移る。自分の一覧にjoinの仕事があるか、
+    /// その仕事を持つworkerがいるか、ほかのworkerの仕事を持てば、カーネルが断る (docs/spec/scheduler.mdの「`par`の
+    /// forkとjoin」)。
+    pub(crate) fn roam(&self, k: u32) -> Result<(), RunFault> {
+        if self.state(k as usize).roam() {
+            Ok(())
+        } else {
+            Err(RunFault::Internal(
+                "a worker roams with a join job listed, lent or held",
+            ))
+        }
+    }
+
+    /// 何も取らなかった`Foreign`の後、worker `k`を`Roam`から`Work`に戻す。
+    pub(crate) fn unroam(&self, k: u32) -> Result<(), RunFault> {
+        if self.board.unroam(k as usize) {
+            Ok(())
+        } else {
+            Err(RunFault::Internal(
+                "a worker returns from a roam it is not in",
+            ))
         }
     }
 
@@ -1176,6 +1219,7 @@ mod tests {
     /// worker `k`が空きの手順を順に行い、何も見つけずにparkしたときの答え。
     fn park_in_turn(run: &Run, k: u32) -> Parked {
         let n = run.workers();
+        run.roam(k).unwrap();
         let mut effect = run.raise_sleepers(k).unwrap();
         loop {
             effect = match effect {
