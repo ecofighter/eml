@@ -5,7 +5,7 @@ use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{Block, InstBuilder, Value, types};
 use cranelift_module::Module;
 use eml_extern::{Extern, OpRet};
-use eml_lir::{Atom, BlockId, Loc, VarId};
+use eml_lir::{Atom, BlockId, VarId};
 
 use super::function::FnLower;
 use super::unwind::{After, Point, placeholder};
@@ -133,7 +133,6 @@ impl<M: Module> FnLower<'_, '_, M> {
         var: VarId,
         ext: Extern,
         args: &[Atom],
-        at: Option<Loc>,
     ) {
         let row = ext.row();
         let values: Vec<Value> = args
@@ -146,7 +145,7 @@ impl<M: Module> FnLower<'_, '_, M> {
             OpRet::Repr(_) => {
                 self.bind(var, result.expect("a row with a result returns a word"));
                 if row.faults {
-                    let site = self.site(at);
+                    let site = self.site();
                     let point = self.point(block, position);
                     let after = After::Faults {
                         site,
@@ -159,7 +158,7 @@ impl<M: Module> FnLower<'_, '_, M> {
                 // `exit`は中断を始めるだけで失敗を置かない。ほかの戻らない行は置いた失敗を上げる
                 let raise = match ext {
                     Extern::Exit => None,
-                    _ => Some((self.site(at), row.purity)),
+                    _ => Some((self.site(), row.purity)),
                 };
                 let point = self.point(block, position);
                 self.after_unwind_point(&Point::from(point), After::Never { raise });
@@ -183,10 +182,9 @@ impl<M: Module> FnLower<'_, '_, M> {
         ext: Extern,
         atomic: Atomic,
         args: &[Atom],
-        at: Option<Loc>,
     ) {
         if self.imports.checked {
-            self.called_row(block, position, var, ext, args, at);
+            self.called_row(block, position, var, ext, args);
             return;
         }
         let row = ext.row();
@@ -221,7 +219,6 @@ impl<M: Module> FnLower<'_, '_, M> {
         ext: Extern,
         inline: Inline,
         args: &[Atom],
-        at: Option<Loc>,
     ) {
         let row = ext.row();
         let values: Vec<Value> = args
@@ -238,7 +235,7 @@ impl<M: Module> FnLower<'_, '_, M> {
                 };
                 let overflow = self.cold_block();
                 let hot = self.branch_out(overflowed, overflow);
-                self.arith_point(block, position, at, overflow, None, hot);
+                self.arith_point(block, position, overflow, None, hot);
                 r
             }
             (Inline::Div | Inline::Rem, &[a, b]) => {
@@ -256,7 +253,7 @@ impl<M: Module> FnLower<'_, '_, M> {
                 let overflowed = self.b.ins().band(a_min, b_minus_one);
                 let overflow = self.cold_block();
                 let hot = self.branch_out(overflowed, overflow);
-                self.arith_point(block, position, at, overflow, Some(zero_block), hot);
+                self.arith_point(block, position, overflow, Some(zero_block), hot);
                 match inline {
                     Inline::Div => self.b.ins().sdiv(a, b),
                     _ => self.b.ins().srem(a, b),
@@ -267,7 +264,7 @@ impl<M: Module> FnLower<'_, '_, M> {
                 let overflowed = self.b.ins().icmp(IntCC::Equal, a, min);
                 let overflow = self.cold_block();
                 let hot = self.branch_out(overflowed, overflow);
-                self.arith_point(block, position, at, overflow, None, hot);
+                self.arith_point(block, position, overflow, None, hot);
                 self.b.ins().ineg(a)
             }
             (Inline::Cmp(cc), &[a, b]) => {
@@ -325,12 +322,11 @@ impl<M: Module> FnLower<'_, '_, M> {
         &mut self,
         block: BlockId,
         position: usize,
-        at: Option<Loc>,
         overflow: Block,
         zero: Option<Block>,
         hot: Block,
     ) {
-        let site = self.site(at);
+        let site = self.site();
         let point = self.point(block, position);
         self.after_unwind_point(
             &Point::from(point),

@@ -374,7 +374,7 @@ cargo test -p eml_steps --release --test integration -- --ignored --test-threads
 
 ## LIR のテキストの形
 
-テストは、LIR を `eml_lir::pretty` の表示で確かめる。`eml_lir::parse` はこの表示を読んで `Program` に戻し、読み直した IR を表示すると、下の往復の項の条件のもとで元の表示と同じになる。手で書く IR のテストもこの形で書く。`pretty` は extern の呼び出しと `par` の位置を出さず、`pretty_with_positions` が出す。
+テストは、LIR を `eml_lir::pretty` の表示で確かめる。`eml_lir::parse` はこの表示を読んで `Program` に戻し、読み直した IR を表示すると、下の往復の項の条件のもとで元の表示と同じになる。手で書く IR のテストもこの形で書く。`pretty`は文と終端の出どころとスコープの行を書かず、`pretty_with_origins`が書く ([LIR](../spec/lir.md)の「出どころ」)。
 
 ```
 layout Prelude.Bool { False, True }
@@ -431,17 +431,18 @@ b3(t.3: int):
 - 基本操作は`prim`の後に名前と即値と引数を書く (`prim evv_get()`、`prim evv_mask[State*2](w.1)`、`prim root_get[3]()`)。即値は、`evv_mask`なら`mask`の項目を1つ以上、`root_get`と`root_set`なら根の番号を1つ、`[…]`に書く。項目の書き方は、下の「Core IR のテキストの形」の呼び出しの`mask`と同じである (`prim evv_mask[Yield@1](w.3)`)。ほかの基本操作は即値を書かない。即値の形の誤り (``line 3: `root_get` needs an immediate `[Root]` ``、``line 3: `evv_get` takes no immediate``) と、表にない名前 (``unknown primitive `ev_frob` ``) は`parse`が誤りにする。エフェクトの表にない番号は、`mask`と同じく`#N`で書ける。`evv_mask`の項目の順と番号と重なりはverifierが確かめる。
 - evidenceは、`evidence`の後にエフェクト、括弧の中に状態と外側のリスト、角括弧の中にエントリを書く (`let e.3: ev lin = evidence State(s.1, w.2) [closure get$entry(a.0), &put$entry]`)。エントリは`&g`か`closure g(..)`で、ほかの形は`parse`が誤りにする (``line 3: an entry is `&g` or `closure g(..)` ``)。表にないエフェクトは`mask`と同じく`#N`で書ける (`evidence #3((), w.0) []`)。
 - 節の呼び出しは`clause State.get(())`と書く。括弧の中は操作の引数だけで、evidenceは実行するときに探す。
-- `par` は `par (,) #0(f.1, g.2)` と書く。組の構築子の後の括弧に、左の子と右の子をちょうど2つ書く。2つでない形は `parse` が誤りにする (``line 3: expected `,`, found `)` ``)。位置は extern と同じく、後ろに `@"パス":行:列` と書く ([LIR](../spec/lir.md) の「LIR の命令」)
+- `par` は `par (,) #0(f.1, g.2)` と書く。組の構築子の後の括弧に、左の子と右の子をちょうど2つ書く。2つでない形は `parse` が誤りにする (``line 3: expected `,`, found `)` ``)。位置はexternと同じく、出どころの表示で後ろに`@"パス":行:列`と書く ([LIR](../spec/lir.md)の「LIR の命令」)
 - `box` と `unbox` は、`drop` と同じく1つの値を読む (`let b.3: tobj = box n.2`、`let b.4: tobj = box 5`、`let n.2: int = unbox b.3`)。スカラーの種類は、`box` ではオペランドの repr から、`unbox` では束縛の repr から決まるので書かない。repr の誤りは `parse` でなく verifier が報告する。誤りを含む IR も読み戻して verifier に渡すためである。
 - 終端は、`return a`、`tail <呼び出し>`、`jump bN(..)`、`switch a L { .. }` (タグの case を持つとき) か `switch a { .. }` のどれかである。`jump` は、引数がなくても括弧を書く (`jump b1()`)。
 - `switch` は `switch o.0 Option { #0 -> b1, #1(n.2: tobj) -> b2 }` や `switch n.0 { 1 -> b1, 2 -> b2, _ -> b3 }` と書き、`String` の case は `"a" -> b1` と書く。タグの case を持つ `switch` は、scrutinee と `{` の間に配置を書く。リテラルの `switch` と、case のない `switch` には書かない。フィールドのない case は `#0` と書く。`#0()` も読むが、表示は `#0` になる。case の書き方で、読み直して表示が変わる形はこれだけである。case のない `switch` は `switch a {}` と書く。行き先のない `switch` は verifier が誤りにする。
 - `apply ()(…)` は、呼ばれる値が `()` の `apply` である。誤りを含む IR の表示も読み戻すためである。
-- extern の呼び出しは `extern <正式な名前>(…)` と書く (`let t.2: unit = extern Prelude.println(s.1)`、`extern Prelude.++(a.0, b.1)`、`extern Std.FileIn.open(p.0)`)。空白などを含む正式な名前は、関数の名前と同じ規則で引用符で囲む (`extern "Prelude.Eq Int.=="(a.0, b.1)`)。instance の `extern` の行の名前がこれに当たる。`parse` は `extern` の後でも、語の代わりに文字列を読む。`parse` は正式な名前を `eml_extern` の表で引き、なければ C の関数の表で引く (`extern Main.dgemm(..)`)。引数はいくつでも読む。引数の数と、引数と結果の repr が表と合うかは verifier が確かめる。誤りを含む IR も読み戻して verifier に報告させるためである。位置は、呼び出しの後に `@"パス":行:列` と書く。
+- extern の呼び出しは `extern <正式な名前>(…)` と書く (`let t.2: unit = extern Prelude.println(s.1)`、`extern Prelude.++(a.0, b.1)`、`extern Std.FileIn.open(p.0)`)。空白などを含む正式な名前は、関数の名前と同じ規則で引用符で囲む (`extern "Prelude.Eq Int.=="(a.0, b.1)`)。instance の `extern` の行の名前がこれに当たる。`parse` は `extern` の後でも、語の代わりに文字列を読む。`parse` は正式な名前を `eml_extern` の表で引き、なければ C の関数の表で引く (`extern Main.dgemm(..)`)。引数はいくつでも読む。引数の数と、引数と結果の repr が表と合うかは verifier が確かめる。誤りを含む IR も読み戻して verifier に報告させるためである。位置は文の出どころが持ち、出どころの表示で呼び出しの後に`@"パス":行:列`と書く。
 - 文字列は `"` で囲み、エスケープ `\"`、`\'`、`\\`、`\n`、`\r`、`\t`、`\0`、`\u{…}` を読む。
 - 末尾呼び出しの後には何も書かない。`tail` の後の `mask` は、ほかの未知の語と同じく `parse` が誤りにする (``line 3: expected a call, found `mask` ``)
 - 操作は名前のほかに `#N` (操作の番号) でも書ける。エフェクトにない番号も書けるので、誤りを含む IR を verifier に渡すテストに使う。`pretty` も、エフェクトにない番号の操作を `#N` で表示する。
 - `parse` は構文だけを検査する。後ろ向きの `jump`、引数の数の誤り、見えない変数の使用などの不正な IR を書け、verifier のテストに使う。空の `evv_mask[]`、末尾のカンマ、0 で始まる番号と整数、`-0`、表示と違う形の浮動小数 (`1.50`、`1e+16`、`1.`) は誤りにする。どれも、読み直して表示すると表示が変わる形だからである。
 - 往復 (pretty → parse → pretty) は、配置の名前が重ならない Program で同じテキストに戻る。
+- 出どころの表示も往復する。`pretty_with_origins`の表示を`parse`で読んで`pretty_with_origins`で表示すると同じテキストに戻り、読み直したプログラムは同じverifierを通る。出どころとスコープの行の形は[LIR](../spec/lir.md)の「出どころ」にある。出どころはLIRだけが持ち、Core IRの表示は`extern`と`par`の位置だけを呼び出しの後に書く
 - `parse` と `pretty` は、ブロックと文の並びをループでたどり、プログラムの大きさに比例して再帰しない。
 
 ## Core IR のテキストの形

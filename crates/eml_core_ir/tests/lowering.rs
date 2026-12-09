@@ -38,7 +38,7 @@ fn lowers_to_the_same_text(program: &UiProgram) {
     let shown = pretty_with_positions(&core);
     let lir = to_lir(core);
     assert_eq!(
-        eml_lir::pretty_with_positions(&lir),
+        eml_lir::pretty_with_origins(&lir),
         shown,
         "{}",
         program.name
@@ -84,10 +84,10 @@ fn fault_lines(program: &str, lir: &eml_lir::Program) -> Vec<String> {
     for function in &lir.functions {
         for block in &function.blocks {
             for stmt in &block.stmts {
-                let eml_lir::Stmt::Let {
-                    rhs: eml_lir::Rhs::Extern { ext, at, .. },
+                let eml_lir::StmtKind::Let {
+                    rhs: eml_lir::Rhs::Extern { ext, .. },
                     ..
-                } = stmt
+                } = &stmt.kind
                 else {
                     continue;
                 };
@@ -95,7 +95,7 @@ fn fault_lines(program: &str, lir: &eml_lir::Program) -> Vec<String> {
                 if !row.faults {
                     continue;
                 }
-                let position = at.map_or("-".to_string(), |at| {
+                let position = stmt.at.loc.map_or("-".to_string(), |at| {
                     format!("{}:{}:{}", lir.files[at.file as usize], at.line, at.column)
                 });
                 lines.push(format!(

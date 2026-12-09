@@ -14,7 +14,7 @@
 
 use crate::{
     Atom, BlockId, Call, CasePattern, Ctor, LirFn, Mark, Program, Repr, Reuse, Rhs, Shape, Stmt,
-    Term, VarId, VarInfo, operation,
+    StmtKind, Term, TermKind, VarId, VarInfo, operation,
 };
 use rustc_hash::FxHashMap;
 
@@ -53,11 +53,11 @@ pub fn reuse(program: &mut Program) {
 }
 
 /// 文の位置。ブロックの番号と、ブロックの中の文の番号である。
-type At = (usize, usize);
+type Place = (usize, usize);
 
 /// 仮の token。`at` の `release` か `decref` が、構築子 `ctor` (フィールドは `fields` 個) の値 `value` の箱を手放す。
 struct Token {
-    at: At,
+    at: Place,
     value: VarId,
     ctor: Ctor,
     fields: usize,
@@ -95,7 +95,7 @@ struct Planner<'a> {
     unboxed: Vec<bool>,
     tokens: Vec<Token>,
     /// token を受ける `con` の位置と、その受け方。
-    pairings: FxHashMap<At, Pairing>,
+    pairings: FxHashMap<Place, Pairing>,
     /// ブロックごとの、エントリで使える token と、そのブロックで `con` が使った token。
     available: Vec<Vec<usize>>,
     used: Vec<Vec<usize>>,
@@ -111,8 +111,8 @@ impl<'a> Planner<'a> {
         };
         for block in &function.blocks {
             for stmt in &block.stmts {
-                match stmt {
-                    Stmt::Unpack {
+                match &stmt.kind {
+                    StmtKind::Unpack {
                         value,
                         ctor,
                         fields,
@@ -121,7 +121,7 @@ impl<'a> Planner<'a> {
                             bind(*value, *ctor, slot, field);
                         }
                     }
-                    Stmt::UnboxStruct {
+                    StmtKind::UnboxStruct {
                         value,
                         ctor,
                         fields,
@@ -172,8 +172,8 @@ impl<'a> Planner<'a> {
             for (at, stmt) in block.stmts.iter().enumerate() {
                 self.stmt(&mut path, (index, at), stmt);
             }
-            match &block.term {
-                Term::Switch { cases, default, .. } => {
+            match &block.term.kind {
+                TermKind::Switch { cases, default, .. } => {
                     for case in cases {
                         entries.insert(case.target.0 as usize, path.clone());
                     }
@@ -185,7 +185,7 @@ impl<'a> Planner<'a> {
                         entry.expect("inserted above").known.insert(value, ctor);
                     });
                 }
-                Term::Jump { target, args: _ } => {
+                TermKind::Jump { target, args: _ } => {
                     let target = target.0 as usize;
                     match entries.get_mut(&target) {
                         Some(entry) => entry
@@ -202,20 +202,20 @@ impl<'a> Planner<'a> {
                         }
                     }
                 }
-                Term::Return(_) | Term::ReturnMany(_) | Term::TailCall(_) => {}
+                TermKind::Return(_) | TermKind::ReturnMany(_) | TermKind::TailCall(_) => {}
             }
         }
         self.finish()
     }
 
-    fn stmt(&mut self, path: &mut Path, at: At, stmt: &Stmt) {
-        match stmt {
+    fn stmt(&mut self, path: &mut Path, at: Place, stmt: &Stmt) {
+        match &stmt.kind {
             // 構造体の `unbox` も `unpack` と同じく箱の構築子を知らせる
             // (docs/spec/lir.md の「reuse の元」)
-            Stmt::Unpack { value, ctor, .. } | Stmt::UnboxStruct { value, ctor, .. } => {
+            StmtKind::Unpack { value, ctor, .. } | StmtKind::UnboxStruct { value, ctor, .. } => {
                 path.known.insert(*value, *ctor);
             }
-            Stmt::Release {
+            StmtKind::Release {
                 value,
                 ctor,
                 fields,
@@ -224,12 +224,12 @@ impl<'a> Planner<'a> {
             } => self.source(path, at, *value, *ctor, fields),
             // 構築子が分かっている箱の `decref` も元にする。レコードの更新では、フィールドがみな借りたまま読まれるので、
             // Perceus は `release` でなく `decref` を出す (docs/spec/lir.md の「reuse」)
-            Stmt::Decref(value) => {
+            StmtKind::Decref(value) => {
                 if let Some(&ctor) = path.known.get(value) {
                     self.source(path, at, *value, ctor, &[]);
                 }
             }
-            Stmt::Let {
+            StmtKind::Let {
                 var,
                 rhs:
                     Rhs::Con {
@@ -238,11 +238,11 @@ impl<'a> Planner<'a> {
                         reuse: None,
                     },
             } => self.pair(path, at, *var, *ctor, args),
-            Stmt::Let {
+            StmtKind::Let {
                 var: _,
                 rhs: Rhs::Call(call),
             }
-            | Stmt::LetMany { vars: _, call }
+            | StmtKind::LetMany { vars: _, call }
                 if may_yield(self.program, self.function, call) =>
             {
                 path.tokens.clear()
@@ -255,7 +255,7 @@ impl<'a> Planner<'a> {
     fn source(
         &mut self,
         path: &mut Path,
-        at: At,
+        at: Place,
         value: VarId,
         ctor: Ctor,
         kept: &[Option<VarId>],
@@ -284,7 +284,7 @@ impl<'a> Planner<'a> {
     /// yield しうる呼び出しである。止まった文より後ろの、まだ token を受けていない同じ語の数の `con` のうち、いちばん前の
     /// ものの直前へ元の文を上げ、その `con` と組にする。そうした `con` がなければ上げない。上げた元はすぐに組になるので、元の文に
     /// 戻すことはない (docs/spec/lir.md の「組の選び方」)。
-    fn move_up(&mut self, (block, at): At, id: usize, kept: &[Option<VarId>]) -> bool {
+    fn move_up(&mut self, (block, at): Place, id: usize, kept: &[Option<VarId>]) -> bool {
         let words = self.tokens[id].words;
         let Some(&(first, _)) = self.unpaired.iter().find(|&&(_, w)| w == words) else {
             return false;
@@ -302,10 +302,10 @@ impl<'a> Planner<'a> {
         let Some(index) = target else {
             return false;
         };
-        let Stmt::Let {
+        let StmtKind::Let {
             var,
             rhs: Rhs::Con { ctor, args, .. },
-        } = &stmts[index]
+        } = &stmts[index].kind
         else {
             unreachable!("an unpaired position holds a con");
         };
@@ -325,11 +325,11 @@ impl<'a> Planner<'a> {
     /// 元の値 `value` の箱を手放す文を、`stmt` の前へ上げられないか。上げると、`stmt` が手放した後の値か、残さない
     /// フィールド (と、その下の変数) を使うことになるか、手放す時点が yield の地点をまたぐ。
     fn blocks_move(&self, stmt: &Stmt, value: VarId, kept: &[Option<VarId>]) -> bool {
-        if let Stmt::Let {
+        if let StmtKind::Let {
             rhs: Rhs::Call(call),
             ..
         }
-        | Stmt::LetMany { call, .. } = stmt
+        | StmtKind::LetMany { call, .. } = &stmt.kind
             && may_yield(self.program, self.function, call)
         {
             return true;
@@ -359,7 +359,7 @@ impl<'a> Planner<'a> {
 
     /// 同じ語の数の token のうち、書かないフィールドが最も多いもの、次にその場で作り直せるもの、次に最も後に定義した
     /// ものを選ぶ (docs/spec/lir.md の「reuse」)。
-    fn pair(&mut self, path: &mut Path, at: At, var: VarId, ctor: Ctor, args: &[Atom]) {
+    fn pair(&mut self, path: &mut Path, at: Place, var: VarId, ctor: Ctor, args: &[Atom]) {
         let shape = self.shape(ctor);
         let Some(words) = source_words(shape) else {
             return;
@@ -441,8 +441,8 @@ impl<'a> Planner<'a> {
         for (index, block) in self.function.blocks.iter().enumerate().rev() {
             let available = &self.available[index];
             let mut here: Vec<usize> = self.used[index].clone();
-            if let Term::Switch { .. } = block.term {
-                for target in block.term.successors() {
+            if let TermKind::Switch { .. } = block.term.kind {
+                for target in block.term.kind.successors() {
                     here.extend(&needed[target.0 as usize]);
                 }
             }
@@ -455,9 +455,9 @@ impl<'a> Planner<'a> {
         // どこかで使うものである。そうでない token は、もっと上の行き先のエントリで手放してある
         let mut drops: Vec<Vec<usize>> = vec![Vec::new(); blocks];
         for (index, block) in self.function.blocks.iter().enumerate() {
-            if let Term::Switch { .. } = block.term {
+            if let TermKind::Switch { .. } = block.term.kind {
                 let (available, used) = (&self.available[index], &needed[index]);
-                for target in block.term.successors() {
+                for target in block.term.kind.successors() {
                     let target = target.0 as usize;
                     drops[target] = self.available[target]
                         .iter()
@@ -491,21 +491,21 @@ pub(crate) fn source_words(shape: &Shape) -> Option<u32> {
 
 /// 文が使う変数。`dup`、`decref`、`release` の対象と、`release` が名前を書いたフィールドも数える。
 fn for_each_var(stmt: &Stmt, mut f: impl FnMut(VarId)) {
-    match stmt {
-        Stmt::Dup(var) | Stmt::Decref(var) => f(*var),
-        Stmt::Release { value, fields, .. } => {
+    match &stmt.kind {
+        StmtKind::Dup(var) | StmtKind::Decref(var) => f(*var),
+        StmtKind::Release { value, fields, .. } => {
             f(*value);
             fields.iter().flatten().for_each(|&field| f(field));
         }
-        Stmt::Let { .. }
-        | Stmt::LetMany { .. }
-        | Stmt::Unpack { .. }
-        | Stmt::UnboxStruct { .. } => stmt.for_each_atom(|atom| {
+        StmtKind::Let { .. }
+        | StmtKind::LetMany { .. }
+        | StmtKind::Unpack { .. }
+        | StmtKind::UnboxStruct { .. } => stmt.kind.for_each_atom(|atom| {
             if let Atom::Var(var) = atom {
                 f(var);
             }
         }),
-        Stmt::DropToken(_) => {}
+        StmtKind::DropToken(_) => {}
     }
 }
 
@@ -517,12 +517,12 @@ fn scanned(shape: &Shape, index: usize) -> bool {
 
 /// タグの `switch` の、フィールドを持つ構築子の case ごとに、scrutinee、構築子、フィールド、行き先を渡す。
 fn for_each_case_ctor(term: &Term, mut f: impl FnMut(VarId, Ctor, &[VarId], BlockId)) {
-    if let Term::Switch {
+    if let TermKind::Switch {
         scrutinee: Atom::Var(value),
         layout: Some(layout),
         cases,
         default: _,
-    } = term
+    } = &term.kind
     {
         // フィールドのない構築子は箱でなく即値で、元にも分解の元にもならない。数えても写す状態が大きくなるだけである
         for case in cases.iter().filter(|case| !case.fields.is_empty()) {
@@ -540,7 +540,7 @@ fn for_each_case_ctor(term: &Term, mut f: impl FnMut(VarId, Ctor, &[VarId], Bloc
 struct Plan {
     tokens: Vec<Token>,
     kept: Vec<bool>,
-    pairings: FxHashMap<At, Pairing>,
+    pairings: FxHashMap<Place, Pairing>,
     /// ブロックごとの、エントリで手放す token。
     drops: Vec<Vec<usize>>,
 }
@@ -560,11 +560,11 @@ impl Plan {
             let var = VarId(function.vars.len() as u32 - 1);
             vars[id] = Some(var);
             let (block, at) = token.at;
-            let stmt = &mut function.blocks[block].stmts[at];
+            let stmt = &mut function.blocks[block].stmts[at].kind;
             match *stmt {
-                Stmt::Release { ref mut token, .. } => *token = Some(var),
-                Stmt::Decref(value) => {
-                    *stmt = Stmt::Release {
+                StmtKind::Release { ref mut token, .. } => *token = Some(var),
+                StmtKind::Decref(value) => {
+                    *stmt = StmtKind::Release {
                         value,
                         ctor: token.ctor,
                         fields: vec![None; token.fields],
@@ -583,8 +583,8 @@ impl Plan {
                 in_place: pairing.in_place,
                 skip: pairing.skip,
             };
-            match &mut function.blocks[block].stmts[at] {
-                Stmt::Let {
+            match &mut function.blocks[block].stmts[at].kind {
+                StmtKind::Let {
                     rhs: Rhs::Con { reuse: slot, .. },
                     ..
                 } => *slot = Some(reuse),
@@ -621,13 +621,17 @@ impl Plan {
             if drops.is_empty() {
                 continue;
             }
-            let stmts = &mut function.blocks[block].stmts;
+            let block = &mut function.blocks[block];
+            // ブロックのエントリに置くので、ブロックの最初の文か終端の出どころを受け継ぐ
+            let at = block.stmts.first().map_or(block.term.at, |stmt| stmt.at);
+            let stmts = &mut block.stmts;
             let rest = std::mem::take(stmts);
-            stmts.extend(
-                drops
-                    .into_iter()
-                    .map(|id| Stmt::DropToken(vars[id].expect("a dropped token is kept"))),
-            );
+            stmts.extend(drops.into_iter().map(|id| {
+                Stmt::new(
+                    at,
+                    StmtKind::DropToken(vars[id].expect("a dropped token is kept")),
+                )
+            }));
             stmts.extend(rest);
         }
     }

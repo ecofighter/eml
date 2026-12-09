@@ -165,7 +165,8 @@ impl Parser<'_> {
                 Rhs::MakeClosure(target, args)
             }
             "extern" => {
-                let (ext, args, at) = self.reader.extern_call(state)?;
+                let (ext, args) = self.reader.extern_call(state)?;
+                let at = self.reader.position()?;
                 Rhs::Extern { ext, args, at }
             }
             "prim" => {

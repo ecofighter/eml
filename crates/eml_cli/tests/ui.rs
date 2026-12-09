@@ -16,7 +16,7 @@ use eml_cli::{
 use eml_diagnostics::{has_errors, render};
 use eml_extern::{Extern, ExternRef};
 use eml_heap::Fault;
-use eml_lir::{Rhs, Stmt};
+use eml_lir::{Rhs, StmtKind};
 use eml_native::rows::{Lowering, lowering};
 use eml_test_support::CaptureHost;
 
@@ -949,8 +949,8 @@ fn std_rows(program: &eml_lir::Program) -> impl Iterator<Item = Extern> + '_ {
         .iter()
         .flat_map(|function| &function.blocks)
         .flat_map(|block| &block.stmts)
-        .filter_map(|stmt| match stmt {
-            Stmt::Let {
+        .filter_map(|stmt| match &stmt.kind {
+            StmtKind::Let {
                 rhs:
                     Rhs::Extern {
                         ext: ExternRef::Std(row),

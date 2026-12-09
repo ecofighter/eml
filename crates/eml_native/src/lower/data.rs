@@ -5,7 +5,7 @@ use cranelift_codegen::ir::{Block, BlockArg, InstBuilder, TrapCode, Type, Value,
 use cranelift_frontend::Switch;
 use cranelift_module::Module;
 use eml_lir::{
-    Atom, BlockId, Case, CasePattern, Ctor, LayoutCtor, LirFn, Mark, Repr, Reuse, Shape, Term,
+    Atom, BlockId, Case, CasePattern, Ctor, LayoutCtor, LirFn, Mark, Repr, Reuse, Shape, TermKind,
     VarId,
 };
 use eml_runtime::worker::{
@@ -35,12 +35,12 @@ impl<'a> CaseFields<'a> {
     pub(super) fn of(function: &'a LirFn) -> Vec<Option<CaseFields<'a>>> {
         let mut cases = vec![None; function.blocks.len()];
         for block in &function.blocks {
-            if let Term::Switch {
+            if let TermKind::Switch {
                 scrutinee: Atom::Var(scrutinee),
                 layout: Some(layout),
                 cases: each,
                 default: _,
-            } = &block.term
+            } = &block.term.kind
             {
                 for case in each {
                     if let CasePattern::Tag(tag) = case.pattern

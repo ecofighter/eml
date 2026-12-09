@@ -38,6 +38,7 @@ impl<'p> Printer<'p> {
                 &program.effects,
                 &program.strings,
                 &program.files,
+                &[],
                 &program.c_functions,
                 &program.c_handles,
                 names,
@@ -122,7 +123,9 @@ impl<'p> Printer<'p> {
                 format!("{}{}", self.mask(mask), self.call(function, call))
             }
             Rhs::MakeClosure(target, args) => w.closure(vars, *target, args),
-            Rhs::Extern { ext, args, at } => w.extern_call(vars, *ext, args, *at),
+            Rhs::Extern { ext, args, at } => {
+                format!("{}{}", w.extern_call(vars, *ext, args), w.position(*at))
+            }
             Rhs::ConstString(index) => format!("const {}", w.string(*index)),
             Rhs::Con { ctor, args } => {
                 format!("con {}({})", w.ctor(*ctor), w.atoms(vars, args))

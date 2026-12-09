@@ -3,7 +3,7 @@
 //! である (docs/implementation/testing.md の「開発用の数え方」)。ふだんは流さず、
 //! `cargo nextest run -p eml_core_ir --test integration --run-ignored ignored-only --no-capture census` で流す。
 
-use eml_lir::{Call, LirFn, Rhs, Stmt};
+use eml_lir::{Call, LirFn, Rhs, StmtKind};
 
 use crate::common::programs::ui_programs;
 
@@ -21,9 +21,9 @@ fn is_thin(variant: &LirFn, base: &str, functions: &[LirFn]) -> bool {
     variant.blocks.len() == 1
         && variant.blocks[0].stmts.iter().any(|stmt| {
             matches!(
-                stmt,
-                Stmt::Let { rhs: Rhs::Call(Call::Direct(target, _)), .. }
-                    | Stmt::LetMany { call: Call::Direct(target, _), .. }
+                &stmt.kind,
+                StmtKind::Let { rhs: Rhs::Call(Call::Direct(target, _)), .. }
+                    | StmtKind::LetMany { call: Call::Direct(target, _), .. }
                     if functions[target.0 as usize].name == base
             )
         })

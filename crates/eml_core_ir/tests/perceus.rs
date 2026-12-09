@@ -4,7 +4,7 @@
 
 use eml_extern::Extern;
 use eml_lir::liveness::{insert_var, live_after_term, live_in, step_back};
-use eml_lir::{Atom, Rhs, Stmt, VarId};
+use eml_lir::{Atom, Rhs, StmtKind, VarId};
 
 use crate::common::{function, lir_text};
 
@@ -284,22 +284,25 @@ fn interpolation_keeps_only_the_accumulator_live_across_holes() {
     let mut calls = 0;
     for block in &f.blocks {
         let mut live = live_after_term(f, &block.term, &live_in);
-        block.term.for_each_atom(|atom| insert_var(&mut live, atom));
+        block
+            .term
+            .kind
+            .for_each_atom(|atom| insert_var(&mut live, atom));
         // 後ろからたどるので、呼び出しに着いたときの `accumulator` は、その後で穴の値をつなぐ `++` の左の引数
         // (組み立て中の文字列) である
         let mut accumulator = None;
         for stmt in block.stmts.iter().rev() {
-            match stmt {
-                Stmt::Let {
+            match &stmt.kind {
+                StmtKind::Let {
                     var: _,
-                    rhs: Rhs::Extern { ext, args, at: _ },
+                    rhs: Rhs::Extern { ext, args },
                 } if ext.std() == Some(Extern::StrConcat) => {
                     accumulator = match args[0] {
                         Atom::Var(left) => Some(left),
                         _ => None,
                     }
                 }
-                Stmt::Let {
+                StmtKind::Let {
                     var,
                     rhs: Rhs::Call(_),
                 } => {

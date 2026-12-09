@@ -11,9 +11,9 @@
 //! 抑えられる) だけである。
 
 use crate::{
-    Atom, BlockId, Call, Case, CasePattern, Ctor, EffectInfo, FloatBits, Layout, LirFn, Mark,
-    OpRet, Prim, Program, Repr, Rhs, Stmt, StructId, Structs, Term, VarId, VarInfo, operation,
-    push_var,
+    At, Atom, BlockId, Call, Case, CasePattern, Ctor, EffectInfo, FloatBits, Layout, LirFn, Mark,
+    OpRet, Prim, Program, Repr, Rhs, Stmt, StmtKind, StructId, Structs, Term, TermKind, VarId,
+    VarInfo, operation, push_var,
 };
 use eml_extern::CFunction;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -66,6 +66,8 @@ struct Flattener<'a> {
     nested_boxes: FxHashSet<VarId>,
     /// 定数で分けることになった `switch` をジャンプにしたか。
     folded: bool,
+    /// 開いている文か終端の出どころ。それに替わる文と終端が受け継ぐ (docs/spec/lir.mdの「出どころ」)。
+    at: At,
 }
 
 impl<'a> Flattener<'a> {
@@ -91,6 +93,7 @@ impl<'a> Flattener<'a> {
             from_field: FxHashMap::default(),
             nested_boxes: FxHashSet::default(),
             folded: false,
+            at: At::NONE,
         }
     }
 
@@ -133,7 +136,7 @@ impl<'a> Flattener<'a> {
             }
             let term = std::mem::replace(
                 &mut self.function.blocks[index].term,
-                Term::Return(Atom::Unit),
+                Term::new(At::NONE, TermKind::Return(Atom::Unit)),
             );
             let term = self.term(term, &original_params);
             let block = &mut self.function.blocks[index];
@@ -237,19 +240,23 @@ impl<'a> Flattener<'a> {
     }
 
     fn stmt(&mut self, stmt: Stmt, out: &mut Vec<Stmt>) {
-        match stmt {
-            Stmt::Let { var, rhs } => self.bind(var, rhs, out),
-            Stmt::Unpack {
+        self.at = stmt.at;
+        match stmt.kind {
+            StmtKind::Let { var, rhs } => self.bind(var, rhs, out),
+            StmtKind::Unpack {
                 value,
                 ctor,
                 fields,
             } => {
                 let Repr::Struct(id) = self.function.repr(value) else {
-                    out.push(Stmt::Unpack {
-                        value: self.single_var(value),
-                        ctor,
-                        fields,
-                    });
+                    out.push(Stmt::new(
+                        self.at,
+                        StmtKind::Unpack {
+                            value: self.single_var(value),
+                            ctor,
+                            fields,
+                        },
+                    ));
                     return;
                 };
                 // フィールドの変数を値の葉に置き換え、命令は消す
@@ -270,10 +277,13 @@ impl<'a> Flattener<'a> {
                     }
                 }
             }
-            Stmt::Dup(_) | Stmt::Decref(_) | Stmt::Release { .. } | Stmt::DropToken(_) => {
+            StmtKind::Dup(_)
+            | StmtKind::Decref(_)
+            | StmtKind::Release { .. }
+            | StmtKind::DropToken(_) => {
                 unreachable!("flatten runs before Perceus")
             }
-            Stmt::LetMany { .. } | Stmt::UnboxStruct { .. } => {
+            StmtKind::LetMany { .. } | StmtKind::UnboxStruct { .. } => {
                 unreachable!("only flatten forms multi-value statements")
             }
         }
@@ -291,7 +301,7 @@ impl<'a> Flattener<'a> {
             let leaves = self.leaves_of(value).to_vec();
             let VarInfo { name, mark, .. } = self.function.vars[var.0 as usize].clone();
             let rhs = self.build_box(id, &leaves, mark, &name, out);
-            out.push(Stmt::Let { var, rhs });
+            out.push(Stmt::new(self.at, StmtKind::Let { var, rhs }));
             return;
         }
         // 構造体の `drop` は RC の対象の葉ごとの `drop` にする
@@ -303,10 +313,13 @@ impl<'a> Flattener<'a> {
             for (leaf, (leaf_repr, _)) in leaves.into_iter().zip(self.structs.leaves(id)) {
                 if leaf_repr.is_rc() {
                     let dropped = self.fresh(name.clone(), Repr::Unit, Mark::Unr);
-                    out.push(Stmt::Let {
-                        var: dropped,
-                        rhs: Rhs::Drop(leaf),
-                    });
+                    out.push(Stmt::new(
+                        self.at,
+                        StmtKind::Let {
+                            var: dropped,
+                            rhs: Rhs::Drop(leaf),
+                        },
+                    ));
                 }
             }
             self.subst.insert(var, Atom::Unit);
@@ -320,7 +333,7 @@ impl<'a> Flattener<'a> {
             }
             _ => rhs.for_each_atom_mut(|atom| *atom = self.single(*atom)),
         }
-        out.push(Stmt::Let { var, rhs });
+        out.push(Stmt::new(self.at, StmtKind::Let { var, rhs }));
     }
 
     /// 構造体の変数なら、その形。
@@ -357,20 +370,23 @@ impl<'a> Flattener<'a> {
                 let leaves = self.fresh_leaves(var, id);
                 let mut vars = defined(&leaves);
                 out.push(match vars.len() {
-                    1 => Stmt::Let {
-                        var: vars.pop().expect("one leaf"),
-                        rhs,
-                    },
+                    1 => Stmt::new(
+                        self.at,
+                        StmtKind::Let {
+                            var: vars.pop().expect("one leaf"),
+                            rhs,
+                        },
+                    ),
                     _ => {
                         let Rhs::Call(call) = rhs else {
                             unreachable!("matched above")
                         };
-                        Stmt::LetMany { vars, call }
+                        Stmt::new(self.at, StmtKind::LetMany { vars, call })
                     }
                 });
                 self.leaves.insert(var, leaves);
             }
-            Rhs::Extern { ext, args, at: _ } if ext.row(self.c_functions).ret == OpRet::Never => {
+            Rhs::Extern { ext, args } if ext.row(self.c_functions).ret == OpRet::Never => {
                 for arg in args.iter_mut() {
                     *arg = self.single(*arg);
                 }
@@ -399,7 +415,7 @@ impl<'a> Flattener<'a> {
     fn bind_never(&mut self, var: VarId, id: StructId, rhs: Rhs, out: &mut Vec<Stmt>) {
         let name = self.function.vars[var.0 as usize].name.clone();
         let word = self.fresh(name.clone(), Repr::Obj, Mark::Unr);
-        out.push(Stmt::Let { var: word, rhs });
+        out.push(Stmt::new(self.at, StmtKind::Let { var: word, rhs }));
         let leaves = self
             .structs
             .leaves(id)
@@ -413,10 +429,13 @@ impl<'a> Flattener<'a> {
                 Repr::Enum => Atom::Tag(0),
                 Repr::Obj | Repr::TObj => {
                     let dummy = self.fresh(format!("{name}.{index}"), repr, Mark::Unr);
-                    out.push(Stmt::Let {
-                        var: dummy,
-                        rhs: Rhs::Prim(Prim::Dummy, Vec::new()),
-                    });
+                    out.push(Stmt::new(
+                        self.at,
+                        StmtKind::Let {
+                            var: dummy,
+                            rhs: Rhs::Prim(Prim::Dummy, Vec::new()),
+                        },
+                    ));
                     Atom::Var(dummy)
                 }
                 Repr::Token | Repr::Struct(_) | Repr::Ev | Repr::Cev | Repr::Rev | Repr::Evv => {
@@ -510,23 +529,29 @@ impl<'a> Flattener<'a> {
                     let field = self.fresh(leaf_name.clone(), declared, Mark::Unr);
                     let leaf = self.fresh(leaf_name, repr, mark);
                     fields.push(Some(field));
-                    after.push(Stmt::Let {
-                        var: leaf,
-                        rhs: Rhs::Unbox(Atom::Var(field)),
-                    });
+                    after.push(Stmt::new(
+                        self.at,
+                        StmtKind::Let {
+                            var: leaf,
+                            rhs: Rhs::Unbox(Atom::Var(field)),
+                        },
+                    ));
                     self.from_field.insert(leaf, field);
                     leaves.push(Atom::Var(leaf));
                 }
             }
         }
-        out.push(Stmt::UnboxStruct {
-            value: boxed,
-            ctor: Ctor {
-                layout: shape.layout,
-                tag: 0,
+        out.push(Stmt::new(
+            self.at,
+            StmtKind::UnboxStruct {
+                value: boxed,
+                ctor: Ctor {
+                    layout: shape.layout,
+                    tag: 0,
+                },
+                fields,
             },
-            fields,
-        });
+        ));
         out.extend(after);
         leaves
     }
@@ -552,7 +577,7 @@ impl<'a> Flattener<'a> {
                 let mark = field_mark.meet(mark);
                 let rhs = self.build_box(inner, &leaves[offset..offset + count], mark, name, out);
                 let nested = self.fresh(name.to_string(), Repr::Obj, mark);
-                out.push(Stmt::Let { var: nested, rhs });
+                out.push(Stmt::new(self.at, StmtKind::Let { var: nested, rhs }));
                 args.push(Atom::Var(nested));
                 offset += count;
                 continue;
@@ -567,10 +592,13 @@ impl<'a> Flattener<'a> {
                 args.push(Atom::Var(field));
             } else {
                 let boxed = self.fresh(name.to_string(), Repr::TObj, Mark::Unr);
-                out.push(Stmt::Let {
-                    var: boxed,
-                    rhs: Rhs::Box(leaf),
-                });
+                out.push(Stmt::new(
+                    self.at,
+                    StmtKind::Let {
+                        var: boxed,
+                        rhs: Rhs::Box(leaf),
+                    },
+                ));
                 args.push(Atom::Var(boxed));
             }
         }
@@ -584,30 +612,32 @@ impl<'a> Flattener<'a> {
         }
     }
 
+    /// 開いた終端は元の終端の出どころを持つ。
     fn term(&mut self, term: Term, original_params: &[Vec<VarId>]) -> Term {
-        match term {
-            Term::Return(atom) => {
-                if !matches!(self.ret, Repr::Struct(_)) {
-                    return Term::Return(self.single(atom));
-                }
+        self.at = term.at;
+        let kind = match term.kind {
+            TermKind::Return(atom) if !matches!(self.ret, Repr::Struct(_)) => {
+                TermKind::Return(self.single(atom))
+            }
+            TermKind::Return(atom) => {
                 let mut values = Vec::new();
                 self.pass(atom, self.ret, &mut values);
                 match <[Atom; 1]>::try_from(values) {
-                    Ok([value]) => Term::Return(value),
-                    Err(values) => Term::ReturnMany(values),
+                    Ok([value]) => TermKind::Return(value),
+                    Err(values) => TermKind::ReturnMany(values),
                 }
             }
-            Term::Jump { target, args } => {
+            TermKind::Jump { target, args } => {
                 let expected: Vec<Repr> = original_params[target.0 as usize]
                     .iter()
                     .map(|&param| self.function.repr(param))
                     .collect();
-                Term::Jump {
+                TermKind::Jump {
                     target,
                     args: self.pass_all(&args, &expected),
                 }
             }
-            Term::Switch {
+            TermKind::Switch {
                 scrutinee,
                 layout,
                 cases,
@@ -617,25 +647,26 @@ impl<'a> Flattener<'a> {
                 // 定数を引数にした構造体の `con` を分ける `switch` は、葉を置き換えると定数で分ける。定数で分ける
                 // `switch` は verifier が断るので、合う case か `default` へのジャンプにする。定数はフィールドを持たない
                 // ので、合う case はフィールドを束縛しない。ほかの行き先は辺が入らなくなり、`run` が落とす
-                if let (Atom::Var(_), Some(target)) =
-                    (scrutinee, constant_target(value, &cases, default))
-                {
-                    self.folded = true;
-                    return Term::Jump {
-                        target,
-                        args: Vec::new(),
-                    };
-                }
-                Term::Switch {
-                    scrutinee: value,
-                    layout,
-                    cases,
-                    default,
+                match (scrutinee, constant_target(value, &cases, default)) {
+                    (Atom::Var(_), Some(target)) => {
+                        self.folded = true;
+                        TermKind::Jump {
+                            target,
+                            args: Vec::new(),
+                        }
+                    }
+                    _ => TermKind::Switch {
+                        scrutinee: value,
+                        layout,
+                        cases,
+                        default,
+                    },
                 }
             }
-            Term::TailCall(_) => unreachable!("contract forms tail calls after flatten"),
-            Term::ReturnMany(_) => unreachable!("only flatten forms multi-value returns"),
-        }
+            TermKind::TailCall(_) => unreachable!("contract forms tail calls after flatten"),
+            TermKind::ReturnMany(_) => unreachable!("only flatten forms multi-value returns"),
+        };
+        Term::new(self.at, kind)
     }
 
     /// 開くパスが作った読み出しのうち、使われないものを消す。構造体の `unbox` の使わないフィールドは `_` にし、
@@ -651,22 +682,22 @@ impl<'a> Flattener<'a> {
                 }
             };
             for stmt in &block.stmts {
-                stmt.for_each_atom(&mut count);
+                stmt.kind.for_each_atom(&mut count);
             }
-            block.term.for_each_atom(&mut count);
+            block.term.kind.for_each_atom(&mut count);
         }
         for block in self.function.blocks.iter_mut().rev() {
             let mut keep = vec![true; block.stmts.len()];
             for (position, stmt) in block.stmts.iter_mut().enumerate().rev() {
-                match stmt {
-                    Stmt::Let {
+                match &mut stmt.kind {
+                    StmtKind::Let {
                         var,
                         rhs: Rhs::Unbox(Atom::Var(field)),
                     } if self.from_field.contains_key(var) && uses[var.0 as usize] == 0 => {
                         keep[position] = false;
                         uses[field.0 as usize] -= 1;
                     }
-                    Stmt::UnboxStruct { value, fields, .. } => {
+                    StmtKind::UnboxStruct { value, fields, .. } => {
                         for field in fields.iter_mut() {
                             if field.is_some_and(|var| uses[var.0 as usize] == 0) {
                                 *field = None;
@@ -721,7 +752,7 @@ fn prune(function: &mut LirFn) {
     reached[BlockId::ENTRY.0 as usize] = true;
     let mut pending = vec![BlockId::ENTRY];
     while let Some(block) = pending.pop() {
-        for next in function.blocks[block.0 as usize].term.successors() {
+        for next in function.blocks[block.0 as usize].term.kind.successors() {
             if !reached[next.0 as usize] {
                 reached[next.0 as usize] = true;
                 pending.push(next);
@@ -741,6 +772,7 @@ fn prune(function: &mut LirFn) {
     for block in &mut function.blocks {
         block
             .term
+            .kind
             .for_each_successor_mut(|target| *target = renumber[target.0 as usize]);
     }
 }

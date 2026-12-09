@@ -4,7 +4,7 @@ use crate::common::{
     core_text, core_text_files, core_text_with_positions, function, if_switches, lir_text,
 };
 use eml_core_ir::{Pass, parse, pretty_with_positions};
-use eml_lir::{Mark, Stmt, Term};
+use eml_lir::{Mark, StmtKind, TermKind};
 
 #[test]
 fn hello_world() {
@@ -830,7 +830,7 @@ fn a_thousand_shared_arms_are_translated_without_deep_recursion() {
     let jumps = pick
         .blocks
         .iter()
-        .filter(|block| matches!(block.term, Term::Jump { .. }))
+        .filter(|block| matches!(block.term.kind, TermKind::Jump { .. }))
         .count();
     // `(_, i)` の枝と最後の枝に、それぞれ2本ずつ
     assert_eq!(jumps, 2 * (COUNT + 1));
@@ -3085,14 +3085,14 @@ fn a_linear_constructor_variable_used_on_another_path_is_not_opened() {
         for function in &program.functions {
             for block in &function.blocks {
                 for stmt in &block.stmts {
-                    if let Stmt::Dup(var) | Stmt::Decref(var) = stmt {
+                    if let StmtKind::Dup(var) | StmtKind::Decref(var) = &stmt.kind {
                         let info = &function.vars[var.0 as usize];
                         assert_eq!(
                             info.mark,
                             Mark::Unr,
                             "{}: {} of {}\n{}",
                             function.name,
-                            if matches!(stmt, Stmt::Dup(_)) {
+                            if matches!(&stmt.kind, StmtKind::Dup(_)) {
                                 "dup"
                             } else {
                                 "decref"

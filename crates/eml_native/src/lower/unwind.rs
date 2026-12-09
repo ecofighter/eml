@@ -6,7 +6,7 @@ use cranelift_frontend::FunctionBuilder;
 use cranelift_module::Module;
 use eml_extern::Purity;
 use eml_lir::unwind::{UnwindPoint, Unwinds};
-use eml_lir::{BlockId, Loc, Prim, Repr, VarId};
+use eml_lir::{BlockId, Prim, Repr, VarId};
 use eml_runtime::Kind;
 use eml_runtime::image::{
     CAUSE_EFFECTFUL, CAUSE_OVERFLOW, CAUSE_PANICS, CAUSE_PURE, CAUSE_ZERO, NO_FILE, RAISE_IO,
@@ -169,9 +169,10 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
         &points[index]
     }
 
-    /// 関数の位置の行に`at`の行を足し、その添字を返す。失敗を上げる文だけが呼ぶ。
-    pub fn site(&mut self, at: Option<Loc>) -> u32 {
-        let row = match at {
+    /// 関数の位置の行に、下ろしている文の出どころの位置の行を足し、その添字を返す。失敗を上げる文だけが呼ぶ
+    /// (docs/spec/native.mdの「externの失敗」)。
+    pub fn site(&mut self) -> u32 {
+        let row = match self.at.loc {
             Some(at) => SiteRow {
                 file: at.file,
                 line: at.line,

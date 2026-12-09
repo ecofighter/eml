@@ -17,8 +17,9 @@ use crate::syntax::repr_text;
 use crate::variants;
 use crate::verify::block_shapes;
 use crate::{
-    Atom, Block, BlockId, Call, CasePattern, EffectInfo, Layout, LirFn, Mark, OpRet, OperationInfo,
-    Program, Repr, Rhs, Stmt, Structs, Term, VarId, VarInfo, operation, push_var,
+    At, Atom, Block, BlockId, Call, CasePattern, EffectInfo, Layout, LirFn, Mark, OpRet,
+    OperationInfo, Program, Repr, Rhs, Stmt, StmtKind, Structs, Term, TermKind, VarId, VarInfo,
+    operation, push_var,
 };
 use eml_extern::CFunction;
 use rustc_hash::FxHashMap;
@@ -51,6 +52,7 @@ pub fn boxing(program: &mut Program) {
             unboxed_from: FxHashMap::default(),
             boxed_from: FxHashMap::default(),
             never,
+            at: At::NONE,
         }
         .run();
     }
@@ -70,9 +72,9 @@ pub(crate) fn tail_position_call<'a>(
     block: &'a Block,
     c_functions: &[CFunction],
 ) -> Option<(usize, &'a Call)> {
-    let returned: &[Atom] = match &block.term {
-        Term::Return(atom) => std::slice::from_ref(atom),
-        Term::ReturnMany(atoms) => atoms,
+    let returned: &[Atom] = match &block.term.kind {
+        TermKind::Return(atom) => std::slice::from_ref(atom),
+        TermKind::ReturnMany(atoms) => atoms,
         _ => return None,
     };
     let is_returned = |vars: &[VarId]| {
@@ -83,8 +85,8 @@ pub(crate) fn tail_position_call<'a>(
                 .all(|(&var, &atom)| atom == Atom::Var(var))
     };
     for (index, stmt) in block.stmts.iter().enumerate().rev() {
-        match stmt {
-            Stmt::Let { var, rhs } => {
+        match &stmt.kind {
+            StmtKind::Let { var, rhs } => {
                 if is_returned(std::slice::from_ref(var)) {
                     return match rhs {
                         Rhs::Call(call) if !matches!(call, Call::Par { .. }) => Some((index, call)),
@@ -95,11 +97,11 @@ pub(crate) fn tail_position_call<'a>(
                     return None;
                 }
             }
-            Stmt::LetMany { vars, call } => {
+            StmtKind::LetMany { vars, call } => {
                 return (is_returned(vars) && !matches!(call, Call::Par { .. }))
                     .then_some((index, call));
             }
-            Stmt::UnboxStruct { .. } => {}
+            StmtKind::UnboxStruct { .. } => {}
             _ => return None,
         }
     }
@@ -228,10 +230,13 @@ pub(crate) fn conform(function: &mut LirFn, structs: &Structs, expected: &[Repr]
         });
         let fresh = VarId(function.vars.len() as u32 - 1);
         function.blocks[BlockId::ENTRY.0 as usize].params[position] = fresh;
-        conversions.push(Stmt::Let {
-            var: param,
-            rhs: conversion.rhs(Atom::Var(fresh)),
-        });
+        conversions.push(Stmt::new(
+            At::NONE,
+            StmtKind::Let {
+                var: param,
+                rhs: conversion.rhs(Atom::Var(fresh)),
+            },
+        ));
     }
     function.blocks[BlockId::ENTRY.0 as usize]
         .stmts
@@ -273,6 +278,8 @@ struct Converter<'a> {
     /// 変数の番号ごとの、`never` の操作の `perform` か `clause` の束縛か、戻らない extern の束縛かどうか。束縛の使いには
     /// 制御が届かないので、変換しない。
     never: Vec<bool>,
+    /// 変換している文か終端の出どころ。足す変換の文が受け継ぐ (docs/spec/lir.mdの「出どころ」)。
+    at: At,
 }
 
 impl Converter<'_> {
@@ -286,7 +293,7 @@ impl Converter<'_> {
             }
             let mut term = std::mem::replace(
                 &mut self.function.blocks[index].term,
-                Term::Return(Atom::Unit),
+                Term::new(At::NONE, TermKind::Return(Atom::Unit)),
             );
             self.term(&mut term, &mut out, &mut fields);
             let block = &mut self.function.blocks[index];
@@ -324,10 +331,10 @@ impl Converter<'_> {
                 }
             };
             for stmt in &block.stmts {
-                stmt.for_each_atom(&mut note);
+                stmt.kind.for_each_atom(&mut note);
             }
-            block.term.for_each_atom(&mut note);
-            if let Term::Jump { target, args: _ } = block.term {
+            block.term.kind.for_each_atom(&mut note);
+            if let TermKind::Jump { target, args: _ } = block.term.kind {
                 joined[target.0 as usize] = true;
             }
         }
@@ -388,10 +395,13 @@ impl Converter<'_> {
                             _ => Repr::TObj,
                         };
                         let boxed = self.fresh(self.name(var), boxed_repr, mark);
-                        out.push(Stmt::Let {
-                            var: boxed,
-                            rhs: Rhs::Box(atom),
-                        });
+                        out.push(Stmt::new(
+                            self.at,
+                            StmtKind::Let {
+                                var: boxed,
+                                rhs: Rhs::Box(atom),
+                            },
+                        ));
                         Atom::Var(boxed)
                     }
                     Some(Conversion::Unbox) => {
@@ -401,10 +411,13 @@ impl Converter<'_> {
                             return Atom::Var(from);
                         }
                         let unboxed = self.fresh(self.name(var), expected, mark);
-                        out.push(Stmt::Let {
-                            var: unboxed,
-                            rhs: Rhs::Unbox(atom),
-                        });
+                        out.push(Stmt::new(
+                            self.at,
+                            StmtKind::Let {
+                                var: unboxed,
+                                rhs: Rhs::Unbox(atom),
+                            },
+                        ));
                         Atom::Var(unboxed)
                     }
                     None => self.impossible(atom, expected),
@@ -412,10 +425,13 @@ impl Converter<'_> {
             }
             Atom::Int(_) | Atom::Float(_) if expected == Repr::TObj => {
                 let boxed = self.fresh("b".to_string(), Repr::TObj, Mark::Unr);
-                out.push(Stmt::Let {
-                    var: boxed,
-                    rhs: Rhs::Box(atom),
-                });
+                out.push(Stmt::new(
+                    self.at,
+                    StmtKind::Let {
+                        var: boxed,
+                        rhs: Rhs::Box(atom),
+                    },
+                ));
                 Atom::Var(boxed)
             }
             _ if atom.fits_compatible(&self.function.vars, self.structs, expected) => atom,
@@ -440,10 +456,13 @@ impl Converter<'_> {
             Conversion::Box => &mut self.boxed_from,
         };
         table.insert(var, fresh);
-        after.push(Stmt::Let {
-            var,
-            rhs: conversion.rhs(Atom::Var(fresh)),
-        });
+        after.push(Stmt::new(
+            self.at,
+            StmtKind::Let {
+                var,
+                rhs: conversion.rhs(Atom::Var(fresh)),
+            },
+        ));
         fresh
     }
 
@@ -474,8 +493,9 @@ impl Converter<'_> {
     }
 
     fn stmt(&mut self, stmt: Stmt, out: &mut Vec<Stmt>) {
-        match stmt {
-            Stmt::Let { var, mut rhs } => {
+        self.at = stmt.at;
+        match stmt.kind {
+            StmtKind::Let { var, mut rhs } => {
                 let given = match &mut rhs {
                     Rhs::Call(call) => {
                         let given = self.call(call, out);
@@ -542,7 +562,7 @@ impl Converter<'_> {
                     // extern の引数と結果は、基本操作と同じく行の Repr の互換の位置である。型変数の位置は `tobj` なので、
                     // 具体化した型の Repr との間で `box` と `unbox` が要る。戻らない extern の束縛には制御が届かない
                     // ので、受け直さず、使う所も変換しない (docs/spec/lir.md の「box の挿入」と「戻らない extern」)
-                    Rhs::Extern { ext, args, at: _ } => {
+                    Rhs::Extern { ext, args } => {
                         let row = ext.row(self.c_functions);
                         for (arg, &param) in args.iter_mut().zip(row.params) {
                             *arg = self.convert(*arg, param, out);
@@ -562,10 +582,10 @@ impl Converter<'_> {
                     Some(given) => self.rebind(var, given, &mut after),
                     None => var,
                 };
-                out.push(Stmt::Let { var: bound, rhs });
+                out.push(Stmt::new(self.at, StmtKind::Let { var: bound, rhs }));
                 out.extend(after);
             }
-            Stmt::Unpack {
+            StmtKind::Unpack {
                 value,
                 ctor,
                 mut fields,
@@ -575,17 +595,23 @@ impl Converter<'_> {
                     let declared = self.field_repr(self.function.repr(value), ctor, index);
                     *field = self.rebind(*field, declared, &mut after);
                 }
-                out.push(Stmt::Unpack {
-                    value,
-                    ctor,
-                    fields,
-                });
+                out.push(Stmt::new(
+                    self.at,
+                    StmtKind::Unpack {
+                        value,
+                        ctor,
+                        fields,
+                    },
+                ));
                 out.extend(after);
             }
-            Stmt::Dup(_) | Stmt::Decref(_) | Stmt::Release { .. } | Stmt::DropToken(_) => {
+            StmtKind::Dup(_)
+            | StmtKind::Decref(_)
+            | StmtKind::Release { .. }
+            | StmtKind::DropToken(_) => {
                 unreachable!("the boxing pass runs before Perceus")
             }
-            Stmt::LetMany { .. } | Stmt::UnboxStruct { .. } => {
+            StmtKind::LetMany { .. } | StmtKind::UnboxStruct { .. } => {
                 unreachable!("the boxing pass runs before flatten")
             }
         }
@@ -643,18 +669,19 @@ impl Converter<'_> {
     /// case のフィールドを受け直す変換は、置く所を決める `place_field_conversions` に渡すため、case の行き先と組に
     /// して `fields` に足す。
     fn term(&mut self, term: &mut Term, out: &mut Vec<Stmt>, fields: &mut Vec<(u32, Stmt)>) {
-        match term {
-            Term::Return(atom) => {
+        self.at = term.at;
+        match &mut term.kind {
+            TermKind::Return(atom) => {
                 *atom = self.convert(*atom, self.function.rets[0].0, out);
             }
-            Term::Jump { target, args } => {
+            TermKind::Jump { target, args } => {
                 let target = *target;
                 for (index, arg) in args.iter_mut().enumerate() {
                     let param = self.function.block(target).params[index];
                     *arg = self.convert(*arg, self.function.repr(param), out);
                 }
             }
-            Term::Switch {
+            TermKind::Switch {
                 scrutinee: _,
                 layout: Some(layout),
                 cases,
@@ -674,24 +701,24 @@ impl Converter<'_> {
                     fields.extend(after.into_iter().map(|stmt| (case.target.0, stmt)));
                 }
             }
-            Term::Switch {
+            TermKind::Switch {
                 scrutinee: _,
                 layout: None,
                 cases: _,
                 default: _,
             } => {}
-            Term::TailCall(_) => {
+            TermKind::TailCall(_) => {
                 unreachable!("contract forms tail calls after the boxing pass")
             }
-            Term::ReturnMany(_) => unreachable!("the boxing pass runs before flatten"),
+            TermKind::ReturnMany(_) => unreachable!("the boxing pass runs before flatten"),
         }
     }
 }
 
 /// 受け直しの変換 `let v = unbox w` (または `box`) が定義する元の変数 v。
 fn defined(stmt: &Stmt) -> VarId {
-    match stmt {
-        Stmt::Let { var, rhs: _ } => *var,
+    match &stmt.kind {
+        StmtKind::Let { var, rhs: _ } => *var,
         _ => unreachable!("a conversion is a `let`"),
     }
 }

@@ -1,7 +1,7 @@
 //! `exit`と`panic`の行が始める中断と、その地点の後始末 (docs/spec/native.md の「巻き戻しの地点」)。JITしたコードに
 //! エントリのstubを通して入るので、Miriでは流さない。
 #![cfg(not(miri))]
-use eml_lir::{Rhs, Stmt};
+use eml_lir::{Rhs, StmtKind};
 
 use crate::common::native::{agree, native, program};
 
@@ -48,8 +48,8 @@ fn call_point(program: &eml_lir::Trusted, name: &str) -> eml_lir::unwind::Unwind
         .iter()
         .filter(|point| {
             matches!(
-                function.blocks[point.block.0 as usize].stmts[point.stmt],
-                Stmt::Let {
+                function.blocks[point.block.0 as usize].stmts[point.stmt].kind,
+                StmtKind::Let {
                     rhs: Rhs::Call(_),
                     ..
                 }

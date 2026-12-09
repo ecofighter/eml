@@ -12,6 +12,7 @@ use eml_extern::{
 };
 use rustc_hash::FxHashMap;
 
+use crate::origins::{self, At, Scope, ScopeId, Source, SourceId, SourceKind, Span};
 use crate::{
     Atom, BlockId, Case, CasePattern, Ctor, EffectInfo, FloatBits, FnIdx, Immediates, Layout,
     LayoutCtor, LayoutId, Loc, Mark, MaskItem, OpRet, OperationInfo, ParseError, Prim, Repr,
@@ -289,6 +290,17 @@ fn split_var(word: &str) -> Option<(&str, &str)> {
     Some((name, digits))
 }
 
+/// `line:column`。
+fn line_column(text: &str) -> Option<(u32, u32)> {
+    let (line, column) = text.split_once(':')?;
+    Some((number(line)?, number(column)?))
+}
+
+/// スコープの番号 `sN`。
+fn scope_number(word: &str) -> Option<u32> {
+    number(word.strip_prefix('s')?)
+}
+
 fn tag_number(word: &str) -> Option<u32> {
     number(word.strip_prefix('#')?)
 }
@@ -399,6 +411,7 @@ pub struct Tables {
     pub structs: Structs,
     pub effects: Vec<EffectInfo>,
     pub files: Vec<String>,
+    pub sources: Vec<Source>,
     pub c_functions: Vec<CFunction>,
     pub c_handles: Vec<CHandleType>,
 }
@@ -420,6 +433,9 @@ pub struct Reader<'t> {
     string_ids: FxHashMap<String, u32>,
     files: Vec<String>,
     file_ids: FxHashMap<String, u32>,
+    /// スコープの行と既定の表が名指すソース。同じソースは1つの番号になる。
+    sources: Vec<Source>,
+    source_ids: FxHashMap<Source, SourceId>,
     c_functions: Vec<CFunction>,
     c_handles: Vec<CHandleType>,
 }
@@ -440,6 +456,8 @@ impl<'t> Reader<'t> {
             string_ids: FxHashMap::default(),
             files: Vec::new(),
             file_ids: FxHashMap::default(),
+            sources: Vec::new(),
+            source_ids: FxHashMap::default(),
             c_functions: Vec::new(),
             c_handles: Vec::new(),
         }
@@ -496,6 +514,7 @@ impl<'t> Reader<'t> {
             structs: self.structs,
             effects: self.effects,
             files: self.files,
+            sources: self.sources,
             c_functions: self.c_functions,
             c_handles: self.c_handles,
         })
@@ -957,13 +976,13 @@ impl<'t> Reader<'t> {
         Ok((target, args))
     }
 
-    /// `extern` の後の、extern、引数、位置。引数はいくつでも読む。誤りを含む IR も読み戻して verifier に報告させるため、
+    /// `extern` の後の、extern と引数。引数はいくつでも読む。誤りを含む IR も読み戻して verifier に報告させるため、
     /// 引数の数は verifier が表の値と比べる。名前の前の `submit` と `take` は `blocking` の C の関数の受け付けと
     /// 取り出しで、どちらも修飾のない語なので extern の名前と取り違えない。
     pub fn extern_call(
         &mut self,
         state: &mut FnState,
-    ) -> Result<(ExternRef, Vec<Atom>, Option<Loc>), ParseError> {
+    ) -> Result<(ExternRef, Vec<Atom>), ParseError> {
         let line = self.line();
         let split: Option<fn(CFnId) -> ExternRef> = match self.peek_word() {
             Some("submit") => Some(ExternRef::CSubmit),
@@ -989,8 +1008,7 @@ impl<'t> Reader<'t> {
             }
         };
         let args = self.list('(', ')', |p| p.atom(state))?;
-        let at = self.position()?;
-        Ok((ext, args, at))
+        Ok((ext, args))
     }
 
     /// `evidence`の後の、エフェクト、状態と外側のリスト、エントリの並び。エントリは`&g`か`closure g(..)`である。
@@ -1189,10 +1207,18 @@ impl<'t> Reader<'t> {
         let word = self.word()?;
         let (row, column) = word
             .strip_prefix(':')
-            .and_then(|rest| rest.split_once(':'))
-            .and_then(|(row, column)| Some((number(row)?, number(column)?)))
+            .and_then(line_column)
             .ok_or_else(|| error(line, format!("expected `:line:column`, found `{word}`")))?;
-        let file = match self.file_ids.get(&path) {
+        Ok(Some(Loc {
+            file: self.file(path),
+            line: row,
+            column,
+        }))
+    }
+
+    /// パスの番号。パスは現れた順に `Program.files` に入れる。
+    fn file(&mut self, path: String) -> u32 {
+        match self.file_ids.get(&path) {
             Some(&file) => file,
             None => {
                 let file = self.files.len() as u32;
@@ -1200,12 +1226,149 @@ impl<'t> Reader<'t> {
                 self.file_ids.insert(path, file);
                 file
             }
+        }
+    }
+
+    /// 文か終端の後置きの出どころ。なければ `At::NONE` である (docs/spec/lir.mdの「出どころ」)。
+    pub fn origin(&mut self) -> Result<At, ParseError> {
+        Ok(self.origin_part()?.unwrap_or(At::NONE))
+    }
+
+    /// `@"path":line:column`、`@"path":line:column sN`、`@sN` のどれか。位置だけならスコープは根である。
+    fn origin_part(&mut self) -> Result<Option<At>, ParseError> {
+        if let Some(loc) = self.position()? {
+            let scope = match self.peek_word().and_then(scope_number) {
+                Some(scope) => {
+                    self.pos += 1;
+                    ScopeId(scope)
+                }
+                None => ScopeId::ROOT,
+            };
+            return Ok(Some(At::at(loc, scope)));
+        }
+        match self
+            .peek_word()
+            .and_then(|word| scope_number(word.strip_prefix('@')?))
+        {
+            Some(scope) => {
+                self.pos += 1;
+                Ok(Some(At::unplaced(ScopeId(scope))))
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// 関数の頭の後の、スコープの行の並び。行がなければ、関数と同じ名前の`Generated`のソースだけを持つ既定の表である
+    /// (docs/spec/lir.mdの「出どころ」)。
+    pub fn scopes(&mut self, name: &str) -> Result<Vec<Scope>, ParseError> {
+        let mut scopes = Vec::new();
+        while self.at_word("scope") {
+            scopes.push(self.scope(scopes.len())?);
+        }
+        if scopes.is_empty() {
+            scopes.push(Scope {
+                source: self.source(Source::generated(name)),
+                parent: None,
+            });
+        }
+        Ok(scopes)
+    }
+
+    /// `scope sN: [std] kind "name" [span] [<- origin]`。
+    fn scope(&mut self, index: usize) -> Result<Scope, ParseError> {
+        let line = self.expect_word("scope")?;
+        let label = self.word()?;
+        if label.strip_suffix(':').and_then(scope_number) != Some(index as u32) {
+            return Err(error(
+                line,
+                format!("expected `s{index}:`, found `{label}`"),
+            ));
+        }
+        let std = self.at_word("std");
+        if std {
+            self.pos += 1;
+        }
+        let kind = match self.word()?.as_str() {
+            "function" => SourceKind::Function,
+            "local" => SourceKind::Local(self.string("a local function's name")?),
+            "lambda" => SourceKind::Lambda,
+            "handle" => SourceKind::Handle,
+            "clause" => SourceKind::Clause(self.string("an operation")?),
+            "return" => SourceKind::Return,
+            "generated" => SourceKind::Generated,
+            other => return Err(error(line, format!("unknown source kind `{other}`"))),
         };
-        Ok(Some(Loc {
-            file,
-            line: row,
-            column,
-        }))
+        let name = self.string("a source name")?;
+        let span = if self.at_word("@") {
+            Some(self.span()?)
+        } else {
+            None
+        };
+        let parent = if self.at_word("<-") {
+            self.pos += 1;
+            match self.origin_part()? {
+                Some(parent) => Some(parent),
+                None => return Err(self.error_here("expected an origin after `<-`")),
+            }
+        } else {
+            None
+        };
+        let source = self.source(Source {
+            name,
+            kind,
+            std,
+            span,
+        });
+        Ok(Scope { source, parent })
+    }
+
+    /// `@"path":line:column..line:column`。
+    fn span(&mut self) -> Result<Span, ParseError> {
+        self.expect_word("@")?;
+        let path = match self.next() {
+            Some(Tok::Str(path)) => path.clone(),
+            _ => return Err(self.error_before("expected a path after `@`")),
+        };
+        let line = self.line();
+        let word = self.word()?;
+        let (start, end) = word
+            .strip_prefix(':')
+            .and_then(|rest| rest.split_once(".."))
+            .and_then(|(start, end)| Some((line_column(start)?, line_column(end)?)))
+            .ok_or_else(|| {
+                error(
+                    line,
+                    format!("expected `:line:column..line:column`, found `{word}`"),
+                )
+            })?;
+        Ok(Span {
+            file: self.file(path),
+            start,
+            end,
+        })
+    }
+
+    /// ソースの番号。同じソースは同じ番号になる。
+    fn source(&mut self, source: Source) -> SourceId {
+        if let Some(&id) = self.source_ids.get(&source) {
+            return id;
+        }
+        let id = SourceId(self.sources.len() as u32);
+        self.sources.push(source.clone());
+        self.source_ids.insert(source, id);
+        id
+    }
+
+    /// 引用符で囲んだ文字列。
+    fn string(&mut self, what: &str) -> Result<String, ParseError> {
+        match self.peek() {
+            Some(Tok::Str(value)) => {
+                let value = value.clone();
+                self.pos += 1;
+                Ok(value)
+            }
+            _ => Err(self.error_here(format!("expected {what} in quotes"))),
+        }
     }
 
     /// 操作の前の `never`。後に語が続くときだけ読むので、`never` という名前の操作も書ける。
@@ -1757,6 +1920,7 @@ pub struct Writer<'p> {
     effects: &'p [EffectInfo],
     strings: &'p [String],
     files: &'p [String],
+    sources: &'p [Source],
     c_functions: &'p [CFunction],
     c_handles: &'p [CHandleType],
     /// 関数の番号の順の名前。呼び出しと関数の値の表示が引く。
@@ -1765,7 +1929,7 @@ pub struct Writer<'p> {
 }
 
 impl<'p> Writer<'p> {
-    /// `positions` が真なら、extern の呼び出しに `@"path":line:column` を付ける。
+    /// `positions` が真なら、位置と出どころを書く。
     #[expect(clippy::too_many_arguments, reason = "the tables of one program")]
     pub fn new(
         layouts: &'p [Layout],
@@ -1773,6 +1937,7 @@ impl<'p> Writer<'p> {
         effects: &'p [EffectInfo],
         strings: &'p [String],
         files: &'p [String],
+        sources: &'p [Source],
         c_functions: &'p [CFunction],
         c_handles: &'p [CHandleType],
         functions: Vec<&'p str>,
@@ -1784,6 +1949,7 @@ impl<'p> Writer<'p> {
             effects,
             strings,
             files,
+            sources,
             c_functions,
             c_handles,
             functions,
@@ -2014,12 +2180,85 @@ impl<'p> Writer<'p> {
     /// 位置を書く表示なら ` @"path":line:column`、書かない表示なら空である。
     pub fn position(&self, at: Option<Loc>) -> String {
         match at {
-            Some(at) if self.positions => format!(
-                " @{:?}:{}:{}",
-                self.files[at.file as usize], at.line, at.column
-            ),
+            Some(at) if self.positions => format!(" @{}", self.loc(at)),
             _ => String::new(),
         }
+    }
+
+    /// `"path":line:column`。
+    fn loc(&self, loc: Loc) -> String {
+        format!("{}:{}:{}", self.path(loc.file), loc.line, loc.column)
+    }
+
+    /// 引用符で囲んだパス。表にない番号は、verifier が報告する前の IR も表示できるように `#N` で書く。
+    fn path(&self, file: u32) -> String {
+        self.files
+            .get(file as usize)
+            .map_or_else(|| format!("#{file}"), |path| format!("{path:?}"))
+    }
+
+    /// 出どころを書く表示なら、文か終端の後置きの ` @"path":line:column sN`。根のスコープは書かず、位置のない
+    /// 根の出どころ (`At::NONE`) は何も書かない (docs/spec/lir.mdの「出どころ」)。
+    pub fn origin(&self, at: At) -> String {
+        if self.positions && at != At::NONE {
+            format!(" {}", self.origin_text(at))
+        } else {
+            String::new()
+        }
+    }
+
+    /// 位置とスコープのうち、少なくとも1つを書く。
+    fn origin_text(&self, at: At) -> String {
+        match at.loc {
+            Some(loc) if at.scope == ScopeId::ROOT => format!("@{}", self.loc(loc)),
+            Some(loc) => format!("@{} s{}", self.loc(loc), at.scope.0),
+            None => format!("@s{}", at.scope.0),
+        }
+    }
+
+    /// 出どころを書く表示なら、関数のスコープの行。読み込みが作る既定の表は書かない (docs/spec/lir.mdの「出どころ」)。
+    pub fn scopes(&self, name: &str, scopes: &[Scope], out: &mut String) {
+        if !self.positions || origins::is_default(self.sources, name, scopes) {
+            return;
+        }
+        for (index, scope) in scopes.iter().enumerate() {
+            let source = match self.sources.get(scope.source.0 as usize) {
+                Some(source) => self.source(source),
+                None => format!("#{}", scope.source.0),
+            };
+            let parent = scope
+                .parent
+                .map_or_else(String::new, |at| format!(" <- {}", self.origin_text(at)));
+            writeln!(out, "  scope s{index}: {source}{parent}").unwrap();
+        }
+    }
+
+    /// `[std] kind "name" [@"path":line:column..line:column]`。
+    fn source(&self, source: &Source) -> String {
+        let kind = match &source.kind {
+            SourceKind::Function => "function".to_string(),
+            SourceKind::Local(name) => format!("local {name:?}"),
+            SourceKind::Lambda => "lambda".to_string(),
+            SourceKind::Handle => "handle".to_string(),
+            SourceKind::Clause(operation) => format!("clause {operation:?}"),
+            SourceKind::Return => "return".to_string(),
+            SourceKind::Generated => "generated".to_string(),
+        };
+        let span = source.span.map_or_else(String::new, |span| {
+            format!(
+                " @{}:{}:{}..{}:{}",
+                self.path(span.file),
+                span.start.0,
+                span.start.1,
+                span.end.0,
+                span.end.1
+            )
+        });
+        format!(
+            "{}{kind} {:?}{span}",
+            if source.std { "std " } else { "" },
+            source.name
+        )
     }
 
     /// 文字列定数の表の項目。
@@ -2041,24 +2280,17 @@ impl<'p> Writer<'p> {
         )
     }
 
-    /// `extern name(args)` と、位置を書くときは `@"path":line:column`。
-    pub fn extern_call(
-        &self,
-        vars: &[VarInfo],
-        ext: ExternRef,
-        args: &[Atom],
-        at: Option<Loc>,
-    ) -> String {
+    /// `extern name(args)`。
+    pub fn extern_call(&self, vars: &[VarInfo], ext: ExternRef, args: &[Atom]) -> String {
         let split = match ext {
             ExternRef::CSubmit(_) => "submit ",
             ExternRef::CTake(_) => "take ",
             ExternRef::Std(_) | ExternRef::C(_) => "",
         };
         format!(
-            "extern {split}{}({}){}",
+            "extern {split}{}({})",
             function_name(ext.row(self.c_functions).name),
-            self.atoms(vars, args),
-            self.position(at)
+            self.atoms(vars, args)
         )
     }
 

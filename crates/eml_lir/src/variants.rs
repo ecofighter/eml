@@ -6,7 +6,10 @@
 use rustc_hash::FxHashMap;
 
 use crate::boxing::{conform, tail_position_call, uniform_repr};
-use crate::{Atom, Block, Call, FnIdx, LirFn, Program, Repr, Rhs, Stmt, Term, VarId};
+use crate::{
+    At, Atom, Block, Call, FnIdx, LirFn, Program, Repr, Rhs, Scope, Stmt, StmtKind, Term, TermKind,
+    VarId,
+};
 use eml_extern::CFunction;
 
 /// 関数の ABI。手順 1 でそろえた後の引数と結果の Repr である。
@@ -106,16 +109,16 @@ impl Maker {
         let mut sources = Vec::new();
         for block in &function.blocks {
             for stmt in &block.stmts {
-                stmt.for_each_fn(|target, captured| {
+                stmt.kind.for_each_fn(|target, captured| {
                     if self.needs_variant(target, captured) {
                         sources.push(target);
                     }
                 });
                 // evidenceのエントリは節の関数で、操作のABIで呼ばれるので変種を持たない
-                if let Stmt::Let {
+                if let StmtKind::Let {
                     var: _,
                     rhs: Rhs::Evidence { entries, .. },
-                } = stmt
+                } = &stmt.kind
                 {
                     debug_assert!(
                         entries
@@ -125,7 +128,7 @@ impl Maker {
                     );
                 }
             }
-            block.term.for_each_atom(|atom| {
+            block.term.kind.for_each_atom(|atom| {
                 if let Atom::Fn(target) = atom
                     && self.needs_variant(target, 0)
                 {
@@ -143,9 +146,10 @@ impl Maker {
             std::mem::replace(&mut program.functions[index.0 as usize], placeholder());
         for block in &mut function.blocks {
             for stmt in &mut block.stmts {
-                stmt.for_each_fn_mut(|target, captured| *target = self.value(*target, captured));
+                stmt.kind
+                    .for_each_fn_mut(|target, captured| *target = self.value(*target, captured));
             }
-            block.term.for_each_atom_mut(|atom| {
+            block.term.kind.for_each_atom_mut(|atom| {
                 if let Atom::Fn(target) = atom {
                     *target = self.value(*target, 0);
                 }
@@ -153,10 +157,10 @@ impl Maker {
             if tails
                 && let Some(source) = self.typed_tail(block, &program.c_functions)
                 && let Some((at, _)) = tail_position_call(block, &program.c_functions)
-                && let Stmt::Let {
+                && let StmtKind::Let {
                     var: _,
                     rhs: Rhs::Call(Call::Direct(target, _)),
-                } = &mut block.stmts[at]
+                } = &mut block.stmts[at].kind
             {
                 *target = self.variants[&source];
             }
@@ -316,14 +320,22 @@ fn build(program: &Program, source: FnIdx, copy: bool) -> LirFn {
             blocks: vec![Block {
                 params: args.clone(),
                 borrowed: Vec::new(),
-                stmts: vec![Stmt::Let {
-                    var: result,
-                    rhs: Rhs::Call(Call::Direct(
-                        source,
-                        args.into_iter().map(Atom::Var).collect(),
-                    )),
-                }],
-                term: Term::Return(Atom::Var(result)),
+                stmts: vec![Stmt::new(
+                    At::NONE,
+                    StmtKind::Let {
+                        var: result,
+                        rhs: Rhs::Call(Call::Direct(
+                            source,
+                            args.into_iter().map(Atom::Var).collect(),
+                        )),
+                    },
+                )],
+                term: Term::new(At::NONE, TermKind::Return(Atom::Var(result))),
+            }],
+            // 薄い形は`source`の代わりに入られるので、`source`の根のソースを根に持つ (docs/spec/lir.mdの「出どころ」)
+            scopes: vec![Scope {
+                source: original.scopes[0].source,
+                parent: None,
             }],
         }
     };
@@ -354,7 +366,9 @@ fn placeholder() -> LirFn {
             params: Vec::new(),
             borrowed: Vec::new(),
             stmts: Vec::new(),
-            term: Term::Return(Atom::Unit),
+            term: Term::new(At::NONE, TermKind::Return(Atom::Unit)),
         }],
+        // 取り出した関数を戻すまで、だれも読まない
+        scopes: Vec::new(),
     }
 }

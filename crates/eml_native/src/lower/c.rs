@@ -3,7 +3,7 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{Block, InstBuilder, MemFlagsData, Value, types};
 use cranelift_module::{FuncId, Module};
 use eml_extern::{CFnId, CInt, CParam, CRet, Purity};
-use eml_lir::{Atom, BlockId, Loc, VarId};
+use eml_lir::{Atom, BlockId, VarId};
 
 use super::consts::Datum;
 use super::function::FnLower;
@@ -58,13 +58,12 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
         var: VarId,
         id: CFnId,
         args: &[Atom],
-        at: Option<Loc>,
     ) {
         let program = self.callees.program;
         let function = &program.c_functions[id.0 as usize];
         let row = function.row();
         let mut unwind = row.faults.then(|| Unwind {
-            site: self.site(at),
+            site: self.site(),
             purity: row.purity,
             cleanup: self.cold_block(),
             point: Point::from(self.point(block, position)),
@@ -140,7 +139,6 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
         var: VarId,
         id: CFnId,
         args: &[Atom],
-        at: Option<Loc>,
     ) {
         let program = self.callees.program;
         let function = &program.c_functions[id.0 as usize];
@@ -148,7 +146,7 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
             .submit_row()
             .expect("a submitted C function is blocking");
         let mut unwind = row.faults.then(|| Unwind {
-            site: self.site(at),
+            site: self.site(),
             purity: row.purity,
             cleanup: self.cold_block(),
             point: Point::from(self.point(block, position)),
@@ -197,13 +195,12 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
         var: VarId,
         id: CFnId,
         args: &[Atom],
-        at: Option<Loc>,
     ) {
         let program = self.callees.program;
         let function = &program.c_functions[id.0 as usize];
         let row = function.take_row().expect("a taken C function is blocking");
         let mut unwind = Some(Unwind {
-            site: self.site(at),
+            site: self.site(),
             purity: row.purity,
             cleanup: self.cold_block(),
             point: Point::from(self.point(block, position)),

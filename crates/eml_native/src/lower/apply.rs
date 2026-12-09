@@ -7,8 +7,8 @@ use cranelift_codegen::ir::{Block, InstBuilder, Signature, TrapCode, Value, type
 use cranelift_frontend::FunctionBuilder;
 use cranelift_module::{FuncId, Linkage, Module};
 use eml_lir::{
-    Atom, BlockId, Call, FnIdx, LayoutCtor, LirFn, Mark, OpRet, Program, Repr, Rhs, Stmt, Term,
-    VarId,
+    Atom, BlockId, Call, FnIdx, LayoutCtor, LirFn, Mark, OpRet, Program, Repr, Rhs, StmtKind,
+    TermKind, VarId,
 };
 use eml_runtime::Kind;
 use eml_runtime::image::CODE_OF_TAG;
@@ -67,16 +67,16 @@ pub(super) fn largest_apply(program: &Program) -> usize {
     for function in &program.functions {
         for block in &function.blocks {
             for stmt in &block.stmts {
-                match stmt {
-                    Stmt::Let {
+                match &stmt.kind {
+                    StmtKind::Let {
                         rhs: Rhs::Call(call),
                         ..
                     }
-                    | Stmt::LetMany { call, .. } => note(call),
+                    | StmtKind::LetMany { call, .. } => note(call),
                     _ => {}
                 }
             }
-            if let Term::TailCall(call) = &block.term {
+            if let TermKind::TailCall(call) = &block.term.kind {
                 note(call);
             }
         }

@@ -12,7 +12,7 @@ use eml_cabi::{CCall, Dtor, Linked};
 use eml_extern::{
     CFunction, CHandleId, CHandleType, CParam, CRet, Extern, ExternEffect, ExternRef, RuntimeEntry,
 };
-use eml_lir::{LirFn, OpRet, Program, Repr, Rhs, Stmt, Trusted};
+use eml_lir::{LirFn, OpRet, Program, Repr, Rhs, StmtKind, Trusted};
 use eml_runtime::image::{
     CRow, CodeRow, DATUM_BIG_INT, DATUM_C, DATUM_EFFECT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT,
     DATUM_FN, DATUM_MASK, DATUM_SIG, DATUM_STRING, DatumRow, Door, Entrances, FnRow, Image,
@@ -1411,8 +1411,8 @@ fn submits_jobs(program: &Program) -> bool {
         function.blocks.iter().any(|block| {
             block.stmts.iter().any(|stmt| {
                 matches!(
-                    stmt,
-                    Stmt::Let {
+                    &stmt.kind,
+                    StmtKind::Let {
                         rhs: Rhs::Extern {
                             ext: ExternRef::Std(Extern::AsyncForkJob),
                             ..

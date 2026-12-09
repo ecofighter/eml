@@ -8,8 +8,8 @@ use rustc_hash::FxHashMap;
 
 use crate::reuse::source_words;
 use crate::{
-    Atom, Block, Call, Ctor, FnIdx, Lends, LirFn, Mark, Program, Repr, Rhs, Shape, Stmt, Term,
-    VarId, VarInfo, push_var,
+    Atom, Block, Call, Ctor, FnIdx, Lends, LirFn, Mark, Program, Repr, Rhs, Shape, Stmt, StmtKind,
+    TermKind, VarId, VarInfo, push_var,
 };
 
 pub fn borrow(program: &mut Program) {
@@ -71,14 +71,14 @@ fn roots(function: &LirFn) -> Vec<Option<Param>> {
             });
         }
         for stmt in &block.stmts {
-            match stmt {
-                Stmt::Unpack { value, fields, .. } => {
+            match &stmt.kind {
+                StmtKind::Unpack { value, fields, .. } => {
                     let root = roots[value.0 as usize];
                     for field in fields {
                         roots[field.0 as usize] = root;
                     }
                 }
-                Stmt::UnboxStruct { value, fields, .. } => {
+                StmtKind::UnboxStruct { value, fields, .. } => {
                     let root = roots[value.0 as usize];
                     for field in fields.iter().flatten() {
                         roots[field.0 as usize] = root;
@@ -87,11 +87,11 @@ fn roots(function: &LirFn) -> Vec<Option<Param>> {
                 _ => {}
             }
         }
-        if let Term::Switch {
+        if let TermKind::Switch {
             scrutinee: Atom::Var(value),
             cases,
             ..
-        } = &block.term
+        } = &block.term.kind
         {
             let root = roots[value.0 as usize];
             for field in cases.iter().flat_map(|case| &case.fields) {
@@ -146,9 +146,9 @@ impl Tails {
         let mut indirect = vec![false; functions.len()];
         for (index, function) in functions.iter().enumerate() {
             for block in &function.blocks {
-                match &block.term {
-                    Term::TailCall(Call::Direct(target, _)) => edges[index].push(target.0),
-                    Term::TailCall(_) => indirect[index] = true,
+                match &block.term.kind {
+                    TermKind::TailCall(Call::Direct(target, _)) => edges[index].push(target.0),
+                    TermKind::TailCall(_) => indirect[index] = true,
                     _ => {}
                 }
             }
@@ -342,19 +342,19 @@ fn direct_callees(function: &LirFn) -> Vec<u32> {
     let mut callees = Vec::new();
     for block in &function.blocks {
         for stmt in &block.stmts {
-            if let Stmt::Let {
+            if let StmtKind::Let {
                 rhs: Rhs::Call(Call::Direct(callee, _)),
                 ..
             }
-            | Stmt::LetMany {
+            | StmtKind::LetMany {
                 call: Call::Direct(callee, _),
                 ..
-            } = stmt
+            } = &stmt.kind
             {
                 callees.push(callee.0);
             }
         }
-        if let Term::TailCall(Call::Direct(callee, _)) = &block.term {
+        if let TermKind::TailCall(Call::Direct(callee, _)) = &block.term.kind {
             callees.push(callee.0);
         }
     }
@@ -406,13 +406,13 @@ fn step(
         };
         for block in &function.blocks {
             for stmt in &block.stmts {
-                stmt.for_each_consumed(&lends, &mut consumed);
+                stmt.kind.for_each_consumed(&lends, &mut consumed);
             }
-            block.term.for_each_consumed(&lends, &mut consumed);
+            block.term.kind.for_each_consumed(&lends, &mut consumed);
         }
         for block in &function.blocks {
-            match &block.term {
-                Term::Jump { target, args } => {
+            match &block.term.kind {
+                TermKind::Jump { target, args } => {
                     for (position, arg) in args.iter().enumerate() {
                         let param = Param {
                             block: target.0,
@@ -423,7 +423,7 @@ fn step(
                         }
                     }
                 }
-                Term::TailCall(Call::Direct(target, args))
+                TermKind::TailCall(Call::Direct(target, args))
                     if tails.same_component(index, target.0 as usize) =>
                 {
                     for (position, arg) in args.iter().enumerate() {
@@ -476,17 +476,17 @@ fn reuse_sources(function: &LirFn, shapes: &[Vec<Shape>]) -> Vec<VarId> {
     let mut reach: Vec<Vec<u32>> = vec![Vec::new(); function.blocks.len()];
     for (number, block) in function.blocks.iter().enumerate().rev() {
         let mut set: Vec<u32> = Vec::new();
-        for successor in block.term.successors() {
+        for successor in block.term.kind.successors() {
             for &count in &reach[successor.0 as usize] {
                 insert(&mut set, count);
             }
         }
-        if let Term::Switch {
+        if let TermKind::Switch {
             scrutinee: Atom::Var(value),
             layout: Some(layout),
             cases,
             ..
-        } = &block.term
+        } = &block.term.kind
         {
             for case in cases {
                 if let crate::CasePattern::Tag(tag) = case.pattern
@@ -501,8 +501,8 @@ fn reuse_sources(function: &LirFn, shapes: &[Vec<Shape>]) -> Vec<VarId> {
             }
         }
         for stmt in block.stmts.iter().rev() {
-            match stmt {
-                Stmt::Let {
+            match &stmt.kind {
+                StmtKind::Let {
                     rhs: Rhs::Con { ctor, .. },
                     ..
                 } => {
@@ -510,7 +510,8 @@ fn reuse_sources(function: &LirFn, shapes: &[Vec<Shape>]) -> Vec<VarId> {
                         insert(&mut set, count);
                     }
                 }
-                Stmt::Unpack { value, ctor, .. } | Stmt::UnboxStruct { value, ctor, .. } => {
+                StmtKind::Unpack { value, ctor, .. }
+                | StmtKind::UnboxStruct { value, ctor, .. } => {
                     if let Some(count) = words(*ctor)
                         && set.binary_search(&count).is_ok()
                     {
@@ -620,16 +621,16 @@ impl Adapter {
         let mut wanted = Vec::new();
         for block in &function.blocks {
             for stmt in &block.stmts {
-                stmt.for_each_fn(|target, _| {
+                stmt.kind.for_each_fn(|target, _| {
                     if self.has_borrowed(target) {
                         wanted.push(target);
                     }
                 });
                 // evidenceのエントリは固定の関数なので、貸された引数を持たず写しも要らない
-                if let Stmt::Let {
+                if let StmtKind::Let {
                     rhs: Rhs::Evidence { entries, .. },
                     ..
-                } = stmt
+                } = &stmt.kind
                 {
                     debug_assert!(
                         entries.iter().all(|&(entry, _)| !self.has_borrowed(entry)),
@@ -637,14 +638,14 @@ impl Adapter {
                     );
                 }
             }
-            block.term.for_each_atom(|atom| {
+            block.term.kind.for_each_atom(|atom| {
                 if let Atom::Fn(target) = atom
                     && self.has_borrowed(target)
                 {
                     wanted.push(target);
                 }
             });
-            if let Term::TailCall(Call::Direct(target, args)) = &block.term
+            if let TermKind::TailCall(Call::Direct(target, args)) = &block.term.kind
                 && self.tails.open[target.0 as usize]
                 && self.lends_fresh(*target, args, &function.vars, borrowed)
             {
@@ -676,14 +677,15 @@ impl Adapter {
         let LirFn { vars, blocks, .. } = function;
         for block in blocks {
             for stmt in &mut block.stmts {
-                stmt.for_each_fn_mut(|target, _| *target = self.value(*target));
+                stmt.kind
+                    .for_each_fn_mut(|target, _| *target = self.value(*target));
             }
-            block.term.for_each_atom_mut(|atom| {
+            block.term.kind.for_each_atom_mut(|atom| {
                 if let Atom::Fn(target) = atom {
                     *target = self.value(*target);
                 }
             });
-            let Term::TailCall(Call::Direct(target, args)) = &mut block.term else {
+            let TermKind::TailCall(Call::Direct(target, args)) = &mut block.term.kind else {
                 continue;
             };
             if !self.lends_fresh(*target, args, vars, &borrowed) {
@@ -707,7 +709,10 @@ impl Adapter {
 /// 複数の値なら`let (r1, .., rn)`と`return (r1, .., rn)`にする。結果の変数は、
 /// 呼ばれる関数の`rets`のReprと印を持つ。
 fn demote(block: &mut Block, vars: &mut Vec<VarInfo>, rets: &[(Repr, Mark)]) {
-    let Term::TailCall(call) = std::mem::replace(&mut block.term, Term::Return(Atom::Unit)) else {
+    let at = block.term.at;
+    let TermKind::TailCall(call) =
+        std::mem::replace(&mut block.term.kind, TermKind::Return(Atom::Unit))
+    else {
         unreachable!("only a tail call is demoted");
     };
     let results: Vec<VarId> = rets
@@ -715,16 +720,22 @@ fn demote(block: &mut Block, vars: &mut Vec<VarInfo>, rets: &[(Repr, Mark)]) {
         .map(|&(repr, mark)| push_var(vars, VarInfo::new("r", repr, mark)))
         .collect();
     if let [result] = results[..] {
-        block.stmts.push(Stmt::Let {
-            var: result,
-            rhs: Rhs::Call(call),
-        });
-        block.term = Term::Return(Atom::Var(result));
+        block.stmts.push(Stmt::new(
+            at,
+            StmtKind::Let {
+                var: result,
+                rhs: Rhs::Call(call),
+            },
+        ));
+        block.term.kind = TermKind::Return(Atom::Var(result));
     } else {
-        block.term = Term::ReturnMany(results.iter().map(|&var| Atom::Var(var)).collect());
-        block.stmts.push(Stmt::LetMany {
-            vars: results,
-            call,
-        });
+        block.term.kind = TermKind::ReturnMany(results.iter().map(|&var| Atom::Var(var)).collect());
+        block.stmts.push(Stmt::new(
+            at,
+            StmtKind::LetMany {
+                vars: results,
+                call,
+            },
+        ));
     }
 }

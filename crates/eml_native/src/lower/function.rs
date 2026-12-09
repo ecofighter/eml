@@ -6,7 +6,10 @@ use cranelift_frontend::FunctionBuilder;
 use cranelift_module::{DataId, FuncId, Module};
 use eml_extern::ExternRef;
 use eml_lir::unwind::Unwinds;
-use eml_lir::{Atom, BlockId, Call, EP_PROMPT, LirFn, Prim, Repr, Rhs, Stmt, Term, VarId};
+use eml_lir::{
+    At, Atom, BlockId, Call, EP_PROMPT, LirFn, Prim, Repr, Rhs, Stmt, StmtKind, Term, TermKind,
+    VarId,
+};
 use eml_runtime::image::SiteRow;
 
 use super::apply::ClosureEntries;
@@ -39,9 +42,11 @@ pub(super) fn lower<M: Module>(
         fx.case_fields(BlockId(index as u32));
         let mut landed = None;
         for (position, stmt) in lir.stmts.iter().enumerate() {
+            fx.at = stmt.at;
             landed = fx.landing_after(landed, Step::of(stmt));
             fx.stmt(BlockId(index as u32), position, stmt);
         }
+        fx.at = lir.term.at;
         let landed = fx.landing_after(landed, Step::of_term(&lir.term));
         fx.landing_after(landed, Step::End);
         fx.term(&lir.term);
@@ -66,13 +71,13 @@ enum Step<'c> {
 
 impl<'c> Step<'c> {
     fn of(stmt: &'c Stmt) -> Step<'c> {
-        match stmt {
-            Stmt::Let {
+        match &stmt.kind {
+            StmtKind::Let {
                 var: _,
                 rhs: Rhs::Call(call),
             }
-            | Stmt::LetMany { vars: _, call } => Step::Call(call),
-            Stmt::Let {
+            | StmtKind::LetMany { vars: _, call } => Step::Call(call),
+            StmtKind::Let {
                 var: _,
                 rhs: Rhs::Extern { .. } | Rhs::Prim(Prim::YieldTo | Prim::YieldAbort, _),
             } => Step::Barrier,
@@ -81,8 +86,8 @@ impl<'c> Step<'c> {
     }
 
     fn of_term(term: &'c Term) -> Step<'c> {
-        match term {
-            Term::TailCall(call) => Step::Call(call),
+        match &term.kind {
+            TermKind::TailCall(call) => Step::Call(call),
             _ => Step::Other,
         }
     }
@@ -105,6 +110,8 @@ pub(super) struct FnLower<'a, 'b, M: Module> {
     pub ctx: Value,
     /// 関数の位置の行。添字が`eml$raise`に渡す`site`である。巻き戻しの地点のうち、失敗を上げるものだけが行を持つ。
     pub sites: Vec<SiteRow>,
+    /// 下ろしている文か終端の出どころ。失敗を上げる文の位置の行 (`site`) はこれの位置である。
+    pub at: At,
     /// `VarId`ごとのCLIFの値。LIRは変数を1回だけ束縛する。
     vars: Vec<Option<Value>>,
     pub(super) blocks: Vec<Block>,
@@ -151,6 +158,7 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
             unwinds,
             ctx: params[0],
             sites: Vec::new(),
+            at: At::NONE,
             vars,
             blocks: Vec::with_capacity(function.blocks.len()),
             refs: HashMap::new(),
@@ -245,78 +253,66 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
     }
 
     fn stmt(&mut self, block: BlockId, position: usize, stmt: &Stmt) {
-        match stmt {
-            Stmt::Let {
+        match &stmt.kind {
+            StmtKind::Let {
                 var,
                 rhs:
                     Rhs::Extern {
                         ext: ExternRef::Std(ext),
                         args,
-                        at,
                     },
             } if rows::lowering(*ext) == Lowering::Called => {
-                self.called_row(block, position, *var, *ext, args, *at);
+                self.called_row(block, position, *var, *ext, args);
             }
-            Stmt::Let {
+            StmtKind::Let {
                 var,
                 rhs:
                     Rhs::Extern {
                         ext: ExternRef::Std(ext),
                         args,
-                        at,
                     },
             } if let Lowering::Inline(inline) = rows::lowering(*ext) => {
-                self.inline_row(block, position, *var, *ext, inline, args, *at);
+                self.inline_row(block, position, *var, *ext, inline, args);
             }
-            Stmt::Let {
+            StmtKind::Let {
                 var,
                 rhs:
                     Rhs::Extern {
                         ext: ExternRef::Std(ext),
                         args,
-                        at,
                     },
             } if let Lowering::Atomic(atomic) = rows::lowering(*ext) => {
-                self.atomic_row(block, position, *var, *ext, atomic, args, *at);
+                self.atomic_row(block, position, *var, *ext, atomic, args);
             }
-            Stmt::Let {
+            StmtKind::Let {
                 var,
                 rhs:
                     Rhs::Extern {
                         ext: ExternRef::C(id),
                         args,
-                        at,
                     },
-            } => self.c_row(block, position, *var, *id, args, *at),
-            Stmt::Let {
+            } => self.c_row(block, position, *var, *id, args),
+            StmtKind::Let {
                 var,
                 rhs:
                     Rhs::Extern {
                         ext: ExternRef::CSubmit(id),
                         args,
-                        at,
                     },
-            } => self.c_submit(block, position, *var, *id, args, *at),
-            Stmt::Let {
+            } => self.c_submit(block, position, *var, *id, args),
+            StmtKind::Let {
                 var,
                 rhs:
                     Rhs::Extern {
                         ext: ExternRef::CTake(id),
                         args,
-                        at,
                     },
-            } => self.c_take(block, position, *var, *id, args, *at),
-            Stmt::Let {
+            } => self.c_take(block, position, *var, *id, args),
+            StmtKind::Let {
                 var,
-                rhs:
-                    Rhs::Call(Call::Par {
-                        left,
-                        right,
-                        pair,
-                        at: _,
-                    }),
+                rhs: Rhs::Call(Call::Par { left, right, pair }),
             } => self.par(*var, *left, *right, *pair),
-            Stmt::Let {
+            StmtKind::Let {
                 var,
                 rhs:
                     Rhs::Call(Call::Apply {
@@ -326,24 +322,24 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
                         prompt: _,
                     }),
             } => self.apply(block, position, *var, *callee, args),
-            Stmt::Let {
+            StmtKind::Let {
                 var,
                 rhs: Rhs::Call(call @ Call::Clause { .. }),
             } => self.clause(call, Some((block, position, std::slice::from_ref(var)))),
-            Stmt::LetMany {
+            StmtKind::LetMany {
                 vars,
                 call: call @ Call::Clause { .. },
             } => self.clause(call, Some((block, position, vars))),
-            Stmt::Let {
+            StmtKind::Let {
                 var,
                 rhs: Rhs::Call(call),
             } => self.call(block, position, std::slice::from_ref(var), call),
-            Stmt::LetMany { vars, call } => self.call(block, position, vars, call),
-            Stmt::Let {
+            StmtKind::LetMany { vars, call } => self.call(block, position, vars, call),
+            StmtKind::Let {
                 var,
                 rhs: Rhs::MakeClosure(function, args),
             } => self.make_closure(*var, *function, args),
-            Stmt::Let {
+            StmtKind::Let {
                 var,
                 rhs:
                     Rhs::Evidence {
@@ -353,60 +349,60 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
                         entries,
                     },
             } => self.evidence(*var, *effect, *state, *outer, entries),
-            Stmt::Let {
+            StmtKind::Let {
                 var,
                 rhs: Rhs::ConstString(index),
             } => self.const_string(*var, *index),
-            Stmt::Let {
+            StmtKind::Let {
                 var,
                 rhs: Rhs::Prim(Prim::EmptyMutArray, _),
             } => {
                 let w = self.datum_word(Datum::EmptyMutArray, types::I64);
                 self.bind(*var, w);
             }
-            Stmt::Let {
+            StmtKind::Let {
                 var,
                 rhs: Rhs::Prim(prim, args),
             } => self.prim(block, position, *var, prim, args),
-            Stmt::Let {
+            StmtKind::Let {
                 var,
                 rhs: Rhs::Con { ctor, args, reuse },
             } => self.con(*var, *ctor, args, reuse.as_ref()),
-            Stmt::Let {
+            StmtKind::Let {
                 var,
                 rhs: Rhs::Box(atom),
             } => self.boxed(*var, *atom),
-            Stmt::Let {
+            StmtKind::Let {
                 var,
                 rhs: Rhs::Unbox(atom),
             } => self.unbox(*var, *atom),
-            Stmt::Unpack {
+            StmtKind::Unpack {
                 value,
                 ctor,
                 fields,
             } => self.unpack(*value, *ctor, fields),
-            Stmt::UnboxStruct {
+            StmtKind::UnboxStruct {
                 value,
                 ctor,
                 fields,
             } => self.unbox_struct(*value, *ctor, fields),
-            Stmt::Release {
+            StmtKind::Release {
                 value,
                 ctor,
                 fields,
                 token,
                 unboxed,
             } => self.release(*value, *ctor, fields, *token, *unboxed),
-            Stmt::DropToken(token) => self.drop_token(*token),
-            Stmt::Dup(var) => {
+            StmtKind::DropToken(token) => self.drop_token(*token),
+            StmtKind::Dup(var) => {
                 let (w, repr) = self.counted_var(*var);
                 self.dup(w, repr);
             }
-            Stmt::Decref(var) => {
+            StmtKind::Decref(var) => {
                 let (w, repr) = self.counted_var(*var);
                 self.decref(w, repr);
             }
-            Stmt::Let {
+            StmtKind::Let {
                 var,
                 rhs: Rhs::Drop(atom),
             } => {
@@ -453,35 +449,35 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
 
     fn term(&mut self, term: &Term) {
         let function = self.function;
-        match term {
-            Term::Return(atom) => {
+        match &term.kind {
+            TermKind::Return(atom) => {
                 let value = self.atom(*atom, function.rets[0].0);
                 self.b.ins().return_(&[value]);
             }
-            Term::ReturnMany(atoms) => {
+            TermKind::ReturnMany(atoms) => {
                 let values = self.atoms(atoms, function.rets.iter().map(|&(repr, _)| repr));
                 self.b.ins().return_(&values);
             }
-            Term::Jump { target, args } => {
+            TermKind::Jump { target, args } => {
                 let params = &function.block(*target).params;
                 let values = self.atoms(args, params.iter().map(|&var| function.repr(var)));
                 let args: Vec<BlockArg> = values.into_iter().map(BlockArg::Value).collect();
                 self.b.ins().jump(self.blocks[target.0 as usize], &args);
             }
-            Term::Switch {
+            TermKind::Switch {
                 scrutinee,
                 layout: _,
                 cases,
                 default,
             } => self.switch(*scrutinee, cases, *default),
-            Term::TailCall(Call::Apply {
+            TermKind::TailCall(Call::Apply {
                 callee,
                 args,
                 yields: _,
                 prompt: None,
             }) => self.tail_apply(*callee, args),
-            Term::TailCall(call @ Call::Clause { .. }) => self.clause(call, None),
-            Term::TailCall(call) => self.tail_call(call),
+            TermKind::TailCall(call @ Call::Clause { .. }) => self.clause(call, None),
+            TermKind::TailCall(call) => self.tail_call(call),
         }
     }
 }
