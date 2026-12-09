@@ -1420,7 +1420,8 @@ mod tests {
 
     /// カーネルが`Parked::Holding`と答えた`park`は、シェルでは内部の誤りである。ほかのworkerのjoinの仕事を持つworker
     /// は、その値を送るまで眠らない (docs/spec/scheduler.mdの「`par`のforkとjoin」)。`Work`から直に`Park`へ行けるの
-    /// はメインのworkerだけなので、仕事を取るのはメインのworkerである。
+    /// はメインのworkerだけなので、仕事を取るのはメインのworkerである。メインのworkerは本当のループでは一覧を走査しない
+    /// ので、この形はシェルの写し方を固定するためだけに作る。
     #[test]
     fn a_park_holding_a_join_job_is_internal() {
         let control = Arc::new(Control::new(Limits {
@@ -1520,26 +1521,16 @@ mod tests {
     /// 何も記録しない (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
     #[test]
     fn a_join_at_an_ended_slot_stops() {
-        use eml_heap::{Stop, Word};
+        use eml_heap::Stop;
 
         use super::Signs;
-        use crate::cells::CellRef;
-        use crate::job::{Done, Job, Marked};
 
         let control = Arc::new(Control::new(Limits {
             workers: 3,
             ..Limits::default()
         }));
         let run = Run::separate(control, 2, Clock::Real.start(), None);
-        let job = Job {
-            // SAFETY: 即値は`share`なしにworkerの間を渡り、参照を持たないので、この`Marked`はSM-6が守るものを何も持たな
-            // い。これはテストのコードで、保証の外である (docs/spec/lir.mdの「エンジンの約束」)。
-            g: unsafe { Marked::shared(Word::UNIT) },
-            id: 1,
-            site: 0,
-            done: Done::Cell(CellRef::decode(0)),
-        };
-        let (serial, _) = run.push(0, job, true).unwrap();
+        let (serial, _) = run.push(0, join_job(), true).unwrap();
         // worker 1が走査の訪問でjoinの仕事を取る
         run.roam(1).unwrap();
         let mut effect = run.raise_sleepers(1).unwrap();
