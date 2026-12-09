@@ -17,7 +17,23 @@ def main() -> int:
         print("usage: verus-cost.py <json>", file=sys.stderr)
         return 2
     with open(sys.argv[1], encoding="utf-8") as f:
-        report = json.load(f)
+        text = f.read()
+    # 依存のcrate (vstdなど) もVerusで組むと、cargoはcrateごとに1つずつJSONの文書を続けて出す。
+    # `-p eml_steps`は最後に組むcrateなので、最後の文書を読む
+    docs = []
+    decoder = json.JSONDecoder()
+    at = 0
+    while True:
+        while at < len(text) and text[at].isspace():
+            at += 1
+        if at == len(text):
+            break
+        doc, at = decoder.raw_decode(text, at)
+        docs.append(doc)
+    if not docs:
+        print("verus-cost: no report in the output", file=sys.stderr)
+        return 1
+    report = docs[-1]
     rows = [
         (row["rlimit"], row["function"])
         for module in report["times-ms"]["smt"]["smt-run-module-times"]
