@@ -230,7 +230,7 @@ explorerが進みを確かめるのは、ふだんの境界 (2つまでの取る
 
 `idle::step`、`verdict::step`、`plan::next`、`Open`、`Sleepers`を変えたら、ふだんのテスト、網羅の行、`long_`の行を流し直す。
 
-`par`のforkは毎回`Slot::publish`、`Open::push`、`Slot::take_own`、`idle::step`を通り、その費用はインライン化に左右される。どれかを変えたら、1つのworkerの`pfib 30`を親のコミットと比べて測り直す。両方のコミットでreleaseの`eml_cli`をビルドし、`timeout 20 taskset -c 0-7 <eml> run --workers 1 bench/pfib.em 30`を21回ずつ、2つのバイナリで交互に3巡流す。どの巡でも、変更の側の実時間の中央値が親の中央値より2%を超えて増えてはならない。さらに、`idle::step`と`Slot::publish`が呼び手に畳まれていることを確かめる。`objdump -d -C --no-show-raw-insn target/release/eml`で、`eml_sched::idle::publish`の本体 (その記号がなければ、forkの道を含む呼び手) に、`eml_steps::idle::step`と`eml_steps::slot::Slot<..>::publish`への`call`がないことを見る。
+`par`のforkは毎回`Slot::publish`、`Open::push`、`Slot::take_own`、`idle::step`と、それらが呼ぶ`#[inline(always)]`の`Board`の補助 (`pick`、`place`、`settle`、`take_idle`、席の読み書き) を通り、その費用はインライン化に左右される。どれかを変えたら、1つのworkerの`pfib 30`を親のコミットと比べて測り直す。両方のコミットでreleaseの`eml_cli`をビルドし、`timeout 20 taskset -c 0-7 <eml> run --workers 1 bench/pfib.em 30`を21回ずつ、2つのバイナリで交互に3巡流す。どの巡でも、変更の側の実時間の中央値が親の中央値より2%を超えて増えてはならない。さらに、`idle::step`と`Slot::publish`が呼び手に畳まれていることを確かめる。`objdump -d -C --no-show-raw-insn target/release/eml`で、`eml_sched::idle::publish`の本体 (その記号がなければ、forkの道を含む呼び手) に、`eml_steps::idle::step`と`eml_steps::slot::Slot<..>::publish`への`call`がないことを見る。
 
 ```sh
 cargo verus verify -p eml_steps                                            # Verusの証明

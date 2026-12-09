@@ -496,7 +496,7 @@ HIR への変換では、名前解決に加えて、名前の重複と未定義�
   - 自分から戻るdriverの待ち (本物の時計でのほかのworkerの`Sleep`、`WaitUntil`、`Advance`、メインのworkerの`Park`) は、起こす側がまだ終わらせていなければ自分の欄の区間で眠った形を終わらせ、カーネルの次の効果の前に、driverが満期にしたもの (その区画の期限が来たtimer、完了) を準備のできた列に、または持ち主への知らせとして集める。ループは`Look`をパスごとに1回しか出さないので、判定は過ぎた期限のためにループへ戻らず、すぐに戻る`WaitUntil`で待つ
   - `stalled`と答えたdriverの待ちは、眠った形をそのままにする。この答えの後、判定は`WaitUntil`をもう出さない。本物の時計では`Wait`で待ち、`Advance`はtimerがあるときにだけ出す
 - 主張の文は`claims.rs`にだけ置き、その証明に使う補題は`proto.rs`か`world.rs`に置く。環境の手順と仮定した事実は`world.rs`にだけ置き、どれもそれが拠る[スケジューラ](../spec/scheduler.md)の「信頼の一覧」の行を名指す。環境の状態は機械`proto`に入れない。`world.rs`の手順は機械の遷移でなく、カーネルは行わないので、遷移がどれもカーネルで呼ばれることの確かめの外にある
-- 変更のゲートは`cargo verus verify -p eml_steps`、verusfmt、テスト、clippyである。`Slot::publish`、`Open::push`、`Slot::take_own`、`idle::step`を変えたときは、forkの道の費用も確かめる。1つのworkerの`pfib 30`を親のコミットと比べて2%以内に収め、forkの道が呼び手に畳まれていることを見る ([テスト戦略](testing.md)の「`eml_steps`の検証」)
+- 変更のゲートは`cargo verus verify -p eml_steps`、verusfmt、テスト、clippyである。`Slot::publish`、`Open::push`、`Slot::take_own`、`idle::step`と、それらが呼ぶ`#[inline(always)]`の`Board`の補助 (`pick`、`place`、`settle`、`take_idle`、席の読み書き) を変えたときは、forkの道の費用も確かめる。1つのworkerの`pfib 30`を親のコミットと比べて2%以内に収め、forkの道が呼び手に畳まれていることを見る ([テスト戦略](testing.md)の「`eml_steps`の検証」)
 
 ## `eml_sched`の内部
 
