@@ -894,7 +894,8 @@ proof fn lower_why(s: State, w: World, s2: State, w2: World, step: Step)
     reveal(State::next_strong_by);
 }
 
-/// 起こしは眠った形を終えるだけで、`lowering`を下ろすのはworker 0の起こしである。
+/// 起こしは眠った形を終えるだけで、`lowering`を下ろすのはworker 0の起こしである。証明の費用を抑えるため、遷移ごとの
+/// 補題に分ける。
 proof fn wake_why(s: State, w: World, s2: State, w2: World, step: Step)
     requires
         s.n >= 1,
@@ -904,11 +905,32 @@ proof fn wake_why(s: State, w: World, s2: State, w2: World, step: Step)
     ensures
         why(s2, w2),
 {
-    let t = if step is wake_sleeping {
-        step->wake_sleeping_0
+    if step is wake_sleeping {
+        wake_sleeping_why(s, w, s2, w2, step->wake_sleeping_0);
     } else {
-        step->wake_awake_0
-    };
+        wake_awake_why(s, w, s2, w2, step->wake_awake_0);
+    }
+}
+
+proof fn wake_sleeping_why(s: State, w: World, s2: State, w2: World, t: nat)
+    requires
+        s.n >= 1,
+        why(s, w),
+        performs(s, w, s2, w2, Step::wake_sleeping(t)),
+    ensures
+        why(s2, w2),
+{
+    wake_moves(s, w, s2, t);
+}
+
+proof fn wake_awake_why(s: State, w: World, s2: State, w2: World, t: nat)
+    requires
+        s.n >= 1,
+        why(s, w),
+        performs(s, w, s2, w2, Step::wake_awake(t)),
+    ensures
+        why(s2, w2),
+{
     wake_moves(s, w, s2, t);
 }
 
@@ -1155,15 +1177,16 @@ pub proof fn stop_after_leave(s: State, w: World, k: nat, pc: verdict::Pc, seen:
 }
 
 // ---- 動けない状態 ----
-/// worker `k`が動けない。受け箱に`Joined`のないjoinで待つか、worker 0なら判定の`Wait`か`WaitUntil`で眠った形に、
-/// ほかのworkerなら`Sleep`で眠った形にある。受け箱に`Joined`があれば、待つworkerはそれを取れる。
+/// worker `k`が動けない。joinで待ち、その仕事のどれかをほかのworkerがまだ持つか、worker 0なら判定の`Wait`か
+/// `WaitUntil`で眠った形に、ほかのworkerなら`Sleep`で眠った形にある。持つworkerのいないjoinの待ちは動ける。取られた
+/// 仕事の`Joined`はみな受け箱にあるからである。
 pub open spec fn blocked(s: State, k: nat) -> bool {
     if k == 0 {
         ||| waiting(s.hands[0]) && s.slots[0].sleeping
-        ||| s.slots[0].joining && !s.slots[0].joined.contains(true)
+        ||| s.slots[0].joining && s.slots[0].lent.len() > 0
     } else {
         ||| s.slots[k].sleeping && proto::slept(s.hands[k])
-        ||| s.slots[k].joining && !s.slots[k].joined.contains(true)
+        ||| s.slots[k].joining && s.slots[k].lent.len() > 0
     }
 }
 
@@ -1175,18 +1198,17 @@ pub open spec fn gated(s: State, k: nat) -> bool {
     &&& s.slots[0].advancing
 }
 
-/// 受け箱に`Joined`のないjoinで待つworker `k`の仕事は、ほかのworkerが持つ。
+/// joinで待つworker `k`の仕事を、ほかのworker `u`が持つ。
 pub proof fn lent_to(s: State, k: nat) -> (u: nat)
     requires
         s.invariant(),
         k < s.n,
         s.slots[k].joining,
-        !s.slots[k].joined.contains(true),
+        s.slots[k].lent.len() > 0,
     ensures
         u < s.n,
         s.held[u] == Some(k),
 {
-    assert(s.slots[k].lent.len() > 0);
     vstd::set::lemma_set_choose_len(s.slots[k].lent);
     let u = s.slots[k].lent.choose();
     assert(s.slots[k].lent.contains(u));

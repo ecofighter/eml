@@ -1605,11 +1605,12 @@ tokenized_state_machine!{ proto {
         }
     }
 
-    /// 受け箱を空ける。joinの待ちの印も下ろす: 待つworkerはまた`join_begin`から入り、持つworkerがいなければ断られる。
+    /// 受け箱を空ける。joinで待つworkerの受け箱は空けない: 待つworkerは受け箱を取らない。
     transition!{
         drain(k: nat) {
             remove slots -= [k => let s];
-            add slots += [k => SlotG { inbox: 0, joined: Seq::empty(), joining: false, ..s }];
+            require !s.joining;
+            add slots += [k => SlotG { inbox: 0, joined: Seq::empty(), ..s }];
         }
     }
 

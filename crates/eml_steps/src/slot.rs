@@ -455,23 +455,25 @@ impl<N, J> Slot<N, J> {
         true
     }
 
-    /// 受け箱の知らせを、届いた順にすべて取る。joinの待ちの印も下ろす。待つworkerは受け箱を取らないので、これが印を
-    /// 下ろすのは誤ったシェルだけで、そのworkerは次の`join_begin`から待ち直す。
-    pub fn take_notices(&mut self) -> Vec<N>
+    /// 受け箱の知らせを、届いた順にすべて取る。joinで待つworkerは受け箱を取らないので、待つ間の呼び出しは何も変えずに
+    /// 断る (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+    pub fn take_notices(&mut self) -> Option<Vec<N>>
         requires
             old(self).wf(),
         ensures
             final(self).wf(),
     {
+        if self.joining {
+            return None;
+        }
         let mut out = Vec::new();
         std::mem::swap(&mut self.inbox, &mut out);
         self.joined = Vec::new();
-        self.joining = false;
         proof {
             let tracked st = self.tok.borrow_mut().tracked_take();
             self.tok = Tracked(Some(self.board.inst.borrow().drain(self.k as nat, st)));
         }
-        out
+        Some(out)
     }
 
     /// 眠った形にあるか。位置を変えない読みで、driverを持たないメインのworkerの待ちだけが、これが偽になるまで欄の条件
@@ -732,65 +734,15 @@ impl<N, J> Slot<N, J> {
             return Visit::Misuse;
         }
         let before = self.open.join_count();
-        let taken = self.open.take_oldest();
-        let b: &Board = &self.board;
-        proof {
-            use_type_invariant(b);
-        }
-        let tracked (t, p) = g.tracked_unwrap();
-        let tracked mut t2;
-        match taken {
-            Some((serial, job)) => {
-                let join = self.open.join_count() != before;
-                let len = self.open.len();
-                let tracked (pa, ph, po) = p;
-                let tracked mut po = po;
-                let tracked st = self.tok.borrow_mut().tracked_take();
-                let tracked mut st2;
-                let tracked mut ph2;
-                if join {
-                    proof {
-                        b.inst.borrow().unlent(k as nat, j as nat, &st, &ph);
-                        vstd::set::lemma_set_insert_len(st.value().lent, k as nat);
-                    }
-                    self.lent += 1;
-                    b.seats[k].owner.write(Tracked(&mut po), Some(j as u32));
-                    atomic_with_ghost!(
-                        &b.seats[j].listed => store(len);
-                        ghost l => {
-                            let tracked (Tracked(l2), Tracked(s2), Tracked(h2), Tracked(d2)) =
-                                b.inst.borrow().scan_take_join(k as nat, j as nat, l, st, t, ph);
-                            l = l2;
-                            st2 = s2;
-                            t2 = h2;
-                            ph2 = d2;
-                        }
-                    );
-                } else {
-                    atomic_with_ghost!(
-                        &b.seats[j].listed => store(len);
-                        ghost l => {
-                            let tracked (Tracked(l2), Tracked(s2), Tracked(h2)) =
-                                b.inst.borrow().scan_take(k as nat, j as nat, l, st, t);
-                            l = l2;
-                            st2 = s2;
-                            t2 = h2;
-                            ph2 = ph;
-                        }
-                    );
-                }
-                proof {
-                    self.tok = Tracked(Some(st2));
-                }
-                let s = idle::Seen { took: true, ..idle::none() };
-                let r = idle::step(pc, s);
-                proof {
-                    crate::proto::ipair_step(pc, s);
-                }
-                b.settle(k, r, Sub::None, Tracked(Some((t2, (pa, ph2, po)))));
-                Visit::Took { serial, job, next: r.1 }
-            },
+        let (serial, job) = match self.open.take_oldest() {
+            Some(x) => x,
             None => {
+                let b: &Board = &self.board;
+                proof {
+                    use_type_invariant(b);
+                }
+                let tracked (t, p) = g.tracked_unwrap();
+                let tracked t2;
                 let sub = Sub::Scan { start: start as u32, done: (done + 1) as u32 };
                 proof {
                     t2 =
@@ -806,9 +758,144 @@ impl<N, J> Slot<N, J> {
                     At::Idle { at: pc.at, e: idle::Effect::Scan, sub },
                     Tracked(Some((t2, p))),
                 );
-                Visit::Empty
+                return Visit::Empty;
             },
+        };
+        if self.open.join_count() != before {
+            self.scan_lend(k, at, Ghost(sub), serial, job, Tracked(g))
+        } else {
+            self.scan_cell(k, at, Ghost(sub), serial, job, Tracked(g))
         }
+    }
+
+    /// `scan_step`の訪問がセルの仕事を取ったあと。仕事は開いた一覧から取ってある。検証の費用を抑えるため、`scan_step`
+    /// から分けた。
+    fn scan_cell(
+        &mut self,
+        k: usize,
+        at: idle::At,
+        Ghost(sub): Ghost<Sub>,
+        serial: u64,
+        job: J,
+        Tracked(g): Tracked<Grip>,
+    ) -> Visit<J>
+        requires
+            old(self).wf_at(old(self).open_count() + 1, old(self).open.joins().len()),
+            k != old(self).k,
+            old(self).board.grips(k as nat, At::Idle { at, e: idle::Effect::Scan, sub }, g),
+            sub is None || sub is Scan,
+            crate::proto::visits(
+                old(self).board.n as nat,
+                k as nat,
+                crate::proto::scan_start(Board::held(g), old(self).k as nat),
+                crate::proto::scan_done(Board::held(g)),
+                old(self).k as nat,
+            ),
+        ensures
+            final(self).wf(),
+    {
+        let j = self.k;
+        let len = self.open.len();
+        let pc = self.board.idle_pc(k, at);
+        let b: &Board = &self.board;
+        proof {
+            use_type_invariant(b);
+        }
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked st = self.tok.borrow_mut().tracked_take();
+        let tracked mut st2;
+        let tracked mut t2;
+        atomic_with_ghost!(
+            &b.seats[j].listed => store(len);
+            ghost l => {
+                let tracked (Tracked(l2), Tracked(s2), Tracked(h2)) =
+                    b.inst.borrow().scan_take(k as nat, j as nat, l, st, t);
+                l = l2;
+                st2 = s2;
+                t2 = h2;
+            }
+        );
+        proof {
+            self.tok = Tracked(Some(st2));
+        }
+        let s = idle::Seen { took: true, ..idle::none() };
+        let r = idle::step(pc, s);
+        proof {
+            crate::proto::ipair_step(pc, s);
+        }
+        b.settle(k, r, Sub::None, Tracked(Some((t2, p))));
+        Visit::Took { serial, job, next: r.1 }
+    }
+
+    /// `scan_step`の訪問がjoinの仕事を取ったあと: worker `k`はその仕事を持つworkerになる。仕事は開いた一覧から取って
+    /// ある。検証の費用を抑えるため、`scan_step`から分けた。
+    fn scan_lend(
+        &mut self,
+        k: usize,
+        at: idle::At,
+        Ghost(sub): Ghost<Sub>,
+        serial: u64,
+        job: J,
+        Tracked(g): Tracked<Grip>,
+    ) -> Visit<J>
+        requires
+            old(self).wf_at(old(self).open_count() + 1, old(self).open.joins().len() + 1),
+            k != old(self).k,
+            old(self).board.grips(k as nat, At::Idle { at, e: idle::Effect::Scan, sub }, g),
+            Board::holder(g) is None,
+            old(self).lent < usize::MAX,
+            sub is None || sub is Scan,
+            crate::proto::visits(
+                old(self).board.n as nat,
+                k as nat,
+                crate::proto::scan_start(Board::held(g), old(self).k as nat),
+                crate::proto::scan_done(Board::held(g)),
+                old(self).k as nat,
+            ),
+        ensures
+            final(self).wf(),
+    {
+        let j = self.k;
+        let len = self.open.len();
+        let pc = self.board.idle_pc(k, at);
+        let b: &Board = &self.board;
+        proof {
+            use_type_invariant(b);
+        }
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked (pa, ph, po) = p;
+        let tracked mut po = po;
+        let tracked st = self.tok.borrow_mut().tracked_take();
+        let tracked mut st2;
+        let tracked mut t2;
+        let tracked mut ph2;
+        proof {
+            b.inst.borrow().unlent(k as nat, j as nat, &st, &ph);
+            vstd::set::lemma_set_insert_len(st.value().lent, k as nat);
+        }
+        self.lent += 1;
+        b.seats[k].owner.write(Tracked(&mut po), Some(j as u32));
+        atomic_with_ghost!(
+            &b.seats[j].listed => store(len);
+            ghost l => {
+                let tracked (Tracked(l2), Tracked(s2), Tracked(h2), Tracked(d2)) =
+                    b.inst.borrow().scan_take_join(k as nat, j as nat, l, st, t, ph);
+                l = l2;
+                st2 = s2;
+                t2 = h2;
+                ph2 = d2;
+            }
+        );
+        proof {
+            self.tok = Tracked(Some(st2));
+        }
+        let s = idle::Seen { took: true, ..idle::none() };
+        let r = idle::step(pc, s);
+        proof {
+            crate::proto::ipair_step(pc, s);
+        }
+        b.settle(k, r, Sub::None, Tracked(Some((t2, (pa, ph2, po)))));
+        Visit::Took { serial, job, next: r.1 }
     }
 
     /// 欄の持ち主の`Push`: 項の中から`job`を出す (`join`ならjoinの仕事、そうでなければセルの仕事)。1つの区間で仕事を積んで

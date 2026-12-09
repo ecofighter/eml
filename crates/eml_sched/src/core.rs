@@ -507,7 +507,7 @@ impl<P: Policy> WorkerCore<P> {
     ) -> Result<(), RunFault> {
         self.control.take_notice(self.index as usize);
         self.owes_mail = false;
-        let notices = self.run.take_notices(self.index);
+        let notices = self.run.take_notices(self.index)?;
         let mut hosting = self.hosting()?;
         // SAFETY: `Here`は`cells`の関数にだけ渡す (SM-7)。
         let here = unsafe { self.here() };

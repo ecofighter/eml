@@ -350,10 +350,16 @@ impl Run {
     }
 
     /// ループが戻った後の、worker `k`の最後の取り出し。受け箱を1回取り出し、そこに動くはずの知らせがあったか、`ready`
-    /// が成り立つ (worker 0でないworkerの実行待ちの列が空でない) かを書く。何も記録せず、知らせはその語に触れずに落とす
-    /// (docs/spec/scheduler.mdの「runの終わり」)。
+    /// が成り立つ (worker 0でないworkerの実行待ちの列が空でない) かを書く。カーネルが取り出しを断ったときのほかは何も
+    /// 記録せず、知らせはその語に触れずに落とす (docs/spec/scheduler.mdの「runの終わり」)。
     pub(crate) fn last_pass(&self, k: u32, ready: bool) {
-        let notices = self.take_notices(k);
+        let notices = match self.take_notices(k) {
+            Ok(notices) => notices,
+            Err(fault) => {
+                self.record(k, Cause::Fault(fault));
+                Vec::new()
+            }
+        };
         let would_run = !notices.is_empty() && {
             let mut registry = rank::registry(&self.shared);
             notices.iter().any(|notice| runs(notice, &mut registry, k))
@@ -406,9 +412,14 @@ impl Run {
         !self.state(k as usize).notices().is_empty()
     }
 
-    /// worker `k`の受け箱の知らせを、届いた順にすべて取る。
-    pub(crate) fn take_notices(&self, k: u32) -> Vec<Notice> {
-        self.state(k as usize).take_notices()
+    /// worker `k`の受け箱の知らせを、届いた順にすべて取る。joinで待つworkerの受け箱は取らず、カーネルが断る
+    /// (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+    pub(crate) fn take_notices(&self, k: u32) -> Result<Vec<Notice>, RunFault> {
+        self.state(k as usize)
+            .take_notices()
+            .ok_or(RunFault::Internal(
+                "a worker takes its notices while it waits at a join",
+            ))
     }
 
     /// worker `from`からworker `k`へ知らせを送る。積むことと起こしの決定は、相手の欄の1つの区間で行う。相手が眠った形
@@ -432,13 +443,19 @@ impl Run {
     /// 取られた右の子の値を、`Notice::Joined`として親のworker `k`に送る。カーネルは、`from`がその子の仕事を持つことを
     /// 同じ区間で確かめ、`from`はもう何も持たない (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
     pub(crate) fn joined(&self, from: u32, k: u32, serial: u64, value: Moved) {
-        let sent = match self.slots.get(k as usize) {
-            Some(slot) => slot
-                .state
-                .hold()
-                .send_joined(from as usize, Notice::Joined { serial, value }),
-            None => None,
+        let Some(slot) = self.slots.get(k as usize) else {
+            self.record(
+                from,
+                Cause::Fault(RunFault::Internal(
+                    "a joined value is sent to a worker the run does not have",
+                )),
+            );
+            return;
         };
+        let sent = slot
+            .state
+            .hold()
+            .send_joined(from as usize, Notice::Joined { serial, value });
         let Some(ring) = sent else {
             self.record(
                 from,
@@ -1273,6 +1290,31 @@ mod tests {
                 worker: 1,
                 cause: Cause::Fault(RunFault::Park("the park's waker panicked".to_string())),
             })
+        );
+    }
+
+    /// カーネルが断った`roam`と`unroam`は、シェルでは内部の誤りである (docs/spec/scheduler.mdの「`par`のforkと
+    /// join」)。
+    #[test]
+    fn a_refused_roam_is_internal() {
+        let control = Arc::new(Control::new(Limits {
+            workers: 2,
+            ..Limits::default()
+        }));
+        let run = Run::separate(control, 2, Clock::Real.start(), None);
+        run.roam(1).unwrap();
+        assert_eq!(
+            run.roam(1),
+            Err(RunFault::Internal(
+                "a worker roams with a join job listed, lent or held"
+            ))
+        );
+        run.unroam(1).unwrap();
+        assert_eq!(
+            run.unroam(1),
+            Err(RunFault::Internal(
+                "a worker returns from a roam it is not in"
+            ))
         );
     }
 

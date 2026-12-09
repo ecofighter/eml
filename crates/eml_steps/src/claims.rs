@@ -196,9 +196,10 @@ pub proof fn the_clock_moves_only_while_held(s: State, w: World, s2: State, w2: 
     the_clock_is_held_at_rest(s);
 }
 
-/// 動けない状態はrunの終わりか、源を待つ。ループを出ていないworkerがみな動けない (受け箱に`Joined`のないjoinで待つか、
-/// worker 0なら判定の`Wait`か`WaitUntil`で、ほかのworkerなら`Sleep`で眠った形にある) か、worker 0の門で止められて
-/// いるなら、次が成り立つ。
+/// 動けない状態はrunの終わりか、源を待つ。ループを出ていないworkerがみな動けない (joinで待ち、その仕事をほかのworkerが
+/// まだ持つか、worker 0なら判定の`Wait`か`WaitUntil`で、ほかのworkerなら`Sleep`で眠った形にある) か、worker 0の門で
+/// 止められているなら、次が成り立つ。持つworkerのいないjoinの待ちは、取られた仕事の`Joined`をみな受け箱に持ち、
+/// 自分の`Joined`を取る (docs/spec/scheduler.mdの「信頼の一覧」のST-1)。
 ///
 /// - 門で止められたworkerはいない。門が閉じているのはworker 0が時計を持つ間で、そのworker 0は動けない形にない。
 /// - worker 0が判定で眠った形にあるなら、ループを出たworkerも去るところのworkerもいない。workerがループを出る前に
@@ -294,9 +295,6 @@ proof fn nobody_is_gated(s: State)
         assert(s.slots[0].lent.len() == 0);
         assert(!(s.hands[0] is Left));
         assert(world::blocked(s, 0) || world::gated(s, 0));
-        if s.slots[0].joining && !s.slots[0].joined.contains(true) {
-            assert(s.slots[0].lent.len() > 0);
-        }
     }
 }
 

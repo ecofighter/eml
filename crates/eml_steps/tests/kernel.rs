@@ -228,7 +228,7 @@ fn the_last_peer_owes_the_wake() {
             next: I::Delist
         }
     );
-    assert_eq!(r.at(1).take_notices(), [7]);
+    assert_eq!(r.at(1).take_notices(), Some(vec![7]));
 }
 
 /// 別のrunの欄は混ざらない。どの関数も自分の欄の`Board`で答えるので、run Bの欄0は、`WakeZero`を負わないrun Bの
@@ -605,7 +605,7 @@ fn a_join_takes_its_own_notice() {
     assert!(at(1).join_begin());
     at(1).join_stop();
     assert_eq!(at(1).send(6), Ring::Quiet);
-    assert_eq!(at(1).take_notices(), [3, 5, 6]);
+    assert_eq!(at(1).take_notices(), Some(vec![3, 5, 6]));
 }
 
 /// 効果の呼び出しは、カーネルが最後に答えた効果でなければ誤用を答え、位置を変えない。
@@ -733,7 +733,7 @@ fn a_sleeper_does_not_join_and_a_joiner_does_not_park() {
     assert_eq!(r.go(1, I::Enlist), I::Park);
     assert_eq!(r.at(1).park(false), Parked::Misuse);
     r.at(1).join_stop();
-    assert_eq!(r.at(1).take_notices(), [9]);
+    assert_eq!(r.at(1).take_notices(), Some(vec![9]));
     assert_eq!(r.at(1).park(false), Parked::Slept { next: I::Sleep });
     assert!(!r.at(1).join_begin());
 }
@@ -840,6 +840,21 @@ fn a_join_waits_only_for_a_lent_job() {
     assert_eq!(r.at(1).send_joined(0, 4), Some(Ring::Joiner));
     assert_eq!(r.at(1).join_take(1), Some(4));
     assert!(!r.at(1).join_begin());
+}
+
+/// joinで待つworkerの受け箱は取れない。断られた取り出しは何も変えない。
+#[test]
+fn a_joiner_does_not_take_its_notices() {
+    let r = run(2, 0, true);
+    r.lend(1, 0, 1);
+    assert_eq!(r.at(1).send(3), Ring::Quiet);
+    assert!(r.at(1).join_begin());
+    assert_eq!(r.at(1).take_notices(), None);
+    assert_eq!(r.at(1).notices(), [3]);
+    assert_eq!(r.at(1).send_joined(0, 4), Some(Ring::Joiner));
+    assert_eq!(r.at(1).take_notices(), None);
+    assert_eq!(r.at(1).join_take(1), Some(4));
+    assert_eq!(r.at(1).take_notices(), Some(vec![3]));
 }
 
 /// メインのworkerのparkの入口は、メインのworkerだけのものである。worker 0は空きの手順の`Park`からだけparkする。

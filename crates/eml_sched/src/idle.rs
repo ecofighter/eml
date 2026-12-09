@@ -69,12 +69,13 @@ pub(crate) unsafe fn idle<M: Mode, P: Policy>(
         run.record(k, Cause::Fault(fault));
         return Verdict::Again;
     }
-    core.signs().set_phase(k, Phase::Idle);
-    // 空きの手順には`Roam`から入る (docs/spec/scheduler.mdの「`par`のforkとjoin」)
+    // 空きの手順には`Roam`から入る (docs/spec/scheduler.mdの「`par`のforkとjoin」)。断られたworkerは`Run`のphaseの
+    // ままループに戻る
     if let Err(fault) = run.roam(k) {
         run.record(k, Cause::Fault(fault));
         return Verdict::Again;
     }
+    core.signs().set_phase(k, Phase::Idle);
     let mut effect = idle::first(IdleAt::Idle, k == 0, run.virtual_clock());
     // `Delist`が読む`other`: `Park`か眠りの出口の答えと、その後の集めが見つけたものの論理和
     // (docs/spec/scheduler.mdの「眠りと起こし」)
