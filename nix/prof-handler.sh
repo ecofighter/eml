@@ -186,7 +186,8 @@ section !~ /__TEXT,__text/ { next }
     to = ops
     sub(/[ \t].*/, "", to)
     if (key(to) in stubslot) {
-      printf "  %s:\t%s *0x0(%%rip)        # 0x%s\n", address, mnemonic == "bl" ? "call" : "jmp", stubslot[key(to)]
+      kind = (mnemonic == "bl") ? "call" : "jmp"
+      printf "  %s:\t%s *0x0(%%rip)        # 0x%s\n", address, kind, stubslot[key(to)]
       next
     }
     if (ops !~ /</) ops = ops " <unknown " to ">"
