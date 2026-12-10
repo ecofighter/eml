@@ -226,7 +226,7 @@ censusは、速いモードのrunの、参照の数の安全網である。検�
 
 プロファイル用のビルド (`cfg(eml_prof)`) では、runのどのworkerも、runの設定に記録があればその記録に登録され、生きている間ずっと登録されたままである。既定のビルドには、設定の欄も登録もない ([プロファイラ](profile.md))。
 
-- 設定の欄は`RunConfig.prof: Option<eml_prof::Sampler>`で、既定は`None`である。`RunConfig::with_prof`で入れる。写した設定は、同じ`Control`を分け合うのと同じく、同じ記録を分け合う。写した設定で2つのrunを同時に動かすのは設定の規則に反するが、記録があっても安全である。どちらのrunのworkerも登録され、ファイルの中で同じ番号の下に混ざるだけである。`eml_sched`はこの型を名指すだけで、何も呼ばない。REPLのセッションのrunは記録しない
+- 設定の欄は`RunConfig.prof: Option<eml_prof::Sampler>`で、既定は`None`である。`RunConfig::with_prof`で入れる。写した設定は、同じ`Control`を分け合うのと同じく、同じ記録を分け合う。写した設定で2つのrunを同時に動かすのは設定の規則に反するが、記録があっても安全である。どちらのrunのworkerも登録され、登録はそれぞれファイルの中で自分の番号を持つので、2つのrunのworkerは分かれたままである ([プロファイラ](profile.md)の「ファイル」)。`eml_sched`はこの型を名指すだけで、何も呼ばない。REPLのセッションのrunは記録しない
 - `run`は設定の記録を`NativeWorkers`に写す。`on_worker`は、workerの核を取った後のすべての文を1つの閉包として書く。`drop(env)`と`Worker::new`から、`NativeExec`のループ、workerの構造体を落とすこと、数と誤りを読むことを経て、`Retired`を作るまでである。記録があれば、閉包を`Sampler::registered`の中で動かす。記録がないときと既定のビルドでは、同じ閉包をそのまま呼ぶ。workerの構造体を落とす間や結果を読む間の採取も、そのworkerの時間である
 - 登録の`id`は核の番号`k` (`WorkerCore::index`) で、メインのworkerではNである。状態の閉包は核の`Signs`の`Arc`の写しだけを持ち、`signs.phase(k) as u8`を返す。atomicを1つ読むだけで、lockを取らず、核もrunも借りない。samplerのスレッドは表のmutexの下でこれを呼ぶ。そのとき、workerが持ちうるlockを待つことはない ([スケジューラ](scheduler.md)の「lockの順位」)
 - 状態の数は`Phase`の数で、`eml_runtime`は`Phase::Run as u8 == eml_prof::RUN`をコンパイルの時に確かめる。採取するかは、刻みで読んだ状態で決まる。読んだ状態が`Run`ならSIGPROFを送る。送った後で状態が変われば、採取は`Run`の外で取られることがある ([プロファイラ](profile.md)の「workerの状態」)

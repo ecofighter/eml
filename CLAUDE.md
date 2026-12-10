@@ -31,13 +31,14 @@ The dev environment is a Nix flake (`direnv` with `use flake`). Its toolchains (
 ```sh
 cargo build                          # all crates
 cargo test --workspace -q            # all tests: the local full run, one process per test binary (`cargo test -p` for a short loop on one crate)
+cargo test --config .cargo/prof.toml --target-dir target/prof -p eml_prof -p eml_sched -p eml_runtime -p eml_native -p eml_cli -p eml_test_support -q   # the profiling build: the tests that need a recording exist only here; `cargo build --release -p eml_cli` with the same two arguments makes the `eml` that records
 cargo nextest run                    # the same tests as CI runs them, one process per test (about 10x slower on the macOS dev machine); the 1 s rule is measured with `-j 1`
 cargo nextest run -p eml_syntax --test integration parser::empty_file   # a single test
 cargo nextest run -p eml_cli --test integration -E 'test(ui::)'   # UI tests
 cargo insta review                   # accept snapshots
 cargo clippy --all-targets -- -D warnings && cargo fmt
 bash nix/crate-graph.sh [--check]    # the crate graph: --check compares the edges, the `[features]` sections and the re-exports with the script's tables (CI's step `crate graph`); without an argument it prints the tables to paste in after a change
-cargo run -p eml_cli -- check <file.em>    # or: run [--debug-heap] [--stats] [--load-only] [--workers N] [--gui native|stub] [--link KEY=VALUE]... <file.em> [args...] (`eml <file.em>` is the same), repl [--debug-heap] [--link KEY=VALUE]... [file.em]; the flags are in docs/implementation/architecture.md の「CLI と lib API」
+cargo run -p eml_cli -- check <file.em>    # or: run [--debug-heap] [--stats] [--load-only] [--workers N] [--gui native|stub] [--link KEY=VALUE]... [--prof FILE] [--prof-hz N] <file.em> [args...] (`eml <file.em>` is the same), repl [--debug-heap] [--link KEY=VALUE]... [file.em], prof report|folded|export FILE; the flags are in docs/implementation/architecture.md の「CLI と lib API」
 cargo verus verify -p eml_heap       # Verus proofs of eml_heap
 cargo verus verify -p eml_steps      # Verus proofs of eml_steps (docs/implementation/testing.md の「`eml_steps`の検証」)
 nix build                            # build the eml binary (eml_cli); $out/share/doc/eml/ gets LICENSE.txt and THIRD-PARTY-LICENSES.md
@@ -60,6 +61,7 @@ eml_gui          the native GUI toolkit layer, the headless stub backend and, un
 eml_clink        the C linker: the Cranelift bridges, `c_signature` and the C library and symbol resolution; the only libloading user
 eml_native       the native code generator: the JIT host (`NativeMachine`; `NativeSession` for the REPL, one machine and one heap kept across inputs) and the LIR-to-CLIF lowering
 eml_runtime      the runtime native code calls: the entries, the entry stubs `eml_enter` / `eml_fatal`, the run driver, and what the built-ins are at run time (the extern row list, load-time constants, the `concat` bodies, the user C call pieces, the `Std.Tls` and `Std.Gui` arms)
+eml_prof         the time profiler: the profile file's records and their reader in every build and, in the profiling build (`cfg(eml_prof)`), the sampler (the registration table, the signal handler, the ticker thread); depends on no workspace crate
 eml_cabi         the C call boundary: Bridge, Dtor, CCall, Linked
 eml_steps        the scheduler's decisions as functions proved with Verus, and the kernel that owns the protocol state (`Board`, `Slot`, `Set`), proved against its state machine (`proto`), the world outside the run (`world`) and the claims (`claims`); depends on vstd and its state-machine macros (`verus_state_machines_macros`) alone
 eml_heap         runtime core under native code; depends only on vstd, verified with Verus
@@ -117,6 +119,7 @@ The crate-to-spec reading map is in `docs/README.md` (「読む順」). Topics t
 | The public surface and `unsafe` (the classification rule, the surface test) | docs/implementation/architecture.md の「公開の面と`unsafe`」, docs/implementation/testing.md の「公開の面の検査」 |
 | Runtime objects, `Ctx`, externs in the word ABI | docs/spec/object-model.md, and `crates/eml_heap/CLAUDE.md` |
 | The scheduler in `eml_sched` (the run sequence, the worker loop, sleep and wake, the verdict, `par` fork and join, I/O hosting, the clock, signals and the monitor, the pool, the locks' ranks, the hooks, what the kernel's proof covers, the trust list) | docs/spec/scheduler.md (the proof in docs/spec/scheduler.md の「証明すること」); its files in docs/implementation/architecture.md の「`eml_sched`の内部」, its tests in docs/implementation/testing.md の「`eml_sched`のテスト」 |
+| The time profiler (`eml run --prof`, `eml prof`, the profiling build) | docs/spec/profile.md, docs/implementation/profiling.md, docs/implementation/testing.md の「`eml_prof`の検証」 |
 | The implemented language and its limits | docs/implementation/status.md; what comes next and why is in docs/future/roadmap.md |
 
 ## Testing
