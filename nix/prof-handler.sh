@@ -215,7 +215,14 @@ MACHO
     macho_dump
     exit 1
   fi
-  echo "binding: the three calls go through __stubs entries or __got slots; a __la_symbol_ptr (lazy) slot fails"
+  # 表の読み違えで見逃さないよう、3つの行は表から直接も見る。遅れた結び (`__la_symbol_ptr`) の行があれば失敗とする
+  echo "dyld_info -fixups, the rows naming memcpy, memset or memmove:"
+  grep -E '(^|[/ ])_mem(cpy|set|move)( |$)' "$work/macho-fixups" | sed 's/^ */  /' || true
+  if grep -E '(^|[/ ])_mem(cpy|set|move)( |$)' "$work/macho-fixups" | grep -Eq 'la_symbol_ptr|lazy'; then
+    echo "prof-handler: one of memcpy, memset and memmove is bound lazily (__la_symbol_ptr)" >&2
+    macho_dump
+    exit 1
+  fi
 else
   objdump -d --no-show-raw-insn -C "$binary" > "$work/disassembly"
   objdump -R "$binary" > "$work/relocations"
