@@ -483,13 +483,13 @@ pub fn execute(
     on_run_thread(|| eml_native::execute(program, linked, &config, host, options()))
 }
 
-/// テストのrunが使うサンプラーの記録を置くディレクトリを指す環境変数。
+/// テストのrunが使うsamplerの記録を置くディレクトリを指す環境変数。
 #[cfg(feature = "run")]
 const PROF_DIR: &str = "EML_TEST_PROF";
 
-/// `PROF_DIR`があるとき、サンプラーのない設定にプロセス全体で1つの記録のサンプラーを足して返す。スイートを1 kHzの
-/// サンプラーの下で流し、中断された呼び出しの扱い (`EINTR`) をすべてのrunで試すためである。記録は終わらせない。
-/// プロセスが終わっても、吸い出しの済んだところまでが読めるファイルが残る。設定にもうサンプラーがあるrun
+/// `PROF_DIR`があるとき、samplerのない設定にプロセス全体で1つの記録のsamplerを足して返す。スイートを1 kHzの
+/// samplerの下で流し、中断された呼び出しの扱い (`EINTR`) をすべてのrunで試すためである。記録は終わらせない。
+/// プロセスが終わっても、吸い出しの済んだところまでが読めるファイルが残る。設定にもうsamplerがあるrun
 /// (`eml_native/tests/prof.rs`)はそのままにする。変数があるのにプロファイル用のビルドでなければ、サンプルを取らない
 /// まま通ってはならないのでpanicする (docs/implementation/testing.mdの「`eml_prof`の検証」)。
 #[cfg(all(feature = "run", eml_prof))]

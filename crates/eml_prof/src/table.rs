@@ -11,7 +11,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::RUN;
 use crate::ring::{RING_WORDS, Ring};
-use crate::sys::RegPtr;
+use crate::sys::{Line, RegPtr, Stake};
 
 /// 同時に登録できるスレッドの数。
 pub(crate) const SLOTS: usize = 256;
@@ -36,17 +36,6 @@ pub(crate) struct Reg {
     /// ファイルの中でこの登録を名指す番号。ハンドラは読まない。
     pub(crate) reg: u64,
     /// スレッドのハンドル。
-    #[cfg_attr(
-        not(all(
-            any(target_os = "linux", target_os = "macos"),
-            any(target_arch = "x86_64", target_arch = "aarch64"),
-            not(miri)
-        )),
-        allow(
-            dead_code,
-            reason = "only the handler and the signal's sender use it, and only targets with a sampler have them"
-        )
-    )]
     pub(crate) thread: usize,
     /// スタックの範囲の下の端。
     lo: AtomicUsize,
@@ -110,17 +99,11 @@ impl Reg {
     }
 }
 
-/// 登録しようとするスレッドについて、`publish`に渡す事実。
+/// 登録しようとするスレッドについて、`publish`に渡すもの。範囲とハンドルは、`sys.rs`だけが作る`Stake`が持つ。
 pub(crate) struct Claim {
     pub(crate) owner: u64,
     pub(crate) id: u32,
-    pub(crate) thread: usize,
-    pub(crate) lo: usize,
-    pub(crate) hi: usize,
-    /// OSが与えたスタックの範囲の上の端。
-    pub(crate) top: usize,
-    /// Linuxの最初のスレッドである。その`lo`だけを、後で`lower`が下げる。
-    pub(crate) first: bool,
+    pub(crate) stake: Stake,
 }
 
 /// 登録を断った理由。断られた本体は登録せずに動く。
@@ -257,16 +240,20 @@ impl Table {
         self.shared().unregistered += 1;
     }
 
-    /// 登録を置く。断ったときは、登録しないで動いた本体として数える。
+    /// 登録を置く。断ったときは、登録しないで動いた本体として数える。同じスレッドの生きた登録は、ハンドルが同じか
+    /// 範囲が`hi`を持つもので、どちらでも入れ子として断る。Linuxの最初のスレッドの範囲は、スタックが伸びても`lower`
+    /// が下げるまで古い`lo`を持つので、範囲だけでは入れ子を見落としうる。
     pub(crate) fn publish(&self, claim: Claim, state: StateFn) -> Result<&'static Reg, Refusal> {
+        let stake = &claim.stake;
         let mut shared = self.shared();
-        let refusal = if !holds(claim.lo, claim.hi, claim.top) {
+        let refusal = if !stake.holds() {
             Some(Refusal::Bounds)
         } else if !shared.open.contains(&claim.owner) {
             Some(Refusal::Closed)
         } else if shared.regs.iter().any(|entry| {
             let reg = entry.reg;
-            reg.live() && reg.lo() <= claim.hi && claim.hi < reg.hi
+            reg.live()
+                && (reg.thread == stake.thread() || (reg.lo() <= stake.hi() && stake.hi() < reg.hi))
         }) {
             Some(Refusal::Nested)
         } else {
@@ -287,13 +274,13 @@ impl Table {
             None => Box::leak(Box::new(Ring::new(self.ring_words))),
         };
         let reg: &'static Reg = Box::leak(Box::new(Reg {
-            hi: claim.hi,
+            hi: stake.hi(),
             ring,
             owner: claim.owner,
             id: claim.id,
             reg: number,
-            thread: claim.thread,
-            lo: AtomicUsize::new(claim.lo),
+            thread: stake.thread(),
+            lo: AtomicUsize::new(stake.lo()),
             live: AtomicBool::new(true),
             tick: AtomicU64::new(0),
             walked: AtomicU32::new(0),
@@ -304,7 +291,7 @@ impl Table {
             reg,
             slot,
             state: Some(state),
-            first: claim.first,
+            first: stake.first(),
             abandoned: false,
             rest: 0,
             noted: None,
@@ -400,8 +387,10 @@ impl Table {
         Some(tick)
     }
 
-    /// Linuxの最初のスレッドの範囲の下の端を`lo`まで下げる。その登録がまだ生きているときだけで、上げることはない。
-    pub(crate) fn lower(&self, reg: &Reg, lo: usize) {
+    /// Linuxの最初のスレッドの範囲の下の端を、読み直した`[stack]`の行の始まり`line`まで下げる。その登録がまだ
+    /// 生きているときだけで、上げることはない。
+    pub(crate) fn lower(&self, reg: &Reg, line: Line) {
+        let lo = line.lo();
         let shared = self.shared();
         let first = shared
             .regs
@@ -475,15 +464,24 @@ mod tests {
     /// をここに置く。輪は、どれもそれを最初に持った`Reg`から届く。
     static KEPT: Mutex<Vec<&'static Reg>> = Mutex::new(Vec::new());
 
+    /// 作った範囲`[lo, hi)`の登録。作ったスレッドのハンドルは範囲の下の端で、範囲ごとに別のスレッドである。
     fn claim(owner: u64, id: u32, lo: usize, hi: usize) -> Claim {
+        made_up(owner, id, lo, hi, hi, lo, false)
+    }
+
+    fn made_up(
+        owner: u64,
+        id: u32,
+        lo: usize,
+        hi: usize,
+        top: usize,
+        thread: usize,
+        first: bool,
+    ) -> Claim {
         Claim {
             owner,
             id,
-            thread: 100 + id as usize,
-            lo,
-            hi,
-            top: hi,
-            first: false,
+            stake: Stake::made_up(lo, hi, top, thread, first),
         }
     }
 
@@ -510,7 +508,7 @@ mod tests {
         let reg = publish(&table, claim(owner, 7, 0x1000, 0x2000));
         assert_eq!(
             (reg.owner, reg.id, reg.thread, reg.lo(), reg.hi),
-            (owner, 7, 107, 0x1000, 0x2000)
+            (owner, 7, 0x1000, 0x1000, 0x2000)
         );
         assert_eq!(
             (
@@ -577,6 +575,25 @@ mod tests {
         assert_eq!(table.shared().unregistered, 1);
         table.retire(outer);
         publish(&table, claim(owner, 0, 0x1000, 0x2000));
+    }
+
+    /// 同じスレッドの2つ目の登録は、範囲が前の登録の範囲の外でも断る。Linuxの最初のスレッドで、前の登録の`lo`が
+    /// まだ下がっていないときに起きる。
+    #[test]
+    fn a_second_registration_of_a_thread_is_refused_whatever_its_range() {
+        let table = Table::new(4);
+        let owner = table.open();
+        let outer = publish(&table, made_up(owner, 0, 0x8000, 0x9000, 0x9000, 7, true));
+        assert_eq!(
+            table
+                .publish(made_up(owner, 0, 0x6000, 0x7000, 0x9000, 7, true), state())
+                .err(),
+            Some(Refusal::Nested)
+        );
+        // ほかのスレッドの、重ならない範囲の登録は断らない
+        publish(&table, made_up(owner, 1, 0x2000, 0x3000, 0x3000, 8, false));
+        table.retire(outer);
+        publish(&table, made_up(owner, 0, 0x6000, 0x7000, 0x9000, 7, true));
     }
 
     #[test]
@@ -698,26 +715,20 @@ mod tests {
     fn lower_only_lowers_a_live_first_entry() {
         let table = Table::new(4);
         let owner = table.open();
-        let first = table
-            .publish(
-                Claim {
-                    first: true,
-                    ..claim(owner, 0, 0x8000, 0x9000)
-                },
-                state(),
-            )
-            .unwrap();
-        KEPT.lock().unwrap().push(first);
+        let first = publish(
+            &table,
+            made_up(owner, 0, 0x8000, 0x9000, 0x9000, 0x8000, true),
+        );
         let other = publish(&table, claim(owner, 1, 0x2000, 0x3000));
-        table.lower(first, 0x6000);
+        table.lower(first, Line::made_up(0x6000));
         assert_eq!(first.lo(), 0x6000);
         assert!(ptr::eq(table.lookup(0x6000).unwrap(), first));
-        table.lower(first, 0x7000);
+        table.lower(first, Line::made_up(0x7000));
         assert_eq!(first.lo(), 0x6000);
-        table.lower(other, 0x1000);
+        table.lower(other, Line::made_up(0x1000));
         assert_eq!(other.lo(), 0x2000);
         table.retire(first);
-        table.lower(first, 0x5000);
+        table.lower(first, Line::made_up(0x5000));
         assert_eq!(first.lo(), 0x6000);
     }
 
@@ -740,10 +751,15 @@ mod tests {
                 let (table, published) = (&table, &published);
                 scope.spawn(move || {
                     for _ in 0..ROUNDS {
-                        let claim = Claim {
-                            first: i == 0,
-                            ..claim(owner, i as u32, base(i), base(i) + SIZE)
-                        };
+                        let claim = made_up(
+                            owner,
+                            i as u32,
+                            base(i),
+                            base(i) + SIZE,
+                            base(i) + SIZE,
+                            base(i),
+                            i == 0,
+                        );
                         let reg = table.publish(claim, state()).unwrap();
                         KEPT.lock().unwrap().push(reg);
                         if i == 0 {
@@ -765,7 +781,7 @@ mod tests {
                     let reg = *published.lock().unwrap();
                     if let Some(reg) = reg {
                         let before = reg.lo();
-                        table.lower(reg, base(0) - 8 * k);
+                        table.lower(reg, Line::made_up(base(0) - 8 * k));
                         assert!(reg.lo() <= before && reg.lo() >= base(0) - GAP);
                     }
                     thread::yield_now();
@@ -867,10 +883,7 @@ mod tests {
         assert!(!holds(0x1000, 0x3008, 0x3000));
         let table = Table::new(4);
         let owner = table.open();
-        let above = Claim {
-            top: 0x3000,
-            ..claim(owner, 0, 0x1000, 0x3008)
-        };
+        let above = made_up(owner, 0, 0x1000, 0x3008, 0x3000, 0x1000, false);
         assert_eq!(table.publish(above, state()).err(), Some(Refusal::Bounds));
         assert_eq!(table.shared().unregistered, 1);
     }

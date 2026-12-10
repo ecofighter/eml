@@ -496,6 +496,7 @@ mod tests {
     /// 採取の頭の2語目は、ハンドラが答えたシグナルの刻みで、`Reg`の今の`tick`ではない。
     #[test]
     fn a_sample_carries_the_tick_it_answers() {
+        use crate::sys::Stake;
         use crate::table::{Claim, Table};
         use std::sync::Mutex;
         /// Miriの漏れの検査は、staticから届く記憶を漏れと数えない。`Reg`はわざと解放しない
@@ -506,11 +507,7 @@ mod tests {
         let claim = Claim {
             owner,
             id: 0,
-            thread: 0,
-            lo: BASE,
-            hi: start.hi,
-            top: start.hi,
-            first: false,
+            stake: Stake::made_up(BASE, start.hi, start.hi, 0, false),
         };
         let reg = table.publish(claim, Box::new(|| 0)).unwrap();
         KEPT.lock().unwrap().push(reg);

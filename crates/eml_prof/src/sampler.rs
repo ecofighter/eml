@@ -12,8 +12,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::record::{self, Beat, End, Header, MAGIC, Record, Same, Start, State, VERSION};
-use crate::sys::{self, Bounds};
-use crate::table::{Claim, Reg, Seen, TABLE, Table, Visit, holds};
+use crate::sys;
+use crate::table::{Claim, Reg, Seen, TABLE, Table, Visit};
 use crate::walk;
 use crate::{MAX_HZ, RUN, maps};
 
@@ -91,7 +91,7 @@ impl Clock {
 /// 書き出しの側。表のmutexとは別のmutexで守り、表のmutexを持ったままこれを取ることはない。
 struct Out {
     file: Box<dyn Write + Send>,
-    /// 最初の書き込みの失敗。
+    /// 最初の書き込みの失敗。これが立った後は何も書かない。
     error: Option<io::Error>,
     /// 状態の閉包がpanicした。
     panicked: bool,
@@ -139,15 +139,13 @@ impl Recording {
         }
     }
 
-    /// `Load`の記録を今書く。中身はこのcrateには不透明である。
+    /// `Load`の記録を今書く。中身はこのcrateには不透明である。前の書き込みが失敗していれば、何も書かずに誤りを返す。
     pub fn load(&self, payload: &[u8]) -> io::Result<()> {
         let mut bytes = Vec::new();
         Record::Load(payload)
             .encode(&mut bytes)
             .map_err(io::Error::other)?;
-        let mut out = self.rec.out();
-        out.file.write_all(&bytes)?;
-        out.file.flush()
+        self.rec.out().write(&bytes)
     }
 
     /// samplerのスレッドを止めて待ち、最後の吸い出しで記録を閉じる。書き込みが失敗したか、状態の閉包がpanicしたら
@@ -178,7 +176,7 @@ impl Sampler {
     /// 呼んだスレッドを登録して`body`を動かす。登録は`body`が戻るか巻き戻るまで生き、その間samplerのスレッドが
     /// `state`を呼び、`RUN`ならSIGPROFを送る。スタックの範囲が分からないとき、記録が閉じたとき、同じスレッドが登録中
     /// のとき、表が一杯のときは、登録せずに`body`を動かして数える (docs/spec/profile.mdの「登録の表」)。
-    /// `hi`をこの関数の枠で読むので、埋め込まない。
+    /// `sys::stake`が`hi`をこの関数の枠で読むので、埋め込まない。
     #[inline(never)]
     pub fn registered<R>(
         &self,
@@ -186,13 +184,12 @@ impl Sampler {
         state: Box<dyn Fn() -> u8 + Send>,
         body: impl FnOnce() -> R,
     ) -> R {
-        let hi = sys::sp();
-        let Some((lo, top, first)) = range(hi) else {
+        let Some(stake) = sys::stake() else {
             self.table.count_unregistered();
             drop(state);
             return body();
         };
-        if !holds(lo, hi, top) {
+        if !stake.holds() {
             // 呼んだスレッドのものでないスタックで動いている
             self.table.count_unregistered();
             drop(state);
@@ -202,11 +199,7 @@ impl Sampler {
         let claim = Claim {
             owner: self.owner,
             id,
-            thread: sys::thread(),
-            lo,
-            hi,
-            top,
-            first,
+            stake,
         };
         match self.table.publish(claim, state) {
             Ok(reg) => {
@@ -234,22 +227,10 @@ fn below<R>(body: impl FnOnce() -> R) -> R {
     body()
 }
 
-/// 呼んだスレッドのスタックの範囲`(lo, top, first)`。Linuxの最初のスレッドは`first_range`で決める。
-fn range(hi: usize) -> Option<(usize, usize, bool)> {
-    match sys::bounds()? {
-        Bounds::Range { lo, top } => Some((lo, top, false)),
-        Bounds::First => {
-            let text = fs::read_to_string("/proc/self/maps").ok()?;
-            let (lo, top) = first_range(&text, hi)?;
-            Some((lo, top, true))
-        }
-    }
-}
-
 /// Linuxの最初のスレッドの範囲`(lo, top)`。`maps`の、`hi - 1`を持つ読める`[stack]`の行である。glibcの下の端は、
 /// 下に別の写像が置かれると動くので使わない。最初のスレッドが`[stack]`の外 (ヒープの領域やfibreのスタック) で
 /// 呼べば`None`で、登録せずに動く。刻みの読み直しも同じ関数を使う (docs/spec/profile.mdの「登録の表」)。
-fn first_range(maps: &str, hi: usize) -> Option<(usize, usize)> {
+pub(crate) fn first_range(maps: &str, hi: usize) -> Option<(usize, usize)> {
     maps::stack_line_of(maps, hi.checked_sub(1)?)
 }
 
@@ -286,13 +267,6 @@ impl FirstLine {
         }
         self.mark = foreign;
         Some(reg)
-    }
-}
-
-/// `first_range`が`reg`の`hi`に与える行の始まりまで`reg`の下の端を下げる。行がなければ何もしない。
-fn lower_to_line(table: &Table, reg: &Reg, maps: &str) {
-    if let Some((start, _)) = first_range(maps, reg.hi) {
-        table.lower(reg, start);
     }
 }
 
@@ -381,6 +355,23 @@ fn tick(
             Err(Panicked)
         }
         None => Ok(first),
+    }
+}
+
+impl Out {
+    /// `bytes`を書いて流す。前の書き込みが失敗していれば何も書かず、その誤りの写しを返す。`write_all`は途中まで書いて
+    /// 失敗しうるので、その後に書き足すと、切れた記録の長さの欄が後の記録を呑む。だからファイルは、いつも最初の失敗
+    /// までに書いたものだけを持つ。最初の誤りは`error`に残し、写しを返す。
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        if let Some(error) = &self.error {
+            return Err(io::Error::new(error.kind(), error.to_string()));
+        }
+        let written = self.file.write_all(bytes).and_then(|()| self.file.flush());
+        written.map_err(|error| {
+            let copy = io::Error::new(error.kind(), error.to_string());
+            self.error = Some(error);
+            copy
+        })
     }
 }
 
@@ -484,9 +475,9 @@ impl Rec {
             let since = last;
             last = k;
             if let Some(reg) = first.due(self.table.foreign())
-                && let Ok(text) = fs::read_to_string("/proc/self/maps")
+                && let Some(line) = sys::line(reg.hi)
             {
-                lower_to_line(self.table, reg, &text);
+                self.table.lower(reg, line);
             }
             match self.step(since, k, &mut send) {
                 Ok(seen) => first.seen = seen,
@@ -545,7 +536,7 @@ impl Rec {
 
     /// 輪を写し、書き留めた記録、採取、`Beat`を1回の`write_all`で書く。表のmutexの下で写すのは語だけで、書くのは
     /// その外である。`close`なら、同じ区間で持ち主を閉じる。閉じるときに`End`は書かない。`End`のない登録は最後の
-    /// `Beat`まで続くと読む。
+    /// `Beat`まで続くと読む。書き込みが一度失敗した後も輪は写し、表が輪を溜めに返せるようにするが、何も書かない。
     fn drain(&self, out: &mut Out, k: u64, close: bool) {
         if out.closed {
             return;
@@ -607,12 +598,8 @@ impl Rec {
         }
         drop(records);
         out.words = words;
-        let written = out.file.write_all(&bytes).and_then(|()| out.file.flush());
-        if let Err(error) = written
-            && out.error.is_none()
-        {
-            out.error = Some(error);
-        }
+        // 誤りは`error`に残り、`finish`が返す
+        let _ = out.write(&bytes);
     }
 
     /// まだ閉じていなければ、最後の吸い出しで閉じる。
@@ -665,6 +652,7 @@ fn alike(a: &record::Sample, b: &record::Sample) -> bool {
 mod tests {
     use super::*;
     use crate::record::{Reader, Stop};
+    use crate::sys::{Line, Stake};
     use crate::table::{Refusal, StateFn};
     use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize};
 
@@ -675,6 +663,29 @@ mod tests {
     impl Write for Shared {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
             self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// 印が立っている間の最初の書き込みで、半分だけ書いて失敗する出力。その後の書き込みは成功する。
+    #[derive(Clone, Default)]
+    struct Flaky {
+        bytes: Arc<Mutex<Vec<u8>>>,
+        fail: Arc<AtomicBool>,
+    }
+
+    impl Write for Flaky {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            let mut kept = self.bytes.lock().unwrap();
+            if self.fail.swap(false, SeqCst) {
+                kept.extend_from_slice(&bytes[..bytes.len() / 2]);
+                return Err(io::Error::other("the disk is full"));
+            }
+            kept.extend_from_slice(bytes);
             Ok(bytes.len())
         }
 
@@ -717,15 +728,12 @@ mod tests {
         (rec, out)
     }
 
+    /// 作った範囲`[lo, lo + 0x1000)`の登録。作ったスレッドのハンドルは範囲の下の端で、範囲ごとに別のスレッドである。
     fn claim(owner: u64, id: u32, lo: usize) -> Claim {
         Claim {
             owner,
             id,
-            thread: 0,
-            lo,
-            hi: lo + 0x1000,
-            top: lo + 0x1000,
-            first: false,
+            stake: Stake::made_up(lo, lo + 0x1000, lo + 0x1000, lo, false),
         }
     }
 
@@ -1021,9 +1029,9 @@ mod tests {
         let reg = publish(
             &TABLE,
             Claim {
-                first: true,
-                top: 0x9000,
-                ..claim(rec.owner, 0, 0x8000)
+                owner: rec.owner,
+                id: 0,
+                stake: Stake::made_up(0x8000, 0x9000, 0x9000, 0x8000, true),
             },
             Box::new(|| RUN),
         )
@@ -1036,7 +1044,9 @@ mod tests {
         let read = |first: &mut FirstLine| {
             if let Some(reg) = first.due(TABLE.foreign()) {
                 READS.fetch_add(1, SeqCst);
-                lower_to_line(&TABLE, reg, maps);
+                if let Some((start, _)) = first_range(maps, reg.hi) {
+                    TABLE.lower(reg, Line::made_up(start));
+                }
             }
         };
         let mut sent = Vec::new();
@@ -1302,6 +1312,46 @@ mod tests {
             [start(0, reg, 1), end(1, reg)]
         );
         drop(TABLE.retire(first));
+    }
+
+    /// 書き込みが一度失敗したら、後の書き込みが成功しうるときも、もう何も書かない。輪は吸い出し続け、退いた登録の
+    /// 輪は溜めに返る。
+    #[test]
+    fn nothing_is_written_after_a_failed_write() {
+        static TABLE: Table = Table::new(64);
+        let out = Flaky::default();
+        let rec = Rec::with(&TABLE, Box::new(out.clone()), HZ, &["run"], 0, None).unwrap();
+        let reg = publish(&TABLE, claim(rec.owner, 0, 0x1000), Box::new(|| RUN)).unwrap();
+        let mut sent = Vec::new();
+        step(&rec, 0, 1, &mut sent).ok().unwrap();
+        assert!(reg.ring.push(&sample_words(1, 0x100)));
+        out.fail.store(true, SeqCst);
+        rec.drain(&mut rec.out(), 1, false);
+        let torn = out.bytes.lock().unwrap().len();
+        assert!(rec.out().error.is_some());
+        assert!(reg.ring.is_empty());
+        // 次の吸い出しは輪を写すが、ファイルに書かない
+        step(&rec, 1, 2, &mut sent).ok().unwrap();
+        assert!(reg.ring.push(&sample_words(2, 0x200)));
+        rec.drain(&mut rec.out(), 2, false);
+        assert!(reg.ring.is_empty());
+        drop(TABLE.retire(reg));
+        step(&rec, 2, 3, &mut sent).ok().unwrap();
+        // `Load`も書かない。samplerのスレッドを持たない記録は、落とすと最後の吸い出しで閉じる
+        let recording = Recording {
+            rec: Arc::clone(&rec),
+            ticker: None,
+        };
+        assert!(recording.load(b"payload").is_err());
+        drop(recording);
+        assert_eq!(out.bytes.lock().unwrap().len(), torn);
+        // 退いた登録の輪は溜めに返った
+        let next = TABLE.open();
+        let other = publish(&TABLE, claim(next, 1, 0x1000), Box::new(|| 1)).unwrap();
+        assert!(std::ptr::eq(other.ring, reg.ring));
+        drop(TABLE.retire(other));
+        let error = rec.result().unwrap_err();
+        assert_eq!(error.to_string(), "the disk is full");
     }
 
     /// 最後の巡りの後に退いた登録には、閉じるときにも`End`を書かない。読み手はそれを最後の`Beat`まで続くと読む。

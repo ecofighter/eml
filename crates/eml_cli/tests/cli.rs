@@ -2612,8 +2612,12 @@ main () = println (show (spin 0))
     }
 
     /// 書き込みが`limit`バイトで止まるプロセスで`eml run --prof p.prof main.em`を流す。SIGXFSZは無視するので、
-    /// 限りを超えた書き込みはプロセスを止めずに`EFBIG`で失敗する。限りを置けなければ`None`を返す。
-    fn run_with_a_file_limit(dir: &Path, limit: libc::rlim_t) -> Option<std::process::Output> {
+    /// 限りを超えた書き込みはプロセスを止めずに`EFBIG`で失敗する。限りを下げるのに特権は要らないので、子を始められ
+    /// なければテストは失敗する。
+    fn run_with_a_file_limit(
+        dir: &Path,
+        limit: libc::rlim_t,
+    ) -> std::io::Result<std::process::Output> {
         use std::os::unix::process::CommandExt;
         let mut command = Command::new(env!("CARGO_BIN_EXE_eml"));
         command
@@ -2634,13 +2638,7 @@ main () = println (show (spin 0))
                 Ok(())
             });
         }
-        match command.output() {
-            Ok(output) => Some(output),
-            Err(error) => {
-                eprintln!("skipped: cannot limit the file size: {error}");
-                None
-            }
-        }
+        command.output()
     }
 
     /// `Header`は書けて、`Load`の記録の途中で書けなくなる限り。`--load-only`のrunのファイルで、`Load`の記録の
@@ -2668,9 +2666,7 @@ main () = println (show (spin 0))
         let limit = a_limit_inside_the_load(&dir);
         let output = run_with_a_file_limit(&dir, limit);
         std::fs::remove_dir_all(&dir).unwrap();
-        let Some(output) = output else {
-            return;
-        };
+        let output = output.expect("eml starts with a file size limit");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(1), "{stderr}");
         assert!(
@@ -2687,9 +2683,7 @@ main () = println (show (spin 0))
         let limit = a_limit_inside_the_load(&dir);
         let output = run_with_a_file_limit(&dir, limit);
         std::fs::remove_dir_all(&dir).unwrap();
-        let Some(output) = output else {
-            return;
-        };
+        let output = output.expect("eml starts with a file size limit");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(3), "{stderr}");
         assert!(

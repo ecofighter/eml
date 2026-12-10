@@ -42,7 +42,7 @@ eml_sched = { workspace = true, optional = true }
 eml_syntax.workspace = true
 eml_types = { workspace = true, optional = true }
 
-# 名指すのは`run`の feature だけで、`cfg(eml_prof)`のないビルドでは辺ができない
+# 名指すのは`run`のfeatureだけで、`cfg(eml_prof)`のないビルドでは辺ができない
 [target.'cfg(eml_prof)'.dependencies]
 eml_prof = { workspace = true, optional = true }
 

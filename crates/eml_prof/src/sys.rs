@@ -3,15 +3,16 @@
 //! x86_64とaarch64) でだけ組む。ほかのtargetとMiriでは、同じ名前の関数が「できない」と答え、記録は始まらない。
 #![allow(unsafe_code)]
 
+use std::fs;
+use std::marker::PhantomData;
 use std::ptr;
 use std::sync::atomic::AtomicPtr;
 use std::sync::atomic::Ordering::SeqCst;
 
-use crate::table::Reg;
+use crate::sampler::first_range;
+use crate::table::{Reg, holds};
 
-pub(crate) use os::{
-    block_prof, bounds, install, pthread_kill_reg, sp, spawn, thread, unblock_prof,
-};
+pub(crate) use os::{block_prof, install, pthread_kill_reg, spawn, stake, unblock_prof};
 
 /// 登録の表の1つの枠。空か、`set`が受け取った`&'static Reg`を指す。ほかの値を置く道はない。
 pub(crate) struct RegPtr(AtomicPtr<Reg>);
@@ -46,7 +47,11 @@ impl RegPtr {
     }
 }
 
-/// 呼んだスレッドのスタックの範囲をOSに聞いた答え。
+/// 呼んだスレッドが自分について読んだ事実。`hi`は`registered`の枠のスタックポインタ、`lo`と`top`はOSが与えた
+/// そのスレッドのスタックの範囲 (Linuxの最初のスレッドでは`[stack]`の行)、`thread`はそのスレッドのハンドルである。
+/// 欄を隠し、作るのは`stake`だけなので、ほかのファイルの安全なコードはこの事実を偽れない。ほかのスレッドへは
+/// 渡せないので、登録するのはいつも、事実を読んだスレッド自身である。`Table::publish`はこれだけを受け取り、ハンドラ
+/// の読みと`pthread_kill_reg`はそれに拠る (docs/spec/profile.mdの「信頼の一覧」)。
 #[cfg_attr(
     not(all(
         any(target_os = "linux", target_os = "macos"),
@@ -55,18 +60,85 @@ impl RegPtr {
     )),
     allow(
         dead_code,
-        reason = "only the OS part of targets with a sampler answers"
+        reason = "only the OS part of targets with a sampler makes it"
     )
 )]
-pub(crate) enum Bounds {
-    /// OSが与えた範囲`[lo, top)`。
-    Range { lo: usize, top: usize },
-    /// Linuxの最初のスレッド。範囲は`/proc/self/maps`の行で決め、ファイルは呼ぶ側が読む。
-    #[cfg_attr(
-        target_os = "macos",
-        expect(dead_code, reason = "only the Linux first thread has it")
-    )]
-    First,
+pub(crate) struct Stake {
+    lo: usize,
+    hi: usize,
+    top: usize,
+    thread: usize,
+    /// Linuxの最初のスレッドである。その`lo`だけを、後で`Table::lower`が下げる。
+    first: bool,
+    /// `Send`にしない。
+    here: PhantomData<*const ()>,
+}
+
+impl Stake {
+    /// テストが作る、どのスレッドのものでもない値。テストの表はハンドラが引かず、テストはシグナルを自分の`send`で
+    /// 送るので、これがOSに渡ることはない。
+    #[cfg(test)]
+    pub(crate) fn made_up(lo: usize, hi: usize, top: usize, thread: usize, first: bool) -> Stake {
+        Stake {
+            lo,
+            hi,
+            top,
+            thread,
+            first,
+            here: PhantomData,
+        }
+    }
+
+    pub(crate) fn lo(&self) -> usize {
+        self.lo
+    }
+
+    pub(crate) fn hi(&self) -> usize {
+        self.hi
+    }
+
+    pub(crate) fn thread(&self) -> usize {
+        self.thread
+    }
+
+    pub(crate) fn first(&self) -> bool {
+        self.first
+    }
+
+    /// `hi`が範囲`[lo, top]`にあり、`[lo, hi)`が空でない。そうでなければ、呼んだスレッドは自分のものでないスタック
+    /// で動いている。
+    pub(crate) fn holds(&self) -> bool {
+        holds(self.lo, self.hi, self.top)
+    }
+}
+
+/// 読み直した、Linuxの最初のスレッドのスタックの写像の始まり。欄を隠し、作るのは`line`だけなので、`Table::lower`が
+/// 下げる先はいつも`/proc/self/maps`の`[stack]`の行の始まりである (docs/spec/profile.mdの「登録の表」)。
+pub(crate) struct Line {
+    lo: usize,
+}
+
+impl Line {
+    /// テストが作る、どの写像のものでもない値。テストの表はハンドラが引かない。
+    #[cfg(test)]
+    pub(crate) fn made_up(lo: usize) -> Line {
+        Line { lo }
+    }
+
+    pub(crate) fn lo(&self) -> usize {
+        self.lo
+    }
+}
+
+/// `/proc/self/maps`の、`hi - 1`を持つ読める`[stack]`の行の始まりと終わり。
+fn stack_line(hi: usize) -> Option<(usize, usize)> {
+    let text = fs::read_to_string("/proc/self/maps").ok()?;
+    first_range(&text, hi)
+}
+
+/// `/proc/self/maps`を読み直し、`hi - 1`を持つ`[stack]`の行の始まりを返す。行がなければ`None`である。
+pub(crate) fn line(hi: usize) -> Option<Line> {
+    stack_line(hi).map(|(lo, _)| Line { lo })
 }
 
 #[cfg(all(
@@ -82,7 +154,7 @@ mod os {
     use std::sync::{Mutex, PoisonError};
     use std::thread::{self, JoinHandle};
 
-    use super::Bounds;
+    use super::Stake;
     use crate::sampler::Refused;
     use crate::table::{TABLE, Visit};
     use crate::walk::{self, Interrupted, Words};
@@ -186,8 +258,9 @@ mod os {
         let Some(tick) = TABLE.asked(reg) else {
             return;
         };
-        // SAFETY: `reg`は生きていて`lo <= sp < hi`である。`registered`は範囲がOSの与えたこのスレッドのスタックの中に
-        // あるときだけ登録し、`lo`は下へ動くときもスレッドのスタックの写像の始まりにしかならない。カーネルは
+        // SAFETY: `reg`は生きていて`lo <= sp < hi`である。`Reg`の範囲は`Table::publish`が受け取った`Stake`のもので、
+        // `Stake`は`stake`だけが作るので、OSの与えたこのスレッドのスタックの中にある。`lo`は下へ動くときも、`line`だけ
+        // が作る`Line`の値、つまりスレッドのスタックの写像の始まりにしかならない。カーネルは
         // `SA_ONSTACK`のないシグナルの枠を`sp`のすぐ下に書いたので、`sp`は見張りの頁より上にある。だから`[sp, hi)`の
         // 揃った語は、`Live`が生きる間 (このハンドラの間) どれも写っていて読める (docs/spec/profile.mdの「鎖のたどり方」)
         let live = unsafe { Live::new(at.sp, reg.hi) };
@@ -315,7 +388,7 @@ mod os {
 
     /// 呼んだ関数の枠のスタックポインタ。呼ぶ関数に埋め込むので、その関数の枠の値になる。
     #[inline(always)]
-    pub(crate) fn sp() -> usize {
+    fn sp() -> usize {
         let sp: usize;
         // SAFETY: レジスタを読むだけである
         unsafe {
@@ -327,8 +400,43 @@ mod os {
         sp
     }
 
+    /// 呼んだスレッドのスタックの範囲をOSに聞いた答え。
+    enum Bounds {
+        /// OSが与えた範囲`[lo, top)`。
+        Range { lo: usize, top: usize },
+        /// Linuxの最初のスレッド。範囲は`/proc/self/maps`の行で決める。
+        #[cfg_attr(
+            target_os = "macos",
+            expect(dead_code, reason = "only the Linux first thread has it")
+        )]
+        First,
+    }
+
+    /// 呼んだスレッドの`Stake`。`hi`を呼ぶ関数の枠のスタックポインタとして読むので、`registered`に埋め込む。OSが
+    /// 範囲を答えなければ`None`である。Linuxの最初のスレッドの範囲は、`hi - 1`を持つ`[stack]`の行である
+    /// (docs/spec/profile.mdの「登録の表」)。
+    #[inline(always)]
+    pub(crate) fn stake() -> Option<Stake> {
+        let hi = sp();
+        let (lo, top, first) = match bounds()? {
+            Bounds::Range { lo, top } => (lo, top, false),
+            Bounds::First => {
+                let (lo, top) = super::stack_line(hi)?;
+                (lo, top, true)
+            }
+        };
+        Some(Stake {
+            lo,
+            hi,
+            top,
+            thread: thread(),
+            first,
+            here: std::marker::PhantomData,
+        })
+    }
+
     /// 呼んだスレッドのスタックの両端。OSが答えなければ`None`である (docs/spec/profile.mdの「登録の表」)。
-    pub(crate) fn bounds() -> Option<Bounds> {
+    fn bounds() -> Option<Bounds> {
         #[cfg(target_os = "linux")]
         {
             // SAFETY: どちらも引数を取らず、呼んだスレッドとプロセスの番号を返すだけである
@@ -375,7 +483,7 @@ mod os {
     }
 
     /// 呼んだスレッドのハンドル。
-    pub(crate) fn thread() -> usize {
+    fn thread() -> usize {
         // SAFETY: 呼んだスレッドのハンドルを返すだけである
         unsafe { libc::pthread_self() as usize }
     }
@@ -446,9 +554,10 @@ mod os {
         spawned
     }
 
-    /// `visit`の登録のスレッドにSIGPROFを送る。`Visit`は表のmutexの下で、生きた項目についてだけ作られ、`live`を下ろす
-    /// のも同じmutexの下なので、そのスレッドはまだ`registered`の中にいて、終わっていない (docs/spec/profile.mdの
-    /// 「samplerのスレッド」)。
+    /// `visit`の登録のスレッドにSIGPROFを送る。`Reg`のハンドルは`Table::publish`が受け取った`Stake`のもので、
+    /// `Stake`は`stake`だけが作るので、登録したスレッドが自分について読んだハンドルである。`Visit`は表のmutexの下で、
+    /// 生きた項目についてだけ作られ、`live`を下ろすのも同じmutexの下なので、そのスレッドはまだ`registered`の中に
+    /// いて、終わっていない (docs/spec/profile.mdの「samplerのスレッド」)。
     pub(crate) fn pthread_kill_reg(visit: &Visit<'_>) {
         let reg = visit.reg();
         // SAFETY: 上の理由で、ハンドルは生きたスレッドのものである。安全はこれだけに拠る。`body`がSIGPROFを塞ぎ
@@ -469,7 +578,7 @@ mod os {
     use std::io;
     use std::thread::JoinHandle;
 
-    use super::Bounds;
+    use super::Stake;
     use crate::sampler::Refused;
     use crate::table::Visit;
 
@@ -477,16 +586,8 @@ mod os {
         Err(Refused::Unsupported)
     }
 
-    pub(crate) fn sp() -> usize {
-        0
-    }
-
-    pub(crate) fn bounds() -> Option<Bounds> {
+    pub(crate) fn stake() -> Option<Stake> {
         None
-    }
-
-    pub(crate) fn thread() -> usize {
-        0
     }
 
     pub(crate) fn unblock_prof() -> bool {

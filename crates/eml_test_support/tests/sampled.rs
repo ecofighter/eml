@@ -1,4 +1,4 @@
-//! サンプラーの下で流したスイートが、サンプルを残したことを確かめる (docs/implementation/testing.mdの「`eml_prof`の検証」)。
+//! samplerの下で流したスイートが、サンプルを残したことを確かめる (docs/implementation/testing.mdの「`eml_prof`の検証」)。
 
 use eml_prof::record::{Reader, Record};
 

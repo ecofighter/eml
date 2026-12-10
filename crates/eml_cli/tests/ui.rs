@@ -241,7 +241,7 @@ fn execute_in(
         ..eml_test_support::options()
     };
     let host = host.into_ref();
-    // `EML_TEST_PROF`があるときは、サンプラーの下で流す。`eml_test_support::execute`を通らないので、ここで通す
+    // `EML_TEST_PROF`があるときは、samplerの下で流す。`eml_test_support::execute`を通らないので、ここで通す
     let config = eml_test_support::sampled(&config);
     // メインのworkerはrunを呼ぶスレッドで動くので、GUIのstubの`Park`もそのスレッドで回る
     // (docs/implementation/testing.mdの「モード」)
