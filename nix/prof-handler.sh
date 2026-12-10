@@ -39,7 +39,7 @@ fi
 
 case "${1:-}" in
   --test-binary)
-    binary=$(cargo test --release --no-run --config .cargo/prof.toml --target-dir target/prof -p eml_prof --test integration 2>&1 |
+    binary=$(cargo test --color never --release --no-run --config .cargo/prof.toml --target-dir target/prof -p eml_prof --test integration 2>&1 |
       sed -n 's/^ *Executable .*(\(.*\))$/\1/p')
     ;;
   "")
