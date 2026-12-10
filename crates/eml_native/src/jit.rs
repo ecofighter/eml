@@ -550,17 +550,19 @@ impl NativeMachine {
         if std::mem::replace(&mut self.asked, true) {
             return Err(LoadError::Loaded);
         }
-        self.append(program, linked)
+        let (loaded, origins) = self.append(program, linked)?;
+        self.keep_origins(origins);
+        Ok(loaded)
     }
 
     /// `program`のうち、マシンがまだ定義していない名前のものを定義し、新しく定義したものの表を読み込みの列に足す。
-    /// 何かを書く前に、形と、知っている名前のCの関数とハンドルの型を確かめる。そこで断れば、マシンは元のままで、後の
-    /// 追記もできる。書き始めた後の誤りはマシンを使えなくする (docs/spec/lir.mdの「追記」)。
+    /// 表を求めた設定では、この読み込みの出どころの表も返す。何かを書く前に、形と、知っている名前のCの関数と
+    /// ハンドルの型を確かめる。そこで断れば、マシンは元のままで、後の追記もできる。書き始めた後の誤りはマシンを使えなくする (docs/spec/lir.mdの「追記」)。
     pub(crate) fn append(
         &mut self,
         program: &Trusted,
         linked: &Linked,
-    ) -> Result<Loaded, LoadError> {
+    ) -> Result<(Loaded, Option<Origins>), LoadError> {
         if self.spent {
             return Err(LoadError::Unusable);
         }
@@ -657,7 +659,7 @@ impl NativeMachine {
         program: &Trusted,
         linked: &Linked,
         doors: [Option<(usize, bool)>; 3],
-    ) -> Result<Loaded, LoadError> {
+    ) -> Result<(Loaded, Option<Origins>), LoadError> {
         let checked = self.checked();
         for effect in &program.effects {
             let next = self.effects.len();
@@ -924,9 +926,6 @@ impl NativeMachine {
                 });
         }
         self.tables.push(tables);
-        if let Some(origins) = origins {
-            self.origins.push(origins.finish());
-        }
         let image = &self.tables.last().expect("the tables are pushed").image;
         // SAFETY: `image`の表は`self.tables`のもので、マシンが終わるまで動かず変わらない。`loads`もマシンとともに終わる。
         // どの`Str`も`String`から作る
@@ -953,11 +952,12 @@ impl NativeMachine {
             }
         }
         let index = |function: eml_lir::FnIdx| self.by_name[&program.function(function).name];
-        Ok(Loaded {
+        let loaded = Loaded {
             machine: self.id,
             entry: index(program.entry),
             root: program.root.map(index),
-        })
+        };
+        Ok((loaded, origins.map(Builder::finish)))
     }
 
     /// この読み込みが新しく作った値`datum`のslotの行。`fn_rows`と`c_rows`は、プログラムの関数とCの関数ごとの、この
@@ -1209,6 +1209,12 @@ impl NativeMachine {
     /// 読み込みは前の表を変えない (docs/spec/native.mdの「出どころの表」)。
     pub fn origins(&self) -> &[Origins] {
         &self.origins
+    }
+
+    /// 読み込みの表を列に足す。`append`は表を返すだけで足さない。セッションの読み込みはヒープに値を付けて初めて成功する
+    /// ので、表は呼ぶ側が成功を決めてから足す (docs/spec/native.mdの「出どころの表」)。
+    pub(crate) fn keep_origins(&mut self, origins: Option<Origins>) {
+        self.origins.extend(origins);
     }
 
     /// 最後に読み込んだプログラムの`Image`。

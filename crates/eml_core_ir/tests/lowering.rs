@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use crate::common::programs::{UiProgram, ui_programs};
-use crate::common::{core_text, function};
+use crate::common::{core_text, function, read_back};
 
 /// プログラムどうしは独立なので、コアの数のスレッドで分けて流す。`Session` は `Send + Sync` である
 /// (docs/implementation/architecture.md の「CLI と lib API」)。
@@ -45,6 +45,19 @@ fn lowers_to_the_same_text(program: &UiProgram) {
     );
     if let Err(error) = eml_lir::verify_lowered(&lir) {
         panic!("{}: {error}", program.name);
+    }
+    // 出どころの表示は、どのプログラムでも読み直して同じ表示に戻る (docs/spec/lir.mdの「出どころ」)。2つのIRの表示は
+    // 同じなので、同じテキストを両方の`parse`で読む
+    read_back(&shown, Pass::Evidence, pretty_with_origins);
+    let parsed = eml_lir::parse(&shown).unwrap_or_else(|error| panic!("{}: {error}", program.name));
+    assert_eq!(
+        eml_lir::pretty_with_origins(&parsed),
+        shown,
+        "{}: the printed LIR must read back",
+        program.name
+    );
+    if let Err(error) = eml_lir::verify_lowered(&parsed) {
+        panic!("{}: the LIR read back must verify: {error}", program.name);
     }
 }
 

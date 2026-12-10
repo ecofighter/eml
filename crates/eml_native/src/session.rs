@@ -47,7 +47,7 @@ impl NativeSession {
         if !self.heap.has_heap() {
             return Err(LoadError::Unusable);
         }
-        let loaded = self.machine.append(program, linked)?;
+        let (loaded, origins) = self.machine.append(program, linked)?;
         let image = *self.machine.image().expect("a program is loaded");
         // SAFETY: `image`の表は、この追記がマシンの`Tables`に足したもので、マシンが終わるまで動かず変わらず、どの`Str`も
         // `String`から作る。ヒープはマシンより先に落ちるので、セッションのどのrunの間も表は生きている。どのデータの
@@ -56,6 +56,7 @@ impl NativeSession {
         // run (`NativeMachine::run`) はセッションの外から呼べない。`&mut self`なので、書く間に動くrunはない
         let attached = unsafe { self.heap.attach(&image) };
         attached.map_err(|error| LoadError::Heap(error.to_string()))?;
+        self.machine.keep_origins(origins);
         Ok(loaded)
     }
 

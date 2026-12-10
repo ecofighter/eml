@@ -34,7 +34,7 @@ pub fn core_text_with_origins_until(entry: &str, modules: &[(&str, &str)], last:
 
 /// 表示した IR を読み直し、同じ表示に戻ることと、読み直した IR が同じ段の verifier を通ることを確かめる。`pretty` と
 /// `parse` が同じ誤りをして、違うプログラムで表示だけがそろうことを見つけるためである。
-fn read_back(shown: &str, last: Pass, show: fn(&Program) -> String) {
+pub fn read_back(shown: &str, last: Pass, show: fn(&Program) -> String) {
     let parsed = parse(shown).unwrap_or_else(|error| panic!("{error}\n{shown}"));
     assert_eq!(show(&parsed), shown, "the printed Core IR must read back");
     let verified = match last {
