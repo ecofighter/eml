@@ -155,6 +155,7 @@ mod regs {
 /// フレームを順に持つ。
 #[cfg(all(unix, eml_prof))]
 mod engine {
+    use std::collections::HashMap;
     use std::io::{self, Write};
     use std::sync::{Arc, Condvar, Mutex, PoisonError};
     use std::time::{Duration, Instant};
@@ -286,11 +287,18 @@ main () = println (show (outer 3 + 1))
             };
             let seen = out.until(|records| Some(beats(records).len()));
             let after = out.until(|records| beats(records).get(seen).copied());
+            // 回るCの関数のスタックは変わらないので、そこでの採取はたいてい`Same`になる。`Same`は同じ登録の直前の
+            // `Sample`を繰り返すので、それで読む
             let sample = out.until(|records| {
                 let regs = regs_of(records, 0);
+                let mut last: HashMap<u64, &Sample> = HashMap::new();
                 records.iter().find_map(|record| match record {
-                    Record::Sample(sample) if regs.contains(&sample.reg) && sample.tick > after => {
-                        Some(sample.clone())
+                    Record::Sample(sample) if regs.contains(&sample.reg) => {
+                        last.insert(sample.reg, sample);
+                        (sample.tick > after).then(|| sample.clone())
+                    }
+                    Record::Same(same) if regs.contains(&same.reg) && same.tick > after => {
+                        last.get(&same.reg).map(|&sample| sample.clone())
                     }
                     _ => None,
                 })
