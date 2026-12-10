@@ -166,7 +166,7 @@ jobs:
         run: cargo clippy --config .cargo/prof.toml --target-dir target/prof --all-targets -- -D warnings
       - name: cargo nextest run of the profiling build
         id: test
-        run: cargo nextest run --config .cargo/prof.toml --target-dir target/prof -p eml_sched -p eml_runtime -p eml_native -p eml_cli -p eml_test_support --failure-output immediate-final
+        run: cargo nextest run --config .cargo/prof.toml --target-dir target/prof -p eml_prof -p eml_sched -p eml_runtime -p eml_native -p eml_cli -p eml_test_support --failure-output immediate-final
       # フレームポインタを持つのは、プロファイル用のビルドだけである。x86_64のLinuxの`objdump`で、フレームの記録を作る
       # 命令の数を比べる (docs/spec/native.mdの「`eml_enter`」)
       - name: frame pointers of the profiling build
@@ -179,7 +179,7 @@ jobs:
       # 時間の検査は`test`のジョブと同じくx86_64のLinuxだけで流す。ビルドは前の手順のものを使う
       - name: cargo nextest run --profile timing -j 1 of the profiling build
         if: ${{ matrix.os == 'ubuntu-24.04' && !cancelled() && steps.test.outcome != 'skipped' }}
-        run: cargo nextest run --config .cargo/prof.toml --target-dir target/prof --profile timing -j 1 -p eml_sched -p eml_runtime -p eml_native -p eml_cli -p eml_test_support --failure-output immediate-final
+        run: cargo nextest run --config .cargo/prof.toml --target-dir target/prof --profile timing -j 1 -p eml_prof -p eml_sched -p eml_runtime -p eml_native -p eml_cli -p eml_test_support --failure-output immediate-final
 
   # eml_stepsの網羅のexplorerは、CIが`#[ignore]`のテストを流す行の1つで、x86_64のLinuxで自分のジョブとして流す
   # (docs/implementation/testing.mdの「CI」)
@@ -415,6 +415,18 @@ jobs:
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |
           nix develop .#miri -c cargo miri test -p eml_runtime --lib -- scripts::
+      # eml_profの登録の表、鎖のたどり、輪、記録はプロファイル用のビルドにだけあるので、設定ファイルを渡して組む。表を
+      # 交互に読み書きするテストは、seedを替えて何度も流す (docs/implementation/testing.mdの「`eml_prof`の検証」)
+      - name: "cargo miri test of eml_prof in the profiling build"
+        if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
+        run: |
+          nix develop .#miri -c cargo miri test --config .cargo/prof.toml --target-dir target/miri-prof -p eml_prof
+      - name: "cargo miri test of eml_prof's table::tests::interleaved with 32 seeds"
+        if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
+        env:
+          MIRIFLAGS: ${{ matrix.miriflags }} -Zmiri-many-seeds=0..32
+        run: |
+          nix develop .#miri -c cargo miri test --config .cargo/prof.toml --target-dir target/miri-prof -p eml_prof --lib -- table::tests::interleaved
 
   # OSを呼ぶunsafe (eml_ioのsys/) と、eml_nativeのJITのコードとeml_clinkの橋渡し、eml_runtimeのエントリのstub、eml_schedのworkerのスレッドを
   # AddressSanitizerの下で流す。RustのASanはWindowsのmsvcを対象にしないので、3つの対象で流す

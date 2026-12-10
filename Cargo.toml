@@ -15,6 +15,7 @@ eml_cabi = { path = "crates/eml_cabi" }
 eml_clink = { path = "crates/eml_clink" }
 eml_native = { path = "crates/eml_native" }
 eml_runtime = { path = "crates/eml_runtime" }
+eml_prof = { path = "crates/eml_prof" }
 eml_hir = { path = "crates/eml_hir" }
 eml_types = { path = "crates/eml_types" }
 eml_core_ir = { path = "crates/eml_core_ir" }

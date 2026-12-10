@@ -1,0 +1,639 @@
+//! 登録の表。ハンドラがlockを取らずに触れるのは、枠の読み、`foreign`への足し算、`Reg`の`live`、`lo`、`hi`の読みと、
+//! 自分の登録の輪、`walked`、`lost`への書き込みだけで、ほかの読み書きはすべて`lock`の下で行う。`Reg`と輪は解放せず、
+//! `Reg`は使い回さない。だから枠から読んだ空でない値は、いつでも生きた`Reg`を指す (docs/implementation/architecture.mdの
+//! 「`eml_prof`の内部」)。atomicの読み書きはすべて`SeqCst`で、弱い順序に頼る論証はない。
+use std::ptr;
+use std::sync::atomic::Ordering::SeqCst;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use crate::ring::Ring;
+use crate::sys::RegPtr;
+
+/// 同時に登録できるスレッドの数。
+pub(crate) const SLOTS: usize = 256;
+
+/// 記録の持ち主の番号。プロセスで使い回さないので、後の記録が、終わった記録の残した登録に触れることはない。
+static OWNERS: AtomicU64 = AtomicU64::new(1);
+
+/// 登録したスレッドの状態を返す閉包。samplerのスレッドが表のmutexの下で呼ぶ。
+pub(crate) type StateFn = Box<dyn Fn() -> u8 + Send>;
+
+/// 1つの登録。`Box::leak`で作って書き終えてから枠に置き、解放も使い回しもしない。公開の後に変わるのはatomicの欄だけ
+/// で、`lo`を書くのは`Table::lower`だけ、`live`を書くのは`Table::retire`だけである。
+pub(crate) struct Reg {
+    /// 登録した関数の枠のスタックポインタ。スタックの範囲の上の端である。
+    pub(crate) hi: usize,
+    pub(crate) ring: &'static Ring,
+    pub(crate) owner: u64,
+    pub(crate) id: u32,
+    /// スレッドのハンドル。
+    pub(crate) thread: usize,
+    /// スタックの範囲の下の端。
+    lo: AtomicUsize,
+    live: AtomicBool,
+    /// samplerのスレッドがシグナルを送った刻みの番号。
+    pub(crate) tick: AtomicU64,
+    /// ハンドラが最後にたどった記録の数。
+    pub(crate) walked: AtomicU32,
+    /// 輪が一杯で捨てた採取の数。
+    pub(crate) lost: AtomicU64,
+}
+
+impl Reg {
+    /// ハンドラが引く道にあるので、panicに届く書き方をlintで断る。
+    #[deny(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic
+    )]
+    pub(crate) fn lo(&self) -> usize {
+        self.lo.load(SeqCst)
+    }
+
+    /// ハンドラが引く道にあるので、panicに届く書き方をlintで断る。
+    #[deny(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic
+    )]
+    pub(crate) fn live(&self) -> bool {
+        self.live.load(SeqCst)
+    }
+}
+
+/// 登録しようとするスレッドについて、`publish`に渡す事実。
+pub(crate) struct Claim {
+    pub(crate) owner: u64,
+    pub(crate) id: u32,
+    pub(crate) thread: usize,
+    pub(crate) lo: usize,
+    pub(crate) hi: usize,
+    /// OSが与えたスタックの範囲の上の端。
+    pub(crate) top: usize,
+    /// Linuxの最初のスレッドである。その`lo`だけを、後で`lower`が下げる。
+    pub(crate) first: bool,
+}
+
+/// 登録を断った理由。断られた本体は登録せずに動く。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// `hi`がスレッドのスタックの範囲にない。
+    Bounds,
+    /// 記録が閉じている。
+    Closed,
+    /// 同じスレッドの登録が生きている。
+    Nested,
+    /// 空いた枠がない。
+    Full,
+}
+
+/// `hi`がOSの与えたスタックの範囲`[lo, top]`にあり、範囲`[lo, hi)`が空でない。そうでなければ、呼ぶ側はスレッド自身
+/// のものでないスタックで動いている。
+pub(crate) fn holds(lo: usize, hi: usize, top: usize) -> bool {
+    lo < hi && hi <= top
+}
+
+/// mutexの下の、1つの登録の項目。
+struct Entry {
+    reg: &'static Reg,
+    /// `reg`を置いた枠。
+    slot: usize,
+    /// 生きている間の状態の閉包。退くときに取り出し、mutexの外で落とす。
+    state: Option<StateFn>,
+    first: bool,
+    /// 生きたまま記録が閉じた。輪は溜めに返さず、退くときに項目を除く。
+    abandoned: bool,
+}
+
+/// mutexが守るもの。
+struct Shared {
+    /// 閉じていない記録の持ち主。
+    open: Vec<u64>,
+    /// 閉じていない記録の項目と、まだ退いていない捨てた項目。
+    regs: Vec<Entry>,
+    /// 退いて空になった輪。
+    pool: Vec<&'static Ring>,
+    /// 登録しないで動いた本体の数。
+    unregistered: u64,
+}
+
+pub(crate) struct Table {
+    slots: [RegPtr; SLOTS],
+    /// 引いても登録が見つからなかったシグナルの数。
+    foreign: AtomicU64,
+    lock: Mutex<Shared>,
+    /// 新しく作る輪の語の数。
+    ring_words: usize,
+}
+
+impl Table {
+    pub(crate) const fn new(ring_words: usize) -> Table {
+        Table {
+            slots: [const { RegPtr::null() }; SLOTS],
+            foreign: AtomicU64::new(0),
+            lock: Mutex::new(Shared {
+                open: Vec::new(),
+                regs: Vec::new(),
+                pool: Vec::new(),
+                unregistered: 0,
+            }),
+            ring_words,
+        }
+    }
+
+    /// 毒は見ない。mutexの下の手順は、どれも途中で止まっても表の約束を壊さない。
+    fn shared(&self) -> MutexGuard<'_, Shared> {
+        self.lock.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// 新しい記録を開き、その持ち主の番号を返す。
+    pub(crate) fn open(&self) -> u64 {
+        let owner = OWNERS.fetch_add(1, SeqCst);
+        self.shared().open.push(owner);
+        owner
+    }
+
+    /// 登録を置く。断ったときは、登録しないで動いた本体として数える。
+    pub(crate) fn publish(&self, claim: Claim, state: StateFn) -> Result<&'static Reg, Refusal> {
+        let mut shared = self.shared();
+        let refusal = if !holds(claim.lo, claim.hi, claim.top) {
+            Some(Refusal::Bounds)
+        } else if !shared.open.contains(&claim.owner) {
+            Some(Refusal::Closed)
+        } else if shared.regs.iter().any(|entry| {
+            let reg = entry.reg;
+            reg.live() && reg.lo() <= claim.hi && claim.hi < reg.hi
+        }) {
+            Some(Refusal::Nested)
+        } else {
+            None
+        };
+        let free = self.slots.iter().position(|slot| slot.get().is_none());
+        let (None, Some(slot)) = (refusal, free) else {
+            shared.unregistered += 1;
+            drop(shared);
+            // 状態の閉包は呼ぶ側のコードなので、mutexの外で落とす
+            drop(state);
+            return Err(refusal.unwrap_or(Refusal::Full));
+        };
+        let ring = match shared.pool.pop() {
+            Some(ring) => ring,
+            None => Box::leak(Box::new(Ring::new(self.ring_words))),
+        };
+        let reg: &'static Reg = Box::leak(Box::new(Reg {
+            hi: claim.hi,
+            ring,
+            owner: claim.owner,
+            id: claim.id,
+            thread: claim.thread,
+            lo: AtomicUsize::new(claim.lo),
+            live: AtomicBool::new(true),
+            tick: AtomicU64::new(0),
+            walked: AtomicU32::new(0),
+            lost: AtomicU64::new(0),
+        }));
+        shared.regs.push(Entry {
+            reg,
+            slot,
+            state: Some(state),
+            first: claim.first,
+            abandoned: false,
+        });
+        self.slots[slot].set(reg);
+        Ok(reg)
+    }
+
+    /// 登録を退ける。`live`を下ろしてから枠を空にし、状態の閉包を取り出して返す。呼ぶ側はそれをmutexの外で落とす。
+    pub(crate) fn retire(&self, reg: &'static Reg) -> Option<StateFn> {
+        let mut shared = self.shared();
+        let at = shared
+            .regs
+            .iter()
+            .position(|entry| ptr::eq(entry.reg, reg))?;
+        let entry = &mut shared.regs[at];
+        reg.live.store(false, SeqCst);
+        self.slots[entry.slot].clear();
+        let state = entry.state.take();
+        if entry.abandoned {
+            shared.regs.remove(at);
+        }
+        state
+    }
+
+    /// ハンドラの引き方。生きていて、範囲`[lo, hi)`が`sp`を持つ`Reg`を取る。なければ`foreign`を数える。ロックを取らず、
+    /// 確保もしない。
+    #[deny(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic
+    )]
+    pub(crate) fn lookup(&self, sp: usize) -> Option<&'static Reg> {
+        for slot in &self.slots {
+            if let Some(reg) = slot.get()
+                && reg.live()
+                && reg.lo() <= sp
+                && sp < reg.hi
+            {
+                return Some(reg);
+            }
+        }
+        self.foreign.fetch_add(1, SeqCst);
+        None
+    }
+
+    /// Linuxの最初のスレッドの範囲の下の端を`lo`まで下げる。その登録がまだ生きているときだけで、上げることはない。
+    pub(crate) fn lower(&self, reg: &Reg, lo: usize) {
+        let shared = self.shared();
+        let first = shared
+            .regs
+            .iter()
+            .any(|entry| ptr::eq(entry.reg, reg) && entry.first);
+        if first && reg.live() {
+            reg.lo.store(reg.lo().min(lo), SeqCst);
+        }
+    }
+
+    /// 持ち主`owner`の登録の輪を`copy`に渡して写させ、退いて輪が空になった項目を除いて輪を溜めに返す。`close`なら、
+    /// 同じ区間で記録を閉じる。生きた項目は捨てた印を付け、その輪は返さない。輪の書き手は、まだ退いていないスレッド
+    /// のハンドラだからである。退いた項目は除き、輪を溜めに返す。閉じた持ち主の吸い出しは何もしない。
+    pub(crate) fn drain(&self, owner: u64, close: bool, mut copy: impl FnMut(&'static Reg)) {
+        let mut shared = self.shared();
+        if !shared.open.contains(&owner) {
+            return;
+        }
+        for entry in shared.regs.iter().filter(|entry| entry.reg.owner == owner) {
+            copy(entry.reg);
+        }
+        if close {
+            shared.open.retain(|&open| open != owner);
+            for entry in &mut shared.regs {
+                if entry.reg.owner == owner && entry.reg.live() {
+                    entry.abandoned = true;
+                }
+            }
+        }
+        let Shared { regs, pool, .. } = &mut *shared;
+        regs.retain(|entry| {
+            let done = entry.reg.owner == owner
+                && !entry.reg.live()
+                && (close || entry.reg.ring.is_empty());
+            if done {
+                entry.reg.ring.reset();
+                pool.push(entry.reg.ring);
+            }
+            !done
+        });
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::arithmetic_side_effects, clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use std::thread;
+
+    /// Miriの漏れの検査は、staticから届く記憶を漏れと数えない。`Reg`と輪はわざと解放しないので、テストは作った`Reg`
+    /// をここに置く。輪は、どれもそれを最初に持った`Reg`から届く。
+    static KEPT: Mutex<Vec<&'static Reg>> = Mutex::new(Vec::new());
+
+    fn claim(owner: u64, id: u32, lo: usize, hi: usize) -> Claim {
+        Claim {
+            owner,
+            id,
+            thread: 100 + id as usize,
+            lo,
+            hi,
+            top: hi,
+            first: false,
+        }
+    }
+
+    fn state() -> StateFn {
+        Box::new(|| 0)
+    }
+
+    fn publish(table: &Table, claim: Claim) -> &'static Reg {
+        let reg = table.publish(claim, state()).unwrap();
+        KEPT.lock().unwrap().push(reg);
+        reg
+    }
+
+    fn pop(reg: &Reg) -> Vec<u64> {
+        let mut out = Vec::new();
+        reg.ring.pop(&mut out);
+        out
+    }
+
+    #[test]
+    fn a_retired_reg_is_never_taken() {
+        let table = Table::new(4);
+        let owner = table.open();
+        let reg = publish(&table, claim(owner, 7, 0x1000, 0x2000));
+        assert_eq!(
+            (reg.owner, reg.id, reg.thread, reg.lo(), reg.hi),
+            (owner, 7, 107, 0x1000, 0x2000)
+        );
+        assert_eq!(
+            (
+                reg.tick.load(SeqCst),
+                reg.walked.load(SeqCst),
+                reg.lost.load(SeqCst)
+            ),
+            (0, 0, 0)
+        );
+        assert!(reg.live());
+        assert!(ptr::eq(table.lookup(0x1800).unwrap(), reg));
+        assert!(table.retire(reg).is_some());
+        assert!(!reg.live());
+        assert!(table.lookup(0x1800).is_none());
+    }
+
+    #[test]
+    fn a_range_without_sp_is_never_taken() {
+        let table = Table::new(4);
+        let owner = table.open();
+        let reg = publish(&table, claim(owner, 0, 0x1000, 0x2000));
+        assert!(table.lookup(0x0fff).is_none());
+        assert!(table.lookup(0x2000).is_none());
+        assert!(table.lookup(usize::MAX).is_none());
+        assert!(ptr::eq(table.lookup(0x1000).unwrap(), reg));
+        assert!(ptr::eq(table.lookup(0x1fff).unwrap(), reg));
+    }
+
+    #[test]
+    fn a_miss_counts_foreign() {
+        let table = Table::new(4);
+        assert!(table.lookup(0x1000).is_none());
+        assert_eq!(table.foreign.load(SeqCst), 1);
+        let owner = table.open();
+        publish(&table, claim(owner, 0, 0x1000, 0x2000));
+        assert!(table.lookup(0x1000).is_some());
+        assert_eq!(table.foreign.load(SeqCst), 1);
+        assert!(table.lookup(0x3000).is_none());
+        assert_eq!(table.foreign.load(SeqCst), 2);
+    }
+
+    #[test]
+    fn a_slot_is_null_after_retiring() {
+        let table = Table::new(4);
+        let owner = table.open();
+        let reg = publish(&table, claim(owner, 0, 0x1000, 0x2000));
+        let held = table.slots.iter().filter_map(RegPtr::get).count();
+        assert_eq!(held, 1);
+        table.retire(reg);
+        assert!(table.slots.iter().all(|slot| slot.get().is_none()));
+    }
+
+    #[test]
+    fn a_nested_registration_is_refused() {
+        let table = Table::new(4);
+        let owner = table.open();
+        let outer = publish(&table, claim(owner, 0, 0x1000, 0x3000));
+        assert_eq!(
+            table
+                .publish(claim(owner, 0, 0x1000, 0x2000), state())
+                .err(),
+            Some(Refusal::Nested)
+        );
+        assert_eq!(table.shared().unregistered, 1);
+        table.retire(outer);
+        publish(&table, claim(owner, 0, 0x1000, 0x2000));
+    }
+
+    #[test]
+    fn a_full_table_is_refused() {
+        let table = Table::new(1);
+        let owner = table.open();
+        let size = 0x1000;
+        for k in 0..SLOTS {
+            publish(
+                &table,
+                claim(owner, k as u32, size * (k + 1), size * (k + 2)),
+            );
+        }
+        let beyond = size * (SLOTS + 1);
+        assert_eq!(
+            table
+                .publish(claim(owner, 0, beyond, beyond + size), state())
+                .err(),
+            Some(Refusal::Full)
+        );
+        assert_eq!(table.shared().unregistered, 1);
+    }
+
+    #[test]
+    fn a_ring_returns_to_the_pool_only_drained() {
+        let table = Table::new(4);
+        let owner = table.open();
+        let first = publish(&table, claim(owner, 0, 0x1000, 0x2000));
+        assert!(first.ring.push(&[1, 2]));
+        table.retire(first);
+        // 写さない吸い出しの後も、輪は空でないので返らない
+        table.drain(owner, false, |_| {});
+        assert!(table.shared().pool.is_empty());
+        assert_eq!(table.shared().regs.len(), 1);
+        let mut copied = Vec::new();
+        table.drain(owner, false, |reg| copied.push((reg.id, pop(reg))));
+        assert_eq!(copied, [(0, vec![1, 2])]);
+        assert_eq!(table.shared().pool.len(), 1);
+        assert!(table.shared().regs.is_empty());
+        let second = publish(&table, claim(owner, 1, 0x1000, 0x2000));
+        assert!(ptr::eq(second.ring, first.ring));
+        assert!(second.ring.is_empty());
+        // 生きている登録の輪は、空でも返らない
+        table.drain(owner, false, |reg| drop(pop(reg)));
+        assert!(table.shared().pool.is_empty());
+    }
+
+    #[test]
+    fn a_ring_live_at_the_close_is_not_returned() {
+        let table = Table::new(4);
+        let owner = table.open();
+        let live = publish(&table, claim(owner, 0, 0x1000, 0x2000));
+        table.drain(owner, true, |reg| drop(pop(reg)));
+        assert!(!table.shared().open.contains(&owner));
+        table.retire(live);
+        assert!(table.shared().pool.is_empty());
+        let next = table.open();
+        let other = publish(&table, claim(next, 0, 0x1000, 0x2000));
+        assert!(!ptr::eq(other.ring, live.ring));
+    }
+
+    #[test]
+    fn a_closed_owner_is_refused() {
+        let table = Table::new(4);
+        let owner = table.open();
+        let retired = publish(&table, claim(owner, 0, 0x1000, 0x2000));
+        table.retire(retired);
+        table.drain(owner, true, |_| {});
+        // 閉じたときに退いていた項目は除かれ、輪は空にして溜めに返る
+        assert!(table.shared().regs.is_empty());
+        assert_eq!(table.shared().pool.len(), 1);
+        assert_eq!(
+            table
+                .publish(claim(owner, 0, 0x1000, 0x2000), state())
+                .err(),
+            Some(Refusal::Closed)
+        );
+        // 別の表で開いた持ち主も、この表では閉じている
+        let elsewhere = Table::new(4).open();
+        assert_eq!(
+            table
+                .publish(claim(elsewhere, 0, 0x1000, 0x2000), state())
+                .err(),
+            Some(Refusal::Closed)
+        );
+        assert_eq!(table.shared().unregistered, 2);
+    }
+
+    #[test]
+    fn an_abandoned_entry_is_removed_by_its_guard() {
+        let table = Table::new(4);
+        let owner = table.open();
+        let reg = publish(&table, claim(owner, 0, 0x1000, 0x2000));
+        table.drain(owner, true, |_| {});
+        {
+            let shared = table.shared();
+            assert_eq!(shared.regs.len(), 1);
+            assert!(shared.regs.iter().all(|entry| entry.abandoned));
+        }
+        // 閉じた後の吸い出しは、その項目に触れない
+        table.drain(owner, false, |_| panic!("a closed owner is drained"));
+        assert!(table.retire(reg).is_some());
+        assert!(table.shared().regs.is_empty());
+        assert!(table.shared().pool.is_empty());
+    }
+
+    #[test]
+    fn owners_are_never_reused() {
+        let one = Table::new(4);
+        let two = Table::new(4);
+        let owners = [one.open(), one.open(), two.open(), one.open()];
+        for (k, a) in owners.iter().enumerate() {
+            assert!(owners[k + 1..].iter().all(|b| a != b));
+        }
+        assert_eq!(one.shared().open.len(), 3);
+    }
+
+    #[test]
+    fn lower_only_lowers_a_live_first_entry() {
+        let table = Table::new(4);
+        let owner = table.open();
+        let first = table
+            .publish(
+                Claim {
+                    first: true,
+                    ..claim(owner, 0, 0x8000, 0x9000)
+                },
+                state(),
+            )
+            .unwrap();
+        KEPT.lock().unwrap().push(first);
+        let other = publish(&table, claim(owner, 1, 0x2000, 0x3000));
+        table.lower(first, 0x6000);
+        assert_eq!(first.lo(), 0x6000);
+        assert!(ptr::eq(table.lookup(0x6000).unwrap(), first));
+        table.lower(first, 0x7000);
+        assert_eq!(first.lo(), 0x6000);
+        table.lower(other, 0x1000);
+        assert_eq!(other.lo(), 0x2000);
+        table.retire(first);
+        table.lower(first, 0x5000);
+        assert_eq!(first.lo(), 0x6000);
+    }
+
+    /// スレッドは互いに重ならない作った範囲で`Reg`を出しては退け、その間に自分の範囲の中と、どの範囲の外の`sp`で引
+    /// く。別のスレッドは、スレッド0の`first`の項目を、その下の誰も持たない隙間へ下げ続ける。引いて取れた`Reg`は、ど
+    /// れも引いたスレッドの生きた`Reg`である。
+    #[test]
+    fn interleaved() {
+        const THREADS: usize = 3;
+        const ROUNDS: usize = 4;
+        const SIZE: usize = 0x1000;
+        const GAP: usize = 0x1000;
+        let base = |i: usize| 0x10_0000 + i * (SIZE + GAP) + GAP;
+        let above = base(THREADS) + 8;
+        let table = Table::new(2);
+        let owner = table.open();
+        let published: Mutex<Option<&'static Reg>> = Mutex::new(None);
+        thread::scope(|scope| {
+            for i in 0..THREADS {
+                let (table, published) = (&table, &published);
+                scope.spawn(move || {
+                    for _ in 0..ROUNDS {
+                        let claim = Claim {
+                            first: i == 0,
+                            ..claim(owner, i as u32, base(i), base(i) + SIZE)
+                        };
+                        let reg = table.publish(claim, state()).unwrap();
+                        KEPT.lock().unwrap().push(reg);
+                        if i == 0 {
+                            *published.lock().unwrap() = Some(reg);
+                        }
+                        for sp in [base(i), base(i) + SIZE - 8] {
+                            let taken = table.lookup(sp).unwrap();
+                            assert!(ptr::eq(taken, reg) && taken.live());
+                            assert_eq!(taken.id, i as u32);
+                        }
+                        assert!(table.lookup(above).is_none());
+                        drop(table.retire(reg));
+                        assert!(table.lookup(base(i)).is_none());
+                    }
+                });
+            }
+            scope.spawn(|| {
+                for k in 1..=2 * ROUNDS {
+                    let reg = *published.lock().unwrap();
+                    if let Some(reg) = reg {
+                        let before = reg.lo();
+                        table.lower(reg, base(0) - 8 * k);
+                        assert!(reg.lo() <= before && reg.lo() >= base(0) - GAP);
+                    }
+                    thread::yield_now();
+                }
+            });
+        });
+        assert!(table.slots.iter().all(|slot| slot.get().is_none()));
+        assert_eq!(table.shared().regs.len(), THREADS * ROUNDS);
+    }
+
+    #[test]
+    fn a_stack_pointer_above_the_range_is_refused() {
+        assert!(!holds(0x1000, 0x3008, 0x3000));
+        let table = Table::new(4);
+        let owner = table.open();
+        let above = Claim {
+            top: 0x3000,
+            ..claim(owner, 0, 0x1000, 0x3008)
+        };
+        assert_eq!(table.publish(above, state()).err(), Some(Refusal::Bounds));
+        assert_eq!(table.shared().unregistered, 1);
+    }
+
+    #[test]
+    fn a_stack_pointer_at_the_top_is_accepted() {
+        assert!(holds(0x1000, 0x3000, 0x3000));
+        assert!(holds(0x1000, 0x2000, 0x3000));
+    }
+
+    #[test]
+    fn a_stack_pointer_below_the_range_is_refused() {
+        assert!(!holds(0x1000, 0x1000, 0x3000));
+        assert!(!holds(0x1000, 0x0800, 0x3000));
+        let table = Table::new(4);
+        let owner = table.open();
+        assert_eq!(
+            table
+                .publish(claim(owner, 0, 0x1000, 0x1000), state())
+                .err(),
+            Some(Refusal::Bounds)
+        );
+    }
+}

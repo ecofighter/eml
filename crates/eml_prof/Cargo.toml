@@ -1,0 +1,23 @@
+[package]
+name = "eml_prof"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+# 結合テストは1つのバイナリにまとめる (docs/implementation/testing.mdの「crate の中の置き方」)
+autotests = false
+
+# rustdocには設定ファイルの`cfg`が渡らないので、doctestは組まない
+[lib]
+doctest = false
+
+# `eml_prof`はプロファイル用のビルドの設定ファイル`.cargo/prof.toml`だけが立てる (docs/implementation/architecture.mdの「`eml_prof`の内部」)
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(eml_prof)'] }
+
+# workspaceのcrateには依存しない (docs/implementation/architecture.mdの「crate の依存関係」)
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"

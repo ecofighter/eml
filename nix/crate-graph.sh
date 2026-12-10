@@ -21,6 +21,7 @@ eml_hir: eml_diagnostics eml_extern eml_syntax
 eml_io: eml_heap eml_tls
 eml_lir: eml_extern
 eml_native: eml_cabi eml_clink eml_extern eml_heap eml_lir eml_runtime
+eml_prof:
 eml_runtime: eml_cabi eml_extern eml_gui eml_heap eml_sched eml_steps eml_tls
 eml_sched: eml_heap eml_io eml_steps
 eml_steps:
