@@ -1,17 +1,26 @@
-//! `eml run --prof`のプロファイルの記録 (docs/spec/profile.mdの「コマンド」)。`Load`の記録の中身はどのビルドにもある。
+//! `eml run --prof`のプロファイルの記録と、それを読む`eml prof` (docs/spec/profile.mdの「コマンド」、「道具の表示」)。
+//! `Load`の記録の中身と`eml prof`はどのビルドにもある。
 //! 記録するのはプロファイル用のビルドだけで、既定のビルドの`usable`と`profile`は、プロファイル用のビルドを名指す
 //! 使い方の誤りを返す。ビルドで変わるのはこの2つの関数だけなので、`main.rs`はビルドを区別しない。
 
+mod account;
 mod load;
+mod read;
 #[cfg(eml_prof)]
 mod record;
+mod report;
 
 use std::io;
 use std::path::PathBuf;
 
+pub use account::{Accounting, Weighed, WorkerTime, account};
 pub use load::{EntryRow, Load, MalformedLoad, Symbol, VERSION};
+pub use read::{Code, Event, EventKind, Recorded, Registration, Unreadable, read};
 #[cfg(eml_prof)]
 pub use record::{profile, record, refusal};
+pub use report::{
+    Attribution, Attributor, By, Category, FnRow, Frame, Leaf, Options, Place, Rows, report,
+};
 
 /// `--prof`と`--prof-hz`の値。
 #[derive(Debug, Clone)]

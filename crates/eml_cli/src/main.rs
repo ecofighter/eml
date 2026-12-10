@@ -56,6 +56,11 @@ enum Command {
         prof_hz: Option<u32>,
         file: PathBuf,
     },
+    /// Read a profile that `eml run --prof` recorded
+    Prof {
+        #[command(subcommand)]
+        command: ProfCommand,
+    },
     /// Start an interactive session
     Repl {
         /// Detect reference-count leaks and use-after-free
@@ -69,8 +74,28 @@ enum Command {
     },
 }
 
+#[derive(Subcommand)]
+enum ProfCommand {
+    /// Print where the run's time went, attributed to source functions, lines, roles or workers
+    Report {
+        /// The table: `function` (self and total time), `line`, `role` or `worker`
+        #[arg(long, value_name = "function|line|role|worker", value_parser = parse_by, default_value = "function")]
+        by: prof::By,
+        /// Charge each sample to its innermost frame of user code (not std and not generated)
+        #[arg(long)]
+        user: bool,
+        /// List the symbols and the runtime entries under each function
+        #[arg(long)]
+        split: bool,
+        /// Print at most N rows of the table
+        #[arg(long, value_name = "N")]
+        top: Option<usize>,
+        file: PathBuf,
+    },
+}
+
 /// サブコマンドの名前。最初の引数がこのどれでもなく `-` で始まらなければ、`run` のファイルとして読む。
-const SUBCOMMANDS: [&str; 4] = ["check", "run", "repl", "help"];
+const SUBCOMMANDS: [&str; 5] = ["check", "run", "prof", "repl", "help"];
 
 /// 使い方の誤りに 2 を使うのは、clap が引数の誤りで返す値に合わせるため (docs/implementation/architecture.md)。
 fn main() -> ExitCode {
@@ -89,6 +114,24 @@ fn main() -> ExitCode {
                 ExitCode::SUCCESS
             }
         }
+        Command::Prof {
+            command:
+                ProfCommand::Report {
+                    by,
+                    user,
+                    split,
+                    top,
+                    file,
+                },
+        } => prof_report(
+            &file,
+            &prof::Options {
+                by,
+                user,
+                split,
+                top,
+            },
+        ),
         Command::Repl {
             debug_heap,
             link,
@@ -243,6 +286,39 @@ fn main() -> ExitCode {
                 }
             }
         }
+    }
+}
+
+/// `eml prof report`。読めないファイルは誤りで、終了コードは1である (docs/spec/profile.mdの「道具の表示」)。
+fn prof_report(file: &Path, options: &prof::Options) -> ExitCode {
+    let bytes = match fs::read(file) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            eprintln!("error: cannot read `{}`: {error}", file.display());
+            return ExitCode::from(1);
+        }
+    };
+    match prof::read(&bytes) {
+        Ok(recorded) => {
+            print!("{}", prof::report(&recorded, options));
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("error: `{}`: {error}", file.display());
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn parse_by(text: &str) -> Result<prof::By, String> {
+    match text {
+        "function" => Ok(prof::By::Function),
+        "line" => Ok(prof::By::Line),
+        "role" => Ok(prof::By::Role),
+        "worker" => Ok(prof::By::Worker),
+        _ => Err(format!(
+            "`{text}` is not a table (function, line, role or worker)"
+        )),
     }
 }
 

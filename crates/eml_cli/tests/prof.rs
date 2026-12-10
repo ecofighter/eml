@@ -653,3 +653,8 @@ main () =
         same_as_unprofiled(WAIT_CHILD, "prof-blocked-wait", &steps);
     }
 }
+
+/// `eml prof report`を、組み立てた記録の列で確かめる (docs/spec/profile.mdの「数え方」、「道具の表示」)。番地は、
+/// 出どころの表を求めて読み込んだプログラムの記号の番地に、`rows()`の行のオフセットを足して作る。道具はどのビルドにも
+/// あるので、ここのテストも両方のビルドで流れる。
+mod report;

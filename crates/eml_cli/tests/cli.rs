@@ -2302,6 +2302,107 @@ fn prof_hz_out_of_range_is_refused() {
     }
 }
 
+/// `prof`はサブコマンドで、スクリプトのファイルの名前ではない。`eml prof report`はどのビルドでもファイルを読む
+/// (docs/spec/profile.mdの「道具の表示」)。
+#[test]
+fn prof_is_a_subcommand() {
+    use eml_prof::record::{Beat, Header, MAGIC, Record};
+    let dir = crate::common::temp_project("cli-prof-subcommand", &[]);
+    let mut bytes = MAGIC.to_vec();
+    let header = Header {
+        version: eml_prof::record::VERSION,
+        arch: "x86_64",
+        os: "linux",
+        hz: 1000,
+        origin: 0,
+        width: 8,
+        states: vec!["run", "idle", "join", "park"],
+        images: None,
+    };
+    let beat = Beat {
+        tick: 3,
+        time: 3_000_000,
+        foreign: 0,
+        unregistered: 0,
+    };
+    for record in [Record::Header(header), Record::Beat(beat)] {
+        record.encode(&mut bytes).unwrap();
+    }
+    std::fs::write(dir.join("p.prof"), bytes).unwrap();
+    let output = eml_in(&dir, &["prof", "report", "p.prof"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        stdout.starts_with("profile: x86_64 linux at 1000 Hz"),
+        "{stdout}"
+    );
+}
+
+/// 書き手の作らない大きな刻みでも、道具の算術は飽和してpanicしない (docs/spec/profile.mdの「数え方」)。
+#[test]
+fn prof_report_saturates_on_huge_ticks() {
+    use eml_prof::record::{Header, MAGIC, Record, Sample, Start, Walk};
+    let dir = crate::common::temp_project("cli-prof-saturates", &[]);
+    let mut bytes = MAGIC.to_vec();
+    let header = Header {
+        version: eml_prof::record::VERSION,
+        arch: "x86_64",
+        os: "linux",
+        hz: 1000,
+        origin: 0,
+        width: 8,
+        states: vec!["run", "idle"],
+        images: None,
+    };
+    Record::Header(header).encode(&mut bytes).unwrap();
+    for reg in 0..2u64 {
+        let start = Start {
+            tick: 0,
+            reg,
+            id: reg as u32,
+            state: 0,
+        };
+        let sample = Sample {
+            tick: 1 << 63,
+            reg,
+            lost: 1 << 63,
+            walk: Walk::Top,
+            pc: 0x10,
+            walked: 0,
+            aux: [None, None],
+            leaf: 0,
+            slots: vec![],
+        };
+        Record::Start(start).encode(&mut bytes).unwrap();
+        Record::Sample(sample).encode(&mut bytes).unwrap();
+    }
+    std::fs::write(dir.join("p.prof"), bytes).unwrap();
+    let output = eml_in(&dir, &["prof", "report", "p.prof"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// プロファイルでないファイルは誤りで、終了コードは1である。
+#[test]
+fn prof_report_fails_on_a_file_that_is_not_a_profile() {
+    let output = eml(&["prof", "report", "run/basics/comments_only.em"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("not an eml profile"), "{stderr}");
+    assert!(output.stdout.is_empty());
+}
+
 /// 既定のビルドにはsamplerがない。`--prof`は使い方の誤りで、メッセージはプロファイル用のビルドを作る2つの方法を
 /// 名指す。ファイルは作らない (docs/spec/profile.mdの「コマンド」)。
 #[cfg(not(eml_prof))]
