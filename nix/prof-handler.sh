@@ -16,7 +16,8 @@
 # macOSのMach-Oでは、`xcrun llvm-objdump -d --no-show-raw-insn --demangle`の逆アセンブルと`xcrun dyld_info -fixups`の
 # 結びの表を、上のELFの形に直してから同じ規則で調べる。`__stubs`の入口への呼び出しは、入口が読む枠を通る間接の呼び出し
 # に直し、その枠がmemcpy、memset、memmoveのどれに結ばれるかは`dyld_info`の表から読む。遅れた結びの行
-# (`__la_symbol_ptr`) は`JUMP_SLOT`の型にして表に載せ、届く呼び出しがそれを通れば失敗とする。
+# (`__la_symbol_ptr`) と読めない行は、3つを名指すものがあれば、道が呼ばなくても失敗とする (プロファイル用のビルドは
+# aarch64のmacOSでチェーンされた結びを使う)。
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -200,7 +201,7 @@ section !~ /__TEXT,__text/ { next }
 MACHO
   # 結びの表の行 (`segment section address type target`) を、`objdump -R`の形に直す
   awk '
-  /0x[0-9a-fA-F]+/ && /bind/ {
+  /0x[0-9a-fA-F]+/ {
     address = ""
     for (i = 1; i <= NF; i++) if ($i ~ /^0x[0-9a-fA-F]+$/) { address = $i; break }
     target = ""
@@ -210,7 +211,10 @@ MACHO
     sub(/^_/, "", target)
     address = tolower(address)
     sub(/^0x/, "", address)
-    type = ($0 ~ /la_symbol_ptr|lazy/) ? "R_MACHO_JUMP_SLOT" : "R_MACHO_GLOB_DAT"
+    # 遅れた結び、読み込みの時の結び (`bind`)、どちらとも読めない行を分ける。読めない行は読み込みの時の結びとしない
+    if ($0 ~ /la_symbol_ptr|lazy/) type = "R_MACHO_JUMP_SLOT"
+    else if ($0 ~ /(^|[ \t])bind([ \t]|$)/) type = "R_MACHO_GLOB_DAT"
+    else type = "R_MACHO_UNKNOWN"
     print address " " type " " target
   }' "$work/macho-fixups" > "$work/relocations"
   if ! grep -q '^[0-9a-f]* <eml_prof_on_sigprof>:$' "$work/disassembly"; then
@@ -219,7 +223,16 @@ MACHO
     exit 1
   fi
   echo "dyld_info -fixups, the rows naming memcpy, memset or memmove:"
-  grep -E '(^|[/ ])_mem(cpy|set|move)( |$)' "$work/macho-fixups" | sed 's/^ */  /' || true
+  grep -E '_mem(cpy|set|move)([^A-Za-z0-9_]|$)' "$work/macho-fixups" | sed 's/^ */  /' || true
+  # 3つを名指す行は、すべて読み込みの時の結びと読めなければならない。道が呼ばなくても、遅れた結びの行は失敗とする
+  # (プロファイル用のビルドはaarch64のmacOSでチェーンされた結びを使い、遅れた枠を持たない)
+  rows=$(grep -cE '_mem(cpy|set|move)([^A-Za-z0-9_]|$)' "$work/macho-fixups" || true)
+  bound=$(grep -cE ' R_MACHO_GLOB_DAT (memcpy|memset|memmove)$' "$work/relocations" || true)
+  if [ "$rows" != "$bound" ]; then
+    echo "prof-handler: $rows rows of dyld_info name memcpy, memset or memmove but $bound of them read as bound at load (a lazy or unclassified row fails)" >&2
+    macho_dump
+    exit 1
+  fi
 else
   objdump -d --no-show-raw-insn -C "$binary" > "$work/disassembly"
   objdump -R "$binary" > "$work/relocations"
