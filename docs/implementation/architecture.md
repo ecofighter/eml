@@ -539,9 +539,10 @@ HIR への変換では、名前解決に加えて、名前の重複と未定義�
 - `walk.rs`: フレームの記録の鎖のたどり。記憶は`Words`を通してだけ読み、読んだ値は比べて写すだけである。記録を使うのは、2語とも読めて、前の記録より上にあるときだけである。保存したフレームポインタが0なら`End`、`hi - 16`以上なら`Top`、ほかに外れれば`Broken`、記録が4,000,000個に達すれば`Deep`で終わる。戻り番地は葉の側の48個と根の側の16個の枠に残し、間は捨てて数だけを残す。同じ番地が続けば、直前の枠の数を増やす。鎖の外の2語も隣に持つ
 - `ring.rs`: 書き手1つ (ハンドラ) と読み手1つ (mutexの下の吸い出し) の、`AtomicU64`の語の輪。1つの登録の輪は32,768語である。書き手は記録の語をすべて書いてから、1回の書き込みで出す。収まらない記録は1語も書かずに断る
 - `maps.rs`: `/proc/self/maps`の文を読む。番地を持つ読める行の始まりと終わりと、ファイルに裏打ちされた実行できる写像の一覧を返す。文を受け取るだけなので、どのtargetでも組める
-- `sys.rs`: このcrateの`unsafe`のすべてを持つ。表の枠`RegPtr`は、空か、受け取った`&'static Reg`だけを持つ。読むときにポインタを参照に戻す所が`unsafe`で、ほかの値を枠に置く道はない
+- `sys.rs`: このcrateの`unsafe`、`asm!`、`extern "C"`の関数のすべてを持つ。表の枠`RegPtr`は、空か、受け取った`&'static Reg`だけを持つ。読むときにポインタを参照に戻す所が`unsafe`で、ほかの値を枠に置く道はない。ほかに、SIGPROFのハンドラ`eml_prof_on_sigprof`とその入れ方、`ucontext`の読み、アセンブリで1語を読む`Live`、スタックポインタの読み、OSに聞くスタックの両端、SIGPROFの塞ぎ、samplerのスレッドの作り方、`pthread_kill`を持つ ([仕様](../spec/profile.md)の「ハンドラ」)。samplerを持たないtargetとMiriでは、どれも断るか何もしない代わりを組む。`Live`を作るのはハンドラだけである
+- `sampler.rs`: 公開の`Recording`、`Sampler`、`Refused`。`Sampler::registered`は呼んだスレッドを表に登録して本体を動かし、`Recording`はファイルと持ち主とsamplerのスレッドを持つ。刻みの手順と吸い出しは、表とファイルの書き手を引数に取る関数で、単体テストは自分の表の上でそれを呼ぶ ([仕様](../spec/profile.md)の「samplerのスレッド」)
 - `lib.rs`は`#![deny(unsafe_code)]`を持ち、`unsafe`を書いてよいのは`#![allow(unsafe_code)]`を持つ`sys.rs`だけである。`tests/trust.rs`が、`unsafe`、`asm!`、`extern`を持つファイルの一覧を固定する
-- シグナルの文脈で動く道は、panicに届く書き方、確かめない算術、添え字を、clippyのlint (`arithmetic_side_effects`、`indexing_slicing`、`unwrap_used`、`expect_used`、`panic`) のdenyでコンパイルの誤りにする。`walk.rs`と`ring.rs`はmoduleに、`Table::lookup`と`RegPtr::get`は関数に付け、`tests/trust.rs`がそれを確かめる
+- シグナルの文脈で動く道は、panicに届く書き方、確かめない算術、添え字を、clippyのlint (`arithmetic_side_effects`、`indexing_slicing`、`unwrap_used`、`expect_used`、`panic`) のdenyでコンパイルの誤りにする。`walk.rs`と`ring.rs`はmoduleに、`Table::lookup`、`RegPtr::get`、ハンドラと`ucontext`の読みは関数に、`Live`はその2つのimplに付け、`tests/trust.rs`がそれを確かめる
 - atomicの読み書きはすべて`SeqCst`で、弱い順序に頼る論証はない (`trust::the_orderings_are_seqcst`)
 
 ## `eml_gui`の内部

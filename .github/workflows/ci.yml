@@ -176,6 +176,11 @@ jobs:
           cargo build --release -p eml_cli --config .cargo/prof.toml --target-dir target/prof
           test "$(objdump -d --no-show-raw-insn target/release/eml | grep -c 'mov    %rsp,%rbp')" -lt 5000
           test "$(objdump -d --no-show-raw-insn target/prof/release/eml | grep -c 'mov    %rsp,%rbp')" -ge 15000
+      # SIGPROFのハンドラの道がこのcrateとcoreの外を呼ばず、スタックを4 KiB未満しか使わないことを、releaseの
+      # テストのバイナリの逆アセンブルで確かめる。macOSでは何もせずに通る (docs/implementation/testing.mdの「`eml_prof`の検証」)
+      - name: handler path of eml_prof
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        run: bash nix/prof-handler.sh --test-binary
       # 時間の検査は`test`のジョブと同じくx86_64のLinuxだけで流す。ビルドは前の手順のものを使う
       - name: cargo nextest run --profile timing -j 1 of the profiling build
         if: ${{ matrix.os == 'ubuntu-24.04' && !cancelled() && steps.test.outcome != 'skipped' }}
@@ -491,6 +496,22 @@ jobs:
         if: ${{ !cancelled() && steps.io.outcome != 'skipped' }}
         run: |
           nix develop .#miri -c cargo test -Zbuild-std --target ${{ matrix.target }} -p eml_sched
+      # samplerはプロファイル用のビルドにだけあるので、eml_profのテストはそのcfgとフレームポインタを足して流す。
+      # 登録は`Reg`をわざと漏らし、退いた後はどのstaticからも届かないので、記録をとる結合テストはleakの検出を切った
+      # 別のstepで流す (docs/implementation/testing.mdの「`eml_prof`の検証」)
+      - name: "cargo test -p eml_prof --lib in the profiling build"
+        if: ${{ !cancelled() && steps.io.outcome != 'skipped' }}
+        env:
+          RUSTFLAGS: -Zsanitizer=address --cfg eml_asan --cfg eml_prof -Cforce-frame-pointers=yes
+        run: |
+          nix develop .#miri -c cargo test -Zbuild-std --target ${{ matrix.target }} -p eml_prof --lib
+      - name: "cargo test -p eml_prof --test integration in the profiling build (detect_leaks=0)"
+        if: ${{ !cancelled() && steps.io.outcome != 'skipped' }}
+        env:
+          RUSTFLAGS: -Zsanitizer=address --cfg eml_asan --cfg eml_prof -Cforce-frame-pointers=yes
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          nix develop .#miri -c cargo test -Zbuild-std --target ${{ matrix.target }} -p eml_prof --test integration
 
   # workerのスレッドの間で共有する記憶 (eml_heapのremote解放、runの登録表、mail、channel、eml_schedの欄と眠りとCounterの表、ネイティブの実行系がworkerごとに入るタスクの項と仕事の項) と、
   # driverのプールのスレッドが書く貸した記憶をThreadSanitizerの下で流す。
@@ -532,3 +553,11 @@ jobs:
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |
           nix develop .#miri -c cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p eml_native --test integration -- par:: tasks:: api:: chan:: io:: signal:: pinned:: seat:: gui:: ffi:: ffi_abandon:: workers::
+      # eml_profの表、輪、samplerのスレッドの単体テスト。シグナルを送る結合テストは入れない
+      # (docs/implementation/testing.mdの「`eml_prof`の検証」)
+      - name: "cargo test -p eml_prof --lib -- table:: ring:: sampler:: in the profiling build"
+        if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
+        env:
+          RUSTFLAGS: -Zsanitizer=thread --cfg eml_prof -Cforce-frame-pointers=yes
+        run: |
+          nix develop .#miri -c cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p eml_prof --lib -- table:: ring:: sampler::

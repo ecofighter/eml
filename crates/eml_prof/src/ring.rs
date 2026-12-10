@@ -35,6 +35,7 @@ impl Ring {
     }
 
     /// 語の数。
+    #[cfg(test)]
     pub(crate) fn words(&self) -> usize {
         self.words.len()
     }
@@ -44,24 +45,37 @@ impl Ring {
         self.words.get(usize::try_from(at & mask).ok()?)
     }
 
-    /// 書き手の側。記録を書いて出す。空きが足りなければ何も書かず`false`を返す。
-    pub(crate) fn push(&self, record: &[u64]) -> bool {
+    /// 書き手の側。`fill`が`Words::put`で渡す`len`語の記録を書いて出す。空きが足りないか、渡した語の数が`len`と違えば、
+    /// 何も出さず`false`を返す。ハンドラの枠の並びから語を写す並びを持たずに直に書くので、語は閉包で受け取る。
+    pub(crate) fn write(&self, len: usize, fill: impl FnOnce(&mut Put<'_>)) -> bool {
         let head = self.head.load(SeqCst);
         let used = head.wrapping_sub(self.tail.load(SeqCst));
         let free = (self.words.len() as u64).saturating_sub(used);
-        if record.len() as u64 > free {
+        if len as u64 > free {
             return false;
         }
-        let mut at = head;
-        for &value in record {
-            let Some(word) = self.word(at) else {
-                return false;
-            };
-            word.store(value, SeqCst);
-            at = at.wrapping_add(1);
+        let mut put = Put {
+            ring: self,
+            at: head,
+            left: len,
+            spoiled: false,
+        };
+        fill(&mut put);
+        if put.left != 0 || put.spoiled {
+            return false;
         }
-        self.head.store(at, SeqCst);
+        self.head.store(put.at, SeqCst);
         true
+    }
+
+    /// 並びの記録を書く`write`。
+    #[cfg(test)]
+    pub(crate) fn push(&self, record: &[u64]) -> bool {
+        self.write(record.len(), |put| {
+            for &word in record {
+                put.put(word);
+            }
+        })
     }
 
     /// 読み手の側。出た語をすべて`out`に足す。
@@ -85,6 +99,32 @@ impl Ring {
     pub(crate) fn reset(&self) {
         self.head.store(0, SeqCst);
         self.tail.store(0, SeqCst);
+    }
+}
+
+/// 書きかけの記録。`head`を進めるまで、読み手には見えない。
+pub(crate) struct Put<'a> {
+    ring: &'a Ring,
+    at: u64,
+    /// 書いてよい残りの語の数。
+    left: usize,
+    /// `len`より多くの語を渡された。
+    spoiled: bool,
+}
+
+impl Put<'_> {
+    pub(crate) fn put(&mut self, value: u64) {
+        let Some(left) = self.left.checked_sub(1) else {
+            self.spoiled = true;
+            return;
+        };
+        let Some(word) = self.ring.word(self.at) else {
+            self.spoiled = true;
+            return;
+        };
+        word.store(value, SeqCst);
+        self.at = self.at.wrapping_add(1);
+        self.left = left;
     }
 }
 

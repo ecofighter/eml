@@ -7,11 +7,15 @@ use std::sync::atomic::Ordering::SeqCst;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use crate::ring::Ring;
+use crate::RUN;
+use crate::ring::{RING_WORDS, Ring};
 use crate::sys::RegPtr;
 
 /// 同時に登録できるスレッドの数。
 pub(crate) const SLOTS: usize = 256;
+
+/// ハンドラが引く、プロセスに1つの表。テストは自分の表を作り、これに触れない。
+pub(crate) static TABLE: Table = Table::new(RING_WORDS);
 
 /// 記録の持ち主の番号。プロセスで使い回さないので、後の記録が、終わった記録の残した登録に触れることはない。
 static OWNERS: AtomicU64 = AtomicU64::new(1);
@@ -108,6 +112,38 @@ struct Entry {
     first: bool,
     /// 生きたまま記録が閉じた。輪は溜めに返さず、退くときに項目を除く。
     abandoned: bool,
+    /// シグナルを送らずに過ごす残りの刻みの数。たどった記録の数から足す。
+    rest: u64,
+    /// 最後に書き留めた状態。登録したときは`RUN`である。
+    noted: u8,
+}
+
+/// samplerのスレッドが表のmutexの下で見る、生きた1つの項目。`Table::visit`だけが作り、その区間の外へ出ない。
+pub(crate) struct Visit<'a> {
+    entry: &'a mut Entry,
+}
+
+impl Visit<'_> {
+    pub(crate) fn reg(&self) -> &'static Reg {
+        self.entry.reg
+    }
+
+    pub(crate) fn first(&self) -> bool {
+        self.entry.first
+    }
+
+    /// 状態の閉包を呼ぶ。閉包のpanicはそのまま上へ伝わる。
+    pub(crate) fn state(&self) -> u8 {
+        self.entry.state.as_ref().map_or(RUN, |state| state())
+    }
+
+    pub(crate) fn rest(&mut self) -> &mut u64 {
+        &mut self.entry.rest
+    }
+
+    pub(crate) fn noted(&mut self) -> &mut u8 {
+        &mut self.entry.noted
+    }
 }
 
 /// mutexが守るもの。
@@ -158,6 +194,16 @@ impl Table {
         owner
     }
 
+    /// 引いても登録が見つからなかったシグナルの数。
+    pub(crate) fn foreign(&self) -> u64 {
+        self.foreign.load(SeqCst)
+    }
+
+    /// 登録しないで動いた本体を1つ数える。OSがスタックの範囲を答えなかったときに呼ぶ。
+    pub(crate) fn count_unregistered(&self) {
+        self.shared().unregistered += 1;
+    }
+
     /// 登録を置く。断ったときは、登録しないで動いた本体として数える。
     pub(crate) fn publish(&self, claim: Claim, state: StateFn) -> Result<&'static Reg, Refusal> {
         let mut shared = self.shared();
@@ -203,6 +249,8 @@ impl Table {
             state: Some(state),
             first: claim.first,
             abandoned: false,
+            rest: 0,
+            noted: RUN,
         });
         self.slots[slot].set(reg);
         Ok(reg)
@@ -260,13 +308,24 @@ impl Table {
         }
     }
 
+    /// mutexの下で、持ち主`owner`の生きた項目を1つずつ`f`に見せる。
+    pub(crate) fn visit(&self, owner: u64, mut f: impl FnMut(Visit<'_>)) {
+        let mut shared = self.shared();
+        for entry in &mut shared.regs {
+            if entry.reg.owner == owner && entry.reg.live() {
+                f(Visit { entry });
+            }
+        }
+    }
+
     /// 持ち主`owner`の登録の輪を`copy`に渡して写させ、退いて輪が空になった項目を除いて輪を溜めに返す。`close`なら、
     /// 同じ区間で記録を閉じる。生きた項目は捨てた印を付け、その輪は返さない。輪の書き手は、まだ退いていないスレッド
-    /// のハンドラだからである。退いた項目は除き、輪を溜めに返す。閉じた持ち主の吸い出しは何もしない。
-    pub(crate) fn drain(&self, owner: u64, close: bool, mut copy: impl FnMut(&'static Reg)) {
+    /// のハンドラだからである。退いた項目は除き、輪を溜めに返す。閉じた持ち主の吸い出しは何もしない。返すのは、同じ
+    /// 区間で読んだ、登録しないで動いた本体の数である。
+    pub(crate) fn drain(&self, owner: u64, close: bool, mut copy: impl FnMut(&'static Reg)) -> u64 {
         let mut shared = self.shared();
         if !shared.open.contains(&owner) {
-            return;
+            return shared.unregistered;
         }
         for entry in shared.regs.iter().filter(|entry| entry.reg.owner == owner) {
             copy(entry.reg);
@@ -290,6 +349,7 @@ impl Table {
             }
             !done
         });
+        shared.unregistered
     }
 }
 

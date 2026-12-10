@@ -9,7 +9,10 @@
     clippy::panic
 )]
 
-use crate::record::Walk;
+use std::sync::atomic::Ordering::SeqCst;
+
+use crate::record::{self, Walk};
+use crate::table::Reg;
 
 /// 葉の側に、内側から順に残す枠の数。
 pub(crate) const LEAF: usize = 48;
@@ -85,7 +88,34 @@ impl Stack {
         self.aux = aux;
     }
 
+    /// 使った枠の数。
+    pub(crate) fn len(&self) -> usize {
+        self.leaf_n.saturating_add(self.root_n)
+    }
+
+    /// 内側から外側へ、枠ごとに`f`を呼ぶ。葉の側、根の側の順である。ハンドラの道にあるので、iteratorの組み合わせで
+    /// なく添え字の繰り返しで書き、外の関数を呼ばない。
+    pub(crate) fn each(&self, mut f: impl FnMut(usize, u32)) {
+        for slot in self.leaf.iter().take(self.leaf_n) {
+            f(slot.addr, slot.count);
+        }
+        // 根の側は輪なので、一巡していれば次に書く枠が最も古い
+        let from = if self.root_n < ROOT { 0 } else { self.root_at };
+        let mut at = from;
+        for _ in 0..self.root_n {
+            if let Some(slot) = self.root.get(at) {
+                f(slot.addr, slot.count);
+            }
+            at = if at.wrapping_add(1) < ROOT {
+                at.wrapping_add(1)
+            } else {
+                0
+            };
+        }
+    }
+
     /// 内側から外側への枠。葉の側、根の側の順である。
+    #[cfg(test)]
     pub(crate) fn slots(&self) -> impl Iterator<Item = (usize, u32)> + '_ {
         let from = if self.root_n < ROOT { 0 } else { self.root_at };
         self.leaf
@@ -129,6 +159,120 @@ impl Stack {
             self.root_n = ROOT.min(self.root_n.wrapping_add(1));
         }
     }
+}
+
+/// 割り込まれた所のレジスタ。`lr`はaarch64だけが持つ。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Interrupted {
+    pub(crate) pc: usize,
+    pub(crate) fp: usize,
+    pub(crate) sp: usize,
+    pub(crate) lr: Option<usize>,
+}
+
+/// 輪の中の採取の、枠の前の語の数。0語目は枠の数 (0..16ビット)、葉の側の数 (16..32)、たどり終えた理由 (32..40)、
+/// 鎖の外の2語があるかの印 (40..48) で、続いて`tick`、`lost`、`pc`、`walked`、鎖の外の2語がある。その後に枠ごとの
+/// 番地と数の2語が続く。輪に書くのも読むのもこのファイルだけである。
+const HEAD: usize = 7;
+
+/// ハンドラの採取。`reg`の登録のスレッドの鎖を`mem`を通してたどり、記録を`reg`の輪に書く。輪が一杯なら`lost`を
+/// 増やす。たどった記録の数を`walked`に置き、samplerのスレッドがそれを休みに換える。枠の並びはこの関数の枠に置き、
+/// 登録を引く関数の枠には置かない。登録のないスレッドに届いたシグナルの道を小さく保つためである
+/// (docs/spec/profile.mdの「ハンドラ」)。
+#[inline(never)]
+pub(crate) fn sample<W: Words>(mem: &W, reg: &Reg, at: Interrupted) {
+    let mut stack = Stack::new();
+    // aarch64は`lr`を、x86_64はスタックポインタの所の2語を残す。関数の入り口と`ret`では、その2語が呼んだ所である
+    stack.set_aux(match at.lr {
+        Some(lr) => [Some(lr), None],
+        None => [
+            mem.word(at.sp),
+            at.sp.checked_add(8).and_then(|next| mem.word(next)),
+        ],
+    });
+    let walk = walk(
+        mem,
+        Start {
+            fp: at.fp,
+            hi: reg.hi,
+        },
+        &mut stack,
+    );
+    let lost = reg.lost.load(SeqCst);
+    let n = stack.len();
+    let [aux0, aux1] = stack.aux();
+    let head = [
+        (n as u64)
+            | ((stack.leaf() as u64) << 16)
+            | (u64::from(walk as u8) << 32)
+            | (u64::from(u8::from(aux0.is_some()) | (u8::from(aux1.is_some()) << 1)) << 40),
+        reg.tick.load(SeqCst),
+        lost,
+        at.pc as u64,
+        u64::from(stack.walked()),
+        aux0.unwrap_or(0) as u64,
+        aux1.unwrap_or(0) as u64,
+    ];
+    let len = n.saturating_mul(2).saturating_add(HEAD);
+    let written = reg.ring.write(len, |words| {
+        for word in head {
+            words.put(word);
+        }
+        stack.each(|addr, count| {
+            words.put(addr as u64);
+            words.put(u64::from(count));
+        });
+    });
+    if !written {
+        reg.lost.store(lost.wrapping_add(1), SeqCst);
+    }
+    reg.walked.store(stack.walked(), SeqCst);
+}
+
+/// `sample`が登録`id`の輪に書いた語を採取に戻す。形の合わない所で止まる。
+pub(crate) fn decode(mut words: &[u64], id: u32) -> Vec<record::Sample> {
+    let mut out = Vec::new();
+    while let Some(sample) = decode_one(&mut words, id) {
+        out.push(sample);
+    }
+    out
+}
+
+fn decode_one(words: &mut &[u64], id: u32) -> Option<record::Sample> {
+    let (head, rest) = words.split_first_chunk::<HEAD>()?;
+    let [first, tick, lost, pc, walked, aux0, aux1] = *head;
+    let n = usize::try_from(first & 0xffff).ok()?;
+    let (body, rest) = rest.split_at_checked(n.checked_mul(2)?)?;
+    let walk = [Walk::End, Walk::Top, Walk::Broken, Walk::Deep]
+        .into_iter()
+        .find(|walk| u64::from(*walk as u8) == (first >> 32) & 0xff)?;
+    let flags = (first >> 40) & 0xff;
+    let slots = body
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[addr, count]| {
+            Some(record::Slot {
+                addr,
+                count: u32::try_from(count).ok()?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    *words = rest;
+    Some(record::Sample {
+        tick,
+        id,
+        lost,
+        walk,
+        pc,
+        walked: u32::try_from(walked).ok()?,
+        aux: [
+            (flags & 1 != 0).then_some(aux0),
+            (flags & 2 != 0).then_some(aux1),
+        ],
+        leaf: u32::try_from((first >> 16) & 0xffff).ok()?,
+        slots,
+    })
 }
 
 /// 鎖を`start.fp`から根へたどり、戻り番地を`out`に積む。

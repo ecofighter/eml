@@ -15,10 +15,18 @@ const DENY_FILES: &[&str] = &["ring.rs", "walk.rs"];
 /// 自分のファイルの残りはそうでないが、シグナルの文脈の道に入る関数。`(ファイル, 名前)`である。
 const DENY_FNS: &[(&str, &str)] = &[
     ("sys.rs", "get"),
+    ("sys.rs", "eml_prof_on_sigprof"),
+    ("sys.rs", "registers"),
     ("table.rs", "lookup"),
     ("table.rs", "lo"),
     ("table.rs", "live"),
 ];
+
+/// シグナルの文脈の道に入る`impl`。空白を除いた`impl`の頭である。
+const DENY_IMPLS: &[(&str, &str)] = &[("sys.rs", "implLive{"), ("sys.rs", "implWordsforLive{")];
+
+/// 関数の頭で、属性と`fn`の間に書いてよい語。文字列を空白にするので、`extern "C"`は`extern`になる。
+const QUALIFIERS: &[&str] = &["pub(crate)", "unsafe", "extern"];
 
 struct Source {
     /// crateの`src/`からの道。
@@ -195,12 +203,26 @@ fn the_handler_path_denies_panics() {
         let at = code
             .find(&format!("fn{name}("))
             .unwrap_or_else(|| panic!("{file} has no fn {name}"));
-        let attributes = &code[..at];
+        let mut attributes = &code[..at];
+        while let Some(rest) = QUALIFIERS
+            .iter()
+            .find_map(|qualifier| attributes.strip_suffix(qualifier))
+        {
+            attributes = rest;
+        }
         assert!(
-            [format!("#[{DENY}]pub(crate)"), format!("#[{DENY}]")]
-                .iter()
-                .any(|before| attributes.ends_with(before.as_str())),
+            attributes.ends_with(&format!("#[{DENY}]")),
             "{file}: fn {name} does not carry #[{DENY}]"
+        );
+    }
+    for (file, head) in DENY_IMPLS {
+        let code = squeezed_of(file);
+        let at = code
+            .find(head)
+            .unwrap_or_else(|| panic!("{file} has no {head}"));
+        assert!(
+            code[..at].ends_with(&format!("#[{DENY}]")),
+            "{file}: {head} does not carry #[{DENY}]"
         );
     }
 }
