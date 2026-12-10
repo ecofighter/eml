@@ -705,6 +705,7 @@ dependencies = [
  "eml_test_support",
  "insta",
  "libc",
+ "rustc-hash 2.1.4",
 ]
 
 [[package]]

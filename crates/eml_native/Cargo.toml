@@ -27,6 +27,7 @@ cranelift-frontend.workspace = true
 cranelift-jit.workspace = true
 cranelift-module.workspace = true
 cranelift-native.workspace = true
+rustc-hash.workspace = true
 
 [dev-dependencies]
 eml_gui.workspace = true

@@ -144,7 +144,7 @@
 - G-8 MUST: `pthread_kill` is called in one place, by the ticker, under the table's mutex, on a `Reg` whose `live` it read as true in that critical section. Why: S-7. How to check: `grep -rn 'pthread_kill' crates/eml_prof/src` → the one libc call inside its wrapper in `sys.rs` (the wrapper's name contains `pthread_kill`, e.g. `sys::pthread_kill_reg`), the wrapper's definition (and its stub on targets without a sampler) and its one caller, the `send` closure in `Rec::run`, which `tick` calls only inside `Table::visit`; the wrapper takes `&Visit<'_>`, which only `Table::visit` constructs, under the mutex, for live entries; review reads that critical section.
 - G-9 MUST NOT: file I/O (the profile's writes, the reads of `/proc/self/maps`), allocation of unbounded size or any foreign call but `state` and, when `state` panics, the panic hook it reaches (at most once per recording: the first panic ends the ticking) under the table's mutex; the drop of a `state` closure under it. MUST: `state` is called only by the ticker thread. Why: a registering worker's wait is bounded (S-9). How to check: review of `tick`, `drain`, `lower`'s caller and the guard; `sampler::tests::a_state_is_dropped_outside_the_mutex`.
 - G-10 MUST NOT: any change to `crates/eml_steps`, `crates/eml_sched/src/sequence.rs`, `src/sequence/`, `src/monitor.rs`, `tests/placement.rs`. MUST: `eml_sched`'s source names `eml_prof` in `config.rs` only. Why: the scheduler decides nothing by the profiler and its pinned shape stays. How to check: G-std item 6; `grep -rln 'eml_prof' crates/eml_sched/src` → `crates/eml_sched/src/config.rs`.
-- G-11 MUST: generated code and runtime entries are the same with and without `--prof`. MUST NOT: any change under `crates/eml_native/src/lower`, to `crates/eml_native/tests/clif.rs`, or to `crates/eml_runtime/src` other than `run.rs` and `session.rs`. Why: C-4. How to check: G-std item 6; `git diff --name-only <base> HEAD -- crates/eml_runtime/src` → `crates/eml_runtime/src/run.rs`, `crates/eml_runtime/src/session.rs`; G-gate.
+- G-11 MUST: generated code and runtime entries are the same with and without `--prof`. MUST NOT: any change under `crates/eml_native/src/lower` other than `origin.rs`, to `crates/eml_native/tests/clif.rs`, or to `crates/eml_runtime/src` other than `run.rs` and `session.rs`. Why: C-4. How to check: G-std item 6; `git diff --name-only <base> HEAD -- crates/eml_runtime/src` → `crates/eml_runtime/src/run.rs`, `crates/eml_runtime/src/session.rs`; G-gate.
 - G-12 MUST: `registered` is called in one place outside `eml_prof` and tests, in `eml_runtime`'s `on_worker`, and encloses every statement after `env.take_core()` succeeded, to the construction of `Retired`. Why: S-7; every state of the worker is inside. How to check: `grep -rn 'sampler\.registered(' crates/*/src | grep -v '^crates/eml_prof/'` → one line in `crates/eml_runtime/src/run.rs` (amended at NP-4: the pattern `\.registered(` also matched `eml_heap`'s unrelated `registered` methods).
 - G-13 MUST: Appendix C has no open row at the Close, and docs/spec/profile.md 「割り込まれる呼び出し」 states the rule. Why: C-9. How to check: `grep -c '| open |' docs/plans/2026-11-22-native-prof.md` → `0` before the Close deletes it; the two tests of NP-A; the CI step of NP-H.
 - G-14 MUST: the file reader (`eml_prof::record`) and the `Load` payload reader (`eml_cli`) never panic and never allocate from an unchecked length, on any byte string; every record is skippable by its length. Why: C-7. How to check: `record::every_truncation_stops_cleanly`, `record::bit_flips_never_panic`, `prof::a_malformed_load_is_refused`.
@@ -182,7 +182,8 @@
 | F-4 | NP-R | `eml_native`: `src/jit.rs`: `execute_with` (new), `execute`, `NativeMachine::run`; `src/lib.rs`: `execute_with` beside `execute` in the `pub use` | `execute_with`; `execute` calls it; `run`'s second half as a private function | D-NP-18 |
 | F-5 | NP-1 | `eml_runtime`: `Cargo.toml` (`[lints.rust]`) | `check-cfg` gains `cfg(eml_prof)` beside `cfg(eml_asan)` | the gated module `tests/hooks/frames.rs`; NP-4's code |
 | F-6 | NP-4 | `eml_native`: `Cargo.toml` | `eml_prof` under `[target.'cfg(eml_prof)'.dev-dependencies]`; `[lints.rust]` with `check-cfg = ['cfg(eml_prof)']` | the gated module `tests/prof.rs` |
-| | all | `eml_heap`, `eml_steps`, `eml_io`, `eml_lir`, `eml_core_ir`; `eml_native/src/lower`; `eml_sched/src/sequence.rs`, `sequence/`, `monitor.rs`; `eml_runtime/src` but `run.rs` and `session.rs` | none | G-10, G-11 |
+| F-7 | NP-O | `eml_native`: `Cargo.toml`; `src/lower/origin.rs`: `Points.interned` | `rustc-hash.workspace = true`; `interned` becomes `rustc_hash::FxHashMap<PointKey, u32>` (the type and its constructor only; point numbers come from the `points` Vec, so the tables are byte-identical) | K-11, ruled by the user: 85 % of the `--prof` load cost was the SipHash in `Points::intern` |
+| | all | `eml_heap`, `eml_steps`, `eml_io`, `eml_lir`, `eml_core_ir`; `eml_native/src/lower` but `origin.rs`; `eml_sched/src/sequence.rs`, `sequence/`, `monitor.rs`; `eml_runtime/src` but `run.rs` and `session.rs` | none | G-10, G-11 |
 
 ### 6.2 Test rules and kinds
 
@@ -202,7 +203,8 @@ Kinds follow testing.md 「テストの変更の運用」. Appendix A is the led
 | NP-H | `Run the test suites under a sampler` | D-NP-16 | NP-4 | Sonnet |
 | NP-R | `Show the machine to the caller before the run` | D-NP-18 | NP-H | Sonnet |
 | NP-5 | `Record a profile from eml run` | D-NP-12, D-NP-14, D-NP-15 | NP-R | Opus |
-| NP-L | `Measure the load under --prof` | C-10 | NP-5 | Sonnet |
+| NP-O | `Hash the origin points with FxHash` | F-7 | NP-5 | Sonnet |
+| NP-L | `Measure the load under --prof` | C-10 | NP-O | Sonnet |
 | NP-A | `Test blocked calls under the sampler` | D-NP-16 | NP-L | Sonnet |
 | NP-6 | `Add eml prof report` | D-NP-13 | NP-A, CP-3 | Opus |
 | NP-7 | `Add eml prof folded and export` | D-NP-17 | NP-6 | Sonnet |
@@ -217,7 +219,7 @@ Nothing runs in parallel. Every unit is reviewed by a fresh reviewer against its
   3. `<dev> env INSTA_UPDATE=no cargo test --workspace -q` → exit 0
   4. `<dev> bash nix/crate-graph.sh --check` → exit 0
   5. `git status --short` → no output
-  6. `git diff --stat 73e67d3b HEAD -- crates/eml_heap crates/eml_steps crates/eml_io crates/eml_lir crates/eml_core_ir crates/eml_native/src/lower crates/eml_native/tests/clif.rs crates/eml_sched/src/sequence.rs crates/eml_sched/src/sequence crates/eml_sched/src/monitor.rs crates/eml_sched/tests/placement.rs crates/eml_sched/tests/trust.rs` → no output
+  6. `git diff --stat 73e67d3b HEAD -- crates/eml_heap crates/eml_steps crates/eml_io crates/eml_lir crates/eml_core_ir crates/eml_native/src/lower ':!crates/eml_native/src/lower/origin.rs' crates/eml_native/tests/clif.rs crates/eml_sched/src/sequence.rs crates/eml_sched/src/sequence crates/eml_sched/src/monitor.rs crates/eml_sched/tests/placement.rs crates/eml_sched/tests/trust.rs` → no output
 - **G-prof** (every commit from NP-1 on; the profiling build, on the machine's target):
   1. `<dev> cargo clippy <prof> --all-targets -- -D warnings` → exit 0
   2. `<dev> env INSTA_UPDATE=no cargo test <prof> -p eml_prof -p eml_sched -p eml_runtime -p eml_native -p eml_cli -p eml_test_support -q` → exit 0 (NP-1 and NP-P name the packages without `-p eml_prof`, which does not exist yet). It is the run in which the gated tests exist.
@@ -232,7 +234,7 @@ Nothing runs in parallel. Every unit is reviewed by a fresh reviewer against its
 - **G-asan** (NP-3, NP-C): `<miri> env RUSTFLAGS='-Zsanitizer=address --cfg eml_asan --cfg eml_prof -Cforce-frame-pointers=yes' cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p eml_prof --lib` → exit 0, and the same with `ASAN_OPTIONS=detect_leaks=0` and `--test integration` instead of `--lib` → exit 0. (Amended at NP-3: a retired `Reg` is leaked by design (sampler.md 4.2) and no static reaches it any more, so LeakSanitizer reports the signal tests' registrations; the unit tests keep their `Reg`s in statics and keep leak detection.)
 - **G-tsan** (NP-3, NP-C): `<miri> env RUSTFLAGS='-Zsanitizer=thread --cfg eml_prof -Cforce-frame-pointers=yes' TSAN_OPTIONS=halt_on_error=1 cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p eml_prof --lib -- table:: ring:: sampler::` → exit 0.
 - **G-handler** (NP-3, NP-M, NP-5, NP-C on x86_64 Linux; CI's `prof` job from NP-3 on, on its two Linux rows, and from NP-M on also on macos-15): `<dev> bash nix/prof-handler.sh --test-binary` at NP-3 and NP-M, and `<dev> bash nix/prof-handler.sh` (the profiling `eml`, `target/prof/release/eml`) from NP-5 on → exit 0; its output (the callee list, how the three calls are bound, the frame sizes) goes in the commit message.
-- **G-gate** (NP-P, NP-4, NP-R, NP-5, NP-C: the units that change the default build's code in `eml_sched`, `eml_runtime`, `eml_native` or `eml_cli`'s run path, and the Close; on a clean tree; the default build): `<dev> bash bench/run-gate.sh <base>` → exit 0; its table goes in the commit message.
+- **G-gate** (NP-P, NP-4, NP-R, NP-5, NP-O, NP-C: the units that change the default build's code in `eml_sched`, `eml_runtime`, `eml_native` or `eml_cli`'s run path, and the Close; on a clean tree; the default build): `<dev> bash bench/run-gate.sh <base>` → exit 0; its table goes in the commit message.
 - **G-sampled** (NP-H, NP-A, NP-C; `cargo test`, so that each test binary is one process with one long recording):
   1. `rm -rf target/sampled` then `mkdir -p target/sampled`
   2. `<dev> env EML_TEST_PROF="$PWD/target/sampled" cargo test <prof> -p eml_native --test integration -q` → exit 0
@@ -383,6 +385,14 @@ The prototype gate on x86_64 Linux: Appendix D, with its verdicts. Its patch is 
 - Pitfalls: the tests of step 1 that record, and `each_refusal_has_its_exit_code_and_message`, live in modules declared with `<gated>` or `#[cfg(eml_prof)]`; the usage-error tests that clap decides (`--debug-heap`, `--stats`, `--prof-hz`) and the payload tests are in both builds. The two first-thread tests run on macOS in the `prof` job and on Linux in the one step this unit adds to the `gui-native` job's Linux rows (the profiling build with `--features eml_cli/gui-native`, those two tests only; Appendix G). The tests that wait for a record in the profile file poll it as G-18 allows. `Recording::start` runs after linking (so the image list holds the linked libraries and a library's constructor that owns SIGPROF is seen) and before the run's thread starts. The recording is finished on every path that returns from the run, including a runtime error; the process's `_exit` paths (second Ctrl-C) do not finish it, which C-7 covers. `--prof` forces nothing about `--workers`. `src/prof` and the `prof` test modules are declared under `#[cfg(feature = "run")]`, as the crate's other run-stage modules are; CI's clippy lines for `eml_cli` without `run` (`ci.yml:79-81`) must stay green, and G-std's clippy does not run them, so this unit and NP-6 run those three lines once. The second first-thread test waits for a record, not for a time; the 1 s rule holds because the descent takes milliseconds and the ticker reads the mapping at the tick after the first miss.
 - Review: Opus.
 
+### NP-O: `Hash the origin points with FxHash`
+
+- Purpose: K-11. The user ruled that the origins collection is made cheaper before NP-L measures it.
+- Targets: `crates/eml_native/Cargo.toml` (`rustc-hash.workspace = true`); `crates/eml_native/src/lower/origin.rs` (`Points.interned` is a `rustc_hash::FxHashMap<PointKey, u32>`).
+- Work: the type and its constructor only. No behaviour change: point numbers come from the `points` Vec.
+- Completion criteria: G-std; G-prof; G-gate; `<dev> cargo nextest run -p eml_native --test integration -E 'test(/clif|origin/)'` → exit 0; G-22. The commit message carries the G-gate table and the callgrind line of `Points::intern` on `bench/par_map.em` before and after.
+- Review: Sonnet.
+
 ### NP-L: `Measure the load under --prof`
 
 - Purpose: C-10; the durable record of what the profiling build costs beside the default build.
@@ -478,7 +488,7 @@ The prototype gate on x86_64 Linux: Appendix D, with its verdicts. Its patch is 
 
 ## 8. Execution order and checkpoints
 
-Linear: NP-S, NP-1, CP-1, NP-P, NP-2, NP-3, NP-M, CP-2, NP-4, NP-H, NP-R, NP-5, NP-L, NP-A, CP-3, NP-6, NP-7, NP-8, CP-4, NP-C.
+Linear: NP-S, NP-1, CP-1, NP-P, NP-2, NP-3, NP-M, CP-2, NP-4, NP-H, NP-R, NP-5, NP-O, NP-L, NP-A, CP-3, NP-6, NP-7, NP-8, CP-4, NP-C.
 
 | Checkpoint | After | Condition before the next unit |
 |---|---|---|
@@ -510,7 +520,7 @@ CP procedure (execution decision 4), one command at a time: `git push -u origin 
 | K-8 | The Firefox Profiler UI does not load the pinned version | The export writes the Gecko format |
 | K-9 | A run has more than 256 registered threads | The excess run unregistered; the report prints the count |
 | K-10 | The kernel's signal frame exceeds the stack budget on some CPU | `Refused::Stack` when `AT_MINSIGSTKSZ` is above 64 KiB (Linux) |
-| K-11 | The load under `--prof` costs more than C-10 | Record the table with the split valgrind gives (table building in `eml_native`'s `lower/origin.rs` and `origins.rs`; `encode`; the write; the sampler's start). The user decides between accepting it (it is paid only under `--prof`) and a unit that makes the largest part cheaper; a change inside `eml_native`'s origin code is then a plan amendment with a frozen-crate row |
+| K-11 | The load under `--prof` costs more than C-10 | Record the table with the split valgrind gives (table building in `eml_native`'s `lower/origin.rs` and `origins.rs`; `encode`; the write; the sampler's start). The user decides between accepting it (it is paid only under `--prof`) and a unit that makes the largest part cheaper; a change inside `eml_native`'s origin code is then a plan amendment with a frozen-crate row. Ruled by the user at NP-L: the cost went to a unit (NP-O, F-7) that hashes the origin points with FxHash, before NP-L. |
 | K-12 | The nix package `eml-prof` is built without the configuration (the builder's cargo hook does not pass `--config`, or the file is missing from the source) | Found in NP-1 by hand: the `eml-prof` build log must show `--config /nix/store/...-prof.toml` passed (the frame-pointer count cannot, B-16); from NP-5 on, by the `nm eml_prof_on_sigprof` check and the install check that records. The fix, in the unit that finds it: `eml-prof` sets the builder's per-target variable (`CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS` and the other systems' names) to the dev shell's value followed by `--cfg eml_prof -Cforce-frame-pointers=yes`, with a comment saying why it is written there too; G-21 then lists that line |
 | K-13 | The soundness review rejects the first-thread bound | Settled in planning: it did, and D-NP-4 is the ruled form (sampler.md section 12) |
 | K-14 | `-Zmiri-many-seeds` or the interleaving test exceeds the Miri job's time | Fewer seeds or rounds, recorded; never dropped |

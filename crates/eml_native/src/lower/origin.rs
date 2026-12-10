@@ -2,7 +2,6 @@
 //! ここに渡し、文の中の部分の役割と、呼び出し命令の入る先もここに渡す。表を求めたときだけ、出どころ、役割、入る先の組を
 //! 点として番号を振り、その番号をbuilderのソースの位置にする。位置はCraneliftがコードのオフセットの範囲に写すだけで、
 //! コードを変えない。builderの位置を置くのはここだけである。
-use std::collections::HashMap;
 use std::ops::Range;
 
 use cranelift_codegen::control::ControlPlane;
@@ -13,6 +12,7 @@ use cranelift_frontend::FunctionBuilder;
 use cranelift_module::Module;
 use eml_extern::ExternRef;
 use eml_lir::{At, Call, Prim, Rhs, Stmt, StmtKind, Term, TermKind};
+use rustc_hash::FxHashMap;
 
 use super::function::FnLower;
 use super::rows::{self, Lowering};
@@ -26,7 +26,9 @@ pub(super) struct Points {
     role: Role,
     current: u32,
     points: Vec<PointKey>,
-    interned: HashMap<PointKey, u32>,
+    /// 番号の引き表。鍵は関数の中の点で、外から来る値でないので、衝突への備えのないFxHashで足りる。SipHashは点を1つ数えるたびに
+    /// 呼ばれ、`--prof`のロードの費用の大半だった。
+    interned: FxHashMap<PointKey, u32>,
 }
 
 impl Points {
@@ -38,7 +40,7 @@ impl Points {
             role: Role::Code,
             current: 0,
             points: Vec::new(),
-            interned: HashMap::new(),
+            interned: FxHashMap::default(),
         }
     }
 
