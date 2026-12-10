@@ -184,6 +184,8 @@
 
 書き出しの規則: `Halt::Stopped`でworkerを止める項は、戻る前にそのworkerの出力を書き出し、書き出しの誤りは捨てる。失敗したrunでも、出力と誤りの順を保つためである。エントリがpanicしたworkerの項は、その`Ctx`を使わないので書き出さない。
 
+マシンの呼び出し側は、`eml_native::execute_with`で、実行の前にマシンを見られる。`execute_with(program, linked, config, host, options, seen)`は`execute`と同じ手順で、`supported`、読み込み、入口のthunkの定義 (`prepare`) の後、コードに入る前に`seen(&machine)`を1回だけ呼ぶ。`load_only`のときも、実行を飛ばす前に1回呼ぶ。`supported`、読み込み、`prepare`のどれかが失敗したときは呼ばず、`execute`と同じ誤りを返す。`seen`が見るマシンは、記号 (`symbols()`) と出どころ (`origins()`) をすべて持つ。runは入口のthunkのほかに何も定義しないので、`seen`の後に記号は増えない。`seen`は読むだけで、実行の手順は`execute`と同じ1つである。`execute`は`execute_with`に何もしない`seen`を渡したものである。
+
 `sequence::run`が戻ったときには、すべてのスレッドをjoinしてある。runの結果は、最初に記録した止まり (`Outcome.stop`)、止めたworkerの持つ誤り、終了コード (`Outcome.exit`) から、次の表で決める。
 
 | `Outcome.stop` | 止めたworkerの誤り | `Outcome.exit` | 結果 |

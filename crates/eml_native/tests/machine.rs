@@ -1,11 +1,13 @@
 //! JITのホスト`NativeMachine`と、呼び出しのない関数の下ろしと、入口の安全点 (docs/spec/native.md の「関数の形」、
 //! docs/spec/native.md の「安全点」)。JITしたコードにエントリのstubを通して入るので、Miriでは流さない。
 #![cfg(not(miri))]
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use eml_cabi::Linked;
 use eml_native::{Arg, LoadError, NativeMachine};
 use eml_runtime::RunConfig;
 use eml_runtime::image::Options;
-use eml_test_support::capture;
+use eml_test_support::{capture, on_run_thread};
 
 use crate::common::native::{
     agree, agree_lowered, call, clif, machine, native, native_unverified, options, program,
@@ -495,4 +497,85 @@ fn f() -> unit {
         );
         assert_eq!(out.lock().unwrap().as_slice(), b"1\n");
     }
+}
+
+const PRINTS: &str = "\
+fn entry$main() -> unit {
+  let s.0: obj = extern \"Prelude.Show Int.show\"(1)
+  let u.1: unit = extern Prelude.println(s.0)
+  return u.1
+}
+";
+
+/// `execute_with`を`config`で流し、コールバックを呼んだ数と、標準出力と、結果を返す。コールバックは`seen`にマシンを渡す。
+fn execute_with_seen(
+    text: &str,
+    config: &RunConfig,
+    seen: impl FnOnce(&NativeMachine) + Send,
+) -> (usize, String, Result<eml_runtime::Finished, String>) {
+    let trusted = program(text);
+    let host = capture();
+    let out = host.output();
+    let calls = AtomicUsize::new(0);
+    let finished = on_run_thread(|| {
+        eml_native::execute_with(
+            &trusted,
+            &Linked::default(),
+            config,
+            host.into_ref(),
+            options(),
+            |machine| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                seen(machine);
+            },
+        )
+    });
+    (
+        calls.load(Ordering::SeqCst),
+        out.contents(),
+        finished.map_err(|error| error.to_string()),
+    )
+}
+
+#[test]
+fn execute_with_shows_the_loaded_machine() {
+    let config = RunConfig::default().with_origins(true);
+    let (calls, out, finished) = execute_with_seen(PRINTS, &config, |machine| {
+        // 入口のthunkまで定義し終えたマシンが見える。出どころはロード1回分で、最後の記号はそのthunkである
+        assert_eq!(machine.origins().len(), 1);
+        let last = machine.symbols().last().expect("the thunk is defined");
+        assert!(last.name.starts_with("eml$thunk$"), "{}", last.name);
+    });
+    assert_eq!(calls, 1);
+    let finished = finished.unwrap_or_else(|error| panic!("{error}"));
+    // 実行は`execute`と同じ結果になる
+    let (expected, ended) = native(PRINTS);
+    assert_eq!(out, expected);
+    assert_eq!(finished.exit, ended.unwrap());
+}
+
+#[test]
+fn execute_with_calls_back_once_under_load_only() {
+    let config = RunConfig::default().with_load_only(true);
+    let (calls, out, finished) = execute_with_seen(PRINTS, &config, |machine| {
+        assert!(!machine.symbols().is_empty());
+    });
+    assert_eq!(calls, 1);
+    assert_eq!(out, "");
+    let finished = finished.unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(finished.exit, None);
+    assert_eq!(finished.workers, 0);
+}
+
+#[test]
+fn execute_with_does_not_call_back_when_the_load_fails() {
+    // 結果が2語の入口は、ロードが断る
+    let text = "fn entry$main() -> (int, int) {\n  return (1, 2)\n}\n";
+    let (calls, out, finished) = execute_with_seen(text, &RunConfig::default(), |_| {
+        panic!("the machine is not shown when the load fails")
+    });
+    assert_eq!(calls, 0);
+    assert_eq!(out, "");
+    let (_, expected) = native(text);
+    assert_eq!(finished.err(), Some(expected.unwrap_err()));
 }

@@ -18,7 +18,7 @@ pub use eml_runtime::image::Options;
 /// この機械でネイティブのコードを走らせられるとき、つまり対象にエントリのstubがあるときに真である
 /// (docs/spec/native.mdの「対象」)。
 pub const SUPPORTED: bool = eml_runtime::SUPPORTED;
-pub use jit::{Arg, LoadError, Loaded, NativeMachine, Symbol, execute};
+pub use jit::{Arg, LoadError, Loaded, NativeMachine, Symbol, execute, execute_with};
 pub use lower::rows;
 pub use mem::IoDriver;
 pub use origins::{
