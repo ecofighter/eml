@@ -1,6 +1,6 @@
 //! `eml run --prof`のプロファイルの記録 (docs/spec/profile.mdの「コマンド」)。`Load`の記録の中身はどのビルドにもある。
-//! 記録するのはプロファイル用のビルドだけで、既定のビルドの`profile`は、プロファイル用のビルドを名指す使い方の誤りを
-//! 返す。ビルドで変わるのはこの関数だけなので、`main.rs`はビルドを区別しない。
+//! 記録するのはプロファイル用のビルドだけで、既定のビルドの`usable`と`profile`は、プロファイル用のビルドを名指す
+//! 使い方の誤りを返す。ビルドで変わるのはこの2つの関数だけなので、`main.rs`はビルドを区別しない。
 
 mod load;
 #[cfg(eml_prof)]
@@ -37,6 +37,19 @@ pub struct Profiled {
     pub written: io::Result<()>,
 }
 
+/// `--prof`をこのビルドで使えるか。`main.rs`はフラグを読んだすぐ後に呼ぶ。だから既定のビルドは、コンパイルと
+/// リンクの前に断り、`link`のライブラリを開かない。
+#[cfg(eml_prof)]
+pub fn usable() -> Result<(), Refusal> {
+    Ok(())
+}
+
+/// 既定のビルドにはsamplerがないので、`--prof`は使い方の誤りである。
+#[cfg(not(eml_prof))]
+pub fn usable() -> Result<(), Refusal> {
+    Err(without_the_profiler())
+}
+
 /// 既定のビルドにはsamplerがないので、`--prof`は使い方の誤りである。ファイルは作らない。
 #[cfg(not(eml_prof))]
 pub fn profile(
@@ -48,11 +61,16 @@ pub fn profile(
     _options: crate::Options,
     _on_a_started_thread: bool,
 ) -> Result<Profiled, Refusal> {
-    Err(Refusal {
+    Err(without_the_profiler())
+}
+
+#[cfg(not(eml_prof))]
+fn without_the_profiler() -> Refusal {
+    Refusal {
         code: 2,
         message: "this eml is built without the profiler, and `--prof` needs the profiling build: \
                   `nix build .#eml-prof`, or \
                   `cargo build --release -p eml_cli --config .cargo/prof.toml --target-dir target/prof`"
             .to_string(),
-    })
+    }
 }

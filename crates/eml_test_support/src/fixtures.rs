@@ -205,16 +205,18 @@ pub unsafe extern "C" fn eml_fixture_handle_wait(h: *mut c_void, id: i64) -> i64
 
 /// 回っている番号と、止められた番号。
 static SPINS: Mutex<Option<(HashSet<i64>, HashSet<i64>)>> = Mutex::new(None);
+static SPINS_CHANGED: Condvar = Condvar::new();
 
 /// `eml_fixture_spin_stop`を呼んだ回数。回る側は、これが変わったときだけ錠を取る。錠の中で採取されると、鎖が
 /// libcの中を通るからである。
 static STOPS: AtomicU64 = AtomicU64::new(0);
 
 /// `eml_fixture_spin_stop(id)`が呼ばれるまで、Cの関数の中で回り、0を返す。止めるのが先でも後でも1回ずつ対になる。
-/// 見張りの間に止まらなければ -1 を返す。samplerの採取がCの関数の中に入るのを確かめるテストのためにある。
+/// 見張りの間に止まらなければ-1を返す。samplerの採取がCの関数の中に入るのを確かめるテストのためにある。
 pub extern "C" fn eml_fixture_spin(id: i64) -> i64 {
     let spins = || SPINS.lock().unwrap_or_else(PoisonError::into_inner);
     spins().get_or_insert_default().0.insert(id);
+    SPINS_CHANGED.notify_all();
     let deadline = Instant::now() + GATE_WATCHDOG;
     let mut seen = None;
     let mut turns = 0u32;
@@ -236,14 +238,15 @@ pub extern "C" fn eml_fixture_spin(id: i64) -> i64 {
     stopped
 }
 
-/// `eml_fixture_spin(id)`が回っているか。
-pub fn eml_fixture_spinning(id: i64) -> bool {
-    SPINS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get_or_insert_default()
-        .0
-        .contains(&id)
+/// `eml_fixture_spin(id)`が回り出すまで待つ。見張りの間に回り出さなければ`false`を返す。
+pub fn eml_fixture_spin_wait(id: i64) -> bool {
+    let spins = SPINS.lock().unwrap_or_else(PoisonError::into_inner);
+    let (spins, _) = SPINS_CHANGED
+        .wait_timeout_while(spins, GATE_WATCHDOG, |spins| {
+            !spins.as_ref().is_some_and(|spins| spins.0.contains(&id))
+        })
+        .unwrap_or_else(PoisonError::into_inner);
+    spins.as_ref().is_some_and(|spins| spins.0.contains(&id))
 }
 
 /// `eml_fixture_spin(id)`を止める。

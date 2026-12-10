@@ -48,18 +48,43 @@ impl fmt::Display for MalformedLoad {
 
 impl std::error::Error for MalformedLoad {}
 
-/// エントリの種類を番号の順に並べたもの。番号は`Class`が決めていて、ファイルに残る。
-const CLASSES: [Class; 9] = [
-    Class::Alloc,
-    Class::Free,
-    Class::RcSlow,
-    Class::Share,
-    Class::Reuse,
-    Class::Audit,
-    Class::Row,
-    Class::Task,
-    Class::Service,
-];
+/// 番号のエントリの種類。番号は`Class`が決めていて、ファイルに残る。後ろの`match`は`Class`を網羅するので、種類が
+/// 増えるとここがコンパイルできなくなる。下の`const`は、どの番号もその種類の番号に戻ることをコンパイルの時に確かめる。
+const fn class(number: u8) -> Option<Class> {
+    let class = match number {
+        0 => Class::Alloc,
+        1 => Class::Free,
+        2 => Class::RcSlow,
+        3 => Class::Share,
+        4 => Class::Reuse,
+        5 => Class::Audit,
+        6 => Class::Row,
+        7 => Class::Task,
+        8 => Class::Service,
+        _ => return None,
+    };
+    match class {
+        Class::Alloc
+        | Class::Free
+        | Class::RcSlow
+        | Class::Share
+        | Class::Reuse
+        | Class::Audit
+        | Class::Row
+        | Class::Task
+        | Class::Service => Some(class),
+    }
+}
+
+const _: () = {
+    let mut number: u16 = 0;
+    while number < 256 {
+        if let Some(class) = class(number as u8) {
+            assert!(class as u16 == number);
+        }
+        number += 1;
+    }
+};
 
 impl Load {
     /// 読み込みを終えたマシンの中身。表の最後がこの読み込みのものである。表がなければ`None`である。
@@ -125,7 +150,7 @@ impl Load {
         let mut entries = Vec::new();
         for _ in 0..input.u32()? {
             let symbol = input.string()?;
-            let class = *CLASSES.get(usize::from(input.u8()?)).ok_or(MalformedLoad)?;
+            let class = class(input.u8()?).ok_or(MalformedLoad)?;
             entries.push(EntryRow { symbol, class });
         }
         if !input.0.is_empty() {

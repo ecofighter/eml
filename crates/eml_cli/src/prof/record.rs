@@ -1,9 +1,10 @@
-//! プロファイル用のビルドの記録 (docs/spec/profile.mdの「コマンド」)。ファイルを作り、記録を始め、runのスレッドで
+//! プロファイル用のビルドの記録 (docs/spec/profile.mdの「コマンド」)。記録を始め、runのスレッドで
 //! `execute_with`を呼ぶ。そのコールバックが`Load`の記録を書く。runが入口のthunkを定義し終えてから、コードに入る前に
 //! 書くので、`Load`はその読み込みのコードのどの採取よりも前にある。
 
 use std::fs::File;
-use std::io;
+use std::io::{self, Write};
+use std::path::PathBuf;
 
 use eml_prof::{Recording, Refused};
 use eml_sched::run::Phase;
@@ -22,16 +23,11 @@ pub fn profile(
     options: Options,
     on_a_started_thread: bool,
 ) -> Result<Profiled, Refusal> {
-    let file = match File::create(&profile.file) {
-        Ok(file) => file,
-        Err(error) => {
-            return Err(Refusal {
-                code: 1,
-                message: format!("cannot create `{}`: {error}", profile.file.display()),
-            });
-        }
-    };
-    let recording = match Recording::start(Box::new(file), profile.hz, &Phase::NAMES) {
+    let file = Box::new(Lazy {
+        path: profile.file.clone(),
+        file: None,
+    });
+    let recording = match Recording::start(file, profile.hz, &Phase::NAMES) {
         Ok(recording) => recording,
         Err(reason) => return Err(refusal(&reason)),
     };
@@ -43,6 +39,7 @@ pub fn profile(
     let (result, loaded) = if on_a_started_thread {
         match on_the_run_thread(run) {
             Ok((result, loaded)) => (Ok(result), loaded),
+            // runが始まらなかったので、`Load`の記録はない
             Err(error) => (Err(error), Ok(())),
         }
     } else {
@@ -90,7 +87,66 @@ pub fn refusal(reason: &Refused) -> Refusal {
             1,
             "cannot record a profile: the kernel's signal frame is too large".to_string(),
         ),
-        Refused::Io(error) => (1, format!("cannot record a profile: {error}")),
+        Refused::Io(error) => match error
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<Uncreated>())
+        {
+            Some(uncreated) => (1, uncreated.to_string()),
+            None => (1, format!("cannot record a profile: {error}")),
+        },
     };
     Refusal { code, message }
 }
+
+/// 最初の書き込みでFILEを作る出力。`Recording::start`はSIGPROFのハンドラを入れてから`Header`を書くので、記録を
+/// 断るときはFILEを作らず、そのパスにある前のプロファイルも消さない。
+struct Lazy {
+    path: PathBuf,
+    file: Option<File>,
+}
+
+impl Lazy {
+    fn file(&mut self) -> io::Result<&mut File> {
+        let file = match self.file.take() {
+            Some(file) => file,
+            None => File::create(&self.path).map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    Uncreated {
+                        path: self.path.clone(),
+                        error,
+                    },
+                )
+            })?,
+        };
+        Ok(self.file.insert(file))
+    }
+}
+
+impl Write for Lazy {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.file()?.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match &mut self.file {
+            Some(file) => file.flush(),
+            None => Ok(()),
+        }
+    }
+}
+
+/// FILEを作れなかった誤り。`refusal`はこれを見分け、記録の誤りでなく作れなかったファイルとして報告する。
+#[derive(Debug)]
+struct Uncreated {
+    path: PathBuf,
+    error: io::Error,
+}
+
+impl std::fmt::Display for Uncreated {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "cannot create `{}`: {}", self.path.display(), self.error)
+    }
+}
+
+impl std::error::Error for Uncreated {}

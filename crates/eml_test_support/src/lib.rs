@@ -19,7 +19,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 mod fixtures;
 #[cfg(feature = "run")]
 pub use fixtures::{
-    eml_fixture_gate_open, eml_fixture_gate_wait, eml_fixture_spin_stop, eml_fixture_spinning,
+    eml_fixture_gate_open, eml_fixture_gate_wait, eml_fixture_spin_stop, eml_fixture_spin_wait,
     fixture_symbols,
 };
 #[cfg(feature = "run")]

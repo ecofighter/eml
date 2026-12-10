@@ -2306,7 +2306,8 @@ fn prof_hz_out_of_range_is_refused() {
 /// 名指す。ファイルは作らない (docs/spec/profile.mdの「コマンド」)。
 #[cfg(not(eml_prof))]
 mod without_the_profiler {
-    use super::{assert_prof_usage_error, unwritten_profile};
+    use super::{assert_prof_usage_error, eml_in, unwritten_profile};
+    use crate::common::temp_project;
 
     #[test]
     fn prof_needs_the_profiling_build() {
@@ -2321,6 +2322,27 @@ mod without_the_profiler {
                 "cargo build --release -p eml_cli --config .cargo/prof.toml --target-dir target/prof",
             ],
         );
+    }
+
+    /// 断るのはフラグを読んだすぐ後なので、コンパイルの誤りのあるプログラムも、診断を出さずに使い方の誤りで終わる。
+    #[test]
+    fn prof_is_refused_before_compiling() {
+        let dir = temp_project(
+            "cli-prof-before-compiling",
+            &[(
+                "main.em",
+                "main : Unit -> <IO> Unit\nmain () = not_defined\n",
+            )],
+        );
+        let output = eml_in(&dir, &["run", "--prof", "p.prof", "main.em"]);
+        let created = dir.join("p.prof").exists();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert_eq!(stderr.lines().count(), 1, "{stderr}");
+        assert!(stderr.contains("without the profiler"), "{stderr}");
+        assert!(output.stdout.is_empty());
+        assert!(!created);
     }
 }
 
@@ -2343,6 +2365,12 @@ pub(crate) mod recording {
     const HELLO: &str = "\
 main : Unit -> <IO> Unit
 main () = println \"hello\"
+";
+
+    /// 3で終わる。
+    const EXIT_3: &str = "\
+main : Unit -> <IO> Unit
+main () = exit 3
 ";
 
     /// 終わらないループ。
@@ -2478,6 +2506,93 @@ main () = println (show (spin 0))
         );
         assert_eq!(kinds[..2], ["Header", "Load"]);
         assert!(kinds.contains(&"Sample"), "{kinds:?}");
+    }
+
+    /// 書き込みが`limit`バイトで止まるプロセスで`eml run --prof p.prof main.em`を流す。SIGXFSZは無視するので、
+    /// 限りを超えた書き込みはプロセスを止めずに`EFBIG`で失敗する。限りを置けなければ`None`を返す。
+    fn run_with_a_file_limit(dir: &Path, limit: libc::rlim_t) -> Option<std::process::Output> {
+        use std::os::unix::process::CommandExt;
+        let mut command = Command::new(env!("CARGO_BIN_EXE_eml"));
+        command
+            .args(["run", "--workers", "2", "--prof", "p.prof", "main.em"])
+            .current_dir(dir);
+        // SAFETY: forkとexecの間で呼ぶのは、async-signal-safeな`signal`と`setrlimit`だけである
+        unsafe {
+            command.pre_exec(move || {
+                let limit = libc::rlimit {
+                    rlim_cur: limit,
+                    rlim_max: libc::RLIM_INFINITY,
+                };
+                if libc::signal(libc::SIGXFSZ, libc::SIG_IGN) == libc::SIG_ERR
+                    || libc::setrlimit(libc::RLIMIT_FSIZE, &limit) != 0
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        match command.output() {
+            Ok(output) => Some(output),
+            Err(error) => {
+                eprintln!("skipped: cannot limit the file size: {error}");
+                None
+            }
+        }
+    }
+
+    /// `Header`は書けて、`Load`の記録の途中で書けなくなる限り。`--load-only`のrunのファイルで、`Load`の記録の
+    /// 中身が始まる位置と大きさを測る。
+    fn a_limit_inside_the_load(dir: &Path) -> libc::rlim_t {
+        let output = eml_in(dir, &["run", "--load-only", "--prof", "p.prof", "main.em"]);
+        assert_eq!(output.status.code(), Some(0));
+        let bytes = std::fs::read(dir.join("p.prof")).unwrap();
+        std::fs::remove_file(dir.join("p.prof")).unwrap();
+        let payload = Reader::new(&bytes)
+            .unwrap()
+            .find_map(|record| match record {
+                Record::Load(payload) => Some(payload),
+                _ => None,
+            })
+            .unwrap();
+        let start = payload.as_ptr() as usize - bytes.as_ptr() as usize;
+        libc::rlim_t::try_from(start + payload.len() / 2).unwrap()
+    }
+
+    /// 書けなくなったプロファイルは表示し、0で終わるはずのrunは1で終わる。
+    #[test]
+    fn an_unwritable_profile_fails_a_run_that_succeeds() {
+        let dir = temp_project("cli-prof-unwritable", &[("main.em", HELLO)]);
+        let limit = a_limit_inside_the_load(&dir);
+        let output = run_with_a_file_limit(&dir, limit);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let Some(output) = output else {
+            return;
+        };
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(
+            stderr.contains("error: cannot write the profile:"),
+            "{stderr}"
+        );
+        assert_eq!(output.stdout, b"hello\n");
+    }
+
+    /// 自分の0でない終了コードを持つrunは、プロファイルを書けなくてもそのコードで終わる。
+    #[test]
+    fn an_unwritable_profile_keeps_the_run_s_own_exit_code() {
+        let dir = temp_project("cli-prof-unwritable-exit", &[("main.em", EXIT_3)]);
+        let limit = a_limit_inside_the_load(&dir);
+        let output = run_with_a_file_limit(&dir, limit);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let Some(output) = output else {
+            return;
+        };
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(3), "{stderr}");
+        assert!(
+            stderr.contains("error: cannot write the profile:"),
+            "{stderr}"
+        );
     }
 
     /// 子が書くファイルの記録が`found`を満たすまで読み直す。眠るのは読む間隔をあけるためだけで、待ちは記録で決まる。

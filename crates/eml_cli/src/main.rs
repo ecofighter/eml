@@ -111,6 +111,13 @@ fn main() -> ExitCode {
             prof_hz,
             file,
         } => {
+            // 既定のビルドの`--prof`は、コンパイルとリンクの前に使い方の誤りとして断る (docs/spec/profile.mdの「コマンド」)
+            if prof.is_some()
+                && let Err(refusal) = prof::usable()
+            {
+                eprintln!("error: {}", refusal.message);
+                return ExitCode::from(refusal.code);
+            }
             // 環境変数の誤りも、ファイルを読む前に使い方の誤りとして断る
             if !eml_native::SUPPORTED {
                 eprintln!("error: native code is not supported on this machine");
@@ -203,22 +210,19 @@ fn main() -> ExitCode {
                     }
                 }
             };
-            let result = match result {
-                Ok(result) => result,
+            let code = match result {
                 Err(error) => {
                     eprintln!("error: cannot start the run's thread: {error}");
-                    return ExitCode::from(1);
+                    1
                 }
-            };
-            let code = match result {
-                // シェルと同じく、終了コードは下の 8 ビットである (docs/spec/stdlib.md の「`exit`」)
-                Ok(finished) => {
+                // シェルと同じく、終了コードは下の8ビットである (docs/spec/stdlib.mdの「`exit`」)
+                Ok(Ok(finished)) => {
                     if stats {
                         print_stats(&finished);
                     }
                     finished.exit.map_or(0, |code| (code & 255) as u8)
                 }
-                Err(error) => {
+                Ok(Err(error)) => {
                     eprintln!("runtime error: {error}");
                     if error.interrupted() {
                         interrupt::INTERRUPT_EXIT_CODE

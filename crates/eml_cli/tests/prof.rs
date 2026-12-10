@@ -71,7 +71,8 @@ fn the_load_round_trips() {
     machine.close();
 }
 
-/// 中身のどの切れ方も、どの1バイトのビットをすべて反転した書き換えも、誤りになるか、表がどこでも読める値になる。panicはしない。
+/// 中身のどの切れ方も、どの1バイトの最も下のビットだけかすべてのビットを反転した書き換えも、誤りになるか、表が
+/// どこでも読める値になる。panicはしない。下のビットの反転は、長さを1だけずらす。
 #[test]
 fn a_malformed_load_is_refused() {
     let machine = loaded(HELLO);
@@ -85,11 +86,13 @@ fn a_malformed_load_is_refused() {
     assert!(Load::decode(&longer).is_err());
     let mut changed = bytes.clone();
     for at in 0..bytes.len() {
-        changed[at] ^= 0xff;
-        if let Ok(load) = Load::decode(&changed) {
-            read_everything(&load);
+        for flip in [0x01, 0xff] {
+            changed[at] ^= flip;
+            if let Ok(load) = Load::decode(&changed) {
+                read_everything(&load);
+            }
+            changed[at] = bytes[at];
         }
-        changed[at] = bytes[at];
     }
 }
 
@@ -130,7 +133,7 @@ mod refusals {
     }
 }
 
-/// エンジンを通した採取を、`Load`の記録で読む。利用者のCの関数が回る間の採取は、その呼び出し点から外へ、eml の
+/// エンジンを通した採取を、`Load`の記録で読む。利用者のCの関数が回る間の採取は、その呼び出し点から外へ、emlの
 /// フレームを順に持つ。
 #[cfg(all(unix, eml_prof))]
 mod engine {
@@ -146,7 +149,7 @@ mod engine {
     use eml_runtime::RunConfig;
     use eml_sched::run::Phase;
     use eml_test_support::{
-        capture, eml_fixture_spin_stop, eml_fixture_spinning, link, lir, on_run_thread, options,
+        capture, eml_fixture_spin_stop, eml_fixture_spin_wait, link, lir, on_run_thread, options,
     };
 
     /// 見張り。これより長く待てば、テストは落ちる。
@@ -250,15 +253,8 @@ main () = println (show (outer 3 + 1))
                 })
             });
             let stop = Stop;
-            let deadline = Instant::now() + WATCHDOG;
-            while !eml_fixture_spinning(SPIN) {
-                assert!(
-                    Instant::now() < deadline,
-                    "the C function did not start within {WATCHDOG:?}"
-                );
-                std::thread::sleep(Duration::from_millis(1));
-            }
-            // C の関数が回り出した後の吸い出しの刻みより後の採取は、C の関数の中で取ったものである
+            assert!(eml_fixture_spin_wait(SPIN), "the C function did not start");
+            // Cの関数が回り出した後の吸い出しの刻みより後の採取は、Cの関数の中で取ったものである
             let beats = |records: &[Record<'_>]| -> Vec<u64> {
                 records
                     .iter()
