@@ -93,9 +93,9 @@ sized() {
 sized fib 's/fib 25/fib 43/'
 sized rbtree 's/build 10000 42/build 2000000 42/'
 sized ep_float 's/loop 1 100000 0\.0/loop 1 60000000 0.0/'
-sized words_loop 's/grow 30000/grow 20000000/'
-sized par_map 's/tabulate 100000/tabulate 20000000/' 's/ys 99999/ys 19999999/'
-sized orders 's/make 100000/make 12000000/'
+sized words_loop 's/grow 30000/grow 40000000/'
+sized par_map 's/tabulate 100000/tabulate 40000000/' 's/ys 99999/ys 39999999/'
+sized orders 's/make 100000/make 24000000/'
 cp bench/prof/deep.em bench/prof/deep_main.em "$work/"
 
 # 最後の`profiled`の実行に、`eml-run`という名前のスレッドがあったか (Linux)。メインのworkerがそのスレッドにあれば、

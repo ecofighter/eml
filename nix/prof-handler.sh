@@ -22,11 +22,17 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# devShellの`xcrun`はnixpkgsのxcbuildの代わりで、`DEVELOPER_DIR`もnixのSDKを指すので、どちらの道具も見つけない。
+# そのため、システムの`xcrun`を、この2つの変数を外して呼ぶ
+xc() {
+  env -u DEVELOPER_DIR -u SDKROOT /usr/bin/xcrun "$@"
+}
+
 if [ "$(uname -s)" = Darwin ]; then
   macho=1
   for tool in llvm-objdump dyld_info; do
-    if ! xcrun --find "$tool" > /dev/null 2>&1; then
-      echo "prof-handler: xcrun cannot find $tool (Xcode's command line tools have it)" >&2
+    if ! xc --find "$tool" > /dev/null 2>&1; then
+      echo "prof-handler: the system xcrun cannot find $tool (Xcode's command line tools have it)" >&2
       exit 1
     fi
   done
@@ -63,8 +69,8 @@ echo "binary: $binary"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 if [ -n "$macho" ]; then
-  xcrun llvm-objdump -d --no-show-raw-insn --demangle "$binary" > "$work/macho-disassembly"
-  xcrun dyld_info -fixups "$binary" > "$work/macho-fixups"
+  xc llvm-objdump -d --no-show-raw-insn --demangle "$binary" > "$work/macho-disassembly"
+  xc dyld_info -fixups "$binary" > "$work/macho-fixups"
   # 失敗した時に、読み違えた所を見つけられるよう、2つの出力の抜粋を書く
   macho_dump() {
     {
