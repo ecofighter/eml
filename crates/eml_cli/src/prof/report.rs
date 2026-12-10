@@ -62,7 +62,7 @@ impl Category {
     }
 }
 
-const ROLES: [Role; 8] = [
+pub(super) const ROLES: [Role; 8] = [
     Role::Code,
     Role::Call,
     Role::Alloc,
@@ -101,6 +101,8 @@ pub struct Frame {
     /// 鎖のたどりで同じ戻り番地が続いた回数 (直接の自己再帰の深さ)。同じ物理的なフレームから展開したフレームは
     /// 同じ数を持ち、まとめて繰り返す。`pc`のフレームは1である。
     pub count: u32,
+    /// 鎖の中の物理的なフレームの番号 (`pc`のフレームが0)。1つの戻り番地から展開したフレームは同じ番号を持つ。
+    pub physical: usize,
 }
 
 /// 採取の行き先。
@@ -369,7 +371,7 @@ impl<'a> Attributor<'a> {
         };
         let mut frames = Vec::new();
         let pc_frame = pc_point.map(|(code, point)| (code, point, 1));
-        for (code, point, count) in pc_frame.into_iter().chain(physical) {
+        for (index, (code, point, count)) in pc_frame.into_iter().chain(physical).enumerate() {
             let symbol = self.rows.intern_symbol(recorded.symbol_name(code));
             for frame in point.frames() {
                 frames.push(Frame {
@@ -377,6 +379,7 @@ impl<'a> Attributor<'a> {
                     line: frame.at.map(|at| self.rows.intern_line(at.path, at.line)),
                     symbol,
                     count,
+                    physical: index,
                 });
             }
         }
@@ -387,6 +390,116 @@ impl<'a> Attributor<'a> {
         };
         attribution
     }
+
+    /// `--user`のとき、利用者のフレームだけを残す。
+    fn visible(&self, frames: &[Frame], user: bool) -> Vec<Frame> {
+        frames
+            .iter()
+            .copied()
+            .filter(|frame| !user || self.rows.function(frame.function).user)
+            .collect()
+    }
+
+    /// 採取の行き先を、`eml prof folded`と`export`が書くスタックにする。`max_depth`はスタックのフレームの数の上限である。
+    pub(super) fn shown(&self, place: &Place, user: bool, max_depth: usize) -> Shown {
+        match place {
+            Place::Broken => Shown::Row("[broken]"),
+            Place::Untrusted => Shown::Row("[untrusted]"),
+            Place::Worker => Shown::Row("[worker]"),
+            Place::Stack {
+                frames,
+                leaf,
+                category,
+            } => {
+                let visible = self.visible(frames, user);
+                if visible.is_empty() {
+                    return Shown::Row("[no user frame]");
+                }
+                // 葉のエントリやCの関数は、最も内側のフレームの呼び出し点のものなので、そのフレームを落とすと
+                // 葉も落とす
+                let keeps_leaf = !user || self.rows.function(frames[0].function).user;
+                let (frames, elided_at) = root_first(&visible, max_depth);
+                Shown::Stack {
+                    frames,
+                    elided_at,
+                    leaf: leaf.clone().filter(|_| keeps_leaf),
+                    category: *category,
+                }
+            }
+        }
+    }
+}
+
+/// `shown`の結果。
+pub(super) enum Shown {
+    /// 1つのフレームだけの、特別な行。
+    Row(&'static str),
+    Stack {
+        /// 根から葉の順で、直接の再帰は繰り返しの数だけ並ぶ。
+        frames: Vec<Frame>,
+        /// 上限で中を省いたとき、省いた所の位置。この位置に省略を示すフレーム`[...]`が入る。
+        elided_at: Option<usize>,
+        leaf: Option<Leaf>,
+        category: Category,
+    },
+}
+
+/// スタックの省略を示すフレームの名前。
+pub(super) const ELIDED: &str = "[...]";
+
+/// 1つのスタックに並べるフレームの数の上限。採取が辿る鎖の長さの上限と同じである (docs/spec/profile.mdの「制限」)。
+/// 壊れたファイルの繰り返しの数が、書き出しの大きさを決めないようにする。
+pub(super) const MAX_DEPTH: usize = 4_000_000;
+
+/// 内側から外側の順のフレームを、根から葉の順にする。物理的なフレームは、繰り返しの数だけ繰り返す。並べると
+/// `max_depth`を超えるなら、根の側の`(max_depth - 1) / 2`個と最も内側の残りを残し、間を省く。省いた位置を返す
+/// (そこに`ELIDED`のフレームが入るので、全体で`max_depth`を超えない)。
+fn root_first(frames: &[Frame], max_depth: usize) -> (Vec<Frame>, Option<usize>) {
+    let mut groups: Vec<&[Frame]> = Vec::new();
+    let mut start = 0;
+    for end in 1..=frames.len() {
+        if end == frames.len() || frames[end].physical != frames[start].physical {
+            groups.push(&frames[start..end]);
+            start = end;
+        }
+    }
+    let total = groups.iter().fold(0usize, |sum, group| {
+        sum.saturating_add(group.len().saturating_mul(group[0].count.max(1) as usize))
+    });
+    // `from_root`なら根の側から`n`個を根から葉の順に、そうでなければ最も内側の側から`n`個を内側から外側の順に返す
+    let take = |n: usize, from_root: bool| {
+        let mut out: Vec<Frame> = Vec::new();
+        let ordered: Vec<&[Frame]> = if from_root {
+            groups.iter().rev().copied().collect()
+        } else {
+            groups.clone()
+        };
+        'groups: for group in ordered {
+            for _ in 0..group[0].count.max(1) {
+                for index in 0..group.len() {
+                    if out.len() >= n {
+                        break 'groups;
+                    }
+                    out.push(if from_root {
+                        group[group.len() - 1 - index]
+                    } else {
+                        group[index]
+                    });
+                }
+            }
+        }
+        out
+    };
+    if total <= max_depth {
+        return (take(total, true), None);
+    }
+    let head = max_depth.saturating_sub(1) / 2;
+    let tail = max_depth.saturating_sub(1) - head;
+    let mut out = take(head, true);
+    let mut back = take(tail, false);
+    back.reverse();
+    out.extend(back);
+    (out, Some(head))
 }
 
 /// 表の行の名前。関数の行か、ほかの行である。
@@ -459,15 +572,7 @@ pub fn report(recorded: &Recorded, options: &Options) -> String {
             } => {
                 let category_total = tally.categories.entry(*category).or_default();
                 *category_total = category_total.saturating_add(ticks);
-                let shown: Vec<Frame> = if options.user {
-                    frames
-                        .iter()
-                        .copied()
-                        .filter(|frame| attributor.rows.function(frame.function).user)
-                        .collect()
-                } else {
-                    frames.clone()
-                };
+                let shown = attributor.visible(frames, options.user);
                 let Some(own) = shown.first() else {
                     tally
                         .add(Key::Special("[no user frame]"), ticks)

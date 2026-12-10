@@ -11,8 +11,8 @@ use eml_prof::record::{
 
 use super::loaded;
 
-const RUN: u8 = 0;
-const IDLE: u8 = 1;
+pub(super) const RUN: u8 = 0;
+pub(super) const IDLE: u8 = 1;
 
 /// 記号の番地を読むためのプログラム。`fib`と`halve`は自分を呼ぶのでインラインで展開されず、`main`は`entry$main`の
 /// 中に展開される。`List.length`と`List.map`は標準ライブラリの関数で、Cの関数とランタイムのエントリの呼び出しもある。
@@ -41,11 +41,11 @@ main () = println (show (fact 10))
 ";
 
 /// 写像の一覧にある、ランタイムのコードの番地。
-const RUNTIME: u64 = 0x1500;
+pub(super) const RUNTIME: u64 = 0x1500;
 /// ランタイムの、登録した関数の側の戻り番地。
-const ROOT: u64 = 0x1900;
+pub(super) const ROOT: u64 = 0x1900;
 /// どの記号にも写像にもない番地。
-const NOWHERE: u64 = 0x9000;
+pub(super) const NOWHERE: u64 = 0x9000;
 
 /// 2つのプログラムの読み込み。マシンは2つとも生かしたまま表を取るので、番地は重ならない。
 fn loads() -> &'static (Load, Load) {
@@ -63,7 +63,7 @@ fn loads() -> &'static (Load, Load) {
     })
 }
 
-fn program() -> &'static Load {
+pub(super) fn program() -> &'static Load {
     &loads().0
 }
 
@@ -84,18 +84,18 @@ fn row(load: &Load, root: &str, pick: impl Fn(&Point<'_>) -> bool) -> (u64, Rang
 }
 
 /// 行の中の命令の番地。
-fn at(root: &str, pick: impl Fn(&Point<'_>) -> bool) -> u64 {
+pub(super) fn at(root: &str, pick: impl Fn(&Point<'_>) -> bool) -> u64 {
     let (address, range) = row(program(), root, pick);
     address + u64::from(range.start)
 }
 
 /// 行の呼び出し命令の戻り番地。1つ前のバイトが行の中にある。
-fn ret(root: &str, pick: impl Fn(&Point<'_>) -> bool) -> u64 {
+pub(super) fn ret(root: &str, pick: impl Fn(&Point<'_>) -> bool) -> u64 {
     let (address, range) = row(program(), root, pick);
     address + u64::from(range.end)
 }
 
-fn innermost_is(point: &Point<'_>, name: &str) -> bool {
+pub(super) fn innermost_is(point: &Point<'_>, name: &str) -> bool {
     point
         .frames()
         .next()
@@ -103,33 +103,33 @@ fn innermost_is(point: &Point<'_>, name: &str) -> bool {
 }
 
 /// `fib`の中の計算の命令。
-fn in_fib() -> u64 {
+pub(super) fn in_fib() -> u64 {
     at("fib", |point| point.role == Role::Code)
 }
 
 /// `fib`が自分を呼んだ戻り番地。
-fn fib_calls_fib() -> u64 {
+pub(super) fn fib_calls_fib() -> u64 {
     ret("fib", |point| {
         point.role == Role::Call && point.callee.is_none()
     })
 }
 
 /// `entry$main`に展開された`main`が`fib`か`halve`を呼んだ戻り番地。
-fn main_calls() -> u64 {
+pub(super) fn main_calls() -> u64 {
     ret("entry$main", |point| {
         point.role == Role::Call && point.callee.is_none() && innermost_is(point, "main")
     })
 }
 
 /// `entry$main`に展開された`main`がランタイムのエントリ`symbol`を呼んだ戻り番地。
-fn main_enters(symbol: &str) -> u64 {
+pub(super) fn main_enters(symbol: &str) -> u64 {
     ret("entry$main", |point| {
         point.callee == Some(Callee::Entry(symbol))
     })
 }
 
 /// 出どころのない補助の関数の中の番地。
-fn glue(prefix: &str) -> u64 {
+pub(super) fn glue(prefix: &str) -> u64 {
     let symbol = program()
         .symbols
         .iter()
@@ -157,7 +157,7 @@ fn fib_prologue() -> u64 {
 }
 
 /// 根に着いた採取。
-fn sample(tick: u64, reg: u64, pc: u64, returns: &[u64]) -> Sample {
+pub(super) fn sample(tick: u64, reg: u64, pc: u64, returns: &[u64]) -> Sample {
     Sample {
         tick,
         reg,
@@ -175,16 +175,16 @@ fn sample(tick: u64, reg: u64, pc: u64, returns: &[u64]) -> Sample {
 }
 
 /// `fib`の中の、根に着いた採取。
-fn fib_sample(tick: u64, reg: u64) -> Sample {
+pub(super) fn fib_sample(tick: u64, reg: u64) -> Sample {
     sample(tick, reg, in_fib(), &[fib_calls_fib(), main_calls(), ROOT])
 }
 
 /// 組み立てるプロファイル。
-struct Stream(Vec<u8>);
+pub(super) struct Stream(pub(super) Vec<u8>);
 
 impl Stream {
     /// Linuxのように写像の一覧を持つファイル。ランタイムの番地`RUNTIME`と`ROOT`は一覧にある。
-    fn new() -> Stream {
+    pub(super) fn new() -> Stream {
         Stream::with_images(Some(vec![Image {
             start: 0x1000,
             end: 0x2000,
@@ -193,7 +193,7 @@ impl Stream {
         }]))
     }
 
-    fn with_images(images: Option<Vec<Image<'static>>>) -> Stream {
+    pub(super) fn with_images(images: Option<Vec<Image<'static>>>) -> Stream {
         let mut stream = Stream(MAGIC.to_vec());
         stream.push(Record::Header(Header {
             version: VERSION,
@@ -208,17 +208,17 @@ impl Stream {
         stream
     }
 
-    fn push(&mut self, record: Record<'_>) -> &mut Stream {
+    pub(super) fn push(&mut self, record: Record<'_>) -> &mut Stream {
         record.encode(&mut self.0).unwrap();
         self
     }
 
-    fn load(&mut self, load: &Load) -> &mut Stream {
+    pub(super) fn load(&mut self, load: &Load) -> &mut Stream {
         let payload = load.encode().unwrap();
         self.push(Record::Load(&payload))
     }
 
-    fn start(&mut self, tick: u64, reg: u64, id: u32, state: u8) -> &mut Stream {
+    pub(super) fn start(&mut self, tick: u64, reg: u64, id: u32, state: u8) -> &mut Stream {
         self.push(Record::Start(Start {
             tick,
             reg,
@@ -227,23 +227,23 @@ impl Stream {
         }))
     }
 
-    fn sample(&mut self, sample: Sample) -> &mut Stream {
+    pub(super) fn sample(&mut self, sample: Sample) -> &mut Stream {
         self.push(Record::Sample(sample))
     }
 
-    fn same(&mut self, tick: u64, reg: u64) -> &mut Stream {
+    pub(super) fn same(&mut self, tick: u64, reg: u64) -> &mut Stream {
         self.push(Record::Same(Same { tick, reg }))
     }
 
-    fn state(&mut self, tick: u64, reg: u64, state: u8) -> &mut Stream {
+    pub(super) fn state(&mut self, tick: u64, reg: u64, state: u8) -> &mut Stream {
         self.push(Record::State(State { tick, reg, state }))
     }
 
-    fn end(&mut self, tick: u64, reg: u64) -> &mut Stream {
+    pub(super) fn end(&mut self, tick: u64, reg: u64) -> &mut Stream {
         self.push(Record::End(End { tick, reg }))
     }
 
-    fn beat(&mut self, tick: u64) -> &mut Stream {
+    pub(super) fn beat(&mut self, tick: u64) -> &mut Stream {
         self.push(Record::Beat(Beat {
             tick,
             time: tick * 1_000_000,
@@ -252,16 +252,16 @@ impl Stream {
         }))
     }
 
-    fn read(&self) -> Recorded {
+    pub(super) fn read(&self) -> Recorded {
         read(&self.0).unwrap_or_else(|error| panic!("{error}"))
     }
 
-    fn account(&self) -> Accounting {
+    pub(super) fn account(&self) -> Accounting {
         account(&self.read())
     }
 
     /// 採取ごとの、スタックに付けた刻み。
-    fn weights(&self) -> Vec<u64> {
+    pub(super) fn weights(&self) -> Vec<u64> {
         self.account()
             .samples
             .iter()
@@ -269,13 +269,13 @@ impl Stream {
             .collect()
     }
 
-    fn report(&self, options: Options) -> String {
+    pub(super) fn report(&self, options: Options) -> String {
         report(&self.read(), &options)
     }
 }
 
 /// 読み込みだけを持つプロファイル。
-fn stream() -> Stream {
+pub(super) fn stream() -> Stream {
     let mut stream = Stream::new();
     stream.load(program());
     stream
@@ -577,7 +577,7 @@ fn table_sum(text: &str, by: By) -> u64 {
 }
 
 /// どの行き先の採取も、`lost`の間も、採取のない間も持つプロファイル。
-fn mixed() -> Stream {
+pub(super) fn mixed() -> Stream {
     let mut stream = stream();
     let mut broken = fib_sample(4, 0);
     broken.walk = Walk::End;

@@ -4,6 +4,8 @@
 //! 使い方の誤りを返す。ビルドで変わるのはこの2つの関数だけなので、`main.rs`はビルドを区別しない。
 
 mod account;
+mod export;
+mod folded;
 mod load;
 mod read;
 #[cfg(eml_prof)]
@@ -14,6 +16,8 @@ use std::io;
 use std::path::PathBuf;
 
 pub use account::{Accounting, Weighed, WorkerTime, account};
+pub use export::{PROCESSED_PROFILE_VERSION, export};
+pub use folded::{FoldedOptions, folded};
 pub use load::{EntryRow, Load, MalformedLoad, Symbol, VERSION};
 pub use read::{Code, Event, EventKind, Recorded, Registration, Unreadable, read};
 #[cfg(eml_prof)]

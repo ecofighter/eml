@@ -666,3 +666,9 @@ main () =
 /// 出どころの表を求めて読み込んだプログラムの記号の番地に、`rows()`の行のオフセットを足して作る。道具はどのビルドにも
 /// あるので、ここのテストも両方のビルドで流れる。
 mod report;
+
+/// `eml prof folded`を、組み立てた記録の列で確かめる (docs/spec/profile.mdの「道具の表示」)。
+mod folded;
+
+/// `eml prof export`を、組み立てた記録の列で確かめる (docs/spec/profile.mdの「道具の表示」)。
+mod export;

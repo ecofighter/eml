@@ -92,6 +92,26 @@ enum ProfCommand {
         top: Option<usize>,
         file: PathBuf,
     },
+    /// Print the stacks in the folded form, `root;..;leaf ticks` (the input of flamegraph.pl and speedscope)
+    Folded {
+        /// Cut each stack to the frames of user code (not std and not generated)
+        #[arg(long)]
+        user: bool,
+        /// Add the symbol of each frame to its name
+        #[arg(long)]
+        split: bool,
+        /// Add the source line of each frame to its name
+        #[arg(long)]
+        lines: bool,
+        file: PathBuf,
+    },
+    /// Write the profile as a Firefox Profiler (processed profile) JSON file
+    Export {
+        /// The file to write
+        #[arg(short, long, value_name = "OUT.json")]
+        output: PathBuf,
+        file: PathBuf,
+    },
 }
 
 /// サブコマンドの名前。最初の引数がこのどれでもなく `-` で始まらなければ、`run` のファイルとして読む。
@@ -132,6 +152,34 @@ fn main() -> ExitCode {
                 top,
             },
         ),
+        Command::Prof {
+            command:
+                ProfCommand::Folded {
+                    user,
+                    split,
+                    lines,
+                    file,
+                },
+        } => with_profile(&file, |recorded| {
+            let options = prof::FoldedOptions {
+                user,
+                split,
+                lines,
+                ..prof::FoldedOptions::default()
+            };
+            write_stdout(&prof::folded(recorded, &options))
+        }),
+        Command::Prof {
+            command: ProfCommand::Export { output, file },
+        } => with_profile(&file, |recorded| {
+            match fs::write(&output, prof::export(recorded)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("error: cannot write `{}`: {error}", output.display());
+                    ExitCode::from(1)
+                }
+            }
+        }),
         Command::Repl {
             debug_heap,
             link,
@@ -289,8 +337,31 @@ fn main() -> ExitCode {
     }
 }
 
-/// `eml prof report`。読めないファイルは誤りで、終了コードは1である (docs/spec/profile.mdの「道具の表示」)。
+/// `eml prof report`。
 fn prof_report(file: &Path, options: &prof::Options) -> ExitCode {
+    with_profile(file, |recorded| {
+        write_stdout(&prof::report(recorded, options))
+    })
+}
+
+/// 標準出力に書く。`| head`のように読み手が先に閉じたら、書くのをやめて静かに成功で終える。`print!`は
+/// 閉じたパイプでpanicする。
+fn write_stdout(text: &str) -> ExitCode {
+    use std::io::Write as _;
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: cannot write to the standard output: {error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// プロファイルを読んで`use_it`に渡す。読めないファイルは誤りで、終了コードは1である
+/// (docs/spec/profile.mdの「道具の表示」)。
+fn with_profile(file: &Path, use_it: impl FnOnce(&prof::Recorded) -> ExitCode) -> ExitCode {
     let bytes = match fs::read(file) {
         Ok(bytes) => bytes,
         Err(error) => {
@@ -299,10 +370,7 @@ fn prof_report(file: &Path, options: &prof::Options) -> ExitCode {
         }
     };
     match prof::read(&bytes) {
-        Ok(recorded) => {
-            print!("{}", prof::report(&recorded, options));
-            ExitCode::SUCCESS
-        }
+        Ok(recorded) => use_it(&recorded),
         Err(error) => {
             eprintln!("error: `{}`: {error}", file.display());
             ExitCode::from(1)
