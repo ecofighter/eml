@@ -1,6 +1,7 @@
 //! 記録とその持ち主、登録、samplerのスレッド (docs/spec/profile.mdの「登録の表」、「samplerのスレッド」)。
 //! `unsafe`を書かず、OSには`sys`を通して触れる。samplerのスレッドは、表のmutexの下では状態の閉包のほかに外のコードを
 //! 呼ばず、ファイルを読み書きしない。
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Write};
@@ -201,22 +202,15 @@ impl Sampler {
             id,
             stake,
         };
-        match self.table.publish(claim, state) {
-            Ok(reg) => {
-                let _guard = Guard {
-                    table: self.table,
-                    reg,
-                    blocked,
-                };
-                below(body)
+        // 退くのは`published`の中なので、塞ぎ直しはその後になる
+        let reblock = Reblock(Cell::new(blocked));
+        self.table.published(claim, state, |reg| {
+            if reg.is_none() {
+                // 登録しないで動く本体は、塞いでいたSIGPROFを塞いだまま動く
+                reblock.now();
             }
-            Err(_) => {
-                if blocked {
-                    sys::block_prof();
-                }
-                body()
-            }
-        }
+            below(body)
+        })
     }
 }
 
@@ -227,28 +221,21 @@ fn below<R>(body: impl FnOnce() -> R) -> R {
     body()
 }
 
-/// Linuxの最初のスレッドの範囲`(lo, top)`。`maps`の、`hi - 1`を持つ読める`[stack]`の行である。glibcの下の端は、
-/// 下に別の写像が置かれると動くので使わない。最初のスレッドが`[stack]`の外 (ヒープの領域やfibreのスタック) で
-/// 呼べば`None`で、登録せずに動く。刻みの読み直しも同じ関数を使う (docs/spec/profile.mdの「登録の表」)。
-pub(crate) fn first_range(maps: &str, hi: usize) -> Option<(usize, usize)> {
-    maps::stack_line_of(maps, hi.checked_sub(1)?)
-}
+/// SIGPROFを、登録の前に塞いでいたときだけ`SIG_BLOCK`で塞ぎ直す。戻るときにも巻き戻るときにも動き、1回だけ
+/// 塞ぐ。保存した集合は戻さない。
+struct Reblock(Cell<bool>);
 
-/// 登録を退ける。戻るときにも巻き戻るときにも動く。`live`を下ろして枠を空にするのはmutexの下で、状態の閉包はその後
-/// に落とす。SIGPROFは、登録の前に塞いでいたときだけ`SIG_BLOCK`で塞ぎ直し、保存した集合は戻さない。
-struct Guard {
-    table: &'static Table,
-    reg: &'static Reg,
-    blocked: bool,
-}
-
-impl Drop for Guard {
-    fn drop(&mut self) {
-        let state = self.table.retire(self.reg);
-        drop(state);
-        if self.blocked {
+impl Reblock {
+    fn now(&self) {
+        if self.0.replace(false) {
             sys::block_prof();
         }
+    }
+}
+
+impl Drop for Reblock {
+    fn drop(&mut self) {
+        self.now();
     }
 }
 
@@ -653,7 +640,7 @@ mod tests {
     use super::*;
     use crate::record::{Reader, Stop};
     use crate::sys::{Line, Stake};
-    use crate::table::{Refusal, StateFn};
+    use crate::table::StateFn;
     use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize};
 
     /// 書いたバイトを分け合う出力。
@@ -699,10 +686,23 @@ mod tests {
     static KEPT_REGS: Mutex<Vec<&'static Reg>> = Mutex::new(Vec::new());
     static KEPT_BYTES: Mutex<Vec<&'static [u8]>> = Mutex::new(Vec::new());
 
-    fn publish(table: &Table, claim: Claim, state: StateFn) -> Result<&'static Reg, Refusal> {
-        let reg = table.publish(claim, state)?;
-        KEPT_REGS.lock().unwrap().push(reg);
-        Ok(reg)
+    /// `claim`を登録して`body`を動かし、戻るときに退ける。登録を断られたらpanicする。
+    fn registered<R>(
+        table: &Table,
+        claim: Claim,
+        state: StateFn,
+        body: impl FnOnce(&'static Reg) -> R,
+    ) -> R {
+        table.published(claim, state, |reg| {
+            let reg = reg.unwrap();
+            KEPT_REGS.lock().unwrap().push(reg);
+            body(reg)
+        })
+    }
+
+    /// 登録してすぐに退けた`Reg`。
+    fn retired(table: &Table, claim: Claim, state: StateFn) -> &'static Reg {
+        registered(table, claim, state, |reg| reg)
     }
 
     impl Shared {
@@ -816,21 +816,26 @@ mod tests {
         static TABLE: Table = Table::new(64);
         let (rec, out) = rec(&TABLE);
         let state = Arc::new(AtomicU8::new(1));
-        let reg = publish(&TABLE, claim(rec.owner, 3, 0x1000), state_of(&state)).unwrap();
-        let mut sent = Vec::new();
-        step(&rec, 0, 1, &mut sent).ok().unwrap();
-        rec.drain(&mut rec.out(), 1, false);
-        let records = out.records();
-        assert_eq!(notes(&records), [start(0, reg, 1)]);
-        assert_eq!(samples(&records), 0);
-        assert!(sent.is_empty());
-        step(&rec, 1, 2, &mut sent).ok().unwrap();
-        rec.drain(&mut rec.out(), 2, false);
-        let records = out.records();
-        assert_eq!(notes(&records), [start(0, reg, 1)]);
-        assert!(matches!(records.last(), Some(Record::Beat(beat)) if beat.tick == 2));
-        assert!(sent.is_empty());
-        drop(TABLE.retire(reg));
+        registered(
+            &TABLE,
+            claim(rec.owner, 3, 0x1000),
+            state_of(&state),
+            |reg| {
+                let mut sent = Vec::new();
+                step(&rec, 0, 1, &mut sent).ok().unwrap();
+                rec.drain(&mut rec.out(), 1, false);
+                let records = out.records();
+                assert_eq!(notes(&records), [start(0, reg, 1)]);
+                assert_eq!(samples(&records), 0);
+                assert!(sent.is_empty());
+                step(&rec, 1, 2, &mut sent).ok().unwrap();
+                rec.drain(&mut rec.out(), 2, false);
+                let records = out.records();
+                assert_eq!(notes(&records), [start(0, reg, 1)]);
+                assert!(matches!(records.last(), Some(Record::Beat(beat)) if beat.tick == 2));
+                assert!(sent.is_empty());
+            },
+        );
     }
 
     #[test]
@@ -838,22 +843,27 @@ mod tests {
         static TABLE: Table = Table::new(64);
         let (rec, out) = rec(&TABLE);
         let state = Arc::new(AtomicU8::new(RUN));
-        let reg = publish(&TABLE, claim(rec.owner, 4, 0x1000), state_of(&state)).unwrap();
-        let mut sent = Vec::new();
-        // 最初の`RUN`は`Start`が持つ
-        step(&rec, 0, 1, &mut sent).ok().unwrap();
-        state.store(2, SeqCst);
-        step(&rec, 1, 2, &mut sent).ok().unwrap();
-        state.store(RUN, SeqCst);
-        step(&rec, 2, 3, &mut sent).ok().unwrap();
-        rec.drain(&mut rec.out(), 3, false);
-        assert_eq!(
-            notes(&out.records()),
-            [start(0, reg, RUN), noted(1, reg, 2), noted(2, reg, RUN)]
+        registered(
+            &TABLE,
+            claim(rec.owner, 4, 0x1000),
+            state_of(&state),
+            |reg| {
+                let mut sent = Vec::new();
+                // 最初の`RUN`は`Start`が持つ
+                step(&rec, 0, 1, &mut sent).ok().unwrap();
+                state.store(2, SeqCst);
+                step(&rec, 1, 2, &mut sent).ok().unwrap();
+                state.store(RUN, SeqCst);
+                step(&rec, 2, 3, &mut sent).ok().unwrap();
+                rec.drain(&mut rec.out(), 3, false);
+                assert_eq!(
+                    notes(&out.records()),
+                    [start(0, reg, RUN), noted(1, reg, 2), noted(2, reg, RUN)]
+                );
+                assert_eq!(sent, [4, 4]);
+                assert_eq!(reg.tick.load(SeqCst), 3);
+            },
         );
-        assert_eq!(sent, [4, 4]);
-        assert_eq!(reg.tick.load(SeqCst), 3);
-        drop(TABLE.retire(reg));
     }
 
     #[test]
@@ -861,20 +871,25 @@ mod tests {
         static TABLE: Table = Table::new(64);
         let (rec, _out) = rec(&TABLE);
         let state = Arc::new(AtomicU8::new(RUN));
-        let reg = publish(&TABLE, claim(rec.owner, 0, 0x1000), state_of(&state)).unwrap();
-        // 2刻みぶんの記録をたどった
-        let walked = (2 * PERIOD).div_ceil(COST_NS);
-        reg.walked.store(u32::try_from(walked).unwrap(), SeqCst);
-        let mut sent = Vec::new();
-        step(&rec, 0, 1, &mut sent).ok().unwrap();
-        assert_eq!(reg.walked.load(SeqCst), 0);
-        step(&rec, 1, 2, &mut sent).ok().unwrap();
-        assert!(sent.is_empty());
-        assert_eq!(reg.tick.load(SeqCst), 0);
-        step(&rec, 2, 3, &mut sent).ok().unwrap();
-        assert_eq!(sent, [0]);
-        assert_eq!(reg.tick.load(SeqCst), 3);
-        drop(TABLE.retire(reg));
+        registered(
+            &TABLE,
+            claim(rec.owner, 0, 0x1000),
+            state_of(&state),
+            |reg| {
+                // 2刻みぶんの記録をたどった
+                let walked = (2 * PERIOD).div_ceil(COST_NS);
+                reg.walked.store(u32::try_from(walked).unwrap(), SeqCst);
+                let mut sent = Vec::new();
+                step(&rec, 0, 1, &mut sent).ok().unwrap();
+                assert_eq!(reg.walked.load(SeqCst), 0);
+                step(&rec, 1, 2, &mut sent).ok().unwrap();
+                assert!(sent.is_empty());
+                assert_eq!(reg.tick.load(SeqCst), 0);
+                step(&rec, 2, 3, &mut sent).ok().unwrap();
+                assert_eq!(sent, [0]);
+                assert_eq!(reg.tick.load(SeqCst), 3);
+            },
+        );
     }
 
     #[test]
@@ -883,28 +898,28 @@ mod tests {
         let (one, one_out) = rec(&TABLE);
         let (two, two_out) = rec(&TABLE);
         let idle = Arc::new(AtomicU8::new(1));
-        let a = publish(&TABLE, claim(one.owner, 1, 0x1000), state_of(&idle)).unwrap();
-        let b = publish(&TABLE, claim(two.owner, 2, 0x8000), state_of(&idle)).unwrap();
         let run = Arc::new(AtomicU8::new(RUN));
-        let c = publish(&TABLE, claim(two.owner, 3, 0x10000), state_of(&run)).unwrap();
-        assert!(c.ring.push(&[0; 7]));
-        let mut sent = Vec::new();
-        step(&one, 0, 1, &mut sent).ok().unwrap();
-        assert!(sent.is_empty());
-        step(&two, 0, 1, &mut sent).ok().unwrap();
-        assert_eq!(sent, [3]);
-        assert_eq!((a.tick.load(SeqCst), c.tick.load(SeqCst)), (0, 1));
-        one.drain(&mut one.out(), 1, false);
-        assert_eq!(notes(&one_out.records()), [start(0, a, 1)]);
-        assert!(!c.ring.is_empty());
-        two.drain(&mut two.out(), 1, false);
-        let records = two_out.records();
-        assert_eq!(notes(&records), [start(0, b, 1), start(0, c, RUN)]);
-        assert_eq!(samples(&records), 1);
-        assert!(c.ring.is_empty());
-        for reg in [a, b, c] {
-            drop(TABLE.retire(reg));
-        }
+        registered(&TABLE, claim(one.owner, 1, 0x1000), state_of(&idle), |a| {
+            registered(&TABLE, claim(two.owner, 2, 0x8000), state_of(&idle), |b| {
+                registered(&TABLE, claim(two.owner, 3, 0x10000), state_of(&run), |c| {
+                    assert!(c.ring.push(&[0; 7]));
+                    let mut sent = Vec::new();
+                    step(&one, 0, 1, &mut sent).ok().unwrap();
+                    assert!(sent.is_empty());
+                    step(&two, 0, 1, &mut sent).ok().unwrap();
+                    assert_eq!(sent, [3]);
+                    assert_eq!((a.tick.load(SeqCst), c.tick.load(SeqCst)), (0, 1));
+                    one.drain(&mut one.out(), 1, false);
+                    assert_eq!(notes(&one_out.records()), [start(0, a, 1)]);
+                    assert!(!c.ring.is_empty());
+                    two.drain(&mut two.out(), 1, false);
+                    let records = two_out.records();
+                    assert_eq!(notes(&records), [start(0, b, 1), start(0, c, RUN)]);
+                    assert_eq!(samples(&records), 1);
+                    assert!(c.ring.is_empty());
+                });
+            });
+        });
     }
 
     #[test]
@@ -933,24 +948,23 @@ mod tests {
     fn a_panicking_state_stops_the_ticking() {
         static TABLE: Table = Table::new(64);
         let (rec, out) = rec(&TABLE);
-        let reg = publish(
+        registered(
             &TABLE,
             claim(rec.owner, 0, 0x1000),
             Box::new(|| panic!("a state that panics")),
-        )
-        .unwrap();
-        let mut sent = Vec::new();
-        assert!(step(&rec, 0, 1, &mut sent).is_err());
-        assert!(sent.is_empty());
-        // samplerのスレッドはここで止め、最後の吸い出しで閉じる
-        rec.close();
-        assert!(matches!(out.records().last(), Some(Record::Beat(_))));
-        assert!(rec.result().is_err());
+            |_| {
+                let mut sent = Vec::new();
+                assert!(step(&rec, 0, 1, &mut sent).is_err());
+                assert!(sent.is_empty());
+                // samplerのスレッドはここで止め、最後の吸い出しで閉じる
+                rec.close();
+                assert!(matches!(out.records().last(), Some(Record::Beat(_))));
+                assert!(rec.result().is_err());
+            },
+        );
         // 表のmutexは毒を持たず、表は使える
-        drop(TABLE.retire(reg));
         let next = TABLE.open();
-        let other = publish(&TABLE, claim(next, 1, 0x1000), Box::new(|| RUN)).unwrap();
-        drop(TABLE.retire(other));
+        retired(&TABLE, claim(next, 1, 0x1000), Box::new(|| RUN));
     }
 
     #[test]
@@ -967,20 +981,14 @@ mod tests {
         }
         let owner = TABLE.open();
         let held = TakesTheLock;
-        let reg = publish(
+        let reg = retired(
             &TABLE,
             claim(owner, 0, 0x1000),
             Box::new(move || {
                 let _ = &held;
                 RUN
             }),
-        )
-        .unwrap();
-        drop(Guard {
-            table: &TABLE,
-            reg,
-            blocked: false,
-        });
+        );
         assert!(DROPPED.load(SeqCst));
         assert!(!reg.live());
     }
@@ -989,16 +997,25 @@ mod tests {
     fn the_last_drain_closes_the_owner() {
         static TABLE: Table = Table::new(64);
         let (rec, out) = rec(&TABLE);
-        let reg = publish(&TABLE, claim(rec.owner, 0, 0x1000), Box::new(|| RUN)).unwrap();
-        rec.close();
-        let records = out.records();
-        assert!(matches!(records.last(), Some(Record::Beat(_))));
-        // 閉じた持ち主の登録は断り、閉じた後の吸い出しは何も書かない
-        assert!(publish(&TABLE, claim(rec.owner, 1, 0x8000), Box::new(|| RUN)).is_err());
-        rec.close();
-        assert_eq!(out.records().len(), records.len());
-        assert!(rec.result().is_ok());
-        drop(TABLE.retire(reg));
+        registered(
+            &TABLE,
+            claim(rec.owner, 0, 0x1000),
+            Box::new(|| RUN),
+            |_| {
+                rec.close();
+                let records = out.records();
+                assert!(matches!(records.last(), Some(Record::Beat(_))));
+                // 閉じた持ち主の登録は断り、閉じた後の吸い出しは何も書かない
+                let refused =
+                    TABLE.published(claim(rec.owner, 1, 0x8000), Box::new(|| RUN), |reg| {
+                        reg.is_none()
+                    });
+                assert!(refused);
+                rec.close();
+                assert_eq!(out.records().len(), records.len());
+                assert!(rec.result().is_ok());
+            },
+        );
     }
 
     #[test]
@@ -1008,17 +1025,16 @@ mod tests {
 7ffffffdd000-7ffffffff000 rw-p 00000000 00:00 0                          [stack]
 ";
         // 無名の`rw-p`の行の上で呼んだ最初のスレッドは登録しない
-        assert_eq!(first_range(maps, 0x7f00_0000_8000), None);
+        assert_eq!(maps::stack_line_of(maps, 0x7f00_0000_8000 - 1), None);
         assert_eq!(
-            first_range(maps, 0x7fff_ffff_e000),
+            maps::stack_line_of(maps, 0x7fff_ffff_e000 - 1),
             Some((0x7fff_fffd_d000, 0x7fff_ffff_f000))
         );
         // `hi`は範囲の終わりでよく、`hi - 1`の行を取る
         assert_eq!(
-            first_range(maps, 0x7fff_ffff_f000),
+            maps::stack_line_of(maps, 0x7fff_ffff_f000 - 1),
             Some((0x7fff_fffd_d000, 0x7fff_ffff_f000))
         );
-        assert_eq!(first_range(maps, 0), None);
     }
 
     #[test]
@@ -1026,84 +1042,87 @@ mod tests {
         static TABLE: Table = Table::new(64);
         static READS: AtomicUsize = AtomicUsize::new(0);
         let (rec, _out) = rec(&TABLE);
-        let reg = publish(
-            &TABLE,
-            Claim {
-                owner: rec.owner,
-                id: 0,
-                stake: Stake::made_up(0x8000, 0x9000, 0x9000, 0x8000, true),
-            },
-            Box::new(|| RUN),
-        )
-        .unwrap();
-        let maps = "6000-9000 rw-p 00000000 00:00 0 [stack]\n";
-        let mut first = FirstLine {
-            seen: None,
-            mark: TABLE.foreign(),
+        let claim = Claim {
+            owner: rec.owner,
+            id: 0,
+            stake: Stake::made_up(0x8000, 0x9000, 0x9000, 0x8000, true),
         };
+        let maps = "6000-9000 rw-p 00000000 00:00 0 [stack]\n";
         let read = |first: &mut FirstLine| {
             if let Some(reg) = first.due(TABLE.foreign()) {
                 READS.fetch_add(1, SeqCst);
-                if let Some((start, _)) = first_range(maps, reg.hi) {
+                if let Some((start, _)) = maps::stack_line_of(maps, reg.hi - 1) {
                     TABLE.lower(reg, Line::made_up(start));
                 }
             }
         };
-        let mut sent = Vec::new();
-        // 前の刻みが`first`の項目を見るまでは読まない
-        assert!(TABLE.lookup(0x100).is_none());
-        read(&mut first);
-        assert_eq!(READS.load(SeqCst), 0);
-        first.seen = step(&rec, 0, 1, &mut sent).ok().unwrap();
-        assert!(first.seen.is_some_and(|seen| std::ptr::eq(seen, reg)));
-        read(&mut first);
-        assert_eq!(READS.load(SeqCst), 1);
-        assert_eq!(reg.lo(), 0x6000);
-        // 外れが増えなければ読み直さない
-        read(&mut first);
-        assert_eq!(READS.load(SeqCst), 1);
-        assert!(TABLE.lookup(0x5000).is_none());
-        read(&mut first);
-        assert_eq!(READS.load(SeqCst), 2);
-        drop(TABLE.retire(reg));
+        registered(&TABLE, claim, Box::new(|| RUN), |reg| {
+            let mut first = FirstLine {
+                seen: None,
+                mark: TABLE.foreign(),
+            };
+            let mut sent = Vec::new();
+            // 前の刻みが`first`の項目を見るまでは読まない
+            assert!(TABLE.lookup(0x100).is_none());
+            read(&mut first);
+            assert_eq!(READS.load(SeqCst), 0);
+            first.seen = step(&rec, 0, 1, &mut sent).ok().unwrap();
+            assert!(first.seen.is_some_and(|seen| std::ptr::eq(seen, reg)));
+            read(&mut first);
+            assert_eq!(READS.load(SeqCst), 1);
+            assert_eq!(reg.lo(), 0x6000);
+            // 外れが増えなければ読み直さない
+            read(&mut first);
+            assert_eq!(READS.load(SeqCst), 1);
+            assert!(TABLE.lookup(0x5000).is_none());
+            read(&mut first);
+            assert_eq!(READS.load(SeqCst), 2);
+        });
     }
 
     #[test]
     fn a_registration_starts_at_the_pass_that_sees_it() {
         static TABLE: Table = Table::new(64);
         let (rec, out) = rec(&TABLE);
-        let reg = publish(&TABLE, claim(rec.owner, 6, 0x1000), Box::new(|| RUN)).unwrap();
-        let mut sent = Vec::new();
-        step(&rec, 4, 5, &mut sent).ok().unwrap();
-        assert_eq!(sent, [6]);
-        // 送ったシグナルへのハンドラの採取
-        assert!(reg.ring.push(&sample_words(5, 0x500)));
-        rec.drain(&mut rec.out(), 5, false);
-        let records = of(&out.records(), reg);
-        assert_eq!(records.first(), Some(&start(4, reg, RUN)));
-        assert!(matches!(records.as_slice(), [_, Record::Sample(sample)] if sample.tick == 5));
-        step(&rec, 5, 6, &mut sent).ok().unwrap();
-        rec.drain(&mut rec.out(), 6, false);
-        let starts = out
-            .records()
-            .iter()
-            .filter(|record| matches!(record, Record::Start(_)))
-            .count();
-        assert_eq!(starts, 1);
-        drop(TABLE.retire(reg));
+        registered(
+            &TABLE,
+            claim(rec.owner, 6, 0x1000),
+            Box::new(|| RUN),
+            |reg| {
+                let mut sent = Vec::new();
+                step(&rec, 4, 5, &mut sent).ok().unwrap();
+                assert_eq!(sent, [6]);
+                // 送ったシグナルへのハンドラの採取
+                assert!(reg.ring.push(&sample_words(5, 0x500)));
+                rec.drain(&mut rec.out(), 5, false);
+                let records = of(&out.records(), reg);
+                assert_eq!(records.first(), Some(&start(4, reg, RUN)));
+                assert!(
+                    matches!(records.as_slice(), [_, Record::Sample(sample)] if sample.tick == 5)
+                );
+                step(&rec, 5, 6, &mut sent).ok().unwrap();
+                rec.drain(&mut rec.out(), 6, false);
+                let starts = out
+                    .records()
+                    .iter()
+                    .filter(|record| matches!(record, Record::Start(_)))
+                    .count();
+                assert_eq!(starts, 1);
+            },
+        );
     }
 
     #[test]
     fn a_start_carries_the_state_read() {
         static TABLE: Table = Table::new(64);
         let (rec, out) = rec(&TABLE);
-        let reg = publish(&TABLE, claim(rec.owner, 2, 0x1000), Box::new(|| 1)).unwrap();
-        let mut sent = Vec::new();
-        step(&rec, 0, 1, &mut sent).ok().unwrap();
-        rec.drain(&mut rec.out(), 1, false);
-        assert_eq!(notes(&out.records()), [start(0, reg, 1)]);
-        assert!(sent.is_empty());
-        drop(TABLE.retire(reg));
+        registered(&TABLE, claim(rec.owner, 2, 0x1000), Box::new(|| 1), |reg| {
+            let mut sent = Vec::new();
+            step(&rec, 0, 1, &mut sent).ok().unwrap();
+            rec.drain(&mut rec.out(), 1, false);
+            assert_eq!(notes(&out.records()), [start(0, reg, 1)]);
+            assert!(sent.is_empty());
+        });
     }
 
     #[test]
@@ -1111,49 +1130,70 @@ mod tests {
         static TABLE: Table = Table::new(64);
         let (rec, out) = rec(&TABLE);
         let state = Arc::new(AtomicU8::new(RUN));
-        let reg = publish(&TABLE, claim(rec.owner, 0, 0x1000), state_of(&state)).unwrap();
-        let mut sent = Vec::new();
-        step(&rec, 0, 5, &mut sent).ok().unwrap();
-        state.store(2, SeqCst);
-        step(&rec, 5, 9, &mut sent).ok().unwrap();
-        rec.drain(&mut rec.out(), 9, false);
-        assert_eq!(
-            notes(&out.records()),
-            [start(0, reg, RUN), noted(5, reg, 2)]
+        registered(
+            &TABLE,
+            claim(rec.owner, 0, 0x1000),
+            state_of(&state),
+            |reg| {
+                let mut sent = Vec::new();
+                step(&rec, 0, 5, &mut sent).ok().unwrap();
+                state.store(2, SeqCst);
+                step(&rec, 5, 9, &mut sent).ok().unwrap();
+                rec.drain(&mut rec.out(), 9, false);
+                assert_eq!(
+                    notes(&out.records()),
+                    [start(0, reg, RUN), noted(5, reg, 2)]
+                );
+            },
         );
-        drop(TABLE.retire(reg));
     }
 
     #[test]
     fn a_retired_registration_ends_once() {
         static TABLE: Table = Table::new(64);
         let (rec, out) = rec(&TABLE);
-        let reg = publish(&TABLE, claim(rec.owner, 0, 0x1000), Box::new(|| RUN)).unwrap();
         let mut sent = Vec::new();
-        step(&rec, 0, 1, &mut sent).ok().unwrap();
-        drop(TABLE.retire(reg));
+        let reg = registered(
+            &TABLE,
+            claim(rec.owner, 0, 0x1000),
+            Box::new(|| RUN),
+            |reg| {
+                step(&rec, 0, 1, &mut sent).ok().unwrap();
+                reg
+            },
+        );
         // どの巡りもまだ退いたのを見ていないので、`End`はなく、項目は残り、輪は溜めに返らない
         rec.drain(&mut rec.out(), 1, false);
         assert_eq!(notes(&out.records()), [start(0, reg, RUN)]);
-        let other = publish(&TABLE, claim(rec.owner, 1, 0x8000), Box::new(|| 1)).unwrap();
-        assert!(!std::ptr::eq(other.ring, reg.ring));
-        step(&rec, 1, 2, &mut sent).ok().unwrap();
-        rec.drain(&mut rec.out(), 2, false);
-        assert_eq!(
-            notes(&of(&out.records(), reg)),
-            [start(0, reg, RUN), end(1, reg)]
+        registered(
+            &TABLE,
+            claim(rec.owner, 1, 0x8000),
+            Box::new(|| 1),
+            |other| {
+                assert!(!std::ptr::eq(other.ring, reg.ring));
+                step(&rec, 1, 2, &mut sent).ok().unwrap();
+                rec.drain(&mut rec.out(), 2, false);
+                assert_eq!(
+                    notes(&of(&out.records(), reg)),
+                    [start(0, reg, RUN), end(1, reg)]
+                );
+                // 項目は除かれ、輪は溜めに返った
+                registered(
+                    &TABLE,
+                    claim(rec.owner, 2, 0x10000),
+                    Box::new(|| 1),
+                    |third| {
+                        assert!(std::ptr::eq(third.ring, reg.ring));
+                        step(&rec, 2, 3, &mut sent).ok().unwrap();
+                        rec.drain(&mut rec.out(), 3, false);
+                        assert_eq!(
+                            notes(&of(&out.records(), reg)),
+                            [start(0, reg, RUN), end(1, reg)]
+                        );
+                    },
+                );
+            },
         );
-        // 項目は除かれ、輪は溜めに返った
-        let third = publish(&TABLE, claim(rec.owner, 2, 0x10000), Box::new(|| 1)).unwrap();
-        assert!(std::ptr::eq(third.ring, reg.ring));
-        step(&rec, 2, 3, &mut sent).ok().unwrap();
-        rec.drain(&mut rec.out(), 3, false);
-        assert_eq!(
-            notes(&of(&out.records(), reg)),
-            [start(0, reg, RUN), end(1, reg)]
-        );
-        drop(TABLE.retire(other));
-        drop(TABLE.retire(third));
     }
 
     #[test]
@@ -1162,16 +1202,14 @@ mod tests {
         let (rec, out) = rec(&TABLE);
         let mut sent = Vec::new();
         step(&rec, 0, 1, &mut sent).ok().unwrap();
-        let reg = publish(&TABLE, claim(rec.owner, 0, 0x1000), Box::new(|| RUN)).unwrap();
-        drop(TABLE.retire(reg));
+        let reg = retired(&TABLE, claim(rec.owner, 0, 0x1000), Box::new(|| RUN));
         step(&rec, 1, 2, &mut sent).ok().unwrap();
         rec.drain(&mut rec.out(), 2, false);
         assert!(of(&out.records(), reg).is_empty());
         assert!(sent.is_empty());
         // 吸い出しが項目を除き、輪は溜めに返った
-        let next = publish(&TABLE, claim(rec.owner, 1, 0x1000), Box::new(|| 1)).unwrap();
+        let next = retired(&TABLE, claim(rec.owner, 1, 0x1000), Box::new(|| 1));
         assert!(std::ptr::eq(next.ring, reg.ring));
-        drop(TABLE.retire(next));
     }
 
     /// 同じ番号の2つの登録が重なって生きる。同じ記録を分け合うテストのrunで起きる。読み手が`Same`を同じ登録の直前の
@@ -1181,15 +1219,18 @@ mod tests {
         static TABLE: Table = Table::new(64);
         let (rec, out) = rec(&TABLE);
         let run = Arc::new(AtomicU8::new(RUN));
-        let a = publish(&TABLE, claim(rec.owner, 0, 0x1000), state_of(&run)).unwrap();
-        let b = publish(&TABLE, claim(rec.owner, 0, 0x8000), state_of(&run)).unwrap();
-        let mut sent = Vec::new();
-        step(&rec, 0, 1, &mut sent).ok().unwrap();
-        assert!(a.ring.push(&sample_words(1, 0xaaa)));
-        assert!(a.ring.push(&sample_words(3, 0xbbb)));
-        assert!(b.ring.push(&sample_words(2, 0xbbb)));
-        assert!(b.ring.push(&sample_words(4, 0xbbb)));
-        rec.drain(&mut rec.out(), 4, false);
+        let (a, b) = registered(&TABLE, claim(rec.owner, 0, 0x1000), state_of(&run), |a| {
+            registered(&TABLE, claim(rec.owner, 0, 0x8000), state_of(&run), |b| {
+                let mut sent = Vec::new();
+                step(&rec, 0, 1, &mut sent).ok().unwrap();
+                assert!(a.ring.push(&sample_words(1, 0xaaa)));
+                assert!(a.ring.push(&sample_words(3, 0xbbb)));
+                assert!(b.ring.push(&sample_words(2, 0xbbb)));
+                assert!(b.ring.push(&sample_words(4, 0xbbb)));
+                rec.drain(&mut rec.out(), 4, false);
+                (a, b)
+            })
+        });
         let mut last: HashMap<u64, u64> = HashMap::new();
         let mut resolved = Vec::new();
         for record in out.records() {
@@ -1213,8 +1254,6 @@ mod tests {
                 (4, b.reg, 0xbbb)
             ]
         );
-        drop(TABLE.retire(a));
-        drop(TABLE.retire(b));
     }
 
     #[test]
@@ -1222,61 +1261,83 @@ mod tests {
         static TABLE: Table = Table::new(64);
         let (rec, out) = rec(&TABLE);
         let state = Arc::new(AtomicU8::new(RUN));
-        let reg = publish(&TABLE, claim(rec.owner, 0, 0x1000), state_of(&state)).unwrap();
-        let mut sent = Vec::new();
-        step(&rec, 0, 5, &mut sent).ok().unwrap();
-        state.store(1, SeqCst);
-        step(&rec, 5, 6, &mut sent).ok().unwrap();
-        // 刻み5のシグナルへの採取が、刻み5の`State`と同じ吸い出しに入る
-        assert!(reg.ring.push(&sample_words(5, 0x500)));
-        rec.drain(&mut rec.out(), 6, false);
-        let records = of(&out.records(), reg);
-        assert!(
-            matches!(
-                records.as_slice(),
-                [Record::Start(_), Record::Sample(sample), Record::State(state)]
-                    if sample.tick == 5 && state.tick == 5
-            ),
-            "{records:?}"
+        registered(
+            &TABLE,
+            claim(rec.owner, 0, 0x1000),
+            state_of(&state),
+            |reg| {
+                let mut sent = Vec::new();
+                step(&rec, 0, 5, &mut sent).ok().unwrap();
+                state.store(1, SeqCst);
+                step(&rec, 5, 6, &mut sent).ok().unwrap();
+                // 刻み5のシグナルへの採取が、刻み5の`State`と同じ吸い出しに入る
+                assert!(reg.ring.push(&sample_words(5, 0x500)));
+                rec.drain(&mut rec.out(), 6, false);
+                let records = of(&out.records(), reg);
+                assert!(
+                    matches!(
+                        records.as_slice(),
+                        [Record::Start(_), Record::Sample(sample), Record::State(state)]
+                            if sample.tick == 5 && state.tick == 5
+                    ),
+                    "{records:?}"
+                );
+            },
         );
-        drop(TABLE.retire(reg));
     }
 
     #[test]
     fn same_is_forgotten_at_the_end() {
         static TABLE: Table = Table::new(64);
         let (rec, out) = rec(&TABLE);
-        let reg = publish(&TABLE, claim(rec.owner, 0, 0x1000), Box::new(|| RUN)).unwrap();
         let mut sent = Vec::new();
-        step(&rec, 0, 1, &mut sent).ok().unwrap();
-        assert!(reg.ring.push(&sample_words(1, 0x100)));
-        rec.drain(&mut rec.out(), 1, false);
-        assert!(rec.out().last.contains_key(&reg.reg));
-        drop(TABLE.retire(reg));
+        let reg = registered(
+            &TABLE,
+            claim(rec.owner, 0, 0x1000),
+            Box::new(|| RUN),
+            |reg| {
+                step(&rec, 0, 1, &mut sent).ok().unwrap();
+                assert!(reg.ring.push(&sample_words(1, 0x100)));
+                rec.drain(&mut rec.out(), 1, false);
+                assert!(rec.out().last.contains_key(&reg.reg));
+                reg
+            },
+        );
         step(&rec, 1, 2, &mut sent).ok().unwrap();
         rec.drain(&mut rec.out(), 2, false);
         assert_eq!(notes(&of(&out.records(), reg)).last(), Some(&end(1, reg)));
         assert!(!rec.out().last.contains_key(&reg.reg));
         // 閉じるときは、生きた登録の直前の採取も忘れる
-        let live = publish(&TABLE, claim(rec.owner, 1, 0x8000), Box::new(|| RUN)).unwrap();
-        step(&rec, 2, 3, &mut sent).ok().unwrap();
-        assert!(live.ring.push(&sample_words(3, 0x300)));
-        rec.drain(&mut rec.out(), 3, false);
-        assert!(rec.out().last.contains_key(&live.reg));
-        rec.close();
-        assert!(rec.out().last.is_empty());
-        drop(TABLE.retire(live));
+        registered(
+            &TABLE,
+            claim(rec.owner, 1, 0x8000),
+            Box::new(|| RUN),
+            |live| {
+                step(&rec, 2, 3, &mut sent).ok().unwrap();
+                assert!(live.ring.push(&sample_words(3, 0x300)));
+                rec.drain(&mut rec.out(), 3, false);
+                assert!(rec.out().last.contains_key(&live.reg));
+                rec.close();
+                assert!(rec.out().last.is_empty());
+            },
+        );
     }
 
     #[test]
     fn a_retired_registration_is_never_signalled() {
         static TABLE: Table = Table::new(64);
         let (rec, out) = rec(&TABLE);
-        let reg = publish(&TABLE, claim(rec.owner, 9, 0x1000), Box::new(|| RUN)).unwrap();
         let mut sent = Vec::new();
-        step(&rec, 0, 1, &mut sent).ok().unwrap();
-        assert_eq!(sent, [9]);
-        drop(TABLE.retire(reg));
+        let reg = registered(
+            &TABLE,
+            claim(rec.owner, 9, 0x1000),
+            Box::new(|| RUN),
+            |reg| {
+                step(&rec, 0, 1, &mut sent).ok().unwrap();
+                assert_eq!(sent, [9]);
+                reg
+            },
+        );
         step(&rec, 1, 2, &mut sent).ok().unwrap();
         step(&rec, 2, 3, &mut sent).ok().unwrap();
         assert_eq!(sent, [9]);
@@ -1299,19 +1360,20 @@ mod tests {
                 1
             })
         };
-        let first = publish(&TABLE, claim(rec.owner, 0, 0x1000), state).unwrap();
-        let reg = publish(&TABLE, claim(rec.owner, 1, 0x8000), Box::new(|| 1)).unwrap();
-        let mut sent = Vec::new();
-        step(&rec, 0, 1, &mut sent).ok().unwrap();
-        drop(TABLE.retire(reg));
-        panics.store(true, SeqCst);
-        assert!(step(&rec, 1, 2, &mut sent).is_err());
-        rec.close();
-        assert_eq!(
-            notes(&of(&out.records(), reg)),
-            [start(0, reg, 1), end(1, reg)]
-        );
-        drop(TABLE.retire(first));
+        registered(&TABLE, claim(rec.owner, 0, 0x1000), state, |_| {
+            let mut sent = Vec::new();
+            let reg = registered(&TABLE, claim(rec.owner, 1, 0x8000), Box::new(|| 1), |reg| {
+                step(&rec, 0, 1, &mut sent).ok().unwrap();
+                reg
+            });
+            panics.store(true, SeqCst);
+            assert!(step(&rec, 1, 2, &mut sent).is_err());
+            rec.close();
+            assert_eq!(
+                notes(&of(&out.records(), reg)),
+                [start(0, reg, 1), end(1, reg)]
+            );
+        });
     }
 
     /// 書き込みが一度失敗したら、後の書き込みが成功しうるときも、もう何も書かない。輪は吸い出し続け、退いた登録の
@@ -1321,21 +1383,28 @@ mod tests {
         static TABLE: Table = Table::new(64);
         let out = Flaky::default();
         let rec = Rec::with(&TABLE, Box::new(out.clone()), HZ, &["run"], 0, None).unwrap();
-        let reg = publish(&TABLE, claim(rec.owner, 0, 0x1000), Box::new(|| RUN)).unwrap();
         let mut sent = Vec::new();
-        step(&rec, 0, 1, &mut sent).ok().unwrap();
-        assert!(reg.ring.push(&sample_words(1, 0x100)));
-        out.fail.store(true, SeqCst);
-        rec.drain(&mut rec.out(), 1, false);
-        let torn = out.bytes.lock().unwrap().len();
-        assert!(rec.out().error.is_some());
-        assert!(reg.ring.is_empty());
-        // 次の吸い出しは輪を写すが、ファイルに書かない
-        step(&rec, 1, 2, &mut sent).ok().unwrap();
-        assert!(reg.ring.push(&sample_words(2, 0x200)));
-        rec.drain(&mut rec.out(), 2, false);
-        assert!(reg.ring.is_empty());
-        drop(TABLE.retire(reg));
+        let mut torn = 0;
+        let reg = registered(
+            &TABLE,
+            claim(rec.owner, 0, 0x1000),
+            Box::new(|| RUN),
+            |reg| {
+                step(&rec, 0, 1, &mut sent).ok().unwrap();
+                assert!(reg.ring.push(&sample_words(1, 0x100)));
+                out.fail.store(true, SeqCst);
+                rec.drain(&mut rec.out(), 1, false);
+                torn = out.bytes.lock().unwrap().len();
+                assert!(rec.out().error.is_some());
+                assert!(reg.ring.is_empty());
+                // 次の吸い出しは輪を写すが、ファイルに書かない
+                step(&rec, 1, 2, &mut sent).ok().unwrap();
+                assert!(reg.ring.push(&sample_words(2, 0x200)));
+                rec.drain(&mut rec.out(), 2, false);
+                assert!(reg.ring.is_empty());
+                reg
+            },
+        );
         step(&rec, 2, 3, &mut sent).ok().unwrap();
         // `Load`も書かない。samplerのスレッドを持たない記録は、落とすと最後の吸い出しで閉じる
         let recording = Recording {
@@ -1347,9 +1416,8 @@ mod tests {
         assert_eq!(out.bytes.lock().unwrap().len(), torn);
         // 退いた登録の輪は溜めに返った
         let next = TABLE.open();
-        let other = publish(&TABLE, claim(next, 1, 0x1000), Box::new(|| 1)).unwrap();
+        let other = retired(&TABLE, claim(next, 1, 0x1000), Box::new(|| 1));
         assert!(std::ptr::eq(other.ring, reg.ring));
-        drop(TABLE.retire(other));
         let error = rec.result().unwrap_err();
         assert_eq!(error.to_string(), "the disk is full");
     }
@@ -1359,18 +1427,18 @@ mod tests {
     fn the_close_writes_no_end() {
         static TABLE: Table = Table::new(64);
         let (rec, out) = rec(&TABLE);
-        let reg = publish(&TABLE, claim(rec.owner, 0, 0x1000), Box::new(|| 1)).unwrap();
         let mut sent = Vec::new();
-        step(&rec, 0, 1, &mut sent).ok().unwrap();
-        drop(TABLE.retire(reg));
+        let reg = registered(&TABLE, claim(rec.owner, 0, 0x1000), Box::new(|| 1), |reg| {
+            step(&rec, 0, 1, &mut sent).ok().unwrap();
+            reg
+        });
         rec.close();
         let records = out.records();
         assert_eq!(notes(&of(&records, reg)), [start(0, reg, 1)]);
         assert!(matches!(records.last(), Some(Record::Beat(_))));
         // 閉じるときに、退いた項目は除かれ、輪は溜めに返った
         let next = TABLE.open();
-        let other = publish(&TABLE, claim(next, 1, 0x1000), Box::new(|| 1)).unwrap();
+        let other = retired(&TABLE, claim(next, 1, 0x1000), Box::new(|| 1));
         assert!(std::ptr::eq(other.ring, reg.ring));
-        drop(TABLE.retire(other));
     }
 }

@@ -125,6 +125,19 @@ pub(crate) fn holds(lo: usize, hi: usize, top: usize) -> bool {
     lo < hi && hi <= top
 }
 
+/// `Table::published`の中で、登録を退ける守り。状態の閉包は、退いてmutexを放した後に落とす。
+struct Retire<'a> {
+    table: &'a Table,
+    reg: &'static Reg,
+}
+
+impl Drop for Retire<'_> {
+    fn drop(&mut self) {
+        let state = self.table.retire(self.reg);
+        drop(state);
+    }
+}
+
 /// mutexの下の、1つの登録の項目。
 struct Entry {
     reg: &'static Reg,
@@ -243,7 +256,7 @@ impl Table {
     /// 登録を置く。断ったときは、登録しないで動いた本体として数える。同じスレッドの生きた登録は、ハンドルが同じか
     /// 範囲が`hi`を持つもので、どちらでも入れ子として断る。Linuxの最初のスレッドの範囲は、スタックが伸びても`lower`
     /// が下げるまで古い`lo`を持つので、範囲だけでは入れ子を見落としうる。
-    pub(crate) fn publish(&self, claim: Claim, state: StateFn) -> Result<&'static Reg, Refusal> {
+    fn publish(&self, claim: Claim, state: StateFn) -> Result<&'static Reg, Refusal> {
         let stake = &claim.stake;
         let mut shared = self.shared();
         let refusal = if !stake.holds() {
@@ -301,8 +314,25 @@ impl Table {
         Ok(reg)
     }
 
+    /// 登録を置いて`body`を動かし、`body`が戻るときにも巻き戻るときにも退ける。断ったときは、登録せずに`body`を
+    /// `None`で動かす。置くことと退くことはこのファイルの外からはこの関数でしかできず、退くのはこの関数の中の
+    /// 守りなので、生きた`Reg`を残したまま`body`の外へ出る道はない。`Stake`は`Send`でないので、`body`はその
+    /// 範囲とハンドルを読んだスレッドで動き、そのスレッドは退くまで終わらない (docs/spec/profile.mdの「信頼の一覧」)。
+    pub(crate) fn published<R>(
+        &self,
+        claim: Claim,
+        state: StateFn,
+        body: impl FnOnce(Option<&'static Reg>) -> R,
+    ) -> R {
+        let Ok(reg) = self.publish(claim, state) else {
+            return body(None);
+        };
+        let _retire = Retire { table: self, reg };
+        body(Some(reg))
+    }
+
     /// 登録を退ける。`live`を下ろしてから枠を空にし、状態の閉包を取り出して返す。呼ぶ側はそれをmutexの外で落とす。
-    pub(crate) fn retire(&self, reg: &'static Reg) -> Option<StateFn> {
+    fn retire(&self, reg: &'static Reg) -> Option<StateFn> {
         let mut shared = self.shared();
         let at = shared
             .regs

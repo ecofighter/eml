@@ -9,7 +9,7 @@ use std::ptr;
 use std::sync::atomic::AtomicPtr;
 use std::sync::atomic::Ordering::SeqCst;
 
-use crate::sampler::first_range;
+use crate::maps;
 use crate::table::{Reg, holds};
 
 pub(crate) use os::{block_prof, install, pthread_kill_reg, spawn, stake, unblock_prof};
@@ -130,10 +130,13 @@ impl Line {
     }
 }
 
-/// `/proc/self/maps`の、`hi - 1`を持つ読める`[stack]`の行の始まりと終わり。
+/// `/proc/self/maps`の、`hi - 1`を持つ読める`[stack]`の行の始まりと終わり。Linuxの最初のスレッドの範囲はこの行で
+/// 決める。glibcの下の端は、下に別の写像が置かれると動くので使わない。最初のスレッドが`[stack]`の外 (ヒープの領域や
+/// fibreのスタック) で呼べば`None`で、登録せずに動く。刻みの読み直しも同じ関数を使う (docs/spec/profile.mdの
+/// 「登録の表」)。
 fn stack_line(hi: usize) -> Option<(usize, usize)> {
     let text = fs::read_to_string("/proc/self/maps").ok()?;
-    first_range(&text, hi)
+    maps::stack_line_of(&text, hi.checked_sub(1)?)
 }
 
 /// `/proc/self/maps`を読み直し、`hi - 1`を持つ`[stack]`の行の始まりを返す。行がなければ`None`である。

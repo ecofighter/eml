@@ -509,26 +509,27 @@ mod tests {
             id: 0,
             stake: Stake::made_up(BASE, start.hi, start.hi, 0, false),
         };
-        let reg = table.publish(claim, Box::new(|| 0)).unwrap();
-        KEPT.lock().unwrap().push(reg);
-        reg.tick.store(9, SeqCst);
-        let at = Interrupted {
-            pc: 0x77,
-            fp: start.fp,
-            sp: BASE,
-            lr: Some(3),
-        };
-        sample(&mem, reg, at, 5);
-        let mut words = Vec::new();
-        reg.ring.pop(&mut words);
-        assert_eq!(words.get(1), Some(&5));
-        let samples = decode(&words, reg.reg);
-        assert_eq!(samples.len(), 1);
-        assert_eq!(
-            (samples[0].tick, samples[0].pc, samples[0].walk),
-            (5, 0x77, Walk::Top)
-        );
-        drop(table.retire(reg));
+        table.published(claim, Box::new(|| 0), |reg| {
+            let reg = reg.unwrap();
+            KEPT.lock().unwrap().push(reg);
+            reg.tick.store(9, SeqCst);
+            let at = Interrupted {
+                pc: 0x77,
+                fp: start.fp,
+                sp: BASE,
+                lr: Some(3),
+            };
+            sample(&mem, reg, at, 5);
+            let mut words = Vec::new();
+            reg.ring.pop(&mut words);
+            assert_eq!(words.get(1), Some(&5));
+            let samples = decode(&words, reg.reg);
+            assert_eq!(samples.len(), 1);
+            assert_eq!(
+                (samples[0].tick, samples[0].pc, samples[0].walk),
+                (5, 0x77, Walk::Top)
+            );
+        });
     }
 
     #[test]
