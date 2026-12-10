@@ -175,12 +175,12 @@ pub(crate) struct Interrupted {
 /// 番地と数の2語が続く。輪に書くのも読むのもこのファイルだけである。
 const HEAD: usize = 7;
 
-/// ハンドラの採取。`reg`の登録のスレッドの鎖を`mem`を通してたどり、記録を`reg`の輪に書く。輪が一杯なら`lost`を
-/// 増やす。たどった記録の数を`walked`に置き、samplerのスレッドがそれを休みに換える。枠の並びはこの関数の枠に置き、
-/// 登録を引く関数の枠には置かない。登録のないスレッドに届いたシグナルの道を小さく保つためである
-/// (docs/spec/profile.mdの「ハンドラ」)。
+/// ハンドラの採取。`reg`の登録のスレッドの鎖を`mem`を通してたどり、答えたシグナルの刻み`tick`を付けた記録を`reg`の
+/// 輪に書く。輪が一杯なら`lost`を増やす。たどった記録の数を`walked`に置き、samplerのスレッドがそれを休みに換える。
+/// 枠の並びはこの関数の枠に置き、登録を引く関数の枠には置かない。登録のないスレッドに届いたシグナルの道を小さく
+/// 保つためである (docs/spec/profile.mdの「ハンドラ」)。
 #[inline(never)]
-pub(crate) fn sample<W: Words>(mem: &W, reg: &Reg, at: Interrupted) {
+pub(crate) fn sample<W: Words>(mem: &W, reg: &Reg, at: Interrupted, tick: u64) {
     let mut stack = Stack::new();
     // aarch64は`lr`を、x86_64はスタックポインタの所の2語を残す。関数の入り口と`ret`では、その2語が呼んだ所である
     stack.set_aux(match at.lr {
@@ -206,7 +206,7 @@ pub(crate) fn sample<W: Words>(mem: &W, reg: &Reg, at: Interrupted) {
             | ((stack.leaf() as u64) << 16)
             | (u64::from(walk as u8) << 32)
             | (u64::from(u8::from(aux0.is_some()) | (u8::from(aux1.is_some()) << 1)) << 40),
-        reg.tick.load(SeqCst),
+        tick,
         lost,
         at.pc as u64,
         u64::from(stack.walked()),
@@ -491,6 +491,47 @@ mod tests {
         assert_eq!(walk(&mem, start, &mut stack), Walk::Top);
         assert_eq!(stack.slots().last(), Some((70, 3)));
         assert_eq!(stack.slots().nth(LEAF), Some((55, 1)));
+    }
+
+    /// 採取の頭の2語目は、ハンドラが答えたシグナルの刻みで、`Reg`の今の`tick`ではない。
+    #[test]
+    fn a_sample_carries_the_tick_it_answers() {
+        use crate::table::{Claim, Table};
+        use std::sync::Mutex;
+        /// Miriの漏れの検査は、staticから届く記憶を漏れと数えない。`Reg`はわざと解放しない
+        static KEPT: Mutex<Vec<&'static Reg>> = Mutex::new(Vec::new());
+        let (mem, start) = chain(&[1, 2], None);
+        let table = Table::new(64);
+        let owner = table.open();
+        let claim = Claim {
+            owner,
+            id: 0,
+            thread: 0,
+            lo: BASE,
+            hi: start.hi,
+            top: start.hi,
+            first: false,
+        };
+        let reg = table.publish(claim, Box::new(|| 0)).unwrap();
+        KEPT.lock().unwrap().push(reg);
+        reg.tick.store(9, SeqCst);
+        let at = Interrupted {
+            pc: 0x77,
+            fp: start.fp,
+            sp: BASE,
+            lr: Some(3),
+        };
+        sample(&mem, reg, at, 5);
+        let mut words = Vec::new();
+        reg.ring.pop(&mut words);
+        assert_eq!(words.get(1), Some(&5));
+        let samples = decode(&words, reg.reg);
+        assert_eq!(samples.len(), 1);
+        assert_eq!(
+            (samples[0].tick, samples[0].pc, samples[0].walk),
+            (5, 0x77, Walk::Top)
+        );
+        drop(table.retire(reg));
     }
 
     #[test]

@@ -263,7 +263,11 @@ announce () =
         .filter(|record| {
             matches!(
                 record,
-                Record::Sample(_) | Record::Same(_) | Record::State(_)
+                Record::Start(_)
+                    | Record::State(_)
+                    | Record::Sample(_)
+                    | Record::Same(_)
+                    | Record::End(_)
             )
         })
         .collect();

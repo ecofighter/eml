@@ -20,6 +20,7 @@ const DENY_FNS: &[(&str, &str)] = &[
     ("table.rs", "lookup"),
     ("table.rs", "lo"),
     ("table.rs", "live"),
+    ("table.rs", "asked"),
 ];
 
 /// シグナルの文脈の道に入る`impl`。空白を除いた`impl`の頭である。

@@ -2,7 +2,8 @@
 //! 記録`(種類: u8, 長さ: u32, 中身)`が続く。数はすべてリトルエンディアンである。読み手はどのバイト列でもpanicせず、
 //! 確かめていない長さから確保しない。切れた末尾、壊れた記録、知らない種類で止まり、それより前の記録はすべて読める
 //! (docs/implementation/architecture.mdの「`eml_prof`の内部」)。記録が名指すのはworkerの番号ではなく登録の番号`reg`
-//! である。workerの番号は、同じ記録を分け合うrunの間で繰り返すからである (docs/spec/profile.mdの「ファイル」)。
+//! である。workerの番号は、同じ記録を分け合うrun (テストのrunや、1つの`RunConfig`の写しで始めたいくつものrun) の
+//! 間で繰り返すからである (docs/spec/profile.mdの「ファイル」)。
 
 use std::error::Error;
 use std::fmt;

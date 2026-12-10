@@ -1,8 +1,9 @@
-//! 登録の表。ハンドラがlockを取らずに触れるのは、枠の読み、`foreign`への足し算、`Reg`の`live`、`lo`、`hi`の読みと、
-//! 自分の登録の輪、`walked`、`lost`への書き込みだけで、ほかの読み書きはすべて`lock`の下で行う。`walked`はsamplerの
-//! スレッドも`lock`の下で0と取り替えるので書き手が2つあるが、ハンドラの側は置くだけである。`Reg`と輪は解放せず、
-//! `Reg`は使い回さない。だから枠から読んだ空でない値は、いつでも生きた`Reg`を指す (docs/implementation/architecture.mdの
-//! 「`eml_prof`の内部」)。atomicの読み書きはすべて`SeqCst`で、弱い順序に頼る論証はない。
+//! 登録の表。ハンドラがlockを取らずに触れるのは、枠の読み、`foreign`への足し算、`Reg`の`live`、`lo`、`hi`、`tick`、
+//! `answered`の読みと、自分の登録の輪、`walked`、`lost`、`answered`への書き込みだけで、ほかの読み書きはすべて`lock`の
+//! 下で行う。`walked`はsamplerのスレッドも`lock`の下で0と取り替えるので書き手が2つあるが、ハンドラの側は置くだけで
+//! ある。`Reg`と輪は解放せず、`Reg`は使い回さない。だから枠から読んだ空でない値は、いつでも生きた`Reg`を指す
+//! (docs/implementation/architecture.mdの「`eml_prof`の内部」)。atomicの読み書きはすべて`SeqCst`で、弱い順序に頼る
+//! 論証はない。
 use std::ptr;
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize};
@@ -67,6 +68,20 @@ pub(crate) struct Reg {
         )
     )]
     pub(crate) lost: AtomicU64,
+    /// ハンドラが最後に答えた刻み。登録したときは0である。書くのも読むのも`Table::asked`、つまりこの登録のスレッドの
+    /// ハンドラだけである。
+    #[cfg_attr(
+        not(all(
+            any(target_os = "linux", target_os = "macos"),
+            any(target_arch = "x86_64", target_arch = "aarch64"),
+            not(miri)
+        )),
+        allow(
+            dead_code,
+            reason = "only the handler answers, and only targets with a sampler have it"
+        )
+    )]
+    answered: AtomicU64,
 }
 
 impl Reg {
@@ -197,7 +212,7 @@ struct Shared {
 
 pub(crate) struct Table {
     slots: [RegPtr; SLOTS],
-    /// 引いても登録が見つからなかったシグナルの数。
+    /// 採取しなかったSIGPROFの数。登録が見つからなかったものと、答えていないシグナルがなかったものである。
     foreign: AtomicU64,
     lock: Mutex<Shared>,
     /// 新しく作る輪の語の数。
@@ -232,7 +247,7 @@ impl Table {
         owner
     }
 
-    /// 引いても登録が見つからなかったシグナルの数。
+    /// 採取しなかったSIGPROFの数。登録が見つからなかったものと、答えていないシグナルがなかったものである。
     pub(crate) fn foreign(&self) -> u64 {
         self.foreign.load(SeqCst)
     }
@@ -283,6 +298,7 @@ impl Table {
             tick: AtomicU64::new(0),
             walked: AtomicU32::new(0),
             lost: AtomicU64::new(0),
+            answered: AtomicU64::new(0),
         }));
         shared.regs.push(Entry {
             reg,
@@ -347,6 +363,41 @@ impl Table {
         }
         self.foreign.fetch_add(1, SeqCst);
         None
+    }
+
+    /// ハンドラが、samplerのスレッドの送ったシグナルにまだ答えていなければ、その刻みを返して答えたことにする。答えて
+    /// いれば`foreign`を数えて`None`を返す。シグナルは送り手を持たないので、答えていない送りがない間に届いたSIGPROF
+    /// (外から届いたもの、同じスレッドの前の登録へ送られて遅れて届いたもの) は採取せず、答えていない送りがある間に届いた
+    /// 迷いのSIGPROFはその送りの答えになり、後から届く本物のシグナルが`foreign`に数えられる。どちらでも、どの採取も、その
+    /// 登録にシグナルを送った巡りに答え、1つの登録の採取の刻みは増える一方である (docs/spec/profile.mdの「ハンドラ」)。
+    /// `answered`の書き手はこの登録のスレッドのハンドラだけで、ハンドラの間はSIGPROFが塞がれるので、読みと書きの間に
+    /// 別の書き手は入らない。
+    #[cfg_attr(
+        not(all(
+            any(target_os = "linux", target_os = "macos"),
+            any(target_arch = "x86_64", target_arch = "aarch64"),
+            not(miri)
+        )),
+        allow(
+            dead_code,
+            reason = "only the handler answers, and only targets with a sampler have it"
+        )
+    )]
+    #[deny(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic
+    )]
+    pub(crate) fn asked(&self, reg: &Reg) -> Option<u64> {
+        let tick = reg.tick.load(SeqCst);
+        if tick == reg.answered.load(SeqCst) {
+            self.foreign.fetch_add(1, SeqCst);
+            return None;
+        }
+        reg.answered.store(tick, SeqCst);
+        Some(tick)
     }
 
     /// Linuxの最初のスレッドの範囲の下の端を`lo`まで下げる。その登録がまだ生きているときだけで、上げることはない。
@@ -733,6 +784,39 @@ mod tests {
             Seen::Gone(reg) => gone.push(reg),
         });
         gone
+    }
+
+    #[test]
+    fn a_signal_is_answered_once() {
+        let table = Table::new(4);
+        let owner = table.open();
+        let reg = publish(&table, claim(owner, 0, 0x1000, 0x2000));
+        let before = table.foreign();
+        reg.tick.store(5, SeqCst);
+        assert_eq!(table.asked(reg), Some(5));
+        assert_eq!(table.asked(reg), None);
+        reg.tick.store(6, SeqCst);
+        assert_eq!(table.asked(reg), Some(6));
+        assert_eq!(table.foreign(), before + 1);
+    }
+
+    #[test]
+    fn a_registration_never_signalled_answers_nothing() {
+        let table = Table::new(4);
+        let owner = table.open();
+        let reg = publish(&table, claim(owner, 0, 0x1000, 0x2000));
+        assert_eq!(table.asked(reg), None);
+        assert_eq!(table.foreign(), 1);
+    }
+
+    #[test]
+    fn a_miss_leaves_the_answer_open() {
+        let table = Table::new(4);
+        let owner = table.open();
+        let reg = publish(&table, claim(owner, 0, 0x1000, 0x2000));
+        reg.tick.store(5, SeqCst);
+        assert!(table.lookup(0x3000).is_none());
+        assert_eq!(table.asked(reg), Some(5));
     }
 
     #[test]

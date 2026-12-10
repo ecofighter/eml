@@ -182,12 +182,16 @@ mod os {
         let Some(reg) = TABLE.lookup(at.sp) else {
             return;
         };
+        // samplerのスレッドが送ったシグナルにだけ、1回答える
+        let Some(tick) = TABLE.asked(reg) else {
+            return;
+        };
         // SAFETY: `reg`は生きていて`lo <= sp < hi`である。`registered`は範囲がOSの与えたこのスレッドのスタックの中に
         // あるときだけ登録し、`lo`は下へ動くときもスレッドのスタックの写像の始まりにしかならない。カーネルは
         // `SA_ONSTACK`のないシグナルの枠を`sp`のすぐ下に書いたので、`sp`は見張りの頁より上にある。だから`[sp, hi)`の
         // 揃った語は、`Live`が生きる間 (このハンドラの間) どれも写っていて読める (docs/spec/profile.mdの「鎖のたどり方」)
         let live = unsafe { Live::new(at.sp, reg.hi) };
-        walk::sample(&live, reg, at);
+        walk::sample(&live, reg, at, tick);
     }
 
     /// 割り込まれた所の`pc`、`fp`、`sp`と、aarch64の`lr`。

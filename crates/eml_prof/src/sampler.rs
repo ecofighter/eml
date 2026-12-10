@@ -1274,4 +1274,53 @@ mod tests {
         rec.drain(&mut rec.out(), 3, false);
         assert_eq!(notes(&out.records()), [start(0, reg, RUN), end(1, reg)]);
     }
+
+    /// 前の項目の状態の閉包がpanicしても、退いた項目の`End`は書き留める。`visit`はもう`ended`を立てたので、ここで
+    /// 書き留めなければ`End`は失われる。
+    #[test]
+    fn an_end_is_noted_after_a_panic() {
+        static TABLE: Table = Table::new(64);
+        let (rec, out) = rec(&TABLE);
+        let panics = Arc::new(AtomicBool::new(false));
+        let state = {
+            let panics = Arc::clone(&panics);
+            Box::new(move || {
+                assert!(!panics.load(SeqCst), "a state that panics");
+                1
+            })
+        };
+        let first = publish(&TABLE, claim(rec.owner, 0, 0x1000), state).unwrap();
+        let reg = publish(&TABLE, claim(rec.owner, 1, 0x8000), Box::new(|| 1)).unwrap();
+        let mut sent = Vec::new();
+        step(&rec, 0, 1, &mut sent).ok().unwrap();
+        drop(TABLE.retire(reg));
+        panics.store(true, SeqCst);
+        assert!(step(&rec, 1, 2, &mut sent).is_err());
+        rec.close();
+        assert_eq!(
+            notes(&of(&out.records(), reg)),
+            [start(0, reg, 1), end(1, reg)]
+        );
+        drop(TABLE.retire(first));
+    }
+
+    /// 最後の巡りの後に退いた登録には、閉じるときにも`End`を書かない。読み手はそれを最後の`Beat`まで続くと読む。
+    #[test]
+    fn the_close_writes_no_end() {
+        static TABLE: Table = Table::new(64);
+        let (rec, out) = rec(&TABLE);
+        let reg = publish(&TABLE, claim(rec.owner, 0, 0x1000), Box::new(|| 1)).unwrap();
+        let mut sent = Vec::new();
+        step(&rec, 0, 1, &mut sent).ok().unwrap();
+        drop(TABLE.retire(reg));
+        rec.close();
+        let records = out.records();
+        assert_eq!(notes(&of(&records, reg)), [start(0, reg, 1)]);
+        assert!(matches!(records.last(), Some(Record::Beat(_))));
+        // 閉じるときに、退いた項目は除かれ、輪は溜めに返った
+        let next = TABLE.open();
+        let other = publish(&TABLE, claim(next, 1, 0x1000), Box::new(|| 1)).unwrap();
+        assert!(std::ptr::eq(other.ring, reg.ring));
+        drop(TABLE.retire(other));
+    }
 }

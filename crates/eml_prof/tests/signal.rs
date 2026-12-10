@@ -468,6 +468,69 @@ fn an_unregistered_thread_counts_foreign() {
     assert!(last_beat(&second.bytes()).foreign > before);
 }
 
+/// samplerのスレッドが一度も送らない登録に届いたSIGPROFは、採取にならず`foreign`に数える。ハンドラは、samplerの
+/// スレッドが送ったシグナルにだけ、1回ずつ答える (docs/spec/profile.mdの「ハンドラ」)。
+#[test]
+fn a_signal_nobody_sent_takes_no_sample() {
+    let out = Out::default();
+    let recording = start(&out);
+    let sampler = recording.sampler();
+    let (go, wait) = mpsc::channel::<()>();
+    let (done, raised) = mpsc::channel::<()>();
+    let (before, reg) = thread::scope(|scope| {
+        scope.spawn(move || {
+            // 状態はいつも1なので、samplerのスレッドはこの登録に送らない
+            sampler.registered(8, Box::new(|| 1), || {
+                wait.recv_timeout(WATCHDOG).unwrap();
+                for _ in 0..3 {
+                    // SAFETY: SIGPROFのハンドラは入っていて、外されない。自分のスレッドへのシグナルは、塞がれて
+                    // いなければ`raise`が戻る前に届く
+                    assert_eq!(unsafe { libc::raise(libc::SIGPROF) }, 0);
+                }
+                done.send(()).unwrap();
+                wait.recv_timeout(WATCHDOG).unwrap();
+            });
+        });
+        // 登録の`Start`を書いた吸い出しの`Beat`で、それまでの`foreign`を読む
+        let (before, reg) = out.until(|records| {
+            let reg = records.iter().find_map(|record| match record {
+                Record::Start(start) if start.id == 8 => Some(start.reg),
+                _ => None,
+            })?;
+            let at = records
+                .iter()
+                .position(|record| matches!(record, Record::Start(start) if start.reg == reg))?;
+            records[at..].iter().find_map(|record| match record {
+                Record::Beat(beat) => Some((beat.foreign, reg)),
+                _ => None,
+            })
+        });
+        go.send(()).unwrap();
+        raised.recv_timeout(WATCHDOG).unwrap();
+        go.send(()).unwrap();
+        (before, reg)
+    });
+    recording.finish().unwrap();
+    let bytes = out.bytes();
+    let records = records(&bytes);
+    // 閉じるときの`Beat`は、3回の`raise`より後に`foreign`を読む
+    let after = last_beat(&bytes).foreign;
+    assert!(records.iter().any(
+        |record| matches!(record, Record::Start(start) if start.reg == reg && start.state == 1)
+    ));
+    let taken: Vec<_> = records
+        .iter()
+        .filter(|record| match record {
+            Record::Sample(sample) => sample.reg == reg,
+            Record::Same(same) => same.reg == reg,
+            _ => false,
+        })
+        .collect();
+    assert!(taken.is_empty(), "{taken:?}");
+    // `cargo test`では同じプロセスのほかのテストが送ったSIGPROFも足されるので、等しいとは限らない
+    assert!(after >= before + 3, "foreign went from {before} to {after}");
+}
+
 /// 別のプロセスで動く補助が見る変数。
 const HELPER: &str = "EML_PROF_FOREIGN_HANDLER";
 
