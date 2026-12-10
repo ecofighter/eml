@@ -9,6 +9,10 @@ autotests = false
 [lib]
 doctest = false
 
+# `eml_prof`はプロファイル用のビルドの設定ファイル`.cargo/prof.toml`だけが立てる (docs/implementation/architecture.mdの「リポジトリ」)
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(eml_prof)'] }
+
 # Cranelift、eml_lir、eml_runtime、eml_nativeには依存しない (docs/implementation/architecture.md の「crate の依存関係」)
 [dependencies]
 eml_io.workspace = true
@@ -17,6 +21,10 @@ eml_steps.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+
+# 設定がsamplerを運ぶための型だけを使う。辺はプロファイル用のビルドにだけある (docs/implementation/architecture.mdの「crate の依存関係」)
+[target.'cfg(eml_prof)'.dependencies]
+eml_prof.workspace = true
 
 [[test]]
 name = "integration"

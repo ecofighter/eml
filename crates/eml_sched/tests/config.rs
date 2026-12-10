@@ -172,3 +172,15 @@ fn leaks_are_displayed_with_the_object_counts() {
         "memory leak: objects were not freed: 2 Closure, 1 String"
     );
 }
+
+// 設定の記録の欄は、プロファイル用のビルドにだけある
+#[cfg(eml_prof)]
+mod prof {
+    use eml_sched::config::RunConfig;
+
+    /// 既定の設定のrunは、どのworkerも登録しない (docs/spec/native.mdの「プロファイルの登録」)。
+    #[test]
+    fn the_default_has_no_sampler() {
+        assert!(RunConfig::default().prof.is_none());
+    }
+}

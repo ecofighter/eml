@@ -3,8 +3,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// `Linker::with_symbols` に渡す、このファイルの `eml_fixture_*` のすべて。
 pub fn fixture_symbols() -> Vec<(&'static str, *const ())> {
@@ -34,6 +35,7 @@ pub fn fixture_symbols() -> Vec<(&'static str, *const ())> {
             "eml_fixture_handle_wait",
             eml_fixture_handle_wait as *const (),
         ),
+        ("eml_fixture_spin", eml_fixture_spin as *const ()),
     ]
 }
 
@@ -199,4 +201,61 @@ pub unsafe extern "C" fn eml_fixture_handle_wait(h: *mut c_void, id: i64) -> i64
     }
     // SAFETY: 上の約束による
     unsafe { eml_fixture_handle_get(h) }
+}
+
+/// 回っている番号と、止められた番号。
+static SPINS: Mutex<Option<(HashSet<i64>, HashSet<i64>)>> = Mutex::new(None);
+static SPINS_CHANGED: Condvar = Condvar::new();
+
+/// `eml_fixture_spin_stop`を呼んだ回数。回る側は、これが変わったときだけ錠を取る。錠の中で採取されると、鎖が
+/// libcの中を通るからである。
+static STOPS: AtomicU64 = AtomicU64::new(0);
+
+/// `eml_fixture_spin_stop(id)`が呼ばれるまで、Cの関数の中で回り、0を返す。止めるのが先でも後でも1回ずつ対になる。
+/// 見張りの間に止まらなければ-1を返す。samplerの採取がCの関数の中に入るのを確かめるテストのためにある。
+pub extern "C" fn eml_fixture_spin(id: i64) -> i64 {
+    let spins = || SPINS.lock().unwrap_or_else(PoisonError::into_inner);
+    spins().get_or_insert_default().0.insert(id);
+    SPINS_CHANGED.notify_all();
+    let deadline = Instant::now() + GATE_WATCHDOG;
+    let mut seen = None;
+    let mut turns = 0u32;
+    let stopped = loop {
+        let stops = STOPS.load(Ordering::SeqCst);
+        if seen != Some(stops) {
+            seen = Some(stops);
+            if spins().get_or_insert_default().1.remove(&id) {
+                break 0;
+            }
+        }
+        turns = turns.wrapping_add(1);
+        if turns.is_multiple_of(1 << 20) && Instant::now() > deadline {
+            break -1;
+        }
+        std::hint::spin_loop();
+    };
+    spins().get_or_insert_default().0.remove(&id);
+    stopped
+}
+
+/// `eml_fixture_spin(id)`が回り出すまで待つ。見張りの間に回り出さなければ`false`を返す。
+pub fn eml_fixture_spin_wait(id: i64) -> bool {
+    let spins = SPINS.lock().unwrap_or_else(PoisonError::into_inner);
+    let (spins, _) = SPINS_CHANGED
+        .wait_timeout_while(spins, GATE_WATCHDOG, |spins| {
+            !spins.as_ref().is_some_and(|spins| spins.0.contains(&id))
+        })
+        .unwrap_or_else(PoisonError::into_inner);
+    spins.as_ref().is_some_and(|spins| spins.0.contains(&id))
+}
+
+/// `eml_fixture_spin(id)`を止める。
+pub fn eml_fixture_spin_stop(id: i64) {
+    SPINS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_or_insert_default()
+        .1
+        .insert(id);
+    STOPS.fetch_add(1, Ordering::SeqCst);
 }

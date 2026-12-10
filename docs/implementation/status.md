@@ -44,7 +44,8 @@
 - HTTP: `Std.Http`のHTTP/1.1のクライアントが、`Std.Net`と`Std.Tls`の上で`http`と`https`のURLに要求を出す ([標準ライブラリ](../spec/stdlib.md)の「`Std.Http`」)
 - GUI: `Std.Gui`のウィンドウとウィジェット。ネイティブのbackendはfeature `gui-native`で組み、既定のビルドは画面を開かないstubのbackendだけを持つ ([標準ライブラリ](../spec/stdlib.md)の「`Std.Gui`」、[ネイティブの実行系](../spec/native.md)の「GUIのPark」、[配布とGUIの前提](distribution.md))
 - ネイティブのコード: `eml run`は、プログラムをCraneliftのJITでネイティブのコードにして走らせる。`Std.Async`のタスク、`par`、`compute`、`blocking`のCの関数、GUIを含めてどのプログラムも、`--workers`で選んだどのworkerの数でも走らせる ([ネイティブの実行系](../spec/native.md)の「タスク」、[ネイティブの実行系](../spec/native.md)の「`par`」、[ネイティブの実行系](../spec/native.md)の「メインのworker」、[ネイティブの実行系](../spec/native.md)の「関数の値」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[ネイティブの実行系](../spec/native.md)の「エフェクト」)
-- 出どころ: Core IRとLIRのどの文と終端も、ソースの位置と、通ってきた展開のスコープを持つ。実行時エラーの位置は、失敗した文の出どころの位置である。ネイティブのコードは、`RunConfig.origins`が求めたときだけ、読み込みごとに出どころの表を作る。表を求めるCLIのフラグはまだない ([LIR](../spec/lir.md)の「出どころ」、[Core IR](../spec/core-ir.md)の「位置」、[ネイティブの実行系](../spec/native.md)の「出どころの表」)
+- 出どころ: Core IRとLIRのどの文と終端も、ソースの位置と、通ってきた展開のスコープを持つ。実行時エラーの位置は、失敗した文の出どころの位置である。ネイティブのコードは、`RunConfig.origins`が求めたときだけ、読み込みごとに出どころの表を作る。CLIで表を求めるのは`--prof`だけである ([LIR](../spec/lir.md)の「出どころ」、[Core IR](../spec/core-ir.md)の「位置」、[ネイティブの実行系](../spec/native.md)の「出どころの表」)
+- 時間のプロファイラ: プロファイル用のビルドの`eml run --prof FILE`は、LinuxとmacOSで、ネイティブのrunのworkerを一定の間隔で採取してファイルに記録する。`eml prof report`、`eml prof folded`、`eml prof export`はどのビルドの`eml`にもあり、記録を、関数、行、展開したフレーム、役割、workerごとの表と、畳んだスタックと、Firefox ProfilerのJSONにする。既定のビルドはsamplerを持たず、`--prof`を使い方の誤りとして断る ([プロファイラ](../spec/profile.md)、[プロファイラの使い方](profiling.md))
 - REPLの`eml repl`: ネイティブのコードで動き、次を備える。入力をまたいで定義と`let`の束縛を残すセッション、定義し直し、実行時エラーと割り込みの後の回復、`:load` / `:reload` / `:type`、型に従う結果の表示器 (予算と深さと長さの上限、幅に合わせた整形) ([REPLの端末](../spec/repl.md)、[ネイティブの実行系](../spec/native.md)の「セッション」)
 - ネイティブのコードが動くスケジューラ: `eml_sched`にあり、エンジンなしでもテストする。ネイティブのコードはこのスケジューラの上で動く ([スケジューラ](../spec/scheduler.md))
 - シグナル: `Std.Signal`の`wait`で、タスクがCtrl-CとSIGTERMを待てる。待つタスクがなければ、`eml run`はCtrl-Cで終了コード130、SIGTERMで143で終わる ([標準ライブラリ](../spec/stdlib.md)の「`Std.Signal`」)
@@ -216,6 +217,14 @@
 - コールバック、C の構造体、可変長の引数は渡せない。型の対応は表にある形だけである ([FFI と拡張の設計](../future/ffi.md) の「未決の論点と将来の拡張」)
 - C に貸せる配列は、要素が 64 bit の `UnboxedArray` と `MutUnboxedArray` (`Float` と `Int`) だけである。`float` や 32 bit の整数の buffer を求める API (LP64 の LAPACK など) は呼べない
 - 橋渡しのコードは `MAP_JIT` を使わずに確保するので、macOS の hardened runtime の下では C の関数を呼べない。処理系は hardened runtime を扱わない ([ネイティブの実行系](../spec/native.md) の「橋渡しの関数」)
+
+### プロファイラ
+
+- 採取できるのは、LinuxとmacOSのx86_64とaarch64だけである。Windowsでは、プロファイル用のビルドでも`--prof`は使い方の誤りになる。採取の質と費用を測ったのはx86_64のLinuxだけで、aarch64のmacOSとaarch64のLinuxでは測っていない。x86_64のmacOSは試していない ([計測の基準](benchmarks.md)の「`bench/prof.sh`: プロファイラの採取と費用」、[ロードマップ](../future/roadmap.md)の`prof-macos`)
+- 記録できるのは、速いモードの`eml run`だけである。`--debug-heap`と`--stats`のrun、`eml repl`のセッション、組んだアプリは記録できない。`blocking`のCの関数とプールの仕事は、採取しないスレッドで動く ([プロファイラ](../spec/profile.md)の「制限」)
+- 測るのは、状態`run`にいるworkerの壁時計の時間だけである。呼び出しや確保の回数、タスクごとの表、ヒープの内訳はない ([ロードマップ](../future/roadmap.md)の「ネイティブ化」)
+- Linuxでは、記録を始めた後に読み込まれたライブラリの中の採取は`[untrusted]`になる。Qtはプラットフォームのプラグインを後から読み込むので、GUIのプログラムのメインのworkerの採取は、ほとんどが`[untrusted]`になる ([プロファイラの使い方](profiling.md)の「限り」)
+- `--prof`の下のGUIのプログラムは、WSLgの上で、`nix build .#eml-prof`で組んだ`eml`を使って手で確かめた。macOSでは確かめていない ([テスト戦略](testing.md)の「GUIの手での確認」)
 
 ### 実行系と検証
 

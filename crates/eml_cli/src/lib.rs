@@ -8,6 +8,8 @@ mod fs_provider;
 pub mod lines;
 pub mod pretty;
 #[cfg(feature = "run")]
+pub mod prof;
+#[cfg(feature = "run")]
 mod repl;
 
 #[cfg(feature = "core")]

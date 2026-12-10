@@ -15,6 +15,7 @@ eml_cabi = { path = "crates/eml_cabi" }
 eml_clink = { path = "crates/eml_clink" }
 eml_native = { path = "crates/eml_native" }
 eml_runtime = { path = "crates/eml_runtime" }
+eml_prof = { path = "crates/eml_prof" }
 eml_hir = { path = "crates/eml_hir" }
 eml_types = { path = "crates/eml_types" }
 eml_core_ir = { path = "crates/eml_core_ir" }
@@ -105,6 +106,12 @@ opt-level = 1
 # インライン化を失わないためである。コードでなくビルドの設定で解く (docs/implementation/benchmarks.md の「releaseのthin LTO」)
 [profile.release]
 lto = "thin"
+
+# SIGPROFのハンドラは`extern "C"`なので、呼ぶ関数が巻き戻りうると、巻き戻りで止める着地点 (GOTを通した
+# `core::panicking`の呼び出し) を持つ。crateを1つの単位で組めば、LLVMはハンドラの呼ぶ関数が巻き戻らないことを知り、
+# 着地点は消える。`nix/prof-handler.sh`がそれを確かめる (docs/spec/profile.mdの「ハンドラ」)
+[profile.release.package.eml_prof]
+codegen-units = 1
 
 # 自分が close_notify を送った後に相手から壊れたレコードが届くと、rustls は致命的な alert を
 # 積む前の debug_assert! で panic する。release では alert を積むだけなので、dev でも同じ振る舞いにする

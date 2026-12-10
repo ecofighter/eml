@@ -166,6 +166,8 @@ pub unsafe fn run<M: Engine>(
         n: config.control.limits().workers as u32,
         drivers,
         session: Mutex::new(None),
+        #[cfg(eml_prof)]
+        prof: config.prof.clone(),
     };
     let start = Start {
         owners: &owners,
@@ -204,7 +206,14 @@ pub(crate) struct NativeWorkers<'r, M: Mode> {
     /// セッションのrunでworker 0が使う`Ctx`と、その根のうち印を付け終えた数。worker 0のfactoryが取り出す。取り出されずに
     /// 残っていれば、runはどの項も動かす前に断られた (docs/spec/native.mdの「セッション」)。
     pub(crate) session: Mutex<Option<(Ctx<M>, usize)>>,
+    /// workerが自分を登録する記録。runの設定から写す (docs/spec/native.mdの「プロファイルの登録」)。
+    #[cfg(eml_prof)]
+    pub(crate) prof: Option<eml_prof::Sampler>,
 }
+
+// 登録の状態は`Phase`の数で、samplerが採取するのは`Run`だけである (docs/spec/native.mdの「プロファイルの登録」)
+#[cfg(eml_prof)]
+const _: () = assert!(eml_sched::run::Phase::Run as u8 == eml_prof::RUN);
 
 impl<M: Mode> NativeWorkers<'_, M> {
     /// `place`の止める語の番号。
@@ -295,52 +304,64 @@ impl<'r, M: Engine> Workers for NativeWorkers<'r, M> {
                 shown: None,
             };
         };
-        drop(env);
-        let mut worker = Worker::new(core, self.loads, self.drivers);
-        worker.marked = marked;
-        // 測ったworkerだけが、自分のスタックの組をフックの値に書く。分かれた席のメインのworkerはまだ測っていないので
-        // ここでは書かず、最初の項で測って書く (docs/spec/native.mdの「メインのworker」)
-        match stack {
-            Some(((base, top), margin)) => {
-                worker.core.set_stack(base, top);
-                worker.limits = Limits::new(Some(Bounds::new(base, margin)));
+        // 核を取った後の文はどれも1つの閉包に入れる。プロファイル用のビルドでは、runに記録があれば、workerはその閉包の
+        // 間ずっと登録されている。落とすのも結果を読むのもworkerの時間である (docs/spec/native.mdの「プロファイルの登録」)
+        // 状態の閉包は核でなく、核の`Signs`だけを持つ
+        #[cfg(eml_prof)]
+        let (k, signs) = (core.index(), Arc::clone(core.signs()));
+        let retire = move || {
+            drop(env);
+            let mut worker = Worker::new(core, self.loads, self.drivers);
+            worker.marked = marked;
+            // 測ったworkerだけが、自分のスタックの組をフックの値に書く。分かれた席のメインのworkerはまだ測っていないので
+            // ここでは書かず、最初の項で測って書く (docs/spec/native.mdの「メインのworker」)
+            match stack {
+                Some(((base, top), margin)) => {
+                    worker.core.set_stack(base, top);
+                    worker.limits = Limits::new(Some(Bounds::new(base, margin)));
+                }
+                None => worker.limits.later = true,
             }
-            None => worker.limits.later = true,
-        }
-        limits::set(&mut worker, &mut *ctx, Limit::Stops);
-        // worker 0のほかのヒープは、作ったときの仕事を数えない。セッションの`Ctx`は前のrunの数を持つので、このrunの
-        // 始めからを数える (docs/spec/native.mdの「実行の始めと終わり」)
-        let base = match place {
-            Place::Worker(0) if !continues => RunStats::default(),
-            _ => M::stats(&ctx, &worker),
+            limits::set(&mut worker, &mut *ctx, Limit::Stops);
+            // worker 0のほかのヒープは、作ったときの仕事を数えない。セッションの`Ctx`は前のrunの数を持つので、このrunの
+            // 始めからを数える (docs/spec/native.mdの「実行の始めと終わり」)
+            let base = match place {
+                Place::Worker(0) if !continues => RunStats::default(),
+                _ => M::stats(&ctx, &worker),
+            };
+            let exec = NativeExec::new(ctx, worker, *self.entrances);
+            let (ran, ctx, mut worker) = exec.run(run);
+            // `Ctx`は`Retired`に入って呼ぶスレッドへ移るので、どのエントリの外にもない (docs/spec/object-model.mdの
+            // 「`unsafe` の核」のT18)。panicしたworkerの`Ctx`は読まない
+            debug_assert!(
+                ran == Err(Halt::Panicked) || detached(&ctx),
+                "the context is still entered"
+            );
+            // panicしたworkerの`Ctx`は読まない (docs/spec/native.mdの「実行の始めと終わり」)
+            let stats = match ran {
+                Err(Halt::Panicked) => RunStats::default(),
+                _ => since(M::stats(&ctx, &worker), &base),
+            };
+            let error = worker.error.take();
+            let marked = worker.marked;
+            let shown = worker.shown.take();
+            // 核はこのスレッドで落とす
+            drop(worker);
+            Retired {
+                place,
+                ran,
+                error,
+                ctx,
+                stats,
+                marked,
+                shown,
+            }
         };
-        let exec = NativeExec::new(ctx, worker, *self.entrances);
-        let (ran, ctx, mut worker) = exec.run(run);
-        // `Ctx`は`Retired`に入って呼ぶスレッドへ移るので、どのエントリの外にもない (docs/spec/object-model.mdの
-        // 「`unsafe` の核」のT18)。panicしたworkerの`Ctx`は読まない
-        debug_assert!(
-            ran == Err(Halt::Panicked) || detached(&ctx),
-            "the context is still entered"
-        );
-        // panicしたworkerの`Ctx`は読まない (docs/spec/native.mdの「実行の始めと終わり」)
-        let stats = match ran {
-            Err(Halt::Panicked) => RunStats::default(),
-            _ => since(M::stats(&ctx, &worker), &base),
-        };
-        let error = worker.error.take();
-        let marked = worker.marked;
-        let shown = worker.shown.take();
-        // 核はこのスレッドで落とす
-        drop(worker);
-        Retired {
-            place,
-            ran,
-            error,
-            ctx,
-            stats,
-            marked,
-            shown,
+        #[cfg(eml_prof)]
+        if let Some(sampler) = &self.prof {
+            return sampler.registered(k, Box::new(move || signs.phase(k) as u8), retire);
         }
+        retire()
     }
 }
 

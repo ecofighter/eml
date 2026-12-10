@@ -11,6 +11,10 @@ autotests = false
 test = false
 doctest = false
 
+# `eml_prof`はプロファイル用のビルドの設定ファイル`.cargo/prof.toml`だけが立てる (docs/implementation/architecture.mdの「リポジトリ」)
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(eml_prof)'] }
+
 [[bin]]
 name = "eml"
 path = "src/main.rs"
@@ -27,7 +31,7 @@ required-features = ["run"]
 default = ["run", "tls", "gui"]
 types = ["dep:eml_types"]
 core = ["types", "dep:eml_core_ir", "dep:eml_lir"]
-run = ["core", "dep:eml_clink", "dep:eml_io", "dep:eml_native", "dep:eml_runtime", "dep:eml_sched", "dep:libc", "dep:rustyline", "dep:windows-sys"]
+run = ["core", "dep:eml_clink", "dep:eml_io", "dep:eml_native", "dep:eml_prof", "dep:eml_runtime", "dep:eml_sched", "dep:libc", "dep:rustyline", "dep:windows-sys"]
 tls = ["run", "eml_runtime/tls", "eml_io/tls", "dep:eml_tls"]
 gui = ["run", "eml_runtime/gui"]
 gui-native = ["gui", "eml_runtime/gui-native"]
@@ -41,6 +45,7 @@ eml_hir.workspace = true
 eml_io = { workspace = true, optional = true }
 eml_lir = { workspace = true, optional = true }
 eml_native = { workspace = true, optional = true }
+eml_prof = { workspace = true, optional = true }
 eml_runtime = { workspace = true, optional = true }
 eml_sched = { workspace = true, optional = true }
 eml_syntax.workspace = true

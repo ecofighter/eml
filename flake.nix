@@ -156,6 +156,30 @@
               env = systemLinker;
               meta.license = pkgs.lib.licenses.mit;
             };
+            # プロファイル用のビルドの`eml`。設定ファイルが`cfg(eml_prof)`とフレームポインタの保持を組にして立てる
+            # (docs/implementation/architecture.mdの「リポジトリ」)。そのテストはCIの`prof`のジョブが流すので、ここでは流さない。
+            # 設定ファイルはstoreの絶対パスで渡す。cargo-auditableがcrateのディレクトリから`cargo metadata`を呼ぶので、
+            # 相対パスでは見つからず、`KEY=VALUE`の形の指定として読まれて落ちる
+            eml-prof = eml.overrideAttrs (old: {
+              pname = "eml-prof";
+              cargoBuildFlags = old.cargoBuildFlags ++ [
+                "--config"
+                "${./.cargo/prof.toml}"
+              ];
+              doCheck = false;
+              # 入れたバイナリで1回記録し、記録できるビルドであることを確かめる。既定のビルドの`--prof`は使い方の誤りで、
+              # 2で終わる (docs/spec/profile.mdの「コマンド」)
+              doInstallCheck = true;
+              installCheckPhase = ''
+                runHook preInstallCheck
+                $out/bin/eml run --gui stub --load-only --prof "$TMPDIR/p.prof" bench/fib.em
+                test -s "$TMPDIR/p.prof"
+                runHook postInstallCheck
+              '';
+              meta = old.meta // {
+                mainProgram = "eml";
+              };
+            });
             default = eml;
           }
           // pkgs.lib.optionalAttrs hasVerus { inherit verus verusfmt; };

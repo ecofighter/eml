@@ -1034,6 +1034,16 @@ impl NativeMachine {
     /// (`Control::clear`)。
     pub fn run(&mut self, loaded: Loaded, options: Options) -> Result<Finished, RuntimeError> {
         let prepared = self.prepare(loaded)?;
+        self.enter_prepared(prepared, options)
+    }
+
+    /// `prepare`が済んだ根の項に入る。`run`と`execute_with`が共有する。runの手順を持つ所を1つにして、呼ぶ側が
+    /// `prepare`と`enter`の間に挟まっても、入り方が分かれないようにするためである。
+    fn enter_prepared(
+        &mut self,
+        prepared: Prepared,
+        options: Options,
+    ) -> Result<Finished, RuntimeError> {
         let mut argv = vec![0u64; prepared.slots];
         self.enter(
             prepared.main,
@@ -1628,17 +1638,34 @@ pub fn execute(
     host: HostRef,
     options: Options,
 ) -> Result<Finished, RuntimeError> {
+    execute_with(program, linked, config, host, options, |_| ())
+}
+
+/// `execute`と同じだが、ロードと入口のthunkの定義が済み、コードに入る前 (`load_only`では実行を飛ばす前) に、
+/// 1回だけ`seen`にマシンを見せる。呼ぶ側が記号と出どころを実行の前に読めるようにするためである
+/// (docs/spec/native.mdの「実行の始めと終わり」)。`supported`、ロード、`prepare`のどれかが失敗したときは呼ばない。
+pub fn execute_with(
+    program: &Trusted,
+    linked: &Linked,
+    config: &RunConfig,
+    host: HostRef,
+    options: Options,
+    seen: impl FnOnce(&NativeMachine),
+) -> Result<Finished, RuntimeError> {
     supported(&program.function(program.entry).name)?;
     let mut machine = NativeMachine::new(config, host);
     let loaded = machine
         .load(program, linked)
         .map_err(|error| error.runtime_error(program))?;
     // ロードには入口のthunkのコンパイルを含める。`run --load-only`の計測で、実行の分にコンパイルが残らないためである
-    let finished = if config.load_only {
-        machine.prepare(loaded).map(|_| Finished::not_run())
-    } else {
-        machine.run(loaded, options)
-    };
+    let finished = machine.prepare(loaded).and_then(|prepared| {
+        seen(&machine);
+        if config.load_only {
+            Ok(Finished::not_run())
+        } else {
+            machine.enter_prepared(prepared, options)
+        }
+    });
     machine.close();
     finished
 }

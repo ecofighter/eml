@@ -22,6 +22,9 @@ mod origins;
 mod par;
 mod pinned;
 mod placement;
+// 記録が要るテストは、プロファイル用のビルドにだけある
+#[cfg(all(unix, eml_prof))]
+mod prof;
 mod programs;
 mod raise;
 mod rc;

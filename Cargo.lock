@@ -572,6 +572,7 @@ dependencies = [
  "eml_io",
  "eml_lir",
  "eml_native",
+ "eml_prof",
  "eml_runtime",
  "eml_sched",
  "eml_syntax",
@@ -698,10 +699,19 @@ dependencies = [
  "eml_heap",
  "eml_io",
  "eml_lir",
+ "eml_prof",
  "eml_runtime",
  "eml_sched",
  "eml_test_support",
  "insta",
+ "libc",
+ "rustc-hash 2.1.4",
+]
+
+[[package]]
+name = "eml_prof"
+version = "0.1.0"
+dependencies = [
  "libc",
 ]
 
@@ -714,6 +724,7 @@ dependencies = [
  "eml_gui",
  "eml_heap",
  "eml_native",
+ "eml_prof",
  "eml_sched",
  "eml_steps",
  "eml_test_support",
@@ -728,6 +739,7 @@ version = "0.1.0"
 dependencies = [
  "eml_heap",
  "eml_io",
+ "eml_prof",
  "eml_steps",
  "libc",
 ]
@@ -764,6 +776,7 @@ dependencies = [
  "eml_io",
  "eml_lir",
  "eml_native",
+ "eml_prof",
  "eml_runtime",
  "eml_sched",
  "eml_syntax",

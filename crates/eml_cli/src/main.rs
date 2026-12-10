@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use clap::{CommandFactory, Parser, Subcommand};
+use eml_cli::prof::{self, Profile, Profiled};
 use eml_cli::{
     Clock, Control, Finished, FsProvider, Limits, LinkError, Linker, Masked, Options, RunConfig,
     Session, default_limits, execute, on_the_run_thread, script_host,
@@ -47,7 +48,18 @@ enum Command {
         /// The backend that `Std.Gui` opens windows with: `native`, or `stub`, which opens nothing and sends one close request to each window it shows (default: `EML_GUI`, else native)
         #[arg(long, value_name = "native|stub", value_parser = parse_gui)]
         gui: Option<GuiChoice>,
+        /// Record a time profile of the run into FILE (needs the profiling build of eml; not with `--debug-heap` or `--stats`)
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["debug_heap", "stats"])]
+        prof: Option<PathBuf>,
+        /// How many samples a second `--prof` takes of each running worker: 1 to 1000 (default: 1000)
+        #[arg(long, value_name = "N", requires = "prof", value_parser = clap::value_parser!(u32).range(1..=i64::from(eml_prof::MAX_HZ)))]
+        prof_hz: Option<u32>,
         file: PathBuf,
+    },
+    /// Read a profile that `eml run --prof` recorded
+    Prof {
+        #[command(subcommand)]
+        command: ProfCommand,
     },
     /// Start an interactive session
     Repl {
@@ -62,8 +74,48 @@ enum Command {
     },
 }
 
+#[derive(Subcommand)]
+enum ProfCommand {
+    /// Print where the run's time went, attributed to source functions, lines, roles or workers
+    Report {
+        /// The table: `function` (self and total time), `line`, `role` or `worker`
+        #[arg(long, value_name = "function|line|role|worker", value_parser = parse_by, default_value = "function")]
+        by: prof::By,
+        /// Charge each sample to its innermost frame of user code (not std and not generated)
+        #[arg(long)]
+        user: bool,
+        /// List the symbols and the runtime entries under each function
+        #[arg(long)]
+        split: bool,
+        /// Print at most N rows of the table
+        #[arg(long, value_name = "N")]
+        top: Option<usize>,
+        file: PathBuf,
+    },
+    /// Print the stacks in the folded form, `root;..;leaf ticks` (the input of flamegraph.pl and speedscope)
+    Folded {
+        /// Cut each stack to the frames of user code (not std and not generated)
+        #[arg(long)]
+        user: bool,
+        /// Add the symbol of each frame to its name
+        #[arg(long)]
+        split: bool,
+        /// Add the source line of each frame to its name
+        #[arg(long)]
+        lines: bool,
+        file: PathBuf,
+    },
+    /// Write the profile as a Firefox Profiler (processed profile) JSON file
+    Export {
+        /// The file to write
+        #[arg(short, long, value_name = "OUT.json")]
+        output: PathBuf,
+        file: PathBuf,
+    },
+}
+
 /// サブコマンドの名前。最初の引数がこのどれでもなく `-` で始まらなければ、`run` のファイルとして読む。
-const SUBCOMMANDS: [&str; 4] = ["check", "run", "repl", "help"];
+const SUBCOMMANDS: [&str; 5] = ["check", "run", "prof", "repl", "help"];
 
 /// 使い方の誤りに 2 を使うのは、clap が引数の誤りで返す値に合わせるため (docs/implementation/architecture.md)。
 fn main() -> ExitCode {
@@ -82,6 +134,52 @@ fn main() -> ExitCode {
                 ExitCode::SUCCESS
             }
         }
+        Command::Prof {
+            command:
+                ProfCommand::Report {
+                    by,
+                    user,
+                    split,
+                    top,
+                    file,
+                },
+        } => prof_report(
+            &file,
+            &prof::Options {
+                by,
+                user,
+                split,
+                top,
+            },
+        ),
+        Command::Prof {
+            command:
+                ProfCommand::Folded {
+                    user,
+                    split,
+                    lines,
+                    file,
+                },
+        } => with_profile(&file, |recorded| {
+            let options = prof::FoldedOptions {
+                user,
+                split,
+                lines,
+                ..prof::FoldedOptions::default()
+            };
+            write_stdout(&prof::folded(recorded, &options))
+        }),
+        Command::Prof {
+            command: ProfCommand::Export { output, file },
+        } => with_profile(&file, |recorded| {
+            match fs::write(&output, prof::export(recorded)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("error: cannot write `{}`: {error}", output.display());
+                    ExitCode::from(1)
+                }
+            }
+        }),
         Command::Repl {
             debug_heap,
             link,
@@ -100,8 +198,17 @@ fn main() -> ExitCode {
             workers,
             link,
             gui,
+            prof,
+            prof_hz,
             file,
         } => {
+            // 既定のビルドの`--prof`は、コンパイルとリンクの前に使い方の誤りとして断る (docs/spec/profile.mdの「コマンド」)
+            if prof.is_some()
+                && let Err(refusal) = prof::usable()
+            {
+                eprintln!("error: {}", refusal.message);
+                return ExitCode::from(refusal.code);
+            }
             // 環境変数の誤りも、ファイルを読む前に使い方の誤りとして断る
             if !eml_native::SUPPORTED {
                 eprintln!("error: native code is not supported on this machine");
@@ -166,39 +273,120 @@ fn main() -> ExitCode {
             };
             // 相対パスはカレントディレクトリを基準にする
             let host = script_host(PathBuf::new(), script_args);
-            let run = || execute(&program, &linked, &config, host, Options::default());
-            let result = if on_a_started_thread(gui) {
-                match on_the_run_thread(run) {
-                    Ok(result) => result,
-                    Err(error) => {
-                        eprintln!("error: cannot start the run's thread: {error}");
-                        return ExitCode::from(1);
+            let started = on_a_started_thread(gui);
+            let (result, written) = match prof {
+                None => {
+                    let run = || execute(&program, &linked, &config, host, Options::default());
+                    let result = if started {
+                        on_the_run_thread(run)
+                    } else {
+                        Ok(run())
+                    };
+                    (result, Ok(()))
+                }
+                Some(file) => {
+                    let profile = Profile {
+                        file,
+                        hz: prof_hz.unwrap_or(eml_prof::MAX_HZ),
+                    };
+                    let options = Options::default();
+                    match prof::profile(
+                        &profile, &program, &linked, &config, host, options, started,
+                    ) {
+                        Ok(Profiled { result, written }) => (result, written),
+                        Err(refusal) => {
+                            eprintln!("error: {}", refusal.message);
+                            return ExitCode::from(refusal.code);
+                        }
                     }
                 }
-            } else {
-                run()
             };
-            match result {
-                // シェルと同じく、終了コードは下の 8 ビットである (docs/spec/stdlib.md の「`exit`」)
-                Ok(finished) => {
+            let code = match result {
+                Err(error) => {
+                    eprintln!("error: cannot start the run's thread: {error}");
+                    1
+                }
+                // シェルと同じく、終了コードは下の8ビットである (docs/spec/stdlib.mdの「`exit`」)
+                Ok(Ok(finished)) => {
                     if stats {
                         print_stats(&finished);
                     }
-                    ExitCode::from(finished.exit.map_or(0, |code| (code & 255) as u8))
+                    finished.exit.map_or(0, |code| (code & 255) as u8)
                 }
-                Err(error) => {
+                Ok(Err(error)) => {
                     eprintln!("runtime error: {error}");
-                    let code = if error.interrupted() {
+                    if error.interrupted() {
                         interrupt::INTERRUPT_EXIT_CODE
                     } else if error.terminated() {
                         interrupt::TERMINATE_EXIT_CODE
                     } else {
                         1
-                    };
-                    ExitCode::from(code)
+                    }
+                }
+            };
+            // プロファイルを書けなかったことは、runがほかの理由で失敗していないときだけ終了コードにする
+            // (docs/spec/profile.mdの「コマンド」)
+            match written {
+                Ok(()) => ExitCode::from(code),
+                Err(error) => {
+                    eprintln!("error: cannot write the profile: {error}");
+                    ExitCode::from(if code == 0 { 1 } else { code })
                 }
             }
         }
+    }
+}
+
+/// `eml prof report`。
+fn prof_report(file: &Path, options: &prof::Options) -> ExitCode {
+    with_profile(file, |recorded| {
+        write_stdout(&prof::report(recorded, options))
+    })
+}
+
+/// 標準出力に書く。`| head`のように読み手が先に閉じたら、書くのをやめて静かに成功で終える。`print!`は
+/// 閉じたパイプでpanicする。
+fn write_stdout(text: &str) -> ExitCode {
+    use std::io::Write as _;
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: cannot write to the standard output: {error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// プロファイルを読んで`use_it`に渡す。読めないファイルは誤りで、終了コードは1である
+/// (docs/spec/profile.mdの「道具の表示」)。
+fn with_profile(file: &Path, use_it: impl FnOnce(&prof::Recorded) -> ExitCode) -> ExitCode {
+    let bytes = match fs::read(file) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            eprintln!("error: cannot read `{}`: {error}", file.display());
+            return ExitCode::from(1);
+        }
+    };
+    match prof::read(&bytes) {
+        Ok(recorded) => use_it(&recorded),
+        Err(error) => {
+            eprintln!("error: `{}`: {error}", file.display());
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn parse_by(text: &str) -> Result<prof::By, String> {
+    match text {
+        "function" => Ok(prof::By::Function),
+        "line" => Ok(prof::By::Line),
+        "role" => Ok(prof::By::Role),
+        "worker" => Ok(prof::By::Worker),
+        _ => Err(format!(
+            "`{text}` is not a table (function, line, role or worker)"
+        )),
     }
 }
 

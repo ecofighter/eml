@@ -1,0 +1,12 @@
+# プロファイル用のビルドの設定。`--config .cargo/prof.toml --target-dir target/prof`と一緒に渡したときだけ読まれる。
+# `cfg(eml_prof)`と、生成コードのフレームの鎖をRustの関数にもつなぐフレームポインタの保持は、組にして1か所にだけ
+# 書く。x86_64のLinuxの既定のビルドは、Rustの関数にフレームの記録を作らない (docs/spec/native.mdの「`eml_enter`」)。
+# `build.rustflags`でなく`target.'cfg(all())'`なのは、開発シェルの`CARGO_TARGET_*_RUSTFLAGS`があっても捨てられず、
+# 足されるためである。
+[target.'cfg(all())']
+rustflags = ["--cfg", "eml_prof", "-C", "force-frame-pointers=yes"]
+# aarch64のmacOSのプロファイル用のビルドは、チェーンされた結び (chained fixups) で組む。遅れた結びの枠 (`__la_symbol_ptr`) を
+# 持たないので、ハンドラの道が`memcpy`などを呼んでも、どのプロファイルでも、ローダーの解決がシグナルの文脈で走らない
+# (docs/spec/profile.mdの「信頼の一覧」のPR-3)。
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))']
+rustflags = ["-C", "link-arg=-Wl,-fixup_chains"]

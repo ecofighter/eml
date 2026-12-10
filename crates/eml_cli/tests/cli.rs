@@ -2214,3 +2214,502 @@ main () = println (show (spin 0))
     assert_eq!(status.code(), Some(130), "{status:?} {stderr}");
     assert!(stderr.starts_with("runtime error: interrupted"), "{stderr}");
 }
+
+/// プロファイルを書くはずのないファイル。テストごとに名前を分け、前の実行が残したものを消しておく。
+fn unwritten_profile(name: &str) -> std::path::PathBuf {
+    let path = std::env::temp_dir().join(format!("eml-cli-{name}-{}.prof", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    path
+}
+
+/// 使い方の誤りで終わり、標準エラーが`wanted`のどれもを含み、プロファイルのファイルを作っていない。
+fn assert_prof_usage_error(args: &[&str], profile: &Path, wanted: &[&str]) {
+    let output = eml(args);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    for part in wanted {
+        assert!(stderr.contains(part), "{part} is not in: {stderr}");
+    }
+    assert!(!profile.exists(), "{} was created", profile.display());
+}
+
+/// `--debug-heap`のrunは検査モードで、samplerの採取は速いモードのコードを見る。だから組み合わせは使い方の誤りである
+/// (docs/spec/profile.mdの「コマンド」)。
+#[test]
+fn prof_is_refused_with_debug_heap() {
+    let profile = unwritten_profile("prof-debug-heap");
+    let file = profile.to_str().unwrap();
+    assert_prof_usage_error(
+        &[
+            "run",
+            "--prof",
+            file,
+            "--debug-heap",
+            "run/basics/comments_only.em",
+        ],
+        &profile,
+        &["--prof", "--debug-heap"],
+    );
+}
+
+/// `--stats`は検査モードで動かすので、`--prof`とは組み合わせられない。
+#[test]
+fn prof_is_refused_with_stats() {
+    let profile = unwritten_profile("prof-stats");
+    let file = profile.to_str().unwrap();
+    assert_prof_usage_error(
+        &[
+            "run",
+            "--stats",
+            "--prof",
+            file,
+            "run/basics/comments_only.em",
+        ],
+        &profile,
+        &["--prof", "--stats"],
+    );
+}
+
+/// `--prof-hz`は`--prof`の採取の速さなので、`--prof`なしでは使い方の誤りである。
+#[test]
+fn prof_hz_needs_prof() {
+    let profile = unwritten_profile("prof-hz-alone");
+    assert_prof_usage_error(
+        &["run", "--prof-hz", "100", "run/basics/comments_only.em"],
+        &profile,
+        &["--prof"],
+    );
+}
+
+/// `--prof-hz`は1から1000までである。
+#[test]
+fn prof_hz_out_of_range_is_refused() {
+    let profile = unwritten_profile("prof-hz-range");
+    let file = profile.to_str().unwrap();
+    for hz in ["0", "1001", "fast"] {
+        assert_prof_usage_error(
+            &[
+                "run",
+                "--prof",
+                file,
+                "--prof-hz",
+                hz,
+                "run/basics/comments_only.em",
+            ],
+            &profile,
+            &["--prof-hz"],
+        );
+    }
+}
+
+/// `prof`はサブコマンドで、スクリプトのファイルの名前ではない。`eml prof report`はどのビルドでもファイルを読む
+/// (docs/spec/profile.mdの「道具の表示」)。
+#[test]
+fn prof_is_a_subcommand() {
+    use eml_prof::record::{Beat, Header, MAGIC, Record};
+    let dir = crate::common::temp_project("cli-prof-subcommand", &[]);
+    let mut bytes = MAGIC.to_vec();
+    let header = Header {
+        version: eml_prof::record::VERSION,
+        arch: "x86_64",
+        os: "linux",
+        hz: 1000,
+        origin: 0,
+        width: 8,
+        states: vec!["run", "idle", "join", "park"],
+        images: None,
+    };
+    let beat = Beat {
+        tick: 3,
+        time: 3_000_000,
+        foreign: 0,
+        unregistered: 0,
+    };
+    for record in [Record::Header(header), Record::Beat(beat)] {
+        record.encode(&mut bytes).unwrap();
+    }
+    std::fs::write(dir.join("p.prof"), bytes).unwrap();
+    let output = eml_in(&dir, &["prof", "report", "p.prof"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        stdout.starts_with("profile: x86_64 linux at 1000 Hz"),
+        "{stdout}"
+    );
+}
+
+/// 書き手の作らない大きな刻みでも、道具の算術は飽和してpanicしない (docs/spec/profile.mdの「数え方」)。
+#[test]
+fn prof_report_saturates_on_huge_ticks() {
+    use eml_prof::record::{Header, MAGIC, Record, Sample, Start, Walk};
+    let dir = crate::common::temp_project("cli-prof-saturates", &[]);
+    let mut bytes = MAGIC.to_vec();
+    let header = Header {
+        version: eml_prof::record::VERSION,
+        arch: "x86_64",
+        os: "linux",
+        hz: 1000,
+        origin: 0,
+        width: 8,
+        states: vec!["run", "idle"],
+        images: None,
+    };
+    Record::Header(header).encode(&mut bytes).unwrap();
+    for reg in 0..2u64 {
+        let start = Start {
+            tick: 0,
+            reg,
+            id: reg as u32,
+            state: 0,
+        };
+        let sample = Sample {
+            tick: 1 << 63,
+            reg,
+            lost: 1 << 63,
+            walk: Walk::Top,
+            pc: 0x10,
+            walked: 0,
+            aux: [None, None],
+            leaf: 0,
+            slots: vec![],
+        };
+        Record::Start(start).encode(&mut bytes).unwrap();
+        Record::Sample(sample).encode(&mut bytes).unwrap();
+    }
+    std::fs::write(dir.join("p.prof"), bytes).unwrap();
+    let output = eml_in(&dir, &["prof", "report", "p.prof"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// プロファイルでないファイルは誤りで、終了コードは1である。
+#[test]
+fn prof_report_fails_on_a_file_that_is_not_a_profile() {
+    let output = eml(&["prof", "report", "run/basics/comments_only.em"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("not an eml profile"), "{stderr}");
+    assert!(output.stdout.is_empty());
+}
+
+/// 既定のビルドにはsamplerがない。`--prof`は使い方の誤りで、メッセージはプロファイル用のビルドを作る2つの方法を
+/// 名指す。ファイルは作らない (docs/spec/profile.mdの「コマンド」)。
+#[cfg(not(eml_prof))]
+mod without_the_profiler {
+    use super::{assert_prof_usage_error, eml_in, unwritten_profile};
+    use crate::common::temp_project;
+
+    #[test]
+    fn prof_needs_the_profiling_build() {
+        let profile = unwritten_profile("prof-default-build");
+        let file = profile.to_str().unwrap();
+        assert_prof_usage_error(
+            &["run", "--prof", file, "run/basics/comments_only.em"],
+            &profile,
+            &[
+                "without the profiler",
+                "nix build .#eml-prof",
+                "cargo build --release -p eml_cli --config .cargo/prof.toml --target-dir target/prof",
+            ],
+        );
+    }
+
+    /// 断るのはフラグを読んだすぐ後なので、コンパイルの誤りのあるプログラムも、診断を出さずに使い方の誤りで終わる。
+    #[test]
+    fn prof_is_refused_before_compiling() {
+        let dir = temp_project(
+            "cli-prof-before-compiling",
+            &[(
+                "main.em",
+                "main : Unit -> <IO> Unit\nmain () = not_defined\n",
+            )],
+        );
+        let output = eml_in(&dir, &["run", "--prof", "p.prof", "main.em"]);
+        let created = dir.join("p.prof").exists();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert_eq!(stderr.lines().count(), 1, "{stderr}");
+        assert!(stderr.contains("without the profiler"), "{stderr}");
+        assert!(output.stdout.is_empty());
+        assert!(!created);
+    }
+}
+
+/// プロファイル用のビルドで記録するrun。ファイルは記録の区切りまで読む。
+#[cfg(all(unix, eml_prof))]
+pub(crate) mod recording {
+    use std::path::Path;
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    use eml_cli::prof::Load;
+    use eml_prof::record::{Reader, Record, Stop};
+
+    use super::{HangGuard, eml_in};
+    use crate::common::temp_project;
+
+    /// 見張り。ファイルに記録が現れるのをこれより長く待てば、テストは落ちる。
+    const WATCHDOG: Duration = Duration::from_secs(20);
+
+    const HELLO: &str = "\
+main : Unit -> <IO> Unit
+main () = println \"hello\"
+";
+
+    /// 3で終わる。
+    const EXIT_3: &str = "\
+main : Unit -> <IO> Unit
+main () = exit 3
+";
+
+    /// 終わらないループ。
+    const SPIN: &str = "\
+spin : Int -> <Panic> Int
+spin n = spin (n + 1)
+
+main : Unit -> <IO, Panic> Unit
+main () = println (show (spin 0))
+";
+
+    /// 記録の種類の名前。
+    fn kind(record: &Record<'_>) -> &'static str {
+        match record {
+            Record::Header(_) => "Header",
+            Record::Load(_) => "Load",
+            Record::Start(_) => "Start",
+            Record::State(_) => "State",
+            Record::Sample(_) => "Sample",
+            Record::Same(_) => "Same",
+            Record::End(_) => "End",
+            Record::Beat(_) => "Beat",
+        }
+    }
+
+    /// ファイルの記録の種類と、読み手が止まった理由。
+    fn kinds(bytes: &[u8]) -> (Vec<&'static str>, Option<Stop>) {
+        let mut reader = Reader::new(bytes).expect("the file is a profile");
+        let kinds = reader.by_ref().map(|record| kind(&record)).collect();
+        (kinds, reader.stop())
+    }
+
+    /// 書けないファイルは、記録を始める前の失敗で、終了コードは1である。
+    #[test]
+    fn prof_fails_when_the_file_cannot_be_created() {
+        let dir = temp_project("cli-prof-uncreatable", &[("main.em", HELLO)]);
+        let output = eml_in(&dir, &["run", "--prof", "missing/p.prof", "main.em"]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(
+            stderr.contains("cannot create `missing/p.prof`"),
+            "{stderr}"
+        );
+        assert!(output.stdout.is_empty());
+    }
+
+    /// `--load-only`のrunは`main`に入らないので、ファイルには`Header`、`Load`と吸い出しの`Beat`だけがある。
+    #[test]
+    fn prof_with_load_only_writes_the_header_and_the_load() {
+        let dir = temp_project("cli-prof-load-only", &[("main.em", HELLO)]);
+        let output = eml_in(&dir, &["run", "--load-only", "--prof", "p.prof", "main.em"]);
+        let bytes = std::fs::read(dir.join("p.prof")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.stdout.is_empty());
+        let (kinds, stop) = kinds(&bytes);
+        assert_eq!(stop, Some(Stop::End));
+        assert!(kinds.len() >= 3, "{kinds:?}");
+        assert_eq!(kinds[..2], ["Header", "Load"]);
+        assert!(kinds[2..].iter().all(|kind| *kind == "Beat"), "{kinds:?}");
+        let payload = Reader::new(&bytes)
+            .unwrap()
+            .find_map(|record| match record {
+                Record::Load(payload) => Some(payload),
+                _ => None,
+            })
+            .unwrap();
+        let load = Load::decode(payload).expect("the Load record decodes");
+        assert!(load.origins.functions().count() > 0);
+        assert!(!load.symbols.is_empty());
+        assert!(!load.entries.is_empty());
+    }
+
+    /// 終わったrunのファイルは、記録の区切りで終わり、最後は`Beat`である。
+    #[test]
+    fn a_profile_ends_with_a_beat() {
+        let dir = temp_project("cli-prof-ends", &[("main.em", HELLO)]);
+        let output = eml_in(
+            &dir,
+            &["run", "--workers", "2", "--prof", "p.prof", "main.em"],
+        );
+        let bytes = std::fs::read(dir.join("p.prof")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, b"hello\n");
+        let (kinds, stop) = kinds(&bytes);
+        assert_eq!(stop, Some(Stop::End));
+        assert_eq!(kinds[..2], ["Header", "Load"]);
+        assert_eq!(kinds.last(), Some(&"Beat"), "{kinds:?}");
+    }
+
+    /// 殺したプロセスのファイルも、最後の完全な記録まで読める。テストは採取が書かれるのを待ってから殺す。
+    #[test]
+    fn a_killed_run_leaves_a_readable_profile() {
+        let dir = temp_project("cli-prof-killed", &[("main.em", SPIN)]);
+        let profile = dir.join("p.prof");
+        let mut child = Command::new(env!("CARGO_BIN_EXE_eml"))
+            .args(["run", "--workers", "1", "--prof", "p.prof", "main.em"])
+            .current_dir(&dir)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let guard = HangGuard::new(&child);
+        wait_for(&profile, &guard, |records| {
+            records
+                .iter()
+                .any(|record| matches!(record, Record::Sample(_)))
+        });
+        let pid = libc::pid_t::try_from(child.id()).unwrap();
+        // 子はまだ回収していないので、pidはほかのプロセスに使い回されていない
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
+        let status = guard.wait(&mut child);
+        let bytes = std::fs::read(&profile).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            std::os::unix::process::ExitStatusExt::signal(&status),
+            Some(libc::SIGKILL)
+        );
+        let (kinds, stop) = kinds(&bytes);
+        assert!(
+            matches!(stop, Some(Stop::End | Stop::Truncated)),
+            "{stop:?} after {kinds:?}"
+        );
+        assert_eq!(kinds[..2], ["Header", "Load"]);
+        assert!(kinds.contains(&"Sample"), "{kinds:?}");
+    }
+
+    /// 書き込みが`limit`バイトで止まるプロセスで`eml run --prof p.prof main.em`を流す。SIGXFSZは無視するので、
+    /// 限りを超えた書き込みはプロセスを止めずに`EFBIG`で失敗する。限りを下げるのに特権は要らないので、子を始められ
+    /// なければテストは失敗する。
+    fn run_with_a_file_limit(
+        dir: &Path,
+        limit: libc::rlim_t,
+    ) -> std::io::Result<std::process::Output> {
+        use std::os::unix::process::CommandExt;
+        let mut command = Command::new(env!("CARGO_BIN_EXE_eml"));
+        command
+            .args(["run", "--workers", "2", "--prof", "p.prof", "main.em"])
+            .current_dir(dir);
+        // SAFETY: forkとexecの間で呼ぶのは、async-signal-safeな`signal`と`setrlimit`だけである
+        unsafe {
+            command.pre_exec(move || {
+                let limit = libc::rlimit {
+                    rlim_cur: limit,
+                    rlim_max: libc::RLIM_INFINITY,
+                };
+                if libc::signal(libc::SIGXFSZ, libc::SIG_IGN) == libc::SIG_ERR
+                    || libc::setrlimit(libc::RLIMIT_FSIZE, &limit) != 0
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        command.output()
+    }
+
+    /// `Header`は書けて、`Load`の記録の途中で書けなくなる限り。`--load-only`のrunのファイルで、`Load`の記録の
+    /// 中身が始まる位置と大きさを測る。
+    fn a_limit_inside_the_load(dir: &Path) -> libc::rlim_t {
+        let output = eml_in(dir, &["run", "--load-only", "--prof", "p.prof", "main.em"]);
+        assert_eq!(output.status.code(), Some(0));
+        let bytes = std::fs::read(dir.join("p.prof")).unwrap();
+        std::fs::remove_file(dir.join("p.prof")).unwrap();
+        let payload = Reader::new(&bytes)
+            .unwrap()
+            .find_map(|record| match record {
+                Record::Load(payload) => Some(payload),
+                _ => None,
+            })
+            .unwrap();
+        let start = payload.as_ptr() as usize - bytes.as_ptr() as usize;
+        libc::rlim_t::try_from(start + payload.len() / 2).unwrap()
+    }
+
+    /// 書けなくなったプロファイルは表示し、0で終わるはずのrunは1で終わる。
+    #[test]
+    fn an_unwritable_profile_fails_a_run_that_succeeds() {
+        let dir = temp_project("cli-prof-unwritable", &[("main.em", HELLO)]);
+        let limit = a_limit_inside_the_load(&dir);
+        let output = run_with_a_file_limit(&dir, limit);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let output = output.expect("eml starts with a file size limit");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(
+            stderr.contains("error: cannot write the profile:"),
+            "{stderr}"
+        );
+        assert_eq!(output.stdout, b"hello\n");
+    }
+
+    /// 自分の0でない終了コードを持つrunは、プロファイルを書けなくてもそのコードで終わる。
+    #[test]
+    fn an_unwritable_profile_keeps_the_run_s_own_exit_code() {
+        let dir = temp_project("cli-prof-unwritable-exit", &[("main.em", EXIT_3)]);
+        let limit = a_limit_inside_the_load(&dir);
+        let output = run_with_a_file_limit(&dir, limit);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let output = output.expect("eml starts with a file size limit");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(3), "{stderr}");
+        assert!(
+            stderr.contains("error: cannot write the profile:"),
+            "{stderr}"
+        );
+    }
+
+    /// 子が書くファイルの記録が`found`を満たすまで読み直す。眠るのは読む間隔をあけるためだけで、待ちは記録で決まる。
+    pub(crate) fn wait_for(path: &Path, guard: &HangGuard, found: impl Fn(&[Record<'_>]) -> bool) {
+        let deadline = Instant::now() + WATCHDOG;
+        loop {
+            if let Ok(bytes) = std::fs::read(path)
+                && let Ok(reader) = Reader::new(&bytes)
+                && found(&reader.collect::<Vec<_>>())
+            {
+                return;
+            }
+            if let Some(status) = guard.exited() {
+                panic!("the program ended before the record was written: {status}");
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no such record within {WATCHDOG:?}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}

@@ -18,7 +18,9 @@ use std::path::Path;
 /// `hosts.rs`の1つは`CaptureHost`の呼び出しで、`eml_io`の`hosts.rs`の1つは`script_host`と`stdio_host`が
 /// `with_around_spawn`に渡す関数の中身であり、渡す所も数える。`eml_heap`の`host.rs`の3つは、`Host::spawn`の呼び出しと、`StdHost`が子を作る所と、`StdHost::with_around_spawn`の定義である。`eml_test_support`の
 /// `lib.rs`の1つは、テストがネイティブのrunを呼ぶスレッドを塞がずに始める`on_run_thread`である。`eml_cli`の
-/// `on_the_run_thread`のスレッドと同じく、そのスレッドは`eml_sched`のrunの手順が自分で塞ぐ。
+/// `on_the_run_thread`のスレッドと同じく、そのスレッドは`eml_sched`のrunの手順が自分で塞ぐ。`eml_prof`の`sys.rs`の
+/// 1つはsamplerのスレッドを作る所で、呼んだスレッドで同期のシグナルのほかをすべて塞いでから作るので、samplerの
+/// スレッドは最初から非同期のシグナルをすべて塞いでいる (docs/spec/scheduler.mdの「上限と割り込み」)。
 const EXPECTED: &[(&str, &str, usize)] = &[
     ("eml_cli/src/lib.rs", "Masked::new", 1),
     ("eml_cli/src/lib.rs", "threads.spawn", 1),
@@ -31,6 +33,7 @@ const EXPECTED: &[(&str, &str, usize)] = &[
     ("eml_io/src/mask.rs", "builder.spawn_scoped", 1),
     ("eml_io/src/threads.rs", "builder.spawn_scoped", 1),
     ("eml_io/src/threads.rs", "own.spawn", 1),
+    ("eml_prof/src/sys.rs", "thread::Builder::new.spawn", 1),
     ("eml_heap/src/host.rs", "command.spawn", 1),
     ("eml_heap/src/host.rs", "host.spawn", 1),
     ("eml_heap/src/host.rs", "with_around_spawn", 1),

@@ -10,6 +10,8 @@ mod cli;
 mod lines;
 mod origins;
 mod pretty;
+#[cfg(feature = "run")]
+mod prof;
 mod repl;
 mod scaling;
 mod spawns;

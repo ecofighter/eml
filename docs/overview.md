@@ -96,6 +96,7 @@ eml の目的、言語の性格、確定した設計判断の一覧、文書全�
 | 領域 | 決定 | 詳細 |
 |---|---|---|
 | 対応するOS | Windows 10 1809以降、Linux 6.12以降、macOS 26以降。後の段はこれらの版の機能に頼ってよい。ネイティブのGUIはWindows 11を要る | [テスト戦略](implementation/testing.md)の「OSごとのテスト」 |
+| プロファイラ | 時間のプロファイラは生成コードを変えない。samplerのスレッドがworkerにSIGPROFを送り、ハンドラは自分のスレッドのフレームポインタの鎖をたどる。samplerはプロファイル用のビルド (`.cargo/prof.toml`が立てる`cfg(eml_prof)`) にだけあり、既定のビルドはsamplerを持たず、そのための費用も払わない。記録を読む道具はどのビルドにもある | [プロファイラ](spec/profile.md)、[コンパイラの構成](implementation/architecture.md)の「リポジトリ」 |
 
 ## 用語
 

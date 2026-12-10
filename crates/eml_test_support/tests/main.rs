@@ -3,4 +3,6 @@
 
 #[cfg(feature = "run")]
 mod hosts;
+#[cfg(all(feature = "run", eml_prof))]
+mod sampled;
 mod support;
