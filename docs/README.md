@@ -36,6 +36,7 @@ eml を実装するエージェントとプログラマのための文書群で�
 | [implementation/testing.md](implementation/testing.md) | 手引き | テスト戦略、テストの変更の運用、テストの置き場所、`eml_heap`の検証 (Verus、単体テスト、期待値の表、Miri)、`eml_steps`の検証、`eml_io`の検証 (`unsafe`の一覧、核のMiri、AddressSanitizer、ThreadSanitizer)、`eml_native`の検証、`eml_runtime`の検証、`eml_sched`のテスト、UIテスト (モード、workerとseed、数)、LIRとCore IRのテキストの形、文書の引用の検査、REPLのセッションのテスト、CLIのテスト、OSごとのテスト、性能のテスト、featureの組み合わせ、CI、よく使うコマンド |
 | [implementation/status.md](implementation/status.md) | 手引き | 今の言語の範囲 (実装したもの、まだないもの)、既知の制限 |
 | [implementation/distribution.md](implementation/distribution.md) | 手引き | 動かすのに要るもの (OSごと)、組むのに要るもの、Qtを配る規則 (通知と全文、配る側の3つの場合)、Windows App SDKのruntimeとbootstrap、macOSの署名と公証、AOTの出力の規則、他者のクレートのライセンス |
+| [implementation/profiling.md](implementation/profiling.md) | 手引き | プロファイラの使い方: プロファイル用の`eml`、記録する、読む (見出し、特別な行)、費用、限り、手で確かめること |
 | [implementation/benchmarks.md](implementation/benchmarks.md) | 手引き | 基準のプログラム、回数のテスト、測り方、今の数値、ネットワークの計測、所見 |
 | [implementation/diagnostics.md](implementation/diagnostics.md) | 手引き | 番号ごとの診断が指す場所、help と fix の文言と付ける条件、型エラー・線形性・網羅性の診断の表示 |
 | **future/** | 将来の設計 | まだ実装しない方針 |
@@ -70,7 +71,7 @@ eml を実装するエージェントとプログラマのための文書群で�
 | `eml_runtime` | [native](spec/native.md)、[tasks](spec/tasks.md)、[stdlib](spec/stdlib.md)の「externの境界」。crateの中は[architecture](implementation/architecture.md)の「`eml_runtime`の内部」 |
 | `eml_tls` | [stdlib](spec/stdlib.md) の「`Std.Tls`」。crate の中は [architecture](implementation/architecture.md) の「`eml_tls` の内部」 |
 | `eml_gui` | [stdlib](spec/stdlib.md) の「`Std.Gui`」。crate の中は [architecture](implementation/architecture.md) の「`eml_gui`の内部」。配布とライセンスは [distribution](implementation/distribution.md) |
-| `eml_prof` | [profile](spec/profile.md)。crateの中は[architecture](implementation/architecture.md)の「`eml_prof`の内部」、検証は[testing](implementation/testing.md)の「`eml_prof`の検証」 |
+| `eml_prof` | [profile](spec/profile.md)。crateの中は[architecture](implementation/architecture.md)の「`eml_prof`の内部」、検証は[testing](implementation/testing.md)の「`eml_prof`の検証」、使い方は[profiling](implementation/profiling.md) |
 | 診断を出すすべての段階 | diagnostics |
 
 ## 文書の扱い

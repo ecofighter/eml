@@ -73,20 +73,27 @@ bench_run() {
   return "$status"
 }
 
-# bench_environment [python]: 表の前の環境の行を出す。WSL2には機種の名前がないので、機種の行はアーキテクチャとCPUの名前に
-# する。`python`を渡すと、valgrindの行の代わりにPythonの行を出す (bench/scripts.shは命令の数を数えない)
+# bench_environment [python|wall]: 表の前の環境の行を出す。WSL2には機種の名前がないので、機種の行はアーキテクチャとCPUの名前に
+# する。`python`を渡すと、valgrindの行の代わりにPythonの行を出す (bench/scripts.shは命令の数を数えない)。`wall`を渡すと
+# どちらの行も出さない (bench/prof.shは実時間だけを測り、macOSでも動く)
 bench_environment() {
   local root cpu os
   root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-  cpu="$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -n 1)"
-  os="$(. /etc/os-release && echo "$PRETTY_NAME")"
-  echo "- 機種: $(uname -m) ($cpu)"
-  echo "- OS: Linux $(uname -r) ($os)"
-  echo "- rustc: $(rustc -V)"
-  if [[ "${1:-}" == python ]]; then
-    echo "- Python: $(python3 -V)"
+  if [[ "$(uname -s)" == Darwin ]]; then
+    cpu="$(sysctl -n machdep.cpu.brand_string)"
+    echo "- 機種: $(uname -m) ($cpu)"
+    echo "- OS: macOS $(sw_vers -productVersion) (Darwin $(uname -r))"
   else
-    echo "- valgrind: $(valgrind --version)"
+    cpu="$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -n 1)"
+    os="$(. /etc/os-release && echo "$PRETTY_NAME")"
+    echo "- 機種: $(uname -m) ($cpu)"
+    echo "- OS: Linux $(uname -r) ($os)"
   fi
+  echo "- rustc: $(rustc -V)"
+  case "${1:-}" in
+    python) echo "- Python: $(python3 -V)" ;;
+    wall) ;;
+    *) echo "- valgrind: $(valgrind --version)" ;;
+  esac
   echo "- コミット: $(git -C "$root" describe --always --dirty --abbrev=7)"
 }

@@ -852,10 +852,11 @@ nativeのGUIのbackendは、自動のテストでは開かない。CIの`gui-nat
 7. `Gui.run`が戻った後は、Dockのアイコンがなく (macOS)、Ctrl-Cでプログラムが終わる
 8. HiDPIの画面でも、論理pxの配置が同じである
 9. Windows App SDK 2のruntimeがないWindowsでは、`Gui.run`の`NotAvailable`の文言がMicrosoftの配布のページ (https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads) を示す
+10. プロファイル用の`eml`で`--prof`を付けても、counterが開いて+と−に応え、閉じるボタンで`--prof`なしと同じ出力と終了コードで終わる。`eml prof report`がそのファイルを読める。macOSでは、Ctrl-Cを1回押せばプログラムが終わる ([プロファイラの使い方](profiling.md)の「手で確かめること」)
 
-Linuxでは`nix build`で組んだ`eml`を、X11かWaylandのデスクトップ (`DISPLAY`か`WAYLAND_DISPLAY`がある) で`timeout 60 result/bin/eml run tests/ui/run/gui/<例>.em`として動かす。`result/bin/eml`は`wrapQtAppsHook`が作ったラッパーで、Qtのプラグインの場所を置く。Linuxの6は、デスクトップがアプリケーションを終わらせる操作 (Dockやウィンドウの一覧の「終了」など) で、ウィンドウを1つずつ閉じる。7のDockのアイコンはLinuxにはない。9はLinuxとmacOSにはない
+Linuxでは`nix build`で組んだ`eml`を、X11かWaylandのデスクトップ (`DISPLAY`か`WAYLAND_DISPLAY`がある) で`timeout 60 result/bin/eml run tests/ui/run/gui/<例>.em`として動かす。`result/bin/eml`は`wrapQtAppsHook`が作ったラッパーで、Qtのプラグインの場所を置く。Linuxの6は、デスクトップがアプリケーションを終わらせる操作 (Dockやウィンドウの一覧の「終了」など) で、ウィンドウを1つずつ閉じる。7のDockのアイコンはLinuxにはない。9はLinuxとmacOSにはない。Linuxの10は、`nix build .#eml-prof -o result-prof`で組んだ`eml`で`timeout 60 result-prof/bin/eml run --prof /tmp/gui.prof tests/ui/run/gui/counter.em`として動かす
 
-Windows 11では、Microsoftから入れたWindows App SDK 2のruntime (`Get-AppxPackage *WindowsAppRuntime.2*`に出る) の下で、`cargo run -p eml_cli --features gui-native -- run tests/ui/run/gui/<例>.em`として動かす。表示の拡大率は、100%と150%の両方で確かめる。150%では、文字がぼやけずに描かれ、タスクマネージャーの「詳細」の「DPI認識」の列で、`eml.exe`がモニターごとのv2 (Per-Monitor v2) であることも確かめる。プロセスがDPIに対応しないと、Windowsがウィンドウ全体を引き伸ばすので、8の配置は同じに見えるからである。9は、runtimeのないWindowsでcounterを動かして確かめる。Windowsの6は、タスクバーの「すべてのウィンドウを閉じる」で、ウィンドウを1つずつ閉じる。7のDockのアイコンはWindowsにはない
+Windows 11では、Microsoftから入れたWindows App SDK 2のruntime (`Get-AppxPackage *WindowsAppRuntime.2*`に出る) の下で、`cargo run -p eml_cli --features gui-native -- run tests/ui/run/gui/<例>.em`として動かす。表示の拡大率は、100%と150%の両方で確かめる。150%では、文字がぼやけずに描かれ、タスクマネージャーの「詳細」の「DPI認識」の列で、`eml.exe`がモニターごとのv2 (Per-Monitor v2) であることも確かめる。プロセスがDPIに対応しないと、Windowsがウィンドウ全体を引き伸ばすので、8の配置は同じに見えるからである。9は、runtimeのないWindowsでcounterを動かして確かめる。Windowsの6は、タスクバーの「すべてのウィンドウを閉じる」で、ウィンドウを1つずつ閉じる。7のDockのアイコンはWindowsにはない。Windowsにはsamplerがないので、10もない
 
 ## CI
 

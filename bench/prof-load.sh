@@ -28,15 +28,15 @@ prof_status() {
   echo "$status"
 }
 if [[ -n "$base" && "$(prof_status "$base")" != 2 ]]; then
-  echo "bench/prof-load.sh: EML_BASE の $base は既定のビルドでない (--prof が使い方の誤りで断られない)。cargo build --release -p eml_cli で作る" >&2
+  echo "bench/prof-load.sh: EML_BASEの${base}は既定のビルドでない (--profが使い方の誤りで断られない)。cargo build --release -p eml_cliで作る" >&2
   exit 2
 fi
 status="$(prof_status "$eml")"
 if (( status == 2 )); then
-  echo "bench/prof-load.sh: $eml は --prof を受け付けない。プロファイラ入りのビルドを作る: cargo build --release -p eml_cli --config .cargo/prof.toml --target-dir target/prof" >&2
+  echo "bench/prof-load.sh: ${eml}は--profを受け付けない。プロファイラ入りのビルドを作る: cargo build --release -p eml_cli --config .cargo/prof.toml --target-dir target/prof" >&2
   exit 2
 elif (( status != 0 )); then
-  echo "bench/prof-load.sh: $eml の --prof の試しが終了コード $status で失敗した" >&2
+  echo "bench/prof-load.sh: ${eml}の--profの試しが終了コード${status}で失敗した" >&2
   exit 1
 fi
 # workerの数を1に固める。valgrindはすべてのスレッドの命令を足すので、固めないと機械のCPUの数で値が変わるためである
@@ -49,7 +49,7 @@ count() {
   local name="$1"
   shift
   if ! bench_count --limit "$limit" "$@" >/dev/null; then
-    echo "bench/prof-load.sh: $name がvalgrindの下で失敗した" >&2
+    echo "bench/prof-load.sh: ${name}がvalgrindの下で失敗した" >&2
     exit 1
   fi
   echo "$BENCH_COUNT"
@@ -59,7 +59,7 @@ ratio() {
   awk -v a="$1" -v b="$2" 'BEGIN { printf "%.4f", a / b }'
 }
 
-echo "表1: ロードの費用 (\`$eml\` の両方の列、\`--prof\` の有無)"
+echo "表1: ロードの費用 (\`$eml\`の両方の列、\`--prof\`の有無)"
 echo
 echo "| プログラム | ロード (Ir) | ロード、\`--prof\` (Ir) | 比 |"
 echo "|---|---:|---:|---:|"
@@ -76,7 +76,7 @@ for file in "$root"/bench/*.em; do
     worst="$r"
   fi
   if awk -v r="$r" 'BEGIN { exit !(r > 1.03) }'; then
-    echo "bench/prof-load.sh: $name の比 $r が1.03を超えた ($plain -> $prof)" >&2
+    echo "bench/prof-load.sh: ${name}の比${r}が1.03を超えた ($plain -> $prof)" >&2
     over=1
   fi
 done
@@ -85,7 +85,7 @@ echo "最大の比: $worst"
 
 if [[ -n "$base" ]]; then
   echo
-  echo "表2: プロファイラ入りのビルドの費用 (\`$base\` と \`$eml\`、どちらも\`--prof\`なし)"
+  echo "表2: プロファイラ入りのビルドの費用 (\`$base\`と\`$eml\`、どちらも\`--prof\`なし)"
   echo
   echo "| プログラム | 既定のビルド (Ir) | プロファイラ入り (Ir) | 比 |"
   echo "|---|---:|---:|---:|"
