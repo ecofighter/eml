@@ -47,6 +47,17 @@ impl RegPtr {
 }
 
 /// 呼んだスレッドのスタックの範囲をOSに聞いた答え。
+#[cfg_attr(
+    not(all(
+        any(target_os = "linux", target_os = "macos"),
+        any(target_arch = "x86_64", target_arch = "aarch64"),
+        not(miri)
+    )),
+    allow(
+        dead_code,
+        reason = "only the OS part of targets with a sampler answers"
+    )
+)]
 pub(crate) enum Bounds {
     /// OSが与えた範囲`[lo, top)`。
     Range { lo: usize, top: usize },
@@ -88,7 +99,9 @@ mod os {
     static INSTALL: Mutex<()> = Mutex::new(());
 
     /// SIGPROFのハンドラを入れる。前のハンドラが既定、無視、このハンドラのどれでもなければ、何も変えずに断る。入れた
-    /// ハンドラは外さない。外した後で届いたシグナルがプロセスを終わらせないためである。
+    /// ハンドラは外さない。外した後で届いたシグナルがプロセスを終わらせないためである。扱いを比べて替える操作はないので、
+    /// 最初の読みと入れる呼び出しの間にほかの持ち主がハンドラを入れうる。入れる呼び出しが返す前の扱いがそれなら、戻して
+    /// 断る。その間に届いたSIGPROFは、このハンドラが登録を見つけずに戻るだけである (docs/spec/profile.mdの「ハンドラ」)。
     pub(crate) fn install() -> Result<(), Refused> {
         let _one = INSTALL.lock().unwrap_or_else(PoisonError::into_inner);
         let ours = eml_prof_on_sigprof as *const () as usize;
@@ -118,19 +131,27 @@ mod os {
         // `SA_RESTART`は割り込まれた呼び出しを続けさせ、`SA_SIGINFO`は割り込まれた所の文脈を渡す。`SA_NODEFER`を
         // 入れないので、ハンドラが動く間SIGPROFは塞がれ、輪の書き手はいつも1つである。`SA_ONSTACK`を入れないので、
         // ハンドラは割り込まれたスタックの上で動く (docs/spec/profile.mdの「ハンドラ」)
-        // SAFETY: `action`はこの関数の局所変数で、ハンドラは下の関数で、引数の形は`SA_SIGINFO`のものである
-        let status = unsafe {
+        // SAFETY: `action`と`prev`はこの関数の局所変数で、ハンドラは下の関数で、引数の形は`SA_SIGINFO`のものである
+        let prev = unsafe {
             let mut action: libc::sigaction = std::mem::zeroed();
             action.sa_sigaction = ours;
             action.sa_flags = libc::SA_SIGINFO | libc::SA_RESTART;
             libc::sigemptyset(&mut action.sa_mask);
-            libc::sigaction(libc::SIGPROF, &action, ptr::null_mut())
+            let mut prev: libc::sigaction = std::mem::zeroed();
+            if libc::sigaction(libc::SIGPROF, &action, &mut prev) != 0 {
+                return Err(Refused::Io(io::Error::last_os_error()));
+            }
+            prev
         };
-        if status == 0 {
-            Ok(())
-        } else {
-            Err(Refused::Io(io::Error::last_os_error()))
+        let was = prev.sa_sigaction;
+        if was == ours || was == libc::SIG_DFL || was == libc::SIG_IGN {
+            return Ok(());
         }
+        // SAFETY: `prev`は入れる呼び出しが返した、ほかの持ち主の扱いそのものである
+        unsafe {
+            libc::sigaction(libc::SIGPROF, &prev, ptr::null_mut());
+        }
+        Err(Refused::Owned)
     }
 
     /// SIGPROFのハンドラ。登録を引き、なければ戻る。あれば鎖をたどって輪に書く。この関数から届く道は、このcrateと
@@ -426,8 +447,8 @@ mod os {
     /// 「samplerのスレッド」)。
     pub(crate) fn pthread_kill_reg(visit: &Visit<'_>) {
         let reg = visit.reg();
-        // SAFETY: 上の理由で、ハンドルは生きたスレッドのものである。送る先は登録したスレッド自身で、そのスレッドは
-        // SIGPROFを`registered`の中で塞いでいない
+        // SAFETY: 上の理由で、ハンドルは生きたスレッドのものである。安全はこれだけに拠る。`body`がSIGPROFを塞ぎ
+        // 直していれば、シグナルは保留に残るだけである
         unsafe {
             libc::pthread_kill(reg.thread as libc::pthread_t, libc::SIGPROF);
         }

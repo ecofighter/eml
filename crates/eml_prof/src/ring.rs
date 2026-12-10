@@ -47,6 +47,17 @@ impl Ring {
 
     /// 書き手の側。`fill`が`Words::put`で渡す`len`語の記録を書いて出す。空きが足りないか、渡した語の数が`len`と違えば、
     /// 何も出さず`false`を返す。ハンドラの枠の並びから語を写す並びを持たずに直に書くので、語は閉包で受け取る。
+    #[cfg_attr(
+        not(all(
+            any(target_os = "linux", target_os = "macos"),
+            any(target_arch = "x86_64", target_arch = "aarch64"),
+            not(miri)
+        )),
+        allow(
+            dead_code,
+            reason = "only the handler writes, and only targets with a sampler have it"
+        )
+    )]
     pub(crate) fn write(&self, len: usize, fill: impl FnOnce(&mut Put<'_>)) -> bool {
         let head = self.head.load(SeqCst);
         let used = head.wrapping_sub(self.tail.load(SeqCst));
@@ -103,6 +114,17 @@ impl Ring {
 }
 
 /// 書きかけの記録。`head`を進めるまで、読み手には見えない。
+#[cfg_attr(
+    not(all(
+        any(target_os = "linux", target_os = "macos"),
+        any(target_arch = "x86_64", target_arch = "aarch64"),
+        not(miri)
+    )),
+    allow(
+        dead_code,
+        reason = "only the handler writes, and only targets with a sampler have it"
+    )
+)]
 pub(crate) struct Put<'a> {
     ring: &'a Ring,
     at: u64,
@@ -112,6 +134,17 @@ pub(crate) struct Put<'a> {
     spoiled: bool,
 }
 
+#[cfg_attr(
+    not(all(
+        any(target_os = "linux", target_os = "macos"),
+        any(target_arch = "x86_64", target_arch = "aarch64"),
+        not(miri)
+    )),
+    allow(
+        dead_code,
+        reason = "only the handler writes, and only targets with a sampler have it"
+    )
+)]
 impl Put<'_> {
     pub(crate) fn put(&mut self, value: u64) {
         let Some(left) = self.left.checked_sub(1) else {

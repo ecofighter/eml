@@ -1,5 +1,6 @@
 //! 登録の表。ハンドラがlockを取らずに触れるのは、枠の読み、`foreign`への足し算、`Reg`の`live`、`lo`、`hi`の読みと、
-//! 自分の登録の輪、`walked`、`lost`への書き込みだけで、ほかの読み書きはすべて`lock`の下で行う。`Reg`と輪は解放せず、
+//! 自分の登録の輪、`walked`、`lost`への書き込みだけで、ほかの読み書きはすべて`lock`の下で行う。`walked`はsamplerの
+//! スレッドも`lock`の下で0と取り替えるので書き手が2つあるが、ハンドラの側は置くだけである。`Reg`と輪は解放せず、
 //! `Reg`は使い回さない。だから枠から読んだ空でない値は、いつでも生きた`Reg`を指す (docs/implementation/architecture.mdの
 //! 「`eml_prof`の内部」)。atomicの読み書きはすべて`SeqCst`で、弱い順序に頼る論証はない。
 use std::ptr;
@@ -32,6 +33,17 @@ pub(crate) struct Reg {
     pub(crate) owner: u64,
     pub(crate) id: u32,
     /// スレッドのハンドル。
+    #[cfg_attr(
+        not(all(
+            any(target_os = "linux", target_os = "macos"),
+            any(target_arch = "x86_64", target_arch = "aarch64"),
+            not(miri)
+        )),
+        allow(
+            dead_code,
+            reason = "only the handler and the signal's sender use it, and only targets with a sampler have them"
+        )
+    )]
     pub(crate) thread: usize,
     /// スタックの範囲の下の端。
     lo: AtomicUsize,
@@ -41,6 +53,17 @@ pub(crate) struct Reg {
     /// ハンドラが最後にたどった記録の数。
     pub(crate) walked: AtomicU32,
     /// 輪が一杯で捨てた採取の数。
+    #[cfg_attr(
+        not(all(
+            any(target_os = "linux", target_os = "macos"),
+            any(target_arch = "x86_64", target_arch = "aarch64"),
+            not(miri)
+        )),
+        allow(
+            dead_code,
+            reason = "only the handler and the signal's sender use it, and only targets with a sampler have them"
+        )
+    )]
     pub(crate) lost: AtomicU64,
 }
 
@@ -275,6 +298,17 @@ impl Table {
 
     /// ハンドラの引き方。生きていて、範囲`[lo, hi)`が`sp`を持つ`Reg`を取る。なければ`foreign`を数える。ロックを取らず、
     /// 確保もしない。
+    #[cfg_attr(
+        not(all(
+            any(target_os = "linux", target_os = "macos"),
+            any(target_arch = "x86_64", target_arch = "aarch64"),
+            not(miri)
+        )),
+        allow(
+            dead_code,
+            reason = "only the handler looks up, and only targets with a sampler have it"
+        )
+    )]
     #[deny(
         clippy::arithmetic_side_effects,
         clippy::indexing_slicing,

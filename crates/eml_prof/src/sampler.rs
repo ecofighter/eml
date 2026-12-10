@@ -234,17 +234,23 @@ fn below<R>(body: impl FnOnce() -> R) -> R {
     body()
 }
 
-/// 呼んだスレッドのスタックの範囲`(lo, top, first)`。Linuxの最初のスレッドは、`hi - 1`を持つ`/proc/self/maps`の行を
-/// 範囲とする。glibcの下の端は、下に別の写像が置かれると動くので使わない (docs/spec/profile.mdの「登録の表」)。
+/// 呼んだスレッドのスタックの範囲`(lo, top, first)`。Linuxの最初のスレッドは`first_range`で決める。
 fn range(hi: usize) -> Option<(usize, usize, bool)> {
     match sys::bounds()? {
         Bounds::Range { lo, top } => Some((lo, top, false)),
         Bounds::First => {
             let text = fs::read_to_string("/proc/self/maps").ok()?;
-            let (lo, top) = maps::line_of(&text, hi.checked_sub(1)?)?;
+            let (lo, top) = first_range(&text, hi)?;
             Some((lo, top, true))
         }
     }
+}
+
+/// Linuxの最初のスレッドの範囲`(lo, top)`。`maps`の、`hi - 1`を持つ読める`[stack]`の行である。glibcの下の端は、
+/// 下に別の写像が置かれると動くので使わない。最初のスレッドが`[stack]`の外 (ヒープの領域やfibreのスタック) で
+/// 呼べば`None`で、登録せずに動く。刻みの読み直しも同じ関数を使う (docs/spec/profile.mdの「登録の表」)。
+fn first_range(maps: &str, hi: usize) -> Option<(usize, usize)> {
+    maps::stack_line_of(maps, hi.checked_sub(1)?)
 }
 
 /// 登録を退ける。戻るときにも巻き戻るときにも動く。`live`を下ろして枠を空にするのはmutexの下で、状態の閉包はその後
@@ -283,9 +289,9 @@ impl FirstLine {
     }
 }
 
-/// `maps`の、`reg`の`hi - 1`を持つ行の始まりまで`reg`の下の端を下げる。行がなければ何もしない。
+/// `first_range`が`reg`の`hi`に与える行の始まりまで`reg`の下の端を下げる。行がなければ何もしない。
 fn lower_to_line(table: &Table, reg: &Reg, maps: &str) {
-    if let Some((start, _)) = maps::line_of(maps, reg.hi.saturating_sub(1)) {
+    if let Some((start, _)) = first_range(maps, reg.hi) {
         table.lower(reg, start);
     }
 }
@@ -894,6 +900,26 @@ mod tests {
         assert_eq!(out.records().len(), records.len());
         assert!(rec.result().is_ok());
         drop(TABLE.retire(reg));
+    }
+
+    #[test]
+    fn the_first_thread_range_is_the_stack_line() {
+        let maps = "\
+7f0000000000-7f0000100000 rw-p 00000000 00:00 0
+7ffffffdd000-7ffffffff000 rw-p 00000000 00:00 0                          [stack]
+";
+        // 無名の`rw-p`の行の上で呼んだ最初のスレッドは登録しない
+        assert_eq!(first_range(maps, 0x7f00_0000_8000), None);
+        assert_eq!(
+            first_range(maps, 0x7fff_ffff_e000),
+            Some((0x7fff_fffd_d000, 0x7fff_ffff_f000))
+        );
+        // `hi`は範囲の終わりでよく、`hi - 1`の行を取る
+        assert_eq!(
+            first_range(maps, 0x7fff_ffff_f000),
+            Some((0x7fff_fffd_d000, 0x7fff_ffff_f000))
+        );
+        assert_eq!(first_range(maps, 0), None);
     }
 
     #[test]

@@ -2,18 +2,6 @@
 //! samplerは`cfg(eml_prof)`のとき、つまりプロファイル用のビルドでだけ組む。だから既定のビルドには、ハンドラも登録の
 //! 表もこのcrateの`unsafe`もない (docs/spec/profile.md、docs/implementation/architecture.mdの「`eml_prof`の内部」)。
 #![deny(unsafe_code)]
-// 鎖のたどり、ハンドラの引き方、輪の書き手を使うのはハンドラだけで、ハンドラはsamplerを持つtargetにだけある
-#![cfg_attr(
-    all(
-        eml_prof,
-        not(all(
-            any(target_os = "linux", target_os = "macos"),
-            any(target_arch = "x86_64", target_arch = "aarch64"),
-            not(miri)
-        ))
-    ),
-    allow(dead_code)
-)]
 
 pub mod record;
 
@@ -34,6 +22,17 @@ mod sys;
 #[cfg(eml_prof)]
 mod table;
 #[cfg(eml_prof)]
+#[cfg_attr(
+    not(all(
+        any(target_os = "linux", target_os = "macos"),
+        any(target_arch = "x86_64", target_arch = "aarch64"),
+        not(miri)
+    )),
+    allow(
+        dead_code,
+        reason = "only the handler walks, and only targets with a sampler have it"
+    )
+)]
 mod walk;
 
 #[cfg(eml_prof)]

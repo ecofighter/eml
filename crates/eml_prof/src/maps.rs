@@ -31,13 +31,17 @@ fn line(text: &str) -> Option<Line<'_>> {
     })
 }
 
-/// 番地`addr`を持つ行の始まりと終わり。その行が読めないか、持つ行がなければ`None`である。
-pub(crate) fn line_of(text: &str, addr: usize) -> Option<(usize, usize)> {
+/// 番地`addr`を持つ、読める`[stack]`の行の始まりと終わり。持つ行がないか、読めないか、道の欄がちょうど`[stack]`で
+/// なければ`None`である。カーネルがこの名を付けるのはプロセスの最初のスタックポインタを持つ写像だけで、ファイルの道は
+/// `/`で始まり、名を付けた無名の写像は`[anon:...]`、古いカーネルのスレッドのスタックは`[stack:tid]`なので、名は偽れ
+/// ない。隣り合う無名の写像はつながって1行になりうるので、名のない行は最初のスレッドのスタックとみなさない
+/// (docs/spec/profile.mdの「登録の表」)。
+pub(crate) fn stack_line_of(text: &str, addr: usize) -> Option<(usize, usize)> {
     let line = text
         .lines()
         .filter_map(line)
         .find(|line| line.start <= addr && addr < line.end)?;
-    (line.perms.first() == Some(&b'r')).then_some((line.start, line.end))
+    (line.perms.first() == Some(&b'r') && line.path == "[stack]").then_some((line.start, line.end))
 }
 
 /// ファイルに裏打ちされた、実行できる写像。
@@ -72,25 +76,25 @@ ffffffffff600000-ffffffffff601000 --xp 00000000 00:00 0                  [vsysca
     #[test]
     fn finds_the_line_that_holds_an_address() {
         let stack = Some((0x7fff_fffd_d000, 0x7fff_ffff_f000));
-        assert_eq!(line_of(MAPS, 0x7fff_ffff_e123), stack);
-        assert_eq!(line_of(MAPS, 0x7fff_fffd_d000), stack);
-        assert_eq!(line_of(MAPS, 0x7fff_ffff_efff), stack);
+        assert_eq!(stack_line_of(MAPS, 0x7fff_ffff_e123), stack);
+        assert_eq!(stack_line_of(MAPS, 0x7fff_fffd_d000), stack);
+        assert_eq!(stack_line_of(MAPS, 0x7fff_ffff_efff), stack);
         // 終わりは含まない。行の間の番地を持つ行はない
-        assert_eq!(line_of(MAPS, 0x7fff_ffff_f000), None);
-        assert_eq!(line_of(MAPS, 0x7fff_f7df_8000), None);
-        assert_eq!(line_of("", 0x1000), None);
-        assert_eq!(line_of("not a maps line\n", 0x1000), None);
+        assert_eq!(stack_line_of(MAPS, 0x7fff_ffff_f000), None);
+        assert_eq!(stack_line_of(MAPS, 0x7fff_f7df_8000), None);
+        assert_eq!(stack_line_of("", 0x1000), None);
+        assert_eq!(stack_line_of("not a maps line\n", 0x1000), None);
     }
 
     #[test]
     fn a_grown_stack_has_a_lower_start() {
         let grown = MAPS.replace("7ffffffdd000-7ffffffff000", "7ffffffbd000-7ffffffff000");
         assert_eq!(
-            line_of(MAPS, 0x7fff_ffff_e000),
+            stack_line_of(MAPS, 0x7fff_ffff_e000),
             Some((0x7fff_fffd_d000, 0x7fff_ffff_f000))
         );
         assert_eq!(
-            line_of(&grown, 0x7fff_ffff_e000),
+            stack_line_of(&grown, 0x7fff_ffff_e000),
             Some((0x7fff_fffb_d000, 0x7fff_ffff_f000))
         );
     }
@@ -102,19 +106,30 @@ ffffffffff600000-ffffffffff601000 --xp 00000000 00:00 0                  [vsysca
             "7ffffffbd000-7ffffffdd000 rw-p 00000000 00:00 0\n7ffffffdd000-7ffffffff000 rw-p",
         );
         assert_eq!(
-            line_of(&split, 0x7fff_ffff_e000),
+            stack_line_of(&split, 0x7fff_ffff_e000),
             Some((0x7fff_fffd_d000, 0x7fff_ffff_f000))
         );
+        // 名のない下の部分は`[stack]`の行でない
+        assert_eq!(stack_line_of(&split, 0x7fff_fffc_0000), None);
+    }
+
+    #[test]
+    fn a_line_not_named_stack_is_none() {
+        for path in ["", "[heap]", "[stack:123]", "/tmp/[stack]", "[anon:stack]"] {
+            let text = format!("7f0000000000-7f0000100000 rw-p 00000000 00:00 0 {path}\n");
+            assert_eq!(stack_line_of(&text, 0x7f00_0000_8000), None, "{path:?}");
+        }
+        let named = "7f0000000000-7f0000100000 rw-p 00000000 00:00 0 [stack]\n";
         assert_eq!(
-            line_of(&split, 0x7fff_fffc_0000),
-            Some((0x7fff_fffb_d000, 0x7fff_fffd_d000))
+            stack_line_of(named, 0x7f00_0000_8000),
+            Some((0x7f00_0000_0000, 0x7f00_0010_0000))
         );
     }
 
     #[test]
     fn an_unreadable_line_is_none() {
-        assert_eq!(line_of(MAPS, 0x7fff_f7d0_1000), None);
-        assert_eq!(line_of(MAPS, 0xffff_ffff_ff60_0000), None);
+        assert_eq!(stack_line_of(MAPS, 0x7fff_f7d0_1000), None);
+        assert_eq!(stack_line_of(MAPS, 0xffff_ffff_ff60_0000), None);
     }
 
     #[test]
