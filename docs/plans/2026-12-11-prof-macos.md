@@ -18,7 +18,8 @@
 
 ## 単位
 
-1. `Measure the profiler on macOS`: D-1からD-3。Linuxで表1と表2を取り直す。macOSでは、ブランチで表1と`prof-handler.sh`を取り直す。benchmarks.md、profiling.md、status.mdの「測っていない」の行を、測った結果に替える。
-2. `Close prof-macos`: ロードマップの`prof-macos`の項目を消し、この計画を消す。
+1. `Fix the macOS findings of the profiler`: D-1からD-3のコードと文書。
+2. `Measure the profiler on macOS`: Linuxで表1と表2を取り直す。macOSでは、ブランチで表1と`prof-handler.sh` (devShellの中) を取り直す。benchmarks.md、profiling.md、status.mdの「測っていない」の行を、測った結果に替える。
+3. `Close prof-macos`: ロードマップの`prof-macos`の項目を消し、この計画を消す。
 
 テストの変更はない。
