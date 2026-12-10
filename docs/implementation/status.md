@@ -220,7 +220,7 @@
 
 ### プロファイラ
 
-- 採取できるのは、LinuxとmacOSのx86_64とaarch64だけである。Windowsでは、プロファイル用のビルドでも`--prof`は使い方の誤りになる。採取の質と費用を測ったのはx86_64のLinuxだけで、aarch64のmacOSとaarch64のLinuxでは測っていない。x86_64のmacOSは試していない ([計測の基準](benchmarks.md)の「`bench/prof.sh`: プロファイラの採取と費用」、[ロードマップ](../future/roadmap.md)の`prof-macos`)
+- 採取できるのは、LinuxとmacOSのx86_64とaarch64だけである。Windowsでは、プロファイル用のビルドでも`--prof`は使い方の誤りになる。採取の質と費用を測ったのはx86_64のLinuxとaarch64のmacOSで、aarch64のLinuxでは測っていない。x86_64のmacOSは試していない ([計測の基準](benchmarks.md)の「`bench/prof.sh`: プロファイラの採取と費用」)
 - 記録できるのは、速いモードの`eml run`だけである。`--debug-heap`と`--stats`のrun、`eml repl`のセッション、組んだアプリは記録できない。`blocking`のCの関数とプールの仕事は、採取しないスレッドで動く ([プロファイラ](../spec/profile.md)の「制限」)
 - 測るのは、状態`run`にいるworkerの壁時計の時間だけである。呼び出しや確保の回数、タスクごとの表、ヒープの内訳はない ([ロードマップ](../future/roadmap.md)の「ネイティブ化」)
 - Linuxでは、記録を始めた後に読み込まれたライブラリの中の採取は`[untrusted]`になる。Qtはプラットフォームのプラグインを後から読み込むので、GUIのプログラムのメインのworkerの採取は、ほとんどが`[untrusted]`になる ([プロファイラの使い方](profiling.md)の「限り」)
