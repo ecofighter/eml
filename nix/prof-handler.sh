@@ -8,13 +8,15 @@
 # - 直接の呼び先の名前が`eml_prof::`、`<eml_prof::`、`core::` (`core::panicking`を除く)、`<core::`で始まらない。aarch64の
 #   Linuxでは、バイナリの中に定義したoutline-atomicsの補助も許し、それが何も呼ばないことと、それを呼ぶ所が1つだけで
 #   あることを求める (ハンドラの読み書きして足す操作は`foreign`の1つだけである)
-# - 間接の呼び出しか飛び越しの先が、memcpy、memset、memmoveを名指す動的な再配置を持つGOTの枠でない
-# - 動的な節が`BIND_NOW`を持たないか、3つのどれかに`.rela.plt`の再配置がある (遅れた結び)
+# - 間接の呼び出しか飛び越しの先が、memcpy、memset、memmoveを名指す動的な再配置を持つGOTの枠でない。aarch64のLinuxでは、
+#   `memcpy@plt`、`memset@plt`、`memmove@plt`への直接の呼び出しを、その記号の呼び出しとして終わりにする (再配置がなければ失敗)。
+#   Mach-Oでは、届く呼び出しの枠が`__la_symbol_ptr` (遅れた結び) でもない
+# - 動的な節が`BIND_NOW`を持たない (持てば、`JUMP_SLOT`と`GLOB_DAT`のどちらの枠も読み込みの時に結ばれる)。届かない枠は縛らない
 # - 届く関数のどれかのスタックの調整の和か、最も深い道の調整の和が4096バイト以上である
 # macOSのMach-Oでは、`xcrun llvm-objdump -d --no-show-raw-insn --demangle`の逆アセンブルと`xcrun dyld_info -fixups`の
 # 結びの表を、上のELFの形に直してから同じ規則で調べる。`__stubs`の入口への呼び出しは、入口が読む枠を通る間接の呼び出し
-# に直し、その枠がmemcpy、memset、memmoveのどれに結ばれるかは`dyld_info`の表から読む。遅れた結び (`__la_symbol_ptr`)
-# は`.rela.plt`の`JUMP_SLOT`と同じに扱い、`BIND_NOW`の代わりに、結ぶ枠が読み込みの時の結びだけであることを見る。
+# に直し、その枠がmemcpy、memset、memmoveのどれに結ばれるかは`dyld_info`の表から読む。遅れた結びの行
+# (`__la_symbol_ptr`) は`JUMP_SLOT`の型にして表に載せ、届く呼び出しがそれを通れば失敗とする。
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -215,14 +217,8 @@ MACHO
     macho_dump
     exit 1
   fi
-  # 表の読み違えで見逃さないよう、3つの行は表から直接も見る。遅れた結び (`__la_symbol_ptr`) の行があれば失敗とする
   echo "dyld_info -fixups, the rows naming memcpy, memset or memmove:"
   grep -E '(^|[/ ])_mem(cpy|set|move)( |$)' "$work/macho-fixups" | sed 's/^ */  /' || true
-  if grep -E '(^|[/ ])_mem(cpy|set|move)( |$)' "$work/macho-fixups" | grep -Eq 'la_symbol_ptr|lazy'; then
-    echo "prof-handler: one of memcpy, memset and memmove is bound lazily (__la_symbol_ptr)" >&2
-    macho_dump
-    exit 1
-  fi
 else
   objdump -d --no-show-raw-insn -C "$binary" > "$work/disassembly"
   objdump -R "$binary" > "$work/relocations"
@@ -300,8 +296,8 @@ BEGIN {
     slot[hex(field[1])] = symbol
     if (symbol ~ /^(memcpy|memset|memmove)$/) {
       bound[symbol] = bound[symbol] sprintf("  %s at the slot %s", field[2], field[1])
-      if (field[2] ~ /JUMP_SLOT/) fail(symbol " is bound lazily through .rela.plt")
     }
+    kind[hex(field[1])] = field[2]
   }
 }
 /^[0-9a-f]+ <.*>:$/ {
@@ -410,11 +406,20 @@ END {
       s = indirect_slot[f, k]
       if (s < 0 || !((s in slot) && slot[s] ~ /^(memcpy|memset|memmove)$/)) {
         fail("an indirect call or jump that is not through a GOT slot of memcpy, memset or memmove: " f " at " indirect_text[f, k])
+      } else if (kind[s] == "R_MACHO_JUMP_SLOT") {
+        fail("a reached call of " slot[s] " goes through a lazy slot (__la_symbol_ptr): " f " at " indirect_text[f, k])
       }
     }
     ncallees[f] = 0
     for (k = 1; k <= nedges[f]; k++) {
       to = edge[f, k]
+      if (to ~ /^(memcpy|memset|memmove)@plt$/) {
+        name = to
+        sub(/@plt$/, "", name)
+        if (!(name in bound)) fail("a call of " to " but no relocation names " name)
+        plt_called[name] = 1
+        continue
+      }
       if (helper(to)) helper_sites++
       if (!((f, to) in linked)) {
         linked[f, to] = 1
@@ -439,6 +444,7 @@ END {
         if ((s in slot) && slot[s] == name) used = 1
       }
     }
+    if (name in plt_called) used = 1
     printf "  %s:%s%s\n", name, (name in bound) ? bound[name] : "  no relocation", used ? " (called by the handler'"'"'s path)" : " (not called by the handler'"'"'s path)"
   }
   total = depth("eml_prof_on_sigprof")
