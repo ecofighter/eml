@@ -77,9 +77,21 @@ fn start(out: &Out) -> Recording {
     Recording::start(Box::new(out.clone()), MAX_HZ, &STATES).unwrap()
 }
 
+/// `Start`がworkerの番号`id`を持つ登録の番号。記録は登録の番号で名指し、`Start`はその登録のどの記録より前にある。
+fn regs_of(records: &[Record<'_>], id: u32) -> Vec<u64> {
+    records
+        .iter()
+        .filter_map(|record| match record {
+            Record::Start(start) if start.id == id => Some(start.reg),
+            _ => None,
+        })
+        .collect()
+}
+
 fn sample_of(records: &[Record<'_>], id: u32) -> Option<Sample> {
+    let regs = regs_of(records, id);
     records.iter().find_map(|record| match record {
-        Record::Sample(sample) if sample.id == id => Some(sample.clone()),
+        Record::Sample(sample) if regs.contains(&sample.reg) => Some(sample.clone()),
         _ => None,
     })
 }
@@ -154,9 +166,10 @@ fn a_spinning_thread_yields_its_stack() {
         scope.spawn(|| sampler.registered(1, Box::new(|| RUN), || spin_at_the_top(&stop)));
         // 本体が葉の関数に着く前の採取もありうるので、`pc`が葉にある採取を待つ
         let sample = out.until(|records| {
+            let regs = regs_of(records, 1);
             records.iter().find_map(|record| match record {
                 Record::Sample(sample)
-                    if sample.id == 1
+                    if regs.contains(&sample.reg)
                         && functions
                             .iter()
                             .filter(|(start, _)| *start as u64 <= sample.pc)

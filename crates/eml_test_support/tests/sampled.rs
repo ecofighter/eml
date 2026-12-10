@@ -28,7 +28,8 @@ fn the_sampled_runs_left_samples() {
             match record {
                 Record::Header(_) => header = true,
                 Record::Sample(_) => samples += 1,
-                Record::State(_) => states += 1,
+                // 最初に見た状態は`Start`が持つ
+                Record::Start(_) | Record::State(_) => states += 1,
                 _ => {}
             }
         }

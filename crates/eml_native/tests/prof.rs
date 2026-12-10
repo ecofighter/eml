@@ -136,22 +136,39 @@ fn spinning<T>(
     (found, out.bytes())
 }
 
-/// workerの`id`の採取 (`Sample`か`Same`) の刻み。
-fn ticks_of(records: &[Record<'_>], id: u32) -> Vec<u64> {
+/// `Start`がworkerの番号`id`を持つ登録の番号。記録は登録の番号で名指し、`Start`はその登録のどの記録より前にある。
+fn regs_of(records: &[Record<'_>], id: u32) -> Vec<u64> {
     records
         .iter()
         .filter_map(|record| match record {
-            Record::Sample(sample) if sample.id == id => Some(sample.tick),
-            Record::Same(same) if same.id == id => Some(same.tick),
+            Record::Start(start) if start.id == id => Some(start.reg),
             _ => None,
         })
         .collect()
 }
 
-/// 状態`state`の`State`がworkerの`id`に書かれた最初の刻み。
+/// workerの`id`の採取 (`Sample`か`Same`) の刻み。
+fn ticks_of(records: &[Record<'_>], id: u32) -> Vec<u64> {
+    let regs = regs_of(records, id);
+    records
+        .iter()
+        .filter_map(|record| match record {
+            Record::Sample(sample) if regs.contains(&sample.reg) => Some(sample.tick),
+            Record::Same(same) if regs.contains(&same.reg) => Some(same.tick),
+            _ => None,
+        })
+        .collect()
+}
+
+/// workerの`id`が状態`state`にあると書かれた最初の刻み。最初に見たときにその状態だったworkerでは、`Start`が状態を
+/// 持つ。
 fn state_of(records: &[Record<'_>], id: u32, state: Phase) -> Option<u64> {
+    let regs = regs_of(records, id);
     records.iter().find_map(|record| match record {
-        Record::State(noted) if noted.id == id && noted.state == state as u8 => Some(noted.tick),
+        Record::Start(start) if start.id == id && start.state == state as u8 => Some(start.tick),
+        Record::State(noted) if regs.contains(&noted.reg) && noted.state == state as u8 => {
+            Some(noted.tick)
+        }
         _ => None,
     })
 }
@@ -168,8 +185,9 @@ main () =
 ";
     spinning(main, 2, true, 0, |records| {
         let topped = |id| {
+            let regs = regs_of(records, id);
             records.iter().any(|record| {
-                matches!(record, Record::Sample(sample) if sample.id == id && sample.walk == Walk::Top)
+                matches!(record, Record::Sample(sample) if regs.contains(&sample.reg) && sample.walk == Walk::Top)
             })
         };
         (topped(0) && topped(1)).then_some(())

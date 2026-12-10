@@ -32,6 +32,8 @@ pub(crate) struct Reg {
     pub(crate) ring: &'static Ring,
     pub(crate) owner: u64,
     pub(crate) id: u32,
+    /// ファイルの中でこの登録を名指す番号。ハンドラは読まない。
+    pub(crate) reg: u64,
     /// スレッドのハンドル。
     #[cfg_attr(
         not(all(
@@ -137,13 +139,23 @@ struct Entry {
     abandoned: bool,
     /// シグナルを送らずに過ごす残りの刻みの数。たどった記録の数から足す。
     rest: u64,
-    /// 最後に書き留めた状態。登録したときは`RUN`である。
-    noted: u8,
+    /// 最後に書き留めた状態。まだどの刻みも見ていなければ`None`で、そのときは`Start`も書いていない。
+    noted: Option<u8>,
+    /// 退いたことを刻みが見て、`End`を書き留めた。
+    ended: bool,
 }
 
 /// samplerのスレッドが表のmutexの下で見る、生きた1つの項目。`Table::visit`だけが作り、その区間の外へ出ない。
 pub(crate) struct Visit<'a> {
     entry: &'a mut Entry,
+}
+
+/// `Table::visit`が見せる項目。退いた項目は番号だけで渡す。`Visit`を生きた項目にだけ作るので、シグナルを送る関数が
+/// `Visit`を取る限り、退いたスレッドへ送る道はない (docs/spec/profile.mdの「登録の表」)。
+pub(crate) enum Seen<'a> {
+    Live(Visit<'a>),
+    /// 刻みが初めて見た、退いた登録の番号。
+    Gone(u64),
 }
 
 impl Visit<'_> {
@@ -164,7 +176,7 @@ impl Visit<'_> {
         &mut self.entry.rest
     }
 
-    pub(crate) fn noted(&mut self) -> &mut u8 {
+    pub(crate) fn noted(&mut self) -> &mut Option<u8> {
         &mut self.entry.noted
     }
 }
@@ -179,6 +191,8 @@ struct Shared {
     pool: Vec<&'static Ring>,
     /// 登録しないで動いた本体の数。
     unregistered: u64,
+    /// 次の登録の番号。使い回さない。
+    next: u64,
 }
 
 pub(crate) struct Table {
@@ -200,6 +214,7 @@ impl Table {
                 regs: Vec::new(),
                 pool: Vec::new(),
                 unregistered: 0,
+                next: 0,
             }),
             ring_words,
         }
@@ -250,6 +265,8 @@ impl Table {
             drop(state);
             return Err(refusal.unwrap_or(Refusal::Full));
         };
+        let number = shared.next;
+        shared.next += 1;
         let ring = match shared.pool.pop() {
             Some(ring) => ring,
             None => Box::leak(Box::new(Ring::new(self.ring_words))),
@@ -259,6 +276,7 @@ impl Table {
             ring,
             owner: claim.owner,
             id: claim.id,
+            reg: number,
             thread: claim.thread,
             lo: AtomicUsize::new(claim.lo),
             live: AtomicBool::new(true),
@@ -273,7 +291,8 @@ impl Table {
             first: claim.first,
             abandoned: false,
             rest: 0,
-            noted: RUN,
+            noted: None,
+            ended: false,
         });
         self.slots[slot].set(reg);
         Ok(reg)
@@ -342,17 +361,25 @@ impl Table {
         }
     }
 
-    /// mutexの下で、持ち主`owner`の生きた項目を1つずつ`f`に見せる。
-    pub(crate) fn visit(&self, owner: u64, mut f: impl FnMut(Visit<'_>)) {
+    /// mutexの下で、持ち主`owner`の項目を1つずつ`f`に見せる。生きた項目は`Seen::Live`で、刻みが見たことのある退いた
+    /// 項目は1回だけ`Seen::Gone`で見せ、`ended`を立てる。どの刻みも見ないまま退いた項目は見せない。
+    pub(crate) fn visit(&self, owner: u64, mut f: impl FnMut(Seen<'_>)) {
         let mut shared = self.shared();
         for entry in &mut shared.regs {
-            if entry.reg.owner == owner && entry.reg.live() {
-                f(Visit { entry });
+            if entry.reg.owner != owner {
+                continue;
+            }
+            if entry.reg.live() {
+                f(Seen::Live(Visit { entry }));
+            } else if entry.noted.is_some() && !entry.ended {
+                entry.ended = true;
+                f(Seen::Gone(entry.reg.reg));
             }
         }
     }
 
-    /// 持ち主`owner`の登録の輪を`copy`に渡して写させ、退いて輪が空になった項目を除いて輪を溜めに返す。`close`なら、
+    /// 持ち主`owner`の登録の輪を`copy`に渡して写させ、退いて輪が空になった項目を除いて輪を溜めに返す。刻みが見た項目
+    /// は、刻みがその退きを見て`End`を書き留めるまで残す。先に除くと、その登録の`End`を書く刻みがなくなる。`close`なら、
     /// 同じ区間で記録を閉じる。生きた項目は捨てた印を付け、その輪は返さない。輪の書き手は、まだ退いていないスレッド
     /// のハンドラだからである。退いた項目は除き、輪を溜めに返す。閉じた持ち主の吸い出しは何もしない。返すのは、同じ
     /// 区間で読んだ、登録しないで動いた本体の数である。
@@ -376,7 +403,7 @@ impl Table {
         regs.retain(|entry| {
             let done = entry.reg.owner == owner
                 && !entry.reg.live()
-                && (close || entry.reg.ring.is_empty());
+                && (close || ((entry.ended || entry.noted.is_none()) && entry.reg.ring.is_empty()));
             if done {
                 entry.reg.ring.reset();
                 pool.push(entry.reg.ring);
@@ -696,6 +723,59 @@ mod tests {
         });
         assert!(table.slots.iter().all(|slot| slot.get().is_none()));
         assert_eq!(table.shared().regs.len(), THREADS * ROUNDS);
+    }
+
+    /// 刻みの巡りのように項目を見て、生きた項目の状態を書き留め、退いた項目の番号を返す。
+    fn visit_all(table: &Table, owner: u64) -> Vec<u64> {
+        let mut gone = Vec::new();
+        table.visit(owner, |seen| match seen {
+            Seen::Live(mut visit) => *visit.noted() = Some(RUN),
+            Seen::Gone(reg) => gone.push(reg),
+        });
+        gone
+    }
+
+    #[test]
+    fn registrations_are_numbered_apart() {
+        let table = Table::new(4);
+        let one = table.open();
+        let two = table.open();
+        let a = publish(&table, claim(one, 0, 0x1000, 0x2000));
+        let b = publish(&table, claim(two, 0, 0x3000, 0x4000));
+        table.retire(a);
+        // 同じスレッドの番号で登録し直しても、番号は新しい
+        let c = publish(&table, claim(one, 0, 0x1000, 0x2000));
+        assert_eq!((a.reg, b.reg, c.reg), (0, 1, 2));
+        assert_eq!(a.id, c.id);
+    }
+
+    #[test]
+    fn a_started_entry_stays_until_its_end_is_seen() {
+        let table = Table::new(4);
+        let owner = table.open();
+        let reg = publish(&table, claim(owner, 0, 0x1000, 0x2000));
+        assert!(visit_all(&table, owner).is_empty());
+        table.retire(reg);
+        table.drain(owner, false, |_| {});
+        assert_eq!(table.shared().regs.len(), 1);
+        assert!(table.shared().pool.is_empty());
+        assert_eq!(visit_all(&table, owner), [reg.reg]);
+        table.drain(owner, false, |_| {});
+        assert!(table.shared().regs.is_empty());
+        assert_eq!(table.shared().pool.len(), 1);
+        assert!(visit_all(&table, owner).is_empty());
+    }
+
+    #[test]
+    fn an_unseen_entry_is_removed_at_the_drain() {
+        let table = Table::new(4);
+        let owner = table.open();
+        let reg = publish(&table, claim(owner, 0, 0x1000, 0x2000));
+        table.retire(reg);
+        assert!(visit_all(&table, owner).is_empty());
+        table.drain(owner, false, |_| {});
+        assert!(table.shared().regs.is_empty());
+        assert_eq!(table.shared().pool.len(), 1);
     }
 
     #[test]

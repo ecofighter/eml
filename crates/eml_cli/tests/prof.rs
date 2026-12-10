@@ -133,6 +133,24 @@ mod refusals {
     }
 }
 
+/// 記録を登録ごとに選ぶ。
+#[cfg(all(unix, eml_prof))]
+mod regs {
+    use eml_prof::record::Record;
+
+    /// `Start`がworkerの番号`id`を持つ登録の番号。記録は登録の番号で名指し、`Start`はその登録のどの記録より前に
+    /// ある。
+    pub(crate) fn regs_of(records: &[Record<'_>], id: u32) -> Vec<u64> {
+        records
+            .iter()
+            .filter_map(|record| match record {
+                Record::Start(start) if start.id == id => Some(start.reg),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
 /// エンジンを通した採取を、`Load`の記録で読む。利用者のCの関数が回る間の採取は、その呼び出し点から外へ、emlの
 /// フレームを順に持つ。
 #[cfg(all(unix, eml_prof))]
@@ -151,6 +169,8 @@ mod engine {
     use eml_test_support::{
         capture, eml_fixture_spin_stop, eml_fixture_spin_wait, link, lir, on_run_thread, options,
     };
+
+    use crate::prof::regs::regs_of;
 
     /// 見張り。これより長く待てば、テストは落ちる。
     const WATCHDOG: Duration = Duration::from_secs(10);
@@ -267,8 +287,9 @@ main () = println (show (outer 3 + 1))
             let seen = out.until(|records| Some(beats(records).len()));
             let after = out.until(|records| beats(records).get(seen).copied());
             let sample = out.until(|records| {
+                let regs = regs_of(records, 0);
                 records.iter().find_map(|record| match record {
-                    Record::Sample(sample) if sample.id == 0 && sample.tick > after => {
+                    Record::Sample(sample) if regs.contains(&sample.reg) && sample.tick > after => {
                         Some(sample.clone())
                     }
                     _ => None,
@@ -338,6 +359,7 @@ mod first_thread {
     use crate::cli::HangGuard;
     use crate::cli::recording::wait_for;
     use crate::common::temp_project;
+    use crate::prof::regs::regs_of;
 
     /// workerが1つのrunでは、メインのworkerの番号は1である。
     const MAIN_WORKER: u32 = 1;
@@ -389,9 +411,12 @@ main () =
     #[test]
     fn the_first_thread_is_registered() {
         run_until(READ_STDIN, "prof-first-thread", |records| {
-            records
-                .iter()
-                .any(|record| matches!(record, Record::State(state) if state.id == MAIN_WORKER))
+            // 最初に見たときに待っていたworkerでは、`Start`が状態を持つ
+            let regs = regs_of(records, MAIN_WORKER);
+            records.iter().any(|record| {
+                matches!(record, Record::Start(start) if start.id == MAIN_WORKER && start.state != eml_prof::RUN)
+                    || matches!(record, Record::State(state) if regs.contains(&state.reg))
+            })
         });
     }
 
@@ -429,8 +454,9 @@ main () =
     #[test]
     fn the_first_thread_is_sampled_below_its_first_lower_end() {
         run_until(DEEP, "prof-first-thread-deep", |records| {
+            let regs = regs_of(records, MAIN_WORKER);
             records.iter().any(|record| {
-                matches!(record, Record::Sample(sample) if sample.id == MAIN_WORKER && sample.walked > 50_000)
+                matches!(record, Record::Sample(sample) if regs.contains(&sample.reg) && sample.walked > 50_000)
             })
         });
     }
@@ -450,6 +476,7 @@ mod blocked {
     use crate::cli::HangGuard;
     use crate::cli::recording::wait_for;
     use crate::common::temp_project;
+    use crate::prof::regs::regs_of;
 
     /// 待つ記録の数。
     const WANTED: usize = 20;
@@ -562,11 +589,12 @@ main () =
     fn wait_while_blocked(file: &Path, guard: &HangGuard) {
         let from = last_tick(file) + MARGIN;
         wait_for(file, guard, |records| {
+            let regs = regs_of(records, 0);
             records
                 .iter()
                 .filter(|record| {
-                    matches!(record, Record::Sample(s) if s.id == 0 && s.tick >= from)
-                        || matches!(record, Record::Same(s) if s.id == 0 && s.tick >= from)
+                    matches!(record, Record::Sample(s) if regs.contains(&s.reg) && s.tick >= from)
+                        || matches!(record, Record::Same(s) if regs.contains(&s.reg) && s.tick >= from)
                 })
                 .count()
                 >= WANTED
@@ -575,9 +603,11 @@ main () =
 
     fn tick(record: &Record<'_>) -> Option<u64> {
         match record {
+            Record::Start(start) => Some(start.tick),
             Record::Sample(sample) => Some(sample.tick),
             Record::Same(same) => Some(same.tick),
             Record::State(state) => Some(state.tick),
+            Record::End(end) => Some(end.tick),
             Record::Beat(beat) => Some(beat.tick),
             Record::Header(_) | Record::Load(_) => None,
         }

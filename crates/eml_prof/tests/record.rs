@@ -2,7 +2,7 @@
 //! 列でもpanicせず、確かめていない長さから確保せず、切れた末尾か壊れた記録で止まる。
 
 use eml_prof::record::{
-    Beat, Header, Image, MAGIC, Reader, Record, Same, Sample, Slot, State, Stop, Walk,
+    Beat, End, Header, Image, MAGIC, Reader, Record, Same, Sample, Slot, Start, State, Stop, Walk,
 };
 
 fn header(images: Option<Vec<Image<'static>>>) -> Header<'static> {
@@ -21,7 +21,7 @@ fn header(images: Option<Vec<Image<'static>>>) -> Header<'static> {
 fn sample(aux: [Option<u64>; 2]) -> Sample {
     Sample {
         tick: 41,
-        id: 3,
+        reg: 3,
         lost: 2,
         walk: Walk::Top,
         pc: 0x5555_0000_1234,
@@ -63,6 +63,12 @@ fn every_record() -> Vec<Record<'static>> {
             },
         ]))),
         Record::Load(b"\x01\x02payload"),
+        Record::Start(Start {
+            tick: 40,
+            reg: 3,
+            id: 1,
+            state: 0,
+        }),
         Record::Sample(sample([Some(0x5555_0000_2100), None])),
         Record::Sample(Sample {
             walk: Walk::Broken,
@@ -70,12 +76,13 @@ fn every_record() -> Vec<Record<'static>> {
             leaf: 0,
             ..sample([None, None])
         }),
-        Record::Same(Same { tick: 42, id: 3 }),
+        Record::Same(Same { tick: 42, reg: 3 }),
         Record::State(State {
             tick: 43,
-            id: 3,
+            reg: 3,
             state: 1,
         }),
+        Record::End(End { tick: 44, reg: 3 }),
         Record::Beat(Beat {
             tick: 100,
             time: 100_000_000,
@@ -106,7 +113,7 @@ fn small() -> Vec<Record<'static>> {
             leaf: 1,
             ..sample([Some(4), None])
         }),
-        Record::Same(Same { tick: 42, id: 3 }),
+        Record::Same(Same { tick: 42, reg: 3 }),
     ]
 }
 
@@ -181,15 +188,15 @@ fn bit_flips_never_panic() {
 
 #[test]
 fn an_unknown_kind_stops_the_reader() {
-    let (mut bytes, _) = file(&[Record::Same(Same { tick: 1, id: 0 })]);
+    let (mut bytes, _) = file(&[Record::Same(Same { tick: 1, reg: 0 })]);
     bytes.extend_from_slice(&[0xee, 3, 0, 0, 0, 1, 2, 3]);
-    Record::Same(Same { tick: 2, id: 0 })
+    Record::Same(Same { tick: 2, reg: 0 })
         .encode(&mut bytes)
         .unwrap();
     assert_eq!(
         read(&bytes),
         Some((
-            vec![Record::Same(Same { tick: 1, id: 0 })],
+            vec![Record::Same(Same { tick: 1, reg: 0 })],
             Stop::Unknown(0xee)
         ))
     );
@@ -204,4 +211,40 @@ fn a_wrong_magic_is_refused() {
         assert!(Reader::new(&wrong).is_err(), "byte {at} of the magic");
     }
     assert!(Reader::new(&bytes).is_ok());
+}
+
+#[test]
+fn start_and_end_round_trip() {
+    let records = vec![
+        Record::Start(Start {
+            tick: 0,
+            reg: u64::MAX,
+            id: u32::MAX,
+            state: 3,
+        }),
+        Record::End(End {
+            tick: u64::MAX,
+            reg: u64::MAX,
+        }),
+    ];
+    let (bytes, _) = file(&records);
+    assert_eq!(read(&bytes), Some((records, Stop::End)));
+}
+
+#[test]
+fn a_truncated_end_stops_the_reader() {
+    let start = Record::Start(Start {
+        tick: 7,
+        reg: 1,
+        id: 0,
+        state: 0,
+    });
+    let (bytes, ends) = file(&[start.clone(), Record::End(End { tick: 9, reg: 1 })]);
+    for len in ends[0] + 1..bytes.len() {
+        assert_eq!(
+            read(&bytes[..len]),
+            Some((vec![start.clone()], Stop::Truncated)),
+            "a prefix of {len} bytes"
+        );
+    }
 }

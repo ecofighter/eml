@@ -1,7 +1,8 @@
 //! プロファイルのファイルの記録。どのビルドにもあり、samplerの項目を使わない。ファイルは8バイトの`MAGIC`で始まり、
 //! 記録`(種類: u8, 長さ: u32, 中身)`が続く。数はすべてリトルエンディアンである。読み手はどのバイト列でもpanicせず、
 //! 確かめていない長さから確保しない。切れた末尾、壊れた記録、知らない種類で止まり、それより前の記録はすべて読める
-//! (docs/implementation/architecture.mdの「`eml_prof`の内部」)。
+//! (docs/implementation/architecture.mdの「`eml_prof`の内部」)。記録が名指すのはworkerの番号ではなく登録の番号`reg`
+//! である。workerの番号は、同じ記録を分け合うrunの間で繰り返すからである (docs/spec/profile.mdの「ファイル」)。
 
 use std::error::Error;
 use std::fmt;
@@ -18,6 +19,8 @@ const SAMPLE: u8 = 3;
 const SAME: u8 = 4;
 const STATE: u8 = 5;
 const BEAT: u8 = 6;
+const START: u8 = 7;
+const END: u8 = 8;
 
 /// 記録の種類と長さの5バイト。
 const HEAD: usize = 5;
@@ -79,11 +82,23 @@ pub struct Slot {
     pub count: u32,
 }
 
-/// 1つのworkerの1回の採取。
+/// 登録の始まり。登録の記録のうち最初のもので、workerの番号を持つのはこれだけである。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Start {
+    pub tick: u64,
+    /// ファイルの中で登録を名指す番号。
+    pub reg: u64,
+    /// workerの番号。ラベルにすぎず、同じ番号の登録がいくつあってもよい。
+    pub id: u32,
+    /// 最初に読んだ状態。
+    pub state: u8,
+}
+
+/// 1つの登録の1回の採取。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sample {
     pub tick: u64,
-    pub id: u32,
+    pub reg: u64,
     /// 登録の失った採取の数。ハンドラが読んだ値である。
     pub lost: u64,
     pub walk: Walk,
@@ -97,19 +112,26 @@ pub struct Sample {
     pub slots: Vec<Slot>,
 }
 
-/// 前の採取と同じ採取。
+/// 同じ登録の直前の採取と同じ採取。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Same {
     pub tick: u64,
-    pub id: u32,
+    pub reg: u64,
 }
 
-/// workerの状態が変わった。
+/// 登録の状態が変わった。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct State {
     pub tick: u64,
-    pub id: u32,
+    pub reg: u64,
     pub state: u8,
+}
+
+/// 登録が終わった。その登録の記録はこれより後にない。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct End {
+    pub tick: u64,
+    pub reg: u64,
 }
 
 /// 吸い出しごとの記録。
@@ -129,9 +151,11 @@ pub enum Record<'a> {
     Header(Header<'a>),
     /// 読み込みの記録。中身はこのcrateには不透明である。
     Load(&'a [u8]),
+    Start(Start),
+    State(State),
     Sample(Sample),
     Same(Same),
-    State(State),
+    End(End),
     Beat(Beat),
 }
 
@@ -182,9 +206,16 @@ impl Record<'_> {
                 body.extend_from_slice(payload);
                 LOAD
             }
+            Record::Start(start) => {
+                put_u64(&mut body, start.tick);
+                put_u64(&mut body, start.reg);
+                put_u32(&mut body, start.id);
+                body.push(start.state);
+                START
+            }
             Record::Sample(sample) => {
                 put_u64(&mut body, sample.tick);
-                put_u32(&mut body, sample.id);
+                put_u64(&mut body, sample.reg);
                 put_u64(&mut body, sample.lost);
                 body.push(sample.walk as u8);
                 let flags =
@@ -205,14 +236,19 @@ impl Record<'_> {
             }
             Record::Same(same) => {
                 put_u64(&mut body, same.tick);
-                put_u32(&mut body, same.id);
+                put_u64(&mut body, same.reg);
                 SAME
             }
             Record::State(state) => {
                 put_u64(&mut body, state.tick);
-                put_u32(&mut body, state.id);
+                put_u64(&mut body, state.reg);
                 body.push(state.state);
                 STATE
+            }
+            Record::End(end) => {
+                put_u64(&mut body, end.tick);
+                put_u64(&mut body, end.reg);
+                END
             }
             Record::Beat(beat) => {
                 put_u64(&mut body, beat.tick);
@@ -330,9 +366,11 @@ fn read(bytes: &[u8]) -> Result<(Record<'_>, &[u8]), Stop> {
     let record = match kind {
         HEADER => header(&mut body),
         LOAD => Some(Record::Load(std::mem::take(&mut body.0))),
+        START => start(&mut body),
         SAMPLE => sample(&mut body),
         SAME => same(&mut body),
         STATE => state(&mut body),
+        END => end(&mut body),
         BEAT => beat(&mut body),
         kind => return Err(Stop::Unknown(kind)),
     };
@@ -382,18 +420,34 @@ fn header<'a>(body: &mut Bytes<'a>) -> Option<Record<'a>> {
     }))
 }
 
+fn start<'a>(body: &mut Bytes<'a>) -> Option<Record<'a>> {
+    Some(Record::Start(Start {
+        tick: body.u64()?,
+        reg: body.u64()?,
+        id: body.u32()?,
+        state: body.u8()?,
+    }))
+}
+
 fn same<'a>(body: &mut Bytes<'a>) -> Option<Record<'a>> {
     Some(Record::Same(Same {
         tick: body.u64()?,
-        id: body.u32()?,
+        reg: body.u64()?,
     }))
 }
 
 fn state<'a>(body: &mut Bytes<'a>) -> Option<Record<'a>> {
     Some(Record::State(State {
         tick: body.u64()?,
-        id: body.u32()?,
+        reg: body.u64()?,
         state: body.u8()?,
+    }))
+}
+
+fn end<'a>(body: &mut Bytes<'a>) -> Option<Record<'a>> {
+    Some(Record::End(End {
+        tick: body.u64()?,
+        reg: body.u64()?,
     }))
 }
 
@@ -408,7 +462,7 @@ fn beat<'a>(body: &mut Bytes<'a>) -> Option<Record<'a>> {
 
 fn sample<'a>(body: &mut Bytes<'a>) -> Option<Record<'a>> {
     let tick = body.u64()?;
-    let id = body.u32()?;
+    let reg = body.u64()?;
     let lost = body.u64()?;
     let walk = Walk::from_u8(body.u8()?)?;
     let flags = body.u8()?;
@@ -441,7 +495,7 @@ fn sample<'a>(body: &mut Bytes<'a>) -> Option<Record<'a>> {
     }
     Some(Record::Sample(Sample {
         tick,
-        id,
+        reg,
         lost,
         walk,
         pc,

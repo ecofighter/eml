@@ -229,16 +229,16 @@ pub(crate) fn sample<W: Words>(mem: &W, reg: &Reg, at: Interrupted) {
     reg.walked.store(stack.walked(), SeqCst);
 }
 
-/// `sample`が登録`id`の輪に書いた語を採取に戻す。形の合わない所で止まる。
-pub(crate) fn decode(mut words: &[u64], id: u32) -> Vec<record::Sample> {
+/// `sample`が登録`reg`の輪に書いた語を採取に戻す。形の合わない所で止まる。
+pub(crate) fn decode(mut words: &[u64], reg: u64) -> Vec<record::Sample> {
     let mut out = Vec::new();
-    while let Some(sample) = decode_one(&mut words, id) {
+    while let Some(sample) = decode_one(&mut words, reg) {
         out.push(sample);
     }
     out
 }
 
-fn decode_one(words: &mut &[u64], id: u32) -> Option<record::Sample> {
+fn decode_one(words: &mut &[u64], reg: u64) -> Option<record::Sample> {
     let (head, rest) = words.split_first_chunk::<HEAD>()?;
     let [first, tick, lost, pc, walked, aux0, aux1] = *head;
     let n = usize::try_from(first & 0xffff).ok()?;
@@ -261,7 +261,7 @@ fn decode_one(words: &mut &[u64], id: u32) -> Option<record::Sample> {
     *words = rest;
     Some(record::Sample {
         tick,
-        id,
+        reg,
         lost,
         walk,
         pc,

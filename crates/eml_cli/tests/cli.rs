@@ -2387,9 +2387,11 @@ main () = println (show (spin 0))
         match record {
             Record::Header(_) => "Header",
             Record::Load(_) => "Load",
+            Record::Start(_) => "Start",
+            Record::State(_) => "State",
             Record::Sample(_) => "Sample",
             Record::Same(_) => "Same",
-            Record::State(_) => "State",
+            Record::End(_) => "End",
             Record::Beat(_) => "Beat",
         }
     }
