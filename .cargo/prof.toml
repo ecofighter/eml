@@ -1,0 +1,7 @@
+# プロファイル用のビルドの設定。`--config .cargo/prof.toml --target-dir target/prof`と一緒に渡したときだけ読まれる。
+# `cfg(eml_prof)`と、生成コードのフレームの鎖をRustの関数にもつなぐフレームポインタの保持は、組にして1か所にだけ
+# 書く。x86_64のLinuxの既定のビルドは、Rustの関数にフレームの記録を作らない (docs/spec/native.mdの「`eml_enter`」)。
+# `build.rustflags`でなく`target.'cfg(all())'`なのは、開発シェルの`CARGO_TARGET_*_RUSTFLAGS`があっても捨てられず、
+# 足されるためである。
+[target.'cfg(all())']
+rustflags = ["--cfg", "eml_prof", "-C", "force-frame-pointers=yes"]

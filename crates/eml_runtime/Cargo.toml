@@ -9,9 +9,10 @@ autotests = false
 [lib]
 doctest = false
 
-# `eml_asan`はAddressSanitizerのビルドの`RUSTFLAGS`だけが立てる (docs/implementation/testing.mdの「AddressSanitizer」)
+# `eml_asan`はAddressSanitizerのビルドの`RUSTFLAGS`だけが立てる (docs/implementation/testing.mdの「AddressSanitizer」)。
+# `eml_prof`はプロファイル用のビルドの設定ファイル`.cargo/prof.toml`だけが立てる (docs/implementation/architecture.mdの「リポジトリ」)
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(eml_asan)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(eml_asan)', 'cfg(eml_prof)'] }
 
 # tlsを外すとStd.Tlsの腕はNotAvailableを投げる。`eml_io/tls`は有効にしない: `tls.localhost`の終端はdriverの側にあり、
 # 使うのはツールのテストの道具だけである (docs/implementation/architecture.mdの「crate の依存関係」)。guiを外すと

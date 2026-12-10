@@ -63,12 +63,14 @@ eml/
   bench/                # 基準のプログラムと測るスクリプト ([ベンチマーク](benchmarks.md))
   docs/
   flake.nix
+  .cargo/prof.toml      # プロファイル用のビルドの設定。`--config`で名指したときだけ読まれる
   nix/verus.nix         # Verus の release の zip を展開する
   nix/verusfmt.nix      # verusfmt の release の archive を展開する
 ```
 
 - `version`、`edition = "2024"`、依存する crate のバージョンは、workspace のルートの `Cargo.toml` でまとめて管理する
 - `flake.nix` は、workspace のルートの `Cargo.lock` を使って `eml_cli` だけを組み立て、`eml` バイナリを作る
+- ビルドは2つある。既定のビルドはreleaseのビルドで、プロファイラを持たない。プロファイル用のビルドは、同じworkspaceと同じfeatureを`--config .cargo/prof.toml --target-dir target/prof`を付けて組んだもので、`cfg(eml_prof)`を立て、すべてのRustの関数にフレームポインタを保たせる。2つを分けるのはこの`cfg`1つだけで、`.cargo/prof.toml`の1つの項目が`cfg`とフレームポインタの保持を組にして書く。`.cargo/config.toml`はないので、既定のビルドは設定を何も読まない。`target.'cfg(all())'`の`rustflags`で書くのは、開発シェルの`CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS`に足されるためである (`build.rustflags`はそれがあると無視される)。`RUSTFLAGS`は設定のフラグをすべて置き換えるので、プロファイル用のビルドでは立てない。`--config`は必ず`--target-dir target/prof`と一緒に渡す。そうしないと既定のビルドの成果物が組み直される。nixのパッケージ`eml-prof`は、`eml`に同じ設定ファイルを渡して組んだもので、バイナリの名前は`eml`のままである。nixのパッケージはどちらも、nixpkgsのcargoのhookからフレームポインタを得る (すべてのtargetで)。だから`eml`と`eml-prof`を分けるのは`cfg`で、これは`nm`でsamplerの記号を見る検査で確かめられる ([テスト戦略](testing.md)の「CI」)。フレームの記録の保証は[ネイティブの実行系](../spec/native.md)の「`eml_enter`」にある
 - nixpkgs は nixos-unstable を追う。Rust の toolchain は、stable も nightly も flake が fenix から取る。stable のバージョンは `rust-toolchain.toml` に書く。flake がその `channel` を読み、nix の外では rustup が同じファイルを読む。devShell の cargo は rustup を通らないので、shell の中ではファイルは効かない。ふだんの devShell、`nix build`、Verus と、ほかの target を検査する devShell (`nix develop .#cross`) が同じバージョンを使う。nightly は Miri の devShell (`nix develop .#miri`) だけにあり、Miri、AddressSanitizer、ThreadSanitizer が使う ([テスト戦略](testing.md) の「Miri」、「AddressSanitizer」、「ThreadSanitizer」)
 - Verusとverusfmtはreleaseのarchiveをflakeのinputにし、`nix/verus.nix`と`nix/verusfmt.nix`が展開してふだんのdevShellに入れる ([テスト戦略](testing.md)の「Verus」)。flakeの対象はx86_64-linux、aarch64-linux、aarch64-darwinで、Verusのreleaseにarchiveのないaarch64-linuxでは、VerusとverusfmtをdevShellにもpackagesにも入れない。ふだんのdevShellからVerusとverusfmtを除いたdevShell (`nix develop .#base`) もあり、Verusを使わないCIのジョブはこれを通す ([テスト戦略](testing.md)の「CI」)。Linuxでは、どちらのdevShellにもvalgrindとGNUのtimeを入れる。`bench/`のスクリプトが命令の数と常駐メモリを測るのに使う ([計測の基準](benchmarks.md)の「命令の数の測り方」)。valgrindはaarch64-darwinで組めないので、macOSのdevShellにはどちらも入れない
 - `eml_heap`はvstdに依存するので、`Cargo.lock`にvstdとその依存が入る。`eml_cli`は`eml_runtime`を通して`eml_heap`に依存するので、vstdは`eml`バイナリにも入る。`eml_heap` の `verus!` の中は verusfmt で、外は `cargo fmt` で整える

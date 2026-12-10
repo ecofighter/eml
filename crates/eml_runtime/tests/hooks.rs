@@ -8,6 +8,9 @@ use eml_runtime::{HostRef, JmpBuf, RunConfig, Seat};
 
 use crate::run::sized;
 
+#[cfg(all(unix, eml_prof))]
+mod frames;
+
 /// `fp`はthunkが入ったときのフレームポインタで、thunkを呼んだ`eml_enter`のフレームの記録を指す。それと、その記録の
 /// 戻り番地と、`ctx.jmp`を`argv[0..3]`に書く。
 unsafe extern "C" fn note_frame(
