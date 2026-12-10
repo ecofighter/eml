@@ -176,11 +176,20 @@ jobs:
           cargo build --release -p eml_cli --config .cargo/prof.toml --target-dir target/prof
           test "$(objdump -d --no-show-raw-insn target/release/eml | grep -c 'mov    %rsp,%rbp')" -lt 5000
           test "$(objdump -d --no-show-raw-insn target/prof/release/eml | grep -c 'mov    %rsp,%rbp')" -ge 15000
-      # SIGPROFのハンドラの道がこのcrateとcoreの外を呼ばず、スタックを4 KiB未満しか使わないことを、releaseの
-      # テストのバイナリの逆アセンブルで確かめる。macOSではXcodeのツールで同じ規則を確かめる (docs/implementation/testing.mdの「`eml_prof`の検証」)
+      # SIGPROFのハンドラの道がこのcrateとcoreの外を呼ばず、スタックを4 KiB未満しか使わないことを、プロファイル用の
+      # releaseの`eml`の逆アセンブルで確かめる。macOSではXcodeのツールで同じ規則を確かめる (docs/implementation/testing.mdの「`eml_prof`の検証」)
       - name: handler path of eml_prof
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
-        run: bash nix/prof-handler.sh --test-binary
+        run: bash nix/prof-handler.sh
+      # samplerを持つのはプロファイル用のビルドの`eml`だけである。1行目は`nm`がハンドラの記号を挙げられることも示すので、
+      # 2行目の0は空振りでない (docs/implementation/architecture.mdの「crate の依存関係」)
+      - name: separation of the two builds
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        run: |
+          cargo build --release -p eml_cli
+          cargo build --release -p eml_cli --config .cargo/prof.toml --target-dir target/prof
+          test "$(nm target/prof/release/eml | grep -c eml_prof_on_sigprof)" -ge 1
+          test "$(nm target/release/eml | grep -c eml_prof_on_sigprof)" -eq 0
       # スイートを1 kHzのサンプラーの下で流し、中断された呼び出しの扱いをすべてのtargetで試す。`cargo test`で流すのは、
       # テストのバイナリごとの1プロセスに1つの長い記録を残すためで、`cargo nextest run`では最初の吸い出しの前に
       # プロセスが終わる (docs/implementation/testing.mdの「`eml_prof`の検証」)
@@ -286,6 +295,12 @@ jobs:
       - name: cargo nextest run --features gui-native
         if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' }}
         run: ${{ runner.os == 'Linux' && 'nix develop .#base -c' || '' }} cargo nextest run --features eml_cli/gui-native --failure-output immediate-final
+      # Linuxの最初のスレッドがメインのworkerを持つのは、gui-nativeでnativeのbackendを選んだrunだけである。そのrunの
+      # 登録と、下端を下げた後の深い採取を、プロファイル用のビルドで確かめる。macOSでは`prof`のジョブが流す
+      # (docs/implementation/testing.mdの「`eml_prof`の検証」)
+      - name: cargo nextest run of the first-thread profiles
+        if: ${{ runner.os == 'Linux' && !cancelled() && steps.clippy.outcome != 'skipped' }}
+        run: nix develop .#base -c cargo nextest run --config .cargo/prof.toml --target-dir target/prof --features eml_cli/gui-native -p eml_cli -E 'test(/the_first_thread/)' --no-tests fail --failure-output immediate-final
       # bootstrapのテストがskipしたかをログに出す。--no-captureはテストを1つずつ流すので、このテストにだけ付ける
       - name: WinUI bootstrap test with its output
         if: ${{ runner.os == 'Windows' && !cancelled() && steps.clippy.outcome != 'skipped' }}

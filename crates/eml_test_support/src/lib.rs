@@ -18,7 +18,10 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 #[cfg(feature = "run")]
 mod fixtures;
 #[cfg(feature = "run")]
-pub use fixtures::{eml_fixture_gate_open, eml_fixture_gate_wait, fixture_symbols};
+pub use fixtures::{
+    eml_fixture_gate_open, eml_fixture_gate_wait, eml_fixture_spin_stop, eml_fixture_spinning,
+    fixture_symbols,
+};
 #[cfg(feature = "run")]
 mod hosts;
 #[cfg(feature = "run")]

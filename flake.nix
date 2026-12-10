@@ -167,6 +167,15 @@
                 "${./.cargo/prof.toml}"
               ];
               doCheck = false;
+              # 入れたバイナリで1回記録し、記録できるビルドであることを確かめる。既定のビルドの`--prof`は使い方の誤りで、
+              # 2で終わる (docs/spec/profile.mdの「コマンド」)
+              doInstallCheck = true;
+              installCheckPhase = ''
+                runHook preInstallCheck
+                $out/bin/eml run --gui stub --load-only --prof "$TMPDIR/p.prof" bench/fib.em
+                test -s "$TMPDIR/p.prof"
+                runHook postInstallCheck
+              '';
               meta = old.meta // {
                 mainProgram = "eml";
               };

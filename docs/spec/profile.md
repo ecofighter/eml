@@ -8,7 +8,7 @@
 
 - samplerは、プロファイル用のビルド (`cfg(eml_prof)`) にだけある。既定のビルドは、ファイルの記録とその読み手、定数`RUN`と`MAX_HZ`だけを持ち、ハンドラも登録の表も持たない。2つのビルドの作り方は[アーキテクチャ](../implementation/architecture.md)の「リポジトリ」にある
 - samplerを持つのは、LinuxとmacOSのx86_64とaarch64である。ほかのtargetとMiriでは、`Recording::start`が`Refused::Unsupported`を返す
-- この文書が持つのは、登録の表、ハンドラ、鎖のたどり方、samplerのスレッド、ファイルの記録、制限、信頼の一覧である。生成コードと`eml_enter`がフレームの記録を作ることは[ネイティブの実行系](native.md)の「`eml_enter`」が、SIGINTとSIGTERMの扱いとスレッドの塞ぎは[スケジューラ](scheduler.md)の「上限と割り込み」が持つ
+- この文書が持つのは、登録の表、ハンドラ、鎖のたどり方、samplerのスレッド、ファイルの記録、読み込みの記録の中身、`eml run --prof`、制限、信頼の一覧である。生成コードと`eml_enter`がフレームの記録を作ることは[ネイティブの実行系](native.md)の「`eml_enter`」が、SIGINTとSIGTERMの扱いとスレッドの塞ぎは[スケジューラ](scheduler.md)の「上限と割り込み」が持つ
 - 公開の項目は`Recording`、`Sampler`、`Refused`、`RUN`、`MAX_HZ`と、moduleの`record`だけで、どれも安全である。`unsafe`、`extern "C"`の関数、`asm!`は`src/sys.rs`だけが持つ ([アーキテクチャ](../implementation/architecture.md)の「`eml_prof`の内部」)
 
 ## 登録の表
@@ -97,12 +97,48 @@ SIGPROFのハンドラ`eml_prof_on_sigprof`は、最初の`Recording::start`で�
 ファイルは8バイトの印`MAGIC`で始まり、記録`(種類: u8, 長さ: u32, 中身)`が続く。数はリトルエンディアンである。後書きはない。
 
 - `Header`: 形式の版、target (アーキテクチャ、OS)、`hz`、刻み0の時計の値、番地のバイト数、番号ごとの状態の名前、写像の一覧。写像の一覧は、Linuxでは記録を始めたときのファイルに裏打ちされた実行できる写像 (始まり、終わり、ファイルの中の位置、パス) で、macOSでは一覧がないという印である
-- `Load`: 読み込みの記録。中身は`eml_prof`には不透明である
+- `Load`: 読み込みの記録。中身は`eml_prof`には不透明で、`eml_cli`が書いて読む (「読み込みの記録」)
 - `Sample { tick, id, lost, walk, flags, pc, walked, aux, leaf, slots }`: 1回の採取。`lost`はハンドラが読んだ値、`aux`は鎖の外の2語、`leaf`は葉の側の枠の数で、残りは根の側の枠である
 - `Same { tick, id }`: workerの直前の採取と同じ採取
 - `State { tick, id, state }`: workerの状態が変わった
 - `Beat { tick, time, foreign, unregistered }`: 吸い出しごとの記録
 - 読み手`record::Reader`は、どのバイト列でもpanicせず、確かめていない長さから確保しない。切れた末尾、形の合わない記録、知らない種類で止まり、それより前の記録はすべて読める。そのため、どう終わったプロセスのファイルも、最後の100 msの採取のほかは読める
+
+## 読み込みの記録
+
+`Load`の記録の中身は、`eml run --prof`がrunの読み込み1回について書く。道具が採取の番地をソースの関数と行に戻すのに要るものを、すべてこの記録が持つ。書くのも読むのも`eml_cli::prof::Load`で、どのビルドにもある。
+
+- 書くのは、`eml_native::execute_with`のコールバックである。読み込みと入口のthunkの定義が済み、runがコードに入る前に呼ばれる ([ネイティブの実行系](native.md)の「実行の始めと終わり」)。だから`Load`は、その読み込みのコードのどの採取よりも前にある。runは出どころの表を求める設定で動く
+- 中身は、形式の版の1バイト (今は1)、出どころの表、記号の列、エントリの行の順に並ぶ。数はリトルエンディアンで、バイト列、文字列、列は、前にu32の長さか数を置く
+  - 出どころの表: マシンの最後の読み込みの`Origins::encode()`のバイト列
+  - 記号: マシンが定義したコードの記号ごとに、名前 (UTF-8)、番地 (u64)、バイトの大きさ (u32)
+  - エントリの行: 速いモードの`eml_runtime::entries::<Fast>()`の行ごとに、記号の名前と`Class`の番号 (u8)
+- 読み手は、どのバイト列でもpanicせず、確かめていない長さから確保しない。知らない版、読めない出どころの表 (`Origins::decode`が断るもの)、知らない`Class`の番号、切れた中身、後ろに残ったバイトは誤りである
+
+## コマンド
+
+`eml run --prof FILE [--prof-hz N] [ほかのフラグ] FILE.em`は、runの時間のプロファイルを`FILE`に記録する。`--prof-hz`は、走るworkerごとの1秒あたりの採取の数で、1から`MAX_HZ` (1000) までである。既定は1000である。2つのフラグは`run`だけのもので、どのビルドでも読む。`--workers`、`--gui`、`--link`、`--load-only`とは自由に組み合わせられる。
+
+- 記録するのはプロファイル用のビルドだけである。既定のビルドの`--prof`は使い方の誤りで、メッセージは、この`eml`がプロファイラなしで組まれたことと、プロファイル用のビルドを作る2つの方法 (`nix build .#eml-prof`、`cargo build --release -p eml_cli --config .cargo/prof.toml --target-dir target/prof`) を挙げる。ファイルは作らない
+- 手順: プログラムをリンクした後で`FILE`を作り、記録を始める (`Recording::start`。状態の名前は`Phase::NAMES`)。runの設定に出どころの表と記録の`Sampler`を足し、runのスレッドで`execute_with`を呼ぶ。そのコールバックが`Load`を書く。runが戻ったら、最初のスレッドで記録を終える (`Recording::finish`)。リンクの後に始めるので、写像の一覧にはリンクしたライブラリが入り、ライブラリの初期化がSIGPROFを持てばそこで断る
+- `--load-only`のrunは`main`に入らないので、ファイルは`Header`、`Load`、`Beat`だけを持ち、採取も状態も持たない
+- 記録は、runから戻るどの道でも終える。`exit`、実行時エラー、1回目の割り込みも含む。2回目のCtrl-Cのようにプロセスがその場で終わる道と、殺されたプロセスは記録を終えない。そのファイルも、最後の完全な記録まで読める (「ファイル」)
+
+誤りと終了コード:
+
+| 誤り | 終了コード |
+|---|---|
+| 既定のビルドの`--prof` | 2 |
+| プロファイル用のビルドで、samplerのないtarget (Windowsなど、`Refused::Unsupported`) | 2 |
+| `--prof`と`--debug-heap`、`--prof`と`--stats` (どちらも検査モードで動かすが、採取するのは速いモードのコードである) | 2 |
+| `--prof`のない`--prof-hz`、範囲の外の`--prof-hz` | 2 |
+| `FILE`を作れない | 1 |
+| SIGPROFにほかのハンドラがある (`Refused::Owned`) | 1 |
+| カーネルのシグナルの枠が大きすぎる (`Refused::Stack`) | 1 |
+| 記録を始めるほかの失敗 (`Refused::Io`) | 1 |
+
+- 記録を始めなかったときは、runを動かさない
+- プロファイルを書けなかったこと (`Load`の書き込みの誤りか、記録を終えるときの誤り) は`error: cannot write the profile: ..`と表示する。終了コードを1にするのは、runそのものの終了コードが0のときだけである
 
 ## 制限
 

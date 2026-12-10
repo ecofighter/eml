@@ -1,0 +1,96 @@
+//! プロファイル用のビルドの記録 (docs/spec/profile.mdの「コマンド」)。ファイルを作り、記録を始め、runのスレッドで
+//! `execute_with`を呼ぶ。そのコールバックが`Load`の記録を書く。runが入口のthunkを定義し終えてから、コードに入る前に
+//! 書くので、`Load`はその読み込みのコードのどの採取よりも前にある。
+
+use std::fs::File;
+use std::io;
+
+use eml_prof::{Recording, Refused};
+use eml_sched::run::Phase;
+
+use super::{Load, Profile, Profiled, Refusal};
+use crate::{Finished, HostRef, Linked, Options, RunConfig, RuntimeError, on_the_run_thread};
+
+/// `--prof`のrun。リンクの後に呼ぶ。だから記録が読む写像の一覧には、リンクしたライブラリが入る。ライブラリの初期化が
+/// SIGPROFを持てば、ここで断る。記録はrunがどう終わっても閉じる。runの`exit`の経路と実行時エラーも、ここへ戻る。
+pub fn profile(
+    profile: &Profile,
+    program: &eml_lir::Trusted,
+    linked: &Linked,
+    config: &RunConfig,
+    host: HostRef,
+    options: Options,
+    on_a_started_thread: bool,
+) -> Result<Profiled, Refusal> {
+    let file = match File::create(&profile.file) {
+        Ok(file) => file,
+        Err(error) => {
+            return Err(Refusal {
+                code: 1,
+                message: format!("cannot create `{}`: {error}", profile.file.display()),
+            });
+        }
+    };
+    let recording = match Recording::start(Box::new(file), profile.hz, &Phase::NAMES) {
+        Ok(recording) => recording,
+        Err(reason) => return Err(refusal(&reason)),
+    };
+    let config = config
+        .clone()
+        .with_origins(true)
+        .with_prof(recording.sampler());
+    let run = || record(program, linked, &config, host, options, &recording);
+    let (result, loaded) = if on_a_started_thread {
+        match on_the_run_thread(run) {
+            Ok((result, loaded)) => (Ok(result), loaded),
+            Err(error) => (Err(error), Ok(())),
+        }
+    } else {
+        let (result, loaded) = run();
+        (Ok(result), loaded)
+    };
+    let finished = recording.finish();
+    Ok(Profiled {
+        result,
+        written: loaded.and(finished),
+    })
+}
+
+/// `config`のrunを`execute_with`で動かし、コールバックで`Load`の記録を書く。`config`は出どころの表を求め、
+/// `recording`のsamplerを持つ。2つめの値は`Load`の書き込みの誤りで、runは止めずに終わりに報告する。
+pub fn record(
+    program: &eml_lir::Trusted,
+    linked: &Linked,
+    config: &RunConfig,
+    host: HostRef,
+    options: Options,
+    recording: &Recording,
+) -> (Result<Finished, RuntimeError>, io::Result<()>) {
+    let mut loaded = Ok(());
+    let result = eml_native::execute_with(program, linked, config, host, options, |machine| {
+        loaded = match Load::of(machine).map(|load| load.encode()) {
+            Some(Some(payload)) => recording.load(&payload),
+            Some(None) => Err(io::Error::other("the Load record is larger than 4 GiB")),
+            None => Err(io::Error::other("the load has no origins table")),
+        };
+    });
+    (result, loaded)
+}
+
+/// 記録を始められなかった理由の終了コードとメッセージ。samplerのないtargetは使い方の誤りで、そのほかはこの実行の
+/// 失敗である (docs/spec/profile.mdの「コマンド」)。
+pub fn refusal(reason: &Refused) -> Refusal {
+    let (code, message) = match reason {
+        Refused::Unsupported => (2, "`--prof` is not supported on this machine".to_string()),
+        Refused::Owned => (
+            1,
+            "cannot record a profile: SIGPROF already has a handler".to_string(),
+        ),
+        Refused::Stack => (
+            1,
+            "cannot record a profile: the kernel's signal frame is too large".to_string(),
+        ),
+        Refused::Io(error) => (1, format!("cannot record a profile: {error}")),
+    };
+    Refusal { code, message }
+}

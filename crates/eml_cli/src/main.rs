@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use clap::{CommandFactory, Parser, Subcommand};
+use eml_cli::prof::{self, Profile, Profiled};
 use eml_cli::{
     Clock, Control, Finished, FsProvider, Limits, LinkError, Linker, Masked, Options, RunConfig,
     Session, default_limits, execute, on_the_run_thread, script_host,
@@ -47,6 +48,12 @@ enum Command {
         /// The backend that `Std.Gui` opens windows with: `native`, or `stub`, which opens nothing and sends one close request to each window it shows (default: `EML_GUI`, else native)
         #[arg(long, value_name = "native|stub", value_parser = parse_gui)]
         gui: Option<GuiChoice>,
+        /// Record a time profile of the run into FILE (needs the profiling build of eml; not with `--debug-heap` or `--stats`)
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["debug_heap", "stats"])]
+        prof: Option<PathBuf>,
+        /// How many samples a second `--prof` takes of each running worker: 1 to 1000 (default: 1000)
+        #[arg(long, value_name = "N", requires = "prof", value_parser = clap::value_parser!(u32).range(1..=i64::from(eml_prof::MAX_HZ)))]
+        prof_hz: Option<u32>,
         file: PathBuf,
     },
     /// Start an interactive session
@@ -100,6 +107,8 @@ fn main() -> ExitCode {
             workers,
             link,
             gui,
+            prof,
+            prof_hz,
             file,
         } => {
             // 環境変数の誤りも、ファイルを読む前に使い方の誤りとして断る
@@ -166,36 +175,67 @@ fn main() -> ExitCode {
             };
             // 相対パスはカレントディレクトリを基準にする
             let host = script_host(PathBuf::new(), script_args);
-            let run = || execute(&program, &linked, &config, host, Options::default());
-            let result = if on_a_started_thread(gui) {
-                match on_the_run_thread(run) {
-                    Ok(result) => result,
-                    Err(error) => {
-                        eprintln!("error: cannot start the run's thread: {error}");
-                        return ExitCode::from(1);
+            let started = on_a_started_thread(gui);
+            let (result, written) = match prof {
+                None => {
+                    let run = || execute(&program, &linked, &config, host, Options::default());
+                    let result = if started {
+                        on_the_run_thread(run)
+                    } else {
+                        Ok(run())
+                    };
+                    (result, Ok(()))
+                }
+                Some(file) => {
+                    let profile = Profile {
+                        file,
+                        hz: prof_hz.unwrap_or(eml_prof::MAX_HZ),
+                    };
+                    let options = Options::default();
+                    match prof::profile(
+                        &profile, &program, &linked, &config, host, options, started,
+                    ) {
+                        Ok(Profiled { result, written }) => (result, written),
+                        Err(refusal) => {
+                            eprintln!("error: {}", refusal.message);
+                            return ExitCode::from(refusal.code);
+                        }
                     }
                 }
-            } else {
-                run()
             };
-            match result {
+            let result = match result {
+                Ok(result) => result,
+                Err(error) => {
+                    eprintln!("error: cannot start the run's thread: {error}");
+                    return ExitCode::from(1);
+                }
+            };
+            let code = match result {
                 // シェルと同じく、終了コードは下の 8 ビットである (docs/spec/stdlib.md の「`exit`」)
                 Ok(finished) => {
                     if stats {
                         print_stats(&finished);
                     }
-                    ExitCode::from(finished.exit.map_or(0, |code| (code & 255) as u8))
+                    finished.exit.map_or(0, |code| (code & 255) as u8)
                 }
                 Err(error) => {
                     eprintln!("runtime error: {error}");
-                    let code = if error.interrupted() {
+                    if error.interrupted() {
                         interrupt::INTERRUPT_EXIT_CODE
                     } else if error.terminated() {
                         interrupt::TERMINATE_EXIT_CODE
                     } else {
                         1
-                    };
-                    ExitCode::from(code)
+                    }
+                }
+            };
+            // プロファイルを書けなかったことは、runがほかの理由で失敗していないときだけ終了コードにする
+            // (docs/spec/profile.mdの「コマンド」)
+            match written {
+                Ok(()) => ExitCode::from(code),
+                Err(error) => {
+                    eprintln!("error: cannot write the profile: {error}");
+                    ExitCode::from(if code == 0 { 1 } else { code })
                 }
             }
         }
