@@ -1069,21 +1069,23 @@ pub const NO_CELL: u64 = u64::MAX;
 /// 持たず、workerの番号は`u32::MAX`より小さいので、この値はセルの番号でも`NO_CELL`でもない。
 pub const JOB_TAG: u64 = NO_CELL << 32;
 
-/// workerが何をしているか (docs/spec/scheduler.mdの「フック」)。
+/// workerが何をしているか (docs/spec/scheduler.mdの「フック」)。数はプロファイラの記録のファイルに入るので固定である。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Phase {
     /// 項かループを動かす。
-    Run,
+    Run = 0,
     /// 空きのworkerのインタプリタを動かす。眠った形で待つ間も含む。worker 0では判定も含む。
-    Idle,
-    /// driverの操作を待つ。ここで宣言し、書くのはこのスケジューラではなくプロファイラのguardである。自分のdriverで
-    /// 眠るworkerは`Idle`を示す。
-    Io,
+    Idle = 1,
     /// joinで、取られた右の子の値を待つ。
-    Join,
+    Join = 2,
     /// メインのworkerが`Park`で待つ。
-    Park,
+    Park = 3,
+}
+
+impl Phase {
+    /// 数で引く名前。記録のファイルを読む側がphaseを名前で出すのに使う。
+    pub const NAMES: [&'static str; 4] = ["run", "idle", "join", "park"];
 }
 
 /// workerごとのフックの値。runの外でも読めるように、自分の`Arc`に置く。読み手が届くのは、workerごとのアトミックな
@@ -1121,11 +1123,14 @@ impl Signs {
     }
 
     pub fn phase(&self, k: u32) -> Phase {
+        // 数の取り決めを列挙体の側だけに置くため、リテラルでなく列挙体の数で照らす
+        const RUN: u8 = Phase::Run as u8;
+        const IDLE: u8 = Phase::Idle as u8;
+        const JOIN: u8 = Phase::Join as u8;
         match self.signs[k as usize].phase.load(Ordering::Relaxed) {
-            0 => Phase::Run,
-            1 => Phase::Idle,
-            2 => Phase::Io,
-            3 => Phase::Join,
+            RUN => Phase::Run,
+            IDLE => Phase::Idle,
+            JOIN => Phase::Join,
             _ => Phase::Park,
         }
     }

@@ -327,3 +327,13 @@ fn phase_shows_join_from_another_thread() {
     thread.join().unwrap();
     assert_eq!(*read.lock().unwrap(), [Phase::Join, Phase::Run]);
 }
+
+/// phaseの数と名前は、プロファイラの記録のファイルに入るので固定である。
+#[test]
+fn the_phases_have_fixed_numbers_and_names() {
+    assert_eq!(Phase::Run as u8, 0);
+    assert_eq!(Phase::Idle as u8, 1);
+    assert_eq!(Phase::Join as u8, 2);
+    assert_eq!(Phase::Park as u8, 3);
+    assert_eq!(Phase::NAMES, ["run", "idle", "join", "park"]);
+}
