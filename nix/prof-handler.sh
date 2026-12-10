@@ -11,22 +11,31 @@
 # - 間接の呼び出しか飛び越しの先が、memcpy、memset、memmoveを名指す動的な再配置を持つGOTの枠でない
 # - 動的な節が`BIND_NOW`を持たないか、3つのどれかに`.rela.plt`の再配置がある (遅れた結び)
 # - 届く関数のどれかのスタックの調整の和か、最も深い道の調整の和が4096バイト以上である
-# Mach-Oの半分はまだない。macOSでは、そう書いて0で終わる。
+# macOSのMach-Oでは、`xcrun llvm-objdump -d --no-show-raw-insn --demangle`の逆アセンブルと`xcrun dyld_info -fixups`の
+# 結びの表を、上のELFの形に直してから同じ規則で調べる。`__stubs`の入口への呼び出しは、入口が読む枠を通る間接の呼び出し
+# に直し、その枠がmemcpy、memset、memmoveのどれに結ばれるかは`dyld_info`の表から読む。遅れた結び (`__la_symbol_ptr`)
+# は`.rela.plt`の`JUMP_SLOT`と同じに扱い、`BIND_NOW`の代わりに、結ぶ枠が読み込みの時の結びだけであることを見る。
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
 if [ "$(uname -s)" = Darwin ]; then
-  echo "prof-handler: the Mach-O half of this check is not written yet"
-  exit 0
+  macho=1
+  for tool in llvm-objdump dyld_info; do
+    if ! xcrun --find "$tool" > /dev/null 2>&1; then
+      echo "prof-handler: xcrun cannot find $tool (Xcode's command line tools have it)" >&2
+      exit 1
+    fi
+  done
+else
+  macho=
+  for tool in objdump nm; do
+    if ! command -v "$tool" > /dev/null; then
+      echo "prof-handler: $tool is not on PATH (the dev shell has it; on CI's Linux runners it comes with binutils)" >&2
+      exit 1
+    fi
+  done
 fi
-
-for tool in objdump nm; do
-  if ! command -v "$tool" > /dev/null; then
-    echo "prof-handler: $tool is not on PATH (the dev shell has it; on CI's Linux runners it comes with binutils)" >&2
-    exit 1
-  fi
-done
 
 case "${1:-}" in
   --test-binary)
@@ -50,22 +59,180 @@ echo "binary: $binary"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-objdump -d --no-show-raw-insn -C "$binary" > "$work/disassembly"
-objdump -R "$binary" > "$work/relocations"
+if [ -n "$macho" ]; then
+  xcrun llvm-objdump -d --no-show-raw-insn --demangle "$binary" > "$work/macho-disassembly"
+  xcrun dyld_info -fixups "$binary" > "$work/macho-fixups"
+  # 失敗した時に、読み違えた所を見つけられるよう、2つの出力の抜粋を書く
+  macho_dump() {
+    {
+      echo "--- llvm-objdump: the handler"
+      awk '/^[0-9a-f]+ <_?eml_prof_on_sigprof>:$/ { on = 1; n = 0 } on { print; if (++n >= 80) on = 0 }' "$work/macho-disassembly"
+      echo "--- llvm-objdump: the sections and the stubs"
+      grep '^Disassembly of section' "$work/macho-disassembly"
+      awk '/^Disassembly of section __TEXT,__stubs/ { on = 1; n = 0 } on { print; if (++n >= 40) on = 0 }' "$work/macho-disassembly"
+      echo "--- dyld_info -fixups: the head and the rows of memcpy, memset and memmove"
+      head -n 12 "$work/macho-fixups"
+      grep -E 'mem(cpy|set|move)' "$work/macho-fixups" || true
+    } >&2
+  }
+  awk -f /dev/stdin "$work/macho-disassembly" "$work/macho-disassembly" > "$work/disassembly" <<'MACHO'
+function hexval(s,    n, i, c) {
+  sub(/^0x/, "", s)
+  n = 0
+  for (i = 1; i <= length(s); i++) {
+    c = index("0123456789abcdef", tolower(substr(s, i, 1)))
+    if (c == 0) return -1
+    n = n * 16 + c - 1
+  }
+  return n
+}
+function tohex(n,    s, d) {
+  if (n == 0) return "0"
+  s = ""
+  while (n > 0) {
+    d = n % 16
+    s = substr("0123456789abcdef", d + 1, 1) s
+    n = (n - d) / 16
+  }
+  return s
+}
+# 16進の文字列の鍵: 0xと先頭の0を落とす
+function key(s) {
+  s = tolower(s)
+  sub(/^0x/, "", s)
+  sub(/^0+/, "", s)
+  return s
+}
+# Mach-Oの記号の先頭の`_`を1つ落とす
+function plain(n) {
+  if (n ~ /^_[A-Za-z]/) sub(/^_/, "", n)
+  return n
+}
+# `0x1000 <_name+0x10>`の名前だけを直す
+function fix(ops,    i, pre, rest, off) {
+  i = index(ops, "<")
+  if (i == 0) return ops
+  pre = substr(ops, 1, i - 1)
+  rest = substr(ops, i + 1)
+  sub(/>[^>]*$/, "", rest)
+  off = ""
+  if (rest ~ /\+0x[0-9a-f]+$/) {
+    off = rest
+    sub(/^.*\+/, "+", off)
+    sub(/\+0x[0-9a-f]+$/, "", rest)
+  }
+  return pre "<" plain(rest) off ">"
+}
+FNR == 1 { section = "" }
+/^Disassembly of section / {
+  section = $0
+  next
+}
+section ~ /__TEXT,__stubs/ && /^[ \t]*[0-9a-f]+:[ \t]/ {
+  text = $0
+  address = text
+  sub(/^[ \t]*/, "", address)
+  sub(/:.*/, "", address)
+  sub(/^[ \t]*[0-9a-f]+:[ \t]*/, "", text)
+  sub(/[ \t]*;.*/, "", text)
+  mnemonic = text
+  sub(/[ \t].*/, "", mnemonic)
+  ops = text
+  sub(/^[^ \t]+[ \t]*/, "", ops)
+  if (FNR == NR) {
+    if (mnemonic == "adrp") {
+      start = key(address)
+      value = ops
+      sub(/^[^,]*, */, "", value)
+      sub(/[ \t].*/, "", value)
+      stubpage = hexval(value)
+    } else if (mnemonic == "ldr" && start != "") {
+      offset = 0
+      if (ops ~ /#/) {
+        offset = ops
+        sub(/^.*#/, "", offset)
+        sub(/\].*/, "", offset)
+        offset = offset ~ /^0x/ ? hexval(offset) : offset + 0
+      }
+      stubslot[start] = tohex(stubpage + offset)
+      start = ""
+    }
+  }
+  next
+}
+FNR == NR { next }
+section !~ /__TEXT,__text/ { next }
+/^[0-9a-f]+ <.*>:$/ {
+  label = $0
+  sub(/^[0-9a-f]+ </, "", label)
+  sub(/>:$/, "", label)
+  address = $0
+  sub(/ .*/, "", address)
+  print address " <" plain(label) ">:"
+  next
+}
+/^[ \t]*[0-9a-f]+:[ \t]/ {
+  text = $0
+  address = text
+  sub(/^[ \t]*/, "", address)
+  sub(/:.*/, "", address)
+  sub(/^[ \t]*[0-9a-f]+:[ \t]*/, "", text)
+  sub(/[ \t]*;.*/, "", text)
+  mnemonic = text
+  sub(/[ \t].*/, "", mnemonic)
+  ops = text
+  sub(/^[^ \t]+[ \t]*/, "", ops)
+  if (mnemonic == "bl" || mnemonic == "b") {
+    to = ops
+    sub(/[ \t].*/, "", to)
+    if (key(to) in stubslot) {
+      printf "  %s:\t%s *0x0(%%rip)        # 0x%s\n", address, mnemonic == "bl" ? "call" : "jmp", stubslot[key(to)]
+      next
+    }
+    if (ops !~ /</) ops = ops " <unknown " to ">"
+  }
+  if (ops ~ /^\[[a-z0-9]+\]$/ || ops ~ /, \[[a-z0-9]+\]$/) sub(/\]$/, ", #0]", ops)
+  printf "  %s:\t%s %s\n", address, mnemonic, fix(ops)
+}
+MACHO
+  # 結びの表の行 (`segment section address type target`) を、`objdump -R`の形に直す
+  awk '
+  /0x[0-9a-fA-F]+/ && /bind/ {
+    address = ""
+    for (i = 1; i <= NF; i++) if ($i ~ /^0x[0-9a-fA-F]+$/) { address = $i; break }
+    target = ""
+    for (i = NF; i >= 1; i--) if ($i ~ /(^|\/)_[A-Za-z0-9_$.]+$/) { target = $i; break }
+    if (address == "" || target == "") next
+    sub(/^.*\//, "", target)
+    sub(/^_/, "", target)
+    sub(/^0x/, "", address)
+    type = ($0 ~ /la_symbol_ptr|lazy/) ? "R_MACHO_JUMP_SLOT" : "R_MACHO_GLOB_DAT"
+    print address " " type " " target
+  }' "$work/macho-fixups" > "$work/relocations"
+  if ! grep -q '^[0-9a-f]* <eml_prof_on_sigprof>:$' "$work/disassembly"; then
+    echo "prof-handler: $binary has no eml_prof_on_sigprof" >&2
+    macho_dump
+    exit 1
+  fi
+  echo "binding: the three calls go through __stubs entries or __got slots; a __la_symbol_ptr (lazy) slot fails"
+else
+  objdump -d --no-show-raw-insn -C "$binary" > "$work/disassembly"
+  objdump -R "$binary" > "$work/relocations"
 
-if ! grep -q '^[0-9a-f]* <eml_prof_on_sigprof>:$' "$work/disassembly"; then
-  echo "prof-handler: $binary has no eml_prof_on_sigprof" >&2
-  exit 1
-fi
+  if ! grep -q '^[0-9a-f]* <eml_prof_on_sigprof>:$' "$work/disassembly"; then
+    echo "prof-handler: $binary has no eml_prof_on_sigprof" >&2
+    exit 1
+  fi
 
-# 動的な節の`FLAGS`の`DF_BIND_NOW` (0x8) か`FLAGS_1`の`DF_1_NOW` (0x1) がなければ、GOTの枠は読み込みの時に結ばれない
-flags=$(objdump -p "$binary" | sed -n 's/^ *FLAGS  *\(0x[0-9a-f]*\)$/\1/p')
-flags_1=$(objdump -p "$binary" | sed -n 's/^ *FLAGS_1  *\(0x[0-9a-f]*\)$/\1/p')
-if (((${flags:-0} & 0x8) == 0 && (${flags_1:-0} & 0x1) == 0)); then
-  echo "prof-handler: the dynamic section has no BIND_NOW (FLAGS ${flags:-none}, FLAGS_1 ${flags_1:-none})" >&2
-  exit 1
+  # 動的な節の`FLAGS`の`DF_BIND_NOW` (0x8) か`FLAGS_1`の`DF_1_NOW` (0x1) がなければ、GOTの枠は読み込みの時に結ばれない
+  flags=$(objdump -p "$binary" | sed -n 's/^ *FLAGS  *\(0x[0-9a-f]*\)$/\1/p')
+  flags_1=$(objdump -p "$binary" | sed -n 's/^ *FLAGS_1  *\(0x[0-9a-f]*\)$/\1/p')
+  if (((${flags:-0} & 0x8) == 0 && (${flags_1:-0} & 0x1) == 0)); then
+    echo "prof-handler: the dynamic section has no BIND_NOW (FLAGS ${flags:-none}, FLAGS_1 ${flags_1:-none})" >&2
+    exit 1
+  fi
+  echo "bind now: FLAGS ${flags:-none}, FLAGS_1 ${flags_1:-none}"
 fi
-echo "bind now: FLAGS ${flags:-none}, FLAGS_1 ${flags_1:-none}"
 
 # 1つのawkで、再配置の表を読み、逆アセンブルを関数ごとに分け、ハンドラから届く関数をたどる。gawkにしかない機能は使わない
 awk -v relocations="$work/relocations" '
@@ -271,4 +438,8 @@ END {
   if (total >= 4096) fail(sprintf("the deepest path adjusts the stack by %d bytes", total))
   exit failed
 }
-' "$work/disassembly"
+' "$work/disassembly" || {
+  status=$?
+  if [ -n "$macho" ]; then macho_dump; fi
+  exit "$status"
+}

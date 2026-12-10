@@ -177,7 +177,7 @@ jobs:
           test "$(objdump -d --no-show-raw-insn target/release/eml | grep -c 'mov    %rsp,%rbp')" -lt 5000
           test "$(objdump -d --no-show-raw-insn target/prof/release/eml | grep -c 'mov    %rsp,%rbp')" -ge 15000
       # SIGPROFのハンドラの道がこのcrateとcoreの外を呼ばず、スタックを4 KiB未満しか使わないことを、releaseの
-      # テストのバイナリの逆アセンブルで確かめる。macOSでは何もせずに通る (docs/implementation/testing.mdの「`eml_prof`の検証」)
+      # テストのバイナリの逆アセンブルで確かめる。macOSではXcodeのツールで同じ規則を確かめる (docs/implementation/testing.mdの「`eml_prof`の検証」)
       - name: handler path of eml_prof
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
         run: bash nix/prof-handler.sh --test-binary
