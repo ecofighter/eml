@@ -12,7 +12,7 @@ use eml_cabi::{CCall, Dtor, Linked};
 use eml_extern::{
     CFunction, CHandleId, CHandleType, CParam, CRet, Extern, ExternEffect, ExternRef, RuntimeEntry,
 };
-use eml_lir::{LirFn, OpRet, Program, Repr, Rhs, Stmt, Trusted};
+use eml_lir::{LirFn, OpRet, Program, Repr, Rhs, StmtKind, Trusted};
 use eml_runtime::image::{
     CRow, CodeRow, DATUM_BIG_INT, DATUM_C, DATUM_EFFECT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT,
     DATUM_FN, DATUM_MASK, DATUM_SIG, DATUM_STRING, DatumRow, Door, Entrances, FnRow, Image,
@@ -27,6 +27,7 @@ use crate::abi::{Built, EntrySig, SigWords, jit_builder};
 use crate::lower::consts::Datum;
 use crate::lower::{self, names};
 use crate::mem::IoDriver;
+use crate::origins::{Builder, Origins};
 use crate::thunk::{define_job_thunk, define_thunk};
 
 /// マシンが定義した関数かthunkと、そのコードの範囲`[address, address + size)`。
@@ -86,6 +87,9 @@ pub enum LoadError {
     CMismatch(String),
     /// すでにある名前の関数か補助の関数が、別のシグネチャか、debugビルドでは別のコードを持つ。マシンは使えなくなる。
     CodeMismatch(String),
+    /// debugビルドで、出どころの表を作る読み込みのコードが表を作らない読み込みのコードと違ったか、戻りアドレスが
+    /// 呼び出しの点の行になかった。名前は関数の記号である。マシンは使えなくなる (docs/spec/native.mdの「出どころの表」)。
+    OriginCheck(String),
 }
 
 impl LoadError {
@@ -112,6 +116,7 @@ impl LoadError {
             LoadError::Unusable => "the machine cannot load after a failed load or a lost heap",
             LoadError::CMismatch(_) => "a C function or handle type changed between loads",
             LoadError::CodeMismatch(_) => "the code changed between loads",
+            LoadError::OriginCheck(_) => "the origin tables failed their check",
         }
     }
 
@@ -122,7 +127,8 @@ impl LoadError {
             | LoadError::Start { function }
             | LoadError::Door { function }
             | LoadError::CMismatch(function)
-            | LoadError::CodeMismatch(function) => Some(function),
+            | LoadError::CodeMismatch(function)
+            | LoadError::OriginCheck(function) => Some(function),
             LoadError::Loaded
             | LoadError::RegionFull
             | LoadError::Module(_)
@@ -142,6 +148,9 @@ impl std::fmt::Display for LoadError {
             }
             LoadError::CMismatch(name) => {
                 write!(f, "the C declaration of `{name}` changed between loads")
+            }
+            LoadError::OriginCheck(name) => {
+                write!(f, "the origin tables of `{name}` failed their check")
             }
             error => match error.function() {
                 Some(function) => write!(f, "{} in `{function}`", error.what()),
@@ -453,6 +462,8 @@ pub struct NativeMachine {
     job: Option<Door>,
     clif: HashMap<String, String>,
     symbols: Vec<Symbol>,
+    /// 読み込みごとの出どころの表。設定が求めたときだけ、成功した読み込みの順に足す。
+    origins: Vec<Origins>,
     /// `with_driver`が渡したworker 0のdriver。次のrunが持っていく。
     driver: Option<Box<dyn IoDriver>>,
 }
@@ -509,6 +520,7 @@ impl NativeMachine {
             job: None,
             clif: HashMap::new(),
             symbols: Vec::new(),
+            origins: Vec::new(),
         }
     }
 
@@ -538,17 +550,19 @@ impl NativeMachine {
         if std::mem::replace(&mut self.asked, true) {
             return Err(LoadError::Loaded);
         }
-        self.append(program, linked)
+        let (loaded, origins) = self.append(program, linked)?;
+        self.keep_origins(origins);
+        Ok(loaded)
     }
 
     /// `program`のうち、マシンがまだ定義していない名前のものを定義し、新しく定義したものの表を読み込みの列に足す。
-    /// 何かを書く前に、形と、知っている名前のCの関数とハンドルの型を確かめる。そこで断れば、マシンは元のままで、後の
-    /// 追記もできる。書き始めた後の誤りはマシンを使えなくする (docs/spec/lir.mdの「追記」)。
+    /// 表を求めた設定では、この読み込みの出どころの表も返す。何かを書く前に、形と、知っている名前のCの関数と
+    /// ハンドルの型を確かめる。そこで断れば、マシンは元のままで、後の追記もできる。書き始めた後の誤りはマシンを使えなくする (docs/spec/lir.mdの「追記」)。
     pub(crate) fn append(
         &mut self,
         program: &Trusted,
         linked: &Linked,
-    ) -> Result<Loaded, LoadError> {
+    ) -> Result<(Loaded, Option<Origins>), LoadError> {
         if self.spent {
             return Err(LoadError::Unusable);
         }
@@ -645,7 +659,7 @@ impl NativeMachine {
         program: &Trusted,
         linked: &Linked,
         doors: [Option<(usize, bool)>; 3],
-    ) -> Result<Loaded, LoadError> {
+    ) -> Result<(Loaded, Option<Origins>), LoadError> {
         let checked = self.checked();
         for effect in &program.effects {
             let next = self.effects.len();
@@ -704,11 +718,15 @@ impl NativeMachine {
             applies: self.applies,
             adapters: self.adapters,
         };
-        let lowering = lower::Lowering { checked };
+        let lowering = lower::Lowering {
+            checked,
+            origins: self.config.origins,
+        };
         let lowered = lower::program(module, program, &known, self.keep_clif, lowering).map_err(
             |failure| match failure {
                 lower::Failure::Module(error) => module_error(*error),
                 lower::Failure::Mismatch(name) => LoadError::CodeMismatch(name),
+                lower::Failure::Origins(name) => LoadError::OriginCheck(name),
             },
         )?;
         let defined = (|| {
@@ -765,6 +783,7 @@ impl NativeMachine {
         // プログラムの関数の`FnIdx`ごとの、この読み込みの関数の行の添字。すでにある関数は行を持たない
         let mut fn_rows: Vec<Option<usize>> = vec![None; program.functions.len()];
         let mut functions = Vec::new();
+        let mut origins = self.config.origins.then(|| Builder::new(program));
         for (index, (function, lowered)) in
             program.functions.iter().zip(lowered.functions).enumerate()
         {
@@ -772,6 +791,9 @@ impl NativeMachine {
                 continue;
             };
             let code = module.get_finalized_function(defined.id);
+            if let (Some(origins), Some(table)) = (&mut origins, defined.origins) {
+                origins.add(names::function(&function.name), function, table);
+            }
             new.push((
                 names::function(&function.name),
                 function.name.clone(),
@@ -930,11 +952,12 @@ impl NativeMachine {
             }
         }
         let index = |function: eml_lir::FnIdx| self.by_name[&program.function(function).name];
-        Ok(Loaded {
+        let loaded = Loaded {
             machine: self.id,
             entry: index(program.entry),
             root: program.root.map(index),
-        })
+        };
+        Ok((loaded, origins.map(Builder::finish)))
     }
 
     /// この読み込みが新しく作った値`datum`のslotの行。`fn_rows`と`c_rows`は、プログラムの関数とCの関数ごとの、この
@@ -1182,6 +1205,18 @@ impl NativeMachine {
         &self.symbols
     }
 
+    /// 読み込みごとの出どころの表。読み込みの順で、設定が表を求めたときだけ、成功した読み込みごとに1つある。後の
+    /// 読み込みは前の表を変えない (docs/spec/native.mdの「出どころの表」)。
+    pub fn origins(&self) -> &[Origins] {
+        &self.origins
+    }
+
+    /// 読み込みの表を列に足す。`append`は表を返すだけで足さない。セッションの読み込みはヒープに値を付けて初めて成功する
+    /// ので、表は呼ぶ側が成功を決めてから足す (docs/spec/native.mdの「出どころの表」)。
+    pub(crate) fn keep_origins(&mut self, origins: Option<Origins>) {
+        self.origins.extend(origins);
+    }
+
     /// 最後に読み込んだプログラムの`Image`。
     #[doc(hidden)]
     pub fn image(&self) -> Option<&Image> {
@@ -1411,8 +1446,8 @@ fn submits_jobs(program: &Program) -> bool {
         function.blocks.iter().any(|block| {
             block.stmts.iter().any(|stmt| {
                 matches!(
-                    stmt,
-                    Stmt::Let {
+                    &stmt.kind,
+                    StmtKind::Let {
                         rhs: Rhs::Extern {
                             ext: ExternRef::Std(Extern::AsyncForkJob),
                             ..

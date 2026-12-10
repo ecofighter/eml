@@ -13,8 +13,8 @@ use crate::optimize::known::{Callee, KnownClosure, known_closures};
 use crate::optimize::specialize::{
     ArgShape, ClosureShape, FieldShape, Key, MAX_KEY_DEPTH, copy_name, key_depth,
 };
-use crate::{Call, CoreFn, Rhs, Stmt, Term};
-use eml_lir::{Atom, CasePattern, Ctor, FnIdx, Mark, Repr, VarId, VarInfo, push_var};
+use crate::{Call, CoreFn, Rhs, Stmt, StmtKind, TermKind};
+use eml_lir::{At, Atom, CasePattern, Ctor, FnIdx, Mark, Repr, ScopeId, VarId, VarInfo, push_var};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// 鍵の位置ごとの形と、その位置の値の代わりに複製へ渡す実引数。
@@ -58,11 +58,11 @@ pub(super) fn con_params(function: &CoreFn, own: FnIdx, callees: &[Callee]) -> C
     let mut opened: FxHashMap<VarId, (usize, u32, usize)> = FxHashMap::default();
     for block in &function.blocks {
         for stmt in &block.stmts {
-            if let Stmt::Unpack {
+            if let StmtKind::Unpack {
                 value,
                 ctor,
                 fields,
-            } = stmt
+            } = &stmt.kind
                 && let Some(at) = position(*value)
             {
                 for (index, &field) in fields.iter().enumerate() {
@@ -70,11 +70,11 @@ pub(super) fn con_params(function: &CoreFn, own: FnIdx, callees: &[Callee]) -> C
                 }
             }
         }
-        if let Term::Switch {
+        if let TermKind::Switch {
             scrutinee: Atom::Var(scrutinee),
             cases,
             ..
-        } = &block.term
+        } = &block.term.kind
             && let Some(at) = position(*scrutinee)
         {
             for case in cases {
@@ -88,8 +88,8 @@ pub(super) fn con_params(function: &CoreFn, own: FnIdx, callees: &[Callee]) -> C
     }
     let mut fields = FxHashSet::default();
     for stmt in function.blocks.iter().flat_map(|block| &block.stmts) {
-        match stmt {
-            Stmt::Let {
+        match &stmt.kind {
+            StmtKind::Let {
                 var: _,
                 rhs:
                     Rhs::Call {
@@ -103,7 +103,7 @@ pub(super) fn con_params(function: &CoreFn, own: FnIdx, callees: &[Callee]) -> C
                     fields.insert(field);
                 }
             }
-            Stmt::Let {
+            StmtKind::Let {
                 var: _,
                 rhs:
                     Rhs::Call {
@@ -154,7 +154,7 @@ pub(super) fn redirect(function: &mut CoreFn, cx: &mut Fuser) -> Vec<VarId> {
     let mut produced = Vec::new();
     for block in 0..function.blocks.len() {
         for index in 0..function.blocks[block].stmts.len() {
-            let Stmt::Let { var, rhs } = &function.blocks[block].stmts[index] else {
+            let StmtKind::Let { var, rhs } = &function.blocks[block].stmts[index].kind else {
                 continue;
             };
             let (var, target, args, closure) = match rhs {
@@ -203,8 +203,8 @@ pub(super) fn redirect(function: &mut CoreFn, cx: &mut Fuser) -> Vec<VarId> {
                 owner: None,
             };
             let copy = cx.copy(key);
-            match &mut function.blocks[block].stmts[index] {
-                Stmt::Let {
+            match &mut function.blocks[block].stmts[index].kind {
+                StmtKind::Let {
                     var: _,
                     rhs:
                         Rhs::Call {
@@ -242,7 +242,7 @@ fn sites(
     let mut sites: FxHashMap<VarId, Vec<(FnIdx, usize)>> =
         cons.keys().map(|&var| (var, Vec::new())).collect();
     for stmt in function.blocks.iter().flat_map(|block| &block.stmts) {
-        let Stmt::Let {
+        let StmtKind::Let {
             var: _,
             rhs:
                 Rhs::Call {
@@ -250,7 +250,7 @@ fn sites(
                     mask: _,
                 }
                 | Rhs::MakeClosure(target, args),
-        } = stmt
+        } = &stmt.kind
         else {
             continue;
         };
@@ -390,8 +390,8 @@ impl Fuser<'_> {
             .flat_map(|block| &block.stmts)
             .any(|stmt| {
                 matches!(
-                    stmt,
-                    Stmt::Let {
+                    &stmt.kind,
+                    StmtKind::Let {
                         var: _,
                         rhs: Rhs::Call {
                             call: Call::Handle { .. },
@@ -486,7 +486,7 @@ impl Fuser<'_> {
                                 mark: limit,
                             },
                         );
-                        rebuilt.push(Stmt::Let {
+                        rebuilt.push(StmtKind::Let {
                             var: closure,
                             rhs: Rhs::MakeClosure(shape.function, captures),
                         });
@@ -507,7 +507,7 @@ impl Fuser<'_> {
                 }
             }
             widths.push((position, params.len() - before));
-            rebuilt.push(Stmt::Let {
+            rebuilt.push(StmtKind::Let {
                 var: param,
                 rhs: Rhs::Con {
                     ctor: *ctor,
@@ -515,10 +515,15 @@ impl Fuser<'_> {
                 },
             });
         }
+        // 作り直す閉包と`con`は根のスコープの、位置のない出どころを持つ(docs/spec/lir.mdの「出どころ」)
         let entry = &mut function.blocks[0];
         entry.params = params;
-        rebuilt.append(&mut entry.stmts);
-        entry.stmts = rebuilt;
+        let mut stmts: Vec<Stmt> = rebuilt
+            .into_iter()
+            .map(|kind| Stmt::new(At::unplaced(ScopeId::ROOT), kind))
+            .collect();
+        stmts.append(&mut entry.stmts);
+        entry.stmts = stmts;
         function.split = function.copy_split(&widths);
         function
     }

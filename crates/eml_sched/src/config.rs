@@ -172,6 +172,9 @@ pub struct RunConfig {
     pub debug_heap: bool,
     /// 読み込みまでして`main`を実行せずに戻る。実行系の`execute`が見る (docs/spec/native.mdの「`--load-only`」)。
     pub load_only: bool,
+    /// 読み込みごとに出どころの表を作る。既定は偽で、偽ならネイティブのコードは表を作らず、コードはどちらでも同じである。
+    /// エンジンの`eml_native`だけが見る (docs/spec/native.mdの「出どころの表」)。
+    pub origins: bool,
     /// 止める理由のビットは`Control::clear`でしか下りないので、`Control`を次の実行に使うのは、呼ぶ側がビットを下ろした
     /// 後である。終わりの欄は実行の始めに開くので、使い回しの妨げにならない。`clone`した設定は同じ`Control`を指す。
     pub control: Arc<Control>,
@@ -203,6 +206,7 @@ impl Default for RunConfig {
         RunConfig {
             debug_heap: false,
             load_only: false,
+            origins: false,
             control: Arc::new(Control::new(Limits::default())),
             sched: Sched::InOrder,
             clock: Clock::Virtual,
@@ -223,6 +227,11 @@ impl RunConfig {
 
     pub fn with_load_only(mut self, load_only: bool) -> RunConfig {
         self.load_only = load_only;
+        self
+    }
+
+    pub fn with_origins(mut self, origins: bool) -> RunConfig {
+        self.origins = origins;
         self
     }
 

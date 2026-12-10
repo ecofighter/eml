@@ -7,8 +7,8 @@ use cranelift_codegen::ir::{Block, InstBuilder, Signature, TrapCode, Value, type
 use cranelift_frontend::FunctionBuilder;
 use cranelift_module::{FuncId, Linkage, Module};
 use eml_lir::{
-    Atom, BlockId, Call, FnIdx, LayoutCtor, LirFn, Mark, OpRet, Program, Repr, Rhs, Stmt, Term,
-    VarId,
+    Atom, BlockId, Call, FnIdx, LayoutCtor, LirFn, Mark, OpRet, Program, Repr, Rhs, StmtKind,
+    TermKind, VarId,
 };
 use eml_runtime::Kind;
 use eml_runtime::image::CODE_OF_TAG;
@@ -23,6 +23,7 @@ use super::unwind::{self, After, Point};
 use super::{Callees, Imports, kind, names};
 use crate::abi::{EntrySig, clause_signature, clif, closure_entry_signature, tail_signature};
 use crate::mem;
+use crate::origins::Role;
 
 /// 引数`args`個の一様な関数の値のシグネチャ`tail (ctx, clo, args x I64) -> I64`。関数の値への呼び出しとエントリは、
 /// どれもこのシグネチャを持つ。
@@ -67,16 +68,16 @@ pub(super) fn largest_apply(program: &Program) -> usize {
     for function in &program.functions {
         for block in &function.blocks {
             for stmt in &block.stmts {
-                match stmt {
-                    Stmt::Let {
+                match &stmt.kind {
+                    StmtKind::Let {
                         rhs: Rhs::Call(call),
                         ..
                     }
-                    | Stmt::LetMany { call, .. } => note(call),
+                    | StmtKind::LetMany { call, .. } => note(call),
                     _ => {}
                 }
             }
-            if let Term::TailCall(call) = &block.term {
+            if let TermKind::TailCall(call) = &block.term.kind {
                 note(call);
             }
         }
@@ -265,7 +266,8 @@ fn release_box<M: Module>(
     b.switch_to_block(shared);
     for &(value, repr) in loaded {
         if repr.is_rc() {
-            rc::counted(b, ctx, dup, audits.map(|a| a.0), value, repr, Step::Dup);
+            let audit = audits.map(|a| a.0);
+            rc::counted(b, ctx, dup, audit, value, repr, Step::Dup, None);
         }
     }
     rc::counted(
@@ -276,6 +278,7 @@ fn release_box<M: Module>(
         clo,
         Repr::Obj,
         Step::Decref,
+        None,
     );
     b.ins().jump(go, &[]);
     b.switch_to_block(go);
@@ -570,15 +573,18 @@ impl<M: Module> FnLower<'_, '_, M> {
         let operation = &program.effects[*effect as usize].operations[*op as usize];
         let sig = clause_signature(program, *effect, *op);
         // `ev_lookup`は`dup`したevidenceを返し、その参照は節の先頭の引数になる。`ev_clause`はevidenceを借り、エントリを
-        // `dup`して返す
-        let number = self.datum_word(Datum::Effect(*effect), types::I64);
-        let ev = self
-            .step(eml_lir::Step::EvLookup, &[number])
-            .expect("`ev_lookup` returns the evidence");
-        let index = self.b.ins().iconst(types::I64, i64::from(*op));
-        let clo = self
-            .step(eml_lir::Step::EvClause, &[ev, index])
-            .expect("`ev_clause` returns the entry");
+        // `dup`して返す。evidenceと節のエントリを読む部分は`Ev`である
+        let (ev, clo) = self.in_role(Role::Ev, |fx| {
+            let number = fx.datum_word(Datum::Effect(*effect), types::I64);
+            let ev = fx
+                .step(eml_lir::Step::EvLookup, &[number])
+                .expect("`ev_lookup` returns the evidence");
+            let index = fx.b.ins().iconst(types::I64, i64::from(*op));
+            let clo = fx
+                .step(eml_lir::Step::EvClause, &[ev, index])
+                .expect("`ev_clause` returns the entry");
+            (ev, clo)
+        });
         let mut values = vec![ev];
         values.extend(self.atoms(args, operation.params.iter().copied()));
         if self.imports.checked {
@@ -594,6 +600,8 @@ impl<M: Module> FnLower<'_, '_, M> {
         let meta = mem::load_meta(&mut self.b, clo);
         if operation.ret == OpRet::Never {
             call_closure_code(&mut self.b, self.ctx, clo, meta, sig, &values, false);
+            // 中断の確かめは`Yield`の部分である
+            self.role(Role::Yield);
             let (cleanup, hot) = unwind::if_aborting(&mut self.b, self.ctx, &[]);
             match bound {
                 Some((block, position, _)) => {

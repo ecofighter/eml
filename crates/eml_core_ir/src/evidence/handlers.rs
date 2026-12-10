@@ -9,11 +9,11 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::builder::FnBuilder;
 use crate::tail::tail_position_call;
-use crate::{Call, CoreFn, Program, Rhs, Stmt, Term};
+use crate::{Call, CoreFn, Program, Rhs, Stmt, StmtKind, TermKind};
 use eml_extern::CFunction;
 use eml_lir::{
-    Atom, BlockId, FnIdx, Mark, MaskItem, OpRet, OperationInfo, Prim, Repr, VarId, VarInfo,
-    operation, push_var,
+    At, Atom, BlockId, FnIdx, Mark, MaskItem, OpRet, OperationInfo, Prim, Repr, ScopeId, VarId,
+    VarInfo, operation, push_var,
 };
 
 use super::split::Annotations;
@@ -108,8 +108,8 @@ pub(super) fn lower(
         block
             .stmts
             .iter()
-            .for_each(|stmt| stmt.for_each_atom(&mut count));
-        block.term.for_each_atom(&mut count);
+            .for_each(|stmt| stmt.kind.for_each_atom(&mut count));
+        block.term.kind.for_each_atom(&mut count);
     }
     let handled_values = function
         .blocks
@@ -127,8 +127,8 @@ pub(super) fn lower(
         .blocks
         .iter()
         .flat_map(|block| &block.stmts)
-        .filter_map(|stmt| match stmt {
-            Stmt::Let {
+        .filter_map(|stmt| match &stmt.kind {
+            StmtKind::Let {
                 var,
                 rhs: Rhs::MakeClosure(target, captures),
             } if clause_vars.contains(var) => Some((*var, (*target, captures.clone()))),
@@ -142,9 +142,11 @@ pub(super) fn lower(
         let mut out = Out {
             vars: &mut function.vars,
             stmts: Vec::with_capacity(block.stmts.len()),
+            at: At::unplaced(ScopeId::ROOT),
         };
         for stmt in mem::take(&mut block.stmts) {
-            let Stmt::Let { var, rhs } = stmt else {
+            out.at = stmt.at;
+            let StmtKind::Let { var, rhs } = stmt.kind else {
                 out.stmts.push(stmt);
                 continue;
             };
@@ -216,7 +218,7 @@ pub(super) fn lower(
                 Rhs::Call { call, mask } if !mask.is_empty() => {
                     out.masked_call(&mut annotations, id, var, call, mask, yields);
                 }
-                rhs => out.stmts.push(Stmt::Let { var, rhs }),
+                rhs => out.push(StmtKind::Let { var, rhs }),
             }
         }
         block.stmts = out.stmts;
@@ -228,8 +230,8 @@ pub(super) fn lower(
 
 /// この変換が置き換える文。
 fn lowered(stmt: &Stmt) -> bool {
-    match stmt {
-        Stmt::Let {
+    match &stmt.kind {
+        StmtKind::Let {
             var: _,
             rhs:
                 Rhs::Call {
@@ -237,7 +239,7 @@ fn lowered(stmt: &Stmt) -> bool {
                     mask: _,
                 },
         } => true,
-        Stmt::Let {
+        StmtKind::Let {
             var: _,
             rhs: Rhs::Call { call: _, mask },
         } => !mask.is_empty(),
@@ -247,8 +249,8 @@ fn lowered(stmt: &Stmt) -> bool {
 
 /// handle の文なら、そのエフェクトと節の値。
 fn handled(stmt: &Stmt) -> Option<(u32, &Vec<Atom>)> {
-    match stmt {
-        Stmt::Let {
+    match &stmt.kind {
+        StmtKind::Let {
             var: _,
             rhs:
                 Rhs::Call {
@@ -275,8 +277,8 @@ fn clause_target(function: &CoreFn, value: Atom) -> FnIdx {
             .blocks
             .iter()
             .flat_map(|block| &block.stmts)
-            .find_map(|stmt| match stmt {
-                Stmt::Let {
+            .find_map(|stmt| match &stmt.kind {
+                StmtKind::Let {
                     var,
                     rhs: Rhs::MakeClosure(target, _),
                 } if *var == value => Some(*target),
@@ -306,8 +308,8 @@ fn runs_in_place(program: &Program, clause: &CoreFn, operation: &OperationInfo) 
     let mut returns = 0;
     for block in &clause.blocks {
         let tail = tail_position_call(block, &program.c_functions);
-        match block.term {
-            Term::Return(_) => {
+        match block.term.kind {
+            TermKind::Return(_) => {
                 let resumed = matches!(
                     tail,
                     Some((_, Call::Resume { k: Atom::Var(var), .. })) if *var == k
@@ -317,12 +319,12 @@ fn runs_in_place(program: &Program, clause: &CoreFn, operation: &OperationInfo) 
                 }
                 returns += 1;
             }
-            Term::Jump { .. } | Term::Switch { .. } => {}
+            TermKind::Jump { .. } | TermKind::Switch { .. } => {}
         }
         let tail = tail.map(|(at, _)| at);
         for (at, stmt) in block.stmts.iter().enumerate() {
-            let yield_point = match stmt {
-                Stmt::Let {
+            let yield_point = match &stmt.kind {
+                StmtKind::Let {
                     var: _,
                     rhs: Rhs::Call { call, mask },
                 } => {
@@ -361,8 +363,8 @@ fn runs_in_place(program: &Program, clause: &CoreFn, operation: &OperationInfo) 
         block
             .stmts
             .iter()
-            .for_each(|stmt| stmt.for_each_atom(&mut count));
-        block.term.for_each_atom(&mut count);
+            .for_each(|stmt| stmt.kind.for_each_atom(&mut count));
+        block.term.kind.for_each_atom(&mut count);
     }
     uses == returns
 }
@@ -425,7 +427,7 @@ fn into_entry(program: &mut Program, clause: FnIdx, effect: u32, op: u32) {
             (unit, w)
         });
         let block = &mut function.blocks[index];
-        let Stmt::Let {
+        let StmtKind::Let {
             var: result,
             rhs:
                 Rhs::Call {
@@ -437,7 +439,7 @@ fn into_entry(program: &mut Program, clause: FnIdx, effect: u32, op: u32) {
                         },
                     mask: _,
                 },
-        } = block.stmts[at]
+        } = block.stmts[at].kind
         else {
             unreachable!("every return of a clause run in place returns a tail resume");
         };
@@ -446,25 +448,33 @@ fn into_entry(program: &mut Program, clause: FnIdx, effect: u32, op: u32) {
         debug_assert!(
             block.stmts[at + 1..].iter().all(|stmt| {
                 let mut reads = false;
-                stmt.for_each_atom(|atom| reads |= atom == Atom::Var(result));
+                stmt.kind
+                    .for_each_atom(|atom| reads |= atom == Atom::Var(result));
                 !reads
             }),
             "no statement after the tail resume reads its result"
         );
-        block.stmts[at] = Stmt::Let {
+        // `resume`に代わる文は`resume`の出どころを保ち、足す`evv`の戻しはそれを受ける
+        // (docs/spec/core-ir.mdの「`perform` と節の3つの形」)
+        let stmt = &mut block.stmts[at];
+        stmt.kind = StmtKind::Let {
             var: unit,
             rhs: Rhs::Prim(Prim::EvSetState, vec![Atom::Var(evidence), resumed]),
         };
+        let resumed_at = stmt.at;
         if let Some((unit, w)) = restore {
             block.stmts.insert(
                 at + 1,
-                Stmt::Let {
-                    var: unit,
-                    rhs: Rhs::Prim(Prim::EvvSet, vec![Atom::Var(w)]),
-                },
+                Stmt::new(
+                    resumed_at,
+                    StmtKind::Let {
+                        var: unit,
+                        rhs: Rhs::Prim(Prim::EvvSet, vec![Atom::Var(w)]),
+                    },
+                ),
             );
         }
-        block.term = Term::Return(arg);
+        block.term.kind = TermKind::Return(arg);
         values.push(arg);
     }
     // 返す値の Repr は操作の結果の型から決まる。定数より変数の Repr を選ぶのは、`#N` が `enum` にも `tobj` にも
@@ -487,21 +497,21 @@ fn into_entry(program: &mut Program, clause: FnIdx, effect: u32, op: u32) {
             Prim::EvvSet.row().ret_mark,
         );
         prologue.extend([
-            Stmt::Let {
+            StmtKind::Let {
                 var: w,
                 rhs: Rhs::Prim(Prim::EvvGet, Vec::new()),
             },
-            Stmt::Let {
+            StmtKind::Let {
                 var: o,
                 rhs: Rhs::Prim(Prim::EvEvv, vec![Atom::Var(evidence)]),
             },
-            Stmt::Let {
+            StmtKind::Let {
                 var: unit,
                 rhs: Rhs::Prim(Prim::EvvSet, vec![Atom::Var(o)]),
             },
         ]);
     }
-    prologue.push(Stmt::Let {
+    prologue.push(StmtKind::Let {
         var: state,
         rhs: Rhs::Prim(Prim::EvTakeState, vec![Atom::Var(evidence)]),
     });
@@ -510,7 +520,12 @@ fn into_entry(program: &mut Program, clause: FnIdx, effect: u32, op: u32) {
     entry_params.extend_from_slice(&params[captures..captures + operation_params]);
     let entry = &mut function.blocks[BlockId::ENTRY.0 as usize];
     entry.params = entry_params;
-    entry.stmts.splice(0..0, prologue);
+    // 先頭に足す文は、ブロックの最初の文か、文がなければ終端の出どころを持つ (docs/spec/lir.mdの「出どころ」)
+    let first = entry.stmts.first().map_or(entry.term.at, |stmt| stmt.at);
+    entry.stmts.splice(
+        0..0,
+        prologue.into_iter().map(|kind| Stmt::new(first, kind)),
+    );
     function.ret = ret;
     function.ret_mark = ret_mark;
     function.name.push_str("$entry");
@@ -525,22 +540,21 @@ fn into_entry(program: &mut Program, clause: FnIdx, effect: u32, op: u32) {
 /// を持つ節も under の形にする (docs/spec/core-ir.md の「`perform` と節の3つの形」)。
 fn calls_anything(clause: &CoreFn, resumes: &[(usize, usize)], c_functions: &[CFunction]) -> bool {
     clause.blocks.iter().enumerate().any(|(index, block)| {
-        block.stmts.iter().enumerate().any(|(at, stmt)| match stmt {
-            Stmt::Let {
-                var: _,
-                rhs: Rhs::Call { .. },
-            } => !resumes.contains(&(index, at)),
-            Stmt::Let {
-                var: _,
-                rhs:
-                    Rhs::Extern {
-                        ext,
-                        args: _,
-                        at: _,
-                    },
-            } => ext.row(c_functions).faults,
-            _ => false,
-        })
+        block
+            .stmts
+            .iter()
+            .enumerate()
+            .any(|(at, stmt)| match &stmt.kind {
+                StmtKind::Let {
+                    var: _,
+                    rhs: Rhs::Call { .. },
+                } => !resumes.contains(&(index, at)),
+                StmtKind::Let {
+                    var: _,
+                    rhs: Rhs::Extern { ext, args: _ },
+                } => ext.row(c_functions).faults,
+                _ => false,
+            })
     })
 }
 
@@ -596,16 +610,21 @@ fn yielding_entry(
         OpRet::Never => Repr::Obj,
     };
     let value = dummy(ret, |info, rhs| b.bind(info, rhs));
-    b.terminate(Term::Return(value));
+    b.terminate(TermKind::Return(value));
     // `yield_to` のエントリはいつも yield を始めるので、g の印によらず `yields` を立てる。`never` のエントリは中断を始めるだけで、
     // 中断は継続を作らずに巻き戻すので立てない (docs/spec/core-ir.md の「`perform` と節の3つの形」)。
     // 戻り値の印は操作の表から写す。`never` の操作の表の印は `poly` である
+    // エントリは節の宣言から作る関数なので、gの根のソースを持ち、文は位置を持たない (docs/spec/core-ir.mdの
+    // 「`perform` と節の3つの形」)
+    let name = format!("{}$entry", function.name);
+    let root = function.scopes[0].source;
     let mut entry = b.finish(
-        format!("{}$entry", function.name),
+        name,
         true,
         operation.resumable,
         ret,
         operation.ret_mark,
+        root,
     );
     entry.clause = Some((effect, op));
     entry
@@ -630,12 +649,18 @@ fn atom_repr(atom: Atom) -> Repr {
 struct Out<'a> {
     vars: &'a mut Vec<VarInfo>,
     stmts: Vec<Stmt>,
+    /// 置き換えている文の出どころ。置き換えた文はこれを持つ(docs/spec/lir.mdの「出どころ」)。
+    at: At,
 }
 
 impl Out<'_> {
+    fn push(&mut self, kind: StmtKind) {
+        self.stmts.push(Stmt::new(self.at, kind));
+    }
+
     fn bind(&mut self, name: &str, repr: Repr, mark: Mark, rhs: Rhs) -> VarId {
         let var = fresh(self.vars, name, repr, mark);
-        self.stmts.push(Stmt::Let { var, rhs });
+        self.push(StmtKind::Let { var, rhs });
         var
     }
 
@@ -693,7 +718,7 @@ impl Out<'_> {
                 prompt: Some(evidence),
             }),
         );
-        self.stmts.push(Stmt::Let {
+        self.push(StmtKind::Let {
             var: result,
             rhs: direct(prompt, vec![Atom::Var(evidence), ret, Atom::Var(value)]),
         });
@@ -701,7 +726,7 @@ impl Out<'_> {
 
     /// 節の呼び出しは、今の`evv`からevidenceを探し、そのエントリを呼ぶ (docs/spec/core-ir.mdの「`perform` と節の3つの形」)。
     fn perform(&mut self, result: VarId, effect: u32, op: u32, args: Vec<Atom>) {
-        self.stmts.push(Stmt::Let {
+        self.push(StmtKind::Let {
             var: result,
             rhs: Rhs::call(Call::Clause { effect, op, args }),
         });
@@ -720,7 +745,7 @@ impl Out<'_> {
         yields: bool,
     ) {
         if mask.is_empty() {
-            self.stmts.push(Stmt::Let {
+            self.push(StmtKind::Let {
                 var: result,
                 rhs: Rhs::call(target),
             });
@@ -735,7 +760,7 @@ impl Out<'_> {
             annotations.masked.insert(at, mask);
             annotations.forced.insert(at);
         }
-        self.stmts.push(Stmt::Let {
+        self.push(StmtKind::Let {
             var: result,
             rhs: Rhs::call(target),
         });

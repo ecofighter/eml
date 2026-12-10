@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::{Atom, BlockId, LirFn, Rhs, Stmt, Term, VarId};
+use crate::{Atom, BlockId, LirFn, Rhs, Stmt, StmtKind, Term, TermKind, VarId};
 
 /// ブロックごとのエントリの生存集合。`BlockId` の番号で引き、各集合は昇順に並ぶ。エントリは、ブロックの引数と case の
 /// フィールドを束縛した後の位置なので、使う引数とフィールドも集合に入る。RC の対象に限らず、すべての変数を持つ。
@@ -12,7 +12,10 @@ pub fn live_in(function: &LirFn) -> Vec<Vec<VarId>> {
     let mut live_in = vec![Vec::new(); function.blocks.len()];
     for (index, block) in function.blocks.iter().enumerate().rev() {
         let mut live = live_after_term(function, &block.term, &live_in);
-        block.term.for_each_atom(|atom| insert_var(&mut live, atom));
+        block
+            .term
+            .kind
+            .for_each_atom(|atom| insert_var(&mut live, atom));
         for stmt in block.stmts.iter().rev() {
             step_back(stmt, &mut live);
         }
@@ -33,10 +36,10 @@ pub fn live_after_term(function: &LirFn, term: &Term, live_in: &[Vec<VarId>]) ->
                 .filter(|var| !bound.contains(var)),
         );
     };
-    match term {
-        Term::Return(_) | Term::ReturnMany(_) | Term::TailCall(_) => {}
-        Term::Jump { target, args: _ } => add(*target, &function.block(*target).params),
-        Term::Switch {
+    match &term.kind {
+        TermKind::Return(_) | TermKind::ReturnMany(_) | TermKind::TailCall(_) => {}
+        TermKind::Jump { target, args: _ } => add(*target, &function.block(*target).params),
+        TermKind::Switch {
             scrutinee: _,
             layout: _,
             cases,
@@ -56,14 +59,15 @@ pub fn live_after_term(function: &LirFn, term: &Term, live_in: &[Vec<VarId>]) ->
 /// 文の前で生きている変数に更新する。`dup`、`decref`、`release`も変数を使うものとして数え、Perceusの後のIRにも
 /// 使えるようにする。tokenも、`con`の受け取りと`drop_token`を使いとして数える。
 pub fn step_back(stmt: &Stmt, live: &mut BTreeSet<VarId>) {
+    let stmt = &stmt.kind;
     for var in stmt.defs() {
         live.remove(&var);
     }
     match stmt {
-        Stmt::Dup(var) | Stmt::Decref(var) | Stmt::DropToken(var) => {
+        StmtKind::Dup(var) | StmtKind::Decref(var) | StmtKind::DropToken(var) => {
             live.insert(*var);
         }
-        Stmt::Release {
+        StmtKind::Release {
             value,
             ctor: _,
             fields,
@@ -73,7 +77,7 @@ pub fn step_back(stmt: &Stmt, live: &mut BTreeSet<VarId>) {
             live.insert(*value);
             live.extend(fields.iter().flatten().copied());
         }
-        Stmt::Let { var: _, rhs } => {
+        StmtKind::Let { var: _, rhs } => {
             if let Rhs::Con {
                 reuse: Some(reuse), ..
             } = rhs
@@ -82,7 +86,7 @@ pub fn step_back(stmt: &Stmt, live: &mut BTreeSet<VarId>) {
             }
             stmt.for_each_atom(|atom| insert_var(live, atom));
         }
-        Stmt::LetMany { .. } | Stmt::Unpack { .. } | Stmt::UnboxStruct { .. } => {
+        StmtKind::LetMany { .. } | StmtKind::Unpack { .. } | StmtKind::UnboxStruct { .. } => {
             stmt.for_each_atom(|atom| insert_var(live, atom))
         }
     }

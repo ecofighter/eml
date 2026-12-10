@@ -3,7 +3,7 @@
 //! テストは `eml_lir` の tests/boxing.rs にある。
 
 use crate::common::{function, lir_text};
-use eml_lir::{Call, FnIdx, Rhs, Stmt, Term};
+use eml_lir::{Call, FnIdx, Rhs, StmtKind, TermKind};
 
 const APPLY_TO: &str =
     "apply_to : (Int -> <Panic> Int) -> Int -> <Panic> Int\napply_to f x = f x\n\n";
@@ -55,15 +55,15 @@ fn shared_wrappers_are_never_called_directly() {
     let shared = |target: &FnIdx| is_shared_wrapper(&program.functions[target.0 as usize].name);
     for function in &program.functions {
         for block in &function.blocks {
-            let calls = block.stmts.iter().filter_map(|stmt| match stmt {
-                Stmt::Let {
+            let calls = block.stmts.iter().filter_map(|stmt| match &stmt.kind {
+                StmtKind::Let {
                     rhs: Rhs::Call(Call::Direct(target, _)),
                     ..
                 } => Some(target),
                 _ => None,
             });
-            let tail = match &block.term {
-                Term::TailCall(Call::Direct(target, _)) => Some(target),
+            let tail = match &block.term.kind {
+                TermKind::TailCall(Call::Direct(target, _)) => Some(target),
                 _ => None,
             };
             for target in calls.chain(tail) {

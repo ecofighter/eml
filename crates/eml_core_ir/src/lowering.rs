@@ -1,7 +1,8 @@
 //! Core IR から LIR への変換 (docs/spec/core-ir.md の「Core IR から LIR への変換」)。
-//! EP の後の Core IR を、番号と名前を変えずに LIR の型に写す。命令を足しも消しもしない。
+//! EPの後のCore IRを、番号と名前を変えずにLIRの型に写す。命令を足しも消しもせず、文と終端の出どころ、関数の
+//! スコープの表、ソースの表もそのまま写す(docs/spec/lir.mdの「出どころ」)。
 
-use crate::{Block, Call, CoreFn, Program, Rhs, Stmt, Term};
+use crate::{Block, Call, CoreFn, Program, Rhs, Stmt, StmtKind, Term, TermKind};
 
 pub fn to_lir(program: Program) -> eml_lir::Program {
     let Program {
@@ -13,6 +14,7 @@ pub fn to_lir(program: Program) -> eml_lir::Program {
         structs,
         effects,
         files,
+        sources,
         c_functions,
         c_handles,
     } = program;
@@ -25,6 +27,7 @@ pub fn to_lir(program: Program) -> eml_lir::Program {
         structs,
         effects,
         files,
+        sources,
         c_functions,
         c_handles,
     }
@@ -41,6 +44,7 @@ fn function(function: CoreFn) -> eml_lir::LirFn {
         ret,
         ret_mark,
         blocks,
+        scopes,
     } = function;
     eml_lir::LirFn {
         name,
@@ -51,6 +55,7 @@ fn function(function: CoreFn) -> eml_lir::LirFn {
         vars,
         rets: vec![(ret, ret_mark)],
         blocks: blocks.into_iter().map(block).collect(),
+        scopes,
     }
 }
 
@@ -69,39 +74,41 @@ fn block(block: Block) -> eml_lir::Block {
 }
 
 fn stmt(stmt: Stmt) -> eml_lir::Stmt {
-    match stmt {
-        Stmt::Let { var, rhs: value } => eml_lir::Stmt::Let {
+    let kind = match stmt.kind {
+        StmtKind::Let { var, rhs: value } => eml_lir::StmtKind::Let {
             var,
             rhs: rhs(value),
         },
-        Stmt::Unpack {
+        StmtKind::Unpack {
             value,
             ctor,
             fields,
-        } => eml_lir::Stmt::Unpack {
+        } => eml_lir::StmtKind::Unpack {
             value,
             ctor,
             fields,
         },
-    }
+    };
+    eml_lir::Stmt::new(stmt.at, kind)
 }
 
 fn terminator(term: Term) -> eml_lir::Term {
-    match term {
-        Term::Return(atom) => eml_lir::Term::Return(atom),
-        Term::Jump { target, args } => eml_lir::Term::Jump { target, args },
-        Term::Switch {
+    let kind = match term.kind {
+        TermKind::Return(atom) => eml_lir::TermKind::Return(atom),
+        TermKind::Jump { target, args } => eml_lir::TermKind::Jump { target, args },
+        TermKind::Switch {
             scrutinee,
             layout,
             cases,
             default,
-        } => eml_lir::Term::Switch {
+        } => eml_lir::TermKind::Switch {
             scrutinee,
             layout,
             cases,
             default,
         },
-    }
+    };
+    eml_lir::Term::new(term.at, kind)
 }
 
 fn rhs(rhs: Rhs) -> eml_lir::Rhs {
@@ -114,7 +121,7 @@ fn rhs(rhs: Rhs) -> eml_lir::Rhs {
             eml_lir::Rhs::Call(call(value))
         }
         Rhs::MakeClosure(function, args) => eml_lir::Rhs::MakeClosure(function, args),
-        Rhs::Extern { ext, args, at } => eml_lir::Rhs::Extern { ext, args, at },
+        Rhs::Extern { ext, args } => eml_lir::Rhs::Extern { ext, args },
         Rhs::ConstString(index) => eml_lir::Rhs::ConstString(index),
         Rhs::Con { ctor, args } => eml_lir::Rhs::Con {
             ctor,
@@ -152,17 +159,7 @@ fn call(call: Call) -> eml_lir::Call {
             prompt,
         },
         Call::Clause { effect, op, args } => eml_lir::Call::Clause { effect, op, args },
-        Call::Par {
-            left,
-            right,
-            pair,
-            at,
-        } => eml_lir::Call::Par {
-            left,
-            right,
-            pair,
-            at,
-        },
+        Call::Par { left, right, pair } => eml_lir::Call::Par { left, right, pair },
         Call::Handle { .. } | Call::Perform { .. } | Call::Resume { .. } => {
             panic!("internal error: an effect instruction reaches the lowering to LIR")
         }

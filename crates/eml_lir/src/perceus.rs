@@ -21,8 +21,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::liveness::{insert_var, live_after_term, live_in, step_back};
 use crate::{
-    Atom, Block, BlockId, CasePattern, Ctor, Layout, Lends, LirFn, Mark, Program, Repr, Rhs, Stmt,
-    Term, VarId, VarInfo,
+    At, Atom, Block, BlockId, CasePattern, Ctor, Layout, Lends, LirFn, Mark, Program, Repr, Rhs,
+    ScopeId, Stmt, StmtKind, Term, TermKind, VarId, VarInfo,
 };
 
 /// 変換と contract の後に、プログラム全体に1回だけかける。入力は RC の命令を持たない。
@@ -46,6 +46,7 @@ fn insert_rc(function: &mut LirFn, layouts: &[Layout], lends: Lends) {
         parent: vec![None; function.vars.len()],
         owner: vec![None; function.vars.len()],
         drops: Vec::new(),
+        at: At::unplaced(ScopeId::ROOT),
     };
     // `switch` の行き先には、その `switch` の辺1本だけが入る (R3)。行き先は `switch` のブロックを前からたどり終えた
     // 所有を引き継ぐので、行き先に着くまでここに置く
@@ -71,6 +72,7 @@ fn insert_rc(function: &mut LirFn, layouts: &[Layout], lends: Lends) {
         let deaths = deaths(block, &after_term, &live_in[index]);
         let mut live: BTreeSet<VarId> = live_in[index].iter().copied().collect();
         let mut stmts = Vec::with_capacity(block.stmts.len());
+        fields.at = block.stmts.first().map_or(block.term.at, |stmt| stmt.at);
         fields.enter(&mut state, &live, &mut stmts);
         for (stmt, (died, born)) in std::mem::take(&mut block.stmts).into_iter().zip(deaths) {
             for var in died {
@@ -104,18 +106,24 @@ fn deaths(
     live_in: &[VarId],
 ) -> Vec<(Vec<VarId>, Vec<VarId>)> {
     let mut live = after_term.clone();
-    block.term.for_each_atom(|atom| insert_var(&mut live, atom));
+    block
+        .term
+        .kind
+        .for_each_atom(|atom| insert_var(&mut live, atom));
     let mut deaths = Vec::with_capacity(block.stmts.len());
     for stmt in block.stmts.iter().rev() {
         debug_assert!(
             !matches!(
-                stmt,
-                Stmt::Dup(_) | Stmt::Decref(_) | Stmt::Release { .. } | Stmt::DropToken(_)
+                &stmt.kind,
+                StmtKind::Dup(_)
+                    | StmtKind::Decref(_)
+                    | StmtKind::Release { .. }
+                    | StmtKind::DropToken(_)
             ),
             "Perceus runs once on code without RC instructions"
         );
-        let born = stmt.defs().filter(|var| live.contains(var)).collect();
-        let mut died = vars(|f| stmt.for_each_atom(f));
+        let born = stmt.kind.defs().filter(|var| live.contains(var)).collect();
+        let mut died = vars(|f| stmt.kind.for_each_atom(f));
         died.retain(|var| !live.contains(var));
         died.sort_unstable();
         died.dedup();
@@ -160,6 +168,9 @@ struct Fields<'a> {
     owner: Vec<Option<Owner>>,
     /// 箱を手放す `drop` が束縛する `unit` の変数。関数の変数の表の後ろに足す。
     drops: Vec<VarInfo>,
+    /// RC の命令を入れている文か終端の出どころ。入れる命令が受け継ぐ。ブロックのエントリでは、ブロックの最初の文か
+    /// 終端のものである (docs/spec/lir.mdの「出どころ」)。
+    at: At,
 }
 
 /// ある命令で必要な変数。命令の後で生きている変数と、命令が使う (消費するか読む) 変数である。
@@ -271,7 +282,7 @@ impl Fields<'_> {
     /// (docs/spec/lir.md の「Perceus」)。
     fn discard(&mut self, var: VarId, out: &mut Vec<Stmt>) {
         if !self.unboxed[var.0 as usize] || self.marks[var.0 as usize] == Mark::Unr {
-            out.push(Stmt::Decref(var));
+            out.push(Stmt::new(self.at, StmtKind::Decref(var)));
             return;
         }
         let unit = VarId((self.rc.len() + self.drops.len()) as u32);
@@ -280,25 +291,29 @@ impl Fields<'_> {
             repr: Repr::Unit,
             mark: Mark::Unr,
         });
-        out.push(Stmt::Let {
-            var: unit,
-            rhs: Rhs::Drop(Atom::Var(var)),
-        });
+        out.push(Stmt::new(
+            self.at,
+            StmtKind::Let {
+                var: unit,
+                rhs: Rhs::Drop(Atom::Var(var)),
+            },
+        ));
     }
 
     /// 文の前に所有を取る命令と消費の数の `dup` を、文の後に死んだ所有の `decref` を置く。`live` は文の後で生きている
     /// 変数である。
     fn stmt(&mut self, state: &mut State, stmt: Stmt, live: &BTreeSet<VarId>, out: &mut Vec<Stmt>) {
-        let used = vars(|f| stmt.for_each_atom(f));
+        self.at = stmt.at;
+        let used = vars(|f| stmt.kind.for_each_atom(f));
         // 呼んだ側から借りた変数は所有にしない。消費する使いごとに`dup`を1つ文の直前に置き、所有の数を持つのを
         // その文の中だけにする (docs/spec/lir.mdの「Perceus」)
         let (by_caller, consumed): (Vec<VarId>, Vec<VarId>) = self
-            .consumed(|f| stmt.for_each_consumed(&self.lends, f))
+            .consumed(|f| stmt.kind.for_each_consumed(&self.lends, f))
             .into_iter()
             .partition(|&var| self.lent_by_caller(var));
         // 借りる変数を同じ文が消費もするなら、文の後も生きているとみなす。借用は文の間じゅう続くので、消費に渡す参照とは
         // 別に1つ要り、文の後の `decref` がその参照を手放す (docs/spec/lir.md の「extern の借用」)
-        let lent = self.consumed(|f| stmt.for_each_lent(&self.lends, f));
+        let lent = self.consumed(|f| stmt.kind.for_each_lent(&self.lends, f));
         let need = Need { live, used: &used };
         // 消費する変数のほかに、所有を取るのは次の変数である。持ち主の最後の参照をこの文が消費した後も生きている、
         // その持ち主に属する変数と、持ち主を貸さないこの文が貸す、その持ち主に属する変数。呼び出しの後で生きているか、
@@ -320,11 +335,11 @@ impl Fields<'_> {
             }
         }
         if matches!(
-            stmt,
-            Stmt::Let {
+            stmt.kind,
+            StmtKind::Let {
                 rhs: Rhs::Call(_),
                 ..
-            } | Stmt::LetMany { .. }
+            } | StmtKind::LetMany { .. }
         ) {
             take.extend(
                 state
@@ -339,9 +354,9 @@ impl Fields<'_> {
         out.extend(
             dups(consumed.clone(), live, &lent)
                 .into_iter()
-                .map(Stmt::Dup),
+                .chain(by_caller)
+                .map(|var| Stmt::new(self.at, StmtKind::Dup(var))),
         );
-        out.extend(by_caller.into_iter().map(Stmt::Dup));
         debug_assert!(consumed.iter().all(|var| state.owned.contains(var)));
         for var in &consumed {
             if !live.contains(var) && !lent.contains(var) {
@@ -361,11 +376,13 @@ impl Fields<'_> {
                 candidates.extend(self.owner(var));
             }
         }
-        match &stmt {
-            Stmt::Let { .. } | Stmt::LetMany { .. } => {
-                state.owned.extend(stmt.defs().filter(|&var| self.rc(var)));
+        match &stmt.kind {
+            StmtKind::Let { .. } | StmtKind::LetMany { .. } => {
+                state
+                    .owned
+                    .extend(stmt.kind.defs().filter(|&var| self.rc(var)));
             }
-            Stmt::Unpack {
+            StmtKind::Unpack {
                 value,
                 ctor,
                 fields,
@@ -380,7 +397,7 @@ impl Fields<'_> {
             }
             // 構造体の `unbox` の葉は、`unpack` のフィールドと同じく箱から借りる
             // (docs/spec/lir.md の「Perceus」)
-            Stmt::UnboxStruct {
+            StmtKind::UnboxStruct {
                 value,
                 ctor,
                 fields,
@@ -399,7 +416,7 @@ impl Fields<'_> {
             _ => {}
         }
         // 定義して使わない変数も捨てる
-        candidates.extend(stmt.defs());
+        candidates.extend(stmt.kind.defs());
         out.push(stmt);
         candidates.sort_unstable();
         candidates.dedup();
@@ -422,24 +439,25 @@ impl Fields<'_> {
         after: &BTreeSet<VarId>,
         out: &mut Vec<Stmt>,
     ) {
-        if matches!(term, Term::Switch { .. }) {
+        self.at = term.at;
+        if matches!(&term.kind, TermKind::Switch { .. }) {
             return;
         }
-        let used = vars(|f| term.for_each_atom(f));
+        let used = vars(|f| term.kind.for_each_atom(f));
         // 末尾呼び出しと`jump`は、呼んだ側から借りた変数だけを貸す。末尾呼び出しの後には呼び出し元のフレームがなく、
         // 合流するブロックは入った辺を区別できないためである (docs/spec/lir.mdの「verifier」)
         debug_assert!(
-            self.consumed(|f| term.for_each_lent(&self.lends, f))
+            self.consumed(|f| term.kind.for_each_lent(&self.lends, f))
                 .iter()
                 .all(|&var| self.lent_by_caller(var)),
             "a tail call or a jump lends only variables borrowed from the caller"
         );
         let (by_caller, consumed): (Vec<VarId>, Vec<VarId>) = self
-            .consumed(|f| term.for_each_consumed(&self.lends, f))
+            .consumed(|f| term.kind.for_each_consumed(&self.lends, f))
             .into_iter()
             .partition(|&var| self.lent_by_caller(var));
         let mut take = consumed.clone();
-        if matches!(term, Term::Jump { .. }) {
+        if matches!(&term.kind, TermKind::Jump { .. }) {
             take.extend(
                 state
                     .lent
@@ -460,9 +478,9 @@ impl Fields<'_> {
         out.extend(
             dups(consumed.clone(), after, &[])
                 .into_iter()
-                .map(Stmt::Dup),
+                .chain(by_caller)
+                .map(|var| Stmt::new(self.at, StmtKind::Dup(var))),
         );
-        out.extend(by_caller.into_iter().map(Stmt::Dup));
         let owned = &mut state.owned;
         for var in &consumed {
             if !after.contains(var) {
@@ -493,12 +511,12 @@ impl Fields<'_> {
         term: &Term,
         live_in: &[Vec<VarId>],
     ) -> Vec<(BlockId, State)> {
-        let Term::Switch {
+        let TermKind::Switch {
             scrutinee,
             layout,
             cases,
             default,
-        } = term
+        } = &term.kind
         else {
             return Vec::new();
         };
@@ -545,7 +563,7 @@ impl Fields<'_> {
                 "the owner of a live field is owned"
             );
             if need.contains(owner) {
-                out.push(Stmt::Dup(var));
+                out.push(Stmt::new(self.at, StmtKind::Dup(var)));
                 state.owned.insert(var);
                 self.unlend(state, var);
             } else {
@@ -617,7 +635,11 @@ impl Fields<'_> {
                 at = self.parent(at).value;
             }
         }
-        out.extend(dupped.into_iter().map(Stmt::Dup));
+        out.extend(
+            dupped
+                .into_iter()
+                .map(|var| Stmt::new(self.at, StmtKind::Dup(var))),
+        );
         // 親から子の順に `release` を置く。上の物体を先に一意にすると、子の `release` も一意の側を通り、参照を
         // 増やさずにフィールドを受け取れる。深い入れ子で Rust のスタックを使わないよう、作業リストでたどる
         let mut stack = vec![owner];
@@ -645,13 +667,16 @@ impl Fields<'_> {
                     .copied()
                     .filter(|var| !needed.contains(var)),
             );
-            out.push(Stmt::Release {
-                value,
-                ctor,
-                fields: named,
-                token: None,
-                unboxed: self.unboxed[value.0 as usize],
-            });
+            out.push(Stmt::new(
+                self.at,
+                StmtKind::Release {
+                    value,
+                    ctor,
+                    fields: named,
+                    token: None,
+                    unboxed: self.unboxed[value.0 as usize],
+                },
+            ));
         }
         owned.remove(&owner);
         owned.extend(needed);

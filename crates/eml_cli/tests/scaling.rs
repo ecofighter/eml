@@ -1266,8 +1266,8 @@ fn if_switches(function: &eml_lir::LirFn) -> usize {
         .blocks
         .iter()
         .flat_map(|block| &block.stmts)
-        .filter_map(|stmt| match stmt {
-            eml_lir::Stmt::Let {
+        .filter_map(|stmt| match &stmt.kind {
+            eml_lir::StmtKind::Let {
                 var,
                 rhs: eml_lir::Rhs::Prim(eml_lir::Prim::Yielding, _),
             } => Some(*var),
@@ -1277,12 +1277,12 @@ fn if_switches(function: &eml_lir::LirFn) -> usize {
     function
         .blocks
         .iter()
-        .filter(|block| match &block.term {
-            eml_lir::Term::Switch {
+        .filter(|block| match &block.term.kind {
+            eml_lir::TermKind::Switch {
                 scrutinee: eml_lir::Atom::Var(var),
                 ..
             } => !checks.contains(var),
-            term => matches!(term, eml_lir::Term::Switch { .. }),
+            term => matches!(term, eml_lir::TermKind::Switch { .. }),
         })
         .count()
 }

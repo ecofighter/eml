@@ -1,10 +1,14 @@
 //! LIR のテキストの形 (docs/implementation/testing.md の「LIR のテキストの形」)。`parse` が読んだものを
 //! `pretty` で表示すると元のテキストに戻ることと、構文の誤りの報告を確かめる。
 
+use std::num::NonZeroU32;
+
 use eml_lir::Lends;
+use eml_lir::{At, Call, Program, Rhs, ScopeId, Stmt, StmtKind, Term, TermKind};
 use eml_lir::{Atom, CasePattern, Ctor, FloatBits, FnIdx, LayoutId, MaskItem, OpRet, Prim, VarId};
 use eml_lir::{BlockId, Loc, Mark, ParseError, Repr, Reuse, StructShape, verify};
-use eml_lir::{Call, Program, Rhs, Stmt, Term, parse, pretty, pretty_with_positions};
+use eml_lir::{Scope, Source, SourceId, SourceKind, Span};
+use eml_lir::{parse, pretty, pretty_with_origins};
 
 /// 読んで表示し直すと元に戻ることを確かめ、読んだプログラムを返す。
 fn round_trip(text: &str) -> Program {
@@ -42,7 +46,7 @@ b3(t.3: int):
 #[test]
 fn positions_are_printed_only_on_request() {
     let program = parse(SPEC_EXAMPLE).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(pretty_with_positions(&program), SPEC_EXAMPLE);
+    assert_eq!(pretty_with_origins(&program), SPEC_EXAMPLE);
     assert_eq!(
         pretty(&program),
         SPEC_EXAMPLE.replace(" @\"main.em\":2:20", "")
@@ -55,18 +59,23 @@ fn positions_are_printed_only_on_request() {
     assert_eq!(f.block(BlockId(3)).params, [VarId(3)]);
     assert_eq!(
         f.block(BlockId(2)).stmts[0],
-        Stmt::Let {
-            var: VarId(2),
-            rhs: Rhs::Extern {
-                ext: eml_extern::Extern::IntAdd.into(),
-                args: vec![v(0), Atom::Int(1)],
-                at: Some(Loc {
+        Stmt::new(
+            At::at(
+                Loc {
                     file: 0,
-                    line: 2,
+                    line: NonZeroU32::new(2).unwrap(),
                     column: 20,
-                }),
+                },
+                ScopeId::ROOT,
+            ),
+            StmtKind::Let {
+                var: VarId(2),
+                rhs: Rhs::Extern {
+                    ext: eml_extern::Extern::IntAdd.into(),
+                    args: vec![v(0), Atom::Int(1)],
+                },
             },
-        }
+        )
     );
 }
 
@@ -81,7 +90,7 @@ fn f(x.0: int) -> int {
 }
 ";
     let program = parse(text).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(pretty_with_positions(&program), text);
+    assert_eq!(pretty_with_origins(&program), text);
     assert_eq!(program.files, ["b.em", "a.em"]);
 }
 
@@ -178,17 +187,20 @@ fn f(x.0: obj) -> obj {
     );
     assert_eq!(
         program.functions[0].blocks[0].stmts,
-        [Stmt::Let {
-            var: VarId(1),
-            rhs: Rhs::Con {
-                ctor: Ctor {
-                    layout: LayoutId(0),
-                    tag: 0,
+        [Stmt::new(
+            At::NONE,
+            StmtKind::Let {
+                var: VarId(1),
+                rhs: Rhs::Con {
+                    ctor: Ctor {
+                        layout: LayoutId(0),
+                        tag: 0,
+                    },
+                    args: vec![v(0), Atom::Int(2)],
+                    reuse: None,
                 },
-                args: vec![v(0), Atom::Int(2)],
-                reuse: None,
-            },
-        }]
+            }
+        )]
     );
 }
 
@@ -206,14 +218,17 @@ fn f(p.0: obj) -> int {
     );
     assert_eq!(
         program.functions[0].blocks[0].stmts[0],
-        Stmt::Unpack {
-            value: VarId(0),
-            ctor: Ctor {
-                layout: LayoutId(0),
-                tag: 0,
-            },
-            fields: vec![VarId(1), VarId(2)],
-        }
+        Stmt::new(
+            At::NONE,
+            StmtKind::Unpack {
+                value: VarId(0),
+                ctor: Ctor {
+                    layout: LayoutId(0),
+                    tag: 0,
+                },
+                fields: vec![VarId(1), VarId(2)],
+            }
+        )
     );
     // フィールドのない `Unpack` と表にない配置は verifier が拒む。テキストには書ける
     round_trip("fn f(p.0: obj) -> unit {\n  unpack p.0 #0 #3()\n  return ()\n}\n");
@@ -230,7 +245,10 @@ fn f(s.0: obj) -> obj {
 }
 ",
     );
-    assert_eq!(program.functions[0].blocks[0].stmts[0], Stmt::Dup(VarId(0)));
+    assert_eq!(
+        program.functions[0].blocks[0].stmts[0],
+        Stmt::new(At::NONE, StmtKind::Dup(VarId(0)))
+    );
 }
 
 #[test]
@@ -238,7 +256,7 @@ fn a_decref_round_trips() {
     let program = round_trip("fn f(s.0: obj) -> unit {\n  decref s.0\n  return ()\n}\n");
     assert_eq!(
         program.functions[0].blocks[0].stmts[0],
-        Stmt::Decref(VarId(0))
+        Stmt::new(At::NONE, StmtKind::Decref(VarId(0)))
     );
 }
 
@@ -257,21 +275,24 @@ fn f(p.0: obj) -> obj {
     let release = &program.functions[0].blocks[0].stmts[1];
     assert_eq!(
         *release,
-        Stmt::Release {
-            value: VarId(0),
-            ctor: Ctor {
-                layout: LayoutId(0),
-                tag: 0,
-            },
-            fields: vec![Some(VarId(1)), None],
-            token: None,
-            unboxed: false,
-        }
+        Stmt::new(
+            At::NONE,
+            StmtKind::Release {
+                value: VarId(0),
+                ctor: Ctor {
+                    layout: LayoutId(0),
+                    tag: 0,
+                },
+                fields: vec![Some(VarId(1)), None],
+                token: None,
+                unboxed: false,
+            }
+        )
     );
     // `dup` や `decref` と同じく、変数を定義せず、値の使いにも数えない
-    assert!(release.defs().next().is_none());
+    assert!(release.kind.defs().next().is_none());
     let mut atoms = Vec::new();
-    release.for_each_atom(|atom| atoms.push(atom));
+    release.kind.for_each_atom(|atom| atoms.push(atom));
     assert!(atoms.is_empty());
 }
 
@@ -309,11 +330,11 @@ fn g(x.0: int) -> int {
     );
     assert_eq!(
         program.functions[0].blocks[0].term,
-        Term::Return(Atom::Fn(FnIdx(1)))
+        Term::new(At::NONE, TermKind::Return(Atom::Fn(FnIdx(1))))
     );
     assert_eq!(
         program.functions[1].blocks[0].term,
-        Term::Return(Atom::Int(-3))
+        Term::new(At::NONE, TermKind::Return(Atom::Int(-3)))
     );
 }
 
@@ -328,12 +349,15 @@ fn f(c.0: tobj) -> int {
     );
     assert_eq!(
         program.functions[0].blocks[0].term,
-        Term::TailCall(Call::Apply {
-            callee: v(0),
-            args: vec![Atom::Int(1)],
-            yields: false,
-            prompt: None,
-        })
+        Term::new(
+            At::NONE,
+            TermKind::TailCall(Call::Apply {
+                callee: v(0),
+                args: vec![Atom::Int(1)],
+                yields: false,
+                prompt: None,
+            })
+        )
     );
 }
 
@@ -362,17 +386,23 @@ b2(y.2: int, t.3: obj, e.4: enum, u.5: unit):
     let f = &program.functions[0];
     assert_eq!(
         f.blocks[0].term,
-        Term::Jump {
-            target: BlockId(1),
-            args: Vec::new(),
-        }
+        Term::new(
+            At::NONE,
+            TermKind::Jump {
+                target: BlockId(1),
+                args: Vec::new(),
+            }
+        )
     );
     assert_eq!(
         f.blocks[1].term,
-        Term::Jump {
-            target: BlockId(2),
-            args: vec![v(0), v(1), Atom::Tag(1), Atom::Unit],
-        }
+        Term::new(
+            At::NONE,
+            TermKind::Jump {
+                target: BlockId(2),
+                args: vec![v(0), v(1), Atom::Tag(1), Atom::Unit],
+            }
+        )
     );
     assert_eq!(f.blocks[2].params, [2, 3, 4, 5].map(VarId));
 }
@@ -391,12 +421,12 @@ b2:
 }
 ",
     );
-    let Term::Switch {
+    let TermKind::Switch {
         scrutinee,
         layout,
         cases,
         default,
-    } = &program.functions[0].blocks[0].term
+    } = &program.functions[0].blocks[0].term.kind
     else {
         panic!("expected a switch");
     };
@@ -434,12 +464,12 @@ b4:
     );
     assert_eq!(program.strings, ["a", "b"]);
     let f = &program.functions[0];
-    let Term::Switch {
+    let TermKind::Switch {
         layout,
         cases,
         default,
         ..
-    } = &f.blocks[1].term
+    } = &f.blocks[1].term.kind
     else {
         panic!("expected a switch");
     };
@@ -463,10 +493,13 @@ fn g(x.0: int, y.1: int) -> int {
     );
     assert_eq!(
         program.functions[0].blocks[0].stmts[0],
-        Stmt::Let {
-            var: VarId(1),
-            rhs: Rhs::MakeClosure(FnIdx(1), vec![v(0)]),
-        }
+        Stmt::new(
+            At::NONE,
+            StmtKind::Let {
+                var: VarId(1),
+                rhs: Rhs::MakeClosure(FnIdx(1), vec![v(0)]),
+            }
+        )
     );
 }
 
@@ -506,10 +539,13 @@ fn \"id@[Int, String]\"(x.0: int) -> int {
     assert_eq!(program.functions[0].name, "id@[Int, String]");
     assert_eq!(
         program.functions[0].blocks[0].stmts[0],
-        Stmt::Let {
-            var: VarId(1),
-            rhs: Rhs::MakeClosure(FnIdx(0), vec![v(0)]),
-        }
+        Stmt::new(
+            At::NONE,
+            StmtKind::Let {
+                var: VarId(1),
+                rhs: Rhs::MakeClosure(FnIdx(0), vec![v(0)]),
+            }
+        )
     );
 }
 
@@ -525,18 +561,20 @@ fn f(s.0: obj) -> unit {
     );
     assert_eq!(
         program.functions[0].blocks[0].stmts[0],
-        Stmt::Let {
-            var: VarId(1),
-            rhs: Rhs::Extern {
-                ext: eml_extern::Extern::Println.into(),
-                args: vec![v(0)],
-                at: None,
-            },
-        }
+        Stmt::new(
+            At::NONE,
+            StmtKind::Let {
+                var: VarId(1),
+                rhs: Rhs::Extern {
+                    ext: eml_extern::Extern::Println.into(),
+                    args: vec![v(0)],
+                },
+            }
+        )
     );
     // 位置のない extern は、位置付きの表示でも位置を出さない
     assert_eq!(
-        pretty_with_positions(&program),
+        pretty_with_origins(&program),
         pretty(&program),
         "an extern without a position"
     );
@@ -556,14 +594,16 @@ fn f(a.0: int, b.1: int) -> enum {
     );
     assert_eq!(
         program.functions[0].blocks[0].stmts[0],
-        Stmt::Let {
-            var: VarId(2),
-            rhs: Rhs::Extern {
-                ext: eml_extern::Extern::IntEq.into(),
-                args: vec![v(0), v(1)],
-                at: None,
-            },
-        }
+        Stmt::new(
+            At::NONE,
+            StmtKind::Let {
+                var: VarId(2),
+                rhs: Rhs::Extern {
+                    ext: eml_extern::Extern::IntEq.into(),
+                    args: vec![v(0), v(1)],
+                },
+            }
+        )
     );
 }
 
@@ -581,10 +621,13 @@ fn f() -> obj {
     assert_eq!(program.strings, ["hi"]);
     assert_eq!(
         program.functions[0].blocks[0].stmts[1],
-        Stmt::Let {
-            var: VarId(1),
-            rhs: Rhs::ConstString(0),
-        }
+        Stmt::new(
+            At::NONE,
+            StmtKind::Let {
+                var: VarId(1),
+                rhs: Rhs::ConstString(0),
+            }
+        )
     );
 }
 
@@ -601,17 +644,20 @@ fn f(x.0: int) -> obj {
     );
     assert_eq!(
         program.functions[0].blocks[0].stmts[0],
-        Stmt::Let {
-            var: VarId(1),
-            rhs: Rhs::Con {
-                ctor: Ctor {
-                    layout: LayoutId(0),
-                    tag: 2,
+        Stmt::new(
+            At::NONE,
+            StmtKind::Let {
+                var: VarId(1),
+                rhs: Rhs::Con {
+                    ctor: Ctor {
+                        layout: LayoutId(0),
+                        tag: 2,
+                    },
+                    args: vec![v(0), Atom::Tag(1), Atom::Unit, Atom::Fn(FnIdx(0))],
+                    reuse: None,
                 },
-                args: vec![v(0), Atom::Tag(1), Atom::Unit, Atom::Fn(FnIdx(0))],
-                reuse: None,
-            },
-        }
+            }
+        )
     );
 }
 
@@ -627,10 +673,13 @@ fn f(s.0: obj) -> unit {
     );
     assert_eq!(
         program.functions[0].blocks[0].stmts[0],
-        Stmt::Let {
-            var: VarId(1),
-            rhs: Rhs::Drop(v(0)),
-        }
+        Stmt::new(
+            At::NONE,
+            StmtKind::Let {
+                var: VarId(1),
+                rhs: Rhs::Drop(v(0)),
+            }
+        )
     );
 }
 
@@ -650,31 +699,44 @@ fn f(n.0: int) -> int {
     assert_eq!(
         stmts[..],
         [
-            Stmt::Let {
-                var: VarId(1),
-                rhs: Rhs::Box(v(0)),
-            },
-            Stmt::Let {
-                var: VarId(2),
-                rhs: Rhs::Box(Atom::Int(5)),
-            },
-            Stmt::Let {
-                var: VarId(3),
-                rhs: Rhs::Unbox(v(1)),
-            },
+            Stmt::new(
+                At::NONE,
+                StmtKind::Let {
+                    var: VarId(1),
+                    rhs: Rhs::Box(v(0)),
+                }
+            ),
+            Stmt::new(
+                At::NONE,
+                StmtKind::Let {
+                    var: VarId(2),
+                    rhs: Rhs::Box(Atom::Int(5)),
+                }
+            ),
+            Stmt::new(
+                At::NONE,
+                StmtKind::Let {
+                    var: VarId(3),
+                    rhs: Rhs::Unbox(v(1)),
+                }
+            ),
         ]
     );
     // `unbox` は値を読むだけなので、使いには数えるが消費には数えない
     let mut atoms = Vec::new();
-    stmts[2].for_each_atom(|atom| atoms.push(atom));
+    stmts[2].kind.for_each_atom(|atom| atoms.push(atom));
     assert_eq!(atoms, [v(1)]);
     let callees = program.lends();
     let lends = Lends::new(&program.c_functions, &callees, &program.functions[0]);
     let mut consumed = Vec::new();
-    stmts[2].for_each_consumed(&lends, |atom| consumed.push(atom));
+    stmts[2]
+        .kind
+        .for_each_consumed(&lends, |atom| consumed.push(atom));
     assert_eq!(consumed, []);
     let mut consumed = Vec::new();
-    stmts[0].for_each_consumed(&lends, |atom| consumed.push(atom));
+    stmts[0]
+        .kind
+        .for_each_consumed(&lends, |atom| consumed.push(atom));
     assert_eq!(consumed, [v(0)]);
 }
 
@@ -713,7 +775,10 @@ fn f(x.0: int) -> int {
     );
     assert_eq!(
         program.functions[0].blocks[0].term,
-        Term::TailCall(Call::Direct(FnIdx(0), vec![v(1)]))
+        Term::new(
+            At::NONE,
+            TermKind::TailCall(Call::Direct(FnIdx(0), vec![v(1)]))
+        )
     );
 }
 
@@ -730,24 +795,30 @@ fn f(c.0: tobj) -> int {
     let f = &program.functions[0];
     assert_eq!(
         f.blocks[0].stmts[0],
-        Stmt::Let {
-            var: VarId(1),
-            rhs: Rhs::Call(Call::Apply {
-                callee: v(0),
-                args: vec![Atom::Int(1), Atom::Int(2)],
-                yields: false,
-                prompt: None,
-            }),
-        }
+        Stmt::new(
+            At::NONE,
+            StmtKind::Let {
+                var: VarId(1),
+                rhs: Rhs::Call(Call::Apply {
+                    callee: v(0),
+                    args: vec![Atom::Int(1), Atom::Int(2)],
+                    yields: false,
+                    prompt: None,
+                }),
+            }
+        )
     );
     assert_eq!(
         f.blocks[0].term,
-        Term::TailCall(Call::Apply {
-            callee: Atom::Unit,
-            args: vec![v(1)],
-            yields: false,
-            prompt: None,
-        })
+        Term::new(
+            At::NONE,
+            TermKind::TailCall(Call::Apply {
+                callee: Atom::Unit,
+                args: vec![v(1)],
+                yields: false,
+                prompt: None,
+            })
+        )
     );
 }
 
@@ -931,10 +1002,10 @@ fn f(x.0: float) -> obj {
 }
 ",
     );
-    let Stmt::Let {
+    let StmtKind::Let {
         rhs: Rhs::Con { args, .. },
         ..
-    } = &program.functions[0].blocks[0].stmts[0]
+    } = &program.functions[0].blocks[0].stmts[0].kind
     else {
         panic!("expected a con");
     };
@@ -1038,7 +1109,10 @@ fn f() -> int {
     let program = round_trip(text);
     assert_eq!(
         program.functions[2].blocks[0].term,
-        Term::TailCall(Call::Direct(FnIdx(1), vec![v(0)]))
+        Term::new(
+            At::NONE,
+            TermKind::TailCall(Call::Direct(FnIdx(1), vec![v(0)]))
+        )
     );
 }
 
@@ -1125,28 +1199,36 @@ fn g(i.0: int) -> int {
     .unwrap_or_else(|error| panic!("{error}"));
     let f = &program.functions[0];
 
-    let successors: Vec<BlockId> = f.blocks[0].term.successors().collect();
+    let successors: Vec<BlockId> = f.blocks[0].term.kind.successors().collect();
     assert_eq!(successors, [2, 1, 3].map(BlockId));
-    let successors: Vec<BlockId> = f.blocks[1].term.successors().collect();
+    let successors: Vec<BlockId> = f.blocks[1].term.kind.successors().collect();
     assert_eq!(successors, [BlockId(3)]);
-    assert_eq!(f.blocks[2].term.successors().count(), 0);
+    assert_eq!(f.blocks[2].term.kind.successors().count(), 0);
 
     let mut atoms = Vec::new();
-    f.blocks[0].stmts[1].for_each_atom(|atom| atoms.push(atom));
+    f.blocks[0].stmts[1]
+        .kind
+        .for_each_atom(|atom| atoms.push(atom));
     assert_eq!(atoms, [v(0)]);
     let mut atoms = Vec::new();
-    f.blocks[1].term.for_each_atom(|atom| atoms.push(atom));
+    f.blocks[1].term.kind.for_each_atom(|atom| atoms.push(atom));
     assert_eq!(atoms, [v(6), Atom::Int(7)]);
     let mut atoms = Vec::new();
-    f.blocks[2].term.for_each_atom(|atom| atoms.push(atom));
+    f.blocks[2].term.kind.for_each_atom(|atom| atoms.push(atom));
     assert_eq!(atoms, [v(2), v(6)]);
 
-    assert_eq!(f.blocks[0].stmts[0].defs().collect::<Vec<_>>(), [VarId(5)]);
-    assert_eq!(f.blocks[0].stmts[1].defs().collect::<Vec<_>>(), [VarId(6)]);
+    assert_eq!(
+        f.blocks[0].stmts[0].kind.defs().collect::<Vec<_>>(),
+        [VarId(5)]
+    );
+    assert_eq!(
+        f.blocks[0].stmts[1].kind.defs().collect::<Vec<_>>(),
+        [VarId(6)]
+    );
 
     let mut term = f.blocks[0].term.clone();
-    term.for_each_successor_mut(|target| target.0 += 10);
-    let successors: Vec<BlockId> = term.successors().collect();
+    term.kind.for_each_successor_mut(|target| target.0 += 10);
+    let successors: Vec<BlockId> = term.kind.successors().collect();
     assert_eq!(successors, [12, 11, 13].map(BlockId));
 }
 
@@ -1236,9 +1318,9 @@ b2:
     let layouts: Vec<LayoutId> = block
         .stmts
         .iter()
-        .map(|stmt| match stmt {
-            Stmt::Unpack { ctor, .. } | Stmt::Release { ctor, .. } => ctor.layout,
-            Stmt::Let {
+        .map(|stmt| match &stmt.kind {
+            StmtKind::Unpack { ctor, .. } | StmtKind::Release { ctor, .. } => ctor.layout,
+            StmtKind::Let {
                 rhs: Rhs::Con { ctor, .. },
                 ..
             } => ctor.layout,
@@ -1246,7 +1328,7 @@ b2:
         })
         .collect();
     assert_eq!(layouts, [1, 2, 3].map(LayoutId));
-    let Term::Switch { layout, .. } = &block.term else {
+    let TermKind::Switch { layout, .. } = &block.term.kind else {
         panic!("expected a switch");
     };
     assert_eq!(*layout, Some(LayoutId(4)));
@@ -1261,17 +1343,20 @@ fn a_layout_number_in_the_table_reads_as_that_layout() {
     .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(
         program.functions[0].blocks[0].stmts[0],
-        Stmt::Let {
-            var: VarId(1),
-            rhs: Rhs::Con {
-                ctor: Ctor {
-                    layout: LayoutId(0),
-                    tag: 1,
+        Stmt::new(
+            At::NONE,
+            StmtKind::Let {
+                var: VarId(1),
+                rhs: Rhs::Con {
+                    ctor: Ctor {
+                        layout: LayoutId(0),
+                        tag: 1,
+                    },
+                    args: vec![v(0)],
+                    reuse: None,
                 },
-                args: vec![v(0)],
-                reuse: None,
-            },
-        }
+            }
+        )
     );
     assert_eq!(
         pretty(&program),
@@ -1386,40 +1471,49 @@ fn prims_and_clauses_round_trip() {
     assert_eq!(f.clause, None);
     assert_eq!(
         f.blocks[0].stmts[1],
-        Stmt::Let {
-            var: VarId(2),
-            rhs: Rhs::Evidence {
-                effect: 0,
-                state: v(0),
-                outer: v(1),
-                entries: vec![(FnIdx(1), Vec::new()), (FnIdx(2), Vec::new())],
-            },
-        }
+        Stmt::new(
+            At::NONE,
+            StmtKind::Let {
+                var: VarId(2),
+                rhs: Rhs::Evidence {
+                    effect: 0,
+                    state: v(0),
+                    outer: v(1),
+                    entries: vec![(FnIdx(1), Vec::new()), (FnIdx(2), Vec::new())],
+                },
+            }
+        )
     );
     assert_eq!(
         f.blocks[0].stmts[2],
-        Stmt::Let {
-            var: VarId(4),
-            rhs: Rhs::Prim(
-                Prim::EvvMask(vec![MaskItem {
-                    effect: 0,
-                    keep: 0,
-                    skip: 2
-                }]),
-                vec![v(1)]
-            ),
-        }
+        Stmt::new(
+            At::NONE,
+            StmtKind::Let {
+                var: VarId(4),
+                rhs: Rhs::Prim(
+                    Prim::EvvMask(vec![MaskItem {
+                        effect: 0,
+                        keep: 0,
+                        skip: 2
+                    }]),
+                    vec![v(1)]
+                ),
+            }
+        )
     );
     assert_eq!(
         f.blocks[0].stmts[3],
-        Stmt::Let {
-            var: VarId(6),
-            rhs: Rhs::Call(Call::Clause {
-                effect: 0,
-                op: 0,
-                args: vec![Atom::Unit],
-            }),
-        }
+        Stmt::new(
+            At::NONE,
+            StmtKind::Let {
+                var: VarId(6),
+                rhs: Rhs::Call(Call::Clause {
+                    effect: 0,
+                    op: 0,
+                    args: vec![Atom::Unit],
+                }),
+            }
+        )
     );
     let g = &program.functions[1];
     assert!(g.internal && g.yields);
@@ -1436,22 +1530,28 @@ fn a_clause_names_its_operation_and_arguments() {
     let f = &program.functions[0];
     assert_eq!(
         f.blocks[0].stmts[0],
-        Stmt::Let {
-            var: VarId(1),
-            rhs: Rhs::Call(Call::Clause {
-                effect: 0,
-                op: 1,
-                args: vec![v(0)],
-            }),
-        }
+        Stmt::new(
+            At::NONE,
+            StmtKind::Let {
+                var: VarId(1),
+                rhs: Rhs::Call(Call::Clause {
+                    effect: 0,
+                    op: 1,
+                    args: vec![v(0)],
+                }),
+            }
+        )
     );
     assert_eq!(
         f.blocks[0].term,
-        Term::TailCall(Call::Clause {
-            effect: 0,
-            op: 0,
-            args: vec![Atom::Unit],
-        })
+        Term::new(
+            At::NONE,
+            TermKind::TailCall(Call::Clause {
+                effect: 0,
+                op: 0,
+                args: vec![Atom::Unit],
+            })
+        )
     );
     let error = parse_error(
         "effect State { get(unit) -> tobj }\nfn f(c.0: tobj) -> tobj {\n  tail clause State.get c.0(())\n}\n",
@@ -1468,15 +1568,18 @@ fn an_evidence_round_trips() {
     );
     assert_eq!(
         program.functions[0].blocks[0].stmts[0],
-        Stmt::Let {
-            var: VarId(3),
-            rhs: Rhs::Evidence {
-                effect: 0,
-                state: v(0),
-                outer: v(1),
-                entries: vec![(FnIdx(1), vec![v(2), Atom::Unit]), (FnIdx(2), Vec::new())],
-            },
-        }
+        Stmt::new(
+            At::NONE,
+            StmtKind::Let {
+                var: VarId(3),
+                rhs: Rhs::Evidence {
+                    effect: 0,
+                    state: v(0),
+                    outer: v(1),
+                    entries: vec![(FnIdx(1), vec![v(2), Atom::Unit]), (FnIdx(2), Vec::new())],
+                },
+            }
+        )
     );
     // 表にないエフェクトは`#N`で書き、エントリの数と関数はverifierが確かめる
     round_trip(
@@ -1696,18 +1799,21 @@ fn a_mask_item_reads_back() {
     let item = |effect, keep, skip| MaskItem { effect, keep, skip };
     assert_eq!(
         program.functions[0].blocks[0].stmts[0],
-        Stmt::Let {
-            var: VarId(1),
-            rhs: Rhs::Prim(
-                Prim::EvvMask(vec![
-                    item(0, 0, 1),
-                    item(1, 1, 1),
-                    item(2, 0, 2),
-                    item(3, 1, 2)
-                ]),
-                vec![v(0)]
-            ),
-        }
+        Stmt::new(
+            At::NONE,
+            StmtKind::Let {
+                var: VarId(1),
+                rhs: Rhs::Prim(
+                    Prim::EvvMask(vec![
+                        item(0, 0, 1),
+                        item(1, 1, 1),
+                        item(2, 0, 2),
+                        item(3, 1, 2)
+                    ]),
+                    vec![v(0)]
+                ),
+            }
+        )
     );
 }
 
@@ -1744,10 +1850,10 @@ fn prompt_marker_round_trips() {
     let program = round_trip(
         "fn f(b.1: tobj, ev.2: obj) -> obj {\n  let x.3: tobj poly = yields apply b.1(()) prompt ev.2\n  return ev.2\n}\n",
     );
-    let Stmt::Let {
+    let StmtKind::Let {
         rhs: Rhs::Call(call),
         ..
-    } = &program.functions[0].blocks[0].stmts[0]
+    } = &program.functions[0].blocks[0].stmts[0].kind
     else {
         panic!("expected a call");
     };
@@ -1782,26 +1888,29 @@ b2:
     let stmts = &program.functions[0].blocks[2].stmts;
     assert_eq!(
         stmts[0],
-        Stmt::Release {
-            value: VarId(0),
-            ctor: Ctor {
-                layout: LayoutId(0),
-                tag: 1,
-            },
-            fields: vec![None, Some(VarId(3)), Some(VarId(4)), None, Some(VarId(6))],
-            token: Some(VarId(7)),
-            unboxed: false,
-        }
+        Stmt::new(
+            At::NONE,
+            StmtKind::Release {
+                value: VarId(0),
+                ctor: Ctor {
+                    layout: LayoutId(0),
+                    tag: 1,
+                },
+                fields: vec![None, Some(VarId(3)), Some(VarId(4)), None, Some(VarId(6))],
+                token: Some(VarId(7)),
+                unboxed: false,
+            }
+        )
     );
     // 生存解析は、定義を`defs`から知る。tokenがここに出ないと、tokenの変数が生存の
     // 集合に入らない
-    assert_eq!(stmts[0].defs().collect::<Vec<_>>(), [VarId(7)]);
+    assert_eq!(stmts[0].kind.defs().collect::<Vec<_>>(), [VarId(7)]);
     assert_eq!(program.functions[0].repr(VarId(7)), Repr::Token);
     assert_eq!(program.functions[0].mark(VarId(7)), Mark::Unr);
-    let Stmt::Let {
+    let StmtKind::Let {
         rhs: Rhs::Con { reuse, .. },
         ..
-    } = &stmts[3]
+    } = &stmts[3].kind
     else {
         panic!("expected a con");
     };
@@ -1813,10 +1922,10 @@ b2:
             skip: vec![false; 5],
         })
     );
-    let Stmt::Let {
+    let StmtKind::Let {
         rhs: Rhs::Con { reuse, .. },
         ..
-    } = &stmts[4]
+    } = &stmts[4].kind
     else {
         panic!("expected a con");
     };
@@ -1828,8 +1937,11 @@ b2:
             skip: vec![true, false, true, false, true],
         })
     );
-    assert_eq!(stmts[5], Stmt::DropToken(VarId(10)));
-    assert!(stmts[5].defs().next().is_none());
+    assert_eq!(
+        stmts[5],
+        Stmt::new(At::NONE, StmtKind::DropToken(VarId(10)))
+    );
+    assert!(stmts[5].kind.defs().next().is_none());
 }
 
 #[test]
@@ -1849,16 +1961,19 @@ fn f(p.0: obj) -> unit {
     );
     assert_eq!(
         program.functions[0].blocks[0].stmts[0],
-        Stmt::Release {
-            value: VarId(0),
-            ctor: Ctor {
-                layout: LayoutId(0),
-                tag: 0,
-            },
-            fields: vec![None, None],
-            token: Some(VarId(1)),
-            unboxed: false,
-        }
+        Stmt::new(
+            At::NONE,
+            StmtKind::Release {
+                value: VarId(0),
+                ctor: Ctor {
+                    layout: LayoutId(0),
+                    tag: 0,
+                },
+                fields: vec![None, None],
+                token: Some(VarId(1)),
+                unboxed: false,
+            }
+        )
     );
 }
 
@@ -1916,9 +2031,12 @@ fn f(w.0: tobj, x.1: float) -> (obj lin, float) {
     let f = &program.functions[1];
     assert_eq!(f.rets, [(Repr::Obj, Mark::Lin), (Repr::Float, Mark::Unr)]);
     assert_eq!(f.vars[2].name, "p.0");
-    assert_eq!(f.blocks[0].stmts[0].defs().collect::<Vec<_>>(), [VarId(2)]);
     assert_eq!(
-        f.blocks[0].stmts[3].defs().collect::<Vec<_>>(),
+        f.blocks[0].stmts[0].kind.defs().collect::<Vec<_>>(),
+        [VarId(2)]
+    );
+    assert_eq!(
+        f.blocks[0].stmts[3].kind.defs().collect::<Vec<_>>(),
         [VarId(4), VarId(5)]
     );
     // 書き方を1つにするため、値が1つの結果と `return` と呼び出しの束縛は括弧で書かない
@@ -1948,26 +2066,31 @@ fn f(w.0: tobj, x.1: float) -> (obj lin, float) {
 fn par_round_trips() {
     let text = "layout (,) { (,)(tobj, tobj) }\nfn f(a.0: tobj, b.1: tobj) -> obj {\n  let t.2: obj = par (,) #0(a.0, b.1) @\"main.em\":3:5\n  return t.2\n}\n";
     let program = parse(text).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(pretty_with_positions(&program), text);
+    assert_eq!(pretty_with_origins(&program), text);
     round_trip(&text.replace(" @\"main.em\":3:5", ""));
     assert_eq!(
         program.functions[0].blocks[0].stmts[0],
-        Stmt::Let {
-            var: VarId(2),
-            rhs: Rhs::Call(Call::Par {
-                left: v(0),
-                right: v(1),
-                pair: Ctor {
-                    layout: LayoutId(0),
-                    tag: 0,
-                },
-                at: Some(Loc {
+        Stmt::new(
+            At::at(
+                Loc {
                     file: 0,
-                    line: 3,
+                    line: NonZeroU32::new(3).unwrap(),
                     column: 5,
+                },
+                ScopeId::ROOT,
+            ),
+            StmtKind::Let {
+                var: VarId(2),
+                rhs: Rhs::Call(Call::Par {
+                    left: v(0),
+                    right: v(1),
+                    pair: Ctor {
+                        layout: LayoutId(0),
+                        tag: 0,
+                    },
                 }),
-            }),
-        }
+            },
+        )
     );
 }
 
@@ -2037,14 +2160,16 @@ fn c_tables_read_back() {
     assert_eq!(open.ret, CRet::Handle(CHandleId(0)));
     assert_eq!(
         program.functions[0].blocks[0].stmts[0],
-        Stmt::Let {
-            var: VarId(1),
-            rhs: Rhs::Extern {
-                ext: ExternRef::C(CFnId(2)),
-                args: vec![v(0)],
-                at: None,
-            },
-        }
+        Stmt::new(
+            At::NONE,
+            StmtKind::Let {
+                var: VarId(1),
+                rhs: Rhs::Extern {
+                    ext: ExternRef::C(CFnId(2)),
+                    args: vec![v(0)],
+                },
+            }
+        )
     );
 }
 
@@ -2067,8 +2192,8 @@ fn c_tables_with_blocking_calls_read_back() {
     let exts: Vec<ExternRef> = program.functions[0].blocks[0]
         .stmts
         .iter()
-        .filter_map(|stmt| match stmt {
-            Stmt::Let {
+        .filter_map(|stmt| match &stmt.kind {
+            StmtKind::Let {
                 rhs: Rhs::Extern { ext, .. },
                 ..
             } => Some(*ext),
@@ -2150,4 +2275,186 @@ fn entry$main(t.0: obj) -> unit {
     let error = parse_error("root g\nfn f() -> unit {\n  return ()\n}\n");
     assert_eq!(error.line, 1);
     assert_eq!(error.message, "unknown function `g`");
+}
+
+/// 出どころの表示は、スコープの行を種類ごとに、後置きの出どころを文と終端の形ごとに書き、読み直すと同じ表示に戻る。
+/// 既定の表示は出どころを書かない (docs/spec/lir.mdの「出どころ」)。
+#[test]
+fn origins_round_trip() {
+    let text = "\
+layout Option { None, Some(tobj) }
+fn g(a.0: int) -> int {
+  return a.0
+}
+fn f(x.0: int, o.1: tobj) -> int {
+  scope s0: function \"Main.f\" @\"main.em\":1:1..9:20
+  scope s1: std local \"go\" \"Main.f\" @\"lib/Std.em\":2:3..4:5 <- @\"main.em\":3:4
+  scope s2: lambda \"Main.f\" <- @s1
+  scope s3: handle \"Main.f\" <- @\"lib/Std.em\":3:1 s1
+  scope s4: std clause \"State.get\" \"Main.f\" <- @s0
+  scope s5: return \"Main.f\" <- @\"main.em\":6:2
+  scope s6: generated \"f$k0\" <- @s5
+  let a.2: int = extern \"Prelude.Num Int.+\"(x.0, 1) @\"main.em\":3:4
+  let b.3: int = call g(a.2) @s2
+  dup o.1 @\"lib/Std.em\":2:4 s1
+  unpack o.1 Option #1(v.4: tobj) @s3
+  switch o.1 Option { #0 -> b1, #1(w.5: tobj) -> b2 } @\"lib/Std.em\":3:2 s1
+b1:
+  jump b3(b.3) @s4
+b2:
+  tail call g(b.3) @\"main.em\":5:6
+b3(r.6: int):
+  return r.6 @\"lib/Std.em\":4:1 s1
+}
+fn h(x.0: int) -> (int, int) {
+  return (x.0, x.0) @\"main.em\":9:1
+}
+";
+    let program = parse(text).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(pretty_with_origins(&program), text);
+    let shown = pretty(&program);
+    assert!(!shown.contains("scope") && !shown.contains('@'), "{shown}");
+    let f = &program.functions[1];
+    let kinds: Vec<&SourceKind> = f
+        .scopes
+        .iter()
+        .map(|scope| &program.sources[scope.source.0 as usize].kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            &SourceKind::Function,
+            &SourceKind::Local("go".to_string()),
+            &SourceKind::Lambda,
+            &SourceKind::Handle,
+            &SourceKind::Clause("State.get".to_string()),
+            &SourceKind::Return,
+            &SourceKind::Generated,
+        ]
+    );
+    // `std` の印と範囲はソースに、展開された地点はスコープに入る
+    let local = &program.sources[f.scopes[1].source.0 as usize];
+    assert!(local.std && local.name == "Main.f");
+    assert_eq!(
+        local.span,
+        Some(Span {
+            file: 1,
+            start: (2, 3),
+            end: (4, 5),
+        })
+    );
+    assert_eq!(
+        f.scopes[3].parent,
+        Some(At::at(
+            Loc {
+                file: 1,
+                line: NonZeroU32::new(3).unwrap(),
+                column: 1,
+            },
+            ScopeId(1),
+        ))
+    );
+    assert_eq!(f.scopes[2].parent, Some(At::unplaced(ScopeId(1))));
+    assert_eq!(f.blocks[0].stmts[1].at, At::unplaced(ScopeId(2)));
+    assert_eq!(f.blocks[1].term.at, At::unplaced(ScopeId(4)));
+    assert_eq!(f.blocks[2].term.at.loc.map(|loc| loc.line.get()), Some(5));
+    assert_eq!(program.files, ["main.em", "lib/Std.em"]);
+    // 根の出どころだけを持つ文は後置きを書かない。`@s0` は読めるが、表示は何も書かない
+    let rooted =
+        parse("fn f() -> unit {\n  return () @s0\n}\n").unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(rooted.functions[0].blocks[0].term.at, At::NONE);
+    assert_eq!(
+        pretty_with_origins(&rooted),
+        "fn f() -> unit {\n  return ()\n}\n"
+    );
+}
+
+/// スコープの行のない関数は、関数と同じ名前の `generated` のソースだけを持つ表を受け、その表はスコープの行を書かない。
+/// その表を行で書いたものも同じに読む (docs/spec/lir.mdの「出どころ」)。
+#[test]
+fn a_function_without_scope_lines_prints_none() {
+    let text = "fn f() -> unit {\n  return ()\n}\nfn g() -> unit {\n  return ()\n}\n";
+    let program = parse(text).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(pretty_with_origins(&program), text);
+    assert_eq!(
+        program.sources,
+        [Source::generated("f"), Source::generated("g")]
+    );
+    assert_eq!(
+        program.functions[1].scopes,
+        [Scope {
+            source: SourceId(1),
+            parent: None,
+        }]
+    );
+    let written = parse("fn f() -> unit {\n  scope s0: generated \"f\"\n  return ()\n}\n")
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(
+        pretty_with_origins(&written),
+        "fn f() -> unit {\n  return ()\n}\n"
+    );
+    // 名前の違う `generated` のソースは既定の表でないので、行を書く
+    let renamed = "fn f$owned() -> unit {\n  scope s0: generated \"f\"\n  return ()\n}\n";
+    let program = parse(renamed).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(pretty_with_origins(&program), renamed);
+    for (text, message) in [
+        (
+            "fn f() -> unit {\n  scope s1: function \"f\"\n  return ()\n}\n",
+            "expected `s0:`, found `s1:`",
+        ),
+        (
+            "fn f() -> unit {\n  scope s0: method \"f\"\n  return ()\n}\n",
+            "unknown source kind `method`",
+        ),
+        (
+            "fn f() -> unit {\n  scope s0: function \"f\"\n  scope s1: lambda \"f\" <-\n  return ()\n}\n",
+            "expected an origin after `<-`, found `return`",
+        ),
+    ] {
+        assert_eq!(parse_error(text).message, message, "{text}");
+    }
+}
+
+/// `extern` と `par` の後の `@"path":line:column` は、その文の根のスコープの位置として読み、出どころの表示で同じ
+/// テキストに戻る (docs/spec/lir.mdの「出どころ」)。
+#[test]
+fn todays_position_trailers_read_back() {
+    let text = "\
+layout (,) { (,)(tobj, tobj) }
+fn f(a.0: tobj, b.1: tobj, s.2: obj) -> obj {
+  let t.3: obj = par (,) #0(a.0, b.1) @\"main.em\":3:5
+  let u.4: unit = extern Prelude.println(s.2) @\"lib/Util.em\":7:1
+  let v.5: unit = extern Prelude.println(s.2)
+  return t.3
+}
+";
+    let program = parse(text).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(pretty_with_origins(&program), text);
+    let ats: Vec<At> = program.functions[0].ats().collect();
+    let at = |file, line, column| {
+        At::at(
+            Loc {
+                file,
+                line: NonZeroU32::new(line).unwrap(),
+                column,
+            },
+            ScopeId::ROOT,
+        )
+    };
+    assert_eq!(ats, [at(0, 3, 5), at(1, 7, 1), At::NONE, At::NONE]);
+    assert_eq!(program.files, ["main.em", "lib/Util.em"]);
+}
+
+/// 行は1から数えるので、0行目の位置は読まない。
+#[test]
+fn a_position_on_line_zero_is_rejected() {
+    let text = "\
+fn f(s.0: obj) -> unit {
+  let u.1: unit = extern Prelude.println(s.0) @\"main.em\":0:1
+  return u.1
+}
+";
+    let error = parse(text).expect_err("line 0 is not a position");
+    assert_eq!(error.line, 2);
+    assert_eq!(error.message, "expected `:line:column`, found `:0:1`");
 }

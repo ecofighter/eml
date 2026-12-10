@@ -5,15 +5,15 @@
 use std::fmt::Write;
 
 use crate::syntax::{FnHeader, Writer, operation_text};
-use crate::{Block, BlockId, Call, LirFn, Program, Rhs, Stmt, Term};
+use crate::{Block, BlockId, Call, LirFn, Program, Rhs, StmtKind, TermKind};
 
-/// 位置を出さない表示。translate のテストの多くは位置を見ないので、既定では出さない。
+/// 出どころを出さない表示。テストの多くは出どころを見ないので、既定では出さない。
 pub fn pretty(program: &Program) -> String {
     Printer::new(program, false).program()
 }
 
-/// extern の呼び出しに `@"path":line:column` を付ける表示。
-pub fn pretty_with_positions(program: &Program) -> String {
+/// 関数のスコープの行と、文と終端の後置きの出どころを付ける表示 (docs/spec/lir.mdの「出どころ」)。
+pub fn pretty_with_origins(program: &Program) -> String {
     Printer::new(program, true).program()
 }
 
@@ -23,7 +23,7 @@ struct Printer<'p> {
 }
 
 impl<'p> Printer<'p> {
-    fn new(program: &'p Program, positions: bool) -> Printer<'p> {
+    fn new(program: &'p Program, origins: bool) -> Printer<'p> {
         let names = program
             .functions
             .iter()
@@ -37,10 +37,11 @@ impl<'p> Printer<'p> {
                 &program.effects,
                 &program.strings,
                 &program.files,
+                &program.sources,
                 &program.c_functions,
                 &program.c_handles,
                 names,
-                positions,
+                origins,
             ),
         }
     }
@@ -67,6 +68,7 @@ impl<'p> Printer<'p> {
             rets: function.rets.clone(),
         };
         self.writer.function_head(&header, &function.vars, out);
+        self.writer.scopes(&function.name, &function.scopes, out);
         for (index, block) in function.blocks.iter().enumerate() {
             if index != BlockId::ENTRY.0 as usize {
                 self.writer
@@ -81,16 +83,16 @@ impl<'p> Printer<'p> {
         let w = &self.writer;
         let vars = &function.vars[..];
         for stmt in &block.stmts {
-            let text = match stmt {
-                Stmt::Let { var, rhs } => {
+            let text = match &stmt.kind {
+                StmtKind::Let { var, rhs } => {
                     format!("let {} = {}", w.binder(vars, *var), self.rhs(function, rhs))
                 }
-                Stmt::LetMany { vars: bound, call } => format!(
+                StmtKind::LetMany { vars: bound, call } => format!(
                     "let ({}) = {}",
                     w.binders(vars, bound),
                     self.call(function, call)
                 ),
-                Stmt::UnboxStruct {
+                StmtKind::UnboxStruct {
                     value,
                     ctor,
                     fields,
@@ -106,7 +108,7 @@ impl<'p> Printer<'p> {
                         w.layout(ctor.layout)
                     )
                 }
-                Stmt::Unpack {
+                StmtKind::Unpack {
                     value,
                     ctor,
                     fields,
@@ -116,9 +118,9 @@ impl<'p> Printer<'p> {
                     w.ctor(*ctor),
                     w.binders(vars, fields)
                 ),
-                Stmt::Dup(v) => format!("dup {}", w.var(vars, *v)),
-                Stmt::Decref(v) => format!("decref {}", w.var(vars, *v)),
-                Stmt::Release {
+                StmtKind::Dup(v) => format!("dup {}", w.var(vars, *v)),
+                StmtKind::Decref(v) => format!("decref {}", w.var(vars, *v)),
+                StmtKind::Release {
                     value,
                     ctor,
                     fields,
@@ -139,25 +141,25 @@ impl<'p> Printer<'p> {
                         kept.join(", ")
                     )
                 }
-                Stmt::DropToken(r) => format!("drop_token {}", w.var(vars, *r)),
+                StmtKind::DropToken(r) => format!("drop_token {}", w.var(vars, *r)),
             };
-            writeln!(out, "  {text}").unwrap();
+            writeln!(out, "  {text}{}", w.origin(stmt.at)).unwrap();
         }
-        let text = match &block.term {
-            Term::Return(a) => format!("return {}", w.atom(vars, a)),
-            Term::ReturnMany(values) => format!("return ({})", w.atoms(vars, values)),
-            Term::TailCall(call) => format!("tail {}", self.call(function, call)),
-            Term::Jump { target, args } => {
+        let text = match &block.term.kind {
+            TermKind::Return(a) => format!("return {}", w.atom(vars, a)),
+            TermKind::ReturnMany(values) => format!("return ({})", w.atoms(vars, values)),
+            TermKind::TailCall(call) => format!("tail {}", self.call(function, call)),
+            TermKind::Jump { target, args } => {
                 format!("jump b{}({})", target.0, w.atoms(vars, args))
             }
-            Term::Switch {
+            TermKind::Switch {
                 scrutinee,
                 layout,
                 cases,
                 default,
             } => w.switch(vars, scrutinee, *layout, cases, *default),
         };
-        writeln!(out, "  {text}").unwrap();
+        writeln!(out, "  {text}{}", w.origin(block.term.at)).unwrap();
     }
 
     fn rhs(&self, function: &LirFn, rhs: &Rhs) -> String {
@@ -172,7 +174,7 @@ impl<'p> Printer<'p> {
                 outer,
                 entries,
             } => w.evidence(vars, *effect, *state, *outer, entries),
-            Rhs::Extern { ext, args, at } => w.extern_call(vars, *ext, args, *at),
+            Rhs::Extern { ext, args } => w.extern_call(vars, *ext, args),
             Rhs::ConstString(index) => format!("const {}", w.string(*index)),
             Rhs::Con {
                 ctor,
@@ -227,17 +229,11 @@ impl<'p> Printer<'p> {
                 operation_text(&self.program.effects, *effect, *op),
                 w.atoms(vars, args)
             ),
-            Call::Par {
-                left,
-                right,
-                pair,
-                at,
-            } => format!(
-                "par {}({}, {}){}",
+            Call::Par { left, right, pair } => format!(
+                "par {}({}, {})",
                 w.ctor(*pair),
                 w.atom(vars, left),
-                w.atom(vars, right),
-                w.position(*at)
+                w.atom(vars, right)
             ),
         }
     }

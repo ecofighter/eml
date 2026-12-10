@@ -5,7 +5,7 @@
 
 use eml_extern::CFunction;
 
-use crate::{BlockId, LirFn, Prim, Program, Rhs, Stmt, VarId, VerifyError, verify};
+use crate::{BlockId, LirFn, Prim, Program, Rhs, Stmt, StmtKind, VarId, VerifyError, verify};
 
 /// 巻き戻しの地点。中断がこの命令の中を通ると、フレームは `owned` の参照と `tokens` を手放すか、`landing` に着地する。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,8 +77,8 @@ pub(crate) fn unowned(function: &LirFn, c: &[CFunction]) -> Unwinds {
 /// 文が巻き戻しの地点なら、文が束縛する変数と着地の印を返す。複数の値を返す呼び出しは、葉をすべて束縛する
 /// (docs/spec/lir.mdの「巻き戻しの地点」)。
 pub(crate) fn point<'a>(stmt: &'a Stmt, c: &[CFunction]) -> Option<(&'a [VarId], Option<VarId>)> {
-    match stmt {
-        Stmt::Let { var, rhs } => {
+    match &stmt.kind {
+        StmtKind::Let { var, rhs } => {
             let (point, landing) = match rhs {
                 Rhs::Call(crate::Call::Par { .. }) => (false, None),
                 Rhs::Call(call) => (true, call.prompt()),
@@ -88,7 +88,7 @@ pub(crate) fn point<'a>(stmt: &'a Stmt, c: &[CFunction]) -> Option<(&'a [VarId],
             };
             point.then_some((std::slice::from_ref(var), landing))
         }
-        Stmt::LetMany { vars, call } => Some((&vars[..], call.prompt())),
+        StmtKind::LetMany { vars, call } => Some((&vars[..], call.prompt())),
         _ => None,
     }
 }

@@ -22,12 +22,12 @@ eml を実装するエージェントとプログラマのための文書群で�
 | [spec/effects.md](spec/effects.md) | 規範 | 操作の多重度、持ち越し規則、handler の意味、extern のエフェクトの `IO`、標準ライブラリの `FileIn`、組み込みの `Panic`、抽象エフェクト、`var` のエフェクト、健全性 |
 | [spec/exhaustiveness.md](spec/exhaustiveness.md) | 規範 | 網羅性の検査 |
 | [spec/core-ir.md](spec/core-ir.md) | 規範 | Core IR の命令、型の Repr、translate の配置、変換の規則 (単相化と row のビット、`yields` の印、メソッドの解決、導出の生成器)、パス (translate と evidence passing)、LIR への変換、Core IR の verifier |
-| [spec/lir.md](spec/lir.md) | 規範 | LIRの命令、2つのIRに共通する規則 (ブロックの列と構造の規則、値の表現、データの配置、位置の規則、末尾の位置の呼び出し)、基本操作と実行の文脈、LIRのパス (boxの挿入、開くパス、縮約、借用のパス、Perceus、reuse) とその境界の不変条件、LIRのverifier、実行の意味、実行の前提、エンジンの約束、追記、実行時エラー |
+| [spec/lir.md](spec/lir.md) | 規範 | LIRの命令、2つのIRに共通する規則 (ブロックの列と構造の規則、出どころ、値の表現、データの配置、位置の規則、末尾の位置の呼び出し)、基本操作と実行の文脈、LIRのパス (boxの挿入、開くパス、縮約、借用のパス、Perceus、reuse) とその境界の不変条件、LIRのverifier、実行の意味、実行の前提、エンジンの約束、追記、実行時エラー |
 | [spec/object-model.md](spec/object-model.md) | 規範 | `eml_heap`の核: 範囲 (用語)、設計の基準、語、ヘッダと種類、物体の形、ページの確保器と生存の列挙、別のスレッドからの解放、局所と共有のRC、`share`、`transfer_back`、`lin`ビット、核の操作、バイト列と文字列、凍結した領域、reuseの部品、検査モード (論理的なworker IDとページの表を含む)、実行文脈`Ctx` (タスクの切り替えを含む)、extern (語のABI、誤り、Hostと出力のバッファ、読み手と`FileIn`、仕事の回数)、受け入れる制約、配列、ダミーの値、`unsafe`の核 |
 | [spec/io.md](spec/io.md) | 規範 | I/O: 範囲 (用語)、時計とdriver |
 | [spec/tasks.md](spec/tasks.md) | 規範 | タスク: 範囲 (用語)、`Async`のタスク (核と実行系、セルと登録表、操作の記録、待ちの2種類、命令、時間の待ち、channel、終わり、取り消しの届け方) |
 | [spec/scheduler.md](spec/scheduler.md) | 規範 | スケジューラ: 範囲 (用語)、もの、workerのループ、`par`のforkとjoin (子の`evv`、子の誤り、`compute`の仕事)、runの手順、誤り、止めること、終わり、上限と割り込み、`RunStats`、lockの順位、フック、証明すること、信頼の一覧 |
-| [spec/native.md](spec/native.md) | 規範 | ネイティブの実行系: 範囲 (用語)、エントリ (エントリのABI、記述子の表、包みの本体、失敗の手順、ヒープのエントリ、`eml_enter`、`eml_fatal`、対象)、`Image`、実行の始めと終わり、止める手順、関数の形、巻き戻しの地点、安全点、タスクの上限、externの失敗、行の下ろし方、タスク、メインのworker、GUIのPark、`par`、エフェクト、Cの関数の呼び出し (橋渡しの関数、ライブラリと記号、`blocking`の呼び出し、`--link`、`--load-only`)、RC、値と定数、データ、関数の値、検査モード |
+| [spec/native.md](spec/native.md) | 規範 | ネイティブの実行系: 範囲 (用語)、エントリ (エントリのABI、記述子の表、包みの本体、失敗の手順、ヒープのエントリ、`eml_enter`、`eml_fatal`、対象)、`Image`、実行の始めと終わり、止める手順、関数の形、巻き戻しの地点、出どころの表、安全点、タスクの上限、externの失敗、行の下ろし方、タスク、メインのworker、GUIのPark、`par`、エフェクト、Cの関数の呼び出し (橋渡しの関数、ライブラリと記号、`blocking`の呼び出し、`--link`、`--load-only`)、RC、値と定数、データ、関数の値、検査モード |
 | [spec/diagnostics.md](spec/diagnostics.md) | 規範 | 診断のデータ構造、診断の順、番号の範囲と各番号の意味、連鎖する診断の抑止、他の言語の書き方へのヒント |
 | [spec/examples.md](spec/examples.md) | 説明 | 本番の構文で書いたプログラム例。実装していない構文を含む |
 | **implementation/** | 手引き | どう作るか、今どこまでできているか |

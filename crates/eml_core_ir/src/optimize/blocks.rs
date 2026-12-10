@@ -2,8 +2,9 @@
 //! (docs/spec/lir.md の「構造の規則」) を保ったまま、定数で分ける `switch`、辺の入らないブロック、1本の `jump` だけが
 //! 入るブロックを片付ける。本体を写すときの変数の付け替え (`Renamer`) もここに置く。
 
-use crate::{Block, CoreFn, Stmt, Term};
-use eml_lir::{Atom, BlockId, CasePattern, VarId, VarInfo, push_var};
+use crate::{Block, CoreFn, Stmt, StmtKind, Term, TermKind};
+use eml_lir::origins::{self, Scope, Shift};
+use eml_lir::{At, Atom, BlockId, CasePattern, ScopeId, VarId, VarInfo, push_var};
 
 /// エントリから届かないブロックを落とし、残ったブロックに元の順のまま番号を振り直す。展開や `switch` の畳み込みで
 /// 切り離したブロックは辺が入らなくなるので、残すと構造の規則に反する (docs/spec/lir.md の「構造の規則」)。融合の
@@ -15,7 +16,7 @@ pub(crate) fn prune(function: &mut CoreFn) {
     let mut pending = vec![BlockId::ENTRY];
     let mut kept = 1;
     while let Some(block) = pending.pop() {
-        for next in function.blocks[block.0 as usize].term.successors() {
+        for next in function.blocks[block.0 as usize].term.kind.successors() {
             if !reached[next.0 as usize] {
                 reached[next.0 as usize] = true;
                 kept += 1;
@@ -39,15 +40,17 @@ pub(crate) fn prune(function: &mut CoreFn) {
     for block in &mut function.blocks {
         block
             .term
+            .kind
             .for_each_successor_mut(|target| *target = renumber[target.0 as usize]);
     }
 }
 
+/// 置き換えるまでの空のブロック。終端は根のスコープの位置のない出どころを持つ。関数を出る前に上書きする。
 fn empty() -> Block {
     Block {
         params: Vec::new(),
         stmts: Vec::new(),
-        term: Term::Return(Atom::Unit),
+        term: Term::new(At::unplaced(ScopeId::ROOT), TermKind::Return(Atom::Unit)),
     }
 }
 
@@ -57,12 +60,12 @@ fn empty() -> Block {
 /// 束縛しない。`switch` の行き先は引数を持たないので、ジャンプは値を渡さない。ほかの case のブロックには辺が入らなく
 /// なり、`prune` が落とす。
 pub(crate) fn constant_target(term: &Term) -> Option<BlockId> {
-    let Term::Switch {
+    let TermKind::Switch {
         scrutinee,
         layout: _,
         cases,
         default,
-    } = term
+    } = &term.kind
     else {
         return None;
     };
@@ -91,7 +94,7 @@ pub(crate) fn fold_constant_switches(function: &mut CoreFn) -> bool {
     let mut folded = false;
     for block in &mut function.blocks {
         if let Some(target) = constant_target(&block.term) {
-            block.term = Term::Jump {
+            block.term.kind = TermKind::Jump {
                 target,
                 args: Vec::new(),
             };
@@ -115,7 +118,7 @@ pub(crate) fn merge_jumps(function: &mut CoreFn) -> bool {
     let count = function.blocks.len();
     let mut edges = vec![0usize; count];
     for block in &function.blocks {
-        for target in block.term.successors() {
+        for target in block.term.kind.successors() {
             edges[target.0 as usize] += 1;
         }
     }
@@ -126,7 +129,7 @@ pub(crate) fn merge_jumps(function: &mut CoreFn) -> bool {
         if removed[index] {
             continue;
         }
-        while let Term::Jump { target, args } = &function.blocks[index].term {
+        while let TermKind::Jump { target, args } = &function.blocks[index].term.kind {
             let target = target.0 as usize;
             if edges[target] != 1 {
                 break;
@@ -153,20 +156,20 @@ pub(crate) fn merge_jumps(function: &mut CoreFn) -> bool {
             host.term = next.term;
             merged = true;
             // 引数を定数で置き換えた `switch` は、ここで畳む。畳んだ行き先も1本の `jump` だけが入るので、続けてつなげる
-            if let Term::Switch { scrutinee, .. } = &mut host.term {
+            if let TermKind::Switch { scrutinee, .. } = &mut host.term.kind {
                 *scrutinee = resolve(&substitution, *scrutinee);
             }
             if let Some(kept) = constant_target(&host.term) {
                 // 行き先ごとの辺を数えたので、残す行き先への辺も1本を除いて減らす
                 let mut kept_once = false;
-                host.term.for_each_successor_mut(|dropped| {
+                host.term.kind.for_each_successor_mut(|dropped| {
                     if *dropped == kept && !kept_once {
                         kept_once = true;
                     } else {
                         edges[dropped.0 as usize] -= 1;
                     }
                 });
-                host.term = Term::Jump {
+                host.term.kind = TermKind::Jump {
                     target: kept,
                     args: Vec::new(),
                 };
@@ -192,6 +195,7 @@ pub(crate) fn merge_jumps(function: &mut CoreFn) -> bool {
     for block in &mut function.blocks {
         block
             .term
+            .kind
             .for_each_successor_mut(|target| *target = renumber[target.0 as usize]);
         substitute(block, &substitution);
     }
@@ -219,32 +223,47 @@ fn substitutable(function: &CoreFn, arg: Atom, param: VarId) -> bool {
 fn substitute(block: &mut Block, substitution: &[Option<Atom>]) {
     let atom = |atom: &mut Atom| *atom = resolve(substitution, *atom);
     for stmt in &mut block.stmts {
-        match stmt {
-            Stmt::Let { var: _, rhs } => rhs.for_each_atom_mut(atom),
-            Stmt::Unpack { value, .. } => match resolve(substitution, Atom::Var(*value)) {
+        match &mut stmt.kind {
+            StmtKind::Let { var: _, rhs } => rhs.for_each_atom_mut(atom),
+            StmtKind::Unpack { value, .. } => match resolve(substitution, Atom::Var(*value)) {
                 Atom::Var(var) => *value = var,
                 constant => panic!("an unpacked value is replaced by the constant {constant:?}"),
             },
         }
     }
-    block.term.for_each_atom_mut(atom);
+    block.term.kind.for_each_atom_mut(atom);
 }
 
-/// 関数の本体を別の関数へ写すときの変数の付け替え。展開 (`fuse`) と節の写し (`handlers`) が使う。写した先の変数は
-/// `vars` に足し、`map` は写す元の変数ごとの写した先の値である。
+/// 関数の本体を別の関数へ写すときの変数と出どころの付け替え。展開 (`fuse`) と節の写し (`handlers`) が使う。写した先の
+/// 変数は`vars`に足し、`map`は写す元の変数ごとの写した先の値である。写した文と終端の出どころは、写す元のスコープの表を
+/// 写した先の表に継いだ`shift`の分だけ番号をずらす (docs/spec/lir.mdの「出どころ」)。
 pub(crate) struct Renamer<'a> {
     pub(crate) vars: &'a mut Vec<VarInfo>,
     source: &'a [VarInfo],
     map: Vec<Option<Atom>>,
+    shift: Shift,
 }
 
 impl<'a> Renamer<'a> {
-    pub(crate) fn new(vars: &'a mut Vec<VarInfo>, source: &'a [VarInfo]) -> Self {
+    /// `source`の関数の本体を、変数の表が`vars`でスコープの表が`scopes`の関数の文`at`に写す。`source`のスコープの
+    /// 表をここで`scopes`に継ぐ。
+    pub(crate) fn new(
+        vars: &'a mut Vec<VarInfo>,
+        scopes: &mut Vec<Scope>,
+        at: At,
+        source: &'a CoreFn,
+    ) -> Self {
         Renamer {
             vars,
-            source,
-            map: vec![None; source.len()],
+            source: &source.vars,
+            map: vec![None; source.vars.len()],
+            shift: origins::graft(scopes, &source.scopes, at),
         }
+    }
+
+    /// 写す元の出どころを、写した先の表の番号にする。
+    pub(crate) fn at(&self, at: At) -> At {
+        self.shift.apply(at)
     }
 
     /// 写す元の変数 `var` を、定義を写さずに値 `atom` に置き換える。引数を実引数にするのに使う。
@@ -289,33 +308,36 @@ impl<'a> Renamer<'a> {
     }
 
     pub(crate) fn stmt(&mut self, stmt: &Stmt) -> Stmt {
-        match stmt {
-            Stmt::Let { var, rhs } => {
+        let kind = match &stmt.kind {
+            StmtKind::Let { var, rhs } => {
                 let mut rhs = rhs.clone();
                 rhs.for_each_atom_mut(|atom| *atom = self.atom(*atom));
-                Stmt::Let {
+                StmtKind::Let {
                     var: self.define(*var),
                     rhs,
                 }
             }
-            Stmt::Unpack {
+            StmtKind::Unpack {
                 value,
                 ctor,
                 fields,
-            } => Stmt::Unpack {
+            } => StmtKind::Unpack {
                 value: self.var(*value),
                 ctor: *ctor,
                 fields: fields.iter().map(|&field| self.define(field)).collect(),
             },
-        }
+        };
+        Stmt::new(self.at(stmt.at), kind)
     }
 
     /// 終端を写す。辺が入らなくなる case のブロックも写すので、そのフィールドも定義する。
     pub(crate) fn term(&mut self, term: &Term, block_of: impl Fn(BlockId) -> BlockId) -> Term {
         let mut term = term.clone();
-        term.for_each_atom_mut(|atom| *atom = self.atom(*atom));
-        term.for_each_successor_mut(|target| *target = block_of(*target));
-        if let Term::Switch { cases, .. } = &mut term {
+        term.at = self.at(term.at);
+        term.kind.for_each_atom_mut(|atom| *atom = self.atom(*atom));
+        term.kind
+            .for_each_successor_mut(|target| *target = block_of(*target));
+        if let TermKind::Switch { cases, .. } = &mut term.kind {
             for case in cases {
                 case.fields = case
                     .fields
@@ -325,5 +347,40 @@ impl<'a> Renamer<'a> {
             }
         }
         term
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 畳んだ`switch`が残す`jump`は、`switch`の出どころを持つ。融合はすぐにその`jump`の行き先をつなげて`jump`を
+    /// 消すので、パスの出力では見えない(docs/spec/core-ir.mdの「融合」)。
+    #[test]
+    fn a_folded_switch_leaves_a_jump_with_its_origin() {
+        let text = "\
+layout Prelude.Bool { False, True }
+fn f() -> int {
+  scope s0: function \"f\" @\"main.em\":1:1..4:9
+  switch #1 Prelude.Bool { #0 -> b1, #1 -> b2 } @\"main.em\":2:3
+b1:
+  return 0 @\"main.em\":3:5
+b2:
+  return 1 @\"main.em\":4:5
+}
+";
+        let mut program = crate::parse(text).unwrap_or_else(|error| panic!("{error}"));
+        assert!(fold_constant_switches(&mut program.functions[0]));
+        insta::assert_snapshot!(crate::pretty_with_origins(&program), @r#"
+        layout Prelude.Bool { False, True }
+        fn f() -> int {
+          scope s0: function "f" @"main.em":1:1..4:9
+          jump b2() @"main.em":2:3
+        b1:
+          return 0 @"main.em":3:5
+        b2:
+          return 1 @"main.em":4:5
+        }
+        "#);
     }
 }

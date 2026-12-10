@@ -3,7 +3,7 @@
 //! LIR の純粋な右辺は `box` と `unbox` を含むが、EP の出力にはその2つがないので、EP の出力の上では2つの写しが同じ
 //! 答えを返す。
 
-use crate::{Block, Call, Rhs, Stmt, Term};
+use crate::{Block, Call, Rhs, StmtKind, TermKind};
 use eml_extern::CFunction;
 use eml_lir::Atom;
 
@@ -16,11 +16,11 @@ pub(crate) fn tail_position_call<'a>(
     block: &'a Block,
     c_functions: &[CFunction],
 ) -> Option<(usize, &'a Call)> {
-    let Term::Return(Atom::Var(returned)) = block.term else {
+    let TermKind::Return(Atom::Var(returned)) = block.term.kind else {
         return None;
     };
     for (index, stmt) in block.stmts.iter().enumerate().rev() {
-        let Stmt::Let { var, rhs } = stmt else {
+        let StmtKind::Let { var, rhs } = &stmt.kind else {
             return None;
         };
         if *var == returned {
@@ -45,11 +45,7 @@ pub(crate) fn tail_position_call<'a>(
 pub(crate) fn pure(rhs: &Rhs, c_functions: &[CFunction]) -> bool {
     match rhs {
         Rhs::ConstString(_) | Rhs::Con { ctor: _, args: _ } | Rhs::MakeClosure(_, _) => true,
-        Rhs::Extern {
-            ext,
-            args: _,
-            at: _,
-        } => ext.row(c_functions).removable(),
+        Rhs::Extern { ext, args: _ } => ext.row(c_functions).removable(),
         Rhs::Prim(prim, _) => prim.pure(),
         Rhs::Call { call: _, mask: _ } | Rhs::Drop(_) | Rhs::Evidence { .. } => false,
     }

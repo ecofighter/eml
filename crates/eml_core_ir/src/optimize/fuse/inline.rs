@@ -4,9 +4,10 @@
 //! 同じ名前の関数のコードがプログラムの残りに依って変わるためである。
 
 use crate::tail::tail_position_call;
-use crate::{Block, Call, CoreFn, Rhs, Stmt, Term};
+use crate::{Block, Call, CoreFn, Rhs, StmtKind, Term, TermKind};
 use eml_extern::CFunction;
-use eml_lir::{Atom, BlockId, FnIdx, Mark, Repr, Structs, VarId, VarInfo};
+use eml_lir::origins::Scope;
+use eml_lir::{At, Atom, BlockId, FnIdx, Mark, Repr, ScopeId, Structs, VarId, VarInfo};
 
 use crate::optimize::blocks::Renamer;
 
@@ -26,8 +27,8 @@ pub(super) fn inlinable(function: &CoreFn) -> bool {
             .flat_map(|block| &block.stmts)
             .any(|stmt| {
                 matches!(
-                    stmt,
-                    Stmt::Let {
+                    &stmt.kind,
+                    StmtKind::Let {
                         var: _,
                         rhs: Rhs::Call {
                             call: Call::Handle { .. } | Call::Resume { .. } | Call::Clause { .. },
@@ -119,7 +120,7 @@ pub(super) fn inline_calls(
         let mut current = Some(Block {
             params,
             stmts: Vec::new(),
-            term: Term::Return(Atom::Unit),
+            term: Term::new(At::unplaced(ScopeId::ROOT), TermKind::Return(Atom::Unit)),
         });
         for site in sites {
             let mut host = current
@@ -128,14 +129,15 @@ pub(super) fn inline_calls(
             host.stmts
                 .extend(stmts.by_ref().take(site.index - consumed));
             consumed = site.index + 1;
-            let Some(Stmt::Let {
+            let call = stmts.next().expect("a site is a statement of its block");
+            let StmtKind::Let {
                 var: result,
                 rhs:
                     Rhs::Call {
                         call: Call::Direct(_, args),
                         mask: _,
                     },
-            }) = stmts.next()
+            } = call.kind
             else {
                 unreachable!("a site is a direct call");
             };
@@ -143,7 +145,8 @@ pub(super) fn inline_calls(
             let first = out.len() as u32;
             let rest = BlockId(first + callee.blocks.len() as u32);
             let mut copied = copy_body(
-                &mut function.vars,
+                (&mut function.vars, &mut function.scopes),
+                call.at,
                 callee,
                 &args,
                 first,
@@ -158,13 +161,14 @@ pub(super) fn inline_calls(
                 current = Some(Block {
                     params: vec![result],
                     stmts: Vec::new(),
-                    term: Term::Return(Atom::Unit),
+                    term: Term::new(At::unplaced(ScopeId::ROOT), TermKind::Return(Atom::Unit)),
                 });
             }
         }
         if let Some(mut last) = current {
             last.stmts.extend(stmts);
-            term.for_each_successor_mut(|target| *target = original(*target));
+            term.kind
+                .for_each_successor_mut(|target| *target = original(*target));
             last.term = term;
             out.push(last);
         }
@@ -187,14 +191,14 @@ fn sites(
     let stmts = &function.block(block).stmts;
     (0..stmts.len())
         .filter_map(|index| {
-            let Stmt::Let {
+            let StmtKind::Let {
                 var,
                 rhs:
                     Rhs::Call {
                         call: Call::Direct(target, args),
                         mask,
                     },
-            } = &stmts[index]
+            } = &stmts[index].kind
             else {
                 return None;
             };
@@ -248,7 +252,7 @@ fn fits(
     if !params_fit {
         return false;
     }
-    let Stmt::Let { var: result, .. } = function.block(at.0).stmts[at.1] else {
+    let StmtKind::Let { var: result, .. } = function.block(at.0).stmts[at.1].kind else {
         unreachable!("a call binds its result");
     };
     returns_pass(
@@ -295,7 +299,7 @@ fn returns_pass(
     let params = callee.params();
     let never = never_bound(callee, c_functions);
     callee.blocks.iter().all(|block| {
-        let Term::Return(returned) = block.term else {
+        let TermKind::Return(returned) = block.term.kind else {
             return true;
         };
         match returned {
@@ -324,8 +328,8 @@ fn never_bound(function: &CoreFn, c_functions: &[CFunction]) -> Vec<VarId> {
         .blocks
         .iter()
         .flat_map(|block| &block.stmts)
-        .filter_map(|stmt| match stmt {
-            Stmt::Let {
+        .filter_map(|stmt| match &stmt.kind {
+            StmtKind::Let {
                 var,
                 rhs:
                     Rhs::Call {
@@ -336,7 +340,7 @@ fn never_bound(function: &CoreFn, c_functions: &[CFunction]) -> Vec<VarId> {
                         mask: _,
                     },
             } => Some(*var),
-            Stmt::Let {
+            StmtKind::Let {
                 var,
                 rhs: Rhs::Extern { ext, .. },
             } if ext.row(c_functions).ret == eml_extern::OpRet::Never => Some(*var),
@@ -347,15 +351,17 @@ fn never_bound(function: &CoreFn, c_functions: &[CFunction]) -> Vec<VarId> {
 
 /// `callee` の本体を、`vars` に新しい変数を足して写す。写したブロックは `first` から順に番号を振る。エントリのブロックは
 /// 呼ぶ側のブロックにつながり、引数を持たない。`rest` があれば本体の `return r` を `jump rest(r)` にし、なければ
-/// `return` のまま残す。
+/// `return` のまま残す。`callee`のスコープの表は、呼び出しの出どころ`at`の下に`scopes`へ継ぐ。`jump`にした`return`も、
+/// 写したほかの終端と同じく自分の出どころを保つ (docs/spec/core-ir.mdの「インライン化」)。
 fn copy_body(
-    vars: &mut Vec<VarInfo>,
+    (vars, scopes): (&mut Vec<VarInfo>, &mut Vec<Scope>),
+    at: At,
     callee: &CoreFn,
     args: &[Atom],
     first: u32,
     rest: Option<BlockId>,
 ) -> Vec<Block> {
-    let mut copy = Renamer::new(vars, &callee.vars);
+    let mut copy = Renamer::new(vars, scopes, at, callee);
     for (&param, &arg) in callee.params().iter().zip(args) {
         copy.substitute(param, arg);
     }
@@ -366,12 +372,15 @@ fn copy_body(
         .map(|(position, block)| {
             let params = copy.params(position, block);
             let stmts = block.stmts.iter().map(|stmt| copy.stmt(stmt)).collect();
-            let term = match (&block.term, rest) {
-                (&Term::Return(returned), Some(rest)) => Term::Jump {
-                    target: rest,
-                    args: vec![copy.atom(returned)],
-                },
-                (term, _) => copy.term(term, |id| BlockId(first + id.0)),
+            let term = match (&block.term.kind, rest) {
+                (&TermKind::Return(returned), Some(rest)) => Term::new(
+                    copy.at(block.term.at),
+                    TermKind::Jump {
+                        target: rest,
+                        args: vec![copy.atom(returned)],
+                    },
+                ),
+                _ => copy.term(&block.term, |id| BlockId(first + id.0)),
             };
             Block {
                 params,

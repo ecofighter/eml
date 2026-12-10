@@ -14,10 +14,11 @@ use eml_types::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::{Call, CoreFn, Rhs, Stmt, Term};
+use crate::{Call, CoreFn, Rhs, StmtKind, TermKind};
+use eml_lir::origins::{At, SourceId};
 use eml_lir::{
     Atom, Ctor, ENTRY_PREFIX, EffectInfo, FnIdx, Layout, LayoutCtor, LayoutId, Loc, Mark, OpRet,
-    OperationInfo, Prim, Repr, StructShape, Structs, TUPLE, VarInfo,
+    OperationInfo, Prim, Repr, Source, StructShape, Structs, TUPLE, VarInfo,
 };
 
 use crate::builder::FnBuilder;
@@ -59,7 +60,6 @@ impl FnBuilder {
         self.bind_string(Rhs::Extern {
             ext: Extern::StrConcat.into(),
             args: vec![left, right],
-            at: None,
         })
     }
 
@@ -85,6 +85,10 @@ pub(super) struct ProgramBuilder {
     pub(super) strings: Interner,
     /// `Loc.file` が引く表示用のパス (`Program.files`)。
     pub(super) files: Interner,
+    /// 出どころのソースの表(`Program.sources`)。ソースは値で1つずつ持つので、同じ関数のinstanceは1つのソースを
+    /// 指す(docs/spec/core-ir.mdの「位置」)。
+    pub(super) sources: Vec<Source>,
+    source_ids: FxHashMap<Source, SourceId>,
     /// IR が名指す data の型とタプルの配置 (`Program.layouts`)。最初に使った順に番号を振る。
     pub(super) layouts: Vec<Layout>,
     layout_ids: FxHashMap<LayoutKey, LayoutId>,
@@ -115,6 +119,8 @@ impl ProgramBuilder {
             arities: Vec::new(),
             strings: Interner::default(),
             files: Interner::default(),
+            sources: Vec::new(),
+            source_ids: FxHashMap::default(),
             layouts: Vec::new(),
             layout_ids: FxHashMap::default(),
             constructor_types: typed
@@ -393,14 +399,35 @@ impl ProgramBuilder {
         self.functions[function.0 as usize] = Some(core);
     }
 
+    /// ソースの表で`source`を引き、なければ足す。
+    pub(super) fn source(&mut self, source: Source) -> SourceId {
+        if let Some(&id) = self.source_ids.get(&source) {
+            return id;
+        }
+        let id = SourceId(self.sources.len() as u32);
+        self.sources.push(source.clone());
+        self.source_ids.insert(source, id);
+        id
+    }
+
+    /// translateが作る関数`name`の、範囲のない`generated`のソース。`std`は、関数を作るもとの宣言が標準ライブラリに
+    /// あるかである (docs/spec/core-ir.mdの「位置」)。
+    pub(super) fn generated(&mut self, name: &str, std: bool) -> SourceId {
+        self.source(Source {
+            std,
+            ..Source::generated(name)
+        })
+    }
+
     /// 引数を受け、`rhs` の値を返すだけの内部の関数を作る。包む関数に使う。呼び出しの右辺は縮約が末尾呼び出しにする。
     /// `yields` は作る関数の印である (docs/spec/core-ir.md の
     /// 「`yields` の印」)。包む関数は捕獲を持たない値として生まれるので、引数と結果はすべて一様である
-    /// (docs/spec/lir.md の「関数の ABI」)。
+    /// (docs/spec/lir.md の「関数の ABI」)。`std`は、包むもとの宣言が標準ライブラリにあるかである。
     fn simple(
         &mut self,
         name: String,
         yields: bool,
+        std: bool,
         params: Vec<VarInfo>,
         rhs: impl FnOnce(Vec<Atom>) -> Rhs,
         result: VarInfo,
@@ -413,12 +440,13 @@ impl ProgramBuilder {
             .collect();
         let (ret, ret_mark) = (result.repr, result.mark);
         let var = builder.var(result);
-        builder.emit(Stmt::Let {
+        builder.emit(StmtKind::Let {
             var,
             rhs: rhs(args),
         });
-        builder.terminate(Term::Return(Atom::Var(var)));
-        let mut core = builder.finish(name, true, yields, ret, ret_mark);
+        builder.terminate(TermKind::Return(Atom::Var(var)));
+        let root = self.generated(&name, std);
+        let mut core = builder.finish(name, true, yields, ret, ret_mark, root);
         core.split = Some(0);
         self.finish(function, core);
         function
@@ -452,6 +480,7 @@ impl ProgramBuilder {
         let function = self.simple(
             name.clone(),
             true,
+            false,
             infos,
             |args| {
                 let mut args = args.into_iter();
@@ -486,9 +515,11 @@ impl ProgramBuilder {
             .map(|&ty| self.var_info("p", hir, types, ty))
             .collect();
         let result = self.var_info("t", hir, types, result_type);
+        let std = hir.modules[op.module].origin.is_std();
         let function = self.simple(
             name.clone(),
             true,
+            std,
             params,
             |args| Rhs::call(perform_call(hir, op, args)),
             result,
@@ -517,9 +548,11 @@ impl ProgramBuilder {
             .collect();
         let ctor_id = self.ctor(hir, types, ctor);
         let result = self.var_info("d", hir, types, result_type);
+        let std = hir.modules[ctor.module].origin.is_std();
         let function = self.simple(
             name.clone(),
             false,
+            std,
             params,
             |args| Rhs::Con {
                 ctor: ctor_id,
@@ -541,6 +574,8 @@ impl ProgramBuilder {
     /// extern の関数か、extern で結んだメソッドを値や部分適用で使う場所ごとに、それを呼ぶだけの関数を作る。名前は
     /// `<外側>$externN` で、extern の呼び出しにその場所の位置を持たせる。実行時エラーが、包む関数ではなく参照した場所を
     /// 指すようにするためである (docs/spec/core-ir.md)。`ty` は参照の式の型で、包む関数の変数の Repr を決める。
+    /// `std`は、参照を書いた関数の宣言が標準ライブラリにあるかである。
+    #[expect(clippy::too_many_arguments, reason = "the parts of one wrapper")]
     pub(super) fn extern_wrapper(
         &mut self,
         hir: &HirProgram,
@@ -549,6 +584,7 @@ impl ProgramBuilder {
         row: ExternRef,
         name: String,
         at: Loc,
+        std: bool,
     ) -> FnIdx {
         let (param_types, result_type) = split_arrows(types, ty, self.row(row).params.len());
         let function = self.reserve(param_types.len());
@@ -562,14 +598,15 @@ impl ProgramBuilder {
             .collect();
         // 包む関数の本体は最後の矢印の呼び出しでないので `mask` を持たない。`mask` は包む関数を呼ぶ `apply` が持つ
         let result = self.extern_call(&mut builder, hir, types, row, args, Some(at), result_type);
-        builder.terminate(Term::Return(result));
+        builder.terminate(TermKind::Return(result));
         let info = self.var_info("t", hir, types, result_type);
         // `IO` を起こす extern も、失敗すると継続を作らずに巻き戻すので yield の地点でない。包む関数は extern を呼ぶだけ
         // なので yield しない (docs/spec/core-ir.md の「IO の extern」)。`blocking` の C の行だけは、受け付けと取り出しの
         // 間に `io_wait` で止まるので yield する (docs/spec/core-ir.md の「組を返す extern」)。値として生まれるので、
         // 引数と結果は一様である
         let yields = matches!(row, ExternRef::C(id) if self.c_functions[id.0 as usize].blocking);
-        let mut core = builder.finish(name, true, yields, info.repr, info.mark);
+        let root = self.generated(&name, std);
+        let mut core = builder.finish(name, true, yields, info.repr, info.mark, root);
         core.split = Some(0);
         self.finish(function, core);
         function
@@ -599,13 +636,8 @@ impl ProgramBuilder {
                 tag: TUPLE,
             };
             let info = self.var_info("t", hir, types, ty);
-            let call = Call::Par {
-                left,
-                right,
-                pair,
-                at,
-            };
-            return Atom::Var(builder.bind(info, Rhs::call(call)));
+            let call = Call::Par { left, right, pair };
+            return Atom::Var(builder.bind_at(at, info, Rhs::call(call)));
         }
         let (ext, args) = match ext {
             ExternRef::C(id) if self.c_functions[id.0 as usize].blocking => {
@@ -615,7 +647,7 @@ impl ProgramBuilder {
         };
         if self.row(ext).with_args.is_empty() {
             let info = self.var_info("t", hir, types, ty);
-            return Atom::Var(builder.bind(info, Rhs::Extern { ext, args, at }));
+            return Atom::Var(builder.bind_at(at, info, Rhs::Extern { ext, args }));
         }
         let TypeKind::Tuple(elements) = types.kind(ty) else {
             unreachable!("an extern with `with_args` returns a tuple")
@@ -641,12 +673,13 @@ impl ProgramBuilder {
             .filter(|&(_, &borrowed)| borrowed)
             .map(|(&arg, _)| arg)
             .collect();
+        // 受け付け、`io_wait`、組の`unpack`、取り出しは、どれも呼び出しの位置を持つ (docs/spec/core-ir.mdの「位置」)
+        let previous = at.map(|loc| builder.set_at(At::at(loc, builder.at().scope)));
         let submitted = builder.bind(
             VarInfo::new("op", Repr::Int, Mark::Unr),
             Rhs::Extern {
                 ext: ExternRef::CSubmit(id),
                 args,
-                at,
             },
         );
         let io_wait = self
@@ -661,17 +694,20 @@ impl ProgramBuilder {
             vec![(Repr::Enum, Mark::Unr), (Repr::Int, Mark::Unr)],
         );
         let pair = builder.var(VarInfo::new("r", pair_repr, Mark::Lin));
-        builder.emit(Stmt::Let {
+        builder.emit(StmtKind::Let {
             var: pair,
             rhs: Rhs::call(Call::Direct(io_wait, vec![Atom::Var(submitted)])),
         });
         let wake = builder.var(VarInfo::new("w", Repr::Enum, Mark::Unr));
         let op = builder.var(VarInfo::new("op", Repr::Int, Mark::Unr));
-        builder.emit(Stmt::Unpack {
+        builder.emit(StmtKind::Unpack {
             value: pair,
             ctor: Ctor { layout, tag: TUPLE },
             fields: vec![wake, op],
         });
+        if let Some(previous) = previous {
+            builder.set_at(previous);
+        }
         let mut take = vec![Atom::Var(op), Atom::Var(wake)];
         take.extend(objects);
         (ExternRef::CTake(id), take)
@@ -690,7 +726,7 @@ impl ProgramBuilder {
     ) -> Atom {
         let lent: Vec<Atom> = self.row(ext).with_args.iter().map(|&k| args[k]).collect();
         debug_assert!(!lent.is_empty(), "a lending row lends an argument");
-        let value = Atom::Var(builder.bind(value, Rhs::Extern { ext, args, at }));
+        let value = Atom::Var(builder.bind_at(at, value, Rhs::Extern { ext, args }));
         let ctor = Ctor {
             layout: self.tuple_layout(1 + lent.len()),
             tag: TUPLE,
@@ -735,7 +771,6 @@ impl ProgramBuilder {
                 Rhs::Extern {
                     ext: Extern::AsyncRootResult.into(),
                     args: vec![Atom::Var(task)],
-                    at: None,
                 }
             }
             EntryCall::Unit => {
@@ -753,7 +788,7 @@ impl ProgramBuilder {
         };
         let info = self.var_info("t", hir, types, result_type);
         let result = builder.var(info);
-        builder.emit(Stmt::Let { var: result, rhs });
+        builder.emit(StmtKind::Let { var: result, rhs });
         let value = Atom::Var(result);
         let (returned, ret, ret_mark) = match after {
             // エントリの `ret` は値1つにする。構造体なら `obj` にし、box の挿入が箱に入れる
@@ -781,9 +816,10 @@ impl ProgramBuilder {
                 (text, Repr::Obj, Mark::Unr)
             }
         };
-        builder.terminate(Term::Return(returned));
+        builder.terminate(TermKind::Return(returned));
         // エントリの関数は実行系が外から呼ぶので、内部の関数でない
-        let core = builder.finish(name, false, yields, ret, ret_mark);
+        let root = self.generated(&name, false);
+        let core = builder.finish(name, false, yields, ret, ret_mark, root);
         self.finish(function, core);
         function
     }
@@ -817,12 +853,12 @@ impl ProgramBuilder {
             Rhs::Extern {
                 ext: Extern::AsyncRootStart.into(),
                 args: vec![Atom::Var(closure)],
-                at: None,
             },
         );
-        builder.terminate(Term::Return(Atom::Var(task)));
+        builder.terminate(TermKind::Return(Atom::Var(task)));
         // 始めの関数もエンジンが外から呼ぶので、内部の関数でない
-        let core = builder.finish(name, false, false, repr, mark);
+        let root = self.generated(&name, false);
+        let core = builder.finish(name, false, false, repr, mark, root);
         self.finish(function, core);
         function
     }
@@ -842,7 +878,7 @@ impl ProgramBuilder {
         let info = self.var_info("f", hir, types, target_type);
         let mark = info.mark;
         let value = builder.var(info);
-        builder.emit(Stmt::Let {
+        builder.emit(StmtKind::Let {
             var: value,
             rhs: Rhs::call(Call::Direct(target, Vec::new())),
         });
@@ -864,13 +900,13 @@ impl ProgramBuilder {
         let empty = builder.string(&mut self.strings, "");
         let pair = builder.var(VarInfo::new("r", Repr::Obj, Mark::Unr));
         let args = vec![empty, Atom::Int(BUDGET), Atom::Int(0), Atom::Int(0), value];
-        builder.emit(Stmt::Let {
+        builder.emit(StmtKind::Let {
             var: pair,
             rhs: Rhs::call(Call::Direct(display, args)),
         });
         let text = builder.var(VarInfo::new("s", Repr::Obj, Mark::Unr));
         let budget = builder.var(VarInfo::new("n", Repr::Int, Mark::Unr));
-        builder.emit(Stmt::Unpack {
+        builder.emit(StmtKind::Unpack {
             value: pair,
             ctor: Ctor {
                 layout: self.tuple_layout(2),
@@ -887,14 +923,13 @@ impl ProgramBuilder {
             ShowTarget::Extern(row) => Rhs::Extern {
                 ext: row.into(),
                 args: vec![value],
-                at: None,
             },
             ShowTarget::Function(target) if self.arity(target) == 1 => {
                 Rhs::call(Call::Direct(target, vec![value]))
             }
             ShowTarget::Function(target) => {
                 let function = builder.var(VarInfo::new("f", Repr::TObj, Mark::Unr));
-                builder.emit(Stmt::Let {
+                builder.emit(StmtKind::Let {
                     var: function,
                     rhs: Rhs::call(Call::Direct(target, Vec::new())),
                 });

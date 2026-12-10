@@ -32,12 +32,14 @@ use crate::check::{
     boxed_scalars, clause_function, field_count, repr_names, shape,
 };
 use crate::liveness;
+use crate::origins;
 use crate::reuse;
 use crate::syntax::{effect_text, layout_text, operation_text, prim_text, repr_text, rets_text};
 use crate::unwind::{self, UnwindPoint, Unwinds};
 use crate::{
     Atom, Block, BlockId, Call, CasePattern, Ctor, EP_PROMPT, FnIdx, Lends, LirFn, Mark, OpRet,
-    Prim, Program, Repr, Reuse, Rhs, Stmt, Term, VarId, VerifyError, entry_function, operation,
+    Prim, Program, Repr, Reuse, Rhs, Stmt, StmtKind, Term, TermKind, VarId, VerifyError,
+    entry_function, operation,
 };
 use eml_extern::{CFunction, ExternRef, RuntimeEntry};
 
@@ -141,6 +143,19 @@ fn verify_at(
                 )
             }),
     )?;
+    // 出どころの番号は、エンジンが表を引く前にどの段でも確かめる (docs/spec/lir.mdの「出どころ」)
+    origins::check(
+        &program.files,
+        &program.sources,
+        program.functions.iter().map(|function| {
+            (
+                function.name.as_str(),
+                function.scopes.as_slice(),
+                function.ats(),
+            )
+        }),
+    )
+    .map_err(|(function, message)| VerifyError { function, message })?;
     let callees = program.lends();
     with_tables(program, |tables| {
         // `clause` の印の関数の ABI と `split` は、参照ごとでなく関数ごとに1回だけ確かめる
@@ -292,9 +307,9 @@ fn value_references(program: &Program, function: &LirFn) -> Result<(), String> {
     };
     for block in &function.blocks {
         for stmt in &block.stmts {
-            stmt.for_each_fn(&mut reference);
+            stmt.kind.for_each_fn(&mut reference);
         }
-        block.term.for_each_atom(|atom| {
+        block.term.kind.for_each_atom(|atom| {
             if let Atom::Fn(target) = atom {
                 reference(target, 0);
             }
@@ -369,23 +384,23 @@ fn no_named_entry(program: &Program) -> Result<(), VerifyError> {
         };
         for block in &function.blocks {
             for stmt in &block.stmts {
-                if let Stmt::Let {
+                if let StmtKind::Let {
                     rhs: Rhs::Call(Call::Direct(target, _)),
                     ..
                 }
-                | Stmt::LetMany {
+                | StmtKind::LetMany {
                     call: Call::Direct(target, _),
                     ..
-                } = stmt
+                } = &stmt.kind
                 {
                     name(*target);
                 }
-                stmt.for_each_fn(|target, _| name(target));
+                stmt.kind.for_each_fn(|target, _| name(target));
             }
-            if let Term::TailCall(Call::Direct(target, _)) = &block.term {
+            if let TermKind::TailCall(Call::Direct(target, _)) = &block.term.kind {
                 name(*target);
             }
-            block.term.for_each_atom(|atom| {
+            block.term.kind.for_each_atom(|atom| {
                 if let Atom::Fn(target) = atom {
                     name(target);
                 }
@@ -506,16 +521,16 @@ fn borrowed_values(program: &Program, function: &LirFn) -> Result<(), String> {
     };
     for block in &function.blocks {
         for stmt in &block.stmts {
-            if let Stmt::Let {
+            if let StmtKind::Let {
                 var: _,
                 rhs: Rhs::MakeClosure(target, _),
-            } = stmt
+            } = &stmt.kind
             {
                 check(*target)?;
             }
-            stmt.for_each_atom(&mut atom);
+            stmt.kind.for_each_atom(&mut atom);
         }
-        block.term.for_each_atom(&mut atom);
+        block.term.kind.for_each_atom(&mut atom);
     }
     result
 }
@@ -595,15 +610,15 @@ fn with_tables<R>(program: &Program, f: impl FnOnce(Tables<'_>) -> R) -> R {
 fn crosses(stmt: &Stmt, c_functions: &[CFunction]) -> bool {
     unwind::point(stmt, c_functions).is_some()
         || matches!(
-            stmt,
-            Stmt::Let {
+            &stmt.kind,
+            StmtKind::Let {
                 var: _,
                 rhs: Rhs::Prim(Prim::YieldTo, _)
             }
         )
         || matches!(
-            stmt,
-            Stmt::Let {
+            &stmt.kind,
+            StmtKind::Let {
                 var: _,
                 rhs: Rhs::Extern {
                     ext: ExternRef::Std(row),
@@ -622,8 +637,8 @@ fn landed(function: &LirFn, c_functions: &[CFunction]) -> Landed {
     let finishing = |block: &Block| {
         for stmt in &block.stmts {
             if matches!(
-                stmt,
-                Stmt::Let {
+                &stmt.kind,
+                StmtKind::Let {
                     var: _,
                     rhs: Rhs::Prim(Prim::YieldFinish, _)
                 }
@@ -634,23 +649,26 @@ fn landed(function: &LirFn, c_functions: &[CFunction]) -> Landed {
                 return Landed::Crosses;
             }
         }
-        if matches!(block.term, Term::Return(_) | Term::ReturnMany(_)) {
+        if matches!(
+            block.term.kind,
+            TermKind::Return(_) | TermKind::ReturnMany(_)
+        ) {
             Landed::Returns
         } else {
             Landed::Open
         }
     };
     let entry = &function.blocks[BlockId::ENTRY.0 as usize];
-    if let Some(Stmt::Let {
+    if let Some(StmtKind::Let {
         var: status,
         rhs: Rhs::Prim(Prim::YieldStatus, args),
-    }) = entry.stmts.last()
-        && let Term::Switch {
+    }) = entry.stmts.last().map(|stmt| &stmt.kind)
+        && let TermKind::Switch {
             scrutinee,
             layout: None,
             cases,
             default,
-        } = &entry.term
+        } = &entry.term.kind
         && *scrutinee == Atom::Var(*status)
         && entry
             .params
@@ -692,14 +710,16 @@ pub(crate) fn block_shapes(function: &LirFn) -> Vec<BlockShape> {
         .iter()
         .map(|block| BlockShape {
             params: block.params.len(),
-            term: match &block.term {
-                Term::Return(_) | Term::ReturnMany(_) | Term::TailCall(_) => TermShape::Exit,
-                Term::Jump { target, args } => TermShape::Jump {
+            term: match &block.term.kind {
+                TermKind::Return(_) | TermKind::ReturnMany(_) | TermKind::TailCall(_) => {
+                    TermShape::Exit
+                }
+                TermKind::Jump { target, args } => TermShape::Jump {
                     target: *target,
                     args: args.len(),
                 },
-                Term::Switch { .. } => TermShape::Switch {
-                    targets: block.term.successors().collect(),
+                TermKind::Switch { .. } => TermShape::Switch {
+                    targets: block.term.kind.successors().collect(),
                 },
             },
         })
@@ -855,22 +875,22 @@ impl<'a> Checker<'a> {
                 index: at as i64,
             };
             self.check_stmt(&mut owned, stmt)?;
-            let marked = match stmt {
-                Stmt::Let {
+            let marked = match &stmt.kind {
+                StmtKind::Let {
                     var: _,
                     rhs: Rhs::Call(call),
                 }
-                | Stmt::LetMany { vars: _, call } => call.prompt(),
+                | StmtKind::LetMany { vars: _, call } => call.prompt(),
                 _ => None,
             };
             if let Some(marker) = marked {
                 self.check_landing(block, at, marker)?;
             }
-            if let Stmt::Let {
+            if let StmtKind::Let {
                 var: _,
                 rhs: Rhs::Call(call),
             }
-            | Stmt::LetMany { vars: _, call } = stmt
+            | StmtKind::LetMany { vars: _, call } = &stmt.kind
                 && call.prompt().is_none()
                 && reuse::may_yield(self.program, function, call)
             {
@@ -903,10 +923,10 @@ impl<'a> Checker<'a> {
 
     fn check_stmt(&mut self, owned: &mut Owned, stmt: &Stmt) -> Result<(), String> {
         let mut atoms = Vec::new();
-        stmt.for_each_atom(|atom| atoms.push(atom));
+        stmt.kind.for_each_atom(|atom| atoms.push(atom));
         self.no_token_values(&atoms)?;
-        match stmt {
-            Stmt::Let { var, rhs } => {
+        match &stmt.kind {
+            StmtKind::Let { var, rhs } => {
                 self.check_rhs(owned, *var, rhs)?;
                 match rhs {
                     Rhs::Call(call) => {
@@ -926,11 +946,7 @@ impl<'a> Checker<'a> {
                     Rhs::MakeClosure(target, args) => {
                         self.cx.note_closure(*var, *target, args.len());
                     }
-                    Rhs::Extern {
-                        ext,
-                        args: _,
-                        at: _,
-                    } => {
+                    Rhs::Extern { ext, args: _ } => {
                         self.cx
                             .note_never(*var, self.program.row(*ext).ret == OpRet::Never);
                     }
@@ -944,7 +960,7 @@ impl<'a> Checker<'a> {
                 }
                 self.define(owned, *var, self.cx.at)
             }
-            Stmt::LetMany { vars, call } => {
+            StmtKind::LetMany { vars, call } => {
                 if self.level < Level::Flattened {
                     return Err(format!(
                         "a let of {} values is formed before flatten",
@@ -968,7 +984,7 @@ impl<'a> Checker<'a> {
                 }
                 Ok(())
             }
-            Stmt::Unpack {
+            StmtKind::Unpack {
                 value,
                 ctor,
                 fields,
@@ -984,7 +1000,7 @@ impl<'a> Checker<'a> {
                     self.cx.at,
                 )
             }
-            Stmt::UnboxStruct {
+            StmtKind::UnboxStruct {
                 value,
                 ctor,
                 fields,
@@ -1005,7 +1021,7 @@ impl<'a> Checker<'a> {
                     .filter_map(|(slot, field)| field.map(|field| (slot, field)));
                 self.bind_fields(owned, *value, *ctor, fields, self.cx.at)
             }
-            Stmt::Dup(var) => {
+            StmtKind::Dup(var) => {
                 self.rc_allowed(*var, "duplicated")?;
                 self.shareable(*var, "duplicated")?;
                 self.read(owned, *var, "duplicated")?;
@@ -1018,12 +1034,12 @@ impl<'a> Checker<'a> {
                 *owned.entry(*var).or_insert(0) += 1;
                 Ok(())
             }
-            Stmt::Decref(var) => {
+            StmtKind::Decref(var) => {
                 self.rc_allowed(*var, "released")?;
                 self.shareable(*var, "released")?;
                 self.give_up(owned, *var, "released")
             }
-            Stmt::Release {
+            StmtKind::Release {
                 value,
                 ctor,
                 fields,
@@ -1052,7 +1068,7 @@ impl<'a> Checker<'a> {
                     None => Ok(()),
                 }
             }
-            Stmt::DropToken(token) => {
+            StmtKind::DropToken(token) => {
                 self.rc_allowed(*token, "dropped")?;
                 self.use_token(owned, *token)
             }
@@ -1224,28 +1240,28 @@ impl<'a> Checker<'a> {
     fn check_term(&mut self, mut owned: Owned, block: &Block) -> Result<(), String> {
         let term = &block.term;
         let mut atoms = Vec::new();
-        term.for_each_atom(|atom| atoms.push(atom));
+        term.kind.for_each_atom(|atom| atoms.push(atom));
         self.no_token_values(&atoms)?;
         // token は合流するブロックへ流れず、関数からも出ない (docs/spec/object-model.md の「reuse」)
-        match term {
-            Term::Return(_) | Term::ReturnMany(_) => {
+        match &term.kind {
+            TermKind::Return(_) | TermKind::ReturnMany(_) => {
                 self.no_token_live(&owned, || "still live at a return".to_string())?
             }
-            Term::TailCall(_) => {
+            TermKind::TailCall(_) => {
                 self.no_token_live(&owned, || "still live at a tail call".to_string())?;
             }
-            Term::Jump { target, args: _ } => {
+            TermKind::Jump { target, args: _ } => {
                 self.no_token_live(&owned, || format!("still live at a jump to b{}", target.0))?
             }
-            Term::Switch { .. } => {}
+            TermKind::Switch { .. } => {}
         }
-        match term {
-            Term::Return(atom) => {
+        match &term.kind {
+            TermKind::Return(atom) => {
                 self.consume(&mut owned, *atom)?;
                 self.check_returned(std::slice::from_ref(atom))?;
                 self.nothing_owned(&owned)
             }
-            Term::ReturnMany(atoms) => {
+            TermKind::ReturnMany(atoms) => {
                 if self.level < Level::Flattened {
                     return Err(format!(
                         "a return of {} values is formed before flatten",
@@ -1258,14 +1274,14 @@ impl<'a> Checker<'a> {
                 self.check_returned(atoms)?;
                 self.nothing_owned(&owned)
             }
-            Term::TailCall(call) => {
+            TermKind::TailCall(call) => {
                 if self.level < Level::Scopes {
                     return Err(format!("{} is formed before contract", tail_text(call)));
                 }
                 self.check_call(&mut owned, call, Receiver::Tail)?;
                 self.nothing_owned(&owned)
             }
-            Term::Jump { target, args } => {
+            TermKind::Jump { target, args } => {
                 let block = self.function.block(*target);
                 for (&arg, &param) in args.iter().zip(&block.params) {
                     self.cx.check_passed(*target, arg, param)?;
@@ -1285,8 +1301,8 @@ impl<'a> Checker<'a> {
                     }
                 }
                 let (consumed, lent) = self.uses(
-                    |f| term.for_each_consumed(&self.lends, f),
-                    |f| term.for_each_lent(&self.lends, f),
+                    |f| term.kind.for_each_consumed(&self.lends, f),
+                    |f| term.kind.for_each_lent(&self.lends, f),
                 );
                 self.consume_and_lend(&mut owned, &consumed, &lent, || {
                     format!("passed to b{}", target.0)
@@ -1294,7 +1310,7 @@ impl<'a> Checker<'a> {
                 self.merge_known(*target);
                 self.merge(*target, owned)
             }
-            Term::Switch {
+            TermKind::Switch {
                 scrutinee,
                 layout,
                 cases,
@@ -1827,7 +1843,7 @@ impl<'a> Checker<'a> {
                     "captures",
                 )?;
             }
-            Rhs::Extern { ext, args, at: _ } => {
+            Rhs::Extern { ext, args } => {
                 self.cx.check_extern(var, *ext, args)?;
             }
             // 借用の引数は`unbox`のオペランドと同じく読む使いで、所有の数を変えない
@@ -2042,13 +2058,13 @@ impl<'a> Checker<'a> {
         };
         let mut calls = block.stmts[at + 1..]
             .iter()
-            .filter_map(|stmt| match stmt {
-                Stmt::Let {
+            .filter_map(|stmt| match &stmt.kind {
+                StmtKind::Let {
                     var: _,
                     rhs: Rhs::Call(call),
                 }
-                | Stmt::LetMany { vars: _, call } => Some(Some(call)),
-                Stmt::Let {
+                | StmtKind::LetMany { vars: _, call } => Some(Some(call)),
+                StmtKind::Let {
                     var: _,
                     rhs: Rhs::Extern { .. },
                 } => Some(None),
@@ -2056,8 +2072,8 @@ impl<'a> Checker<'a> {
                 _ if crosses(stmt, &self.program.c_functions) => Some(None),
                 _ => None,
             })
-            .chain(match &block.term {
-                Term::TailCall(call) => Some(Some(call)),
+            .chain(match &block.term.kind {
+                TermKind::TailCall(call) => Some(Some(call)),
                 _ => None,
             });
         let callee = match calls.next() {
@@ -2109,13 +2125,14 @@ impl<'a> Checker<'a> {
     /// (docs/spec/lir.mdの「yieldの確認までの間」)。
     fn check_yield_window(&self, block: &Block, at: usize, call: &Call) -> Result<(), String> {
         let crosses = |stmt: &Stmt| crosses(stmt, &self.program.c_functions);
-        let returns = |term: &Term| matches!(term, Term::Return(_) | Term::ReturnMany(_));
+        let returns =
+            |term: &Term| matches!(&term.kind, TermKind::Return(_) | TermKind::ReturnMany(_));
         let what = self.call_text(call, false);
         let rest = &block.stmts[at + 1..];
         let test = rest.iter().position(|stmt| {
             matches!(
-                stmt,
-                Stmt::Let {
+                &stmt.kind,
+                StmtKind::Let {
                     var: _,
                     rhs: Rhs::Prim(Prim::Yielding, _)
                 }
@@ -2136,7 +2153,7 @@ impl<'a> Checker<'a> {
                 ))
             };
         };
-        let Stmt::Let { var: tested, .. } = &rest[test] else {
+        let StmtKind::Let { var: tested, .. } = &rest[test].kind else {
             unreachable!("the position is a `let`")
         };
         let not_switched = || {
@@ -2144,12 +2161,12 @@ impl<'a> Checker<'a> {
                 "the `prim yielding()` after {what} is not the last statement of a block that ends with a `switch` on it with the case `0` and a default"
             )
         };
-        let Term::Switch {
+        let TermKind::Switch {
             scrutinee,
             layout: None,
             cases,
             default: Some(slow),
-        } = &block.term
+        } = &block.term.kind
         else {
             return Err(not_switched());
         };
@@ -2202,6 +2219,7 @@ impl<'a> Checker<'a> {
         let mut live = liveness::live_after_term(function, &block.term, live_in);
         block
             .term
+            .kind
             .for_each_atom(|atom| liveness::insert_var(&mut live, atom));
         let first = (self.cx.at.index + 1) as usize;
         for stmt in block.stmts[first..].iter().rev() {
@@ -2271,7 +2289,6 @@ impl<'a> Checker<'a> {
                 left,
                 right,
                 pair: _,
-                at: _,
             } => {
                 let uniform = operands("a par");
                 uniform(&|| "argument 0".to_string(), *left)?;

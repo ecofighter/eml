@@ -2,9 +2,10 @@
 //! 構造の規則 R1 から R8 と、前の形の IR から引き継いだ検査を1つずつ確かめる。
 
 use eml_lir::{
-    Prim, Program, Rhs, Stmt, parse, verify, verify_flattened, verify_lowered, verify_scopes,
+    At, Prim, Program, Rhs, Stmt, StmtKind, parse, verify, verify_flattened, verify_lowered,
+    verify_scopes,
 };
-use eml_lir::{VarId, verify_borrowed};
+use eml_lir::{Source, SourceId, SourceKind, Span, VarId, verify_borrowed};
 
 use crate::common::ENTRY;
 
@@ -1773,7 +1774,7 @@ fn an_effect_declared_twice_is_rejected() {
 fn a_release_that_keeps_no_field_is_rejected() {
     // テキストの形では書けないので、読んだ IR の項目を消す
     let mut program = read(RELEASE);
-    let Stmt::Release { fields, .. } = &mut program.functions[0].blocks[0].stmts[1] else {
+    let StmtKind::Release { fields, .. } = &mut program.functions[0].blocks[0].stmts[1].kind else {
         panic!("the second statement is the release");
     };
     fields[0] = None;
@@ -2764,10 +2765,10 @@ fn an_evv_mask_names_known_effects_in_order() {
         )
     );
     let mut program = read(&mask("State"));
-    let Stmt::Let {
+    let StmtKind::Let {
         var: _,
         rhs: Rhs::Prim(Prim::EvvMask(effects), _),
-    } = &mut program.functions[1].blocks[0].stmts[0]
+    } = &mut program.functions[1].blocks[0].stmts[0].kind
     else {
         panic!("not an evv_mask");
     };
@@ -2798,10 +2799,10 @@ fn an_evv_mask_item_skips_some_handler() {
     let mut program = read(&format!(
         "{STATE}fn f(w.0: tobj) -> tobj {{\n  let m.1: evv = prim evv_mask[State](w.0)\n  return m.1\n}}\n"
     ));
-    let Stmt::Let {
+    let StmtKind::Let {
         var: _,
         rhs: Rhs::Prim(Prim::EvvMask(items), _),
-    } = &mut program.functions[0].blocks[0].stmts[0]
+    } = &mut program.functions[0].blocks[0].stmts[0].kind
     else {
         panic!("not an evv_mask");
     };
@@ -3395,16 +3396,16 @@ fn a_call_between_a_prompted_apply_and_prompt_is_refused() {
     let stmt = function.blocks[0]
         .stmts
         .iter_mut()
-        .find(|stmt| matches!(stmt, Stmt::Let { rhs: Rhs::Call(call), .. } if call.prompt().is_some()))
+        .find(|stmt| matches!(&stmt.kind, StmtKind::Let { rhs: Rhs::Call(call), .. } if call.prompt().is_some()))
         .expect("`try_panic` has a marked apply");
-    let Stmt::Let {
+    let StmtKind::Let {
         var,
         rhs: Rhs::Call(call),
-    } = stmt.clone()
+    } = stmt.kind.clone()
     else {
         unreachable!()
     };
-    *stmt = Stmt::LetMany {
+    stmt.kind = StmtKind::LetMany {
         vars: vec![var],
         call,
     };
@@ -3570,14 +3571,14 @@ fn yield_point_is_found_for_apply_clause_and_multi_value_let() {
     assert_eq!(check(&clause), refused("a clause of `Ask.ask`"));
     let mut program = read(&yield_point(&tested(row, "  return n.1\n")));
     let stmt = &mut program.functions[1].blocks[0].stmts[0];
-    let Stmt::Let {
+    let StmtKind::Let {
         var,
         rhs: Rhs::Call(call),
-    } = stmt.clone()
+    } = stmt.kind.clone()
     else {
         unreachable!()
     };
-    *stmt = Stmt::LetMany {
+    stmt.kind = StmtKind::LetMany {
         vars: vec![var],
         call,
     };
@@ -4376,19 +4377,22 @@ fn a_par_is_never_bound_by_a_let_of_many() {
     );
     let mut program = read(&text);
     let stmts = &mut program.functions.last_mut().unwrap().blocks[0].stmts;
-    let Stmt::Let {
+    let StmtKind::Let {
         var,
         rhs: Rhs::Call(call),
-    } = stmts.remove(0)
+    } = stmts.remove(0).kind
     else {
         panic!("the first statement is the par");
     };
     stmts.insert(
         0,
-        Stmt::LetMany {
-            vars: vec![var],
-            call,
-        },
+        Stmt::new(
+            At::NONE,
+            StmtKind::LetMany {
+                vars: vec![var],
+                call,
+            },
+        ),
     );
     let expected = "a par is bound by a let of many values, but it has one value in `f`";
     assert_eq!(
@@ -5180,4 +5184,128 @@ fn g(a.0: tobj, b.1: tobj) -> tobj {{
 "
     );
     assert_eq!(check(&text), Ok(()));
+}
+
+/// 出どころを持つ正しい関数。`s1` は範囲の中で展開されたラムダで、文はそれぞれのスコープの範囲に入る。
+const PLACED: &str = "\
+fn entry$main() -> unit {
+  scope s0: function \"Main.main\" @\"main.em\":1:1..5:9
+  scope s1: lambda \"Main.main\" @\"main.em\":2:1..3:9 <- @\"main.em\":2:1
+  scope s2: generated \"Main.main$go\" <- @s1
+  let x.0: int = extern \"Prelude.Num Int.+\"(1, 2) @\"main.em\":2:5 s1
+  let y.1: int = extern \"Prelude.Num Int.+\"(x.0, 2) @\"other.em\":40:1 s2
+  return () @\"main.em\":4:1
+}
+";
+
+fn placed(from: &str, to: &str) -> String {
+    assert!(PLACED.contains(from), "{from}");
+    PLACED.replace(from, to)
+}
+
+fn refused(message: &str) -> Result<(), String> {
+    Err(format!("{message} in `entry$main`"))
+}
+
+/// どの段の verifier も出どころを確かめる。範囲を持たないソースのスコープの位置は、どこにあってもよい
+/// (docs/spec/lir.mdの「出どころ」)。
+#[test]
+fn origins_in_range_are_accepted() {
+    assert_eq!(check(PLACED), Ok(()));
+    assert_eq!(check_scopes(PLACED), Ok(()));
+    assert_eq!(check_lowered(PLACED), Ok(()));
+}
+
+/// 文と終端のスコープは表にあり、根は親を持たず、ほかのスコープは自分より前のスコープを親に持つ。表は空でない。
+#[test]
+fn origins_name_scopes_in_order() {
+    let wrong = placed("@\"main.em\":4:1\n", "@s3\n");
+    assert_eq!(
+        check_lowered(&wrong),
+        refused("an origin names the scope s3, which is not in the table")
+    );
+    let wrong = placed("5:9\n", "5:9 <- @\"main.em\":1:1\n");
+    assert_eq!(check(&wrong), refused("the root scope s0 has a parent"));
+    let wrong = placed(" <- @s1\n", "\n");
+    assert_eq!(check(&wrong), refused("scope s2 has no parent"));
+    let wrong = placed(" <- @s1\n", " <- @s2\n");
+    assert_eq!(
+        check(&wrong),
+        refused("scope s2 has the parent scope s2, which is not before it")
+    );
+    let mut program = read(PLACED);
+    program.functions[0].scopes.clear();
+    assert_eq!(
+        verify(&program).map_err(|error| error.to_string()),
+        refused("the function has no scope")
+    );
+}
+
+/// スコープのソース、ソースの範囲のパス、位置のパスは表にある。どのスコープも指さないソースの範囲も確かめる。
+#[test]
+fn origins_name_sources_and_files_in_the_tables() {
+    let error = |program: &Program| verify_scopes(program).map_err(|error| error.to_string());
+    let mut program = read(PLACED);
+    program.functions[0].scopes[1].source = SourceId(9);
+    assert_eq!(
+        error(&program),
+        refused("scope s1 names the source #9, which is not in the table")
+    );
+    let mut program = read(PLACED);
+    let source = program.functions[0].scopes[1].source;
+    if let Some(span) = &mut program.sources[source.0 as usize].span {
+        span.file = 7;
+    }
+    assert_eq!(
+        error(&program).unwrap_err(),
+        "the source `Main.main` names the file #7, which is not in the table in `Main.main`"
+    );
+    let mut program = read(PLACED);
+    program.sources.push(Source {
+        name: "unused".to_string(),
+        kind: SourceKind::Lambda,
+        std: false,
+        span: Some(Span {
+            file: 3,
+            start: (1, 1),
+            end: (1, 2),
+        }),
+    });
+    assert_eq!(
+        error(&program).unwrap_err(),
+        "the source `unused` names the file #3, which is not in the table in `unused`"
+    );
+    let mut program = read(PLACED);
+    if let Some(loc) = &mut program.functions[0].blocks[0].term.at.loc {
+        loc.file = 5;
+    }
+    assert_eq!(
+        error(&program),
+        refused("a position names the file #5, which is not in the table")
+    );
+}
+
+/// 範囲を持つソースのスコープの位置は、その範囲に入る。スコープの親の位置は、親のスコープのソースの範囲に入る。
+#[test]
+fn origins_lie_in_their_sources() {
+    let wrong = placed("@\"main.em\":2:5 s1", "@\"main.em\":3:10 s1");
+    assert_eq!(
+        check(&wrong),
+        refused("the position 3:10 in scope s1 is outside its source")
+    );
+    let wrong = placed("@\"main.em\":2:5 s1", "@\"other.em\":2:5 s1");
+    assert_eq!(
+        check(&wrong),
+        refused("the position 2:5 in scope s1 is outside its source")
+    );
+    let wrong = placed("@\"main.em\":4:1\n", "@\"main.em\":5:10\n");
+    assert_eq!(
+        check(&wrong),
+        refused("the position 5:10 in scope s0 is outside its source")
+    );
+    let wrong = placed("3:9 <- @\"main.em\":2:1", "3:9 <- @\"main.em\":6:1");
+    assert_eq!(
+        check(&wrong),
+        refused("the parent of scope s1: the position 6:1 in scope s0 is outside its source")
+    );
 }

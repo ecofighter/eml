@@ -1027,7 +1027,7 @@ fn evidence_is_lin_evv_is_unr_and_state_is_poly() {
     let mut seen = rustc_hash::FxHashSet::default();
     for function in &program.functions {
         for stmt in function.blocks.iter().flat_map(|block| &block.stmts) {
-            let eml_core_ir::Stmt::Let { var, rhs } = stmt else {
+            let eml_core_ir::StmtKind::Let { var, rhs } = &stmt.kind else {
                 continue;
             };
             let info = &function.vars[var.0 as usize];
@@ -1352,7 +1352,7 @@ fn a_fn_clause_that_fails_runs_in_place() {
 /// (docs/spec/lir.md の「関数の ABI」)。
 #[test]
 fn ep_calls_closures_through_apply() {
-    use eml_core_ir::{Call, CoreFn, Rhs, Stmt};
+    use eml_core_ir::{Call, CoreFn, Rhs, StmtKind};
     let text = format!(
         "{ASK}{HIDE}main : Unit -> <IO, Panic> Unit
 main () =
@@ -1383,8 +1383,8 @@ main () =
             .blocks
             .iter()
             .flat_map(|block| &block.stmts)
-            .filter_map(|stmt| match stmt {
-                Stmt::Let {
+            .filter_map(|stmt| match &stmt.kind {
+                StmtKind::Let {
                     rhs:
                         Rhs::Call {
                             call: call @ Call::Apply { .. },

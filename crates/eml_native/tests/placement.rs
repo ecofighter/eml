@@ -402,6 +402,17 @@ fn the_tail_convention_is_named_only_in_abi() {
     );
 }
 
+/// コードの源の位置は、出どころの点の番号である。番号を決めて置くのは`lower/origin.rs`だけなので、ほかの所はbuilderの
+/// 位置を変えない (docs/spec/native.mdの「出どころの表」)。
+#[test]
+fn only_origin_sets_source_locations() {
+    assert_eq!(
+        files_with(&native(), "set_srcloc", false),
+        ["lower/origin.rs"],
+        "only lower/origin.rs calls set_srcloc ({NATIVE})"
+    );
+}
+
 #[test]
 fn jit_module_is_named_only_in_jit() {
     assert_eq!(

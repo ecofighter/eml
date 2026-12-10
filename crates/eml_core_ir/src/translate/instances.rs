@@ -1058,7 +1058,7 @@ fn generated_base(hir: &HirProgram, names: &NameTable, generated: &Generated) ->
 /// 書く。HIR の名前は利用者向けの表示名で、型を定義し直すと古い instance のメソッドの名前が `Show Color#1.show` に
 /// 変わり、新しい instance のメソッドが古い名前を受け継ぐためである
 /// (docs/spec/core-ir.md の「REPL の入力」)。
-fn function_base(hir: &HirProgram, names: &NameTable, function: FunctionId) -> String {
+pub(super) fn function_base(hir: &HirProgram, names: &NameTable, function: FunctionId) -> String {
     let module = function.module;
     match hir[function].kind {
         FunctionKind::InstanceMethod(instance, method)

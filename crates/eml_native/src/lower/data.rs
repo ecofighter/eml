@@ -5,8 +5,8 @@ use cranelift_codegen::ir::{Block, BlockArg, InstBuilder, TrapCode, Type, Value,
 use cranelift_frontend::Switch;
 use cranelift_module::Module;
 use eml_lir::{
-    Atom, BlockId, Case, CasePattern, Ctor, LayoutCtor, LirFn, Mark, Repr, Reuse, Shape, Term,
-    VarId,
+    At, Atom, BlockId, Case, CasePattern, Ctor, LayoutCtor, LirFn, Mark, Repr, Reuse, Shape,
+    TermKind, VarId,
 };
 use eml_runtime::worker::{
     COUNT_BOXES, COUNT_REUSES, COUNT_UNBOXES, DATA_RELEASE, DATA_STRUCT_UNBOX, DATA_SWITCH,
@@ -19,10 +19,13 @@ use super::function::FnLower;
 use super::kind;
 use crate::abi::clif;
 use crate::mem;
+use crate::origins::Role;
 
-/// 行き先のブロックの先頭で束縛するcaseの欄。`scrutinee`は`switch`の値で、`ctor`はcaseの構築子である。
+/// 行き先のブロックの先頭で束縛するcaseの欄。`scrutinee`は`switch`の値で、`ctor`はcaseの構築子である。欄を読む
+/// コードは`switch`のものなので、`at`はその`switch`の出どころである (docs/spec/native.mdの「出どころの表」)。
 #[derive(Clone, Copy)]
 pub(super) struct CaseFields<'a> {
+    at: At,
     scrutinee: VarId,
     ctor: Ctor,
     fields: &'a [VarId],
@@ -35,18 +38,19 @@ impl<'a> CaseFields<'a> {
     pub(super) fn of(function: &'a LirFn) -> Vec<Option<CaseFields<'a>>> {
         let mut cases = vec![None; function.blocks.len()];
         for block in &function.blocks {
-            if let Term::Switch {
+            if let TermKind::Switch {
                 scrutinee: Atom::Var(scrutinee),
                 layout: Some(layout),
                 cases: each,
                 default: _,
-            } = &block.term
+            } = &block.term.kind
             {
                 for case in each {
                     if let CasePattern::Tag(tag) = case.pattern
                         && !case.fields.is_empty()
                     {
                         cases[case.target.0 as usize] = Some(CaseFields {
+                            at: block.term.at,
                             scrutinee: *scrutinee,
                             ctor: Ctor {
                                 layout: *layout,
@@ -370,6 +374,8 @@ impl<M: Module> FnLower<'_, '_, M> {
     /// ブロック`block`が欄のあるcaseの行き先なら、その欄を読む。
     pub(super) fn case_fields(&mut self, block: BlockId) {
         if let Some(case) = self.cases[block.0 as usize] {
+            // ブロックの最初の文より前に出すので、builderの位置はまだ前に下ろした終端のものである
+            self.at(case.at, || Role::Code);
             self.bind_fields(case.scrutinee, case.ctor, case.fields, DATA_SWITCH);
         }
     }

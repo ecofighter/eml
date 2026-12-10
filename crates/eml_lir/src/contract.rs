@@ -4,8 +4,8 @@
 
 use crate::boxing::tail_position_call;
 use crate::{
-    Atom, Block, Call, EffectInfo, LirFn, Mark, OpRet, Program, Repr, Rhs, Stmt, Structs, Term,
-    VarId, operation,
+    Atom, Block, Call, EffectInfo, LirFn, Mark, OpRet, Program, Repr, Rhs, Stmt, StmtKind, Structs,
+    Term, TermKind, VarId, operation,
 };
 use eml_extern::CFunction;
 
@@ -53,17 +53,17 @@ fn tail_call(
     effects: &[EffectInfo],
     structs: &Structs,
 ) {
-    let returned: &[Atom] = match &block.term {
-        Term::Return(atom) => std::slice::from_ref(atom),
-        Term::ReturnMany(atoms) => atoms,
+    let returned: &[Atom] = match &block.term.kind {
+        TermKind::Return(atom) => std::slice::from_ref(atom),
+        TermKind::ReturnMany(atoms) => atoms,
         _ => return,
     };
-    let (vars, call): (&[VarId], &Call) = match block.stmts.last() {
-        Some(Stmt::Let {
+    let (vars, call): (&[VarId], &Call) = match block.stmts.last().map(|stmt| &stmt.kind) {
+        Some(StmtKind::Let {
             var,
             rhs: Rhs::Call(call),
         }) => (std::slice::from_ref(var), call),
-        Some(Stmt::LetMany { vars, call }) => (vars, call),
+        Some(StmtKind::LetMany { vars, call }) => (vars, call),
         _ => return,
     };
     if vars.len() != returned.len()
@@ -107,15 +107,19 @@ fn tail_call(
     if !passes {
         return;
     }
-    let call = match block.stmts.pop() {
-        Some(Stmt::Let {
+    let Some(stmt) = block.stmts.pop() else {
+        unreachable!("the last statement was checked above")
+    };
+    let call = match stmt.kind {
+        StmtKind::Let {
             var: _,
             rhs: Rhs::Call(call),
-        })
-        | Some(Stmt::LetMany { vars: _, call }) => call,
+        }
+        | StmtKind::LetMany { vars: _, call } => call,
         _ => unreachable!("the last statement was checked above"),
     };
-    block.term = Term::TailCall(call);
+    // 文から作る終端なので、呼び出しの文の出どころを受ける (docs/spec/lir.mdの「出どころ」)
+    block.term = Term::new(stmt.at, TermKind::TailCall(call));
 }
 
 /// 使われない純粋な `let` を消し、1つでも消したかを返す。定義は使う位置を支配し、辺は番号の大きい
@@ -130,9 +134,9 @@ fn remove_dead_lets(function: &mut LirFn, c_functions: &[CFunction]) -> bool {
     };
     for block in &function.blocks {
         for stmt in &block.stmts {
-            stmt.for_each_atom(&mut count);
+            stmt.kind.for_each_atom(&mut count);
         }
-        block.term.for_each_atom(&mut count);
+        block.term.kind.for_each_atom(&mut count);
     }
     let mut removed = false;
     let vars = &function.vars;
@@ -141,8 +145,10 @@ fn remove_dead_lets(function: &mut LirFn, c_functions: &[CFunction]) -> bool {
         let tail =
             tail_position_call(block, c_functions).map(|(at, _)| (at, bound(&block.stmts[at])));
         for (position, stmt) in block.stmts.iter_mut().enumerate().rev() {
-            match stmt {
-                Stmt::Let { var, rhs } if uses[var.0 as usize] == 0 && pure(rhs, c_functions) => {
+            match &mut stmt.kind {
+                StmtKind::Let { var, rhs }
+                    if uses[var.0 as usize] == 0 && pure(rhs, c_functions) =>
+                {
                     keep[position] = false;
                     rhs.for_each_atom(|atom| {
                         if let Atom::Var(used) = atom {
@@ -156,7 +162,7 @@ fn remove_dead_lets(function: &mut LirFn, c_functions: &[CFunction]) -> bool {
                 // (docs/spec/lir.md の「縮約」)。ほかの `unr` でない箱の `unbox` は残す。Perceus はこの文で箱を知り、
                 // 箱を手放す所を `decref` (V1 が拒む) でなく `drop` にする。末尾の位置の呼び出しの結果の箱は、呼び出しの
                 // 結果として返すので、手放す所がない
-                Stmt::UnboxStruct { value, fields, .. } => {
+                StmtKind::UnboxStruct { value, fields, .. } => {
                     for field in fields.iter_mut() {
                         if field.is_some_and(|var| uses[var.0 as usize] == 0) {
                             *field = None;
@@ -187,9 +193,9 @@ fn remove_dead_lets(function: &mut LirFn, c_functions: &[CFunction]) -> bool {
 
 /// 呼び出しの文が束縛する変数。
 fn bound(stmt: &Stmt) -> Vec<VarId> {
-    match stmt {
-        Stmt::Let { var, .. } => vec![*var],
-        Stmt::LetMany { vars, .. } => vars.clone(),
+    match &stmt.kind {
+        StmtKind::Let { var, .. } => vec![*var],
+        StmtKind::LetMany { vars, .. } => vars.clone(),
         _ => Vec::new(),
     }
 }
@@ -210,11 +216,7 @@ pub(crate) fn pure(rhs: &Rhs, c_functions: &[CFunction]) -> bool {
             reuse,
         } => reuse.is_none(),
         Rhs::ConstString(_) | Rhs::MakeClosure(_, _) | Rhs::Box(_) | Rhs::Unbox(_) => true,
-        Rhs::Extern {
-            ext,
-            args: _,
-            at: _,
-        } => ext.row(c_functions).removable(),
+        Rhs::Extern { ext, args: _ } => ext.row(c_functions).removable(),
         Rhs::Prim(prim, _) => prim.pure(),
         Rhs::Call(_) | Rhs::Drop(_) | Rhs::Evidence { .. } => false,
     }

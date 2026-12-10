@@ -1,10 +1,10 @@
 //! 型付き HIR からブロックの列への変換 (docs/spec/core-ir.md)。translate の直後の形を見る。
 
 use crate::common::{
-    core_text, core_text_files, core_text_with_positions, function, if_switches, lir_text,
+    core_text, core_text_files, core_text_with_origins, function, if_switches, lir_text,
 };
-use eml_core_ir::{Pass, parse, pretty_with_positions};
-use eml_lir::{Mark, Stmt, Term};
+use eml_core_ir::{Pass, parse, pretty_with_origins};
+use eml_lir::{Mark, StmtKind, TermKind};
 
 #[test]
 fn hello_world() {
@@ -199,12 +199,13 @@ fn a_chain_of_returned_continuations_folds_in_one_pass() {
 fn every_extern_call_carries_the_position_of_its_callee() {
     // 演算子の呼び出しは演算子のトークンの位置を、名前で呼ぶ extern は名前の位置を持つ
     let text = "main : Unit -> <IO, Panic> Unit\nmain () =\n  let n = 10 / 2\n  println (show n)";
-    insta::assert_snapshot!(function(&core_text_with_positions(text), "main"), @r#"
+    insta::assert_snapshot!(function(&core_text_with_origins(text), "main"), @r#"
     fn main(p.0: unit) -> unit {
+      scope s0: function "main" @"test.em":2:6..4:19
       let t.1: int = extern "Prelude.Div Int./"(10, 2) @"test.em":3:14
       let t.2: obj = extern "Prelude.Show Int.show"(t.1) @"test.em":4:12
       let t.3: unit = extern Prelude.println(t.2) @"test.em":4:3
-      return t.3
+      return t.3 @"test.em":4:3
     }
     "#);
 }
@@ -213,19 +214,21 @@ fn every_extern_call_carries_the_position_of_its_callee() {
 fn each_reference_to_an_extern_as_a_value_gets_its_own_wrapper() {
     // 包む関数は参照の場所ごとに作り、その場所の位置を持つ。実行時エラーが参照した場所を指すようにするためである
     let text = "apply : (a -> <e> b) -> a -> <e> b\napply f x = f x\n\nmain : Unit -> <IO> Unit\nmain () =\n  apply println \"a\"\n  let say = println\n  say \"b\"";
-    insta::assert_snapshot!(core_text_with_positions(text), @r#"
+    insta::assert_snapshot!(core_text_with_origins(text), @r#"
     effect Prelude.IO { never io_failed(enum, obj) -> never }
     effect Prelude.Panic { never panicked(obj) -> never }
     fn "apply@[String, Unit]"(f.0: tobj poly, x.1: obj) -> unit {
-      let t.2: unit = apply f.0(x.1)
-      return t.2
+      scope s0: function "apply" @"test.em":2:7..2:16
+      let t.2: unit = apply f.0(x.1) @"test.em":2:13
+      return t.2 @"test.em":2:13
     }
     fn main(p.0: unit) -> unit {
-      let s.1: obj = const "a"
-      let t.2: unit = call "apply@[String, Unit]"(&main$extern0, s.1)
-      let s.3: obj = const "b"
-      let t.4: unit = apply &main$extern1(s.3)
-      return t.4
+      scope s0: function "main" @"test.em":5:6..8:10
+      let s.1: obj = const "a" @"test.em":6:17
+      let t.2: unit = call "apply@[String, Unit]"(&main$extern0, s.1) @"test.em":6:3
+      let s.3: obj = const "b" @"test.em":8:7
+      let t.4: unit = apply &main$extern1(s.3) @"test.em":8:3
+      return t.4 @"test.em":8:3
     }
     internal uniform from 0 fn main$extern0(p.0: obj) -> unit {
       let t.1: unit = extern Prelude.println(p.0) @"test.em":6:9
@@ -244,14 +247,14 @@ fn each_reference_to_an_extern_as_a_value_gets_its_own_wrapper() {
 
 #[test]
 fn the_file_table_holds_only_the_paths_that_positions_use() {
-    // `Prelude.not` は extern を呼ばないので、Prelude のパスは位置に使われず、表に入らない。位置付きの表示を読み直すと
-    // `@"…"` のパスから表を作り直す。このプログラムではパスが1つなので同じ表に戻るが、表の順は一般には変わりうる。
-    // 持ち上げた関数は外側の関数を変換する間にパスを入れ、表示では後ろに並ぶためである
+    // 本体を持つ関数は、どの文も位置を持つ。そのため、`Prelude.not`と`main`のパスが表に入る。translateが作る
+    // `entry$main`は位置を持たない。位置付きの表示を読み直すと、`@"…"`のパスから表を作り直す。translateは
+    // 関数の順に本体のパスを表に入れ、表示も関数の順に並ぶので、同じ表に戻る
     let text =
         "main : Unit -> <IO> Unit\nmain () = if not True then println \"a\" else println \"b\"";
     let program = eml_test_support::core_until(text, Pass::Translate);
-    assert_eq!(program.files, ["test.em"]);
-    let read = parse(&pretty_with_positions(&program)).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(program.files, ["<std>/Prelude.em", "test.em"]);
+    let read = parse(&pretty_with_origins(&program)).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(read.files, program.files);
 }
 
@@ -830,7 +833,7 @@ fn a_thousand_shared_arms_are_translated_without_deep_recursion() {
     let jumps = pick
         .blocks
         .iter()
-        .filter(|block| matches!(block.term, Term::Jump { .. }))
+        .filter(|block| matches!(block.term.kind, TermKind::Jump { .. }))
         .count();
     // `(_, i)` の枝と最後の枝に、それぞれ2本ずつ
     assert_eq!(jumps, 2 * (COUNT + 1));
@@ -1877,24 +1880,25 @@ fn arrows_with_different_masks_are_applied_apart() {
 #[test]
 fn a_saturated_fork_join_is_a_par_call() {
     let text = "import Std.Par\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let (y, m) = Par.par (fn () -> 0.25) (fn () -> 7)\n  println (show (y, m))";
-    insta::assert_snapshot!(function(&core_text_with_positions(text), "Std.Par.par@[Float, Int]"), @r#"
+    insta::assert_snapshot!(function(&core_text_with_origins(text), "Std.Par.par@[Float, Int]"), @r#"
     fn "Std.Par.par@[Float, Int]"(f.0: tobj poly, g.1: tobj poly) -> (,){float, int} {
-      let c.2: tobj poly = closure "Std.Par.par@[Float, Int]$lambda0"(f.0)
-      let c.3: tobj poly = closure "Std.Par.par@[Float, Int]$lambda1"(g.1)
+      scope s0: std function "Std.Par.par" @"<std>/Par.em":15:5..19:28
+      let c.2: tobj poly = closure "Std.Par.par@[Float, Int]$lambda0"(f.0) @"<std>/Par.em":16:20
+      let c.3: tobj poly = closure "Std.Par.par@[Float, Int]$lambda1"(g.1) @"<std>/Par.em":16:43
       let t.4: (,){obj, obj} = par (,) #0(c.2, c.3) @"<std>/Par.em":16:9
-      unpack t.4 (,) #0(l.5: obj, r.6: obj)
-      switch l.5 Prelude.Result { #0(m.7: obj) -> b1, #1(a.8: float) -> b2 }
+      unpack t.4 (,) #0(l.5: obj, r.6: obj) @"<std>/Par.em":16:3
+      switch l.5 Prelude.Result { #0(m.7: obj) -> b1, #1(a.8: float) -> b2 } @"<std>/Par.em":16:3
     b1:
       let t.12: (,){float, int} = extern Prelude.panic(m.7) @"<std>/Par.em":18:21
-      return t.12
+      return t.12 @"<std>/Par.em":18:21
     b2:
-      switch r.6 Prelude.Result { #0(m.9: obj) -> b3, #1(b.10: int) -> b4 }
+      switch r.6 Prelude.Result { #0(m.9: obj) -> b3, #1(b.10: int) -> b4 } @"<std>/Par.em":16:3
     b3:
       let t.13: (,){float, int} = extern Prelude.panic(m.9) @"<std>/Par.em":19:21
-      return t.13
+      return t.13 @"<std>/Par.em":19:21
     b4:
-      let d.11: (,){float, int} = con (,) #0(a.8, b.10)
-      return d.11
+      let d.11: (,){float, int} = con (,) #0(a.8, b.10) @"<std>/Par.em":17:23
+      return d.11 @"<std>/Par.em":17:23
     }
     "#);
 }
@@ -3085,14 +3089,14 @@ fn a_linear_constructor_variable_used_on_another_path_is_not_opened() {
         for function in &program.functions {
             for block in &function.blocks {
                 for stmt in &block.stmts {
-                    if let Stmt::Dup(var) | Stmt::Decref(var) = stmt {
+                    if let StmtKind::Dup(var) | StmtKind::Decref(var) = &stmt.kind {
                         let info = &function.vars[var.0 as usize];
                         assert_eq!(
                             info.mark,
                             Mark::Unr,
                             "{}: {} of {}\n{}",
                             function.name,
-                            if matches!(stmt, Stmt::Dup(_)) {
+                            if matches!(&stmt.kind, StmtKind::Dup(_)) {
                                 "dup"
                             } else {
                                 "decref"

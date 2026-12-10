@@ -4,9 +4,11 @@
 
 use std::mem;
 
-use crate::{Block, CoreFn, Rhs, Stmt, Term};
+use crate::{Block, CoreFn, Rhs, Stmt, StmtKind, Term, TermKind};
+use eml_lir::origins::{At, Scope, ScopeId, SourceId};
 use eml_lir::{
-    Atom, BlockId, Case, CasePattern, FALSE, LayoutId, Mark, Repr, TRUE, VarId, VarInfo, push_var,
+    Atom, BlockId, Case, CasePattern, FALSE, LayoutId, Loc, Mark, Repr, TRUE, VarId, VarInfo,
+    push_var,
 };
 
 /// 値の渡し先になる、まだブロックになっていない位置。そこへ向かう開いたままのブロックを集め、ラベルを持つ式を
@@ -17,8 +19,9 @@ pub(crate) struct Label(usize);
 struct LabelState {
     /// ラベルをブロックとして置くときに作る引数。向かうブロックが1本なら作らない。
     params: Vec<VarInfo>,
-    /// ラベルへ向かう開いたままのブロックと、そこから渡す値。
-    pending: Vec<(BlockId, Vec<Atom>)>,
+    /// ラベルへ向かう開いたままのブロックと、そこから渡す値と、手放したときの出どころ。ラベルを置くときの`jump`は、
+    /// この出どころを持つ。
+    pending: Vec<(BlockId, Vec<Atom>, At)>,
     resolved: bool,
 }
 
@@ -35,6 +38,8 @@ pub(crate) struct FnBuilder {
     /// 文を足すブロック。終端を置くか、ラベルへ向かうと `None` になる。
     current: Option<BlockId>,
     labels: Vec<LabelState>,
+    /// 足す文と終端の出どころ(docs/spec/lir.mdの「出どころ」)。
+    at: At,
 }
 
 impl FnBuilder {
@@ -45,6 +50,8 @@ impl FnBuilder {
             blocks: Vec::new(),
             current: None,
             labels: Vec::new(),
+            // 作るのは根のスコープだけで、位置は変換が式に入るときに置く
+            at: At::unplaced(ScopeId::ROOT),
         };
         let entry = builder.new_block();
         builder.reopen(entry);
@@ -58,8 +65,30 @@ impl FnBuilder {
     /// `rhs` の結果を新しい変数に束縛する。
     pub(crate) fn bind(&mut self, info: VarInfo, rhs: Rhs) -> VarId {
         let var = self.var(info);
-        self.emit(Stmt::Let { var, rhs });
+        self.emit(StmtKind::Let { var, rhs });
         var
+    }
+
+    /// `rhs`の結果を新しい変数に束縛する。位置`at`があれば、文は今のスコープでその位置を持つ。実行時エラーの位置が
+    /// 呼び出しの位置になる(docs/spec/core-ir.mdの「位置」)。
+    pub(crate) fn bind_at(&mut self, at: Option<Loc>, info: VarInfo, rhs: Rhs) -> VarId {
+        let Some(loc) = at else {
+            return self.bind(info, rhs);
+        };
+        let previous = self.set_at(At::at(loc, self.at.scope));
+        let var = self.bind(info, rhs);
+        self.set_at(previous);
+        var
+    }
+
+    /// これから足す文と終端の出どころ。
+    pub(crate) fn at(&self) -> At {
+        self.at
+    }
+
+    /// これから足す文と終端の出どころを`at`にし、前の出どころを返す。
+    pub(crate) fn set_at(&mut self, at: At) -> At {
+        std::mem::replace(&mut self.at, at)
     }
 
     pub(crate) fn mark(&self, var: VarId) -> Mark {
@@ -77,16 +106,18 @@ impl FnBuilder {
         var
     }
 
-    pub(crate) fn emit(&mut self, stmt: Stmt) {
+    pub(crate) fn emit(&mut self, kind: StmtKind) {
         let block = self.current.expect("statements go into an open block");
-        self.blocks[block.0 as usize].stmts.push(stmt);
+        self.blocks[block.0 as usize]
+            .stmts
+            .push(Stmt::new(self.at, kind));
     }
 
     /// 真偽値 `value` で分かれる `switch` で、今のブロックを閉じる。`layout` は `Bool` の配置である。
     /// (`False` の行き先, `True` の行き先) の順に新しいブロックを作って返す。
     pub(crate) fn branch_bool(&mut self, value: Atom, layout: LayoutId) -> (BlockId, BlockId) {
         let (on_false, on_true) = (self.new_block(), self.new_block());
-        self.terminate(Term::Switch {
+        self.terminate(TermKind::Switch {
             scrutinee: value,
             layout: Some(layout),
             cases: vec![
@@ -107,12 +138,12 @@ impl FnBuilder {
     }
 
     /// 今のブロックを終端で閉じる。
-    pub(crate) fn terminate(&mut self, term: Term) {
+    pub(crate) fn terminate(&mut self, kind: TermKind) {
         let block = self
             .current
             .take()
             .expect("a terminator closes an open block");
-        self.blocks[block.0 as usize].term = Some(term);
+        self.blocks[block.0 as usize].term = Some(Term::new(self.at, kind));
     }
 
     /// 開いたままの新しいブロックを置く。今のブロックは変えない。`switch` の行き先に使う。
@@ -166,7 +197,7 @@ impl FnBuilder {
             "a jump passes one value per parameter"
         );
         let block = self.current.take().expect("a jump leaves an open block");
-        state.pending.push((block, args));
+        state.pending.push((block, args, self.at));
     }
 
     /// ラベルへ向かうブロックの数で扱いを決め、ラベルの引数の値を返す (docs/spec/core-ir.md)。
@@ -179,7 +210,7 @@ impl FnBuilder {
         match pending.len() {
             0 => None,
             1 => {
-                let (block, args) = pending.pop().expect("one block");
+                let (block, args, _) = pending.pop().expect("one block");
                 self.reopen(block);
                 Some(args)
             }
@@ -187,10 +218,11 @@ impl FnBuilder {
         }
     }
 
-    fn place(&mut self, label: Label, pending: Vec<(BlockId, Vec<Atom>)>) -> Vec<Atom> {
+    fn place(&mut self, label: Label, pending: Vec<(BlockId, Vec<Atom>, At)>) -> Vec<Atom> {
         let target = self.new_block();
-        for (block, args) in pending {
-            self.blocks[block.0 as usize].term = Some(Term::Jump { target, args });
+        for (block, args, at) in pending {
+            self.blocks[block.0 as usize].term =
+                Some(Term::new(at, TermKind::Jump { target, args }));
         }
         let params: Vec<VarId> = mem::take(&mut self.labels[label.0].params)
             .into_iter()
@@ -208,7 +240,9 @@ impl FnBuilder {
     /// 印の互換は推移的でないので、`a` が定数か、`a` の印が `p` の印と同じときだけ変える
     /// (docs/spec/lir.md の「Kind の印」、docs/spec/core-ir.md の「変換の規則」)。
     /// `internal` は内部の関数の印 (`CoreFn::internal`) である。作る関数は一様な位置を持たない。一様な位置を
-    /// 持つ関数は、呼ぶ側が `split` を付ける。
+    /// 持つ関数は、呼ぶ側が`split`を付ける。関数は`root`を根のソースに持つスコープだけを表に持つ。ソースは呼ぶ側が
+    /// 決める (docs/spec/core-ir.mdの「位置」、docs/spec/lir.mdの「出どころ」)。`return`に変えた`jump`は、`jump`の
+    /// 出どころを保つ。
     pub(crate) fn finish(
         self,
         name: String,
@@ -216,6 +250,7 @@ impl FnBuilder {
         yields: bool,
         ret: Repr,
         ret_mark: Mark,
+        root: SourceId,
     ) -> CoreFn {
         debug_assert!(
             self.labels.iter().all(|label| label.pending.is_empty()),
@@ -224,15 +259,17 @@ impl FnBuilder {
         let mut blocks: Vec<Slot> = self.blocks;
         let mut jumps_into: Vec<Vec<usize>> = vec![Vec::new(); blocks.len()];
         for (index, slot) in blocks.iter().enumerate() {
-            if let Some(Term::Jump { target, args: _ }) = &slot.term {
+            if let Some(TermKind::Jump { target, args: _ }) =
+                slot.term.as_ref().map(|term| &term.kind)
+            {
                 jumps_into[target.0 as usize].push(index);
             }
         }
         let mut removed = vec![false; blocks.len()];
         for index in (1..blocks.len()).rev() {
             let slot = &blocks[index];
-            let param = match (&slot.term, &slot.params[..]) {
-                (Some(Term::Return(Atom::Var(value))), &[param])
+            let param = match (slot.term.as_ref().map(|term| &term.kind), &slot.params[..]) {
+                (Some(TermKind::Return(Atom::Var(value))), &[param])
                     if slot.stmts.is_empty() && *value == param =>
                 {
                     param
@@ -242,7 +279,9 @@ impl FnBuilder {
             let mark = self.vars[param.0 as usize].mark;
             let mut kept = false;
             for &source in &jumps_into[index] {
-                let Some(Term::Jump { target: _, args }) = &blocks[source].term else {
+                let Some(TermKind::Jump { target: _, args }) =
+                    blocks[source].term.as_ref().map(|term| &term.kind)
+                else {
                     unreachable!("the source jumps into the forwarded block");
                 };
                 let [value] = args[..] else {
@@ -253,7 +292,8 @@ impl FnBuilder {
                     Atom::Int(_) | Atom::Float(_) | Atom::Unit | Atom::Tag(_) | Atom::Fn(_) => true,
                 };
                 if forwards {
-                    blocks[source].term = Some(Term::Return(value));
+                    let term = blocks[source].term.as_mut().expect("the source is closed");
+                    term.kind = TermKind::Return(value);
                 } else {
                     kept = true;
                 }
@@ -274,7 +314,8 @@ impl FnBuilder {
             .filter(|(_, gone)| !gone)
             .map(|(slot, _)| {
                 let mut term = slot.term.expect("every block is closed");
-                term.for_each_successor_mut(|target| *target = renumbered[target.0 as usize]);
+                term.kind
+                    .for_each_successor_mut(|target| *target = renumbered[target.0 as usize]);
                 Block {
                     params: slot.params,
                     stmts: slot.stmts,
@@ -282,6 +323,10 @@ impl FnBuilder {
                 }
             })
             .collect();
+        let scopes = vec![Scope {
+            source: root,
+            parent: None,
+        }];
         CoreFn {
             name,
             internal,
@@ -292,6 +337,7 @@ impl FnBuilder {
             ret,
             ret_mark,
             blocks,
+            scopes,
         }
     }
 }
@@ -316,7 +362,7 @@ mod tests {
             builder.new_block(),
             builder.new_block(),
         );
-        builder.terminate(Term::Switch {
+        builder.terminate(TermKind::Switch {
             scrutinee: Atom::Var(n),
             layout: None,
             cases: vec![
@@ -347,16 +393,116 @@ mod tests {
         else {
             unreachable!("the label has one parameter");
         };
-        builder.terminate(Term::Return(param));
-        let function = builder.finish("f".to_string(), false, false, Repr::TObj, Mark::Poly);
-        let terms: Vec<&Term> = function.blocks.iter().map(|block| &block.term).collect();
-        assert_eq!(terms[1], &Term::Return(Atom::Var(same)));
-        assert!(matches!(terms[2], Term::Jump { args, .. } if args == &[Atom::Var(other)]));
-        assert_eq!(terms[3], &Term::Return(Atom::Unit));
+        builder.terminate(TermKind::Return(param));
+        let function = builder.finish(
+            "f".to_string(),
+            false,
+            false,
+            Repr::TObj,
+            Mark::Poly,
+            SourceId(0),
+        );
+        let terms: Vec<&TermKind> = function
+            .blocks
+            .iter()
+            .map(|block| &block.term.kind)
+            .collect();
+        assert_eq!(terms[1], &TermKind::Return(Atom::Var(same)));
+        assert!(matches!(terms[2], TermKind::Jump { args, .. } if args == &[Atom::Var(other)]));
+        assert_eq!(terms[3], &TermKind::Return(Atom::Unit));
         assert_eq!(
             function.blocks.len(),
             5,
             "the parameter's block stays for `h`"
         );
+    }
+
+    fn at(line: u32) -> At {
+        At::at(
+            eml_lir::Loc {
+                file: 0,
+                line: std::num::NonZeroU32::new(line).unwrap(),
+                column: 1,
+            },
+            eml_lir::ScopeId::ROOT,
+        )
+    }
+
+    /// ラベルを置くときの`jump`は、そのブロックを手放したときの出どころを持つ。ラベルの後の文は、置いたときの今の
+    /// 出どころを持つ。`return`だけのブロックへの`jump`を`return`に変えても、`jump`の出どころを保つ
+    /// (docs/spec/lir.mdの「出どころ」)。
+    #[test]
+    fn a_jump_to_a_label_keeps_the_origin_of_its_block() {
+        let mut builder = FnBuilder::new();
+        let n = builder.param(VarInfo::new("n", Repr::Int, Mark::Unr));
+        let x = builder.param(VarInfo::new("x", Repr::TObj, Mark::Poly));
+        builder.set_at(at(1));
+        let (zero, rest) = (builder.new_block(), builder.new_block());
+        builder.terminate(TermKind::Switch {
+            scrutinee: Atom::Var(n),
+            layout: None,
+            cases: vec![Case {
+                pattern: CasePattern::Int(0),
+                fields: Vec::new(),
+                target: zero,
+            }],
+            default: Some(rest),
+        });
+        // 値を渡すラベルと、`return`だけのブロックになるラベル
+        let join = builder.new_label(Vec::new());
+        let exit = builder.new_label(vec![VarInfo::new("p", Repr::TObj, Mark::Poly)]);
+        for (block, line) in [(zero, 2), (rest, 3)] {
+            builder.reopen(block);
+            builder.set_at(at(line));
+            builder.jump(join, Vec::new());
+        }
+        builder.set_at(at(4));
+        builder.resolve(join).expect("two blocks jump to the label");
+        let (left, right) = (builder.new_block(), builder.new_block());
+        builder.terminate(TermKind::Switch {
+            scrutinee: Atom::Var(n),
+            layout: None,
+            cases: vec![Case {
+                pattern: CasePattern::Int(1),
+                fields: Vec::new(),
+                target: left,
+            }],
+            default: Some(right),
+        });
+        for (block, line) in [(left, 5), (right, 6)] {
+            builder.reopen(block);
+            builder.set_at(at(line));
+            builder.jump(exit, vec![Atom::Var(x)]);
+        }
+        builder.set_at(at(7));
+        let [param] = builder.resolve(exit).expect("two blocks jump to the label")[..] else {
+            unreachable!("the label has one parameter");
+        };
+        builder.terminate(TermKind::Return(param));
+        let function = builder.finish(
+            "f".to_string(),
+            false,
+            false,
+            Repr::TObj,
+            Mark::Poly,
+            SourceId(0),
+        );
+        let terms: Vec<(&TermKind, u32)> = function
+            .blocks
+            .iter()
+            .map(|block| {
+                (
+                    &block.term.kind,
+                    block.term.at.loc.map_or(0, |loc| loc.line.get()),
+                )
+            })
+            .collect();
+        assert!(matches!(terms[0], (TermKind::Switch { .. }, 1)));
+        assert!(matches!(terms[1], (TermKind::Jump { .. }, 2)));
+        assert!(matches!(terms[2], (TermKind::Jump { .. }, 3)));
+        assert!(matches!(terms[3], (TermKind::Switch { .. }, 4)));
+        assert!(matches!(terms[4], (TermKind::Return(_), 5)));
+        assert!(matches!(terms[5], (TermKind::Return(_), 6)));
+        assert_eq!(terms.len(), 6, "the forwarded block is removed");
     }
 }

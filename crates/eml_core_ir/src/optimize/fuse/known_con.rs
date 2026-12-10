@@ -10,8 +10,10 @@
 //! どの規則も関数自身のコードだけを読むので、書き換えた後のコードは名前で決まる (docs/spec/lir.mdの「追記」)。
 
 use crate::optimize::known::{Callee, KnownClosure, apply_rewritable, known_closures, replace};
-use crate::{Block, Call, CoreFn, Rhs, Stmt, Term};
-use eml_lir::{Atom, BlockId, Case, CasePattern, Ctor, Mark, Structs, VarId, push_var};
+use crate::{Block, Call, CoreFn, Rhs, Stmt, StmtKind, Term, TermKind};
+use eml_lir::{
+    At, Atom, BlockId, Case, CasePattern, Ctor, Mark, ScopeId, Structs, VarId, push_var,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// `con` が束縛した変数と、そのコンストラクタと引数。
@@ -20,8 +22,8 @@ pub(super) fn known_cons(function: &CoreFn) -> FxHashMap<VarId, (Ctor, Vec<Atom>
         .blocks
         .iter()
         .flat_map(|block| &block.stmts)
-        .filter_map(|stmt| match stmt {
-            Stmt::Let {
+        .filter_map(|stmt| match &stmt.kind {
+            StmtKind::Let {
                 var,
                 rhs: Rhs::Con { ctor, args },
             } => Some((*var, (*ctor, args.clone()))),
@@ -42,8 +44,8 @@ pub(super) fn uses(function: &CoreFn) -> Vec<usize> {
         block
             .stmts
             .iter()
-            .for_each(|stmt| stmt.for_each_atom(&mut count));
-        block.term.for_each_atom(&mut count);
+            .for_each(|stmt| stmt.kind.for_each_atom(&mut count));
+        block.term.kind.for_each_atom(&mut count);
     }
     uses
 }
@@ -129,12 +131,12 @@ pub(super) fn resolve_known(function: &mut CoreFn, structs: &Structs) -> bool {
     let uses = uses(function);
     let mut opened = FxHashSet::default();
     for index in 0..function.blocks.len() {
-        let Term::Switch {
+        let TermKind::Switch {
             scrutinee,
             layout,
             cases,
             default,
-        } = &function.blocks[index].term
+        } = &function.blocks[index].term.kind
         else {
             continue;
         };
@@ -162,17 +164,17 @@ pub(super) fn resolve_known(function: &mut CoreFn, structs: &Structs) -> bool {
             args.clone()
         };
         function.blocks[target.0 as usize].params = fields;
-        function.blocks[index].term = Term::Jump { target, args };
+        function.blocks[index].term.kind = TermKind::Jump { target, args };
         opened.insert(var);
     }
     let mut splits: Vec<Vec<(usize, Vec<Atom>)>> = vec![Vec::new(); function.blocks.len()];
     for (index, block) in function.blocks.iter().enumerate() {
         for (position, stmt) in block.stmts.iter().enumerate() {
-            let Stmt::Unpack {
+            let StmtKind::Unpack {
                 value,
                 ctor,
                 fields,
-            } = stmt
+            } = &stmt.kind
             else {
                 continue;
             };
@@ -213,31 +215,39 @@ fn split_at_unpacks(function: &mut CoreFn, splits: Vec<Vec<(usize, Vec<Atom>)>>)
             stmts,
             mut term,
         } = block;
-        term.for_each_successor_mut(|target| *target = BlockId(starts[target.0 as usize]));
+        term.kind
+            .for_each_successor_mut(|target| *target = BlockId(starts[target.0 as usize]));
         let mut current = Block {
             params,
             stmts: Vec::new(),
-            term: Term::Return(Atom::Unit),
+            term: Term::new(At::unplaced(ScopeId::ROOT), TermKind::Return(Atom::Unit)),
         };
         let mut piece = starts[index];
         let mut splits = splits.into_iter().peekable();
         for (position, stmt) in stmts.into_iter().enumerate() {
             match splits.next_if(|(at, _)| *at == position) {
                 Some((_, args)) => {
-                    let Stmt::Unpack { fields, .. } = stmt else {
+                    let at = stmt.at;
+                    let StmtKind::Unpack { fields, .. } = stmt.kind else {
                         unreachable!("a split is at an unpack");
                     };
                     piece += 1;
-                    current.term = Term::Jump {
-                        target: BlockId(piece),
-                        args,
-                    };
+                    current.term = Term::new(
+                        at,
+                        TermKind::Jump {
+                            target: BlockId(piece),
+                            args,
+                        },
+                    );
                     out.push(std::mem::replace(
                         &mut current,
                         Block {
                             params: fields,
                             stmts: Vec::new(),
-                            term: Term::Return(Atom::Unit),
+                            term: Term::new(
+                                At::unplaced(ScopeId::ROOT),
+                                TermKind::Return(Atom::Unit),
+                            ),
                         },
                     ));
                 }
@@ -254,7 +264,7 @@ fn split_at_unpacks(function: &mut CoreFn, splits: Vec<Vec<(usize, Vec<Atom>)>>)
 fn drop_cons(function: &mut CoreFn, opened: &FxHashSet<VarId>) {
     for block in &mut function.blocks {
         block.stmts.retain(
-            |stmt| !matches!(stmt, Stmt::Let { var, rhs: Rhs::Con { .. } } if opened.contains(var)),
+            |stmt| !matches!(&stmt.kind, StmtKind::Let { var, rhs: Rhs::Con { .. } } if opened.contains(var)),
         );
     }
 }
@@ -275,8 +285,8 @@ fn entry(uses: &[usize], block: &Block) -> Option<Entry> {
         }
         _ => None,
     };
-    match (&block.stmts[..], &block.term) {
-        ([], Term::Switch { scrutinee, .. }) => {
+    match (block.stmts.first().map(|stmt| &stmt.kind), &block.term.kind) {
+        (None, TermKind::Switch { scrutinee, .. }) => {
             let Atom::Var(scrutinee) = *scrutinee else {
                 return None;
             };
@@ -288,7 +298,7 @@ fn entry(uses: &[usize], block: &Block) -> Option<Entry> {
                 .all(|(at, &param)| at == position || uses[param.0 as usize] == 0);
             others_unused.then_some(Entry::Switch(position))
         }
-        ([Stmt::Unpack { value, .. }, ..], _) => only_use(Atom::Var(*value)).map(Entry::Unpack),
+        (Some(StmtKind::Unpack { value, .. }), _) => only_use(Atom::Var(*value)).map(Entry::Unpack),
         _ => None,
     }
 }
@@ -319,7 +329,7 @@ pub(super) fn thread_jumps(function: &mut CoreFn, structs: &Structs) -> bool {
     let mut opened = FxHashSet::default();
     let mut changed = false;
     for index in 0..count {
-        let Term::Jump { target, args } = &function.blocks[index].term else {
+        let TermKind::Jump { target, args } = &function.blocks[index].term.kind else {
             continue;
         };
         let (target, args) = (target.0 as usize, args.clone());
@@ -339,8 +349,9 @@ pub(super) fn thread_jumps(function: &mut CoreFn, structs: &Structs) -> bool {
             ),
         };
         if let Some((jump, con)) = threaded {
-            let old = std::mem::replace(&mut function.blocks[index].term, jump);
-            retally(&mut uses, &old, &function.blocks[index].term);
+            // つなぎ替えた`jump`は元の`jump`の出どころを保つ
+            let old = std::mem::replace(&mut function.blocks[index].term.kind, jump);
+            retally(&mut uses, &old, &function.blocks[index].term.kind);
             opened.extend(con);
             changed = true;
         }
@@ -361,13 +372,13 @@ fn thread_switch(
     target: usize,
     args: &[Atom],
     position: usize,
-) -> Option<(Term, Option<VarId>)> {
-    let Term::Switch {
+) -> Option<(TermKind, Option<VarId>)> {
+    let TermKind::Switch {
         layout,
         cases,
         default,
         ..
-    } = &function.blocks[target].term
+    } = &function.blocks[target].term.kind
     else {
         unreachable!("the entry is a switch");
     };
@@ -401,12 +412,12 @@ fn thread_switch(
     let chosen = chosen.0 as usize;
     let block = &function.blocks[chosen];
     if let (
-        [],
-        Term::Jump {
+        true,
+        TermKind::Jump {
             target: next,
             args: forwarded,
         },
-    ) = (&block.stmts[..], &block.term)
+    ) = (block.stmts.is_empty(), &block.term.kind)
         && used_only_in(uses, block, &fields)
     {
         let substitution: FxHashMap<VarId, Atom> =
@@ -430,18 +441,25 @@ fn thread_switch(
         .map(|&field| jump_arg(function, uses, field))
         .collect();
     let join = BlockId((function.blocks.len() + added.len()) as u32);
+    // 辺のブロックの`jump`はブロックの入口に足す終端なので、移す本体の最初の文か終端の出どころを持つ
+    // (docs/spec/lir.mdの「出どころ」)
+    let moved = &function.blocks[chosen];
+    let entered = moved.stmts.first().map_or(moved.term.at, |stmt| stmt.at);
     let body = std::mem::replace(
         &mut function.blocks[chosen],
         Block {
             params: Vec::new(),
             stmts: Vec::new(),
-            term: Term::Jump {
-                target: join,
-                args: copies.iter().map(|&copy| Atom::Var(copy)).collect(),
-            },
+            term: Term::new(
+                entered,
+                TermKind::Jump {
+                    target: join,
+                    args: copies.iter().map(|&copy| Atom::Var(copy)).collect(),
+                },
+            ),
         },
     );
-    if let Term::Switch { cases, .. } = &mut function.blocks[target].term
+    if let TermKind::Switch { cases, .. } = &mut function.blocks[target].term.kind
         && let Some(case) = cases
             .iter_mut()
             .find(|case| case.target.0 as usize == chosen)
@@ -457,7 +475,7 @@ fn thread_switch(
         },
     ));
     Some((
-        Term::Jump {
+        TermKind::Jump {
             target: join,
             args: values,
         },
@@ -472,12 +490,12 @@ fn thread_switch(
 /// ほかの行き先の使いは許す。
 fn scrutinee_skipped(function: &CoreFn, uses: &[usize], target: usize, chosen: BlockId) -> bool {
     let block = &function.blocks[target];
-    let Term::Switch {
+    let TermKind::Switch {
         scrutinee: Atom::Var(scrutinee),
         cases,
         default,
         ..
-    } = &block.term
+    } = &block.term.kind
     else {
         return false;
     };
@@ -506,8 +524,8 @@ fn uses_in(block: &Block, var: VarId) -> usize {
     block
         .stmts
         .iter()
-        .for_each(|stmt| stmt.for_each_atom(&mut add));
-    block.term.for_each_atom(&mut add);
+        .for_each(|stmt| stmt.kind.for_each_atom(&mut add));
+    block.term.kind.for_each_atom(&mut add);
     count
 }
 
@@ -522,14 +540,14 @@ fn thread_unpack(
     target: usize,
     args: &[Atom],
     position: usize,
-) -> Option<(Term, Option<VarId>)> {
+) -> Option<(TermKind, Option<VarId>)> {
     let (var, (ctor, values)) = single_con(known, uses, args[position])?;
     let block = &function.blocks[target];
-    let Stmt::Unpack {
+    let StmtKind::Unpack {
         ctor: unpacked,
         fields,
         ..
-    } = &block.stmts[0]
+    } = &block.stmts[0].kind
     else {
         unreachable!("the entry is an unpack");
     };
@@ -537,12 +555,12 @@ fn thread_unpack(
         return None;
     }
     if let (
-        [_],
-        Term::Jump {
+        1,
+        TermKind::Jump {
             target: next,
             args: forwarded,
         },
-    ) = (&block.stmts[..], &block.term)
+    ) = (block.stmts.len(), &block.term.kind)
         && used_only_in(uses, block, fields)
         && used_only_in(uses, block, &block.params)
     {
@@ -569,6 +587,8 @@ fn thread_unpack(
     }
     let values = values.clone();
     let fields = fields.clone();
+    // 作り直す`unpack`と、ブロックをそこで分ける`jump`は、元の`unpack`の出どころを持つ
+    let unpacked_at = block.stmts[0].at;
     let join = BlockId((function.blocks.len() + added.len()) as u32);
     let params = function.blocks[target].params.clone();
     let renamed: Vec<VarId> = params
@@ -590,21 +610,27 @@ fn thread_unpack(
         &mut function.blocks[target],
         Block {
             params: renamed.clone(),
-            stmts: vec![Stmt::Unpack {
-                value: params[position],
-                ctor: *ctor,
-                fields: copies.clone(),
-            }],
-            term: Term::Jump {
-                target: join,
-                args: renamed
-                    .iter()
-                    .enumerate()
-                    .filter(|&(at, _)| at != position)
-                    .map(|(_, &param)| Atom::Var(param))
-                    .chain(copies.iter().map(|&copy| Atom::Var(copy)))
-                    .collect(),
-            },
+            stmts: vec![Stmt::new(
+                unpacked_at,
+                StmtKind::Unpack {
+                    value: params[position],
+                    ctor: *ctor,
+                    fields: copies.clone(),
+                },
+            )],
+            term: Term::new(
+                unpacked_at,
+                TermKind::Jump {
+                    target: join,
+                    args: renamed
+                        .iter()
+                        .enumerate()
+                        .filter(|&(at, _)| at != position)
+                        .map(|(_, &param)| Atom::Var(param))
+                        .chain(copies.iter().map(|&copy| Atom::Var(copy)))
+                        .collect(),
+                },
+            ),
         },
     );
     body.stmts.remove(0);
@@ -630,7 +656,7 @@ fn thread_unpack(
     ));
     let jumped = others.chain(values).collect();
     Some((
-        Term::Jump {
+        TermKind::Jump {
             target: join,
             args: jumped,
         },
@@ -651,14 +677,14 @@ fn forward(
     substitution: &FxHashMap<VarId, Atom>,
     values: &[Atom],
     con: Option<VarId>,
-) -> Option<(Term, Option<VarId>)> {
+) -> Option<(TermKind, Option<VarId>)> {
     let args = substituted(forwarded, substitution);
     let fits = args
         .iter()
         .zip(block_params(function, added, next))
         .all(|(&arg, &param)| passes(function, structs, arg, param))
         && carried(function, values, &args);
-    fits.then_some((Term::Jump { target: next, args }, con))
+    fits.then_some((TermKind::Jump { target: next, args }, con))
 }
 
 /// 直接つなぐ `jump` が、`Unr` でない `con` の引数をどれも渡すか。渡さない引数は捨てることになる (`opens`)。
@@ -695,7 +721,7 @@ fn jump_arg(function: &mut CoreFn, uses: &mut Vec<usize>, var: VarId) -> VarId {
 }
 
 /// 終端を `old` から `new` に替えたときの、使う数の付け替え。
-fn retally(uses: &mut [usize], old: &Term, new: &Term) {
+fn retally(uses: &mut [usize], old: &TermKind, new: &TermKind) {
     old.for_each_atom(|atom| {
         if let Atom::Var(var) = atom {
             uses[var.0 as usize] -= 1;
@@ -752,6 +778,7 @@ fn insert_after(function: &mut CoreFn, added: Vec<(usize, Block)>) {
     for block in &mut out {
         block
             .term
+            .kind
             .for_each_successor_mut(|target| *target = renumber[target.0 as usize]);
     }
     function.blocks = out;
@@ -768,12 +795,12 @@ pub(super) fn call_known_closures(function: &mut CoreFn, callees: &[Callee]) -> 
     let mut applied: FxHashMap<VarId, Vec<bool>> = FxHashMap::default();
     for block in &function.blocks {
         for stmt in &block.stmts {
-            stmt.for_each_atom(|atom| {
+            stmt.kind.for_each_atom(|atom| {
                 if let Atom::Var(var) = atom {
                     *total.entry(var).or_default() += 1;
                 }
             });
-            if let Stmt::Let {
+            if let StmtKind::Let {
                 var,
                 rhs:
                     Rhs::Call {
@@ -785,7 +812,7 @@ pub(super) fn call_known_closures(function: &mut CoreFn, callees: &[Callee]) -> 
                             },
                         mask,
                     },
-            } = stmt
+            } = &stmt.kind
                 && let Some(closure) = closures.get(callee)
             {
                 let rewritable =
@@ -793,7 +820,7 @@ pub(super) fn call_known_closures(function: &mut CoreFn, callees: &[Callee]) -> 
                 applied.entry(*callee).or_default().push(rewritable);
             }
         }
-        block.term.for_each_atom(|atom| {
+        block.term.kind.for_each_atom(|atom| {
             if let Atom::Var(var) = atom {
                 *total.entry(var).or_default() += 1;
             }
@@ -817,17 +844,17 @@ pub(super) fn call_known_closures(function: &mut CoreFn, callees: &[Callee]) -> 
         }
         let mut out = Vec::with_capacity(block.stmts.len());
         for stmt in std::mem::take(&mut block.stmts) {
-            let replaced = match &stmt {
-                Stmt::Let { var, rhs } if applies_known(&stmt, &known) => {
-                    replace(&mut function.vars, &known, callees, *var, rhs)
+            let replaced = match &stmt.kind {
+                StmtKind::Let { var, rhs } if applies_known(&stmt, &known) => {
+                    replace(&mut function.vars, &known, callees, stmt.at, *var, rhs)
                 }
                 _ => None,
             };
             match replaced {
                 Some(stmts) => {
                     changed = true;
-                    produced.extend(stmts.iter().filter_map(|stmt| match stmt {
-                        Stmt::Let {
+                    produced.extend(stmts.iter().filter_map(|stmt| match &stmt.kind {
+                        StmtKind::Let {
                             var,
                             rhs:
                                 Rhs::Call {
@@ -849,8 +876,8 @@ pub(super) fn call_known_closures(function: &mut CoreFn, callees: &[Callee]) -> 
 
 /// 既知の閉包か関数の値への `apply` か。
 fn applies_known(stmt: &Stmt, known: &FxHashMap<VarId, KnownClosure>) -> bool {
-    match stmt {
-        Stmt::Let {
+    match &stmt.kind {
+        StmtKind::Let {
             var: _,
             rhs:
                 Rhs::Call {
@@ -863,5 +890,99 @@ fn applies_known(stmt: &Stmt, known: &FxHashMap<VarId, KnownClosure>) -> bool {
             _ => false,
         },
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// jump threadingが分けたブロックの`jump`の出どころ。`switch`の行き先Cの`jump N(f')`は、Nへ移す本体の最初の
+    /// 文の出どころを受け、文がなければ終端の出どころを受ける。`unpack`で始まるMの`jump N(…)`は、作り直す
+    /// `unpack`と同じく元の`unpack`の出どころを持つ。融合は分けたブロックをすぐにつなぎ直すので、パスの出力では
+    /// 見えない(docs/spec/core-ir.mdの「既知のコンストラクタ」)。
+    #[test]
+    fn threading_gives_the_split_blocks_jumps_their_origins() {
+        let text = "\
+layout Option { None, Some(tobj) }
+fn switched(x.0: tobj) -> tobj {
+  scope s0: function \"switched\" @\"main.em\":1:1..9:9
+  let d.1: tobj = con Option #1(x.0) @\"main.em\":2:3
+  jump b1(d.1) @\"main.em\":3:3
+b1(p.2: tobj):
+  switch p.2 Option { #0 -> b2, #1(y.3: tobj) -> b3 } @\"main.em\":4:3
+b2:
+  return x.0 @\"main.em\":5:5
+b3:
+  let z.4: tobj = con Option #1(y.3) @\"main.em\":6:5
+  return z.4 @\"main.em\":7:5
+}
+fn bare(x.0: tobj) -> tobj {
+  scope s0: function \"bare\" @\"main.em\":1:1..9:9
+  let d.1: tobj = con Option #1(x.0) @\"main.em\":2:3
+  jump b1(d.1) @\"main.em\":3:3
+b1(p.2: tobj):
+  switch p.2 Option { #0 -> b2, #1(y.3: tobj) -> b3 } @\"main.em\":4:3
+b2:
+  return x.0 @\"main.em\":5:5
+b3:
+  return y.3 @\"main.em\":7:5
+}
+fn unpacked(x.0: tobj) -> tobj {
+  scope s0: function \"unpacked\" @\"main.em\":1:1..9:9
+  let d.1: tobj = con Option #1(x.0) @\"main.em\":2:3
+  jump b1(d.1) @\"main.em\":3:3
+b1(p.2: tobj):
+  unpack p.2 Option #1(y.3: tobj) @\"main.em\":4:3
+  let z.4: tobj = con Option #1(y.3) @\"main.em\":6:5
+  return z.4 @\"main.em\":7:5
+}
+";
+        let mut program = crate::parse(text).unwrap_or_else(|error| panic!("{error}"));
+        for function in &mut program.functions {
+            assert!(
+                thread_jumps(function, &program.structs),
+                "{}",
+                function.name
+            );
+        }
+        insta::assert_snapshot!(crate::pretty_with_origins(&program), @r#"
+        layout Option { None, Some(tobj) }
+        fn switched(x.0: tobj) -> tobj {
+          scope s0: function "switched" @"main.em":1:1..9:9
+          jump b4(x.0) @"main.em":3:3
+        b1(p.2: tobj):
+          switch p.2 Option { #0 -> b2, #1(y.5: tobj) -> b3 } @"main.em":4:3
+        b2:
+          return x.0 @"main.em":5:5
+        b3:
+          jump b4(y.5) @"main.em":6:5
+        b4(y.3: tobj):
+          let z.4: tobj = con Option #1(y.3) @"main.em":6:5
+          return z.4 @"main.em":7:5
+        }
+        fn bare(x.0: tobj) -> tobj {
+          scope s0: function "bare" @"main.em":1:1..9:9
+          jump b4(x.0) @"main.em":3:3
+        b1(p.2: tobj):
+          switch p.2 Option { #0 -> b2, #1(y.4: tobj) -> b3 } @"main.em":4:3
+        b2:
+          return x.0 @"main.em":5:5
+        b3:
+          jump b4(y.4) @"main.em":7:5
+        b4(y.3: tobj):
+          return y.3 @"main.em":7:5
+        }
+        fn unpacked(x.0: tobj) -> tobj {
+          scope s0: function "unpacked" @"main.em":1:1..9:9
+          jump b2(x.0) @"main.em":3:3
+        b1(p.2: tobj):
+          unpack p.2 Option #1(y.5: tobj) @"main.em":4:3
+          jump b2(y.5) @"main.em":4:3
+        b2(y.3: tobj):
+          let z.4: tobj = con Option #1(y.3) @"main.em":6:5
+          return z.4 @"main.em":7:5
+        }
+        "#);
     }
 }

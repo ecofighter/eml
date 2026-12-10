@@ -156,7 +156,7 @@
 - `Image { functions: Slice<FnRow>, files: Slice<Str>, data: Slice<DatumRow>, paps: Slice<PapRow>, entries: Slice<CodeRow>, c: Slice<CRow>, panic_effect: u32, io_effect: u32 }`。`Str { ptr, len }`はUTF-8の文字列、`Slice<T> { ptr, len }`は配列で、空の配列はnullのポインタを持ちうる
 - `panic_effect`と`io_effect`は`Prelude.Panic`と`Prelude.IO`のマシンの番号で、プログラムのエフェクトの表にそのエフェクトがなければ`NO_EFFECT` (`u32::MAX`) である。JITのホストがマシンの表から名前 (`ExternEffect::{Panic, Io}`の行の名前) で引いて書く。実行系がこれを読むのは`eml_rt_failed`だけである (「externの失敗」)
 - `FnRow { name, code, size, sites, value }`は関数1つで、名前、コードの範囲`[code, code + size)`、その関数自身のfaultの地点 (文の順)、その関数の静的なクロージャを持つ`DATUM_FN`の行のslot (なければnull。「関数の値」) を持つ。地点は、関数のコードのアドレスと、その関数の`sites`の添字の組で表す。だからプログラムのほかの部分で変わる番号はコードに現れない
-- `SiteRow { file, line, column }`は地点のソースの位置である。`file`は`files`の添字で、`NO_FILE` (`u32::MAX`) は位置のない地点を表す
+- `SiteRow { file, line, column }`は地点のソースの位置で、失敗を上げる文の出どころの位置である ([LIR](lir.md)の「出どころ」)。`file`は`files`の添字で、`NO_FILE` (`u32::MAX`) は位置のない地点を表す
 - 実行系は、コードのアドレスから関数を、`code`の順に並べた行の二分探索で探す。並べるのは読み込みごとに1回で、探すのは冷たい道だけである。どの行の範囲にもないアドレスは、関数`<native code>`として報告する
 - `DatumRow { kind, bits, text, code, slot, items }`は読み込み時の値1つである。`kind`は`DATUM_STRING` (0。中身は`text`)、`DATUM_BIG_INT` (1。`bits`を`i64`として読む)、`DATUM_FLOAT` (2。中身は`bits`)、`DATUM_FN` (3。静的なクロージャで、`bits`は引数の数、`code`はエントリのコード。「関数の値」)、`DATUM_EMPTY_MUT_ARRAY` (4。空の`MutArray`で、中身はない)、`DATUM_EFFECT` (5。エフェクトのマシンの番号で、`bits`)、`DATUM_MASK` (6。マスクの項目で、`items`。「エフェクト」)、`DATUM_SIG` (7。`sig_word`が書けないエントリの署名の語で、`bits`。下の`CodeRow`)、`DATUM_C` (8。`blocking`のCの関数の`CRow`の番地で、`bits`。下の`CRow`) のどれかである。`items`は`Slice<MaskRow>`で、`MaskRow { effect, keep, skip }`は`eml_heap::MaskItem`の欄を持つ項目1つで、`effect`はマシンの番号である。ほかの種類の`items`は空である。`slot`はmoduleの書けるデータの物で、8バイトにそろい、`DATUM_MASK`では`mask_bytes(items.len)` (`MaskItem`の大きさの`items.len`倍) バイト、ほかの種類では8バイトである。1回だけ読み込むマシンでは、実行系はrunごとに、最初のエントリの前に、ヒープの種類 (0から4) の値を凍結した領域に不死の物体として作り、その塊をworkerのヒープに付けて、それぞれの語をそのslotに書く。`DATUM_EFFECT`と`DATUM_SIG`と`DATUM_C`のslotには`bits`をそのまま書き、`DATUM_MASK`のslotには項目を`MaskItem`としてLIRの順に書く。定数は、`eml_runtime::constants`の関数と、文字列には`alloc_string_immortal`で作る。生成したコードは、値をそのslotからのロード1つで読む。セッションは、runごとでなく読み込みごとに1回だけ作って書く (下の「セッション」)
 - `PapRow { rest, code }`は、`rest`個の引数を待つPAPのアダプタ1つのコードである (「関数の値」)
@@ -310,7 +310,7 @@ runは最初に記録した止まりで終わり、どのworkerもループを�
 | `Never { raise }` | 戻らない行の呼び出し。`exit`は`raise`なし、`panic`は自分の位置の行と純粋さを持つ | なし。無条件に冷たいコードへ分岐する | (`raise`があれば`eml$raise(ctx, self, at)`を呼び) 後始末へ進む |
 
 - `self`は関数自身のコードのアドレス (自分の記号の`func_addr`) で、冷たいコードだけがそれを作る。`site`は、関数自身の`FnRow.sites`での位置の行の添字である。この組が場所を表すので、プログラムのほかの部分で変わる番号はコードに現れない (「`Image`」)
-- 位置の行 (`FnRow.sites`の`SiteRow`) は、失敗を上げる文ごとに1つある。`Faults`、`Arith`、上げる`Never`で下ろした`extern`の文で、文の順 (ブロックの順、ブロックの中の文の順) に並ぶ。行は文の位置を持ち、位置のない文なら`file`は`NO_FILE`である。だから位置の行は巻き戻しの地点の一部にだけある。何も上げない地点、つまり`exit`と末尾でない呼び出しは、位置の行を持たない
+- 位置の行 (`FnRow.sites`の`SiteRow`) は、失敗を上げる文ごとに1つある。`Faults`、`Arith`、上げる`Never`で下ろした`extern`の文で、文の順 (ブロックの順、ブロックの中の文の順) に並ぶ。行は文の出どころの位置を持ち、出どころが位置を持たなければ`file`は`NO_FILE`である ([LIR](lir.md)の「出どころ」)。だから位置の行は巻き戻しの地点の一部にだけある。何も上げない地点、つまり`exit`と末尾でない呼び出しは、位置の行を持たない
 - 後始末は、地点ごとの冷たいブロック1つである。地点の直後に所有している変数ごとに、その数だけ`eml_rt_decref`を呼び、生きているtokenごとに`eml_rt_drop_token`を呼び、関数の結果ごとに仮の値を返す。仮の値は、`float`では0.0、`obj`、`tobj`、`unit`と文脈のReprではUnitの語、`int`と`enum`では0、`token`では空のtoken (0) である。呼んだ側は中断か置いた失敗を見るので、仮の値を使わない
 - 着地の印`v`を持つ地点の冷たいブロックは、`yielding.target`をロードして`v`と比べる。等しければ、中断はこのフレームに着地する。サービス`eml_rt_landed(ctx) -> obj`を呼び、それが返すヒープのダミーを持って熱いブロックへ飛ぶ。熱いブロックは`apply`の変数をそれに束縛し直すので、着地したフレームはダミーを値として`prompt$`の呼び出しへ進む。`abort`のバイトは立ったままで、`prompt$`の`yield_finish`が中断を終える。等しくなければ、中断はこのhandleを外す。`eml_rt_ev_last_state(ctx, v)`でhandlerの状態を取り出して`eml_rt_decref`で手放し、その後に地点の後始末へ進む。速いモードの`ev_take_state`は`v`がevidenceであることを前提にするので、これは`v`のReprが`ev`であるという、どのビルドでも確かめるverifierの規則に頼る ([LIR](lir.md)の「verifier」)。`target`をロードするのは冷たい道だけなので、熱い道の費用は`Call`と同じである
 - `eml_rt_landed`は`services.rs`の表`SERVICES`にあり、ヒープのダミーを返すだけである。印を持つ`apply`の結果の語として、着地したフレームにダミーを渡すためである ([LIR](lir.md)の「着地の印」)
@@ -323,6 +323,32 @@ runは最初に記録した止まりで終わり、どのworkerもループを�
 - `unwind::if_aborting`は確かめのただ1つの出し手のまま、呼び出しのような命令のどの後にも使える。emlのコードを走らせうる行の呼び出しの後には、`Faults`の確かめに加えて`Call`の確かめも続く。今の下ろしが下ろす行に、emlのコードを走らせるものはない
 - 速い道の費用: `Call`は、`abort`のバイトのロード1つと、通らない分岐1つだけを足し、比較を持たない。`Faults`は、faultの語のロード1つと、通らない分岐1つだけを足す。`Never`はロードを持たない。`Arith`は、行の展開が持つ失敗の条件の通らない分岐のほかに何も足さない
 - `Arith`では、行の展開が今のブロックを熱い続きへの分岐で終えてから`after_unwind_point`を呼ぶ。Craneliftは、埋めていないブロックから別のブロックへ移ることを許さないからである
+
+## 出どころの表
+
+ネイティブのコードは、設定が求めたときだけ、読み込みごとに出どころの表を1つ作る。表は、その読み込みが定義したプログラムの関数ごとに、コードのバイトのオフセットの範囲から点を引く。点は、文か終端の出どころ ([LIR](lir.md)の「出どころ」)、命令の役割、呼び出し命令なら入る先の組である。プロファイラやバックトレースのように、戻りアドレスや命令のアドレスをソースの位置に戻す道具が読む。
+
+- 表を求めるのは`RunConfig.origins` (`with_origins`。既定は偽) で、それを読むのは`eml_native`だけである。偽なら、下ろしはソースの位置を置かず、表のために何も確保しない。`Image`は、表を作るかによらず同じである
+- 下ろしが文と終端の出どころを読むのは、builderに置く点、位置の行 (`SiteRow`) の中身 (「巻き戻しの地点」)、マシンが読み込みをまたいで比べるダイジェスト ([LIR](lir.md)の「追記」) の3つのためだけである。出どころはコードを変えず、関数の出どころは関数の名前で決まる
+- 点を作るのは`lower/origin.rs`だけである。下ろしは、文か終端を下ろす前と、入口の安全点の前に`FnLower::at(at, role)`を呼ぶ。入口の安全点の出どころは、根のスコープの位置のない出どころで、役割は`Check`である。`at`は今の出どころを覚え、失敗を上げる文の位置の行はそれを読む。表を求めたときは、出どころ、役割、入る先の組に関数の中で番号を振り、その番号をbuilderのソースの位置 (`set_srcloc`) にする。組が同じなら1つの点を分け合う。番号は既定の位置の`0x7fff_ffff`にならない。Craneliftは位置を関数の基準の位置からの差で持ち、差が`0x7fff_ffff`になる位置を既定の位置と見分けられないので、表を求めた下ろしは基準を点0に決める。だから番号は、置いた順によらずそのまま読み戻せる。builderの位置を置くのはこのファイルだけである (`tests/placement.rs`)
+- 欄のあるcaseの行き先のブロックは、最初の文より前に、caseの欄を読むコード (検査モードではその監査も) を持つ。このコードは`switch`のものなので、下ろしはその前に`switch`の出どころを役割`Code`で置く
+- 役割は、命令が文の中のどの部分かで決まる。`at`が置くのは文の最初の部分の役割で、文の種類で決まる。下ろしは、文の中で別の部分に移るときに`FnLower::role`で役割を変える。出どころは変わらない。次の一覧が名指さない部分は、文の最初の部分の役割を受ける
+  - `Code`: 文が計算する命令。インラインの行とアトミックな行、算術と比較、`unpack`、欄の読み出し、文字列の定数、空の`MutArray`の定数 (`empty_mut_array`)、`return`、`jump`、`switch`
+  - `Call`: 引数の用意と呼び出し。直接の呼び出し、`apply` (`eml$apply$<m>`の呼び出しを含む)、節の呼び出し、末尾呼び出し、`par` (`eml_rt_fork`、`eml_rt_left`、`eml_rt_join`と子の適用)、呼ぶ行、Cの関数、`blocking`の受け付けと取り出し
+  - `Alloc`: `con`、`closure`、`evidence`。確保の呼び出し、欄の書き込み、tokenの確かめ、その場での構築を含む
+  - `Rc`: `dup`、`decref`、`release`、`drop_token`、`drop`。インラインの部分と遅い道の呼び出しを含む
+  - `Box`: `box`、`unbox`、構造体の箱を開く文。箱の確保の呼び出しを含む
+  - `Ev`: 節の呼び出しでevidenceと節のエントリを読む部分 (`ev_lookup`と`ev_clause`)、yieldでない基本操作 (`evv`の入れ替えとマスクなど)
+  - `Yield`: yieldの基本操作、呼び出しの後の中断の確かめと着地、地点の後始末のブロック
+  - `Check`: 入口の安全点、インラインの行の失敗の分岐とその`eml$raise`の呼び出し、呼ぶ行と`eml_x_c_handle_new`と`eml_x_c_take`の後のfaultの語の確かめ、Cの関数の引数の範囲の確かめとその冷たい道、検査モードの監査と数の呼び出し。検査モードのアトミックな行はエントリを呼ぶが、役割は速いモードと同じ`Code`で、呼び出しはエントリを入る先に持つ
+- 呼び出し命令の点は入る先を持てる。`FnLower::calling`は、閉包が出す呼び出し命令1つを、今の出どころと役割に入る先を加えた点に置き、その後で前の点に戻す。閉包がブロックを変えても戻す。`call_entry`と監査が出すランタイムのエントリの呼び出しは`Callee::Entry` (エントリの記号)、利用者のCの関数の呼び出しは`Callee::C` (正規の名前`Module.name`)、失敗の分岐の`eml$raise`の呼び出しは`Callee::Helper("eml$raise")`を持つ。emlの関数どうしの呼び出しは入る先を持たず、いつも`Call`の部分で出す。監査と数は役割を`Check`に変えて出し、出した後で前の役割に戻す。補助の関数が出す監査 (`Glue`) は点を持たない。戻る呼び出しを出す下ろしを足すときは、その呼び出しを`Call`の部分で出すか、`calling`で入る先を名指す。そうしなければ、下の確かめが読み込みを断る
+- `lower::program`は関数を定義した後、コンパイルしたコードのソースの位置 (`get_srclocs_sorted`) から関数の行を作る。行は、オフセットの範囲と点の番号の組である。既定の位置の範囲と空の範囲は行にならず、隣り合う同じ点の範囲は1つの行になる。補助の関数 (`eml$raise`、クロージャのエントリ、`eml$apply$<m>`、`eml$pap$<r>`、thunk) は位置を置かず、表を持たない
+- CLIFの文 (マシンの`clif`と、読み込みをまたいで比べるハッシュ) はソースの位置を書かない。だからCLIFのスナップショットと比べるハッシュは、表を作るかによらない
+- debugビルドで表を作る読み込みは、関数ごとに、ソースの位置を消した写しを別の`Context`でもう一度コンパイルし、コードのバイトと再配置の列を比べる。写しは、コンパイルが関数を書き換える前に取る。違えば、読み込みは関数の記号を名指す`LoadError::OriginCheck`で失敗し、マシンは使えなくなる。同じ読み込みは、Craneliftが記録した呼び出しの地点 (`call_sites`) の戻りアドレスごとに、その1つ前のバイトが、役割が`Call`か入る先のある点の行にあることも確かめる。地点の数が、コンパイルした関数の呼び出しの命令 (`call`、`call_indirect`、`return_call`、`return_call_indirect`) の数と同じであることも確かめる。どちらかが崩れれば、読み込みは同じ誤りで失敗する。戻りアドレスをたどる道具は、これで呼び出しとほかの命令を見分けられる。末尾呼び出しも地点が記録され、同じく確かめる。末尾呼び出しはどれも`Call`の部分で出すので、確かめを通る。releaseビルドは2回コンパイルせず、呼び出しの地点も確かめない
+- 表は`eml_native::Origins`で、`NativeMachine::origins()`と`NativeSession::origins()`が読み込みの順に返す。表を求めた設定では、成功した読み込みごとに1つあり、後の読み込みは前の表を変えない。表はIR、マシン、ほかの読み込みの番号を持たず、コードを記号の名前 (`Symbol.name`) とオフセットだけで名指す。関数ごとに、点が届くスコープとその親だけを元の順で持ち、ソースとパスも点が届くものだけを持つ
+- `Origins::functions()`は、この読み込みが定義したプログラムの関数を定義の順に返し、`Origins::function(symbol)`は記号の名前で引く。関数の表`FnOrigins`は、`symbol()`、関数そのもののソース`root()`、オフセットの点`resolve(offset)`、行`rows()`を持つ。行はオフセットの昇順に並び、重ならない。点`Point`は`role`、`callee`、`frames()`を持つ。`frames()`は内側から外側の順に並び、空でなく、最後は根のスコープのフレームである。フレーム0は点のスコープのソースと点の位置で、フレームi+1は親のスコープのソースと、スコープを展開した呼び出しか`perform`の位置である。`Source`は名前、種類、`std`、範囲を持ち、範囲 (`SourceSpan`) はパスで書く。`Role`の番号と名前は決まっていて、`Code` = 0 (`code`)、`Call` = 1 (`call`)、`Alloc` = 2 (`alloc`)、`Rc` = 3 (`rc`)、`Box` = 4 (`box`)、`Ev` = 5 (`ev`)、`Yield` = 6 (`yield`)、`Check` = 7 (`check`) である。`Callee`は、ランタイムのエントリの記号 (`Entry`)、利用者のCの関数の名前 (`C`)、補助の関数の記号 (`Helper`) である
+- `Origins::encode()`は表をバイト列にし、`Origins::decode(bytes)`がそれを表に戻す。プロファイルのファイルのように、表を別のプロセスで読むためである。戻した表は、読み手が見るもの (関数、行、点の役割と入る先、フレーム) がどれも元の表と同じである。バイト列は版の1バイトで始まり、文字列の表、パス、ソース、入る先の名前、関数ごとのスコープと点と行を続ける。数はLEB128で、差はzigzagにしたLEB128で書く。`decode`は、`encode`が作らないバイト列をどれも`Malformed`で断り、panicしない。途中で切れたもの、版の違うもの、範囲の外の添字を持つもの、行が昇順でないか重なるもの、同じ表を別の形で書いたものがそれに当たる。別の形を断るのは、`encode`の決まりを読みながら確かめるからである。たとえば、文字列の表の値はどれも違い、表には初めて指された順に並ぶ。数は最も短いLEB128で書く。要素の数は、残りのバイトで抑えてから確保する。文字列の表の値はそれぞれ1つの`Arc<str>`になり、指すたびに写したり比べたりしない。だから`decode`が使うメモリと時間は、バイト列の長さにほぼ比例する。2つの関数の記号が同じでないかも、文字列の番号で確かめる。戻した表の上でも、`function`、`resolve`、`rows`、`frames`はpanicしない。`Source`の名前、`SourceKind`の名前、`SourceSpan`のパスが`Arc<str>`なのも、このためである
+- 戻りアドレス`ra`は次のように引く。`NativeMachine::symbols()`から、`[address, address + size)`が`ra - 1`を含む`Symbol`を探し、`function(symbol.name)`が`Some`を返す読み込みの表で`resolve(ra - 1 - address)`を引く。どの表の`function`も`None`なら補助の関数で、`resolve`が`None`なら前置きか後始末の命令である。標本にした命令のアドレス`pc`は`pc - address`で引く。表は記号もアドレスも持たないので、記録する側が、読み込みの表とその読み込みが足した記号を組にする
 
 ## 安全点
 
@@ -386,7 +412,7 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
 - `eml_x_c_submit(ctx, cfn: i64, argv: ptr) -> int`と`eml_x_c_take(ctx, cfn: i64, token: int, wake: enum, argv: ptr, out: ptr) -> unit`は、`blocking`のCの関数の受け付けと取り出しである (「Cの関数の呼び出し」)。`cfn`は関数の`DATUM_C`の値で、`Image.c`の中の行を指さなければ内部の誤りである。本体は`eml_runtime/src/rows/blocking.rs`にある。どちらも本体の前に`WorkerCore::spend`で項の予算を1つ使い、その答えは読まない。受け付けは失敗を上げない。取り出しは失敗をfaultの語に置き、`out`にUnitの語を書いて戻る
 - 文言は`Raise::text`が作る。生成したコードはそれを、Cの関数の行の純粋さで上げる。ほかの`Err`は、行のエントリと同じく内部の類で、`worker::record`で記録する
 
-行が`ctx`に置いた失敗は、生成したコードが`eml$raise`を通して、サービス`eml_rt_failed(ctx, function, at, out) -> class`で上げる。`function`は呼んだ関数のコードのアドレスである。`at`は1語で、関数の入口では`ENTRY_AT` (`i64::MIN + 2`。「安全点」)、ほかでは`site << 3 | cause` (`image::at_word`) である。`site`はその関数の`FnRow.sites`の中の地点の添字である。原因`cause`は、失敗した行の純粋さ`CAUSE_PURE` (0)、`CAUSE_PANICS` (1)、`CAUSE_EFFECTFUL` (2) (`eml_extern::Purity`の宣言の順) か、算術の失敗`CAUSE_ZERO` (3)、`CAUSE_OVERFLOW` (4) である。算術の失敗では、サービスが自分で`Fault::Arith`を置き、純粋さ`Panics`で上げる (「行の下ろし方」)。`out`は書ける4語を指し、`eml$raise`のスタックの領域である。種類`ptr`のRustの型は`*const Word`なので、サービスは`*mut`にキャストして書く。定数はどれも`eml_runtime::image`にある。debugのビルドでは、サービスは原因がこのどれかであることと、地点が32ビットに収まることと、入口の判断の後でyieldが進んでいないことを確かめる。
+行が`ctx`に置いた失敗は、生成したコードが`eml$raise`を通して、サービス`eml_rt_failed(ctx, function, at, out) -> class`で上げる。`function`は呼んだ関数のコードのアドレスである。`at`は1語で、関数の入口では`ENTRY_AT` (`i64::MIN + 2`。「安全点」)、ほかでは`site << 3 | cause` (`image::at_word`) である。`site`はその関数の`FnRow.sites`の中の地点の添字で、その行は失敗した文の出どころの位置を持つ。原因`cause`は、失敗した行の純粋さ`CAUSE_PURE` (0)、`CAUSE_PANICS` (1)、`CAUSE_EFFECTFUL` (2) (`eml_extern::Purity`の宣言の順) か、算術の失敗`CAUSE_ZERO` (3)、`CAUSE_OVERFLOW` (4) である。算術の失敗では、サービスが自分で`Fault::Arith`を置き、純粋さ`Panics`で上げる (「行の下ろし方」)。`out`は書ける4語を指し、`eml$raise`のスタックの領域である。種類`ptr`のRustの型は`*const Word`なので、サービスは`*mut`にキャストして書く。定数はどれも`eml_runtime::image`にある。debugのビルドでは、サービスは原因がこのどれかであることと、地点が32ビットに収まることと、入口の判断の後でyieldが進んでいないことを確かめる。
 
 `ENTRY_AT`では、サービスは先に安全点として判断する (「安全点」)。何も起こさなければ`RAISE_NONE` (0) を返し、ほかに何もしない。起こしたときは、置いた上限の失敗を入口で純粋さ`Effectful`で上げる。
 

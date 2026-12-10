@@ -1,6 +1,6 @@
 pub mod programs;
 
-use eml_core_ir::{Pass, Program, parse, pretty, pretty_with_positions};
+use eml_core_ir::{Pass, Program, parse, pretty, pretty_with_origins};
 
 /// 誤りのないプログラムを、`last` のパスの直後の Core IR にして表示する。
 pub fn core_text(text: &str, last: Pass) -> String {
@@ -17,16 +17,24 @@ pub fn core_text_files(entry: &str, modules: &[(&str, &str)], last: Pass) -> Str
     shown
 }
 
-/// extern の呼び出しの位置も表示する。
-pub fn core_text_with_positions(text: &str) -> String {
-    let shown = pretty_with_positions(&eml_test_support::core_until(text, Pass::Translate));
-    read_back(&shown, Pass::Translate, pretty_with_positions);
+/// 文と終端の出どころも表示する。
+pub fn core_text_with_origins(text: &str) -> String {
+    core_text_with_origins_until(text, &[], Pass::Translate)
+}
+
+/// `last`のパスの直後のCore IRを、出どころも付けて表示する。`modules`は`core_text_files`と同じである。
+pub fn core_text_with_origins_until(entry: &str, modules: &[(&str, &str)], last: Pass) -> String {
+    let shown = pretty_with_origins(&eml_test_support::core_until(
+        eml_test_support::with_modules(entry, modules),
+        last,
+    ));
+    read_back(&shown, last, pretty_with_origins);
     shown
 }
 
 /// 表示した IR を読み直し、同じ表示に戻ることと、読み直した IR が同じ段の verifier を通ることを確かめる。`pretty` と
 /// `parse` が同じ誤りをして、違うプログラムで表示だけがそろうことを見つけるためである。
-fn read_back(shown: &str, last: Pass, show: fn(&Program) -> String) {
+pub fn read_back(shown: &str, last: Pass, show: fn(&Program) -> String) {
     let parsed = parse(shown).unwrap_or_else(|error| panic!("{error}\n{shown}"));
     assert_eq!(show(&parsed), shown, "the printed Core IR must read back");
     let verified = match last {
@@ -49,18 +57,24 @@ pub fn lir_text_files(entry: &str, modules: &[(&str, &str)], last: eml_lir::Pass
         eml_test_support::with_modules(entry, modules),
         last,
     ));
-    lir_read_back(&shown, last);
+    lir_read_back(&shown, last, eml_lir::pretty);
+    shown
+}
+
+/// `last`のパスの直後のLIRを、出どころも付けて表示する。
+pub fn lir_text_with_origins_until(text: &str, last: eml_lir::Pass) -> String {
+    let shown = eml_lir::pretty_with_origins(&eml_test_support::lir_until(
+        eml_test_support::with_modules(text, &[]),
+        last,
+    ));
+    lir_read_back(&shown, last, eml_lir::pretty_with_origins);
     shown
 }
 
 /// `read_back` の LIR の側。
-fn lir_read_back(shown: &str, last: eml_lir::Pass) {
+fn lir_read_back(shown: &str, last: eml_lir::Pass, show: fn(&eml_lir::Program) -> String) {
     let parsed = eml_lir::parse(shown).unwrap_or_else(|error| panic!("{error}\n{shown}"));
-    assert_eq!(
-        eml_lir::pretty(&parsed),
-        shown,
-        "the printed LIR must read back"
-    );
+    assert_eq!(show(&parsed), shown, "the printed LIR must read back");
     let verified = match last {
         eml_lir::Pass::Boxing => eml_lir::verify_scopes(&parsed),
         eml_lir::Pass::Flatten => eml_lir::verify_flattened(&parsed),
@@ -106,7 +120,7 @@ pub fn session_lir(inputs: &[&str]) -> eml_lir::Program {
 /// `session_core_text` の、Perceus の後の LIR の形。
 pub fn session_lir_text(inputs: &[&str]) -> String {
     let shown = eml_lir::pretty(&session_lir(inputs));
-    lir_read_back(&shown, eml_lir::Pass::Reuse);
+    lir_read_back(&shown, eml_lir::Pass::Reuse, eml_lir::pretty);
     shown
 }
 
@@ -148,8 +162,8 @@ pub fn if_switches(function: &eml_lir::LirFn) -> usize {
         .blocks
         .iter()
         .flat_map(|block| &block.stmts)
-        .filter_map(|stmt| match stmt {
-            eml_lir::Stmt::Let {
+        .filter_map(|stmt| match &stmt.kind {
+            eml_lir::StmtKind::Let {
                 var,
                 rhs: eml_lir::Rhs::Prim(eml_lir::Prim::Yielding, _),
             } => Some(*var),
@@ -159,12 +173,12 @@ pub fn if_switches(function: &eml_lir::LirFn) -> usize {
     function
         .blocks
         .iter()
-        .filter(|block| match &block.term {
-            eml_lir::Term::Switch {
+        .filter(|block| match &block.term.kind {
+            eml_lir::TermKind::Switch {
                 scrutinee: eml_lir::Atom::Var(var),
                 ..
             } => !checks.contains(var),
-            term => matches!(term, eml_lir::Term::Switch { .. }),
+            term => matches!(term, eml_lir::TermKind::Switch { .. }),
         })
         .count()
 }

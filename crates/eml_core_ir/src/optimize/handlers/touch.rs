@@ -1,6 +1,6 @@
 //! 状態を渡す形の経路に入れる関数を決める、H に触れるかの判断 (docs/spec/core-ir.md の「handler への特殊化」)。
 
-use crate::{Call, CoreFn, FnRef, Program, Rhs, Stmt};
+use crate::{Call, CoreFn, FnRef, Program, Rhs, StmtKind};
 use eml_lir::FnIdx;
 use rustc_hash::FxHashMap;
 
@@ -41,8 +41,8 @@ fn touches_locally(function: &CoreFn, effect: u32) -> bool {
         .blocks
         .iter()
         .flat_map(|block| &block.stmts)
-        .any(|stmt| match stmt {
-            Stmt::Let {
+        .any(|stmt| match &stmt.kind {
+            StmtKind::Let {
                 var: _,
                 rhs: Rhs::Call { call, mask },
             } => {

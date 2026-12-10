@@ -1,7 +1,7 @@
 //! Core IR のテキストで書いた IR で、verifier が正しいものを受け入れ、壊れたものを拒むことを確かめる (docs/spec/core-ir.md)。
 //! 構造の規則 R1 から R8 と、前の形の IR から引き継いだ検査を1つずつ確かめる。
 
-use eml_core_ir::{Program, Rhs, Stmt, parse, verify_evidence, verify_translated};
+use eml_core_ir::{Program, Rhs, StmtKind, parse, verify_evidence, verify_translated};
 use eml_lir::{MaskItem, Prim};
 
 fn read(text: &str) -> Program {
@@ -415,10 +415,10 @@ fn a_mask_on_handle_or_perform_is_rejected() {
         .into_iter()
         .map(|text| {
             let mut program = read(text);
-            let Stmt::Let {
+            let StmtKind::Let {
                 var: _,
                 rhs: Rhs::Call { mask, .. },
-            } = &mut program.functions[0].blocks[0].stmts[0]
+            } = &mut program.functions[0].blocks[0].stmts[0].kind
             else {
                 panic!("not a call");
             };
@@ -440,10 +440,10 @@ fn a_mask_on_a_clause_is_rejected() {
     let mut program = read(&format!(
         "{COUNTER}fn f() -> int {{\n  let t.2: int = clause Counter.get(())\n  return t.2\n}}\n"
     ));
-    let Stmt::Let {
+    let StmtKind::Let {
         var: _,
         rhs: Rhs::Call { mask, .. },
-    } = &mut program.functions[0].blocks[0].stmts[0]
+    } = &mut program.functions[0].blocks[0].stmts[0].kind
     else {
         panic!("not a call");
     };
@@ -514,10 +514,10 @@ fn entry$main(c.0: tobj) -> tobj {
 }
 ";
     let mut program = read(text);
-    let Stmt::Let {
+    let StmtKind::Let {
         var: _,
         rhs: Rhs::Call { mask, .. },
-    } = &mut program.functions[0].blocks[0].stmts[0]
+    } = &mut program.functions[0].blocks[0].stmts[0].kind
     else {
         panic!("not a call");
     };
@@ -712,10 +712,10 @@ fn an_evv_mask_names_known_effects_in_order() {
         )
     );
     let mut program = read(&mask("State"));
-    let Stmt::Let {
+    let StmtKind::Let {
         var: _,
         rhs: Rhs::Prim(Prim::EvvMask(effects), _),
-    } = &mut program.functions[0].blocks[0].stmts[1]
+    } = &mut program.functions[0].blocks[0].stmts[1].kind
     else {
         panic!("not an evv_mask");
     };
@@ -1190,4 +1190,66 @@ fn par_is_not_an_extern_instruction() {
     let message = "`Std.Par.fork_join` is not an extern instruction in `f`";
     assert_eq!(check_translated(text), Err(message.to_string()));
     assert_eq!(check_evidence(text), Err(message.to_string()));
+}
+
+/// 出どころを持つ正しい関数。`s1`は範囲の中で展開されたラムダで、文はそれぞれのスコープの範囲に入る。
+const PLACED: &str = "\
+fn f() -> int {
+  scope s0: function \"Main.f\" @\"main.em\":1:1..5:9
+  scope s1: lambda \"Main.f\" @\"main.em\":2:1..3:9 <- @\"main.em\":2:1
+  scope s2: generated \"Main.f$go\" <- @s1
+  let x.0: int = extern \"Prelude.Num Int.+\"(1, 2) @\"main.em\":2:5 s1
+  let y.1: int = extern \"Prelude.Num Int.+\"(x.0, 2) @\"other.em\":40:1 s2
+  return y.1 @\"main.em\":4:1
+}
+";
+
+fn placed(from: &str, to: &str) -> String {
+    assert!(PLACED.contains(from), "{from}");
+    PLACED.replace(from, to)
+}
+
+/// 出どころの誤りは、translateの後とevidence passingの後のどちらのverifierも同じに拒む。
+fn refused_at_both(text: &str, message: &str) {
+    let expected = Err(format!("{message} in `f`"));
+    assert_eq!(check_translated(text), expected);
+    assert_eq!(check_evidence(text), expected);
+}
+
+/// Core IRのverifierも、LIRと同じ規則で出どころを確かめる。範囲を持たないソースのスコープの位置は、どこに
+/// あってもよい(docs/spec/lir.mdの「出どころ」)。
+#[test]
+fn origins_in_range_are_accepted() {
+    assert_eq!(check_translated(PLACED), Ok(()));
+    assert_eq!(check_evidence(PLACED), Ok(()));
+}
+
+/// 文と終端のスコープは表にあり、根は親を持たず、ほかのスコープは自分より前のスコープを親に持つ。
+#[test]
+fn origins_name_scopes_in_order() {
+    refused_at_both(
+        &placed("@\"main.em\":4:1\n", "@s3\n"),
+        "an origin names the scope s3, which is not in the table",
+    );
+    refused_at_both(
+        &placed("5:9\n", "5:9 <- @\"main.em\":1:1\n"),
+        "the root scope s0 has a parent",
+    );
+    refused_at_both(
+        &placed(" <- @s1\n", " <- @s2\n"),
+        "scope s2 has the parent scope s2, which is not before it",
+    );
+}
+
+/// 範囲を持つソースのスコープの位置は、その範囲に入る。スコープの親の位置は、親のスコープのソースの範囲に入る。
+#[test]
+fn origins_lie_in_their_sources() {
+    refused_at_both(
+        &placed("@\"main.em\":2:5 s1", "@\"main.em\":3:10 s1"),
+        "the position 3:10 in scope s1 is outside its source",
+    );
+    refused_at_both(
+        &placed("3:9 <- @\"main.em\":2:1", "3:9 <- @\"main.em\":6:1"),
+        "the parent of scope s1: the position 6:1 in scope s0 is outside its source",
+    );
 }

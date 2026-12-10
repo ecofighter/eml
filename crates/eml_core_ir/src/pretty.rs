@@ -4,17 +4,17 @@
 
 use std::fmt::Write;
 
-use crate::{Block, Call, CoreFn, Program, Rhs, Stmt, Term};
+use crate::{Block, Call, CoreFn, Program, Rhs, StmtKind, TermKind};
 use eml_lir::syntax::{FnHeader, Writer, effect_text, mask_text, operation_name, operation_text};
 use eml_lir::{BlockId, MaskItem};
 
-/// 位置を出さない表示。translate のテストの多くは位置を見ないので、既定では出さない。
+/// 出どころを出さない表示。translateのテストの多くは出どころを見ないので、既定では出さない。
 pub fn pretty(program: &Program) -> String {
     Printer::new(program, false).program()
 }
 
-/// extern の呼び出しに `@"path":line:column` を付ける表示。
-pub fn pretty_with_positions(program: &Program) -> String {
+/// 関数のスコープの行と、文と終端の後置きの出どころを付ける表示(docs/spec/lir.mdの「出どころ」)。
+pub fn pretty_with_origins(program: &Program) -> String {
     Printer::new(program, true).program()
 }
 
@@ -24,7 +24,7 @@ struct Printer<'p> {
 }
 
 impl<'p> Printer<'p> {
-    fn new(program: &'p Program, positions: bool) -> Printer<'p> {
+    fn new(program: &'p Program, origins: bool) -> Printer<'p> {
         let names = program
             .functions
             .iter()
@@ -38,10 +38,11 @@ impl<'p> Printer<'p> {
                 &program.effects,
                 &program.strings,
                 &program.files,
+                &program.sources,
                 &program.c_functions,
                 &program.c_handles,
                 names,
-                positions,
+                origins,
             ),
         }
     }
@@ -68,6 +69,7 @@ impl<'p> Printer<'p> {
             rets: vec![(function.ret, function.ret_mark)],
         };
         self.writer.function_head(&header, &function.vars, out);
+        self.writer.scopes(&function.name, &function.scopes, out);
         for (index, block) in function.blocks.iter().enumerate() {
             if index != BlockId::ENTRY.0 as usize {
                 self.writer
@@ -82,11 +84,11 @@ impl<'p> Printer<'p> {
         let w = &self.writer;
         let vars = &function.vars[..];
         for stmt in &block.stmts {
-            let text = match stmt {
-                Stmt::Let { var, rhs } => {
+            let text = match &stmt.kind {
+                StmtKind::Let { var, rhs } => {
                     format!("let {} = {}", w.binder(vars, *var), self.rhs(function, rhs))
                 }
-                Stmt::Unpack {
+                StmtKind::Unpack {
                     value,
                     ctor,
                     fields,
@@ -97,21 +99,21 @@ impl<'p> Printer<'p> {
                     w.binders(vars, fields)
                 ),
             };
-            writeln!(out, "  {text}").unwrap();
+            writeln!(out, "  {text}{}", w.origin(stmt.at)).unwrap();
         }
-        let text = match &block.term {
-            Term::Return(a) => format!("return {}", w.atom(vars, a)),
-            Term::Jump { target, args } => {
+        let text = match &block.term.kind {
+            TermKind::Return(a) => format!("return {}", w.atom(vars, a)),
+            TermKind::Jump { target, args } => {
                 format!("jump b{}({})", target.0, w.atoms(vars, args))
             }
-            Term::Switch {
+            TermKind::Switch {
                 scrutinee,
                 layout,
                 cases,
                 default,
             } => w.switch(vars, scrutinee, *layout, cases, *default),
         };
-        writeln!(out, "  {text}").unwrap();
+        writeln!(out, "  {text}{}", w.origin(block.term.at)).unwrap();
     }
 
     fn rhs(&self, function: &CoreFn, rhs: &Rhs) -> String {
@@ -122,7 +124,7 @@ impl<'p> Printer<'p> {
                 format!("{}{}", self.mask(mask), self.call(function, call))
             }
             Rhs::MakeClosure(target, args) => w.closure(vars, *target, args),
-            Rhs::Extern { ext, args, at } => w.extern_call(vars, *ext, args, *at),
+            Rhs::Extern { ext, args } => w.extern_call(vars, *ext, args),
             Rhs::ConstString(index) => format!("const {}", w.string(*index)),
             Rhs::Con { ctor, args } => {
                 format!("con {}({})", w.ctor(*ctor), w.atoms(vars, args))
@@ -206,17 +208,11 @@ impl<'p> Printer<'p> {
                 operation_text(&self.program.effects, *effect, *op),
                 w.atoms(vars, args)
             ),
-            Call::Par {
-                left,
-                right,
-                pair,
-                at,
-            } => format!(
-                "par {}({}, {}){}",
+            Call::Par { left, right, pair } => format!(
+                "par {}({}, {})",
                 w.ctor(*pair),
                 w.atom(vars, left),
-                w.atom(vars, right),
-                w.position(*at)
+                w.atom(vars, right)
             ),
         }
     }

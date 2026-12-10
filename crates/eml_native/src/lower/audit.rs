@@ -12,6 +12,7 @@ use super::Imports;
 use super::function::FnLower;
 use super::rc::Step;
 use crate::mem;
+use crate::origins::Role;
 
 /// 監査1つ。物体の語は横に渡す。
 #[derive(Clone, Copy)]
@@ -51,13 +52,6 @@ pub(super) fn rc_entry(step: Step) -> &'static str {
     match step {
         Step::Dup => "eml_rt_audit_dup",
         Step::Decref => "eml_rt_audit_decref",
-    }
-}
-
-/// `obj`についての数の監査`audit`の呼び出しを出す。速いモードの下ろし方は`None`を渡す。
-pub(super) fn call_before(b: &mut FunctionBuilder, ctx: Value, audit: Option<FuncRef>, obj: Value) {
-    if let Some(audit) = audit {
-        b.ins().call(audit, &[ctx, obj]);
     }
 }
 
@@ -186,14 +180,18 @@ impl<'a> Glue<'a> {
     }
 }
 
+// 監査と数は役割`Check`の部分で、出した後で前の役割に戻す (docs/spec/native.mdの「出どころの表」)。補助の関数の
+// `Glue`は出どころを持たない
 impl<M: Module> FnLower<'_, '_, M> {
     /// 関数のbuilderを通して、`obj`の`audit`を出す。検査モードの下ろし方でだけ出す。
     pub(super) fn audit(&mut self, obj: Value, audit: Audit) {
         if !self.imports.checked {
             return;
         }
-        let (symbol, args) = call(&mut self.b, obj, audit);
-        self.call_entry(symbol, &args);
+        self.in_role(Role::Check, |fx| {
+            let (symbol, args) = call(&mut fx.b, obj, audit);
+            fx.call_entry(symbol, &args);
+        });
     }
 
     /// workerの数`which` (`COUNT_*`) を1つ数える呼び出しを出す。検査モードの下ろし方でだけ出す。
@@ -201,7 +199,9 @@ impl<M: Module> FnLower<'_, '_, M> {
         if !self.imports.checked {
             return;
         }
-        let which = self.b.ins().iconst(types::I64, which);
-        self.call_entry("eml_rt_audit_count", &[which]);
+        self.in_role(Role::Check, |fx| {
+            let which = fx.b.ins().iconst(types::I64, which);
+            fx.call_entry("eml_rt_audit_count", &[which]);
+        });
     }
 }

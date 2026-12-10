@@ -9,7 +9,9 @@ use eml_hir::{
 use eml_types::{FieldTarget, IndexTarget, TypeId, TypeKind, VarClass};
 
 use crate::builder::FnBuilder;
-use crate::{Call, Rhs, Stmt, Term};
+use crate::{Call, Rhs, StmtKind, TermKind};
+use eml_diagnostics::TextRange;
+use eml_lir::origins::SourceKind;
 use eml_lir::{Atom, Ctor, FnIdx, Mark, MaskItem, Prim, Repr, TUPLE, VarId, VarInfo};
 
 use super::instances::wrapper_name;
@@ -129,7 +131,7 @@ impl FnLowering<'_> {
             };
             self.cons.insert(var, known);
         }
-        self.builder.emit(Stmt::Let { var, rhs });
+        self.builder.emit(StmtKind::Let { var, rhs });
         Atom::Var(var)
     }
 
@@ -174,7 +176,7 @@ impl FnLowering<'_> {
                 self.builder.var(VarInfo::new("f", repr, marks[index]))
             })
             .collect();
-        self.builder.emit(Stmt::Unpack {
+        self.builder.emit(StmtKind::Unpack {
             value,
             ctor,
             fields: fields.clone(),
@@ -213,8 +215,15 @@ impl FnLowering<'_> {
         let name = format!("{}$extern{number}", self.ctx.root_name);
         let at = self.loc(site);
         let ty = self.ty(site);
-        self.program
-            .extern_wrapper(self.ctx.hir, self.ctx.store, ty, row, name, at)
+        self.program.extern_wrapper(
+            self.ctx.hir,
+            self.ctx.store,
+            ty,
+            row,
+            name,
+            at,
+            self.ctx.std,
+        )
     }
 
     /// 値か部分適用で使う操作かコンストラクタ `item` の、参照 `reference` の型ごとの包む関数
@@ -653,8 +662,16 @@ impl FnLowering<'_> {
         value
     }
 
-    /// 式の値をアトムにする。値の計算に要る文は今のブロックに足す。
+    /// 式の値をアトムにする。値の計算に要る文は今のブロックに足し、それらは式の位置を持つ。
     pub(super) fn atom(&mut self, id: ExprId) -> Atom {
+        let previous = self.enter(self.ctx.body.exprs[id].range.start());
+        let atom = self.atom_here(id);
+        self.builder.set_at(previous);
+        atom
+    }
+
+    /// `atom`の本体。出どころは式の位置にしてある。
+    fn atom_here(&mut self, id: ExprId) -> Atom {
         let body = self.ctx.body;
         match &body.exprs[id].kind {
             ExprKind::Missing => {
@@ -757,6 +774,11 @@ impl FnLowering<'_> {
                     self.type_repr(handled_ty),
                     mark(self.ctx.store, handled_ty, self.ctx.hir),
                 );
+                let source = self.ctx.nested_source(
+                    self.program,
+                    SourceKind::Handle,
+                    body.exprs[handled.body].range,
+                );
                 // 本体の row は扱うエフェクトを含むので、本体はいつも yield しうる
                 let handled_closure = self.lift(
                     prefix.clone(),
@@ -766,6 +788,7 @@ impl FnLowering<'_> {
                     handled.body,
                     handled_ret,
                     None,
+                    source,
                 );
                 // 状態のある handler は HIR の節の引数が状態を含む。状態のない handler だけ、
                 // 状態を `()` にして最後の引数で受ける (docs/spec/core-ir.md)
@@ -779,9 +802,23 @@ impl FnLowering<'_> {
                         .find(|clause| clause.op == op)
                         .expect("a program without errors has a clause for every operation");
                     let name = format!("{prefix}${}", self.ctx.hir[op].name);
-                    closures.push(self.lift_clause(name, &clause.closure, stateless));
+                    let kind = SourceKind::Clause(format!(
+                        "{}.{}",
+                        self.ctx.hir[effect].name, self.ctx.hir[op].name
+                    ));
+                    closures.push(self.lift_clause(
+                        name,
+                        &clause.closure,
+                        stateless,
+                        (kind, clause.range),
+                    ));
                 }
-                let ret = self.lift_clause(format!("{prefix}$return"), &ret.closure, stateless);
+                let ret = self.lift_clause(
+                    format!("{prefix}$return"),
+                    &ret.closure,
+                    stateless,
+                    (SourceKind::Return, ret.range),
+                );
                 let call = Call::Handle {
                     effect: effect_index(self.ctx.hir, effect),
                     init: init_atom,
@@ -976,6 +1013,9 @@ impl FnLowering<'_> {
                         .expect("every lambda has its row classified"),
                 );
                 let lambda_mark = mark(self.ctx.store, lambda_ty, self.ctx.hir);
+                let source =
+                    self.ctx
+                        .nested_source(self.program, SourceKind::Lambda, body.exprs[id].range);
                 self.lift(
                     name,
                     yields,
@@ -984,6 +1024,7 @@ impl FnLowering<'_> {
                     *lambda_body,
                     ret,
                     Some(lambda_mark),
+                    source,
                 )
             }
         }
@@ -1004,8 +1045,14 @@ impl FnLowering<'_> {
 
     /// handler の節か `return` の節を持ち上げる。状態のない handler の節は、最後の引数で状態の `()` を受ける
     /// (docs/spec/core-ir.md)。節は handle の外側の row、つまり handle を含む関数の row で動くので、その関数と同じ印に
-    /// する (docs/spec/core-ir.md の「`yields` の印」)。
-    fn lift_clause(&mut self, name: String, closure: &Closure, stateless: bool) -> Atom {
+    /// する (docs/spec/core-ir.md の「`yields` の印」)。`source`は節のソースの種類と範囲である。
+    fn lift_clause(
+        &mut self,
+        name: String,
+        closure: &Closure,
+        stateless: bool,
+        source: (SourceKind, TextRange),
+    ) -> Atom {
         let mut params: Vec<Param> = closure
             .params
             .iter()
@@ -1023,6 +1070,8 @@ impl FnLowering<'_> {
         }
         let captured = self.ctx.body.closure_captures(closure);
         let ret_ty = self.ty(closure.body);
+        let (kind, range) = source;
+        let source = self.ctx.nested_source(self.program, kind, range);
         let ret = (
             self.type_repr(ret_ty),
             mark(self.ctx.store, ret_ty, self.ctx.hir),
@@ -1035,6 +1084,7 @@ impl FnLowering<'_> {
             closure.body,
             ret,
             None,
+            source,
         )
     }
 
@@ -1053,6 +1103,9 @@ impl FnLowering<'_> {
         let ty = self.ty(id);
         let result = self.typed(ty);
         let prefix = format!("{}$var{}", self.ctx.root_name, u32::from(var.into_raw()));
+        // 範囲は書かれた式でなく`var`から作る関数なので、ソースは自分の名前の`Generated`で、範囲を持たない。中の文は
+        // 書かれた式の位置を持つ (docs/spec/core-ir.mdの「位置」)
+        let source = self.program.generated(&prefix, self.ctx.std);
         // 範囲の row は変数のエフェクトを含むので、範囲はいつも yield しうる
         let body = self.lift(
             prefix.clone(),
@@ -1062,6 +1115,7 @@ impl FnLowering<'_> {
             scope,
             scope_ret,
             None,
+            source,
         );
         let class = self.ctx.types.vars[var].class;
         let element = match (class, store.kind(var_ty)) {
@@ -1103,8 +1157,10 @@ impl FnLowering<'_> {
             .map(|&(name, (repr, mark))| Atom::Var(builder.param(VarInfo::new(name, repr, mark))))
             .collect();
         let value = body(&mut builder, &mut *self.program, &args);
-        builder.terminate(Term::Return(value));
-        let mut core = builder.finish(name, true, self.yields, ret.0, ret.1);
+        builder.terminate(TermKind::Return(value));
+        // 宣言は変数を書いた関数にある
+        let root = self.program.generated(&name, self.ctx.std);
+        let mut core = builder.finish(name, true, self.yields, ret.0, ret.1, root);
         core.split = Some(0);
         self.program.finish(function, core);
         Atom::Fn(function)
@@ -1168,7 +1224,7 @@ impl FnLowering<'_> {
                         builder.var(VarInfo::new("f", value.0, value.1)),
                         builder.var(VarInfo::new("st", state.0, state.1)),
                     ];
-                    builder.emit(Stmt::Unpack {
+                    builder.emit(StmtKind::Unpack {
                         value: pair,
                         ctor: Ctor { layout, tag: TUPLE },
                         fields: fields.clone(),
@@ -1181,7 +1237,6 @@ impl FnLowering<'_> {
                         Rhs::Extern {
                             ext: Extern::MutArrayWrite.into(),
                             args: vec![st, args[0], args[1]],
-                            at: None,
                         },
                     ));
                     (Atom::Unit, written)
@@ -1247,9 +1302,9 @@ impl FnLowering<'_> {
         let rhs = Rhs::Extern {
             ext: Extern::CheckIndex.into(),
             args: vec![index, length],
-            at,
         };
-        self.bind("u", Repr::Unit, Mark::Unr, rhs);
+        self.builder
+            .bind_at(at, VarInfo::new("u", Repr::Unit, Mark::Unr), rhs);
     }
 
     /// `e[i]`。配列の変数は長さで確かめてから `read` を `perform` する。`Array` の値は `Std.Array.get` の行を直接

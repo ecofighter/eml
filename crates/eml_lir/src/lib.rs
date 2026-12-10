@@ -2,6 +2,7 @@
 //! 明示する。ネイティブのコード生成器の入力になる。
 
 use std::fmt;
+use std::num::NonZeroU32;
 
 use eml_extern::RuntimeEntry;
 use eml_extern::{CFunction, CHandleType, ExternRef, FunctionRow};
@@ -14,6 +15,7 @@ pub mod check;
 mod contract;
 mod flatten;
 pub mod liveness;
+pub mod origins;
 mod perceus;
 mod pipeline;
 mod pretty;
@@ -30,9 +32,10 @@ pub use borrow::borrow;
 pub use boxing::boxing;
 pub use contract::contract;
 pub use flatten::flatten;
+pub use origins::{At, Scope, ScopeId, Source, SourceId, SourceKind, Span};
 pub use perceus::perceus;
 pub use pipeline::{Pass, passes_until};
-pub use pretty::{pretty, pretty_with_positions};
+pub use pretty::{pretty, pretty_with_origins};
 pub use prim::{Immediates, Prim, PrimRow, Step};
 pub use reuse::reuse;
 pub use text::parse;
@@ -59,8 +62,10 @@ pub struct Program {
     /// エフェクトの表。添字は `Call::Clause` と基本操作の即値のエフェクトの番号で、HIR の `EffectId` の添字と同じで
     /// ある。
     pub effects: Vec<EffectInfo>,
-    /// 表示用のパスの表。`Loc.file` が添字で引く。
+    /// 表示用のパスの表。`Loc.file` と `Span.file` が添字で引く。
     pub files: Vec<String>,
+    /// 出どころのソースの表。`Scope.source` が添字で引く。同じソースは1つだけ入れる (docs/spec/lir.mdの「出どころ」)。
+    pub sources: Vec<Source>,
     /// 利用者の C の関数の表。`ExternRef` が引く。LIR のパスは変えずに写す。
     pub c_functions: Vec<CFunction>,
     /// 利用者の C のハンドルの型の表。
@@ -93,8 +98,8 @@ impl Program {
             function.blocks.iter().any(|block| {
                 block.stmts.iter().any(|stmt| {
                     matches!(
-                        stmt,
-                        Stmt::Let {
+                        stmt.kind,
+                        StmtKind::Let {
                             rhs: Rhs::Call(Call::Par { .. }),
                             ..
                         }
@@ -129,6 +134,8 @@ pub struct LirFn {
     pub rets: Vec<(Repr, Mark)>,
     /// `blocks[0]` がエントリで、その引数が関数の引数である。辺はすべて番号の大きいブロックへ向かう。
     pub blocks: Vec<Block>,
+    /// 出どころのスコープの表。空でなく、`scopes[0]` が関数そのものの根である (docs/spec/lir.mdの「出どころ」)。
+    pub scopes: Vec<Scope>,
 }
 
 impl LirFn {
@@ -144,6 +151,17 @@ impl LirFn {
             .iter()
             .map(|param| entry.borrowed.contains(param))
             .collect()
+    }
+
+    /// 文と終端の出どころ。ブロックの順、文の順に、ブロックの終端を最後に並べる。
+    pub fn ats(&self) -> impl Iterator<Item = At> + '_ {
+        self.blocks.iter().flat_map(|block| {
+            block
+                .stmts
+                .iter()
+                .map(|stmt| stmt.at)
+                .chain(std::iter::once(block.term.at))
+        })
     }
 
     pub fn block(&self, id: BlockId) -> &Block {
@@ -179,7 +197,7 @@ impl LirFn {
     pub(crate) fn struct_boxes(&self) -> Vec<bool> {
         let mut boxes = vec![false; self.vars.len()];
         for stmt in self.blocks.iter().flat_map(|block| &block.stmts) {
-            if let Stmt::UnboxStruct { value, .. } = stmt
+            if let StmtKind::UnboxStruct { value, .. } = stmt.kind
                 && let Some(slot) = boxes.get_mut(value.0 as usize)
             {
                 *slot = true;
@@ -256,8 +274,26 @@ fn each_marked(args: &[Atom], marks: &[bool], lent: bool, mut f: impl FnMut(Atom
     }
 }
 
+/// 文。命令と、その出どころ (docs/spec/lir.mdの「出どころ」)。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Stmt {
+pub struct Stmt {
+    pub at: At,
+    pub kind: StmtKind,
+}
+
+impl Stmt {
+    pub fn new(at: At, kind: StmtKind) -> Stmt {
+        Stmt { at, kind }
+    }
+
+    /// 同じ出どころの別の命令。
+    pub fn with(&self, kind: StmtKind) -> Stmt {
+        Stmt { at: self.at, kind }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StmtKind {
     Let {
         var: VarId,
         rhs: Rhs,
@@ -306,28 +342,29 @@ pub enum Stmt {
     DropToken(VarId),
 }
 
-impl Stmt {
+impl StmtKind {
     /// 文が定義する変数。
     pub fn defs(&self) -> impl Iterator<Item = VarId> + '_ {
         let (vars, fields): (&[VarId], &[Option<VarId>]) = match self {
-            Stmt::Let { var, rhs: _ } => (std::slice::from_ref(var), &[]),
-            Stmt::LetMany { vars, call: _ } => (vars, &[]),
-            Stmt::Unpack {
+            StmtKind::Let { var, rhs: _ } => (std::slice::from_ref(var), &[]),
+            StmtKind::LetMany { vars, call: _ } => (vars, &[]),
+            StmtKind::Unpack {
                 value: _,
                 ctor: _,
                 fields,
             } => (fields, &[]),
-            Stmt::UnboxStruct {
+            StmtKind::UnboxStruct {
                 value: _,
                 ctor: _,
                 fields,
             } => (&[], fields),
-            Stmt::Release {
+            StmtKind::Release {
                 token: Some(token), ..
             } => (std::slice::from_ref(token), &[]),
-            Stmt::Dup(_) | Stmt::Decref(_) | Stmt::Release { .. } | Stmt::DropToken(_) => {
-                (&[], &[])
-            }
+            StmtKind::Dup(_)
+            | StmtKind::Decref(_)
+            | StmtKind::Release { .. }
+            | StmtKind::DropToken(_) => (&[], &[]),
         };
         vars.iter().copied().chain(fields.iter().flatten().copied())
     }
@@ -336,10 +373,15 @@ impl Stmt {
     /// 値でないので、`DropToken` も数えない。
     pub fn for_each_atom(&self, mut f: impl FnMut(Atom)) {
         match self {
-            Stmt::Let { var: _, rhs } => rhs.for_each_atom(f),
-            Stmt::LetMany { vars: _, call } => call.for_each_atom(f),
-            Stmt::Unpack { value, .. } | Stmt::UnboxStruct { value, .. } => f(Atom::Var(*value)),
-            Stmt::Dup(_) | Stmt::Decref(_) | Stmt::Release { .. } | Stmt::DropToken(_) => {}
+            StmtKind::Let { var: _, rhs } => rhs.for_each_atom(f),
+            StmtKind::LetMany { vars: _, call } => call.for_each_atom(f),
+            StmtKind::Unpack { value, .. } | StmtKind::UnboxStruct { value, .. } => {
+                f(Atom::Var(*value))
+            }
+            StmtKind::Dup(_)
+            | StmtKind::Decref(_)
+            | StmtKind::Release { .. }
+            | StmtKind::DropToken(_) => {}
         }
     }
 
@@ -347,7 +389,7 @@ impl Stmt {
     /// 関数の値である。
     pub fn for_each_fn(&self, mut f: impl FnMut(FnIdx, usize)) {
         match self {
-            Stmt::Let { var: _, rhs } => rhs.for_each_fn(f),
+            StmtKind::Let { var: _, rhs } => rhs.for_each_fn(f),
             _ => self.for_each_atom(|atom| {
                 if let Atom::Fn(target) = atom {
                     f(target, 0);
@@ -359,7 +401,7 @@ impl Stmt {
     /// `for_each_fn`と同じ関数を書き換える。
     pub fn for_each_fn_mut(&mut self, mut f: impl FnMut(&mut FnIdx, usize)) {
         match self {
-            Stmt::Let { var: _, rhs } => rhs.for_each_fn_mut(f),
+            StmtKind::Let { var: _, rhs } => rhs.for_each_fn_mut(f),
             _ => self.for_each_atom_mut(|atom| {
                 if let Atom::Fn(target) = atom {
                     f(target, 0);
@@ -371,22 +413,22 @@ impl Stmt {
     /// `let` の右辺と複数の値の呼び出しの値。`unpack` の値は変数なので、定数に書き換える所ではない。
     pub fn for_each_atom_mut(&mut self, f: impl FnMut(&mut Atom)) {
         match self {
-            Stmt::Let { var: _, rhs } => rhs.for_each_atom_mut(f),
-            Stmt::LetMany { vars: _, call } => call.for_each_atom_mut(f),
-            Stmt::Unpack { .. }
-            | Stmt::UnboxStruct { .. }
-            | Stmt::Dup(_)
-            | Stmt::Decref(_)
-            | Stmt::Release { .. }
-            | Stmt::DropToken(_) => {}
+            StmtKind::Let { var: _, rhs } => rhs.for_each_atom_mut(f),
+            StmtKind::LetMany { vars: _, call } => call.for_each_atom_mut(f),
+            StmtKind::Unpack { .. }
+            | StmtKind::UnboxStruct { .. }
+            | StmtKind::Dup(_)
+            | StmtKind::Decref(_)
+            | StmtKind::Release { .. }
+            | StmtKind::DropToken(_) => {}
         }
     }
 
     /// 値の使いのうち、基本操作、extern、直接の呼び出しの借用の引数 (`Rhs::for_each_lent`)。
     pub(crate) fn for_each_lent(&self, lends: &Lends, f: impl FnMut(Atom)) {
         match self {
-            Stmt::Let { var: _, rhs } => rhs.for_each_lent(lends, f),
-            Stmt::LetMany { vars: _, call } => call.for_each_lent(lends, f),
+            StmtKind::Let { var: _, rhs } => rhs.for_each_lent(lends, f),
+            StmtKind::LetMany { vars: _, call } => call.for_each_lent(lends, f),
             _ => {}
         }
     }
@@ -395,20 +437,38 @@ impl Stmt {
     /// (docs/spec/lir.md)。
     pub fn for_each_consumed(&self, lends: &Lends, f: impl FnMut(Atom)) {
         match self {
-            Stmt::Let { var: _, rhs } => rhs.for_each_consumed(lends, f),
-            Stmt::LetMany { vars: _, call } => call.for_each_consumed(lends, f),
-            Stmt::Unpack { .. }
-            | Stmt::UnboxStruct { .. }
-            | Stmt::Dup(_)
-            | Stmt::Decref(_)
-            | Stmt::Release { .. }
-            | Stmt::DropToken(_) => {}
+            StmtKind::Let { var: _, rhs } => rhs.for_each_consumed(lends, f),
+            StmtKind::LetMany { vars: _, call } => call.for_each_consumed(lends, f),
+            StmtKind::Unpack { .. }
+            | StmtKind::UnboxStruct { .. }
+            | StmtKind::Dup(_)
+            | StmtKind::Decref(_)
+            | StmtKind::Release { .. }
+            | StmtKind::DropToken(_) => {}
         }
     }
 }
 
+/// 終端。命令と、その出どころ (docs/spec/lir.mdの「出どころ」)。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Term {
+pub struct Term {
+    pub at: At,
+    pub kind: TermKind,
+}
+
+impl Term {
+    pub fn new(at: At, kind: TermKind) -> Term {
+        Term { at, kind }
+    }
+
+    /// 同じ出どころの別の終端。
+    pub fn with(&self, kind: TermKind) -> Term {
+        Term { at: self.at, kind }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TermKind {
     Return(Atom),
     /// 複数の値を返す。開くパスが構造体を返す `return` から作り、開いた後の段だけに現れる。テキストの形は
     /// `return (a.1, b.2)` である。
@@ -430,18 +490,20 @@ pub enum Term {
     },
 }
 
-impl Term {
+impl TermKind {
     /// 行き先のブロック。`Switch` は case の順に、続けて `default` を返す。
     pub fn successors(&self) -> impl Iterator<Item = BlockId> + '_ {
         let (jump, cases, default) = match self {
-            Term::Jump { target, args: _ } => (Some(*target), &[][..], None),
-            Term::Switch {
+            TermKind::Jump { target, args: _ } => (Some(*target), &[][..], None),
+            TermKind::Switch {
                 scrutinee: _,
                 layout: _,
                 cases,
                 default,
             } => (None, &cases[..], *default),
-            Term::Return(_) | Term::ReturnMany(_) | Term::TailCall(_) => (None, &[][..], None),
+            TermKind::Return(_) | TermKind::ReturnMany(_) | TermKind::TailCall(_) => {
+                (None, &[][..], None)
+            }
         };
         jump.into_iter()
             .chain(cases.iter().map(|case| case.target))
@@ -450,8 +512,8 @@ impl Term {
 
     pub fn for_each_successor_mut(&mut self, mut f: impl FnMut(&mut BlockId)) {
         match self {
-            Term::Jump { target, args: _ } => f(target),
-            Term::Switch {
+            TermKind::Jump { target, args: _ } => f(target),
+            TermKind::Switch {
                 scrutinee: _,
                 layout: _,
                 cases,
@@ -462,18 +524,18 @@ impl Term {
                     f(default);
                 }
             }
-            Term::Return(_) | Term::ReturnMany(_) | Term::TailCall(_) => {}
+            TermKind::Return(_) | TermKind::ReturnMany(_) | TermKind::TailCall(_) => {}
         }
     }
 
     pub fn for_each_atom(&self, mut f: impl FnMut(Atom)) {
         match self {
-            Term::Return(atom) => f(*atom),
-            Term::TailCall(call) => call.for_each_atom(f),
-            Term::ReturnMany(args) | Term::Jump { target: _, args } => {
+            TermKind::Return(atom) => f(*atom),
+            TermKind::TailCall(call) => call.for_each_atom(f),
+            TermKind::ReturnMany(args) | TermKind::Jump { target: _, args } => {
                 args.iter().for_each(|&atom| f(atom))
             }
-            Term::Switch {
+            TermKind::Switch {
                 scrutinee,
                 layout: _,
                 cases: _,
@@ -486,28 +548,30 @@ impl Term {
     /// (docs/spec/lir.md)。`tail call`と`jump`の、貸された位置の引数は、消費でなく貸す使いである。
     pub fn for_each_consumed(&self, lends: &Lends, f: impl FnMut(Atom)) {
         match self {
-            Term::TailCall(call) => call.for_each_consumed(lends, f),
-            Term::Jump { target, args } => each_marked(args, lends.jump(*target), false, f),
-            Term::Switch { .. } => {}
-            Term::Return(_) | Term::ReturnMany(_) => self.for_each_atom(f),
+            TermKind::TailCall(call) => call.for_each_consumed(lends, f),
+            TermKind::Jump { target, args } => each_marked(args, lends.jump(*target), false, f),
+            TermKind::Switch { .. } => {}
+            TermKind::Return(_) | TermKind::ReturnMany(_) => self.for_each_atom(f),
         }
     }
 
     /// 値の使いのうち、`tail call`と`jump`の、貸された位置の引数。
     pub(crate) fn for_each_lent(&self, lends: &Lends, f: impl FnMut(Atom)) {
         match self {
-            Term::TailCall(call) => call.for_each_lent(lends, f),
-            Term::Jump { target, args } => each_marked(args, lends.jump(*target), true, f),
-            Term::Switch { .. } | Term::Return(_) | Term::ReturnMany(_) => {}
+            TermKind::TailCall(call) => call.for_each_lent(lends, f),
+            TermKind::Jump { target, args } => each_marked(args, lends.jump(*target), true, f),
+            TermKind::Switch { .. } | TermKind::Return(_) | TermKind::ReturnMany(_) => {}
         }
     }
 
     pub fn for_each_atom_mut(&mut self, mut f: impl FnMut(&mut Atom)) {
         match self {
-            Term::Return(atom) => f(atom),
-            Term::TailCall(call) => call.for_each_atom_mut(f),
-            Term::ReturnMany(args) | Term::Jump { target: _, args } => args.iter_mut().for_each(f),
-            Term::Switch {
+            TermKind::Return(atom) => f(atom),
+            TermKind::TailCall(call) => call.for_each_atom_mut(f),
+            TermKind::ReturnMany(args) | TermKind::Jump { target: _, args } => {
+                args.iter_mut().for_each(f)
+            }
+            TermKind::Switch {
                 scrutinee,
                 layout: _,
                 cases: _,
@@ -522,12 +586,11 @@ pub enum Rhs {
     Call(Call),
     /// 関数と先頭の引数の並びからクロージャを作る。ラムダの捕獲と部分適用は、どちらもこの形になる。
     MakeClosure(FnIdx, Vec<Atom>),
-    /// extern の関数をその場で実行する。eml のコードを呼び返さず、継続のフレームも積まない。`at` を持つ呼び出しが
-    /// 起こした実行時エラーには、その位置を付ける (docs/spec/lir.md)。
+    /// extern の関数をその場で実行する。eml のコードを呼び返さず、継続のフレームも積まない。呼び出しが起こした
+    /// 実行時エラーには、文の出どころの位置を付ける (docs/spec/lir.mdの「実行時エラー」)。
     Extern {
         ext: ExternRef,
         args: Vec<Atom>,
-        at: Option<Loc>,
     },
     /// 文字列リテラルの参照を1つ作る。リテラルは不死の物体だが、`dup` と `decref` の釣り合いは保つ
     /// (docs/spec/lir.md の「値の表現」)。
@@ -571,11 +634,7 @@ impl Rhs {
         match self {
             Rhs::Call(call) => call.for_each_atom(f),
             Rhs::MakeClosure(_, args)
-            | Rhs::Extern {
-                ext: _,
-                args,
-                at: _,
-            }
+            | Rhs::Extern { ext: _, args }
             | Rhs::Con {
                 ctor: _,
                 args,
@@ -627,7 +686,7 @@ impl Rhs {
             Rhs::Unbox(_) => {}
             Rhs::Call(call) => call.for_each_consumed(lends, f),
             Rhs::Prim(prim, args) => each_marked(args, prim.row().borrowed, false, f),
-            Rhs::Extern { ext, args, at: _ } => {
+            Rhs::Extern { ext, args } => {
                 each_marked(args, ext.row(lends.c_functions).borrowed, false, f)
             }
             _ => self.for_each_atom(f),
@@ -641,7 +700,7 @@ impl Rhs {
         match self {
             Rhs::Call(call) => call.for_each_lent(lends, f),
             Rhs::Prim(prim, args) => each_marked(args, prim.row().borrowed, true, f),
-            Rhs::Extern { ext, args, at: _ } => {
+            Rhs::Extern { ext, args } => {
                 each_marked(args, ext.row(lends.c_functions).borrowed, true, f)
             }
             _ => {}
@@ -652,11 +711,7 @@ impl Rhs {
         match self {
             Rhs::Call(call) => call.for_each_atom_mut(f),
             Rhs::MakeClosure(_, args)
-            | Rhs::Extern {
-                ext: _,
-                args,
-                at: _,
-            }
+            | Rhs::Extern { ext: _, args }
             | Rhs::Con {
                 ctor: _,
                 args,
@@ -738,12 +793,7 @@ pub enum Call {
     },
     /// `par` の fork と join。`left` と `right` の関数値に `()` を適用する子を作り、両方の値を `pair` の構築子で組にして
     /// 返す。結果は `obj` で、末尾の呼び出しにはならない (docs/spec/lir.md の「LIR の命令」)。
-    Par {
-        left: Atom,
-        right: Atom,
-        pair: Ctor,
-        at: Option<Loc>,
-    },
+    Par { left: Atom, right: Atom, pair: Ctor },
 }
 
 impl Call {
@@ -768,7 +818,6 @@ impl Call {
                 left,
                 right,
                 pair: _,
-                at: _,
             } => {
                 f(*left);
                 f(*right);
@@ -813,7 +862,6 @@ impl Call {
                 left,
                 right,
                 pair: _,
-                at: _,
             } => {
                 f(left);
                 f(right);
@@ -1153,11 +1201,12 @@ pub enum CasePattern {
     String(u32),
 }
 
-/// ソースの位置。`file` は `Program.files` の添字で、`line` と `column` は1から数える (`column` は文字の位置)。
+/// ソースの位置。`file`は`Program.files`の添字で、`line`と`column`は1から数える (`column`は文字の位置)。
+/// `line`が0にならないので、`Option<Loc>`は`Loc`と同じ大きさになり、どの文も持つ`At`が16バイトに収まる。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Loc {
     pub file: u32,
-    pub line: u32,
+    pub line: NonZeroU32,
     pub column: u32,
 }
 

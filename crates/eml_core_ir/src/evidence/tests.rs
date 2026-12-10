@@ -1,7 +1,7 @@
 //! 結合テストの入力 (translate の出力の形) からは作れないものを確かめる。handle と perform の変換が使う補助の関数と、
 //! その変換が付ける `Annotations` と、節の呼び出しの地点である。
 
-use crate::{Program, Rhs, Stmt, Term, parse, pretty, verify_evidence};
+use crate::{Program, Rhs, StmtKind, TermKind, parse, pretty, verify_evidence};
 use eml_lir::{BlockId, FnIdx, MaskItem, Prim};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -413,7 +413,7 @@ fn prompt_calls_nothing_before_yield_finish() {
         .iter()
         .find(|function| function.name == eml_lir::EP_PROMPT)
         .expect("`prompt$` is made");
-    let crate::Term::Switch { cases, .. } = &prompt.blocks[0].term else {
+    let crate::TermKind::Switch { cases, .. } = &prompt.blocks[0].term.kind else {
         panic!("`prompt$` switches on the status")
     };
     for status in [1, 2] {
@@ -426,8 +426,8 @@ fn prompt_calls_nothing_before_yield_finish() {
             .iter()
             .position(|stmt| {
                 matches!(
-                    stmt,
-                    crate::Stmt::Let {
+                    &stmt.kind,
+                    crate::StmtKind::Let {
                         rhs: crate::Rhs::Prim(eml_lir::Prim::YieldFinish, _),
                         ..
                     }
@@ -436,8 +436,8 @@ fn prompt_calls_nothing_before_yield_finish() {
             .unwrap_or_else(|| panic!("case {status} has no `yield_finish`"));
         assert!(
             !stmts[..finish].iter().any(|stmt| matches!(
-                stmt,
-                crate::Stmt::Let {
+                &stmt.kind,
+                crate::StmtKind::Let {
                     rhs: crate::Rhs::Call { .. }
                         | crate::Rhs::Extern { .. }
                         | crate::Rhs::Prim(eml_lir::Prim::YieldTo | eml_lir::Prim::YieldAbort, _),
@@ -532,22 +532,22 @@ fn ret(x.0: tobj, s.1: unit) -> tobj {
                 continue;
             };
             let point = matches!(
-                call,
-                Stmt::Let {
+                &call.kind,
+                StmtKind::Let {
                     rhs: Rhs::Call { .. },
                     ..
                 }
             ) && matches!(
-                check,
-                Stmt::Let {
+                &check.kind,
+                StmtKind::Let {
                     rhs: Rhs::Prim(Prim::Yielding, _),
                     ..
                 }
             );
-            let Term::Switch {
+            let TermKind::Switch {
                 default: Some(slow),
                 ..
-            } = &block.term
+            } = &block.term.kind
             else {
                 continue;
             };
