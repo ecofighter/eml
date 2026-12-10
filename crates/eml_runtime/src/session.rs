@@ -180,6 +180,9 @@ impl<M: Engine> Session<M> {
                 Clock::Virtual => DriverKind::Virtual,
             },
             session: Mutex::new(Some((ctx, self.marked))),
+            // セッションのrunは記録しない (docs/spec/native.mdの「プロファイルの登録」)
+            #[cfg(eml_prof)]
+            prof: None,
         };
         let start = Start {
             owners: &owners,

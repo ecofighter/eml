@@ -698,6 +698,7 @@ dependencies = [
  "eml_heap",
  "eml_io",
  "eml_lir",
+ "eml_prof",
  "eml_runtime",
  "eml_sched",
  "eml_test_support",
@@ -721,6 +722,7 @@ dependencies = [
  "eml_gui",
  "eml_heap",
  "eml_native",
+ "eml_prof",
  "eml_sched",
  "eml_steps",
  "eml_test_support",
@@ -735,6 +737,7 @@ version = "0.1.0"
 dependencies = [
  "eml_heap",
  "eml_io",
+ "eml_prof",
  "eml_steps",
  "libc",
 ]

@@ -175,6 +175,10 @@ pub struct RunConfig {
     /// 読み込みごとに出どころの表を作る。既定は偽で、偽ならネイティブのコードは表を作らず、コードはどちらでも同じである。
     /// エンジンの`eml_native`だけが見る (docs/spec/native.mdの「出どころの表」)。
     pub origins: bool,
+    /// workerが自分を登録する記録。既定は`None`である。写した設定は、同じ`Control`と同じように同じ記録を分け合う。
+    /// スケジューラは型を名指すだけで、呼ぶのはエンジンだけである (docs/spec/native.mdの「プロファイルの登録」)。
+    #[cfg(eml_prof)]
+    pub prof: Option<eml_prof::Sampler>,
     /// 止める理由のビットは`Control::clear`でしか下りないので、`Control`を次の実行に使うのは、呼ぶ側がビットを下ろした
     /// 後である。終わりの欄は実行の始めに開くので、使い回しの妨げにならない。`clone`した設定は同じ`Control`を指す。
     pub control: Arc<Control>,
@@ -207,6 +211,8 @@ impl Default for RunConfig {
             debug_heap: false,
             load_only: false,
             origins: false,
+            #[cfg(eml_prof)]
+            prof: None,
             control: Arc::new(Control::new(Limits::default())),
             sched: Sched::InOrder,
             clock: Clock::Virtual,
@@ -232,6 +238,12 @@ impl RunConfig {
 
     pub fn with_origins(mut self, origins: bool) -> RunConfig {
         self.origins = origins;
+        self
+    }
+
+    #[cfg(eml_prof)]
+    pub fn with_prof(mut self, prof: eml_prof::Sampler) -> RunConfig {
+        self.prof = Some(prof);
         self
     }
 

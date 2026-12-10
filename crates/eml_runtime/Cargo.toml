@@ -36,6 +36,10 @@ eml_tls = { workspace = true, optional = true }
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
+# workerを記録に登録する。辺はプロファイル用のビルドにだけある (docs/implementation/architecture.mdの「crate の依存関係」)
+[target.'cfg(eml_prof)'.dependencies]
+eml_prof.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
 

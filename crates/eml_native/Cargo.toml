@@ -9,6 +9,10 @@ autotests = false
 [lib]
 doctest = false
 
+# `eml_prof`はプロファイル用のビルドの設定ファイル`.cargo/prof.toml`だけが立てる (docs/implementation/architecture.mdの「リポジトリ」)
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(eml_prof)'] }
+
 # workspaceのcrateではeml_extern、eml_cabi、eml_clink、eml_lir、eml_runtime、eml_heap (eml_heapはレイアウトの定数だけで、名指すのはmem.rsだけ) に
 # 依存する (docs/implementation/architecture.md の「crate の依存関係」)
 [dependencies]
@@ -34,6 +38,10 @@ insta.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
 libc.workspace = true
+
+# 記録が要るテストだけが使う。プロファイル用のビルドにだけある
+[target.'cfg(eml_prof)'.dev-dependencies]
+eml_prof.workspace = true
 
 [[test]]
 name = "integration"

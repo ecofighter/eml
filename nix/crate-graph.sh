@@ -22,8 +22,8 @@ eml_io: eml_heap eml_tls
 eml_lir: eml_extern
 eml_native: eml_cabi eml_clink eml_extern eml_heap eml_lir eml_runtime
 eml_prof:
-eml_runtime: eml_cabi eml_extern eml_gui eml_heap eml_sched eml_steps eml_tls
-eml_sched: eml_heap eml_io eml_steps
+eml_runtime: eml_cabi eml_extern eml_gui eml_heap eml_prof eml_sched eml_steps eml_tls
+eml_sched: eml_heap eml_io eml_prof eml_steps
 eml_steps:
 eml_syntax: eml_diagnostics
 eml_test_support: eml_cli eml_clink eml_core_ir eml_diagnostics eml_heap eml_hir eml_io eml_lir eml_native eml_runtime eml_sched eml_syntax eml_types
@@ -161,6 +161,20 @@ compare() {
 compare EDGES "$EDGES" "$(edges)"
 compare FEATURES "$FEATURES" "$(features)"
 compare REEXPORTS "$REEXPORTS" "$(reexports)"
+
+# eml_profに直接依存するcrate。既定のビルドとプロファイル用のビルド (`.cargo/prof.toml`) で別に調べる。実行時の閉包から
+# samplerへの辺は、プロファイル用のビルドにだけある (docs/implementation/architecture.mdの「crate の依存関係」)
+PROF_DEFAULT='eml_prof'
+PROF_PROFILING='eml_prof
+eml_runtime
+eml_sched'
+
+dependents() {
+  cargo tree "$@" -i eml_prof -e normal --depth 1 --prefix none | tr -d '\r' | sed 's/ .*//' | sort -u
+}
+
+compare "eml_prof's dependents (default build)" "$PROF_DEFAULT" "$(dependents)"
+compare "eml_prof's dependents (profiling build)" "$PROF_PROFILING" "$(dependents --config .cargo/prof.toml)"
 
 # cargo treeの結果のうち、行頭がPATTERNに合う行の数がWANTに等しいことを調べる
 expect_tree() {
