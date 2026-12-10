@@ -476,7 +476,53 @@ pub fn execute(
     config: &RunConfig,
     host: HostRef,
 ) -> Result<Finished, RuntimeError> {
-    on_run_thread(|| eml_native::execute(program, linked, config, host, options()))
+    let config = sampled(config);
+    on_run_thread(|| eml_native::execute(program, linked, &config, host, options()))
+}
+
+/// テストのrunが使うサンプラーの記録を置くディレクトリを指す環境変数。
+#[cfg(feature = "run")]
+const PROF_DIR: &str = "EML_TEST_PROF";
+
+/// `PROF_DIR`があるとき、サンプラーのない設定にプロセス全体で1つの記録のサンプラーを足して返す。スイートを1 kHzの
+/// サンプラーの下で流し、中断された呼び出しの扱い (`EINTR`) をすべてのrunで試すためである。記録は終わらせない。
+/// プロセスが終わっても、吸い出しの済んだところまでが読めるファイルが残る。設定にもうサンプラーがあるrun
+/// (`eml_native/tests/prof.rs`)はそのままにする。変数があるのにプロファイル用のビルドでなければ、サンプルを取らない
+/// まま通ってはならないのでpanicする (docs/implementation/testing.mdの「`eml_prof`の検証」)。
+#[cfg(all(feature = "run", eml_prof))]
+pub fn sampled(config: &RunConfig) -> RunConfig {
+    use std::sync::OnceLock;
+    static RECORDING: OnceLock<eml_prof::Recording> = OnceLock::new();
+
+    let Some(dir) = std::env::var_os(PROF_DIR) else {
+        return config.clone();
+    };
+    if config.prof.is_some() {
+        return config.clone();
+    }
+    let recording = RECORDING.get_or_init(|| {
+        let path = std::path::Path::new(&dir).join(format!("{}.prof", std::process::id()));
+        let file = std::fs::File::create(&path)
+            .unwrap_or_else(|error| panic!("{}: cannot create: {error}", path.display()));
+        eml_prof::Recording::start(
+            Box::new(file),
+            eml_prof::MAX_HZ,
+            &eml_sched::run::Phase::NAMES,
+        )
+        .unwrap_or_else(|reason| panic!("{PROF_DIR}: the recording is refused: {reason:?}"))
+    });
+    config.clone().with_prof(recording.sampler())
+}
+
+/// プロファイル用のビルドでないので、設定をそのまま返す。`PROF_DIR`があれば、サンプルを取らないまま通らないように
+/// panicする。
+#[cfg(all(feature = "run", not(eml_prof)))]
+pub fn sampled(config: &RunConfig) -> RunConfig {
+    assert!(
+        std::env::var_os(PROF_DIR).is_none(),
+        "{PROF_DIR} is set: sampling needs the profiling build (`--config .cargo/prof.toml`)"
+    );
+    config.clone()
 }
 
 /// `f`を`RUN_THREAD_STACK`のスタックを持つスレッドで呼び、その値を返す。`f`のpanicはそのまま呼ぶ側へ伝える。テストの

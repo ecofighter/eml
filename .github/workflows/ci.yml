@@ -181,6 +181,17 @@ jobs:
       - name: handler path of eml_prof
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
         run: bash nix/prof-handler.sh --test-binary
+      # スイートを1 kHzのサンプラーの下で流し、中断された呼び出しの扱いをすべてのtargetで試す。`cargo test`で流すのは、
+      # テストのバイナリごとの1プロセスに1つの長い記録を残すためで、`cargo nextest run`では最初の吸い出しの前に
+      # プロセスが終わる (docs/implementation/testing.mdの「`eml_prof`の検証」)
+      - name: sampled suites
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        run: |
+          rm -rf target/sampled
+          mkdir -p target/sampled
+          env EML_TEST_PROF="$PWD/target/sampled" cargo test --config .cargo/prof.toml --target-dir target/prof -p eml_native --test integration -q
+          env EML_TEST_PROF="$PWD/target/sampled" cargo test --config .cargo/prof.toml --target-dir target/prof -p eml_cli --test integration -q ui::
+          env EML_TEST_PROF="$PWD/target/sampled" cargo test --config .cargo/prof.toml --target-dir target/prof -p eml_test_support --test integration -q -- --ignored --exact sampled::the_sampled_runs_left_samples
       # 時間の検査は`test`のジョブと同じくx86_64のLinuxだけで流す。ビルドは前の手順のものを使う
       - name: cargo nextest run --profile timing -j 1 of the profiling build
         if: ${{ matrix.os == 'ubuntu-24.04' && !cancelled() && steps.test.outcome != 'skipped' }}

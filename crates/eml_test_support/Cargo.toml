@@ -21,7 +21,11 @@ default = ["run"]
 hir = ["dep:eml_hir", "dep:eml_cli"]
 types = ["hir", "dep:eml_types", "eml_cli/types"]
 core = ["types", "dep:eml_core_ir", "dep:eml_lir", "eml_cli/core"]
-run = ["core", "dep:eml_clink", "dep:eml_io", "dep:eml_native", "dep:eml_runtime", "dep:eml_heap", "dep:eml_sched", "eml_cli/run"]
+run = ["core", "dep:eml_clink", "dep:eml_io", "dep:eml_native", "dep:eml_runtime", "dep:eml_heap", "dep:eml_sched", "dep:eml_prof", "eml_cli/run"]
+
+# `eml_prof`はプロファイル用のビルドの設定ファイル`.cargo/prof.toml`だけが立てる (docs/implementation/architecture.mdの「リポジトリ」)
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(eml_prof)'] }
 
 [dependencies]
 eml_cli = { workspace = true, optional = true }
@@ -37,6 +41,10 @@ eml_heap = { workspace = true, optional = true }
 eml_sched = { workspace = true, optional = true }
 eml_syntax.workspace = true
 eml_types = { workspace = true, optional = true }
+
+# 名指すのは`run`の feature だけで、`cfg(eml_prof)`のないビルドでは辺ができない
+[target.'cfg(eml_prof)'.dependencies]
+eml_prof = { workspace = true, optional = true }
 
 [[test]]
 name = "integration"

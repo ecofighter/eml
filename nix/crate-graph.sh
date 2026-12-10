@@ -26,7 +26,7 @@ eml_runtime: eml_cabi eml_extern eml_gui eml_heap eml_prof eml_sched eml_steps e
 eml_sched: eml_heap eml_io eml_prof eml_steps
 eml_steps:
 eml_syntax: eml_diagnostics
-eml_test_support: eml_cli eml_clink eml_core_ir eml_diagnostics eml_heap eml_hir eml_io eml_lir eml_native eml_runtime eml_sched eml_syntax eml_types
+eml_test_support: eml_cli eml_clink eml_core_ir eml_diagnostics eml_heap eml_hir eml_io eml_lir eml_native eml_prof eml_runtime eml_sched eml_syntax eml_types
 eml_tls:
 eml_types: eml_diagnostics eml_extern eml_hir'
 
@@ -64,7 +64,7 @@ default = ["run"]
 hir = ["dep:eml_hir", "dep:eml_cli"]
 types = ["hir", "dep:eml_types", "eml_cli/types"]
 core = ["types", "dep:eml_core_ir", "dep:eml_lir", "eml_cli/core"]
-run = ["core", "dep:eml_clink", "dep:eml_io", "dep:eml_native", "dep:eml_runtime", "dep:eml_heap", "dep:eml_sched", "eml_cli/run"]'
+run = ["core", "dep:eml_clink", "dep:eml_io", "dep:eml_native", "dep:eml_runtime", "dep:eml_heap", "dep:eml_sched", "dep:eml_prof", "eml_cli/run"]'
 
 # eml_cliとeml_test_support以外のcrateが、ほかのworkspaceのcrateから再exportする項目。再exportするのは自分の公開の
 # シグネチャの型と、公開の総称な関数を具体化する型だけで、moduleはeml_runtimeの__rtだけである
@@ -167,7 +167,8 @@ compare REEXPORTS "$REEXPORTS" "$(reexports)"
 PROF_DEFAULT='eml_prof'
 PROF_PROFILING='eml_prof
 eml_runtime
-eml_sched'
+eml_sched
+eml_test_support'
 
 dependents() {
   cargo tree "$@" -i eml_prof -e normal --depth 1 --prefix none | tr -d '\r' | sed 's/ .*//' | sort -u

@@ -774,6 +774,7 @@ dependencies = [
  "eml_io",
  "eml_lir",
  "eml_native",
+ "eml_prof",
  "eml_runtime",
  "eml_sched",
  "eml_syntax",

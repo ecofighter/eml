@@ -234,10 +234,10 @@ Nothing runs in parallel. Every unit is reviewed by a fresh reviewer against its
 - **G-handler** (NP-3, NP-M, NP-5, NP-C on x86_64 Linux; CI's `prof` job from NP-3 on, on its two Linux rows, and from NP-M on also on macos-15): `<dev> bash nix/prof-handler.sh --test-binary` at NP-3 and NP-M, and `<dev> bash nix/prof-handler.sh` (the profiling `eml`, `target/prof/release/eml`) from NP-5 on → exit 0; its output (the callee list, how the three calls are bound, the frame sizes) goes in the commit message.
 - **G-gate** (NP-P, NP-4, NP-R, NP-5, NP-C: the units that change the default build's code in `eml_sched`, `eml_runtime`, `eml_native` or `eml_cli`'s run path, and the Close; on a clean tree; the default build): `<dev> bash bench/run-gate.sh <base>` → exit 0; its table goes in the commit message.
 - **G-sampled** (NP-H, NP-A, NP-C; `cargo test`, so that each test binary is one process with one long recording):
-  1. `rm -rf target/np-sampled` then `mkdir -p target/np-sampled`
-  2. `<dev> env EML_TEST_PROF="$PWD/target/np-sampled" cargo test <prof> -p eml_native --test integration -q` → exit 0
-  3. `<dev> env EML_TEST_PROF="$PWD/target/np-sampled" cargo test <prof> -p eml_cli --test integration -q ui::` → exit 0
-  4. `<dev> env EML_TEST_PROF="$PWD/target/np-sampled" cargo test <prof> -p eml_test_support --test integration -q -- --ignored --exact sampled::the_sampled_runs_left_samples` → exit 0; the counts it prints go in the commit message
+  1. `rm -rf target/sampled` then `mkdir -p target/sampled`
+  2. `<dev> env EML_TEST_PROF="$PWD/target/sampled" cargo test <prof> -p eml_native --test integration -q` → exit 0
+  3. `<dev> env EML_TEST_PROF="$PWD/target/sampled" cargo test <prof> -p eml_cli --test integration -q ui::` → exit 0
+  4. `<dev> env EML_TEST_PROF="$PWD/target/sampled" cargo test <prof> -p eml_test_support --test integration -q -- --ignored --exact sampled::the_sampled_runs_left_samples` → exit 0; the counts it prints go in the commit message
 
 ### NP-0 (done in planning; no commit)
 
