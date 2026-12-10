@@ -435,3 +435,191 @@ main () =
         });
     }
 }
+
+/// 呼び出しが止まっている間もsamplerに1000回/秒でシグナルを送られるrunが、記録なしのrunと同じ出力と終了コードで
+/// 終わる。ブロックする呼び出しは`SA_RESTART`のおかげでカーネルが再開するので、runは違いを見ない
+/// (docs/spec/profile.mdの「割り込まれる呼び出し」)。
+#[cfg(all(unix, eml_prof))]
+mod blocked {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::path::Path;
+    use std::process::{ChildStdout, Command, Stdio};
+
+    use eml_prof::record::Record;
+
+    use crate::cli::HangGuard;
+    use crate::cli::recording::wait_for;
+    use crate::common::temp_project;
+
+    /// 待つ記録の数。
+    const WANTED: usize = 20;
+
+    /// 待つ記録の刻みが、待ち始めの時点の最後の記録の刻みより少なくとも進んでいる幅。1刻みは1 msなので、
+    /// 呼び出しに入るまでの採取 (子の起動など、数 msで終わる) は数えない。
+    const MARGIN: u64 = 20;
+
+    /// 先に1行を出してから、標準入力の1行を読み、続けて残りを閉じるまで読む。2つの読みはそれぞれ別の行で止まる
+    /// (1行の読みは`Reader::fill_buf`、残りの読みは`StopOnInterrupt`の下の`read_to_end`)。
+    const READ_STDIN: &str = "\
+import Stdin
+import String
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  println \"ready\"
+  let (line, h) = Stdin.read_line (Stdin.open ())
+  match line with
+    | Some text -> println (\"got \" ++ text)
+    | None -> println \"eof\"
+  let (rest, h) = Stdin.read_all h
+  Stdin.close h
+  println (\"rest \" ++ show (String.byte_length rest))
+";
+
+    /// 先に1行を出してから、標準入力が閉じるまで待つ子を回収する。子は標準入力を受け継ぐ。同期の`Proc`の待ちで
+    /// ある。`Std.Exec`の待ちはdriverを通り、workerの中では止まらない。
+    const WAIT_CHILD: &str = "\
+import Proc
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  println \"ready\"
+  println (show (Proc.run `cat`))
+";
+
+    /// 標準出力、標準エラーと終了コード。
+    type Outcome = (String, String, Option<i32>);
+
+    /// 手順の1段。`line`を標準出力から読んだ後、プログラムは止まっている。`hold`にその間を渡し、返った後で
+    /// `send`を標準入力へ書く。
+    struct Step {
+        line: &'static str,
+        send: &'static [u8],
+    }
+
+    /// `steps`に沿って動かし、最後に標準入力を閉じて終わらせたrunの結果。`prof`が`Some`なら、そのファイルへ
+    /// 1000 Hzで記録する。`hold`は各段で、プログラムが止まっているときに呼ぶ。
+    fn run(
+        dir: &Path,
+        prof: Option<&str>,
+        steps: &[Step],
+        mut hold: impl FnMut(&HangGuard),
+    ) -> Outcome {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_eml"));
+        command.args(["run", "--workers", "1"]);
+        if let Some(file) = prof {
+            command.args(["--prof", file, "--prof-hz", "1000"]);
+        }
+        let mut child = command
+            .arg("main.em")
+            .current_dir(dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdout: BufReader<ChildStdout> = BufReader::new(child.stdout.take().unwrap());
+        let guard = HangGuard::new(&child);
+        let mut stdin = child.stdin.take().unwrap();
+        let mut seen = String::new();
+        for step in steps {
+            let mut line = String::new();
+            stdout.read_line(&mut line).unwrap();
+            assert_eq!(line, step.line);
+            seen.push_str(&line);
+            hold(&guard);
+            stdin.write_all(step.send).unwrap();
+        }
+        drop(stdin);
+        stdout.read_to_string(&mut seen).unwrap();
+        let mut errors = String::new();
+        child
+            .stderr
+            .take()
+            .unwrap()
+            .read_to_string(&mut errors)
+            .unwrap();
+        let status = guard.wait(&mut child);
+        (seen, errors, status.code())
+    }
+
+    /// ファイルの最後の記録の刻み。
+    fn last_tick(file: &Path) -> u64 {
+        let Ok(bytes) = std::fs::read(file) else {
+            return 0;
+        };
+        let Ok(reader) = eml_prof::record::Reader::new(&bytes) else {
+            return 0;
+        };
+        reader.filter_map(|record| tick(&record)).max().unwrap_or(0)
+    }
+
+    /// 待ち始めの最後の記録の刻みより`MARGIN`以上後の刻みで、worker 0の`Sample`か`Same`が`WANTED`個になるまで
+    /// 待つ。止まった呼び出しの採取は互いに等しいはずで、そのときは`Same`になるが、どちらでも数える。示せるのは
+    /// 「呼び出しの中で、記録が`MARGIN`刻み以上進んだ」ことまでで、それらの採取が1つ残らず呼び出しの中で取られた
+    /// ことは示さない。呼び出しの前の処理 (子の起動) は数 msで終わるので、`MARGIN`の先は止まった間のものである。
+    /// 吸い出しは100刻みごとなので、1度の待ちは、最初の吸い出し (約0.1秒) までかかる。
+    fn wait_while_blocked(file: &Path, guard: &HangGuard) {
+        let from = last_tick(file) + MARGIN;
+        wait_for(file, guard, |records| {
+            records
+                .iter()
+                .filter(|record| {
+                    matches!(record, Record::Sample(s) if s.id == 0 && s.tick >= from)
+                        || matches!(record, Record::Same(s) if s.id == 0 && s.tick >= from)
+                })
+                .count()
+                >= WANTED
+        });
+    }
+
+    fn tick(record: &Record<'_>) -> Option<u64> {
+        match record {
+            Record::Sample(sample) => Some(sample.tick),
+            Record::Same(same) => Some(same.tick),
+            Record::State(state) => Some(state.tick),
+            Record::Beat(beat) => Some(beat.tick),
+            Record::Header(_) | Record::Load(_) => None,
+        }
+    }
+
+    /// 記録するrunと記録しないrunを同じ手順で動かし、結果が同じで0で終わることを確かめる。
+    fn same_as_unprofiled(text: &str, name: &str, steps: &[Step]) {
+        let dir = temp_project(name, &[("main.em", text)]);
+        let file = dir.join("p.prof");
+        let plain = run(&dir, None, steps, |_| {});
+        let profiled = run(&dir, Some("p.prof"), steps, |guard| {
+            wait_while_blocked(&file, guard)
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(plain.2, Some(0), "{plain:?}");
+        assert_eq!(profiled, plain);
+    }
+
+    /// 標準入力のパイプの`read`で止まっている間の採取。1行の読み (`Reader::fill_buf`) と、残りを閉じるまで読む読み
+    /// (`StopOnInterrupt`の下の`read_to_end`) の2回止める。
+    #[test]
+    fn a_read_blocked_on_a_pipe_survives_the_sampler() {
+        let steps = [
+            Step {
+                line: "ready\n",
+                send: b"hello\n",
+            },
+            Step {
+                line: "got hello\n",
+                send: b"",
+            },
+        ];
+        same_as_unprofiled(READ_STDIN, "prof-blocked-read", &steps);
+    }
+
+    /// 子の`wait`で止まっている間の採取 (`Child::reap`)。子は標準入力が閉じるまで読む。
+    #[test]
+    fn a_wait_for_a_child_survives_the_sampler() {
+        let steps = [Step {
+            line: "ready\n",
+            send: b"",
+        }];
+        same_as_unprofiled(WAIT_CHILD, "prof-blocked-wait", &steps);
+    }
+}
