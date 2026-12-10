@@ -208,6 +208,7 @@ MACHO
     if (address == "" || target == "") next
     sub(/^.*\//, "", target)
     sub(/^_/, "", target)
+    address = tolower(address)
     sub(/^0x/, "", address)
     type = ($0 ~ /la_symbol_ptr|lazy/) ? "R_MACHO_JUMP_SLOT" : "R_MACHO_GLOB_DAT"
     print address " " type " " target
