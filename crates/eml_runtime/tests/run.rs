@@ -616,8 +616,9 @@ fn a_started_worker_stack_is_reserved_without_a_charge() {
 
 mod fatal {
     use eml_heap::{Fault, HeapError};
-    use eml_runtime::worker::{At, record};
+    use eml_runtime::worker::record;
     use eml_runtime::{FATAL_RECORDED, Fatal};
+    use eml_sched::error::CodeAt;
 
     use super::*;
 
@@ -628,7 +629,7 @@ mod fatal {
         /// コードのアドレス`function` (0ならなし) と地点`site` (負ならなし) で、誤りを記録する。
         shim[Service] fn eml_t_record(ctx, function: i64, site: i64) -> i64 {
             let site = (site >= 0).then_some(site as u32);
-            let at = (function != 0).then_some(At { function: function as usize, site });
+            let at = (function != 0).then_some(CodeAt { function: function as usize, site });
             // SAFETY: このエントリは`run`の`enter`の中でだけ呼ぶ
             let fatal = unsafe { record(ctx, RunFault::Panicked("boom".to_string()), at) };
             Err::<i64, Fatal>(fatal)

@@ -7,13 +7,13 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 use std::time::Duration;
 
-use eml_heap::{Control, Ctx, IoDriver, Mode, Stop, Word};
+use eml_heap::{Control, Ctx, IoDriver, Mode, Stop};
 
 use crate::cells::{self, CellRef, Here, IoWork, Runnable, Shared};
 use crate::driver::{RunClock, ceil_ms, floor_ms};
 use crate::error::RunFault;
 use crate::hosting::Hosting;
-use crate::job::{Entry, EntryKind};
+use crate::job::{End, Entry, EntryKind};
 use crate::park::PollSource;
 use crate::policy::{FULL_BUDGET, Point, Policy, ShellPoint};
 use crate::rank;
@@ -39,7 +39,7 @@ pub struct WorkerCore<P> {
     /// ほかのworkerの一覧を次に走査するときの始めの欄。
     victim: u32,
     /// 動いている仕事の項が置いた終わり。
-    end: Option<Word>,
+    end: Option<End>,
     /// 動いている項の操作の予算。タスクの項が開くときに方針から引き、ほかの項では`None`、つまり切れない予算である。
     budget: Option<Budget>,
     /// このworkerのdriver。このworkerのスレッドで作り、落とす。エンジンの行が`here`と一緒に借りられるように、
@@ -388,12 +388,12 @@ impl<P: Policy> WorkerCore<P> {
 
     /// 動いている仕事の項の終わりを`end`にする。仕事の項は戻る前にこれを呼び、ループは項を閉じるときに終わりを移す
     /// (docs/spec/scheduler.mdの「仕事の一覧」)。終わりが満たすことは、docs/spec/scheduler.mdの「信頼の一覧」のSM-5にある。
-    pub fn set_end(&mut self, end: Word) {
+    pub fn set_end(&mut self, end: End) {
         assert!(self.end.is_none(), "an item sets its end twice");
         self.end = Some(end);
     }
 
-    pub(crate) fn take_end(&mut self) -> Option<Word> {
+    pub(crate) fn take_end(&mut self) -> Option<End> {
         self.end.take()
     }
 

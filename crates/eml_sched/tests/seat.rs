@@ -20,7 +20,7 @@ use eml_sched::core::WorkerCore;
 use eml_sched::driver::Clock;
 use eml_sched::error::RunFault;
 use eml_sched::exec::{Halt, Place};
-use eml_sched::job::{EntryKind, Item, Root};
+use eml_sched::job::{End, EntryKind, Item, Root};
 use eml_sched::park::{Park, ParkFactory, Pending, Progress};
 use eml_sched::policy::{Point, ShellPoint};
 use eml_sched::run::{Cause, Stopped};
@@ -177,7 +177,7 @@ fn a_pinned_compute_runs_off_the_main_worker() {
                 EntryKind::ResumeIo { .. } => unreachable!("no task waits for an operation"),
             },
             Item::Job(_) => {
-                core.set_end(Word::UNIT);
+                core.set_end(End::Value(Word::UNIT));
                 seen.lock().unwrap().push(("job", core.index(), 0));
             }
             Item::Root(Root::Result) => {}
@@ -1677,7 +1677,7 @@ fn a_handle_dropped_in_a_scanned_job_rings_its_host() {
                 in_job.store(true, Ordering::SeqCst);
                 // SAFETY: このファイルの頭の約束による。閉包は仕事が持つ待ち受けの唯一の参照である。
                 unsafe { ctx.heap_mut().decref(job.g.into_word()) }.unwrap();
-                core.set_end(Word::UNIT);
+                core.set_end(End::Value(Word::UNIT));
             }
             Item::Root(Root::Result) => {}
         }

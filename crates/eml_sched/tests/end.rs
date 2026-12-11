@@ -27,7 +27,7 @@ use eml_sched::error::{KEPT_PENDING, RunFault};
 use eml_sched::exec::{Env, Exec, Halt, Place, Workers};
 use eml_sched::fork;
 use eml_sched::job::EntryKind;
-use eml_sched::job::{Item, Root};
+use eml_sched::job::{End, Item, Root};
 use eml_sched::park::{Park, ParkFactory, Pending};
 use eml_sched::policy::{InOrder, Point, ShellPoint};
 use eml_sched::pool;
@@ -556,7 +556,7 @@ fn a_joined_notice_left_at_a_successful_end_is_an_error() {
                 assert_eq!(core.index(), 1);
                 taken.open();
                 left.wait();
-                core.set_end(job.g.into_word());
+                core.set_end(End::Value(job.g.into_word()));
             }
             Item::Entry(_) | Item::Root(Root::Result) => {}
         }
@@ -651,7 +651,7 @@ fn a_late_joined(exit: bool) -> (Option<Stopped>, Option<i64>) {
             Item::Job(job) => {
                 taken.open();
                 leaving.wait();
-                core.set_end(job.g.into_word());
+                core.set_end(End::Value(job.g.into_word()));
                 closed.store(true, Ordering::SeqCst);
             }
             Item::Entry(_) | Item::Root(Root::Result) => unreachable!("no root scope is set"),
@@ -702,7 +702,7 @@ fn the_registry_is_swept_only_after_a_success() {
                     // SAFETY: このファイルの頭の約束による。オブジェクトはこの項が仕事のIDの下で作ったもので、その1つの
                     // 参照は仕事のセルに渡る。
                     let end = unsafe { ctx.heap_mut() }.alloc_data(0, 0, 1, false);
-                    core.set_end(end);
+                    core.set_end(End::Value(end));
                 }
                 Item::Root(Root::Result) => match end {
                     Swept::Success => {}

@@ -1370,7 +1370,7 @@ mod tests {
 
         // SAFETY: 即値は局所の物体に届かず、参照を持たないので、この`Moved`はSM-5とSM-6が守るものを何も持たない。これは
         // テストのコードで、保証の外である (docs/spec/lir.mdの「エンジンの約束」)。
-        unsafe { crate::job::Moved::end(Word::UNIT) }
+        unsafe { crate::job::Moved::end(crate::job::End::Value(Word::UNIT)) }
     }
 
     /// worker `k`が空きの手順を順に行い、走査の訪問で欄`from`の最も古い仕事を取って`Work`に戻る。その通し番号を返す。

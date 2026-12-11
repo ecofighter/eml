@@ -2,7 +2,7 @@
 #![allow(unsafe_code)]
 
 use eml_heap::{ArithFault, Ctx, Fault, Mode, Raised, Stop, Word};
-use eml_sched::error::RunFault;
+use eml_sched::error::{CodeAt, RunFault};
 use eml_steps::limit::{self, Hit, Probe, Site};
 
 use crate::arch;
@@ -12,7 +12,7 @@ use crate::image::{
     NO_EFFECT, RAISE_IO, RAISE_NONE, RAISE_PANIC,
 };
 use crate::limits::{self, DEPTH_MESSAGE, IO_RESOURCE_LIMIT, Limit};
-use crate::worker::{self, At, Running, Worker};
+use crate::worker::{self, Running, Worker};
 use eml_sched::job::Root;
 
 crate::entries! {
@@ -28,7 +28,7 @@ crate::entries! {
     /// evidenceの一覧である)。置いた失敗はない。`run`が`enter`で入ったコードの関数の入口は、どれも満たす
     /// (docs/spec/native.mdの「実行の始めと終わり」)。
     pub shim[Service] fn eml_rt_safepoint(ctx, function: i64) {
-        let at = Some(At { function: function as usize, site: None });
+        let at = Some(CodeAt { function: function as usize, site: None });
         // SAFETY: 呼ぶ側の約束
         let raised = unsafe { decide(ctx, at, Site::Defers) }?;
         debug_assert!(!raised, "the limit table raised at a deferring entry");
@@ -51,7 +51,7 @@ crate::entries! {
     ///   原因が算術の失敗でなければ、上げる失敗を置いてある。yieldも中断も進んでいない
     pub shim[Service] fn eml_rt_failed(ctx, function: i64, at: i64, out: ptr) -> i64 {
         let (site, cause) = if at == ENTRY_AT {
-            let entry = Some(At { function: function as usize, site: None });
+            let entry = Some(CodeAt { function: function as usize, site: None });
             // SAFETY: 呼ぶ側の約束 (`ENTRY_AT`の前提)
             if !unsafe { decide(ctx, entry, Site::Entry) }? {
                 return Ok(RAISE_NONE);
@@ -79,7 +79,7 @@ crate::entries! {
             cause => cause,
         };
         debug_assert!((CAUSE_PURE..=CAUSE_EFFECTFUL).contains(&purity), "a cause word is unknown");
-        let at = Some(At { function: function as usize, site });
+        let at = Some(CodeAt { function: function as usize, site });
         let Some(fault) = ctx.take_fault() else {
             let fault = RunFault::Internal("a failure was raised with nothing parked");
             // SAFETY: 上と同じ
@@ -165,7 +165,7 @@ crate::entries! {
 /// # Safety
 /// `eml_rt_safepoint`と同じ。
 #[inline(always)]
-unsafe fn decide<M: Mode>(ctx: &mut Ctx<M>, at: Option<At>, site: Site) -> Result<bool, Fatal> {
+unsafe fn decide<M: Mode>(ctx: &mut Ctx<M>, at: Option<CodeAt>, site: Site) -> Result<bool, Fatal> {
     loop {
         match ctx.poll() {
             Ok(()) => break,
@@ -227,7 +227,7 @@ fn limit_hit<M: Mode>(worker: &mut Worker<'_>, ctx: &mut Ctx<M>, sp: usize, site
 ///
 /// # Safety
 /// `eml_rt_safepoint`と同じ。
-unsafe fn raise_limit<M: Mode>(ctx: &mut Ctx<M>, at: Option<At>) -> Result<(), Fatal> {
+unsafe fn raise_limit<M: Mode>(ctx: &mut Ctx<M>, at: Option<CodeAt>) -> Result<(), Fatal> {
     // SAFETY: 呼ぶ側の約束。この借用はこの文で終わる
     let io_effect = unsafe { worker::of(ctx) }.raise_effects().1;
     // `NO_EFFECT`は`u16`に収まらないので、ハンドラを探さない
@@ -260,7 +260,7 @@ unsafe fn raise_limit<M: Mode>(ctx: &mut Ctx<M>, at: Option<At>) -> Result<(), F
 ///
 /// # Safety
 /// `worker::record`と同じ。
-unsafe fn depth_limit<M: Mode>(ctx: &mut Ctx<M>, at: Option<At>) -> Fatal {
+unsafe fn depth_limit<M: Mode>(ctx: &mut Ctx<M>, at: Option<CodeAt>) -> Fatal {
     // SAFETY: 呼ぶ側の約束
     unsafe { worker::record(ctx, RunFault::Stopped(Stop::DepthLimit), at) }
 }
@@ -291,7 +291,7 @@ fn class(fault: &Fault, purity: i64) -> Option<Class> {
 ///
 /// # Safety
 /// `worker::of`と同じ。`fault`が`Fault::Engine`なら、workerの構造体は文言を持つ。
-unsafe fn uncaught<M: Mode>(ctx: &mut Ctx<M>, fault: Fault, at: Option<At>) -> Fatal {
+unsafe fn uncaught<M: Mode>(ctx: &mut Ctx<M>, fault: Fault, at: Option<CodeAt>) -> Fatal {
     let fault = match fault {
         Fault::Engine => {
             // SAFETY: 呼ぶ側の約束

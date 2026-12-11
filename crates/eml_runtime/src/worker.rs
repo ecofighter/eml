@@ -5,7 +5,7 @@ use eml_heap::{Ctx, Fault, Mode, Word};
 use eml_sched::cells::{CellRef, Hold, Outcome};
 use eml_sched::core::WorkerCore;
 use eml_sched::driver::DriverKind;
-use eml_sched::error::{RunFault, RuntimeError};
+use eml_sched::error::{CodeAt, RunFault, RuntimeError};
 use eml_sched::job::{Done, Root};
 use eml_sched::policy::Standard;
 
@@ -87,13 +87,6 @@ pub const DATA_SWITCH: i64 = 1;
 pub const DATA_RELEASE: i64 = 2;
 pub const DATA_STRUCT_UNBOX: i64 = 3;
 
-/// ネイティブのコードの中の場所。関数のコードのアドレスと、その関数の地点の1つである。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct At {
-    pub function: usize,
-    pub site: Option<u32>,
-}
-
 impl<'t> Worker<'t> {
     pub(crate) fn new(
         core: WorkerCore<Standard>,
@@ -142,7 +135,7 @@ impl<'t> Worker<'t> {
     }
 
     /// `at`での`fault`の誤り。関数の名前は、そのアドレスをコードに含む関数のものである。
-    pub(crate) fn error_at(&self, fault: RunFault, at: Option<At>) -> RuntimeError {
+    pub(crate) fn error_at(&self, fault: RunFault, at: Option<CodeAt>) -> RuntimeError {
         self.loads.error_at(fault, at)
     }
 }
@@ -213,7 +206,7 @@ pub(crate) unsafe fn mark_roots<M: Mode>(
 ///
 /// # Safety
 /// `of`と同じ。
-pub unsafe fn record<M: Mode>(ctx: &mut Ctx<M>, fault: RunFault, at: Option<At>) -> Fatal {
+pub unsafe fn record<M: Mode>(ctx: &mut Ctx<M>, fault: RunFault, at: Option<CodeAt>) -> Fatal {
     // SAFETY: 呼ぶ側の約束
     let worker = unsafe { of(ctx) };
     let error = worker.error_at(fault, at);
@@ -229,7 +222,7 @@ pub unsafe fn record<M: Mode>(ctx: &mut Ctx<M>, fault: RunFault, at: Option<At>)
 pub(crate) unsafe fn record_root<M: Mode>(
     ctx: &mut Ctx<M>,
     fault: RunFault,
-    at: Option<At>,
+    at: Option<CodeAt>,
 ) -> Fatal {
     // SAFETY: 呼ぶ側の約束
     let worker = unsafe { of(ctx) };

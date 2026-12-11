@@ -10,9 +10,9 @@ use std::mem::ManuallyDrop;
 use eml_heap::{Ctx, Word};
 use eml_sched::cells;
 use eml_sched::core::WorkerCore;
-use eml_sched::error::{RunFault, RuntimeError};
+use eml_sched::error::{CodeAt, RunFault, RuntimeError};
 use eml_sched::exec::{Exec, Halt};
-use eml_sched::job::{Entry, EntryKind, Item, Root};
+use eml_sched::job::{End, Entry, EntryKind, Item, Root};
 use eml_sched::policy::Standard;
 
 use crate::arch::eml_enter;
@@ -22,7 +22,7 @@ use crate::limits;
 use crate::mode::Engine;
 use crate::par;
 use crate::run;
-use crate::worker::{At, Current, NATIVE_CODE, Running, Worker};
+use crate::worker::{Current, NATIVE_CODE, Running, Worker};
 
 /// タスクの項と仕事の項に入るときの`argv`の語の数。`Entry`の腕は3語まで書く。`argv[0]`に閉包か継続を書き、再開では
 /// `argv[1]`に起こしを、`argv[2]`に操作の番号を書く。`Job`の腕は`argv[0]`に閉包を書く。どの`Door`も結果を`argv[0]`に
@@ -286,7 +286,7 @@ fn refused(worker: &Worker<'_>, entrances: &Entrances) -> Option<RuntimeError> {
     let (door, what) = misfit(entrances)?;
     Some(worker.error_at(
         RunFault::Internal(what),
-        Some(At {
+        Some(CodeAt {
             function: door.code.addr(),
             site: None,
         }),
@@ -485,7 +485,7 @@ unsafe fn returned<M: Engine>(
             // 呼ぶ側の約束 (`run`の約束のK-4) により、結果は仕事のIDの下で参照を1つ持ち、ループが仕事のIDへ`share`
             // できる。下ろしたコードがそれを守るのは、仕事の終わりが値で、退いたevidenceにしか届かないためである
             // (docs/spec/object-model.mdの「evidence の3つの物体」)。項は参照を1つ核へ渡し、その後は持たない
-            worker.core.set_end(result);
+            worker.core.set_end(End::Value(result));
             Ok(())
         }
         Running::Root(root) => {
@@ -602,7 +602,7 @@ pub(crate) mod tests {
     use eml_heap::{Buffering, Checked, Control, Ctx, HostRef, Limits, StdHost, Word};
     use eml_sched::cells::{CellRef, Outcome, Runnable};
     use eml_sched::exec::Exec;
-    use eml_sched::job::{Entry, EntryKind, Item};
+    use eml_sched::job::{End, Entry, EntryKind, Item};
 
     use super::{ARGV_WORDS, NativeExec, Running, ctx_of, opened, returned, worker_of};
     use crate::Fatal;
@@ -718,7 +718,7 @@ pub(crate) mod tests {
                 unsafe {
                     let k = NativeExec::with(this, |core, ctx| {
                         assert!(ctx.check_finished());
-                        core.set_end(Word::UNIT);
+                        core.set_end(End::Value(Word::UNIT));
                         core.index()
                     });
                     eml_t_touch_plain(c);
@@ -1577,6 +1577,7 @@ pub(crate) mod tasks {
                 // SAFETY: 終わりは仕事のIDの物体で、この行がその参照を受けた
                 unsafe {
                     let heap = ctx.heap_mut();
+                    let end = end.word();
                     heap.transfer_back(end, id).unwrap();
                     heap.retire_worker(id).unwrap();
                     ends.lock().unwrap().push(heap.decref(end).is_ok());

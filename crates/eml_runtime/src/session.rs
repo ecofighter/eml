@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use eml_heap::{Ctx, Frozen, HostRef};
 use eml_sched::config::{Finished, RunConfig, Seat};
 use eml_sched::driver::{Clock, DriverKind};
-use eml_sched::error::{RunFault, RuntimeError};
+use eml_sched::error::{CodeAt, RunFault, RuntimeError};
 use eml_sched::exec::{Halt, Place};
 use eml_sched::sequence::{self, Carried, Outcome, Start};
 
@@ -17,7 +17,6 @@ use crate::image::{Census, Entrances, Image, Options};
 use crate::loads::Loads;
 use crate::mode::Engine;
 use crate::run::{self, NativeWorkers, Retired, fault, internal, verdict};
-use crate::worker::At;
 
 /// セッションのヒープと、runからrunへ渡すもの。
 pub struct Session<M: Engine> {
@@ -312,7 +311,7 @@ impl<M: Engine> Session<M> {
         if let Some((door, what)) = misfit(entrances) {
             return Err(loads.error_at(
                 RunFault::Internal(what),
-                Some(At {
+                Some(CodeAt {
                     function: door.code.addr(),
                     site: None,
                 }),

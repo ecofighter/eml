@@ -24,7 +24,7 @@ use eml_sched::config::{RunConfig, Seat};
 use eml_sched::core::WorkerCore;
 use eml_sched::exec::{Env, Exec, Halt, Place, Workers};
 use eml_sched::fork;
-use eml_sched::job::Item;
+use eml_sched::job::{End, Item};
 use eml_sched::park::{Park, ParkFactory, Pending, Progress};
 use eml_sched::policy::{InOrder, Point, Policy, ShellPoint};
 use eml_sched::script::Scripts;
@@ -504,17 +504,30 @@ pub fn submit<M: Mode, P: Policy>(
 }
 
 /// タスク`task`が、終わった仕事`job`の終わりを取り、`compute`の終わりを取る行と同じく、今のIDに戻して仕事のIDを退かせ
-/// る。
+/// る。値の終わりの語を返す。
 pub fn take_end<M: Mode, P: Policy>(
     core: &mut WorkerCore<P>,
     ctx: &mut Ctx<M>,
     task: CellRef,
     job: CellRef,
 ) -> Word {
+    match take_whole_end(core, ctx, task, job) {
+        End::Value(word) => word,
+        End::Panic { .. } => panic!("the job ends with a panic"),
+    }
+}
+
+/// `take_end`と同じ取り方で、値かpanicかの終わりをそのまま返す。
+pub fn take_whole_end<M: Mode, P: Policy>(
+    core: &mut WorkerCore<P>,
+    ctx: &mut Ctx<M>,
+    task: CellRef,
+    job: CellRef,
+) -> End {
     let (id, end) = core.shared().lock().take_job(job.encode(), task).unwrap();
-    // SAFETY: このファイルの頭の約束による。終わりは仕事のIDのオブジェクトで、この行がその参照を受けた。
+    // SAFETY: このファイルの頭の約束による。終わりの語は仕事のIDのオブジェクトで、この行がその参照を受けた。
     let heap = unsafe { ctx.heap_mut() };
-    unsafe { heap.transfer_back(end, id) }.unwrap();
+    unsafe { heap.transfer_back(end.word(), id) }.unwrap();
     heap.retire_worker(id).unwrap();
     end
 }

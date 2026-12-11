@@ -12,9 +12,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use eml_heap::{Checked, Ctx, Word};
 use eml_sched::cells::{CellRef, WOKE};
 use eml_sched::core::WorkerCore;
-use eml_sched::error::RunFault;
+use eml_sched::error::{CodeAt, RunFault};
 use eml_sched::fork;
-use eml_sched::job::{Done, EntryKind, Item, Root};
+use eml_sched::job::{Done, End, EntryKind, Item, Root};
 use eml_sched::policy::Point;
 use eml_sched::run::{Cause, JOB_TAG, Stopped};
 use eml_steps::Label;
@@ -24,7 +24,7 @@ use eml_steps::plan::Step;
 use crate::par::HoldScan;
 use crate::support::{
     Hook, Latch, control, finish, many, one, open_root, run, spawn, spawn_on, started, submit,
-    take_end, wait_job,
+    take_end, take_whole_end, wait_job,
 };
 
 /// 仕事を出したタスクと、仕事のセル。
@@ -100,7 +100,7 @@ fn a_job_is_not_starved_by_two_ready_tasks() {
             }
             Item::Job(job) => {
                 *at_job.lock().unwrap() = Some(resumes.load(Ordering::Relaxed));
-                core.set_end(job.g.into_word());
+                core.set_end(End::Value(job.g.into_word()));
             }
             Item::Root(Root::Result) => {}
         }
@@ -153,7 +153,7 @@ fn a_detached_job_runs_on_its_own_worker_when_nobody_takes_it() {
             },
             Item::Job(job) => {
                 ran_on.lock().unwrap().push(core.index());
-                core.set_end(job.g.into_word());
+                core.set_end(End::Value(job.g.into_word()));
                 ran.open();
             }
             Item::Root(Root::Result) => {}
@@ -220,7 +220,7 @@ fn a_taken_cell_job_finishes_its_cell() {
                 unsafe { ctx.heap_mut().decref(job.g.into_word()) }.unwrap();
                 // SAFETY: オブジェクトはこの項が仕事のIDの下で作ったもので、その1つの参照は仕事のセルに渡る。
                 let end = unsafe { ctx.heap_mut() }.alloc_data(0, 0, 1, false);
-                core.set_end(end);
+                core.set_end(End::Value(end));
                 seen.lock().unwrap().push(("job", core.index(), 0));
                 inside.open();
             }
@@ -233,6 +233,80 @@ fn a_taken_cell_job_finishes_its_cell() {
     assert_eq!(outcome.stop, None);
     assert_eq!(*seen.lock().unwrap(), [("job", 1, 0), ("resumed", 0, WOKE)]);
     assert_eq!(outcome.counts.claims, 1);
+}
+
+/// 仕事がpanicで終わると、仕事のセルはメッセージの語と位置をそのまま持つ。worker 0で起きたタスクは、自分のIDの下でそれを
+/// 取り戻して放す。
+#[test]
+fn a_job_cell_keeps_a_panic_end() {
+    let submitted = Mutex::new(Submitted::default());
+    let (asleep, inside) = (Latch::default(), Latch::default());
+    let seen = Mutex::new(Vec::new());
+    let at = CodeAt {
+        function: 0x1000,
+        site: Some(3),
+    };
+    let hook = Hook::new(|k, point| {
+        if (k, point) == (1, Point::Kernel(Label::Idle(Idle::Sleep))) {
+            asleep.open();
+        }
+    });
+    let enter = |core: &mut eml_sched::core::WorkerCore<Hook>, ctx: &mut eml_heap::Ctx<_>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let scope = open_root(core);
+                submitted.lock().unwrap().task = Some(spawn(core, ctx, scope));
+                asleep.wait();
+            }
+            Item::Entry(entry) => match entry.kind {
+                EntryKind::Start => {
+                    started(core, entry.cell);
+                    // SAFETY: オブジェクトはこの項が作ったもので、その1つの参照は仕事に渡る。
+                    let g = unsafe { ctx.heap_mut() }.alloc_data(0, 0, 1, false);
+                    let job = submit(core, ctx, entry.cell, g);
+                    submitted.lock().unwrap().job = Some(job);
+                    inside.wait();
+                    wait_job(core, entry.cell, job, Word::imm(1));
+                }
+                EntryKind::Resume { wake } => {
+                    let wake = core
+                        .shared()
+                        .lock()
+                        .resumed(entry.cell, wake, false)
+                        .unwrap();
+                    let job = submitted.lock().unwrap().job();
+                    match take_whole_end(core, ctx, entry.cell, job) {
+                        End::Panic { message, at } => {
+                            // SAFETY: メッセージの語はこのタスクのIDの下に戻り、この項がその1つの参照を持つ。
+                            unsafe { ctx.heap_mut().decref(message) }.unwrap();
+                            seen.lock().unwrap().push(("panic", at, wake));
+                        }
+                        End::Value(_) => panic!("the job ends with a value"),
+                    }
+                    finish(core, ctx, entry.cell);
+                }
+                EntryKind::ResumeIo { .. } => unreachable!("no task waits for an operation"),
+            },
+            Item::Job(job) => {
+                assert_eq!(ctx.heap().worker(), job.id);
+                // SAFETY: 仕事はその閉包の1つの参照を持ち、`fork_cell`がそれに仕事のIDへの印を付けた。
+                unsafe { ctx.heap_mut().decref(job.g.into_word()) }.unwrap();
+                // SAFETY: オブジェクトはこの項が仕事のIDの下で作ったもので、その1つの参照は仕事のセルに渡る。
+                let message = unsafe { ctx.heap_mut() }.alloc_data(0, 0, 1, false);
+                core.set_end(End::Panic {
+                    message,
+                    at: Some(at),
+                });
+                inside.open();
+            }
+            Item::Root(Root::Result) => {}
+        }
+        Ok(())
+    };
+    let scripts = many(2, hook, &enter);
+    let outcome = run(&scripts, &control(2));
+    assert_eq!(outcome.stop, None);
+    assert_eq!(*seen.lock().unwrap(), [("panic", Some(at), WOKE)]);
 }
 
 /// 終わりを2回置く仕事の項は、どのビルドでも2回目の`set_end`でpanicするので、終わりが上書きされることはなく、runはpanic
@@ -251,8 +325,8 @@ fn a_second_end_is_refused() {
                 finish(core, ctx, entry.cell);
             }
             Item::Job(job) => {
-                core.set_end(job.g.into_word());
-                core.set_end(Word::UNIT);
+                core.set_end(End::Value(job.g.into_word()));
+                core.set_end(End::Value(Word::UNIT));
             }
             Item::Root(Root::Result) => {}
         }
@@ -304,7 +378,7 @@ fn a_job_published_after_the_detached_step_runs_before_idle() {
                 } else {
                     window.store(false, Ordering::SeqCst);
                 }
-                core.set_end(job.g.into_word());
+                core.set_end(End::Value(job.g.into_word()));
             }
             Item::Root(Root::Result) => {}
         }
@@ -369,7 +443,7 @@ fn a_job_end_wakes_its_submitter_on_another_worker() {
                 // 仕事の終わりを置く前にタスクが待つので、終わりを置くことがタスクの起こしを回す。
                 parked.wait();
                 seen.lock().unwrap().push(("job", core.index(), 0));
-                core.set_end(job.g.into_word());
+                core.set_end(End::Value(job.g.into_word()));
             }
             Item::Root(Root::Result) => {}
         }
@@ -401,7 +475,7 @@ fn an_end_that_does_not_match_its_item_is_an_internal_error() {
     });
     let stray = one(|core, _, item| {
         if let Item::Root(Root::Main) = item {
-            core.set_end(Word::UNIT);
+            core.set_end(End::Value(Word::UNIT));
         }
         Ok(())
     });
@@ -445,7 +519,7 @@ fn a_cell_job_behind_a_join_job_is_found() {
                     listed.open();
                     joined.wait();
                     assert!(fork::take_own(core, serial).unwrap().is_none());
-                    let right = fork::wait_join(core, serial).unwrap().into_word();
+                    let right = fork::wait_join(core, serial).unwrap().into_end().word();
                     // SAFETY: このファイルの頭の約束による。
                     assert_eq!(unsafe { fork::join(ctx, right, id) }.unwrap(), Word::UNIT);
                     wait_job(core, entry.cell, job, Word::imm(1));
@@ -467,7 +541,7 @@ fn a_cell_job_behind_a_join_job_is_found() {
                     Done::Cell(_) => "cell",
                 };
                 ran.lock().unwrap().push(kind);
-                core.set_end(job.g.into_word());
+                core.set_end(End::Value(job.g.into_word()));
                 if kind == "join" {
                     joined.open();
                 }

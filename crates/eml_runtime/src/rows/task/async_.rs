@@ -9,6 +9,7 @@ use eml_heap::Word;
 use eml_sched::cells::{self, Depot, IoWork, Outcome, Raise, Runnable, Take};
 use eml_sched::error::RunFault;
 use eml_sched::fork;
+use eml_sched::job::End;
 
 use super::{Aside, TaskCx};
 use crate::worker::{self, Running};
@@ -486,26 +487,34 @@ rows! {
     /// token `j`を消費して終わった仕事のセルを放し、仕事の結果を返す。
     [spends] fn AsyncTakeJob(cx, j: int) -> tobj {
         // SAFETY: `TaskCx`の約束による
-        unsafe { take_job(cx, j) }
+        match unsafe { take_job(cx, j) }? {
+            End::Value(word) => Ok(word),
+            End::Panic { message, .. } => {
+                // panicの終わりを作るのは実行系が底の規則を持つときだけで、それまで届かない
+                // SAFETY: `message`は`take_job`が今のIDの局所の値に戻した語で、行がその1つの参照を持つ
+                unsafe { cx.ctx.heap_mut().decref(message) }.map_err(RunFault::from)?;
+                Err(RunFault::Internal("a job ends with a panic").into())
+            }
+        }
     }
 
     /// token `j`を消費して終わった仕事のセルを放し、結果を落とす。取り消されたタスクは結果を受け取らない。
     [spends] fn AsyncDropJob(cx, j: int) -> unit {
         // SAFETY: `TaskCx`の約束による
-        let end = unsafe { take_job(cx, j) }?;
+        let end = unsafe { take_job(cx, j) }?.word();
         // SAFETY: `end`は`take_job`が今のIDの局所の値に戻した語で、行がその1つの参照を持つ
         unsafe { cx.ctx.heap_mut().decref(end) }.map_err(RunFault::from)?;
         Ok(())
     }
 }
 
-/// 今のタスクが、token `j`の終わった仕事のセルを放し、終わりの語を今のIDの局所の値にして返す。
+/// 今のタスクが、token `j`の終わった仕事のセルを放し、終わりの語を今のIDの局所の値にして、終わりを返す。
 /// 登録表のlockを放してから移し戻し、仕事のIDを退かせる (docs/spec/scheduler.mdの「`compute`の仕事」、
 /// docs/spec/object-model.mdの「論理的なworker ID」)。
 ///
 /// # Safety
 /// `TaskCx`の約束。
-unsafe fn take_job<M: eml_heap::Mode>(cx: &mut TaskCx<'_, M>, j: i64) -> Result<Word, Aside> {
+unsafe fn take_job<M: eml_heap::Mode>(cx: &mut TaskCx<'_, M>, j: i64) -> Result<End, Aside> {
     let me = cx.cell()?;
     let (id, end) = cx.core.shared().lock().take_job(j, me)?;
     // SAFETY: `ctx`はこのworkerの`Ctx`で、`transfer_back`と`retire_worker`は`Ctx`の持つ語に触れない。`end`は仕事の項が
@@ -515,7 +524,7 @@ unsafe fn take_job<M: eml_heap::Mode>(cx: &mut TaskCx<'_, M>, j: i64) -> Result<
     // 書き込みもここより前に起きる (`Heap::retire_worker`、docs/spec/object-model.mdの「論理的な worker ID」)
     let heap = unsafe { cx.ctx.heap_mut() };
     // SAFETY: 上と同じ
-    unsafe { heap.transfer_back(end, id) }.map_err(RunFault::from)?;
+    unsafe { heap.transfer_back(end.word(), id) }.map_err(RunFault::from)?;
     heap.retire_worker(id).map_err(RunFault::from)?;
     cx.ctx.reclaim_if_due();
     Ok(end)

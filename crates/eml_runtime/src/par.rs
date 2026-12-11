@@ -6,6 +6,7 @@
 use eml_heap::{Ctx, Mode, Word, layout};
 use eml_sched::error::RunFault;
 use eml_sched::fork;
+use eml_sched::job::End;
 
 use crate::enter::{Fatal, Raise};
 use crate::limits::{self, Limit};
@@ -176,7 +177,20 @@ crate::entries! {
             // SAFETY: 呼ぶ側の約束。借用はこの文で終わる
             let waited = fork::wait_join(&mut unsafe { worker::of(&mut *ctx) }.core, record.serial);
             match waited {
-                Ok(value) => value.into_word(),
+                Ok(moved) => match moved.into_end() {
+                    End::Value(word) => word,
+                    // 子の底がpanicの終わりを作るのは実行系が底の規則を持つときだけで、それまで届かない
+                    End::Panic { .. } => {
+                        // SAFETY: 呼ぶ側の約束
+                        return Err(unsafe {
+                            worker::record(
+                                ctx,
+                                RunFault::Internal("a par joins a child that ends with a panic"),
+                                None,
+                            )
+                        });
+                    }
+                },
                 Err(stop) => {
                     // 記録の`evv`はフレームとともに切られ、手放さない
                     // SAFETY: 呼ぶ側の約束

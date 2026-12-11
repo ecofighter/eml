@@ -159,6 +159,36 @@ enum Waiter {
     Task(CellRef),
 }
 
+// `End`と`CodeAt`は、仕事のセルが持つ型である。`cells`は`std`と`eml_heap`だけをimportするので、ここで定義し、公開の道は
+// `job::End`と`error::CodeAt`の再公開にする。
+
+/// ネイティブのコードの中の場所。関数のコードのアドレスと、その関数の地点の1つである。
+/// `eml_lir::At`とは別の型で、実行時の場所を表す。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CodeAt {
+    pub function: usize,
+    pub site: Option<u32>,
+}
+
+/// 子か仕事の終わり。値か、panicのメッセージの語とその位置である (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+/// どちらの変種も語を1つだけ持ち、その語が信頼の一覧のSM-5とSM-6の言う「終わりの語」である。
+#[derive(Debug, PartialEq, Eq)]
+pub enum End {
+    /// 結果の値。
+    Value(Word),
+    /// panicで終わった。`message`はメッセージの語で、`at`は最初に上がった位置である。
+    Panic { message: Word, at: Option<CodeAt> },
+}
+
+impl End {
+    /// 終わりの語。値か、メッセージの語である。
+    pub fn word(&self) -> Word {
+        match self {
+            End::Value(word) | End::Panic { message: word, .. } => *word,
+        }
+    }
+}
+
 /// タスクの終わり方。
 pub enum Outcome {
     /// `finish_ok` が預けた語そのもの。即値のこともある。ランタイムは写さず中身を見ない。
@@ -354,9 +384,9 @@ struct JobCell {
     worker: u32,
     /// 仕事を出したタスク。待てるのも取り出せるのもこのタスクだけである。
     submitter: CellRef,
-    /// 仕事の結果。仕事のIDの物体で、セルが参照を1つ持つ。仕事の実行時エラーはその場でrunを止めるので、終わりはいつも
-    /// 値である (docs/spec/scheduler.mdの「`compute`の仕事」)。
-    end: Option<Word>,
+    /// 仕事の終わり。値かpanicで、その語は仕事のIDの物体であり、セルが参照を1つ持つ
+    /// (docs/spec/scheduler.mdの「`compute`の仕事」)。
+    end: Option<End>,
     /// 終わりを待つタスク。いれば `submitter` で、その `wait` は `Some(Job(このセル))` である。
     waiter: Option<CellRef>,
 }
@@ -2883,7 +2913,7 @@ impl Registry {
     pub(crate) fn finish_job(
         &mut self,
         cell: CellRef,
-        end: Word,
+        end: End,
         out: &mut Vec<Woken>,
     ) -> Result<(), CellFault> {
         let job = self.job_mut(cell)?;
@@ -2907,7 +2937,7 @@ impl Registry {
 
     /// タスク `me` が token `raw` の終わった仕事を取り出し、セルを放す。仕事の ID と終わりを返す。終わりの語は仕事の ID
     /// の物体なので、呼ぶ側が lock を放してから `transfer_back` し、ID を退かせる。
-    pub fn take_job(&mut self, raw: i64, me: CellRef) -> Result<(u32, Word), CellFault> {
+    pub fn take_job(&mut self, raw: i64, me: CellRef) -> Result<(u32, End), CellFault> {
         let cell = CellRef::decode(raw);
         let job = self.job_mut(cell)?;
         if job.submitter != me {
@@ -2929,7 +2959,7 @@ impl Registry {
         let job = self.job_mut(cell)?;
         let (worker, end) = (job.worker, job.end.take());
         if let Some(end) = end {
-            discards.word(end, worker);
+            discards.word(end.word(), worker);
         }
         discards.retire(worker);
         self.release(cell.index);
@@ -5492,7 +5522,7 @@ pub(crate) fn finish_job(
     shared: &Shared,
     here: &Here,
     cell: CellRef,
-    end: Word,
+    end: End,
     out: &mut Vec<Runnable>,
 ) -> Result<(), CellFault> {
     let mut cells = shared.lock();
@@ -5933,13 +5963,20 @@ fn a_cancel_leaves_a_task_parked_on_a_job() {
     assert!(woken.is_empty());
     assert_eq!(registry.lock().stats.cancels, 0);
     let mut out = Vec::new();
-    finish_job(&registry, &solo(&registry), job, Word::UNIT, &mut out).unwrap();
+    finish_job(
+        &registry,
+        &solo(&registry),
+        job,
+        End::Value(Word::UNIT),
+        &mut out,
+    )
+    .unwrap();
     assert_eq!(resumed_cells(&out), [(me, WOKE)]);
     assert_eq!(registry.lock().resumed(me, WOKE, false).unwrap(), CANCELLED);
     assert_eq!(registry.lock().stats.cancels, 1);
     let (worker, end) = registry.lock().take_job(job.encode(), me).unwrap();
     assert_eq!(worker, 1);
-    assert_eq!(end, Word::UNIT);
+    assert_eq!(end, End::Value(Word::UNIT));
 }
 
 /// 終わった仕事への park は待ち手を登録せず、すぐ再開の項を返す。待ちは数える。
@@ -5950,7 +5987,14 @@ fn a_task_parked_on_a_finished_job_resumes_at_once() {
     let me = running_task(&registry, scope);
     let job = registry.lock().new_job(1, me);
     let mut out = Vec::new();
-    finish_job(&registry, &solo(&registry), job, Word::UNIT, &mut out).unwrap();
+    finish_job(
+        &registry,
+        &solo(&registry),
+        job,
+        End::Value(Word::UNIT),
+        &mut out,
+    )
+    .unwrap();
     assert!(out.is_empty());
     let run = registry.lock().park(job.encode(), me, Word::UNIT).unwrap();
     assert!(matches!(

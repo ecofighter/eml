@@ -3,6 +3,7 @@
 use eml_heap::Word;
 
 use crate::cells::CellRef;
+pub use crate::cells::End;
 
 /// 根の項。worker 0が動かす。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,24 +98,24 @@ impl Marked {
     }
 }
 
-/// 1つの参照ごと移ることでworkerの間を渡る語。`share`は名指さない。送り手はその参照を持たない
+/// 1つの参照ごと移ることでworkerの間を渡る終わり。`share`は名指さない。送り手はその参照を持たない
 /// (docs/spec/scheduler.mdの「信頼の一覧」のSM-6)。
 #[derive(Debug, PartialEq, Eq)]
-pub struct Moved(Word);
+pub struct Moved(End);
 
 impl Moved {
     /// 取られた右の子の終わり。
     ///
     /// # Safety
-    /// これを呼ぶのは`fork::send_back`だけである。`word`は仕事の項が`WorkerCore::set_end`で置いた語で、呼ぶ側はその
-    /// 1つの参照を持ち、それを`Moved`に渡す。項のworkerは`word`から届くどの局所の物体にも届かず、`word`は、それを
-    /// 受け取るworkerについて`Heap::transfer_back`の`# Safety`を満たす
+    /// これを呼ぶのは`fork::send_back`だけである。`end.word()`は仕事の項が`WorkerCore::set_end`で置いた語で、呼ぶ側は
+    /// その1つの参照を持ち、それを`Moved`に渡す。項のworkerは`end.word()`から届くどの局所の物体にも届かず、その語は、
+    /// それを受け取るworkerについて`Heap::transfer_back`の`# Safety`を満たす
     /// (docs/spec/scheduler.mdの「信頼の一覧」のSM-5とSM-6)。
-    pub(crate) unsafe fn end(word: Word) -> Moved {
-        Moved(word)
+    pub(crate) unsafe fn end(end: End) -> Moved {
+        Moved(end)
     }
 
-    pub fn into_word(self) -> Word {
+    pub fn into_end(self) -> End {
         self.0
     }
 }
