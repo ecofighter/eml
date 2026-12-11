@@ -28,13 +28,15 @@ pub use eml_hir::{MemorySource, ModulePath, ModuleSource, ReadError};
 #[cfg(feature = "run")]
 pub use eml_io::Clock;
 #[cfg(feature = "run")]
-pub use eml_io::{Doorbell, interrupt};
+pub use eml_io::Doorbell;
 #[cfg(feature = "run")]
 pub use eml_io::{Masked, script_host, stdio_host};
 #[cfg(feature = "run")]
 pub use eml_native::{Options, execute};
 #[cfg(feature = "gui")]
 pub use eml_runtime::gui::{Backend, Script, park as gui_park};
+#[cfg(feature = "run")]
+pub use eml_runtime::process::default_limits;
 #[cfg(feature = "run")]
 pub use eml_sched::config::{Finished, RunConfig, RunStats, Sched};
 #[cfg(feature = "run")]
@@ -278,18 +280,6 @@ pub(crate) unsafe fn lower_trusted(input: eml_core_ir::Input) -> eml_lir::Truste
     // 「実行の前提」はこのパイプラインが守る (docs/spec/lir.mdの「エンジンの約束」)
     unsafe { eml_lir::Trusted::new(program) }
         .unwrap_or_else(|error| panic!("internal error: invalid LIR: {error}"))
-}
-
-/// `eml run`の既定の上限。確保量は物理メモリの80%で、機械を使い切る前に分かる誤りで止める。物理メモリを読めないOSでは
-/// 上限を置かない。`evv`はヒープの物体なので、確保量の上限で抑えられる(docs/spec/object-model.mdの「実行の制御」)。
-/// 呼び出しの深さはworkerのスタックの大きさで抑える(docs/spec/native.mdの「安全点」)。
-#[cfg(feature = "run")]
-pub fn default_limits() -> Limits {
-    let max_bytes = eml_io::physical_memory().map_or(usize::MAX, |bytes| bytes / 5 * 4);
-    Limits {
-        max_bytes,
-        ..Limits::default()
-    }
 }
 
 /// `eml repl`の上限。確保量は物理メモリの40%である。回復は写す間に古いヒープと写しを同時に持つので、合わせて

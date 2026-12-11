@@ -3,16 +3,16 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
 
 use clap::{CommandFactory, Parser, Subcommand};
-use eml_cli::interrupt;
 use eml_cli::prof::{self, Profile, Profiled};
 use eml_cli::{
-    Clock, Control, Finished, FsProvider, Limits, LinkError, Linker, Masked, Options, RunConfig,
-    Session, default_limits, execute, on_the_run_thread, script_host,
+    Finished, FsProvider, Limits, LinkError, Linker, Masked, Options, Session, default_limits,
+    execute, on_the_run_thread, script_host,
 };
 use eml_diagnostics::{has_errors, render};
+use eml_io::interrupt::Mode;
+use eml_runtime::process::{Process, exit_code, parse_workers, workers_from_env};
 
 mod terminal;
 
@@ -230,26 +230,22 @@ fn main() -> ExitCode {
             };
             // 読み込みとコンパイルの間の Ctrl-C と `Terminate` のシグナルも、OS の既定の動作でプロセスが終わらずに、
             // このハンドラが受ける。そこで立てたビットは、実行の最初の安全点で読まれる
-            let control = Arc::new(Control::new(Limits {
-                workers,
-                ..default_limits()
-            }));
-            let doorbell = interrupt::doorbell();
-            interrupt::install(Arc::clone(&control), doorbell.clone(), interrupt::Mode::Run);
+            let process = Process::install(
+                Limits {
+                    workers,
+                    ..default_limits()
+                },
+                Mode::Run,
+            );
             let Some(session) = load(&file) else {
                 return ExitCode::from(2);
             };
-            let mut config = RunConfig::new(Clock::real())
+            let config = process
+                .config()
                 .with_debug_heap(debug_heap || stats)
-                .with_load_only(load_only)
-                .with_control(Arc::clone(&control));
+                .with_load_only(load_only);
             #[cfg(feature = "gui")]
-            {
-                config = config.with_main_park(gui_park(gui, &control, doorbell.clone()));
-            }
-            if let Some(doorbell) = doorbell {
-                config = config.with_doorbell(doorbell);
-            }
+            let config = config.with_main_park(process.gui_park(backend(gui)));
             // 警告がプログラムの出力の後に出ないように、実行の前に表示する。
             let compiled = session.compile();
             eprint!("{}", render(&compiled.diagnostics, session.files()));
@@ -305,22 +301,11 @@ fn main() -> ExitCode {
                     eprintln!("error: cannot start the run's thread: {error}");
                     1
                 }
-                // シェルと同じく、終了コードは下の8ビットである (docs/spec/stdlib.mdの「`exit`」)
-                Ok(Ok(finished)) => {
-                    if stats {
-                        print_stats(&finished);
+                Ok(result) => {
+                    if stats && let Ok(finished) = &result {
+                        print_stats(finished);
                     }
-                    finished.exit.map_or(0, |code| (code & 255) as u8)
-                }
-                Ok(Err(error)) => {
-                    eprintln!("runtime error: {error}");
-                    if error.interrupted() {
-                        interrupt::INTERRUPT_EXIT_CODE
-                    } else if error.terminated() {
-                        interrupt::TERMINATE_EXIT_CODE
-                    } else {
-                        1
-                    }
+                    exit_code(&result)
                 }
             };
             // プロファイルを書けなかったことは、runがほかの理由で失敗していないときだけ終了コードにする
@@ -413,33 +398,6 @@ fn parse_link(text: &str) -> Result<(String, String), String> {
     }
 }
 
-/// worker の数の上限。run は worker ごとに止める語と欄を確保し、起こすときはすべての欄をたどるので、
-/// 大きすぎる数は確保の失敗や遅い run でなく使い方の誤りにする (docs/spec/stdlib.md の「起動」)。
-const MAX_WORKERS: usize = 1024;
-
-/// `--workers` と `EML_WORKERS` の値。worker は1つ以上要るので、0 と数でない文字列は断る (docs/spec/stdlib.md の「起動」)。
-fn parse_workers(text: &str) -> Result<usize, String> {
-    match text.parse::<usize>() {
-        Ok(0) => Err("the number of workers must be at least 1".to_string()),
-        Ok(workers) if workers > MAX_WORKERS => Err(format!(
-            "the number of workers must be at most {MAX_WORKERS}"
-        )),
-        Ok(workers) => Ok(workers),
-        Err(_) => Err(format!("`{text}` is not a number of workers")),
-    }
-}
-
-/// `--workers` がないときの数。`EML_WORKERS` を先に見て、なければ CPU の数にする。CPU の数を読めなければ 1 で、
-/// 上限を超える CPU の数は上限に切る。
-fn workers_from_env() -> Result<usize, String> {
-    match std::env::var("EML_WORKERS") {
-        Ok(text) => parse_workers(&text).map_err(|message| format!("EML_WORKERS: {message}")),
-        Err(std::env::VarError::NotUnicode(_)) => Err("EML_WORKERS: not valid unicode".to_string()),
-        Err(std::env::VarError::NotPresent) => Ok(std::thread::available_parallelism()
-            .map_or(1, |cpus| usize::from(cpus).min(MAX_WORKERS))),
-    }
-}
-
 /// `--gui`と`EML_GUI`の値。`Std.Gui`が窓を開くbackendを選ぶ (docs/spec/stdlib.mdの「起動」)。
 #[derive(Clone, Copy)]
 enum GuiChoice {
@@ -455,27 +413,13 @@ fn parse_gui(text: &str) -> Result<GuiChoice, String> {
     }
 }
 
-/// `eml run`のGUIの`Park`。OSの終了の操作は、シグナルと同じく実行を割り込む (docs/spec/native.mdの「GUIのPark」)。
+/// 選んだbackend。stubは窓を開かず、見せた窓ごとに閉じる求めを1回送る (docs/spec/stdlib.mdの「起動」)。
 #[cfg(feature = "gui")]
-fn gui_park(
-    gui: GuiChoice,
-    control: &Arc<Control>,
-    doorbell: Option<Arc<eml_cli::Doorbell>>,
-) -> eml_cli::ParkFactory {
-    let backend = match gui {
+fn backend(gui: GuiChoice) -> eml_cli::Backend {
+    match gui {
         GuiChoice::Native => eml_cli::Backend::Native,
         GuiChoice::Stub => eml_cli::Backend::Stub(eml_cli::Script::default()),
-    };
-    let control = Arc::clone(control);
-    eml_cli::gui_park(
-        backend,
-        Arc::new(move || {
-            control.interrupt();
-            if let Some(doorbell) = &doorbell {
-                doorbell.ring();
-            }
-        }),
-    )
+    }
 }
 
 /// `eml run`がrunを`Options.stack`の大きさの始めたスレッドへ移すか。runのメインのworkerは固定したタスクを呼ぶ

@@ -105,6 +105,7 @@ const FILES: &[(&str, &str)] = &[
     ("closures.rs", include_str!("closures.rs")),
     ("c.rs", include_str!("c.rs")),
     ("par.rs", include_str!("par.rs")),
+    ("process.rs", include_str!("process.rs")),
     ("arch/mod.rs", include_str!("arch/mod.rs")),
     ("arch/aarch64.rs", include_str!("arch/aarch64.rs")),
     ("arch/x86_64_sysv.rs", include_str!("arch/x86_64_sysv.rs")),

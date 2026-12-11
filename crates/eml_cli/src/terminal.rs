@@ -9,10 +9,12 @@ use std::sync::Arc;
 
 use eml_cli::lines::{Command, Lines, Step};
 use eml_cli::{
-    Clock, Control, Evaluated, FsProvider, HostRef, Linker, Outcome, Repl, RunConfig, repl_limits,
+    Control, Evaluated, FsProvider, HostRef, Linker, Outcome, Repl, RunConfig, repl_limits,
     stdio_host,
 };
 use eml_diagnostics::render;
+use eml_io::interrupt::Mode;
+use eml_runtime::process::Process;
 use rustyline::error::ReadlineError;
 use rustyline::{Behavior, Config, DefaultEditor};
 
@@ -27,19 +29,9 @@ Commands:
 A command may be shortened to any prefix of its name (`:q`, `:l`, `:r`, `:t`).";
 
 pub fn run(debug_heap: bool, link: Vec<(String, String)>, file: Option<PathBuf>) -> ExitCode {
-    let control = Arc::new(Control::new(repl_limits()));
-    let doorbell = eml_cli::interrupt::doorbell();
-    eml_cli::interrupt::install(
-        Arc::clone(&control),
-        doorbell.clone(),
-        eml_cli::interrupt::Mode::Repl,
-    );
-    let mut config = RunConfig::new(Clock::real())
-        .with_debug_heap(debug_heap)
-        .with_control(Arc::clone(&control));
-    if let Some(doorbell) = doorbell {
-        config = config.with_doorbell(doorbell);
-    }
+    let process = Process::install(repl_limits(), Mode::Repl);
+    let control = Arc::clone(process.control());
+    let config = process.config().with_debug_heap(debug_heap);
     let file = match file {
         None => None,
         Some(path) => {

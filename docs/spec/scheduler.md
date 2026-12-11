@@ -392,14 +392,14 @@ runは、どの道でも同じように終わる。成功、`exit`、どれか�
 
 ## 上限と割り込み
 
-`eml run` の既定の上限は、`eml_cli::default_limits() -> Limits` が作る。`eml_heap` を vstd だけに依存したままにするため、OS に問い合わせるコードは `eml_cli` に置く。
+`eml run`の既定の上限は、`eml_runtime::process::default_limits() -> Limits`が作る。`eml_heap`をvstdだけに依存したままにするため、OSに問い合わせるコードは`eml_io`に置く。
 
 | 上限 | 既定の値 | 理由 |
 |---|---|---|
 | `max_bytes` | 物理メモリの 80% | GHC がスタックの上限 (`-K`) の既定を物理メモリの 80% にしているのに倣う。ヒープの上限としての前例ではなく、「機械を使い切る前に、分かる誤りで止める」という考え方を借りる。物理メモリを読めない OS では上限なし (`usize::MAX`) にする |
 | `max_evv` | 上限なし | `evv` はヒープの物体なので、確保量の上限で抑えられる |
 
-- 物理メモリは、unixでは`sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGESIZE)`で読む。macOSとLinuxのどちらもこの2つを持つ。Windowsでは`GlobalMemoryStatusEx`の`ullTotalPhys`で読む。どちらも`eml_io::physical_memory`が読み、`eml_cli`の`default_limits`と`repl_limits`が上限に使う。`eml_cli`の`src/`の`unsafe`の置き場所は、docs/implementation/architecture.mdの「CLI と lib API」が持つ
+- 物理メモリは、unixでは`sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGESIZE)`で読む。macOSとLinuxのどちらもこの2つを持つ。Windowsでは`GlobalMemoryStatusEx`の`ullTotalPhys`で読む。どちらも`eml_io::physical_memory`が読み、`eml_runtime::process`の`default_limits`と`eml_cli`の`repl_limits`が上限に使う。`eml_cli`の`src/`の`unsafe`の置き場所は、docs/implementation/architecture.mdの「CLI と lib API」が持つ
 - Linux のコンテナでは、物理メモリは cgroup の上限を反映しない。上限が cgroup より大きくなり、分かる誤りの前に OOM で殺されうる。cgroup を読むのは要るときに足す
 - スタックはヒープの外にあるので`max_bytes`に数えない。深さの上限はworkerのスタックである ([ネイティブの実行系](native.md)の「安全点」)
 - `Foreign` の Rust の値が別に確保するメモリも `max_bytes` に数えない。`Std.Net.TcpStream` と `Std.Stream.Reader` の `IoStream` の行の buffer ([タスク](tasks.md)の「操作の記録」) と、`Std.Tls.Conn` の平文の列、rustls の buffer、`pull_tls` が埋める `Vec` がこれに当たる。`Foreign` の物体そのものは数える。どれも読みの規則が量を抑える。`IoStream` の buffer は、残りが1行の上限 (1 048 576 バイト) を超えると読みを誤りで終える ([タスク](tasks.md)の「操作の記録」)。`Conn` の返していない平文は1つあたり 1 048 576 + 2 × 65 536 バイトまでである ([標準ライブラリ](stdlib.md) の「`Std.Tls`」)
@@ -410,7 +410,7 @@ runは、どの道でも同じように終わる。成功、`exit`、どれか�
 - `max_bytes`を超えると、`Async`のタスクの中でもrunを止める。`try_io`と`try_all`は捕まえない
 - `Async`のタスクの項でスタックの上限を超えても、`par`の子の外ならrunは止めず、そのタスクに種類`ResourceLimit`のIOの失敗を起こす。文言は`the call depth limit is exceeded`で、位置を持たない ([ネイティブの実行系](native.md)の「タスクの上限」)。捕まえられなかった失敗は、ほかのタスクのIOの失敗と同じく、`root_result`が根の失敗として起こし直す
 
-`eml run`と`eml repl`は、`Control`を作った直後に、`eml_io`の`interrupt`モジュール (`eml_cli`が再公開する) でシグナルのハンドラを入れる。ハンドラは、unixではSIGINTのハンドラとSIGTERMのハンドラ、Windowsではコンソールのhandler (`SetConsoleCtrlHandler`) である。SIGTERMのハンドラは`eml run`だけが入れる。Windowsのhandlerはどちらでも入れるが、閉じることとシャットダウンを受けるのは`eml run`だけである。`eml repl`のプロンプトでは止める語を読む者がいないので、SIGTERMとWindowsの閉じることとシャットダウンは、OSの既定の動作でプロセスを終わらせる。`eml run`はファイルを読む前に入れるので、読み込みとコンパイルの間のCtrl-Cと`Terminate`のシグナルも、OSの既定の動作 (プロセスを終わらせる) でなく、このハンドラが受ける。`eml check`には入れない。
+`eml run`と`eml repl`は、`eml_runtime::process::Process::install`でシグナルのハンドラを入れる。`Process::install`は、`Control`を作った直後に`eml_io`の`interrupt`モジュールを呼ぶ。ハンドラは、unixではSIGINTのハンドラとSIGTERMのハンドラ、Windowsではコンソールのhandler (`SetConsoleCtrlHandler`) である。SIGTERMのハンドラは`eml run`だけが入れる。Windowsのhandlerはどちらでも入れるが、閉じることとシャットダウンを受けるのは`eml run`だけである。`eml repl`のプロンプトでは止める語を読む者がいないので、SIGTERMとWindowsの閉じることとシャットダウンは、OSの既定の動作でプロセスを終わらせる。`eml run`はファイルを読む前に入れるので、読み込みとコンパイルの間のCtrl-Cと`Terminate`のシグナルも、OSの既定の動作 (プロセスを終わらせる) でなく、このハンドラが受ける。`eml check`には入れない。
 
 - unixではSIGINTとSIGTERMのどちらも`libc::sigaction`で入れ、`sa_flags`に`SA_NODEFER`を入れ、`SA_RESTART`は入れない。`SA_RESTART`を外すので、待っている読みと書き込みは`EINTR`で戻り、`FileIn`の読み、標準入力の読み、`Child`の読みと書き込みが止める語を読んで止まる ([オブジェクトモデル](object-model.md)の「読み手」)。子のプロセスを待つ間のCtrl-Cは、同じプロセスグループの子にも届くので、子が終わって`Proc.wait`が戻る。runがいつ止まるかは[標準ライブラリ](stdlib.md)の「`Proc`」にある。`SA_NODEFER`を入れるので、ハンドラが動く間もシグナルは塞がれず、worker 0はそのときの2回目のシグナルも受けられる。同じ種類のハンドラは、種類ごとの数で順に動く。ハンドラは数に1を足し、足す前の数が0でなければすぐに戻る。0なら下の手順を行って1を引き、数がまだ0より大きければ手順を繰り返す。そのため、ハンドラの中で届いた2回目のシグナルは、1回目の途中でなくその後で扱う。OSが届ける前にまとめた2つのシグナルは1回と数える
 - Windowsのhandlerは、OSが作るスレッドで、プログラムのスレッドと並んで動く。`CTRL_C_EVENT`は`INTERRUPT`として下の手順で扱い、TRUEを返す。`eml run`では`CTRL_CLOSE_EVENT` (コンソールを閉じたときと、タスク マネージャーでタスクを終了したとき) と`CTRL_SHUTDOWN_EVENT`を`TERMINATE`として扱う。この2つではhandlerが返るとすぐにOSがプロセスを終わらせるので、handlerは手順2か3と4を行った後、返らずにスレッドを止めておく。プロセスは、プログラムが普通の道で終わるか、OSの待ち時間 (既定で5秒。サービスのシャットダウンでは20秒) が切れたときに終わる。待ち時間が切れたときは、まだ書いていない出力は失われ、終了コードはOSが決める。続けて来た閉じるとシャットダウンも手順1に進まず、同じく返らずに待つ。どちらも人が送り直すものでなく、安全点に来ない処理からの出口はOSの待ち時間だからである。`CTRL_BREAK_EVENT`と`CTRL_LOGOFF_EVENT`、`eml repl`での閉じるとシャットダウンにはFALSEを返し、OSの既定のhandlerがプロセスを終わらせる。このとき、まだ書いていない出力は捨てる。ログオフを写さないのは、それを受けるのが主にサービスで、サービスにはどの利用者のログオフでも届くためである。Ctrl-Breakは、REPLが抜けられない処理から抜ける道である ([REPLの端末](repl.md)の「残る制限」)
@@ -435,7 +435,7 @@ runは、どの道でも同じように終わる。成功、`exit`、どれか�
 - プロファイラのsamplerのスレッドは、同期のシグナルのほかをすべて塞いで始まり、SIGINTとSIGTERMも受けない。プロファイラのSIGPROFはrunのシグナルでなく、ここの手順に入らない。samplerは登録したworkerのスレッドにだけ`pthread_kill`で送り、登録の間だけそのスレッドでSIGPROFの塞ぎを外す ([プロファイラ](profile.md)の「samplerのスレッド」)
 - 塞ぐのを SIGINT と SIGTERM に限るのは、SIGSEGV などの同期のシグナルを塞ぐと、その動きが未定義になるためである
 
-割り込みで止まったとき (`RuntimeError::interrupted`) は、1回目でも終了コードを 130 にする。SIGTERM で止まったとき (`RuntimeError::terminated`) は 143 (Windows の閉じることとシャットダウンも同じ) にする。どちらも、シェルが SIGINT と SIGTERM で終わった子に報告する値と同じである。SIGTERM で止まったときの表示は、割り込みと同じ形で、文言は `terminated` である。ほかの実行時エラーは 1 である。
+runの結果の終了コードは`eml_runtime::process::exit_code`が決める。割り込みで止まったとき (`RuntimeError::interrupted`) は、1回目でも終了コードを130にする。SIGTERMで止まったとき (`RuntimeError::terminated`) は143 (Windowsの閉じることとシャットダウンも同じ) にする。どちらも、シェルがSIGINTとSIGTERMで終わった子に報告する値と同じである。SIGTERMで止まったときの表示は、割り込みと同じ形で、文言は`terminated`である。ほかの実行時エラーは1である。
 
 ## `RunStats`
 
