@@ -312,8 +312,8 @@ crate::entries! {
         // SAFETY: 行のエントリは、`ctx.runtime()`が生きている`Worker`を指し、呼び出しの間ほかの誰もそれに触れない
         // ときだけ呼ぶ (docs/spec/native.md の「実行の始めと終わり」)
         let worker = unsafe { worker::of(ctx) };
-        debug_assert!(worker.exit.is_none(), "an exit code was already set");
-        worker.exit = Some(code);
+        debug_assert!(worker.bottom.is_none(), "an abort to the bottom is in flight");
+        worker.bottom = Some(worker::Bottom::Exit(code));
         // SAFETY: 生成したコードは、中断の途中でexternを呼ばない
         unsafe { ctx.exit_abort() }?;
         Ok::<(), HeapError>(())

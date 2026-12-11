@@ -434,6 +434,7 @@ Fableが判定した。実装の途中で、S-1からS-6のどれかが成り立
 1. `eml_native`の`par::the_sequence_has_no_unwind_point`を消し、`par::the_sequence_checks_the_fault_word_once_after_the_join`に替える (T-2)。理由: `par`は巻き戻しの地点になる
    - 同じ理由で、`eml_lir`の`unwind::par_is_not_a_point`を`unwind::par_is_a_point_with_no_landing`に替える (T-2)
 2. `eml_core_ir`の`translate::a_saturated_fork_join_is_a_par_call`を、`Par.par`を呼ぶユーザーの関数で確かめる`translate::a_saturated_par_is_a_par_call`に替える (T-7)。理由: 実体`Std.Par.par@[..]`がなくなる
+3. `eml_runtime`の`tests/services.rs`の`fatal::a_parked_panic_reports_its_text`を、捕まえない`Panic`で`eml_rt_failed`が`RAISE_BOTTOM`を返し、メッセージの語を残したまま底までの中断を始めることを確かめるテストに書き直す (T-3)。入れ子の`eml_enter`の補助`raise_inside`は消す。理由: 捕まえない`Panic`は上げた所で致命的な道に入らなくなり、`eml_enter`が`Err(FATAL_RECORDED)`を返さない。文と位置 (`panicked: oh no`と`dir/file.em:3:16`) は、同じテストが根の項の底 (`exec::returned`) の作る誤りで確かめる
 
 期待値の変更 (範囲):
 

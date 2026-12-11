@@ -30,10 +30,12 @@ pub struct Worker<'t> {
     pub(crate) cur: Current,
     /// 今の上限の類とスタックの限度。類を変えるのは`limits::set`だけである。
     pub(crate) limits: Limits,
-    pub(crate) exit: Option<i64>,
-    /// 置いたpanicのメッセージの語。`Some(w)`なら、`w`は生きている文字列で、workerの構造体がその参照を1つ持つ。
-    /// 書くのは`park_panic`だけで、取り出した者がその参照を持つ。
-    pub(crate) panic: Option<Word>,
+    /// 底までの中断の理由。このworkerで底までの中断が進んでいる間だけ`Some`である。書くのは`exit`の行と
+    /// `eml_rt_failed`で、項の底が取る (docs/spec/native.mdの「externの失敗」)。
+    pub(crate) bottom: Option<Bottom>,
+    /// 置いたpanic。`Some`なら、そのメッセージの語は生きている文字列で、workerの構造体がその参照を1つ持つ。
+    /// 書くのは`park_panic`と`park_carried`だけで、取り出した者がその参照を持つ。
+    pub(crate) panic: Option<Parked>,
     pub(crate) error: Option<RuntimeError>,
     /// 検査モードで生成したコードが数える`RunStats`の数。添字は`COUNT_*`である。
     pub(crate) counts: [u64; COUNTS],
@@ -44,6 +46,27 @@ pub struct Worker<'t> {
     pub(crate) marked: usize,
     /// 表示するrunで、根の結果の地点がエントリの結果から写した文字列。`Retired`でrunの呼び手へ戻る。
     pub(crate) shown: Option<String>,
+}
+
+/// 底までの中断の理由 (docs/spec/native.mdの「externの失敗」)。
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Bottom {
+    /// `exit`の終了コード。
+    Exit(i64),
+    /// 捕まえるハンドラのない`Panic`の失敗。`message`が`Some`になるのは`fault`が`Fault::Engine`のときだけで、置いた
+    /// メッセージの語の参照を1つ持つ。`at`は失敗を最初に上げた位置である。
+    Panic {
+        fault: Fault,
+        message: Option<Word>,
+        at: Option<CodeAt>,
+    },
+}
+
+/// 置いたpanicのメッセージの語と、それを最初に上げた位置。`at`が`None`なら、位置は上げる地点のものである。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Parked {
+    pub(crate) message: Word,
+    pub(crate) at: Option<CodeAt>,
 }
 
 /// 動いている項の冷たい状態。項の種類と、タスクの項ではそのセルと、項が預けた終わり方である
@@ -104,7 +127,7 @@ impl<'t> Worker<'t> {
                 rooted: false,
             },
             limits: Limits::new(None),
-            exit: None,
+            bottom: None,
             panic: None,
             error: None,
             counts: [0; COUNTS],
@@ -213,37 +236,27 @@ pub unsafe fn record<M: Mode>(ctx: &mut Ctx<M>, fault: RunFault, at: Option<Code
     worker.keep(error)
 }
 
-/// `record`と同じだが、誤りは根のタスクの失敗である。根の結果の項で捕まえられなかった失敗は、エントリの関数が
-/// `root_result`で起こし直したもので、位置を持たず、`entry$`を除いたエントリの関数の名前を付ける
-/// (docs/spec/scheduler.mdの「誤り、止めること、終わり」)。
-///
-/// # Safety
-/// `of`と同じ。
-pub(crate) unsafe fn record_root<M: Mode>(
-    ctx: &mut Ctx<M>,
-    fault: RunFault,
-    at: Option<CodeAt>,
-) -> Fatal {
-    // SAFETY: 呼ぶ側の約束
-    let worker = unsafe { of(ctx) };
-    let error = match worker.error_at(fault, at) {
-        RuntimeError::Fault {
-            fault, function, ..
-        } => RuntimeError::Fault {
-            fault,
-            function: function
-                .strip_prefix("entry$")
-                .map_or(function.clone(), str::to_string),
-            at: None,
-        },
-        error => error,
-    };
-    worker.keep(error)
-}
-
 impl Worker<'_> {
+    /// `record`の誤りと同じだが、誤りは根のタスクの失敗である。根の結果の項で捕まえられなかった失敗は、エントリの関数が
+    /// `root_result`で起こし直したもので、位置を持たず、`entry$`を除いたエントリの関数の名前を付ける
+    /// (docs/spec/scheduler.mdの「誤り、止めること、終わり」)。
+    pub(crate) fn root_error(&self, fault: RunFault, at: Option<CodeAt>) -> RuntimeError {
+        match self.error_at(fault, at) {
+            RuntimeError::Fault {
+                fault, function, ..
+            } => RuntimeError::Fault {
+                fault,
+                function: function
+                    .strip_prefix("entry$")
+                    .map_or(function.clone(), str::to_string),
+                at: None,
+            },
+            error => error,
+        }
+    }
+
     /// 誤り`error`をworkerの構造体へ移し、駆動にそれを伝える符号を返す。
-    fn keep(&mut self, error: RuntimeError) -> Fatal {
+    pub(crate) fn keep(&mut self, error: RuntimeError) -> Fatal {
         let previous = self.error.replace(error);
         debug_assert!(previous.is_none(), "an error was already recorded");
         Fatal {
@@ -264,7 +277,17 @@ impl Worker<'_> {
 ///   未定義の動作にはならない
 pub unsafe fn park_panic<M: Mode>(ctx: &mut Ctx<M>, message: Word) {
     // SAFETY: 呼ぶ側の約束
-    let previous = unsafe { of(ctx) }.panic.replace(message);
+    unsafe { park_carried(ctx, message, None) };
+}
+
+/// `park_panic`と同じだが、panicは`at`で最初に上がったものである。上げ直しても、その位置を保つ
+/// (docs/spec/native.mdの「externの失敗」)。
+///
+/// # Safety
+/// `park_panic`と同じ。
+pub unsafe fn park_carried<M: Mode>(ctx: &mut Ctx<M>, message: Word, at: Option<CodeAt>) {
+    // SAFETY: 呼ぶ側の約束
+    let previous = unsafe { of(ctx) }.panic.replace(Parked { message, at });
     debug_assert!(previous.is_none(), "a panic was already parked");
     let previous = ctx.set_fault(Fault::Engine);
     debug_assert!(previous.is_none(), "a fault was already parked");

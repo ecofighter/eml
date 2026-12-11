@@ -907,7 +907,7 @@ mod stands {
                 let (fault, message) = unsafe {
                     on(ctx, |ctx, worker| {
                         let fault = ctx.take_fault();
-                        let message = worker.panic.take().map(|w| {
+                        let message = worker.panic.take().map(|parked| parked.message).map(|w| {
                             let text = (*ctx.heap().string(w).unwrap()).to_owned();
                             ctx.heap_mut().decref(w).unwrap();
                             text
@@ -1048,7 +1048,7 @@ mod stands {
         unsafe {
             on(ctx, |ctx, worker| {
                 let fault = ctx.take_fault();
-                let message = worker.panic.take().map(|w| {
+                let message = worker.panic.take().map(|parked| parked.message).map(|w| {
                     let text = (*ctx.heap().string(w).unwrap()).to_owned();
                     ctx.heap_mut().decref(w).unwrap();
                     text

@@ -125,7 +125,7 @@ try_panic action =
 - `try_io` と違い、結果の row から `Panic` を除く。`Panic` を起こすのは値と入力で決まる誤りなので、捕まえた後に残す理由がない
 - 捕まえるのは、`try_io` と同じく実行の時点で外側にある最も近い `try_panic` である。`Panic` は `mask` に入らない。handle の本体の中にある `try_panic` は、その handler の節の中で起きた `Panic` を捕まえず、handle より外側の `try_panic` が捕まえる
 - `try_panic` は、IO の失敗、`exit`、書き出しの失敗、割り込み、確保量と深さの上限、検査モードのヒープの誤りを捕まえない。`try_io` も `Panic` を捕まえない
-- `try_panic` で捕まえなかった `Panic` は、実行時エラーになる (下の「実行時エラー」)。`panic message` は `panicked: message` の文言に位置を付けて表示する
+- `try_panic`で捕まえなかった`Panic`は、実行時エラーになる (下の「実行時エラー」)。止める前に、`Panic`が起きた所から、動いているもの (`main`、タスク、`par`の子、`compute`の仕事) の底までフレームを巻き戻し、途中のフレームが持っていた値を`exit`と同じく後始末する。ほかのタスクは巻き戻さない。`panic message`は`panicked: message`の文言に、`Panic`を起こした位置を付けて表示する
 
 `Panic`を起こすのは、`panic`と、次の誤りを返す組み込みの関数である。実行系は、`Pure`でない行の誤りのうち`Fault::panics`が真のものを`Panic`に届ける。`Pure`の行は巻き戻しの地点を持たないので届けない ([ネイティブの実行系](native.md)の「externの失敗」)。`message`は、[LIR](lir.md)の「実行時エラー」の文言と1文字も違わない。
 
@@ -156,7 +156,7 @@ pub extern exit : Int -> <IO> a
 
 - `exit n` は、途中のフレームが持っていた値を後始末し、標準出力を書き出してから、終了コード `n & 255` で終わる。シェルが終了コードを 8 ビットで扱うのと同じである
 - `try_io` も、利用者の handler も、`exit` を捕まえない。どの handler の `return` の節も呼ばない
-- `Std.Async` のタスクの中の `exit n` も、プログラムを終了コード `n & 255` で終える。巻き戻すのは、`exit` を呼んだタスクのフレームだけである。ほかのタスクは巻き戻さず、その後は動かさない。ほかのタスクが持っていた値は、実行を捨てるときに古いヒープと一緒に後始末する。`FileIn` などの `Lin` の資源は、そのときに破棄処理が閉じる ([スケジューラ](scheduler.md) の「誤り、止めること、終わり」)。`try_all` も `try_panic` も `exit` を捕まえない
+- `Std.Async`のタスクの中の`exit n`も、プログラムを終了コード`n & 255`で終える。巻き戻すのは、`exit`を呼んだタスクのフレームだけである。ほかのタスクは巻き戻さず、その後は動かさない。ほかのタスクが持っていた値は、実行を捨てるときに古いヒープと一緒に後始末する。`FileIn`などの`Lin`の資源は、そのときに破棄処理が閉じる ([スケジューラ](scheduler.md)の「誤り、止めること、終わり」)。`try_all`も`try_panic`も`exit`を捕まえない。捕まえない`Panic`も、同じ範囲を巻き戻してから止まる (上の「`try_panic`」)
 - 書き出しが失敗したら、プログラムの終わりの書き出しの失敗と同じく、位置のない実行時エラー (終了コード 1) にする
 - `exit` は `<IO>` を持つので、型の上では `IO` の関数としてどこからでも呼べる。`<IO>` を持たせるのは、`par` の子から呼べないようにするためである。`par` の子の row は `IO` を含められない ([マルチコア対応の設計](../future/multicore.md) の「row の Kind」)
 - `exit 1`、`exit 2`、`exit 130`、`exit 143` の終了コードは、CLI の実行時エラー (1)、使い方の誤り (2)、割り込み (130)、終了の求め (143) と区別できない。スクリプトが選んだことなので、そのまま受け入れる
@@ -1986,7 +1986,7 @@ main () =
 
 標準ライブラリのexternの誤りの文言は次のとおりである。I/Oの失敗の理由は`not found`、`permission denied`、`not available`、`I/O error`のどれかである。ただし`Std.Net`、`Std.Stream`、`Std.Exec`のdriverの誤りは、OSの誤りの表示を理由にする。位置はexternを呼んだ所で、標準ライブラリの関数の中のexternなら`<std>/…`の位置になる。`Async.await`が起こし直したタスクの失敗は、タスクの中の文言を保つ。捕まえなければ根まで届いて根の失敗になり、位置を持たない(上の「`Std.Async`」)。
 
-I/Oの失敗の一部は`try_io`で捕まえられる(上の「`try_io`」)。`Async`のタスクの中の深さの上限は、種類`ResourceLimit`のIOの失敗`the call depth limit is exceeded`である(上の「`Std.Async`」の「タスクの上限」)。捕まえなければ、根まで届いた失敗は、位置を持たず`main` (REPLでは`input$N`)の名前を付けた実行時エラーになる。`scope`が起こし直した失敗も、捕まえなければ同じく根の失敗になる。`byte_at`、`char_at`、`slice`の誤りと、`Bytes`の範囲の誤りと、`decode`の妥当でないUTF-8と、`Std.Float`の変換と`to_fixed`の誤りと、配列の添字と長さの誤りと、標準のストリームの2つ目のハンドルと、`Async.start_in`と`spawn_in`の閉じたスコープは`Panic`で、`try_panic`で捕まえられる(上の「`try_panic`」)。捕まえなかった失敗は、この表の文言の実行時エラーになる。
+I/Oの失敗の一部は`try_io`で捕まえられる(上の「`try_io`」)。`Async`のタスクの中の深さの上限は、種類`ResourceLimit`のIOの失敗`the call depth limit is exceeded`である(上の「`Std.Async`」の「タスクの上限」)。捕まえなければ、根まで届いた失敗は、位置を持たず`main` (REPLでは`input$N`)の名前を付けた実行時エラーになる。`scope`が起こし直した失敗も、捕まえなければ同じく根の失敗になる。`byte_at`、`char_at`、`slice`の誤りと、`Bytes`の範囲の誤りと、`decode`の妥当でないUTF-8と、`Std.Float`の変換と`to_fixed`の誤りと、配列の添字と長さの誤りと、標準のストリームの2つ目のハンドルと、`Async.start_in`と`spawn_in`の閉じたスコープは`Panic`で、`try_panic`で捕まえられる(上の「`try_panic`」)。捕まえなかった失敗は、この表の文言の実行時エラーになる。捕まえなかった`Panic`は、起こしたもののフレームを巻き戻してから止まるが、文言と位置は起こした所のものである。
 
 | 失敗 | 文言 |
 |---|---|

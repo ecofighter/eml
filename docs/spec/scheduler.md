@@ -172,7 +172,7 @@ joinの仕事はカーネルの事実である。カーネルは、各一覧のj
 
 ### 子の誤り
 
-子の中の実行時エラーは、止めるビットの止まり、深さの上限、externの誤り、子の中のhandlerが捕まえない`panic`のどれでも、runを終わらせる。子に誤りの終わりはなく、joinは値だけを受け取る。誤りは致命的な誤りの道で子のフレームを切り、誤りが起きたworkerがそれを記録する ([ネイティブの実行系](native.md)の「`par`」)。
+子の中の実行時エラーは、止めるビットの止まり、深さの上限、externの誤り、子の中のhandlerが捕まえない`panic`のどれでも、runを終わらせる。子に誤りの終わりはなく、joinは値だけを受け取る。`Panic`でない誤りは致命的な誤りの道で子のフレームを切り、誤りが起きたworkerがそれを記録する。子の中で捕まえない`Panic`は、子のフレームを子の底まで巻き戻し、子の底でそのworkerが記録する ([ネイティブの実行系](native.md)の「`par`」)。
 
 - runを終えるのは最初に記録した止まりである (「runの手順」)。そのため2つの子が失敗すると、runは、workerの数にも方針にもよらず、先に記録された方を報告する。どちらの子の誤りが先かは、タイミングで変わりうる。workerが1つなら、最初の誤りがrunを終わらせ、もう一方の子は失敗しない
 - stdの`par`の子が捕まえない`Panic`は、joinに届かない。`par`が子の中で捕まえ、親で起こし直す ([標準ライブラリ](stdlib.md) の「`Std.Par`」)
@@ -382,6 +382,7 @@ runは、どの道でも同じように終わる。成功、`exit`、どれか�
 - 表示の形は次のとおりである。位置があれば `{fault}\n  at path:line:column`、なければ ``{fault} in `function` ``、リークは `memory leak: objects were not freed: {n} {name}, …`、内部の誤りの `{fault}` は `internal error: {what}`、利用者の `panic` の `{fault}` は `panicked: {message}`、デッドロックは `deadlock: every task is waiting and no timer is pending` である。`eml run` は、この表示の前に `runtime error: ` を付けて標準エラーに書く
 - 関数の名前は、誤りが起きたコードのアドレスから引き、位置は地点から引く ([ネイティブの実行系](native.md)の「実行の始めと終わり」)。位置のないfaultは、ランタイムがコードのアドレスを知る所 (安全点、算術のfault) ではそのアドレスから関数を名指し、ほかでは`<native code>`を名指す。`<native code>`を名指すのは、runの終わりに駆動が作る誤りと、どのworkerもコードの中で当たらなかった止めるビットの止まりと、ランタイムのエントリか検査モードの監査が報告するfaultである ([ネイティブの実行系](native.md)の「externの失敗」)。デッドロックは、どの関数も名指さない。runの終わりに途中のまま残ったyieldは、内部の誤り`an abort reached the bottom of the task`である
 - 行`root_result`が起こし直した失敗は、根の失敗である。位置を付けず、エントリの関数の名前から`entry$`を除いた名前 (`main`) を付ける。根のタスクの中で起きた失敗はタスクの底を通って値として`root_result`に届くので、示す位置を持たない
+- 捕まえない`Panic`は、上げた所でなく、動いている項の底で記録する。巻き戻しが途中のフレームを片付けてから記録するためである ([ネイティブの実行系](native.md)の「externの失敗」)。誤りの文と位置は上げた所のもので、最初に書いたものが勝つ規則もほかの誤りと同じである。項が巻き戻る間にほかのworkerが先に誤りを記録すれば、runはそちらを報告する
 - runの中で起きたhostのコードのRustのpanic (エントリの中で呼んだ`Host`のメソッドや、メインのworkerの`Park`のpanic) は、runの外に出ず、runは`<native code>`を名指す誤りで終わる。エントリの中のpanicは内部の誤り`a runtime entry panicked`、`Park`のpanicは、落とすときのpanicも含めて`RunFault::Park`である (「メインのworkerの待ち」)
 - `Arith`、`Output`、`Io`、`NotUtf8`、`Heap(_)` の文言は `eml_heap` のものを使う ([オブジェクトモデル](object-model.md) の「誤り」)。extern の結果と文言は、`crates/eml_heap/src/heap/tests/expected.txt` の表が固定する ([テスト戦略](../implementation/testing.md) の「期待値の表」)
 - 安全点の `Ctx::poll` が返す `Stop` と extern の `Fault::Stopped` は、どちらも `Stop` の文言で表示する。`FileIn` の読み、標準入力の読み、子の起動と `Child` の読み書きと `Proc.wait` の `Fault::Stopped` は extern の誤りなので位置を付け、安全点の `Stop` には付けない

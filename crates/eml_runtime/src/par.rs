@@ -10,7 +10,8 @@ use eml_sched::job::End;
 
 use crate::enter::{Fatal, Raise};
 use crate::limits::{self, Limit};
-use crate::worker;
+use crate::services;
+use crate::worker::{self, Bottom};
 
 /// forkからjoinまでの記録。親の`evv`の参照を1つ持つ。致命的な誤りの道では、フレームとともに切られ、その参照は
 /// 手放さない (docs/spec/native.mdの「`par`」)。
@@ -57,6 +58,30 @@ pub(crate) fn at_boundary<M: Mode>(ctx: &Ctx<M>) -> Result<(), RunFault> {
     } else {
         Ok(())
     }
+}
+
+/// 子が戻った後の境目。底までの中断で戻った子が捕まえるハンドラのない`Panic`を運んでいれば、それをその位置の
+/// runの誤りとして記録する。ほかは`at_boundary`の確かめで、そうでない戻りは内部の誤りで記録する。どちらも、返した
+/// `Fatal`でrunを終える (docs/spec/native.mdの「`par`」)。
+///
+/// # Safety
+/// `worker::of`と同じ。`worker.bottom`が`Some`なら、それはこの子の中で置いたもので、メッセージの語は生きている文字列
+/// である。
+unsafe fn child_returned<M: Mode>(ctx: &mut Ctx<M>) -> Result<(), Fatal> {
+    if ctx.yielding() != 0 {
+        // SAFETY: 呼ぶ側の約束。どちらの借用もこのブロックで終わる
+        let (worker, ctx) = unsafe { worker::split(ctx) };
+        if let Some(Bottom::Panic { .. }) = worker.bottom
+            && let Some(Bottom::Panic { fault, message, at }) = worker.bottom.take()
+        {
+            // runはここで終わるので、中断は終えない。メッセージの語は`take`でここへ移る
+            // SAFETY: 呼ぶ側の約束。中断の途中の`Ctx`の語には触れず、メッセージの語を写して手放すだけである
+            let error = unsafe { services::panic_error(ctx, worker, fault, message, at) };
+            return Err(worker.keep(error));
+        }
+    }
+    // SAFETY: 呼ぶ側の約束
+    at_boundary(ctx).map_err(|fault| unsafe { worker::record(ctx, fault, None) })
 }
 
 crate::entries! {
@@ -130,10 +155,8 @@ crate::entries! {
     /// 生成したコードが、`eml_rt_fork`の後で呼ぶ。`ctx.runtime`は`worker::of`の前提を満たす。`record`はその
     /// `eml_rt_fork`が書いた記録で、ほかの誰も読み書きしていない。
     pub(crate) shim[Task] fn eml_rt_left(ctx, record: ptr) -> tobj {
-        if let Err(fault) = at_boundary(ctx) {
-            // SAFETY: 呼ぶ側の約束
-            return Err(unsafe { worker::record(ctx, fault, None) });
-        }
+        // SAFETY: 呼ぶ側の約束。底までの中断の理由は、左の子の中で置いたものだけである
+        unsafe { child_returned(ctx) }?;
         let at = record_of(record);
         // SAFETY: 呼ぶ側の約束
         let record = unsafe { at.read() };
@@ -164,10 +187,8 @@ crate::entries! {
     /// `eml_rt_fork`が書いた記録である。`l`は左の子の結果で、右の子がその場で動いたなら`r`はその結果、ほかの
     /// workerが取ったなら`()`である。呼ぶ側は両方の参照を1つずつ渡す。`tag`は、走査する語を2つ持つ構築子のタグである。
     pub(crate) shim[Task] fn eml_rt_join(ctx, l: tobj, r: tobj, tag: int, record: ptr) -> obj {
-        if let Err(fault) = at_boundary(ctx) {
-            // SAFETY: 呼ぶ側の約束
-            return Err(unsafe { worker::record(ctx, fault, None) });
-        }
+        // SAFETY: 呼ぶ側の約束。底までの中断の理由は、その場で動いた右の子の中で置いたものだけである
+        unsafe { child_returned(ctx) }?;
         // SAFETY: 呼ぶ側の約束
         let record = unsafe { record_of(record).read() };
         let right = if record.in_place != 0 {
