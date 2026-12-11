@@ -1152,9 +1152,9 @@ pub data Failure =
 | `claim_scope` | `Scope -> <IO> Bool` | なし |
 | `cancel_members` | `Scope -> <IO> Unit` | なし |
 | `op_ready` | `OpId -> Int -> <IO> (Int, OpId)` | なし (token を借りる) |
-| `fork_job` | `(Unit -> a) -> <IO> Job a` | なし |
+| `fork_job` | `(Unit -> <Panic> a) -> <IO> Job a` | なし |
 | `job_cell` | `Job a -> (Cell, Job a)` | なし (token を借りる) |
-| `take_job` | `Job a -> <IO> a` | なし |
+| `take_job` | `Job a -> <IO, Panic> a` | なし |
 | `drop_job` | `Job a -> <IO> Unit` | なし |
 
 - タスクの結果は値のまま渡す。`finish_ok`が結果の値を預かってタスクのセルに持ち、`take_result`と`root_result`がハンドルを消費して、同じセルに持っていた値を1回返す。ランタイムは預かった値を写さず、中身も見ない。返さないままセルを放すときは、その値を落とす。預かる引数の型変数は`Unr`に固定しないので、`Lin`の結果もthunkに包まずに渡せる ([宣言](declarations.md)の「`extern`」)
@@ -1164,7 +1164,7 @@ pub data Failure =
 - `op_ready op ms` は token を借りて、待たずに続けてよいかを 0 (続ける)、1 (待つ)、2 (先に譲る) で返し、宣言の型では結果と token の組を返す ([Core IR](core-ir.md) の「組を返す extern」)。どの呼び出しも、操作が終わっていたかによらず操作の予算を使い、書きの操作は長さに応じて多く使う (下の「操作の予算」)。記録が終わっていて取り消しの地点が投げなければ、予算が残れば待ちを1つ数えて 0 を返す。切れれば OS を1回見て集め、走れるタスクがあれば数えずに 2 を返し、なければ予算を戻し、待ちを1つ数えて 0 を返す。2 の待ちは、続く `reschedule ()` が数える。ほかは 1 で、何も数えない。待つ側の `await_io` が数える ([タスク](tasks.md) の「操作の記録」)
 - `task_cell` はハンドルを借りてセルを返し、宣言の型ではセルとハンドルの組を返す ([Core IR](core-ir.md) の「組を返す extern」)
 - `job_cell` は token を借りてセルを返し、宣言の型ではセルと token の組を返す ([Core IR](core-ir.md) の「組を返す extern」)。`fork_job` は引数の閉包を預からない
-- `fork_job f`は`f`を仕事として出し、仕事のtokenを返す。仕事がどこで待つかは実行系が決める ([スケジューラ](scheduler.md)の「`compute`の仕事」、[スケジューラ](scheduler.md)の「仕事の一覧」)。閉包は仕事として動き、`fork_job`が消費する。`take_job j`はtokenを消費して、終わった仕事の結果を返す。`drop_job j`はtokenを消費して、終わった仕事の終わりを落とす。どちらも、仕事を出したタスクが仕事の終わった後に呼ぶ。stdの`compute`は`job_cell`で借りたセルを`await_cell`で待ってから呼ぶ ([スケジューラ](scheduler.md)の「`compute`の仕事」)
+- `fork_job f`は`f`を仕事として出し、仕事のtokenを返す。仕事がどこで待つかは実行系が決める ([スケジューラ](scheduler.md)の「`compute`の仕事」、[スケジューラ](scheduler.md)の「仕事の一覧」)。閉包は仕事として動き、`fork_job`が消費する。`take_job j`はtokenを消費して、終わった仕事の結果を返す。仕事が捕まえない`Panic`で終わっていれば、結果の代わりにその`Panic`を起こす。`drop_job j`はtokenを消費して、終わった仕事の終わりを落とす。どちらも、仕事を出したタスクが仕事の終わった後に呼ぶ。stdの`compute`は`job_cell`で借りたセルを`await_cell`で待ってから呼ぶ ([スケジューラ](scheduler.md)の「`compute`の仕事」)
 - `chan_wait_send` と `chan_wait_recv` (`Cell -> <IO, Async> Wake`) は `Std.Chan` のためのインターフェースで、`pub` である。`Async` の操作は外のモジュールから perform できないためである ([エフェクトと handler](effects.md) の「抽象エフェクト」)。`Cell` を返すか渡す公開の関数はないので、利用者は呼べない。`Cell` を公開の関数に出すときは、この2つを見直す。channel でないセルか放したセルを渡すと、すぐ `Woke` で戻る
 - `io_wait` (`OpId -> <IO, Async> (Wake, OpId)`) と `io_wait_until` (`OpId -> Int -> <IO, Async> (Wake, OpId)`) は `Std.Net` のためのインターフェースで、同じ理由で `pub` である。処理系も、`blocking` の C の関数の呼び出しの受け付けと取り出しの間で `io_wait` を呼ぶ ([ネイティブの実行系](native.md) の「`blocking` の呼び出し」)。`OpId` を作る公開の関数はないので、利用者は呼べない (下の「`Std.Net`」)。どちらも先に `op_ready` を呼ぶ。0 なら perform せずに `(Woke, op)` を返し、2 なら `reschedule ()` で列の後ろへ回ってから、その `Wake` を見ずに `(Woke, op)` を返す。1 のときだけ `await_io` か `await_io_until` を perform して待つ。回る間に届いた取り消しは、次の取り消しの地点で投げる
 - `gui_wait` (`Cell -> <IO, Async> Wake`) は`Std.Gui`のためのインターフェースで、同じ理由で`pub`である。ゲートのセルで待つ取り消しの地点である。ゲートは旗と高々1つの待ち手を持つ登録表のセルで、前の待ちの後に知らせが届いていれば旗を下ろしてすぐ`Woke`で戻る。取り消しは旗より先に見る ([タスク](tasks.md) の「セルと登録表」、下の「`Std.Gui`」)。ゲートを作る公開の関数はないので、利用者は呼べない
@@ -1291,7 +1291,7 @@ body () =
 - `compute f` は `f ()` を、子が1つの `par` と同じ仕事として動かし、仕事が終わるまで呼んだタスクだけを待たせる。待つタスクは継続だけになり、その間 worker はほかのタスクと仕事を動かす。仕事の結果は呼んだタスクに返る
 - 仕事は`par`の右の子と同じ仕事で、どれかのworkerが1回だけ、終わるまで動かす。それまで仕事がどこで待つかは実行系が決める ([スケジューラ](scheduler.md)の「`compute`の仕事」、[スケジューラ](scheduler.md)の「仕事の一覧」)。仕事がほかの準備のできたタスクに対していつ動くかはスケジュールが決め、約束しない。そのため、呼んだタスクが`compute`の後で行うことと、そのタスクが待たないタスクが行うことの順は決まらない。workerが1つのrun (REPL、`--workers 1`) では、仕事はそのworkerのほかのタスクと交互に動く
 - `f`のrowは、`par`の子と同じく`<Panic>`である。`f`が`Panic`を起こせなくても、`compute`自身のrowは`Panic`を持つ。`f`は`Lin`の値を捕まえて消費でき、`Lin`の値を返してもよい
-- 仕事が捕まえない`Panic`は、仕事が終わった後で、`compute`が呼んだタスクで起こし直す。呼んだタスクの`try_panic`か`try_all`が捕まえ、捕まえなければタスクの失敗`Panicked`になる。仕事の中のhandlerは、仕事の中の操作を捕まえる。ユーザーのエフェクトは`compute`をまたげない
+- 仕事が捕まえない`Panic`は、仕事の底が運び、`take_job`が呼んだタスクで、最初に起きた位置のまま起こし直す。`compute`は`try_panic`を使わない。呼んだタスクの`try_panic`か`try_all`が捕まえ、捕まえなければタスクの失敗`Panicked`になる。仕事の中のhandlerは、仕事の中の操作を捕まえる。ユーザーのエフェクトは`compute`をまたげない
 - 分かれた席のメインのworkerは仕事を動かさない。メインのworkerは一覧から仕事を取らないので ([スケジューラ](scheduler.md)の「メインのworker」)、固定したタスクが出した仕事も、worker 0..N-1のどれかが取るまで待つ。そのworkerがほかのタスクで忙しい間は仕事が遅れるが、その間もメインのworkerは固定したタスクを動かし続ける ([スケジューラ](scheduler.md)の「`compute`の仕事」)
 - 仕事の中の、`Panic` でない実行時エラー (呼び出しの深さの上限など) は、その場で run を止める。呼んだタスクの `try_all` も捕まえない。仕事はタスクの外なので、深さの上限は上の「タスクの上限」の `ResourceLimit` にならない
 - `compute` は取り消しの地点だが、取り消しは仕事が終わってからでないと届かない。仕事の前や途中に立った取り消しは、仕事を止めない。仕事が終わった後、呼んだタスクが再開するときに取り消しの地点の規則 (上の「取り消し」) を満たしていれば、`compute` は仕事の結果を落として `Cancelled` を投げる。仕事が終わってから再開するまでに立った取り消しも、この規則で届く。`shield` の中では外の取り消しが届かないので、結果を返す

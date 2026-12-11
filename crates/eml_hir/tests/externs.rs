@@ -118,7 +118,7 @@ fn every_extern_function_is_declared_once_in_std() {
         let method_bound = functions.is_empty();
         assert_eq!(row.held.len(), row.params.len(), "{}", row.name);
         let held_arrows = held_arrows(signature, row.held);
-        let callbacks = if row.purity == Purity::Panics {
+        let callbacks = if row.purity != Purity::Pure {
             callback_arrows(signature, row.held)
         } else {
             Vec::new()

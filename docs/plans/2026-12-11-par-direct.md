@@ -381,7 +381,7 @@ Fableが判定した。実装の途中で、S-1からS-6のどれかが成り立
 - 目的: D-4
 - 対象: `std/Async.em` (`compute`と2つのexternのシグネチャ)
 - 作業: D-4のとおり
-- TDD: `tests/ui/run/async/compute_panic_caught.em`は変えずに通る。捕まえない仕事のpanicを覆うテストがなければ、`tests/ui/run/async/compute_panic_fails_task.em` (タスクの`Panicked`の結果になる) を足す
+- TDD: `tests/ui/run/async/compute_panic_caught.em`は変えずに通る。捕まえない仕事のpanicを覆うテストがなければ、`tests/ui/run-fail/async/compute_panic_fails_task.em` (タスクが`Panicked`で終わり、runは実行時エラーで終わる) を足す。`ui::run_counts`のsnapshotは機械的に追随する
 - 期待値の変更: E-5
 - 文書: docs/spec/stdlib.mdの「`compute`」(`take_job`がpanicを上げる)
 - 任せること: なし
@@ -435,7 +435,7 @@ Fableが判定した。実装の途中で、S-1からS-6のどれかが成り立
    - 同じ理由で、`eml_lir`の`unwind::par_is_not_a_point`を`unwind::par_is_a_point_with_no_landing`に替える (T-2)
 2. `eml_core_ir`の`translate::a_saturated_fork_join_is_a_par_call`を、`Par.par`を呼ぶユーザーの関数で確かめる`translate::a_saturated_par_is_a_par_call`に替える (T-7)。理由: 実体`Std.Par.par@[..]`がなくなる
 3. `eml_runtime`の`tests/services.rs`の`fatal::a_parked_panic_reports_its_text`を、捕まえない`Panic`で`eml_rt_failed`が`RAISE_BOTTOM`を返し、メッセージの語を残したまま底までの中断を始めることを確かめるテストに書き直す (T-3)。入れ子の`eml_enter`の補助`raise_inside`は消す。理由: 捕まえない`Panic`は上げた所で致命的な道に入らなくなり、`eml_enter`が`Err(FATAL_RECORDED)`を返さない。文と位置 (`panicked: oh no`と`dir/file.em:3:16`) は、同じテストが根の項の底 (`exec::returned`) の作る誤りで確かめる
-4. `eml_hir`の`externs::every_extern_function_is_declared_once_in_std`が課す「内側の矢印のrowは空」の規則を緩め、純粋さ`Panics`の行の、持たないコールバックは`Panic`だけのrowを持ってよいとする (T-5)。理由: `par`の子は`<Panic>`を持ち、子のpanicは子の底が運ぶ
+4. `eml_hir`の`externs::every_extern_function_is_declared_once_in_std`が課す「内側の矢印のrowは空」の規則を緩め、純粋さ`Panics`の行の、持たないコールバックは`Panic`だけのrowを持ってよいとする (T-5)。T-6で、`Pure`でないすべての行に広げる (`fork_job`は`Effectful`である)。理由: `par`の子は`<Panic>`を持ち、子のpanicは子の底が運ぶ
 
 期待値の変更 (範囲):
 

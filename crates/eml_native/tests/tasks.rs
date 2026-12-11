@@ -1143,12 +1143,12 @@ import Async
 main : Unit -> <IO, Panic, Async> Unit
 main () = println (show (Async.compute (fn () -> 41)))
 ";
-        let body = "{0=main$lambda0}\"(p.1: unit) -> tobj {\n  let b.3: tobj = box 41";
+        let body = "fn main$lambda0(p.0: unit) -> tobj {\n  let b.1: tobj = box 41";
         let text = eml_lir::pretty(&lir(src));
         assert!(text.contains(body), "the job's body is not found:\n{text}");
         let text = text.replace(
             body,
-            "{0=main$lambda0}\"(p.1: unit) -> tobj {\n  let z.9: unit = extern Prelude.exit(3)\n  let b.3: tobj = box 41",
+            "fn main$lambda0(p.0: unit) -> tobj {\n  let z.9: unit = extern Prelude.exit(3)\n  let b.1: tobj = box 41",
         );
         let program = trusted(&text);
         for debug_heap in [true, false] {
