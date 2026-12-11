@@ -1479,11 +1479,11 @@ fn par_map() {
         unwound_frames: 0,
         string_bytes_copied: 6,
         rc_increments: 685,
-        rc_decrements: 2064,
+        rc_decrements: 1870,
         boxes: 200000,
         unboxes: 100002,
-        allocations: 1380,
-        reuses: 0,
+        allocations: 1186,
+        reuses: 194,
         peak_objects: 294,
         tasks: 0,
         parks: 0,
@@ -1510,11 +1510,11 @@ fn par_map_unboxed() {
         unwound_frames: 0,
         string_bytes_copied: 6,
         rc_increments: 685,
-        rc_decrements: 2064,
+        rc_decrements: 1870,
         boxes: 0,
         unboxes: 0,
-        allocations: 1380,
-        reuses: 0,
+        allocations: 1186,
+        reuses: 194,
         peak_objects: 294,
         tasks: 0,
         parks: 0,
@@ -1571,11 +1571,11 @@ fn par_tabulate_float() {
         unwound_frames: 0,
         string_bytes_copied: 6,
         rc_increments: 24,
-        rc_decrements: 84,
+        rc_decrements: 77,
         boxes: 0,
         unboxes: 0,
-        allocations: 61,
-        reuses: 0,
+        allocations: 54,
+        reuses: 7,
         peak_objects: 24,
         tasks: 0,
         parks: 0,
@@ -1601,11 +1601,11 @@ fn par_tabulate_int() {
         unwound_frames: 0,
         string_bytes_copied: 5,
         rc_increments: 24,
-        rc_decrements: 84,
+        rc_decrements: 77,
         boxes: 0,
         unboxes: 0,
-        allocations: 61,
-        reuses: 0,
+        allocations: 54,
+        reuses: 7,
         peak_objects: 24,
         tasks: 0,
         parks: 0,
@@ -1877,14 +1877,14 @@ fn unwind_points() {
     nbody: 93
     orders: 13
     orders_by_hand: 13
-    par_map: 183
-    par_map_unboxed: 183
-    par_reduce: 61
-    par_tabulate_float: 114
-    par_tabulate_int: 119
-    par_tree: 36
-    pfib: 22
-    pfib_coarse: 22
+    par_map: 182
+    par_map_unboxed: 182
+    par_reduce: 60
+    par_tabulate_float: 113
+    par_tabulate_int: 118
+    par_tree: 35
+    pfib: 21
+    pfib_coarse: 21
     push_fold: 4
     push_fold_by_hand: 4
     rbtree: 15

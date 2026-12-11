@@ -530,7 +530,7 @@ fn declared_mark(types: &TypeStore, ty: TypeId, program: &eml_hir::Program) -> M
 }
 
 /// 型の Kind を行の印に写す。関数でない引数の型変数は、extern のスキームが `Unr` に固定する。関数型の引数
-/// (`Std.Par.fork_join`の子) の矢印のKindは固定しないので、どの印の閉包も渡せる。結果だけに現れる型変数は固定しないが、
+/// (`Std.Par.par`の子) の矢印のKindは固定しないので、どの印の閉包も渡せる。結果だけに現れる型変数は固定しないが、
 /// 結果がその型変数に依存する行 (`MutArray.empty` の `MutArray a`) は `Lin` である。固定しない位置は `Poly` の行と
 /// 比べる (docs/spec/core-ir.md の「表の印の列」)。
 fn mark_of(lin: Lin) -> Mark {
@@ -550,7 +550,7 @@ fn mark_fits(declared: Mark, row: Mark) -> bool {
 }
 
 /// 表の値そのもの。`FileIn`の7つ、`Stdin`の7つ、`Stdout`の6つ、`Stderr`の5つ、`Child`の13、`MutArray`を扱う7つ、`MutUnboxedArray`を扱う12、
-/// `Std.Par.fork_join`、`Std.Async`の20行、`Std.Chan`の2行、`Std.Net`の12行、`Std.Stream`の8行、`Std.Exec`の8行、`Std.Tls`の12行、`Std.Gui`の16行以外は、引数も結果も`Unr`である。
+/// `Std.Par.par`、`Std.Async`の20行、`Std.Chan`の2行、`Std.Net`の12行、`Std.Stream`の8行、`Std.Exec`の8行、`Std.Tls`の12行、`Std.Gui`の16行以外は、引数も結果も`Unr`である。
 #[test]
 fn only_the_listed_rows_carry_a_lin_or_poly_mark() {
     use Mark::{Lin, Poly, Unr};
@@ -618,7 +618,7 @@ fn only_the_listed_rows_carry_a_lin_or_poly_mark() {
             "Std.MutUnboxedArray.MutUnboxed Float.fill"
             | "Std.MutUnboxedArray.MutUnboxed Int.fill" => (&[Lin, Unr], Lin),
             "Std.MutUnboxedArray.freeze" => (&[Lin], Unr),
-            "Std.Par.fork_join" => (&[Poly, Poly], Poly),
+            "Std.Par.par" => (&[Poly, Poly], Poly),
             "Std.Async.start_raw"
             | "Std.Async.start_main_raw"
             | "Std.Async.start_off_main_raw"

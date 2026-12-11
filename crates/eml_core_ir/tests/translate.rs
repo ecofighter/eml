@@ -1875,16 +1875,16 @@ fn arrows_with_different_masks_are_applied_apart() {
     ");
 }
 
-/// 引数がそろう`fork_join`はexternの命令でなく`par`の呼び出しになる。結果は組の型の変数にそのまま束ねる
+/// 引数がそろう`Par.par`はexternの命令でなく`par`の呼び出しになる。結果は組の型の変数にそのまま束ねる
 /// (docs/spec/core-ir.mdの「`par`の呼び出し」)。
 #[test]
-fn a_saturated_fork_join_is_a_par_call() {
-    let text = "import Std.Par\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let (y, m) = Par.par (fn () -> 0.25) (fn () -> 7)\n  println (show (y, m))";
-    insta::assert_snapshot!(function(&core_text_with_origins(text), "Std.Par.par@[Float, Int]"), @r#"
-    fn "Std.Par.par@[Float, Int]"(f.0: tobj poly, g.1: tobj poly) -> (,){float, int} {
-      scope s0: std function "Std.Par.par" @"<std>/Par.em":14:5..14:24
-      let t.2: (,){float, int} = par (,) #0(f.0, g.1) @"<std>/Par.em":14:11
-      return t.2 @"<std>/Par.em":14:11
+fn a_saturated_par_is_a_par_call() {
+    let text = "import Std.Par\n\npair : Unit -> <Panic> (Float, Int)\npair () = Par.par (fn () -> 0.25) (fn () -> 7)\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let (y, m) = pair ()\n  println (show (y, m))";
+    insta::assert_snapshot!(function(&core_text_with_origins(text), "pair"), @r#"
+    fn pair(p.0: unit) -> (,){float, int} {
+      scope s0: function "pair" @"test.em":4:6..4:47
+      let t.1: (,){float, int} = par (,) #0(&pair$lambda0, &pair$lambda1) @"test.em":4:11
+      return t.1 @"test.em":4:11
     }
     "#);
 }

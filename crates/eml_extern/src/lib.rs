@@ -1282,7 +1282,7 @@ table! {
         // `Rhs::Extern`にならない (docs/spec/core-ir.mdの「`par`の呼び出し」)。`par`の命令は子の`Panic`を
         // joinの後に親で上げうる地点なので、`Panics`である (docs/spec/native.mdの「巻き戻しの地点」)
         Par => kinded(
-            "Std.Par.fork_join",
+            "Std.Par.par",
             &[TObj, TObj],
             &[Poly, Poly],
             Obj,

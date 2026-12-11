@@ -453,7 +453,7 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
 - `rows::INLINE`は、CLIFの演算としてインラインに下ろす45の行である。`Int`の`+ - * / % negate`、比較6つと`compare`、`Float`の`+ - * / negate`と比較6つ、`Bool`の`==`と`!=`、`Char`と`Byte`の比較6つと`compare`、`Byte`の`/`と`%`、語を変えない`Std.Char.to_int`、`Std.Char.of_byte`、`Std.Byte.to_int`である。`Char`と`Byte`の語は`Int`と同じ`int`なので、比較は`Int`と同じ演算になる。`Byte`の`/`と`%`も、不変条件の下で結果が`Int`の演算と一致する (0で失敗するだけで、桁あふれが起こらない)。語を変えない3つの行は値を写すだけである。結果の範囲を確かめる`Byte`の`+`、`-`、`*`、`negate`と、`Std.Char.of_int`、`Std.Byte.of_int`、`wrap`、`Show`の行、`Bits`の12行は呼ぶ行である。Craneliftの`LibCall`には`fmod`がないので、`Float`の`%` (`FloatMod`) も呼ぶ行にする
 - `rows::ATOMIC`の行は、速いコードではアトミックな命令に、検査モードのコードではエントリの呼び出しに下ろす。`rows::INLINE`にも`rows::ATOMIC`にもない、`Par`でない行は、エントリ`eml_x_<Variant>`の呼び出しとして下ろす。`Par`の行はexternの文にならず`Call::Par`になり、`Call::Par`は下ろす (「`par`」)
 - 預かる引数を持つ行はどれもタスクの行で、その預かる引数は、ほかの引数と同じく下ろす (「タスク」)
-- 行のエントリは、Rustからemlの閉包を呼ばない。関数を引数に取るstdのexternはタスクの行と`Std.Par.fork_join`だけで、下ろすタスクの行は閉包を登録表に渡すだけである。始めた閉包を呼ぶのは、タスクの項が入る`start`の`Door`の`start_task`である
+- 行のエントリは、Rustからemlの閉包を呼ばない。関数を引数に取るstdのexternはタスクの行と`Std.Par.par`だけで、下ろすタスクの行は閉包を登録表に渡すだけである。始めた閉包を呼ぶのは、タスクの項が入る`start`の`Door`の`start_task`である
 
 生成したコードは、`rows::INLINE`の行を、その文の位置でCLIFの命令に展開する。結果は、行の本体が呼ぶ`eml_heap::externs`の関数の結果とビット単位で等しい。
 

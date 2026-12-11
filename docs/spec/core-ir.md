@@ -211,7 +211,7 @@ Perceus は、`unr` でない変数に `decref` を置く所がある。V1 と�
   | `Std.MutUnboxedArray.MutUnboxed Float.write`、`MutUnboxed Int.write` | `Lin`、`Unr`、`Unr` | `Lin` |
   | `Std.MutUnboxedArray.MutUnboxed Float.fill`、`MutUnboxed Int.fill` | `Lin`、`Unr` | `Lin` |
   | `Std.MutUnboxedArray.freeze` | `Lin` | `Unr` (`UnboxedArray a`) |
-  | `Std.Par.fork_join` | `poly`、`poly` | `poly` |
+  | `Std.Par.par` | `poly`、`poly` | `poly` |
   | `Std.Async.start_raw`、`root_start` | `poly` | `Lin` (`Task a`) |
   | `Std.Async.park`、`park_time`、`park_drain`、`park_send`、`park_recv`、`park_signal` | `Unr`、`Lin` | `Unr` |
   | `Std.Async.ready` | `Lin` | `Unr` |
@@ -285,7 +285,7 @@ Perceus は、`unr` でない変数に `decref` を置く所がある。V1 と�
 
 ### 変換の規則
 
-- externの関数の引数のそろった呼び出しは、`extern`命令 (`Rhs::Extern`) にする。externは、その場で実行して値を返す1階の命令で、emlのコードを呼び返さず、継続のフレームも積まない。ただし、`try_io`が捕まえる種類の誤りで失敗すると実行系が`io_failed`の節のエントリを呼び、`Panic`を起こす誤りで失敗するか`panic`を呼ぶと`panicked`の節のエントリを呼び、`exit`は中断を始める ([ネイティブの実行系](native.md)の「externの失敗」)。`mask`は持たない。引数の所有権は、コンストラクタの呼び出しと同じく命令に移る。どのexternがあり、引数と結果のReprが何で、純粋かどうかは処理系の表 (`eml_extern`) が決める。ユーザーのCの関数 (`extern "C"`) の引数のそろった呼び出しも`extern`命令にする。その行はプログラムのCの関数の表の行である (上の「translateの配置」)。足りない引数での呼び出しと値としての参照は、stdのexternと同じく`$externN`で包む。`Std.Par.fork_join`だけは`extern`命令にせず、`par`の呼び出しにする (下の「`par`の呼び出し」)。
+- externの関数の引数のそろった呼び出しは、`extern`命令 (`Rhs::Extern`) にする。externは、その場で実行して値を返す1階の命令で、emlのコードを呼び返さず、継続のフレームも積まない。ただし、`try_io`が捕まえる種類の誤りで失敗すると実行系が`io_failed`の節のエントリを呼び、`Panic`を起こす誤りで失敗するか`panic`を呼ぶと`panicked`の節のエントリを呼び、`exit`は中断を始める ([ネイティブの実行系](native.md)の「externの失敗」)。`mask`は持たない。引数の所有権は、コンストラクタの呼び出しと同じく命令に移る。どのexternがあり、引数と結果のReprが何で、純粋かどうかは処理系の表 (`eml_extern`) が決める。ユーザーのCの関数 (`extern "C"`) の引数のそろった呼び出しも`extern`命令にする。その行はプログラムのCの関数の表の行である (上の「translateの配置」)。足りない引数での呼び出しと値としての参照は、stdのexternと同じく`$externN`で包む。`Std.Par.par`だけは`extern`命令にせず、`par`の呼び出しにする (下の「`par`の呼び出し」)。
 - 文字のリテラルは、式では `Int` の定数 (`Atom::Int`)、パターンでは `Int` の case (`CasePattern::Int`) にする。値はスカラー値のコードポイントで、`Char` は `Int` と同じ `int` の Repr を持つので ([LIR](lir.md) の「値の表現」)、リテラルの `switch` も `Int` と同じになる。`Byte` のリテラルも、値 (0 から 255) を `Int` の定数と case にする。元の型は instance の名前に残る。
 - 表面の構文には `perform` はない。HIR から Core IR への変換で、操作の呼び出しを `perform` 命令に変える。
 - クロージャは「関数 + すでに渡された先頭の引数の並び」で表す。ラムダは、捕まえた変数を先頭の引数に持つ関数に持ち上げる。ラムダの捕獲と部分適用は、どちらもこの形のクロージャになる。
@@ -357,9 +357,9 @@ Perceus は、`unr` でない変数に `decref` を置く所がある。V1 と�
 
 #### `par` の呼び出し
 
-- `Std.Par.fork_join`の引数のそろった呼び出しは、`extern`命令でなく`par`の呼び出し (`Rhs::Call { call: Call::Par { left, right, pair }, mask }`、`mask`は空)にする。externはemlのコードを呼び返さないが、`par`は2つの子の閉包を呼ぶためである。呼び出しの一種にするので、2つの子の閉包を呼ぶ呼び出しとして、ほかの呼び出しと同じ`Rhs::Call`の形で扱える。`eml_extern`の`Extern::Par`の行はstdの宣言を型検査に結ぶためだけにあり、`Rhs::Extern`にならない。verifierは`extern Std.Par.fork_join`をどの段でも拒む ([LIR](lir.md)の「verifier」)
+- `Std.Par.par`の引数のそろった呼び出しは、`extern`命令でなく`par`の呼び出し (`Rhs::Call { call: Call::Par { left, right, pair }, mask }`、`mask`は空)にする。externはemlのコードを呼び返さないが、`par`は2つの子の閉包を呼ぶためである。呼び出しの一種にするので、2つの子の閉包を呼ぶ呼び出しとして、ほかの呼び出しと同じ`Rhs::Call`の形で扱える。`eml_extern`の`Extern::Par`の行はstdの宣言を型検査に結ぶためだけにあり、`Rhs::Extern`にならない。verifierは`extern Std.Par.par`をどの段でも拒む ([LIR](lir.md)の「verifier」)
 - `left`と`right`は2つの引数、`pair`は`tuple_layout(2)`の`TUPLE`の構築子である。`par`の文は、`par`の名前の位置を出どころに持つ (下の「位置」)。結果は組の型の変数 (`obj`か構造体)にそのまま束ねる。構造体なら、boxの挿入が`obj`からの`unbox`を足す ([LIR](lir.md)の「box の挿入」)。タプルの配置の欄はどれも`tobj`なので (上の「translate の配置」)、構造体の箱は実行系が作る組と同じ形である
-- `fork_join`は`std/Par.em`の非公開のexternで、`std/Par.em`が2つの引数をそろえて呼ぶ。型検査はexternの呼び出しに`mask`を記録しない
+- `Std.Par.par`は`std/Par.em`の公開のexternで、ユーザーのコードが2つの引数をそろえて呼ぶ。型検査はexternの呼び出しに`mask`を記録しない
 - 最適化は`par`をほかの文と同じく扱う。yieldの地点でなく、handlerに触れず (下の「handlerへの特殊化」)、到達の解析は2つの子をたどる
 
 ### ローカル関数の持ち上げ

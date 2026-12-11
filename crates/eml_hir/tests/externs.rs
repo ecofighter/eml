@@ -118,7 +118,9 @@ fn every_extern_function_is_declared_once_in_std() {
         let method_bound = functions.is_empty();
         assert_eq!(row.held.len(), row.params.len(), "{}", row.name);
         let held_arrows = held_arrows(signature, row.held);
-        let callbacks = if row.purity != Purity::Pure {
+        // 子と仕事の底が`Panic`を運ぶ`Std.Par.par`と`Std.Async.fork_job`だけが、コールバックに`Panic`を書いてよい
+        // (docs/spec/declarations.md の「`extern`」)
+        let callbacks = if matches!(e, Extern::Par | Extern::AsyncForkJob) {
             callback_arrows(signature, row.held)
         } else {
             Vec::new()

@@ -31,7 +31,7 @@ eml run --link openblas=/opt/lib/libopenblas.so solve.em
 
 標準ライブラリの extern は小さい核にとどめ、便利な関数は eml で書く。extern の境界では、スカラー (`Int`、`Float`、`Char`、`Byte`、`Bool`、`Unit`)、文字列、バイト列、`Foreign` だけを受け渡し、`List` と `Option` は eml の側で組む。`eml_heap` がデータの配置を知らないで済むようにするためである ([Core IR](core-ir.md) の「translate の配置」)。結果が `Char` の extern の行はスカラー値を、結果が `Byte` の extern の行は 0..=255 を返す ([LIR](lir.md) の「値の表現」)。そのため、`pub` でない extern は番兵 (見つからない位置の -1、終わりの空の文字列など) を返すことがある。番兵は標準ライブラリの中に閉じ込め、利用者には `Option` で見せる。
 
-例外は`Std.Par.fork_join`である (非公開で、`par`はその上のstdのコードである)。`fork_join`は閉包を2つ受け取って呼ぶが、externはemlのコードを呼び返さない。そのため、`fork_join`の行はstdの宣言を型検査に結ぶためだけにあり、引数をそろえた呼び出しはexternの命令でなく`par`の命令になる ([Core IR](core-ir.md) の「`par`の呼び出し」)。
+例外は`Std.Par.par`である (公開のexternである)。`par`は閉包を2つ受け取って呼ぶが、externはemlのコードを呼び返さない。そのため、`par`の行はstdの宣言を型検査に結ぶためだけにあり、引数をそろえた呼び出しはexternの命令でなく`par`の命令になる ([Core IR](core-ir.md) の「`par`の呼び出し」)。
 
 extern の行は、どの位置の引数も借用にできる ([LIR](lir.md) の「extern の借用」)。`String` を読む行 (`byte_length`、`byte_at`、`char_at`、`slice`、`find_from`、`String` の `==`、`!=`、`compare`、`show`、`Float` の `can_parse` と `parse_raw`) は文字列を借りる。`Bytes` を読む行 (`length`、`get`、`slice`、`find_from`、`find_byte_from`、`append_slice` の `src`、`Bytes` の `==`、`!=`、`compare`) もバイト列を借りる。借りた値は、行が失敗しても呼ぶ側が持ったままである。
 
@@ -993,7 +993,7 @@ main () =
 
 - `par f g`は、`f ()`と`g ()`を2つの子として動かし、両方が終わるのを待って結果の組を返す。右の子は自分のworkerの開いた一覧に載り、空いたworkerが取る。どのworkerも取らなければ、joinが親のフレームで動かす ([スケジューラ](scheduler.md)の「`par`のforkとjoin」、[ネイティブの実行系](native.md)の「`par`」)。`par`の意味は[マルチコア対応の設計](../future/multicore.md)の「`par`の意味」にある
 - 子のrowは`<Panic>`である。子が起こせるのは`Panic`だけで、`IO`、`Async`、`var`のエフェクト、ユーザーのエフェクトを子が起こしうる呼び出しは、呼び出しの所で型エラー (E2001かE2002) になる。子の中のhandlerは、子の中で起こした操作を捕まえる。エフェクトは`par`をまたげず、どの操作も`never`のエフェクトも同じである
-- `par`は、非公開の`fork_join : (Unit -> <Panic> a) -> (Unit -> <Panic> b) -> <Panic> (a, b)`を呼ぶだけのstdの関数である。子は`try_panic`の下で動かさない。子が捕まえない`Panic`は、子の底が運び ([ネイティブの実行系](native.md)の「`par`」)、joinが親の`par`の位置で起こし直す。両方の子は最後まで走り、起こし直すのは左の子の`Panic`である。左の子が値を返していれば右の子のものを起こし直し、もう一方の結果は手放す。文言と位置は、子で`Panic`が起きたもののままである。子は`Lin`の値を捕まえても返してもよい。結果は組に一度入るか、`Panic`のときに一度手放される ([宣言](declarations.md)の「`extern`」)
+- `par : (Unit -> <Panic> a) -> (Unit -> <Panic> b) -> <Panic> (a, b)`は、stdの公開のexternである。子は`try_panic`の下で動かさない。子が捕まえない`Panic`は、子の底が運び ([ネイティブの実行系](native.md)の「`par`」)、joinが親の`par`の位置で起こし直す。両方の子は最後まで走り、起こし直すのは左の子の`Panic`である。左の子が値を返していれば右の子のものを起こし直し、もう一方の結果は手放す。文言と位置は、子で`Panic`が起きたもののままである。子は`Lin`の値を捕まえても返してもよい。結果は組に一度入るか、`Panic`のときに一度手放される ([宣言](declarations.md)の「`extern`」)
 - 子で起こりうる`Panic`以外の失敗は、runを終わらせる実行時エラーである。ヒープの誤りと内部の誤り、呼び出しの深さの上限、メモリの上限、停止がそれにあたる。`exit`と`fail_io`は`IO`を要し、子のrowに`IO`はない
 - 子の実行時エラーはrunをすぐに終わらせ、もう一方の子が走っている間も同じである。呼んだ側の`try_panic`や`try_all`はそれを見ない。両方の子がこのように失敗したときは、最初に書かれた誤りを報告する。どちらの子の誤りが先かは、タイミングで変わりうる ([スケジューラ](scheduler.md) の「子の誤り」)
 - すべての子は、runを終わらせる上限の状態で動く。`Async`のタスクの中でも、呼び出しの深さの上限を超えた子は`ResourceLimit`を起こさず、runを終わらせる ([ネイティブの実行系](native.md)の「タスクの上限」)
@@ -1002,9 +1002,9 @@ main () =
 - 子の閉包は`Lin`の値を捕まえて消費でき、`Lin`の値を返してもよい。返った値は組に1回入るか、もう一方の子が`Panic`を起こしたときに落とされる。`both`はどのrowも受け付け、`par`は`<Panic>`の子だけを受け付ける
 - `par` は Prelude から出さない。`import Std.Par` と書いて `Par.par` で呼ぶか、`import Par (par, both)` で修飾せずに使う
 - `both f g`は、呼んだ側の文脈で`f ()`、`g ()`の順に呼び、結果の組を返す。rowを閉じていないので、`IO`を起こす計算も渡せる。`par`と同じ組を逐次に作る関数である
-- 引数をそろえた`fork_join`の呼び出しは`par`の命令になる ([Core IR](core-ir.md) の「`par`の呼び出し」)。`par`自身は普通の関数なので、`Par.par f`も値として使う`Par.par`も普通の部分適用である
+- 引数をそろえた`par`の呼び出しは`par`の命令になる ([Core IR](core-ir.md) の「`par`の呼び出し」)。足りない引数での呼び出しと値としての参照は、ほかのexternと同じく`$externN`で包む
 
-データ並列の関数は`par`の上に書いたemlのコードである。`fork_join`はモジュールのただ1つのexternで、範囲をまたいで分岐する実行時のエントリはなく、1つの物体を2つのスレッドが書くこともない。コールバックのrowは`<Panic>`で、どの関数のrowにも`Panic`がある。
+データ並列の関数は`par`の上に書いたemlのコードである。`par`はモジュールのただ1つのexternで、範囲をまたいで分岐する実行時のエントリはなく、1つの物体を2つのスレッドが書くこともない。コールバックのrowは`<Panic>`で、どの関数のrowにも`Panic`がある。
 
 - 分割。`lo`から`hi`の手前までの空でない添字の範囲を、連続する`grain`個の添字ごとの塊に切る (最後の塊は短いことがある)。塊が`c`個あるとき、連続する`w`個ずつの塊を1つの群にまとめる。`w`は`w * w >= c`となる最小の整数である (最後の群は小さいことがある)。上の段は、それより前のすべての群を左に、最後の群を右にして`par`を呼ぶ。群は、それより前の塊を左に、最後の塊を右にして`par`を呼ぶ。塊は添字の順に逐次に動く。分割の形は`hi - lo`と`grain`だけで決まり、workerの数にも、別のworkerがどちらの子を取ったかにも依らない。`par`のネストは`2 * w`ほどの深さになる
 - `_grain`のない関数は`grain`に1024を使う。`_grain`の形は`grain`を最初の引数に取り、空でない範囲で`grain`が1より小さいと`Panic` (`Par: the grain is less than 1`)を起こす
