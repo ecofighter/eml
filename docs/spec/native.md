@@ -318,23 +318,23 @@ runは最初に記録した止まりで終わり、どのworkerもループを�
 |---|---|---|---|
 | `Call` | 着地の印のない、末尾でない呼び出し | yieldの状態の`abort`のバイト (`CTX_YIELD_ABORT`) を8ビットでロードし、0でなければ冷たいコードへ分岐する。この確かめを出すのは`unwind::if_aborting`だけである | 後始末へ進む |
 | `Land { result }` | 着地の印を持つ、末尾でない`apply` | `Call`と同じである。熱いブロックは呼び出しの結果を引数に受け、`result`をそれに束縛し直す | 着地の確かめ (下) |
-| `Faults { site, purity }` | `faults`の行で、戻るものの呼び出し | faultの語 (`CTX_FAULT`) をロードし、0でなければ冷たいコードへ分岐する | `eml$raise(ctx, self, at)`を呼び、後始末へ進む。`at`は`site`と`purity`を詰めた語である (「externの失敗」) |
+| `Faults { site, purity }` | `faults`の行で、戻るものの呼び出しと、`par`の`eml_rt_join`の呼び出し (`purity`は`Panics`) | faultの語 (`CTX_FAULT`) をロードし、0でなければ冷たいコードへ分岐する | `eml$raise(ctx, self, at)`を呼び、後始末へ進む。`at`は`site`と`purity`を詰めた語である (「externの失敗」) |
 | `Arith` | 失敗するインラインの行 (`IntAdd`、`IntSub`、`IntMul`、`IntDiv`、`ByteDiv`、`IntMod`、`ByteMod`、`IntNeg`) | なし。行を展開したコードが、失敗の条件で冷たいコードへ分岐する | `at`に地点と原因`CAUSE_ZERO`か`CAUSE_OVERFLOW`を詰めて`eml$raise(ctx, self, at)`を呼び、後始末へ進む。算術の失敗はサービスが置く。失敗の種類ごとに冷たいブロックが1つあり、後始末は1つを共有する |
 | `Never { raise }` | 戻らない行の呼び出し。`exit`は`raise`なし、`panic`は自分の位置の行と純粋さを持つ | なし。無条件に冷たいコードへ分岐する | (`raise`があれば`eml$raise(ctx, self, at)`を呼び) 後始末へ進む |
 
 - `self`は関数自身のコードのアドレス (自分の記号の`func_addr`) で、冷たいコードだけがそれを作る。`site`は、関数自身の`FnRow.sites`での位置の行の添字である。この組が場所を表すので、プログラムのほかの部分で変わる番号はコードに現れない (「`Image`」)
-- 位置の行 (`FnRow.sites`の`SiteRow`) は、失敗を上げる文ごとに1つある。`Faults`、`Arith`、上げる`Never`で下ろした`extern`の文で、文の順 (ブロックの順、ブロックの中の文の順) に並ぶ。行は文の出どころの位置を持ち、出どころが位置を持たなければ`file`は`NO_FILE`である ([LIR](lir.md)の「出どころ」)。だから位置の行は巻き戻しの地点の一部にだけある。何も上げない地点、つまり`exit`と末尾でない呼び出しは、位置の行を持たない
+- 位置の行 (`FnRow.sites`の`SiteRow`) は、失敗を上げる文ごとに1つある。`Faults`、`Arith`、上げる`Never`で下ろした`extern`の文と、`par`の文で、文の順 (ブロックの順、ブロックの中の文の順) に並ぶ。行は文の出どころの位置を持ち、出どころが位置を持たなければ`file`は`NO_FILE`である ([LIR](lir.md)の「出どころ」)。だから位置の行は巻き戻しの地点の一部にだけある。何も上げない地点、つまり`exit`と、`par`を除く末尾でない呼び出しは、位置の行を持たない
 - 後始末は、地点ごとの冷たいブロック1つである。地点の直後に所有している変数ごとに、その数だけ`eml_rt_decref`を呼び、生きているtokenごとに`eml_rt_drop_token`を呼び、関数の結果ごとに仮の値を返す。仮の値は、`float`では0.0、`obj`、`tobj`、`unit`と文脈のReprではUnitの語、`int`と`enum`では0、`token`では空のtoken (0) である。呼んだ側は中断か置いた失敗を見るので、仮の値を使わない
 - 着地の印`v`を持つ地点の冷たいブロックは、`yielding.target`をロードして`v`と比べる。等しければ、中断はこのフレームに着地する。サービス`eml_rt_landed(ctx) -> obj`を呼び、それが返すヒープのダミーを持って熱いブロックへ飛ぶ。熱いブロックは`apply`の変数をそれに束縛し直すので、着地したフレームはダミーを値として`prompt$`の呼び出しへ進む。`abort`のバイトは立ったままで、`prompt$`の`yield_finish`が中断を終える。等しくなければ、中断はこのhandleを外す。`eml_rt_ev_last_state(ctx, v)`でhandlerの状態を取り出して`eml_rt_decref`で手放し、その後に地点の後始末へ進む。速いモードの`ev_take_state`は`v`がevidenceであることを前提にするので、これは`v`のReprが`ev`であるという、どのビルドでも確かめるverifierの規則に頼る ([LIR](lir.md)の「verifier」)。`target`をロードするのは冷たい道だけなので、熱い道の費用は`Call`と同じである
 - `eml_rt_landed`は`services.rs`の表`SERVICES`にあり、ヒープのダミーを返すだけである。印を持つ`apply`の結果の語として、着地したフレームにダミーを渡すためである ([LIR](lir.md)の「着地の印」)
 - `Never`の行の後のLIRの続きはどこからも届かない。下ろしは、前のブロックのない新しいブロックで続け、行の変数をそのReprの仮の値に束縛する。だからブロックの残りもふつうに下ろせる
 - `never`の操作の節の呼び出しは、末尾の位置でも末尾呼び出しにせず、その後に`unwind::if_aborting`の確かめが続き、熱い側はtrapする。続きは`Never`と同じく仮の値で下ろす (「関数の値」)
 - `eml$raise(ctx, function, at) -> class`は、moduleに1つある`tail`の関数である。同じ引数と4語の領域で`eml_rt_failed`を呼び、サービスが返した節を呼んで、サービスの類を返す (「externの失敗」)。地点の後のコードは類を読まない
-- `abort`のバイトは、ちょうど中断の途中の間だけ0でない。検証した`YieldState::wf`により、`target`がUnitなら`abort`は偽で、それを立てるのは`yield_abort`と`exit_abort`だけだからである。呼ばれた側で中断が始まると (`exit`)、呼ばれた側は自分の後始末で仮の値を返し、呼んだ側はこの確かめで自分の後始末へ進む。だから中断は、フレームを1つずつ、ふつうに戻って抜ける
+- `abort`のバイトは、ちょうど中断の途中の間だけ0でない。検証した`YieldState::wf`により、`target`がUnitなら`abort`は偽で、それを立てるのは`yield_abort`と`exit_abort`だけだからである。`exit_abort`は底までの中断を始める。宛先は不死のダミーなので、どのフレームにも着地せず、動いているものの底まで巻き戻る。呼ばれた側で中断が始まると (`exit`)、呼ばれた側は自分の後始末で仮の値を返し、呼んだ側はこの確かめで自分の後始末へ進む。だから中断は、フレームを1つずつ、ふつうに戻って抜ける
 - yieldは`abort`のバイトを立てないので、呼ばれた側がyieldした呼び出しは、呼ばれた側のダミーを持って熱い道で戻る。その後のLIR自身の`prim yielding()`が遅い道へ進む。yieldが戻るのは、LIRのyieldの地点、末尾呼び出し、着地の印を持つ`apply`を通るときだけだからである。この戻りと確かめの間に、巻き戻しの地点はない ([LIR](lir.md)の「yieldの確認までの間」)
 - この確かめは1つの不変条件に頼る。着地から`yield_finish`までの間に、呼び出しの巻き戻しの地点を通らないことである。着地の印を持つ`apply`のすぐ後には`prompt$`の呼び出しが続き、その間にほかの呼び出しもexternの行もほかの巻き戻しの地点も`yield_to`もない ([LIR](lir.md)の「着地の印」)。`prompt$`は、yieldと中断の道で`yield_finish`の前に、巻き戻しの地点 (呼び出し、失敗しうるexternの行、`yield_abort`など) も`yield_to`も走らせない ([Core IR](core-ir.md)の「handle と `prompt$`」)。どちらの半分も、どのビルドでも`Trusted::new`のverifierが確かめる ([LIR](lir.md)の「着地の印」)。前半は下ろしも確かめる。下ろしはブロックを下ろしながらverifierの規則をもう1度assertする。破ればverifierと同じ文でpanicする。着地と`yield_finish`の間の呼び出しは中断が立ったまま走り、そこでの`yield_to`が中断を消すので、着地したフレームはダミーを値として続けてしまう
 - `unwind::if_aborting`は確かめのただ1つの出し手のまま、呼び出しのような命令のどの後にも使える。emlのコードを走らせうる行の呼び出しの後には、`Faults`の確かめに加えて`Call`の確かめも続く。今の下ろしが下ろす行に、emlのコードを走らせるものはない
-- 速い道の費用: `Call`は、`abort`のバイトのロード1つと、通らない分岐1つだけを足し、比較を持たない。`Faults`は、faultの語のロード1つと、通らない分岐1つだけを足す。`Never`はロードを持たない。`Arith`は、行の展開が持つ失敗の条件の通らない分岐のほかに何も足さない
+- 速い道の費用: `Call`は、`abort`のバイトのロード1つと、通らない分岐1つだけを足し、比較を持たない。`Faults`は、faultの語のロード1つと、通らない分岐1つだけを足す。`par`では、この確かめは`eml_rt_join`の後の1つだけである。`Never`はロードを持たない。`Arith`は、行の展開が持つ失敗の条件の通らない分岐のほかに何も足さない
 - `Arith`では、行の展開が今のブロックを熱い続きへの分岐で終えてから`after_unwind_point`を呼ぶ。Craneliftは、埋めていないブロックから別のブロックへ移ることを許さないからである
 
 ## 出どころの表
@@ -353,7 +353,7 @@ runは最初に記録した止まりで終わり、どのworkerもループを�
   - `Box`: `box`、`unbox`、構造体の箱を開く文。箱の確保の呼び出しを含む
   - `Ev`: 節の呼び出しでevidenceと節のエントリを読む部分 (`ev_lookup`と`ev_clause`)、yieldでない基本操作 (`evv`の入れ替えとマスクなど)
   - `Yield`: yieldの基本操作、呼び出しの後の中断の確かめと着地、地点の後始末のブロック
-  - `Check`: 入口の安全点、インラインの行の失敗の分岐とその`eml$raise`の呼び出し、呼ぶ行と`eml_x_c_handle_new`と`eml_x_c_take`の後のfaultの語の確かめ、Cの関数の引数の範囲の確かめとその冷たい道、検査モードの監査と数の呼び出し。検査モードのアトミックな行はエントリを呼ぶが、役割は速いモードと同じ`Code`で、呼び出しはエントリを入る先に持つ
+  - `Check`: 入口の安全点、インラインの行の失敗の分岐とその`eml$raise`の呼び出し、呼ぶ行と`eml_x_c_handle_new`と`eml_x_c_take`と`par`の`eml_rt_join`の後のfaultの語の確かめ、Cの関数の引数の範囲の確かめとその冷たい道、検査モードの監査と数の呼び出し。検査モードのアトミックな行はエントリを呼ぶが、役割は速いモードと同じ`Code`で、呼び出しはエントリを入る先に持つ
 - 呼び出し命令の点は入る先を持てる。`FnLower::calling`は、閉包が出す呼び出し命令1つを、今の出どころと役割に入る先を加えた点に置き、その後で前の点に戻す。閉包がブロックを変えても戻す。`call_entry`と監査が出すランタイムのエントリの呼び出しは`Callee::Entry` (エントリの記号)、利用者のCの関数の呼び出しは`Callee::C` (正規の名前`Module.name`)、失敗の分岐の`eml$raise`の呼び出しは`Callee::Helper("eml$raise")`を持つ。emlの関数どうしの呼び出しは入る先を持たず、いつも`Call`の部分で出す。監査と数は役割を`Check`に変えて出し、出した後で前の役割に戻す。補助の関数が出す監査 (`Glue`) は点を持たない。戻る呼び出しを出す下ろしを足すときは、その呼び出しを`Call`の部分で出すか、`calling`で入る先を名指す。そうしなければ、下の確かめが読み込みを断る
 - `lower::program`は関数を定義した後、コンパイルしたコードのソースの位置 (`get_srclocs_sorted`) から関数の行を作る。行は、オフセットの範囲と点の番号の組である。既定の位置の範囲と空の範囲は行にならず、隣り合う同じ点の範囲は1つの行になる。補助の関数 (`eml$raise`、クロージャのエントリ、`eml$apply$<m>`、`eml$pap$<r>`、thunk) は位置を置かず、表を持たない
 - CLIFの文 (マシンの`clif`と、読み込みをまたいで比べるハッシュ) はソースの位置を書かない。だからCLIFのスナップショットと比べるハッシュは、表を作るかによらない
@@ -425,7 +425,7 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
 - `eml_x_c_submit(ctx, cfn: i64, argv: ptr) -> int`と`eml_x_c_take(ctx, cfn: i64, token: int, wake: enum, argv: ptr, out: ptr) -> unit`は、`blocking`のCの関数の受け付けと取り出しである (「Cの関数の呼び出し」)。`cfn`は関数の`DATUM_C`の値で、`Image.c`の中の行を指さなければ内部の誤りである。本体は`eml_runtime/src/rows/blocking.rs`にある。どちらも本体の前に`WorkerCore::spend`で項の予算を1つ使い、その答えは読まない。受け付けは失敗を上げない。取り出しは失敗をfaultの語に置き、`out`にUnitの語を書いて戻る
 - 文言は`Raise::text`が作る。生成したコードはそれを、Cの関数の行の純粋さで上げる。ほかの`Err`は、行のエントリと同じく内部の類で、`worker::record`で記録する
 
-行が`ctx`に置いた失敗は、生成したコードが`eml$raise`を通して、サービス`eml_rt_failed(ctx, function, at, out) -> class`で上げる。`function`は呼んだ関数のコードのアドレスである。`at`は1語で、関数の入口では`ENTRY_AT` (`i64::MIN + 2`。「安全点」)、ほかでは`site << 3 | cause` (`image::at_word`) である。`site`はその関数の`FnRow.sites`の中の地点の添字で、その行は失敗した文の出どころの位置を持つ。原因`cause`は、失敗した行の純粋さ`CAUSE_PURE` (0)、`CAUSE_PANICS` (1)、`CAUSE_EFFECTFUL` (2) (`eml_extern::Purity`の宣言の順) か、算術の失敗`CAUSE_ZERO` (3)、`CAUSE_OVERFLOW` (4) である。算術の失敗では、サービスが自分で`Fault::Arith`を置き、純粋さ`Panics`で上げる (「行の下ろし方」)。`out`は書ける4語を指し、`eml$raise`のスタックの領域である。種類`ptr`のRustの型は`*const Word`なので、サービスは`*mut`にキャストして書く。定数はどれも`eml_runtime::image`にある。debugのビルドでは、サービスは原因がこのどれかであることと、地点が32ビットに収まることと、入口の判断の後でyieldが進んでいないことを確かめる。
+行が`ctx`に置いた失敗は、生成したコードが`eml$raise`を通して、サービス`eml_rt_failed(ctx, function, at, out) -> class`で上げる。`function`は呼んだ関数のコードのアドレスである。`at`は1語で、関数の入口では`ENTRY_AT` (`i64::MIN + 2`。「安全点」)、ほかでは`site << 3 | cause` (`image::at_word`) である。`site`はその関数の`FnRow.sites`の中の地点の添字で、その行は失敗した文の出どころの位置を持つ。原因`cause`は、失敗した行の純粋さ`CAUSE_PURE` (0)、`CAUSE_PANICS` (1)、`CAUSE_EFFECTFUL` (2) (`eml_extern::Purity`の宣言の順) か、算術の失敗`CAUSE_ZERO` (3)、`CAUSE_OVERFLOW` (4) である。`par`の文も、`eml_rt_join`が置いた失敗を同じ道で上げる。`par`は行でないので、原因はいつも`CAUSE_PANICS`である (「`par`」)。算術の失敗では、サービスが自分で`Fault::Arith`を置き、純粋さ`Panics`で上げる (「行の下ろし方」)。`out`は書ける4語を指し、`eml$raise`のスタックの領域である。種類`ptr`のRustの型は`*const Word`なので、サービスは`*mut`にキャストして書く。定数はどれも`eml_runtime::image`にある。debugのビルドでは、サービスは原因がこのどれかであることと、地点が32ビットに収まることと、入口の判断の後でyieldが進んでいないことを確かめる。
 
 `ENTRY_AT`では、サービスは先に安全点として判断する (「安全点」)。何も起こさなければ`RAISE_NONE` (0) を返し、ほかに何もしない。起こしたときは、置いた上限の失敗を入口で純粋さ`Effectful`で上げる。
 
@@ -537,7 +537,7 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
 - `eml_rt_fork`は、どのビルドでも、中断やyieldの途中でないことを確かめる。次に、印のない根に`worker::mark_roots`で印を付ける ([オブジェクトモデル](object-model.md)の「セッションの根」)。IDを変えずに`Ctx`の`evv`を`()`に切り替え、右の子を`eml_sched::fork::fork`でforkし (siteは0)、上限の類を`Stops`にして、記録を書く。記録が持つのは、親の`evv`、仕事の通し番号、子のID、親のID、親の上限の類と、右の子がその場で動いたかの印の6つである。子は全域で、空の`evv`と`Stops`で動く ([スケジューラ](scheduler.md)の「`par`のforkとjoin」)
 - `eml_rt_left`は、どのビルドでも、左の子が空の`evv`で、中断やyieldの途中でなく戻ったことを確かめる。次に、`fork::take_own`で自分の仕事を取る。仕事がまだ自分の一覧にあれば、子のIDに切り替え、右の子がその場で動くことを記録に書いて、閉包を返す。右の子は、親のフレームの中で子のIDの下で動く。ほかのworkerが仕事を取っていれば`()`を返す。閉包はいつも箱なので、`()`と取り違えることはない
 - `eml_rt_join`も同じことを確かめる。右の子がその場で動いたなら、右の値は`r`である。そうでなければ`fork::wait_join`で待つ。待つ間の止まりは`RunFault::Stopped`として記録し、致命的な誤りの道でrunを終える。その後、親のID、`evv`、上限の類を戻し、右の値を`fork::join`で親へ移し戻して、組を作る。その場で動いたか取られたかは、IDでなく記録で見分ける。速いモードではどのIDも0だからである
-- この呼び出しの列には巻き戻しの地点がない (`eml_lir::unwind::point`)。どの呼び出しの後でも`abort`のバイトを確かめない。子は全域なので中断せず、子の誤りは致命的な誤りの道でフレームを切る
+- `par`の文は、着地の印を持たない巻き戻しの地点である (`eml_lir::unwind::point`)。確かめは、`eml_rt_join`の後の`Faults`の1つだけである (「巻き戻しの地点」)。位置の行は`par`の文の出どころを持つ。子の適用と`eml_rt_left`の後には、`abort`のバイトもfaultの語も確かめない。子の中断は親に届かないからである (下の確かめ)。子は全域なので中断せず、子の誤りは致命的な誤りの道でフレームを切る
 - 確かめに通らない子は、手書きのLIRでだけ起きる (LIRはエフェクトに型を付けない)。その戻りは、子がその場で動いたか取られたかによらず、`<native code>`を名指す内部の誤りでrunを終える。中断の途中なら、`an abort reached the boundary of a par child`である。`exit`の中断も、runを終える`exit`にはならない。取られた子は、`NativeExec::enter`が項の戻りを始末するとき (`returned`) に、ループが項を閉じる前に同じ確かめを通る
 - 取られた右の子は、ほかのworkerで仕事の項として`job`の`Door`から動く (「`Image`」)。項は`WorkerCore::set_end`で終わり、ループがその終わりを親のworkerへ送り返す (`Done::Join`)
 

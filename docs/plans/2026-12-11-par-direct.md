@@ -432,13 +432,14 @@ Fableが判定した。実装の途中で、S-1からS-6のどれかが成り立
 成否の変更:
 
 1. `eml_native`の`par::the_sequence_has_no_unwind_point`を消し、`par::the_sequence_checks_the_fault_word_once_after_the_join`に替える (T-2)。理由: `par`は巻き戻しの地点になる
+   - 同じ理由で、`eml_lir`の`unwind::par_is_not_a_point`を`unwind::par_is_a_point_with_no_landing`に替える (T-2)
 2. `eml_core_ir`の`translate::a_saturated_fork_join_is_a_par_call`を、`Par.par`を呼ぶユーザーの関数で確かめる`translate::a_saturated_par_is_a_par_call`に替える (T-7)。理由: 実体`Std.Par.par@[..]`がなくなる
 
 期待値の変更 (範囲):
 
 - E-2 (T-5) 捕まえない子のpanicの位置: `integration__ui__run_fail@par__uncaught_child_panic.em.snap` (`<std>/Par.em:18:21`から、テストのファイルの11行の`1 / 0`へ)、`integration__repl__transcripts@par__recover.repl.snap` (`<std>/Par.em:19:21`から、入力の失敗した式へ)。テストのファイルの頭のコメントも直す
 - E-3 (T-5) forkするプログラムの`RunStats`と操作の数のsnapshot: `crates/eml_cli/tests/bench.rs` (`pfib`、`pfib_coarse`、`par_tree`、`par_map*`、`par_reduce`、`par_tabulate_*`、1886行の辺りの操作の数)、`run/par/`の`--stats`の出力、`cli.rs`の`stats-four`。数は同じか減るだけである。`pfib`の大きさ20のallocationsは、少なくとも2 × 10945減る
-- E-4a (T-2) siteの行とpurity: siteの行を並べる出どころのテスト (`par`の文が1行持つ)、`eml_native`の`tests/rows.rs`、`eml_core_ir`のexternのテスト (`fork_join`の行のpurity)、文を挙げるなら`lowering::faulting_extern_positions`の出力
+- E-4a (T-2) siteの行とpurity: siteの行を並べる出どころのテスト (`par`の文が1行持つ)、`eml_native`の`tests/rows.rs`、`eml_core_ir`のexternのテスト (`fork_join`の行のpurity)、文を挙げるなら`lowering::faulting_extern_positions`の出力、`crates/eml_cli/tests/bench.rs`の`bench::unwind_points` (`par`の文ごとに地点が1つ増える。後のT-5とT-7でも同じ向きで変わる)
 - E-4b (T-7) 名前: `Std.Par.fork_join`か実体`par@[..]`を含む段の出力と文 (`verify`の拒む文、`crates/eml_core_ir/tests/externs.rs:621`のKindの表の行、translateのsnapshot)。消えた包みの呼び出しが`RunStats`に出るなら、E-3と同じ向きの規則で
 - E-5 (T-6) `compute_*`のUIのテストと、`compute`を使うasyncのbenchの行の`RunStats`: 同じ向きの規則
 - E-6 (T-2) `par`の列を含むCLIFとLIRのsnapshot: 失敗の確かめ1つと冷えたブロック1つが増える

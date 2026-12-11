@@ -35,7 +35,7 @@ pub struct Unwinds {
 }
 
 /// 関数ごとの巻き戻しの表。`FnIdx`の番号で引く。地点は、すべての関数の末尾でない呼び出し、末尾でない`apply`と
-/// `clause`、`Pure`でないextern (誤りが`try_io`か`try_panic`まで巻き戻す)、`prim yield_abort`である。呼ばれる側が
+/// `clause`、`par`、`Pure`でないextern (誤りが`try_io`か`try_panic`まで巻き戻す)、`prim yield_abort`である。呼ばれる側が
 /// 中断するかは問わない。関数を1つずつ確かめ、プログラム全体の規則は
 /// 確かめない。所有の段で拒まれた関数は表の代わりにその誤りを返し、ほかの関数は表を返す。
 /// `Trusted::unverified`が使う。プログラム全体を1回で求めるのは、検査の表 (関数ごとの要約) を作り直さないためである。
@@ -80,7 +80,6 @@ pub(crate) fn point<'a>(stmt: &'a Stmt, c: &[CFunction]) -> Option<(&'a [VarId],
     match &stmt.kind {
         StmtKind::Let { var, rhs } => {
             let (point, landing) = match rhs {
-                Rhs::Call(crate::Call::Par { .. }) => (false, None),
                 Rhs::Call(call) => (true, call.prompt()),
                 Rhs::Extern { ext, .. } => (ext.row(c).faults, None),
                 Rhs::Prim(Prim::YieldAbort, _) => (true, None),

@@ -320,7 +320,7 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
             StmtKind::Let {
                 var,
                 rhs: Rhs::Call(Call::Par { left, right, pair }),
-            } => self.par(*var, *left, *right, *pair),
+            } => self.par(block, position, *var, *left, *right, *pair),
             StmtKind::Let {
                 var,
                 rhs:

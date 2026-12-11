@@ -11,7 +11,7 @@ use eml_sched::config::Sched;
 use eml_test_support::{capture, execute, link};
 
 use crate::common::native::{
-    clif, interrupting_host, program, run_lir, run_shallow, run_unverified,
+    clif, interrupting_host, machine, program, run_lir, run_shallow, run_unverified,
 };
 
 /// 組の構築子、`Panic`と`Fail`のエフェクト、`prompt$`とその補助の関数である。
@@ -171,10 +171,10 @@ fn error_text(result: Result<(), RuntimeError>) -> String {
 }
 
 /// forkからjoinまでの列は、`eml_rt_fork`、左の子の`eml$apply$1`、`eml_rt_left`、取られていない右の子の
-/// `eml$apply$1`、`eml_rt_join`で、どの呼び出しの後にも`abort`のバイトの確かめを持たない。子は全域なので中断を
-/// 起こさず、子の誤りは致命的な誤りの道でフレームを切る。記録はフレームのスタックの領域である。
+/// `eml$apply$1`、`eml_rt_join`である。`par`は巻き戻しの地点で、確かめは`eml_rt_join`の後のfaultの語の読み込み
+/// 1つだけである。子の適用と`eml_rt_left`の後に`abort`のバイトは読まない。記録はフレームのスタックの領域である。
 #[test]
-fn the_sequence_has_no_unwind_point() {
+fn the_sequence_checks_the_fault_word_once_after_the_join() {
     let text = "\
 layout (,) { (,)(tobj, tobj) }
 fn f(g.0: tobj) -> obj {
@@ -187,8 +187,12 @@ fn one(p.0: unit) -> tobj {
 }
 ";
     let f = clif(text, "f");
-    // `ctx`の`abort`のバイトのずれは24である
-    assert!(!f.contains("v0+24"), "{f}");
+    let fault = format!("v0+{}", eml_heap::CTX_FAULT);
+    let abort = format!("v0+{}", eml_heap::CTX_YIELD_ABORT);
+    assert_eq!(f.matches(&fault).count(), 1, "{f}");
+    assert!(!f.contains(&abort), "{f}");
+    let join = f.find("call fn6(").expect("the join");
+    assert!(f.find(&fault).unwrap() > join, "{f}");
     insta::assert_snapshot!(f, @"
     function %f:f(i64, i64) -> i64 tail {
         ss0 = explicit_slot 32, align = 8
@@ -248,9 +252,69 @@ fn one(p.0: unit) -> tobj {
     block5(v20: i64):
         v23 = iconst.i64 0
         v24 = call fn6(v0, v18, v20, v23, v16)  ; v23 = 0
+        v25 = load.i64 notrap aligned v0+32
+        brif v25, block6, block8
+
+    block6 cold:
+        v26 = func_addr.i64 fn0
+        v27 = iconst.i64 1
+        v28 = call fn1(v0, v26, v27)  ; v27 = 1
+        jump block7
+
+    block7 cold:
+        v29 = iconst.i64 1
+        return v29  ; v29 = 1
+
+    block8:
         return v24
     }
     ");
+}
+
+/// `par`の文は位置の行を1つ持ち、その行は`par`の文の出どころの位置を持つ。行は文の順に並ぶ
+/// (docs/spec/native.mdの「巻き戻しの地点」)。子の`Panic`を親で上げるとき、置いたpanicが位置を持たなければ、
+/// この行が失敗の位置になる。
+#[test]
+fn the_par_statement_has_a_site_row_at_its_origin() {
+    let text = "\
+layout (,) { (,)(tobj, tobj) }
+fn f(g.0: tobj, a.1: int) -> obj {
+  let n.2: int = extern \"Prelude.Num Int.+\"(a.1, 1) @\"main.em\":2:3
+  let t.3: obj = par (,) #0(&one, g.0) @\"main.em\":3:5
+  return t.3
+}
+fn one(p.0: unit) -> tobj {
+  let n.1: tobj = box 1
+  return n.1
+}
+";
+    let program = program(text);
+    let mut machine = machine();
+    machine
+        .load(&program, &link(&program))
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let image = machine.image().expect("a program is loaded");
+    // SAFETY: マシンが生きている間、`Image`の表はマシンのもので変わらない
+    let (functions, files) = unsafe { (image.functions.as_slice(), image.files.as_slice()) };
+    let f = functions
+        .iter()
+        // SAFETY: 上と同じ
+        .find(|row| unsafe { row.name.as_str() } == "f")
+        .expect("`f` is loaded");
+    // SAFETY: 上と同じ
+    let sites: Vec<(&str, u32, u32)> = unsafe { f.sites.as_slice() }
+        .iter()
+        // SAFETY: 上と同じ
+        .map(|site| {
+            (
+                unsafe { files[site.file as usize].as_str() },
+                site.line,
+                site.column,
+            )
+        })
+        .collect();
+    assert_eq!(sites, [("main.em", 2, 3), ("main.em", 3, 5)]);
+    machine.close();
 }
 
 /// 両方の子が値を返すと、joinは2つの値の組を作る。

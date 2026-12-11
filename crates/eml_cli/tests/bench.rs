@@ -1877,14 +1877,14 @@ fn unwind_points() {
     nbody: 93
     orders: 13
     orders_by_hand: 13
-    par_map: 163
-    par_map_unboxed: 163
-    par_reduce: 73
-    par_tabulate_float: 105
-    par_tabulate_int: 109
-    par_tree: 43
-    pfib: 29
-    pfib_coarse: 29
+    par_map: 169
+    par_map_unboxed: 169
+    par_reduce: 77
+    par_tabulate_float: 108
+    par_tabulate_int: 112
+    par_tree: 46
+    pfib: 32
+    pfib_coarse: 32
     push_fold: 4
     push_fold_by_hand: 4
     rbtree: 15
