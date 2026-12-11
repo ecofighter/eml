@@ -4,7 +4,7 @@
 
 ## 範囲
 
-この文書は、I/Oのdriverの側 (`eml_io`) を定める。driverのtraitとその操作、`RawBuf`、テストのdriver、本物のdriver、それぞれの時計が何であるかである。どのworkerがdriverと時計を持ち、受け持ち、待ち、進めるかは[スケジューラ](scheduler.md)が、タスクのセル、操作の記録、待ちは[タスク](tasks.md)が定める。
+この文書は、I/Oのdriverの側 (`eml_io`) を定める。driverのtraitとその操作、`RawBuf`、テストのdriver、本物のdriver、それぞれの時計が何であるかである。どのworkerがdriverと時計を持ち、受け持ち、待ち、進めるかは[スケジューラ](scheduler.md)が、タスクのセル、操作の記録、待ちは[タスク](tasks.md)が定める。`eml_io`にあるシグナルのハンドラ (`interrupt`)、自己パイプ`Doorbell`、物理メモリの大きさ`physical_memory`は、[スケジューラ](scheduler.md)の「シグナルと監視のスレッド」と「上限と割り込み」が定める。
 
 ### 用語
 

@@ -123,13 +123,13 @@ claude plugin install ecoskills@ecoskills --scope user
 | crate | 役割 |
 |---|---|
 | `eml_cli` | `check` / `run`のコマンド。各段階をつなぐ唯一の場所 (`Session`) |
-| `eml_sched` | ネイティブのコードが動くスケジューラと、実行系の層 (タスクのセルの核、実行時エラーの型、実行の設定と結果の型、時計の選び方) |
-| `eml_io` | I/Oのdriver。OSごとのbackend (epoll、kqueue、IOCP) の上の本物のdriverと、決定的なテストのdriver。`eml run`のHostを作る関数も持つ |
+| `eml_sched` | ネイティブのコードが動くスケジューラと、実行系の層 (タスクのセルの核、実行時エラーの型、実行の設定と結果の型) |
+| `eml_io` | I/Oのdriver。OSごとのbackend (epoll、kqueue、IOCP) の上の本物のdriverと、決定的なテストのdriver。driverを作る時計 (`Clock`)、シグナルのハンドラとそれが鳴らす自己パイプ (`Doorbell`)、物理メモリの大きさの問い合わせ、`eml run`のHostを作る関数も持つ |
 | `eml_tls` | rustlsの接続を包むTLSの状態 (I/Oを持たない。aws-lc-rsのprovider、rustls-platform-verifier) |
 | `eml_gui` | ネイティブのGUIのtoolkitの層 (AppKit、Qt 6、WinUI 3のbackendと、画面を開かないstubのbackend) |
 | `eml_clink` | C の関数を呼ぶ橋渡しの関数を Cranelift で作り、C のライブラリと記号を解決する |
 | `eml_native` | ネイティブのコード生成器。LIR を Cranelift で機械語にして JIT で動かす |
-| `eml_runtime` | ネイティブのコードが呼ぶ実行系のエントリ、エントリのstub、実行の駆動、組み込みの関数が実行時に何であるかを与える層 (externの行の本体、組み込みの定数、利用者のCの関数の呼び出しの部品、`Std.Tls`と`Std.Gui`の腕) |
+| `eml_runtime` | ネイティブのコードが呼ぶ実行系のエントリ、エントリのstub、実行の駆動、組み込みの関数が実行時に何であるかを与える層 (externの行の本体、組み込みの定数、利用者のCの関数の呼び出しの部品、`Std.Tls`と`Std.Gui`の腕)、`eml run`と`eml repl`が共有するプロセスの層 (`eml_runtime::process`) |
 | `eml_cabi` | Cの関数を呼ぶコードのポインタ (`eml_clink`が作り、ネイティブのコードの読み込みが使う) |
 | `eml_steps` | スケジューラの判断を関数にし、Verusで証明する。vstdとその状態機械のマクロ (`verus_state_machines_macros`) だけに依存する |
 | `eml_heap` | ランタイムの核 (物体、ヒープ、参照カウント、検査モード、extern)。Verus で検証する |
