@@ -840,6 +840,89 @@ mod stands {
         }
     }
 
+    /// 仕事の項がpanicで終わると、その底が中断を終えて、メッセージと位置を仕事の終わりにする。`AsyncTakeJob`は終わりを
+    /// 今のIDへ移し戻し、仮の値を返して、メッセージを位置とともに置く。生成したコードはその後で上げる
+    /// (docs/spec/native.mdの「タスク」)。代役は置いたものを取り出して手放し、censusは何も残っていないことを確かめる。
+    /// 2つのworkerでは、仕事はどちらのworkerでも動きうる。
+    #[test]
+    fn compute_a_panic_end_parks_its_message_and_position() {
+        use crate::image::{CAUSE_PANICS, RAISE_BOTTOM, at_word};
+        use crate::services::eml_rt_failed;
+        use eml_sched::error::CodeAt;
+
+        for workers in [1, 2] {
+            let seen = Mutex::new(None);
+            let token = Mutex::new(None::<i64>);
+            let stands = Stands {
+                main: tasks(1),
+                start: Stand::raw(|ctx, _| {
+                    // SAFETY: エントリの外である。閉包の代わりの物体を項のヒープに作り、その参照を行に渡す
+                    let g = unsafe { on(ctx, |ctx, _| boxed(ctx, "job")) };
+                    // SAFETY: 代役はタスクの項の中で、閉包の代わりの物体の参照と即値の継続を渡す
+                    unsafe {
+                        let j = AsyncForkJob(ctx, g);
+                        *token.lock().unwrap() = Some(j);
+                        AsyncPark(ctx, j, Word::imm(80));
+                    }
+                }),
+                resume: Stand::raw(|ctx, _| {
+                    let j = token.lock().unwrap().take().expect("task 1 forks a job");
+                    // SAFETY: 代役はタスクの項の中で、`AsyncForkJob`が返した番号を渡す。置いたメッセージは読んでから
+                    // 手放す。借用はエントリの呼び出しの外で終わる
+                    unsafe {
+                        let end = AsyncTakeJob(ctx, j);
+                        let fault = take_fault(ctx);
+                        let parked = on(ctx, |ctx, worker| {
+                            worker.panic.take().map(|parked| {
+                                let text = (*ctx.heap().string(parked.message).unwrap()).to_owned();
+                                ctx.heap_mut().decref(parked.message).unwrap();
+                                (text, parked.at)
+                            })
+                        });
+                        *seen.lock().unwrap() = Some((end, fault, parked));
+                        AsyncFinishOk(ctx, Word::UNIT);
+                    }
+                }),
+                resume_io: Stand::idle(),
+                job: Stand::raw(|ctx, argv| {
+                    // SAFETY: `job`の`Door`の`argv[0]`は仕事の閉包で、項がその参照を1つ持つ。閉包を手放してから、
+                    // 捕まえるハンドラのないpanicを上げ、後始末の仮の値`()`を書く。サービスはエントリの外で`Ok`で戻る
+                    unsafe {
+                        on(ctx, |ctx, _| ctx.heap_mut().decref(argv.read()).unwrap());
+                        let message = on(ctx, |ctx, _| ctx.fresh_string("boom"));
+                        crate::worker::park_panic(&mut *ctx, message);
+                        let mut out = [Word::UNIT; 4];
+                        let class = eml_rt_failed::<Checked>(
+                            ctx,
+                            0x40,
+                            at_word(4, CAUSE_PANICS),
+                            out.as_mut_ptr(),
+                        );
+                        assert_eq!(class, RAISE_BOTTOM);
+                        argv.write(Word::UNIT);
+                    }
+                }),
+            };
+            // SAFETY: 代役は行のエントリと、自分の作る物体だけを使う
+            let finished = unsafe { run_stands(&stands, workers, Sched::InOrder) };
+            assert!(finished.is_ok(), "{workers}: {finished:?}");
+            assert_eq!(stands.panicked(), Vec::<String>::new());
+            let at = Some(CodeAt {
+                function: 0x40,
+                site: Some(4),
+            });
+            assert_eq!(
+                *seen.lock().unwrap(),
+                Some((
+                    Word::UNIT,
+                    Some(Fault::Engine),
+                    Some(("boom".to_string(), at))
+                )),
+                "{workers}"
+            );
+        }
+    }
+
     /// `AsyncDetach`で手放したタスクは、終わると放される。runの終わりのcensusは何も残っていないことを確かめる。
     #[test]
     fn a_detached_task_is_released_when_it_ends() {

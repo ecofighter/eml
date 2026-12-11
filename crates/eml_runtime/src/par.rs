@@ -4,17 +4,16 @@
 #![allow(unsafe_code)]
 
 use eml_heap::{Ctx, Mode, Word, layout};
-use eml_sched::error::RunFault;
+use eml_sched::error::{CodeAt, RunFault};
 use eml_sched::fork;
 use eml_sched::job::End;
 
 use crate::enter::{Fatal, Raise};
 use crate::limits::{self, Limit};
-use crate::services;
-use crate::worker::{self, Bottom};
+use crate::worker::{self, Bottom, Worker};
 
-/// forkからjoinまでの記録。親の`evv`の参照を1つ持つ。致命的な誤りの道では、フレームとともに切られ、その参照は
-/// 手放さない (docs/spec/native.mdの「`par`」)。
+/// forkからjoinまでの記録。親の`evv`の参照を1つ持つ。左の子がpanicしたなら、そのメッセージの語の参照も1つ持つ。
+/// 致命的な誤りの道では、記録はフレームとともに切られ、これらの参照は手放さない (docs/spec/native.mdの「`par`」)。
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Record {
@@ -22,6 +21,12 @@ struct Record {
     evv: Word,
     /// 右の子の仕事の通し番号。
     serial: u64,
+    /// 左の子のpanicのメッセージの語。`()`なら、左の子は値を返した。`eml_rt_fork`が`()`を書き、左の子がpanicしたら
+    /// `eml_rt_left`が書く。
+    left: Word,
+    /// 左の子のpanicを最初に上げた関数のコードのアドレス。0なら位置はない。コードのアドレスは0にならない。
+    /// `left`がメッセージのときだけ読み書きする。
+    left_function: usize,
     /// 右の子の論理的なID。
     id: u32,
     /// 親の論理的なID。
@@ -29,66 +34,99 @@ struct Record {
     /// 右の子がその場で動くなら1、ほかのworkerが取ったなら0。`eml_rt_left`が書く。速いモードではどのIDも0なので、
     /// joinはIDでなくこれで見分ける。
     in_place: u32,
+    /// 左の子のpanicを最初に上げた地点。`u32::MAX`なら地点はない。`left_function`と同じく読み書きする。
+    left_site: u32,
     /// 親の上限の類。
     class: Limit,
+}
+
+impl Record {
+    /// 左の子のpanicを最初に上げた位置。
+    fn left_at(&self) -> Option<CodeAt> {
+        (self.left_function != 0).then(|| CodeAt {
+            function: self.left_function,
+            site: (self.left_site != u32::MAX).then_some(self.left_site),
+        })
+    }
 }
 
 /// 生成したコードが`par`ごとにフレームに置く記録のバイト数。記録は8バイトにそろえる。
 pub const PAR_RECORD_BYTES: usize = std::mem::size_of::<Record>();
 
 const _: () = assert!(std::mem::align_of::<Record>() <= layout::WORD_BYTES);
+const _: () = assert!(PAR_RECORD_BYTES.is_multiple_of(layout::WORD_BYTES));
 
 /// エントリが受け取った記録のアドレス。
 fn record_of(record: *const Word) -> *mut Record {
     record.cast::<Record>().cast_mut()
 }
 
-/// 子の境目の確かめ。子は空の`evv`で、中断やyieldの途中でなく戻る。下の`switch_task`の前提がこれに頼るので、どのビルドでも
-/// 確かめる。そうでない戻りは、子がその場で動いたかによらず、記録した内部の誤りでrunを終える。手書きのLIRだけが
-/// そこへ着く。
-pub(crate) fn at_boundary<M: Mode>(ctx: &Ctx<M>) -> Result<(), RunFault> {
-    if ctx.yielding() != 0 {
-        Err(RunFault::Internal(
-            "an abort reached the boundary of a par child",
-        ))
-    } else if ctx.evv_word() != Word::UNIT {
-        Err(RunFault::Internal(
-            "a par child returns with a non-empty evidence vector",
-        ))
-    } else {
-        Ok(())
-    }
-}
-
-/// 子が戻った後の境目。底までの中断で戻った子が捕まえるハンドラのない`Panic`を運んでいれば、それをその位置の
-/// runの誤りとして記録する。ほかは`at_boundary`の確かめで、そうでない戻りは内部の誤りで記録する。どちらも、返した
-/// `Fatal`でrunを終える (docs/spec/native.mdの「`par`」)。
+/// 子か仕事が戻った後の境目 (docs/spec/native.mdの「`par`」)。子は空の`evv`で、yieldの途中でなく戻るか、捕まえる
+/// ハンドラのない`Panic`の底までの中断で戻る。前者では`None`を返す。後者では中断を終えて`evv`を空にし、理由を取って、
+/// メッセージの語と最初に上げた位置を返す。メッセージを持たない失敗では、その文言の文字列を今のID、つまり子が
+/// 動いたIDの下で作る。どちらの場合も、後の`switch_task`の前提が成り立つ。ほかの戻り (`exit`の中断、空でない
+/// `evv`) は内部の誤りで、子がその場で動いたかによらず、runを終える。手書きのLIRだけがそこへ着く。前提がこれに
+/// 頼るので、どのビルドでも確かめる。
 ///
 /// # Safety
-/// `worker::of`と同じ。`worker.bottom`が`Some`なら、それはこの子の中で置いたもので、メッセージの語は生きている文字列
-/// である。
-unsafe fn child_returned<M: Mode>(ctx: &mut Ctx<M>) -> Result<(), Fatal> {
-    if ctx.yielding() != 0 {
-        // SAFETY: 呼ぶ側の約束。どちらの借用もこのブロックで終わる
-        let (worker, ctx) = unsafe { worker::split(ctx) };
-        if let Some(Bottom::Panic { .. }) = worker.bottom
-            && let Some(Bottom::Panic { fault, message, at }) = worker.bottom.take()
-        {
-            // runはここで終わるので、中断は終えない。メッセージの語は`take`でここへ移る
-            // SAFETY: 呼ぶ側の約束。中断の途中の`Ctx`の語には触れず、メッセージの語を写して手放すだけである
-            let error = unsafe { services::panic_error(ctx, worker, fault, message, at) };
-            return Err(worker.keep(error));
-        }
+/// `ctx`と`worker`はこのworkerのもので、`ctx`は子か仕事の項を呼んだ所の状態で、`heap_mut`の前提を守っている。
+/// `worker.bottom`が`Some`なら、それはこの子か仕事の中で置いたもので、メッセージの語は生きている文字列である。
+#[inline(always)]
+pub(crate) unsafe fn boundary<M: Mode>(
+    ctx: &mut Ctx<M>,
+    worker: &mut Worker<'_>,
+) -> Result<Option<(Word, Option<CodeAt>)>, RunFault> {
+    if ctx.yielding() == 0 {
+        return if ctx.evv_word() == Word::UNIT {
+            Ok(None)
+        } else {
+            Err(RunFault::Internal(
+                "a par child returns with a non-empty evidence vector",
+            ))
+        };
     }
     // SAFETY: 呼ぶ側の約束
-    at_boundary(ctx).map_err(|fault| unsafe { worker::record(ctx, fault, None) })
+    unsafe { aborted(ctx, worker) }
+}
+
+/// `boundary`の、中断で戻った子の道。panicしないforkの道に命令を足さないよう、外に出す (docs/implementation/testing.mdの
+/// 「`eml_steps`の検証」のforkの費用)。
+///
+/// # Safety
+/// `boundary`と同じで、`ctx`は中断の途中である。
+#[cold]
+#[inline(never)]
+unsafe fn aborted<M: Mode>(
+    ctx: &mut Ctx<M>,
+    worker: &mut Worker<'_>,
+) -> Result<Option<(Word, Option<CodeAt>)>, RunFault> {
+    // 子の中の`exit`は、その場で動いた子でも取られた子でも、runを終える`exit`にしない
+    let Some(Bottom::Panic { fault, message, at }) = worker
+        .bottom
+        .take_if(|bottom| matches!(bottom, Bottom::Panic { .. }))
+    else {
+        return Err(RunFault::Internal(
+            "an abort reached the boundary of a par child",
+        ));
+    };
+    // 底までの中断の宛先は不死のダミーで、節と継続は`()`なので、終えた後の`Ctx`はyieldの途中でなく、語を持たない
+    // (docs/spec/native.mdの「`par`」)。中断の途中の`evv`には意味がないので、空に戻す
+    // SAFETY: 中断の途中で、`Ctx`がevidenceの列を持つ
+    unsafe {
+        ctx.yield_finish()
+            .and_then(|_| ctx.evv_set(Word::UNIT))
+            .map_err(RunFault::from)?;
+    }
+    // panicを捕まえる節に渡す文言と同じものを作る (`eml_rt_failed`)
+    let message = message.unwrap_or_else(|| ctx.fresh_string(&fault.to_string()));
+    Ok(Some((message, at)))
 }
 
 crate::entries! {
     pub(crate) const PAR;
 
     /// `par`のfork。親の`evv`を記録に移して`Ctx`の`evv`を`()`にし、右の子の閉包`g`をforkし、上限の類を`Stops`にする。
-    /// 子は全域で、空の`evv`と`Stops`で動く (docs/spec/native.mdの「`par`」)。
+    /// 子は空の`evv`と`Stops`で動く (docs/spec/native.mdの「`par`」)。
     ///
     /// # Safety
     /// 生成したコードが、runが入ったコードの中で呼ぶ。`ctx.runtime`は`worker::of`の前提を満たす。`g`は右の子の閉包で、
@@ -139,25 +177,50 @@ crate::entries! {
             record_of(record).write(Record {
                 evv,
                 serial,
+                left: Word::UNIT,
+                left_function: 0,
                 id,
                 parent,
                 in_place: 0,
+                left_site: u32::MAX,
                 class,
             })
         };
         Ok::<(), Fatal>(())
     }
 
-    /// 左の子が戻った後。右の子の仕事がまだ自分の一覧にあれば取り、右の子のIDに切り替えてその閉包を返す。ほかの
+
+    /// 左の子が戻った後。左の子がpanicしたなら、`boundary`が終えた中断のメッセージと位置を記録に書く。右の子は
+    /// どちらでも動く。右の子の仕事がまだ自分の一覧にあれば取り、右の子のIDに切り替えてその閉包を返す。ほかの
     /// workerが取っていれば`()`を返す (docs/spec/native.mdの「`par`」)。
     ///
     /// # Safety
     /// 生成したコードが、`eml_rt_fork`の後で呼ぶ。`ctx.runtime`は`worker::of`の前提を満たす。`record`はその
-    /// `eml_rt_fork`が書いた記録で、ほかの誰も読み書きしていない。
+    /// `eml_rt_fork`が書いた記録で、ほかの誰も読み書きしていない。底までの中断の理由は、左の子の中で置いたものだけである。
     pub(crate) shim[Task] fn eml_rt_left(ctx, record: ptr) -> tobj {
-        // SAFETY: 呼ぶ側の約束。底までの中断の理由は、左の子の中で置いたものだけである
-        unsafe { child_returned(ctx) }?;
         let at = record_of(record);
+        let carried = {
+            // SAFETY: 呼ぶ側の約束。どちらの借用もこのブロックで終わる
+            let (worker, ctx) = unsafe { worker::split(&mut *ctx) };
+            // SAFETY: 呼ぶ側の約束。`ctx`は左の子を呼んだ所の状態である
+            unsafe { boundary(ctx, worker) }
+        };
+        match carried {
+            Ok(None) => {}
+            Ok(Some((message, from))) => {
+                let (function, site) = from.map_or((0, u32::MAX), |from| {
+                    (from.function, from.site.unwrap_or(u32::MAX))
+                });
+                // SAFETY: 呼ぶ側の約束。`record`は書ける領域である。メッセージの語の参照は記録へ移る
+                unsafe {
+                    (&raw mut (*at).left).write(message);
+                    (&raw mut (*at).left_function).write(function);
+                    (&raw mut (*at).left_site).write(site);
+                }
+            }
+            // SAFETY: 呼ぶ側の約束
+            Err(fault) => return Err(unsafe { worker::record(ctx, fault, None) }),
+        }
         // SAFETY: 呼ぶ側の約束
         let record = unsafe { at.read() };
         // SAFETY: 呼ぶ側の約束。借用はこの文で終わる
@@ -165,8 +228,8 @@ crate::entries! {
         let left = match taken {
             Ok(None) => Ok(Word::UNIT),
             Ok(Some(job)) if job.id == record.id => {
-                // SAFETY: `ctx`はこのworkerの生きている`Ctx`である。左の子は空の`evv`で、yieldの途中でなく戻った
-                // (`at_boundary`)。入れる語も即値の`()`なので、子のIDの下の文脈で`held_ok`が成り立つ。戻る語は`()`である
+                // SAFETY: `ctx`はこのworkerの生きている`Ctx`である。左の子の後の`Ctx`は空の`evv`で、yieldの途中でない
+                // (`boundary`)。入れる語も即値の`()`なので、子のIDの下の文脈で`held_ok`が成り立つ。戻る語は`()`である
                 let _unit = unsafe { ctx.switch_task(Word::UNIT, record.id) };
                 // SAFETY: 呼ぶ側の約束。`record`は書ける領域である
                 unsafe { (&raw mut (*at).in_place).write(1) };
@@ -179,52 +242,70 @@ crate::entries! {
         left.map_err(|fault| unsafe { worker::record(ctx, fault, None) })
     }
 
-    /// 右の子が戻った後か、ほかのworkerが取った右の子の値を待った後のjoin。親のID、`evv`、上限の類を戻し、右の値を
-    /// 親の局所に移し戻して、構築子のタグ`tag`の組を作る (docs/spec/native.mdの「`par`」)。
+    /// 右の子が戻った後か、ほかのworkerが取った右の子の終わりを待った後のjoin (docs/spec/native.mdの「`par`」)。
+    /// 右の子の終わりを作り、親のID、`evv`、上限の類を戻し、終わりの語を親の局所に移し戻す。どちらの子もpanicして
+    /// いなければ、構築子のタグ`tag`の組を作る。panicした子があれば、左の子のものを、なければ右の子のものを、
+    /// 最初に上げた位置とともに置き、仮の値`()`を返す。生成したコードはその後でfaultの語を確かめ、親で上げる。
+    /// もう一方の子の語は、置く前に手放す。置いた後は、失敗しうることを何もしない。
     ///
     /// # Safety
     /// 生成したコードが、`eml_rt_left`の後で呼ぶ。`ctx.runtime`は`worker::of`の前提を満たす。`record`はその
     /// `eml_rt_fork`が書いた記録である。`l`は左の子の結果で、右の子がその場で動いたなら`r`はその結果、ほかの
-    /// workerが取ったなら`()`である。呼ぶ側は両方の参照を1つずつ渡す。`tag`は、走査する語を2つ持つ構築子のタグである。
+    /// workerが取ったなら`()`である。呼ぶ側は両方の参照を1つずつ渡す。子がpanicしたなら、その結果は後始末の仮の値
+    /// `()`である。`tag`は、走査する語を2つ持つ構築子のタグである。底までの中断の理由は、その場で動いた右の子の中で
+    /// 置いたものだけである。
     pub(crate) shim[Task] fn eml_rt_join(ctx, l: tobj, r: tobj, tag: int, record: ptr) -> obj {
-        // SAFETY: 呼ぶ側の約束。底までの中断の理由は、その場で動いた右の子の中で置いたものだけである
-        unsafe { child_returned(ctx) }?;
+        let carried = {
+            // SAFETY: 呼ぶ側の約束。どちらの借用もこのブロックで終わる
+            let (worker, ctx) = unsafe { worker::split(&mut *ctx) };
+            // SAFETY: 呼ぶ側の約束。`ctx`は右の子を呼んだ所か、`eml_rt_left`の後の状態である
+            unsafe { boundary(ctx, worker) }
+        };
+        let carried = match carried {
+            Ok(carried) => carried,
+            // SAFETY: 呼ぶ側の約束
+            Err(fault) => return Err(unsafe { worker::record(ctx, fault, None) }),
+        };
         // SAFETY: 呼ぶ側の約束
         let record = unsafe { record_of(record).read() };
-        let right = if record.in_place != 0 {
-            r
-        } else if r == Word::UNIT {
-            // 右の子はほかのworkerが取った。`eml_rt_left`はIDを切り替えていない
-            // SAFETY: 呼ぶ側の約束。借用はこの文で終わる
-            let waited = fork::wait_join(&mut unsafe { worker::of(&mut *ctx) }.core, record.serial);
-            match waited {
-                Ok(moved) => match moved.into_end() {
-                    End::Value(word) => word,
-                    // 子の底がpanicの終わりを作るのは実行系が底の規則を持つときだけで、それまで届かない
-                    End::Panic { .. } => {
+        // 右の子の終わりは、その場で動いた子でも取られた子でも同じ形にする。だから下の移し戻しと手放しは、子が
+        // どこで動いたかによらず同じ物体に触れる (docs/spec/native.mdの「`par`」)
+        let right = match (record.in_place != 0, carried) {
+            (true, None) => End::Value(r),
+            (true, Some((message, at))) => End::Panic { message, at },
+            (false, None) if r == Word::UNIT => {
+                // 右の子はほかのworkerが取った。`eml_rt_left`はIDを切り替えていない
+                // SAFETY: 呼ぶ側の約束。借用はこの文で終わる
+                let waited = fork::wait_join(&mut unsafe { worker::of(&mut *ctx) }.core, record.serial);
+                match waited {
+                    Ok(moved) => moved.into_end(),
+                    Err(stop) => {
+                        // 記録の`evv`と左の子のメッセージは、フレームとともに切られ、手放さない
                         // SAFETY: 呼ぶ側の約束
-                        return Err(unsafe {
-                            worker::record(
-                                ctx,
-                                RunFault::Internal("a par joins a child that ends with a panic"),
-                                None,
-                            )
-                        });
+                        return Err(unsafe { worker::record(ctx, RunFault::Stopped(stop), None) });
                     }
-                },
-                Err(stop) => {
-                    // 記録の`evv`はフレームとともに切られ、手放さない
-                    // SAFETY: 呼ぶ側の約束
-                    return Err(unsafe { worker::record(ctx, RunFault::Stopped(stop), None) });
                 }
             }
-        } else {
-            // SAFETY: 呼ぶ側の約束
-            return Err(unsafe {
-                worker::record(ctx, RunFault::Internal("a par joins a taken child with a value"), None)
-            });
+            (false, None) => {
+                // SAFETY: 呼ぶ側の約束
+                return Err(unsafe {
+                    worker::record(ctx, RunFault::Internal("a par joins a taken child with a value"), None)
+                });
+            }
+            (false, Some(_)) => {
+                // 取られた子はこのworkerで動かないので、この中断はどの子の底にも着いていない。手書きのLIRだけがここへ
+                // 着く。メッセージは致命的な誤りの道でフレームとともに捨てる (docs/spec/native.mdの「`par`」)
+                // SAFETY: 呼ぶ側の約束
+                return Err(unsafe {
+                    worker::record(
+                        ctx,
+                        RunFault::Internal("an abort reached the boundary of a par child"),
+                        None,
+                    )
+                });
+            }
         };
-        // SAFETY: `ctx`はこのworkerの生きている`Ctx`で、子の`evv`は`()`、yieldの途中でない (`at_boundary`)。入れるのは
+        // SAFETY: `ctx`はこのworkerの生きている`Ctx`で、子の`evv`は`()`、yieldの途中でない (`boundary`)。入れるのは
         // forkの前に親のIDの下で`Ctx`が持っていた`evv`で、記録がその参照を1つ持つ。値から届くのは退いたevidenceだけ
         // なので、forkの`share`も子もそれに触れていない (docs/spec/object-model.mdの「evidence の3つの物体」)。だから
         // 親のIDの下の文脈で`held_ok`は前と同じく成り立つ。参照は`Ctx`へ移り、戻る子の`evv`は`()`である
@@ -235,29 +316,63 @@ crate::entries! {
             limits::set(worker, ctx, record.class);
         }
         // SAFETY: `fork::join`の`# Safety`による。`ctx`は親のIDの下にある。`record.id`は`eml_rt_fork`がこのjoinに
-        // 受けたIDで、まだ退いていない。`right`は、その場で動いた子が`record.id`の下で返した結果か`wait_join`の語で、
-        // 呼ぶ側の約束によりここがその参照を1つ持つ。その場で動いた子はこのスレッドで動き、取られた子の値は
-        // `wait_join`が親の欄のlockの下で受けた
-        let right = match unsafe { fork::join(ctx, right, record.id) } {
-            Ok(right) => right,
+        // 受けたIDで、まだ退いていない。終わりの語は、その場で動いた子が`record.id`の下で返した結果かメッセージか、
+        // `wait_join`の語で、呼ぶ側の約束と`boundary`によりここがその参照を1つ持つ。その場で動いた子はこのスレッドで
+        // 動き、取られた子の終わりは`wait_join`が親の欄のlockの下で受けた
+        let word = match unsafe { fork::join(ctx, right.word(), record.id) } {
+            Ok(word) => word,
             // SAFETY: 呼ぶ側の約束
             Err(fault) => return Err(unsafe { worker::record(ctx, fault, None) }),
         };
+        // 左の子のpanicが勝つ (docs/spec/native.mdの「`par`」)
+        if record.left != Word::UNIT {
+            // panicした子の結果は後始末の仮の値である。子はどちらも`eml$apply$1`を通り、その結果は`tobj`の語1つなので、
+            // 仮の値はいつも`()`である (docs/spec/native.mdの「巻き戻しの地点」)
+            debug_assert_eq!(l, Word::UNIT, "a panicked left child returns a placeholder");
+            // SAFETY: 呼ぶ側の約束。終わりの語は親の局所の値で、メッセージは記録が持つ左の子の文字列である
+            return unsafe { carry(ctx, word, record.left, record.left_at()) };
+        }
+        if let End::Panic { at, .. } = right {
+            // SAFETY: 呼ぶ側の約束。`l`は親のIDの下で動いた左の子の結果で、`word`は親の局所に移し戻したメッセージである
+            return unsafe { carry(ctx, l, word, at) };
+        }
         let first = layout::data_first(2, false);
         let built = {
             // SAFETY: `Ctx`の持つ語には触れず、新しい物体を作って書くだけである
             let heap = unsafe { ctx.heap_mut() };
             let pair = heap.alloc_data(tag as u16, 2, 0, false);
-            // SAFETY: 組は今作った局所の物体で、走査する語を2つ持つ。`l`は親のIDの下で動いた左の子の結果で、`right`は
+            // SAFETY: 組は今作った局所の物体で、走査する語を2つ持つ。`l`は親のIDの下で動いた左の子の結果で、`word`は
             // 親の局所に移し戻した値である。どちらの参照も組へ移る
             unsafe {
                 heap.set_field(pair, first, l)
-                    .and_then(|()| heap.set_field(pair, first + 1, right))
+                    .and_then(|()| heap.set_field(pair, first + 1, word))
             }
             .map(|()| pair)
         };
         built.map_err(|error| error.park(ctx))
     }
+}
+
+/// 子がpanicした`par`のjoinの終わり。もう一方の子の語`other`を、何かを置く前に手放す。手放しがヒープの誤りなら、
+/// 何も置いていないので、その誤りを致命的な道へ渡せる。そのうえでメッセージを最初に上げた位置とともに置く
+/// (docs/spec/native.mdの「`par`」)。panicしないforkの道に命令を足さないよう、外に出す。
+///
+/// # Safety
+/// `eml_rt_join`の呼ぶ側の約束が成り立ち、`ctx`は親のIDの下にある。`other`と`message`は親の局所の値で、ここがその
+/// 参照を1つずつ持つ。`message`は生きている文字列である。joinに入ってから何も置いていない。
+#[cold]
+#[inline(never)]
+unsafe fn carry<M: Mode>(
+    ctx: &mut Ctx<M>,
+    other: Word,
+    message: Word,
+    at: Option<CodeAt>,
+) -> Result<Word, Fatal> {
+    // SAFETY: 呼ぶ側の約束
+    unsafe { ctx.heap_mut().decref(other) }.map_err(|error| error.park(ctx))?;
+    // SAFETY: 呼ぶ側の約束。メッセージの参照はworkerの構造体へ移る
+    unsafe { worker::park_carried(ctx, message, at) };
+    Ok(Word::UNIT)
 }
 
 /// 右の子がその場で動く`par`の手順を、生成したコードの代わりにテストがエントリを直接呼んで、本物の`NativeExec`の上で
@@ -271,9 +386,9 @@ mod tests {
     use eml_sched::cells::CellRef;
     use eml_sched::exec::Exec;
 
-    use super::{PAR_RECORD_BYTES, eml_rt_fork, eml_rt_join, eml_rt_left};
+    use super::{PAR_RECORD_BYTES, eml_rt_fork, eml_rt_join, eml_rt_left, record_of};
     use crate::exec::NativeExec;
-    use crate::exec::tests::on_native_exec;
+    use crate::exec::tests::{mortal_objects, on_native_exec};
 
     #[test]
     fn a_nested_par_runs_in_place() {
@@ -317,6 +432,121 @@ mod tests {
             |_| {},
         );
     }
+
+    /// 子の底までの中断は、その子を呼んだ所のエントリが終え、`switch_task`の前提を戻す。1つ目の`par`では左の子が
+    /// panicし、`eml_rt_left`が中断を終えてメッセージと位置を記録に書き、右の子はその場で動く。joinは右の子の値を手放し、
+    /// 親のIDと`evv`を戻して、左の子のpanicを最初に上げた位置で置く。2つ目の`par`では右の子が子のIDの下でpanicし、
+    /// joinが中断を終えて、メッセージを親の局所に移し戻し、左の子の値を手放して置く。どちらの後にも、テストが取り出す
+    /// メッセージのほかに物体は残らない (docs/spec/native.mdの「`par`」)。
+    #[test]
+    fn the_boundary_finishes_the_abort_and_restores_the_parent() {
+        use eml_heap::{Checked, Ctx, Fault};
+        use eml_sched::error::CodeAt;
+
+        use crate::image::{CAUSE_PANICS, RAISE_BOTTOM, at_word};
+        use crate::services::eml_rt_failed;
+        use crate::worker::{Parked, Worker, park_panic};
+
+        /// 文言`text`のpanicを、関数`0x40`の地点`site`で、捕まえるハンドラなしに上げる。
+        ///
+        /// # Safety
+        /// `c`は`on_native_exec`の`Ctx`で、借用はこの関数の中で終わる。yieldも中断も進んでいない。
+        unsafe fn raise(c: *mut Ctx<Checked>, text: &str, site: u32) -> Word {
+            // SAFETY: 呼ぶ側の約束。サービスは`Ok`で戻るので`eml_enter`の外でよい
+            unsafe {
+                let message = (*c).fresh_string(text);
+                park_panic(&mut *c, message);
+                let mut out = [Word::UNIT; 4];
+                let class = eml_rt_failed::<Checked>(
+                    c,
+                    0x40,
+                    at_word(site, CAUSE_PANICS),
+                    out.as_mut_ptr(),
+                );
+                assert_eq!(class, RAISE_BOTTOM);
+                assert_ne!((*c).yielding(), 0);
+                message
+            }
+        }
+
+        /// joinが置いたpanicを取り出して、その文字列の参照を手放す。
+        ///
+        /// # Safety
+        /// `raise`と同じ。
+        unsafe fn take_parked(c: *mut Ctx<Checked>) -> (Option<Fault>, Option<Parked>) {
+            // SAFETY: 呼ぶ側の約束。workerの構造体の借用はこの文で終わる
+            unsafe {
+                let fault = (*c).take_fault();
+                let parked = (*(*c).runtime().cast::<Worker<'_>>()).panic.take();
+                if let Some(parked) = parked {
+                    (*c).heap_mut().decref(parked.message).unwrap();
+                }
+                (fault, parked)
+            }
+        }
+
+        on_native_exec(
+            |this, c| {
+                let mut slot = [0u64; PAR_RECORD_BYTES / 8];
+                let record: *const Word = (&raw mut slot).cast();
+                let at = |site| {
+                    Some(CodeAt {
+                        function: 0x40,
+                        site: Some(site),
+                    })
+                };
+                // SAFETY: `a_nested_par_runs_in_place`と同じ。上げるのはエントリの外で、`raise`の約束を守る
+                unsafe {
+                    let parent = (*c).heap().worker();
+                    let evv = (*c).evv_word();
+                    let g = (*c).heap_mut().alloc_data(0, 0, 0, false);
+                    eml_rt_fork(c, g, record);
+                    let left = raise(c, "left", 2);
+                    NativeExec::with(this, |_, ctx| ctx.reclaim_if_due());
+                    let taken = eml_rt_left(c, record);
+                    assert_eq!(taken, g);
+                    assert_eq!((*c).yielding(), 0);
+                    let written = record_of(record).read();
+                    assert_eq!((written.left, written.left_at()), (left, at(2)));
+                    (*c).heap_mut().decref(taken).unwrap();
+                    let right = (*c).heap_mut().alloc_data(6, 0, 0, false);
+                    assert_eq!(eml_rt_join(c, Word::UNIT, right, 3, record), Word::UNIT);
+                    NativeExec::with(this, |_, ctx| {
+                        assert_eq!((ctx.heap().worker(), ctx.evv_word()), (parent, evv));
+                    });
+                    let parked = take_parked(c);
+                    assert_eq!(
+                        parked,
+                        (
+                            Some(Fault::Engine),
+                            Some(Parked {
+                                message: left,
+                                at: at(2)
+                            })
+                        )
+                    );
+                    assert_eq!(mortal_objects(&mut *c), 0);
+
+                    let g = (*c).heap_mut().alloc_data(0, 0, 0, false);
+                    eml_rt_fork(c, g, record);
+                    let l = (*c).heap_mut().alloc_data(6, 0, 0, false);
+                    let taken = eml_rt_left(c, record);
+                    assert_eq!(taken, g);
+                    (*c).heap_mut().decref(taken).unwrap();
+                    let child = (*c).heap().worker();
+                    assert_ne!(child, parent);
+                    raise(c, "right", 5);
+                    assert_eq!(eml_rt_join(c, l, Word::UNIT, 3, record), Word::UNIT);
+                    assert_eq!(((*c).heap().worker(), (*c).yielding()), (parent, 0));
+                    let (fault, parked) = take_parked(c);
+                    assert_eq!(fault, Some(Fault::Engine));
+                    assert_eq!(parked.map(|parked| parked.at), Some(at(5)));
+                    assert_eq!(mortal_objects(&mut *c), 0);
+                }
+            },
+            |worker| assert_eq!(worker.bottom, None),
+        );
+    }
 }
 
 /// 3つのエントリを、代役の`Door`のrunで呼ぶテスト。代役は生成したコードの代わりにエントリを呼び、閉包を呼ぶ代わりに
@@ -327,18 +557,19 @@ mod stands {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use eml_heap::{Checked, Control, Ctx, Stop, Word};
+    use eml_heap::{Checked, Control, Ctx, Fault, Stop, Word};
     use eml_sched::config::{Finished, Sched};
-    use eml_sched::error::{RunFault, RuntimeError};
+    use eml_sched::error::{CodeAt, RunFault, RuntimeError};
     use eml_sched::run::Phase;
 
     use super::{PAR_RECORD_BYTES, eml_rt_fork, eml_rt_join, eml_rt_left};
     use crate::exec::tasks::{
         Opens, Room, Stand, Stands, config, deposit, one_task, run_configured, run_stands,
     };
-    use crate::image::Door;
+    use crate::image::{CAUSE_PANICS, Door, RAISE_BOTTOM, at_word};
     use crate::limits::Limit;
     use crate::rows::task::async_::{AsyncForkJob, AsyncPark, AsyncTakeJob};
+    use crate::services::eml_rt_failed;
     use crate::worker::{NATIVE_CODE, Worker};
     use eml_sched::cells::WOKE;
 
@@ -474,6 +705,137 @@ mod stands {
         assert_eq!(
             *seen.lock().unwrap(),
             Some((true, true, (TAG as u16, Word::imm(1), RIGHT)))
+        );
+    }
+
+    /// 関数`0x40`の地点`site`で、捕まえるハンドラのない文言`text`のpanicを上げ、底までの中断を始める。
+    ///
+    /// # Safety
+    /// 代役の中で、エントリを呼んでいない間に呼ぶ。yieldも中断も進んでいない。
+    unsafe fn raise(ctx: *mut Ctx<Checked>, text: &str, site: u32) {
+        // SAFETY: 呼ぶ側の約束。`Ctx`の借用は文ごとに終わる
+        unsafe {
+            let message = (*ctx).fresh_string(text);
+            crate::worker::park_panic(&mut *ctx, message);
+            let mut out = [Word::UNIT; 4];
+            let class =
+                eml_rt_failed::<Checked>(ctx, 0x40, at_word(site, CAUSE_PANICS), out.as_mut_ptr());
+            assert_eq!(class, RAISE_BOTTOM);
+        }
+    }
+
+    /// joinが置いたpanicを取り出し、faultと、メッセージの文言と位置を返す。メッセージの参照は手放す。
+    ///
+    /// # Safety
+    /// `raise`と同じ。
+    unsafe fn parked(ctx: *mut Ctx<Checked>) -> (Option<Fault>, Option<(String, Option<CodeAt>)>) {
+        // SAFETY: 呼ぶ側の約束。workerの構造体と`Ctx`の借用は文ごとに終わる
+        unsafe {
+            let fault = (*ctx).take_fault();
+            let parked = (*(*ctx).runtime().cast::<Worker<'_>>()).panic.take();
+            let parked = parked.map(|parked| {
+                let text = (*(*ctx).heap().string(parked.message).unwrap()).to_owned();
+                (*ctx).heap_mut().decref(parked.message).unwrap();
+                (text, parked.at)
+            });
+            (fault, parked)
+        }
+    }
+
+    /// 1つのworkerで左の子がpanicすると、`eml_rt_left`が中断を終え、右の子はその場で動く。joinは右の子の値を手放し、
+    /// 左の子のpanicを、最初に上げた位置で置いて`()`を返す。censusが残りを確かめる。
+    #[test]
+    fn a_left_panic_in_place() {
+        let seen = Mutex::new(None);
+        let main = Stand::raw(|ctx, _| {
+            let mut slot = [0u64; WORDS];
+            let record: *const Word = (&raw mut slot).cast();
+            // SAFETY: 代役は生成したコードの順にエントリを呼び、左の子の代わりにpanicを上げる。`g`と`r`は今作った物体で、
+            // 参照をエントリへ渡す。記録はこのフレームの語である。ヒープの借用はエントリの呼び出しの外で終わる
+            let found = unsafe {
+                let parent = (*ctx).heap().worker();
+                let g = (*ctx).heap_mut().alloc_data(0, 0, 0, false);
+                eml_rt_fork(ctx, g, record);
+                raise(ctx, "left", 2);
+                let g2 = eml_rt_left(ctx, record);
+                let child = (*ctx).heap().worker();
+                (*ctx).heap_mut().decref(g2).unwrap();
+                let r = (*ctx).heap_mut().alloc_data(RIGHT, 0, 0, false);
+                let joined = eml_rt_join(ctx, Word::UNIT, r, TAG, record);
+                (
+                    g2 == g && child != parent,
+                    joined,
+                    (*ctx).heap().worker() == parent,
+                    parked(ctx),
+                )
+            };
+            *seen.lock().unwrap() = Some(found);
+        });
+        let job = never("a job runs at one worker");
+        // SAFETY: 代役は今作った物体だけをエントリに渡す
+        let ran = unsafe { run(main.door(), Some(job.door()), 1) };
+        assert!(ran.is_ok(), "{ran:?}");
+        let at = Some(CodeAt {
+            function: 0x40,
+            site: Some(2),
+        });
+        assert_eq!(
+            *seen.lock().unwrap(),
+            Some((
+                true,
+                Word::UNIT,
+                true,
+                (Some(Fault::Engine), Some(("left".to_string(), at)))
+            ))
+        );
+    }
+
+    /// 2つのworkerで、worker 1が取った右の子がpanicすると、仕事の項の底が中断を終えて、panicを終わりにする。joinは
+    /// それを待って親の局所に移し戻し、左の子の値を手放して、右の子のpanicを最初に上げた位置で置く。censusが残りを
+    /// 確かめる。
+    #[test]
+    fn a_taken_childs_panic() {
+        let taken = crate::exec::tasks::Latch::default();
+        let seen = Mutex::new(None);
+        let main = Stand::raw(|ctx, _| {
+            let mut slot = [0u64; WORDS];
+            let record: *const Word = (&raw mut slot).cast();
+            // SAFETY: `a_left_panic_in_place`と同じ
+            let found = unsafe {
+                let g = (*ctx).heap_mut().alloc_data(0, 0, 0, false);
+                eml_rt_fork(ctx, g, record);
+                taken.wait();
+                let l = (*ctx).heap_mut().alloc_data(RIGHT, 0, 0, false);
+                let g2 = eml_rt_left(ctx, record);
+                let joined = eml_rt_join(ctx, l, g2, TAG, record);
+                (g2 == Word::UNIT, joined, parked(ctx))
+            };
+            *seen.lock().unwrap() = Some(found);
+        });
+        let job = Stand::raw(|ctx, argv| {
+            let _opens = Opens(vec![&taken]);
+            // SAFETY: `job`の`Door`の`argv[0]`は仕事の閉包で、項がその参照を1つ持つ。閉包を手放してからpanicを上げ、
+            // 後始末の仮の値`()`を書く
+            unsafe {
+                (*ctx).heap_mut().decref(argv.read()).unwrap();
+                raise(ctx, "right", 3);
+                argv.write(Word::UNIT);
+            }
+        });
+        // SAFETY: 代役は今作った物体だけをエントリとrunに渡す
+        let ran = unsafe { run(main.door(), Some(job.door()), 2) };
+        assert!(ran.is_ok(), "{ran:?}");
+        let at = Some(CodeAt {
+            function: 0x40,
+            site: Some(3),
+        });
+        assert_eq!(
+            *seen.lock().unwrap(),
+            Some((
+                true,
+                Word::UNIT,
+                (Some(Fault::Engine), Some(("right".to_string(), at)))
+            ))
         );
     }
 

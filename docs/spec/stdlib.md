@@ -125,7 +125,7 @@ try_panic action =
 - `try_io` と違い、結果の row から `Panic` を除く。`Panic` を起こすのは値と入力で決まる誤りなので、捕まえた後に残す理由がない
 - 捕まえるのは、`try_io` と同じく実行の時点で外側にある最も近い `try_panic` である。`Panic` は `mask` に入らない。handle の本体の中にある `try_panic` は、その handler の節の中で起きた `Panic` を捕まえず、handle より外側の `try_panic` が捕まえる
 - `try_panic` は、IO の失敗、`exit`、書き出しの失敗、割り込み、確保量と深さの上限、検査モードのヒープの誤りを捕まえない。`try_io` も `Panic` を捕まえない
-- `try_panic`で捕まえなかった`Panic`は、実行時エラーになる (下の「実行時エラー」)。止める前に、`Panic`が起きた所から、動いているもの (`main`、タスク、`par`の子、`compute`の仕事) の底までフレームを巻き戻し、途中のフレームが持っていた値を`exit`と同じく後始末する。ほかのタスクは巻き戻さない。`panic message`は`panicked: message`の文言に、`Panic`を起こした位置を付けて表示する
+- `try_panic`で捕まえなかった`Panic`は、`Panic`が起きた所から、動いているもの (`main`、タスク、`par`の子、`compute`の仕事) の底までフレームを巻き戻し、途中のフレームが持っていた値を`exit`と同じく後始末する。ほかのタスクは巻き戻さない。`main`とタスクの底では、実行時エラーになる (下の「実行時エラー」)。`par`の子と`compute`の仕事の底は、それを親へ運び、親は`par`か`take_job`で、最初に起きた位置のまま起こし直す ([ネイティブの実行系](native.md)の「`par`」)。`panic message`は`panicked: message`の文言に、`Panic`を起こした位置を付けて表示する
 
 `Panic`を起こすのは、`panic`と、次の誤りを返す組み込みの関数である。実行系は、`Pure`でない行の誤りのうち`Fault::panics`が真のものを`Panic`に届ける。`Pure`の行は巻き戻しの地点を持たないので届けない ([ネイティブの実行系](native.md)の「externの失敗」)。`message`は、[LIR](lir.md)の「実行時エラー」の文言と1文字も違わない。
 

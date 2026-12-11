@@ -484,17 +484,14 @@ rows! {
         Ok(cell.encode())
     }
 
-    /// token `j`を消費して終わった仕事のセルを放し、仕事の結果を返す。
+    /// token `j`を消費して終わった仕事のセルを放し、仕事の結果を返す。仕事がpanicで終わっていれば、そのメッセージを
+    /// 最初に上げた位置とともに置く。生成したコードは呼び出しの後でそれを上げる (docs/spec/native.mdの「タスク」)。
     [spends] fn AsyncTakeJob(cx, j: int) -> tobj {
         // SAFETY: `TaskCx`の約束による
         match unsafe { take_job(cx, j) }? {
             End::Value(word) => Ok(word),
-            End::Panic { message, .. } => {
-                // panicの終わりを作るのは実行系が底の規則を持つときだけで、それまで届かない
-                // SAFETY: `message`は`take_job`が今のIDの局所の値に戻した語で、行がその1つの参照を持つ
-                unsafe { cx.ctx.heap_mut().decref(message) }.map_err(RunFault::from)?;
-                Err(RunFault::Internal("a job ends with a panic").into())
-            }
+            // `message`は`take_job`が今のIDの局所の値に戻した語で、行がその参照を1つ持ち、`aside`へ渡す
+            End::Panic { message, at } => Err(Aside::Carried { message, at }),
         }
     }
 

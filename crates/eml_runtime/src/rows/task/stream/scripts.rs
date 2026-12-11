@@ -49,6 +49,7 @@ pub(in crate::rows) mod workers {
             Ok(r) => r,
             Err(Aside::Fault(fault)) => panic!("a row fails: {fault}"),
             Err(Aside::Raise(_)) => panic!("a row raises"),
+            Err(Aside::Carried { .. }) => panic!("a row raises a carried panic"),
         }
     }
 

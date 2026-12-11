@@ -445,6 +445,9 @@ Fableが判定した。実装の途中で、S-1からS-6のどれかが成り立
 - E-5 (T-6) `compute_*`のUIのテストと、`compute`を使うasyncのbenchの行の`RunStats`: 同じ向きの規則
 - E-6 (T-2) `par`の列を含むCLIFとLIRのsnapshot: 失敗の確かめ1つと冷えたブロック1つが増える
 - E-7 (T-3) タスクの外の捕まえない`Panic`で終わる失敗のrun: フレームの解放が見える所 (デストラクタの出力と誤りの順番、失敗したrunが統計を出すときの`unwound_frames`とRCの数、誤りの後のREPLのtranscriptのヒープの数)。失敗するworkerが1つのrunでは、誤りの文、位置、終了コード、stderrの中身は変わらない。変わったら欠陥である。2つのworkerが失敗するテストでは、報告する誤りが他方になりうる。そのテストは「2つのどちらか」を確かめていなければならない (docs/implementation/testing.md:60)。1つの誤りを確かめるテストがあったら、変える前に成否の変更としてこの計画に足す
+- E-8 (T-4) 記録と子のpanicの運び方 (D-15):
+  - `eml_native`の`par::the_sequence_checks_the_fault_word_once_after_the_join`のCLIFのsnapshotで、記録の領域が`explicit_slot 32`から`explicit_slot 56`になる (`PAR_RECORD_BYTES`が56になる)
+  - `eml_native`の`session::a_par_after_a_child_error_reads_the_roots_again`の入力`FAIL_IN_A_CHILD`で、右の子の誤りを0での割り算から深さの上限に替え、期待する文が``the call depth limit is exceeded in `deeper` ``になる。子の`Panic`はもうrunを終えないので、forkを開いたまま子の中でrunを終える誤り (G-7) に替えて、テストの目的 (その後の回復) を保つ
 
 機械的な追随 (合意は要らない): 今ある呼び出し側の`End::Value(..)`、コードと単体テストの`exit` → `bottom`、`At` → `CodeAt`、コメントの直し。
 

@@ -940,19 +940,22 @@ fn keep() -> unit {
 }
 ";
 
-/// 右の子が根0を読んでから、0で割って止まる入力。
+/// 右の子が根0を読んでから、深さの上限で止まる入力。`Panic`でない子の誤りなので、forkを開いたまま子の中でrunを
+/// 終える (docs/spec/scheduler.mdの「子の誤り」)。
 const FAIL_IN_A_CHILD: &str = "\
 fn fail() -> unit {
-  let t.0: obj = par (,) #0(&first, &divide)
+  let t.0: obj = par (,) #0(&first, &sink)
   tail call show_pair(t.0)
 }
-fn divide(p.0: unit) -> tobj {
+fn sink(p.0: unit) -> tobj {
   let x.1: tobj = call first(())
-  let n.2: int = unbox x.1
   decref x.1
-  let m.3: int = extern \"Prelude.Div Int./\"(n.2, 0)
-  let b.4: tobj = box m.3
-  return b.4
+  let t.2: tobj = call deeper(())
+  return t.2
+}
+fn deeper(p.0: unit) -> tobj {
+  let t.1: tobj = call deeper(())
+  return t.1
 }
 ";
 
@@ -998,7 +1001,7 @@ fn a_par_after_a_child_error_reads_the_roots_again() {
                 results,
                 [
                     Ok(()),
-                    Err("division by zero in `divide`".to_string()),
+                    Err("the call depth limit is exceeded in `deeper`".to_string()),
                     Ok(())
                 ],
                 "{} {:?}",

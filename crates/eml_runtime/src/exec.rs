@@ -394,10 +394,11 @@ enum Ended {
     Error(RuntimeError),
 }
 
-/// エントリが戻った後。底までの中断で戻ったなら、その理由で終える。`exit`はその終了コードでrunを終え、捕まえる
-/// ハンドラのない`Panic`は、フレームを巻き戻した後でrunの誤りにする。ほかは項の種類ごとの始末である。根の項は結果を
-/// 始末し、タスクの項は預けた終わり方を`cells::finish`に渡してそれが起こすタスクを積み、仕事の項は結果を
-/// `WorkerCore::set_end`で置く (docs/spec/native.mdの「実行の始めと終わり」)。
+/// エントリが戻った後。根とタスクの項が底までの中断で戻ったなら、その理由で終える。`exit`はその終了コードでrunを
+/// 終え、捕まえるハンドラのない`Panic`は、フレームを巻き戻した後でrunの誤りにする。仕事の項の`Panic`は、仕事の
+/// 終わりにする。ほかは項の種類ごとの始末である。根の項は結果を始末し、タスクの項は預けた終わり方を
+/// `cells::finish`に渡してそれが起こすタスクを積み、仕事の項は結果かpanicを`WorkerCore::set_end`で置く
+/// (docs/spec/native.mdの「実行の始めと終わり」)。
 ///
 /// # Safety
 /// `ctx`と`worker`は`Exec::enter`の`this`から導いたこのworkerのもので、ループが開いた項の中にある。`worker.cur`は、
@@ -417,8 +418,13 @@ unsafe fn returned<M: Engine>(
     entrances: &Entrances,
     argv: *mut Word,
 ) -> Result<(), Ended> {
-    let job = matches!(worker.cur.kind, Running::Job(_));
-    if ctx.yielding() != 0 {
+    // 仕事の項の底は`par`の子の底と同じで、捕まえるハンドラのない`Panic`を仕事の終わりに入れる。取られた`par`の子は、
+    // その場で動いた子と同じ境目の確かめを通る。`compute`の仕事も、左の子のない`par`の右の子と同じ形で動くので、
+    // 同じ確かめを通る (docs/spec/native.mdの「`par`」)。ほかの項の底は、底までの中断をrunの終わり方にする
+    let carried = if let Running::Job(_) = worker.cur.kind {
+        // SAFETY: 呼ぶ側の約束。`worker.bottom`は、あればこの項の中で置いたものである
+        unsafe { par::boundary(ctx, worker) }.map_err(|f| Ended::Error(self::fault(f)))?
+    } else if ctx.yielding() != 0 {
         match worker.bottom.take() {
             Some(Bottom::Panic { fault, message, at }) => {
                 // 途中のフレームは巻き戻しで片付けてあるので、誤りを記録する前に、失敗した項の値はもう手放してある。
@@ -431,15 +437,7 @@ unsafe fn returned<M: Engine>(
                 }
                 // SAFETY: 呼ぶ側の約束により、メッセージの語は生きている文字列で、`take`でその参照はここへ移る
                 let error = unsafe { services::panic_error(ctx, worker, fault, message, at) };
-                // 仕事の項が受けたpanicもrunの誤りにする
                 return Err(Ended::Error(error));
-            }
-            // 取られた`par`の子と`compute`の仕事の中の`exit`は、その場で動いた子と同じく、runを終える`exit`にしない
-            // (docs/spec/native.mdの「`par`」)
-            Some(Bottom::Exit(_)) | None if job => {
-                return Err(Ended::Error(internal(
-                    "an abort reached the boundary of a par child",
-                )));
             }
             Some(Bottom::Exit(code)) => {
                 // 途中のフレームは巻き戻しで片付けてある。エントリの結果は仮の値なので手放さない。中断の途中の`evv`には
@@ -460,12 +458,9 @@ unsafe fn returned<M: Engine>(
                 )));
             }
         }
-    }
-    if job {
-        // 取られた`par`の子は、その場で動いた子と同じ境目の確かめを通る。`compute`の仕事も、左の子のない`par`の
-        // 右の子と同じ形で動くので、同じ確かめを通る (docs/spec/native.mdの「`par`」)
-        par::at_boundary(ctx).map_err(|f| Ended::Error(self::fault(f)))?;
-    }
+    } else {
+        None
+    };
     let kind = worker.cur.kind;
     // SAFETY: 呼ぶ側の約束
     let result = unsafe { argv.read() };
@@ -517,8 +512,14 @@ unsafe fn returned<M: Engine>(
         Running::Job(_) => {
             // 呼ぶ側の約束 (`run`の約束のK-4) により、結果は仕事のIDの下で参照を1つ持ち、ループが仕事のIDへ`share`
             // できる。下ろしたコードがそれを守るのは、仕事の終わりが値で、退いたevidenceにしか届かないためである
-            // (docs/spec/object-model.mdの「evidence の3つの物体」)。項は参照を1つ核へ渡し、その後は持たない
-            worker.core.set_end(End::Value(result));
+            // (docs/spec/object-model.mdの「evidence の3つの物体」)。panicのメッセージは`boundary`が仕事のIDの下で
+            // 取った文字列で、evidenceに届かない。項は参照を1つ核へ渡し、その後は持たない
+            // panicした仕事の結果は後始末の仮の値なので、どこにも入れない
+            let end = match carried {
+                Some((message, at)) => End::Panic { message, at },
+                None => End::Value(result),
+            };
+            worker.core.set_end(end);
             Ok(())
         }
         Running::Root(root) => {
@@ -739,7 +740,7 @@ pub(crate) mod tests {
     }
 
     /// 不死でない生きている物体の数。
-    fn mortal_objects(ctx: &mut Ctx<Checked>) -> usize {
+    pub(crate) fn mortal_objects(ctx: &mut Ctx<Checked>) -> usize {
         ctx.reclaim();
         // SAFETY: 数える間、ヒープへのほかの借用はなく、`live_objects`が返すのは生きている物体だけである
         unsafe {
