@@ -22,7 +22,7 @@ eml run --link openblas=/opt/lib/libopenblas.so solve.em
 - `--workers <N>`は、`par`の右の子と`Async`のタスクと`compute`の仕事を走らせるworkerのスレッドの数 (worker 0を含む) を選ぶ ([スケジューラ](scheduler.md)の「runの手順」)。`N`は1以上1024以下の整数である。runはworkerごとに止める語と欄を確保するので、上限を置いて、大きすぎる数を確保の失敗でなく使い方の誤りにする。`--workers`がなければ環境変数`EML_WORKERS`を同じ規則で読み、それもなければ`available_parallelism()`の値にする (読めなければ1、1024を超えれば1024)。0と1024を超える数と数でない値は、フラグでも`EML_WORKERS`でも使い方の誤り (終了コード2) で、2回書いた`--workers`も同じである。`run`だけが持ち、`repl`と`check`は持たない。`repl`は常に1である ([REPLの端末](repl.md)の「コマンドライン」)。ライブラリの`Limits::default()`と`eml_cli::default_limits()`も1で、UIテストは1で走らせる。`par/`と`async/`のUIテストは2と8でも走らせる ([テスト戦略](../implementation/testing.md)の「workerとseed」)
 - `--gui <native|stub>`は、`Std.Gui`がウィンドウを開くbackendを選ぶ ([ネイティブの実行系](native.md)の「GUIのPark」)。`native`はOSのtoolkitで、`stub`は何も開かず、表示したウィンドウごとに閉じる要求を1回送るので、プログラムはウィンドウを待たずに終わりまで動く。`--gui`がなければ環境変数`EML_GUI`を同じ規則で読み、それもなければ`native`にする。ほかの値は、フラグでも`EML_GUI`でも使い方の誤り (`` `{値}` is not a GUI backend (native or stub) ``、終了コード2) で、`EML_GUI`の誤りは`EML_GUI: `を前に付ける。`run`だけが持ち、`repl`と`check`は持たない。`repl`にはGUIの`Park`がないので、`Gui.run`は`NotAvailable`で失敗する (下の「`Std.Gui`」)
 - `--link KEY=VALUE`は、`link`のitemにKEYと書いたライブラリの代わりに、VALUEを開く ([ネイティブの実行系](native.md)の「ライブラリと記号」)。何回でも書け、`run`と`repl`が持つ。同じKEYを2回以上書くと、後に書いたものが効く。`check`はライブラリを開かないので持たない。KEYは`link`のitemに書いた文字列そのもので、VALUEは`link`のitemの名前と同じ規則で飾る。最初の`=`でKEYとVALUEに分け、`=`のない値と、KEYかVALUEが空の値は使い方の誤り (`` `{text}` is not KEY=VALUE ``、終了コード2) である。`run`は、読み込んだどのモジュールの`link`のitemにも合わないKEYを、`link error: --link names no library "{key}"`で断る (終了コード1。[ネイティブの実行系](native.md)の「`--link`」)。`repl`は断らない ([REPLの端末](repl.md)の「Cの関数」)
-- 呼び出しの深さの上限は、コードを走らせるスレッドのスタックの大きさである。`eml run`は、workerのスレッドにも、runを持つスレッド`eml-run`にも、`Options.stack`の既定の`WORKER_STACK`(1 GiB)を予約する。この大きさを変えるフラグはない。最初のスレッドがそのままrunを持つrun(macOSと、GUIのnativeのbackendを選んだrun)では、そのスレッドで動くコードの深さは最初のスレッドのスタックで決まる。上限を超えると、タスクの外ではrunが深さの上限の誤りで止まり、タスクの中では`ResourceLimit`のIOの失敗が起きる(下の「タスクの上限」、[ネイティブの実行系](native.md)の「安全点」と「タスクの上限」)
+- 呼び出しの深さの上限は、コードを走らせるスレッドのスタックの大きさである。`eml run`は、workerのスレッドに`Options.stack`の既定の`WORKER_STACK`(1 GiB)を予約する。この大きさを変えるフラグはない。runを持つスレッドはプロセスの最初のスレッドで、そこで動く固定したタスクの深さは最初のスレッドのスタックで決まる(下の「メインのworker」)。上限を超えると、タスクの外ではrunが深さの上限の誤りで止まり、タスクの中では`ResourceLimit`のIOの失敗が起きる(下の「タスクの上限」、[ネイティブの実行系](native.md)の「安全点」と「タスクの上限」)
 - `Env.args ()` は、ファイルより後ろの引数を返す。`eml` とスクリプトのパスは含めない
 - shebang は `#!/usr/bin/env eml` と書く。Linux の `env` は `#!` の行の残りを1つの引数として渡すので、`#!/usr/bin/env eml run` は動かない
 - ファイルの相対パスと子のプロセスの作業ディレクトリは、プロセスの今のディレクトリである
@@ -998,7 +998,7 @@ main () =
 - 子の実行時エラーはrunをすぐに終わらせ、もう一方の子が走っている間も同じである。呼んだ側の`try_panic`や`try_all`はそれを見ない。両方の子がこのように失敗したときは、最初に書かれた誤りを報告する。どちらの子の誤りが先かは、タイミングで変わりうる ([スケジューラ](scheduler.md) の「子の誤り」)
 - すべての子は、runを終わらせる上限の状態で動く。`Async`のタスクの中でも、呼び出しの深さの上限を超えた子は`ResourceLimit`を起こさず、runを終わらせる ([ネイティブの実行系](native.md)の「タスクの上限」)
 - タスクの中の`par`は、joinまでそのタスクのworkerを持ち続ける。その間、workerはほかのタスクを動かさない。固定したタスク (下の「メインのworker」) の中の`par`は、joinまでメインのworkerの仕事 (GUIの応答など) も止める。待つ間もworkerにほかのタスクを動かさせるには、`compute`を使う
-- 固定したタスクの`par`の子は呼ぶスレッドのスタックの上で動きうるので、固定したタスクが通せる範囲の深さは呼ぶスレッドの大きさで決まる ([ネイティブの実行系](native.md)の「タスクの上限」と「メインのworker」)。データ並列の関数は、`par`のネスト1段あたり約224バイトのスタックを使い、ネストは下の「分割」の`2 * w`段ほどになる ([計測の基準](../implementation/benchmarks.md)の「`par`の計測」)。呼ぶスレッドのスタックの大きさから、`real`より下に残す4 MiB ([ネイティブの実行系](native.md)の「安全点」) を引いた量をSバイトとすると、固定したタスクの中で通せる範囲は約(S / 448)の2乗個の塊までである。`eml run`の呼ぶスレッド`eml-run` (1 GiB) では約5.7兆個、macOSの最初のスレッド (64 MiB) では約197億個、8 MiBの最初のスレッドでは約8800万個 (`grain`が既定の1024なら約900億個の添字) である。8 MiBの最初のスレッドで動くのは、LinuxとWindowsでnativeのGUIのbackendを選んだrunである
+- 固定したタスクの`par`の子は呼ぶスレッドのスタックの上で動きうるので、固定したタスクが通せる範囲の深さは呼ぶスレッドの大きさで決まる ([ネイティブの実行系](native.md)の「タスクの上限」と「メインのworker」)。データ並列の関数は、`par`のネスト1段あたり約224バイトのスタックを使い、ネストは下の「分割」の`2 * w`段ほどになる ([計測の基準](../implementation/benchmarks.md)の「`par`の計測」)。呼ぶスレッドのスタックの大きさから、`real`より下に残す4 MiB ([ネイティブの実行系](native.md)の「安全点」) を引いた量をSバイトとすると、固定したタスクの中で通せる範囲は約(S / 448)の2乗個の塊までである。`eml run`の呼ぶスレッドはプロセスの最初のスレッドで、macOS (64 MiB) では約197億個、LinuxとWindows (8 MiB) では約8800万個 (`grain`が既定の1024なら約900億個の添字) である
 - 子の閉包は`Lin`の値を捕まえて消費でき、`Lin`の値を返してもよい。返った値は組に1回入るか、もう一方の子が`Panic`を起こしたときに落とされる。`both`はどのrowも受け付け、`par`は`<Panic>`の子だけを受け付ける
 - `par` は Prelude から出さない。`import Std.Par` と書いて `Par.par` で呼ぶか、`import Par (par, both)` で修飾せずに使う
 - `both f g`は、呼んだ側の文脈で`f ()`、`g ()`の順に呼び、結果の組を返す。rowを閉じていないので、`IO`を起こす計算も渡せる。`par`と同じ組を逐次に作る関数である
@@ -1311,6 +1311,7 @@ body () =
 - `start_on_main`で始めたタスクを固定したタスクと呼ぶ。固定したタスクが始めるタスクも固定し、`par`の子と`compute`の仕事は固定しない ([タスク](tasks.md)の「`Async` のタスク」)。固定したタスクはほかのworkerへ動かない
 - `start_off_main f`と`spawn_off_main f`は`start`と`spawn`と同じだが、呼んだタスクが固定したタスクでも、新しいタスクを固定せずにworkerの輪に置く。新しいタスクは`Finished.pinned_tasks`に数えず、そのタスクが始めるタスクも固定しない。固定したタスクが開いたスコープの子にもなり、スコープを閉じるときはその終わりを待ち、取り消しも届く。メインのworkerの外で動かす仕事 (GUIを待たせないI/Oなど) に使う
 - スレッドに結び付いた資源 (GUIのツールキット) は、固定したタスクからだけ使う
+- 固定したタスクは呼ぶスレッドのスタックで動くので、workerのタスクより浅い。`eml run`の呼ぶスレッドはプロセスの最初のスレッドである。その大きさは、Linuxでは`RLIMIT_STACK`だが多くても8 MiB、Windowsでは8 MiB、macOSでは64 MiBで、使える深さはLinuxとWindowsで約4 MiB、macOSで約60 MiBである ([ネイティブの実行系](native.md)の「メインのworker」)。深い再帰の要る仕事は、`start_off_main`、`spawn_off_main`、`compute`でworkerに渡す
 
 ### `Failure` と `try_all`
 

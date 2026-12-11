@@ -42,11 +42,10 @@ pub struct Refusal {
     pub message: String,
 }
 
-/// `profile`が動かしたrunの結果。`result`はrunのスレッドを始められなかったときに誤りで、`written`はプロファイルの
-/// 書き込みの最初の誤りである。
+/// `profile`が動かしたrunの結果。`written`はプロファイルの書き込みの最初の誤りである。
 #[derive(Debug)]
 pub struct Profiled {
-    pub result: io::Result<Result<crate::Finished, crate::RuntimeError>>,
+    pub result: Result<crate::Finished, crate::RuntimeError>,
     pub written: io::Result<()>,
 }
 
@@ -72,7 +71,6 @@ pub fn profile(
     _config: &crate::RunConfig,
     _host: crate::HostRef,
     _options: crate::Options,
-    _on_a_started_thread: bool,
 ) -> Result<Profiled, Refusal> {
     Err(without_the_profiler())
 }

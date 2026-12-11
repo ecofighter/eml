@@ -231,6 +231,9 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             };
+            // GUIを組み込まないビルドも、値の誤りは使い方の誤りとして断るが、値は使わない
+            #[cfg(not(feature = "gui"))]
+            let _ = gui;
             // 読み込みとコンパイルの間の Ctrl-C と `Terminate` のシグナルも、OS の既定の動作でプロセスが終わらずに、
             // このハンドラが受ける。そこで立てたビットは、実行の最初の安全点で読まれる
             let process = Process::install(
@@ -271,26 +274,19 @@ fn main() -> ExitCode {
             };
             // 相対パスはカレントディレクトリを基準にする
             let host = script_host(PathBuf::new(), script_args);
-            let started = on_a_started_thread(gui);
+            // runのメインのworkerは、この最初のスレッドで動く (docs/spec/native.mdの「メインのworker」)
             let (result, written) = match prof {
-                None => {
-                    let run = || execute(&program, &linked, &config, host, Options::default());
-                    let result = if started {
-                        on_the_run_thread(run)
-                    } else {
-                        Ok(run())
-                    };
-                    (result, Ok(()))
-                }
+                None => (
+                    execute(&program, &linked, &config, host, Options::default()),
+                    Ok(()),
+                ),
                 Some(file) => {
                     let profile = Profile {
                         file,
                         hz: prof_hz.unwrap_or(eml_prof::MAX_HZ),
                     };
                     let options = Options::default();
-                    match prof::profile(
-                        &profile, &program, &linked, &config, host, options, started,
-                    ) {
+                    match prof::profile(&profile, &program, &linked, &config, host, options) {
                         Ok(Profiled { result, written }) => (result, written),
                         Err(refusal) => {
                             eprintln!("error: {}", refusal.message);
@@ -299,18 +295,10 @@ fn main() -> ExitCode {
                     }
                 }
             };
-            let code = match result {
-                Err(error) => {
-                    eprintln!("error: cannot start the run's thread: {error}");
-                    1
-                }
-                Ok(result) => {
-                    if stats && let Ok(finished) = &result {
-                        print_stats(finished);
-                    }
-                    exit_code(&result)
-                }
-            };
+            if stats && let Ok(finished) = &result {
+                print_stats(finished);
+            }
+            let code = exit_code(&result);
             // プロファイルを書けなかったことは、runがほかの理由で失敗していないときだけ終了コードにする
             // (docs/spec/profile.mdの「コマンド」)
             match written {
@@ -423,16 +411,6 @@ fn backend(gui: GuiChoice) -> eml_cli::Backend {
         GuiChoice::Native => eml_cli::Backend::Native,
         GuiChoice::Stub => eml_cli::Backend::Stub(eml_cli::Script::default()),
     }
-}
-
-/// `eml run`がrunを`Options.stack`の大きさの始めたスレッドへ移すか。runのメインのworkerは固定したタスクを呼ぶ
-/// スレッドで動かすので、スタックの大きいスレッドを使える所ではそれを使う。nativeのGUIのbackendは、プロセスの最初の
-/// スレッドでなければ窓を開かない (WinUIは、`gui-native`の`main`が最初の文で`claim_first_thread`に記録した
-/// スレッドかを確かめる)。そこで、macOSでは常に、ほかのOSでは`gui-native`を組み込んでbackendに`native`を選んだrunで、最初のスレッドがrunを持つ
-/// (docs/implementation/architecture.mdの「CLI と lib API」)。
-fn on_a_started_thread(gui: GuiChoice) -> bool {
-    let toolkit = cfg!(feature = "gui-native") && matches!(gui, GuiChoice::Native);
-    !cfg!(target_os = "macos") && !toolkit
 }
 
 /// `--gui`がないときのbackend。`EML_GUI`がなければnativeにする。

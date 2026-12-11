@@ -98,46 +98,6 @@ sized par_map 's/tabulate 100000/tabulate 40000000/' 's/ys 99999/ys 39999999/'
 sized orders 's/make 100000/make 24000000/'
 cp bench/prof/deep.em bench/prof/deep_main.em "$work/"
 
-# 最後の`profiled`の実行に、`eml-run`という名前のスレッドがあったか (Linux)。メインのworkerがそのスレッドにあれば、
-# `deep_main`の行は最初のスレッドを試していないので、行にそう印を付ける。macOSではメインのworkerは常に最初のスレッドにある
-on_run_thread=no
-# `profiled 出力 引数...`: `eml run 引数...`を走らせる。Linuxでは走っている間に`eml-run`のスレッドを探す
-profiled() {
-  local out="$1" pid children child comms seen=no status=0
-  shift
-  # `capped`を呼ばずに同じことをここに書く。背景の関数は自分のサブシェルで動くので、`$!`が`timeout`の親になるためである
-  (
-    if [[ -n "$vmem" ]]; then
-      ulimit -v "$vmem"
-    fi
-    exec timeout "$limit" "$eml" run "$@"
-  ) >"$out" &
-  pid=$!
-  on_run_thread=no
-  while kill -0 "$pid" 2>/dev/null; do
-    # サブシェルは`timeout`になるので、その子の`eml`のスレッドを見る
-    if [[ "$(uname -s)" == Linux ]] && children="$(cat /proc/"$pid"/task/"$pid"/children 2>/dev/null)"; then
-      for child in $children; do
-        # `eml-worker-0`のある一覧だけを`eml`のものと認める
-        if comms="$(cat /proc/"$child"/task/*/comm 2>/dev/null)" && grep -qx eml-worker-0 <<<"$comms"; then
-          seen=yes
-          if grep -qx eml-run <<<"$comms"; then
-            on_run_thread=yes
-          fi
-        fi
-      done
-    fi
-    sleep 0.05
-  done
-  wait "$pid" || status=$?
-  # スレッドの一覧を1度も読めなければ、`eml-run`がなかったとは言えない。行に誤った居場所を書かないように止める
-  if [[ "$(uname -s)" == Linux && "$seen" == no ]]; then
-    echo "bench/prof.sh: \`eml\`のスレッドの一覧を読めなかった (/proc/${pid}/task/${pid}/children)" >&2
-    exit 1
-  fi
-  return "$status"
-}
-
 echo "表1: 1 kHzのプロファイル (\`$eml\`)"
 echo
 echo "| プログラム | worker | 採取 | 根まで | 信頼 | 壊れ | 信頼できない | 補った | lost | foreign |"
@@ -146,7 +106,7 @@ failed=0
 # `row 表の名前 worker ファイル --gui`: 1回の採取の行を出す
 row() {
   local label="$1" workers="$2" file="$3" gui="$4" report samples rooted trusted broken untrusted restored lost foreign
-  if ! EML_WORKERS="$workers" profiled "$work/out" --gui "$gui" --prof "$work/p.prof" "$file"; then
+  if ! EML_WORKERS="$workers" capped "$eml" run --gui "$gui" --prof "$work/p.prof" "$file" >"$work/out"; then
     echo "bench/prof.sh: ${label}が失敗した" >&2
     exit 1
   fi
@@ -164,11 +124,7 @@ row() {
     exit 1
   fi
   if [[ "$file" == */deep_main.em ]]; then
-    if [[ "$(uname -s)" == Linux && "$on_run_thread" == yes ]]; then
-      label="$label (\`eml-run\`)"
-    else
-      label="$label (最初のスレッド)"
-    fi
+    label="$label (最初のスレッド)"
   fi
   echo "| $label | $workers | $samples | $rooted% | $trusted% | $broken% | $untrusted% | $restored% | $lost | $foreign |"
   if (( samples < 500 )) || awk -v t="$trusted" 'BEGIN { exit !(t < 98) }'; then
@@ -181,8 +137,8 @@ for name in fib rbtree ep_float words_loop par_map orders; do
 done
 row "\`deep\`" 1 "$work/deep.em" stub
 row "\`par_map\`" 8 "$work/par_map.em" stub
-# `deep_main`だけはnativeのbackendを選ぶ。`gui-native`を組み込んだビルドでは、それでメインのworkerが最初のスレッドに載る
-row "\`deep_main\`" 1 "$work/deep_main.em" native
+# `eml run`のメインのworkerは、どのビルドでもどのbackendでもプロセスの最初のスレッドで動く
+row "\`deep_main\`" 1 "$work/deep_main.em" stub
 
 # 表2。各回に`--prof`なし、`--prof`付き (と既定のビルド) を続けて走らせ、機械の揺れを両方の列に等しく混ぜる
 seconds() {

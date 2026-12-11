@@ -355,10 +355,9 @@ main () = println (show (outer 3 + 1))
     }
 }
 
-/// プロセスの最初のスレッドがメインのworkerを持つrun。macOSでは常にそうで、Linuxでは`gui-native`を組み込んだ`eml`が
-/// nativeのbackendを選んだときである。最初のスレッドのスタックの下端は、`/proc/self/maps`の`[stack]`の行で決まる
-/// (docs/spec/profile.mdの「登録の表」)。
-#[cfg(any(target_os = "macos", all(target_os = "linux", feature = "gui-native")))]
+/// プロセスの最初のスレッドがメインのworkerを持つrun。`eml run`ではどのビルドでもどのbackendでもそうである。Linuxでは、
+/// 最初のスレッドのスタックの下端は`/proc/self/maps`の`[stack]`の行で決まる (docs/spec/profile.mdの「登録の表」)。
+#[cfg(unix)]
 #[cfg(eml_prof)]
 mod first_thread {
     use std::path::Path;
@@ -384,19 +383,10 @@ main () =
   Stdin.close h
 ";
 
-    /// `dir`の`main.em`を、最初のスレッドがメインのworkerを持つrunで記録する。
+    /// `dir`の`main.em`のrunを記録する。メインのworkerは最初のスレッドで動く。
     fn start(dir: &Path) -> Child {
         Command::new(env!("CARGO_BIN_EXE_eml"))
-            .args([
-                "run",
-                "--workers",
-                "1",
-                "--gui",
-                "native",
-                "--prof",
-                "p.prof",
-                "main.em",
-            ])
+            .args(["run", "--workers", "1", "--prof", "p.prof", "main.em"])
             .current_dir(dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())

@@ -25,7 +25,7 @@ LIRからCraneliftでネイティブのコードを出す設計をまとめる�
 | 6 | 中断 | 中断 (`never` の操作、`try_io` が捕まえる IO の失敗、`try_panic`、`exit`) は戻り値で伝える。巻き戻しの地点ごとに旗を1回確かめ、yield の確かめと一緒にする |
 | 7 | 実行時エラー | 評価全体を止める誤りは、自前の setjmp と longjmp の組 (`eml_enter` と `eml_fatal`) でエントリまで切る。後始末はしない。extern の失敗は `Ctx.fault` で返す |
 | 8 | 安全点 | 関数のエントリで、止めるビットとスタックの限度を確かめる。ループの後ろ向きの辺ができたら、そこでも確かめる。ネイティブのタスクは`Async`の操作でだけ切り替わる |
-| 9 | スタック | emlのコードを動かすスレッドは、スタックを明示して予約する。workerのスレッドは1 GiBの仮想の予約で、それを変える`--stack-size`を出すかは利用者が決める ([ロードマップ](roadmap.md)の「ネイティブ化」)。AOTのバイナリでは、メインのworkerはプロセスのメインスレッドのOSの既定のスタックで動く。`eml run`のメインのworkerは、ネイティブのGUIのbackendが最初のスレッドを使うrunのほかは、`Options.stack`を予約したスレッド`eml-run`で動く ([ネイティブの実行系](../spec/native.md)の「メインのworker」)。スタックの限度は、硬い限度`hard` (workerでもメインのworkerでも`base + 2 MiB`) と、`real = hard + LIMIT_HEADROOM_BYTES`の2つである。Windowsでは、`eml`とAOTのバイナリがそのスタックに8 MiBを予約する (`/STACK:8388608`) |
+| 9 | スタック | emlのコードを動かすスレッドは、スタックを明示して予約する。workerのスレッドは1 GiBの仮想の予約で、それを変える`--stack-size`を出すかは利用者が決める ([ロードマップ](roadmap.md)の「ネイティブ化」)。AOTのバイナリでは、メインのworkerはプロセスのメインスレッドのOSの既定のスタックで動く。`eml run`のメインのworkerも、AOTのバイナリと同じくプロセスの最初のスレッドで動く ([ネイティブの実行系](../spec/native.md)の「メインのworker」)。スタックの限度は、硬い限度`hard` (workerでもメインのworkerでも`base + 2 MiB`) と、`real = hard + LIMIT_HEADROOM_BYTES`の2つである。Windowsでは、`eml`とAOTのバイナリがそのスタックに8 MiBを予約する (`/STACK:8388608`) |
 | 10 | 使い回しの鍵 | ネイティブのコードを使い回す単位は関数1つで、鍵は名前と、開いた後の LIR と、それが指す形と配置の中身のハッシュである |
 | 11 | 生の要素の配列 | `UnboxedArray a` と `MutUnboxedArray a` の要素の読み書きは、呼び出しにせず展開する |
 

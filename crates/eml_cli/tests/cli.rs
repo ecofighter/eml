@@ -2107,9 +2107,9 @@ main : Unit -> <IO, Panic, Async> Unit
 main () = Async.scope (fn _ -> println (show (Async.run_on_main (fn () -> deep 500000))))
 ";
 
-/// 深い固定したタスクは`--gui stub`で通る。LinuxとWindowsではrunは`Options.stack`の始めたスレッドで動く。
-/// macOSでは最初のスレッドがrunを持ち、このテストはリンクしたスタックの大きさとスタックの問い合わせを確かめる
-/// (docs/spec/native.mdの「メインのworker」)。
+/// macOSでは、深い固定したタスクが通る。runのメインのworkerは最初のスレッドで動くので、このテストはリンクした
+/// スタックの大きさとスタックの問い合わせを確かめる (docs/spec/native.mdの「メインのworker」)。
+#[cfg(target_os = "macos")]
 #[test]
 fn runs_a_deep_pinned_task() {
     let dir = temp_project("deep-pinned", &[("a.em", DEEP_PINNED)]);
@@ -2119,12 +2119,11 @@ fn runs_a_deep_pinned_task() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// nativeのbackendを組み込んだビルドでは、macOSのほかでも、既定のbackendのrunは最初のスレッドがrunを持つ。最初の
-/// スレッドはWindowsでは8 MiB (`/STACK`)、Linuxでは高々8 MiBなので、深い固定したタスクは深さの誤りで終わる
-/// (docs/implementation/architecture.mdの「CLI と lib API」)。
-#[cfg(all(feature = "gui-native", not(target_os = "macos")))]
+/// runのメインのworkerは、どのビルドでもどのbackendでも最初のスレッドで動く。最初のスレッドはWindowsでは8 MiB
+/// (`/STACK`)、Linuxでは高々8 MiBなので、深い固定したタスクは深さの誤りで終わる (docs/spec/native.mdの「メインのworker」)。
+#[cfg(not(target_os = "macos"))]
 #[test]
-fn keeps_the_first_thread_for_the_native_backend() {
+fn keeps_the_first_thread() {
     let dir = temp_project("first-thread", &[("a.em", DEEP_PINNED)]);
     let output = isolated(&["run", "a.em"], &dir, &[]);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
@@ -2137,10 +2136,10 @@ fn keeps_the_first_thread_for_the_native_backend() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// nativeのbackendを組み込んだビルドでは、Linuxでも最初のスレッドがrunを持つ。スタックのrlimitが無制限だと、glibcは
-/// 使えるスタックよりずっと下の`base`を報告するので、runは範囲をスタックポインタから8 MiB下で切る。深い固定した
-/// タスクはシグナルでなく深さの誤りで終わる (docs/spec/native.mdの「安全点」)。
-#[cfg(all(target_os = "linux", feature = "gui-native"))]
+/// Linuxでも最初のスレッドがrunのメインのworkerを持つ。スタックのrlimitが無制限だと、glibcは使えるスタックより
+/// ずっと下の`base`を報告するので、runは範囲をスタックポインタから8 MiB下で切る。深い固定したタスクはシグナルでなく
+/// 深さの誤りで終わる (docs/spec/native.mdの「安全点」)。
+#[cfg(target_os = "linux")]
 #[test]
 fn clamps_the_first_thread_under_an_unlimited_stack() {
     let dir = temp_project("clamped", &[("a.em", DEEP_PINNED)]);

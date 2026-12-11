@@ -292,18 +292,18 @@ pub fn repl_limits() -> Limits {
     }
 }
 
-/// `run`を`Options.stack`の大きさの始めたスレッドで動かし、終わるまで待つ。`eml run`と`eml repl`と`Repl`のテストが使う。
-/// 最初のスレッドは待つだけなので、待つ間SIGINTとSIGTERMを塞ぐ。始めたスレッドはrunを呼ぶスレッドである。分かれた席の
-/// run (`eml run`) では、`eml_sched`のrunの手順がworker 0を始めた後にそのスレッドで2つを塞ぐ。合わせた席のrun
-/// (`eml repl`と`Repl`のテスト) では、そのスレッドがworker 0なので塞がず、シグナルを受けるのはそのスレッドである
-/// (docs/spec/scheduler.mdの「runの手順」、docs/spec/native.mdの「セッション」)。
+/// `run`を`Options.stack`の大きさの始めたスレッドで動かし、終わるまで待つ。`eml repl`と`Repl`のテストが使う。`eml run`は
+/// 使わず、最初のスレッドでrunを呼ぶ (docs/spec/native.mdの「メインのworker」)。最初のスレッドは待つだけなので、待つ間
+/// SIGINTとSIGTERMを塞ぐ。始めたスレッドはrunを呼ぶスレッドである。合わせた席のrunでは、そのスレッドがworker 0なので
+/// 塞がず、シグナルを受けるのはそのスレッドである (docs/spec/scheduler.mdの「runの手順」、docs/spec/native.mdの「セッション」)。
 /// 始めたスレッドのpanicは、塞ぎを戻した後に最初のスレッドでもう一度起こし、runが最初のスレッドで動いたときと同じ
 /// 終わり方にする。
 #[cfg(feature = "run")]
 pub fn on_the_run_thread<T: Send>(run: impl FnOnce() -> T + Send) -> std::io::Result<T> {
     eml_io::thread_scope(|threads| {
-        // 始めたスレッドは、最初のスレッドが2つを塞ぐまで何も動かさない。始める前に塞ぐと、新しいスレッドとそれが
-        // 始めるworker 0が塞ぎを受け継ぐ。動き出してから塞ぐと、runの間にシグナルが最初のスレッドへ行きうる
+        // 始めたスレッドは、最初のスレッドが2つを塞ぐまで何も動かさない。始めたスレッドは合わせた席のworker 0なので、
+        // 塞がずに始める。始める前に塞ぐと、新しいスレッドが塞ぎを受け継ぐ。動き出してから塞ぐと、runの間にシグナルが
+        // 最初のスレッドへ行きうる
         let (open, gate) = std::sync::mpsc::channel::<()>();
         let stack = Options::default().stack;
         let thread = threads.spawn("eml-run".into(), Some(stack), false, move || {
