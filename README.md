@@ -114,7 +114,7 @@ claude plugin install natural-japanese@natural-japanese --scope user
 claude plugin install ecoskills@ecoskills --scope user
 ```
 
-`eml run` の終了コードは、成功で 0、診断または実行時エラーで 1、使い方の誤りで 2、Ctrl-C で止めたときは 130、SIGTERM で止めたときは 143 である。プログラムが `exit n` で終わったときは `n` の下位 8 ビットである。
+`eml run`の終了コードは、成功で0、診断または実行時エラーで1、使い方の誤りやリンクの誤りなどツールのそのほかの失敗で2、Ctrl-Cで止めたときは130、SIGTERMで止めたときは143である。プログラムが`exit n`で終わったときは`n`の下位8ビットである。
 
 ## リポジトリの構成
 

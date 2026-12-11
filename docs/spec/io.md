@@ -12,7 +12,7 @@
 
 - driver: trait `IoDriver`を実装し、I/Oの操作を受け付けて完了を返すもの。`Word`にも`Ctx`にもRCにも触れず、記憶には`RawBuf`を通してだけ届く
 - 本物のdriver: `eml_io`の`RealDriver`。OSを呼ばない核と、OSごとのbackend (Linuxはepoll、Appleはkqueue、WindowsはIOCP) からなる
-- テストのdriver: `eml_io`の`TestDriver`。仮想の時計を持ち、UIテストとライブラリの既定のrunが使う
+- テストのdriver: `eml_io`の`TestDriver`。仮想の時計を持ち、`Clock::virtual_time()`で始めたrun (UIテストとテストのハーネス) が使う
 - 本物の時計: runの時間の基準の始まりの時刻`epoch`から数える、単調な時計
 - 仮想の時計: runのdriverが共有する1つのミリ秒の整数
 

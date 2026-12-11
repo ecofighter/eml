@@ -454,7 +454,7 @@ With a1, for the same reason: `keeps_the_first_thread_for_the_native_backend` (c
 | b4 | NP-4 (NP-2, NP-5 if needed) | `crates/eml_cli/tests/surface.rs` rows for moved or rewritten items: `RunClock::driver` and `RunClock::now` [V: :63-64], and rows for `eml_io` items that name runtime memory | D-S2-14, D-S2-15 |
 | b5 | NP-1 (amendment during execution) | `crates/eml_sched/tests/placement.rs` `eml_io_is_named_only_in_driver`: its pinned file list `["driver.rs"]` gains `config.rs`, `monitor.rs` and `sequence.rs`, which name `eml_io` only as `eml_io::Doorbell` (asserted); the test is restated as a per-file list of the `eml_io` items each `eml_sched` file may name, and renamed to say so. NP-3 and NP-4 extend that list with the `eml_io` clock items they introduce (`Clock`, `Timebase`, `Made`), as part of this row. The trust and layer lists of `eml_sched/tests/{trust,layers}.rs` drop `doorbell` | D-S2-15 bullet 1 (no re-export); D-S2-14 |
 | b6 | NP-3 (amendment during execution) | `crates/eml_sched/tests/config.rs` `the_default_clock_is_virtual`: its assertion on the deleted `RunConfig::default()` goes; the test is renamed `the_config_keeps_the_clock_it_was_given` and checks that `RunConfig::new` keeps the given clock (real and virtual) | A-S2-5 (`RunConfig` loses `Default`) |
-| b7 | NP-4 (amendment during execution) | `crates/eml_sched/tests/root.rs` (`virtual_carried`) and `crates/eml_runtime/src/session.rs`: the hand-built clocks set to 7, 3 and 40 go, since a sealed time base cannot be set. The clock is `Clock::virtual_time().start()`; the first run advances it from inside (a timer on the virtual clock), and the tests assert that the next run, and the refused run, read the advanced time from the carried base ("the session's time never goes back"). Both keep `Arc::ptr_eq` on the carried base | D-S2-14 (the time base is unforgeable and unsettable) |
+| b7 | NP-4 (amendment during execution) | `crates/eml_sched/tests/root.rs` (`virtual_carried`) and `crates/eml_runtime/src/session.rs`: the hand-built clocks set to 7, 3 and 40 go, since a sealed time base cannot be set to a chosen time (a virtual base only moves forward, through its own drivers). The clock is `Clock::virtual_time().start()`; root.rs advances it from inside the first run (a timer on the virtual clock) and session.rs by waiting on a test driver made from the carried base, and the tests assert that the next run, and the refused run, read the advanced time from the carried base ("the session's time never goes back"). Both keep `Arc::ptr_eq` on the carried base | D-S2-14 (the time base is unforgeable and unsettable) |
 
 ### (c) Mechanical follow-ups (every expected value byte-identical)
 
@@ -513,7 +513,7 @@ Every new test is pure and within the 1 s rule.
 8. **Delete** `docs/plans/2026-12-11-native-process.md` only. `docs/plans/2026-12-11-native-aot.md` and `docs/plans/2026-12-11-native-aot/` stay; the appendix is deleted at `Close native-aot`. First confirm that every decision this stage carried is in `docs/`.
 9. **Commit message:**
    - what moved where;
-   - test changes by kind with reasons (a1; b1-b4; the mechanical scope; the bench change);
+   - test changes by kind with reasons (a1; b1-b7; the mechanical scope; the bench change);
    - notable measurement differences;
    - resized rows;
    - machine changes;
@@ -550,7 +550,7 @@ Every new test is pure and within the 1 s rule.
   - the WinUI check reads the first-thread record (G-S2-9).
 - C-4 Exit codes: G-S3-4 holds for every subcommand (b3; NP-8's greps).
 - C-5 Gates: G0, GP, GT, GX, the CP-1 GM lines and GN against ca47ddd5 pass; CI is green on every job; Fable's branch review is closed.
-- C-6 Docs per 6.1. The Close per 6.2 deletes only this file.
+- C-6 Docs per 6.1 and the sentences each unit's review found stale (recorded in the unit commits and the CP-1 fix commit). The Close per 6.2 deletes only this file.
 
 ### 7.4 Manual checks for the user
 
