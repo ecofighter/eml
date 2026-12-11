@@ -1,0 +1,12 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -118,3 +118,9 @@
+ # (docs/implementation/architecture.md の「`eml_tls` の内部」)
+ [profile.dev.package.rustls]
+ debug-assertions = false
++
++[profile.rtlib]
++inherits = "release"
++lto = "fat"
++codegen-units = 1
++panic = "unwind"
