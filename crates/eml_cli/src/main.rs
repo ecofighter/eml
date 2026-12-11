@@ -117,7 +117,7 @@ enum ProfCommand {
 /// サブコマンドの名前。最初の引数がこのどれでもなく `-` で始まらなければ、`run` のファイルとして読む。
 const SUBCOMMANDS: [&str; 5] = ["check", "run", "prof", "repl", "help"];
 
-/// 使い方の誤りに 2 を使うのは、clap が引数の誤りで返す値に合わせるため (docs/implementation/architecture.md)。
+/// 道具の失敗に2を使うのは、clapが引数の誤りで返す値に合わせ、1を診断と実行時エラーに空けるため (docs/implementation/architecture.md)。
 fn main() -> ExitCode {
     // Windowsのnativeなbackendは、ここで記録したスレッドでだけ窓を開く (docs/implementation/architecture.mdの「`eml_gui`の内部」)
     #[cfg(feature = "gui-native")]
@@ -179,7 +179,7 @@ fn main() -> ExitCode {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("error: cannot write `{}`: {error}", output.display());
-                    ExitCode::from(1)
+                    ExitCode::from(2)
                 }
             }
         }),
@@ -191,7 +191,7 @@ fn main() -> ExitCode {
             Ok(code) => code,
             Err(error) => {
                 eprintln!("error: cannot start the run's thread: {error}");
-                ExitCode::from(1)
+                ExitCode::from(2)
             }
         },
         Command::Run {
@@ -210,7 +210,7 @@ fn main() -> ExitCode {
                 && let Err(refusal) = prof::usable()
             {
                 eprintln!("error: {}", refusal.message);
-                return ExitCode::from(refusal.code);
+                return ExitCode::from(2);
             }
             // 環境変数の誤りも、ファイルを読む前に使い方の誤りとして断る
             if !eml_native::SUPPORTED {
@@ -269,7 +269,7 @@ fn main() -> ExitCode {
                 Ok(linked) => linked,
                 Err(error) => {
                     eprintln!("link error: {error}");
-                    return ExitCode::from(1);
+                    return ExitCode::from(2);
                 }
             };
             // 相対パスはカレントディレクトリを基準にする
@@ -290,7 +290,7 @@ fn main() -> ExitCode {
                         Ok(Profiled { result, written }) => (result, written),
                         Err(refusal) => {
                             eprintln!("error: {}", refusal.message);
-                            return ExitCode::from(refusal.code);
+                            return ExitCode::from(2);
                         }
                     }
                 }
@@ -305,7 +305,7 @@ fn main() -> ExitCode {
                 Ok(()) => ExitCode::from(code),
                 Err(error) => {
                     eprintln!("error: cannot write the profile: {error}");
-                    ExitCode::from(if code == 0 { 1 } else { code })
+                    ExitCode::from(if code == 0 { 2 } else { code })
                 }
             }
         }
@@ -329,26 +329,26 @@ fn write_stdout(text: &str) -> ExitCode {
         Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: cannot write to the standard output: {error}");
-            ExitCode::from(1)
+            ExitCode::from(2)
         }
     }
 }
 
-/// プロファイルを読んで`use_it`に渡す。読めないファイルは誤りで、終了コードは1である
+/// プロファイルを読んで`use_it`に渡す。読めないファイルは誤りで、終了コードは2である
 /// (docs/spec/profile.mdの「道具の表示」)。
 fn with_profile(file: &Path, use_it: impl FnOnce(&prof::Recorded) -> ExitCode) -> ExitCode {
     let bytes = match fs::read(file) {
         Ok(bytes) => bytes,
         Err(error) => {
             eprintln!("error: cannot read `{}`: {error}", file.display());
-            return ExitCode::from(1);
+            return ExitCode::from(2);
         }
     };
     match prof::read(&bytes) {
         Ok(recorded) => use_it(&recorded),
         Err(error) => {
             eprintln!("error: `{}`: {error}", file.display());
-            ExitCode::from(1)
+            ExitCode::from(2)
         }
     }
 }

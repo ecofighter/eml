@@ -97,39 +97,35 @@ fn a_malformed_load_is_refused() {
     }
 }
 
-/// 記録を始められない理由ごとの終了コードとメッセージ。samplerのないtargetは使い方の誤りで、そのほかは1である。
+/// 記録を始められない理由ごとのメッセージ。終了コードは、どれも2である (`eml run --prof`の失敗の終了コードは`tests/cli.rs`が確かめる)。
 #[cfg(eml_prof)]
 mod refusals {
     use eml_cli::prof::refusal;
     use eml_prof::Refused;
 
     #[test]
-    fn each_refusal_has_its_exit_code_and_message() {
+    fn each_refusal_has_its_message() {
         let cases = [
             (
                 Refused::Unsupported,
-                2,
                 "`--prof` is not supported on this machine",
             ),
             (
                 Refused::Owned,
-                1,
                 "cannot record a profile: SIGPROF already has a handler",
             ),
             (
                 Refused::Stack,
-                1,
                 "cannot record a profile: the kernel's signal frame is too large",
             ),
             (
                 Refused::Io(std::io::Error::other("no threads left")),
-                1,
                 "cannot record a profile: no threads left",
             ),
         ];
-        for (reason, code, message) in cases {
+        for (reason, message) in cases {
             let refused = refusal(&reason);
-            assert_eq!((refused.code, refused.message.as_str()), (code, message));
+            assert_eq!(refused.message, message);
         }
     }
 }

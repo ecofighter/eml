@@ -310,11 +310,11 @@ fn repl_reads_crlf_input() {
     assert_eq!(stdout(&output), "2\n");
 }
 
-/// 読めない行は、panic せずに `close` を呼んで 1 で終わる。
+/// 読めない行は、panic せずに `close` を呼んで 2 で終わる。
 #[test]
-fn repl_ends_with_one_on_unreadable_input() {
+fn repl_ends_with_two_on_unreadable_input() {
     let output = repl_with(&[], b"1 + 1\n\xff\xfe\n2\n");
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(2));
     assert_eq!(stdout(&output), "2\n");
     assert!(
         stderr(&output).contains("error: cannot read input"),

@@ -71,7 +71,7 @@ pub fn run(debug_heap: bool, link: Vec<(String, String)>, file: Option<PathBuf>)
         Ok(reader) => reader,
         Err(error) => {
             eprintln!("error: cannot read input: {error}");
-            return terminal.close(ExitCode::from(1));
+            return terminal.close(ExitCode::from(2));
         }
     };
     let mut lines = Lines::new();
@@ -88,7 +88,7 @@ pub fn run(debug_heap: bool, link: Vec<(String, String)>, file: Option<PathBuf>)
             },
             Read::Failed(error) => {
                 eprintln!("error: cannot read input: {error}");
-                return terminal.close(ExitCode::from(1));
+                return terminal.close(ExitCode::from(2));
             }
         };
         match flow {

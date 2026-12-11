@@ -63,28 +63,24 @@ pub fn record(
     (result, loaded)
 }
 
-/// 記録を始められなかった理由の終了コードとメッセージ。samplerのないtargetは使い方の誤りで、そのほかはこの実行の
-/// 失敗である (docs/spec/profile.mdの「コマンド」)。
+/// 記録を始められなかった理由のメッセージ。記録の失敗はどれも道具の失敗で、終了コードは2である
+/// (docs/spec/profile.mdの「コマンド」)。
 pub fn refusal(reason: &Refused) -> Refusal {
-    let (code, message) = match reason {
-        Refused::Unsupported => (2, "`--prof` is not supported on this machine".to_string()),
-        Refused::Owned => (
-            1,
-            "cannot record a profile: SIGPROF already has a handler".to_string(),
-        ),
-        Refused::Stack => (
-            1,
-            "cannot record a profile: the kernel's signal frame is too large".to_string(),
-        ),
+    let message = match reason {
+        Refused::Unsupported => "`--prof` is not supported on this machine".to_string(),
+        Refused::Owned => "cannot record a profile: SIGPROF already has a handler".to_string(),
+        Refused::Stack => {
+            "cannot record a profile: the kernel's signal frame is too large".to_string()
+        }
         Refused::Io(error) => match error
             .get_ref()
             .and_then(|inner| inner.downcast_ref::<Uncreated>())
         {
-            Some(uncreated) => (1, uncreated.to_string()),
-            None => (1, format!("cannot record a profile: {error}")),
+            Some(uncreated) => uncreated.to_string(),
+            None => format!("cannot record a profile: {error}"),
         },
     };
-    Refusal { code, message }
+    Refusal { message }
 }
 
 /// 最初の書き込みでFILEを作る出力。`Recording::start`はSIGPROFのハンドラを入れてから`Header`を書くので、記録を

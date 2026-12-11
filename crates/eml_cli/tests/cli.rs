@@ -1735,7 +1735,7 @@ main () = println (show (sqrt 16.0))
     assert_eq!(replaced.status.code(), Some(0), "{replaced:?}");
     assert_eq!(String::from_utf8_lossy(&replaced.stdout), "4.0\n");
     assert_eq!(String::from_utf8_lossy(&replaced.stderr), "");
-    assert_eq!(written.status.code(), Some(1), "{written:?}");
+    assert_eq!(written.status.code(), Some(2), "{written:?}");
     assert_eq!(
         String::from_utf8_lossy(&written.stderr),
         "link error: library \"eml_override_me\" was not found\n"
@@ -1747,7 +1747,7 @@ main () = println (show (sqrt 16.0))
 fn an_unknown_link_key_is_a_link_error() {
     for file in ["run/ffi/libm_sqrt.em", "run/basics/comments_only.em"] {
         let output = eml(&["run", "--link", "eml_unwritten=libm.so.6", file]);
-        assert_eq!(output.status.code(), Some(1), "{file}: {output:?}");
+        assert_eq!(output.status.code(), Some(2), "{file}: {output:?}");
         assert_eq!(String::from_utf8_lossy(&output.stdout), "", "{file}");
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
@@ -1790,7 +1790,7 @@ fn check_loads_no_library() {
 #[test]
 fn a_missing_library_is_a_link_error() {
     let output = eml_ffi(&["run", "missing_library.em"]);
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "");
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
@@ -1801,7 +1801,7 @@ fn a_missing_library_is_a_link_error() {
 #[test]
 fn a_missing_symbol_is_a_link_error() {
     let output = eml_ffi(&["run", "missing_symbol.em"]);
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "");
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
@@ -2392,12 +2392,12 @@ fn prof_report_saturates_on_huge_ticks() {
     );
 }
 
-/// プロファイルでないファイルは誤りで、終了コードは1である。
+/// プロファイルでないファイルは誤りで、終了コードは2である。
 #[test]
 fn prof_report_fails_on_a_file_that_is_not_a_profile() {
     let output = eml(&["prof", "report", "run/basics/comments_only.em"]);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
     assert!(stderr.contains("not an eml profile"), "{stderr}");
     assert!(output.stdout.is_empty());
 }
@@ -2503,14 +2503,14 @@ main () = println (show (spin 0))
         (kinds, reader.stop())
     }
 
-    /// 書けないファイルは、記録を始める前の失敗で、終了コードは1である。
+    /// 書けないファイルは、記録を始める前の失敗で、終了コードは2である。
     #[test]
     fn prof_fails_when_the_file_cannot_be_created() {
         let dir = temp_project("cli-prof-uncreatable", &[("main.em", HELLO)]);
         let output = eml_in(&dir, &["run", "--prof", "missing/p.prof", "main.em"]);
         let stderr = String::from_utf8_lossy(&output.stderr);
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
         assert!(
             stderr.contains("cannot create `missing/p.prof`"),
             "{stderr}"
@@ -2658,7 +2658,7 @@ main () = println (show (spin 0))
         libc::rlim_t::try_from(start + payload.len() / 2).unwrap()
     }
 
-    /// 書けなくなったプロファイルは表示し、0で終わるはずのrunは1で終わる。
+    /// 書けなくなったプロファイルは表示し、0で終わるはずのrunは2で終わる。
     #[test]
     fn an_unwritable_profile_fails_a_run_that_succeeds() {
         let dir = temp_project("cli-prof-unwritable", &[("main.em", HELLO)]);
@@ -2667,7 +2667,7 @@ main () = println (show (spin 0))
         std::fs::remove_dir_all(&dir).unwrap();
         let output = output.expect("eml starts with a file size limit");
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
         assert!(
             stderr.contains("error: cannot write the profile:"),
             "{stderr}"

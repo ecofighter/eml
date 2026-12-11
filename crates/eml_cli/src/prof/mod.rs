@@ -35,10 +35,10 @@ pub struct Profile {
     pub hz: u32,
 }
 
-/// 記録を始めなかった理由。`code`は終了コードで、`message`は`error: `の後に表示する。
+/// 記録を始めなかった理由。`message`は`error: `の後に表示する。断るときの終了コードは、どれも2である
+/// (docs/spec/profile.mdの「コマンド」)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
-    pub code: u8,
     pub message: String,
 }
 
@@ -78,7 +78,6 @@ pub fn profile(
 #[cfg(not(eml_prof))]
 fn without_the_profiler() -> Refusal {
     Refusal {
-        code: 2,
         message: "this eml is built without the profiler, and `--prof` needs the profiling build: \
                   `nix build .#eml-prof`, or \
                   `cargo build --release -p eml_cli --config .cargo/prof.toml --target-dir target/prof`"
