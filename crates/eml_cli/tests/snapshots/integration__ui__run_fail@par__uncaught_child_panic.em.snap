@@ -8,4 +8,4 @@ before
 --- stderr ---
 --- runtime error ---
 panicked: division by zero
-  at <std>/Par.em:18:21
+  at run-fail/par/uncaught_child_panic.em:11:46

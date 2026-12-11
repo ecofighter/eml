@@ -1882,23 +1882,9 @@ fn a_saturated_fork_join_is_a_par_call() {
     let text = "import Std.Par\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let (y, m) = Par.par (fn () -> 0.25) (fn () -> 7)\n  println (show (y, m))";
     insta::assert_snapshot!(function(&core_text_with_origins(text), "Std.Par.par@[Float, Int]"), @r#"
     fn "Std.Par.par@[Float, Int]"(f.0: tobj poly, g.1: tobj poly) -> (,){float, int} {
-      scope s0: std function "Std.Par.par" @"<std>/Par.em":15:5..19:28
-      let c.2: tobj poly = closure "Std.Par.par@[Float, Int]$lambda0"(f.0) @"<std>/Par.em":16:20
-      let c.3: tobj poly = closure "Std.Par.par@[Float, Int]$lambda1"(g.1) @"<std>/Par.em":16:43
-      let t.4: (,){obj, obj} = par (,) #0(c.2, c.3) @"<std>/Par.em":16:9
-      unpack t.4 (,) #0(l.5: obj, r.6: obj) @"<std>/Par.em":16:3
-      switch l.5 Prelude.Result { #0(m.7: obj) -> b1, #1(a.8: float) -> b2 } @"<std>/Par.em":16:3
-    b1:
-      let t.12: (,){float, int} = extern Prelude.panic(m.7) @"<std>/Par.em":18:21
-      return t.12 @"<std>/Par.em":18:21
-    b2:
-      switch r.6 Prelude.Result { #0(m.9: obj) -> b3, #1(b.10: int) -> b4 } @"<std>/Par.em":16:3
-    b3:
-      let t.13: (,){float, int} = extern Prelude.panic(m.9) @"<std>/Par.em":19:21
-      return t.13 @"<std>/Par.em":19:21
-    b4:
-      let d.11: (,){float, int} = con (,) #0(a.8, b.10) @"<std>/Par.em":17:23
-      return d.11 @"<std>/Par.em":17:23
+      scope s0: std function "Std.Par.par" @"<std>/Par.em":14:5..14:24
+      let t.2: (,){float, int} = par (,) #0(f.0, g.1) @"<std>/Par.em":14:11
+      return t.2 @"<std>/Par.em":14:11
     }
     "#);
 }

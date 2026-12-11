@@ -6,17 +6,12 @@ import MutUnboxedArray
 import UnboxedArray (Unboxed)
 
 -- forkとjoin。引数をすべて渡した呼び出しは`par`の命令になる (docs/spec/core-ir.mdの「`par`の呼び出し」)。
--- `par`の命令はjoinの後に子の`Panic`を親で上げうる (docs/spec/native.mdの「巻き戻しの地点」)
-extern fork_join : (Unit -> a) -> (Unit -> b) -> <Panic> (a, b)
+-- 子の`Panic`は子の底がjoinへ運び、`par`の命令が最初に起きた位置のまま親で起こし直す
+-- (docs/spec/native.mdの「巻き戻しの地点」)
+extern fork_join : (Unit -> <Panic> a) -> (Unit -> <Panic> b) -> <Panic> (a, b)
 
--- 子はそれぞれ`try_panic`の下で動く。失敗した組は相手の側を名前で束縛するので、`Lin`の結果は
--- `panic`の前に捨てられる (docs/spec/linearity.mdの「暗黙の後始末」)
 pub par : (Unit -> <Panic> a) -> (Unit -> <Panic> b) -> <Panic> (a, b)
-par f g =
-  match fork_join (fn () -> try_panic f) (fn () -> try_panic g) with
-    | (Ok a, Ok b) -> (a, b)
-    | (Err m, r) -> panic m
-    | (l, Err m) -> panic m
+par f g = fork_join f g
 
 -- 呼んだ側の文脈で `f`、`g` の順に呼ぶ。row に上限はない
 pub both : (Unit -> <e> a) -> (Unit -> <e> b) -> <e> (a, b)

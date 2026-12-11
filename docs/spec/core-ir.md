@@ -29,7 +29,7 @@
 
 - `perform`、`handle`、`resume`、呼び出しの`mask`はtranslateだけが出し、evidence passing (EP) が基本操作と`evidence`と節の呼び出しに置き換える (下の「evidence passing」)。`clause`、`evidence`と、REPLの根の2つ (`root_get`、`root_set`) と`var`の節の空の配列 (`empty_mut_array`) を除く`prim`はEPだけが出す
 - LIR との違いは、RC の命令 (`dup`、`decref`、`release`)、`box` と `unbox`、末尾呼び出し `tail` を持たないことと、エフェクトの命令と `mask` を持つことである。RC の命令などは LIR のパスだけが入れる
-- `par` (`Call::Par`) はLIRと同じ命令で、テキストの形も同じである ([LIR](lir.md) の「LIRの命令」)。`call`、`apply`、`resume`と同じく`mask`を持てる (`mask [State] par (,) #0(f.1, g.2)`)。EPは`mask`のある`par`をほかの呼び出しと同じく包み、`mask`のない`par`はそのまま残す。子は値を返すか、`try_panic`が捕まえた`Panic`を返すだけで、`par`は継続を作らない。そのため`par`はyieldの地点にならない。最適化も、`par`をhandlerに触れない文として扱う (下の「handlerへの特殊化」)。その場で動く節の本体に`par`があれば、ほかの呼び出しと同じくunderの形にする (下の「`perform`と節の3つの形」)
+- `par` (`Call::Par`) はLIRと同じ命令で、テキストの形も同じである ([LIR](lir.md) の「LIRの命令」)。`call`、`apply`、`resume`と同じく`mask`を持てる (`mask [State] par (,) #0(f.1, g.2)`)。EPは`mask`のある`par`をほかの呼び出しと同じく包み、`mask`のない`par`はそのまま残す。子の`evv`は空で、子の`Panic`は子の底が運んで`par`の位置で起こし直すので、`par`は継続を作らない。そのため`par`はyieldの地点にならない。最適化も、`par`をhandlerに触れない文として扱う (下の「handlerへの特殊化」)。その場で動く節の本体に`par`があれば、ほかの呼び出しと同じくunderの形にする (下の「`perform`と節の3つの形」)
 - 関数は、名前、内部の関数かどうかの印 (`internal`。[LIR](lir.md)の「関数の ABI」)、一様な位置の始まり (`split`。[LIR](lir.md)の「関数の ABI」)、yieldしうるかの印 (`yields`。下の「`yields` の印」)、エントリの関数の印 (`clause`。[LIR](lir.md)の「エントリの関数の印」)、変数の表、`ret`と`ret_mark`、ブロックの列、スコープの表 (`scopes`。下の「位置」)を持つ。プログラムは、関数、エントリ、始めの関数 (`root`。ないこともある。下の「変換の規則」)、文字列の表、配置の表、構造体の形の表、エフェクトの表、ファイルの表、ソースの表 (`sources`)、Cの関数の表、Cのハンドルの型の表を持つ。externの行は、`extern`命令が持つ`ExternRef`と、プログラムのCの関数の表から引く (`Program::row`)。どちらもLIRと同じ欄で、LIRへの変換がそのまま写す (下の「Core IR から LIR への変換」)
 - ブロックの列の意味 (アトム、`con`、`jump`、`switch`、`unpack`、フィールドの束縛、消費と読む) は、LIR と同じである ([LIR](lir.md) の「ブロックの列」)。RC の命令、`box`、`unbox`、`tail` の項目は Core IR に当たらない。エフェクトの命令の引数は、ほかの呼び出しの引数と同じく消費である
 - Core IR は、[LIR](lir.md) の「構造の規則」のうち印のない部分に従う。R1〜R5、R6 の支配の半分、R7 と R8 のうち境界の検査でない部分である。下の「verifier」の引き継ぐ検査も受ける。境界の検査に従わないのは、translate と EP の出力が、box の挿入より前には境界に合わないためである
@@ -940,7 +940,7 @@ EPは次の不変条件を守る。yieldの地点で生きている文脈の変�
   - `yields` の印の立った `apply`
   - 再開する操作 (`once` と `multi`) の `Call::Clause`
   - `mask` 付きの呼び出し (下の「`mask` の包み」)。ただし `mask` 付きの `par` は除く
-- `par`は、`mask`があってもなくてもyieldの地点にしない。子は全域なので、子が親へyieldすることはないためである (上の「Core IRの命令」)
+- `par`は、`mask`があってもなくてもyieldの地点にしない。子の`evv`は空で、子の`Panic`の中断はyieldでないので、子が親へyieldすることはないためである (上の「Core IRの命令」)
 - `never` の操作の `Call::Clause` と extern は、yield の地点にしない。`never` の操作と `faults` の extern (失敗して中断を始めうる extern で、std の行では `Pure` でない `Panics` と `Effectful` の extern と同じ。[LIR](lir.md) の「巻き戻しの地点」) は中断を始めることがあるが、中断は継続を作らずに巻き戻しで進み、呼び出しの後には戻らない。`faults` でない extern は中断を始めない (下の「`never` の中断」と「IO の extern」)
 - 末尾の位置の呼び出し ([LIR](lir.md) の「末尾の位置の呼び出し」の、形だけで決まる定義) は、yield の地点にしない。呼ばれた側の yield は、そのまま呼び出し元へ返るためである。EP はこの定義を Core IR の上の写しで判定する。末尾の位置の `never` の操作の `clause` は、縮約が `tail clause` にする
 - yield の地点 `let x = <呼び出し>` の直後でブロックを切り、次の形にする

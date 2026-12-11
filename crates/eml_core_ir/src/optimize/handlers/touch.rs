@@ -51,7 +51,7 @@ fn touches_locally(function: &CoreFn, effect: u32) -> bool {
                         Call::Perform { effect: e, .. } => *e == effect,
                         Call::Handle { .. } | Call::Resume { .. } | Call::Clause { .. } => true,
                         Call::Apply { yields, .. } => *yields,
-                        // 子は全域なのでHに触れない
+                        // 子の`evv`は空で、子の`Panic`の中断はyieldでないので、Hに触れない (docs/spec/core-ir.mdの「yield の地点」)
                         Call::Direct(..) | Call::Par { .. } => false,
                     }
             }

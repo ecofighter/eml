@@ -480,7 +480,7 @@ fn print(s.0: obj) -> unit {
 
 /// 1つのworkerの右の子は親のフレームの中で動く。左の子は`spin`して`Atomic`の数が1になるのを待ち、それを1にするのは
 /// 右の子だけなので、runが終わるのは、worker 1が右の子を仕事として取り、`job`の`Door`で`eml$apply$1`に入ったとき
-/// だけである。`Door`がなければ内部の誤りで止まり、ほかの`Door`に入れば止まらない。子は全域だが、LIRはエフェクトに
+/// だけである。`Door`がなければ内部の誤りで止まり、ほかの`Door`に入れば止まらない。LIRはエフェクトに
 /// 型を付けないので、`Atomic`の行を書ける。
 #[test]
 fn a_right_child_taken_by_another_worker_enters_the_job_door() {

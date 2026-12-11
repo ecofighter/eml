@@ -118,6 +118,11 @@ fn every_extern_function_is_declared_once_in_std() {
         let method_bound = functions.is_empty();
         assert_eq!(row.held.len(), row.params.len(), "{}", row.name);
         let held_arrows = held_arrows(signature, row.held);
+        let callbacks = if row.purity == Purity::Panics {
+            callback_arrows(signature, row.held)
+        } else {
+            Vec::new()
+        };
         let last = last_outer_arrow(signature);
         for (id, ty) in signature.types.iter() {
             let TypeRefKind::Fn { row: effects, .. } = &ty.kind else {
@@ -144,6 +149,19 @@ fn every_extern_function_is_declared_once_in_std() {
                     RowRef::Open { .. } | RowRef::Error => false,
                 };
                 assert!(only_panic, "{} has an effect besides Panic", row.name);
+            } else if callbacks.contains(&id) && !held_arrows.contains(&id) {
+                let only_panic = match effects {
+                    RowRef::Omitted => true,
+                    RowRef::Closed { effects, .. } => effects.iter().all(|effect| {
+                        program[effect.effect].kind == EffectKind::Extern(Some(ExternEffect::Panic))
+                    }),
+                    RowRef::Open { .. } | RowRef::Error => false,
+                };
+                assert!(
+                    only_panic,
+                    "{} has an effect besides Panic on a callback",
+                    row.name
+                );
             } else {
                 let empty = match effects {
                     RowRef::Omitted => true,
@@ -183,6 +201,22 @@ fn held_arrows(signature: &Signature, held: &[bool]) -> Vec<eml_hir::TypeRefId> 
         };
         if held {
             arrows_in(signature, *param, &mut out);
+        }
+        spine = *ret;
+    }
+    out
+}
+
+/// 預からない引数の矢印の型そのもの。
+fn callback_arrows(signature: &Signature, held: &[bool]) -> Vec<eml_hir::TypeRefId> {
+    let mut out = Vec::new();
+    let mut spine = signature.ty;
+    for &held in held {
+        let TypeRefKind::Fn { param, ret, .. } = &signature.types[spine].kind else {
+            break;
+        };
+        if !held && matches!(signature.types[*param].kind, TypeRefKind::Fn { .. }) {
+            out.push(*param);
         }
         spine = *ret;
     }
