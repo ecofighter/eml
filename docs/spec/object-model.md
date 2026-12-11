@@ -1004,10 +1004,10 @@ token の表の項目は、`into_token` と `release_reuse` が添字を使い�
   4. 読む: workerが戻った後で、hostは`Control::exit_code() -> Option<i64>`を読む。終了コードの出どころはこれだけである。`exit`で終わったrunは捨てたので、hostは終わりの検査をしない
 - 止める語、worker の止める語、シグナルの語、見張りの語、`end` が伝えるのは「止めよ」「届けよ」「待っている」「終わった」の印だけで、ほかのメモリへの書き込みを公開する役はない。`code` は `end` に勝った者が書き、host が worker の戻りの後で読むので、順序の約束は要らない。そのため、どの読み書きも Relaxed で行い、`SeqCst` と `fence` は使わない
 - `poll`、`interrupt`、`terminate`、`end_run`、`clear_end`、`notice`、`take_notice`、`worker_bits`、シグナルの語と見張りの語の読み書き、`exit`、`exit_code`、`begin_run`、`clear`と確保量の加減と`over_budget`は、`verus!`の外の安全なコードで、値について何も約束しない。workerの止める語を作る`Control::new`と、語を写して渡す`Control::word(k)`は`verus!`の中にあり、`word(k)`と`Ctx::for_worker`は`k`が語の数より小さいことを前提に持つ。確保器が確保量を加減する関数と、`make`が確保の前に上限と比べる関数は、信頼の一覧のT1に入る (下の「`unsafe`の核」)
-- `eml_heap` は止める語だけを持ち、シグナルのハンドラを持たない。vstd だけに依存したままにするためである。ハンドラ (unix では SIGINT と SIGTERM のハンドラ、Windows ではコンソールの handler) は `eml_cli` が入れ、`Control::interrupt()` か `Control::terminate()` を呼ぶか、シグナルを保留にする ([スケジューラ](scheduler.md) の「上限と割り込み」)
+- `eml_heap`は止める語だけを持ち、シグナルのハンドラを持たない。vstdだけに依存したままにするためである。ハンドラ (unixではSIGINTとSIGTERMのハンドラ、Windowsではコンソールのhandler) は`eml_io`の`interrupt`モジュールが入れ、`Control::interrupt()`か`Control::terminate()`を呼ぶか、シグナルを保留にする ([スケジューラ](scheduler.md)の「上限と割り込み」)
 - シグナルの語の読み書きは次のとおりである。`defer(b)` は保留のビットを立て、`pending_signals()` は保留のビットを返す。`claim_signals()` は、保留でまだ中継していないビットを中継済みにして返すので、1回の保留を返すのは1回だけである。`settle(b)` は届けたビットの保留と中継済みを下ろす。`take_pending()` は語を 0 にして、保留だったビットを返す。`set_watched(b)` と `watched()` は見張りの語を書いて読む
 - 1つの`Control`を同時に使うrunは1つだけである。止める語、終わりの欄、`begin_run`は`Control`のものなので、同時に動く2つのrunは互いを止め、終わらせてしまう。`RunConfig`を写すと`Control`も分け合うので、写した設定で2つのrunを同時に動かさない。所有者の表は関わらない。どのrunのヒープも自分の表で数える
-- `eml run` の上限の既定の値は、`eml_cli::default_limits()` が決める ([スケジューラ](scheduler.md) の「上限と割り込み」)。上の表の既定の値 (`usize::MAX`) は `Limits::default()` のもので、`RunConfig::default()` とテストが使う
+- `eml run`の上限の既定の値は、`eml_runtime::process::default_limits()`が決める ([スケジューラ](scheduler.md)の「上限と割り込み」)。上の表の既定の値 (`usize::MAX`) は`Limits::default()`のもので、`RunConfig::new`とテストが使う
 
 ### 基本操作の契約
 

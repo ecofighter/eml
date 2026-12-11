@@ -70,9 +70,7 @@ fn the_modules_import_downwards() {
             graph
         });
     assert!(graph["sequence"].contains("drive"));
-    for old in [
-        "cells", "config", "error", "park", "doorbell", "driver", "counters",
-    ] {
+    for old in ["cells", "config", "error", "park", "driver", "counters"] {
         let named: Vec<&String> = graph
             .get(old)
             .into_iter()

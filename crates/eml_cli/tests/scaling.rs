@@ -5,6 +5,7 @@
 use std::fmt::Write;
 
 use eml_cli::{RunConfig, RunStats, RuntimeError};
+use eml_io::Clock;
 use eml_test_support::{capture, link, lir, run, run_stats, run_stats_on};
 
 /// 作ったLIRを検査モードで流す。
@@ -18,7 +19,7 @@ fn execute(program: &eml_lir::Trusted) -> (String, Result<RunStats, RuntimeError
 
 /// 検査モードの設定。止める理由を持つ`Control`を使い回さないよう、実行ごとに作る。
 fn checked() -> RunConfig {
-    RunConfig::default().with_debug_heap(true)
+    RunConfig::new(Clock::virtual_time()).with_debug_heap(true)
 }
 
 /// 正常に終わった実行の回数。生成したソースが意図どおりに走ったことを、出力でも確かめる。

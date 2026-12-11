@@ -5,6 +5,7 @@
 use eml_native::Arg;
 
 use eml_cabi::Linked;
+use eml_io::Clock;
 use eml_runtime::image::Options;
 
 use crate::common::native::{agree, call, clif, machine, native, options, program};
@@ -435,7 +436,7 @@ fn a_growing_heap_hits_the_memory_limit() {
                 max_bytes: 4 * 0x1_0000,
                 ..eml_heap::Limits::default()
             }));
-            let config = eml_runtime::RunConfig::default()
+            let config = eml_runtime::RunConfig::new(Clock::virtual_time())
                 .with_debug_heap(debug_heap)
                 .with_control(control);
             crate::common::native::execute(&program(&cons_loop(n)), &config).1

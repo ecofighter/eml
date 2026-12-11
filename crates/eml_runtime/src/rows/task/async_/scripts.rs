@@ -12,6 +12,7 @@ mod root {
     use std::sync::Mutex;
 
     use eml_heap::{Buffering, Checked, Ctx, HostRef, Owners, StdHost, Word};
+    use eml_io::Clock;
     use eml_sched::cells::{self, WOKE};
     use eml_sched::config::{RunConfig, Sched};
     use eml_sched::core::WorkerCore;
@@ -231,7 +232,7 @@ mod root {
             |_| Standard::of(Sched::InOrder, 0),
             vec![Box::new(enter) as Box<_>],
         );
-        let config = RunConfig::default();
+        let config = RunConfig::new(Clock::virtual_time());
         let host = host();
         // SAFETY: 筋書きは`cells`と核を、ループが開いた項の中で、その項の`Ctx`と核と、即値か行が返した語だけで使う。
         // driverは渡さない
@@ -417,7 +418,7 @@ mod root {
             |_| Standard::of(Sched::InOrder, 0),
             vec![Box::new(enter) as Box<_>],
         );
-        let config = RunConfig::default();
+        let config = RunConfig::new(Clock::virtual_time());
         let host = host();
         // SAFETY: 筋書きは`cells`と核を、ループが開いた項の中で、その項の`Ctx`と核と、即値か行が返した語だけで使う。
         // driverは渡さない
@@ -544,7 +545,7 @@ mod root {
             |_| Standard::of(Sched::InOrder, 0),
             vec![Box::new(enter) as Box<_>],
         );
-        let config = RunConfig::default();
+        let config = RunConfig::new(Clock::virtual_time());
         let host = host();
         // SAFETY: 筋書きは`cells`と核を、ループが開いた項の中で、その項の`Ctx`と核と、即値か行が返した語だけで使う。
         // driverは渡さない

@@ -2,6 +2,7 @@
 use std::sync::Arc;
 
 use eml_heap::{Buffering, Ctx, Fast, StdHost};
+use eml_io::Clock;
 use eml_runtime::image::{Door, Entrances, Image, NO_EFFECT, Options, Slice};
 use eml_runtime::run::run;
 use eml_runtime::{HostRef, JmpBuf, RunConfig, Seat};
@@ -84,7 +85,7 @@ fn frame_of_a_run(seat: Seat) -> [u64; 3] {
         std::path::PathBuf::new(),
         Buffering::Block,
     )));
-    let mut config = RunConfig::default();
+    let mut config = RunConfig::new(Clock::virtual_time());
     config.seat = seat;
     sized(|| {
         let mut argv = [0u64; 3];

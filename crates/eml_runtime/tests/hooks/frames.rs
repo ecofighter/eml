@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use eml_heap::{Buffering, Ctx, Fast, StdHost};
+use eml_io::Clock;
 use eml_prof::record::{Reader, Record};
 use eml_prof::{MAX_HZ, Recording};
 use eml_runtime::image::{Door, Entrances, Image, NO_EFFECT, Options, Slice};
@@ -78,7 +79,7 @@ fn leaf() {}
 
 /// `seat`のrunの入口を`door`にし、それが書いた語を返す。
 fn chain_of_a_run(seat: Seat) -> [u64; WORDS] {
-    let mut config = RunConfig::default();
+    let mut config = RunConfig::new(Clock::virtual_time());
     config.seat = seat;
     sized(|| {
         let mut argv = [0u64; WORDS];
@@ -227,7 +228,7 @@ fn the_runtime_closure_records_alone() {
     let out = Out::default();
     let recording = Recording::start(Box::new(out.clone()), MAX_HZ, &Phase::NAMES)
         .expect("the recording starts");
-    let config = RunConfig::default().with_prof(recording.sampler());
+    let config = RunConfig::new(Clock::virtual_time()).with_prof(recording.sampler());
     let argv = sized(|| {
         let mut argv = [&raw const out as usize as u64, 0];
         run_stub(&config, spin_until_sampled, &mut argv);

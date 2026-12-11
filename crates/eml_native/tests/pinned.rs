@@ -12,9 +12,9 @@ use std::thread::ThreadId;
 use std::time::Duration;
 
 use eml_heap::{HostRef, IoWaker};
+use eml_io::Clock;
 use eml_runtime::image::Options;
 use eml_runtime::{Finished, RunConfig, RuntimeError};
-use eml_sched::driver::Clock;
 use eml_sched::error::RunFault;
 use eml_sched::park::{DefaultPark, Park, ParkFactory, Pending, Progress};
 use eml_sched::{Control, Limits};
@@ -52,17 +52,15 @@ fn run_with(
 
 /// 仮想の時計で、workerを`workers`個持てるrunを1回行う。
 fn run(src: &str, workers: usize) -> (Vec<(String, ThreadId)>, Result<Finished, RuntimeError>) {
-    run_with(src, RunConfig::default().with_control(limits(workers)))
+    run_with(
+        src,
+        RunConfig::new(Clock::virtual_time()).with_control(limits(workers)),
+    )
 }
 
 /// 本物の時計で、workerを1つ持てるrunを1回行う。
 fn run_real(src: &str) -> (Vec<(String, ThreadId)>, Result<Finished, RuntimeError>) {
-    run_with(
-        src,
-        RunConfig::default()
-            .with_clock(Clock::Real)
-            .with_control(limits(1)),
-    )
+    run_with(src, RunConfig::new(Clock::real()).with_control(limits(1)))
 }
 
 fn texts(lines: &[(String, ThreadId)]) -> Vec<&str> {
@@ -363,10 +361,9 @@ main () =
     println \"pinned\")
   println \"main\"
 ";
-        for clock in [Clock::Virtual, Clock::Real] {
+        for clock in [Clock::virtual_time(), Clock::real()] {
             let log = Arc::new(Log::default());
-            let config = RunConfig::default()
-                .with_clock(clock)
+            let config = RunConfig::new(clock)
                 .with_control(limits(1))
                 .with_main_park(park(Mode::Runs, &log));
             let (lines, result) = run_with(src, config);
@@ -402,7 +399,7 @@ main () =
         let log = Arc::new(Log::default());
         let (lines, result) = run_with(
             src,
-            RunConfig::default()
+            RunConfig::new(Clock::virtual_time())
                 .with_control(limits(1))
                 .with_main_park(park(Mode::AtOnce, &log)),
         );
@@ -443,8 +440,7 @@ main () =
 /// 判定は抱えるのをやめた後なので、`Park`は少なくとも5回待っている。
 fn defers_the_verdict(src: &str, clock: Clock) {
     let log = Arc::new(Log::default());
-    let config = RunConfig::default()
-        .with_clock(clock)
+    let config = RunConfig::new(clock)
         .with_control(limits(1))
         .with_main_park(park(Mode::Holds(5), &log));
     let (lines, result) = run_with(src, config);
@@ -460,7 +456,7 @@ fn defers_the_verdict(src: &str, clock: Clock) {
 #[test]
 fn a_holding_park_defers_the_deadlock_verdict() {
     on_run_thread(|| {
-        defers_the_verdict(CHAN_DEADLOCK, Clock::Real);
+        defers_the_verdict(CHAN_DEADLOCK, Clock::real());
     })
 }
 
@@ -468,8 +464,8 @@ fn a_holding_park_defers_the_deadlock_verdict() {
 #[test]
 fn a_holding_park_defers_the_deadlock_verdict_on_the_virtual_clock() {
     on_run_thread(|| {
-        defers_the_verdict(CHAN_DEADLOCK, Clock::Virtual);
-        defers_the_verdict(ACCEPT_DEADLOCK, Clock::Virtual);
+        defers_the_verdict(CHAN_DEADLOCK, Clock::virtual_time());
+        defers_the_verdict(ACCEPT_DEADLOCK, Clock::virtual_time());
     })
 }
 
@@ -548,7 +544,7 @@ main () =
                 })
             })
         };
-        let config = RunConfig::default()
+        let config = RunConfig::new(Clock::virtual_time())
             .with_debug_heap(true)
             .with_control(limits(1))
             .with_main_park(factory);
@@ -649,7 +645,7 @@ main () =
                 })
             })
         };
-        let config = RunConfig::default()
+        let config = RunConfig::new(Clock::virtual_time())
             .with_debug_heap(true)
             .with_control(limits(1))
             .with_main_park(factory);
@@ -745,7 +741,7 @@ main () =
                     }
                 })
             };
-            let config = RunConfig::default()
+            let config = RunConfig::new(Clock::virtual_time())
                 .with_debug_heap(true)
                 .with_control(limits(1))
                 .with_main_park(factory);
@@ -779,8 +775,7 @@ main () =
   println \"main\"
 ";
         let log = Arc::new(Log::default());
-        let config = RunConfig::default()
-            .with_clock(Clock::Real)
+        let config = RunConfig::new(Clock::real())
             .with_control(limits(1))
             .with_main_park(park(Mode::Never, &log));
         let (lines, result) = run_with(src, config);
@@ -814,8 +809,7 @@ main () =
   Net.close s
   Async.await reader
 ";
-        let config = RunConfig::default()
-            .with_clock(Clock::Real)
+        let config = RunConfig::new(Clock::real())
             .with_control(limits(1))
             .with_main_park(Arc::new(|| Box::new(DefaultPark)));
         let (lines, result) = run_with(src, config);
@@ -951,8 +945,7 @@ main () =
 ";
             let sourced = Arc::new(AtomicBool::new(false));
             let runs = Arc::new(AtomicUsize::new(0));
-            let config = RunConfig::default()
-                .with_clock(Clock::Real)
+            let config = RunConfig::new(Clock::real())
                 .with_control(limits(1))
                 .with_main_park(fd_park(&sourced, &runs));
             let (lines, result) = run_with(src, config);
@@ -995,8 +988,7 @@ main () =
 ";
             let sourced = Arc::new(AtomicBool::new(false));
             let runs = Arc::new(AtomicUsize::new(0));
-            let config = RunConfig::default()
-                .with_clock(Clock::Real)
+            let config = RunConfig::new(Clock::real())
                 .with_control(limits(1))
                 .with_main_park(fd_park(&sourced, &runs));
             let (lines, result) = run_with(src, config);
@@ -1215,10 +1207,9 @@ main () =
   Async.await p
   println \"main \\{show (Async.await t)}\"
 ";
-        for clock in [Clock::Virtual, Clock::Real] {
+        for clock in [Clock::virtual_time(), Clock::real()] {
             let log = Arc::new(Log::default());
-            let config = RunConfig::default()
-                .with_clock(clock)
+            let config = RunConfig::new(clock)
                 .with_control(limits(2))
                 .with_main_park(park(Mode::Never, &log));
             let (lines, result) = run_with(src, config);
@@ -1262,7 +1253,7 @@ main () =
   Async.run_on_main (fn () -> println \"pinned\")
   println \"main\"
 ";
-        let config = RunConfig::default()
+        let config = RunConfig::new(Clock::virtual_time())
             .with_control(limits(2))
             .with_main_park(Arc::new(|| Box::new(DropPanicPark)));
         let (lines, result) = run_with(src, config);
@@ -1357,8 +1348,7 @@ main () =
   Net.close s
   Async.await reader
 ";
-            let config = RunConfig::default()
-                .with_clock(Clock::Real)
+            let config = RunConfig::new(Clock::real())
                 .with_control(limits(1))
                 .with_debug_heap(true);
             let options = Options {
@@ -1418,12 +1408,8 @@ main () =
                 max_bytes: 4 << 20,
                 ..Limits::default()
             }));
-            let (lines, result) = run_with(
-                src,
-                RunConfig::default()
-                    .with_clock(Clock::Real)
-                    .with_control(control),
-            );
+            let (lines, result) =
+                run_with(src, RunConfig::new(Clock::real()).with_control(control));
             assert_eq!(texts(&lines), Vec::<&str>::new());
             let error = result.unwrap_err();
             assert_eq!(error.to_string(), "the memory limit is exceeded in `grow`");
@@ -1441,7 +1427,7 @@ main : Unit -> <IO, Panic, Async.Async> Unit
 main () =
   Async.run_on_main (fn () -> println \"pinned\")
 ";
-            let config = RunConfig::default()
+            let config = RunConfig::new(Clock::virtual_time())
                 .with_control(limits(1))
                 .with_main_park(Arc::new(|| Box::new(FailingPark)));
             let (lines, result) = run_with(src, config);
@@ -1470,8 +1456,7 @@ main () =
 ";
             let log = Arc::new(Log::default());
             let control = limits(2);
-            let config = RunConfig::default()
-                .with_clock(Clock::Real)
+            let config = RunConfig::new(Clock::real())
                 .with_control(Arc::clone(&control))
                 .with_main_park(park(Mode::Runs, &log));
             let interrupter = {

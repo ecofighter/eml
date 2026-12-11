@@ -1,4 +1,4 @@
-//! プロファイル用のビルドの記録 (docs/spec/profile.mdの「コマンド」)。記録を始め、runのスレッドで
+//! プロファイル用のビルドの記録 (docs/spec/profile.mdの「コマンド」)。記録を始め、呼んだスレッドで
 //! `execute_with`を呼ぶ。そのコールバックが`Load`の記録を書く。runが入口のthunkを定義し終えてから、コードに入る前に
 //! 書くので、`Load`はその読み込みのコードのどの採取よりも前にある。
 
@@ -10,7 +10,7 @@ use eml_prof::{Recording, Refused};
 use eml_sched::run::Phase;
 
 use super::{Load, Profile, Profiled, Refusal};
-use crate::{Finished, HostRef, Linked, Options, RunConfig, RuntimeError, on_the_run_thread};
+use crate::{Finished, HostRef, Linked, Options, RunConfig, RuntimeError};
 
 /// `--prof`のrun。リンクの後に呼ぶ。だから記録が読む写像の一覧には、リンクしたライブラリが入る。ライブラリの初期化が
 /// SIGPROFを持てば、ここで断る。記録はrunがどう終わっても閉じる。runの`exit`の経路と実行時エラーも、ここへ戻る。
@@ -21,7 +21,6 @@ pub fn profile(
     config: &RunConfig,
     host: HostRef,
     options: Options,
-    on_a_started_thread: bool,
 ) -> Result<Profiled, Refusal> {
     let file = Box::new(Lazy {
         path: profile.file.clone(),
@@ -35,17 +34,7 @@ pub fn profile(
         .clone()
         .with_origins(true)
         .with_prof(recording.sampler());
-    let run = || record(program, linked, &config, host, options, &recording);
-    let (result, loaded) = if on_a_started_thread {
-        match on_the_run_thread(run) {
-            Ok((result, loaded)) => (Ok(result), loaded),
-            // runが始まらなかったので、`Load`の記録はない
-            Err(error) => (Err(error), Ok(())),
-        }
-    } else {
-        let (result, loaded) = run();
-        (Ok(result), loaded)
-    };
+    let (result, loaded) = record(program, linked, &config, host, options, &recording);
     let finished = recording.finish();
     Ok(Profiled {
         result,
@@ -74,28 +63,24 @@ pub fn record(
     (result, loaded)
 }
 
-/// 記録を始められなかった理由の終了コードとメッセージ。samplerのないtargetは使い方の誤りで、そのほかはこの実行の
-/// 失敗である (docs/spec/profile.mdの「コマンド」)。
+/// 記録を始められなかった理由のメッセージ。記録の失敗はどれも道具の失敗で、終了コードは2である
+/// (docs/spec/profile.mdの「コマンド」)。
 pub fn refusal(reason: &Refused) -> Refusal {
-    let (code, message) = match reason {
-        Refused::Unsupported => (2, "`--prof` is not supported on this machine".to_string()),
-        Refused::Owned => (
-            1,
-            "cannot record a profile: SIGPROF already has a handler".to_string(),
-        ),
-        Refused::Stack => (
-            1,
-            "cannot record a profile: the kernel's signal frame is too large".to_string(),
-        ),
+    let message = match reason {
+        Refused::Unsupported => "`--prof` is not supported on this machine".to_string(),
+        Refused::Owned => "cannot record a profile: SIGPROF already has a handler".to_string(),
+        Refused::Stack => {
+            "cannot record a profile: the kernel's signal frame is too large".to_string()
+        }
         Refused::Io(error) => match error
             .get_ref()
             .and_then(|inner| inner.downcast_ref::<Uncreated>())
         {
-            Some(uncreated) => (1, uncreated.to_string()),
-            None => (1, format!("cannot record a profile: {error}")),
+            Some(uncreated) => uncreated.to_string(),
+            None => format!("cannot record a profile: {error}"),
         },
     };
-    Refusal { code, message }
+    Refusal { message }
 }
 
 /// 最初の書き込みでFILEを作る出力。`Recording::start`はSIGPROFのハンドラを入れてから`Header`を書くので、記録を

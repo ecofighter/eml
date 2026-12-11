@@ -20,8 +20,9 @@ enum Reason {
     ReadsClock,
     /// 呼ぶ側が渡したdriverの安全なメソッドだけを呼び、語を読まない。
     CallsDriver,
-    /// `eml_io`の自前のdriverを作るか、呼ぶ側が作ったdriverを`sequence::run`に渡す。後者はその関数の`# Safety`が覆う。
-    /// どちらのdriverも、読み書きするのは出された`RawBuf`が貸す記憶だけで、どのビルドでも保留の鍵を断る。
+    /// `eml_io`の封じた`Timebase`から自前のdriverを作るか運ぶか、呼ぶ側が作ったdriverを`sequence::run`に渡す。後者は
+    /// その関数の`# Safety`が覆う。安全なコードはほかのdriverで`Made`を作れるが、`Made`を受け取る関数はない。どちらの
+    /// driverも、読み書きするのは出された`RawBuf`が貸す記憶だけで、どのビルドでも保留の鍵を断る。
     MakesDriver,
     /// 字句が同じ名前の別の型を名指し、項がその型を名指す。今はこの理由の項はない。
     #[expect(dead_code, reason = "no entry names another type of the same name now")]
@@ -72,6 +73,7 @@ const SAFE: &[(&str, Reason)] = &[
 const FIELDS: &[(&str, Reason)] = &[
     ("eml_cabi/src/lib.rs: CCall::bridge", Address),
     ("eml_cabi/src/lib.rs: CCall::callee", Address),
+    ("eml_io/src/clock.rs: Made::driver", MakesDriver),
     ("eml_native/src/jit.rs: Symbol::address", Address),
     ("eml_runtime/src/arch/aarch64.rs: JmpBuf::prev", Address),
     ("eml_runtime/src/arch/unsupported.rs: JmpBuf::prev", Address),

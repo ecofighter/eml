@@ -2,6 +2,7 @@
 //! `Load`の記録の中身はどのビルドにもあるので、その形のテストは両方のビルドで流れる。記録するテストは
 //! プロファイル用のビルドにだけある。
 use eml_cli::prof::Load;
+use eml_io::Clock;
 use eml_native::NativeMachine;
 use eml_runtime::RunConfig;
 use eml_test_support::{capture, link, lir};
@@ -15,7 +16,7 @@ main () = println \"hello\"
 /// `text`を出どころの表を求めて読み込んだマシン。
 fn loaded(text: &str) -> NativeMachine {
     let program = lir(text);
-    let config = RunConfig::default().with_origins(true);
+    let config = RunConfig::new(Clock::virtual_time()).with_origins(true);
     let mut machine = NativeMachine::new(&config, capture().into_ref());
     machine
         .load(&program, &link(&program))
@@ -96,39 +97,35 @@ fn a_malformed_load_is_refused() {
     }
 }
 
-/// 記録を始められない理由ごとの終了コードとメッセージ。samplerのないtargetは使い方の誤りで、そのほかは1である。
+/// 記録を始められない理由ごとのメッセージ。終了コードは、どれも2である (`eml run --prof`の失敗の終了コードは`tests/cli.rs`が確かめる)。
 #[cfg(eml_prof)]
 mod refusals {
     use eml_cli::prof::refusal;
     use eml_prof::Refused;
 
     #[test]
-    fn each_refusal_has_its_exit_code_and_message() {
+    fn each_refusal_has_its_message() {
         let cases = [
             (
                 Refused::Unsupported,
-                2,
                 "`--prof` is not supported on this machine",
             ),
             (
                 Refused::Owned,
-                1,
                 "cannot record a profile: SIGPROF already has a handler",
             ),
             (
                 Refused::Stack,
-                1,
                 "cannot record a profile: the kernel's signal frame is too large",
             ),
             (
                 Refused::Io(std::io::Error::other("no threads left")),
-                1,
                 "cannot record a profile: no threads left",
             ),
         ];
-        for (reason, code, message) in cases {
+        for (reason, message) in cases {
             let refused = refusal(&reason);
-            assert_eq!((refused.code, refused.message.as_str()), (code, message));
+            assert_eq!(refused.message, message);
         }
     }
 }
@@ -162,6 +159,7 @@ mod engine {
 
     use eml_cli::prof::{Load, record};
     use eml_cli::{Control, Limits};
+    use eml_io::Clock;
     use eml_native::Callee;
     use eml_prof::record::{Reader, Record, Sample, Walk};
     use eml_prof::{MAX_HZ, Recording};
@@ -255,7 +253,7 @@ main () = println (show (outer 3 + 1))
             workers: 1,
             ..Limits::default()
         }));
-        let config = RunConfig::default()
+        let config = RunConfig::new(Clock::virtual_time())
             .with_control(control)
             .with_origins(true)
             .with_prof(recording.sampler());
@@ -353,10 +351,9 @@ main () = println (show (outer 3 + 1))
     }
 }
 
-/// プロセスの最初のスレッドがメインのworkerを持つrun。macOSでは常にそうで、Linuxでは`gui-native`を組み込んだ`eml`が
-/// nativeのbackendを選んだときである。最初のスレッドのスタックの下端は、`/proc/self/maps`の`[stack]`の行で決まる
-/// (docs/spec/profile.mdの「登録の表」)。
-#[cfg(any(target_os = "macos", all(target_os = "linux", feature = "gui-native")))]
+/// プロセスの最初のスレッドがメインのworkerを持つrun。`eml run`ではどのビルドでもどのbackendでもそうである。Linuxでは、
+/// 最初のスレッドのスタックの下端は`/proc/self/maps`の`[stack]`の行で決まる (docs/spec/profile.mdの「登録の表」)。
+#[cfg(unix)]
 #[cfg(eml_prof)]
 mod first_thread {
     use std::path::Path;
@@ -382,19 +379,10 @@ main () =
   Stdin.close h
 ";
 
-    /// `dir`の`main.em`を、最初のスレッドがメインのworkerを持つrunで記録する。
+    /// `dir`の`main.em`のrunを記録する。メインのworkerは最初のスレッドで動く。
     fn start(dir: &Path) -> Child {
         Command::new(env!("CARGO_BIN_EXE_eml"))
-            .args([
-                "run",
-                "--workers",
-                "1",
-                "--gui",
-                "native",
-                "--prof",
-                "p.prof",
-                "main.em",
-            ])
+            .args(["run", "--workers", "1", "--prof", "p.prof", "main.em"])
             .current_dir(dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())

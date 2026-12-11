@@ -3,6 +3,7 @@
 #![cfg(not(miri))]
 use std::collections::{HashMap, HashSet};
 
+use eml_io::Clock;
 use eml_native::{LoadError, NativeMachine};
 use eml_runtime::RunConfig;
 
@@ -317,12 +318,12 @@ fn a_null_handle_panics() {
 fn a_linked_of_another_program_is_refused() {
     let program = eml_test_support::lir(ADD_FITS);
     let other = eml_test_support::lir(NEG);
-    let mut machine = NativeMachine::new(&RunConfig::default(), host());
+    let mut machine = NativeMachine::new(&RunConfig::new(Clock::virtual_time()), host());
     assert_eq!(
         machine.load(&program, &eml_test_support::link(&other)),
         Err(LoadError::LinkMismatch)
     );
-    let mut machine = NativeMachine::new(&RunConfig::default(), host());
+    let mut machine = NativeMachine::new(&RunConfig::new(Clock::virtual_time()), host());
     assert_eq!(
         machine.load(&program, &eml_cabi::Linked::default()),
         Err(LoadError::LinkMismatch)
@@ -400,7 +401,8 @@ fn the_lending_window_holds_only_lending_entries() {
     let (mut c_calls, mut lends, mut narrows, mut handles) = (0, 0, 0, 0);
     for source in SOURCES {
         let program = eml_test_support::lir(*source);
-        let mut machine = NativeMachine::new_with_clif(&RunConfig::default(), host());
+        let mut machine =
+            NativeMachine::new_with_clif(&RunConfig::new(Clock::virtual_time()), host());
         machine
             .load(&program, &eml_test_support::link(&program))
             .unwrap_or_else(|error| panic!("{error:?}"));

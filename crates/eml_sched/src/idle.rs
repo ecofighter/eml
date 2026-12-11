@@ -659,13 +659,14 @@ mod tests {
     use std::sync::Arc;
 
     use eml_heap::{Control, Limits, Word};
+    use eml_io::Clock;
     use eml_steps::idle::Effect as IdleEffect;
     use eml_steps::verdict::{Effect, Registered, RootFact};
 
     use super::perform;
     use crate::cells::CellRef;
     use crate::core::WorkerCore;
-    use crate::driver::Clock;
+    use crate::driver::RunClock;
     use crate::job::{Done, Job, Marked};
     use crate::policy::InOrder;
     use crate::run::{Parked, Risen, Run, Signs};
@@ -716,7 +717,12 @@ mod tests {
     #[test]
     fn the_verdict_reads_a_listed_job() {
         let control = Arc::new(Control::new(Limits::default()));
-        let run = Arc::new(Run::separate(control.clone(), 1, Clock::Real.start(), None));
+        let run = Arc::new(Run::separate(
+            control.clone(),
+            1,
+            RunClock::start(Clock::real()),
+            None,
+        ));
         let core = WorkerCore::new(0, InOrder, control, run.clone(), Arc::new(Signs::new(2)));
         let scope = CellRef::decode(0);
         let lists = || match perform(&core, &run, scope, Effect::Lists) {

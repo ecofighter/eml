@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use eml_heap::Fault;
+use eml_io::Clock;
 use eml_sched::config::{Finished, RunConfig, RunStats, Sched};
-use eml_sched::driver::Clock;
 use eml_sched::error::{RunFault, RuntimeError};
 use eml_sched::park::ParkFactory;
 use eml_sched::{Control, Limits, Stop};
@@ -39,19 +39,26 @@ fn a_park_factory_moves() {
 
 #[test]
 fn the_default_config_is_fast_with_a_fresh_unbounded_control() {
-    let config = RunConfig::default();
+    let config = RunConfig::new(Clock::virtual_time());
     assert!(!config.debug_heap);
     assert_eq!(config.control.limits(), Limits::default());
     assert_eq!(config.control.stop_bits(), 0);
     assert_eq!(config.control.bytes(), 0);
-    assert!(!Arc::ptr_eq(&config.control, &RunConfig::default().control));
+    assert!(!Arc::ptr_eq(
+        &config.control,
+        &RunConfig::new(Clock::virtual_time()).control
+    ));
 }
 
 #[test]
 fn with_debug_heap_sets_the_flag() {
-    assert!(RunConfig::default().with_debug_heap(true).debug_heap);
     assert!(
-        !RunConfig::default()
+        RunConfig::new(Clock::virtual_time())
+            .with_debug_heap(true)
+            .debug_heap
+    );
+    assert!(
+        !RunConfig::new(Clock::virtual_time())
             .with_debug_heap(true)
             .with_debug_heap(false)
             .debug_heap
@@ -60,21 +67,21 @@ fn with_debug_heap_sets_the_flag() {
 
 #[test]
 fn the_default_sched_is_in_order() {
-    assert_eq!(RunConfig::default().sched, Sched::InOrder);
+    assert_eq!(RunConfig::new(Clock::virtual_time()).sched, Sched::InOrder);
     assert_eq!(Sched::default(), Sched::InOrder);
-    let config = RunConfig::default().with_sched(Sched::Seeded(3));
+    let config = RunConfig::new(Clock::virtual_time()).with_sched(Sched::Seeded(3));
     assert_eq!(config.sched, Sched::Seeded(3));
     assert_eq!(config.with_sched(Sched::InOrder).sched, Sched::InOrder);
 }
 
-/// ライブラリの既定の時計は、すべてのタスクが待つときにだけ進む仮想の時計である (docs/spec/io.mdの「時計と driver」)。
+/// 設定は`new`に渡した時計を持ち、`with_clock`で替えられる (docs/spec/io.mdの「時計とdriver」)。
 #[test]
-fn the_default_clock_is_virtual() {
-    assert_eq!(RunConfig::default().clock, Clock::Virtual);
-    assert_eq!(Clock::default(), Clock::Virtual);
-    let config = RunConfig::default().with_clock(Clock::Real);
-    assert_eq!(config.clock, Clock::Real);
-    assert_eq!(config.with_clock(Clock::Virtual).clock, Clock::Virtual);
+fn the_config_keeps_the_clock_it_was_given() {
+    assert!(RunConfig::new(Clock::virtual_time()).clock.is_virtual());
+    assert!(!RunConfig::new(Clock::real()).clock.is_virtual());
+    let config = RunConfig::new(Clock::virtual_time()).with_clock(Clock::real());
+    assert!(!config.clock.is_virtual());
+    assert!(config.with_clock(Clock::virtual_time()).clock.is_virtual());
 }
 
 #[test]
@@ -84,7 +91,7 @@ fn with_control_replaces_the_control() {
         ..Limits::default()
     };
     let control = Arc::new(Control::new(limits));
-    let config = RunConfig::default().with_control(Arc::clone(&control));
+    let config = RunConfig::new(Clock::virtual_time()).with_control(Arc::clone(&control));
     assert!(Arc::ptr_eq(&config.control, &control));
     assert_eq!(config.control.limits(), limits);
 }
@@ -93,7 +100,7 @@ fn with_control_replaces_the_control() {
 /// runごとに新しい設定を作るのはこのためである。
 #[test]
 fn a_cloned_config_shares_its_control() {
-    let config = RunConfig::default().with_debug_heap(true);
+    let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
     let copy = config.clone();
     assert!(Arc::ptr_eq(&config.control, &copy.control));
     assert!(copy.debug_heap);
@@ -176,11 +183,12 @@ fn leaks_are_displayed_with_the_object_counts() {
 // 設定の記録の欄は、プロファイル用のビルドにだけある
 #[cfg(eml_prof)]
 mod prof {
+    use eml_io::Clock;
     use eml_sched::config::RunConfig;
 
     /// 既定の設定のrunは、どのworkerも登録しない (docs/spec/native.mdの「プロファイルの登録」)。
     #[test]
     fn the_default_has_no_sampler() {
-        assert!(RunConfig::default().prof.is_none());
+        assert!(RunConfig::new(Clock::virtual_time()).prof.is_none());
     }
 }

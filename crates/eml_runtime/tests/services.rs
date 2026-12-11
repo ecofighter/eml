@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use eml_heap::{Buffering, CTX_FAULT, Checked, Control, Ctx, Fast, Mode, StdHost, Word};
+use eml_io::Clock;
 use eml_runtime::image::{CAUSE_PURE, NO_FILE, RAISE_BOTTOM, at_word};
 use eml_runtime::image::{
     Door, ENTRY_AT, Entrances, FnRow, Image, NO_EFFECT, Options, RAISE_NONE, SiteRow, Slice, Str,
@@ -36,7 +37,7 @@ fn run_f(sites: &[SiteRow], thunk: Thunk, argv: &mut [u64]) -> Result<Finished, 
 }
 
 fn run_f_here(sites: &[SiteRow], thunk: Thunk, argv: &mut [u64]) -> Result<Finished, RuntimeError> {
-    run_f_seated::<Fast>(sites, thunk, argv, &RunConfig::default())
+    run_f_seated::<Fast>(sites, thunk, argv, &RunConfig::new(Clock::virtual_time()))
 }
 
 /// `run_f_here`を`config`の席で、モード`M`で走らせる。
@@ -215,7 +216,7 @@ fn a_parked_panic_reports_its_text() {
                 &SITES,
                 panic_and_raise::<M>,
                 &mut argv,
-                &RunConfig::default(),
+                &RunConfig::new(Clock::virtual_time()),
             )
         })
         .unwrap_err();
@@ -294,7 +295,7 @@ mod fatal {
     /// 安全点で止まったworker 0の関数を名指す (docs/spec/native.mdの「実行の始めと終わり」)。
     #[test]
     fn an_interrupt_in_a_separate_run_names_the_function() {
-        let mut config = RunConfig::default();
+        let mut config = RunConfig::new(Clock::virtual_time());
         config.seat = Seat::Separate;
         let (started, done) = (AtomicBool::new(false), AtomicBool::new(false));
         let error = std::thread::scope(|scope| {

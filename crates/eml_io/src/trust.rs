@@ -5,9 +5,15 @@
 /// `include_str!` は cfg に依らないので、別の OS 向けのファイルも読む。
 const FILES: &[(&str, &str)] = &[
     ("lib.rs", include_str!("lib.rs")),
+    ("clock.rs", include_str!("clock.rs")),
+    ("doorbell.rs", include_str!("doorbell.rs")),
     ("flag.rs", include_str!("flag.rs")),
     ("hosts.rs", include_str!("hosts.rs")),
+    ("interrupt/mod.rs", include_str!("interrupt/mod.rs")),
+    ("interrupt/unix.rs", include_str!("interrupt/unix.rs")),
+    ("interrupt/windows.rs", include_str!("interrupt/windows.rs")),
     ("mask.rs", include_str!("mask.rs")),
+    ("memory.rs", include_str!("memory.rs")),
     ("real.rs", include_str!("real.rs")),
     ("driver/mod.rs", include_str!("driver/mod.rs")),
     ("driver/backend.rs", include_str!("driver/backend.rs")),
@@ -36,7 +42,11 @@ const SKIPPED: &[&str] = &["trust.rs"];
 
 /// `unsafe` を持ち、先頭に `#![allow(unsafe_code)]` を置くファイル。
 const UNSAFE_FILES: &[&str] = &[
+    "doorbell.rs",
+    "interrupt/unix.rs",
+    "interrupt/windows.rs",
     "mask.rs",
+    "memory.rs",
     "test.rs",
     "threads.rs",
     "sys/unix.rs",

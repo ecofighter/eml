@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use eml_extern::ExternRef;
+use eml_io::Clock;
 use eml_lir::{Call, Prim, Program, Rhs, StmtKind, TermKind, Trusted};
 use eml_native::rows::{self, Lowering};
 use eml_native::{Callee, Frame, NativeMachine, Origins, Role, SourceKind};
@@ -15,7 +16,7 @@ use crate::common::native::{host, program};
 /// 速いモードと検査モードの、`origins`を`origins`にした設定。
 fn configs(origins: bool) -> [RunConfig; 2] {
     [false, true].map(|checked| {
-        RunConfig::default()
+        RunConfig::new(Clock::virtual_time())
             .with_debug_heap(checked)
             .with_origins(origins)
     })

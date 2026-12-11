@@ -12,9 +12,9 @@ use eml_cabi::Linked;
 use eml_heap::{
     Completion, Done, HandleBin, IoDriver, IoHandle, IoWaker, Op, OpKey, RawBuf, Submit,
 };
+use eml_io::Clock;
 use eml_runtime::{Finished, RunConfig};
 use eml_sched::config::Sched;
-use eml_sched::driver::Clock;
 use eml_sched::{Control, Limits};
 use eml_test_support::capture;
 
@@ -30,7 +30,7 @@ unsafe fn run_driven<D: IoDriver + Send + 'static>(
     checked: bool,
     driver: Box<D>,
 ) -> (String, Finished) {
-    let config = RunConfig::default().with_debug_heap(checked);
+    let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(checked);
     let host = capture();
     let out = host.output();
     // SAFETY: 呼ぶ側の約束
@@ -53,7 +53,7 @@ unsafe fn run_driven<D: IoDriver + Send + 'static>(
 fn run_plain(program: &eml_lir::Trusted) -> (String, Finished) {
     let host = capture();
     let out = host.output();
-    let config = RunConfig::default().with_debug_heap(true);
+    let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
     let finished = eml_test_support::execute(program, &Linked::default(), &config, host.into_ref())
         .unwrap_or_else(|error| panic!("{error}"));
     (out.contents(), finished)
@@ -825,7 +825,7 @@ main () =
     let counts: Vec<_> = [1, 2, 3]
         .into_iter()
         .map(|seed| {
-            let config = RunConfig::default()
+            let config = RunConfig::new(Clock::virtual_time())
                 .with_debug_heap(true)
                 .with_sched(Sched::Seeded(seed));
             let (out, stats) = execute(&program, &config);
@@ -1271,8 +1271,7 @@ fn run_exec(src: &str, workers: usize, sched: Sched) -> (String, Finished) {
         std::env::temp_dir(),
         eml_heap::Buffering::Block,
     );
-    let config = RunConfig::default()
-        .with_clock(Clock::Real)
+    let config = RunConfig::new(Clock::real())
         .with_debug_heap(true)
         .with_sched(sched)
         .with_control(control);
@@ -1370,9 +1369,9 @@ main () =
   Net.close a
   println got
 ";
-    let (alone, _) = run_on(src, 1, RunConfig::default());
+    let (alone, _) = run_on(src, 1, RunConfig::new(Clock::virtual_time()));
     assert_eq!(alone, "hello\n");
-    let (out, finished) = run_on(src, 2, RunConfig::default());
+    let (out, finished) = run_on(src, 2, RunConfig::new(Clock::virtual_time()));
     assert_eq!(out, alone);
     assert!(finished.placed_tasks >= 1, "{finished:?}");
 }
@@ -1403,9 +1402,9 @@ main () =
   Net.close (Async.await t)
   println \"\\{String.decode buf} \\{show (Bytes.length rest)}\"
 ";
-    let (alone, _) = run_on(src, 1, RunConfig::default());
+    let (alone, _) = run_on(src, 1, RunConfig::new(Clock::virtual_time()));
     assert_eq!(alone, "bye 0\n");
-    let (out, finished) = run_on(src, 2, RunConfig::default());
+    let (out, finished) = run_on(src, 2, RunConfig::new(Clock::virtual_time()));
     assert_eq!(out, alone);
     assert!(finished.placed_tasks >= 1, "{finished:?}");
 }
@@ -1434,9 +1433,9 @@ main () =
   Net.close (Async.await t)
   println (show (Bytes.length buf))
 ";
-    let (alone, _) = run_on(src, 1, RunConfig::default());
+    let (alone, _) = run_on(src, 1, RunConfig::new(Clock::virtual_time()));
     assert_eq!(alone, "0\n");
-    let (out, finished) = run_on(src, 2, RunConfig::default());
+    let (out, finished) = run_on(src, 2, RunConfig::new(Clock::virtual_time()));
     assert_eq!(out, alone);
     assert!(finished.placed_tasks >= 1, "{finished:?}");
 }
@@ -1476,9 +1475,7 @@ main () =
 ";
     let (done, ran) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let config = RunConfig::default()
-            .with_clock(eml_sched::driver::Clock::Real)
-            .with_sched(Sched::InOrder);
+        let config = RunConfig::new(eml_io::Clock::real()).with_sched(Sched::InOrder);
         let _ = done.send(run_on(src, 2, config));
     });
     let (out, finished) = ran
@@ -1523,9 +1520,7 @@ main () =
 ";
     let (done, ran) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let config = RunConfig::default()
-            .with_clock(eml_sched::driver::Clock::Real)
-            .with_sched(Sched::InOrder);
+        let config = RunConfig::new(eml_io::Clock::real()).with_sched(Sched::InOrder);
         let _ = done.send(run_on(src, 2, config));
     });
     let (out, finished) = ran
@@ -1592,9 +1587,7 @@ main () =
 ";
     let (done, ran) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let config = RunConfig::default()
-            .with_clock(eml_sched::driver::Clock::Real)
-            .with_sched(Sched::InOrder);
+        let config = RunConfig::new(eml_io::Clock::real()).with_sched(Sched::InOrder);
         let _ = done.send(run_on(src, 2, config));
     });
     let (out, finished) = ran
@@ -1639,11 +1632,7 @@ main () =
 ";
     let (done, ran) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let real = || {
-            RunConfig::default()
-                .with_clock(eml_sched::driver::Clock::Real)
-                .with_sched(Sched::InOrder)
-        };
+        let real = || RunConfig::new(eml_io::Clock::real()).with_sched(Sched::InOrder);
         let _ = done.send((run_on(src, 1, real()), run_on(src, 2, real())));
     });
     let ((alone, _), (out, finished)) = ran
@@ -1691,11 +1680,7 @@ main () =
 ";
     let (done, ran) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let real = || {
-            RunConfig::default()
-                .with_clock(eml_sched::driver::Clock::Real)
-                .with_sched(Sched::InOrder)
-        };
+        let real = || RunConfig::new(eml_io::Clock::real()).with_sched(Sched::InOrder);
         let _ = done.send((run_on(src, 1, real()), run_on(src, 2, real())));
     });
     let ((alone, _), (out, finished)) = ran
@@ -1743,9 +1728,7 @@ main () =
 ";
     let (done, ran) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let config = RunConfig::default()
-            .with_clock(eml_sched::driver::Clock::Real)
-            .with_sched(Sched::InOrder);
+        let config = RunConfig::new(eml_io::Clock::real()).with_sched(Sched::InOrder);
         let _ = done.send(run_on(src, 2, config));
     });
     let (out, finished) = ran
@@ -1788,11 +1771,7 @@ main () =
 ";
     let (done, ran) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let real = || {
-            RunConfig::default()
-                .with_clock(eml_sched::driver::Clock::Real)
-                .with_sched(Sched::InOrder)
-        };
+        let real = || RunConfig::new(eml_io::Clock::real()).with_sched(Sched::InOrder);
         let _ = done.send((run_on(src, 1, real()), run_on(src, 2, real())));
     });
     let ((alone, _), (out, finished)) = ran
@@ -1997,7 +1976,7 @@ fn main() -> unit {
 #[test]
 fn a_failed_run_quiesces_its_driver() {
     let (driver, quiesces) = FakeDriver::new(true);
-    let config = RunConfig::default().with_debug_heap(true);
+    let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
     // SAFETY: R-3: `FakeDriver`は完了を返さず、貸された記憶に書かない
     let (_, result) = unsafe { run_driven_with(&divides_by_zero(), &config, driver) };
     assert_eq!(
@@ -2020,7 +1999,7 @@ main () = Net.close_listener (Net.listen \"127.0.0.1\" 0)
 #[test]
 fn a_failing_driver_breaks_the_run() {
     let (driver, _) = FakeDriver::new(true);
-    let config = RunConfig::default().with_debug_heap(true);
+    let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
     // SAFETY: R-3: `FakeDriver`は完了を返さず、貸された記憶に書かない
     let (_, result) =
         unsafe { run_driven_with(&eml_test_support::lir(WAITS_ON_A_LISTEN), &config, driver) };
@@ -2252,7 +2231,7 @@ impl IoDriver for BudgetDriver {
 fn every_quiesce_gets_the_job_budget() {
     let quiesced = |budget: Option<Duration>, program: &eml_lir::Trusted| {
         let (driver, jobs) = BudgetDriver::new(true);
-        let config = RunConfig::default().with_debug_heap(true);
+        let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
         let config = match budget {
             Some(budget) => config.with_job_budget(budget),
             None => config,
@@ -2283,7 +2262,7 @@ mod kept {
         let dropped = Arc::clone(&driver.dropped);
         let program = eml_test_support::lir(WAITS_ON_A_LISTEN);
         eml_test_support::on_run_thread(|| {
-            let config = RunConfig::default().with_debug_heap(true);
+            let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
             // SAFETY: R-3: `FakeDriver`は完了を返さず、貸された記憶に書かない
             let mut machine = unsafe {
                 eml_native::NativeMachine::with_driver(&config, native::host(), Box::new(driver))
@@ -2309,7 +2288,7 @@ mod kept {
     /// `exit`で終わったrunは、静止の後に操作が残っても終了コードを返す (docs/spec/io.mdの「時計とdriver」)。
     fn exit_keeps_its_code(src: &str) {
         let (driver, _) = BudgetDriver::new(false);
-        let config = RunConfig::default().with_debug_heap(true);
+        let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
         // SAFETY: R-3: `BudgetDriver`は完了を返さず、貸された記憶に書かない
         let (_, result) = unsafe { run_driven_with(&eml_test_support::lir(src), &config, driver) };
         let finished = result.unwrap_or_else(|error| panic!("{error}"));
@@ -2391,8 +2370,7 @@ main () =
                 workers: 2,
                 ..eml_sched::Limits::default()
             }));
-            let config = RunConfig::default()
-                .with_clock(eml_sched::driver::Clock::Real)
+            let config = RunConfig::new(eml_io::Clock::real())
                 .with_sched(Sched::InOrder)
                 .with_debug_heap(true)
                 .with_control(control);

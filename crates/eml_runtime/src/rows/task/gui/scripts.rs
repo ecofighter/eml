@@ -11,6 +11,7 @@ mod workers {
     use std::sync::Mutex;
 
     use eml_heap::{Checked, Ctx, Owners, Word};
+    use eml_io::Clock;
     use eml_sched::cells::WOKE;
     use eml_sched::config::{RunConfig, Sched, Seat};
     use eml_sched::core::WorkerCore;
@@ -47,7 +48,7 @@ mod workers {
     /// 筋書きは`cells`と核を、ループが開いた項の中で、その項の`Ctx`と核と、即値か行が返した語だけで使う。
     unsafe fn ran(scripts: Vec<Box<Enter<'_, Checked, Standard>>>, seat: Seat) {
         let scripts = Scripts::new(|_| Standard::of(Sched::InOrder, 0), scripts);
-        let mut config = RunConfig::default();
+        let mut config = RunConfig::new(Clock::virtual_time());
         config.seat = seat;
         let host = host();
         // SAFETY: 呼ぶ側の約束。driverは渡さない

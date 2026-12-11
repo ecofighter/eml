@@ -16,10 +16,10 @@ use std::time::Duration;
 use std::any::Any;
 
 use eml_heap::{Checked, Ctx, Op, Word};
+use eml_io::Clock;
 use eml_sched::cells::{self, CellRef, Made};
 use eml_sched::config::{RunConfig, Seat};
 use eml_sched::core::WorkerCore;
-use eml_sched::driver::Clock;
 use eml_sched::error::RunFault;
 use eml_sched::job::{EntryKind, Item, Root};
 use eml_sched::policy::{InOrder, Point, ShellPoint};
@@ -47,9 +47,7 @@ fn stopped(worker: u32, fault: RunFault) -> Option<Stopped> {
 
 /// workerが`n`個の、合わせた席の設定。
 fn merged(n: usize, clock: Clock) -> RunConfig {
-    RunConfig::default()
-        .with_control(control(n))
-        .with_clock(clock)
+    RunConfig::new(clock).with_control(control(n))
 }
 
 /// 渡されたdriverのrunのタスクの操作は、worker 0の核が持つそのdriverに出し、`Look`がそこから完了を集める。
@@ -88,7 +86,7 @@ fn an_injected_driver_hosts_on_worker_0() {
         }
         Ok(())
     });
-    let outcome = run_config(&scripts, &merged(1, Clock::Virtual), Some(driver));
+    let outcome = run_config(&scripts, &merged(1, Clock::virtual_time()), Some(driver));
     assert_eq!(outcome.stop, None);
     assert!(answered.load(Ordering::SeqCst));
     assert_eq!(seen.submits.load(Ordering::SeqCst), 1);
@@ -108,7 +106,7 @@ fn an_injected_driver_with_two_workers_does_not_start() {
             Ok(())
         };
         let scripts = many(n + 1, InOrder, &enter);
-        let config = merged(n, Clock::Virtual).with_seat(seat);
+        let config = merged(n, Clock::virtual_time()).with_seat(seat);
         let outcome = run_config(&scripts, &config, Some(driver));
         assert_eq!(
             outcome.stop,
@@ -144,7 +142,7 @@ fn a_driver_failure_ends_the_run() {
         }
         Ok(())
     });
-    let outcome = run_config(&scripts, &merged(1, Clock::Virtual), Some(driver));
+    let outcome = run_config(&scripts, &merged(1, Clock::virtual_time()), Some(driver));
     assert_eq!(
         outcome.stop,
         stopped(0, RunFault::Driver("the fake driver failed".to_string()))
@@ -172,7 +170,7 @@ fn quiescence_waits_for_the_job_budget() {
         }
         Ok(())
     });
-    let config = merged(1, Clock::Virtual).with_job_budget(Duration::from_millis(123));
+    let config = merged(1, Clock::virtual_time()).with_job_budget(Duration::from_millis(123));
     let outcome = run_config(&scripts, &config, Some(driver));
     assert_eq!(outcome.stop, None);
     assert_eq!(
@@ -220,7 +218,11 @@ fn the_virtual_driver_lives_on_worker_0() {
         }
         Ok(())
     };
-    let outcome = run_config(&many(2, InOrder, &enter), &merged(2, Clock::Virtual), None);
+    let outcome = run_config(
+        &many(2, InOrder, &enter),
+        &merged(2, Clock::virtual_time()),
+        None,
+    );
     assert_eq!(outcome.stop, None);
     assert!(ran.load(Ordering::SeqCst));
     assert_eq!(*ran_on.lock().unwrap(), *host.lock().unwrap());
@@ -274,7 +276,11 @@ fn a_hosted_operation_completes_on_its_owner() {
         }
         Ok(())
     };
-    let outcome = run_config(&many(2, InOrder, &enter), &merged(2, Clock::Virtual), None);
+    let outcome = run_config(
+        &many(2, InOrder, &enter),
+        &merged(2, Clock::virtual_time()),
+        None,
+    );
     assert_eq!(outcome.stop, None);
     assert!(ran.load(Ordering::SeqCst));
     assert_eq!(resumed_on.load(Ordering::SeqCst), 1);
@@ -365,7 +371,11 @@ fn a_forwarded_cancel_reaches_the_host() {
         }
         Ok(())
     };
-    let outcome = run_config(&many(2, hook, &enter), &merged(2, Clock::Virtual), None);
+    let outcome = run_config(
+        &many(2, hook, &enter),
+        &merged(2, Clock::virtual_time()),
+        None,
+    );
     assert_eq!(outcome.stop, None);
 }
 
@@ -399,7 +409,11 @@ fn a_forward_after_the_hosts_loop_is_never_lent() {
         }
         Ok(())
     };
-    let outcome = run_config(&many(2, hook, &enter), &merged(2, Clock::Virtual), None);
+    let outcome = run_config(
+        &many(2, hook, &enter),
+        &merged(2, Clock::virtual_time()),
+        None,
+    );
     assert_eq!(outcome.stop, None);
     assert!(!ran.load(Ordering::SeqCst));
     assert_eq!(outcome.retired.len(), 2);
@@ -521,7 +535,7 @@ fn each_worker_makes_its_driver_on_first_need() {
     };
     let outcome = run_config(
         &many(2, hook.clone(), &enter),
-        &merged(2, Clock::Real),
+        &merged(2, Clock::real()),
         None,
     );
     assert!(made.iter().all(|made| made.load(Ordering::SeqCst)));
@@ -689,7 +703,7 @@ fn an_accepted_stream_is_adopted_by_its_first_user() {
                 *client.lock().unwrap() = Some(c);
             }
         });
-        let outcome = run_config(&many(2, hook, &enter), &merged(2, Clock::Real), None);
+        let outcome = run_config(&many(2, hook, &enter), &merged(2, Clock::real()), None);
         connect.open();
         write.open();
         outcome
@@ -799,7 +813,7 @@ fn a_completion_collected_after_a_plain_wake_is_run() {
             }
             connected.open();
         });
-        let outcome = run_config(&many(2, hook, &enter), &merged(2, Clock::Real), None);
+        let outcome = run_config(&many(2, hook, &enter), &merged(2, Clock::real()), None);
         connect.open();
         outcome
     });
@@ -896,7 +910,7 @@ fn a_handle_dropped_for_an_awake_host_is_closed() {
         }
         Ok(())
     };
-    let outcome = run_config(&many(2, hook, &enter), &merged(2, Clock::Real), None);
+    let outcome = run_config(&many(2, hook, &enter), &merged(2, Clock::real()), None);
     let after = after.lock().unwrap();
     assert!(
         before(
@@ -988,7 +1002,11 @@ fn a_handle_dropped_during_the_verdict_is_closed() {
         }
         Ok(())
     };
-    let outcome = run_config(&many(2, hook, &enter), &merged(2, Clock::Virtual), None);
+    let outcome = run_config(
+        &many(2, hook, &enter),
+        &merged(2, Clock::virtual_time()),
+        None,
+    );
     let after = after.lock().unwrap();
     assert!(
         before(

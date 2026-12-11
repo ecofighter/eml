@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use eml_heap::{Ctx, Frozen, HostRef};
 use eml_sched::config::{Finished, RunConfig, Seat};
-use eml_sched::driver::{Clock, DriverKind};
 use eml_sched::error::{CodeAt, RunFault, RuntimeError};
 use eml_sched::exec::{Halt, Place};
 use eml_sched::sequence::{self, Carried, Outcome, Start};
@@ -174,10 +173,9 @@ impl<M: Engine> Session<M> {
             merged: true,
             sched: config.sched,
             n,
-            drivers: match config.clock {
-                Clock::Real => DriverKind::Real,
-                Clock::Virtual => DriverKind::Virtual,
-            },
+            // セッションのrunは受け継いだ基準で動くので、driverの種類もその基準から読み、このrunの`config.clock`は読まない
+            // (docs/spec/io.mdの「時計とdriver」)
+            drivers: carried.clock.kind(),
             session: Mutex::new(Some((ctx, self.marked))),
             // セッションのrunは記録しない (docs/spec/native.mdの「プロファイルの登録」)
             #[cfg(eml_prof)]
@@ -435,6 +433,7 @@ fn release<M: Engine>(ctx: &mut Ctx<M>, census: Census) -> Result<(), RuntimeErr
 #[cfg(test)]
 mod tests {
     use eml_heap::{Fault, HeapError, Stop};
+    use eml_io::Clock;
 
     use super::*;
 
@@ -499,8 +498,9 @@ mod tests {
     #[cfg(not(miri))]
     mod carried {
         use eml_heap::{Buffering, Checked, Fast, StdHost, Word};
+        use eml_io::Timebase;
         use eml_sched::driver::RunClock;
-        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::time::Duration;
 
         use super::*;
         use crate::image::Door;
@@ -516,22 +516,23 @@ mod tests {
         ) {
         }
 
-        /// セッションが次のrunに渡す仮想の時計。
-        fn clock<M: Engine>(session: &Session<M>) -> Arc<AtomicU64> {
+        /// セッションが次のrunに渡す時間の基準。
+        fn clock<M: Engine>(session: &Session<M>) -> Arc<dyn Timebase> {
             match &session
                 .carried
                 .as_ref()
                 .expect("the session holds its clock")
                 .clock
             {
-                RunClock::Virtual(clock) => Arc::clone(clock),
+                RunClock::Made(clock) if clock.is_virtual() => Arc::clone(clock),
                 other => panic!("not a virtual clock: {:?}", other.kind()),
             }
         }
 
-        /// 仮想の時計のセッションは、どのrunにも同じ時計を渡し、runはそれを返す。時計を進めておくと、2つのrunの後も
-        /// 同じ時計がその時刻を持つ。runごとに時計を作り直せば、別の`Arc`が0から始まる。2つのモードで、16 MiBの
-        /// 呼ぶスレッドで流す。
+        /// 仮想の時計のセッションは、どのrunにも同じ時間の基準を渡し、runはそれを返す。基準の時刻は外から決められない
+        /// ので、基準が作ったテストのdriverの`wait`で40 msまで進めておく。2つのrunの後も、同じ基準がその時刻を持ち、
+        /// 時刻は戻らない。runごとに基準を作り直せば、別の`Arc`が0から始まる。2つのモードで、16 MiBの呼ぶスレッドで
+        /// 流す。
         #[test]
         fn a_session_carries_its_clock_across_runs() {
             carries::<Checked>(true);
@@ -549,10 +550,14 @@ mod tests {
                             std::path::PathBuf::new(),
                             Buffering::Block,
                         )));
-                        let config = RunConfig::default().with_debug_heap(debug_heap);
+                        let config =
+                            RunConfig::new(Clock::virtual_time()).with_debug_heap(debug_heap);
                         let mut session = Session::<M>::new(&config, host.clone());
                         let first = clock(&session);
-                        first.store(40, Ordering::Relaxed);
+                        let mut made = first.driver(None).expect("the test driver is made");
+                        made.driver.wait(Some(40)).expect("the test driver waits");
+                        drop(made);
+                        assert_eq!(first.now(), Duration::from_millis(40));
                         let mut argv = [Word::UNIT.bits() as u64];
                         let entrances = Entrances {
                             main: Door {
@@ -577,7 +582,7 @@ mod tests {
                             assert!(ran.is_ok(), "{ran:?}");
                             let carried = clock(&session);
                             assert!(Arc::ptr_eq(&first, &carried));
-                            assert_eq!(carried.load(Ordering::Relaxed), 40);
+                            assert_eq!(carried.now(), Duration::from_millis(40));
                         }
                         assert_eq!(session.close(Census::Check), Ok(()));
                     })
@@ -637,7 +642,8 @@ mod tests {
                     .stack_size(16 << 20)
                     .spawn_scoped(scope, || {
                         let host = sink();
-                        let config = RunConfig::default().with_debug_heap(debug_heap);
+                        let config =
+                            RunConfig::new(Clock::virtual_time()).with_debug_heap(debug_heap);
                         let mut session = Session::<M>::new(&config, host.clone());
                         let drops = Arc::new(AtomicUsize::new(0));
                         let ctx = session.ctx.as_mut().unwrap();

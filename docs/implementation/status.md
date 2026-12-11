@@ -163,7 +163,7 @@
 - feature `gui-native`で組んだWindowsの`eml`は、WinUIのbackendがuser32.dllを`raw-dylib`でつなぐ ([配布とGUIの前提](distribution.md))。user32.dllを読み込んだプロセスには、Windows 10まではOSがログオフとシャットダウンの事象を送らないので、そのビルドで`Terminate`を起こすのはコンソールを閉じることだけである。既定のビルドがuser32.dllを読み込むかは確かめていない。本物の閉じる事象を送るテストはなく、handlerの判断の関数と返らないことを単体テストで確かめる ([スケジューラ](../spec/scheduler.md)の「上限と割り込み」)
 - 本物の driver の epoll と kqueue の backend は、ソケットを1回だけ edge で登録して以後変えない。1回の待ちは、知らせのあった操作とスレッドの答えが当たった操作にだけ触れるので、その手間は保留の操作の数によらない ([I/O](../spec/io.md) の「時計と driver」、[計測の基準](benchmarks.md) の「driver の syscall の目標」)
 - 本物のdriverはブロックする仕事のプールを持ち、driverごとに32本までのスレッドで、`Std.Stream`のファイルの読み書きと、`Op::Job` (`blocking`のCの関数の呼び出しと、`Std.Tls`の接続の設定とhandshakeの押し込み) を動かす。同時に走る`Op::Job`は24までで、すべてのスレッドが仕事中なら、仕事はdriverの中の列で待つ ([I/O](../spec/io.md) の「時計と driver」)
-- 時間は`sleep_ms`、`timeout`、`race`、`drain_within`で扱う。`eml run`と`eml repl`はいつも本物の時計で動く。テストとライブラリの既定は仮想の時計で、すべてのタスクが待つときだけ進む ([標準ライブラリ](../spec/stdlib.md)の「時間」、[I/O](../spec/io.md)の「時計とdriver」)
+- 時間は`sleep_ms`、`timeout`、`race`、`drain_within`で扱う。`eml run`と`eml repl`はいつも本物の時計で動く。テストのハーネスは仮想の時計を選び、それはすべてのタスクが待つときだけ進む ([標準ライブラリ](../spec/stdlib.md)の「時間」、[I/O](../spec/io.md)の「時計とdriver」)
 - 取り消しは協調的で、取り消しの地点 (`await`、`yield_now`、`sleep_ms`、`drain_within`、`check_cancelled` と、`Std.Chan` の `send`、`recv` と、`Std.Net` と `Std.Stream` と `Std.Exec` の待つ関数と、`blocking` の C の関数の呼び出しと、仕事が終わってから届く `compute`) でだけ届く。読み書きの extern と `par` の子は取り消しの地点でない ([標準ライブラリ](../spec/stdlib.md) の「取り消し」)
 - `compute` の仕事は取り消せない。取り消しは仕事が終わってから届くので、`timeout` で囲んだ `compute` は期限が過ぎても仕事が終わるまで戻らず、仕事の後で `None` を返す。`race` で負けた腕の仕事も最後まで動く ([標準ライブラリ](../spec/stdlib.md) の「`compute`」)
 - `compute` の仕事の中の、`Panic` でない実行時エラーは、呼んだタスクの `try_all` も捕まえず、その場で run を止める。捕まえない `Panic` は、呼んだタスクの `Panicked` になる ([標準ライブラリ](../spec/stdlib.md) の「`compute`」)
@@ -195,7 +195,7 @@
 - Qtのbackendを動かしたのは、WSL2のWSLg (X11とWayland) の上だけである。devShellで組んだ`eml`で、「GUIの手での確認」の1から5が通った。8は、WSLgのHiDPIの拡大を切った4Kの画面で、`QT_SCALE_FACTOR=2`を置いて確かめた。6は試していない。`nix build`のラッパーと、X11かWaylandのふつうのデスクトップでは確かめていない ([テスト戦略](testing.md)の「GUIの手での確認」)
 - WinUIのbackendを動かしたのは、Windows App SDK 2.7.0.0のruntimeを入れたWindows 11だけである。そこでは、bootstrapがruntimeを見つけ、表示の拡大率100%と150%で「GUIの手での確認」の1から8が通った ([テスト戦略](testing.md)の「GUIの手での確認」)。9は、runtimeのないWindowsが要るので確かめていない。モニターは1つだけで、拡大率の違うモニターへウィンドウを動かすことは試していない。そのとき最小の大きさは前のモニターの物理的なpxのまま残る ([ロードマップ](../future/roadmap.md)の「その後の項目」)。CIのrunnerにはruntimeがないので、CIでは確かめない ([配布とGUIの前提](distribution.md)の「Windows App SDKのruntime」)
 - WinUIの`Application`を作れなかったときに、`EnqueueEventLoopExit`で`Application::Start`を戻す道は試していない
-- `eml run`の外のプロセスで、ネイティブのGUIをrunをまたいで開くこと (`NativeMachine`を使うhost) は試していない。WinUIのbackendは、Rustのruntimeが`main`と名づけたスレッドでだけ開く。AppKitとQtのbackendは、プロセスの最初のスレッドで開く ([コンパイラの構成](architecture.md)の「`eml_gui`の内部」)
+- `eml run`の外のプロセスで、ネイティブのGUIをrunをまたいで開くこと (`NativeMachine`を使うhost) は試していない。WinUIのbackendは、プロセスの入口が`claim_first_thread`で記録したスレッドでだけ開く。AppKitとQtのbackendは、プロセスの最初のスレッドで開く ([コンパイラの構成](architecture.md)の「`eml_gui`の内部」)
 - ウィンドウのネイティブの最小の大きさは、初めて表示するときと、backendが`Remeasure`を積んだとき (WinUIの`Loaded`) にだけ決め、後で中身が増えても変えない
 - 拡張の継ぎ目はcfgのfeatureで、`Plugin`のtraitはない ([FFI と拡張の設計](../future/ffi.md)の「拡張」)
 - GUIのタスクが待つタスク(`await`するタスクや、`app`の中の`Async.scope`の本体)から満ちたchannelへの`Gui.post`は、いつまでも待つ。GUIが開いている間はrunの外の待ちの印が立つので、デッドロックとしても報告しない([標準ライブラリ](../spec/stdlib.md)の「`Std.Gui`」)
@@ -213,7 +213,7 @@
 - 1つの driver で同時に走る `blocking` の呼び出しは24までで、ファイルの読み書きのために8本を残す。戻らない呼び出しを run の終わりに待つ予算は、run 全体で1秒である。どちらも測らずに決めた値で、`eml` からは変えられない ([宣言](../spec/declarations.md) の「`extern "C"`」、[ロードマップ](../future/roadmap.md) の「非同期」)
 - 走っている`blocking`の呼び出しは止められない。戻らない呼び出しを抱えたrunは、`exit`やCtrl-Cで止めると予算だけ終わりが遅れる。その後runはほかと同じく終わってヒープを放すが、呼び出しはdriverの`Op::Job`のスレッド1本と、引数の写しと、大きい引数のページを持ち続け、そのハンドルのdtorは呼び出しが戻ったときに走る ([I/O](../spec/io.md)の「時計とdriver」)
 - 失敗したスコープの中の`blocking`の呼び出しは、取り消されてもCの関数が戻るまで待つ。戻らない呼び出しを抱えて失敗した`scope`と根のスコープは戻らず、Ctrl-Cでしか終わらない。Ctrl-Cの後は予算が効く([宣言](../spec/declarations.md)の「`extern "C"`」)
-- 仮想の時計の run (テストとライブラリの既定) では、`blocking` の仕事は worker 0 の上でその場で動く。戻らない呼び出しは `exit` でも Ctrl-C でも止まらず、run は終わらない。ほかのタスクを待つ C の関数も、worker 0 を止めたまま戻らない ([宣言](../spec/declarations.md) の「`extern "C"`」、[テスト戦略](testing.md) の「UI テスト」)
+- 仮想の時計のrun (テストのハーネスが選ぶ) では、`blocking`の仕事はworker 0の上でその場で動く。戻らない呼び出しは`exit`でもCtrl-Cでも止まらず、runは終わらない。ほかのタスクを待つCの関数も、worker 0を止めたまま戻らない ([宣言](../spec/declarations.md)の「`extern "C"`」、[テスト戦略](testing.md)の「UI テスト」)
 - コールバック、C の構造体、可変長の引数は渡せない。型の対応は表にある形だけである ([FFI と拡張の設計](../future/ffi.md) の「未決の論点と将来の拡張」)
 - C に貸せる配列は、要素が 64 bit の `UnboxedArray` と `MutUnboxedArray` (`Float` と `Int`) だけである。`float` や 32 bit の整数の buffer を求める API (LP64 の LAPACK など) は呼べない
 - 橋渡しのコードは `MAP_JIT` を使わずに確保するので、macOS の hardened runtime の下では C の関数を呼べない。処理系は hardened runtime を扱わない ([ネイティブの実行系](../spec/native.md) の「橋渡しの関数」)

@@ -8,11 +8,12 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use eml_heap::{Checked, Control, Ctx, Stop, Word};
+use eml_io::Clock;
+use eml_io::Doorbell;
 use eml_sched::cells::{self, CellRef, WOKE};
 use eml_sched::config::{RunConfig, Seat};
 use eml_sched::core::WorkerCore;
-use eml_sched::doorbell::Doorbell;
-use eml_sched::driver::{Clock, Signal, VirtualSignal};
+use eml_sched::driver::{Signal, VirtualSignal};
 use eml_sched::error::RunFault;
 use eml_sched::exec::Halt;
 use eml_sched::job::{EntryKind, Item, Root};
@@ -74,7 +75,7 @@ fn a_virtual_signal_reaches_its_waiter() {
         Ok(())
     };
     let scripts = many(1, hook, &enter);
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::virtual_time())
         .with_control(control(1))
         .with_signals(vec![VirtualSignal {
             at_ms: 5,
@@ -173,7 +174,7 @@ fn relayed(exit: Option<i64>) -> Relayed {
         Ok(())
     };
     let scripts = many(2, hook, &enter);
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::virtual_time())
         .with_control(control.clone())
         .with_seat(Seat::Separate)
         .with_doorbell(bell.clone());
@@ -247,7 +248,7 @@ fn an_unheard_signal_stops_every_worker() {
     };
     let scripts = many(2, hook, &enter);
     let control = control(2);
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::virtual_time())
         .with_control(control.clone())
         .with_signals(vec![VirtualSignal {
             at_ms: 5,
@@ -305,9 +306,7 @@ fn an_interrupt_wakes_a_parked_worker_without_a_doorbell() {
         Ok(())
     };
     let scripts = many(1, hook, &enter);
-    let config = RunConfig::default()
-        .with_control(control.clone())
-        .with_clock(Clock::Real);
+    let config = RunConfig::new(Clock::real()).with_control(control.clone());
     let outcome = run_config(&scripts, &config, None);
     assert_eq!(
         outcome.stop,
@@ -369,9 +368,8 @@ fn a_signal_waiter_defers_the_verdict_on_the_real_clock() {
         Ok(())
     };
     let scripts = many(1, hook, &enter);
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::real())
         .with_control(control.clone())
-        .with_clock(Clock::Real)
         .with_doorbell(bell.clone());
     let outcome = run_config(&scripts, &config, None);
     assert_eq!(outcome.stop, None);
@@ -445,9 +443,8 @@ fn a_collect_keeps_the_watched_word_in_step() {
         Ok(())
     };
     let scripts = many(1, hook, &enter);
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::real())
         .with_control(control.clone())
-        .with_clock(Clock::Real)
         .with_doorbell(bell.clone());
     let outcome = run_config(&scripts, &config, None);
     assert_eq!(outcome.stop, None);
@@ -527,9 +524,8 @@ fn a_relayed_signal_reaches_a_sleeping_owner_while_worker_0_joins() {
         Ok(())
     };
     let scripts = many(3, hook, &enter);
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::real())
         .with_control(control.clone())
-        .with_clock(Clock::Real)
         .with_doorbell(bell.clone());
     let outcome = run_config(&scripts, &config, None);
     assert_eq!(outcome.stop, None);
@@ -562,7 +558,7 @@ fn the_monitor_stops_with_the_run() {
         }
     });
     let scripts = many(2, hook, &|_, _, _| Ok(()));
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::virtual_time())
         .with_control(control.clone())
         .with_doorbell(bell.clone());
     let outcome = run_config(&scripts, &config, None);
@@ -586,7 +582,7 @@ fn a_run_without_peers_on_the_virtual_clock_has_no_monitor() {
         bell.ring();
         Ok(())
     });
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::virtual_time())
         .with_control(control.clone())
         .with_doorbell(bell.clone());
     let outcome = run_config(&scripts, &config, None);

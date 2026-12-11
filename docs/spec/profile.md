@@ -141,7 +141,7 @@ SIGPROFのハンドラ`eml_prof_on_sigprof`は、最初の`Recording::start`で�
 `eml run --prof FILE [--prof-hz N] [ほかのフラグ] FILE.em`は、runの時間のプロファイルを`FILE`に記録する。`--prof-hz`は、走るworkerごとの1秒あたりの採取の数で、1から`MAX_HZ` (1000) までである。既定は1000である。2つのフラグは`run`だけのもので、どのビルドでも読む。`--workers`、`--gui`、`--link`、`--load-only`とは自由に組み合わせられる。
 
 - 記録するのはプロファイル用のビルドだけである。既定のビルドの`--prof`は使い方の誤りで、メッセージは、この`eml`がプロファイラなしで組まれたことと、プロファイル用のビルドを作る2つの方法 (`nix build .#eml-prof`、`cargo build --release -p eml_cli --config .cargo/prof.toml --target-dir target/prof`) を挙げる。フラグを読んだすぐ後に断るので、プログラムを読み込まず、コンパイルもリンクもせず、ファイルも作らない
-- 手順: プログラムをリンクした後で記録を始める (`Recording::start`。状態の名前は`Phase::NAMES`)。`FILE`は記録が最初に書くとき、つまりSIGPROFのハンドラを入れた後に作る。だから記録を断るときは、`FILE`を作らず、そこにあるファイルも変えない。runの設定に出どころの表と記録の`Sampler`を足し、runのスレッドで`execute_with`を呼ぶ。そのコールバックが`Load`を書く。runが戻ったら、最初のスレッドで記録を終える (`Recording::finish`)。リンクの後に始めるので、写像の一覧にはリンクしたライブラリが入り、ライブラリの初期化がSIGPROFを持てばそこで断る
+- 手順: プログラムをリンクした後で記録を始める (`Recording::start`。状態の名前は`Phase::NAMES`)。`FILE`は記録が最初に書くとき、つまりSIGPROFのハンドラを入れた後に作る。だから記録を断るときは、`FILE`を作らず、そこにあるファイルも変えない。runの設定に出どころの表と記録の`Sampler`を足し、プロセスの最初のスレッドで`execute_with`を呼ぶ。そのコールバックが`Load`を書く。runが戻ったら、同じスレッドで記録を終える (`Recording::finish`)。リンクの後に始めるので、写像の一覧にはリンクしたライブラリが入り、ライブラリの初期化がSIGPROFを持てばそこで断る
 - `--load-only`のrunは`main`に入らないので、ファイルは`Header`、`Load`、`Beat`だけを持ち、採取も状態も持たない
 - 記録は、runから戻るどの道でも終える。`exit`、実行時エラー、1回目の割り込みも含む。2回目のCtrl-Cのようにプロセスがその場で終わる道と、殺されたプロセスは記録を終えない。そのファイルも、最後の完全な記録まで読める (「ファイル」)
 
@@ -153,13 +153,13 @@ SIGPROFのハンドラ`eml_prof_on_sigprof`は、最初の`Recording::start`で�
 | プロファイル用のビルドで、samplerのないtarget (Windowsなど、`Refused::Unsupported`) | 2 |
 | `--prof`と`--debug-heap`、`--prof`と`--stats` (どちらも検査モードで動かすが、採取するのは速いモードのコードである) | 2 |
 | `--prof`のない`--prof-hz`、範囲の外の`--prof-hz` | 2 |
-| `FILE`を作れない | 1 |
-| SIGPROFにほかのハンドラがある (`Refused::Owned`) | 1 |
-| カーネルのシグナルの枠が大きすぎる (`Refused::Stack`) | 1 |
-| 記録を始めるほかの失敗 (`Refused::Io`) | 1 |
+| `FILE`を作れない | 2 |
+| SIGPROFにほかのハンドラがある (`Refused::Owned`) | 2 |
+| カーネルのシグナルの枠が大きすぎる (`Refused::Stack`) | 2 |
+| 記録を始めるほかの失敗 (`Refused::Io`) | 2 |
 
 - 記録を始めなかったときは、runを動かさない
-- プロファイルを書けなかったこと (`Load`の書き込みの誤りか、記録を終えるときの誤り) は`error: cannot write the profile: ..`と表示する。runのスレッドを始められなかったときも表示する。終了コードを1にするのは、runそのものの終了コードが0のときだけである
+- プロファイルを書けなかったこと (`Load`の書き込みの誤りか、記録を終えるときの誤り) は`error: cannot write the profile: ..`と表示する。終了コードを2にするのは、runそのものの終了コードが0のときだけである
 
 ## 数え方
 
@@ -173,7 +173,7 @@ SIGPROFのハンドラ`eml_prof_on_sigprof`は、最初の`Recording::start`で�
 - 刻みの算術は飽和する。たとえば`Start`より前の刻みの採取は重み0である。どの記録の列でも道具はpanicしない
 - だから、すべての登録の生きた間の刻みが、どれか1つに入る。どの表も、自分の時間の行を足すと、すべての登録の`RUN`の時間になる。行は、フレームの行と、`[lost]`、`[unsampled]`、`[broken]`、`[untrusted]`、`[worker]`、`--user`では`[no user frame]`、`--top`では`[K other rows]`である。`worker`の表は、登録を`Start`の番号でまとめ、ほかの状態の時間も並べる
 
-道具は、書き手の約束を破るファイルを読まず、記録を名指して終了コード1で終わる。切れた末尾からは生じないので、壊れたファイルである。
+道具は、書き手の約束を破るファイルを読まず、記録を名指して終了コード2で終わる。切れた末尾からは生じないので、壊れたファイルである。
 
 - `Start`より前に現れた登録の記録
 - 同じ登録の2つ目の`Start`
@@ -186,7 +186,7 @@ SIGPROFのハンドラ`eml_prof_on_sigprof`は、最初の`Recording::start`で�
 
 ## 道具の表示
 
-`eml prof report FILE [--by function|line|role|worker] [--user] [--split] [--top N]`は、プロファイルを表にして標準出力に書く。`eml prof`の3つのコマンド (`report`、`folded`、`export`) はどのビルドにもあり、どのOSで記録したファイルも読む。標準出力の読み手が先に閉じたとき (`| head`など) は、書くのをやめて終了コード0で終わる。ファイルを読めないとき、プロファイルでないとき、上の誤りでは、終了コードは1である。
+`eml prof report FILE [--by function|line|role|worker] [--user] [--split] [--top N]`は、プロファイルを表にして標準出力に書く。`eml prof`の3つのコマンド (`report`、`folded`、`export`) はどのビルドにもあり、どのOSで記録したファイルも読む。標準出力の読み手が先に閉じたとき (`| head`など) は、書くのをやめて終了コード0で終わる。ファイルを読めないとき、プロファイルでないとき、上の誤りでは、終了コードは2である。
 
 採取は、`Load`の記録の記号と出どころの表だけでソースのフレームに戻す。パスや名前を比べてフレームを分けることはない。
 

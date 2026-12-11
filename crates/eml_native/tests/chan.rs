@@ -1,5 +1,5 @@
 //! `Std.Chan`の待ちと起こし、予算、runの終わりの後始末のテスト (docs/spec/tasks.mdの「channel」)。どの順で起こすかと
-//! `RunStats`の数はスケジュールで変わるので、逐次の方針 (`RunConfig::default()`と`run_stats`) でだけ固定する。終わりの
+//! `RunStats`の数はスケジュールで変わるので、逐次の方針 (`RunConfig::new(Clock::virtual_time())`と`run_stats`) でだけ固定する。終わりの
 //! 「workerをまたぐchannel」のテストは、workerを2つ以上持てるrunで、出力と置いたタスクの数だけを確かめる。補助は
 //! `common::native`にある (docs/implementation/testing.mdの「`eml_native` の検証」)。JITしたコードを動かすので、
 //! Miriでは流さない。
@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use eml_cabi::Linked;
+use eml_io::Clock;
 use eml_runtime::{Finished, RunConfig};
 use eml_sched::{Control, Limits};
 use eml_test_support::{capture, lir};
@@ -17,7 +18,7 @@ use crate::common::native::{execute, run, run_stats};
 fn run_both(src: &str) -> String {
     let (checked, result) = run(src);
     result.unwrap_or_else(|error| panic!("the checked run failed: {error}"));
-    let (fast, result) = execute(&lir(src), &RunConfig::default());
+    let (fast, result) = execute(&lir(src), &RunConfig::new(Clock::virtual_time()));
     result.unwrap_or_else(|error| panic!("the fast run failed: {error}"));
     assert_eq!(fast, checked, "the fast mode printed something else");
     checked
@@ -345,7 +346,7 @@ main () =
 fn run_at(src: &str, workers: usize) -> (String, Finished) {
     let program = lir(src);
     let config = |debug_heap: bool| {
-        RunConfig::default()
+        RunConfig::new(Clock::virtual_time())
             .with_debug_heap(debug_heap)
             .with_control(Arc::new(Control::new(Limits {
                 workers,

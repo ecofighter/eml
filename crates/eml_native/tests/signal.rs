@@ -8,10 +8,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use eml_cabi::Linked;
+use eml_io::Clock;
+use eml_io::Doorbell;
 use eml_runtime::{Finished, RunConfig, RuntimeError};
 use eml_sched::config::Sched;
-use eml_sched::doorbell::Doorbell;
-use eml_sched::driver::{Clock, Signal, VirtualSignal};
+use eml_sched::driver::{Signal, VirtualSignal};
 use eml_sched::{Control, Limits};
 use eml_test_support::{capture, execute};
 
@@ -31,8 +32,7 @@ main () = Async.sleep_ms 2000
     let control = Arc::new(Control::new(Limits::default()));
     // `begin_run`はシグナルの語に触れないので、runの前の保留が残る
     control.defer(Control::TERMINATE);
-    let config = RunConfig::default()
-        .with_clock(Clock::Real)
+    let config = RunConfig::new(Clock::real())
         .with_sched(Sched::InOrder)
         .with_control(Arc::clone(&control));
     // 番犬は失敗の条件にだけ使う。割り込みで止まれば、下の検査が落ちる
@@ -125,10 +125,9 @@ fn run_real_with(
     let doorbell = Doorbell::new().unwrap();
     let host = capture();
     let out = host.output();
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::real())
         .with_debug_heap(true)
         .with_control(Arc::clone(&control))
-        .with_clock(Clock::Real)
         .with_sched(sched)
         .with_doorbell(Arc::clone(&doorbell))
         .with_signals(signals);
@@ -252,7 +251,7 @@ main () = Async.sleep_ms 2000
     assert!(run.elapsed >= Duration::from_millis(5), "{:?}", run.elapsed);
 }
 
-/// `with_driver`で渡したdriverのrunは、時計の欄が`Clock::Real`でもOSのシグナルを中継しない。そのため、
+/// `with_driver`で渡したdriverのrunは、時計の欄が`Clock::real()`でもOSのシグナルを中継しない。そのため、
 /// シグナルだけを待つrunは待ち続けずにデッドロックで止まる (docs/spec/io.mdの「時計とdriver」)。
 #[test]
 fn an_injected_driver_does_not_listen_for_os_signals() {
@@ -266,10 +265,9 @@ main () = Signal.wait Signal.Terminate
 ",
     );
     let control = Arc::new(Control::new(Limits::default()));
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::real())
         .with_debug_heap(true)
-        .with_control(Arc::clone(&control))
-        .with_clock(Clock::Real);
+        .with_control(Arc::clone(&control));
     // 番犬は失敗の条件にだけ使う。回り続ければ割り込みで止まり、下の検査が落ちる
     let (done, finished) = mpsc::channel::<()>();
     let watchdog = thread::spawn(move || {

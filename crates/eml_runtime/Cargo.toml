@@ -29,6 +29,7 @@ eml_cabi.workspace = true
 eml_extern.workspace = true
 eml_gui = { workspace = true, optional = true }
 eml_heap.workspace = true
+eml_io.workspace = true
 eml_sched.workspace = true
 eml_steps.workspace = true
 eml_tls = { workspace = true, optional = true }

@@ -779,9 +779,10 @@ mod tests {
     use std::sync::Arc;
 
     use eml_heap::{Control, Limits};
+    use eml_io::Clock;
 
     use super::WorkerCore;
-    use crate::driver::Clock;
+    use crate::driver::RunClock;
     use crate::policy::InOrder;
     use crate::run::{Run, Signs};
 
@@ -790,7 +791,7 @@ mod tests {
     #[test]
     fn each_scan_starts_one_worker_further() {
         let control = Arc::new(Control::new(Limits::default()));
-        let run = Arc::new(Run::new(control.clone(), 4, Clock::Real.start()));
+        let run = Arc::new(Run::new(control.clone(), 4, RunClock::start(Clock::real())));
         let mut core = WorkerCore::new(1, InOrder, control, run, Arc::new(Signs::new(4)));
         let scans: Vec<Vec<u32>> = (0..4).map(|_| core.victims().collect()).collect();
         assert_eq!(

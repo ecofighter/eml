@@ -12,13 +12,13 @@ use std::path::Path;
 /// 2つは塞ぐスレッドを作る関数の中身である。`eml_io`の`threads.rs`の2つは、runのスレッドを始めるscopeの中身で、stdの
 /// スレッドと、自分で写したスタックのスレッドを作る。塞ぐかは呼ぶ側が渡す。`eml_sched`の`sequence.rs`の1つは、runの
 /// スレッドをそのscopeで始める。`eml_cli`の`lib.rs`の1つは、ネイティブのrunを呼ぶスレッドをそのscopeで塞がずに
-/// 始める`on_the_run_thread`である。そのスレッドは、`eml_sched`のrunの手順が自分で塞ぐ。`Masked::new`は呼んだスレッドを
+/// 始める`on_the_run_thread`である。そのスレッドはREPLのworker 0なので塞がない。`Masked::new`は呼んだスレッドを
 /// 塞ぐ。`eml_cli`の`main.rs`のCのライブラリのつなぎと、`lib.rs`のrunを呼ぶスレッドを待つ最初のスレッド、`eml_sched`の
 /// `driver.rs`の分かれた席の呼ぶスレッドがそれである。`Unmasked::new`は、Hostが子を作る間、呼んだスレッドの塞ぎを外す。`eml_test_support`の
 /// `hosts.rs`の1つは`CaptureHost`の呼び出しで、`eml_io`の`hosts.rs`の1つは`script_host`と`stdio_host`が
 /// `with_around_spawn`に渡す関数の中身であり、渡す所も数える。`eml_heap`の`host.rs`の3つは、`Host::spawn`の呼び出しと、`StdHost`が子を作る所と、`StdHost::with_around_spawn`の定義である。`eml_test_support`の
-/// `lib.rs`の1つは、テストがネイティブのrunを呼ぶスレッドを塞がずに始める`on_run_thread`である。`eml_cli`の
-/// `on_the_run_thread`のスレッドと同じく、そのスレッドは`eml_sched`のrunの手順が自分で塞ぐ。`eml_prof`の`sys.rs`の
+/// `lib.rs`の1つは、テストがネイティブのrunを呼ぶスレッドを塞がずに始める`on_run_thread`である。分かれた席の
+/// runでは、そのスレッドは`eml_sched`のrunの手順が自分で塞ぐ。`eml_prof`の`sys.rs`の
 /// 1つはsamplerのスレッドを作る所で、呼んだスレッドで同期のシグナルのほかをすべて塞いでから作るので、samplerの
 /// スレッドは最初から非同期のシグナルをすべて塞いでいる (docs/spec/scheduler.mdの「上限と割り込み」)。
 const EXPECTED: &[(&str, &str, usize)] = &[

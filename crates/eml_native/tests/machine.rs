@@ -4,6 +4,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use eml_cabi::Linked;
+use eml_io::Clock;
 use eml_native::{Arg, LoadError, NativeMachine};
 use eml_runtime::RunConfig;
 use eml_runtime::image::Options;
@@ -411,6 +412,7 @@ fn run_with(
 /// (docs/implementation/testing.mdの「`eml_native` の検証」)。
 mod fatal {
     use eml_cabi::Linked;
+    use eml_io::Clock;
     use eml_native::NativeMachine;
     use eml_runtime::RunConfig;
     use eml_runtime::image::Options;
@@ -437,7 +439,7 @@ fn entry$main() -> unit {
             ..options()
         };
         assert_eq!(
-            run_with(text, &RunConfig::default(), options),
+            run_with(text, &RunConfig::new(Clock::virtual_time()), options),
             (
                 String::new(),
                 Err("the call depth limit is exceeded in `f`".to_string())
@@ -456,7 +458,7 @@ fn entry$main() -> unit {
   return u.1
 }
 ";
-        let config = RunConfig::default();
+        let config = RunConfig::new(Clock::virtual_time());
         config.control.interrupt();
         assert_eq!(
             run_with(text, &config, options()),
@@ -483,7 +485,7 @@ fn f() -> unit {
   return ()
 }
 ";
-        let config = RunConfig::default();
+        let config = RunConfig::new(Clock::virtual_time());
         let (host, out) = interrupting_host(&config.control);
         let mut machine = NativeMachine::new(&config, host);
         let loaded = machine
@@ -539,7 +541,7 @@ fn execute_with_seen(
 
 #[test]
 fn execute_with_shows_the_loaded_machine() {
-    let config = RunConfig::default().with_origins(true);
+    let config = RunConfig::new(Clock::virtual_time()).with_origins(true);
     let (calls, out, finished) = execute_with_seen(PRINTS, &config, |machine| {
         // 入口のthunkまで定義し終えたマシンが見える。出どころはロード1回分で、最後の記号はそのthunkである
         assert_eq!(machine.origins().len(), 1);
@@ -556,7 +558,7 @@ fn execute_with_shows_the_loaded_machine() {
 
 #[test]
 fn execute_with_calls_back_once_under_load_only() {
-    let config = RunConfig::default().with_load_only(true);
+    let config = RunConfig::new(Clock::virtual_time()).with_load_only(true);
     let (calls, out, finished) = execute_with_seen(PRINTS, &config, |machine| {
         assert!(!machine.symbols().is_empty());
     });
@@ -571,9 +573,10 @@ fn execute_with_calls_back_once_under_load_only() {
 fn execute_with_does_not_call_back_when_the_load_fails() {
     // 結果が2語の入口は、ロードが断る
     let text = "fn entry$main() -> (int, int) {\n  return (1, 2)\n}\n";
-    let (calls, out, finished) = execute_with_seen(text, &RunConfig::default(), |_| {
-        panic!("the machine is not shown when the load fails")
-    });
+    let (calls, out, finished) =
+        execute_with_seen(text, &RunConfig::new(Clock::virtual_time()), |_| {
+            panic!("the machine is not shown when the load fails")
+        });
     assert_eq!(calls, 0);
     assert_eq!(out, "");
     let (_, expected) = native(text);

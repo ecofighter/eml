@@ -15,12 +15,12 @@ use std::time::Duration;
 
 use eml_cabi::Linked;
 use eml_heap::PagePin;
+use eml_io::Clock;
 use eml_lir::Program;
 use eml_lir::Trusted;
 use eml_native::{NativeMachine, NativeSession};
 use eml_runtime::image::Census;
 use eml_runtime::{Finished, RunConfig, RuntimeError};
-use eml_sched::driver::Clock;
 use eml_sched::{Control, Limits};
 use eml_test_support::{capture, execute, on_run_thread, options};
 
@@ -43,9 +43,8 @@ fn control(workers: usize) -> Arc<Control> {
 
 /// 本物の時計で`control`を使う、検査モードの設定。
 fn config(control: &Arc<Control>) -> RunConfig {
-    RunConfig::default()
+    RunConfig::new(Clock::real())
         .with_debug_heap(true)
-        .with_clock(Clock::Real)
         .with_job_budget(BUDGET)
         .with_control(Arc::clone(control))
 }
@@ -193,9 +192,7 @@ main () = body ()
 #[test]
 fn execute_keeps_the_exit_code_of_a_run_that_abandoned_a_job() {
     let program = eml_test_support::lir(&exits_during(100046, 100047));
-    let config = RunConfig::default()
-        .with_clock(Clock::Real)
-        .with_job_budget(BUDGET);
+    let config = RunConfig::new(Clock::real()).with_job_budget(BUDGET);
     let result = execute(
         &program,
         &linked_all(&program),

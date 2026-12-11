@@ -311,7 +311,7 @@ fn run(inputs: &[Input], root: &Path, directory: bool, debug_heap: bool) -> Tran
         let host = CaptureHost::new(root.to_path_buf()).without_stdin();
         let out = host.output();
         let host = host.into_ref();
-        let config = RunConfig::default()
+        let config = RunConfig::new(Clock::virtual_time())
             .with_debug_heap(debug_heap)
             .with_control(Arc::new(Control::new(Limits {
                 max_bytes: crate::ui::HARNESS_MAX_BYTES,
@@ -452,9 +452,7 @@ fn the_session_continues_after_an_input_that_abandoned_a_job() {
     eml_cli::on_the_run_thread(|| {
         let root = repl_root();
         let host = CaptureHost::new(root.clone()).without_stdin().into_ref();
-        let config = RunConfig::default()
-            .with_clock(Clock::Real)
-            .with_job_budget(Duration::from_millis(20));
+        let config = RunConfig::new(Clock::real()).with_job_budget(Duration::from_millis(20));
         let mut repl =
             Repl::new(&config, Box::new(FsProvider::new(&root)), host).with_linker(linker());
         let declared = repl.eval(

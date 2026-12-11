@@ -13,10 +13,11 @@ use std::thread;
 
 use eml_heap::layout::data_first;
 use eml_heap::{Checked, Control, Ctx, Limits, Stop, Word};
+use eml_io::Clock;
+use eml_io::Doorbell;
 use eml_sched::cells::CellRef;
 use eml_sched::config::{self, RunConfig};
 use eml_sched::core::WorkerCore;
-use eml_sched::doorbell::Doorbell;
 use eml_sched::error::{CodeAt, RunFault};
 use eml_sched::exec::{Halt, Place};
 use eml_sched::fork;
@@ -463,7 +464,7 @@ fn a_waiter_woken_by_the_monitor(
     };
     let control = control(n);
     let scripts = many(n + usize::from(seat == Seat::Main), hook, &enter);
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::virtual_time())
         .with_control(control.clone())
         .with_doorbell(bell.clone());
     let config = match seat {

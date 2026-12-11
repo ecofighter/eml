@@ -8,9 +8,9 @@ use std::thread::{self, Thread};
 use std::time::Duration;
 
 use eml_heap::Control;
+use eml_io::Doorbell;
 
 use crate::cells::MailItem;
-use crate::doorbell::Doorbell;
 use crate::run::Run;
 
 /// 呼び鈴のない監視のスレッドの刻み。シグナルのハンドラは誰も起こせないので、監視のスレッドはこの刻みで止めるビットと
@@ -93,11 +93,12 @@ mod tests {
 
     use eml_heap::{Checked, Control, Heap, Limits};
 
+    use eml_io::Clock;
     use eml_steps::idle::Effect as IdleEffect;
     use eml_steps::verdict::Effect;
 
     use super::relay;
-    use crate::driver::Clock;
+    use crate::driver::RunClock;
     use crate::run::{Parked, Run};
 
     /// worker `k`の空きの手順を、入口から`Park`まで順に行う。走査はほかの欄を番号の巡る順に訪れる。
@@ -123,7 +124,7 @@ mod tests {
     /// 本物の時計の2つのworkerのrunで、どちらのworkerも空きの手順を順に行って静かにparkし、眠った形になったもの。
     /// worker 0のparkが`running`を0にした。
     fn parked(control: &Arc<Control>) -> Run {
-        let run = Run::new(control.clone(), 2, Clock::Real.start());
+        let run = Run::new(control.clone(), 2, RunClock::start(Clock::real()));
         assert!(matches!(park_in_turn(&run, 1), Parked::Slept { .. }));
         assert!(matches!(park_in_turn(&run, 0), Parked::Zero { .. }));
         run

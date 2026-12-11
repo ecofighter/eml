@@ -70,9 +70,8 @@ main () =
         compiled.diagnostics
     );
     let program = compiled.program.unwrap();
-    let config = RunConfig::default()
-        .with_clock(Clock::Real)
-        .with_control(Arc::new(Control::new(default_limits())));
+    let config =
+        RunConfig::new(Clock::real()).with_control(Arc::new(Control::new(default_limits())));
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../eml_tls/fixtures");
     let (host, out) = capture_host(root);
     let linked = eml_cli::Linked::default();

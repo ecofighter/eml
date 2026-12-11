@@ -3,17 +3,17 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
 
 use clap::{CommandFactory, Parser, Subcommand};
 use eml_cli::prof::{self, Profile, Profiled};
 use eml_cli::{
-    Clock, Control, Finished, FsProvider, Limits, LinkError, Linker, Masked, Options, RunConfig,
-    Session, default_limits, execute, on_the_run_thread, script_host,
+    Finished, FsProvider, Limits, LinkError, Linker, Masked, Options, Session, default_limits,
+    execute, on_the_run_thread, script_host,
 };
 use eml_diagnostics::{has_errors, render};
+use eml_io::interrupt::Mode;
+use eml_runtime::process::{Process, exit_code, parse_workers, workers_from_env};
 
-mod interrupt;
 mod terminal;
 
 #[derive(Parser)]
@@ -117,8 +117,11 @@ enum ProfCommand {
 /// サブコマンドの名前。最初の引数がこのどれでもなく `-` で始まらなければ、`run` のファイルとして読む。
 const SUBCOMMANDS: [&str; 5] = ["check", "run", "prof", "repl", "help"];
 
-/// 使い方の誤りに 2 を使うのは、clap が引数の誤りで返す値に合わせるため (docs/implementation/architecture.md)。
+/// 道具の失敗に2を使うのは、clapが引数の誤りで返す値に合わせ、1を診断と実行時エラーに空けるため (docs/implementation/architecture.md)。
 fn main() -> ExitCode {
+    // Windowsのnativeなbackendは、ここで記録したスレッドでだけ窓を開く (docs/implementation/architecture.mdの「`eml_gui`の内部」)
+    #[cfg(feature = "gui-native")]
+    eml_gui::claim_first_thread();
     let (argv, script_args) = split_script_args(with_run(std::env::args_os().collect()));
     let cli = Cli::parse_from(argv);
     match cli.command {
@@ -176,7 +179,7 @@ fn main() -> ExitCode {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("error: cannot write `{}`: {error}", output.display());
-                    ExitCode::from(1)
+                    ExitCode::from(2)
                 }
             }
         }),
@@ -188,7 +191,7 @@ fn main() -> ExitCode {
             Ok(code) => code,
             Err(error) => {
                 eprintln!("error: cannot start the run's thread: {error}");
-                ExitCode::from(1)
+                ExitCode::from(2)
             }
         },
         Command::Run {
@@ -207,7 +210,7 @@ fn main() -> ExitCode {
                 && let Err(refusal) = prof::usable()
             {
                 eprintln!("error: {}", refusal.message);
-                return ExitCode::from(refusal.code);
+                return ExitCode::from(2);
             }
             // 環境変数の誤りも、ファイルを読む前に使い方の誤りとして断る
             if !eml_native::SUPPORTED {
@@ -228,29 +231,27 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             };
+            // GUIを組み込まないビルドも、値の誤りは使い方の誤りとして断るが、値は使わない
+            #[cfg(not(feature = "gui"))]
+            let _ = gui;
             // 読み込みとコンパイルの間の Ctrl-C と `Terminate` のシグナルも、OS の既定の動作でプロセスが終わらずに、
             // このハンドラが受ける。そこで立てたビットは、実行の最初の安全点で読まれる
-            let control = Arc::new(Control::new(Limits {
-                workers,
-                ..default_limits()
-            }));
-            let doorbell = interrupt::doorbell();
-            interrupt::install(Arc::clone(&control), doorbell.clone(), interrupt::Mode::Run);
+            let process = Process::install(
+                Limits {
+                    workers,
+                    ..default_limits()
+                },
+                Mode::Run,
+            );
             let Some(session) = load(&file) else {
                 return ExitCode::from(2);
             };
-            let mut config = RunConfig::default()
+            let config = process
+                .config()
                 .with_debug_heap(debug_heap || stats)
-                .with_load_only(load_only)
-                .with_clock(Clock::Real)
-                .with_control(Arc::clone(&control));
+                .with_load_only(load_only);
             #[cfg(feature = "gui")]
-            {
-                config = config.with_main_park(gui_park(gui, &control, doorbell.clone()));
-            }
-            if let Some(doorbell) = doorbell {
-                config = config.with_doorbell(doorbell);
-            }
+            let config = config.with_main_park(process.gui_park(backend(gui)));
             // 警告がプログラムの出力の後に出ないように、実行の前に表示する。
             let compiled = session.compile();
             eprint!("{}", render(&compiled.diagnostics, session.files()));
@@ -268,69 +269,43 @@ fn main() -> ExitCode {
                 Ok(linked) => linked,
                 Err(error) => {
                     eprintln!("link error: {error}");
-                    return ExitCode::from(1);
+                    return ExitCode::from(2);
                 }
             };
             // 相対パスはカレントディレクトリを基準にする
             let host = script_host(PathBuf::new(), script_args);
-            let started = on_a_started_thread(gui);
+            // runのメインのworkerは、この最初のスレッドで動く (docs/spec/native.mdの「メインのworker」)
             let (result, written) = match prof {
-                None => {
-                    let run = || execute(&program, &linked, &config, host, Options::default());
-                    let result = if started {
-                        on_the_run_thread(run)
-                    } else {
-                        Ok(run())
-                    };
-                    (result, Ok(()))
-                }
+                None => (
+                    execute(&program, &linked, &config, host, Options::default()),
+                    Ok(()),
+                ),
                 Some(file) => {
                     let profile = Profile {
                         file,
                         hz: prof_hz.unwrap_or(eml_prof::MAX_HZ),
                     };
                     let options = Options::default();
-                    match prof::profile(
-                        &profile, &program, &linked, &config, host, options, started,
-                    ) {
+                    match prof::profile(&profile, &program, &linked, &config, host, options) {
                         Ok(Profiled { result, written }) => (result, written),
                         Err(refusal) => {
                             eprintln!("error: {}", refusal.message);
-                            return ExitCode::from(refusal.code);
+                            return ExitCode::from(2);
                         }
                     }
                 }
             };
-            let code = match result {
-                Err(error) => {
-                    eprintln!("error: cannot start the run's thread: {error}");
-                    1
-                }
-                // シェルと同じく、終了コードは下の8ビットである (docs/spec/stdlib.mdの「`exit`」)
-                Ok(Ok(finished)) => {
-                    if stats {
-                        print_stats(&finished);
-                    }
-                    finished.exit.map_or(0, |code| (code & 255) as u8)
-                }
-                Ok(Err(error)) => {
-                    eprintln!("runtime error: {error}");
-                    if error.interrupted() {
-                        interrupt::INTERRUPT_EXIT_CODE
-                    } else if error.terminated() {
-                        interrupt::TERMINATE_EXIT_CODE
-                    } else {
-                        1
-                    }
-                }
-            };
+            if stats && let Ok(finished) = &result {
+                print_stats(finished);
+            }
+            let code = exit_code(&result);
             // プロファイルを書けなかったことは、runがほかの理由で失敗していないときだけ終了コードにする
             // (docs/spec/profile.mdの「コマンド」)
             match written {
                 Ok(()) => ExitCode::from(code),
                 Err(error) => {
                     eprintln!("error: cannot write the profile: {error}");
-                    ExitCode::from(if code == 0 { 1 } else { code })
+                    ExitCode::from(if code == 0 { 2 } else { code })
                 }
             }
         }
@@ -354,26 +329,26 @@ fn write_stdout(text: &str) -> ExitCode {
         Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: cannot write to the standard output: {error}");
-            ExitCode::from(1)
+            ExitCode::from(2)
         }
     }
 }
 
-/// プロファイルを読んで`use_it`に渡す。読めないファイルは誤りで、終了コードは1である
+/// プロファイルを読んで`use_it`に渡す。読めないファイルは誤りで、終了コードは2である
 /// (docs/spec/profile.mdの「道具の表示」)。
 fn with_profile(file: &Path, use_it: impl FnOnce(&prof::Recorded) -> ExitCode) -> ExitCode {
     let bytes = match fs::read(file) {
         Ok(bytes) => bytes,
         Err(error) => {
             eprintln!("error: cannot read `{}`: {error}", file.display());
-            return ExitCode::from(1);
+            return ExitCode::from(2);
         }
     };
     match prof::read(&bytes) {
         Ok(recorded) => use_it(&recorded),
         Err(error) => {
             eprintln!("error: `{}`: {error}", file.display());
-            ExitCode::from(1)
+            ExitCode::from(2)
         }
     }
 }
@@ -414,33 +389,6 @@ fn parse_link(text: &str) -> Result<(String, String), String> {
     }
 }
 
-/// worker の数の上限。run は worker ごとに止める語と欄を確保し、起こすときはすべての欄をたどるので、
-/// 大きすぎる数は確保の失敗や遅い run でなく使い方の誤りにする (docs/spec/stdlib.md の「起動」)。
-const MAX_WORKERS: usize = 1024;
-
-/// `--workers` と `EML_WORKERS` の値。worker は1つ以上要るので、0 と数でない文字列は断る (docs/spec/stdlib.md の「起動」)。
-fn parse_workers(text: &str) -> Result<usize, String> {
-    match text.parse::<usize>() {
-        Ok(0) => Err("the number of workers must be at least 1".to_string()),
-        Ok(workers) if workers > MAX_WORKERS => Err(format!(
-            "the number of workers must be at most {MAX_WORKERS}"
-        )),
-        Ok(workers) => Ok(workers),
-        Err(_) => Err(format!("`{text}` is not a number of workers")),
-    }
-}
-
-/// `--workers` がないときの数。`EML_WORKERS` を先に見て、なければ CPU の数にする。CPU の数を読めなければ 1 で、
-/// 上限を超える CPU の数は上限に切る。
-fn workers_from_env() -> Result<usize, String> {
-    match std::env::var("EML_WORKERS") {
-        Ok(text) => parse_workers(&text).map_err(|message| format!("EML_WORKERS: {message}")),
-        Err(std::env::VarError::NotUnicode(_)) => Err("EML_WORKERS: not valid unicode".to_string()),
-        Err(std::env::VarError::NotPresent) => Ok(std::thread::available_parallelism()
-            .map_or(1, |cpus| usize::from(cpus).min(MAX_WORKERS))),
-    }
-}
-
 /// `--gui`と`EML_GUI`の値。`Std.Gui`が窓を開くbackendを選ぶ (docs/spec/stdlib.mdの「起動」)。
 #[derive(Clone, Copy)]
 enum GuiChoice {
@@ -456,37 +404,13 @@ fn parse_gui(text: &str) -> Result<GuiChoice, String> {
     }
 }
 
-/// `eml run`のGUIの`Park`。OSの終了の操作は、シグナルと同じく実行を割り込む (docs/spec/native.mdの「GUIのPark」)。
+/// 選んだbackend。stubは窓を開かず、見せた窓ごとに閉じる求めを1回送る (docs/spec/stdlib.mdの「起動」)。
 #[cfg(feature = "gui")]
-fn gui_park(
-    gui: GuiChoice,
-    control: &Arc<Control>,
-    doorbell: Option<Arc<eml_cli::Doorbell>>,
-) -> eml_cli::ParkFactory {
-    let backend = match gui {
+fn backend(gui: GuiChoice) -> eml_cli::Backend {
+    match gui {
         GuiChoice::Native => eml_cli::Backend::Native,
         GuiChoice::Stub => eml_cli::Backend::Stub(eml_cli::Script::default()),
-    };
-    let control = Arc::clone(control);
-    eml_cli::gui_park(
-        backend,
-        Arc::new(move || {
-            control.interrupt();
-            if let Some(doorbell) = &doorbell {
-                doorbell.ring();
-            }
-        }),
-    )
-}
-
-/// `eml run`がrunを`Options.stack`の大きさの始めたスレッドへ移すか。runのメインのworkerは固定したタスクを呼ぶ
-/// スレッドで動かすので、スタックの大きいスレッドを使える所ではそれを使う。nativeのGUIのbackendは、プロセスの最初の
-/// スレッドでなければ窓を開かない (WinUIはスレッドの名前が`main`であることを確かめる)。そこで、macOSでは常に、ほかの
-/// OSでは`gui-native`を組み込んでbackendに`native`を選んだrunで、最初のスレッドがrunを持つ
-/// (docs/implementation/architecture.mdの「CLI と lib API」)。
-fn on_a_started_thread(gui: GuiChoice) -> bool {
-    let toolkit = cfg!(feature = "gui-native") && matches!(gui, GuiChoice::Native);
-    !cfg!(target_os = "macos") && !toolkit
+    }
 }
 
 /// `--gui`がないときのbackend。`EML_GUI`がなければnativeにする。

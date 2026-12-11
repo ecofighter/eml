@@ -66,7 +66,7 @@ eml を実装するエージェントとプログラマのための文書群で�
 | `eml_heap` | object-model |
 | `eml_sched` | [scheduler](spec/scheduler.md)、[tasks](spec/tasks.md)。crateの中は[architecture](implementation/architecture.md)の「`eml_sched`の内部」 |
 | `eml_steps` | [scheduler](spec/scheduler.md)。crateの中は[architecture](implementation/architecture.md)の「`eml_steps`の内部」、検証は[testing](implementation/testing.md)の「`eml_steps`の検証」 |
-| `eml_io` | [io](spec/io.md) |
+| `eml_io` | [io](spec/io.md)、[scheduler](spec/scheduler.md)の「シグナルと監視のスレッド」と「上限と割り込み」 |
 | `eml_cabi`、`eml_clink`、`eml_native` | [native](spec/native.md)の「Cの関数の呼び出し」、[native](spec/native.md)の「関数の形」から「検査モード」まで、[lir](spec/lir.md)。crateの中は[architecture](implementation/architecture.md)の「`eml_native`の内部」 |
 | `eml_runtime` | [native](spec/native.md)、[tasks](spec/tasks.md)、[stdlib](spec/stdlib.md)の「externの境界」。crateの中は[architecture](implementation/architecture.md)の「`eml_runtime`の内部」 |
 | `eml_tls` | [stdlib](spec/stdlib.md) の「`Std.Tls`」。crate の中は [architecture](implementation/architecture.md) の「`eml_tls` の内部」 |

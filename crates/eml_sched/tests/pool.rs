@@ -17,10 +17,10 @@ use eml_heap::{
     Checked, Completion, Ctx, HandleBin, IoDriver, IoHandle, IoWaker, Op, OpKey, PipePair,
     RawResource, Submit,
 };
+use eml_io::Clock;
 use eml_sched::cells::{self, CANCELLED, CellRef, JobSource, WOKE};
 use eml_sched::config::RunConfig;
 use eml_sched::core::WorkerCore;
-use eml_sched::driver::Clock;
 use eml_sched::error::RunFault;
 use eml_sched::exec::Halt;
 use eml_sched::job::{EntryKind, Item, Root};
@@ -41,9 +41,7 @@ const SOURCE: JobSource = JobSource::Std(0);
 
 /// 仮想の時計の、workerが`n`個の合わせた席のrun。
 fn virtual_run(n: usize) -> RunConfig {
-    RunConfig::default()
-        .with_control(control(n))
-        .with_clock(Clock::Virtual)
+    RunConfig::new(Clock::virtual_time()).with_control(control(n))
 }
 
 fn halted(worker: u32) -> Option<Stopped> {
@@ -490,9 +488,7 @@ fn a_cancel_that_arrives_while_worker_0_judges_is_taken_before_the_completion() 
         }
         Ok(())
     };
-    let config = RunConfig::default()
-        .with_control(control(2))
-        .with_clock(Clock::Real);
+    let config = RunConfig::new(Clock::real()).with_control(control(2));
     let outcome = run_config(&many(2, hook, &enter), &config, None);
     assert_eq!(outcome.stop, None);
     assert_eq!(*wakes.lock().unwrap(), [CANCELLED]);

@@ -11,11 +11,11 @@ use std::time::{Duration, Instant};
 
 use eml_cabi::Linked;
 use eml_heap::{Fault, HeapError, Host, HostRef, Opened, Stream};
+use eml_io::Clock;
 use eml_lir::Program;
 use eml_runtime::image::Options;
 use eml_runtime::{Finished, RunConfig, RunFault, RuntimeError};
 use eml_sched::config::Sched;
-use eml_sched::driver::Clock;
 use eml_sched::{Control, Limits};
 use eml_test_support::{capture, execute, on_run_thread, options};
 
@@ -50,7 +50,7 @@ fn run_program(
 ) -> (String, Result<Finished, RuntimeError>) {
     let host = capture();
     let out = host.output();
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::virtual_time())
         .with_debug_heap(true)
         .with_control(control);
     let result = execute(program, &Linked::default(), &config, host.into_ref());
@@ -63,7 +63,7 @@ fn interrupted(src: &str, config: impl FnOnce(RunConfig) -> RunConfig) {
     let program = eml_test_support::lir(src);
     let control = limits(2);
     let config = config(
-        RunConfig::default()
+        RunConfig::new(Clock::virtual_time())
             .with_debug_heap(true)
             .with_control(Arc::clone(&control)),
     );
@@ -400,9 +400,8 @@ main () =
 ";
     let host = capture();
     let out = host.output();
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::real())
         .with_debug_heap(true)
-        .with_clock(Clock::Real)
         .with_sched(Sched::InOrder)
         .with_control(limits(2));
     let result = execute(
@@ -484,7 +483,7 @@ main () = println (show (sum_all (start_all 16) 0))
         result.unwrap_or_else(|error| panic!("{error}"));
         let host = capture();
         let out = host.output();
-        let config = RunConfig::default()
+        let config = RunConfig::new(Clock::virtual_time())
             .with_sched(Sched::InOrder)
             .with_control(limits(4));
         let finished = execute(&program, &Linked::default(), &config, host.into_ref())
@@ -510,7 +509,7 @@ fn run_within_the_bound(src: &str, stdout: &str) {
     }));
     let host = capture();
     let out = host.output();
-    let config = RunConfig::default().with_control(control);
+    let config = RunConfig::new(Clock::virtual_time()).with_control(control);
     execute(&program, &Linked::default(), &config, host.into_ref())
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(out.contents(), stdout);
@@ -616,7 +615,7 @@ fn the_fast_mode_runs_the_data_parallel_functions_on_four_workers() {
         result.unwrap_or_else(|error| panic!("{error}"));
         let host = capture();
         let out = host.output();
-        let config = RunConfig::default()
+        let config = RunConfig::new(Clock::virtual_time())
             .with_sched(Sched::InOrder)
             .with_control(limits(4));
         execute(&program, &Linked::default(), &config, host.into_ref())
@@ -688,7 +687,7 @@ main () =
         times: Default::default(),
         wrote_b: Default::default(),
     });
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::virtual_time())
         .with_sched(Sched::InOrder)
         .with_control(limits(2));
     let finished = execute(
@@ -768,7 +767,7 @@ main () =
   println (show (a + b))
   Async.scope (fn _ -> Async.sleep_ms 30000)
 ";
-        interrupted(src, |config| config.with_clock(Clock::Real));
+        interrupted(src, |config| config.with_clock(Clock::real()));
     }
 
     /// worker 1に置いたタスクとその`par`の子が動く間に、別のタスクの`exit`がrunを捨てる。runは`exit`の
@@ -878,7 +877,7 @@ main () =
         for debug_heap in [true, false] {
             let control = limits(2);
             let host = capture();
-            let config = RunConfig::default()
+            let config = RunConfig::new(Clock::virtual_time())
                 .with_debug_heap(debug_heap)
                 .with_control(Arc::clone(&control));
             let result = watched(&control, || {
@@ -953,7 +952,7 @@ main () =
 ";
         let program = eml_test_support::lir(src);
         for workers in [1, 2] {
-            let config = RunConfig::default()
+            let config = RunConfig::new(Clock::virtual_time())
                 .with_debug_heap(true)
                 .with_control(limits(workers));
             let (out, result) = run_shallow(&program, &config);
@@ -984,7 +983,7 @@ main () =
             let program = eml_test_support::lir(&src);
             for debug_heap in [true, false] {
                 let control = limits(2);
-                let config = RunConfig::default()
+                let config = RunConfig::new(Clock::virtual_time())
                     .with_debug_heap(debug_heap)
                     .with_control(Arc::clone(&control));
                 let (out, result) = watched(&control, || run_shallow(&program, &config));
@@ -1085,7 +1084,7 @@ fn late(p.0: unit) -> tobj {{
                 worker: gated,
                 entered: AtomicBool::new(false),
             });
-            let config = RunConfig::default()
+            let config = RunConfig::new(Clock::virtual_time())
                 .with_debug_heap(true)
                 .with_control(control);
             let options = Options {
@@ -1146,7 +1145,7 @@ main () =
         let program = eml_test_support::lir(src);
         let host = capture();
         let out = host.output();
-        let config = RunConfig::default()
+        let config = RunConfig::new(Clock::virtual_time())
             .with_debug_heap(true)
             .with_control(limits(2));
         let finished = execute(&program, &linked_all(&program), &config, host.into_ref())

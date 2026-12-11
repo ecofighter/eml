@@ -16,6 +16,7 @@ mod workers {
 
     use eml_extern::CParam;
     use eml_heap::{Checked, Ctx, Owners, PagePin, Word};
+    use eml_io::Clock;
     use eml_sched::cells::{CANCELLED, IO_CANCELLED, Raise, WOKE};
     use eml_sched::config::{RunConfig, Sched};
     use eml_sched::core::WorkerCore;
@@ -217,7 +218,7 @@ mod workers {
             |core: &mut WorkerCore<Standard>, ctx: &mut Ctx<Checked>, item| enter(core, ctx, item),
         )];
         let scripts = Scripts::new(|_| Standard::of(Sched::InOrder, 0), scripts);
-        let config = RunConfig::default();
+        let config = RunConfig::new(Clock::virtual_time());
         let host = host();
         // SAFETY: 筋書きは`cells`と核を、ループが開いた項の中で、その項の`Ctx`と核と、即値か、項のヒープの物体か、
         // 行が返した語だけで使う。driverは渡さないので、runの仮想の時計が作るテストのdriverである。表は筋書きより長く

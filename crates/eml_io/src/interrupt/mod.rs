@@ -4,7 +4,9 @@
 
 use std::sync::{Arc, OnceLock};
 
-use eml_cli::{Control, Doorbell};
+use eml_heap::Control;
+
+use crate::Doorbell;
 
 #[cfg(unix)]
 mod unix;
@@ -64,6 +66,9 @@ pub fn doorbell() -> Option<Arc<Doorbell>> {
 
 /// `Control` と動き方を static に置いてから、ハンドラを入れる。逆の順だと、間に来た Ctrl-C が `Control` を見つけられ
 /// ない。
+///
+/// プロセスで1回だけ呼べる。2回目の呼び出しは panic する。unix では、呼んだスレッドで SIGINT と SIGTERM の塞ぎを外すので、
+/// ほかのスレッドができる前か、シグナルを受けさせたいスレッドで呼ぶ (docs/spec/scheduler.md の「上限と割り込み」)。
 pub fn install(control: Arc<Control>, doorbell: Option<Arc<Doorbell>>, mode: Mode) {
     assert!(
         INSTALLED
@@ -116,7 +121,7 @@ impl Installed {
 mod tests {
     use std::time::Duration;
 
-    use eml_cli::Limits;
+    use eml_heap::Limits;
 
     use super::*;
 

@@ -13,6 +13,7 @@ pub(in crate::rows) mod workers {
     use std::sync::{Arc, Mutex};
 
     use eml_heap::{Buffering, Checked, Ctx, HostRef, Owners, StdHost, Word};
+    use eml_io::Clock;
     use eml_sched::cells::{self, CANCELLED, Made, OUTCOME_OK, WOKE};
     use eml_sched::config::{RunConfig, Sched};
     use eml_sched::core::WorkerCore;
@@ -381,7 +382,7 @@ pub(in crate::rows) mod workers {
             |core: &mut WorkerCore<Standard>, ctx: &mut Ctx<Checked>, item| enter(core, ctx, item),
         )];
         let scripts = Scripts::new(|_| Standard::of(Sched::InOrder, 0), scripts);
-        let config = RunConfig::default();
+        let config = RunConfig::new(Clock::virtual_time());
         let host = host();
         // SAFETY: 筋書きは`cells`と核を、ループが開いた項の中で、その項の`Ctx`と核と、即値か行が返した語だけで使う。
         // driverは渡さないので、runの仮想の時計が作るテストのdriverである
@@ -485,7 +486,7 @@ pub(in crate::rows) mod workers {
         )];
         let scripts = Scripts::new(|_| Standard::of(Sched::InOrder, 0), scripts);
         let control = Arc::new(eml_heap::Control::new(eml_heap::Limits::default()));
-        let config = RunConfig::default().with_control(Arc::clone(&control));
+        let config = RunConfig::new(Clock::virtual_time()).with_control(Arc::clone(&control));
         let host = host();
         // SAFETY: 筋書きは`cells`と核を、ループが開いた項の中で、その項の`Ctx`と核と、即値か行が返した語だけで使う。
         // driverは渡さないので、runの仮想の時計が作るテストのdriverである

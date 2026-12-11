@@ -4,6 +4,9 @@
 //! 同じ診断を集めるためである。段階は feature (`types` < `core` < `run`) で選ぶ。`eml_test_support` がこの feature で
 //! 段階を選ぶので、各 crate のテストは自分より下流の crate を組み立てない (docs/implementation/testing.md)。
 
+// このcrateの`src/`で`unsafe`の操作を書くのは、`lower_trusted`、`Session::compile`、`Repl::evaluate`、`Repl::run`と、binの
+// `terminal.rs`の`stdout_width`だけである (docs/implementation/architecture.mdの「CLI と lib API」)。物理メモリを読む
+// 呼び出しは`eml_io`にある。
 mod fs_provider;
 pub mod lines;
 pub mod pretty;
@@ -23,17 +26,21 @@ use eml_diagnostics::{Diagnostic, FileId, SourceFiles, sort_diagnostics};
 pub use eml_clink::{LinkError, Linked, Linker};
 pub use eml_hir::{MemorySource, ModulePath, ModuleSource, ReadError};
 #[cfg(feature = "run")]
+pub use eml_io::Clock;
+#[cfg(feature = "run")]
+pub use eml_io::Doorbell;
+#[cfg(feature = "run")]
 pub use eml_io::{Masked, script_host, stdio_host};
 #[cfg(feature = "run")]
 pub use eml_native::{Options, execute};
 #[cfg(feature = "gui")]
 pub use eml_runtime::gui::{Backend, Script, park as gui_park};
 #[cfg(feature = "run")]
+pub use eml_runtime::process::default_limits;
+#[cfg(feature = "run")]
 pub use eml_sched::config::{Finished, RunConfig, RunStats, Sched};
 #[cfg(feature = "run")]
-pub use eml_sched::doorbell::Doorbell;
-#[cfg(feature = "run")]
-pub use eml_sched::driver::{Clock, Signal, VirtualSignal};
+pub use eml_sched::driver::{Signal, VirtualSignal};
 #[cfg(feature = "run")]
 pub use eml_sched::error::{RunFault, RuntimeError, SourceLocation};
 #[cfg(feature = "gui")]
@@ -275,40 +282,28 @@ pub(crate) unsafe fn lower_trusted(input: eml_core_ir::Input) -> eml_lir::Truste
         .unwrap_or_else(|error| panic!("internal error: invalid LIR: {error}"))
 }
 
-/// `eml run`の既定の上限。確保量は物理メモリの80%で、機械を使い切る前に分かる誤りで止める。物理メモリを読めないOSでは
-/// 上限を置かない。`evv`はヒープの物体なので、確保量の上限で抑えられる(docs/spec/object-model.mdの「実行の制御」)。
-/// 呼び出しの深さはworkerのスタックの大きさで抑える(docs/spec/native.mdの「安全点」)。
-#[cfg(feature = "run")]
-pub fn default_limits() -> Limits {
-    let max_bytes = physical_memory().map_or(usize::MAX, |bytes| bytes / 5 * 4);
-    Limits {
-        max_bytes,
-        ..Limits::default()
-    }
-}
-
 /// `eml repl`の上限。確保量は物理メモリの40%である。回復は写す間に古いヒープと写しを同時に持つので、合わせて
 /// `eml run`と同じ80%に収める (docs/spec/repl.mdの「コマンドライン」)。
 #[cfg(feature = "run")]
 pub fn repl_limits() -> Limits {
     Limits {
-        max_bytes: physical_memory().map_or(usize::MAX, |bytes| bytes / 5 * 2),
+        max_bytes: eml_io::physical_memory().map_or(usize::MAX, |bytes| bytes / 5 * 2),
         ..default_limits()
     }
 }
 
-/// `run`を`Options.stack`の大きさの始めたスレッドで動かし、終わるまで待つ。`eml run`と`eml repl`と`Repl`のテストが使う。
-/// 最初のスレッドは待つだけなので、待つ間SIGINTとSIGTERMを塞ぐ。始めたスレッドはrunを呼ぶスレッドである。分かれた席の
-/// run (`eml run`) では、`eml_sched`のrunの手順がworker 0を始めた後にそのスレッドで2つを塞ぐ。合わせた席のrun
-/// (`eml repl`と`Repl`のテスト) では、そのスレッドがworker 0なので塞がず、シグナルを受けるのはそのスレッドである
-/// (docs/spec/scheduler.mdの「runの手順」、docs/spec/native.mdの「セッション」)。
+/// `run`を`Options.stack`の大きさの始めたスレッドで動かし、終わるまで待つ。`eml repl`と`Repl`のテストが使う。`eml run`は
+/// 使わず、最初のスレッドでrunを呼ぶ (docs/spec/native.mdの「メインのworker」)。最初のスレッドは待つだけなので、待つ間
+/// SIGINTとSIGTERMを塞ぐ。始めたスレッドはrunを呼ぶスレッドである。合わせた席のrunでは、そのスレッドがworker 0なので
+/// 塞がず、シグナルを受けるのはそのスレッドである (docs/spec/scheduler.mdの「runの手順」、docs/spec/native.mdの「セッション」)。
 /// 始めたスレッドのpanicは、塞ぎを戻した後に最初のスレッドでもう一度起こし、runが最初のスレッドで動いたときと同じ
 /// 終わり方にする。
 #[cfg(feature = "run")]
 pub fn on_the_run_thread<T: Send>(run: impl FnOnce() -> T + Send) -> std::io::Result<T> {
     eml_io::thread_scope(|threads| {
-        // 始めたスレッドは、最初のスレッドが2つを塞ぐまで何も動かさない。始める前に塞ぐと、新しいスレッドとそれが
-        // 始めるworker 0が塞ぎを受け継ぐ。動き出してから塞ぐと、runの間にシグナルが最初のスレッドへ行きうる
+        // 始めたスレッドは、最初のスレッドが2つを塞ぐまで何も動かさない。始めたスレッドは合わせた席のworker 0なので、
+        // 塞がずに始める。始める前に塞ぐと、新しいスレッドが塞ぎを受け継ぐ。動き出してから塞ぐと、runの間にシグナルが
+        // 最初のスレッドへ行きうる
         let (open, gate) = std::sync::mpsc::channel::<()>();
         let stack = Options::default().stack;
         let thread = threads.spawn("eml-run".into(), Some(stack), false, move || {
@@ -322,43 +317,4 @@ pub fn on_the_run_thread<T: Send>(run: impl FnOnce() -> T + Send) -> std::io::Re
         };
         Ok(joined.unwrap_or_else(|payload| std::panic::resume_unwind(payload)))
     })
-}
-
-/// `eml_heap`はvstdだけに依存したままにするため、OSに問い合わせるのはここである。`src/`の`unsafe`の呼び出しは、
-/// この関数、`lower_trusted`、`Session::compile`、`Repl::evaluate`、`Repl::run`、binの
-/// `interrupt`モジュールと`terminal.rs`の`stdout_width`の中だけに置く。`unsafe fn`は`Session::load_with_std`と
-/// `lower_trusted`だけである。
-#[cfg(all(feature = "run", unix))]
-fn physical_memory() -> Option<usize> {
-    // sysconf は名前のほかに前提を持たず、読めなければ -1 を返す
-    let (pages, page_size) = unsafe {
-        (
-            libc::sysconf(libc::_SC_PHYS_PAGES),
-            libc::sysconf(libc::_SC_PAGESIZE),
-        )
-    };
-    usize::try_from(pages)
-        .ok()?
-        .checked_mul(usize::try_from(page_size).ok()?)
-        .filter(|&bytes| bytes > 0)
-}
-
-#[cfg(all(feature = "run", windows))]
-fn physical_memory() -> Option<usize> {
-    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-    // MEMORYSTATUSEX は全部が整数なので、零で埋めてよい。呼ぶ前に dwLength を入れる決まりで、失敗すれば 0 を返す
-    let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
-    status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
-    let ok = unsafe { GlobalMemoryStatusEx(&mut status) };
-    if ok == 0 {
-        return None;
-    }
-    usize::try_from(status.ullTotalPhys)
-        .ok()
-        .filter(|&bytes| bytes > 0)
-}
-
-#[cfg(all(feature = "run", not(any(unix, windows))))]
-fn physical_memory() -> Option<usize> {
-    None
 }

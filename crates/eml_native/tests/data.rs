@@ -3,6 +3,7 @@
 #![cfg(not(miri))]
 use eml_cabi::Linked;
 use eml_heap::{Ctx, Fast, Kind, Word, layout};
+use eml_io::Clock;
 use eml_native::{Arg, NativeMachine};
 use eml_runtime::RunConfig;
 use eml_runtime::image::{DATUM_BIG_INT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT, DATUM_STRING};
@@ -300,7 +301,7 @@ fn boxing_an_int_agrees_with_the_heap() {
 
 /// `text`を読み込んだマシンの`Image.data`の行。種類、中身、文字列である。
 fn data_rows(text: &str) -> Vec<(u32, u64, String)> {
-    let mut machine = NativeMachine::new(&RunConfig::default(), host());
+    let mut machine = NativeMachine::new(&RunConfig::new(Clock::virtual_time()), host());
     machine
         .load(&program(text), &Linked::default())
         .unwrap_or_else(|error| panic!("{error:?}"));
@@ -754,7 +755,7 @@ fn the_yielding_struct_program_releases_the_dummy() {
     let finished = eml_test_support::execute(
         &program,
         &eml_test_support::link(&program),
-        &RunConfig::default(),
+        &RunConfig::new(Clock::virtual_time()),
         host.into_ref(),
     );
     insta::assert_snapshot!(out.contents(), @"picked picked 3 13 6 30 .");

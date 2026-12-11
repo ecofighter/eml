@@ -12,9 +12,9 @@ use std::time::Duration;
 
 use eml_cabi::Linked;
 use eml_heap::{Completion, Done, HandleBin, IoDriver, IoHandle, IoWaker, Op, OpKey, Submit};
+use eml_io::Clock;
 use eml_lir::{Program, Trusted};
 use eml_runtime::{Finished, RunConfig, RuntimeError};
-use eml_sched::driver::Clock;
 use eml_sched::{Control, Limits};
 use eml_test_support::{capture, execute};
 
@@ -33,7 +33,7 @@ fn run_mode(
 ) -> (String, Result<Finished, RuntimeError>) {
     let host = capture();
     let out = host.output();
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::virtual_time())
         .with_debug_heap(debug_heap)
         .with_control(control);
     let result = execute(program, &linked_all(program), &config, host.into_ref());
@@ -295,7 +295,7 @@ fn run_counting(main: &str, refuse: bool) -> (String, (usize, usize)) {
     let (driver, log) = Jobs::new(refuse);
     let host = capture();
     let out = host.output();
-    let config = RunConfig::default().with_debug_heap(true);
+    let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
     // SAFETY: R-3: `Jobs`は仕事を受け付けで断るか、操作と完了を`TestDriver`にそのまま渡す
     let result = unsafe {
         run_driven_linked(
@@ -452,10 +452,9 @@ fn run_real(src: &str, workers: usize) -> (String, Finished) {
     }));
     let host = capture();
     let out = host.output();
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::real())
         .with_debug_heap(true)
         .with_control(control)
-        .with_clock(Clock::Real)
         .with_job_budget(Duration::from_millis(20));
     let finished = execute(&program, &linked_all(&program), &config, host.into_ref())
         .unwrap_or_else(|error| panic!("{error}"));
@@ -635,13 +634,12 @@ fn run_real_both(src: &str, workers: usize) -> String {
     let outputs: Vec<String> = [true, false]
         .into_iter()
         .map(|debug_heap| {
-            let config = RunConfig::default()
+            let config = RunConfig::new(Clock::real())
                 .with_debug_heap(debug_heap)
                 .with_control(Arc::new(Control::new(Limits {
                     workers,
                     ..Limits::default()
                 })))
-                .with_clock(Clock::Real)
                 .with_job_budget(Duration::from_millis(20));
             let host = capture();
             let out = host.output();
@@ -824,7 +822,7 @@ main () =
 ";
     let program = eml_test_support::lir(src);
     for debug_heap in [true, false] {
-        let control = RunConfig::default().control;
+        let control = RunConfig::new(Clock::virtual_time()).control;
         let (out, result) = run_mode(&program, debug_heap, control);
         result.unwrap_or_else(|error| panic!("debug_heap {debug_heap}: {error}"));
         assert_eq!(out, "Cancelled\n", "debug_heap {debug_heap}");
@@ -928,7 +926,7 @@ main () = println (show (add 1 2147483648))
         );
         let program = eml_test_support::lir(&src);
         for debug_heap in [true, false] {
-            let control = RunConfig::default().control;
+            let control = RunConfig::new(Clock::virtual_time()).control;
             let (out, result) = run_mode(&program, debug_heap, control);
             assert_eq!(out, "");
             let error = result.expect_err("the panic is not caught");
@@ -976,9 +974,8 @@ main () = body ()
         let program = eml_test_support::lir(&src);
         let host = capture();
         let out = host.output();
-        let config = RunConfig::default()
+        let config = RunConfig::new(Clock::real())
             .with_debug_heap(true)
-            .with_clock(Clock::Real)
             .with_job_budget(Duration::from_millis(20));
         on_run_thread(|| {
             let mut machine = NativeMachine::new(&config, host.into_ref());
@@ -1023,7 +1020,7 @@ fn with_sessions(f: impl Fn(&mut eml_native::NativeSession, &eml_test_support::C
         for debug_heap in [true, false] {
             let host = capture();
             let out = host.output();
-            let config = RunConfig::default().with_debug_heap(debug_heap);
+            let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(debug_heap);
             let mut session = eml_native::NativeSession::new(&config, host.into_ref());
             f(&mut session, &out);
             assert_eq!(

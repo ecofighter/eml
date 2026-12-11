@@ -8,8 +8,8 @@
 
 既定のビルドの`eml`はsamplerを持たず、`--prof`を使い方の誤り (終了コード2) で断る。メッセージは、プロファイル用のビルドを作る2つの方法を挙げる。
 
-- cargo: `cargo build --release -p eml_cli --config .cargo/prof.toml --target-dir target/prof`。`eml`は`target/prof/release/eml`にできる。`--config`は必ず`--target-dir target/prof`と一緒に渡し、`RUSTFLAGS`は立てない ([コンパイラの構成](architecture.md)の「リポジトリ」)。このビルドはnativeのGUIのbackendを持たないので、Linuxでは、runのメインのworkerはいつも`eml-run`のスレッドにある。macOSでは、どのビルドでもメインのworkerはプロセスの最初のスレッドにある
-- nix: `nix build .#eml-prof`。`eml`は`result/bin/eml`にできる (`-o result-prof`で置き場所を変えられる)。`gui-native`を組み込むので、`--gui native` (既定) のrunでは、メインのworkerがプロセスの最初のスレッドで動く。`Std.Gui`のプログラムを記録するのはこちらである
+- cargo: `cargo build --release -p eml_cli --config .cargo/prof.toml --target-dir target/prof`。`eml`は`target/prof/release/eml`にできる。`--config`は必ず`--target-dir target/prof`と一緒に渡し、`RUSTFLAGS`は立てない ([コンパイラの構成](architecture.md)の「リポジトリ」)。このビルドはnativeのGUIのbackendを持たない。runのメインのworkerは、どのビルドでもプロセスの最初のスレッドにある ([ネイティブの実行系](../spec/native.md)の「メインのworker」)
+- nix: `nix build .#eml-prof`。`eml`は`result/bin/eml`にできる (`-o result-prof`で置き場所を変えられる)。`gui-native`を組み込むので、`Std.Gui`のプログラムを`--gui native` (既定) で記録するのはこちらである
 - AOTで組んだアプリ: `eml build`はまだない。組んだアプリのプロファイル (`eml build --prof`が実行系のプロファイル用の構成をリンクする) は、[ロードマップ](../future/roadmap.md)の`prof-aot`にある
 
 samplerを持つのは、LinuxとmacOSのx86_64とaarch64である。プロファイル用のビルドでも、Windowsのようにsamplerのないtargetでは、`--prof`は使い方の誤りになる。x86_64のmacOSは試していない。
@@ -24,7 +24,7 @@ eml run --prof out.prof --prof-hz 250 prog.em
 - `--prof-hz N`は、走るworkerごとの1秒あたりの採取の数で、1から1000まで、既定は1000である。下げると費用が減り、採取の数も減る
 - `--workers`、`--gui`、`--link`、`--load-only`とは組み合わせられる。`--debug-heap`と`--stats`とは組み合わせられない。採取するのは速いモードのコードだからである。`--load-only`のファイルは読み込みの記録だけを持ち、採取を持たない
 - 記録は、`exit`、実行時エラー、1回目のCtrl-Cでも終える。2回目のCtrl-Cや殺されたプロセスのファイルも、最後の100 msの採取のほかは読める
-- SIGPROFにほかのハンドラがあるとき、`FILE`を作れないときは、runを動かさずに終了コード1で終わる。誤りと終了コードの表は[プロファイラ](../spec/profile.md)の「コマンド」にある
+- SIGPROFにほかのハンドラがあるとき、`FILE`を作れないときは、runを動かさずに終了コード2で終わる。誤りと終了コードの表は[プロファイラ](../spec/profile.md)の「コマンド」にある
 
 ## 読む
 

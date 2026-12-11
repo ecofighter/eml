@@ -11,6 +11,7 @@ mod workers {
     use std::sync::{Arc, Mutex};
 
     use eml_heap::{Buffering, Checked, Control, Ctx, HostRef, Limits, Owners, StdHost, Word};
+    use eml_io::Clock;
     use eml_sched::cells::{self, WOKE};
     use eml_sched::config::{RunConfig, Sched};
     use eml_sched::core::WorkerCore;
@@ -257,10 +258,11 @@ mod workers {
             ),
         ];
         let scripts = Scripts::new(|_| Standard::of(Sched::InOrder, 0), scripts);
-        let config = RunConfig::default().with_control(Arc::new(Control::new(Limits {
-            workers: 2,
-            ..Limits::default()
-        })));
+        let config =
+            RunConfig::new(Clock::virtual_time()).with_control(Arc::new(Control::new(Limits {
+                workers: 2,
+                ..Limits::default()
+            })));
         let host = host();
         // SAFETY: 筋書きは`cells`と核を、ループが開いた項の中で、その項の`Ctx`と核と、即値か行が返した語だけで使う。
         // driverは渡さない

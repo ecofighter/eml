@@ -19,6 +19,7 @@ mod limits;
 pub mod loads;
 pub mod mode;
 mod par;
+pub mod process;
 pub mod rows;
 pub mod run;
 mod services;

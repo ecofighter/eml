@@ -13,6 +13,7 @@ use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 
 use eml_heap::{Checked, Ctx, Word};
+use eml_io::Clock;
 use eml_sched::config::RunConfig;
 use eml_sched::core::WorkerCore;
 use eml_sched::error::RunFault;
@@ -338,7 +339,7 @@ fn a_driver_that_panics_at_quiesce_still_returns_its_retired() {
         inner: scripts,
         after: &after,
     };
-    let config = RunConfig::default().with_control(control(1));
+    let config = RunConfig::new(Clock::virtual_time()).with_control(control(1));
     let outcome = run_config(&wrapped, &config, Some(driver));
     assert_eq!(outcome.stop, panicked());
     assert_eq!(outcome.retired.len(), 1);
@@ -372,7 +373,7 @@ fn a_driver_that_panics_at_quiesce_and_in_its_drop_does_not_unwind_the_factory()
         }
         Ok(())
     });
-    let config = RunConfig::default().with_control(control(1));
+    let config = RunConfig::new(Clock::virtual_time()).with_control(control(1));
     let outcome = run_config(&scripts, &config, Some(driver));
     assert_eq!(outcome.stop, panicked());
     assert_eq!(outcome.retired.len(), 1);

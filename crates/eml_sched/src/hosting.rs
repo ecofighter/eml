@@ -141,9 +141,10 @@ mod tests {
     use std::sync::Arc;
 
     use eml_heap::{Control, Limits};
+    use eml_io::Clock;
 
     use super::Hosting;
-    use crate::driver::Clock;
+    use crate::driver::RunClock;
     use crate::error::RunFault;
     use crate::run::Run;
 
@@ -151,7 +152,7 @@ mod tests {
     #[test]
     fn a_retired_hosting_makes_no_driver() {
         let control = Arc::new(Control::new(Limits::default()));
-        let run = Run::new(control, 1, Clock::Virtual.start());
+        let run = Run::new(control, 1, RunClock::start(Clock::virtual_time()));
         let mut hosting = Hosting::new(None);
         assert!(hosting.driver(&run, 0, true).unwrap().is_some());
         hosting.retire();
@@ -171,7 +172,7 @@ mod tests {
         use super::MAIN_POLL_CAP;
 
         assert_eq!(MAIN_POLL_CAP, std::time::Duration::from_millis(10));
-        let (driver, poll) = Clock::Virtual.start().driver(None).unwrap();
+        let (driver, poll) = RunClock::start(Clock::virtual_time()).driver(None).unwrap();
         assert!(poll.is_none());
         let mut hosting = Hosting::new(Some(driver));
         assert_eq!(hosting.poll_cap(), None);

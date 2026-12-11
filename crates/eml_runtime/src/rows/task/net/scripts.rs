@@ -12,6 +12,7 @@ mod workers {
     use std::sync::Mutex;
 
     use eml_heap::{Checked, Ctx, Owners, Word};
+    use eml_io::Clock;
     use eml_sched::cells::{OUTCOME_OK, WOKE};
     use eml_sched::config::{RunConfig, Sched};
     use eml_sched::core::WorkerCore;
@@ -205,7 +206,7 @@ mod workers {
             |core: &mut WorkerCore<Standard>, ctx: &mut Ctx<Checked>, item| enter(core, ctx, item),
         )];
         let scripts = Scripts::new(|_| Standard::of(Sched::InOrder, 0), scripts);
-        let config = RunConfig::default();
+        let config = RunConfig::new(Clock::virtual_time());
         let host = host();
         // SAFETY: 筋書きは`cells`と核を、ループが開いた項の中で、その項の`Ctx`と核と、即値か行が返した語だけで使う。
         // driverは渡さないので、runの仮想の時計が作るテストのdriverである

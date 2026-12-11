@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use eml_heap::{Control, Ctx, Fast, Limits};
+use eml_io::Clock;
 use eml_native::{Arg, NativeMachine};
 use eml_runtime::{Kind, RunConfig};
 
@@ -365,6 +366,9 @@ fn runs_on(mode: &str, config: &RunConfig) {
 
 #[test]
 fn the_rows_run_on_a_word_of_new() {
-    runs_on("fast", &RunConfig::default());
-    runs_on("checked", &RunConfig::default().with_debug_heap(true));
+    runs_on("fast", &RunConfig::new(Clock::virtual_time()));
+    runs_on(
+        "checked",
+        &RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
+    );
 }

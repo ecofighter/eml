@@ -14,10 +14,11 @@ use eml_heap::{
     Checked, Completion, Ctx, HandleBin, IoDriver, IoHandle, IoWaker, Op, OpKey, PipePair,
     RawResource, Stop, Submit, Word,
 };
+use eml_io::Clock;
 use eml_sched::cells::{self, CANCELLED, CellRef, MailItem, OUTCOME_OK, Shared, WOKE};
 use eml_sched::config::{RunConfig, Seat};
 use eml_sched::core::WorkerCore;
-use eml_sched::driver::{Clock, Signal, VirtualSignal};
+use eml_sched::driver::{Signal, VirtualSignal};
 use eml_sched::error::RunFault;
 use eml_sched::job::{End, EntryKind, Item, Root};
 use eml_sched::park::Progress;
@@ -100,7 +101,7 @@ fn a_timer_fires_on_the_virtual_clock() {
         Ok(())
     };
     let scripts = many(1, hook.clone(), &enter);
-    let config = RunConfig::default().with_control(control(1));
+    let config = RunConfig::new(Clock::virtual_time()).with_control(control(1));
     let outcome = run_config(&scripts, &config, None);
     assert_eq!(outcome.stop, None);
     assert_eq!(*seen.lock().unwrap(), [("start", 0), ("woke", 5)]);
@@ -159,7 +160,7 @@ fn timers_with_one_deadline_fire_in_registration_order() {
         Ok(())
     };
     let scripts = many(1, hook, &enter);
-    let config = RunConfig::default().with_control(control(1));
+    let config = RunConfig::new(Clock::virtual_time()).with_control(control(1));
     let outcome = run_config(&scripts, &config, None);
     assert_eq!(outcome.stop, None);
     assert_eq!(*fired.lock().unwrap(), [(1, 5), (2, 5), (0, 5)]);
@@ -210,7 +211,7 @@ fn a_timer_on_a_peer_advances_the_virtual_clock() {
         Ok(())
     };
     let scripts = many(2, hook, &enter);
-    let config = RunConfig::default().with_control(control(2));
+    let config = RunConfig::new(Clock::virtual_time()).with_control(control(2));
     let outcome = run_config(&scripts, &config, None);
     assert_eq!(outcome.stop, None);
     assert_eq!(*seen.lock().unwrap(), [(1, 5)]);
@@ -276,7 +277,7 @@ fn the_clock_does_not_advance_while_a_job_runs() {
         Ok(())
     };
     let scripts = many(2, hook.clone(), &enter);
-    let config = RunConfig::default().with_control(control(2));
+    let config = RunConfig::new(Clock::virtual_time()).with_control(control(2));
     let outcome = run_config(&scripts, &config, None);
     assert_eq!(outcome.stop, None);
     assert_eq!(*seen.lock().unwrap(), [("job", 1, 0), ("timer", 0, 5)]);
@@ -328,7 +329,7 @@ fn every_task_waiting_without_a_timer_is_a_deadlock() {
         Ok(())
     };
     let scripts = many(1, hook.clone(), &enter);
-    let config = RunConfig::default().with_control(control(1));
+    let config = RunConfig::new(Clock::virtual_time()).with_control(control(1));
     let outcome = run_config(&scripts, &config, None);
     assert_eq!(
         outcome.stop,
@@ -389,7 +390,7 @@ fn mail_pending_at_the_verdict_defers_it() {
         Ok(())
     };
     let scripts = many(1, hook.clone(), &enter);
-    let config = RunConfig::default().with_control(control(1));
+    let config = RunConfig::new(Clock::virtual_time()).with_control(control(1));
     let outcome = run_config(&scripts, &config, None);
     assert_eq!(outcome.stop, None);
     assert_eq!(*seen.lock().unwrap(), [CANCELLED]);
@@ -434,9 +435,7 @@ fn a_real_timer_fires_on_a_peer() {
         Ok(())
     };
     let scripts = many(2, InOrder, &enter);
-    let config = RunConfig::default()
-        .with_control(control(2))
-        .with_clock(Clock::Real);
+    let config = RunConfig::new(Clock::real()).with_control(control(2));
     let outcome = run_config(&scripts, &config, None);
     assert_eq!(outcome.stop, None);
     assert_eq!(*seen.lock().unwrap(), [(1, false)]);
@@ -474,7 +473,7 @@ fn an_injected_driver_wakes_worker_0_at_its_own_deadline() {
     };
     let hook = Hook::record();
     let scripts = many(1, hook.clone(), &enter);
-    let config = RunConfig::default().with_control(control(1));
+    let config = RunConfig::new(Clock::virtual_time()).with_control(control(1));
     let outcome = run_config(&scripts, &config, Some(driver));
     assert_eq!(outcome.stop, None);
     assert_eq!(*seen.lock().unwrap(), [6]);
@@ -683,7 +682,7 @@ fn an_operation_with_a_deadline_times_out() {
         Ok(())
     };
     let scripts = many(1, hook, &enter);
-    let config = RunConfig::default().with_control(control(1));
+    let config = RunConfig::new(Clock::virtual_time()).with_control(control(1));
     let outcome = run_config(&scripts, &config, None);
     assert_eq!(outcome.stop, None);
     assert_eq!(*seen.lock().unwrap(), [(true, true, 5)]);
@@ -775,7 +774,7 @@ fn a_wake_before_the_advance_stops_it() {
         Ok(())
     };
     let scripts = many(2, hook, &enter);
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::virtual_time())
         .with_control(control(1))
         .with_seat(Seat::Separate)
         .with_main_park(factory);
@@ -875,7 +874,7 @@ fn a_rise_before_the_advance_stops_it() {
         Ok(())
     };
     let scripts = many(2, hook, &enter);
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::virtual_time())
         .with_control(control(1))
         .with_seat(Seat::Separate)
         .with_main_park(factory);
@@ -989,7 +988,7 @@ fn a_rise_in_the_advance_waits_for_the_collect() {
         Ok(())
     };
     let scripts = many(2, hook, &enter);
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::virtual_time())
         .with_control(control(1))
         .with_seat(Seat::Separate)
         .with_main_park(factory)
@@ -1127,7 +1126,7 @@ fn a_job_in_the_advance_runs_before_the_main_worker_is_held() {
         Ok(())
     };
     let scripts = many(2, hook, &enter);
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::virtual_time())
         .with_control(control(1))
         .with_seat(Seat::Separate)
         .with_main_park(factory);
@@ -1228,7 +1227,7 @@ fn a_panic_in_the_advance_lets_the_main_worker_rise() {
         Ok(())
     };
     let scripts = many(2, hook, &enter);
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::virtual_time())
         .with_control(control(1))
         .with_seat(Seat::Separate)
         .with_main_park(factory)
@@ -1312,7 +1311,7 @@ fn a_scheduled_signal_fills_before_another_workers_timer_of_the_same_millisecond
         Ok(())
     };
     let scripts = many(2, hook, &enter);
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::virtual_time())
         .with_control(control(2))
         .with_signals(vec![VirtualSignal {
             at_ms: 5,
@@ -1434,7 +1433,7 @@ fn a_peer_woken_in_the_advance_waits_for_the_collect() {
         Ok(())
     };
     let scripts = many(3, hook, &enter);
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::virtual_time())
         .with_control(control(2))
         .with_seat(Seat::Separate)
         .with_main_park(factory)

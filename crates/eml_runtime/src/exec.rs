@@ -943,6 +943,7 @@ pub(crate) mod tasks {
     use std::sync::{Arc, Condvar, Mutex};
 
     use eml_heap::{Buffering, Checked, Control, Ctx, Fault, HostRef, Limits, StdHost, Stop, Word};
+    use eml_io::Clock;
     use eml_sched::cells::{CANCELLED, CellRef, Outcome, Runnable, WOKE};
     use eml_sched::config::{Finished, RunConfig, Sched, Seat};
     use eml_sched::error::{RunFault, RuntimeError};
@@ -1280,10 +1281,11 @@ pub(crate) mod tasks {
 
     /// 分かれた席で`workers`個のworkerのrunの設定。
     pub(crate) fn config(workers: usize) -> RunConfig {
-        let mut config = RunConfig::default().with_control(Arc::new(Control::new(Limits {
-            workers,
-            ..Limits::default()
-        })));
+        let mut config =
+            RunConfig::new(Clock::virtual_time()).with_control(Arc::new(Control::new(Limits {
+                workers,
+                ..Limits::default()
+            })));
         config.seat = Seat::Separate;
         config
     }

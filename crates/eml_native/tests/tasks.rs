@@ -4,6 +4,7 @@
 //! JITしたコードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
 use eml_cabi::Linked;
+use eml_io::Clock;
 use eml_native::{LoadError, NativeMachine};
 use eml_runtime::RunConfig;
 use eml_sched::config::Sched;
@@ -111,7 +112,7 @@ main () =
 #[test]
 fn the_door_thunks_are_made_only_for_a_program_with_std_async() {
     let thunks = |program: &eml_lir::Trusted| {
-        let mut machine = NativeMachine::new(&RunConfig::default(), host());
+        let mut machine = NativeMachine::new(&RunConfig::new(Clock::virtual_time()), host());
         machine
             .load(program, &Linked::default())
             .unwrap_or_else(|error| panic!("{error:?}"));
@@ -153,7 +154,7 @@ fn entry$main() -> unit {{
         )
     };
     let load = |text: &str| {
-        NativeMachine::new(&RunConfig::default(), host())
+        NativeMachine::new(&RunConfig::new(Clock::virtual_time()), host())
             .load(&program(text), &Linked::default())
             .map(|_| ())
     };
@@ -179,7 +180,7 @@ fn run_on_stack(
     let program = eml_test_support::lir(source);
     let host = eml_test_support::capture();
     let out = host.output();
-    let config = RunConfig::default().with_debug_heap(checked);
+    let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(checked);
     let mut machine = NativeMachine::new(&config, host.into_ref());
     let loaded = machine
         .load(&program, &Linked::default())
@@ -354,8 +355,8 @@ fn an_async_expression_input_runs_on_a_one_shot_machine() {
             entry.contains("extern Std.Async.root_result(") && entry.contains("prim root_set[2](");
         assert_eq!(stores, input.starts_with("let "), "{entry}");
         for config in [
-            RunConfig::default().with_debug_heap(true),
-            RunConfig::default(),
+            RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
+            RunConfig::new(Clock::virtual_time()),
         ] {
             let (out, result) = execute(&program, &config);
             result.unwrap_or_else(|error| panic!("{input}: {error}"));
@@ -437,7 +438,7 @@ main () =
 fn run_both(src: &str) -> String {
     let (checked, result) = run(src);
     result.unwrap_or_else(|error| panic!("the checked run failed: {error}"));
-    let (fast, result) = execute(&lir(src), &RunConfig::default());
+    let (fast, result) = execute(&lir(src), &RunConfig::new(Clock::virtual_time()));
     result.unwrap_or_else(|error| panic!("the fast run failed: {error}"));
     assert_eq!(fast, checked, "the fast mode printed something else");
     checked
@@ -504,7 +505,7 @@ fn run_waits_for_the_tasks_started_in_its_scope() {
 #[test]
 fn the_seeded_runs_agree_with_the_sequential_run() {
     let program = lir(TWO_CHILDREN);
-    let checked = || RunConfig::default().with_debug_heap(true);
+    let checked = || RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
     let (out, sequential) = execute(&program, &checked());
     let sequential = sequential.expect("the sequential run");
     for seed in [1, 2026] {
@@ -651,7 +652,7 @@ main () =
   println (Async.await b)
 ";
     let program = lir(src);
-    let checked = || RunConfig::default().with_debug_heap(true);
+    let checked = || RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
     let (out, sequential) = execute(&program, &checked());
     let sequential = sequential.expect("the sequential run");
     assert_eq!(out, "a1\nb2\n");
@@ -762,7 +763,7 @@ main () =
 ";
     assert_eq!(run_both(src), "50\n70\n100\n");
     let program = lir(src);
-    let checked = || RunConfig::default().with_debug_heap(true);
+    let checked = || RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
     for sched in [Sched::InOrder, Sched::Seeded(1), Sched::Seeded(2026)] {
         let (out, result) = execute(&program, &checked().with_sched(sched));
         result.unwrap_or_else(|error| panic!("{sched:?}: {error}"));
@@ -896,7 +897,7 @@ fn timeout_runs_the_body_in_the_calling_task() {
     ];
     for (src, out, counts) in programs {
         let program = lir(src);
-        let config = RunConfig::default()
+        let config = RunConfig::new(Clock::virtual_time())
             .with_debug_heap(true)
             .with_sched(Sched::InOrder);
         let (got, result) = execute(&program, &config);
@@ -923,7 +924,7 @@ fn race_decides_the_winner_in_one_claim() {
     ];
     for (src, out, counts) in programs {
         let program = lir(src);
-        let config = RunConfig::default()
+        let config = RunConfig::new(Clock::virtual_time())
             .with_debug_heap(true)
             .with_sched(Sched::InOrder);
         let (got, result) = execute(&program, &config);
@@ -960,7 +961,7 @@ fn drain_within_waits_until_the_scope_has_no_task() {
     ];
     for (src, out, counts) in programs {
         let program = lir(src);
-        let config = RunConfig::default()
+        let config = RunConfig::new(Clock::virtual_time())
             .with_debug_heap(true)
             .with_sched(Sched::InOrder);
         let (got, result) = execute(&program, &config);
@@ -1045,10 +1046,14 @@ main () =
     // 同じプログラムで`compute`を呼ばずに配列を作るrunと比べ、`compute`の待ちが`parks`をちょうど1つ足すことを確かめる
     let (_, without) = execute(
         &lir(src("MutArray.make 2 (spin 40)").as_str()),
-        &RunConfig::default().with_debug_heap(true),
+        &RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
     );
     let without = without.unwrap_or_else(|error| panic!("the run without compute: {error}"));
-    let checked = |sched| RunConfig::default().with_debug_heap(true).with_sched(sched);
+    let checked = |sched| {
+        RunConfig::new(Clock::virtual_time())
+            .with_debug_heap(true)
+            .with_sched(sched)
+    };
     let (out, sequential) = execute(&program, &checked(Sched::InOrder));
     let sequential = sequential.unwrap_or_else(|error| panic!("the sequential run: {error}"));
     assert_eq!(out, "job: Cancelled\n");
@@ -1087,7 +1092,7 @@ main () =
     for debug_heap in [false, true] {
         let host = eml_test_support::capture();
         let out = host.output();
-        let config = RunConfig::default()
+        let config = RunConfig::new(Clock::virtual_time())
             .with_debug_heap(debug_heap)
             .with_sched(Sched::InOrder);
         let finished =
@@ -1110,7 +1115,7 @@ main () =
 ";
     let host = eml_test_support::capture();
     let out = host.output();
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::virtual_time())
         .with_debug_heap(true)
         .with_sched(Sched::InOrder);
     let finished =
@@ -1123,6 +1128,7 @@ main () =
 /// 根のタスクの失敗で終わるrunは、致命的な誤りの道を通る。
 mod fatal {
     use eml_cabi::Linked;
+    use eml_io::Clock;
     use eml_runtime::RunConfig;
     use eml_test_support::lir;
 
@@ -1154,7 +1160,7 @@ main () = println (show (Async.compute (fn () -> 41)))
         for debug_heap in [true, false] {
             let host = eml_test_support::capture();
             let out = host.output();
-            let config = RunConfig::default().with_debug_heap(debug_heap);
+            let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(debug_heap);
             let result =
                 eml_test_support::execute(&program, &Linked::default(), &config, host.into_ref());
             assert_eq!(out.contents(), "", "{debug_heap}");
@@ -1196,7 +1202,7 @@ main () =
             assert_eq!(out, "before\n");
             let checked = checked.expect_err("the checked run fails").to_string();
             assert_eq!(checked, "panicked: boom in `main`");
-            let (fast_out, fast) = execute(&lir(src), &RunConfig::default());
+            let (fast_out, fast) = execute(&lir(src), &RunConfig::new(Clock::virtual_time()));
             assert_eq!(fast_out, out);
             assert_eq!(fast.expect_err("the fast run fails").to_string(), checked);
         }
@@ -1218,7 +1224,7 @@ main () =
         let checked = checked.expect_err("the checked run fails").to_string();
         // 根の失敗には位置がなく、エントリの関数の名前が付く (docs/spec/scheduler.mdの「誤り、止めること、終わり」)
         assert_eq!(checked, "panicked: boom in `main`");
-        let (_, fast) = execute(&lir(uncaught), &RunConfig::default());
+        let (_, fast) = execute(&lir(uncaught), &RunConfig::new(Clock::virtual_time()));
         assert_eq!(fast.expect_err("the fast run fails").to_string(), checked);
         let caught = "\
 import Async

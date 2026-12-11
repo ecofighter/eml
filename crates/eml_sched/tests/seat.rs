@@ -14,10 +14,10 @@ use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 use eml_heap::{Checked, Control, Ctx, IoWaker, Word};
+use eml_io::Clock;
 use eml_sched::cells::{self, CellRef, Made, WOKE};
 use eml_sched::config::{RunConfig, Seat};
 use eml_sched::core::WorkerCore;
-use eml_sched::driver::Clock;
 use eml_sched::error::RunFault;
 use eml_sched::exec::{Halt, Place};
 use eml_sched::job::{End, EntryKind, Item, Root};
@@ -1324,9 +1324,8 @@ fn a_holding_park_defers_the_verdict_on_the_real_clock() {
         Ok(())
     };
     let scripts = many(2, hook.clone(), &enter);
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::real())
         .with_control(control(1))
-        .with_clock(Clock::Real)
         .with_seat(Seat::Separate)
         .with_main_park(factory);
     let outcome = run_config(&scripts, &config, None);
@@ -1426,9 +1425,8 @@ fn the_main_worker_is_counted_before_it_collects() {
         Ok(())
     };
     let scripts = many(2, hook.clone(), &enter);
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::real())
         .with_control(control(1))
-        .with_clock(Clock::Real)
         .with_seat(Seat::Separate)
         .with_main_park(factory);
     // 接続はrunの外のスレッドが行う。runが接続の前に終わったら、ポートのないままそのスレッドを放す
@@ -1551,9 +1549,8 @@ fn a_handle_dropped_for_the_awake_main_worker_is_closed() {
         Ok(())
     };
     let scripts = many(2, hook.clone(), &enter);
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::real())
         .with_control(control(1))
-        .with_clock(Clock::Real)
         .with_seat(Seat::Separate)
         .with_main_park(park(run_then_wait));
     let outcome = run_config(&scripts, &config, None);
@@ -1684,9 +1681,8 @@ fn a_handle_dropped_in_a_scanned_job_rings_its_host() {
         Ok(())
     };
     let scripts = many(2, hook, &enter);
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::real())
         .with_control(control(1))
-        .with_clock(Clock::Real)
         .with_seat(Seat::Separate)
         .with_main_park(factory);
     let outcome = thread::scope(|s| {
@@ -1852,9 +1848,8 @@ fn a_handle_dropped_before_a_join_rings_its_host() {
         Ok(())
     };
     let scripts = many(3, hook, &enter);
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::real())
         .with_control(control(2))
-        .with_clock(Clock::Real)
         .with_seat(Seat::Separate)
         .with_main_park(factory);
     let outcome = thread::scope(|s| {
@@ -1915,9 +1910,8 @@ fn a_pinned_task_sleeps(
         Ok(())
     };
     let scripts = many(2, Hook::record(), &enter);
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::real())
         .with_control(control(1))
-        .with_clock(Clock::Real)
         .with_seat(Seat::Separate);
     let config = match park {
         Some(park) => config.with_main_park(park),
@@ -2174,9 +2168,8 @@ fn a_wake_with_nothing_in_flight_does_not_leave_the_main_source_ready() {
         Ok(())
     };
     let scripts = many(2, Hook::record(), &enter);
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::real())
         .with_control(control(1))
-        .with_clock(Clock::Real)
         .with_seat(Seat::Separate)
         .with_main_park(factory);
     let outcome = run_config(&scripts, &config, None);

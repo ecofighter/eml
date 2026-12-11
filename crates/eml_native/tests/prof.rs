@@ -5,6 +5,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use eml_cabi::Linked;
+use eml_io::Clock;
 use eml_prof::record::{Reader, Record, Walk};
 use eml_prof::{MAX_HZ, Recording};
 use eml_runtime::RunConfig;
@@ -99,7 +100,7 @@ fn spinning<T>(
         workers,
         ..Limits::default()
     }));
-    let mut config = RunConfig::default().with_control(Arc::clone(&control));
+    let mut config = RunConfig::new(Clock::virtual_time()).with_control(Arc::clone(&control));
     if registered {
         config = config.with_prof(recording.sampler());
     }
