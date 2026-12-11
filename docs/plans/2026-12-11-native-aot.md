@@ -1,10 +1,10 @@
 # Stage native-aot: `eml build` on three OSes, the runtime as a linkable artifact, and releases
 
 - Created: 2026-12-11.
-- Base: main @ ca47ddd5. Every `file:line` in this plan and its appendix describes that state. Tags: [V] verified read-only at ca47ddd5 (how stated), [I] inferred.
-- Prerequisite: stage `native-process` (`docs/plans/2026-12-11-native-process.md`), closed and merged into `main`. Call its merge commit M.
-- Status: executable pending the spike run NA-0, whose outcomes are recorded in `docs/plans/2026-12-11-native-aot/spikes.md` and may select a listed fallback (3.3). Open points have defaults (sections 8, 9).
-- `Start native-aot` (NA-S) re-checks this file against the tree that `native-process` leaves at M (0.6) and rewrites it into a plan executable on M, as roadmap 「進め方」 requires of a later stage planned together (「後の段は、その段の最初のコミットで、自分の計画を実行できる計画に書き直す」).
+- Base: main @ M = 54b20f8c (the merge of `plan/native-process`). Every `file:line` in this plan describes M; NA-S re-found each one there (0.6, 0.7). The appendix (`object.md`, `runtime.md`, `build.md`) still describes ca47ddd5, the tree it was written against; where its `file:line` or a count differs at M, this file gives the value at M and wins. Tags: [V] verified read-only (at M unless the tag names ca47ddd5), [I] inferred.
+- Prerequisite: stage `native-process`, closed and merged into `main` at M. Its commits are ca47ddd5..54b20f8c (fcbe0c52 start; 70e06a43, fb2e3d53, 824ef719, 455eda26, 643c0f43, 52ab8cb8, 14e11561, 97b43fb9, 22d6f239; 77906553 Close). Its plan file was deleted at its Close; what it built is cited here by code and `docs/`, not by that file.
+- Status: executable. NA-0 ran; its record is `docs/plans/2026-12-11-native-aot/spikes.md`. Every criterion passed and no stop row of 3.3 applies; the rows that apply are written into the unit blocks (3.3, last paragraph). Open points have defaults (sections 8, 9). S-17 is ruled: amendment AM-2 (7.3).
+- `Start native-aot` (NA-S) re-checked this file against M (0.6, findings in 0.7) and rewrote it into a plan executable on M, as roadmap 「進め方」 requires of a later stage planned together (「後の段は、その段の最初のコミットで、自分の計画を実行できる計画に書き直す」).
 - Stage branch: `plan/native-aot`, from M. One unit is one commit, and every unit is reviewed (section 4).
 - Unit numbers: NA-1..NA-8 are not used. That work is `native-process`'s NP-1..NP-8. The other numbers are kept, so that the cross-references of this file and the reviews stay valid.
 - Appendix: `docs/plans/2026-12-11-native-aot/`, shared with `native-process`, which committed it in its first commit:
@@ -12,7 +12,7 @@
   - `runtime.md`: design S2, the runtime library, the app's start, drivers and crate moves;
   - `build.md`: design S3, `eml build`, the link, the distribution, notices, tests of built apps, releases and the signed JIT;
   - `spike/`: the sources of spikes K-A and K-B;
-  - `spikes.md`: the record, written by NA-0 and committed in NA-S.
+  - `spikes.md`: the record, written by NA-0 and committed in NA-S (copied unchanged; its paths under `~/.cache/eml-tmp/` name the raw files on the machine that ran NA-0). Two of its sentences are superseded: spikes.md:3 says the spike branch has not been deleted yet (it is deleted), and spikes.md:352 places `gui-link-check.sh` in NA-31 (the script belongs to NA-27).
 
   The designs hold the decisions (D-S1-n, D-S2-n, D-S3-n), the conformance criteria (G-S1-n, G-S2-n, G-S3-n), and their rationale and rejected alternatives. This file holds the units, their order, the gates, the test changes and the acceptance. Where this file and a design's unit list or wording disagree, this file wins; section 9 lists the seams it settles. `Close native-aot` deletes this file and the directory.
 
@@ -72,7 +72,7 @@ In this stage:
 - `.github/workflows/release.yml` and its dry run;
 - docs/spec/build.md and the other docs of section 6.
 
-Done by `native-process` and used here: `Doorbell`, the interrupt handling and `physical_memory` in `eml_io`; `eml_io::Clock` as the driver factory; `eml_runtime::process` (`Process`, limits, workers, `exit_code`); `eml_gui::claim_first_thread`; `eml run` on the first thread; the tool's exit-code rule.
+Done by `native-process` and used here (at M): `Doorbell`, the interrupt handling and `physical_memory` in `eml_io`; `eml_io::Clock` and the sealed `Timebase` as the driver factory, with `RunClock::{Made(Arc<dyn Timebase>), Injected}` and `RunConfig::new(Clock)`; `eml_runtime::process` (`Process`, limits, workers, `exit_code`); `eml_gui::claim_first_thread`, which `eml_cli`'s `fn main` calls through its own edge `eml_cli → eml_gui` under `gui-native`; `eml run` with its main worker on the first thread (the REPL keeps its `eml-run` thread, `eml_cli::on_the_run_thread`); the tool's exit-code rule (97b43fb9: `prof::Refusal` has no `code`; every tool failure exits 2, diagnostics and runtime errors 1, signals 130/143).
 
 Out of this stage (deferred with roadmap entries at Close, 6.2):
 - profiling of built apps and shipping the profiling twins (`prof-aot`);
@@ -102,6 +102,12 @@ Out of this stage (deferred with roadmap entries at Close, 6.2):
   - 7.3 of this file.
 
   runtime.md A-S2-4..A-S2-7 and build.md A1 are `native-process`'s.
+- **R6 (outward actions):** the user approved:
+  - pushing `plan/native-aot` and dispatching `ci.yml` on it at the checkpoints and in the units that need a CI run (4.2);
+  - opening one draft PR `plan/native-aot` → `main` at NA-31 (its dry run);
+  - pushing `spike/native-aot` and deleting it afterwards. This is done: the branch was pushed, the runs were taken, and the branch is deleted.
+
+  This replaces the "ask the user once" step of 3.4.
 
 ### 0.4 The decisions on one page (the designs are authoritative)
 
@@ -117,12 +123,12 @@ Out of this stage (deferred with roadmap entries at Close, 6.2):
 | The library | `eml_rtlib` is a symbol-only staticlib crate (`main` and one static), with no `cfg` and no assertion. `[profile.rtlib]`: fat LTO, 1 codegen unit, opt 3, `panic = "unwind"`, confirmed by measurement. Four variants. Exactly one Rust staticlib enters a link | runtime.md D-S2-1..6 |
 | The start | `main` is one call of `process::start` over `native-process`'s layer. Step 0 refuses an unsupported target (exit 2). The app reads `EML_WORKERS` and nothing else. Exit codes are D-S2-20's table. Workers carry deep recursion on 1 GiB, and the first thread is the main worker | D-S2-7..13, 20 |
 | The command | the `eml build` interface and errors; variant = profile (gui axis) × module graph (tls axis), chosen by one function | build.md D-S3-1..7 |
-| The link | `build::plan` returns the linker's argv as data. The stack arguments are in `build/stack.rs`, which `crates/eml_cli/build.rs` `include!`s. The linker is resolved before code generation. The Windows CRT is hybrid if K-C passes | D-S3-8..12 |
+| The link | `build::plan` returns the linker's argv as data. The stack arguments are in `build/stack.rs`, which `crates/eml_cli/build.rs` `include!`s. The linker is resolved before code generation. The Windows CRT is hybrid (K-C passed) | D-S3-8..12 |
 | Distribution | `lib/eml/runtime/<variant>/{archive, manifest, notice}` next to `bin/eml`. `nix/runtime.sh` is the only place that builds the library, and `nix/variants.sh` the only place a script names a variant. `nix/dist.sh` is the one recipe for the Nix package and the release archives | D-S3-13..16 |
 | Notices | One notice per variant (eml's license, the variant's crates, the standard library, and system libraries for gui), generated and compared in CI, and copied next to the output. A twin's crate set is checked equal to its default's | D-S3-17..19 |
 | Tests | Library-level symbol tests L-1..L-6 (runtime.md D-S2-19); app tests P-1..P-13 (runtime.md section 6); link tests; and the end-to-end layer over `tests/ui`, by rule, with the static lists `CHECKED_ONLY` and `EXCLUDED`. `EXCLUDED` grows only by plan amendment | D-S3-20 |
 | CI and releases | Job `aot` on four runners. `release.yml`: four platforms; Linux is built on Ubuntu 22.04 and link-checked without development packages; a tag push drafts a release with checksums; other triggers are dry runs | D-S3-21, 22 |
-| Signed JIT | Decided by spike K-E; the roadmap item is rewritten with the outcome and its revisit condition | D-S3-23 |
+| Signed JIT | Spike K-E gave outcome R: an ad-hoc signature does not enforce the hardened runtime, so D-S3-23 is recorded as untested; the roadmap item is rewritten with that and its revisit condition | D-S3-23 |
 
 ### 0.5 Gates used in every unit
 
@@ -138,15 +144,17 @@ Out of this stage (deferred with roadmap entries at Close, 6.2):
   - the four `nix develop .#cross -c cargo clippy …` lines of testing.md 「よく使うコマンド」 (Windows; Windows + gui-native; macOS + gui-native; Windows profiling build) [V: testing.md:940-943];
   - `nix develop .#base -c cargo clippy --all-targets --features eml_cli/gui-native -- -D warnings`;
   - the lines of the CI step "cargo clippy of the non-default features" [V: ci.yml:79-91].
-- **GL** (notices): `nix develop .#base -c nix/third-party-licenses.sh --check` (CI job `licenses` [V: ci.yml:377-389]).
+- **GL** (notices): `nix develop .#base -c nix/third-party-licenses.sh --check` (CI job `licenses` [V: ci.yml:371-382]).
 - **GT** (the 1 s rule): `cargo nextest run --profile timing -j 1`.
 - **GM** (Miri and the sanitizers): the lines of testing.md 「よく使うコマンド」 named per checkpoint (4.2).
-- **GN** (the native-code gate): `bench/run-gate.sh M` exits 0 [V: benchmarks.md:184 makes it the gate of a stage that changes native code or the run path].
+- **GN** (the native-code gate): `bench/run-gate.sh 54b20f8c` (M) exits 0 [V: benchmarks.md:184 makes it the gate of a stage that changes native code or the run path].
 - Every test filter in a criterion carries `--no-tests fail`.
 
 No unit is exempt from G0. NA-0 is not a commit of the stage branch.
 
 ### 0.6 What `Start native-aot` re-checks against M
+
+Done by NA-S; the findings are in 0.7. The list is kept as the record of what was checked.
 
 NA-S rewrites this file before it commits it. Each item below is checked, and the file is corrected where M differs from ca47ddd5. Decisions of the appendix are not changed; a needed change of a decision is stop 6.
 1. **Base:**
@@ -185,6 +193,27 @@ NA-S rewrites this file before it commits it. Each item below is checked, and th
 
 The executor records in NA-S's commit message which items changed.
 
+### 0.7 What NA-S found at M
+
+1. **Base:** the header, GN (0.5) and 7.2 name M = 54b20f8c. NA-12's H-5 worktree is unchanged (the parent of NA-12).
+2. **`file:line`.** Each citation of sections 1, 5, 6, 7 and 9 was re-found at M by grep or `sed -n`. Changed:
+   - ci.yml job `licenses` :377-389 → :371-382 (the step 14e11561 deleted from job `gui-native` shifts every later job by 6 lines: `nix-build` :306, `licenses` :371, `miri` :385, `asan` :459, `tsan` :539);
+   - roadmap.md :662 → :659 (52ab8cb8 deleted the three lines of the entry 「WinUIのbackendのメインスレッドの確かめ」);
+   - `crates/eml_cli/src/main.rs` :517 → :441 (the `SUBCOMMANDS` reader; :118 holds).
+
+   Confirmed unchanged: ci.yml :4-8, :35, :79-91, :101, :169, :201, :207; testing.md :321, :394, :550, :939-943, :972; lir.md :1006 (R-17 is still the last rule); roadmap.md :37, :411, :503, :512-514, :533-535, :542-543 (the `native-aot` item is :36); future/native.md :47, :103, :125, :145; `crates/eml_native/src/lib.rs:5` (`#![deny(unsafe_code)]`), `lower/c.rs:291` (a comment), `crates/eml_native/tests/abi.rs:772`, `crates/eml_clink/tests/bridge.rs:119,153`, `crates/eml_cli/tests/cli.rs:1808`, `crates/eml_heap/src/layout.rs:115,191`, `crates/eml_cli/build.rs:17,20`, benchmarks.md:184. `nix/crate-graph.sh`: the REEXPORTS rows NA-19 names are unchanged; EDGES `eml_cli` gained `eml_gui` and `eml_runtime` gained `eml_io`, FEATURES `[eml_cli] gui-native` gained `"dep:eml_gui"` (no unit's row edit depends on them).
+   New citations: the asan steps that name `eml_native` are ci.yml :493-502, the tsan step :572-575 (NA-19).
+3. **Names.** Every name of the list exists at M with the signature runtime.md D-S2-7, D-S2-13 and D-S2-14 give. The differences are of detail and are written into NA-13; none changes what `start` can do.
+4. **Counts:**
+   - the fixture-rename scope is the same 32 files at M as at ca47ddd5 (the two lists are equal);
+   - layer (c) by D-S3-20(c)'s rule, counting a directory with `main.em` as one test: `run` 649 tests in 34 category directories, 117 excluded by category, 8 by `fixtures:` (5 in `run/ffi` and the 3 `run/async/blocking_fixture_*` files that carry `clock: real`), 524 included, of which 4 are `windows: skip`; `run-fail` 85, 36 by category, 1 by `fixtures:`, 48 candidates. build.md's "33 categories", "5 by `fixtures:`" and "527 included" missed the three async fixture files; `tests/ui` is the same at M as at ca47ddd5;
+   - `grep -rln 'no_mangle\|export_name' crates/*/src` at M prints `crates/eml_heap/src/trust.rs` and `crates/eml_prof/src/sys.rs`, equal to ca47ddd5's list.
+5. **Spikes against M:** the `no_mangle`/`export_name` list is unchanged, so the K-B and K-E lists stand and no `spike/native-aot-2` was needed.
+6. **Roadmap:** the `native-aot` item (:36) already says 「前提: なし」 at M; NA-33 step 5 works on it as it is.
+7. **Section 5** names the files and lines at M.
+
+Other changes of `native-process` the plan relies on, checked where the plan mentions them: the exit-code rule of the tool (97b43fb9) is D-S3-6's, so `build::Error` exiting 2 needs no reconciliation (NA-24); `eml run` on the first thread and the REPL's `eml-run` thread are R1 as written; the bench tables of benchmarks.md were re-measured at `Close native-process`, but the `bench/prof.sh` tables (nix, macOS) were not (6.2 step 2).
+
 ---
 
 ## 1. Unit list
@@ -193,7 +222,7 @@ The executor records in NA-S's commit message which items changed.
 
 | ID | carries | purpose (one line) | depends on | impl | review |
 |---|---|---|---|---|---|
-| NA-0 | object.md K-A, K-B (with K-B-1); build.md K-C..K-F (with runtime.md K-C-1) | run the spikes; record the outcomes | the user's push approval | Opus | Opus |
+| NA-0 | object.md K-A, K-B (with K-B-1); build.md K-C..K-F (with runtime.md K-C-1) | run the spikes; record the outcomes (done: `spikes.md`) | the user's push approval | Opus | Opus |
 | NA-S | — | `Start native-aot`: the refresh of 0.6, the outcomes of NA-0, `spikes.md` | NA-0; `native-process` closed | executor | user approval |
 | NA-9 | object.md U1 | `names::symbol`/`name`, cap, clash; `f:` `Hidden`; anonymous module data | NA-S | Opus | Opus + Fable |
 | NA-10 | object.md U2 | C imports by C symbol; `d:` slots; `eml_extern::c_symbol` in `eml_hir` and the lowering; fixture rename; flat `Linker` (A1, A4); `eml_clink::library_order` | NA-9 | Opus | Opus + Fable |
@@ -211,7 +240,7 @@ The executor records in NA-S's commit message which items changed.
 | — | CP-3 | checkpoint (+ GN) | NA-20 | | |
 | NA-21 | build.md S3-U3 | notices: std part, runtime notices, twin check; `nix/crate-patterns.sh`, `nix/variants.sh` | NA-14 | Opus | Opus |
 | NA-22 | build.md S3-U2 | `build/{target,plan,runtime,stack}.rs`; layer (a) unit tests | NA-20, NA-21 | Opus | Opus |
-| NA-23 | build.md S3-U4 | `nix/runtime.sh` (and `--prof`); `.cargo/rtlib.toml` iff K-C passed | NA-14, NA-21 | Opus | Opus |
+| NA-23 | build.md S3-U4 | `nix/runtime.sh` (and `--prof`); `.cargo/rtlib.toml` (K-C passed) | NA-14, NA-21 | Opus | Opus |
 | NA-24 | build.md S3-U5 | `build()`, subcommand `build`, `find-msvc-tools`; **the first run of a built app** | NA-22, NA-23 | Opus | Opus + Fable |
 | — | CP-4 | checkpoint | NA-24 | | |
 | NA-25 | build.md S3-U6, part a | `aot::library::*` (L-1..L-6); job `aot` runs them; nextest override | NA-24 | Opus | Opus |
@@ -246,7 +275,7 @@ Each block lists: the decisions it carries, the docs it writes in the same commi
 - Pitfalls:
   - The FNV-1a-128 constants are D-S1-1's.
   - `cut` never splits a `$xx` escape.
-  - If K-A showed anonymous data failing on a format, data takes `Local` symbols `names::symbol(name)` (3.3).
+  - K-A: anonymous data and symbols of 1024 and 4096 bytes link and run on all four targets, so D-S1-1 holds as written: module data stays anonymous (no `Local` fallback), and the cap stays 1024.
 
 **NA-10 = object.md U2.**
 - Carries: D-S1-2, D-S1-10 (the C symbol rule in two layers, and the two stated limits), A1, A4, G-S1-10, H-2 and H-7.
@@ -254,7 +283,7 @@ Each block lists: the decisions it carries, the docs it writes in the same commi
 - Until NA-16 introduces `program`, the lowering's existing failure type carries the C symbol check. It becomes `Failure::CSymbol` there.
 - Docs:
   - native.md 「Cの関数の呼び出し」 and 「ライブラリと記号」;
-  - declarations.md 「`extern "C"`」 (the rule, and limits (1) and (2) of D-S1-10) and 「`link`」;
+  - declarations.md 「`extern "C"`」 (the rule, and limits (1) and (2) of D-S1-10 as AM-2 amends them: limit (1) names class M and class I by description, with the ISO C math example `sqrt`, and states the declarer's promise for each; limit (2) includes item 3 of AM-2. The per-format lists are not written here; NA-14 writes them in native.md) and 「`link`」;
   - diagnostics.md (the new code, the next free one in `eml_hir::codes`);
   - testing.md (the three lines that name the fixtures [V: testing.md:321, :394, :550]).
 - Criteria:
@@ -299,7 +328,7 @@ Each block lists: the decisions it carries, the docs it writes in the same commi
   - The `entry_address` unit test of `eml_abi_<ID>` passes.
   - `grep -nE 'FunctionRow \{|TypeRow \{|Address \{|EffectRow \{' crates/eml_runtime/src/abi.rs` shows each pattern without `..` (the reviewer reads the lines).
   - `grep -rn '#\[used\]' crates/eml_runtime/src` prints nothing.
-  - `grep -rln 'no_mangle\|export_name' crates/eml_{runtime,sched,io,heap,steps,prof,cabi,extern,tls,gui}/src | sort` prints exactly `crates/eml_heap/src/trust.rs`, `crates/eml_prof/src/sys.rs`, `crates/eml_runtime/src/abi.rs` and `crates/eml_runtime/src/entries.rs` [V: the first two today].
+  - `grep -rln 'no_mangle\|export_name' crates/eml_{runtime,sched,io,heap,steps,prof,cabi,extern,tls,gui}/src | sort` prints exactly `crates/eml_heap/src/trust.rs`, `crates/eml_prof/src/sys.rs`, `crates/eml_runtime/src/abi.rs` and `crates/eml_runtime/src/entries.rs` [V: the first two at M, as at ca47ddd5].
   - Miri: `nix develop .#miri -c env MIRIFLAGS="-Zmiri-strict-provenance" cargo miri test -p eml_runtime --lib -- entries:: census:: constants:: stack:: exec:: limits:: rows::task:: par::` (testing.md:972).
   - H-5, in a second worktree:
     1. `git worktree add "$SCRATCH/h5" HEAD~1`.
@@ -319,6 +348,14 @@ Each block lists: the decisions it carries, the docs it writes in the same commi
   - D-S2-20, G-S2-5 and G-S2-10.
 
   It builds on `native-process`'s `Process`, `workers_from_env`, `default_limits` and `exit_code`.
+- What shipped at M (0.6 item 3, `grep -rn` in `crates/`). Every name exists with D-S2-7's, D-S2-13's and D-S2-14's signature:
+  - `crates/eml_runtime/src/process.rs`: `MAX_WORKERS`, `parse_workers`, `workers_from_env`, `default_limits`, `Process { control, doorbell }`, `Process::{install, control, config, gui_park}`, `exit_code`. `gui_park` is under `cfg(feature = "gui")`, and `Process::install` panics on a second call (D-S2-7's "install asserts").
+  - `eml_io`: `Clock`, `Timebase`, `Made`, `Doorbell`, `script_host`, `physical_memory`, and `interrupt::{Mode, install, doorbell, INTERRUPT_EXIT_CODE, TERMINATE_EXIT_CODE}`. There is no `eml_io::process` module yet: this unit creates it with `adopt`.
+  - `eml_sched`: `RunConfig::new(clock: Clock)`, `with_clock`, `with_control`, `with_doorbell`, `with_seat`, `with_main_park`; `RunClock::{Made(Arc<dyn Timebase>), Injected}`.
+  - `eml_runtime::run::run::<M: Engine>(loads, entrances, config, host, options, driver)` is an `unsafe fn`, and so is `Loads::one` (`crates/eml_runtime/src/loads.rs:41`). `eml_runtime::SUPPORTED` exists (`lib.rs:33`).
+  - `eml_gui::claim_first_thread()` (`crates/eml_gui/src/lib.rs:29`) does something only under `eml_gui/native` on Windows. `eml_runtime` reaches `eml_gui` through its optional dependency (feature `gui`; `gui-native` adds `eml_gui/native`), so step 1 of `start` calls it under `cfg(feature = "gui-native")`. `eml_cli`'s `fn main` calls it itself, through the edge `eml_cli → eml_gui` that `native-process` added under `gui-native` (`crates/eml_cli/src/main.rs:124`); that call stays.
+  - Step 0's text and code are those of `eml run` at `crates/eml_cli/src/main.rs:216-218` (runtime.md cites :213-215 at ca47ddd5).
+  - K-C-1 passed: (a) and (b) both exit 7, and `args_os` carries a non-ASCII argument intact. So D-S2-13's "no code" rule for console-less stdio stands, with no sink fallback, and step 3 reads `std::env::args_os()` on Windows as written.
 - Docs:
   - native.md new 「アプリの始まり」: the start order including step 0, the arguments, `EML_WORKERS`, D-S2-20's table, D-S2-12's table, signals and loader threads, D-S2-10's table, H-3's precondition, and a hand-written `eml_app` being outside the promise;
   - object-model.md: the SIGPIPE sentence;
@@ -343,6 +380,8 @@ Each block lists: the decisions it carries, the docs it writes in the same commi
 - Docs:
   - architecture.md: `eml_rtlib`, the artifact stratum, 「crate の依存関係」, and 「公開の面と`unsafe`」 (`eml_rtlib::main`);
   - native.md 「アプリの始まり」: the one-staticlib rule in D-S2-5's words, the symbol list, A-S2-3;
+    - beside D-S2-5's sentence, K-B-1's outcome per platform (3.3): GNU ld (x86_64 and aarch64 Linux) and `link.exe` refuse the link with a duplicate `rust_eh_personality` (LNK2005/LNK1169 on Windows); ld64 only warns, links, and the executable runs. The wording stays "not supported; the link may fail or silently mix two copies of std";
+    - the symbol list (D-S2-8's) names, besides D-S2-8's classes, what K-B, K-C and K-E found in the archives (`spikes.md` 「Unmangled defined globals」): on ELF, compiler-builtins' unprefixed libm names (`sqrt`, `floor`, `fma`, `fmod`, `cbrt`, `ceil`, `copysign*`, `fabs*`, `fdim*`, `fmax*`, `fmin*`, `fmaximum*`, `fmaximum_num*`, `fminimum*`, `fminimum_num*`, `rint*`, `round*`, `roundeven*`, `trunc*`, and their `f`/`f16`/`f128` forms), `DW.ref.rust_eh_personality`, and in `tls` `mldsa_*`, `sha3_*` and `aes_xts_*`; on Mach-O, the plain double forms `roundeven`, `fmaximum`, `fminimum`, `fmaximum_num`, `fminimum_num` with their `f` forms and the f16/f128 forms (not `sqrt`, `floor`, `fma`), `atomic_flag_*`, `atomic_signal_fence`, `atomic_thread_fence`, the `__aarch64_*` helpers, and in `tls` `aes_xts_*`, `mldsa_*`, `sha3_*`; on COFF, the raw-dylib import members (Windows API names, `__imp_*`, `__IMPORT_DESCRIPTOR_*`, `*_NULL_THUNK_DATA`), `.weak.__*.default`, and in `tls` `_vfprintf_l`, `_vsscanf_l`. The list is written as the two classes of AM-2 (class M per format, by exact names including `fmaximum_num*` and `fminimum_num*`; class I). Beside it: the link order and its ground (AM-2 item 4), and that the ELF class M definitions are weak and that the runtime's own `floor`, `fmod`, `trunc`, `ceil`, `rint` already bind to them;
   - future/native.md :47, :103, :125, :145;
   - CLAUDE.md: the crate list row `eml_rtlib`;
   - testing.md 「CI」: job `aot`.
@@ -411,7 +450,7 @@ Each block lists: the decisions it carries, the docs it writes in the same commi
   - CLAUDE.md: the rows `eml_native` and `eml_jit`, `eml_cli` "over `eml_jit::NativeSession`", and the profiling command with `-p eml_jit`.
 - Crate setup: `crates/eml_jit/Cargo.toml` has `autotests = false`, `[[test]] name = "integration" path = "tests/main.rs"` and `doctest = false`; `tests/main.rs` declares every moved file.
 - `walk.rs` moves to `crates/eml_jit/src/walk.rs` (it holds `unsafe` reads). `image::one_producer` then scans `crates/eml_native/src`, `crates/eml_jit/src` and `crates/eml_aot/src` (the last once it exists).
-- The unsafe-file list: `crates/eml_native/src/trust.rs` [V] moves to `eml_jit` and lists `eml_jit`'s files. `eml_native` relies on `#![forbid(unsafe_code)]`, which replaces `#![deny(unsafe_code)]` at lib.rs:5 [V].
+- The unsafe-file list: `crates/eml_native/src/trust.rs` [V] moves to `eml_jit` and lists `eml_jit`'s files. `eml_native` relies on `#![forbid(unsafe_code)]`, which replaces `#![deny(unsafe_code)]` at `crates/eml_native/src/lib.rs:5` [V].
 - Criteria:
   - GP (with `-p eml_jit`) and GX.
   - `grep -c '^#!\[forbid(unsafe_code)\]' crates/eml_native/src/lib.rs` prints 1.
@@ -424,16 +463,16 @@ Each block lists: the decisions it carries, the docs it writes in the same commi
     - `$TOOL` gains `eml_jit`;
     - the REEXPORTS rows follow their items: `crates/eml_native/src/lib.rs: pub use eml_runtime::image::Options;` moves to `crates/eml_jit/src/lib.rs` if `Options` is now named only by the host API; `crates/eml_native/src/mem.rs: pub use eml_heap::IoDriver;` moves with its users [V: both rows today]. The table is regenerated with `bash nix/crate-graph.sh`, and the commit lists the moved rows.
     - There is no `eml_aot` row or edge yet.
-  - ci.yml: `-p eml_native` becomes `-p eml_jit` where the tests moved (the tree check :101, the prof job :169, :201, :207, and the asan and tsan steps that name `eml_native`) [V at ca47ddd5; NA-S re-checks the lines].
+  - ci.yml: `-p eml_native` becomes `-p eml_jit` where the tests moved (the tree check :101, the prof job :169, :201, :207, the two asan steps :493-502 and the tsan step :572-575 that name `eml_native`) [V at M].
   - `grep -rn "eml_native" .github/workflows/ci.yml CLAUDE.md docs/implementation/testing.md`: the commit message lists each remaining hit as being about the code generator.
 - Pitfalls: a likely split is (a) the `eml_jit` sources, with a temporary `eml_native` dev-dependency on `eml_jit` recorded in the tables, and (b) the test move. One commit is preferred.
 
 **NA-20 = object.md U9.**
-- Carries: D-S1-5, D-S1-17, D-S1-18 (the rows K-A kept), G-S1-4, G-S1-6, G-S1-11, G-S1-12, and H-1 part 3. Needs crates.io.
+- Carries: D-S1-5, D-S1-17, D-S1-18 (K-A passed on all four targets, so every row stays as written: macOS minos 11.0 through the triple, the single leading `_` of Mach-O, `has_lse` on macOS only), G-S1-4, G-S1-6, G-S1-11, G-S1-12, and H-1 part 3. Needs crates.io.
 - Docs:
   - native.md new 「AOTのobject」: symbols, linkage, the target table, `Imports`, the relocation rule, and the cost model of object.md section 2;
   - lir.md 「エンジンの約束」: the list at :1006 gains `eml_aot::object`;
-  - status.md: fast mode only; aarch64's 128 MiB range;
+  - status.md: fast mode only; aarch64's 128 MiB range, stated as a limit: K-A's optional veneer probe was not run, so a program whose code exceeds the direct-call range on aarch64 is untested (the 3.3 row "K-A aarch64 veneer probe");
   - architecture.md: `eml_aot`;
   - CLAUDE.md: the crate list.
 - Crate setup: `autotests = false`, `tests/main.rs`, `#![forbid(unsafe_code)]`.
@@ -468,7 +507,8 @@ Each block lists: the decisions it carries, the docs it writes in the same commi
   - D-S3-3, D-S3-5, D-S3-8 (including `build/stack.rs`, which `crates/eml_cli/build.rs` `include!`s), D-S3-9 (`resolve` only);
   - D-S3-10, calling `eml_clink::library_order`;
   - D-S3-13, D-S3-14, G-S3-1, G-S3-3, G-S3-6;
-  - K-A's argv corrections; the K-C and K-D manifest lines in snapshots.
+  - D-S3-8's argv as written: K-A found no row a linker refused (the macOS `-Wl,-stack_size,0x4000000` and the Windows `/STACK:8388608` rows were accepted; the Windows console exe had `SizeOfStackReserve` 0x800000 and subsystem 3);
+  - the manifest lines in the `plan()` snapshots, from the spikes: Windows (K-C passed, hybrid CRT; A8) `kernel32.lib ntdll.lib userenv.lib ws2_32.lib dbghelp.lib synchronization.lib /defaultlib:libcmt`, then `link /NODEFAULTLIB:libucrt.lib` and `link ucrt.lib`; Linux `gui` (K-D) the normalized list `-l:libQt6Widgets.so.6 -l:libQt6Gui.so.6 -l:libQt6Core.so.6 -l:libstdc++.so.6 -lgcc_s -lutil -lrt -lpthread -lm -ldl -lc`; Linux `base`/`tls` `-lgcc_s -lutil -lrt -lpthread -lm -ldl -lc`; macOS `base` `-liconv -lSystem -lc -lm`, `tls` with `-framework Security -framework CoreFoundation` first, `gui` (K-E, from `eml_runtime --features gui-native`) `-framework AppKit -framework Foundation -framework CoreFoundation -lobjc -framework Foundation -liconv -lSystem -lc -lm`. Whether the macOS and Windows `gui` lines miss a framework or library (AS6) is not settled; NA-26 and NA-27 check it.
 - The runtime-dir API (seam S-6):
   - `pub fn runtime_dir(exe: &Path) -> PathBuf`: `EML_RUNTIME_DIR` if set, else `{parent of exe}/../lib/eml/runtime`;
   - `Runtime::open(dir: &Path, variant) -> Result<Runtime, Error>`: the manifest, the archive and the checks;
@@ -476,7 +516,7 @@ Each block lists: the decisions it carries, the docs it writes in the same commi
 
   The rule is still D-S3-13's two branches, written once.
 - Docs:
-  - new docs/spec/build.md: 「プロファイルと変種」, 「リンクの引数」, 「利用者のライブラリ」 (including the declarer's two promises of D-S3-10), 「実行系のディレクトリ」, 「manifest」;
+  - new docs/spec/build.md: 「プロファイルと変種」, 「リンクの引数」, 「利用者のライブラリ」 (including the declarer's two promises of D-S3-10), 「実行系のディレクトリ」, 「manifest」. 「利用者のライブラリ」 states AM-2 items 1-4: the two classes with a pointer to native.md 「アプリの始まり」 for the lists; for class M, eml's statement, the four differences from `eml run`, and the declarer's promise that the name means the ISO C function; for class I, promise (1) as D-S3-10 writes it; promise (2) with the static-library case; the link order and why it is not changed;
   - docs/README.md: rows in 「読む順」 and 「文書の地図」.
 - Criteria:
   - GL (`cranelift-object`, `object` and `crc32fast` enter the tool's notice) and GX.
@@ -488,7 +528,12 @@ Each block lists: the decisions it carries, the docs it writes in the same commi
 - Pitfalls: the arguments `eml` itself is linked with stay byte-identical (`cargo build -p eml_cli -vv 2>&1 | grep -c 'stack_size\|/STACK'` shows the same flag as before, on the host's OS).
 
 **NA-23 = build.md S3-U4.**
-- Carries: D-S3-15 (sourcing `nix/variants.sh`), D-S3-12 (the file only if K-C passed), D-S2-2's command, D-S2-6, D-S2-18, G-S2-6, G-S3-10 and G-S3-13.
+- Carries: D-S3-15 (sourcing `nix/variants.sh`), D-S3-12, D-S2-2's command, D-S2-6, D-S2-18, G-S2-6, G-S3-10 and G-S3-13.
+- From the spikes (3.3):
+  - K-C passed (hybrid CRT), so A8 applies: this unit creates `.cargo/rtlib.toml` with D-S3-12's two lines, `runtime.sh`'s command carries `--config .cargo/rtlib.toml`, and every Windows manifest ends with `link /NODEFAULTLIB:libucrt.lib` and `link ucrt.lib`. K-C's skeleton (`spikes.md` 「K-C」) wrote exactly these lines.
+  - The skeleton ran under `shell: bash` on `windows-2025` (AS13 holds), took the `abi` value with `grep -a -o 'eml_abi_[0-9a-f]\{16\}' | sort -u` on the archive (one match), and cargo accepted `--features ""` for `base` (AS12 holds: keep the flag).
+  - K-D: every Linux token is in D-S3-15's table, identical for Qt 6.2.4 and 6.4.2, so the table stays as written; the soname link works in a fresh container with run-time packages only.
+  - No `link` line is added for AS6 here: no `gui` app was linked on macOS or Windows by the spikes (NA-26, NA-27).
 - Docs: distribution.md new 「配布物の配置」; testing.md 「よく使うコマンド」 (`bash nix/runtime.sh [--prof]`; rebuild after runtime changes, build.md H4).
 - Criteria, in `nix develop` (the default shell, with Qt):
   - `bash nix/runtime.sh` exits 0.
@@ -500,23 +545,26 @@ Each block lists: the decisions it carries, the docs it writes in the same commi
   - `grep -rnE 'cargo +(rustc|build)[^|;&]*eml_rtlib' nix .github flake.nix` prints one line, in `nix/runtime.sh`.
   - `grep -n 'eml_rtlib' flake.nix .github/workflows/*.yml` prints nothing.
   - `grep -rln 'tls+gui' nix flake.nix .github` prints `nix/variants.sh` only.
-  - `test -e .cargo/rtlib.toml` is true iff `spikes.md` says K-C passed.
+  - `test -e .cargo/rtlib.toml` is true (K-C passed).
   - `nix shell nixpkgs#shellcheck -c shellcheck nix/runtime.sh nix/variants.sh` prints nothing.
-  - Record, for NA-25's ELF lists: the defined unmangled globals (`nm -g --defined-only`) of each of the four archives.
-- Pitfalls: `--features ""` (AS12): if cargo refuses it, omit the flag for `base`.
+  - Record, for NA-25's ELF lists: the defined unmangled globals (`nm -g --defined-only`) of each of the four archives. The `gui` and `tls+gui` ones were not taken by the spikes, so this record is their only x86_64 source before NA-25; the class summary goes into the commit message.
+- Pitfalls: `--features ""` (AS12) was accepted by cargo in K-C; if a later cargo refuses it, omit the flag for `base`.
 
 **NA-24 = build.md S3-U5: the first run of a built app.**
 - Carries: D-S3-1, D-S3-2, D-S3-4, D-S3-7, D-S3-9, D-S3-11, D-S3-19, A2 of S3, G-S3-2 and G-S3-5.
+- From the spikes: K-C's `find_msvc_tools::find_tool("x86_64-pc-windows-msvc", "link.exe")` (0.1.17) found `link.exe` with `Tool::env()` giving `LIB`, `PATH` and `INCLUDE`, without a developer prompt, so AS3 holds and D-S3-9 is as written. `Tool::env()` returns an iterator, not a slice (the spike's harness tripped on it). On Unix, `cc` from `PATH` worked on all three runners.
+- The tool's exit rule is already D-S3-6's at M (97b43fb9); `build::Error` exits 2 under it and nothing else changes.
 - Here `eml_rtlib::main` → `process::start` → `run_app` first executes. The unit's scope includes fixing what the smoke run finds in `process.rs` or `eml_rtlib`; hence the Fable review.
 - Docs:
   - build.md 「コマンド」, 「リンカ」, 「誤りと終了コード」 (which cites native.md 「アプリの始まり」) and 「通知のコピー」;
   - architecture.md 「CLI と lib API」;
   - CLAUDE.md: Commands (`eml build`, `nix/runtime.sh`) and a topic row;
-  - status.md: D-S3-10's differences and build.md H12.
+  - status.md: D-S3-10's differences (including class M's four differences of AM-2) and build.md H12.
 - Criteria:
   - GL (`find-msvc-tools`) and GX.
   - The layer (a) binary tests in `cli.rs` pass without `cc`.
   - Smoke in `nix develop .#base` on x86_64 Linux: `bash nix/runtime.sh && timeout 120 cargo run -q -p eml_cli -- build -o "$SCRATCH/hello" tests/ui/run/basics/hello.em && timeout 20 "$SCRATCH/hello"` prints the file's expected output and exits 0, and `cmp "$SCRATCH/hello-THIRD-PARTY-LICENSES.md" target/lib/eml/runtime/base/THIRD-PARTY-LICENSES-runtime.md` exits 0. The same holds for `tests/ui/run/ffi/libm_sqrt.em` [V: both files exist].
+  - S-17's facts on x86_64 Linux, recorded in the commit message: `nm --defined-only "$SCRATCH/libm_sqrt" | grep -c ' [Ww] sqrt$'` prints 1 (the call stays in the executable, AM-2), and for `tests/ui/run/ffi/libm_strlen.em` built the same way the app runs with its expected output. If the first prints 0, AM-2's premise changed: report before committing.
   - `grep -rn 'unsafe\|eml_prof\|Linker::' crates/eml_cli/src/build` prints nothing.
   - FEATURES `[eml_cli] run` gains `"dep:find-msvc-tools"`.
 - Pitfalls: step 5 (the linker is found) precedes code generation; the `--linker eml-no-such-linker` test proves it.
@@ -526,13 +574,22 @@ Each block lists: the decisions it carries, the docs it writes in the same commi
 - Cut reason: three test families, each needing a green four-runner run. The start's cross-target behaviour (part b) must be reviewed apart.
 - How the tests find the runtime dir (seam S-6): every `aot::` test computes `dir = eml_cli::build::runtime_dir(&canonicalize(env!("CARGO_BIN_EXE_eml")))`, the same rule `eml build` applies to itself, and reads archives through `Runtime::open(&dir, variant)` (manifest → archive path). The twin dir is `dir.with_file_name("runtime-prof")`. Job `aot` runs `bash nix/runtime.sh`, and on unix `--prof`, before nextest. A missing dir fails the test with the command in its message; it does not skip.
 - L-1's lists (seam S-7):
-  - ELF: NA-23's record (all four variants);
-  - Mach-O: K-B (`base`, `tls`) and K-E (`gui`);
-  - COFF: K-B (`base`, `tls`) and K-C (`gui`);
+  - ELF: K-B's `base` and `tls` lists (x86_64 and aarch64); the x86_64 lists of all four variants from this unit's own local `nix/runtime.sh` run (NA-23's commit message holds only a class summary). The spikes did not collect the Linux `gui` archives' globals, and NA-23 builds on x86_64 only, so this unit collects the aarch64 `gui` and `tls+gui` lists from the first run of job `aot` on `ubuntu-24.04-arm` (an L-1 failure there prints the names outside the list) and writes them in the same commit;
+  - Mach-O: K-B (`base`, `tls`) and K-E (`gui`, taken from `eml_runtime --features gui-native` as a staticlib);
+  - COFF: K-B (`base`, `tls`; the default and `+crt-static` builds are identical) and K-C (`gui`);
   - `tls+gui` is the union of the `tls` and `gui` lists.
+
+  The patterns are taken from `spikes.md` 「Unmangled defined globals per variant and format」. The full Mach-O and COFF lists come from the raw files under `/home/arakaki/.cache/eml-tmp/spike-records*/` (`kb-*/lib-{base,tls}-globals.txt`, `kc-windows-2025/*-globals.txt`, `ke-macos-15/gui-native-globals.txt`) when they are present; otherwise, and for anything still missing, from the first run of job `aot`, where an L-1 failure prints the names outside the list. The raw files are not committed. Besides D-S2-8's classes (the entries, `eml_abi_*`, `main`, `rust_eh_personality`, `__*`, `anon.*`, `aws_lc_0_*`, the toolkit's classes) they must hold:
+  - ELF: class M of AM-2 item 1, exactly `cbrt ceil copysign fabs fdim floor fma fmax fmaximum fmaximum_num fmin fminimum fminimum_num fmod rint round roundeven sqrt trunc` with their `f`, `f16` and `f128` forms (`cbrt` only `cbrt`, `cbrtf`); LLVM's `anon.<hash>.<n>.llvm.<n>`; `DW.ref.rust_eh_personality`; in `tls`, `mldsa_*`, `sha3_*` (`sha3_keccak4_f1600`) and on aarch64 `aes_xts_*`; on aarch64 the outline atomics `__aarch64_*`;
+  - Mach-O: `__*` (including `__aarch64_cpu_features`, `__aarch64_have_lse_atomics`); `_aarch64_*` after the one stripped `_` (the `__aarch64_*` helpers, about 100); `atomic_flag_*`, `atomic_signal_fence`, `atomic_thread_fence`; class M: `roundeven`, `fmaximum`, `fminimum`, `fmaximum_num`, `fminimum_num` with `f`, and the f16/f128 forms (not `sqrt`, `floor`, `fma`); in `tls`, `aes_xts_decrypt`, `aes_xts_encrypt`, `mldsa_*`, `sha3_keccak_f1600_alt2`; in `gui`, the objc2 class statics (`__CLASS_eml_gui::appkit::{AppDelegate,FlippedView,Target,WindowWatcher}0.1.0`, `__DROP_FLAG_OFFSET_*`, `__IVAR_OFFSET_*`);
+  - COFF: the raw-dylib import members (the imported Windows API names such as `AcceptEx`, `__imp_*`, `__IMPORT_DESCRIPTOR_<dll>`, `<dll>_NULL_THUNK_DATA`); `.weak.__*.default`; in `tls`, `_vfprintf_l` and `_vsscanf_l`; in `gui`, the WinRT import members (`api-ms-win-core-winrt-*`).
+
+  Class M is matched by exact names, not by a wildcard (AM-2 item 6); the test keeps class M and class I as two constants per format, and the Mach-O class M constant holds `roundeven`, `fmaximum`, `fminimum`, `fmaximum_num`, `fminimum_num` with `f`, and the f16/f128 forms. Class M and class I are AM-2's (7.3).
+- K-C's bash skeleton ran under `shell: bash` on `windows-2025`, so the job's steps need no bash by path (AS13 holds).
 - Docs: testing.md new 「組んだアプリのテスト」, and 「CI」 (job `aot`).
 - Criteria:
   - `crates/eml_cli/tests/main.rs` declares `mod aot;`.
+  - No class constant of any format matches `ilogb`, `cos` or `strlen` (the names NA-27's and NA-24's checks rely on).
   - Locally `bash nix/runtime.sh && bash nix/runtime.sh --prof && cargo nextest run -p eml_cli --run-ignored only --no-tests fail -E 'test(/^aot::library::/)'` passes.
   - actionlint on `ci.yml` prints nothing.
   - CI: job `aot` is green on the four runners. The cold duration of the step `bash nix/runtime.sh` per runner goes in the commit message (NA-29's input).
@@ -544,14 +601,20 @@ Each block lists: the decisions it carries, the docs it writes in the same commi
   - Locally `cargo nextest run -p eml_cli --run-ignored only --no-tests fail -E 'test(/^aot::app::/)'` passes (the Linux rows).
   - CI `aot` is green on four runners.
   - N of P-7/P-8 is one constant.
-  - P-12 starts the app the way K-C-1 found.
+  - P-12 starts the app the way K-C-1 found: PowerShell `Start-Process -FilePath <exe> -Wait -PassThru`, with no console and no redirection, and reads `.ExitCode` (K-C-1 (b) exited 7 this way).
+  - AS6 on Windows: P-12's `gui`-profile program is the first `gui` app linked on Windows. If the link reports an unresolved symbol of a system library that the `gui` manifest's `link` lines miss, the remedy is 3.3's AS6 row: fixed `link` lines for that target in `nix/runtime.sh` (NA-23's file), added in this unit. The commit message records the outcome either way.
 - Pitfalls: a P-test is never weakened (stop 4).
 
 **NA-27 = build.md S3-U6, part c.**
 - Carries:
-  - `aot::link::*`: entries by address on the targets where K-B showed the drop; the positive control; dynamic linking; format facts; size; the notice; `libm_sqrt`;
+  - `aot::link::*`: entries by address on all four targets (K-B showed the linker drops unreferenced wrappers on each, so no target is excluded and no dead-strip roadmap entry is needed); the positive control; dynamic linking; format facts; size; the notice; the C call tests (AM-2):
+    - `libm_sqrt` builds and runs like `eml run` on all four targets, and on ELF `sqrt` is a defined symbol of the executable (this pins the spec's sentence for class M; if it fails, the docs of NA-14 and NA-22 change with it);
+    - a new program `crates/eml_cli/tests/aot/libm_ilogb.em` (the same three `link` items; `extern "C" pure ilogb`; prints `ilogb 8.0` = 3) builds and runs like `eml run` on all four targets, and `ilogb` is imported from a shared library: an undefined dynamic symbol on ELF, an undefined symbol bound to a dylib on Mach-O, a name in the import table on Windows. Control: hello's executable does not import `ilogb`, so the import comes from the program's call;
+    - unix only, a user library proper: the test compiles a one-function C file (`crates/eml_cli/tests/aot/user.c`, `int user_answer(void)`) to a shared library in its temporary directory with the same `cc` the link uses, builds a program that declares it under `link "user"` with `--link user=<absolute path>`, and requires the app's output and that the executable needs that path (`DT_NEEDED` or `LC_LOAD_DYLIB`). This is the only test in which `{libraries}`, not `{runtime_args}`, satisfies a symbol: libm is in the manifest's own line on Linux and macOS, and `ucrtbase` is dropped on Windows (D-S3-10). Windows has no such test (it would need `cl.exe`); the commit message says so;
   - `nix/gui-link-check.sh`;
   - D-S3-21 step 5.
+- `nix/gui-link-check.sh` is the first check of a real `gui` app's Qt references without development packages. K-D's probe reached no Qt symbol: its as-needed link proved only that the `-l:` sonames resolve, and its `--no-as-needed` link that the run-time packages satisfy `ldd`. The script links a `tests/ui/run/gui` program, whose object does reference the toolkit, so its link and `ldd` are what K-D could not show. NA-31's `dist-check.sh` repeats the `gui` link in the release container.
+- AS6 on macOS (and on Windows if NA-26 did not settle it): the dynamic-linking test links the first `gui` app on macOS. If the link reports an unresolved symbol of a framework or library that the `gui` manifest's `link` lines miss, the remedy is 3.3's AS6 row: fixed `link` lines for that target in `nix/runtime.sh`, added in this unit. The commit message records the outcome either way.
 - Docs: testing.md 「組んだアプリのテスト」; benchmarks.md (the loaded sizes).
 - Criteria:
   - Locally `cargo nextest run -p eml_cli --run-ignored only --no-tests fail -E 'test(/^aot::link::/)'` passes.
@@ -579,7 +642,7 @@ Each block lists: the decisions it carries, the docs it writes in the same commi
   - The candidates are measured locally (x86_64 Linux). The 15-minute rule uses NA-25's cold step times, plus one more cold CI run if the values changed (seam S-8).
 
 **NA-30 = build.md S3-U8a.**
-- Carries: D-S3-16, D-S3-13, G-S3-10, and AS11/K-F.
+- Carries: D-S3-16, D-S3-13, G-S3-10, and AS11/K-F. K-F passed (`current_exe`'s parent is `$out/bin` both directly and through a symlink, under wrapQtAppsHook's wrapper), so AS11 holds: the wrapper does not set `EML_RUNTIME_DIR`.
 - Docs: distribution.md 「配布物の配置」; architecture.md 「リポジトリ」.
 - Criteria:
   - `nix build -L` passes, including the install check (build and run hello through the wrapper and through a symlink).
@@ -588,11 +651,14 @@ Each block lists: the decisions it carries, the docs it writes in the same commi
   - CI `nix-build` is green.
 
 **NA-31 = build.md S3-U8b.**
-- Carries: D-S3-22; D-S3-23 per K-E; the texts of A5, A7, A8 (or its fallback) and A9; G-S3-12. `nix/dist-check.sh` takes the variant directories from `nix/variants.sh`.
+- Carries: D-S3-22; D-S3-23 per K-E; the texts of A5, A7, A8 and A9; G-S3-12. `nix/dist-check.sh` takes the variant directories from `nix/variants.sh`.
+- K-E gave outcome R: the copies signed ad hoc with `--options runtime` ran hello and `libm_sqrt` with and without `nix/eml.entitlements`, so an ad-hoc signature does not enforce the hardened runtime. The decision (the hardened runtime plus the two entitlements) stands and is recorded as untested: distribution.md 「macOSの署名と公証」 says it works without entitlements under an ad-hoc signature and is untested under a Developer ID signature, and NA-33 rewrites the roadmap item with D-S3-23's outcome-R text (A9). The release workflow's signing step is as D-S3-22 and D-S3-23 write it.
+- K-C passed, so A8's text applies (no fallback): distribution.md 「動かすのに要るもの」 says built Windows apps need no Visual C++ redistributable.
+- The `gui` link in `dist-check.sh` (in the fresh Linux container with `gcc libc6-dev libqt6widgets6` only) is, with NA-27's `gui-link-check.sh`, what exercises a real `gui` app's Qt references without development packages (K-D's probe did not).
 - Docs: distribution.md new 「リリース」, 「macOSの署名と公証」 and 「動かすのに要るもの」, and 「AOTの出力」 rewritten; testing.md 「CI」.
 - Criteria:
   - actionlint on `ci.yml` and `release.yml` prints nothing.
-  - A dry run through the PR trigger (the draft PR `plan/native-aot` → `main`, approved in NA-0) ends with four artifacts `eml-0.1.0-dev.<sha>-<triple>.{tar.xz,zip}`, each having passed `dist-check.sh`.
+  - A dry run through the PR trigger (the draft PR `plan/native-aot` → `main`, approved by R6) ends with four artifacts `eml-0.1.0-dev.<sha>-<triple>.{tar.xz,zip}`, each having passed `dist-check.sh`.
   - `gh release list` is unchanged.
   - `grep -n 'eml_rtlib\|runtime.sh --prof' flake.nix nix/dist.sh .github/workflows/release.yml` prints nothing.
   - `grep -rln 'tls+gui' nix flake.nix .github` prints `nix/variants.sh` only.
@@ -625,8 +691,8 @@ Shared files:
 
 | file | created by | edited by |
 |---|---|---|
-| `.cargo/rtlib.toml` | NA-23, only if K-C passed | none (`release.yml`'s PR paths name it, NA-31) |
-| `nix/runtime.sh` | NA-23 | none planned |
+| `.cargo/rtlib.toml` | NA-23 (K-C passed) | none (`release.yml`'s PR paths name it, NA-31) |
+| `nix/runtime.sh` | NA-23 | NA-26 or NA-27 only if AS6 shows a missing framework or library (fixed `link` lines) |
 | `nix/variants.sh` | NA-21 | none (sourced by NA-21's script, NA-23, NA-31) |
 | `nix/crate-patterns.sh` | NA-21 | — |
 | `nix/crate-graph.sh` tables | exists | NA-14 (`eml_rtlib` rows, closure lines, source check), NA-15 (edge), NA-19 (`eml_jit` row; `eml_cli`/`eml_test_support` rows and features; `$TOOL`; REEXPORTS), NA-20 (`eml_aot` row; `$TOOL`), NA-21 (sourcing), NA-22 (`eml_cli` edge and the `run` feature), NA-24 (the `run` feature) |
@@ -645,6 +711,8 @@ Parallel in principle (still run linearly): NA-21 ∥ NA-15..NA-20; NA-22 ∥ NA
 ---
 
 ## 3. The spike run NA-0
+
+Done. NA-0 ran on `spike/native-aot` (cut from ca47ddd5; commits fdcce5e6, 0db0a6c6, 2d1f5e94), in CI runs 48835231445, 48837575951 and 48839412151, and K-F locally. The record is `docs/plans/2026-12-11-native-aot/spikes.md`; the branch is deleted. 3.1 and 3.2 are kept as the record of what was asked; 3.3 ends with the rows that apply.
 
 ### 3.1 What is built
 
@@ -726,12 +794,27 @@ Any outcome not in this table means **stop**.
 | K-E outcome Q, passes with `allow-jit` | add the entitlement | NA-31 | no |
 | K-E outcome Q, still fails | the signed macOS `eml` is build-only | NA-31 | **yes** |
 | K-E outcome R (passes without entitlements) | recorded as untested | NA-31, NA-33 | no |
-| K-E or K-C `native-static-libs` misses a framework or library (AS6) | fixed `link` lines in `runtime.sh` for that target | NA-23 | no |
+| K-E or K-C `native-static-libs` misses a framework or library (AS6) | fixed `link` lines in `runtime.sh` for that target | NA-26 (Windows), NA-27 (macOS) | no |
 | K-F fails | AS11: the wrapper sets `EML_RUNTIME_DIR` | NA-30 | no |
+
+**Applied (NA-S).** Every criterion of 3.2 passed and no **yes** row applies. The rows that apply, and where their consequence is written:
+- K-A all criteria pass on all four → D-S1-18 as written, no change (NA-9, NA-20 note it). The optional aarch64 veneer probe was not run → the status.md limit (NA-20).
+- K-B unreferenced wrappers dropped on T = all four → "entries by address" runs on all four targets (NA-27); no per-target dead-strip roadmap entry (6.2 step 5).
+- K-B-1 → recorded per platform beside D-S2-5's sentence (NA-14).
+- K-B, K-C, K-E symbol lists → L-1's patterns (NA-25), plus the native.md symbol list (NA-14).
+- K-C CRT hybrid passes → A8: `.cargo/rtlib.toml` and the two manifest lines (NA-22, NA-23); `find_tool` works without a developer prompt (NA-24); K-C-1 (a) and (b) exit 7, so D-S2-13 has no code (NA-13) and P-12 starts the app with `Start-Process -Wait -PassThru` (NA-26); the bash skeleton works (NA-25); `--features ""` is accepted (NA-23).
+- K-D all tokens in D-S3-15's table → as written (NA-23); the soname link works in a fresh container.
+- K-E outcome R → D-S3-23 recorded as untested (NA-31, NA-33).
+- K-F pass → AS11 holds; the wrapper sets nothing (NA-30).
+
+Three outcomes the table does not list (`spikes.md`, last section):
+1. The ELF runtime archives define compiler-builtins' unprefixed libm names as globals (`sqrt`, `floor`, `fma`, `fmod`, …); Mach-O only the f16/f128, `fmaximum`, `fminimum` and `roundeven` forms. ELF also has `anon.*.llvm.*`, `mldsa_*`, `sha3_*` and `aes_xts_*`. Written into L-1's lists (NA-25), the native.md symbol list (NA-14) and D-S3-10's promise (1) (NA-22); ruled a decision change, AM-2 (7.3): the mechanism stays, the classes, eml's statement for class M, and the tests change (NA-10, NA-14, NA-22, NA-24, NA-25, NA-27).
+2. K-D's `gui` probe reaches no Qt symbol, so a real `gui` app's Qt references were not exercised; NA-27's `gui-link-check.sh` and NA-31's `dist-check.sh` exercise them.
+3. AS6 (a framework or library missing from the macOS or Windows `gui` `native-static-libs`) is not settled: no `gui` app was linked on macOS or Windows. NA-26 (Windows, P-12) and NA-27 (macOS) check it, with the AS6 row's remedy. The Linux `gui` archives' globals were not collected either (NA-23, NA-25).
 
 ### 3.4 Record, approval, and the prerequisite running in parallel
 
-- Before the first push, the executor asks the user once for:
+- Done (R6 in 0.3): before the first push, the executor asks the user once for:
   - pushing `spike/native-aot` and deleting it afterwards;
   - pushing `plan/native-aot` and dispatching `ci.yml` on it;
   - opening one draft PR `plan/native-aot` → `main` at NA-31.
@@ -744,8 +827,8 @@ Any outcome not in this table means **stop**.
   - the table rows applied.
 
   The plan body is amended at NA-S. A **yes** row goes to the user first.
-- Then `git push origin --delete spike/native-aot`, and the local branch is deleted.
-- If `native-process` changed something a spike measured (0.6 item 5): the affected record is re-taken on `spike/native-aot-2` from M before NA-S, and the table is applied to the new record. Otherwise the record stands.
+- Then `git push origin --delete spike/native-aot`, and the local branch is deleted (done).
+- If `native-process` changed something a spike measured (0.6 item 5): the affected record is re-taken on `spike/native-aot-2` from M before NA-S, and the table is applied to the new record. Otherwise the record stands. It stands: the `no_mangle`/`export_name` list at M equals ca47ddd5's (0.7 item 5).
 
 ---
 
@@ -833,7 +916,7 @@ New tests are not pass/fail changes; they are listed under "New test groups". Th
 
 ### (c) Mechanical follow-ups (every expected value byte-identical)
 
-- **NA-10:** the same rename wherever no expected value changes. The whole rename scope is the 32 files that `grep -rlE 'eml_fixture_|eml_test_c_|eml_test_dtor|eml_no_such_symbol' crates tests docs/implementation` lists at ca47ddd5 [V]:
+- **NA-10:** the same rename wherever no expected value changes. The whole rename scope is the 32 files that `grep -rlE 'eml_fixture_|eml_test_c_|eml_test_dtor|eml_no_such_symbol' crates tests docs/implementation` lists at M, the same list as at ca47ddd5 [V]:
   - the 13 UI sources `tests/ui/run/ffi/fixture_{bytes,dot,fill,handle,sum12}.em`, `tests/ui/run/async/blocking_fixture_{add,cancelled,fill,gate,many}.em`, `tests/ui/run-fail/async/blocking_fixture_{null_handle,range_panic}.em`, `tests/ui/run-fail/ffi/fixture_null_handle.em`;
   - `crates/eml_cli/tests/ffi/missing_symbol.em` and `crates/eml_cli/tests/repl/ffi/{fixtures,link_error}.repl`;
   - `crates/eml_test_support/src/{fixtures,lib}.rs` and `tests/support.rs`;
@@ -847,7 +930,7 @@ New tests are not pass/fail changes; they are listed under "New test groups". Th
 - **NA-16:** host tests in which only the error type's path changes.
 - **NA-19:** tests move to `crates/eml_jit/tests` (with `common/` and `ir/`); `eml_native::` → `eml_jit::` in `eml_cli`, `eml_test_support` and `eml_runtime`'s dev tests; `crates/eml_native/tests/bridge.rs` moves to `crates/eml_jit/tests/bridge.rs`.
 - **NA-28:** the helpers of `ui.rs` become `pub(super)`.
-- **NA-24:** `SUBCOMMANDS` gains `build` (no test reads it [V: main.rs:118, :517]).
+- **NA-24:** `SUBCOMMANDS` gains `build` (no test reads it [V: `crates/eml_cli/src/main.rs:118`, :441]).
 
 ### (d) Layer (c) lists
 
@@ -874,11 +957,11 @@ New tests are not pass/fail changes; they are listed under "New test groups". Th
 | `eml build` usage/error binary tests | `cli.rs` | NA-24 | ordinary run | the linker is never reached |
 | `aot::library::*` | `crates/eml_cli/tests/aot.rs` | NA-25 | CI `aot` ×4 (L-6 on unix) | `#[ignore]`; override 60 s × 20 |
 | `aot::app::*` | same | NA-26 | CI `aot` (P-5/6/11 unix, P-10 macOS, P-12 Windows) | `#[ignore]` |
-| `aot::link::*` | same | NA-27 | CI `aot` ×4 | `#[ignore]` |
+| `aot::link::*` | same; `crates/eml_cli/tests/aot/libm_ilogb.em`, `user.c` and its program (NA-27; new tests, no pass/fail change) | NA-27 | CI `aot` ×4 | `#[ignore]` |
 | `aot::run::<category>`, `aot::run_fail` | same | NA-28 | CI `aot` ×4 | `#[ignore]`; per-file 60 s watchdog |
 | `gui-link-check.sh`, `dist-check.sh` | `nix/` | NA-27, NA-31 | CI `aot`; `release.yml` | outside tests |
 
-The layer (c) counts are build.md D-S3-20(c)'s script result [I; partly V: 13 `fixtures:` marks, 4 `windows: skip`].
+The layer (c) counts at M by D-S3-20(c)'s rule [V: script, 0.7 item 4]: `run` 649 tests, 117 excluded by category, 8 by `fixtures:`, 524 included (4 of them `windows: skip`); `run-fail` 85 tests, 36 by category, 1 by `fixtures:`, 48 candidates for `CHECKED_ONLY`. The tree has 13 `fixtures:` marks; 4 are in files the category rule already excludes.
 
 ---
 
@@ -926,26 +1009,26 @@ Where each decision is kept in docs:
    - First run `bench/scripts.sh`. A row out of range goes into a separate commit `Resize bench rows`.
    - Then run `bench/run.sh`, `bench/heap.sh` and `bench/scripts.sh` on the last code commit's tree, and replace the 「今の数値」 tables.
    - Tables measured earlier in this stage (NA-27's sizes, NA-29's rtlib profile, NA-32's AOT-vs-JIT) are kept as they are. They are re-measured only if a later commit changed what they measure.
-   - 「所見」 that rest on a rule this stage changed are re-measured or deleted. The `bench/prof.sh` tables were re-measured at `Close native-process` and are not re-run here.
+   - 「所見」 that rest on a rule this stage changed are re-measured or deleted. The `bench/prof.sh` tables (nix and macOS) were not re-measured at `Close native-process` (its Close review noted it). This Close re-measures them on their machines, or, where a machine is not available, marks each such table as not re-measured; no number is written that was not measured.
    - If no environment can measure, only the tables go into a following commit `Measure native-aot`.
-3. **status.md:** the AOT range and limits: four targets, fast mode only, no `--target`, Windows import libraries, no second Rust staticlib, the aarch64 range, no debug info, `EML_WORKERS` only, and D-S1-10's two declarer limits.
+3. **status.md:** the AOT range and limits: four targets, fast mode only, no `--target`, Windows import libraries, no second Rust staticlib, the aarch64 range, no debug info, `EML_WORKERS` only, and D-S1-10's two declarer limits as AM-2 amends them.
 4. **architecture.md:** re-check the crate graph and the per-crate sections.
 5. **roadmap.md:**
-   - Delete the `native-aot` item.
+   - Delete the `native-aot` item (:36 at M).
    - Move the deferred items to 「その後の項目」 with 「後に回した理由」 and 「見直す条件」:
      - the fast exit without the heap fold (runtime.md section 8);
      - `prof-aot` gains: shipping `lib/eml/runtime-prof`, the sampler start in `process::start`, the twin lookup of `eml build --prof`;
      - checked-mode AOT; x86_64 above SSE2 with a start-up CPU check; LSE on Linux aarch64; static constants instead of `fill_data` (object.md section 8);
-     - refusing a declared C symbol that the linked variant defines outside the reserved set (object.md section 8);
-     - 「AOTのデバッグ情報」 (roadmap :542 at ca47ddd5 [V]) gains unwind tables;
+     - refusing a declared C symbol that the linked variant defines outside the reserved set (object.md section 8), with AM-2 item 5's revisit condition;
+     - 「AOTのデバッグ情報」 (roadmap :542 [V]) gains unwind tables;
      - 「ネイティブのコードの使い回し」 (:503 [V]) gains D-S1-20's linkage list;
      - Windows `link` items without an import library; lazy Qt, and a Linux release with `gui-native` (A7); `eml build --target`; a `--verbose` linker line; Windows code signing of `eml.exe` (build.md sections 3 and 8);
-     - the musl item (:411) gets its condition rewritten, and the binary-cache item (:662) is rewritten (A5 of S3);
-     - the hardened-runtime JIT item (:512) is rewritten per K-E (A9);
-     - per-target dead-strip entries where K-B did not show the drop.
+     - the musl item (:411) gets its condition rewritten, and the binary-cache item (:659) is rewritten (A5 of S3);
+     - the hardened-runtime JIT item (:512) is rewritten per K-E (A9), with D-S3-23's outcome-R text: decided, the hardened runtime plus the two entitlements; not testable with an ad-hoc signature (K-E: it works without entitlements); revisit at the first release dry run that has a Developer ID certificate;
+     - no per-target dead-strip entry: K-B showed the drop on all four targets.
 
      The memory-limit item was added by NA-13.
-   - Rename every 「前提」 that names `native-aot` to the item's name, or drop it now that the stage is closed: `native-inline`'s 「前提: `native-aot`」 [V: :37 at ca47ddd5], 「AOTのデバッグ情報」's [V: :542], `prof-aot`'s 「見直す条件」 [V: :535], the hardened-runtime JIT item's [V: :513-514], and every other hit of `grep -n "native-aot" docs/future/roadmap.md`.
+   - Rename every 「前提」 that names `native-aot` to the item's name, or drop it now that the stage is closed: `native-inline`'s 「前提: `native-aot`」 [V: :37], 「AOTのデバッグ情報」's [V: :542], `prof-aot`'s 「見直す条件」 [V: :535], the hardened-runtime JIT item's [V: :513-514], and every other hit of `grep -n "native-aot" docs/future/roadmap.md`.
    - Trim future/native.md 「AOT と配布」 to what is not built.
 6. **overview.md:** the decision-table rows that changed (AOT, distribution); README 「文書の地図」's contents column.
 7. **CLAUDE.md:** only if a rule or pointer changed beyond the per-unit edits (verify the crate list, Commands and the topic rows).
@@ -966,22 +1049,22 @@ Where each decision is kept in docs:
 
 | what | for | how to check | if missing |
 |---|---|---|---|
-| `native-process` closed and merged (M) | NA-S onward | `git log --oneline main \| grep -c "Close native-process"` prints 1 | NA-0 only |
+| `native-process` closed and merged (M) | NA-S onward | `git log --oneline main \| grep -c "Close native-process"` prints 1 (holds at M) | NA-0 only |
 | Nix devShells default, `.#base`, `.#miri`, `.#cross` | all; GX, GM | `nix develop .#base -c cargo --version` | stop |
 | Qt 6 in the default devShell | NA-14 (`abi::` with gui-native), NA-23, CP-4 | `nix develop -c pkg-config --modversion Qt6Widgets` | stop |
 | crates.io network | NA-20, NA-25 (`object` dev-dependency), NA-31 (action SHAs) | `curl -sI https://index.crates.io/config.json` → 200 | stop at that unit |
 | `gh` with push and `workflow` scope | NA-0, CI, NA-31 | `gh auth status` | stop |
-| user approval of outward actions | NA-0 (once) | — | no push |
+| user approval of outward actions | NA-0 (once) | given (R6) | no push |
 | runners `ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-15`, `windows-2025` | NA-0, CI | used by ci.yml [V: :35] | stop |
 | docker on the ubuntu runners | K-D, NA-27, NA-31 | K-D | AS8 |
 | valgrind | GN, NA-32, Close | `nix develop -c valgrind --version` | stop |
 | cargo-about and rust-src in `.#base` | NA-21, GL | `nix develop .#base -c cargo about --version`; `command ls "$(rustc --print sysroot)/lib/rustlib/src/rust/library/vendor"` | stop |
 | shellcheck and actionlint through `nix shell` | NA-14, NA-23, NA-25, NA-31 | the testing.md:939 command | stop |
-| the spike sources in `docs/plans/2026-12-11-native-aot/spike/` | NA-0 | `command ls` shows the nine files; `git apply --check` of both patches on ca47ddd5 | stop |
+| the spike sources in `docs/plans/2026-12-11-native-aot/spike/` | NA-0 (done) | `command ls` shows the nine files; `git apply --check` of both patches on ca47ddd5 | stop |
 
 ### 7.2 Baseline
 
-`git status` is clean on `main` @ M, and G0 and GP pass there. The executor runs them before NA-9 and stops if either is red. Branch `plan/native-aot` from M.
+`git status` is clean on `main` @ M (54b20f8c), and G0 and GP pass there. The executor runs them before NA-9 and stops if either is red. Branch `plan/native-aot` from M.
 
 ### 7.3 Amendments carried (approved with the plan)
 
@@ -989,6 +1072,13 @@ All amendments listed in 0.3, plus:
 - **AM-1:** the roadmap's required test "hello-world has no `eml_x_Tls`/`eml_x_Gui` symbol" is replaced by the address rule. On the targets where K-B showed the drop, every defined `eml_x_*`/`eml_rt_*` of the app sits at the address of an entry the object references. In addition, `aws_lc`, `rustls` and the toolkit's names must be absent by name (P-13, L-4). Evidence: LLVM merges identical entry bodies (5 `eml_x_Tls*` names at one address, object.md section 9), so the by-name test can fail on a correct app.
 - **A8 of object.md:** the identifier is derived in `eml_runtime::abi` from `eml_heap`'s constants, the image layout, the entry table and the `eml_extern` tables, not from `eml_heap`'s constants alone. All four components the roadmap names are in it.
 - The twin's notice needs no amendment: build.md D-S3-18 check 3 answers the roadmap's question (the profiling configuration adds no third-party crate), and the twin's notice is its default's file.
+- **AM-2 (spike outcome 1; Fable ruling on S-17; approved by the user on 2026-12-12):** amends runtime.md D-S2-8 and L-1, object.md D-S1-10 limit (1) and S2-6, build.md D-S3-10 promise (1) and (2), D-S3-20(b) and section 3.
+  1. The runtime library's unmangled globals outside the reserved set are two classes. **Class M (ISO C math names):** the names compiler-builtins defines for ISO C math functions: on ELF `cbrt ceil copysign fabs fdim floor fma fmax fmaximum fmaximum_num fmin fminimum fminimum_num fmod rint round roundeven sqrt trunc` with their `f`, `f16`, `f128` forms; on Mach-O the f16/f128 forms and `roundeven`, `fmaximum`, `fminimum`, `fmaximum_num`, `fminimum_num` with `f`; on COFF none. **Class I (internal names):** `__*`, `anon.*`, `DW.ref.*`, `aws_lc_0_*`, `mldsa_*`, `sha3_*`, `aes_xts_*`, `atomic_flag_*`, `atomic_signal_fence`, `atomic_thread_fence`, the Objective-C class statics, the Qt shim, and the COFF import members. The lists are L-1's, per variant and format.
+  2. For class M eml states: the library's definition implements the ISO C function of that name with the C signature. In a built app a declared C symbol of class M calls that definition; under `eml run` it calls the user's library. The results agree except: `errno` is not set, floating-point exception flags may differ, `cbrt` may differ in the last bit, `fmax`/`fmin` may differ on signed zeros and signalling NaNs. The declarer's promise for class M is that the declared name means the ISO C function. Class I keeps promise (1) as written.
+  3. Promise (2) also covers a user static library or object on the link line that defines a class M name: a strong definition there replaces the runtime's weak one for the runtime too.
+  4. The link order object, archive, user libraries is a soundness decision: references of the object and of the runtime to names the archive defines bind inside the archive, so no user library captures them at link time. It is not changed to avoid the rebinding.
+  5. build.md section 3's rejected alternative stays rejected with a new ground: class M's rebinding keeps the meaning of the call, class I names are internal names of the toolchain or of bundled code, and a refusal would make an ISO C math call unbuildable on one platform. New revisit condition: a user program declares a class I name, or observes a difference of item 2 that matters to it. `libm_sqrt.em` does not meet it.
+  6. L-1 matches class M by exact names, not by a wildcard, so a new math name in a later toolchain fails L-1 and is a decision.
 
 ### 7.4 Completion conditions
 
@@ -1032,22 +1122,22 @@ All amendments listed in 0.3, plus:
 | K | item | settled by | default |
 |---|---|---|---|
 | K-1 | crates.io is reachable at NA-20 | prerequisite | stop at NA-20 |
-| K-2 | the object contract links on aarch64 Linux, macOS and Windows [I] | K-A | 3.3 |
-| K-3 | 1024-byte symbols link everywhere [I] | K-A | 3.3 |
-| K-4 | wrappers are global and dropped on Mach-O and COFF [I] | K-B | 3.3 |
+| K-2 | the object contract links on aarch64 Linux, macOS and Windows | K-A: settled, passes on all four | 3.3 |
+| K-3 | 1024-byte symbols link everywhere | K-A: settled, 1024 and 4096 pass | 3.3 |
+| K-4 | wrappers are global and dropped on Mach-O and COFF | K-B: settled, on all four | 3.3 |
 | K-5 | `MARK` stays in the archive | NA-14 `nm`; L-5 | `process::start` roots it |
-| K-6 | the Mach-O `_` prefix [I] | K-A | fix in `eml_aot` |
-| K-7 | aarch64 veneers [I] | K-A (optional) | status.md limit |
+| K-6 | the Mach-O `_` prefix | K-A: settled, one leading `_`, no mismatch | fix in `eml_aot` |
+| K-7 | aarch64 veneers [I] | K-A (optional): not run | status.md limit (NA-20) |
 | K-8 | where R-17 is checked today (`prepare`) [I] | NA-16 | move it from wherever it is |
-| K-9 | console-less std, `args_os`, `Start-Process` [I] | K-C-1 | 3.3 |
-| K-10 | `+crt-static` reaches aws-lc-sys [I] | K-C | A8's fallback |
-| K-11 | `native-static-libs` is complete on macOS and Windows [I] | K-C, K-E | fixed `link` lines |
-| K-12 | `--features ""` is featureless [I] | NA-23 | omit it for `base` |
-| K-13 | `find_tool` works without a developer prompt [I] | K-C | `vcvars`; `--linker` |
-| K-14 | the Qt 6.2.4 shim, sonames, docker [I] | K-D | 3.3 |
-| K-15 | the ad-hoc hardened runtime [I] | K-E | 3.3 |
-| K-16 | `current_exe` through the wrapper and symlinks [I] | K-F | `EML_RUNTIME_DIR` in the wrapper |
-| K-17 | bash tools on the Windows runner [I] | K-C | bash by path |
+| K-9 | console-less std, `args_os`, `Start-Process` | K-C-1: settled, (a) and (b) exit 7 | 3.3 |
+| K-10 | `+crt-static` reaches aws-lc-sys | K-C: settled, the hybrid `tls` probe imports no `VCRUNTIME140*` | A8's fallback |
+| K-11 | `native-static-libs` is complete on macOS and Windows [I] | K-C, K-E recorded the lines; no `gui` app was linked, so NA-26 (Windows) and NA-27 (macOS) settle it | fixed `link` lines |
+| K-12 | `--features ""` is featureless | K-C's skeleton: accepted; NA-23 | omit it for `base` |
+| K-13 | `find_tool` works without a developer prompt | K-C: settled, it does | `vcvars`; `--linker` |
+| K-14 | the Qt 6.2.4 shim, sonames, docker | K-D: settled, all pass | 3.3 |
+| K-15 | the ad-hoc hardened runtime | K-E: outcome R, not enforced; D-S3-23 untested | 3.3 |
+| K-16 | `current_exe` through the wrapper and symlinks | K-F: settled, passes | `EML_RUNTIME_DIR` in the wrapper |
+| K-17 | bash tools on the Windows runner | K-C: settled, `shell: bash` works | bash by path |
 | K-18 | `attest-build-provenance` is allowed [I] | the first real release | drop the step |
 | K-19 | the std crate set [I] | AS10's `--all-features` script check (NA-21) | generate the section from the `--all-features` run |
 | K-20 | the JIT's process-wide Ir grows > 0.5 % [I] | GN at CP-3 | `--displaced`; else stop 2 |
@@ -1056,7 +1146,7 @@ All amendments listed in 0.3, plus:
 | K-23 | layer (c) takes > 90 min on a runner | NA-28 | split; raise the job timeout after confirming it is timing |
 | K-24 | another test pins `Tables`, `Bridges` or `Import::Dtor` | NA-10, NA-15, NA-17 | stop 3 |
 | K-25 | `cargo test --profile rtlib` (fat LTO) of `eml_runtime` is slow on the CI runners [I] | NA-14's CI run | accept; job `aot` has 90 min; record the time |
-| K-26 | `native-process` shipped a name or signature NA-13 assumes in a different form | NA-S (0.6 item 3) | rewrite NA-13's text to the shipped name; stop 6 if a capability differs |
+| K-26 | `native-process` shipped a name or signature NA-13 assumes in a different form | NA-S (0.6 item 3): settled, the names match; details in NA-13 | rewrite NA-13's text to the shipped name; stop 6 if a capability differs |
 
 ---
 
@@ -1070,13 +1160,14 @@ All amendments listed in 0.3, plus:
 | S-4 | job `aot` must run the ID test from the unit that adds `[profile.rtlib]`, before any app test exists | NA-14 creates the job with the four `abi::` steps; NA-25 adds the runtime-dir and nextest steps | object.md D-S1-12 |
 | S-5 | the `symbols` test against Cranelift libcalls | the allowed undefined set includes the libcall names the program uses; the snapshot lists them | D-S1-2 lists them as imports |
 | S-6 | the runtime dir for in-process tests | `runtime_dir(exe)` and `Runtime::open(dir, variant)`; `locate` is their composition; tests pass `CARGO_BIN_EXE_eml` | the same rule as `eml build`, no test hook |
-| S-7 | the sources of L-1's lists | ELF: NA-23's `nm` record; Mach-O: K-B and K-E; COFF: K-B and K-C; `tls+gui` = union | K-B builds only `base` and `tls` |
+| S-7 | the sources of L-1's lists | ELF: K-B (`base`, `tls`), NA-23's `nm` record (x86_64 `gui`, `tls+gui`) and NA-25's first arm64 run; Mach-O: K-B and K-E; COFF: K-B and K-C; `tls+gui` = union; the extra classes NA-25 lists | K-B builds only `base` and `tls`; the spikes did not collect the Linux `gui` globals |
 | S-8 | per-target cold timings for four candidates | local candidates; CI timing for the chosen values | no measurement-only workflow |
 | S-9 | `data_first(n)` against its two parameters | sample both `array` values | [V] signature |
-| S-10 | `.cargo/rtlib.toml` ownership | NA-23 only, iff K-C passed | build.md D-S3-12 |
+| S-10 | `.cargo/rtlib.toml` ownership | NA-23 only (K-C passed, so it is created) | build.md D-S3-12 |
 | S-11 | README rows for build.md | NA-22 | docs describe the current state |
 | S-12 | object.md and build.md move the bridge tests to `eml_jit`, which does not exist at NA-15 | NA-15 → `eml_native/tests`, NA-19 → `eml_jit/tests` | the order |
 | S-13 | `ci.yml`, testing.md and CLAUDE.md name `eml_native` for tests that move | NA-19 re-points them | otherwise CI runs nothing there |
 | S-14 | which units regenerate `THIRD-PARTY-LICENSES.md` | NA-21, NA-22, NA-24 (GL) | CI `licenses` |
 | S-15 | `bench/run-gate.sh` is named by no design | GN at CP-3 and CP-5, base M | benchmarks.md:184 [V] |
-| S-16 | object.md U2 counts 33 files in the rename scope; the grep gives 32 at ca47ddd5 | the grep's output is the scope | [V: grep] |
+| S-16 | object.md U2 counts 33 files in the rename scope; the grep gives 32 at ca47ddd5 and at M | the grep's output is the scope | [V: grep] |
+| S-17 | The ELF runtime archives define compiler-builtins' unprefixed libm names (`sqrt`, `floor`, `fma`, `fmod`, `cbrt`, …) as globals (spikes, outcome 1). D-S3-10's promise (1) lists only `aws_lc_0_*`, `__*` and the Objective-C classes, and build.md section 3 rejects detecting such clashes partly because "the colliding names are version-prefixed or compiler-internal and cannot be declared by accident", with the revisit condition "when a user program hits case (1)". `tests/ui/run/ffi/libm_sqrt.em` (`extern "C" pure sqrt`, `link on linux "libm.so.6"`) is such a program: in a built Linux app its `sqrt` binds to the archive's definition, not libm's. NA-24's smoke run, NA-27's `libm` test and layer (c) use it | Ruled (Fable, NA-S review): AM-2. No detection, no localizing, no reorder. The names form class M and class I; docs state eml's guarantee for class M and the declarer's promise; NA-24 and NA-27 show a call leaving the executable with a function outside both classes | spikes.md 「Unmangled defined globals per variant and format」; build.md D-S3-10 and section 3 |
