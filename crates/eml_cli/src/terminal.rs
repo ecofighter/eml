@@ -28,11 +28,11 @@ A command may be shortened to any prefix of its name (`:q`, `:l`, `:r`, `:t`).";
 
 pub fn run(debug_heap: bool, link: Vec<(String, String)>, file: Option<PathBuf>) -> ExitCode {
     let control = Arc::new(Control::new(repl_limits()));
-    let doorbell = crate::interrupt::doorbell();
-    crate::interrupt::install(
+    let doorbell = eml_cli::interrupt::doorbell();
+    eml_cli::interrupt::install(
         Arc::clone(&control),
         doorbell.clone(),
-        crate::interrupt::Mode::Repl,
+        eml_cli::interrupt::Mode::Repl,
     );
     let mut config = RunConfig::default()
         .with_debug_heap(debug_heap)

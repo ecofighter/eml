@@ -1,19 +1,23 @@
 //! SIGINT と SIGTERM のハンドラ。`SA_RESTART` を外すので、待っている読みは `EINTR` で戻り、`FileIn.read_all` が止める語を
 //! 読んで止まる (docs/spec/object-model.md の「読み手」)。
 
+#![allow(unsafe_code)]
+
 use std::io;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use eml_cli::Control;
+use eml_heap::Control;
 
 use super::{INSTALLED, Mode, Response};
 
 /// SIGINT はどちらの動き方でも入れ、SIGTERM は `eml run` でだけ入れる。REPL のプロンプトでは止める語を読む者が
 /// いないので、SIGTERM は既定の動作でプロセスを終わらせる (docs/spec/scheduler.md の「上限と割り込み」)。
 pub(super) fn register(mode: Mode) -> io::Result<()> {
-    set(libc::SIGINT, on_sigint)?;
+    // SAFETY: `on_sigint`は`respond`を通してアトミックな操作と`write`と`_exit`だけをする
+    unsafe { set(libc::SIGINT, on_sigint)? };
     if matches!(mode, Mode::Run) {
-        set(libc::SIGTERM, on_sigterm)?;
+        // SAFETY: `on_sigterm`も`respond`を通して同じことだけをする
+        unsafe { set(libc::SIGTERM, on_sigterm)? };
     }
     // 塞ぎはハンドラを入れた後で最後に外す。execの前から保留だったシグナルは、既定の動作でなく、ここでハンドラが受ける
     unblock();
@@ -39,8 +43,13 @@ fn unblock() {
 /// `SA_RESTART`を入れないので、ハンドラの後で待っている読みが`EINTR`で戻る。`SA_NODEFER`を入れるので、ハンドラが
 /// 動く間もシグナルは塞がれず、worker 0が受けるスレッドであり続ける。すべてのスレッドが塞いでいると、macOSは次の
 /// シグナルをrunの終わりまでほかのスレッドの保留に残す (docs/spec/scheduler.md の「上限と割り込み」)。
-fn set(signal: libc::c_int, handler: extern "C" fn(libc::c_int)) -> io::Result<()> {
-    // `sigaction` は構造体と空の集合のほかに前提を持たない
+///
+/// # Safety
+///
+/// `handler`は非同期シグナルに対して安全な処理だけをする。ハンドラはどのスレッドの、どの命令の間にも割り込みうるので、
+/// ロックの取得、確保、`println!`のような非同期シグナルに安全でない呼び出しをしてはならない。
+unsafe fn set(signal: libc::c_int, handler: extern "C" fn(libc::c_int)) -> io::Result<()> {
+    // SAFETY: `sigaction`は構造体と空の集合のほかに前提を持たず、ハンドラの前提は呼ぶ側が約束する
     let result = unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
         action.sa_sigaction = handler as libc::sighandler_t;

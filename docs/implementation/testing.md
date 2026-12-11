@@ -683,7 +683,7 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 
 `eml_run_spreads_tasks_over_four_workers`は、`--workers 4`の`eml run`を既定の方針と本物の時計で流し、16の計算のタスクと、ループバックのリスナーのタスクとクライアントの1往復を終えて、和と返ったバイトを出すことを確かめる (`cfg(unix)`)。各workerが自分のdriverを持つ、利用者が実際に使う形のrunを速いモードで通すためである。止まりの見張りは止まったテストを終わらせるだけで、時間は確かめない。
 
-シグナルのハンドラは、binの`interrupt`モジュールの単体テストが確かめる。テストはstaticを使わず、ハンドラがstaticから読む値を自分で作って渡す。`mod.rs`の`respond`のテストはどのOSでも流れ、1回目が`INTERRUPT`を立てること、`eml run`の2回目は終わり、REPLの2回目は終わらないこと、`clear`の後は1回目に戻ることを確かめる。待つタスクがいればシグナルを保留にすること、保留の間の2回目は終わること、届けた後は1回目に戻ること、SIGTERMは143で終わること、2つの種類が互いの2回目にならないことも確かめる。Windowsでは`windows.rs`のテストがhandlerの判断の関数を直接呼ぶ。`CTRL_C_EVENT`はTRUEの答えで`INTERRUPT`を立て (待つタスクがいれば保留にし)、`eml run`の2回目は130で終わる答えになる。`eml run`の`CTRL_CLOSE_EVENT`と`CTRL_SHUTDOWN_EVENT`は返らない答えで`TERMINATE`を立てるか保留にし、2回目も返らない答えのままビットを変えない。ほかの事象、REPLの閉じることとシャットダウン、staticを置く前の事象はFALSEの答えになる。返らない答えを行う関数は、別のスレッドで動かして50 ms後もまだ終わっていないことを確かめる。Windowsで本当のCtrl-Cや閉じる事象を送るテストは置かない。
+シグナルのハンドラは、`eml_io`の`interrupt`モジュールの単体テストが確かめる。テストはstaticを使わず、ハンドラがstaticから読む値を自分で作って渡す。`mod.rs`の`respond`のテストはどのOSでも流れ、1回目が`INTERRUPT`を立てること、`eml run`の2回目は終わり、REPLの2回目は終わらないこと、`clear`の後は1回目に戻ることを確かめる。待つタスクがいればシグナルを保留にすること、保留の間の2回目は終わること、届けた後は1回目に戻ること、SIGTERMは143で終わること、2つの種類が互いの2回目にならないことも確かめる。Windowsでは`windows.rs`のテストがhandlerの判断の関数を直接呼ぶ。`CTRL_C_EVENT`はTRUEの答えで`INTERRUPT`を立て (待つタスクがいれば保留にし)、`eml run`の2回目は130で終わる答えになる。`eml run`の`CTRL_CLOSE_EVENT`と`CTRL_SHUTDOWN_EVENT`は返らない答えで`TERMINATE`を立てるか保留にし、2回目も返らない答えのままビットを変えない。ほかの事象、REPLの閉じることとシャットダウン、staticを置く前の事象はFALSEの答えになる。返らない答えを行う関数は、別のスレッドで動かして50 ms後もまだ終わっていないことを確かめる。Windowsで本当のCtrl-Cや閉じる事象を送るテストは置かない。
 
 `default_limits()`のテストは`crates/eml_cli/tests/api.rs`にある。`max_bytes`の既定の値を確かめる。
 

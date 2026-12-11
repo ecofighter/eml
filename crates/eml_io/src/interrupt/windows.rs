@@ -1,6 +1,8 @@
 //! コンソールの handler。std の標準入力はコンソールの読みが Ctrl-C で中断されても読み直し、pipe とファイルの読みは
 //! Ctrl-C で戻らないので、待っている読みは戻ってから止める語を見る (docs/spec/scheduler.md の「上限と割り込み」)。
 
+#![allow(unsafe_code)]
+
 use std::io;
 
 use windows_sys::Win32::Foundation::{FALSE, TRUE};
@@ -10,7 +12,7 @@ use windows_sys::Win32::System::Console::{
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 use windows_sys::core::BOOL;
 
-use eml_cli::Control;
+use eml_heap::Control;
 
 use super::{INSTALLED, Installed, Mode, Response};
 

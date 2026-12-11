@@ -4,6 +4,9 @@
 //! 同じ診断を集めるためである。段階は feature (`types` < `core` < `run`) で選ぶ。`eml_test_support` がこの feature で
 //! 段階を選ぶので、各 crate のテストは自分より下流の crate を組み立てない (docs/implementation/testing.md)。
 
+// このcrateの`src/`で`unsafe`の操作を書くのは、`lower_trusted`、`Session::compile`、`Repl::evaluate`、`Repl::run`と、binの
+// `terminal.rs`の`stdout_width`だけである (docs/implementation/architecture.mdの「CLI と lib API」)。物理メモリを読む
+// 呼び出しは`eml_io`にある。
 mod fs_provider;
 pub mod lines;
 pub mod pretty;
@@ -23,7 +26,7 @@ use eml_diagnostics::{Diagnostic, FileId, SourceFiles, sort_diagnostics};
 pub use eml_clink::{LinkError, Linked, Linker};
 pub use eml_hir::{MemorySource, ModulePath, ModuleSource, ReadError};
 #[cfg(feature = "run")]
-pub use eml_io::Doorbell;
+pub use eml_io::{Doorbell, interrupt};
 #[cfg(feature = "run")]
 pub use eml_io::{Masked, script_host, stdio_host};
 #[cfg(feature = "run")]
@@ -280,7 +283,7 @@ pub(crate) unsafe fn lower_trusted(input: eml_core_ir::Input) -> eml_lir::Truste
 /// 呼び出しの深さはworkerのスタックの大きさで抑える(docs/spec/native.mdの「安全点」)。
 #[cfg(feature = "run")]
 pub fn default_limits() -> Limits {
-    let max_bytes = physical_memory().map_or(usize::MAX, |bytes| bytes / 5 * 4);
+    let max_bytes = eml_io::physical_memory().map_or(usize::MAX, |bytes| bytes / 5 * 4);
     Limits {
         max_bytes,
         ..Limits::default()
@@ -292,7 +295,7 @@ pub fn default_limits() -> Limits {
 #[cfg(feature = "run")]
 pub fn repl_limits() -> Limits {
     Limits {
-        max_bytes: physical_memory().map_or(usize::MAX, |bytes| bytes / 5 * 2),
+        max_bytes: eml_io::physical_memory().map_or(usize::MAX, |bytes| bytes / 5 * 2),
         ..default_limits()
     }
 }
@@ -322,43 +325,4 @@ pub fn on_the_run_thread<T: Send>(run: impl FnOnce() -> T + Send) -> std::io::Re
         };
         Ok(joined.unwrap_or_else(|payload| std::panic::resume_unwind(payload)))
     })
-}
-
-/// `eml_heap`はvstdだけに依存したままにするため、OSに問い合わせるのはここである。`src/`の`unsafe`の呼び出しは、
-/// この関数、`lower_trusted`、`Session::compile`、`Repl::evaluate`、`Repl::run`、binの
-/// `interrupt`モジュールと`terminal.rs`の`stdout_width`の中だけに置く。`unsafe fn`は`Session::load_with_std`と
-/// `lower_trusted`だけである。
-#[cfg(all(feature = "run", unix))]
-fn physical_memory() -> Option<usize> {
-    // sysconf は名前のほかに前提を持たず、読めなければ -1 を返す
-    let (pages, page_size) = unsafe {
-        (
-            libc::sysconf(libc::_SC_PHYS_PAGES),
-            libc::sysconf(libc::_SC_PAGESIZE),
-        )
-    };
-    usize::try_from(pages)
-        .ok()?
-        .checked_mul(usize::try_from(page_size).ok()?)
-        .filter(|&bytes| bytes > 0)
-}
-
-#[cfg(all(feature = "run", windows))]
-fn physical_memory() -> Option<usize> {
-    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-    // MEMORYSTATUSEX は全部が整数なので、零で埋めてよい。呼ぶ前に dwLength を入れる決まりで、失敗すれば 0 を返す
-    let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
-    status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
-    let ok = unsafe { GlobalMemoryStatusEx(&mut status) };
-    if ok == 0 {
-        return None;
-    }
-    usize::try_from(status.ullTotalPhys)
-        .ok()
-        .filter(|&bytes| bytes > 0)
-}
-
-#[cfg(all(feature = "run", not(any(unix, windows))))]
-fn physical_memory() -> Option<usize> {
-    None
 }

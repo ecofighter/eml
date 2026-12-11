@@ -58,7 +58,7 @@ libc = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.dependencies]
 # Pipes、Security、Storage_FileSystem は、tests/cli.rs が名前付きパイプを作るためだけにある
-windows-sys = { workspace = true, optional = true, features = ["Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_SystemInformation"] }
+windows-sys = { workspace = true, optional = true, features = ["Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Pipes"] }
 
 [dev-dependencies]
 eml_extern.workspace = true

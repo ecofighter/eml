@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use clap::{CommandFactory, Parser, Subcommand};
+use eml_cli::interrupt;
 use eml_cli::prof::{self, Profile, Profiled};
 use eml_cli::{
     Clock, Control, Finished, FsProvider, Limits, LinkError, Linker, Masked, Options, RunConfig,
@@ -13,7 +14,6 @@ use eml_cli::{
 };
 use eml_diagnostics::{has_errors, render};
 
-mod interrupt;
 mod terminal;
 
 #[derive(Parser)]
