@@ -10,11 +10,11 @@ use std::sync::{Arc, Condvar};
 use std::thread::{Builder, ScopedJoinHandle};
 
 use eml_heap::{Control, HostRef, IoDriver, IoWaker, Owners};
+use eml_io::Doorbell;
 
 use crate::cells::{self, CellFault, TaskStats};
 use crate::config::{RunConfig, Seat};
 use crate::core::WorkerCore;
-use crate::doorbell::Doorbell;
 use crate::drive::{Left, Loop, drive};
 use crate::driver::{self, MaskGuard, RunClock, Threads};
 use crate::error::{KEPT_PENDING, RunFault};

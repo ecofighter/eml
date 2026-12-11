@@ -19,12 +19,12 @@ eml_io.workspace = true
 eml_heap.workspace = true
 eml_steps.workspace = true
 
-[target.'cfg(unix)'.dependencies]
-libc.workspace = true
-
 # 設定がsamplerを運ぶための型だけを使う。辺はプロファイル用のビルドにだけある (docs/implementation/architecture.mdの「crate の依存関係」)
 [target.'cfg(eml_prof)'.dependencies]
 eml_prof.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+libc.workspace = true
 
 [[test]]
 name = "integration"

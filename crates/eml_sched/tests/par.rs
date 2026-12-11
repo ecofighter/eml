@@ -13,10 +13,10 @@ use std::thread;
 
 use eml_heap::layout::data_first;
 use eml_heap::{Checked, Control, Ctx, Limits, Stop, Word};
+use eml_io::Doorbell;
 use eml_sched::cells::CellRef;
 use eml_sched::config::{self, RunConfig};
 use eml_sched::core::WorkerCore;
-use eml_sched::doorbell::Doorbell;
 use eml_sched::error::{CodeAt, RunFault};
 use eml_sched::exec::{Halt, Place};
 use eml_sched::fork;

@@ -5,6 +5,7 @@
 /// `include_str!` は cfg に依らないので、別の OS 向けのファイルも読む。
 const FILES: &[(&str, &str)] = &[
     ("lib.rs", include_str!("lib.rs")),
+    ("doorbell.rs", include_str!("doorbell.rs")),
     ("flag.rs", include_str!("flag.rs")),
     ("hosts.rs", include_str!("hosts.rs")),
     ("mask.rs", include_str!("mask.rs")),
@@ -36,6 +37,7 @@ const SKIPPED: &[&str] = &["trust.rs"];
 
 /// `unsafe` を持ち、先頭に `#![allow(unsafe_code)]` を置くファイル。
 const UNSAFE_FILES: &[&str] = &[
+    "doorbell.rs",
     "mask.rs",
     "test.rs",
     "threads.rs",

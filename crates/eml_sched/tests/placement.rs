@@ -895,16 +895,64 @@ fn share_follows_reclaim_if_due() {
     assert!(shares_without_reclaim(good).is_empty());
 }
 
-/// `eml_io`を名指すのは`driver.rs`だけである。driverの作り方と、塞いで始めるスレッドの作り方である
-/// (docs/spec/scheduler.mdの「runの手順」)。
+/// `eml_sched`のファイルが名指す`eml_io`の項目の一覧。ここにないファイルは`eml_io`を名指さない。driverの作り方と、
+/// 塞いで始めるスレッドの作り方は`driver.rs`だけが名指す (docs/spec/scheduler.mdの「runの手順」)。
+const EML_IO_ITEMS: &[(&str, &[&str])] = &[
+    ("config.rs", &["Doorbell"]),
+    (
+        "driver.rs",
+        &[
+            "Masked",
+            "RealDriver",
+            "TestDriver",
+            "Thread",
+            "Threads",
+            "spawn_scoped_masked",
+            "thread_scope",
+        ],
+    ),
+    ("monitor.rs", &["Doorbell"]),
+    ("sequence.rs", &["Doorbell"]),
+];
+
+/// `code`が`eml_io`から名指す項目。`eml_io::Item`と`eml_io::{A, B}`の形を読む。
+fn eml_io_items(code: &str) -> Vec<String> {
+    let mut items = Vec::new();
+    for (at, _) in code.match_indices("eml_io::") {
+        let rest = &code[at + "eml_io::".len()..];
+        let names = match rest.strip_prefix('{') {
+            Some(list) => &list[..list.find('}').unwrap()],
+            None => {
+                &rest[..rest
+                    .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+                    .unwrap()]
+            }
+        };
+        items.extend(names.split(',').map(|name| name.trim().to_string()));
+    }
+    items.sort();
+    items.dedup();
+    items
+}
+
 #[test]
-fn eml_io_is_named_only_in_driver() {
+fn eml_io_is_named_only_through_listed_items() {
     let sources = sources("eml_sched");
+    let listed: Vec<&str> = EML_IO_ITEMS.iter().map(|(file, _)| *file).collect();
     assert_eq!(
         files_with(&sources, "eml_io", true),
-        ["driver.rs"],
-        "eml_io is named outside driver.rs ({RUNTIME})"
+        listed,
+        "eml_io is named outside the listed files ({RUNTIME})"
     );
+    for (file, items) in EML_IO_ITEMS {
+        let mut expected: Vec<&str> = items.to_vec();
+        expected.sort();
+        assert_eq!(
+            eml_io_items(&code_of(&sources, file)),
+            expected,
+            "{file} names other eml_io items than the list ({RUNTIME})"
+        );
+    }
     assert!(count(&code_of(&sources, "driver.rs"), "spawn_scoped_masked", true) > 0);
 }
 

@@ -2,6 +2,8 @@
 //! マシンごとに1つで、プロセスに1つのstaticにはしない。1つのプロセスで動く`cargo test`の中で、監視のスレッドどうしが
 //! 起こしを取り合わないためである。
 
+#![allow(unsafe_code)]
+
 use std::io;
 use std::sync::Arc;
 use std::time::Duration;

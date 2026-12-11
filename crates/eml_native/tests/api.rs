@@ -87,7 +87,7 @@ main () = Async.sleep_ms 100000
 ";
     let program = eml_test_support::lir(src);
     let control = Arc::new(Control::new(Limits::default()));
-    let doorbell = eml_sched::doorbell::Doorbell::new().unwrap();
+    let doorbell = eml_io::Doorbell::new().unwrap();
     let runner = {
         let config = RunConfig::default()
             .with_debug_heap(true)

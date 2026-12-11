@@ -8,10 +8,10 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use eml_heap::{Checked, Control, Ctx, Stop, Word};
+use eml_io::Doorbell;
 use eml_sched::cells::{self, CellRef, WOKE};
 use eml_sched::config::{RunConfig, Seat};
 use eml_sched::core::WorkerCore;
-use eml_sched::doorbell::Doorbell;
 use eml_sched::driver::{Clock, Signal, VirtualSignal};
 use eml_sched::error::RunFault;
 use eml_sched::exec::Halt;

@@ -7,7 +7,6 @@ use crate::scan::{NEW, closing, count, sources};
 const UNSAFE_FILES: &[&str] = &[
     "cells.rs",
     "core.rs",
-    "doorbell.rs",
     "drive.rs",
     "exec.rs",
     "fork.rs",

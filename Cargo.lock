@@ -723,6 +723,7 @@ dependencies = [
  "eml_extern",
  "eml_gui",
  "eml_heap",
+ "eml_io",
  "eml_native",
  "eml_prof",
  "eml_sched",

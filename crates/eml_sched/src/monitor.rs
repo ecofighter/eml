@@ -8,9 +8,9 @@ use std::thread::{self, Thread};
 use std::time::Duration;
 
 use eml_heap::Control;
+use eml_io::Doorbell;
 
 use crate::cells::MailItem;
-use crate::doorbell::Doorbell;
 use crate::run::Run;
 
 /// 呼び鈴のない監視のスレッドの刻み。シグナルのハンドラは誰も起こせないので、監視のスレッドはこの刻みで止めるビットと

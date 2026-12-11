@@ -45,6 +45,7 @@ windows-sys.workspace = true
 
 [dev-dependencies]
 eml_gui.workspace = true
+eml_io.workspace = true
 eml_native.workspace = true
 eml_test_support = { workspace = true, features = ["run"] }
 

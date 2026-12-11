@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use eml_heap::{Control, Limits};
+use eml_io::Doorbell;
 
-use crate::doorbell::Doorbell;
 use crate::driver::{Clock, JOB_QUIESCE_LIMIT, VirtualSignal};
 use crate::park::ParkFactory;
 

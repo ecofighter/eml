@@ -18,10 +18,10 @@ use eml_heap::{
     Checked, Completion, Control, Ctx, Done, HandleBin, IoDriver, IoHandle, IoWaker, Op, OpKey,
     PagePin, PipePair, RawResource, Stop, Submit, Word, layout,
 };
+use eml_io::Doorbell;
 use eml_sched::cells::{self, CellRef, IoWork, JobSource, WOKE, Woken};
 use eml_sched::config::{RunConfig, Seat};
 use eml_sched::core::WorkerCore;
-use eml_sched::doorbell::Doorbell;
 use eml_sched::driver::Clock;
 use eml_sched::error::{KEPT_PENDING, RunFault};
 use eml_sched::exec::{Env, Exec, Halt, Place, Workers};

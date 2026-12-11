@@ -8,9 +8,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use eml_cabi::Linked;
+use eml_io::Doorbell;
 use eml_runtime::{Finished, RunConfig, RuntimeError};
 use eml_sched::config::Sched;
-use eml_sched::doorbell::Doorbell;
 use eml_sched::driver::{Clock, Signal, VirtualSignal};
 use eml_sched::{Control, Limits};
 use eml_test_support::{capture, execute};

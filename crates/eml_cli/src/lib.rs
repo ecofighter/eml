@@ -23,6 +23,8 @@ use eml_diagnostics::{Diagnostic, FileId, SourceFiles, sort_diagnostics};
 pub use eml_clink::{LinkError, Linked, Linker};
 pub use eml_hir::{MemorySource, ModulePath, ModuleSource, ReadError};
 #[cfg(feature = "run")]
+pub use eml_io::Doorbell;
+#[cfg(feature = "run")]
 pub use eml_io::{Masked, script_host, stdio_host};
 #[cfg(feature = "run")]
 pub use eml_native::{Options, execute};
@@ -30,8 +32,6 @@ pub use eml_native::{Options, execute};
 pub use eml_runtime::gui::{Backend, Script, park as gui_park};
 #[cfg(feature = "run")]
 pub use eml_sched::config::{Finished, RunConfig, RunStats, Sched};
-#[cfg(feature = "run")]
-pub use eml_sched::doorbell::Doorbell;
 #[cfg(feature = "run")]
 pub use eml_sched::driver::{Clock, Signal, VirtualSignal};
 #[cfg(feature = "run")]
