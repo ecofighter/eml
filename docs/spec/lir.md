@@ -1084,7 +1084,7 @@ R-13: プログラムのCの宣言が正しいことは、プログラムを書�
 - 実行を止めたとき。割り込み (`interrupted`)、確保量の上限 (`the memory limit is exceeded`)、深さの上限 (`the call depth limit is exceeded`) である ([オブジェクトモデル](object-model.md) の「実行の制御」)
 - 検査モード (`eml run --debug-heap`) のヒープの誤り。解放済みの物体の使用 (`use of a freed object`)、`lin` ビットの立った物体の `dup` (`a Lin object is shared`)、終わりに残った物体 (リーク) などである ([オブジェクトモデル](object-model.md) の「報告する誤り」)。どれもコンパイラの誤りでしか起きない。速いモードはこれらを確かめない ([オブジェクトモデル](object-model.md) の「受け入れる制約」)
 - 内部の誤り (`internal error: …`)。verifierを通ったIRでは起きないはずの形を、エンジンの見張りが見つけたときである ([スケジューラ](scheduler.md)の「誤り、止めること、終わり」)
-- 利用者の `panic s` を捕まえる `try_panic` がないとき (`panicked: <s>`)
+- 利用者の`panic s`、または`par`の子と`compute`の仕事の底が運んだ`Panic` (組み込みの誤りも含む)を捕まえる`try_panic`がないとき (`panicked: <s>`)
 
 `try_io`の中で起きたI/Oの失敗の一部は、実行時エラーにせず`try_io`に届ける。オーバーフロー、ゼロ除算、`Float`の変換と`to_fixed`の誤り、`Char.of_int`の誤り、妥当でないUTF-8のバイト列、範囲の外の位置、標準のストリームの2つ目の`open`は`Panic`で、`try_panic`の中で起きたら実行時エラーにせず`try_panic`に届ける ([ネイティブの実行系](native.md)の「externの失敗」)。上の一覧の文言は、捕まえる`try_io`か`try_panic`がないときの表示で、`try_panic`が返す`Err`の文言でもある。
 

@@ -172,10 +172,10 @@ joinの仕事はカーネルの事実である。カーネルは、各一覧のj
 
 ### 子の誤り
 
-子の中で捕まえない`Panic`は、runの誤りではない。子のフレームを子の底まで巻き戻し、子の底がそれを終えて、メッセージと最初に上げた位置を子の終わり (`End::Panic`) にする。joinは両方の子の終わりを受け取り、親の`par`の文でpanicを上げ直す。左の子のpanicが勝ち、もう一方の子の終わりの語は手放す ([ネイティブの実行系](native.md)の「`par`」)。ほかの実行時エラーは、引き続きrunを終わらせる。止めるビットの止まり、深さとメモリの上限、`Panic`でないexternの誤り、ヒープの誤りと内部の誤り、子の中でhandlerのない操作、子の中の`exit`がそうである。それらは致命的な誤りの道で子のフレームを切り、誤りが起きたworkerがそれを記録する。
+子の中で捕まえない`Panic`は、runの誤りではない。子のフレームを子の底まで巻き戻し、子の底がそれを終えて、メッセージと最初に上げた位置を持ち運ぶ。左の子のものは親のフレームの記録の`left`、`left_function`、`left_site`に置き、右の子のものは右の子の終わり (`End::Panic`) にする。joinは両方を受け取り、親の`par`の文でpanicを上げ直す。左の子のpanicが勝ち、もう一方のメッセージの語は手放す ([ネイティブの実行系](native.md)の「`par`」)。ほかの実行時エラーは、runを終わらせる。止めるビットの止まり、深さとメモリの上限、`Panic`でないexternの誤り、ヒープの誤りと内部の誤り、子の中でhandlerのない操作、子の中の`exit`がそうである。それらは致命的な誤りの道で子のフレームを切り、誤りが起きたworkerがそれを記録する。
 
 - runを終えるのは最初に記録した止まりである (「runの手順」)。そのため2つの子が失敗すると、runは、workerの数にも方針にもよらず、先に記録された方を報告する。どちらの子の誤りが先かは、タイミングで変わりうる。workerが1つなら、最初の誤りがrunを終わらせ、もう一方の子は失敗しない
-- stdの`par`は、引数をそろえた呼び出しがそのまま`par`の命令になるexternで、子を包まない。子の`Panic`は子の底が運び、joinが親で起こし直す ([標準ライブラリ](stdlib.md) の「`Std.Par`」)
+- stdの`par`は、引数をそろえた呼び出しがそのまま`par`の命令になるexternである。子の`Panic`は子の底が運び、joinが親で起こし直す ([標準ライブラリ](stdlib.md) の「`Std.Par`」)
 
 ### `compute` の仕事
 
@@ -378,8 +378,8 @@ runは、どの道でも同じように終わる。成功、`exit`、どれか�
 
 ## 誤り、止めること、終わり
 
-- 実行時エラー`RuntimeError`は、誤り (`RunFault`)、関数の名前、省略できる位置を持つ`Fault`と、検査モードのリークの`Leak`と、すべてのタスクが待つ`Deadlock` ([I/O](io.md)の「時計とdriver」) である。`RunFault`は、extern、基本操作、ヒープの操作の誤り (`Extern(Fault)`)、捕まえる`try_panic`のない利用者の`panic` (`Panicked(String)`)、安全点で止めたこと (`Stopped(Stop)`)、verifierを通ったIRでは起きないはずの誤り (`Internal`)、空きのループが見つけたデッドロック (`Deadlock`)、I/Oのdriverを作れなかったかdriverが壊れたこと (`Driver(String)`。[I/O](io.md)の「時計とdriver」)、runのスレッドを始められなかったこと (`Spawn(String)`。driverの誤りではない。「runの手順」)、メインのworkerの`Park`の誤り (`Park(String)`。「メインのworkerの待ち」) の8つである。runは`RunFault::Deadlock`を、関数の名前も位置も付けずに`RuntimeError::Deadlock`にする
-- 表示の形は次のとおりである。位置があれば `{fault}\n  at path:line:column`、なければ ``{fault} in `function` ``、リークは `memory leak: objects were not freed: {n} {name}, …`、内部の誤りの `{fault}` は `internal error: {what}`、利用者の `panic` の `{fault}` は `panicked: {message}`、デッドロックは `deadlock: every task is waiting and no timer is pending` である。`eml run` は、この表示の前に `runtime error: ` を付けて標準エラーに書く
+- 実行時エラー`RuntimeError`は、誤り (`RunFault`)、関数の名前、省略できる位置を持つ`Fault`と、検査モードのリークの`Leak`と、すべてのタスクが待つ`Deadlock` ([I/O](io.md)の「時計とdriver」) である。`RunFault`は、extern、基本操作、ヒープの操作の誤り (`Extern(Fault)`)、捕まえる`try_panic`のない利用者の`panic`と、`par`の子と`compute`の仕事の底が運んだ`Panic` (`Panicked(String)`)、安全点で止めたこと (`Stopped(Stop)`)、verifierを通ったIRでは起きないはずの誤り (`Internal`)、空きのループが見つけたデッドロック (`Deadlock`)、I/Oのdriverを作れなかったかdriverが壊れたこと (`Driver(String)`。[I/O](io.md)の「時計とdriver」)、runのスレッドを始められなかったこと (`Spawn(String)`。driverの誤りではない。「runの手順」)、メインのworkerの`Park`の誤り (`Park(String)`。「メインのworkerの待ち」) の8つである。runは`RunFault::Deadlock`を、関数の名前も位置も付けずに`RuntimeError::Deadlock`にする
+- 表示の形は次のとおりである。位置があれば`{fault}\n  at path:line:column`、なければ``{fault} in `function` ``、リークは`memory leak: objects were not freed: {n} {name}, …`、内部の誤りの`{fault}`は`internal error: {what}`、利用者の`panic`と底が運んだ`Panic`の`{fault}`は`panicked: {message}`、デッドロックは`deadlock: every task is waiting and no timer is pending`である。`eml run`は、この表示の前に`runtime error: `を付けて標準エラーに書く
 - 関数の名前は、誤りが起きたコードのアドレスから引き、位置は地点から引く ([ネイティブの実行系](native.md)の「実行の始めと終わり」)。位置のないfaultは、ランタイムがコードのアドレスを知る所 (安全点、算術のfault) ではそのアドレスから関数を名指し、ほかでは`<native code>`を名指す。`<native code>`を名指すのは、runの終わりに駆動が作る誤りと、どのworkerもコードの中で当たらなかった止めるビットの止まりと、ランタイムのエントリか検査モードの監査が報告するfaultである ([ネイティブの実行系](native.md)の「externの失敗」)。デッドロックは、どの関数も名指さない。runの終わりに途中のまま残ったyieldは、内部の誤り`an abort reached the bottom of the task`である
 - 行`root_result`が起こし直した失敗は、根の失敗である。位置を付けず、エントリの関数の名前から`entry$`を除いた名前 (`main`) を付ける。根のタスクの中で起きた失敗はタスクの底を通って値として`root_result`に届くので、示す位置を持たない
 - 捕まえない`Panic`は、上げた所でなく、動いている項の底で記録する。巻き戻しが途中のフレームを片付けてから記録するためである ([ネイティブの実行系](native.md)の「externの失敗」)。誤りの文と位置は上げた所のもので、最初に書いたものが勝つ規則もほかの誤りと同じである。項が巻き戻る間にほかのworkerが先に誤りを記録すれば、runはそちらを報告する
