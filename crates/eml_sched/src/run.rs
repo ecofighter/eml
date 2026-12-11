@@ -18,7 +18,7 @@ use eml_steps::verdict::{Effect as VerdictEffect, Registered};
 
 use crate::cells::{CellRef, HostBin, Post, Registry, Shared, Woken};
 use crate::config::Seat;
-use crate::driver::{JOB_QUIESCE_LIMIT, RunClock};
+use crate::driver::{DriverKind, JOB_QUIESCE_LIMIT, RunClock};
 use crate::error::RunFault;
 use crate::job::{Job, Marked, Moved};
 use crate::rank::{self, Held, Ranked};
@@ -188,7 +188,7 @@ impl Run {
         let (board, kernels, set) = Board::new(
             workers,
             main.unwrap_or(0) as usize,
-            matches!(clock, RunClock::Virtual(_)),
+            clock.kind() == DriverKind::Virtual,
         )
         .expect("sequence::run refuses a worker count the kernel does not accept");
         Run {
@@ -242,7 +242,7 @@ impl Run {
 
     /// 判定が仮想の時計の規則で動くか。渡されたdriverの時計は、眠るdriverとして本物の時計の規則で扱う。
     pub(crate) fn virtual_clock(&self) -> bool {
-        matches!(self.clock, RunClock::Virtual(_))
+        self.clock.kind() == DriverKind::Virtual
     }
 
     pub(crate) fn clock(&self) -> &RunClock {
@@ -261,16 +261,16 @@ impl Run {
     /// worker `k`のタスクが新しいハンドルを作る操作のhost。本物の時計ではworker自身、ほかの時計ではworker 0である
     /// (docs/spec/scheduler.mdの「I/Oの受け持ち」)。
     pub(crate) fn io_worker(&self, k: u32) -> u32 {
-        match self.clock {
-            RunClock::Real { .. } => k,
-            RunClock::Virtual(_) | RunClock::Injected => 0,
+        match self.clock.kind() {
+            DriverKind::Real => k,
+            DriverKind::Virtual | DriverKind::Injected => 0,
         }
     }
 
     /// 2つ以上の欄があり、各workerが自分のdriverのhostになるrunか。そのrunでは、worker 0のdriverがrunのすべての操作を
     /// 持つとは限らない。
     pub(crate) fn hosts_apart(&self) -> bool {
-        self.slots.len() > 1 && matches!(self.clock, RunClock::Real { .. })
+        self.slots.len() > 1 && self.clock.kind() == DriverKind::Real
     }
 
     /// worker `k`がdriverを作った。そのwakerとbinを欄に置く。runに1回だけ書く。

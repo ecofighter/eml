@@ -16,7 +16,7 @@ use crate::cells::{self, CellFault, TaskStats};
 use crate::config::{RunConfig, Seat};
 use crate::core::WorkerCore;
 use crate::drive::{Left, Loop, drive};
-use crate::driver::{self, MaskGuard, RunClock, Threads};
+use crate::driver::{self, DriverKind, MaskGuard, RunClock, Threads};
 use crate::error::{KEPT_PENDING, RunFault};
 use crate::exec::{Env, Exec, Halt, Place, Workers};
 use crate::monitor::{self, Watch};
@@ -271,7 +271,7 @@ pub unsafe fn run<W: Workers>(workers: &W, start: Start<'_>) -> Outcome<W::Retir
     };
     // OSのシグナルを待つタスクへ中継するのは、本物の時計のrunだけである。テストのdriverと渡されたdriverのrunでは、見張り
     // の語は0のままで、OSのシグナルは既定の動きをする (docs/spec/scheduler.mdの「シグナルと監視のスレッド」)
-    let relays = matches!(clock, RunClock::Real { .. });
+    let relays = clock.kind() == DriverKind::Real;
     let io = (clock, config.sched.seed(), config.job_budget);
     // `Shell::new`と`schedule_signals`はcatchの外で動く。どちらも、どの入力でもpanicしないからである。`Control::new`が
     // もう語を作ったworkerの数だけrunの状態を確保し、使う添字はどれも範囲の中にあり (登録表には区画が1つはある)、タイ

@@ -7,11 +7,12 @@
 // `a_boxed_closure_left_by_a_halt_stays_counted`である。`main`はその`Ctx`に確保した物体1つを閉包として置き、タスクの
 // 項がそれをちょうど1回放すか、誰も放さない。
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use eml_heap::{Checked, Control, Ctx, Owners, Word};
-use eml_io::Clock;
+use eml_io::{Clock, Timebase};
 use eml_sched::cells::{CellRef, WOKE};
 use eml_sched::config::RunConfig;
 use eml_sched::driver::{RunClock, Signal, VirtualSignal};
@@ -26,6 +27,7 @@ use eml_steps::Label;
 use eml_steps::idle::Effect as Idle;
 use eml_steps::verdict::Effect as Verdict;
 
+use crate::clock::{resumed, sleep_for};
 use crate::support::{
     Behaviour, Fake, Hook, Latch, control, finish, host, job, many, one, open_root, park, park_op,
     run, run_config, run_then_wait, separate, spawn, spawn_on, spawn_with, started, submit_job,
@@ -626,47 +628,72 @@ fn run_session<W: Workers>(
     }
 }
 
-/// 時計`clock`が時刻`ms`にある、仮想の時計の`Carried`。
-fn virtual_carried(ms: u64, generations: Vec<u32>) -> (Carried, Arc<AtomicU64>) {
-    let clock = Arc::new(AtomicU64::new(ms));
+/// 仮想の時計で始めた`Carried`と、その時間の基準。
+fn virtual_carried(generations: Vec<u32>) -> (Carried, Arc<dyn Timebase>) {
+    let clock = Clock::virtual_time().start();
     let carried = Carried {
-        clock: RunClock::Virtual(clock.clone()),
+        clock: RunClock::Made(Arc::clone(&clock)),
         generations,
     };
     (carried, clock)
 }
 
-/// `carried`の時計が、`clock`を読む仮想の時計か。
-fn same_clock(carried: &Carried, clock: &Arc<AtomicU64>) -> bool {
-    matches!(&carried.clock, RunClock::Virtual(c) if Arc::ptr_eq(c, clock))
+/// `carried`の時計が、時間の基準`clock`か。
+fn same_clock(carried: &Carried, clock: &Arc<dyn Timebase>) -> bool {
+    matches!(&carried.clock, RunClock::Made(c) if Arc::ptr_eq(c, clock))
 }
 
-/// セッションのrunは、渡された時計で動き、同じ時計と、登録表の添字ごとの次のgenerationを返す。次のrunの根のスコープ
-/// は、前のrunの根のスコープと同じ添字を、より大きいgenerationで使う。セッションでないrunは何も返さない
-/// (docs/spec/tasks.mdの「セルと登録表」)。
-#[test]
-fn a_session_run_returns_its_generations_and_clock() {
-    let control = control(1);
-    let roots = Mutex::new(Vec::new());
-    let enter =
-        |core: &mut eml_sched::core::WorkerCore<InOrder>, ctx: &mut Ctx<Checked>, item: Item| {
-            if item == Item::Root(Root::Main) {
+/// 根のスコープを開いた時刻を`roots`に積み、タスクが仮想の時計で5 ms眠ってから終わるセッションのrunの項。基準は
+/// 外から進められないので、runの中から時計を進める。
+fn sleeping_main(
+    roots: &Mutex<Vec<(i64, u64)>>,
+) -> impl Fn(&mut eml_sched::core::WorkerCore<InOrder>, &mut Ctx<Checked>, Item) -> Result<(), Halt>
++ Send
++ Sync
++ '_ {
+    move |core, ctx, item| {
+        match item {
+            Item::Root(Root::Main) => {
                 let scope = open_root(core);
                 roots
                     .lock()
                     .unwrap()
                     .push((scope.encode(), core.now_floor().unwrap()));
                 spawn(core, ctx, scope);
-                return Ok(());
             }
-            session_main(false)(core, ctx, item)
-        };
-    let (mut carried, clock) = virtual_carried(7, Vec::new());
+            Item::Entry(entry) => match entry.kind {
+                EntryKind::Start => {
+                    started(core, entry.cell);
+                    sleep_for(core, entry.cell, 5, Word::imm(1));
+                }
+                EntryKind::Resume { wake } => {
+                    assert_eq!(resumed(core, entry.cell, wake), WOKE);
+                    finish(core, ctx, entry.cell);
+                }
+                EntryKind::ResumeIo { .. } => unreachable!("no task waits for an operation"),
+            },
+            Item::Root(Root::Result) => {}
+            Item::Job(_) => unreachable!("no job is listed"),
+        }
+        Ok(())
+    }
+}
+
+/// セッションのrunは、渡された時計で動き、同じ時計と、登録表の添字ごとの次のgenerationを返す。どのrunのタスクも
+/// 5 ms眠るので、次のrunは前のrunが進めた時刻から始まり、時刻は戻らない。次のrunの根のスコープは、前のrunの根の
+/// スコープと同じ添字を、より大きいgenerationで使う。セッションでないrunは何も返さない
+/// (docs/spec/tasks.mdの「セルと登録表」)。
+#[test]
+fn a_session_run_returns_its_generations_and_clock() {
+    let control = control(1);
+    let roots = Mutex::new(Vec::new());
+    let enter = sleeping_main(&roots);
+    let (mut carried, clock) = virtual_carried(Vec::new());
     let mut ctx = Ctx::<Checked>::new(control.clone(), host());
     for _ in 0..2 {
         let owners = ctx.heap().owners();
         // SAFETY: このファイルの頭の約束による。
-        let scripts = unsafe { Scripts::resuming(ctx, |_| InOrder, vec![Box::new(enter)]) };
+        let scripts = unsafe { Scripts::resuming(ctx, |_| InOrder, vec![Box::new(&enter)]) };
         let outcome = run_session(&scripts, &control, &owners, carried);
         assert_eq!(outcome.stop, None);
         carried = outcome.carried.expect("a session run returns its carried");
@@ -676,13 +703,15 @@ fn a_session_run_returns_its_generations_and_clock() {
     // 根のスコープとタスクの2つの添字はどちらも放したので、generationを1つ進めて返す
     assert_eq!(carried.generations, [2, 2]);
     // 番号は`(generation << 32) | index`である
-    assert_eq!(roots.into_inner().unwrap(), [(0, 7), (1 << 32, 7)]);
+    drop(enter);
+    assert_eq!(roots.into_inner().unwrap(), [(0, 0), (1 << 32, 5)]);
+    assert_eq!(clock.now(), Duration::from_millis(10));
     let outcome = run(&one(session_main(false)), &control);
     assert_eq!(outcome.stop, None);
     assert!(outcome.carried.is_none());
 }
 
-/// 何も始めずに断られたセッションのrunは、渡された`Carried`をそのまま返す。
+/// 何も始めずに断られたセッションのrunは、渡された`Carried`をそのまま返す。時計は前のrunが進めた時刻のままである。
 #[test]
 fn a_refused_session_run_returns_its_carried() {
     let control = control(2);
@@ -692,7 +721,17 @@ fn a_refused_session_run_returns_its_carried() {
         Ok(())
     };
     let scripts = many(2, InOrder, &enter);
-    let (carried, clock) = virtual_carried(3, vec![4, u32::MAX, 9]);
+    let (carried, clock) = virtual_carried(Vec::new());
+    let roots = Mutex::new(Vec::new());
+    let before = run_session(
+        &one(sleeping_main(&roots)),
+        &crate::support::control(1),
+        &Owners::new(),
+        carried,
+    );
+    assert_eq!(before.stop, None);
+    let mut carried = before.carried.expect("a session run returns its carried");
+    carried.generations = vec![4, u32::MAX, 9];
     let outcome = run_session(&scripts, &control, &Owners::new(), carried);
     assert_eq!(
         outcome.stop,
@@ -701,7 +740,7 @@ fn a_refused_session_run_returns_its_carried() {
     let carried = outcome.carried.expect("a refused run returns its carried");
     assert!(same_clock(&carried, &clock));
     assert_eq!(carried.generations, [4, u32::MAX, 9]);
-    assert_eq!(clock.load(Ordering::Relaxed), 3);
+    assert_eq!(clock.now(), Duration::from_millis(5));
     assert_eq!(calls.load(Ordering::Relaxed), 0);
 }
 
@@ -717,7 +756,7 @@ fn a_session_run_with_a_driver_is_refused() {
     };
     let scripts = one(enter);
     let (driver, seen) = Fake::make(Behaviour::default());
-    let (carried, clock) = virtual_carried(0, vec![1]);
+    let (carried, clock) = virtual_carried(vec![1]);
     let config = RunConfig::new(Clock::virtual_time()).with_control(control.clone());
     // SAFETY: このファイルの頭の約束による。`Fake`はR-3の全体を守る。
     let outcome = unsafe {

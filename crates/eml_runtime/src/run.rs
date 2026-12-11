@@ -148,8 +148,9 @@ pub unsafe fn run<M: Engine>(
         region = unsafe { fill_data::<M>(&config.control, region, image.data.as_slice()) }?;
     }
     let owners = Owners::new();
-    // `sequence::run`がrunの時間の基準を選ぶのと同じ規則である。渡したdriverがあればそれが、なければ設定の時計が決める
-    // (docs/spec/io.mdの「時計と driver」)
+    // 渡したdriverがなければ、`sequence::run`はrunの時間の基準を同じ`config.clock`から始めるので、種類はこの時計の答えと
+    // 基準の答えとで等しい。渡したdriverがあれば`Injected`である。セッションのrunは、受け継いだ基準から種類を読む
+    // (`Session::run`。docs/spec/io.mdの「時計とdriver」)
     let drivers = match (&driver, config.clock.is_virtual()) {
         (Some(_), _) => DriverKind::Injected,
         (None, false) => DriverKind::Real,

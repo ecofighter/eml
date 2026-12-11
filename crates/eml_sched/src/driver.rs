@@ -1,14 +1,13 @@
-//! runの時間の基準`RunClock`と、時刻のミリ秒への丸め (docs/spec/io.mdの「時計とdriver」)。driverそのものは`eml_io`にある。
+//! runの時間の基準`RunClock`と、時刻のミリ秒への丸め (docs/spec/io.mdの「時計とdriver」)。driverとそれを作る基準は`eml_io`にある。
 
 use std::io;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use std::thread::{Builder, Scope, ScopedJoinHandle};
 
 use eml_heap::{Control, IoDriver};
-use eml_io::{Clock, RealDriver, TestDriver};
+use eml_io::{Clock, Made, Timebase};
 
 use crate::error::RunFault;
 use crate::park::PollSource;
@@ -24,10 +23,8 @@ pub(crate) type MadeDriver = (Box<dyn IoDriver>, Option<PollSource>);
 /// (docs/spec/io.mdの「時計とdriver」)。
 #[derive(Debug, Clone)]
 pub enum RunClock {
-    /// `epoch` から数える本物の時計。
-    Real { epoch: Instant },
-    /// run の driver が共有する仮想の時計。ミリ秒の整数である。
-    Virtual(Arc<AtomicU64>),
+    /// `eml_io`の`Clock::start`が始めた基準。本物か仮想かは基準自身が答え、ほかのどこにも持たない。
+    Made(Arc<dyn Timebase>),
     /// `NativeMachine::with_driver`で渡したdriverの時計。基準を知らないので、時刻はdriverに聞く。
     Injected,
 }
@@ -36,21 +33,15 @@ impl RunClock {
     /// `clock`で始めるrunの時間の基準。本物の時計は今から数え、仮想の時計は0から数える。実行系がdriverを
     /// 作るときに1回だけ作り、そのdriverと同じ基準でrunが時刻を読む (docs/spec/io.mdの「時計とdriver」)。
     pub fn start(clock: Clock) -> RunClock {
-        if clock.is_virtual() {
-            RunClock::Virtual(Arc::new(AtomicU64::new(0)))
-        } else {
-            RunClock::Real {
-                epoch: Instant::now(),
-            }
-        }
+        RunClock::Made(clock.start())
     }
 
     /// この基準のdriverの出どころ。runのどのworkerの`WorkerCore`も`Run`を通してここから読むので、出どころとそれで決まるTLSの根は
-    /// どのworkerでも同じである (docs/spec/io.mdの「時計と driver」)。
+    /// どのworkerでも同じである (docs/spec/io.mdの「時計とdriver」)。
     pub fn kind(&self) -> DriverKind {
         match self {
-            RunClock::Real { .. } => DriverKind::Real,
-            RunClock::Virtual(_) => DriverKind::Virtual,
+            RunClock::Made(base) if base.is_virtual() => DriverKind::Virtual,
+            RunClock::Made(_) => DriverKind::Real,
             RunClock::Injected => DriverKind::Injected,
         }
     }
@@ -59,28 +50,23 @@ impl RunClock {
     /// 使う。driverは作ったスレッドの上でだけ使うので、runを行うスレッドで作る。渡されたdriverの基準`Injected`からは
     /// 作れない。源を持つのはunixの本物のdriverだけである (docs/spec/scheduler.mdの「メインのworkerの待ち」)。
     pub fn driver(&self, seed: Option<u64>) -> io::Result<MadeDriver> {
-        Ok(match self {
-            RunClock::Real { epoch } => {
-                let driver = RealDriver::new_at(*epoch)?;
+        match self {
+            RunClock::Made(base) => {
+                let made: Made = base.driver(seed)?;
                 #[cfg(unix)]
-                let poll = Some(PollSource::Fd(driver.poll_fd()));
+                let poll = made.poll.map(PollSource::Fd);
                 #[cfg(not(unix))]
                 let poll = None;
-                (Box::new(driver), poll)
+                Ok((made.driver, poll))
             }
-            RunClock::Virtual(clock) => (
-                Box::new(TestDriver::new_shared(seed, Arc::clone(clock))),
-                None,
-            ),
             RunClock::Injected => unreachable!("an injected driver is not made from a clock"),
-        })
+        }
     }
 
-    /// 基準が示す今の時刻。`Injected` だけは `driver` に聞く。
+    /// 基準が示す今の時刻。`Injected`だけは`driver`に聞く。
     pub fn now(&self, driver: Option<&dyn IoDriver>) -> Result<Duration, RunFault> {
         match self {
-            RunClock::Real { epoch } => Ok(epoch.elapsed()),
-            RunClock::Virtual(clock) => Ok(Duration::from_millis(clock.load(Ordering::SeqCst))),
+            RunClock::Made(base) => Ok(base.now()),
             RunClock::Injected => driver.map(|d| d.now()).ok_or(NO_DRIVER),
         }
     }
