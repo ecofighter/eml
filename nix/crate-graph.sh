@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 
 # 直接の辺 (normal、optional、target固有)。crateごとに1行
 EDGES='eml_cabi: eml_extern
-eml_cli: eml_clink eml_core_ir eml_diagnostics eml_hir eml_io eml_lir eml_native eml_prof eml_runtime eml_sched eml_syntax eml_tls eml_types
+eml_cli: eml_clink eml_core_ir eml_diagnostics eml_gui eml_hir eml_io eml_lir eml_native eml_prof eml_runtime eml_sched eml_syntax eml_tls eml_types
 eml_clink: eml_cabi eml_extern
 eml_core_ir: eml_diagnostics eml_extern eml_hir eml_lir eml_types
 eml_diagnostics:
@@ -38,7 +38,7 @@ core = ["types", "dep:eml_core_ir", "dep:eml_lir"]
 run = ["core", "dep:eml_clink", "dep:eml_io", "dep:eml_native", "dep:eml_prof", "dep:eml_runtime", "dep:eml_sched", "dep:libc", "dep:rustyline", "dep:windows-sys"]
 tls = ["run", "eml_runtime/tls", "eml_io/tls", "dep:eml_tls"]
 gui = ["run", "eml_runtime/gui"]
-gui-native = ["gui", "eml_runtime/gui-native"]
+gui-native = ["gui", "dep:eml_gui", "eml_runtime/gui-native"]
 [eml_gui]
 native = [
     "dep:objc2",

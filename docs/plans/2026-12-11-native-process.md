@@ -84,6 +84,10 @@ Execution decisions (user, 2026-12-11, at the start of execution):
 - After NP-C, `plan/native-process` is merged into `main` with `--no-ff`, `main` is pushed, and the branch is deleted locally and on origin. Its merge commit is `native-aot`'s M.
 - `native-aot`'s spike run NA-0 starts only after this stage has closed (not in parallel, despite section 3).
 
+Amendments made during execution (orchestrator, on review findings):
+- NP-6: `eml_cli` gains an optional dependency on `eml_gui`, enabled by its feature `gui-native`, so that `fn main` calls `eml_gui::claim_first_thread()` by that name (architecture.md 「crate の依存関係」 forbids re-exporting functions from `eml_runtime`). The `nix/crate-graph.sh` EDGES and FEATURES rows of `eml_cli` change in NP-6. NP-6 also deletes the roadmap's deferred item 「WinUIのbackendのメインスレッドの確かめ」, which it resolves, and corrects status.md's sentence on where WinUI opens.
+- Close step 7 also updates CLAUDE.md's `eml_runtime` crate row (it now holds the process layer).
+
 runtime.md A-S2-3, A-S2-8 and A-S2-9 belong to `native-aot`:
 - A-S2-9 is the macOS stack argument of the app's link row.
 - `eml`'s own argument already exists, and it follows from R1.

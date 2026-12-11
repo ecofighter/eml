@@ -195,7 +195,7 @@
 - Qtのbackendを動かしたのは、WSL2のWSLg (X11とWayland) の上だけである。devShellで組んだ`eml`で、「GUIの手での確認」の1から5が通った。8は、WSLgのHiDPIの拡大を切った4Kの画面で、`QT_SCALE_FACTOR=2`を置いて確かめた。6は試していない。`nix build`のラッパーと、X11かWaylandのふつうのデスクトップでは確かめていない ([テスト戦略](testing.md)の「GUIの手での確認」)
 - WinUIのbackendを動かしたのは、Windows App SDK 2.7.0.0のruntimeを入れたWindows 11だけである。そこでは、bootstrapがruntimeを見つけ、表示の拡大率100%と150%で「GUIの手での確認」の1から8が通った ([テスト戦略](testing.md)の「GUIの手での確認」)。9は、runtimeのないWindowsが要るので確かめていない。モニターは1つだけで、拡大率の違うモニターへウィンドウを動かすことは試していない。そのとき最小の大きさは前のモニターの物理的なpxのまま残る ([ロードマップ](../future/roadmap.md)の「その後の項目」)。CIのrunnerにはruntimeがないので、CIでは確かめない ([配布とGUIの前提](distribution.md)の「Windows App SDKのruntime」)
 - WinUIの`Application`を作れなかったときに、`EnqueueEventLoopExit`で`Application::Start`を戻す道は試していない
-- `eml run`の外のプロセスで、ネイティブのGUIをrunをまたいで開くこと (`NativeMachine`を使うhost) は試していない。WinUIのbackendは、Rustのruntimeが`main`と名づけたスレッドでだけ開く。AppKitとQtのbackendは、プロセスの最初のスレッドで開く ([コンパイラの構成](architecture.md)の「`eml_gui`の内部」)
+- `eml run`の外のプロセスで、ネイティブのGUIをrunをまたいで開くこと (`NativeMachine`を使うhost) は試していない。WinUIのbackendは、プロセスの入口が`claim_first_thread`で記録したスレッドでだけ開く。AppKitとQtのbackendは、プロセスの最初のスレッドで開く ([コンパイラの構成](architecture.md)の「`eml_gui`の内部」)
 - ウィンドウのネイティブの最小の大きさは、初めて表示するときと、backendが`Remeasure`を積んだとき (WinUIの`Loaded`) にだけ決め、後で中身が増えても変えない
 - 拡張の継ぎ目はcfgのfeatureで、`Plugin`のtraitはない ([FFI と拡張の設計](../future/ffi.md)の「拡張」)
 - GUIのタスクが待つタスク(`await`するタスクや、`app`の中の`Async.scope`の本体)から満ちたchannelへの`Gui.post`は、いつまでも待つ。GUIが開いている間はrunの外の待ちの印が立つので、デッドロックとしても報告しない([標準ライブラリ](../spec/stdlib.md)の「`Std.Gui`」)

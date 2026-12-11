@@ -22,6 +22,15 @@ pub use queue::EventQueue;
 pub use stub::Script;
 pub use toolkit::Toolkit;
 
+/// 呼んだスレッドを、GUIを開く最初のスレッドとして記録する。WinUIのbackendだけがこの記録を読み、Windows以外
+/// では何もしない (AppKitとQtはOSに問う)。主張してよいのはプロセスの入口だけで、入口の最初の文で呼ぶ。記録は1度だけで、
+/// 2回目の呼び出しは最初の値を残す。ほかのスレッドから呼んだ場合は、そのスレッドで窓が開く。Windowsはスレッドのidを
+/// 使い回すので、呼んだスレッドはGUIを開く間ずっと生きていなければならない (docs/implementation/architecture.mdの「`eml_gui`の内部」)。
+pub fn claim_first_thread() {
+    #[cfg(all(feature = "native", windows))]
+    winui::claim_first_thread();
+}
+
 /// ウィジェットの番号。上位32ビットはウィンドウの番号 (`Toolkit::new`に渡した番号の次から)、下位32ビットはウィンドウの中の連番 (0はウィンドウ自身) で、
 /// どちらも再利用しない。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

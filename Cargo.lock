@@ -567,6 +567,7 @@ dependencies = [
  "eml_core_ir",
  "eml_diagnostics",
  "eml_extern",
+ "eml_gui",
  "eml_heap",
  "eml_hir",
  "eml_io",

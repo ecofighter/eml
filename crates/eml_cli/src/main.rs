@@ -119,6 +119,9 @@ const SUBCOMMANDS: [&str; 5] = ["check", "run", "prof", "repl", "help"];
 
 /// 使い方の誤りに 2 を使うのは、clap が引数の誤りで返す値に合わせるため (docs/implementation/architecture.md)。
 fn main() -> ExitCode {
+    // Windowsのnativeなbackendは、ここで記録したスレッドでだけ窓を開く (docs/implementation/architecture.mdの「`eml_gui`の内部」)
+    #[cfg(feature = "gui-native")]
+    eml_gui::claim_first_thread();
     let (argv, script_args) = split_script_args(with_run(std::env::args_os().collect()));
     let cli = Cli::parse_from(argv);
     match cli.command {
@@ -424,8 +427,8 @@ fn backend(gui: GuiChoice) -> eml_cli::Backend {
 
 /// `eml run`がrunを`Options.stack`の大きさの始めたスレッドへ移すか。runのメインのworkerは固定したタスクを呼ぶ
 /// スレッドで動かすので、スタックの大きいスレッドを使える所ではそれを使う。nativeのGUIのbackendは、プロセスの最初の
-/// スレッドでなければ窓を開かない (WinUIはスレッドの名前が`main`であることを確かめる)。そこで、macOSでは常に、ほかの
-/// OSでは`gui-native`を組み込んでbackendに`native`を選んだrunで、最初のスレッドがrunを持つ
+/// スレッドでなければ窓を開かない (WinUIは、`gui-native`の`main`が最初の文で`claim_first_thread`に記録した
+/// スレッドかを確かめる)。そこで、macOSでは常に、ほかのOSでは`gui-native`を組み込んでbackendに`native`を選んだrunで、最初のスレッドがrunを持つ
 /// (docs/implementation/architecture.mdの「CLI と lib API」)。
 fn on_a_started_thread(gui: GuiChoice) -> bool {
     let toolkit = cfg!(feature = "gui-native") && matches!(gui, GuiChoice::Native);

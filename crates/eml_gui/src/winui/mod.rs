@@ -18,6 +18,7 @@ mod event_loop;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
+use std::sync::OnceLock;
 
 use bindings::{
     AppWindow, Button, Canvas, CheckBox, ComboBox, ComboBoxItem, IAppWindow2, IButtonBase,
@@ -37,6 +38,7 @@ use crate::{
 /// WinUIは編集する欄と進み具合の棒に、中身によらない自然な幅を与えない。この幅を自然な幅とする。
 const FIELD_WIDTH: f32 = 160.0;
 
+windows_core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
 windows_core::link!("user32.dll" "system" fn GetDpiForWindow(hwnd: *mut core::ffi::c_void) -> u32);
 windows_core::link!("user32.dll" "system" fn SetProcessDpiAwarenessContext(context: *mut core::ffi::c_void) -> i32);
 
@@ -50,11 +52,32 @@ unsafe trait IWindowNative: IUnknown {
     fn window_handle(&self, hwnd: *mut *mut core::ffi::c_void) -> windows_core::HRESULT;
 }
 
+/// プロセスの入口が`claim_first_thread`で記録した、最初のスレッドのid。
+static FIRST_THREAD: OnceLock<u32> = OnceLock::new();
+
+/// `record`が空なら`id`を入れる。2回目以降は最初の値を残す。
+fn claim_into(record: &OnceLock<u32>, id: u32) {
+    let _ = record.set(id);
+}
+
+/// 記録があり、`id`と等しいか。記録がなければ (入口が主張していなければ) 偽で、最初のスレッドだと決めつけない。
+fn is_first_thread(record: &OnceLock<u32>, id: u32) -> bool {
+    record.get() == Some(&id)
+}
+
+/// 呼んだスレッドをGUIを開く最初のスレッドとして記録する (`crate::claim_first_thread`)。
+pub(crate) fn claim_first_thread() {
+    // SAFETY: 引数がなく、呼んだスレッドのidを返すだけである
+    claim_into(&FIRST_THREAD, unsafe { GetCurrentThreadId() });
+}
+
 pub(crate) fn create() -> Result<Native, GuiError> {
-    // WinUIが求めるのはシングルスレッドのアパートメントだけだが、emlはGUIをメインのスレッドでだけ開く。`eml run`では
-    // Machineのスレッドがプロセスのメインのスレッドで、Rustのruntimeはそれを`main`と名づける。ほかのスレッド (テスト) では
-    // runtimeを読み込まず、ウィンドウも開かない
-    if std::thread::current().name() != Some("main") {
+    // WinUIが求めるのはシングルスレッドのアパートメントだけだが、emlはGUIをプロセスの最初のスレッドでだけ開く。
+    // スレッドの名前はRustのruntimeが始めたスレッドにしかないので使わず、プロセスの入口が記録したidと比べる
+    // (docs/implementation/architecture.mdの「`eml_gui`の内部」)。ほかのスレッド (テスト) と、入口が記録しなかった
+    // プロセスでは、runtimeを読み込まず、ウィンドウも開かない
+    // SAFETY: 引数がなく、呼んだスレッドのidを返すだけである
+    if !is_first_thread(&FIRST_THREAD, unsafe { GetCurrentThreadId() }) {
         return Err(GuiError::NotAvailable(
             "cannot open the GUI: the GUI opens only on the main thread".to_string(),
         ));
@@ -726,16 +749,44 @@ impl Widgets for WinUiWidgets {
 mod tests {
     use super::*;
 
-    /// テストはメインのスレッドで走らないので、WinUIのbackendは作れない。そのときruntimeも読み込まない。
+    /// テストは入口が記録した最初のスレッドで走らないので、WinUIのbackendは作れない。そのときruntimeも読み込まない。
     #[test]
     fn off_the_main_thread_the_backend_is_not_available() {
-        assert_ne!(std::thread::current().name(), Some("main"));
         assert_eq!(
             create().err(),
             Some(GuiError::NotAvailable(
                 "cannot open the GUI: the GUI opens only on the main thread".to_string()
             ))
         );
+    }
+
+    /// 記録は最初の主張だけを残し、ほかのスレッドのidや、主張のない記録は最初のスレッドとして扱わない。
+    #[test]
+    fn claim_first_thread_keeps_the_first_claim() {
+        let record = OnceLock::new();
+        assert!(!is_first_thread(&record, 7));
+        claim_into(&record, 7);
+        claim_into(&record, 9);
+        assert!(is_first_thread(&record, 7));
+        assert!(!is_first_thread(&record, 9));
+    }
+
+    /// 記録するidはOSのスレッドのidで、スレッドごとに違う。
+    #[test]
+    fn the_record_tells_threads_apart() {
+        // SAFETY: 引数がなく、呼んだスレッドのidを返すだけである
+        let me = unsafe { GetCurrentThreadId() };
+        let record = OnceLock::new();
+        claim_into(&record, me);
+        assert!(is_first_thread(&record, me));
+        let other = std::thread::scope(|scope| {
+            // SAFETY: 同上
+            scope
+                .spawn(|| unsafe { GetCurrentThreadId() })
+                .join()
+                .unwrap()
+        });
+        assert!(!is_first_thread(&record, other));
     }
 
     #[test]

@@ -645,9 +645,6 @@ emlのコンパイラをemlで書き、そのコンパイラで自分自身を�
 - `eml run`の外のプロセス (マシンのAPIのhost) で、ネイティブの`Gui.run`をrunをまたいで繰り返すこと
   - 後に回した理由: `eml run`はプロセスで1つのrunを動かし、それ以上を要るhostはない。試していない。
   - 見直す条件: マシンのAPIのhostが要るとき。
-- WinUIのbackendのメインスレッドの確かめ
-  - 後に回した理由: WinUIは、Rustのruntimeが`main`と名づけたスレッドかどうかで確かめる。`eml run`ではそれがプロセスのメインスレッドである。AppKitとQtはOSに問うので、変えなくてよい。
-  - 見直す条件: Cの`main`を持つネイティブのAOTのバイナリか、マシンを埋め込むhostが、WindowsでGUIを開くとき。
 - `gui::`のテストをThreadSanitizerとAddressSanitizerで流すこと: スレッドをまたぐGUIの道 (どのworkerからも鳴るwaker、どのworkerでも落ちうる`Ui`の回収の旗、メインのworkerの外のタスクの`Gui.post`) は、どちらのsanitizerの一覧にも入っていない
   - 後に回した理由: 段の計画が求めておらず、sanitizerが何かを見つけるかは確かめていない。
   - 見直す条件: GUIの`Park`か`Std.Gui`のスレッドをまたぐ道を変えるとき、またはGUIのテストが原因の分からないまま落ちたとき。
