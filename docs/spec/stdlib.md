@@ -31,7 +31,7 @@ eml run --link openblas=/opt/lib/libopenblas.so solve.em
 
 標準ライブラリの extern は小さい核にとどめ、便利な関数は eml で書く。extern の境界では、スカラー (`Int`、`Float`、`Char`、`Byte`、`Bool`、`Unit`)、文字列、バイト列、`Foreign` だけを受け渡し、`List` と `Option` は eml の側で組む。`eml_heap` がデータの配置を知らないで済むようにするためである ([Core IR](core-ir.md) の「translate の配置」)。結果が `Char` の extern の行はスカラー値を、結果が `Byte` の extern の行は 0..=255 を返す ([LIR](lir.md) の「値の表現」)。そのため、`pub` でない extern は番兵 (見つからない位置の -1、終わりの空の文字列など) を返すことがある。番兵は標準ライブラリの中に閉じ込め、利用者には `Option` で見せる。
 
-例外は`Std.Par.fork_join`である (非公開で、`par`はその上のstdのコードである)。`fork_join`は閉包を2つ受け取って呼ぶが、externはemlのコードを呼び返さない。そのため、`fork_join`の行はstdの宣言を型検査に結ぶためだけにあり、引数をそろえた呼び出しはexternの命令でなく`par`の命令になる ([Core IR](core-ir.md) の「`par`の呼び出し」)。
+例外は`Std.Par.par`である (公開のexternである)。`par`は閉包を2つ受け取って呼ぶが、externはemlのコードを呼び返さない。そのため、`par`の行はstdの宣言を型検査に結ぶためだけにあり、引数をそろえた呼び出しはexternの命令でなく`par`の命令になる ([Core IR](core-ir.md) の「`par`の呼び出し」)。
 
 extern の行は、どの位置の引数も借用にできる ([LIR](lir.md) の「extern の借用」)。`String` を読む行 (`byte_length`、`byte_at`、`char_at`、`slice`、`find_from`、`String` の `==`、`!=`、`compare`、`show`、`Float` の `can_parse` と `parse_raw`) は文字列を借りる。`Bytes` を読む行 (`length`、`get`、`slice`、`find_from`、`find_byte_from`、`append_slice` の `src`、`Bytes` の `==`、`!=`、`compare`) もバイト列を借りる。借りた値は、行が失敗しても呼ぶ側が持ったままである。
 
@@ -125,7 +125,7 @@ try_panic action =
 - `try_io` と違い、結果の row から `Panic` を除く。`Panic` を起こすのは値と入力で決まる誤りなので、捕まえた後に残す理由がない
 - 捕まえるのは、`try_io` と同じく実行の時点で外側にある最も近い `try_panic` である。`Panic` は `mask` に入らない。handle の本体の中にある `try_panic` は、その handler の節の中で起きた `Panic` を捕まえず、handle より外側の `try_panic` が捕まえる
 - `try_panic` は、IO の失敗、`exit`、書き出しの失敗、割り込み、確保量と深さの上限、検査モードのヒープの誤りを捕まえない。`try_io` も `Panic` を捕まえない
-- `try_panic` で捕まえなかった `Panic` は、実行時エラーになる (下の「実行時エラー」)。`panic message` は `panicked: message` の文言に位置を付けて表示する
+- `try_panic`で捕まえなかった`Panic`は、`Panic`が起きた所から、動いているもの (`main`、タスク、`par`の子、`compute`の仕事) の底までフレームを巻き戻し、途中のフレームが持っていた値を`exit`と同じく後始末する。ほかのタスクは巻き戻さない。`main`とタスクの底では、実行時エラーになる (下の「実行時エラー」)。`par`の子と`compute`の仕事の底は、それを親へ運び、親は`par`か`take_job`で、最初に起きた位置のまま起こし直す ([ネイティブの実行系](native.md)の「`par`」)。`panic message`は`panicked: message`の文言に、`Panic`を起こした位置を付けて表示する
 
 `Panic`を起こすのは、`panic`と、次の誤りを返す組み込みの関数である。実行系は、`Pure`でない行の誤りのうち`Fault::panics`が真のものを`Panic`に届ける。`Pure`の行は巻き戻しの地点を持たないので届けない ([ネイティブの実行系](native.md)の「externの失敗」)。`message`は、[LIR](lir.md)の「実行時エラー」の文言と1文字も違わない。
 
@@ -156,7 +156,7 @@ pub extern exit : Int -> <IO> a
 
 - `exit n` は、途中のフレームが持っていた値を後始末し、標準出力を書き出してから、終了コード `n & 255` で終わる。シェルが終了コードを 8 ビットで扱うのと同じである
 - `try_io` も、利用者の handler も、`exit` を捕まえない。どの handler の `return` の節も呼ばない
-- `Std.Async` のタスクの中の `exit n` も、プログラムを終了コード `n & 255` で終える。巻き戻すのは、`exit` を呼んだタスクのフレームだけである。ほかのタスクは巻き戻さず、その後は動かさない。ほかのタスクが持っていた値は、実行を捨てるときに古いヒープと一緒に後始末する。`FileIn` などの `Lin` の資源は、そのときに破棄処理が閉じる ([スケジューラ](scheduler.md) の「誤り、止めること、終わり」)。`try_all` も `try_panic` も `exit` を捕まえない
+- `Std.Async`のタスクの中の`exit n`も、プログラムを終了コード`n & 255`で終える。巻き戻すのは、`exit`を呼んだタスクのフレームだけである。ほかのタスクは巻き戻さず、その後は動かさない。ほかのタスクが持っていた値は、実行を捨てるときに古いヒープと一緒に後始末する。`FileIn`などの`Lin`の資源は、そのときに破棄処理が閉じる ([スケジューラ](scheduler.md)の「誤り、止めること、終わり」)。`try_all`も`try_panic`も`exit`を捕まえない。捕まえない`Panic`も、同じ範囲を巻き戻してから止まる (上の「`try_panic`」)
 - 書き出しが失敗したら、プログラムの終わりの書き出しの失敗と同じく、位置のない実行時エラー (終了コード 1) にする
 - `exit` は `<IO>` を持つので、型の上では `IO` の関数としてどこからでも呼べる。`<IO>` を持たせるのは、`par` の子から呼べないようにするためである。`par` の子の row は `IO` を含められない ([マルチコア対応の設計](../future/multicore.md) の「row の Kind」)
 - `exit 1`、`exit 2`、`exit 130`、`exit 143` の終了コードは、CLI の実行時エラー (1)、使い方の誤り (2)、割り込み (130)、終了の求め (143) と区別できない。スクリプトが選んだことなので、そのまま受け入れる
@@ -993,18 +993,18 @@ main () =
 
 - `par f g`は、`f ()`と`g ()`を2つの子として動かし、両方が終わるのを待って結果の組を返す。右の子は自分のworkerの開いた一覧に載り、空いたworkerが取る。どのworkerも取らなければ、joinが親のフレームで動かす ([スケジューラ](scheduler.md)の「`par`のforkとjoin」、[ネイティブの実行系](native.md)の「`par`」)。`par`の意味は[マルチコア対応の設計](../future/multicore.md)の「`par`の意味」にある
 - 子のrowは`<Panic>`である。子が起こせるのは`Panic`だけで、`IO`、`Async`、`var`のエフェクト、ユーザーのエフェクトを子が起こしうる呼び出しは、呼び出しの所で型エラー (E2001かE2002) になる。子の中のhandlerは、子の中で起こした操作を捕まえる。エフェクトは`par`をまたげず、どの操作も`never`のエフェクトも同じである
-- `par`は、非公開の`fork_join : (Unit -> a) -> (Unit -> b) -> (a, b)`の上に書いたstdのコードで、`fork_join`の子は全域である。`par`は子をそれぞれ`try_panic`の下で動かす。子が`Panic`を起こしても両方の子は最後まで走り、その後で`par`が左の子の`Panic`を起こし直す。左の子が値を返していれば右の子のものを起こし直し、もう一方の結果は捨てる。文言は保たれ、位置はstdにある`par`自身の`panic`のものになる
-- `fork_join`の子が全域である理由は、`try_panic`が`panic`と、`Panic`を起こすすべてのexternの失敗を捕まえることにある。子で起こりうるそれ以外は、runを終わらせる実行時エラーである。ヒープの誤りと内部の誤り、呼び出しの深さの上限、メモリの上限、停止がそれにあたる。`exit`と`fail_io`は`IO`を要し、子のrowに`IO`はない
+- `par : (Unit -> <Panic> a) -> (Unit -> <Panic> b) -> <Panic> (a, b)`は、stdの公開のexternである。子が捕まえない`Panic`は、子の底が運び ([ネイティブの実行系](native.md)の「`par`」)、joinが親の`par`の位置で起こし直す。両方の子は最後まで走り、起こし直すのは左の子の`Panic`である。左の子が値を返していれば右の子のものを起こし直し、もう一方の結果は手放す。位置は、子で`Panic`が起きたもののままである。親で捕まえなければ、組み込みの誤りの`Panic` (`1 / 0`など) も`panicked: <文言>` (`panicked: division by zero`) と表示する。子を通らずに根まで届いた同じ誤りは、文言だけ (`division by zero`) を表示する。子は`Lin`の値を捕まえても返してもよい。結果は組に一度入るか、`Panic`のときに一度手放される ([宣言](declarations.md)の「`extern`」)
+- 子で起こりうる`Panic`以外の失敗は、runを終わらせる実行時エラーである。ヒープの誤りと内部の誤り、呼び出しの深さの上限、メモリの上限、停止がそれにあたる。`exit`と`fail_io`は`IO`を要し、子のrowに`IO`はない
 - 子の実行時エラーはrunをすぐに終わらせ、もう一方の子が走っている間も同じである。呼んだ側の`try_panic`や`try_all`はそれを見ない。両方の子がこのように失敗したときは、最初に書かれた誤りを報告する。どちらの子の誤りが先かは、タイミングで変わりうる ([スケジューラ](scheduler.md) の「子の誤り」)
 - すべての子は、runを終わらせる上限の状態で動く。`Async`のタスクの中でも、呼び出しの深さの上限を超えた子は`ResourceLimit`を起こさず、runを終わらせる ([ネイティブの実行系](native.md)の「タスクの上限」)
 - タスクの中の`par`は、joinまでそのタスクのworkerを持ち続ける。その間、workerはほかのタスクを動かさない。固定したタスク (下の「メインのworker」) の中の`par`は、joinまでメインのworkerの仕事 (GUIの応答など) も止める。待つ間もworkerにほかのタスクを動かさせるには、`compute`を使う
-- 固定したタスクの`par`の子は呼ぶスレッドのスタックの上で動きうるので、固定したタスクが通せる範囲の深さは呼ぶスレッドの大きさで決まる ([ネイティブの実行系](native.md)の「タスクの上限」と「メインのworker」)。データ並列の関数は、`par`のネスト1段あたり約296バイトのスタックを使い、ネストは下の「分割」の`2 * w`段ほどになる ([計測の基準](../implementation/benchmarks.md)の「`par`の計測」)。呼ぶスレッドのスタックの大きさから、`real`より下に残す4 MiB ([ネイティブの実行系](native.md)の「安全点」) を引いた量をSバイトとすると、固定したタスクの中で通せる範囲は約(S / 592)の2乗個の塊までである。`eml run`の呼ぶスレッド`eml-run` (1 GiB) では約3兆個、macOSの最初のスレッド (64 MiB) では約110億個、8 MiBの最初のスレッドでは約5000万個 (`grain`が既定の1024なら約510億個の添字) である。8 MiBの最初のスレッドで動くのは、LinuxとWindowsでnativeのGUIのbackendを選んだrunである
+- 固定したタスクの`par`の子は呼ぶスレッドのスタックの上で動きうるので、固定したタスクが通せる範囲の深さは呼ぶスレッドの大きさで決まる ([ネイティブの実行系](native.md)の「タスクの上限」と「メインのworker」)。データ並列の関数は、`par`のネスト1段あたり約224バイトのスタックを使い、ネストは下の「分割」の`2 * w`段ほどになる ([計測の基準](../implementation/benchmarks.md)の「`par`の計測」)。呼ぶスレッドのスタックの大きさから、`real`より下に残す4 MiB ([ネイティブの実行系](native.md)の「安全点」) を引いた量をSバイトとすると、固定したタスクの中で通せる範囲は約(S / 448)の2乗個の塊までである。`eml run`の呼ぶスレッド`eml-run` (1 GiB) では約5.7兆個、macOSの最初のスレッド (64 MiB) では約197億個、8 MiBの最初のスレッドでは約8800万個 (`grain`が既定の1024なら約900億個の添字) である。8 MiBの最初のスレッドで動くのは、LinuxとWindowsでnativeのGUIのbackendを選んだrunである
 - 子の閉包は`Lin`の値を捕まえて消費でき、`Lin`の値を返してもよい。返った値は組に1回入るか、もう一方の子が`Panic`を起こしたときに落とされる。`both`はどのrowも受け付け、`par`は`<Panic>`の子だけを受け付ける
 - `par` は Prelude から出さない。`import Std.Par` と書いて `Par.par` で呼ぶか、`import Par (par, both)` で修飾せずに使う
 - `both f g`は、呼んだ側の文脈で`f ()`、`g ()`の順に呼び、結果の組を返す。rowを閉じていないので、`IO`を起こす計算も渡せる。`par`と同じ組を逐次に作る関数である
-- 引数をそろえた`fork_join`の呼び出しは`par`の命令になる ([Core IR](core-ir.md) の「`par`の呼び出し」)。`par`自身は普通の関数なので、`Par.par f`も値として使う`Par.par`も普通の部分適用である
+- 引数をそろえた`par`の呼び出しは`par`の命令になる ([Core IR](core-ir.md) の「`par`の呼び出し」)。足りない引数での呼び出しと値としての参照は、ほかのexternと同じく`$externN`で包む
 
-データ並列の関数は`par`の上に書いたemlのコードである。`fork_join`はモジュールのただ1つのexternで、範囲をまたいで分岐する実行時のエントリはなく、1つの物体を2つのスレッドが書くこともない。コールバックのrowは`<Panic>`で、どの関数のrowにも`Panic`がある。
+データ並列の関数は`par`の上に書いたemlのコードである。`par`はモジュールのただ1つのexternで、範囲をまたいで分岐する実行時のエントリはなく、1つの物体を2つのスレッドが書くこともない。コールバックのrowは`<Panic>`で、どの関数のrowにも`Panic`がある。
 
 - 分割。`lo`から`hi`の手前までの空でない添字の範囲を、連続する`grain`個の添字ごとの塊に切る (最後の塊は短いことがある)。塊が`c`個あるとき、連続する`w`個ずつの塊を1つの群にまとめる。`w`は`w * w >= c`となる最小の整数である (最後の群は小さいことがある)。上の段は、それより前のすべての群を左に、最後の群を右にして`par`を呼ぶ。群は、それより前の塊を左に、最後の塊を右にして`par`を呼ぶ。塊は添字の順に逐次に動く。分割の形は`hi - lo`と`grain`だけで決まり、workerの数にも、別のworkerがどちらの子を取ったかにも依らない。`par`のネストは`2 * w`ほどの深さになる
 - `_grain`のない関数は`grain`に1024を使う。`_grain`の形は`grain`を最初の引数に取り、空でない範囲で`grain`が1より小さいと`Panic` (`Par: the grain is less than 1`)を起こす
@@ -1152,9 +1152,9 @@ pub data Failure =
 | `claim_scope` | `Scope -> <IO> Bool` | なし |
 | `cancel_members` | `Scope -> <IO> Unit` | なし |
 | `op_ready` | `OpId -> Int -> <IO> (Int, OpId)` | なし (token を借りる) |
-| `fork_job` | `(Unit -> a) -> <IO> Job a` | なし |
+| `fork_job` | `(Unit -> <Panic> a) -> <IO> Job a` | なし |
 | `job_cell` | `Job a -> (Cell, Job a)` | なし (token を借りる) |
-| `take_job` | `Job a -> <IO> a` | なし |
+| `take_job` | `Job a -> <IO, Panic> a` | なし |
 | `drop_job` | `Job a -> <IO> Unit` | なし |
 
 - タスクの結果は値のまま渡す。`finish_ok`が結果の値を預かってタスクのセルに持ち、`take_result`と`root_result`がハンドルを消費して、同じセルに持っていた値を1回返す。ランタイムは預かった値を写さず、中身も見ない。返さないままセルを放すときは、その値を落とす。預かる引数の型変数は`Unr`に固定しないので、`Lin`の結果もthunkに包まずに渡せる ([宣言](declarations.md)の「`extern`」)
@@ -1164,7 +1164,7 @@ pub data Failure =
 - `op_ready op ms` は token を借りて、待たずに続けてよいかを 0 (続ける)、1 (待つ)、2 (先に譲る) で返し、宣言の型では結果と token の組を返す ([Core IR](core-ir.md) の「組を返す extern」)。どの呼び出しも、操作が終わっていたかによらず操作の予算を使い、書きの操作は長さに応じて多く使う (下の「操作の予算」)。記録が終わっていて取り消しの地点が投げなければ、予算が残れば待ちを1つ数えて 0 を返す。切れれば OS を1回見て集め、走れるタスクがあれば数えずに 2 を返し、なければ予算を戻し、待ちを1つ数えて 0 を返す。2 の待ちは、続く `reschedule ()` が数える。ほかは 1 で、何も数えない。待つ側の `await_io` が数える ([タスク](tasks.md) の「操作の記録」)
 - `task_cell` はハンドルを借りてセルを返し、宣言の型ではセルとハンドルの組を返す ([Core IR](core-ir.md) の「組を返す extern」)
 - `job_cell` は token を借りてセルを返し、宣言の型ではセルと token の組を返す ([Core IR](core-ir.md) の「組を返す extern」)。`fork_job` は引数の閉包を預からない
-- `fork_job f`は`f`を仕事として出し、仕事のtokenを返す。仕事がどこで待つかは実行系が決める ([スケジューラ](scheduler.md)の「`compute`の仕事」、[スケジューラ](scheduler.md)の「仕事の一覧」)。閉包は仕事として動き、`fork_job`が消費する。`take_job j`はtokenを消費して、終わった仕事の結果を返す。`drop_job j`はtokenを消費して、終わった仕事の終わりを落とす。どちらも、仕事を出したタスクが仕事の終わった後に呼ぶ。stdの`compute`は`job_cell`で借りたセルを`await_cell`で待ってから呼ぶ ([スケジューラ](scheduler.md)の「`compute`の仕事」)
+- `fork_job f`は`f`を仕事として出し、仕事のtokenを返す。仕事がどこで待つかは実行系が決める ([スケジューラ](scheduler.md)の「`compute`の仕事」、[スケジューラ](scheduler.md)の「仕事の一覧」)。閉包は仕事として動き、`fork_job`が消費する。`take_job j`はtokenを消費して、終わった仕事の結果を返す。仕事が捕まえない`Panic`で終わっていれば、結果の代わりにその`Panic`を起こす。`drop_job j`はtokenを消費して、終わった仕事の終わりを落とす。どちらも、仕事を出したタスクが仕事の終わった後に呼ぶ。stdの`compute`は`job_cell`で借りたセルを`await_cell`で待ってから呼ぶ ([スケジューラ](scheduler.md)の「`compute`の仕事」)
 - `chan_wait_send` と `chan_wait_recv` (`Cell -> <IO, Async> Wake`) は `Std.Chan` のためのインターフェースで、`pub` である。`Async` の操作は外のモジュールから perform できないためである ([エフェクトと handler](effects.md) の「抽象エフェクト」)。`Cell` を返すか渡す公開の関数はないので、利用者は呼べない。`Cell` を公開の関数に出すときは、この2つを見直す。channel でないセルか放したセルを渡すと、すぐ `Woke` で戻る
 - `io_wait` (`OpId -> <IO, Async> (Wake, OpId)`) と `io_wait_until` (`OpId -> Int -> <IO, Async> (Wake, OpId)`) は `Std.Net` のためのインターフェースで、同じ理由で `pub` である。処理系も、`blocking` の C の関数の呼び出しの受け付けと取り出しの間で `io_wait` を呼ぶ ([ネイティブの実行系](native.md) の「`blocking` の呼び出し」)。`OpId` を作る公開の関数はないので、利用者は呼べない (下の「`Std.Net`」)。どちらも先に `op_ready` を呼ぶ。0 なら perform せずに `(Woke, op)` を返し、2 なら `reschedule ()` で列の後ろへ回ってから、その `Wake` を見ずに `(Woke, op)` を返す。1 のときだけ `await_io` か `await_io_until` を perform して待つ。回る間に届いた取り消しは、次の取り消しの地点で投げる
 - `gui_wait` (`Cell -> <IO, Async> Wake`) は`Std.Gui`のためのインターフェースで、同じ理由で`pub`である。ゲートのセルで待つ取り消しの地点である。ゲートは旗と高々1つの待ち手を持つ登録表のセルで、前の待ちの後に知らせが届いていれば旗を下ろしてすぐ`Woke`で戻る。取り消しは旗より先に見る ([タスク](tasks.md) の「セルと登録表」、下の「`Std.Gui`」)。ゲートを作る公開の関数はないので、利用者は呼べない
@@ -1291,7 +1291,7 @@ body () =
 - `compute f` は `f ()` を、子が1つの `par` と同じ仕事として動かし、仕事が終わるまで呼んだタスクだけを待たせる。待つタスクは継続だけになり、その間 worker はほかのタスクと仕事を動かす。仕事の結果は呼んだタスクに返る
 - 仕事は`par`の右の子と同じ仕事で、どれかのworkerが1回だけ、終わるまで動かす。それまで仕事がどこで待つかは実行系が決める ([スケジューラ](scheduler.md)の「`compute`の仕事」、[スケジューラ](scheduler.md)の「仕事の一覧」)。仕事がほかの準備のできたタスクに対していつ動くかはスケジュールが決め、約束しない。そのため、呼んだタスクが`compute`の後で行うことと、そのタスクが待たないタスクが行うことの順は決まらない。workerが1つのrun (REPL、`--workers 1`) では、仕事はそのworkerのほかのタスクと交互に動く
 - `f`のrowは、`par`の子と同じく`<Panic>`である。`f`が`Panic`を起こせなくても、`compute`自身のrowは`Panic`を持つ。`f`は`Lin`の値を捕まえて消費でき、`Lin`の値を返してもよい
-- 仕事が捕まえない`Panic`は、仕事が終わった後で、`compute`が呼んだタスクで起こし直す。呼んだタスクの`try_panic`か`try_all`が捕まえ、捕まえなければタスクの失敗`Panicked`になる。仕事の中のhandlerは、仕事の中の操作を捕まえる。ユーザーのエフェクトは`compute`をまたげない
+- 仕事が捕まえない`Panic`は、仕事の底が運び、`take_job`が呼んだタスクで、最初に起きた位置のまま起こし直す。呼んだタスクの`try_panic`か`try_all`が捕まえ、捕まえなければタスクの失敗`Panicked`になる。組み込みの誤りの`Panic`も、仕事の底を通ると`panicked: <文言>`と表示する (上の「`Std.Par`」)。仕事の中のhandlerは、仕事の中の操作を捕まえる。ユーザーのエフェクトは`compute`をまたげない
 - 分かれた席のメインのworkerは仕事を動かさない。メインのworkerは一覧から仕事を取らないので ([スケジューラ](scheduler.md)の「メインのworker」)、固定したタスクが出した仕事も、worker 0..N-1のどれかが取るまで待つ。そのworkerがほかのタスクで忙しい間は仕事が遅れるが、その間もメインのworkerは固定したタスクを動かし続ける ([スケジューラ](scheduler.md)の「`compute`の仕事」)
 - 仕事の中の、`Panic` でない実行時エラー (呼び出しの深さの上限など) は、その場で run を止める。呼んだタスクの `try_all` も捕まえない。仕事はタスクの外なので、深さの上限は上の「タスクの上限」の `ResourceLimit` にならない
 - `compute` は取り消しの地点だが、取り消しは仕事が終わってからでないと届かない。仕事の前や途中に立った取り消しは、仕事を止めない。仕事が終わった後、呼んだタスクが再開するときに取り消しの地点の規則 (上の「取り消し」) を満たしていれば、`compute` は仕事の結果を落として `Cancelled` を投げる。仕事が終わってから再開するまでに立った取り消しも、この規則で届く。`shield` の中では外の取り消しが届かないので、結果を返す
@@ -1986,7 +1986,7 @@ main () =
 
 標準ライブラリのexternの誤りの文言は次のとおりである。I/Oの失敗の理由は`not found`、`permission denied`、`not available`、`I/O error`のどれかである。ただし`Std.Net`、`Std.Stream`、`Std.Exec`のdriverの誤りは、OSの誤りの表示を理由にする。位置はexternを呼んだ所で、標準ライブラリの関数の中のexternなら`<std>/…`の位置になる。`Async.await`が起こし直したタスクの失敗は、タスクの中の文言を保つ。捕まえなければ根まで届いて根の失敗になり、位置を持たない(上の「`Std.Async`」)。
 
-I/Oの失敗の一部は`try_io`で捕まえられる(上の「`try_io`」)。`Async`のタスクの中の深さの上限は、種類`ResourceLimit`のIOの失敗`the call depth limit is exceeded`である(上の「`Std.Async`」の「タスクの上限」)。捕まえなければ、根まで届いた失敗は、位置を持たず`main` (REPLでは`input$N`)の名前を付けた実行時エラーになる。`scope`が起こし直した失敗も、捕まえなければ同じく根の失敗になる。`byte_at`、`char_at`、`slice`の誤りと、`Bytes`の範囲の誤りと、`decode`の妥当でないUTF-8と、`Std.Float`の変換と`to_fixed`の誤りと、配列の添字と長さの誤りと、標準のストリームの2つ目のハンドルと、`Async.start_in`と`spawn_in`の閉じたスコープは`Panic`で、`try_panic`で捕まえられる(上の「`try_panic`」)。捕まえなかった失敗は、この表の文言の実行時エラーになる。
+I/Oの失敗の一部は`try_io`で捕まえられる(上の「`try_io`」)。`Async`のタスクの中の深さの上限は、種類`ResourceLimit`のIOの失敗`the call depth limit is exceeded`である(上の「`Std.Async`」の「タスクの上限」)。捕まえなければ、根まで届いた失敗は、位置を持たず`main` (REPLでは`input$N`)の名前を付けた実行時エラーになる。`scope`が起こし直した失敗も、捕まえなければ同じく根の失敗になる。`byte_at`、`char_at`、`slice`の誤りと、`Bytes`の範囲の誤りと、`decode`の妥当でないUTF-8と、`Std.Float`の変換と`to_fixed`の誤りと、配列の添字と長さの誤りと、標準のストリームの2つ目のハンドルと、`Async.start_in`と`spawn_in`の閉じたスコープは`Panic`で、`try_panic`で捕まえられる(上の「`try_panic`」)。捕まえなかった失敗は、この表の文言の実行時エラーになる。捕まえなかった`Panic`は、起こしたもののフレームを巻き戻してから止まるが、文言と位置は起こした所のものである。
 
 | 失敗 | 文言 |
 |---|---|

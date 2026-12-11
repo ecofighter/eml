@@ -295,9 +295,10 @@ fn f(a.0: obj, b.1: obj) -> obj {
     assert_eq!(points_of(text, "f"), [point(0, 0, &[(1, 1)], None)]);
 }
 
+/// `par`は着地の印のない地点である。joinの後に、子の`Panic`を親で上げるためである
+/// (docs/spec/lir.mdの「巻き戻しの地点」)。子に移った`a`と`b`は持たず、`s`だけを持つ。
 #[test]
-fn par_is_not_a_point() {
-    // `par`の子は全域なので、巻き戻しは`par`を通らない
+fn par_is_a_point_with_no_landing() {
     let text = "\
 layout (,) { (,)(tobj, tobj) }
 fn f(a.0: tobj, b.1: tobj, s.2: obj) -> obj {
@@ -306,7 +307,7 @@ fn f(a.0: tobj, b.1: tobj, s.2: obj) -> obj {
   return s.2
 }
 ";
-    assert_eq!(points_of(text, "f"), []);
+    assert_eq!(points_of(text, "f"), [point(0, 0, &[(2, 1)], None)]);
 }
 
 /// 呼ばれる側が中断するかを問わず、末尾でない呼び出しはすべて地点である (docs/spec/lir.md の「巻き戻しの地点」)。

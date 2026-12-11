@@ -2,10 +2,10 @@
 //! 関数、PAPのアダプタ、エントリ、Cの関数の行をここで引く (docs/spec/native.mdの「実行の始めと終わり」)。
 #![allow(unsafe_code)]
 
-use eml_sched::error::{RunFault, RuntimeError, SourceLocation};
+use eml_sched::error::{CodeAt, RunFault, RuntimeError, SourceLocation};
 
 use crate::image::{CRow, FnRow, Image, NO_EFFECT, NO_FILE};
-use crate::worker::{At, NATIVE_CODE};
+use crate::worker::NATIVE_CODE;
 
 /// 読み込みの列。1回だけ読み込むマシンでは読み込みは1つである。
 #[derive(Default)]
@@ -153,7 +153,7 @@ impl Loads {
 
     /// `at`での`fault`の誤り。関数の名前は、そのアドレスをコードに含む関数のもので、位置のファイルは、その関数を持つ
     /// 読み込みの`files`で引く。
-    pub(crate) fn error_at(&self, fault: RunFault, at: Option<At>) -> RuntimeError {
+    pub(crate) fn error_at(&self, fault: RunFault, at: Option<CodeAt>) -> RuntimeError {
         let Some((row, image)) = at.and_then(|at| self.function(at.function)) else {
             return RuntimeError::Fault {
                 fault,

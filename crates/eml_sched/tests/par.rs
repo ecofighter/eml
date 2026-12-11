@@ -17,10 +17,10 @@ use eml_sched::cells::CellRef;
 use eml_sched::config::{self, RunConfig};
 use eml_sched::core::WorkerCore;
 use eml_sched::doorbell::Doorbell;
-use eml_sched::error::RunFault;
+use eml_sched::error::{CodeAt, RunFault};
 use eml_sched::exec::{Halt, Place};
 use eml_sched::fork;
-use eml_sched::job::{Done, Item, Root};
+use eml_sched::job::{Done, End, Item, Root};
 use eml_sched::policy::{InOrder, Point, Policy, ShellPoint};
 use eml_sched::run::{Cause, JOB_TAG, Phase, Signs, Stopped};
 use eml_sched::sequence::Outcome;
@@ -97,7 +97,8 @@ pub fn join_of<P: Policy>(
         None => (
             fork::wait_join(core, serial)
                 .expect("the taken child sends its value")
-                .into_word(),
+                .into_end()
+                .word(),
             Got::Taken,
         ),
     };
@@ -121,7 +122,7 @@ pub fn fork_at<P: Policy>(
 pub fn take<P: Policy>(core: &mut WorkerCore<P>, ctx: &mut Ctx<Checked>, g: Word, id: u32, n: i64) {
     assert_eq!(ctx.heap().worker(), id);
     let end = right_child(ctx, g, n);
-    core.set_end(end);
+    core.set_end(End::Value(end));
 }
 
 /// worker `k`が`Phase::Join`を示すまでyieldする。`wait_join`は`k`の欄のlockを持つ区間の中でphaseを書き、そのlockを放す
@@ -197,6 +198,51 @@ fn a_taken_child_sends_its_value_back() {
     );
     assert_eq!(outcome.counts.join_waits, 1);
     assert_eq!(outcome.counts.claims, 1);
+}
+
+/// 取られた子がpanicで終わると、メッセージの語と位置が`Notice::Joined`を通してそのまま戻る。親は、メッセージの語を自分の
+/// IDの下に移し戻す。
+#[test]
+fn a_taken_childs_panic_end_is_sent_back() {
+    let taken = Latch::default();
+    let seen = Mutex::new(None);
+    let at = CodeAt {
+        function: 0x2000,
+        site: None,
+    };
+    let enter = |core: &mut WorkerCore<InOrder>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                let (id, serial) = fork_at(core, ctx, 0);
+                taken.wait();
+                assert!(fork::take_own(core, serial).unwrap().is_none());
+                let End::Panic { message, at } = fork::wait_join(core, serial)
+                    .expect("the taken child sends its end")
+                    .into_end()
+                else {
+                    panic!("the child ends with a panic");
+                };
+                // SAFETY: このファイルの頭の約束による。
+                let message = unsafe { fork::join(ctx, message, id) }.unwrap();
+                *seen.lock().unwrap() = Some((number(ctx, message), at, ctx.heap().owned_by(id)));
+            }
+            Item::Job(job) => {
+                taken.open();
+                until_joining(core.signs(), 0);
+                let message = right_child(ctx, job.g.into_word(), 5);
+                core.set_end(End::Panic {
+                    message,
+                    at: Some(at),
+                });
+            }
+            Item::Entry(_) | Item::Root(Root::Result) => {}
+        }
+        Ok(())
+    };
+    let scripts = many(2, InOrder, &enter);
+    let outcome = run(&scripts, &control(2));
+    assert_eq!(outcome.stop, None);
+    assert_eq!(*seen.lock().unwrap(), Some((5, Some(at), 0)));
 }
 
 /// 取られた子を閉じると、取ったworkerは自分のIDに戻る。worker 1が`Done::Join`の仕事を取って終え、runは成功する。runが
@@ -693,7 +739,7 @@ fn a_taken_pair<P: Policy>(
     let (id, serial) = fork_at(core, ctx, 9);
     taken.wait();
     assert!(fork::take_own(core, serial).unwrap().is_none());
-    let right = fork::wait_join(core, serial).unwrap().into_word();
+    let right = fork::wait_join(core, serial).unwrap().into_end().word();
     assert_eq!(ctx.heap().worker(), parent);
     // SAFETY: このファイルの頭の約束による。
     let value = unsafe { fork::join(ctx, right, id) }.unwrap();
@@ -712,7 +758,7 @@ fn take_pair<P: Policy>(
     // SAFETY: このファイルの頭の約束による。
     unsafe { ctx.heap_mut().decref(g) }.unwrap();
     let end = pair(ctx, 4);
-    core.set_end(end);
+    core.set_end(End::Value(end));
     taken.open();
 }
 

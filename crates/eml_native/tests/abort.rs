@@ -2,7 +2,10 @@
 //! エントリのstubを通して入るので、Miriでは流さない。
 #![cfg(not(miri))]
 use eml_lir::{Rhs, StmtKind};
+use eml_runtime::{RunConfig, Seat};
+use eml_test_support::{capture, execute};
 
+use crate::common::c::{calls, dtors, freed_where_made, linked, rs_frees};
 use crate::common::native::{agree, native, program};
 
 #[test]
@@ -122,6 +125,118 @@ fn entry$main() -> unit {
 ";
     agree(text);
     assert_eq!(native(text), (String::new(), Ok(Some(3))));
+}
+
+/// 作ったスレッドと手放したスレッドを比べるCのハンドルと、それを作る関数。
+const MARKED_HANDLE: &str = "\
+extern \"C\" data Handle drop \"rs_handle_free_marked\"
+extern \"C\" symbol \"rs_handle_new_marked\" handle_new : Int -> Int -> <IO, Panic> Handle
+extern \"C\" symbol \"rs_handle_get\" handle_get : Handle -> <IO> (Int, Handle)
+";
+
+/// emlのソース`source`を`config`で1回流し、誤りの文を返す。Cの関数は`common::c`のものでつなぐ。
+fn failing(source: &str, config: &RunConfig) -> String {
+    let program = eml_test_support::lir(source);
+    let linked = linked(&program, &calls(), &dtors());
+    let result = execute(&program, &linked, config, capture().into_ref());
+    result.map(|_| ()).expect_err("the run fails").to_string()
+}
+
+/// `make`の中の`panic`は、ハンドルを持つ`main`のフレームの上で上がり、捕まえるハンドラがない。
+fn holding_handle(tag: i64) -> String {
+    format!(
+        "{MARKED_HANDLE}
+boom : Int -> <Panic> Int
+boom n = if n > 0 then panic \"boom\" else n
+
+make : Int -> <IO, Panic> Int
+make n =
+  let s = show n
+  let m = boom n
+  println s
+  m
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let h = handle_new {tag} 7
+  let n = make 1
+  let (v, h) = handle_get h
+  drop h
+  println (show (v + n))
+"
+    )
+}
+
+/// 捕まえるハンドラのない`Panic`は、`main`の底まで巻き戻る。間のフレームは、誤りを記録する前に、失敗した
+/// workerの上で持つ値を手放す。分かれた席では`main`の項はworker 0のスレッドで動き、ヒープを落とすのは呼ぶ
+/// スレッドなので、dtorがハンドルを作ったスレッドで走ったことで、フレームが手放したことが分かる。誤りの文と位置は
+/// 上げた所のものである (docs/spec/native.mdの「実行の始めと終わり」)。
+#[test]
+fn an_uncaught_panic_releases_the_frames() {
+    let mut config = RunConfig::default().with_debug_heap(true);
+    config.seat = Seat::Separate;
+    let error = failing(&holding_handle(100201), &config);
+    insta::assert_snapshot!(error, @"
+    panicked: boom
+      at test.em:6:24
+    ");
+    assert_eq!(freed_where_made(100201), [true]);
+}
+
+/// 何段もの呼び出しの奥で上がった`Panic`も、底で記録する誤りは上げた所の文と位置を持つ。`panic`の行の失敗と
+/// 算術の失敗のどちらでも、検査モードと速いモードが同じ誤りで終わる。
+#[test]
+fn an_uncaught_panic_keeps_its_position() {
+    for (body, expected) in [
+        ("panic \"deep\"", "panicked: deep\n  at test.em:3:17"),
+        ("10 / (n - n)", "division by zero\n  at test.em:3:20"),
+    ] {
+        let source = format!(
+            "\
+inner : Int -> <Panic> Int
+inner n =
+  if n > 0 then {body} else n
+
+middle : Int -> <Panic> Int
+middle n = 1 + inner n
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  println \"before\"
+  println (show (middle 3))
+"
+        );
+        for debug_heap in [true, false] {
+            let program = eml_test_support::lir(&source);
+            let host = capture();
+            let out = host.output();
+            let config = RunConfig::default().with_debug_heap(debug_heap);
+            let result = execute(
+                &program,
+                &eml_test_support::link(&program),
+                &config,
+                host.into_ref(),
+            );
+            assert_eq!(out.contents(), "before\n", "{body}, {debug_heap}");
+            assert_eq!(
+                result.map(|_| ()).map_err(|error| error.to_string()),
+                Err(expected.to_string()),
+                "{body}, {debug_heap}"
+            );
+        }
+    }
+}
+
+/// panicより上のフレームが持つCのハンドルのdtorは、巻き戻しで1回だけ走る。ヒープを落とすときにもう1度走ることはない。
+#[test]
+fn an_uncaught_panic_runs_the_destructors_of_its_frames_once() {
+    for (debug_heap, tag) in [(true, 100202), (false, 100203)] {
+        let config = RunConfig::default().with_debug_heap(debug_heap);
+        let error = failing(&holding_handle(tag), &config);
+        assert!(error.starts_with("panicked: boom"), "{error}");
+        assert_eq!(rs_frees(tag), 1, "{debug_heap}");
+        assert_eq!(freed_where_made(tag).len(), 1, "{debug_heap}");
+    }
 }
 
 /// runを致命的な誤りで終えるテスト。致命的な誤りの道のテストはmodule `fatal`に置く

@@ -51,6 +51,7 @@ mod workers {
             Ok(_) => panic!("a row answers"),
             Err(Aside::Fault(fault)) => panic!("a row fails: {fault}"),
             Err(Aside::Raise(_)) => panic!("a row raises a panic"),
+            Err(Aside::Carried { .. }) => panic!("a row raises a carried panic"),
         }
     }
 

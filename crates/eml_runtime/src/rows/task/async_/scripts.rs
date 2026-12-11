@@ -16,7 +16,7 @@ mod root {
     use eml_sched::config::{RunConfig, Sched};
     use eml_sched::core::WorkerCore;
     use eml_sched::exec::Halt;
-    use eml_sched::job::{Entry, EntryKind, Item, Root};
+    use eml_sched::job::{End, Entry, EntryKind, Item, Root};
     use eml_sched::policy::Standard;
     use eml_sched::script::Scripts;
     use eml_sched::sequence::{self, Start};
@@ -47,6 +47,7 @@ mod root {
             Ok(r) => r,
             Err(Aside::Fault(fault)) => panic!("a row fails: {fault}"),
             Err(Aside::Raise(_)) => panic!("a row raises"),
+            Err(Aside::Carried { .. }) => panic!("a row raises a carried panic"),
         }
     }
 
@@ -533,7 +534,7 @@ mod root {
                         let closure = unbox(ctx, job.g.into_word(), true);
                         let end = boxed(ctx, &format!("{closure} end"));
                         seen.lock().unwrap().push(("job", closure));
-                        core.set_end(end);
+                        core.set_end(End::Value(end));
                     }
                 }
             }

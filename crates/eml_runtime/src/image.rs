@@ -330,10 +330,12 @@ pub const fn at_word(site: u32, cause: i64) -> i64 {
 
 /// `eml_rt_failed`の結果の類。`RAISE_NONE`は入口の安全点が何も起こさなかったことで、`RAISE_PANIC`では`out`に
 /// `[節, evidence, 文言]`を、`RAISE_IO`では`[節, evidence, 種類, 文言]`を書いてある。`eml$raise`はその節を呼び、
+/// 類を返す。`RAISE_BOTTOM`は、捕まえるハンドラのない`Panic`で底までの中断を始めたことで、`eml$raise`は何も呼ばずに
 /// 類を返す (docs/spec/native.mdの「externの失敗」)。
 pub const RAISE_NONE: i64 = 0;
 pub const RAISE_PANIC: i64 = 1;
 pub const RAISE_IO: i64 = 2;
+pub const RAISE_BOTTOM: i64 = 3;
 
 #[cfg(test)]
 mod tests {

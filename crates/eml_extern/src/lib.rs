@@ -1278,15 +1278,16 @@ table! {
         // `var` の配列の変数の添字を、使う所で確かめる。節の中で `Panic` を起こさないためである
         // (docs/spec/core-ir.md の「`var` の変換」)
         CheckIndex => row("Prelude.check_index", &[Int, Int], Unit, Purity::Panics),
-        // std の宣言を型検査に結ぶためだけの行である。translate は呼び出しを `par` の命令にするので、
-        // `Rhs::Extern` にならない (docs/spec/core-ir.md の「`par` の呼び出し」)
+        // stdの宣言を型検査に結ぶためだけの行である。translateは呼び出しを`par`の命令にするので、
+        // `Rhs::Extern`にならない (docs/spec/core-ir.mdの「`par`の呼び出し」)。`par`の命令は子の`Panic`を
+        // joinの後に親で上げうる地点なので、`Panics`である (docs/spec/native.mdの「巻き戻しの地点」)
         Par => kinded(
-            "Std.Par.fork_join",
+            "Std.Par.par",
             &[TObj, TObj],
             &[Poly, Poly],
             Obj,
             Poly,
-            Purity::Pure,
+            Purity::Panics,
         ),
         // `Std.Async`の行は実行系のタスクのエントリが実行する (docs/spec/tasks.mdの「`Async`のタスク」)。預かる
         // 引数の型変数は`Unr`に固定せず、その矢印には閉じたrowを書ける (docs/spec/stdlib.mdの「`Std.Async`」)

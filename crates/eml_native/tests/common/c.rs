@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
+use std::thread::ThreadId;
 use std::time::Duration;
 
 use eml_cabi::{Bridge, CCall, Dtor, Linked};
@@ -47,7 +48,7 @@ pub fn linked(
         .collect();
     // SAFETY: `calls()`は、このファイルのRustの関数をそれぞれの署名の橋渡しと組にし、テストのプログラムはその記号を
     // 同じ署名で宣言する。組にするのは記号で引いたその宣言で、dtorも宣言のdtorの名前で引く。`rs_handle_free`と
-    // `rs_handle_free_open`は`void f(void*)`で、どの関数もプロセスの間ずっとある
+    // `rs_handle_free_open`と`rs_handle_free_marked`は`void f(void*)`で、どの関数もプロセスの間ずっとある
     unsafe { Linked::new(calls, dtors) }
 }
 
@@ -63,6 +64,11 @@ pub fn calls() -> Vec<(&'static str, Bridge, *const ())> {
         ("rs_bytes_sum", i64_i64_to_i64, rs_bytes_sum as *const ()),
         ("rs_handle_new", i64_i64_to_i64, rs_handle_new as *const ()),
         ("rs_handle_get", i64_to_i64, rs_handle_get as *const ()),
+        (
+            "rs_handle_new_marked",
+            i64_i64_to_i64,
+            rs_handle_new_marked as *const (),
+        ),
         ("rs_frees", i64_to_i64, rs_frees as *const ()),
         ("rs_gate_open", i64_to_void, rs_gate_open as *const ()),
         ("rs_gate_wait", i64_to_i64, rs_gate_wait as *const ()),
@@ -98,6 +104,7 @@ pub fn dtors() -> Vec<(&'static str, Dtor)> {
     vec![
         ("rs_handle_free", rs_handle_free),
         ("rs_handle_free_open", rs_handle_free_open),
+        ("rs_handle_free_marked", rs_handle_free_marked),
     ]
 }
 
@@ -299,6 +306,43 @@ unsafe extern "C" fn rs_handle_free_open(h: *mut c_void) {
     // SAFETY: 受けたハンドルをそのまま渡す
     unsafe { rs_handle_free(h) };
     rs_gate_open((h.addr() as i64) >> TAG_SHIFT);
+}
+
+/// ハンドルを作ったスレッドと、dtorがそのスレッドで走ったかの列。
+type Made = (ThreadId, Vec<bool>);
+
+/// tagごとの`Made`。
+static MADE_ON: Mutex<Option<HashMap<i64, Made>>> = Mutex::new(None);
+
+/// `rs_handle_new`と同じだが、ハンドルを作ったスレッドを記録する。
+extern "C" fn rs_handle_new_marked(tag: i64, value: i64) -> i64 {
+    let mut made = MADE_ON.lock().unwrap_or_else(PoisonError::into_inner);
+    let current = std::thread::current().id();
+    made.get_or_insert_default()
+        .insert(tag, (current, Vec::new()));
+    rs_handle_new(tag, value)
+}
+
+/// `rs_handle_free`と同じく数えてから、ハンドルを作ったスレッドで走ったかを記録する。テストはそれで、ハンドルを
+/// 作ったworkerがそれを手放したかを知る。
+unsafe extern "C" fn rs_handle_free_marked(h: *mut c_void) {
+    // SAFETY: 受けたハンドルをそのまま渡す
+    unsafe { rs_handle_free(h) };
+    let current = std::thread::current().id();
+    let mut made = MADE_ON.lock().unwrap_or_else(PoisonError::into_inner);
+    let tag = (h.addr() as i64) >> TAG_SHIFT;
+    if let Some((on, freed)) = made.get_or_insert_default().get_mut(&tag) {
+        freed.push(*on == current);
+    }
+}
+
+/// `tag`のハンドルのdtorが、それを作ったスレッドで走ったかを、走った順に返して記録を消す。
+pub fn freed_where_made(tag: i64) -> Vec<bool> {
+    let mut made = MADE_ON.lock().unwrap_or_else(PoisonError::into_inner);
+    made.get_or_insert_default()
+        .remove(&tag)
+        .map(|(_, freed)| freed)
+        .unwrap_or_default()
 }
 
 /// `tag`のdtorの回数を返して0に戻す。

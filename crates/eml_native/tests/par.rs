@@ -11,7 +11,7 @@ use eml_sched::config::Sched;
 use eml_test_support::{capture, execute, link};
 
 use crate::common::native::{
-    clif, interrupting_host, program, run_lir, run_shallow, run_unverified,
+    clif, interrupting_host, machine, program, run_lir, run_shallow, run_unverified,
 };
 
 /// 組の構築子、`Panic`と`Fail`のエフェクト、`prompt$`とその補助の関数である。
@@ -171,10 +171,10 @@ fn error_text(result: Result<(), RuntimeError>) -> String {
 }
 
 /// forkからjoinまでの列は、`eml_rt_fork`、左の子の`eml$apply$1`、`eml_rt_left`、取られていない右の子の
-/// `eml$apply$1`、`eml_rt_join`で、どの呼び出しの後にも`abort`のバイトの確かめを持たない。子は全域なので中断を
-/// 起こさず、子の誤りは致命的な誤りの道でフレームを切る。記録はフレームのスタックの領域である。
+/// `eml$apply$1`、`eml_rt_join`である。`par`は巻き戻しの地点で、確かめは`eml_rt_join`の後のfaultの語の読み込み
+/// 1つだけである。子の適用と`eml_rt_left`の後に`abort`のバイトは読まない。記録はフレームのスタックの領域である。
 #[test]
-fn the_sequence_has_no_unwind_point() {
+fn the_sequence_checks_the_fault_word_once_after_the_join() {
     let text = "\
 layout (,) { (,)(tobj, tobj) }
 fn f(g.0: tobj) -> obj {
@@ -187,11 +187,15 @@ fn one(p.0: unit) -> tobj {
 }
 ";
     let f = clif(text, "f");
-    // `ctx`の`abort`のバイトのずれは24である
-    assert!(!f.contains("v0+24"), "{f}");
+    let fault = format!("v0+{}", eml_heap::CTX_FAULT);
+    let abort = format!("v0+{}", eml_heap::CTX_YIELD_ABORT);
+    assert_eq!(f.matches(&fault).count(), 1, "{f}");
+    assert!(!f.contains(&abort), "{f}");
+    let join = f.find("call fn6(").expect("the join");
+    assert!(f.find(&fault).unwrap() > join, "{f}");
     insta::assert_snapshot!(f, @"
     function %f:f(i64, i64) -> i64 tail {
-        ss0 = explicit_slot 32, align = 8
+        ss0 = explicit_slot 56, align = 8
         gv0 = symbol colocated %v:one
         sig0 = (i64, i64) -> i64 tail
         sig1 = (i64, i64, i64) -> i64 tail
@@ -248,9 +252,69 @@ fn one(p.0: unit) -> tobj {
     block5(v20: i64):
         v23 = iconst.i64 0
         v24 = call fn6(v0, v18, v20, v23, v16)  ; v23 = 0
+        v25 = load.i64 notrap aligned v0+32
+        brif v25, block6, block8
+
+    block6 cold:
+        v26 = func_addr.i64 fn0
+        v27 = iconst.i64 1
+        v28 = call fn1(v0, v26, v27)  ; v27 = 1
+        jump block7
+
+    block7 cold:
+        v29 = iconst.i64 1
+        return v29  ; v29 = 1
+
+    block8:
         return v24
     }
     ");
+}
+
+/// `par`の文は位置の行を1つ持ち、その行は`par`の文の出どころの位置を持つ。行は文の順に並ぶ
+/// (docs/spec/native.mdの「巻き戻しの地点」)。子の`Panic`を親で上げるとき、置いたpanicが位置を持たなければ、
+/// この行が失敗の位置になる。
+#[test]
+fn the_par_statement_has_a_site_row_at_its_origin() {
+    let text = "\
+layout (,) { (,)(tobj, tobj) }
+fn f(g.0: tobj, a.1: int) -> obj {
+  let n.2: int = extern \"Prelude.Num Int.+\"(a.1, 1) @\"main.em\":2:3
+  let t.3: obj = par (,) #0(&one, g.0) @\"main.em\":3:5
+  return t.3
+}
+fn one(p.0: unit) -> tobj {
+  let n.1: tobj = box 1
+  return n.1
+}
+";
+    let program = program(text);
+    let mut machine = machine();
+    machine
+        .load(&program, &link(&program))
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let image = machine.image().expect("a program is loaded");
+    // SAFETY: マシンが生きている間、`Image`の表はマシンのもので変わらない
+    let (functions, files) = unsafe { (image.functions.as_slice(), image.files.as_slice()) };
+    let f = functions
+        .iter()
+        // SAFETY: 上と同じ
+        .find(|row| unsafe { row.name.as_str() } == "f")
+        .expect("`f` is loaded");
+    // SAFETY: 上と同じ
+    let sites: Vec<(&str, u32, u32)> = unsafe { f.sites.as_slice() }
+        .iter()
+        // SAFETY: 上と同じ
+        .map(|site| {
+            (
+                unsafe { files[site.file as usize].as_str() },
+                site.line,
+                site.column,
+            )
+        })
+        .collect();
+    assert_eq!(sites, [("main.em", 2, 3), ("main.em", 3, 5)]);
+    machine.close();
 }
 
 /// 両方の子が値を返すと、joinは2つの値の組を作る。
@@ -416,7 +480,7 @@ fn print(s.0: obj) -> unit {
 
 /// 1つのworkerの右の子は親のフレームの中で動く。左の子は`spin`して`Atomic`の数が1になるのを待ち、それを1にするのは
 /// 右の子だけなので、runが終わるのは、worker 1が右の子を仕事として取り、`job`の`Door`で`eml$apply$1`に入ったとき
-/// だけである。`Door`がなければ内部の誤りで止まり、ほかの`Door`に入れば止まらない。子は全域だが、LIRはエフェクトに
+/// だけである。`Door`がなければ内部の誤りで止まり、ほかの`Door`に入れば止まらない。LIRはエフェクトに
 /// 型を付けないので、`Atomic`の行を書ける。
 #[test]
 fn a_right_child_taken_by_another_worker_enters_the_job_door() {
@@ -459,6 +523,346 @@ fn set(c.0: int, p.1: unit) -> tobj {
         let finished: Result<Finished, RuntimeError> = result;
         assert!(finished.is_ok(), "{debug_heap}: {finished:?}");
         assert_eq!(out.contents(), "1\n2\n", "{debug_heap}");
+    }
+}
+
+/// 子の`Panic`を親で上げるテストの補助の関数である。`try_message`は`f`を`Panic`のハンドラの下で呼び、捕まえたら
+/// メッセージを返す。`after`と`first`は2つのworkerで右の子を取らせる形で、`first`が`Atomic`の数を1にしてから`f`を
+/// 呼び、`after`はそれを待ってから`f`を呼ぶ。`after`を左の子にすると、右の子はworker 1が取るまで動かない。
+const CARRY: &str = "\
+fn try_message(f.0: tobj) -> tobj {
+  let w.1: evv = prim evv_get()
+  dup w.1
+  let ev.2: ev lin = evidence Prelude.Panic((), w.1) [&message$entry]
+  let w.4: evv = prim evv_enter(w.1, ev.2)
+  let u.5: unit = prim evv_set(w.4)
+  let x.6: tobj poly = yields apply f.0(()) prompt ev.2
+  tail call prompt$(ev.2, &return$, x.6)
+}
+clause Prelude.Panic.panicked fn message$entry(e.0: cev, m.1: obj) -> obj poly {
+  let c.2: tobj = closure message$clause(m.1)
+  let u.3: unit = prim yield_abort(e.0, c.2)
+  let d.4: obj poly = prim dummy()
+  return d.4
+}
+fn message$clause(m.0: obj, s.1: unit) -> tobj {
+  return m.0
+}
+fn say(s.0: obj) -> unit {
+  let u.1: unit = extern Prelude.println(s.0)
+  return u.1
+}
+fn loud(p.0: unit) -> tobj {
+  let s.1: obj = const \"ran\"
+  let u.2: unit = extern Prelude.println(s.1)
+  let n.3: tobj = box 2
+  return n.3
+}
+fn left(p.0: unit) -> tobj {
+  let m.1: obj = const \"left\"
+  let r.2: tobj = extern Prelude.panic(m.1)
+  return r.2
+}
+fn right(p.0: unit) -> tobj {
+  let m.1: obj = const \"right\"
+  let r.2: tobj = extern Prelude.panic(m.1)
+  return r.2
+}
+fn divide(p.0: unit) -> tobj {
+  let n.1: int = extern \"Prelude.Div Int./\"(1, 0)
+  let b.2: tobj = box n.1
+  return b.2
+}
+fn after(c.0: int, f.1: tobj, p.2: unit) -> tobj {
+  let v.3: int = extern Std.Atomic.load(c.0)
+  switch v.3 { 0 -> b1, _ -> b2 }
+b1:
+  tail call after(c.0, f.1, ())
+b2:
+  let r.4: tobj = apply f.1(())
+  return r.4
+}
+fn first(c.0: int, f.1: tobj, p.2: unit) -> tobj {
+  let u.3: unit = extern Std.Atomic.store(1, c.0)
+  let r.4: tobj = apply f.1(())
+  return r.4
+}
+";
+
+/// `main`の後に`CARRY`を足したプログラムを、`workers`個のworkerで、検査モードと速いモードの両方で流す。2つのモードの
+/// 出力と結果が同じことを確かめて、それを返す。検査モードのrunは、終わりにヒープに残った物体を誤りにする。
+fn run_carried(main: &str, workers: usize) -> (String, Result<(), String>) {
+    let program = program(&with_prelude(&format!("{main}{CARRY}")));
+    let [checked, fast] = [true, false].map(|debug_heap| {
+        let host = capture();
+        let out = host.output();
+        let config = RunConfig::default()
+            .with_debug_heap(debug_heap)
+            .with_control(Arc::new(Control::new(Limits {
+                workers,
+                ..Limits::default()
+            })));
+        let result = execute(&program, &link(&program), &config, host.into_ref());
+        (
+            out.contents(),
+            result.map(|_| ()).map_err(|error| error.to_string()),
+        )
+    });
+    assert_eq!(checked, fast, "the fast mode ended otherwise: {main}");
+    checked
+}
+
+/// `try_message`の下で`body`を呼んで結果を表示する`main`。
+const CAUGHT: &str = "\
+fn main() -> unit {
+  let r.0: tobj = call try_message(&body)
+  tail call say(r.0)
+}
+";
+
+/// `par`の左と右の子を`left`と`right`にする`body`。
+fn in_place(left: &str, right: &str) -> String {
+    format!(
+        "{CAUGHT}\
+fn body(p.0: unit) -> tobj {{
+  let t.1: obj = par (,) #0(&{left}, &{right})
+  return t.1
+}}
+"
+    )
+}
+
+/// `in_place`と同じだが、右の子は2つのworkerのworker 1が取る。左の子は、右の子が動き始めてから`left`を呼ぶ。
+fn taken(left: &str, right: &str) -> String {
+    format!(
+        "{CAUGHT}\
+fn body(p.0: unit) -> tobj {{
+  let c.1: int = extern Std.Atomic.new(0)
+  let f.2: tobj = closure after(c.1, &{left})
+  let g.3: tobj = closure first(c.1, &{right})
+  let t.4: obj = par (,) #0(f.2, g.3)
+  return t.4
+}}
+"
+    )
+}
+
+/// 子の捕まえない`Panic`は、その子だけを終える。もう一方の子は最後まで動き、`par`の文がpanicを親で上げ、親の
+/// `try_panic`がメッセージを得る。右の子がその場で動いても、ほかのworkerに取られても同じである
+/// (docs/spec/native.mdの「`par`」)。
+#[test]
+fn a_child_panic_is_raised_at_the_join() {
+    for (main, workers) in [
+        (in_place("left", "loud"), 1),
+        (in_place("loud", "right"), 1),
+        (taken("left", "loud"), 2),
+        (taken("loud", "right"), 2),
+    ] {
+        let (out, result) = run_carried(&main, workers);
+        assert_eq!(result, Ok(()), "{main}");
+        let expected = if main.contains("&left") {
+            "left"
+        } else {
+            "right"
+        };
+        assert_eq!(out, format!("ran\n{expected}\n"), "{main}");
+    }
+}
+
+/// 両方の子がpanicしたら、左の子のpanicを上げ、右の子のメッセージは手放す。右の子が先に終わっても、ほかのworkerに
+/// 取られても同じである。検査モードは、手放さなかったメッセージをrunの終わりの誤りにする。
+#[test]
+fn the_left_panic_wins() {
+    for (main, workers) in [(in_place("left", "right"), 1), (taken("left", "right"), 2)] {
+        assert_eq!(
+            run_carried(&main, workers),
+            ("left\n".to_string(), Ok(())),
+            "{main}"
+        );
+    }
+}
+
+/// 入れ子の`par`の子のpanicは、いちばん近い境目で止まる。内の`par`の右の子が動いてから内の`par`の文がpanicを上げ、
+/// それは外の`par`の左の子の底で止まる。外の右の子が動いてから、外の`par`の文がもう1度上げる。1つのworkerでは
+/// 子は左から順に動く。2つのworkerでは、外の右の子をworker 1が取って書いた後で、外の左の子が内の`par`を始める。
+/// だから、どちらでも出力の順が決まる。
+#[test]
+fn a_panic_in_a_nested_par_stops_at_the_nearest_boundary() {
+    let nested = "\
+fn inner(p.0: unit) -> tobj {
+  let t.1: obj = par (,) #0(&left, &loud)
+  return t.1
+}
+fn outer(c.0: int, p.1: unit) -> tobj {
+  let s.2: obj = const \"outer\"
+  let u.3: unit = extern Prelude.println(s.2)
+  let v.4: unit = extern Std.Atomic.store(1, c.0)
+  let n.5: tobj = box 3
+  return n.5
+}
+";
+    let in_place = format!(
+        "{CAUGHT}\
+fn body(p.0: unit) -> tobj {{
+  let c.1: int = extern Std.Atomic.new(1)
+  let f.2: tobj = closure outer(c.1)
+  let t.3: obj = par (,) #0(&inner, f.2)
+  return t.3
+}}
+{nested}"
+    );
+    let taken = format!(
+        "{CAUGHT}\
+fn body(p.0: unit) -> tobj {{
+  let c.1: int = extern Std.Atomic.new(0)
+  let f.2: tobj = closure after(c.1, &inner)
+  let g.3: tobj = closure outer(c.1)
+  let t.4: obj = par (,) #0(f.2, g.3)
+  return t.4
+}}
+{nested}"
+    );
+    assert_eq!(
+        run_carried(&in_place, 1),
+        ("ran\nouter\nleft\n".to_string(), Ok(()))
+    );
+    assert_eq!(
+        run_carried(&taken, 2),
+        ("outer\nran\nleft\n".to_string(), Ok(()))
+    );
+}
+
+/// panicしなかった子の`Lin`の結果は、panicを置く前にちょうど1回手放す。手放さなければ検査モードのrunの終わりの
+/// 検査が、2回手放せばヒープが誤りにする。右の子がほかのworkerに取られた形でも同じである。
+#[test]
+fn the_other_childs_lin_result_is_dropped() {
+    let array = "\
+fn body(p.0: unit) -> tobj {
+  let z.1: tobj = box 3
+  let a.2: obj lin = extern Std.MutArray.make(2, z.1)
+";
+    let lin = "\
+fn keep(a.0: obj lin, p.1: unit) -> tobj lin {
+  return a.0
+}
+fn keep_first(c.0: int, a.1: obj lin, p.2: unit) -> tobj lin {
+  let u.3: unit = extern Std.Atomic.store(1, c.0)
+  return a.1
+}
+fn keep_after(c.0: int, a.1: obj lin, p.2: unit) -> tobj lin {
+  let v.3: int = extern Std.Atomic.load(c.0)
+  switch v.3 { 0 -> b1, _ -> b2 }
+b1:
+  tail call keep_after(c.0, a.1, ())
+b2:
+  return a.1
+}
+";
+    let cases = [
+        (
+            "  let g.3: tobj lin = closure keep(a.2)
+  let t.4: obj = par (,) #0(&left, g.3)
+",
+            1,
+            "left",
+        ),
+        (
+            "  let f.3: tobj lin = closure keep(a.2)
+  let t.4: obj = par (,) #0(f.3, &right)
+",
+            1,
+            "right",
+        ),
+        (
+            "  let c.3: int = extern Std.Atomic.new(0)
+  let f.5: tobj = closure after(c.3, &left)
+  let g.6: tobj lin = closure keep_first(c.3, a.2)
+  let t.4: obj = par (,) #0(f.5, g.6)
+",
+            2,
+            "left",
+        ),
+        (
+            "  let c.3: int = extern Std.Atomic.new(0)
+  let f.5: tobj lin = closure keep_after(c.3, a.2)
+  let g.6: tobj = closure first(c.3, &right)
+  let t.4: obj = par (,) #0(f.5, g.6)
+",
+            2,
+            "right",
+        ),
+    ];
+    for (par, workers, expected) in cases {
+        let main = format!("{CAUGHT}{array}{par}  return t.4\n}}\n{lin}");
+        assert_eq!(
+            run_carried(&main, workers),
+            (format!("{expected}\n"), Ok(())),
+            "{main}"
+        );
+    }
+}
+
+/// メッセージを持たない失敗の`Panic`は、`try_panic`の節が受けるのと同じ文言で運ぶ。捕まえなければ、その文言の
+/// panicとして、最初に上げた関数を名指す (docs/spec/native.mdの「`par`」)。文言の文字列は、その場で動いた子では
+/// `eml_rt_left`か`eml_rt_join`が、2つのworkerでworker 1が取った右の子では仕事の項の底が作る。
+#[test]
+fn a_childs_arithmetic_panic_carries_its_text() {
+    for (main, workers) in [
+        (in_place("divide", "two"), 1),
+        (in_place("one", "divide"), 1),
+        (taken("one", "divide"), 2),
+    ] {
+        assert_eq!(
+            run_carried(&main, workers),
+            ("division by zero\n".to_string(), Ok(())),
+            "{main}"
+        );
+    }
+    let main = "\
+fn main() -> unit {
+  let t.0: obj = par (,) #0(&one, &divide)
+  tail call show_pair(t.0)
+}
+";
+    assert_eq!(
+        run_carried(main, 1),
+        (
+            String::new(),
+            Err("panicked: division by zero in `divide`".to_string())
+        )
+    );
+}
+
+/// 体が`par`の文だけの関数を、体があふれる閉包で、呼ぶ側の`try_panic`の下で呼ぶ。子のpanicはその関数の`par`の文で
+/// 上がり、関数を抜けて呼ぶ側のハンドラに届く。stdの`par`がとる形である (docs/spec/stdlib.mdの「`Std.Par`」)。
+#[test]
+fn a_std_shaped_par_reaches_the_callers_try_panic() {
+    for workers in [1, 2] {
+        for (left, right) in [("f.1", "&two"), ("&one", "f.1")] {
+            let main = format!(
+                "{CAUGHT}\
+fn body(p.0: unit) -> tobj {{
+  let f.1: tobj = closure overflow(9223372036854775807)
+  let t.2: obj = call pair({left}, {right})
+  return t.2
+}}
+fn pair(f.0: tobj, g.1: tobj) -> obj {{
+  let t.2: obj = par (,) #0(f.0, g.1)
+  return t.2
+}}
+fn overflow(n.0: int, p.1: unit) -> tobj {{
+  let m.2: int = extern \"Prelude.Num Int.+\"(n.0, 1)
+  let b.3: tobj = box m.2
+  return b.3
+}}
+"
+            );
+            assert_eq!(
+                run_carried(&main, workers),
+                ("integer overflow\n".to_string(), Ok(())),
+                "{main}, {workers}"
+            );
+        }
     }
 }
 

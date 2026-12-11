@@ -28,7 +28,7 @@ EPの後のCore IRから写すLIRと、その実行の意味を定める。LIR�
 - `Call::Par { left, right, pair }`は`par`のforkとjoinである。テキストの形は`par (,) #0(f.1, g.2)`である。`extern`と同じく、位置は命令でなく文の出どころが持ち、出どころの表示では後ろに書く (`par (,) #0(f.1, g.2) @"main.em":3:5`。下の「出どころ」)
   - `left` と `right` は `()` を受ける関数の値で、`apply` の呼ぶ値と同じく `tobj` の位置である。どちらも消費する
   - 結果は、2つの子の値を `pair` の構築子に入れた組で、`obj` である。`pair` は `tobj` のフィールドをちょうど2つ持つ構築子である
-  - 末尾の位置の呼び出しにならない (下の「末尾の位置の呼び出し」)。巻き戻しの地点にならない。子は全域なので、巻き戻しは`par`を通らない (下の「巻き戻しの地点」)。子を走らせて両方を待つ動作は[マルチコア対応の設計](../future/multicore.md)の「`par`の意味」に、実行の手順は[スケジューラ](scheduler.md)の「`par`のforkとjoin」にある
+  - 末尾の位置の呼び出しにならない (下の「末尾の位置の呼び出し」)。着地の印を持たない巻き戻しの地点である。joinの後に、親で失敗を上げうるためである (下の「巻き戻しの地点」)。子を走らせて両方を待つ動作は[マルチコア対応の設計](../future/multicore.md)の「`par`の意味」に、実行の手順は[スケジューラ](scheduler.md)の「`par`のforkとjoin」にある
 - 2つの IR は別の型を持つ。型を読むだけでどちらの IR か分かり、LIR にエフェクトの命令がないことと、Core IR に RC と box がないことを、verifier でなく型で保証できるためである。重なる部品 (共有する型、テキスト形式の字句解析と共通の命令の読み書き、verifier の支配木と R7 と R8 の検査、基本操作と `clause` の検査) は `eml_lir` に置き、`eml_core_ir` が借りる
 
 ### ブロックの列
@@ -877,7 +877,7 @@ reuseのパスは、Perceusが手放す箱をtokenにし、同じ物理的な語
   - `box` の束縛: `` `b.2` (int) is bound to a box, which is tobj ``
   - `unbox` のオペランド: `` `p.0` (obj) is unboxed, but only tobj can be ``、``5 is unboxed, but only tobj can be``
   - `unbox` の束縛: `` `n.2` (tobj) is bound to an unbox, which gives int, float or enum ``
-- 引き継ぐ検査は次のとおりである。2つのIRのすべての段で走る。直接呼び出しとクロージャの引数の数、文字列定数と関数の番号が表にあること、`extern`命令の引数の数と、`extern Std.Par.fork_join`を拒むこと (`` `Std.Par.fork_join` is not an extern instruction ``。`Extern::Par`の行はstdの宣言を型検査に結ぶためだけにあり、translateは呼び出しを`par`にする。[Core IR](core-ir.md) の「`par`の呼び出し」)、caseの種類 (1つの`switch`のcaseが同じ種類であること、リテラルのcaseがフィールドを持たないこと)、`switch`が行き先を1つ以上持つこと、フィールドを束縛するcaseを持つ`switch`のscrutineeがRCの対象 (`obj`か`tobj`) の変数であること、リテラルの`switch`の`default`。Core IRのエフェクトの命令の検査は [Core IR](core-ir.md) の「verifier」にある
+- 引き継ぐ検査は次のとおりである。2つのIRのすべての段で走る。直接呼び出しとクロージャの引数の数、文字列定数と関数の番号が表にあること、`extern`命令の引数の数と、`extern Std.Par.par`を拒むこと (`` `Std.Par.par` is not an extern instruction ``。`Extern::Par`の行はstdの宣言を型検査に結ぶためだけにあり、translateは呼び出しを`par`にする。[Core IR](core-ir.md) の「`par`の呼び出し」)、caseの種類 (1つの`switch`のcaseが同じ種類であること、リテラルのcaseがフィールドを持たないこと)、`switch`が行き先を1つ以上持つこと、フィールドを束縛するcaseを持つ`switch`のscrutineeがRCの対象 (`obj`か`tobj`) の変数であること、リテラルの`switch`の`default`。Core IRのエフェクトの命令の検査は [Core IR](core-ir.md) の「verifier」にある
 - 基本操作と`evidence`と`clause`の検査は次のとおりである。Core IRのEPの段と、LIRの6つの段のすべてで走る
   - `prim`の即値の`mask`の項目のエフェクトがエフェクトの表にあり、引数の数が表の行と同じである。`evv_mask`の項目は、呼び出しの`mask`と同じく空でなく、番号の真に昇順に並び (同じエフェクトの項目が2つない)、どの項目も1つ以上のevidenceを飛ばす (``the effects of `prim evv_mask[Counter, State]` are not in ascending order``、`` `prim evv_mask[]` masks no effect ``、``an item of `prim evv_mask[State*0]` skips no handler``)
   - `clause`の操作がエフェクトの表にあり、引数の数が操作の引数の数と同じである
@@ -971,6 +971,7 @@ LIRを実行する[ネイティブのコード](native.md)は、次の意味に�
   - `apply` と `clause` の呼び出し。すぐに再開する節は、操作を起こしたフレームの上でその場で動く (上の「節の呼び出し」)。そのため row が `<State>` のような閉包の呼び出しにも、節の本体の `panic` や IO の失敗が通る
   - `faults` の extern。`faults` (`FunctionRow::faults`) の行は、失敗して中断を始めうる行で、std の行では `Pure` でない行と同じである。C の行の `faults` は `purity` でなく C の型から決まる (上の「extern の行」)。狭める引数もハンドルの結果もない `pure` でない C の行は、`Effectful` でも `IO` を上げないので、地点にならない
   - `blocking` の C の行の受け付け (`extern submit`) は、狭める引数があるときだけ地点になる。範囲の確かめは記録を作る前に走り、IO の失敗と取り消しは起こさないためである。取り出し (`extern take`) は、null のハンドル、IO の失敗、取り消しをどれも起こしうるので、いつも地点である ([ネイティブの実行系](native.md) の「`blocking` の呼び出し」)
+  - `par`。着地の印を持たない。子の中断は親に届かない。親で上げる失敗は、joinの後にfaultの語として届く ([ネイティブの実行系](native.md)の「巻き戻しの地点」)
   - `prim yield_abort`
 - `faults` でない extern、prim、末尾の呼び出し (`tail call`、`tail apply`、`tail clause`) は地点にならない。末尾の呼び出しはフレームを呼ばれる側に渡すので、その位置に止まるフレームがない
 - 地点でないものは、関数の中で中断が始まらない。中断が通るフレームは、いつも地点の命令の直後で止まっているか、関数のエントリで止まっている
@@ -1083,7 +1084,7 @@ R-13: プログラムのCの宣言が正しいことは、プログラムを書�
 - 実行を止めたとき。割り込み (`interrupted`)、確保量の上限 (`the memory limit is exceeded`)、深さの上限 (`the call depth limit is exceeded`) である ([オブジェクトモデル](object-model.md) の「実行の制御」)
 - 検査モード (`eml run --debug-heap`) のヒープの誤り。解放済みの物体の使用 (`use of a freed object`)、`lin` ビットの立った物体の `dup` (`a Lin object is shared`)、終わりに残った物体 (リーク) などである ([オブジェクトモデル](object-model.md) の「報告する誤り」)。どれもコンパイラの誤りでしか起きない。速いモードはこれらを確かめない ([オブジェクトモデル](object-model.md) の「受け入れる制約」)
 - 内部の誤り (`internal error: …`)。verifierを通ったIRでは起きないはずの形を、エンジンの見張りが見つけたときである ([スケジューラ](scheduler.md)の「誤り、止めること、終わり」)
-- 利用者の `panic s` を捕まえる `try_panic` がないとき (`panicked: <s>`)
+- 利用者の`panic s`、または`par`の子と`compute`の仕事の底が運んだ`Panic` (組み込みの誤りも含む)を捕まえる`try_panic`がないとき (`panicked: <s>`)
 
 `try_io`の中で起きたI/Oの失敗の一部は、実行時エラーにせず`try_io`に届ける。オーバーフロー、ゼロ除算、`Float`の変換と`to_fixed`の誤り、`Char.of_int`の誤り、妥当でないUTF-8のバイト列、範囲の外の位置、標準のストリームの2つ目の`open`は`Panic`で、`try_panic`の中で起きたら実行時エラーにせず`try_panic`に届ける ([ネイティブの実行系](native.md)の「externの失敗」)。上の一覧の文言は、捕まえる`try_io`か`try_panic`がないときの表示で、`try_panic`が返す`Err`の文言でもある。
 

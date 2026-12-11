@@ -191,6 +191,9 @@ mod workers {
                                     Ok(_) => panic!("a cancelled take answers"),
                                     Err(Aside::Fault(fault)) => panic!("a take fails: {fault}"),
                                     Err(Aside::Raise(_)) => panic!("a take raises a panic"),
+                                    Err(Aside::Carried { .. }) => {
+                                        panic!("a take raises a carried panic")
+                                    }
                                 }
                                 let destroyed = noted(-9100);
                                 assert_eq!(destroyed, [thread::current().id()]);

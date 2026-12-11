@@ -10,7 +10,7 @@ use std::thread;
 use eml_heap::{Checked, Ctx, Word};
 use eml_sched::core::WorkerCore;
 use eml_sched::fork;
-use eml_sched::job::{Item, Root};
+use eml_sched::job::{End, Item, Root};
 use eml_sched::park::Progress;
 use eml_sched::policy::{InOrder, Point, Policy};
 use eml_sched::run::{NO_CELL, Phase, Signs};
@@ -304,7 +304,7 @@ fn phase_shows_join_from_another_thread() {
                 assert!(fork::take_own(core, serial).unwrap().is_none());
                 let right = fork::wait_join(core, serial).unwrap();
                 // SAFETY: このファイルの頭の約束による。
-                unsafe { fork::join(ctx, right.into_word(), id) }.unwrap();
+                unsafe { fork::join(ctx, right.into_end().word(), id) }.unwrap();
                 read.lock().unwrap().push(reader.read(core.signs()).1);
             }
             Item::Job(job) => {
@@ -313,7 +313,7 @@ fn phase_shows_join_from_another_thread() {
                     thread::yield_now();
                 }
                 read.lock().unwrap().push(reader.read(core.signs()).1);
-                core.set_end(job.g.into_word());
+                core.set_end(End::Value(job.g.into_word()));
             }
             Item::Entry(_) | Item::Root(Root::Result) => {}
         }

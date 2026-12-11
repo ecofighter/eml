@@ -160,15 +160,12 @@ shield f =
       raise_failure e
 
 -- `f ()` を子が1つの `par` と同じ仕事として動かし、呼んだタスクだけが待つ。仕事の後でだけ働く取り消しの地点で、
--- 取り消されていれば結果を落として投げ、仕事の`Panic`はここで起こし直す (docs/spec/stdlib.mdの「`compute`」)
+-- 取り消されていれば結果を落として投げ、仕事の`Panic`は`take_job`がここで起こす (docs/spec/stdlib.mdの「`compute`」)
 pub compute : (Unit -> <Panic> a) -> <IO, Panic, Async> a
 compute f =
-  let (c, j) = job_cell (fork_job (fn () -> try_panic f))
+  let (c, j) = job_cell (fork_job f)
   match await_cell c with
-    | Woke ->
-      match take_job j with
-        | Ok a -> a
-        | Err m -> panic m
+    | Woke -> take_job j
     | Cancelled ->
       drop_job j
       raise_cancelled ()
@@ -393,9 +390,9 @@ extern park_io          : OpId -> (once (Wake, OpId) -> <IO> Unit) -> <IO> Unit
 extern park_io_until    : OpId -> Int -> (once (Wake, OpId) -> <IO> Unit) -> <IO> Unit
 extern park_signal      : Int -> (once Wake -> <IO> Unit) -> <IO> Unit
 extern op_ready         : OpId -> Int -> <IO> (Int, OpId)
-extern fork_job         : (Unit -> a) -> <IO> Job a
+extern fork_job         : (Unit -> <Panic> a) -> <IO> Job a
 extern job_cell         : Job a -> (Cell, Job a)
-extern take_job         : Job a -> <IO> a
+extern take_job         : Job a -> <IO, Panic> a
 extern drop_job         : Job a -> <IO> Unit
 extern start_main_raw   : (Unit -> <IO, Async> Unit) -> <IO> Task a
 extern start_off_main_raw : (Unit -> <IO, Async> Unit) -> <IO> Task a

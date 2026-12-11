@@ -19,7 +19,7 @@ use eml_sched::config::{RunConfig, Seat};
 use eml_sched::core::WorkerCore;
 use eml_sched::driver::{Clock, Signal, VirtualSignal};
 use eml_sched::error::RunFault;
-use eml_sched::job::{EntryKind, Item, Root};
+use eml_sched::job::{End, EntryKind, Item, Root};
 use eml_sched::park::Progress;
 use eml_sched::policy::{InOrder, Point, Policy, ShellPoint};
 use eml_sched::run::{Cause, Stopped};
@@ -269,7 +269,7 @@ fn the_clock_does_not_advance_while_a_job_runs() {
                 seen.lock()
                     .unwrap()
                     .push(("job", core.index(), core.now_floor().unwrap()));
-                core.set_end(job.g.into_word());
+                core.set_end(End::Value(job.g.into_word()));
             }
             Item::Root(Root::Result) => {}
         }

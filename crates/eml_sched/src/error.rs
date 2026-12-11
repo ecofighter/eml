@@ -6,6 +6,7 @@ use std::fmt;
 use eml_heap::{ArithFault, Fault, HeapError, Stop};
 
 use crate::cells::CellFault;
+pub use crate::cells::CodeAt;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum RunFault {

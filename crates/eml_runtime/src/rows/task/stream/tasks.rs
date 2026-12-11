@@ -498,7 +498,7 @@ mod stands {
                 unsafe {
                     release(ctx, h);
                     on(ctx, |ctx, worker| {
-                        worker.exit = Some(3);
+                        worker.bottom = Some(crate::worker::Bottom::Exit(3));
                         ctx.exit_abort().unwrap();
                     });
                 }

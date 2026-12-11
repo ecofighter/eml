@@ -1,5 +1,5 @@
 -- 捕まえられなかった子の`Panic`は、両方の子が終わった後で`par`が起こし直す。左の子のものが先になる。誤りは
--- stdの`panic`の位置を持つ (docs/spec/stdlib.mdの「`Std.Par`」)。
+-- 子が起こした位置を持つ (docs/spec/stdlib.mdの「`Std.Par`」)。
 import Std.Par
 
 spin : Int -> <Panic> Int

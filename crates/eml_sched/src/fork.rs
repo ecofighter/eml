@@ -6,7 +6,7 @@ use crate::cells::CellRef;
 use crate::core::WorkerCore;
 use crate::error::RunFault;
 use crate::idle;
-use crate::job::{Done, Job, Marked, Moved};
+use crate::job::{Done, End, Job, Marked, Moved};
 use crate::policy::{Point, Policy, ShellPoint};
 use crate::rank;
 
@@ -68,7 +68,7 @@ pub fn wait_join<P: Policy>(core: &mut WorkerCore<P>, serial: u64) -> Result<Mov
     core.run().join_wait(k, serial, core.signs())
 }
 
-/// joinの終わり。親のIDの下で、ほかのスレッドから受けた解放を取り込み、右の値`right`を子のID`id`から移し戻し (
+/// joinの終わり。親のIDの下で、ほかのスレッドから受けた解放を取り込み、右の終わりの語`right`を子のID`id`から移し戻し (
 /// `Heap::transfer_back`)、`id`を退かせる。親の局所の値になった値を返す。ヒープの誤りは、`TransferLeak`も含めて返し、呼
 /// ぶ側が記録する。
 ///
@@ -94,14 +94,14 @@ pub unsafe fn join<M: Mode>(ctx: &mut Ctx<M>, right: Word, id: u32) -> Result<Wo
 /// workerはその参照を持たない (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
 ///
 /// # Safety
-/// `end`は仕事の項が`WorkerCore::set_end`で置いた語で、呼ぶ側はその1つの参照を持つ
+/// `end`は仕事の項が`WorkerCore::set_end`で置いた終わりで、呼ぶ側はその語の1つの参照を持つ
 /// (docs/spec/scheduler.mdの「信頼の一覧」のSM-5)。
 pub(crate) unsafe fn send_back<P: Policy>(
     core: &WorkerCore<P>,
-    end: Word,
+    end: End,
     (worker, serial): (u32, u64),
 ) {
-    // SAFETY: この関数の`# Safety`による。項は終わりの1つの参照を核に渡し、何も持たない (SM-5)。
+    // SAFETY: この関数の`# Safety`による。項は終わりの語の1つの参照を核に渡し、何も持たない (SM-5)。
     let value = unsafe { Moved::end(end) };
     core.run().joined(core.index(), worker, serial, value);
 }

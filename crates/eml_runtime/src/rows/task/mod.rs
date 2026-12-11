@@ -3,11 +3,11 @@
 //! `aside`を置く。
 #![allow(unsafe_code)]
 
-use eml_heap::{Ctx, Fault, Mode, Raised};
+use eml_heap::{Ctx, Fault, Mode, Raised, Word};
 use eml_sched::cells::{CellFault, CellRef, Raise};
 use eml_sched::core::WorkerCore;
 use eml_sched::driver::DriverKind;
-use eml_sched::error::RunFault;
+use eml_sched::error::{CodeAt, RunFault};
 use eml_sched::policy::Standard;
 
 use crate::enter::Fatal;
@@ -59,10 +59,13 @@ pub(crate) fn io_kind(e: &std::io::Error) -> i64 {
 }
 
 /// 本体が値を返さないで終わる理由。`Fault`はrunの誤りか、生成したコードに渡すfaultで、`Raise`はタスクの失敗を
-/// 今のタスクで起こし直すものである。
+/// 今のタスクで起こし直すものである。`Carried`は仕事の底が運んだpanicで、メッセージの語の参照を1つ持ち、
+/// 最初に上げた位置とともに今の項で上げ直す (docs/spec/native.mdの「タスク」)。本体は`TaskCx`でworkerの構造体の
+/// 欄を借りているので、語を置くのはその借用が終わった後の`aside`である。
 pub(crate) enum Aside {
     Fault(RunFault),
     Raise(Raise),
+    Carried { message: Word, at: Option<CodeAt> },
 }
 
 impl Aside {
@@ -90,11 +93,13 @@ impl From<Fault> for Aside {
 }
 
 /// 本体が`Err`で返したときのエントリの始末 (docs/spec/native.mdの「タスク」)。失敗する行 (`faults`) では、
-/// externのfaultを`ctx`に置き、IOの失敗は`Fault::Raised`として置き、panicはメッセージの文字列を作って置く。
-/// どれも生成したコードが呼び出しの後で見つけて上げる。ほかの誤りはworkerの構造体に記録し、致命的な誤りの道へ進む。
+/// externのfaultを`ctx`に置き、IOの失敗は`Fault::Raised`として置き、panicはメッセージの文字列を作って置く。運んだ
+/// panicは、その語を位置とともに置く。どれも生成したコードが呼び出しの後で見つけて上げる。ほかの誤りはworkerの
+/// 構造体に記録し、致命的な誤りの道へ進む。
 ///
 /// # Safety
 /// `worker::record`と`worker::park_panic`の約束のうち、`ctx.runtime()`についてのものを守る。`ctx`は失敗を置いていない。
+/// `Aside::Carried`のメッセージは、この`ctx`のヒープの生きている文字列で、その参照は`aside`へ移る。
 pub(crate) unsafe fn aside<M: Mode>(
     ctx: &mut Ctx<M>,
     aside: Aside,
@@ -122,9 +127,15 @@ pub(crate) unsafe fn aside<M: Mode>(
             unsafe { worker::park_panic(ctx, message) };
             Ok(())
         }
+        Aside::Carried { message, at } if faults => {
+            // SAFETY: 呼ぶ側の約束。語の参照はworkerの構造体へ移る
+            unsafe { worker::park_carried(ctx, message, at) };
+            Ok(())
+        }
         // SAFETY: 呼ぶ側の約束
         Aside::Fault(fault) => Err(unsafe { worker::record(ctx, fault, None) }),
-        Aside::Raise(_) => Err(
+        // 失敗しない行の運んだpanicの語は手放さない。runはここで終わり、語はそのヒープとともに消える
+        Aside::Raise(_) | Aside::Carried { .. } => Err(
             // SAFETY: 呼ぶ側の約束
             unsafe {
                 worker::record(

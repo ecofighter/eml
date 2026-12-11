@@ -4,10 +4,12 @@
 #![cfg(not(miri))]
 use std::sync::Arc;
 
-use eml_heap::{Buffering, Control, Ctx, Fast, StdHost, Word};
+use eml_heap::{Buffering, CTX_FAULT, Checked, Control, Ctx, Fast, Mode, StdHost, Word};
+use eml_runtime::image::{CAUSE_PURE, NO_FILE, RAISE_BOTTOM, at_word};
 use eml_runtime::image::{
     Door, ENTRY_AT, Entrances, FnRow, Image, NO_EFFECT, Options, RAISE_NONE, SiteRow, Slice, Str,
 };
+use eml_runtime::worker::park_panic;
 use eml_runtime::{
     Finished, HostRef, RunConfig, RunFault, RuntimeError, Thunk, eml_rt_failed, eml_rt_safepoint,
 };
@@ -34,11 +36,11 @@ fn run_f(sites: &[SiteRow], thunk: Thunk, argv: &mut [u64]) -> Result<Finished, 
 }
 
 fn run_f_here(sites: &[SiteRow], thunk: Thunk, argv: &mut [u64]) -> Result<Finished, RuntimeError> {
-    run_f_seated(sites, thunk, argv, &RunConfig::default())
+    run_f_seated::<Fast>(sites, thunk, argv, &RunConfig::default())
 }
 
-/// `run_f_here`を`config`の席で走らせる。
-fn run_f_seated(
+/// `run_f_here`を`config`の席で、モード`M`で走らせる。
+fn run_f_seated<M: eml_runtime::mode::Engine>(
     sites: &[SiteRow],
     thunk: Thunk,
     argv: &mut [u64],
@@ -80,7 +82,7 @@ fn run_f_seated(
     let options = Options::default();
     // SAFETY: `image`の表はこの呼び出しの間生きていて、代役のthunkは`argv`の中だけを読み書きする
     unsafe {
-        eml_runtime::run::run::<eml_heap::Fast>(
+        eml_runtime::run::run::<M>(
             &eml_runtime::loads::Loads::one(&image),
             &entrances,
             config,
@@ -146,31 +148,102 @@ fn an_engine_held_failure_is_broken() {
     assert!(fault_in_f(RunFault::Extern(eml_heap::Fault::Engine)).is_broken());
 }
 
+/// 位置のある地点0と、位置のない地点1。
+const SITES: [SiteRow; 2] = [
+    SiteRow {
+        file: 0,
+        line: 3,
+        column: 16,
+    },
+    SiteRow {
+        file: NO_FILE,
+        line: 0,
+        column: 0,
+    },
+];
+
+fn fault_word<M: Mode>(ctx: *mut Ctx<M>) -> u64 {
+    // SAFETY: `CTX_FAULT`は`Ctx`の中の語の位置である
+    unsafe { ctx.cast::<u8>().add(CTX_FAULT).cast::<u64>().read() }
+}
+
+/// 不死でない生きている物体の数。
+fn mortal_objects<M: Mode>(ctx: *mut Ctx<M>) -> u64 {
+    // SAFETY: 代役は生きている`Ctx`を受け、数える間、ほかに借用はない
+    unsafe {
+        (*ctx).reclaim();
+        let heap = (*ctx).heap_mut();
+        let live = heap.live_objects();
+        live.into_iter().filter(|&w| !heap.is_immortal(w)).count() as u64
+    }
+}
+
+/// panicのメッセージを置き、地点0で失敗を上げる。置く前と上げた後のfaultの語を`argv[1]`と`argv[2]`に、サービスの類を
+/// `argv[3]`に、置いた後と上げた後の生きている物体の数を`argv[4]`と`argv[5]`に書き、中断が進んでいれば`argv[6]`を1にする。
+unsafe extern "C" fn panic_and_raise<M: Mode>(
+    ctx: *mut std::ffi::c_void,
+    _entry: *const u8,
+    argv: *mut u64,
+) {
+    let ctx = ctx.cast::<Ctx<M>>();
+    unsafe {
+        let message = (*ctx).heap_mut().alloc_string("oh no");
+        park_panic(&mut *ctx, message);
+        *argv.add(1) = fault_word(ctx);
+        *argv.add(4) = mortal_objects(ctx);
+        let mut out = [Word::from_bits(0); 4];
+        let class = eml_rt_failed(ctx, *argv as i64, at_word(0, CAUSE_PURE), out.as_mut_ptr());
+        *argv.add(2) = fault_word(ctx);
+        *argv.add(3) = class as u64;
+        *argv.add(5) = mortal_objects(ctx);
+        *argv.add(6) = u64::from((*ctx).yielding() != 0);
+    }
+}
+
+/// 捕まえるハンドラのない`Panic`は、上げた所で記録せず、底までの中断を始める。サービスは`RAISE_BOTTOM`を返し、
+/// メッセージの語は底まで残る。根の項の底がそれを上げた位置の誤りにし、語を手放す (docs/spec/native.mdの
+/// 「externの失敗」)。致命的な誤りの道を通らないので`fatal`の外に置き、AddressSanitizerの漏れの検出の下で流す
+/// (docs/implementation/testing.mdの「AddressSanitizer」)。どちらのモードでも流し、検査モードでは、語を2回手放せば
+/// ヒープの誤りになって文が変わる。底がちょうど1回手放すことは、`eml_runtime`の単体テスト
+/// `exec::tests::the_bottom_releases_the_panic_message_once`が生きている物体の数で確かめる。
+#[test]
+fn a_parked_panic_reports_its_text() {
+    fn check<M: eml_runtime::mode::Engine>() {
+        let mut argv = [code(), 0, u64::MAX, 0, 0, 0, 0];
+        let error = crate::run::sized(|| {
+            run_f_seated::<M>(
+                &SITES,
+                panic_and_raise::<M>,
+                &mut argv,
+                &RunConfig::default(),
+            )
+        })
+        .unwrap_err();
+        assert_eq!(error.to_string(), "panicked: oh no\n  at dir/file.em:3:16");
+        assert_ne!(argv[1], 0, "the fault word before the service");
+        assert_eq!(argv[2], 0, "the fault word after the service");
+        assert_eq!(argv[3], RAISE_BOTTOM as u64);
+        assert_eq!(
+            (argv[4], argv[5]),
+            (1, 1),
+            "the live objects before and after the service"
+        );
+        assert_eq!(argv[6], 1, "the abort is in flight");
+    }
+    check::<Fast>();
+    check::<Checked>();
+}
+
 mod fatal {
-    use eml_heap::{ArithFault, CTX_FAULT, Fault};
-    use eml_runtime::image::{CAUSE_OVERFLOW, CAUSE_PURE, CAUSE_ZERO, NO_FILE, at_word};
-    use eml_runtime::worker::park_panic;
-    use eml_runtime::{FATAL_RECORDED, Fatal, RunFault, eml_enter, eml_fatal};
+    use eml_heap::{ArithFault, Fault};
+    use eml_runtime::RunFault;
+    use eml_runtime::image::{CAUSE_OVERFLOW, CAUSE_ZERO};
 
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use eml_runtime::Seat;
 
     use super::*;
-
-    /// 位置のある地点0と、位置のない地点1。
-    const SITES: [SiteRow; 2] = [
-        SiteRow {
-            file: 0,
-            line: 3,
-            column: 16,
-        },
-        SiteRow {
-            file: NO_FILE,
-            line: 0,
-            column: 0,
-        },
-    ];
 
     /// 割り込みを立ててから安全点を通る。
     unsafe extern "C" fn interrupt_then_safepoint(
@@ -237,7 +310,7 @@ mod fatal {
             // runがpanicで抜けたときも、割り込みを待つスレッドを終わらせる。そうしなければ、失敗は終わらない`thread::scope`として現れる
             let _done = Done(&done);
             let mut argv = [code(), (&raw const started).expose_provenance() as u64];
-            run_f_seated(&[], spin_on_the_safepoint, &mut argv, &config)
+            run_f_seated::<Fast>(&[], spin_on_the_safepoint, &mut argv, &config)
         })
         .unwrap_err();
         assert_eq!(error.to_string(), "interrupted in `f`");
@@ -304,74 +377,28 @@ mod fatal {
         );
     }
 
-    fn fault_word(ctx: *mut Ctx<Fast>) -> u64 {
-        // SAFETY: `CTX_FAULT`は`Ctx`の中の語の位置である
-        unsafe { ctx.cast::<u8>().add(CTX_FAULT).cast::<u64>().read() }
-    }
-
-    /// 不死でない生きている物体の数。
-    fn mortal_objects(ctx: *mut Ctx<Fast>) -> u64 {
-        // SAFETY: 代役は生きている`Ctx`を受け、数える間、ほかに借用はない
-        unsafe {
-            (*ctx).reclaim();
-            let heap = (*ctx).heap_mut();
-            let live = heap.live_objects();
-            live.into_iter().filter(|&w| !heap.is_immortal(w)).count() as u64
-        }
-    }
-
-    /// panicのメッセージを置き、地点0で失敗を上げる。置いた後の生きている物体の数を`argv[4]`に書く。
-    unsafe extern "C" fn panic_and_raise(
+    /// 底までの中断を始めてから、0で割った失敗を地点0で上げる。
+    unsafe extern "C" fn raise_while_aborting(
         ctx: *mut std::ffi::c_void,
         _entry: *const u8,
         argv: *mut u64,
     ) {
         let ctx = ctx.cast::<Ctx<Fast>>();
+        let mut out = [Word::from_bits(0); 4];
         unsafe {
-            let message = (*ctx).heap_mut().alloc_string("oh no");
-            park_panic(&mut *ctx, message);
-            *argv.add(1) = fault_word(ctx);
-            *argv.add(4) = mortal_objects(ctx);
-            let mut out = [Word::from_bits(0); 4];
-            eml_rt_failed(ctx, *argv as i64, at_word(0, CAUSE_PURE), out.as_mut_ptr());
+            (*ctx).exit_abort().unwrap();
+            eml_rt_failed(ctx, *argv as i64, at_word(0, CAUSE_ZERO), out.as_mut_ptr());
         }
     }
 
-    /// 入れ子の`eml_enter`の中でpanicを上げ、戻った後のfaultの語を`argv[2]`に、生きている物体の数を`argv[5]`に書いてから、
-    /// 同じ符号で投げ直す。サービスがメッセージの語をちょうど1回手放したことを、物体の数で確かめる。
-    unsafe extern "C" fn raise_inside(
-        ctx: *mut std::ffi::c_void,
-        _entry: *const u8,
-        argv: *mut u64,
-    ) {
-        let ctx = ctx.cast::<Ctx<Fast>>();
-        unsafe {
-            let fatal = Fatal::entered(eml_enter(
-                ctx.cast(),
-                panic_and_raise,
-                std::ptr::null(),
-                argv,
-            ))
-            .unwrap_err();
-            *argv.add(2) = fault_word(ctx);
-            *argv.add(3) = u64::from(fatal.code);
-            *argv.add(5) = mortal_objects(ctx);
-            eml_fatal(ctx, i64::from(fatal.code), i64::from(fatal.site));
-        }
-    }
-
+    /// 中断の途中で上げた失敗は、どのビルドでも同じ内部の誤りで、上げた地点の位置を持つ。底までの中断の理由も、節の
+    /// yieldも上書きしない (docs/spec/native.mdの「externの失敗」)。
     #[test]
-    fn a_parked_panic_reports_its_text() {
-        let mut argv = [code(), 0, u64::MAX, 0, 0, u64::MAX];
-        let error = run_f(&SITES, raise_inside, &mut argv).unwrap_err();
-        assert_eq!(error.to_string(), "panicked: oh no\n  at dir/file.em:3:16");
-        assert_ne!(argv[1], 0, "the fault word before the service");
-        assert_eq!(argv[2], 0, "the fault word after the service");
-        assert_eq!(argv[3], u64::from(FATAL_RECORDED));
+    fn a_raise_during_an_abort_is_an_internal_error() {
+        let error = run_f(&SITES, raise_while_aborting, &mut [code()]).unwrap_err();
         assert_eq!(
-            (argv[4], argv[5]),
-            (1, 0),
-            "the live objects before and after"
+            error.to_string(),
+            "internal error: a failure is raised while a yield is in flight\n  at dir/file.em:3:16"
         );
     }
 

@@ -615,7 +615,7 @@ impl ProgramBuilder {
     /// extern の行 `ext` を呼び、型 `ty` の値を返す文を足す。`with_args` の行は、行の結果と `with_args` の引数を
     /// `con` で組にする。extern は借りた引数を消費しないので、組がそれを受け取る (docs/spec/core-ir.md の
     /// 「組を返す extern」)。
-    /// `Std.Par.fork_join`はexternの命令でなく`par`の呼び出しにする (docs/spec/core-ir.mdの「`par`の呼び出し」)。
+    /// `Std.Par.par`はexternの命令でなく`par`の呼び出しにする (docs/spec/core-ir.mdの「`par`の呼び出し」)。
     #[expect(clippy::too_many_arguments, reason = "the parts of one extern call")]
     pub(super) fn extern_call(
         &mut self,

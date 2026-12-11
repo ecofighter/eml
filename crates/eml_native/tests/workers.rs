@@ -835,6 +835,63 @@ main () =
         result
     }
 
+    /// 根のタスクが文字列を持つフレームの上でpanicし、根の結果の項がそれを起こし直して、その項の底まで巻き戻る。worker 1に
+    /// 置いたタスクは確保量の上限で失敗する。上限の失敗はタスクの包みも捕まえない。どちらの失敗を先に記録するかは
+    /// 時間で決まる。runは終わり、報告する誤りは2つのどちらかである (docs/spec/scheduler.mdの「誤り、止めること、
+    /// 終わり」)。根のpanicの文は、タスクが失敗しない同じ形のプログラムで確かめる。文字列を持つフレームは根のタスクの
+    /// 包みの`try_panic`が巻き戻すので、底まで巻き戻るのは何も持たない根の結果の項だけである。値を持つフレームが
+    /// 巻き戻る間にほかのworkerが誤りを記録することは、タスクの包みのない項では起こせない。`par`の子は`try_panic`の
+    /// 下で動き、親は子が終わるまでjoinで待つからである。先に記録した誤りが勝つことは、`eml_runtime`の単体テスト
+    /// `exec::tasks::a_root_panic_after_another_workers_error_does_not_replace_it`が決まった順で確かめる。
+    #[test]
+    fn a_root_result_panic_and_a_task_failure_end_the_run_with_one_of_the_two() {
+        let source = |task: &str| {
+            format!(
+                "\
+import Array
+import Async
+boom : Int -> <Panic> Int
+boom n = if n > 0 then panic \"boom\" else n
+hold : Int -> <IO, Panic> Int
+hold n =
+  let s = show n
+  let m = boom n
+  println s
+  m
+main : Unit -> <IO, Panic, Async.Async> Unit
+main () =
+  let t = Async.start (fn () -> {task})
+  let n = hold 1
+  println (show (n + Async.await t))
+"
+            )
+        };
+        let panicked = "panicked: boom in `main`";
+        let (out, result) = run(&source("0"), 2);
+        assert_eq!(out, "");
+        assert_eq!(
+            result.map(|_| ()).map_err(|error| error.to_string()),
+            Err(panicked.to_string())
+        );
+        let program =
+            eml_test_support::lir(&source("Array.length (Array.make 9223372036854775807 0)"));
+        for debug_heap in [true, false] {
+            let control = limits(2);
+            let host = capture();
+            let config = RunConfig::default()
+                .with_debug_heap(debug_heap)
+                .with_control(Arc::clone(&control));
+            let result = watched(&control, || {
+                execute(&program, &Linked::default(), &config, host.into_ref())
+            });
+            let error = result.map(|_| ()).expect_err("the run fails").to_string();
+            assert!(
+                error == panicked || error.starts_with("the memory limit is exceeded\n"),
+                "{debug_heap}: {error}"
+            );
+        }
+    }
+
     fn depth_limit(function: &str) -> String {
         format!("the call depth limit is exceeded in `{function}`")
     }

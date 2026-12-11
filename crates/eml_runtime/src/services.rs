@@ -2,17 +2,18 @@
 #![allow(unsafe_code)]
 
 use eml_heap::{ArithFault, Ctx, Fault, Mode, Raised, Stop, Word};
-use eml_sched::error::RunFault;
+use eml_sched::error::{CodeAt, RunFault};
 use eml_steps::limit::{self, Hit, Probe, Site};
 
 use crate::arch;
 use crate::enter::{Fatal, Raise};
 use crate::image::{
     CAUSE_BITS, CAUSE_EFFECTFUL, CAUSE_OVERFLOW, CAUSE_PANICS, CAUSE_PURE, CAUSE_ZERO, ENTRY_AT,
-    NO_EFFECT, RAISE_IO, RAISE_NONE, RAISE_PANIC,
+    NO_EFFECT, RAISE_BOTTOM, RAISE_IO, RAISE_NONE, RAISE_PANIC,
 };
 use crate::limits::{self, DEPTH_MESSAGE, IO_RESOURCE_LIMIT, Limit};
-use crate::worker::{self, At, Running, Worker};
+use crate::worker::{self, Bottom, Running, Worker};
+use eml_sched::error::RuntimeError;
 use eml_sched::job::Root;
 
 crate::entries! {
@@ -28,7 +29,7 @@ crate::entries! {
     /// evidenceの一覧である)。置いた失敗はない。`run`が`enter`で入ったコードの関数の入口は、どれも満たす
     /// (docs/spec/native.mdの「実行の始めと終わり」)。
     pub shim[Service] fn eml_rt_safepoint(ctx, function: i64) {
-        let at = Some(At { function: function as usize, site: None });
+        let at = Some(CodeAt { function: function as usize, site: None });
         // SAFETY: 呼ぶ側の約束
         let raised = unsafe { decide(ctx, at, Site::Defers) }?;
         debug_assert!(!raised, "the limit table raised at a deferring entry");
@@ -40,7 +41,9 @@ crate::entries! {
     /// `RAISE_NONE`を返し、上限の失敗を置いたら、それを入口で純粋さ`Effectful`で上げる。原因`CAUSE_ZERO`と
     /// `CAUSE_OVERFLOW`では、算術の失敗をここで置き、純粋さ`Panics`で上げる。失敗を捕まえるハンドラがあれば、その節の
     /// 引数を`out`に書いて類 (`RAISE_PANIC`か`RAISE_IO`) を返す。書いた語の参照はどれも`out`を通して節へ移り、サービスは
-    /// 何も持たない。なければ失敗をworkerの構造体に記録して、runを終える (docs/spec/native.mdの「externの失敗」)。
+    /// 何も持たない。ハンドラがなく類が`Panic`なら、理由をworkerの構造体に置いて底までの中断を始め、`RAISE_BOTTOM`を
+    /// 返す。底がそれを誤りにする。ほかの捕まえない失敗は、workerの構造体に記録してrunを終える
+    /// (docs/spec/native.mdの「externの失敗」)。
     ///
     /// # Safety
     /// 前提は`at`で2つに分かれる。どちらでも`ctx.runtime()`、`ctx.jmp`、スレッドは`eml_rt_safepoint`と同じで、
@@ -51,7 +54,7 @@ crate::entries! {
     ///   原因が算術の失敗でなければ、上げる失敗を置いてある。yieldも中断も進んでいない
     pub shim[Service] fn eml_rt_failed(ctx, function: i64, at: i64, out: ptr) -> i64 {
         let (site, cause) = if at == ENTRY_AT {
-            let entry = Some(At { function: function as usize, site: None });
+            let entry = Some(CodeAt { function: function as usize, site: None });
             // SAFETY: 呼ぶ側の約束 (`ENTRY_AT`の前提)
             if !unsafe { decide(ctx, entry, Site::Entry) }? {
                 return Ok(RAISE_NONE);
@@ -62,8 +65,16 @@ crate::entries! {
             debug_assert!(u32::try_from(site).is_ok(), "a site word is not an index");
             (u32::try_from(site).ok(), at & ((1 << CAUSE_BITS) - 1))
         };
-        // yieldや中断の中の入口では上限の表が失敗を起こさないので、yieldを確かめるのは判断の後である
-        debug_assert_eq!(ctx.yielding(), 0, "a failure is raised while a yield is in flight");
+        // yieldや中断の中の入口では上限の表が失敗を起こさないので、yieldを確かめるのは判断の後である。中断の途中で
+        // 失敗が上がると、節の`yield_abort`が前のyieldを上書きし、底までの中断なら前の理由を上書きする。そうならない
+        // ことは生成したコードの形が守るが、どのビルドでも確かめ、どのビルドでも同じ誤りにする
+        // (docs/spec/native.mdの「externの失敗」)
+        if ctx.yielding() != 0 {
+            let fault = RunFault::Internal("a failure is raised while a yield is in flight");
+            let at = Some(CodeAt { function: function as usize, site });
+            // SAFETY: 呼ぶ側の約束 (`eml_rt_safepoint`と同じ`ctx.runtime()`)
+            return Err(unsafe { worker::record(ctx, fault, at) });
+        }
         let purity = match cause {
             CAUSE_ZERO | CAUSE_OVERFLOW => {
                 let fault = if cause == CAUSE_ZERO {
@@ -79,7 +90,7 @@ crate::entries! {
             cause => cause,
         };
         debug_assert!((CAUSE_PURE..=CAUSE_EFFECTFUL).contains(&purity), "a cause word is unknown");
-        let at = Some(At { function: function as usize, site });
+        let at = Some(CodeAt { function: function as usize, site });
         let Some(fault) = ctx.take_fault() else {
             let fault = RunFault::Internal("a failure was raised with nothing parked");
             // SAFETY: 上と同じ
@@ -92,6 +103,11 @@ crate::entries! {
             // SAFETY: 上と同じ
             return Err(unsafe { worker::record(ctx, fault, at) });
         }
+        // 上げ直したpanicは、最初に上げた位置を保つ (docs/spec/native.mdの「externの失敗」)
+        let at = match (&fault, worker.panic) {
+            (Fault::Engine, Some(parked)) => parked.at.or(at),
+            _ => at,
+        };
         let (panic_effect, io_effect) = worker.raise_effects();
         let class = class(&fault, purity);
         let effect = match class {
@@ -113,6 +129,10 @@ crate::entries! {
                 let (worker, ctx) = unsafe { worker::split(ctx) };
                 limits::settled(worker, ctx);
             }
+            if class == Some(Class::Panic) {
+                // SAFETY: 上と同じ
+                return unsafe { to_bottom(ctx, fault, at) };
+            }
             // SAFETY: 上と同じ
             return Err(unsafe { uncaught(ctx, fault, at) });
         };
@@ -120,8 +140,8 @@ crate::entries! {
         // SAFETY: `ev`は`ev_find`が`dup`したevidenceで、この関数がその参照を持つ
         let clause = unsafe { ctx.ev_clause(ev, 0) }.map_err(|error| error.park(ctx))?;
         let message = match fault {
-            // SAFETY: 上と同じ。語を置いたのは`park_panic`で、その参照は`take`でここへ移る
-            Fault::Engine => unsafe { worker::of(ctx) }.panic.take().expect("checked above"),
+            // SAFETY: 上と同じ。語を置いたのは`park_panic`か`park_carried`で、その参照は`take`でここへ移る
+            Fault::Engine => unsafe { worker::of(ctx) }.panic.take().expect("checked above").message,
             fault => ctx.fresh_string(&fault.to_string()),
         };
         let out = out.cast_mut();
@@ -165,7 +185,7 @@ crate::entries! {
 /// # Safety
 /// `eml_rt_safepoint`と同じ。
 #[inline(always)]
-unsafe fn decide<M: Mode>(ctx: &mut Ctx<M>, at: Option<At>, site: Site) -> Result<bool, Fatal> {
+unsafe fn decide<M: Mode>(ctx: &mut Ctx<M>, at: Option<CodeAt>, site: Site) -> Result<bool, Fatal> {
     loop {
         match ctx.poll() {
             Ok(()) => break,
@@ -227,7 +247,7 @@ fn limit_hit<M: Mode>(worker: &mut Worker<'_>, ctx: &mut Ctx<M>, sp: usize, site
 ///
 /// # Safety
 /// `eml_rt_safepoint`と同じ。
-unsafe fn raise_limit<M: Mode>(ctx: &mut Ctx<M>, at: Option<At>) -> Result<(), Fatal> {
+unsafe fn raise_limit<M: Mode>(ctx: &mut Ctx<M>, at: Option<CodeAt>) -> Result<(), Fatal> {
     // SAFETY: 呼ぶ側の約束。この借用はこの文で終わる
     let io_effect = unsafe { worker::of(ctx) }.raise_effects().1;
     // `NO_EFFECT`は`u16`に収まらないので、ハンドラを探さない
@@ -260,7 +280,7 @@ unsafe fn raise_limit<M: Mode>(ctx: &mut Ctx<M>, at: Option<At>) -> Result<(), F
 ///
 /// # Safety
 /// `worker::record`と同じ。
-unsafe fn depth_limit<M: Mode>(ctx: &mut Ctx<M>, at: Option<At>) -> Fatal {
+unsafe fn depth_limit<M: Mode>(ctx: &mut Ctx<M>, at: Option<CodeAt>) -> Fatal {
     // SAFETY: 呼ぶ側の約束
     unsafe { worker::record(ctx, RunFault::Stopped(Stop::DepthLimit), at) }
 }
@@ -287,46 +307,152 @@ fn class(fault: &Fault, purity: i64) -> Option<Class> {
     }
 }
 
+/// 捕まえるハンドラのない`Panic`の失敗で、底までの中断を始める。理由をworkerの構造体に置き、`exit`と同じ中断で
+/// 動いているものの底まで巻き戻す。何が底かは見ない。底が理由を取り、誤りにするかを決める
+/// (docs/spec/native.mdの「externの失敗」)。
+///
+/// # Safety
+/// `eml_rt_failed`のほかの語の前提と同じで、yieldも中断も進んでいない。`fault`は`ctx`から取った失敗で、
+/// `Fault::Engine`なら、workerの構造体はメッセージを持つ。
+unsafe fn to_bottom<M: Mode>(
+    ctx: &mut Ctx<M>,
+    fault: Fault,
+    at: Option<CodeAt>,
+) -> Result<i64, Fatal> {
+    // SAFETY: 呼ぶ側の約束
+    let worker = unsafe { worker::of(ctx) };
+    let message = match fault {
+        Fault::Engine => worker.panic.take().map(|parked| parked.message),
+        _ => None,
+    };
+    // 理由を持つのは底までの中断の途中だけで、`eml_rt_failed`は中断の途中で上げた失敗を先に断っている
+    worker.bottom = Some(Bottom::Panic { fault, message, at });
+    // SAFETY: 呼ぶ側の約束により`ctx`は`heap_mut`の前提を守り、yieldしていないことは上で確かめた
+    unsafe { ctx.exit_abort() }.map_err(|error| error.park(ctx))?;
+    Ok(RAISE_BOTTOM)
+}
+
 /// 捕まえるハンドラのない失敗を`at`の誤りとして記録する。エンジンのpanicは、置いた文言を写して手放す。
 ///
 /// # Safety
 /// `worker::of`と同じ。`fault`が`Fault::Engine`なら、workerの構造体は文言を持つ。
-unsafe fn uncaught<M: Mode>(ctx: &mut Ctx<M>, fault: Fault, at: Option<At>) -> Fatal {
-    let fault = match fault {
-        Fault::Engine => {
-            // SAFETY: 呼ぶ側の約束
-            let message = unsafe { worker::of(ctx) }.panic.take();
-            let message = message.expect("an engine panic has a parked message");
-            // SAFETY: 語を置いたのは`park_panic`で、その約束により、語は生きている文字列で、workerの構造体が参照を
-            // 1つ持つ。`take`でその参照はここへ移り、`copy_string`が手放す
-            match unsafe { ctx.copy_string(message, usize::MAX) } {
-                Ok(text) => RunFault::Panicked(text),
-                Err(fault) => RunFault::Extern(fault),
-            }
+unsafe fn uncaught<M: Mode>(ctx: &mut Ctx<M>, fault: Fault, at: Option<CodeAt>) -> Fatal {
+    // SAFETY: 呼ぶ側の約束。どちらの借用もこの関数で終わる
+    let (worker, ctx) = unsafe { worker::split(ctx) };
+    let message = match fault {
+        Fault::Engine => worker.panic.take().map(|parked| parked.message),
+        _ => None,
+    };
+    // SAFETY: 置いた語は`park_panic`か`park_carried`の約束により生きている文字列で、`take`でその参照はここへ移る
+    let error = unsafe { panic_error(ctx, worker, fault, message, at) };
+    worker.keep(error)
+}
+
+/// 捕まえるハンドラのない失敗`fault`の、`at`での誤り。エンジンのpanicは、メッセージの語`message`を写して手放す。
+/// ほかの失敗は`message`を持たない。根の結果の項の失敗は根のタスクの失敗として名付ける。上げた所で記録するときも、
+/// 底で記録するときも、同じ誤りになる (docs/spec/native.mdの「externの失敗」)。
+///
+/// # Safety
+/// `ctx`は`heap_mut`の前提を守っている。`message`は`Some`なら、この`ctx`のヒープか付けた塊の生きている文字列で、
+/// 呼ぶ側がその参照を1つ渡す。
+pub(crate) unsafe fn panic_error<M: Mode>(
+    ctx: &mut Ctx<M>,
+    worker: &Worker<'_>,
+    fault: Fault,
+    message: Option<Word>,
+    at: Option<CodeAt>,
+) -> RuntimeError {
+    let fault = match (fault, message) {
+        // SAFETY: 呼ぶ側の約束。`copy_string`が参照を手放す
+        (Fault::Engine, Some(message)) => match unsafe { ctx.copy_string(message, usize::MAX) } {
+            Ok(text) => RunFault::Panicked(text),
+            Err(fault) => RunFault::Extern(fault),
+        },
+        (Fault::Engine, None) => RunFault::Internal("a parked panic has no message"),
+        (fault, message) => {
+            debug_assert!(message.is_none(), "only an engine panic has a message");
+            RunFault::Extern(fault)
         }
-        fault => RunFault::Extern(fault),
     };
     // 根の結果の項で失敗しうるのは、エントリの関数の`root_result`の呼び出しだけである。そこで捕まえられなかった
     // 失敗は、根のタスクの失敗である。これはverifierの規則ではなく、変換の作るエントリの形による。変換は根を待つ
     // エントリの関数を、`root_result`の呼び出しと`return`だけにする。手書きのLIRのエントリがほかの失敗を起こせば、
     // その名付けは誤るが、違うのは文言だけである (docs/spec/core-ir.mdの「変換の規則」)
-    // SAFETY: 呼ぶ側の約束
-    if matches!(
-        unsafe { worker::of(ctx) }.cur.kind,
-        Running::Root(Root::Result)
-    ) {
-        // SAFETY: 呼ぶ側の約束
-        return unsafe { worker::record_root(ctx, fault, at) };
+    if matches!(worker.cur.kind, Running::Root(Root::Result)) {
+        worker.root_error(fault, at)
+    } else {
+        worker.error_at(fault, at)
     }
-    // SAFETY: 呼ぶ側の約束
-    unsafe { worker::record(ctx, fault, at) }
 }
 
 #[cfg(test)]
 mod tests {
-    use eml_heap::{ArithFault, IoOp, IoReason, Stop};
+    use eml_heap::{ArithFault, Checked, IoOp, IoReason, Stop};
 
     use super::*;
+    use crate::exec::tests::on_native_exec;
+    use crate::image::at_word;
+
+    /// 捕まえるハンドラのない`Panic`は、上げた所では何も記録しない。サービスは理由をworkerに置き、底までの中断を
+    /// 始めて`RAISE_BOTTOM`を返す。置いたpanicが位置を持てば、それが上げた地点より勝つ。算術の失敗はメッセージを
+    /// 持たず、上げた地点を持つ (docs/spec/native.mdの「externの失敗」)。
+    #[test]
+    fn an_uncaught_panic_starts_the_abort_to_the_bottom() {
+        let carried = CodeAt {
+            function: 0x40,
+            site: Some(7),
+        };
+        let raised = CodeAt {
+            function: 0x80,
+            site: Some(0),
+        };
+        on_native_exec(
+            |_, c| {
+                // SAFETY: `c`はrunのcallbackが受け取った`Ctx`の場所で、workerは`ctx.runtime`の後ろにある。サービスは
+                // どちらの失敗でも`Ok`で戻るので、`eml_enter`の外でよい。どの借用も文の中で終わる
+                unsafe {
+                    let message = (*c).fresh_string("boom");
+                    worker::park_carried(&mut *c, message, Some(carried));
+                    let mut out = [Word::UNIT; 4];
+                    let at = at_word(0, CAUSE_PANICS);
+                    let class = eml_rt_failed::<Checked>(c, 0x80, at, out.as_mut_ptr());
+                    assert_eq!(class, RAISE_BOTTOM);
+                    assert_ne!((*c).yielding(), 0);
+                    assert_eq!((*c).take_fault(), None);
+                    let worker = worker::of(&mut *c);
+                    assert_eq!(worker.panic, None);
+                    let bottom = worker.bottom.take();
+                    assert_eq!(
+                        bottom,
+                        Some(Bottom::Panic {
+                            fault: Fault::Engine,
+                            message: Some(message),
+                            at: Some(carried),
+                        })
+                    );
+                    (*c).yield_finish().unwrap();
+                    (*c).evv_set(Word::UNIT).unwrap();
+                    (*c).heap_mut().decref(message).unwrap();
+
+                    let at = at_word(0, CAUSE_ZERO);
+                    let class = eml_rt_failed::<Checked>(c, 0x80, at, out.as_mut_ptr());
+                    assert_eq!(class, RAISE_BOTTOM);
+                    let bottom = worker::of(&mut *c).bottom.take();
+                    assert_eq!(
+                        bottom,
+                        Some(Bottom::Panic {
+                            fault: Fault::Arith(ArithFault::DivisionByZero),
+                            message: None,
+                            at: Some(raised),
+                        })
+                    );
+                    (*c).yield_finish().unwrap();
+                    (*c).evv_set(Word::UNIT).unwrap();
+                }
+            },
+            |worker| assert_eq!(worker.bottom, None),
+        );
+    }
 
     /// `Pure`の行の失敗は、`panic`の類でも`IO`の類でも捕まえない。
     #[test]

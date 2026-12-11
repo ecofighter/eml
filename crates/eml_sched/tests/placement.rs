@@ -637,7 +637,7 @@ fn no_crossing_type_has_a_word_field() {
     }
     let job = code_of(&files, "job.rs");
     assert_eq!(count(&job, "pub struct Marked(Word)", false), 1);
-    assert_eq!(count(&job, "pub struct Moved(Word)", false), 1);
+    assert_eq!(count(&job, "pub struct Moved(End)", false), 1);
 }
 
 /// フックの値と`Policy::at`は、どのスケジュールの判断も読まない (docs/spec/scheduler.mdの「フック」)。

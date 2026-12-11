@@ -283,7 +283,7 @@ mod stands {
                     unsafe {
                         release(ctx, h, false);
                         let (worker, ctx) = crate::worker::split(&mut *ctx);
-                        worker.exit = Some(3);
+                        worker.bottom = Some(crate::worker::Bottom::Exit(3));
                         ctx.exit_abort().unwrap();
                     }
                 }),

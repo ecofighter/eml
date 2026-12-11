@@ -8,7 +8,7 @@ use eml_heap::Word;
 use eml_sched::cells::CellRef;
 use eml_sched::core::WorkerCore;
 use eml_sched::exec::Halt;
-use eml_sched::job::{EntryKind, Item, Root};
+use eml_sched::job::{End, EntryKind, Item, Root};
 use eml_sched::policy::{Point, Policy};
 use eml_steps::Label;
 use eml_steps::idle::Effect as Idle;
@@ -368,7 +368,7 @@ fn submitting<'a, P: Policy>(
             },
             Item::Job(job) => {
                 ran(core.index());
-                core.set_end(job.g.into_word());
+                core.set_end(End::Value(job.g.into_word()));
             }
             Item::Root(Root::Result) => {}
         }
@@ -611,7 +611,7 @@ fn the_verdict_waits_for_a_listed_job() {
             }
             Item::Job(job) => {
                 order.lock().unwrap().push("job");
-                core.set_end(job.g.into_word());
+                core.set_end(End::Value(job.g.into_word()));
             }
             Item::Root(Root::Result) => order.lock().unwrap().push("result"),
         }
@@ -698,7 +698,7 @@ fn a_worker_a_pass_on_took_out_passes_it_on() {
                 }
                 EntryKind::ResumeIo { .. } => unreachable!("no task waits for an operation"),
             },
-            Item::Job(job) => core.set_end(job.g.into_word()),
+            Item::Job(job) => core.set_end(End::Value(job.g.into_word())),
             Item::Root(Root::Result) => {}
         }
         Ok(())

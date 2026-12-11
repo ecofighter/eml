@@ -27,7 +27,7 @@ pub fn may_yield(program: &Program, function: &LirFn, call: &Call) -> bool {
             Call::Direct(callee, _) => program.function(*callee).yields,
             Call::Apply { yields, .. } => *yields,
             Call::Clause { effect, op, .. } => operation(&program.effects, *effect, *op).resumable,
-            // 子は全域で、子の中の操作は親のhandlerに届かないので、親の継続は捕まらない
+            // 子の`evv`は空で、子の`Panic`の中断はyieldでないので、親の継続は捕まらない
             Call::Par { .. } => false,
         }
 }

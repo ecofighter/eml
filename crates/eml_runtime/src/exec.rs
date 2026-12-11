@@ -10,9 +10,9 @@ use std::mem::ManuallyDrop;
 use eml_heap::{Ctx, Word};
 use eml_sched::cells;
 use eml_sched::core::WorkerCore;
-use eml_sched::error::{RunFault, RuntimeError};
+use eml_sched::error::{CodeAt, RunFault, RuntimeError};
 use eml_sched::exec::{Exec, Halt};
-use eml_sched::job::{Entry, EntryKind, Item, Root};
+use eml_sched::job::{End, Entry, EntryKind, Item, Root};
 use eml_sched::policy::Standard;
 
 use crate::arch::eml_enter;
@@ -22,7 +22,8 @@ use crate::limits;
 use crate::mode::Engine;
 use crate::par;
 use crate::run;
-use crate::worker::{At, Current, NATIVE_CODE, Running, Worker};
+use crate::services;
+use crate::worker::{Bottom, Current, NATIVE_CODE, Running, Worker};
 
 /// タスクの項と仕事の項に入るときの`argv`の語の数。`Entry`の腕は3語まで書く。`argv[0]`に閉包か継続を書き、再開では
 /// `argv[1]`に起こしを、`argv[2]`に操作の番号を書く。`Job`の腕は`argv[0]`に閉包を書く。どの`Door`も結果を`argv[0]`に
@@ -201,6 +202,13 @@ unsafe fn opened<M: Engine>(
 ) -> Result<Door, RuntimeError> {
     // SAFETY: 呼ぶ側の約束。この2つの借用は、この関数が戻ると終わる
     let (ctx, worker) = unsafe { (&mut *ctx_of(this), &mut *worker_of(this)) };
+    // 底までの中断の理由は、項の底が取るか、取らずにrunが終わる。前の項の理由が残っていれば、この項の中断と取り違える
+    // ので、どのビルドでも確かめる (docs/spec/native.mdの「実行の始めと終わり」)
+    if worker.bottom.is_some() {
+        return Err(internal(
+            "an abort to the bottom is left from an earlier item",
+        ));
+    }
     // 分かれた席のメインのworkerの最初の項は固定したタスクである。呼ぶスレッドのスタックをここで1回だけ測り、
     // 小さすぎればタスクにもヒープにも触れる前にrunを止める (docs/spec/native.mdの「メインのworker」)
     if worker.limits.later {
@@ -286,7 +294,7 @@ fn refused(worker: &Worker<'_>, entrances: &Entrances) -> Option<RuntimeError> {
     let (door, what) = misfit(entrances)?;
     Some(worker.error_at(
         RunFault::Internal(what),
-        Some(At {
+        Some(CodeAt {
             function: door.code.addr(),
             site: None,
         }),
@@ -386,9 +394,10 @@ enum Ended {
     Error(RuntimeError),
 }
 
-/// エントリが戻った後。仕事の項は先に境目を確かめ、中断の途中なら`exit`でも内部の誤りにする。
-/// ほかは`exit`の中断か、項の種類ごとの始末である。根の項は結果を始末し、タスクの項は預けた終わり方を
-/// `cells::finish`に渡してそれが起こすタスクを積み、仕事の項は結果を`WorkerCore::set_end`で置く
+/// エントリが戻った後。根とタスクの項が底までの中断で戻ったなら、その理由で終える。`exit`はその終了コードでrunを
+/// 終え、捕まえるハンドラのない`Panic`は、フレームを巻き戻した後でrunの誤りにする。仕事の項の`Panic`は、仕事の
+/// 終わりにする。ほかは項の種類ごとの始末である。根の項は結果を始末し、タスクの項は預けた終わり方を
+/// `cells::finish`に渡してそれが起こすタスクを積み、仕事の項は結果かpanicを`WorkerCore::set_end`で置く
 /// (docs/spec/native.mdの「実行の始めと終わり」)。
 ///
 /// # Safety
@@ -402,37 +411,56 @@ enum Ended {
 /// K-4の両方を満たす。仕事のIDの下で即値か生きている物体で、runがその参照を1つ受け取り、
 /// `Heap::share`の`# Safety`を満たして、`Ctx::heap_mut`の`# Safety`が`share`から除く物体に届かない。
 /// タスクの項の預けた終わり方は、K-3によりタスクのIDの下で`cells::finish`のC2を守る。`cells`と核はK-1のとおりにだけ
-/// 動いてきた。
+/// 動いてきた。`worker.bottom`が`Some`なら、それはこの項の中で置いたもので、メッセージの語は生きている文字列である。
 unsafe fn returned<M: Engine>(
     ctx: &mut Ctx<M>,
     worker: &mut Worker<'_>,
     entrances: &Entrances,
     argv: *mut Word,
 ) -> Result<(), Ended> {
-    if let Running::Job(_) = worker.cur.kind {
-        // 取られた`par`の子は、その場で動いた子と同じ境目の確かめを通る。`compute`の仕事も、左の子のない`par`の
-        // 右の子と同じ形で動くので、同じ確かめを通る。中断の途中の`exit`もrunを終える`exit`にしない
-        // (docs/spec/native.mdの「`par`」)
-        par::at_boundary(ctx).map_err(|f| Ended::Error(fault(f)))?;
-    }
-    if ctx.yielding() != 0 {
-        let Some(code) = worker.exit else {
-            return Err(Ended::Error(internal(
-                "an abort reached the bottom of the task",
-            )));
-        };
-        // 途中のフレームは巻き戻しで片付けてある。エントリの結果は仮の値なので手放さない。中断の途中の`evv`には意味が
-        // ないので、空に戻す (docs/spec/native.mdの「externの失敗」)
-        // SAFETY: 中断の途中で、`Ctx`がevidenceの列を持つ
-        unsafe {
-            ctx.yield_finish()
-                .and_then(|_| ctx.evv_set(Word::UNIT))
-                .map_err(|e| Ended::Error(fault(e.into())))?;
+    // 仕事の項の底は`par`の子の底と同じで、捕まえるハンドラのない`Panic`を仕事の終わりに入れる。取られた`par`の子は、
+    // その場で動いた子と同じ境目の確かめを通る。`compute`の仕事も、左の子のない`par`の右の子と同じ形で動くので、
+    // 同じ確かめを通る (docs/spec/native.mdの「`par`」)。ほかの項の底は、底までの中断をrunの終わり方にする
+    let carried = if let Running::Job(_) = worker.cur.kind {
+        // SAFETY: 呼ぶ側の約束。`worker.bottom`は、あればこの項の中で置いたものである
+        unsafe { par::boundary(ctx, worker) }.map_err(|f| Ended::Error(self::fault(f)))?
+    } else if ctx.yielding() != 0 {
+        match worker.bottom.take() {
+            Some(Bottom::Panic { fault, message, at }) => {
+                // 途中のフレームは巻き戻しで片付けてあるので、誤りを記録する前に、失敗した項の値はもう手放してある。
+                // エントリの結果は仮の値なので手放さない (docs/spec/native.mdの「実行の始めと終わり」)
+                // SAFETY: 中断の途中で、`Ctx`がevidenceの列を持つ
+                unsafe {
+                    ctx.yield_finish()
+                        .and_then(|_| ctx.evv_set(Word::UNIT))
+                        .map_err(|e| Ended::Error(self::fault(e.into())))?;
+                }
+                // SAFETY: 呼ぶ側の約束により、メッセージの語は生きている文字列で、`take`でその参照はここへ移る
+                let error = unsafe { services::panic_error(ctx, worker, fault, message, at) };
+                return Err(Ended::Error(error));
+            }
+            Some(Bottom::Exit(code)) => {
+                // 途中のフレームは巻き戻しで片付けてある。エントリの結果は仮の値なので手放さない。中断の途中の`evv`には
+                // 意味がないので、空に戻す (docs/spec/native.mdの「externの失敗」)
+                // SAFETY: 中断の途中で、`Ctx`がevidenceの列を持つ
+                unsafe {
+                    ctx.yield_finish()
+                        .and_then(|_| ctx.evv_set(Word::UNIT))
+                        .map_err(|e| Ended::Error(self::fault(e.into())))?;
+                }
+                // 先に書いた者がいても、その終了コードが勝つだけなので、結果は見ない (docs/spec/tasks.mdの「`Async` のタスク」)
+                ctx.heap().control().exit(code);
+                return Err(Ended::Exit);
+            }
+            None => {
+                return Err(Ended::Error(internal(
+                    "an abort reached the bottom of the task",
+                )));
+            }
         }
-        // 先に書いた者がいても、その終了コードが勝つだけなので、結果は見ない (docs/spec/tasks.mdの「`Async` のタスク」)
-        ctx.heap().control().exit(code);
-        return Err(Ended::Exit);
-    }
+    } else {
+        None
+    };
     let kind = worker.cur.kind;
     // SAFETY: 呼ぶ側の約束
     let result = unsafe { argv.read() };
@@ -484,8 +512,14 @@ unsafe fn returned<M: Engine>(
         Running::Job(_) => {
             // 呼ぶ側の約束 (`run`の約束のK-4) により、結果は仕事のIDの下で参照を1つ持ち、ループが仕事のIDへ`share`
             // できる。下ろしたコードがそれを守るのは、仕事の終わりが値で、退いたevidenceにしか届かないためである
-            // (docs/spec/object-model.mdの「evidence の3つの物体」)。項は参照を1つ核へ渡し、その後は持たない
-            worker.core.set_end(result);
+            // (docs/spec/object-model.mdの「evidence の3つの物体」)。panicのメッセージは`boundary`が仕事のIDの下で
+            // 取った文字列で、evidenceに届かない。項は参照を1つ核へ渡し、その後は持たない
+            // panicした仕事の結果は後始末の仮の値なので、どこにも入れない
+            let end = match carried {
+                Some((message, at)) => End::Panic { message, at },
+                None => End::Value(result),
+            };
+            worker.core.set_end(end);
             Ok(())
         }
         Running::Root(root) => {
@@ -602,7 +636,7 @@ pub(crate) mod tests {
     use eml_heap::{Buffering, Checked, Control, Ctx, HostRef, Limits, StdHost, Word};
     use eml_sched::cells::{CellRef, Outcome, Runnable};
     use eml_sched::exec::Exec;
-    use eml_sched::job::{Entry, EntryKind, Item};
+    use eml_sched::job::{End, Entry, EntryKind, Item};
 
     use super::{ARGV_WORDS, NativeExec, Running, ctx_of, opened, returned, worker_of};
     use crate::Fatal;
@@ -705,6 +739,66 @@ pub(crate) mod tests {
         });
     }
 
+    /// 不死でない生きている物体の数。
+    pub(crate) fn mortal_objects(ctx: &mut Ctx<Checked>) -> usize {
+        ctx.reclaim();
+        // SAFETY: 数える間、ヒープへのほかの借用はなく、`live_objects`が返すのは生きている物体だけである
+        unsafe {
+            let heap = ctx.heap_mut();
+            let live = heap.live_objects();
+            live.into_iter().filter(|&w| !heap.is_immortal(w)).count()
+        }
+    }
+
+    /// 捕まえるハンドラのない`Panic`のメッセージの語は、サービスから底まで理由が持ち、底がちょうど1回手放す。検査
+    /// モードのヒープなので、2回手放せばヒープの誤りになり、手放さなければ物体が残る (docs/spec/native.mdの
+    /// 「externの失敗」)。
+    #[test]
+    fn the_bottom_releases_the_panic_message_once() {
+        use super::Ended;
+        use crate::image::{CAUSE_PANICS, RAISE_BOTTOM, at_word};
+        use crate::services::eml_rt_failed;
+        use eml_sched::error::{RunFault, RuntimeError};
+
+        on_native_exec(
+            |this, c| {
+                // SAFETY: `this`はrunのcallbackが受け取ったポインタで、`c`はその`Ctx`の場所である。サービスは
+                // `Ok`で戻るので`eml_enter`の外でよい。`returned`の2つの借用はその呼び出しの間だけで、この項
+                // (`Root::Main`) の中で置いた理由を受ける
+                unsafe {
+                    let message = (*c).fresh_string("boom");
+                    crate::worker::park_panic(&mut *c, message);
+                    let mut out = [Word::UNIT; 4];
+                    let class =
+                        eml_rt_failed::<Checked>(c, 0, at_word(0, CAUSE_PANICS), out.as_mut_ptr());
+                    assert_eq!(class, RAISE_BOTTOM);
+                    assert_eq!(mortal_objects(&mut *c), 1, "the reason holds the message");
+                    let entrances = (*this).entrances;
+                    let mut argv = [Word::UNIT];
+                    let ended = returned(
+                        &mut *c,
+                        &mut *worker_of(this),
+                        &entrances,
+                        argv.as_mut_ptr(),
+                    );
+                    let Err(Ended::Error(RuntimeError::Fault { fault, at, .. })) = ended else {
+                        panic!("the bottom does not end the item with an error");
+                    };
+                    assert_eq!(fault, RunFault::Panicked("boom".to_string()));
+                    assert_eq!(at, None);
+                    assert_eq!(
+                        mortal_objects(&mut *c),
+                        0,
+                        "the bottom releases the message"
+                    );
+                    assert_eq!((*c).yielding(), 0);
+                    assert!((*c).check_finished());
+                }
+            },
+            |worker| assert_eq!(worker.bottom, None),
+        );
+    }
+
     /// 本物の`NativeExec`の上で、ループの`with`、`eml_enter`が渡す`Ctx`のポインタでの2つのエントリ、また`with`、もう
     /// 1つのエントリを順に行う。`with`の閉包は核に書き、エントリは`ctx.runtime`から届いたworkerに書く。互いが書いた所を
     /// 相手が次に読むので、どちらかが持ち主か`Worker`への参照を通ると、Miriがどちらの借用のモデルでもそれを見つける
@@ -718,7 +812,7 @@ pub(crate) mod tests {
                 unsafe {
                     let k = NativeExec::with(this, |core, ctx| {
                         assert!(ctx.check_finished());
-                        core.set_end(Word::UNIT);
+                        core.set_end(End::Value(Word::UNIT));
                         core.index()
                     });
                     eml_t_touch_plain(c);
@@ -848,7 +942,7 @@ pub(crate) mod tasks {
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::{Arc, Condvar, Mutex};
 
-    use eml_heap::{Buffering, Checked, Control, Ctx, HostRef, Limits, StdHost, Word};
+    use eml_heap::{Buffering, Checked, Control, Ctx, Fault, HostRef, Limits, StdHost, Stop, Word};
     use eml_sched::cells::{CANCELLED, CellRef, Outcome, Runnable, WOKE};
     use eml_sched::config::{Finished, RunConfig, Sched, Seat};
     use eml_sched::error::{RunFault, RuntimeError};
@@ -856,7 +950,7 @@ pub(crate) mod tasks {
 
     use crate::Thunk;
     use crate::image::{CRow, Census, Door, Entrances, Image, NO_EFFECT, Options, Slice};
-    use crate::worker::Worker;
+    use crate::worker::{Bottom, Worker};
 
     /// 代役の本体。項の`Ctx`、workerの構造体、`argv`を受け取る。
     pub(crate) type Body<'a> = dyn Fn(&mut Ctx<Checked>, &mut Worker<'_>, *mut Word) + Sync + 'a;
@@ -1577,6 +1671,7 @@ pub(crate) mod tasks {
                 // SAFETY: 終わりは仕事のIDの物体で、この行がその参照を受けた
                 unsafe {
                     let heap = ctx.heap_mut();
+                    let end = end.word();
                     heap.transfer_back(end, id).unwrap();
                     heap.retire_worker(id).unwrap();
                     ends.lock().unwrap().push(heap.decref(end).is_ok());
@@ -1768,7 +1863,7 @@ pub(crate) mod tasks {
         let stands = Stands {
             main: one_task(|_| Word::UNIT),
             start: Stand::new(|ctx, worker, _| {
-                worker.exit = Some(3);
+                worker.bottom = Some(crate::worker::Bottom::Exit(3));
                 // SAFETY: 項の`Ctx`は中断の途中でない
                 unsafe { ctx.exit_abort() }.unwrap();
             }),
@@ -1806,7 +1901,7 @@ pub(crate) mod tasks {
             }),
             resume_io: Stand::idle(),
             job: Stand::new(|ctx, worker, _| {
-                worker.exit = Some(4);
+                worker.bottom = Some(crate::worker::Bottom::Exit(4));
                 // SAFETY: 項の`Ctx`は中断の途中でない
                 unsafe { ctx.exit_abort() }.unwrap();
             }),
@@ -1820,6 +1915,90 @@ pub(crate) mod tasks {
             ))
         );
         assert_eq!(*resumed.lock().unwrap(), 0);
+    }
+
+    /// 捕まえるハンドラのない`Panic`の理由を置き、底までの中断を始める。`eml_rt_failed`が底までの中断を始める腕の代わりである。
+    fn raise_to_bottom(ctx: &mut Ctx<Checked>, worker: &mut Worker<'_>) {
+        let message = ctx.fresh_string("boom");
+        worker.bottom = Some(Bottom::Panic {
+            fault: Fault::Engine,
+            message: Some(message),
+            at: None,
+        });
+        // SAFETY: 項の`Ctx`は中断の途中でない
+        unsafe { ctx.exit_abort() }.unwrap();
+    }
+
+    fn boom() -> RuntimeError {
+        super::fault(RunFault::Panicked("boom".to_string()))
+    }
+
+    /// 根の項とタスクの項の底に着いた`Panic`の中断は、そのメッセージの誤りでrunを止める。どの代役もRustのpanicを起こさない。
+    #[test]
+    fn a_panic_at_the_bottom_of_a_root_or_task_item_is_its_error() {
+        let root = Stands {
+            main: Stand::new(raise_to_bottom_at),
+            start: Stand::idle(),
+            resume: Stand::idle(),
+            resume_io: Stand::idle(),
+            job: Stand::idle(),
+        };
+        let task = Stands {
+            main: one_task(|_| Word::UNIT),
+            start: Stand::new(raise_to_bottom_at),
+            resume: Stand::idle(),
+            resume_io: Stand::idle(),
+            job: Stand::idle(),
+        };
+        for stands in [root, task] {
+            // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値だけを渡す
+            let finished = unsafe { run_stands(&stands, 1, Sched::InOrder) };
+            assert_eq!(finished.map(|f| f.exit), Err(boom()));
+            assert_eq!(stands.panicked(), Vec::<String>::new());
+        }
+    }
+
+    fn raise_to_bottom_at(ctx: &mut Ctx<Checked>, worker: &mut Worker<'_>, _: *mut Word) {
+        raise_to_bottom(ctx, worker);
+    }
+
+    /// worker 1のタスクの項が誤りで止まり、runがその原因を記録した後で、根の項が底に着いた`Panic`を報告する。runは
+    /// 最初に記録した誤りで終わる。根の項は、止まりつつあるrunの`END`を見てからpanicするので、順は時間によらない
+    /// (docs/spec/scheduler.mdの「誤り、止めること、終わり」)。
+    #[test]
+    fn a_root_panic_after_another_workers_error_does_not_replace_it() {
+        let stands = Stands {
+            main: Stand::new(|ctx, worker, argv| {
+                // SAFETY: `main`の代役の中で、`argv`はrunのものである
+                let scope = unsafe { open_root(worker, argv) };
+                // SAFETY: 代役の中で、`ctx`と`worker`はその項のものである。閉包は即値である
+                unsafe { spawn_on(ctx, worker, scope, Word::UNIT, 1) };
+                let start = std::time::Instant::now();
+                while ctx.poll() != Err(Stop::Ended) {
+                    assert!(
+                        start.elapsed() < std::time::Duration::from_secs(10),
+                        "the run does not end"
+                    );
+                    std::thread::yield_now();
+                }
+                raise_to_bottom(ctx, worker);
+            }),
+            start: Stand::new(|ctx, _, _| {
+                // 理由を置かない中断は、タスクの底で内部の誤りになる
+                // SAFETY: 項の`Ctx`は中断の途中でない
+                unsafe { ctx.exit_abort() }.unwrap();
+            }),
+            resume: Stand::idle(),
+            resume_io: Stand::idle(),
+            job: Stand::idle(),
+        };
+        // SAFETY: 代役は`cells`と核に、自分の項の`Ctx`と核と即値だけを渡す
+        let finished = unsafe { run_stands(&stands, 2, Sched::InOrder) };
+        assert_eq!(
+            finished.map(|f| f.exit),
+            Err(super::internal("an abort reached the bottom of the task"))
+        );
+        assert_eq!(stands.panicked(), Vec::<String>::new());
     }
 
     /// 終わりを置かずに預けた終わり方のないタスクの項は待ちに入ったので、`cells::finish`を呼ばない。根のスコープは

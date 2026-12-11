@@ -1562,9 +1562,9 @@ mod tests {
         unsafe {
             let exit = with_worker(c, |worker| {
                 Exit(c, 3);
-                (*worker).exit
+                (*worker).bottom.take()
             });
-            assert_eq!(exit, Some(3));
+            assert_eq!(exit, Some(crate::worker::Bottom::Exit(3)));
             assert_ne!((*c).yielding(), 0);
             assert_eq!((*c).take_fault(), None);
             // 中断の底で、`run`の後始末と同じく中断を終える
@@ -1584,7 +1584,7 @@ mod tests {
             let message = (*c).fresh_string("boom");
             let parked = with_worker(c, |worker| {
                 Panic(c, message);
-                (*worker).panic.take()
+                (*worker).panic.take().map(|parked| parked.message)
             });
             assert_eq!(parked, Some(message));
             assert_eq!((*c).take_fault(), Some(Fault::Engine));
@@ -1621,7 +1621,7 @@ mod tests {
             let name = (*c).fresh_string("Lib.f");
             let parked = with_worker(c, |worker| {
                 eml_x_c_narrow(c, name, 2, CInt::I32.code(), value);
-                (*worker).panic.take()
+                (*worker).panic.take().map(|parked| parked.message)
             });
             assert_eq!((*c).take_fault(), Some(Fault::Engine));
             let expected = Raise::Narrowing {
@@ -1675,7 +1675,7 @@ mod tests {
             let name = (*c).fresh_string("Lib.open");
             let (handle, parked) = with_worker(c, |worker| {
                 let handle = eml_x_c_handle_new(c, name, Some(count_null), 0);
-                (handle, (*worker).panic.take())
+                (handle, (*worker).panic.take().map(|parked| parked.message))
             });
             assert_eq!(handle, Word::UNIT);
             assert_eq!((*c).take_fault(), Some(Fault::Engine));

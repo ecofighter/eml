@@ -13,7 +13,7 @@ use eml_sched::config::Seat;
 use eml_sched::core::WorkerCore;
 use eml_sched::exec::Place;
 use eml_sched::fork;
-use eml_sched::job::{Item, Root};
+use eml_sched::job::{End, Item, Root};
 use eml_sched::policy::InOrder;
 
 use crate::support::{
@@ -46,7 +46,7 @@ fn a_retired_id_leaves_no_count() {
                 let (id, serial) = unsafe { fork::fork(core, ctx, Word::UNIT, 0) }.unwrap();
                 taken.wait();
                 assert!(fork::take_own(core, serial).unwrap().is_none());
-                let right = fork::wait_join(core, serial).unwrap().into_word();
+                let right = fork::wait_join(core, serial).unwrap().into_end().word();
                 let before = (ctx.heap().owned_by(id), ctx.heap().owned_by(parent));
                 // SAFETY: このファイルの頭の約束による。
                 let value = unsafe { fork::join(ctx, right, id) }.unwrap();
@@ -57,7 +57,7 @@ fn a_retired_id_leaves_no_count() {
             }
             Item::Job(job) => {
                 let end = owned_value(ctx);
-                core.set_end(end);
+                core.set_end(End::Value(end));
                 assert_eq!(job.g.into_word(), Word::UNIT);
                 taken.open();
             }
@@ -103,7 +103,7 @@ fn end_counts(taken: bool) -> EndCounts {
                         let _unit = unsafe { ctx.switch_task(Word::UNIT, parent) };
                         right
                     }
-                    None => fork::wait_join(core, serial).unwrap().into_word(),
+                    None => fork::wait_join(core, serial).unwrap().into_end().word(),
                 };
                 let before = (ctx.heap().owned_by(id), ctx.heap().owned_by(parent));
                 // SAFETY: このファイルの頭の約束による。
@@ -115,7 +115,7 @@ fn end_counts(taken: bool) -> EndCounts {
             }
             Item::Job(job) => {
                 let end = owned_value(ctx);
-                core.set_end(end);
+                core.set_end(End::Value(end));
                 assert_eq!(job.g.into_word(), Word::UNIT);
                 inside.open();
             }
@@ -180,7 +180,7 @@ fn every_heap_of_a_run_counts_in_one_table() {
                     // SAFETY: このファイルの頭の約束による。オブジェクトはこの項が仕事のIDの下で作ったもので、その1つの
                     // 参照は仕事のセルに渡る。
                     let end = unsafe { ctx.heap_mut() }.alloc_data(0, 0, 1, false);
-                    core.set_end(end);
+                    core.set_end(End::Value(end));
                     inside.open();
                 }
                 Item::Root(Root::Result) => {}

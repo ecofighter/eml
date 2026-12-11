@@ -12,7 +12,7 @@ use eml_heap::Control;
 use eml_sched::cells::{CANCELLED, CellRef, Depot};
 use eml_sched::error::RunFault;
 use eml_sched::exec::{Env, Exec, Halt, Place, Workers};
-use eml_sched::job::{EntryKind, Item, Root};
+use eml_sched::job::{End, EntryKind, Item, Root};
 use eml_sched::policy::{Point, ShellPoint};
 use eml_sched::run::{Cause, Stopped};
 use eml_steps::Label;
@@ -575,7 +575,7 @@ fn a_busy_worker_takes_no_foreign_job() {
                     .lock()
                     .unwrap()
                     .push((core.index(), resumes.load(Ordering::Relaxed)));
-                core.set_end(job.g.into_word());
+                core.set_end(End::Value(job.g.into_word()));
                 ran.open();
             }
             Item::Root(Root::Result) => {}

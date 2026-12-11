@@ -754,7 +754,7 @@ impl Out<'_> {
         let outer = self.prim("w", Prim::EvvGet, Vec::new());
         let masked = self.prim("w", Prim::EvvMask(mask.clone()), vec![Atom::Var(outer)]);
         self.prim("u", Prim::EvvSet, vec![Atom::Var(masked)]);
-        // 子は親へ yield しないので、`par` は `mask` があっても地点にしない (docs/spec/core-ir.md の「yield の地点」)
+        // 子は親へyieldせず、子の`Panic`の中断もyieldでないので、`mask`があっても`par`を地点にしない (docs/spec/core-ir.mdの「yield の地点」)
         if yields && !matches!(target, Call::Par { .. }) {
             let at = (block, self.stmts.len());
             annotations.masked.insert(at, mask);
