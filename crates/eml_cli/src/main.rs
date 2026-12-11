@@ -239,10 +239,9 @@ fn main() -> ExitCode {
             let Some(session) = load(&file) else {
                 return ExitCode::from(2);
             };
-            let mut config = RunConfig::default()
+            let mut config = RunConfig::new(Clock::real())
                 .with_debug_heap(debug_heap || stats)
                 .with_load_only(load_only)
-                .with_clock(Clock::Real)
                 .with_control(Arc::clone(&control));
             #[cfg(feature = "gui")]
             {

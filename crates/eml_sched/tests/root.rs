@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use eml_heap::{Checked, Control, Ctx, Owners, Word};
+use eml_io::Clock;
 use eml_sched::cells::{CellRef, WOKE};
 use eml_sched::config::RunConfig;
 use eml_sched::driver::{RunClock, Signal, VirtualSignal};
@@ -309,7 +310,7 @@ fn session_main(
 fn two_runs_on_one_ctx_with_a_failure_between() {
     let control = control(1);
     let mut ctx = Ctx::<Checked>::new(control.clone(), host());
-    let mut carried = Carried::new(&RunConfig::default());
+    let mut carried = Carried::new(&RunConfig::new(Clock::virtual_time()));
     let first = ctx.heap().worker();
     let mains = Mutex::new(Vec::new());
     for (halt, stop) in [
@@ -380,7 +381,7 @@ fn a_halt_inside_a_task_returns_to_the_home_id() {
             &scripts,
             &control,
             &owners,
-            Carried::new(&RunConfig::default()),
+            Carried::new(&RunConfig::new(Clock::virtual_time())),
         );
         assert_eq!(
             outcome.stop,
@@ -552,7 +553,7 @@ fn a_resumed_ctx_returns_to_the_sessions_id() {
             &scripts,
             &control,
             &owners,
-            Carried::new(&RunConfig::default()),
+            Carried::new(&RunConfig::new(Clock::virtual_time())),
         );
         assert_eq!(outcome.stop, None);
         outcome.retired.into_iter().next().unwrap().retired.unwrap()
@@ -579,7 +580,7 @@ fn a_session_run_with_two_workers_does_not_start() {
     // SAFETY: このファイルの頭の約束による。
     let scripts =
         unsafe { Scripts::resuming(ctx, |_| InOrder, vec![Box::new(enter), Box::new(enter)]) };
-    let config = RunConfig::default().with_control(control.clone());
+    let config = RunConfig::new(Clock::virtual_time()).with_control(control.clone());
     // SAFETY: このファイルの頭の約束による。
     let outcome = unsafe {
         sequence::run(
@@ -609,7 +610,7 @@ fn run_session<W: Workers>(
     owners: &Owners,
     carried: Carried,
 ) -> Outcome<W::Retired> {
-    let config = RunConfig::default().with_control(control.clone());
+    let config = RunConfig::new(Clock::virtual_time()).with_control(control.clone());
     // SAFETY: このファイルの頭の約束による。
     unsafe {
         sequence::run(
@@ -717,7 +718,7 @@ fn a_session_run_with_a_driver_is_refused() {
     let scripts = one(enter);
     let (driver, seen) = Fake::make(Behaviour::default());
     let (carried, clock) = virtual_carried(0, vec![1]);
-    let config = RunConfig::default().with_control(control.clone());
+    let config = RunConfig::new(Clock::virtual_time()).with_control(control.clone());
     // SAFETY: このファイルの頭の約束による。`Fake`はR-3の全体を守る。
     let outcome = unsafe {
         sequence::run(
@@ -851,7 +852,7 @@ fn a_closed_root_ends_the_run_with_an_operation_left_in_a_driver() {
         }
         Ok(())
     });
-    let config = RunConfig::default().with_control(control(1));
+    let config = RunConfig::new(Clock::virtual_time()).with_control(control(1));
     let outcome = run_config(&scripts, &config, Some(driver));
     assert_eq!(outcome.stop, None);
     assert_eq!(seen.submits.load(Ordering::SeqCst), 1);
@@ -883,7 +884,7 @@ fn a_closed_root_ends_the_run_with_a_later_signal_scheduled() {
         }
         Ok(())
     });
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::virtual_time())
         .with_control(control(1))
         .with_signals(vec![VirtualSignal {
             at_ms: 1000,

@@ -3,6 +3,7 @@
 //! 失敗で終わるrunは、censusを取らない致命的な誤りの道で終わるので、そのテストでは、サービスが後に何も持たないことを
 //! 確かめない (docs/spec/native.mdの「externの失敗」)。
 #![cfg(not(miri))]
+use eml_io::Clock;
 use eml_native::LoadError;
 use eml_runtime::RunConfig;
 use eml_test_support::{capture, execute, link};
@@ -19,7 +20,7 @@ fn agree_prints(source: &str, expected: &str) {
     let finished = execute(
         &program,
         &link(&program),
-        &RunConfig::default(),
+        &RunConfig::new(Clock::virtual_time()),
         host.into_ref(),
     );
     assert!(
@@ -37,7 +38,7 @@ fn agree_fails(source: &str, expected: &str) {
     let finished = execute(
         &program,
         &link(&program),
-        &RunConfig::default(),
+        &RunConfig::new(Clock::virtual_time()),
         capture().into_ref(),
     );
     let error = finished.map(|_| ()).expect_err("the run fails");

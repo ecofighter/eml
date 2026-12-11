@@ -243,7 +243,7 @@ read_chunk buf s =
 ### ハンドルと worker
 
 - 利用者から見える規則はない。ランタイムはハンドルを最初に受け付けた worker の I/O の driver にそのハンドルを縛る。`accept` が返したソケットは縛らずに作り、そのソケットの操作 (読み、書き、設定) を最初に受け付ける worker の driver に縛る。そのため、`spawn` から最初の操作までの間にタスクが動いても費用はない。仮想の時計の run では host はいつも worker 0 なので、テストの driver は受けたソケットを受けた host に縛る
-- hostでないworkerのタスクの受け付けは、hostの受け箱へ`Submit`で回し、完了はタスクのセルの持ち主へ`Completion`で届ける ([マルチコア対応の設計](multicore.md)の「スケジューラ」)。ハンドルをchannelか捕まえた値で別のworkerのタスクに渡したときがこれに当たる。これは正しさのために要る。`Clock::Virtual`のrunではdriverはworker 0の1つだけなので、hostはいつもworker 0である
+- hostでないworkerのタスクの受け付けは、hostの受け箱へ`Submit`で回し、完了はタスクのセルの持ち主へ`Completion`で届ける ([マルチコア対応の設計](multicore.md)の「スケジューラ」)。ハンドルをchannelか捕まえた値で別のworkerのタスクに渡したときがこれに当たる。これは正しさのために要る。`Clock::virtual_time()`のrunではdriverはworker 0の1つだけなので、hostはいつもworker 0である
 - 1つの listener の accept は1つのタスクで行う。`SO_REUSEPORT` で複数のタスクが accept する形は後で足す
 
 ### その場で動く同期の行

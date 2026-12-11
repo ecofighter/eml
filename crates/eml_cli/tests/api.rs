@@ -9,6 +9,7 @@ use eml_cli::{
 };
 use eml_diagnostics::{Diagnostic, has_errors};
 use eml_heap::{Fault, Host, Opened, Stream};
+use eml_io::Clock;
 use eml_test_support::{Capture, capture_host};
 
 use crate::common::temp_project;
@@ -114,7 +115,7 @@ fn execute_runs_a_compiled_program() {
         execute(
             &program,
             &eml_cli::Linked::default(),
-            &RunConfig::default(),
+            &RunConfig::new(Clock::virtual_time()),
             host,
             Options::default()
         )
@@ -298,7 +299,7 @@ fn session_is_send_and_sync() {
 fn execute_counts_its_work() {
     let program = single(TWICE).compile().program.unwrap();
     let (host, output) = capture_host(std::path::PathBuf::new());
-    let config = RunConfig::default().with_debug_heap(true);
+    let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
     let stats: eml_cli::RunStats = execute(
         &program,
         &eml_cli::Linked::default(),
@@ -380,7 +381,7 @@ impl Console {
 #[test]
 fn a_rejected_input_leaves_the_session_unchanged() {
     eml_cli::on_the_run_thread(|| {
-        let mut console = Console::new(&RunConfig::default());
+        let mut console = Console::new(&RunConfig::new(Clock::virtual_time()));
         assert_eq!(
             console.eval("bad : Int -> <Panic> Int\nbad x = x + \"s\""),
             (Outcome::Rejected, String::new(), vec!["E2001".to_string()])
@@ -394,7 +395,11 @@ fn a_rejected_input_leaves_the_session_unchanged() {
 fn diagnostics_point_into_the_files_of_their_evaluation() {
     eml_cli::on_the_run_thread(|| {
         let (host, _) = capture_host(Default::default());
-        let mut repl = Repl::new(&RunConfig::default(), Box::new(MemorySource(&[])), host);
+        let mut repl = Repl::new(
+            &RunConfig::new(Clock::virtual_time()),
+            Box::new(MemorySource(&[])),
+            host,
+        );
         assert_eq!(repl.eval("1 + 1").outcome, Outcome::Accepted);
         let evaluated = repl.eval("nope");
         let primary = &evaluated.diagnostics[0].primary;
@@ -407,7 +412,11 @@ fn diagnostics_point_into_the_files_of_their_evaluation() {
 fn an_input_of_only_comments_does_nothing() {
     eml_cli::on_the_run_thread(|| {
         let (host, _) = capture_host(Default::default());
-        let mut repl = Repl::new(&RunConfig::default(), Box::new(MemorySource(&[])), host);
+        let mut repl = Repl::new(
+            &RunConfig::new(Clock::virtual_time()),
+            Box::new(MemorySource(&[])),
+            host,
+        );
         assert_eq!(repl.eval("").outcome, Outcome::Empty);
         assert_eq!(repl.eval("-- a note").outcome, Outcome::Empty);
         // 空の入力は番号を進めないので、次の入力が1番になる
@@ -423,7 +432,7 @@ fn an_input_of_only_comments_does_nothing() {
 fn each_input_clears_the_stop_bits() {
     eml_cli::on_the_run_thread(|| {
         let control = Arc::new(Control::new(Limits::default()));
-        let config = RunConfig::default().with_control(Arc::clone(&control));
+        let config = RunConfig::new(Clock::virtual_time()).with_control(Arc::clone(&control));
         let mut console = Console::new(&config);
         control.interrupt();
         assert_eq!(console.eval("1 + 2").1, "3\n");
@@ -442,7 +451,7 @@ fn the_session_continues_after_the_memory_limit() {
                 max_bytes: 1 << 22,
                 ..Limits::default()
             }));
-            let config = RunConfig::default()
+            let config = RunConfig::new(Clock::virtual_time())
                 .with_debug_heap(debug_heap)
                 .with_control(control);
             let mut console = Console::new(&config);
@@ -478,7 +487,8 @@ fn the_session_continues_after_the_memory_limit() {
 #[test]
 fn close_finds_no_leaks_after_clean_inputs() {
     eml_cli::on_the_run_thread(|| {
-        let mut console = Console::new(&RunConfig::default().with_debug_heap(true));
+        let mut console =
+            Console::new(&RunConfig::new(Clock::virtual_time()).with_debug_heap(true));
         for input in [
             "pair : Int -> (Int, String)\npair n = (n, \"x\")",
             "let p = pair 1",
@@ -523,7 +533,10 @@ fn an_imported_module_keeps_the_text_read_first() {
     eml_cli::on_the_run_thread(|| {
         let source = Changing::default();
         source.set("Util.em", "pub v : Int\nv = 1");
-        let mut console = Console::with_source(&RunConfig::default(), Box::new(source.clone()));
+        let mut console = Console::with_source(
+            &RunConfig::new(Clock::virtual_time()),
+            Box::new(source.clone()),
+        );
         assert_eq!(console.eval("import Util").0, Outcome::Accepted);
         assert_eq!(console.eval("Util.v").1, "1\n");
         source.set("Util.em", "pub v : Int\nv = 2");
@@ -537,7 +550,10 @@ fn an_imported_module_keeps_the_text_read_first() {
 fn a_rejected_import_reads_the_module_again() {
     eml_cli::on_the_run_thread(|| {
         let source = Changing::default();
-        let mut console = Console::with_source(&RunConfig::default(), Box::new(source.clone()));
+        let mut console = Console::with_source(
+            &RunConfig::new(Clock::virtual_time()),
+            Box::new(source.clone()),
+        );
         assert_eq!(console.eval("import Later").2, ["E1026"]);
         source.set("Later.em", "pub w : Int\nw = 7");
         assert_eq!(console.eval("import Later").0, Outcome::Accepted);
@@ -550,7 +566,7 @@ fn a_rejected_import_reads_the_module_again() {
 #[test]
 fn a_warning_is_reported_once() {
     eml_cli::on_the_run_thread(|| {
-        let mut console = Console::new(&RunConfig::default());
+        let mut console = Console::new(&RunConfig::new(Clock::virtual_time()));
         let (outcome, _, codes) =
             console.eval("f : Int -> Int\nf x = match x with\n  | _ -> 0\n  | 1 -> 1");
         assert_eq!(
@@ -571,8 +587,8 @@ fn a_warning_is_reported_once() {
 fn a_runtime_error_inside_a_handler_leaves_no_handler_behind() {
     eml_cli::on_the_run_thread(|| {
         for config in [
-            RunConfig::default(),
-            RunConfig::default().with_debug_heap(true),
+            RunConfig::new(Clock::virtual_time()),
+            RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
         ] {
             let mut console = Console::new(&config);
             let (outcome, _, codes) = console.eval("effect Counter where\n  tick : Unit -> Int");
@@ -594,7 +610,7 @@ fn a_runtime_error_inside_a_handler_leaves_no_handler_behind() {
 #[test]
 fn output_before_a_runtime_error_is_flushed() {
     eml_cli::on_the_run_thread(|| {
-        let mut console = Console::new(&RunConfig::default());
+        let mut console = Console::new(&RunConfig::new(Clock::virtual_time()));
         let (outcome, _, codes) = console
             .eval("boom : Unit -> <IO, Panic> Int\nboom () =\n  println \"before\"\n  1 / 0");
         assert_eq!(outcome, Outcome::Accepted, "{codes:?}");
@@ -609,7 +625,7 @@ fn output_before_a_runtime_error_is_flushed() {
 #[test]
 fn a_hundred_inputs_keep_every_binding() {
     eml_cli::on_the_run_thread(|| {
-        let mut console = Console::new(&RunConfig::default());
+        let mut console = Console::new(&RunConfig::new(Clock::virtual_time()));
         for n in 1..=100 {
             let (outcome, _, codes) = console.eval(&format!("let x{n} = {n}"));
             assert_eq!(outcome, Outcome::Accepted, "{codes:?}");
@@ -627,7 +643,7 @@ fn a_hundred_inputs_keep_every_binding() {
 #[test]
 fn multibyte_text_round_trips() {
     eml_cli::on_the_run_thread(|| {
-        let mut console = Console::new(&RunConfig::default());
+        let mut console = Console::new(&RunConfig::new(Clock::virtual_time()));
         assert_eq!(console.eval("let s = \"日本語\"").0, Outcome::Accepted);
         assert_eq!(console.eval("s").1, "\"日本語\"\n");
     })
@@ -678,7 +694,7 @@ fn an_interrupted_input_fails_and_the_session_continues() {
     eml_cli::on_the_run_thread(|| {
         for debug_heap in [true, false] {
             let control = Arc::new(Control::new(Limits::default()));
-            let config = RunConfig::default()
+            let config = RunConfig::new(Clock::virtual_time())
                 .with_debug_heap(debug_heap)
                 .with_control(Arc::clone(&control));
             let host = Arc::new(Interrupting {
@@ -770,7 +786,7 @@ fn a_file_left_open_by_an_interrupt_is_closed_by_recovery() {
     eml_cli::on_the_run_thread(|| {
         for debug_heap in [true, false] {
             let control = Arc::new(Control::new(Limits::default()));
-            let config = RunConfig::default()
+            let config = RunConfig::new(Clock::virtual_time())
                 .with_debug_heap(debug_heap)
                 .with_control(Arc::clone(&control));
             let drops = Arc::new(AtomicUsize::new(0));
@@ -859,7 +875,7 @@ impl ModuleSource for InterruptingSource {
 fn an_interrupt_before_the_run_cancels_the_input() {
     eml_cli::on_the_run_thread(|| {
         let control = Arc::new(Control::new(Limits::default()));
-        let config = RunConfig::default().with_control(Arc::clone(&control));
+        let config = RunConfig::new(Clock::virtual_time()).with_control(Arc::clone(&control));
         let mut console = Console::with_source(&config, Box::new(InterruptingSource { control }));
         assert_eq!(
             console.eval("import Util\none : Int -> <Panic> Int\none x = Util.two x - 1"),
@@ -886,7 +902,7 @@ fn consoles_with(inputs: &[&str]) -> Vec<(Console, Arc<Control>, bool)> {
         .into_iter()
         .map(|debug_heap| {
             let control = Arc::new(Control::new(Limits::default()));
-            let config = RunConfig::default()
+            let config = RunConfig::new(Clock::virtual_time())
                 .with_debug_heap(debug_heap)
                 .with_control(Arc::clone(&control));
             let mut console = Console::new(&config);
@@ -1032,7 +1048,7 @@ fn a_file_reports_its_errors_under_its_path() {
     eml_cli::on_the_run_thread(|| {
         let (host, _) = capture_host(Default::default());
         let (_, evaluated) = Repl::with_file(
-            &RunConfig::default(),
+            &RunConfig::new(Clock::virtual_time()),
             "app/main.em",
             "f : Int\nf = nope\n",
             Box::new(MemorySource(&[])),
@@ -1055,7 +1071,7 @@ fn an_empty_file_leaves_an_empty_session() {
     eml_cli::on_the_run_thread(|| {
         let (host, _) = capture_host(Default::default());
         let (_, evaluated) = Repl::with_file(
-            &RunConfig::default(),
+            &RunConfig::new(Clock::virtual_time()),
             "empty.em",
             "-- nothing\n",
             Box::new(MemorySource(&[])),
@@ -1077,7 +1093,7 @@ fn later_inputs_keep_the_file_path_and_its_warnings_once() {
             "half : Int -> <Panic> Int\nhalf n = match n with\n  | x -> 10 / x\n  | 0 -> 0\n";
         let (host, _) = capture_host(Default::default());
         let (mut repl, evaluated) = Repl::with_file(
-            &RunConfig::default(),
+            &RunConfig::new(Clock::virtual_time()),
             "lib/half.em",
             file,
             Box::new(MemorySource(&[])),
@@ -1102,7 +1118,7 @@ fn a_rejected_file_still_cannot_be_imported() {
     eml_cli::on_the_run_thread(|| {
         let (host, _) = capture_host(Default::default());
         let (mut repl, evaluated) = Repl::with_file(
-            &RunConfig::default(),
+            &RunConfig::new(Clock::virtual_time()),
             "Tool.em",
             "f : Int\nf = nope\n",
             Box::new(MemorySource(&[("Tool.em", "pub g : Int\ng = 1\n")])),
@@ -1120,7 +1136,7 @@ fn a_rejected_file_still_cannot_be_imported() {
 fn an_interrupted_file_is_not_accepted() {
     eml_cli::on_the_run_thread(|| {
         let control = Arc::new(Control::new(Limits::default()));
-        let config = RunConfig::default().with_control(Arc::clone(&control));
+        let config = RunConfig::new(Clock::virtual_time()).with_control(Arc::clone(&control));
         let (host, _) = capture_host(Default::default());
         let (mut repl, evaluated) = Repl::with_file(
             &config,
@@ -1140,7 +1156,7 @@ fn an_interrupted_file_is_not_accepted() {
 #[test]
 fn type_of_neither_accepts_nor_numbers_its_question() {
     eml_cli::on_the_run_thread(|| {
-        let mut console = Console::new(&RunConfig::default());
+        let mut console = Console::new(&RunConfig::new(Clock::virtual_time()));
         console.eval("data Shape = | Circle");
         console.eval("let s = Circle");
         let typed = console.repl.type_of("s");
@@ -1159,7 +1175,7 @@ fn type_of_neither_accepts_nor_numbers_its_question() {
 #[test]
 fn type_of_keeps_the_row_variables_of_the_queried_type() {
     eml_cli::on_the_run_thread(|| {
-        let mut console = Console::new(&RunConfig::default());
+        let mut console = Console::new(&RunConfig::new(Clock::virtual_time()));
         assert_eq!(console.eval("import List").0, Outcome::Accepted);
         assert_eq!(
             console.repl.type_of("fn f -> f ()").ty.as_deref(),
@@ -1198,7 +1214,7 @@ fn type_of_keeps_the_row_variables_of_the_queried_type() {
 #[test]
 fn type_of_closes_the_row_of_a_self_call_under_its_own_handler() {
     eml_cli::on_the_run_thread(|| {
-        let mut console = Console::new(&RunConfig::default());
+        let mut console = Console::new(&RunConfig::new(Clock::virtual_time()));
         let (outcome, _, defined) = console.eval("effect Ask where\n  ask : Unit -> Int");
         assert_eq!(outcome, Outcome::Accepted, "{defined:?}");
         let typed = console.repl.type_of(
@@ -1214,7 +1230,7 @@ fn type_of_closes_the_row_of_a_self_call_under_its_own_handler() {
 #[test]
 fn type_of_returns_no_type_when_any_error_is_found() {
     eml_cli::on_the_run_thread(|| {
-        let mut console = Console::new(&RunConfig::default());
+        let mut console = Console::new(&RunConfig::new(Clock::virtual_time()));
         assert_eq!(console.eval("import FileIn").0, Outcome::Accepted);
         let typed = console.repl.type_of("let f = FileIn.open \"x\" in (f, f)");
         assert!(has_errors(&typed.diagnostics), "{:?}", typed.diagnostics);
@@ -1228,7 +1244,7 @@ fn type_of_returns_no_type_when_any_error_is_found() {
 fn type_of_clears_a_stale_interrupt() {
     eml_cli::on_the_run_thread(|| {
         let control = Arc::new(Control::new(Limits::default()));
-        let config = RunConfig::default().with_control(Arc::clone(&control));
+        let config = RunConfig::new(Clock::virtual_time()).with_control(Arc::clone(&control));
         let console = Console::new(&config);
         control.interrupt();
         assert_eq!(console.repl.type_of("1 + 1").ty.as_deref(), Some("Int"));
@@ -1241,7 +1257,8 @@ fn type_of_clears_a_stale_interrupt() {
 #[test]
 fn a_long_list_of_functions_is_cut_by_the_budget() {
     eml_cli::on_the_run_thread(|| {
-        let mut console = Console::new(&RunConfig::default().with_debug_heap(true));
+        let mut console =
+            Console::new(&RunConfig::new(Clock::virtual_time()).with_debug_heap(true));
         let fns = "fns : Int -> List (Int -> Int) -> <Panic> List (Int -> Int)\n\
                    fns n acc = if n == 0 then acc else fns (n - 1) ((fn x -> x) :: acc)";
         assert_eq!(console.eval(fns).0, Outcome::Accepted);
@@ -1267,7 +1284,7 @@ fn a_display_stopped_by_the_memory_limit_leaves_the_session_usable() {
                 max_bytes: 1 << 22,
                 ..Limits::default()
             }));
-            let config = RunConfig::default()
+            let config = RunConfig::new(Clock::virtual_time())
                 .with_debug_heap(debug_heap)
                 .with_control(control);
             let mut console = Console::new(&config);
@@ -1328,7 +1345,7 @@ impl Host for Unwritable {
 fn a_result_that_cannot_be_written_fails_at_the_input() {
     eml_cli::on_the_run_thread(|| {
         let mut repl = Repl::new(
-            &RunConfig::default(),
+            &RunConfig::new(Clock::virtual_time()),
             Box::new(MemorySource(&[])),
             HostRef::new(Arc::new(Unwritable)),
         );
@@ -1362,7 +1379,8 @@ fn a_result_that_cannot_be_written_fails_at_the_input() {
 fn units_and_fieldless_constructors_are_written() {
     eml_cli::on_the_run_thread(|| {
         for debug_heap in [true, false] {
-            let mut console = Console::new(&RunConfig::default().with_debug_heap(debug_heap));
+            let mut console =
+                Console::new(&RunConfig::new(Clock::virtual_time()).with_debug_heap(debug_heap));
             assert_eq!(console.eval("[(), ()]").1, "[(), ()]\n");
             assert_eq!(
                 console.eval("((), fn x -> x + 1)").1,
@@ -1394,7 +1412,7 @@ fn a_runtime_error_in_a_show_inside_a_display_fails_the_input() {
                 max_bytes: 1 << 22,
                 ..Limits::default()
             }));
-            let config = RunConfig::default()
+            let config = RunConfig::new(Clock::virtual_time())
                 .with_debug_heap(debug_heap)
                 .with_control(control);
             let mut console = Console::new(&config);
@@ -1433,7 +1451,7 @@ fn a_runtime_error_in_a_show_inside_a_display_fails_the_input() {
 #[test]
 fn a_result_is_cut_after_ten_thousand_chars() {
     eml_cli::on_the_run_thread(|| {
-        let mut console = Console::new(&RunConfig::default());
+        let mut console = Console::new(&RunConfig::new(Clock::virtual_time()));
         for input in [
             "rep : Int -> String -> <Panic> String\nrep n s = if n == 0 then s else rep (n - 1) (s ++ \"x\")",
             "data Big = | Big Int",
@@ -1464,7 +1482,7 @@ fn a_result_is_cut_after_ten_thousand_chars() {
 #[test]
 fn set_width_formats_results_at_that_width() {
     eml_cli::on_the_run_thread(|| {
-        let mut console = Console::new(&RunConfig::default());
+        let mut console = Console::new(&RunConfig::new(Clock::virtual_time()));
         let numbers = "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]";
         assert_eq!(console.eval(numbers).1, format!("{numbers}\n"));
         console.repl.set_width(30);

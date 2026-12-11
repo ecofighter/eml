@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use eml_heap::{Fault, HeapError};
+use eml_io::Clock;
 use eml_lir::Trusted;
 use eml_native::NativeMachine;
 use eml_runtime::image::{Census, Options};
@@ -94,10 +95,11 @@ fn replace_function(text: &str, head: &str, body: &str) -> String {
 /// 検査モードと速いモードの設定。workerは`workers`個で、席は`seat`である。
 fn configs(workers: usize, seat: Seat) -> [RunConfig; 2] {
     let config = || {
-        let mut config = RunConfig::default().with_control(Arc::new(Control::new(Limits {
-            workers,
-            ..Limits::default()
-        })));
+        let mut config =
+            RunConfig::new(Clock::virtual_time()).with_control(Arc::new(Control::new(Limits {
+                workers,
+                ..Limits::default()
+            })));
         config.seat = seat;
         config
     };

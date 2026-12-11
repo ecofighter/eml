@@ -15,9 +15,9 @@ mod stands {
     use std::time::Duration;
 
     use eml_heap::{Checked, Ctx, Fault, PagePin, Word};
+    use eml_io::Clock;
     use eml_sched::cells::{CANCELLED, IO_CANCELLED, WOKE};
     use eml_sched::config::Sched;
-    use eml_sched::driver::Clock;
 
     use super::super::fixtures::{
         self, Table, add_one_def, fill_def, fill_gated_def, kept, made_def, noted,
@@ -173,7 +173,7 @@ mod stands {
                 1,
                 0,
                 Sched::InOrder,
-                Clock::Virtual,
+                Clock::virtual_time(),
             )
         };
         assert_eq!(*out.lock().unwrap(), Some(Word::from_bits(42)));
@@ -223,7 +223,7 @@ mod stands {
                     1,
                     0,
                     Sched::InOrder,
-                    Clock::Virtual,
+                    Clock::virtual_time(),
                 )
             };
             let (values, at) = seen.lock().unwrap().take().unwrap();
@@ -273,7 +273,7 @@ mod stands {
                 1,
                 0,
                 Sched::InOrder,
-                Clock::Virtual,
+                Clock::virtual_time(),
             )
         };
         let (raised, w, worker, destroyed) = seen.lock().unwrap().take().unwrap();
@@ -335,7 +335,7 @@ mod stands {
                 1,
                 0,
                 Sched::Seeded(1),
-                Clock::Virtual,
+                Clock::virtual_time(),
             )
         };
         assert_eq!(*spent.lock().unwrap(), Some(true));
@@ -392,7 +392,17 @@ mod stands {
             }
         });
         // SAFETY: 代役は行のエントリと、項のヒープの配列だけを使う
-        unsafe { ran(&table, start, resume_io, 2, 1, Sched::InOrder, Clock::Real) };
+        unsafe {
+            ran(
+                &table,
+                start,
+                resume_io,
+                2,
+                1,
+                Sched::InOrder,
+                Clock::real(),
+            )
+        };
         assert_eq!(*seen.lock().unwrap(), ["200042 1", "[1, 2, 3, 4]"]);
         let ran_on = noted(200_041);
         assert_eq!(ran_on.len(), 1);
@@ -432,7 +442,7 @@ mod stands {
             job: Stand::idle(),
         };
         let config = config(1)
-            .with_clock(Clock::Real)
+            .with_clock(Clock::real())
             .with_job_budget(Duration::from_millis(20));
         let control = Arc::clone(&config.control);
         let interrupter = thread::spawn(move || {

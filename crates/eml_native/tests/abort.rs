@@ -1,6 +1,7 @@
 //! `exit`と`panic`の行が始める中断と、その地点の後始末 (docs/spec/native.md の「巻き戻しの地点」)。JITしたコードに
 //! エントリのstubを通して入るので、Miriでは流さない。
 #![cfg(not(miri))]
+use eml_io::Clock;
 use eml_lir::{Rhs, StmtKind};
 use eml_runtime::{RunConfig, Seat};
 use eml_test_support::{capture, execute};
@@ -173,7 +174,7 @@ main () =
 /// 上げた所のものである (docs/spec/native.mdの「実行の始めと終わり」)。
 #[test]
 fn an_uncaught_panic_releases_the_frames() {
-    let mut config = RunConfig::default().with_debug_heap(true);
+    let mut config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
     config.seat = Seat::Separate;
     let error = failing(&holding_handle(100201), &config);
     insta::assert_snapshot!(error, @"
@@ -210,7 +211,7 @@ main () =
             let program = eml_test_support::lir(&source);
             let host = capture();
             let out = host.output();
-            let config = RunConfig::default().with_debug_heap(debug_heap);
+            let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(debug_heap);
             let result = execute(
                 &program,
                 &eml_test_support::link(&program),
@@ -231,7 +232,7 @@ main () =
 #[test]
 fn an_uncaught_panic_runs_the_destructors_of_its_frames_once() {
     for (debug_heap, tag) in [(true, 100202), (false, 100203)] {
-        let config = RunConfig::default().with_debug_heap(debug_heap);
+        let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(debug_heap);
         let error = failing(&holding_handle(tag), &config);
         assert!(error.starts_with("panicked: boom"), "{error}");
         assert_eq!(rs_frees(tag), 1, "{debug_heap}");

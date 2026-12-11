@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use eml_cabi::Linked;
 use eml_heap::{Buffering, Control, Ctx, Fast, StdHost, Word};
+use eml_io::Clock;
 use eml_lir::Trusted;
 use eml_native::{Arg, NativeMachine};
 use eml_runtime::image::{Door, Entrances, Options};
@@ -89,7 +90,7 @@ pub fn interrupting_host(control: &Arc<Control>) -> (HostRef, Arc<Mutex<Vec<u8>>
 }
 
 pub fn machine() -> NativeMachine {
-    NativeMachine::new(&RunConfig::default(), host())
+    NativeMachine::new(&RunConfig::new(Clock::virtual_time()), host())
 }
 
 pub use eml_test_support::options;
@@ -117,14 +118,19 @@ pub fn clif(text: &str, function: &str) -> String {
 
 /// `clif`と同じだが、プログラムのCの関数を`linked`でつなぐ。
 pub fn clif_linked(text: &str, function: &str, linked: &Linked) -> String {
-    clif_with(&RunConfig::default(), text, function, linked)
+    clif_with(
+        &RunConfig::new(Clock::virtual_time()),
+        text,
+        function,
+        linked,
+    )
 }
 
 /// 検査モードのマシンでの`clif`。検査モードの下ろし方のCLIFである。
 pub fn clif_checked(text: &str, function: &str) -> String {
     let program = program(text);
     clif_with(
-        &RunConfig::default().with_debug_heap(true),
+        &RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
         text,
         function,
         &eml_test_support::link(&program),
@@ -279,7 +285,7 @@ fn run_stand_in<V>(
     };
     let image = machine.image().expect("a program is loaded");
     // 代役はマシンと同じ分かれた席で、runが始めるworker 0のスレッドで動く
-    let mut config = RunConfig::default();
+    let mut config = RunConfig::new(Clock::virtual_time());
     config.seat = eml_runtime::Seat::Separate;
     // SAFETY: `trampoline`は代役を呼ぶだけで、代役は`StandIn`の約束を守る。`stand`はrunの間生きていて、`trampoline`
     // だけがそれを使う
@@ -299,7 +305,7 @@ fn run_stand_in<V>(
 /// 作り、速いコードを下ろす。
 fn loaded(text: &str) -> NativeMachine {
     let program = program(text);
-    let mut machine = NativeMachine::new(&RunConfig::default(), host());
+    let mut machine = NativeMachine::new(&RunConfig::new(Clock::virtual_time()), host());
     machine
         .load(&program, &eml_test_support::link(&program))
         .unwrap_or_else(|error| panic!("{error:?}"));
@@ -406,11 +412,11 @@ pub fn agree_lowered(text: &str) {
 /// 速いモードのrunの終了コードか誤りの文を返す。
 pub fn agree_on(text: &str, host: impl Fn() -> HostRef) -> Result<Option<i64>, String> {
     let program = program(text);
-    let checked = RunConfig::default().with_debug_heap(true);
+    let checked = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
     let checked = execute_linked(&program, &checked, host())
         .map(|finished| finished.exit)
         .map_err(|error| error.to_string());
-    let fast = execute_linked(&program, &RunConfig::default(), host())
+    let fast = execute_linked(&program, &RunConfig::new(Clock::virtual_time()), host())
         .map(|finished| finished.exit)
         .map_err(|error| error.to_string());
     assert_eq!(fast, checked, "result and exit code");
@@ -430,7 +436,11 @@ pub fn native_source(source: &str) -> (String, Result<Option<i64>, String>) {
 fn ended(program: &Trusted) -> (String, Result<Option<i64>, String>) {
     let host = capture();
     let out = host.output();
-    let finished = execute_linked(program, &RunConfig::default(), host.into_ref());
+    let finished = execute_linked(
+        program,
+        &RunConfig::new(Clock::virtual_time()),
+        host.into_ref(),
+    );
     (
         out.contents(),
         finished
@@ -443,11 +453,15 @@ fn ended(program: &Trusted) -> (String, Result<Option<i64>, String>) {
 fn agree_program(program: &Trusted) {
     let checked_host = capture();
     let checked_out = checked_host.output();
-    let checked_config = RunConfig::default().with_debug_heap(true);
+    let checked_config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
     let checked = execute_linked(program, &checked_config, checked_host.into_ref());
     let host = capture();
     let out = host.output();
-    let fast = execute_linked(program, &RunConfig::default(), host.into_ref());
+    let fast = execute_linked(
+        program,
+        &RunConfig::new(Clock::virtual_time()),
+        host.into_ref(),
+    );
     assert_eq!(out.contents(), checked_out.contents(), "stdout");
     assert_eq!(
         fast.map(|finished| finished.exit)
@@ -494,7 +508,7 @@ pub fn unverified(text: &str) -> Trusted {
 fn run_checked(program: &Trusted) -> (String, Result<Finished, RuntimeError>) {
     let host = capture();
     let out = host.output();
-    let config = RunConfig::default().with_debug_heap(true);
+    let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
     let result = execute_linked(program, &config, host.into_ref());
     (out.contents(), result)
 }
@@ -546,7 +560,11 @@ fn run_both(program: &Trusted) -> (String, Result<RunStats, RuntimeError>) {
     if result.is_ok() {
         let host = capture();
         let fast_out = host.output();
-        let fast = execute_linked(program, &RunConfig::default(), host.into_ref());
+        let fast = execute_linked(
+            program,
+            &RunConfig::new(Clock::virtual_time()),
+            host.into_ref(),
+        );
         assert_eq!(fast.map(|_| ()), Ok(()), "the fast mode failed");
         assert_eq!(
             fast_out.contents(),
@@ -641,7 +659,10 @@ pub fn run<'a>(sources: impl Into<Sources<'a>>) -> (String, Result<(), RuntimeEr
 
 /// `run`と同じく流し、検査モードの`RunStats`を返す。
 pub fn run_stats<'a>(sources: impl Into<Sources<'a>>) -> (String, Result<RunStats, RuntimeError>) {
-    execute(&lir(sources), &RunConfig::default().with_debug_heap(true))
+    execute(
+        &lir(sources),
+        &RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
+    )
 }
 
 /// LIRを`config`のネイティブのコードで、`capture()`のHostに流す。速いモードは数えないので、その`RunStats`は既定の

@@ -1233,12 +1233,13 @@ mod tests {
 
     use eml_heap::{Control, IoWaker, Limits};
 
+    use eml_io::Clock;
     use eml_steps::idle::Effect as IdleEffect;
     use eml_steps::slot::Leave;
 
     use super::{Cause, Parked, Run, Stopped};
     use crate::cells::HostBin;
-    use crate::driver::Clock;
+    use crate::driver::RunClock;
     use crate::error::RunFault;
 
     struct Panics;
@@ -1296,7 +1297,12 @@ mod tests {
             workers: 1,
             ..Limits::default()
         }));
-        let run = Run::separate(control, 1, Clock::Real.start(), Some(Arc::new(Panics)));
+        let run = Run::separate(
+            control,
+            1,
+            RunClock::start(Clock::real()),
+            Some(Arc::new(Panics)),
+        );
         let counts = Arc::new(Counts::default());
         run.publish(0, Arc::new(Panics), bin());
         run.publish(1, counts.clone(), bin());
@@ -1330,7 +1336,7 @@ mod tests {
             workers: 2,
             ..Limits::default()
         }));
-        let run = Run::separate(control, 2, Clock::Real.start(), None);
+        let run = Run::separate(control, 2, RunClock::start(Clock::real()), None);
         run.roam(1).unwrap();
         assert_eq!(
             run.roam(1),
@@ -1410,7 +1416,7 @@ mod tests {
             workers: 2,
             ..Limits::default()
         }));
-        let run = Run::new(control, 2, Clock::Real.start());
+        let run = Run::new(control, 2, RunClock::start(Clock::real()));
         run.joined(1, 0, 1, unit_value());
         assert_eq!(
             run.take_stop(),
@@ -1434,7 +1440,7 @@ mod tests {
             workers: 2,
             ..Limits::default()
         }));
-        let run = Run::separate(control, 1, Clock::Real.start(), None);
+        let run = Run::separate(control, 1, RunClock::start(Clock::real()), None);
         let (serial, _) = run.push(0, join_job(), true).unwrap();
         assert_eq!(take_in_turn(&run, 1, 0), serial);
         assert!(matches!(
@@ -1453,7 +1459,7 @@ mod tests {
             workers: 2,
             ..Limits::default()
         }));
-        let run = Run::new(control, 2, Clock::Real.start());
+        let run = Run::new(control, 2, RunClock::start(Clock::real()));
         let (serial, _) = run.push(0, join_job(), true).unwrap();
         assert_eq!(take_in_turn(&run, 1, 0), serial);
         assert!(matches!(run.state(0).join_begin(serial), Join::Waiting));
@@ -1478,7 +1484,7 @@ mod tests {
             workers: 2,
             ..Limits::default()
         }));
-        let run = Run::new(control, 2, Clock::Real.start());
+        let run = Run::new(control, 2, RunClock::start(Clock::real()));
         let serial = 1;
         run.send(
             1,
@@ -1509,7 +1515,7 @@ mod tests {
             workers: 3,
             ..Limits::default()
         }));
-        let run = Run::separate(control, 2, Clock::Real.start(), None);
+        let run = Run::separate(control, 2, RunClock::start(Clock::real()), None);
         assert!(matches!(run.park(2).unwrap(), Parked::Slept { .. }));
         assert!(run.state(2).sleeps());
         // worker 1は`Roam`にいる。それでもすべての欄を終え、その`leave`には`Stranded`が返る
@@ -1535,7 +1541,7 @@ mod tests {
             workers: 3,
             ..Limits::default()
         }));
-        let run = Run::separate(control, 2, Clock::Real.start(), None);
+        let run = Run::separate(control, 2, RunClock::start(Clock::real()), None);
         let (serial, _) = run.push(0, join_job(), true).unwrap();
         // worker 1が走査の訪問でjoinの仕事を取る
         run.roam(1).unwrap();
@@ -1562,8 +1568,8 @@ mod tests {
         use std::time::Duration;
 
         let control = Arc::new(Control::new(Limits::default()));
-        let run =
-            Run::new(control, 2, Clock::Virtual.start()).with_io(None, Duration::from_secs(1));
+        let run = Run::new(control, 2, RunClock::start(Clock::virtual_time()))
+            .with_io(None, Duration::from_secs(1));
         let ms = Duration::from_millis;
         assert_eq!(run.job_wait(ms(10)), ms(1000));
         assert_eq!(run.job_wait(ms(400)), ms(610));

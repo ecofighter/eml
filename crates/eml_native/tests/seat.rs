@@ -6,9 +6,9 @@
 
 use std::sync::Arc;
 
+use eml_io::Clock;
 use eml_native::NativeMachine;
 use eml_runtime::RunConfig;
-use eml_sched::driver::Clock;
 use eml_sched::{Control, Limits};
 use eml_test_support::{RecordingHost, capture, link, on_run_thread, options};
 
@@ -39,9 +39,7 @@ fn a_separate_machine_runs_twice() {
         let program = eml_test_support::lir(SLEEP);
         let host = capture();
         let out = host.output();
-        let config = RunConfig::default()
-            .with_control(control())
-            .with_clock(Clock::Real);
+        let config = RunConfig::new(Clock::real()).with_control(control());
         let mut machine = NativeMachine::new(&config, host.into_ref());
         let entry = machine.load(&program, &link(&program)).unwrap();
         for _ in 0..2 {
@@ -63,7 +61,7 @@ fn each_run_of_a_machine_starts_its_virtual_clock_at_zero() {
         let program = eml_test_support::lir(SLEEP);
         let host = capture();
         let out = host.output();
-        let config = RunConfig::default()
+        let config = RunConfig::new(Clock::virtual_time())
             .with_control(control())
             .with_signals(vec![eml_sched::driver::VirtualSignal {
                 at_ms: 15,
@@ -90,7 +88,7 @@ fn worker_0_is_a_spawned_thread_in_a_separate_run() {
         eml_native::execute(
             &program,
             &link(&program),
-            &RunConfig::default(),
+            &RunConfig::new(Clock::virtual_time()),
             host.host_ref(),
             options(),
         )

@@ -216,7 +216,7 @@ fn execute_in(
 ) -> Ran {
     let host = host_for(path, root);
     let (out, err, files) = (host.output(), host.errors(), host.written());
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::virtual_time())
         .with_debug_heap(debug_heap)
         .with_control(Arc::new(Control::new(Limits {
             workers,
@@ -226,7 +226,7 @@ fn execute_in(
         .with_sched(sched)
         .with_signals(marks.signals.clone());
     let config = if marks.real_clock {
-        config.with_clock(Clock::Real)
+        config.with_clock(Clock::real())
     } else {
         config
     };

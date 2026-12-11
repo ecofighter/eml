@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use eml_heap::{Buffering, Fast, StdHost};
+use eml_io::Clock;
 use eml_runtime::image::{Census, Door, Entrances, Image, NO_EFFECT, Options, Slice};
 use eml_runtime::run::run;
 use eml_runtime::{Finished, HostRef, RunConfig, RunFault, RuntimeError, Seat, Thunk, entries};
@@ -96,7 +97,7 @@ unsafe extern "C" fn leaking(ctx: *mut std::ffi::c_void, _entry: *const u8, _arg
 unsafe extern "C" fn nothing(_ctx: *mut std::ffi::c_void, _entry: *const u8, _argv: *mut u64) {}
 
 fn separate() -> RunConfig {
-    let mut config = RunConfig::default();
+    let mut config = RunConfig::new(Clock::virtual_time());
     config.seat = Seat::Separate;
     config
 }
@@ -133,7 +134,12 @@ unsafe extern "C" fn leak_and_exit(ctx: *mut std::ffi::c_void, _entry: *const u8
 /// 表の4行目: 誤りなく止まったworkerと終了コードのrunは、その終了コードで成功し、終わりの検査をしない。
 #[test]
 fn an_exit_ends_the_run_without_a_check() {
-    let finished = run_on(leak_and_exit, &RunConfig::default(), host()).unwrap();
+    let finished = run_on(
+        leak_and_exit,
+        &RunConfig::new(Clock::virtual_time()),
+        host(),
+    )
+    .unwrap();
     assert_eq!(finished.exit, Some(3));
 }
 
@@ -141,7 +147,7 @@ fn an_exit_ends_the_run_without_a_check() {
 /// ループが根の項を開く前に読む。
 #[test]
 fn a_stop_of_the_scheduler_names_native_code() {
-    let config = RunConfig::default();
+    let config = RunConfig::new(Clock::virtual_time());
     config.control.interrupt();
     assert_eq!(
         run_on(leaking, &config, host()),
@@ -190,7 +196,11 @@ mod fatal {
     #[test]
     fn the_halting_workers_error_is_the_runs() {
         assert_eq!(
-            run_on(leak_and_abort, &RunConfig::default(), host()),
+            run_on(
+                leak_and_abort,
+                &RunConfig::new(Clock::virtual_time()),
+                host()
+            ),
             Err(native_fault(RunFault::Internal(
                 "an abort reached the bottom of the task"
             )))
@@ -251,7 +261,11 @@ mod fatal {
         let flushes = Arc::new(AtomicUsize::new(0));
         let host = HostRef::new(Arc::new(Flushes(Arc::clone(&flushes))));
         assert_eq!(
-            run_on(leave_a_foreign_and_panic, &RunConfig::default(), host),
+            run_on(
+                leave_a_foreign_and_panic,
+                &RunConfig::new(Clock::virtual_time()),
+                host
+            ),
             Err(native_fault(RunFault::Internal("a runtime entry panicked")))
         );
         assert_eq!(flushes.load(Ordering::Relaxed), 1);
@@ -325,7 +339,11 @@ mod fatal {
         let buffered = Arc::new(Buffered::default());
         let host = HostRef::new(Arc::clone(&buffered) as Arc<dyn Host>);
         assert_eq!(
-            run_on(print_and_panic, &RunConfig::default(), host),
+            run_on(
+                print_and_panic,
+                &RunConfig::new(Clock::virtual_time()),
+                host
+            ),
             Err(native_fault(RunFault::Internal("a runtime entry panicked")))
         );
         assert_eq!(*buffered.written.lock().unwrap(), b"buffered\n");

@@ -18,11 +18,11 @@ use eml_heap::{
     Checked, Completion, Control, Ctx, Done, HandleBin, IoDriver, IoHandle, IoWaker, Op, OpKey,
     PagePin, PipePair, RawResource, Stop, Submit, Word, layout,
 };
+use eml_io::Clock;
 use eml_io::Doorbell;
 use eml_sched::cells::{self, CellRef, IoWork, JobSource, WOKE, Woken};
 use eml_sched::config::{RunConfig, Seat};
 use eml_sched::core::WorkerCore;
-use eml_sched::driver::Clock;
 use eml_sched::error::{KEPT_PENDING, RunFault};
 use eml_sched::exec::{Env, Exec, Halt, Place, Workers};
 use eml_sched::fork;
@@ -474,7 +474,7 @@ fn a_leaving_worker_wakes_a_sleeping_peer() {
             _ => unreachable!("worker 0 stops in main and nothing else runs"),
         }
     };
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::virtual_time())
         .with_control(control(2))
         .with_doorbell(Doorbell::new().unwrap());
     let (done, watched) = mpsc::channel::<()>();
@@ -999,7 +999,7 @@ fn a_driver_left_pending_is_dropped_before_the_heaps() {
         inner: scripts,
         after: &after,
     };
-    let config = RunConfig::default().with_control(control(1));
+    let config = RunConfig::new(Clock::virtual_time()).with_control(control(1));
     let outcome = run_config(&wrapped, &config, Some(driver));
     assert_eq!(
         outcome.stop,
@@ -1576,7 +1576,10 @@ fn a_foreign_end_fails_a_run_waiting_on_a_pinned_job() {
         shared: pool.clone(),
         bin: Arc::default(),
     });
-    a_foreign_end_with_a_pinned_job(&RunConfig::default().with_control(control(1)), Some(driver));
+    a_foreign_end_with_a_pinned_job(
+        &RunConfig::new(Clock::virtual_time()).with_control(control(1)),
+        Some(driver),
+    );
     assert!(pool.quiesced.load(Ordering::SeqCst));
     for thread in std::mem::take(&mut *pool.threads.lock().unwrap()) {
         thread.join().unwrap();
@@ -1588,9 +1591,8 @@ fn a_foreign_end_fails_a_run_waiting_on_a_pinned_job() {
 #[test]
 #[cfg_attr(miri, ignore = "the real driver makes OS calls Miri does not support")]
 fn a_foreign_end_fails_a_run_waiting_on_a_pinned_job_on_another_worker() {
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::real())
         .with_control(control(2))
-        .with_clock(Clock::Real)
         .with_job_budget(Duration::from_millis(5));
     a_foreign_end_with_a_pinned_job(&config, None);
 }

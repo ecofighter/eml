@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use eml_heap::{Buffering, Ctx, Fast, Kind, MaskItem, Mode, StdHost, Word, layout};
+use eml_io::Clock;
 use eml_runtime::image::{
     Census, DATUM_BIG_INT, DATUM_EFFECT, DATUM_FLOAT, DATUM_MASK, DATUM_STRING, DatumRow, Door,
     Entrances, FnRow, Image, MaskRow, NO_EFFECT, NO_FILE, Options, SiteRow, Slice, Str, mask_bytes,
@@ -78,7 +79,7 @@ fn run_with(
             argv,
             result_rc,
             options,
-            &RunConfig::default(),
+            &RunConfig::new(Clock::virtual_time()),
         )
     })
 }
@@ -176,7 +177,7 @@ fn run_checked_here(
         run::<Checked>(
             &eml_runtime::loads::Loads::one(&empty()),
             &entrances,
-            &RunConfig::default(),
+            &RunConfig::new(Clock::virtual_time()),
             host(),
             Options::default(),
             None,
@@ -282,7 +283,7 @@ unsafe extern "C" fn note_stack(ctx: *mut std::ffi::c_void, _entry: *const u8, a
 
 /// 分かれた席の設定。worker 0はrunが始めるスレッドで動く。
 fn separate() -> RunConfig {
-    let mut config = RunConfig::default();
+    let mut config = RunConfig::new(Clock::virtual_time());
     config.seat = Seat::Separate;
     config
 }

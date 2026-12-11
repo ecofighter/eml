@@ -9,8 +9,9 @@ use std::sync::Arc;
 use std::thread::ThreadId;
 
 use eml_gui::{Backend, Script, stub};
+use eml_io::Clock;
 use eml_runtime::{Finished, RunConfig, RuntimeError};
-use eml_sched::driver::{Clock, Signal, VirtualSignal};
+use eml_sched::driver::{Signal, VirtualSignal};
 use eml_sched::park::{DefaultPark, ParkFactory};
 use eml_sched::{Control, Limits};
 use eml_test_support::{RecordingHost, link, on_run_thread, options};
@@ -58,7 +59,7 @@ fn run(
     workers: usize,
 ) -> (Vec<String>, Vec<String>, Result<Finished, RuntimeError>) {
     let control = limits(workers);
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::virtual_time())
         .with_control(Arc::clone(&control))
         .with_main_park(gui_park(script, &control));
     let (lines, transcript, result) = run_with(src, config);
@@ -449,7 +450,7 @@ main () = Gui.run (app \"wait\")
 ",
         );
         let control = limits(1);
-        let config = RunConfig::default()
+        let config = RunConfig::new(Clock::virtual_time())
             .with_control(Arc::clone(&control))
             .with_main_park(gui_park("click 9:9\n", &control))
             .with_signals(vec![VirtualSignal {
@@ -542,8 +543,10 @@ main () =
     | Err e -> println (show e)
 ",
         );
-        let (lines, transcript, result) =
-            run_with(&src, RunConfig::default().with_control(limits(1)));
+        let (lines, transcript, result) = run_with(
+            &src,
+            RunConfig::new(Clock::virtual_time()).with_control(limits(1)),
+        );
         let finished = finished(result);
         assert_eq!(
             texts(&lines),
@@ -595,8 +598,7 @@ main () =
     | None -> println \"eof\"
 ";
         let control = limits(1);
-        let config = RunConfig::default()
-            .with_clock(Clock::Real)
+        let config = RunConfig::new(Clock::real())
             .with_control(Arc::clone(&control))
             .with_main_park(gui_park("", &control));
         // 測るのはrunだけである。JITのコンパイルを含めないように、読み込みの後で測り始める
@@ -638,11 +640,11 @@ main () =
   Async.await p
 ";
         let control = limits(2);
-        let gui = RunConfig::default()
+        let gui = RunConfig::new(Clock::virtual_time())
             .with_control(Arc::clone(&control))
             .with_main_park(gui_park("", &control));
         let (gui_lines, transcript, gui_result) = run_with(src, gui);
-        let default = RunConfig::default()
+        let default = RunConfig::new(Clock::virtual_time())
             .with_control(limits(2))
             .with_main_park(Arc::new(|| Box::new(DefaultPark)));
         let (default_lines, _, default_result) = run_with(src, default);
@@ -777,8 +779,7 @@ main () =
 ",
             );
             let control = limits(2);
-            let config = RunConfig::default()
-                .with_clock(Clock::Real)
+            let config = RunConfig::new(Clock::real())
                 .with_control(Arc::clone(&control))
                 .with_main_park(gui_park("close 1:0\nquit\n", &control));
             let (lines, transcript, result) = run_with(&src, config);

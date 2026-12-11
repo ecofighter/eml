@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use eml_heap::{ArithFault, Fault, HeapError};
+use eml_io::Clock;
 use eml_lir::Trusted;
 use eml_native::{LoadError, Loaded, NativeSession};
 use eml_runtime::image::Census;
@@ -33,8 +34,8 @@ fn entry$main() -> unit {
 /// 検査モードと速いモードの設定。設定はrunの止めるビットを持つので、テストごとに作る。
 fn configs() -> [RunConfig; 2] {
     [
-        RunConfig::default().with_debug_heap(true),
-        RunConfig::default(),
+        RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
+        RunConfig::new(Clock::virtual_time()),
     ]
 }
 
@@ -164,8 +165,10 @@ fn f(n.0: int) -> unit {
 }
 ",
         );
-        let (mut session, loaded, _) =
-            loaded(&RunConfig::default().with_debug_heap(true), &program);
+        let (mut session, loaded, _) = loaded(
+            &RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
+            &program,
+        );
         ok(session.run(loaded));
         ok(session.run(loaded));
         assert!(session.is_usable());
@@ -584,7 +587,7 @@ grow k s = if k == 0 then s else grow (k - 1) (s ++ s)
                     max_bytes: 16 << 20,
                     ..Limits::default()
                 }));
-                let config = RunConfig::default()
+                let config = RunConfig::new(Clock::virtual_time())
                     .with_debug_heap(debug_heap)
                     .with_control(Arc::clone(&control));
                 let (mut session, loaded, out) = loaded(&config, &programs[0]);
@@ -741,8 +744,10 @@ fn third() -> unit {
     );
     let stats = |programs: &[&Trusted]| {
         let host = capture();
-        let mut session =
-            NativeSession::new(&RunConfig::default().with_debug_heap(true), host.into_ref());
+        let mut session = NativeSession::new(
+            &RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
+            host.into_ref(),
+        );
         let mut last = None;
         for program in programs {
             let loaded = extend(&mut session, program).unwrap();
@@ -838,7 +843,7 @@ fn second() -> unit {
     );
     on_run_thread(|| {
         let control = Arc::new(Control::new(Limits::default()));
-        let config = RunConfig::default()
+        let config = RunConfig::new(Clock::virtual_time())
             .with_debug_heap(true)
             .with_control(Arc::clone(&control));
         let (mut session, first, _) = loaded(&config, &program(EXIT));
@@ -1221,7 +1226,7 @@ fn shown() -> tobj {
     ];
     on_run_thread(|| {
         for entry in entries {
-            let config = RunConfig::default().with_debug_heap(true);
+            let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(true);
             let (mut session, loaded, out) = loaded(&config, &program(entry));
             // SAFETY: P4を破るが、検査モードは写す前に種類を確かめて`WrongKind`で止めるので、文字列でない語を読まない
             let error = unsafe { session.run_shown(loaded, 10) }.unwrap_err();
@@ -1293,7 +1298,8 @@ fn two() -> int {
             assert_eq!(symbols(&session, 1), ["f:entry$two", "f:two"]);
             assert_eq!(session.close(Census::Check), Ok(()));
         }
-        let mut session = NativeSession::new(&RunConfig::default(), capture().into_ref());
+        let mut session =
+            NativeSession::new(&RunConfig::new(Clock::virtual_time()), capture().into_ref());
         extend(&mut session, &program(first)).unwrap();
         assert!(session.origins().is_empty());
         assert_eq!(session.close(Census::Check), Ok(()));

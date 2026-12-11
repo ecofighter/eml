@@ -30,6 +30,8 @@ pub use hosts::{Capture, CaptureHost, Written, capture_host, join_child_path};
 #[cfg(feature = "run")]
 use eml_clink::{Linked, Linker};
 #[cfg(feature = "run")]
+use eml_io::Clock;
+#[cfg(feature = "run")]
 use eml_runtime::image::{Census, Options};
 #[cfg(feature = "run")]
 use eml_sched::HostRef;
@@ -403,7 +405,7 @@ pub fn run_stats_on<'a>(
 /// 設定を使い回すと前の実行で立ったビットで次の実行が止まる。そのため実行ごとに作る。
 #[cfg(feature = "run")]
 fn checked() -> RunConfig {
-    RunConfig::default().with_debug_heap(true)
+    RunConfig::new(Clock::virtual_time()).with_debug_heap(true)
 }
 
 /// 出力をメモリに捕まえ、相対パスをカレントディレクトリを基準にする Host。

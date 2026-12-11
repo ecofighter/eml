@@ -4,9 +4,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use eml_heap::{Control, Limits};
-use eml_io::Doorbell;
+use eml_io::{Clock, Doorbell};
 
-use crate::driver::{Clock, JOB_QUIESCE_LIMIT, VirtualSignal};
+use crate::driver::{JOB_QUIESCE_LIMIT, VirtualSignal};
 use crate::park::ParkFactory;
 
 /// 実行の仕事の回数と、同時に生きていたヒープの物体の数の最大。検査モードだけで数える。
@@ -184,10 +184,10 @@ pub struct RunConfig {
     pub control: Arc<Control>,
     /// タスクを切り替える方針。既定は列の順に動かす`Sched::InOrder`である。
     pub sched: Sched,
-    /// タイマーが使う時計。既定はすべてのタスクが待つときにだけ進む `Clock::Virtual` である。
+    /// タイマーが使う時計。`RunConfig::new`で選ぶ。
     pub clock: Clock,
     /// 監視のスレッドを起こす自己パイプ。シグナルのハンドラと同じものを渡す。既定はなしで、監視のスレッドは刻みで
-    /// シグナルを見に行く。`Clock::Real`のrunとworkerを2つ以上持てるrunに渡すと、runの始めに監視のスレッドが
+    /// シグナルを見に行く。本物の時計のrunとworkerを2つ以上持てるrunに渡すと、runの始めに監視のスレッドが
     /// 起きる。そのため、止める語を立てる者は時計によらず自己パイプも鳴らす
     /// (docs/spec/scheduler.mdの「シグナルと監視のスレッド」)。
     pub doorbell: Option<Arc<Doorbell>>,
@@ -204,9 +204,9 @@ pub struct RunConfig {
     pub main_park: Option<ParkFactory>,
 }
 
-// `Control` は `Default` を持たないので、手で書く
-impl Default for RunConfig {
-    fn default() -> RunConfig {
+impl RunConfig {
+    /// `clock`で始める設定。ほかの欄は各欄の説明にある既定である。時計に既定はないので`Default`は持たない。
+    pub fn new(clock: Clock) -> RunConfig {
         RunConfig {
             debug_heap: false,
             load_only: false,
@@ -215,7 +215,7 @@ impl Default for RunConfig {
             prof: None,
             control: Arc::new(Control::new(Limits::default())),
             sched: Sched::InOrder,
-            clock: Clock::Virtual,
+            clock,
             doorbell: None,
             signals: Vec::new(),
             job_budget: JOB_QUIESCE_LIMIT,
@@ -223,9 +223,7 @@ impl Default for RunConfig {
             main_park: None,
         }
     }
-}
 
-impl RunConfig {
     pub fn with_debug_heap(mut self, debug_heap: bool) -> RunConfig {
         self.debug_heap = debug_heap;
         self

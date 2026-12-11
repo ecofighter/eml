@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::thread::ThreadId;
 
 use eml_gui::stub;
+use eml_io::Clock;
 use eml_runtime::gui::Backend;
 use eml_runtime::{Finished, RunConfig, RuntimeError};
 #[cfg(all(
@@ -108,13 +109,12 @@ main () = Async.scope (fn _ ->
         let native = |src: &str| {
             let control = limits(1);
             let interrupt = Arc::clone(&control);
-            let config =
-                RunConfig::default()
-                    .with_control(control)
-                    .with_main_park(eml_runtime::gui::park(
-                        Backend::Native,
-                        Arc::new(move || interrupt.interrupt()),
-                    ));
+            let config = RunConfig::new(Clock::virtual_time())
+                .with_control(control)
+                .with_main_park(eml_runtime::gui::park(
+                    Backend::Native,
+                    Arc::new(move || interrupt.interrupt()),
+                ));
             run_with(&with_app(src), config)
         };
 
@@ -148,13 +148,12 @@ fn assert_the_native_backend_is_made_only_when_a_run_asks_for_a_gui(error: &str)
     let native = |src: &str| {
         let control = limits(1);
         let interrupt = Arc::clone(&control);
-        let config =
-            RunConfig::default()
-                .with_control(control)
-                .with_main_park(eml_runtime::gui::park(
-                    Backend::Native,
-                    Arc::new(move || interrupt.interrupt()),
-                ));
+        let config = RunConfig::new(Clock::virtual_time())
+            .with_control(control)
+            .with_main_park(eml_runtime::gui::park(
+                Backend::Native,
+                Arc::new(move || interrupt.interrupt()),
+            ));
         run_with(src, config)
     };
     let plain = "\
@@ -164,7 +163,7 @@ main () =
   Async.run_on_main (fn () -> println \"pinned\")
 ";
     let (lines, _, result) = native(plain);
-    let default = RunConfig::default()
+    let default = RunConfig::new(Clock::virtual_time())
         .with_control(limits(1))
         .with_main_park(Arc::new(|| Box::new(DefaultPark)));
     let (_, _, default_result) = run_with(plain, default);

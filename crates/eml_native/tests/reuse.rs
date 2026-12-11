@@ -5,6 +5,7 @@
 #![cfg(not(miri))]
 use eml_heap::rc::LOCAL_MAX;
 use eml_heap::{Ctx, Fast, Kind, Token, Word, layout};
+use eml_io::Clock;
 use eml_native::Arg;
 use eml_runtime::{RunConfig, RunStats};
 use eml_test_support::{capture, execute, link};
@@ -1019,7 +1020,7 @@ fn a_live_token_is_dropped_on_exit() {
     for debug_heap in [true, false] {
         let host = capture();
         let out = host.output();
-        let config = RunConfig::default().with_debug_heap(debug_heap);
+        let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(debug_heap);
         let finished = execute(&program, &link(&program), &config, host.into_ref())
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!((finished.exit, out.contents()), (Some(3), String::new()));

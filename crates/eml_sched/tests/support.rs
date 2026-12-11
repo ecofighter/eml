@@ -19,6 +19,7 @@ use eml_heap::{
     Buffering, Checked, Completion, Control, Ctx, Done, HandleBin, HostRef, IoDriver, IoHandle,
     IoWaker, Limits, Mode, Op, OpKey, Owners, PipePair, RawResource, StdHost, Submit, Word,
 };
+use eml_io::Clock;
 use eml_sched::cells::{self, CellRef, JobSource, Made, Outcome as Finish};
 use eml_sched::config::{RunConfig, Seat};
 use eml_sched::core::WorkerCore;
@@ -83,7 +84,7 @@ pub fn run_with<W: Workers>(
     control: &Arc<Control>,
     owners: &Owners,
 ) -> Outcome<W::Retired> {
-    let config = RunConfig::default().with_control(control.clone());
+    let config = RunConfig::new(Clock::virtual_time()).with_control(control.clone());
     // SAFETY: このファイルの頭の約束による。
     unsafe {
         sequence::run(
@@ -106,7 +107,7 @@ pub fn separate<W: Workers>(
     control: &Arc<Control>,
     park: Option<ParkFactory>,
 ) -> Outcome<W::Retired> {
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::virtual_time())
         .with_control(control.clone())
         .with_seat(Seat::Separate);
     let config = match park {

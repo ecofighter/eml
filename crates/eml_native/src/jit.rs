@@ -1676,6 +1676,7 @@ pub fn execute_with(
 mod tests {
     use cranelift_module::Module;
     use eml_cabi::Linked;
+    use eml_io::Clock;
     use eml_lir::Trusted;
     use eml_runtime::RunConfig;
     use eml_runtime::mode::{Checked, Engine, Fast};
@@ -1736,13 +1737,16 @@ fn entry$main() -> unit {
 
     #[test]
     fn a_load_declares_only_the_entries_its_code_names() {
-        let machine = loaded(EMPTY, &RunConfig::default());
+        let machine = loaded(EMPTY, &RunConfig::new(Clock::virtual_time()));
         assert_eq!(declared(&machine), named(&machine));
         assert_eq!(
             declared(&machine),
             ["eml_rt_failed", "eml_rt_pap", "eml_rt_safepoint"]
         );
-        let checked = loaded(EMPTY, &RunConfig::default().with_debug_heap(true));
+        let checked = loaded(
+            EMPTY,
+            &RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
+        );
         assert_eq!(declared(&checked), named(&checked));
     }
 
@@ -1767,7 +1771,7 @@ fn entry$main() -> unit {
   return ()
 }
 ";
-        let machine = loaded(text, &RunConfig::default());
+        let machine = loaded(text, &RunConfig::new(Clock::virtual_time()));
         for function in ["add", "entry$main"] {
             let clif = &machine.clif[function];
             assert!(!clif.contains("%eml_rt_pap"), "{function}: {clif}");

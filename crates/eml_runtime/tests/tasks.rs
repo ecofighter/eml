@@ -7,6 +7,7 @@ mod fatal {
     use std::sync::Arc;
 
     use eml_heap::{Buffering, Ctx, StdHost};
+    use eml_io::Clock;
     use eml_runtime::image::{Door, Entrances, Image, NO_EFFECT, Options, Slice};
     use eml_runtime::mode::{Checked, Engine, Fast};
     use eml_runtime::run::run;
@@ -92,7 +93,7 @@ mod fatal {
             run::<M>(
                 &eml_runtime::loads::Loads::one(&image),
                 &entrances,
-                &RunConfig::default(),
+                &RunConfig::new(Clock::virtual_time()),
                 host(),
                 Options::default(),
                 None,

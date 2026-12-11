@@ -55,7 +55,7 @@ impl Carried {
     /// セッションの最初のrunに渡すもの。`config.clock`で始めた時計と、空のgenerationである。
     pub fn new(config: &RunConfig) -> Carried {
         Carried {
-            clock: config.clock.start(),
+            clock: RunClock::start(config.clock),
             generations: Vec::new(),
         }
     }
@@ -267,7 +267,7 @@ pub unsafe fn run<W: Workers>(workers: &W, start: Start<'_>) -> Outcome<W::Retir
     let (clock, generations) = match (&injected, session) {
         (Some(_), _) => (RunClock::Injected, Vec::new()),
         (None, Some(Carried { clock, generations })) => (clock, generations),
-        (None, None) => (config.clock.start(), Vec::new()),
+        (None, None) => (RunClock::start(config.clock), Vec::new()),
     };
     // OSのシグナルを待つタスクへ中継するのは、本物の時計のrunだけである。テストのdriverと渡されたdriverのrunでは、見張り
     // の語は0のままで、OSのシグナルは既定の動きをする (docs/spec/scheduler.mdの「シグナルと監視のスレッド」)

@@ -1,6 +1,7 @@
 //! パイプライン全体を通した出どころの表 (docs/spec/native.mdの「出どころの表」)。`.em`のテキストを`eml_test_support`で
 //! LIRにし、表を求めたマシンに読み込み、表の点を読む。コードは動かさない。
 #![cfg(not(miri))]
+use eml_io::Clock;
 use eml_lir::{Rhs, StmtKind, Trusted};
 use eml_native::{Callee, NativeMachine, Point, Role, SourceKind};
 use eml_runtime::RunConfig;
@@ -8,7 +9,7 @@ use eml_test_support::{capture, link, lir};
 
 /// `program`を表を求めて読み込んだマシン。
 fn loaded(program: &Trusted) -> NativeMachine {
-    let config = RunConfig::default().with_origins(true);
+    let config = RunConfig::new(Clock::virtual_time()).with_origins(true);
     let mut machine = NativeMachine::new(&config, capture().into_ref());
     machine
         .load(program, &link(program))

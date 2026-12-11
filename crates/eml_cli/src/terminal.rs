@@ -34,9 +34,8 @@ pub fn run(debug_heap: bool, link: Vec<(String, String)>, file: Option<PathBuf>)
         doorbell.clone(),
         eml_cli::interrupt::Mode::Repl,
     );
-    let mut config = RunConfig::default()
+    let mut config = RunConfig::new(Clock::real())
         .with_debug_heap(debug_heap)
-        .with_clock(Clock::Real)
         .with_control(Arc::clone(&control));
     if let Some(doorbell) = doorbell {
         config = config.with_doorbell(doorbell);

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use eml_heap::{Control, Ctx, Fault, Frozen, HostRef, IoDriver, Mode, Owners, Stop, Word};
 use eml_sched::cells::TaskStats;
 use eml_sched::config::{Finished, RunConfig, RunStats, Sched, Seat};
-use eml_sched::driver::{Clock, DriverKind};
+use eml_sched::driver::DriverKind;
 use eml_sched::error::{RunFault, RuntimeError};
 use eml_sched::exec::{Env, Halt, Place, Workers};
 use eml_sched::policy::Standard;
@@ -150,10 +150,10 @@ pub unsafe fn run<M: Engine>(
     let owners = Owners::new();
     // `sequence::run`がrunの時間の基準を選ぶのと同じ規則である。渡したdriverがあればそれが、なければ設定の時計が決める
     // (docs/spec/io.mdの「時計と driver」)
-    let drivers = match (&driver, config.clock) {
+    let drivers = match (&driver, config.clock.is_virtual()) {
         (Some(_), _) => DriverKind::Injected,
-        (None, Clock::Real) => DriverKind::Real,
-        (None, Clock::Virtual) => DriverKind::Virtual,
+        (None, false) => DriverKind::Real,
+        (None, true) => DriverKind::Virtual,
     };
     let workers = NativeWorkers {
         entrances,

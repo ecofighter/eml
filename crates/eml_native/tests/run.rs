@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use eml_cabi::Linked;
 use eml_heap::{Control, Limits};
+use eml_io::Clock;
 use eml_native::NativeMachine;
 use eml_runtime::{Finished, RunConfig, RuntimeError};
 use eml_test_support::capture;
@@ -70,7 +71,7 @@ fn runs_on(
 
 /// `workers`個のworkerのrunの設定。
 fn config(workers: usize) -> RunConfig {
-    let mut config = RunConfig::default();
+    let mut config = RunConfig::new(Clock::virtual_time());
     config.control = Arc::new(Control::new(Limits {
         workers,
         ..Limits::default()

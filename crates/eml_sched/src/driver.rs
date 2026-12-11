@@ -1,4 +1,4 @@
-//! 時計の選び方 `Clock` と、時刻のミリ秒への丸め (docs/spec/io.md の「時計と driver」)。driver そのものは `eml_io` にある。
+//! runの時間の基準`RunClock`と、時刻のミリ秒への丸め (docs/spec/io.mdの「時計とdriver」)。driverそのものは`eml_io`にある。
 
 use std::io;
 use std::sync::Arc;
@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use std::thread::{Builder, Scope, ScopedJoinHandle};
 
 use eml_heap::{Control, IoDriver};
-use eml_io::{RealDriver, TestDriver};
+use eml_io::{Clock, RealDriver, TestDriver};
 
 use crate::error::RunFault;
 use crate::park::PollSource;
@@ -16,29 +16,6 @@ use crate::park::PollSource;
 /// 静止が `Op::Job` の仕事を待つ予算の既定の値。run のすべての静止が分け合い、過ぎたら残る仕事を見捨てる
 /// (docs/spec/io.md の「時計と driver」)。
 pub(crate) const JOB_QUIESCE_LIMIT: Duration = Duration::from_secs(1);
-
-/// タイマーが使う時計の選び方。`RunConfig::with_clock`で選ぶ。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Clock {
-    /// 単調な本物の時計で眠る本物の driver。
-    Real,
-    /// すべてのタスクが待つときにだけ進むテストの driver。
-    #[default]
-    Virtual,
-}
-
-impl Clock {
-    /// この時計で始めるrunの時間の基準。本物の時計は今から数え、仮想の時計は0から数える。実行系がdriverを
-    /// 作るときに1回だけ作り、そのdriverと同じ基準でrunが時刻を読む (docs/spec/io.mdの「時計とdriver」)。
-    pub fn start(self) -> RunClock {
-        match self {
-            Clock::Real => RunClock::Real {
-                epoch: Instant::now(),
-            },
-            Clock::Virtual => RunClock::Virtual(Arc::new(AtomicU64::new(0))),
-        }
-    }
-}
 
 /// 作ったdriverと、それが待つOSの源。
 pub(crate) type MadeDriver = (Box<dyn IoDriver>, Option<PollSource>);
@@ -56,6 +33,18 @@ pub enum RunClock {
 }
 
 impl RunClock {
+    /// `clock`で始めるrunの時間の基準。本物の時計は今から数え、仮想の時計は0から数える。実行系がdriverを
+    /// 作るときに1回だけ作り、そのdriverと同じ基準でrunが時刻を読む (docs/spec/io.mdの「時計とdriver」)。
+    pub fn start(clock: Clock) -> RunClock {
+        if clock.is_virtual() {
+            RunClock::Virtual(Arc::new(AtomicU64::new(0)))
+        } else {
+            RunClock::Real {
+                epoch: Instant::now(),
+            }
+        }
+    }
+
     /// この基準のdriverの出どころ。runのどのworkerの`WorkerCore`も`Run`を通してここから読むので、出どころとそれで決まるTLSの根は
     /// どのworkerでも同じである (docs/spec/io.mdの「時計と driver」)。
     pub fn kind(&self) -> DriverKind {
@@ -101,9 +90,9 @@ impl RunClock {
 /// 決める (docs/spec/io.mdの「時計と driver」)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DriverKind {
-    /// 実行系が`Clock::Real`から作った本物のdriver。
+    /// 実行系が`Clock::real()`から作った本物のdriver。
     Real,
-    /// 実行系が`Clock::Virtual`から作ったテストのdriver。空きのループで時計を進める。
+    /// 実行系が`Clock::virtual_time()`から作ったテストのdriver。空きのループで時計を進める。
     Virtual,
     /// `NativeMachine::with_driver`で渡したdriver。眠るdriverとして扱い、OSのシグナルは中継しない。
     Injected,

@@ -5,6 +5,7 @@
 /// `include_str!` は cfg に依らないので、別の OS 向けのファイルも読む。
 const FILES: &[(&str, &str)] = &[
     ("lib.rs", include_str!("lib.rs")),
+    ("clock.rs", include_str!("clock.rs")),
     ("doorbell.rs", include_str!("doorbell.rs")),
     ("flag.rs", include_str!("flag.rs")),
     ("hosts.rs", include_str!("hosts.rs")),

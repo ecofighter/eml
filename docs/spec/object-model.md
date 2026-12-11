@@ -1007,7 +1007,7 @@ token の表の項目は、`into_token` と `release_reuse` が添字を使い�
 - `eml_heap`は止める語だけを持ち、シグナルのハンドラを持たない。vstdだけに依存したままにするためである。ハンドラ (unixではSIGINTとSIGTERMのハンドラ、Windowsではコンソールのhandler) は`eml_io`の`interrupt`モジュールが入れ、`Control::interrupt()`か`Control::terminate()`を呼ぶか、シグナルを保留にする ([スケジューラ](scheduler.md)の「上限と割り込み」)
 - シグナルの語の読み書きは次のとおりである。`defer(b)` は保留のビットを立て、`pending_signals()` は保留のビットを返す。`claim_signals()` は、保留でまだ中継していないビットを中継済みにして返すので、1回の保留を返すのは1回だけである。`settle(b)` は届けたビットの保留と中継済みを下ろす。`take_pending()` は語を 0 にして、保留だったビットを返す。`set_watched(b)` と `watched()` は見張りの語を書いて読む
 - 1つの`Control`を同時に使うrunは1つだけである。止める語、終わりの欄、`begin_run`は`Control`のものなので、同時に動く2つのrunは互いを止め、終わらせてしまう。`RunConfig`を写すと`Control`も分け合うので、写した設定で2つのrunを同時に動かさない。所有者の表は関わらない。どのrunのヒープも自分の表で数える
-- `eml run` の上限の既定の値は、`eml_cli::default_limits()` が決める ([スケジューラ](scheduler.md) の「上限と割り込み」)。上の表の既定の値 (`usize::MAX`) は `Limits::default()` のもので、`RunConfig::default()` とテストが使う
+- `eml run`の上限の既定の値は、`eml_cli::default_limits()`が決める ([スケジューラ](scheduler.md)の「上限と割り込み」)。上の表の既定の値 (`usize::MAX`) は`Limits::default()`のもので、`RunConfig::new`とテストが使う
 
 ### 基本操作の契約
 

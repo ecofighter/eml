@@ -15,10 +15,11 @@ mod stands {
     use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
     use eml_heap::{Checked, Control, Ctx, Fault, Word};
+    use eml_io::Clock;
     use eml_io::Doorbell;
     use eml_sched::cells::{self, CANCELLED, Depot, JobSource, WOKE};
     use eml_sched::config::Sched;
-    use eml_sched::driver::{Clock, Signal, VirtualSignal};
+    use eml_sched::driver::{Signal, VirtualSignal};
     use eml_sched::error::{RunFault, RuntimeError};
 
     use super::super::{
@@ -609,7 +610,7 @@ mod stands {
             &resumed,
         );
         let config = config(1)
-            .with_clock(Clock::Real)
+            .with_clock(Clock::real())
             .with_doorbell(bell.clone());
         let doors = [
             &stands.start,

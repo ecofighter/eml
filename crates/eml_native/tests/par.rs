@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use eml_heap::{Control, Fault, HeapError, Limits};
+use eml_io::Clock;
 use eml_runtime::{Finished, RunConfig, RunFault, RuntimeError};
 use eml_sched::config::Sched;
 use eml_test_support::{capture, execute, link};
@@ -513,7 +514,7 @@ fn set(c.0: int, p.1: unit) -> tobj {
     for debug_heap in [true, false] {
         let host = capture();
         let out = host.output();
-        let config = RunConfig::default()
+        let config = RunConfig::new(Clock::virtual_time())
             .with_debug_heap(debug_heap)
             .with_control(Arc::new(Control::new(Limits {
                 workers: 2,
@@ -596,7 +597,7 @@ fn run_carried(main: &str, workers: usize) -> (String, Result<(), String>) {
     let [checked, fast] = [true, false].map(|debug_heap| {
         let host = capture();
         let out = host.output();
-        let config = RunConfig::default()
+        let config = RunConfig::new(Clock::virtual_time())
             .with_debug_heap(debug_heap)
             .with_control(Arc::new(Control::new(Limits {
                 workers,
@@ -893,7 +894,7 @@ fn noisy(p.0: unit) -> tobj {
     fn run_deep(main: &str, sched: Sched) -> (String, String) {
         let program = program(&with_prelude(&format!("{main}{DEEP}")));
         let [checked, fast] = [true, false].map(|debug_heap| {
-            let config = RunConfig::default()
+            let config = RunConfig::new(Clock::virtual_time())
                 .with_debug_heap(debug_heap)
                 .with_sched(sched);
             let (out, result) = run_shallow(&program, &config);
@@ -995,7 +996,7 @@ fn again(p.0: unit) -> tobj {{
             // 上限に当たる関数は、いちばん深い段で先に呼ばれる子とスタックの余裕で決まり、モードでもフレームの大きさが
             // 違うので、名前は決め打ちせず、2つのモードの一致も求めない
             for debug_heap in [true, false] {
-                let config = RunConfig::default()
+                let config = RunConfig::new(Clock::virtual_time())
                     .with_debug_heap(debug_heap)
                     .with_sched(Sched::InOrder);
                 let (out, result) = run_shallow(&program, &config);
@@ -1032,7 +1033,7 @@ main () =
         for main in ["  body ()\n", "  Async.await (Async.start body)\n"] {
             let program = eml_test_support::lir(&format!("{head}{main}"));
             for debug_heap in [true, false] {
-                let config = RunConfig::default().with_debug_heap(debug_heap);
+                let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(debug_heap);
                 let (out, result) = run_shallow(&program, &config);
                 assert_eq!(out, "before\n", "{main}, {debug_heap}");
                 assert_eq!(
@@ -1137,7 +1138,7 @@ fn forever(n.0: int) -> tobj {
                 ..Limits::default()
             }));
             let (host, out) = interrupting_host(&control);
-            let config = RunConfig::default()
+            let config = RunConfig::new(Clock::virtual_time())
                 .with_debug_heap(debug_heap)
                 .with_control(control);
             let result = execute(&program, &link(&program), &config, host);
@@ -1214,7 +1215,7 @@ fn quit(c.0: int, p.1: unit) -> tobj {
             for debug_heap in [true, false] {
                 let host = capture();
                 let out = host.output();
-                let config = RunConfig::default()
+                let config = RunConfig::new(Clock::virtual_time())
                     .with_debug_heap(debug_heap)
                     .with_control(Arc::new(Control::new(Limits {
                         workers,
@@ -1258,7 +1259,7 @@ fn noisy(p.0: unit) -> tobj {
             control.interrupt();
             let host = capture();
             let out = host.output();
-            let config = RunConfig::default()
+            let config = RunConfig::new(Clock::virtual_time())
                 .with_debug_heap(true)
                 .with_control(control)
                 .with_sched(sched);
@@ -1298,7 +1299,7 @@ fn noisy(p.0: unit) -> tobj {
         for debug_heap in [true, false] {
             let control = Arc::new(Control::new(Limits::default()));
             let (host, out) = interrupting_host(&control);
-            let config = RunConfig::default()
+            let config = RunConfig::new(Clock::virtual_time())
                 .with_debug_heap(debug_heap)
                 .with_control(control);
             let result = execute(&program, &link(&program), &config, host);

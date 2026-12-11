@@ -5,6 +5,7 @@
 
 #![deny(unsafe_code)]
 
+mod clock;
 mod doorbell;
 mod driver;
 mod flag;
@@ -19,6 +20,7 @@ mod threads;
 #[cfg(test)]
 mod trust;
 
+pub use clock::Clock;
 pub use doorbell::Doorbell;
 pub use hosts::{script_host, stdio_host};
 pub use mask::{Masked, Unmasked, spawn_masked, spawn_scoped_masked};

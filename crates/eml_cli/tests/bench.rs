@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use eml_cli::{RunConfig, RunStats, Sched};
+use eml_io::Clock;
 use eml_test_support::{
     capture, execute, link, lir, run_stats_on, schedule_independent, with_modules,
 };
@@ -1426,7 +1427,7 @@ fn par_tree() {
     let text = std::fs::read_to_string(bench_dir().join("par_tree.em")).unwrap();
     let program = lir(&text);
     for seed in [1, 2026] {
-        let config = RunConfig::default()
+        let config = RunConfig::new(Clock::virtual_time())
             .with_debug_heap(true)
             .with_sched(Sched::Seeded(seed));
         let host = capture();
@@ -2200,7 +2201,7 @@ fn origins_do_not_change_the_code() {
             .map(|function| function.scopes.len())
             .sum();
         for checked in [false, true] {
-            let config = RunConfig::default()
+            let config = RunConfig::new(Clock::virtual_time())
                 .with_debug_heap(checked)
                 .with_origins(true);
             let mut machine = eml_native::NativeMachine::new(&config, capture().into_ref());

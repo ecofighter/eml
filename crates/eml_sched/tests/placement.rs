@@ -896,12 +896,13 @@ fn share_follows_reclaim_if_due() {
 }
 
 /// `eml_sched`のファイルが名指す`eml_io`の項目の一覧。ここにないファイルは`eml_io`を名指さない。driverの作り方と、
-/// 塞いで始めるスレッドの作り方は`driver.rs`だけが名指す (docs/spec/scheduler.mdの「runの手順」)。
+/// 塞いで始めるスレッドの作り方は`driver.rs`だけが名指す。テストのコードは数えない (docs/spec/scheduler.mdの「runの手順」)。
 const EML_IO_ITEMS: &[(&str, &[&str])] = &[
-    ("config.rs", &["Doorbell"]),
+    ("config.rs", &["Clock", "Doorbell"]),
     (
         "driver.rs",
         &[
+            "Clock",
             "Masked",
             "RealDriver",
             "TestDriver",
@@ -937,7 +938,10 @@ fn eml_io_items(code: &str) -> Vec<String> {
 
 #[test]
 fn eml_io_is_named_only_through_listed_items() {
-    let sources = sources("eml_sched");
+    let mut sources = sources("eml_sched");
+    for source in &mut sources {
+        source.code = outside_tests(&source.code);
+    }
     let listed: Vec<&str> = EML_IO_ITEMS.iter().map(|(file, _)| *file).collect();
     assert_eq!(
         files_with(&sources, "eml_io", true),

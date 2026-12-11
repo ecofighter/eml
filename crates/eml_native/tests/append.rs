@@ -3,6 +3,7 @@
 //! `on_run_thread`のスレッドで動く。JITしたコードを動かすので、Miriでは流さない。
 #![cfg(not(miri))]
 use eml_heap::{ArithFault, Fault};
+use eml_io::Clock;
 use eml_lir::Trusted;
 use eml_native::{LoadError, Loaded, NativeSession};
 use eml_runtime::image::Census;
@@ -16,8 +17,8 @@ use crate::common::native::{program, unverified};
 /// 検査モードと速いモードの設定。設定はrunの止めるビットを持つので、テストごとに作る。
 fn configs() -> [RunConfig; 2] {
     [
-        RunConfig::default().with_debug_heap(true),
-        RunConfig::default(),
+        RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
+        RunConfig::new(Clock::virtual_time()),
     ]
 }
 
@@ -120,7 +121,7 @@ fn second() -> unit {{
     let programs = [say_one(), second];
     assert_eq!(run_loads(&programs), "one\ntwo\n");
     on_run_thread(|| {
-        let (mut session, _) = session(&RunConfig::default());
+        let (mut session, _) = session(&RunConfig::new(Clock::virtual_time()));
         for program in &programs {
             extend(&mut session, program).unwrap();
         }
@@ -263,7 +264,7 @@ fn a_known_name_with_other_code_is_a_mismatch() {
     let first = program("fn one() -> int {\n  return 1\n}\n");
     let second = program("fn one() -> int {\n  return 2\n}\n");
     on_run_thread(|| {
-        let (mut session, _) = session(&RunConfig::default());
+        let (mut session, _) = session(&RunConfig::new(Clock::virtual_time()));
         extend(&mut session, &first).unwrap();
         assert_eq!(
             extend(&mut session, &second),
@@ -364,7 +365,7 @@ b2:
     let first = program(pick);
     let second = program(&pick.replace("fn pick", "fn other() -> int {\n  return 3\n}\nfn pick"));
     on_run_thread(|| {
-        let (mut session, _) = session(&RunConfig::default());
+        let (mut session, _) = session(&RunConfig::new(Clock::virtual_time()));
         extend(&mut session, &first).unwrap();
         extend(&mut session, &second).unwrap();
         assert_eq!(count(&session, "f:pick"), 1);
@@ -672,7 +673,7 @@ fn third() -> unit {{
     let programs = [first, second, third];
     assert_eq!(run_loads(&programs), "abc\naxy\n");
     on_run_thread(|| {
-        let (mut session, _) = session(&RunConfig::default());
+        let (mut session, _) = session(&RunConfig::new(Clock::virtual_time()));
         for program in &programs {
             extend(&mut session, program).unwrap();
         }
@@ -747,7 +748,7 @@ fn second() -> unit {
     let programs = [first, second];
     assert_eq!(run_loads(&programs), "abcde\n");
     on_run_thread(|| {
-        let (mut session, _) = session(&RunConfig::default());
+        let (mut session, _) = session(&RunConfig::new(Clock::virtual_time()));
         extend(&mut session, &programs[0]).unwrap();
         assert_eq!(count(&session, "eml$apply$1"), 1);
         assert_eq!(count(&session, "eml$apply$4"), 0);
@@ -812,7 +813,7 @@ fn g(p.0: unit) -> tobj {{
     let programs = [first, second];
     assert_eq!(run_loads(&programs), "7\n");
     on_run_thread(|| {
-        let (mut session, _) = session(&RunConfig::default());
+        let (mut session, _) = session(&RunConfig::new(Clock::virtual_time()));
         for program in &programs {
             extend(&mut session, program).unwrap();
         }
@@ -852,7 +853,7 @@ fn f(borrowed c.0: obj, x.1: tobj) -> tobj {
 ",
     );
     on_run_thread(|| {
-        let (mut session, _) = session(&RunConfig::default());
+        let (mut session, _) = session(&RunConfig::new(Clock::virtual_time()));
         extend(&mut session, &first).unwrap();
         assert_eq!(
             extend(&mut session, &second),
@@ -885,7 +886,7 @@ fn a_function_whose_origins_changed_is_refused() {
     let first = one_placed(0);
     let second = one_placed(1);
     on_run_thread(|| {
-        let (mut session, _) = session(&RunConfig::default());
+        let (mut session, _) = session(&RunConfig::new(Clock::virtual_time()));
         extend(&mut session, &first).unwrap();
         assert_eq!(
             extend(&mut session, &second),
@@ -933,7 +934,7 @@ fn two() -> int {
 ",
     );
     on_run_thread(|| {
-        let (mut session, _) = session(&RunConfig::default());
+        let (mut session, _) = session(&RunConfig::new(Clock::virtual_time()));
         extend(&mut session, &first).unwrap();
         extend(&mut session, &second).unwrap();
         assert_eq!(session.close(Census::Check), Ok(()));

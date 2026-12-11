@@ -94,8 +94,8 @@ mod stands {
 
         use eml_heap::externs::IO_NOT_AVAILABLE;
         use eml_heap::{Checked, Ctx, Fault, Word};
+        use eml_io::Clock;
         use eml_sched::cells::{OUTCOME_OK, WOKE};
-        use eml_sched::driver::Clock;
 
         use super::super::super::{
             ExecFinish, ExecOpChild, ExecOpOutcome, ExecOpPrefix, ExecReap, ExecSpawnRaw,
@@ -211,7 +211,7 @@ mod stands {
                 job: Stand::idle(),
             };
             let mut config = config(1);
-            config.clock = Clock::Real;
+            config.clock = Clock::real();
             // SAFETY: 代役は行のエントリと、項の`Ctx`の語を作って読むことだけをする
             let finished = unsafe {
                 run_configured(
@@ -291,7 +291,7 @@ mod stands {
                 job: Stand::idle(),
             };
             let mut config = config(1);
-            config.clock = Clock::Real;
+            config.clock = Clock::real();
             let began = std::time::Instant::now();
             // SAFETY: 代役は行のエントリと、項の`Ctx`の語を作って読むことだけをする
             let finished = unsafe {

@@ -300,6 +300,7 @@ pub(crate) mod tests {
     use std::sync::atomic::{AtomicPtr, Ordering};
 
     use eml_heap::{Buffering, Fast, HostRef, Owners, StdHost};
+    use eml_io::Clock;
     use eml_sched::config::{RunConfig, Seat};
     use eml_sched::core::WorkerCore;
     use eml_sched::exec::{Env, Halt, Place, Workers};
@@ -364,7 +365,7 @@ pub(crate) mod tests {
             body: AtomicPtr::new((&raw mut body).cast()),
             call,
         };
-        let mut config = RunConfig::default();
+        let mut config = RunConfig::new(Clock::virtual_time());
         config.seat = Seat::Merged;
         let host = HostRef::new(Arc::new(StdHost::new(
             Box::new(std::io::sink()),

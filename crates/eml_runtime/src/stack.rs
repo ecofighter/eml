@@ -77,6 +77,7 @@ fn lowest(_top: usize) -> Option<usize> {
 pub(crate) mod tests {
     use super::caller;
     use crate::arch;
+    use eml_io::Clock;
 
     /// `f`を16 MiBのスタックのスレッドで呼ぶ。分かれた席のメインのworkerは呼ぶスレッドで動き、最初の項でそのスタックを
     /// 測って、4 MiB以下ならrunを止める。だから固定したタスクを始めるテストは、ここでrunを呼ぶ
@@ -183,7 +184,7 @@ pub(crate) mod tests {
                     run::<Fast>(
                         &crate::loads::Loads::one(&image),
                         &entrances,
-                        &RunConfig::default(),
+                        &RunConfig::new(Clock::virtual_time()),
                         host,
                         Options::default(),
                         None,

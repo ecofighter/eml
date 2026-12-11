@@ -2,6 +2,7 @@
 //! `Load`の記録の中身はどのビルドにもあるので、その形のテストは両方のビルドで流れる。記録するテストは
 //! プロファイル用のビルドにだけある。
 use eml_cli::prof::Load;
+use eml_io::Clock;
 use eml_native::NativeMachine;
 use eml_runtime::RunConfig;
 use eml_test_support::{capture, link, lir};
@@ -15,7 +16,7 @@ main () = println \"hello\"
 /// `text`を出どころの表を求めて読み込んだマシン。
 fn loaded(text: &str) -> NativeMachine {
     let program = lir(text);
-    let config = RunConfig::default().with_origins(true);
+    let config = RunConfig::new(Clock::virtual_time()).with_origins(true);
     let mut machine = NativeMachine::new(&config, capture().into_ref());
     machine
         .load(&program, &link(&program))
@@ -162,6 +163,7 @@ mod engine {
 
     use eml_cli::prof::{Load, record};
     use eml_cli::{Control, Limits};
+    use eml_io::Clock;
     use eml_native::Callee;
     use eml_prof::record::{Reader, Record, Sample, Walk};
     use eml_prof::{MAX_HZ, Recording};
@@ -255,7 +257,7 @@ main () = println (show (outer 3 + 1))
             workers: 1,
             ..Limits::default()
         }));
-        let config = RunConfig::default()
+        let config = RunConfig::new(Clock::virtual_time())
             .with_control(control)
             .with_origins(true)
             .with_prof(recording.sampler());

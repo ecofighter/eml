@@ -9,9 +9,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use eml_cabi::Linked;
+use eml_io::Clock;
 use eml_runtime::{Finished, RunConfig, RuntimeError};
 use eml_sched::config::Sched;
-use eml_sched::driver::Clock;
 use eml_sched::{Control, Limits};
 use eml_test_support::{capture, execute};
 
@@ -30,7 +30,7 @@ fn main() -> unit {
 fn an_exit_is_written_to_the_end_field() {
     for debug_heap in [true, false] {
         let control = Arc::new(Control::new(Limits::default()));
-        let config = RunConfig::default()
+        let config = RunConfig::new(Clock::virtual_time())
             .with_debug_heap(debug_heap)
             .with_control(Arc::clone(&control));
         let host = capture().into_ref();
@@ -54,8 +54,7 @@ main () = Async.sleep_ms 100000
 ";
     let program = eml_test_support::lir(src);
     let control = Arc::new(Control::new(Limits::default()));
-    let config = RunConfig::default()
-        .with_clock(Clock::Real)
+    let config = RunConfig::new(Clock::real())
         .with_sched(Sched::InOrder)
         .with_control(Arc::clone(&control));
     let interrupter = std::thread::spawn(move || {
@@ -89,10 +88,9 @@ main () = Async.sleep_ms 100000
     let control = Arc::new(Control::new(Limits::default()));
     let doorbell = eml_io::Doorbell::new().unwrap();
     let runner = {
-        let config = RunConfig::default()
+        let config = RunConfig::new(Clock::real())
             .with_debug_heap(true)
             .with_control(Arc::clone(&control))
-            .with_clock(Clock::Real)
             .with_sched(Sched::InOrder)
             .with_doorbell(Arc::clone(&doorbell));
         std::thread::spawn(move || {
@@ -206,7 +204,7 @@ main () = Async.sleep_ms 50
     let result = unsafe {
         run_driven(
             &eml_test_support::lir(src),
-            &RunConfig::default().with_debug_heap(true),
+            &RunConfig::new(Clock::virtual_time()).with_debug_heap(true),
             capture().into_ref(),
             move || Box::new(driver),
         )
@@ -255,10 +253,9 @@ unsafe fn run_real_on(
 
     let program = eml_test_support::lir(src);
     let control = Arc::new(Control::new(Limits::default()));
-    let config = RunConfig::default()
+    let config = RunConfig::new(Clock::real())
         .with_debug_heap(true)
-        .with_control(Arc::clone(&control))
-        .with_clock(Clock::Real);
+        .with_control(Arc::clone(&control));
     let host = capture();
     let out = host.output();
     let (done, finished) = mpsc::channel::<()>();
@@ -678,8 +675,7 @@ fn run_on_files(src: &str, root: &std::path::Path, workers: usize) -> String {
         root.to_path_buf(),
         eml_heap::Buffering::Block,
     );
-    let config = RunConfig::default()
-        .with_clock(Clock::Real)
+    let config = RunConfig::new(Clock::real())
         .with_debug_heap(true)
         .with_control(control);
     execute(
@@ -817,7 +813,7 @@ main () = spin 0
     let program = eml_test_support::lir(src);
     let control = Arc::new(Control::new(Limits::default()));
     let runner = {
-        let config = RunConfig::default()
+        let config = RunConfig::new(Clock::virtual_time())
             .with_debug_heap(true)
             .with_control(Arc::clone(&control));
         std::thread::spawn(move || {

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use eml_heap::{Ctx, Frozen, HostRef};
 use eml_sched::config::{Finished, RunConfig, Seat};
-use eml_sched::driver::{Clock, DriverKind};
+use eml_sched::driver::DriverKind;
 use eml_sched::error::{CodeAt, RunFault, RuntimeError};
 use eml_sched::exec::{Halt, Place};
 use eml_sched::sequence::{self, Carried, Outcome, Start};
@@ -174,9 +174,10 @@ impl<M: Engine> Session<M> {
             merged: true,
             sched: config.sched,
             n,
-            drivers: match config.clock {
-                Clock::Real => DriverKind::Real,
-                Clock::Virtual => DriverKind::Virtual,
+            drivers: if config.clock.is_virtual() {
+                DriverKind::Virtual
+            } else {
+                DriverKind::Real
             },
             session: Mutex::new(Some((ctx, self.marked))),
             // セッションのrunは記録しない (docs/spec/native.mdの「プロファイルの登録」)
@@ -435,6 +436,7 @@ fn release<M: Engine>(ctx: &mut Ctx<M>, census: Census) -> Result<(), RuntimeErr
 #[cfg(test)]
 mod tests {
     use eml_heap::{Fault, HeapError, Stop};
+    use eml_io::Clock;
 
     use super::*;
 
@@ -549,7 +551,8 @@ mod tests {
                             std::path::PathBuf::new(),
                             Buffering::Block,
                         )));
-                        let config = RunConfig::default().with_debug_heap(debug_heap);
+                        let config =
+                            RunConfig::new(Clock::virtual_time()).with_debug_heap(debug_heap);
                         let mut session = Session::<M>::new(&config, host.clone());
                         let first = clock(&session);
                         first.store(40, Ordering::Relaxed);
@@ -637,7 +640,8 @@ mod tests {
                     .stack_size(16 << 20)
                     .spawn_scoped(scope, || {
                         let host = sink();
-                        let config = RunConfig::default().with_debug_heap(debug_heap);
+                        let config =
+                            RunConfig::new(Clock::virtual_time()).with_debug_heap(debug_heap);
                         let mut session = Session::<M>::new(&config, host.clone());
                         let drops = Arc::new(AtomicUsize::new(0));
                         let ctx = session.ctx.as_mut().unwrap();
