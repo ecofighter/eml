@@ -322,7 +322,7 @@ internal clause Counter.get fn get$entry(e.0: cev, u.1: unit) -> tobj {
 #[test]
 fn a_wide_clause_call_passes_its_audit() {
     // 操作が47個の`int`の引数と最後の`float`を持つ節の呼び出し。エントリの署名は添字48に`float`を持ち、`sig_word`は
-    // これを書けないので、呼び出しの所はその語をデータの記号`w:`からロードし、エントリの行も同じimageだけの語を持つ。
+    // これを書けないので、呼び出しの所はその語をデータの物`w:`からロードし、エントリの行も同じimageだけの語を持つ。
     // 速いマシンも同じプログラムを読み込んで走らせる
     let ints: Vec<String> = (1..=47).map(|i| format!("a.{i}: int")).collect();
     let args: Vec<String> = (1..=47).map(|i| i.to_string()).collect();

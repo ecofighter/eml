@@ -1,11 +1,11 @@
-//! 読み込み時の値と`release`の`keep`のバイトのデータの記号。値ごとに、中身だけで名前の決まる書けるデータの物を1つ持ち、
+//! 読み込み時の値と`release`の`keep`のバイトのデータの物。値ごとに、中身だけで名前の決まる書けるデータの物を1つ持ち、
 //! 生成したコードはそこから語を1回のロードで読むか、マスクならそのアドレスを取る。`keep`のバイトは、コンパイルの時点で
 //! 中身を決めた読み取り専用の物で、生成したコードはそのアドレスだけを取る。だからコードは、プログラムのほかの部分で変わる
 //! 番号を持たない (docs/spec/native.mdの「値と定数」)。
 use std::collections::HashMap;
 
 use cranelift_codegen::ir::{GlobalValue, Type, Value, types};
-use cranelift_module::{DataDescription, DataId, Linkage, Module};
+use cranelift_module::{DataDescription, DataId, Module};
 use eml_extern::CFnId;
 use eml_lir::syntax::{effect_text, mask_text};
 use eml_lir::{FnIdx, MaskItem, Program};
@@ -13,7 +13,7 @@ use eml_runtime::image::mask_bytes;
 
 use super::apply::{ClosureEntries, ClosureEntry};
 use super::function::FnLower;
-use super::names;
+use super::names::{self, Symbols};
 use crate::abi::{Built, EntrySig};
 use crate::mem;
 
@@ -44,8 +44,8 @@ pub enum Datum {
 }
 
 impl Datum {
-    /// 値の記号の名前。関数の値は、関数の番号でなく名前で名指す。
-    pub fn symbol(&self, program: &Program) -> String {
+    /// 値のデータの物の名前。関数の値は、関数の番号でなく名前で名指す。
+    pub fn name(&self, program: &Program) -> String {
         match self {
             Datum::String(text) => names::string(text),
             Datum::BigInt(n) => names::big_int(*n),
@@ -76,7 +76,7 @@ impl Datum {
     }
 }
 
-/// moduleが宣言したデータの物。同じ中身の物は記号1つを共有する。
+/// このプログラムの下ろしが使うデータの物。同じ中身の値は物1つを共有する。
 #[derive(Default)]
 pub struct Data {
     ids: HashMap<Datum, DataId>,
@@ -85,11 +85,12 @@ pub struct Data {
 }
 
 impl Data {
-    /// 関数`function`の静的なクロージャの記号。初めて使うときに宣言する。実行系はその行のコードに`c0:<f>`を書くので、
-    /// 記号と一緒にそのエントリも宣言する (docs/spec/native.md の「関数の値」)。
+    /// 関数`function`の静的なクロージャの物。初めて使うときに宣言する。実行系はその行のコードに`c0:<f>`を書くので、
+    /// 物と一緒にそのエントリも宣言する (docs/spec/native.mdの「関数の値」)。
     pub(super) fn fn_value<M: Module>(
         &mut self,
         module: &mut M,
+        symbols: &mut Symbols,
         program: &Program,
         closures: &mut ClosureEntries,
         function: FnIdx,
@@ -98,33 +99,32 @@ impl Data {
             function,
             captures: 0,
         };
-        closures.id(module, program, entry);
-        self.id(module, program, Datum::Fn(function))
+        closures.id(module, symbols, program, entry);
+        self.id(module, symbols, program, Datum::Fn(function))
     }
 
-    /// `datum`の記号。初めて使うときに宣言する。
-    fn id<M: Module>(&mut self, module: &mut M, program: &Program, datum: Datum) -> DataId {
+    /// `datum`の物。moduleで初めての名前なら宣言する。物は記号を持たず、名前が同じ物は前の追記の物でも同じ物である
+    /// (docs/spec/native.mdの「記号の名前」)。
+    fn id<M: Module>(
+        &mut self,
+        module: &mut M,
+        symbols: &mut Symbols,
+        program: &Program,
+        datum: Datum,
+    ) -> DataId {
         if let Some(&id) = self.ids.get(&datum) {
             return id;
         }
-        // 名前の接頭辞は種類ごとに違い、関数の`f:`やクロージャのエントリの`c<k>:`とも重ならないので、宣言が食い違うことはない。
         // 書かない物を書けない物として宣言するので、JITはそれを読み取り専用のページに置く
-        let id = module
-            .declare_data(
-                &datum.symbol(program),
-                Linkage::Local,
-                datum.loaded(),
-                false,
-            )
-            .unwrap_or_else(|error| panic!("a data symbol cannot be declared: {error}"));
+        let id = symbols.data(module, datum.name(program), datum.loaded());
         self.ids.insert(datum.clone(), id);
         self.declared.push((datum, id));
         id
     }
 
-    /// 宣言した記号のうちマシンがまだ定義していないものを、8バイトにそろえた、そのバイト数の物として定義する。読み込み時の
-    /// 値は0で埋め、`keep`のバイトは中身を0を足したバイトで書く。新しく定義した物と、その記号を返す。
-    /// すでにある記号の物は前の追記が定義して値を書いたので、名前と中身が同じこの値はそれを使う (docs/spec/native.mdの
+    /// 使った物のうちマシンがまだ定義していないものを、8バイトにそろえた、そのバイト数の物として定義する。読み込み時の
+    /// 値は0で埋め、`keep`のバイトは中身を0を足したバイトで書く。新しく定義した物と、その`DataId`を返す。
+    /// すでにある名前の物は前の追記が定義して値を書いたので、名前と中身が同じこの値はそれを使う (docs/spec/native.mdの
     /// 「値と定数」)。
     pub fn define<M: Module>(
         self,
@@ -135,7 +135,7 @@ impl Data {
         let fresh: Vec<(Datum, DataId)> = self
             .declared
             .into_iter()
-            .filter(|(datum, _)| !defined(&datum.symbol(program)))
+            .filter(|(datum, _)| !defined(&datum.name(program)))
             .collect();
         for (datum, id) in &fresh {
             let mut description = DataDescription::new();
@@ -159,28 +159,36 @@ impl Data {
 impl<M: Module> FnLower<'_, '_, M> {
     /// `datum`の語を型`ty`で読む。
     pub(super) fn datum_word(&mut self, datum: Datum, ty: Type) -> Value {
-        let id = self.data.id(self.module, self.callees.program, datum);
+        let id = self
+            .data
+            .id(self.module, self.symbols, self.callees.program, datum);
         let slot = self.global_value(id);
         mem::data_word(&mut self.b, slot, ty)
     }
 
     /// `datum`のデータの物のアドレス。
     pub(super) fn datum_address(&mut self, datum: Datum) -> Value {
-        let id = self.data.id(self.module, self.callees.program, datum);
+        let id = self
+            .data
+            .id(self.module, self.symbols, self.callees.program, datum);
         let slot = self.global_value(id);
         mem::data_address(&mut self.b, slot)
     }
 
     /// 関数`function`の静的なクロージャの語。
     pub(super) fn fn_value(&mut self, function: FnIdx) -> Value {
-        let id = self
-            .data
-            .fn_value(self.module, self.callees.program, self.closures, function);
+        let id = self.data.fn_value(
+            self.module,
+            self.symbols,
+            self.callees.program,
+            self.closures,
+            function,
+        );
         let slot = self.global_value(id);
         mem::data_word(&mut self.b, slot, types::I64)
     }
 
-    /// `id`の記号をこの関数から指す値。関数ごとに1回だけ取り込む。
+    /// `id`の物をこの関数から指す値。関数ごとに1回だけ取り込む。
     fn global_value(&mut self, id: DataId) -> GlobalValue {
         if let Some(&slot) = self.slots.get(&id) {
             return slot;

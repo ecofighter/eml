@@ -9,7 +9,7 @@ use cranelift_jit::JITModule;
 use cranelift_module::{DataDescription, FuncId, Linkage, Module, ModuleError};
 use eml_heap::{Buffering, Control, Ctx, Fast, HostRef, Limits, Mode, StdHost};
 use eml_native::abi::{Import, JIT_REGION_BYTES, declare_import, jit_builder, tail_signature};
-use eml_native::thunk::define_thunk;
+use eml_native::thunk as thunks;
 use eml_runtime::Kind::{self, F64, I64};
 use eml_runtime::{Entry, Fatal, Thunk, detached, eml_enter};
 
@@ -271,6 +271,17 @@ fn thunk(m: &JITModule, id: FuncId) -> Thunk {
     unsafe { std::mem::transmute::<*const u8, Thunk>(m.get_finalized_function(id)) }
 }
 
+/// thunk`name`を宣言して定義する。
+fn define_thunk(
+    m: &mut JITModule,
+    name: &str,
+    params: &[Kind],
+    rets: &[Kind],
+) -> Result<(FuncId, u32), Box<ModuleError>> {
+    let id = m.declare_function(name, Linkage::Local, &thunks::signature(m))?;
+    Ok((id, thunks::define_thunk(m, id, params, rets)?))
+}
+
 /// finalizeしたmoduleの領域は、moduleを落としても解放されない。Windowsは予約した領域の全体をコミットするので、
 /// テストの終わりに明示して解放する。
 fn release(m: JITModule) {
@@ -440,7 +451,7 @@ fn tail_calls_and_multiple_results_run() {
     release(m);
 }
 
-/// ネイティブのコード生成器が頼るCraneliftの機能が、どの対象でも動く。localなデータの記号の読み、関数のアドレスを通した
+/// ネイティブのコード生成器が頼るCraneliftの機能が、どの対象でも動く。localなデータの物の読み、関数のアドレスを通した
 /// `return_call_indirect`、あふれの印を返す演算、スタックポインタの読み、1ページより大きいフレームのinlineのstack probeである。
 #[test]
 fn the_code_generator_features_run() {

@@ -402,6 +402,109 @@ fn the_tail_convention_is_named_only_in_abi() {
     );
 }
 
+/// `code`の中の`call(`の呼び出しごとの、括弧の中の引数の文。
+fn call_arguments<'a>(code: &'a str, call: &str) -> Vec<&'a str> {
+    code.match_indices(call)
+        .map(|(at, _)| {
+            let open = at + call.len();
+            let mut depth = 1;
+            let close = code[open..]
+                .char_indices()
+                .find_map(|(k, c)| {
+                    depth += i32::from(c == '(') - i32::from(c == ')');
+                    (depth == 0).then_some(open + k)
+                })
+                .expect("the parentheses of a call close");
+            &code[open..close]
+        })
+        .collect()
+}
+
+/// 引数の文の、括弧の外の`,`で分けた引数の数。rustfmtが行を折ったときの終わりの`,`は数えない。
+fn argument_count(arguments: &str) -> usize {
+    let mut depth = 0;
+    let mut count = 1;
+    for c in arguments.trim_end_matches(',').chars() {
+        match c {
+            '(' | '[' | '{' | '<' => depth += 1,
+            ')' | ']' | '}' | '>' => depth -= 1,
+            ',' if depth == 0 => count += 1,
+            _ => {}
+        }
+    }
+    count
+}
+
+/// moduleが定義する関数の記号は名前から`names::symbol`だけが作り、データの物は記号を持たない。リンケージは名前の種類で
+/// `Symbols::declare`が決める (docs/spec/native.mdの「記号の名前」)。importでない`declare_function`は、どの呼び方でも
+/// `lower/names.rs`の`Symbols::declare`にだけあって`names::symbol`の記号を渡し、`Symbols::declare`と`declare_lazily`の
+/// 呼び出しはリンケージを渡さない。
+#[test]
+fn module_functions_take_names_symbol() {
+    let mut defined = Vec::new();
+    let mut imports = Vec::new();
+    let mut linkages = Vec::new();
+    for source in native() {
+        let code = outside_tests(&source);
+        // メソッドの形も`Module::declare_function(module, ..)`の形も数える
+        for arguments in call_arguments(&code, "declare_function(") {
+            match arguments.contains("Linkage::Import") {
+                true => imports.push(source.path.clone()),
+                false => defined.push((source.path.clone(), arguments.to_string())),
+            }
+        }
+        for call in [".declare(", ".declare_lazily("] {
+            for arguments in call_arguments(&code, call) {
+                assert!(
+                    !arguments.contains("Linkage") && argument_count(arguments) == 3,
+                    "{} passes more than a module, a name and a signature to {call}: {arguments} ({NATIVE})",
+                    source.path
+                );
+            }
+        }
+        for linkage in [
+            "Linkage::Hidden",
+            "Linkage::Local",
+            "Linkage::Export",
+            "Linkage::Preemptible",
+        ] {
+            if count(&code, linkage, false) > 0 {
+                linkages.push((source.path.clone(), linkage));
+            }
+        }
+        for name in ["declare_data", "declare_anonymous_function"] {
+            assert_eq!(
+                count(&code, name, true),
+                0,
+                "{} calls {name}: module data has no symbol and every module function has one ({NATIVE})",
+                source.path
+            );
+        }
+    }
+    assert_eq!(imports, ["abi.rs"], "imports are declared only in abi.rs");
+    assert_eq!(
+        defined,
+        [(
+            "lower/names.rs".to_string(),
+            "&symbol(name),linkage,signature".to_string()
+        )],
+        "a module-defined function is declared only by names::Symbols::declare, with names::symbol ({NATIVE})"
+    );
+    assert_eq!(
+        linkages,
+        [
+            ("lower/names.rs".to_string(), "Linkage::Hidden"),
+            ("lower/names.rs".to_string(), "Linkage::Local"),
+        ],
+        "only names::Symbols::declare chooses a linkage ({NATIVE})"
+    );
+    assert_eq!(
+        files_with(&native(), "declare_anonymous_data", false),
+        ["lower/names.rs"],
+        "data objects are declared only by names::Symbols::data ({NATIVE})"
+    );
+}
+
 /// コードの源の位置は、出どころの点の番号である。番号を決めて置くのは`lower/origin.rs`だけなので、ほかの所はbuilderの
 /// 位置を変えない (docs/spec/native.mdの「出どころの表」)。
 #[test]

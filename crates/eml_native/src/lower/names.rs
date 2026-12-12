@@ -1,69 +1,329 @@
-//! moduleの記号の名前。名前はLIRの名前と種類だけで決まる (docs/spec/native.md の「関数の形」)。
+//! moduleの名前と記号。名前はLIRの名前と種類だけで決まり、CLIF、`Symbol.name`、出どころの表、プロファイルのファイルが
+//! 名前を運ぶ。記号はmoduleに渡すリンクの名前で、名前から`symbol`だけが作る。データの物は記号を持たない
+//! (docs/spec/native.mdの「関数の形」「記号の名前」)。
+use std::collections::HashMap;
+
+use cranelift_codegen::ir::Signature;
+use cranelift_module::{DataId, FuncId, FuncOrDataId, Linkage, Module, ModuleError};
 use eml_runtime::Kind;
 
+use super::Failure;
 use crate::abi::EntrySig;
 
-/// moduleに1つある、置いた失敗を上げる関数の記号 (docs/spec/native.md の「巻き戻しの地点」)。
+/// どの記号も始める接頭辞。実行系の記号は`eml_`で始まるので重ならない。
+const PREFIX: &str = "eml$";
+
+/// 1対1のエスケープの記号の長さの上限。これより長い記号はハッシュの形になる。
+pub const CAP: usize = 1024;
+
+/// ハッシュの形の記号が、`eml$`の後に置く印。1対1の形では`$`の後にいつも16進の数字が2つ続くので、`eml$`の後が`$$`で
+/// 始まる1対1の形はなく、2つの形は重ならない。
+const HASHED: &str = "$$";
+
+/// ハッシュの形の記号が後ろに残すエスケープの長さの上限。ハッシュの形は`eml$`、印、16進32桁、`$`とこれを合わせて
+/// 239バイト以下で、`CAP`に収まる。
+const TAIL: usize = 200;
+
+/// LIRの関数の名前の接頭辞。これで始まる名前の関数だけが`Linkage::Hidden`を持つ (docs/spec/native.mdの「記号の名前」)。
+const FUNCTION: &str = "f:";
+
+/// エスケープしないバイトか。`[A-Za-z0-9_.]`である。
+fn plain_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'.'
+}
+
+/// バイト列を1対1にエスケープした記号。
+fn plain(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(PREFIX.len() + bytes.len());
+    out.push_str(PREFIX);
+    for &byte in bytes {
+        if plain_byte(byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("${byte:02x}"));
+        }
+    }
+    out
+}
+
+/// FNV-1a-128。
+fn fnv1a128(bytes: &[u8]) -> u128 {
+    const OFFSET: u128 = 0x6c62272e07bb014262b821756295c58d;
+    const PRIME: u128 = 0x0000000001000000000000000000013b;
+    bytes.iter().fold(OFFSET, |hash, &byte| {
+        (hash ^ u128::from(byte)).wrapping_mul(PRIME)
+    })
+}
+
+/// `escaped`の、`max`バイト以下でもっとも長い頭の部分。`$xx`のエスケープを途中で切らない。
+fn cut(escaped: &str, max: usize) -> &str {
+    let bytes = escaped.as_bytes();
+    let mut end = 0;
+    while end < bytes.len() {
+        let next = end + if bytes[end] == b'$' { 3 } else { 1 };
+        if next > max {
+            break;
+        }
+        end = next;
+    }
+    &escaped[..end]
+}
+
+/// 名前`name`の記号。moduleが定義する関数の記号を作るのはこの関数だけである。1対1のエスケープが`CAP`バイトに収まれば
+/// それを、収まらなければ名前のハッシュとエスケープの頭の部分を使う。ハッシュの形は1対1でないので、`Symbols`が
+/// 記号の重なりを断る (docs/spec/native.mdの「記号の名前」)。
+pub fn symbol(name: &str) -> String {
+    let plain = plain(name.as_bytes());
+    if plain.len() <= CAP {
+        return plain;
+    }
+    format!(
+        "{PREFIX}{HASHED}{:032x}${}",
+        fnv1a128(name.as_bytes()),
+        cut(&plain[PREFIX.len()..], TAIL)
+    )
+}
+
+/// 1対1のエスケープの記号`symbol`の名前。`eml$`で始まらない記号、ハッシュの形の記号、16進でないか大文字のエスケープ、
+/// エスケープしないバイトのエスケープ、エスケープするはずのバイト、UTF-8でない名前、`CAP`バイトより長い記号を断る。
+/// だから`Some(name)`なら`symbol(&name) == symbol`である。
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the profiler and the AOT tests read symbols later"
+    )
+)]
+pub fn name(symbol: &str) -> Option<String> {
+    if symbol.len() > CAP {
+        return None;
+    }
+    String::from_utf8(unescape(symbol)?).ok()
+}
+
+/// `name`のバイト列の段。
+fn unescape(symbol: &str) -> Option<Vec<u8>> {
+    let rest = symbol.strip_prefix(PREFIX)?;
+    if rest.starts_with(HASHED) {
+        return None;
+    }
+    let mut rest = rest.bytes();
+    let mut bytes = Vec::new();
+    while let Some(byte) = rest.next() {
+        if byte != b'$' {
+            plain_byte(byte).then_some(())?;
+            bytes.push(byte);
+            continue;
+        }
+        let digit = |digit: u8| match digit {
+            b'0'..=b'9' => Some(digit - b'0'),
+            b'a'..=b'f' => Some(digit - b'a' + 10),
+            _ => None,
+        };
+        let escaped = digit(rest.next()?)? << 4 | digit(rest.next()?)?;
+        (!plain_byte(escaped)).then_some(())?;
+        bytes.push(escaped);
+    }
+    Some(bytes)
+}
+
+/// moduleの記号と名前の対応。追記をまたいで、マシンが1つ持つ。関数は記号から名前を、データの物は名前から`DataId`を
+/// 引く。データの物は記号を持たないので、名前が同じなら同じ物であることはここで保つ (docs/spec/native.mdの
+/// 「記号の名前」)。
+#[derive(Default)]
+pub struct Symbols {
+    /// moduleが定義する関数の記号ごとの名前。
+    functions: HashMap<String, String>,
+    /// データの物の名前ごとの`DataId`。
+    data: HashMap<String, DataId>,
+    /// データの物の`DataId`ごとの名前。
+    data_names: HashMap<DataId, String>,
+    /// コードが初めて名指したときに宣言する関数の宣言で見つけた、記号の重なり。下ろしの終わりに`clash`が返す。
+    pending: Option<Failure>,
+}
+
+impl Symbols {
+    /// 記号`symbol`を名前`name`のものにする。ほかの名前がすでに持っていれば`Failure::SymbolClash`である。
+    pub(crate) fn claim(&mut self, symbol: String, name: &str) -> Result<(), Failure> {
+        match self.functions.get(&symbol) {
+            Some(first) if first != name => Err(Failure::SymbolClash {
+                first: first.clone(),
+                second: name.to_string(),
+                symbol,
+            }),
+            Some(_) => Ok(()),
+            None => {
+                self.functions.insert(symbol, name.to_string());
+                Ok(())
+            }
+        }
+    }
+
+    /// moduleが定義する関数を、名前`name`の記号で宣言する。リンケージは名前の種類で決まり、LIRの関数 (`f:`) は
+    /// `Linkage::Hidden`、ほかは`Linkage::Local`である。moduleは同じ記号の宣言を1つにまとめるので、記号の重なりは、
+    /// 前の名前の宣言が返るか、その宣言と食い違う誤りになる。どちらもどのビルドでも、ここで`Failure::SymbolClash`にする
+    /// (docs/spec/native.mdの「記号の名前」)。
+    pub fn declare<M: Module>(
+        &mut self,
+        module: &mut M,
+        name: &str,
+        signature: &Signature,
+    ) -> Result<FuncId, Failure> {
+        let linkage = match name.starts_with(FUNCTION) {
+            true => Linkage::Hidden,
+            false => Linkage::Local,
+        };
+        let declared = module.declare_function(&symbol(name), linkage, signature);
+        let symbol = match &declared {
+            Ok(id) => Some(
+                module
+                    .declarations()
+                    .get_function_decl(*id)
+                    .linkage_name(*id)
+                    .into_owned(),
+            ),
+            Err(
+                ModuleError::IncompatibleDeclaration(symbol)
+                | ModuleError::IncompatibleSignature(symbol, ..),
+            ) => Some(symbol.clone()),
+            Err(_) => None,
+        };
+        if let Some(symbol) = symbol {
+            self.claim(symbol, name)?;
+        }
+        Ok(declared.map_err(Box::new)?)
+    }
+
+    /// 下ろしたコードが初めて名指したときに宣言する関数の宣言。記号の重なりは覚えておき、前の名前の関数を返す。下ろしは
+    /// 終わりに`clash`でそれを返すので、その関数のコードは定義されても使われない。ほかの誤りは下ろしの誤りなのでpanicする。
+    pub fn declare_lazily<M: Module>(
+        &mut self,
+        module: &mut M,
+        name: &str,
+        signature: &Signature,
+    ) -> FuncId {
+        match self.declare(module, name, signature) {
+            Ok(id) => id,
+            Err(clash @ Failure::SymbolClash { .. }) => {
+                self.pending.get_or_insert(clash);
+                match module.get_name(&symbol(name)) {
+                    Some(FuncOrDataId::Func(id)) => id,
+                    _ => unreachable!("a clashing symbol is declared"),
+                }
+            }
+            Err(_) => panic!("the function `{name}` cannot be declared"),
+        }
+    }
+
+    /// `declare_lazily`が見つけた記号の重なり。
+    pub fn clash(&mut self) -> Result<(), Failure> {
+        self.pending.take().map_or(Ok(()), Err)
+    }
+
+    /// 名前`name`のデータの物。初めての名前なら、記号のない物として宣言する。`writable`でない物は、JITがfinalizeの
+    /// ときに読み取り専用にするページに置く。書けるかは名前の種類で決まるので、同じ名前を別の`writable`で求めるのは
+    /// 下ろしの誤りで、panicする。
+    pub fn data<M: Module>(&mut self, module: &mut M, name: String, writable: bool) -> DataId {
+        if let Some(&id) = self.data.get(&name) {
+            assert_eq!(
+                module.declarations().get_data_decl(id).writable,
+                writable,
+                "the data object `{name}` is declared both writable and read-only"
+            );
+            return id;
+        }
+        // 記号のない物の宣言は名前を持たないので、食い違わない
+        let id = module
+            .declare_anonymous_data(writable, false)
+            .unwrap_or_else(|error| panic!("a data object cannot be declared: {error}"));
+        self.data.insert(name.clone(), id);
+        self.data_names.insert(id, name);
+        id
+    }
+
+    /// 記号`symbol`の関数の名前。moduleが定義しない関数 (import) なら`None`である。
+    pub fn function_name(&self, symbol: &str) -> Option<&str> {
+        self.functions.get(symbol).map(String::as_str)
+    }
+
+    /// データの物`id`の名前。
+    pub fn data_name(&self, id: DataId) -> &str {
+        &self.data_names[&id]
+    }
+
+    /// 宣言したデータの物と、その名前。宣言の順である。
+    pub fn data_objects(&self) -> Vec<(&str, DataId)> {
+        let mut objects: Vec<(&str, DataId)> = self
+            .data_names
+            .iter()
+            .map(|(&id, name)| (name.as_str(), id))
+            .collect();
+        objects.sort_by_key(|&(_, id)| id);
+        objects
+    }
+}
+
+/// moduleに1つある、置いた失敗を上げる関数の名前 (docs/spec/native.mdの「巻き戻しの地点」)。
 pub const RAISE: &str = "eml$raise";
 
 pub fn function(name: &str) -> String {
     format!("f:{name}")
 }
 
-/// 関数`name`の、捕まえた値を`captures`個持つクロージャのエントリの記号 (docs/spec/native.md の「関数の値」)。
+/// 関数`name`の、捕まえた値を`captures`個持つクロージャのエントリの名前 (docs/spec/native.mdの「関数の値」)。
 pub fn closure_entry(captures: u32, name: &str) -> String {
     format!("c{captures}:{name}")
 }
 
-/// 引数を`args`個渡す`apply`の補助の関数の記号 (docs/spec/native.md の「関数の値」)。
+/// 引数を`args`個渡す`apply`の補助の関数の名前 (docs/spec/native.mdの「関数の値」)。
 pub fn apply(args: usize) -> String {
     format!("eml$apply${args}")
 }
 
-/// 引数を1つ持ち、さらに`rest`個を待つPAPのアダプタの記号 (docs/spec/native.md の「関数の値」)。
+/// 引数を1つ持ち、さらに`rest`個を待つPAPのアダプタの名前 (docs/spec/native.mdの「関数の値」)。
 pub fn pap(rest: u32) -> String {
     format!("eml$pap${rest}")
 }
 
-/// 関数`name`の静的なクロージャのデータの記号。
+/// 関数`name`の静的なクロージャのデータの物の名前。
 pub fn fn_value(name: &str) -> String {
     format!("v:{name}")
 }
 
-/// 空の`MutArray`の定数のデータの記号。中身が決まっているので、名前も1つである。
+/// 空の`MutArray`の定数のデータの物の名前。中身が決まっているので、名前も1つである。
 pub const EMPTY_MUT_ARRAY: &str = "a:mut";
 
-/// 文字列の定数`text`のデータの記号。
+/// 文字列の定数`text`のデータの物の名前。
 pub fn string(text: &str) -> String {
     format!("s:{text}")
 }
 
-/// 即値に収まらない`int`の定数`n`の箱のデータの記号。
+/// 即値に収まらない`int`の定数`n`の箱のデータの物の名前。
 pub fn big_int(n: i64) -> String {
     format!("i:{n}")
 }
 
-/// ビット列が`bits`の`float`の定数の箱のデータの記号。
+/// ビット列が`bits`の`float`の定数の箱のデータの物の名前。
 pub fn float(bits: u64) -> String {
     format!("x:{bits:016x}")
 }
 
-/// エフェクト`text`のマシンの番号のデータの記号 (docs/spec/native.mdの「エフェクト」)。
+/// エフェクト`text`のマシンの番号のデータの物の名前 (docs/spec/native.mdの「エフェクト」)。
 pub fn effect(text: &str) -> String {
     format!("e:{text}")
 }
 
-/// 項目のテキストの形が`text`のマスクのデータの記号 (docs/spec/native.mdの「エフェクト」)。
+/// 項目のテキストの形が`text`のマスクのデータの物の名前 (docs/spec/native.mdの「エフェクト」)。
 pub fn mask(text: &str) -> String {
     format!("m:{text}")
 }
 
-/// エントリの署名`sig`の、imageだけの語のデータの記号。`w:ii..f$i`のようになる (docs/spec/native.mdの「`Image`」)。
+/// エントリの署名`sig`の、imageだけの語のデータの物の名前。`w:ii..f$i`のようになる (docs/spec/native.mdの「`Image`」)。
 pub fn sig(sig: &EntrySig) -> String {
     format!("w:{}${}", letters(&sig.params), letters(&[sig.ret]))
 }
 
-/// `release`の`keep`のバイトのデータの記号。走査する語ごとに、残す語は`1`、ほかは`0`の数字を並べる
+/// `release`の`keep`のバイトのデータの物の名前。走査する語ごとに、残す語は`1`、ほかは`0`の数字を並べる
 /// (docs/spec/native.mdの「値と定数」)。
 pub fn keep(keep: &[bool]) -> String {
     let digits: String = keep
@@ -73,10 +333,10 @@ pub fn keep(keep: &[bool]) -> String {
     format!("k:{digits}")
 }
 
-/// `job`の`Door`のthunkの記号。
+/// `job`の`Door`のthunkの名前。
 pub const JOB_THUNK: &str = "eml$thunk$job";
 
-/// 種類の並び`params -> rets`のthunkの記号。`eml$thunk$if$i`のようになる。
+/// 種類の並び`params -> rets`のthunkの名前。`eml$thunk$if$i`のようになる。
 pub fn thunk(params: &[Kind], rets: &[Kind]) -> String {
     format!("eml$thunk${}${}", letters(params), letters(rets))
 }
@@ -92,17 +352,170 @@ fn letters(kinds: &[Kind]) -> String {
         .collect()
 }
 
-/// Cの関数`name`のimportの記号 (docs/spec/native.md の「Cの関数の呼び出し」)。
+/// Cの関数`name`のimportの記号 (docs/spec/native.mdの「Cの関数の呼び出し」)。
 pub fn c_function(name: &str) -> String {
     format!("eml_c${name}")
 }
 
-/// `blocking`のCの関数`name`の行の番地のデータの記号 (docs/spec/native.md の「Cの関数の呼び出し」)。
+/// `blocking`のCの関数`name`の行の番地のデータの物の名前 (docs/spec/native.mdの「Cの関数の呼び出し」)。
 pub fn c_row(name: &str) -> String {
     format!("c:{name}")
 }
 
-/// ハンドルの型`handle`のdtorのimportの記号 (docs/spec/native.md の「Cの関数の呼び出し」)。
+/// ハンドルの型`handle`のdtorのimportの記号 (docs/spec/native.mdの「Cの関数の呼び出し」)。
 pub fn c_dtor(handle: &str) -> String {
     format!("eml_cd${handle}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        CAP, Failure, HASHED, PREFIX, Symbols, TAIL, fnv1a128, name, plain, symbol, unescape,
+    };
+
+    /// ハッシュの形の記号の、`eml$`と印の後のハッシュの16進32桁と、その後ろ。
+    fn hashed_parts(symbol: &str) -> (&str, &str) {
+        let rest = symbol
+            .strip_prefix(PREFIX)
+            .and_then(|rest| rest.strip_prefix(HASHED))
+            .unwrap_or_else(|| panic!("{symbol} is not hashed"));
+        rest.split_at(32)
+    }
+
+    #[test]
+    fn every_byte_round_trips() {
+        for byte in 0..=u8::MAX {
+            let escaped = plain(&[byte]);
+            let plain_byte = byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'.';
+            let expected = match plain_byte {
+                true => format!("{PREFIX}{}", char::from(byte)),
+                false => format!("{PREFIX}${byte:02x}"),
+            };
+            assert_eq!(escaped, expected);
+            assert_eq!(unescape(&escaped), Some(vec![byte]), "{escaped}");
+        }
+        // 1バイトでない文字もバイトごとにエスケープし、名前に戻る
+        for text in (0..=0xFFu32)
+            .filter_map(char::from_u32)
+            .chain(['記', '号'])
+            .map(|c| format!("f:{c}"))
+            .chain(["s:記号 and $x".to_string()])
+        {
+            assert_eq!(name(&symbol(&text)), Some(text));
+        }
+    }
+
+    #[test]
+    fn a_name_has_its_escape() {
+        assert_eq!(
+            symbol("f:map@[Int, String]"),
+            "eml$f$3amap$40$5bInt$2c$20String$5d"
+        );
+        assert_eq!(symbol("eml$raise"), "eml$eml$24raise");
+        assert_eq!(name("eml$f$3amain").as_deref(), Some("f:main"));
+    }
+
+    #[test]
+    fn malformed_symbols_are_refused() {
+        for symbol in [
+            // `eml$`で始まらない
+            "f$3amain",
+            "eml_x_Alloc",
+            // 16進でないか大文字のエスケープ、途中で終わるエスケープ
+            "eml$f$zz",
+            "eml$f$3A",
+            "eml$f$3",
+            // エスケープしないバイトのエスケープ
+            "eml$$66",
+            // エスケープするはずのバイト
+            "eml$f:main",
+            // UTF-8でない
+            "eml$$ff",
+            "eml$$e8$a8",
+            // ハッシュの形
+            "eml$$$",
+            "eml$$$3a",
+        ] {
+            assert_eq!(name(symbol), None, "{symbol}");
+        }
+        let long = format!("{PREFIX}{}", "a".repeat(CAP));
+        assert_eq!(name(&long), None);
+    }
+
+    #[test]
+    fn the_hash_is_fnv1a_128() {
+        // FNV-1a-128の公開された値
+        assert_eq!(fnv1a128(b""), 0x6c62272e07bb014262b821756295c58d);
+        assert_eq!(fnv1a128(b"a"), 0xd228cb696f1a8caf78912b704e4a8964);
+    }
+
+    #[test]
+    fn a_long_escape_takes_the_hashed_form() {
+        // 1024バイトのエスケープは1対1の形のまま、1025バイトのエスケープはハッシュの形になる
+        let fits = "a".repeat(CAP - PREFIX.len());
+        assert_eq!(symbol(&fits), plain(fits.as_bytes()));
+        assert_eq!(name(&symbol(&fits)), Some(fits));
+        let over = "a".repeat(CAP - PREFIX.len() + 1);
+        assert_eq!(plain(over.as_bytes()).len(), CAP + 1);
+        let hashed = symbol(&over);
+        let (hash, tail) = hashed_parts(&hashed);
+        assert_eq!(hash, format!("{:032x}", fnv1a128(over.as_bytes())));
+        assert_eq!(tail, format!("${}", "a".repeat(TAIL)));
+        assert_eq!(name(&hashed), None);
+        // 後ろの部分は`$xx`のエスケープを切らない。`:`のエスケープは3バイトなので、200バイトには66個が入る
+        let colons = format!("f{}", ":".repeat(400));
+        let hashed_colons = symbol(&colons);
+        assert_eq!(
+            hashed_parts(&hashed_colons).1,
+            format!("$f{}", "$3a".repeat(66))
+        );
+        assert_eq!(name(&hashed_colons), None);
+        // 名前の違いはハッシュに出る
+        let other = format!("{}b", "a".repeat(CAP - PREFIX.len()));
+        assert_ne!(hashed_parts(&symbol(&other)).0, hash);
+        // どのハッシュの形も上限に収まる
+        let widest = "\u{80}".repeat(CAP);
+        assert!(symbol(&widest).len() <= CAP);
+    }
+
+    #[test]
+    fn no_hashed_symbol_reads_as_a_plain_one() {
+        // 印がなければ1対1の形として読めてしまう名前。前の2つはハッシュの初めのバイトがエスケープするバイトで、
+        // 後ろが16進の数字で始まる
+        for long in [
+            format!("1f{}", "a".repeat(1101)),
+            format!("3a6q{}", "x".repeat(1100)),
+        ] {
+            let hashed = symbol(&long);
+            let first = u8::from_str_radix(&hashed_parts(&hashed).0[..2], 16).unwrap();
+            assert!(
+                !(first.is_ascii_alphanumeric() || first == b'_' || first == b'.'),
+                "{hashed}"
+            );
+            assert_eq!(name(&hashed), None, "{hashed}");
+            // 印を除くと、1対1の形として読める
+            let unmarked = format!("{PREFIX}{}", &hashed[PREFIX.len() + 1..]);
+            assert!(name(&unmarked).is_some(), "{unmarked}");
+        }
+    }
+
+    #[test]
+    fn a_shared_symbol_is_a_clash() {
+        // ハッシュの重なりは作れないので、記号`symbol("a")`を別の名前`b`に渡して重ならせる
+        let mut symbols = Symbols::default();
+        assert!(symbols.claim(symbol("a"), "a").is_ok());
+        assert!(symbols.claim(symbol("a"), "a").is_ok());
+        match symbols.claim(symbol("a"), "b") {
+            Err(Failure::SymbolClash {
+                symbol: shared,
+                first,
+                second,
+            }) => assert_eq!(
+                (shared.as_str(), first.as_str(), second.as_str()),
+                ("eml$a", "a", "b")
+            ),
+            _ => panic!("a shared symbol is not a clash"),
+        }
+        assert_eq!(symbols.function_name("eml$a"), Some("a"));
+    }
 }

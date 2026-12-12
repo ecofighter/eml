@@ -1021,7 +1021,7 @@ fn f(n.0: int, borrowed s.1: obj) -> obj lin {
 
 #[test]
 fn an_effect_lookup() {
-    // 節の呼び出しは、エフェクトの番号をデータの記号`e:Counter`からロード1つで読んで`ev_lookup`のエントリに渡す。
+    // 節の呼び出しは、エフェクトの番号をデータの物`e:Counter`からロード1つで読んで`ev_lookup`のエントリに渡す。
     // エフェクトの番号を持つ即値はない (docs/spec/native.mdの「エフェクト」)。`ev_clause`のエントリが読んだクロージャの
     // コードを、evidenceと操作の引数で呼ぶ (docs/spec/native.mdの「関数の値」)
     let text = "\
@@ -4914,7 +4914,7 @@ fn f() -> tobj {
 
     #[test]
     fn a_wide_clause_call() {
-        // `sig_word`が書けない署名の節の呼び出しは、検査モードのコードでは、その語を署名のデータの記号`w:`からロードする。
+        // `sig_word`が書けない署名の節の呼び出しは、検査モードのコードでは、その語を署名のデータの物`w:`からロードする。
         // 速いコードには監査も`w:`の記号もない。ロードが1つ増えるので`twin`ではなく、2つのCLIFを別に確かめる
         let params: Vec<String> = (1..=47).map(|i| format!("a.{i}: int")).collect();
         let args: Vec<String> = (1..=47).map(|i| format!("a.{i}")).collect();

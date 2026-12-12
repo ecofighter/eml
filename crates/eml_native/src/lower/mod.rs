@@ -1,5 +1,5 @@
 //! LIRをCLIFに下ろす。どの関数を定義するよりも前にプログラムのすべての関数と`apply`の補助の関数を宣言するので、本体は
-//! それらのどれも名指せる。エントリとクロージャのエントリは、データの記号と同じく下ろしたコードが初めて名指すときに宣言し、
+//! それらのどれも名指せる。エントリとクロージャのエントリは、データの物と同じく下ろしたコードが初めて名指すときに宣言し、
 //! クロージャのエントリは本体の後で定義する。
 //! PAPのアダプタはコードが名指さず、`Image.paps`だけが指すので、最後に宣言して定義する (docs/spec/native.mdの「関数の形」)。
 mod apply;
@@ -27,13 +27,14 @@ use cranelift_codegen::ir::{
     ExternalName, Function, GlobalValueData, Signature, UserExternalNameRef, UserFuncName,
 };
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
-use cranelift_module::{DataId, FuncId, Linkage, Module, ModuleError};
+use cranelift_module::{DataId, FuncId, Module, ModuleError};
 use eml_lir::{FnIdx, LirFn, Program, Repr, Trusted};
 use eml_runtime::Kind;
 use eml_runtime::image::SiteRow;
 
 use self::apply::{ClosureEntries, ClosureEntry};
 use self::consts::{Data, Datum};
+use self::names::Symbols;
 use crate::abi::{self, EntrySig, Import, declare_import, tail_signature};
 use crate::origins::Table;
 
@@ -185,14 +186,22 @@ pub struct Known<'a> {
 }
 
 /// 下ろしの失敗。
+#[derive(Debug)]
 pub enum Failure {
     Module(Box<ModuleError>),
-    /// すでにある名前の関数か補助の関数が、別のシグネチャか、debugビルドでは別のコードを持つ。名前はLIRの関数の名前か、
-    /// 補助の関数の記号である。
+    /// すでにある名前の関数か補助の関数が、別のシグネチャか、debugビルドでは別のコードを持つ。名前はLIRの関数ならLIRの
+    /// 名前で、補助の関数ならその名前である。補助の関数のシグネチャは決まっているので、別のシグネチャはLIRの関数にだけ
+    /// 起こる。
     Mismatch(String),
     /// debugビルドで、出どころの表を作るためのソースの位置がコードを変えたか、戻りアドレスが呼び出しの点の行に
-    /// なかった。名前は関数の記号である (docs/spec/native.mdの「出どころの表」)。
+    /// なかった。名前は関数の名前である (docs/spec/native.mdの「出どころの表」)。
     Origins(String),
+    /// 2つの名前`first`と`second`が、ハッシュの形の記号`symbol`を共有する (docs/spec/native.mdの「記号の名前」)。
+    SymbolClash {
+        symbol: String,
+        first: String,
+        second: String,
+    },
 }
 
 impl From<Box<ModuleError>> for Failure {
@@ -215,24 +224,26 @@ struct Placed {
 struct Definer<'k, 'a> {
     known: &'k Known<'a>,
     keep_clif: bool,
-    /// 新しく定義した記号のハッシュ。`known.hashes`があるときだけ集める。
+    /// 新しく定義した名前のハッシュ。`known.hashes`があるときだけ集める。
     hashes: Vec<(String, u64)>,
 }
 
 impl Definer<'_, '_> {
-    /// 記号`symbol`の本体を下ろすか。新しい記号は下ろし、すでにある記号はdebugビルドの比べるマシンでだけ下ろす。
-    fn lowers(&self, symbol: &str) -> bool {
-        !(self.known.defined)(symbol) || self.known.hashes.is_some()
+    /// 名前`name`の本体を下ろすか。新しい名前は下ろし、すでにある名前はdebugビルドの比べるマシンでだけ下ろす。
+    fn lowers(&self, name: &str) -> bool {
+        !(self.known.defined)(name) || self.known.hashes.is_some()
     }
 
-    /// `ctx`に下ろした記号`symbol`を、新しければ定義し、すでにあれば前のハッシュと比べて捨てる。食い違えば`name`を
-    /// 名指して断る。
+    /// `ctx`に下ろした名前`name`の関数を、新しければ定義し、すでにあれば前のハッシュと比べて捨てる。食い違えば`reported`を
+    /// 名指して断る。`reported`は、LIRの関数ならLIRの名前で、ほかの関数なら`name`である。
+    #[allow(clippy::too_many_arguments)]
     fn settle<M: Module>(
         &mut self,
         module: &mut M,
+        symbols: &Symbols,
         ctx: &mut Context,
-        symbol: &str,
         name: &str,
+        reported: &str,
         id: FuncId,
         placed: Placed,
     ) -> Result<Option<Defined>, Failure> {
@@ -241,20 +252,21 @@ impl Definer<'_, '_> {
             origins,
             points,
         } = placed;
-        let text = (self.keep_clif || self.known.hashes.is_some()).then(|| clif(module, &ctx.func));
+        let text = (self.keep_clif || self.known.hashes.is_some())
+            .then(|| clif(module, symbols, &ctx.func));
         // 出どころはコードを変えないが、名前が出どころも決めるので、比べるハッシュには入れる
         // (docs/spec/lir.mdの「追記」)。補助の関数は出どころを持たない
         let hash = text.as_deref().map(|text| hash(text, origins));
-        if (self.known.defined)(symbol) {
+        if (self.known.defined)(name) {
             module.clear_context(ctx);
-            let before = self.known.hashes.and_then(|hashes| hashes.get(symbol));
+            let before = self.known.hashes.and_then(|hashes| hashes.get(name));
             return match before == hash.as_ref() {
                 true => Ok(None),
-                false => Err(Failure::Mismatch(name.to_string())),
+                false => Err(Failure::Mismatch(reported.to_string())),
             };
         }
         if let (Some(hash), Some(_)) = (hash, self.known.hashes) {
-            self.hashes.push((symbol.to_string(), hash));
+            self.hashes.push((name.to_string(), hash));
         }
         // ソースの位置はコードを変えないはずだが、debugビルドでは位置を消した写しもコンパイルして確かめる
         // (docs/spec/native.mdの「出どころの表」)。写しは、コンパイルが関数を書き換える前に取る
@@ -268,7 +280,7 @@ impl Definer<'_, '_> {
         if let Some(bare) = bare
             && !origin::same_code_without_origins(module.isa(), bare, compiled)
         {
-            return Err(Failure::Origins(symbol.to_string()));
+            return Err(Failure::Origins(name.to_string()));
         }
         let origins = match points {
             Some(points) => {
@@ -282,7 +294,7 @@ impl Definer<'_, '_> {
                     if !origin::every_call_is_recorded(&ctx.func, returns.len())
                         || !origin::calls_resolve(returns, &rows, &points)
                     {
-                        return Err(Failure::Origins(symbol.to_string()));
+                        return Err(Failure::Origins(name.to_string()));
                     }
                 }
                 Some(Table { points, rows })
@@ -309,10 +321,12 @@ fn hash(text: &str, origins: Option<u64>) -> u64 {
     hasher.finish()
 }
 
-/// プログラムを`module`に下ろす。マシンがすでに定義した記号は定義し直さない。巻き戻しの表は`Trusted`のものを使う
+/// プログラムを`module`に下ろす。マシンがすでに定義した名前は定義し直さない。関数の記号とデータの物は`symbols`を
+/// 通して宣言する (docs/spec/native.mdの「記号の名前」)。巻き戻しの表は`Trusted`のものを使う
 /// (docs/spec/native.mdの「巻き戻しの地点」)。
 pub fn program<M: Module>(
     module: &mut M,
+    symbols: &mut Symbols,
     trusted: &Trusted,
     known: &Known,
     keep_clif: bool,
@@ -326,17 +340,11 @@ pub fn program<M: Module>(
     };
     // `eml$raise`は、プログラムの関数より前に宣言するので、どの本体も名指せる。エントリは、コードが初めて名指したときに
     // 宣言する (`Imports::entry`)。すでにある名前を同じシグネチャで宣言し直すと、moduleは前の宣言を返す
-    let raise = module
-        .declare_function(names::RAISE, Linkage::Local, &unwind::raise_signature())
-        .map_err(Box::new)?;
+    let raise = symbols.declare(module, names::RAISE, &unwind::raise_signature())?;
     let largest_apply = apply::largest_apply(program);
     let mut applies = Vec::new();
     for args in 1..=largest_apply {
-        applies.push(
-            module
-                .declare_function(&names::apply(args), Linkage::Local, &apply::uniform(args))
-                .map_err(Box::new)?,
-        );
+        applies.push(symbols.declare(module, &names::apply(args), &apply::uniform(args))?);
     }
     let mut c_functions = Vec::with_capacity(program.c_functions.len());
     for function in &program.c_functions {
@@ -359,16 +367,22 @@ pub fn program<M: Module>(
     };
     let mut ids = Vec::with_capacity(program.functions.len());
     for function in &program.functions {
-        // すでにある名前の関数が別のシグネチャを持てば、どのビルドでも断る
-        let id = module
-            .declare_function(
+        // すでにある名前の関数が別のシグネチャを持てば、どのビルドでも断る。`Symbols::declare`は`f:`の名前に`Hidden`を
+        // 選ぶので、LIRの関数の記号はimageの中のリンクで結び付くが、imageの外からは見えない (docs/spec/native.mdの
+        // 「記号の名前」)
+        let id = symbols
+            .declare(
+                module,
                 &names::function(&function.name),
-                Linkage::Local,
                 &signature_of(function),
             )
-            .map_err(|error| match error {
-                ModuleError::IncompatibleSignature(..) => Failure::Mismatch(function.name.clone()),
-                error => Failure::Module(Box::new(error)),
+            .map_err(|failure| match failure {
+                Failure::Module(error)
+                    if matches!(*error, ModuleError::IncompatibleSignature(..)) =>
+                {
+                    Failure::Mismatch(function.name.clone())
+                }
+                failure => failure,
             })?;
         ids.push(id);
     }
@@ -395,6 +409,7 @@ pub fn program<M: Module>(
         let (sites, points) = function::lower(
             b,
             module,
+            symbols,
             &mut data,
             &mut closure_entries,
             &imports,
@@ -410,6 +425,7 @@ pub fn program<M: Module>(
             .map(|_| eml_lir::origins::digest(program, function));
         functions.push(definer.settle(
             module,
+            symbols,
             &mut ctx,
             &symbol,
             &function.name,
@@ -421,6 +437,8 @@ pub fn program<M: Module>(
             },
         )?);
     }
+    // 関数の値のエントリは本体の下ろしの中で宣言するので、記号の重なりは、エントリを定義する前のここで返す
+    symbols.clash()?;
     let mut raise = None;
     if definer.lowers(names::RAISE) {
         ctx.func.signature = unwind::raise_signature();
@@ -429,6 +447,7 @@ pub fn program<M: Module>(
         unwind::define_raise(b, module, &imports);
         raise = definer.settle(
             module,
+            symbols,
             &mut ctx,
             names::RAISE,
             names::RAISE,
@@ -463,9 +482,15 @@ pub fn program<M: Module>(
         ctx.func.name = UserFuncName::testcase(&symbol);
         let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
         apply::define_closure_entry(b, module, &imports, &callees, closure);
-        if let Some(defined) =
-            definer.settle(module, &mut ctx, &symbol, &symbol, id, Placed::default())?
-        {
+        if let Some(defined) = definer.settle(
+            module,
+            symbols,
+            &mut ctx,
+            &symbol,
+            &symbol,
+            id,
+            Placed::default(),
+        )? {
             closures.push((
                 closure,
                 args,
@@ -488,9 +513,15 @@ pub fn program<M: Module>(
         ctx.func.name = UserFuncName::testcase(&symbol);
         let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
         apply::define_apply(b, module, &imports, args);
-        if let Some(defined) =
-            definer.settle(module, &mut ctx, &symbol, &symbol, id, Placed::default())?
-        {
+        if let Some(defined) = definer.settle(
+            module,
+            symbols,
+            &mut ctx,
+            &symbol,
+            &symbol,
+            id,
+            Placed::default(),
+        )? {
             applies.push((args, defined));
         }
     }
@@ -501,16 +532,20 @@ pub fn program<M: Module>(
         }
         let symbol = names::pap(rest);
         let signature = apply::uniform(rest as usize);
-        let id = module
-            .declare_function(&symbol, Linkage::Local, &signature)
-            .map_err(Box::new)?;
+        let id = symbols.declare(module, &symbol, &signature)?;
         ctx.func.signature = signature;
         ctx.func.name = UserFuncName::testcase(&symbol);
         let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
         apply::define_pap_adapter(b, module, &imports, rest);
-        if let Some(defined) =
-            definer.settle(module, &mut ctx, &symbol, &symbol, id, Placed::default())?
-        {
+        if let Some(defined) = definer.settle(
+            module,
+            symbols,
+            &mut ctx,
+            &symbol,
+            &symbol,
+            id,
+            Placed::default(),
+        )? {
             paps.push((rest, defined));
         }
     }
@@ -528,45 +563,48 @@ pub fn program<M: Module>(
     })
 }
 
-/// `func`のCLIFの文。呼ぶ関数とデータの記号を、記号の名前で書く。moduleの中の番号は宣言の順で決まり、プログラムの
-/// ほかの関数と値の数で変わるが、記号の名前はLIRの名前と値の中身だけで決まるためである (docs/spec/native.md の
-/// 「関数の形」)。
+/// `func`のCLIFの文。moduleが定義する関数とデータの物を名前で書き、importを記号で書く。moduleの中の番号は宣言の順で
+/// 決まり、プログラムのほかの関数と値の数で変わるが、名前はLIRの名前と値の中身だけで決まるためである
+/// (docs/spec/native.mdの「関数の形」)。
 /// ソースの位置は書かないので、文は出どころの表を作るかによらない (docs/spec/native.mdの「出どころの表」)。
-fn clif<M: Module>(module: &M, func: &Function) -> String {
+fn clif<M: Module>(module: &M, symbols: &Symbols, func: &Function) -> String {
     let mut shown = func.clone();
     shown.srclocs.clear();
     for data in shown.dfg.ext_funcs.values_mut() {
         if let ExternalName::User(name) = data.name {
-            data.name = symbol_name(module, func, name);
+            data.name = symbol_name(module, symbols, func, name);
         }
     }
     for value in shown.global_values.values_mut() {
         if let GlobalValueData::Symbol { name, .. } = value
             && let ExternalName::User(user) = *name
         {
-            *name = symbol_name(module, func, user);
+            *name = symbol_name(module, symbols, func, user);
         }
     }
     shown.display().to_string()
 }
 
-/// `func`が名指すmoduleの記号`name`の、名前で書いた形。`cranelift_module`は関数を名前空間0に、データを1に置く。
-fn symbol_name<M: Module>(module: &M, func: &Function, name: UserExternalNameRef) -> ExternalName {
+/// `func`が名指すmoduleの関数かデータの物`name`の、名前で書いた形。`cranelift_module`は関数を名前空間0に、データを1に
+/// 置く。
+fn symbol_name<M: Module>(
+    module: &M,
+    symbols: &Symbols,
+    func: &Function,
+    name: UserExternalNameRef,
+) -> ExternalName {
     let user = &func.params.user_named_funcs()[name];
-    let declarations = module.declarations();
-    let symbol = match user.namespace {
+    let shown = match user.namespace {
         0 => {
             let id = FuncId::from_u32(user.index);
-            declarations
-                .get_function_decl(id)
-                .linkage_name(id)
-                .into_owned()
+            let declaration = module.declarations().get_function_decl(id);
+            let symbol = declaration.linkage_name(id);
+            symbols
+                .function_name(&symbol)
+                .map_or_else(|| symbol.to_string(), str::to_string)
         }
-        1 => {
-            let id = DataId::from_u32(user.index);
-            declarations.get_data_decl(id).linkage_name(id).into_owned()
-        }
+        1 => symbols.data_name(DataId::from_u32(user.index)).to_string(),
         namespace => unreachable!("cranelift_module has no namespace {namespace}"),
     };
-    ExternalName::testcase(symbol.as_bytes())
+    ExternalName::testcase(shown.as_bytes())
 }

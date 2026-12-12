@@ -388,7 +388,7 @@ impl<M: Module> FnLower<'_, '_, M> {
     }
 
     /// `let var = box atom`。箱の種類はオペランドのReprで決まる。即値に収まる`int`、`enum`、タグは即値の語で、
-    /// 定数の大きい`int`と`float`は読み込み時の値の記号から読む。
+    /// 定数の大きい`int`と`float`は読み込み時の値の物から読む。
     pub(super) fn boxed(&mut self, var: VarId, atom: Atom) {
         self.count(COUNT_BOXES);
         let w = match atom {

@@ -18,7 +18,7 @@ enc(b)       = b                                        if b is in [A-Za-z0-9_.]
              = "$" ++ two lowercase hex digits of b     otherwise
 plain(name)  = "eml$" ++ concat(enc(b) for each byte b of the UTF-8 name)
 symbol(name) = plain(name)                               if plain(name).len() <= 1024
-             = "eml$$" ++ hex32(fnv1a128(name bytes)) ++ "$" ++ cut(plain(name)[4..], 200)   otherwise
+             = "eml$$$" ++ hex32(fnv1a128(name bytes)) ++ "$" ++ cut(plain(name)[4..], 200)   otherwise   (AM-3)
 ```
 
 `cut(s, 200)` is the longest prefix of at most 200 bytes that does not split a `$xx` escape. FNV-1a-128: offset basis `0x6c62272e07bb014262b821756295c58d`, prime `0x0000000001000000000000000000013b`. The two forms cannot collide (after `eml$` a plain symbol never continues with `$$`).

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use cranelift_jit::JITModule;
-use cranelift_module::{Module, ModuleError};
+use cranelift_module::{FuncId, Module, ModuleError};
 use eml_cabi::{CCall, Dtor, Linked};
 use eml_extern::{
     CFunction, CHandleId, CHandleType, CParam, CRet, Extern, ExternEffect, ExternRef, RuntimeEntry,
@@ -23,12 +23,12 @@ use eml_runtime::mode::{Checked, Engine, Fast};
 use eml_runtime::session::Session;
 use eml_runtime::{Finished, HostRef, Kind, RunConfig, RunFault, RuntimeError, Seat, Thunk};
 
-use crate::abi::{Built, EntrySig, SigWords, jit_builder};
+use crate::abi::{EntrySig, SigWords, jit_builder};
 use crate::lower::consts::Datum;
 use crate::lower::{self, names};
 use crate::mem::IoDriver;
 use crate::origins::{Builder, Origins};
-use crate::thunk::{define_job_thunk, define_thunk};
+use crate::thunk::{self, define_job_thunk, define_thunk};
 
 /// マシンが定義した関数かthunkと、そのコードの範囲`[address, address + size)`。
 #[derive(Debug, Clone)]
@@ -88,8 +88,15 @@ pub enum LoadError {
     /// すでにある名前の関数か補助の関数が、別のシグネチャか、debugビルドでは別のコードを持つ。マシンは使えなくなる。
     CodeMismatch(String),
     /// debugビルドで、出どころの表を作る読み込みのコードが表を作らない読み込みのコードと違ったか、戻りアドレスが
-    /// 呼び出しの点の行になかった。名前は関数の記号である。マシンは使えなくなる (docs/spec/native.mdの「出どころの表」)。
+    /// 呼び出しの点の行になかった。名前は関数の名前である。マシンは使えなくなる (docs/spec/native.mdの「出どころの表」)。
     OriginCheck(String),
+    /// moduleが定義する2つの名前`first`と`second`が、ハッシュの形の記号`symbol`を共有する。マシンは使えなくなる
+    /// (docs/spec/native.mdの「記号の名前」)。
+    SymbolClash {
+        symbol: String,
+        first: String,
+        second: String,
+    },
 }
 
 impl LoadError {
@@ -117,6 +124,7 @@ impl LoadError {
             LoadError::CMismatch(_) => "a C function or handle type changed between loads",
             LoadError::CodeMismatch(_) => "the code changed between loads",
             LoadError::OriginCheck(_) => "the origin tables failed their check",
+            LoadError::SymbolClash { .. } => "two names have one symbol",
         }
     }
 
@@ -135,7 +143,8 @@ impl LoadError {
             | LoadError::LinkMismatch
             | LoadError::Prelude { .. }
             | LoadError::Heap(_)
-            | LoadError::Unusable => None,
+            | LoadError::Unusable
+            | LoadError::SymbolClash { .. } => None,
         }
     }
 }
@@ -152,6 +161,11 @@ impl std::fmt::Display for LoadError {
             LoadError::OriginCheck(name) => {
                 write!(f, "the origin tables of `{name}` failed their check")
             }
+            LoadError::SymbolClash {
+                symbol,
+                first,
+                second,
+            } => write!(f, "`{first}` and `{second}` have one symbol `{symbol}`"),
             error => match error.function() {
                 Some(function) => write!(f, "{} in `{function}`", error.what()),
                 None => f.write_str(error.what()),
@@ -462,6 +476,8 @@ pub struct NativeMachine {
     job: Option<Door>,
     clif: HashMap<String, String>,
     symbols: Vec<Symbol>,
+    /// moduleの名前と記号の対応。moduleとともに、追記をまたいで持つ。
+    declared: names::Symbols,
     /// 読み込みごとの出どころの表。設定が求めたときだけ、成功した読み込みの順に足す。
     origins: Vec<Origins>,
     /// `with_driver`が渡したworker 0のdriver。次のrunが持っていく。
@@ -520,6 +536,7 @@ impl NativeMachine {
             job: None,
             clif: HashMap::new(),
             symbols: Vec::new(),
+            declared: names::Symbols::default(),
             origins: Vec::new(),
         }
     }
@@ -722,29 +739,30 @@ impl NativeMachine {
             checked,
             origins: self.config.origins,
         };
-        let lowered = lower::program(module, program, &known, self.keep_clif, lowering).map_err(
-            |failure| match failure {
-                lower::Failure::Module(error) => module_error(*error),
-                lower::Failure::Mismatch(name) => LoadError::CodeMismatch(name),
-                lower::Failure::Origins(name) => LoadError::OriginCheck(name),
-            },
-        )?;
+        let declared = &mut self.declared;
+        let lowered = lower::program(module, declared, program, &known, self.keep_clif, lowering)
+            .map_err(load_error)?;
         let defined = (|| {
             let thunks = door_kinds
                 .iter()
                 .map(|(params, rets)| {
                     let name = names::thunk(params, rets);
-                    define_thunk(module, &name, params, rets).map(|thunk| (name, thunk))
+                    let id = declare_thunk(module, declared, &name)?;
+                    let size = define_thunk(module, id, params, rets)?;
+                    Ok((name, (id, size)))
                 })
-                .collect::<Built<Vec<_>>>()?;
+                .collect::<Result<Vec<_>, lower::Failure>>()?;
             let job = match jobs {
-                true => Some(define_job_thunk(module, names::JOB_THUNK)?),
+                true => {
+                    let id = declare_thunk(module, declared, names::JOB_THUNK)?;
+                    Some((id, define_job_thunk(module, id)?))
+                }
                 false => None,
             };
-            module.finalize_definitions()?;
+            module.finalize_definitions().map_err(Box::new)?;
             Ok((thunks, job))
         })();
-        let (thunks, job) = defined.map_err(|error: Box<ModuleError>| module_error(*error))?;
+        let (thunks, job) = defined.map_err(load_error)?;
         let module = self
             .module
             .as_ref()
@@ -847,7 +865,7 @@ impl NativeMachine {
             if datum.loaded() {
                 data.push((datum, slot.cast_mut().cast::<u64>()));
             } else {
-                self.addresses.insert(datum.symbol(program), slot.addr());
+                self.addresses.insert(datum.name(program), slot.addr());
             }
         }
         for (name, key, clif, address, size) in new {
@@ -878,7 +896,7 @@ impl NativeMachine {
         let slots: Vec<Slot> = data
             .into_iter()
             .map(|(datum, slot)| {
-                self.addresses.insert(datum.symbol(program), slot.addr());
+                self.addresses.insert(datum.name(program), slot.addr());
                 self.slot(program, datum, slot, &fn_rows, &c_rows)
             })
             .collect();
@@ -1233,21 +1251,22 @@ impl NativeMachine {
         self.tables.last().map(|tables| &tables.image)
     }
 
-    /// 読み込んだmoduleのどのデータの物についても、記号の名前、番地、moduleがそれを書ける物として宣言したか。テストが、
-    /// `keep`のバイトの物の置き場所と共有を確かめるためにある。
+    /// 読み込んだmoduleのどのデータの物についても、名前、番地、moduleがそれを書ける物として宣言したか。宣言の順である。
+    /// 物は記号を持たないので、名前はマシンの対応から引く (docs/spec/native.mdの「記号の名前」)。テストが、`keep`の
+    /// バイトの物の置き場所と共有を確かめるためにある。
     #[doc(hidden)]
     pub fn data_symbols(&self) -> Vec<(String, *const u8, bool)> {
         let Some(module) = self.module.as_ref().filter(|_| !self.tables.is_empty()) else {
             return Vec::new();
         };
-        module
-            .declarations()
-            .get_data_objects()
-            .map(|(id, declaration)| {
+        self.declared
+            .data_objects()
+            .into_iter()
+            .map(|(name, id)| {
                 (
-                    declaration.linkage_name(id).into_owned(),
+                    name.to_string(),
                     module.get_finalized_data(id).0,
-                    declaration.writable,
+                    module.declarations().get_data_decl(id).writable,
                 )
             })
             .collect()
@@ -1277,11 +1296,15 @@ impl NativeMachine {
         let module = self.module.as_mut().expect("a program is loaded");
         let name = names::thunk(params, rets);
         // 定義が失敗したらfinalizeしない。moduleが途中まで定義したthunkを持ちうるためである
-        let defined = define_thunk(module, &name, params, rets)
-            .and_then(|defined| Ok(module.finalize_definitions().map(|()| defined)?));
-        let (id, size) = defined.map_err(|error| {
+        let defined = (|| {
+            let id = declare_thunk(module, &mut self.declared, &name)?;
+            let size = define_thunk(module, id, params, rets)?;
+            module.finalize_definitions().map_err(Box::new)?;
+            Ok((id, size))
+        })();
+        let (id, size) = defined.map_err(|failure| {
             self.spent = true;
-            module_error(*error).what()
+            load_error(failure).what()
         })?;
         let module = self.module.as_ref().expect("a program is loaded");
         let address = module.get_finalized_function(id);
@@ -1583,6 +1606,35 @@ fn module_error(error: ModuleError) -> LoadError {
     }
 }
 
+/// 下ろしかthunkの定義の失敗を、読み込みの誤りにする。
+fn load_error(failure: lower::Failure) -> LoadError {
+    match failure {
+        lower::Failure::Module(error) => module_error(*error),
+        lower::Failure::Mismatch(name) => LoadError::CodeMismatch(name),
+        lower::Failure::Origins(name) => LoadError::OriginCheck(name),
+        lower::Failure::SymbolClash {
+            symbol,
+            first,
+            second,
+        } => LoadError::SymbolClash {
+            symbol,
+            first,
+            second,
+        },
+    }
+}
+
+/// thunk`name`の宣言。thunkもmoduleが定義する関数なので、記号は名前から`declared`を通して作る
+/// (docs/spec/native.mdの「記号の名前」)。
+fn declare_thunk(
+    module: &mut JITModule,
+    declared: &mut names::Symbols,
+    name: &str,
+) -> Result<FuncId, lower::Failure> {
+    let signature = thunk::signature(module);
+    declared.declare(module, name, &signature)
+}
+
 /// `eml_enter`の対象でなければ、コードを作る前に断る。そこで`eml_enter`を呼ぶとプロセスが止まり、作ったコードも使わない
 /// ためである (docs/spec/native.md の「対象」)。
 fn supported(function: &str) -> Result<(), RuntimeError> {
@@ -1681,7 +1733,9 @@ mod tests {
     use eml_runtime::RunConfig;
     use eml_runtime::mode::{Checked, Engine, Fast};
 
-    use super::{NativeMachine, entry_address};
+    use super::{LoadError, NativeMachine, entry_address};
+    use crate::lower::Failure;
+    use crate::lower::names::{Symbols, symbol};
 
     /// `text`を読み込み、どの関数のCLIFも残したマシン。
     fn loaded(text: &str, config: &RunConfig) -> NativeMachine {
@@ -1734,6 +1788,76 @@ fn entry$main() -> unit {
   return ()
 }
 ";
+
+    /// 記号の重なりの`symbol`、`first`、`second`。重なりでなければpanicする。
+    fn clash(failure: Failure) -> (String, String, String) {
+        match failure {
+            Failure::SymbolClash {
+                symbol,
+                first,
+                second,
+            } => (symbol, first, second),
+            _ => panic!("not a symbol clash"),
+        }
+    }
+
+    /// ハッシュの重なりは作れないので、どのテストも記号`symbol(name)`をほかの名前`a`のものにしてから宣言する。
+    #[test]
+    fn declaring_a_claimed_symbol_is_a_clash() {
+        let mut module =
+            cranelift_jit::JITModule::new(crate::abi::jit_builder().expect("a JIT builder"));
+        let one = crate::thunk::signature(&module);
+        let mut two = one.clone();
+        two.params.pop();
+        let expected = |name: &str| (symbol(name), "a".to_string(), name.to_string());
+        let mut symbols = Symbols::default();
+        // moduleが新しい宣言を返す場合
+        symbols.claim(symbol("b"), "a").unwrap();
+        let failure = symbols
+            .declare(&mut module, "b", &one)
+            .expect_err("a clash");
+        assert_eq!(clash(failure), expected("b"));
+        // moduleが前の宣言と食い違うシグネチャを断る場合。誤りの記号から名前を引く
+        symbols.claim(symbol("c"), "c").unwrap();
+        symbols.declare(&mut module, "c", &one).unwrap();
+        let mut other = Symbols::default();
+        other.claim(symbol("c"), "a").unwrap();
+        let failure = other.declare(&mut module, "c", &two).expect_err("a clash");
+        assert_eq!(clash(failure), expected("c"));
+        // 下ろしたコードが初めて名指す関数は、重なりを覚えて前の名前の関数を返し、`clash`がそれを1回だけ返す
+        let first = symbols.declare(&mut module, "d", &one).unwrap();
+        let mut lazy = Symbols::default();
+        lazy.claim(symbol("d"), "a").unwrap();
+        assert_eq!(lazy.declare_lazily(&mut module, "d", &two), first);
+        assert_eq!(clash(lazy.clash().expect_err("a clash")), expected("d"));
+        assert!(lazy.clash().is_ok());
+    }
+
+    #[test]
+    fn a_clash_fails_the_load_and_spends_the_machine() {
+        let program = eml_lir::parse(EMPTY).unwrap_or_else(|error| panic!("{error}"));
+        // SAFETY: 手書きのLIRの約束はテストが負う。ここのプログラムは読み込むだけで、動かさない
+        let program = unsafe { Trusted::new(program) }.unwrap_or_else(|error| panic!("{error}"));
+        let host = eml_io::stdio_host(std::path::PathBuf::new());
+        let mut machine = NativeMachine::new(&RunConfig::new(Clock::virtual_time()), host);
+        machine
+            .declared
+            .claim(symbol("f:entry$main"), "f:other")
+            .unwrap();
+        assert_eq!(
+            machine.load(&program, &Linked::default()),
+            Err(LoadError::SymbolClash {
+                symbol: symbol("f:entry$main"),
+                first: "f:other".to_string(),
+                second: "f:entry$main".to_string(),
+            })
+        );
+        assert!(machine.spent);
+        assert_eq!(
+            machine.append(&program, &Linked::default()).err(),
+            Some(LoadError::Unusable)
+        );
+    }
 
     #[test]
     fn a_load_declares_only_the_entries_its_code_names() {

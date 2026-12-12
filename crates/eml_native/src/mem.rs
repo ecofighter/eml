@@ -214,14 +214,14 @@ pub fn load_box(b: &mut FunctionBuilder, obj: Value, ty: Type) -> Value {
     b.ins().load(ty, MemFlagsData::trusted(), obj, offset)
 }
 
-/// 読み込み時の値のデータの記号`slot`が持つ語を型`ty`で読む。記号のアドレスはPC相対で、ロードは1つである
+/// 読み込み時の値のデータの物`slot`が持つ語を型`ty`で読む。物のアドレスはPC相対で、ロードは1つである
 /// (docs/spec/native.md の「値と定数」)。
 pub fn data_word(b: &mut FunctionBuilder, slot: GlobalValue, ty: Type) -> Value {
     let address = data_address(b, slot);
     b.ins().load(ty, MemFlagsData::trusted(), address, 0)
 }
 
-/// 読み込み時の値のデータの記号`slot`のPC相対のアドレス。ロードはない (docs/spec/native.mdの「値と定数」)。
+/// 読み込み時の値のデータの物`slot`のPC相対のアドレス。ロードはない (docs/spec/native.mdの「値と定数」)。
 pub fn data_address(b: &mut FunctionBuilder, slot: GlobalValue) -> Value {
     b.ins().symbol_value(types::I64, slot)
 }

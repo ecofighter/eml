@@ -1079,6 +1079,7 @@ All amendments listed in 0.3, plus:
   4. The link order object, archive, user libraries is a soundness decision: references of the object and of the runtime to names the archive defines bind inside the archive, so no user library captures them at link time. It is not changed to avoid the rebinding.
   5. build.md section 3's rejected alternative stays rejected with a new ground: class M's rebinding keeps the meaning of the call, class I names are internal names of the toolchain or of bundled code, and a refusal would make an ISO C math call unbuildable on one platform. New revisit condition: a user program declares a class I name, or observes a difference of item 2 that matters to it. `libm_sqrt.em` does not meet it.
   6. L-1 matches class M by exact names, not by a wildcard, so a new math name in a later toolchain fails L-1 and is a decision.
+- **AM-3 (NA-9 review; ruled by the orchestrator after the Opus and Fable reviews of NA-9):** D-S1-1's hashed form is `eml$$$<hex32>$<tail>`, so it is disjoint from the plain form and `names::name` refuses it; this corrects D-S1-1's formula to the disjointness its rationale states. (Under the old form `eml$$<hex32>$<tail>`, a hashed symbol could read as the plain symbol of another name, e.g. the names `"1f" + "a"*1101` and `"3a6q" + "x"*1100`.) The hashed form is at most 239 bytes, within the 1024-byte cap.
 
 ### 7.4 Completion conditions
 

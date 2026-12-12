@@ -15,6 +15,7 @@ use eml_runtime::image::SiteRow;
 use super::apply::ClosureEntries;
 use super::consts::{Data, Datum};
 use super::data::CaseFields;
+use super::names::Symbols;
 use super::origin::{self, Points};
 use super::rows::{self, Lowering};
 use super::{Callees, Imports, kind};
@@ -27,6 +28,7 @@ use crate::origins::{Called, PointKey, Role};
 pub(super) fn lower<M: Module>(
     b: FunctionBuilder,
     module: &mut M,
+    symbols: &mut Symbols,
     data: &mut Data,
     closures: &mut ClosureEntries,
     imports: &Imports,
@@ -38,7 +40,7 @@ pub(super) fn lower<M: Module>(
 ) -> (Vec<SiteRow>, Option<Vec<PointKey>>) {
     let config = module.target_config();
     let mut fx = FnLower::new(
-        b, module, data, closures, imports, callees, id, function, unwinds, origins,
+        b, module, symbols, data, closures, imports, callees, id, function, unwinds, origins,
     );
     for (index, lir) in function.blocks.iter().enumerate() {
         fx.b.switch_to_block(fx.blocks[index]);
@@ -100,7 +102,9 @@ pub(super) struct FnLower<'a, 'b, M: Module> {
     pub b: FunctionBuilder<'b>,
     pub function: &'a LirFn,
     pub(super) module: &'a mut M,
-    /// moduleの読み込み時の値の記号。関数をまたいで共有する。
+    /// moduleの名前と記号の対応。追記をまたいでマシンが持つ。
+    pub(super) symbols: &'a mut Symbols,
+    /// moduleの読み込み時の値のデータの物。関数をまたいで共有する。
     pub(super) data: &'a mut Data,
     /// moduleのクロージャのエントリ。関数をまたいで共有する。
     pub(super) closures: &'a mut ClosureEntries,
@@ -120,7 +124,7 @@ pub(super) struct FnLower<'a, 'b, M: Module> {
     pub(super) blocks: Vec<Block>,
     /// 関数ごとに1回だけ取り込む、呼ぶ関数の参照。
     refs: HashMap<FuncId, FuncRef>,
-    /// 関数ごとに1回だけ取り込む、データの記号の参照。
+    /// 関数ごとに1回だけ取り込む、データの物の参照。
     pub(super) slots: HashMap<DataId, GlobalValue>,
     /// ブロックごとの、そこを行き先とする`switch`のcaseの欄。
     pub(super) cases: Vec<Option<CaseFields<'a>>>,
@@ -131,6 +135,7 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
     fn new(
         mut b: FunctionBuilder<'b>,
         module: &'a mut M,
+        symbols: &'a mut Symbols,
         data: &'a mut Data,
         closures: &'a mut ClosureEntries,
         imports: &'a Imports,
@@ -154,6 +159,7 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
             b,
             function,
             module,
+            symbols,
             data,
             closures,
             imports,

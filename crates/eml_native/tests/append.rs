@@ -348,7 +348,7 @@ fn a_machine_after_a_failed_append_is_unusable() {
     });
 }
 
-/// 前に並ぶ関数が違っても、同じ関数のコードは同じである。CLIFは関数を記号の名前で書き、ブロックの番号は関数の中の
+/// 前に並ぶ関数が違っても、同じ関数のコードは同じである。CLIFは関数を名前で書き、ブロックの番号は関数の中の
 /// ものなので、debugのビルドの比べは一致する。
 #[test]
 fn the_same_function_at_another_position_matches() {
