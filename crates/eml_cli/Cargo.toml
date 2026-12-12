@@ -6,9 +6,7 @@ license.workspace = true
 # 結合テストは1つのバイナリにまとめる (docs/implementation/testing.md の「crate の中の置き方」)
 autotests = false
 
-# 単体テストがないので、空のテストのバイナリを作らない。単体テストを足すときは `test = false` を外す
 [lib]
-test = false
 doctest = false
 
 # `eml_prof`はプロファイル用のビルドの設定ファイル`.cargo/prof.toml`だけが立てる (docs/implementation/architecture.mdの「リポジトリ」)
@@ -31,13 +29,14 @@ required-features = ["run"]
 default = ["run", "tls", "gui"]
 types = ["dep:eml_types"]
 core = ["types", "dep:eml_core_ir", "dep:eml_lir"]
-run = ["core", "dep:eml_clink", "dep:eml_io", "dep:eml_jit", "dep:eml_native", "dep:eml_prof", "dep:eml_runtime", "dep:eml_sched", "dep:libc", "dep:rustyline", "dep:windows-sys"]
+run = ["core", "dep:eml_aot", "dep:eml_clink", "dep:eml_io", "dep:eml_jit", "dep:eml_native", "dep:eml_prof", "dep:eml_runtime", "dep:eml_sched", "dep:libc", "dep:rustyline", "dep:windows-sys"]
 tls = ["run", "eml_runtime/tls", "eml_io/tls", "dep:eml_tls"]
 gui = ["run", "eml_runtime/gui"]
 gui-native = ["gui", "dep:eml_gui", "eml_runtime/gui-native"]
 
 [dependencies]
 clap.workspace = true
+eml_aot = { workspace = true, optional = true }
 eml_clink = { workspace = true, optional = true }
 eml_core_ir = { workspace = true, optional = true }
 eml_diagnostics.workspace = true

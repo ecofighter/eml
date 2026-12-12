@@ -7,6 +7,8 @@
 // このcrateの`src/`で`unsafe`の操作を書くのは、`lower_trusted`、`Session::compile`、`Repl::evaluate`、`Repl::run`と、binの
 // `terminal.rs`の`stdout_width`だけである (docs/implementation/architecture.mdの「CLI と lib API」)。物理メモリを読む
 // 呼び出しは`eml_io`にある。
+#[cfg(feature = "run")]
+pub mod build;
 mod fs_provider;
 pub mod lines;
 pub mod pretty;

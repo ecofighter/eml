@@ -12,6 +12,8 @@ mod linker;
 mod trust;
 
 pub use eml_cabi::Linked;
+// `library_order`のシグネチャの型。AOTのリンク (`eml_cli::build`) は、これで`link`の項目を引数にする
+pub use eml_extern::{CFunction, CHandleType, CLibrary, Os};
 pub use error::LinkError;
 pub use library::{candidates, running_os};
 pub use linker::{Linker, SessionSymbols, library_order, link_overrides};

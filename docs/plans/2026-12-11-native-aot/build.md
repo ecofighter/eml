@@ -461,7 +461,7 @@ Experiments were run during planning in a scratch clone and a staticlib probe ou
 - **G-S3-1** Every OS- or target-dependent linker argument MUST come from `eml_cli::build::plan` or from the manifest's `link` lines; `plan.rs` MUST NOT contain `cfg`; the stack arguments of the macOS and Windows rows and the ones `crates/eml_cli/build.rs` gives `eml` MUST be the same two constants of `build/stack.rs`.
   - Why: one table to review, test on any host, and port; the first thread's stack is the same run and built.
   - Applies to: `eml build`'s link. Not: how `nix/runtime.sh` calls cargo.
-  - How to check: design: argument lists are rows of D-S3-8 or manifest lines. Code: `grep -n 'cfg' crates/eml_cli/src/build/plan.rs` is empty; `grep -rn '"-Wl\|"/OPT' crates/eml_cli/src` hits `build/plan.rs` only; `grep -rn 'stack_size\|/STACK' crates/eml_cli/build.rs crates/eml_cli/src` hits `src/build/stack.rs` only; P-10.
+  - How to check: design: argument lists are rows of D-S3-8 or manifest lines. Code: `grep -n 'cfg' crates/eml_cli/src/build/plan.rs` is empty; `grep -rn '"-Wl\|"/OPT' crates/eml_cli/src` hits `build/plan.rs` and `build/stack.rs` only (the stack constants live in `stack.rs`, D-S3-8); `grep -rn 'stack_size\|/STACK' crates/eml_cli/build.rs crates/eml_cli/src` hits `src/build/stack.rs` only; P-10.
 - **G-S3-2** `crates/eml_cli/src/build/` MUST NOT contain `unsafe` or `cfg(eml_prof)`, MUST NOT call `eml_clink::Linker::link`, and MUST NOT load or run the code it builds.
   - Why: the build path holds no memory-safety obligation and is the same in every build of `eml`.
   - Applies to: the module. Not: `eml_aot`.
