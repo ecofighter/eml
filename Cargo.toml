@@ -107,6 +107,15 @@ opt-level = 1
 [profile.release]
 lto = "thin"
 
+# 実行系のライブラリ (`eml_rtlib`) を組むprofile。LTOがないと、どの根からも届かない検査モードのコードが
+# ライブラリに残る。巻き戻しは残す (docs/spec/native.mdの「実行系のライブラリ」)
+[profile.rtlib]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+opt-level = 3
+panic = "unwind"
+
 # SIGPROFのハンドラは`extern "C"`なので、呼ぶ関数が巻き戻りうると、巻き戻りで止める着地点 (GOTを通した
 # `core::panicking`の呼び出し) を持つ。crateを1つの単位で組めば、LLVMはハンドラの呼ぶ関数が巻き戻らないことを知り、
 # 着地点は消える。`nix/prof-handler.sh`がそれを確かめる (docs/spec/profile.mdの「ハンドラ」)

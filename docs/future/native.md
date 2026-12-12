@@ -44,7 +44,7 @@ LIRからCraneliftでネイティブのコードを出す設計をまとめる�
 - 関数の値の呼び出し規約では、次の案を採らない。実行時にReprを変える規約にしてフレームの合成をCraneliftに任せる案は、複雑さが残る。すべての関数の値を薄い包みにする案は、末尾呼び出しの保証を失い、末尾呼び出しの長いループが深さの上限の`DepthLimit`に届く。値として使うすべての関数に`$uniform`を作る案は、値として生まれる関数の一様さを複製で作り直すことになる。結果の変換の種類ごとに変種を作る案は、呼ぶ場所のシグネチャごとに変種が要り、合成の問題が戻る。すべての関数の結果を一様にする案は、`Float`を返すたびに確保する
 - Rustからemlに入るエントリは`eml_enter(ctx, thunk, entry, argv)`で、0か、致命的な誤りの符号とsiteを返す。ISAとABIごとにasmのstubを1つ置き (AAPCS64、x86_64のSysV、x86_64のWin64の3つ)、3つとも揃えておく。stubは、SP、FP、呼ばれる側が保存するレジスタを自分のフレームの中の`JmpBuf`に保存し、それを`Ctx`の`jmp`からつなぐ。`JmpBuf`は1つ前のものとつながり、エントリは入れ子にできる。stubは標準のフレームレコードを作ってから、Craneliftが作る既定の呼び出し規約のthunkを呼ぶ。thunkは`argv`から引数を読み、`tail`の関数 (関数とkの組のエントリ) を呼び、結果を`argv`に書く。stubが`tail`のコードを直接呼ばないのは、Craneliftの`tail`の規約が引数に別のレジスタを割り当て、すべてのレジスタを壊すためである。OSとCRTのsetjmpは使わないので、WindowsのSEHはこのフレームを見ない
 - stubが保存するレジスタは、SysVのx86_64ではrbx、rbp、r12〜r15、Win64ではそれにrdi、rsi、xmm6〜xmm15を足したもの、AAPCS64ではx19〜x28、x29、x30、d8〜d15である。足りないと、致命的な誤りの後にRustの局所変数がおかしくなる。`crates/eml_runtime/tests`のstubのテストが、CIの4つの対象 (macOSとLinux aarch64のAAPCS64、Linux x86_64のSysV、WindowsのWin64) で、致命的な誤りの後も呼ばれる側が保存する整数と浮動小数のレジスタが保たれることを確かめる
-- `eml_run_pending(ctx) -> Progress`は、toolkitのコールバックから入る、メインのworkerの繰り返しのエントリである。受け箱を取り、走れるエントリに1つずつ`eml_enter`で入り、メインのworkerをまた眠らせて、`Wait(timeout)`か`Stopping`を返す。`Park`の待ちの外で呼ばれれば`Busy`を返す。自分のフレームより先へlongjmpも巻き戻しもしない。エントリの中の致命的な誤りは`eml_enter`の符号で戻り、`Stopping`になる。Cの記号`eml_run_pending`は、最初のCの呼び手とともに`native-aot`で入る。それまでは、メインのworkerの繰り返しはRustの関数である
+- `eml_run_pending(ctx) -> Progress`は、toolkitのコールバックから入る、メインのworkerの繰り返しのエントリである。受け箱を取り、走れるエントリに1つずつ`eml_enter`で入り、メインのworkerをまた眠らせて、`Wait(timeout)`か`Stopping`を返す。`Park`の待ちの外で呼ばれれば`Busy`を返す。自分のフレームより先へlongjmpも巻き戻しもしない。エントリの中の致命的な誤りは`eml_enter`の符号で戻り、`Stopping`になる。アプリのCの`main`もGUIの`Park`もRustなので、Cの呼び手はまだない。メインのworkerの繰り返しはRustの関数で、Cの記号`eml_run_pending`は、最初のCの呼び手とともに入る
 
 ## 中断と実行時エラー
 
@@ -100,7 +100,7 @@ LIRからCraneliftでネイティブのコードを出す設計をまとめる�
 ## AOT と配布
 
 - `eml build` は `cranelift-object` で object を書き、システムのリンカを呼ぶ。リンカは rustc と同じやり方で探す (Unix では `cc`、Windows では Visual Studio の `link.exe`、あれば `lld-link`)。モジュールの `link` の指示は `-l` と `-framework` にして渡す。利用者のマシンに rustc も cargo も要らない
-- emlの配布物 (Nixのパッケージと、リリースのtarball) は、実行系の静的ライブラリを、emlのビルドのときに固定したtoolchainで作って同梱する。作るのは成果物のcrate `eml_rtlib`で、`eml_runtime`から (`eml_sched`、`eml_io`、`eml_heap`を含めて)、互いに独立したfeature `tls`と`gui`で4つの変種 (`base`、`tls`、`gui`、`tls+gui`) を組む。どの変種も2つの構成、既定の構成とプロファイル用の構成 (`--config .cargo/prof.toml`) で組み、配布は両方を同梱する。既定の構成はsamplerを持たず、アプリがリンクするのはこちらである。プロファイル用の変種は、既定の双子にsamplerのcrateとフレームポインタを足したものである。その通知のファイルは、ほかの変種と同じく検査する (プロファイル用の構成はworkspaceのcrateを1つ足す。第三者のcrateを足すかは、その段で生成した通知から読む)。どの変種も実行系とエントリのstubをまとめる。`tls`の変種は`eml_tls`と`Std.Tls`の腕を、`gui`の変種はtoolkitの行の腕、`Park`の繋ぎ、runの外の待ちの印とゲートと回収の処理、`eml_gui`、shimのobjectを加える。ライブラリは自分のプロファイル (ライブラリの中のLTO、`panic = "unwind"`) で組む。AOTのプログラムにリンクするRustの静的ライブラリは、いつもちょうど1つである。1つのリンクに複数のRustの静的ライブラリを入れると衝突するためである (personalityの記号の直しが入るrustcは、固定した版より後である)
+- emlの配布物 (Nixのパッケージと、リリースのtarball) は、実行系の静的ライブラリを、emlのビルドのときに固定したtoolchainで作って同梱する。ライブラリはcrate `eml_rtlib`の4つの変種 (`base`、`tls`、`gui`、`tls+gui`) で、profile `rtlib`で組む ([ネイティブの実行系](../spec/native.md)の「実行系のライブラリ」)。アプリがリンクするのは既定の構成の変種で、samplerを持たない。プロファイル用の構成 (`--config .cargo/prof.toml`) の変種は、既定の双子にsamplerのcrateとフレームポインタを足したものである。この変種は、組めることと記号をCIで確かめるようにするが、組んだアプリをプロファイルできるようになるまで配布には入れない。その通知のファイルは、ほかの変種と同じく検査する (プロファイル用の構成はworkspaceのcrateを1つ足す。第三者のcrateを足すかは、その段で生成した通知から読む)。AOTのプログラムにリンクするRustの静的ライブラリは、いつもちょうど1つである ([ネイティブの実行系](../spec/native.md)の「実行系のライブラリ」)
 - `eml build`はビルドのプロファイル`--profile console|gui`を取り、既定は`console`である。プロファイルは、リンクする変種の`gui`の軸を決める。Windowsのsubsystemや後のバンドルは、プログラムの事実でなく作者の選択だからである。`tls`の軸は、モジュールのグラフに`Std.Tls`が (直接か`Std.Http`を通して) あるかで決まる。`Std.Tls`のないプログラムはTlsのコードを動かさないので、外して変わるのは大きさとライセンスだけである
 
   | | `console` (既定) | `gui` |
@@ -122,7 +122,7 @@ LIRからCraneliftでネイティブのコードを出す設計をまとめる�
 - 展開の情報は正しさに要らない (中断も致命的な誤りも使わない)。`cranelift-object` が出せる所ではデバッガのためだけに出す
 - 使い回しの鍵は、名前と、開いた後の LIR と、それが指す形と配置の中身のハッシュにする。関数の値の ABI は一様で、直接呼ぶ関数の ABI はその名前で決まるので、呼ぶ関数のシグネチャは鍵に入れなくてよい。鍵は今決め、使い回しの仕組みは後で作る
 - 定数の静的なデータは、凍結した領域と同じ約束 (rc 0、書き込まない、検査ビルドでは前置きを持つ) に乗る ([オブジェクトモデル](../spec/object-model.md) の「凍結した領域」)。検査モードの範囲の確かめのようにページの頭を読む道は、起動時に `freeze` で定数を作る形を既定にする。静的なデータに容量を持たせる形は、起動時の `freeze` が測定で重いときの代案にする
-- AOTの`main()`は、`Control` (N+1語) を作り、スタックを予約してworker 0を作り、メインのworkerの繰り返しを動かし、worker 0をjoinし、ヒープを畳み込んで終了コードを返す。`Park`は、`console`のプロファイルでは既定の`Park`、`gui`のプロファイルではGUIの`Park`である
+- AOTのCの`main`は実行系のライブラリにあり、`eml_runtime::process::start`を呼ぶだけである。`start`はシグナルのハンドラと`Control`を用意し、`run::run`でworkerを動かし、終了コードを返す ([ネイティブの実行系](../spec/native.md)の「アプリの始まり」)。メインのworkerの`Park`は、`base`と`tls`の変種では既定の`Park`、`gui`と`tls+gui`の変種ではGUIの`Park`である
 
 ## テスト
 
@@ -142,7 +142,7 @@ LIRからCraneliftでネイティブのコードを出す設計をまとめる�
 - `ctx` を固定のレジスタに置くか: 既定は明示した引数である
 - Windows でのビルドに `lld` を同梱するか: 既定は同梱しない。Visual Studio の Build Tools か、入れてある `lld-link` を求める
 - コンパイルの待ち時間: 上の「目的と範囲」のコンパイルの条件に届かないときの既定は、std のコンパイル済みの関数を処理系のビルドごとに使い回すことで、使い回しの鍵がこれを許す
-- worker 0のスタック: 大きいスタックのスレッドを作る形と、`main`を大きいスタックで実行し直す形がある。既定はスレッドを作る形である。ネイティブのバイナリでは、プロセスのメインスレッドがworker 0になることはない
+- worker 0のスタック: 1 GiBを予約したスレッドを作る形をとり、`main`を大きいスタックで実行し直す形はとらない。`eml run`と組んだアプリのどちらでも、プロセスの最初のスレッドはメインのworkerで、worker 0にはならない ([ネイティブの実行系](../spec/native.md)の「スレッドとスタック」)
 - Windowsでの`return_call`と`tail`の実行は、CIの4つの対象で流すABIのテストで確かめてある。見直す条件: Windowsだけの不具合が見つかったときは、Unixだけで`tail`を使い、Windowsでは自分への末尾呼び出しをtrampolineで行う (コードは悪くなるが、意味は同じ)。それもできなければ、Windowsではネイティブで動かさない
 - `cranelift-object` が3つのターゲット (Mach-O、ELF、COFF) でシステムのリンカの受け付ける object を出すことも、まだ試していない。出せないターゲットは直るまで JIT だけにする
 - 範囲の確かめを消す最適化: 範囲の確かめが測って目立つときに考える

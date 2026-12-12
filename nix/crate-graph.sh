@@ -22,6 +22,7 @@ eml_io: eml_heap eml_tls
 eml_lir: eml_extern
 eml_native: eml_cabi eml_clink eml_extern eml_heap eml_lir eml_runtime
 eml_prof:
+eml_rtlib: eml_runtime
 eml_runtime: eml_cabi eml_extern eml_gui eml_heap eml_io eml_prof eml_sched eml_steps eml_tls
 eml_sched: eml_heap eml_io eml_prof eml_steps
 eml_steps:
@@ -55,6 +56,9 @@ native = [
 ]
 [eml_io]
 tls = ["dep:eml_tls"]
+[eml_rtlib]
+tls = ["eml_runtime/tls"]
+gui = ["eml_runtime/gui-native"]
 [eml_runtime]
 tls = ["dep:eml_tls"]
 gui = ["dep:eml_gui"]
@@ -222,11 +226,31 @@ expect_tree 0 "$GUI" "the Tls runtime closure holds a Gui crate" -p eml_runtime 
 expect_tree_some '^eml_tls v' "the Tls runtime closure lacks eml_tls" -p eml_runtime -e normal --features eml_runtime/tls
 expect_tree 0 "$TLS" "the Gui runtime closure holds a Tls crate" -p eml_runtime -e normal --features eml_runtime/gui-native
 expect_tree_some '^eml_gui v' "the Gui runtime closure lacks eml_gui" -p eml_runtime -e normal --features eml_runtime/gui-native
+# 実行系のライブラリの4つの変種も同じである。どの変種も、コンパイラもエンジンもツールも持たず、featureのない軸の
+# TlsやGuiのcrateを持たない (docs/implementation/architecture.mdの「crate の依存関係」)
+expect_tree 0 "$TOOL" "the base library holds a compiler, an engine or a tool" -p eml_rtlib -e normal
+expect_tree 0 "$TOOL" "the tls library holds a compiler, an engine or a tool" -p eml_rtlib -e normal --features eml_rtlib/tls
+expect_tree 0 "$TOOL" "the gui library holds a compiler, an engine or a tool" -p eml_rtlib -e normal --features eml_rtlib/gui
+expect_tree 0 "$TOOL" "the tls+gui library holds a compiler, an engine or a tool" -p eml_rtlib -e normal --features eml_rtlib/tls,eml_rtlib/gui
+expect_tree 0 "$TLS" "the base library holds a Tls crate" -p eml_rtlib -e normal
+expect_tree 0 "$GUI" "the base library holds a Gui crate" -p eml_rtlib -e normal
+expect_tree 0 "$GUI" "the tls library holds a Gui crate" -p eml_rtlib -e normal --features eml_rtlib/tls
+expect_tree_some '^eml_tls v' "the tls library lacks eml_tls" -p eml_rtlib -e normal --features eml_rtlib/tls
+expect_tree 0 "$TLS" "the gui library holds a Tls crate" -p eml_rtlib -e normal --features eml_rtlib/gui
+expect_tree_some '^eml_gui v' "the gui library lacks eml_gui" -p eml_rtlib -e normal --features eml_rtlib/gui
+expect_tree 0 '^eml_io feature "tls"' "a library enables eml_io/tls" -p eml_rtlib -e features --features eml_rtlib/tls,eml_rtlib/gui -i eml_io
 # eml_runtimeのtlsはeml_ioのtlsを有効にしない。`tls.localhost`の終端はツールのテストの道具で、eml_cliが有効にする
 expect_tree 0 '^eml_io feature "tls"' "eml_runtime/tls enables eml_io/tls" -p eml_runtime -e features --features eml_runtime/tls -i eml_io
 got=$(cargo tree -p eml_cli -e features -i eml_io --target all --prefix none | tr -d '\r' | { grep -cE '^eml_io feature "tls"' || true; })
 if [ "$got" -lt 1 ]; then
   fail "eml_cli does not enable eml_io/tls"
+fi
+
+# eml_rtlibは記号だけのcrateで、`eml_app`の宣言と`main`だけを持つ。`extern "C"`は宣言のblockと`main`の2つ、
+# 名前で書き出すのは`main`の1つである (docs/implementation/architecture.mdの「crate の依存関係」)
+if [ "$(grep -c 'extern "C"' crates/eml_rtlib/src/lib.rs)" -ne 2 ] ||
+  [ "$(grep -c 'no_mangle\|export_name' crates/eml_rtlib/src/lib.rs)" -ne 1 ]; then
+  fail "crates/eml_rtlib/src/lib.rs is not the declaration of eml_app and main alone"
 fi
 
 if grep -rn unsafe crates/eml_extern/src; then

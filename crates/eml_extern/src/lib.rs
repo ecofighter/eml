@@ -14,7 +14,7 @@ mod c;
 
 pub use c::{
     CFnId, CFunction, CHandleId, CHandleType, CInt, CLibrary, CLink, CParam, CRet, CSignature,
-    CSymbolError, CType, Os, c_faults, c_symbol, writes,
+    CSymbolError, CType, Os, c_faults, c_symbol, internal_c_symbol, writes,
 };
 
 /// 表を1つの並びから作る。行は宣言の順に並び、`ALL` の添字と `self as usize` と静的な行の表の添字が同じになる。

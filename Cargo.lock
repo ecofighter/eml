@@ -717,6 +717,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "eml_rtlib"
+version = "0.1.0"
+dependencies = [
+ "eml_runtime",
+]
+
+[[package]]
 name = "eml_runtime"
 version = "0.1.0"
 dependencies = [

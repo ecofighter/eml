@@ -54,6 +54,7 @@ A batch pipeline whose dependencies flow strictly top to bottom. Each crate's de
 
 ```
 eml_cli          check / run / repl; the only pipeline driver (`Session`), and the REPL front end (`Repl`) over `eml_native::NativeSession`; stage features types < core < run, plus tls and gui (default) and gui-native
+eml_rtlib        the runtime library an app links (staticlib, four variants by features tls and gui, built in profile `rtlib`): the declaration of `eml_app` and a C `main` that calls `eml_runtime::process::start`; depends on eml_runtime alone
 eml_sched        the runtime layer under native code (the task-cell core, run errors, the main worker's `Park`, run config and results) and the scheduler native code runs on (docs/spec/scheduler.md)
 eml_io           IoDriver implementations (the real driver over epoll, kqueue and IOCP, and the deterministic test driver), the driver factory (`Clock`, `Timebase`), `Doorbell`, the interrupt handlers, the physical-memory query and the real hosts
 eml_tls          rustls client connection, sans-IO; depends on no eml crate

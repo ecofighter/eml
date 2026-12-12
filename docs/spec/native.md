@@ -32,7 +32,7 @@
 - ほかの引数は、機械の型ではどれも`i64`か`f64`である。語のABIの語 (物体、即値、Unit、列挙のタグ) は`i64`で、`Float`は`f64`で渡す。Rustのシグネチャでは、物体の語 (`obj`、`tobj`、`token`) の型は`Word`である。`Word`は`repr(transparent)`のポインタで、対象のどのABIでも`i64`と同じ渡し方なので、語のprovenanceが入口をまたいで残り、エントリは整数からポインタを作らない。ハンドルの型のdtorを受ける引数 (`dtor`) の型は`Option<eml_runtime::rows::handle::Dtor>`である。関数ポインタの`Option`はポインタと同じABIを持ち、nullが`None`なので、語はキャストも`transmute`もなしに、ABIだけで関数ポインタになる
 - 結果は、`i64`か`f64`が高々1つか、結果なしか、戻らない (`!`) かである
 - 構造体を値で渡すことも返すことも、狭い整数の型を使うこともしない。だからどの対象でも、引数は同じ規則で1つのレジスタか1つのスタックの枠に入る
-- 記号の名前は接頭辞で分ける。`eml_x_*`はstdのexternの行と利用者のCの関数の呼び出しの補助 (`eml_x_c_*`)、`eml_rt_*`はそれ以外のエントリである。`eml_rt_*`のうち、ネイティブの実行系のサービスは`eml_rt_failed`、`eml_rt_fork`、`eml_rt_join`、`eml_rt_landed`、`eml_rt_left`、`eml_rt_pap`、`eml_rt_safepoint`の7つで、残りは共有の実行系の操作である。接頭辞のない記号は`eml_enter`、`eml_fatal`、`eml_run_pending`だけである。`eml_runtime`の外で宣言するテストだけのエントリは`eml_t_*`にする。エントリの記号はその関数の識別子そのもので、上書きする手はない
+- 記号の名前は接頭辞で分ける。`eml_x_*`はstdのexternの行と利用者のCの関数の呼び出しの補助 (`eml_x_c_*`)、`eml_rt_*`はそれ以外のエントリである。`eml_rt_*`のうち、ネイティブの実行系のサービスは`eml_rt_failed`、`eml_rt_fork`、`eml_rt_join`、`eml_rt_landed`、`eml_rt_left`、`eml_rt_pap`、`eml_rt_safepoint`の7つで、残りは共有の実行系の操作である。接頭辞のない記号は、Rustからだけ呼ぶ`eml_enter`と、`eml_fatal`と、実行系のライブラリのCの`main` (「アプリの始まり」) だけである。`eml_runtime`の外で宣言するテストだけのエントリは`eml_t_*`にする。エントリの記号はその関数の識別子そのもので、上書きする手はない
 
 ### 記述子の表
 
@@ -188,7 +188,7 @@
 - 識別子が示すのは、コンパイラの`eml_runtime`とライブラリの`eml_runtime`が同じ`text()`を持つことだけである。`eml_native`はコンパイラの`eml_runtime`と同じcargoのビルドで組むので、別々に組むのはこの2つの`eml_runtime`だけである。呼ぶエントリの名前も、同じ仕組みで1つずつ確かめる。呼んだエントリはどれも未定義の記号で、ライブラリが定義しなければリンクが失敗する
 - 文に書けないことは示さない。thunkのシグネチャ、`tail`の呼び出し規約、ISAの旗、slotの種類やimageの欄の意味、エントリの本体が引数にすることのうちexternの行が書かないこと、名前の付いた定数を通さずに`std/`のデータの型のタグや構築子の並びに頼る本体である。これらを変えたら`abi::REVISION`を1つ上げ、識別子を書き直す。ライブラリのコードがコンパイラと同じだけ新しいことも示さない。対象 (OSとISA) も文に入れない。ほかの対象のライブラリはリンクできず、オブジェクトより高いCPUの基準で組んだライブラリは、ABIの違いではないためである
 - どの事実を書くかは、機械的に決まる。`crates/eml_native/tests/abi.rs`の`abi::the_text_names_every_shared_item`がソースを読み、次のものの行が文になければ失敗する。`mem.rs`が`eml_heap`から取り込む名前とその項目。`eml_native`が`eml_runtime`のどのmoduleからでも取り込むか名指す大文字の定数と、型に付いた定数と変種。`image.rs`の公開の定数すべて。`eml_extern`と`eml_cabi`の公開の関数のうち、整数か整数の`Option`を返すもの。コンパイラの側がコードかデータに書く値を作る関数は整数を返すので、このどれもが、`encode`の行を持つ符号の一覧か、符号でない関数の一覧に、理由とともに載っていなければならない。`eml_native`が`offset_of!`、`size_of::<`、`align_of::<`、`Layout::new::<`に渡す型で、パスで書いた呼び出し (`std::mem::size_of::<`) も読み、総称の引数、組、配列の中の型も数える。`image.rs`の`#[repr(C)]`と`#[repr(C, ..)]`の型。ただし`SUPPORTED`は除く。ネイティブのコードを走らせる対象かというホストの事実で、ライブラリを組む対象ではいつも真だからである。`abi`のmoduleの名前も、識別子そのものなので除く。`eml_native`が名指す`eml_runtime`の関数は、完全なパスで、`encode`の行を持つ符号の一覧か、値を作らない関数 (`eml_runtime::entries`、`eml_runtime::run::run`) の一覧に載っていなければならない。テストは、走査が見落とす書き方を断る。`eml_runtime`を含むが`eml_runtime::`で始まらない`use`の木の葉 (crateの別名`use eml_runtime as rt;`を含む)、`eml_runtime`を含む`extern crate`、globの取り込み、`X::`で使うmoduleの取り込み、`as`の別名、型を書かない`size_of_val`、識別子を含まない配置の問い合わせの引数である。`::eml_runtime::`で始まる木と`{…}`の木は読む。`c_param_class`と`c_ret_class`を通して使う類の番号のように、`eml_native`が名指さない定数も、コンパイラの側が書いてライブラリの側が読むので、`image.rs`の定数として入る。externの表は`ALL`をたどるので、走査は要らない
-- `cfg`で切り替えるエントリの行はないので、1つのリテラルがどの対象、feature、プロファイル、プロファイル用のビルドにも当てはまる。識別子のテストは、ふつうのテストとプロファイル用のビルドのテストで流す
+- `cfg`で切り替えるエントリの行はないので、1つのリテラルがどの対象、feature、プロファイル、プロファイル用のビルドにも当てはまる。識別子のテストは、ふつうのテストとプロファイル用のビルドのテストで流し、CIのジョブ`aot`では、実行系のライブラリを組むprofile `rtlib`で、ライブラリの4つの変種のfeatureごとに流す (「実行系のライブラリ」)
 
 ## 実行の始めと終わり
 
@@ -322,6 +322,51 @@ Rustの実行時の始まりがすることのうち、アプリが持たない�
 | プロセスの最初のスレッド (メインのworker) | 固定したタスクだけ。`start_on_main`、`run_on_main`、`Std.Gui.run`と、それらが始めるタスクと、それらの`par`の子のうち`par`を呼んだスレッドで動くものである。どの一覧からも仕事を取らない | Linuxは`RLIMIT_STACK` (既定は8 MiB)、macOSは64 MiB、Windowsは8 MiB |
 
 深い再帰はworker 0からN-1が受け持つ。メインのworkerが使える深さは、スタックから`real`より下に残す4 MiBを引いた分で、LinuxとWindowsでは約4 MiB、macOSでは約60 MiBである (「メインのworker」)。アプリのリンクは、macOSでは`-Wl,-stack_size,0x4000000`を、Windowsでは`/STACK:8388608`を渡す。`eml`自身の`crates/eml_cli/build.rs`と同じ値である。最初のスレッドは、worker 0にはならない。
+
+### 実行系のライブラリ
+
+アプリがリンクする実行系のライブラリは、crate `eml_rtlib`のstaticlibである。`eml_rtlib`は`eml_runtime`だけに依存し、`eml_app`の宣言と、`start`を呼ぶCの`main`だけを持つ。`cfg`もコンパイルの時の確かめも持たないので、ネイティブのコードを動かせない対象でも組め、そういう対象では`start`が手順0で断る。変種は次の4つで、cargoのfeatureで分ける。
+
+| 変種 | feature | 持つもの |
+|---|---|---|
+| `base` | なし | 実行系、エントリのstub、名前で書き出すすべてのエントリ。`Std.Tls`と`Std.Gui`の行の本体は、TLSとtoolkitのコードに届かない |
+| `tls` | `tls` | `base`に加え、`eml_tls`、rustls、aws-lc、`Std.Tls`の腕 |
+| `gui` | `gui` (`eml_runtime`の`gui-native`) | `base`に加え、nativeのtoolkitのbackendを持つ`eml_gui`、GUIの`Park`、LinuxではQtのshim |
+| `tls+gui` | `tls,gui` | 両方 |
+
+どの変種も、workspaceのprofile `rtlib`で組む。releaseを継ぎ、fat LTO、`codegen-units = 1`、`opt-level = 3`、`panic = "unwind"`である。LTOがないと、どの根からも届かない検査モードのコードがライブラリに残る。`target-cpu`もほかのtargetの機能も立てないので、ライブラリは対象ごとのrustcの基準のCPUに合わせて組まれる。ライブラリは`#[used]`の項目を持たず、`main`とエントリから届くコードは、エントリの表 (`entries::<M>()`)、`abi::text()`、検査モード、テストのdriver、`Clock::virtual_time`を名指さない。アプリのリンカが、objectの参照しないエントリと、それだけが届くコードを落とせるようにするためである。
+
+アプリのリンクに入るRustのstaticlibは、このライブラリ1つだけである。Rustのstaticlibは`rust_eh_personality`を接頭辞なしで書き出し、stdの写しをまるごと持つ。そのため、`link`の項目がほかのRustのstaticlibを名指すことには対応しない。リンクが重複した記号で失敗することもあれば、成功してstdの2つの写しが黙って混ざることもある。`eml build`は利用者のアーカイブを開かないので、これを見つけない。Rustのcdylibは、Cの共有ライブラリと同じように使える。このライブラリに、`String`を確保する関数を持つ2つ目のstaticlibを足し、その関数を呼ぶ実行ファイルをリンクすると、リンカごとに次のようになった。どの結果でも、対応しないことは変わらない。
+
+| リンカ | 結果 |
+|---|---|
+| GNU ld (x86_64とaarch64のLinux) | `multiple definition of 'rust_eh_personality'`で失敗する |
+| `link.exe` (Windows) | LNK2005とLNK1169で失敗する |
+| ld64 (macOS) | `rust_eh_personality`の重複を警告してリンクし、実行ファイルは動く |
+
+ライブラリが名前で定義する大域の記号は、次の2種類に分かれる。ここでの名前は、修飾した名前 (C++と古い形のRustの`_Z`、Rustの`_R`、MSVCのC++の`?`で始まる名前) を除いたもので、Mach-Oでは先頭の`_`を1つ除いて読む。どれも利用者のCの名前と1つの名前空間に並ぶ ([宣言](declarations.md)の「Cの名前の規則」)。種類は、名前の一覧でなく、名前が何を意味するかで決める。ツールチェーンや同梱したコードが名前を足しても、種類の決め方は変わらない。
+
+- 予約した名前。宣言はE1061で断るので、利用者の名前とは重ならない。emlの名前は、`main`、エントリ (`eml_x_*`、`eml_rt_audit_*`を除く`eml_rt_*`、`eml_fatal`)、`eml_abi_<ID>`、Rustの実行時の`rust_eh_personality`、Linuxの`gui`のQtのshimの橋渡しの名前 (`eml_gui$cxxbridge1$*`) である。プロファイル用のビルドで組んだライブラリは、ほかに`eml_prof_on_sigprof`を定義する。ツールチェーンと同梱したコードの内部の名前も予約した名前で、次の一覧がそのすべてである
+  - LLVMが作る名前。`anon.*`、ELFの`DW.ref.*`、COFFの弱い外部の名前の既定の定義`.weak.<名前>.default`と、その後ろに`.`と別の記号の名前が付いた形
+  - Mach-Oのoutline atomicsの`_aarch64_*`
+  - COFFの取り込みの部品`*_NULL_THUNK_DATA`
+  - `tls`の、aws-lcの`aws_lc_0_*`と、接頭辞の付かないアセンブリの名前`mldsa_*`、`sha3_keccak*`、`aes_xts_*`
+  - Linuxの`gui`の、cxxの`cxxbridge1$*`と`rust_link_cplusplus`、Qtの`qt_version_tag_use`
+- 種類P (プラットフォームの名前)。対象のCの処理系が意味を決めている名前で、ISO Cの関数、対象のCのライブラリとシステムのライブラリの関数、それに`__`で始まる名前がこれに入る。この種類の関数の名前では、ライブラリの定義はその関数そのものである。Cの署名どおりに実装するか、COFFではWindowsのシステムのDLLからその関数を取り込む。今のツールチェーンでは、次の名前を定義する
+  - Cの数学の関数。Rustのcompiler-builtinsの定義で、名前は対象の形式で違う
+    - ELF (x86_64とaarch64のLinux): `cbrt`と`cbrtf`、それに`ceil`、`copysign`、`fabs`、`fdim`、`floor`、`fma`、`fmax`、`fmaximum`、`fmaximum_num`、`fmin`、`fminimum`、`fminimum_num`、`fmod`、`rint`、`round`、`roundeven`、`sqrt`、`trunc`と、そのそれぞれの`f`、`f16`、`f128`の形 (`sqrtf`、`sqrtf16`、`sqrtf128`など)
+    - Mach-O (aarch64のmacOS): `ceil`、`copysign`、`fabs`、`fdim`、`floor`、`fma`、`fmax`、`fmin`、`fmod`、`rint`、`round`、`sqrt`、`trunc`の`f16`と`f128`の形と、`roundeven`、`fmaximum`、`fminimum`、`fmaximum_num`、`fminimum_num`と、そのそれぞれの`f`、`f16`、`f128`の形。`sqrt`、`floor`、`fma`のような倍精度と単精度の名前は、ほかには定義しない
+    - COFF (x86_64のWindows): Mach-Oと同じ名前と、`lgamma_r`、`lgammaf_r`。この2つは対象のCのライブラリにない名前で、glibcとBSDの再入できるlgamma (`double lgamma_r(double, int *)`と、その`float`の形) を実装する
+  - `__`で始まる名前。compiler-builtinsの関数 (`__udivti3`など) とELFのaarch64のoutline atomics (`__aarch64_*`) のほかに、関数でないものもある。`__aarch64_cpu_features`などのデータ、`gui`のMach-OのObjective-Cのclassのstatic (`__CLASS_*`、`__IVAR_OFFSET_*`、`__DROP_FLAG_OFFSET_*`)、COFFの定数 (`__real@*`、`__xmm@*`) と取り込みの部品 (`__imp_*`、`__IMPORT_DESCRIPTOR_*`、`__NULL_IMPORT_DESCRIPTOR`) である
+  - Mach-Oの、C11の`<stdatomic.h>`の関数`atomic_flag_clear`、`atomic_flag_clear_explicit`、`atomic_flag_test_and_set`、`atomic_flag_test_and_set_explicit`、`atomic_signal_fence`、`atomic_thread_fence`
+  - COFFの、raw-dylibで取り込むWindows APIの関数の名前 (`Sleep`、`CreateFileW`、`socket`など)。定義は、WindowsのシステムのDLLのその関数の取り込みである
+  - COFFの`tls`の、CRTとWinsockのヘッダがインラインで定義する関数`fprintf`、`snprintf`、`sscanf`、`vsnprintf`、`time`、`_vfprintf_l`、`_vsscanf_l`、`gai_strerrorA`、`RtlSecureZeroMemory`。aws-lcのCのコードが持ち込む
+
+ELFとCOFFでは、種類Pの数学の関数の定義は弱い定義である。ELFでは、実行系自身の`floor`、`fmod`、`trunc`、`ceil`、`rint`の呼び出しが、すでにこの定義に結び付く。アプリのリンクの順は、object、ライブラリ、利用者のライブラリである。objectと実行系が参照する名前のうちライブラリが定義するものは、ライブラリの定義に結び付く。共有ライブラリが同じ名前を定義していても、その定義に替わることはない。スタティックライブラリの部品が、すでに定義のある名前のために読み込まれることもない。ただし、リンクの行のオブジェクトか、ほかの名前のために読み込まれたスタティックライブラリの部品が同じ名前を強い定義で持つと、弱い定義はそれに置き換わり、実行系の呼び出しもその定義に結び付く。この順は健全さのための決まりである。宣言した種類Pの名前が、利用者のライブラリでなくライブラリの定義に結び付くことは、順を変える理由にしない。
+
+ELFでは、アプリのリンクに`--exclude-libs`を実行系のライブラリのファイルの名前で渡すので、ライブラリが定義する名前は実行ファイルの外に出ない。リンクした共有ライブラリが同じ名前を定義していても参照していても、その中の呼び出しはライブラリの定義に結び付かない。Mach-OとCOFFでは、実行ファイルの定義が共有ライブラリの名前に替わることは、もともとない。
+
+ライブラリの名前がどちらの種類にも入らなければ、上の決め方で種類に入れる。内部の名前かどうかは、宣言を断るのと同じ関数`eml_extern::c_symbol`で決める。新しい内部の名前の族は、この関数の表と、この節と、[宣言](declarations.md)の「Cの名前の規則」を一緒に変える。宣言する側の約束と、`eml run`との違いは[宣言](declarations.md)の「Cの名前の規則」にある。
 
 ## セッション
 

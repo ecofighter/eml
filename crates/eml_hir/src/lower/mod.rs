@@ -407,6 +407,11 @@ impl<'a> ItemLowering<'a> {
     fn check_c_symbol(&mut self, symbol: &str, range: TextRange) -> bool {
         let (message, label, help) = match eml_extern::c_symbol(symbol) {
             Ok(()) => return true,
+            Err(CSymbolError::Reserved) if eml_extern::internal_c_symbol(symbol) => (
+                format!("the C name `{symbol}` is reserved for the eml runtime"),
+                "a reserved C name",
+                "the internal names of the toolchain and of the code the runtime library bundles are reserved",
+            ),
             Err(CSymbolError::Reserved) => (
                 format!("the C name `{symbol}` is reserved for the eml runtime"),
                 "a reserved C name",

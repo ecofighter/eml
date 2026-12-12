@@ -675,6 +675,33 @@ extern \"C\" symbol \"fixture_add\" h : Int -> <IO> Int";
 }
 
 #[test]
+fn an_internal_name_of_the_runtime_library_is_e1061() {
+    // 実行系のライブラリが定義する内部の名前は、組んだアプリでその定義に結び付くので、`eml run`でも断る
+    let text = "\
+extern \"C\" symbol \"aws_lc_0_47_0_EVP_sha256\" f : Int -> <IO> Int
+extern \"C\" data T drop \"anon.1.llvm.2\"
+extern \"C\" rust_link_cplusplus : Int -> <IO> Int";
+    assert_eq!(
+        diagnostics(text),
+        [
+            "E1061 1:19 the C name `aws_lc_0_47_0_EVP_sha256` is reserved for the eml runtime",
+            "E1061 2:24 the C name `anon.1.llvm.2` is reserved for the eml runtime",
+            "E1061 3:12 the C name `rust_link_cplusplus` is reserved for the eml runtime",
+        ]
+    );
+    let lowered = eml_test_support::lower(text);
+    for diagnostic in &lowered.diagnostics {
+        assert_eq!(
+            diagnostic.help,
+            [
+                "the internal names of the toolchain and of the code the runtime library bundles are reserved"
+            ]
+        );
+    }
+    assert_eq!(c_decl(&lowered.program, "f").symbol, "f");
+}
+
+#[test]
 fn an_unknown_c_type_name_is_e1059() {
     let text = "extern \"C\" f : Int as long -> <IO> Int as int";
     assert_eq!(

@@ -368,13 +368,30 @@ fn param_mark(param: CParam) -> Mark {
 pub enum CSymbolError {
     /// 空か、`[A-Za-z0-9_$.]`の外のバイトを持つか、数字で始まる。
     Malformed,
-    /// `main`か、emlの実行系とコード生成器が使う接頭辞で始まる。
+    /// `main`か、emlの実行系とコード生成器が使う接頭辞で始まるか、実行系のライブラリに入る内部の名前である。
     Reserved,
 }
 
 /// emlの実行系とコード生成器のための記号の接頭辞。`eml_`は実行系のエントリ、`eml$`はmoduleが定義する関数、
 /// 残りはRustの実行時が定義する記号である。
 const RESERVED_PREFIXES: [&str; 4] = ["eml_", "eml$", "rust_eh_", "__rust_"];
+
+/// 実行系のライブラリが定義する、ツールチェーンと同梱したコードの内部の名前。組んだアプリでは宣言がライブラリの
+/// 定義に結び付くので、`eml run`でも同じに断る。emlの名前とは別の表にして、ライブラリの記号の検査が2つを
+/// 見分けられるようにする (docs/spec/native.mdの「実行系のライブラリ」)。
+const INTERNAL_PREFIXES: [&str; 9] = [
+    "anon.",
+    "DW.ref.",
+    ".weak.",
+    "_aarch64_",
+    "aws_lc_0_",
+    "mldsa_",
+    "sha3_keccak",
+    "aes_xts_",
+    "cxxbridge1$",
+];
+const INTERNAL_NAMES: [&str; 2] = ["rust_link_cplusplus", "qt_version_tag_use"];
+const INTERNAL_SUFFIX: &str = "_NULL_THUNK_DATA";
 
 /// Cの関数の`symbol`とハンドルの型の`drop`の名前が守る規則。`eml_hir`が診断として、ネイティブのコード生成器が
 /// どの`Trusted`にも、同じこの関数で確かめる。規則を1つにして、`eml run`と組んだアプリで記号の意味が同じになるように
@@ -389,15 +406,26 @@ pub fn c_symbol(text: &str) -> Result<(), CSymbolError> {
         || RESERVED_PREFIXES
             .iter()
             .any(|prefix| text.starts_with(prefix))
+        || internal_c_symbol(text)
     {
         return Err(CSymbolError::Reserved);
     }
     Ok(())
 }
 
+/// `text`が、実行系のライブラリに入るツールチェーンと同梱したコードの内部の名前か。`c_symbol`はこれも
+/// `Reserved`にする。診断の説明とライブラリの記号の検査が、emlの名前と見分けるために使う。
+pub fn internal_c_symbol(text: &str) -> bool {
+    INTERNAL_PREFIXES
+        .iter()
+        .any(|prefix| text.starts_with(prefix))
+        || INTERNAL_NAMES.contains(&text)
+        || text.ends_with(INTERNAL_SUFFIX)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{CSymbolError, c_symbol};
+    use super::{CSymbolError, c_symbol, internal_c_symbol};
 
     #[test]
     fn c_symbol_refuses_reserved_and_malformed_names() {
@@ -410,6 +438,22 @@ mod tests {
             "eml$raise",
             "rust_eh_personality",
             "__rust_alloc",
+            "anon.0a1b.3.llvm.42",
+            "DW.ref.rust_eh_personality",
+            "DW.ref.__gxx_personality_v0",
+            ".weak.sqrtf16.default",
+            ".weak.roundeven.default.anon.1.llvm.2",
+            "_aarch64_cas16_acq",
+            "aws_lc_0_47_0_EVP_sha256",
+            "mldsa_ntt",
+            "sha3_keccak4_f1600",
+            "sha3_keccak_f1600_alt2",
+            "aes_xts_encrypt",
+            "cxxbridge1$string$new",
+            "rust_link_cplusplus",
+            "qt_version_tag_use",
+            "KERNEL32_NULL_THUNK_DATA",
+            "_NULL_THUNK_DATA",
         ] {
             assert_eq!(
                 c_symbol(reserved),
@@ -440,8 +484,52 @@ mod tests {
             "emlx_y",
             "rust_e",
             "_rust_x",
+            "anon",
+            "DW",
+            "__aarch64_cas16_acq",
+            "aarch64_x",
+            "aws_lc",
+            "mldsa",
+            "sha3_256",
+            "aes_xts",
+            "cxxbridge1",
+            "rust_link_cplusplus2",
+            "qt_version_tag",
+            "_NULL_THUNK_DATA_x",
+            "Sleep",
+            "time",
+            "lgamma_r",
         ] {
             assert_eq!(c_symbol(plain), Ok(()), "{plain}");
+        }
+    }
+
+    #[test]
+    fn internal_names_are_told_apart_from_emls_own() {
+        for internal in [
+            "anon.0a1b.3.llvm.42",
+            "DW.ref.rust_eh_personality",
+            ".weak.sqrtf16.default",
+            "_aarch64_cas16_acq",
+            "aws_lc_0_47_0_EVP_sha256",
+            "mldsa_ntt",
+            "sha3_keccak4_f1600",
+            "aes_xts_decrypt",
+            "cxxbridge1$string$new",
+            "rust_link_cplusplus",
+            "qt_version_tag_use",
+            "WS2_32_NULL_THUNK_DATA",
+        ] {
+            assert!(internal_c_symbol(internal), "{internal}");
+        }
+        for own in [
+            "main",
+            "eml_fatal",
+            "eml$raise",
+            "rust_eh_personality",
+            "__rust_alloc",
+        ] {
+            assert!(!internal_c_symbol(own), "{own}");
         }
     }
 }
