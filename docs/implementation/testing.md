@@ -741,11 +741,80 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 - `dynamic_linking`: hello-worldは、名前に`Qt6`、`stdc++`、`AppKit`を含むライブラリを読み込まない。`counter.em`のアプリは、ELFでは`libQt6Widgets.so.6`、`libQt6Gui.so.6`、`libQt6Core.so.6`を、Mach-Oでは`AppKit.framework`を読み込む。macOSでは、これが最初の`gui`のアプリのリンクである。Windowsでは、hello-worldのsubsystemは3、`counter.em`のものは2である。どちらもスタックの予約は8388608で、`ucrtbase.dll`か`api-ms-win-crt-*`から取り込み、`VCRUNTIME140*.dll`からは取り込まない
 - `format_facts` (unixだけ): Linuxの実行ファイルは`ET_DYN`で、`PT_GNU_STACK`は実行の権限を持たない。macOSの実行ファイルの`LC_BUILD_VERSION`の`minos`は11.0である
 - `size`: hello-worldの読み込む大きさは、対象ごとの定数`LOADED_LIMIT`を超えない。大きさは、ELFとMach-Oでは、`__LINKEDIT`と`__PAGEZERO`を除く読み込むsegmentのファイルの大きさの和で、PEでは区画の生の大きさの和である。定数は、その対象で測った値の1.25倍を64 KiBに切り上げた値である。測った値は[性能の計測](benchmarks.md)の「組んだアプリの大きさ」にある。テストは通ったときも、測った値と、そこから求めた上限を標準エラーに書く。hello-worldは`tls_client.em`のアプリより小さい
+- `quiet`: hello-worldと、`gui`のプロファイルの`counter.em`の`eml build`は、標準エラーに何も書かない。診断のないプログラムでは、リンカの警告も出してはならない。利用者には直せないためである
 - `libm_sqrt`: `eml run`と同じに動き、`3`を書く。ELFでは、`sqrt`は実行ファイルの中で定義されている。宣言した種類Pの名前が、実行系のライブラリの定義に結びつくためである
 - `libm_ilogb`: `libm_ilogb.em`は`ilogb`を宣言して呼び、`eml run`と同じに`3`を書く。実行系のライブラリは`ilogb`を定義しないので、アプリはこれを共有ライブラリから取り込む。ELFでは動的な記号の未定義の名前、Mach-Oではdylibに結んだ未定義の名前、Windowsでは取り込みの表の名前である。hello-worldは`ilogb`を取り込まないので、取り込みはプログラムの呼び出しから来る
 - `win_htonl` (Windowsだけ): `win_htonl.em`は`link on windows "ws2_32"`の下で`htonl`を宣言して呼び、`eml run`と同じに`16777216`を書く。取り込みの表は`htonl`を`WS2_32.dll`から取り込む。hello-worldは`htonl`を取り込まないので、取り込みはプログラムの呼び出しから来る。Windows APIの名前は、組んだアプリでも`eml run`でも、同じDLLの関数を呼ぶ
 - `exclude_libs` (Linuxだけ): `libm_sqrt.em`と`counter.em`のアプリを`--link-arg -Wl,--export-dynamic`を付けて組む。その動的な記号の表に、定義した名前で、実行系のアーカイブの定義した大域の名前と同じものはない。リンクの`--exclude-libs`を確かめる。`--export-dynamic`がないと、共有ライブラリが参照しない名前は`--exclude-libs`がなくても動的な記号の表に入らないので、この比べ方では確かめられない。アーカイブに見える (`STV_DEFAULT`の) 大域の名前が1つ以上あることも求める。ないと、比べるものがない
 - `user_library` (unixだけ): テストは`tests/aot/user.c`を、リンクと同じ`cc`で一時ディレクトリの共有ライブラリにする。Linuxでは`-shared -fPIC`、macOSでは`-dynamiclib`で組み、`-o`には絶対のパスを渡す。`link on linux "user"`と`link on macos "user"`の下で`user_answer`を宣言した`user.em`を、`--link user=<そのパス>`で組む。アプリは`eml run`と同じに`42`を書き、実行ファイルはそのパスを持つ。Linuxではライブラリがsonameを持たないので、リンカはリンクの行に書いたパスをそのまま`DT_NEEDED`に書く。macOSでは、`LC_LOAD_DYLIB`はライブラリのinstall nameで、既定は`-o`に渡したパスである。リンクの引数のうち、利用者のライブラリの引数が記号を解くのは、このテストだけである。Windowsにはこのテストがない。Cのコンパイラ (`cl.exe`) が要るためである
+
+`aot::run::<分類>`と`aot::run_fail`は、端から端までの層である。`tests/ui`の`run/`と`run-fail/`のファイルを`eml build --profile console`で組み、アプリの標準出力、標準エラー、書いたファイル、終了コードが、そのファイルのUIテストのスナップショットと合うことを確かめる (「UI テスト」)。期待の値のファイルを新しく作らず、UIテストのスナップショットを`insta`で読み、`insta`と同じ正規化をして比べる。`aot::run::<分類>`は、層に入るファイルのある`run/`の分類ごとに1つあり、層に入るファイルのない分類 (今は`gui`、`tls`、`http`) にはない。
+
+層に入るファイルは、`tests/ui`の木だけから決まる。外すのは次のファイルである。
+
+- `run/`と`run-fail/`の分類`gui` (筋書きのstubの`Park`で動く)、`tls`と`http` (テストのdriverの相手に頼る)、`-- clock: real`の印のない`async` (仮想の時計に頼る)
+- `-- fixtures:` (ハーネスが登録する記号に頼る)、`signal:`、`stack:`、`max-bytes:`、`gui:`の印のあるファイル
+- Windowsでは、`windows: skip`の印のあるファイル
+- `aot.rs`の定数`CHECKED_ONLY`にある`run-fail/`のファイル。検査モードだけが報告する誤り (漏れ、内部の誤り、ヒープの誤り) で終わるファイルで、アプリは速いモードでしか動かないので流さない。今は空である
+- `aot.rs`の定数`EXCLUDED`にあるファイル。アプリとして動かすと正当に違うファイルを、理由を添えて外す表で、今は空である。ファイルを足すのはテストの変更の決定である (「テストの変更の運用」)
+
+ファイルの中に層から外す印はなく、流すときの条件でファイルを飛ばすこともない。例外は手で失敗を調べるための`EML_UI_FILTER`だけで、置くと、`tests/ui`からのパスがその部分文字列を含むファイルだけを流し、当たるファイルのないテストは何も流さずに通る。CIは置かない。`aot.rs`の表`SCOPE`は、`run/`の分類ごとの行と`run-fail/`の1行で、テストの数、層に入る数、そのうちWindowsで流さない数を持つ。今の範囲の数は、この表にある。ふつうの実行のテスト`build::the_end_to_end_scope_matches_its_table`が、プログラムを流さずに木と2つの定数から範囲を求めて、この表と比べ、合わなければ貼る表を出す。次のことも確かめる。
+
+- `aot::run::<分類>`のテストの並びが、層に入るファイルのある分類と同じである
+- 層に入るファイルのある分類には、Windowsでも流すファイルがある
+- 2つの定数の名前が、規則の残すファイルを指す
+
+新しいUIのファイルを足すと、このテストが失敗するので、表を直す。
+
+`aot::run_fail`は、`CHECKED_ONLY`にあるものも含めて、規則が残す`run-fail/`のファイルをまず検査モードでハーネスと同じく流し (`ui.rs`の`execute_in`)、`fast_mode_reports`が`CHECKED_ONLY`の表と食い違えば失敗にする。新しい`run-fail/`のファイルは既定で層に入り、検査モードだけが報告する誤りで終わるなら、`CHECKED_ONLY`に足すまでこのテストが失敗する。
+
+1つのファイルは次のように流す。
+
+- 組む: `tests/ui`を作業ディレクトリにし、`tests/ui`からの相対パス (`run/basics/hello.em`) を`eml build`に渡す。ハーネスと同じパスなので、診断と実行時エラーの位置の行も同じになる。診断は`eml build`の標準エラーで、スナップショットの診断と比べる。そのため、リンカの警告のように診断でないものを`eml build`が書けば、テストは失敗する
+- 動かす: テストの一時ディレクトリに`tests/ui/<top>`の形のまま写しを作り、テストの根 (単独のファイルなら分類のディレクトリ、ディレクトリのテストならそのディレクトリ) の写しを作業ディレクトリにする。根の外の入力のファイルを`../`で読むテストがあるので、根の外は`.em`でないファイルだけを写す。引数と標準入力は付属のファイル`.args`と`.stdin`のもので、`.stdin`がなければ標準入力は空である。環境は`.env`の変数に、`eml`のディレクトリを先頭に足した`PATH`、`EML_WORKERS=1`、Windowsでは`SystemRoot`を足したものだけである。ハーネスのプログラムには`.env`の変数だけが見え、子のプロセスには`PATH`とWindowsの`SystemRoot`も渡るので、アプリのプログラムには3つの変数が余分に見え、子には`EML_WORKERS`が余分に渡る。これらの変数を読むUIのファイルはない
+- 書いたファイル: 動かした後の写し全体を見て、新しいファイルと更新の時刻の変わったファイルを、作業ディレクトリから見たパス (根の外なら`../files/out.txt`の形) の順に`--- written:`の形にする
+- 終了コード: `run/`では、スナップショットの最後の行が`--- exit: N ---`ならNの下位8ビット、なければ0を求める。`run-fail/`では1を求める。標準エラーは、最後の`runtime error: `の行の前をスナップショットの`--- stderr ---`の部分と、その行からを`--- runtime error ---`の部分と比べる
+
+1つのテストの中で、分類のファイルを並べて流す (`run_all`)。`.config/nextest.toml`は、この2つのテストに`threads-required = "num-cpus"`を置く。1つのファイルは、組むのと動かすのを合わせて60秒で止め、失敗にする。1つの分類が、どれかのrunnerで10分を超えたら、ファイルの名前の順の前半と後半の2つのテストに分ける。
+
+CIのジョブ`aot`の、テストごとの時間 (秒、nextestの表示) は次のとおりである。macOSの値は、どのファイルも組んで動かし終えてから、比べた結果が合わずに失敗した実行のものである。組むのと動かすのは通る実行と同じなので、時間もほぼ同じである。
+
+| テスト | ubuntu-24.04 | ubuntu-24.04-arm | macos-15 | windows-2025 |
+|---|---|---|---|---|
+| `aot::run::arrays` | 0.4 | 0.2 | 0.8 | 0.7 |
+| `aot::run::basics` | 0.4 | 0.4 | 1.2 | 1.0 |
+| `aot::run::bits` | 0.1 | 0.1 | 0.3 | 0.2 |
+| `aot::run::borrow` | 0.2 | 0.1 | 0.2 | 0.3 |
+| `aot::run::byte` | 0.2 | 0.2 | 0.6 | 0.5 |
+| `aot::run::bytes` | 0.5 | 0.4 | 1.0 | 1.1 |
+| `aot::run::chars` | 0.3 | 0.2 | 0.8 | 0.5 |
+| `aot::run::classes` | 0.4 | 0.4 | 1.1 | 1.3 |
+| `aot::run::data` | 1.3 | 1.1 | 2.6 | 2.9 |
+| `aot::run::effects` | 2.2 | 1.7 | 5.4 | 7.5 |
+| `aot::run::ffi` | 0.1 | 0.1 | 0.5 | 0.3 |
+| `aot::run::files` | 1.2 | 0.9 | 2.5 | 2.9 |
+| `aot::run::float` | 0.4 | 0.3 | 0.9 | 0.8 |
+| `aot::run::functions` | 1.1 | 0.9 | 2.9 | 2.7 |
+| `aot::run::io` | 0.8 | 0.6 | 1.9 | 1.5 |
+| `aot::run::kinds` | 0.7 | 0.6 | 1.7 | 1.6 |
+| `aot::run::linearity` | 0.6 | 0.4 | 1.2 | 1.1 |
+| `aot::run::lists` | 0.1 | 0.1 | 0.5 | 0.3 |
+| `aot::run::modules` | 0.5 | 0.4 | 1.2 | 1.1 |
+| `aot::run::panic` | 0.6 | 0.4 | 1.6 | 1.1 |
+| `aot::run::par` | 1.2 | 0.9 | 3.0 | 2.1 |
+| `aot::run::async` | 0.9 | 0.6 | 1.2 | 1.2 |
+| `aot::run::records` | 0.6 | 0.5 | 1.7 | 1.4 |
+| `aot::run::reuse` | 0.1 | 0.1 | 0.4 | 0.3 |
+| `aot::run::runtime` | 0.5 | 0.4 | 1.3 | 1.0 |
+| `aot::run::scripts` | 0.3 | 0.2 | 0.6 | 0.3 |
+| `aot::run::std` | 2.7 | 1.9 | 5.2 | 4.5 |
+| `aot::run::strings` | 0.3 | 0.3 | 0.8 | 0.7 |
+| `aot::run::unboxed` | 0.3 | 0.2 | 0.8 | 0.5 |
+| `aot::run::unwind` | 0.8 | 0.6 | 1.8 | 1.8 |
+| `aot::run::var` | 0.6 | 0.5 | 1.3 | 1.4 |
+| `aot::run_fail` | 1.9 | 1.5 | 3.7 | 2.8 |
+
+いちばん長いのはWindowsの`effects`の7.5秒で、どの分類も10分に遠いので、分けたテストはない。
 
 ## OS ごとのテスト
 

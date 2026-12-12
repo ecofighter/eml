@@ -640,6 +640,10 @@ Each block lists: the decisions it carries, the docs it writes in the same commi
 - Carries: D-S3-20(c) and G-S3-8.
 - `CHECKED_ONLY` is filled once from a checked run of the `run-fail` candidates. The commit also writes the list into 5(d) of this file. `aot::run_fail` fails, and never skips, when `fast_mode_reports` disagrees with a file's membership.
 - Docs: testing.md 「組んだアプリのテスト」 (the scope rules, per-category times per runner).
+- Recorded at NA-28 (CI 48990837950 and the NA-28 review):
+  - `aot::run::<category>` exists for each `run/` category that has files in the scope (31; none for `gui`, `tls`, `http`), not for every directory; the scope test checks the list and that each such category has a file that also runs on Windows (`included > windows`).
+  - `EML_UI_FILTER` is the one documented exception to G-S3-8: a manual debugging knob that narrows the files by path substring (a test with no match runs nothing and passes); CI never sets it.
+  - macOS manifests: `nix/runtime.sh` drops `-lSystem`, `-lc` and `-lm` from rustc's native-static-libs, because the SDK's `libc.tbd` and `libm.tbd` name libSystem and the clang driver always links `-lSystem`. With them, every macOS `eml build` printed `ld: warning: ignoring duplicate libraries: '-lSystem'` (and `'-lm'` for a program with `link on macos "m"`), which layer (c) caught as stderr. `aot::link::quiet` pins an empty `eml build` stderr for hello and a `gui` program on every target. docs: distribution.md 「配布物の配置」, build.md (the `link` key).
 - Criteria:
   - The ordinary test `build::the_end_to_end_scope_matches_its_table` passes.
   - GT.
@@ -930,6 +934,7 @@ New tests are not pass/fail changes; they are listed under "New test groups". Th
 | b7 | NA-10 | `crates/eml_clink/tests/linker.rs` `each_function_uses_its_own_links` is renamed `every_symbol_is_searched_in_the_links_of_the_whole_program`, and its not-found error now lists the other module's library (`library: None` → `Some(…)`), plus checks that one symbol gives one callee and that the libraries keep their order of first appearance (added at NA-10 review) | A1 removes per-module search, which the old test asserted |
 | b8 | NA-10 | `ui::run_counts` snapshot: `check-fail` 232 → 233 (added at NA-10 review) | the new `check-fail` UI file `tests/ui/check-fail/ffi/c_symbol.em` |
 | b9 | NA-17 | `crates/eml_native/tests/tasks.rs` `the_door_thunks_are_made_only_for_a_program_with_std_async`, renamed `the_task_door_thunks_are_made_only_for_a_program_with_std_async`: a first load now defines the thunk of its root term's entry, here `eml$thunk$$i` for both programs (the plain program gets `["eml$thunk$$i"]`, the `Std.Async` one gains it first), and its doc comment says so for these two programs; `crates/eml_native/tests/machine.rs` `symbols_cover_adapters_and_helpers` filters `eml$thunk$` names out as its comment already says (expected list unchanged); `crates/eml_native/tests/placement.rs` `entries_are_imported_only_in_abi` counts two `Linkage::Import` in abi.rs and `module_functions_take_names_symbol` admits `declare_data` only with `Linkage::Import` (added at NA-17) | D-S1-7: `program` defines the root term's thunks at load, where `prepare` used to define them at the first run; D-S1-8: `App.abi` relocates to the data import `eml_abi_<ID>`. Accepted by the orchestrator after the NA-17 reviews; the reviews found each change justified by D-S1-7/D-S1-8 |
+| b10 | NA-28 | `crates/eml_cli/tests/build.rs` `runtime_args`: the macOS rows lose `-lSystem -lc -lm`, and the two macOS `plan()` link snapshots follow (`… -liconv --extra`) | the fixture is what `nix/runtime.sh` writes; it now drops the names libSystem provides (NA-28 block) |
 
 ### (c) Mechanical follow-ups (every expected value byte-identical)
 
@@ -947,14 +952,14 @@ New tests are not pass/fail changes; they are listed under "New test groups". Th
 - **NA-16:** host tests in which only the error type's path changes.
 - **NA-19:** tests move to `crates/eml_jit/tests` (with `common/` and `ir/`); `eml_native::` → `eml_jit::` in `eml_cli`, `eml_test_support` and `eml_runtime`'s dev tests; `crates/eml_native/tests/bridge.rs` moves to `crates/eml_jit/tests/bridge.rs`.
 - **NA-20:** `crates/eml_jit/src/jit.rs`'s unit test `imports_decide_colocation_and_where_the_bridge_is` becomes `absolute_imports_are_not_colocated_and_the_bridge_is_an_import`, keeping the `Absolute` half; the `Linked` half moves to `crates/eml_aot/tests/clif.rs` (every `fn` colocated, bridges `Local`, one per signature), since eml_jit no longer lowers with `Linked`. No assertion is lost. `image::one_producer` scans `eml_aot/src` unconditionally.
-- **NA-28:** the helpers of `ui.rs` become `pub(super)`.
+- **NA-28:** the helpers of `ui.rs` become `pub(super)` (`ui_root`, `Entry`, `classify`, `compile`, `Ran` with its `result`, `execute_in`, `fast_mode_reports`); the `--- written:` formatting moves unchanged into `ui::written_section`, which the end-to-end layer also uses.
 - **NA-24:** `SUBCOMMANDS` gains `build` (no test reads it [V: `crates/eml_cli/src/main.rs:118`, :441]).
 - **NA-24:** `EXPECTED` of `spawns::every_thread_but_worker_0_is_masked` gains `("eml_cli/src/build/tool.rs", "command.spawn", 1)` (the linker child) and `("eml_cli/src/build/tool.rs", "std::thread::Builder::new.spawn", 1)` (the thread that reads the linker's merged output). Both are new spawn sites of `eml build`, which installs no handler and changes no mask (build.md 「コマンド」).
 
 ### (d) Layer (c) lists
 
 - `EXCLUDED`: empty. An entry is added only by amending this list with the file and its reason (stop 4).
-- `CHECKED_ONLY`: written here by NA-28's commit, from the checked run of the `run-fail` candidates (build.md D-S3-20(c)).
+- `CHECKED_ONLY`: empty. NA-28's checked run of the 48 `run-fail` candidates (build.md D-S3-20(c)) found none whose error only the checked mode reports (`fast_mode_reports` is true for all 48; `ui::run_fail`'s snapshot `run_fail_checked_only` says `checked only 0` over all 85 files). `aot::run_fail` keeps the list true.
 
 ### Bench changes
 

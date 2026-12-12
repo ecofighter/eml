@@ -130,7 +130,7 @@ link -lc
 - `variant`: 変種の名前
 - `abi`: ライブラリのABIの識別子 (`eml_runtime::abi::ID`)。16桁の小文字の16進、`_`、16桁の小文字の16進である。前半は`text()`の識別子で、後半は実行系の閉包のソースの要約である ([ネイティブの実行系](native.md)の「ABIの識別子」)
 - `archive`: アーカイブのパス。manifestのディレクトリから見た相対のパスで、根もドライブも持たず、`,`と`:`を含まない。ELFのリンクではファイルの名前が`-Wl,--exclude-libs,{name}`の中に入り、`-Wl,`は`,`で、`--exclude-libs`は`,`と`:`で値を区切るからである
-- `link`: リンクの引数1つ。並びがリンクの順である。形式は`link`の行がないことも許すが、4つの対象では、どの変種も少なくともCのライブラリの行を持つ
+- `link`: リンクの引数1つ。並びがリンクの順である。形式は`link`の行がないことも許す。LinuxとWindowsでは、どの変種も少なくともCのライブラリの行を持つ。macOSのCのライブラリはlibSystemで、`cc`のドライバがいつもつなぐので、manifestには書かない
 
 ほかの形のmanifestは、``error: the runtime library manifest `{path}` is malformed at line {n}``にする。`{n}`は、形の違う最初の行の番号である。行が足りなければ、足りない最初の行の番号にする。
 

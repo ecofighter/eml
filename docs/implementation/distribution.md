@@ -95,7 +95,7 @@ cargo rustc --locked -p eml_rtlib --profile rtlib --config .cargo/rtlib.toml --t
 - スクリプトはアーカイブの記号を確かめない
 - 組み方は、このスクリプトとそれが渡す設定のファイルだけで決める。そのため、環境変数`RUSTFLAGS`、`CARGO_ENCODED_RUSTFLAGS`、`CARGO_BUILD_RUSTFLAGS`、`CARGO_BUILD_TARGET`のどれかが立っていれば、スクリプトはその名前を出して止まる。はじめの2つは設定のファイルのrustflagsを置き換え、Windowsの`+crt-static`や双子の`--cfg eml_prof`を黙って消す。3つ目は設定のファイルにないフラグを足し、4つ目はアーカイブの置き場所を変える。`CARGO_TARGET_<三つ組>_RUSTFLAGS`は設定のファイルのフラグに足されるだけなので、止めない。開発シェルは、これでリンカの選び方を立てている。組んだ後にアーカイブがなければ、そのパスを出して止まる
 
-manifestの`link`の行は、そのコマンドの出力の`note: native-static-libs:`の行から作る。cargoはライブラリを組み直さないときもこの行を出し直すので、前のビルドを消さなくてよい。この行が1つでなければ、スクリプトは止まる。macOSとWindowsでは、rustcの引数を1つずつ、そのまま1行にする。frameworkは`-framework`とその名前の2行になる。Linuxでは、どの引数も次の表で置き換える。表にない引数が出たら、スクリプトは止まり、人がその引数を分類して表に足す。
+manifestの`link`の行は、そのコマンドの出力の`note: native-static-libs:`の行から作る。cargoはライブラリを組み直さないときもこの行を出し直すので、前のビルドを消さなくてよい。この行が1つでなければ、スクリプトは止まる。macOSとWindowsでは、rustcの引数を1つずつ、そのまま1行にする。frameworkは`-framework`とその名前の2行になる。ただしmacOSでは、`-lSystem`、`-lc`、`-lm`を落とす。SDKの中で、この3つはどれもlibSystemを指し、`cc`のドライバはlibSystemをいつも`-lSystem`でつなぐ。manifestに残すと、ld64は同じライブラリが重なったと警告する (`ld: warning: ignoring duplicate libraries: '-lSystem'`)。この警告は`eml build`のたびに出る。利用者のプログラムが`link on macos "m"`を書けば、`-lm`も重なる。落としても、3つの名前の記号はドライバのつなぐlibSystemから解ける。Linuxでは、どの引数も次の表で置き換える。表にない引数が出たら、スクリプトは止まり、人がその引数を分類して表に足す。
 
 | rustcの引数 | manifest |
 |---|---|

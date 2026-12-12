@@ -100,6 +100,16 @@ linux_link() {
   esac
 }
 
+# macOSの`link`の行。`-lSystem`、`-lc`、`-lm`は、どれもSDKのlibSystemを指す。`cc`のドライバはいつも`-lSystem`を
+# 足すので、落とす。残すと、ld64は`-lSystem`が重なったと警告し、利用者の`link on macos "m"`も`-lm`と重なる
+# (docs/implementation/distribution.mdの「配布物の配置」)。結果は`mapped`に置き、落とす名前では空にする
+macos_link() {
+  case "$1" in
+    -lSystem | -lc | -lm) mapped= ;;
+    *) mapped=$1 ;;
+  esac
+}
+
 # ABIの識別子の後半は、閉包のcrateのソースの要約である (docs/spec/native.mdの「ABIの識別子」)。cargoがアーカイブに
 # 書くdep-infoは、rustcが読んだローカルのファイルと、build scriptが名指したパスをすべて挙げる。そのどれもが、要約の
 # 読むファイルでなければならない。閉包のcrateの名前は`crates/eml_runtime/build.rs`の表CLOSUREから読む。パスに空白の
@@ -171,6 +181,8 @@ for row in "${VARIANTS[@]}"; do
       mapped=$token
       if [ "$os" = linux ]; then
         linux_link "$token"
+      elif [ "$os" = macos ]; then
+        macos_link "$token"
       fi
       if [ -n "$mapped" ]; then
         printf 'link %s\n' "$mapped"

@@ -36,3 +36,9 @@ slow-timeout = { period = "60s", terminate-after = 10 }
 [[profile.default.overrides]]
 filter = 'package(eml_cli) & test(/^aot::/)'
 slow-timeout = { period = "60s", terminate-after = 20 }
+
+# 端から端までの層。テストの中でファイルを並べて組み、流すので、ほかのテストと並べない (docs/implementation/testing.mdの
+# 「組んだアプリのテスト」)。名前を変えたらここも直す
+[[profile.default.overrides]]
+filter = 'package(eml_cli) & (test(/^aot::run::/) | test(=aot::run_fail))'
+threads-required = "num-cpus"

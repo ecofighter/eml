@@ -79,7 +79,7 @@ fn runtime_args(target: Target, profile: Profile) -> Vec<String> {
             "-ldl",
             "-lc",
         ],
-        (Target::Aarch64Macos, Profile::Console) => &["-liconv", "-lSystem", "-lc", "-lm"],
+        (Target::Aarch64Macos, Profile::Console) => &["-liconv"],
         (Target::Aarch64Macos, Profile::Gui) => &[
             "-framework",
             "AppKit",
@@ -91,9 +91,6 @@ fn runtime_args(target: Target, profile: Profile) -> Vec<String> {
             "-framework",
             "Foundation",
             "-liconv",
-            "-lSystem",
-            "-lc",
-            "-lm",
         ],
         (Target::X86_64Windows, _) => &[
             "kernel32.lib",
@@ -165,8 +162,8 @@ fn plan_aarch64_linux() {
 
 #[test]
 fn plan_aarch64_macos() {
-    insta::assert_snapshot!(link(Target::Aarch64Macos, Profile::Console), @"-arch arm64 -mmacosx-version-min=11.0 -o /work/hello /tmp/eml-build-1-2/app.o /eml/lib/eml/runtime/base/libeml_rtlib.a -Wl,-dead_strip -Wl,-stack_size,0x4000000 -lz -framework Cocoa -liconv -lSystem -lc -lm --extra");
-    insta::assert_snapshot!(link(Target::Aarch64Macos, Profile::Gui), @"-arch arm64 -mmacosx-version-min=11.0 -o /work/hello /tmp/eml-build-1-2/app.o /eml/lib/eml/runtime/base/libeml_rtlib.a -Wl,-dead_strip -Wl,-stack_size,0x4000000 -lz -framework Cocoa -framework AppKit -framework Foundation -framework CoreFoundation -lobjc -framework Foundation -liconv -lSystem -lc -lm --extra");
+    insta::assert_snapshot!(link(Target::Aarch64Macos, Profile::Console), @"-arch arm64 -mmacosx-version-min=11.0 -o /work/hello /tmp/eml-build-1-2/app.o /eml/lib/eml/runtime/base/libeml_rtlib.a -Wl,-dead_strip -Wl,-stack_size,0x4000000 -lz -framework Cocoa -liconv --extra");
+    insta::assert_snapshot!(link(Target::Aarch64Macos, Profile::Gui), @"-arch arm64 -mmacosx-version-min=11.0 -o /work/hello /tmp/eml-build-1-2/app.o /eml/lib/eml/runtime/base/libeml_rtlib.a -Wl,-dead_strip -Wl,-stack_size,0x4000000 -lz -framework Cocoa -framework AppKit -framework Foundation -framework CoreFoundation -lobjc -framework Foundation -liconv --extra");
 }
 
 #[test]
@@ -637,4 +634,68 @@ fn the_default_output_is_the_stem_in_the_working_directory() {
         PathBuf::from("hello.exe")
     );
     assert_eq!(default_output(file, None), PathBuf::from("hello"));
+}
+
+/// 端から端までの層の範囲を、`tests/ui`の木と`EXCLUDED`と`CHECKED_ONLY`だけから求め、`aot.rs`の表と比べる。
+/// プログラムは流さない。合わなければ、貼る表を出す (docs/implementation/testing.mdの「組んだアプリのテスト」)。
+#[test]
+fn the_end_to_end_scope_matches_its_table() {
+    use crate::aot::{
+        CHECKED_ONLY, EXCLUDED, Out, RUN_TESTS, SCOPE, end_to_end_tests, scope_table,
+    };
+
+    let tests = end_to_end_tests();
+    let table = scope_table(&tests);
+    let rows: String = table
+        .iter()
+        .map(|(name, all, included, windows)| {
+            format!("    ({name:?}, {all}, {included}, {windows}),\n")
+        })
+        .collect();
+    let expected: Vec<(String, usize, usize, usize)> = SCOPE
+        .iter()
+        .map(|&(name, all, included, windows)| (name.to_owned(), all, included, windows))
+        .collect();
+    assert_eq!(
+        table, expected,
+        "the end-to-end scope changed; paste this as SCOPE in crates/eml_cli/tests/aot.rs:\n{rows}"
+    );
+    // 層に入るファイルのある`run/`の分類ごとに、テストが1つある。どのテストも、どのOSでも流すファイルを持つ
+    for (name, _, included, windows) in &table {
+        assert!(
+            *included == 0 || included > windows,
+            "{name}: every file in the scope is windows: skip, so its test would run nothing on Windows"
+        );
+    }
+    let categories: Vec<&str> = table
+        .iter()
+        .filter(|(name, _, included, _)| name != "run-fail" && *included > 0)
+        .map(|(name, ..)| name.as_str())
+        .collect();
+    let listed: Vec<&str> = RUN_TESTS
+        .iter()
+        .map(|test| test.strip_prefix("r#").unwrap_or(test))
+        .collect();
+    assert_eq!(
+        listed, categories,
+        "end_to_end_categories! must list the run categories that have files in the scope"
+    );
+    // 2つの表の名前は、規則が残すファイルを指す
+    for (name, reason) in EXCLUDED {
+        assert!(!reason.trim().is_empty(), "{name}: EXCLUDED needs a reason");
+        assert!(
+            tests
+                .iter()
+                .any(|test| test.name == *name && test.out == Some(Out::Excluded)),
+            "EXCLUDED names {name}, which is not a test the rules keep"
+        );
+    }
+    for name in CHECKED_ONLY {
+        assert!(
+            tests
+                .iter()
+                .any(|test| test.name == *name && test.out == Some(Out::CheckedOnly)),
+            "CHECKED_ONLY names {name}, which is not a run-fail test the rules keep"
+        );
+    }
 }

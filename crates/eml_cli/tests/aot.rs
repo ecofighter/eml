@@ -699,12 +699,17 @@ mod app {
 
     /// `command`を動かして出力を集める。`BOUND`のうちに終わらなければ止め、そこまでの出力を添えて失敗にする。
     pub(super) fn collect(command: &mut Command) -> Output {
+        collect_within(command, BOUND)
+    }
+
+    /// `collect`と同じだが、待つ上限を`limit`にする。
+    pub(super) fn collect_within(command: &mut Command, limit: Duration) -> Output {
         let mut child = Guard::spawn(command.stdout(Stdio::piped()).stderr(Stdio::piped()));
         let (stdout, out_reader) = drain(child.0.stdout.take().unwrap());
         let (stderr, err_reader) = drain(child.0.stderr.take().unwrap());
-        let Some(status) = child.wait_for(BOUND) else {
+        let Some(status) = child.wait_for(limit) else {
             panic!(
-                "{command:?} did not end within {BOUND:?}\nstdout: {}\nstderr: {}",
+                "{command:?} did not end within {limit:?}\nstdout: {}\nstderr: {}",
                 String::from_utf8_lossy(&stdout.lock().unwrap()),
                 String::from_utf8_lossy(&stderr.lock().unwrap())
             );
@@ -741,6 +746,8 @@ mod app {
         pub(super) program: PathBuf,
         pub(super) dir: PathBuf,
         pub(super) exe: PathBuf,
+        /// `eml build`が標準エラーに書いたもの。
+        pub(super) build_stderr: String,
     }
 
     impl Drop for App {
@@ -771,10 +778,11 @@ mod app {
             // 前の実行が途中で止まって残したファイルを読まないため
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
-            let app = App {
+            let mut app = App {
                 program: program.to_owned(),
                 exe: dir.join(format!("{stem}{}", std::env::consts::EXE_SUFFIX)),
                 dir,
+                build_stderr: String::new(),
             };
             let mut command = Command::new(env!("CARGO_BIN_EXE_eml"));
             command
@@ -794,6 +802,7 @@ mod app {
                 output.status,
                 String::from_utf8_lossy(&output.stderr)
             );
+            app.build_stderr = stderr(&output);
             app
         }
 
@@ -1411,6 +1420,19 @@ mod link {
         assert_ne!(notice(&tls), notice(&hello));
     }
 
+    /// 診断のないプログラムの`eml build`は、どの対象でも標準エラーに何も書かない。リンカの警告も、利用者には
+    /// 直せないので出してはならない。hello-worldと`gui`のプロファイルの`counter.em`で確かめる。
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn quiet() {
+        for app in [
+            App::console("hello"),
+            App::build(&ui_program("gui/counter.em"), "gui", &[]),
+        ] {
+            assert_eq!(app.build_stderr, "", "eml build {}", app.program.display());
+        }
+    }
+
     /// 通知は、実行系のディレクトリの変種のファイルとバイトで等しく、実行ファイルの名前から決まる名前で隣に置く。
     #[test]
     #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
@@ -1750,4 +1772,503 @@ mod link {
             "{libraries:?}"
         );
     }
+}
+
+// 端から端までの層。`tests/ui`の`run/`と`run-fail/`のファイルを`eml build`で組み、アプリを動かして、UIテストの
+// スナップショットと比べる。どのファイルを流すかは木だけから決まる (docs/implementation/testing.mdの
+// 「組んだアプリのテスト」)。
+
+/// アプリとして動かすと正当に違うので、決めて外すファイル。`(tests/uiからのパス, 理由)`である。足すのはテストの
+/// 変更の決定である (docs/implementation/testing.mdの「テストの変更の運用」)。ファイルの中に飛ばす印は置かない。
+pub(super) const EXCLUDED: &[(&str, &str)] = &[];
+
+/// `run-fail/`のファイルのうち、検査モードだけが報告する誤り (漏れ、内部の誤り、ヒープの誤り) で終わるもの。
+/// アプリは速いモードでしか動かないので流さない。`run_fail`が、どの候補も検査モードで流して、この表が正しいかを
+/// 確かめる。
+pub(super) const CHECKED_ONLY: &[&str] = &[];
+
+/// 範囲の表。`run/`の分類ごとの行と、`run-fail/`の1行で、`(名前, テストの数, 層に入る数, そのうちWindowsで
+/// 流さない数)`である。`build::the_end_to_end_scope_matches_its_table`が、木から求めた範囲と比べる。
+pub(super) const SCOPE: &[(&str, usize, usize, usize)] = &[
+    ("arrays", 8, 8, 0),
+    ("async", 103, 6, 1),
+    ("basics", 13, 13, 0),
+    ("bits", 2, 2, 0),
+    ("borrow", 3, 3, 0),
+    ("byte", 5, 5, 0),
+    ("bytes", 15, 15, 0),
+    ("chars", 8, 8, 0),
+    ("classes", 14, 14, 0),
+    ("data", 34, 34, 0),
+    ("effects", 70, 70, 0),
+    ("ffi", 9, 4, 0),
+    ("files", 35, 35, 0),
+    ("float", 12, 12, 0),
+    ("functions", 33, 33, 0),
+    ("gui", 5, 0, 0),
+    ("http", 10, 0, 0),
+    ("io", 19, 19, 0),
+    ("kinds", 22, 22, 0),
+    ("linearity", 16, 16, 0),
+    ("lists", 4, 4, 0),
+    ("modules", 13, 13, 0),
+    ("panic", 16, 16, 0),
+    ("par", 26, 26, 0),
+    ("records", 19, 19, 0),
+    ("reuse", 4, 4, 0),
+    ("runtime", 15, 15, 0),
+    ("scripts", 5, 5, 1),
+    ("std", 46, 46, 2),
+    ("strings", 10, 10, 0),
+    ("tls", 8, 0, 0),
+    ("unboxed", 7, 7, 0),
+    ("unwind", 23, 23, 0),
+    ("var", 17, 17, 0),
+    ("run-fail", 85, 48, 0),
+];
+
+/// ファイルを層から外す理由。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Out {
+    /// 分類の規則: `gui`、`tls`、`http`と、`clock: real`の印のない`async`。
+    Category,
+    /// 印の規則: `fixtures:`、`signal:`、`stack:`、`max-bytes:`、`gui:`。
+    Mark,
+    /// `CHECKED_ONLY`。
+    CheckedOnly,
+    /// `EXCLUDED`。
+    Excluded,
+}
+
+/// 層の候補の1つのテスト。
+pub(super) struct EndToEnd {
+    /// `run`か`run-fail`。
+    pub(super) top: &'static str,
+    pub(super) category: String,
+    /// `tests/ui`からのパス。ディレクトリのテストは`main.em`を落とす (`run/modules/cycle`)。
+    pub(super) name: String,
+    /// スナップショットの名前の接尾辞 (`basics/hello.em`)。
+    pub(super) suffix: String,
+    pub(super) path: PathBuf,
+    pub(super) marks: crate::common::Marks,
+    pub(super) out: Option<Out>,
+}
+
+fn em_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            em_files(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "em") {
+            out.push(path);
+        }
+    }
+}
+
+/// `run/`と`run-fail/`のテストを、層から外す理由と一緒に、パスの順に返す。プログラムは流さず、木と2つの表だけから
+/// 決める。`EML_UI_FILTER`は見ない。
+pub(super) fn end_to_end_tests() -> Vec<EndToEnd> {
+    let ui = crate::ui::ui_root();
+    let mut tests = Vec::new();
+    for top in ["run", "run-fail"] {
+        let mut files = Vec::new();
+        em_files(&ui.join(top), &mut files);
+        files.sort();
+        for path in files {
+            let crate::ui::Entry::Test(suffix) = crate::ui::classify(&path, top) else {
+                continue;
+            };
+            let text = std::fs::read_to_string(&path).unwrap();
+            let shown = format!("{top}/{suffix}");
+            let marks = crate::common::marks_of(&shown, &text, "--", true);
+            let category = suffix.split('/').next().unwrap().to_owned();
+            let name = format!("{top}/{suffix}");
+            let fixtures = text.lines().any(|line| line.starts_with("-- fixtures:"));
+            let out = if matches!(category.as_str(), "gui" | "tls" | "http")
+                || (category == "async" && !marks.real_clock)
+            {
+                Some(Out::Category)
+            } else if fixtures
+                || !marks.signals.is_empty()
+                || marks.stack.is_some()
+                || marks.max_bytes.is_some()
+                || marks.gui_stub
+            {
+                Some(Out::Mark)
+            } else if EXCLUDED.iter().any(|(path, _)| *path == name) {
+                Some(Out::Excluded)
+            } else if top == "run-fail" && CHECKED_ONLY.contains(&name.as_str()) {
+                Some(Out::CheckedOnly)
+            } else {
+                None
+            };
+            tests.push(EndToEnd {
+                top,
+                category,
+                name,
+                suffix,
+                path,
+                marks,
+                out,
+            });
+        }
+    }
+    tests
+}
+
+/// `SCOPE`の形の表。
+pub(super) fn scope_table(tests: &[EndToEnd]) -> Vec<(String, usize, usize, usize)> {
+    let mut rows: Vec<(String, usize, usize, usize)> = Vec::new();
+    for test in tests {
+        let key = if test.top == "run" {
+            test.category.clone()
+        } else {
+            "run-fail".to_owned()
+        };
+        if rows.last().is_none_or(|row| row.0 != key) {
+            rows.push((key, 0, 0, 0));
+        }
+        let row = rows.last_mut().unwrap();
+        row.1 += 1;
+        if test.out.is_none() {
+            row.2 += 1;
+            if test.marks.windows_skip {
+                row.3 += 1;
+            }
+        }
+    }
+    rows
+}
+
+/// 1つのファイルの、組むのと動かすのを合わせた上限。超えれば失敗で、飛ばさない。
+const WATCHDOG: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// `run/`の分類の名前を並べ、分類ごとのテスト`aot::run::<分類>`を作る。層に入るファイルのある分類だけを書く。
+/// `build::the_end_to_end_scope_matches_its_table`が、この並びと範囲の表を比べる。
+macro_rules! end_to_end_categories {
+    ($($category:ident)*) => {
+        pub(super) const RUN_TESTS: &[&str] = &[$(stringify!($category)),*];
+
+        mod run {
+            $(#[test]
+            #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+            fn $category() {
+                super::run_category(stringify!($category));
+            })*
+        }
+    };
+}
+
+end_to_end_categories! {
+    arrays r#async basics bits borrow byte bytes chars classes data effects ffi files float functions io
+    kinds linearity lists modules panic par records reuse runtime scripts std strings unboxed unwind var
+}
+
+/// 層に入り、このOSで流すテスト。`EML_UI_FILTER`は手で失敗を調べるための例外で、置くと、名前がその部分文字列を
+/// 含むものだけにする。CIは置かない (docs/implementation/testing.mdの「組んだアプリのテスト」)。
+fn runnable(tests: Vec<EndToEnd>, keep: impl Fn(&EndToEnd) -> bool) -> Vec<EndToEnd> {
+    let filter = std::env::var("EML_UI_FILTER").ok();
+    if let Some(filter) = &filter {
+        crate::common::assert_filter_matches(filter);
+    }
+    tests
+        .into_iter()
+        .filter(|test| !(cfg!(windows) && test.marks.windows_skip))
+        .filter(|test| {
+            filter
+                .as_ref()
+                .is_none_or(|filter| test.name.contains(filter))
+        })
+        .filter(keep)
+        .collect()
+}
+
+/// `tests`を並べて流し、失敗したファイルをすべて挙げる。`EML_UI_FILTER`がこのテストのどのファイルにも当たらなければ、
+/// 何も流さずに終わる。置かないときに流すファイルがなければ、失敗にする。
+fn run_each(tests: &[EndToEnd], test: impl Fn(&EndToEnd) + Sync) {
+    if tests.is_empty() && std::env::var_os("EML_UI_FILTER").is_some() {
+        return;
+    }
+    assert!(!tests.is_empty(), "no file to run");
+    let paths: Vec<PathBuf> = tests.iter().map(|test| test.path.clone()).collect();
+    crate::common::run_all(&paths, |path| {
+        test(tests.iter().find(|test| test.path == path).unwrap());
+    });
+}
+
+fn run_category(test: &str) {
+    let category = test.strip_prefix("r#").unwrap_or(test);
+    let tests = runnable(end_to_end_tests(), |test| {
+        test.top == "run" && test.category == category && test.out.is_none()
+    });
+    run_each(&tests, app_agrees);
+}
+
+/// `run-fail/`の層。`CHECKED_ONLY`の候補も含めて、どの候補もまず検査モードで流し、`fast_mode_reports`と表が
+/// 食い違えば失敗にする。表にないファイルは、アプリでも流して比べる。
+#[test]
+#[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+fn run_fail() {
+    let tests = runnable(end_to_end_tests(), |test| {
+        test.top == "run-fail" && matches!(test.out, None | Some(Out::CheckedOnly))
+    });
+    run_each(&tests, |test| {
+        let (program, root, _) = crate::ui::compile(&test.path, &test.suffix);
+        let checked = crate::ui::execute_in(
+            &program,
+            &test.path,
+            &root,
+            &test.marks,
+            true,
+            eml_cli::Sched::InOrder,
+            1,
+        );
+        let Err(error) = &checked.result else {
+            panic!(
+                "{}: the checked mode ended without a runtime error",
+                test.name
+            );
+        };
+        let listed = test.out == Some(Out::CheckedOnly);
+        let fast = crate::ui::fast_mode_reports(error);
+        assert!(
+            fast != listed,
+            "{}: {} `{error}`, so CHECKED_ONLY must {} it",
+            test.name,
+            if fast {
+                "the fast mode also reports"
+            } else {
+                "only the checked mode reports"
+            },
+            if fast { "not list" } else { "list" }
+        );
+        if !listed {
+            app_agrees(test);
+        }
+    });
+}
+
+/// `from`の下を`to`に写す。`.em`のファイルは`root`の下のものだけを写す。テストには、自分の根の外にある入力の
+/// ファイルを`../`で読むものがあるので、`tests/ui/<top>`の形のまま写す。ソースは根の外のものを読まない。
+fn mirror(from: &Path, to: &Path, root: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            mirror(&path, &target, root);
+        } else if path.extension().is_none_or(|ext| ext != "em") || path.starts_with(root) {
+            std::fs::copy(&path, &target).unwrap();
+        }
+    }
+}
+
+/// `dir`の下のファイルの、`dir`からの`/`で区切ったパスと更新の時刻。
+fn stamps(
+    dir: &Path,
+    under: &Path,
+    out: &mut std::collections::BTreeMap<String, std::time::SystemTime>,
+) {
+    for entry in std::fs::read_dir(under).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            stamps(dir, &path, out);
+        } else {
+            let relative = path.strip_prefix(dir).unwrap();
+            let relative = relative.to_string_lossy().replace('\\', "/");
+            out.insert(
+                relative,
+                std::fs::metadata(&path).unwrap().modified().unwrap(),
+            );
+        }
+    }
+}
+
+/// アプリが動いた後の写し`top`から、ハーネスの`--- written:`と同じ形を作る。動かす前の時刻`before`と比べ、新しい
+/// ファイルと時刻の変わったファイルを、パスの順に並べる。作業ディレクトリの外に書いたものも見逃さないよう、写し
+/// 全体を見て、パスは作業ディレクトリ`cwd`から見た形 (`../files/out.txt`) にする。
+fn written(
+    top: &Path,
+    cwd: &Path,
+    before: &std::collections::BTreeMap<String, std::time::SystemTime>,
+) -> String {
+    let mut after = std::collections::BTreeMap::new();
+    stamps(top, top, &mut after);
+    let inner = cwd
+        .strip_prefix(top)
+        .unwrap()
+        .to_string_lossy()
+        .replace('\\', "/");
+    let up = "../".repeat(inner.split('/').count());
+    let mut files: Vec<(String, String)> = after
+        .into_iter()
+        .filter(|(path, time)| before.get(path) != Some(time))
+        .map(|(path, _)| {
+            let shown = match path.strip_prefix(&format!("{inner}/")) {
+                Some(inside) => inside.to_owned(),
+                None => format!("{up}{path}"),
+            };
+            (shown, path)
+        })
+        .collect();
+    files.sort();
+    files
+        .into_iter()
+        .map(|(shown, path)| {
+            crate::ui::written_section(&shown, std::fs::read(top.join(&path)).unwrap())
+        })
+        .collect()
+}
+
+/// 1つのテストの一時ディレクトリ。落とすときに消す。
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// テストのファイルを組んで動かし、標準出力、標準エラー、書いたファイル、終了コードがスナップショットと合うことを
+/// 確かめる。アプリは`EML_WORKERS=1`で、テストの根の写しを作業ディレクトリにし、ハーネスと同じく、付属のファイルの
+/// 引数と標準入力と環境だけを渡す。環境には、子のために`eml`を先頭に足した`PATH`も置く。診断は`eml build`の
+/// 標準エラーで、ハーネスが表示する診断と同じものである。
+fn app_agrees(test: &EndToEnd) {
+    use std::process::{Command, Stdio};
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let start = std::time::Instant::now();
+    let ui = crate::ui::ui_root();
+    let scratch = Scratch(std::env::temp_dir().join(format!(
+        "eml-aot-e2e-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    )));
+    let _ = std::fs::remove_dir_all(&scratch.0);
+    let root = test.path.parent().unwrap();
+    mirror(&ui.join(test.top), &scratch.0.join(test.top), root);
+    let cwd = scratch.0.join(root.strip_prefix(&ui).unwrap());
+    let exe = scratch
+        .0
+        .join(format!("app{}", std::env::consts::EXE_SUFFIX));
+    let relative = test
+        .path
+        .strip_prefix(&ui)
+        .unwrap()
+        .to_string_lossy()
+        .replace('\\', "/");
+    let build = app::collect_within(
+        Command::new(env!("CARGO_BIN_EXE_eml"))
+            .args(["build", "--profile", "console", "-o"])
+            .arg(&exe)
+            .arg(&relative)
+            .current_dir(&ui)
+            .stdin(Stdio::null()),
+        WATCHDOG,
+    );
+    assert!(
+        build.status.success(),
+        "eml build {relative}: {:?}\n{}",
+        build.status,
+        app::stderr(&build)
+    );
+    let diagnostics = app::stderr(&build);
+
+    let side = |extension: &str| std::fs::read(test.path.with_extension(extension)).ok();
+    let lines = |bytes: Vec<u8>| -> Vec<String> {
+        String::from_utf8(bytes)
+            .expect("a side file is UTF-8")
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    };
+    let mut command = Command::new(&exe);
+    command.current_dir(&cwd).env_clear();
+    if let Some(args) = side("args") {
+        command.args(lines(args));
+    }
+    if let Some(env) = side("env") {
+        for line in lines(env) {
+            let (key, value) = line.split_once('=').expect("a `.env` line is KEY=VALUE");
+            command.env(key, value);
+        }
+    }
+    let bin = Path::new(env!("CARGO_BIN_EXE_eml")).parent().unwrap();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(
+        std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&path)),
+    )
+    .unwrap();
+    command.env("PATH", path).env("EML_WORKERS", "1");
+    if cfg!(windows)
+        && let Some(root) = std::env::var_os("SystemRoot")
+    {
+        command.env("SystemRoot", root);
+    }
+    match std::fs::File::open(test.path.with_extension("stdin")) {
+        Ok(file) => command.stdin(file),
+        Err(_) => command.stdin(Stdio::null()),
+    };
+    let mut before = std::collections::BTreeMap::new();
+    let top = scratch.0.join(test.top);
+    stamps(&top, &top, &mut before);
+    let ran = app::collect_within(&mut command, WATCHDOG.saturating_sub(start.elapsed()));
+    let written = written(&top, &cwd, &before);
+    let (stdout, stderr) = app::show(&ran);
+
+    let snapshot = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "tests/snapshots/integration__ui__{}@{}.snap",
+        test.top.replace('-', "_"),
+        test.suffix.replace('/', "__")
+    ));
+    let expected = insta::Snapshot::from_file(&snapshot)
+        .unwrap_or_else(|error| panic!("{}: {error}", snapshot.display()));
+    let expected = expected
+        .as_text()
+        .expect("a UI snapshot is text")
+        .to_string();
+    let (actual, code) = if test.top == "run" {
+        // 終了コードの行は`exit`を呼んだときだけある。0で`exit`を呼んだのと呼ばなかったのは終了コードで区別できない
+        // ので、スナップショットの行を読んで、終了コードが合えば同じ行を足す
+        let exit = expected
+            .rsplit_once('\n')
+            .and_then(|(_, last)| last.strip_prefix("--- exit: "))
+            .and_then(|rest| rest.strip_suffix(" ---"))
+            .map(|code| code.parse::<i64>().unwrap());
+        let code = exit.map_or(0, |code| i32::from((code & 255) as u8));
+        let exit = exit.map_or(String::new(), |code| format!("--- exit: {code} ---\n"));
+        (
+            format!("--- stdout ---\n{stdout}--- stderr ---\n{diagnostics}{stderr}{written}{exit}"),
+            code,
+        )
+    } else {
+        // アプリは実行時エラーを`runtime error: <誤り>`の行で標準エラーの終わりに書く
+        let at = stderr
+            .match_indices("runtime error: ")
+            .map(|(at, _)| at)
+            .filter(|&at| at == 0 || stderr[..at].ends_with('\n'))
+            .last()
+            .unwrap_or_else(|| {
+                panic!(
+                    "{}: the app wrote no runtime error ({:?})\nstdout: {stdout}\nstderr: {stderr}",
+                    test.name, ran.status
+                )
+            });
+        let (before, error) = stderr.split_at(at);
+        let error = &error["runtime error: ".len()..];
+        (
+            format!(
+                "--- stdout ---\n{stdout}--- stderr ---\n{diagnostics}{before}--- runtime error ---\n{error}{written}"
+            ),
+            1,
+        )
+    };
+    let actual = insta::internals::TextSnapshotContents::new(actual, insta::TextSnapshotKind::File)
+        .to_string();
+    assert_eq!(
+        (actual.as_str(), ran.status.code()),
+        (expected.as_str(), Some(code)),
+        "{}: the app (left) differs from the UI snapshot (right)",
+        test.name
+    );
 }
