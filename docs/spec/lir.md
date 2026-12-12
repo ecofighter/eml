@@ -1003,7 +1003,7 @@ verifierは命令ごとに所有、Repr、印を確かめるが、値を作っ�
 
 エンジンはプログラムを`eml_lir::Trusted`としてだけ受け取る。`Trusted`は`Program`をその関数ごとの巻き戻しの表 (「巻き戻しの地点」) と一緒に包み、構築子は`unsafe fn Trusted::new`と`unsafe fn Trusted::unverified`の2つである。`Trusted::new`は、どのビルドでも所有の段のverifierを走らせてその走査の表を持ち、verifierが拒むプログラムにはその`VerifyError`を返す。その約束 (P1) は、渡す`Program`が上の「実行の前提」のうちverifierが確かめられない前提をすべて満たすことである。`Trusted`は中の`Program`を書き換える道を持たない。テストの外で`Trusted`を作るのは`eml_cli`だけで (`Session`が、1つの関数を通して作る)、検査を通ったプログラムから自分のパイプラインで作ったLIRだけを包む ([アーキテクチャ](../implementation/architecture.md)の「CLIとlib API」)。`eml_cli`は、断られることをコンパイラの内部の誤りとしてpanicする。テストは手書きのLIRを包み、まず検査モードで実行する。
 
-エンジンのエントリ (`eml_native::execute`、`NativeMachine::load`、`NativeSession::extend`) は`&Trusted`を取る。
+エンジンのエントリ (`eml_jit::execute`、`NativeMachine::load`、`NativeSession::extend`) は`&Trusted`を取る。
 
 エンジンのエントリには、ほかに次の約束と規則がある。P2とP4は、コードを追記するエンジン (下の「追記」) の約束である。
 
@@ -1021,6 +1021,7 @@ verifierは命令ごとに所有、Repr、印を確かめるが、値を作っ�
 - R-15: 呼ぶ側の約束ではない。`eml_gui`のQtのbackendは、どのビルドでも、`QApplication`が生きている間は作るのを断り (`NotAvailable`)、Qtに渡す長さをどれもQtのウィジェットが取る範囲に収め、使っているidと形の違うidを断る。WinUIのbackendは、どのビルドでも、XAMLの`Application`が動いていない間は、ウィジェットを作る呼び出しと値を変える呼び出し (`create_window`、`create`、`add_item`、`set`) を断り、測る、置く、見せる呼び出しは知らないウィジェットと同じに扱う。`destroy`は確かめない。ループの前にはウィジェットがなく、ループの後はWinUIを呼ばずに参照を手放すだけだからである。2つ目のAppKitかWinUIのbackendはtoolkitのシングルトンを共有して置き換えないので、どちらにも`QApplication`のような約束はない ([アーキテクチャ](../implementation/architecture.md)の「`eml_gui`の内部」)
 - R-16: `eml_heap`の`unsafe fn Heap::share`は、送り手のスレッドが値を公開する前に、そこから届く物体を共有にする。その約束は時点の規則も持つ。`share`を呼んでから、ほかのどのスレッドも共有にした物体の参照を手放し、その解放を終えるまで、持ち主はそのヒープでページを歩く操作 (`live_objects`、`check_invariants`、`leaks`、`freeze`、`recover`、`Owners::check`) を呼ばず、ヒープを落とさない。`Control`のどのヒープを検査モードで歩くのも、その`Control`のヒープの物体をどのスレッドも書かない間だけである。ページを歩く操作は安全な関数のままで、スレッドをまたぐ`share`が約束を負う ([オブジェクトモデル](object-model.md)の「別のスレッドからの解放」)
 - R-17: エンジンは、プログラムに`root`がなければエントリに引数を渡さず、あれば始めの関数の結果を渡す。これを確かめるのは実行系で、runの始めに`NativeExec::enter`が根の項の`Door.params`を見る。`eml run`もREPLも組んだアプリ (`process::run_app`) も、どのビルドでも、プログラムのコードを実行する前にここを通る。読み込みと、組んだアプリのobjectを書くときには確かめないので、引数を取るエントリを持つプログラムも読み込める。`root`がなければ、引数を取るエントリを内部の誤り`the entry function takes parameters`で断る。`root`があれば、引数を取る始めの関数と、引数がちょうど1つでないエントリを断る ([ネイティブの実行系](native.md)の「実行の始めと終わり」)。これはエンジンの確かめで、`Trusted::new`の前提ではない
+- R-18: 機械語がコンパイラのプロセスで実行できるようになるのは、エンジンがそのプロセスで`&Trusted`からコードを生成したときだけである。JITのホストの橋渡しの表 (`blocking`のCの関数の署名ごとの橋渡し) と`NativeMachine::entry_of`のthunkもこれに入る。どちらも、`Trusted`を読み込んだマシンのためにだけ、そのプログラムのCの署名と関数の形からコードを作る。保存したバイト (objectのファイル、キャッシュの項目、組んだアプリ) から作ったコードをコンパイラのプロセスで実行できるようにする関数は`unsafe fn`で、その約束は、バイトがこのビルドのemlのコード生成器が`Trusted`のプログラムからこのビルドの実行系のABIに向けて出したもので、変わっていないことである。プログラムのCの宣言が名指すライブラリはこの規則に入らず、R-13が覆う。この規則の下の`unsafe fn`はない。`execute`、`execute_with`、`NativeMachine::load`は、どれも`&Trusted`から生成するので安全な関数である
 
 次のものは安全の約束ではない。破っても、未定義の振る舞いでなく、誤った結果、panic、止まったままのrunになる。それぞれのdocコメントが振る舞いを書く。
 
@@ -1029,7 +1030,7 @@ verifierは命令ごとに所有、Repr、印を確かめるが、値を作っ�
 - R-6: `with_driver`は眠るdriverだけを受け取る。期限まで時計を進めるdriverでは、終わらない保留の操作を持つrunがデッドロックで止まらない
 - R-10: 同時に動く2つのrunに渡した1つの`Doorbell`。共有した自己パイプは、起こしを失うか重ねるだけである
 - R-11: コードを追記するエンジンで、ヒープを失った後に使うセッション。壊れた誤り (`is_broken`。下の「追記」) で終わったrunの後、セッションはヒープを落とすか漏らす。`exit`で終わったrunの回復が失敗したときも、セッションはヒープを落とす。このrunは終了コードを持つ`Ok`を返すので、呼ぶ側はヒープを失ったことを`is_usable`で知る。その後の`run`は、どのビルドでもpanicせず、何も動かさずに内部の誤り`the session has no heap`で断られ、`extend`は`LoadError::Unusable`を返し、`is_usable`は偽を返す。`close`は何も確かめずに`Ok`を返す ([ネイティブの実行系](native.md)の「セッション」)
-- R-12: `eml_native::Options`。スタックの上限は`stack`から決めるので、小さすぎる`stack`は深さの誤りかガードページでの中止になり、大きすぎる`stack`はworkerを作れない内部の誤りになる
+- R-12: `eml_jit::Options`。スタックの上限は`stack`から決めるので、小さすぎる`stack`は深さの誤りかガードページでの中止になり、大きすぎる`stack`はworkerを作れない内部の誤りになる
 
 R-13: プログラムのCの宣言が正しいことは、プログラムを書く人の約束で ([宣言](declarations.md)の「宣言する側の約束」)、エンジンのRustのAPIが運ぶ約束ではない。この約束は、`link`のitemか`--link`の値が名指すライブラリも覆う。ライブラリを開くとそのコードが走り、その中身は信頼される。Rustのコードが作って`eml_clink::Linker::link`に渡す`CFunction`と`CHandleType`も同じ約束の下の宣言なので、`link`は安全な関数のままである。エンジンは、どのビルドでも`Linked`をプログラム自身の宣言と比べる。
 

@@ -31,7 +31,7 @@ The dev environment is a Nix flake (`direnv` with `use flake`). Its toolchains (
 ```sh
 cargo build                          # all crates
 cargo test --workspace -q            # all tests: the local full run, one process per test binary (`cargo test -p` for a short loop on one crate)
-cargo test --config .cargo/prof.toml --target-dir target/prof -p eml_prof -p eml_sched -p eml_runtime -p eml_native -p eml_cli -p eml_test_support -q   # the profiling build: the tests that need a recording exist only here; `cargo build --release -p eml_cli` with the same two arguments makes the `eml` that records
+cargo test --config .cargo/prof.toml --target-dir target/prof -p eml_prof -p eml_sched -p eml_runtime -p eml_native -p eml_jit -p eml_cli -p eml_test_support -q   # the profiling build: the tests that need a recording exist only here; `cargo build --release -p eml_cli` with the same two arguments makes the `eml` that records
 cargo nextest run                    # the same tests as CI runs them, one process per test (about 10x slower on the macOS dev machine); the 1 s rule is measured with `-j 1`
 cargo nextest run -p eml_syntax --test integration parser::empty_file   # a single test
 cargo nextest run -p eml_cli --test integration -E 'test(ui::)'   # UI tests
@@ -53,14 +53,15 @@ Cloud sessions need the setup script of docs/implementation/testing.md の「ク
 A batch pipeline whose dependencies flow strictly top to bottom. Each crate's dependencies, features and contents are in docs/implementation/architecture.md の「crate の依存関係」 and its per-crate sections.
 
 ```
-eml_cli          check / run / repl; the only pipeline driver (`Session`), and the REPL front end (`Repl`) over `eml_native::NativeSession`; stage features types < core < run, plus tls and gui (default) and gui-native
+eml_cli          check / run / repl; the only pipeline driver (`Session`), and the REPL front end (`Repl`) over `eml_jit::NativeSession`; stage features types < core < run, plus tls and gui (default) and gui-native
 eml_rtlib        the runtime library an app links (staticlib, four variants by features tls and gui, built in profile `rtlib`): the declaration of `eml_app` and a C `main` that calls `eml_runtime::process::start`; depends on eml_runtime alone
 eml_sched        the runtime layer under native code (the task-cell core, run errors, the main worker's `Park`, run config and results) and the scheduler native code runs on (docs/spec/scheduler.md)
 eml_io           IoDriver implementations (the real driver over epoll, kqueue and IOCP, and the deterministic test driver), the driver factory (`Clock`, `Timebase`), `Doorbell`, the interrupt handlers, the physical-memory query and the real hosts
 eml_tls          rustls client connection, sans-IO; depends on no eml crate
 eml_gui          the native GUI toolkit layer, the headless stub backend and, under its feature native, the AppKit, Qt 6 and WinUI 3 backends; depends on no workspace crate
 eml_clink        the C linker: the C library and symbol resolution; the only libloading user; no Cranelift
-eml_native       the native code generator: the JIT host (`NativeMachine`; `NativeSession` for the REPL, one machine and one heap kept across inputs; the process-wide bridge table), the LIR-to-CLIF lowering, and the C bridges and `c_signature`
+eml_jit          the JIT host over the code generator: `NativeMachine`, `execute`, `NativeSession` for the REPL (one machine and one heap kept across inputs), and the process-wide bridge table
+eml_native       the native code generator, `#![forbid(unsafe_code)]`: the LIR-to-CLIF lowering, the `App` and `Image` tables, the origin tables, and the C bridges and `c_signature`; it never makes code executable (docs/spec/lir.md の「エンジンの約束」, R-18)
 eml_runtime      the runtime native code calls: the entries, the entry stubs `eml_enter` / `eml_fatal`, the run driver, and what the built-ins are at run time (the extern row list, load-time constants, the `concat` bodies, the user C call pieces, the `Std.Tls` and `Std.Gui` arms), and the process layer `eml_runtime::process` (limits, worker count, signal handlers, run config, exit codes) that `eml run` and `eml repl` share
 eml_prof         the time profiler: the profile file's records and their reader in every build and, in the profiling build (`cfg(eml_prof)`), the sampler (the registration table, the signal handler, the ticker thread); depends on no workspace crate
 eml_cabi         the C call boundary: Bridge, Dtor, CCall, Linked

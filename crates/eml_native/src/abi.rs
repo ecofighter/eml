@@ -1,14 +1,11 @@
-//! コード生成器のシグネチャとCraneliftのフラグ (docs/spec/native.md の「`eml_enter`」)。
+//! コード生成器のシグネチャとCraneliftのフラグ (docs/spec/native.mdの「`eml_enter`」)。
 use std::collections::HashMap;
 
 use cranelift_codegen::CodegenResult;
 use cranelift_codegen::ir::{AbiParam, Signature, types};
 use cranelift_codegen::isa::{self, CallConv, OwnedTargetIsa};
 use cranelift_codegen::settings::{self, Configurable};
-use cranelift_jit::{ArenaMemoryProvider, JITBuilder};
-use cranelift_module::{
-    DataId, FuncId, FuncOrDataId, Linkage, Module, ModuleError, default_libcall_names,
-};
+use cranelift_module::{DataId, FuncId, FuncOrDataId, Linkage, Module, ModuleError};
 use eml_extern::{CFunction, CSignature};
 use eml_lir::{LirFn, OpRet, Program};
 use eml_runtime::{Entry, Kind};
@@ -66,31 +63,6 @@ fn verifier() -> &'static str {
     } else {
         "false"
     }
-}
-
-/// 1つのJITのmoduleのコードとデータをすべて置く領域の大きさ。aarch64の`bl`の届く範囲なので、moduleの中の呼び出しに
-/// veneerは要らない。Windowsは予約の全体をコミットするので、これより大きくしない (docs/spec/native.md の「`eml_enter`」)。
-pub const JIT_REGION_BYTES: usize = 128 << 20;
-
-/// emlのコードのJITのmoduleのbuilder。`host_isa`のISAと、`JIT_REGION_BYTES`の予約した領域1つを持つ。2つをここで
-/// 一緒に作るので、`is_pic=false`のPC相対の参照は領域の中に収まる。機械のISAがないときと、予約が失敗したときは誤りを返す。
-pub fn jit_builder() -> std::io::Result<JITBuilder> {
-    let isa = host_isa().ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "Cranelift does not support this machine",
-        )
-    })?;
-    let region =
-        ArenaMemoryProvider::new_with_size(JIT_REGION_BYTES).map_err(std::io::Error::other)?;
-    let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
-    builder.memory_provider(Box::new(region));
-    Ok(builder)
-}
-
-/// このプロセスのCPUの、JITのホストのISA。機械がCraneliftの対応する対象でなければ`None`である。
-pub fn host_isa() -> Option<OwnedTargetIsa> {
-    isa(cranelift_native::builder().ok()?, Imports::Absolute).ok()
 }
 
 pub fn clif(kind: Kind) -> types::Type {

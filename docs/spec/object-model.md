@@ -1137,7 +1137,7 @@ verifierが確かめるReprが、どの基本操作でも`ev_shape`と`evv_wf`�
 
 - 関数は、行ごとに引数の数が決まった形にする。`args: &[Word]` を受ける一律の形は採らない。引数がメモリを通り、ネイティブのコードでもレジスタで渡せなくなるためである
 - 引数と結果の型はReprで決める。`int`は生の`i64`、`obj`は`Word`、`unit`は`()`である。`enum`のタグも`i64`にする。ネイティブの値は生の64ビットの語で、`yielding`と`yield_status`も`i64`を返すので、呼ぶ側で型を変えずに済む
-- `Bool`、`Ordering`、`IOErrorKind`のタグ (`FALSE=0`、`TRUE=1`、`LT=0`、`EQ=1`、`GT=2`、`IO_NOT_FOUND=0`から`IO_OTHER=4`) は`i64`の定数として`externs`に置く。`eml_lir`の定数と同じであることは、両方に依存する`eml_native`のテスト (`rows.rs`の`the_tag_constants_agree`) で確かめる
+- `Bool`、`Ordering`、`IOErrorKind`のタグ (`FALSE=0`、`TRUE=1`、`LT=0`、`EQ=1`、`GT=2`、`IO_NOT_FOUND=0`から`IO_OTHER=4`) は`i64`の定数として`externs`に置く。`eml_lir`の定数と同じであることは、両方に依存する`eml_jit`のテスト (`rows.rs`の`the_tag_constants_agree`) で確かめる
 - ヒープもHostも使わない算術と比較は、`Ctx`を取らない`#[inline]`の関数にする。ほかのcrateでも展開できるようにするためである。総称でない関数は、`#[inline]`がないとcrateをまたいで展開されない ([計測の基準](../implementation/benchmarks.md)の「`eml_heap`のインライン化」)
 - `Word` を受ける extern は `unsafe fn` にし、`# Safety` に前提を書く。`Word` は別のヒープからも持ち込めるためで、核の操作と同じである。前提は、`heap_mut()` の前提を守っていることと、語が即値か、このヒープか付けた塊の生きている物体を指し、呼ぶ側がその参照を1つ持つことである。速いモードでは、文字列を受ける引数が文字列であること、読むハンドルと書くファイルのハンドル (`FileOut`) が局所で rc が 1 であること、`read_chunk` の `buf` がバイト列であることも前提にする。ハンドルの型は、どちらのモードでも確かめる
 - 引数の所有は LIR の規則のとおりにする。借用の印の立つ引数 ([LIR](lir.md) の「extern の借用」) は手放さず、事後条件は、その物体の rc が変わらないことである。ほかの `obj` の引数は消費する。借りる引数に同じ物体を2つ渡すときも、参照は1つでよい。`Int.show` は `Word` を受けないので、安全な関数である。`Char.show` と `Char.display` も `Word` を受けないが、引数がスカラー値であることを `requires` に持つので `unsafe fn` にし、呼ぶ側が [LIR](lir.md) の「値の表現」の不変条件を守る

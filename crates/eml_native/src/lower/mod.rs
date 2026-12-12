@@ -43,7 +43,7 @@ use self::consts::{Data, Datum};
 use self::names::Symbols;
 use crate::abi::{self, EntrySig, Import, SigWords, declare_import, tail_signature};
 use crate::image::{self, DoorLoad, FnLoad, Load, Readback, Site};
-use crate::origins::Table;
+use crate::origins::OriginTable;
 use crate::{bridge, thunk};
 
 pub struct Defined {
@@ -54,7 +54,7 @@ pub struct Defined {
     /// 関数の位置の行 (`FnRow.sites`)。失敗を上げる文ごとに1つで、文の順である。
     pub sites: Vec<Site>,
     /// 出どころの点と行。表を求めた読み込みのプログラムの関数だけが持つ。
-    pub origins: Option<Table>,
+    pub origins: Option<OriginTable>,
 }
 
 /// moduleが新しく定義したもの。プログラムの関数は`Program.functions`の順で、マシンがすでに定義した関数は`None`である。
@@ -226,12 +226,12 @@ impl State {
     }
 
     /// moduleの記号と名前の対応。
-    pub(crate) fn symbols(&self) -> &Symbols {
+    pub fn symbols(&self) -> &Symbols {
         &self.symbols
     }
 
     /// ホストが自分で定義する関数 (thunk) も、同じ対応を通して宣言する (docs/spec/native.mdの「記号の名前」)。
-    pub(crate) fn symbols_mut(&mut self) -> &mut Symbols {
+    pub fn symbols_mut(&mut self) -> &mut Symbols {
         &mut self.symbols
     }
 
@@ -245,18 +245,18 @@ impl State {
     }
 
     /// `state`を使えなくする。ホストが、moduleのコードを使えなくする自分の失敗で呼ぶ (`program`の約束)。
-    pub(crate) fn poison(&mut self) {
+    pub fn poison(&mut self) {
         self.poisoned = true;
     }
 
     /// `poison`で付けた印を外す。ホストは、自分の書く段の前に`poison`を呼び、書けたときだけこれを呼ぶ。下ろしの後の
     /// panicでも`state`が使えなくなるためである (`program`の約束)。
-    pub(crate) fn unpoison(&mut self) {
+    pub fn unpoison(&mut self) {
         self.poisoned = false;
     }
 
     /// `state`が使えないか。
-    pub(crate) fn is_poisoned(&self) -> bool {
+    pub fn is_poisoned(&self) -> bool {
         self.poisoned
     }
 
@@ -321,10 +321,6 @@ pub enum Failure {
     CSymbol {
         name: String,
         symbol: String,
-        #[expect(
-            dead_code,
-            reason = "the JIT host reports only the name and the symbol; the AOT host reports the reason"
-        )]
         error: CSymbolError,
     },
     /// すでにある名前のCの関数かハンドルの型が、前と違う宣言を持つ。
@@ -352,13 +348,6 @@ pub enum Failure {
 impl Failure {
     /// 何も宣言する前の確かめの失敗か。そうなら、moduleと`State`は元のままで、後の追記もできる
     /// (docs/spec/lir.mdの「追記」)。
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the JIT host relies on the State's mark; the tests and the AOT host read the classification"
-        )
-    )]
     pub fn changed_nothing(&self) -> bool {
         match self {
             Failure::Prelude { .. }
@@ -483,7 +472,7 @@ impl Definer<'_> {
                         return Err(Failure::Origins(name.to_string()));
                     }
                 }
-                Some(Table { points, rows })
+                Some(OriginTable { points, rows })
             }
             None => None,
         };
@@ -1022,7 +1011,7 @@ fn code_rows(
 /// 種類の並び`params -> rets`のthunk。まだなければ定義し、定義したものを返す。ホストが、読み込みの入る所のほかに
 /// 要るthunkをここで作る。`program`と同じ`state`の定義した名前を通すので、同じ名前を2度定義しない。約束は`program`と
 /// 同じで、失敗とpanicは`state`を使えなくする。ホストは、成功の後でmoduleをfinalizeする (docs/spec/lir.mdの「追記」)。
-pub fn thunk<M: Module>(
+pub fn lower_thunk<M: Module>(
     module: &mut M,
     state: &mut State,
     imports: abi::Imports,

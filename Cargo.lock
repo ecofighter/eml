@@ -571,6 +571,7 @@ dependencies = [
  "eml_heap",
  "eml_hir",
  "eml_io",
+ "eml_jit",
  "eml_lir",
  "eml_native",
  "eml_prof",
@@ -671,16 +672,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "eml_lir"
-version = "0.1.0"
-dependencies = [
- "eml_extern",
- "insta",
- "rustc-hash 2.1.4",
-]
-
-[[package]]
-name = "eml_native"
+name = "eml_jit"
 version = "0.1.0"
 dependencies = [
  "cranelift-codegen",
@@ -695,12 +687,36 @@ dependencies = [
  "eml_heap",
  "eml_io",
  "eml_lir",
+ "eml_native",
  "eml_prof",
  "eml_runtime",
  "eml_sched",
  "eml_test_support",
  "insta",
  "libc",
+]
+
+[[package]]
+name = "eml_lir"
+version = "0.1.0"
+dependencies = [
+ "eml_extern",
+ "insta",
+ "rustc-hash 2.1.4",
+]
+
+[[package]]
+name = "eml_native"
+version = "0.1.0"
+dependencies = [
+ "cranelift-codegen",
+ "cranelift-frontend",
+ "cranelift-module",
+ "eml_cabi",
+ "eml_extern",
+ "eml_heap",
+ "eml_lir",
+ "eml_runtime",
  "rustc-hash 2.1.4",
  "target-lexicon",
 ]
@@ -728,7 +744,7 @@ dependencies = [
  "eml_gui",
  "eml_heap",
  "eml_io",
- "eml_native",
+ "eml_jit",
  "eml_prof",
  "eml_sched",
  "eml_steps",
@@ -779,8 +795,8 @@ dependencies = [
  "eml_heap",
  "eml_hir",
  "eml_io",
+ "eml_jit",
  "eml_lir",
- "eml_native",
  "eml_prof",
  "eml_runtime",
  "eml_sched",

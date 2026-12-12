@@ -3,18 +3,15 @@ name = "eml_native"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-# 結合テストは1つのバイナリにまとめる (docs/implementation/testing.md の「crate の中の置き方」)
+# 結合テストは1つのバイナリにまとめる (docs/implementation/testing.mdの「crateの中の置き方」)
 autotests = false
 
 [lib]
 doctest = false
 
-# `eml_prof`はプロファイル用のビルドの設定ファイル`.cargo/prof.toml`だけが立てる (docs/implementation/architecture.mdの「リポジトリ」)
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(eml_prof)'] }
-
-# workspaceのcrateではeml_extern、eml_cabi、eml_lir、eml_runtime、eml_heap (eml_heapはレイアウトの定数だけで、名指すのはmem.rsだけ) に
-# 依存する (docs/implementation/architecture.md の「crate の依存関係」)
+# コード生成器である。workspaceのcrateではeml_extern、eml_cabi、eml_lir、eml_runtime、eml_heap (eml_heapはレイアウトの
+# 定数だけで、名指すのはmem.rsだけ) に依存し、ホストのcrateにもCraneliftのJITにも依存しない
+# (docs/implementation/architecture.mdの「crateの依存関係」)
 [dependencies]
 eml_extern.workspace = true
 eml_cabi.workspace = true
@@ -23,27 +20,12 @@ eml_runtime.workspace = true
 eml_heap.workspace = true
 cranelift-codegen.workspace = true
 cranelift-frontend.workspace = true
-cranelift-jit.workspace = true
 cranelift-module.workspace = true
-cranelift-native.workspace = true
 rustc-hash.workspace = true
 
+# 単体テストがCraneliftのISAを対象の三つ組から作る。ホストのcrateには依存しない (docs/implementation/testing.mdの「テストの置き場所」)
 [dev-dependencies]
-eml_clink.workspace = true
-eml_gui.workspace = true
-eml_io.workspace = true
-eml_runtime = { workspace = true, features = ["gui"] }
-eml_sched.workspace = true
-eml_test_support = { workspace = true, features = ["run"] }
-insta.workspace = true
 target-lexicon.workspace = true
-
-[target.'cfg(unix)'.dev-dependencies]
-libc.workspace = true
-
-# 記録が要るテストだけが使う。プロファイル用のビルドにだけある
-[target.'cfg(eml_prof)'.dev-dependencies]
-eml_prof.workspace = true
 
 [[test]]
 name = "integration"

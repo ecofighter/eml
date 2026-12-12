@@ -2166,10 +2166,10 @@ const SWAP_MAP_BEFORE_STRUCTS: (u64, u64) = (32, 50);
 /// 関数ごとにコードをもう一度コンパイルして比べるので、それが通ることを確かめる。プログラムごとに、行の数、点の数
 /// (値の違う点)、コードのバイト数、文と終端の数、関数のスコープの表の大きさの最大と和、符号にした表のバイト数と
 /// そのプログラムの関数のコードに対する比と、補助の関数も含めて読み込みが出すコード全体に対する比を書き、最後に
-/// それぞれの最大を書く。コード全体に対する比はどれも0.6以下である (docs/implementation/testing.mdの「`eml_native` の
-/// 検証」)。
+/// それぞれの最大を書く。コード全体に対する比はどれも0.6以下である
+/// (docs/implementation/testing.mdの「ネイティブのコードの検証」)。
 #[test]
-#[ignore = "a sweep over every bench program in both modes; run by hand in the dev profile (docs/implementation/testing.md の「`eml_native` の検証」)"]
+#[ignore = "a sweep over every bench program in both modes; run by hand in the dev profile (docs/implementation/testing.mdの「ネイティブのコードの検証」)"]
 fn origins_do_not_change_the_code() {
     // 比べるのはdebugビルドの読み込みだけなので、releaseで流しても何も確かめない
     if !cfg!(debug_assertions) {
@@ -2204,7 +2204,7 @@ fn origins_do_not_change_the_code() {
             let config = RunConfig::new(Clock::virtual_time())
                 .with_debug_heap(checked)
                 .with_origins(true);
-            let mut machine = eml_native::NativeMachine::new(&config, capture().into_ref());
+            let mut machine = eml_jit::NativeMachine::new(&config, capture().into_ref());
             machine
                 .load(&program, &link(&program))
                 .unwrap_or_else(|error| panic!("{name}: {error}"));
@@ -2264,7 +2264,7 @@ fn origins_do_not_change_the_code() {
         "max: rows {rows}, points {points}, code bytes {code}, statements {statements}, largest scope table {largest_scopes}, scope tables {scopes}, table/code {largest_ratio:.3}, table/all code {largest_ratio_all:.3}"
     );
     // 上限は、読み込みが出すコード全体に対して置く。表は自分の中に文字列の表を持つので、小さいプログラムでは
-    // プログラムの関数のコードだけに対する比が上限を超えうる (docs/implementation/testing.mdの「`eml_native` の検証」)
+    // プログラムの関数のコードだけに対する比が上限を超えうる (docs/implementation/testing.mdの「ネイティブのコードの検証」)
     assert!(
         largest_ratio_all <= 0.6,
         "table/all code {largest_ratio_all:.3}"

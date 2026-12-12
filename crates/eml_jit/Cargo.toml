@@ -1,0 +1,49 @@
+[package]
+name = "eml_jit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+# 結合テストは1つのバイナリにまとめる (docs/implementation/testing.mdの「crateの中の置き方」)
+autotests = false
+
+[lib]
+doctest = false
+
+# `eml_prof`はプロファイル用のビルドの設定ファイル`.cargo/prof.toml`だけが立てる (docs/implementation/architecture.mdの「リポジトリ」)
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(eml_prof)'] }
+
+# JITのホストである。workspaceのcrateではeml_native、eml_runtime、eml_lir、eml_cabi、eml_externに依存する
+# (docs/implementation/architecture.mdの「crateの依存関係」)
+[dependencies]
+eml_extern.workspace = true
+eml_cabi.workspace = true
+eml_lir.workspace = true
+eml_native.workspace = true
+eml_runtime.workspace = true
+cranelift-codegen.workspace = true
+cranelift-jit.workspace = true
+cranelift-module.workspace = true
+cranelift-native.workspace = true
+
+[dev-dependencies]
+cranelift-frontend.workspace = true
+eml_clink.workspace = true
+eml_gui.workspace = true
+eml_heap.workspace = true
+eml_io.workspace = true
+eml_runtime = { workspace = true, features = ["gui"] }
+eml_sched.workspace = true
+eml_test_support = { workspace = true, features = ["run"] }
+insta.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+libc.workspace = true
+
+# 記録が要るテストだけが使う。プロファイル用のビルドにだけある
+[target.'cfg(eml_prof)'.dev-dependencies]
+eml_prof.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"

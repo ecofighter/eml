@@ -3,7 +3,7 @@
 //! プロファイル用のビルドにだけある。
 use eml_cli::prof::Load;
 use eml_io::Clock;
-use eml_native::NativeMachine;
+use eml_jit::NativeMachine;
 use eml_runtime::RunConfig;
 use eml_test_support::{capture, link, lir};
 

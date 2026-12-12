@@ -35,11 +35,8 @@ use Reason::*;
 const SAFE: &[(&str, Reason)] = &[
     ("eml_cabi/src/lib.rs: Linked::callees", Address),
     ("eml_cabi/src/lib.rs: Linked::dtors", Address),
-    (
-        "eml_native/src/jit.rs: NativeMachine::data_symbols",
-        Address,
-    ),
-    ("eml_native/src/jit.rs: NativeMachine::entry_of", Address),
+    ("eml_jit/src/jit.rs: NativeMachine::data_symbols", Address),
+    ("eml_jit/src/jit.rs: NativeMachine::entry_of", Address),
     ("eml_runtime/src/enter.rs: detached", ReadsCtx),
     ("eml_runtime/src/constants.rs: empty_mut_array", Allocates),
     ("eml_runtime/src/constants.rs: immortal_big_int", Allocates),
@@ -75,7 +72,7 @@ const FIELDS: &[(&str, Reason)] = &[
     ("eml_cabi/src/lib.rs: CCall::bridge", Address),
     ("eml_cabi/src/lib.rs: CCall::callee", Address),
     ("eml_io/src/clock.rs: Made::driver", MakesDriver),
-    ("eml_native/src/jit.rs: Symbol::address", Address),
+    ("eml_jit/src/jit.rs: Symbol::address", Address),
     ("eml_runtime/src/arch/aarch64.rs: JmpBuf::prev", Address),
     ("eml_runtime/src/arch/unsupported.rs: JmpBuf::prev", Address),
     ("eml_runtime/src/arch/x86_64_sysv.rs: JmpBuf::prev", Address),

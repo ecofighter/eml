@@ -6,14 +6,12 @@ use cranelift_codegen::ir::{
     Type, Value, types,
 };
 use cranelift_frontend::FunctionBuilder;
-use eml_lir::Shape;
-// `NativeMachine::with_driver`の公開のシグネチャの型。`eml_heap`を名指すのはこのmoduleだけである
-pub use eml_heap::IoDriver;
 use eml_heap::rc::{DECREF_FAST_BIAS, DECREF_FAST_SPAN, DUP_FAST_BIAS, DUP_FAST_SPAN};
 use eml_heap::{
     CTX_FAULT, CTX_STACK_LIMIT, CTX_STOP, CTX_YIELD_ABORT, CTX_YIELD_TARGET, Kind, Meta, Word,
     layout,
 };
+use eml_lir::Shape;
 
 // reuseは走査する語が`REUSE_SCANNED_LIMIT`個未満の形だけを組にし、ネイティブのコードはそれを数の語なしで`eml_heap`の上に
 // 下ろすので、上限は`eml_heap`の上限以下でなければならない (docs/spec/object-model.md の「ペイロード」)

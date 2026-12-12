@@ -10,7 +10,7 @@ use eml_diagnostics::{Diagnostic, SourceFiles, TextSize, has_errors};
 use eml_hir::{
     FunctionId, FunctionKind, ImportCache, InputForm, InputKind, ModuleSource, SessionInput,
 };
-use eml_native::{NativeSession, Options};
+use eml_jit::{NativeSession, Options};
 use eml_sched::config::RunConfig;
 use eml_sched::error::{RunFault, RuntimeError, SourceLocation};
 use eml_sched::{Control, HostRef};

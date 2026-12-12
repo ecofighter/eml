@@ -32,7 +32,7 @@ pub use eml_io::Doorbell;
 #[cfg(feature = "run")]
 pub use eml_io::{Masked, script_host, stdio_host};
 #[cfg(feature = "run")]
-pub use eml_native::{Options, execute};
+pub use eml_jit::{Options, execute};
 #[cfg(feature = "gui")]
 pub use eml_runtime::gui::{Backend, Script, park as gui_park};
 #[cfg(feature = "run")]

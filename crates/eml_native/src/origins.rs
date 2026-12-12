@@ -768,14 +768,14 @@ impl<'a> Point<'a> {
 
 /// 下ろしが関数1つについて残すもの。点は出どころ、役割、呼び出しの入る先の組で、行はコードのオフセットの範囲と
 /// 点の番号である。
-pub(crate) struct Table {
-    pub points: Vec<PointKey>,
-    pub rows: Vec<(Range<u32>, u32)>,
+pub struct OriginTable {
+    pub(crate) points: Vec<PointKey>,
+    pub(crate) rows: Vec<(Range<u32>, u32)>,
 }
 
 /// 読み込み1回の`Origins`を、関数ごとに足して作る。パス、ソース、入る先の名前は、点が届くものだけを、初めて届いた順に
 /// 入れる。
-pub(crate) struct Builder<'p> {
+pub struct OriginsBuilder<'p> {
     program: &'p Program,
     /// 表の文字列。同じ値は1つの`Arc`を分け合う。
     texts: HashSet<Arc<str>>,
@@ -788,9 +788,9 @@ pub(crate) struct Builder<'p> {
     functions: Vec<FnTable>,
 }
 
-impl<'p> Builder<'p> {
-    pub fn new(program: &'p Program) -> Builder<'p> {
-        Builder {
+impl<'p> OriginsBuilder<'p> {
+    pub fn new(program: &'p Program) -> OriginsBuilder<'p> {
+        OriginsBuilder {
             program,
             texts: HashSet::new(),
             paths: Vec::new(),
@@ -804,7 +804,7 @@ impl<'p> Builder<'p> {
     }
 
     /// 記号`symbol`で定義した`function`の表を足す。スコープは、点が届くものと、その親をたどって届くものだけを残す。
-    pub fn add(&mut self, symbol: String, function: &LirFn, table: Table) {
+    pub fn add(&mut self, symbol: String, function: &LirFn, table: OriginTable) {
         let scopes = &function.scopes;
         let mut reached = vec![false; scopes.len()];
         reached[0] = true;

@@ -236,7 +236,7 @@ fn execute_in(
         config
     };
     let linked = eml_test_support::link(program);
-    let options = eml_native::Options {
+    let options = eml_jit::Options {
         stack: marks.stack.unwrap_or(eml_test_support::options().stack),
         ..eml_test_support::options()
     };

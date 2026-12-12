@@ -222,7 +222,7 @@ unsafe extern "C" fn spin_until_sampled(
     }
 }
 
-/// 設定に記録があれば、実行時の閉包の`run`だけでworkerが登録され、採取される。`eml_native`も`eml_cli`も呼ばない。
+/// 設定に記録があれば、実行時の閉包の`run`だけでworkerが登録され、採取される。`eml_jit`も`eml_cli`も呼ばない。
 #[test]
 fn the_runtime_closure_records_alone() {
     let out = Out::default();

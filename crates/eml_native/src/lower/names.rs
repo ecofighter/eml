@@ -88,13 +88,6 @@ pub fn symbol(name: &str) -> String {
 /// 1対1のエスケープの記号`symbol`の名前。`eml$`で始まらない記号、ハッシュの形の記号、16進でないか大文字のエスケープ、
 /// エスケープしないバイトのエスケープ、エスケープするはずのバイト、UTF-8でない名前、`CAP`バイトより長い記号を断る。
 /// だから`Some(name)`なら`symbol(&name) == symbol`である。
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the profiler and the AOT tests read symbols later"
-    )
-)]
 pub fn name(symbol: &str) -> Option<String> {
     if symbol.len() > CAP {
         return None;
@@ -389,6 +382,14 @@ pub fn dtor(symbol: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use cranelift_codegen::Context;
+    use cranelift_codegen::control::ControlPlane;
+    use cranelift_codegen::ir::Signature;
+    use cranelift_codegen::isa::TargetIsa;
+    use cranelift_module::{
+        DataDescription, DataId, FuncId, Linkage, Module, ModuleDeclarations, ModuleReloc,
+        ModuleResult,
+    };
     use eml_extern::{CSignature, CType};
 
     use super::{
@@ -540,6 +541,133 @@ mod tests {
             _ => panic!("a shared symbol is not a clash"),
         }
         assert_eq!(symbols.function_name("eml$a"), Some("a"));
+    }
+
+    /// 宣言だけを覚えるmodule。宣言の重なりの扱いはmoduleの宣言の表 (`ModuleDeclarations`) が決めるので、コードを
+    /// 置くホストがなくても、下ろしのmoduleと同じ答えを返す。定義はしない。
+    struct Declarations {
+        isa: cranelift_codegen::isa::OwnedTargetIsa,
+        declarations: ModuleDeclarations,
+    }
+
+    impl Declarations {
+        fn new() -> Declarations {
+            let cpu = cranelift_codegen::isa::lookup(target_lexicon::Triple::host())
+                .expect("Cranelift supports this machine");
+            Declarations {
+                isa: crate::abi::isa(cpu, crate::abi::Imports::Absolute).expect("an ISA"),
+                declarations: ModuleDeclarations::default(),
+            }
+        }
+    }
+
+    impl Module for Declarations {
+        fn isa(&self) -> &dyn TargetIsa {
+            &*self.isa
+        }
+
+        fn declarations(&self) -> &ModuleDeclarations {
+            &self.declarations
+        }
+
+        fn declare_function(
+            &mut self,
+            name: &str,
+            linkage: Linkage,
+            signature: &Signature,
+        ) -> ModuleResult<FuncId> {
+            let (id, _) = self
+                .declarations
+                .declare_function(name, linkage, signature)?;
+            Ok(id)
+        }
+
+        fn declare_anonymous_function(&mut self, signature: &Signature) -> ModuleResult<FuncId> {
+            self.declarations.declare_anonymous_function(signature)
+        }
+
+        fn declare_data(
+            &mut self,
+            name: &str,
+            linkage: Linkage,
+            writable: bool,
+            tls: bool,
+        ) -> ModuleResult<DataId> {
+            let (id, _) = self
+                .declarations
+                .declare_data(name, linkage, writable, tls)?;
+            Ok(id)
+        }
+
+        fn declare_anonymous_data(&mut self, writable: bool, tls: bool) -> ModuleResult<DataId> {
+            self.declarations.declare_anonymous_data(writable, tls)
+        }
+
+        fn define_function_with_control_plane(
+            &mut self,
+            _: FuncId,
+            _: &mut Context,
+            _: &mut ControlPlane,
+        ) -> ModuleResult<()> {
+            unreachable!("the test declares only")
+        }
+
+        fn define_function_bytes(
+            &mut self,
+            _: FuncId,
+            _: u64,
+            _: &[u8],
+            _: &[ModuleReloc],
+        ) -> ModuleResult<()> {
+            unreachable!("the test declares only")
+        }
+
+        fn define_data(&mut self, _: DataId, _: &DataDescription) -> ModuleResult<()> {
+            unreachable!("the test declares only")
+        }
+    }
+
+    /// 記号の重なりの`symbol`、`first`、`second`。重なりでなければpanicする。
+    fn clash(failure: Failure) -> (String, String, String) {
+        match failure {
+            Failure::SymbolClash {
+                symbol,
+                first,
+                second,
+            } => (symbol, first, second),
+            _ => panic!("not a symbol clash"),
+        }
+    }
+
+    /// ハッシュの重なりは作れないので、どのテストも記号`symbol(name)`をほかの名前`a`のものにしてから宣言する。
+    #[test]
+    fn declaring_a_claimed_symbol_is_a_clash() {
+        let mut module = Declarations::new();
+        let one = crate::thunk::signature(&module);
+        let mut two = one.clone();
+        two.params.pop();
+        let expected = |name: &str| (symbol(name), "a".to_string(), name.to_string());
+        let mut symbols = Symbols::default();
+        // moduleが新しい宣言を返す場合
+        symbols.claim(symbol("b"), "a").unwrap();
+        let failure = symbols
+            .declare(&mut module, "b", &one)
+            .expect_err("a clash");
+        assert_eq!(clash(failure), expected("b"));
+        // moduleが前の宣言と食い違うシグネチャを断る場合。誤りの記号から名前を引く
+        symbols.claim(symbol("c"), "c").unwrap();
+        symbols.declare(&mut module, "c", &one).unwrap();
+        let mut other = Symbols::default();
+        other.claim(symbol("c"), "a").unwrap();
+        let failure = other.declare(&mut module, "c", &two).expect_err("a clash");
+        assert_eq!(clash(failure), expected("c"));
+        // 下ろしたコードが初めて名指す関数は、重なりを覚えて前の名前の関数を返し、`clash`がそれを1回だけ返す
+        let first = symbols.declare(&mut module, "d", &one).unwrap();
+        let mut lazy = Symbols::default();
+        lazy.claim(symbol("d"), "a").unwrap();
+        assert_eq!(lazy.declare_lazily(&mut module, "d", &two), first);
+        assert_eq!(clash(lazy.clash().expect_err("a clash")), expected("d"));
+        assert!(lazy.clash().is_ok());
     }
 
     #[test]

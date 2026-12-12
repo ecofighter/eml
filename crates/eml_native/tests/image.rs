@@ -1,15 +1,8 @@
-//! 読み込みの`App`と`Image`の表を作る所のテスト (docs/spec/native.mdの「`Image`」)。表の行を作るのは`image.rs`の書く
-//! 関数だけで、debugビルドのJITのホストは`walk.rs`で読み戻して比べる。ほかのファイルが行を作れば、書く側と読み戻す側の
-//! 比べを通らない行ができる。
+//! 読み込みの`App`と`Image`の表を作る所の走査のテスト (docs/spec/native.mdの「`Image`」)。表の行を作るのは`eml_native`の
+//! `image.rs`の書く関数だけで、debugビルドのJITのホストは`eml_jit`の`walk.rs`で読み戻して比べる。ほかのファイルが行を
+//! 作れば、書く側と読み戻す側の比べを通らない行ができる。
 use std::collections::HashMap;
 use std::path::Path;
-
-use eml_io::Clock;
-use eml_native::NativeMachine;
-use eml_runtime::RunConfig;
-use eml_runtime::image::DATUM_C;
-
-use crate::common::c::{calls, dtors, linked};
 
 /// 行の型。`image.rs`が書き、`walk.rs`が読む。
 const ROWS: [&str; 11] = [
@@ -17,7 +10,7 @@ const ROWS: [&str; 11] = [
     "CodeRow", "CRow",
 ];
 
-/// `dir`の下のRustのファイルと、行のコメントを除いた中身。道は`src/`からで、区切りは`/`である。
+/// `dir`の下のRustのファイルと、行のコメントを除いた中身。道は`<crate>/`に`src/`からの道を続けたもので、区切りは`/`である。
 fn sources(dir: &Path, prefix: &str, out: &mut Vec<(String, String)>) {
     let mut entries: Vec<_> = std::fs::read_dir(dir)
         .expect("src/ is readable")
@@ -60,75 +53,43 @@ fn uses<'a>(code: &'a str, ty: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// `eml_native`の`src/`で、行の型の`<T> {`はどれも`image.rs`か`walk.rs`の`let`の分解の形で、2つのファイルはどの型も
-/// 分解する。行を作る構造体の式はどこにもない。
+/// コード生成器とホストのcrate (`eml_native`、`eml_jit`、あれば`eml_aot`) の`src/`で、行の型の`<T> {`はどれも
+/// `eml_native/src/image.rs`か`eml_jit/src/walk.rs`の`let`の分解の形で、2つのファイルはどの型も分解する。行を作る構造体の
+/// 式はどこにもない。
 #[test]
 fn one_producer() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut files = Vec::new();
-    sources(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-        "",
-        &mut files,
+    for name in ["eml_native", "eml_jit", "eml_aot"] {
+        let dir = crates.join(name).join("src");
+        // `eml_aot`はまだないことがある。ほかの2つはある
+        if dir.is_dir() || name != "eml_aot" {
+            sources(&dir, &format!("{name}/"), &mut files);
+        }
+    }
+    assert!(
+        files
+            .iter()
+            .any(|(path, _)| path == "eml_native/lower/root.rs")
     );
-    assert!(files.iter().any(|(path, _)| path == "lower/root.rs"));
+    assert!(files.iter().any(|(path, _)| path == "eml_jit/jit.rs"));
+    let writers = ["eml_native/image.rs", "eml_jit/walk.rs"];
     let mut found: HashMap<&str, Vec<&str>> = HashMap::new();
     for (path, code) in &files {
         for ty in ROWS {
             for before in uses(code, ty) {
                 assert!(
-                    matches!(path.as_str(), "image.rs" | "walk.rs")
-                        && before.trim_end().ends_with("let"),
-                    "{path} writes `{before}{ty} {{`: only the `let` patterns of image.rs and walk.rs name a row type"
+                    writers.contains(&path.as_str()) && before.trim_end().ends_with("let"),
+                    "{path} writes `{before}{ty} {{`: only the `let` patterns of {writers:?} name a row type"
                 );
                 found.entry(path.as_str()).or_default().push(ty);
             }
         }
     }
-    for file in ["image.rs", "walk.rs"] {
+    for file in writers {
         let named = found.get(file).cloned().unwrap_or_default();
         for ty in ROWS {
             assert!(named.contains(&ty), "{file} does not destructure `{ty}`");
         }
     }
-}
-
-const TWO_BLOCKING: &str = "\
-import Async (Async)
-
-extern \"C\" blocking symbol \"rs_sum_gated\" sum_gated : String -> Int -> Int -> <IO, Async> Unit
-extern \"C\" blocking symbol \"rs_gate_wait\" gate_wait : Int -> <IO, Async> Int
-
-main : Unit -> <IO, Async> Unit
-main () =
-  let _ = gate_wait 0
-  sum_gated \"a\" 1 2
-";
-
-/// `DATUM_C`の行の`bits`は、同じ読み込みの`Image.c`の行の添字で、その行は値のslot`c:<名前>`の関数のものである。
-#[test]
-fn a_c_datum_names_its_row() {
-    let program = eml_test_support::lir(TWO_BLOCKING);
-    let host = eml_io::stdio_host(std::path::PathBuf::new());
-    let mut machine = NativeMachine::new(&RunConfig::new(Clock::virtual_time()), host);
-    machine
-        .load(&program, &linked(&program, &calls(), &dtors()))
-        .unwrap_or_else(|error| panic!("{error:?}"));
-    let slots: HashMap<usize, String> = machine
-        .data_symbols()
-        .into_iter()
-        .map(|(name, address, _)| (address.addr(), name))
-        .collect();
-    let image = *machine.image().expect("a program is loaded");
-    // SAFETY: 表はマシンのmoduleの物で、マシンが生きている間ある
-    let (data, c) = unsafe { (image.data.as_slice(), image.c.as_slice()) };
-    let mut named = Vec::new();
-    for row in data.iter().filter(|row| row.kind == DATUM_C) {
-        // SAFETY: 名前はマシンのmoduleの塊のUTF-8の文字列である
-        let name = unsafe { c[row.bits as usize].name.as_str() };
-        assert_eq!(slots[&row.slot.addr()], format!("c:{name}"));
-        named.push(name.to_string());
-    }
-    named.sort();
-    assert_eq!(named, ["Main.gate_wait", "Main.sum_gated"]);
-    assert_eq!(c.len(), 2);
 }

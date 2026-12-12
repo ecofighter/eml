@@ -1,4 +1,4 @@
-//! `unsafe`の一覧のテスト (docs/implementation/testing.mdの「`eml_native` の検証」)。`unsafe`を書いてよいファイルを
+//! `unsafe`の一覧のテスト (docs/implementation/testing.mdの「ネイティブのコードの検証」)。`unsafe`を書いてよいファイルを
 //! ここで固定する。走査は`eml_io`の`trust.rs`と同じである。新しい`unsafe`が一覧の外に入ると、レビューを通らずに
 //! ライブラリを開いてCの関数を呼ぶ道が増えるためである。
 

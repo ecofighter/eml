@@ -1,11 +1,12 @@
-//! コード生成器とネイティブの実行系の置き場所の規則のテスト (docs/implementation/architecture.md の「`eml_native` の内部」
-//! 「`eml_runtime`の内部」)。テスト1つが規則1つをソースのファイルで確かめる。`src/trust.rs`と同じく、走査はまずコメントと
-//! 文字列のリテラルを空白にするので、規則が見るのはコードだけである。Craneliftの設定の名前を探す規則は文字列も見て、
+//! コード生成器とネイティブの実行系の置き場所の規則のテスト (docs/implementation/architecture.mdの「`eml_native`の内部」
+//! 「`eml_runtime`の内部」)。JITのホストの規則は`eml_jit`の`tests/placement.rs`にある。テスト1つが規則1つをソースの
+//! ファイルで確かめる。`eml_jit`の`src/trust.rs`と同じく、走査はまずコメントと文字列のリテラルを空白にするので、規則が
+//! 見るのはコードだけである。Craneliftの設定の名前を探す規則は文字列も見て、
 //! 全文を読むのは引用の規則だけである。
 use std::path::{Path, PathBuf};
 
-const NATIVE: &str = "docs/implementation/architecture.md の「`eml_native` の内部」";
-const NRT: &str = "docs/implementation/architecture.md の「`eml_runtime`の内部」";
+const NATIVE: &str = "docs/implementation/architecture.mdの「`eml_native`の内部」";
+const NRT: &str = "docs/implementation/architecture.mdの「`eml_runtime`の内部」";
 
 struct Source {
     /// crateの`src/`からの道。区切りは`/`である。
@@ -61,8 +62,9 @@ fn is_ident(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// `src/trust.rs`の`blank_comments_and_strings`と同じである。`strings`が偽なら、文字列のリテラルは残す。生の文字列は
-/// 扱わない。どのソースのファイルにも生の文字列がないことは、`eml_native`と`eml_runtime`の`trust.rs`がそれぞれ確かめる。
+/// `eml_jit`の`src/trust.rs`の`blank_comments_and_strings`と同じである。`strings`が偽なら、文字列のリテラルは残す。
+/// 生の文字列は扱わない。どのソースのファイルにも生の文字列がないことは、`eml_native`では
+/// `the_sources_have_no_raw_strings`が、`eml_runtime`では自分の`trust.rs`が確かめる。
 fn blank(text: &str, strings: bool) -> String {
     let s: Vec<char> = text.chars().collect();
     let mut out = s.clone();
@@ -239,7 +241,8 @@ fn outside_tests(source: &Source) -> String {
 fn checked_mode_is_named_only_where_the_mode_is_chosen() {
     // crateごとに、テストでないコードで`Checked`を名指してよいファイル
     for (crate_, sources, allowed, doc) in [
-        ("eml_native", native(), &["jit.rs"][..], NATIVE),
+        // モードを選ぶのはホストで、コード生成器は`Lowering.checked`だけを見る
+        ("eml_native", native(), &[][..], NATIVE),
         // `gui.rs`の`Prop::Checked`はウィジェットの属性で、モードではない
         ("eml_runtime", nrt(), &["gui.rs", "mode.rs"][..], NRT),
     ] {
@@ -525,13 +528,25 @@ fn only_origin_sets_source_locations() {
 }
 
 #[test]
-fn jit_module_is_named_only_in_the_jit_host() {
-    // マシンのmoduleは`jit.rs`が、橋渡しの表のmoduleは`bridges.rs`が持つ。どちらもJITのホストのファイルである
-    assert_eq!(
-        files_with(&native(), "JITModule", false),
-        ["bridges.rs", "jit.rs"],
-        "JITModule is named only in bridges.rs and jit.rs ({NATIVE})"
-    );
+fn the_code_generator_names_no_jit() {
+    // コード生成器はホストの渡す`Module`に下ろすだけで、JITのmoduleを持つのは`eml_jit`である。探す名前が変わって
+    // 何も探さなくならないように、どの名前も`eml_jit`では見つかることを確かめる
+    let native = native();
+    assert!(!native.is_empty(), "no source of eml_native is scanned");
+    let jit = sources("eml_jit");
+    for name in [
+        "JITModule",
+        "JITBuilder",
+        "cranelift_jit",
+        "cranelift_native",
+    ] {
+        let found = files_with(&native, name, false);
+        assert!(found.is_empty(), "{name} is named in {found:?} ({NATIVE})");
+        assert!(
+            !files_with(&jit, name, false).is_empty(),
+            "{name} is not named in eml_jit"
+        );
+    }
 }
 
 #[test]
@@ -1041,4 +1056,39 @@ fn the_scanner_sees_only_code() {
     assert_eq!(count(&code, "ins().load", false), 1);
     assert_eq!(count(&code, "eml_heap", true), 1);
     assert_eq!(count("eml_heap_x eml_heapx", "eml_heap", true), 0);
+}
+
+/// `r"`、`r#"` (と`b`の付いた形) を探す。`r#type`のような生の識別子は数えない。`"driver"`のように識別子の文字の後の`r"`は
+/// 数えない。`eml_jit`の`src/trust.rs`の`has_raw_string`と同じである。
+fn has_raw_string(text: &str) -> bool {
+    let s = text.as_bytes();
+    let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    (0..s.len()).any(|i| {
+        let hashes = s[i + 1..].iter().take_while(|&&c| c == b'#').count();
+        let opens = s[i] == b'r' && s.get(i + 1 + hashes) == Some(&b'"');
+        let start = if i > 0 && s[i - 1] == b'b' { i - 1 } else { i };
+        opens && (start == 0 || !ident(s[start - 1]))
+    })
+}
+
+/// 走査は生の文字列を扱わないので、`eml_native`のどのソースにもあってはならない。`unsafe`の一覧を持たない`eml_native`
+/// では、ここが確かめる。
+#[test]
+fn the_sources_have_no_raw_strings() {
+    assert!(has_raw_string("let s = r\"x\";"));
+    assert!(has_raw_string("f(br#\"x\"#)"));
+    assert!(!has_raw_string("let s = \"driver\";"));
+    assert!(!has_raw_string("let r#type = 1;"));
+    let root = crate_dir("eml_native").join("src");
+    let mut paths = Vec::new();
+    walk(&root, &mut paths);
+    assert!(paths.len() > 10);
+    for path in paths {
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !has_raw_string(&text),
+            "{} has a raw string",
+            path.display()
+        );
+    }
 }

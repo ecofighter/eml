@@ -481,7 +481,7 @@ pub fn execute(
     host: HostRef,
 ) -> Result<Finished, RuntimeError> {
     let config = sampled(config);
-    on_run_thread(|| eml_native::execute(program, linked, &config, host, options()))
+    on_run_thread(|| eml_jit::execute(program, linked, &config, host, options()))
 }
 
 /// テストのrunが使うsamplerの記録を置くディレクトリを指す環境変数。
@@ -491,7 +491,7 @@ const PROF_DIR: &str = "EML_TEST_PROF";
 /// `PROF_DIR`があるとき、samplerのない設定にプロセス全体で1つの記録のsamplerを足して返す。スイートを1 kHzの
 /// samplerの下で流し、中断された呼び出しの扱い (`EINTR`) をすべてのrunで試すためである。記録は終わらせない。
 /// プロセスが終わっても、吸い出しの済んだところまでが読めるファイルが残る。設定にもうsamplerがあるrun
-/// (`eml_native/tests/prof.rs`)はそのままにする。変数があるのにプロファイル用のビルドでなければ、サンプルを取らない
+/// (`eml_jit/tests/prof.rs`)はそのままにする。変数があるのにプロファイル用のビルドでなければ、サンプルを取らない
 /// まま通ってはならないのでpanicする (docs/implementation/testing.mdの「`eml_prof`の検証」)。
 #[cfg(all(feature = "run", eml_prof))]
 pub fn sampled(config: &RunConfig) -> RunConfig {

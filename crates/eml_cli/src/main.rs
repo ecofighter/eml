@@ -213,7 +213,7 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
             // 環境変数の誤りも、ファイルを読む前に使い方の誤りとして断る
-            if !eml_native::SUPPORTED {
+            if !eml_jit::SUPPORTED {
                 eprintln!("error: native code is not supported on this machine");
                 return ExitCode::from(2);
             }

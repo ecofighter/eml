@@ -1,5 +1,5 @@
-//! `unsafe`の一覧のテスト (docs/implementation/testing.md の「`eml_runtime`の検証」)。`unsafe`を書いてよいファイルをここで
-//! 固定する。走査は`eml_native`の`trust.rs`と同じである。
+//! `unsafe`の一覧のテスト (docs/implementation/testing.mdの「`eml_runtime`の検証」)。`unsafe`を書いてよいファイルをここで
+//! 固定する。走査は`eml_jit`の`trust.rs`と同じである。
 
 /// 調べるファイル。`src/`のこのmodule以外をすべて載せる (`every_source_file_is_listed`が確かめる)。
 const FILES: &[(&str, &str)] = &[

@@ -17,7 +17,7 @@ LIRからCraneliftでネイティブのコードを出す設計をまとめる�
 
 | # | 領域 | 決定 |
 |---|---|---|
-| 1 | コード生成器 | コード生成器は1つで、開いた後のLIRをCLIFにするcrate `eml_native`である。JIT (`eml run`とREPL。`cranelift-jit`) とAOT (`eml build`。`cranelift-object`) の両方が、同じCLIFと同じ実行系のエントリを使う。出すコードが呼ぶ実行系のエントリ、エントリのstub、runの駆動はcrate `eml_runtime`に置く。`eml_runtime`はCraneliftに依存せず、実行系の静的ライブラリ (成果物のcrate `eml_rtlib`が組む) はそこから作る。実行の方式によらない共有の層はcrate `eml_sched`で、externの行の本体はcrate `eml_runtime`が持つ。依存の辺は`eml_native` → `eml_runtime` → `eml_sched` → `eml_heap`で、`eml_native`はほかに`eml_lir`と、定数を読むためだけに`eml_heap`にも依存する。FFIの橋渡しの関数とCの関数のシグネチャ (`c_signature`) は`eml_native`が作り、Cのライブラリの解決はcrate `eml_clink`が持つ。libloadingに依存するのは`eml_clink`だけである。`eml_native`は`eml_clink`に依存せず、ほかに`eml_extern`、`eml_cabi`、Craneliftに依存する ([コンパイラの構成](../implementation/architecture.md)の「crateの依存関係」) |
+| 1 | コード生成器 | コード生成器は1つで、開いた後のLIRをCLIFにするcrate `eml_native`である。JIT (`eml run`とREPL。crate `eml_jit`が`cranelift-jit`で動かす) とAOT (`eml build`。`cranelift-object`) の両方が、同じCLIFと同じ実行系のエントリを使う。出すコードが呼ぶ実行系のエントリ、エントリのstub、runの駆動はcrate `eml_runtime`に置く。`eml_runtime`はCraneliftに依存せず、実行系の静的ライブラリ (成果物のcrate `eml_rtlib`が組む) はそこから作る。実行の方式によらない共有の層はcrate `eml_sched`で、externの行の本体はcrate `eml_runtime`が持つ。依存の辺は`eml_native` → `eml_runtime` → `eml_sched` → `eml_heap`で、`eml_native`はほかに`eml_lir`と、定数を読むためだけに`eml_heap`にも依存する。FFIの橋渡しの関数とCの関数のシグネチャ (`c_signature`) は`eml_native`が作り、Cのライブラリの解決はcrate `eml_clink`が持つ。libloadingに依存するのは`eml_clink`だけである。`eml_native`は`eml_clink`に依存せず、ほかに`eml_extern`、`eml_cabi`、Craneliftに依存する ([コンパイラの構成](../implementation/architecture.md)の「crateの依存関係」) |
 | 2 | コンパイルの単位 | プログラム全体 (利用者のモジュールと、届くstd) を、Core IRの最適化の後で一度にコンパイルする。`eml run`は始めに、REPLは入力の境目ごとに、その入力が足す関数をコンパイルする。どちらもworkerが動いていない間に行う。関数ごとに遅れてコンパイルするstubは置かない |
 | 3 | 検査モード | ネイティブは`eml_heap`を速いモードと検査モードの両方で具体化する。検査モードの下ろし方は、速いモードの下ろし方と同じインラインの命令の列を出し、その前に、`eml_heap`で検証したその操作の監査のエントリの呼び出しを置く。ネイティブのコードはどのプログラムも動かし、何も断らない |
 | 4 | 呼び出し規約 | eml の中の呼び出しは Cranelift の `tail` 規約で、末尾呼び出しは `return_call` と `return_call_indirect` である。extern と C の関数は OS の既定の規約で、`tail` のコードから普通の `call` で呼ぶ |
@@ -37,7 +37,7 @@ LIRからCraneliftでネイティブのコードを出す設計をまとめる�
 
 ## 呼び出し規約とエントリ
 
-- 開いた後のLIRは構造体を葉の変数の並びとして持ち ([LIR](../spec/lir.md) の「開く」)、葉はそのままCraneliftの値になる。葉はどれも8バイトで、`float`の葉は浮動小数のレジスタに、ほかは整数のレジスタに載る。複数の値の戻りはemlの中の規約で、externやCの境目を越えない。結果がレジスタに収まらなければ、バックエンドが呼ぶ側の用意した領域で返す。スタックで渡す引数が呼び出し元より多い関数への`return_call`も、`tail`の規約で出せる。コード生成は5つのターゲット (`aarch64-apple-darwin`、`x86_64-unknown-linux-gnu`、`aarch64-unknown-linux-gnu`、`x86_64-pc-windows-msvc`、`aarch64-pc-windows-msvc`) で確かめてある。実行 (末尾呼び出し、複数の値の戻り、`return_call_indirect`、エントリのstub) は、CIの4つの対象 (macOS、x86_64とaarch64のLinux、x86_64のWindows) で`eml_native`と`eml_runtime`のテストが確かめる ([テスト戦略](../implementation/testing.md)の「`eml_native` の検証」と「`eml_runtime`の検証」)
+- 開いた後のLIRは構造体を葉の変数の並びとして持ち ([LIR](../spec/lir.md) の「開く」)、葉はそのままCraneliftの値になる。葉はどれも8バイトで、`float`の葉は浮動小数のレジスタに、ほかは整数のレジスタに載る。複数の値の戻りはemlの中の規約で、externやCの境目を越えない。結果がレジスタに収まらなければ、バックエンドが呼ぶ側の用意した領域で返す。スタックで渡す引数が呼び出し元より多い関数への`return_call`も、`tail`の規約で出せる。コード生成は5つのターゲット (`aarch64-apple-darwin`、`x86_64-unknown-linux-gnu`、`aarch64-unknown-linux-gnu`、`x86_64-pc-windows-msvc`、`aarch64-pc-windows-msvc`) で確かめてある。実行 (末尾呼び出し、複数の値の戻り、`return_call_indirect`、エントリのstub) は、CIの4つの対象 (macOS、x86_64とaarch64のLinux、x86_64のWindows) で`eml_native`と`eml_runtime`のテストが確かめる ([テスト戦略](../implementation/testing.md)の「ネイティブのコードの検証」と「`eml_runtime`の検証」)
 - 末尾の位置の呼び出しは、結果の Repr が呼び出し元の結果と互換なときだけ末尾呼び出しになる ([LIR](../spec/lir.md) の「末尾の位置の呼び出し」)。結果を変えるフレームがないので、Cranelift の `return_call` をそのまま使える。`return_call` は両側に末尾呼び出しのできる規約を要るので、eml の中は `tail` にする。1つの関数の中で `tail` の呼び出しと OS の既定の規約 (`system_v`、`apple_aarch64`、`windows_fastcall`) の呼び出しは並べられる。C の関数に `tail` の関数のポインタは渡さない
 - 関数のABIは開いた後の引数と`rets`と`split`で決まり、関数の値の捕まえた値より後ろの引数と結果はいつも一様な語である ([LIR](../spec/lir.md)の「関数のABI」)。`apply`は引数の数だけを比べ、実行時にReprを変えない ([ネイティブの実行系](../spec/native.md)の「関数の値」)。そのため、シグネチャごとのエントリや変換の遅い道は要らない。ネイティブの関数のエントリは、関数と、クロージャの捕まえた値の数kの組で決まり、プログラムに現れる組にだけ作る。kでエントリが分かれるのは、クロージャから入るときに、捕まえた値をReprごとに読んで引数に置くためである ([オブジェクトモデル](../spec/object-model.md)の「クロージャ」)。部分適用は、kごとのエントリを作らずに、汎用の部分適用の物体を作る。その物体は引数を1つずつ持ち、`m`個の引数への部分適用はその鎖になる。引数が余る適用は、最後の引数を剥がして入れ子にする ([ネイティブの実行系](../spec/native.md)の「関数の値」)
 - 貸された引数は、自分の参照を持たないただの語である ([LIR](../spec/lir.md)の「関数の ABI」)。呼ぶ側は、呼ばれる側の末尾呼び出しを通る間も含め、呼び出しが戻るまで物体を生かし、変えずにおく。呼ばれる側はそれを放さず、その場で書き換えもしない。そのため、ネイティブのコードは、借りた`String`と`Bytes`の中身の先頭と長さを、関数の実行ごとに1回読み、ループの外へ巻き上げられる。`apply`、節、ランタイムから入る関数は貸された引数を持たないので、関数とkの組のエントリはいつも所有した語を渡す
@@ -126,7 +126,7 @@ LIRからCraneliftでネイティブのコードを出す設計をまとめる�
 
 ## テスト
 
-ネイティブのコードのテストは、[テスト戦略](../implementation/testing.md)の「モード」、「`eml_native`の検証」、「`eml_runtime`の検証」にある。
+ネイティブのコードのテストは、[テスト戦略](../implementation/testing.md)の「モード」、「ネイティブのコードの検証」、「`eml_runtime`の検証」にある。
 
 ## 却下した案
 

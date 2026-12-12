@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 
 # 直接の辺 (normal、optional、target固有)。crateごとに1行
 EDGES='eml_cabi: eml_extern
-eml_cli: eml_clink eml_core_ir eml_diagnostics eml_gui eml_hir eml_io eml_lir eml_native eml_prof eml_runtime eml_sched eml_syntax eml_tls eml_types
+eml_cli: eml_clink eml_core_ir eml_diagnostics eml_gui eml_hir eml_io eml_jit eml_lir eml_native eml_prof eml_runtime eml_sched eml_syntax eml_tls eml_types
 eml_clink: eml_cabi eml_extern
 eml_core_ir: eml_diagnostics eml_extern eml_hir eml_lir eml_types
 eml_diagnostics:
@@ -19,6 +19,7 @@ eml_gui:
 eml_heap:
 eml_hir: eml_diagnostics eml_extern eml_syntax
 eml_io: eml_heap eml_tls
+eml_jit: eml_cabi eml_extern eml_lir eml_native eml_runtime
 eml_lir: eml_extern
 eml_native: eml_cabi eml_extern eml_heap eml_lir eml_runtime
 eml_prof:
@@ -27,7 +28,7 @@ eml_runtime: eml_cabi eml_extern eml_gui eml_heap eml_io eml_prof eml_sched eml_
 eml_sched: eml_heap eml_io eml_prof eml_steps
 eml_steps:
 eml_syntax: eml_diagnostics
-eml_test_support: eml_cli eml_clink eml_core_ir eml_diagnostics eml_heap eml_hir eml_io eml_lir eml_native eml_prof eml_runtime eml_sched eml_syntax eml_types
+eml_test_support: eml_cli eml_clink eml_core_ir eml_diagnostics eml_heap eml_hir eml_io eml_jit eml_lir eml_prof eml_runtime eml_sched eml_syntax eml_types
 eml_tls:
 eml_types: eml_diagnostics eml_extern eml_hir'
 
@@ -36,7 +37,7 @@ FEATURES='[eml_cli]
 default = ["run", "tls", "gui"]
 types = ["dep:eml_types"]
 core = ["types", "dep:eml_core_ir", "dep:eml_lir"]
-run = ["core", "dep:eml_clink", "dep:eml_io", "dep:eml_native", "dep:eml_prof", "dep:eml_runtime", "dep:eml_sched", "dep:libc", "dep:rustyline", "dep:windows-sys"]
+run = ["core", "dep:eml_clink", "dep:eml_io", "dep:eml_jit", "dep:eml_native", "dep:eml_prof", "dep:eml_runtime", "dep:eml_sched", "dep:libc", "dep:rustyline", "dep:windows-sys"]
 tls = ["run", "eml_runtime/tls", "eml_io/tls", "dep:eml_tls"]
 gui = ["run", "eml_runtime/gui"]
 gui-native = ["gui", "dep:eml_gui", "eml_runtime/gui-native"]
@@ -68,17 +69,16 @@ default = ["run"]
 hir = ["dep:eml_hir", "dep:eml_cli"]
 types = ["hir", "dep:eml_types", "eml_cli/types"]
 core = ["types", "dep:eml_core_ir", "dep:eml_lir", "eml_cli/core"]
-run = ["core", "dep:eml_clink", "dep:eml_io", "dep:eml_native", "dep:eml_runtime", "dep:eml_heap", "dep:eml_sched", "dep:eml_prof", "eml_cli/run"]'
+run = ["core", "dep:eml_clink", "dep:eml_io", "dep:eml_jit", "dep:eml_runtime", "dep:eml_heap", "dep:eml_sched", "dep:eml_prof", "eml_cli/run"]'
 
 # eml_cliとeml_test_support以外のcrateが、ほかのworkspaceのcrateから再exportする項目。再exportするのは自分の公開の
 # シグネチャの型と、公開の総称な関数を具体化する型だけで、moduleはeml_runtimeの__rtだけである
 REEXPORTS='crates/eml_clink/src/lib.rs: pub use eml_cabi::Linked;
+crates/eml_jit/src/lib.rs: pub use eml_runtime::image::Options;
 crates/eml_lir/src/lib.rs: pub use eml_extern::{FloatBits, Mark, OpRet, Repr, StructId};
-crates/eml_native/src/lib.rs: pub use eml_runtime::image::Options;
-crates/eml_native/src/mem.rs: pub use eml_heap::IoDriver;
 crates/eml_runtime/src/gui.rs: pub use eml_gui::{Backend, Script};
 crates/eml_runtime/src/lib.rs: pub use eml_heap as __rt;
-crates/eml_runtime/src/lib.rs: pub use eml_heap::HostRef;
+crates/eml_runtime/src/lib.rs: pub use eml_heap::{HostRef, IoDriver};
 crates/eml_runtime/src/lib.rs: pub use eml_sched::config::{Finished, RunConfig, RunStats, Seat};
 crates/eml_runtime/src/lib.rs: pub use eml_sched::error::{RunFault, RuntimeError};
 crates/eml_runtime/src/mode.rs: pub use eml_heap::{Checked, Fast};
@@ -204,12 +204,12 @@ expect_tree_some() {
   fi
 }
 
-TOOL='^(cranelift[a-z-]*|libloading|eml_lir|eml_core_ir|eml_types|eml_hir|eml_syntax|eml_diagnostics|eml_native|eml_clink|clap|rustyline|ariadne|logos|rowan) v'
+TOOL='^(cranelift[a-z-]*|libloading|eml_lir|eml_core_ir|eml_types|eml_hir|eml_syntax|eml_diagnostics|eml_native|eml_jit|eml_clink|clap|rustyline|ariadne|logos|rowan) v'
 TLS='^(eml_tls|rustls[a-z-]*|aws-lc-rs|aws-lc-sys|ring|webpki-root-certs|security-framework[a-z-]*|schannel|openssl-probe|jni[a-z-]*) v'
 GUI='^(eml_gui|taffy|slotmap|cxx[a-z-]*|link-cplusplus|objc2[a-z-]*|windows-(core|collections|reference|time|implement|interface|result|strings)|qt-build-utils) v'
 
 expect_tree 0 '^eml_heap v' "eml_lir reaches eml_heap" -p eml_lir -e normal
-expect_tree 0 '^(eml_extern|eml_cabi|eml_tls|eml_gui|cranelift[a-z-]*|eml_lir|eml_runtime|eml_native) v' \
+expect_tree 0 '^(eml_extern|eml_cabi|eml_tls|eml_gui|cranelift[a-z-]*|eml_lir|eml_runtime|eml_native|eml_jit) v' \
   "eml_sched reaches a crate above it" -p eml_sched -e normal
 # eml_stepsはworkspaceのcrateに届かない。木に出るeml_の行は自分の1行だけである
 expect_tree 1 '^eml_[a-z_]+ v' "eml_steps reaches a workspace crate" -p eml_steps -e normal
@@ -256,6 +256,18 @@ fi
 if grep -rn unsafe crates/eml_extern/src; then
   fail "crates/eml_extern/src has unsafe"
 fi
+
+# コード生成器はコードを実行できるようにする道を持たず、`unsafe`を書かない。`lib.rs`が`#![forbid(unsafe_code)]`を持ち、
+# どのファイルも`allow(unsafe_code)`を書かない (docs/spec/lir.mdの「エンジンの約束」のR-18)
+FORBID='eml_native'
+for name in $FORBID; do
+  if ! grep -q '^#!\[forbid(unsafe_code)\]$' "crates/$name/src/lib.rs"; then
+    fail "crates/$name/src/lib.rs lacks #![forbid(unsafe_code)]"
+  fi
+  if grep -rn 'allow(unsafe_code)' "crates/$name/src"; then
+    fail "crates/$name/src allows unsafe_code"
+  fi
+done
 
 # eml_schedはエントリのstubもネイティブのコードとの境も持たない。eml_fatalを名指さず、extern "C"の関数もasm!も書かない
 if grep -rn 'eml_fatal' crates/eml_sched/src; then

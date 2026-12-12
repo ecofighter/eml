@@ -37,7 +37,7 @@ fn run_with(src: &str, config: RunConfig) -> Ran {
     stub::take_transcript();
     let (host, _) = RecordingHost::new(None);
     let program = eml_test_support::lir(src);
-    let result = eml_native::execute(
+    let result = eml_jit::execute(
         &program,
         &link(&program),
         &config.with_debug_heap(true),
