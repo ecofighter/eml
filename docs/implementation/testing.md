@@ -741,7 +741,7 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 - `dynamic_linking`: hello-worldは、名前に`Qt6`、`stdc++`、`AppKit`を含むライブラリを読み込まない。`counter.em`のアプリは、ELFでは`libQt6Widgets.so.6`、`libQt6Gui.so.6`、`libQt6Core.so.6`を、Mach-Oでは`AppKit.framework`を読み込む。macOSでは、これが最初の`gui`のアプリのリンクである。Windowsでは、hello-worldのsubsystemは3、`counter.em`のものは2である。どちらもスタックの予約は8388608で、`ucrtbase.dll`か`api-ms-win-crt-*`から取り込み、`VCRUNTIME140*.dll`からは取り込まない
 - `format_facts` (unixだけ): Linuxの実行ファイルは`ET_DYN`で、`PT_GNU_STACK`は実行の権限を持たない。macOSの実行ファイルの`LC_BUILD_VERSION`の`minos`は11.0である
 - `size`: hello-worldの読み込む大きさは、対象ごとの定数`LOADED_LIMIT`を超えない。大きさは、ELFとMach-Oでは、`__LINKEDIT`と`__PAGEZERO`を除く読み込むsegmentのファイルの大きさの和で、PEでは区画の生の大きさの和である。定数は、その対象で測った値の1.25倍を64 KiBに切り上げた値である。測った値は[性能の計測](benchmarks.md)の「組んだアプリの大きさ」にある。テストは通ったときも、測った値と、そこから求めた上限を標準エラーに書く。hello-worldは`tls_client.em`のアプリより小さい
-- `quiet`: hello-worldと、`gui`のプロファイルの`counter.em`の`eml build`は、標準エラーに何も書かない。診断のないプログラムでは、リンカの警告も出してはならない。利用者には直せないためである
+- `quiet`: hello-world、`Std.Tls`を使う`tls_client`、`gui`のプロファイルの`counter.em`の`eml build`は、標準エラーに何も書かない。診断のないプログラムでは、リンカの警告も出してはならない。利用者には直せないためである
 - `libm_sqrt`: `eml run`と同じに動き、`3`を書く。ELFでは、`sqrt`は実行ファイルの中で定義されている。宣言した種類Pの名前が、実行系のライブラリの定義に結びつくためである
 - `libm_ilogb`: `libm_ilogb.em`は`ilogb`を宣言して呼び、`eml run`と同じに`3`を書く。実行系のライブラリは`ilogb`を定義しないので、アプリはこれを共有ライブラリから取り込む。ELFでは動的な記号の未定義の名前、Mach-Oではdylibに結んだ未定義の名前、Windowsでは取り込みの表の名前である。hello-worldは`ilogb`を取り込まないので、取り込みはプログラムの呼び出しから来る
 - `win_htonl` (Windowsだけ): `win_htonl.em`は`link on windows "ws2_32"`の下で`htonl`を宣言して呼び、`eml run`と同じに`16777216`を書く。取り込みの表は`htonl`を`WS2_32.dll`から取り込む。hello-worldは`htonl`を取り込まないので、取り込みはプログラムの呼び出しから来る。Windows APIの名前は、組んだアプリでも`eml run`でも、同じDLLの関数を呼ぶ
@@ -758,7 +758,7 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 - `aot.rs`の定数`CHECKED_ONLY`にある`run-fail/`のファイル。検査モードだけが報告する誤り (漏れ、内部の誤り、ヒープの誤り) で終わるファイルで、アプリは速いモードでしか動かないので流さない。今は空である
 - `aot.rs`の定数`EXCLUDED`にあるファイル。アプリとして動かすと正当に違うファイルを、理由を添えて外す表で、今は空である。ファイルを足すのはテストの変更の決定である (「テストの変更の運用」)
 
-ファイルの中に層から外す印はなく、流すときの条件でファイルを飛ばすこともない。例外は手で失敗を調べるための`EML_UI_FILTER`だけで、置くと、`tests/ui`からのパスがその部分文字列を含むファイルだけを流し、当たるファイルのないテストは何も流さずに通る。CIは置かない。`aot.rs`の表`SCOPE`は、`run/`の分類ごとの行と`run-fail/`の1行で、テストの数、層に入る数、そのうちWindowsで流さない数を持つ。今の範囲の数は、この表にある。ふつうの実行のテスト`build::the_end_to_end_scope_matches_its_table`が、プログラムを流さずに木と2つの定数から範囲を求めて、この表と比べ、合わなければ貼る表を出す。次のことも確かめる。
+ファイルの中に層から外す印はなく、流すときの条件でファイルを飛ばすこともない。例外は手で失敗を調べるための`EML_UI_FILTER`だけで、置くと、`tests/ui`からのパスがその部分文字列を含むファイルだけを流し、当たるファイルのないテストは何も流さずに通る。層のテストが流すどのファイル (`aot::run_fail`が検査モードで流す`CHECKED_ONLY`のファイルを含む) にも当たらなければ、どのテストも失敗する。層の外のファイルやトランスクリプトにだけ当たる絞り込みで、何も流さずに通らないようにするためである。CIは置かない。`aot.rs`の表`SCOPE`は、`run/`の分類ごとの行と`run-fail/`の1行で、テストの数、層に入る数、そのうちWindowsで流さない数を持つ。今の範囲の数は、この表にある。ふつうの実行のテスト`build::the_end_to_end_scope_matches_its_table`が、プログラムを流さずに木と2つの定数から範囲を求めて、この表と比べ、合わなければ貼る表を出す。次のことも確かめる。
 
 - `aot::run::<分類>`のテストの並びが、層に入るファイルのある分類と同じである
 - 層に入るファイルのある分類には、Windowsでも流すファイルがある
@@ -777,42 +777,42 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 
 1つのテストの中で、分類のファイルを並べて流す (`run_all`)。`.config/nextest.toml`は、この2つのテストに`threads-required = "num-cpus"`を置く。1つのファイルは、組むのと動かすのを合わせて60秒で止め、失敗にする。1つの分類が、どれかのrunnerで10分を超えたら、ファイルの名前の順の前半と後半の2つのテストに分ける。
 
-CIのジョブ`aot`の、テストごとの時間 (秒、nextestの表示) は次のとおりである。macOSの値は、どのファイルも組んで動かし終えてから、比べた結果が合わずに失敗した実行のものである。組むのと動かすのは通る実行と同じなので、時間もほぼ同じである。
+CIのジョブ`aot`の、テストごとの時間 (秒、nextestの表示) は次のとおりである。
 
 | テスト | ubuntu-24.04 | ubuntu-24.04-arm | macos-15 | windows-2025 |
 |---|---|---|---|---|
-| `aot::run::arrays` | 0.4 | 0.2 | 0.8 | 0.7 |
-| `aot::run::basics` | 0.4 | 0.4 | 1.2 | 1.0 |
-| `aot::run::bits` | 0.1 | 0.1 | 0.3 | 0.2 |
-| `aot::run::borrow` | 0.2 | 0.1 | 0.2 | 0.3 |
-| `aot::run::byte` | 0.2 | 0.2 | 0.6 | 0.5 |
-| `aot::run::bytes` | 0.5 | 0.4 | 1.0 | 1.1 |
-| `aot::run::chars` | 0.3 | 0.2 | 0.8 | 0.5 |
-| `aot::run::classes` | 0.4 | 0.4 | 1.1 | 1.3 |
-| `aot::run::data` | 1.3 | 1.1 | 2.6 | 2.9 |
-| `aot::run::effects` | 2.2 | 1.7 | 5.4 | 7.5 |
-| `aot::run::ffi` | 0.1 | 0.1 | 0.5 | 0.3 |
-| `aot::run::files` | 1.2 | 0.9 | 2.5 | 2.9 |
-| `aot::run::float` | 0.4 | 0.3 | 0.9 | 0.8 |
-| `aot::run::functions` | 1.1 | 0.9 | 2.9 | 2.7 |
-| `aot::run::io` | 0.8 | 0.6 | 1.9 | 1.5 |
-| `aot::run::kinds` | 0.7 | 0.6 | 1.7 | 1.6 |
+| `aot::run::arrays` | 0.4 | 0.2 | 0.6 | 0.7 |
+| `aot::run::basics` | 0.4 | 0.4 | 1.0 | 1.0 |
+| `aot::run::bits` | 0.1 | 0.1 | 0.2 | 0.2 |
+| `aot::run::borrow` | 0.2 | 0.1 | 0.3 | 0.3 |
+| `aot::run::byte` | 0.2 | 0.2 | 0.5 | 0.5 |
+| `aot::run::bytes` | 0.5 | 0.4 | 1.1 | 1.1 |
+| `aot::run::chars` | 0.3 | 0.2 | 0.6 | 0.5 |
+| `aot::run::classes` | 0.4 | 0.4 | 0.8 | 1.3 |
+| `aot::run::data` | 1.3 | 1.1 | 2.2 | 2.9 |
+| `aot::run::effects` | 2.2 | 1.7 | 4.6 | 7.5 |
+| `aot::run::ffi` | 0.1 | 0.1 | 0.3 | 0.3 |
+| `aot::run::files` | 1.2 | 0.9 | 2.3 | 2.9 |
+| `aot::run::float` | 0.4 | 0.3 | 0.7 | 0.8 |
+| `aot::run::functions` | 1.1 | 0.9 | 2.3 | 2.7 |
+| `aot::run::io` | 0.8 | 0.6 | 1.2 | 1.5 |
+| `aot::run::kinds` | 0.7 | 0.6 | 1.4 | 1.6 |
 | `aot::run::linearity` | 0.6 | 0.4 | 1.2 | 1.1 |
-| `aot::run::lists` | 0.1 | 0.1 | 0.5 | 0.3 |
-| `aot::run::modules` | 0.5 | 0.4 | 1.2 | 1.1 |
-| `aot::run::panic` | 0.6 | 0.4 | 1.6 | 1.1 |
-| `aot::run::par` | 1.2 | 0.9 | 3.0 | 2.1 |
-| `aot::run::async` | 0.9 | 0.6 | 1.2 | 1.2 |
-| `aot::run::records` | 0.6 | 0.5 | 1.7 | 1.4 |
-| `aot::run::reuse` | 0.1 | 0.1 | 0.4 | 0.3 |
-| `aot::run::runtime` | 0.5 | 0.4 | 1.3 | 1.0 |
-| `aot::run::scripts` | 0.3 | 0.2 | 0.6 | 0.3 |
-| `aot::run::std` | 2.7 | 1.9 | 5.2 | 4.5 |
-| `aot::run::strings` | 0.3 | 0.3 | 0.8 | 0.7 |
-| `aot::run::unboxed` | 0.3 | 0.2 | 0.8 | 0.5 |
-| `aot::run::unwind` | 0.8 | 0.6 | 1.8 | 1.8 |
-| `aot::run::var` | 0.6 | 0.5 | 1.3 | 1.4 |
-| `aot::run_fail` | 1.9 | 1.5 | 3.7 | 2.8 |
+| `aot::run::lists` | 0.1 | 0.1 | 0.3 | 0.3 |
+| `aot::run::modules` | 0.5 | 0.4 | 0.8 | 1.1 |
+| `aot::run::panic` | 0.6 | 0.4 | 1.0 | 1.1 |
+| `aot::run::par` | 1.2 | 0.9 | 1.8 | 2.1 |
+| `aot::run::r#async` | 0.9 | 0.6 | 0.9 | 1.2 |
+| `aot::run::records` | 0.6 | 0.5 | 1.2 | 1.4 |
+| `aot::run::reuse` | 0.1 | 0.1 | 0.3 | 0.3 |
+| `aot::run::runtime` | 0.5 | 0.4 | 1.0 | 1.0 |
+| `aot::run::scripts` | 0.3 | 0.2 | 0.5 | 0.3 |
+| `aot::run::std` | 2.7 | 1.9 | 3.7 | 4.5 |
+| `aot::run::strings` | 0.3 | 0.3 | 0.6 | 0.7 |
+| `aot::run::unboxed` | 0.3 | 0.2 | 0.5 | 0.5 |
+| `aot::run::unwind` | 0.8 | 0.6 | 1.4 | 1.8 |
+| `aot::run::var` | 0.6 | 0.5 | 1.1 | 1.4 |
+| `aot::run_fail` | 1.9 | 1.5 | 2.8 | 2.8 |
 
 いちばん長いのはWindowsの`effects`の7.5秒で、どの分類も10分に遠いので、分けたテストはない。
 

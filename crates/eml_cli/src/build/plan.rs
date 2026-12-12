@@ -92,13 +92,33 @@ pub fn plan(request: &Request<'_>) -> LinkPlan {
             }
         }
     }
-    let rest = request
-        .libraries
-        .iter()
+    let libraries = unrepeated(target, request.libraries, request.runtime_args);
+    let rest = libraries
+        .into_iter()
         .chain(request.runtime_args)
         .chain(request.link_args);
     args.extend(rest.map(OsString::from));
     LinkPlan { args }
+}
+
+/// 利用者のライブラリの引数から、manifestの`link`の行にある`-l`の引数と、macOSではドライバが足す`-lSystem`を除く。
+/// macOSのリンカは同じ`-l`が2度あると警告するが、診断のないプログラムのリンクは警告を出してはならない
+/// (docs/spec/build.mdの「利用者のライブラリ」)。
+fn unrepeated<'a>(target: Target, libraries: &'a [String], runtime: &[String]) -> Vec<&'a String> {
+    let mut kept = Vec::with_capacity(libraries.len());
+    let mut args = libraries.iter();
+    while let Some(arg) = args.next() {
+        if arg == "-framework" {
+            // 次はフレームワークの名前なので、`-l`で始まっても除かない
+            kept.push(arg);
+            kept.extend(args.next());
+        } else if !(arg.starts_with("-l")
+            && (runtime.contains(arg) || target.os() == Os::Macos && arg == "-lSystem"))
+        {
+            kept.push(arg);
+        }
+    }
+    kept
 }
 
 /// 利用者のライブラリの引数。`--link`の対で上書きした後の、プログラムのすべての`link`の項目のうち`target`のOSの

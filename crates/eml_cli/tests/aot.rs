@@ -1421,12 +1421,14 @@ mod link {
     }
 
     /// 診断のないプログラムの`eml build`は、どの対象でも標準エラーに何も書かない。リンカの警告も、利用者には
-    /// 直せないので出してはならない。hello-worldと`gui`のプロファイルの`counter.em`で確かめる。
+    /// 直せないので出してはならない。hello-world、`Std.Tls`を使う`tls_client`、`gui`のプロファイルの`counter.em`で
+    /// 確かめる。
     #[test]
     #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
     fn quiet() {
         for app in [
             App::console("hello"),
+            App::console("tls_client"),
             App::build(&ui_program("gui/counter.em"), "gui", &[]),
         ] {
             assert_eq!(app.build_stderr, "", "eml build {}", app.program.display());
@@ -1969,7 +1971,14 @@ end_to_end_categories! {
 fn runnable(tests: Vec<EndToEnd>, keep: impl Fn(&EndToEnd) -> bool) -> Vec<EndToEnd> {
     let filter = std::env::var("EML_UI_FILTER").ok();
     if let Some(filter) = &filter {
-        crate::common::assert_filter_matches(filter);
+        // 絞り込みのかかる名前で、この層のテストが流すファイルに当たるかを調べる。層の外のファイルにだけ当たる
+        // 絞り込みでは、どのテストも何も流さずに通ってしまう
+        assert!(
+            tests.iter().any(|test| {
+                matches!(test.out, None | Some(Out::CheckedOnly)) && test.name.contains(filter)
+            }),
+            "EML_UI_FILTER={filter} matches no file the aot::run tests run"
+        );
     }
     tests
         .into_iter()

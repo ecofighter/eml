@@ -172,6 +172,50 @@ fn plan_x86_64_windows() {
     insta::assert_snapshot!(link(Target::X86_64Windows, Profile::Gui), @r"/NOLOGO /OUT:C:\work\hello.exe C:\Temp\eml-build-1-2\app.obj C:\eml\lib\eml\runtime\base\eml_rtlib.lib /OPT:REF,NOICF /STACK:8388608 /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup z.lib foo.lib kernel32.lib ntdll.lib userenv.lib ws2_32.lib dbghelp.lib synchronization.lib /defaultlib:libcmt /NODEFAULTLIB:libucrt.lib ucrt.lib --extra");
 }
 
+/// 利用者のライブラリの`-l`がmanifestの`link`の行と同じなら、`{libraries}`から捨てる。macOSでは、ドライバの足す
+/// `-lSystem`も捨てる。フレームワークの名前は、`-l`で始まっても捨てない。
+fn unrepeated(target: Target, profile: Profile, names: &[&str]) -> String {
+    let os = target.os();
+    let handles = [handle(
+        names
+            .iter()
+            .map(|name| named(os, name))
+            .chain([framework("-liconv")])
+            .collect(),
+    )];
+    let libraries = library_args(target, &[], &handles, &[]);
+    let runtime_args = runtime_args(target, profile);
+    let LinkPlan { args } = plan(&Request {
+        target,
+        profile,
+        object: Path::new("/o/app.o"),
+        output: Path::new("/o/app"),
+        archive: Path::new("/rt/libeml_rtlib.a"),
+        runtime_args: &runtime_args,
+        libraries: &libraries,
+        link_args: &[],
+    });
+    let args: Vec<String> = args
+        .into_iter()
+        .map(|arg| arg.into_string().unwrap())
+        .collect();
+    let start = args
+        .iter()
+        .position(|arg| arg == "/rt/libeml_rtlib.a")
+        .unwrap();
+    args[start + 1..].join(" ")
+}
+
+#[test]
+fn plan_drops_libraries_the_link_has() {
+    let linux = ["z", "m", "c", "pthread", "libstdc++.so.6", "y"];
+    insta::assert_snapshot!(unrepeated(Target::X86_64Linux, Profile::Console, &linux), @"-pie -Wl,--gc-sections -Wl,-z,relro,-z,now -Wl,-z,noexecstack -Wl,-z,text -Wl,--exclude-libs,libeml_rtlib.a -Wl,--as-needed -lz -l:libstdc++.so.6 -ly -lgcc_s -lutil -lrt -lpthread -lm -ldl -lc");
+    insta::assert_snapshot!(unrepeated(Target::Aarch64Linux, Profile::Gui, &linux), @"-pie -Wl,--gc-sections -Wl,-z,relro,-z,now -Wl,-z,noexecstack -Wl,-z,text -Wl,--exclude-libs,libeml_rtlib.a -Wl,--as-needed -lz -ly -l:libQt6Widgets.so.6 -l:libQt6Gui.so.6 -l:libQt6Core.so.6 -l:libstdc++.so.6 -lgcc_s -lutil -lrt -lpthread -lm -ldl -lc");
+    let macos = ["z", "iconv", "System", "objc", "m", "y"];
+    insta::assert_snapshot!(unrepeated(Target::Aarch64Macos, Profile::Console, &macos), @"-Wl,-dead_strip -Wl,-stack_size,0x4000000 -lz -lobjc -lm -ly -framework -liconv -liconv");
+    insta::assert_snapshot!(unrepeated(Target::Aarch64Macos, Profile::Gui, &macos), @"-Wl,-dead_strip -Wl,-stack_size,0x4000000 -lz -lm -ly -framework -liconv -framework AppKit -framework Foundation -framework CoreFoundation -lobjc -framework Foundation -liconv");
+}
+
 /// objectとアーカイブのパスが`-`か`@`で始まっても、リンカのオプションに読まれない。
 #[test]
 fn plan_guards_the_paths() {
