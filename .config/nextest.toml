@@ -29,3 +29,10 @@ slow-timeout = { period = "60s", terminate-after = 15 }
 [[profile.default.overrides]]
 filter = 'package(eml_cli) & test(=ui::stress::par_at_eight_workers_checked)'
 slow-timeout = { period = "60s", terminate-after = 10 }
+
+# 組んだアプリのテスト。実行系のライブラリを読み、アプリを組んで流すので、CIの自分のジョブ`aot`で流す。ライブラリの
+# 大きなアーカイブを読むテストもあるので、1分ごとに`SLOW`と出し、20分で止める (docs/implementation/testing.mdの
+# 「組んだアプリのテスト」)
+[[profile.default.overrides]]
+filter = 'package(eml_cli) & test(/^aot::/)'
+slow-timeout = { period = "60s", terminate-after = 20 }

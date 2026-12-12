@@ -625,6 +625,7 @@ dependencies = [
  "find-msvc-tools",
  "insta",
  "libc",
+ "object",
  "rustyline",
  "windows-sys 0.61.2",
 ]

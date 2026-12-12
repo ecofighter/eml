@@ -67,6 +67,8 @@ eml_extern.workspace = true
 eml_jit.workspace = true
 eml_native.workspace = true
 eml_heap.workspace = true
+# `aot::`のテストは、実行系のライブラリと組んだアプリをobjectで読む (docs/implementation/testing.mdの「組んだアプリのテスト」)
+object.workspace = true
 eml_test_support = { workspace = true, features = ["run"] }
 insta.workspace = true
 

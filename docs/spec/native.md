@@ -355,18 +355,18 @@ Rustの実行時の始まりがすることのうち、アプリが持たない�
 
 ライブラリが名前で定義する大域の記号は、次の2種類に分かれる。ここでの名前は、修飾した名前 (C++と古い形のRustの`_Z`、Rustの`_R`、MSVCのC++の`?`で始まる名前) を除いたもので、Mach-Oでは先頭の`_`を1つ除いて読む。どれも利用者のCの名前と1つの名前空間に並ぶ ([宣言](declarations.md)の「Cの名前の規則」)。種類は、名前の一覧でなく、名前が何を意味するかで決める。ツールチェーンや同梱したコードが名前を足しても、種類の決め方は変わらない。
 
-- 予約した名前。宣言はE1061で断るので、利用者の名前とは重ならない。emlの名前は、`main`、エントリ (`eml_x_*`、`eml_rt_audit_*`を除く`eml_rt_*`、`eml_fatal`)、`eml_abi_<ID>`、Rustの実行時の`rust_eh_personality`、Linuxの`gui`のQtのshimの橋渡しの名前 (`eml_gui$cxxbridge1$*`) である。プロファイル用のビルドで組んだライブラリは、ほかに`eml_prof_on_sigprof`を定義する。ツールチェーンと同梱したコードの内部の名前も予約した名前で、次の一覧がそのすべてである
+- 予約した名前。宣言はE1061で断るので、利用者の名前とは重ならない。emlの名前は、`main`、エントリ (`eml_x_*`、`eml_rt_audit_*`を除く`eml_rt_*`、`eml_fatal`)、`eml_abi_<ID>`、Rustの実行時の`rust_eh_personality`と`__rust_*`、Linuxの`gui`のQtのshimの橋渡しの名前 (`eml_gui$cxxbridge1$*`) である。プロファイル用のビルドで組んだライブラリは、ほかに`eml_prof_on_sigprof`を定義する。ツールチェーンと同梱したコードの内部の名前も予約した名前で、次の一覧がそのすべてである
   - LLVMが作る名前。`anon.*`、ELFの`DW.ref.*`、COFFの弱い外部の名前の既定の定義`.weak.<名前>.default`と、その後ろに`.`と別の記号の名前が付いた形
   - Mach-Oのoutline atomicsの`_aarch64_*`
   - COFFの取り込みの部品`*_NULL_THUNK_DATA`
   - `tls`の、aws-lcの`aws_lc_0_*`と、接頭辞の付かないアセンブリの名前`mldsa_*`、`sha3_keccak*`、`aes_xts_*`
   - Linuxの`gui`の、cxxの`cxxbridge1$*`と`rust_link_cplusplus`、Qtの`qt_version_tag_use`
-- 種類P (プラットフォームの名前)。対象のCの処理系が意味を決めている名前で、ISO Cの関数、対象のCのライブラリとシステムのライブラリの関数、それに`__`で始まる名前がこれに入る。この種類の関数の名前では、ライブラリの定義はその関数そのものである。Cの署名どおりに実装するか、COFFではWindowsのシステムのDLLからその関数を取り込む。今のツールチェーンでは、次の名前を定義する
+- 種類P (プラットフォームの名前)。対象のCの処理系が意味を決めている名前で、ISO Cの関数、対象のCのライブラリとシステムのライブラリの関数、それに`__`で始まる名前 (`__rust_*`を除く) がこれに入る。この種類の関数の名前では、ライブラリの定義はその関数そのものである。Cの署名どおりに実装するか、COFFではWindowsのシステムのDLLからその関数を取り込む。今のツールチェーンでは、次の名前を定義する
   - Cの数学の関数。Rustのcompiler-builtinsの定義で、名前は対象の形式で違う
     - ELF (x86_64とaarch64のLinux): `cbrt`と`cbrtf`、それに`ceil`、`copysign`、`fabs`、`fdim`、`floor`、`fma`、`fmax`、`fmaximum`、`fmaximum_num`、`fmin`、`fminimum`、`fminimum_num`、`fmod`、`rint`、`round`、`roundeven`、`sqrt`、`trunc`と、そのそれぞれの`f`、`f16`、`f128`の形 (`sqrtf`、`sqrtf16`、`sqrtf128`など)
     - Mach-O (aarch64のmacOS): `ceil`、`copysign`、`fabs`、`fdim`、`floor`、`fma`、`fmax`、`fmin`、`fmod`、`rint`、`round`、`sqrt`、`trunc`の`f16`と`f128`の形と、`roundeven`、`fmaximum`、`fminimum`、`fmaximum_num`、`fminimum_num`と、そのそれぞれの`f`、`f16`、`f128`の形。`sqrt`、`floor`、`fma`のような倍精度と単精度の名前は、ほかには定義しない
     - COFF (x86_64のWindows): Mach-Oと同じ名前と、`lgamma_r`、`lgammaf_r`。この2つは対象のCのライブラリにない名前で、glibcとBSDの再入できるlgamma (`double lgamma_r(double, int *)`と、その`float`の形) を実装する
-  - `__`で始まる名前。compiler-builtinsの関数 (`__udivti3`など) とELFのaarch64のoutline atomics (`__aarch64_*`) のほかに、関数でないものもある。`__aarch64_cpu_features`などのデータ、`gui`のMach-OのObjective-Cのclassのstatic (`__CLASS_*`、`__IVAR_OFFSET_*`、`__DROP_FLAG_OFFSET_*`)、COFFの定数 (`__real@*`、`__xmm@*`) と取り込みの部品 (`__imp_*`、`__IMPORT_DESCRIPTOR_*`、`__NULL_IMPORT_DESCRIPTOR`) である
+  - `__`で始まる名前 (emlの名前の`__rust_*`を除く)。compiler-builtinsの関数 (`__udivti3`など) とELFのaarch64のoutline atomics (`__aarch64_*`) のほかに、関数でないものもある。`__aarch64_cpu_features`などのデータ、`gui`のMach-OのObjective-Cのclassのstatic (`__CLASS_*`、`__IVAR_OFFSET_*`、`__DROP_FLAG_OFFSET_*`)、COFFの定数 (`__real@*`、`__xmm@*`) と取り込みの部品 (`__imp_*`、`__IMPORT_DESCRIPTOR_*`、`__NULL_IMPORT_DESCRIPTOR`) である
   - Mach-Oの、C11の`<stdatomic.h>`の関数`atomic_flag_clear`、`atomic_flag_clear_explicit`、`atomic_flag_test_and_set`、`atomic_flag_test_and_set_explicit`、`atomic_signal_fence`、`atomic_thread_fence`
   - COFFの、raw-dylibで取り込むWindows APIの関数の名前 (`Sleep`、`CreateFileW`、`socket`など)。定義は、WindowsのシステムのDLLのその関数の取り込みである
   - COFFの`tls`の、CRTとWinsockのヘッダがインラインで定義する関数`fprintf`、`snprintf`、`sscanf`、`vsnprintf`、`time`、`_vfprintf_l`、`_vsscanf_l`、`gai_strerrorA`、`RtlSecureZeroMemory`。aws-lcのCのコードが持ち込む
@@ -376,6 +376,8 @@ ELFとCOFFでは、種類Pの数学の関数の定義は弱い定義である。
 ELFでは、アプリのリンクに`--exclude-libs`を実行系のライブラリのファイルの名前で渡すので、ライブラリが定義する名前は実行ファイルの外に出ない。リンクした共有ライブラリが同じ名前を定義していても参照していても、その中の呼び出しはライブラリの定義に結び付かない。Mach-OとCOFFでは、実行ファイルの定義が共有ライブラリの名前に替わることは、もともとない。
 
 ライブラリの名前がどちらの種類にも入らなければ、上の決め方で種類に入れる。内部の名前かどうかは、宣言を断るのと同じ関数`eml_extern::c_symbol`で決める。新しい内部の名前の族は、この関数の表と、この節と、[宣言](declarations.md)の「Cの名前の規則」を一緒に変える。宣言する側の約束と、`eml run`との違いは[宣言](declarations.md)の「Cの名前の規則」にある。
+
+テスト`aot::library::*`は、4つの変種のアーカイブを読み、どの名前もちょうど1つの種類に入ることを、名前ごとに確かめる。CIは4つの対象のすべてでこのテストを流す ([テスト戦略](../implementation/testing.md)の「組んだアプリのテスト」)。
 
 ## AOTのobject
 

@@ -320,7 +320,7 @@ impl Clock {
 | test | over | requires |
 |---|---|---|
 | L-1 | each of the four archives | the set of defined, unmangled global symbols is within D-S2-8's list for that variant, written in the test as a list of patterns per variant and object format. The ELF lists come from the first run of the test on the two Linux runners; Mach-O from K-B's record (`base`, `tls`) and K-E's (`gui`); COFF from K-B's (`base`, `tls`) and K-C's (`gui`); a name outside a list is a decision (S1's D-S1-10 reserves against the list) |
-| L-2 | each of the four | no defined symbol, mangled or not, contains `Checked` or `TestDriver` |
+| L-2 | each of the four | no defined symbol, mangled or not, contains `Checked` or `TestDriver` (as an identifier: see the plan's NA-25 "Applied" line) |
 | L-3 | each of the four | `main` is defined exactly once |
 | L-4 | `base`, `gui` / `base`, `tls` | no defined symbol contains `aws_lc` or `rustls` / `eml_gui` |
 | L-5 | the four together | each defines exactly one `eml_abi_<16 hex>_<16 hex>` (AM-14, AM-14a); the four names are equal and equal `eml_runtime::abi::SYMBOL` of the test binary; the set of defined `eml_x_*`, `eml_rt_*`, `eml_fatal` names is the set of non-audit rows of `eml_runtime::entries::<Fast>()` (S1's D-S1-4) |
