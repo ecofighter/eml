@@ -99,9 +99,10 @@ pub enum LoadError {
         second: String,
     },
     /// Cの関数かハンドルの型のdtorの記号が、`eml_extern::c_symbol`の規則に反する。ソースから作ったプログラムでは
-    /// `eml_hir`が断るので、lib APIで作った`Trusted`だけに起こる。何も書く前に断るので、マシンは元のままである
-    /// (docs/spec/native.mdの「Cの関数の呼び出し」)。
-    CSymbol(String),
+    /// `eml_hir`が断るので、lib APIで作った`Trusted`だけに起こる。`name`は記号を持つCの関数かハンドルの型の名前で、
+    /// 実行時の誤りはこれを名指す。何も書く前に断るので、マシンは元のままである (docs/spec/native.mdの
+    /// 「Cの関数の呼び出し」)。
+    CSymbol { name: String, symbol: String },
 }
 
 impl LoadError {
@@ -130,14 +131,15 @@ impl LoadError {
             LoadError::CodeMismatch(_) => "the code changed between loads",
             LoadError::OriginCheck(_) => "the origin tables failed their check",
             LoadError::SymbolClash { .. } => "two names have one symbol",
-            LoadError::CSymbol(_) => "a reserved or malformed C symbol",
+            LoadError::CSymbol { .. } => "the C symbol of a declaration is reserved or malformed",
         }
     }
 
-    /// 誤りが名指す関数か、規則に反するCの記号。プログラムの1つの関数か記号のせいでない誤りでは`None`である。
+    /// 誤りが名指す関数。Cの記号の誤りでは、記号を持つCの関数かハンドルの型の名前である。プログラムの1つの関数の
+    /// せいでない誤りでは`None`である。
     fn function(&self) -> Option<&str> {
         match self {
-            LoadError::CSymbol(symbol) => Some(symbol),
+            LoadError::CSymbol { name, .. } => Some(name),
             LoadError::Entry { function }
             | LoadError::Start { function }
             | LoadError::Door { function }
@@ -173,8 +175,11 @@ impl std::fmt::Display for LoadError {
                 first,
                 second,
             } => write!(f, "`{first}` and `{second}` have one symbol `{symbol}`"),
-            LoadError::CSymbol(symbol) => {
-                write!(f, "the C symbol `{symbol}` is reserved or malformed")
+            LoadError::CSymbol { name, symbol } => {
+                write!(
+                    f,
+                    "the C symbol `{symbol}` of `{name}` is reserved or malformed"
+                )
             }
             error => match error.function() {
                 Some(function) => write!(f, "{} in `{function}`", error.what()),
@@ -1680,7 +1685,7 @@ fn load_error(failure: lower::Failure) -> LoadError {
             first,
             second,
         },
-        lower::Failure::CSymbol { symbol, .. } => LoadError::CSymbol(symbol),
+        lower::Failure::CSymbol { name, symbol, .. } => LoadError::CSymbol { name, symbol },
     }
 }
 

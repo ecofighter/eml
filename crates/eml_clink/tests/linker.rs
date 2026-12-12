@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use eml_clink::{LinkError, Linker, SessionLibraries, candidates, library_order, running_os};
+use eml_clink::{
+    LinkError, Linker, SessionSymbols, candidates, library_order, link_overrides, running_os,
+};
 use eml_extern::{CHandleId, CHandleType, CInt, CLibrary, CLink, CParam, CRet, Os};
 
 use crate::common::{c_library, call, function, half};
@@ -187,38 +189,61 @@ fn the_library_order_is_the_order_of_first_appearance() {
     );
 }
 
-/// REPLでは、Cの記号の名前空間はセッションに1つで、後の入力は新しいライブラリを並びの後ろに足すだけである。だから
-/// 前の入力がつないだ記号は、後の入力が先に書いたライブラリにもあっても、同じアドレスのままになる。glibcでは
+/// REPLでは、Cの記号の名前空間はセッションに1つである。前の入力がつないだ記号は、ライブラリから引いたものでも
+/// プロセスの範囲から引いたものでも、後の入力がその記号を持つライブラリを書いても同じアドレスのままになる。glibcでは
 /// `copysign`がlibmにもlibcにもあるので、Linuxだけで確かめる。
 #[cfg(target_os = "linux")]
 #[test]
 fn a_session_keeps_the_address_a_symbol_got_first() {
-    let libm = named(Os::Linux, "libm.so.6");
     let libc = named(Os::Linux, "libc.so.6");
-    let copysign = function(
-        "A.copysign",
-        "copysign",
-        vec![libm.clone()],
-        vec![CParam::Float, CParam::Float],
-        CRet::Float,
-    );
-    let mut linker = Linker::new(Vec::new());
-    let mut session = SessionLibraries::default();
-    let first = linker
-        .link_in(&mut session, std::slice::from_ref(&copysign), &[])
-        .unwrap();
-    let second = linker
-        .link_in(
-            &mut session,
-            &[llabs(vec![libc.clone()]), copysign.clone()],
-            &[],
+    let copysign = |links| {
+        function(
+            "A.copysign",
+            "copysign",
+            links,
+            vec![CParam::Float, CParam::Float],
+            CRet::Float,
         )
-        .unwrap();
-    assert_eq!(first.calls()[0].callee, second.calls()[1].callee);
-    assert_eq!(session.libraries(), [libm.library, libc.library.clone()]);
-    // セッションの並びがなければ、同じプログラムはlibcの`copysign`につながる
-    let alone = linker.link(&[llabs(vec![libc]), copysign], &[]).unwrap();
-    assert_ne!(first.calls()[0].callee, alone.calls()[1].callee);
+    };
+    let mut linker = Linker::new(Vec::new());
+    let libm = named(Os::Linux, "libm.so.6");
+    let address = |linker: &mut Linker, links: Vec<CLink>| {
+        linker.link(&[copysign(links)], &[]).unwrap().calls()[0].callee
+    };
+    // プロセスの範囲の`copysign`はプロセスが読み込んだ順で決まるので、それと違うアドレスを持つライブラリを後の
+    // 入力に書く
+    let in_process = address(&mut linker, Vec::new());
+    let other = if address(&mut linker, vec![libc.clone()]) == in_process {
+        libm.clone()
+    } else {
+        libc.clone()
+    };
+    for (earlier, later) in [(vec![libm.clone()], libc.clone()), (Vec::new(), other)] {
+        let mut session = SessionSymbols::default();
+        let first = linker
+            .link_in(&mut session, &[copysign(earlier)], &[])
+            .unwrap();
+        let later = [llabs(vec![later.clone()]), copysign(vec![later])];
+        let second = linker.link_in(&mut session, &later, &[]).unwrap();
+        assert_eq!(first.calls()[0].callee, second.calls()[1].callee);
+        // セッションがなければ、同じプログラムは後に書いたライブラリの`copysign`につながる
+        let alone = linker.link(&later, &[]).unwrap();
+        assert_ne!(first.calls()[0].callee, alone.calls()[1].callee);
+    }
+}
+
+/// 同じKEYを2回以上書けば、後に書いたものが効く。
+#[test]
+fn the_last_override_of_a_key_wins() {
+    let pairs = [("m", "first"), ("c", "libc"), ("m", "second")]
+        .map(|(key, value)| (key.to_owned(), value.to_owned()));
+    assert_eq!(
+        link_overrides(pairs),
+        HashMap::from([
+            ("m".to_owned(), "second".to_owned()),
+            ("c".to_owned(), "libc".to_owned()),
+        ])
+    );
 }
 
 #[test]

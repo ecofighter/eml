@@ -1166,7 +1166,7 @@ main () =
 }
 
 /// lib APIで作った`Trusted`は、ソースの診断を通らない。`eml_`で始まるCの記号を持つプログラムは、何も宣言する前に
-/// JITのホストが内部の誤りで断り、誤りはその記号を名指す。断らなければ、マシンの記号の表がエントリの記号を隠すことになる。
+/// JITのホストが内部の誤りで断り、誤りはその記号を持つ宣言を名指す。断らなければ、マシンの記号の表がエントリの記号を隠すことになる。
 #[test]
 fn a_reserved_c_symbol_in_a_trusted_program_is_refused() {
     let program = crate::common::native::program(
@@ -1189,7 +1189,10 @@ fn entry$main() -> unit {
     );
     assert_eq!(
         machine.load(&program, &linked),
-        Err(eml_native::LoadError::CSymbol("eml_fatal".to_string()))
+        Err(eml_native::LoadError::CSymbol {
+            name: "Main.f".to_string(),
+            symbol: "eml_fatal".to_string(),
+        })
     );
     machine.close();
     let error = execute(
@@ -1199,7 +1202,7 @@ fn entry$main() -> unit {
         capture().into_ref(),
     )
     .expect_err("the load is refused");
-    insta::assert_snapshot!(error, @"internal error: a reserved or malformed C symbol in `eml_fatal`");
+    insta::assert_snapshot!(error, @"internal error: the C symbol of a declaration is reserved or malformed in `Main.f`");
     // 何も書く前に断るので、セッションは使えるままで、後の追記を受け付ける
     let first = crate::common::native::program(ABS_FIRST);
     with_sessions(|session, out| {
@@ -1207,7 +1210,10 @@ fn entry$main() -> unit {
         let refused = unsafe { session.extend(&program, &linked) };
         assert_eq!(
             refused.err(),
-            Some(eml_native::LoadError::CSymbol("eml_fatal".to_string()))
+            Some(eml_native::LoadError::CSymbol {
+                name: "Main.f".to_string(),
+                symbol: "eml_fatal".to_string(),
+            })
         );
         assert!(session.is_usable());
         let loaded = extend_linked(session, &first).unwrap();

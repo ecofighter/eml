@@ -201,13 +201,14 @@ pub enum Failure {
         first: String,
         second: String,
     },
-    /// Cの関数かハンドルの型のdtorの記号`symbol`が、`eml_extern::c_symbol`の規則に反する
+    /// Cの関数かハンドルの型`name`の記号`symbol` (関数の記号かdtorの記号) が、`eml_extern::c_symbol`の規則に反する
     /// (docs/spec/native.mdの「Cの関数の呼び出し」)。
     CSymbol {
+        name: String,
         symbol: String,
         #[expect(
             dead_code,
-            reason = "the JIT host reports only the symbol; the AOT host reports the reason"
+            reason = "the JIT host reports only the name and the symbol; the AOT host reports the reason"
         )]
         error: CSymbolError,
     },
@@ -216,13 +217,17 @@ pub enum Failure {
 /// プログラムのCの関数の記号とハンドルの型のdtorの記号が、どれも`eml_extern::c_symbol`の規則を守るか。`eml_hir`は
 /// ソースの宣言を同じ規則で確かめるが、lib APIで作った`Trusted`も下ろすので、どのプログラムにもここで確かめる。
 pub(crate) fn c_symbols(program: &Program) -> Result<(), Failure> {
-    let functions = program.c_functions.iter().map(|function| &function.symbol);
+    let functions = program
+        .c_functions
+        .iter()
+        .map(|function| (&function.name, &function.symbol));
     let dtors = program
         .c_handles
         .iter()
-        .filter_map(|handle| handle.dtor.as_ref());
-    for symbol in functions.chain(dtors) {
+        .filter_map(|handle| Some((&handle.name, handle.dtor.as_ref()?)));
+    for (name, symbol) in functions.chain(dtors) {
         eml_extern::c_symbol(symbol).map_err(|error| Failure::CSymbol {
+            name: name.clone(),
             symbol: symbol.clone(),
             error,
         })?;

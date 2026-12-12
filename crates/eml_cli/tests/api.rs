@@ -373,6 +373,31 @@ fn a_later_input_does_not_rebind_a_c_symbol() {
     .unwrap();
 }
 
+/// 前の入力がプロセスの範囲から引いた記号も、後の入力がその記号を持つライブラリを書いても替わらない
+/// (docs/spec/native.mdの「ライブラリと記号」)。glibcでは`copysign`がlibcにもあるので、Linuxだけで確かめる。
+#[cfg(target_os = "linux")]
+#[test]
+fn a_later_input_does_not_rebind_a_c_symbol_found_in_the_process() {
+    const A: &str = "pub extern \"C\" pure copysign : Float -> Float -> Float\n";
+    const B: &str =
+        "link on linux \"libc.so.6\"\n\npub extern \"C\" pure copysign : Float -> Float -> Float\n";
+    eml_cli::on_the_run_thread(|| {
+        let mut console = Console::with_source(
+            &RunConfig::new(Clock::virtual_time()),
+            Box::new(MemorySource(&[("A.em", A), ("B.em", B)])),
+        );
+        assert_eq!(console.eval("import A").0, Outcome::Accepted);
+        let first = console.eval("A.copysign 1.0 (0.0 - 2.0)");
+        assert_eq!((first.0, first.1.as_str()), (Outcome::Accepted, "-1.0\n"));
+        assert_eq!(console.eval("import B").0, Outcome::Accepted);
+        let second = console.eval("B.copysign 1.0 (0.0 - 2.0)");
+        assert_eq!((second.0, second.1.as_str()), (Outcome::Accepted, "-1.0\n"));
+        let third = console.eval("1 + 1");
+        assert_eq!((third.0, third.1.as_str()), (Outcome::Accepted, "2\n"));
+    })
+    .unwrap();
+}
+
 /// 入力ごとの表示を読むための、`Repl` と出力の組。
 struct Console {
     repl: Repl,

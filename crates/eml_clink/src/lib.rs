@@ -17,5 +17,5 @@ pub use bridge::Bridges;
 pub use eml_cabi::Linked;
 pub use error::LinkError;
 pub use library::{candidates, running_os};
-pub use linker::{Linker, SessionLibraries, library_order};
+pub use linker::{Linker, SessionSymbols, library_order, link_overrides};
 pub use signature::c_signature;

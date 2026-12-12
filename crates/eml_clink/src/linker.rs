@@ -39,18 +39,21 @@ pub fn library_order(
     order
 }
 
-/// REPLのセッションのCの記号を探すライブラリの並び。入力ごとに、まだないライブラリを後ろに足すだけである
-/// (`Linker::link_in`)。
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SessionLibraries(Vec<CLibrary>);
+/// REPLのセッションでつないだCの記号のアドレス。どの入力の記号も、まずここから引く。つないだ入力のときだけ、
+/// その入力が解決した記号を足す (`Linker::link_in`)。
+#[derive(Default)]
+pub struct SessionSymbols(HashMap<String, Address>);
 
-impl SessionLibraries {
-    pub fn libraries(&self) -> &[CLibrary] {
-        &self.0
-    }
+/// `--link KEY=VALUE`の対を、書いた文字列から開く値への表にする。同じKEYを2回以上書けば、後に書いたものが効く
+/// (docs/spec/stdlib.mdの「起動」)。`Linker`もAOTのリンクも、この関数で表を作る。
+pub fn link_overrides(
+    pairs: impl IntoIterator<Item = (String, String)>,
+) -> HashMap<String, String> {
+    pairs.into_iter().collect()
 }
 
-/// 登録した記号のアドレス。
+/// 登録した記号か、セッションでつないだ記号のアドレス。
+#[derive(Clone, Copy)]
 struct Address(*const ());
 
 // SAFETY: アドレスを運ぶだけで、`Linker` はそれを参照外ししない。呼ぶのは `Linked` を受けた側で、指すコードは
@@ -70,7 +73,7 @@ impl Linker {
     /// `overrides` は `--link KEY=VALUE` の対。何も開かず、JIT も作らない。
     pub fn new(overrides: Vec<(String, String)>) -> Linker {
         Linker {
-            overrides: overrides.into_iter().collect(),
+            overrides: link_overrides(overrides),
             symbols: HashMap::new(),
             libraries: Libraries::default(),
             bridges: Bridges::new(),
@@ -97,16 +100,16 @@ impl Linker {
         functions: &[CFunction],
         handles: &[CHandleType],
     ) -> Result<Linked, LinkError> {
-        self.link_in(&mut SessionLibraries::default(), functions, handles)
+        self.link_in(&mut SessionSymbols::default(), functions, handles)
     }
 
-    /// `link`と同じだが、記号を探す並びはセッションの並び`session`である。REPLでは、Cの記号の名前空間はセッションに
-    /// 1つである。`session`の後ろに、このプログラムの`library_order`のうちまだないものを足した並びから探すので、前の
-    /// 入力がつないだ記号は同じアドレスのままになる。つなげたときだけ`session`を足した並びに替える
-    /// (docs/spec/native.mdの「ライブラリと記号」)。
+    /// `link`と同じだが、REPLのセッション`session`でつなぐ。REPLでは、Cの記号の名前空間はセッションに1つである。
+    /// 前の入力がつないだ記号は、登録した記号の次に`session`から引くので、後の入力が書いたライブラリにその記号が
+    /// あっても、同じアドレスのままになる。新しい記号は、この入力の`library_order`の並びから探す。つなげたときだけ、
+    /// 解決した記号を`session`に足す (docs/spec/native.mdの「ライブラリと記号」)。
     pub fn link_in(
         &mut self,
-        session: &mut SessionLibraries,
+        session: &mut SessionSymbols,
         functions: &[CFunction],
         handles: &[CHandleType],
     ) -> Result<Linked, LinkError> {
@@ -116,14 +119,12 @@ impl Linker {
         let os = running_os().ok_or_else(|| LinkError::Unsupported {
             reason: "the operating system is not Linux, macOS or Windows".to_owned(),
         })?;
-        let mut libraries = session.0.clone();
-        for library in library_order(os, functions, handles, &self.overrides) {
-            if !libraries.contains(&library) {
-                libraries.push(library);
-            }
+        let libraries = library_order(os, functions, handles, &self.overrides);
+        let mut resolved = Vec::new();
+        let linked = self.link_over(os, &libraries, session, &mut resolved, functions, handles)?;
+        for (symbol, address) in resolved {
+            session.0.entry(symbol).or_insert(address);
         }
-        let linked = self.link_over(os, &libraries, functions, handles)?;
-        session.0 = libraries;
         Ok(linked)
     }
 
@@ -131,19 +132,24 @@ impl Linker {
         &mut self,
         os: Os,
         libraries: &[CLibrary],
+        session: &SessionSymbols,
+        resolved: &mut Vec<(String, Address)>,
         functions: &[CFunction],
         handles: &[CHandleType],
     ) -> Result<Linked, LinkError> {
         let mut callees = Vec::with_capacity(functions.len());
         for function in functions {
-            callees.push(self.resolve(os, &function.symbol, libraries)?);
+            let address = self.resolve(os, &function.symbol, libraries, session)?;
+            resolved.push((function.symbol.clone(), Address(address)));
+            callees.push(address);
         }
         let mut dtors = Vec::with_capacity(handles.len());
         for handle in handles {
             let dtor = match &handle.dtor {
                 None => None,
                 Some(symbol) => {
-                    let address = self.resolve(os, symbol, libraries)?;
+                    let address = self.resolve(os, symbol, libraries, session)?;
+                    resolved.push((symbol.clone(), Address(address)));
                     // SAFETY: dtor の C の署名は `void f(void*)` と宣言する側が約束する。登録した記号では
                     // `with_symbols` の呼び手が約束する。値を返す関数でも、戻り値を捨てる呼び出しは OS の既定の
                     // 呼び出し規約で正しい
@@ -160,25 +166,29 @@ impl Linker {
             .zip(bridges.into_iter().zip(callees))
             .map(|(function, (bridge, callee))| (function, CCall { bridge, callee }))
             .collect();
-        // SAFETY: 呼ばれる関数とdtorは、組にした宣言の記号を、プログラム (REPLではセッション) の`link`を合わせた
-        // 1つの並び`libraries`から解決して得たもので、同じ記号はどの宣言でも同じアドレスである。橋渡しはその宣言の
-        // `c_signature()`で引いたものである。ライブラリの記号は宣言が境目として保証し
+        // SAFETY: 呼ばれる関数とdtorは、組にした宣言の記号を、プログラムの`link`を合わせた1つの並び`libraries`か、
+        // REPLでは前の入力がそこから解決したアドレス (`session`) から得たもので、同じ記号はどの宣言でも同じアドレス
+        // である。橋渡しはその宣言の`c_signature()`で引いたものである。ライブラリの記号は宣言が境目として保証し
         // (docs/spec/declarations.mdの「宣言する側の約束」)、登録した記号は`with_symbols`の呼び手が保証する。
         // 橋渡しのコードもライブラリもプロセスの間外さない (docs/spec/native.mdの「橋渡しの関数」、
         // docs/spec/native.mdの「ライブラリと記号」)
         Ok(unsafe { Linked::new(calls, dtors) })
     }
 
-    /// 記号`symbol`を、登録した記号、プログラムのライブラリ`libraries`、プロセスの範囲の順に引く。Cの記号の
-    /// 名前空間はプログラムに1つなので、同じ記号はどの宣言からも同じアドレスになる (docs/spec/native.mdの
-    /// 「ライブラリと記号」)。
+    /// 記号`symbol`を、登録した記号、セッションでつないだ記号`session`、プログラムのライブラリ`libraries`、
+    /// プロセスの範囲の順に引く。Cの記号の名前空間はプログラム (REPLではセッション) に1つなので、同じ記号はどの宣言
+    /// からも同じアドレスになる (docs/spec/native.mdの「ライブラリと記号」)。
     fn resolve(
         &mut self,
         os: Os,
         symbol: &str,
         libraries: &[CLibrary],
+        session: &SessionSymbols,
     ) -> Result<*const (), LinkError> {
         if let Some(Address(address)) = self.symbols.get(symbol) {
+            return Ok(*address);
+        }
+        if let Some(Address(address)) = session.0.get(symbol) {
             return Ok(*address);
         }
         // 動いている OS のライブラリは、記号がどこにあってもすべて開けなければならない
