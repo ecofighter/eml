@@ -1,0 +1,6 @@
+# 実行系のライブラリを組む設定。nix/runtime.shが`--config .cargo/rtlib.toml`で渡したときだけ読まれる。Windowsでは
+# VCのruntimeを静的につなぎ、UCRTは`ucrtbase.dll`のままにする。manifestの最後の2行がUCRTの静的な版を外し、
+# 動的な版をつなぐ。組んだアプリはVisual C++の再頒布可能パッケージを要らない
+# (docs/implementation/distribution.mdの「配布物の配置」)
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

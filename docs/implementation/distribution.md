@@ -10,7 +10,7 @@
 |---|---|
 | macOS | なし。AppKitとFoundationはOSの一部である |
 | Linux | `nix build`で組んだ`eml`はNixのclosureにQt 6を持ち、`wrapQtAppsHook`が作るラッパーがQtのプラグインの場所を置くので、ほかに要らない。Nixを使わないときは、`libQt6Core.so.6`、`libQt6Gui.so.6`、`libQt6Widgets.so.6`、ディストリビューションのQtのプラットフォームプラグイン (`qt6-qpa-plugins`など)、X11かWaylandの画面 (`DISPLAY`か`WAYLAND_DISPLAY`) |
-| Windows | Windows 11 (build 22000以降)、利用者がMicrosoftから入れたWindows App SDK 2のruntime、Visual C++の再頒布可能パッケージ |
+| Windows | Windows 11 (build 22000以降)、利用者がMicrosoftから入れたWindows App SDK 2のruntime。`eml`自身は、Visual C++の再頒布可能パッケージも要る (`eml build`で組んだアプリは要らない。下の「配布物の配置」) |
 
 - `gui-native`を足して組んだ`eml`のLinux版は、Qtを起動のときに読み込むので、GUIを使わないプログラムを動かすときもQtのライブラリが要る。Windowsは、プログラムが初めてGUIを求めたときに、Windows App SDKのruntimeをその場で探す。macOSはAppKitを起動のときにつなぐ
 - `gui-native`なしで組んだ`eml`は、上の表のGUIのtoolkitの項目を要らない。nativeのbackendを持たず、`--gui stub`と同じく画面を開かないからである ([標準ライブラリ](../spec/stdlib.md) の「`Std.Gui`」)
@@ -65,8 +65,49 @@ emlはMicrosoftのファイルを何も配らない。bootstrapのDLLも、`.win
 `eml build`はまだない。AOTの出力に課す規則は [ネイティブ化の設計](../future/native.md) の「AOT と配布」にあり、ここには、その規則のうちライセンスと配る人の義務につながるものだけを挙げる。実装した振る舞いでなく、`eml build`を作るときに守る設計である。
 
 - GUIを使うプログラムは`eml build --profile gui`で組む。プロファイルは`console` (既定) と`gui`で、リンクする実行系の静的ライブラリの変種の`gui`の軸を決める。`tls`の軸は、モジュールのグラフに`Std.Tls`が (直接か`Std.Http`を通して) あるかで決まる。`console`で`Std.Gui`をimportするプログラムを組むと、リンクの前に失敗する
-- リンクするGUIのライブラリとCのruntimeは、既定で動的にする。Qt 6は利用者のシステムのQtで、上の「Qtを配る規則」の2つ目の場合になる。Windows App SDKはリンクの時に名指さず、実行のときにbootstrapで探す
+- リンクするGUIのライブラリは、動的につなぐ。WindowsのCのruntimeは、VCのruntimeを静的に、UCRTを動的につなぐ (下の「配布物の配置」)。Qt 6は利用者のシステムのQtで、上の「Qtを配る規則」の2つ目の場合になる。Windows App SDKはリンクの時に名指さず、実行のときにbootstrapで探す
 - 実行系の静的ライブラリは、成果物のcrate `eml_rtlib`が4つの変種 (`base`、`tls`、`gui`、`tls+gui`) に組み、emlは変種ごとに通知のファイルを1つ並べて配る。ファイルの組み立ては下の「他者のクレートのライセンス」にある。出力を配るときは、`eml build`がリンクした変種の通知を`THIRD-PARTY-LICENSES-runtime.md`として出力の隣にコピーする。出力を配り直すときは、このファイルも一緒に配る
+
+## 配布物の配置
+
+実行系のライブラリは、`bin/eml`から見た`../lib/eml/runtime`に、変種ごとのディレクトリを持つ。
+
+```
+bin/eml[.exe]
+lib/eml/runtime/<変種>/manifest
+lib/eml/runtime/<変種>/THIRD-PARTY-LICENSES-runtime.md
+lib/eml/runtime/<変種>/libeml_rtlib.a (Windowsではeml_rtlib.lib)
+```
+
+`eml build`がこのディレクトリをどう探すかと、manifestの形は、[ビルド](../spec/build.md)の「実行系のディレクトリ」と「manifest」にある。チェックアウトでは`bash nix/runtime.sh`が`target/lib/eml/runtime`に書く。`target/debug/eml`と`target/release/eml`から見た`../lib/eml/runtime`がここなので、環境変数は要らない。プロファイル用のビルドの`target/prof/release/eml`からは見つからないので、リポジトリの根から`EML_RUNTIME_DIR="$PWD/target/lib/eml/runtime"`を渡す。値はそのままのパスとして読むので、相対のパスは作業ディレクトリから見たものになる。
+
+`nix/runtime.sh [--prof] [DIR]`は、実行系のライブラリを組んで実行系のディレクトリに置く唯一のスクリプトで、ライブラリを組むcargoのコマンドを持つ唯一のファイルである。インストールするライブラリも、リンクするライブラリも、テストが読むライブラリも、このコマンドで組む。`nix/variants.sh`の表の変種ごとに、次のコマンドを流す。
+
+```
+cargo rustc --locked -p eml_rtlib --profile rtlib --config .cargo/rtlib.toml --target-dir target/rtlib --features "<feature>" -- --print native-static-libs
+```
+
+- profile `rtlib`は、ルートの`Cargo.toml`にある。fat LTO、codegen unitが1つ、opt-level 3、`panic = "unwind"`である。`target-cpu`は立てず、各targetのrustcの既定のCPUに向けて組む。macOSのデプロイの対象は、スクリプトが立てる`MACOSX_DEPLOYMENT_TARGET=11.0`である
+- `base`の行は`--features ""`で、featureのないビルドになる
+- 変種ごとに、`DIR/<変種>/`に3つのファイルを書く。アーカイブは`target/rtlib/rtlib/`からコピーする。manifestの`abi`の値は、ソースでなく組んだアーカイブから取る。アーカイブの中で`eml_abi_`に16桁の16進が続く記号がちょうど1つでなければ、止まる。通知は`licenses/runtime/<変種>.md`のコピーである (下の「他者のクレートのライセンス」)
+- `--prof`は、`--config .cargo/prof.toml`を足し、置き場所を`target/rtlib-prof`にして、4つの変種をすべて組む。DIRの既定は`target/lib/eml/runtime-prof`である。これはプロファイル用の双子で、チェックアウトの中にだけ置き、配布物には入れない。プロファイル用のビルドはunixの3つのtargetにしかないので、Windowsでは`error: the profiling build is unix-only`を出して2で終わる
+- スクリプトはアーカイブの記号を確かめない
+- 組み方は、このスクリプトとそれが渡す設定のファイルだけで決める。そのため、環境変数`RUSTFLAGS`、`CARGO_ENCODED_RUSTFLAGS`、`CARGO_BUILD_RUSTFLAGS`、`CARGO_BUILD_TARGET`のどれかが立っていれば、スクリプトはその名前を出して止まる。はじめの2つは設定のファイルのrustflagsを置き換え、Windowsの`+crt-static`や双子の`--cfg eml_prof`を黙って消す。3つ目は設定のファイルにないフラグを足し、4つ目はアーカイブの置き場所を変える。`CARGO_TARGET_<三つ組>_RUSTFLAGS`は設定のファイルのフラグに足されるだけなので、止めない。開発シェルは、これでリンカの選び方を立てている。組んだ後にアーカイブがなければ、そのパスを出して止まる
+
+manifestの`link`の行は、そのコマンドの出力の`note: native-static-libs:`の行から作る。cargoはライブラリを組み直さないときもこの行を出し直すので、前のビルドを消さなくてよい。この行が1つでなければ、スクリプトは止まる。macOSとWindowsでは、rustcの引数を1つずつ、そのまま1行にする。frameworkは`-framework`とその名前の2行になる。Linuxでは、どの引数も次の表で置き換える。表にない引数が出たら、スクリプトは止まり、人がその引数を分類して表に足す。
+
+| rustcの引数 | manifest |
+|---|---|
+| `-lgcc_s -lutil -lrt -lpthread -lm -ldl -lc` | そのまま |
+| `-lQt6Widgets`、`-lQt6Gui`、`-lQt6Core` | `-l:libQt6Widgets.so.6`、`-l:libQt6Gui.so.6`、`-l:libQt6Core.so.6` |
+| `-lstdc++` | `-l:libstdc++.so.6` |
+| `-lGLX`、`-lOpenGL`、`-lGL`、`-lEGL` | 落とす |
+
+rustcの`-lQt6Widgets`は、開発用のパッケージが入れる`libQt6Widgets.so`を探す。利用者の機械には実行用のパッケージしかないことがあるので、Qtとlibstdc++はsonameで名指す。`cc`のドライバは、既定のライブラリのディレクトリか`LIBRARY_PATH`からそのファイルを見つける。どのディストリビューションのQtの実行用のパッケージも、既定のディレクトリに入れる。GLのライブラリはQt自身の依存で、リンカがQtの`DT_NEEDED`からsonameで解くので、落とす。Nixのシェルでは、`cc`のラッパーがシェルの`qt6.qtbase`の`-L`とRUNPATHを足す。emlはrpathを書かない。macOSのframeworkはパスが要らず、`cc`のドライバが使うSDKから見つかる。Windowsはライブラリの行にGUIのライブラリを名指さない。WinUIは実行のときにつなぎ、システムのDLLは`raw-dylib`でつなぐからである。
+
+WindowsのCのruntimeは、VCのruntimeを静的に、UCRTを動的につなぐ。`.cargo/rtlib.toml`が`x86_64-pc-windows-msvc`に`-C target-feature=+crt-static`を立て、スクリプトはWindowsのどのmanifestの最後にも`link /NODEFAULTLIB:libucrt.lib`と`link ucrt.lib`の2行を足す。この2行がUCRTの静的な版を外し、`ucrtbase.dll`の版をつなぐ。そのため組んだアプリは、Visual C++の再頒布可能パッケージを要らない。アプリが呼ぶDLLと共有するCのruntimeは、OSのものになる。アーカイブが持つのは`/DEFAULTLIB`の指示だけで、Cのruntimeのobjectは、リンクのときにリンカが利用者のBuild Toolsから取る。だからemlはMicrosoftのコードを配らない。`eml`のバイナリは既定のCのruntimeのままである。
+
+実行系のコード (`eml_runtime`とその依存) を変えたら、`bash nix/runtime.sh`で組み直す。ABIの識別子が変われば、`eml build`はmanifestの`abi`で止まる。識別子が同じで中のコードだけが古いライブラリは、見分けられない。
 
 ## 他者のクレートのライセンス
 
