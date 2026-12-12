@@ -57,7 +57,8 @@ if [ "$prof" = 1 ] && [ "$os" = windows ]; then
   exit 2
 fi
 
-# 組み方はこのスクリプトと、それが渡す設定のファイルだけで決める。`RUSTFLAGS`と`CARGO_ENCODED_RUSTFLAGS`は設定のファイルの
+# 組み方を環境変数で変えさせない。上のディレクトリや`$CARGO_HOME`のcargoの設定ファイルは確かめない。それらは
+# ABIの識別子の外にある (docs/spec/native.mdの「ABIの識別子」)。`RUSTFLAGS`と`CARGO_ENCODED_RUSTFLAGS`は設定のファイルの
 # rustflagsを置き換えるので、Windowsの`+crt-static`や双子の`--cfg eml_prof`が黙って消える。`CARGO_BUILD_RUSTFLAGS`は
 # 設定のファイルにないフラグを足し、`CARGO_BUILD_TARGET`はアーカイブの置き場所を変える。消して組むと呼んだ人の
 # 求めたものと違うものができるので、止める。`CARGO_TARGET_<三つ組>_RUSTFLAGS`は設定のファイルのフラグに足されるだけで、

@@ -39,6 +39,21 @@ case "$prefix" in
   *) prefix="$PWD/$prefix" ;;
 esac
 
+# 前に組んだものが残らないように、PREFIXは空か、まだないものでなければならない
+if [ -d "$prefix" ] && [ -n "$(find "$prefix" -mindepth 1 -print -quit)" ]; then
+  echo "dist: ${prefix}が空でない" >&2
+  exit 1
+fi
+
+# `nix/runtime.sh`が断る環境変数を、長い`eml`のビルドの前に断る。`RUSTFLAGS`などは`eml`の組み方も変え、
+# `CARGO_BUILD_TARGET`はバイナリの置き場所を変える
+for var in RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS CARGO_BUILD_TARGET; do
+  if [ -n "${!var+set}" ]; then
+    echo "dist: 環境変数${var}が立っている。組み方を変えるので、外してから流す" >&2
+    exit 1
+  fi
+done
+
 cd "$(dirname "$0")/.."
 
 export MACOSX_DEPLOYMENT_TARGET=11.0

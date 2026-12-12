@@ -117,15 +117,35 @@
           shellHook = ''
             export CARGO_HOME="''${XDG_CACHE_HOME:-$HOME/.cache}/eml-cargo-home"
           '';
-          # パッケージの組み立ては`nix/dist.sh`を1回呼ぶだけである
+          # パッケージの`eml`のfeature。`nix/dist.sh`が組む`eml`と、nixpkgsのcargoのhookがテストする`eml`は、
+          # このfeatureで揃える
+          features = "gui-native";
+          # パッケージのソース。`target/`と`result*`を除くので、`path:`のflakeで組んでも、sandboxは古い成果物を
+          # 持たない新しいtargetのディレクトリで組む (docs/spec/native.mdの「ABIの識別子」)
+          src = pkgs.lib.cleanSourceWith {
+            src = ./.;
+            filter =
+              path: _type:
+              let
+                rel = pkgs.lib.removePrefix (toString ./. + "/") (toString path);
+              in
+              rel != "target" && builtins.match "result.*" rel == null;
+          };
+          # パッケージの組み立ては`nix/dist.sh`を1回呼ぶだけである。続けて、置いた実行系のライブラリのハッシュを
+          # 控え、入れた後の検査が、fixupPhaseを経てもバイトが`nix/runtime.sh`の書いたままであることを確かめる
           dist = flags: ''
             runHook preBuild
             bash nix/dist.sh ${flags} "$out"
+            (cd "$out" && find lib/eml/runtime -type f | LC_ALL=C sort | xargs sha256sum) >"$NIX_BUILD_TOP/runtime.sha256"
             runHook postBuild
+          '';
+          keepsRuntime = ''
+            (cd "$out" && sha256sum --check --quiet "$NIX_BUILD_TOP/runtime.sha256")
           '';
           # 入れた`eml`でhello worldを組んで動かす。ラッパーを通す呼び出しと、`$TMPDIR`に置いたシンボリックリンクを
           # 通す呼び出しの両方で、`eml`が`bin/`の隣の`lib/eml/runtime`を見つけることを確かめる
-          # (docs/spec/build.mdの「実行系のディレクトリ」)
+          # (docs/spec/build.mdの「実行系のディレクトリ」)。Linuxではリンクの先がラッパーで、ラッパーは`.eml-wrapped`を
+          # 絶対のパスで動かすので、2つ目は`nix profile`のシンボリックリンクを写したものである
           buildsHello = ''
             printf 'main : Unit -> <IO> Unit\nmain () = println "hello"\n' >"$TMPDIR/hello.em"
             $out/bin/eml build -o "$TMPDIR/hello" "$TMPDIR/hello.em"
@@ -141,7 +161,7 @@
             eml = rustPlatform.buildRustPackage {
               pname = "eml";
               version = (pkgs.lib.importTOML ./Cargo.toml).workspace.package.version;
-              src = ./.;
+              inherit src;
               cargoLock = {
                 lockFile = ./Cargo.lock;
               };
@@ -149,13 +169,15 @@
               # (docs/implementation/distribution.mdの「配布物の配置」)。sandboxは新しいtargetのディレクトリで組むので、
               # ABIの識別子は組んだコードのソースを表す (docs/spec/native.mdの「ABIの識別子」)。
               # テストはnixpkgsのcargoのhookがreleaseで流す
-              buildPhase = dist "--features gui-native";
+              buildPhase = dist "--features ${features}";
               installPhase = ''
                 runHook preInstall
                 runHook postInstall
               '';
-              # テストのfeatureもこれから決まる
-              buildFeatures = [ "gui-native" ];
+              buildFeatures = [ features ];
+              # fixupPhaseのstripは`bin`だけにかける。`lib/eml/runtime`のアーカイブは`nix/runtime.sh`が書いたバイトのまま
+              # 置く (docs/implementation/distribution.mdの「配布物の配置」)
+              stripDebugList = [ "bin" ];
               # Qt 6はシステムのライブラリとして動的にリンクする (docs/implementation/distribution.md)
               nativeBuildInputs = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
                 pkgs.pkg-config
@@ -172,6 +194,7 @@
               doInstallCheck = true;
               installCheckPhase = ''
                 runHook preInstallCheck
+                ${keepsRuntime}
                 ${buildsHello}
                 runHook postInstallCheck
               '';
@@ -188,13 +211,14 @@
             # 実行系のライブラリは既定のものを置くので、この`eml build`が組むアプリは記録しない
             eml-prof = eml.overrideAttrs (old: {
               pname = "eml-prof";
-              buildPhase = dist "--prof --features gui-native";
+              buildPhase = dist "--prof --features ${features}";
               doCheck = false;
               # 入れたバイナリで1回記録し、記録できるビルドであることを確かめる。既定のビルドの`--prof`は使い方の誤りで、
               # 2で終わる (docs/spec/profile.mdの「コマンド」)
               doInstallCheck = true;
               installCheckPhase = ''
                 runHook preInstallCheck
+                ${keepsRuntime}
                 $out/bin/eml run --gui stub --load-only --prof "$TMPDIR/p.prof" bench/fib.em
                 test -s "$TMPDIR/p.prof"
                 runHook postInstallCheck

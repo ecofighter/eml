@@ -70,7 +70,7 @@ emlはMicrosoftのファイルを何も配らない。bootstrapのDLLも、`.win
 
 ## 配布物の配置
 
-実行系のライブラリは、`bin/eml`から見た`../lib/eml/runtime`に、変種ごとのディレクトリを持つ。配布物の形は、Nixのパッケージの`$out`でも、チェックアウトのtargetのディレクトリでも同じである。
+実行系のライブラリは、`bin/eml`から見た`../lib/eml/runtime`に、変種ごとのディレクトリを持つ。Nixのパッケージの`$out`でも、チェックアウトのtargetのディレクトリでも、`eml`のバイナリを正規化したパスの親から見た`../lib/eml/runtime`が実行系のディレクトリである。下の木はリリースの配布物の形で、Nixのパッケージでは、Linuxの`bin/eml`がラッパーになり、`bin/.eml-wrapped`が加わる。
 
 ```
 bin/eml[.exe]
@@ -109,13 +109,13 @@ rustcの`-lQt6Widgets`は、開発用のパッケージが入れる`libQt6Widget
 
 WindowsのCのruntimeは、VCのruntimeを静的に、UCRTを動的につなぐ。`.cargo/rtlib.toml`が`x86_64-pc-windows-msvc`に`-C target-feature=+crt-static`を立て、スクリプトはWindowsのどのmanifestの最後にも`link /NODEFAULTLIB:libucrt.lib`と`link ucrt.lib`の2行を足す。この2行がUCRTの静的な版を外し、`ucrtbase.dll`の版をつなぐ。そのため組んだアプリは、Visual C++の再頒布可能パッケージを要らない。アプリが呼ぶDLLと共有するCのruntimeは、OSのものになる。アーカイブが持つのは`/DEFAULTLIB`の指示だけで、Cのruntimeのobjectは、リンクのときにリンカが利用者のBuild Toolsから取る。だからemlはMicrosoftのコードを配らない。`eml`のバイナリは既定のCのruntimeのままである。
 
-実行系の閉包のcrateのファイル (直下の`tests`、`examples`、`benches`の外)、ルートの`Cargo.toml`、`Cargo.lock`のどれかを変えたら、`bash nix/runtime.sh`で組み直す。ABIの識別子の後半はこれらのソースの要約なので、古いライブラリには`eml build`がmanifestの`abi`で止まり、組み直すまでアプリを組まない ([ネイティブの実行系](../spec/native.md)の「ABIの識別子」)。識別子は、ほかのソースから組んだライブラリを断るが、プロファイル用の双子と既定のライブラリは見分けない。配る`eml`と実行系のディレクトリは、新しいチェックアウトか新しいtargetのディレクトリで組む。残したtargetのディレクトリの下では、更新時刻の古いファイルに入れ替えると、識別子が組んだコードのソースを表さないことがあるためである。`nix build`のsandboxは、いつも新しいtargetのディレクトリで組む。
+実行系の閉包のcrateのファイル (直下の`tests`、`examples`、`benches`の外)、ルートの`Cargo.toml`、`Cargo.lock`のどれかを変えたら、`bash nix/runtime.sh`で組み直す。ABIの識別子の後半はこれらのソースの要約なので、古いライブラリには`eml build`がmanifestの`abi`で止まり、組み直すまでアプリを組まない ([ネイティブの実行系](../spec/native.md)の「ABIの識別子」)。識別子は、ほかのソースから組んだライブラリを断るが、プロファイル用の双子と既定のライブラリは見分けない。配る`eml`と実行系のディレクトリは、新しいチェックアウトか新しいtargetのディレクトリで組む。残したtargetのディレクトリの下では、更新時刻の古いファイルに入れ替えると、識別子が組んだコードのソースを表さないことがあるためである。`nix build`のsandboxは、いつも新しいtargetのディレクトリで組む。flakeはパッケージのソースから`target/`と`result*`を除くからである。
 
 `nix/dist.sh [--features F] [--prof] PREFIX`は、配布物を組み立てる唯一のスクリプトである。`MACOSX_DEPLOYMENT_TARGET=11.0`を立て、`cargo build --release --locked -p eml_cli`で組んだ`eml`を`PREFIX/bin`に置く。続けて`nix/runtime.sh PREFIX/lib/eml/runtime`で既定の実行系のライブラリを置き、`share/doc/eml/`に4つのファイルを置く (上の「Qtを配る規則」)。`--features`の値は、`eml`のビルドにだけ渡す。`--prof`を付けると、`--config .cargo/prof.toml --target-dir target/prof`でプロファイル用のビルドの`eml`を組む。このときも置くライブラリは既定のもので、スクリプトは`runtime.sh --prof`を呼ばない。双子と既定のライブラリはABIの識別子が同じなので、プロファイル用の`eml`の`eml build`は既定のライブラリをリンクし、組んだアプリはプロファイルを記録しない。どの配布物にも`runtime-prof`はない。
 
-Nixのパッケージ`eml`は`nix/dist.sh --features gui-native $out`で、`eml-prof`は`nix/dist.sh --prof --features gui-native $out`で組む。バージョンは、ルートの`Cargo.toml`の`workspace.package.version`から取る。`eml`のパッケージのテストは、nixpkgsのcargoのhookがreleaseのprofileで流す。入れた後の検査では、入れた`eml`の`eml build`でhello worldを組み、組んだアプリを動かして出力を確かめる。この検査は、`wrapQtAppsHook`のラッパーを通す呼び出しと、`$TMPDIR`に置いた`$out/bin/eml`へのシンボリックリンクを通す呼び出しの両方で行う。どちらでも、`current_exe`を正規化したパスの親は`$out/bin`になるので、ラッパーは`EML_RUNTIME_DIR`を立てない。`eml-prof`の検査は、記録を1回取るものだけである ([コンパイラの構成](architecture.md)の「リポジトリ」)。
+Nixのパッケージ`eml`は`nix/dist.sh --features gui-native $out`で、`eml-prof`は`nix/dist.sh --prof --features gui-native $out`で組む。バージョンは、ルートの`Cargo.toml`の`workspace.package.version`から取る。2つのパッケージのfeatureは、`flake.nix`の1つの変数で決める。fixupPhaseのstripは`bin`だけにかけるので、`lib/eml/runtime`のアーカイブは`nix/runtime.sh`が書いたバイトのまま残る。入れた後の検査は、まずそのことをハッシュで確かめる。`eml`のパッケージのテストは、nixpkgsのcargoのhookがreleaseのprofileで流す。入れた後の検査では、入れた`eml`の`eml build`でhello worldを組み、組んだアプリを動かして出力を確かめる。この検査は、`wrapQtAppsHook`のラッパーを通す呼び出しと、`$TMPDIR`に置いた`$out/bin/eml`へのシンボリックリンクを通す呼び出しの両方で行う。どちらでも、`current_exe`を正規化したパスの親は`$out/bin`になるので、ラッパーは`EML_RUNTIME_DIR`を立てない。`eml-prof`の検査は、記録を1回取るものだけである ([コンパイラの構成](architecture.md)の「リポジトリ」)。
 
-Nixで組んだ`eml`は、`PATH`にある`cc`でリンクする。NixOSでは、`cc`のあるシェル (`gui`のプロファイルではさらに`qt6.qtbase`のあるシェル) で`eml build`を流す。devShellや`nix build`の中の`cc`のラッパーでリンクしたアプリは、ELFのインタプリタがNixのstoreのパスになるので、ほかの機械に配るものとしては扱わない
+Nixで組んだ`eml`は、`PATH`にある`cc`でリンクする。NixOSでは、`cc`のあるシェル (`gui`のプロファイルではさらに`qt6.qtbase`のあるシェル) で`eml build`を流す。Nixのパッケージの実行系のライブラリは、nixpkgsのglibcに向けて組んである。たとえば`tls`の変種は`__isoc23_strtol`を参照し、これはglibc 2.38以降にしかない。そのため、NixOSでない機械でglibcがそれより古いときは、Nixで入れた`eml`ではアプリをリンクできないことがある。そのときはリリースの配布物を使う。devShellや`nix build`の中の`cc`のラッパーでリンクしたアプリは、ELFのインタプリタがNixのstoreのパスになるので、ほかの機械に配るものとしては扱わない
 
 ## 他者のクレートのライセンス
 

@@ -672,6 +672,7 @@ Each block lists: the decisions it carries, the docs it writes in the same commi
   - `nix build .#eml-prof -o result-prof` passes.
   - `find -L result \( -name 'libQt6*' -o -name 'runtime-prof' \) | wc -l` prints 0.
   - CI `nix-build` is green.
+- Applied (NA-30 review): beyond D-S3-21's "gains only D-S3-16's install check", job `nix-build`'s file check also covers `result-prof` and refuses `runtime-prof` (G-S3-10's "no distribution contains `runtime-prof`", checked on both packages). The flake keeps `lib/eml/runtime` out of the fixupPhase strip (`stripDebugList = [ "bin" ]`) and both install checks compare the archives' hashes with what `dist.sh` installed; its `src` drops `target/` and `result*`; dist.sh refuses runtime.sh's four variables and a non-empty PREFIX up front.
 
 **NA-31 = build.md S3-U8b.**
 - Carries: D-S3-22; D-S3-23 per K-E; the texts of A5, A7, A8 and A9; G-S3-12. `nix/dist-check.sh` takes the variant directories from `nix/variants.sh`.
