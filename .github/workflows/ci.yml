@@ -384,11 +384,12 @@ jobs:
         run: |
           nix build -L .#eml-prof -o result-prof
           test "$(nix develop .#base -c objdump -d --no-show-raw-insn result-prof/bin/.eml-wrapped | grep -c 'mov    %rsp,%rbp')" -ge 15000
-      # Qtは動的にリンクし、配るものにQtとWindows App SDKのファイルを含めない (docs/implementation/distribution.md)
+      # Qtは動的にリンクし、配るものにQtとWindows App SDKのファイルと、実行系のライブラリのプロファイル用の双子を含めない
+      # (docs/implementation/distribution.md)
       - name: nix build links Qt dynamically
         run: |
           readelf -d result/bin/.eml-wrapped | grep -q 'libQt6Widgets.so.6'
-          test "$(find -L result \( -name 'libQt6*' -o -name '*.dll' -o -name '*.msix' \) | wc -l)" -eq 0
+          test "$(find -L result result-prof \( -name 'libQt6*' -o -name '*.dll' -o -name '*.msix' -o -name 'runtime-prof' \) | wc -l)" -eq 0
 
   fmt:
     runs-on: ubuntu-24.04

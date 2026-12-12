@@ -117,20 +117,44 @@
           shellHook = ''
             export CARGO_HOME="''${XDG_CACHE_HOME:-$HOME/.cache}/eml-cargo-home"
           '';
+          # パッケージの組み立ては`nix/dist.sh`を1回呼ぶだけである
+          dist = flags: ''
+            runHook preBuild
+            bash nix/dist.sh ${flags} "$out"
+            runHook postBuild
+          '';
+          # 入れた`eml`でhello worldを組んで動かす。ラッパーを通す呼び出しと、`$TMPDIR`に置いたシンボリックリンクを
+          # 通す呼び出しの両方で、`eml`が`bin/`の隣の`lib/eml/runtime`を見つけることを確かめる
+          # (docs/spec/build.mdの「実行系のディレクトリ」)
+          buildsHello = ''
+            printf 'main : Unit -> <IO> Unit\nmain () = println "hello"\n' >"$TMPDIR/hello.em"
+            $out/bin/eml build -o "$TMPDIR/hello" "$TMPDIR/hello.em"
+            test "$("$TMPDIR/hello")" = hello
+            mkdir "$TMPDIR/link"
+            ln -s $out/bin/eml "$TMPDIR/link/eml"
+            "$TMPDIR/link/eml" build -o "$TMPDIR/hello2" "$TMPDIR/hello.em"
+            test "$("$TMPDIR/hello2")" = hello
+          '';
         in
         {
           packages = rec {
             eml = rustPlatform.buildRustPackage {
               pname = "eml";
-              version = "0.0.0";
+              version = (pkgs.lib.importTOML ./Cargo.toml).workspace.package.version;
               src = ./.;
               cargoLock = {
                 lockFile = ./Cargo.lock;
               };
-              cargoBuildFlags = [
-                "-p"
-                "eml_cli"
-              ];
+              # 配布物は`nix/dist.sh`だけが組み立てる。`eml`と実行系のライブラリを組み、`$out`に置く
+              # (docs/implementation/distribution.mdの「配布物の配置」)。sandboxは新しいtargetのディレクトリで組むので、
+              # ABIの識別子は組んだコードのソースを表す (docs/spec/native.mdの「ABIの識別子」)。
+              # テストはnixpkgsのcargoのhookがreleaseで流す
+              buildPhase = dist "--features gui-native";
+              installPhase = ''
+                runHook preInstall
+                runHook postInstall
+              '';
+              # テストのfeatureもこれから決まる
               buildFeatures = [ "gui-native" ];
               # Qt 6はシステムのライブラリとして動的にリンクする (docs/implementation/distribution.md)
               nativeBuildInputs = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
@@ -145,27 +169,26 @@
                 "--skip"
                 "cli::a_script_with_a_shebang_runs_directly"
               ];
-              # 他者のcrateのライセンスの全文と、Qtが求めるGNU GPLとLGPLの全文をバイナリと一緒に配る
-              # (docs/implementation/architecture.mdの「外部 crate」)
-              postInstall = ''
-                install -Dm644 -t $out/share/doc/eml LICENSE.txt THIRD-PARTY-LICENSES.md licenses/GPL-3.0.txt licenses/LGPL-3.0.txt
+              doInstallCheck = true;
+              installCheckPhase = ''
+                runHook preInstallCheck
+                ${buildsHello}
+                runHook postInstallCheck
               '';
               # nixpkgsのcargoのhookは、既定でaws-lc-sysなどにシステムのライブラリを求めさせる。devShellの`cargo build`と
               # 同じく、rustlsの暗号の実装はcrateが組むAWS-LCを使い、バイナリに入れる
               dontCargoUseSystemLibs = true;
-              env = systemLinker;
+              env = systemLinker // {
+                CARGO_NET_OFFLINE = "true";
+              };
               meta.license = pkgs.lib.licenses.mit;
             };
             # プロファイル用のビルドの`eml`。設定ファイルが`cfg(eml_prof)`とフレームポインタの保持を組にして立てる
             # (docs/implementation/architecture.mdの「リポジトリ」)。そのテストはCIの`prof`のジョブが流すので、ここでは流さない。
-            # 設定ファイルはstoreの絶対パスで渡す。cargo-auditableがcrateのディレクトリから`cargo metadata`を呼ぶので、
-            # 相対パスでは見つからず、`KEY=VALUE`の形の指定として読まれて落ちる
+            # 実行系のライブラリは既定のものを置くので、この`eml build`が組むアプリは記録しない
             eml-prof = eml.overrideAttrs (old: {
               pname = "eml-prof";
-              cargoBuildFlags = old.cargoBuildFlags ++ [
-                "--config"
-                "${./.cargo/prof.toml}"
-              ];
+              buildPhase = dist "--prof --features gui-native";
               doCheck = false;
               # 入れたバイナリで1回記録し、記録できるビルドであることを確かめる。既定のビルドの`--prof`は使い方の誤りで、
               # 2で終わる (docs/spec/profile.mdの「コマンド」)

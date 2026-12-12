@@ -29,7 +29,7 @@ nativeのbackendはfeature `gui-native`が足し、既定のビルドはGUIのto
 
 Qtは、`eml`でも、これから作るネイティブの出力でも、LGPL-3.0に従って動的にだけつなぐ。静的にリンクすると、利用者がQtを差し替えて結び直せるようにする義務が配る側に生じ、守るのも確かめるのも重くなるため採らない。
 
-emlの配布物は、次の4つを`share/doc/eml/`に入れる。`nix build`が置く。
+emlの配布物は、次の4つを`share/doc/eml/`に入れる。`nix/dist.sh`が置く (下の「配布物の配置」)。
 
 - `LICENSE.txt`: emlのライセンス (MIT)
 - `THIRD-PARTY-LICENSES.md`: バイナリに入る他者のクレートとRustの標準ライブラリの一覧と全文に、クレートでないGUIのtoolkitを書く「System libraries」の節が続く。`nix/third-party-licenses.sh`が生成するので手では直さない (下の「他者のクレートのライセンス」)
@@ -70,13 +70,14 @@ emlはMicrosoftのファイルを何も配らない。bootstrapのDLLも、`.win
 
 ## 配布物の配置
 
-実行系のライブラリは、`bin/eml`から見た`../lib/eml/runtime`に、変種ごとのディレクトリを持つ。
+実行系のライブラリは、`bin/eml`から見た`../lib/eml/runtime`に、変種ごとのディレクトリを持つ。配布物の形は、Nixのパッケージの`$out`でも、チェックアウトのtargetのディレクトリでも同じである。
 
 ```
 bin/eml[.exe]
 lib/eml/runtime/<変種>/manifest
 lib/eml/runtime/<変種>/THIRD-PARTY-LICENSES-runtime.md
 lib/eml/runtime/<変種>/libeml_rtlib.a (Windowsではeml_rtlib.lib)
+share/doc/eml/LICENSE.txt、THIRD-PARTY-LICENSES.md、GPL-3.0.txt、LGPL-3.0.txt
 ```
 
 `eml build`がこのディレクトリをどう探すかと、manifestの形は、[ビルド](../spec/build.md)の「実行系のディレクトリ」と「manifest」にある。チェックアウトでは`bash nix/runtime.sh`が`target/lib/eml/runtime`に書く。`target/debug/eml`と`target/release/eml`から見た`../lib/eml/runtime`がここなので、環境変数は要らない。プロファイル用のビルドの`target/prof/release/eml`からは見つからないので、リポジトリの根から`EML_RUNTIME_DIR="$PWD/target/lib/eml/runtime"`を渡す。値はそのままのパスとして読むので、相対のパスは作業ディレクトリから見たものになる。
@@ -108,7 +109,13 @@ rustcの`-lQt6Widgets`は、開発用のパッケージが入れる`libQt6Widget
 
 WindowsのCのruntimeは、VCのruntimeを静的に、UCRTを動的につなぐ。`.cargo/rtlib.toml`が`x86_64-pc-windows-msvc`に`-C target-feature=+crt-static`を立て、スクリプトはWindowsのどのmanifestの最後にも`link /NODEFAULTLIB:libucrt.lib`と`link ucrt.lib`の2行を足す。この2行がUCRTの静的な版を外し、`ucrtbase.dll`の版をつなぐ。そのため組んだアプリは、Visual C++の再頒布可能パッケージを要らない。アプリが呼ぶDLLと共有するCのruntimeは、OSのものになる。アーカイブが持つのは`/DEFAULTLIB`の指示だけで、Cのruntimeのobjectは、リンクのときにリンカが利用者のBuild Toolsから取る。だからemlはMicrosoftのコードを配らない。`eml`のバイナリは既定のCのruntimeのままである。
 
-実行系の閉包のcrateのファイル (直下の`tests`、`examples`、`benches`の外)、ルートの`Cargo.toml`、`Cargo.lock`のどれかを変えたら、`bash nix/runtime.sh`で組み直す。ABIの識別子の後半はこれらのソースの要約なので、古いライブラリには`eml build`がmanifestの`abi`で止まり、組み直すまでアプリを組まない ([ネイティブの実行系](../spec/native.md)の「ABIの識別子」)。識別子は、ほかのソースから組んだライブラリを断るが、プロファイル用の双子と既定のライブラリは見分けない。配る`eml`と実行系のディレクトリは、新しいチェックアウトか新しいtargetのディレクトリで組む。残したtargetのディレクトリの下では、更新時刻の古いファイルに入れ替えると、識別子が組んだコードのソースを表さないことがあるためである
+実行系の閉包のcrateのファイル (直下の`tests`、`examples`、`benches`の外)、ルートの`Cargo.toml`、`Cargo.lock`のどれかを変えたら、`bash nix/runtime.sh`で組み直す。ABIの識別子の後半はこれらのソースの要約なので、古いライブラリには`eml build`がmanifestの`abi`で止まり、組み直すまでアプリを組まない ([ネイティブの実行系](../spec/native.md)の「ABIの識別子」)。識別子は、ほかのソースから組んだライブラリを断るが、プロファイル用の双子と既定のライブラリは見分けない。配る`eml`と実行系のディレクトリは、新しいチェックアウトか新しいtargetのディレクトリで組む。残したtargetのディレクトリの下では、更新時刻の古いファイルに入れ替えると、識別子が組んだコードのソースを表さないことがあるためである。`nix build`のsandboxは、いつも新しいtargetのディレクトリで組む。
+
+`nix/dist.sh [--features F] [--prof] PREFIX`は、配布物を組み立てる唯一のスクリプトである。`MACOSX_DEPLOYMENT_TARGET=11.0`を立て、`cargo build --release --locked -p eml_cli`で組んだ`eml`を`PREFIX/bin`に置く。続けて`nix/runtime.sh PREFIX/lib/eml/runtime`で既定の実行系のライブラリを置き、`share/doc/eml/`に4つのファイルを置く (上の「Qtを配る規則」)。`--features`の値は、`eml`のビルドにだけ渡す。`--prof`を付けると、`--config .cargo/prof.toml --target-dir target/prof`でプロファイル用のビルドの`eml`を組む。このときも置くライブラリは既定のもので、スクリプトは`runtime.sh --prof`を呼ばない。双子と既定のライブラリはABIの識別子が同じなので、プロファイル用の`eml`の`eml build`は既定のライブラリをリンクし、組んだアプリはプロファイルを記録しない。どの配布物にも`runtime-prof`はない。
+
+Nixのパッケージ`eml`は`nix/dist.sh --features gui-native $out`で、`eml-prof`は`nix/dist.sh --prof --features gui-native $out`で組む。バージョンは、ルートの`Cargo.toml`の`workspace.package.version`から取る。`eml`のパッケージのテストは、nixpkgsのcargoのhookがreleaseのprofileで流す。入れた後の検査では、入れた`eml`の`eml build`でhello worldを組み、組んだアプリを動かして出力を確かめる。この検査は、`wrapQtAppsHook`のラッパーを通す呼び出しと、`$TMPDIR`に置いた`$out/bin/eml`へのシンボリックリンクを通す呼び出しの両方で行う。どちらでも、`current_exe`を正規化したパスの親は`$out/bin`になるので、ラッパーは`EML_RUNTIME_DIR`を立てない。`eml-prof`の検査は、記録を1回取るものだけである ([コンパイラの構成](architecture.md)の「リポジトリ」)。
+
+Nixで組んだ`eml`は、`PATH`にある`cc`でリンクする。NixOSでは、`cc`のあるシェル (`gui`のプロファイルではさらに`qt6.qtbase`のあるシェル) で`eml build`を流す。devShellや`nix build`の中の`cc`のラッパーでリンクしたアプリは、ELFのインタプリタがNixのstoreのパスになるので、ほかの機械に配るものとしては扱わない
 
 ## 他者のクレートのライセンス
 
