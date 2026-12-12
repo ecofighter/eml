@@ -718,6 +718,21 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 - `l5`: どの変種も`eml_abi_<16桁の16進>_<16桁の16進>`をちょうど1つ定義し、それがこのテストのビルドの`eml_runtime::abi::SYMBOL`と等しい。`eml_x_*`、`eml_rt_*`、`eml_fatal`の名前の集合は、`entries::<Fast>()`の監査でない行の名前の集合と等しい
 - `l6` (unixだけ): 双子の4つのアーカイブで`l1`から`l4`までを確かめる。`l1`では`eml_prof_on_sigprof`をemlの名前に足し、それが定義されていることも求める。ABIの名前も`l5`と同じである。既定のアーカイブは、`eml_prof_on`を含む記号を持たない
 
+`aot::app::p1`から`p13`までは、`crates/eml_cli/tests/aot/`のプログラムを`eml build`で組み、組んだアプリを動かす ([ネイティブの実行系](../spec/native.md)の「アプリの始まり」)。「`eml run`と同じ」は、同じファイル、引数、標準入力、環境で`eml run`を動かしたときと、標準出力、標準エラー、終了コードが等しいことである。`eml run`とアプリに同じパスを渡すので、実行時エラーの位置の行も同じになる。アプリは、組むごとに別の一時ディレクトリ (プロセスIDとプロセスの中の番号で名付ける) に組む。そのため、nextestでも`cargo test -- --ignored`でも、同じプログラムを組むテストどうしが互いのファイルを消さない。子のプロセスの終わりと、`p5`と`p6`の1行目は60秒まで待ち、過ぎたら子を止めて、そこまでの出力を添えて失敗にする。子が終わった後も孫のプロセスがpipeを開いたままなら、5秒で失敗にする。`p12`が時間切れでPowerShellを止めても、PowerShellの始めたアプリは孫のプロセスなので止まらず、Windowsでは一時ディレクトリも消えずに残りうる。
+
+- `p1`: 引数`a`、空の文字列、`é`を変えずにプログラムに渡し、`eml run`と同じ。unixではUTF-8でない1バイト0xFFを足すと、`eml run`と同じく`argument 3 is not valid UTF-8`の実行時エラーで、1で終わる。Windowsでは`é日本`を足しても`eml run`と同じ
+- `p2`: `EML_WORKERS`が`x`のときも`0`のときも、`eml run`と同じく標準出力は空で、2で終わる。`x`の標準エラーは``error: EML_WORKERS: `x` is not a number of workers``である
+- `p3`: `exit 300`は44で、実行時エラーは`runtime error: `の行と1、hello-worldは0で終わる。どれも`eml run`と同じ
+- `p4`: 改行のない`abc`を書いてから実行時エラーで終わるプログラムは、pipeの標準出力にちょうど`abc`を書き、1で終わる
+- `p5` (unixだけ): 100,000行を書くアプリの読み手が、1行目の後でpipeを閉じる。アプリはシグナルで終わらず、終了コードは同じように動かした`eml run`と同じ
+- `p6` (unixだけ): `ready`を読んだ後でSIGINTを送ると130、SIGTERMを送ると143で、どちらも5秒のうちに終わる。Hostは眠る前に標準出力を書き出さないので、プログラムは`ready`の後で`Stdout.flush`を呼ぶ
+- `p7`から`p9`: tail callでない再帰を動かす。`p7`と`p8`の深さは1つの定数`DEEP` (8,000,000) で、フレームが16バイトから64バイトなら、スタックは128 MiBから512 MiBになる。`p7`は`main`の中で成功する。`p8`は`run_on_main`の中で深さの上限に届き、`runtime error: the call depth limit is exceeded`で終わる。macOSの最初のスレッドの64 MiBでも上限に届く深さである。`p9`は`run_on_main`の中の約1 MiBの再帰 (`SHALLOW`、32,768) で、成功する。どれも`eml run`と同じ
+- `p10` (macOSだけ): `LC_MAIN`の`stacksize`が0x4000000である
+- `p10b` (macOSだけ): `run_on_main`の中の深さ500,000の再帰 (約16 MiB) が通る。LinuxとWindowsの8 MiBを超えるので、メインのworkerが最初のスレッドの64 MiBを使えることを確かめる。`eml run`の`runs_a_deep_pinned_task`と同じ深さである
+- `p11` (unixだけ): `sh -c '"$0" "$1" <&- >&- 2>&-'`で標準の記述子を閉じて始めたアプリが0で終わり、引数のファイルには決まった行だけが入る。アプリは標準入力を終わりまで読み、空であることを確かめる。始まりが閉じた番号に`/dev/null`を開かなければ、記述子0は実行系の自己パイプの読む側になり、空の入力として読めない
+- `p12` (Windowsだけ): `gui`のプロファイルで組んだアプリを、PowerShellの`Start-Process -FilePath <exe> -Wait -PassThru`でコンソールも向け先もなしに始めると、`.ExitCode`が7になる。アプリは標準出力に書き、標準入力を終わりまで読んでから`exit 7`を呼ぶ。コンソールのsubsystemのアプリなら新しいコンソールを得てしまうので、始める前に、PEのsubsystemが2 (GUI) であることを確かめる
+- `p13`: `console`のhello-worldは、`aws_lc`、`rustls`、`eml_rt_audit_`を含む記号も、識別子`Checked`と`TestDriver`を名指す記号も持たない。識別子は`l2`と同じ探し方で探す。ELFとMach-Oでは実行ファイルの記号の表を読む。Windowsの実行ファイルは記号の表を持たないので、テストはWindowsでどのアプリも`--link-arg /MAP:…`を付けて組み、リンカに書かせたmapの「Publics by Value」と「Static symbols」の名前の列を読む
+
 ## OS ごとのテスト
 
 テストは macOS、Linux (x86_64 と aarch64)、Windows の3つの OS で流す。Windows で対応する target は `x86_64-pc-windows-msvc` だけで、`x86_64-pc-windows-gnu` (MinGW) は対応せず、流さない。テストは移植できるのが既定である。Windows での違いが処理系の側にあるなら、ソースを直すかテストを移す。

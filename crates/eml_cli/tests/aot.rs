@@ -39,6 +39,21 @@ fn open(dir: &Path, variant: Variant, command: &str) -> Runtime {
         .unwrap_or_else(|error| panic!("{error}\nbuild the runtime libraries with `{command}`"))
 }
 
+/// `name`が識別子`word`を含むか。修飾した名前は、v0もlegacyも識別子の前に長さを10進で書くので、前に数字の
+/// ない`7Checked`を探す。後ろは見ない。v0では次に`h`のような小文字の型の印が続くことがあるためである。
+/// legacyの`$LT$…$GT$`や`..`の中のように長さを書かない形は、前が始まりか`.`か`$`で、後ろが終わりか`.`か`$`の
+/// ものを数える。Windows APIの`SetIsChecked`は、どちらにも当たらない
+fn names_identifier(name: &str, word: &str) -> bool {
+    let prefixed = format!("{}{word}", word.len());
+    let delimiter = |c: Option<char>| c.is_none_or(|c| matches!(c, '.' | '$'));
+    name.match_indices(&prefixed)
+        .any(|(at, _)| !name[..at].ends_with(|c: char| c.is_ascii_digit()))
+        || name.match_indices(word).any(|(at, _)| {
+            delimiter(name[..at].chars().next_back())
+                && delimiter(name[at + word.len()..].chars().next())
+        })
+}
+
 /// ライブラリの記号の検査 L-1..L-6 (docs/spec/native.mdの「実行系のライブラリ」)。
 mod library {
     use std::collections::{BTreeMap, BTreeSet};
@@ -49,7 +64,7 @@ mod library {
     use object::read::coff::{ImportFile, ImportType};
     use object::{BinaryFormat, FileKind, Object, ObjectSymbol, SymbolKind};
 
-    use super::{VARIANTS, open, runtime_root};
+    use super::{VARIANTS, names_identifier, open, runtime_root};
 
     const BUILD: &str = "bash nix/runtime.sh";
 
@@ -374,21 +389,6 @@ mod library {
         );
     }
 
-    /// `name`が識別子`word`を含むか。修飾した名前は、v0もlegacyも識別子の前に長さを10進で書くので、前に数字の
-    /// ない`7Checked`を探す。後ろは見ない。v0では次に`h`のような小文字の型の印が続くことがあるためである。
-    /// legacyの`$LT$…$GT$`や`..`の中のように長さを書かない形は、前が始まりか`.`か`$`で、後ろが終わりか`.`か`$`の
-    /// ものを数える。Windows APIの`SetIsChecked`は、どちらにも当たらない
-    fn names_identifier(name: &str, word: &str) -> bool {
-        let prefixed = format!("{}{word}", word.len());
-        let delimiter = |c: Option<char>| c.is_none_or(|c| matches!(c, '.' | '$'));
-        name.match_indices(&prefixed)
-            .any(|(at, _)| !name[..at].ends_with(|c: char| c.is_ascii_digit()))
-            || name.match_indices(word).any(|(at, _)| {
-                delimiter(name[..at].chars().next_back())
-                    && delimiter(name[at + word.len()..].chars().next())
-            })
-    }
-
     #[test]
     fn identifiers_are_matched_whole() {
         for name in [
@@ -603,5 +603,599 @@ mod library {
                 .collect();
             assert!(found.is_empty(), "L-6 {}: {found:?}", label(&archive));
         }
+    }
+}
+
+/// 組んだアプリの振る舞いの検査 P-1..P-13 (docs/spec/native.mdの「アプリの始まり」)。プログラムは`tests/aot/`にある。
+/// 「`eml run`と同じ」は、同じファイル、引数、標準入力、環境で`eml run`を動かしたときと、標準出力、標準エラー、
+/// 終了コードが等しいことである。
+mod app {
+    use std::io::Read;
+    use std::path::{Path, PathBuf};
+    use std::process::{Child, Command, ExitStatus, Output, Stdio};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use eml_cli::build::Variant;
+
+    use super::{names_identifier, open, runtime_root};
+
+    const BUILD: &str = "bash nix/runtime.sh";
+
+    /// P-7とP-8の再帰の深さ。フレームが16バイトから64バイトなら、スタックは128 MiBから512 MiBになる。64 MiBを
+    /// 超えるので、macOSの最初のスレッドの64 MiBでもP-8は上限に届き、workerの1 GiBの中に収まる。x86_64のLinuxで
+    /// 測ったフレームは32バイトで、P-7はフレームが約134バイトまで、P-8は8バイト以上なら通る
+    const DEEP: &str = "8000000";
+
+    /// P-9の再帰の深さ。フレームが32バイトなら1 MiBで、メインのworkerが使える約4 MiBに収まる
+    const SHALLOW: &str = "32768";
+
+    /// P-10bの再帰の深さ。フレームが32バイトなら約16 MiBで、LinuxとWindowsの8 MiBを超え、macOSのメインのworkerが
+    /// 使える約60 MiBに収まる。`eml run`のテスト`runs_a_deep_pinned_task`と同じ深さである
+    #[cfg(target_os = "macos")]
+    const PINNED: &str = "500000";
+
+    /// 子のプロセスを待つ上限。新しい対象で始まりが止まっても、テストがnextestの打ち切りまで待たずに、そこまでの
+    /// 出力を持って失敗するためである
+    const BOUND: Duration = Duration::from_secs(60);
+
+    /// `tests/aot/`のプログラム。`eml run`と`eml build`に同じパスを渡すので、実行時エラーの位置も同じになる。
+    fn program(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/aot")
+            .join(format!("{name}.em"))
+    }
+
+    /// 動いている子のプロセス。テストが途中で失敗しても、落とすときに止めて回収する。
+    struct Guard(Child);
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    impl Guard {
+        fn spawn(command: &mut Command) -> Guard {
+            Guard(
+                command
+                    .spawn()
+                    .unwrap_or_else(|error| panic!("{command:?}: {error}")),
+            )
+        }
+
+        /// 終わりを`limit`まで待つ。終わらなければ`None`である。
+        fn wait_for(&mut self, limit: Duration) -> Option<ExitStatus> {
+            let start = Instant::now();
+            loop {
+                if let Some(status) = self.0.try_wait().unwrap() {
+                    return Some(status);
+                }
+                if start.elapsed() > limit {
+                    return None;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+
+    /// `pipe`を読み切るスレッド。読んだものは途中でも見えるように、共有の場所に足していく。
+    fn drain(
+        mut pipe: impl Read + Send + 'static,
+    ) -> (Arc<Mutex<Vec<u8>>>, thread::JoinHandle<()>) {
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&bytes);
+        let reader = thread::spawn(move || {
+            let mut chunk = [0u8; 8192];
+            while let Ok(n @ 1..) = pipe.read(&mut chunk) {
+                sink.lock().unwrap().extend_from_slice(&chunk[..n]);
+            }
+        });
+        (bytes, reader)
+    }
+
+    /// `command`を動かして出力を集める。`BOUND`のうちに終わらなければ止め、そこまでの出力を添えて失敗にする。
+    fn collect(command: &mut Command) -> Output {
+        let mut child = Guard::spawn(command.stdout(Stdio::piped()).stderr(Stdio::piped()));
+        let (stdout, out_reader) = drain(child.0.stdout.take().unwrap());
+        let (stderr, err_reader) = drain(child.0.stderr.take().unwrap());
+        let Some(status) = child.wait_for(BOUND) else {
+            panic!(
+                "{command:?} did not end within {BOUND:?}\nstdout: {}\nstderr: {}",
+                String::from_utf8_lossy(&stdout.lock().unwrap()),
+                String::from_utf8_lossy(&stderr.lock().unwrap())
+            );
+        };
+        // 子が終わった後も、受け継いだ孫のプロセスがpipeを開いたままなら、読み手は終わらない。少し待って終わらなければ、
+        // そこまでの出力を添えて失敗にする
+        let start = Instant::now();
+        while !(out_reader.is_finished() && err_reader.is_finished()) {
+            if start.elapsed() > Duration::from_secs(5) {
+                panic!(
+                    "{command:?} ended ({status:?}) but its pipes stayed open\nstdout: {}\nstderr: {}",
+                    String::from_utf8_lossy(&stdout.lock().unwrap()),
+                    String::from_utf8_lossy(&stderr.lock().unwrap())
+                );
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        out_reader.join().unwrap();
+        err_reader.join().unwrap();
+        let take = |bytes: Arc<Mutex<Vec<u8>>>| std::mem::take(&mut *bytes.lock().unwrap());
+        Output {
+            status,
+            stdout: take(stdout),
+            stderr: take(stderr),
+        }
+    }
+
+    /// テストごとに違う一時ディレクトリを作るための番号。同じプログラムを組むテストが、1つのプロセスの中で並んで
+    /// 走っても (`cargo test`)、互いのディレクトリを消さないためである。
+    static BUILT: AtomicUsize = AtomicUsize::new(0);
+
+    /// 1つのテストが組んだアプリと、その一時ディレクトリ。ディレクトリは、組むのに失敗したときも落とすときに消す。
+    struct App {
+        program: PathBuf,
+        dir: PathBuf,
+        exe: PathBuf,
+    }
+
+    impl Drop for App {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    impl App {
+        /// `program`を`eml build`で組む。`args`は`eml build`のほかの引数である。Windowsでは、リンカに記号のmapを
+        /// `map()`へ書かせる。実行ファイルが記号の表を持たないためである。`/MAP`はここだけが渡すので、mapを読む
+        /// テストは`args`に`/MAP`を足さず、`map()`を読む。
+        fn build(program: &Path, profile: &str, args: &[&str]) -> App {
+            open(
+                &runtime_root(),
+                Variant {
+                    tls: false,
+                    gui: profile == "gui",
+                },
+                BUILD,
+            );
+            let stem = program.file_stem().unwrap().to_str().unwrap();
+            let dir = std::env::temp_dir().join(format!(
+                "eml-aot-{stem}-{}-{}",
+                std::process::id(),
+                BUILT.fetch_add(1, Ordering::Relaxed)
+            ));
+            // 前の実行が途中で止まって残したファイルを読まないため
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let app = App {
+                program: program.to_owned(),
+                exe: dir.join(format!("{stem}{}", std::env::consts::EXE_SUFFIX)),
+                dir,
+            };
+            let mut command = Command::new(env!("CARGO_BIN_EXE_eml"));
+            command
+                .arg("build")
+                .args(["--profile", profile, "-o"])
+                .arg(&app.exe);
+            if cfg!(windows) {
+                command
+                    .arg("--link-arg")
+                    .arg(format!("/MAP:{}", app.map().display()));
+            }
+            let output = collect(command.args(args).arg(program).stdin(Stdio::null()));
+            assert!(
+                output.status.success(),
+                "eml build {}: {:?}\n{}",
+                program.display(),
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            );
+            app
+        }
+
+        /// `tests/aot/{name}.em`を`console`で組む。
+        fn console(name: &str) -> App {
+            App::build(&program(name), "console", &[])
+        }
+
+        /// Windowsのリンカが書く記号のmap。
+        fn map(&self) -> PathBuf {
+            self.dir.join("app.map")
+        }
+
+        /// アプリを`args`と`env`で動かす。標準入力は空で、標準出力と標準エラーはpipeである。
+        fn run(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
+            collect(
+                Command::new(&self.exe)
+                    .args(args)
+                    .envs(env.iter().copied())
+                    .stdin(Stdio::null()),
+            )
+        }
+
+        /// 同じプログラムを同じ設定で`eml run`で動かす。
+        fn eml_run(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
+            collect(
+                Command::new(env!("CARGO_BIN_EXE_eml"))
+                    .arg("run")
+                    .arg(&self.program)
+                    .args(args)
+                    .envs(env.iter().copied())
+                    .stdin(Stdio::null()),
+            )
+        }
+
+        /// アプリを動かし、`eml run`と同じであることを確かめて、アプリの出力を返す。
+        fn same_as_eml_run(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
+            let app = self.run(args, env);
+            let run = self.eml_run(args, env);
+            assert_eq!(
+                (show(&app), app.status.code()),
+                (show(&run), run.status.code()),
+                "{} {args:?} {env:?}: the app (left) differs from eml run (right)",
+                self.program.display()
+            );
+            app
+        }
+    }
+
+    /// 比べるための標準出力と標準エラー。
+    fn show(output: &Output) -> (String, String) {
+        (stdout(output), stderr(output))
+    }
+
+    fn stdout(output: &Output) -> String {
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    fn stderr(output: &Output) -> String {
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    }
+
+    /// P-1。引数は変えずにプログラムに渡る。unixでは、UTF-8でない引数も`eml run`と同じく扱う。
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn p1() {
+        let app = App::console("args");
+        let output = app.same_as_eml_run(&["a", "", "é"], &[]);
+        assert_eq!(stdout(&output), "\"a\"\n\"\"\n\"é\"\n");
+        #[cfg(unix)]
+        {
+            use std::ffi::OsStr;
+            use std::os::unix::ffi::OsStrExt;
+            let byte = OsStr::from_bytes(&[0xff]);
+            let run = |command: &mut Command| {
+                collect(
+                    command
+                        .args([OsStr::new("a"), OsStr::new(""), OsStr::new("é"), byte])
+                        .stdin(Stdio::null()),
+                )
+            };
+            let built = run(&mut Command::new(&app.exe));
+            let eml = run(Command::new(env!("CARGO_BIN_EXE_eml"))
+                .arg("run")
+                .arg(&app.program));
+            assert_eq!(
+                (show(&built), built.status.code()),
+                (show(&eml), eml.status.code())
+            );
+            assert!(
+                stderr(&built).starts_with("runtime error: argument 3 is not valid UTF-8"),
+                "{}",
+                stderr(&built)
+            );
+            assert_eq!(built.status.code(), Some(1));
+        }
+        #[cfg(windows)]
+        app.same_as_eml_run(&["a", "", "é", "é日本"], &[]);
+    }
+
+    /// P-2。`EML_WORKERS`の誤りは、runの前に2で終わる。
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn p2() {
+        let app = App::console("hello");
+        let output = app.same_as_eml_run(&[], &[("EML_WORKERS", "x")]);
+        assert_eq!(
+            stderr(&output),
+            "error: EML_WORKERS: `x` is not a number of workers\n"
+        );
+        assert_eq!(stdout(&output), "");
+        assert_eq!(output.status.code(), Some(2));
+        let output = app.same_as_eml_run(&[], &[("EML_WORKERS", "0")]);
+        assert_eq!(stdout(&output), "");
+        assert_eq!(output.status.code(), Some(2));
+    }
+
+    /// P-3。`exit 300`は44、実行時エラーは1、普通の終わりは0である。
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn p3() {
+        let output = App::console("exit").same_as_eml_run(&[], &[]);
+        assert_eq!(output.status.code(), Some(44));
+        let output = App::console("fail").same_as_eml_run(&[], &[]);
+        assert!(
+            stderr(&output).starts_with("runtime error: "),
+            "{}",
+            stderr(&output)
+        );
+        assert_eq!(output.status.code(), Some(1));
+        let output = App::console("hello").same_as_eml_run(&[], &[]);
+        assert_eq!(stdout(&output), "hello\n");
+        assert_eq!(output.status.code(), Some(0));
+    }
+
+    /// P-4。実行時エラーの前に、pipeの標準出力へ改行のない出力が書き出される。
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn p4() {
+        let output = App::console("partial").same_as_eml_run(&[], &[]);
+        assert_eq!(output.stdout, b"abc");
+        assert_eq!(output.status.code(), Some(1));
+    }
+
+    /// 子の標準出力の1行目を、`BOUND`まで待って読む。読んだ後でpipeを閉じる。始まりが何も書かずに止まっても、
+    /// テストが待ち続けないためである。
+    #[cfg(unix)]
+    fn first_line(child: &mut Guard) -> String {
+        use std::io::{BufRead, BufReader};
+        let pipe = child.0.stdout.take().unwrap();
+        let (send, receive) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let mut line = String::new();
+            let _ = BufReader::new(pipe).read_line(&mut line);
+            let _ = send.send(line);
+        });
+        receive
+            .recv_timeout(BOUND)
+            .unwrap_or_else(|_| panic!("no line on stdout within {BOUND:?}"))
+    }
+
+    /// 標準出力の1行目を読んでからpipeを閉じ、終わりを待つ。
+    #[cfg(unix)]
+    fn close_after_first_line(command: &mut Command) -> ExitStatus {
+        let mut child = Guard::spawn(
+            command
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null()),
+        );
+        assert_eq!(first_line(&mut child), "0\n");
+        child
+            .wait_for(BOUND)
+            .unwrap_or_else(|| panic!("{command:?} did not end within {BOUND:?}"))
+    }
+
+    /// P-5。読み手が閉じたpipeへの書きは、シグナルでなく`eml run`と同じ終了コードで終わる。
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn p5() {
+        use std::os::unix::process::ExitStatusExt;
+        let app = App::console("lines");
+        let built = close_after_first_line(&mut Command::new(&app.exe));
+        assert_eq!(built.signal(), None, "{built:?}");
+        let eml = close_after_first_line(
+            Command::new(env!("CARGO_BIN_EXE_eml"))
+                .arg("run")
+                .arg(&app.program),
+        );
+        assert_eq!(built.code(), eml.code());
+    }
+
+    /// P-6。`ready`を読んだ後でシグナルを送ると、SIGINTは130、SIGTERMは143で、どちらも5秒のうちに終わる。
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn p6() {
+        let app = App::console("sleep");
+        for (signal, code) in [(libc::SIGINT, 130), (libc::SIGTERM, 143)] {
+            let mut child = Guard::spawn(
+                Command::new(&app.exe)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null()),
+            );
+            assert_eq!(first_line(&mut child), "ready\n");
+            let pid = i32::try_from(child.0.id()).unwrap();
+            // SAFETY: 子のpidはまだ回収していないので、ほかのプロセスを指さない
+            assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
+            let status = child
+                .wait_for(Duration::from_secs(5))
+                .unwrap_or_else(|| panic!("signal {signal}: the app did not end within 5 s"));
+            assert_eq!(status.code(), Some(code), "signal {signal}: {status:?}");
+        }
+    }
+
+    /// P-7。`main`の深い再帰は、worker 0の1 GiBのスタックで成功する。
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn p7() {
+        let output = App::console("deep").same_as_eml_run(&["main", DEEP], &[]);
+        assert_eq!(stdout(&output), format!("{DEEP}\n"));
+        assert_eq!(output.status.code(), Some(0));
+    }
+
+    /// P-8。同じ再帰をメインのworkerで動かすと、深さの上限で止まる。
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn p8() {
+        let output = App::console("deep").same_as_eml_run(&["on_main", DEEP], &[]);
+        assert!(
+            stderr(&output).starts_with("runtime error: the call depth limit is exceeded"),
+            "{}",
+            stderr(&output)
+        );
+        assert_eq!(output.status.code(), Some(1));
+    }
+
+    /// P-9。メインのworkerでも、1 MiBほどの再帰は成功する。
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn p9() {
+        let output = App::console("deep").same_as_eml_run(&["on_main", SHALLOW], &[]);
+        assert_eq!(stdout(&output), format!("{SHALLOW}\n"));
+        assert_eq!(output.status.code(), Some(0));
+    }
+
+    /// P-10。macOSのアプリの最初のスレッドのスタックは、`LC_MAIN`の`stacksize`で64 MiBである。
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn p10() {
+        use object::Endianness;
+        use object::read::macho::MachOFile64;
+        let app = App::console("hello");
+        let data = std::fs::read(&app.exe).unwrap();
+        let file = MachOFile64::<Endianness>::parse(&*data).unwrap();
+        let mut commands = file.macho_load_commands().unwrap();
+        let mut sizes = Vec::new();
+        while let Some(command) = commands.next().unwrap() {
+            if let Some(entry) = command.entry_point().unwrap() {
+                sizes.push(entry.stacksize.get(file.endian()));
+            }
+        }
+        assert_eq!(sizes, [0x400_0000]);
+    }
+
+    /// P-10b。macOSのアプリのメインのworkerは、最初のスレッドの64 MiBを使える。8 MiBを大きく超える再帰が通る。
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn p10b() {
+        let output = App::console("deep").run(&["on_main", PINNED], &[]);
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        assert_eq!(stdout(&output), format!("{PINNED}\n"));
+    }
+
+    /// P-11。標準の記述子を閉じて始めたアプリでは、閉じた番号に`/dev/null`が開いている。標準入力は空で、引数の
+    /// ファイルには決まった行だけが入り、標準出力への行は入らない。
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn p11() {
+        let app = App::console("closed");
+        let file = app.dir.join("out.txt");
+        let output = collect(
+            Command::new("sh")
+                .args(["-c", r#""$0" "$1" <&- >&- 2>&-"#])
+                .arg(&app.exe)
+                .arg(&file),
+        );
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "the fixed line\n");
+    }
+
+    /// P-12。`gui`のプロファイルのアプリは、コンソールも向け先もなしに始めても動く。PowerShellの`Start-Process`は、
+    /// 標準のハンドルを渡さずにアプリを始める。コンソールのsubsystemのアプリなら新しいコンソールを得てしまうので、
+    /// 先にGUIのsubsystemであることを確かめる。
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn p12() {
+        use object::read::pe::{ImageNtHeaders, ImageOptionalHeader, PeFile64};
+        let app = App::build(&program("windowed"), "gui", &[]);
+        let data = std::fs::read(&app.exe).unwrap();
+        let file = PeFile64::parse(&*data).unwrap();
+        assert_eq!(
+            file.nt_headers().optional_header().subsystem(),
+            object::pe::IMAGE_SUBSYSTEM_WINDOWS_GUI
+        );
+        let exe = app.exe.display().to_string().replace('\'', "''");
+        let output = collect(
+            Command::new("powershell")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    &format!("$p = Start-Process -FilePath '{exe}' -Wait -PassThru; $p.ExitCode"),
+                ])
+                .stdin(Stdio::null()),
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert_eq!(stdout(&output).trim(), "7", "{}", stderr(&output));
+    }
+
+    /// アプリの記号の名前と番地。Mach-Oでは名前の先頭の`_`を1つ除く。Windowsの実行ファイルは記号の表を持たないので、
+    /// リンカの書くmapの記号の表 (「Publics by Value」と「Static symbols」) の名前と番地 (Rva+Base) の列を読む。
+    fn symbols(app: &App) -> Vec<(String, u64)> {
+        if cfg!(windows) {
+            let map = std::fs::read_to_string(app.map()).unwrap();
+            let mut symbols = Vec::new();
+            let mut table = false;
+            for line in map.lines() {
+                let trimmed = line.trim();
+                if trimmed.contains("Publics by Value") || trimmed == "Static symbols" {
+                    table = true;
+                    continue;
+                }
+                if trimmed.starts_with("entry point at") {
+                    table = false;
+                    continue;
+                }
+                let mut columns = trimmed.split_whitespace();
+                let at = columns.next().unwrap_or_default();
+                let is_at = at.split_once(':').is_some_and(|(section, offset)| {
+                    section.len() == 4
+                        && offset.len() == 8
+                        && (section.to_owned() + offset)
+                            .bytes()
+                            .all(|byte| byte.is_ascii_hexdigit())
+                });
+                // 番地の読めない行を飛ばすと、P-13の「ない」の検査が黙って名前を見落とすので、失敗にする
+                if table
+                    && is_at
+                    && let Some(name) = columns.next()
+                {
+                    let address = columns
+                        .next()
+                        .and_then(|address| u64::from_str_radix(address, 16).ok())
+                        .unwrap_or_else(|| {
+                            panic!("{}: no address in `{line}`", app.map().display())
+                        });
+                    symbols.push((name.to_owned(), address));
+                }
+            }
+            return symbols;
+        }
+        use object::{BinaryFormat, Object, ObjectSymbol};
+        let data = std::fs::read(&app.exe).unwrap();
+        let file = object::File::parse(&*data).unwrap();
+        file.symbols()
+            .chain(file.dynamic_symbols())
+            .filter_map(|symbol| Some((symbol.name().ok()?, symbol.address())))
+            .map(|(name, address)| {
+                let name = match file.format() {
+                    BinaryFormat::MachO => name.strip_prefix('_').unwrap_or(name),
+                    _ => name,
+                };
+                (name.to_owned(), address)
+            })
+            .collect()
+    }
+
+    /// P-13。`console`のhello-worldは、TLS、検査モード、テストのdriver、監査のエントリの記号を持たない。
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn p13() {
+        let app = App::console("hello");
+        let symbols = symbols(&app);
+        assert!(symbols.len() > 100, "{} symbols", symbols.len());
+        let found: Vec<_> = symbols
+            .iter()
+            .map(|(name, _)| name)
+            .filter(|name| {
+                ["aws_lc", "rustls", "eml_rt_audit_"]
+                    .iter()
+                    .any(|part| name.contains(part))
+                    || names_identifier(name, "Checked")
+                    || names_identifier(name, "TestDriver")
+            })
+            .collect();
+        assert!(found.is_empty(), "{found:?}");
     }
 }

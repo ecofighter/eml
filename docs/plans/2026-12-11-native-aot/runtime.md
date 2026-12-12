@@ -433,7 +433,7 @@ Required app-level tests (S3-7). "The same as `eml run`" means stdout, stderr an
 
 | test | program and setup | requires |
 |---|---|---|
-| P-1 | prints its arguments; arguments `a`, the empty string, `é`, and on Linux one that is the single byte 0xFF | the same as `eml run`; on Windows with `é日本` instead of the byte |
+| P-1 | prints its arguments; arguments `a`, the empty string, `é`, and on Linux one that is the single byte 0xFF | the same as `eml run`; on Windows with `é日本` instead of the byte; on unix the 0xFF run also exits 1 with `argument 3 is not valid UTF-8` (AM-15) |
 | P-2 | hello-world with `EML_WORKERS=x`; again with `EML_WORKERS=0` | stderr ``error: EML_WORKERS: `x` is not a number of workers`` for the first, the same as `eml run` for both; empty stdout; exit 2 |
 | P-3 | `exit 300`; a program that fails with a runtime error; hello-world | exit 44; `runtime error: ` line and exit 1; exit 0 |
 | P-4 | prints `abc` with no newline, then fails with a runtime error; stdout is a pipe | stdout is exactly `abc`; exit 1 |
@@ -443,8 +443,9 @@ Required app-level tests (S3-7). "The same as `eml run`" means stdout, stderr an
 | P-8 | the same recursion to N inside `run_on_main` | ends with the `ResourceLimit` failure; the same as `eml run`, on every target |
 | P-9 | a recursion inside `run_on_main` whose frames need about 1 MiB | succeeds, on every target |
 | P-10 (macOS) | any built app | `LC_MAIN`'s `stacksize` is 0x4000000 (S3 already checks `SizeOfStackReserve` 8388608 on Windows) |
-| P-11 (unix) | writes a fixed line to a file named by its argument and prints another line; started by `sh -c '"$0" "$1" <&- >&- 2>&-'` | exit 0; the file holds exactly the fixed line |
-| P-12 (Windows) | `gui`-profile program that prints, reads stdin to its end and calls `exit 7`; started with no console and no redirection, the way K-C-1 found | exit 7 |
+| P-10b (macOS) | the recursion of P-7 inside `run_on_main` at depth 500,000 (about 16 MiB at 32 B a frame: well over 8 MiB, under the main worker's about 60 MiB), as `cli.rs` `runs_a_deep_pinned_task` does for `eml run` (AM-15) | succeeds with its output |
+| P-11 (unix) | reads stdin to its end and requires it empty (else `exit 3`), then writes a fixed line to a file named by its argument and prints another line; started by `sh -c '"$0" "$1" <&- >&- 2>&-'` (AM-15) | exit 0; the file holds exactly the fixed line |
+| P-12 (Windows) | `gui`-profile program that prints, reads stdin to its end and calls `exit 7`; started with no console and no redirection, the way K-C-1 found | the executable's PE subsystem is 2 (GUI), checked before the start (AM-15); exit 7 |
 | P-13 | hello-world (`console`) | no symbol containing `aws_lc`, `rustls`, `Checked`, `TestDriver`, `eml_rt_audit_` (S3's own symbol test; the `eml_x_` rule is S3's, by address) |
 
 N for P-7 and P-8 is one constant in the test, chosen so that P-8 fails on macOS too (its first thread has 64 MiB).

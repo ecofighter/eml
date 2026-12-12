@@ -493,7 +493,7 @@ Experiments were run during planning in a scratch clone and a staticlib probe ou
 - **G-S3-9** Tests MUST inspect built binaries and archives with the `object` crate or with files the linker writes through `--link-arg`, comparing names after removing Mach-O's leading `_`; a test about which entries an app keeps MUST compare addresses, not names; `eml build` MUST NOT gain a flag that exists only for tests.
   - Why: the same checks on every runner; identical bodies share an address; no back doors.
   - Applies to: `aot.rs`. Not: spikes, other jobs' existing steps.
-  - How to check: `grep -n 'Command::new' crates/eml_cli/tests/aot.rs` shows `eml`, built apps and `sh` (P-11) only; no pattern `eml_x_Tls`/`eml_x_Gui` in `aot.rs`.
+  - How to check: `grep -n 'Command::new' crates/eml_cli/tests/aot.rs` shows `eml`, built apps, `sh` (P-11), `powershell` (P-12) and `cc` (NA-27's `user.c`) only (AM-15); no pattern `eml_x_Tls`/`eml_x_Gui` in `aot.rs`.
 - **G-S3-10** A runtime library MUST reach a runtime dir only through `nix/runtime.sh`, and a distribution MUST be assembled only by `nix/dist.sh`; `flake.nix`, `ci.yml` and `release.yml` MUST NOT name `eml_rtlib`; no distribution MUST contain `runtime-prof` until `prof-aot`.
   - Why: the tested library is the shipped one; a twin nothing can use is not shipped.
   - Applies to: the three files and `dist.sh`. Not: environment setup, signing, archiving; `cargo tree`/`cargo about` over `-p eml_rtlib` in `nix/third-party-licenses.sh` and `nix/crate-graph.sh`, which build nothing.
