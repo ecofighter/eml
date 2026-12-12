@@ -1425,7 +1425,7 @@ pub struct Spawned {
   3. それらの子を先頭から待つ
   - 誤りはどれも捨てる。破棄処理は失敗できず、どのスレッドで呼んでもよい必要があるためである ([マルチコア対応の設計](../future/multicore.md)の「スレッドに縛られたリソース」)。`StdHost`の`kill`と`wait`はlockを持たない。テストのHostの`wait`は、受け継いだpipeを読むスレッドを待ち、捕まえた出力のlockを取る ([テスト戦略](../implementation/testing.md)の「UIテスト」)
   - 直接の子は、巻き戻しの後に残らず、zombieにもならない。`kill`するのは直接の子だけなので、`sh -c`が起動した孫は残りうる
-- 子は SIGPIPE を `SIG_DFL` にして始まる。std の `Command` が起動の中でそう戻すためである。eml のプロセスは Rust の既定の `SIG_IGN` のままで、閉じた pipe への書き込みは EPIPE の誤りになる。eml を組み込むプログラムも SIGPIPE を無視したままにする。そうしないと、先に終わった子の pipe に書いたとき、プロセスが SIGPIPE で終わる
+- 子はSIGPIPEを`SIG_DFL`にして始まる。stdの`Command`が起動の中でそう戻すためである。emlのプロセスはRustの既定の`SIG_IGN`のままで、閉じたpipeへの書き込みはEPIPEの誤りになる。組んだアプリはCの`main`から始まり、SIGPIPEは`SIG_DFL`のままなので、アプリの始まりが`SIG_IGN`にする ([ネイティブの実行系](native.md)の「アプリの始まり」)。emlを組み込むプログラムもSIGPIPEを無視したままにする。そうしないと、先に終わった子のpipeに書いたとき、プロセスがSIGPIPEで終わる
   - pipe を先に閉じるのは、書き込みか読みで止まっている子を、kill の前に EOF か EPIPE で戻すためである
 
 ### 仕事の回数

@@ -1,8 +1,6 @@
 use std::collections::HashMap;
 
-use eml_clink::{
-    LinkError, Linker, SessionSymbols, candidates, library_order, link_overrides, running_os,
-};
+use eml_clink::{LinkError, Linker, candidates, library_order, link_overrides, running_os};
 use eml_extern::{CHandleId, CHandleType, CInt, CLibrary, CLink, CParam, CRet, Os};
 
 use crate::common::{c_library, call, function, half};
@@ -219,7 +217,7 @@ fn a_session_keeps_the_address_a_symbol_got_first() {
         libc.clone()
     };
     for (earlier, later) in [(vec![libm.clone()], libc.clone()), (Vec::new(), other)] {
-        let mut session = SessionSymbols::default();
+        let mut session = eml_clink::SessionSymbols::default();
         let first = linker
             .link_in(&mut session, &[copysign(earlier)], &[])
             .unwrap();

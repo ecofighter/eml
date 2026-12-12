@@ -126,6 +126,7 @@ const UNSAFE_FILES: &[&str] = &[
     "worker.rs",
     "run.rs",
     "loads.rs",
+    "process.rs",
     "session.rs",
     "exec.rs",
     "census.rs",

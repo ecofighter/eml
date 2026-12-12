@@ -657,6 +657,7 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 - `a_safe_function_that_names_runtime_memory_is_listed`: 本体までのシグネチャが字句を名指す安全な`pub fn`は、`SAFE`の項とちょうど同じである
 - `a_public_field_that_names_runtime_memory_is_listed`: 型が字句を名指す、構造体の`pub`の欄と`pub enum`の変種の欄は、`FIELDS`の項とちょうど同じである
 - `an_unsafe_function_states_its_promise`: 名前に`$`のない`pub unsafe fn`は、どれも上のdocコメントに`# Safety`を持つ
+- `the_apps_start_stays_unsafe`: `APP_START`の項 (`eml_runtime::process`の`start`と`run_app`) は、どれも`pub unsafe fn`である
 - `the_scanner_sees_only_code`: 空白への置き換え、識別子全体の照らし方、項目の読み方を、書いた見本で確かめる
 
 新しい項は、`crates/`の下のファイル、`impl`のブロックの型、関数か欄を名指し、`Reason`を付ける。`Stores` (語を置くか返すだけで、語を通して記憶を読まない)、`Allocates` (物体を作るだけで、呼ぶ側の語を読まない)、`Address` (番地を返すか運ぶだけで、その先を読み書きしない)、`ReadsCtx` (`Ctx`の欄だけを読む)、`ReadsClock` (時計だけを読む。自分の時計か、渡されたdriverの時計である)、`CallsDriver` (呼ぶ側が渡したdriverの安全なメソッドだけを呼び、語を読まない)、`MakesDriver` (`eml_io`の封じた`Timebase`から自前のdriverを作るか運ぶか、`sequence::run`の下でworkerのdriverを貸す。貸すのは`eml_io`の自前のものか、その関数を呼ぶ側が渡したもので、後者はその`# Safety`が覆う。安全なコードはほかのdriverで`Made`を作れるが、`Made`を受け取る関数はない。どちらのdriverも、読み書きするのは出された`RawBuf`が貸す記憶だけである)、`Unrelated` (字句が同じ名前の別の型を名指す) のどれかである。今は`Unrelated`の理由の項はない。どの理由にも合わない項目は一覧に足さず、規則に従って`unsafe fn`か`pub(crate)`にする。

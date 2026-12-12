@@ -112,6 +112,13 @@ const FIELDS: &[(&str, Reason)] = &[
     ("eml_sched/src/sequence.rs: Start::driver", MakesDriver),
 ];
 
+/// 組んだアプリの始まりの公開の関数。`eml build`が書いたobjectだけが満たす約束に頼り、その約束を
+/// 運ぶ型はないので、`unsafe fn`のままにする (docs/implementation/architecture.md の「公開の面と`unsafe`」)。
+const APP_START: &[&str] = &[
+    "eml_runtime/src/process.rs: run_app",
+    "eml_runtime/src/process.rs: start",
+];
+
 /// 識別子全体として照らすので、`CommandWord`や`words`は当たらない。このほかに`*mut`と`*const`を照らす。
 /// 字句を名指す型の別名は`tokens_of`が足す。
 const TOKENS: &[&str] = &["Ctx", "Heap", "Word", "RawBuf", "Op", "IoDriver"];
@@ -784,6 +791,21 @@ fn a_public_field_that_names_runtime_memory_is_listed() {
         }
     }
     compare("pub field", found, FIELDS);
+}
+
+#[test]
+fn the_apps_start_stays_unsafe() {
+    let mut found = Vec::new();
+    for (path, _, s, _) in scan() {
+        for function in functions(&s) {
+            let name = format!("{path}: {}", function.name);
+            if function.public && function.unsafe_ && APP_START.contains(&name.as_str()) {
+                found.push(name);
+            }
+        }
+    }
+    found.sort();
+    assert_eq!(found, APP_START, "the app's start is not a pub unsafe fn");
 }
 
 #[test]

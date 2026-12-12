@@ -1,18 +1,29 @@
-//! プロセスの層。`eml run`と`eml repl`が、上限、workerの数、シグナルのハンドラ、runの設定、runの結果の終了コードを
-//! ここから取る (docs/spec/scheduler.mdの「上限と割り込み」)。
+//! プロセスの層。`eml run`、`eml repl`、組んだアプリが、上限、workerの数、シグナルのハンドラ、runの設定、runの結果の
+//! 終了コードをここから取る (docs/spec/scheduler.mdの「上限と割り込み」)。組んだアプリの始まり`start`と、そのrun
+//! `run_app`もここにある (docs/spec/native.mdの「アプリの始まり」)。
+#![allow(unsafe_code)]
 
+use std::ffi::{OsString, c_char, c_int};
+use std::io::Write;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use eml_heap::{Control, Limits};
+use eml_heap::{Control, HostRef, Limits};
 use eml_io::interrupt::{self, Mode};
 use eml_io::{Clock, Doorbell};
-use eml_sched::config::{Finished, RunConfig};
+use eml_sched::config::{Finished, RunConfig, Seat};
 use eml_sched::error::RuntimeError;
 #[cfg(feature = "gui")]
 use eml_sched::park::ParkFactory;
 
+use crate::abi;
 #[cfg(feature = "gui")]
 use crate::gui::Backend;
+use crate::image::{App, Options};
+use crate::loads::Loads;
+use crate::mode::Fast;
+use crate::run;
 
 /// workerの数の上限。runはworkerごとに止める語と欄を確保し、起こすときはすべての欄をたどるので、
 /// 大きすぎる数は確保の失敗や遅いrunでなく使い方の誤りにする (docs/spec/stdlib.mdの「起動」)。
@@ -123,10 +134,122 @@ pub fn exit_code(result: &Result<Finished, RuntimeError>) -> u8 {
     }
 }
 
+/// `App.abi`が、リンクした実行系の`abi::MARK`を指さないときの内部の誤り。
+const MISMATCH: &str = "the app does not match its runtime";
+
+/// アプリの`Image`を、速いモードで、分かれた席で1回走らせる (docs/spec/native.mdの「アプリの始まり」)。`app.abi`が
+/// この実行系の`abi::MARK`を指さなければ、ほかの欄を読む前に内部の誤り`MISMATCH`で断る。
+///
+/// # Safety
+/// `app.image`と`app.doors`は、この実行系のABIのために`eml build`が書いたobjectのもので、`Loads::one(&app.image)`と
+/// `app.doors.entrances(..)`の`Entrances`が、`run::run::<Fast>`の`# Safety`をすべて満たす。同じ`App`の呼び出しは
+/// 重ならない。
+pub unsafe fn run_app(
+    app: &App,
+    config: &RunConfig,
+    host: HostRef,
+) -> Result<Finished, RuntimeError> {
+    if !std::ptr::eq(app.abi, &abi::MARK) {
+        return Err(run::internal(MISMATCH));
+    }
+    let mut argv = vec![0u64; app.doors.argv as usize];
+    let entrances = app.doors.entrances(argv.as_mut_ptr(), None);
+    // SAFETY: 呼ぶ側の約束。印が合うので、objectはこの実行系のABIのものである
+    let loads = unsafe { Loads::one(&app.image) };
+    let config = config.clone().with_seat(Seat::Separate);
+    // SAFETY: 呼ぶ側の約束。`argv`は`doors.argv`語の初期化した場所で、runが終わるまで生きる
+    unsafe { run::run::<Fast>(&loads, &entrances, &config, host, Options::default(), None) }
+}
+
+/// 組んだアプリの始まりのすべて。どの手順も1つの`catch_unwind`の中で動き、panicは外へ巻き戻らずに101になる。
+/// 終わりに標準出力のbufferを流す。Cの`main`の下では、Rustの終わりの流しが動かないためである。返すのはプロセスの
+/// 終了コードである (docs/spec/native.mdの「アプリの始まり」)。
+///
+/// # Safety
+/// `run_app`と同じ。プロセスで1回だけ、最初のスレッドで、実行系のほかのどの使い方よりも前に呼ぶ。unixでは`argv`が
+/// NULで終わる`argc`個の文字列を指し、それらは呼び出しの間生きている。
+pub unsafe fn start(app: &App, argc: c_int, argv: *const *const c_char) -> c_int {
+    // SAFETY: 呼ぶ側の約束
+    let code = catch_unwind(AssertUnwindSafe(|| unsafe { start_steps(app, argc, argv) }))
+        .unwrap_or(PANICKED);
+    // 流せない標準出力には、知らせる先がない
+    let _ = std::io::stdout().flush();
+    code
+}
+
+/// 実行系のpanicの終了コード。Rustのプロセスがpanicで終わるときと同じである。
+const PANICKED: c_int = 101;
+
+/// `start`の手順。
+///
+/// # Safety
+/// `start`と同じ。
+unsafe fn start_steps(app: &App, argc: c_int, argv: *const *const c_char) -> c_int {
+    if !crate::SUPPORTED {
+        eprintln!("error: native code is not supported on this machine");
+        return 2;
+    }
+    // Windowsのnativeなbackendは、ここで記録したスレッドでだけ窓を開く
+    #[cfg(feature = "gui-native")]
+    eml_gui::claim_first_thread();
+    eml_io::process::adopt();
+    // SAFETY: 呼ぶ側の約束
+    #[cfg(unix)]
+    let args = unsafe { arguments(argc, argv) };
+    #[cfg(not(unix))]
+    let args = arguments(argc, argv);
+    let workers = match workers_from_env() {
+        Ok(workers) => workers,
+        Err(message) => {
+            eprintln!("error: {message}");
+            return 2;
+        }
+    };
+    let process = Process::install(
+        Limits {
+            workers,
+            ..default_limits()
+        },
+        Mode::Run,
+    );
+    let config = process.config();
+    #[cfg(feature = "gui-native")]
+    let config = config.with_main_park(process.gui_park(Backend::Native));
+    let host = eml_io::script_host(PathBuf::new(), args);
+    // SAFETY: 呼ぶ側の約束
+    i32::from(exit_code(&unsafe { run_app(app, &config, host) }))
+}
+
+/// プログラムの引数。`argv[0]`は除く。unixでは`argv`のバイトをそのまま使う。
+///
+/// # Safety
+/// `argv`はNULで終わる`argc`個の文字列を指し、それらは呼び出しの間生きている。
+#[cfg(unix)]
+unsafe fn arguments(argc: c_int, argv: *const *const c_char) -> Vec<OsString> {
+    use std::ffi::CStr;
+    use std::os::unix::ffi::OsStringExt;
+    (1..argc.max(0) as usize)
+        .map(|i| {
+            // SAFETY: 呼ぶ側の約束により、`i < argc`の`argv[i]`はNULで終わる生きた文字列である
+            let arg = unsafe { CStr::from_ptr(*argv.add(i)) };
+            OsString::from_vec(arg.to_bytes().to_vec())
+        })
+        .collect()
+}
+
+/// プログラムの引数。`argv[0]`は除く。Windowsの`argv`はANSIのコードページで書かれているので使わず、stdが
+/// `GetCommandLineW`から読む引数を使う。
+#[cfg(not(unix))]
+fn arguments(_argc: c_int, _argv: *const *const c_char) -> Vec<OsString> {
+    std::env::args_os().skip(1).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use eml_heap::Stop;
     use eml_sched::error::RunFault;
+
+    use crate::image::{DoorRow, Doors, Image, NO_EFFECT, Slice};
 
     use super::*;
 
@@ -227,5 +350,45 @@ mod tests {
     #[test]
     fn exit_code_is_143_when_terminated() {
         assert_eq!(exit_code(&stopped(Stop::Terminated)), 143);
+    }
+
+    #[test]
+    fn run_app_refuses_an_app_of_another_runtime() {
+        // 静的な値は`abi::MARK`と1つにまとめられうるので、スタックのバイトを指す
+        let byte = 0u8;
+        let app = App {
+            abi: std::hint::black_box(&byte),
+            image: Image {
+                functions: Slice::new(&[]),
+                files: Slice::new(&[]),
+                data: Slice::new(&[]),
+                paps: Slice::new(&[]),
+                entries: Slice::new(&[]),
+                c: Slice::new(&[]),
+                panic_effect: NO_EFFECT,
+                io_effect: NO_EFFECT,
+            },
+            doors: Doors {
+                main: DoorRow::ABSENT,
+                root_result: DoorRow::ABSENT,
+                start: DoorRow::ABSENT,
+                resume: DoorRow::ABSENT,
+                resume_io: DoorRow::ABSENT,
+                job: DoorRow::ABSENT,
+                result_rc: 0,
+                argv: 1,
+            },
+        };
+        let config = RunConfig::new(Clock::real());
+        let host = eml_io::stdio_host(PathBuf::new());
+        // SAFETY: 表はどれも空で、`run_app`は印を比べて、ほかの欄を読む前に断る
+        let result = unsafe { run_app(&app, &config, host) };
+        match result {
+            Err(RuntimeError::Fault {
+                fault: RunFault::Internal(what),
+                ..
+            }) => assert_eq!(what, "the app does not match its runtime"),
+            other => panic!("expected the mismatch, got {other:?}"),
+        }
     }
 }
