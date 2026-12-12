@@ -242,7 +242,8 @@ struct Parts {
 }
 
 /// 読み込み1つの表。`image`は`files`、`rows`、`data`、`masks`、`paps`、`c_rows`と、各関数の位置の行と各値の文字列と各Cの
-/// 関数の名前と類の番号の中を指す。どれも`new`の後で変わらず、`Vec`を動かしてもその要素は動かない。`data`のslotはmoduleのデータの物を指す。
+/// 関数の名前と類の番号の中を指す。どれも`new`の後で変わらず、`Vec`を動かしてもその要素は動かない。`data`のslotは
+/// moduleのデータの物を指す。
 struct Tables {
     _sites: Vec<Vec<SiteRow>>,
     _names: Vec<String>,
@@ -1408,8 +1409,8 @@ impl NativeMachine {
         // emlのコードと行のエントリなので、K-1からK-3は行のエントリと`enter`が守る。仕事の項を作るのはこの2つだけで、
         // そのどちらかを持つプログラムでだけ`load`が`job`を作る。`image.c`のどの行も、`Tables`が持つ、宣言の名前と
         // `c_param_class`と`c_ret_class`で書いた類の番号を指す。`call`と`dtor`は`load`が`Linked::fits`で宣言と比べた
-        // `Linked`のものである。`Linked::new`の約束により、それらは宣言の
-        // 署名の橋渡しと関数とdtorで、プロセスが終わるまで有効なコードを指す (`run`のK-5)
+        // `Linked`のものである。`Linked::new`の約束により、それらは宣言の署名の橋渡しと関数とdtorで、プロセスが
+        // 終わるまで有効なコードを指す (`run`のK-5)
         unsafe {
             if self.checked() {
                 run_in::<Checked>(

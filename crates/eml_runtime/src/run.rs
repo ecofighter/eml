@@ -510,10 +510,10 @@ fn stop_bit(error: &RuntimeError) -> Option<Stop> {
 /// 塊の鎖の新しい先頭を返す。新しい物体がなければ`parent`のままである。コードを動かすどのヒープも、動かす前に先頭を付ける。
 ///
 /// # Safety
-/// `image`の表は呼び出しの間生きている。`data`の文字列は正しく、どのslotも`run`の求めるとおりの、ほかの誰も使わない書ける領域である。書く間にslotを読む
-/// コードはない。1回のrunでは、runごとに、そのrunのどのworkerのスレッドも始まる前に走る。1つの`Image`のrunは重ならない
-/// (`run`の約束) ので、workerのスレッドを始めることが、書いたslotをそのスレッドに見せる。セッションでは読み込みごとに
-/// 1回だけ、どのrunの外で走る (`Session::attach`の約束)。
+/// `image`の表は呼び出しの間生きている。`data`の文字列は正しく、どのslotも`run`の求めるとおりの、ほかの誰も使わない
+/// 書ける領域である。書く間にslotを読むコードはない。1回のrunでは、runごとに、そのrunのどのworkerのスレッドも始まる前に
+/// 走る。1つの`Image`のrunは重ならない (`run`の約束) ので、workerのスレッドを始めることが、書いたslotをそのスレッドに
+/// 見せる。セッションでは読み込みごとに1回だけ、どのrunの外で走る (`Session::attach`の約束)。
 pub(crate) unsafe fn fill_data<M: Mode>(
     control: &Arc<Control>,
     parent: Option<Arc<Frozen<M>>>,
@@ -726,9 +726,7 @@ fn fold(
     stats.peak_objects = peak(stats.peak_objects, peak_objects);
 }
 
-/// `settle`の中でだけ起こる、表の行と、ほかのworkerのヒープの漏れ (docs/spec/native.mdの「実行の始めと終わり」)。
-/// `Outcome`をテストが組むので、どのスレッドも始めない。ただし、最後の根の項で登録表を確かめる2つのテストは、
-/// 代役のrunでworkerを始め、1つは2つのworkerで流す。`eml_enter`を通るので、Miriでは流さない。
+/// `fill_data`が`DATUM_C`の行に書く番地。`Image`をテストが組み、どのスレッドも始めず、コードにも入らない。
 #[cfg(test)]
 mod c_data {
     use std::sync::Arc;
@@ -805,6 +803,9 @@ mod c_data {
     }
 }
 
+/// `settle`の中でだけ起こる、表の行と、ほかのworkerのヒープの漏れ (docs/spec/native.mdの「実行の始めと終わり」)。
+/// `Outcome`をテストが組むので、どのスレッドも始めない。ただし、最後の根の項で登録表を確かめる2つのテストは、
+/// 代役のrunでworkerを始め、1つは2つのworkerで流す。`eml_enter`を通るので、Miriでは流さない。
 #[cfg(test)]
 mod end {
     use std::io;

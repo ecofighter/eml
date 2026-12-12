@@ -17,7 +17,7 @@ use eml_sched::pool::{self, Answer};
 use super::task::{Aside, TaskCx, io_kind};
 use crate::image::{
     C_PARAM_FLOAT, C_PARAM_HANDLE, C_PARAM_INT, C_PARAM_MUT_UNBOXED_ARRAY, C_PARAM_NO_ARG,
-    C_PARAM_TEXT, C_PARAM_UNBOXED_ARRAY, C_RET_HANDLE, C_RET_VOID, CRow,
+    C_PARAM_TEXT, C_PARAM_UNBOXED_ARRAY, C_RET_FLOAT, C_RET_HANDLE, C_RET_INT, C_RET_VOID, CRow,
 };
 
 /// `blocking`の呼び出しの引数で、仕事が持つ。大きい物体のページにある配列、文字列、バイト列は、そのページを留めて
@@ -124,6 +124,12 @@ pub(crate) unsafe fn submit<M: Mode>(
     if argv.len() != classes.len() {
         return Err(Aside::internal(
             "a blocking call has another number of arguments",
+        ));
+    }
+    // 引数の類と同じく、知らない結果の類は内部の誤りにする。取り出しは受け付けた行だけを読むので、ここで1回確かめる
+    if !matches!(row.ret, C_RET_VOID | C_RET_INT | C_RET_FLOAT | C_RET_HANDLE) {
+        return Err(Aside::internal(
+            "a blocking call has an unknown result class",
         ));
     }
     let heap = cx.ctx.heap();
