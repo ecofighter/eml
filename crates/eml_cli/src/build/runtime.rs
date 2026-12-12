@@ -145,7 +145,8 @@ impl Manifest {
         };
         let (format, target, variant, abi, archive) =
             (header(0)?, header(1)?, header(2)?, header(3)?, header(4)?);
-        // アーカイブはmanifestのディレクトリの中にある。根や接頭辞を持つパスは、ディレクトリにつなぐと置き換わる。
+        // アーカイブのパスは、manifestのディレクトリから見た相対のパスである。根やドライブを持つパスは、ディレクトリに
+        // つなぐとディレクトリを置き換えるので断る。`..`は断らない (docs/spec/build.mdの「manifest」)。
         // ファイルの名前はELFのリンクで`-Wl,--exclude-libs,{名前}`になり、`-Wl,`は`,`で、`--exclude-libs`は`,`と
         // `:`で区切るので、この2つの文字も断る
         let rooted = Path::new(&archive)

@@ -54,7 +54,8 @@ fn names_identifier(name: &str, word: &str) -> bool {
         })
 }
 
-/// ライブラリの記号の検査 L-1..L-6 (docs/spec/native.mdの「実行系のライブラリ」)。
+/// ライブラリの記号の検査`l1`から`l6`まで (docs/spec/native.mdの「実行系のライブラリ」、docs/implementation/testing.mdの
+/// 「組んだアプリのテスト」)。
 mod library {
     use std::collections::{BTreeMap, BTreeSet};
     use std::path::{Path, PathBuf};
@@ -200,7 +201,7 @@ mod library {
         )
     }
 
-    /// C++、Rustのlegacyとv0、MSVCのC++で符号化した名前。名前空間を持つので、L-1の表の外に置く。
+    /// C++、Rustのlegacyとv0、MSVCのC++で符号化した名前。名前空間を持つので、`l1`の表の外に置く。
     fn mangled(name: &str) -> bool {
         name.starts_with("_Z") || name.starts_with("_R") || name.starts_with('?')
     }
@@ -240,7 +241,7 @@ mod library {
     ];
     /// COFFのライブラリがraw-dylibでimportするWindowsのDLL。このDLLから取る名前は、そのDLLの関数である。
     /// `api-ms-win-*`はAPI setの名前で、ローダーがシステムのDLLに解く。族でなく名前ごとに挙げ、新しいDLLは
-    /// L-1の失敗で人が見てから足す
+    /// `l1`の失敗で人が見てから足す
     const SYSTEM_DLLS: [&str; 37] = [
         "advapi32",
         "api-ms-win-core-file-fromapp-l1-1-0",
@@ -314,7 +315,7 @@ mod library {
         }
     }
 
-    /// L-1の3つの組。名前はちょうど1つの組に入らなければならない。
+    /// `l1`の3つの組。名前はちょうど1つの組に入らなければならない。
     struct Classes<'a> {
         format: BinaryFormat,
         variant: Variant,
@@ -371,7 +372,7 @@ mod library {
         }
     }
 
-    /// L-1。定義した、符号化していない大域の記号が、どれもちょうど1つの組に入る。COFFでは、どのメンバーも
+    /// `l1`。定義した、符号化していない大域の記号が、どれもちょうど1つの組に入る。COFFでは、どのメンバーも
     /// exportの指示を持たない。持つと、link.exeはアプリにexportの表を作り、`.lib`と`.exp`を隣に書く
     /// (docs/spec/build.mdの「利用者のライブラリ」)
     fn classified(archive: &Archive, extra: &[&str]) {
@@ -415,7 +416,7 @@ mod library {
         }
         assert!(
             wrong.is_empty(),
-            "L-1 {}:\n  {}",
+            "l1 {}:\n  {}",
             label(archive),
             wrong.join("\n  ")
         );
@@ -467,7 +468,7 @@ mod library {
         }
     }
 
-    /// L-2。検査付きのモードとテストのdriverを名指す記号がない。部分の文字列で探すと、windows-rsの
+    /// `l2`。検査付きのモードとテストのdriverを名指す記号がない。部分の文字列で探すと、windows-rsの
     /// `IToggleButton::SetIsChecked`のような正当なAPIの名前を断るので、識別子として探す。
     fn no_checked(archive: &Archive) {
         let found: Vec<_> = archive
@@ -477,10 +478,10 @@ mod library {
                 names_identifier(name, "Checked") || names_identifier(name, "TestDriver")
             })
             .collect();
-        assert!(found.is_empty(), "L-2 {}: {found:?}", label(archive));
+        assert!(found.is_empty(), "l2 {}: {found:?}", label(archive));
     }
 
-    /// L-3。`main`をちょうど1回定義する。
+    /// `l3`。`main`をちょうど1回定義する。
     fn one_main(archive: &Archive) {
         let count = archive
             .globals
@@ -490,12 +491,12 @@ mod library {
         assert_eq!(
             count,
             1,
-            "L-3 {}: main is defined {count} times",
+            "l3 {}: main is defined {count} times",
             label(archive)
         );
     }
 
-    /// L-4。変種にない機能のコードがない。
+    /// `l4`。変種にない機能のコードがない。
     fn no_other_feature(archive: &Archive) {
         let mut absent = Vec::new();
         if !archive.variant.tls {
@@ -509,7 +510,7 @@ mod library {
             .iter()
             .filter(|name| absent.iter().any(|part| name.contains(part)))
             .collect();
-        assert!(found.is_empty(), "L-4 {}: {found:?}", label(archive));
+        assert!(found.is_empty(), "l4 {}: {found:?}", label(archive));
     }
 
     /// `eml_abi_<16桁の16進>_<16桁の16進>`の形か。
@@ -525,7 +526,7 @@ mod library {
             .is_some_and(|(code, source)| hex(code) && hex(source))
     }
 
-    /// L-5とL-6が見るABIの記号。ちょうど1つで、このテストのビルドの`abi::SYMBOL`と等しい。
+    /// `l5`と`l6`が見るABIの記号。ちょうど1つで、このテストのビルドの`abi::SYMBOL`と等しい。
     fn abi(archive: &Archive) {
         let names: Vec<_> = archive
             .globals
@@ -619,13 +620,13 @@ mod library {
             let extra: Vec<_> = entries.difference(&expected).collect();
             assert!(
                 missing.is_empty() && extra.is_empty(),
-                "L-5 {}: missing {missing:?}, not entries {extra:?}",
+                "l5 {}: missing {missing:?}, not entries {extra:?}",
                 label(&archive)
             );
         }
     }
 
-    /// L-6。プロファイル用の双子は、実行系のディレクトリの隣の`runtime-prof`にある。
+    /// プロファイル用の双子は、実行系のディレクトリの隣の`runtime-prof`にある。
     #[cfg(unix)]
     #[test]
     #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
@@ -647,12 +648,13 @@ mod library {
                 .iter()
                 .filter(|name| name.contains("eml_prof_on"))
                 .collect();
-            assert!(found.is_empty(), "L-6 {}: {found:?}", label(&archive));
+            assert!(found.is_empty(), "l6 {}: {found:?}", label(&archive));
         }
     }
 }
 
-/// 組んだアプリの振る舞いの検査 P-1..P-13 (docs/spec/native.mdの「アプリの始まり」)。プログラムは`tests/aot/`にある。
+/// 組んだアプリの振る舞いの検査`p1`から`p13`まで (docs/spec/native.mdの「アプリの始まり」、docs/implementation/testing.mdの
+/// 「組んだアプリのテスト」)。プログラムは`tests/aot/`にある。
 /// 「`eml run`と同じ」は、同じファイル、引数、標準入力、環境で`eml run`を動かしたときと、標準出力、標準エラー、
 /// 終了コードが等しいことである。
 mod app {
@@ -670,15 +672,15 @@ mod app {
 
     const BUILD: &str = "bash nix/runtime.sh";
 
-    /// P-7とP-8の再帰の深さ。フレームが16バイトから64バイトなら、スタックは128 MiBから512 MiBになる。64 MiBを
-    /// 超えるので、macOSの最初のスレッドの64 MiBでもP-8は上限に届き、workerの1 GiBの中に収まる。x86_64のLinuxで
-    /// 測ったフレームは32バイトで、P-7はフレームが約134バイトまで、P-8は8バイト以上なら通る
+    /// `p7`と`p8`の再帰の深さ。フレームが16バイトから64バイトなら、スタックは128 MiBから512 MiBになる。64 MiBを
+    /// 超えるので、macOSの最初のスレッドの64 MiBでも`p8`は上限に届き、workerの1 GiBの中に収まる。x86_64のLinuxで
+    /// 測ったフレームは32バイトで、`p7`はフレームが約134バイトまで、`p8`は8バイト以上なら通る
     const DEEP: &str = "8000000";
 
-    /// P-9の再帰の深さ。フレームが32バイトなら1 MiBで、メインのworkerが使える約4 MiBに収まる
+    /// `p9`の再帰の深さ。フレームが32バイトなら1 MiBで、メインのworkerが使える約4 MiBに収まる
     const SHALLOW: &str = "32768";
 
-    /// P-10bの再帰の深さ。フレームが32バイトなら約16 MiBで、LinuxとWindowsの8 MiBを超え、macOSのメインのworkerが
+    /// `p10b`の再帰の深さ。フレームが32バイトなら約16 MiBで、LinuxとWindowsの8 MiBを超え、macOSのメインのworkerが
     /// 使える約60 MiBに収まる。`eml run`のテスト`runs_a_deep_pinned_task`と同じ深さである
     #[cfg(target_os = "macos")]
     const PINNED: &str = "500000";
@@ -911,7 +913,7 @@ mod app {
         String::from_utf8_lossy(&output.stderr).into_owned()
     }
 
-    /// P-1。引数は変えずにプログラムに渡る。unixでは、UTF-8でない引数も`eml run`と同じく扱う。
+    /// 引数は変えずにプログラムに渡る。unixでは、UTF-8でない引数も`eml run`と同じく扱う。
     #[test]
     #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
     fn p1() {
@@ -949,7 +951,7 @@ mod app {
         app.same_as_eml_run(&["a", "", "é", "é日本"], &[]);
     }
 
-    /// P-2。`EML_WORKERS`の誤りは、runの前に2で終わる。
+    /// `EML_WORKERS`の誤りは、runの前に2で終わる。
     #[test]
     #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
     fn p2() {
@@ -966,7 +968,7 @@ mod app {
         assert_eq!(output.status.code(), Some(2));
     }
 
-    /// P-3。`exit 300`は44、実行時エラーは1、普通の終わりは0である。
+    /// `exit 300`は44、実行時エラーは1、普通の終わりは0である。
     #[test]
     #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
     fn p3() {
@@ -984,7 +986,7 @@ mod app {
         assert_eq!(output.status.code(), Some(0));
     }
 
-    /// P-4。実行時エラーの前に、pipeの標準出力へ改行のない出力が書き出される。
+    /// 実行時エラーの前に、pipeの標準出力へ改行のない出力が書き出される。
     #[test]
     #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
     fn p4() {
@@ -1025,7 +1027,7 @@ mod app {
             .unwrap_or_else(|| panic!("{command:?} did not end within {BOUND:?}"))
     }
 
-    /// P-5。読み手が閉じたpipeへの書きは、シグナルでなく`eml run`と同じ終了コードで終わる。
+    /// 読み手が閉じたpipeへの書きは、シグナルでなく`eml run`と同じ終了コードで終わる。
     #[cfg(unix)]
     #[test]
     #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
@@ -1042,7 +1044,7 @@ mod app {
         assert_eq!(built.code(), eml.code());
     }
 
-    /// P-6。`ready`を読んだ後でシグナルを送ると、SIGINTは130、SIGTERMは143で、どちらも5秒のうちに終わる。
+    /// `ready`を読んだ後でシグナルを送ると、SIGINTは130、SIGTERMは143で、どちらも5秒のうちに終わる。
     #[cfg(unix)]
     #[test]
     #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
@@ -1066,7 +1068,7 @@ mod app {
         }
     }
 
-    /// P-7。`main`の深い再帰は、worker 0の1 GiBのスタックで成功する。
+    /// `main`の深い再帰は、worker 0の1 GiBのスタックで成功する。
     #[test]
     #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
     fn p7() {
@@ -1075,7 +1077,7 @@ mod app {
         assert_eq!(output.status.code(), Some(0));
     }
 
-    /// P-8。同じ再帰をメインのworkerで動かすと、深さの上限で止まる。
+    /// 同じ再帰をメインのworkerで動かすと、深さの上限で止まる。
     #[test]
     #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
     fn p8() {
@@ -1088,7 +1090,7 @@ mod app {
         assert_eq!(output.status.code(), Some(1));
     }
 
-    /// P-9。メインのworkerでも、1 MiBほどの再帰は成功する。
+    /// メインのworkerでも、1 MiBほどの再帰は成功する。
     #[test]
     #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
     fn p9() {
@@ -1097,7 +1099,7 @@ mod app {
         assert_eq!(output.status.code(), Some(0));
     }
 
-    /// P-10。macOSのアプリの最初のスレッドのスタックは、`LC_MAIN`の`stacksize`で64 MiBである。
+    /// macOSのアプリの最初のスレッドのスタックは、`LC_MAIN`の`stacksize`で64 MiBである。
     #[cfg(target_os = "macos")]
     #[test]
     #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
@@ -1117,7 +1119,7 @@ mod app {
         assert_eq!(sizes, [0x400_0000]);
     }
 
-    /// P-10b。macOSのアプリのメインのworkerは、最初のスレッドの64 MiBを使える。8 MiBを大きく超える再帰が通る。
+    /// macOSのアプリのメインのworkerは、最初のスレッドの64 MiBを使える。8 MiBを大きく超える再帰が通る。
     #[cfg(target_os = "macos")]
     #[test]
     #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
@@ -1127,7 +1129,7 @@ mod app {
         assert_eq!(stdout(&output), format!("{PINNED}\n"));
     }
 
-    /// P-11。標準の記述子を閉じて始めたアプリでは、閉じた番号に`/dev/null`が開いている。標準入力は空で、引数の
+    /// 標準の記述子を閉じて始めたアプリでは、閉じた番号に`/dev/null`が開いている。標準入力は空で、引数の
     /// ファイルには決まった行だけが入り、標準出力への行は入らない。
     #[cfg(unix)]
     #[test]
@@ -1145,7 +1147,7 @@ mod app {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "the fixed line\n");
     }
 
-    /// P-12。`gui`のプロファイルのアプリは、コンソールも向け先もなしに始めても動く。PowerShellの`Start-Process`は、
+    /// `gui`のプロファイルのアプリは、コンソールも向け先もなしに始めても動く。PowerShellの`Start-Process`は、
     /// 標準のハンドルを渡さずにアプリを始める。コンソールのsubsystemのアプリなら新しいコンソールを得てしまうので、
     /// 先にGUIのsubsystemであることを確かめる。
     #[cfg(windows)]
@@ -1202,7 +1204,7 @@ mod app {
                             .bytes()
                             .all(|byte| byte.is_ascii_hexdigit())
                 });
-                // 番地の読めない行を飛ばすと、P-13の「ない」の検査が黙って名前を見落とすので、失敗にする
+                // 番地の読めない行を飛ばすと、`p13`の「ない」の検査が黙って名前を見落とすので、失敗にする
                 if table
                     && is_at
                     && let Some(name) = columns.next()
@@ -1237,7 +1239,7 @@ mod app {
             .collect()
     }
 
-    /// P-13。`console`のhello-worldは、TLS、検査モード、テストのdriver、監査のエントリの記号を持たない。
+    /// `console`のhello-worldは、TLS、検査モード、テストのdriver、監査のエントリの記号を持たない。
     #[test]
     #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
     fn p13() {

@@ -6,10 +6,12 @@
 
 ## 動かすのに要るもの
 
-リリースの配布物 (下の「リリース」) の`eml`は、OSごとに次のものがあれば動く。
+リリースの配布物 (下の「リリース」) の`eml`と、`eml build`で組んだアプリが対応するOSは、Windows 10 1809以降、Linux 6.12以降、macOS 26以降である ([概要](../overview.md)の「コンパイラと実行系」の「対応するOS」)。この節と下の「AOTの出力」に出てくるglibc 2.35とmacOS 11は、リンクのときの下限で、その版で動くことを約束するものではない。glibc 2.35はリリースを組むコンテナから、macOS 11は`nix/dist.sh`と`nix/runtime.sh`の`MACOSX_DEPLOYMENT_TARGET=11.0`と、`eml build`がリンクに渡す`-mmacosx-version-min=11.0`から来る。CIはmacOSを`macos-15`で試す。このimageは対応するOSより古い ([テスト戦略](testing.md)の「OSごとのテスト」)。
+
+そのうえで、`eml`はOSごとに次のものがあれば動く。
 
 - Linux: glibc 2.35以降。配布物をUbuntu 22.04のコンテナで組むからである。Linuxの`eml`は`gui-native`なしで組むので、Qtは要らない。`gui-native`を足すと、GUIを使わないプログラムでも起動のときにQtを読み込むので、足さない。そのため、リリースの`eml run`はLinuxでは画面を開かない。GUIのプログラムは`eml build --profile gui`で組んで動かす
-- macOS: macOS 11以降
+- macOS: ほかに要るものはない
 - Windows: Visual C++の再頒布可能パッケージ。`eml`自身は既定のCのruntimeでつなぐからである。`eml build`で組んだアプリは要らない (下の「AOTの出力」)
 
 `eml build`には、OSごとに次のリンカが要る。探し方は[ビルド](../spec/build.md)の「リンカ」にある。
@@ -89,7 +91,7 @@ Developer IDで署名していない配布物をブラウザで落としたと�
 
 - GUIを使うプログラムは`eml build --profile gui`で組む。プロファイルは`console` (既定) と`gui`で、リンクする実行系の静的ライブラリの変種の`gui`の軸を決める。`tls`の軸は、モジュールのグラフに`Std.Tls`が (直接か`Std.Http`を通して) あるかで決まる。`console`で`Std.Gui`をimportするプログラムを組むと、リンクの前に失敗する
 - 組んだアプリは、実行系のライブラリを静的にリンクする。GUIのライブラリとシステムのライブラリは、動的につなぐ。Qt 6は利用者のシステムのQtで、上の「Qtを配る規則」の2つ目の場合になる。Windows App SDKはリンクの時に名指さず、実行のときにbootstrapで探す
-- 組んだアプリを動かす機械には、次のものが要る。Linuxでは、組んだ機械のglibcと同じか新しいglibcが要り、`gui`のアプリにはさらに上の表のQtのライブラリが要る。macOSでは、macOS 11以降が要る。Windowsでは、Visual C++の再頒布可能パッケージは要らない。WindowsのCのruntimeは、VCのruntimeを静的に、UCRTを動的につなぐからである (下の「配布物の配置」)。`gui`のアプリには、上の表のWindows 11とWindows App SDKのruntimeが要る
+- 組んだアプリを動かす機械には、次のものが要る。Linuxでは、組んだ機械のglibcと同じか新しいglibcが要り、`gui`のアプリにはさらに上の表のQtのライブラリが要る。macOSでは、対応するOSのほかに要るものはない。Windowsでは、Visual C++の再頒布可能パッケージは要らない。WindowsのCのruntimeは、VCのruntimeを静的に、UCRTを動的につなぐからである (下の「配布物の配置」)。`gui`のアプリには、上の表のWindows 11とWindows App SDKのruntimeが要る
 - 実行系の静的ライブラリは、成果物のcrate `eml_rtlib`が4つの変種 (`base`、`tls`、`gui`、`tls+gui`) に組み、emlは変種ごとに通知のファイルを1つ並べて配る。ファイルの組み立ては下の「他者のクレートのライセンス」にある。`eml build`は、リンクした変種の通知を、出力の隣に`{出力のファイル名}-THIRD-PARTY-LICENSES.md`としてコピーする ([ビルド](../spec/build.md)の「通知のコピー」)。出力を配るときは、このファイルも一緒に配る
 - macOSのアプリの署名は、上の「macOSの署名と公証」にある
 
@@ -170,7 +172,9 @@ Linuxの`eml`に`gui-native`を足さない理由は、上の「動かすのに�
 
 ジョブ`publish`は、`v*`のtagのpushでだけ流れ、チェックアウトしない。4つのアーカイブを取ってきて`SHA256SUMS`を作り、`actions/attest-build-provenance`でアーカイブのビルドの来歴を証明する。最後に`gh release create --draft --verify-tag`で、アーカイブと`SHA256SUMS`を持つ下書きのリリースを作る。書き込みの権限を持つのは、このジョブだけである。
 
-アーカイブには、Qt、Microsoftのファイル、リンカを入れない。利用者が用意するものは、上の「動かすのに要るもの」にある。アクションはcommitのSHAで、コンテナのimageはdigestで、runnerのimageは名前で固定する。
+試しでは`publish`は流れない。そのため、アーカイブの取得、`SHA256SUMS`の作成、来歴の証明、`gh release create`は、最初の`v*`のtagのpushで初めて動く。取ってきたファイルがアーカイブの名前で4つ並ばなければ、数の検査が落ち、リリースは作られない。リリースは下書きなので、失敗してもtagの実行が1回落ちるだけで、壊れたリリースは公開されない。
+
+アーカイブには、Qt、Microsoftのファイル、リンカを入れない。利用者が用意するものは、上の「動かすのに要るもの」にある。アクションはcommitのSHAで、コンテナのimageはdigestで、runnerのimageは名前で固定する。Linuxのコンテナに入れるrustup-initは、`release.yml`の`RUSTUP_VERSION`の版のものを取り、targetごとのSHA-256で確かめる。toolchainは`rust-toolchain.toml`の版で固定し、入れた`rustc`の版がそれと合うことを確かめる。toolchainのファイルそのものはハッシュで固定しない。
 
 ## 他者のクレートのライセンス
 

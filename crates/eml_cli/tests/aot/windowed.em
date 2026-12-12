@@ -1,4 +1,4 @@
--- P-12: `gui`のプロファイルで組む。標準出力に書き、標準入力を終わりまで読み、`exit 7`で終わる
+-- `aot::app::p12`: `gui`のプロファイルで組む。標準出力に書き、標準入力を終わりまで読み、`exit 7`で終わる
 import Stdin
 
 main : Unit -> <IO, Panic> Unit

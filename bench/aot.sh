@@ -18,7 +18,7 @@ cargo build --release -p eml_cli --manifest-path "$root/Cargo.toml" >&2
 # 実行系のライブラリを今の木から組む。組んだものがあれば、cargoが何もせずに終わる
 bash "$root/nix/runtime.sh" >&2
 eml="$root/target/release/eml"
-# `eml run`と同じworkerの数にそろえる。アプリも`EML_WORKERS`を読む (docs/spec/native.mdの「実行系のライブラリ」)。
+# `eml run`と同じworkerの数にそろえる。アプリも`EML_WORKERS`を読む (docs/spec/native.mdの「アプリの始まり」)。
 # valgrindはすべてのスレッドの命令を足すので、1つに固める
 export EML_WORKERS=1
 # `eml build`は`EML_RUNTIME_DIR`があればそこの実行系のライブラリを使う。測るのは今の木から組んだものである
@@ -34,19 +34,19 @@ echo "|---|---:|---:|---:|---|"
 for file in "$root"/bench/*.em; do
   name="$(basename "$file" .em)"
   if ! timeout "$limit" "$eml" build -o "$work/$name" "$file" >"$work/$name.log" 2>&1; then
-    echo "bench/aot.sh: $name を組めなかった" >&2
+    echo "bench/aot.sh: ${name}を組めなかった" >&2
     cat "$work/$name.log" >&2
     exit 1
   fi
-  bench_count --limit "$limit" "$eml" run "$file" >/dev/null || { echo "bench/aot.sh: $name がvalgrindの下で失敗した" >&2; exit 1; }
+  bench_count --limit "$limit" "$eml" run "$file" >/dev/null || { echo "bench/aot.sh: ${name}がvalgrindの下で失敗した" >&2; exit 1; }
   full=$BENCH_COUNT
-  bench_count --limit "$limit" "$eml" run --load-only "$file" >/dev/null || { echo "bench/aot.sh: $name の--load-onlyが失敗した" >&2; exit 1; }
+  bench_count --limit "$limit" "$eml" run --load-only "$file" >/dev/null || { echo "bench/aot.sh: ${name}の--load-onlyが失敗した" >&2; exit 1; }
   part=$(( full - BENCH_COUNT ))
   if (( part <= 0 )); then
-    echo "bench/aot.sh: $name の実行の分が $part で、0 以下になった" >&2
+    echo "bench/aot.sh: ${name}の実行の分が${part}で、0以下になった" >&2
     exit 1
   fi
-  bench_count --limit "$limit" "$work/$name" >/dev/null || { echo "bench/aot.sh: $name のアプリがvalgrindの下で失敗した" >&2; exit 1; }
+  bench_count --limit "$limit" "$work/$name" >/dev/null || { echo "bench/aot.sh: ${name}のアプリがvalgrindの下で失敗した" >&2; exit 1; }
   app=$BENCH_COUNT
   awk -v n="$name" -v p="$part" -v a="$app" -v b="$bound" \
     'BEGIN { r = a / p; printf "| `%s` | %d | %d | %.3f | %s |\n", n, p, a, r, (r > b ? "超" : "") }'

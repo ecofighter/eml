@@ -126,7 +126,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(miri, ignore = "Miri はプロセスを起こせない")]
+    #[cfg_attr(miri, ignore = "Miriはプロセスを起こせない")]
     fn adopt_fills_a_closed_descriptor_and_ignores_sigpipe() {
         in_child(
             concat!(
@@ -148,7 +148,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(miri, ignore = "Miri はプロセスを起こせない")]
+    #[cfg_attr(miri, ignore = "Miriはプロセスを起こせない")]
     fn adopt_refuses_when_it_cannot_fill_a_descriptor() {
         in_child(
             concat!(

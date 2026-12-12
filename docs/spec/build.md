@@ -121,7 +121,7 @@ ELFでは、`--exclude-libs`に実行系のライブラリのアーカイブの�
 format 1
 target x86_64-unknown-linux-gnu
 variant tls+gui
-abi 0123456789abcdef
+abi 0123456789abcdef_fedcba9876543210
 archive libeml_rtlib.a
 link -lc
 ```
