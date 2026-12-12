@@ -659,6 +659,7 @@ Each block lists: the decisions it carries, the docs it writes in the same commi
   - The table is in benchmarks.md, and `[profile.rtlib]` holds the chosen values.
   - If the values changed, NA-27's size constants are re-measured in this commit and CI `aot` is green.
   - The candidates are measured locally (x86_64 Linux). The 15-minute rule uses NA-25's cold step times, plus one more cold CI run if the values changed (seam S-8).
+- Applied (NA-29 review): deviates from D-S2-3's wording "within 2% wall time on every row". The 50 `bench/*.em` rows are compared by valgrind instruction count (`Ir`, whole process, `EML_WORKERS=1`); the script rows by the median of 7 interleaved wall runs. The bench apps run 2-8 ms, and wall time there cannot resolve 2%: `fib` moved +5.8% in wall time at +0.02% in count, and fat/1/2 exceeds 2% in wall time on 16 rows against 1 in count. fat/1/2 is smaller (hello 951,312 < 975,888 bytes) and no slower on any script row, so keeping fat/1/3 hinges on its one count row, `par_map` +5.09%.
 
 **NA-30 = build.md S3-U8a.**
 - Carries: D-S3-16, D-S3-13, G-S3-10, and AS11/K-F. K-F passed (`current_exe`'s parent is `$out/bin` both directly and through a symlink, under wrapQtAppsHook's wrapper), so AS11 holds: the wrapper does not set `EML_RUNTIME_DIR`.

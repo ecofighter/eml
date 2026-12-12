@@ -343,7 +343,7 @@ Rustの実行時の始まりがすることのうち、アプリが持たない�
 | `gui` | `gui` (`eml_runtime`の`gui-native`) | `base`に加え、nativeのtoolkitのbackendを持つ`eml_gui`、GUIの`Park`、LinuxではQtのshim |
 | `tls+gui` | `tls,gui` | 両方 |
 
-どの変種も、workspaceのprofile`rtlib`で組む。releaseを継ぎ、fat LTO、`codegen-units = 1`、`opt-level = 3`、`panic = "unwind"`である。LTOがないと、どの根からも届かない検査モードのコードがライブラリに残る。codegen unitの数とopt-levelは、候補を測って選んだ ([計測の基準](../implementation/benchmarks.md)の「実行系のライブラリのprofile」)。`target-cpu`もほかのtargetの機能も立てないので、ライブラリは対象ごとのrustcの基準のCPUに合わせて組まれる。ライブラリは`#[used]`の項目を持たず、`main`とエントリから届くコードは、エントリの表 (`entries::<M>()`)、`abi::text()`、検査モード、テストのdriver、`Clock::virtual_time`を名指さない。アプリのリンカが、objectの参照しないエントリと、それだけが届くコードを落とせるようにするためである。
+どの変種も、workspaceのprofile`rtlib`で組む。releaseを継ぎ、fat LTO、`codegen-units = 1`、`opt-level = 3`、`panic = "unwind"`である。LTOがないと、どの根からも届かない検査モードのコードがライブラリに残る。LTO、codegen unitの数、opt-levelは、候補を測って選んだ ([計測の基準](../implementation/benchmarks.md)の「実行系のライブラリのprofile」)。`target-cpu`もほかのtargetの機能も立てないので、ライブラリは対象ごとのrustcの基準のCPUに合わせて組まれる。ライブラリは`#[used]`の項目を持たず、`main`とエントリから届くコードは、エントリの表 (`entries::<M>()`)、`abi::text()`、検査モード、テストのdriver、`Clock::virtual_time`を名指さない。アプリのリンカが、objectの参照しないエントリと、それだけが届くコードを落とせるようにするためである。
 
 アプリのリンクに入るRustのstaticlibは、このライブラリ1つだけである。Rustのstaticlibは`rust_eh_personality`を接頭辞なしで書き出し、stdの写しをまるごと持つ。そのため、`link`の項目がほかのRustのstaticlibを名指すことには対応しない。リンクが重複した記号で失敗することもあれば、成功してstdの2つの写しが黙って混ざることもある。`eml build`は利用者のアーカイブを開かないので、これを見つけない。Rustのcdylibは、Cの共有ライブラリと同じように使える。このライブラリに、`String`を確保する関数を持つ2つ目のstaticlibを足し、その関数を呼ぶ実行ファイルをリンクすると、リンカごとに次のようになった。どの結果でも、対応しないことは変わらない。
 

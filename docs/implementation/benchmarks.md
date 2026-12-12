@@ -1256,15 +1256,15 @@ driverが保留のkeyへの`submit`をどのビルドでも断るようにした
 - 主張: 実行系のライブラリを組むprofile`rtlib`は、fat LTO、codegen unitが1つ、opt-level 3にする。この組を基準にし、ほかの候補は、どの行でも遅くなる幅が2%以内で、hello-worldのアプリが小さくなるときだけ取る。そうした候補が2つ以上あれば、最も小さいものを取る。選んだ値で`nix/runtime.sh` (4つの変種) を冷えた状態から組む時間が、どれかのCIのrunnerで15分を超えたら、thin LTO、codegen unitが16、opt-level 3に替える。測ったほかの3つの候補は、どれもどこかの行で命令の数が2%を超えて増えたので、基準の組のままにした
 - 数値: x86_64のLinux (13th Gen Intel(R) Core(TM) i7-13700K、24スレッド、WSL2のFedora Linux 45)、rustc 1.100.1、valgrind 3.27.1、06243cedで測った
 
-  | LTO / codegen unit / opt-level | `base`のアーカイブ (バイト) | `tls+gui`のアーカイブ (バイト) | hello-world (strip後、バイト) | 命令の数が2%を超えて増えた行 | スクリプトの実時間の最大の増え | 冷えた`nix/runtime.sh` / `--prof` (秒) |
+  | LTO / codegen unit / opt-level | `base`のアーカイブ (バイト) | `tls+gui`のアーカイブ (バイト) | hello-world (strip後、バイト) | 命令の数が2%を超えて増えた行 | スクリプトの実時間の最大の増加 | 冷えた`nix/runtime.sh` / `--prof` (秒) |
   |---|---:|---:|---:|---|---:|---:|
   | fat / 1 / 3 (選んだ値) | 11,981,178 | 22,816,660 | 975,888 | 基準 | 基準 | 89.5 / 88.6 |
   | fat / 1 / 2 | 11,898,178 | 22,410,890 | 951,312 | 1行。`par_map` +5.09% | 増えた行なし | 84.4 / 85.2 |
   | fat / 1 / s | 11,627,562 | 20,254,298 | 836,624 | 21行。最大は`apply_float` +21.65% | +18.1% (`grep -n`) | 73.8 / 74.3 |
   | thin / 16 / 3 | 14,976,976 | 29,050,700 | 1,139,728 | 12行。最大は`char_loop` +13.81% | +8.0% (`logstat`) | 50.9 / 51.0 |
 
-  - fat / 1 / 2の`par_map`は、3回ずつ数え直しても基準の60,806,816に対して63,903,416前後で、揺れではない。実時間の中央値でも+8.0%だった
-  - 選んだ値をCIのrunnerで冷えた状態から組む時間は、キャッシュのない実行48963625767の手順「Build the runtime libraries」と「Build the profiling twin」で読んだ。ubuntu-24.04が1分58秒と1分59秒、ubuntu-24.04-armが2分09秒と2分13秒、macos-15が2分18秒と2分36秒、windows-2025が4分18秒 (双子は組まない) で、どれも15分より短い
+  - fat / 1 / 2の`par_map`の命令の数は、基準の60,806,636に対して63,904,008である。表の命令の数は、候補ごとに1回ずつ数えた値である
+  - 選んだ値をCIのrunnerで冷えた状態から組む時間は、キャッシュのない実行48963625767の手順「Build the runtime libraries」と「Build the profiling twin」で読んだ。この実行のコミットは2cbb0511で、7d757103に直す前の形である。2つのコミットの間で、ルートの`Cargo.toml`と`nix/runtime.sh`は同じである。実行系のクロージャの違いは、`eml_io`がWindowsで物理メモリを問い合わせる関数の宣言の仕方だけである。ubuntu-24.04が1分58秒と1分59秒、ubuntu-24.04-armが2分09秒と2分13秒、macos-15が2分18秒と2分36秒、windows-2025が4分18秒 (双子は組まない) で、どれも15分より短い
 - 測り方: 候補ごとに`target/rtlib`と`target/rtlib-prof`を消し、`CARGO_PROFILE_RTLIB_LTO`、`CARGO_PROFILE_RTLIB_CODEGEN_UNITS`、`CARGO_PROFILE_RTLIB_OPT_LEVEL`を環境に立てて、`nix/runtime.sh`と`nix/runtime.sh --prof`に別の置き場所を渡して組んだ。表の秒は、この2つを手元で流した時間である。`bench/`の50のプログラムと、`tests/ui/run/scripts`の`wc`、`grep`、`logstat`、`csv2jsonl`を、どの候補でも`base`の変種に対して`eml build`で組んだ
   - `bench/`のプログラムは`EML_WORKERS=1`で流し、プロセス全体の命令の数 (valgrindの`Ir`) で比べた。どれも実時間が2ミリ秒から8ミリ秒で、実時間では2%の差を見分けられないためである (「`bench/run.sh`」の表に実時間の列がないのと同じ理由)
   - スクリプトは、「`bench/scripts.sh`」のスクリプトの表と同じ入力と引数で流した。`logstat`は`--whole`のある行とない行の2つである。4つの候補を交互に7回ずつ流し、実時間の中央値で比べた
