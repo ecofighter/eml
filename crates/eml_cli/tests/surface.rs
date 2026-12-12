@@ -113,7 +113,7 @@ const FIELDS: &[(&str, Reason)] = &[
 ];
 
 /// 組んだアプリの始まりの公開の関数。`eml build`が書いたobjectだけが満たす約束に頼り、その約束を
-/// 運ぶ型はないので、`unsafe fn`のままにする (docs/implementation/architecture.md の「公開の面と`unsafe`」)。
+/// 運ぶ型はないので、`unsafe fn`のままにする (docs/implementation/architecture.mdの「公開の面と`unsafe`」)。
 const APP_START: &[&str] = &[
     "eml_runtime/src/process.rs: run_app",
     "eml_runtime/src/process.rs: start",

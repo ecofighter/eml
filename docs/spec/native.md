@@ -266,11 +266,11 @@ censusは、速いモードのrunの、参照の数の安全網である。検�
 
 `start`と`run_app`は`unsafe fn`である。約束を受け持つのは`eml build`で、`eml_lir::Trusted`のプログラムから、このライブラリのABIのためにobjectを書く。ABIが合うことは、リンクの時に記号`eml_abi_<ID>`で確かめ、`run_app`も始めに番地で確かめ直す (「ABIの識別子」)。`image`と`doors`が、JITのホストと同じ`run::run`の約束 (K-1からK-5) を満たすことは、型では運べない。これが`run_app`の`# Safety`である。手で書いた`eml_app`を定義するobjectは、この約束の外にある。
 
-`start`は次の手順を、1つの`catch_unwind`の中で順に行う。Rustのpanicを捕まえたら、既定のhookがメッセージを書いた後で、終了コードは101になる。手順を終えた後もpanicを捕まえた後も、標準出力のbufferを流し、流せなくても誤りにしない。Cの`main`の下では、Rustが終わりに行う流しが動かないためである。
+`start`は次の手順を、1つの`catch_unwind`の中で順に行う。Rustのpanicを捕まえたら、既定のhookがメッセージを書いた後で、終了コードは101になる。捕まえたpanicのpayloadは2つ目の`catch_unwind`の下で落とし、その落とし方のpanicのpayloadは忘れるので、どのpanicも`start`の外へ巻き戻らない。panicせずに手順を終えたときは、標準出力のbufferを流し、流せなくても誤りにしない。Cの`main`の下では、Rustが終わりに行う流しが動かないためである。このときrunのスレッドはどれも終わっているので、標準出力のlockを待っても止まらない。panicを捕まえたときは流さない。runのスレッドが標準出力に書く途中で止まっていることがあり、lockを待つと戻れないためである。そのため、最初のスレッドのpanicで終わるアプリでは、bufferに残った出力が失われうる。
 
 0. 対象がネイティブのコードを動かせなければ (`!eml_runtime::SUPPORTED`)、`error: native code is not supported on this machine`を書いて2を返す。文言と値は`eml run`と同じである。`eml build`はそういう対象を先に断るので、インストールしたライブラリではこの手順に来ない。この手順があるので、ライブラリのcrateはコンパイルの時の確かめを持たない
 1. feature `gui-native`の下では、`eml_gui::claim_first_thread()`を呼ぶ。WindowsのWinUIのbackendは、ここで記録したスレッドでだけ窓を開く
-2. `eml_io::process::adopt()`で、プロセスの状態を整える (下の「Cの`main`の下のプロセス」)
+2. `eml_io::process::adopt()`で、プロセスの状態を整える (下の「Cの`main`の下のプロセス」)。整えられなければ`error: {e}`を書いて2を返す
 3. 引数を作る。unixでは`argv[1..argc]`のバイトを、そのまま`OsString`にする。Windowsでは`argc`と`argv`を使わず、`std::env::args_os()`の2つ目からを使う。Windowsの`argv`はANSIのコードページで書かれていて、stdは`main`を誰が書いても`GetCommandLineW`から読むためである。どの引数も、変えずにプログラムに渡す
 4. `workers_from_env()`でworkerの数を決める。誤りなら`error: {message}`を書いて2を返す。文言と値は`eml run`と同じである
 5. `Process::install(Limits { workers, ..default_limits() }, Mode::Run)`で、シグナルのハンドラを入れる
@@ -280,7 +280,7 @@ censusは、速いモードのrunの、参照の数の安全網である。検�
 
 `run_app(app, config, host)`は、まず`app.abi`が`abi::MARK`の番地かを確かめ、違えばほかの欄を読まずに内部の誤り`the app does not match its runtime`を返す。合えば`app.doors.argv`語の`argv`を用意し、`app.doors.entrances(..)`と`Loads::one(&app.image)`を作り、`run::run::<Fast>`を分かれた席 (`Seat::Separate`) で1回呼ぶ。アプリは速いモードでだけ動く。
 
-アプリが読む設定は、環境変数`EML_WORKERS`だけである。意味、読み方、誤りは`eml run`と同じである。`--debug-heap`、`--stats`、`--load-only`、`--gui`、`--prof`に当たるものはない。`gui-native`のライブラリと組んだアプリはいつもnativeのbackendを使い、`EML_GUI`は読まない。上限は`default_limits()`で、`eml run`と同じく確保量は物理メモリの80%である ([スケジューラ](scheduler.md)の「上限と割り込み」)。
+アプリが読む設定は、環境変数`EML_WORKERS`だけである。意味、読み方、誤りは`eml run`と同じである。`--debug-heap`、`--stats`、`--load-only`、`--gui`、`--prof`に当たるものはない。`gui-native`のライブラリと組んだアプリはいつもnativeのbackendを使い、`EML_GUI`は読まない。上限は`default_limits()`で、`eml run`と同じく、確保量の上限は物理メモリの80%である。上限であって、予約ではない ([スケジューラ](scheduler.md)の「上限と割り込み」)。
 
 ### 終了コード
 
@@ -291,14 +291,14 @@ censusは、速いモードのrunの、参照の数の安全網である。検�
 | 0 | `main`が戻り、`exit`を呼ばなかった | 実行系は何も書かない |
 | `n & 255` | プログラムが`exit n`を呼んだ | 実行系は何も書かない |
 | 1 | runが実行時エラーで終わった。`the app does not match its runtime`や、workerのスレッドを始められないといった内部の誤りも含む | `runtime error: {e}` |
-| 2 | runの前に始まりを断った。`EML_WORKERS`がworkerの数でないときと、対象がネイティブのコードを動かせないとき (手順0) である | `error: EML_WORKERS: {message}`か`error: native code is not supported on this machine` |
+| 2 | runの前に始まりを断った。`EML_WORKERS`がworkerの数でないとき、対象がネイティブのコードを動かせないとき (手順0)、閉じた標準の記述子に`/dev/null`を開けないとき (手順2) である | `error: EML_WORKERS: {message}`、`error: native code is not supported on this machine`、`error: cannot open /dev/null as the standard descriptor {n}: {e}`のどれか。記述子2が閉じたままなら何も書かない |
 | 130 | runが割り込まれた (SIGINT。WindowsではCtrl-C) | `eml run`と同じ |
 | 143 | runが終わらされた (SIGTERM。Windowsでは閉じることとシャットダウン) | `eml run`と同じ |
-| 101 | 実行系のRustのpanic (emlの欠陥) | panicのメッセージ |
+| 101 | 最初のスレッドの上で、runが自分で捕まえないRustのpanicが起きた (emlの欠陥)。始まりの手順か、`exit_code`の中のpanicである。エントリ、worker、`Park`のpanicはrunが捕まえて実行時エラーにするので、1になる | panicのメッセージ |
 
 ### Cの`main`の下のプロセス
 
-Rustの実行時の始まりがすることのうち、emlが頼るのは2つで、`eml_io::process::adopt()`がそれを代わりに行う。unixでは、閉じている記述子0、1、2に`/dev/null`を開き、SIGPIPEを`SIG_IGN`にする。Cの`main`の下では、SIGPIPEは`SIG_DFL`のままだからである ([オブジェクトモデル](object-model.md)の「子のプロセス」)。`/dev/null`を開けなければ、その番号は閉じたままにする。Rustの実行時はそこでプロセスを止めるが、記憶の安全には関わらないので止めない。Windowsでは何もしない。`adopt`は安全な関数で、何度呼んでもよい。
+Rustの実行時の始まりがすることのうち、emlが頼るのは2つで、`eml_io::process::adopt()`がそれを代わりに行う。unixでは、閉じている記述子0、1、2に`/dev/null`を開き、SIGPIPEを`SIG_IGN`にする。Cの`main`の下では、SIGPIPEは`SIG_DFL`のままだからである ([オブジェクトモデル](object-model.md)の「子のプロセス」)。閉じた番号を、その番号の`/dev/null`で埋められなければ、`adopt`は誤りを返し、`start`は始まりを断って2を返す。番号を閉じたまま続けると、後で開くファイル、自己パイプ、ソケットがその番号を取り、標準出力に書いたものがそこへ行くためである。記述子は0から順に埋め、最初の失敗で止める。Rustの実行時はここでプロセスを止めるが、`eml_io`はプロセスを止めず、誤りを返す。Windowsでは何もしない。`adopt`は安全な関数で、何度呼んでもよい。
 
 Rustの実行時の始まりがすることのうち、アプリが持たないものは次のとおりである。
 
@@ -306,7 +306,7 @@ Rustの実行時の始まりがすることのうち、アプリが持たない�
 |---|---|
 | 最初のスレッドに`main`と名付ける | 名前はない。そのスレッドのRustのpanicのメッセージは`thread '<unnamed>'`と書く。`thread::current()`は使える |
 | ガードページのハンドラを入れる (`sigaltstack`、SIGSEGVとSIGBUS) | 入れない。emlの上限の外でネイティブのスタックがあふれると、OSの例外でメッセージなしにプロセスが終わる。emlのコードはそこに届かない。上限は`hard`にあり、`base`より2 MiB上である。エントリの下の実行系のRustのフレームは、`eml run`と同じく、この2 MiBの余白の中で動く (「安全点」) |
-| 終わりに標準出力のbufferを流す | `start`が流す |
+| 終わりに標準出力のbufferを流す | panicせずに終わったときだけ`start`が流す。最初のスレッドのpanicで終わると、bufferに残った出力は失われうる |
 | `argc`と`argv`を記録する | `start`が受け取る |
 
 シグナルのハンドラと塞ぎは`eml run`と同じである。`Process::install`は、どのスレッドもできる前にハンドラを入れ、最初のスレッドでSIGINTとSIGTERMの塞ぎを外す。`sequence::run`は、worker 0を始めた後で最初のスレッドを塞ぐ ([スケジューラ](scheduler.md)の「上限と割り込み」)。違いが1つある。ライブラリの初期化が`main`の前に始めるスレッドは、emlの塞ぎの外にある。JITのホストはCのライブラリを開く間シグナルを塞ぐが、アプリにはその機会がない。そういうスレッドにシグナルが届くと、worker 0のブロックする読みは`EINTR`で戻らず、止める語は次の安全点か起きたときに読まれる。

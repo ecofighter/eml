@@ -162,19 +162,35 @@ pub unsafe fn run_app(
 }
 
 /// 組んだアプリの始まりのすべて。どの手順も1つの`catch_unwind`の中で動き、panicは外へ巻き戻らずに101になる。
-/// 終わりに標準出力のbufferを流す。Cの`main`の下では、Rustの終わりの流しが動かないためである。返すのはプロセスの
-/// 終了コードである (docs/spec/native.mdの「アプリの始まり」)。
+/// panicせずに終われば、標準出力のbufferを流す。Cの`main`の下では、Rustの終わりの流しが動かないためである。返すのは
+/// プロセスの終了コードである (docs/spec/native.mdの「アプリの始まり」)。
 ///
 /// # Safety
 /// `run_app`と同じ。プロセスで1回だけ、最初のスレッドで、実行系のほかのどの使い方よりも前に呼ぶ。unixでは`argv`が
 /// NULで終わる`argc`個の文字列を指し、それらは呼び出しの間生きている。
 pub unsafe fn start(app: &App, argc: c_int, argv: *const *const c_char) -> c_int {
     // SAFETY: 呼ぶ側の約束
-    let code = catch_unwind(AssertUnwindSafe(|| unsafe { start_steps(app, argc, argv) }))
-        .unwrap_or(PANICKED);
-    // 流せない標準出力には、知らせる先がない
-    let _ = std::io::stdout().flush();
-    code
+    match catch_unwind(AssertUnwindSafe(|| unsafe { start_steps(app, argc, argv) })) {
+        Ok(code) => {
+            // runのスレッドはどれも終わっているので、標準出力のlockを待っても止まらない。流せない標準出力には、
+            // 知らせる先がない
+            let _ = std::io::stdout().flush();
+            code
+        }
+        Err(payload) => {
+            // panicの後はrunのスレッドが標準出力に書いたまま止まっていることがあるので、lockを取って流さない
+            forget_payload(payload);
+            PANICKED
+        }
+    }
+}
+
+/// panicのpayloadを落とす。落とし方もpanicしうるので、自分のcatchの下で落とし、その2度目のpanicのpayloadは忘れる。
+/// どのpanicも`start`の外へ巻き戻らないためである。
+fn forget_payload(payload: Box<dyn std::any::Any + Send>) {
+    if let Err(again) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
+        std::mem::forget(again);
+    }
 }
 
 /// 実行系のpanicの終了コード。Rustのプロセスがpanicで終わるときと同じである。
@@ -192,7 +208,11 @@ unsafe fn start_steps(app: &App, argc: c_int, argv: *const *const c_char) -> c_i
     // Windowsのnativeなbackendは、ここで記録したスレッドでだけ窓を開く
     #[cfg(feature = "gui-native")]
     eml_gui::claim_first_thread();
-    eml_io::process::adopt();
+    if let Err(error) = eml_io::process::adopt() {
+        // 標準エラーの記述子が閉じたままなら、stdは書きを捨てるので、終了コードだけが残る
+        let _ = writeln!(std::io::stderr(), "error: {error}");
+        return 2;
+    }
     // SAFETY: 呼ぶ側の約束
     #[cfg(unix)]
     let args = unsafe { arguments(argc, argv) };
