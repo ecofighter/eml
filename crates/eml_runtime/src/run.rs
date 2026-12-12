@@ -21,7 +21,7 @@ use crate::enter::detached;
 use crate::exec::NativeExec;
 use crate::image::{
     Census, DATUM_BIG_INT, DATUM_C, DATUM_EFFECT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT, DATUM_FN,
-    DATUM_MASK, DATUM_SIG, DATUM_STRING, DatumRow, Entrances, Options,
+    DATUM_MASK, DATUM_SIG, DATUM_STRING, DatumRow, Entrances, Image, Options,
 };
 use crate::limits::{self, Bounds, Limit, Limits};
 use crate::loads::Loads;
@@ -113,8 +113,9 @@ pub(crate) fn caller_stack() -> Result<(usize, usize), RuntimeError> {
 /// `share`から除く物体に届かない (docs/spec/scheduler.mdのSM-5)。下ろしたコードでは、これはdocs/spec/object-model.mdの
 /// 「evidence の3つの物体」による。値は退いたevidenceにしか届かない。
 ///
-/// K-5. どの`Image.c`のどの`CRow`も、`function`は呼び出しの間生きていて変わらない`CFunction`を指す。`call`はその宣言の
-/// ためにつないだ橋渡しと呼ぶ先で (署名は`function.c_signature()`)、どのスレッドから呼んでもよい。`dtor`は、結果が
+/// K-5. どの`Image.c`のどの`CRow`も、ある`blocking`のCの関数の宣言の行である。`name`と`params`は呼び出しの間生きていて
+/// 変わらず、`name`はUTF-8で、`params`と`ret`はその宣言の引数と結果の類の番号 (`c_param_class`、`c_ret_class`) である。
+/// `call`はその宣言のためにつないだ橋渡しと呼ぶ先で (署名は宣言の`c_signature()`)、どのスレッドから呼んでもよい。`dtor`は、結果が
 /// ハンドルならその型のdtorで、プロセスが終わるまで呼べる。runが見捨てた`blocking`の呼び出しの結果は、runの後に
 /// プールのスレッドで壊れることがあるためである (docs/spec/declarations.mdの「`extern "C"`」)。
 ///
@@ -145,7 +146,7 @@ pub unsafe fn run<M: Engine>(
     let mut region = None;
     for image in loads.images() {
         // SAFETY: 呼ぶ側の約束
-        region = unsafe { fill_data::<M>(&config.control, region, image.data.as_slice()) }?;
+        region = unsafe { fill_data::<M>(&config.control, region, image) }?;
     }
     let owners = Owners::new();
     // 渡したdriverがなければ、`sequence::run`はrunの時間の基準を同じ`config.clock`から始めるので、種類はこの時計の答えと
@@ -503,21 +504,34 @@ fn stop_bit(error: &RuntimeError) -> Option<Stop> {
     }
 }
 
-/// 読み込み時の値を作り、どのslotも書く (docs/spec/native.mdの「`Image`」)。ヒープの種類の値は`constants::build`で
+/// `image`の読み込み時の値を作り、どのslotも書く (docs/spec/native.mdの「`Image`」)。ヒープの種類の値は`constants::build`で
 /// `parent`を親に持つ塊の物体にしてその語を書き、エフェクトは番号そのものを、マスクは項目を`MaskItem`として書く。
+/// `DATUM_C`の行には、`bits`を添字とする`image.c`の行の番地を書く。どの行もない添字なら、slotを1つも書かずに断る。
 /// 塊の鎖の新しい先頭を返す。新しい物体がなければ`parent`のままである。コードを動かすどのヒープも、動かす前に先頭を付ける。
 ///
 /// # Safety
-/// `data`の文字列は正しく、どのslotも`run`の求めるとおりの、ほかの誰も使わない書ける領域である。書く間にslotを読む
+/// `image`の表は呼び出しの間生きている。`data`の文字列は正しく、どのslotも`run`の求めるとおりの、ほかの誰も使わない書ける領域である。書く間にslotを読む
 /// コードはない。1回のrunでは、runごとに、そのrunのどのworkerのスレッドも始まる前に走る。1つの`Image`のrunは重ならない
 /// (`run`の約束) ので、workerのスレッドを始めることが、書いたslotをそのスレッドに見せる。セッションでは読み込みごとに
 /// 1回だけ、どのrunの外で走る (`Session::attach`の約束)。
 pub(crate) unsafe fn fill_data<M: Mode>(
     control: &Arc<Control>,
     parent: Option<Arc<Frozen<M>>>,
-    data: &[DatumRow],
+    image: &Image,
 ) -> Result<Option<Arc<Frozen<M>>>, RuntimeError> {
-    let raw = |row: &&DatumRow| matches!(row.kind, DATUM_EFFECT | DATUM_SIG | DATUM_C | DATUM_MASK);
+    // SAFETY: 呼ぶ側の約束
+    let (data, c) = unsafe { (image.data.as_slice(), image.c.as_slice()) };
+    // `DATUM_C`の`bits`は番地でなく添字なので、どのslotを書くより前に、どれも行を指すと確かめる
+    let rows: Vec<u64> = data
+        .iter()
+        .filter(|row| row.kind == DATUM_C)
+        .map(|row| {
+            let row = usize::try_from(row.bits).ok().and_then(|i| c.get(i));
+            row.map(|row| (&raw const *row).addr() as u64)
+                .ok_or_else(|| fault(RunFault::Internal("a C datum names no row of its image")))
+        })
+        .collect::<Result<_, _>>()?;
+    let raw = |row: &&DatumRow| matches!(row.kind, DATUM_EFFECT | DATUM_SIG | DATUM_MASK);
     let data_of = |row: &&DatumRow| match row.kind {
         // SAFETY: 呼ぶ側の約束
         DATUM_STRING => Ok(Datum::String(unsafe { row.text.as_str() })),
@@ -535,7 +549,10 @@ pub(crate) unsafe fn fill_data<M: Mode>(
         },
         _ => Err(fault(RunFault::Internal("a datum has an unknown kind"))),
     };
-    let objects: Vec<&DatumRow> = data.iter().filter(|row| !raw(row)).collect();
+    let objects: Vec<&DatumRow> = data
+        .iter()
+        .filter(|row| !raw(row) && row.kind != DATUM_C)
+        .collect();
     let datums = objects.iter().map(data_of).collect::<Result<Vec<_>, _>>()?;
     let built = constants::build::<M>(control, parent.as_ref(), &datums)
         .map_err(|_| fault(RunFault::Internal("the constants cannot be frozen")))?;
@@ -544,8 +561,12 @@ pub(crate) unsafe fn fill_data<M: Mode>(
         unsafe { row.slot.cast::<Word>().write(w) };
     }
     for row in data.iter().filter(raw) {
-        // SAFETY: 呼ぶ側の約束。行の種類は`DATUM_EFFECT`、`DATUM_SIG`、`DATUM_C`、`DATUM_MASK`のどれかである
+        // SAFETY: 呼ぶ側の約束。行の種類は`DATUM_EFFECT`、`DATUM_SIG`、`DATUM_MASK`のどれかである
         unsafe { constants::write_raw(row) };
+    }
+    for (row, address) in data.iter().filter(|row| row.kind == DATUM_C).zip(rows) {
+        // SAFETY: 呼ぶ側の約束。slotは1語である
+        unsafe { row.slot.write(address) };
     }
     Ok(built.region.or(parent))
 }
@@ -708,6 +729,82 @@ fn fold(
 /// `settle`の中でだけ起こる、表の行と、ほかのworkerのヒープの漏れ (docs/spec/native.mdの「実行の始めと終わり」)。
 /// `Outcome`をテストが組むので、どのスレッドも始めない。ただし、最後の根の項で登録表を確かめる2つのテストは、
 /// 代役のrunでworkerを始め、1つは2つのworkerで流す。`eml_enter`を通るので、Miriでは流さない。
+#[cfg(test)]
+mod c_data {
+    use std::sync::Arc;
+
+    use eml_cabi::CCall;
+    use eml_heap::{Control, Fast, Limits};
+
+    use super::fill_data;
+    use crate::image::{C_RET_VOID, CRow, DATUM_C, DatumRow, Image, NO_EFFECT, Slice, Str};
+
+    unsafe extern "C" fn bridge(_: *const (), _: *const u64) -> u64 {
+        0
+    }
+
+    fn row() -> CRow {
+        CRow {
+            name: Str::new("Test.f"),
+            params: Slice::new(&[]),
+            ret: C_RET_VOID,
+            call: CCall {
+                bridge,
+                callee: std::ptr::null(),
+            },
+            dtor: None,
+        }
+    }
+
+    fn datum(bits: u64, slot: *mut u64) -> DatumRow {
+        DatumRow {
+            kind: DATUM_C,
+            bits,
+            text: Str::new(""),
+            code: std::ptr::null(),
+            slot,
+            items: Slice::new(&[]),
+        }
+    }
+
+    fn image(c: &[CRow], data: &[DatumRow]) -> Image {
+        Image {
+            functions: Slice::new(&[]),
+            files: Slice::new(&[]),
+            data: Slice::new(data),
+            paps: Slice::new(&[]),
+            entries: Slice::new(&[]),
+            c: Slice::new(c),
+            panic_effect: NO_EFFECT,
+            io_effect: NO_EFFECT,
+        }
+    }
+
+    #[test]
+    fn a_c_datum_gets_the_address_of_its_row() {
+        let control = Arc::new(Control::new(Limits::default()));
+        let rows = [row(), row()];
+        let mut slot = 0u64;
+        let data = [datum(1, &raw mut slot)];
+        // SAFETY: 表はこの関数の中で生きていて、slotは書ける1語である
+        let filled = unsafe { fill_data::<Fast>(&control, None, &image(&rows, &data)) };
+        filled.expect("the datum names a row");
+        assert_eq!(slot, (&raw const rows[1]).addr() as u64);
+    }
+
+    #[test]
+    fn a_c_datum_out_of_its_image_writes_no_slot() {
+        let control = Arc::new(Control::new(Limits::default()));
+        let rows = [row()];
+        let (mut first, mut second) = (7u64, 7u64);
+        let data = [datum(0, &raw mut first), datum(1, &raw mut second)];
+        // SAFETY: `a_c_datum_gets_the_address_of_its_row`と同じ
+        let filled = unsafe { fill_data::<Fast>(&control, None, &image(&rows, &data)) };
+        assert!(filled.is_err());
+        assert_eq!((first, second), (7, 7));
+    }
+}
+
 #[cfg(test)]
 mod end {
     use std::io;

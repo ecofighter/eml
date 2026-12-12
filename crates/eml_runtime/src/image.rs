@@ -2,7 +2,7 @@
 #![allow(unsafe_code)]
 
 use eml_cabi::{CCall, Dtor};
-use eml_extern::CFunction;
+use eml_extern::{CParam, CRet};
 use eml_heap::MaskItem;
 
 use crate::Thunk;
@@ -109,8 +109,8 @@ pub const DATUM_MASK: u32 = 6;
 /// `sig_word`が書けないエントリの署名に、imageが与える署名の語の読み込み時の値。runは`bits`をそのままslotに書く
 /// (docs/spec/native.mdの「`Image`」)。
 pub const DATUM_SIG: u32 = 7;
-/// `blocking`のCの関数の行の番地。runは`bits`をそのままslotに書き、生成したコードはそれを`eml_x_c_submit`と
-/// `eml_x_c_take`に渡す (docs/spec/native.mdの「Cの関数の呼び出し」)。
+/// `blocking`のCの関数の行。`bits`はこのimageの`c`の添字で、runはその行の番地をslotに書く。生成したコードはslotの
+/// 値を`eml_x_c_submit`と`eml_x_c_take`に渡す (docs/spec/native.mdの「Cの関数の呼び出し」)。
 pub const DATUM_C: u32 = 8;
 
 /// 読み込み時の値1つ。種類、中身 (大きい`int`と`float`とエフェクトの番号と署名の語は`bits`、文字列は`text`、静的な
@@ -145,12 +145,54 @@ pub fn mask_bytes(n: usize) -> usize {
     n * size_of::<MaskItem>()
 }
 
-/// Cの関数1つ。宣言と、つないだ橋渡しと呼ぶ先と、結果がハンドルならその型のdtorである。`blocking`の呼び出しの
-/// エントリが読む (docs/spec/native.mdの「Cの関数の呼び出し」)。
+/// `CRow.params`の、引数1つの類の番号。`eml_extern::CParam`の変種の順である。`Int`はCの幅を持たない。`blocking`の
+/// 呼び出しは、`Int`の引数を生の語のまま渡すためである。
+pub const C_PARAM_INT: u8 = 0;
+pub const C_PARAM_FLOAT: u8 = 1;
+pub const C_PARAM_UNBOXED_ARRAY: u8 = 2;
+pub const C_PARAM_MUT_UNBOXED_ARRAY: u8 = 3;
+pub const C_PARAM_TEXT: u8 = 4;
+pub const C_PARAM_HANDLE: u8 = 5;
+pub const C_PARAM_NO_ARG: u8 = 6;
+
+/// `CRow.ret`の、結果の類の番号。`eml_extern::CRet`の変種の順である。
+pub const C_RET_VOID: u8 = 0;
+pub const C_RET_INT: u8 = 1;
+pub const C_RET_FLOAT: u8 = 2;
+pub const C_RET_HANDLE: u8 = 3;
+
+/// 引数`param`の類の番号。
+pub fn c_param_class(param: CParam) -> u8 {
+    match param {
+        CParam::Int(_) => C_PARAM_INT,
+        CParam::Float => C_PARAM_FLOAT,
+        CParam::UnboxedArray => C_PARAM_UNBOXED_ARRAY,
+        CParam::MutUnboxedArray => C_PARAM_MUT_UNBOXED_ARRAY,
+        CParam::Text => C_PARAM_TEXT,
+        CParam::Handle(_) => C_PARAM_HANDLE,
+        CParam::NoArg => C_PARAM_NO_ARG,
+    }
+}
+
+/// 結果`ret`の類の番号。
+pub fn c_ret_class(ret: CRet) -> u8 {
+    match ret {
+        CRet::Void => C_RET_VOID,
+        CRet::Int(_) => C_RET_INT,
+        CRet::Float => C_RET_FLOAT,
+        CRet::Handle(_) => C_RET_HANDLE,
+    }
+}
+
+/// `blocking`のCの関数1つ。宣言の名前、引数ごとの類の番号 (`C_PARAM_*`)、結果の類の番号 (`C_RET_*`)、つないだ橋渡しと
+/// 呼ぶ先、結果がハンドルならその型のdtorである。どの欄も静的なデータで書けるので、宣言を指すポインタは持たない。
+/// `blocking`の呼び出しのエントリが読む (docs/spec/native.mdの「Cの関数の呼び出し」)。
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct CRow {
-    pub function: *const CFunction,
+    pub name: Str,
+    pub params: Slice<u8>,
+    pub ret: u8,
     pub call: CCall,
     pub dtor: Option<Dtor>,
 }
@@ -212,7 +254,7 @@ pub struct Image {
     pub paps: Slice<PapRow>,
     /// このimageの関数の値が持ちうるエントリのコードすべて。検査モードのマシンが埋め、速いモードのマシンは空のままにする。
     pub entries: Slice<CodeRow>,
-    /// プログラムのCの関数の表と同じ順の行。
+    /// このimageが`c:`のslotを定義する`blocking`のCの関数の行。`DATUM_C`の行の`bits`がその添字である。
     pub c: Slice<CRow>,
     /// 組み込みの`Panic`と`IO`のマシンの番号。プログラムのエフェクトの表になければ`NO_EFFECT`である。
     pub panic_effect: u32,
@@ -278,6 +320,80 @@ pub struct Entrances {
 // 呼ぶ側が待っている間のworkerのスレッドから使う
 unsafe impl Sync for Entrances {}
 
+/// 静的なデータで書ける`Door`。`thunk`が`None`なら、その入る所はない。
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct DoorRow {
+    pub thunk: Option<Thunk>,
+    pub code: *const u8,
+    pub params: u32,
+}
+
+impl DoorRow {
+    /// ない入る所。
+    pub const ABSENT: DoorRow = DoorRow {
+        thunk: None,
+        code: std::ptr::null(),
+        params: 0,
+    };
+
+    fn door(&self) -> Option<Door> {
+        Some(Door {
+            thunk: self.thunk?,
+            code: self.code,
+            params: self.params,
+        })
+    }
+}
+
+/// 1回のrunが入る所を、静的なデータで書ける形にしたもの (docs/spec/native.mdの「`Image`」)。欄は`Entrances`の同じ名前の
+/// 欄に当たる。`result_rc`は0でなければ真である。`argv`は根の項の`argv`に要る語の数で、0にならない。
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct Doors {
+    pub main: DoorRow,
+    pub root_result: DoorRow,
+    pub start: DoorRow,
+    pub resume: DoorRow,
+    pub resume_io: DoorRow,
+    pub job: DoorRow,
+    pub result_rc: u32,
+    pub argv: u32,
+}
+
+impl Doors {
+    /// この入る所の`Entrances`。`argv`は根の項の引数と結果の場所で、呼ぶ側が`self.argv`語を用意する。ポインタは運ぶだけで、
+    /// 読み書きするのは`run`である。テストの外で`Entrances`を作るのは、この関数だけである。
+    ///
+    /// # Panics
+    /// `main`がないとき。どのrunにも根の項があるためである。
+    pub fn entrances(&self, argv: *mut u64, shown: Option<usize>) -> Entrances {
+        Entrances {
+            main: self.main.door().expect("a run has a main door"),
+            argv,
+            result_rc: self.result_rc != 0,
+            shown,
+            root_result: self.root_result.door(),
+            start: self.start.door(),
+            resume: self.resume.door(),
+            resume_io: self.resume_io.door(),
+            job: self.job.door(),
+        }
+    }
+}
+
+/// アプリの根。プログラムが組み込まれた実行系のABIの印`abi`、`Image`、入る所である (docs/spec/native.mdの「`Image`」)。
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct App {
+    pub abi: *const u8,
+    pub image: Image,
+    pub doors: Doors,
+}
+
+// SAFETY: `Image`と同じく、安全なAPIはどれも`App`のポインタの先を読み書きしない。`abi`は番地を比べるだけで、読まない
+unsafe impl Sync for App {}
+
 /// 成功したrunの終わりに、ヒープに残った物体を数えるか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Census {
@@ -339,8 +455,52 @@ pub const RAISE_BOTTOM: i64 = 3;
 
 #[cfg(test)]
 mod tests {
-    use super::sig_word;
+    use super::{DoorRow, Doors, sig_word};
     use crate::Kind::{F64, I64};
+
+    unsafe extern "C" fn thunk(_: *mut std::ffi::c_void, _: *const u8, _: *mut u64) {}
+
+    fn doors(main: DoorRow) -> Doors {
+        Doors {
+            main,
+            root_result: DoorRow::ABSENT,
+            start: DoorRow::ABSENT,
+            resume: DoorRow::ABSENT,
+            resume_io: DoorRow::ABSENT,
+            job: DoorRow::ABSENT,
+            result_rc: 1,
+            argv: 1,
+        }
+    }
+
+    #[test]
+    fn the_doors_give_their_entrances() {
+        let main = DoorRow {
+            thunk: Some(thunk),
+            code: std::ptr::null(),
+            params: 2,
+        };
+        let mut argv = [0u64; 1];
+        let mut rows = doors(main);
+        rows.job = main;
+        let entrances = rows.entrances(argv.as_mut_ptr(), Some(3));
+        assert_eq!(entrances.main.params, 2);
+        assert!(entrances.result_rc);
+        assert_eq!(entrances.shown, Some(3));
+        assert_eq!(entrances.argv, argv.as_mut_ptr());
+        assert!(entrances.job.is_some_and(|job| job.params == 2));
+        // `thunk`のない行は、ない入る所である
+        assert!(entrances.root_result.is_none());
+        assert!(entrances.start.is_none() && entrances.resume.is_none());
+        assert!(entrances.resume_io.is_none());
+    }
+
+    #[test]
+    #[should_panic(expected = "a run has a main door")]
+    fn doors_without_main_have_no_entrances() {
+        let mut argv = [0u64; 1];
+        doors(DoorRow::ABSENT).entrances(argv.as_mut_ptr(), None);
+    }
 
     #[test]
     fn the_signature_word_tells_signatures_apart() {

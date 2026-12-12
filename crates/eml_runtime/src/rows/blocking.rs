@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 use crate::rows::handle::{CHandle, HandleCell, Raise as CRaise, handle_new};
 use eml_cabi::Dtor;
-use eml_extern::{CFunction, CParam, CRet};
 use eml_heap::{Ctx, Kind, Mode, PagePin, Word};
 use eml_sched::cells::{IO_CANCELLED, JobSource, Raise};
 use eml_sched::error::RunFault;
@@ -16,7 +15,10 @@ use eml_sched::policy::Standard;
 use eml_sched::pool::{self, Answer};
 
 use super::task::{Aside, TaskCx, io_kind};
-use crate::image::CRow;
+use crate::image::{
+    C_PARAM_FLOAT, C_PARAM_HANDLE, C_PARAM_INT, C_PARAM_MUT_UNBOXED_ARRAY, C_PARAM_NO_ARG,
+    C_PARAM_TEXT, C_PARAM_UNBOXED_ARRAY, C_RET_HANDLE, C_RET_VOID, CRow,
+};
 
 /// `blocking`の呼び出しの引数で、仕事が持つ。大きい物体のページにある配列、文字列、バイト列は、そのページを留めて
 /// 貸し、ほかの物体は写す (docs/spec/native.mdの「`blocking` の呼び出し」、docs/spec/object-model.mdの「ページの留め」)。
@@ -117,24 +119,24 @@ pub(crate) unsafe fn submit<M: Mode>(
     argv: &[Word],
 ) -> Result<i64, Aside> {
     let me = cx.cell()?;
-    // SAFETY: `run`の`# Safety`のK-5により、`row.function`はrunの間生きていて変わらない宣言を指す
-    let function: &CFunction = unsafe { &*row.function };
-    if argv.len() != function.params.len() {
+    // SAFETY: `run`の`# Safety`のK-5により、`row.params`はrunの間生きていて変わらない
+    let classes: &[u8] = unsafe { row.params.as_slice() };
+    if argv.len() != classes.len() {
         return Err(Aside::internal(
             "a blocking call has another number of arguments",
         ));
     }
     let heap = cx.ctx.heap();
     let mut args = Vec::with_capacity(argv.len());
-    for (&param, &w) in function.params.iter().zip(argv) {
+    for (&class, &w) in classes.iter().zip(argv) {
         // SAFETY: LIRの借用の規則により、借りた物体は呼んだ側が生かしていて、`MutUnboxedArray`は一意で今のworkerが
         // 持つ。留めと写しはここで持ち主のworkerが`pool::submit`の前に作る。貸した物体は、待つタスクの継続が数えた参照を
         // 持つので取り出しまで生き、仕事を見捨てても留めがそのページを返させない (docs/spec/object-model.mdの
         // 「`unsafe` の核」のT16とT17)
         let arg = unsafe {
-            match param {
-                CParam::Int(_) | CParam::Float => Arg::Word(w.bits() as u64),
-                CParam::UnboxedArray => {
+            match class {
+                C_PARAM_INT | C_PARAM_FLOAT => Arg::Word(w.bits() as u64),
+                C_PARAM_UNBOXED_ARRAY => {
                     let at = heap.unboxed_ptr(w).map_err(RunFault::from)?;
                     match heap.pin(w).map_err(RunFault::from)? {
                         Some(pin) => Arg::Lent(at.expose_provenance() as u64, pin),
@@ -144,7 +146,7 @@ pub(crate) unsafe fn submit<M: Mode>(
                         }
                     }
                 }
-                CParam::MutUnboxedArray => {
+                C_PARAM_MUT_UNBOXED_ARRAY => {
                     let at = heap.unboxed_ptr_mut(w).map_err(RunFault::from)?;
                     match heap.pin(w).map_err(RunFault::from)? {
                         Some(pin) => Arg::Lent(at.expose_provenance() as u64, pin),
@@ -154,7 +156,7 @@ pub(crate) unsafe fn submit<M: Mode>(
                         }
                     }
                 }
-                CParam::Text => {
+                C_PARAM_TEXT => {
                     let at = heap.text_payload(w).map_err(RunFault::from)?;
                     match heap.pin(w).map_err(RunFault::from)? {
                         Some(pin) => Arg::Lent(at.expose_provenance() as u64, pin),
@@ -170,23 +172,27 @@ pub(crate) unsafe fn submit<M: Mode>(
                         }
                     }
                 }
-                CParam::Handle(_) => {
+                C_PARAM_HANDLE => {
                     let handle = heap.foreign::<CHandle>(w).map_err(RunFault::from)?;
                     Arg::Handle((*handle).cell())
                 }
-                CParam::NoArg => continue,
+                C_PARAM_NO_ARG => continue,
+                _ => {
+                    return Err(Aside::internal(
+                        "a blocking call has an unknown argument class",
+                    ));
+                }
             }
         };
         args.push(arg);
     }
     let call = row.call;
-    let params: Vec<CParam> = function
-        .params
+    let params: Vec<u8> = classes
         .iter()
         .copied()
-        .filter(|&param| param != CParam::NoArg)
+        .filter(|&class| class != C_PARAM_NO_ARG)
         .collect();
-    let handle = matches!(function.ret, CRet::Handle(_)).then_some(row.dtor);
+    let handle = (row.ret == C_RET_HANDLE).then_some(row.dtor);
     let job = move || {
         // 欄ごとに捕まえると`callee`の生のポインタだけが移り、`Send`を失う。`CCall`をまるごと移す
         let call = call;
@@ -208,7 +214,7 @@ pub(crate) unsafe fn submit<M: Mode>(
                 }
                 _ => None,
             };
-            if param == CParam::MutUnboxedArray {
+            if param == C_PARAM_MUT_UNBOXED_ARRAY {
                 back.push(copy);
             }
         }
@@ -241,8 +247,8 @@ pub(crate) unsafe fn take<M: Mode>(
     wake: i64,
     objects: &[Word],
 ) -> Result<Word, Aside> {
-    // SAFETY: `run`の`# Safety`のK-5により、`row.function`はrunの間生きていて変わらない宣言を指す
-    let function: &CFunction = unsafe { &*row.function };
+    // SAFETY: `run`の`# Safety`のK-5により、`row.name`と`row.params`はrunの間生きていて変わらない
+    let (name, classes) = unsafe { (row.name.as_str(), row.params.as_slice()) };
     // SAFETY: `TaskCx`の約束により、`core`と`ctx`はこのworkerのものである
     let answer = unsafe {
         pool::take::<M, Standard, CAnswer>(&*cx.core, cx.ctx, token, wake, JobSource::C(index))
@@ -252,7 +258,7 @@ pub(crate) unsafe fn take<M: Mode>(
         Answer::Failed(e) => {
             return Err(Aside::Raise(Raise::Io {
                 kind: io_kind(&e),
-                message: format!("cannot call `{}`: {e}", function.name),
+                message: format!("cannot call `{name}`: {e}"),
             }));
         }
         Answer::Cancelled => {
@@ -263,9 +269,9 @@ pub(crate) unsafe fn take<M: Mode>(
         }
     };
     // 結果のハンドルを物体にする前に書き戻すので、書き戻しが失敗しても`Made`がハンドルを壊す
-    write_back(cx.ctx, function, objects, back)?;
+    write_back(cx.ctx, classes, objects, back)?;
     match ret {
-        Ret::Raw(_) if function.ret == CRet::Void => Ok(Word::UNIT),
+        Ret::Raw(_) if row.ret == C_RET_VOID => Ok(Word::UNIT),
         Ret::Raw(bits) => Ok(Word::from_bits(bits as usize)),
         Ret::Handle(made) => {
             let ptr = made.into_raw();
@@ -274,33 +280,34 @@ pub(crate) unsafe fn take<M: Mode>(
             // 1つ作るだけで、`Ctx`の持つ語に触れない
             match unsafe { handle_new(cx.ctx, ptr as i64, row.dtor) } {
                 Some(w) => Ok(w),
-                None => Err(Aside::Raise(Raise::Panic(
-                    CRaise::NullHandle.text(&function.name),
-                ))),
+                None => Err(Aside::Raise(Raise::Panic(CRaise::NullHandle.text(name)))),
             }
         }
     }
 }
 
+/// 類`class`の引数が物体の語か。取り出しは物体の引数だけを受ける。
+pub(crate) fn is_object(class: u8) -> bool {
+    matches!(
+        class,
+        C_PARAM_UNBOXED_ARRAY | C_PARAM_MUT_UNBOXED_ARRAY | C_PARAM_TEXT | C_PARAM_HANDLE
+    )
+}
+
 const MISMATCH: RunFault = RunFault::Internal("a blocking call's copy does not match its array");
 
 /// `MutUnboxedArray`の写し`back`を、物体の引数`objects`のうち`MutUnboxedArray`のものに、引数の順に組にして書き戻す。
-/// `None`はCがその場で書いた貸した配列なので、飛ばす。
+/// `None`はCがその場で書いた貸した配列なので、飛ばす。`classes`は関数の引数の類の番号である。
 fn write_back<M: Mode>(
     ctx: &Ctx<M>,
-    function: &CFunction,
+    classes: &[u8],
     objects: &[Word],
     back: Vec<Option<Box<[u64]>>>,
 ) -> Result<(), RunFault> {
-    let params = function.params.iter().filter(|param| {
-        matches!(
-            param,
-            CParam::UnboxedArray | CParam::MutUnboxedArray | CParam::Text | CParam::Handle(_)
-        )
-    });
+    let params = classes.iter().filter(|&&class| is_object(class));
     let arrays: Vec<Word> = params
         .zip(objects)
-        .filter(|&(&param, _)| param == CParam::MutUnboxedArray)
+        .filter(|&(&class, _)| class == C_PARAM_MUT_UNBOXED_ARRAY)
         .map(|(_, &w)| w)
         .collect();
     if arrays.len() != back.len() {

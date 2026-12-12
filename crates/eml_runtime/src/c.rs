@@ -4,7 +4,7 @@
 #![allow(unsafe_code)]
 
 use crate::rows::handle::{CHandle, Raise, handle_new};
-use eml_extern::{CInt, CParam};
+use eml_extern::CInt;
 use eml_heap::{Ctx, Mode, Word};
 use eml_sched::error::RunFault;
 
@@ -133,7 +133,7 @@ crate::entries! {
         // SAFETY: このエントリの約束
         let answer = unsafe {
             with_row(ctx, cfn, |cx, row, index| {
-                let n = (*row.function).params.len();
+                let n = row.params.len;
                 blocking::submit(cx, row, index, words(argv, n))
             })
         };
@@ -154,19 +154,8 @@ crate::entries! {
         // SAFETY: このエントリの約束
         let answer = unsafe {
             with_row(ctx, cfn, |cx, row, index| {
-                let n = (*row.function)
-                    .params
-                    .iter()
-                    .filter(|param| {
-                        matches!(
-                            param,
-                            CParam::UnboxedArray
-                                | CParam::MutUnboxedArray
-                                | CParam::Text
-                                | CParam::Handle(_)
-                        )
-                    })
-                    .count();
+                // SAFETY: `run`の`# Safety`のK-5により、`row.params`はrunの間生きていて変わらない
+                let n = row.params.as_slice().iter().filter(|&&class| blocking::is_object(class)).count();
                 blocking::take(cx, row, index, token, wake, words(argv, n))
             })
         };

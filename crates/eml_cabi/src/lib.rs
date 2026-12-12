@@ -8,6 +8,7 @@ pub type Bridge = unsafe extern "C" fn(callee: *const (), args: *const u64) -> u
 
 pub type Dtor = unsafe extern "C" fn(*mut core::ffi::c_void);
 
+#[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct CCall {
     pub bridge: Bridge,

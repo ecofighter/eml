@@ -15,8 +15,9 @@ use eml_extern::{
 use eml_lir::{LirFn, OpRet, Program, Repr, Rhs, StmtKind, Trusted};
 use eml_runtime::image::{
     CRow, CodeRow, DATUM_BIG_INT, DATUM_C, DATUM_EFFECT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT,
-    DATUM_FN, DATUM_MASK, DATUM_SIG, DATUM_STRING, DatumRow, Door, Entrances, FnRow, Image,
-    MaskRow, NO_EFFECT, Options, PapRow, SiteRow, Slice, Str,
+    DATUM_FN, DATUM_MASK, DATUM_SIG, DATUM_STRING, DatumRow, Door, DoorRow, Doors, Entrances,
+    FnRow, Image, MaskRow, NO_EFFECT, Options, PapRow, SiteRow, Slice, Str, c_param_class,
+    c_ret_class,
 };
 use eml_runtime::loads::Loads;
 use eml_runtime::mode::{Checked, Engine, Fast};
@@ -214,8 +215,6 @@ struct Slot {
     code: *const u8,
     /// slotがこの読み込みの関数の行の静的なクロージャなら、その行の添字。
     row: Option<usize>,
-    /// slotがこの読み込みのCの行の番地を持つなら、その行の添字。`bits`はここで番地になる。
-    c: Option<usize>,
     /// マスクの項目。マシンのエフェクトの番号の順である。
     items: Vec<MaskRow>,
 }
@@ -230,14 +229,15 @@ struct Parts {
     paps: Vec<PapRow>,
     /// 新しく定義したクロージャのエントリのコードと署名。検査モードでだけ`Some`である。
     entries: Option<Vec<(*const u8, EntrySig)>>,
-    /// 新しいCの関数の宣言と、つないだ呼び出しと、結果がハンドルならその型のdtor。
+    /// この読み込みが`c:`のslotを定義する`blocking`のCの関数の宣言と、つないだ呼び出しと、結果がハンドルならその型の
+    /// dtor。slotの順で、`DATUM_C`の行の`bits`がその添字である。
     c: Vec<(CFunction, CCall, Option<Dtor>)>,
     /// `Prelude.Panic`と`Prelude.IO`のマシンの番号か`NO_EFFECT`。
     raise_effects: (u32, u32),
 }
 
-/// 読み込み1つの表。`image`は`files`、`rows`、`data`、`masks`、`paps`、`c_rows`と、各関数の位置の行と各値の文字列の中を
-/// 指す。どれも`new`の後で変わらず、`Vec`を動かしてもその要素は動かない。`data`のslotはmoduleのデータの物を指す。
+/// 読み込み1つの表。`image`は`files`、`rows`、`data`、`masks`、`paps`、`c_rows`と、各関数の位置の行と各値の文字列と各Cの
+/// 関数の名前と類の番号の中を指す。どれも`new`の後で変わらず、`Vec`を動かしてもその要素は動かない。`data`のslotはmoduleのデータの物を指す。
 struct Tables {
     _sites: Vec<Vec<SiteRow>>,
     _names: Vec<String>,
@@ -249,8 +249,9 @@ struct Tables {
     _masks: Vec<Vec<MaskRow>>,
     _paps: Vec<PapRow>,
     _entries: Vec<CodeRow>,
-    _c_functions: Vec<CFunction>,
-    c_rows: Vec<CRow>,
+    /// `c_rows`が指す、Cの関数の名前と引数の類の番号。
+    _c_parts: Vec<(String, Vec<u8>)>,
+    _c_rows: Vec<CRow>,
     image: Image,
 }
 
@@ -283,17 +284,22 @@ impl Tables {
             None => Vec::new(),
         };
 
-        let (c_functions, c_calls): (Vec<CFunction>, Vec<(CCall, Option<Dtor>)>) = c
-            .into_iter()
-            .map(|(function, call, dtor)| (function, (call, dtor)))
-            .unzip();
-        let c_rows: Vec<CRow> = c_functions
+        let c_parts: Vec<(String, Vec<u8>)> = c
             .iter()
-            .zip(c_calls)
-            .map(|(function, (call, dtor))| CRow {
-                function,
-                call,
-                dtor,
+            .map(|(function, ..)| {
+                let classes = function.params.iter().map(|&param| c_param_class(param));
+                (function.name.clone(), classes.collect())
+            })
+            .collect();
+        let c_rows: Vec<CRow> = c
+            .iter()
+            .zip(&c_parts)
+            .map(|((function, call, dtor), (name, classes))| CRow {
+                name: Str::new(name),
+                params: Slice::new(classes),
+                ret: c_ret_class(function.ret),
+                call: *call,
+                dtor: *dtor,
             })
             .collect();
         let file_rows: Vec<Str> = files.iter().map(|file| Str::new(file)).collect();
@@ -320,12 +326,8 @@ impl Tables {
             if let Some(row) = slot.row {
                 rows[row].value = slot.slot;
             }
-            let bits = match slot.c {
-                Some(row) => (&raw const c_rows[row]).addr() as u64,
-                None => slot.bits,
-            };
             masks.push(slot.items);
-            kept.push((slot.datum, slot.kind, bits, slot.code, slot.slot));
+            kept.push((slot.datum, slot.kind, slot.bits, slot.code, slot.slot));
         }
         for ((datum, kind, bits, code, slot), items) in kept.iter().zip(&masks) {
             let text = match datum {
@@ -362,8 +364,8 @@ impl Tables {
             _masks: masks,
             _paps: paps,
             _entries: entries,
-            _c_functions: c_functions,
-            c_rows,
+            _c_parts: c_parts,
+            _c_rows: c_rows,
             image,
         }
     }
@@ -419,8 +421,6 @@ struct KnownC {
     bridge: usize,
     callee: usize,
     dtor: Option<usize>,
-    /// その関数の`Image.c`の行の番地。行は、その関数を初めて持った読み込みの表にある。
-    row: u64,
 }
 
 /// マシンが知っているハンドルの型1つ。宣言と、dtorの番地である。
@@ -942,21 +942,19 @@ impl NativeMachine {
         self.adapters = self
             .adapters
             .max(u32::from(lowered.largest_arity.saturating_sub(1)));
-        // 新しいCの関数は、この読み込みの`Image.c`の行を持つ
+        // この読み込みが`c:`のslotを定義するCの関数は、この読み込みの`Image.c`の行を持ち、slotの`bits`はその添字である
         let mut c = Vec::new();
-        let mut c_rows: Vec<Option<usize>> = vec![None; program.c_functions.len()];
-        for (index, (function, &call)) in program.c_functions.iter().zip(linked.calls()).enumerate()
-        {
-            if fresh_c[index] {
-                c_rows[index] = Some(c.len());
-                c.push((function.clone(), call, c_dtor(program, linked, index)));
-            }
-        }
         let slots: Vec<Slot> = data
             .into_iter()
             .map(|(datum, slot)| {
                 self.addresses.insert(datum.name(program), slot.addr());
-                self.slot(program, datum, slot, &fn_rows, &c_rows)
+                if let Datum::C(id) = datum {
+                    let index = id.0 as usize;
+                    let call = linked.calls()[index];
+                    let dtor = c_dtor(program, linked, index);
+                    c.push((program.c_functions[index].clone(), call, dtor));
+                }
+                self.slot(program, datum, slot, &fn_rows, c.len())
             })
             .collect();
         let machine_number = |effect: ExternEffect| {
@@ -979,9 +977,9 @@ impl NativeMachine {
         };
         let tables = Tables::new(parts, &mut self.words);
         for (index, function) in program.c_functions.iter().enumerate() {
-            let Some(row) = c_rows[index] else {
+            if !fresh_c[index] {
                 continue;
-            };
+            }
             let call = linked.calls()[index];
             self.c_functions.insert(
                 function.name.clone(),
@@ -990,7 +988,6 @@ impl NativeMachine {
                     bridge: call.bridge as usize,
                     callee: call.callee.addr(),
                     dtor: c_dtor(program, linked, index).map(|dtor| dtor as usize),
-                    row: (&raw const tables.c_rows[row]).addr() as u64,
                 },
             );
         }
@@ -1037,15 +1034,15 @@ impl NativeMachine {
         Ok((loaded, origins.map(Builder::finish)))
     }
 
-    /// この読み込みが新しく作った値`datum`のslotの行。`fn_rows`と`c_rows`は、プログラムの関数とCの関数ごとの、この
-    /// 読み込みの行の添字である。
+    /// この読み込みが新しく作った値`datum`のslotの行。`fn_rows`は、プログラムの関数ごとの、この読み込みの行の添字である。
+    /// `c_rows`は、ここまでにこの読み込みの`Image.c`に足した行の数で、`DATUM_C`の値の行はその最後の行を指す。
     fn slot(
         &mut self,
         program: &Program,
         datum: Datum,
         slot: *mut u64,
         fn_rows: &[Option<usize>],
-        c_rows: &[Option<usize>],
+        c_rows: usize,
     ) -> Slot {
         let number = |effect: u32| self.effects[&program.effects[effect as usize].name];
         let mut row = Slot {
@@ -1055,7 +1052,6 @@ impl NativeMachine {
             bits: 0,
             code: std::ptr::null(),
             row: None,
-            c: None,
             items: Vec::new(),
         };
         match &datum {
@@ -1089,14 +1085,8 @@ impl NativeMachine {
                 row.items.sort_by_key(|item| item.effect);
             }
             Datum::Sig(entry) => (row.kind, row.bits) = (DATUM_SIG, self.words.word(entry)),
-            Datum::C(id) => {
-                row.kind = DATUM_C;
-                match c_rows[id.0 as usize] {
-                    Some(local) => row.c = Some(local),
-                    None => {
-                        row.bits = self.c_functions[&program.c_functions[id.0 as usize].name].row
-                    }
-                }
+            Datum::C(_) => {
+                (row.kind, row.bits) = (DATUM_C, (c_rows - 1) as u64);
             }
             Datum::Keep(_) | Datum::Dtor(_) => {
                 unreachable!("the loader never writes a keep datum or a dtor word")
@@ -1411,8 +1401,9 @@ impl NativeMachine {
         // `eml_rt_fork`に渡った右の子の閉包か、`AsyncForkJob`の行に渡った`compute`の仕事の閉包である。どちらも
         // 1つの`()`を待つ関数の値である (docs/spec/native.mdの「`par`」、「タスク」)。それらの関数とそれが呼ぶものは
         // emlのコードと行のエントリなので、K-1からK-3は行のエントリと`enter`が守る。仕事の項を作るのはこの2つだけで、
-        // そのどちらかを持つプログラムでだけ`load`が`job`を作る。`image.c`のどの行も`Tables`が持つ宣言を指し、`call`と
-        // `dtor`は`load`が`Linked::fits`で宣言と比べた`Linked`のものである。`Linked::new`の約束により、それらは宣言の
+        // そのどちらかを持つプログラムでだけ`load`が`job`を作る。`image.c`のどの行も、`Tables`が持つ、宣言の名前と
+        // `c_param_class`と`c_ret_class`で書いた類の番号を指す。`call`と`dtor`は`load`が`Linked::fits`で宣言と比べた
+        // `Linked`のものである。`Linked::new`の約束により、それらは宣言の
         // 署名の橋渡しと関数とdtorで、プロセスが終わるまで有効なコードを指す (`run`のK-5)
         unsafe {
             if self.checked() {
@@ -1447,18 +1438,25 @@ impl NativeMachine {
         result_rc: bool,
         shown: Option<usize>,
     ) -> Entrances {
+        let row = |door: Option<Door>| {
+            door.map_or(DoorRow::ABSENT, |door| DoorRow {
+                thunk: Some(door.thunk),
+                code: door.code,
+                params: door.params,
+            })
+        };
         let [start, resume, resume_io] = self.doors;
-        Entrances {
-            main,
-            argv: argv.as_mut_ptr(),
-            result_rc,
-            shown,
-            root_result,
-            start,
-            resume,
-            resume_io,
-            job: self.job,
-        }
+        let doors = Doors {
+            main: row(Some(main)),
+            root_result: row(root_result),
+            start: row(start),
+            resume: row(resume),
+            resume_io: row(resume_io),
+            job: row(self.job),
+            result_rc: u32::from(result_rc),
+            argv: u32::try_from(argv.len()).expect("a root term takes fewer than 2^32 words"),
+        };
+        doors.entrances(argv.as_mut_ptr(), shown)
     }
 
     /// runが読む読み込みの列。
