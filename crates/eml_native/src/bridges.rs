@@ -103,10 +103,10 @@ fn make(
     Ok(ids)
 }
 
-/// 表のmodule。emlのコードと同じ`abi::isa(false)`のISAで、既定のメモリの提供者を使う。橋渡しはRustから間接に
+/// 表のmodule。emlのコードと同じ`abi::host_isa`のISAで、既定のメモリの提供者を使う。橋渡しはRustから間接に
 /// 呼ぶだけで、PC相対の参照の届く範囲は要らないので、`abi::jit_builder`の大きい領域を予約しない。
 fn new_module() -> Result<JITModule, &'static str> {
-    let isa = crate::abi::isa(false).ok_or(NO_ISA)?;
+    let isa = crate::abi::host_isa().ok_or(NO_ISA)?;
     Ok(JITModule::new(JITBuilder::with_isa(
         isa,
         default_libcall_names(),

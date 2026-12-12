@@ -1,8 +1,9 @@
 //! コード生成器のシグネチャとCraneliftのフラグ (docs/spec/native.md の「`eml_enter`」)。
 use std::collections::HashMap;
 
+use cranelift_codegen::CodegenResult;
 use cranelift_codegen::ir::{AbiParam, Signature, types};
-use cranelift_codegen::isa::{CallConv, OwnedTargetIsa};
+use cranelift_codegen::isa::{self, CallConv, OwnedTargetIsa};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_jit::{ArenaMemoryProvider, JITBuilder};
 use cranelift_module::{
@@ -18,22 +19,43 @@ use crate::lower::{self, names};
 /// Craneliftのmoduleの誤り。大きいので箱に入れて返す。
 pub type Built<T> = Result<T, Box<ModuleError>>;
 
-/// emlのコード、adapter、補助の関数、thunkを出すISA。どれもこのフラグでコンパイルし、関数ごとの上書きはない。
-/// `pic`はAOTだけが立てる。
-pub fn isa(pic: bool) -> Option<OwnedTargetIsa> {
+/// 生成したコードのimportを誰が結ぶか。下ろしがホストについて知るのは、`Module`とこれだけである
+/// (docs/spec/native.mdの「`eml_enter`」)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Imports {
+    /// JITのホスト。読み込みのときに、ホストがimportをプロセスのアドレスに結ぶ。importはmoduleの領域から遠くにありうる
+    /// ので、絶対アドレスで呼ぶ。
+    Absolute,
+    /// 組んだアプリのobject。リンカがimportを同じimageの中に結ぶので、PC相対で呼べる。
+    Linked,
+}
+
+impl Imports {
+    /// importの呼び出しとlibcallを`colocated`にするか。`Linked`だけである。
+    pub fn colocated(self) -> bool {
+        self == Imports::Linked
+    }
+}
+
+/// emlのコード、adapter、補助の関数、thunk、橋渡しの関数を出すISA。フラグを組むのはここだけで、関数ごとの上書きはない。
+/// CPUはホストのものである。どちらのホストも`is_pic`を立てない (docs/spec/native.mdの「`eml_enter`」)。
+pub fn isa(cpu: isa::Builder, imports: Imports) -> CodegenResult<OwnedTargetIsa> {
     let mut flags = settings::builder();
-    flags.set("opt_level", "speed").ok()?;
-    flags.set("enable_verifier", verifier()).ok()?;
-    flags
-        .set("is_pic", if pic { "true" } else { "false" })
-        .ok()?;
-    flags.set("preserve_frame_pointers", "true").ok()?;
-    flags.set("enable_probestack", "true").ok()?;
-    flags.set("probestack_strategy", "inline").ok()?;
-    cranelift_native::builder()
-        .ok()?
-        .finish(settings::Flags::new(flags))
-        .ok()
+    let colocated = if imports.colocated() { "true" } else { "false" };
+    for (name, value) in [
+        ("opt_level", "speed"),
+        ("enable_verifier", verifier()),
+        ("is_pic", "false"),
+        ("use_colocated_libcalls", colocated),
+        ("preserve_frame_pointers", "true"),
+        ("enable_probestack", "true"),
+        ("probestack_strategy", "inline"),
+    ] {
+        flags
+            .set(name, value)
+            .unwrap_or_else(|error| panic!("the Cranelift flag `{name}`: {error}"));
+    }
+    cpu.finish(settings::Flags::new(flags))
 }
 
 /// Craneliftのverifierは、debug assertionsを持つビルドでだけ走らせる (docs/spec/native.md の「`eml_enter`」)。
@@ -50,10 +72,10 @@ fn verifier() -> &'static str {
 /// veneerは要らない。Windowsは予約の全体をコミットするので、これより大きくしない (docs/spec/native.md の「`eml_enter`」)。
 pub const JIT_REGION_BYTES: usize = 128 << 20;
 
-/// emlのコードのJITのmoduleのbuilder。`isa(false)`のISAと、`JIT_REGION_BYTES`の予約した領域1つを持つ。2つをここで一緒に
-/// 作るので、`is_pic=false`のPC相対の参照は領域の中に収まる。機械のISAがないときと、予約が失敗したときは誤りを返す。
+/// emlのコードのJITのmoduleのbuilder。`host_isa`のISAと、`JIT_REGION_BYTES`の予約した領域1つを持つ。2つをここで
+/// 一緒に作るので、`is_pic=false`のPC相対の参照は領域の中に収まる。機械のISAがないときと、予約が失敗したときは誤りを返す。
 pub fn jit_builder() -> std::io::Result<JITBuilder> {
-    let isa = isa(false).ok_or_else(|| {
+    let isa = host_isa().ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::Unsupported,
             "Cranelift does not support this machine",
@@ -64,6 +86,11 @@ pub fn jit_builder() -> std::io::Result<JITBuilder> {
     let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
     builder.memory_provider(Box::new(region));
     Ok(builder)
+}
+
+/// このプロセスのCPUの、JITのホストのISA。機械がCraneliftの対応する対象でなければ`None`である。
+pub fn host_isa() -> Option<OwnedTargetIsa> {
+    isa(cranelift_native::builder().ok()?, Imports::Absolute).ok()
 }
 
 pub fn clif(kind: Kind) -> types::Type {
@@ -229,7 +256,22 @@ pub fn dtor_signature<M: Module>(module: &M) -> Signature {
 mod tests {
     use eml_runtime::Kind::{self, F64, I64};
 
-    use super::{EntrySig, SigWords};
+    use super::{EntrySig, Imports, SigWords, isa};
+
+    #[test]
+    fn no_host_is_pic_and_only_linked_colocates_libcalls() {
+        // 組んだアプリのobjectもPICにしない。`is_pic=false`のPC相対の参照は位置によらず、PIEにリンクできる
+        // (docs/spec/native.mdの「`eml_enter`」)
+        for (imports, colocated) in [(Imports::Absolute, false), (Imports::Linked, true)] {
+            let cpu = cranelift_codegen::isa::lookup(target_lexicon::Triple::host())
+                .expect("Cranelift supports this machine");
+            let isa = isa(cpu, imports).expect("the flags make an ISA");
+            let flags = isa.flags();
+            assert!(!flags.is_pic(), "{imports:?}");
+            assert_eq!(flags.use_colocated_libcalls(), colocated, "{imports:?}");
+            assert_eq!(imports.colocated(), colocated);
+        }
+    }
 
     #[test]
     fn a_wide_signature_gets_an_image_local_word() {

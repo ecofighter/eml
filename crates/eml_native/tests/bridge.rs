@@ -26,7 +26,7 @@ static MODULES: Mutex<Vec<JITModule>> = Mutex::new(Vec::new());
 
 /// `signature`の橋渡しを新しいmoduleに作る。
 fn make(signature: CSignature) -> Bridge {
-    let isa = eml_native::abi::isa(false).expect("Cranelift supports this machine");
+    let isa = eml_native::abi::host_isa().expect("Cranelift supports this machine");
     let mut module = JITModule::new(JITBuilder::with_isa(isa, default_libcall_names()));
     let id = module
         .declare_function("bridge", Linkage::Local, &bridge::signature(&module))

@@ -27,11 +27,12 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use cranelift_codegen::Context;
 use cranelift_codegen::ir::{
-    ExternalName, Function, GlobalValueData, Signature, UserExternalNameRef, UserFuncName,
+    ExternalName, Function, GlobalValueData, InstructionData, Signature, UserExternalName,
+    UserExternalNameRef, UserFuncName,
 };
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{DataDescription, DataId, FuncId, Module, ModuleError};
-use eml_extern::{CHandleType, CSymbolError, ExternEffect};
+use eml_extern::{CHandleType, CSignature, CSymbolError, ExternEffect};
 use eml_lir::{FnIdx, LirFn, Program, Repr, Trusted};
 use eml_runtime::Kind;
 use eml_runtime::image::NO_EFFECT;
@@ -43,7 +44,7 @@ use self::names::Symbols;
 use crate::abi::{self, EntrySig, Import, SigWords, declare_import, tail_signature};
 use crate::image::{self, DoorLoad, FnLoad, Load, Readback, Site};
 use crate::origins::Table;
-use crate::thunk;
+use crate::{bridge, thunk};
 
 pub struct Defined {
     pub id: FuncId,
@@ -70,6 +71,9 @@ pub struct Lowered {
     pub paps: Vec<(u32, Defined)>,
     /// 新しく定義したthunkと、その名前。読み込みの入る所のthunkである。
     pub thunks: Vec<(String, Defined)>,
+    /// 新しく定義した橋渡しの関数と、その名前。`Imports::Linked`の下ろしだけが定義する (docs/spec/native.mdの
+    /// 「橋渡しの関数」)。
+    pub bridges: Vec<(String, Defined)>,
     /// 読み込みの根の`App`。宣言していないので、ホストが名前のない読み取り専用の物として宣言して定義する。表と文字列の
     /// 塊は`program`が定義した (docs/spec/native.mdの「`Image`」)。
     pub root: DataDescription,
@@ -166,7 +170,7 @@ pub fn signature_of(function: &LirFn) -> Signature {
 }
 
 /// プログラムの下ろし方。下ろし方の選択肢はここの欄にするので、足してもシグネチャは変わらない。
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub struct Lowering {
     /// 検査モードの下ろし方か。ヒープの物体へのインラインの読み書きの前に監査を置く
     /// (docs/spec/native.mdの「検査モード」)。
@@ -175,6 +179,9 @@ pub struct Lowering {
     pub origins: bool,
     /// 定義した関数のコンパイルの前のCLIFを`Defined.clif`に残すか。
     pub keep_clif: bool,
+    /// importを誰が結ぶか。importの呼び出しを`colocated`にするかと、橋渡しの関数をmoduleに定義するかを決める
+    /// (docs/spec/native.mdの「`eml_enter`」)。
+    pub imports: abi::Imports,
 }
 
 /// `program`の呼び出しをまたいで残るもの。どれも名前で引く。JITのホストはマシンごとに1つ持ち、追記のたびに同じものを
@@ -390,6 +397,7 @@ struct Placed {
 struct Definer<'s> {
     state: &'s mut State,
     keep_clif: bool,
+    imports: abi::Imports,
     /// この呼び出しで定義した名前。呼び出しの終わりに`state.defined`に足す。
     fresh: Vec<String>,
 }
@@ -411,6 +419,20 @@ impl Definer<'_> {
             origins,
             points,
         } = placed;
+        // moduleが定義する関数への参照は、Craneliftがいつも`colocated`にする。`Linked`ではimportもリンカが同じimageに
+        // 結ぶので、どの参照も`colocated`にし、PC相対の`call`で呼ぶ。これが正しいのは、importを`call`の呼ぶ先にだけ
+        // 使い、importのデータの物をコードが名指さないときだけなので、debugビルドではそれを確かめる
+        // (docs/spec/native.mdの「関数の形」)
+        debug_assert_eq!(
+            imports_named_only_as_callees(&ctx.func, |name| imported(module, name)),
+            Ok(()),
+            "`{name}` takes the address of an import or names imported data"
+        );
+        if self.imports.colocated() {
+            for data in ctx.func.dfg.ext_funcs.values_mut() {
+                data.colocated = true;
+            }
+        }
         let text = (self.keep_clif || self.state.hashes.is_some())
             .then(|| clif(module, &self.state.symbols, &ctx.func));
         // 出どころはコードを変えないが、名前が出どころも決めるので、比べるハッシュには入れる
@@ -476,6 +498,57 @@ impl Definer<'_> {
     }
 }
 
+/// `func`がimportを`call`の呼ぶ先にだけ使い、importのデータの物を名指さないか。`func_addr`がimportの関数を取るか、
+/// 大域の値がimportのデータの物を指せば、その名前を返す。`Linked`のPC相対の参照は、共有ライブラリの記号に届かない
+/// ことがあるためである (docs/spec/native.mdの「関数の形」)。`import`は、名前がimportの宣言かを答える。
+fn imports_named_only_as_callees(
+    func: &Function,
+    import: impl Fn(&UserExternalName) -> bool,
+) -> Result<(), UserExternalName> {
+    let named = |name: &ExternalName| match name {
+        ExternalName::User(name) => {
+            let user = &func.params.user_named_funcs()[*name];
+            import(user).then(|| user.clone())
+        }
+        _ => None,
+    };
+    let addresses = func
+        .layout
+        .blocks()
+        .flat_map(|block| func.layout.block_insts(block))
+        .filter_map(|inst| match func.dfg.insts[inst] {
+            InstructionData::FuncAddr { func_ref, .. } => Some(&func.dfg.ext_funcs[func_ref].name),
+            _ => None,
+        });
+    let symbols = func.global_values.values().filter_map(|value| match value {
+        GlobalValueData::Symbol { name, .. } => Some(name),
+        _ => None,
+    });
+    match addresses.chain(symbols).find_map(named) {
+        Some(name) => Err(name),
+        None => Ok(()),
+    }
+}
+
+/// `name`がmoduleのimportの宣言か。`cranelift_module`は関数を名前空間0に、データを1に置く。
+fn imported<M: Module>(module: &M, name: &UserExternalName) -> bool {
+    let declarations = module.declarations();
+    let linkage = match name.namespace {
+        0 => {
+            declarations
+                .get_function_decl(FuncId::from_u32(name.index))
+                .linkage
+        }
+        1 => {
+            declarations
+                .get_data_decl(DataId::from_u32(name.index))
+                .linkage
+        }
+        namespace => unreachable!("cranelift_module has no namespace {namespace}"),
+    };
+    !linkage.is_definable()
+}
+
 /// 名前で書いたCLIFの文と、あれば出どころのダイジェストのハッシュ。`DefaultHasher::new`は鍵が決まっているので、同じ入力は
 /// いつも同じハッシュになる。
 fn hash(text: &str, origins: Option<u64>) -> u64 {
@@ -511,6 +584,11 @@ pub fn program<M: Module>(
     state: &mut State,
     lowering: Lowering,
 ) -> Result<Lowered, Failure> {
+    debug_assert_eq!(
+        module.isa().flags().use_colocated_libcalls(),
+        lowering.imports.colocated(),
+        "the module's ISA is built for the same `Imports` as the lowering"
+    );
     check(trusted, state)?;
     // 下ろしの途中でpanicしても`state`が使えなくなるように、先に印を付け、下ろせたときだけ外す
     state.poisoned = true;
@@ -533,6 +611,7 @@ fn lower_program<M: Module>(
     let mut definer = Definer {
         state,
         keep_clif: lowering.keep_clif,
+        imports: lowering.imports,
         fresh: Vec::new(),
     };
     let symbols = &mut definer.state.symbols;
@@ -775,8 +854,11 @@ fn lower_program<M: Module>(
             params: plan.words,
         });
     }
+    let data = data.define(module, program, &|name| {
+        definer.state.defined.contains(name)
+    })?;
+    let bridges = bridges(module, &mut definer, &mut ctx, &mut fctx, program, &data)?;
     let Definer { state, fresh, .. } = definer;
-    let data = data.define(module, program, &|name| state.defined.contains(name))?;
     let entries = code_rows(&closures, &paps, lowering.checked, state);
     let (rows, c) = root::datum_rows(
         module,
@@ -784,6 +866,7 @@ fn lower_program<M: Module>(
         &data,
         state,
         &imports,
+        &bridges.ids,
         &declared.iter().copied().collect(),
     )?;
     // 静的なクロージャの値の物を関数ごとに1回で引けるように、先に表にする
@@ -844,9 +927,70 @@ fn lower_program<M: Module>(
         applies,
         paps,
         thunks,
+        bridges: bridges.defined,
         root: emitted.root,
         readback: emitted.readback,
     })
+}
+
+/// `blocking`のCの関数の行が呼ぶ橋渡しの関数。`CSignature`ごとに1つである。`Absolute`ではimportとして宣言し、
+/// ホストがプロセスの表の橋渡しに結ぶ。`Linked`ではmoduleに`Local`の関数として定義する。runがjoinしないスレッドが
+/// 戻りうるコードは、解放するJITのマシンの領域に置かず、組んだアプリのimageには置けるためである
+/// (docs/spec/native.mdの「橋渡しの関数」)。
+fn bridges<M: Module>(
+    module: &mut M,
+    definer: &mut Definer<'_>,
+    ctx: &mut Context,
+    fctx: &mut FunctionBuilderContext,
+    program: &Program,
+    data: &[(Datum, DataId)],
+) -> Result<Bridges, Failure> {
+    let mut bridges = HashMap::new();
+    let mut defined = Vec::new();
+    for (datum, _) in data {
+        let Datum::C(function) = datum else {
+            continue;
+        };
+        let signature = program.c_functions[function.0 as usize].c_signature();
+        if bridges.contains_key(&signature) {
+            continue;
+        }
+        let id = match definer.imports {
+            abi::Imports::Absolute => declare_import(module, Import::Bridge(&signature))?,
+            abi::Imports::Linked => {
+                let name = names::bridge(&signature);
+                let id =
+                    definer
+                        .state
+                        .symbols
+                        .declare(module, &name, &bridge::signature(module))?;
+                if definer.state.lowers(&name) {
+                    ctx.func.signature = bridge::signature(module);
+                    ctx.func.name = UserFuncName::testcase(&name);
+                    bridge::build(module, &mut ctx.func, fctx, &signature);
+                    if let Some(bridge) =
+                        definer.settle(module, ctx, &name, &name, id, Placed::default())?
+                    {
+                        defined.push((name, bridge));
+                    }
+                }
+                id
+            }
+        };
+        bridges.insert(signature, id);
+    }
+    Ok(Bridges {
+        ids: bridges,
+        defined,
+    })
+}
+
+/// `bridges`が宣言した橋渡しの関数。
+struct Bridges {
+    /// 署名ごとの宣言。
+    ids: HashMap<CSignature, FuncId>,
+    /// 新しく定義したものと、その名前。
+    defined: Vec<(String, Defined)>,
 }
 
 /// 検査モードの`Image.entries`の行。新しく定義した関数の値のエントリと、PAPのアダプタである。`rest`個の引数を待つ
@@ -881,9 +1025,15 @@ fn code_rows(
 pub fn thunk<M: Module>(
     module: &mut M,
     state: &mut State,
+    imports: abi::Imports,
     params: &[Kind],
     rets: &[Kind],
 ) -> Result<(FuncId, Option<Defined>), Failure> {
+    debug_assert_eq!(
+        module.isa().flags().use_colocated_libcalls(),
+        imports.colocated(),
+        "the module's ISA is built for the same `Imports` as the lowering"
+    );
     if state.poisoned {
         return Err(Failure::Poisoned);
     }
@@ -901,6 +1051,7 @@ pub fn thunk<M: Module>(
         let mut definer = Definer {
             state,
             keep_clif: false,
+            imports,
             fresh: Vec::new(),
         };
         defined = definer.settle(module, &mut ctx, &name, &name, id, Placed::default())?;
@@ -955,4 +1106,63 @@ fn symbol_name<M: Module>(
         namespace => unreachable!("cranelift_module has no namespace {namespace}"),
     };
     ExternalName::testcase(shown.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use cranelift_codegen::cursor::{Cursor, FuncCursor};
+    use cranelift_codegen::ir::{
+        ExtFuncData, ExternalName, Function, GlobalValueData, InstBuilder, Signature,
+        UserExternalName, UserFuncName, types,
+    };
+    use cranelift_codegen::isa::CallConv;
+
+    use super::imports_named_only_as_callees;
+
+    /// 名前空間0の添字1の関数と、名前空間1の添字1のデータの物がimportである。
+    fn import(name: &UserExternalName) -> bool {
+        name.index == 1
+    }
+
+    /// 添字`function`の関数のアドレスを取り、添字`data`のデータの物の大域の値を持つ関数。
+    fn taking(function: u32, data: u32) -> Function {
+        let mut func = Function::with_name_signature(
+            UserFuncName::default(),
+            Signature::new(CallConv::SystemV),
+        );
+        let signature = func.import_signature(Signature::new(CallConv::SystemV));
+        let callee = func.declare_imported_user_function(UserExternalName::new(0, function));
+        let callee = func.import_function(ExtFuncData {
+            name: ExternalName::user(callee),
+            signature,
+            colocated: false,
+            patchable: false,
+        });
+        let slot = func.declare_imported_user_function(UserExternalName::new(1, data));
+        func.create_global_value(GlobalValueData::Symbol {
+            name: ExternalName::user(slot),
+            offset: 0.into(),
+            colocated: false,
+            tls: false,
+        });
+        let block = func.dfg.make_block();
+        let mut cursor = FuncCursor::new(&mut func);
+        cursor.insert_block(block);
+        cursor.ins().func_addr(types::I64, callee);
+        cursor.ins().return_(&[]);
+        func
+    }
+
+    #[test]
+    fn the_address_of_an_import_or_imported_data_is_refused() {
+        assert_eq!(imports_named_only_as_callees(&taking(0, 0), import), Ok(()));
+        assert_eq!(
+            imports_named_only_as_callees(&taking(1, 0), import),
+            Err(UserExternalName::new(0, 1))
+        );
+        assert_eq!(
+            imports_named_only_as_callees(&taking(0, 1), import),
+            Err(UserExternalName::new(1, 1))
+        );
+    }
 }

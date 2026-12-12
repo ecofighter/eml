@@ -18,7 +18,7 @@ use eml_runtime::mode::{Checked, Engine, Fast};
 use eml_runtime::session::Session;
 use eml_runtime::{Finished, HostRef, Kind, RunConfig, RunFault, RuntimeError, Seat, Thunk};
 
-use crate::abi::jit_builder;
+use crate::abi::{Imports, jit_builder};
 use crate::bridges;
 use crate::image::Value;
 use crate::lower::{self, names};
@@ -435,6 +435,7 @@ impl NativeMachine {
             checked,
             origins: self.config.origins,
             keep_clif: self.keep_clif,
+            imports: Imports::Absolute,
         };
         // 下ろしは上と同じ確かめをもう一度する。確かめの後の失敗では、下ろしが`State`を使えなくする
         let lowered =
@@ -606,6 +607,9 @@ impl NativeMachine {
             let name = names::pap(rest);
             new.push((name.clone(), name, defined.clif, code, defined.size));
         }
+        // `Imports::Absolute`の下ろしは橋渡しを定義しない。橋渡しはプロセスの表にある (docs/spec/native.mdの
+        // 「橋渡しの関数」)
+        debug_assert!(lowered.bridges.is_empty());
         // thunkは最後に足す。プロファイラは記号を定義の順に読み、thunkはどの読み込みでも関数の後に来る
         for (name, defined) in lowered.thunks {
             let address = module.get_finalized_function(defined.id);
@@ -880,10 +884,11 @@ impl NativeMachine {
             &mut self.state,
         );
         // 定義が失敗したらfinalizeしない。moduleが途中まで定義したthunkを持ちうるためである
-        let (id, defined) = lower::thunk(module, state, params, rets).map_err(|failure| {
-            self.state.poison();
-            load_error(failure).what()
-        })?;
+        let (id, defined) =
+            lower::thunk(module, state, Imports::Absolute, params, rets).map_err(|failure| {
+                self.state.poison();
+                load_error(failure).what()
+            })?;
         // finalizeと記号の記録の途中のpanicでも`State`が使えなくなるように、先に印を付け、終えたときだけ外す (`append`と
         // 同じ形)
         self.state.poison();
@@ -1389,6 +1394,113 @@ fn entry$main() -> unit {
         assert_eq!(rows[0].call.callee, rs_twice as *const ());
     }
 
+    /// `Imports`だけが、importの呼び出しの`colocated`と橋渡しの置き場所を決める。`Absolute`では、エントリとCの関数の
+    /// 呼び出しは`colocated`でなく、橋渡しはimportである。`Linked`では、どの呼び出しも`colocated`で、橋渡しはmoduleが
+    /// `Local`で定義する。プログラムの関数と補助の関数`eml$raise`のCLIFを見る。moduleのISAは下ろしと同じ`Imports`で
+    /// 作る。JITのmoduleに下ろすだけで、finalizeしないので、moduleを落とすと領域も返る。
+    #[test]
+    fn imports_decide_colocation_and_where_the_bridge_is() {
+        use cranelift_jit::{ArenaMemoryProvider, JITBuilder, JITModule};
+        use cranelift_module::default_libcall_names;
+
+        use crate::abi::{Imports, JIT_REGION_BYTES, isa};
+        use crate::lower::{self, Lowering, State};
+
+        let text = "\
+cfn \"Main.twice\" symbol \"rs_twice\" blocking link [] (i64) -> i64
+cfn \"Main.add\" symbol \"rs_add\" pure link [] (i64) -> i64
+fn entry$main() -> unit {
+  let t.0: int = extern submit Main.twice(1)
+  let a.1: int = extern Main.add(2)
+  return ()
+}
+";
+        let program = eml_lir::parse(text).unwrap_or_else(|error| panic!("{error}"));
+        // SAFETY: 手書きのLIRの約束はテストが負う。ここのプログラムは下ろすだけで、動かさない
+        let program = unsafe { Trusted::new(program) }.unwrap_or_else(|error| panic!("{error}"));
+        let signature = program.c_functions[0].c_signature();
+        for imports in [Imports::Absolute, Imports::Linked] {
+            let cpu = cranelift_codegen::isa::lookup(target_lexicon::Triple::host())
+                .expect("Cranelift supports this machine");
+            let isa = isa(cpu, imports).expect("the flags make an ISA");
+            let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
+            builder.memory_provider(Box::new(
+                ArenaMemoryProvider::new_with_size(JIT_REGION_BYTES).expect("a region"),
+            ));
+            let mut module = JITModule::new(builder);
+            let lowering = Lowering {
+                checked: false,
+                origins: false,
+                keep_clif: true,
+                imports,
+            };
+            let lowered = lower::program(&mut module, &program, &mut State::default(), lowering)
+                .unwrap_or_else(|error| panic!("{error:?}"));
+            let entry = lowered.functions[0].as_ref().and_then(|d| d.clif.clone());
+            let raise = lowered.raise.as_ref().and_then(|d| d.clif.clone());
+            for clif in [entry, raise] {
+                let clif = clif.expect("the function is defined with its CLIF");
+                let calls: Vec<&str> = clif
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| line.starts_with("fn") && line.contains(" = "))
+                    .collect();
+                // エントリは`eml_`で、Cの関数は自分の記号で始まる。どちらもmoduleの外の記号である
+                let outside: Vec<&str> = calls
+                    .iter()
+                    .copied()
+                    .filter(|line| line.contains("%eml_") || line.contains("%rs_"))
+                    .collect();
+                assert!(!outside.is_empty(), "{clif}");
+                match imports {
+                    Imports::Absolute => assert!(
+                        outside.iter().all(|line| !line.contains("colocated")),
+                        "{clif}"
+                    ),
+                    Imports::Linked => assert!(
+                        calls.iter().all(|line| line.contains("colocated")),
+                        "{clif}"
+                    ),
+                }
+            }
+            assert!(
+                lowered.functions[0]
+                    .as_ref()
+                    .and_then(|d| d.clif.as_deref())
+                    .is_some_and(|clif| clif.contains("%rs_add")),
+                "the entry calls the C function directly"
+            );
+            // リンケージは名前で比べる。`Linkage`のimportの書き方は、ソースの走査が`abi.rs`だけに許すためである
+            let bridges: Vec<(String, String)> = module
+                .declarations()
+                .get_functions()
+                .filter_map(|(_, declaration)| {
+                    let name = declaration.name.as_deref()?;
+                    name.contains("bridge")
+                        .then(|| (name.to_string(), format!("{:?}", declaration.linkage)))
+                })
+                .collect();
+            let defined: Vec<&str> = lowered
+                .bridges
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect();
+            match imports {
+                Imports::Absolute => {
+                    assert_eq!(bridges, [(names::bridge(&signature), "Import".to_string())]);
+                    assert!(defined.is_empty());
+                }
+                Imports::Linked => {
+                    assert_eq!(
+                        bridges,
+                        [(symbol(&names::bridge(&signature)), "Local".to_string())]
+                    );
+                    assert_eq!(defined, [names::bridge(&signature)]);
+                }
+            }
+        }
+    }
+
     /// ハッシュの重なりは作れないので、どのテストも記号`symbol(name)`をほかの名前`a`のものにしてから宣言する。
     #[test]
     fn declaring_a_claimed_symbol_is_a_clash() {
@@ -1546,7 +1658,7 @@ fn entry$main() -> unit {
         use cranelift_module::Module;
         use eml_lir::Trusted;
 
-        use crate::abi::jit_builder;
+        use crate::abi::{Imports, jit_builder};
         use crate::lower::names::symbol;
         use crate::lower::{self, Failure, Lowered, Lowering, State};
 
@@ -1569,12 +1681,19 @@ fn entry$main() -> unit {
             JITModule::new(jit_builder().expect("the machine has a JIT"))
         }
 
+        const LOWERING: Lowering = Lowering {
+            checked: false,
+            origins: false,
+            keep_clif: false,
+            imports: Imports::Absolute,
+        };
+
         fn lower(
             module: &mut JITModule,
             text: &str,
             state: &mut State,
         ) -> Result<Lowered, Failure> {
-            lower::program(module, &trusted(parsed(text)), state, Lowering::default())
+            lower::program(module, &trusted(parsed(text)), state, LOWERING)
         }
 
         /// 断られる前に下ろすプログラム。エフェクトとCの関数を`State`に覚えさせる。
@@ -1792,7 +1911,7 @@ fn one(n.0: int) -> int {
             let (mut module, mut state) = based();
             let declared = module.declarations().get_functions().count();
             let before = format!("{state:?}");
-            let failure = lower::program(&mut module, &program, &mut state, Lowering::default())
+            let failure = lower::program(&mut module, &program, &mut state, LOWERING)
                 .err()
                 .expect("refused");
             assert!(matches!(&failure, Failure::Duplicate(name) if name == "one"));

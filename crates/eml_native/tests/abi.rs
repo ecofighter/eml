@@ -954,7 +954,7 @@ fn an_import_is_called_directly_and_a_dtor_address_is_read_from_data() {
 /// Craneliftのverifierは、Core IRとLIRのverifierと同じく、debug assertionsを持つビルドでだけ走る。
 #[test]
 fn the_verifier_runs_only_with_debug_assertions() {
-    let isa = eml_native::abi::isa(false).expect("the machine has an ISA");
+    let isa = eml_native::abi::host_isa().expect("the machine has an ISA");
     assert_eq!(isa.flags().enable_verifier(), cfg!(debug_assertions));
 }
 

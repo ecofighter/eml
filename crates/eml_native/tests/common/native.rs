@@ -222,7 +222,7 @@ fn clif_with(config: &RunConfig, text: &str, function: &str, linked: &Linked) ->
         .unwrap_or_else(|| panic!("no function `{function}`"))
         .to_string();
     machine.close();
-    let isa = eml_native::abi::isa(false).expect("the machine has a Cranelift ISA");
+    let isa = eml_native::abi::host_isa().expect("the machine has a Cranelift ISA");
     text.replace(&format!(" {}", isa.default_call_conv()), " c")
 }
 

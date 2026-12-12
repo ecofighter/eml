@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use cranelift_codegen::ir::Signature;
 use cranelift_module::{DataId, FuncId, FuncOrDataId, Module};
-use eml_extern::{CRet, Extern, ExternRef};
+use eml_extern::{CRet, CSignature, Extern, ExternRef};
 use eml_lir::{LirFn, Program, Rhs, StmtKind};
 use eml_runtime::Kind;
 use eml_runtime::image::{
@@ -16,7 +16,7 @@ use super::apply::ClosureEntry;
 use super::check::{DOORS, door_function};
 use super::consts::Datum;
 use super::{Imports, State, apply, names, params, rets, signature_of, value_arity};
-use crate::abi::{Built, Import, declare_import};
+use crate::abi::Built;
 use crate::image::{CLoad, DatumLoad};
 
 /// 入る所1つ。thunkの名前と、thunkが`argv`から読む語と書く語の種類と、`()`を足すかと、thunkが呼ぶ関数の名前と
@@ -125,14 +125,15 @@ fn submits_jobs(program: &Program) -> bool {
 
 /// 新しく定義した読み込み時の値の行と、`blocking`のCの関数の`Image.c`の行。`data`は新しく定義したデータの物で、`keep`の
 /// バイトとdtorの語は行を持たない。Cの行は、その`c:`のslotの値の順に並び、`DATUM_C`の行の`bits`はその添字である。
-/// 2つを並べるのはこの関数だけである (docs/spec/native.mdの「`Image`」)。`entries`は、この下ろしが宣言したクロージャの
-/// エントリである。
+/// 2つを並べるのはこの関数だけである (docs/spec/native.mdの「`Image`」)。`bridges`は署名ごとの橋渡しの関数で、
+/// `entries`は、この下ろしが宣言したクロージャのエントリである。
 pub(super) fn datum_rows<'p, M: Module>(
     module: &mut M,
     program: &'p Program,
     data: &'p [(Datum, DataId)],
     state: &mut State,
     imports: &Imports,
+    bridges: &HashMap<CSignature, FuncId>,
     entries: &HashMap<ClosureEntry, FuncId>,
 ) -> Built<(Vec<DatumLoad<'p>>, Vec<CLoad<'p>>)> {
     let number = |state: &State, effect: u32| {
@@ -197,7 +198,7 @@ pub(super) fn datum_rows<'p, M: Module>(
                     name: &function.name,
                     params: function.params.iter().map(|&p| c_param_class(p)).collect(),
                     ret: c_ret_class(function.ret),
-                    bridge: declare_import(module, Import::Bridge(&function.c_signature()))?,
+                    bridge: bridges[&function.c_signature()],
                     callee: imports.c_functions[index],
                     dtor,
                 });

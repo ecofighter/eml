@@ -36,6 +36,7 @@ eml_runtime = { workspace = true, features = ["gui"] }
 eml_sched.workspace = true
 eml_test_support = { workspace = true, features = ["run"] }
 insta.workspace = true
+target-lexicon.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
 libc.workspace = true
