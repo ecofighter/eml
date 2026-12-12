@@ -154,7 +154,8 @@ pub unsafe fn run_app(
     }
     let mut argv = vec![0u64; app.doors.argv as usize];
     let entrances = app.doors.entrances(argv.as_mut_ptr(), None);
-    // SAFETY: 呼ぶ側の約束。印が合うので、objectはこの実行系のABIのものである
+    // SAFETY: 呼ぶ側の約束。印が合うので、docs/spec/native.mdの「ABIの識別子」の条件の下で、objectはこの実行系の
+    // ABIのものである
     let loads = unsafe { Loads::one(&app.image) };
     let config = config.clone().with_seat(Seat::Separate);
     // SAFETY: 呼ぶ側の約束。`argv`は`doors.argv`語の初期化した場所で、runが終わるまで生きる

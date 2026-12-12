@@ -12,6 +12,8 @@ mod run;
 #[cfg(not(miri))]
 mod services;
 #[cfg(not(miri))]
+mod source;
+#[cfg(not(miri))]
 mod stub;
 #[cfg(not(miri))]
 mod tasks;

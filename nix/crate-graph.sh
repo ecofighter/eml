@@ -158,10 +158,11 @@ if [ "${1:-}" != "--check" ]; then
   exit 0
 fi
 
+# 4つ目の引数は、表のある場所である。既定はこのファイルの表である
 compare() {
-  local name=$1 table=$2 actual=$3
+  local name=$1 table=$2 actual=$3 place=${4:-the table of nix/crate-graph.sh}
   if ! diff -u --label "$name (table)" --label "$name (cargo)" <(printf '%s\n' "$table") <(printf '%s\n' "$actual"); then
-    fail "$name differs from its table; edit the table of nix/crate-graph.sh in the same commit"
+    fail "$name differs from its table; edit $place in the same commit"
   fi
 }
 
@@ -254,6 +255,39 @@ if [ "$(grep -c 'extern "C"' crates/eml_rtlib/src/lib.rs)" -ne 2 ] ||
   [ "$(grep -c 'no_mangle\|export_name' crates/eml_rtlib/src/lib.rs)" -ne 1 ]; then
   fail "crates/eml_rtlib/src/lib.rs is not the declaration of eml_app and main alone"
 fi
+
+# ABIの識別子の後半は、`crates/eml_runtime/build.rs`の表CLOSUREのcrateのソースの要約である。表は、すべてのfeatureで、
+# 既定のビルドとプロファイル用のビルドのどちらでも、`eml_rtlib`からnormalとbuildの辺で届くworkspaceのcrateと同じで
+# なければならない。要約は各crateの直下の`tests`、`examples`、`benches`を読まないので、要約が読むファイルは、そこの
+# ファイルを取り込んではならない (docs/spec/native.mdの「ABIの識別子」)
+closure_table=$(tr -d '\r' <crates/eml_runtime/build.rs |
+  awk '/^const CLOSURE/{f=1; next} f && /^\];/{f=0} f' | sed -n 's/^ *"\([a-z_]*\)",$/\1/p' | sort)
+closure_tree() {
+  cargo tree "$@" -p eml_rtlib -e normal,build --all-features --target all --prefix none | tr -d '\r' |
+    { grep '^eml_' || true; } | sed 's/ .*//' | sort -u
+}
+compare "the runtime closure (default build)" "$closure_table" "$(closure_tree)" "CLOSURE of crates/eml_runtime/build.rs"
+compare "the runtime closure (profiling build)" "$closure_table" "$(closure_tree --config .cargo/prof.toml)" \
+  "CLOSURE of crates/eml_runtime/build.rs"
+for name in $closure_table; do
+  if find "crates/$name" -mindepth 1 \( -name '.*' -o -path "crates/$name/tests" -o -path "crates/$name/examples" \
+    -o -path "crates/$name/benches" \) -prune -o -type f -print0 |
+    xargs -0 grep -nE '(include(_str|_bytes)?!|#\[path).*\.\./(tests|examples|benches)/'; then
+    fail "a hashed file of crates/$name includes a file under tests/, examples/ or benches/"
+  fi
+  # 要約はcrateの直下を見張らないので、build scriptはcargoに見つけさせず、見張る`Cargo.toml`で名指す
+  declared=0
+  if tr -d '\r' <"crates/$name/Cargo.toml" | grep -qx 'build = "build.rs"'; then
+    declared=1
+  fi
+  present=0
+  if [ -e "crates/$name/build.rs" ]; then
+    present=1
+  fi
+  if [ "$declared" != "$present" ]; then
+    fail "crates/$name: build.rs must exist exactly when its Cargo.toml has the line build = \"build.rs\""
+  fi
+done
 
 if grep -rn unsafe crates/eml_extern/src; then
   fail "crates/eml_extern/src has unsafe"

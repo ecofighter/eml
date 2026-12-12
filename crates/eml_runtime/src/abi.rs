@@ -1,5 +1,5 @@
 //! 実行系のABIの識別子 (docs/spec/native.mdの「ABIの識別子」)。コンパイラに組み込んだ`eml_runtime`と、アプリがリンクする
-//! 実行系のライブラリの`eml_runtime`が、同じ`text()`を持つことを、記号`eml_abi_<ID>`の名前で確かめる。
+//! 実行系のライブラリの`eml_runtime`が、同じ`text()`と同じ閉包のソースを持つことを、記号`eml_abi_<ID>`の名前で確かめる。
 #![allow(unsafe_code)]
 
 use std::any::type_name;
@@ -23,30 +23,25 @@ use crate::image::{
 };
 use crate::mode::Fast;
 
-/// `text()`に現れない変更で上げる番号。thunkのシグネチャ、`tail`の呼び出し規約、slotの種類やimageの欄の意味、エントリの
-/// 本体が引数にすることのうちexternの行が書かないことを変えたら、1つ上げて`ID`を書き直す。`std/`のデータの型を実行系が
-/// 作るか読むときのタグは`tag`の行が持つが、名前の付いた定数を通さずにタグや構築子の並びに頼る本体を書いたときも上げる。
-pub const REVISION: u32 = 1;
-
-/// `text()`のFNV-1a-64を、小文字の16進16桁で書いたもの。`ID`と`MARK`の記号の両方が使う。`export_name`はリテラルを
-/// 求めるので、値はここに書き、テスト`the_id_is_the_hash_of_the_text`が`text()`と比べる。
+/// `text()`のFNV-1a-64を、小文字の16進16桁で書いたもの。識別子の前半で、`ID`と`MARK`の記号の両方が使う。
+/// `export_name`はリテラルを求めるので、値はここに書き、テスト`the_id_is_the_hash_of_the_text`が`text()`と比べる。
 macro_rules! abi_id {
     () => {
-        "dd729757d26ab76e"
+        "eb12ec81413130ae"
     };
 }
 
-/// 実行系のABIの識別子。
-pub const ID: &str = abi_id!();
+/// 実行系のABIの識別子。前半は`text()`の識別子で、後半は`build.rs`が計算する実行系の閉包のソースの要約である。
+pub const ID: &str = concat!(abi_id!(), "_", env!("EML_RUNTIME_SOURCE"));
 
 /// `MARK`の記号。生成したコードは`App.abi`でこの記号を取り込む。
-pub const SYMBOL: &str = concat!("eml_abi_", abi_id!());
+pub const SYMBOL: &str = concat!("eml_abi_", abi_id!(), "_", env!("EML_RUNTIME_SOURCE"));
 
 /// ABIの印。アプリの始まりは、`App.abi`がこの番地を指すかを確かめる。中身は読まない。
-// SAFETY: 記号`eml_abi_<16桁の16進>`を定義するのはこの静的な値だけである。`eml_`で始まる記号は利用者のCの記号に
+// SAFETY: 記号`eml_abi_<16桁の16進>_<16桁の16進>`を定義するのはこの静的な値だけである。`eml_`で始まる記号は利用者のCの記号に
 // なれず、エントリの記号は`eml_x_`か`eml_rt_`で始まるか`eml_fatal`なので、ほかの定義と重ならない
 // (docs/spec/native.mdの「記号の名前」)
-#[unsafe(export_name = concat!("eml_abi_", abi_id!()))]
+#[unsafe(export_name = concat!("eml_abi_", abi_id!(), "_", env!("EML_RUNTIME_SOURCE")))]
 pub static MARK: u8 = 0;
 
 /// 識別子のもとになる文。行の種類と順は決まっている (docs/spec/native.mdの「ABIの識別子」)。
@@ -78,7 +73,6 @@ pub fn id_of(text: &str) -> String {
 
 fn version(out: &mut String) {
     let _ = writeln!(out, "eml {}", env!("CARGO_PKG_VERSION"));
-    let _ = writeln!(out, "eml abi revision {REVISION}");
 }
 
 /// `name=value`の行を、式をそのまま名前にして書く。
@@ -391,9 +385,18 @@ mod tests {
     fn the_id_is_the_hash_of_the_text() {
         let id = id_of(&text());
         assert_eq!(
-            ID, id,
+            abi_id!(),
+            id,
             "the ABI text changed: paste \"{id}\" into `abi_id!` in crates/eml_runtime/src/abi.rs"
         );
+        let source = env!("EML_RUNTIME_SOURCE");
+        assert!(
+            source.len() == 16
+                && source
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        );
+        assert_eq!(ID, format!("{id}_{source}"));
         assert_eq!(SYMBOL, format!("eml_abi_{ID}"));
     }
 

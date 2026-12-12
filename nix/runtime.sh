@@ -100,6 +100,45 @@ linux_link() {
   esac
 }
 
+# ABIの識別子の後半は、閉包のcrateのソースの要約である (docs/spec/native.mdの「ABIの識別子」)。cargoがアーカイブに
+# 書くdep-infoは、rustcが読んだローカルのファイルと、build scriptが名指したパスをすべて挙げる。そのどれもが、要約の
+# 読むファイルでなければならない。閉包のcrateの名前は`crates/eml_runtime/build.rs`の表CLOSUREから読む。パスに空白の
+# あるチェックアウトでは、dep-infoの`\ `を読み分けないので止まる
+closure=$(tr -d '\r' <crates/eml_runtime/build.rs |
+  awk '/^const CLOSURE/{f=1; next} f && /^\];/{f=0} f' | sed -n 's/^ *"\([a-z_]*\)",$/\1/p' | paste -sd'|' -)
+[ -n "$closure" ] || fail "crates/eml_runtime/build.rsの表CLOSUREが読めない"
+
+check_inputs() {
+  local depinfo=$1 lines entries root outside bad
+  [ -f "$depinfo" ] || fail "${name}: dep-info ${depinfo}がない"
+  # CRを落とし、`\`を`/`にする。空でない行は、どれも出力の名前の後に`: `を持たなければならない。読めない行を
+  # 落とすと、そこにある入力を見逃すためである
+  lines=$(tr -d '\r' <"$depinfo" | tr '\\' '/' | sed '/^$/d')
+  if printf '%s\n' "$lines" | grep -qv ': '; then
+    fail "${name}: ${depinfo}に、\`: \`のない行がある"
+  fi
+  # 最初の`: `までの出力の名前を落として、空白で分ける
+  entries=$(printf '%s\n' "$lines" | awk '{ print substr($0, index($0, ": ") + 2) }' | tr ' ' '\n' | sed '/^$/d')
+  # 根は`Cargo.lock`の前の部分である。`Cargo.lock`はちょうど1つでなければならない
+  [ "$(printf '%s\n' "$entries" | grep -c '/Cargo\.lock$')" -eq 1 ] ||
+    fail "${name}: ${depinfo}のCargo.lockが1つでない"
+  root=$(printf '%s\n' "$entries" | sed -n 's|Cargo\.lock$||p')
+  outside=$(printf '%s\n' "$entries" | awk -v root="$root" 'index($0, root) != 1' | sed -n 1p)
+  [ -z "$outside" ] || fail "${outside} is compiled into the library but is outside the source digest"
+  # 根から見たパスを、一覧全体で2回のgrepにかける。許す形に合わないものと、断る形に合うものを集める。build scriptが
+  # 名指したパスはcargoが正規化しないので、`//`、`/./`、末尾の`/.`も断る。大文字と小文字を区別しないファイル
+  # システムでは`Tests`も`tests`を読むので、`tests`、`examples`、`benches`は大文字と小文字を区別せずに断る
+  bad=$(printf '%s\n' "$entries" | awk -v n="${#root}" '{ print substr($0, n + 1) }' | {
+    grep -vE "^(Cargo\.toml|Cargo\.lock|crates/(${closure})(/.*)?)$" || true
+    } | sed -n 1p)
+  if [ -z "$bad" ]; then
+    bad=$(printf '%s\n' "$entries" | awk -v n="${#root}" '{ print substr($0, n + 1) }' | {
+      grep -iE '^crates/[^/]*/(tests|examples|benches)(/|$)|(^|/)\.[^/]|/\.\./|//|/\./|/\.$' || true
+      } | sed -n 1p)
+  fi
+  [ -z "$bad" ] || fail "${root}${bad} is compiled into the library but is outside the source digest"
+}
+
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -118,8 +157,9 @@ for row in "${VARIANTS[@]}"; do
   [ "$(wc -l <"$work/libs")" -eq 1 ] || fail "${name}: native-static-libsの行が1つでない"
 
   [ -f "$build/rtlib/$archive" ] || fail "${name}: アーカイブ${build}/rtlib/${archive}がない"
+  check_inputs "$build/rtlib/${archive%.*}.d"
   # ABIの識別子は、ソースでなく組んだアーカイブから取る
-  grep -a -o 'eml_abi_[0-9a-f]\{16\}' "$build/rtlib/$archive" | sort -u >"$work/abi" || true
+  grep -a -o 'eml_abi_[0-9a-f]\{16\}_[0-9a-f]\{16\}' "$build/rtlib/$archive" | sort -u >"$work/abi" || true
   [ "$(wc -l <"$work/abi")" -eq 1 ] || fail "${name}: アーカイブのeml_abi_の記号が1つでない"
   abi=$(cat "$work/abi")
 

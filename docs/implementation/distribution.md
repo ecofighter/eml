@@ -89,7 +89,8 @@ cargo rustc --locked -p eml_rtlib --profile rtlib --config .cargo/rtlib.toml --t
 
 - profile `rtlib`は、ルートの`Cargo.toml`にある。fat LTO、codegen unitが1つ、opt-level 3、`panic = "unwind"`である。`target-cpu`は立てず、各targetのrustcの既定のCPUに向けて組む。macOSのデプロイの対象は、スクリプトが立てる`MACOSX_DEPLOYMENT_TARGET=11.0`である
 - `base`の行は`--features ""`で、featureのないビルドになる
-- 変種ごとに、`DIR/<変種>/`に3つのファイルを書く。アーカイブは`target/rtlib/rtlib/`からコピーする。manifestの`abi`の値は、ソースでなく組んだアーカイブから取る。アーカイブの中で`eml_abi_`に16桁の16進が続く記号がちょうど1つでなければ、止まる。通知は`licenses/runtime/<変種>.md`のコピーである (下の「他者のクレートのライセンス」)
+- 変種ごとに、`DIR/<変種>/`に3つのファイルを書く。アーカイブは`target/rtlib/rtlib/`からコピーする。manifestの`abi`の値は、ソースでなく組んだアーカイブから取る。アーカイブの中で、`eml_abi_`に16桁の16進、`_`、16桁の16進が続く記号がちょうど1つでなければ、止まる。通知は`licenses/runtime/<変種>.md`のコピーである (下の「他者のクレートのライセンス」)
+- 変種ごとに、cargoがアーカイブに書くdep-info (`libeml_rtlib.d`、Windowsでは`eml_rtlib.d`) を読み、そこに挙がった入力のどれもがABIの識別子の要約が読むファイルであることを確かめる。build scriptが名指さずに読むファイル、手続きマクロが読むファイル、コンパイルのときの環境変数は、dep-infoに挙がらないので確かめない。外れたパスがあれば、``runtime: <path> is compiled into the library but is outside the source digest``で止まる。根は、ちょうど1つある`Cargo.lock`の入力の前の部分である ([ネイティブの実行系](../spec/native.md)の「ABIの識別子」)
 - `--prof`は、`--config .cargo/prof.toml`を足し、置き場所を`target/rtlib-prof`にして、4つの変種をすべて組む。DIRの既定は`target/lib/eml/runtime-prof`である。これはプロファイル用の双子で、チェックアウトの中にだけ置き、配布物には入れない。プロファイル用のビルドはunixの3つのtargetにしかないので、Windowsでは`error: the profiling build is unix-only`を出して2で終わる
 - スクリプトはアーカイブの記号を確かめない
 - 組み方は、このスクリプトとそれが渡す設定のファイルだけで決める。そのため、環境変数`RUSTFLAGS`、`CARGO_ENCODED_RUSTFLAGS`、`CARGO_BUILD_RUSTFLAGS`、`CARGO_BUILD_TARGET`のどれかが立っていれば、スクリプトはその名前を出して止まる。はじめの2つは設定のファイルのrustflagsを置き換え、Windowsの`+crt-static`や双子の`--cfg eml_prof`を黙って消す。3つ目は設定のファイルにないフラグを足し、4つ目はアーカイブの置き場所を変える。`CARGO_TARGET_<三つ組>_RUSTFLAGS`は設定のファイルのフラグに足されるだけなので、止めない。開発シェルは、これでリンカの選び方を立てている。組んだ後にアーカイブがなければ、そのパスを出して止まる
@@ -107,7 +108,7 @@ rustcの`-lQt6Widgets`は、開発用のパッケージが入れる`libQt6Widget
 
 WindowsのCのruntimeは、VCのruntimeを静的に、UCRTを動的につなぐ。`.cargo/rtlib.toml`が`x86_64-pc-windows-msvc`に`-C target-feature=+crt-static`を立て、スクリプトはWindowsのどのmanifestの最後にも`link /NODEFAULTLIB:libucrt.lib`と`link ucrt.lib`の2行を足す。この2行がUCRTの静的な版を外し、`ucrtbase.dll`の版をつなぐ。そのため組んだアプリは、Visual C++の再頒布可能パッケージを要らない。アプリが呼ぶDLLと共有するCのruntimeは、OSのものになる。アーカイブが持つのは`/DEFAULTLIB`の指示だけで、Cのruntimeのobjectは、リンクのときにリンカが利用者のBuild Toolsから取る。だからemlはMicrosoftのコードを配らない。`eml`のバイナリは既定のCのruntimeのままである。
 
-実行系のコード (`eml_runtime`とその依存) を変えたら、`bash nix/runtime.sh`で組み直す。ABIの識別子が変われば、`eml build`はmanifestの`abi`で止まる。識別子が同じで中のコードだけが古いライブラリは、見分けられない。
+実行系の閉包のcrateのファイル (直下の`tests`、`examples`、`benches`の外)、ルートの`Cargo.toml`、`Cargo.lock`のどれかを変えたら、`bash nix/runtime.sh`で組み直す。ABIの識別子の後半はこれらのソースの要約なので、古いライブラリには`eml build`がmanifestの`abi`で止まり、組み直すまでアプリを組まない ([ネイティブの実行系](../spec/native.md)の「ABIの識別子」)。識別子は、ほかのソースから組んだライブラリを断るが、プロファイル用の双子と既定のライブラリは見分けない。配る`eml`と実行系のディレクトリは、新しいチェックアウトか新しいtargetのディレクトリで組む。残したtargetのディレクトリの下では、更新時刻の古いファイルに入れ替えると、識別子が組んだコードのソースを表さないことがあるためである
 
 ## 他者のクレートのライセンス
 

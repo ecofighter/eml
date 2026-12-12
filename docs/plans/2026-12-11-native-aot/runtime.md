@@ -323,8 +323,8 @@ impl Clock {
 | L-2 | each of the four | no defined symbol, mangled or not, contains `Checked` or `TestDriver` |
 | L-3 | each of the four | `main` is defined exactly once |
 | L-4 | `base`, `gui` / `base`, `tls` | no defined symbol contains `aws_lc` or `rustls` / `eml_gui` |
-| L-5 | the four together | each defines exactly one `eml_abi_<16 hex>`; the four names are equal and equal `eml_runtime::abi::ID` of the test binary; the set of defined `eml_x_*`, `eml_rt_*`, `eml_fatal` names is the set of non-audit rows of `eml_runtime::entries::<Fast>()` (S1's D-S1-4) |
-| L-6 | unix only; each of the four archives in `runtime-prof` beside the runtime dir | L-1 with the one extra name `eml_prof_on_sigprof`, which is defined; L-2 to L-4; the same `eml_abi_` name as L-5. And no default archive defines a symbol containing `eml_prof_on` |
+| L-5 | the four together | each defines exactly one `eml_abi_<16 hex>_<16 hex>` (AM-14, AM-14a); the four names are equal and equal `eml_runtime::abi::SYMBOL` of the test binary; the set of defined `eml_x_*`, `eml_rt_*`, `eml_fatal` names is the set of non-audit rows of `eml_runtime::entries::<Fast>()` (S1's D-S1-4) |
+| L-6 | unix only; each of the four archives in `runtime-prof` beside the runtime dir | L-1 with the one extra name `eml_prof_on_sigprof`, which is defined; L-2 to L-4; the same `eml_abi_<16 hex>_<16 hex>` name as L-5. And no default archive defines a symbol containing `eml_prof_on` |
 
 A missing `runtime-prof` directory on unix fails L-6 with the command `bash nix/runtime.sh --prof` in the message.
 
