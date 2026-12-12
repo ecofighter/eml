@@ -1083,6 +1083,7 @@ cargo nextest run -p eml_core_ir --test integration --run-ignored only --no-capt
 cargo nextest run -p eml_cli --test integration --run-ignored only --no-capture -E 'test(=bench::origins_do_not_change_the_code)'   # `bench/`のどのプログラムも両方のモードで出どころの表を求めて読み込み、表がコードを変えないことと、符号にした表がコード全体の0.6倍以下であることを確かめて、数を書く。dev profileで流す (ネイティブのコードの検証)
 bench/run.sh                                                                   # 基準のプログラムのプロセス全体とロードの命令の数、実行の分、実時間、--statsの仕事の数 (Linux、valgrind、release。計測の基準の「命令の数の測り方」)
 bench/scripts.sh                                                               # スクリプトと、手元のTLSのserverから`Std.Http`で本文を取る行`https-get`と、数値計算のプログラムをPythonと比べた実時間と常駐メモリ (大きさは計測の基準の「大きさ」) と、大きい入力のスクリプトのRustの実装との比 (Linux、release)
+bench/aot.sh                                                                    # `bench/`のプログラムを`eml build`で組んだアプリのプロセス全体の命令の数と、`eml run`の実行の分の比 (Linux、valgrind、release。実行系のライブラリは`nix/runtime.sh`で組む。計測の基準の「今の数値」)
 bench/net.sh LABEL=EML[@DIR] [LABEL=EML[@DIR]] [--only REGEX] [--stats] [--workers 1,2,4]   # Std.Net を本物の driver の上で流した CPU、syscall (strace、Linux)、RSS、RunStats (release)
 bench/async/scale.sh                                                           # Async のタスクと par と別プロセスの床と channel の往復を、worker の数 1、2、4 で比べた実時間 (release)
 bench/scripts/compare.sh --fixture wc                                          # スクリプトの UI テストの入力で、eml と Python の実装の出力を比べる (compare.sh --paths EML PY 引数... < 入力 でも比べる)

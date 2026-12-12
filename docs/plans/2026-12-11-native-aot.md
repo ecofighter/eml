@@ -693,6 +693,7 @@ Each block lists: the decisions it carries, the docs it writes in the same commi
 - Carries: D-S3-24.
 - Docs: benchmarks.md 「今の数値」: the new AOT-vs-JIT table.
 - Criteria: `bench/aot.sh` runs on Linux under valgrind, and every row with app Ir > 1.02 × the JIT's run part has its cause written under the table.
+- Applied (NA-32 review): deviates from D-S3-24's "with the loaded sizes of D-S3-20": the table has no size column and points at 「組んだアプリの大きさ」 (D-S3-20 defines sizes for `hello.em` only). S1's cost model predicted no row above 1.02; three causes were measured and are written in benchmarks.md and native.md 「AOTのobject」: the app's fixed startup (395,873 Ir), +4 Ir per entry call with the unwind cleanup (the static archive's local-dynamic TLS access, `__tls_get_addr`, forces r14/r15 saves; `eml` reads `%fs:` directly), and the baseline-SSE2 object against the JIT's AVX (`mandelbrot` +4.8%).
 
 **NA-33 = Close (+ build.md S3-U9).** See 6.2.
 
