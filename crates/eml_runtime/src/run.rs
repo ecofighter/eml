@@ -115,8 +115,8 @@ pub(crate) fn caller_stack() -> Result<(usize, usize), RuntimeError> {
 ///
 /// K-5. どの`Image.c`のどの`CRow`も、ある`blocking`のCの関数の宣言の行である。`name`と`params`は呼び出しの間生きていて
 /// 変わらず、`name`はUTF-8で、`params`と`ret`はその宣言の引数と結果の類の番号 (`c_param_class`、`c_ret_class`) である。
-/// `call`はその宣言のためにつないだ橋渡しと呼ぶ先で (署名は宣言の`c_signature()`)、どのスレッドから呼んでもよい。`dtor`は、結果が
-/// ハンドルならその型のdtorで、プロセスが終わるまで呼べる。runが見捨てた`blocking`の呼び出しの結果は、runの後に
+/// `call`はその宣言のためにつないだ橋渡しと呼ぶ先で (署名は宣言の`c_signature()`)、どのスレッドから呼んでもよく、
+/// プロセスが終わるまで有効なコードを指す。`dtor`は、結果がハンドルならその型のdtorで、プロセスが終わるまで呼べる。runが見捨てた`blocking`の呼び出しの結果は、runの後に
 /// プールのスレッドで壊れることがあるためである (docs/spec/declarations.mdの「`extern "C"`」)。
 ///
 /// `entrances.argv`は根の項の引数と結果の場所である。`main`の引数と結果ごとにslotを持ち (`root_result`の引数と結果には

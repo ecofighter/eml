@@ -14,11 +14,6 @@ doctest = false
 [dependencies]
 eml_cabi.workspace = true
 eml_extern.workspace = true
-cranelift-codegen.workspace = true
-cranelift-frontend.workspace = true
-cranelift-jit.workspace = true
-cranelift-module.workspace = true
-cranelift-native.workspace = true
 libloading.workspace = true
 
 [[test]]

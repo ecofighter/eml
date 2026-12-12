@@ -1,8 +1,7 @@
-//! Cの関数の呼び出しのテストの道具。Rustの呼ばれる関数と、手で書いたRustの橋渡しで`Linked`を作る。同期の呼び出しは
-//! 呼ばれる関数を直接呼び、`blocking`の呼び出しの仕事は橋渡しを通る
-//! (docs/spec/native.mdの「Cの関数の呼び出し」)。橋渡しは署名 (`CSignature`) ごとに1つで、JITの橋渡しと同じく
-//! slotの列だけを読む (docs/spec/native.mdの「橋渡しの関数」)。ポインタのslotは呼ばれる関数が`i64`で受け、自分で位置に
-//! 戻す。ハンドルは確保せず、tagと値を詰めたnullでない整数にする。
+//! Cの関数の呼び出しのテストの道具。Rustの呼ばれる関数で`Linked`を作る。同期の呼び出しは呼ばれる関数を直接呼び、
+//! `blocking`の呼び出しの仕事は、JITのホストの表が作った橋渡しを通る (docs/spec/native.mdの「Cの関数の呼び出し」、
+//! docs/spec/native.mdの「橋渡しの関数」)。ポインタのslotは呼ばれる関数が`i64`で受け、自分で位置に戻す。ハンドルは
+//! 確保せず、tagと値を詰めたnullでない整数にする。
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
@@ -11,25 +10,21 @@ use std::sync::{Condvar, Mutex, PoisonError};
 use std::thread::ThreadId;
 use std::time::Duration;
 
-use eml_cabi::{Bridge, CCall, Dtor, Linked};
+use eml_cabi::{Dtor, Linked};
 use eml_lir::Program;
 
 /// `program`のCの表に並びをそろえた`Linked`。関数は`symbol`、dtorは`dtor`の名前で`calls`と`dtors`から引き、
 /// 見つからなければpanicする。テストは`calls`と`dtors`に、このファイルの`calls()`と`dtors()`の項だけを渡す。
-pub fn linked(
-    program: &Program,
-    calls: &[(&str, Bridge, *const ())],
-    dtors: &[(&str, Dtor)],
-) -> Linked {
+pub fn linked(program: &Program, calls: &[(&str, *const ())], dtors: &[(&str, Dtor)]) -> Linked {
     let calls = program
         .c_functions
         .iter()
         .map(|function| {
-            let &(_, bridge, callee) = calls
+            let &(_, callee) = calls
                 .iter()
-                .find(|(symbol, ..)| *symbol == function.symbol)
+                .find(|(symbol, _)| *symbol == function.symbol)
                 .unwrap_or_else(|| panic!("no call for `{}`", function.symbol));
-            (function.clone(), CCall { bridge, callee })
+            (function.clone(), callee)
         })
         .collect();
     let dtors = program
@@ -46,58 +41,38 @@ pub fn linked(
             (handle.clone(), dtor)
         })
         .collect();
-    // SAFETY: `calls()`は、このファイルのRustの関数をそれぞれの署名の橋渡しと組にし、テストのプログラムはその記号を
-    // 同じ署名で宣言する。組にするのは記号で引いたその宣言で、dtorも宣言のdtorの名前で引く。`rs_handle_free`と
-    // `rs_handle_free_open`と`rs_handle_free_marked`は`void f(void*)`で、どの関数もプロセスの間ずっとある
+    // SAFETY: `calls()`はこのファイルのRustの関数で、テストのプログラムはその記号を同じ署名で宣言する。組にするのは
+    // 記号で引いたその宣言で、dtorも宣言のdtorの名前で引く。`rs_handle_free`と`rs_handle_free_open`と
+    // `rs_handle_free_marked`は`void f(void*)`で、どの関数もプロセスの間ずっとある
     unsafe { Linked::new(calls, dtors) }
 }
 
-/// `linked`に渡す、このファイルのすべての呼ばれる関数と橋渡し。
-pub fn calls() -> Vec<(&'static str, Bridge, *const ())> {
+/// `linked`に渡す、このファイルのすべての呼ばれる関数。
+pub fn calls() -> Vec<(&'static str, *const ())> {
     vec![
-        ("rs_abs", i64_to_i64, rs_abs as *const ()),
-        ("rs_add_i32", i32_i32_to_i32, rs_add_i32 as *const ()),
-        ("rs_sub_i32", i32_i32_to_i32, rs_sub_i32 as *const ()),
-        ("rs_half", f64_to_f64, rs_half as *const ()),
-        ("rs_dot", i64_i64_i64_to_f64, rs_dot as *const ()),
-        ("rs_fill", i64_i64_f64_to_void, rs_fill as *const ()),
-        ("rs_bytes_sum", i64_i64_to_i64, rs_bytes_sum as *const ()),
-        ("rs_handle_new", i64_i64_to_i64, rs_handle_new as *const ()),
-        ("rs_handle_get", i64_to_i64, rs_handle_get as *const ()),
-        (
-            "rs_handle_new_marked",
-            i64_i64_to_i64,
-            rs_handle_new_marked as *const (),
-        ),
-        ("rs_frees", i64_to_i64, rs_frees as *const ()),
+        ("rs_abs", rs_abs as *const ()),
+        ("rs_add_i32", rs_add_i32 as *const ()),
+        ("rs_sub_i32", rs_sub_i32 as *const ()),
+        ("rs_half", rs_half as *const ()),
+        ("rs_dot", rs_dot as *const ()),
+        ("rs_fill", rs_fill as *const ()),
+        ("rs_bytes_sum", rs_bytes_sum as *const ()),
+        ("rs_handle_new", rs_handle_new as *const ()),
+        ("rs_handle_get", rs_handle_get as *const ()),
+        ("rs_handle_new_marked", rs_handle_new_marked as *const ()),
+        ("rs_frees", rs_frees as *const ()),
         // dtorの記号を関数としても宣言するテストのため。dtorとして引く`rs_handle_free`と同じアドレスである
-        ("rs_handle_free", i64_to_void, rs_handle_free as *const ()),
-        ("rs_gate_open", i64_to_void, rs_gate_open as *const ()),
-        ("rs_gate_wait", i64_to_i64, rs_gate_wait as *const ()),
-        (
-            "rs_handle_wait",
-            i64_i64_to_i64,
-            rs_handle_wait as *const (),
-        ),
-        ("rs_mix", i64x8_to_i64, rs_mix as *const ()),
-        (
-            "rs_fill_gated",
-            i64_i64_i64_to_void,
-            rs_fill_gated as *const (),
-        ),
-        ("rs_handle_gated", i64_to_i64, rs_handle_gated as *const ()),
-        (
-            "rs_same_gated",
-            i64_i64_i64_to_void,
-            rs_same_gated as *const (),
-        ),
-        ("rs_ptr", i64_to_i64, rs_ptr as *const ()),
-        ("rs_publish", i64_i64_to_i64, rs_publish as *const ()),
-        (
-            "rs_sum_gated",
-            i64_i64_i64_to_void,
-            rs_sum_gated as *const (),
-        ),
+        ("rs_handle_free", rs_handle_free as *const ()),
+        ("rs_gate_open", rs_gate_open as *const ()),
+        ("rs_gate_wait", rs_gate_wait as *const ()),
+        ("rs_handle_wait", rs_handle_wait as *const ()),
+        ("rs_mix", rs_mix as *const ()),
+        ("rs_fill_gated", rs_fill_gated as *const ()),
+        ("rs_handle_gated", rs_handle_gated as *const ()),
+        ("rs_same_gated", rs_same_gated as *const ()),
+        ("rs_ptr", rs_ptr as *const ()),
+        ("rs_publish", rs_publish as *const ()),
+        ("rs_sum_gated", rs_sum_gated as *const ()),
     ]
 }
 
@@ -108,113 +83,6 @@ pub fn dtors() -> Vec<(&'static str, Dtor)> {
         ("rs_handle_free_open", rs_handle_free_open),
         ("rs_handle_free_marked", rs_handle_free_marked),
     ]
-}
-
-/// slot `k`の語。
-///
-/// # Safety
-/// `args`は`k + 1`個以上のslotを持つ。
-unsafe fn slot(args: *const u64, k: usize) -> u64 {
-    unsafe { *args.add(k) }
-}
-
-/// (I64) -> I64
-unsafe extern "C" fn i64_to_i64(callee: *const (), args: *const u64) -> u64 {
-    // SAFETY: `calls`はこの署名の関数だけをこの橋渡しと組にし、実行系は引数のslotをすべて渡す
-    unsafe {
-        let f = std::mem::transmute::<*const (), extern "C" fn(i64) -> i64>(callee);
-        f(slot(args, 0) as i64) as u64
-    }
-}
-
-/// (I64) -> void
-unsafe extern "C" fn i64_to_void(callee: *const (), args: *const u64) -> u64 {
-    // SAFETY: `i64_to_i64`と同じ
-    unsafe {
-        let f = std::mem::transmute::<*const (), extern "C" fn(i64)>(callee);
-        f(slot(args, 0) as i64);
-    }
-    0
-}
-
-/// (I64, I64) -> I64
-unsafe extern "C" fn i64_i64_to_i64(callee: *const (), args: *const u64) -> u64 {
-    // SAFETY: `i64_to_i64`と同じ
-    unsafe {
-        let f = std::mem::transmute::<*const (), extern "C" fn(i64, i64) -> i64>(callee);
-        f(slot(args, 0) as i64, slot(args, 1) as i64) as u64
-    }
-}
-
-/// (I32, I32) -> I32。JITの橋渡しと同じくslotの下の32 bitを渡し、結果の符号を広げる。
-unsafe extern "C" fn i32_i32_to_i32(callee: *const (), args: *const u64) -> u64 {
-    // SAFETY: `i64_to_i64`と同じ
-    unsafe {
-        let f = std::mem::transmute::<*const (), extern "C" fn(i32, i32) -> i32>(callee);
-        i64::from(f(slot(args, 0) as i32, slot(args, 1) as i32)) as u64
-    }
-}
-
-/// (F64) -> F64
-unsafe extern "C" fn f64_to_f64(callee: *const (), args: *const u64) -> u64 {
-    // SAFETY: `i64_to_i64`と同じ
-    unsafe {
-        let f = std::mem::transmute::<*const (), extern "C" fn(f64) -> f64>(callee);
-        f(f64::from_bits(slot(args, 0))).to_bits()
-    }
-}
-
-/// (I64, I64, I64) -> F64
-unsafe extern "C" fn i64_i64_i64_to_f64(callee: *const (), args: *const u64) -> u64 {
-    // SAFETY: `i64_to_i64`と同じ
-    unsafe {
-        let f = std::mem::transmute::<*const (), extern "C" fn(i64, i64, i64) -> f64>(callee);
-        f(
-            slot(args, 0) as i64,
-            slot(args, 1) as i64,
-            slot(args, 2) as i64,
-        )
-        .to_bits()
-    }
-}
-
-/// (I64, I64, F64) -> void
-unsafe extern "C" fn i64_i64_f64_to_void(callee: *const (), args: *const u64) -> u64 {
-    // SAFETY: `i64_to_i64`と同じ
-    unsafe {
-        let f = std::mem::transmute::<*const (), extern "C" fn(i64, i64, f64)>(callee);
-        f(
-            slot(args, 0) as i64,
-            slot(args, 1) as i64,
-            f64::from_bits(slot(args, 2)),
-        );
-    }
-    0
-}
-
-/// (I64 × 8) -> I64
-unsafe extern "C" fn i64x8_to_i64(callee: *const (), args: *const u64) -> u64 {
-    type F = extern "C" fn(i64, i64, i64, i64, i64, i64, i64, i64) -> i64;
-    // SAFETY: `i64_to_i64`と同じ
-    unsafe {
-        let f = std::mem::transmute::<*const (), F>(callee);
-        let a = |k| slot(args, k) as i64;
-        f(a(0), a(1), a(2), a(3), a(4), a(5), a(6), a(7)) as u64
-    }
-}
-
-/// (I64, I64, I64) -> void
-unsafe extern "C" fn i64_i64_i64_to_void(callee: *const (), args: *const u64) -> u64 {
-    // SAFETY: `i64_to_i64`と同じ
-    unsafe {
-        let f = std::mem::transmute::<*const (), extern "C" fn(i64, i64, i64)>(callee);
-        f(
-            slot(args, 0) as i64,
-            slot(args, 1) as i64,
-            slot(args, 2) as i64,
-        );
-    }
-    0
 }
 
 extern "C" fn rs_abs(x: i64) -> i64 {

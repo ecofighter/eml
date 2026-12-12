@@ -7,6 +7,8 @@ const FILES: &[(&str, &str)] = &[
     ("lib.rs", include_str!("lib.rs")),
     ("jit.rs", include_str!("jit.rs")),
     ("abi.rs", include_str!("abi.rs")),
+    ("bridge.rs", include_str!("bridge.rs")),
+    ("bridges.rs", include_str!("bridges.rs")),
     ("mem.rs", include_str!("mem.rs")),
     ("origins.rs", include_str!("origins.rs")),
     ("session.rs", include_str!("session.rs")),
@@ -33,7 +35,7 @@ const FILES: &[(&str, &str)] = &[
 const SKIPPED: &[&str] = &["trust.rs"];
 
 /// `unsafe` を持ち、先頭に `#![allow(unsafe_code)]` を置くファイル。
-const UNSAFE_FILES: &[&str] = &["jit.rs", "session.rs"];
+const UNSAFE_FILES: &[&str] = &["bridges.rs", "jit.rs", "session.rs"];
 
 fn is_ident(c: char) -> bool {
     c.is_alphanumeric() || c == '_'

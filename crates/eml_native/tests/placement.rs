@@ -517,11 +517,12 @@ fn only_origin_sets_source_locations() {
 }
 
 #[test]
-fn jit_module_is_named_only_in_jit() {
+fn jit_module_is_named_only_in_the_jit_host() {
+    // マシンのmoduleは`jit.rs`が、橋渡しの表のmoduleは`bridges.rs`が持つ。どちらもJITのホストのファイルである
     assert_eq!(
         files_with(&native(), "JITModule", false),
-        ["jit.rs"],
-        "JITModule is named only in jit.rs ({NATIVE})"
+        ["bridges.rs", "jit.rs"],
+        "JITModule is named only in bridges.rs and jit.rs ({NATIVE})"
     );
 }
 
@@ -566,7 +567,7 @@ fn eml_native_has_no_edge_to_the_shared_runtime() {
 }
 
 #[test]
-fn memory_is_touched_only_in_mem_and_thunk() {
+fn memory_is_touched_only_in_mem_thunk_and_bridge() {
     // Craneliftの命令のうち、メモリを読み書きするものの名前の頭。狭い幅の形 (`uload8`、`istore16`など)、アトミック、
     // スタックの枠への読み書きを含む。`FunctionBuilder`のメモリの補助 (`emit_small_memset`、`call_memcpy`など) も
     // メモリを読み書きするので、同じく数える
@@ -589,7 +590,8 @@ fn memory_is_touched_only_in_mem_and_thunk() {
         found.extend(files_with(&sources, access, false));
     }
     assert!(found.iter().any(|path| path == "mem.rs"));
-    found.retain(|path| !["mem.rs", "thunk.rs"].contains(&path.as_str()));
+    // thunkと橋渡しが読み書きするのは、渡された引数の列だけである
+    found.retain(|path| !["bridge.rs", "mem.rs", "thunk.rs"].contains(&path.as_str()));
     assert!(
         found.is_empty(),
         "memory is loaded or stored in {found:?} ({NATIVE})"
@@ -1012,11 +1014,11 @@ fn flags_are_built_only_in_abi() {
 }
 
 #[test]
-fn indirect_calls_are_only_in_apply_and_thunk() {
+fn indirect_calls_are_only_in_apply_thunk_and_bridge() {
     assert_eq!(
         files_with(&native(), "call_indirect", false),
-        ["lower/apply.rs", "thunk.rs"],
-        "call_indirect appears only in lower/apply.rs and thunk.rs ({NATIVE})"
+        ["bridge.rs", "lower/apply.rs", "thunk.rs"],
+        "call_indirect appears only in bridge.rs, lower/apply.rs and thunk.rs ({NATIVE})"
     );
 }
 

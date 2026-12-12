@@ -6,11 +6,11 @@ use cranelift_codegen::isa::{CallConv, OwnedTargetIsa};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_jit::{ArenaMemoryProvider, JITBuilder};
 use cranelift_module::{FuncId, FuncOrDataId, Linkage, Module, ModuleError, default_libcall_names};
-use eml_clink::c_signature;
 use eml_extern::CFunction;
 use eml_lir::{LirFn, OpRet, Program};
 use eml_runtime::{Entry, Kind};
 
+use crate::bridge::c_signature;
 use crate::lower;
 
 /// Craneliftのmoduleの誤り。大きいので箱に入れて返す。
@@ -198,7 +198,7 @@ pub fn declare_import<M: Module>(module: &mut M, import: Import<'_>) -> Built<Fu
     Ok(module.declare_function(name, Linkage::Import, &sig)?)
 }
 
-/// Cの関数`function`を呼ぶシグネチャ。`eml_clink::c_signature`が、宣言の`c_signature()`から対象のCの既定の
+/// Cの関数`function`を呼ぶシグネチャ。`bridge::c_signature`が、宣言の`c_signature()`から対象のCの既定の
 /// 呼び出し規約で作る。
 pub fn c_signature_of<M: Module>(module: &M, function: &CFunction) -> Signature {
     c_signature(&function.c_signature(), module.isa().default_call_conv())

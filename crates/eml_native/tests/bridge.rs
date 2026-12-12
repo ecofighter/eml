@@ -1,12 +1,17 @@
+//! 橋渡しの関数のテスト (docs/spec/native.mdの「橋渡しの関数」)。テストが作るmoduleに`eml_native::bridge::define`で
+//! 橋渡しを定義し、Rustの関数をCの関数として呼ぶ。
+#![cfg(not(miri))]
+
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use cranelift_codegen::ir::{ArgumentExtension, types};
 use cranelift_codegen::isa::CallConv;
+use cranelift_jit::{JITBuilder, JITModule};
+use cranelift_module::{Linkage, Module, default_libcall_names};
 use eml_cabi::{Bridge, CCall};
-use eml_clink::Bridges;
 use eml_extern::{CSignature, CType};
-
-use crate::common::{add_i32, call, dot, half, neg, sum12};
+use eml_native::bridge;
 
 fn signature(params: &[CType], ret: Option<CType>) -> CSignature {
     CSignature {
@@ -15,34 +20,107 @@ fn signature(params: &[CType], ret: Option<CType>) -> CSignature {
     }
 }
 
-fn bridge(bridges: &mut Bridges, signature: CSignature) -> Bridge {
-    bridges.get(&[signature]).unwrap()[0]
+/// テストが作ったmodule。落とさずに持ち続けて、コードをプロセスの間残す。`Box::leak`ではなくstaticから辿れるように
+/// 置くのは、LeakSanitizerが辿れない領域を漏れとして報告するためである。
+static MODULES: Mutex<Vec<JITModule>> = Mutex::new(Vec::new());
+
+/// `signature`の橋渡しを新しいmoduleに作る。
+fn make(signature: CSignature) -> Bridge {
+    let isa = eml_native::abi::isa(false).expect("Cranelift supports this machine");
+    let mut module = JITModule::new(JITBuilder::with_isa(isa, default_libcall_names()));
+    let id = module
+        .declare_function("bridge", Linkage::Local, &bridge::signature(&module))
+        .unwrap();
+    bridge::define(&mut module, id, &signature).unwrap();
+    module.finalize_definitions().unwrap();
+    let code = module.get_finalized_function(id);
+    MODULES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push(module);
+    // SAFETY: `bridge::define`が`bridge::signature`で作り、finalizeを済ませた関数で、その署名は`Bridge`と同じである。
+    // moduleは`MODULES`にあり、落ちない
+    unsafe { std::mem::transmute::<*const u8, Bridge>(code) }
 }
 
 fn c_call(bridge: Bridge, callee: *const ()) -> CCall {
     CCall { bridge, callee }
 }
 
+/// 橋渡しを通して呼ぶ。
+fn call(c: CCall, args: &[u64]) -> u64 {
+    // SAFETY: テストは`args`を、呼ぶ関数のCの署名のslotの数だけ渡す
+    unsafe { (c.bridge)(c.callee, args.as_ptr()) }
+}
+
 fn add_signature() -> CSignature {
     signature(&[CType::I32, CType::I32], Some(CType::I32))
 }
 
+extern "C" fn add_i32(a: i32, b: i32) -> i32 {
+    a.wrapping_add(b)
+}
+
+#[allow(clippy::too_many_arguments)]
+extern "C" fn sum12(
+    a: i32,
+    b: i64,
+    c: i32,
+    d: usize,
+    e: i32,
+    f: i32,
+    g: i32,
+    h: i32,
+    i: i32,
+    j: i32,
+    x: f64,
+    y: f64,
+) -> i64 {
+    [a, c, e, f, g, h, i, j]
+        .into_iter()
+        .map(i64::from)
+        .sum::<i64>()
+        + b
+        + d as i64
+        + (x + y) as i64
+}
+
+extern "C" fn neg() -> i32 {
+    -7
+}
+
+/// # Safety
+/// `a`と`b`は`n`個の`f64`を指す。
+unsafe extern "C" fn dot(a: *const f64, b: *const f64, n: i64) -> f64 {
+    let n = usize::try_from(n).unwrap();
+    // SAFETY: 上の約束による
+    let (a, b) = unsafe {
+        (
+            std::slice::from_raw_parts(a, n),
+            std::slice::from_raw_parts(b, n),
+        )
+    };
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+
+extern "C" fn half(x: f64) -> f64 {
+    x / 2.0
+}
+
 #[test]
 fn an_i32_argument_ignores_the_upper_bits() {
-    let mut bridges = Bridges::new();
-    let add = c_call(bridge(&mut bridges, add_signature()), add_i32 as *const ());
+    let add = c_call(make(add_signature()), add_i32 as *const ());
     let result = call(add, &[0xFFFF_FFFF_0000_0003, (-5i64) as u64]);
     assert_eq!(result as i64, -2);
 }
 
 #[test]
 fn twelve_mixed_arguments() {
-    let mut bridges = Bridges::new();
     let mut params = vec![CType::I32, CType::I64, CType::I32, CType::I64];
     params.extend([CType::I32; 6]);
     params.extend([CType::F64; 2]);
     let sum = c_call(
-        bridge(&mut bridges, signature(&params, Some(CType::I64))),
+        make(signature(&params, Some(CType::I64))),
         sum12 as *const (),
     );
     let mut args: Vec<u64> = (1..=10).collect();
@@ -52,27 +130,22 @@ fn twelve_mixed_arguments() {
 
 #[test]
 fn negative_i32_result() {
-    let mut bridges = Bridges::new();
-    let neg = c_call(
-        bridge(&mut bridges, signature(&[], Some(CType::I32))),
-        neg as *const (),
-    );
+    let neg = c_call(make(signature(&[], Some(CType::I32))), neg as *const ());
     assert_eq!(call(neg, &[]), (-7i64) as u64);
 }
 
 #[test]
 fn an_f64_result() {
-    let mut bridges = Bridges::new();
     let half = c_call(
-        bridge(&mut bridges, signature(&[CType::F64], Some(CType::F64))),
+        make(signature(&[CType::F64], Some(CType::F64))),
         half as *const (),
     );
     assert_eq!(f64::from_bits(call(half, &[3.0f64.to_bits()])), 1.5);
     let dot = c_call(
-        bridge(
-            &mut bridges,
-            signature(&[CType::I64, CType::I64, CType::I64], Some(CType::F64)),
-        ),
+        make(signature(
+            &[CType::I64, CType::I64, CType::I64],
+            Some(CType::F64),
+        )),
         dot as *const (),
     );
     let a = [1.0f64, 2.0, 3.0];
@@ -93,45 +166,23 @@ extern "C" fn store(value: i64) {
 
 #[test]
 fn a_void_result_is_zero() {
-    let mut bridges = Bridges::new();
-    let store = c_call(
-        bridge(&mut bridges, signature(&[CType::I64], None)),
-        store as *const (),
-    );
+    let store = c_call(make(signature(&[CType::I64], None)), store as *const ());
     assert_eq!(call(store, &[42]), 0);
     assert_eq!(STORED.load(Ordering::SeqCst), 42);
 }
 
 #[test]
 fn no_arguments() {
-    let mut bridges = Bridges::new();
-    let neg = c_call(
-        bridge(&mut bridges, signature(&[], Some(CType::I32))),
-        neg as *const (),
-    );
-    // 引数のない橋渡しは `args` を読まないので、null を渡してよい
-    // SAFETY: 署名に slot がない
+    let neg = c_call(make(signature(&[], Some(CType::I32))), neg as *const ());
+    // 引数のない橋渡しは`args`を読まないので、nullを渡してよい
+    // SAFETY: 署名にslotがない
     let result = unsafe { (neg.bridge)(neg.callee, std::ptr::null()) };
     assert_eq!(result as i64, -7);
 }
 
 #[test]
-fn second_finalize_keeps_pointers() {
-    let mut bridges = Bridges::new();
-    let add = c_call(bridge(&mut bridges, add_signature()), add_i32 as *const ());
-    assert_eq!(call(add, &[3, 4]) as i64, 7);
-    let half = c_call(
-        bridge(&mut bridges, signature(&[CType::F64], Some(CType::F64))),
-        half as *const (),
-    );
-    assert_eq!(f64::from_bits(call(half, &[5.0f64.to_bits()])), 2.5);
-    assert_eq!(call(add, &[3, (-5i64) as u64]) as i64, -2);
-}
-
-#[test]
 fn eight_threads() {
-    let mut bridges = Bridges::new();
-    let add = c_call(bridge(&mut bridges, add_signature()), add_i32 as *const ());
+    let add = c_call(make(add_signature()), add_i32 as *const ());
     let sums: Vec<i64> = std::thread::scope(|scope| {
         let threads: Vec<_> = (0..8u64)
             .map(|t| {
@@ -149,30 +200,14 @@ fn eight_threads() {
     }
 }
 
-#[test]
-fn one_bridge_per_signature() {
-    let mut bridges = Bridges::new();
-    let float = signature(&[CType::F64], Some(CType::F64));
-    let made = bridges
-        .get(&[add_signature(), float.clone(), add_signature()])
-        .unwrap();
-    let address = |bridge: Bridge| bridge as usize;
-    assert_eq!(address(made[0]), address(made[2]));
-    assert_ne!(address(made[0]), address(made[1]));
-    let again = bridges.get(&[float, add_signature()]).unwrap();
-    assert_eq!(address(again[0]), address(made[1]));
-    assert_eq!(address(again[1]), address(made[0]));
-}
-
 extern "C" fn dirty_upper_bits() -> i64 {
     0x1_FFFF_FFFB
 }
 
 #[test]
 fn an_i32_result_is_extended_by_the_bridge() {
-    let mut bridges = Bridges::new();
     let dirty = c_call(
-        bridge(&mut bridges, signature(&[], Some(CType::I32))),
+        make(signature(&[], Some(CType::I32))),
         dirty_upper_bits as *const (),
     );
     assert_eq!(call(dirty, &[]) as i64, -5);
@@ -180,7 +215,7 @@ fn an_i32_result_is_extended_by_the_bridge() {
 
 #[test]
 fn c_signature_has_no_extension() {
-    let signature = eml_clink::c_signature(
+    let signature = bridge::c_signature(
         &signature(&[CType::I32, CType::I64, CType::F64], Some(CType::I32)),
         CallConv::SystemV,
     );

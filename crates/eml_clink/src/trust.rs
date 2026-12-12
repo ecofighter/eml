@@ -5,18 +5,16 @@
 /// 調べるファイル。`src/`のこのmodule以外をすべて載せる (`every_source_file_is_listed`が確かめる)。
 const FILES: &[(&str, &str)] = &[
     ("lib.rs", include_str!("lib.rs")),
-    ("bridge.rs", include_str!("bridge.rs")),
     ("error.rs", include_str!("error.rs")),
     ("library.rs", include_str!("library.rs")),
     ("linker.rs", include_str!("linker.rs")),
-    ("signature.rs", include_str!("signature.rs")),
 ];
 
 /// 調べないファイル。このmoduleだけである。
 const SKIPPED: &[&str] = &["trust.rs"];
 
 /// `unsafe`を持ち、先頭に`#![allow(unsafe_code)]`を置くファイル。
-const UNSAFE_FILES: &[&str] = &["bridge.rs", "library.rs", "linker.rs"];
+const UNSAFE_FILES: &[&str] = &["library.rs", "linker.rs"];
 
 fn is_ident(c: char) -> bool {
     c.is_alphanumeric() || c == '_'

@@ -33,8 +33,8 @@ use Reason::*;
 
 /// 本体までのシグネチャが字句を名指す安全な`pub fn`。`<crates/の下のパス>: [型::]名前`の形で書く。
 const SAFE: &[(&str, Reason)] = &[
+    ("eml_cabi/src/lib.rs: Linked::callees", Address),
     ("eml_cabi/src/lib.rs: Linked::dtors", Address),
-    ("eml_clink/src/bridge.rs: Bridges::get", Address),
     (
         "eml_native/src/jit.rs: NativeMachine::data_symbols",
         Address,

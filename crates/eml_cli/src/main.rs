@@ -365,9 +365,9 @@ fn parse_by(text: &str) -> Result<prof::By, String> {
     }
 }
 
-/// 読み込む前に C の関数をつなぐ。どの `link` の item にも合わない KEY は、書き誤りとして断る
-/// (docs/spec/native.md の「`--link`」)。`Linker` はここで捨ててよい。開いたライブラリと作った橋渡しは、プロセスの間ずっと
-/// 残る (docs/spec/native.md の「ライブラリと記号」)。
+/// 読み込む前にCの関数をつなぐ。どの`link`のitemにも合わないKEYは、書き誤りとして断る
+/// (docs/spec/native.mdの「`--link`」)。`Linker`はここで捨ててよい。開いたライブラリは、プロセスの間ずっと残る
+/// (docs/spec/native.mdの「ライブラリと記号」)。
 fn link_program(
     program: &eml_lir::Program,
     link_keys: &BTreeSet<String>,

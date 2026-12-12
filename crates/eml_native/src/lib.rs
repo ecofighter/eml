@@ -1,10 +1,12 @@
-//! ネイティブのコード生成器である。LIR から Cranelift で機械語を作り、JIT のホストで動かす。Cranelift のフラグを作る
-//! 唯一の関数、シグネチャ、thunk もここにある (docs/spec/native.md の「`eml_enter`」)。C の関数をつなぐ道は
-//! `eml_clink` の仕事で、ここには入らない (docs/implementation/architecture.md の「crate の依存関係」)。
+//! ネイティブのコード生成器である。LIRからCraneliftで機械語を作り、JITのホストで動かす。Craneliftのフラグを作る
+//! 唯一の関数、シグネチャ、thunk、Cの関数の橋渡しもここにある (docs/spec/native.mdの「`eml_enter`」)。Cのライブラリと
+//! 記号の解決は`eml_clink`の仕事で、ここには入らない (docs/implementation/architecture.mdの「crate の依存関係」)。
 
 #![deny(unsafe_code)]
 
 pub mod abi;
+pub mod bridge;
+mod bridges;
 mod jit;
 mod lower;
 mod mem;

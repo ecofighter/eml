@@ -13,12 +13,11 @@ doctest = false
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(eml_prof)'] }
 
-# workspaceのcrateではeml_extern、eml_cabi、eml_clink、eml_lir、eml_runtime、eml_heap (eml_heapはレイアウトの定数だけで、名指すのはmem.rsだけ) に
+# workspaceのcrateではeml_extern、eml_cabi、eml_lir、eml_runtime、eml_heap (eml_heapはレイアウトの定数だけで、名指すのはmem.rsだけ) に
 # 依存する (docs/implementation/architecture.md の「crate の依存関係」)
 [dependencies]
 eml_extern.workspace = true
 eml_cabi.workspace = true
-eml_clink.workspace = true
 eml_lir.workspace = true
 eml_runtime.workspace = true
 eml_heap.workspace = true
@@ -30,6 +29,7 @@ cranelift-native.workspace = true
 rustc-hash.workspace = true
 
 [dev-dependencies]
+eml_clink.workspace = true
 eml_gui.workspace = true
 eml_io.workspace = true
 eml_runtime = { workspace = true, features = ["gui"] }

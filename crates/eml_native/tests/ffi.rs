@@ -320,6 +320,60 @@ main () = println (show (sub 7 2))
     assert_eq!(run_counting(main, false), ("5\n".to_string(), (1, 1)));
 }
 
+/// マシンのmoduleは橋渡しを定義しない。橋渡しはJITのホストの表にあり、見捨てた`blocking`の呼び出しはマシンを落とした
+/// 後にもそこへ戻るためである (docs/spec/native.mdの「橋渡しの関数」)。同じ署名を読み込んだ2つのマシンは表の同じ
+/// 橋渡しを指し、その番地はどちらのマシンの関数の範囲にもない。
+#[test]
+fn the_machines_share_a_bridge_outside_their_code() {
+    let main = "
+main : Unit -> <IO, Panic, Async> Unit
+main () = println (show (sub 7 2))
+";
+    let program = eml_test_support::lir(&format!("{BLOCKING}{main}"));
+    assert!(program.c_functions.iter().any(|function| function.blocking));
+    let linked = linked_all(&program);
+    let machines: Vec<eml_native::NativeMachine> = (0..2)
+        .map(|_| {
+            let mut machine = eml_native::NativeMachine::new(
+                &RunConfig::new(Clock::virtual_time()),
+                capture().into_ref(),
+            );
+            machine
+                .load(&program, &linked)
+                .unwrap_or_else(|error| panic!("{error}"));
+            machine
+        })
+        .collect();
+    let bridges: Vec<usize> = machines
+        .iter()
+        .map(|machine| {
+            let image = machine.image().expect("a program is loaded");
+            // SAFETY: マシンが生きている間、`Image`の表はマシンのもので変わらない
+            let rows = unsafe { image.c.as_slice() };
+            assert_eq!(rows.len(), 1);
+            rows[0].call.bridge as usize
+        })
+        .collect();
+    assert_eq!(bridges[0], bridges[1]);
+    for machine in &machines {
+        let symbols = machine.symbols();
+        assert!(!symbols.is_empty());
+        for symbol in symbols {
+            assert!(!symbol.name.starts_with("eml$bridge$"), "{}", symbol.name);
+            let start = symbol.address as usize;
+            let end = start + symbol.size as usize;
+            assert!(
+                !(start..end).contains(&bridges[0]),
+                "the bridge lies in {}",
+                symbol.name
+            );
+        }
+    }
+    for machine in machines {
+        machine.close();
+    }
+}
+
 /// 取り消しの地点で投げるタスクは仕事を出さず、`io_wait`が`Cancelled`で再開し、取り出しが取り消しのIOの失敗を
 /// 起こす (docs/spec/native.mdの「`blocking` の呼び出し」)。
 #[test]
@@ -1178,11 +1232,11 @@ fn entry$main() -> unit {
 }
 ",
     );
-    let (_, bridge, callee) = calls()
+    let (_, callee) = calls()
         .into_iter()
-        .find(|(symbol, ..)| *symbol == "rs_abs")
+        .find(|(symbol, _)| *symbol == "rs_abs")
         .expect("rs_abs is a call");
-    let linked = linked(&program, &[("eml_fatal", bridge, callee)], &[]);
+    let linked = linked(&program, &[("eml_fatal", callee)], &[]);
     let mut machine = eml_native::NativeMachine::new(
         &RunConfig::new(Clock::virtual_time()),
         capture().into_ref(),
@@ -1246,11 +1300,11 @@ fn again() -> unit {
 ";
     let calls = calls();
     let call = |symbol: &str| {
-        let &(_, bridge, callee) = calls
+        let &(_, callee) = calls
             .iter()
-            .find(|(name, ..)| *name == symbol)
+            .find(|(name, _)| *name == symbol)
             .unwrap_or_else(|| panic!("no call `{symbol}`"));
-        eml_cabi::CCall { bridge, callee }
+        callee
     };
     // `rs_abs`の記号を、同じ署名の`rs_frees`のアドレスにも結ぶ
     let bound = |program: &Program, callees: &[&str]| {

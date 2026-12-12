@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use cranelift_codegen::ir::Signature;
 use cranelift_module::{DataId, FuncId, FuncOrDataId, Linkage, Module, ModuleError};
+use eml_extern::{CSignature, CType};
 use eml_runtime::Kind;
 
 use super::Failure;
@@ -352,6 +353,20 @@ fn letters(kinds: &[Kind]) -> String {
         .collect()
 }
 
+/// Cの型の並び`signature`の橋渡しの関数の名前。引数は1つずつ、結果は1つの文字にする。`I32`は`w`、`I64`は`i`、
+/// `F64`は`f`、結果のない`void`は`v`である。`eml$bridge$wi$w`のようになる。引数の文字に`$`はないので、異なる署名は
+/// 異なる名前になる (docs/spec/native.mdの「橋渡しの関数」)。
+pub fn bridge(signature: &CSignature) -> String {
+    let letter = |ty: CType| match ty {
+        CType::I32 => 'w',
+        CType::I64 => 'i',
+        CType::F64 => 'f',
+    };
+    let params: String = signature.params.iter().map(|&ty| letter(ty)).collect();
+    let ret = signature.ret.map_or('v', letter);
+    format!("eml$bridge${params}${ret}")
+}
+
 /// `blocking`のCの関数`name`の行の番地のデータの物の名前 (docs/spec/native.mdの「Cの関数の呼び出し」)。
 pub fn c_row(name: &str) -> String {
     format!("c:{name}")
@@ -365,8 +380,11 @@ pub fn dtor(symbol: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use eml_extern::{CSignature, CType};
+
     use super::{
-        CAP, Failure, HASHED, PREFIX, Symbols, TAIL, fnv1a128, name, plain, symbol, unescape,
+        CAP, Failure, HASHED, PREFIX, Symbols, TAIL, bridge, fnv1a128, name, plain, symbol,
+        unescape,
     };
 
     /// ハッシュの形の記号の、`eml$`と印の後のハッシュの16進32桁と、その後ろ。
@@ -513,5 +531,46 @@ mod tests {
             _ => panic!("a shared symbol is not a clash"),
         }
         assert_eq!(symbols.function_name("eml$a"), Some("a"));
+    }
+
+    #[test]
+    fn distinct_signatures_have_distinct_bridge_names() {
+        // 引数が3つまでのすべての署名。どの2つも名前が違う
+        let types = [CType::I32, CType::I64, CType::F64];
+        let mut lists: Vec<Vec<CType>> = vec![Vec::new()];
+        for length in 1..=3 {
+            let mut next = Vec::new();
+            for list in lists.iter().filter(|list| list.len() == length - 1) {
+                for &ty in &types {
+                    let mut longer = list.clone();
+                    longer.push(ty);
+                    next.push(longer);
+                }
+            }
+            lists.extend(next);
+        }
+        let mut names = std::collections::HashSet::new();
+        let mut count = 0;
+        for params in &lists {
+            for ret in [None, Some(CType::I32), Some(CType::I64), Some(CType::F64)] {
+                let signature = CSignature {
+                    params: params.clone(),
+                    ret,
+                };
+                assert!(names.insert(bridge(&signature)), "{}", bridge(&signature));
+                count += 1;
+            }
+        }
+        assert_eq!(names.len(), count);
+        let add = CSignature {
+            params: vec![CType::I32, CType::I64],
+            ret: Some(CType::I32),
+        };
+        assert_eq!(bridge(&add), "eml$bridge$wi$w");
+        let none = CSignature {
+            params: Vec::new(),
+            ret: None,
+        };
+        assert_eq!(bridge(&none), "eml$bridge$$v");
     }
 }

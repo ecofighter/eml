@@ -4,10 +4,9 @@
 
 use std::collections::HashMap;
 
-use eml_cabi::{CCall, Dtor, Linked};
+use eml_cabi::{Dtor, Linked};
 use eml_extern::{CFunction, CHandleType, CLibrary, Os};
 
-use crate::bridge::Bridges;
 use crate::error::LinkError;
 use crate::library::{Libraries, running_os};
 
@@ -60,23 +59,20 @@ struct Address(*const ());
 // 登録した側がプロセスの間ずっと保つ
 unsafe impl Send for Address {}
 
-/// C の関数とハンドルの dtor をつなぐ。開いたライブラリと作った橋渡しを持ち続けるので、REPL は1つの `Linker` で
-/// 入力ごとにつなぐ。
+/// Cの関数とハンドルのdtorをつなぐ。開いたライブラリを持ち続けるので、REPLは1つの`Linker`で入力ごとにつなぐ。
 pub struct Linker {
     overrides: HashMap<String, String>,
     symbols: HashMap<String, Address>,
     libraries: Libraries,
-    bridges: Bridges,
 }
 
 impl Linker {
-    /// `overrides` は `--link KEY=VALUE` の対。何も開かず、JIT も作らない。
+    /// `overrides`は`--link KEY=VALUE`の対。何も開かない。
     pub fn new(overrides: Vec<(String, String)>) -> Linker {
         Linker {
             overrides: link_overrides(overrides),
             symbols: HashMap::new(),
             libraries: Libraries::default(),
-            bridges: Bridges::new(),
         }
     }
 
@@ -93,7 +89,7 @@ impl Linker {
         self
     }
 
-    /// 記号をすべて解決してから橋渡しを作り、入力に並びをそろえた`Linked`を返す。記号は、このプログラムの
+    /// 記号をすべて解決して、入力に並びをそろえた`Linked`を返す。記号は、このプログラムの
     /// `library_order`の並びから探す。
     pub fn link(
         &mut self,
@@ -158,20 +154,12 @@ impl Linker {
             };
             dtors.push((handle.clone(), dtor));
         }
-        let signatures: Vec<_> = functions.iter().map(CFunction::c_signature).collect();
-        let bridges = self.bridges.get(&signatures)?;
-        let calls = functions
-            .iter()
-            .cloned()
-            .zip(bridges.into_iter().zip(callees))
-            .map(|(function, (bridge, callee))| (function, CCall { bridge, callee }))
-            .collect();
+        let calls = functions.iter().cloned().zip(callees).collect();
         // SAFETY: 呼ばれる関数とdtorは、組にした宣言の記号を、プログラムの`link`を合わせた1つの並び`libraries`か、
         // REPLでは前の入力がそこから解決したアドレス (`session`) から得たもので、同じ記号はどの宣言でも同じアドレス
-        // である。橋渡しはその宣言の`c_signature()`で引いたものである。ライブラリの記号は宣言が境目として保証し
-        // (docs/spec/declarations.mdの「宣言する側の約束」)、登録した記号は`with_symbols`の呼び手が保証する。
-        // 橋渡しのコードもライブラリもプロセスの間外さない (docs/spec/native.mdの「橋渡しの関数」、
-        // docs/spec/native.mdの「ライブラリと記号」)
+        // である。ライブラリの記号は宣言が境目として保証し (docs/spec/declarations.mdの「宣言する側の約束」)、登録した
+        // 記号は`with_symbols`の呼び手が保証する。ライブラリはプロセスの間外さない (docs/spec/native.mdの
+        // 「ライブラリと記号」)
         Ok(unsafe { Linked::new(calls, dtors) })
     }
 

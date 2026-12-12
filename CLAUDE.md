@@ -59,8 +59,8 @@ eml_sched        the runtime layer under native code (the task-cell core, run er
 eml_io           IoDriver implementations (the real driver over epoll, kqueue and IOCP, and the deterministic test driver), the driver factory (`Clock`, `Timebase`), `Doorbell`, the interrupt handlers, the physical-memory query and the real hosts
 eml_tls          rustls client connection, sans-IO; depends on no eml crate
 eml_gui          the native GUI toolkit layer, the headless stub backend and, under its feature native, the AppKit, Qt 6 and WinUI 3 backends; depends on no workspace crate
-eml_clink        the C linker: the Cranelift bridges, `c_signature` and the C library and symbol resolution; the only libloading user
-eml_native       the native code generator: the JIT host (`NativeMachine`; `NativeSession` for the REPL, one machine and one heap kept across inputs) and the LIR-to-CLIF lowering
+eml_clink        the C linker: the C library and symbol resolution; the only libloading user; no Cranelift
+eml_native       the native code generator: the JIT host (`NativeMachine`; `NativeSession` for the REPL, one machine and one heap kept across inputs; the process-wide bridge table), the LIR-to-CLIF lowering, and the C bridges and `c_signature`
 eml_runtime      the runtime native code calls: the entries, the entry stubs `eml_enter` / `eml_fatal`, the run driver, and what the built-ins are at run time (the extern row list, load-time constants, the `concat` bodies, the user C call pieces, the `Std.Tls` and `Std.Gui` arms), and the process layer `eml_runtime::process` (limits, worker count, signal handlers, run config, exit codes) that `eml run` and `eml repl` share
 eml_prof         the time profiler: the profile file's records and their reader in every build and, in the profiling build (`cfg(eml_prof)`), the sampler (the registration table, the signal handler, the ticker thread); depends on no workspace crate
 eml_cabi         the C call boundary: Bridge, Dtor, CCall, Linked

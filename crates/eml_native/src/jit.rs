@@ -8,9 +8,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use cranelift_jit::JITModule;
 use cranelift_module::{FuncId, Module, ModuleError};
-use eml_cabi::{CCall, Dtor, Linked};
+use eml_cabi::{Bridge, CCall, Dtor, Linked};
 use eml_extern::{
-    CFunction, CHandleId, CHandleType, CParam, CRet, Extern, ExternEffect, ExternRef, RuntimeEntry,
+    CFunction, CHandleId, CHandleType, CParam, CRet, CSignature, Extern, ExternEffect, ExternRef,
+    RuntimeEntry,
 };
 use eml_lir::{LirFn, OpRet, Program, Repr, Rhs, StmtKind, Trusted};
 use eml_runtime::image::{
@@ -25,6 +26,7 @@ use eml_runtime::session::Session;
 use eml_runtime::{Finished, HostRef, Kind, RunConfig, RunFault, RuntimeError, Seat, Thunk};
 
 use crate::abi::{EntrySig, SigWords, jit_builder};
+use crate::bridges;
 use crate::lower::consts::Datum;
 use crate::lower::{self, names};
 use crate::mem::IoDriver;
@@ -421,10 +423,10 @@ impl CDecl {
     }
 }
 
-/// マシンが知っているCの関数1つ。宣言と、つないだ橋渡しと呼ぶ先と、結果のハンドルの型のdtorの番地は、後の追記が比べる。
+/// マシンが知っているCの関数1つ。宣言と、つないだ呼ぶ先と、結果のハンドルの型のdtorの番地は、後の追記が比べる。
+/// 橋渡しは比べない。署名ごとにプロセスに1つで、宣言が同じなら同じものである (docs/spec/native.mdの「橋渡しの関数」)。
 struct KnownC {
     decl: CDecl,
-    bridge: usize,
     callee: usize,
     dtor: Option<usize>,
 }
@@ -444,14 +446,8 @@ fn c_items<'p>(
     let functions = program
         .c_functions
         .iter()
-        .zip(linked.calls())
-        .map(|(function, call)| {
-            (
-                &function.symbol,
-                call.callee.expose_provenance(),
-                &function.name,
-            )
-        });
+        .zip(linked.callees())
+        .map(|(function, callee)| (&function.symbol, callee.expose_provenance(), &function.name));
     let dtors = program
         .c_handles
         .iter()
@@ -473,6 +469,26 @@ fn c_addresses(program: &Program, linked: &Linked) -> Option<HashMap<String, usi
         }
     }
     Some(addresses)
+}
+
+/// `program`のCの関数ごとの橋渡し。`blocking`の関数だけが持つ。橋渡しはJITのホストの表のもので、どのマシンの
+/// 領域にもない (docs/spec/native.mdの「橋渡しの関数」)。
+fn c_bridges(program: &Program) -> Result<Vec<Option<Bridge>>, &'static str> {
+    let blocking: Vec<CSignature> = program
+        .c_functions
+        .iter()
+        .filter(|function| function.blocking)
+        .map(CFunction::c_signature)
+        .collect();
+    let mut made = bridges::get(&blocking)?.into_iter();
+    Ok(program
+        .c_functions
+        .iter()
+        .map(|function| match function.blocking {
+            true => made.next(),
+            false => None,
+        })
+        .collect())
 }
 
 /// `program`のCの関数`index`の結果のハンドルの型のdtor。`linked`は`fits`を満たす。
@@ -669,17 +685,20 @@ impl NativeMachine {
             });
         }
         self.compare_c(program, linked)?;
+        // 橋渡しは、何かを書く前に、マシンの外の表から取る。作れなければマシンは元のままである
+        // (docs/spec/native.mdの「橋渡しの関数」)
+        let bridges = c_bridges(program).map_err(|reason| LoadError::Module(reason.to_string()))?;
         if self.module.is_none() {
             self.module = Some(self.module_for(self.checked())?);
         }
-        let written = self.write(program, linked, doors);
+        let written = self.write(program, linked, &bridges, doors);
         if written.is_err() {
             self.spent = true;
         }
         written
     }
 
-    /// 知っている名前のCの関数とハンドルの型を、宣言、橋渡し、呼ぶ先、dtorの値ごとに比べる。どのビルドでも、何かを
+    /// 知っている名前のCの関数とハンドルの型を、宣言、呼ぶ先、dtorの値ごとに比べる。どのビルドでも、何かを
     /// 書く前に比べる。生成したコードはCの関数を記号の名前だけで名指し、記号は最初の呼ぶ先に解決したままなので、
     /// 違えば後の読み込みのコードが別の宣言で呼ぶことになる (docs/spec/native.mdの「Cの関数の呼び出し」)。
     fn compare_c(&self, program: &Program, linked: &Linked) -> Result<(), LoadError> {
@@ -693,15 +712,15 @@ impl NativeMachine {
                 return Err(LoadError::CMismatch(handle.name.clone()));
             }
         }
-        for (index, (function, call)) in program.c_functions.iter().zip(linked.calls()).enumerate()
+        for (index, (function, callee)) in
+            program.c_functions.iter().zip(linked.callees()).enumerate()
         {
             let Some(known) = self.c_functions.get(&function.name) else {
                 continue;
             };
             let dtor = c_dtor(program, linked, index).map(|dtor| dtor as usize);
             if known.decl != CDecl::new(program, function)
-                || known.bridge != call.bridge as usize
-                || known.callee != call.callee.addr()
+                || known.callee != callee.addr()
                 || known.dtor != dtor
             {
                 return Err(LoadError::CMismatch(function.name.clone()));
@@ -746,6 +765,7 @@ impl NativeMachine {
         &mut self,
         program: &Trusted,
         linked: &Linked,
+        bridges: &[Option<Bridge>],
         doors: [Option<(usize, bool)>; 3],
     ) -> Result<(Loaded, Option<Origins>), LoadError> {
         let checked = self.checked();
@@ -956,7 +976,10 @@ impl NativeMachine {
                 self.addresses.insert(datum.name(program), slot.addr());
                 if let Datum::C(id) = datum {
                     let index = id.0 as usize;
-                    let call = linked.calls()[index];
+                    let call = CCall {
+                        bridge: bridges[index].expect("a `c:` slot is a blocking function's"),
+                        callee: linked.callees()[index],
+                    };
                     let dtor = c_dtor(program, linked, index);
                     c.push((program.c_functions[index].clone(), call, dtor));
                 }
@@ -986,13 +1009,11 @@ impl NativeMachine {
             if !fresh_c[index] {
                 continue;
             }
-            let call = linked.calls()[index];
             self.c_functions.insert(
                 function.name.clone(),
                 KnownC {
                     decl: CDecl::new(program, function),
-                    bridge: call.bridge as usize,
-                    callee: call.callee.addr(),
+                    callee: linked.callees()[index].addr(),
                     dtor: c_dtor(program, linked, index).map(|dtor| dtor as usize),
                 },
             );
@@ -1408,9 +1429,10 @@ impl NativeMachine {
         // 1つの`()`を待つ関数の値である (docs/spec/native.mdの「`par`」、「タスク」)。それらの関数とそれが呼ぶものは
         // emlのコードと行のエントリなので、K-1からK-3は行のエントリと`enter`が守る。仕事の項を作るのはこの2つだけで、
         // そのどちらかを持つプログラムでだけ`load`が`job`を作る。`image.c`のどの行も、`Tables`が持つ、宣言の名前と
-        // `c_param_class`と`c_ret_class`で書いた類の番号を指す。`call`と`dtor`は`load`が`Linked::fits`で宣言と比べた
-        // `Linked`のものである。`Linked::new`の約束により、それらは宣言の署名の橋渡しと関数とdtorで、プロセスが
-        // 終わるまで有効なコードを指す (`run`のK-5)
+        // `c_param_class`と`c_ret_class`で書いた類の番号を指す。`call`の呼ぶ先と`dtor`は`load`が`Linked::fits`で
+        // 宣言と比べた`Linked`のもので、`Linked::new`の約束により、宣言の記号の関数とdtorである。`call`の橋渡しは、
+        // `load`がその宣言の`c_signature()`でホストの表から取ったもので、どのスレッドから呼んでもよい。どれもプロセスが
+        // 終わるまで有効なコードを指す (`run`のK-5、docs/spec/native.mdの「橋渡しの関数」)
         unsafe {
             if self.checked() {
                 run_in::<Checked>(
@@ -1495,8 +1517,10 @@ impl Drop for NativeMachine {
     fn drop(&mut self) {
         if let Some(module) = self.module.take() {
             // SAFETY: moduleのコードを実行しているものはない。どのrunもworkerのスレッドが終わってから戻り、runの途中で
-            // マシンが落ちることはない。マシンが外に渡す領域へのポインタは`Symbol.address`と`Image`のものと、`entry_of`の
-            // thunkとコードのアドレスだけで、それを通して呼ぶことも読むことも`unsafe`を要する
+            // マシンが落ちることはない。runがjoinしないスレッド (見捨てた`blocking`の呼び出しのpoolのスレッド) が動かす
+            // のは橋渡しとCだけで、橋渡しはこのmoduleでなくホストの表にある (docs/spec/native.mdの「橋渡しの関数」)。
+            // マシンが外に渡す領域へのポインタは`Symbol.address`と`Image`のものと、`entry_of`のthunkとコードのアドレス
+            // だけで、それを通して呼ぶことも読むことも`unsafe`を要する
             unsafe { module.free_memory() };
         }
     }

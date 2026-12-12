@@ -1,4 +1,5 @@
-//! Cの関数を呼ぶコードのポインタ。`eml_clink`が作る。ネイティブのコードは呼ぶ先を直接呼び、`blocking`の仕事は橋渡しを通して呼ぶ。
+//! Cの関数を呼ぶコードのポインタ。呼ぶ先とdtorは`eml_clink`が解決し、橋渡しはJITのホストの表かAOTのobjectが持つ。
+//! ネイティブのコードは呼ぶ先を直接呼び、`blocking`の仕事は橋渡しを通して呼ぶ。
 //! `Ctx`に関わらないので、`eml_heap`に依存せず、`eml_extern`だけに依存する葉のcrateにする。
 
 use eml_extern::{CFunction, CHandleType};
@@ -20,46 +21,52 @@ pub struct CCall {
 unsafe impl Send for CCall {}
 unsafe impl Sync for CCall {}
 
-/// `Program::c_functions`と`Program::c_handles`に並びをそろえた、Cの関数の呼び出しとハンドルの型のdtor。ネイティブのコードは
-/// ポインタを確かめずに各`CCall`の呼ぶ先を直接呼ぶので、欄を非公開にし、作るのを`unsafe`の
-/// `new`に限る。空の`default`は何も呼ばないので安全である。ポインタを保証するのはつないだときの宣言なので、`Linked`は
-/// その宣言の写しを持ち、読み込む側が`fits`でプログラムの表と比べる。別のプログラムのためにつないだ`Linked`を渡しても、
-/// その宣言が保証しない呼び方でCの関数やdtorを呼ばないためである。
+/// `Program::c_functions`と`Program::c_handles`に並びをそろえた、Cの関数の呼ぶ先とハンドルの型のdtor。ネイティブのコードは
+/// ポインタを確かめずに各呼ぶ先を直接呼ぶので、欄を非公開にし、作るのを`unsafe`の`new`に限る。空の`default`は何も
+/// 呼ばないので安全である。ポインタを保証するのはつないだときの宣言なので、`Linked`はその宣言の写しを持ち、読み込む側が
+/// `fits`でプログラムの表と比べる。別のプログラムのためにつないだ`Linked`を渡しても、その宣言が保証しない呼び方でCの
+/// 関数やdtorを呼ばないためである。橋渡しは持たない。橋渡しは署名だけで決まるので、ホストが持つ
+/// (docs/spec/native.mdの「橋渡しの関数」)。
 #[derive(Clone, Debug, Default)]
 pub struct Linked {
     functions: Vec<CFunction>,
-    calls: Vec<CCall>,
+    callees: Vec<*const ()>,
     handles: Vec<CHandleType>,
     dtors: Vec<Option<Dtor>>,
 }
 
+// SAFETY: 呼ぶ先のポインタが指すコードは、プロセスが終わるまで外さない。`Linked`はポインタを運ぶだけで、参照外ししない
+// (docs/spec/native.mdの「ライブラリと記号」)。
+unsafe impl Send for Linked {}
+unsafe impl Sync for Linked {}
+
 impl Linked {
-    /// `calls` は C の関数の表の順の (宣言, 呼び出し)、`dtors` はハンドルの型の表の順の (宣言, dtor) である。
+    /// `calls`はCの関数の表の順の (宣言, 呼ぶ先)、`dtors`はハンドルの型の表の順の (宣言, dtor) である。
     ///
     /// # Safety
-    /// `calls`のそれぞれの`callee`は、組にした宣言の記号を、プログラムの`links`を合わせた並びから解決して得た関数で、
-    /// `bridge`はその宣言の`c_signature()`のslotを読む橋渡しの関数である。`dtors`のそれぞれは、宣言がdtorを持つときに
-    /// 限り`Some`で、そのdtorの記号を同じ並びから解決して得た、`void f(void*)`として呼べる関数である。Cの記号の名前空間は
-    /// プログラムに1つなので、同じ記号はどの宣言でも同じアドレスである。読み込む側はこれも確かめる。どのポインタも、
-    /// プロセスが終わるまで有効なコードを指す (docs/spec/native.md の「橋渡しの関数」、docs/spec/native.md の
-    /// 「ライブラリと記号」)。宣言が読み込むプログラムの表と同じことは、読み込む側が `fits` で確かめる。
+    /// `calls`のそれぞれの呼ぶ先は、組にした宣言の記号を、プログラムの`links`を合わせた並びから解決して得た関数で、
+    /// その宣言の`c_signature()`の署名を持つ。`dtors`のそれぞれは、宣言がdtorを持つときに限り`Some`で、そのdtorの記号を
+    /// 同じ並びから解決して得た、`void f(void*)`として呼べる関数である。Cの記号の名前空間はプログラムに1つなので、同じ
+    /// 記号はどの宣言でも同じアドレスである。読み込む側はこれも確かめる。どのポインタも、プロセスが終わるまで有効な
+    /// コードを指す (docs/spec/native.mdの「ライブラリと記号」)。宣言が読み込むプログラムの表と同じことは、読み込む側が
+    /// `fits`で確かめる。
     pub unsafe fn new(
-        calls: Vec<(CFunction, CCall)>,
+        calls: Vec<(CFunction, *const ())>,
         dtors: Vec<(CHandleType, Option<Dtor>)>,
     ) -> Linked {
-        let (functions, calls) = calls.into_iter().unzip();
+        let (functions, callees) = calls.into_iter().unzip();
         let (handles, dtors) = dtors.into_iter().unzip();
         Linked {
             functions,
-            calls,
+            callees,
             handles,
             dtors,
         }
     }
 
-    /// C の関数の表の順の呼び出し。
-    pub fn calls(&self) -> &[CCall] {
-        &self.calls
+    /// Cの関数の表の順の呼ぶ先。
+    pub fn callees(&self) -> &[*const ()] {
+        &self.callees
     }
 
     /// ハンドルの型の表の順の dtor。

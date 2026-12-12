@@ -494,7 +494,7 @@ jobs:
         run: |
           nix develop .#miri -c cargo miri test --config .cargo/prof.toml --target-dir target/miri-prof -p eml_prof --lib -- table::tests::interleaved
 
-  # OSを呼ぶunsafe (eml_ioのsys/) と、eml_nativeのJITのコードとeml_clinkの橋渡し、eml_runtimeのエントリのstub、eml_schedのworkerのスレッドを
+  # OSを呼ぶunsafe (eml_ioのsys/) と、eml_nativeのJITのコードと橋渡し、eml_runtimeのエントリのstub、eml_schedのworkerのスレッドを
   # AddressSanitizerの下で流す。RustのASanはWindowsのmsvcを対象にしないので、3つの対象で流す
   # (docs/implementation/testing.md の「AddressSanitizer」)
   asan:
