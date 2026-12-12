@@ -31,7 +31,7 @@ The dev environment is a Nix flake (`direnv` with `use flake`). Its toolchains (
 ```sh
 cargo build                          # all crates
 cargo test --workspace -q            # all tests: the local full run, one process per test binary (`cargo test -p` for a short loop on one crate)
-cargo test --config .cargo/prof.toml --target-dir target/prof -p eml_prof -p eml_sched -p eml_runtime -p eml_native -p eml_cli -p eml_test_support -q   # the profiling build: the tests that need a recording exist only here; `cargo build --release -p eml_cli` with the same two arguments makes the `eml` that records
+cargo test --config .cargo/prof.toml --target-dir target/prof -p eml_prof -p eml_sched -p eml_runtime -p eml_native -p eml_jit -p eml_cli -p eml_test_support -q   # the profiling build: the tests that need a recording exist only here; `cargo build --release -p eml_cli` with the same two arguments makes the `eml` that records
 cargo nextest run                    # the same tests as CI runs them, one process per test (about 10x slower on the macOS dev machine); the 1 s rule is measured with `-j 1`
 cargo nextest run -p eml_syntax --test integration parser::empty_file   # a single test
 cargo nextest run -p eml_cli --test integration -E 'test(ui::)'   # UI tests
@@ -39,9 +39,11 @@ cargo insta review                   # accept snapshots
 cargo clippy --all-targets -- -D warnings && cargo fmt
 bash nix/crate-graph.sh [--check]    # the crate graph: --check compares the edges, the `[features]` sections and the re-exports with the script's tables (CI's step `crate graph`); without an argument it prints the tables to paste in after a change
 cargo run -p eml_cli -- check <file.em>    # or: run [--debug-heap] [--stats] [--load-only] [--workers N] [--gui native|stub] [--link KEY=VALUE]... [--prof FILE] [--prof-hz N] <file.em> [args...] (`eml <file.em>` is the same), repl [--debug-heap] [--link KEY=VALUE]... [file.em], prof report|folded|export FILE; the flags are in docs/implementation/architecture.md の「CLI と lib API」
+bash nix/runtime.sh [--prof]         # build the four runtime libraries into target/lib/eml/runtime (with --prof, the profiling twins into runtime-prof); `eml build` needs them (docs/implementation/distribution.md の「配布物の配置」)
+cargo run -p eml_cli -- build [--profile console|gui] [-o PATH] [--link KEY=VALUE]... [--linker PROGRAM] [--link-arg ARG]... <file.em>   # a native executable and its notice (docs/spec/build.md); target/prof/release/eml needs EML_RUNTIME_DIR="$PWD/target/lib/eml/runtime" (a relative value is read against the cwd)
 cargo verus verify -p eml_heap       # Verus proofs of eml_heap
 cargo verus verify -p eml_steps      # Verus proofs of eml_steps (docs/implementation/testing.md の「`eml_steps`の検証」)
-nix build                            # build the eml binary (eml_cli); $out/share/doc/eml/ gets LICENSE.txt and THIRD-PARTY-LICENSES.md
+nix build                            # build the eml binary (eml_cli) with its runtime libraries in $out/lib/eml/runtime; $out/share/doc/eml/ gets LICENSE.txt, THIRD-PARTY-LICENSES.md, GPL-3.0.txt and LGPL-3.0.txt
 ```
 
 Everything else (Miri, the sanitizers, verusfmt, the explorer, cross-target and feature-combination clippy, the tls-off and gui-off tests, the CI workflow lint, the license and WinUI-binding scripts, the benches, the dev profile and the debugger build) is in docs/implementation/testing.md の「よく使うコマンド」.
@@ -53,13 +55,16 @@ Cloud sessions need the setup script of docs/implementation/testing.md の「ク
 A batch pipeline whose dependencies flow strictly top to bottom. Each crate's dependencies, features and contents are in docs/implementation/architecture.md の「crate の依存関係」 and its per-crate sections.
 
 ```
-eml_cli          check / run / repl; the only pipeline driver (`Session`), and the REPL front end (`Repl`) over `eml_native::NativeSession`; stage features types < core < run, plus tls and gui (default) and gui-native
+eml_cli          check / run / build / repl; the only pipeline driver (`Session`), and the REPL front end (`Repl`) over `eml_jit::NativeSession`; stage features types < core < run, plus tls and gui (default) and gui-native
+eml_rtlib        the runtime library an app links (staticlib, four variants by features tls and gui, built in profile `rtlib`): the declaration of `eml_app` and a C `main` that calls `eml_runtime::process::start`; depends on eml_runtime alone
 eml_sched        the runtime layer under native code (the task-cell core, run errors, the main worker's `Park`, run config and results) and the scheduler native code runs on (docs/spec/scheduler.md)
 eml_io           IoDriver implementations (the real driver over epoll, kqueue and IOCP, and the deterministic test driver), the driver factory (`Clock`, `Timebase`), `Doorbell`, the interrupt handlers, the physical-memory query and the real hosts
 eml_tls          rustls client connection, sans-IO; depends on no eml crate
 eml_gui          the native GUI toolkit layer, the headless stub backend and, under its feature native, the AppKit, Qt 6 and WinUI 3 backends; depends on no workspace crate
-eml_clink        the C linker: the Cranelift bridges, `c_signature` and the C library and symbol resolution; the only libloading user
-eml_native       the native code generator: the JIT host (`NativeMachine`; `NativeSession` for the REPL, one machine and one heap kept across inputs) and the LIR-to-CLIF lowering
+eml_clink        the C linker: the C library and symbol resolution; the only libloading user; no Cranelift
+eml_aot          the AOT host, `#![forbid(unsafe_code)]`: writes a `Trusted` program's object with cranelift-object for the compiler's own target (`eml_aot::object`); it never runs code
+eml_jit          the JIT host over the code generator: `NativeMachine`, `execute`, `NativeSession` for the REPL (one machine and one heap kept across inputs), and the process-wide bridge table
+eml_native       the native code generator, `#![forbid(unsafe_code)]`: the LIR-to-CLIF lowering, the `App` and `Image` tables, the origin tables, and the C bridges and `c_signature`; it never makes code executable (docs/spec/lir.md の「エンジンの約束」, R-18)
 eml_runtime      the runtime native code calls: the entries, the entry stubs `eml_enter` / `eml_fatal`, the run driver, and what the built-ins are at run time (the extern row list, load-time constants, the `concat` bodies, the user C call pieces, the `Std.Tls` and `Std.Gui` arms), and the process layer `eml_runtime::process` (limits, worker count, signal handlers, run config, exit codes) that `eml run` and `eml repl` share
 eml_prof         the time profiler: the profile file's records and their reader in every build and, in the profiling build (`cfg(eml_prof)`), the sampler (the registration table, the signal handler, the ticker thread); depends on no workspace crate
 eml_cabi         the C call boundary: Bridge, Dtor, CCall, Linked
@@ -120,6 +125,7 @@ The crate-to-spec reading map is in `docs/README.md` (「読む順」). Topics t
 | Runtime objects, `Ctx`, externs in the word ABI | docs/spec/object-model.md, and `crates/eml_heap/CLAUDE.md` |
 | The scheduler in `eml_sched` (the run sequence, the worker loop, sleep and wake, the verdict, `par` fork and join, I/O hosting, the clock, signals and the monitor, the pool, the locks' ranks, the hooks, what the kernel's proof covers, the trust list) | docs/spec/scheduler.md (the proof in docs/spec/scheduler.md の「証明すること」); its files in docs/implementation/architecture.md の「`eml_sched`の内部」, its tests in docs/implementation/testing.md の「`eml_sched`のテスト」 |
 | The time profiler (`eml run --prof`, `eml prof`, the profiling build) | docs/spec/profile.md, docs/implementation/profiling.md, docs/implementation/testing.md の「`eml_prof`の検証」 |
+| `eml build` (the command, its errors, the link, the linker, the runtime dir and manifest, the notice) and the app's start | docs/spec/build.md, docs/spec/native.md の「実行系のライブラリ」, docs/spec/native.md の「アプリの始まり」, docs/implementation/distribution.md の「配布物の配置」 |
 | The implemented language and its limits | docs/implementation/status.md; what comes next and why is in docs/future/roadmap.md |
 
 ## Testing

@@ -1,6 +1,5 @@
 //! テストの記述と、Cの関数として呼ぶRustの関数。
 
-use eml_cabi::CCall;
 use eml_extern::{CFunction, CLibrary, CLink, CParam, CRet, Os};
 
 pub fn function(
@@ -36,56 +35,18 @@ pub fn c_library() -> CLink {
     }
 }
 
-/// 橋渡しを通して呼ぶ。
-pub fn call(c: CCall, args: &[u64]) -> u64 {
-    // SAFETY: テストは`args`を、呼ぶ関数のCの署名のslotの数だけ渡す
-    unsafe { (c.bridge)(c.callee, args.as_ptr()) }
+/// 解決した`int64_t f(int64_t)`の関数を呼ぶ。
+pub fn call_i64(callee: *const (), x: i64) -> i64 {
+    // SAFETY: テストは`int64_t f(int64_t)`と宣言した関数の呼ぶ先だけを渡す
+    let f = unsafe { std::mem::transmute::<*const (), extern "C" fn(i64) -> i64>(callee) };
+    f(x)
 }
 
-pub extern "C" fn add_i32(a: i32, b: i32) -> i32 {
-    a.wrapping_add(b)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub extern "C" fn sum12(
-    a: i32,
-    b: i64,
-    c: i32,
-    d: usize,
-    e: i32,
-    f: i32,
-    g: i32,
-    h: i32,
-    i: i32,
-    j: i32,
-    x: f64,
-    y: f64,
-) -> i64 {
-    [a, c, e, f, g, h, i, j]
-        .into_iter()
-        .map(i64::from)
-        .sum::<i64>()
-        + b
-        + d as i64
-        + (x + y) as i64
-}
-
-pub extern "C" fn neg() -> i32 {
-    -7
-}
-
-/// # Safety
-/// `a`と`b`は`n`個の`f64`を指す。
-pub unsafe extern "C" fn dot(a: *const f64, b: *const f64, n: i64) -> f64 {
-    let n = usize::try_from(n).unwrap();
-    // SAFETY: 上の約束による
-    let (a, b) = unsafe {
-        (
-            std::slice::from_raw_parts(a, n),
-            std::slice::from_raw_parts(b, n),
-        )
-    };
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
+/// 解決した`double f(double)`の関数を呼ぶ。
+pub fn call_f64(callee: *const (), x: f64) -> f64 {
+    // SAFETY: テストは`double f(double)`と宣言した関数の呼ぶ先だけを渡す
+    let f = unsafe { std::mem::transmute::<*const (), extern "C" fn(f64) -> f64>(callee) };
+    f(x)
 }
 
 pub extern "C" fn half(x: f64) -> f64 {

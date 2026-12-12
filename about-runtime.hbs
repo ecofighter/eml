@@ -1,0 +1,27 @@
+## Crates
+
+{{!-- ワークスペースのcrate (eml自身) はpathで参照し、sourceを持たない。sourceのあるcrateだけが他者のcrateである --}}
+{{#each crates}}
+{{#if package.source}}
+- `{{{package.name}}}` {{{package.version}}}: {{{license}}}
+{{/if}}
+{{/each}}
+
+## License texts
+{{#each licenses}}
+
+### {{{name}}}
+
+Used by:
+
+{{!-- eml自身のcrateを除く理由は上と同じ --}}
+{{#each used_by}}
+{{#if crate.source}}
+- `{{{crate.name}}}` {{{crate.version}}}
+{{/if}}
+{{/each}}
+
+````text
+{{{text}}}
+````
+{{/each}}

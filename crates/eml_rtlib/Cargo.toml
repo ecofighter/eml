@@ -1,0 +1,18 @@
+[package]
+name = "eml_rtlib"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+autotests = false
+
+[lib]
+crate-type = ["staticlib"]
+doctest = false
+test = false
+
+[features]
+tls = ["eml_runtime/tls"]
+gui = ["eml_runtime/gui-native"]
+
+[dependencies]
+eml_runtime.workspace = true

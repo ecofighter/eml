@@ -19,7 +19,7 @@ fn task_of<M: eml_heap::Mode>(cx: &TaskCx<'_, M>) -> Option<eml_sched::cells::Ce
 }
 
 rows! {
-    pub(crate) const GUI_ENTRIES, GUI_MARKS;
+    pub(crate) export const GUI_ENTRIES, GUI_MARKS;
     type Error = Aside;
 
     /// GUIを求め、メインのworkerの`Park`が開くのを待つゲートの番号を返す。開けなければIOの失敗を起こす。

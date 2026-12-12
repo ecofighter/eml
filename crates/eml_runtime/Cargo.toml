@@ -3,6 +3,9 @@ name = "eml_runtime"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+# build scriptは名前で書く。ABIの識別子の要約は、crateの直下に新しく置いたファイルでは計算し直さないので、build scriptを
+# 足すときは`Cargo.toml`も変える (docs/spec/native.mdの「ABIの識別子」)
+build = "build.rs"
 # 結合テストは1つのバイナリにまとめる (docs/implementation/testing.md の「crate の中の置き方」)
 autotests = false
 
@@ -23,7 +26,7 @@ tls = ["dep:eml_tls"]
 gui = ["dep:eml_gui"]
 gui-native = ["gui", "eml_gui/native"]
 
-# Cranelift、eml_lir、eml_core_ir、eml_nativeには依存しない (docs/implementation/architecture.md の「crate の依存関係」)
+# Cranelift、eml_lir、eml_core_ir、eml_native、eml_jitには依存しない (docs/implementation/architecture.mdの「crateの依存関係」)
 [dependencies]
 eml_cabi.workspace = true
 eml_extern.workspace = true
@@ -46,7 +49,7 @@ windows-sys.workspace = true
 
 [dev-dependencies]
 eml_gui.workspace = true
-eml_native.workspace = true
+eml_jit.workspace = true
 eml_test_support = { workspace = true, features = ["run"] }
 
 [[test]]

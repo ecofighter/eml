@@ -1,7 +1,10 @@
 //! LIRの関数1つをCLIFにする。ブロック、ブロックの引数、文、終端、atomである (docs/spec/native.md の「関数の形」)。
 use std::collections::HashMap;
 
-use cranelift_codegen::ir::{Block, BlockArg, FuncRef, GlobalValue, InstBuilder, Value, types};
+use cranelift_codegen::ir::{
+    Block, BlockArg, ExtFuncData, ExternalName, FuncRef, GlobalValue, InstBuilder, Signature,
+    UserExternalName, Value, types,
+};
 use cranelift_frontend::FunctionBuilder;
 use cranelift_module::{DataId, FuncId, Module};
 use eml_extern::ExternRef;
@@ -10,15 +13,16 @@ use eml_lir::{
     At, Atom, BlockId, Call, EP_PROMPT, LirFn, Prim, Repr, Rhs, ScopeId, Stmt, StmtKind, Term,
     TermKind, VarId,
 };
-use eml_runtime::image::SiteRow;
 
 use super::apply::ClosureEntries;
 use super::consts::{Data, Datum};
 use super::data::CaseFields;
+use super::names::Symbols;
 use super::origin::{self, Points};
 use super::rows::{self, Lowering};
 use super::{Callees, Imports, kind};
 use crate::abi::clif;
+use crate::image::Site;
 use crate::mem;
 use crate::origins::{Called, PointKey, Role};
 
@@ -27,6 +31,7 @@ use crate::origins::{Called, PointKey, Role};
 pub(super) fn lower<M: Module>(
     b: FunctionBuilder,
     module: &mut M,
+    symbols: &mut Symbols,
     data: &mut Data,
     closures: &mut ClosureEntries,
     imports: &Imports,
@@ -35,10 +40,10 @@ pub(super) fn lower<M: Module>(
     function: &LirFn,
     unwinds: &Unwinds,
     origins: bool,
-) -> (Vec<SiteRow>, Option<Vec<PointKey>>) {
+) -> (Vec<Site>, Option<Vec<PointKey>>) {
     let config = module.target_config();
     let mut fx = FnLower::new(
-        b, module, data, closures, imports, callees, id, function, unwinds, origins,
+        b, module, symbols, data, closures, imports, callees, id, function, unwinds, origins,
     );
     for (index, lir) in function.blocks.iter().enumerate() {
         fx.b.switch_to_block(fx.blocks[index]);
@@ -100,7 +105,9 @@ pub(super) struct FnLower<'a, 'b, M: Module> {
     pub b: FunctionBuilder<'b>,
     pub function: &'a LirFn,
     pub(super) module: &'a mut M,
-    /// moduleの読み込み時の値の記号。関数をまたいで共有する。
+    /// moduleの名前と記号の対応。追記をまたいでマシンが持つ。
+    pub(super) symbols: &'a mut Symbols,
+    /// moduleの読み込み時の値のデータの物。関数をまたいで共有する。
     pub(super) data: &'a mut Data,
     /// moduleのクロージャのエントリ。関数をまたいで共有する。
     pub(super) closures: &'a mut ClosureEntries,
@@ -112,7 +119,7 @@ pub(super) struct FnLower<'a, 'b, M: Module> {
     /// `ctx`の語。関数の最初の引数である。
     pub ctx: Value,
     /// 関数の位置の行。添字が`eml$raise`に渡す`site`である。巻き戻しの地点のうち、失敗を上げるものだけが行を持つ。
-    pub sites: Vec<SiteRow>,
+    pub sites: Vec<Site>,
     /// 下ろしている文か終端の出どころと、関数の出どころの点。
     pub(super) origin: Points,
     /// `VarId`ごとのCLIFの値。LIRは変数を1回だけ束縛する。
@@ -120,7 +127,9 @@ pub(super) struct FnLower<'a, 'b, M: Module> {
     pub(super) blocks: Vec<Block>,
     /// 関数ごとに1回だけ取り込む、呼ぶ関数の参照。
     refs: HashMap<FuncId, FuncRef>,
-    /// 関数ごとに1回だけ取り込む、データの記号の参照。
+    /// 関数ごとに、Cの記号とシグネチャの組ごとに1回だけ取り込む、Cの関数の参照。
+    c_refs: HashMap<(FuncId, Signature), FuncRef>,
+    /// 関数ごとに1回だけ取り込む、データの物の参照。
     pub(super) slots: HashMap<DataId, GlobalValue>,
     /// ブロックごとの、そこを行き先とする`switch`のcaseの欄。
     pub(super) cases: Vec<Option<CaseFields<'a>>>,
@@ -131,6 +140,7 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
     fn new(
         mut b: FunctionBuilder<'b>,
         module: &'a mut M,
+        symbols: &'a mut Symbols,
         data: &'a mut Data,
         closures: &'a mut ClosureEntries,
         imports: &'a Imports,
@@ -154,6 +164,7 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
             b,
             function,
             module,
+            symbols,
             data,
             closures,
             imports,
@@ -166,6 +177,7 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
             vars,
             blocks: Vec::with_capacity(function.blocks.len()),
             refs: HashMap::new(),
+            c_refs: HashMap::new(),
             slots: HashMap::new(),
             cases: CaseFields::of(function),
         };
@@ -192,6 +204,29 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
         }
         let r = self.module.declare_func_in_func(id, self.b.func);
         self.refs.insert(id, r);
+        r
+    }
+
+    /// Cの記号の宣言`id`を、シグネチャ`signature`で呼ぶ参照。`Module::declare_func_in_func`と同じ取り込み方で、
+    /// シグネチャだけを宣言のものから呼ぶ宣言のものに替える。1つの記号を2つのシグネチャで宣言したプログラムも、moduleには
+    /// 記号を1度だけ宣言するためである (docs/spec/native.mdの「Cの関数の呼び出し」)。
+    pub fn c_func_ref(&mut self, id: FuncId, signature: Signature) -> FuncRef {
+        if let Some(&r) = self.c_refs.get(&(id, signature.clone())) {
+            return r;
+        }
+        let func = &mut *self.b.func;
+        let sig = func.import_signature(signature.clone());
+        let name = func.declare_imported_user_function(UserExternalName {
+            namespace: 0,
+            index: id.as_u32(),
+        });
+        let r = func.import_function(ExtFuncData {
+            name: ExternalName::user(name),
+            signature: sig,
+            colocated: false,
+            patchable: false,
+        });
+        self.c_refs.insert((id, signature), r);
         r
     }
 

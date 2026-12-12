@@ -1,0 +1,23 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/ffi/c_symbol.em
+---
+[E1061] Error: the C name `main` is reserved for the eml runtime
+   ╭─[ check-fail/ffi/c_symbol.em:2:19 ]
+   │
+ 2 │ extern "C" symbol "main" start : Unit -> <IO> Int as int
+   │                   ───┬──  
+   │                      ╰──── a reserved C name
+   │ 
+   │ Help: `main` and the names starting with `eml_`, `eml$`, `rust_eh_` or `__rust_` are reserved
+───╯
+[E1061] Error: the C name `eml_x_free` is reserved for the eml runtime
+   ╭─[ check-fail/ffi/c_symbol.em:3:29 ]
+   │
+ 3 │ extern "C" data Buffer drop "eml_x_free"
+   │                             ──────┬─────  
+   │                                   ╰─────── a reserved C name
+   │ 
+   │ Help: `main` and the names starting with `eml_`, `eml$`, `rust_eh_` or `__rust_` are reserved
+───╯

@@ -107,8 +107,7 @@ impl<M: Engine> Session<M> {
         };
         let control = Arc::clone(ctx.heap().control());
         // SAFETY: 呼ぶ側の約束。値の行は`image`のもので、slotを書く間に動くrunはない
-        let built =
-            unsafe { run::fill_data::<M>(&control, self.chunk.clone(), image.data.as_slice()) };
+        let built = unsafe { run::fill_data::<M>(&control, self.chunk.clone(), image) };
         match built {
             Ok(head) => {
                 if let Some(head) = &head

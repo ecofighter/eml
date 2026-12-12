@@ -1,0 +1,30 @@
+[package]
+name = "eml_aot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+# 結合テストは1つのバイナリにまとめる (docs/implementation/testing.mdの「crateの中の置き方」)
+autotests = false
+
+[lib]
+doctest = false
+
+# AOTのホストである。workspaceのcrateではeml_native、eml_lirだけに依存する
+# (docs/implementation/architecture.mdの「crateの依存関係」)
+[dependencies]
+eml_lir.workspace = true
+eml_native.workspace = true
+cranelift-codegen.workspace = true
+cranelift-module.workspace = true
+cranelift-object.workspace = true
+
+# テストは書いたobjectをobjectで読み、`eml_app`の表の配置をeml_runtimeとeml_cabiの型から取る
+[dev-dependencies]
+eml_cabi.workspace = true
+eml_runtime.workspace = true
+insta.workspace = true
+object.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"

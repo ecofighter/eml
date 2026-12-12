@@ -80,8 +80,8 @@ unsafe extern "C" {
     fn __asan_handle_no_return();
 }
 
-crate::entries! {
-    pub(crate) const ENTRIES;
+crate::entries::table! {
+    pub(crate) export const ENTRIES;
 
     /// いちばん内側の`eml_enter`まで切る。何も記録しない。利用者のRustを走らせず、落とすものを持たないので`plain`である。
     /// panicしうるのは内部の不変条件の確かめだけで、`extern "C"`の中なのでプロセスを止める (docs/spec/native.md の「包みの本体」)。

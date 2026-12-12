@@ -53,7 +53,7 @@ pub fn record(
     recording: &Recording,
 ) -> (Result<Finished, RuntimeError>, io::Result<()>) {
     let mut loaded = Ok(());
-    let result = eml_native::execute_with(program, linked, config, host, options, |machine| {
+    let result = eml_jit::execute_with(program, linked, config, host, options, |machine| {
         loaded = match Load::of(machine).map(|load| load.encode()) {
             Some(Some(payload)) => recording.load(&payload),
             Some(None) => Err(io::Error::other("the Load record is larger than 4 GiB")),

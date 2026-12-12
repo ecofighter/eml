@@ -1,0 +1,20 @@
+---
+source: crates/eml_cli/tests/repl.rs
+expression: checked.render()
+input_file: crates/eml_cli/tests/repl/ffi/blocking_rows.repl
+---
+> import Async (Async)
+> import Async
+> extern "C" blocking symbol "fixture_add_i32" add : Int as int -> Int as int -> <IO, Panic, Async> Int as int
+.
+> g : Bool -> Int -> <IO, Panic, Async> Int
+. g b x = if b then add x 100 else x
+.
+> Async.scope (fn _ -> Async.await (Async.start (fn () -> g False 1)))
+1
+> Async.scope (fn _ -> Async.await (Async.start (fn () -> g True 2)))
+102
+> Async.scope (fn _ -> Async.await (Async.start (fn () -> add 3 4)))
+7
+--- close ---
+no leaks

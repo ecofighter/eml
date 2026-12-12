@@ -44,6 +44,7 @@
 - HTTP: `Std.Http`のHTTP/1.1のクライアントが、`Std.Net`と`Std.Tls`の上で`http`と`https`のURLに要求を出す ([標準ライブラリ](../spec/stdlib.md)の「`Std.Http`」)
 - GUI: `Std.Gui`のウィンドウとウィジェット。ネイティブのbackendはfeature `gui-native`で組み、既定のビルドは画面を開かないstubのbackendだけを持つ ([標準ライブラリ](../spec/stdlib.md)の「`Std.Gui`」、[ネイティブの実行系](../spec/native.md)の「GUIのPark」、[配布とGUIの前提](distribution.md))
 - ネイティブのコード: `eml run`は、プログラムをCraneliftのJITでネイティブのコードにして走らせる。`Std.Async`のタスク、`par`、`compute`、`blocking`のCの関数、GUIを含めてどのプログラムも、`--workers`で選んだどのworkerの数でも走らせる ([ネイティブの実行系](../spec/native.md)の「タスク」、[ネイティブの実行系](../spec/native.md)の「`par`」、[ネイティブの実行系](../spec/native.md)の「メインのworker」、[ネイティブの実行系](../spec/native.md)の「関数の値」、[ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」、[ネイティブの実行系](../spec/native.md)の「エフェクト」)
+- AOTのコンパイル: `eml build`は、プログラムを1つのobjectにし、システムのリンカで実行系のライブラリ1つとリンクして、ネイティブの実行ファイルを作る。組んだアプリは、`eml run`と同じスレッドの構成、スタック、終了コードで動く ([ビルド](../spec/build.md)、[ネイティブの実行系](../spec/native.md)の「AOTのobject」、[ネイティブの実行系](../spec/native.md)の「アプリの始まり」)
 - 出どころ: Core IRとLIRのどの文と終端も、ソースの位置と、通ってきた展開のスコープを持つ。実行時エラーの位置は、失敗した文の出どころの位置である。ネイティブのコードは、`RunConfig.origins`が求めたときだけ、読み込みごとに出どころの表を作る。CLIで表を求めるのは`--prof`だけである ([LIR](../spec/lir.md)の「出どころ」、[Core IR](../spec/core-ir.md)の「位置」、[ネイティブの実行系](../spec/native.md)の「出どころの表」)
 - 時間のプロファイラ: プロファイル用のビルドの`eml run --prof FILE`は、LinuxとmacOSで、ネイティブのrunのworkerを一定の間隔で採取してファイルに記録する。`eml prof report`、`eml prof folded`、`eml prof export`はどのビルドの`eml`にもあり、記録を、関数、行、展開したフレーム、役割、workerごとの表と、畳んだスタックと、Firefox ProfilerのJSONにする。既定のビルドはsamplerを持たず、`--prof`を使い方の誤りとして断る ([プロファイラ](../spec/profile.md)、[プロファイラの使い方](profiling.md))
 - REPLの`eml repl`: ネイティブのコードで動き、次を備える。入力をまたいで定義と`let`の束縛を残すセッション、定義し直し、実行時エラーと割り込みの後の回復、`:load` / `:reload` / `:type`、型に従う結果の表示器 (予算と深さと長さの上限、幅に合わせた整形) ([REPLの端末](../spec/repl.md)、[ネイティブの実行系](../spec/native.md)の「セッション」)
@@ -63,7 +64,6 @@
 - Unicode の表が要る文字の操作 (ASCII でない大文字と小文字の変換、文字の分類)、置換付きの UTF-8 のデコード、`Lin` の要素の配列の API ([ロードマップ](../future/roadmap.md) の「言語機能と構文」)
 - コマンドの組み合わせ: `Proc` で標準エラーを別の文字列に取ること、環境変数の削除 ([ロードマップ](../future/roadmap.md) の「言語機能と構文」)
 - 可変参照 `Ref`、再エクスポート (`pub import`)、修飾した演算子の構文、`data` のフィールドの矢印の線形性の多相、`: Unr` の宣言、row の型引数の省略、`Lin` の型を受けるクラス、or パターン、ガード、as パターン、関数をまたぐ reuse、LSP、フォーマッタ ([ロードマップ](../future/roadmap.md) の「その後の項目」)
-- AOTのコンパイル ([ロードマップ](../future/roadmap.md)の「段の列」)
 - GUIのウィジェットの追加、ダイアログ、メニュー、gridの明示の置き方、宣言的な層 ([ロードマップ](../future/roadmap.md)の「GUI」)
 
 ## 既知の制限
@@ -159,7 +159,7 @@
 - `Std.Net` に `resolve` と `write_within` はない。`listen` は名前を受けず、書きの期限は `Async.timeout` で付ける ([ロードマップ](../future/roadmap.md) の「非同期」)
 - `Std.Tls`に期限を持つ読み (`_within`) とserverのAPIはない。期限は`Async.timeout`で付け、期限が来ると`Stream`を失う。信頼する根はOSの根と、渡したPEMのCAである。Linuxの最小のコンテナのようにOSの根のファイルがない所では、プログラムがCAを渡す。WindowsのOSの検証器はEd25519を扱わないので、Ed25519の鍵を持つサーバーの証明書を拒む。macOSでも同じだという報告がある ([標準ライブラリ](../spec/stdlib.md) の「`Std.Tls`」、[ロードマップ](../future/roadmap.md) の「非同期」)
 - `Std.Http` に keep-alive、HTTP/2、gzip などの coding、プロキシ、cookie、ストリーミングの本文、本文の大きさの上限、IPv6 のアドレスの URL はない。ヘッダーと trailer の行の数にも上限がなく、期限は `Async.timeout` で付ける。本文を書き終える前に閉じた相手の応答は読めない ([標準ライブラリ](../spec/stdlib.md) の「`Std.Http`」、[ロードマップ](../future/roadmap.md) の「非同期」)
-- 本物のdriverは、OSを呼ばない核と、自前のOSごとのbackend (Linuxはepoll、Appleはkqueue、WindowsはIOCP) からなる。WindowsのIOCPのbackendもソケットを扱い、本物のソケットのテストは3つのOSで流す。本物のdriverのテストはRustのテスト (`eml_io`と、`crates/eml_native/tests/`の`api.rs`と`signal.rs`と、`Std.Tls`の`crates/eml_cli/tests/tls.rs`) で書き、UIテストはいつもテストのdriverの上で流す ([I/O](../spec/io.md) の「時計と driver」)
+- 本物のdriverは、OSを呼ばない核と、自前のOSごとのbackend (Linuxはepoll、Appleはkqueue、WindowsはIOCP) からなる。WindowsのIOCPのbackendもソケットを扱い、本物のソケットのテストは3つのOSで流す。本物のdriverのテストはRustのテスト (`eml_io`と、`crates/eml_jit/tests/`の`api.rs`と`signal.rs`と、`Std.Tls`の`crates/eml_cli/tests/tls.rs`) で書き、UIテストはいつもテストのdriverの上で流す ([I/O](../spec/io.md)の「時計と driver」)
 - feature `gui-native`で組んだWindowsの`eml`は、WinUIのbackendがuser32.dllを`raw-dylib`でつなぐ ([配布とGUIの前提](distribution.md))。user32.dllを読み込んだプロセスには、Windows 10まではOSがログオフとシャットダウンの事象を送らないので、そのビルドで`Terminate`を起こすのはコンソールを閉じることだけである。既定のビルドがuser32.dllを読み込むかは確かめていない。本物の閉じる事象を送るテストはなく、handlerの判断の関数と返らないことを単体テストで確かめる ([スケジューラ](../spec/scheduler.md)の「上限と割り込み」)
 - 本物の driver の epoll と kqueue の backend は、ソケットを1回だけ edge で登録して以後変えない。1回の待ちは、知らせのあった操作とスレッドの答えが当たった操作にだけ触れるので、その手間は保留の操作の数によらない ([I/O](../spec/io.md) の「時計と driver」、[計測の基準](benchmarks.md) の「driver の syscall の目標」)
 - 本物のdriverはブロックする仕事のプールを持ち、driverごとに32本までのスレッドで、`Std.Stream`のファイルの読み書きと、`Op::Job` (`blocking`のCの関数の呼び出しと、`Std.Tls`の接続の設定とhandshakeの押し込み) を動かす。同時に走る`Op::Job`は24までで、すべてのスレッドが仕事中なら、仕事はdriverの中の列で待つ ([I/O](../spec/io.md) の「時計と driver」)
@@ -216,7 +216,7 @@
 - 仮想の時計のrun (テストのハーネスが選ぶ) では、`blocking`の仕事はworker 0の上でその場で動く。戻らない呼び出しは`exit`でもCtrl-Cでも止まらず、runは終わらない。ほかのタスクを待つCの関数も、worker 0を止めたまま戻らない ([宣言](../spec/declarations.md)の「`extern "C"`」、[テスト戦略](testing.md)の「UI テスト」)
 - コールバック、C の構造体、可変長の引数は渡せない。型の対応は表にある形だけである ([FFI と拡張の設計](../future/ffi.md) の「未決の論点と将来の拡張」)
 - C に貸せる配列は、要素が 64 bit の `UnboxedArray` と `MutUnboxedArray` (`Float` と `Int`) だけである。`float` や 32 bit の整数の buffer を求める API (LP64 の LAPACK など) は呼べない
-- 橋渡しのコードは `MAP_JIT` を使わずに確保するので、macOS の hardened runtime の下では C の関数を呼べない。処理系は hardened runtime を扱わない ([ネイティブの実行系](../spec/native.md) の「橋渡しの関数」)
+- 橋渡しのコードは`MAP_JIT`を使わずに確保するので、macOSのhardened runtimeの下では、entitlement `com.apple.security.cs.allow-unsigned-executable-memory`が要る。リリースの`eml`はこれを付けて署名するが、Developer IDの署名の下ではまだ確かめていない ([配布とGUIの前提](distribution.md)の「macOSの署名と公証」)
 
 ### プロファイラ
 
@@ -233,6 +233,17 @@
 - 呼び出しの深さの上限はworkerのスタックの大きさで、語の数で決まる決定的な深さではない。どの深さで上限に届くかは、対象とコードの形で変わる ([ネイティブの実行系](../spec/native.md)の「安全点」)
 - ネイティブのコード生成器を持たない対象と、実行できる記憶を確保できない環境では、`eml run`は動かない。`eml check`は動く ([ネイティブの実行系](../spec/native.md)の「対象」)
 - 検査モードは、verifierが拒むLIRのうち次の2つの形を監査しない。`release unboxed`が構造体の箱としてダミーでない`BigInt`を受ける形と、関数と組にして詰めた捕獲の数が合わない形である。どちらもエンジンの約束の外にある ([LIR](../spec/lir.md)の「エンジンの約束」)
+- 組んだアプリは速いモードでだけ動き、検査モードのアプリはない。`Imports::Linked`の道 (`colocated`のimportの呼び出し、objectに定義する橋渡し、リンカが結ぶ再配置) だけで起きる誤りは、検査モードでは再現できない。同じプログラムを`eml run --debug-heap`で動かすのが、その調べ方である ([ネイティブの実行系](../spec/native.md)の「AOTのobject」)
+- aarch64の`bl`は128 MiBまでしか届かない。それを超える大きさのコードを持つアプリでは、リンカが中継 (veneer) を置くはずだが、これを確かめるプログラムはまだ動かしていない。aarch64のアプリのコードが128 MiBを超えたときに正しく動くかは、確かめていない ([ネイティブの実行系](../spec/native.md)の「AOTのobject」)
+
+### 組んだアプリ
+
+- `eml build`は、コンパイラ自身の対象のアプリだけを組む。対象は、x86_64とaarch64のLinux (glibc)、aarch64のmacOS、x86_64のWindowsの4つで、`--target`はない ([ビルド](../spec/build.md)の「リンクの引数」)。アプリのobjectは巻き戻しの表もデバッグの情報も持たず、アプリが読む設定は`EML_WORKERS`だけである ([ネイティブの実行系](../spec/native.md)の「AOTのobject」「アプリの始まり」)
+- `eml build`で組んだアプリは、4つの対象のどれでも、CIのジョブ`aot`のテスト`aot::`で動かしている。テストが動かす`gui`の変種のアプリは、どれも窓を開かないので、toolkitのbackendは動かない ([テスト戦略](testing.md)の「組んだアプリのテスト」)
+- `link`の項目のライブラリは、ローダーでなくリンカが探す。Windowsでは取り込みのライブラリ (`.lib`) が要り、macOSでは`lib*.dylib`の形でない`.`を含む名前はパスでなければならず、名指したが使わないライブラリもリンクの時に要る ([ビルド](../spec/build.md)の「利用者のライブラリ」)
+- 宣言したプラットフォームの名前を実行系のライブラリが定義していれば、組んだアプリはその定義を呼び、`eml run`は利用者のライブラリを呼ぶ。結果が違いうるのは、Cが結果を処理系に任せるところだけである。`errno`を置かないこと、浮動小数点の例外のフラグ、正しく丸めると決まっていない関数 (`cbrt`、`lgamma_r`、`lgammaf_r`) の最後の桁、`fmax`と`fmin`の符号付きのゼロとsignalling NaNの扱いである。また、`eml run`が見つからないと報告する名前 (`f16`と`f128`の形、Windowsの`lgamma_r`、`tls`の変種のヘッダーの中のCRTの名前) が、組んだアプリでは見つかることがあり、見つかるかは変種によりうる ([宣言](../spec/declarations.md)の「Cの名前の規則」)
+- `link`の項目がほかのRustのstaticlibを名指すことには対応せず、`eml build`はそれを見つけない。リンクが失敗するか、2つのstdが黙って混ざりうる ([ネイティブの実行系](../spec/native.md)の「実行系のライブラリ」)
+- 宣言する側の2つの約束 (プラットフォームの名前はプラットフォームの関数を意味すること、リンクの行のスタティックライブラリが予約した名前を定義も参照もしないこと) を、`eml build`は確かめない ([宣言](../spec/declarations.md)の「Cの名前の規則」)
 
 ### Windows
 

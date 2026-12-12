@@ -6,7 +6,7 @@ use std::sync::Arc;
 use eml_heap::{Control, Frozen, Heap, HeapError, Kind, MaskItem, Meta, Mode, Word, layout};
 
 use crate::closures::code_word;
-use crate::image::{DATUM_C, DATUM_EFFECT, DATUM_SIG, DatumRow};
+use crate::image::{DATUM_EFFECT, DATUM_SIG, DatumRow};
 
 /// 中身で表した読み込み時の値1つ。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -74,16 +74,16 @@ fn static_closure<M: Mode>(heap: &mut Heap<M>, arity: u16, code: *const u8) -> W
     }
 }
 
-/// runが物体にしない値 (`DATUM_EFFECT`、`DATUM_SIG`、`DATUM_C`、`DATUM_MASK`の行) をそのslotに書く。エフェクトは番号
-/// そのものを、署名の語とCの関数の行の番地は語そのものを、マスクは項目を順に`MaskItem`として書く
+/// runが物体にしない値のうち、行だけで決まるもの (`DATUM_EFFECT`、`DATUM_SIG`、`DATUM_MASK`の行) をそのslotに書く。
+/// エフェクトは番号そのものを、署名の語は語そのものを、マスクは項目を順に`MaskItem`として書く
 /// (docs/spec/native.mdの「`Image`」)。
 ///
 /// # Safety
-/// `row.kind`は`DATUM_EFFECT`、`DATUM_SIG`、`DATUM_C`、`DATUM_MASK`のどれかである。`row.slot`は、ほかの誰も使わない書ける領域で、
+/// `row.kind`は`DATUM_EFFECT`、`DATUM_SIG`、`DATUM_MASK`のどれかである。`row.slot`は、ほかの誰も使わない書ける領域で、
 /// 8にそろい、`DATUM_MASK`では`mask_bytes(row.items.len)`バイト、ほかでは1語である。`DATUM_MASK`の行の`items`は、
 /// 生きている行を指す。
 pub(crate) unsafe fn write_raw(row: &DatumRow) {
-    if matches!(row.kind, DATUM_EFFECT | DATUM_SIG | DATUM_C) {
+    if matches!(row.kind, DATUM_EFFECT | DATUM_SIG) {
         // SAFETY: 呼ぶ側の約束
         unsafe { row.slot.write(row.bits) };
         return;

@@ -11,21 +11,21 @@ use std::thread::{self, ThreadId};
 use std::time::Duration;
 
 use eml_cabi::{Bridge, CCall, Dtor};
-use eml_extern::{CFunction, CHandleId, CInt, CParam, CRet};
+use eml_extern::{CHandleId, CInt, CParam, CRet};
 
-use crate::image::CRow;
+use crate::image::{CRow, Slice, Str, c_param_class, c_ret_class};
 
-/// Cの関数の宣言と、その行。行は宣言の位置を持つので、宣言の`Vec`は作った後に変えない。
+/// Cの関数の名前と引数の類の番号と、その行。行はそれらの位置を持つので、作った後に変えない。
 pub(crate) struct Table {
-    /// 行が指す宣言。持つだけで、読むのは行である。
-    _functions: Vec<CFunction>,
+    /// 行が指す名前と類の番号。持つだけで、読むのは行である。
+    _parts: Vec<(String, Vec<u8>)>,
     pub(crate) rows: Vec<CRow>,
 }
 
-// SAFETY: 行の`function`は、この表が持ち、変えない宣言を指す。`CFunction`は`Sync`で、`CCall`はどのスレッドから
-// 呼んでもよく (`eml_cabi`)、`Dtor`は関数のポインタである。表は読むだけである
+// SAFETY: 行の`name`と`params`は、この表が持ち、変えない文字列とバイト列を指す。`CCall`はどのスレッドから呼んでもよく
+// (`eml_cabi`)、`Dtor`は関数のポインタである。表は読むだけである
 unsafe impl Sync for Table {}
-// SAFETY: 上と同じ。宣言の`Vec`のバッファは表を移しても動かない
+// SAFETY: 上と同じ。`String`と`Vec`のバッファは表を移しても動かない
 unsafe impl Send for Table {}
 
 /// 表の1行の作り方。
@@ -39,26 +39,21 @@ pub(crate) struct Def {
 
 impl Table {
     pub(crate) fn new(defs: Vec<Def>) -> Table {
-        let functions: Vec<CFunction> = defs
+        let parts: Vec<(String, Vec<u8>)> = defs
             .iter()
             .enumerate()
             .map(|(i, def)| {
-                CFunction::new(
-                    format!("Test.f{i}"),
-                    format!("f{i}"),
-                    Vec::new(),
-                    false,
-                    true,
-                    def.params.clone(),
-                    def.ret,
-                )
+                let classes = def.params.iter().map(|&param| c_param_class(param));
+                (format!("Test.f{i}"), classes.collect())
             })
             .collect();
         let rows = defs
             .iter()
-            .zip(&functions)
-            .map(|(def, function)| CRow {
-                function: function as *const CFunction,
+            .zip(&parts)
+            .map(|(def, (name, classes))| CRow {
+                name: Str::new(name),
+                params: Slice::new(classes),
+                ret: c_ret_class(def.ret),
                 call: CCall {
                     bridge: def.bridge,
                     callee: def.callee,
@@ -67,12 +62,12 @@ impl Table {
             })
             .collect();
         Table {
-            _functions: functions,
+            _parts: parts,
             rows,
         }
     }
 
-    /// 行`i`の`DATUM_C`の値。生成したコードと同じく、行の番地である。
+    /// 行`i`の`DATUM_C`のslotの値。runが書くのと同じく、行の番地である。
     pub(crate) fn cfn(&self, i: usize) -> i64 {
         (&raw const self.rows[i]).addr() as i64
     }

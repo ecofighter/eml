@@ -5,8 +5,8 @@
 
 import Bytes
 
-extern "C" pure symbol "eml_fixture_bytes_sum" string_sum : String -> Int -> Int
-extern "C" pure symbol "eml_fixture_bytes_sum" bytes_sum : Bytes -> Int -> Int
+extern "C" pure symbol "fixture_bytes_sum" string_sum : String -> Int -> Int
+extern "C" pure symbol "fixture_bytes_sum" bytes_sum : Bytes -> Int -> Int
 
 main : Unit -> <IO> Unit
 main () =

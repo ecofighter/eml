@@ -33,17 +33,15 @@ use Reason::*;
 
 /// 本体までのシグネチャが字句を名指す安全な`pub fn`。`<crates/の下のパス>: [型::]名前`の形で書く。
 const SAFE: &[(&str, Reason)] = &[
+    ("eml_cabi/src/lib.rs: Linked::callees", Address),
     ("eml_cabi/src/lib.rs: Linked::dtors", Address),
-    ("eml_clink/src/bridge.rs: Bridges::get", Address),
-    (
-        "eml_native/src/jit.rs: NativeMachine::data_symbols",
-        Address,
-    ),
-    ("eml_native/src/jit.rs: NativeMachine::entry_of", Address),
+    ("eml_jit/src/jit.rs: NativeMachine::data_symbols", Address),
+    ("eml_jit/src/jit.rs: NativeMachine::entry_of", Address),
     ("eml_runtime/src/enter.rs: detached", ReadsCtx),
     ("eml_runtime/src/constants.rs: empty_mut_array", Allocates),
     ("eml_runtime/src/constants.rs: immortal_big_int", Allocates),
     ("eml_runtime/src/constants.rs: immortal_float", Allocates),
+    ("eml_runtime/src/image.rs: Doors::entrances", Address),
     ("eml_runtime/src/rows/handle.rs: CHandle::ptr", Address),
     ("eml_runtime/src/rows/handle.rs: HandleCell::ptr", Address),
     ("eml_sched/src/cells.rs: End::word", Stores),
@@ -74,7 +72,7 @@ const FIELDS: &[(&str, Reason)] = &[
     ("eml_cabi/src/lib.rs: CCall::bridge", Address),
     ("eml_cabi/src/lib.rs: CCall::callee", Address),
     ("eml_io/src/clock.rs: Made::driver", MakesDriver),
-    ("eml_native/src/jit.rs: Symbol::address", Address),
+    ("eml_jit/src/jit.rs: Symbol::address", Address),
     ("eml_runtime/src/arch/aarch64.rs: JmpBuf::prev", Address),
     ("eml_runtime/src/arch/unsupported.rs: JmpBuf::prev", Address),
     ("eml_runtime/src/arch/x86_64_sysv.rs: JmpBuf::prev", Address),
@@ -83,13 +81,15 @@ const FIELDS: &[(&str, Reason)] = &[
         Address,
     ),
     ("eml_runtime/src/entries.rs: Entry::address", Address),
+    ("eml_runtime/src/image.rs: App::abi", Address),
     ("eml_runtime/src/image.rs: CRow::dtor", Address),
-    ("eml_runtime/src/image.rs: CRow::function", Address),
     ("eml_runtime/src/image.rs: CodeRow::code", Address),
     ("eml_runtime/src/image.rs: DatumRow::code", Address),
     ("eml_runtime/src/image.rs: DatumRow::slot", Address),
     ("eml_runtime/src/image.rs: Door::code", Address),
     ("eml_runtime/src/image.rs: Door::thunk", Address),
+    ("eml_runtime/src/image.rs: DoorRow::code", Address),
+    ("eml_runtime/src/image.rs: DoorRow::thunk", Address),
     ("eml_runtime/src/image.rs: Entrances::argv", Address),
     ("eml_runtime/src/image.rs: FnRow::code", Address),
     ("eml_runtime/src/image.rs: FnRow::value", Address),
@@ -107,6 +107,13 @@ const FIELDS: &[(&str, Reason)] = &[
     ("eml_sched/src/cells.rs: Taken::made", Stores),
     ("eml_sched/src/job.rs: Entry::word", Stores),
     ("eml_sched/src/sequence.rs: Start::driver", MakesDriver),
+];
+
+/// 組んだアプリの始まりの公開の関数。`eml build`が書いたobjectだけが満たす約束に頼り、その約束を
+/// 運ぶ型はないので、`unsafe fn`のままにする (docs/implementation/architecture.mdの「公開の面と`unsafe`」)。
+const APP_START: &[&str] = &[
+    "eml_runtime/src/process.rs: run_app",
+    "eml_runtime/src/process.rs: start",
 ];
 
 /// 識別子全体として照らすので、`CommandWord`や`words`は当たらない。このほかに`*mut`と`*const`を照らす。
@@ -781,6 +788,21 @@ fn a_public_field_that_names_runtime_memory_is_listed() {
         }
     }
     compare("pub field", found, FIELDS);
+}
+
+#[test]
+fn the_apps_start_stays_unsafe() {
+    let mut found = Vec::new();
+    for (path, _, s, _) in scan() {
+        for function in functions(&s) {
+            let name = format!("{path}: {}", function.name);
+            if function.public && function.unsafe_ && APP_START.contains(&name.as_str()) {
+                found.push(name);
+            }
+        }
+    }
+    found.sort();
+    assert_eq!(found, APP_START, "the app's start is not a pub unsafe fn");
 }
 
 #[test]

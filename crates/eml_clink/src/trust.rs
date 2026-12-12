@@ -1,22 +1,20 @@
-//! `unsafe`の一覧のテスト (docs/implementation/testing.mdの「`eml_native` の検証」)。`unsafe`を書いてよいファイルを
+//! `unsafe`の一覧のテスト (docs/implementation/testing.mdの「ネイティブのコードの検証」)。`unsafe`を書いてよいファイルを
 //! ここで固定する。走査は`eml_io`の`trust.rs`と同じである。新しい`unsafe`が一覧の外に入ると、レビューを通らずに
 //! ライブラリを開いてCの関数を呼ぶ道が増えるためである。
 
 /// 調べるファイル。`src/`のこのmodule以外をすべて載せる (`every_source_file_is_listed`が確かめる)。
 const FILES: &[(&str, &str)] = &[
     ("lib.rs", include_str!("lib.rs")),
-    ("bridge.rs", include_str!("bridge.rs")),
     ("error.rs", include_str!("error.rs")),
     ("library.rs", include_str!("library.rs")),
     ("linker.rs", include_str!("linker.rs")),
-    ("signature.rs", include_str!("signature.rs")),
 ];
 
 /// 調べないファイル。このmoduleだけである。
 const SKIPPED: &[&str] = &["trust.rs"];
 
 /// `unsafe`を持ち、先頭に`#![allow(unsafe_code)]`を置くファイル。
-const UNSAFE_FILES: &[&str] = &["bridge.rs", "library.rs", "linker.rs"];
+const UNSAFE_FILES: &[&str] = &["library.rs", "linker.rs"];
 
 fn is_ident(c: char) -> bool {
     c.is_alphanumeric() || c == '_'

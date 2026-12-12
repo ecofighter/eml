@@ -5,7 +5,7 @@
 
 import MutUnboxedArray
 
-extern "C" pure symbol "eml_fixture_fill" fill : MutUnboxedArray Float -> Int -> Float -> (Unit, MutUnboxedArray Float)
+extern "C" pure symbol "fixture_fill" fill : MutUnboxedArray Float -> Int -> Float -> (Unit, MutUnboxedArray Float)
 
 main : Unit -> <IO, Panic> Unit
 main () =

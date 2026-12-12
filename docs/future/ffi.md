@@ -19,14 +19,14 @@
 | 1 | 宣言の場所 | 利用者のモジュールに `extern "C"` を書ける。利用者のモジュールの extern を拒む E1033 は、ABI も属性もない素の `extern` だけに狭める |
 | 2 | 属性 | ABI の文字列と名前の間に `pure`、`blocking`、`symbol "<C の名前>"` を書ける。どれも文脈で決まる語で、識別子を奪わない |
 | 3 | 整数の幅 | C の整数の幅は `Int as int` のように型の後に書く。C の型の名前は `int`、`int32_t`、`int64_t`、`size_t` の4つで、`long` は入れない。ただの `Int` は `int64_t` である |
-| 4 | ライブラリ | `link on linux "openblas"`、`link on macos framework "Accelerate"` のように OS ごとに書く。記号は宣言したモジュールの `link` から探す。CLI の `--link KEY=VALUE` は、`link` に書いた文字列が KEY の item を、プログラム全体で VALUE に替える |
+| 4 | ライブラリ | `link on linux "openblas"`、`link on macos framework "Accelerate"`のようにOSごとに書く。Cの記号の名前空間はプログラムに1つで、記号はプログラムのすべての`link`を初めて現れた順に並べたものから探す。CLIの`--link KEY=VALUE`は、`link`に書いた文字列がKEYのitemを、プログラム全体でVALUEに替える |
 | 5 | 配列と文字列 | 配列、`String`、`Bytes` は本体の先頭のポインタだけを渡し、長さは利用者が明示した `Int` の引数で、幅を選んで渡す |
 | 6 | `Lin` の引数 | `MutUnboxedArray` とハンドルは借りて渡し、結果の組 `(R, Lin の引数を順に)` で返す。C の行は引数を消費しない |
 | 7 | ハンドル | C のハンドルは `extern "C" data … drop "<C の関数>"` で宣言する。NULL を返した C の関数は、呼んだ後に `Panic` を上げ、物体を作らない |
 | 8 | 扱わないもの | コールバック、C の構造体、可変長の引数、スカラーを指すポインタの専用の構文、32 ビットの要素の配列、`Bool` と enum (`Int` で渡す)、eml の物体の配列、NUL で終わる文字列は扱わない。これを超えるものは、今と同じく Rust で書いた std の extern の行にする |
 | 9 | 効果 | C の呼び出しは `pure` でなければ `<IO>` を持つ。範囲を確かめる引数かハンドルの結果を持つ行は `<Panic>` を持ち、中断を始めうる行 (`faults`) になる。`MutUnboxedArray` を貸す行は書き込む行 (`writes`) で、使われなくても消さない |
 | 10 | 長く走る呼び出し | `blocking` は型に `<IO, Async>` を要し、ブロックする呼び出しのプールへの受け付けと待ちと取り出しに下ろす |
-| 11 | Cの関数の呼び出し | ネイティブのコードは`eml_clink::c_signature`の署名でCの関数を直に呼ぶ。`blocking`の仕事は、`eml_clink`が`cranelift-jit`でCの型の並びごとに作る橋渡しの関数をプールのスレッドから呼ぶ。実行系は読み込みの前につないだ`Linked`の値を受け取る。libffiは使わない ([ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」) |
+| 11 | Cの関数の呼び出し | ネイティブのコードは`eml_native::bridge::c_signature`の署名でCの関数を直に呼ぶ。`blocking`の仕事は、`eml_native`がCの型の並びごとに作る橋渡しの関数をプールのスレッドから呼ぶ。実行系は読み込みの前につないだ`Linked`の値を受け取る。libffiは使わない ([ネイティブの実行系](../spec/native.md)の「Cの関数の呼び出し」) |
 | 12 | 拡張 | GUIは、Qt 6 (Linux)、Windows App SDK 2のWinUI 3 (Windows 11)、AppKit (macOS) を包むRustのtoolkitのcrate `eml_gui`である。ウィジェットはtoolkitのもので、`Send`でなく、メインのworkerの上でだけ触れる。toolkitの行は普通のexternの表の行で、腕は`eml_runtime`の`gui.rs`にあり、`Std.Tls`と同じくcfgのfeatureで切り替える。`Plugin`のtraitは置かない |
 | 13 | GUIのスレッド | toolkitのイベントループは、runの間ずっと、メインのworkerの1回の`Park::wait`の中で回る ([マルチコア対応の設計](multicore.md)の「スレッドとworker」)。開くのはゲートのセルを通した2段で、toolkitの呼び出しはどれもネイティブのループの中で動く。ループは`Pending::io()` (epollかkqueueのfd) を通してメインのworkerのI/Oのdriverでも待つ。源がない所 (Windows) では、操作が保留の間は1回の待ちを10 msまでにする。ループは時計もデッドロックの判定も受け持たない。GUIを求めるか開いている間は判定を控え、worker 0はイベントごとでなくGUIの期間ごとに1回起きる。`eml_io`はどのtoolkitも参照しない。GUIのタスクとその子はそのスレッドから動かず、エフェクトを持つ仕事は`Async.start_off_main`でその外へ出す |
 
@@ -54,10 +54,10 @@ matmul n a b =
 - 属性の語、`link`、`on`、`framework` はキーワードにせず、その位置でだけ字面で見分ける。`as` は今あるキーワードで、`extern "C"` の署名の中でだけ前の原子の型に結びつく。`->`、`,`、row より強く結びつくので、`-> <IO, Panic> Int as int` と `-> <IO> (Int as int, MutUnboxedArray Float)` は曖昧でない
 - `int` は、処理系が対応する OS のどれでも 32 ビットなので `int32_t` と同じに扱う。`long` は Win64 では 32 ビットで、ほかの OS では 64 ビットなので入れない
 - 利用者の `extern "C"` は処理系の表の行を持たないので、引数に「預かる」印を書けない。型変数も書けない (E2022)。C の側の型は eml の型から1つに決まらなければならず、`UnboxedArray a` の `a` が決まらなければ `const double*` か `const int64_t*` かが決まらないためである
-- 記号は、宣言したモジュールの `link` から探す。translate が各 C の関数とハンドルの型に、そのモジュールの `link` の並びを写す。そのため `eml_extern` はモジュールを知らずに済み、ライブラリが複数あっても探す順がモジュールの並びによらない。探す順と名前の飾りは [ネイティブの実行系](../spec/native.md) の「ライブラリと記号」にある
+- translateは、各Cの関数とハンドルの型に、宣言したモジュールの`link`の並びを写す。そのため`eml_extern`はモジュールを知らずに済む。記号は、プログラムのすべての写しを初めて現れた順に合わせた並びから探す。システムのリンカは1つの記号を2つのライブラリに結べないので、`eml run`もリンカと同じ1つの名前空間で探す。探す順と名前の飾りは[ネイティブの実行系](../spec/native.md)の「ライブラリと記号」にある
 - `--link KEY=VALUE`は`run`と`repl`で使え、同じプログラムを別のBLASで動かすためにある。KEYは`link`のitemに書いた文字列で、プログラム全体で効く。モジュールごとに替える形は、CLIからモジュールを指す手がないので採らない。規則は[ネイティブの実行系](../spec/native.md)の「`--link`」にある
 - ライブラリか記号が見つからないことは機械の事実で、ソースの診断ではない。`eml run` と REPL は固定の文言の `link error:` を出し、診断の番号も `CompileError` も使わない。`eml check` はつながない。使われない C の宣言もつながない
-- AOT では `link` の item を `-l` と `-framework` にしてリンカに渡す ([ネイティブ化の設計](native.md) の「AOT と配布」)
+- `eml build`は、`link`のitemを`-l`と`-framework`などのリンカの引数にして渡す ([ビルド](../spec/build.md)の「利用者のライブラリ」)
 
 ## 型の対応
 
@@ -200,7 +200,7 @@ main () = Gui.run counter
 - NUL で終わる文字列: 既定は渡さない。`const char*` を受ける C の関数を利用者の `extern "C"` で直接呼びたい用途が出たときに考える
 - C のレベルの受け箱: 自分のスレッドを持つ C のライブラリから eml へ知らせるインターフェースである。既定は作らず、そういう連携は Rust のプラグインだけで行う
 - 32 ビットの要素とバイトの要素の生の配列: 既定は作らない。作るときは `Unboxed` と `MutUnboxed` の新しい instance にする。LP64 の LAPACK、LAPACKE の `ipiv`、`float` の buffer を渡す C の API が要るときに考える ([ロードマップ](roadmap.md) の「FFI と拡張」)
-- macOS の hardened runtime の下の JIT: 橋渡しのコードは `MAP_JIT` を使わずに置くので、hardened runtime で署名した処理系では C の関数を呼べない。署名して配る形は `native-aot` の段で扱う ([ロードマップ](roadmap.md) の「ネイティブ化」)
+- macOSのhardened runtimeの下のJIT: 橋渡しのコードは`MAP_JIT`を使わずに置く。リリースの`eml`は、hardened runtimeと、2つのentitlement (署名のないコードを置くメモリを許す`allow-unsigned-executable-memory`と、ライブラリの検証を外す`disable-library-validation`) で署名する。Developer IDの署名の下でこれで足りるかは、まだ確かめていない ([配布とGUIの前提](../implementation/distribution.md)の「macOSの署名と公証」、[ロードマップ](roadmap.md)の「ネイティブ化」)
 - `long`: 既定は入れない。OS で幅が違うためである。`long` で受ける API は、OS ごとに宣言を分けて `int` か `int64_t` で書く。OS によって幅を変える名前が要る用途が出たときに考える
 - モーダルなループ: `Park`の中で入ったモーダルなループの間はemlが動き続け、externから入ったものはexternが戻るまでemlを止める。既定はこの止まりを受け入れる。externからしか入れないモーダルなループがtoolkitに要るときに考え直す
 - イベントの中身: 1つのイベントが渡すのは`Int`と多くても1つの`String`である。どちらでもない中身が要るウィジェットが出たときに、emlとRustの境目を考え直す

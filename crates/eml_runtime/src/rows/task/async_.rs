@@ -139,7 +139,7 @@ fn opened<T>(started: Option<T>) -> Result<T, Aside> {
 }
 
 rows! {
-    pub(crate) const ASYNC_ENTRIES, ASYNC_MARKS;
+    pub(crate) export const ASYNC_ENTRIES, ASYNC_MARKS;
     type Error = Aside;
 
     /// 今のタスクのスコープに閉包`g`のタスクを置き、ハンドルを返す。固定しないタスクの持ち主はworker 1..N-1を順に

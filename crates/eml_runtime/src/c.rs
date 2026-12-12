@@ -4,7 +4,7 @@
 #![allow(unsafe_code)]
 
 use crate::rows::handle::{CHandle, Raise, handle_new};
-use eml_extern::{CInt, CParam};
+use eml_extern::CInt;
 use eml_heap::{Ctx, Mode, Word};
 use eml_sched::error::RunFault;
 
@@ -84,8 +84,8 @@ unsafe fn park<M: Mode>(ctx: &mut Ctx<M>, name: Word, why: Raise) -> Result<(), 
     Ok(())
 }
 
-crate::entries! {
-    pub(crate) const C;
+crate::entries::table! {
+    pub(crate) export const C;
 
     /// 関数`name`の引数`arg` (1から数える) の値`value`が、番号が`int` (`CInt::code`) のCの幅に収まらないときの
     /// panicを置いて戻る。生成したコードは、その後で行の純粋さで上げる。
@@ -133,7 +133,7 @@ crate::entries! {
         // SAFETY: このエントリの約束
         let answer = unsafe {
             with_row(ctx, cfn, |cx, row, index| {
-                let n = (*row.function).params.len();
+                let n = row.params.len;
                 blocking::submit(cx, row, index, words(argv, n))
             })
         };
@@ -154,19 +154,8 @@ crate::entries! {
         // SAFETY: このエントリの約束
         let answer = unsafe {
             with_row(ctx, cfn, |cx, row, index| {
-                let n = (*row.function)
-                    .params
-                    .iter()
-                    .filter(|param| {
-                        matches!(
-                            param,
-                            CParam::UnboxedArray
-                                | CParam::MutUnboxedArray
-                                | CParam::Text
-                                | CParam::Handle(_)
-                        )
-                    })
-                    .count();
+                // SAFETY: `run`の`# Safety`のK-5により、`row.params`はrunの間生きていて変わらない
+                let n = row.params.as_slice().iter().filter(|&&class| blocking::is_object(class)).count();
                 blocking::take(cx, row, index, token, wake, words(argv, n))
             })
         };
@@ -185,8 +174,9 @@ crate::entries! {
     ///
     /// # Safety
     /// `ptr`と`dtor`は`crate::rows::handle::handle_new`の約束を満たす。生成したコードは、`ptr`に、宣言した結果がそのハンドルの
-    /// 型である`eml_c$<name>`の呼び出しの結果を、`dtor`に、0か、取り込み`eml_cd$<そのハンドルの型の名前>`のアドレスを
-    /// 渡して、これを満たす。`load`はその取り込みを、`Linked::fits`が成り立った後でだけ`Linked::dtors()`の要素に結ぶ。
+    /// 型であるCの関数の呼び出しの結果を、`dtor`に、0か、データの物`d:<dtorの記号>`から読んだ、そのハンドルの型のdtorの
+    /// 記号のアドレスを渡して、これを満たす。`load`はその記号を、`Linked::fits`が成り立った後でだけ`Linked::dtors()`の
+    /// 要素に結ぶ。
     /// `ptr`が0なら、`ctx.runtime()`は`worker::of`の約束を満たし、失敗を置いておらず、`name`はこの`ctx`のヒープか、
     /// それに付けた塊の生きている文字列である。
     pub(crate) shim[Row] fn eml_x_c_handle_new(ctx, name: obj, dtor: dtor, ptr: i64) -> obj {

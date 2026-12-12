@@ -3,8 +3,10 @@
 
 mod common;
 
+mod aot;
 mod api;
 mod bench;
+mod build;
 mod citations;
 mod cli;
 mod lines;

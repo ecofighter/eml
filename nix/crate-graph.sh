@@ -9,8 +9,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # 直接の辺 (normal、optional、target固有)。crateごとに1行
-EDGES='eml_cabi: eml_extern
-eml_cli: eml_clink eml_core_ir eml_diagnostics eml_gui eml_hir eml_io eml_lir eml_native eml_prof eml_runtime eml_sched eml_syntax eml_tls eml_types
+EDGES='eml_aot: eml_lir eml_native
+eml_cabi: eml_extern
+eml_cli: eml_aot eml_clink eml_core_ir eml_diagnostics eml_gui eml_hir eml_io eml_jit eml_lir eml_native eml_prof eml_runtime eml_sched eml_syntax eml_tls eml_types
 eml_clink: eml_cabi eml_extern
 eml_core_ir: eml_diagnostics eml_extern eml_hir eml_lir eml_types
 eml_diagnostics:
@@ -19,14 +20,16 @@ eml_gui:
 eml_heap:
 eml_hir: eml_diagnostics eml_extern eml_syntax
 eml_io: eml_heap eml_tls
+eml_jit: eml_cabi eml_extern eml_lir eml_native eml_runtime
 eml_lir: eml_extern
-eml_native: eml_cabi eml_clink eml_extern eml_heap eml_lir eml_runtime
+eml_native: eml_cabi eml_extern eml_heap eml_lir eml_runtime
 eml_prof:
+eml_rtlib: eml_runtime
 eml_runtime: eml_cabi eml_extern eml_gui eml_heap eml_io eml_prof eml_sched eml_steps eml_tls
 eml_sched: eml_heap eml_io eml_prof eml_steps
 eml_steps:
 eml_syntax: eml_diagnostics
-eml_test_support: eml_cli eml_clink eml_core_ir eml_diagnostics eml_heap eml_hir eml_io eml_lir eml_native eml_prof eml_runtime eml_sched eml_syntax eml_types
+eml_test_support: eml_cli eml_clink eml_core_ir eml_diagnostics eml_heap eml_hir eml_io eml_jit eml_lir eml_prof eml_runtime eml_sched eml_syntax eml_types
 eml_tls:
 eml_types: eml_diagnostics eml_extern eml_hir'
 
@@ -35,7 +38,7 @@ FEATURES='[eml_cli]
 default = ["run", "tls", "gui"]
 types = ["dep:eml_types"]
 core = ["types", "dep:eml_core_ir", "dep:eml_lir"]
-run = ["core", "dep:eml_clink", "dep:eml_io", "dep:eml_native", "dep:eml_prof", "dep:eml_runtime", "dep:eml_sched", "dep:libc", "dep:rustyline", "dep:windows-sys"]
+run = ["core", "dep:eml_aot", "dep:eml_clink", "dep:eml_io", "dep:eml_jit", "dep:eml_native", "dep:eml_prof", "dep:eml_runtime", "dep:eml_sched", "dep:find-msvc-tools", "dep:libc", "dep:rustyline", "dep:windows-sys"]
 tls = ["run", "eml_runtime/tls", "eml_io/tls", "dep:eml_tls"]
 gui = ["run", "eml_runtime/gui"]
 gui-native = ["gui", "dep:eml_gui", "eml_runtime/gui-native"]
@@ -55,6 +58,9 @@ native = [
 ]
 [eml_io]
 tls = ["dep:eml_tls"]
+[eml_rtlib]
+tls = ["eml_runtime/tls"]
+gui = ["eml_runtime/gui-native"]
 [eml_runtime]
 tls = ["dep:eml_tls"]
 gui = ["dep:eml_gui"]
@@ -64,17 +70,18 @@ default = ["run"]
 hir = ["dep:eml_hir", "dep:eml_cli"]
 types = ["hir", "dep:eml_types", "eml_cli/types"]
 core = ["types", "dep:eml_core_ir", "dep:eml_lir", "eml_cli/core"]
-run = ["core", "dep:eml_clink", "dep:eml_io", "dep:eml_native", "dep:eml_runtime", "dep:eml_heap", "dep:eml_sched", "dep:eml_prof", "eml_cli/run"]'
+run = ["core", "dep:eml_clink", "dep:eml_io", "dep:eml_jit", "dep:eml_runtime", "dep:eml_heap", "dep:eml_sched", "dep:eml_prof", "eml_cli/run"]'
 
 # eml_cliとeml_test_support以外のcrateが、ほかのworkspaceのcrateから再exportする項目。再exportするのは自分の公開の
 # シグネチャの型と、公開の総称な関数を具体化する型だけで、moduleはeml_runtimeの__rtだけである
-REEXPORTS='crates/eml_clink/src/lib.rs: pub use eml_cabi::Linked;
+REEXPORTS='crates/eml_aot/src/lib.rs: pub use eml_native::Failure;
+crates/eml_clink/src/lib.rs: pub use eml_cabi::Linked;
+crates/eml_clink/src/lib.rs: pub use eml_extern::{CFunction, CHandleType, CLibrary, Os};
+crates/eml_jit/src/lib.rs: pub use eml_runtime::image::Options;
 crates/eml_lir/src/lib.rs: pub use eml_extern::{FloatBits, Mark, OpRet, Repr, StructId};
-crates/eml_native/src/lib.rs: pub use eml_runtime::image::Options;
-crates/eml_native/src/mem.rs: pub use eml_heap::IoDriver;
 crates/eml_runtime/src/gui.rs: pub use eml_gui::{Backend, Script};
 crates/eml_runtime/src/lib.rs: pub use eml_heap as __rt;
-crates/eml_runtime/src/lib.rs: pub use eml_heap::HostRef;
+crates/eml_runtime/src/lib.rs: pub use eml_heap::{HostRef, IoDriver};
 crates/eml_runtime/src/lib.rs: pub use eml_sched::config::{Finished, RunConfig, RunStats, Seat};
 crates/eml_runtime/src/lib.rs: pub use eml_sched::error::{RunFault, RuntimeError};
 crates/eml_runtime/src/mode.rs: pub use eml_heap::{Checked, Fast};
@@ -151,10 +158,11 @@ if [ "${1:-}" != "--check" ]; then
   exit 0
 fi
 
+# 4つ目の引数は、表のある場所である。既定はこのファイルの表である
 compare() {
-  local name=$1 table=$2 actual=$3
+  local name=$1 table=$2 actual=$3 place=${4:-the table of nix/crate-graph.sh}
   if ! diff -u --label "$name (table)" --label "$name (cargo)" <(printf '%s\n' "$table") <(printf '%s\n' "$actual"); then
-    fail "$name differs from its table; edit the table of nix/crate-graph.sh in the same commit"
+    fail "$name differs from its table; edit $place in the same commit"
   fi
 }
 
@@ -200,12 +208,11 @@ expect_tree_some() {
   fi
 }
 
-TOOL='^(cranelift[a-z-]*|libloading|eml_lir|eml_core_ir|eml_types|eml_hir|eml_syntax|eml_diagnostics|eml_native|eml_clink|clap|rustyline|ariadne|logos|rowan) v'
-TLS='^(eml_tls|rustls[a-z-]*|aws-lc-rs|aws-lc-sys|ring|webpki-root-certs|security-framework[a-z-]*|schannel|openssl-probe|jni[a-z-]*) v'
-GUI='^(eml_gui|taffy|slotmap|cxx[a-z-]*|link-cplusplus|objc2[a-z-]*|windows-(core|collections|reference|time|implement|interface|result|strings)|qt-build-utils) v'
+# shellcheck source=nix/crate-patterns.sh
+. nix/crate-patterns.sh
 
 expect_tree 0 '^eml_heap v' "eml_lir reaches eml_heap" -p eml_lir -e normal
-expect_tree 0 '^(eml_extern|eml_cabi|eml_tls|eml_gui|cranelift[a-z-]*|eml_lir|eml_runtime|eml_native) v' \
+expect_tree 0 '^(eml_extern|eml_cabi|eml_tls|eml_gui|cranelift[a-z-]*|eml_lir|eml_runtime|eml_native|eml_jit) v' \
   "eml_sched reaches a crate above it" -p eml_sched -e normal
 # eml_stepsはworkspaceのcrateに届かない。木に出るeml_の行は自分の1行だけである
 expect_tree 1 '^eml_[a-z_]+ v' "eml_steps reaches a workspace crate" -p eml_steps -e normal
@@ -222,6 +229,19 @@ expect_tree 0 "$GUI" "the Tls runtime closure holds a Gui crate" -p eml_runtime 
 expect_tree_some '^eml_tls v' "the Tls runtime closure lacks eml_tls" -p eml_runtime -e normal --features eml_runtime/tls
 expect_tree 0 "$TLS" "the Gui runtime closure holds a Tls crate" -p eml_runtime -e normal --features eml_runtime/gui-native
 expect_tree_some '^eml_gui v' "the Gui runtime closure lacks eml_gui" -p eml_runtime -e normal --features eml_runtime/gui-native
+# 実行系のライブラリの4つの変種も同じである。どの変種も、コンパイラもエンジンもツールも持たず、featureのない軸の
+# TlsやGuiのcrateを持たない (docs/implementation/architecture.mdの「crate の依存関係」)
+expect_tree 0 "$TOOL" "the base library holds a compiler, an engine or a tool" -p eml_rtlib -e normal
+expect_tree 0 "$TOOL" "the tls library holds a compiler, an engine or a tool" -p eml_rtlib -e normal --features eml_rtlib/tls
+expect_tree 0 "$TOOL" "the gui library holds a compiler, an engine or a tool" -p eml_rtlib -e normal --features eml_rtlib/gui
+expect_tree 0 "$TOOL" "the tls and gui library holds a compiler, an engine or a tool" -p eml_rtlib -e normal --features eml_rtlib/tls,eml_rtlib/gui
+expect_tree 0 "$TLS" "the base library holds a Tls crate" -p eml_rtlib -e normal
+expect_tree 0 "$GUI" "the base library holds a Gui crate" -p eml_rtlib -e normal
+expect_tree 0 "$GUI" "the tls library holds a Gui crate" -p eml_rtlib -e normal --features eml_rtlib/tls
+expect_tree_some '^eml_tls v' "the tls library lacks eml_tls" -p eml_rtlib -e normal --features eml_rtlib/tls
+expect_tree 0 "$TLS" "the gui library holds a Tls crate" -p eml_rtlib -e normal --features eml_rtlib/gui
+expect_tree_some '^eml_gui v' "the gui library lacks eml_gui" -p eml_rtlib -e normal --features eml_rtlib/gui
+expect_tree 0 '^eml_io feature "tls"' "a library enables eml_io/tls" -p eml_rtlib -e features --features eml_rtlib/tls,eml_rtlib/gui -i eml_io
 # eml_runtimeのtlsはeml_ioのtlsを有効にしない。`tls.localhost`の終端はツールのテストの道具で、eml_cliが有効にする
 expect_tree 0 '^eml_io feature "tls"' "eml_runtime/tls enables eml_io/tls" -p eml_runtime -e features --features eml_runtime/tls -i eml_io
 got=$(cargo tree -p eml_cli -e features -i eml_io --target all --prefix none | tr -d '\r' | { grep -cE '^eml_io feature "tls"' || true; })
@@ -229,9 +249,61 @@ if [ "$got" -lt 1 ]; then
   fail "eml_cli does not enable eml_io/tls"
 fi
 
+# eml_rtlibは記号だけのcrateで、`eml_app`の宣言と`main`だけを持つ。`extern "C"`は宣言のblockと`main`の2つ、
+# 名前で書き出すのは`main`の1つである (docs/implementation/architecture.mdの「crate の依存関係」)
+if [ "$(grep -c 'extern "C"' crates/eml_rtlib/src/lib.rs)" -ne 2 ] ||
+  [ "$(grep -c 'no_mangle\|export_name' crates/eml_rtlib/src/lib.rs)" -ne 1 ]; then
+  fail "crates/eml_rtlib/src/lib.rs is not the declaration of eml_app and main alone"
+fi
+
+# ABIの識別子の後半は、`crates/eml_runtime/build.rs`の表CLOSUREのcrateのソースの要約である。表は、すべてのfeatureで、
+# 既定のビルドとプロファイル用のビルドのどちらでも、`eml_rtlib`からnormalとbuildの辺で届くworkspaceのcrateと同じで
+# なければならない。要約は各crateの直下の`tests`、`examples`、`benches`を読まないので、要約が読むファイルは、そこの
+# ファイルを取り込んではならない (docs/spec/native.mdの「ABIの識別子」)
+closure_table=$(tr -d '\r' <crates/eml_runtime/build.rs |
+  awk '/^const CLOSURE/{f=1; next} f && /^\];/{f=0} f' | sed -n 's/^ *"\([a-z_]*\)",$/\1/p' | sort)
+closure_tree() {
+  cargo tree "$@" -p eml_rtlib -e normal,build --all-features --target all --prefix none | tr -d '\r' |
+    { grep '^eml_' || true; } | sed 's/ .*//' | sort -u
+}
+compare "the runtime closure (default build)" "$closure_table" "$(closure_tree)" "CLOSURE of crates/eml_runtime/build.rs"
+compare "the runtime closure (profiling build)" "$closure_table" "$(closure_tree --config .cargo/prof.toml)" \
+  "CLOSURE of crates/eml_runtime/build.rs"
+for name in $closure_table; do
+  if find "crates/$name" -mindepth 1 \( -name '.*' -o -path "crates/$name/tests" -o -path "crates/$name/examples" \
+    -o -path "crates/$name/benches" \) -prune -o -type f -print0 |
+    xargs -0 grep -nE '(include(_str|_bytes)?!|#\[path).*\.\./(tests|examples|benches)/'; then
+    fail "a hashed file of crates/$name includes a file under tests/, examples/ or benches/"
+  fi
+  # 要約はcrateの直下を見張らないので、build scriptはcargoに見つけさせず、見張る`Cargo.toml`で名指す
+  declared=0
+  if tr -d '\r' <"crates/$name/Cargo.toml" | grep -qx 'build = "build.rs"'; then
+    declared=1
+  fi
+  present=0
+  if [ -e "crates/$name/build.rs" ]; then
+    present=1
+  fi
+  if [ "$declared" != "$present" ]; then
+    fail "crates/$name: build.rs must exist exactly when its Cargo.toml has the line build = \"build.rs\""
+  fi
+done
+
 if grep -rn unsafe crates/eml_extern/src; then
   fail "crates/eml_extern/src has unsafe"
 fi
+
+# コード生成器はコードを実行できるようにする道を持たず、`unsafe`を書かない。`lib.rs`が`#![forbid(unsafe_code)]`を持ち、
+# どのファイルも`allow(unsafe_code)`を書かない (docs/spec/lir.mdの「エンジンの約束」のR-18)
+FORBID='eml_native eml_aot'
+for name in $FORBID; do
+  if ! grep -q '^#!\[forbid(unsafe_code)\]$' "crates/$name/src/lib.rs"; then
+    fail "crates/$name/src/lib.rs lacks #![forbid(unsafe_code)]"
+  fi
+  if grep -rn 'allow(unsafe_code)' "crates/$name/src"; then
+    fail "crates/$name/src allows unsafe_code"
+  fi
+done
 
 # eml_schedはエントリのstubもネイティブのコードとの境も持たない。eml_fatalを名指さず、extern "C"の関数もasm!も書かない
 if grep -rn 'eml_fatal' crates/eml_sched/src; then

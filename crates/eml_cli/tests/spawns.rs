@@ -20,8 +20,17 @@ use std::path::Path;
 /// `lib.rs`の1つは、テストがネイティブのrunを呼ぶスレッドを塞がずに始める`on_run_thread`である。分かれた席の
 /// runでは、そのスレッドは`eml_sched`のrunの手順が自分で塞ぐ。`eml_prof`の`sys.rs`の
 /// 1つはsamplerのスレッドを作る所で、呼んだスレッドで同期のシグナルのほかをすべて塞いでから作るので、samplerの
-/// スレッドは最初から非同期のシグナルをすべて塞いでいる (docs/spec/scheduler.mdの「上限と割り込み」)。
+/// スレッドは最初から非同期のシグナルをすべて塞いでいる (docs/spec/scheduler.mdの「上限と割り込み」)。`eml_cli`の
+/// `build/tool.rs`の2つは、`eml build`がリンカを子のプロセスとして作る所と、その出力を読むスレッドを作る所である。
+/// `eml build`はシグナルのハンドラを入れず、塞ぎも変えないので、子もスレッドもOSの既定のままのシグナルを受ける
+/// (docs/spec/build.mdの「コマンド」)。
 const EXPECTED: &[(&str, &str, usize)] = &[
+    ("eml_cli/src/build/tool.rs", "command.spawn", 1),
+    (
+        "eml_cli/src/build/tool.rs",
+        "std::thread::Builder::new.spawn",
+        1,
+    ),
     ("eml_cli/src/lib.rs", "Masked::new", 1),
     ("eml_cli/src/lib.rs", "threads.spawn", 1),
     ("eml_cli/src/main.rs", "Masked::new", 1),

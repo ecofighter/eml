@@ -1,9 +1,10 @@
-//! `unsafe`の一覧のテスト (docs/implementation/testing.md の「`eml_runtime`の検証」)。`unsafe`を書いてよいファイルをここで
-//! 固定する。走査は`eml_native`の`trust.rs`と同じである。
+//! `unsafe`の一覧のテスト (docs/implementation/testing.mdの「`eml_runtime`の検証」)。`unsafe`を書いてよいファイルをここで
+//! 固定する。走査は`eml_jit`の`trust.rs`と同じである。
 
 /// 調べるファイル。`src/`のこのmodule以外をすべて載せる (`every_source_file_is_listed`が確かめる)。
 const FILES: &[(&str, &str)] = &[
     ("lib.rs", include_str!("lib.rs")),
+    ("abi.rs", include_str!("abi.rs")),
     ("enter.rs", include_str!("enter.rs")),
     ("entries.rs", include_str!("entries.rs")),
     ("image.rs", include_str!("image.rs")),
@@ -118,12 +119,14 @@ const SKIPPED: &[&str] = &["trust.rs"];
 
 /// `unsafe`を持ち、先頭に`#![allow(unsafe_code)]`を置くファイル。
 const UNSAFE_FILES: &[&str] = &[
+    "abi.rs",
     "enter.rs",
     "entries.rs",
     "image.rs",
     "worker.rs",
     "run.rs",
     "loads.rs",
+    "process.rs",
     "session.rs",
     "exec.rs",
     "census.rs",

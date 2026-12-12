@@ -3,7 +3,8 @@
 
 use std::fmt;
 
-use eml_native::{NativeMachine, Origins};
+use eml_jit::NativeMachine;
+use eml_native::Origins;
 use eml_runtime::Class;
 use eml_runtime::mode::Fast;
 

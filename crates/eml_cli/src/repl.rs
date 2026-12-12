@@ -5,12 +5,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
-use eml_clink::{LinkError, Linker};
+use eml_clink::{LinkError, Linker, SessionSymbols};
 use eml_diagnostics::{Diagnostic, SourceFiles, TextSize, has_errors};
 use eml_hir::{
     FunctionId, FunctionKind, ImportCache, InputForm, InputKind, ModuleSource, SessionInput,
 };
-use eml_native::{NativeSession, Options};
+use eml_jit::{NativeSession, Options};
 use eml_sched::config::RunConfig;
 use eml_sched::error::{RunFault, RuntimeError, SourceLocation};
 use eml_sched::{Control, HostRef};
@@ -31,8 +31,11 @@ pub struct Repl {
     session: NativeSession,
     /// 整形した結果の行を書くHost。セッションのrunと同じHostである。
     host: HostRef,
-    /// 入力ごとに C の関数をつなぐ。開いたライブラリと作った橋渡しを、セッションの間持ち続ける。
+    /// 入力ごとにCの関数をつなぐ。開いたライブラリを、セッションの間持ち続ける。
     linker: Linker,
+    /// セッションでつないだCの記号のアドレス。後の入力はまずここから引くので、前の入力がつないだ記号は同じアドレスの
+    /// ままになる (docs/spec/native.mdの「ライブラリと記号」)。
+    symbols: SessionSymbols,
     /// 受け付けた定義と `let` の入力。式の入力は後の入力から参照されないので持たない。
     accepted: Vec<Accepted>,
     cache: ImportCache,
@@ -134,6 +137,7 @@ impl Repl {
             session: NativeSession::new(config, host.clone()),
             host,
             linker: Linker::new(Vec::new()),
+            symbols: SessionSymbols::default(),
             accepted: Vec::new(),
             cache: ImportCache::default(),
             uniform: BTreeMap::new(),
@@ -362,10 +366,14 @@ impl Repl {
     fn run(&mut self, program: &eml_lir::Trusted, shown: Option<Shown>) -> Outcome {
         // `extend`の前につなぐので、つなげなければマシンに何も書かない。入力は`Accepted`のときだけ受け付けるので、
         // セッションのモジュールの並びも変わらない
-        let linked = match self.linker.link(&program.c_functions, &program.c_handles) {
-            Ok(linked) => linked,
-            Err(error) => return Outcome::Unlinked(error),
-        };
+        let linked =
+            match self
+                .linker
+                .link_in(&mut self.symbols, &program.c_functions, &program.c_handles)
+            {
+                Ok(linked) => linked,
+                Err(error) => return Outcome::Unlinked(error),
+            };
         // SAFETY: P2: どの入力のプログラムも、このセッションの受け付けた入力とキャッシュしたimportから同じloweringで
         // 作る。読み込んだ入力が読んだモジュールのテキストと一様な位置は、受け付けたかによらず後の入力に残すので、
         // 後の入力の同じ名前の関数は同じコードになる。`let`の入力も同じく検査し直すので、根は書いたときの型のまま

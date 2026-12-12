@@ -19,8 +19,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 mod fixtures;
 #[cfg(feature = "run")]
 pub use fixtures::{
-    eml_fixture_gate_open, eml_fixture_gate_wait, eml_fixture_spin_stop, eml_fixture_spin_wait,
-    fixture_symbols,
+    fixture_gate_open, fixture_gate_wait, fixture_spin_stop, fixture_spin_wait, fixture_symbols,
 };
 #[cfg(feature = "run")]
 mod hosts;
@@ -482,7 +481,7 @@ pub fn execute(
     host: HostRef,
 ) -> Result<Finished, RuntimeError> {
     let config = sampled(config);
-    on_run_thread(|| eml_native::execute(program, linked, &config, host, options()))
+    on_run_thread(|| eml_jit::execute(program, linked, &config, host, options()))
 }
 
 /// テストのrunが使うsamplerの記録を置くディレクトリを指す環境変数。
@@ -492,7 +491,7 @@ const PROF_DIR: &str = "EML_TEST_PROF";
 /// `PROF_DIR`があるとき、samplerのない設定にプロセス全体で1つの記録のsamplerを足して返す。スイートを1 kHzの
 /// samplerの下で流し、中断された呼び出しの扱い (`EINTR`) をすべてのrunで試すためである。記録は終わらせない。
 /// プロセスが終わっても、吸い出しの済んだところまでが読めるファイルが残る。設定にもうsamplerがあるrun
-/// (`eml_native/tests/prof.rs`)はそのままにする。変数があるのにプロファイル用のビルドでなければ、サンプルを取らない
+/// (`eml_jit/tests/prof.rs`)はそのままにする。変数があるのにプロファイル用のビルドでなければ、サンプルを取らない
 /// まま通ってはならないのでpanicする (docs/implementation/testing.mdの「`eml_prof`の検証」)。
 #[cfg(all(feature = "run", eml_prof))]
 pub fn sampled(config: &RunConfig) -> RunConfig {
@@ -564,8 +563,8 @@ pub fn options() -> Options {
 /// lock で守る。
 #[cfg(feature = "run")]
 static LINKER: LazyLock<Mutex<Linker>> = LazyLock::new(|| {
-    // SAFETY: `fixture_symbols()` の関数は Rust の `extern "C" fn` で、テストのプログラムはそれぞれの記号を同じ署名で
-    // 宣言する。dtor の `eml_fixture_handle_free` は `void f(void*)` で、どれもプロセスの間ずっとある
+    // SAFETY: `fixture_symbols()`の関数はRustの`extern "C" fn`で、テストのプログラムはそれぞれの記号を同じ署名で
+    // 宣言する。dtorの`fixture_handle_free`は`void f(void*)`で、どれもプロセスの間ずっとある
     Mutex::new(unsafe { Linker::new(Vec::new()).with_symbols(&fixture_symbols()) })
 });
 

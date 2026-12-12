@@ -5,9 +5,9 @@
 
 import Async (Async)
 
-extern "C" data Handle drop "eml_fixture_handle_free"
-extern "C" blocking symbol "eml_fixture_handle_new" handle_new : Int -> Int -> <IO, Panic, Async> Handle
-extern "C" symbol "eml_fixture_handle_get" handle_get : Handle -> <IO> (Int, Handle)
+extern "C" data Handle drop "fixture_handle_free"
+extern "C" blocking symbol "fixture_handle_new" handle_new : Int -> Int -> <IO, Panic, Async> Handle
+extern "C" symbol "fixture_handle_get" handle_get : Handle -> <IO> (Int, Handle)
 
 body : Unit -> <IO, Panic, Async> Unit
 body () =

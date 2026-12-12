@@ -21,7 +21,7 @@ default = ["run"]
 hir = ["dep:eml_hir", "dep:eml_cli"]
 types = ["hir", "dep:eml_types", "eml_cli/types"]
 core = ["types", "dep:eml_core_ir", "dep:eml_lir", "eml_cli/core"]
-run = ["core", "dep:eml_clink", "dep:eml_io", "dep:eml_native", "dep:eml_runtime", "dep:eml_heap", "dep:eml_sched", "dep:eml_prof", "eml_cli/run"]
+run = ["core", "dep:eml_clink", "dep:eml_io", "dep:eml_jit", "dep:eml_runtime", "dep:eml_heap", "dep:eml_sched", "dep:eml_prof", "eml_cli/run"]
 
 # `eml_prof`はプロファイル用のビルドの設定ファイル`.cargo/prof.toml`だけが立てる (docs/implementation/architecture.mdの「リポジトリ」)
 [lints.rust]
@@ -35,7 +35,7 @@ eml_diagnostics.workspace = true
 eml_hir = { workspace = true, optional = true }
 eml_io = { workspace = true, optional = true }
 eml_lir = { workspace = true, optional = true }
-eml_native = { workspace = true, optional = true }
+eml_jit = { workspace = true, optional = true }
 eml_runtime = { workspace = true, optional = true }
 eml_heap = { workspace = true, optional = true }
 eml_sched = { workspace = true, optional = true }

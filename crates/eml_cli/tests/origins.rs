@@ -2,8 +2,9 @@
 //! LIRにし、表を求めたマシンに読み込み、表の点を読む。コードは動かさない。
 #![cfg(not(miri))]
 use eml_io::Clock;
+use eml_jit::NativeMachine;
 use eml_lir::{Rhs, StmtKind, Trusted};
-use eml_native::{Callee, NativeMachine, Point, Role, SourceKind};
+use eml_native::{Callee, Point, Role, SourceKind};
 use eml_runtime::RunConfig;
 use eml_test_support::{capture, link, lir};
 

@@ -1,7 +1,7 @@
 //! `eml_heap::IoDriver`の実装 (docs/spec/io.mdの「時計とdriver」)。本物の時計で待ち、OSのI/Oを行う`RealDriver`と、
 //! 仮想の時計と仮想のネットワークで決定的に進む`TestDriver`を持つ。driverは実行系の`Clock`が選ぶ。`RealDriver`は、
 //! OSを呼ばない核とOSごとのbackendからなる (docs/implementation/architecture.mdの「`eml_io`の内部」)。
-//! シグナルのハンドラが鳴らす自己パイプ`Doorbell`と、そのハンドラ (`interrupt`)、物理メモリの大きさ (`physical_memory`) も持つ。
+//! シグナルのハンドラが鳴らす自己パイプ`Doorbell`と、そのハンドラ (`interrupt`)、物理メモリの大きさ (`physical_memory`) と、組んだアプリの始まりでプロセスの状態を整える`process::adopt`も持つ。
 
 #![deny(unsafe_code)]
 
@@ -13,6 +13,7 @@ mod hosts;
 pub mod interrupt;
 mod mask;
 mod memory;
+pub mod process;
 mod real;
 mod sys;
 mod test;

@@ -2,6 +2,7 @@
 //! 実行の駆動 (docs/spec/native.md の「実行の始めと終わり」) を持つ。
 #![deny(unsafe_code)]
 
+pub mod abi;
 mod arch;
 mod c;
 mod census;
@@ -33,7 +34,8 @@ pub mod worker;
 pub use arch::{JmpBuf, SUPPORTED};
 #[doc(hidden)]
 pub use eml_heap as __rt;
-pub use eml_heap::HostRef;
+// `IoDriver`は`run::run`の公開のシグネチャの型である。JITのホストはこれを通して名指し、`eml_heap`に依存しない
+pub use eml_heap::{HostRef, IoDriver};
 pub use eml_sched::config::{Finished, RunConfig, RunStats, Seat};
 pub use eml_sched::error::{RunFault, RuntimeError};
 pub use enter::{

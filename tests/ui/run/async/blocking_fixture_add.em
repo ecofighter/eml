@@ -5,7 +5,7 @@
 
 import Async (Async)
 
-extern "C" blocking symbol "eml_fixture_add_i32" add : Int as int -> Int as int -> <IO, Panic, Async> Int as int
+extern "C" blocking symbol "fixture_add_i32" add : Int as int -> Int as int -> <IO, Panic, Async> Int as int
 
 body : Unit -> <IO, Panic, Async> Unit
 body () =

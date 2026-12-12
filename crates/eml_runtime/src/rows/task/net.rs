@@ -76,7 +76,7 @@ unsafe fn submit_control<M: eml_heap::Mode>(
 }
 
 rows! {
-    pub(crate) const NET_ENTRIES, NET_MARKS;
+    pub(crate) export const NET_ENTRIES, NET_MARKS;
     type Error = Aside;
 
     /// `host`の`port`で待ち受ける操作を、呼んだタスクのI/Oのhostのdriverに受け付けて、tokenを返す。

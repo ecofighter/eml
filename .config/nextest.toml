@@ -29,3 +29,23 @@ slow-timeout = { period = "60s", terminate-after = 15 }
 [[profile.default.overrides]]
 filter = 'package(eml_cli) & test(=ui::stress::par_at_eight_workers_checked)'
 slow-timeout = { period = "60s", terminate-after = 10 }
+
+# 組んだアプリのテスト。実行系のライブラリを読み、アプリを組んで流すので、CIの自分のジョブ`aot`で流す。ライブラリの
+# 大きなアーカイブを読むテストもあるので、1分ごとに`SLOW`と出し、20分で止める (docs/implementation/testing.mdの
+# 「組んだアプリのテスト」)
+[[profile.default.overrides]]
+filter = 'package(eml_cli) & test(/^aot::/)'
+slow-timeout = { period = "60s", terminate-after = 20 }
+
+# `aot::link::size`は、通ったときも測った大きさを標準エラーに書く。nextestは通ったテストの出力を既定で捨てるので、
+# ここで出させる。CIの各runnerの値を、ジョブ`aot`のログで読むためである (docs/implementation/benchmarks.mdの
+# 「組んだアプリの大きさ」)
+[[profile.default.overrides]]
+filter = 'package(eml_cli) & test(=aot::link::size)'
+success-output = "final"
+
+# 端から端までの層。テストの中でファイルを並べて組み、流すので、ほかのテストと並べない (docs/implementation/testing.mdの
+# 「組んだアプリのテスト」)。名前を変えたらここも直す
+[[profile.default.overrides]]
+filter = 'package(eml_cli) & (test(/^aot::run::/) | test(=aot::run_fail))'
+threads-required = "num-cpus"

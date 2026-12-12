@@ -459,7 +459,7 @@ fn the_session_continues_after_an_input_that_abandoned_a_job() {
             "\
 import Async (Async)
 import Async
-extern \"C\" blocking symbol \"eml_fixture_gate_wait\" gate_wait : Int -> <IO, Async> Int",
+extern \"C\" blocking symbol \"fixture_gate_wait\" gate_wait : Int -> <IO, Async> Int",
         );
         assert!(
             matches!(declared.outcome, Outcome::Accepted),
@@ -477,7 +477,7 @@ Async.scope (fn _ ->
         );
         let next = repl.eval("1");
         let closed = repl.close();
-        eml_test_support::eml_fixture_gate_open(100100);
+        eml_test_support::fixture_gate_open(100100);
         assert!(matches!(exited.outcome, Outcome::Exited(3)));
         assert!(
             matches!(next.outcome, Outcome::Accepted),

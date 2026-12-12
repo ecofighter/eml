@@ -4,19 +4,21 @@
 //! macOSの64 MiBは、固定したタスクのスタックでもある (docs/spec/native.mdの「メインのworker」)。1つのバイナリだけにリンクの
 //! 引数を渡せるのはbuild scriptの`cargo:rustc-link-arg-bin=eml`だけで、`RUSTFLAGS`に書くとテストのバイナリを含む
 //! すべてのバイナリに効く。CIのASanとTSanのjobも`RUSTFLAGS`を設定するので、cargoの設定の`[target]`のrustflagsは
-//! 置き換わる。
+//! 置き換わる。2つの引数は、組んだアプリのリンクと同じ`src/build/stack.rs`の定数である。
+
+include!("src/build/stack.rs");
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=src/build/stack.rs");
     if std::env::var_os("CARGO_FEATURE_RUN").is_none() {
         return;
     }
     let msvc = std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|env| env == "msvc");
     let macos = std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "macos");
     if msvc {
-        println!("cargo:rustc-link-arg-bin=eml=/STACK:8388608");
+        println!("cargo:rustc-link-arg-bin=eml={WINDOWS}");
     } else if macos {
-        // ld64の`-stack_size`は16進の値を取る。0x4000000は64 MiBである
-        println!("cargo:rustc-link-arg-bin=eml=-Wl,-stack_size,0x4000000");
+        println!("cargo:rustc-link-arg-bin=eml={MACOS}");
     }
 }

@@ -76,11 +76,13 @@ $ eml check leak.em
 開発環境は Nix flake で用意する。direnv を使う場合は `direnv allow` で devShell に入る。devShell には clippy、rustfmt、rust-analyzer、cargo-about、cargo-insta、cargo-nextest、Verus (`cargo-verus` と `verusfmt`) が入っている。nix を使わないときは、rustup が `rust-toolchain.toml` のバージョンを入れる。TLS の暗号 (aws-lc) を組むので、C のツールチェーンも要る。
 
 ```sh
-cargo build                                  # すべての crate をビルドする
+cargo build                                  # すべてのcrateをビルドする
 cargo test --workspace -q                    # すべてのテストを実行する (CIは同じテストをcargo nextest runで流す)
 cargo run -p eml_cli -- check <file.em>      # 検査だけを行う
-cargo run -p eml_cli -- run <file.em>        # 実行する (--debug-heap でヒープの検査を有効にし、--workers N で worker の数を選ぶ)
-nix build                                    # eml のバイナリをビルドする
+cargo run -p eml_cli -- run <file.em>        # 実行する (--debug-heapでヒープの検査を有効にし、--workers Nでworkerの数を選ぶ)
+bash nix/runtime.sh                          # eml buildがリンクする実行系のライブラリを、target/lib/eml/runtimeに組む
+cargo run -p eml_cli -- build <file.em>      # ネイティブの実行ファイルと、その通知のファイルを組む (--profile guiでGUIのアプリにする)
+nix build                                    # emlのバイナリと実行系のライブラリをビルドする
 ```
 
 `eml <file.em>` は `eml run <file.em>` と同じである。コマンドの一覧は [CLAUDE.md](CLAUDE.md) の「Commands」と [docs/implementation/testing.md](docs/implementation/testing.md) の「よく使うコマンド」にある。
@@ -122,24 +124,28 @@ claude plugin install ecoskills@ecoskills --scope user
 
 | crate | 役割 |
 |---|---|
-| `eml_cli` | `check` / `run`のコマンド。各段階をつなぐ唯一の場所 (`Session`) |
+| `eml_cli` | `check`、`run`、`build`、`repl`のコマンド。各段階をつなぐ唯一の場所 (`Session`) |
 | `eml_sched` | ネイティブのコードが動くスケジューラと、実行系の層 (タスクのセルの核、実行時エラーの型、実行の設定と結果の型) |
 | `eml_io` | I/Oのdriver。OSごとのbackend (epoll、kqueue、IOCP) の上の本物のdriverと、決定的なテストのdriver。driverを作る時計 (`Clock`)、シグナルのハンドラとそれが鳴らす自己パイプ (`Doorbell`)、物理メモリの大きさの問い合わせ、`eml run`のHostを作る関数も持つ |
 | `eml_tls` | rustlsの接続を包むTLSの状態 (I/Oを持たない。aws-lc-rsのprovider、rustls-platform-verifier) |
 | `eml_gui` | ネイティブのGUIのtoolkitの層 (AppKit、Qt 6、WinUI 3のbackendと、画面を開かないstubのbackend) |
-| `eml_clink` | C の関数を呼ぶ橋渡しの関数を Cranelift で作り、C のライブラリと記号を解決する |
-| `eml_native` | ネイティブのコード生成器。LIR を Cranelift で機械語にして JIT で動かす |
+| `eml_clink` | Cのライブラリと記号を解決する |
+| `eml_native` | ネイティブのコード生成器。LIRをCraneliftで機械語にする |
+| `eml_jit` | JITのホスト。生成したコードを読み込んで動かす (`NativeMachine`、REPLの`NativeSession`) |
+| `eml_aot` | AOTのホスト。プログラムのobjectをcranelift-objectで書く (`eml build`) |
 | `eml_runtime` | ネイティブのコードが呼ぶ実行系のエントリ、エントリのstub、実行の駆動、組み込みの関数が実行時に何であるかを与える層 (externの行の本体、組み込みの定数、利用者のCの関数の呼び出しの部品、`Std.Tls`と`Std.Gui`の腕)、`eml run`と`eml repl`が共有するプロセスの層 (`eml_runtime::process`) |
-| `eml_cabi` | Cの関数を呼ぶコードのポインタ (`eml_clink`が作り、ネイティブのコードの読み込みが使う) |
+| `eml_prof` | 時間のプロファイラ。プロファイルのファイルの記録とその読み手、プロファイル用のビルドのsampler (登録の表、シグナルのハンドラ、tickのスレッド)。workspaceのcrateに依存しない |
+| `eml_rtlib` | アプリがリンクする実行系のライブラリ (staticlib)。`eml_app`の宣言と、`eml_runtime::process::start`を呼ぶCの`main`だけを持ち、4つの変種 (`base`、`tls`、`gui`、`tls+gui`) に組む |
+| `eml_cabi` | Cの関数の呼び出しの境目の型 (橋渡し、dtor、`CCall`、リンクの結果)。ネイティブのコード生成器と読み込みが使う |
 | `eml_steps` | スケジューラの判断を関数にし、Verusで証明する。vstdとその状態機械のマクロ (`verus_state_machines_macros`) だけに依存する |
-| `eml_heap` | ランタイムの核 (物体、ヒープ、参照カウント、検査モード、extern)。Verus で検証する |
-| `eml_core_ir` | 型付き HIR から Core IR (基本ブロックの列) への変換、evidence passing、LIR への変換 |
-| `eml_lir` | LIR と、`box` / `unbox` の挿入、縮約、`dup` / `decref` / `release` の挿入 |
-| `eml_types` | Kind、型、row の推論と、線形性、多重度、網羅性の検査 |
-| `eml_hir` | CST から HIR への変換と名前解決 |
-| `eml_syntax` | lexer、レイアウト段、パーサ、rowan の CST |
+| `eml_heap` | ランタイムの核 (物体、ヒープ、参照カウント、検査モード、extern)。Verusで検証する |
+| `eml_core_ir` | 型付きHIRからCore IR (基本ブロックの列) への変換、evidence passing、LIRへの変換 |
+| `eml_lir` | LIRと、`box` / `unbox`の挿入、縮約、`dup` / `decref` / `release`の挿入 |
+| `eml_types` | Kind、型、rowの推論と、線形性、多重度、網羅性の検査 |
+| `eml_hir` | CSTからHIRへの変換と名前解決 |
+| `eml_syntax` | lexer、レイアウト段、パーサ、rowanのCST |
 | `eml_diagnostics` | 診断のデータ構造と表示 |
-| `eml_extern` | 標準ライブラリの extern の表と、利用者の C の関数の記述 |
+| `eml_extern` | 標準ライブラリのexternの表と、利用者のCの関数の記述 |
 | `eml_test_support` | 統合テスト用の補助 (開発時のみ) |
 
 crate の依存と各 crate の中身は [docs/implementation/architecture.md](docs/implementation/architecture.md) にある。crate のほかに、次のディレクトリがある。
@@ -150,7 +156,7 @@ crate の依存と各 crate の中身は [docs/implementation/architecture.md](d
 | [tests/ui/](tests/ui/) | UI テスト。`run/` は最後まで実行できるプログラム、`run-fail/` は実行時エラーで終わるプログラム、`check-fail/` は検査でエラーになるプログラムである |
 | [bench/](bench/) | 計測のプログラムとスクリプト。数値は [docs/implementation/benchmarks.md](docs/implementation/benchmarks.md) にある |
 | [docs/](docs/) | 仕様、処理系の構成、将来の設計 (下の「文書」) |
-| [nix/](nix/) | flake の補助 (Verus と verusfmt のパッケージ、クラウドのセッションで flake の input を取るスクリプト) |
+| [nix/](nix/) | flakeの補助 (Verusとverusfmtのパッケージ、クラウドのセッションでflakeのinputを取るスクリプト)、実行系のライブラリを組む`runtime.sh`と変種の表`variants.sh`、配布物を組む`dist.sh`と確かめる`dist-check.sh`、macOSの署名のentitlement (`eml.entitlements`)、crateのグラフの検査`crate-graph.sh` |
 
 ## 文書
 
@@ -163,4 +169,4 @@ crate の依存と各 crate の中身は [docs/implementation/architecture.md](d
 
 ## ライセンス
 
-[MIT License](LICENSE.txt) で公開している。`eml` のバイナリには他者の crate が入る。それらの crate とライセンスの全文は [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) にまとめてあり、`nix build` はこのファイルを `LICENSE.txt` と一緒に `share/doc/eml/` に入れる。
+[MIT License](LICENSE.txt)で公開している。`eml`のバイナリには他者のcrateが入る。それらのcrateとライセンスの全文は[THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md)にまとめてある。配布物 (`nix build`とリリースのアーカイブ) は、このファイルを`LICENSE.txt`、`GPL-3.0.txt`、`LGPL-3.0.txt`と一緒に`share/doc/eml/`に入れる。`eml build`で組んだアプリの通知は、出力の隣にコピーされる ([docs/spec/build.md](docs/spec/build.md)の「通知のコピー」)。

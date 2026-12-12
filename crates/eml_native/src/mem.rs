@@ -6,14 +6,12 @@ use cranelift_codegen::ir::{
     Type, Value, types,
 };
 use cranelift_frontend::FunctionBuilder;
-use eml_lir::Shape;
-// `NativeMachine::with_driver`の公開のシグネチャの型。`eml_heap`を名指すのはこのmoduleだけである
-pub use eml_heap::IoDriver;
 use eml_heap::rc::{DECREF_FAST_BIAS, DECREF_FAST_SPAN, DUP_FAST_BIAS, DUP_FAST_SPAN};
 use eml_heap::{
     CTX_FAULT, CTX_STACK_LIMIT, CTX_STOP, CTX_YIELD_ABORT, CTX_YIELD_TARGET, Kind, Meta, Word,
     layout,
 };
+use eml_lir::Shape;
 
 // reuseは走査する語が`REUSE_SCANNED_LIMIT`個未満の形だけを組にし、ネイティブのコードはそれを数の語なしで`eml_heap`の上に
 // 下ろすので、上限は`eml_heap`の上限以下でなければならない (docs/spec/object-model.md の「ペイロード」)
@@ -214,14 +212,14 @@ pub fn load_box(b: &mut FunctionBuilder, obj: Value, ty: Type) -> Value {
     b.ins().load(ty, MemFlagsData::trusted(), obj, offset)
 }
 
-/// 読み込み時の値のデータの記号`slot`が持つ語を型`ty`で読む。記号のアドレスはPC相対で、ロードは1つである
+/// 読み込み時の値のデータの物`slot`が持つ語を型`ty`で読む。物のアドレスはPC相対で、ロードは1つである
 /// (docs/spec/native.md の「値と定数」)。
 pub fn data_word(b: &mut FunctionBuilder, slot: GlobalValue, ty: Type) -> Value {
     let address = data_address(b, slot);
     b.ins().load(ty, MemFlagsData::trusted(), address, 0)
 }
 
-/// 読み込み時の値のデータの記号`slot`のPC相対のアドレス。ロードはない (docs/spec/native.mdの「値と定数」)。
+/// 読み込み時の値のデータの物`slot`のPC相対のアドレス。ロードはない (docs/spec/native.mdの「値と定数」)。
 pub fn data_address(b: &mut FunctionBuilder, slot: GlobalValue) -> Value {
     b.ins().symbol_value(types::I64, slot)
 }

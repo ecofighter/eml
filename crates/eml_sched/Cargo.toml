@@ -13,7 +13,7 @@ doctest = false
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(eml_prof)'] }
 
-# Cranelift、eml_lir、eml_runtime、eml_nativeには依存しない (docs/implementation/architecture.md の「crate の依存関係」)
+# Cranelift、eml_lir、eml_runtime、eml_native、eml_jitには依存しない (docs/implementation/architecture.mdの「crateの依存関係」)
 [dependencies]
 eml_io.workspace = true
 eml_heap.workspace = true

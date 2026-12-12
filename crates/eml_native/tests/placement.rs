@@ -1,11 +1,12 @@
-//! コード生成器とネイティブの実行系の置き場所の規則のテスト (docs/implementation/architecture.md の「`eml_native` の内部」
-//! 「`eml_runtime`の内部」)。テスト1つが規則1つをソースのファイルで確かめる。`src/trust.rs`と同じく、走査はまずコメントと
-//! 文字列のリテラルを空白にするので、規則が見るのはコードだけである。Craneliftの設定の名前を探す規則は文字列も見て、
+//! コード生成器とネイティブの実行系の置き場所の規則のテスト (docs/implementation/architecture.mdの「`eml_native`の内部」
+//! 「`eml_runtime`の内部」)。JITのホストの規則は`eml_jit`の`tests/placement.rs`にある。テスト1つが規則1つをソースの
+//! ファイルで確かめる。`eml_jit`の`src/trust.rs`と同じく、走査はまずコメントと文字列のリテラルを空白にするので、規則が
+//! 見るのはコードだけである。Craneliftの設定の名前を探す規則は文字列も見て、
 //! 全文を読むのは引用の規則だけである。
 use std::path::{Path, PathBuf};
 
-const NATIVE: &str = "docs/implementation/architecture.md の「`eml_native` の内部」";
-const NRT: &str = "docs/implementation/architecture.md の「`eml_runtime`の内部」";
+const NATIVE: &str = "docs/implementation/architecture.mdの「`eml_native`の内部」";
+const NRT: &str = "docs/implementation/architecture.mdの「`eml_runtime`の内部」";
 
 struct Source {
     /// crateの`src/`からの道。区切りは`/`である。
@@ -61,8 +62,9 @@ fn is_ident(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// `src/trust.rs`の`blank_comments_and_strings`と同じである。`strings`が偽なら、文字列のリテラルは残す。生の文字列は
-/// 扱わない。どのソースのファイルにも生の文字列がないことは、`eml_native`と`eml_runtime`の`trust.rs`がそれぞれ確かめる。
+/// `eml_jit`の`src/trust.rs`の`blank_comments_and_strings`と同じである。`strings`が偽なら、文字列のリテラルは残す。
+/// 生の文字列は扱わない。どのソースのファイルにも生の文字列がないことは、`eml_native`では
+/// `the_sources_have_no_raw_strings`が、`eml_runtime`では自分の`trust.rs`が確かめる。
 fn blank(text: &str, strings: bool) -> String {
     let s: Vec<char> = text.chars().collect();
     let mut out = s.clone();
@@ -239,7 +241,8 @@ fn outside_tests(source: &Source) -> String {
 fn checked_mode_is_named_only_where_the_mode_is_chosen() {
     // crateごとに、テストでないコードで`Checked`を名指してよいファイル
     for (crate_, sources, allowed, doc) in [
-        ("eml_native", native(), &["jit.rs"][..], NATIVE),
+        // モードを選ぶのはホストで、コード生成器は`Lowering.checked`だけを見る
+        ("eml_native", native(), &[][..], NATIVE),
         // `gui.rs`の`Prop::Checked`はウィジェットの属性で、モードではない
         ("eml_runtime", nrt(), &["gui.rs", "mode.rs"][..], NRT),
     ] {
@@ -384,8 +387,8 @@ fn entries_are_imported_only_in_abi() {
             total(&sources, "Linkage::Import"),
             files_with(&sources, "Linkage::Import", false)
         ),
-        (1, vec!["abi.rs".to_string()]),
-        "Linkage::Import appears once, in abi.rs ({NATIVE})"
+        (2, vec!["abi.rs".to_string()]),
+        "Linkage::Import appears twice, in abi.rs: the imported functions and the ABI mark ({NATIVE})"
     );
 }
 
@@ -402,6 +405,128 @@ fn the_tail_convention_is_named_only_in_abi() {
     );
 }
 
+/// `code`の中の`call(`の呼び出しごとの、括弧の中の引数の文。
+fn call_arguments<'a>(code: &'a str, call: &str) -> Vec<&'a str> {
+    code.match_indices(call)
+        .map(|(at, _)| {
+            let open = at + call.len();
+            let mut depth = 1;
+            let close = code[open..]
+                .char_indices()
+                .find_map(|(k, c)| {
+                    depth += i32::from(c == '(') - i32::from(c == ')');
+                    (depth == 0).then_some(open + k)
+                })
+                .expect("the parentheses of a call close");
+            &code[open..close]
+        })
+        .collect()
+}
+
+/// 引数の文の、括弧の外の`,`で分けた引数の数。rustfmtが行を折ったときの終わりの`,`は数えない。
+fn argument_count(arguments: &str) -> usize {
+    let mut depth = 0;
+    let mut count = 1;
+    for c in arguments.trim_end_matches(',').chars() {
+        match c {
+            '(' | '[' | '{' | '<' => depth += 1,
+            ')' | ']' | '}' | '>' => depth -= 1,
+            ',' if depth == 0 => count += 1,
+            _ => {}
+        }
+    }
+    count
+}
+
+/// moduleが定義する関数の記号は名前から`names::symbol`だけが作り、データの物は組んだアプリの根`eml_app`のほかは記号を
+/// 持たない。リンケージは名前の種類で
+/// `Symbols::declare`が決める (docs/spec/native.mdの「記号の名前」)。importでない`declare_function`は、どの呼び方でも
+/// `lower/names.rs`の`Symbols::declare`にだけあって`names::symbol`の記号を渡し、`Symbols::declare`と`declare_lazily`の
+/// 呼び出しはリンケージを渡さない。
+#[test]
+fn module_functions_take_names_symbol() {
+    let mut defined = Vec::new();
+    let mut imports = Vec::new();
+    let mut linkages = Vec::new();
+    let mut app = 0;
+    for source in native() {
+        let code = outside_tests(&source);
+        // メソッドの形も`Module::declare_function(module, ..)`の形も数える
+        for arguments in call_arguments(&code, "declare_function(") {
+            match arguments.contains("Linkage::Import") {
+                true => imports.push(source.path.clone()),
+                false => defined.push((source.path.clone(), arguments.to_string())),
+            }
+        }
+        for call in [".declare(", ".declare_lazily("] {
+            for arguments in call_arguments(&code, call) {
+                assert!(
+                    !arguments.contains("Linkage") && argument_count(arguments) == 3,
+                    "{} passes more than a module, a name and a signature to {call}: {arguments} ({NATIVE})",
+                    source.path
+                );
+            }
+        }
+        for linkage in [
+            "Linkage::Hidden",
+            "Linkage::Local",
+            "Linkage::Export",
+            "Linkage::Preemptible",
+        ] {
+            if count(&code, linkage, false) > 0 {
+                linkages.push((source.path.clone(), linkage));
+            }
+        }
+        // 記号を持つデータの物は、importのABIの印と、`names::Symbols::app`が宣言する組んだアプリの根だけである
+        for arguments in call_arguments(&code, "declare_data(") {
+            if arguments.contains("Linkage::Import") {
+                imports.push(source.path.clone());
+                continue;
+            }
+            assert_eq!(
+                (source.path.as_str(), arguments),
+                ("lower/names.rs", "APP,Linkage::Hidden,false,false"),
+                "{} declares data with a symbol: module data has no symbol but the imported ABI mark and the app's root ({NATIVE})",
+                source.path
+            );
+            app += 1;
+        }
+        assert_eq!(
+            count(&code, "declare_anonymous_function", true),
+            0,
+            "{} calls declare_anonymous_function: every module function has a symbol ({NATIVE})",
+            source.path
+        );
+    }
+    imports.dedup();
+    assert_eq!(imports, ["abi.rs"], "imports are declared only in abi.rs");
+    assert_eq!(
+        app, 1,
+        "the app's root is declared once, by names::Symbols::app ({NATIVE})"
+    );
+    assert_eq!(
+        defined,
+        [(
+            "lower/names.rs".to_string(),
+            "&symbol(name),linkage,signature".to_string()
+        )],
+        "a module-defined function is declared only by names::Symbols::declare, with names::symbol ({NATIVE})"
+    );
+    assert_eq!(
+        linkages,
+        [
+            ("lower/names.rs".to_string(), "Linkage::Hidden"),
+            ("lower/names.rs".to_string(), "Linkage::Local"),
+        ],
+        "only names::Symbols::declare chooses a linkage ({NATIVE})"
+    );
+    assert_eq!(
+        files_with(&native(), "declare_anonymous_data", false),
+        ["lower/names.rs"],
+        "data objects are declared only by names::Symbols::data ({NATIVE})"
+    );
+}
+
 /// コードの源の位置は、出どころの点の番号である。番号を決めて置くのは`lower/origin.rs`だけなので、ほかの所はbuilderの
 /// 位置を変えない (docs/spec/native.mdの「出どころの表」)。
 #[test]
@@ -414,12 +539,25 @@ fn only_origin_sets_source_locations() {
 }
 
 #[test]
-fn jit_module_is_named_only_in_jit() {
-    assert_eq!(
-        files_with(&native(), "JITModule", false),
-        ["jit.rs"],
-        "JITModule is named only in jit.rs ({NATIVE})"
-    );
+fn the_code_generator_names_no_jit() {
+    // コード生成器はホストの渡す`Module`に下ろすだけで、JITのmoduleを持つのは`eml_jit`である。探す名前が変わって
+    // 何も探さなくならないように、どの名前も`eml_jit`では見つかることを確かめる
+    let native = native();
+    assert!(!native.is_empty(), "no source of eml_native is scanned");
+    let jit = sources("eml_jit");
+    for name in [
+        "JITModule",
+        "JITBuilder",
+        "cranelift_jit",
+        "cranelift_native",
+    ] {
+        let found = files_with(&native, name, false);
+        assert!(found.is_empty(), "{name} is named in {found:?} ({NATIVE})");
+        assert!(
+            !files_with(&jit, name, false).is_empty(),
+            "{name} is not named in eml_jit"
+        );
+    }
 }
 
 #[test]
@@ -463,7 +601,7 @@ fn eml_native_has_no_edge_to_the_shared_runtime() {
 }
 
 #[test]
-fn memory_is_touched_only_in_mem_and_thunk() {
+fn memory_is_touched_only_in_mem_thunk_and_bridge() {
     // Craneliftの命令のうち、メモリを読み書きするものの名前の頭。狭い幅の形 (`uload8`、`istore16`など)、アトミック、
     // スタックの枠への読み書きを含む。`FunctionBuilder`のメモリの補助 (`emit_small_memset`、`call_memcpy`など) も
     // メモリを読み書きするので、同じく数える
@@ -486,7 +624,8 @@ fn memory_is_touched_only_in_mem_and_thunk() {
         found.extend(files_with(&sources, access, false));
     }
     assert!(found.iter().any(|path| path == "mem.rs"));
-    found.retain(|path| !["mem.rs", "thunk.rs"].contains(&path.as_str()));
+    // thunkと橋渡しが読み書きするのは、渡された引数の列だけである
+    found.retain(|path| !["bridge.rs", "mem.rs", "thunk.rs"].contains(&path.as_str()));
     assert!(
         found.is_empty(),
         "memory is loaded or stored in {found:?} ({NATIVE})"
@@ -909,11 +1048,11 @@ fn flags_are_built_only_in_abi() {
 }
 
 #[test]
-fn indirect_calls_are_only_in_apply_and_thunk() {
+fn indirect_calls_are_only_in_apply_thunk_and_bridge() {
     assert_eq!(
         files_with(&native(), "call_indirect", false),
-        ["lower/apply.rs", "thunk.rs"],
-        "call_indirect appears only in lower/apply.rs and thunk.rs ({NATIVE})"
+        ["bridge.rs", "lower/apply.rs", "thunk.rs"],
+        "call_indirect appears only in bridge.rs, lower/apply.rs and thunk.rs ({NATIVE})"
     );
 }
 
@@ -928,4 +1067,39 @@ fn the_scanner_sees_only_code() {
     assert_eq!(count(&code, "ins().load", false), 1);
     assert_eq!(count(&code, "eml_heap", true), 1);
     assert_eq!(count("eml_heap_x eml_heapx", "eml_heap", true), 0);
+}
+
+/// `r"`、`r#"` (と`b`の付いた形) を探す。`r#type`のような生の識別子は数えない。`"driver"`のように識別子の文字の後の`r"`は
+/// 数えない。`eml_jit`の`src/trust.rs`の`has_raw_string`と同じである。
+fn has_raw_string(text: &str) -> bool {
+    let s = text.as_bytes();
+    let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    (0..s.len()).any(|i| {
+        let hashes = s[i + 1..].iter().take_while(|&&c| c == b'#').count();
+        let opens = s[i] == b'r' && s.get(i + 1 + hashes) == Some(&b'"');
+        let start = if i > 0 && s[i - 1] == b'b' { i - 1 } else { i };
+        opens && (start == 0 || !ident(s[start - 1]))
+    })
+}
+
+/// 走査は生の文字列を扱わないので、`eml_native`のどのソースにもあってはならない。`unsafe`の一覧を持たない`eml_native`
+/// では、ここが確かめる。
+#[test]
+fn the_sources_have_no_raw_strings() {
+    assert!(has_raw_string("let s = r\"x\";"));
+    assert!(has_raw_string("f(br#\"x\"#)"));
+    assert!(!has_raw_string("let s = \"driver\";"));
+    assert!(!has_raw_string("let r#type = 1;"));
+    let root = crate_dir("eml_native").join("src");
+    let mut paths = Vec::new();
+    walk(&root, &mut paths);
+    assert!(paths.len() > 10);
+    for path in paths {
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !has_raw_string(&text),
+            "{} has a raw string",
+            path.display()
+        );
+    }
 }

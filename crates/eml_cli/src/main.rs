@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser, Subcommand};
+use eml_cli::build;
 use eml_cli::prof::{self, Profile, Profiled};
 use eml_cli::{
     Finished, FsProvider, Limits, LinkError, Linker, Masked, Options, Session, default_limits,
@@ -54,6 +55,25 @@ enum Command {
         /// How many samples a second `--prof` takes of each running worker: 1 to 1000 (default: 1000)
         #[arg(long, value_name = "N", requires = "prof", value_parser = clap::value_parser!(u32).range(1..=i64::from(eml_prof::MAX_HZ)))]
         prof_hz: Option<u32>,
+        file: PathBuf,
+    },
+    /// Compile a file into a native executable, linked with the system linker against the runtime library
+    Build {
+        /// The kind of app: `console`, or `gui`, which links the toolkit (and has no console on Windows)
+        #[arg(long, value_name = "console|gui", value_parser = parse_profile, default_value = "console")]
+        profile: build::Profile,
+        /// Where to write the executable (default: the file's name without its extension, in the working directory)
+        #[arg(short, long, value_name = "PATH")]
+        output: Option<PathBuf>,
+        /// Link VALUE in place of the library written as KEY in a `link` item (repeatable)
+        #[arg(long = "link", value_name = "KEY=VALUE", value_parser = parse_link)]
+        link: Vec<(String, String)>,
+        /// The linker to run instead of the one eml finds (`cc` on Unix, `link.exe` on Windows)
+        #[arg(long, value_name = "PROGRAM")]
+        linker: Option<PathBuf>,
+        /// Pass ARG to the linker as is, after every other argument (repeatable)
+        #[arg(long = "link-arg", value_name = "ARG", allow_hyphen_values = true)]
+        link_arg: Vec<String>,
         file: PathBuf,
     },
     /// Read a profile that `eml run --prof` recorded
@@ -115,7 +135,7 @@ enum ProfCommand {
 }
 
 /// サブコマンドの名前。最初の引数がこのどれでもなく `-` で始まらなければ、`run` のファイルとして読む。
-const SUBCOMMANDS: [&str; 5] = ["check", "run", "prof", "repl", "help"];
+const SUBCOMMANDS: [&str; 6] = ["check", "run", "build", "prof", "repl", "help"];
 
 /// 道具の失敗に2を使うのは、clapが引数の誤りで返す値に合わせ、1を診断と実行時エラーに空けるため (docs/implementation/architecture.md)。
 fn main() -> ExitCode {
@@ -136,6 +156,25 @@ fn main() -> ExitCode {
             } else {
                 ExitCode::SUCCESS
             }
+        }
+        Command::Build {
+            profile,
+            output,
+            link,
+            linker,
+            link_arg,
+            file,
+        } => {
+            let output =
+                output.unwrap_or_else(|| build::default_output(&file, build::Target::HOST));
+            let options = build::Options {
+                profile,
+                output,
+                links: link,
+                linker,
+                link_args: link_arg,
+            };
+            build_file(&file, &options)
         }
         Command::Prof {
             command:
@@ -213,7 +252,7 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
             // 環境変数の誤りも、ファイルを読む前に使い方の誤りとして断る
-            if !eml_native::SUPPORTED {
+            if !eml_jit::SUPPORTED {
                 eprintln!("error: native code is not supported on this machine");
                 return ExitCode::from(2);
             }
@@ -312,6 +351,33 @@ fn main() -> ExitCode {
     }
 }
 
+/// `eml build`。診断に誤りがあれば1で、`eml build`の誤りは2で終わる (docs/spec/build.mdの「誤りと終了コード」)。
+fn build_file(file: &Path, options: &build::Options) -> ExitCode {
+    let Some(session) = load(file) else {
+        return ExitCode::from(2);
+    };
+    let compiled = session.compile();
+    eprint!("{}", render(&compiled.diagnostics, session.files()));
+    let Some(program) = compiled.program else {
+        return ExitCode::from(1);
+    };
+    match build::build(&session, &program, &compiled.link_keys, options) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn parse_profile(text: &str) -> Result<build::Profile, String> {
+    match text {
+        "console" => Ok(build::Profile::Console),
+        "gui" => Ok(build::Profile::Gui),
+        _ => Err(format!("`{text}` is not a profile (console or gui)")),
+    }
+}
+
 /// `eml prof report`。
 fn prof_report(file: &Path, options: &prof::Options) -> ExitCode {
     with_profile(file, |recorded| {
@@ -365,9 +431,9 @@ fn parse_by(text: &str) -> Result<prof::By, String> {
     }
 }
 
-/// 読み込む前に C の関数をつなぐ。どの `link` の item にも合わない KEY は、書き誤りとして断る
-/// (docs/spec/native.md の「`--link`」)。`Linker` はここで捨ててよい。開いたライブラリと作った橋渡しは、プロセスの間ずっと
-/// 残る (docs/spec/native.md の「ライブラリと記号」)。
+/// 読み込む前にCの関数をつなぐ。どの`link`のitemにも合わないKEYは、書き誤りとして断る
+/// (docs/spec/native.mdの「`--link`」)。`Linker`はここで捨ててよい。開いたライブラリは、プロセスの間ずっと残る
+/// (docs/spec/native.mdの「ライブラリと記号」)。
 fn link_program(
     program: &eml_lir::Program,
     link_keys: &BTreeSet<String>,

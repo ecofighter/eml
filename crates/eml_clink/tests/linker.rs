@@ -1,10 +1,12 @@
-use eml_clink::{LinkError, Linker, candidates, running_os};
+use std::collections::HashMap;
+
+use eml_clink::{LinkError, Linker, candidates, library_order, link_overrides, running_os};
 use eml_extern::{CHandleId, CHandleType, CInt, CLibrary, CLink, CParam, CRet, Os};
 
-use crate::common::{c_library, call, function, half};
+use crate::common::{c_library, call_f64, call_i64, function, half};
 
 const MISSING_LIBRARY: &str = "eml-missing-library";
-const MISSING_SYMBOL: &str = "eml_missing_symbol";
+const MISSING_SYMBOL: &str = "missing_symbol";
 
 fn os() -> Os {
     running_os().unwrap()
@@ -83,31 +85,28 @@ fn a_registered_symbol_comes_first() {
         CRet::Float,
     );
     let linked = linker.link(&[f], &[]).unwrap();
-    assert_eq!(linked.calls()[0].callee, half as *const ());
-    assert_eq!(
-        f64::from_bits(call(linked.calls()[0], &[9.0f64.to_bits()])),
-        4.5
-    );
+    assert_eq!(linked.callees()[0], half as *const ());
+    assert_eq!(call_f64(linked.callees()[0], 9.0), 4.5);
 }
 
 #[test]
 fn the_c_library_provides_a_symbol() {
     let mut linker = Linker::new(Vec::new());
     let linked = linker.link(&[llabs(vec![c_library()])], &[]).unwrap();
-    assert_eq!(call(linked.calls()[0], &[(-5i64) as u64]), 5);
+    assert_eq!(call_i64(linked.callees()[0], -5), 5);
 }
 
 #[test]
 fn the_process_provides_a_symbol() {
     let mut linker = Linker::new(Vec::new());
     let linked = linker.link(&[llabs(Vec::new())], &[]).unwrap();
-    assert_eq!(call(linked.calls()[0], &[(-6i64) as u64]), 6);
+    assert_eq!(call_i64(linked.callees()[0], -6), 6);
 }
 
 #[test]
-fn each_function_uses_its_own_links() {
+fn every_symbol_is_searched_in_the_links_of_the_whole_program() {
     let mut linker = Linker::new(Vec::new());
-    // 別の OS の item は開かない
+    // 別のOSのitemは開かない
     let elsewhere = named(other_os(), MISSING_LIBRARY);
     let linked = linker
         .link(
@@ -115,8 +114,10 @@ fn each_function_uses_its_own_links() {
             &[],
         )
         .unwrap();
-    assert_eq!(linked.calls().len(), 2);
-    // 誤りは、その関数の宣言したモジュールの `link` だけを挙げる
+    assert_eq!(linked.callees().len(), 2);
+    // 名前空間はプログラムに1つなので、同じ記号はどの宣言からも同じ関数になる
+    assert_eq!(linked.callees()[0], linked.callees()[1]);
+    // 誤りは、プログラムの動いているOSの`link`をすべて、初めて現れた順に挙げる
     let error = linker
         .link(&[llabs(vec![c_library()]), missing(vec![elsewhere])], &[])
         .unwrap_err();
@@ -124,18 +125,119 @@ fn each_function_uses_its_own_links() {
         error,
         LinkError::Symbol {
             symbol: MISSING_SYMBOL.to_owned(),
-            library: None,
+            library: Some(quoted(&c_library())),
         }
     );
     let error = linker
-        .link(&[llabs(Vec::new()), missing(vec![second_library()])], &[])
+        .link(
+            &[llabs(vec![second_library()]), missing(vec![c_library()])],
+            &[handle(None, vec![second_library()])],
+        )
         .unwrap_err();
     assert_eq!(
         error,
         LinkError::Symbol {
             symbol: MISSING_SYMBOL.to_owned(),
-            library: Some(quoted(&second_library())),
+            library: Some(format!(
+                "{}, {}",
+                quoted(&second_library()),
+                quoted(&c_library())
+            )),
         }
+    );
+}
+
+#[test]
+fn the_library_order_is_the_order_of_first_appearance() {
+    let link = |os, name: &str| named(os, name);
+    let functions = [
+        llabs(vec![
+            link(Os::Linux, "a"),
+            link(Os::Macos, "b"),
+            link(Os::Linux, "a"),
+        ]),
+        missing(vec![link(Os::Linux, "c"), link(Os::Windows, "a")]),
+    ];
+    let handles = [
+        handle(None, vec![link(Os::Linux, "d"), link(Os::Linux, "c")]),
+        handle(None, vec![link(Os::Macos, "b"), link(Os::Linux, "b")]),
+    ];
+    let none = HashMap::new();
+    let library = |name: &str| CLibrary::Named(name.to_owned());
+    assert_eq!(
+        library_order(Os::Linux, &functions, &handles, &none),
+        [library("a"), library("c"), library("d"), library("b")]
+    );
+    assert_eq!(
+        library_order(Os::Macos, &functions, &handles, &none),
+        [library("b")]
+    );
+    assert_eq!(library_order(Os::Windows, &[], &handles, &none), []);
+    // 上書きは並べる前に当て、上書きした後に同じになったライブラリも1度だけ置く
+    let overrides = HashMap::from([
+        ("a".to_owned(), "x".to_owned()),
+        ("d".to_owned(), "x".to_owned()),
+    ]);
+    assert_eq!(
+        library_order(Os::Linux, &functions, &handles, &overrides),
+        [library("x"), library("c"), library("b")]
+    );
+}
+
+/// REPLでは、Cの記号の名前空間はセッションに1つである。前の入力がつないだ記号は、ライブラリから引いたものでも
+/// プロセスの範囲から引いたものでも、後の入力がその記号を持つライブラリを書いても同じアドレスのままになる。glibcでは
+/// `copysign`がlibmにもlibcにもあるので、Linuxだけで確かめる。
+#[cfg(target_os = "linux")]
+#[test]
+fn a_session_keeps_the_address_a_symbol_got_first() {
+    let libc = named(Os::Linux, "libc.so.6");
+    let copysign = |links| {
+        function(
+            "A.copysign",
+            "copysign",
+            links,
+            vec![CParam::Float, CParam::Float],
+            CRet::Float,
+        )
+    };
+    let mut linker = Linker::new(Vec::new());
+    let libm = named(Os::Linux, "libm.so.6");
+    let address = |linker: &mut Linker, links: Vec<CLink>| {
+        linker.link(&[copysign(links)], &[]).unwrap().callees()[0]
+    };
+    // プロセスの範囲の`copysign`はプロセスが読み込んだ順で決まるので、それと違うアドレスを持つライブラリを後の
+    // 入力に書く
+    let in_process = address(&mut linker, Vec::new());
+    let other = if address(&mut linker, vec![libc.clone()]) == in_process {
+        libm.clone()
+    } else {
+        libc.clone()
+    };
+    for (earlier, later) in [(vec![libm.clone()], libc.clone()), (Vec::new(), other)] {
+        let mut session = eml_clink::SessionSymbols::default();
+        let first = linker
+            .link_in(&mut session, &[copysign(earlier)], &[])
+            .unwrap();
+        let later = [llabs(vec![later.clone()]), copysign(vec![later])];
+        let second = linker.link_in(&mut session, &later, &[]).unwrap();
+        assert_eq!(first.callees()[0], second.callees()[1]);
+        // セッションがなければ、同じプログラムは後に書いたライブラリの`copysign`につながる
+        let alone = linker.link(&later, &[]).unwrap();
+        assert_ne!(first.callees()[0], alone.callees()[1]);
+    }
+}
+
+/// 同じKEYを2回以上書けば、後に書いたものが効く。
+#[test]
+fn the_last_override_of_a_key_wins() {
+    let pairs = [("m", "first"), ("c", "libc"), ("m", "second")]
+        .map(|(key, value)| (key.to_owned(), value.to_owned()));
+    assert_eq!(
+        link_overrides(pairs),
+        HashMap::from([
+            ("m".to_owned(), "second".to_owned()),
+            ("c".to_owned(), "libc".to_owned()),
+        ])
     );
 }
 
@@ -149,7 +251,7 @@ fn an_override_replaces_the_written_name() {
     let linked = linker
         .link(&[llabs(vec![named(os(), written)])], &[])
         .unwrap();
-    assert_eq!(call(linked.calls()[0], &[(-7i64) as u64]), 7);
+    assert_eq!(call_i64(linked.callees()[0], -7), 7);
 }
 
 #[test]
@@ -222,16 +324,15 @@ extern "C" fn test_dtor(_: *mut core::ffi::c_void) {}
 #[test]
 fn a_dtor_resolves_like_a_function() {
     // SAFETY: `test_dtor` は `void f(void*)` で、dtor としてだけ引く
-    let mut linker = unsafe {
-        Linker::new(Vec::new()).with_symbols(&[("eml_test_dtor", test_dtor as *const ())])
-    };
+    let mut linker =
+        unsafe { Linker::new(Vec::new()).with_symbols(&[("test_dtor", test_dtor as *const ())]) };
     let handles = [
-        handle(Some("eml_test_dtor"), Vec::new()),
+        handle(Some("test_dtor"), Vec::new()),
         handle(None, vec![c_library()]),
         handle(Some("free"), vec![c_library()]),
     ];
     let linked = linker.link(&[], &handles).unwrap();
-    assert!(linked.calls().is_empty());
+    assert!(linked.callees().is_empty());
     assert_eq!(
         linked.dtors()[0].map(|dtor| dtor as usize),
         Some(test_dtor as *const () as usize)
@@ -247,7 +348,7 @@ fn a_dtor_resolves_like_a_function() {
         CRet::Handle(CHandleId(0)),
     );
     let linked = linker.link(&[f], &handles[..1]).unwrap();
-    assert_eq!((linked.calls().len(), linked.dtors().len()), (1, 1));
+    assert_eq!((linked.callees().len(), linked.dtors().len()), (1, 1));
 }
 
 #[test]
@@ -352,12 +453,11 @@ fn accelerate_loads_as_a_framework() {
     let linked = Linker::new(Vec::new()).link(&[ddot], &[]).unwrap();
     let x = [1.0f64, 2.0, 3.0];
     let y = [4.0f64, 5.0, 6.0];
-    let args = [
-        3,
-        x.as_ptr().expose_provenance() as u64,
-        1,
-        y.as_ptr().expose_provenance() as u64,
-        1,
-    ];
-    assert_eq!(f64::from_bits(call(linked.calls()[0], &args)), 32.0);
+    // SAFETY: `cblas_ddot`は`double f(int, const double *, int, const double *, int)`で、上の宣言もそうである
+    let ddot = unsafe {
+        std::mem::transmute::<*const (), extern "C" fn(i32, *const f64, i32, *const f64, i32) -> f64>(
+            linked.callees()[0],
+        )
+    };
+    assert_eq!(ddot(3, x.as_ptr(), 1, y.as_ptr(), 1), 32.0);
 }

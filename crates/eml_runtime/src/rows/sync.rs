@@ -12,7 +12,7 @@ use crate::rows::concat::{array_concat, unboxed_concat};
 use crate::{gui, tls};
 
 rows! {
-    pub(crate) const SYNC_ENTRIES;
+    pub(crate) export const SYNC_ENTRIES;
     type Error = RunFault;
 
     [plain] fn Println(ctx, s: obj) -> unit {

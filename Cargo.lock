@@ -468,10 +468,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "cranelift-object"
+version = "0.138.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2c6861f6dd1743c9ea4f2521b23b8b0e143c5301f7b1d1847808f8b91971c9d8"
+dependencies = [
+ "anyhow",
+ "cranelift-codegen",
+ "cranelift-control",
+ "cranelift-module",
+ "gimli",
+ "log",
+ "object",
+ "target-lexicon",
+]
+
+[[package]]
 name = "cranelift-srcgen"
 version = "0.138.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "edc821d1689091a9277e0638a6463d8a013cb1f5cae5d5e68b8582feef7b2e3a"
+
+[[package]]
+name = "crc32fast"
+version = "1.5.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945"
+dependencies = [
+ "cfg-if",
+]
 
 [[package]]
 name = "cxx"
@@ -552,6 +577,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
+name = "eml_aot"
+version = "0.1.0"
+dependencies = [
+ "cranelift-codegen",
+ "cranelift-module",
+ "cranelift-object",
+ "eml_cabi",
+ "eml_lir",
+ "eml_native",
+ "eml_runtime",
+ "insta",
+ "object",
+]
+
+[[package]]
 name = "eml_cabi"
 version = "0.1.0"
 dependencies = [
@@ -563,6 +603,7 @@ name = "eml_cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "eml_aot",
  "eml_clink",
  "eml_core_ir",
  "eml_diagnostics",
@@ -571,6 +612,7 @@ dependencies = [
  "eml_heap",
  "eml_hir",
  "eml_io",
+ "eml_jit",
  "eml_lir",
  "eml_native",
  "eml_prof",
@@ -580,8 +622,10 @@ dependencies = [
  "eml_test_support",
  "eml_tls",
  "eml_types",
+ "find-msvc-tools",
  "insta",
  "libc",
+ "object",
  "rustyline",
  "windows-sys 0.61.2",
 ]
@@ -590,11 +634,6 @@ dependencies = [
 name = "eml_clink"
 version = "0.1.0"
 dependencies = [
- "cranelift-codegen",
- "cranelift-frontend",
- "cranelift-jit",
- "cranelift-module",
- "cranelift-native",
  "eml_cabi",
  "eml_extern",
  "libloading",
@@ -676,16 +715,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "eml_lir"
-version = "0.1.0"
-dependencies = [
- "eml_extern",
- "insta",
- "rustc-hash 2.1.4",
-]
-
-[[package]]
-name = "eml_native"
+name = "eml_jit"
 version = "0.1.0"
 dependencies = [
  "cranelift-codegen",
@@ -700,13 +730,38 @@ dependencies = [
  "eml_heap",
  "eml_io",
  "eml_lir",
+ "eml_native",
  "eml_prof",
  "eml_runtime",
  "eml_sched",
  "eml_test_support",
  "insta",
  "libc",
+]
+
+[[package]]
+name = "eml_lir"
+version = "0.1.0"
+dependencies = [
+ "eml_extern",
+ "insta",
  "rustc-hash 2.1.4",
+]
+
+[[package]]
+name = "eml_native"
+version = "0.1.0"
+dependencies = [
+ "cranelift-codegen",
+ "cranelift-frontend",
+ "cranelift-module",
+ "eml_cabi",
+ "eml_extern",
+ "eml_heap",
+ "eml_lir",
+ "eml_runtime",
+ "rustc-hash 2.1.4",
+ "target-lexicon",
 ]
 
 [[package]]
@@ -714,6 +769,13 @@ name = "eml_prof"
 version = "0.1.0"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "eml_rtlib"
+version = "0.1.0"
+dependencies = [
+ "eml_runtime",
 ]
 
 [[package]]
@@ -725,7 +787,7 @@ dependencies = [
  "eml_gui",
  "eml_heap",
  "eml_io",
- "eml_native",
+ "eml_jit",
  "eml_prof",
  "eml_sched",
  "eml_steps",
@@ -776,8 +838,8 @@ dependencies = [
  "eml_heap",
  "eml_hir",
  "eml_io",
+ "eml_jit",
  "eml_lir",
- "eml_native",
  "eml_prof",
  "eml_runtime",
  "eml_sched",
@@ -1191,6 +1253,18 @@ dependencies = [
  "bitflags 2.13.2",
  "objc2",
  "objc2-core-foundation",
+]
+
+[[package]]
+name = "object"
+version = "0.40.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dd229a0361b9d0d4396176e02d65897f487eebeab7caa6d443855ee152ca0b9c"
+dependencies = [
+ "crc32fast",
+ "hashbrown 0.17.2",
+ "indexmap",
+ "memchr",
 ]
 
 [[package]]

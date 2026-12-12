@@ -28,21 +28,22 @@ eml を実装するエージェントとプログラマのための文書群で�
 | [spec/tasks.md](spec/tasks.md) | 規範 | タスク: 範囲 (用語)、`Async`のタスク (核と実行系、セルと登録表、操作の記録、待ちの2種類、命令、時間の待ち、channel、終わり、取り消しの届け方) |
 | [spec/scheduler.md](spec/scheduler.md) | 規範 | スケジューラ: 範囲 (用語)、もの、workerのループ、`par`のforkとjoin (子の`evv`、子の誤り、`compute`の仕事)、runの手順、誤り、止めること、終わり、上限と割り込み、`RunStats`、lockの順位、フック、証明すること、信頼の一覧 |
 | [spec/native.md](spec/native.md) | 規範 | ネイティブの実行系: 範囲 (用語)、エントリ (エントリのABI、記述子の表、包みの本体、失敗の手順、ヒープのエントリ、`eml_enter`、`eml_fatal`、対象)、`Image`、実行の始めと終わり、止める手順、関数の形、巻き戻しの地点、出どころの表、安全点、タスクの上限、externの失敗、行の下ろし方、タスク、メインのworker、GUIのPark、`par`、エフェクト、Cの関数の呼び出し (橋渡しの関数、ライブラリと記号、`blocking`の呼び出し、`--link`、`--load-only`)、RC、値と定数、データ、関数の値、検査モード |
+| [spec/build.md](spec/build.md) | 規範 | `eml build`: コマンド、プロファイルと変種、リンクの引数、利用者のライブラリ、実行系のディレクトリ、manifest、リンカ、通知のコピー、誤りと終了コード |
 | [spec/profile.md](spec/profile.md) | 規範 | プロファイラ: 目的と範囲、登録の表、ハンドラ、鎖のたどり方、samplerのスレッド、workerの状態、ファイル、読み込みの記録、コマンド、数え方、道具の表示、制限、割り込まれる呼び出し、信頼の一覧 |
 | [spec/diagnostics.md](spec/diagnostics.md) | 規範 | 診断のデータ構造、診断の順、番号の範囲と各番号の意味、連鎖する診断の抑止、他の言語の書き方へのヒント |
 | [spec/examples.md](spec/examples.md) | 説明 | 本番の構文で書いたプログラム例。実装していない構文を含む |
 | **implementation/** | 手引き | どう作るか、今どこまでできているか |
 | [implementation/architecture.md](implementation/architecture.md) | 手引き | プログラム全体の構成と採らなかった形、crate の構成、各段階の規律、エラー回復、各 crate の内部、CLI と lib API、translate の組み立て、継続と evidence、構文解析と名前解決の回復、リポジトリ、ソースファイルと位置、外部 crate |
-| [implementation/testing.md](implementation/testing.md) | 手引き | テスト戦略、テストの変更の運用、テストの置き場所、`eml_heap`の検証 (Verus、単体テスト、期待値の表、Miri)、`eml_steps`の検証、`eml_io`の検証 (`unsafe`の一覧、核のMiri、AddressSanitizer、ThreadSanitizer)、`eml_native`の検証、`eml_runtime`の検証、`eml_sched`のテスト、`eml_prof`の検証、UIテスト (モード、workerとseed、数)、LIRとCore IRのテキストの形、文書の引用の検査、REPLのセッションのテスト、CLIのテスト、OSごとのテスト、性能のテスト、featureの組み合わせ、CI、よく使うコマンド |
+| [implementation/testing.md](implementation/testing.md) | 手引き | テスト戦略、テストの変更の運用、テストの置き場所、`eml_heap`の検証 (Verus、単体テスト、期待値の表、Miri)、`eml_steps`の検証、`eml_io`の検証 (`unsafe`の一覧、核のMiri、AddressSanitizer、ThreadSanitizer)、ネイティブのコードの検証、`eml_runtime`の検証、`eml_sched`のテスト、`eml_prof`の検証、UIテスト (モード、workerとseed、数)、LIRとCore IRのテキストの形、文書の引用の検査、REPLのセッションのテスト、CLIのテスト、OSごとのテスト、性能のテスト、featureの組み合わせ、CI、よく使うコマンド |
 | [implementation/status.md](implementation/status.md) | 手引き | 今の言語の範囲 (実装したもの、まだないもの)、既知の制限 |
-| [implementation/distribution.md](implementation/distribution.md) | 手引き | 動かすのに要るもの (OSごと)、組むのに要るもの、Qtを配る規則 (通知と全文、配る側の3つの場合)、Windows App SDKのruntimeとbootstrap、macOSの署名と公証、AOTの出力の規則、他者のクレートのライセンス |
+| [implementation/distribution.md](implementation/distribution.md) | 手引き | 動かすのに要るもの (OSごと)、組むのに要るもの、Qtを配る規則 (通知と全文、配る側の3つの場合)、Windows App SDKのruntimeとbootstrap、macOSの署名と公証、AOTの出力の規則、配布物の配置、リリース、他者のクレートのライセンス |
 | [implementation/profiling.md](implementation/profiling.md) | 手引き | プロファイラの使い方: プロファイル用の`eml`、記録する、読む (見出し、特別な行)、費用、限り、手で確かめること |
 | [implementation/benchmarks.md](implementation/benchmarks.md) | 手引き | 基準のプログラム、回数のテスト、測り方、今の数値、ネットワークの計測、所見 |
 | [implementation/diagnostics.md](implementation/diagnostics.md) | 手引き | 番号ごとの診断が指す場所、help と fix の文言と付ける条件、型エラー・線形性・網羅性の診断の表示 |
 | **future/** | 将来の設計 | まだ実装しない方針 |
 | [future/roadmap.md](future/roadmap.md) | 将来の設計 | 最終の目標、段の進め方と閉じる手順、段の列、その後の項目 |
 | [future/async.md](future/async.md) | 将来の設計 | 非同期の設計 (`Async` のタスクとスコープ、取り消し、時間、チャネル、I/O の driver、ネットワークとシグナル、TLS と HTTP) |
-| [future/native.md](future/native.md) | 将来の設計 | ネイティブ化の設計 (Craneliftのコード生成、呼び出し規約、中断と実行時エラー、安全点、生の要素の配列、AOTと配布 (ビルドのプロファイル)) |
+| [future/native.md](future/native.md) | 将来の設計 | ネイティブ化の設計 (Craneliftのコード生成、呼び出し規約、中断と実行時エラー、安全点、生の要素の配列、AOTと配布 (プロファイルの考え方、使い回しの鍵、まだ作っていないもの)) |
 | [future/ffi.md](future/ffi.md) | 将来の設計 | FFIと拡張の設計 (`extern "C"`の設計の判断、`blocking`の呼び出し、拡張 (cfgの継ぎ目)、GUI (toolkitの設計と採らなかった案)) |
 | [future/multicore.md](future/multicore.md) | 将来の設計 | マルチコア対応の設計 (スレッドとworker、メインのworker、スケジューラ、共有の印方式のRC、`par`、継続の移動、止める手順) |
 | [future/stdlib.md](future/stdlib.md) | 将来の設計 | 標準ライブラリ spec への申し送り |
@@ -67,10 +68,13 @@ eml を実装するエージェントとプログラマのための文書群で�
 | `eml_sched` | [scheduler](spec/scheduler.md)、[tasks](spec/tasks.md)。crateの中は[architecture](implementation/architecture.md)の「`eml_sched`の内部」 |
 | `eml_steps` | [scheduler](spec/scheduler.md)。crateの中は[architecture](implementation/architecture.md)の「`eml_steps`の内部」、検証は[testing](implementation/testing.md)の「`eml_steps`の検証」 |
 | `eml_io` | [io](spec/io.md)、[scheduler](spec/scheduler.md)の「シグナルと監視のスレッド」と「上限と割り込み」 |
-| `eml_cabi`、`eml_clink`、`eml_native` | [native](spec/native.md)の「Cの関数の呼び出し」、[native](spec/native.md)の「関数の形」から「検査モード」まで、[lir](spec/lir.md)。crateの中は[architecture](implementation/architecture.md)の「`eml_native`の内部」 |
+| `eml_cabi`、`eml_clink`、`eml_native`、`eml_jit` | [native](spec/native.md)の「Cの関数の呼び出し」、[native](spec/native.md)の「関数の形」から「検査モード」まで、[lir](spec/lir.md)。crateの中は[architecture](implementation/architecture.md)の「`eml_native`の内部」と「`eml_jit`の内部」 |
+| `eml_aot` | [native](spec/native.md)の「AOTのobject」と「アプリの始まり」。crateの中は[architecture](implementation/architecture.md)の「`eml_aot`の内部」 |
+| `eml_rtlib` | [native](spec/native.md)の「アプリの始まり」と「実行系のライブラリ」。組み方は[distribution](implementation/distribution.md)の「配布物の配置」 |
+| `eml_cli`の`build` | [build](spec/build.md)、[native](spec/native.md)の「実行系のライブラリ」 |
 | `eml_runtime` | [native](spec/native.md)、[tasks](spec/tasks.md)、[stdlib](spec/stdlib.md)の「externの境界」。crateの中は[architecture](implementation/architecture.md)の「`eml_runtime`の内部」 |
-| `eml_tls` | [stdlib](spec/stdlib.md) の「`Std.Tls`」。crate の中は [architecture](implementation/architecture.md) の「`eml_tls` の内部」 |
-| `eml_gui` | [stdlib](spec/stdlib.md) の「`Std.Gui`」。crate の中は [architecture](implementation/architecture.md) の「`eml_gui`の内部」。配布とライセンスは [distribution](implementation/distribution.md) |
+| `eml_tls` | [stdlib](spec/stdlib.md)の「`Std.Tls`」。crateの中は[architecture](implementation/architecture.md)の「`eml_tls`の内部」 |
+| `eml_gui` | [stdlib](spec/stdlib.md)の「`Std.Gui`」。crateの中は[architecture](implementation/architecture.md)の「`eml_gui`の内部」。配布とライセンスは[distribution](implementation/distribution.md) |
 | `eml_prof` | [profile](spec/profile.md)。crateの中は[architecture](implementation/architecture.md)の「`eml_prof`の内部」、検証は[testing](implementation/testing.md)の「`eml_prof`の検証」、使い方は[profiling](implementation/profiling.md) |
 | 診断を出すすべての段階 | diagnostics |
 

@@ -1,0 +1,7 @@
+# 前の入力の束縛に残した閉包は、後の入力でも`compute`の仕事を出せる。後の入力のプログラムは`fork_job`を持たないが、
+# 読み込みはセッションが前に要した仕事の入る所を書く (docs/spec/native.mdの「`Image`」)
+> import Async (Async)
+> let c : Unit -> <IO, Panic, Async> Int = fn () -> Async.compute (fn () -> 40 + 2)
+> c ()
+> let k : Int = 3
+> c ()

@@ -2,7 +2,7 @@
 
 位置づけ: 将来の設計。
 
-LIRからCraneliftでネイティブのコードを出す設計をまとめる。JITは`eml run`として動き、実装したものは[ネイティブの実行系](../spec/native.md)が定める。AOTと配布は実装していない。ネイティブのコードは唯一の実行系で、検査モード、タスク、`par`を持ち、どのプログラムも動かす。REPLもネイティブのコードで動く ([ネイティブの実行系](../spec/native.md)の「セッション」)。複数のコアで動かす仕組み (worker、スケジューラ、スレッドをまたぐRC)は[マルチコア対応の設計](multicore.md)にあり、この文書はそのうちネイティブのコードに関わる所だけを書く。
+LIRからCraneliftでネイティブのコードを出す設計をまとめる。JITは`eml run`として動き、実装したものは[ネイティブの実行系](../spec/native.md)が定める。AOTは`eml build`として動き、[ビルド](../spec/build.md)が定める。ネイティブのコードは唯一の実行系で、検査モード、タスク、`par`を持ち、どのプログラムも動かす。REPLもネイティブのコードで動く ([ネイティブの実行系](../spec/native.md)の「セッション」)。複数のコアで動かす仕組み (worker、スケジューラ、スレッドをまたぐRC)は[マルチコア対応の設計](multicore.md)にあり、この文書はそのうちネイティブのコードに関わる所だけを書く。
 
 ## 目的と範囲
 
@@ -17,7 +17,7 @@ LIRからCraneliftでネイティブのコードを出す設計をまとめる�
 
 | # | 領域 | 決定 |
 |---|---|---|
-| 1 | コード生成器 | コード生成器は1つで、開いた後のLIRをCLIFにするcrate `eml_native`である。JIT (`eml run`とREPL。`cranelift-jit`) とAOT (`eml build`。`cranelift-object`) の両方が、同じCLIFと同じ実行系のエントリを使う。出すコードが呼ぶ実行系のエントリ、エントリのstub、runの駆動はcrate `eml_runtime`に置く。`eml_runtime`はCraneliftに依存せず、実行系の静的ライブラリ (成果物のcrate `eml_rtlib`が組む) はそこから作る。実行の方式によらない共有の層はcrate `eml_sched`で、externの行の本体はcrate `eml_runtime`が持つ。依存の辺は`eml_native` → `eml_runtime` → `eml_sched` → `eml_heap`で、`eml_native`はほかに`eml_lir`と、定数を読むためだけに`eml_heap`にも依存する。FFIの橋渡しの関数とCのライブラリの解決はcrate `eml_clink`が持ち、libloadingに依存するのは`eml_clink`だけである。`eml_native`は、Cの関数のシグネチャを作る`c_signature`を使うために`eml_clink`に依存し、ほかに`eml_extern`、`eml_cabi`、Craneliftにも依存する ([コンパイラの構成](../implementation/architecture.md)の「crateの依存関係」) |
+| 1 | コード生成器 | コード生成器は1つで、開いた後のLIRをCLIFにするcrate `eml_native`である。JIT (`eml run`とREPL。crate `eml_jit`が`cranelift-jit`で動かす) とAOT (`eml build`。`cranelift-object`) の両方が、同じCLIFと同じ実行系のエントリを使う。出すコードが呼ぶ実行系のエントリ、エントリのstub、runの駆動はcrate `eml_runtime`に置く。`eml_runtime`はCraneliftに依存せず、実行系の静的ライブラリ (成果物のcrate `eml_rtlib`が組む) はそこから作る。実行の方式によらない共有の層はcrate `eml_sched`で、externの行の本体はcrate `eml_runtime`が持つ。依存の辺は`eml_native` → `eml_runtime` → `eml_sched` → `eml_heap`で、`eml_native`はほかに`eml_lir`と、定数を読むためだけに`eml_heap`にも依存する。FFIの橋渡しの関数とCの関数のシグネチャ (`c_signature`) は`eml_native`が作り、Cのライブラリの解決はcrate `eml_clink`が持つ。libloadingに依存するのは`eml_clink`だけである。`eml_native`は`eml_clink`に依存せず、ほかに`eml_extern`、`eml_cabi`、Craneliftに依存する ([コンパイラの構成](../implementation/architecture.md)の「crateの依存関係」) |
 | 2 | コンパイルの単位 | プログラム全体 (利用者のモジュールと、届くstd) を、Core IRの最適化の後で一度にコンパイルする。`eml run`は始めに、REPLは入力の境目ごとに、その入力が足す関数をコンパイルする。どちらもworkerが動いていない間に行う。関数ごとに遅れてコンパイルするstubは置かない |
 | 3 | 検査モード | ネイティブは`eml_heap`を速いモードと検査モードの両方で具体化する。検査モードの下ろし方は、速いモードの下ろし方と同じインラインの命令の列を出し、その前に、`eml_heap`で検証したその操作の監査のエントリの呼び出しを置く。ネイティブのコードはどのプログラムも動かし、何も断らない |
 | 4 | 呼び出し規約 | eml の中の呼び出しは Cranelift の `tail` 規約で、末尾呼び出しは `return_call` と `return_call_indirect` である。extern と C の関数は OS の既定の規約で、`tail` のコードから普通の `call` で呼ぶ |
@@ -26,7 +26,7 @@ LIRからCraneliftでネイティブのコードを出す設計をまとめる�
 | 7 | 実行時エラー | 評価全体を止める誤りは、自前の setjmp と longjmp の組 (`eml_enter` と `eml_fatal`) でエントリまで切る。後始末はしない。extern の失敗は `Ctx.fault` で返す |
 | 8 | 安全点 | 関数のエントリで、止めるビットとスタックの限度を確かめる。ループの後ろ向きの辺ができたら、そこでも確かめる。ネイティブのタスクは`Async`の操作でだけ切り替わる |
 | 9 | スタック | emlのコードを動かすスレッドは、スタックを明示して予約する。workerのスレッドは1 GiBの仮想の予約で、それを変える`--stack-size`を出すかは利用者が決める ([ロードマップ](roadmap.md)の「ネイティブ化」)。AOTのバイナリでは、メインのworkerはプロセスのメインスレッドのOSの既定のスタックで動く。`eml run`のメインのworkerも、AOTのバイナリと同じくプロセスの最初のスレッドで動く ([ネイティブの実行系](../spec/native.md)の「メインのworker」)。スタックの限度は、硬い限度`hard` (workerでもメインのworkerでも`base + 2 MiB`) と、`real = hard + LIMIT_HEADROOM_BYTES`の2つである。Windowsでは、`eml`とAOTのバイナリがそのスタックに8 MiBを予約する (`/STACK:8388608`) |
-| 10 | 使い回しの鍵 | ネイティブのコードを使い回す単位は関数1つで、鍵は名前と、開いた後の LIR と、それが指す形と配置の中身のハッシュである |
+| 10 | 使い回しの鍵 | ネイティブのコードを使い回す単位は関数1つで、鍵は`eml_runtime::abi::ID`、対象の表の行とそのISAの機能、名前、開いた後のLIRとそれが指す形と配置の中身のハッシュである |
 | 11 | 生の要素の配列 | `UnboxedArray a` と `MutUnboxedArray a` の要素の読み書きは、呼び出しにせず展開する |
 
 ## IR の層
@@ -37,14 +37,14 @@ LIRからCraneliftでネイティブのコードを出す設計をまとめる�
 
 ## 呼び出し規約とエントリ
 
-- 開いた後のLIRは構造体を葉の変数の並びとして持ち ([LIR](../spec/lir.md) の「開く」)、葉はそのままCraneliftの値になる。葉はどれも8バイトで、`float`の葉は浮動小数のレジスタに、ほかは整数のレジスタに載る。複数の値の戻りはemlの中の規約で、externやCの境目を越えない。結果がレジスタに収まらなければ、バックエンドが呼ぶ側の用意した領域で返す。スタックで渡す引数が呼び出し元より多い関数への`return_call`も、`tail`の規約で出せる。コード生成は5つのターゲット (`aarch64-apple-darwin`、`x86_64-unknown-linux-gnu`、`aarch64-unknown-linux-gnu`、`x86_64-pc-windows-msvc`、`aarch64-pc-windows-msvc`) で確かめてある。実行 (末尾呼び出し、複数の値の戻り、`return_call_indirect`、エントリのstub) は、CIの4つの対象 (macOS、x86_64とaarch64のLinux、x86_64のWindows) で`eml_native`と`eml_runtime`のテストが確かめる ([テスト戦略](../implementation/testing.md)の「`eml_native` の検証」と「`eml_runtime`の検証」)
+- 開いた後のLIRは構造体を葉の変数の並びとして持ち ([LIR](../spec/lir.md) の「開く」)、葉はそのままCraneliftの値になる。葉はどれも8バイトで、`float`の葉は浮動小数のレジスタに、ほかは整数のレジスタに載る。複数の値の戻りはemlの中の規約で、externやCの境目を越えない。結果がレジスタに収まらなければ、バックエンドが呼ぶ側の用意した領域で返す。スタックで渡す引数が呼び出し元より多い関数への`return_call`も、`tail`の規約で出せる。コード生成は5つのターゲット (`aarch64-apple-darwin`、`x86_64-unknown-linux-gnu`、`aarch64-unknown-linux-gnu`、`x86_64-pc-windows-msvc`、`aarch64-pc-windows-msvc`) で確かめてある。実行 (末尾呼び出し、複数の値の戻り、`return_call_indirect`、エントリのstub) は、CIの4つの対象 (macOS、x86_64とaarch64のLinux、x86_64のWindows) で`eml_native`と`eml_runtime`のテストが確かめる ([テスト戦略](../implementation/testing.md)の「ネイティブのコードの検証」と「`eml_runtime`の検証」)
 - 末尾の位置の呼び出しは、結果の Repr が呼び出し元の結果と互換なときだけ末尾呼び出しになる ([LIR](../spec/lir.md) の「末尾の位置の呼び出し」)。結果を変えるフレームがないので、Cranelift の `return_call` をそのまま使える。`return_call` は両側に末尾呼び出しのできる規約を要るので、eml の中は `tail` にする。1つの関数の中で `tail` の呼び出しと OS の既定の規約 (`system_v`、`apple_aarch64`、`windows_fastcall`) の呼び出しは並べられる。C の関数に `tail` の関数のポインタは渡さない
 - 関数のABIは開いた後の引数と`rets`と`split`で決まり、関数の値の捕まえた値より後ろの引数と結果はいつも一様な語である ([LIR](../spec/lir.md)の「関数のABI」)。`apply`は引数の数だけを比べ、実行時にReprを変えない ([ネイティブの実行系](../spec/native.md)の「関数の値」)。そのため、シグネチャごとのエントリや変換の遅い道は要らない。ネイティブの関数のエントリは、関数と、クロージャの捕まえた値の数kの組で決まり、プログラムに現れる組にだけ作る。kでエントリが分かれるのは、クロージャから入るときに、捕まえた値をReprごとに読んで引数に置くためである ([オブジェクトモデル](../spec/object-model.md)の「クロージャ」)。部分適用は、kごとのエントリを作らずに、汎用の部分適用の物体を作る。その物体は引数を1つずつ持ち、`m`個の引数への部分適用はその鎖になる。引数が余る適用は、最後の引数を剥がして入れ子にする ([ネイティブの実行系](../spec/native.md)の「関数の値」)
 - 貸された引数は、自分の参照を持たないただの語である ([LIR](../spec/lir.md)の「関数の ABI」)。呼ぶ側は、呼ばれる側の末尾呼び出しを通る間も含め、呼び出しが戻るまで物体を生かし、変えずにおく。呼ばれる側はそれを放さず、その場で書き換えもしない。そのため、ネイティブのコードは、借りた`String`と`Bytes`の中身の先頭と長さを、関数の実行ごとに1回読み、ループの外へ巻き上げられる。`apply`、節、ランタイムから入る関数は貸された引数を持たないので、関数とkの組のエントリはいつも所有した語を渡す
 - 関数の値の呼び出し規約では、次の案を採らない。実行時にReprを変える規約にしてフレームの合成をCraneliftに任せる案は、複雑さが残る。すべての関数の値を薄い包みにする案は、末尾呼び出しの保証を失い、末尾呼び出しの長いループが深さの上限の`DepthLimit`に届く。値として使うすべての関数に`$uniform`を作る案は、値として生まれる関数の一様さを複製で作り直すことになる。結果の変換の種類ごとに変種を作る案は、呼ぶ場所のシグネチャごとに変種が要り、合成の問題が戻る。すべての関数の結果を一様にする案は、`Float`を返すたびに確保する
 - Rustからemlに入るエントリは`eml_enter(ctx, thunk, entry, argv)`で、0か、致命的な誤りの符号とsiteを返す。ISAとABIごとにasmのstubを1つ置き (AAPCS64、x86_64のSysV、x86_64のWin64の3つ)、3つとも揃えておく。stubは、SP、FP、呼ばれる側が保存するレジスタを自分のフレームの中の`JmpBuf`に保存し、それを`Ctx`の`jmp`からつなぐ。`JmpBuf`は1つ前のものとつながり、エントリは入れ子にできる。stubは標準のフレームレコードを作ってから、Craneliftが作る既定の呼び出し規約のthunkを呼ぶ。thunkは`argv`から引数を読み、`tail`の関数 (関数とkの組のエントリ) を呼び、結果を`argv`に書く。stubが`tail`のコードを直接呼ばないのは、Craneliftの`tail`の規約が引数に別のレジスタを割り当て、すべてのレジスタを壊すためである。OSとCRTのsetjmpは使わないので、WindowsのSEHはこのフレームを見ない
 - stubが保存するレジスタは、SysVのx86_64ではrbx、rbp、r12〜r15、Win64ではそれにrdi、rsi、xmm6〜xmm15を足したもの、AAPCS64ではx19〜x28、x29、x30、d8〜d15である。足りないと、致命的な誤りの後にRustの局所変数がおかしくなる。`crates/eml_runtime/tests`のstubのテストが、CIの4つの対象 (macOSとLinux aarch64のAAPCS64、Linux x86_64のSysV、WindowsのWin64) で、致命的な誤りの後も呼ばれる側が保存する整数と浮動小数のレジスタが保たれることを確かめる
-- `eml_run_pending(ctx) -> Progress`は、toolkitのコールバックから入る、メインのworkerの繰り返しのエントリである。受け箱を取り、走れるエントリに1つずつ`eml_enter`で入り、メインのworkerをまた眠らせて、`Wait(timeout)`か`Stopping`を返す。`Park`の待ちの外で呼ばれれば`Busy`を返す。自分のフレームより先へlongjmpも巻き戻しもしない。エントリの中の致命的な誤りは`eml_enter`の符号で戻り、`Stopping`になる。Cの記号`eml_run_pending`は、最初のCの呼び手とともに`native-aot`で入る。それまでは、メインのworkerの繰り返しはRustの関数である
+- `eml_run_pending(ctx) -> Progress`は、toolkitのコールバックから入る、メインのworkerの繰り返しのエントリである。受け箱を取り、走れるエントリに1つずつ`eml_enter`で入り、メインのworkerをまた眠らせて、`Wait(timeout)`か`Stopping`を返す。`Park`の待ちの外で呼ばれれば`Busy`を返す。自分のフレームより先へlongjmpも巻き戻しもしない。エントリの中の致命的な誤りは`eml_enter`の符号で戻り、`Stopping`になる。アプリのCの`main`もGUIの`Park`もRustなので、Cの呼び手はまだない。メインのworkerの繰り返しはRustの関数で、Cの記号`eml_run_pending`は、最初のCの呼び手とともに入る
 
 ## 中断と実行時エラー
 
@@ -99,50 +99,32 @@ LIRからCraneliftでネイティブのコードを出す設計をまとめる�
 
 ## AOT と配布
 
-- `eml build` は `cranelift-object` で object を書き、システムのリンカを呼ぶ。リンカは rustc と同じやり方で探す (Unix では `cc`、Windows では Visual Studio の `link.exe`、あれば `lld-link`)。モジュールの `link` の指示は `-l` と `-framework` にして渡す。利用者のマシンに rustc も cargo も要らない
-- emlの配布物 (Nixのパッケージと、リリースのtarball) は、実行系の静的ライブラリを、emlのビルドのときに固定したtoolchainで作って同梱する。作るのは成果物のcrate `eml_rtlib`で、`eml_runtime`から (`eml_sched`、`eml_io`、`eml_heap`を含めて)、互いに独立したfeature `tls`と`gui`で4つの変種 (`base`、`tls`、`gui`、`tls+gui`) を組む。どの変種も2つの構成、既定の構成とプロファイル用の構成 (`--config .cargo/prof.toml`) で組み、配布は両方を同梱する。既定の構成はsamplerを持たず、アプリがリンクするのはこちらである。プロファイル用の変種は、既定の双子にsamplerのcrateとフレームポインタを足したものである。その通知のファイルは、ほかの変種と同じく検査する (プロファイル用の構成はworkspaceのcrateを1つ足す。第三者のcrateを足すかは、その段で生成した通知から読む)。どの変種も実行系とエントリのstubをまとめる。`tls`の変種は`eml_tls`と`Std.Tls`の腕を、`gui`の変種はtoolkitの行の腕、`Park`の繋ぎ、runの外の待ちの印とゲートと回収の処理、`eml_gui`、shimのobjectを加える。ライブラリは自分のプロファイル (ライブラリの中のLTO、`panic = "unwind"`) で組む。AOTのプログラムにリンクするRustの静的ライブラリは、いつもちょうど1つである。1つのリンクに複数のRustの静的ライブラリを入れると衝突するためである (personalityの記号の直しが入るrustcは、固定した版より後である)
-- `eml build`はビルドのプロファイル`--profile console|gui`を取り、既定は`console`である。プロファイルは、リンクする変種の`gui`の軸を決める。Windowsのsubsystemや後のバンドルは、プログラムの事実でなく作者の選択だからである。`tls`の軸は、モジュールのグラフに`Std.Tls`が (直接か`Std.Http`を通して) あるかで決まる。`Std.Tls`のないプログラムはTlsのコードを動かさないので、外して変わるのは大きさとライセンスだけである
+`eml build`は実装してある。コマンド、プロファイルと変種、リンクの引数、実行系のディレクトリとmanifestは[ビルド](../spec/build.md)が定める。objectの形、アプリの始まり、実行系のライブラリは、[ネイティブの実行系](../spec/native.md)の「AOTのobject」「アプリの始まり」「実行系のライブラリ」が定める。動かす機械に要るもの、Cのruntimeの結び方、通知、配布物の配置とリリースは[配布とGUIの前提](../implementation/distribution.md)にある。ここには、その設計の考え方と、まだ作っていないものを書く。
 
-  | | `console` (既定) | `gui` |
-  |---|---|---|
-  | 実行系の静的ライブラリ | `base`の変種 (`Std.Tls`があれば`tls`) | `gui`の変種 (`Std.Tls`があれば`tls+gui`) |
-  | `Std.Gui`をimportするプログラム | 組むと誤り: `` `Std.Gui` needs the gui profile (eml build --profile gui) `` | 組める |
-  | Windows | `/SUBSYSTEM:CONSOLE` | `/SUBSYSTEM:WINDOWS`と`/ENTRY:mainCRTStartup`。エントリは`main`のままで、コンソールのウィンドウは出ない |
-  | macOS | 裸の実行ファイル | 裸の実行ファイル (`.app`のバンドルは、後でこのプロファイルの選択肢にする) |
-  | Linux | – | Qt 6に動的にリンクする |
-
-- `Std.Gui`の確かめは、`eml build`がリンクの前に報告するモジュールの依存の事実である。`--link`の失敗と同じく終了コード2の機械の事実の誤りで、ソースの診断ではない。プログラムは妥当なemlで、`eml run`は動かすからである。`Std.Gui`を`console`で許してGUIの実行系をつなぐ形は、プロファイルが`gui`の軸を決めなくなるので採らない。`console`で組めて実行のときに失敗する形は、動かないビルドを成功させるので採らない
-- プロファイルはリンクの形に名前を付けるだけで、プログラムの意味を変えない。後のプラグインは自分のコードを`gui`の変種に足すか新しいプロファイルになり、後から足すライブラリにはならない。`eml run`はプロファイルを持たず、`--gui native|stub`とfeature `gui-native`はプロファイルと関わらない
-- Cのruntimeとプラットフォームのライブラリは、既定で動的にリンクする。LinuxではglibcとQt 6、それに`gui`のプロファイルのQtのshimのためだけの`libstdc++`、macOSでは`libSystem`、`libobjc`、AppKit、Foundation、WindowsではUCRTと`vcruntime140.dll`である。Windowsは動的なCRTを使うので、出力を動かすにはVisual C++の再頒布可能パッケージが要る。静的なCRT (`+crt-static`) にしてこの前提をなくすかは、`native-aot`の段で決める。Windows App SDKはリンクの時に名指さず、実行のときにbootstrapで探す。システムのDLLは`raw-dylib`でimportする。実行系の静的ライブラリの4つの変種と最後のリンクは、同じCRTの設定を使う
-- `gui`の変種は下限の版に対して組み、その版を記録する。Qt 6.2のヘッダ、glibc 2.35、libstdc++ 12で、Ubuntu 22.04にあたる。`eml build`は、Qtがそれより古いhostを断る (機械の事実の誤りで、診断ではない)。shimはemlのビルドのときに組むので、利用者のマシンにC++のコンパイラもQtの開発用のファイルも要らない
-- リンクに渡すもの: Linuxでは`cc`、`-lstdc++`、版を持つsonameのQt (pkg-configを優先する)。Windowsでは`link.exe`か`lld-link`で、SDKのimport libraryは使わない。macOSではXcodeのCommand Line Toolsと`-framework AppKit -framework Foundation`
-- emlは変種ごとに通知のファイルを1つ、静的ライブラリと並べて配り、`eml build`はリンクした変種のものを`THIRD-PARTY-LICENSES-runtime.md`として出力の隣にコピーする。ファイルは3つの部分からなる。その変種のcrate (`eml_rtlib`をその変種のfeatureでcargo-aboutにかけたもの)、Rustの標準ライブラリとそれが取り込むcrate、`gui`の変種ではGPL-3.0とLGPL-3.0を含むシステムのライブラリの節である。出力を配り直すときは、このファイルも要る ([配布とGUIの前提](../implementation/distribution.md)の「AOTの出力」)
-- `gui`のプロファイルのWindowsのプログラムはコンソールを持たない。そこでは、`Std.Stdout`と`Std.Stderr`への書き込みは捨て、`Std.Stdin`の読みは入力の終わりを見る。IOの失敗にはしない
-- WindowsではGUIのbackendは、プロセスの入口が`eml_gui::claim_first_thread`で記録したスレッドでだけ開く。AppKitとQtは、プロセスの最初のスレッドかをOSに問う ([コンパイラの構成](../implementation/architecture.md)の「`eml_gui`の内部」)。Cの`main`を持つAOTのバイナリは、入口の最初で`claim_first_thread`を呼べば開ける
-- 展開の情報は正しさに要らない (中断も致命的な誤りも使わない)。`cranelift-object` が出せる所ではデバッガのためだけに出す
-- 使い回しの鍵は、名前と、開いた後の LIR と、それが指す形と配置の中身のハッシュにする。関数の値の ABI は一様で、直接呼ぶ関数の ABI はその名前で決まるので、呼ぶ関数のシグネチャは鍵に入れなくてよい。鍵は今決め、使い回しの仕組みは後で作る
-- 定数の静的なデータは、凍結した領域と同じ約束 (rc 0、書き込まない、検査ビルドでは前置きを持つ) に乗る ([オブジェクトモデル](../spec/object-model.md) の「凍結した領域」)。検査モードの範囲の確かめのようにページの頭を読む道は、起動時に `freeze` で定数を作る形を既定にする。静的なデータに容量を持たせる形は、起動時の `freeze` が測定で重いときの代案にする
-- AOTの`main()`は、`Control` (N+1語) を作り、スタックを予約してworker 0を作り、メインのworkerの繰り返しを動かし、worker 0をjoinし、ヒープを畳み込んで終了コードを返す。`Park`は、`console`のプロファイルでは既定の`Park`、`gui`のプロファイルではGUIの`Park`である
+- プロファイルはリンクの形に名前を付けるだけで、プログラムの意味を変えない。objectはどちらのプロファイルでも同じである ([ビルド](../spec/build.md)の「プロファイルと変種」)。後のプラグインは自分のコードを`gui`の変種に足すか新しいプロファイルになり、後から足すライブラリにはならない。`eml run`はプロファイルを持たず、`--gui native|stub`とfeature `gui-native`はプロファイルと関わらない
+- macOSの`.app`のバンドル、Windowsのアイコンと版とmanifestのリソース、Linuxの`.desktop`のファイルは、後で`gui`のプロファイルの選択肢にする ([ロードマップ](roadmap.md)の「GUI」)
+- 巻き戻しの表は正しさに要らない (中断も致命的な誤りも使わない)。今のobjectは巻き戻しの表もデバッグの情報も持たない。後で、`cranelift-object`が出せる所で、デバッガのためだけに出す ([ロードマップ](roadmap.md)の「ネイティブ化」)
+- 使い回しの鍵は、`eml_runtime::abi::ID`、対象の表の行とそのISAの機能、関数の名前、開いた後のLIRとそれが指す形と配置の中身のハッシュにする。コードは、プログラム全体の表の添字を含まない。関数の値のABIは一様で、直接呼ぶ関数のABIはその名前で決まるので、呼ぶ関数のシグネチャは鍵に入れなくてよい。鍵は今決め、使い回しの仕組みは後で作る。AOTのobjectを使い回すときに変えるリンクの形は、[ロードマップ](roadmap.md)の「ネイティブ化」の「ネイティブのコードの使い回し」にある
+- アプリの定数は、始まりに作る。静的なデータにする形は、始まりの時間が測って重いときに考える ([ロードマップ](roadmap.md)の「ネイティブ化」)
 
 ## テスト
 
-ネイティブのコードのテストは、[テスト戦略](../implementation/testing.md)の「モード」、「`eml_native`の検証」、「`eml_runtime`の検証」にある。
+ネイティブのコードのテストは、[テスト戦略](../implementation/testing.md)の「モード」、「ネイティブのコードの検証」、「`eml_runtime`の検証」にある。
 
 ## 却下した案
 
-- Cranelift の `try_call` と、FP をたどる巻き戻し器で中断を伝える案: 試作では動いた。`tail` のフレームから投げ、handler のないフレームを飛ばし、2つ上のフレームの handler と、既定の規約のエントリの handler に着地した。しかし、例外の辺ではすべてのレジスタが壊れる扱いになり、呼び出しをまたいで生きる値を退避するので、中断しうる呼び出しの位置ごとの費用が旗の確かめより重かった。そのうえ、例外の表を取り出して AOT の object に再配置すること、巻き戻し器の始まりの stub、内部向けの crate への依存が要る。旗の確かめは位置ごとに安く、数は同じなので、`try_call` に戻る理由はない
-- 関数ごとに遅れてコンパイルする stub: 書き換えられる間接の呼び出しは直接の `return_call` を妨げ、複数の worker の下での書き換えには書き込みの手順が要る
-- Rust の `catch_unwind` や OS の巻き戻しで致命的な誤りを扱う案: Cranelift のフレームに展開の情報が要る。Windows の SEH には、Cranelift が出さない funclet が要る
-- CRT の `setjmp` と `longjmp`: MSVC の `longjmp` は飛ばすフレームの上で SEH の巻き戻しをし、そのフレームの展開の情報を要る。自前の組は要らない
-- Cranelift の `stack_limit` の大域の値: 分岐でなく trap になり、JIT のコードへ戻るシグナルの handler が要る
-- JIT だけにする案は配布できる成果物がなく、AOT だけにする案は REPL にリンカが要る
+- Craneliftの`try_call`と、FPをたどる巻き戻し器で中断を伝える案: 試作では動いた。`tail`のフレームから投げ、handlerのないフレームを飛ばし、2つ上のフレームのhandlerと、既定の規約のエントリのhandlerに着地した。しかし、例外の辺ではすべてのレジスタが壊れる扱いになり、呼び出しをまたいで生きる値を退避するので、中断しうる呼び出しの位置ごとの費用が旗の確かめより重かった。そのうえ、例外の表を取り出してAOTのobjectに再配置すること、巻き戻し器の始まりのstub、内部向けのcrateへの依存が要る。旗の確かめは位置ごとに安く、数は同じなので、`try_call`に戻る理由はない
+- 関数ごとに遅れてコンパイルするstub: 書き換えられる間接の呼び出しは直接の`return_call`を妨げ、複数のworkerの下での書き換えには書き込みの手順が要る
+- Rustの`catch_unwind`やOSの巻き戻しで致命的な誤りを扱う案: Craneliftのフレームに展開の情報が要る。WindowsのSEHには、Craneliftが出さないfuncletが要る
+- CRTの`setjmp`と`longjmp`: MSVCの`longjmp`は飛ばすフレームの上でSEHの巻き戻しをし、そのフレームの展開の情報を要る。自前の組は要らない
+- Craneliftの`stack_limit`の大域の値: 分岐でなくtrapになり、JITのコードへ戻るシグナルのhandlerが要る
+- JITだけにする案は配布できる成果物がなく、AOTだけにする案はREPLにリンカが要る
 
 ## 未決の論点と将来の拡張
 
-- `ctx` を固定のレジスタに置くか: 既定は明示した引数である
-- Windows でのビルドに `lld` を同梱するか: 既定は同梱しない。Visual Studio の Build Tools か、入れてある `lld-link` を求める
-- コンパイルの待ち時間: 上の「目的と範囲」のコンパイルの条件に届かないときの既定は、std のコンパイル済みの関数を処理系のビルドごとに使い回すことで、使い回しの鍵がこれを許す
-- worker 0のスタック: 大きいスタックのスレッドを作る形と、`main`を大きいスタックで実行し直す形がある。既定はスレッドを作る形である。ネイティブのバイナリでは、プロセスのメインスレッドがworker 0になることはない
+- `ctx`を固定のレジスタに置くか: 既定は明示した引数である
+- Windowsでのビルドに`lld`を同梱するか: 既定は同梱しない。Visual StudioのBuild Toolsか、入れてある`lld-link`を求める
+- コンパイルの待ち時間: 上の「目的と範囲」のコンパイルの条件に届かないときの既定は、stdのコンパイル済みの関数を処理系のビルドごとに使い回すことで、使い回しの鍵がこれを許す
+- worker 0のスタック: 1 GiBを予約したスレッドを作る形をとり、`main`を大きいスタックで実行し直す形はとらない。`eml run`と組んだアプリのどちらでも、プロセスの最初のスレッドはメインのworkerで、worker 0にはならない ([ネイティブの実行系](../spec/native.md)の「スレッドとスタック」)
 - Windowsでの`return_call`と`tail`の実行は、CIの4つの対象で流すABIのテストで確かめてある。見直す条件: Windowsだけの不具合が見つかったときは、Unixだけで`tail`を使い、Windowsでは自分への末尾呼び出しをtrampolineで行う (コードは悪くなるが、意味は同じ)。それもできなければ、Windowsではネイティブで動かさない
-- `cranelift-object` が3つのターゲット (Mach-O、ELF、COFF) でシステムのリンカの受け付ける object を出すことも、まだ試していない。出せないターゲットは直るまで JIT だけにする
 - 範囲の確かめを消す最適化: 範囲の確かめが測って目立つときに考える

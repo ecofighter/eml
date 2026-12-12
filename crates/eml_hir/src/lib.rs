@@ -136,4 +136,5 @@ pub mod codes {
     pub const ABSTRACT_MEMBER: ErrorCode = ErrorCode(1058);
     pub const INVALID_EXTERN_C: ErrorCode = ErrorCode(1059);
     pub const INVALID_LINK: ErrorCode = ErrorCode(1060);
+    pub const INVALID_C_SYMBOL: ErrorCode = ErrorCode(1061);
 }

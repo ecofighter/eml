@@ -19,7 +19,7 @@ pub(super) const IDLE: u8 = 1;
 const PROGRAM: &str = "\
 import List
 
-extern \"C\" symbol \"eml_fixture_spin\" spin_in_c : Int -> <IO> Int
+extern \"C\" symbol \"fixture_spin\" spin_in_c : Int -> <IO> Int
 
 fib : Int -> <Panic> Int
 fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)

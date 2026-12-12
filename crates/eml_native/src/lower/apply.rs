@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{Block, InstBuilder, Signature, TrapCode, Value, types};
 use cranelift_frontend::FunctionBuilder;
-use cranelift_module::{FuncId, Linkage, Module};
+use cranelift_module::{FuncId, Module};
 use eml_lir::{
     Atom, BlockId, Call, FnIdx, LayoutCtor, LirFn, Mark, OpRet, Program, Repr, Rhs, StmtKind,
     TermKind, VarId,
@@ -18,6 +18,7 @@ use super::audit::{Audit, Expect, Glue};
 use super::consts::Datum;
 use super::effects::step_entry;
 use super::function::FnLower;
+use super::names::Symbols;
 use super::rc::{self, Step};
 use super::unwind::{self, After, Point};
 use super::{Callees, Imports, kind, names};
@@ -139,7 +140,7 @@ pub struct ClosureEntry {
     pub captures: u32,
 }
 
-/// moduleが宣言したクロージャのエントリ。データの記号と同じく、初めて使うときに宣言する。どのエントリも、それを名指す
+/// moduleが宣言したクロージャのエントリ。データの物と同じく、初めて使うときに宣言する。どのエントリも、それを名指す
 /// コードが決まってから定義すれば足りるので、本体をすべて下ろした後に定義する (docs/spec/native.md の「関数の形」)。
 #[derive(Default)]
 pub(super) struct ClosureEntries {
@@ -153,6 +154,7 @@ impl ClosureEntries {
     pub(super) fn id<M: Module>(
         &mut self,
         module: &mut M,
+        symbols: &mut Symbols,
         program: &Program,
         closure: ClosureEntry,
     ) -> FuncId {
@@ -162,15 +164,13 @@ impl ClosureEntries {
         let function = program.function(closure.function);
         // 形の正しくない関数を値として使えば、関数の残りを下ろす前に、ここで宣言のときにpanicする
         arity(function, closure.captures as usize);
-        // 宣言は領域を使わず、名前は関数の名前と捕まえた値の数で決まり、ほかの種類の記号の接頭辞とも重ならないので、
-        // 宣言が失敗するのは下ろしの誤りだけである
-        let id = module
-            .declare_function(
-                &names::closure_entry(closure.captures, &function.name),
-                Linkage::Local,
-                &closure_entry_signature(function, closure.captures as usize),
-            )
-            .unwrap_or_else(|error| panic!("a closure entry cannot be declared: {error}"));
+        // 宣言は領域を使わず、名前は関数の名前と捕まえた値の数で決まり、ほかの種類の名前の接頭辞とも重ならないので、
+        // 宣言が失敗するのは下ろしの誤りか、ハッシュの形の記号の重なりだけである。重なりは下ろしの終わりに返る
+        let id = symbols.declare_lazily(
+            module,
+            &names::closure_entry(closure.captures, &function.name),
+            &closure_entry_signature(function, closure.captures as usize),
+        );
         self.ids.insert(closure, id);
         self.declared.push((closure, id));
         id
@@ -476,7 +476,9 @@ impl<M: Module> FnLower<'_, '_, M> {
             function,
             captures: u32::try_from(args.len()).expect("a closure has fewer than 2^32 captures"),
         };
-        let id = self.closures.id(self.module, program, closure);
+        let id = self
+            .closures
+            .id(self.module, self.symbols, program, closure);
         let entry = self.func_ref(id);
         let address = self.b.ins().func_addr(types::I64, entry);
         let code = mem::make_imm(&mut self.b, address);
@@ -589,7 +591,7 @@ impl<M: Module> FnLower<'_, '_, M> {
         values.extend(self.atoms(args, operation.params.iter().copied()));
         if self.imports.checked {
             // 操作の署名の語。`sig_word`の語は定数で、それが書けない署名では、ホストが読み込みのときに埋めるその署名の
-            // データの記号`w:`の語である。コードは署名だけで決まる
+            // データの物`w:`の語である。コードは署名だけで決まる
             let sig = EntrySig::clause(program, *effect, *op);
             let expect = match sig.written() {
                 Some(word) => Expect::Word(word as i64),

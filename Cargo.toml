@@ -14,6 +14,8 @@ eml_extern = { path = "crates/eml_extern" }
 eml_cabi = { path = "crates/eml_cabi" }
 eml_clink = { path = "crates/eml_clink" }
 eml_native = { path = "crates/eml_native" }
+eml_jit = { path = "crates/eml_jit" }
+eml_aot = { path = "crates/eml_aot" }
 eml_runtime = { path = "crates/eml_runtime" }
 eml_prof = { path = "crates/eml_prof" }
 eml_hir = { path = "crates/eml_hir" }
@@ -35,13 +37,18 @@ cranelift-frontend = "0.138"
 cranelift-jit = "0.138"
 cranelift-module = "0.138"
 cranelift-native = "0.138"
+cranelift-object = "0.138"
 cxx = "1.0"
 cxx-build = "1.0"
+# `eml build`がWindowsでリンカを探すのに使う。探し方を確かめた版に固定する
+find-msvc-tools = "=0.1.17"
 insta = "1.49"
 la-arena = "0.3"
 libc = "0.2"
 libloading = "0.9"
 logos = "0.16"
+# 組んだアプリのobjectをテストが読む。読むのに要る部分だけを有効にする
+object = { version = "0.40", default-features = false, features = ["read", "std"] }
 # AppKitのbackend (eml_guiのnative) が使う部分だけを有効にする
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [
@@ -84,6 +91,7 @@ rustyline = { version = "19.0.0", default-features = false, features = ["buffer-
 rowan = "0.17"
 rustc-hash = "2.1"
 taffy = { version = "0.16", default-features = false, features = ["std", "taffy_tree", "grid"] }
+target-lexicon = "0.13"
 # provider は aws-lc-rs だけで、`eml_tls` が `builder_with_provider` で渡す。`logging` と `prefer-post-quantum` は使わないので既定は外す
 # (docs/implementation/architecture.md の「crate の依存関係」)
 rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
@@ -106,6 +114,16 @@ opt-level = 1
 # インライン化を失わないためである。コードでなくビルドの設定で解く (docs/implementation/benchmarks.md の「releaseのthin LTO」)
 [profile.release]
 lto = "thin"
+
+# 実行系のライブラリ (`eml_rtlib`) を組むprofile。LTOがないと、どの根からも届かない検査モードのコードが
+# ライブラリに残る。巻き戻しは残す (docs/spec/native.mdの「実行系のライブラリ」)。LTO、codegen unitの数、
+# opt-levelは、候補を測って選んだ (docs/implementation/benchmarks.mdの「実行系のライブラリのprofile」)
+[profile.rtlib]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+opt-level = 3
+panic = "unwind"
 
 # SIGPROFのハンドラは`extern "C"`なので、呼ぶ関数が巻き戻りうると、巻き戻りで止める着地点 (GOTを通した
 # `core::panicking`の呼び出し) を持つ。crateを1つの単位で組めば、LLVMはハンドラの呼ぶ関数が巻き戻らないことを知り、

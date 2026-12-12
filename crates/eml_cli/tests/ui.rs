@@ -25,7 +25,7 @@ use crate::common::{
     marked_files, marks_of, run_all, run_marked, temp_project, windows_skip, workers_skip,
 };
 
-fn ui_root() -> PathBuf {
+pub(super) fn ui_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/ui")
         .canonicalize()
@@ -67,7 +67,7 @@ fn assert_single_file(session: &Session, suffix: &str) {
 
 /// 集めた `.em` の役割。
 #[derive(Debug, PartialEq)]
-enum Entry {
+pub(super) enum Entry {
     /// テストのエントリ。スナップショットの名前の接尾辞を持つ。
     Test(String),
     /// ディレクトリのテストの `main.em` から読むモジュール。単独のテストにしない。
@@ -77,7 +77,7 @@ enum Entry {
 /// 置き場所の規則を確かめて、`.em` の役割を決める。成功や失敗の確かめより先に呼び、置き場所の誤りを先に伝える。
 /// 接尾辞は最上位のディレクトリからの相対パス (`basics/hello.em`。ディレクトリのテストは `names/import_cycle`) にする。
 /// 名前がテストの置き場所だけで決まり、ほかのテストを足しても変わらないため。
-fn classify(path: &Path, top: &str) -> Entry {
+pub(super) fn classify(path: &Path, top: &str) -> Entry {
     let top_dir = ui_root().join(top);
     let relative = path.strip_prefix(&top_dir).unwrap();
     let parts: Vec<String> = relative
@@ -119,7 +119,7 @@ fn snapshot_settings(path: &Path, suffix: &str) -> insta::Settings {
 
 /// 診断のエラーなしでコンパイルし、LIR と、入力のファイルを置くディレクトリと、診断の表示を返す。入力のファイルは
 /// テストの隣に置く (docs/implementation/testing.md の「UI テスト」)。
-fn compile(path: &Path, suffix: &str) -> (eml_lir::Trusted, PathBuf, String) {
+pub(super) fn compile(path: &Path, suffix: &str) -> (eml_lir::Trusted, PathBuf, String) {
     let session = load(path, suffix);
     let compiled = session.compile();
     let stderr = render(&compiled.diagnostics, session.files());
@@ -137,11 +137,11 @@ fn compile(path: &Path, suffix: &str) -> (eml_lir::Trusted, PathBuf, String) {
 /// 書いた `Fs.write_text`) が書いたファイルを、スナップショットに足す形に並べたものである。UTF-8 でない中身は `escape_ascii` で書き、
 /// 見出しに `(not UTF-8)` を付ける。`result` の `Ok` は `exit` の終了コードである。`finished` は成功した実行の
 /// `Finished`で、workerとseedのrunと比べるために持つ。
-struct Ran {
+pub(super) struct Ran {
     stdout: String,
     stderr: String,
     written: String,
-    result: Result<Option<i64>, RuntimeError>,
+    pub(super) result: Result<Option<i64>, RuntimeError>,
     finished: Option<Finished>,
 }
 
@@ -205,7 +205,7 @@ fn stub_park(path: &Path) -> eml_sched::park::ParkFactory {
 /// 同じように当てる (docs/implementation/testing.mdの「UI テスト」)。
 /// ハーネスのrunはどれも`eml_test_support::on_run_thread`のスレッドで流す。成功した速いモードの実行はcensusで、成功した
 /// 検査モードの実行は検査モードの終わりの検査で終わる。
-fn execute_in(
+pub(super) fn execute_in(
     program: &eml_lir::Trusted,
     path: &Path,
     root: &Path,
@@ -236,7 +236,7 @@ fn execute_in(
         config
     };
     let linked = eml_test_support::link(program);
-    let options = eml_native::Options {
+    let options = eml_jit::Options {
         stack: marks.stack.unwrap_or(eml_test_support::options().stack),
         ..eml_test_support::options()
     };
@@ -252,13 +252,7 @@ fn execute_in(
     let written = files
         .files()
         .into_iter()
-        .map(|(path, bytes)| match String::from_utf8(bytes) {
-            Ok(text) => format!("--- written: {path} ---\n{text}"),
-            Err(e) => format!(
-                "--- written: {path} (not UTF-8) ---\n{}\n",
-                e.as_bytes().escape_ascii()
-            ),
-        })
+        .map(|(path, bytes)| written_section(&path, bytes))
         .collect();
     Ran {
         stdout: out.contents(),
@@ -266,6 +260,17 @@ fn execute_in(
         written,
         result,
         finished,
+    }
+}
+
+/// 書いたファイル1つの、スナップショットに足す形。
+pub(super) fn written_section(path: &str, bytes: Vec<u8>) -> String {
+    match String::from_utf8(bytes) {
+        Ok(text) => format!("--- written: {path} ---\n{text}"),
+        Err(e) => format!(
+            "--- written: {path} (not UTF-8) ---\n{}\n",
+            e.as_bytes().escape_ascii()
+        ),
     }
 }
 
@@ -693,7 +698,7 @@ fn stats_of_driver_runs_are_compared_without_the_work_counts() {
 
 /// 速いモードも同じ誤りを報告するか。漏れ、内部の誤り、ヒープの誤りは検査モードだけが見つける。これらはランタイムか
 /// 下ろし方の誤りを意味するので、速いモードで流すとメモリを壊すことがある。
-fn fast_mode_reports(error: &RuntimeError) -> bool {
+pub(super) fn fast_mode_reports(error: &RuntimeError) -> bool {
     !matches!(
         error,
         RuntimeError::Leak(_)
@@ -1259,12 +1264,12 @@ fn literal_id(token: Option<&&str>) -> Option<i64> {
 /// ファイルが literal で書く、ハンドルの tag と鍵の番号。番号の位置は fixture の関数ごとに決まる。
 fn literal_fixture_ids(text: &str) -> Vec<i64> {
     const FIRST_ARGUMENT: [&str; 4] = [
-        "eml_fixture_handle_new",
-        "eml_fixture_frees",
-        "eml_fixture_gate_open",
-        "eml_fixture_gate_wait",
+        "fixture_handle_new",
+        "fixture_frees",
+        "fixture_gate_open",
+        "fixture_gate_wait",
     ];
-    const SECOND_ARGUMENT: [&str; 1] = ["eml_fixture_handle_wait"];
+    const SECOND_ARGUMENT: [&str; 1] = ["fixture_handle_wait"];
     let code: Vec<&str> = text
         .lines()
         .map(|line| line.split("--").next().unwrap_or(line))

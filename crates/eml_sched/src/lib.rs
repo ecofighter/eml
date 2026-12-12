@@ -1,5 +1,5 @@
 //! 実行系が使う層。タスクのセルの核と実行時エラー、`eml_io`の時計からrunのdriverを受け取る所、`Park`、実行の設定と結果の型 (`config.rs`) を持つ。Cranelift、`eml_lir`、
-//! `eml_runtime`、`eml_native`には依存しない (docs/implementation/architecture.mdの「crateの依存関係」)。
+//! `eml_runtime`、`eml_native`、`eml_jit`には依存しない (docs/implementation/architecture.mdの「crateの依存関係」)。
 
 pub mod cells;
 pub mod config;
