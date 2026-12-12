@@ -116,7 +116,8 @@ opt-level = 1
 lto = "thin"
 
 # 実行系のライブラリ (`eml_rtlib`) を組むprofile。LTOがないと、どの根からも届かない検査モードのコードが
-# ライブラリに残る。巻き戻しは残す (docs/spec/native.mdの「実行系のライブラリ」)
+# ライブラリに残る。巻き戻しは残す (docs/spec/native.mdの「実行系のライブラリ」)。codegen unitの数とopt-levelは、
+# 候補を測って選んだ (docs/implementation/benchmarks.mdの「実行系のライブラリのprofile」)
 [profile.rtlib]
 inherits = "release"
 lto = "fat"
