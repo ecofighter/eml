@@ -132,9 +132,9 @@ manifestの`link`の行は、そのコマンドの出力の`note: native-static-
 | `-lstdc++` | `-l:libstdc++.so.6` |
 | `-lGLX`、`-lOpenGL`、`-lGL`、`-lEGL` | 落とす |
 
-rustcの`-lQt6Widgets`は、開発用のパッケージが入れる`libQt6Widgets.so`を探す。利用者の機械には実行用のパッケージしかないことがあるので、Qtとlibstdc++はsonameで名指す。`cc`のドライバは、既定のライブラリのディレクトリか`LIBRARY_PATH`からそのファイルを見つける。どのディストリビューションのQtの実行用のパッケージも、既定のディレクトリに入れる。GLのライブラリはQt自身の依存で、リンカがQtの`DT_NEEDED`からsonameで解くので、落とす。Nixのシェルでは、`cc`のラッパーがシェルの`qt6.qtbase`の`-L`とRUNPATHを足す。emlはrpathを書かない。macOSのframeworkはパスが要らず、`cc`のドライバが使うSDKから見つかる。Windowsはライブラリの行にGUIのライブラリを名指さない。WinUIは実行のときにつなぎ、システムのDLLは`raw-dylib`でつなぐからである。
+rustcの`-lQt6Widgets`は、開発用のパッケージが入れる`libQt6Widgets.so`を探す。利用者の機械には実行用のパッケージしかないことがあるので、Qtとlibstdc++はsonameで名指す。`cc`のドライバは、既定のライブラリのディレクトリか`LIBRARY_PATH`からそのファイルを見つける。どのディストリビューションのQtの実行用のパッケージも、既定のディレクトリに入れる。GLのライブラリはQt自身の依存で、リンカがQtの`DT_NEEDED`からsonameで解くので、落とす。Nixのシェルでは、`cc`のラッパーがシェルの`qt6.qtbase`の`-L`とRUNPATHを足す。emlはrpathを書かない。macOSのframeworkはパスが要らず、`cc`のドライバが使うSDKから見つかる。ライブラリの一覧をスクリプトに書き並べる形、pkg-configで探す形、Qtの版を調べる形は採らない。どれも開発用のパッケージが要るか、glibc 2.35以降のディストリビューションにはない場合を守るだけである。Windowsはライブラリの行にGUIのライブラリを名指さない。WinUIは実行のときにつなぎ、システムのDLLは`raw-dylib`でつなぐからである。
 
-WindowsのCのruntimeは、VCのruntimeを静的に、UCRTを動的につなぐ。`.cargo/rtlib.toml`が`x86_64-pc-windows-msvc`に`-C target-feature=+crt-static`を立て、スクリプトはWindowsのどのmanifestの最後にも`link /NODEFAULTLIB:libucrt.lib`と`link ucrt.lib`の2行を足す。この2行がUCRTの静的な版を外し、`ucrtbase.dll`の版をつなぐ。そのため組んだアプリは、Visual C++の再頒布可能パッケージを要らない。アプリが呼ぶDLLと共有するCのruntimeは、OSのものになる。アーカイブが持つのは`/DEFAULTLIB`の指示だけで、Cのruntimeのobjectは、リンクのときにリンカが利用者のBuild Toolsから取る。だからemlはMicrosoftのコードを配らない。`eml`のバイナリは既定のCのruntimeのままである。
+WindowsのCのruntimeは、VCのruntimeを静的に、UCRTを動的につなぐ。`.cargo/rtlib.toml`が`x86_64-pc-windows-msvc`に`-C target-feature=+crt-static`を立て、スクリプトはWindowsのどのmanifestの最後にも`link /NODEFAULTLIB:libucrt.lib`と`link ucrt.lib`の2行を足す。この2行がUCRTの静的な版を外し、`ucrtbase.dll`の版をつなぐ。そのため組んだアプリは、Visual C++の再頒布可能パッケージを要らない。アプリが呼ぶDLLと共有するCのruntimeは、OSのものになる。アーカイブが持つのは`/DEFAULTLIB`の指示だけで、Cのruntimeのobjectは、リンクのときにリンカが利用者のBuild Toolsから取る。だからemlはMicrosoftのコードを配らない。`eml`のバイナリは既定のCのruntimeのままである。完全に静的なCのruntimeは採らない。アプリの中に、呼ぶDLLとは別のCのヒープができるからである。
 
 実行系の閉包のcrateのファイル (直下の`tests`、`examples`、`benches`の外)、ルートの`Cargo.toml`、`Cargo.lock`のどれかを変えたら、`bash nix/runtime.sh`で組み直す。ABIの識別子の後半はこれらのソースの要約なので、古いライブラリには`eml build`がmanifestの`abi`で止まり、組み直すまでアプリを組まない ([ネイティブの実行系](../spec/native.md)の「ABIの識別子」)。識別子は、ほかのソースから組んだライブラリを断るが、プロファイル用の双子と既定のライブラリは見分けない。配る`eml`と実行系のディレクトリは、新しいチェックアウトか新しいtargetのディレクトリで組む。残したtargetのディレクトリの下では、更新時刻の古いファイルに入れ替えると、識別子が組んだコードのソースを表さないことがあるためである。`nix build`のsandboxは、いつも新しいtargetのディレクトリで組む。flakeはパッケージのソースから`target/`と`result*`を除くからである。
 
@@ -160,7 +160,7 @@ Nixで組んだ`eml`は、`PATH`にある`cc`でリンクする。NixOSでは、
 Linuxの`eml`に`gui-native`を足さない理由は、上の「動かすのに要るもの」にある。ジョブ`build`は、targetごとに次の順に進む。
 
 1. 新しいチェックアウトの上で、`bash nix/dist.sh [--features gui-native] eml-{版}-{target}`で配布物を組み立てる (上の「配布物の配置」)。Linuxでは、`ubuntu:22.04`のコンテナに`build-essential`、`curl`、`git`、`pkg-config`、`qt6-base-dev`、`xz-utils`とrustupを入れ、その中で組む。そのため、配布物はglibc 2.35、Qt 6.2.4のヘッダ、libstdc++ 12に向けて組まれる。macOSとWindowsでは、runnerの上でrustupで`rust-toolchain.toml`のtoolchainを入れて組む
-2. macOSでは、`bin/eml`に署名する (上の「macOSの署名と公証」)
+2. macOSでは、`bin/eml`に署名する (上の「macOSの署名と公証」)。Windowsの`eml.exe`には署名しない ([ロードマップ](../future/roadmap.md)の「GUI」)
 3. `bash nix/dist-check.sh eml-{版}-{target}`で配布物を確かめる。Linuxでは、`gcc`、`libc6-dev`、`libqt6widgets6`だけを入れた新しいコンテナで流し、リポジトリを読むだけにする。スクリプトは`EML_RUNTIME_DIR`を外して、次のことを確かめる
    - ファイルの一覧が、上の「配布物の配置」の木とちょうど同じである。変種のディレクトリは`nix/variants.sh`の表から取る。そのため、`runtime-prof`、Qtのライブラリ、`*.dll`、リンカのどれかが入っていれば落ちる
    - `bin/eml --version`が`eml {workspace.package.version}`を出す

@@ -19,7 +19,7 @@ emlのコンパイラをemlで書き、そのコンパイラで自分自身を�
 - 段で後に回した項目は、この文書の「その後の項目」に書き、項目の下に「後に回した理由: …。」と「見直す条件: …。」の入れ子の箇条を置く。決めた日と決め手は書かず、閉じるコミットのメッセージに残す
 - 段を閉じるときは、次の順に文書を直し、1つのコミット (`Close <段>`) にまとめる。順序は引用の向きで決めてある
   1. `spec/` を仕上げる。段の名前と「今は〜、後で〜」の予告が残っていないことを確かめる
-  2. 計測する。前の表のコミットから`crates/eml_heap`、`crates/eml_lir`、`crates/eml_core_ir`、`std/`、`bench/`のどれかが変わった段だけが対象である。まず`bench/scripts.sh`を流し、実時間が範囲を外れた行があれば`bench/scripts.sh`の大きさを変えて別のコミット (`Resize bench rows`) にする。次に`bench/run.sh`、`bench/heap.sh`、`bench/scripts.sh`をコードの最後のコミットの作業ツリーで流し、[計測の基準](../implementation/benchmarks.md)の「今の数値」の表を入れ替える。段が変えた規則を根拠にしている「所見」は測り直して更新するか消し、今後も判断の根拠になる計測は題名の見出しで足す。測れる環境がないときは、表の入れ替えだけを直後の別のコミット (`Measure <段>`) にする
+  2. 計測する。前の表のコミットから`crates/eml_heap`、`crates/eml_lir`、`crates/eml_core_ir`、`std/`、`bench/`のどれかが変わった段だけが対象である。まず`bench/scripts.sh`を流し、実時間が範囲を外れた行があれば`bench/scripts.sh`の大きさを変えて別のコミット (`Resize bench rows`) にする。次に`bench/run.sh`、`bench/heap.sh`、`bench/scripts.sh`をコードの最後のコミットの作業ツリーで流し、[計測の基準](../implementation/benchmarks.md)の「今の数値」の表を入れ替える。段が変えた規則を根拠にしている「所見」は測り直して更新するか消し、今後も判断の根拠になる計測は題名の見出しで足す。`bench/aot.sh`の表と組んだアプリの大きさの表は、前の表のコミットから`crates/eml_runtime`、`crates/eml_sched`、`crates/eml_io`、`crates/eml_native`、`crates/eml_aot`、`crates/eml_heap`、ルートの`Cargo.toml`の`[profile.rtlib]`、`.cargo/rtlib.toml`、`nix/runtime.sh`のどれかが変わった段で測り直す。測れる環境がないときは、表の入れ替えだけを直後の別のコミット (`Measure <段>`) にする
   3. [実装の現在地](../implementation/status.md) の範囲と制限を直す
   4. [コンパイラの構成](../implementation/architecture.md) を、crate かパスの構成が変わったときに直す
   5. この文書からその段の節を消す。残した項目は「後に回した理由」と「見直す条件」を添えて「その後の項目」へ移し、「前提」に書いた段の名前を項目の名前に直す
@@ -33,8 +33,7 @@ emlのコンパイラをemlで書き、そのコンパイラで自分自身を�
 
 次に進める段を、進める順に並べる。各段の設計はここに書いた中身と「設計」の文書の節を出発点にし、範囲と完了の条件をその段の設計で決める。「前提」は先に閉じておく段である。
 
-- `native-aot`: 3つのOSで`eml build`を動かす。`cranelift-object`でobjectを書き、システムのリンカでつなぐ。ビルドのプロファイル (`console`と`gui`)、実行系の静的ライブラリ、実行系の通知のファイルもこの段で作る。決めたこと: コード生成器は、下ろしの`eml_native`、JITのホストの`eml_jit`、AOTのホストの`eml_aot`の3つのcrateに分かれる。実行系の静的ライブラリは、互いに独立したfeature `tls`と`gui`を持つ成果物のcrate `eml_rtlib`が、自分のプロファイル (ライブラリの中のLTO、`panic = "unwind"`) で4つの変種 (`base`、`tls`、`gui`、`tls+gui`) に組む。どの変種も2つの構成、既定の構成とプロファイル用の構成 (`--config .cargo/prof.toml`) で組み、配布は両方を同梱する。既定の構成はsamplerを持たず、アプリがリンクするのはこちらである。プロファイル用の変種は、既定の双子にsamplerのcrateとフレームポインタを足したものである。通知のファイルは、ほかの変種と同じく検査する。プロファイル用の構成はworkspaceのcrateを1つ足し、第三者のcrateを足すかは、この段で生成した通知から読む。`gui`の軸はプロファイルが、`tls`の軸はモジュールのグラフに`Std.Tls`が (直接か`Std.Http`を通して) あるかが決め、アプリはこの規則が選ぶ変種だけをリンクする。`eml build`はリンカにdead-stripの指定 (`--gc-sections`、`-dead_strip`、`/OPT:REF`) を渡す。変種ごとに通知のファイルが1つあり、その変種のcrate、Rustの標準ライブラリとそれが取り込むcrate、`gui`の変種ではシステムのライブラリの節の3つの部分からなる。CIが生成した結果と比べ、どの通知も自分の変種にないcrateを挙げない。ツール自身の`THIRD-PARTY-LICENSES.md`にも標準ライブラリの節を足す。`blocking`のCの呼び出しの橋渡しは`eml_native::bridge::define`でアプリのobjectに組む。成果物が渡すdriverの工場で、アプリから`TestDriver`を外す。`Box<dyn IoDriver>`と`HostRef`は、そのvtableを通して、どのアプリにも本物のdriverと`StdHost`を残す。そのうち何をアプリがリンクするかも、driverの工場が決める。エントリを公開の記号にし、`eml_c$`と`eml_cd$`をリンクのときに結ぶ。テストは、hello-worldのアプリに`aws_lc`、`rustls`、`eml_x_Tls`、`eml_x_Gui`の記号も、呼ばない行の`eml_x_`の記号もないこと、`gui`のアプリがQt 6かAppKitに動的にリンクすること、出力の大きさを確かめる。記号のテストは、アプリに検査モードの記号 (`Checked`を含む記号) も`eml_rt_audit_`の記号もないことも確かめる。実行系のライブラリは`eml_runtime` (feature `tls`と`gui`) から組む。関数の公開の記号は、そのLIRの名前を1対1にエスケープしたもので、[ネイティブの実行系](../spec/native.md)に書く。呼ぶ行は、アドレスを読まない直接の呼び出しにする。dead-stripはaarch64のmacOSでしか確かめていないので、この段でELFとCOFFでも確かめる。論点: 静的ライブラリのプロファイルの`codegen-units`と`opt-level` (測って決める)。出したobjectと実行系の静的ライブラリが、`eml_heap`の同じネイティブのABI (物体の配置、`Ctx`のずれ、エントリのシンボル、externの語のABI) から来たことを、リンクのときに確かめる。識別子を`eml_heap`の定数からどう導くかは、この段で決める。Windowsでは、AOTのバイナリにも`/STACK:8388608`を付ける。`eml build`は、JITと同じ`eml_lir::Trusted`をコード生成器に渡す。ファイルのコードをコンパイラのプロセスに置く関数は、`unsafe fn`にする。アプリのtarget featureは、ビルドするマシンから読めないので、この段の設計が決める。出発点の案は、aarch64のmacOSでは`has_lse`を入れ、aarch64のLinuxでは入れないことで、その場合`Std.Atomic.add`はLL/SCのループになる。この段の設計は、ネイティブの費用のモデル、見送る最適化、ネイティブの速さとの引き換えをすべて書く。実行系の静的ライブラリのビルドの時間が問題になったら、`eml_runtime`が検査モードのfeatureを宣言し、検査モードのエントリをそのfeatureの下に置く。今は、どのアプリも検査モードの記号を参照しないので、リンカがそれを捨てる。実行可能なメモリを禁じるホストと、Craneliftのバックエンドがないターゲットでは、今はemlのプログラムを動かす実行系がない。前者にはこの段のAOTが答える。前提: なし。設計: [ネイティブ化の設計](native.md)の「AOT と配布」
-- `native-inline`: `String`と`Bytes`のバイトの読みと、配列の要素の読み書きを、ネイティブのコードで展開する。目標は、4本のスクリプトがRustの実装の2倍以内、スクリプトと数値のbenchがPythonの1.5倍以内であることである。`eml_heap::layout`に、`Raw`と`String`と`Bytes`の本体のための、種類ごとの語の添字の定数を2つ (長さの語は0、中身の最初の語は1) 足す。`Data`の項目は変えない。`eml_heap`の本体の箇所 (`slot_ptr(h, 1)`、`1 + i`、長さの語の読み、`8 * (cap - 1)`) はこの定数へ付け替える。`Array`の長さと要素の読みは`COUNT_WORD`と`EXTENDED_FIRST`を使う。検査モードの下ろし方では、どのインラインのアクセスの前にもその監査を置き、速いモードのCLIFを固定するテストと対になるテストを置く。この段の設計は、ネイティブの費用のモデルと見送る最適化を書く。展開の候補は、コンテナの行 (`*Length`はロード1つ、`*Get`と`*Set`は範囲の比較とロードかストアに冷たい誤りの道を足したもの)、`StrByteLength`、`BytesLength`、`ShowBytesLength`、`ChanToCell`、`AsyncJobCell`である。文字列とバイト列の比較、連結、表示、I/Oの行、`FloatMod`は呼び出しのまま残す。タスクの行は展開しない。前提: `native-aot`。設計: [ネイティブ化の設計](native.md)の「展開と最適化の前提」
+- `native-inline`: `String`と`Bytes`のバイトの読みと、配列の要素の読み書きを、ネイティブのコードで展開する。目標は、4本のスクリプトがRustの実装の2倍以内、スクリプトと数値のbenchがPythonの1.5倍以内であることである。`eml_heap::layout`に、`Raw`と`String`と`Bytes`の本体のための、種類ごとの語の添字の定数を2つ (長さの語は0、中身の最初の語は1) 足す。`Data`の項目は変えない。`eml_heap`の本体の箇所 (`slot_ptr(h, 1)`、`1 + i`、長さの語の読み、`8 * (cap - 1)`) はこの定数へ付け替える。`Array`の長さと要素の読みは`COUNT_WORD`と`EXTENDED_FIRST`を使う。検査モードの下ろし方では、どのインラインのアクセスの前にもその監査を置き、速いモードのCLIFを固定するテストと対になるテストを置く。この段の設計は、ネイティブの費用のモデルと見送る最適化を書く。展開の候補は、コンテナの行 (`*Length`はロード1つ、`*Get`と`*Set`は範囲の比較とロードかストアに冷たい誤りの道を足したもの)、`StrByteLength`、`BytesLength`、`ShowBytesLength`、`ChanToCell`、`AsyncJobCell`である。文字列とバイト列の比較、連結、表示、I/Oの行、`FloatMod`は呼び出しのまま残す。タスクの行は展開しない。前提: なし。設計: [ネイティブ化の設計](native.md)の「展開と最適化の前提」
 - `par-lockfree`: `par`のforkとjoinが、自分の一覧に仕事を積むときと取り戻すときに、slotのlockを取らないようにする。N = 1でカットオフ2の`pfib 30`では、順位2のlockの取りと放しだけを外した使い捨てのビルドで、実行の分が111.3 msから88.0 msに減る。lockはforkあたりの時間の20.9% (約83 nsのうち約17 ns) を占める。命令の数では1.8%で、lockの付いた命令の時間は命令の数に現れない ([計測の基準](../implementation/benchmarks.md)の「`par`の計測」)。この値は減らせる時間の上限である。lockのない設計も、取り戻しに順序を強いる書き込みを少なくとも1つ持ち、`listed`を書いてから眠ったworkerを読む所にも同じものが要りうる。仕組み (CASで取るdeque、持ち主だけが触る一覧など) はこの段の設計で決める。設計は試作でforkあたりの時間を測り、減る分が実行の分の10%に届かなければ、実装に進まずに段を閉じ、理由を「その後の項目」に書く。`eml_steps`のカーネルは、欄の1つの区間を不可分な1歩として証明している。設計は、lockのない手順をどう証明するかを先に決める ([スケジューラ](../spec/scheduler.md)の「証明すること」)。「joinでの手伝い」が同じ設計に入るかも決める。前提: なし。設計: [マルチコア対応の設計](multicore.md)の「未決の論点と将来の拡張」、[スケジューラ](../spec/scheduler.md)の「仕事の一覧」
 
 ## その後の項目
@@ -408,9 +407,9 @@ emlのコンパイラをemlで書き、そのコンパイラで自分自身を�
 - Linux の io_uring の backend: Linux の backend は epoll で、io_uring を入れるなら、既定になる形 (作れなければ epoll) でだけ入れる。既定にならない backend は試されない `unsafe` のコードとして残り、io_uring を拒む環境 (Docker の seccomp、gVisor、`io_uring_disabled`) も多いので、epoll を基準の backend にする。`EML_IO_BACKEND` で backend を選べる実装を試して測った数字は、[計測の基準](../implementation/benchmarks.md) の「io_uring と epoll」にある
   - 後に回した理由: 比べた5件 (many-self-1000、echo-self-fresh、echo-py-fresh、echo-py-reuse、bulk-1k) のどれでも、2回のセッションで続けて、CPUの比が0.800以下で判定が「差」にはならなかった。貸したbufferを1つだけカーネルに渡す契約の下では、io_uringで省けるのは、登録、接続の確かめ、空振りの読みのsyscallに限られる。
   - 見直す条件: ネイティブ化の後に many-self-1000 と echo-self-fresh を測り直し、減らせる syscall の分が CPU の2割に当たるとき。buffer の契約を変え、カーネルが選ぶ buffer を受け入れる設計をするとき。`Std.Stream` のファイルの仕事で、プールの費用が計測で目立ったとき。
-- musl で静的に結んだ Linux の配布物 (`x86_64-unknown-linux-musl`)
-  - 後に回した理由: TLSとは別の配布の話である。aws-lc-sysのためにmuslを対象にするCのツールチェーンをflakeに足し、`nix build`の2つ目のパッケージとCIのジョブが要る。muslの名前の解決と確保の速さはglibcと違う。AOTの配布物は実行系の静的ライブラリを同梱して利用者の`cc`で結ぶので、muslの配布物にはmusl向けの静的ライブラリと結び方を別に用意する必要がある。静的な配布物も証明書をOSの検証器で確かめるので、OSの根のファイルか`SSL_CERT_FILE`、またはCAを渡すプログラムが要る。
-  - 見直す条件: Linux の tarball を配布するとき。既定の配布物とは別の配布物にする。
+- muslで静的に結んだLinuxの配布物 (`x86_64-unknown-linux-musl`)
+  - 後に回した理由: TLSとは別の配布の話である。aws-lc-sysのためにmuslを対象にするCのツールチェーンと、リリースのtargetとCIのジョブが要る。muslの名前の解決と確保の速さはglibcと違う。配布物は実行系の静的ライブラリを同梱して利用者の`cc`で結び、`eml build`の対象の表はglibcの環境だけを持つので ([ネイティブの実行系](../spec/native.md)の「AOTのobject」)、muslの配布物にはmusl向けの静的ライブラリと結び方を別に用意する必要がある。静的な配布物も証明書をOSの検証器で確かめるので、OSの根のファイルか`SSL_CERT_FILE`、またはCAを渡すプログラムが要る。
+  - 見直す条件: glibcに頼らないLinuxのバイナリを要る利用者が出たとき。
 - 時刻を扱う `Time` のモジュール
   - 後に回した理由: 待ちと期限は `Int` のミリ秒で足りる。
   - 見直す条件: 時刻か、時間あたりの回数の制限が要るとき。
@@ -500,18 +499,18 @@ emlのコンパイラをemlで書き、そのコンパイラで自分自身を�
 - 範囲の確かめを消す最適化
   - 後に回した理由: 範囲の確かめは比較1つと冷たいブロックへの分岐で、設計の範囲の外にした。
   - 見直す条件: 範囲の確かめが測って目立つとき。
-- ネイティブのコードの使い回し: 鍵は決めてある ([ネイティブ化の設計](native.md) の「AOT と配布」)
+- ネイティブのコードの使い回し: 鍵は決めてある ([ネイティブ化の設計](native.md)の「AOT と配布」)。AOTのobjectを使い回すときは、リンクの形を2つ変える。1つ目に、プログラムに1つずつあるデータ (`v:`、`a:`、`s:`、`i:`、`x:`、`e:`、`m:`、`w:`、`k:`、`c:`、`d:`) に記号を付けて (`names::symbol`、`Hidden`)、`c<k>:`も`Hidden`にする。2つ目に、objectごとの補助の関数 (`eml$apply$`、`eml$pap$`、`eml$thunk$`、`eml$bridge$`、`eml$raise`) を、リンクごとに1つの定義にする。定義は、使い回したobjectがimportする名前を合わせて書く補助のobjectに置く。どちらも、名前、実行系のライブラリ、`abi::ID`を変えない
   - 後に回した理由: 鍵だけを先に決め、仕組みはコンパイルの待ち時間を測ってから作る。
-  - 見直す条件: JIT のコンパイルが [ネイティブ化の設計](native.md) の「目的と範囲」のコンパイルの条件に届かないとき。std のコンパイル済みの関数を処理系のビルドごとに使い回す形から入れる。
-- Windows の ARM64 での実行と配布
-  - 後に回した理由: コード生成は `aarch64-pc-windows-msvc` でも確かめてあるが、AOT の段で動かして確かめるのは CI の3つの OS である。
-  - 見直す条件: 利用者が Windows の ARM64 を使うとき。
+  - 見直す条件: JITのコンパイルが[ネイティブ化の設計](native.md)の「目的と範囲」のコンパイルの条件に届かないとき。stdのコンパイル済みの関数を処理系のビルドごとに使い回す形から入れる。
+- WindowsのARM64での実行と配布
+  - 後に回した理由: コード生成は`aarch64-pc-windows-msvc`でも確かめてあるが、`eml build`の対象の表とCIで動かして確かめる対象は4つで、WindowsのARM64を含まない。
+  - 見直す条件: 利用者がWindowsのARM64を使うとき。
 - Windows でのビルドに `lld` を同梱すること
   - 後に回した理由: Visual Studio の Build Tools か、入れてある `lld-link` で足りる。
   - 見直す条件: Visual Studio の Build Tools を入れられない利用者が出たとき。
-- macOS の hardened runtime の下の JIT: `cranelift-jit` は `MAP_JIT` を使わずにコードを置くので、hardened runtime で署名した処理系では C の関数の橋渡しを作れない ([ネイティブの実行系](../spec/native.md) の「橋渡しの関数」)
-  - 後に回した理由: 今の処理系は署名して配らず、hardened runtime の下で動かさない。署名して配る形は `native-aot` で決める。
-  - 見直す条件: `native-aot` の段で、署名して配る処理系の JIT (REPL と `eml run`) の扱いを決めるとき。
+- macOSのhardened runtimeの下のJIT: `cranelift-jit`は`MAP_JIT`を使わずにコードを置く ([ネイティブの実行系](../spec/native.md)の「橋渡しの関数」)。リリースの`eml`は、hardened runtimeを付け、2つのentitlement (`allow-unsigned-executable-memory`と`disable-library-validation`) で署名すると決めてある ([配布とGUIの前提](../implementation/distribution.md)の「macOSの署名と公証」)
+  - 後に回した理由: ad hocの署名ではhardened runtimeが強制されず、entitlementがなくても`eml run`とCの関数の呼び出しが動いたので、2つで足りるかを確かめられない。Developer IDの証明書はまだない。
+  - 見直す条件: Developer IDの証明書を置いた後の最初のリリースの試し。公証の後の`nix/dist-check.sh`が通れば、2つのentitlementで足りるので、この項目を消し、[配布とGUIの前提](../implementation/distribution.md)の「macOSの署名と公証」と[今の実装](../implementation/status.md)から、まだ確かめていないという文を消す。落ちたときはentitlement `com.apple.security.cs.allow-jit`を足す。それでも落ちれば、署名した`eml`の`eml run`と`eml repl`は終了コード2で止まり、`eml build`を使うよう伝える。そうしたら、この項目の見直す条件は、`cranelift-jit`が`MAP_JIT`のメモリにコードを置けるようになったとき、に変える。
 - `perf`のmap: `EML_PERF_MAP=1`のとき、読み込みのたびにマシンの記号から`/tmp/perf-<pid>.map`を書く (Linux)
   - 後に回した理由: Linuxでネイティブのrunのプロファイルを取る人がまだいない。
   - 見直す条件: ネイティブのrunのプロファイルを`perf`で取るとき。
@@ -530,16 +529,17 @@ emlのコンパイラをemlで書き、そのコンパイラで自分自身を�
 - `native-backtrace`: 実行時エラーは、誤りを置いたときに64個までの戻り先の番地を記録する。出どころの表から`at f (file:l:c)`の行を書き、stdの中の誤りでは最も近い利用者のフレームを書く。表をいつも作るかは、この項目の設計で決める。`extern`の文の位置は[LIR](../spec/lir.md)の「出どころ」による。
   - 後に回した理由: 段の順では、出どころの表を使う段としてプロファイラを先に置いた。
   - 見直す条件: 実行時エラーに呼び出しの経路が要るとき。
-- `prof-aot`: 組んだアプリのプロファイル。`eml build --prof`は、出どころの表と記号をバイナリの隣のファイルに書き、アプリの規則が選ぶ変種のプロファイル用のビルドをどのtargetでもリンクして、`EML_PROF`がファイルを名指したらsamplerを始めるアプリを作る。`eml prof report`はその2つを読む。実行系は名前を引かないので、バイナリは記号を除いたままにできる。`--prof`なしで組んだアプリは既定のビルドをリンクし、samplerを持たない。コンパイラの`eml`は、既定のものでもプロファイル用のものでも、どちらの種類のアプリも組める。コンパイラはアプリの実行系を動かさないためである。前提: `native-aot`
-  - 後に回した理由: AOTの記号と`main()`が要る。
-  - 見直す条件: `native-aot`が閉じたとき。
+- `prof-aot`: 組んだアプリのプロファイル。`eml build --prof`は、出どころの表と記号をバイナリの隣のファイルに書き、アプリの規則が選ぶ変種のプロファイル用のビルドをどのtargetでもリンクして、`EML_PROF`がファイルを名指したらsamplerを始めるアプリを作る。`eml prof report`はその2つを読む。実行系は名前を引かないので、バイナリは記号を除いたままにできる。`--prof`なしで組んだアプリは既定のビルドをリンクし、samplerを持たない。コンパイラの`eml`は、既定のものでもプロファイル用のものでも、どちらの種類のアプリも組める。コンパイラはアプリの実行系を動かさないためである。プロファイル用の双子のライブラリ (`lib/eml/runtime-prof`) を配布物に入れ、`eml_runtime::process::start`でsamplerを始め、`eml build --prof`が双子の実行系のディレクトリを探す。aarch64のmacOSでは、プロファイル用のビルドはチェーンされた結び (`-Wl,-fixup_chains`) に頼るが ([プロファイラ](../spec/profile.md)の「信頼の一覧」)、双子のmanifestはこの引数を持たないので、`eml build --prof`がリンクに足す。前提: なし
+  - 後に回した理由: 今の双子は、アプリの中でsamplerを始める道を持たないので、既定のライブラリと同じに振る舞う。そのため`nix/runtime.sh --prof`がチェックアウトの中に組むだけで、配らない ([配布とGUIの前提](../implementation/distribution.md)の「配布物の配置」)。
+  - 見直す条件: 組んだアプリのプロファイルを取りたい人が出たとき。
 - `prof-repl`: `eml repl --prof FILE`が、REPLのセッションの時間のプロファイルを記録する。samplerはセッションの間1つで、どの入力のrunにもまたがる。道具は、入力ごとに、その入力の出どころの表と記号から読み込みの記録を1つ書く。報告は`eml run --prof`と同じである。前提: なし
   - 後に回した理由: セッションの読み込みとrunは、`eml run`とは別のコードが動かし、別のテストを持つ。プログラムのプロファイルは、そのファイルを`eml run --prof`で動かせば取れる。
   - 見直す条件: セッションの中にしかないコードのプロファイルを取りたい人が出たとき。
 - 後から読み込んだライブラリの写像: 記録を始めた後に読み込まれたライブラリの写像を、プロファイルに足す。Linuxの写像の一覧は記録を始めたときの`/proc/self/maps`だけなので、後から開いたライブラリの中に戻り番地を持つ採取は`[untrusted]`になる。Qtは窓を開くときにWaylandのプラットフォームのプラグインを読み込むので、QtのGUIのプログラムでは、メインのworkerの採取のほとんどが`[untrusted]`になる ([プロファイラの使い方](../implementation/profiling.md)の「限り」)。samplerのスレッドが一覧を読み直し、増えた写像を記録に書く
   - 後に回した理由: 計算のプログラムの採取は、どれも記録を始める前に読み込んだコードの中にある。GUIのプログラムがツールキットの中で使う時間は、`[untrusted]`の行から読める。
   - 見直す条件: GUIのプログラムか、ライブラリを後から開くプログラムのプロファイルで、その中の時間を関数ごとに分けたいとき。
-- AOTのデバッグ情報: ELFとMach-Oで、Craneliftの巻き戻しの情報から`.eh_frame`とcompact unwindを、出どころの表から`.debug_line`を出す。前提: `native-aot`
+- AOTのデバッグ情報と巻き戻しの表: ELFとMach-Oで、Craneliftの巻き戻しの情報から`.eh_frame`とcompact unwindを、出どころの表から`.debug_line`を出す。今のobjectは巻き戻しの表もデバッグの情報も持たず、名前、大きさ、フレームポインタだけを持つ ([ネイティブの実行系](../spec/native.md)の「AOTのobject」)
+  - 後に回した理由: 巻き戻しの表は正しさに要らず、emlのフレームを通って巻き戻すものはない。`cranelift-object`はMach-Oの`__eh_frame`を出さない。
   - 見直す条件: AOTのバイナリをlldbかgdbで調べる人が出て、フレームポインタでは足りないとき。
 - `--stack-size`: workerのスタックの大きさをバイトで渡すCLIの選択肢。`Options.stack`の値を利用者が選べるようにする
   - 後に回した理由: workerは1 GiBの仮想の予約を持ち、ネイティブのコードの深さの上限はそのスタックである。ほかの大きさを要るプログラムはまだない。
@@ -592,6 +592,40 @@ emlのコンパイラをemlで書き、そのコンパイラで自分自身を�
 - 実行のメモリの上限を設定する手段: `eml run`と組んだアプリの両方で、環境変数で上限を決めるか、コンテナの上限を読む既定にする
   - 後に回した理由: 今の上限はどちらも物理メモリの80%で、設定の面は1つの設計で決めたい。
   - 見直す条件: コンテナの中で、セルフホストのビルドが上限に届くより先にOSに止められたとき。
+
+- 組んだアプリの速い終わり方: runの終わりの片付け (workerのヒープを畳み、残った値を落とすこと) をせずに、プロセスを終える
+  - 後に回した理由: 片付けをするので、finalizerと終わりの検査が`eml run`と同じに振る舞う。費用は、終わるときのヒープの大きさに比例する。
+  - 見直す条件: セルフホストのコンパイラで、終わりの片付けの時間を測ったとき。
+- 検査モードの組んだアプリ: 組んだアプリは速いモードでだけ動く ([ネイティブの実行系](../spec/native.md)の「アプリの始まり」)
+  - 後に回した理由: 検査モードのエントリを持つ実行系のライブラリの変種が要る。今のライブラリはLTOで検査モードのコードを落とし、アプリが検査モードの記号を持たないことをテストが確かめる。`Imports::Linked`の道だけで起きる誤りは、同じプログラムを`eml run --debug-heap`で動かして調べる ([実装の現在地](../implementation/status.md)の「実行系と検証」)。
+  - 見直す条件: 検査モードの実行系のライブラリの変種が要るとき。
+- x86_64のアプリで、SSE2を超えるCPUの機能を使うこと: アプリのobjectはCraneliftの基準のSSE2で作る ([ネイティブの実行系](../spec/native.md)の「AOTのobject」)。使うときは、始まりにCPUの機能を確かめる処理を足す
+  - 後に回した理由: 今の下ろしは、CPUの機能で下ろし方が変わる命令を出さない。浮動小数点が中心のプログラムでは、JITのAVXに対してSSE2の2オペランドの命令に複写が増え、`mandelbrot`で4.8%増える ([計測の基準](../implementation/benchmarks.md)の「`bench/aot.sh`」)。基準をx86-64-v2にしてもAVXは入らず、始まりの確かめが要るだけである。
+  - 見直す条件: `native-inline`が、CPUの機能で下ろし方が変わる命令を足すとき。
+- aarch64のLinuxのアプリで、LSEのアトミック命令を使うこと: 今の`Std.Atomic.add`はLL/SCのループである ([ネイティブの実行系](../spec/native.md)の「AOTのobject」)
+  - 後に回した理由: aarch64のLinuxの機械がLSEを持つとは限らない。`eml_x_Atomic*`のエントリを通してCPUごとに選ぶ形 (outline atomics) は、対象ごとに3つの行の2つ目の下ろし方になる。
+  - 見直す条件: LSEのある機械で、`Std.Atomic`の競合を測ったとき。
+- 組んだアプリの定数を静的なデータにすること: 今は、読み込み時の値をアプリの始まりに初期化する ([ネイティブの実行系](../spec/native.md)の「AOTのobject」)
+  - 後に回した理由: objectを書く側が、Verusで確かめた`eml_heap`の外で、ヒープの物体を作るもう1つの作り手になる。
+  - 見直す条件: セルフホストのコンパイラの始まりの初期化が、数ミリ秒を超えると測ったとき。
+- aarch64のアプリで、戻り番地の署名 (PAC) とBTIを使うこと: 対象の表のどの行も、`sign_return_address`、`use_bti`、`has_pauth`を立てない ([ネイティブの実行系](../spec/native.md)の「AOTのobject」)
+  - 後に回した理由: 対象のどのOSも、これを付けない実行ファイルを動かす。
+  - 見直す条件: 対象のOSか配る先が、PACかBTIで固めたバイナリを求めるとき。
+- エントリの後始末のTLSの読み方: 実行系のライブラリは位置独立のコードなので、巻き戻しの後始末がパニックの数を減らすときに`__tls_get_addr`を呼ぶ。そのため、後始末を持つエントリは通常の道でも、呼び出しごとに4命令増える ([ネイティブの実行系](../spec/native.md)の「AOTのobject」)。直すなら、ライブラリのTLSのモデルをinitial-execにするか、後始末でパニックの数のTLSに触れない形にする
+  - 後に回した理由: rustcでTLSのモデルを選ぶ`-Z tls-model`は、安定版にない。`bench/aot.sh`でこの分が目立つのは`iter_pipeline`と`iter_pipeline_by_hand`の約3%で、ほかの行は1.02以下である ([計測の基準](../implementation/benchmarks.md)の「`bench/aot.sh`」)。
+  - 見直す条件: TLSのモデルを選ぶ方法が安定版に入ったとき。または、この分が組んだアプリの熱い道で目立つとき。
+- 宣言したCの記号のうち、リンクする変種が予約した名前の外で定義するものを断ること: 今は断らず、宣言する側の約束にしている ([宣言](../spec/declarations.md)の「Cの名前の規則」)
+  - 後に回した理由: `eml build`だけで断ると、`eml build`と`eml run`が受け付けるプログラムが違い、変種ごとの表が要る。`link`したライブラリを調べるには、リンカと同じ探し方、どの形のライブラリも読む読み手、リンカのスクリプト、推移的な依存が要り、見落としたものは確かめた扱いになる。Mach-OとCOFFでアーカイブの記号を局所にする形は、COFFに当たるものがなく、そこでは何もexportしないので要らない。Cの数学のライブラリの名前を断ると、対象によってはCの数学の関数を呼ぶプログラムが組めなくなる。
+  - 見直す条件: 宣言する側の約束の残りに当たる利用者が出たとき。または、組んだアプリと`eml run`の結果の違い ([宣言](../spec/declarations.md)の「Cの名前の規則」) が問題になるプログラムが出たとき。そのときは、`nix/runtime.sh`がアーカイブのマングルしていない大域の名前をmanifestに書き、`eml build`がそれと比べる形から考える。
+- Windowsで、取り込みのライブラリ (`.lib`) なしに配られるDLLを`link`で名指すこと: DLLのexportの表から取り込みのライブラリを作る
+  - 後に回した理由: `eml build`はリンカに取り込みのライブラリを渡すので、それのないDLLはリンクできない ([ビルド](../spec/build.md)の「利用者のライブラリ」)。そのようなDLLをリンクする利用者はまだいない。
+  - 見直す条件: 利用者がそのようなDLLをリンクしなければならないとき。
+- `eml build --target`: コンパイラ自身と違う対象のアプリを組むこと
+  - 後に回した理由: 対象ごとのリンカ、sysroot、その対象の実行系のディレクトリ、コンパイラが組み込まないCraneliftのbackendが要る ([ビルド](../spec/build.md)の「リンクの引数」)。
+  - 見直す条件: コンパイラ自身と違う対象のアプリを組まなければならない利用者が出たとき。
+- `eml build --verbose`: リンカのコマンドの行を出す
+  - 後に回した理由: リンカの出力は`eml`の標準エラーに出る ([ビルド](../spec/build.md)の「リンカ」)。コマンドの行を求める利用者はまだいない。
+  - 見直す条件: 利用者がリンクの失敗を調べるのに、コマンドの行が要るとき。
 
 ### FFI と拡張
 
@@ -659,9 +693,21 @@ emlのコンパイラをemlで書き、そのコンパイラで自分自身を�
 - Windows App SDKのインストーラの条件
   - 後に回した理由: まだ読んでいない。emlはMicrosoftのものを何も配らないので、emlの側に条件は生じない ([配布とGUIの前提](../implementation/distribution.md)の「Windows App SDKのruntime」)。
   - 見直す条件: emlかプログラムの作者がインストーラを同梱して配るとき、またはMicrosoftの2.xのライセンスを読み直すとき。
-- emlのバイナリキャッシュかリリースのtarballを公開すること
-  - 後に回した理由: emlは`nix build`でだけ配る。closureを公開するキャッシュはQtを配る者になり、Qtを同梱したtarballはそのQtのソースへの案内を負う ([配布とGUIの前提](../implementation/distribution.md)の「Qtを配る規則」)。
-  - 見直す条件: どちらかを公開するとき。
+- emlのバイナリキャッシュを公開すること
+  - 後に回した理由: emlは、Qtを入れないリリースのアーカイブ ([配布とGUIの前提](../implementation/distribution.md)の「リリース」) と`nix build`で配る。closureを公開するキャッシュはQtを配る者になる ([配布とGUIの前提](../implementation/distribution.md)の「Qtを配る規則」)。
+  - 見直す条件: キャッシュを公開するとき。
+- リリースのジョブ`publish`を試しで動かすこと: 試しは`publish`を飛ばすので、アーカイブの取得、`SHA256SUMS`の作成、来歴の証明、`gh release create`は、最初の`v*`のtagのpushで初めて動く ([配布とGUIの前提](../implementation/distribution.md)の「リリース」)
+  - 後に回した理由: 落ちてもtagの実行が1回落ちるだけで、リリースは下書きであり、数の検査が誤った並びを止める。
+  - 見直す条件: 最初の`v*`のtagをpushするとき。そこで`publish`が落ちたら、`gh release create`と来歴の証明を除く段を、試しでも流す。
+- Windowsの`eml.exe`への署名: リリースの`eml.exe`には署名しない
+  - 後に回した理由: Windowsのコードの署名の証明書がない。署名しなくても`eml.exe`は動く。
+  - 見直す条件: Windowsの配布物を広く配るとき。
+- Linuxのリリースの`eml`を`gui-native`付きで組むこと: そのために、`eml`がQtを要るときに初めて読み込むようにする
+  - 後に回した理由: 今の`gui-native`の`eml`は起動のときにQtを読み込むので、GUIを使わないプログラムにもQtが要る ([配布とGUIの前提](../implementation/distribution.md)の「動かすのに要るもの」)。Linuxのリリースの`eml run`は画面を開かないが、GUIのプログラムは`eml build --profile gui`で組めば動く。
+  - 見直す条件: `eml`がQtを遅れて読み込むようになったとき。
+- `eml build --profile gui`のアプリのパッケージ: macOSでは`.app`のバンドルと`Info.plist` (bundle ID、アイコン、表示の名前) を作る。バンドルにすれば、公証の票をアプリに貼れる (staple)。Windowsでは、アイコン、`VERSIONINFO`、アプリケーションのmanifestのリソースを付ける。今は`--link-arg`で`.res`のファイルか`/MANIFESTINPUT`を渡すしかない。DPIの扱いは、`eml_gui`が実行のときに`SetProcessDpiAwarenessContext`で決めるので、manifestには要らない。Linuxでは`.desktop`のファイルを作る
+  - 後に回した理由: GUIのアプリを配る利用者がまだいない。裸の実行ファイルのままでも、macOSでは署名して公証を受けられ ([配布とGUIの前提](../implementation/distribution.md)の「macOSの署名と公証」)、Windowsのリソースは`--link-arg`で渡せる。
+  - 見直す条件: GUIのアプリを配ることを目標にするとき。または、プロファイルの選択肢を設計するとき。
 - Slintのプラグイン
   - 後に回した理由: GUIのtoolkitはOSのウィジェットを包む。
   - 見直す条件: Slintが求められたとき。

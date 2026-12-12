@@ -43,7 +43,7 @@ eml を実装するエージェントとプログラマのための文書群で�
 | **future/** | 将来の設計 | まだ実装しない方針 |
 | [future/roadmap.md](future/roadmap.md) | 将来の設計 | 最終の目標、段の進め方と閉じる手順、段の列、その後の項目 |
 | [future/async.md](future/async.md) | 将来の設計 | 非同期の設計 (`Async` のタスクとスコープ、取り消し、時間、チャネル、I/O の driver、ネットワークとシグナル、TLS と HTTP) |
-| [future/native.md](future/native.md) | 将来の設計 | ネイティブ化の設計 (Craneliftのコード生成、呼び出し規約、中断と実行時エラー、安全点、生の要素の配列、AOTと配布 (ビルドのプロファイル)) |
+| [future/native.md](future/native.md) | 将来の設計 | ネイティブ化の設計 (Craneliftのコード生成、呼び出し規約、中断と実行時エラー、安全点、生の要素の配列、AOTと配布 (プロファイルの考え方、使い回しの鍵、まだ作っていないもの)) |
 | [future/ffi.md](future/ffi.md) | 将来の設計 | FFIと拡張の設計 (`extern "C"`の設計の判断、`blocking`の呼び出し、拡張 (cfgの継ぎ目)、GUI (toolkitの設計と採らなかった案)) |
 | [future/multicore.md](future/multicore.md) | 将来の設計 | マルチコア対応の設計 (スレッドとworker、メインのworker、スケジューラ、共有の印方式のRC、`par`、継続の移動、止める手順) |
 | [future/stdlib.md](future/stdlib.md) | 将来の設計 | 標準ライブラリ spec への申し送り |
@@ -70,10 +70,11 @@ eml を実装するエージェントとプログラマのための文書群で�
 | `eml_io` | [io](spec/io.md)、[scheduler](spec/scheduler.md)の「シグナルと監視のスレッド」と「上限と割り込み」 |
 | `eml_cabi`、`eml_clink`、`eml_native`、`eml_jit` | [native](spec/native.md)の「Cの関数の呼び出し」、[native](spec/native.md)の「関数の形」から「検査モード」まで、[lir](spec/lir.md)。crateの中は[architecture](implementation/architecture.md)の「`eml_native`の内部」と「`eml_jit`の内部」 |
 | `eml_aot` | [native](spec/native.md)の「AOTのobject」と「アプリの始まり」。crateの中は[architecture](implementation/architecture.md)の「`eml_aot`の内部」 |
+| `eml_rtlib` | [native](spec/native.md)の「アプリの始まり」と「実行系のライブラリ」。組み方は[distribution](implementation/distribution.md)の「配布物の配置」 |
 | `eml_cli`の`build` | [build](spec/build.md)、[native](spec/native.md)の「実行系のライブラリ」 |
 | `eml_runtime` | [native](spec/native.md)、[tasks](spec/tasks.md)、[stdlib](spec/stdlib.md)の「externの境界」。crateの中は[architecture](implementation/architecture.md)の「`eml_runtime`の内部」 |
-| `eml_tls` | [stdlib](spec/stdlib.md) の「`Std.Tls`」。crate の中は [architecture](implementation/architecture.md) の「`eml_tls` の内部」 |
-| `eml_gui` | [stdlib](spec/stdlib.md) の「`Std.Gui`」。crate の中は [architecture](implementation/architecture.md) の「`eml_gui`の内部」。配布とライセンスは [distribution](implementation/distribution.md) |
+| `eml_tls` | [stdlib](spec/stdlib.md)の「`Std.Tls`」。crateの中は[architecture](implementation/architecture.md)の「`eml_tls`の内部」 |
+| `eml_gui` | [stdlib](spec/stdlib.md)の「`Std.Gui`」。crateの中は[architecture](implementation/architecture.md)の「`eml_gui`の内部」。配布とライセンスは[distribution](implementation/distribution.md) |
 | `eml_prof` | [profile](spec/profile.md)。crateの中は[architecture](implementation/architecture.md)の「`eml_prof`の内部」、検証は[testing](implementation/testing.md)の「`eml_prof`の検証」、使い方は[profiling](implementation/profiling.md) |
 | 診断を出すすべての段階 | diagnostics |
 

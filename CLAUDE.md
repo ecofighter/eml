@@ -43,7 +43,7 @@ bash nix/runtime.sh [--prof]         # build the four runtime libraries into tar
 cargo run -p eml_cli -- build [--profile console|gui] [-o PATH] [--link KEY=VALUE]... [--linker PROGRAM] [--link-arg ARG]... <file.em>   # a native executable and its notice (docs/spec/build.md); target/prof/release/eml needs EML_RUNTIME_DIR="$PWD/target/lib/eml/runtime" (a relative value is read against the cwd)
 cargo verus verify -p eml_heap       # Verus proofs of eml_heap
 cargo verus verify -p eml_steps      # Verus proofs of eml_steps (docs/implementation/testing.md の「`eml_steps`の検証」)
-nix build                            # build the eml binary (eml_cli); $out/share/doc/eml/ gets LICENSE.txt and THIRD-PARTY-LICENSES.md
+nix build                            # build the eml binary (eml_cli) with its runtime libraries in $out/lib/eml/runtime; $out/share/doc/eml/ gets LICENSE.txt, THIRD-PARTY-LICENSES.md, GPL-3.0.txt and LGPL-3.0.txt
 ```
 
 Everything else (Miri, the sanitizers, verusfmt, the explorer, cross-target and feature-combination clippy, the tls-off and gui-off tests, the CI workflow lint, the license and WinUI-binding scripts, the benches, the dev profile and the debugger build) is in docs/implementation/testing.md の「よく使うコマンド」.

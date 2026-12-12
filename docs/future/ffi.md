@@ -57,7 +57,7 @@ matmul n a b =
 - translateは、各Cの関数とハンドルの型に、宣言したモジュールの`link`の並びを写す。そのため`eml_extern`はモジュールを知らずに済む。記号は、プログラムのすべての写しを初めて現れた順に合わせた並びから探す。システムのリンカは1つの記号を2つのライブラリに結べないので、`eml run`もリンカと同じ1つの名前空間で探す。探す順と名前の飾りは[ネイティブの実行系](../spec/native.md)の「ライブラリと記号」にある
 - `--link KEY=VALUE`は`run`と`repl`で使え、同じプログラムを別のBLASで動かすためにある。KEYは`link`のitemに書いた文字列で、プログラム全体で効く。モジュールごとに替える形は、CLIからモジュールを指す手がないので採らない。規則は[ネイティブの実行系](../spec/native.md)の「`--link`」にある
 - ライブラリか記号が見つからないことは機械の事実で、ソースの診断ではない。`eml run` と REPL は固定の文言の `link error:` を出し、診断の番号も `CompileError` も使わない。`eml check` はつながない。使われない C の宣言もつながない
-- AOT では `link` の item を `-l` と `-framework` にしてリンカに渡す ([ネイティブ化の設計](native.md) の「AOT と配布」)
+- `eml build`は、`link`のitemを`-l`と`-framework`などのリンカの引数にして渡す ([ビルド](../spec/build.md)の「利用者のライブラリ」)
 
 ## 型の対応
 
@@ -200,7 +200,7 @@ main () = Gui.run counter
 - NUL で終わる文字列: 既定は渡さない。`const char*` を受ける C の関数を利用者の `extern "C"` で直接呼びたい用途が出たときに考える
 - C のレベルの受け箱: 自分のスレッドを持つ C のライブラリから eml へ知らせるインターフェースである。既定は作らず、そういう連携は Rust のプラグインだけで行う
 - 32 ビットの要素とバイトの要素の生の配列: 既定は作らない。作るときは `Unboxed` と `MutUnboxed` の新しい instance にする。LP64 の LAPACK、LAPACKE の `ipiv`、`float` の buffer を渡す C の API が要るときに考える ([ロードマップ](roadmap.md) の「FFI と拡張」)
-- macOS の hardened runtime の下の JIT: 橋渡しのコードは `MAP_JIT` を使わずに置くので、hardened runtime で署名した処理系では C の関数を呼べない。署名して配る形は `native-aot` の段で扱う ([ロードマップ](roadmap.md) の「ネイティブ化」)
+- macOSのhardened runtimeの下のJIT: 橋渡しのコードは`MAP_JIT`を使わずに置く。リリースの`eml`は、hardened runtimeと、2つのentitlement (署名のないコードを置くメモリを許す`allow-unsigned-executable-memory`と、ライブラリの検証を外す`disable-library-validation`) で署名する。Developer IDの署名の下でこれで足りるかは、まだ確かめていない ([配布とGUIの前提](../implementation/distribution.md)の「macOSの署名と公証」、[ロードマップ](roadmap.md)の「ネイティブ化」)
 - `long`: 既定は入れない。OS で幅が違うためである。`long` で受ける API は、OS ごとに宣言を分けて `int` か `int64_t` で書く。OS によって幅を変える名前が要る用途が出たときに考える
 - モーダルなループ: `Park`の中で入ったモーダルなループの間はemlが動き続け、externから入ったものはexternが戻るまでemlを止める。既定はこの止まりを受け入れる。externからしか入れないモーダルなループがtoolkitに要るときに考え直す
 - イベントの中身: 1つのイベントが渡すのは`Int`と多くても1つの`String`である。どちらでもない中身が要るウィジェットが出たときに、emlとRustの境目を考え直す
