@@ -28,7 +28,7 @@ eml を実装するエージェントとプログラマのための文書群で�
 | [spec/tasks.md](spec/tasks.md) | 規範 | タスク: 範囲 (用語)、`Async`のタスク (核と実行系、セルと登録表、操作の記録、待ちの2種類、命令、時間の待ち、channel、終わり、取り消しの届け方) |
 | [spec/scheduler.md](spec/scheduler.md) | 規範 | スケジューラ: 範囲 (用語)、もの、workerのループ、`par`のforkとjoin (子の`evv`、子の誤り、`compute`の仕事)、runの手順、誤り、止めること、終わり、上限と割り込み、`RunStats`、lockの順位、フック、証明すること、信頼の一覧 |
 | [spec/native.md](spec/native.md) | 規範 | ネイティブの実行系: 範囲 (用語)、エントリ (エントリのABI、記述子の表、包みの本体、失敗の手順、ヒープのエントリ、`eml_enter`、`eml_fatal`、対象)、`Image`、実行の始めと終わり、止める手順、関数の形、巻き戻しの地点、出どころの表、安全点、タスクの上限、externの失敗、行の下ろし方、タスク、メインのworker、GUIのPark、`par`、エフェクト、Cの関数の呼び出し (橋渡しの関数、ライブラリと記号、`blocking`の呼び出し、`--link`、`--load-only`)、RC、値と定数、データ、関数の値、検査モード |
-| [spec/build.md](spec/build.md) | 規範 | `eml build`: プロファイルと変種、リンクの引数、利用者のライブラリ、実行系のディレクトリ、manifest、リンカ |
+| [spec/build.md](spec/build.md) | 規範 | `eml build`: コマンド、プロファイルと変種、リンクの引数、利用者のライブラリ、実行系のディレクトリ、manifest、リンカ、通知のコピー、誤りと終了コード |
 | [spec/profile.md](spec/profile.md) | 規範 | プロファイラ: 目的と範囲、登録の表、ハンドラ、鎖のたどり方、samplerのスレッド、workerの状態、ファイル、読み込みの記録、コマンド、数え方、道具の表示、制限、割り込まれる呼び出し、信頼の一覧 |
 | [spec/diagnostics.md](spec/diagnostics.md) | 規範 | 診断のデータ構造、診断の順、番号の範囲と各番号の意味、連鎖する診断の抑止、他の言語の書き方へのヒント |
 | [spec/examples.md](spec/examples.md) | 説明 | 本番の構文で書いたプログラム例。実装していない構文を含む |

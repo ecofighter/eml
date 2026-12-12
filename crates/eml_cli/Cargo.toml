@@ -29,7 +29,7 @@ required-features = ["run"]
 default = ["run", "tls", "gui"]
 types = ["dep:eml_types"]
 core = ["types", "dep:eml_core_ir", "dep:eml_lir"]
-run = ["core", "dep:eml_aot", "dep:eml_clink", "dep:eml_io", "dep:eml_jit", "dep:eml_native", "dep:eml_prof", "dep:eml_runtime", "dep:eml_sched", "dep:libc", "dep:rustyline", "dep:windows-sys"]
+run = ["core", "dep:eml_aot", "dep:eml_clink", "dep:eml_io", "dep:eml_jit", "dep:eml_native", "dep:eml_prof", "dep:eml_runtime", "dep:eml_sched", "dep:find-msvc-tools", "dep:libc", "dep:rustyline", "dep:windows-sys"]
 tls = ["run", "eml_runtime/tls", "eml_io/tls", "dep:eml_tls"]
 gui = ["run", "eml_runtime/gui"]
 gui-native = ["gui", "dep:eml_gui", "eml_runtime/gui-native"]
@@ -58,6 +58,7 @@ rustyline = { workspace = true, optional = true }
 libc = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.dependencies]
+find-msvc-tools = { workspace = true, optional = true }
 # Pipes、Security、Storage_FileSystem は、tests/cli.rs が名前付きパイプを作るためだけにある
 windows-sys = { workspace = true, optional = true, features = ["Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Pipes"] }
 

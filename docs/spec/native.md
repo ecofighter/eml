@@ -266,7 +266,7 @@ censusは、速いモードのrunの、参照の数の安全網である。検�
 
 ## アプリの始まり
 
-`eml build`で組んだアプリでは、Cの`main`は実行系のライブラリにあり、`eml_runtime::process::start(&eml_app, argc, argv)`を呼ぶだけである。objectは`main`も始まりのコードも持たず、名前で定義するのは`eml_app: App { abi, image, doors }`だけである (「`Image`」)。`start`も、名前で読むのはこの`App`だけである。
+`eml build`で組んだアプリでは、Cの`main`は実行系のライブラリにあり、`eml_runtime::process::start(&eml_app, argc, argv)`を呼ぶだけである。objectは`main`も始まりのコードも持たず、名前で定義するデータの物は`eml_app: App { abi, image, doors }`だけである (「`Image`」、「AOTのobject」)。`start`も、名前で読むのはこの`App`だけである。
 
 `start`と`run_app`は`unsafe fn`である。約束を受け持つのは`eml build`で、`eml_lir::Trusted`のプログラムから、このライブラリのABIのためにobjectを書く。ABIが合うことは、リンクの時に記号`eml_abi_<ID>`で確かめ、`run_app`も始めに番地で確かめ直す (「ABIの識別子」)。`image`と`doors`が、JITのホストと同じ`run::run`の約束 (K-1からK-5) を満たすことは、型では運べない。これが`run_app`の`# Safety`である。手で書いた`eml_app`を定義するobjectは、この約束の外にある。
 

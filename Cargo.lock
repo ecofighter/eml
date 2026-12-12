@@ -622,6 +622,7 @@ dependencies = [
  "eml_test_support",
  "eml_tls",
  "eml_types",
+ "find-msvc-tools",
  "insta",
  "libc",
  "rustyline",

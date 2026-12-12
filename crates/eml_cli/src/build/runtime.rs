@@ -7,11 +7,14 @@ use std::path::{Component, Path, PathBuf};
 use super::{Error, Target, Variant};
 
 /// 実行系のディレクトリ。`env` (`EML_RUNTIME_DIR`の値) が空でなければその値で、なければ`exe`のディレクトリから
-/// 見た`../lib/eml/runtime`である。`exe`はemlの実行ファイルで、シンボリックリンクを解いた場所を渡す。
+/// 見た`../lib/eml/runtime`である。`exe`はemlの実行ファイルで、シンボリックリンクを解いた場所 (`canonicalize`の
+/// 結果) を渡す。Windowsの`\\?\`の付いたパスは、ここで普通のパスにする (`plain`)。`eml build`の規則はこの関数が
+/// すべてなので、テストも同じ関数で実行系のディレクトリを求める。
 pub fn runtime_dir(exe: &Path, env: Option<&OsStr>) -> PathBuf {
     match env {
         Some(dir) if !dir.is_empty() => PathBuf::from(dir),
         _ => {
+            let exe = plain(exe);
             let bin = exe.parent().unwrap_or(Path::new(""));
             bin.join("..").join("lib").join("eml").join("runtime")
         }
@@ -35,7 +38,7 @@ impl Runtime {
             .and_then(std::fs::canonicalize)
             .map_err(Error::CurrentExe)?;
         let env = std::env::var_os("EML_RUNTIME_DIR");
-        Runtime::open(&runtime_dir(&plain(&exe), env.as_deref()), variant)
+        Runtime::open(&runtime_dir(&exe, env.as_deref()), variant)
     }
 
     /// 実行系のディレクトリ`dir`から`variant`のライブラリを開き、manifestをこのemlと比べる。比べる順は`format`、

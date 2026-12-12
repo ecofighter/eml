@@ -2712,3 +2712,475 @@ main () = println (show (spin 0))
         }
     }
 }
+
+/// `eml build`の誤りと、リンカを動かした後の振る舞い (docs/spec/build.mdの「誤りと終了コード」)。どのテストも、
+/// 本物のリンカも本物の実行系のライブラリも要らない。リンカを動かすテストは、unixで偽のリンカのシェルスクリプトを渡す。
+mod build {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Output};
+
+    use eml_cli::build::Target;
+
+    use crate::common::temp_project;
+
+    const HELLO: &str = "main : Unit -> <IO> Unit\nmain () = println \"hi\"\n";
+    const NOTICE: &str = "the runtime notice\n";
+
+    /// `dir`で`eml build ARGS`を動かす。`runtime`は`EML_RUNTIME_DIR`の値である。
+    fn build_in(dir: &Path, runtime: &Path, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_eml"))
+            .arg("build")
+            .args(args)
+            .current_dir(dir)
+            .env("EML_RUNTIME_DIR", runtime)
+            .output()
+            .unwrap()
+    }
+
+    fn stderr(output: &Output) -> String {
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    }
+
+    /// `base`の変種を持つ形の正しい実行系のディレクトリ。アーカイブは空のファイルである。`edit`でmanifestを変える。
+    fn fake_runtime(project: &Path, edit: impl Fn(String) -> String) -> PathBuf {
+        let host = Target::HOST.expect("the test machine is a target of eml build");
+        let manifest = format!(
+            "format 1\ntarget {}\nvariant base\nabi {}\narchive librt.a\nlink -lc\n",
+            host.triple(),
+            eml_runtime::abi::ID
+        );
+        let dir = project.join("runtime");
+        fs::create_dir_all(dir.join("base")).unwrap();
+        fs::write(dir.join("base/manifest"), edit(manifest)).unwrap();
+        fs::write(dir.join("base/librt.a"), "").unwrap();
+        fs::write(dir.join("base/THIRD-PARTY-LICENSES-runtime.md"), NOTICE).unwrap();
+        dir
+    }
+
+    #[test]
+    fn usage_errors_exit_with_two() {
+        let dir = temp_project("build-usage", &[("main.em", HELLO)]);
+        for args in [&[][..], &["--profile", "tui", "main.em"]] {
+            let output = build_in(&dir, &dir, args);
+            assert_eq!(
+                output.status.code(),
+                Some(2),
+                "{args:?}: {}",
+                stderr(&output)
+            );
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn std_gui_needs_the_gui_profile() {
+        let source = format!("import Gui\n{HELLO}");
+        let dir = temp_project("build-gui", &[("main.em", &source)]);
+        let output = build_in(&dir, &dir, &["main.em"]);
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(
+            stderr(&output),
+            "error: `Std.Gui` needs the gui profile (eml build --profile gui)\n"
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn diagnostics_come_before_the_runtime_library() {
+        let source = "main : Unit -> <IO> Unit\nmain () = println 1\n";
+        let dir = temp_project("build-diagnostics", &[("main.em", source)]);
+        let empty = dir.join("empty");
+        fs::create_dir(&empty).unwrap();
+        let output = build_in(&dir, &empty, &["main.em"]);
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        assert!(!stderr(&output).contains("runtime library"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_empty_runtime_dir_has_no_library() {
+        let dir = temp_project("build-empty", &[("main.em", HELLO)]);
+        let empty = dir.join("empty");
+        fs::create_dir(&empty).unwrap();
+        let output = build_in(&dir, &empty, &["main.em"]);
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(
+            stderr(&output),
+            format!(
+                "error: no `base` runtime library at `{}` (EML_RUNTIME_DIR names the directory)\n",
+                empty.display()
+            )
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_runtime_library_of_another_target_or_abi_is_refused() {
+        let host = Target::HOST.unwrap().triple();
+        let cases = [
+            ("target", host, "riscv64gc-unknown-linux-gnu"),
+            ("abi", eml_runtime::abi::ID, "0000000000000000"),
+        ];
+        for (key, expected, found) in cases {
+            let dir = temp_project(&format!("build-{key}"), &[("main.em", HELLO)]);
+            let runtime = fake_runtime(&dir, |text| text.replace(expected, found));
+            let output = build_in(&dir, &runtime, &["main.em"]);
+            assert_eq!(output.status.code(), Some(2));
+            assert_eq!(
+                stderr(&output),
+                format!(
+                    "error: the runtime library at `{}` does not match this eml: {key} is `{found}`, expected `{expected}`\n",
+                    runtime.join("base").display()
+                )
+            );
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn an_unknown_link_key_is_refused() {
+        let dir = temp_project("build-link", &[("main.em", HELLO)]);
+        let runtime = fake_runtime(&dir, |text| text);
+        let output = build_in(&dir, &runtime, &["--link", "nope=libnope.so", "main.em"]);
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(
+            stderr(&output),
+            "link error: --link names no library \"nope\"\n"
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// 出力も通知も、読んだソースのファイルを書き換えない。どれも、どのリンカより前に断る。
+    #[test]
+    fn the_output_may_not_overwrite_a_source_file() {
+        let main = "import Util\nmain : Unit -> <IO> Unit\nmain () = println Util.text\n";
+        let util = "pub text : String\ntext = \"hi\"\n";
+        let files = [
+            ("main", HELLO),
+            ("app.em", main),
+            ("Util.em", util),
+            ("x-THIRD-PARTY-LICENSES.md", HELLO),
+        ];
+        let dir = temp_project("build-overwrite", &files);
+        let runtime = fake_runtime(&dir, |text| text);
+        // `-o`がなければ、出力は作業ディレクトリの`main`で、ソースそのものである。Windowsでは`.exe`が付くので
+        // `-o`で書く。通知の名前が読んだファイルになる場合も断る
+        let cases: [(&[&str], &str); 4] = [
+            (&["-o", "main", "main"], "main"),
+            (&["-o", "./main", "main"], "./main"),
+            (&["-o", "Util.em", "app.em"], "Util.em"),
+            (
+                &["-o", "x", "x-THIRD-PARTY-LICENSES.md"],
+                "x-THIRD-PARTY-LICENSES.md",
+            ),
+        ];
+        for (args, path) in cases {
+            let output = build_in(&dir, &runtime, args);
+            assert_eq!(output.status.code(), Some(2), "{args:?}");
+            assert_eq!(
+                stderr(&output),
+                format!("error: the output `{path}` would overwrite the source file (pass -o)\n"),
+                "{args:?}"
+            );
+        }
+        for (name, text) in files {
+            assert_eq!(fs::read_to_string(dir.join(name)).unwrap(), text);
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// 出力は、実行系のディレクトリのどの変種にも、隣のプロファイル用の実行系のディレクトリにも書かない。
+    #[test]
+    fn the_output_may_not_go_into_the_runtime_library() {
+        let dir = temp_project("build-into-runtime", &[("main.em", HELLO)]);
+        let runtime = fake_runtime(&dir, |text| text);
+        let twin = dir.join("runtime-prof");
+        fs::create_dir_all(twin.join("base")).unwrap();
+        fs::create_dir_all(runtime.join("tls")).unwrap();
+        let base = runtime.join("base");
+        let cases = [
+            (base.join("THIRD-PARTY-LICENSES-runtime.md"), &runtime),
+            (base.join("app"), &runtime),
+            (runtime.join("tls").join("app"), &runtime),
+            (twin.join("base").join("app"), &twin),
+        ];
+        for (output, guarded) in cases {
+            let shown = output.display().to_string();
+            let result = build_in(&dir, &runtime, &["-o", &shown, "main.em"]);
+            assert_eq!(result.status.code(), Some(2));
+            assert_eq!(
+                stderr(&result),
+                format!(
+                    "error: the output `{shown}` would overwrite the runtime library at `{}` (pass -o)\n",
+                    guarded.display()
+                )
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(base.join("THIRD-PARTY-LICENSES-runtime.md")).unwrap(),
+            NOTICE
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// シンボリックリンクを解いて比べる。
+    #[cfg(unix)]
+    #[test]
+    fn an_output_linked_to_the_source_is_refused() {
+        let dir = temp_project("build-symlink", &[("main.em", HELLO)]);
+        let runtime = fake_runtime(&dir, |text| text);
+        std::os::unix::fs::symlink(dir.join("main.em"), dir.join("app")).unwrap();
+        let output = build_in(&dir, &runtime, &["-o", "app", "main.em"]);
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(
+            stderr(&output),
+            "error: the output `app` would overwrite the source file (pass -o)\n"
+        );
+        assert_eq!(fs::read_to_string(dir.join("main.em")).unwrap(), HELLO);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// リンカがないことは、一時ディレクトリを作る前に報告する。一時ディレクトリを作れない環境でも、リンカがないことの
+    /// ほうが出る。リンカを探すのがobjectのコード生成より前であることは、`build::build`のコードの順で決まり、
+    /// このテストは確かめない。
+    #[test]
+    fn the_linker_is_found_before_the_temporary_directory() {
+        let dir = temp_project("build-linker", &[("main.em", HELLO)]);
+        let runtime = fake_runtime(&dir, |text| text);
+        let missing = dir.join("no-such-temp");
+        let output = Command::new(env!("CARGO_BIN_EXE_eml"))
+            .args(["build", "--linker", "eml-no-such-linker", "main.em"])
+            .current_dir(&dir)
+            .env("EML_RUNTIME_DIR", &runtime)
+            .env("TMPDIR", &missing)
+            .env("TMP", &missing)
+            .env("TEMP", &missing)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(
+            stderr(&output),
+            "link error: no linker found: `eml-no-such-linker` is not on PATH (pass --linker)\n"
+        );
+        assert!(!dir.join("main").exists() && !dir.join("main.exe").exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// 上と同じ環境でリンカをファイルで渡すと、一時ディレクトリを作るところで止まり、作ろうとしたディレクトリを
+    /// 挙げる。上のテストが確かめる順を、こちらで裏から確かめる。
+    #[test]
+    fn without_a_temporary_directory_the_object_cannot_be_written() {
+        let dir = temp_project("build-temp", &[("main.em", HELLO)]);
+        let runtime = fake_runtime(&dir, |text| text);
+        let missing = dir.join("no-such-temp");
+        // 届かないはずのリンカだが、もし動いても何もしない
+        let linker = fake_linker(&dir, "linker", "exit 3");
+        let output = Command::new(env!("CARGO_BIN_EXE_eml"))
+            .arg("build")
+            .arg("--linker")
+            .arg(&linker)
+            .arg("main.em")
+            .current_dir(&dir)
+            .env("EML_RUNTIME_DIR", &runtime)
+            .env("TMPDIR", &missing)
+            .env("TMP", &missing)
+            .env("TEMP", &missing)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        let prefix = format!(
+            "error: cannot write `{}",
+            missing.join("eml-build-").display()
+        );
+        assert!(stderr(&output).starts_with(&prefix), "{}", stderr(&output));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// `dir/name`に、`body`を本体とするシェルスクリプトを書く。unixでは実行できるようにする。実行するファイルは
+    /// 子のプロセスの`cp`に書かせる。このプロセスがそのファイルを書くために開くと、ほかのテストのスレッドの`fork`が
+    /// その記述子を`exec`まで持ち、スクリプトの起動がETXTBSYで失敗しうるからである。
+    fn fake_linker(dir: &Path, name: &str, body: &str) -> PathBuf {
+        let path = dir.join(name);
+        let text = dir.join(format!("{name}.txt"));
+        fs::write(&text, format!("#!/bin/sh\n{body}\n")).unwrap();
+        #[cfg(unix)]
+        {
+            let status = Command::new("/bin/sh")
+                .args(["-c", "cp \"$1\" \"$2\" && chmod 755 \"$2\"", "sh"])
+                .arg(&text)
+                .arg(&path)
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+        #[cfg(not(unix))]
+        fs::copy(&text, &path).unwrap();
+        path
+    }
+
+    /// `-o`の次の引数のファイルを書いて成功する偽のリンカ。書けなければ4で終わる。
+    #[cfg(unix)]
+    const WRITES_OUTPUT: &str = "while [ $# -gt 0 ]; do\n  if [ \"$1\" = -o ]; then out=$2; fi\n  shift\ndone\necho app > \"$out\" || exit 4";
+
+    /// 偽のリンカで`eml build -o app main.em`を動かす。
+    #[cfg(unix)]
+    fn link_with(name: &str, body: &str, prepare: impl Fn(&Path)) -> (Output, PathBuf, PathBuf) {
+        let dir = temp_project(name, &[("main.em", HELLO)]);
+        let runtime = fake_runtime(&dir, |text| text);
+        let linker = fake_linker(&dir, "linker", body);
+        prepare(&dir);
+        let output = build_in(
+            &dir,
+            &runtime,
+            &["--linker", linker.to_str().unwrap(), "-o", "app", "main.em"],
+        );
+        (output, dir, linker)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_successful_link_copies_the_notice() {
+        let (output, dir, _) = link_with("build-notice", WRITES_OUTPUT, |_| {});
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        assert_eq!(fs::read_to_string(dir.join("app")).unwrap(), "app\n");
+        assert_eq!(
+            fs::read_to_string(dir.join("app-THIRD-PARTY-LICENSES.md")).unwrap(),
+            NOTICE
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// 通知のパスにあるシンボリックリンクはたどらず、新しいファイルに置き換える。
+    #[cfg(unix)]
+    #[test]
+    fn the_notice_does_not_follow_a_symlink() {
+        let (output, dir, _) = link_with("build-notice-link", WRITES_OUTPUT, |dir| {
+            fs::write(dir.join("victim"), "mine\n").unwrap();
+            std::os::unix::fs::symlink("victim", dir.join("app-THIRD-PARTY-LICENSES.md")).unwrap();
+        });
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        assert_eq!(fs::read_to_string(dir.join("victim")).unwrap(), "mine\n");
+        let notice = dir.join("app-THIRD-PARTY-LICENSES.md");
+        assert!(
+            !fs::symlink_metadata(&notice)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read_to_string(notice).unwrap(), NOTICE);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// 通知を書けなければ、リンクした実行ファイルを消す。
+    #[cfg(unix)]
+    #[test]
+    fn without_the_notice_the_executable_is_removed() {
+        let (output, dir, _) = link_with("build-no-notice", WRITES_OUTPUT, |dir| {
+            fs::create_dir(dir.join("app-THIRD-PARTY-LICENSES.md")).unwrap();
+        });
+        assert_eq!(output.status.code(), Some(2));
+        let prefix = format!(
+            "error: cannot write `{}`: ",
+            Path::new("app-THIRD-PARTY-LICENSES.md").display()
+        );
+        assert!(stderr(&output).starts_with(&prefix), "{}", stderr(&output));
+        assert!(!dir.join("app").exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failing_linker_is_reported_after_its_output() {
+        let (output, dir, linker) =
+            link_with("build-fails", "echo from the linker >&2\nexit 1", |_| {});
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(
+            stderr(&output),
+            format!(
+                "from the linker\nlink error: the linker `{}` failed (exit code 1)\n",
+                linker.display()
+            )
+        );
+        assert!(!dir.join("app").exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_abi_symbol_adds_the_note() {
+        let body = "echo \"undefined reference to \\`eml_abi_0123456789abcdef'\"\nexit 1";
+        let (output, dir, linker) = link_with("build-abi-note", body, |_| {});
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(
+            stderr(&output),
+            format!(
+                "undefined reference to `eml_abi_0123456789abcdef'\nlink error: the linker `{}` failed (exit code 1)\nnote: the runtime library and this eml disagree on the ABI (rebuild the runtime library)\n",
+                linker.display()
+            )
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_killed_linker_is_reported() {
+        let (output, dir, linker) = link_with("build-killed", "kill -9 $$", |_| {});
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(
+            stderr(&output),
+            format!(
+                "link error: the linker `{}` failed (killed)\n",
+                linker.display()
+            )
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// パスで渡したリンカは、実行できなくてもそのファイルに決まり、起動するところで失敗する。
+    #[cfg(unix)]
+    #[test]
+    fn a_linker_that_cannot_run_is_reported() {
+        let dir = temp_project("build-cannot-run", &[("main.em", HELLO), ("linker", "")]);
+        let runtime = fake_runtime(&dir, |text| text);
+        let output = build_in(
+            &dir,
+            &runtime,
+            &["--linker", "./linker", "-o", "app", "main.em"],
+        );
+        assert_eq!(output.status.code(), Some(2));
+        assert!(
+            stderr(&output).starts_with("link error: cannot run the linker `./linker`: "),
+            "{}",
+            stderr(&output)
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// 出力のパスのディレクトリを指すシンボリックリンクは消さない。リンカがそこに書けずに失敗する。
+    #[cfg(unix)]
+    #[test]
+    fn an_output_linked_to_a_directory_is_kept() {
+        let (output, dir, linker) = link_with("build-dir-link", WRITES_OUTPUT, |dir| {
+            fs::create_dir(dir.join("somedir")).unwrap();
+            std::os::unix::fs::symlink("somedir", dir.join("app")).unwrap();
+        });
+        assert_eq!(output.status.code(), Some(2));
+        assert!(
+            stderr(&output).ends_with(&format!(
+                "link error: the linker `{}` failed (exit code 4)\n",
+                linker.display()
+            )),
+            "{}",
+            stderr(&output)
+        );
+        assert!(
+            fs::symlink_metadata(dir.join("app"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read_dir(dir.join("somedir")).unwrap().count(), 0);
+        let _ = fs::remove_dir_all(dir);
+    }
+}

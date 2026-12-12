@@ -62,11 +62,11 @@ emlはMicrosoftのファイルを何も配らない。bootstrapのDLLも、`.win
 
 ## AOTの出力
 
-`eml build`はまだない。AOTの出力に課す規則は [ネイティブ化の設計](../future/native.md) の「AOT と配布」にあり、ここには、その規則のうちライセンスと配る人の義務につながるものだけを挙げる。実装した振る舞いでなく、`eml build`を作るときに守る設計である。
+`eml build`の振る舞いは[ビルド](../spec/build.md)にある。ここには、AOTの出力のうちライセンスと配る人の義務につながるものだけを挙げる。
 
 - GUIを使うプログラムは`eml build --profile gui`で組む。プロファイルは`console` (既定) と`gui`で、リンクする実行系の静的ライブラリの変種の`gui`の軸を決める。`tls`の軸は、モジュールのグラフに`Std.Tls`が (直接か`Std.Http`を通して) あるかで決まる。`console`で`Std.Gui`をimportするプログラムを組むと、リンクの前に失敗する
 - リンクするGUIのライブラリは、動的につなぐ。WindowsのCのruntimeは、VCのruntimeを静的に、UCRTを動的につなぐ (下の「配布物の配置」)。Qt 6は利用者のシステムのQtで、上の「Qtを配る規則」の2つ目の場合になる。Windows App SDKはリンクの時に名指さず、実行のときにbootstrapで探す
-- 実行系の静的ライブラリは、成果物のcrate `eml_rtlib`が4つの変種 (`base`、`tls`、`gui`、`tls+gui`) に組み、emlは変種ごとに通知のファイルを1つ並べて配る。ファイルの組み立ては下の「他者のクレートのライセンス」にある。出力を配るときは、`eml build`がリンクした変種の通知を`THIRD-PARTY-LICENSES-runtime.md`として出力の隣にコピーする。出力を配り直すときは、このファイルも一緒に配る
+- 実行系の静的ライブラリは、成果物のcrate `eml_rtlib`が4つの変種 (`base`、`tls`、`gui`、`tls+gui`) に組み、emlは変種ごとに通知のファイルを1つ並べて配る。ファイルの組み立ては下の「他者のクレートのライセンス」にある。`eml build`は、リンクした変種の通知を、出力の隣に`{出力のファイル名}-THIRD-PARTY-LICENSES.md`としてコピーする ([ビルド](../spec/build.md)の「通知のコピー」)。出力を配るときは、このファイルも一緒に配る
 
 ## 配布物の配置
 

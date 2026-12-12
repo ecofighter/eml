@@ -567,13 +567,14 @@ Each block lists: the decisions it carries, the docs it writes in the same commi
   - The layer (a) binary tests in `cli.rs` pass without `cc`.
   - Smoke in `nix develop .#base` on x86_64 Linux: `bash nix/runtime.sh && timeout 120 cargo run -q -p eml_cli -- build -o "$SCRATCH/hello" tests/ui/run/basics/hello.em && timeout 20 "$SCRATCH/hello"` prints the file's expected output and exits 0, and `cmp "$SCRATCH/hello-THIRD-PARTY-LICENSES.md" target/lib/eml/runtime/base/THIRD-PARTY-LICENSES-runtime.md` exits 0. The same holds for `tests/ui/run/ffi/libm_sqrt.em` [V: both files exist].
   - S-17's facts on x86_64 Linux, recorded in the commit message: `nm --defined-only "$SCRATCH/libm_sqrt" | grep -c ' [TtWw] sqrt$'` prints 1 (AM-8: with `--exclude-libs` the definition is local; the letter is not the point, the definition inside the executable is), and for `tests/ui/run/ffi/libm_strlen.em` built the same way the app runs with its expected output. If the first prints 0, AM-8's premise changed: report before committing.
-  - `grep -rn 'unsafe\|eml_prof\|Linker::' crates/eml_cli/src/build` prints nothing.
+  - `grep -rn 'unsafe\|eml_prof\|\bLinker::' crates/eml_cli/src/build` prints nothing (`\b` leaves `SystemLinker::` out; G-S3-2 forbids `eml_clink::Linker`).
   - FEATURES `[eml_cli] run` gains `"dep:find-msvc-tools"`.
 - Pitfalls: step 5 (the linker is found) precedes code generation; the `--linker eml-no-such-linker` test proves it.
 
 **NA-25 = build.md S3-U6, part a (a cut).**
 - Carries: D-S3-20(b) `aot::library::*` = L-1..L-6 (runtime.md D-S2-19, the one copy of the table), and D-S3-21 steps 1-4 added to job `aot`. The nextest override for `test(/^aot::/)` is `slow-timeout = { period = "60s", terminate-after = 20 }`.
 - Cut reason: three test families, each needing a green four-runner run. The start's cross-target behaviour (part b) must be reviewed apart.
+- The four `test` runners' run of S3-U5's tests (build.md section 9) uses `cargo nextest run -p eml_cli --no-tests fail -E 'test(/^build::/) | test(/^cli::build::/)'`: NA-24's binary-level tests are named `cli::build::*`.
 - How the tests find the runtime dir (seam S-6): every `aot::` test computes `dir = eml_cli::build::runtime_dir(&canonicalize(env!("CARGO_BIN_EXE_eml")))`, the same rule `eml build` applies to itself, and reads archives through `Runtime::open(&dir, variant)` (manifest → archive path). The twin dir is `dir.with_file_name("runtime-prof")`. Job `aot` runs `bash nix/runtime.sh`, and on unix `--prof`, before nextest. A missing dir fails the test with the command in its message; it does not skip.
 - L-1's lists (seam S-7):
   - ELF: K-B's `base` and `tls` lists (x86_64 and aarch64); the x86_64 lists of all four variants from this unit's own local `nix/runtime.sh` run (NA-23's commit message holds only a class summary). The spikes did not collect the Linux `gui` archives' globals, and NA-23 builds on x86_64 only, so this unit collects the aarch64 `gui` and `tls+gui` lists from the first run of job `aot` on `ubuntu-24.04-arm` (an L-1 failure there prints the names outside the list) and writes them in the same commit;
@@ -946,6 +947,7 @@ New tests are not pass/fail changes; they are listed under "New test groups". Th
 - **NA-20:** `crates/eml_jit/src/jit.rs`'s unit test `imports_decide_colocation_and_where_the_bridge_is` becomes `absolute_imports_are_not_colocated_and_the_bridge_is_an_import`, keeping the `Absolute` half; the `Linked` half moves to `crates/eml_aot/tests/clif.rs` (every `fn` colocated, bridges `Local`, one per signature), since eml_jit no longer lowers with `Linked`. No assertion is lost. `image::one_producer` scans `eml_aot/src` unconditionally.
 - **NA-28:** the helpers of `ui.rs` become `pub(super)`.
 - **NA-24:** `SUBCOMMANDS` gains `build` (no test reads it [V: `crates/eml_cli/src/main.rs:118`, :441]).
+- **NA-24:** `EXPECTED` of `spawns::every_thread_but_worker_0_is_masked` gains `("eml_cli/src/build/tool.rs", "command.spawn", 1)` (the linker child) and `("eml_cli/src/build/tool.rs", "std::thread::Builder::new.spawn", 1)` (the thread that reads the linker's merged output). Both are new spawn sites of `eml build`, which installs no handler and changes no mask (build.md 「コマンド」).
 
 ### (d) Layer (c) lists
 

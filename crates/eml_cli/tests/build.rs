@@ -5,8 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use eml_cli::build::{
-    Error, LinkPlan, Manifest, Profile, Request, Runtime, Target, Variant, library_args, plan,
-    resolve, runtime_dir, variant,
+    Error, LinkPlan, Manifest, Profile, Request, Runtime, Target, Variant, default_output,
+    library_args, notice_path, plan, resolve, runtime_dir, variant,
 };
 use eml_cli::{MemorySource, Session};
 use eml_extern::{CHandleType, CLibrary, CLink, Os};
@@ -581,4 +581,60 @@ fn the_runtime_dir_is_the_variable_or_next_to_the_executable() {
         runtime_dir(exe, Some(OsStr::new("/srv/runtime"))),
         Path::new("/srv/runtime")
     );
+}
+
+#[test]
+fn the_notice_is_named_after_the_output() {
+    let check = |target, output: &str, notice: &str| {
+        assert_eq!(
+            notice_path(target, Path::new(output)),
+            PathBuf::from(notice),
+            "{target:?} {output}"
+        );
+    };
+    check(
+        Target::X86_64Linux,
+        "out/app",
+        "out/app-THIRD-PARTY-LICENSES.md",
+    );
+    check(
+        Target::X86_64Linux,
+        "app.v2",
+        "app.v2-THIRD-PARTY-LICENSES.md",
+    );
+    // `.exe`を外すのはWindowsの対象だけで、最後の1つだけである
+    check(
+        Target::X86_64Linux,
+        "app.exe",
+        "app.exe-THIRD-PARTY-LICENSES.md",
+    );
+    check(
+        Target::X86_64Windows,
+        "app.EXE",
+        "app-THIRD-PARTY-LICENSES.md",
+    );
+    check(
+        Target::X86_64Windows,
+        "app.exe.exe",
+        "app.exe-THIRD-PARTY-LICENSES.md",
+    );
+    check(
+        Target::X86_64Windows,
+        "app.v2",
+        "app.v2-THIRD-PARTY-LICENSES.md",
+    );
+}
+
+#[test]
+fn the_default_output_is_the_stem_in_the_working_directory() {
+    let file = Path::new("dir/hello.em");
+    assert_eq!(
+        default_output(file, Some(Target::X86_64Linux)),
+        PathBuf::from("hello")
+    );
+    assert_eq!(
+        default_output(file, Some(Target::X86_64Windows)),
+        PathBuf::from("hello.exe")
+    );
+    assert_eq!(default_output(file, None), PathBuf::from("hello"));
 }

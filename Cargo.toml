@@ -40,6 +40,8 @@ cranelift-native = "0.138"
 cranelift-object = "0.138"
 cxx = "1.0"
 cxx-build = "1.0"
+# `eml build`がWindowsでリンカを探すのに使う。探し方を確かめた版に固定する
+find-msvc-tools = "=0.1.17"
 insta = "1.49"
 la-arena = "0.3"
 libc = "0.2"

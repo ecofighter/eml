@@ -39,6 +39,8 @@ cargo insta review                   # accept snapshots
 cargo clippy --all-targets -- -D warnings && cargo fmt
 bash nix/crate-graph.sh [--check]    # the crate graph: --check compares the edges, the `[features]` sections and the re-exports with the script's tables (CI's step `crate graph`); without an argument it prints the tables to paste in after a change
 cargo run -p eml_cli -- check <file.em>    # or: run [--debug-heap] [--stats] [--load-only] [--workers N] [--gui native|stub] [--link KEY=VALUE]... [--prof FILE] [--prof-hz N] <file.em> [args...] (`eml <file.em>` is the same), repl [--debug-heap] [--link KEY=VALUE]... [file.em], prof report|folded|export FILE; the flags are in docs/implementation/architecture.md の「CLI と lib API」
+bash nix/runtime.sh [--prof]         # build the four runtime libraries into target/lib/eml/runtime (with --prof, the profiling twins into runtime-prof); `eml build` needs them (docs/implementation/distribution.md の「配布物の配置」)
+cargo run -p eml_cli -- build [--profile console|gui] [-o PATH] [--link KEY=VALUE]... [--linker PROGRAM] [--link-arg ARG]... <file.em>   # a native executable and its notice (docs/spec/build.md); target/prof/release/eml needs EML_RUNTIME_DIR="$PWD/target/lib/eml/runtime" (a relative value is read against the cwd)
 cargo verus verify -p eml_heap       # Verus proofs of eml_heap
 cargo verus verify -p eml_steps      # Verus proofs of eml_steps (docs/implementation/testing.md の「`eml_steps`の検証」)
 nix build                            # build the eml binary (eml_cli); $out/share/doc/eml/ gets LICENSE.txt and THIRD-PARTY-LICENSES.md
@@ -53,7 +55,7 @@ Cloud sessions need the setup script of docs/implementation/testing.md の「ク
 A batch pipeline whose dependencies flow strictly top to bottom. Each crate's dependencies, features and contents are in docs/implementation/architecture.md の「crate の依存関係」 and its per-crate sections.
 
 ```
-eml_cli          check / run / repl; the only pipeline driver (`Session`), and the REPL front end (`Repl`) over `eml_jit::NativeSession`; stage features types < core < run, plus tls and gui (default) and gui-native
+eml_cli          check / run / build / repl; the only pipeline driver (`Session`), and the REPL front end (`Repl`) over `eml_jit::NativeSession`; stage features types < core < run, plus tls and gui (default) and gui-native
 eml_rtlib        the runtime library an app links (staticlib, four variants by features tls and gui, built in profile `rtlib`): the declaration of `eml_app` and a C `main` that calls `eml_runtime::process::start`; depends on eml_runtime alone
 eml_sched        the runtime layer under native code (the task-cell core, run errors, the main worker's `Park`, run config and results) and the scheduler native code runs on (docs/spec/scheduler.md)
 eml_io           IoDriver implementations (the real driver over epoll, kqueue and IOCP, and the deterministic test driver), the driver factory (`Clock`, `Timebase`), `Doorbell`, the interrupt handlers, the physical-memory query and the real hosts
@@ -123,6 +125,7 @@ The crate-to-spec reading map is in `docs/README.md` (「読む順」). Topics t
 | Runtime objects, `Ctx`, externs in the word ABI | docs/spec/object-model.md, and `crates/eml_heap/CLAUDE.md` |
 | The scheduler in `eml_sched` (the run sequence, the worker loop, sleep and wake, the verdict, `par` fork and join, I/O hosting, the clock, signals and the monitor, the pool, the locks' ranks, the hooks, what the kernel's proof covers, the trust list) | docs/spec/scheduler.md (the proof in docs/spec/scheduler.md の「証明すること」); its files in docs/implementation/architecture.md の「`eml_sched`の内部」, its tests in docs/implementation/testing.md の「`eml_sched`のテスト」 |
 | The time profiler (`eml run --prof`, `eml prof`, the profiling build) | docs/spec/profile.md, docs/implementation/profiling.md, docs/implementation/testing.md の「`eml_prof`の検証」 |
+| `eml build` (the command, its errors, the link, the linker, the runtime dir and manifest, the notice) and the app's start | docs/spec/build.md, docs/spec/native.md の「実行系のライブラリ」, docs/spec/native.md の「アプリの始まり」, docs/implementation/distribution.md の「配布物の配置」 |
 | The implemented language and its limits | docs/implementation/status.md; what comes next and why is in docs/future/roadmap.md |
 
 ## Testing

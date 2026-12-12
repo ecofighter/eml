@@ -10,7 +10,7 @@
 
 - cargo: `cargo build --release -p eml_cli --config .cargo/prof.toml --target-dir target/prof`。`eml`は`target/prof/release/eml`にできる。`--config`は必ず`--target-dir target/prof`と一緒に渡し、`RUSTFLAGS`は立てない ([コンパイラの構成](architecture.md)の「リポジトリ」)。このビルドはnativeのGUIのbackendを持たない。runのメインのworkerは、どのビルドでもプロセスの最初のスレッドにある ([ネイティブの実行系](../spec/native.md)の「メインのworker」)
 - nix: `nix build .#eml-prof`。`eml`は`result/bin/eml`にできる (`-o result-prof`で置き場所を変えられる)。`gui-native`を組み込むので、`Std.Gui`のプログラムを`--gui native` (既定) で記録するのはこちらである
-- AOTで組んだアプリ: `eml build`はまだない。組んだアプリのプロファイル (`eml build --prof`が実行系のプロファイル用の構成をリンクする) は、[ロードマップ](../future/roadmap.md)の`prof-aot`にある
+- AOTで組んだアプリ: `eml build`で組んだアプリは記録できない。プロファイル用のビルドの`eml`も、既定の実行系のライブラリをリンクする。組んだアプリのプロファイル (`eml build --prof`が実行系のプロファイル用の構成をリンクする) は、[ロードマップ](../future/roadmap.md)の`prof-aot`にある
 
 samplerを持つのは、LinuxとmacOSのx86_64とaarch64である。プロファイル用のビルドでも、Windowsのようにsamplerのないtargetでは、`--prof`は使い方の誤りになる。x86_64のmacOSは試していない。
 
