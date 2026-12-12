@@ -1382,12 +1382,11 @@ fn entry$main() -> unit {
         assert_eq!(rows[0].call.callee, rs_twice as *const ());
     }
 
-    /// `Imports`だけが、importの呼び出しの`colocated`と橋渡しの置き場所を決める。`Absolute`では、エントリとCの関数の
-    /// 呼び出しは`colocated`でなく、橋渡しはimportである。`Linked`では、どの呼び出しも`colocated`で、橋渡しはmoduleが
-    /// `Local`で定義する。プログラムの関数と補助の関数`eml$raise`のCLIFを見る。moduleのISAは下ろしと同じ`Imports`で
-    /// 作る。JITのmoduleに下ろすだけで、finalizeしないので、moduleを落とすと領域も返る。
+    /// JITのホストの`Imports::Absolute`では、エントリとCの関数の呼び出しは`colocated`でなく、橋渡しはimportで、moduleは
+    /// 定義しない。プログラムの関数と補助の関数`eml$raise`のCLIFを見る。moduleのISAは下ろしと同じ`Imports`で作る。JITの
+    /// moduleに下ろすだけで、finalizeしないので、moduleを落とすと領域も返る。`Linked`の側は`eml_aot`のCLIFのテストが見る。
     #[test]
-    fn imports_decide_colocation_and_where_the_bridge_is() {
+    fn absolute_imports_are_not_colocated_and_the_bridge_is_an_import() {
         use cranelift_jit::{ArenaMemoryProvider, JITBuilder, JITModule};
         use cranelift_module::default_libcall_names;
 
@@ -1409,86 +1408,57 @@ fn entry$main() -> unit {
         // SAFETY: 手書きのLIRの約束はテストが負う。ここのプログラムは下ろすだけで、動かさない
         let program = unsafe { Trusted::new(program) }.unwrap_or_else(|error| panic!("{error}"));
         let signature = program.c_functions[0].c_signature();
-        for imports in [Imports::Absolute, Imports::Linked] {
-            let cpu = cranelift_native::builder().expect("Cranelift supports this machine");
-            let isa = isa(cpu, imports).expect("the flags make an ISA");
-            let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
-            builder.memory_provider(Box::new(
-                ArenaMemoryProvider::new_with_size(JIT_REGION_BYTES).expect("a region"),
-            ));
-            let mut module = JITModule::new(builder);
-            let lowering = Lowering {
-                checked: false,
-                origins: false,
-                keep_clif: true,
-                imports,
-            };
-            let lowered =
-                eml_native::program(&mut module, &program, &mut State::default(), lowering)
-                    .unwrap_or_else(|error| panic!("{error:?}"));
-            let entry = lowered.functions[0].as_ref().and_then(|d| d.clif.clone());
-            let raise = lowered.raise.as_ref().and_then(|d| d.clif.clone());
-            for clif in [entry, raise] {
-                let clif = clif.expect("the function is defined with its CLIF");
-                let calls: Vec<&str> = clif
-                    .lines()
-                    .map(str::trim)
-                    .filter(|line| line.starts_with("fn") && line.contains(" = "))
-                    .collect();
-                // エントリは`eml_`で、Cの関数は自分の記号で始まる。どちらもmoduleの外の記号である
-                let outside: Vec<&str> = calls
-                    .iter()
-                    .copied()
-                    .filter(|line| line.contains("%eml_") || line.contains("%rs_"))
-                    .collect();
-                assert!(!outside.is_empty(), "{clif}");
-                match imports {
-                    Imports::Absolute => assert!(
-                        outside.iter().all(|line| !line.contains("colocated")),
-                        "{clif}"
-                    ),
-                    Imports::Linked => assert!(
-                        calls.iter().all(|line| line.contains("colocated")),
-                        "{clif}"
-                    ),
-                }
-            }
+        let cpu = cranelift_native::builder().expect("Cranelift supports this machine");
+        let isa = isa(cpu, Imports::Absolute).expect("the flags make an ISA");
+        let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
+        builder.memory_provider(Box::new(
+            ArenaMemoryProvider::new_with_size(JIT_REGION_BYTES).expect("a region"),
+        ));
+        let mut module = JITModule::new(builder);
+        let lowering = Lowering {
+            checked: false,
+            origins: false,
+            keep_clif: true,
+            imports: Imports::Absolute,
+        };
+        let lowered = eml_native::program(&mut module, &program, &mut State::default(), lowering)
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        let entry = lowered.functions[0].as_ref().and_then(|d| d.clif.clone());
+        let raise = lowered.raise.as_ref().and_then(|d| d.clif.clone());
+        for clif in [entry, raise] {
+            let clif = clif.expect("the function is defined with its CLIF");
+            // エントリは`eml_`で、Cの関数は自分の記号で始まる。どちらもmoduleの外の記号である
+            let outside: Vec<&str> = clif
+                .lines()
+                .map(str::trim)
+                .filter(|line| line.starts_with("fn") && line.contains(" = "))
+                .filter(|line| line.contains("%eml_") || line.contains("%rs_"))
+                .collect();
+            assert!(!outside.is_empty(), "{clif}");
             assert!(
-                lowered.functions[0]
-                    .as_ref()
-                    .and_then(|d| d.clif.as_deref())
-                    .is_some_and(|clif| clif.contains("%rs_add")),
-                "the entry calls the C function directly"
+                outside.iter().all(|line| !line.contains("colocated")),
+                "{clif}"
             );
-            // リンケージは名前で比べる。`Linkage`のimportの書き方は、ソースの走査が`abi.rs`だけに許すためである
-            let bridges: Vec<(String, String)> = module
-                .declarations()
-                .get_functions()
-                .filter_map(|(_, declaration)| {
-                    let name = declaration.name.as_deref()?;
-                    name.contains("bridge")
-                        .then(|| (name.to_string(), format!("{:?}", declaration.linkage)))
-                })
-                .collect();
-            let defined: Vec<&str> = lowered
-                .bridges
-                .iter()
-                .map(|(name, _)| name.as_str())
-                .collect();
-            match imports {
-                Imports::Absolute => {
-                    assert_eq!(bridges, [(names::bridge(&signature), "Import".to_string())]);
-                    assert!(defined.is_empty());
-                }
-                Imports::Linked => {
-                    assert_eq!(
-                        bridges,
-                        [(symbol(&names::bridge(&signature)), "Local".to_string())]
-                    );
-                    assert_eq!(defined, [names::bridge(&signature)]);
-                }
-            }
         }
+        assert!(
+            lowered.functions[0]
+                .as_ref()
+                .and_then(|d| d.clif.as_deref())
+                .is_some_and(|clif| clif.contains("%rs_add")),
+            "the entry calls the C function directly"
+        );
+        // リンケージは名前で比べる。`Linkage`のimportの書き方は、ソースの走査が`abi.rs`だけに許すためである
+        let bridges: Vec<(String, String)> = module
+            .declarations()
+            .get_functions()
+            .filter_map(|(_, declaration)| {
+                let name = declaration.name.as_deref()?;
+                name.contains("bridge")
+                    .then(|| (name.to_string(), format!("{:?}", declaration.linkage)))
+            })
+            .collect();
+        assert_eq!(bridges, [(names::bridge(&signature), "Import".to_string())]);
+        assert!(lowered.bridges.is_empty());
     }
 
     /// 記号の重なりは宣言の後の失敗で、読み込みの誤り`SymbolClash`になる。ハッシュの重なりは作れないので、重なりを

@@ -74,8 +74,9 @@ pub struct Lowered {
     /// 新しく定義した橋渡しの関数と、その名前。`Imports::Linked`の下ろしだけが定義する (docs/spec/native.mdの
     /// 「橋渡しの関数」)。
     pub bridges: Vec<(String, Defined)>,
-    /// 読み込みの根の`App`。宣言していないので、ホストが名前のない読み取り専用の物として宣言して定義する。表と文字列の
-    /// 塊は`program`が定義した (docs/spec/native.mdの「`Image`」)。
+    /// 読み込みの根の`App`。宣言していないので、ホストが読み取り専用の物として宣言して定義する。JITのホストは
+    /// `Symbols::anonymous`で名前のない物に、組んだアプリのobjectは`Symbols::app`で`eml_app`にする。表と文字列の塊は
+    /// `program`が定義した (docs/spec/native.mdの「`Image`」)。
     pub root: DataDescription,
     /// 根と表に書いた欄と、塊に置いた中身と、表の大きさ。debugビルドのJITのホストが、finalizeした根を読み戻して比べる。
     pub readback: Readback,

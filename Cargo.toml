@@ -36,6 +36,7 @@ cranelift-frontend = "0.138"
 cranelift-jit = "0.138"
 cranelift-module = "0.138"
 cranelift-native = "0.138"
+cranelift-object = "0.138"
 cxx = "1.0"
 cxx-build = "1.0"
 insta = "1.49"
@@ -43,6 +44,8 @@ la-arena = "0.3"
 libc = "0.2"
 libloading = "0.9"
 logos = "0.16"
+# 組んだアプリのobjectをテストが読む。読むのに要る部分だけを有効にする
+object = { version = "0.40", default-features = false, features = ["read", "std"] }
 # AppKitのbackend (eml_guiのnative) が使う部分だけを有効にする
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [

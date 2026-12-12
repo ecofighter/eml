@@ -106,12 +106,14 @@ pub struct Text {
     pub bytes: Vec<u8>,
 }
 
-/// 読み戻しが比べるもの。書いた欄、塊に置いた中身の元のバイト、根でない物の番地 (足す数0の`Value::Data`) とバイト数である。
+/// 読み戻しが比べるもの。書いた欄、塊に置いた中身の元のバイト、根でない物の番地 (足す数0の`Value::Data`) とバイト数と
+/// 札である。札は、表なら行の型の名前 (`Str`の表は`Str`) で、塊なら`blob`である。物は名前を持たないので、objectを読む
+/// 道具は札で物を名指す。
 #[derive(Debug, Default)]
 pub struct Readback {
     pub fields: Vec<Written>,
     pub texts: Vec<Text>,
-    pub objects: Vec<(Value, usize)>,
+    pub objects: Vec<(Value, usize, &'static str)>,
 }
 
 /// `emit`の結果。宣言していない根と、読み戻しが比べるものである。
@@ -123,6 +125,7 @@ pub struct Emitted {
 /// 書いている物1つ。根だけは`id`を持たない。
 struct Object {
     id: Option<DataId>,
+    label: &'static str,
     bytes: Vec<u8>,
     functions: Vec<(usize, FuncId)>,
     data: Vec<(usize, DataId, i64)>,
@@ -157,9 +160,16 @@ struct Emitter<'a, M: Module> {
 }
 
 impl<M: Module> Emitter<'_, M> {
-    fn object(&mut self, id: Option<DataId>, bytes: usize, align: u64) -> usize {
+    fn object(
+        &mut self,
+        id: Option<DataId>,
+        label: &'static str,
+        bytes: usize,
+        align: u64,
+    ) -> usize {
         self.objects.push(Object {
             id,
+            label,
             bytes: vec![0; bytes],
             functions: Vec::new(),
             data: Vec::new(),
@@ -168,11 +178,11 @@ impl<M: Module> Emitter<'_, M> {
         self.objects.len() - 1
     }
 
-    /// `rows`行の表。行がなければ物を作らない。
-    fn table(&mut self, rows: usize, row: usize) -> Option<usize> {
+    /// 型`label`の行の`rows`行の表。行がなければ物を作らない。
+    fn table(&mut self, label: &'static str, rows: usize, row: usize) -> Option<usize> {
         (rows > 0).then(|| {
             let id = self.symbols.anonymous(self.module, false);
-            self.object(Some(id), rows * row, 8)
+            self.object(Some(id), label, rows * row, 8)
         })
     }
 
@@ -200,7 +210,7 @@ impl<M: Module> Emitter<'_, M> {
             Some(blob) => blob,
             None => {
                 let id = self.symbols.anonymous(self.module, false);
-                let blob = self.object(Some(id), 0, 1);
+                let blob = self.object(Some(id), "blob", 0, 1);
                 self.blob = Some(blob);
                 blob
             }
@@ -302,7 +312,7 @@ impl<M: Module> Emitter<'_, M> {
             if let Some(id) = object.id {
                 self.readback
                     .objects
-                    .push((Value::Data(id, 0), object.bytes.len()));
+                    .push((Value::Data(id, 0), object.bytes.len(), object.label));
             }
             let mut description = DataDescription::new();
             description.define(object.bytes.into_boxed_slice());
@@ -346,11 +356,11 @@ pub fn emit<M: Module>(module: &mut M, symbols: &mut Symbols, load: &Load) -> Bu
         sources: Vec::new(),
         readback: Readback::default(),
     };
-    let root = e.object(None, size_of::<App>(), 8);
+    let root = e.object(None, "App", size_of::<App>(), 8);
 
     // 位置の行。関数ごとの行を、関数の順に1つの表に並べる
     let site_count = load.functions.iter().map(|f| f.sites.len()).sum();
-    let sites = e.table(site_count, size_of::<SiteRow>());
+    let sites = e.table("SiteRow", site_count, size_of::<SiteRow>());
     let mut site_spans = Vec::with_capacity(load.functions.len());
     let mut next = 0;
     for function in &load.functions {
@@ -361,7 +371,7 @@ pub fn emit<M: Module>(module: &mut M, symbols: &mut Symbols, load: &Load) -> Bu
         }
     }
 
-    let functions = e.table(load.functions.len(), size_of::<FnRow>());
+    let functions = e.table("FnRow", load.functions.len(), size_of::<FnRow>());
     for (i, (function, sites)) in load.functions.iter().zip(site_spans).enumerate() {
         let name = e.text(function.name.as_bytes());
         fn_row(
@@ -374,7 +384,7 @@ pub fn emit<M: Module>(module: &mut M, symbols: &mut Symbols, load: &Load) -> Bu
         );
     }
 
-    let files = e.table(load.files.len(), size_of::<Str>());
+    let files = e.table("Str", load.files.len(), size_of::<Str>());
     for (i, file) in load.files.iter().enumerate() {
         let text = e.text(file.as_bytes());
         let at = i * size_of::<Str>();
@@ -389,7 +399,7 @@ pub fn emit<M: Module>(module: &mut M, symbols: &mut Symbols, load: &Load) -> Bu
 
     // マスクの項目。値ごとの項目を、値の順に1つの表に並べる
     let item_count = load.data.iter().map(|datum| datum.items.len()).sum();
-    let masks = e.table(item_count, size_of::<MaskRow>());
+    let masks = e.table("MaskRow", item_count, size_of::<MaskRow>());
     let mut item_spans = Vec::with_capacity(load.data.len());
     let mut next = 0;
     for datum in &load.data {
@@ -400,7 +410,7 @@ pub fn emit<M: Module>(module: &mut M, symbols: &mut Symbols, load: &Load) -> Bu
         }
     }
 
-    let data = e.table(load.data.len(), size_of::<DatumRow>());
+    let data = e.table("DatumRow", load.data.len(), size_of::<DatumRow>());
     for (i, (datum, items)) in load.data.iter().zip(item_spans).enumerate() {
         let text = e.text(datum.text.as_bytes());
         datum_row(
@@ -413,17 +423,17 @@ pub fn emit<M: Module>(module: &mut M, symbols: &mut Symbols, load: &Load) -> Bu
         );
     }
 
-    let paps = e.table(load.paps.len(), size_of::<PapRow>());
+    let paps = e.table("PapRow", load.paps.len(), size_of::<PapRow>());
     for (i, &(rest, code)) in load.paps.iter().enumerate() {
         pap_row(&mut e, paps.expect("a row has its table"), i, rest, code);
     }
 
-    let entries = e.table(load.entries.len(), size_of::<CodeRow>());
+    let entries = e.table("CodeRow", load.entries.len(), size_of::<CodeRow>());
     for (i, &(code, sig)) in load.entries.iter().enumerate() {
         code_row(&mut e, entries.expect("a row has its table"), i, code, sig);
     }
 
-    let c = e.table(load.c.len(), size_of::<CRow>());
+    let c = e.table("CRow", load.c.len(), size_of::<CRow>());
     for (i, row) in load.c.iter().enumerate() {
         let name = e.text(row.name.as_bytes());
         let params = e.text(&row.params);

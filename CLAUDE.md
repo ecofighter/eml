@@ -60,6 +60,7 @@ eml_io           IoDriver implementations (the real driver over epoll, kqueue an
 eml_tls          rustls client connection, sans-IO; depends on no eml crate
 eml_gui          the native GUI toolkit layer, the headless stub backend and, under its feature native, the AppKit, Qt 6 and WinUI 3 backends; depends on no workspace crate
 eml_clink        the C linker: the C library and symbol resolution; the only libloading user; no Cranelift
+eml_aot          the AOT host, `#![forbid(unsafe_code)]`: writes a `Trusted` program's object with cranelift-object for the compiler's own target (`eml_aot::object`); it never runs code
 eml_jit          the JIT host over the code generator: `NativeMachine`, `execute`, `NativeSession` for the REPL (one machine and one heap kept across inputs), and the process-wide bridge table
 eml_native       the native code generator, `#![forbid(unsafe_code)]`: the LIR-to-CLIF lowering, the `App` and `Image` tables, the origin tables, and the C bridges and `c_signature`; it never makes code executable (docs/spec/lir.md の「エンジンの約束」, R-18)
 eml_runtime      the runtime native code calls: the entries, the entry stubs `eml_enter` / `eml_fatal`, the run driver, and what the built-ins are at run time (the extern row list, load-time constants, the `concat` bodies, the user C call pieces, the `Std.Tls` and `Std.Gui` arms), and the process layer `eml_runtime::process` (limits, worker count, signal handlers, run config, exit codes) that `eml run` and `eml repl` share

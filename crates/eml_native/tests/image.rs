@@ -53,7 +53,7 @@ fn uses<'a>(code: &'a str, ty: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// コード生成器とホストのcrate (`eml_native`、`eml_jit`、あれば`eml_aot`) の`src/`で、行の型の`<T> {`はどれも
+/// コード生成器とホストのcrate (`eml_native`、`eml_jit`、`eml_aot`) の`src/`で、行の型の`<T> {`はどれも
 /// `eml_native/src/image.rs`か`eml_jit/src/walk.rs`の`let`の分解の形で、2つのファイルはどの型も分解する。行を作る構造体の
 /// 式はどこにもない。
 #[test]
@@ -61,11 +61,11 @@ fn one_producer() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut files = Vec::new();
     for name in ["eml_native", "eml_jit", "eml_aot"] {
-        let dir = crates.join(name).join("src");
-        // `eml_aot`はまだないことがある。ほかの2つはある
-        if dir.is_dir() || name != "eml_aot" {
-            sources(&dir, &format!("{name}/"), &mut files);
-        }
+        sources(
+            &crates.join(name).join("src"),
+            &format!("{name}/"),
+            &mut files,
+        );
     }
     assert!(
         files
@@ -73,6 +73,7 @@ fn one_producer() {
             .any(|(path, _)| path == "eml_native/lower/root.rs")
     );
     assert!(files.iter().any(|(path, _)| path == "eml_jit/jit.rs"));
+    assert!(files.iter().any(|(path, _)| path == "eml_aot/lib.rs"));
     let writers = ["eml_native/image.rs", "eml_jit/walk.rs"];
     let mut found: HashMap<&str, Vec<&str>> = HashMap::new();
     for (path, code) in &files {

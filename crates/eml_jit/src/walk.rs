@@ -148,7 +148,7 @@ pub(crate) unsafe fn walk(app: *const App, readback: &Readback, address: impl Fn
         objects: readback
             .objects
             .iter()
-            .map(|&(object, len)| (address(object) as usize, len))
+            .map(|&(object, len, _)| (address(object) as usize, len))
             .collect(),
     };
     assert!(app.is_aligned(), "the root is not aligned for `App`");

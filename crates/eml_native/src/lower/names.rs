@@ -1,6 +1,6 @@
 //! moduleの名前と記号。名前はLIRの名前と種類だけで決まり、CLIF、`Symbol.name`、出どころの表、プロファイルのファイルが
-//! 名前を運ぶ。記号はmoduleに渡すリンクの名前で、名前から`symbol`だけが作る。データの物は記号を持たない
-//! (docs/spec/native.mdの「関数の形」「記号の名前」)。
+//! 名前を運ぶ。記号はmoduleに渡すリンクの名前で、名前から`symbol`だけが作る。データの物は、組んだアプリの根`eml_app`の
+//! ほかは記号を持たない (docs/spec/native.mdの「関数の形」「記号の名前」)。
 use std::collections::HashMap;
 
 use cranelift_codegen::ir::Signature;
@@ -244,6 +244,18 @@ impl Symbols {
             .unwrap_or_else(|error| panic!("a data object cannot be declared: {error}"))
     }
 
+    /// 組んだアプリの根`eml_app`。`Linkage::Hidden`の読み取り専用の物として宣言する。objectが名前で定義するデータの物は
+    /// これだけで、実行系のライブラリの`main`が名前で読む (docs/spec/native.mdの「AOTのobject」)。名前は`APP`で、
+    /// データの物の対応にも入れる。
+    pub fn app<M: Module>(&mut self, module: &mut M) -> Result<DataId, Failure> {
+        let id = module
+            .declare_data(APP, Linkage::Hidden, false, false)
+            .map_err(Box::new)?;
+        self.data.insert(APP.to_string(), id);
+        self.data_names.insert(id, APP.to_string());
+        Ok(id)
+    }
+
     /// 記号`symbol`の関数の名前。moduleが定義しない関数 (import) なら`None`である。
     pub fn function_name(&self, symbol: &str) -> Option<&str> {
         self.functions.get(symbol).map(String::as_str)
@@ -265,6 +277,10 @@ impl Symbols {
         objects
     }
 }
+
+/// 組んだアプリの根の名前で、記号でもある。実行系の記号と同じく`eml_`で始まるので、moduleが定義する関数の記号とも、
+/// 利用者のCの記号とも重ならない (docs/spec/native.mdの「AOTのobject」)。
+pub const APP: &str = "eml_app";
 
 /// moduleに1つある、置いた失敗を上げる関数の名前 (docs/spec/native.mdの「巻き戻しの地点」)。
 pub const RAISE: &str = "eml$raise";

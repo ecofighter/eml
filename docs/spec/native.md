@@ -372,6 +372,50 @@ ELFでは、アプリのリンクに`--exclude-libs`を実行系のライブラ�
 
 ライブラリの名前がどちらの種類にも入らなければ、上の決め方で種類に入れる。内部の名前かどうかは、宣言を断るのと同じ関数`eml_extern::c_symbol`で決める。新しい内部の名前の族は、この関数の表と、この節と、[宣言](declarations.md)の「Cの名前の規則」を一緒に変える。宣言する側の約束と、`eml run`との違いは[宣言](declarations.md)の「Cの名前の規則」にある。
 
+## AOTのobject
+
+アプリのobjectを書くのはcrate `eml_aot`の`object(&Trusted) -> Result<Object, BuildError>`で、JITのホストと同じ下ろし`eml_native::program`を使う。`Object`はobjectのバイトである。`BuildError`は3つで、`Unsupported`はコンパイラの対象が下の対象の表にないとき、`Shape(Failure)`は下ろしがプログラムを断ったとき、`Module(String)`はCraneliftがmoduleかobjectを作れなかったときである。下ろしの失敗のうち`Failure::Module`は`Module`になり、ほかはどれも`Shape`になる。`eml_aot`は`Failure`を再公開する。`BuildError`は`Display`を持ち、`Unsupported`の文言は`eml run`と同じ`native code is not supported on this machine`である。`Shape`は検査を通ったプログラムでは起きない内部の誤りなので、`Failure`の形をそのまま書く。`object`は安全な関数で、`eml_aot`は`unsafe`を持たない (`#![forbid(unsafe_code)]`)。`Trusted`の約束は、JITのホストと同じく`Trusted`を作った側が1回だけ負う ([LIR](lir.md)の「エンジンの約束」)。`object`はコードを動かさず、リンカも呼ばない。
+
+手順は次のとおりである。対象の表の行からCPUを作り、`abi::isa(cpu, Imports::Linked)`でISAを作る。`cranelift-object`の`ObjectBuilder`を、名前`eml`とCraneliftの既定のlibcallの名前で作る。関数ごとに節を分けるのは表がそう書く対象だけで、巻き戻しの表は作らない。`State::default()`と`Lowering { checked: false, origins: false, keep_clif: false, imports: Linked }`で下ろし、`Symbols::app`で根`eml_app`を宣言して`Lowered.root`を定義する。最後にobjectのバイトにする。objectは1回で書くので、`State`はその後捨てる。
+
+- アプリは速いモードでだけ動く。`eml_aot`はいつも`checked: false`で下ろすので、生成したコードは`eml_rt_audit_*`を呼ばず、`Image.entries`は空である。検査モードのアプリはない
+- objectが名前で定義するデータの物は、根`eml_app`だけである。`Linkage::Hidden`の読み取り専用の物で、宣言するのは`names::Symbols::app`だけである。名前`eml_app`は実行系の記号と同じく`eml_`で始まるので、moduleが定義する関数の記号とも利用者のCの記号とも重ならない。ほかのデータの物 (値のslot、定数、`d:`のslot、`Image`の表と塊) は記号を持たず、objectの中ではCraneliftが付ける局所の名前 (`.Ldata<n>`) で置かれる (「記号の名前」)
+- 関数の記号とリンケージはJITと同じである。LIRの関数は`Hidden`で、ほかの関数は`Local`である。`Export`と`Preemptible`の記号はないので、objectは何もexportしない。リンカへの指示の節 (COFFの`.drectve`など) も、ライブラリの名前も持たない
+- objectが名指すmoduleの外の記号は、生成したコードが呼ぶエントリの記号 (監査の行のものはない)、ABIの印`eml_abi_<ID>`、宣言したCの関数とdtorの記号、それにCraneliftのlibcallの名前だけである。今の下ろしはlibcallになる命令を出さないので、libcallの名前は現れない。実行系がobjectを読むのは`eml_app`を通してだけである
+- 橋渡しの関数は、`blocking`の行の`CSignature`ごとに1つ、objectが`Local`の関数として定義する (「橋渡しの関数」)。同じ署名の`blocking`の関数が2つあっても、`eml$bridge$..`は1つである
+
+対象の表は次のとおりで、コンパイラ自身の`cfg`で1行だけを選ぶ。ビルドするマシンのCPUは調べない (`cranelift_native`も`is_*_feature_detected`も使わない)。Linuxの行はglibcの環境 (`target_env = "gnu"`) だけで、muslなどほかの環境は表にない。表にない対象では`TRIPLE`が`None`で、`object`は`Unsupported`を返す。ほかの対象のためのobjectは書かない。Craneliftはコンパイラの対象のbackendだけを持つためである。
+
+| コンパイラの`cfg` | `TRIPLE` | Craneliftに渡す三つ組 | 足すISAの機能 | object |
+|---|---|---|---|---|
+| linux、x86_64、gnu | `x86_64-unknown-linux-gnu` | 同じ | なし (Craneliftの基準のSSE2) | ELF |
+| linux、aarch64、gnu | `aarch64-unknown-linux-gnu` | 同じ | なし (`Std.Atomic.add`はLL/SCのループ) | ELF、関数ごとの節 |
+| macos、aarch64 | `aarch64-apple-darwin` | `aarch64-apple-macosx11.0.0` | `has_lse` | Mach-O、最小の版は11.0 |
+| windows、x86_64、msvc | `x86_64-pc-windows-msvc` | 同じ | なし | COFF |
+
+どの行も、`sign_return_address`、`use_bti`、`has_pauth`を立てず、巻き戻しの表を作らない。Mach-Oの`LC_BUILD_VERSION`の最小の版は、Craneliftに渡す三つ組の版から入る。Mach-Oはどの記号にも頭に`_`を1つ付ける。`eml_app`、エントリ、Cの記号は、RustとCの名前と同じ付け方になる。ELFのobjectは`.note.GNU-stack`を持つ。
+
+`Imports::Linked`では、リンカがimportを同じimageの中に結ぶ。下ろしは、関数を定義する前に、その関数が名指すどの関数も`colocated`にする (「`eml_enter`」)。だからエントリとCの関数の呼び出しは、x86_64では`call rel32`、aarch64では`bl`になる。どちらのホストも`is_pic`を立てない。それでもmoduleが定義する関数とデータの物への参照はPC相対になるので、objectはPIEにリンクできる。ここから次の再配置の規則が出る。
+
+- GOTの再配置はない
+- コードの節の再配置は、PC相対のもの (x86_64の`R_X86_64_PC32`やCOFFの`REL32`、aarch64の`adrp`と`add`の組) と、分岐のものだけである。番地をそのまま書く再配置は、データの節にだけある
+- コードの節でmoduleの外の記号を名指す再配置は、どれも分岐である。importの番地は、データの再配置としてだけ現れる。dtorの番地は`d:`のslotから読み (「Cの関数の呼び出し」)、`CRow`の番地の欄は`eml_app`の表のデータの再配置である
+
+`eml_aot`のテスト (`crates/eml_aot/tests`) は、objectを`object` crateで読み、リンカを使わない。`symbols`は上の記号の規則を、`relocations`は再配置の規則を確かめる。`image`は小さなプログラムの`eml_app`を、根から再配置をたどって読み、番地の欄ごとに行き先の物と足す数を、整数の欄ごとに値を、inlineのsnapshotで固定する。読む側の配置は`eml_runtime::image`の`offset_of!`と`size_of`だけから取る。名前のない物は、`image::Readback`の札 (表は行の型の名前、塊は`blob`) で書く。`image`の読みは、データの節のどの再配置も根からたどった欄にあることも確かめる。`relocations`と`symbols`は、浮動小数点の定数、関数の値、部分適用、`par`、アトミックな加算を持つプログラムでも流す。COFFでは、`object` crateがGOTの再配置を`.refptr.<記号>`の局所の物で書くので、`relocations`はその物と節がないことと、コードの再配置が指す定義した記号がmoduleの関数かデータの物であることも確かめる。`sections`は、巻き戻しの表の節 (`.eh_frame`、`.pdata`、`.xdata`、`__compact_unwind`) がないこと、ELFが`.note.GNU-stack`を持つこと、Mach-Oが`LC_LINKER_OPTION`を持たないことを確かめる。`clif`は、`Linked`のCLIFでエントリとCの関数の呼び出しとハンドルを作る呼び出しが`colocated`であることと、署名ごとに橋渡しが1つであることを確かめる。テストのための`#[doc(hidden)]`の`listing`は、`object`と同じobjectに、定義した関数のCLIFと、データの物の記号ごとの名前か札を添えて返す。CLIFを残しても、コードは変わらない。`listing`のテストは、`listing`のobjectのバイトが`object`のものと同じで、同じプログラムの`object`が毎回同じバイトになることを確かめる。`image`と`clif`は`listing`のobjectを読むので、これで`eml build`が書くobjectを確かめたことになる。
+
+組んだアプリの実行の費用を、JITと比べると次のようになる。
+
+| 項目 | JIT (`Absolute`) | アプリ (`Linked`) |
+|---|---|---|
+| エントリの呼び出し | x86_64は`movabs`と間接の`call`、aarch64はリテラルの読み込みと`blr` | `call rel32`か`bl` |
+| `blocking`でないCの呼び出し | 番地による間接の呼び出し | 直接の呼び出し。共有ライブラリの関数には、Cと同じくリンカのstub (間接の飛び越し1つ) が入る |
+| slot、定数、関数の値のエントリの番地 | PC相対の`lea`か`adrp`と`add` | 同じ命令 |
+| dtorの番地 (ハンドルを作るとき) | `d:`からの読み込み1つ | 同じ |
+| `Std.Atomic.add` | ホストのCPUのもっともよい命令 | macOSはLSE、Linuxのaarch64はLL/SC |
+| 始まり | コンパイル | imageの番地の相対の再配置と、読み込み時の値の初期化 |
+
+アプリが手放すものは、表の基準を超えるCPUの機能、始まりの処理なしに作る定数、巻き戻しの表とdebugの情報、戻り番地の署名とBTI、検査モード、実行系のエントリの生成したコードへのインライン化である。どれも、今測った速い道の上にはない。emlのコードはどれも1つのimageにある。x86_64の`rel32`は2 GiBまで届く。aarch64の`bl`は128 MiBまでで、それを超えるとリンカが入力の節の間に中継 (veneer) を置くので、aarch64のELFでは関数ごとに節を分ける。macOSのaarch64では節を分けない。`cranelift-object`はMach-Oのobjectにいつも`MH_SUBSECTIONS_VIA_SYMBOLS`を立てるので、ld64は記号ごとの塊 (atom) の間に中継 (branch island) を置ける。中継はx16とx17を壊すが、Craneliftの`tail`の規約はこの2つに値を置かない。中継を置くほど大きなコードのアプリは、まだ確かめていない ([実装の状況](../implementation/status.md))。
+
 ## セッション
 
 `eml_jit::NativeSession`は、コードを追記するエンジンのセッションである。JITのマシン1つと、runをまたいで生きるヒープ1つ (`eml_runtime::session::Session<M>`) を持つ。関数は`new(config, host)`、`unsafe fn extend(program, linked)`、`run(loaded)`、`unsafe fn run_shown(loaded, max_chars)`、`is_usable()`、`symbols()`、`close(census)`である。`extend`は、マシンにコードを追記し ([LIR](lir.md)の「追記」)、その読み込みの`Image`を`Session::attach`でヒープに付ける。何も書く前に断った追記の後は、マシンもヒープも元のままで、後の`extend`もできる。
@@ -459,7 +503,7 @@ moduleが定義する関数とデータの物は、どれも名前を持つ。�
 - `names::name`は1対1の形の記号を名前に戻す。`eml$`で始まらない記号、ハッシュの形の記号、16進でないか大文字のエスケープ、エスケープしないバイトのエスケープ、エスケープするはずのバイト、UTF-8でない名前、1024バイトを超える記号は断る。だから`names::name`が返した名前の記号は、元の記号と同じである
 - ハッシュの形は1対1でない。マシンは下ろしの`lower::State`を1つ持ち、その中の`names::Symbols`が、追記をまたいで、moduleが定義する関数の記号ごとに名前を覚える。ほかの名前がすでに持つ記号を宣言しようとすると、下ろしはどのビルドでもそれを断る。読み込みは`LoadError::SymbolClash`で失敗し、マシンはその後使えなくなる。記号の重なりは読み込みの失敗になり、別の関数に結び付くことはない
 - リンケージは名前の種類で決まり、`names::Symbols::declare`が選ぶ。LIRの関数 (`f:`) は`Linkage::Hidden`である。`Hidden`の記号はimageの中のリンクで結び付くが、imageの外からは見えない。関数の値のエントリ、`eml$raise`、`eml$apply$<m>`、`eml$pap$<r>`、thunkは`Linkage::Local`である。moduleは何もexportしない
-- データの物は記号を持たない。どの物も`declare_anonymous_data`で宣言し、`names::Symbols`が名前から物を引く。`Image`の表と塊と根の`App` (「`Image`」) は名前も持たず、`Symbols::anonymous`で宣言する。記号を持つデータは、importのABIの印`eml_abi_<ID>`だけである。だから同じ名前の物は、前の追記で宣言した物でも同じ物である。`s:`の名前は文字列の定数の中身をすべて持つので、記号にすると、エスケープした長い文字列がリンクの記号の表に入ってしまう。`NativeMachine::data_symbols`はこの対応から名前を返す。書けるかどうかも名前の種類で決まるので、同じ名前の物を書ける物と書けない物の両方として求めるのは下ろしの誤りで、下ろしはpanicする
+- データの物は記号を持たない。どの物も`declare_anonymous_data`で宣言し、`names::Symbols`が名前から物を引く。`Image`の表と塊と、JITのホストの根の`App` (「`Image`」) は名前も持たず、`Symbols::anonymous`で宣言する。記号を持つデータは、importのABIの印`eml_abi_<ID>`と、組んだアプリの根`eml_app` (「AOTのobject」) だけである。だから同じ名前の物は、前の追記で宣言した物でも同じ物である。`s:`の名前は文字列の定数の中身をすべて持つので、記号にすると、エスケープした長い文字列がリンクの記号の表に入ってしまう。`NativeMachine::data_symbols`はこの対応から名前を返す。書けるかどうかも名前の種類で決まるので、同じ名前の物を書ける物と書けない物の両方として求めるのは下ろしの誤りで、下ろしはpanicする
 - importは、記号を作らずにそのものの名前で宣言する。エントリの記号は`eml_x_*`、`eml_rt_*`、`eml_fatal`で、`eml_`で始まる。利用者のCの関数とdtorの記号は宣言に書いたままで、`eml_extern::c_symbol`の規則により`eml_`でも`eml$`でも始まらない (「Cの関数の呼び出し」)。moduleが定義する関数の記号は`eml$`で始まるので、3つは重ならない。橋渡しのimport`eml$bridge$<引数>$<結果>` (「橋渡しの関数」) も`eml$`で始まるが、いつも`$`と1文字で終わり、これは完全なエスケープにならない。1対1の形では`$`の後にいつも16進の数字が2つ続き、ハッシュの形は1対1の形の頭の部分で終わり、エスケープを途中で切らないので、moduleが定義する関数の記号とは重ならない。ABIの印のimportは、`abi::declare_mark`がデータとして宣言する
 
 ## 巻き戻しの地点

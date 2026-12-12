@@ -438,7 +438,8 @@ fn argument_count(arguments: &str) -> usize {
     count
 }
 
-/// moduleが定義する関数の記号は名前から`names::symbol`だけが作り、データの物は記号を持たない。リンケージは名前の種類で
+/// moduleが定義する関数の記号は名前から`names::symbol`だけが作り、データの物は組んだアプリの根`eml_app`のほかは記号を
+/// 持たない。リンケージは名前の種類で
 /// `Symbols::declare`が決める (docs/spec/native.mdの「記号の名前」)。importでない`declare_function`は、どの呼び方でも
 /// `lower/names.rs`の`Symbols::declare`にだけあって`names::symbol`の記号を渡し、`Symbols::declare`と`declare_lazily`の
 /// 呼び出しはリンケージを渡さない。
@@ -447,6 +448,7 @@ fn module_functions_take_names_symbol() {
     let mut defined = Vec::new();
     let mut imports = Vec::new();
     let mut linkages = Vec::new();
+    let mut app = 0;
     for source in native() {
         let code = outside_tests(&source);
         // メソッドの形も`Module::declare_function(module, ..)`の形も数える
@@ -475,14 +477,19 @@ fn module_functions_take_names_symbol() {
                 linkages.push((source.path.clone(), linkage));
             }
         }
-        // 記号を持つデータの物は、importのABIの印だけである
+        // 記号を持つデータの物は、importのABIの印と、`names::Symbols::app`が宣言する組んだアプリの根だけである
         for arguments in call_arguments(&code, "declare_data(") {
-            assert!(
-                arguments.contains("Linkage::Import"),
-                "{} declares data with a symbol: module data has no symbol but the imported ABI mark ({NATIVE})",
+            if arguments.contains("Linkage::Import") {
+                imports.push(source.path.clone());
+                continue;
+            }
+            assert_eq!(
+                (source.path.as_str(), arguments),
+                ("lower/names.rs", "APP,Linkage::Hidden,false,false"),
+                "{} declares data with a symbol: module data has no symbol but the imported ABI mark and the app's root ({NATIVE})",
                 source.path
             );
-            imports.push(source.path.clone());
+            app += 1;
         }
         assert_eq!(
             count(&code, "declare_anonymous_function", true),
@@ -493,6 +500,10 @@ fn module_functions_take_names_symbol() {
     }
     imports.dedup();
     assert_eq!(imports, ["abi.rs"], "imports are declared only in abi.rs");
+    assert_eq!(
+        app, 1,
+        "the app's root is declared once, by names::Symbols::app ({NATIVE})"
+    );
     assert_eq!(
         defined,
         [(

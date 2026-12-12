@@ -9,7 +9,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # 直接の辺 (normal、optional、target固有)。crateごとに1行
-EDGES='eml_cabi: eml_extern
+EDGES='eml_aot: eml_lir eml_native
+eml_cabi: eml_extern
 eml_cli: eml_clink eml_core_ir eml_diagnostics eml_gui eml_hir eml_io eml_jit eml_lir eml_native eml_prof eml_runtime eml_sched eml_syntax eml_tls eml_types
 eml_clink: eml_cabi eml_extern
 eml_core_ir: eml_diagnostics eml_extern eml_hir eml_lir eml_types
@@ -73,7 +74,8 @@ run = ["core", "dep:eml_clink", "dep:eml_io", "dep:eml_jit", "dep:eml_runtime", 
 
 # eml_cliとeml_test_support以外のcrateが、ほかのworkspaceのcrateから再exportする項目。再exportするのは自分の公開の
 # シグネチャの型と、公開の総称な関数を具体化する型だけで、moduleはeml_runtimeの__rtだけである
-REEXPORTS='crates/eml_clink/src/lib.rs: pub use eml_cabi::Linked;
+REEXPORTS='crates/eml_aot/src/lib.rs: pub use eml_native::Failure;
+crates/eml_clink/src/lib.rs: pub use eml_cabi::Linked;
 crates/eml_jit/src/lib.rs: pub use eml_runtime::image::Options;
 crates/eml_lir/src/lib.rs: pub use eml_extern::{FloatBits, Mark, OpRet, Repr, StructId};
 crates/eml_runtime/src/gui.rs: pub use eml_gui::{Backend, Script};
@@ -204,7 +206,7 @@ expect_tree_some() {
   fi
 }
 
-TOOL='^(cranelift[a-z-]*|libloading|eml_lir|eml_core_ir|eml_types|eml_hir|eml_syntax|eml_diagnostics|eml_native|eml_jit|eml_clink|clap|rustyline|ariadne|logos|rowan) v'
+TOOL='^(cranelift[a-z-]*|libloading|eml_lir|eml_core_ir|eml_types|eml_hir|eml_syntax|eml_diagnostics|eml_native|eml_jit|eml_aot|eml_clink|clap|rustyline|ariadne|logos|rowan) v'
 TLS='^(eml_tls|rustls[a-z-]*|aws-lc-rs|aws-lc-sys|ring|webpki-root-certs|security-framework[a-z-]*|schannel|openssl-probe|jni[a-z-]*) v'
 GUI='^(eml_gui|taffy|slotmap|cxx[a-z-]*|link-cplusplus|objc2[a-z-]*|windows-(core|collections|reference|time|implement|interface|result|strings)|qt-build-utils) v'
 
@@ -259,7 +261,7 @@ fi
 
 # コード生成器はコードを実行できるようにする道を持たず、`unsafe`を書かない。`lib.rs`が`#![forbid(unsafe_code)]`を持ち、
 # どのファイルも`allow(unsafe_code)`を書かない (docs/spec/lir.mdの「エンジンの約束」のR-18)
-FORBID='eml_native'
+FORBID='eml_native eml_aot'
 for name in $FORBID; do
   if ! grep -q '^#!\[forbid(unsafe_code)\]$' "crates/$name/src/lib.rs"; then
     fail "crates/$name/src/lib.rs lacks #![forbid(unsafe_code)]"

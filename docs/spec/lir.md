@@ -1003,7 +1003,7 @@ verifierは命令ごとに所有、Repr、印を確かめるが、値を作っ�
 
 エンジンはプログラムを`eml_lir::Trusted`としてだけ受け取る。`Trusted`は`Program`をその関数ごとの巻き戻しの表 (「巻き戻しの地点」) と一緒に包み、構築子は`unsafe fn Trusted::new`と`unsafe fn Trusted::unverified`の2つである。`Trusted::new`は、どのビルドでも所有の段のverifierを走らせてその走査の表を持ち、verifierが拒むプログラムにはその`VerifyError`を返す。その約束 (P1) は、渡す`Program`が上の「実行の前提」のうちverifierが確かめられない前提をすべて満たすことである。`Trusted`は中の`Program`を書き換える道を持たない。テストの外で`Trusted`を作るのは`eml_cli`だけで (`Session`が、1つの関数を通して作る)、検査を通ったプログラムから自分のパイプラインで作ったLIRだけを包む ([アーキテクチャ](../implementation/architecture.md)の「CLIとlib API」)。`eml_cli`は、断られることをコンパイラの内部の誤りとしてpanicする。テストは手書きのLIRを包み、まず検査モードで実行する。
 
-エンジンのエントリ (`eml_jit::execute`、`NativeMachine::load`、`NativeSession::extend`) は`&Trusted`を取る。
+エンジンのエントリ (`eml_jit::execute`、`NativeMachine::load`、`NativeSession::extend`) と、組んだアプリのobjectを書く`eml_aot::object`は`&Trusted`を取る。`eml_aot::object`はコードを動かさず、objectのバイトを返すだけである ([ネイティブの実行系](native.md)の「AOTのobject」)。
 
 エンジンのエントリには、ほかに次の約束と規則がある。P2とP4は、コードを追記するエンジン (下の「追記」) の約束である。
 
