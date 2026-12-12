@@ -377,6 +377,8 @@ ELFでは、アプリのリンクに`--exclude-libs`を実行系のライブラ�
 
 ライブラリの名前がどちらの種類にも入らなければ、上の決め方で種類に入れる。内部の名前かどうかは、宣言を断るのと同じ関数`eml_extern::c_symbol`で決める。新しい内部の名前の族は、この関数の表と、この節と、[宣言](declarations.md)の「Cの名前の規則」を一緒に変える。宣言する側の約束と、`eml run`との違いは[宣言](declarations.md)の「Cの名前の規則」にある。
 
+テスト`aot::library::*`は、4つの変種のアーカイブを読み、どの名前もちょうど1つの種類に入ることを、名前ごとに確かめる。CIは4つの対象のすべてでこのテストを流す ([テスト戦略](../implementation/testing.md)の「組んだアプリのテスト」)。
+
 ## AOTのobject
 
 アプリのobjectを書くのはcrate `eml_aot`の`object(&Trusted) -> Result<Object, BuildError>`で、JITのホストと同じ下ろし`eml_native::program`を使う。`Object`はobjectのバイトである。`BuildError`は3つで、`Unsupported`はコンパイラの対象が下の対象の表にないとき、`Shape(Failure)`は下ろしがプログラムを断ったとき、`Module(String)`はCraneliftがmoduleかobjectを作れなかったときである。下ろしの失敗のうち`Failure::Module`は`Module`になり、ほかはどれも`Shape`になる。`eml_aot`は`Failure`を再公開する。`BuildError`は`Display`を持ち、`Unsupported`の文言は`eml run`と同じ`native code is not supported on this machine`である。`Shape`は検査を通ったプログラムでは起きない内部の誤りなので、`Failure`の形をそのまま書く。`object`は安全な関数で、`eml_aot`は`unsafe`を持たない (`#![forbid(unsafe_code)]`)。`Trusted`の約束は、JITのホストと同じく`Trusted`を作った側が1回だけ負う ([LIR](lir.md)の「エンジンの約束」)。`object`はコードを動かさず、リンカも呼ばない。

@@ -703,6 +703,21 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 
 `crates/eml_cli/tests/tls.rs`は、本物のdriverの上で`Std.Tls`を動かす唯一のテストである。テストのスレッドがループバックに`eml_tls::Conn`のサーバーを立て (クライアントは`127.0.0.1`に接続し、証明書のIPの名前で照合する)、`Clock::real()`のrunで`ca.pem`を渡した`Tls.connect_with_ca`が、証明書の拒否の固定の文言で失敗することを確かめる。このrunは本番の検証器で現実の時刻に確かめ、その時刻ではテスト用の証明書は期限切れなので、拒否はこれから先のどの日付でも成り立つ。本物のdriverのrunがテストの世界の信頼を使えば、このテストは失敗する。`cfg(feature = "tls")`の下で組む。`eml_tls`には、dev-dependencyでなくfeature `tls`が足す依存として届く (「OS ごとのテスト」)。
 
+## 組んだアプリのテスト
+
+`crates/eml_cli/tests/aot.rs`の`aot::`のテストは、実行系のライブラリと、`eml build`が組むアプリを確かめる。実行系のディレクトリを読むので、どれも`#[ignore]`を付ける。CIのジョブ`aot`が、`bash nix/runtime.sh`と、unixでは`bash nix/runtime.sh --prof`の後に流す (「CI」)。手元では`nix develop`の中で同じ2つを流してから、`cargo nextest run -p eml_cli --run-ignored only --no-tests fail -E 'test(/^aot::/)'`で流す。`.config/nextest.toml`は、このテストを60秒ごとに`SLOW`と表示し、20分で止める。
+
+テストは、実行系のディレクトリを`eml build`と同じ規則で求める。このテストのビルドの`eml` (`CARGO_BIN_EXE_eml`) と`EML_RUNTIME_DIR`を`runtime_dir`に渡し、変種を`Runtime::open`で開く。プロファイル用の双子は、その隣の`runtime-prof`にある。ディレクトリがないときや、manifestがこの`eml`と合わないときは、組み直すコマンドを添えて失敗にし、飛ばさない。閉包のcrateのソース、根の`Cargo.toml`、`Cargo.lock`を変えたら、ABIの識別子の後半が変わるので、`nix/runtime.sh`を流し直してからテストを流す。
+
+`aot::library::l1`から`l6`までは、4つの変種のアーカイブを`object` crateで読み、記号を確かめる ([ネイティブの実行系](../spec/native.md)の「実行系のライブラリ」)。名前は、修飾した名前 (`_Z`、`_R`、`?`で始まるもの) を除き、Mach-Oでは先頭の`_`を1つ除いて読む。COFFの短い形の取り込みのメンバーは記号の表を持たないので、メンバーの見出しから名前とDLLを読む。COFFの弱い外部の名前は、既定の定義を指すので定義に数える。
+
+- `l1`: 定義した大域の名前が、どれも次の3つの組のちょうど1つに入る。1つ目はemlの名前、2つ目は種類P、3つ目は内部の名前である。種類Pは形式ごとの定数で、数学の関数の名前は一覧の名前と完全に一致するものだけを数える。ほかに、`__`で始まる名前、Mach-Oの`<stdatomic.h>`の関数、COFFの`tls`の名前、COFFの取り込みのメンバーの名前がこれに入る。取り込みのメンバーは、DLLが定数`SYSTEM_DLLS`にあるものに限る。内部の名前は、宣言を断る`eml_extern::c_symbol`が使う表`internal_c_symbol`で決める。COFFでは、`.weak.<名前>.default…`の`<名前>`も定義されていなければならない。どの組にも入らない名前は、失敗の表示に並ぶ。それを種類に入れるか、新しい内部の名前の族とするかは、[ネイティブの実行系](../spec/native.md)の「実行系のライブラリ」の決め方で決める。`ilogb`、`cos`、`strlen`、`htonl`は組んだアプリのテストが頼る名前なので、どの形式のどの組にも名前では入らないことも確かめる
+- `l2`: 局所のものも含めて、名前に`Checked`と`TestDriver`を含む記号がない
+- `l3`: `main`をちょうど1回定義する
+- `l4`: `base`と`gui`は`aws_lc`と`rustls`を含む記号を持たず、`base`と`tls`は`eml_gui`を含む記号を持たない
+- `l5`: どの変種も`eml_abi_<16桁の16進>_<16桁の16進>`をちょうど1つ定義し、それがこのテストのビルドの`eml_runtime::abi::SYMBOL`と等しい。`eml_x_*`、`eml_rt_*`、`eml_fatal`の名前の集合は、`entries::<Fast>()`の監査でない行の名前の集合と等しい
+- `l6` (unixだけ): 双子の4つのアーカイブで`l1`から`l4`までを確かめる。`l1`では`eml_prof_on_sigprof`をemlの名前に足し、それが定義されていることも求める。ABIの名前も`l5`と同じである。既定のアーカイブは、`eml_prof_on`を含む記号を持たない
+
 ## OS ごとのテスト
 
 テストは macOS、Linux (x86_64 と aarch64)、Windows の3つの OS で流す。Windows で対応する target は `x86_64-pc-windows-msvc` だけで、`x86_64-pc-windows-gnu` (MinGW) は対応せず、流さない。テストは移植できるのが既定である。Windows での違いが処理系の側にあるなら、ソースを直すかテストを移す。
@@ -871,7 +886,7 @@ Windows 11では、Microsoftから入れたWindows App SDK 2のruntime (`Get-App
 - `explore`: Linux (ubuntu-24.04)で、`eml_steps`の網羅のexplorerの行 (「`eml_steps`の検証」) を、分けずに1つのrunnerで流す。`test`のジョブを待たないので、ふだんのテストが落ちてもexplorerは流れる
 - `stress`: Linux (ubuntu-24.04)で、`run/par/`をネイティブのコードで繰り返し流すstressのテストの行を流す。`test`のジョブを待たない
 - `gui-native`: macOS (macos-15)、Linux (ubuntu-24.04)、Windows (windows-2025) で、`eml_cli`の`gui-native` (`eml_runtime`の`gui-native`を有効にする) を足した`cargo clippy --all-targets -- -D warnings`と`cargo nextest run`を流す。`eml_runtime`の`gui-native`は、`crates/eml_runtime/tests/gui_native.rs`のうちnativeのbackendの下でだけ組むテストを流す。nativeのGUIのbackendを組んでつなぐことを確かめるジョブで、テストはどれもstubで流れ、画面を開かない (「GUIの手での確認」)。テストは開発機と同じくプロセスのメインのスレッドで走らないので、AppKit、Qt、WinUIのbackendはテストの中では作れない。WindowsではWindows App SDKのファイルなしに組み、`eml_gui`のbootstrapのテストは、runnerにruntimeがなければ文言がMicrosoftの配布のページを示すことを確かめ、あれば`skipped: the Windows App SDK 2 runtime is installed`と書いて通る。Windowsでは、この行をログに出すため、別の段でこのテストだけを`--no-capture`でもう1度流す。全体の実行には`--no-capture`を付けない。nextestがテストを1つずつ流すようになるからである。Linuxでは、Qt 6の入ったdevShell `.#base`を通して流す。rustcはx86_64のLinuxで既定に自分のLLDでリンクし、nixのldのラッパーを通らないので、Qtとlibstdc++へのRUNPATHが付かない。そこでdevShellと`nix build`は`CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-Clinker-features=-lld`でラッパーのldに戻し、ラッパーがRUNPATHを付ける
-- `aot`: `test`と同じ4つのrunnerで、実行系のライブラリを組むprofile `rtlib` (fat LTO。[ネイティブの実行系](../spec/native.md)の「実行系のライブラリ」) を使い、ABIの識別子のテスト`cargo test -p eml_runtime --profile rtlib abi::`を、ライブラリの4つの変種のfeature (なし、`tls`、`gui-native`、`tls,gui-native`) で1段ずつ流す。ふつうのテストとプロファイル用のビルドのテストは、どちらもdevプロファイルなので、最適化したビルドで`abi::text()`がリテラルと合うことは、ここで確かめる。LinuxではQt 6をaptの`qt6-base-dev`で入れ、devShellを通さない。fat LTOのビルドは遅いので、ジョブの時間の上限は90分にする
+- `aot`: `test`と同じ4つのrunnerで、実行系のライブラリを組むprofile `rtlib` (fat LTO。[ネイティブの実行系](../spec/native.md)の「実行系のライブラリ」) を使い、ABIの識別子のテスト`cargo test -p eml_runtime --profile rtlib abi::`を、ライブラリの4つの変種のfeature (なし、`tls`、`gui-native`、`tls,gui-native`) で1段ずつ流す。ふつうのテストとプロファイル用のビルドのテストは、どちらもdevプロファイルなので、最適化したビルドで`abi::text()`がリテラルと合うことは、ここで確かめる。続けて`bash nix/runtime.sh`で実行系のディレクトリを組み、unixでは`bash nix/runtime.sh --prof`で双子も組んでから、`aot::`のテストをnextestで流す (「組んだアプリのテスト」)。`nix/runtime.sh`の手順の時間が、ライブラリを冷えた状態から組む時間である。dep-infoの入力の確かめも、macOSとWindowsではここで流れる。LinuxではQt 6をaptの`qt6-base-dev`で入れ、devShellを通さない。fat LTOのビルドは遅いので、ジョブの時間の上限は90分にする
 - `nix-build`: Linux (ubuntu-24.04) で`nix build -L`を流す。パッケージは`eml_cli`を`gui-native`を足したreleaseで組み、組み立ての中でテストを流す (「nix build の中で流さないテスト」)。10分を超えるので、ほかのジョブと並べて自分のジョブで流す。`-L`は組み立ての出力をログに出す。続けて、プロファイル用のパッケージ`.#eml-prof`を組み、`result-prof/bin/.eml-wrapped`の`mov    %rsp,%rbp`の数が15000以上であることを確かめる。さらに、`result/bin/.eml-wrapped`が`libQt6Widgets.so.6`に動的にリンクすること (`readelf -d`) と、`result`に`libQt6*`、`*.dll`、`*.msix`のファイルがないことを確かめる
 - `fmt`: Linux で `cargo fmt --check` を流す
 - `verus`: Linuxで、ふだんのdevShellを通して`cargo verus verify -p eml_heap`と`cargo verus verify -p eml_steps`と、2つのcrateのverusfmtの検査を流す。`eml_steps`の検証には`--time-expanded --output-json`を付け、その出力を`nix/verus-cost.py`に渡して関数ごとの費用を確かめる (「`eml_steps`の検証」)
@@ -954,6 +969,7 @@ nix build .#eml-prof -o result-prof                  # プロファイル用の�
 nix build                                            # emlのバイナリを組む ($out/share/doc/eml/にLICENSE.txtとTHIRD-PARTY-LICENSES.mdを置く)
 nix develop -c bash nix/runtime.sh                   # 実行系のライブラリの4つの変種を組み、target/lib/eml/runtimeに置く。変種ごとに、アーカイブのdep-infoの入力がABIの識別子の要約の読むファイルかを確かめる。実行系のコードを変えたら組み直す (古いライブラリは、eml buildがmanifestのabiで断る。配布とGUIの前提の「配布物の配置」)。残したtarget/の下で更新時刻の古いファイルに戻したときは、先にcargo cleanする
 nix develop -c bash nix/runtime.sh --prof            # プロファイル用の双子の4つの変種をtarget/lib/eml/runtime-profに置く (unixだけ)
+cargo nextest run -p eml_cli --run-ignored only --no-tests fail -E 'test(/^aot::/)'   # 組んだアプリのテスト (上の2行の後。CIのaotのジョブ。組んだアプリのテスト)
 nix develop -c nix/third-party-licenses.sh           # 依存を変えた後にTHIRD-PARTY-LICENSES.mdと変種の通知を作り直す (--checkはCIのlicensesのジョブと同じく比べる。配布とGUIの前提の「他者のクレートのライセンス」)
 nix develop .#miri -c env RUSTFLAGS='-Zsanitizer=address --cfg eml_asan' CARGO_TARGET_DIR=target/asan cargo test -Zbuild-std --target $(rustc -vV | sed -n 's/^host: //p') -p eml_io   # AddressSanitizer (-p eml_clink、-p eml_jit -- --skip kept::、ASAN_OPTIONS=detect_leaks=0で-p eml_jit -- kept::、-p eml_runtime -- --skip fatal::、ASAN_OPTIONS=detect_leaks=0で-p eml_runtime -- fatal::、-p eml_schedも。eml_ioの検証)
 nix develop .#miri -c env RUSTFLAGS=-Zsanitizer=thread TSAN_OPTIONS=halt_on_error=1 CARGO_TARGET_DIR=target/tsan cargo test -Zbuild-std --target $(rustc -vV | sed -n 's/^host: //p') -p eml_heap trusted::   # ThreadSanitizer (eml_ioは-p eml_io --lib -- driver::tests::、eml_schedは-p eml_sched --test integration (aarch64-darwinでは`-- --test-threads=1`) と-p eml_sched --lib -- counters::、eml_runtimeは-p eml_runtime --lib -- exec::tasks:: limits:: par::stands:: rows::task:: rows::blocking:: run::end::、eml_jitは-p eml_jit --test integration -- par:: tasks:: api:: chan:: io:: signal:: pinned:: seat:: gui:: ffi:: ffi_abandon:: workers::。ThreadSanitizer)

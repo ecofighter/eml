@@ -3,6 +3,7 @@
 
 mod common;
 
+mod aot;
 mod api;
 mod bench;
 mod build;
