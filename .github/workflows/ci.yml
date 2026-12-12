@@ -330,16 +330,16 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: ABI identity of the base library
         id: base
-        run: "cargo test -p eml_runtime --profile rtlib abi::"
+        run: "cargo test -p eml_runtime --profile rtlib --lib abi::"
       - name: ABI identity of the tls library
         if: ${{ !cancelled() && steps.base.outcome != 'skipped' }}
-        run: "cargo test -p eml_runtime --profile rtlib --features tls abi::"
+        run: "cargo test -p eml_runtime --profile rtlib --features tls --lib abi::"
       - name: ABI identity of the gui library
         if: ${{ !cancelled() && steps.base.outcome != 'skipped' }}
-        run: "cargo test -p eml_runtime --profile rtlib --features gui-native abi::"
+        run: "cargo test -p eml_runtime --profile rtlib --features gui-native --lib abi::"
       - name: ABI identity of the tls and gui library
         if: ${{ !cancelled() && steps.base.outcome != 'skipped' }}
-        run: "cargo test -p eml_runtime --profile rtlib --features tls,gui-native abi::"
+        run: "cargo test -p eml_runtime --profile rtlib --features tls,gui-native --lib abi::"
       - uses: taiki-e/install-action@f7e5d7c961414b23f5b25b2da9294395d08513ad # v2.87.26
         if: ${{ !cancelled() && steps.base.outcome != 'skipped' }}
         with:
@@ -438,6 +438,33 @@ jobs:
       - name: the notices are up to date
         run: nix develop .#base -c nix/third-party-licenses.sh --check
 
+  # `eml_runtime`のlibの行は解釈の時間がほかの行の合計に並ぶので、別のジョブにして並べて流す (docs/implementation/testing.mdの「CI」)
+  miri-runtime:
+    name: miri runtime (${{ matrix.borrows }} borrows)
+    strategy:
+      fail-fast: false
+      matrix:
+        borrows: [stacked, tree]
+        include:
+          - borrows: stacked
+            miriflags: -Zmiri-strict-provenance
+          - borrows: tree
+            miriflags: -Zmiri-strict-provenance -Zmiri-tree-borrows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      MIRIFLAGS: ${{ matrix.miriflags }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: "cargo miri test -p eml_runtime --lib -- entries:: census:: constants:: stack:: exec:: limits:: rows::task:: par:: image:: run::c_data::"
+        run: |
+          nix develop .#miri -c cargo miri test -p eml_runtime --lib -- entries:: census:: constants:: stack:: exec:: limits:: rows::task:: par:: image:: run::c_data::
+
   # 借用の規則ごとにジョブを1つ立てて並べる。後の段は、前の段が落ちても流す (docs/implementation/testing.mdの「CI」)
   miri:
     name: miri (${{ matrix.borrows }} borrows)
@@ -489,10 +516,6 @@ jobs:
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |
           nix develop .#miri -c cargo miri test -p eml_io --lib -- driver::tests::
-      - name: "cargo miri test -p eml_runtime --lib -- entries:: census:: constants:: stack:: exec:: limits:: rows::task:: par:: image:: run::c_data::"
-        if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
-        run: |
-          nix develop .#miri -c cargo miri test -p eml_runtime --lib -- entries:: census:: constants:: stack:: exec:: limits:: rows::task:: par:: image:: run::c_data::
       - name: "cargo miri test -p eml_runtime --lib -- scripts::"
         if: ${{ !cancelled() && steps.rt.outcome != 'skipped' }}
         run: |
