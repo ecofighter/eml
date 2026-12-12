@@ -356,6 +356,11 @@ jobs:
       - name: cargo nextest run of the aot tests
         if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
         run: cargo nextest run -p eml_cli --run-ignored only --no-tests fail -E 'test(/^aot::/)' --failure-output immediate-final
+      # Qtの開発用のパッケージのない新しいコンテナで、`gui`のアプリをリンクし、lddで読み込むライブラリがそろうことを確かめる。
+      # コンテナの中ではcargoを流さず、前の手順が組んだ`target/debug/eml`を動かすだけである (docs/implementation/testing.mdの「CI」)
+      - name: gui link without development packages
+        if: ${{ matrix.os == 'ubuntu-24.04' && !cancelled() && steps.runtime.outcome == 'success' }}
+        run: docker run --rm -v "$PWD":/w:ro -w /w ubuntu:24.04 bash nix/gui-link-check.sh
 
   # nix buildはgui-nativeを足したemlを組み、組み立ての中でテストを流す。10分を超えるので、ほかのジョブと並べて
   # 自分のジョブで流す。-Lは組み立ての出力をログに出し、組み立てと検査の段の時間を分けて見られるようにする

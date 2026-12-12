@@ -976,7 +976,7 @@ New tests are not pass/fail changes; they are listed under "New test groups". Th
 | `eml build` usage/error binary tests | `cli.rs` | NA-24 | ordinary run | the linker is never reached |
 | `aot::library::*` | `crates/eml_cli/tests/aot.rs` | NA-25 | CI `aot` ×4 (L-6 on unix) | `#[ignore]`; override 60 s × 20 |
 | `aot::app::*` | same | NA-26 | CI `aot` (P-5/6/11 unix, P-10 macOS, P-12 Windows) | `#[ignore]` |
-| `aot::link::*` | same; `crates/eml_cli/tests/aot/libm_ilogb.em`, `user.c` and its program (NA-27; new tests, no pass/fail change) | NA-27 | CI `aot` ×4 | `#[ignore]` |
+| `aot::link::*` | same; `crates/eml_cli/tests/aot/libm_ilogb.em`, `win_htonl.em`, `tls_client.em`, `user.c` and its program `user.em` (NA-27; new tests, no pass/fail change) | NA-27 | CI `aot` ×4 | `#[ignore]` |
 | `aot::run::<category>`, `aot::run_fail` | same | NA-28 | CI `aot` ×4 | `#[ignore]`; per-file 60 s watchdog |
 | `gui-link-check.sh`, `dist-check.sh` | `nix/` | NA-27, NA-31 | CI `aot`; `release.yml` | outside tests |
 

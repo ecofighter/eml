@@ -642,7 +642,7 @@ mod app {
     const BOUND: Duration = Duration::from_secs(60);
 
     /// `tests/aot/`のプログラム。`eml run`と`eml build`に同じパスを渡すので、実行時エラーの位置も同じになる。
-    fn program(name: &str) -> PathBuf {
+    pub(super) fn program(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/aot")
             .join(format!("{name}.em"))
@@ -698,7 +698,7 @@ mod app {
     }
 
     /// `command`を動かして出力を集める。`BOUND`のうちに終わらなければ止め、そこまでの出力を添えて失敗にする。
-    fn collect(command: &mut Command) -> Output {
+    pub(super) fn collect(command: &mut Command) -> Output {
         let mut child = Guard::spawn(command.stdout(Stdio::piped()).stderr(Stdio::piped()));
         let (stdout, out_reader) = drain(child.0.stdout.take().unwrap());
         let (stderr, err_reader) = drain(child.0.stderr.take().unwrap());
@@ -737,10 +737,10 @@ mod app {
     static BUILT: AtomicUsize = AtomicUsize::new(0);
 
     /// 1つのテストが組んだアプリと、その一時ディレクトリ。ディレクトリは、組むのに失敗したときも落とすときに消す。
-    struct App {
-        program: PathBuf,
-        dir: PathBuf,
-        exe: PathBuf,
+    pub(super) struct App {
+        pub(super) program: PathBuf,
+        pub(super) dir: PathBuf,
+        pub(super) exe: PathBuf,
     }
 
     impl Drop for App {
@@ -753,7 +753,7 @@ mod app {
         /// `program`を`eml build`で組む。`args`は`eml build`のほかの引数である。Windowsでは、リンカに記号のmapを
         /// `map()`へ書かせる。実行ファイルが記号の表を持たないためである。`/MAP`はここだけが渡すので、mapを読む
         /// テストは`args`に`/MAP`を足さず、`map()`を読む。
-        fn build(program: &Path, profile: &str, args: &[&str]) -> App {
+        pub(super) fn build(program: &Path, profile: &str, args: &[&str]) -> App {
             open(
                 &runtime_root(),
                 Variant {
@@ -798,7 +798,7 @@ mod app {
         }
 
         /// `tests/aot/{name}.em`を`console`で組む。
-        fn console(name: &str) -> App {
+        pub(super) fn console(name: &str) -> App {
             App::build(&program(name), "console", &[])
         }
 
@@ -808,7 +808,7 @@ mod app {
         }
 
         /// アプリを`args`と`env`で動かす。標準入力は空で、標準出力と標準エラーはpipeである。
-        fn run(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
+        pub(super) fn run(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
             collect(
                 Command::new(&self.exe)
                     .args(args)
@@ -830,7 +830,7 @@ mod app {
         }
 
         /// アプリを動かし、`eml run`と同じであることを確かめて、アプリの出力を返す。
-        fn same_as_eml_run(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
+        pub(super) fn same_as_eml_run(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
             let app = self.run(args, env);
             let run = self.eml_run(args, env);
             assert_eq!(
@@ -844,15 +844,15 @@ mod app {
     }
 
     /// 比べるための標準出力と標準エラー。
-    fn show(output: &Output) -> (String, String) {
+    pub(super) fn show(output: &Output) -> (String, String) {
         (stdout(output), stderr(output))
     }
 
-    fn stdout(output: &Output) -> String {
+    pub(super) fn stdout(output: &Output) -> String {
         String::from_utf8_lossy(&output.stdout).into_owned()
     }
 
-    fn stderr(output: &Output) -> String {
+    pub(super) fn stderr(output: &Output) -> String {
         String::from_utf8_lossy(&output.stderr).into_owned()
     }
 
@@ -1120,9 +1120,10 @@ mod app {
         assert_eq!(stdout(&output).trim(), "7", "{}", stderr(&output));
     }
 
-    /// アプリの記号の名前と番地。Mach-Oでは名前の先頭の`_`を1つ除く。Windowsの実行ファイルは記号の表を持たないので、
-    /// リンカの書くmapの記号の表 (「Publics by Value」と「Static symbols」) の名前と番地 (Rva+Base) の列を読む。
-    fn symbols(app: &App) -> Vec<(String, u64)> {
+    /// アプリの記号の名前と番地。番地は定義した記号だけが持ち、定義しない記号は`None`である。Mach-Oでは名前の先頭の
+    /// `_`を1つ除く。Windowsの実行ファイルは記号の表を持たないので、リンカの書くmapの記号の表 (「Publics by Value」と
+    /// 「Static symbols」) の名前と番地 (Rva+Base) の列を読む。mapに載るのは定義した記号だけである。
+    pub(super) fn symbols(app: &App) -> Vec<(String, Option<u64>)> {
         if cfg!(windows) {
             let map = std::fs::read_to_string(app.map()).unwrap();
             let mut symbols = Vec::new();
@@ -1157,7 +1158,7 @@ mod app {
                         .unwrap_or_else(|| {
                             panic!("{}: no address in `{line}`", app.map().display())
                         });
-                    symbols.push((name.to_owned(), address));
+                    symbols.push((name.to_owned(), Some(address)));
                 }
             }
             return symbols;
@@ -1167,7 +1168,10 @@ mod app {
         let file = object::File::parse(&*data).unwrap();
         file.symbols()
             .chain(file.dynamic_symbols())
-            .filter_map(|symbol| Some((symbol.name().ok()?, symbol.address())))
+            .filter_map(|symbol| {
+                let address = (!symbol.is_undefined()).then(|| symbol.address());
+                Some((symbol.name().ok()?, address))
+            })
             .map(|(name, address)| {
                 let name = match file.format() {
                     BinaryFormat::MachO => name.strip_prefix('_').unwrap_or(name),
@@ -1197,5 +1201,553 @@ mod app {
             })
             .collect();
         assert!(found.is_empty(), "{found:?}");
+    }
+}
+
+/// 組んだアプリのリンクの検査。残るエントリ、依存する共有ライブラリ、形式の事実、大きさ、通知、Cの関数の呼び出しを
+/// 確かめる (docs/spec/build.md)。
+mod link {
+    use std::collections::BTreeSet;
+    use std::path::{Path, PathBuf};
+
+    use eml_cli::build::{Target, Variant, notice_path};
+    use eml_cli::{FsProvider, Session};
+    use object::read::pe::{ImageNtHeaders, ImageOptionalHeader, PeFile64};
+    use object::{BinaryFormat, FileKind, Object, ObjectSegment, ObjectSymbol};
+
+    use super::app::{App, program, stdout, symbols};
+    use super::{open, runtime_root};
+
+    const BUILD: &str = "bash nix/runtime.sh";
+
+    const BASE: Variant = Variant {
+        tls: false,
+        gui: false,
+    };
+
+    /// hello-worldの読み込む大きさの上限 (バイト)。この対象で測った値の1.25倍を64 KiBに切り上げた値である
+    /// (docs/implementation/benchmarks.mdの「組んだアプリの大きさ」)
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    const LOADED_LIMIT: u64 = 1_245_184;
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    const LOADED_LIMIT: u64 = 1_114_112;
+    #[cfg(target_os = "macos")]
+    const LOADED_LIMIT: u64 = 1_048_576;
+    #[cfg(windows)]
+    const LOADED_LIMIT: u64 = 1_310_720;
+
+    /// `tests/ui/run/`のプログラム。
+    fn ui_program(path: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/ui/run")
+            .join(path)
+    }
+
+    fn target() -> Target {
+        Target::HOST.expect("eml build supports the host")
+    }
+
+    /// Mach-Oの名前の先頭の`_`を1つ除く。
+    fn plain(format: BinaryFormat, name: &str) -> &str {
+        match format {
+            BinaryFormat::MachO => name.strip_prefix('_').unwrap_or(name),
+            _ => name,
+        }
+    }
+
+    /// `tests/aot/{name}.em`のobjectが定義しない名前。`eml build`と同じく、lib APIで検査して`eml_aot::object`で
+    /// 書いたobjectから読む。
+    fn undefined(name: &str) -> BTreeSet<String> {
+        let path = program(name);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let root = path.parent().unwrap();
+        let session = Session::load(&path.display().to_string(), &text, &FsProvider::new(root));
+        let program = session
+            .compile()
+            .program
+            .unwrap_or_else(|| panic!("{} does not compile", path.display()));
+        let object = eml_aot::object(&program).unwrap_or_else(|error| panic!("{error}"));
+        let file = object::File::parse(&*object.bytes).unwrap();
+        file.symbols()
+            .filter(|symbol| symbol.is_undefined())
+            .filter_map(|symbol| Some(plain(file.format(), symbol.name().ok()?).to_owned()))
+            .collect()
+    }
+
+    /// 実行ファイルが取り込む名前と、そのライブラリ。ELFのライブラリは版の要求に書いた名前で、空のこともある。
+    fn imports(app: &App) -> Vec<(String, String)> {
+        let data = std::fs::read(&app.exe).unwrap();
+        let file = object::File::parse(&*data).unwrap();
+        file.imports()
+            .unwrap()
+            .map(|import| {
+                let import = import.unwrap();
+                // 序数で取り込む名前は`#<序数>`と書く
+                let name = match import.name() {
+                    object::read::NameOrOrdinal::Name(name) => String::from_utf8_lossy(name),
+                    object::read::NameOrOrdinal::Ordinal(ordinal) => format!("#{ordinal}").into(),
+                };
+                (
+                    plain(file.format(), &name).to_owned(),
+                    String::from_utf8_lossy(import.library()).into_owned(),
+                )
+            })
+            .collect()
+    }
+
+    /// 実行ファイルが読み込む共有ライブラリ。ELFは`DT_NEEDED`、Mach-Oは`LC_LOAD_DYLIB`などのパス、PEは取り込みの
+    /// 表のDLLの名前である。
+    fn needed(app: &App) -> Vec<String> {
+        let data = std::fs::read(&app.exe).unwrap();
+        match FileKind::parse(&*data).unwrap() {
+            FileKind::Elf64 => {
+                use object::read::elf::ElfFile64;
+                let file = ElfFile64::<object::Endianness>::parse(&*data).unwrap();
+                let table = file
+                    .elf_section_table()
+                    .dynamic_table(file.endian(), &*data)
+                    .unwrap();
+                table
+                    .iter()
+                    .filter(|entry| entry.tag == object::elf::DT_NEEDED)
+                    .map(|entry| String::from_utf8_lossy(table.string(entry).unwrap()).into_owned())
+                    .collect()
+            }
+            FileKind::MachO64 => {
+                use object::read::macho::MachOFile64;
+                let file = MachOFile64::<object::Endianness>::parse(&*data).unwrap();
+                let mut commands = file.macho_load_commands().unwrap();
+                let mut paths = Vec::new();
+                while let Some(command) = commands.next().unwrap() {
+                    if let Some(dylib) = command.dylib().unwrap() {
+                        let path = command.string(file.endian(), dylib.dylib.name).unwrap();
+                        paths.push(String::from_utf8_lossy(path).into_owned());
+                    }
+                }
+                paths
+            }
+            FileKind::Pe64 => {
+                let mut dlls: Vec<String> = imports(app).into_iter().map(|(_, dll)| dll).collect();
+                dlls.sort();
+                dlls.dedup();
+                dlls
+            }
+            kind => panic!("{}: {kind:?}", app.exe.display()),
+        }
+    }
+
+    /// 読み込む大きさ。ELFとMach-Oは、`__LINKEDIT`と`__PAGEZERO`を除く読み込むsegmentのファイルの大きさの和で、
+    /// PEは区画の生の大きさの和である。
+    fn loaded_size(app: &App) -> u64 {
+        let data = std::fs::read(&app.exe).unwrap();
+        if FileKind::parse(&*data).unwrap() == FileKind::Pe64 {
+            let file = PeFile64::parse(&*data).unwrap();
+            return file
+                .section_table()
+                .iter()
+                .map(|section| u64::from(section.size_of_raw_data.get(object::LittleEndian)))
+                .sum();
+        }
+        let file = object::File::parse(&*data).unwrap();
+        file.segments()
+            .filter(|segment| !matches!(segment.name(), Ok(Some("__LINKEDIT" | "__PAGEZERO"))))
+            .map(|segment| segment.file_range().1)
+            .sum()
+    }
+
+    /// テストが作る一時ディレクトリ。落とすときに消す。
+    #[cfg(unix)]
+    struct Scratch(PathBuf);
+
+    #[cfg(unix)]
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// hello-worldに残る`eml_x_`と`eml_rt_`の記号は、どれもobjectの参照する名前と同じ番地にある。同じ本体を
+    /// 1つにまとめた番地には名前が複数付くので、名前でなく番地で比べる。
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn entries_by_address() {
+        let referenced = undefined("hello");
+        let app = App::console("hello");
+        let symbols = symbols(&app);
+        let kept: BTreeSet<u64> = symbols
+            .iter()
+            .filter(|(name, _)| referenced.contains(name))
+            .filter_map(|(_, address)| *address)
+            .collect();
+        let entries: Vec<(&String, u64)> = symbols
+            .iter()
+            .filter(|(name, _)| name.starts_with("eml_x_") || name.starts_with("eml_rt_"))
+            .filter_map(|(name, address)| Some((name, (*address)?)))
+            .collect();
+        assert!(!entries.is_empty(), "no eml_x_ or eml_rt_ symbol");
+        let stray: Vec<_> = entries
+            .iter()
+            .filter(|(_, address)| !kept.contains(address))
+            .collect();
+        assert!(
+            stray.is_empty(),
+            "entries the object does not reference: {stray:?}\nreferenced: {referenced:?}"
+        );
+    }
+
+    /// 対照。`Std.Tls`を使うプログラムには`rustls`の記号があり、その通知はhello-worldのものと違う。
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn positive_control() {
+        let tls = App::console("tls_client");
+        assert!(
+            symbols(&tls)
+                .iter()
+                .any(|(name, _)| name.contains("rustls")),
+            "no rustls symbol"
+        );
+        let hello = App::console("hello");
+        let notice = |app: &App| std::fs::read(notice_path(target(), &app.exe)).unwrap();
+        assert_ne!(notice(&tls), notice(&hello));
+    }
+
+    /// 通知は、実行系のディレクトリの変種のファイルとバイトで等しく、実行ファイルの名前から決まる名前で隣に置く。
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn notice() {
+        let root = runtime_root();
+        for (name, variant) in [
+            ("hello", BASE),
+            (
+                "tls_client",
+                Variant {
+                    tls: true,
+                    gui: false,
+                },
+            ),
+        ] {
+            let app = App::console(name);
+            let runtime = open(&root, variant, BUILD);
+            let expected =
+                std::fs::read(runtime.dir.join("THIRD-PARTY-LICENSES-runtime.md")).unwrap();
+            let path = notice_path(target(), &app.exe);
+            let copied =
+                std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            assert!(copied == expected, "{name}: {} differs", path.display());
+        }
+    }
+
+    /// hello-worldは`Qt6`、`stdc++`、`AppKit`を含む名前のライブラリを読み込まない。`gui`のプロファイルのプログラムは、
+    /// ELFではQtの3つのライブラリを、Mach-OではAppKitを読み込む。Windowsでは、subsystemとスタックの予約の大きさと、
+    /// CRTの取り込み方を確かめる。macOSでは、これが最初の`gui`のアプリのリンクである。
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn dynamic_linking() {
+        let hello = App::console("hello");
+        let libraries = needed(&hello);
+        let found: Vec<_> = libraries
+            .iter()
+            .filter(|name| {
+                ["Qt6", "stdc++", "AppKit"]
+                    .iter()
+                    .any(|part| name.contains(part))
+            })
+            .collect();
+        assert!(found.is_empty(), "{found:?}");
+        let gui = App::build(&ui_program("gui/counter.em"), "gui", &[]);
+        let libraries = needed(&gui);
+        match target() {
+            Target::X86_64Linux | Target::Aarch64Linux => {
+                for qt in ["libQt6Widgets.so.6", "libQt6Gui.so.6", "libQt6Core.so.6"] {
+                    assert!(
+                        libraries.iter().any(|name| name == qt),
+                        "{qt}: {libraries:?}"
+                    );
+                }
+            }
+            Target::Aarch64Macos => assert!(
+                libraries
+                    .iter()
+                    .any(|name| name.contains("AppKit.framework")),
+                "{libraries:?}"
+            ),
+            Target::X86_64Windows => {
+                for (app, subsystem) in [
+                    (&hello, object::pe::IMAGE_SUBSYSTEM_WINDOWS_CUI),
+                    (&gui, object::pe::IMAGE_SUBSYSTEM_WINDOWS_GUI),
+                ] {
+                    let data = std::fs::read(&app.exe).unwrap();
+                    let file = PeFile64::parse(&*data).unwrap();
+                    let header = file.nt_headers().optional_header();
+                    assert_eq!(header.subsystem(), subsystem);
+                    assert_eq!(header.size_of_stack_reserve(), 8_388_608);
+                    let dlls: Vec<String> = needed(app)
+                        .iter()
+                        .map(|dll| dll.to_ascii_lowercase())
+                        .collect();
+                    assert!(
+                        dlls.iter()
+                            .any(|dll| dll == "ucrtbase.dll" || dll.starts_with("api-ms-win-crt-")),
+                        "{dlls:?}"
+                    );
+                    assert!(
+                        !dlls.iter().any(|dll| dll.starts_with("vcruntime140")),
+                        "{dlls:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Linuxの実行ファイルは位置に依らない (`ET_DYN`) で、スタックは実行できない。macOSの実行ファイルの最小の版は
+    /// 11.0である。
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn format_facts() {
+        let app = App::console("hello");
+        let data = std::fs::read(&app.exe).unwrap();
+        match FileKind::parse(&*data).unwrap() {
+            FileKind::Elf64 => {
+                use object::elf::{ET_DYN, PF_X, PT_GNU_STACK};
+                use object::read::elf::{ElfFile64, FileHeader, ProgramHeader};
+                let file = ElfFile64::<object::Endianness>::parse(&*data).unwrap();
+                let endian = file.endian();
+                assert_eq!(file.elf_header().e_type(endian), ET_DYN);
+                let stack: Vec<_> = file
+                    .elf_program_headers()
+                    .iter()
+                    .filter(|header| header.p_type(endian) == PT_GNU_STACK)
+                    .map(|header| header.p_flags(endian))
+                    .collect();
+                assert_eq!(stack.len(), 1, "PT_GNU_STACK");
+                assert_eq!(stack[0].0 & PF_X.0, 0, "the stack is executable");
+            }
+            FileKind::MachO64 => {
+                use object::read::macho::MachOFile64;
+                let file = MachOFile64::<object::Endianness>::parse(&*data).unwrap();
+                let mut commands = file.macho_load_commands().unwrap();
+                let mut minimums = Vec::new();
+                while let Some(command) = commands.next().unwrap() {
+                    if let Some((version, _)) = command.build_version(file.endian()).unwrap() {
+                        minimums.push(version.minos.get(file.endian()).0);
+                    }
+                }
+                assert_eq!(minimums, [0x000b_0000], "LC_BUILD_VERSION minos");
+            }
+            kind => panic!("{}: {kind:?}", app.exe.display()),
+        }
+    }
+
+    /// hello-worldの読み込む大きさは、対象ごとの上限`LOADED_LIMIT`を超えない。`Std.Tls`を使うプログラムより小さい。
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn size() {
+        let hello = loaded_size(&App::console("hello"));
+        let tls = loaded_size(&App::console("tls_client"));
+        let limit = (hello * 5).div_ceil(4 * 64 * 1024) * 64 * 1024;
+        let measured =
+            format!("hello {hello} bytes (x 1.25, rounded up to 64 KiB: {limit}); tls {tls} bytes");
+        // 通ったときも測った値をログに残す。上限を測り直すときに、CIの各runnerの値を読むためである
+        eprintln!("{measured}");
+        assert!(
+            hello <= LOADED_LIMIT,
+            "over the limit {LOADED_LIMIT}: {measured}"
+        );
+        assert!(hello < tls, "{measured}");
+    }
+
+    /// `libm_sqrt`は組んでも`eml run`と同じに動く。ELFでは`sqrt`は実行ファイルの中で定義されている。実行系の
+    /// ライブラリが定義する種類Pの名前に、宣言が結びつくためである。
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn libm_sqrt() {
+        let app = App::build(&ui_program("ffi/libm_sqrt.em"), "console", &[]);
+        let output = app.same_as_eml_run(&[], &[]);
+        assert_eq!(stdout(&output), "3\n");
+        if matches!(target(), Target::X86_64Linux | Target::Aarch64Linux) {
+            assert!(
+                symbols(&app)
+                    .iter()
+                    .any(|(name, address)| name == "sqrt" && address.is_some()),
+                "sqrt is not defined in the executable"
+            );
+        }
+    }
+
+    /// `ilogb`は実行系のライブラリが定義しないので、組んだアプリは共有ライブラリから取り込む。hello-worldは
+    /// 取り込まないので、取り込みはプログラムの呼び出しから来る。
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn libm_ilogb() {
+        let app = App::console("libm_ilogb");
+        let output = app.same_as_eml_run(&[], &[]);
+        assert_eq!(stdout(&output), "3\n");
+        let imported = imports(&app);
+        let ilogb: Vec<_> = imported
+            .iter()
+            .filter(|(name, _)| name == "ilogb")
+            .collect();
+        assert!(!ilogb.is_empty(), "ilogb is not imported: {imported:?}");
+        // ELFの取り込みは版の要求のないとき、ライブラリの名前を持たない
+        if !matches!(target(), Target::X86_64Linux | Target::Aarch64Linux) {
+            assert!(
+                ilogb.iter().all(|(_, library)| !library.is_empty()),
+                "{ilogb:?}"
+            );
+        }
+        // Windowsのmapには、取り込みの表を通して呼ぶ小さな関数`ilogb`が載る
+        if target() != Target::X86_64Windows {
+            assert!(
+                !symbols(&app)
+                    .iter()
+                    .any(|(name, address)| name == "ilogb" && address.is_some()),
+                "ilogb is defined in the executable"
+            );
+        }
+        let hello = imports(&App::console("hello"));
+        assert!(!hello.iter().any(|(name, _)| name == "ilogb"), "{hello:?}");
+    }
+
+    /// Windows APIの名前`htonl`は、組んだアプリでも`eml run`と同じくWS2_32.dllの関数を呼ぶ。
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn win_htonl() {
+        let app = App::console("win_htonl");
+        let output = app.same_as_eml_run(&[], &[]);
+        assert_eq!(stdout(&output), "16777216\n");
+        let imported = imports(&app);
+        assert!(
+            imported
+                .iter()
+                .any(|(name, dll)| name == "htonl" && dll.eq_ignore_ascii_case("ws2_32.dll")),
+            "{imported:?}"
+        );
+        // 対照。hello-worldは`htonl`を取り込まないので、取り込みはプログラムの呼び出しから来る
+        let hello = imports(&App::console("hello"));
+        assert!(!hello.iter().any(|(name, _)| name == "htonl"), "{hello:?}");
+    }
+
+    /// 実行系のアーカイブが定義する大域の名前と、そのうち見える (`STV_DEFAULT`の) ものの数。
+    #[cfg(target_os = "linux")]
+    fn archive_globals(variant: Variant) -> (BTreeSet<String>, usize) {
+        use object::read::archive::ArchiveFile;
+        use object::{SymbolFlags, elf::STV_DEFAULT};
+        let path = open(&runtime_root(), variant, BUILD).archive;
+        let data = std::fs::read(&path).unwrap();
+        let archive = ArchiveFile::parse(&*data).unwrap();
+        let mut globals = BTreeSet::new();
+        let mut visible = 0;
+        for member in archive.members() {
+            let bytes = member.unwrap().data(&*data).unwrap();
+            let file = object::File::parse(bytes).unwrap();
+            for symbol in file.symbols() {
+                if symbol.is_undefined() || !symbol.is_global() {
+                    continue;
+                }
+                if let SymbolFlags::Elf { st_other, .. } = symbol.flags()
+                    && st_other.0 & 3 == STV_DEFAULT.0
+                {
+                    visible += 1;
+                }
+                globals.insert(symbol.name().unwrap().to_owned());
+            }
+        }
+        (globals, visible)
+    }
+
+    /// ELFの実行ファイルは、実行系のライブラリの定義した大域の名前をexportしない (`--exclude-libs`)。どちらのアプリも
+    /// `--export-dynamic`を付けて組む。付けなければ、共有ライブラリが参照しない名前は`--exclude-libs`がなくても
+    /// 動的な記号の表に入らないので、この比べ方では`--exclude-libs`を確かめられないためである。
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn exclude_libs() {
+        const GUI: Variant = Variant {
+            tls: false,
+            gui: true,
+        };
+        let export = ["--link-arg", "-Wl,--export-dynamic"];
+        for (app, variant) in [
+            (
+                App::build(&ui_program("ffi/libm_sqrt.em"), "console", &export),
+                BASE,
+            ),
+            (
+                App::build(&ui_program("gui/counter.em"), "gui", &export),
+                GUI,
+            ),
+        ] {
+            let (globals, visible) = archive_globals(variant);
+            // 見える大域の名前がなければ、`--exclude-libs`がなくても何もexportされず、比べることがない
+            assert!(visible > 0, "{}: no visible global", variant.name());
+            let data = std::fs::read(&app.exe).unwrap();
+            let file = object::File::parse(&*data).unwrap();
+            let exported: Vec<String> = file
+                .dynamic_symbols()
+                .filter(|symbol| !symbol.is_undefined())
+                .filter_map(|symbol| symbol.name().ok().map(str::to_owned))
+                .filter(|name| globals.contains(name))
+                .collect();
+            assert!(
+                exported.is_empty(),
+                "{}: exported from {}: {exported:?}",
+                app.exe.display(),
+                variant.name()
+            );
+        }
+    }
+
+    /// 利用者の共有ライブラリ。テストが`user.c`をリンクと同じ`cc`で共有ライブラリにし、`--link user=<パス>`で
+    /// 組む。アプリは`eml run`と同じに動き、実行ファイルはそのパスのライブラリを読み込む。シンボルを
+    /// `{libraries}`の引数が満たすのは、このテストだけである。
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn user_library() {
+        use super::app::{collect, show};
+        use std::process::{Command, Stdio};
+        let dir =
+            Scratch(std::env::temp_dir().join(format!("eml-aot-libuser-{}", std::process::id())));
+        let _ = std::fs::remove_dir_all(&dir.0);
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let library = dir.0.join(if cfg!(target_os = "macos") {
+            "libuser.dylib"
+        } else {
+            "libuser.so"
+        });
+        let mut cc = Command::new("cc");
+        if cfg!(target_os = "macos") {
+            cc.arg("-dynamiclib");
+        } else {
+            cc.args(["-shared", "-fPIC"]);
+        }
+        let output = collect(
+            cc.arg("-o")
+                .arg(&library)
+                .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/aot/user.c"))
+                .stdin(Stdio::null()),
+        );
+        assert!(output.status.success(), "cc: {output:?}");
+        let link = format!("user={}", library.display());
+        let app = App::build(&program("user"), "console", &["--link", &link]);
+        let built = app.run(&[], &[]);
+        let eml = collect(
+            Command::new(env!("CARGO_BIN_EXE_eml"))
+                .args(["run", "--link", &link])
+                .arg(&app.program)
+                .stdin(Stdio::null()),
+        );
+        assert_eq!(
+            (show(&built), built.status.code()),
+            (show(&eml), eml.status.code())
+        );
+        assert_eq!(stdout(&built), "42\n");
+        let libraries = needed(&app);
+        assert!(
+            libraries.contains(&library.display().to_string()),
+            "{libraries:?}"
+        );
     }
 }
