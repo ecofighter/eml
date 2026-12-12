@@ -33,7 +33,7 @@ unsafe fn take_end<M: eml_heap::Mode>(
 }
 
 rows! {
-    pub(crate) const EXEC_ENTRIES, EXEC_MARKS;
+    pub(crate) export const EXEC_ENTRIES, EXEC_MARKS;
     type Error = Aside;
 
     /// 段の列`stages`の子を起動し、`Child`を返す。引数は`Std.Proc.spawn_raw`と同じで、3つの文字列は読んでから手放す。

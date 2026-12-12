@@ -78,7 +78,7 @@ fn panic_message(payload: &(dyn Any + Send)) -> String {
 }
 
 rows! {
-    pub(crate) const TLS_ENTRIES, TLS_MARKS;
+    pub(crate) export const TLS_ENTRIES, TLS_MARKS;
     type Error = Aside;
 
     /// サーバーの名前`host`と、信頼するCAのPEM`pem`で、クライアントの接続を作る仕事を出し、tokenを返す。2つの文字列は

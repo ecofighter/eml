@@ -23,8 +23,8 @@ fn root_index(index: i64) -> Result<u32, HeapError> {
     u32::try_from(index).map_err(|_| HeapError::RootMisuse)
 }
 
-crate::entries! {
-    pub(crate) const EFFECTS = "eml_rt_";
+crate::entries::table! {
+    pub(crate) export const EFFECTS = "eml_rt_";
 
     /// 今の`evv`を`dup`して返す。
     ///

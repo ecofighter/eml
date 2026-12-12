@@ -59,7 +59,7 @@ pub(super) unsafe fn finish<M: eml_heap::Mode>(
 }
 
 rows! {
-    pub(crate) const STREAM_ENTRIES, STREAM_MARKS;
+    pub(crate) export const STREAM_ENTRIES, STREAM_MARKS;
     type Error = Aside;
 
     /// パス`path`のファイルを`mode`で開き、呼んだタスクのI/Oのhostのdriverに取り込む操作を受け付けて、tokenを返す。

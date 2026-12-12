@@ -612,20 +612,20 @@ impl Taken {
 }
 
 /// `op_ready` の結果。続ける、待つ、先に譲るの3つで、std の包みが分ける (docs/spec/tasks.md の「操作の記録」)。
-const FAST_GO: i64 = 0;
-const FAST_WAIT: i64 = 1;
+pub const FAST_GO: i64 = 0;
+pub const FAST_WAIT: i64 = 1;
 pub const FAST_YIELD: i64 = 2;
 
 /// `op_outcome` の結果の番号 (docs/spec/tasks.md の「操作の記録」)。成功の完了は期限と競ってもデータである。
 pub const OUTCOME_OK: i64 = 0;
 /// 期限の取り消しで終わった。
-const OUTCOME_LATE: i64 = 1;
-const OUTCOME_RESET: i64 = 2;
-const OUTCOME_REFUSED: i64 = 3;
-const OUTCOME_ADDR_IN_USE: i64 = 4;
-const OUTCOME_TIMED_OUT: i64 = 5;
+pub const OUTCOME_LATE: i64 = 1;
+pub const OUTCOME_RESET: i64 = 2;
+pub const OUTCOME_REFUSED: i64 = 3;
+pub const OUTCOME_ADDR_IN_USE: i64 = 4;
+pub const OUTCOME_TIMED_OUT: i64 = 5;
 /// そのほかの誤り。`finish` が投げる。
-const OUTCOME_FAILED: i64 = 6;
+pub const OUTCOME_FAILED: i64 = 6;
 
 /// 終わった記録の結果の番号。取り消しを頼んだ記録は包みが番号を見ないので、ここでは分けない。期限に負けたとみなすのは、
 /// 期限が来て、完了が取り消しだけで終わったときだけである。期限と競った本物の誤りは、その誤りを報告した syscall が

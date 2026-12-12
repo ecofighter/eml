@@ -58,8 +58,14 @@ const fn kinds_match(row: &FunctionRow<'_>, params: &[Repr], ret: OpRet) -> bool
 /// 展開は再帰せず段で進む。行の引数の組は1つのトークン木で渡し、変種の繰り返しの中で初めて引数に分ける。変種の繰り返しの
 /// 中に引数の繰り返しを置くと、2つが歩調を合わせて進まなければならないためである。
 macro_rules! rows {
+    ($vis:vis export const $($rest:tt)*) => {
+        rows!(@list [export] $vis const $($rest)*);
+    };
+    ($vis:vis const $($rest:tt)*) => {
+        rows!(@list [] $vis const $($rest)*);
+    };
     (
-        $vis:vis const $table:ident $(, $marks:ident)?;
+        @list [$($export:ident)?] $vis:vis const $table:ident $(, $marks:ident)?;
         type Error = $err:ident;
         $(
             $(#[$m:meta])*
@@ -79,7 +85,7 @@ macro_rules! rows {
         }
 
         rows!(@marks $vis [$($marks)?] $([$($mark)?] [$first $($rest)*])*);
-        rows!(@entries $vis $table $err $([$($mark)?] [$first $($rest)*] ($($sig)*) $ret)*);
+        rows!(@entries [$($export)?] $vis $table $err $([$($mark)?] [$first $($rest)*] ($($sig)*) $ret)*);
     };
 
     (@body [plain] [$($attr:tt)*] $name:ident ($cx:tt $(, $p:ident : $t:tt)* $(,)?) $ret:tt RunFault $body:block) => {
@@ -125,10 +131,10 @@ macro_rules! rows {
         ];
     };
 
-    (@entries $vis:vis $table:ident $err:ident $($mark:tt [$($variant:ident)*] $sig:tt $ret:tt)*) => {
-        rows!(@shims $vis $table $err $($($variant $mark $sig $ret)*)*);
+    (@entries $export:tt $vis:vis $table:ident $err:ident $($mark:tt [$($variant:ident)*] $sig:tt $ret:tt)*) => {
+        rows!(@shims $export $vis $table $err $($($variant $mark $sig $ret)*)*);
     };
-    (@shims $vis:vis $table:ident $err:ident
+    (@shims [$($export:ident)?] $vis:vis $table:ident $err:ident
         $($variant:ident $mark:tt ($cx:tt $(, $p:ident : $t:tt)* $(,)?) $ret:tt)*
     ) => {
         $(
@@ -139,8 +145,8 @@ macro_rules! rows {
             ));
         )*
 
-        $crate::entries! {
-            $vis const $table = "eml_x_";
+        $crate::entries::table! {
+            $vis $($export)? const $table = "eml_x_";
 
             $(
                 #[allow(non_snake_case)]
@@ -303,8 +309,8 @@ pub mod handle;
 pub(crate) mod sync;
 pub(crate) mod task;
 
-crate::entries! {
-    pub(crate) const ROWS = "eml_x_";
+crate::entries::table! {
+    pub(crate) export const ROWS = "eml_x_";
 
     /// 終了コードをworkerの構造体に置き、`exit`の中断を始めて戻る。生成したコードは、戻った後で巻き戻しへ分岐する。
     #[allow(non_snake_case)]

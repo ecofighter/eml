@@ -1,5 +1,6 @@
 //! 実行の駆動がモードごとに変えること。runの終わりの検査と`RunStats`の数である (docs/spec/native.mdの「実行の始めと終わり」)。
-//! `Fast`と`Checked`を名指すのは、このcrateでこのmoduleだけである。
+//! `Checked`を名指すのは、このcrateでこのmoduleだけである。`Fast`は、ほかに公開の包みを出す`entries.rs`の`export_row!`と、
+//! 識別子の文を書く`abi.rs`が名指す (docs/spec/native.mdの「記述子の表」)。
 use std::collections::BTreeMap;
 
 pub use eml_heap::{Checked, Fast};

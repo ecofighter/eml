@@ -122,8 +122,8 @@ unsafe fn aborted<M: Mode>(
     Ok(Some((message, at)))
 }
 
-crate::entries! {
-    pub(crate) const PAR;
+crate::entries::table! {
+    pub(crate) export const PAR;
 
     /// `par`のfork。親の`evv`を記録に移して`Ctx`の`evv`を`()`にし、右の子の閉包`g`をforkし、上限の類を`Stops`にする。
     /// 子は空の`evv`と`Stops`で動く (docs/spec/native.mdの「`par`」)。

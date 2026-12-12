@@ -231,12 +231,68 @@ macro_rules! __entry {
     };
 }
 
+/// 印`export`の表の行1つの、速いモードの関数を、行の記号の名前で公開する包み。監査の行は公開しない。速いモードのコードは
+/// 監査のエントリを呼ばず、アプリに監査の記号を残さないためである (docs/spec/native.mdの「記述子の表」)。
+macro_rules! export_row {
+    (Audit $prefix:literal $name:ident ($($p:ident : $t:tt),*) ($($r:tt)?)) => {};
+    ($class:ident $prefix:literal $name:ident ($($p:ident : $t:tt),*) ($($r:tt)?)) => {
+        const _: () = {
+            // SAFETY: 記号は`entries::<M>()`がたどる表の行の記号で、どれも`eml_x_`か`eml_rt_`で始まるか`eml_fatal`である
+            // (`the_table_has_only_named_prefixes`が確かめる)。表の記号は互いに違い、`eml_`で始まる記号は利用者のCの記号に
+            // なれない (docs/spec/native.mdの「記号の名前」)。この包みを出せるのは`eml_runtime`の中の`table!`だけなので、
+            // ほかのcrateがこの形で別の記号を定義することはない
+            #[unsafe(export_name = concat!($prefix, stringify!($name)))]
+            unsafe extern "C" fn fast(
+                ctx: *mut $crate::__rt::Ctx<$crate::__rt::Fast>
+                $(, $p: $crate::__ty!($t))*
+            ) $(-> $crate::__ty!($r))? {
+                // SAFETY: 呼ぶ側は、行の関数と同じ約束を負う
+                unsafe { $name::<$crate::__rt::Fast>(ctx $(, $p)*) }
+            }
+        };
+    };
+}
+pub(crate) use export_row;
+
+/// 印`export`を書いた表。監査でない行ごとに`export_row!`の包みを出し、表そのものは`entries!`で宣言する。印のない表は
+/// そのまま`entries!`へ渡す。印を付けるのは`eml_runtime::entries::<M>()`がたどる表だけである。このマクロも`export_row!`も
+/// `#[macro_export]`でないので、ほかのcrateは公開の記号を作れない。ほかのcrateが書ける`entries!`には印の形がない。
+/// 外から印を書くとコンパイルの誤りになることはテストしない。このworkspaceはdoctestを組まず
+/// (各crateの`[lib] doctest = false`)、compile_failのテストを書く道具を持たないためである
+macro_rules! table {
+    (
+        $(#[$tm:meta])* $tv:vis export const $table:ident = $prefix:literal;
+        $(
+            $(#[$m:meta])*
+            $v:vis $form:ident [$class:ident] fn $name:ident($ctx:ident $(, $p:ident : $t:tt)* $(,)?) $(-> $r:tt)? $body:block
+        )*
+    ) => {
+        $(
+            $crate::entries::export_row! { $class $prefix $name ($($p: $t),*) ($($r)?) }
+        )*
+        $crate::entries! {
+            $(#[$tm])* $tv const $table = $prefix;
+            $(
+                $(#[$m])*
+                $v $form [$class] fn $name($ctx $(, $p: $t)*) $(-> $r)? $body
+            )*
+        }
+    };
+    ($(#[$tm:meta])* $tv:vis export const $table:ident; $($rest:tt)*) => {
+        $crate::entries::table! { $(#[$tm])* $tv export const $table = ""; $($rest)* }
+    };
+    ($($rest:tt)*) => {
+        $crate::entries! { $($rest)* }
+    };
+}
+pub(crate) use table;
+
 /// エントリの関数と記述子の表を一緒に宣言する。宣言が1つなので、関数と、生成したコードが作る呼び出しの型が食い違わない
 /// (docs/spec/native.mdの「記述子の表」)。結果の`!`は`plain`の形だけが使う。`shim`の本体は`Result<R, E>`を返し、
 /// 安定版のRustでは`R`に`!`を書けないためである。`const NAME = "接頭辞";`の形では、記号は接頭辞に関数の識別子を
 /// 続けたものになり、`const NAME;`の形では識別子そのものになる。
 /// 関数はモード`M`について総称で、本体は型引数`M`を名指してよい。表は関数`NAME::<M>()`である。どのエントリも`shim[Alloc]`の
-/// ように、形の後に`class`を書く。
+/// ように、形の後に`class`を書く。エントリを記号の名前で公開する表は、`eml_runtime`の中で`table!`が宣言する。
 #[macro_export]
 macro_rules! entries {
     (
@@ -1800,13 +1856,13 @@ mod tests {
             crate::c::eml_x_c_handle_new;
     }
 
+    /// 表の記号は、`export_row!`が公開する名前でもある。どれも`eml_x_`か`eml_rt_`で始まるか`eml_fatal`で、互いに違う。
     #[test]
     fn the_table_has_only_named_prefixes() {
         for entry in crate::entries::<Fast>() {
             let s = entry.symbol;
             assert!(
-                ["eml_rt_", "eml_x_"].iter().any(|p| s.starts_with(p))
-                    || ["eml_enter", "eml_fatal", "eml_run_pending"].contains(&s),
+                ["eml_rt_", "eml_x_"].iter().any(|p| s.starts_with(p)) || s == "eml_fatal",
                 "{s}"
             );
         }

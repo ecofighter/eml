@@ -16,8 +16,8 @@ use crate::worker::{self, Bottom, Running, Worker};
 use eml_sched::error::RuntimeError;
 use eml_sched::job::Root;
 
-crate::entries! {
-    pub(crate) const SERVICES;
+crate::entries::table! {
+    pub(crate) export const SERVICES;
 
     /// 失敗を起こさない入口の安全点の冷たい側。`function`は呼んだ関数のコードのアドレスである。止める語を見てから、
     /// スタックポインタが`stack_limit`より下なら、上限の表を地点`Defers`で引いて、続けるか止めるかを決める。表はそこで

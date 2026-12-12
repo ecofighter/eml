@@ -14,8 +14,8 @@ pub(crate) fn code_word(code: *const u8) -> Word {
 
 const NOT_A_FUNCTION: RunFault = RunFault::Internal("applying a value that is not a function");
 
-crate::entries! {
-    pub(crate) const CLOSURES;
+crate::entries::table! {
+    pub(crate) export const CLOSURES;
 
     /// `callee`を`argv[0..m]`の`m`個の引数に部分適用したPAPを返す。PAPは引数を1つだけ持つので、`m`個のPAPの鎖を作り、
     /// 最後のものを返す。`i`番目 (1から) のPAPは、まだ待つ引数の数`n - i`をタグに持ち、走査する語に

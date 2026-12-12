@@ -1648,8 +1648,12 @@ impl SessionHeap {
 /// モード`M`のエントリ`name`のアドレス。`M`は、マシンの下ろし方とrunのモードである。ビルダーは、finalizeで
 /// moduleの外の記号を解決するときにだけこれを呼び、解決したアドレスを名前ごとに残す。エントリの表を頭からたどるので、
 /// 1回の呼び出しは多くてエントリの数だけ記号を比べる。呼ぶのは、コードが名指したエントリと、libcallのようなエントリで
-/// ない外の名前ごとに1回である。エントリでない名前は断り、ビルダーはそれを既定の`dlsym`で引く
+/// ない外の名前ごとに1回である。エントリでない名前は断り、ビルダーはそれを既定の`dlsym`で引く。ABIの印の記号
+/// `eml_abi_<ID>`には、どちらのモードでもこのプロセスの`abi::MARK`を答える (docs/spec/native.mdの「ABIの識別子」)
 fn entry_address<M: Engine>(name: &str) -> Option<*const u8> {
+    if name == eml_runtime::abi::SYMBOL {
+        return Some(&raw const eml_runtime::abi::MARK);
+    }
     eml_runtime::entries::<M>()
         .find(|entry| entry.symbol == name)
         .map(|entry| (entry.address)())
@@ -2001,6 +2005,18 @@ fn entry$main() -> unit {
         ] {
             assert_eq!(entry_address::<Fast>(name), None, "{name}");
             assert_eq!(entry_address::<Checked>(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_lookup_gives_the_abi_mark() {
+        let mark: *const u8 = &raw const eml_runtime::abi::MARK;
+        let symbol = format!("eml_abi_{}", eml_runtime::abi::ID);
+        assert_eq!(entry_address::<Fast>(&symbol), Some(mark));
+        assert_eq!(entry_address::<Checked>(&symbol), Some(mark));
+        // ほかの識別子の印は、このプロセスの実行系のものではない
+        for name in ["eml_abi_", "eml_abi_0000000000000000", "eml_abi"] {
+            assert_eq!(entry_address::<Fast>(name), None, "{name}");
         }
     }
 }

@@ -30,8 +30,8 @@ fn data_text(what: i64) -> &'static str {
     }
 }
 
-crate::entries! {
-    pub(crate) const HEAP;
+crate::entries::table! {
+    pub(crate) export const HEAP;
 
     /// `Data`の物体を作る。`scanned`個の走査する語は`()`で埋めてあり、`raw`個の生の語はまだ書いていない。
     ///

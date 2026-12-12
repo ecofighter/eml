@@ -957,3 +957,393 @@ fn the_verifier_runs_only_with_debug_assertions() {
     let isa = eml_native::abi::isa(false).expect("the machine has an ISA");
     assert_eq!(isa.flags().enable_verifier(), cfg!(debug_assertions));
 }
+
+/// `crates/`の下のファイルの中身。
+fn crate_file(path: &str) -> String {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    std::fs::read_to_string(root.join(path)).unwrap_or_else(|error| panic!("{path}: {error}"))
+}
+
+/// `eml_native/src`の下のRustのファイルすべての中身。
+fn native_sources() -> Vec<(String, String)> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .expect("the source directory reads")
+            .map(|entry| entry.expect("a directory entry reads").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                let text = std::fs::read_to_string(&path).expect("a source file reads");
+                out.push((path.display().to_string(), text));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut out,
+    );
+    out
+}
+
+/// 行ごとに`//`から後を落とす。
+fn without_comments(text: &str) -> String {
+    text.lines()
+        .map(|line| line.split("//").next().unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// 最上位の`,`で分ける。
+fn split_top(list: &str) -> Vec<&str> {
+    let (mut depth, mut from, mut out) = (0, 0, Vec::new());
+    for (i, c) in list.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(&list[from..i]);
+                from = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&list[from..]);
+    out.into_iter()
+        .filter(|item| !item.trim().is_empty())
+        .collect()
+}
+
+/// `use`の木の、葉のパス。`as`の別名はそのまま残すので、呼ぶ側が見分けられる。
+fn use_leaves(tree: &str, out: &mut Vec<String>) {
+    let tree = tree.trim();
+    match tree.find('{') {
+        Some(open) => {
+            let prefix = &tree[..open];
+            let inner = &tree[open + 1..tree.rfind('}').expect("a use tree closes its brace")];
+            for item in split_top(inner) {
+                use_leaves(&format!("{}{}", prefix.trim(), item.trim()), out);
+            }
+        }
+        None => out.push(tree.split_whitespace().collect::<Vec<_>>().join(" ")),
+    }
+}
+
+/// `use`の文の範囲。`pub use`も含む。
+fn use_items(text: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(found) = text[at..].find("use ") {
+        let start = at + found;
+        let before = text[..start].trim_end_matches([' ', '\t']);
+        let head = before.is_empty()
+            || before.ends_with('\n')
+            || before.ends_with("pub")
+            || before.ends_with(')');
+        if head && !text[..start].chars().next_back().is_some_and(is_ident) {
+            let end = start + text[start..].find(';').expect("a use item ends");
+            out.push((start, end));
+            at = end;
+        } else {
+            at = start + 4;
+        }
+    }
+    out
+}
+
+/// `text`の`use <root>::…;`の葉のパス。`pub use`も含む。
+fn imports(text: &str, root: &str) -> Vec<String> {
+    let text = without_comments(text);
+    let needle = format!("{root}::");
+    let mut out = Vec::new();
+    for (start, end) in use_items(&text) {
+        let tree = text[start + 4..end].trim();
+        if tree.starts_with(&needle) {
+            use_leaves(tree, &mut out);
+        }
+    }
+    out
+}
+
+/// `use`の文を空白にした`text`。
+fn without_uses(text: &str) -> String {
+    let mut out: Vec<char> = text.chars().collect();
+    let bytes: Vec<(usize, char)> = text.char_indices().collect();
+    for (start, end) in use_items(text) {
+        for (i, (at, c)) in bytes.iter().enumerate() {
+            if *at >= start && *at < end && *c != '\n' {
+                out[i] = ' ';
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
+fn is_screaming(name: &str) -> bool {
+    name.chars().any(|c| c.is_ascii_uppercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+}
+
+fn is_type(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_uppercase()) && !is_screaming(name)
+}
+
+fn is_ident(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+/// `text`の中の`<prefix><識別子>`の識別子。`prefix`の前が識別子の文字なら数えない。
+fn names_after(text: &str, prefix: &str) -> Vec<String> {
+    paths_after(text, prefix)
+        .into_iter()
+        .filter_map(|path| path.split("::").next().map(str::to_string))
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+/// `text`の中の`<prefix>`に続くパス`a::b::c`。`::<`や`::{`の前で止まる。`prefix`の前が識別子の文字か`:`なら数えない。
+fn paths_after(text: &str, prefix: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (at, _) in text.match_indices(prefix) {
+        if text[..at]
+            .chars()
+            .next_back()
+            .is_some_and(|c| is_ident(c) || c == ':')
+        {
+            continue;
+        }
+        let rest = &text[at + prefix.len()..];
+        let mut path = String::new();
+        let mut chars = rest.char_indices().peekable();
+        while let Some((i, c)) = chars.next() {
+            if is_ident(c) {
+                path.push(c);
+            } else if rest[i..].starts_with("::")
+                && rest[i + 2..].starts_with(|c: char| is_ident(c) && !c.is_ascii_digit())
+            {
+                path.push_str("::");
+                chars.next();
+            } else {
+                break;
+            }
+        }
+        if !path.is_empty() {
+            out.push(path);
+        }
+    }
+    out
+}
+
+/// コンパイラの側が値を作り、ライブラリの側が読む`eml_runtime`の関数。どれも`text()`に`encode <名前>(`の行を持つ。
+const ENCODERS: &[&str] = &[
+    "at_word",
+    "sig_word",
+    "mask_bytes",
+    "c_param_class",
+    "c_ret_class",
+];
+
+/// `eml_native`が名指してよい、値を作らない`eml_runtime`の関数と、その理由。
+const HOST_FUNCTIONS: &[(&str, &str)] = &[
+    (
+        "entries",
+        "the JIT host walks the entry table in its own process; generated code names entries by symbol, and each symbol has an `entry` line",
+    ),
+    (
+        "run",
+        "the run driver, called by the JIT host in its own process; the object never names it",
+    ),
+];
+
+/// `eml_native`が名指してよい、`text()`の行を持たない大文字の名前と、その理由。
+const EXCLUDED_CONSTANTS: &[(&str, &str)] = &[(
+    "SUPPORTED",
+    "a host fact (does this target run native code); it is true on every target a library is built for",
+)];
+
+/// ABIの識別子の文が、生成したコードの頼る事実をすべて名指すか (docs/spec/native.mdの「ABIの識別子」)。名指すものは
+/// 次から機械的に集める。(a) `mem.rs`が`eml_heap`から取り込む名前と、取り込んだ型やmoduleの項目。(b) `eml_native`が
+/// `eml_runtime`のどのmoduleからでも取り込むか名指す、大文字の定数と関数。関数は`ENCODERS`か`HOST_FUNCTIONS`に載って
+/// いなければならない。globの取り込み、moduleの取り込み、`as`の別名は断る。どれも名前を隠し、走査が見落とすためで
+/// ある。`abi`のmoduleの名前は識別子そのものなので除く。(c) `eml_runtime/src/image.rs`の公開の定数すべて。
+/// `c_param_class`のような関数を通して使う定数も、コンパイラの側が書いてライブラリの側が読むのでここに入る。
+/// (d) `eml_native`が`offset_of!`と`size_of`に渡す型と、`image.rs`の`#[repr(C, ..)]`の型。
+#[test]
+fn the_text_names_every_shared_item() {
+    let text = eml_runtime::abi::text();
+    let has = |line: &str| text.lines().any(|l| l.starts_with(line));
+    let mut missing = Vec::new();
+    let mut refused = Vec::new();
+
+    // (a)
+    let mem = without_comments(&crate_file("eml_native/src/mem.rs"));
+    let heap = imports(&mem, "eml_heap");
+    assert!(heap.len() > 4, "{heap:?}");
+    for path in &heap {
+        let name = path.rsplit("::").next().expect("a path has a last name");
+        if is_screaming(name) {
+            if !has(&format!("heap {name}=")) && !has(&format!("ctx {name}=")) {
+                missing.push(format!("heap {name}"));
+            }
+        } else {
+            for member in names_after(&mem, &format!("{name}::")) {
+                let line = format!("heap {name}::{member}");
+                let named = text.lines().any(|l| {
+                    l.strip_prefix(&line)
+                        .is_some_and(|rest| rest.starts_with(['=', '(', '.']))
+                });
+                if !named {
+                    missing.push(line);
+                }
+            }
+        }
+    }
+
+    // (b)
+    let sources = native_sources();
+    let mut constants = Vec::new();
+    let mut functions = Vec::new();
+    for (file, source) in &sources {
+        let code = without_comments(source);
+        let body = without_uses(&code);
+        let mut paths: Vec<(String, bool)> = imports(&code, "eml_runtime")
+            .into_iter()
+            .map(|path| (path, true))
+            .collect();
+        paths.extend(
+            paths_after(&body, "eml_runtime::")
+                .into_iter()
+                .map(|path| (format!("eml_runtime::{path}"), false)),
+        );
+        for (path, imported) in paths {
+            if path.contains(" as ") {
+                refused.push(format!("{file}: alias `{path}`"));
+                continue;
+            }
+            let mut segments: Vec<&str> = path.split("::").skip(1).collect();
+            if segments.last() == Some(&"self") {
+                segments.pop();
+            }
+            let Some(&last) = segments.last() else {
+                refused.push(format!("{file}: `{path}`"));
+                continue;
+            };
+            let owner = &segments[..segments.len() - 1];
+            if last == "*" {
+                refused.push(format!("{file}: glob `{path}`"));
+            } else if segments.first() == Some(&"abi") || owner.iter().any(|s| is_type(s)) {
+                // 識別子そのものか、型の項目 (変種と関連の定数)。型の配置は(d)が見る
+            } else if is_screaming(last) {
+                if !EXCLUDED_CONSTANTS.iter().any(|(name, _)| *name == last) {
+                    constants.push(last.to_string());
+                }
+            } else if is_type(last) {
+            } else if imported
+                && paths_after(&body, &format!("{last}::"))
+                    .iter()
+                    .chain(names_after(&body, &format!("{last}::")).iter())
+                    .next()
+                    .is_some()
+            {
+                refused.push(format!("{file}: module import `{path}`"));
+            } else {
+                functions.push((file.clone(), last.to_string()));
+            }
+        }
+    }
+    assert!(constants.len() > 4, "{constants:?}");
+    for (file, name) in &functions {
+        if ENCODERS.contains(&name.as_str()) {
+            if !has(&format!("encode {name}(")) {
+                missing.push(format!("encode {name}"));
+            }
+        } else if !HOST_FUNCTIONS.iter().any(|(host, _)| host == name) {
+            refused.push(format!(
+                "{file}: function `{name}` is neither in ENCODERS (with `encode` lines) nor in HOST_FUNCTIONS"
+            ));
+        }
+    }
+    for name in ENCODERS {
+        if !has(&format!("encode {name}(")) {
+            missing.push(format!("encode {name}"));
+        }
+    }
+
+    // (c)
+    let image = crate_file("eml_runtime/src/image.rs");
+    for line in image.lines() {
+        if let Some(rest) = line.strip_prefix("pub const ") {
+            let name: String = rest.chars().take_while(|&c| is_ident(c)).collect();
+            if is_screaming(&name) {
+                constants.push(name);
+            }
+        }
+    }
+    for name in &constants {
+        if !has(&format!("const {name}=")) {
+            missing.push(format!("const {name}"));
+        }
+    }
+
+    // (d)。パスの型は最後の名前を取る
+    let mut types = Vec::new();
+    for (_, source) in &sources {
+        let code = without_comments(source);
+        for prefix in ["offset_of!(", "size_of::<"] {
+            for path in paths_after(&code, prefix) {
+                types.extend(path.rsplit("::").next().map(str::to_string));
+            }
+            for (at, _) in code.match_indices(prefix) {
+                let after = &code[at + prefix.len()..];
+                if !after.starts_with(|c: char| is_ident(c)) {
+                    refused.push(format!(
+                        "a type the scan cannot read: `{prefix}{}`",
+                        &after[..after.len().min(20)]
+                    ));
+                }
+            }
+        }
+    }
+    types.retain(|name| name.starts_with(|c: char| c.is_ascii_uppercase()));
+    let lines: Vec<&str> = image.lines().map(str::trim).collect();
+    for (i, line) in lines.iter().enumerate() {
+        let Some(rest) = line.strip_prefix("#[repr(C)]").or_else(|| {
+            line.strip_prefix("#[repr(C,")
+                .map(|r| r.split_once(")]").map_or(r, |(_, after)| after))
+        }) else {
+            continue;
+        };
+        let item = if rest.contains("struct ") {
+            rest.trim()
+        } else {
+            lines[i + 1..]
+                .iter()
+                .find(|line| !line.starts_with("#["))
+                .expect("an item follows its attribute")
+        };
+        let name = item
+            .strip_prefix("pub struct ")
+            .expect("a repr(C) item of image.rs is a public struct");
+        types.push(name.chars().take_while(|&c| is_ident(c)).collect());
+    }
+    assert!(types.len() > 10, "{types:?}");
+    for name in &types {
+        if !has(&format!("layout {name}=")) {
+            missing.push(format!("layout {name}"));
+        }
+    }
+
+    refused.sort();
+    refused.dedup();
+    missing.sort();
+    missing.dedup();
+    assert!(
+        refused.is_empty() && missing.is_empty(),
+        "the scan cannot read {refused:?}; the ABI text of crates/eml_runtime/src/abi.rs has no line for {missing:?}"
+    );
+}

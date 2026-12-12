@@ -2,6 +2,7 @@
 //! 実行の駆動 (docs/spec/native.md の「実行の始めと終わり」) を持つ。
 #![deny(unsafe_code)]
 
+pub mod abi;
 mod arch;
 mod c;
 mod census;

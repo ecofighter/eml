@@ -84,8 +84,8 @@ unsafe fn park<M: Mode>(ctx: &mut Ctx<M>, name: Word, why: Raise) -> Result<(), 
     Ok(())
 }
 
-crate::entries! {
-    pub(crate) const C;
+crate::entries::table! {
+    pub(crate) export const C;
 
     /// 関数`name`の引数`arg` (1から数える) の値`value`が、番号が`int` (`CInt::code`) のCの幅に収まらないときの
     /// panicを置いて戻る。生成したコードは、その後で行の純粋さで上げる。
