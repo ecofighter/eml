@@ -216,7 +216,7 @@
 - 仮想の時計のrun (テストのハーネスが選ぶ) では、`blocking`の仕事はworker 0の上でその場で動く。戻らない呼び出しは`exit`でもCtrl-Cでも止まらず、runは終わらない。ほかのタスクを待つCの関数も、worker 0を止めたまま戻らない ([宣言](../spec/declarations.md)の「`extern "C"`」、[テスト戦略](testing.md)の「UI テスト」)
 - コールバック、C の構造体、可変長の引数は渡せない。型の対応は表にある形だけである ([FFI と拡張の設計](../future/ffi.md) の「未決の論点と将来の拡張」)
 - C に貸せる配列は、要素が 64 bit の `UnboxedArray` と `MutUnboxedArray` (`Float` と `Int`) だけである。`float` や 32 bit の整数の buffer を求める API (LP64 の LAPACK など) は呼べない
-- 橋渡しのコードは `MAP_JIT` を使わずに確保するので、macOS の hardened runtime の下では C の関数を呼べない。処理系は hardened runtime を扱わない ([ネイティブの実行系](../spec/native.md) の「橋渡しの関数」)
+- 橋渡しのコードは`MAP_JIT`を使わずに確保するので、macOSのhardened runtimeの下では、entitlement `com.apple.security.cs.allow-unsigned-executable-memory`が要る。リリースの`eml`はこれを付けて署名するが、Developer IDの署名の下ではまだ確かめていない ([配布とGUIの前提](distribution.md)の「macOSの署名と公証」)
 
 ### プロファイラ
 

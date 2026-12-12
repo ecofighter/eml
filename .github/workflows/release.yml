@@ -1,0 +1,234 @@
+# 流すものと理由はdocs/implementation/distribution.mdの「リリース」にある。`v*`のtagのpushだけが下書きのリリースを作り、
+# ほかの起動は4つのアーカイブをworkflowのartifactに残す試し (dry run) である
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - nix/dist.sh
+      - nix/runtime.sh
+      - nix/dist-check.sh
+      - nix/eml.entitlements
+      - nix/variants.sh
+      - .cargo/rtlib.toml
+      - licenses/runtime/**
+      - rust-toolchain.toml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # Linuxの配布物は、glibc 2.35、Qt 6.2.4、libstdc++ 12に向けて、このimageの中で組んで確かめる
+  LINUX_IMAGE: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linuxの`eml`は`gui-native`なしで組む。足すと、どのプログラムでも起動のときにQtを読み込むためである
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+            features: ''
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            features: ''
+          - target: aarch64-apple-darwin
+            os: macos-15
+            features: gui-native
+          - target: x86_64-pc-windows-msvc
+            os: windows-2025
+            features: gui-native
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      TARGET: ${{ matrix.target }}
+      FEATURES: ${{ matrix.features }}
+    steps:
+      # pull requestでは、マージのcommitでなくブランチの先頭を組む。アーカイブの名前のSHAが組んだソースを指すためである
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Name the archive
+        id: name
+        env:
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          test -n "$version"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+              echo "::error::tag $GITHUB_REF_NAME does not match workspace.package.version $version"
+              exit 1
+            fi
+          else
+            version="$version-dev.${SHA:0:7}"
+          fi
+          echo "name=eml-$version-$TARGET" >> "$GITHUB_OUTPUT"
+      # Linuxは、ビルドに要るパッケージとrustupを入れた古いUbuntuのコンテナの中で組む
+      - name: Build in the container
+        if: runner.os == 'Linux'
+        env:
+          NAME: ${{ steps.name.outputs.name }}
+        run: |
+          docker run --rm -v "$PWD":/w -w /w -e NAME -e TARGET "$LINUX_IMAGE" bash -euo pipefail -c '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y -qq build-essential curl git pkg-config qt6-base-dev xz-utils >/dev/null
+            curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            . "$HOME/.cargo/env"
+            rustup toolchain install
+            test "$(rustc -V | cut -d" " -f2)" = "$(sed -n "s/^channel = \"\(.*\)\"$/\1/p" rust-toolchain.toml)"
+            test "$(rustc -vV | sed -n "s/^host: //p")" = "$TARGET"
+            bash nix/dist.sh "$NAME"
+            chown -R --reference=/w "$NAME" target'
+      - name: Install the pinned toolchain
+        if: runner.os != 'Linux'
+        run: |
+          rustup toolchain install
+          test "$(rustc -V | cut -d' ' -f2)" = "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          test "$(rustc -vV | tr -d '\r' | sed -n 's/^host: //p')" = "$TARGET"
+      - name: Build
+        if: runner.os != 'Linux'
+        env:
+          NAME: ${{ steps.name.outputs.name }}
+        run: bash nix/dist.sh --features "$FEATURES" "$NAME"
+      # 署名の識別は、証明書がなければad hocの`-`である。証明書があれば、secure timestampを付けて署名し、公証を受ける
+      # (docs/implementation/distribution.mdの「macOSの署名と公証」)。pull requestには証明書を渡さず、いつもad hocで署名する。
+      # 試しがsecretsを使うのは、手で起動したときだけである
+      - name: Sign
+        if: runner.os == 'macOS'
+        env:
+          NAME: ${{ steps.name.outputs.name }}
+          MACOS_CERTIFICATE_P12: ${{ github.event_name != 'pull_request' && secrets.MACOS_CERTIFICATE_P12 || '' }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.MACOS_CERTIFICATE_PASSWORD || '' }}
+          MACOS_SIGNING_IDENTITY: ${{ github.event_name != 'pull_request' && secrets.MACOS_SIGNING_IDENTITY || '' }}
+          MACOS_NOTARY_KEY: ${{ github.event_name != 'pull_request' && secrets.MACOS_NOTARY_KEY || '' }}
+          MACOS_NOTARY_KEY_ID: ${{ github.event_name != 'pull_request' && secrets.MACOS_NOTARY_KEY_ID || '' }}
+          MACOS_NOTARY_ISSUER: ${{ github.event_name != 'pull_request' && secrets.MACOS_NOTARY_ISSUER || '' }}
+        run: |
+          eml="$NAME/bin/eml"
+          identity=-
+          timestamp=()
+          # 鍵のファイルは、段が途中で落ちても残さない。鍵束は次の段「Remove the signing keychain」が消す
+          trap 'rm -f "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/notary.p8"' EXIT
+          if [ -n "$MACOS_CERTIFICATE_P12" ]; then
+            keychain="$RUNNER_TEMP/eml-signing.keychain-db"
+            # `security`は鍵束とp12のパスワードを引数でしか受けない。鍵束のパスワードはこの段で作って捨てる
+            password=$(openssl rand -base64 24)
+            security list-keychains -d user | tr -d '" ' > "$RUNNER_TEMP/keychains.txt"
+            security create-keychain -p "$password" "$keychain"
+            security set-keychain-settings -lut 21600 "$keychain"
+            security unlock-keychain -p "$password" "$keychain"
+            printf '%s' "$MACOS_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+            security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+            rm "$RUNNER_TEMP/certificate.p12"
+            security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+            security list-keychains -d user -s "$keychain"
+            identity=$MACOS_SIGNING_IDENTITY
+            timestamp=(--timestamp)
+          fi
+          codesign --force --options runtime --entitlements nix/eml.entitlements "${timestamp[@]}" -s "$identity" "$eml"
+          codesign --verify --strict --verbose=2 "$eml"
+          if [ -n "$MACOS_CERTIFICATE_P12" ]; then
+            printf '%s' "$MACOS_NOTARY_KEY" > "$RUNNER_TEMP/notary.p8"
+            ditto -c -k "$eml" "$RUNNER_TEMP/eml.zip"
+            result=$(xcrun notarytool submit "$RUNNER_TEMP/eml.zip" --key "$RUNNER_TEMP/notary.p8" \
+              --key-id "$MACOS_NOTARY_KEY_ID" --issuer "$MACOS_NOTARY_ISSUER" --wait --output-format json)
+            echo "$result"
+            test "$(python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])' <<< "$result")" = Accepted
+          fi
+      # 署名の段が落ちても流し、一時の鍵束を消して、鍵束の検索の一覧を元に戻す
+      - name: Remove the signing keychain
+        if: always() && runner.os == 'macOS'
+        run: |
+          keychain="$RUNNER_TEMP/eml-signing.keychain-db"
+          if [ -f "$RUNNER_TEMP/keychains.txt" ]; then
+            xargs security list-keychains -d user -s < "$RUNNER_TEMP/keychains.txt"
+            rm "$RUNNER_TEMP/keychains.txt"
+          fi
+          if [ -f "$keychain" ]; then
+            security delete-keychain "$keychain"
+          fi
+          rm -f "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/notary.p8"
+      # Linuxは、`gcc`、`libc6-dev`、`libqt6widgets6`だけを入れた新しいコンテナで確かめる。リポジトリは読むだけにする
+      - name: Check in a fresh container
+        if: runner.os == 'Linux'
+        env:
+          NAME: ${{ steps.name.outputs.name }}
+        run: |
+          docker run --rm -v "$PWD":/w:ro -w /w -e NAME "$LINUX_IMAGE" bash -euo pipefail -c '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends gcc libc6-dev libqt6widgets6 >/dev/null
+            bash nix/dist-check.sh "$NAME"'
+      - name: Check
+        if: runner.os != 'Linux'
+        env:
+          NAME: ${{ steps.name.outputs.name }}
+        run: bash nix/dist-check.sh "$NAME"
+      - name: Archive
+        id: archive
+        env:
+          NAME: ${{ steps.name.outputs.name }}
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            archive=$NAME.zip
+            7z a -tzip "$archive" "$NAME" >/dev/null
+          else
+            archive=$NAME.tar.xz
+            tar -cJf "$archive" "$NAME"
+          fi
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+      # artifactはアーカイブのファイルそのもので、名前はファイルの名前になる
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ steps.archive.outputs.archive }}
+          archive: false
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: eml-*
+          merge-multiple: true
+          # Windowsのzipを展開せず、ファイルのまま受け取る
+          skip-decompress: true
+      - name: Checksums
+        run: |
+          test "$(find . -maxdepth 1 -type f -name 'eml-*' | wc -l)" = 4
+          sha256sum eml-* > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: eml-*
+      # リリースは下書きで、人が中身を見て公開する
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "eml ${GITHUB_REF_NAME#v}" eml-* SHA256SUMS

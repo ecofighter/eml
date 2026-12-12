@@ -687,6 +687,7 @@ Each block lists: the decisions it carries, the docs it writes in the same commi
   - `grep -n 'eml_rtlib\|runtime.sh --prof' flake.nix nix/dist.sh .github/workflows/release.yml` prints nothing.
   - `grep -rln 'tls+gui' nix flake.nix .github` prints `nix/variants.sh` only.
   - Actions are pinned by SHA, and the container by digest.
+- Applied (NA-31 review): beyond D-S3-22's PR `paths`, the trigger also names `nix/variants.sh` (sourced by `runtime.sh` and `dist-check.sh`), `licenses/runtime/**` (the notices in the archives) and `rust-toolchain.toml`, since each changes the archives. The signing step gives the certificate secrets only to tag pushes and `workflow_dispatch`; a pull request always signs ad hoc, so the PR dry run never uses secrets, and D-S3-23's revisit ("the first release dry run that has a Developer ID certificate") is a `workflow_dispatch`. An `if: always()` step deletes the temporary keychain and restores the keychain search list; the sign step's trap removes the key files. `security` takes the keychain and P12 passwords only as arguments; the keychain password is random per run. The publish job downloads with `skip-decompress: true` (download-artifact v8 would unzip the Windows `.zip`) and counts regular files.
 
 **NA-32 = build.md S3-U10.**
 - Carries: D-S3-24.

@@ -70,6 +70,8 @@ eml/
   .cargo/prof.toml      # プロファイル用のビルドの設定。`--config`で名指したときだけ読まれる
   nix/runtime.sh        # 実行系のライブラリの変種を組み、実行系のディレクトリに置く
   nix/dist.sh           # 配布物 (`eml`、実行系のディレクトリ、通知) を組み立てる
+  nix/dist-check.sh     # 組み立てた配布物を、利用者の機械と同じ条件で確かめる (`release.yml`)
+  nix/eml.entitlements  # macOSのリリースの`eml`に付けるentitlements
   nix/verus.nix         # Verus の release の zip を展開する
   nix/verusfmt.nix      # verusfmt の release の archive を展開する
 ```
