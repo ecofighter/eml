@@ -1805,7 +1805,7 @@ fn a_missing_symbol_is_a_link_error() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), "");
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
-        "link error: symbol \"eml_no_such_symbol\" was not found\n"
+        "link error: symbol \"no_such_symbol\" was not found\n"
     );
 }
 

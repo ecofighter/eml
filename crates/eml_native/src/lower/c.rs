@@ -1,6 +1,6 @@
 //! 利用者のCの関数の呼び出し (docs/spec/native.mdの「Cの関数の呼び出し」)。
 use cranelift_codegen::ir::condcodes::IntCC;
-use cranelift_codegen::ir::{Block, InstBuilder, MemFlagsData, Value, types};
+use cranelift_codegen::ir::{Block, InstBuilder, MemFlagsData, Signature, Value, types};
 use cranelift_module::{FuncId, Module};
 use eml_extern::{CFnId, CInt, CParam, CRet, Purity};
 use eml_lir::{Atom, BlockId, VarId};
@@ -8,8 +8,8 @@ use eml_lir::{Atom, BlockId, VarId};
 use super::consts::Datum;
 use super::function::FnLower;
 use super::unwind::Point;
-use crate::mem;
 use crate::origins::{Called, Role};
+use crate::{abi, mem};
 
 /// 範囲の確かめの後の、Cの関数の引数。
 #[derive(Clone, Copy)]
@@ -100,7 +100,8 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
             c_args.push(c_arg);
         }
         let callee = self.imports.c_functions[id.0 as usize];
-        let result = self.lend_and_call(callee, &function.name, &c_args);
+        let signature = abi::c_signature_of(self.module, function);
+        let result = self.lend_and_call(callee, signature, &function.name, &c_args);
         let returned = || result.expect("a C function with a result returns it");
         let value = match function.ret {
             CRet::Void => self.b.ins().iconst(types::I64, mem::UNIT),
@@ -108,11 +109,10 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
             CRet::Int(CInt::I64 | CInt::SizeT) | CRet::Float => returned(),
             CRet::Handle(handle) => {
                 let name = self.datum_word(Datum::String(function.name.clone()), types::I64);
-                let dtor = match self.imports.c_dtors[handle.0 as usize] {
-                    Some(dtor) => {
-                        let dtor = self.func_ref(dtor);
-                        self.b.ins().func_addr(types::I64, dtor)
-                    }
+                // dtorのアドレスは、そのimportを指す読み取り専用の語`d:<記号>`から読む。importのアドレスを命令で
+                // 取らないので、どのリンカも同じ1つの形で結ぶ
+                let dtor = match &program.c_handles[handle.0 as usize].dtor {
+                    Some(symbol) => self.datum_word(Datum::Dtor(symbol.clone()), types::I64),
                     None => self.b.ins().iconst(types::I64, 0),
                 };
                 let w = self
@@ -289,8 +289,15 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
     /// 生かし、`MutUnboxedArray`は一意でこのworkerのものである。これで、ポインタのエントリと`eml_x_c_handle_ptr`の
     /// 約束を守る。`eml_x_c_handle_ptr`は、ポインタをCに渡す者に、Cがそのポインタを使う間ハンドルを生かしておくことを
     /// 求める (docs/spec/native.mdの「Cの関数の呼び出し」、docs/spec/object-model.mdの「`unsafe` の核」のT16)。
-    /// 呼び出しの入る先は、Cの関数の正規の名前`name`である。
-    fn lend_and_call(&mut self, callee: FuncId, name: &str, args: &[CArg]) -> Option<Value> {
+    /// 呼び出しの入る先は、Cの関数の正規の名前`name`である。`callee`はCの記号の宣言で、呼び出しはこの宣言の
+    /// シグネチャ`signature`で取り込む。1つの記号を別のシグネチャで宣言した関数も、それぞれのシグネチャで呼ぶ。
+    fn lend_and_call(
+        &mut self,
+        callee: FuncId,
+        signature: Signature,
+        name: &str,
+        args: &[CArg],
+    ) -> Option<Value> {
         let mut values = Vec::with_capacity(args.len());
         for &arg in args {
             values.push(match arg {
@@ -300,7 +307,7 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
                     .expect("a lending entry returns a position"),
             });
         }
-        let callee = self.func_ref(callee);
+        let callee = self.c_func_ref(callee, signature);
         let call = self.calling(
             || Called::C(name.to_string()),
             |fx| fx.b.ins().call(callee, &values),

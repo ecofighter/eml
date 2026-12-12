@@ -1259,12 +1259,12 @@ fn literal_id(token: Option<&&str>) -> Option<i64> {
 /// ファイルが literal で書く、ハンドルの tag と鍵の番号。番号の位置は fixture の関数ごとに決まる。
 fn literal_fixture_ids(text: &str) -> Vec<i64> {
     const FIRST_ARGUMENT: [&str; 4] = [
-        "eml_fixture_handle_new",
-        "eml_fixture_frees",
-        "eml_fixture_gate_open",
-        "eml_fixture_gate_wait",
+        "fixture_handle_new",
+        "fixture_frees",
+        "fixture_gate_open",
+        "fixture_gate_wait",
     ];
-    const SECOND_ARGUMENT: [&str; 1] = ["eml_fixture_handle_wait"];
+    const SECOND_ARGUMENT: [&str; 1] = ["fixture_handle_wait"];
     let code: Vec<&str> = text
         .lines()
         .map(|line| line.split("--").next().unwrap_or(line))

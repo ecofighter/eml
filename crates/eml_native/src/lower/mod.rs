@@ -28,6 +28,7 @@ use cranelift_codegen::ir::{
 };
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{DataId, FuncId, Module, ModuleError};
+use eml_extern::CSymbolError;
 use eml_lir::{FnIdx, LirFn, Program, Repr, Trusted};
 use eml_runtime::Kind;
 use eml_runtime::image::SiteRow;
@@ -80,10 +81,8 @@ struct Imports {
     raise: FuncId,
     /// `eml$apply$<m>`。添字が`m - 1`である。
     applies: Vec<FuncId>,
-    /// Cの関数の`eml_c$<name>`。`CFnId`の順である。
+    /// Cの関数の記号の宣言。`CFnId`の順である。同じ記号の関数は同じ宣言を持つ。
     c_functions: Vec<FuncId>,
-    /// dtorを持つハンドルの型の`eml_cd$<name>`。`CHandleId`の順である。
-    c_dtors: Vec<Option<FuncId>>,
 }
 
 impl Imports {
@@ -202,6 +201,33 @@ pub enum Failure {
         first: String,
         second: String,
     },
+    /// Cの関数かハンドルの型のdtorの記号`symbol`が、`eml_extern::c_symbol`の規則に反する
+    /// (docs/spec/native.mdの「Cの関数の呼び出し」)。
+    CSymbol {
+        symbol: String,
+        #[expect(
+            dead_code,
+            reason = "the JIT host reports only the symbol; the AOT host reports the reason"
+        )]
+        error: CSymbolError,
+    },
+}
+
+/// プログラムのCの関数の記号とハンドルの型のdtorの記号が、どれも`eml_extern::c_symbol`の規則を守るか。`eml_hir`は
+/// ソースの宣言を同じ規則で確かめるが、lib APIで作った`Trusted`も下ろすので、どのプログラムにもここで確かめる。
+pub(crate) fn c_symbols(program: &Program) -> Result<(), Failure> {
+    let functions = program.c_functions.iter().map(|function| &function.symbol);
+    let dtors = program
+        .c_handles
+        .iter()
+        .filter_map(|handle| handle.dtor.as_ref());
+    for symbol in functions.chain(dtors) {
+        eml_extern::c_symbol(symbol).map_err(|error| Failure::CSymbol {
+            symbol: symbol.clone(),
+            error,
+        })?;
+    }
+    Ok(())
 }
 
 impl From<Box<ModuleError>> for Failure {
@@ -333,6 +359,9 @@ pub fn program<M: Module>(
     lowering: Lowering,
 ) -> Result<Lowered, Failure> {
     let program: &Program = trusted;
+    // Cの記号を何かを宣言する前に確かめる。moduleが定義する関数 (`eml$`) とエントリ (`eml_`) の記号とCの記号が
+    // 重ならないのは、この規則によるためである (docs/spec/native.mdの「Cの関数の呼び出し」)
+    c_symbols(program)?;
     let mut definer = Definer {
         known,
         keep_clif,
@@ -346,16 +375,22 @@ pub fn program<M: Module>(
     for args in 1..=largest_apply {
         applies.push(symbols.declare(module, &names::apply(args), &apply::uniform(args))?);
     }
+    // Cの記号はmoduleに1度だけ宣言する。dtorの記号は、そのアドレスを置くデータの物`d:<記号>`が名指す
     let mut c_functions = Vec::with_capacity(program.c_functions.len());
     for function in &program.c_functions {
-        c_functions.push(declare_import(module, Import::C(function))?);
+        let signature = abi::c_signature_of(module, function);
+        c_functions.push(declare_import(
+            module,
+            Import::C(&function.symbol, signature),
+        )?);
     }
-    let mut c_dtors = Vec::with_capacity(program.c_handles.len());
-    for handle in &program.c_handles {
-        c_dtors.push(match handle.dtor {
-            Some(_) => Some(declare_import(module, Import::Dtor(handle))?),
-            None => None,
-        });
+    for dtor in program
+        .c_handles
+        .iter()
+        .filter_map(|handle| handle.dtor.as_ref())
+    {
+        let signature = abi::dtor_signature(module);
+        declare_import(module, Import::C(dtor, signature))?;
     }
     let imports = Imports {
         checked: lowering.checked,
@@ -363,7 +398,6 @@ pub fn program<M: Module>(
         raise,
         applies,
         c_functions,
-        c_dtors,
     };
     let mut ids = Vec::with_capacity(program.functions.len());
     for function in &program.functions {

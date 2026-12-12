@@ -347,6 +347,32 @@ fn repl_limits_run_one_worker() {
     assert_eq!(eml_cli::default_limits().workers, 1);
 }
 
+/// REPLでは、Cの記号の名前空間はセッションに1つである。前の入力がlibmにつないだ`copysign`は、後の入力が先に
+/// libcを書いても、libcの`copysign`に替わらないので、セッションは壊れない (docs/spec/native.mdの「ライブラリと記号」)。
+/// glibcでは`copysign`がlibmにもlibcにもあるので、Linuxだけで確かめる。
+#[cfg(target_os = "linux")]
+#[test]
+fn a_later_input_does_not_rebind_a_c_symbol() {
+    const A: &str =
+        "link on linux \"libm.so.6\"\n\npub extern \"C\" pure copysign : Float -> Float -> Float\n";
+    const B: &str = "link on linux \"libc.so.6\"\n\npub extern \"C\" pure llabs : Int -> Int\n";
+    eml_cli::on_the_run_thread(|| {
+        let mut console = Console::with_source(
+            &RunConfig::new(Clock::virtual_time()),
+            Box::new(MemorySource(&[("A.em", A), ("B.em", B)])),
+        );
+        assert_eq!(console.eval("import A").0, Outcome::Accepted);
+        assert_eq!(console.eval("import B").0, Outcome::Accepted);
+        let first = console.eval("A.copysign 1.0 (0.0 - 2.0)");
+        assert_eq!((first.0, first.1.as_str()), (Outcome::Accepted, "-1.0\n"));
+        let second = console.eval("B.llabs (0 - 3) + (if A.copysign 1.0 2.0 > 0.0 then 1 else 0)");
+        assert_eq!((second.0, second.1.as_str()), (Outcome::Accepted, "4\n"));
+        let third = console.eval("1 + 1");
+        assert_eq!((third.0, third.1.as_str()), (Outcome::Accepted, "2\n"));
+    })
+    .unwrap();
+}
+
 /// 入力ごとの表示を読むための、`Repl` と出力の組。
 struct Console {
     repl: Repl,

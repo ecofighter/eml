@@ -7,8 +7,8 @@
 import Async (Async, Task)
 import List
 
-extern "C" blocking symbol "eml_fixture_gate_wait" gate_wait : Int -> <IO, Async> Int
-extern "C" symbol "eml_fixture_gate_open" gate_open : Int -> <IO> Unit
+extern "C" blocking symbol "fixture_gate_wait" gate_wait : Int -> <IO, Async> Int
+extern "C" symbol "fixture_gate_open" gate_open : Int -> <IO> Unit
 
 waiter : Int -> <IO, Panic, Async> Task Int
 waiter k = Async.start (fn () -> gate_wait (1100 + k))

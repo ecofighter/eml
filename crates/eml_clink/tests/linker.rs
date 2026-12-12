@@ -1,10 +1,12 @@
-use eml_clink::{LinkError, Linker, candidates, running_os};
+use std::collections::HashMap;
+
+use eml_clink::{LinkError, Linker, SessionLibraries, candidates, library_order, running_os};
 use eml_extern::{CHandleId, CHandleType, CInt, CLibrary, CLink, CParam, CRet, Os};
 
 use crate::common::{c_library, call, function, half};
 
 const MISSING_LIBRARY: &str = "eml-missing-library";
-const MISSING_SYMBOL: &str = "eml_missing_symbol";
+const MISSING_SYMBOL: &str = "missing_symbol";
 
 fn os() -> Os {
     running_os().unwrap()
@@ -105,9 +107,9 @@ fn the_process_provides_a_symbol() {
 }
 
 #[test]
-fn each_function_uses_its_own_links() {
+fn every_symbol_is_searched_in_the_links_of_the_whole_program() {
     let mut linker = Linker::new(Vec::new());
-    // 別の OS の item は開かない
+    // 別のOSのitemは開かない
     let elsewhere = named(other_os(), MISSING_LIBRARY);
     let linked = linker
         .link(
@@ -116,7 +118,9 @@ fn each_function_uses_its_own_links() {
         )
         .unwrap();
     assert_eq!(linked.calls().len(), 2);
-    // 誤りは、その関数の宣言したモジュールの `link` だけを挙げる
+    // 名前空間はプログラムに1つなので、同じ記号はどの宣言からも同じ関数になる
+    assert_eq!(linked.calls()[0].callee, linked.calls()[1].callee);
+    // 誤りは、プログラムの動いているOSの`link`をすべて、初めて現れた順に挙げる
     let error = linker
         .link(&[llabs(vec![c_library()]), missing(vec![elsewhere])], &[])
         .unwrap_err();
@@ -124,19 +128,97 @@ fn each_function_uses_its_own_links() {
         error,
         LinkError::Symbol {
             symbol: MISSING_SYMBOL.to_owned(),
-            library: None,
+            library: Some(quoted(&c_library())),
         }
     );
     let error = linker
-        .link(&[llabs(Vec::new()), missing(vec![second_library()])], &[])
+        .link(
+            &[llabs(vec![second_library()]), missing(vec![c_library()])],
+            &[handle(None, vec![second_library()])],
+        )
         .unwrap_err();
     assert_eq!(
         error,
         LinkError::Symbol {
             symbol: MISSING_SYMBOL.to_owned(),
-            library: Some(quoted(&second_library())),
+            library: Some(format!(
+                "{}, {}",
+                quoted(&second_library()),
+                quoted(&c_library())
+            )),
         }
     );
+}
+
+#[test]
+fn the_library_order_is_the_order_of_first_appearance() {
+    let link = |os, name: &str| named(os, name);
+    let functions = [
+        llabs(vec![
+            link(Os::Linux, "a"),
+            link(Os::Macos, "b"),
+            link(Os::Linux, "a"),
+        ]),
+        missing(vec![link(Os::Linux, "c"), link(Os::Windows, "a")]),
+    ];
+    let handles = [
+        handle(None, vec![link(Os::Linux, "d"), link(Os::Linux, "c")]),
+        handle(None, vec![link(Os::Macos, "b"), link(Os::Linux, "b")]),
+    ];
+    let none = HashMap::new();
+    let library = |name: &str| CLibrary::Named(name.to_owned());
+    assert_eq!(
+        library_order(Os::Linux, &functions, &handles, &none),
+        [library("a"), library("c"), library("d"), library("b")]
+    );
+    assert_eq!(
+        library_order(Os::Macos, &functions, &handles, &none),
+        [library("b")]
+    );
+    assert_eq!(library_order(Os::Windows, &[], &handles, &none), []);
+    // 上書きは並べる前に当て、上書きした後に同じになったライブラリも1度だけ置く
+    let overrides = HashMap::from([
+        ("a".to_owned(), "x".to_owned()),
+        ("d".to_owned(), "x".to_owned()),
+    ]);
+    assert_eq!(
+        library_order(Os::Linux, &functions, &handles, &overrides),
+        [library("x"), library("c"), library("b")]
+    );
+}
+
+/// REPLでは、Cの記号の名前空間はセッションに1つで、後の入力は新しいライブラリを並びの後ろに足すだけである。だから
+/// 前の入力がつないだ記号は、後の入力が先に書いたライブラリにもあっても、同じアドレスのままになる。glibcでは
+/// `copysign`がlibmにもlibcにもあるので、Linuxだけで確かめる。
+#[cfg(target_os = "linux")]
+#[test]
+fn a_session_keeps_the_address_a_symbol_got_first() {
+    let libm = named(Os::Linux, "libm.so.6");
+    let libc = named(Os::Linux, "libc.so.6");
+    let copysign = function(
+        "A.copysign",
+        "copysign",
+        vec![libm.clone()],
+        vec![CParam::Float, CParam::Float],
+        CRet::Float,
+    );
+    let mut linker = Linker::new(Vec::new());
+    let mut session = SessionLibraries::default();
+    let first = linker
+        .link_in(&mut session, std::slice::from_ref(&copysign), &[])
+        .unwrap();
+    let second = linker
+        .link_in(
+            &mut session,
+            &[llabs(vec![libc.clone()]), copysign.clone()],
+            &[],
+        )
+        .unwrap();
+    assert_eq!(first.calls()[0].callee, second.calls()[1].callee);
+    assert_eq!(session.libraries(), [libm.library, libc.library.clone()]);
+    // セッションの並びがなければ、同じプログラムはlibcの`copysign`につながる
+    let alone = linker.link(&[llabs(vec![libc]), copysign], &[]).unwrap();
+    assert_ne!(first.calls()[0].callee, alone.calls()[1].callee);
 }
 
 #[test]
@@ -222,11 +304,10 @@ extern "C" fn test_dtor(_: *mut core::ffi::c_void) {}
 #[test]
 fn a_dtor_resolves_like_a_function() {
     // SAFETY: `test_dtor` は `void f(void*)` で、dtor としてだけ引く
-    let mut linker = unsafe {
-        Linker::new(Vec::new()).with_symbols(&[("eml_test_dtor", test_dtor as *const ())])
-    };
+    let mut linker =
+        unsafe { Linker::new(Vec::new()).with_symbols(&[("test_dtor", test_dtor as *const ())]) };
     let handles = [
-        handle(Some("eml_test_dtor"), Vec::new()),
+        handle(Some("test_dtor"), Vec::new()),
         handle(None, vec![c_library()]),
         handle(Some("free"), vec![c_library()]),
     ];

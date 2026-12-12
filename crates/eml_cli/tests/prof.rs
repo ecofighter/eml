@@ -166,7 +166,7 @@ mod engine {
     use eml_runtime::RunConfig;
     use eml_sched::run::Phase;
     use eml_test_support::{
-        capture, eml_fixture_spin_stop, eml_fixture_spin_wait, link, lir, on_run_thread, options,
+        capture, fixture_spin_stop, fixture_spin_wait, link, lir, on_run_thread, options,
     };
 
     use crate::prof::regs::regs_of;
@@ -174,13 +174,13 @@ mod engine {
     /// 見張り。これより長く待てば、テストは落ちる。
     const WATCHDOG: Duration = Duration::from_secs(10);
 
-    /// `eml_fixture_spin`の番号。
+    /// `fixture_spin`の番号。
     const SPIN: i64 = 900_100;
 
     /// `main`は`outer`を呼び、`outer`は`middle`を末尾で呼び、`middle`はCの関数を呼ぶ。2つは自分を呼ぶので、
     /// インラインで展開されない。
     const PROGRAM: &str = "\
-extern \"C\" symbol \"eml_fixture_spin\" spin_in_c : Int -> <IO> Int
+extern \"C\" symbol \"fixture_spin\" spin_in_c : Int -> <IO> Int
 
 outer : Int -> <IO, Panic> Int
 outer n = if n == 0 then middle 1 else outer (n - 1)
@@ -238,7 +238,7 @@ main () = println (show (outer 3 + 1))
 
     impl Drop for Stop {
         fn drop(&mut self) {
-            eml_fixture_spin_stop(SPIN);
+            fixture_spin_stop(SPIN);
         }
     }
 
@@ -272,7 +272,7 @@ main () = println (show (outer 3 + 1))
                 })
             });
             let stop = Stop;
-            assert!(eml_fixture_spin_wait(SPIN), "the C function did not start");
+            assert!(fixture_spin_wait(SPIN), "the C function did not start");
             // Cの関数が回り出した後の吸い出しの刻みより後の採取は、Cの関数の中で取ったものである
             let beats = |records: &[Record<'_>]| -> Vec<u64> {
                 records

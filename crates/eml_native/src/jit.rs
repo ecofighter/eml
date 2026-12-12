@@ -97,6 +97,10 @@ pub enum LoadError {
         first: String,
         second: String,
     },
+    /// Cの関数かハンドルの型のdtorの記号が、`eml_extern::c_symbol`の規則に反する。ソースから作ったプログラムでは
+    /// `eml_hir`が断るので、lib APIで作った`Trusted`だけに起こる。何も書く前に断るので、マシンは元のままである
+    /// (docs/spec/native.mdの「Cの関数の呼び出し」)。
+    CSymbol(String),
 }
 
 impl LoadError {
@@ -125,12 +129,14 @@ impl LoadError {
             LoadError::CodeMismatch(_) => "the code changed between loads",
             LoadError::OriginCheck(_) => "the origin tables failed their check",
             LoadError::SymbolClash { .. } => "two names have one symbol",
+            LoadError::CSymbol(_) => "a reserved or malformed C symbol",
         }
     }
 
-    /// 誤りが名指す関数。プログラムの1つの関数のせいでない誤りでは`None`である。
+    /// 誤りが名指す関数か、規則に反するCの記号。プログラムの1つの関数か記号のせいでない誤りでは`None`である。
     fn function(&self) -> Option<&str> {
         match self {
+            LoadError::CSymbol(symbol) => Some(symbol),
             LoadError::Entry { function }
             | LoadError::Start { function }
             | LoadError::Door { function }
@@ -166,6 +172,9 @@ impl std::fmt::Display for LoadError {
                 first,
                 second,
             } => write!(f, "`{first}` and `{second}` have one symbol `{symbol}`"),
+            LoadError::CSymbol(symbol) => {
+                write!(f, "the C symbol `{symbol}` is reserved or malformed")
+            }
             error => match error.function() {
                 Some(function) => write!(f, "{} in `{function}`", error.what()),
                 None => f.write_str(error.what()),
@@ -420,6 +429,46 @@ struct KnownHandle {
     dtor: Option<usize>,
 }
 
+/// `program`のCの記号と、`linked`がそれを解決したアドレスと、宣言の名前。関数の呼ぶ先、次にハンドルの型のdtorである。
+/// `linked`は`fits`を満たす。
+fn c_items<'p>(
+    program: &'p Program,
+    linked: &'p Linked,
+) -> impl Iterator<Item = (&'p String, usize, &'p String)> {
+    let functions = program
+        .c_functions
+        .iter()
+        .zip(linked.calls())
+        .map(|(function, call)| {
+            (
+                &function.symbol,
+                call.callee.expose_provenance(),
+                &function.name,
+            )
+        });
+    let dtors = program
+        .c_handles
+        .iter()
+        .zip(linked.dtors())
+        .filter_map(|(handle, &dtor)| {
+            let address = (dtor? as *const u8).expose_provenance();
+            Some((handle.dtor.as_ref()?, address, &handle.name))
+        });
+    functions.chain(dtors)
+}
+
+/// `program`のCの記号ごとのアドレス。同じ記号が2つのアドレスに解決していれば`None`である。`linked`は`fits`を満たす
+/// (docs/spec/native.mdの「Cの関数の呼び出し」)。
+fn c_addresses(program: &Program, linked: &Linked) -> Option<HashMap<String, usize>> {
+    let mut addresses = HashMap::new();
+    for (symbol, address, _) in c_items(program, linked) {
+        if *addresses.entry(symbol.clone()).or_insert(address) != address {
+            return None;
+        }
+    }
+    Some(addresses)
+}
+
 /// `program`のCの関数`index`の結果のハンドルの型のdtor。`linked`は`fits`を満たす。
 fn c_dtor(program: &Program, linked: &Linked, index: usize) -> Option<Dtor> {
     match program.c_functions[index].ret {
@@ -584,7 +633,12 @@ impl NativeMachine {
             return Err(LoadError::Unusable);
         }
         prelude_shape(program)?;
-        if !linked.fits(&program.c_functions, &program.c_handles) {
+        // 下ろしも何かを宣言する前に確かめるが、ここで先に断れば、マシンは元のままで後の追記もできる
+        lower::c_symbols(program).map_err(load_error)?;
+        // Cの記号の名前空間はプログラムに1つなので、同じ記号はどの宣言でも1つのアドレスに解決している
+        if !linked.fits(&program.c_functions, &program.c_handles)
+            || c_addresses(program, linked).is_none()
+        {
             return Err(LoadError::LinkMismatch);
         }
         // 始めの関数もrunが`argv[0]`の語を受け取る関数である (`eml_runtime::run::run`の約束)
@@ -647,6 +701,17 @@ impl NativeMachine {
                 return Err(LoadError::CMismatch(function.name.clone()));
             }
         }
+        // 前の読み込みが表に足した記号は、そのアドレスのままである。生成したコードは記号だけを名指すので、別の
+        // アドレスに解決した記号を受け付ければ、後の読み込みのコードが前のアドレスを呼ぶことになる
+        let symbols = self
+            .c_symbols
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        for (symbol, address, name) in c_items(program, linked) {
+            if symbols.get(symbol).is_some_and(|&known| known != address) {
+                return Err(LoadError::CMismatch(name.clone()));
+            }
+        }
         Ok(())
     }
 
@@ -692,24 +757,6 @@ impl NativeMachine {
             .iter()
             .map(|function| !self.c_functions.contains_key(&function.name))
             .collect();
-        {
-            let mut symbols = self
-                .c_symbols
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            for (function, call) in program.c_functions.iter().zip(linked.calls()) {
-                symbols
-                    .entry(names::c_function(&function.name))
-                    .or_insert_with(|| call.callee.expose_provenance());
-            }
-            for (handle, dtor) in program.c_handles.iter().zip(linked.dtors()) {
-                if let &Some(dtor) = dtor {
-                    symbols
-                        .entry(names::c_dtor(&handle.name))
-                        .or_insert_with(|| (dtor as *const u8).expose_provenance());
-                }
-            }
-        }
         // `Door`のthunkはプログラムの関数と同じ1回のfinalizeで作る。種類の並びが同じ`Door`は1つのthunkを使う
         let mut door_kinds: Vec<(Vec<Kind>, Vec<Kind>)> = Vec::new();
         for (slot, door) in self.doors.iter().zip(&doors) {
@@ -742,6 +789,18 @@ impl NativeMachine {
         let declared = &mut self.declared;
         let lowered = lower::program(module, declared, program, &known, self.keep_clif, lowering)
             .map_err(load_error)?;
+        // Cの記号は、下ろしが`eml_extern::c_symbol`の規則で確かめた後で表に足す。表はエントリの表より先に引くので、
+        // 規則が`eml_`で始まる記号を断ることで、Cの記号がエントリを隠すことはない。記号はプログラムに1つの名前空間で、
+        // `c_addresses`が、どの記号も1つのアドレスに解決したことを確かめてある
+        {
+            let mut symbols = self
+                .c_symbols
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            for (symbol, address) in c_addresses(program, linked).unwrap_or_default() {
+                symbols.entry(symbol).or_insert(address);
+            }
+        }
         let defined = (|| {
             let thunks = door_kinds
                 .iter()
@@ -1039,7 +1098,9 @@ impl NativeMachine {
                     }
                 }
             }
-            Datum::Keep(_) => unreachable!("the loader never writes a keep datum"),
+            Datum::Keep(_) | Datum::Dtor(_) => {
+                unreachable!("the loader never writes a keep datum or a dtor word")
+            }
         }
         row.datum = datum;
         row
@@ -1621,6 +1682,7 @@ fn load_error(failure: lower::Failure) -> LoadError {
             first,
             second,
         },
+        lower::Failure::CSymbol { symbol, .. } => LoadError::CSymbol(symbol),
     }
 }
 
@@ -1930,7 +1992,7 @@ fn entry$main() -> unit {
             "malloc",
             "eml_rt_decre",
             "eml_rt_decrefs",
-            "eml_c$M.f",
+            "fixture_add_i32",
             "f:main",
         ] {
             assert_eq!(entry_address::<Fast>(name), None, "{name}");

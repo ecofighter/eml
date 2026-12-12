@@ -10,7 +10,7 @@ use eml_runtime::RunConfig;
 use crate::common::native::{agree_source, host, native_source};
 
 const ADD_FITS: &str = "\
-extern \"C\" pure symbol \"eml_fixture_add_i32\" add : Int as int -> Int as int -> <Panic> Int as int
+extern \"C\" pure symbol \"fixture_add_i32\" add : Int as int -> Int as int -> <Panic> Int as int
 
 main : Unit -> <IO, Panic> Unit
 main () =
@@ -19,7 +19,7 @@ main () =
 ";
 
 const ADD_EFFECTFUL_TOO_BIG: &str = "\
-extern \"C\" symbol \"eml_fixture_add_i32\" add : Int as int -> Int as int -> <IO, Panic> Int as int
+extern \"C\" symbol \"fixture_add_i32\" add : Int as int -> Int as int -> <IO, Panic> Int as int
 
 main : Unit -> <IO, Panic> Unit
 main () =
@@ -28,7 +28,7 @@ main () =
 ";
 
 const ADD_PURE_TOO_SMALL: &str = "\
-extern \"C\" pure symbol \"eml_fixture_add_i32\" add : Int as int -> Int as int -> <Panic> Int as int
+extern \"C\" pure symbol \"fixture_add_i32\" add : Int as int -> Int as int -> <Panic> Int as int
 
 main : Unit -> <IO, Panic> Unit
 main () =
@@ -37,7 +37,7 @@ main () =
 ";
 
 const SUM12_NEGATIVE_SIZE: &str = "\
-extern \"C\" pure symbol \"eml_fixture_sum12\" sum12 : Int as int -> Int -> Int as int -> Int as size_t -> Int as int -> Int as int -> Int as int -> Int as int -> Int as int -> Int as int -> Float -> Float -> <Panic> Int
+extern \"C\" pure symbol \"fixture_sum12\" sum12 : Int as int -> Int -> Int as int -> Int as size_t -> Int as int -> Int as int -> Int as int -> Int as int -> Int as int -> Int as int -> Float -> Float -> <Panic> Int
 
 main : Unit -> <IO, Panic> Unit
 main () =
@@ -46,8 +46,8 @@ main () =
 ";
 
 const SUM12_AND_ADD: &str = "\
-extern \"C\" pure symbol \"eml_fixture_sum12\" sum12 : Int as int -> Int -> Int as int -> Int as size_t -> Int as int -> Int as int -> Int as int -> Int as int -> Int as int -> Int as int -> Float -> Float -> <Panic> Int
-extern \"C\" pure symbol \"eml_fixture_add_i32\" add : Int as int -> Int as int -> <Panic> Int as int
+extern \"C\" pure symbol \"fixture_sum12\" sum12 : Int as int -> Int -> Int as int -> Int as size_t -> Int as int -> Int as int -> Int as int -> Int as int -> Int as int -> Int as int -> Float -> Float -> <Panic> Int
+extern \"C\" pure symbol \"fixture_add_i32\" add : Int as int -> Int as int -> <Panic> Int as int
 
 main : Unit -> <IO, Panic> Unit
 main () =
@@ -59,8 +59,8 @@ main () =
 ";
 
 const NEG: &str = "\
-extern \"C\" pure symbol \"eml_fixture_neg\" neg : Unit -> Int as int
-extern \"C\" pure symbol \"eml_fixture_add_i32\" add : Int as int -> Int as int -> <Panic> Int as int
+extern \"C\" pure symbol \"fixture_neg\" neg : Unit -> Int as int
+extern \"C\" pure symbol \"fixture_add_i32\" add : Int as int -> Int as int -> <Panic> Int as int
 
 main : Unit -> <IO, Panic> Unit
 main () =
@@ -71,7 +71,7 @@ main () =
 const FILL: &str = "\
 import MutUnboxedArray
 
-extern \"C\" pure symbol \"eml_fixture_fill\" fill : MutUnboxedArray Float -> Int -> Float -> (Unit, MutUnboxedArray Float)
+extern \"C\" pure symbol \"fixture_fill\" fill : MutUnboxedArray Float -> Int -> Float -> (Unit, MutUnboxedArray Float)
 
 main : Unit -> <IO, Panic> Unit
 main () =
@@ -87,8 +87,8 @@ main () =
 const BYTES_SUM: &str = "\
 import Bytes
 
-extern \"C\" pure symbol \"eml_fixture_bytes_sum\" string_sum : String -> Int -> Int
-extern \"C\" pure symbol \"eml_fixture_bytes_sum\" bytes_sum : Bytes -> Int -> Int
+extern \"C\" pure symbol \"fixture_bytes_sum\" string_sum : String -> Int -> Int
+extern \"C\" pure symbol \"fixture_bytes_sum\" bytes_sum : Bytes -> Int -> Int
 
 main : Unit -> <IO> Unit
 main () =
@@ -102,7 +102,7 @@ const DOT: &str = "\
 import MutUnboxedArray
 import UnboxedArray
 
-extern \"C\" pure symbol \"eml_fixture_dot\" dot : UnboxedArray Float -> UnboxedArray Float -> Int -> Float
+extern \"C\" pure symbol \"fixture_dot\" dot : UnboxedArray Float -> UnboxedArray Float -> Int -> Float
 
 main : Unit -> <IO, Panic> Unit
 main () =
@@ -114,10 +114,10 @@ main () =
 ";
 
 const HANDLE: &str = "\
-extern \"C\" data Handle drop \"eml_fixture_handle_free\"
-extern \"C\" symbol \"eml_fixture_handle_new\" handle_new : Int -> Int -> <IO, Panic> Handle
-extern \"C\" symbol \"eml_fixture_handle_get\" handle_get : Handle -> <IO> (Int, Handle)
-extern \"C\" symbol \"eml_fixture_frees\" frees : Int -> <IO> Int
+extern \"C\" data Handle drop \"fixture_handle_free\"
+extern \"C\" symbol \"fixture_handle_new\" handle_new : Int -> Int -> <IO, Panic> Handle
+extern \"C\" symbol \"fixture_handle_get\" handle_get : Handle -> <IO> (Int, Handle)
+extern \"C\" symbol \"fixture_frees\" frees : Int -> <IO> Int
 
 main : Unit -> <IO, Panic> Unit
 main () =
@@ -130,9 +130,9 @@ main () =
 ";
 
 const NULL_HANDLE: &str = "\
-extern \"C\" data Handle drop \"eml_fixture_handle_free\"
-extern \"C\" symbol \"eml_fixture_handle_new\" handle_new : Int -> Int -> <IO, Panic> Handle
-extern \"C\" symbol \"eml_fixture_handle_get\" handle_get : Handle -> <IO> (Int, Handle)
+extern \"C\" data Handle drop \"fixture_handle_free\"
+extern \"C\" symbol \"fixture_handle_new\" handle_new : Int -> Int -> <IO, Panic> Handle
+extern \"C\" symbol \"fixture_handle_get\" handle_get : Handle -> <IO> (Int, Handle)
 
 main : Unit -> <IO, Panic> Unit
 main () =
@@ -455,7 +455,7 @@ fn the_lending_window_holds_only_lending_entries() {
                             lends += 1;
                             lent = true;
                         }
-                        Inst::Call(symbol) if symbol.starts_with("eml_c$") => {
+                        Inst::Call(symbol) if eml_extern::c_symbol(symbol).is_ok() => {
                             c_calls += 1;
                             lent = false;
                             after_c = true;

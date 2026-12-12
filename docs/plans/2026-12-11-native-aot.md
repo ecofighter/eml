@@ -279,7 +279,7 @@ Each block lists: the decisions it carries, the docs it writes in the same commi
 
 **NA-10 = object.md U2.**
 - Carries: D-S1-2, D-S1-10 (the C symbol rule in two layers, and the two stated limits), A1, A4, G-S1-10, H-2 and H-7.
-- One ordering function (seam S-2): `pub fn eml_clink::library_order(…) -> Vec<CLink>`. It gives the order of first appearance over the program's `CFunction`/`CHandleType` links, keeps host-OS items and drops duplicates. `Linker` uses it now, and `build::library_args` uses it in NA-22.
+- One ordering function (seam S-2): `pub fn eml_clink::library_order(os, functions, handles, overrides) -> Vec<CLibrary>`. It gives the order of first appearance over the program's `CFunction`/`CHandleType` links, keeps host-OS items, applies the `--link` overrides and drops duplicates, including items that become one library after an override. `Linker` uses it now, and `build::library_args` uses it in NA-22, so the two callers share the override and duplicate rules too (changed at NA-10 review). In the REPL the order is the session's (AM-4): `Linker::link_in` extends an `eml_clink::SessionLibraries` with each input's `library_order`.
 - Until NA-16 introduces `program`, the lowering's existing failure type carries the C symbol check. It becomes `Failure::CSymbol` there.
 - Docs:
   - native.md 「Cの関数の呼び出し」 and 「ライブラリと記号」;
@@ -505,7 +505,7 @@ Each block lists: the decisions it carries, the docs it writes in the same commi
 **NA-22 = build.md S3-U2.**
 - Carries:
   - D-S3-3, D-S3-5, D-S3-8 (including `build/stack.rs`, which `crates/eml_cli/build.rs` `include!`s), D-S3-9 (`resolve` only);
-  - D-S3-10, calling `eml_clink::library_order`;
+  - D-S3-10, calling `eml_clink::library_order` (which applies the overrides and drops duplicates itself, so `library_args` maps its result to arguments only);
   - D-S3-13, D-S3-14, G-S3-1, G-S3-3, G-S3-6;
   - D-S3-8's argv as written: K-A found no row a linker refused (the macOS `-Wl,-stack_size,0x4000000` and the Windows `/STACK:8388608` rows were accepted; the Windows console exe had `SizeOfStackReserve` 0x800000 and subsystem 3);
   - the manifest lines in the `plan()` snapshots, from the spikes: Windows (K-C passed, hybrid CRT; A8) `kernel32.lib ntdll.lib userenv.lib ws2_32.lib dbghelp.lib synchronization.lib /defaultlib:libcmt`, then `link /NODEFAULTLIB:libucrt.lib` and `link ucrt.lib`; Linux `gui` (K-D) the normalized list `-l:libQt6Widgets.so.6 -l:libQt6Gui.so.6 -l:libQt6Core.so.6 -l:libstdc++.so.6 -lgcc_s -lutil -lrt -lpthread -lm -ldl -lc`; Linux `base`/`tls` `-lgcc_s -lutil -lrt -lpthread -lm -ldl -lc`; macOS `base` `-liconv -lSystem -lc -lm`, `tls` with `-framework Security -framework CoreFoundation` first, `gui` (K-E, from `eml_runtime --features gui-native`) `-framework AppKit -framework Foundation -framework CoreFoundation -lobjc -framework Foundation -liconv -lSystem -lc -lm`. Whether the macOS and Windows `gui` lines miss a framework or library (AS6) is not settled; NA-26 and NA-27 check it.
@@ -913,6 +913,8 @@ New tests are not pass/fail changes; they are listed under "New test groups". Th
 | b4 | NA-9..NA-20 | `surface.rs` rows for moved, deleted and new items; CLIF snapshots and assertions that name `eml_c$`/`eml_cd$` or a dtor `func_addr` (clif.rs's C section, c.rs, `tests/common/c.rs`, the `jit.rs` unit-test string); `f:` linkage where printed; `data_symbols` listings gaining `d:` rows; source-scan file lists and messages (`placement.rs` in `eml_native`/`eml_sched`, `trust.rs` in `eml_sched`/`eml_prof`, and `eml_native/src/trust.rs` moving to `eml_jit`); the wording of `the_table_has_only_named_prefixes` | object.md section 6 |
 | b5 | NA-21, NA-22, NA-24 | the generated `THIRD-PARTY-LICENSES.md` and the new `licenses/runtime/*.md` | D-S3-17 |
 | b6 | NA-10 | the fixture rename (`eml_fixture_*` → `fixture_*`, `eml_test_c_pin*` → `test_c_pin*`, `eml_test_dtor` → `test_dtor`, `eml_no_such_symbol` → `no_such_symbol`) in every expected string or snapshot that prints a renamed symbol: `crates/eml_cli/tests/snapshots/integration__repl__transcripts@ffi__fixtures.repl.snap`, `…@ffi__link_error.repl.snap`, `crates/eml_cli/tests/cli.rs:1808` (`link error: symbol "…" was not found`), the C sections of `crates/eml_native/tests/clif.rs`, and any expectation of `crates/eml_cli/tests/prof.rs` or `prof/report.rs` that prints the C symbol | D-S1-10 reserves the `eml_` prefix |
+| b7 | NA-10 | `crates/eml_clink/tests/linker.rs` `each_function_uses_its_own_links` is renamed `every_symbol_is_searched_in_the_links_of_the_whole_program`, and its not-found error now lists the other module's library (`library: None` → `Some(…)`), plus checks that one symbol gives one callee and that the libraries keep their order of first appearance (added at NA-10 review) | A1 removes per-module search, which the old test asserted |
+| b8 | NA-10 | `ui::run_counts` snapshot: `check-fail` 232 → 233 (added at NA-10 review) | the new `check-fail` UI file `tests/ui/check-fail/ffi/c_symbol.em` |
 
 ### (c) Mechanical follow-ups (every expected value byte-identical)
 
@@ -1080,6 +1082,7 @@ All amendments listed in 0.3, plus:
   5. build.md section 3's rejected alternative stays rejected with a new ground: class M's rebinding keeps the meaning of the call, class I names are internal names of the toolchain or of bundled code, and a refusal would make an ISO C math call unbuildable on one platform. New revisit condition: a user program declares a class I name, or observes a difference of item 2 that matters to it. `libm_sqrt.em` does not meet it.
   6. L-1 matches class M by exact names, not by a wildcard, so a new math name in a later toolchain fails L-1 and is a decision.
 - **AM-3 (NA-9 review; ruled by the orchestrator after the Opus and Fable reviews of NA-9):** D-S1-1's hashed form is `eml$$$<hex32>$<tail>`, so it is disjoint from the plain form and `names::name` refuses it; this corrects D-S1-1's formula to the disjointness its rationale states. (Under the old form `eml$$<hex32>$<tail>`, a hashed symbol could read as the plain symbol of another name, e.g. the names `"1f" + "a"*1101` and `"3a6q" + "x"*1100`.) The hashed form is at most 239 bytes, within the 1024-byte cap.
+- **AM-4 (NA-10 review; ruled by the orchestrator after the NA-10 reviews):** A1's per-program namespace is per session in the REPL (append-only first-appearance order). Each REPL input's C tables hold only what that input uses, so a per-input `library_order` could bind a symbol defined in two libraries (glibc's `copysign` in libm and libc) to another library in a later input, and `compare_c` would then break the session. The REPL keeps the session's order (`eml_clink::SessionLibraries`); `Linker::link_in` appends each input's new libraries at the end, so a symbol keeps the address it got earlier in the session. `compare_c`'s refusal stays as the safety net. Written in native.md 「ライブラリと記号」 and repl.md 「C の関数」.
 
 ### 7.4 Completion conditions
 

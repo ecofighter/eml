@@ -19,8 +19,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 mod fixtures;
 #[cfg(feature = "run")]
 pub use fixtures::{
-    eml_fixture_gate_open, eml_fixture_gate_wait, eml_fixture_spin_stop, eml_fixture_spin_wait,
-    fixture_symbols,
+    fixture_gate_open, fixture_gate_wait, fixture_spin_stop, fixture_spin_wait, fixture_symbols,
 };
 #[cfg(feature = "run")]
 mod hosts;
@@ -564,8 +563,8 @@ pub fn options() -> Options {
 /// lock で守る。
 #[cfg(feature = "run")]
 static LINKER: LazyLock<Mutex<Linker>> = LazyLock::new(|| {
-    // SAFETY: `fixture_symbols()` の関数は Rust の `extern "C" fn` で、テストのプログラムはそれぞれの記号を同じ署名で
-    // 宣言する。dtor の `eml_fixture_handle_free` は `void f(void*)` で、どれもプロセスの間ずっとある
+    // SAFETY: `fixture_symbols()`の関数はRustの`extern "C" fn`で、テストのプログラムはそれぞれの記号を同じ署名で
+    // 宣言する。dtorの`fixture_handle_free`は`void f(void*)`で、どれもプロセスの間ずっとある
     Mutex::new(unsafe { Linker::new(Vec::new()).with_symbols(&fixture_symbols()) })
 });
 

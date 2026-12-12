@@ -777,25 +777,26 @@ extern "C" fn import_sum12(
         + 12 * g as i64
 }
 
-/// `JITBuilder::symbol`に登録した`Linkage::Import`の関数は、`func_addr`でその記号のアドレスを与え、`I32`に`ArgumentExtension`を付けない
-/// 直接の`call`はCのABIに従う。Cの関数を呼ぶ下ろしがこの2つに頼るので、どの対象でも成り立つことを確かめる。
+/// Cの記号は`declare_import`がそのものの名前のimportとして宣言し、`I32`に`ArgumentExtension`を付けない直接の`call`は
+/// CのABIに従う。dtorのアドレスは、importを指す読み取り専用のデータの物の語から読む。Cの関数を呼ぶ下ろしがこの2つに
+/// 頼るので、どの対象でも成り立つことを確かめる (docs/spec/native.mdの「Cの関数の呼び出し」)。
 #[test]
-fn an_import_gives_its_address() {
+fn an_import_is_called_directly_and_a_dtor_address_is_read_from_data() {
     use cranelift_codegen::ir::{AbiParam, Signature};
 
     let mut builder = jit_builder().unwrap();
     let dtor_fn: extern "C" fn(*mut std::ffi::c_void) = import_dtor;
-    builder.symbol("eml_cd$M.H", dtor_fn as *const u8);
+    builder.symbol("test_dtor", dtor_fn as *const u8);
     builder.symbol(
-        "eml_c$M.add",
+        "test_add",
         import_add as extern "C" fn(i32, f64, i32) -> i32 as *const u8,
     );
     builder.symbol(
-        "eml_c$M.wide",
+        "test_wide",
         import_wide as extern "C" fn() -> i64 as *const u8,
     );
     builder.symbol(
-        "eml_c$M.sum12",
+        "test_sum12",
         import_sum12
             as extern "C" fn(i32, i64, i32, usize, i32, i32, i32, i32, i32, i32, f64, f64) -> i64
             as *const u8,
@@ -846,17 +847,23 @@ fn an_import_gives_its_address() {
         sig.params.push(AbiParam::new(types::I64));
         sig
     };
-    let dtor_id = m
-        .declare_function("eml_cd$M.H", Linkage::Import, &void_ptr_sig)
-        .unwrap();
+    let dtor_id = declare_import(&mut m, Import::C("test_dtor", void_ptr_sig.clone())).unwrap();
+    // 同じ記号の2度目の宣言は、シグネチャによらず前の宣言を返す
+    let other = c_sig(&m, &[], types::I32);
+    assert_eq!(
+        declare_import(&mut m, Import::C("test_dtor", other)).unwrap(),
+        dtor_id
+    );
+    // dtorの語は、importのアドレスを書いた読み取り専用の記号のない物である
+    let slot = m.declare_anonymous_data(false, false).unwrap();
+    let mut description = DataDescription::new();
+    description.define_zeroinit(8);
+    let dtor_ref = m.declare_func_in_data(dtor_id, &mut description);
+    description.write_function_addr(0, dtor_ref);
+    m.define_data(slot, &description).unwrap();
     let add_params = [types::I32, types::F64, types::I32];
-    let add_id = m
-        .declare_function(
-            "eml_c$M.add",
-            Linkage::Import,
-            &c_sig(&m, &add_params, types::I32),
-        )
-        .unwrap();
+    let sig = c_sig(&m, &add_params, types::I32);
+    let add_id = declare_import(&mut m, Import::C("test_add", sig)).unwrap();
     let sum_params = [
         types::I32,
         types::I64,
@@ -871,23 +878,18 @@ fn an_import_gives_its_address() {
         types::F64,
         types::F64,
     ];
-    let sum_id = m
-        .declare_function(
-            "eml_c$M.sum12",
-            Linkage::Import,
-            &c_sig(&m, &sum_params, types::I64),
-        )
-        .unwrap();
+    let sig = c_sig(&m, &sum_params, types::I64);
+    let sum_id = declare_import(&mut m, Import::C("test_sum12", sig)).unwrap();
 
     // プローブは下位32bitが-5で、上位32bitが符号ビットの並びではないi64を返す。`I32`の結果としてimportすると下位32bitだけが意味を持つ。
     // `ArgumentExtension::Sext`はどの対象でも同じように扱われるわけではないので、呼び出し側が`sextend`で結果を明示的に拡張する
-    let wide_id = m
-        .declare_function("eml_c$M.wide", Linkage::Import, &c_sig(&m, &[], types::I32))
-        .unwrap();
+    let sig = c_sig(&m, &[], types::I32);
+    let wide_id = declare_import(&mut m, Import::C("test_wide", sig)).unwrap();
 
     let address = wrapper(&mut m, "address", &[], types::I64, &|m, b| {
-        let f = m.declare_func_in_func(dtor_id, b.func);
-        let a = b.ins().func_addr(types::I64, f);
+        let slot = m.declare_data_in_func(slot, b.func);
+        let at = b.ins().symbol_value(types::I64, slot);
+        let a = b.ins().load(types::I64, MemFlagsData::trusted(), at, 0);
         b.ins().return_(&[a]);
     });
     // `i32`の引数は`ireduce`で32bitにしてから渡し、結果は`sextend`で戻す。CのABIは`i32`の引数の上位bitを定めないので、そこは確かめない

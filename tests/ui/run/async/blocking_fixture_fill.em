@@ -6,7 +6,7 @@
 import Async (Async)
 import MutUnboxedArray
 
-extern "C" blocking symbol "eml_fixture_fill" fill : MutUnboxedArray Float -> Int -> Float -> <IO, Async> (Unit, MutUnboxedArray Float)
+extern "C" blocking symbol "fixture_fill" fill : MutUnboxedArray Float -> Int -> Float -> <IO, Async> (Unit, MutUnboxedArray Float)
 
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)

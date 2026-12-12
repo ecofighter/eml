@@ -70,6 +70,8 @@ pub fn calls() -> Vec<(&'static str, Bridge, *const ())> {
             rs_handle_new_marked as *const (),
         ),
         ("rs_frees", i64_to_i64, rs_frees as *const ()),
+        // dtorの記号を関数としても宣言するテストのため。dtorとして引く`rs_handle_free`と同じアドレスである
+        ("rs_handle_free", i64_to_void, rs_handle_free as *const ()),
         ("rs_gate_open", i64_to_void, rs_gate_open as *const ()),
         ("rs_gate_wait", i64_to_i64, rs_gate_wait as *const ()),
         (

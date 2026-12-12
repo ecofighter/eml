@@ -1129,6 +1129,159 @@ fn {f}() -> unit {{
     });
 }
 
+/// Cの記号の名前空間はプログラムに1つで、moduleは記号を1度だけ宣言する。ハンドルの型のdtorの記号を関数としても
+/// 宣言でき、dtorも関数の呼び出しも同じCの関数に届く (docs/spec/native.mdの「Cの関数の呼び出し」)。
+#[test]
+fn a_dtor_and_a_function_share_a_c_symbol() {
+    let src = "\
+extern \"C\" data Handle drop \"rs_handle_free\"
+extern \"C\" symbol \"rs_handle_new\" handle_new : Int -> Int -> <IO, Panic> Handle
+extern \"C\" symbol \"rs_handle_free\" count_free : Int -> <IO> Unit
+extern \"C\" symbol \"rs_frees\" frees : Int -> <IO> Int
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let h = handle_new 100300 1
+  drop h
+  count_free (100300 * 4294967296)
+  println (show (frees 100300))
+";
+    assert_eq!(run_both(src), "2\n");
+}
+
+/// 1つの記号を2つのシグネチャで宣言でき、どの呼び出しもその宣言のシグネチャで呼ぶ。`rs_sub_i32`は`int32_t`を受けるので、
+/// `int64_t`で渡した引数の下の32ビットを読む。`rs_add_i32`は呼んだ回数を数えるテストが使うので、ここでは使わない。
+#[test]
+fn one_c_symbol_is_called_with_two_signatures() {
+    let src = "\
+extern \"C\" pure symbol \"rs_sub_i32\" sub : Int as int32_t -> Int as int32_t -> <Panic> Int as int32_t
+extern \"C\" pure symbol \"rs_sub_i32\" sub_wide : Int -> Int -> Int as int32_t
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  println (show (sub 8 3))
+  println (show (sub_wide 44 2))
+";
+    assert_eq!(run_both(src), "5\n42\n");
+}
+
+/// lib APIで作った`Trusted`は、ソースの診断を通らない。`eml_`で始まるCの記号を持つプログラムは、何も宣言する前に
+/// JITのホストが内部の誤りで断り、誤りはその記号を名指す。断らなければ、マシンの記号の表がエントリの記号を隠すことになる。
+#[test]
+fn a_reserved_c_symbol_in_a_trusted_program_is_refused() {
+    let program = crate::common::native::program(
+        "\
+cfn \"Main.f\" symbol \"eml_fatal\" pure link [] (i64) -> i64
+fn entry$main() -> unit {
+  let a.0: int = extern Main.f(5)
+  return ()
+}
+",
+    );
+    let (_, bridge, callee) = calls()
+        .into_iter()
+        .find(|(symbol, ..)| *symbol == "rs_abs")
+        .expect("rs_abs is a call");
+    let linked = linked(&program, &[("eml_fatal", bridge, callee)], &[]);
+    let mut machine = eml_native::NativeMachine::new(
+        &RunConfig::new(Clock::virtual_time()),
+        capture().into_ref(),
+    );
+    assert_eq!(
+        machine.load(&program, &linked),
+        Err(eml_native::LoadError::CSymbol("eml_fatal".to_string()))
+    );
+    machine.close();
+    let error = execute(
+        &program,
+        &linked,
+        &RunConfig::new(Clock::virtual_time()),
+        capture().into_ref(),
+    )
+    .expect_err("the load is refused");
+    insta::assert_snapshot!(error, @"internal error: a reserved or malformed C symbol in `eml_fatal`");
+    // 何も書く前に断るので、セッションは使えるままで、後の追記を受け付ける
+    let first = crate::common::native::program(ABS_FIRST);
+    with_sessions(|session, out| {
+        // SAFETY: P2はテストが負う。このプログラムは根を使わず、読み込みで断られる
+        let refused = unsafe { session.extend(&program, &linked) };
+        assert_eq!(
+            refused.err(),
+            Some(eml_native::LoadError::CSymbol("eml_fatal".to_string()))
+        );
+        assert!(session.is_usable());
+        let loaded = extend_linked(session, &first).unwrap();
+        session
+            .run(loaded)
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(out.contents(), "5\n");
+    });
+}
+
+/// 同じ記号は1つのアドレスに解決する。プログラムの中で2つのアドレスに結んだ`Linked`は`LinkMismatch`で、前の追記が
+/// 表に足した記号を別のアドレスに結ぶ追記は`CMismatch`で、何も書く前に断る。
+#[test]
+fn a_c_symbol_bound_to_two_addresses_is_refused() {
+    let two = "\
+cfn \"Main.abs\" symbol \"rs_abs\" pure link [] (i64) -> i64
+cfn \"Main.again\" symbol \"rs_abs\" pure link [] (i64) -> i64
+fn two() -> unit {
+  let a.0: int = extern Main.abs(5)
+  let b.1: int = extern Main.again(a.0)
+  return ()
+}
+";
+    let again = "\
+cfn \"Main.again\" symbol \"rs_abs\" pure link [] (i64) -> i64
+fn again() -> unit {
+  let a.0: int = extern Main.again(5)
+  return ()
+}
+";
+    let calls = calls();
+    let call = |symbol: &str| {
+        let &(_, bridge, callee) = calls
+            .iter()
+            .find(|(name, ..)| *name == symbol)
+            .unwrap_or_else(|| panic!("no call `{symbol}`"));
+        eml_cabi::CCall { bridge, callee }
+    };
+    // `rs_abs`の記号を、同じ署名の`rs_frees`のアドレスにも結ぶ
+    let bound = |program: &Program, callees: &[&str]| {
+        let calls = program
+            .c_functions
+            .iter()
+            .zip(callees)
+            .map(|(function, symbol)| (function.clone(), call(symbol)))
+            .collect();
+        // SAFETY: どの呼ぶ先も`(i64) -> i64`のRustの関数で、プロセスの間ずっとある。このテストのプログラムは読み込みで
+        // 断られ、どれも呼ばない
+        unsafe { Linked::new(calls, Vec::new()) }
+    };
+    let two = crate::common::native::program(two);
+    let again = crate::common::native::program(again);
+    let first = crate::common::native::program(ABS_FIRST);
+    let two_bound = bound(&two, &["rs_abs", "rs_frees"]);
+    let again_bound = bound(&again, &["rs_frees"]);
+    with_sessions(|session, out| {
+        // SAFETY: P2はテストが負う。どのプログラムも根を使わない
+        let refused = unsafe { session.extend(&two, &two_bound) };
+        assert_eq!(refused.err(), Some(eml_native::LoadError::LinkMismatch));
+        let loaded = extend_linked(session, &first).unwrap();
+        // SAFETY: 上と同じ
+        let refused = unsafe { session.extend(&again, &again_bound) };
+        assert_eq!(
+            refused.err(),
+            Some(eml_native::LoadError::CMismatch("Main.again".to_string()))
+        );
+        assert!(session.is_usable());
+        session
+            .run(loaded)
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(out.contents(), "5\n");
+    });
+}
+
 /// `CMismatch`で断った追記の後も、新しいプログラムの追記は受け付けられ、そのプログラムが動く。
 #[test]
 fn a_later_append_runs_after_a_c_mismatch() {

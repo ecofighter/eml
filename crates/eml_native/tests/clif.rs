@@ -907,11 +907,11 @@ fn g(a.0: tobj, b.1: tobj) -> tobj {
     ");
 }
 
-extern "C" fn eml_test_c_pin(_n: i32, _text: *const u8) -> *mut c_void {
+extern "C" fn test_c_pin(_n: i32, _text: *const u8) -> *mut c_void {
     std::ptr::null_mut()
 }
 
-extern "C" fn eml_test_c_pin_free(_handle: *mut c_void) {}
+extern "C" fn test_c_pin_free(_handle: *mut c_void) {}
 
 #[test]
 fn a_c_row() {
@@ -919,8 +919,8 @@ fn a_c_row() {
     // ハンドルの結果はdtorのアドレスと一緒に`eml_x_c_handle_new`に渡し、そのすぐ後でfaultの語を確かめる。冷たい
     // ブロックは1つの後始末へ進む
     let text = "\
-chandle \"M.H\" drop \"eml_test_c_pin_free\" link []
-cfn \"M.make\" symbol \"eml_test_c_pin\" link [] (i32, text) -> handle \"M.H\"
+chandle \"M.H\" drop \"test_c_pin_free\" link []
+cfn \"M.make\" symbol \"test_c_pin\" link [] (i32, text) -> handle \"M.H\"
 fn f(n.0: int, borrowed s.1: obj) -> obj lin {
   let h.2: obj lin = extern M.make(n.0, s.1) @\"main.em\":1:1
   return h.2
@@ -930,8 +930,8 @@ fn f(n.0: int, borrowed s.1: obj) -> obj lin {
     // SAFETY: どちらの関数も、宣言の署名を持つ`extern "C" fn`で、プロセスの間ずっとある。CLIFを作るだけで呼ばない
     let mut linker = unsafe {
         eml_clink::Linker::new(Vec::new()).with_symbols(&[
-            ("eml_test_c_pin", eml_test_c_pin as *const ()),
-            ("eml_test_c_pin_free", eml_test_c_pin_free as *const ()),
+            ("test_c_pin", test_c_pin as *const ()),
+            ("test_c_pin_free", test_c_pin_free as *const ()),
         ])
     };
     let linked = linker
@@ -940,20 +940,19 @@ fn f(n.0: int, borrowed s.1: obj) -> obj lin {
     insta::assert_snapshot!(clif_linked(text, "f", &linked), @"
     function %f:f(i64, i64, i64) -> i64 tail {
         gv0 = symbol colocated %s:M.make
+        gv1 = symbol colocated %d:test_c_pin_free
         sig0 = (i64, i64, i64) -> i64 tail
         sig1 = (i64, i64, i64) -> i64 tail
         sig2 = (i64, i64, i64, i64, i64) c
         sig3 = (i64, i64) -> i64 c
         sig4 = (i32, i64) -> i64 c
-        sig5 = (i64) c
-        sig6 = (i64, i64, i64, i64) -> i64 c
+        sig5 = (i64, i64, i64, i64) -> i64 c
         fn0 = colocated %f:f sig0
         fn1 = colocated %eml$raise sig1
         fn2 = %eml_x_c_narrow sig2
         fn3 = %eml_rt_text_payload sig3
-        fn4 = %eml_c$M.make sig4
-        fn5 = %eml_cd$M.H sig5
-        fn6 = %eml_x_c_handle_new sig6
+        fn4 = %test_c_pin sig4
+        fn5 = %eml_x_c_handle_new sig5
 
     block0(v0: i64, v1: i64, v2: i64):
         v3 = load.i64 notrap aligned v0+40
@@ -1002,19 +1001,20 @@ fn f(n.0: int, borrowed s.1: obj) -> obj lin {
         v27 = call fn4(v15, v26)
         v28 = symbol_value.i64 gv0
         v29 = load.i64 notrap aligned v28
-        v30 = func_addr.i64 fn5
-        v31 = call fn6(v0, v29, v30, v27)
-        v32 = load.i64 notrap aligned v0+32
-        brif v32, block7, block8
+        v30 = symbol_value.i64 gv1
+        v31 = load.i64 notrap aligned v30
+        v32 = call fn5(v0, v29, v31, v27)
+        v33 = load.i64 notrap aligned v0+32
+        brif v33, block7, block8
 
     block7 cold:
-        v33 = func_addr.i64 fn0
-        v34 = iconst.i64 2
-        v35 = call fn1(v0, v33, v34)  ; v34 = 2
+        v34 = func_addr.i64 fn0
+        v35 = iconst.i64 2
+        v36 = call fn1(v0, v34, v35)  ; v35 = 2
         jump block4
 
     block8:
-        return v31
+        return v32
     }
     ");
 }

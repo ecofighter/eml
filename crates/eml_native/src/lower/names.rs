@@ -352,19 +352,15 @@ fn letters(kinds: &[Kind]) -> String {
         .collect()
 }
 
-/// Cの関数`name`のimportの記号 (docs/spec/native.mdの「Cの関数の呼び出し」)。
-pub fn c_function(name: &str) -> String {
-    format!("eml_c${name}")
-}
-
 /// `blocking`のCの関数`name`の行の番地のデータの物の名前 (docs/spec/native.mdの「Cの関数の呼び出し」)。
 pub fn c_row(name: &str) -> String {
     format!("c:{name}")
 }
 
-/// ハンドルの型`handle`のdtorのimportの記号 (docs/spec/native.mdの「Cの関数の呼び出し」)。
-pub fn c_dtor(handle: &str) -> String {
-    format!("eml_cd${handle}")
+/// dtorの記号`symbol`のアドレスを置くデータの物の名前。同じdtorを持つハンドルの型は物を共有する
+/// (docs/spec/native.mdの「Cの関数の呼び出し」)。
+pub fn dtor(symbol: &str) -> String {
+    format!("d:{symbol}")
 }
 
 #[cfg(test)]

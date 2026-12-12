@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use cranelift_codegen::ir::{GlobalValue, Type, Value, types};
-use cranelift_module::{DataDescription, DataId, Module};
+use cranelift_module::{DataDescription, DataId, FuncOrDataId, Module};
 use eml_extern::CFnId;
 use eml_lir::syntax::{effect_text, mask_text};
 use eml_lir::{FnIdx, MaskItem, Program};
@@ -41,6 +41,9 @@ pub enum Datum {
     C(CFnId),
     /// `release`の走査する語ごとの`keep`のバイト。残す語は1、ほかは0である (docs/spec/native.mdの「データ」)。
     Keep(Vec<bool>),
+    /// ハンドルの型のdtorの記号のアドレスを置く、読み取り専用の1語。値はdtorの記号である。生成したコードはimportの
+    /// アドレスを命令で取らず、ここから読む (docs/spec/native.mdの「Cの関数の呼び出し」)。
+    Dtor(String),
 }
 
 impl Datum {
@@ -57,6 +60,7 @@ impl Datum {
             Datum::Sig(sig) => names::sig(sig),
             Datum::C(id) => names::c_row(&program.c_functions[id.0 as usize].name),
             Datum::Keep(keep) => names::keep(keep),
+            Datum::Dtor(symbol) => names::dtor(symbol),
         }
     }
 
@@ -70,9 +74,9 @@ impl Datum {
         }
     }
 
-    /// ローダーが値を書く物か。`keep`のバイトだけは、moduleが中身を定義し、ローダーは書かない。
+    /// ローダーが値を書く物か。`keep`のバイトとdtorの語は、moduleが中身を定義し、ローダーは書かない。
     pub fn loaded(&self) -> bool {
-        !matches!(self, Datum::Keep(_))
+        !matches!(self, Datum::Keep(_) | Datum::Dtor(_))
     }
 }
 
@@ -146,6 +150,15 @@ impl Data {
                         *byte = u8::from(kept);
                     }
                     description.define(bytes.into_boxed_slice());
+                }
+                Datum::Dtor(symbol) => {
+                    // dtorの記号は、下ろしがプログラムのどの関数よりも前にimportとして宣言した
+                    let Some(FuncOrDataId::Func(dtor)) = module.get_name(symbol) else {
+                        unreachable!("the dtor `{symbol}` is declared before the data")
+                    };
+                    description.define_zeroinit(datum.bytes());
+                    let dtor = module.declare_func_in_data(dtor, &mut description);
+                    description.write_function_addr(0, dtor);
                 }
                 _ => description.define_zeroinit(datum.bytes()),
             }

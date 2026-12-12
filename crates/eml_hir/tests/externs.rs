@@ -646,6 +646,35 @@ fn an_empty_c_name_is_e1059() {
 }
 
 #[test]
+fn a_reserved_or_malformed_c_name_is_e1061() {
+    // 書いた名前が規則に反すれば、書かなかったものとして読み、宣言した名前を記号にする。書かなかった記号は宣言した
+    // 名前で、それも同じ規則で確かめる
+    let text = "\
+extern \"C\" symbol \"main\" f : Int -> <IO> Int
+extern \"C\" data T drop \"eml_x_free\"
+extern \"C\" symbol \"foo@VER\" g : Int -> <IO> Int
+extern \"C\" main : Int -> <IO> Int
+extern \"C\" symbol \"fixture_add\" h : Int -> <IO> Int";
+    assert_eq!(
+        diagnostics(text),
+        [
+            "E1061 1:19 the C name `main` is reserved for the eml runtime",
+            "E1061 2:24 the C name `eml_x_free` is reserved for the eml runtime",
+            "E1061 3:19 `foo@VER` is not a C symbol name",
+            "E1061 4:12 the C name `main` is reserved for the eml runtime",
+        ]
+    );
+    let lowered = eml_test_support::lower(text);
+    assert_eq!(c_decl(&lowered.program, "f").symbol, "f");
+    assert_eq!(c_decl(&lowered.program, "g").symbol, "g");
+    assert_eq!(c_decl(&lowered.program, "h").symbol, "fixture_add");
+    assert!(matches!(
+        type_kind(&lowered.program, "T"),
+        TypeDefKind::CHandle { dtor: None }
+    ));
+}
+
+#[test]
 fn an_unknown_c_type_name_is_e1059() {
     let text = "extern \"C\" f : Int as long -> <IO> Int as int";
     assert_eq!(

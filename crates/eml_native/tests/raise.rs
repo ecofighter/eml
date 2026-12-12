@@ -178,7 +178,7 @@ main () =
 fn try_panic_catches_a_c_row_narrowing_panic() {
     agree_prints(
         "\
-extern \"C\" pure symbol \"eml_fixture_add_i32\" add : Int as int -> Int as int -> <Panic> Int as int
+extern \"C\" pure symbol \"fixture_add_i32\" add : Int as int -> Int as int -> <Panic> Int as int
 
 main : Unit -> <IO> Unit
 main () =

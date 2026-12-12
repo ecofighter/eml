@@ -19,7 +19,7 @@
 | 1 | 宣言の場所 | 利用者のモジュールに `extern "C"` を書ける。利用者のモジュールの extern を拒む E1033 は、ABI も属性もない素の `extern` だけに狭める |
 | 2 | 属性 | ABI の文字列と名前の間に `pure`、`blocking`、`symbol "<C の名前>"` を書ける。どれも文脈で決まる語で、識別子を奪わない |
 | 3 | 整数の幅 | C の整数の幅は `Int as int` のように型の後に書く。C の型の名前は `int`、`int32_t`、`int64_t`、`size_t` の4つで、`long` は入れない。ただの `Int` は `int64_t` である |
-| 4 | ライブラリ | `link on linux "openblas"`、`link on macos framework "Accelerate"` のように OS ごとに書く。記号は宣言したモジュールの `link` から探す。CLI の `--link KEY=VALUE` は、`link` に書いた文字列が KEY の item を、プログラム全体で VALUE に替える |
+| 4 | ライブラリ | `link on linux "openblas"`、`link on macos framework "Accelerate"`のようにOSごとに書く。Cの記号の名前空間はプログラムに1つで、記号はプログラムのすべての`link`を初めて現れた順に並べたものから探す。CLIの`--link KEY=VALUE`は、`link`に書いた文字列がKEYのitemを、プログラム全体でVALUEに替える |
 | 5 | 配列と文字列 | 配列、`String`、`Bytes` は本体の先頭のポインタだけを渡し、長さは利用者が明示した `Int` の引数で、幅を選んで渡す |
 | 6 | `Lin` の引数 | `MutUnboxedArray` とハンドルは借りて渡し、結果の組 `(R, Lin の引数を順に)` で返す。C の行は引数を消費しない |
 | 7 | ハンドル | C のハンドルは `extern "C" data … drop "<C の関数>"` で宣言する。NULL を返した C の関数は、呼んだ後に `Panic` を上げ、物体を作らない |
@@ -54,7 +54,7 @@ matmul n a b =
 - 属性の語、`link`、`on`、`framework` はキーワードにせず、その位置でだけ字面で見分ける。`as` は今あるキーワードで、`extern "C"` の署名の中でだけ前の原子の型に結びつく。`->`、`,`、row より強く結びつくので、`-> <IO, Panic> Int as int` と `-> <IO> (Int as int, MutUnboxedArray Float)` は曖昧でない
 - `int` は、処理系が対応する OS のどれでも 32 ビットなので `int32_t` と同じに扱う。`long` は Win64 では 32 ビットで、ほかの OS では 64 ビットなので入れない
 - 利用者の `extern "C"` は処理系の表の行を持たないので、引数に「預かる」印を書けない。型変数も書けない (E2022)。C の側の型は eml の型から1つに決まらなければならず、`UnboxedArray a` の `a` が決まらなければ `const double*` か `const int64_t*` かが決まらないためである
-- 記号は、宣言したモジュールの `link` から探す。translate が各 C の関数とハンドルの型に、そのモジュールの `link` の並びを写す。そのため `eml_extern` はモジュールを知らずに済み、ライブラリが複数あっても探す順がモジュールの並びによらない。探す順と名前の飾りは [ネイティブの実行系](../spec/native.md) の「ライブラリと記号」にある
+- translateは、各Cの関数とハンドルの型に、宣言したモジュールの`link`の並びを写す。そのため`eml_extern`はモジュールを知らずに済む。記号は、プログラムのすべての写しを初めて現れた順に合わせた並びから探す。システムのリンカは1つの記号を2つのライブラリに結べないので、`eml run`もリンカと同じ1つの名前空間で探す。探す順と名前の飾りは[ネイティブの実行系](../spec/native.md)の「ライブラリと記号」にある
 - `--link KEY=VALUE`は`run`と`repl`で使え、同じプログラムを別のBLASで動かすためにある。KEYは`link`のitemに書いた文字列で、プログラム全体で効く。モジュールごとに替える形は、CLIからモジュールを指す手がないので採らない。規則は[ネイティブの実行系](../spec/native.md)の「`--link`」にある
 - ライブラリか記号が見つからないことは機械の事実で、ソースの診断ではない。`eml run` と REPL は固定の文言の `link error:` を出し、診断の番号も `CompileError` も使わない。`eml check` はつながない。使われない C の宣言もつながない
 - AOT では `link` の item を `-l` と `-framework` にしてリンカに渡す ([ネイティブ化の設計](native.md) の「AOT と配布」)

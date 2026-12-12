@@ -5,13 +5,13 @@ use cranelift_codegen::ir::{AbiParam, Signature, types};
 use cranelift_codegen::isa::{CallConv, OwnedTargetIsa};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_jit::{ArenaMemoryProvider, JITBuilder};
-use cranelift_module::{FuncId, Linkage, Module, ModuleError, default_libcall_names};
+use cranelift_module::{FuncId, FuncOrDataId, Linkage, Module, ModuleError, default_libcall_names};
 use eml_clink::c_signature;
-use eml_extern::{CFunction, CHandleType};
+use eml_extern::CFunction;
 use eml_lir::{LirFn, OpRet, Program};
 use eml_runtime::{Entry, Kind};
 
-use crate::lower::{self, names};
+use crate::lower;
 
 /// Craneliftのmoduleの誤り。大きいので箱に入れて返す。
 pub type Built<T> = Result<T, Box<ModuleError>>;
@@ -176,27 +176,40 @@ pub fn entry_signature(entry: &Entry, call_conv: CallConv) -> Signature {
 /// moduleがimportとして宣言する関数。
 pub enum Import<'a> {
     Entry(&'a Entry),
-    C(&'a CFunction),
-    Dtor(&'a CHandleType),
+    /// Cの記号。シグネチャは、その記号を初めて宣言したときのものである。呼び出しはそれぞれ、呼ぶ宣言のシグネチャで
+    /// 取り込む (`c_signature_of`)。
+    C(&'a str, Signature),
 }
 
-/// importを宣言する。importのリンケージを書くのはここだけである。Cの関数のシグネチャは`eml_clink::c_signature`が、
-/// ハンドルのdtorのシグネチャは`(i64)`である (docs/spec/native.md の「Cの関数の呼び出し」)。
+/// importを宣言する。importのリンケージを書くのはここだけである。Cの記号はmoduleに1度だけ宣言し、同じ記号の2度目
+/// からは、シグネチャによらず前の宣言を返す。Cの記号は`eml_`でも`eml$`でも始まらないので、エントリとmoduleが定義する
+/// 関数の記号とは重ならない (docs/spec/native.mdの「Cの関数の呼び出し」)。
 pub fn declare_import<M: Module>(module: &mut M, import: Import<'_>) -> Built<FuncId> {
     let call_conv = module.isa().default_call_conv();
     let (name, sig) = match import {
-        Import::Entry(entry) => (entry.symbol.to_owned(), entry_signature(entry, call_conv)),
-        Import::C(function) => (
-            names::c_function(&function.name),
-            c_signature(&function.c_signature(), call_conv),
-        ),
-        Import::Dtor(handle) => {
-            let mut sig = Signature::new(call_conv);
-            sig.params.push(AbiParam::new(types::I64));
-            (names::c_dtor(&handle.name), sig)
+        Import::Entry(entry) => (entry.symbol, entry_signature(entry, call_conv)),
+        Import::C(symbol, signature) => {
+            if let Some(FuncOrDataId::Func(id)) = module.get_name(symbol) {
+                return Ok(id);
+            }
+            (symbol, signature)
         }
     };
-    Ok(module.declare_function(&name, Linkage::Import, &sig)?)
+    Ok(module.declare_function(name, Linkage::Import, &sig)?)
+}
+
+/// Cの関数`function`を呼ぶシグネチャ。`eml_clink::c_signature`が、宣言の`c_signature()`から対象のCの既定の
+/// 呼び出し規約で作る。
+pub fn c_signature_of<M: Module>(module: &M, function: &CFunction) -> Signature {
+    c_signature(&function.c_signature(), module.isa().default_call_conv())
+}
+
+/// ハンドルの型のdtorの記号を宣言するシグネチャ`(i64)`。生成したコードはdtorを呼ばず、そのアドレスをデータの物に
+/// 置くだけである。
+pub fn dtor_signature<M: Module>(module: &M) -> Signature {
+    let mut sig = Signature::new(module.isa().default_call_conv());
+    sig.params.push(AbiParam::new(types::I64));
+    sig
 }
 
 #[cfg(test)]

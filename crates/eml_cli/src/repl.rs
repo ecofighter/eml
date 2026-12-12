@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
-use eml_clink::{LinkError, Linker};
+use eml_clink::{LinkError, Linker, SessionLibraries};
 use eml_diagnostics::{Diagnostic, SourceFiles, TextSize, has_errors};
 use eml_hir::{
     FunctionId, FunctionKind, ImportCache, InputForm, InputKind, ModuleSource, SessionInput,
@@ -33,6 +33,9 @@ pub struct Repl {
     host: HostRef,
     /// 入力ごとに C の関数をつなぐ。開いたライブラリと作った橋渡しを、セッションの間持ち続ける。
     linker: Linker,
+    /// セッションのCの記号を探すライブラリの並び。入力ごとに新しいライブラリを後ろに足すだけなので、前の入力がつないだ
+    /// 記号は同じアドレスのままになる (docs/spec/native.mdの「ライブラリと記号」)。
+    libraries: SessionLibraries,
     /// 受け付けた定義と `let` の入力。式の入力は後の入力から参照されないので持たない。
     accepted: Vec<Accepted>,
     cache: ImportCache,
@@ -134,6 +137,7 @@ impl Repl {
             session: NativeSession::new(config, host.clone()),
             host,
             linker: Linker::new(Vec::new()),
+            libraries: SessionLibraries::default(),
             accepted: Vec::new(),
             cache: ImportCache::default(),
             uniform: BTreeMap::new(),
@@ -362,7 +366,11 @@ impl Repl {
     fn run(&mut self, program: &eml_lir::Trusted, shown: Option<Shown>) -> Outcome {
         // `extend`の前につなぐので、つなげなければマシンに何も書かない。入力は`Accepted`のときだけ受け付けるので、
         // セッションのモジュールの並びも変わらない
-        let linked = match self.linker.link(&program.c_functions, &program.c_handles) {
+        let linked = match self.linker.link_in(
+            &mut self.libraries,
+            &program.c_functions,
+            &program.c_handles,
+        ) {
             Ok(linked) => linked,
             Err(error) => return Outcome::Unlinked(error),
         };

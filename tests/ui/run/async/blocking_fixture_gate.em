@@ -6,8 +6,8 @@
 
 import Async (Async)
 
-extern "C" blocking symbol "eml_fixture_gate_wait" gate_wait : Int -> <IO, Async> Int
-extern "C" symbol "eml_fixture_gate_open" gate_open : Int -> <IO> Unit
+extern "C" blocking symbol "fixture_gate_wait" gate_wait : Int -> <IO, Async> Int
+extern "C" symbol "fixture_gate_open" gate_open : Int -> <IO> Unit
 
 body : Unit -> <IO, Panic, Async> Unit
 body () =

@@ -362,3 +362,86 @@ fn param_mark(param: CParam) -> Mark {
         }
     }
 }
+
+/// Cの記号の規則に反する理由 (docs/spec/declarations.mdの「`extern "C"`」)。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CSymbolError {
+    /// 空か、`[A-Za-z0-9_$.]`の外のバイトを持つか、数字で始まる。
+    Malformed,
+    /// `main`か、emlの実行系とコード生成器が使う接頭辞で始まる。
+    Reserved,
+}
+
+/// emlの実行系とコード生成器のための記号の接頭辞。`eml_`は実行系のエントリ、`eml$`はmoduleが定義する関数、
+/// 残りはRustの実行時が定義する記号である。
+const RESERVED_PREFIXES: [&str; 4] = ["eml_", "eml$", "rust_eh_", "__rust_"];
+
+/// Cの関数の`symbol`とハンドルの型の`drop`の名前が守る規則。`eml_hir`が診断として、ネイティブのコード生成器が
+/// どの`Trusted`にも、同じこの関数で確かめる。規則を1つにして、`eml run`と組んだアプリで記号の意味が同じになるように
+/// する (docs/spec/declarations.mdの「`extern "C"`」)。
+pub fn c_symbol(text: &str) -> Result<(), CSymbolError> {
+    let bytes = text.as_bytes();
+    let allowed = |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$' | b'.');
+    if bytes.is_empty() || bytes[0].is_ascii_digit() || !bytes.iter().all(allowed) {
+        return Err(CSymbolError::Malformed);
+    }
+    if text == "main"
+        || RESERVED_PREFIXES
+            .iter()
+            .any(|prefix| text.starts_with(prefix))
+    {
+        return Err(CSymbolError::Reserved);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CSymbolError, c_symbol};
+
+    #[test]
+    fn c_symbol_refuses_reserved_and_malformed_names() {
+        for reserved in [
+            "main",
+            "eml_",
+            "eml_fatal",
+            "eml_x_free",
+            "eml$",
+            "eml$raise",
+            "rust_eh_personality",
+            "__rust_alloc",
+        ] {
+            assert_eq!(
+                c_symbol(reserved),
+                Err(CSymbolError::Reserved),
+                "{reserved}"
+            );
+        }
+        for malformed in [
+            "", "1abc", "9", "a b", "foo@VER", "a\0b", "a-b", "a'", "記号", "main\n",
+        ] {
+            assert_eq!(
+                c_symbol(malformed),
+                Err(CSymbolError::Malformed),
+                "{malformed:?}"
+            );
+        }
+        for plain in [
+            "sqrt",
+            "printf",
+            "_start",
+            "__errno_location",
+            "a1",
+            "OBJC.x",
+            "$x",
+            "fixture_add_i32",
+            "mainly",
+            "eml",
+            "emlx_y",
+            "rust_e",
+            "_rust_x",
+        ] {
+            assert_eq!(c_symbol(plain), Ok(()), "{plain}");
+        }
+    }
+}

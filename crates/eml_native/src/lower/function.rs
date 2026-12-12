@@ -1,7 +1,10 @@
 //! LIRの関数1つをCLIFにする。ブロック、ブロックの引数、文、終端、atomである (docs/spec/native.md の「関数の形」)。
 use std::collections::HashMap;
 
-use cranelift_codegen::ir::{Block, BlockArg, FuncRef, GlobalValue, InstBuilder, Value, types};
+use cranelift_codegen::ir::{
+    Block, BlockArg, ExtFuncData, ExternalName, FuncRef, GlobalValue, InstBuilder, Signature,
+    UserExternalName, Value, types,
+};
 use cranelift_frontend::FunctionBuilder;
 use cranelift_module::{DataId, FuncId, Module};
 use eml_extern::ExternRef;
@@ -124,6 +127,8 @@ pub(super) struct FnLower<'a, 'b, M: Module> {
     pub(super) blocks: Vec<Block>,
     /// 関数ごとに1回だけ取り込む、呼ぶ関数の参照。
     refs: HashMap<FuncId, FuncRef>,
+    /// 関数ごとに、Cの記号とシグネチャの組ごとに1回だけ取り込む、Cの関数の参照。
+    c_refs: HashMap<(FuncId, Signature), FuncRef>,
     /// 関数ごとに1回だけ取り込む、データの物の参照。
     pub(super) slots: HashMap<DataId, GlobalValue>,
     /// ブロックごとの、そこを行き先とする`switch`のcaseの欄。
@@ -172,6 +177,7 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
             vars,
             blocks: Vec::with_capacity(function.blocks.len()),
             refs: HashMap::new(),
+            c_refs: HashMap::new(),
             slots: HashMap::new(),
             cases: CaseFields::of(function),
         };
@@ -198,6 +204,29 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
         }
         let r = self.module.declare_func_in_func(id, self.b.func);
         self.refs.insert(id, r);
+        r
+    }
+
+    /// Cの記号の宣言`id`を、シグネチャ`signature`で呼ぶ参照。`Module::declare_func_in_func`と同じ取り込み方で、
+    /// シグネチャだけを宣言のものから呼ぶ宣言のものに替える。1つの記号を2つのシグネチャで宣言したプログラムも、moduleには
+    /// 記号を1度だけ宣言するためである (docs/spec/native.mdの「Cの関数の呼び出し」)。
+    pub fn c_func_ref(&mut self, id: FuncId, signature: Signature) -> FuncRef {
+        if let Some(&r) = self.c_refs.get(&(id, signature.clone())) {
+            return r;
+        }
+        let func = &mut *self.b.func;
+        let sig = func.import_signature(signature.clone());
+        let name = func.declare_imported_user_function(UserExternalName {
+            namespace: 0,
+            index: id.as_u32(),
+        });
+        let r = func.import_function(ExtFuncData {
+            name: ExternalName::user(name),
+            signature: sig,
+            colocated: false,
+            patchable: false,
+        });
+        self.c_refs.insert((id, signature), r);
         r
     }
 

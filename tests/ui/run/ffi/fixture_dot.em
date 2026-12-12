@@ -4,7 +4,7 @@
 
 import UnboxedArray
 
-extern "C" pure symbol "eml_fixture_dot" dot : UnboxedArray Float -> UnboxedArray Float -> Int -> Float
+extern "C" pure symbol "fixture_dot" dot : UnboxedArray Float -> UnboxedArray Float -> Int -> Float
 
 main : Unit -> <IO> Unit
 main () =

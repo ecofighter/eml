@@ -215,7 +215,7 @@ main () = println (show (count 10 (Atomic.new 0)))
 
 /// 利用者のCの関数の呼び出し。
 const C_CALL: &str = "\
-extern \"C\" pure symbol \"eml_fixture_add_i32\" add : Int as int -> Int as int -> <Panic> Int as int
+extern \"C\" pure symbol \"fixture_add_i32\" add : Int as int -> Int as int -> <Panic> Int as int
 
 main : Unit -> <IO, Panic> Unit
 main () = println (show (add 2 3))

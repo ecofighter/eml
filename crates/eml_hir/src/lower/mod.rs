@@ -12,7 +12,7 @@ mod types;
 pub use types::{visit_row_type_vars, visit_type_vars};
 
 use eml_diagnostics::{Diagnostic, ErrorCode, FileId, Label, TextEdit, TextRange};
-use eml_extern::{CLibrary, CLink, Extern, Os};
+use eml_extern::{CLibrary, CLink, CSymbolError, Extern, Os};
 use eml_syntax::{AstPtr, SyntaxNode, SyntaxToken, ast};
 use la_arena::{Arena, ArenaMap, Idx, RawIdx};
 use rustc_hash::FxHashMap;
@@ -356,9 +356,15 @@ impl<'a> ItemLowering<'a> {
             self.check_abi(abi);
         }
         let attrs = &signature.c_attrs;
-        let symbol = self
-            .c_name(attrs.symbol.as_ref())
-            .unwrap_or_else(|| name.to_string());
+        // 書いた記号が誤りなら、書かなかったものとして読み、名前の記号は確かめない。誤りを1つの宣言に重ねないためである
+        let symbol = match attrs.symbol.as_ref() {
+            Some(written) => self.c_name(Some(written)),
+            None => {
+                self.check_c_symbol(name, signature.name_range);
+                None
+            }
+        }
+        .unwrap_or_else(|| name.to_string());
         CDecl {
             symbol,
             pure: attrs.pure,
@@ -382,7 +388,8 @@ impl<'a> ItemLowering<'a> {
         }
     }
 
-    /// `symbol` と `drop` の C の名前。空の名前は E1059 にして、書かなかったものとして扱う。
+    /// `symbol`と`drop`のCの名前。空の名前はE1059に、Cの記号の規則に反する名前はE1061にして、書かなかったものとして
+    /// 扱う (docs/spec/declarations.mdの「`extern "C"`」)。
     fn c_name(&mut self, written: Option<&(String, TextRange)>) -> Option<String> {
         let (name, range) = written?;
         if name.is_empty() {
@@ -393,7 +400,33 @@ impl<'a> ItemLowering<'a> {
             ));
             return None;
         }
-        Some(name.clone())
+        self.check_c_symbol(name, *range).then(|| name.clone())
+    }
+
+    /// Cの記号`symbol`が`eml_extern::c_symbol`の規則を守るか。守らなければ、`range`にE1061を出して`false`を返す。
+    fn check_c_symbol(&mut self, symbol: &str, range: TextRange) -> bool {
+        let (message, label, help) = match eml_extern::c_symbol(symbol) {
+            Ok(()) => return true,
+            Err(CSymbolError::Reserved) => (
+                format!("the C name `{symbol}` is reserved for the eml runtime"),
+                "a reserved C name",
+                "`main` and the names starting with `eml_`, `eml$`, `rust_eh_` or `__rust_` are reserved",
+            ),
+            Err(CSymbolError::Malformed) => (
+                format!("`{symbol}` is not a C symbol name"),
+                "not a C symbol name",
+                "a C name uses only `A-Za-z0-9_$.` and does not start with a digit",
+            ),
+        };
+        self.diagnostics.push(
+            Diagnostic::error(
+                codes::INVALID_C_SYMBOL,
+                message,
+                Label::new(self.file, range, label),
+            )
+            .with_help(help),
+        );
+        false
     }
 
     /// 知らない OS、`macos` でない `framework`、空のライブラリの名前は E1060 にして、その item を捨てる。
