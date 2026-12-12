@@ -243,6 +243,14 @@ impl Symbols {
         id
     }
 
+    /// 名前を持たないデータの物。`Image`の表と文字列の塊と、JITのホストの根である。名前で引かないので対応に入れない
+    /// (docs/spec/native.mdの「記号の名前」)。
+    pub fn anonymous<M: Module>(&mut self, module: &mut M, writable: bool) -> DataId {
+        module
+            .declare_anonymous_data(writable, false)
+            .unwrap_or_else(|error| panic!("a data object cannot be declared: {error}"))
+    }
+
     /// 記号`symbol`の関数の名前。moduleが定義しない関数 (import) なら`None`である。
     pub fn function_name(&self, symbol: &str) -> Option<&str> {
         self.functions.get(symbol).map(String::as_str)

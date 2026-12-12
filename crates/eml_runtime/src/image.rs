@@ -287,7 +287,7 @@ pub struct Door {
 /// runがコードに入る所である (docs/spec/native.mdの「`Image`」)。`main`と`argv`は、根の項の`eml_enter`の引数である。
 /// タスクの項と仕事の項は、workerの自分の語で入る。`root_result`があれば、`main`は始めの関数で、`root_result`は根の
 /// `Task`を受け取るエントリである。`start`、`resume`、`resume_io`、`job`は、タスクの項と仕事の項がコードに入る所である。どれも、
-/// 入る先のコードをプログラムが持つときだけあり、ないものに入る項は、runが内部の誤りで断る。`argv`が何をどのReprで
+/// 入る先のコードを読み込んだときだけあり、ないものに入る項は、runが内部の誤りで断る。`argv`が何をどのReprで
 /// 持つかは、それぞれの欄に書く。
 #[derive(Debug, Clone, Copy)]
 pub struct Entrances {

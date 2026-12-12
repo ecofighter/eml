@@ -7,6 +7,7 @@
 pub mod abi;
 pub mod bridge;
 mod bridges;
+mod image;
 mod jit;
 mod lower;
 mod mem;
@@ -15,6 +16,7 @@ mod session;
 pub mod thunk;
 #[cfg(test)]
 mod trust;
+mod walk;
 
 pub use eml_runtime::image::Options;
 /// この機械でネイティブのコードを走らせられるとき、つまり対象にエントリのstubがあるときに真である

@@ -1,5 +1,5 @@
 //! エントリのstubが呼ぶthunk (docs/spec/native.md の「`eml_enter`」)。emlのコードは`tail`の規約で、stubはそれを直接呼べない。
-use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlagsData, Signature, types};
+use cranelift_codegen::ir::{AbiParam, Function, InstBuilder, MemFlagsData, Signature, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{FuncId, Module};
 use eml_runtime::Kind;
@@ -42,9 +42,30 @@ fn define<M: Module>(
     unit: bool,
 ) -> Built<u32> {
     let mut ctx = module.make_context();
-    ctx.func.signature = signature(module);
     let mut fctx = FunctionBuilderContext::new();
-    let mut b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
+    build(module, &mut ctx.func, &mut fctx, params, rets, unit);
+    module.define_function(id, &mut ctx)?;
+    let size = ctx
+        .compiled_code()
+        .expect("a defined thunk has its code")
+        .code_buffer()
+        .len();
+    module.clear_context(&mut ctx);
+    Ok(u32::try_from(size).expect("a thunk's code fits in 4 GiB"))
+}
+
+/// `func`に、種類の並び`params -> rets`のthunkの本体を書く。`unit`なら`job`のthunkである。下ろしがthunkを
+/// ほかの関数と同じ手順で定義するためにある。
+pub(crate) fn build<M: Module>(
+    module: &M,
+    func: &mut Function,
+    fctx: &mut FunctionBuilderContext,
+    params: &[Kind],
+    rets: &[Kind],
+    unit: bool,
+) {
+    func.signature = signature(module);
+    let mut b = FunctionBuilder::new(func, fctx);
     let block = b.create_block();
     b.append_block_params_for_function_params(block);
     b.switch_to_block(block);
@@ -72,12 +93,4 @@ fn define<M: Module>(
     b.ins().return_(&[]);
     b.seal_all_blocks();
     b.finalize(module.target_config());
-    module.define_function(id, &mut ctx)?;
-    let size = ctx
-        .compiled_code()
-        .expect("a defined thunk has its code")
-        .code_buffer()
-        .len();
-    module.clear_context(&mut ctx);
-    Ok(u32::try_from(size).expect("a thunk's code fits in 4 GiB"))
 }

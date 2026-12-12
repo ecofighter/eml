@@ -49,8 +49,8 @@ impl NativeSession {
         }
         let (loaded, origins) = self.machine.append(program, linked)?;
         let image = *self.machine.image().expect("a program is loaded");
-        // SAFETY: `image`の表は、この追記がマシンの`Tables`に足したもので、マシンが終わるまで動かず変わらず、どの`Str`も
-        // `String`から作る。ヒープはマシンより先に落ちるので、セッションのどのrunの間も表は生きている。どのデータの
+        // SAFETY: `image`の表は、この追記がマシンのmoduleに読み取り専用の物として定義したもので、マシンが終わるまで動かず
+        // 変わらず、どの`Str`もUTF-8の文字列を指す。ヒープはマシンより先に落ちるので、セッションのどのrunの間も表は生きている。どのデータの
         // slotも、この追記が値ごとに1つ新しく定義した8バイトにそろえた書ける語で、書くのはここの1回だけである。
         // すでにある名前の値は定義し直さないので、この`Image`の行にない。セッションのrunはslotを書かず、マシンの1回の
         // run (`NativeMachine::run`) はセッションの外から呼べない。`&mut self`なので、書く間に動くrunはない
@@ -93,24 +93,19 @@ impl NativeSession {
         loaded: Loaded,
         shown: Option<usize>,
     ) -> Result<(Finished, Option<String>), RuntimeError> {
-        let prepared = self.machine.prepare(loaded)?;
-        let mut argv = vec![0u64; prepared.slots];
-        let entrances = self.machine.entrances(
-            prepared.main,
-            prepared.root_result,
-            &mut argv,
-            prepared.counted,
-            shown,
-        );
+        let doors = self.machine.prepare(loaded)?;
+        let mut argv = vec![0u64; doors.argv as usize];
+        let entrances = doors.entrances(argv.as_mut_ptr(), shown);
         let (loads, config, host) = (
             self.machine.loads(),
             self.machine.config(),
             self.machine.host().clone(),
         );
-        // SAFETY: `loads`の`Image`の表はマシンのもので、呼び出しの間生きていて変わらず、どの`Str`も`String`から作る。
+        // SAFETY: `loads`の`Image`の表はマシンのmoduleのもので、呼び出しの間生きていて変わらず、どの`Str`もUTF-8の
+        // 文字列を指す。
         // どのslotも、このセッションの`extend`が`Session::attach`で書いた。`&mut self`なので、同じslotを使うrunは
         // 重ならない。どの`Door`も、`load`に渡した`Trusted`のプログラムからコンパイルした関数と、その種類の並びの
-        // thunkで、`prepare`と`load`が数と形を確かめた (`NativeMachine::run`と同じ)。`Trusted`の前提は作った側が約束し、
+        // thunkで、下ろしが数と形を確かめ、読み込みの根の`App`に書いた (`NativeMachine::run`と同じ)。`Trusted`の前提は作った側が約束し、
         // 前のrunが根に残した値をこのプログラムが書いたときの型のまま読むことは、`extend`の約束P2による。`argv`は
         // `main`と`root_result`の関数の引数と結果ごとにslotを持ち、少なくとも1語である。Cの行は`load`が`Linked::fits`で
         // 宣言と比べた`Linked`のもので、プロセスが終わるまで有効なコードを指す (`run`のK-5)。`entrances`のthunkと、コードが

@@ -13,7 +13,6 @@ use eml_lir::{
     At, Atom, BlockId, Call, EP_PROMPT, LirFn, Prim, Repr, Rhs, ScopeId, Stmt, StmtKind, Term,
     TermKind, VarId,
 };
-use eml_runtime::image::SiteRow;
 
 use super::apply::ClosureEntries;
 use super::consts::{Data, Datum};
@@ -23,6 +22,7 @@ use super::origin::{self, Points};
 use super::rows::{self, Lowering};
 use super::{Callees, Imports, kind};
 use crate::abi::clif;
+use crate::image::Site;
 use crate::mem;
 use crate::origins::{Called, PointKey, Role};
 
@@ -40,7 +40,7 @@ pub(super) fn lower<M: Module>(
     function: &LirFn,
     unwinds: &Unwinds,
     origins: bool,
-) -> (Vec<SiteRow>, Option<Vec<PointKey>>) {
+) -> (Vec<Site>, Option<Vec<PointKey>>) {
     let config = module.target_config();
     let mut fx = FnLower::new(
         b, module, symbols, data, closures, imports, callees, id, function, unwinds, origins,
@@ -119,7 +119,7 @@ pub(super) struct FnLower<'a, 'b, M: Module> {
     /// `ctx`の語。関数の最初の引数である。
     pub ctx: Value,
     /// 関数の位置の行。添字が`eml$raise`に渡す`site`である。巻き戻しの地点のうち、失敗を上げるものだけが行を持つ。
-    pub sites: Vec<SiteRow>,
+    pub sites: Vec<Site>,
     /// 下ろしている文か終端の出どころと、関数の出どころの点。
     pub(super) origin: Points,
     /// `VarId`ごとのCLIFの値。LIRは変数を1回だけ束縛する。

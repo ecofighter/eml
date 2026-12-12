@@ -10,7 +10,7 @@ use eml_lir::{BlockId, Prim, Repr, VarId};
 use eml_runtime::Kind;
 use eml_runtime::image::{
     CAUSE_EFFECTFUL, CAUSE_OVERFLOW, CAUSE_PANICS, CAUSE_PURE, CAUSE_ZERO, NO_FILE, RAISE_IO,
-    RAISE_PANIC, SiteRow, at_word,
+    RAISE_PANIC, at_word,
 };
 use eml_runtime::worker::COUNT_UNWOUND_FRAMES;
 
@@ -19,6 +19,7 @@ use super::audit::{Audit, Expect, Glue};
 use super::function::FnLower;
 use super::{apply, effects, names};
 use crate::abi::tail_signature;
+use crate::image::Site;
 use crate::mem;
 use crate::origins::{Called, Role};
 
@@ -174,12 +175,12 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
     /// (docs/spec/native.mdの「externの失敗」)。
     pub fn site(&mut self) -> u32 {
         let row = match self.origin.at().loc {
-            Some(at) => SiteRow {
+            Some(at) => Site {
                 file: at.file,
                 line: at.line.get(),
                 column: at.column,
             },
-            None => SiteRow {
+            None => Site {
                 file: NO_FILE,
                 line: 0,
                 column: 0,

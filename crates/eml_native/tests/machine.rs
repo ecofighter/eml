@@ -308,7 +308,9 @@ fn entry$main() -> unit {
     let mut others: Vec<String> = symbols
         .iter()
         .map(|s| s.name.clone())
-        .filter(|name| !name.starts_with("f:") && name != "eml$raise")
+        .filter(|name| {
+            !name.starts_with("f:") && !name.starts_with("eml$thunk$") && name != "eml$raise"
+        })
         .collect();
     others.sort();
     assert_eq!(others, expected);

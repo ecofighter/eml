@@ -17,6 +17,7 @@ mod evidence;
 mod ffi;
 mod ffi_abandon;
 mod gui;
+mod image;
 mod io;
 mod machine;
 mod origins;

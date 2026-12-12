@@ -108,9 +108,9 @@ main () =
 
 /// `Std.Async`を読み込むプログラムだけが、タスクの項が入る3つの関数のthunkを持つ。`load`はそれをプログラムの関数と
 /// 一緒に作り、種類の並びごとに1つである。`start_task`は`[i] -> [i]`、`resume_task`は`[ii] -> [i]`、`resume_io`は
-/// `[iii] -> [i]`の並びを持つ。
+/// `[iii] -> [i]`の並びを持つ。2つのプログラムはどちらも、根の項の入口`[] -> [i]`のthunkも持つ。
 #[test]
-fn the_door_thunks_are_made_only_for_a_program_with_std_async() {
+fn the_task_door_thunks_are_made_only_for_a_program_with_std_async() {
     let thunks = |program: &eml_lir::Trusted| {
         let mut machine = NativeMachine::new(&RunConfig::new(Clock::virtual_time()), host());
         machine
@@ -126,13 +126,18 @@ fn the_door_thunks_are_made_only_for_a_program_with_std_async() {
         names
     };
     let plain = eml_test_support::lir("main : Unit -> <IO> Unit\nmain () = println \"plain\"\n");
-    assert_eq!(thunks(&plain), Vec::<String>::new());
+    assert_eq!(thunks(&plain), ["eml$thunk$$i"]);
     let tasks = eml_test_support::lir(
         "import Async (Async)\n\nmain : Unit -> <IO, Async> Unit\nmain () = println \"tasks\"\n",
     );
     assert_eq!(
         thunks(&tasks),
-        ["eml$thunk$i$i", "eml$thunk$ii$i", "eml$thunk$iii$i"]
+        [
+            "eml$thunk$$i",
+            "eml$thunk$i$i",
+            "eml$thunk$ii$i",
+            "eml$thunk$iii$i"
+        ]
     );
 }
 

@@ -1,0 +1,14 @@
+---
+source: crates/eml_cli/tests/repl.rs
+expression: checked.render()
+input_file: crates/eml_cli/tests/repl/async/kept_compute.repl
+---
+> import Async (Async)
+> let c : Unit -> <IO, Panic, Async> Int = fn () -> Async.compute (fn () -> 40 + 2)
+> c ()
+42
+> let k : Int = 3
+> c ()
+42
+--- close ---
+no leaks

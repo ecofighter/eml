@@ -384,8 +384,8 @@ fn entries_are_imported_only_in_abi() {
             total(&sources, "Linkage::Import"),
             files_with(&sources, "Linkage::Import", false)
         ),
-        (1, vec!["abi.rs".to_string()]),
-        "Linkage::Import appears once, in abi.rs ({NATIVE})"
+        (2, vec!["abi.rs".to_string()]),
+        "Linkage::Import appears twice, in abi.rs: the imported functions and the ABI mark ({NATIVE})"
     );
 }
 
@@ -472,15 +472,23 @@ fn module_functions_take_names_symbol() {
                 linkages.push((source.path.clone(), linkage));
             }
         }
-        for name in ["declare_data", "declare_anonymous_function"] {
-            assert_eq!(
-                count(&code, name, true),
-                0,
-                "{} calls {name}: module data has no symbol and every module function has one ({NATIVE})",
+        // 記号を持つデータの物は、importのABIの印だけである
+        for arguments in call_arguments(&code, "declare_data(") {
+            assert!(
+                arguments.contains("Linkage::Import"),
+                "{} declares data with a symbol: module data has no symbol but the imported ABI mark ({NATIVE})",
                 source.path
             );
+            imports.push(source.path.clone());
         }
+        assert_eq!(
+            count(&code, "declare_anonymous_function", true),
+            0,
+            "{} calls declare_anonymous_function: every module function has a symbol ({NATIVE})",
+            source.path
+        );
     }
+    imports.dedup();
     assert_eq!(imports, ["abi.rs"], "imports are declared only in abi.rs");
     assert_eq!(
         defined,

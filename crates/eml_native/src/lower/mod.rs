@@ -1,7 +1,8 @@
 //! LIRをCLIFに下ろす。どの関数を定義するよりも前にプログラムのすべての関数と`apply`の補助の関数を宣言するので、本体は
 //! それらのどれも名指せる。エントリとクロージャのエントリは、データの物と同じく下ろしたコードが初めて名指すときに宣言し、
 //! クロージャのエントリは本体の後で定義する。
-//! PAPのアダプタはコードが名指さず、`Image.paps`だけが指すので、最後に宣言して定義する (docs/spec/native.mdの「関数の形」)。
+//! PAPのアダプタはコードが名指さず、`Image.paps`だけが指すので、関数の後に宣言して定義する (docs/spec/native.mdの「関数の形」)。
+//! 最後に読み込みの入る所のthunkを定義し、`App`と`Image`の表をmoduleのデータとして書く (docs/spec/native.mdの「`Image`」)。
 mod apply;
 mod audit;
 mod c;
@@ -15,6 +16,7 @@ pub mod names;
 mod origin;
 pub mod par;
 mod rc;
+mod root;
 pub mod rows;
 mod safepoint;
 mod unwind;
@@ -28,19 +30,20 @@ use cranelift_codegen::ir::{
     ExternalName, Function, GlobalValueData, Signature, UserExternalNameRef, UserFuncName,
 };
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
-use cranelift_module::{DataId, FuncId, Module, ModuleError};
-use eml_extern::{CHandleType, CSymbolError};
+use cranelift_module::{DataDescription, DataId, FuncId, Module, ModuleError};
+use eml_extern::{CHandleType, CSymbolError, ExternEffect};
 use eml_lir::{FnIdx, LirFn, Program, Repr, Trusted};
 use eml_runtime::Kind;
-use eml_runtime::image::SiteRow;
+use eml_runtime::image::NO_EFFECT;
 
 use self::apply::{ClosureEntries, ClosureEntry};
 use self::check::CDecl;
-pub(crate) use self::check::{DOORS, door_function};
 use self::consts::{Data, Datum};
 use self::names::Symbols;
 use crate::abi::{self, EntrySig, Import, SigWords, declare_import, tail_signature};
+use crate::image::{self, DoorLoad, FnLoad, Load, Readback, Site};
 use crate::origins::Table;
+use crate::thunk;
 
 pub struct Defined {
     pub id: FuncId,
@@ -48,7 +51,7 @@ pub struct Defined {
     /// コンパイルの前のCLIF。求められたときだけ残す。
     pub clif: Option<String>,
     /// 関数の位置の行 (`FnRow.sites`)。失敗を上げる文ごとに1つで、文の順である。
-    pub sites: Vec<SiteRow>,
+    pub sites: Vec<Site>,
     /// 出どころの点と行。表を求めた読み込みのプログラムの関数だけが持つ。
     pub origins: Option<Table>,
 }
@@ -65,8 +68,13 @@ pub struct Lowered {
     pub applies: Vec<(usize, Defined)>,
     /// PAPのアダプタ`eml$pap$<r>`と、その`r`。
     pub paps: Vec<(u32, Defined)>,
-    /// 新しく定義したデータの物。ローダーが書く読み込み時の値と、`keep`のバイトの物である。
-    pub data: Vec<(Datum, DataId)>,
+    /// 新しく定義したthunkと、その名前。読み込みの入る所のthunkである。
+    pub thunks: Vec<(String, Defined)>,
+    /// 読み込みの根の`App`。宣言していないので、ホストが名前のない読み取り専用の物として宣言して定義する。表と文字列の
+    /// 塊は`program`が定義した (docs/spec/native.mdの「`Image`」)。
+    pub root: DataDescription,
+    /// 根と表に書いた欄と、塊に置いた中身と、表の大きさ。debugビルドのJITのホストが、finalizeした根を読み戻して比べる。
+    pub readback: Readback,
 }
 
 /// 下ろしたコードが名指す、プログラムの関数でない関数。コードは名前と形だけで決まる。
@@ -193,6 +201,9 @@ pub struct State {
     /// 知っているCの関数の宣言とハンドルの型。名前で引く。
     c_functions: HashMap<String, CDecl>,
     c_handles: HashMap<String, CHandleType>,
+    /// どれかの読み込みが要したタスクの項と仕事の項の入る所。`start`、`resume`、`resume_io`、`job`の順で、足すだけで
+    /// ある。後の読み込みも、そのプログラムが要さなくてもこれを書く (docs/spec/native.mdの「`Image`」)。
+    doors: [Option<root::Door>; 4],
     /// 宣言の後で下ろしが失敗した。moduleが何を定義したかと`State`が食い違いうるので、`program`はもう受け付けない。
     poisoned: bool,
 }
@@ -229,6 +240,12 @@ impl State {
     /// `state`を使えなくする。ホストが、moduleのコードを使えなくする自分の失敗で呼ぶ (`program`の約束)。
     pub(crate) fn poison(&mut self) {
         self.poisoned = true;
+    }
+
+    /// `poison`で付けた印を外す。ホストは、自分の書く段の前に`poison`を呼び、書けたときだけこれを呼ぶ。下ろしの後の
+    /// panicでも`state`が使えなくなるためである (`program`の約束)。
+    pub(crate) fn unpoison(&mut self) {
+        self.poisoned = false;
     }
 
     /// `state`が使えないか。
@@ -362,7 +379,7 @@ impl From<Box<ModuleError>> for Failure {
 /// 関数の地点の表と出どころのダイジェストと点。補助の関数はどれも持たない。
 #[derive(Default)]
 struct Placed {
-    sites: Vec<SiteRow>,
+    sites: Vec<Site>,
     /// 比べるマシンだけが求める (docs/spec/lir.mdの「追記」)。
     origins: Option<u64>,
     /// 表を求めた読み込みだけが持つ。
@@ -644,7 +661,8 @@ fn lower_program<M: Module>(
     // どの関数の値もクロージャのエントリを持つので、エントリの待つ引数の数の最大が、関数の値の待ちうる数の最大である。
     // 下ろさなかったすでにある関数だけが名指すエントリは、前の追記が定義し、アダプタもそのとき足した
     let mut largest = 0;
-    for (closure, id) in closure_entries.declared() {
+    let declared = closure_entries.declared();
+    for &(closure, id) in &declared {
         let function = program.function(closure.function);
         let args = apply::arity(function, closure.captures as usize);
         largest = largest.max(args);
@@ -716,8 +734,103 @@ fn lower_program<M: Module>(
             paps.push((rest, defined));
         }
     }
+    // 入る所のthunkは、プログラムの関数と同じ定義の手順で、同じ1回のfinalizeで作る。種類の並びが同じ入る所は1つの
+    // thunkを使う (docs/spec/native.mdの「`Image`」)
+    let mut thunks = Vec::new();
+    let mut doors = [None; 6];
+    let mut settled = HashSet::new();
+    for (door, plan) in doors.iter_mut().zip(root::doors(program, definer.state)) {
+        let Some(plan) = plan else {
+            continue;
+        };
+        let symbols = &mut definer.state.symbols;
+        // 入る先は名前で宣言する。プログラムの関数ならすでに宣言してあり、前の読み込みだけが持つ関数なら、moduleがすでに
+        // 定義した宣言を返す
+        let code = symbols.declare(module, &plan.code, &plan.signature)?;
+        let id = symbols.declare(module, &plan.thunk, &thunk::signature(module))?;
+        if settled.insert(plan.thunk.clone()) && definer.state.lowers(&plan.thunk) {
+            ctx.func.name = UserFuncName::testcase(&plan.thunk);
+            thunk::build(
+                module,
+                &mut ctx.func,
+                &mut fctx,
+                &plan.params,
+                &plan.rets,
+                plan.unit,
+            );
+            if let Some(defined) = definer.settle(
+                module,
+                &mut ctx,
+                &plan.thunk,
+                &plan.thunk,
+                id,
+                Placed::default(),
+            )? {
+                thunks.push((plan.thunk.clone(), defined));
+            }
+        }
+        *door = Some(DoorLoad {
+            thunk: id,
+            code,
+            params: plan.words,
+        });
+    }
     let Definer { state, fresh, .. } = definer;
     let data = data.define(module, program, &|name| state.defined.contains(name))?;
+    let entries = code_rows(&closures, &paps, lowering.checked, state);
+    let (rows, c) = root::datum_rows(
+        module,
+        program,
+        &data,
+        state,
+        &imports,
+        &declared.iter().copied().collect(),
+    )?;
+    // 静的なクロージャの値の物を関数ごとに1回で引けるように、先に表にする
+    let values: HashMap<FnIdx, DataId> = data
+        .iter()
+        .filter_map(|(datum, id)| match datum {
+            Datum::Fn(function) => Some((*function, *id)),
+            _ => None,
+        })
+        .collect();
+    let entry = program.function(program.entry);
+    let main = program.root.map_or(entry, |root| program.function(root));
+    let number =
+        |effect: ExternEffect| state.effect(effect.row().name).map_or(NO_EFFECT, u32::from);
+    let load = Load {
+        mark: abi::declare_mark(module)?,
+        functions: program
+            .functions
+            .iter()
+            .zip(&functions)
+            .enumerate()
+            .filter_map(|(index, (function, defined))| {
+                let defined = defined.as_ref()?;
+                Some(FnLoad {
+                    name: &function.name,
+                    code: defined.id,
+                    size: defined.size,
+                    sites: &defined.sites,
+                    value: values.get(&FnIdx(index as u32)).copied(),
+                })
+            })
+            .collect(),
+        files: &program.files,
+        data: rows,
+        paps: paps
+            .iter()
+            .map(|(rest, defined)| (*rest, defined.id))
+            .collect(),
+        entries,
+        c,
+        panic_effect: number(ExternEffect::Panic),
+        io_effect: number(ExternEffect::Io),
+        doors,
+        result_rc: u32::from(root::counted(entry)),
+        argv: root::words(main).max(root::words(entry)),
+    };
+    let emitted = image::emit(module, &mut state.symbols, &load)?;
     state.defined.extend(fresh);
     state
         .defined
@@ -730,8 +843,72 @@ fn lower_program<M: Module>(
         closures,
         applies,
         paps,
-        data,
+        thunks,
+        root: emitted.root,
+        readback: emitted.readback,
     })
+}
+
+/// 検査モードの`Image.entries`の行。新しく定義した関数の値のエントリと、PAPのアダプタである。`rest`個の引数を待つ
+/// アダプタは`rest`個の引数の一様な署名を持ち、`sig_word`はその語を`rest`と書くので、鍵は要らない。どの読み込みの
+/// 行も、`state`の同じ表から語を取る。
+fn code_rows(
+    closures: &[(ClosureEntry, u16, Option<EntrySig>, Defined)],
+    paps: &[(u32, Defined)],
+    checked: bool,
+    state: &mut State,
+) -> Vec<(FuncId, u64)> {
+    if !checked {
+        return Vec::new();
+    }
+    let closures = closures.iter().map(|(_, _, sig, defined)| {
+        let sig = sig
+            .as_ref()
+            .expect("the checked lowering signs every entry");
+        (defined.id, state.words.word(sig))
+    });
+    let mut entries: Vec<(FuncId, u64)> = closures.collect();
+    entries.extend(
+        paps.iter()
+            .map(|(rest, defined)| (defined.id, u64::from(*rest))),
+    );
+    entries
+}
+
+/// 種類の並び`params -> rets`のthunk。まだなければ定義し、定義したものを返す。ホストが、読み込みの入る所のほかに
+/// 要るthunkをここで作る。`program`と同じ`state`の定義した名前を通すので、同じ名前を2度定義しない。約束は`program`と
+/// 同じで、失敗とpanicは`state`を使えなくする。ホストは、成功の後でmoduleをfinalizeする (docs/spec/lir.mdの「追記」)。
+pub fn thunk<M: Module>(
+    module: &mut M,
+    state: &mut State,
+    params: &[Kind],
+    rets: &[Kind],
+) -> Result<(FuncId, Option<Defined>), Failure> {
+    if state.poisoned {
+        return Err(Failure::Poisoned);
+    }
+    state.poisoned = true;
+    let name = names::thunk(params, rets);
+    let id = state
+        .symbols
+        .declare(module, &name, &thunk::signature(module))?;
+    let mut defined = None;
+    if !state.defined.contains(&name) {
+        let mut ctx = module.make_context();
+        let mut fctx = FunctionBuilderContext::new();
+        ctx.func.name = UserFuncName::testcase(&name);
+        thunk::build(module, &mut ctx.func, &mut fctx, params, rets, false);
+        let mut definer = Definer {
+            state,
+            keep_clif: false,
+            fresh: Vec::new(),
+        };
+        defined = definer.settle(module, &mut ctx, &name, &name, id, Placed::default())?;
+        let fresh = definer.fresh;
+        state.defined.extend(fresh);
+    }
+    state.poisoned = false;
+    Ok((id, defined))
 }
 
 /// `func`のCLIFの文。moduleが定義する関数とデータの物を名前で書き、importを記号で書く。moduleの中の番号は宣言の順で

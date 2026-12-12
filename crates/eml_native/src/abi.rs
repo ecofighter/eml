@@ -5,13 +5,15 @@ use cranelift_codegen::ir::{AbiParam, Signature, types};
 use cranelift_codegen::isa::{CallConv, OwnedTargetIsa};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_jit::{ArenaMemoryProvider, JITBuilder};
-use cranelift_module::{FuncId, FuncOrDataId, Linkage, Module, ModuleError, default_libcall_names};
-use eml_extern::CFunction;
+use cranelift_module::{
+    DataId, FuncId, FuncOrDataId, Linkage, Module, ModuleError, default_libcall_names,
+};
+use eml_extern::{CFunction, CSignature};
 use eml_lir::{LirFn, OpRet, Program};
 use eml_runtime::{Entry, Kind};
 
 use crate::bridge::c_signature;
-use crate::lower;
+use crate::lower::{self, names};
 
 /// Craneliftのmoduleの誤り。大きいので箱に入れて返す。
 pub type Built<T> = Result<T, Box<ModuleError>>;
@@ -179,6 +181,9 @@ pub enum Import<'a> {
     /// Cの記号。シグネチャは、その記号を初めて宣言したときのものである。呼び出しはそれぞれ、呼ぶ宣言のシグネチャで
     /// 取り込む (`c_signature_of`)。
     C(&'a str, Signature),
+    /// 橋渡しの関数`eml$bridge$..`。JITのホストは橋渡しをmoduleに置かず、プロセスの表のものを記号で引く
+    /// (docs/spec/native.mdの「橋渡しの関数」)。
+    Bridge(&'a CSignature),
 }
 
 /// importを宣言する。importのリンケージを書くのはここだけである。Cの記号はmoduleに1度だけ宣言し、同じ記号の2度目
@@ -187,15 +192,23 @@ pub enum Import<'a> {
 pub fn declare_import<M: Module>(module: &mut M, import: Import<'_>) -> Built<FuncId> {
     let call_conv = module.isa().default_call_conv();
     let (name, sig) = match import {
-        Import::Entry(entry) => (entry.symbol, entry_signature(entry, call_conv)),
+        Import::Entry(entry) => (entry.symbol.to_string(), entry_signature(entry, call_conv)),
         Import::C(symbol, signature) => {
             if let Some(FuncOrDataId::Func(id)) = module.get_name(symbol) {
                 return Ok(id);
             }
-            (symbol, signature)
+            (symbol.to_string(), signature)
         }
+        Import::Bridge(signature) => (names::bridge(signature), crate::bridge::signature(module)),
     };
-    Ok(module.declare_function(name, Linkage::Import, &sig)?)
+    Ok(module.declare_function(&name, Linkage::Import, &sig)?)
+}
+
+/// ABIの印`eml_abi_<ID>`をimportのデータとして宣言する。`App.abi`がその番地を持つ。JITのホストは自分の
+/// `eml_runtime::abi::MARK`で答え、組んだアプリではリンクが実行系のライブラリの印に結ぶ (docs/spec/native.mdの
+/// 「ABIの識別子」)。
+pub fn declare_mark<M: Module>(module: &mut M) -> Built<DataId> {
+    Ok(module.declare_data(eml_runtime::abi::SYMBOL, Linkage::Import, false, false)?)
 }
 
 /// Cの関数`function`を呼ぶシグネチャ。`bridge::c_signature`が、宣言の`c_signature()`から対象のCの既定の

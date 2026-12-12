@@ -1,5 +1,6 @@
-//! JITのホスト。`NativeMachine`は、JITのmodule 1つと、そのコードとデータの領域と、ネイティブの実行系が読む`Image`の表を
-//! 持つ (docs/spec/native.md の「関数の形」、docs/spec/native.md の「`Image`」)。
+//! JITのホスト。`NativeMachine`は、JITのmodule 1つと、そのコードとデータの領域と、読み込みごとの根の`App`を持つ。
+//! `App`と`Image`の表は下ろしがmoduleのデータとして書き、ホストは根を定義してfinalizeする (docs/spec/native.mdの
+//! 「関数の形」、docs/spec/native.mdの「`Image`」)。
 #![allow(unsafe_code)]
 
 use std::collections::HashMap;
@@ -7,28 +8,23 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use cranelift_jit::JITModule;
-use cranelift_module::{FuncId, Module, ModuleError};
-use eml_cabi::{Bridge, CCall, Dtor, Linked};
-use eml_extern::{CFunction, CRet, CSignature, Extern, ExternEffect, ExternRef};
-use eml_lir::{Program, Repr, Rhs, StmtKind, Trusted};
-use eml_runtime::image::{
-    CRow, CodeRow, DATUM_BIG_INT, DATUM_C, DATUM_EFFECT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT,
-    DATUM_FN, DATUM_MASK, DATUM_SIG, DATUM_STRING, DatumRow, Door, DoorRow, Doors, Entrances,
-    FnRow, Image, MaskRow, NO_EFFECT, Options, PapRow, SiteRow, Slice, Str, c_param_class,
-    c_ret_class,
-};
+use cranelift_module::{Module, ModuleError};
+use eml_cabi::{Bridge, Dtor, Linked};
+use eml_extern::{CFunction, CRet, CSignature};
+use eml_lir::{Program, Repr, Trusted};
+use eml_runtime::image::{App, Door, Doors, Entrances, Image, Options};
 use eml_runtime::loads::Loads;
 use eml_runtime::mode::{Checked, Engine, Fast};
 use eml_runtime::session::Session;
 use eml_runtime::{Finished, HostRef, Kind, RunConfig, RunFault, RuntimeError, Seat, Thunk};
 
-use crate::abi::{EntrySig, SigWords, jit_builder};
+use crate::abi::jit_builder;
 use crate::bridges;
-use crate::lower::consts::Datum;
+use crate::image::Value;
 use crate::lower::{self, names};
 use crate::mem::IoDriver;
 use crate::origins::{Builder, Origins};
-use crate::thunk::{self, define_job_thunk, define_thunk};
+use crate::walk;
 
 /// マシンが定義した関数かthunkと、そのコードの範囲`[address, address + size)`。
 #[derive(Debug, Clone)]
@@ -38,11 +34,12 @@ pub struct Symbol {
     pub size: u32,
 }
 
-/// `load`の結果。実行の入口と始めの関数の`Program.functions`での添字と、返したマシンの印を隠して持つので、`run`は
-/// ほかのマシンの`Loaded`を断る (docs/spec/native.mdの「関数の形」)。
+/// `load`の結果。読み込みの番号と、実行の入口と始めの関数の記録の添字と、返したマシンの印を隠して持つので、`run`はほかの
+/// マシンの`Loaded`を断る (docs/spec/native.mdの「関数の形」)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Loaded {
     machine: u64,
+    load: u32,
     entry: u32,
     root: Option<u32>,
 }
@@ -211,173 +208,6 @@ struct Function {
     code: *const u8,
 }
 
-/// 読み込み1つが新しく作った値のslot1つと、その行の中身。
-struct Slot {
-    datum: Datum,
-    slot: *mut u64,
-    kind: u32,
-    bits: u64,
-    /// 関数の値のエントリのコード。ほかの値ではnullである。
-    code: *const u8,
-    /// slotがこの読み込みの関数の行の静的なクロージャなら、その行の添字。
-    row: Option<usize>,
-    /// マスクの項目。マシンのエフェクトの番号の順である。
-    items: Vec<MaskRow>,
-}
-
-/// 読み込み1つが新しく定義したものから作る`Image`の部品。
-struct Parts {
-    /// 新しく定義した関数の名前、コード、大きさ、位置の行。
-    functions: Vec<(String, *const u8, u32, Vec<SiteRow>)>,
-    /// このプログラムの位置のファイル。新しい関数の位置の行は、このプログラムが下ろしたので、この表を引く。
-    files: Vec<String>,
-    data: Vec<Slot>,
-    paps: Vec<PapRow>,
-    /// 新しく定義したクロージャのエントリのコードと署名。検査モードでだけ`Some`である。
-    entries: Option<Vec<(*const u8, EntrySig)>>,
-    /// この読み込みが`c:`のslotを定義する`blocking`のCの関数の宣言と、つないだ呼び出しと、結果がハンドルならその型の
-    /// dtor。slotの順で、`DATUM_C`の行の`bits`がその添字である。
-    c: Vec<(CFunction, CCall, Option<Dtor>)>,
-    /// `Prelude.Panic`と`Prelude.IO`のマシンの番号か`NO_EFFECT`。
-    raise_effects: (u32, u32),
-}
-
-/// 読み込み1つの表。`image`は`files`、`rows`、`data`、`masks`、`paps`、`c_rows`と、各関数の位置の行と各値の文字列と各Cの
-/// 関数の名前と類の番号の中を指す。どれも`new`の後で変わらず、`Vec`を動かしてもその要素は動かない。`data`のslotは
-/// moduleのデータの物を指す。
-struct Tables {
-    _sites: Vec<Vec<SiteRow>>,
-    _names: Vec<String>,
-    _files: Vec<String>,
-    _file_rows: Vec<Str>,
-    _rows: Vec<FnRow>,
-    _data: Vec<Datum>,
-    _datum_rows: Vec<DatumRow>,
-    _masks: Vec<Vec<MaskRow>>,
-    _paps: Vec<PapRow>,
-    _entries: Vec<CodeRow>,
-    /// `c_rows`が指す、Cの関数の名前と引数の類の番号。
-    _c_parts: Vec<(String, Vec<u8>)>,
-    _c_rows: Vec<CRow>,
-    image: Image,
-}
-
-impl Tables {
-    /// `words`はマシンの署名の語の表で、`Image.entries`の行と、どの読み込みの`w:`のslotも同じ表から語を取る。
-    fn new(parts: Parts, words: &mut SigWords) -> Tables {
-        let Parts {
-            functions,
-            files,
-            data,
-            paps,
-            entries,
-            c,
-            raise_effects,
-        } = parts;
-        let entries: Vec<CodeRow> = match &entries {
-            // `rest`個の引数を待つPAPのアダプタは`rest`個の引数の一様な署名を持ち、`sig_word`はその語を`rest`と書くので、
-            // 鍵は要らない
-            Some(closures) => closures
-                .iter()
-                .map(|(code, sig)| CodeRow {
-                    code: *code,
-                    sig: words.word(sig),
-                })
-                .chain(paps.iter().map(|pap| CodeRow {
-                    code: pap.code,
-                    sig: u64::from(pap.rest),
-                }))
-                .collect(),
-            None => Vec::new(),
-        };
-
-        let c_parts: Vec<(String, Vec<u8>)> = c
-            .iter()
-            .map(|(function, ..)| {
-                let classes = function.params.iter().map(|&param| c_param_class(param));
-                (function.name.clone(), classes.collect())
-            })
-            .collect();
-        let c_rows: Vec<CRow> = c
-            .iter()
-            .zip(&c_parts)
-            .map(|((function, call, dtor), (name, classes))| CRow {
-                name: Str::new(name),
-                params: Slice::new(classes),
-                ret: c_ret_class(function.ret),
-                call: *call,
-                dtor: *dtor,
-            })
-            .collect();
-        let file_rows: Vec<Str> = files.iter().map(|file| Str::new(file)).collect();
-        let (names, sites): (Vec<String>, Vec<Vec<SiteRow>>) = functions
-            .iter()
-            .map(|(name, _, _, sites)| (name.clone(), sites.clone()))
-            .unzip();
-        let mut rows: Vec<FnRow> = functions
-            .iter()
-            .zip(&names)
-            .zip(&sites)
-            .map(|((&(_, code, size, _), name), sites)| FnRow {
-                name: Str::new(name),
-                code,
-                size,
-                sites: Slice::new(sites),
-                value: std::ptr::null_mut(),
-            })
-            .collect();
-        let mut masks = Vec::with_capacity(data.len());
-        let mut kept = Vec::with_capacity(data.len());
-        let mut datum_rows = Vec::with_capacity(data.len());
-        for slot in data {
-            if let Some(row) = slot.row {
-                rows[row].value = slot.slot;
-            }
-            masks.push(slot.items);
-            kept.push((slot.datum, slot.kind, slot.bits, slot.code, slot.slot));
-        }
-        for ((datum, kind, bits, code, slot), items) in kept.iter().zip(&masks) {
-            let text = match datum {
-                Datum::String(text) => text.as_str(),
-                _ => "",
-            };
-            datum_rows.push(DatumRow {
-                kind: *kind,
-                bits: *bits,
-                text: Str::new(text),
-                code: *code,
-                slot: *slot,
-                items: Slice::new(items),
-            });
-        }
-        let image = Image {
-            functions: Slice::new(&rows),
-            files: Slice::new(&file_rows),
-            data: Slice::new(&datum_rows),
-            paps: Slice::new(&paps),
-            entries: Slice::new(&entries),
-            c: Slice::new(&c_rows),
-            panic_effect: raise_effects.0,
-            io_effect: raise_effects.1,
-        };
-        Tables {
-            _sites: sites,
-            _names: names,
-            _files: files,
-            _file_rows: file_rows,
-            _rows: rows,
-            _data: kept.into_iter().map(|(datum, ..)| datum).collect(),
-            _datum_rows: datum_rows,
-            _masks: masks,
-            _paps: paps,
-            _entries: entries,
-            _c_parts: c_parts,
-            _c_rows: c_rows,
-            image,
-        }
-    }
-}
-
 /// マシンが知っているCの関数1つ。つないだ呼ぶ先と、結果のハンドルの型のdtorの番地は、後の追記が比べる。宣言は
 /// `lower::program`が`State`で比べる。橋渡しは比べない。署名ごとにプロセスに1つで、宣言が同じなら同じものである
 /// (docs/spec/native.mdの「橋渡しの関数」)。
@@ -468,22 +298,15 @@ pub struct NativeMachine {
     /// 関数の記録。名前ごとに1つで、追記はすでにある名前の添字を変えない。`Loaded`はこの添字を持つ。
     functions: Vec<Function>,
     by_name: HashMap<String, u32>,
-    /// マシンが定義した記号と、そのコードかデータの物の番地。
-    addresses: HashMap<String, usize>,
     /// 知っているCの関数とハンドルの型。名前で引く。
     c_functions: HashMap<String, KnownC>,
     c_handles: HashMap<String, KnownHandle>,
     /// Cの関数の呼ぶ先とdtorの記号の番地。moduleの外の記号を引く関数がこれを読み、追記が新しい名前を足す。
     c_symbols: Arc<Mutex<HashMap<String, usize>>>,
-    /// 読み込みごとの表。足すだけで、動かさず変えない。
-    tables: Vec<Tables>,
-    /// runが読む読み込みの列。`tables`の`Image`を持つ。
+    /// 読み込みごとの根の`App`。moduleのデータの物で、領域とともにマシンが終わるまで動かず変わらない。足すだけである。
+    apps: Vec<*const App>,
+    /// runが読む読み込みの列。`apps`の`Image`を写して持つ。
     loads: Loads,
-    thunks: HashMap<(Vec<Kind>, Vec<Kind>), Thunk>,
-    /// タスクの項が入る所。`DOORS`の順で、その関数を持つプログラムを初めて読み込んだときに作る。
-    doors: [Option<Door>; 3],
-    /// 取られた`par`の右の子が入る所。`par`か`compute`の仕事を持つプログラムを初めて読み込んだときに作る。
-    job: Option<Door>,
     clif: HashMap<String, String>,
     symbols: Vec<Symbol>,
     /// 下ろしの呼び出しをまたいで残るもの。moduleとともに、追記をまたいで持つ。
@@ -529,15 +352,11 @@ impl NativeMachine {
             module: None,
             functions: Vec::new(),
             by_name: HashMap::new(),
-            addresses: HashMap::new(),
             c_functions: HashMap::new(),
             c_handles: HashMap::new(),
             c_symbols: Arc::default(),
-            tables: Vec::new(),
+            apps: Vec::new(),
             loads: Loads::new(),
-            thunks: HashMap::new(),
-            doors: [None; 3],
-            job: None,
             clif: HashMap::new(),
             symbols: Vec::new(),
             state: lower::State::default(),
@@ -620,9 +439,12 @@ impl NativeMachine {
         // 下ろしは上と同じ確かめをもう一度する。確かめの後の失敗では、下ろしが`State`を使えなくする
         let lowered =
             lower::program(module, program, &mut self.state, lowering).map_err(load_error)?;
+        // 書く段の途中のpanic (debugビルドの読み戻しを含む) でも`State`が使えなくなるように、先に印を付け、書けたときだけ
+        // 外す
+        self.state.poison();
         let written = self.write(program, linked, &bridges, lowered);
-        if written.is_err() {
-            self.state.poison();
+        if written.is_ok() {
+            self.state.unpoison();
         }
         written
     }
@@ -694,38 +516,19 @@ impl NativeMachine {
         bridges: &[Option<Bridge>],
         lowered: lower::Lowered,
     ) -> Result<(Loaded, Option<Origins>), LoadError> {
-        let checked = self.checked();
         // `fits`が成り立ったので、`Linked`の約束により、どの呼ぶ先もそのCの関数の宣言の記号を解決した関数で、どのdtorも
-        // そのハンドルの型の宣言のdtorである。知っている名前は`compare_c`と下ろしが同じ値と確かめた。生成したコードは、
-        // それらを記号の名前でだけ名指す (docs/spec/native.md の「Cの関数の呼び出し」)
+        // そのハンドルの型の宣言のdtorである。知っている名前は`compare_c`と下ろしが同じ値と確かめた。生成したコードと
+        // `Image.c`の行は、それらを記号の名前でだけ名指す (docs/spec/native.mdの「Cの関数の呼び出し」)
         let fresh_c: Vec<bool> = program
             .c_functions
             .iter()
             .map(|function| !self.c_functions.contains_key(&function.name))
             .collect();
-        // 下ろしが`Door`の形を確かめた
-        let doors = lower::DOORS.map(|entry| lower::door_function(program, entry));
-        // `Door`のthunkはプログラムの関数と同じ1回のfinalizeで作る。種類の並びが同じ`Door`は1つのthunkを使う
-        let mut door_kinds: Vec<(Vec<Kind>, Vec<Kind>)> = Vec::new();
-        for (slot, door) in self.doors.iter().zip(&doors) {
-            if let (None, Some((index, _))) = (slot, door) {
-                let function = &program.functions[*index];
-                let kinds = (lower::params(function), lower::rets(function));
-                if !self.thunks.contains_key(&kinds) && !door_kinds.contains(&kinds) {
-                    door_kinds.push(kinds);
-                }
-            }
-        }
-        // 仕事の項は、`par`の右の子と`compute`の仕事の閉包に入る (docs/spec/native.mdの「`Image`」)
-        let jobs = self.job.is_none() && (program.forks() || submits_jobs(program));
-        let module = self
-            .module
-            .as_mut()
-            .expect("the module is made before writing");
-        let declared = self.state.symbols_mut();
         // Cの記号は、下ろしが`eml_extern::c_symbol`の規則で確かめた後で表に足す。表はエントリの表より先に引くので、
         // 規則が`eml_`で始まる記号を断ることで、Cの記号がエントリを隠すことはない。記号はプログラムに1つの名前空間で、
-        // `c_addresses`が、どの記号も1つのアドレスに解決したことを確かめてある
+        // `c_addresses`が、どの記号も1つのアドレスに解決したことを確かめてある。橋渡しはmoduleのimportで、ここで
+        // プロセスの表のものに結ぶ。cranelift-jitは解決できないimportでpanicするので、finalizeより前に足す
+        // (docs/spec/native.mdの「橋渡しの関数」)
         {
             let mut symbols = self
                 .c_symbols
@@ -734,53 +537,22 @@ impl NativeMachine {
             for (symbol, address) in c_addresses(program, linked).unwrap_or_default() {
                 symbols.entry(symbol).or_insert(address);
             }
-        }
-        let defined = (|| {
-            let thunks = door_kinds
-                .iter()
-                .map(|(params, rets)| {
-                    let name = names::thunk(params, rets);
-                    let id = declare_thunk(module, declared, &name)?;
-                    let size = define_thunk(module, id, params, rets)?;
-                    Ok((name, (id, size)))
-                })
-                .collect::<Result<Vec<_>, lower::Failure>>()?;
-            let job = match jobs {
-                true => {
-                    let id = declare_thunk(module, declared, names::JOB_THUNK)?;
-                    Some((id, define_job_thunk(module, id)?))
+            for (function, bridge) in program.c_functions.iter().zip(bridges) {
+                if let Some(bridge) = bridge {
+                    let name = names::bridge(&function.c_signature());
+                    symbols.entry(name).or_insert(*bridge as usize);
                 }
-                false => None,
-            };
-            module.finalize_definitions().map_err(Box::new)?;
-            Ok((thunks, job))
-        })();
-        let (thunks, job) = defined.map_err(load_error)?;
+            }
+        }
         let module = self
             .module
-            .as_ref()
+            .as_mut()
             .expect("the module is made before writing");
-        for ((params, rets), (name, (id, size))) in door_kinds.into_iter().zip(thunks) {
-            let address = module.get_finalized_function(id);
-            self.symbols.push(Symbol {
-                name,
-                address,
-                size,
-            });
-            // SAFETY: `define_thunk`が定義し、moduleはfinalizeしてある
-            self.thunks
-                .insert((params, rets), unsafe { thunk_at(address) });
-        }
-        let job = job.map(|(id, size)| {
-            let address = module.get_finalized_function(id);
-            self.symbols.push(Symbol {
-                name: names::JOB_THUNK.to_string(),
-                address,
-                size,
-            });
-            // SAFETY: `define_job_thunk`が定義し、moduleはfinalizeしてある
-            unsafe { thunk_at(address) }
-        });
+        let root = self.state.symbols_mut().anonymous(module, false);
+        module
+            .define_data(root, &lowered.root)
+            .map_err(module_error)?;
+        module.finalize_definitions().map_err(module_error)?;
         // 新しく定義した記号。名前、`clif`の鍵、CLIF、番地、大きさである
         let mut new: Vec<(String, String, Option<String>, *const u8, u32)> = Vec::new();
         if let Some(raise) = lowered.raise {
@@ -788,13 +560,8 @@ impl NativeMachine {
             let address = module.get_finalized_function(raise.id);
             new.push((name.clone(), name, raise.clif, address, raise.size));
         }
-        // プログラムの関数の`FnIdx`ごとの、この読み込みの関数の行の添字。すでにある関数は行を持たない
-        let mut fn_rows: Vec<Option<usize>> = vec![None; program.functions.len()];
-        let mut functions = Vec::new();
         let mut origins = self.config.origins.then(|| Builder::new(program));
-        for (index, (function, lowered)) in
-            program.functions.iter().zip(lowered.functions).enumerate()
-        {
+        for (function, lowered) in program.functions.iter().zip(lowered.functions) {
             let Some(defined) = lowered else {
                 continue;
             };
@@ -822,15 +589,9 @@ impl NativeMachine {
                 counted: matches!(&function.rets[..], [(repr, _)] if repr.is_rc()),
                 code,
             });
-            fn_rows[index] = Some(functions.len());
-            functions.push((function.name.clone(), code, defined.size, defined.sites));
         }
-        let mut entries = Vec::new();
-        for (closure, _, sig, defined) in lowered.closures {
+        for (closure, _, _, defined) in lowered.closures {
             let code = module.get_finalized_function(defined.id);
-            if let Some(sig) = sig {
-                entries.push((code, sig));
-            }
             let name =
                 names::closure_entry(closure.captures, &program.function(closure.function).name);
             new.push((name.clone(), name, defined.clif, code, defined.size));
@@ -840,26 +601,17 @@ impl NativeMachine {
             let address = module.get_finalized_function(defined.id);
             new.push((name.clone(), name, defined.clif, address, defined.size));
         }
-        let mut paps = Vec::with_capacity(lowered.paps.len());
         for (rest, defined) in lowered.paps {
             let code = module.get_finalized_function(defined.id);
             let name = names::pap(rest);
             new.push((name.clone(), name, defined.clif, code, defined.size));
-            paps.push(PapRow { rest, code });
         }
-        // どの値のslotも、moduleが定義した8バイトの書けるデータの物で、領域とともにマシンが終わるまで生きる。`keep`の
-        // バイトの物はslotを持たないが、その記号も定義した名前に入れ、後の追記が定義し直さないようにする
-        let mut data: Vec<(Datum, *mut u64)> = Vec::new();
-        for (datum, id) in lowered.data {
-            let (slot, _) = module.get_finalized_data(id);
-            if datum.loaded() {
-                data.push((datum, slot.cast_mut().cast::<u64>()));
-            } else {
-                self.addresses.insert(datum.name(program), slot.addr());
-            }
+        // thunkは最後に足す。プロファイラは記号を定義の順に読み、thunkはどの読み込みでも関数の後に来る
+        for (name, defined) in lowered.thunks {
+            let address = module.get_finalized_function(defined.id);
+            new.push((name.clone(), name, defined.clif, address, defined.size));
         }
         for (name, key, clif, address, size) in new {
-            self.addresses.insert(name.clone(), address.addr());
             if let Some(clif) = clif {
                 self.clif.insert(key, clif);
             }
@@ -869,43 +621,22 @@ impl NativeMachine {
                 size,
             });
         }
-        // この読み込みが`c:`のslotを定義するCの関数は、この読み込みの`Image.c`の行を持ち、slotの`bits`はその添字である
-        let mut c = Vec::new();
-        let slots: Vec<Slot> = data
-            .into_iter()
-            .map(|(datum, slot)| {
-                self.addresses.insert(datum.name(program), slot.addr());
-                if let Datum::C(id) = datum {
-                    let index = id.0 as usize;
-                    let call = CCall {
-                        bridge: bridges[index].expect("a `c:` slot is a blocking function's"),
-                        callee: linked.callees()[index],
-                    };
-                    let dtor = c_dtor(program, linked, index);
-                    c.push((program.c_functions[index].clone(), call, dtor));
+        // 根はmoduleの読み取り専用の物で、`App`の配置で`image::emit`が書いた (docs/spec/native.mdの「`Image`」)
+        let app = module.get_finalized_data(root).0.cast::<App>();
+        if cfg!(debug_assertions) {
+            let address = |value: Value| match value {
+                Value::Scalar(bits) => bits,
+                Value::Function(id) => module.get_address(&id.into()).addr() as u64,
+                Value::Data(id, addend) => {
+                    let base = module.get_address(&id.into()).addr();
+                    base.wrapping_add_signed(addend as isize) as u64
                 }
-                self.slot(program, datum, slot, &fn_rows, c.len())
-            })
-            .collect();
-        let machine_number = |effect: ExternEffect| {
-            self.state
-                .effect(effect.row().name)
-                .map_or(NO_EFFECT, u32::from)
-        };
-        let raise_effects = (
-            machine_number(ExternEffect::Panic),
-            machine_number(ExternEffect::Io),
-        );
-        let parts = Parts {
-            functions,
-            files: program.files.clone(),
-            data: slots,
-            paps,
-            entries: checked.then_some(entries),
-            c,
-            raise_effects,
-        };
-        let tables = Tables::new(parts, self.state.words());
+                Value::Null => 0,
+            };
+            // SAFETY: `app`は、`emit`が`readback`とともに書いた根で、moduleは定義してfinalizeしてあり、マシンが終わるまで
+            // 領域を返さない
+            unsafe { walk::walk(app, &lowered.readback, address) };
+        }
         for (index, function) in program.c_functions.iter().enumerate() {
             if !fresh_c[index] {
                 continue;
@@ -925,105 +656,20 @@ impl NativeMachine {
                     dtor: dtor.map(|dtor| dtor as usize),
                 });
         }
-        self.tables.push(tables);
-        let image = &self.tables.last().expect("the tables are pushed").image;
-        // SAFETY: `image`の表は`self.tables`のもので、マシンが終わるまで動かず変わらない。`loads`もマシンとともに終わる。
-        // どの`Str`も`String`から作る
-        unsafe { self.loads.push(image) };
-        // `job`の`Door`の`code`は`eml$apply$1`で、最初の追記が定義し、マシンが終わるまである。`par`の右の子も`compute`の
-        // 仕事も、`()`を1つ待つ閉包である
-        if let Some(thunk) = job {
-            self.job = Some(Door {
-                thunk,
-                code: std::ptr::with_exposed_provenance(self.addresses[&names::apply(1)]),
-                params: 1,
-            });
-        }
-        // `Door`の`code`は、`DOORS`の関数をコンパイルしたもので、そのthunkは上で作った、関数の種類の並びのものである
-        for (slot, door) in self.doors.iter_mut().zip(doors) {
-            if let (None, Some((index, _))) = (&slot, door) {
-                let function =
-                    &self.functions[self.by_name[&program.functions[index].name] as usize];
-                *slot = Some(Door {
-                    thunk: self.thunks[&(function.params.clone(), function.rets.clone())],
-                    code: function.code,
-                    params: function.params.len() as u32,
-                });
-            }
-        }
-        let index = |function: eml_lir::FnIdx| self.by_name[&program.function(function).name];
+        // SAFETY: `app`の表と塊は、この読み込みが`emit`で定義したmoduleの読み取り専用の物で、マシンが終わるまで動かず
+        // 変わらない。`loads`もマシンとともに終わる。どの`Str`も、`emit`がUTF-8の文字列の中身を塊に置いたものを指す
+        unsafe { self.loads.push(&(*app).image) };
+        self.apps.push(app);
         let loaded = Loaded {
             machine: self.id,
-            entry: index(program.entry),
-            root: program.root.map(index),
+            load: u32::try_from(self.apps.len() - 1)
+                .expect("a machine loads fewer than 2^32 times"),
+            entry: self.by_name[&program.function(program.entry).name],
+            root: program
+                .root
+                .map(|root| self.by_name[&program.function(root).name]),
         };
         Ok((loaded, origins.map(Builder::finish)))
-    }
-
-    /// この読み込みが新しく作った値`datum`のslotの行。`fn_rows`は、プログラムの関数ごとの、この読み込みの行の添字である。
-    /// `c_rows`は、ここまでにこの読み込みの`Image.c`に足した行の数で、`DATUM_C`の値の行はその最後の行を指す。
-    fn slot(
-        &mut self,
-        program: &Program,
-        datum: Datum,
-        slot: *mut u64,
-        fn_rows: &[Option<usize>],
-        c_rows: usize,
-    ) -> Slot {
-        let number = |effect: u32| {
-            self.state
-                .effect(&program.effects[effect as usize].name)
-                .expect("the lowering numbers every effect of the program")
-        };
-        let mut row = Slot {
-            datum: Datum::EmptyMutArray,
-            slot,
-            kind: DATUM_EMPTY_MUT_ARRAY,
-            bits: 0,
-            code: std::ptr::null(),
-            row: None,
-            items: Vec::new(),
-        };
-        match &datum {
-            Datum::String(_) => row.kind = DATUM_STRING,
-            Datum::BigInt(n) => (row.kind, row.bits) = (DATUM_BIG_INT, *n as u64),
-            Datum::Float(bits) => (row.kind, row.bits) = (DATUM_FLOAT, *bits),
-            Datum::EmptyMutArray => {}
-            Datum::Fn(function) => {
-                // 静的なクロージャのエントリ`c0:<f>`は、値と同じ下ろしか、前の追記が定義した
-                row.row = fn_rows[function.0 as usize];
-                let function = program.function(*function);
-                let entry = names::closure_entry(0, &function.name);
-                row.kind = DATUM_FN;
-                row.bits = u64::from(lower::value_arity(function));
-                row.code = std::ptr::with_exposed_provenance(self.addresses[&entry]);
-            }
-            Datum::Effect(effect) => {
-                (row.kind, row.bits) = (DATUM_EFFECT, u64::from(number(*effect)));
-            }
-            Datum::Mask(items) => {
-                row.kind = DATUM_MASK;
-                // 行はマシンのエフェクトの番号の昇順で、項目を1つの単位として動かす。並べ替えは安定である
-                row.items = items
-                    .iter()
-                    .map(|item| MaskRow {
-                        effect: number(item.effect),
-                        keep: item.keep,
-                        skip: item.skip,
-                    })
-                    .collect();
-                row.items.sort_by_key(|item| item.effect);
-            }
-            Datum::Sig(entry) => (row.kind, row.bits) = (DATUM_SIG, self.state.words().word(entry)),
-            Datum::C(_) => {
-                (row.kind, row.bits) = (DATUM_C, (c_rows - 1) as u64);
-            }
-            Datum::Keep(_) | Datum::Dtor(_) => {
-                unreachable!("the loader never writes a keep datum or a dtor word")
-            }
-        }
-        row.datum = datum;
-        row
     }
 
     /// 読み込んだプログラムを実行する。始めの関数があればそれを引数なしで呼び、その結果を入口に渡す。
@@ -1032,32 +678,22 @@ impl NativeMachine {
     /// (docs/spec/native.mdの「実行の始めと終わり」)。runが立てたままにした止めるビットは、呼ぶ側が下ろす
     /// (`Control::clear`)。
     pub fn run(&mut self, loaded: Loaded, options: Options) -> Result<Finished, RuntimeError> {
-        let prepared = self.prepare(loaded)?;
-        self.enter_prepared(prepared, options)
+        let doors = self.prepare(loaded)?;
+        self.enter_prepared(doors, options)
     }
 
-    /// `prepare`が済んだ根の項に入る。`run`と`execute_with`が共有する。runの手順を持つ所を1つにして、呼ぶ側が
-    /// `prepare`と`enter`の間に挟まっても、入り方が分かれないようにするためである。
-    fn enter_prepared(
-        &mut self,
-        prepared: Prepared,
-        options: Options,
-    ) -> Result<Finished, RuntimeError> {
-        let mut argv = vec![0u64; prepared.slots];
-        self.enter(
-            prepared.main,
-            prepared.root_result,
-            &mut argv,
-            prepared.counted,
-            options,
-        )
+    /// `prepare`が済んだ読み込みの入る所から入る。`run`と`execute_with`が共有する。runの手順を持つ所を1つにして、呼ぶ
+    /// 側が`prepare`と`enter`の間に挟まっても、入り方が分かれないようにするためである。
+    fn enter_prepared(&mut self, doors: Doors, options: Options) -> Result<Finished, RuntimeError> {
+        let mut argv = vec![0u64; doors.argv as usize];
+        let entrances = doors.entrances(argv.as_mut_ptr(), None);
+        self.enter(&entrances, options)
     }
 
-    /// 根の項を呼ぶ準備をする。入る関数のthunkを定義し、根の項の`Door`と`argv`の語の数と、結果を数えるかどうかを返す。
-    /// 始めの関数があれば`main`はそれで、`root_result`は入口である。どの`Door`の`params`も関数の仮引数の数で、数が
-    /// runの渡すものと合わなければ、runがどのコードにも入る前に断る (docs/spec/lir.mdの「エンジンの約束」のR-17)。
-    /// 書く段で失敗したマシンは、どの`Loaded`も断る。
-    pub(crate) fn prepare(&mut self, loaded: Loaded) -> Result<Prepared, RuntimeError> {
+    /// 読み込み`loaded`の入る所。読み込みが定義した根の`App`のもので、thunkも読み込みが定義した。どの`Door`の`params`も
+    /// 関数の仮引数の数で、数がrunの渡すものと合わなければ、runがどのコードにも入る前に断る (docs/spec/lir.mdの
+    /// 「エンジンの約束」のR-17)。書く段で失敗したマシンは、どの`Loaded`も断る。
+    pub(crate) fn prepare(&self, loaded: Loaded) -> Result<Doors, RuntimeError> {
         if self.is_spent() {
             // 書きかけのmoduleと表のコードには入らない (docs/spec/lir.mdの「追記」)
             return Err(internal(
@@ -1066,54 +702,16 @@ impl NativeMachine {
             ));
         }
         if loaded.machine != self.id {
-            // ほかのマシンの添字は、このマシンのどの関数も指しうる。その関数は、入口でないので`evv`に要る証拠がない
-            // まま動く (docs/spec/native.mdの「関数の形」)
+            // ほかのマシンの番号は、このマシンのどの読み込みも指しうる。その入る所は、`evv`に要る証拠がないまま動く
+            // (docs/spec/native.mdの「関数の形」)
             return Err(internal("", "a loaded entry of another machine"));
         }
-        let entry = self.door_of(loaded.entry)?;
-        match loaded.root {
-            None => Ok(Prepared {
-                main: entry.door,
-                root_result: None,
-                slots: entry.words,
-                counted: entry.counted,
-            }),
-            Some(root) => {
-                let root = self.door_of(root)?;
-                Ok(Prepared {
-                    main: root.door,
-                    root_result: Some(entry.door),
-                    slots: root.words.max(entry.words),
-                    counted: entry.counted,
-                })
-            }
+        // 対象でなければ、根の項で入る関数を、入口、始めの関数の順に名指して断る
+        for function in [Some(loaded.entry), loaded.root].into_iter().flatten() {
+            supported(&self.functions[function as usize].name)?;
         }
-    }
-
-    /// 根の項で入る関数`index`の`Door`。thunkは関数の種類の並びのものである。
-    fn door_of(&mut self, index: u32) -> Result<RootDoor, RuntimeError> {
-        let function = &self.functions[index as usize];
-        let (name, params, rets, code, counted) = (
-            function.name.clone(),
-            function.params.clone(),
-            function.rets.clone(),
-            function.code,
-            function.counted,
-        );
-        supported(&name)?;
-        let thunk = self
-            .thunk(&params, &rets)
-            .map_err(|what| internal(&name, what))?;
-        Ok(RootDoor {
-            door: Door {
-                thunk,
-                code,
-                params: params.len() as u32,
-            },
-            // `eml_runtime::run::run`は、結果のない入口でも`argv`に1語を求める
-            words: params.len().max(rets.len()).max(1),
-            counted,
-        })
+        // SAFETY: `apps`の根は、マシンが終わるまで動かず変わらない読み取り専用の物である (`write`)
+        Ok(unsafe { (*self.apps[loaded.load as usize]).doors })
     }
 
     /// コード生成器のテストのために、読み込んだ関数`name`を`args`で呼び、結果を返す。どの引数も`int`、`float`、`enum`に
@@ -1160,14 +758,21 @@ impl NativeMachine {
             };
         }
         let (thunk, code) = self.entry_of(name)?;
-        // `params`は0である。runは`root_result`のない`main`の`params`を根の確かめにだけ読み、`call`は引数を自分で
-        // `argv`に置くので、確かめを通すために0を渡す (`eml_runtime::run::run`の約束)
-        let main = Door {
+        // タスクの項と仕事の項は、最後の読み込みの入る所である。根の項だけを`name`の関数にする。`params`は0である。runは
+        // `root_result`のない`main`の`params`を根の確かめにだけ読み、`call`は引数を自分で`argv`に置くので、確かめを通す
+        // ために0を渡す (`eml_runtime::run::run`の約束)
+        let last = *self.apps.last().expect("a program is loaded");
+        // SAFETY: `apps`の根は、マシンが終わるまで動かず変わらない読み取り専用の物である (`write`)
+        let doors = unsafe { (*last).doors };
+        let mut entrances = doors.entrances(argv.as_mut_ptr(), None);
+        entrances.main = Door {
             thunk,
             code,
             params: 0,
         };
-        self.enter(main, None, &mut argv, counted, options)?;
+        entrances.root_result = None;
+        entrances.result_rc = counted;
+        self.enter(&entrances, options)?;
         Ok(rets
             .iter()
             .zip(argv)
@@ -1229,7 +834,8 @@ impl NativeMachine {
     /// 最後に読み込んだプログラムの`Image`。
     #[doc(hidden)]
     pub fn image(&self) -> Option<&Image> {
-        self.tables.last().map(|tables| &tables.image)
+        // SAFETY: `apps`の根は、マシンが終わるまで動かず変わらない読み取り専用の物である (`write`)
+        self.apps.last().map(|&app| unsafe { &(*app).image })
     }
 
     /// 読み込んだmoduleのどのデータの物についても、名前、番地、moduleがそれを書ける物として宣言したか。宣言の順である。
@@ -1237,7 +843,7 @@ impl NativeMachine {
     /// バイトの物の置き場所と共有を確かめるためにある。
     #[doc(hidden)]
     pub fn data_symbols(&self) -> Vec<(String, *const u8, bool)> {
-        let Some(module) = self.module.as_ref().filter(|_| !self.tables.is_empty()) else {
+        let Some(module) = self.module.as_ref().filter(|_| !self.apps.is_empty()) else {
             return Vec::new();
         };
         self.state
@@ -1266,49 +872,38 @@ impl NativeMachine {
         &self.functions[*index as usize]
     }
 
-    /// 種類の並び`params -> rets`のthunk。初めて要るときに定義するので、runのコードは使うthunkだけを持つ。
+    /// 種類の並び`params -> rets`のthunk。読み込みの入る所でない関数に入るとき (`entry_of`と`call`) に、初めて要る所で
+    /// 定義するので、runのコードは使うthunkだけを持つ。下ろしと同じ`State`の定義した名前を通す。
     fn thunk(&mut self, params: &[Kind], rets: &[Kind]) -> Result<Thunk, &'static str> {
-        let key = (params.to_vec(), rets.to_vec());
-        if let Some(&thunk) = self.thunks.get(&key) {
-            return Ok(thunk);
-        }
-        if self.is_spent() {
-            return Err(UNBUILT);
-        }
-        let module = self.module.as_mut().expect("a program is loaded");
-        let name = names::thunk(params, rets);
+        let (module, state) = (
+            self.module.as_mut().expect("a program is loaded"),
+            &mut self.state,
+        );
         // 定義が失敗したらfinalizeしない。moduleが途中まで定義したthunkを持ちうるためである
-        let defined = (|| {
-            let id = declare_thunk(module, self.state.symbols_mut(), &name)?;
-            let size = define_thunk(module, id, params, rets)?;
-            module.finalize_definitions().map_err(Box::new)?;
-            Ok((id, size))
-        })();
-        let (id, size) = defined.map_err(|failure| {
+        let (id, defined) = lower::thunk(module, state, params, rets).map_err(|failure| {
             self.state.poison();
             load_error(failure).what()
         })?;
-        let module = self.module.as_ref().expect("a program is loaded");
+        // finalizeと記号の記録の途中のpanicでも`State`が使えなくなるように、先に印を付け、終えたときだけ外す (`append`と
+        // 同じ形)
+        self.state.poison();
+        module
+            .finalize_definitions()
+            .map_err(|error| load_error(lower::Failure::from(Box::new(error))).what())?;
         let address = module.get_finalized_function(id);
-        // SAFETY: `define_thunk`が`address`を定義し、moduleはfinalizeしてある
-        let thunk = unsafe { thunk_at(address) };
-        self.symbols.push(Symbol {
-            name,
-            address,
-            size,
-        });
-        self.thunks.insert(key, thunk);
-        Ok(thunk)
+        if let Some(defined) = defined {
+            self.symbols.push(Symbol {
+                name: names::thunk(params, rets),
+                address,
+                size: defined.size,
+            });
+        }
+        self.state.unpoison();
+        // SAFETY: `lower::thunk`が`address`をthunkの形で定義し、moduleはfinalizeしてある
+        Ok(unsafe { thunk_at(address) })
     }
 
-    fn enter(
-        &mut self,
-        main: Door,
-        root_result: Option<Door>,
-        argv: &mut [u64],
-        result_rc: bool,
-        options: Options,
-    ) -> Result<Finished, RuntimeError> {
+    fn enter(&mut self, entrances: &Entrances, options: Options) -> Result<Finished, RuntimeError> {
         let driver = self.driver.take();
         // 席を決めるただ1つの所。runごとに、そのrunが持っていくdriverで決め、渡された設定の席は使わない。`RunConfig`の
         // 既定は合わせた席なので、driverのないrunも毎回分かれた席に置く (docs/spec/native.mdの「実行の始めと終わり」)
@@ -1316,32 +911,34 @@ impl NativeMachine {
             Some(_) => Seat::Merged,
             None => Seat::Separate,
         };
-        let entrances = self.entrances(main, root_result, argv, result_rc, None);
-        // SAFETY: `loads`の`Image`の表は`self`のもので、呼び出しの間生きていて変わらない。どの`Str`も`String`から作る。どの
-        // データのslotも、moduleが値ごとに1つ定義した8バイトにそろえた書ける語で、領域はマシンが終わるまで返さない。
-        // ここを呼ぶ`run`と`call`は`&mut self`を取るので、同じslotを使うrunは重ならない。どの`Door`の`thunk`も、その
-        // `code`の関数の種類の並びのthunkである。その関数は`load`に渡した`Trusted`のプログラムからコンパイルしたもので、
-        // その前提は`Trusted`を作った側が約束する (`Trusted::new`はverifierを通したうえでP1、`Trusted::unverified`は
-        // P6。docs/spec/lir.mdの「エンジンの約束」)。`run`は根の項を空の`evv`で動かし、`call`は呼び手がR-5で、空の
-        // `evv`と渡した引数で関数が前提を満たすことを約束する。`argv`は`main`と`root_result`の関数の引数と結果ごとに
-        // slotを持ち、少なくとも1語で、引数を入れてある。`params`は関数の仮引数の数で、`call`の`main`だけは0である
-        // (runはそれを根の確かめにだけ読む)。`start`、`resume`、`resume_io`は、`load`が引数と結果のReprを確かめた
-        // `Std.Async`の`start_task`、`resume_task`、`resume_io`の`Door`である。runは`Entrances`の文書の語をそれらの
-        // 仮引数のReprで渡すので、どの語も同じReprの仮引数に届く。`job`は`par`か`Std.Async.fork_job`を持つプログラムの
-        // `eml$apply$1`の`Door`で、そのthunkは`argv[0]`の語を1つ読み、`()`を足して渡す。runがそこに置くのは、
-        // `eml_rt_fork`に渡った右の子の閉包か、`AsyncForkJob`の行に渡った`compute`の仕事の閉包である。どちらも
-        // 1つの`()`を待つ関数の値である (docs/spec/native.mdの「`par`」、「タスク」)。それらの関数とそれが呼ぶものは
-        // emlのコードと行のエントリなので、K-1からK-3は行のエントリと`enter`が守る。仕事の項を作るのはこの2つだけで、
-        // そのどちらかを持つプログラムでだけ`load`が`job`を作る。`image.c`のどの行も、`Tables`が持つ、宣言の名前と
-        // `c_param_class`と`c_ret_class`で書いた類の番号を指す。`call`の呼ぶ先と`dtor`は`load`が`Linked::fits`で
-        // 宣言と比べた`Linked`のもので、`Linked::new`の約束により、宣言の記号の関数とdtorである。`call`の橋渡しは、
-        // `load`がその宣言の`c_signature()`でホストの表から取ったもので、どのスレッドから呼んでもよい。どれもプロセスが
+        // SAFETY: `loads`の`Image`の表は、読み込みが`emit`で定義したmoduleの読み取り専用の物で、呼び出しの間生きていて
+        // 変わらない。どの`Str`も、`emit`が塊に置いたUTF-8の文字列を指す。どのデータのslotも、moduleが値ごとに1つ定義した
+        // 8バイトにそろえた書ける語で、領域はマシンが終わるまで返さない。ここを呼ぶ`run`と`call`は`&mut self`を取るので、
+        // 同じslotを使うrunは重ならない。どの`Door`も、読み込みの根の`App`が持つものか`call`の`main`で、その`thunk`は
+        // その`code`の関数の種類の並びのthunkである。根の`App`は`emit`が書き、debugビルドでは`write`が読み戻して比べた。
+        // その関数は`load`に渡した`Trusted`のプログラムからコンパイルしたもので、その前提は`Trusted`を作った側が約束する
+        // (`Trusted::new`はverifierを通したうえでP1、`Trusted::unverified`はP6。docs/spec/lir.mdの「エンジンの約束」)。
+        // `run`は根の項を空の`evv`で動かし、`call`は呼び手がR-5で、空の`evv`と渡した引数で関数が前提を満たすことを
+        // 約束する。`argv`は`main`と`root_result`の関数の引数と結果ごとにslotを持ち、少なくとも1語で、引数を入れてある。
+        // `params`は関数の仮引数の数で、`call`の`main`だけは0である (runはそれを根の確かめにだけ読む)。`start`、
+        // `resume`、`resume_io`は、下ろしが引数と結果のReprを確かめた`Std.Async`の`start_task`、`resume_task`、
+        // `resume_io`の`Door`である。runは`Entrances`の文書の語をそれらの仮引数のReprで渡すので、どの語も同じReprの
+        // 仮引数に届く。`job`は`eml$apply$1`の`Door`で、そのthunkは
+        // `argv[0]`の語を1つ読み、`()`を足して渡す。runがそこに置くのは、`eml_rt_fork`に渡った右の子の閉包か、
+        // `AsyncForkJob`の行に渡った`compute`の仕事の閉包である。どちらも1つの`()`を待つ関数の値である
+        // (docs/spec/native.mdの「`par`」、「タスク」)。それらの関数とそれが呼ぶものはemlのコードと行のエントリなので、
+        // K-1からK-3は行のエントリと`enter`が守る。仕事の項を作るのはこの2つだけである。下ろしは、どれかの読み込みの
+        // プログラムが`par`か`Std.Async.fork_job`を持てば`job`を作り、後の読み込みも同じ`Door`を書く。そのプログラムが
+        // どちらも持たなくても、前の読み込みのコードが仕事の項を作りうるためで、`Door`はいつも同じ`eml$apply$1`を指す。`image.c`のどの行も、`emit`が塊に置いた宣言の名前と、`c_param_class`と`c_ret_class`で
+        // 書いた類の番号を指す。`call`の呼ぶ先と`dtor`は、`load`が`Linked::fits`で宣言と比べた`Linked`のものに結んだ
+        // importで、`Linked::new`の約束により、宣言の記号の関数とdtorである。`call`の橋渡しは、`load`がその宣言の
+        // `c_signature()`でホストの表から取り、そのimportに結んだもので、どのスレッドから呼んでもよい。どれもプロセスが
         // 終わるまで有効なコードを指す (`run`のK-5、docs/spec/native.mdの「橋渡しの関数」)
         unsafe {
             if self.checked() {
                 run_in::<Checked>(
                     &self.loads,
-                    &entrances,
+                    entrances,
                     &self.config,
                     self.host.clone(),
                     options,
@@ -1350,7 +947,7 @@ impl NativeMachine {
             } else {
                 run_in::<Fast>(
                     &self.loads,
-                    &entrances,
+                    entrances,
                     &self.config,
                     self.host.clone(),
                     options,
@@ -1358,37 +955,6 @@ impl NativeMachine {
                 )
             }
         }
-    }
-
-    /// 根の項の`main`と`root_result`、`argv`、結果を数えるかと写す文字の数と、マシンのタスクの項と仕事の項の`Door`を
-    /// 合わせた`Entrances`。
-    pub(crate) fn entrances(
-        &self,
-        main: Door,
-        root_result: Option<Door>,
-        argv: &mut [u64],
-        result_rc: bool,
-        shown: Option<usize>,
-    ) -> Entrances {
-        let row = |door: Option<Door>| {
-            door.map_or(DoorRow::ABSENT, |door| DoorRow {
-                thunk: Some(door.thunk),
-                code: door.code,
-                params: door.params,
-            })
-        };
-        let [start, resume, resume_io] = self.doors;
-        let doors = Doors {
-            main: row(Some(main)),
-            root_result: row(root_result),
-            start: row(start),
-            resume: row(resume),
-            resume_io: row(resume_io),
-            job: row(self.job),
-            result_rc: u32::from(result_rc),
-            argv: u32::try_from(argv.len()).expect("a root term takes fewer than 2^32 words"),
-        };
-        doors.entrances(argv.as_mut_ptr(), shown)
     }
 
     /// runが読む読み込みの列。
@@ -1431,46 +997,10 @@ impl Drop for NativeMachine {
     }
 }
 
-/// `prepare`の結果。根の項の`Door`と、`argv`の語の数と、入口の結果を数えるかである。
-pub(crate) struct Prepared {
-    pub(crate) main: Door,
-    pub(crate) root_result: Option<Door>,
-    pub(crate) slots: usize,
-    pub(crate) counted: bool,
-}
-
-/// 根の項で入る関数1つの`Door`と、その引数と結果に要る`argv`の語の数と、結果を数えるかである。
-struct RootDoor {
-    door: Door,
-    words: usize,
-    counted: bool,
-}
-
-/// プログラムが`compute`の仕事を出す`Std.Async.fork_job`の文を持つか。externの呼び出しは`let`の文にだけある
-/// (docs/spec/lir.mdの「LIR の命令」)。
-fn submits_jobs(program: &Program) -> bool {
-    program.functions.iter().any(|function| {
-        function.blocks.iter().any(|block| {
-            block.stmts.iter().any(|stmt| {
-                matches!(
-                    &stmt.kind,
-                    StmtKind::Let {
-                        rhs: Rhs::Extern {
-                            ext: ExternRef::Std(Extern::AsyncForkJob),
-                            ..
-                        },
-                        ..
-                    }
-                )
-            })
-        })
-    })
-}
-
 /// `address`のthunk。
 ///
 /// # Safety
-/// `address`は、`define_thunk`か`define_job_thunk`が定義し、finalizeしたmoduleの関数である。
+/// `address`は、`lower::thunk`か下ろしがthunkの形で定義し、finalizeしたmoduleの関数である。
 unsafe fn thunk_at(address: *const u8) -> Thunk {
     // SAFETY: 呼ぶ側の約束により、2つの関数は`address`を、既定の呼び出し規約で引数`(ctx, entry, argv)`を取り
     // 結果を持たない関数、つまり型`Thunk`の関数として定義した
@@ -1602,17 +1132,6 @@ fn load_error(failure: lower::Failure) -> LoadError {
     }
 }
 
-/// thunk`name`の宣言。thunkもmoduleが定義する関数なので、記号は名前から`declared`を通して作る
-/// (docs/spec/native.mdの「記号の名前」)。
-fn declare_thunk(
-    module: &mut JITModule,
-    declared: &mut names::Symbols,
-    name: &str,
-) -> Result<FuncId, lower::Failure> {
-    let signature = thunk::signature(module);
-    declared.declare(module, name, &signature)
-}
-
 /// `eml_enter`の対象でなければ、コードを作る前に断る。そこで`eml_enter`を呼ぶとプロセスが止まり、作ったコードも使わない
 /// ためである (docs/spec/native.md の「対象」)。
 fn supported(function: &str) -> Result<(), RuntimeError> {
@@ -1661,13 +1180,13 @@ pub fn execute_with(
     let loaded = machine
         .load(program, linked)
         .map_err(|error| error.runtime_error(program))?;
-    // ロードには入口のthunkのコンパイルを含める。`run --load-only`の計測で、実行の分にコンパイルが残らないためである
-    let finished = machine.prepare(loaded).and_then(|prepared| {
+    // 入る所のthunkは読み込みが定義するので、`run --load-only`の計測で、実行の分にコンパイルは残らない
+    let finished = machine.prepare(loaded).and_then(|doors| {
         seen(&machine);
         if config.load_only {
             Ok(Finished::not_run())
         } else {
-            machine.enter_prepared(prepared, options)
+            machine.enter_prepared(doors, options)
         }
     });
     machine.close();
@@ -1687,7 +1206,7 @@ mod tests {
 
     use super::{LoadError, NativeMachine, entry_address};
     use crate::lower::Failure;
-    use crate::lower::names::{Symbols, symbol};
+    use crate::lower::names::{self, Symbols, symbol};
 
     /// `text`を読み込み、どの関数のCLIFも残したマシン。
     fn loaded(text: &str, config: &RunConfig) -> NativeMachine {
@@ -1751,6 +1270,123 @@ fn entry$main() -> unit {
             } => (symbol, first, second),
             _ => panic!("not a symbol clash"),
         }
+    }
+
+    extern "C" fn rs_twice(n: i64) -> i64 {
+        2 * n
+    }
+
+    /// 仕事の項の入る所は、どれかの読み込みが要したら後の読み込みも書く。`par`を持たない最初の読み込みは`job`を
+    /// 持たず、`par`を持つ読み込みが書き、その後の`par`を持たない読み込みも同じ行を書く。前の読み込みのコードは、後の
+    /// 読み込みの根の項からも届きうるためである (docs/spec/native.mdの「`Image`」)。
+    #[test]
+    fn a_job_door_once_needed_is_written_by_every_later_load() {
+        let texts = [
+            "fn first() -> unit {\n  return ()\n}\n",
+            "\
+layout (,) { (,)(tobj, tobj) }
+fn second() -> obj {
+  let t.0: obj = par (,) #0(&one, &one)
+  return t.0
+}
+fn one(p.0: unit) -> tobj {
+  let n.1: tobj = box 1
+  return n.1
+}
+",
+            "fn third() -> unit {\n  return ()\n}\n",
+        ];
+        let host = eml_io::stdio_host(std::path::PathBuf::new());
+        let mut machine = NativeMachine::new(&RunConfig::new(Clock::virtual_time()), host);
+        // SAFETY: Cの関数を持たないプログラムには、空の`Linked`が合う
+        let linked = unsafe { Linked::new(vec![], vec![]) };
+        let mut jobs = Vec::new();
+        for text in texts {
+            let program = eml_lir::parse(text).unwrap_or_else(|error| panic!("{error}"));
+            // SAFETY: 手書きのLIRの約束はテストが負う。ここのプログラムは読み込むだけで、動かさない
+            let program =
+                unsafe { Trusted::new(program) }.unwrap_or_else(|error| panic!("{error}"));
+            machine
+                .append(&program, &linked)
+                .unwrap_or_else(|error| panic!("{error:?}"));
+            let app = *machine.apps.last().expect("a load");
+            // SAFETY: 根はマシンのmoduleの物で、マシンが生きている間ある
+            let job = unsafe { (*app).doors.job };
+            jobs.push((
+                job.thunk.map(|thunk| thunk as usize),
+                job.code.addr(),
+                job.params,
+            ));
+        }
+        assert_eq!(jobs[0], (None, 0, 0));
+        assert!(jobs[1].0.is_some() && jobs[1].1 != 0, "{jobs:?}");
+        assert_eq!(jobs[1].2, 1);
+        assert_eq!(jobs[2], jobs[1]);
+    }
+
+    /// `blocking`のCの関数の橋渡しを、moduleはimportとしてだけ宣言し、定義しない。見捨てた呼び出しはマシンを落とした
+    /// 後にも橋渡しへ戻るので、橋渡しはプロセスの表にある (docs/spec/native.mdの「橋渡しの関数」)。`Image.c`の行は、その
+    /// 表の橋渡しを指す。
+    #[test]
+    fn a_bridge_is_only_imported() {
+        let text = "\
+cfn \"Main.twice\" symbol \"rs_twice\" blocking link [] (i64) -> i64
+fn entry$main() -> unit {
+  let t.0: int = extern submit Main.twice(1)
+  return ()
+}
+";
+        let program = eml_lir::parse(text).unwrap_or_else(|error| panic!("{error}"));
+        // SAFETY: 手書きのLIRの約束はテストが負う。ここのプログラムは読み込むだけで、動かさない
+        let program = unsafe { Trusted::new(program) }.unwrap_or_else(|error| panic!("{error}"));
+        let function = program.c_functions[0].clone();
+        // SAFETY: `rs_twice`は宣言の記号の関数で、`i64 -> i64`の署名を持ち、プロセスが終わるまである
+        let linked =
+            unsafe { Linked::new(vec![(function.clone(), rs_twice as *const ())], vec![]) };
+        let host = eml_io::stdio_host(std::path::PathBuf::new());
+        let mut machine = NativeMachine::new(&RunConfig::new(Clock::virtual_time()), host);
+        machine
+            .load(&program, &linked)
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        let module = machine.module.as_ref().expect("a program is loaded");
+        let bridges: Vec<_> = module
+            .declarations()
+            .get_functions()
+            .filter(|(_, declaration)| {
+                declaration
+                    .name
+                    .as_deref()
+                    .is_some_and(|name| name.starts_with("eml$bridge$"))
+            })
+            .map(|(_, declaration)| declaration.linkage.is_definable())
+            .collect();
+        // 定義できないリンケージはimportだけである
+        assert_eq!(bridges, [false]);
+        // moduleが定義する関数は`names::symbol`の記号で宣言するので、定義した橋渡しは`eml$bridge$`で始まらない。定義できる
+        // 宣言は、どれも橋渡しの名前の記号を持たず、名前に戻しても橋渡しでない
+        let defined_bridge = symbol(&names::bridge(&function.c_signature()));
+        for (_, declaration) in module.declarations().get_functions() {
+            let Some(name) = declaration.name.as_deref() else {
+                continue;
+            };
+            if declaration.linkage.is_definable() {
+                assert_ne!(name, defined_bridge);
+                assert!(!names::name(name).is_some_and(|name| name.starts_with("eml$bridge$")));
+            }
+        }
+        assert!(
+            machine
+                .symbols()
+                .iter()
+                .all(|symbol| !symbol.name.starts_with("eml$bridge$"))
+        );
+        let bridge = crate::bridges::get(&[function.c_signature()]).expect("a bridge")[0];
+        let image = machine.image().expect("a program is loaded");
+        // SAFETY: 表はマシンのmoduleの物で、マシンが生きている間ある
+        let rows = unsafe { image.c.as_slice() };
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].call.bridge as usize, bridge as usize);
+        assert_eq!(rows[0].call.callee, rs_twice as *const ());
     }
 
     /// ハッシュの重なりは作れないので、どのテストも記号`symbol(name)`をほかの名前`a`のものにしてから宣言する。
