@@ -32,7 +32,7 @@ pub const REVISION: u32 = 1;
 /// 求めるので、値はここに書き、テスト`the_id_is_the_hash_of_the_text`が`text()`と比べる。
 macro_rules! abi_id {
     () => {
-        "c307777f151f2c96"
+        "dd729757d26ab76e"
     };
 }
 
@@ -203,9 +203,19 @@ fn constants(out: &mut String) {
         COUNT_BOXES, COUNT_UNBOXES, COUNT_UNWOUND_FRAMES, COUNT_REUSES,
         DATA_UNPACK, DATA_SWITCH, DATA_RELEASE, DATA_STRUCT_UNBOX,
     );
+    // 型に付いた定数と、`Kind`の変種。`Kind`は網羅の`match`で変種の増えたときに止める
+    let _ = writeln!(out, "const DoorRow::ABSENT={:?}", DoorRow::ABSENT);
+    for kind in [crate::Kind::I64, crate::Kind::F64] {
+        let name = match kind {
+            crate::Kind::I64 => "I64",
+            crate::Kind::F64 => "F64",
+        };
+        let _ = writeln!(out, "const Kind::{name}={}", kind as u8);
+    }
 }
 
-/// コンパイラの側が値を作り、ライブラリの側が読む関数の標本。関数の本体の規則は定数の行に現れないので、値で書く。
+/// コンパイラの側が値を作り、ライブラリの側が読む関数の標本。`eml_runtime`の関数と、`eml_extern`と`eml_cabi`の
+/// 関数を同じ種類にする。関数の本体の規則は定数の行に現れないので、値で書く。
 fn encoders(out: &mut String) {
     use crate::Kind::{F64, I64};
     use crate::image::*;
@@ -254,6 +264,15 @@ fn encoders(out: &mut String) {
             CRet::Handle(_) => "Handle",
         };
         let _ = writeln!(out, "encode c_ret_class({name})={}", c_ret_class(ret));
+    }
+    // `eml_extern`の符号。コンパイラがコードに書き、ライブラリの`eml_x_c_narrow`が`CInt::from_code`で読む
+    for int in [CInt::I64, CInt::I32, CInt::SizeT] {
+        let name = match int {
+            CInt::I64 => "I64",
+            CInt::I32 => "I32",
+            CInt::SizeT => "SizeT",
+        };
+        let _ = writeln!(out, "encode CInt::code({name})={}", int.code());
     }
 }
 

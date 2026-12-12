@@ -231,16 +231,41 @@ macro_rules! __entry {
     };
 }
 
+/// 公開してよいエントリの記号か。`export_row!`がコンパイル時に呼ぶ。
+pub(crate) const fn exported_name(name: &str) -> bool {
+    const fn starts(name: &[u8], prefix: &[u8]) -> bool {
+        if name.len() < prefix.len() {
+            return false;
+        }
+        let mut i = 0;
+        while i < prefix.len() {
+            if name[i] != prefix[i] {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+    let name = name.as_bytes();
+    starts(name, b"eml_x_")
+        || starts(name, b"eml_rt_")
+        || (name.len() == b"eml_fatal".len() && starts(name, b"eml_fatal"))
+}
+
 /// 印`export`の表の行1つの、速いモードの関数を、行の記号の名前で公開する包み。監査の行は公開しない。速いモードのコードは
 /// 監査のエントリを呼ばず、アプリに監査の記号を残さないためである (docs/spec/native.mdの「記述子の表」)。
 macro_rules! export_row {
     (Audit $prefix:literal $name:ident ($($p:ident : $t:tt),*) ($($r:tt)?)) => {};
     ($class:ident $prefix:literal $name:ident ($($p:ident : $t:tt),*) ($($r:tt)?)) => {
         const _: () = {
-            // SAFETY: 記号は`entries::<M>()`がたどる表の行の記号で、どれも`eml_x_`か`eml_rt_`で始まるか`eml_fatal`である
-            // (`the_table_has_only_named_prefixes`が確かめる)。表の記号は互いに違い、`eml_`で始まる記号は利用者のCの記号に
-            // なれない (docs/spec/native.mdの「記号の名前」)。この包みを出せるのは`eml_runtime`の中の`table!`だけなので、
-            // ほかのcrateがこの形で別の記号を定義することはない
+            assert!(
+                $crate::entries::exported_name(concat!($prefix, stringify!($name))),
+                "an exported entry symbol starts with eml_x_ or eml_rt_, or is eml_fatal"
+            );
+            // SAFETY: 記号はどれも`eml_x_`か`eml_rt_`で始まるか`eml_fatal`である。展開ごとに上の`assert!`がコンパイル時に
+            // 確かめる。表の記号は互いに違い (`the_table_has_only_named_prefixes`が確かめる)、`eml_`で始まる記号は利用者の
+            // Cの記号になれない (docs/spec/native.mdの「記号の名前」)。この包みを出せるのは`eml_runtime`の中の`table!`だけ
+            // なので、ほかのcrateがこの形で別の記号を定義することはない
             #[unsafe(export_name = concat!($prefix, stringify!($name)))]
             unsafe extern "C" fn fast(
                 ctx: *mut $crate::__rt::Ctx<$crate::__rt::Fast>
