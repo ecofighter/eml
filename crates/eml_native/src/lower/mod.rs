@@ -6,6 +6,7 @@ mod apply;
 mod audit;
 mod c;
 mod call;
+mod check;
 pub mod consts;
 mod data;
 mod effects;
@@ -19,7 +20,7 @@ mod safepoint;
 mod unwind;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use cranelift_codegen::Context;
@@ -28,15 +29,17 @@ use cranelift_codegen::ir::{
 };
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{DataId, FuncId, Module, ModuleError};
-use eml_extern::CSymbolError;
+use eml_extern::{CHandleType, CSymbolError};
 use eml_lir::{FnIdx, LirFn, Program, Repr, Trusted};
 use eml_runtime::Kind;
 use eml_runtime::image::SiteRow;
 
 use self::apply::{ClosureEntries, ClosureEntry};
+use self::check::CDecl;
+pub(crate) use self::check::{DOORS, door_function};
 use self::consts::{Data, Datum};
 use self::names::Symbols;
-use crate::abi::{self, EntrySig, Import, declare_import, tail_signature};
+use crate::abi::{self, EntrySig, Import, SigWords, declare_import, tail_signature};
 use crate::origins::Table;
 
 pub struct Defined {
@@ -64,12 +67,6 @@ pub struct Lowered {
     pub paps: Vec<(u32, Defined)>,
     /// 新しく定義したデータの物。ローダーが書く読み込み時の値と、`keep`のバイトの物である。
     pub data: Vec<(Datum, DataId)>,
-    /// 新しく定義した記号の、名前で書いたCLIFのハッシュ。`Known.hashes`があるときだけ持つ。
-    pub hashes: Vec<(String, u64)>,
-    /// プログラムの`apply`の引数の数の最大と1の大きい方。
-    pub largest_apply: usize,
-    /// 下ろしで宣言したクロージャのエントリの待つ引数の数の最大。
-    pub largest_arity: u16,
 }
 
 /// 下ろしたコードが名指す、プログラムの関数でない関数。コードは名前と形だけで決まる。
@@ -168,38 +165,132 @@ pub struct Lowering {
     pub checked: bool,
     /// 出どころの表を作るか (docs/spec/native.mdの「出どころの表」)。
     pub origins: bool,
+    /// 定義した関数のコンパイルの前のCLIFを`Defined.clif`に残すか。
+    pub keep_clif: bool,
 }
 
-/// 追記の前にマシンが持つもの。`lower::program`は、マシンがすでに定義した記号をもう一度定義しない
-/// (docs/spec/native.mdの「関数の形」)。
-pub struct Known<'a> {
-    /// 記号をマシンがすでに定義したか。
-    pub defined: &'a dyn Fn(&str) -> bool,
-    /// 定義した記号ごとの、名前で書いたCLIFのハッシュ。debugビルドの追記するマシンだけが持つ。持つときは、すでにある
-    /// 記号も下ろし直してハッシュを比べ、新しく定義する記号のハッシュを返す。
-    pub hashes: Option<&'a HashMap<String, u64>>,
+/// `program`の呼び出しをまたいで残るもの。どれも名前で引く。JITのホストはマシンごとに1つ持ち、追記のたびに同じものを
+/// 渡す。組んだアプリのobjectは1回で書くので、`State::default()`を渡して捨てる。`program`は、すでに定義した名前を
+/// 定義し直さない (docs/spec/lir.mdの「追記」)。
+#[derive(Debug, Default)]
+pub struct State {
+    /// moduleの記号と名前の対応。
+    symbols: Symbols,
+    /// 定義した関数とデータの物の名前。
+    defined: HashSet<String>,
+    /// 定義した名前ごとの、名前で書いたCLIFのハッシュ。比べる`State`だけが持つ。持つときは、すでにある名前も下ろし
+    /// 直してハッシュを比べる。
+    hashes: Option<HashMap<String, u64>>,
     /// 定義した`eml$apply$<m>`の`m`の最大。どの`m`も1からこれまで定義してある。
-    pub applies: usize,
+    applies: usize,
     /// 定義した`eml$pap$<r>`の`r`の最大。どの`r`も1からこれまで定義してある。
-    pub adapters: u32,
+    adapters: u32,
+    /// エフェクトの番号を名前で引く表。まだない名前に`program.effects`の順で次の番号を振る。`Image`がそれを実行系に
+    /// 運ぶので、生成したコードはプログラムのエフェクトの番号を持たない (docs/spec/native.mdの「エフェクト」)。
+    effects: HashMap<String, u16>,
+    /// `w:`の値とエントリの行が使う署名の語。どの読み込みの語も同じ表から取る。
+    words: SigWords,
+    /// 知っているCの関数の宣言とハンドルの型。名前で引く。
+    c_functions: HashMap<String, CDecl>,
+    c_handles: HashMap<String, CHandleType>,
+    /// 宣言の後で下ろしが失敗した。moduleが何を定義したかと`State`が食い違いうるので、`program`はもう受け付けない。
+    poisoned: bool,
 }
 
-/// 下ろしの失敗。
+impl State {
+    /// 追記を比べる`State`。定義した名前ごとにCLIFのハッシュを持ち、すでにある名前も下ろし直して比べる
+    /// (docs/spec/lir.mdの「追記」)。
+    pub fn comparing() -> State {
+        State {
+            hashes: Some(HashMap::new()),
+            ..State::default()
+        }
+    }
+
+    /// moduleの記号と名前の対応。
+    pub(crate) fn symbols(&self) -> &Symbols {
+        &self.symbols
+    }
+
+    /// ホストが自分で定義する関数 (thunk) も、同じ対応を通して宣言する (docs/spec/native.mdの「記号の名前」)。
+    pub(crate) fn symbols_mut(&mut self) -> &mut Symbols {
+        &mut self.symbols
+    }
+
+    /// エフェクト`name`の番号。
+    pub(crate) fn effect(&self, name: &str) -> Option<u16> {
+        self.effects.get(name).copied()
+    }
+
+    pub(crate) fn words(&mut self) -> &mut SigWords {
+        &mut self.words
+    }
+
+    /// `state`を使えなくする。ホストが、moduleのコードを使えなくする自分の失敗で呼ぶ (`program`の約束)。
+    pub(crate) fn poison(&mut self) {
+        self.poisoned = true;
+    }
+
+    /// `state`が使えないか。
+    pub(crate) fn is_poisoned(&self) -> bool {
+        self.poisoned
+    }
+
+    /// 名前`name`の本体を下ろすか。新しい名前は下ろし、すでにある名前は比べる`State`でだけ下ろす。`defined`は
+    /// 呼び出しの終わりまで増えないので、1つのプログラムの中で同じ名前を2度定義すれば、moduleが断る。
+    fn lowers(&self, name: &str) -> bool {
+        !self.defined.contains(name) || self.hashes.is_some()
+    }
+
+    /// 確かめの済んだ`program`のエフェクトとCの宣言を覚える。
+    fn learn(&mut self, program: &Program) {
+        for effect in &program.effects {
+            let next = self.effects.len();
+            self.effects
+                .entry(effect.name.clone())
+                .or_insert_with(|| effect_number(next));
+        }
+        for function in &program.c_functions {
+            self.c_functions
+                .entry(function.name.clone())
+                .or_insert_with(|| CDecl::new(program, function));
+        }
+        for handle in &program.c_handles {
+            self.c_handles
+                .entry(handle.name.clone())
+                .or_insert_with(|| handle.clone());
+        }
+    }
+}
+
+/// `next`番目のエフェクトの番号。
+fn effect_number(next: usize) -> u16 {
+    u16::try_from(next)
+        .ok()
+        .filter(|&e| e < u16::MAX)
+        .expect("effect numbers are below 65535 (docs/spec/object-model.md)")
+}
+
+/// 下ろしの失敗。始めの8つ (`Prelude`から`Duplicate`まで) は、何も宣言する前の確かめの失敗で、moduleと`State`は
+/// 元のままである (`changed_nothing`)。
 #[derive(Debug)]
 pub enum Failure {
-    Module(Box<ModuleError>),
-    /// すでにある名前の関数か補助の関数が、別のシグネチャか、debugビルドでは別のコードを持つ。名前はLIRの関数ならLIRの
-    /// 名前で、補助の関数ならその名前である。補助の関数のシグネチャは決まっているので、別のシグネチャはLIRの関数にだけ
-    /// 起こる。
-    Mismatch(String),
-    /// debugビルドで、出どころの表を作るためのソースの位置がコードを変えたか、戻りアドレスが呼び出しの点の行に
-    /// なかった。名前は関数の名前である (docs/spec/native.mdの「出どころの表」)。
-    Origins(String),
-    /// 2つの名前`first`と`second`が、ハッシュの形の記号`symbol`を共有する (docs/spec/native.mdの「記号の名前」)。
-    SymbolClash {
-        symbol: String,
-        first: String,
-        second: String,
+    /// プログラムのエフェクトの表の`Prelude.Panic`か`Prelude.IO`が、`eml$raise`が呼ぶ決まった形の操作をちょうど1つ
+    /// 持たない。
+    Prelude {
+        effect: String,
+    },
+    /// 実行の入口が、`float`でない結果の葉をちょうど1つ持たない。
+    Entry {
+        function: String,
+    },
+    /// 始めの関数が、`float`でない結果の葉をちょうど1つ持たない。
+    Start {
+        function: String,
+    },
+    /// タスクの項が入る`Std.Async`の関数の引数か結果のReprが、`eml_extern::RuntimeEntry`の決まった形と違う。
+    Door {
+        function: String,
     },
     /// Cの関数かハンドルの型`name`の記号`symbol` (関数の記号かdtorの記号) が、`eml_extern::c_symbol`の規則に反する
     /// (docs/spec/native.mdの「Cの関数の呼び出し」)。
@@ -212,27 +303,54 @@ pub enum Failure {
         )]
         error: CSymbolError,
     },
+    /// すでにある名前のCの関数かハンドルの型が、前と違う宣言を持つ。
+    CMismatch(String),
+    /// `State`は、前の呼び出しかホストが使えなくしたもので、もう使えない。
+    Poisoned,
+    /// プログラムが同じ名前の関数を2つ持つ。テキストのLIRは断るが、lib APIで作った`Trusted`は通りうる。
+    Duplicate(String),
+    Module(Box<ModuleError>),
+    /// すでにある名前の関数か補助の関数が、別のシグネチャか、比べる`State`では別のコードを持つ。名前はLIRの関数なら
+    /// LIRの名前で、補助の関数ならその名前である。補助の関数のシグネチャは決まっているので、別のシグネチャはLIRの関数
+    /// にだけ起こる。
+    Mismatch(String),
+    /// debugビルドで、出どころの表を作るためのソースの位置がコードを変えたか、戻りアドレスが呼び出しの点の行に
+    /// なかった。名前は関数の名前である (docs/spec/native.mdの「出どころの表」)。
+    Origins(String),
+    /// 2つの名前`first`と`second`が、ハッシュの形の記号`symbol`を共有する (docs/spec/native.mdの「記号の名前」)。
+    SymbolClash {
+        symbol: String,
+        first: String,
+        second: String,
+    },
 }
 
-/// プログラムのCの関数の記号とハンドルの型のdtorの記号が、どれも`eml_extern::c_symbol`の規則を守るか。`eml_hir`は
-/// ソースの宣言を同じ規則で確かめるが、lib APIで作った`Trusted`も下ろすので、どのプログラムにもここで確かめる。
-pub(crate) fn c_symbols(program: &Program) -> Result<(), Failure> {
-    let functions = program
-        .c_functions
-        .iter()
-        .map(|function| (&function.name, &function.symbol));
-    let dtors = program
-        .c_handles
-        .iter()
-        .filter_map(|handle| Some((&handle.name, handle.dtor.as_ref()?)));
-    for (name, symbol) in functions.chain(dtors) {
-        eml_extern::c_symbol(symbol).map_err(|error| Failure::CSymbol {
-            name: name.clone(),
-            symbol: symbol.clone(),
-            error,
-        })?;
+impl Failure {
+    /// 何も宣言する前の確かめの失敗か。そうなら、moduleと`State`は元のままで、後の追記もできる
+    /// (docs/spec/lir.mdの「追記」)。
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the JIT host relies on the State's mark; the tests and the AOT host read the classification"
+        )
+    )]
+    pub fn changed_nothing(&self) -> bool {
+        match self {
+            Failure::Prelude { .. }
+            | Failure::Entry { .. }
+            | Failure::Start { .. }
+            | Failure::Door { .. }
+            | Failure::CSymbol { .. }
+            | Failure::CMismatch(_)
+            | Failure::Poisoned
+            | Failure::Duplicate(_) => true,
+            Failure::Module(_)
+            | Failure::Mismatch(_)
+            | Failure::Origins(_)
+            | Failure::SymbolClash { .. } => false,
+        }
     }
-    Ok(())
 }
 
 impl From<Box<ModuleError>> for Failure {
@@ -251,27 +369,20 @@ struct Placed {
     points: Option<Vec<crate::origins::PointKey>>,
 }
 
-/// 下ろした本体を定義するか、すでにある記号なら比べるだけにする。
-struct Definer<'k, 'a> {
-    known: &'k Known<'a>,
+/// 下ろした本体を定義するか、すでにある名前なら比べるだけにする。
+struct Definer<'s> {
+    state: &'s mut State,
     keep_clif: bool,
-    /// 新しく定義した名前のハッシュ。`known.hashes`があるときだけ集める。
-    hashes: Vec<(String, u64)>,
+    /// この呼び出しで定義した名前。呼び出しの終わりに`state.defined`に足す。
+    fresh: Vec<String>,
 }
 
-impl Definer<'_, '_> {
-    /// 名前`name`の本体を下ろすか。新しい名前は下ろし、すでにある名前はdebugビルドの比べるマシンでだけ下ろす。
-    fn lowers(&self, name: &str) -> bool {
-        !(self.known.defined)(name) || self.known.hashes.is_some()
-    }
-
+impl Definer<'_> {
     /// `ctx`に下ろした名前`name`の関数を、新しければ定義し、すでにあれば前のハッシュと比べて捨てる。食い違えば`reported`を
     /// 名指して断る。`reported`は、LIRの関数ならLIRの名前で、ほかの関数なら`name`である。
-    #[allow(clippy::too_many_arguments)]
     fn settle<M: Module>(
         &mut self,
         module: &mut M,
-        symbols: &Symbols,
         ctx: &mut Context,
         name: &str,
         reported: &str,
@@ -283,27 +394,32 @@ impl Definer<'_, '_> {
             origins,
             points,
         } = placed;
-        let text = (self.keep_clif || self.known.hashes.is_some())
-            .then(|| clif(module, symbols, &ctx.func));
+        let text = (self.keep_clif || self.state.hashes.is_some())
+            .then(|| clif(module, &self.state.symbols, &ctx.func));
         // 出どころはコードを変えないが、名前が出どころも決めるので、比べるハッシュには入れる
         // (docs/spec/lir.mdの「追記」)。補助の関数は出どころを持たない
         let hash = text.as_deref().map(|text| hash(text, origins));
-        if (self.known.defined)(name) {
+        if self.state.defined.contains(name) {
             module.clear_context(ctx);
-            let before = self.known.hashes.and_then(|hashes| hashes.get(name));
+            let before = self
+                .state
+                .hashes
+                .as_ref()
+                .and_then(|hashes| hashes.get(name));
             return match before == hash.as_ref() {
                 true => Ok(None),
                 false => Err(Failure::Mismatch(reported.to_string())),
             };
         }
-        if let (Some(hash), Some(_)) = (hash, self.known.hashes) {
-            self.hashes.push((name.to_string(), hash));
+        if let (Some(hash), Some(hashes)) = (hash, &mut self.state.hashes) {
+            hashes.insert(name.to_string(), hash);
         }
         // ソースの位置はコードを変えないはずだが、debugビルドでは位置を消した写しもコンパイルして確かめる
         // (docs/spec/native.mdの「出どころの表」)。写しは、コンパイルが関数を書き換える前に取る
         let bare = (cfg!(debug_assertions) && points.is_some())
             .then(|| origin::without_origins(&ctx.func));
         module.define_function(id, ctx).map_err(Box::new)?;
+        self.fresh.push(name.to_string());
         let compiled = ctx
             .compiled_code()
             .expect("a defined function has its code");
@@ -352,26 +468,57 @@ fn hash(text: &str, origins: Option<u64>) -> u64 {
     hasher.finish()
 }
 
-/// プログラムを`module`に下ろす。マシンがすでに定義した名前は定義し直さない。関数の記号とデータの物は`symbols`を
-/// 通して宣言する (docs/spec/native.mdの「記号の名前」)。巻き戻しの表は`Trusted`のものを使う
-/// (docs/spec/native.mdの「巻き戻しの地点」)。
+/// 何も宣言する前の、プログラムと`state`だけで決まる確かめ。`program`も最初にこれを呼ぶ。ホストは、moduleを作る
+/// ことやプロセスの表に足すことの前にこれを呼ぶ。返す失敗はどれも`Failure::changed_nothing`で、`state`は元のままである。
+/// 順は、使えない`state` (`Poisoned`)、関数の名前の重なり (`Duplicate`)、`Prelude`の形、入口と始めの関数の結果、
+/// タスクの項が入る関数の形、Cの記号の規則、知っているCの宣言である (docs/spec/lir.mdの「追記」)。
+pub fn check(program: &Program, state: &State) -> Result<(), Failure> {
+    if state.poisoned {
+        return Err(Failure::Poisoned);
+    }
+    check::program(program, state)
+}
+
+/// プログラムを`module`に下ろす。JITのホストと組んだアプリのobjectが共有する、ただ1つの入口である。`state`が
+/// すでに定義した名前は定義し直さない。関数の記号とデータの物は`state`の記号の対応を通して宣言する
+/// (docs/spec/native.mdの「記号の名前」)。巻き戻しの表は`Trusted`のものを使う (docs/spec/native.mdの「巻き戻しの地点」)。
+///
+/// 約束は次のとおりである。`check`で断れば (`Failure::changed_nothing`)、moduleと`state`は元のままで、同じ2つで続けて
+/// 下ろせる。確かめの後の失敗とpanicでは、moduleは宣言か定義を途中まで持ちうる。そのとき`state`は使えなくなり、後の
+/// 呼び出しは`Failure::Poisoned`で断る。ホストも、moduleのコードを使えなくする自分の失敗 (finalize、thunkの定義など) で
+/// `State::poison`を呼ぶ。だから`state`が使えるかどうかは`state`だけが決め、使えない`state`のmoduleのコードを、ホストは
+/// どれも使ってはならない (docs/spec/lir.mdの「追記」)。
 pub fn program<M: Module>(
     module: &mut M,
-    symbols: &mut Symbols,
     trusted: &Trusted,
-    known: &Known,
-    keep_clif: bool,
+    state: &mut State,
+    lowering: Lowering,
+) -> Result<Lowered, Failure> {
+    check(trusted, state)?;
+    // 下ろしの途中でpanicしても`state`が使えなくなるように、先に印を付け、下ろせたときだけ外す
+    state.poisoned = true;
+    let lowered = lower_program(module, trusted, state, lowering)?;
+    state.poisoned = false;
+    Ok(lowered)
+}
+
+/// `program`の、確かめの後の本体。
+fn lower_program<M: Module>(
+    module: &mut M,
+    trusted: &Trusted,
+    state: &mut State,
     lowering: Lowering,
 ) -> Result<Lowered, Failure> {
     let program: &Program = trusted;
-    // Cの記号を何かを宣言する前に確かめる。moduleが定義する関数 (`eml$`) とエントリ (`eml_`) の記号とCの記号が
-    // 重ならないのは、この規則によるためである (docs/spec/native.mdの「Cの関数の呼び出し」)
-    c_symbols(program)?;
+    state.learn(program);
+    let known_applies = state.applies;
+    let known_adapters = state.adapters;
     let mut definer = Definer {
-        known,
-        keep_clif,
-        hashes: Vec::new(),
+        state,
+        keep_clif: lowering.keep_clif,
+        fresh: Vec::new(),
     };
+    let symbols = &mut definer.state.symbols;
     // `eml$raise`は、プログラムの関数より前に宣言するので、どの本体も名指せる。エントリは、コードが初めて名指したときに
     // 宣言する (`Imports::entry`)。すでにある名前を同じシグネチャで宣言し直すと、moduleは前の宣言を返す
     let raise = symbols.declare(module, names::RAISE, &unwind::raise_signature())?;
@@ -438,7 +585,7 @@ pub fn program<M: Module>(
         .zip(trusted.unwinds())
     {
         let symbol = names::function(&function.name);
-        if !definer.lowers(&symbol) {
+        if !definer.state.lowers(&symbol) {
             functions.push(None);
             continue;
         }
@@ -448,7 +595,7 @@ pub fn program<M: Module>(
         let (sites, points) = function::lower(
             b,
             module,
-            symbols,
+            &mut definer.state.symbols,
             &mut data,
             &mut closure_entries,
             &imports,
@@ -459,12 +606,12 @@ pub fn program<M: Module>(
             lowering.origins,
         );
         let origins = definer
-            .known
+            .state
             .hashes
+            .as_ref()
             .map(|_| eml_lir::origins::digest(program, function));
         functions.push(definer.settle(
             module,
-            symbols,
             &mut ctx,
             &symbol,
             &function.name,
@@ -477,16 +624,15 @@ pub fn program<M: Module>(
         )?);
     }
     // 関数の値のエントリは本体の下ろしの中で宣言するので、記号の重なりは、エントリを定義する前のここで返す
-    symbols.clash()?;
+    definer.state.symbols.clash()?;
     let mut raise = None;
-    if definer.lowers(names::RAISE) {
+    if definer.state.lowers(names::RAISE) {
         ctx.func.signature = unwind::raise_signature();
         ctx.func.name = UserFuncName::testcase(names::RAISE);
         let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
         unwind::define_raise(b, module, &imports);
         raise = definer.settle(
             module,
-            symbols,
             &mut ctx,
             names::RAISE,
             names::RAISE,
@@ -503,7 +649,7 @@ pub fn program<M: Module>(
         let args = apply::arity(function, closure.captures as usize);
         largest = largest.max(args);
         let symbol = names::closure_entry(closure.captures, &function.name);
-        if !definer.lowers(&symbol) {
+        if !definer.state.lowers(&symbol) {
             continue;
         }
         let signature = abi::closure_entry_signature(function, closure.captures as usize);
@@ -521,15 +667,9 @@ pub fn program<M: Module>(
         ctx.func.name = UserFuncName::testcase(&symbol);
         let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
         apply::define_closure_entry(b, module, &imports, &callees, closure);
-        if let Some(defined) = definer.settle(
-            module,
-            symbols,
-            &mut ctx,
-            &symbol,
-            &symbol,
-            id,
-            Placed::default(),
-        )? {
+        if let Some(defined) =
+            definer.settle(module, &mut ctx, &symbol, &symbol, id, Placed::default())?
+        {
             closures.push((
                 closure,
                 args,
@@ -545,50 +685,45 @@ pub fn program<M: Module>(
         let args = index + 1;
         let symbol = names::apply(args);
         // 補助の関数の組はいつも1から数までなので、数以下のものはすでにある (docs/spec/native.mdの「関数の値」)
-        if args <= known.applies && known.hashes.is_none() {
+        if args <= known_applies && definer.state.hashes.is_none() {
             continue;
         }
         ctx.func.signature = apply::uniform(args);
         ctx.func.name = UserFuncName::testcase(&symbol);
         let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
         apply::define_apply(b, module, &imports, args);
-        if let Some(defined) = definer.settle(
-            module,
-            symbols,
-            &mut ctx,
-            &symbol,
-            &symbol,
-            id,
-            Placed::default(),
-        )? {
+        if let Some(defined) =
+            definer.settle(module, &mut ctx, &symbol, &symbol, id, Placed::default())?
+        {
             applies.push((args, defined));
         }
     }
     let mut paps = Vec::new();
     for rest in apply::pap_rests(largest) {
-        if rest <= known.adapters && known.hashes.is_none() {
+        if rest <= known_adapters && definer.state.hashes.is_none() {
             continue;
         }
         let symbol = names::pap(rest);
         let signature = apply::uniform(rest as usize);
-        let id = symbols.declare(module, &symbol, &signature)?;
+        let id = definer.state.symbols.declare(module, &symbol, &signature)?;
         ctx.func.signature = signature;
         ctx.func.name = UserFuncName::testcase(&symbol);
         let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
         apply::define_pap_adapter(b, module, &imports, rest);
-        if let Some(defined) = definer.settle(
-            module,
-            symbols,
-            &mut ctx,
-            &symbol,
-            &symbol,
-            id,
-            Placed::default(),
-        )? {
+        if let Some(defined) =
+            definer.settle(module, &mut ctx, &symbol, &symbol, id, Placed::default())?
+        {
             paps.push((rest, defined));
         }
     }
-    let data = data.define(module, program, known.defined)?;
+    let Definer { state, fresh, .. } = definer;
+    let data = data.define(module, program, &|name| state.defined.contains(name))?;
+    state.defined.extend(fresh);
+    state
+        .defined
+        .extend(data.iter().map(|(datum, _)| datum.name(program)));
+    state.applies = state.applies.max(largest_apply);
+    state.adapters = state.adapters.max(u32::from(largest.saturating_sub(1)));
     Ok(Lowered {
         functions,
         raise,
@@ -596,9 +731,6 @@ pub fn program<M: Module>(
         applies,
         paps,
         data,
-        hashes: definer.hashes,
-        largest_apply,
-        largest_arity: largest,
     })
 }
 

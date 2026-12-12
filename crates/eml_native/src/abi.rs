@@ -146,7 +146,7 @@ impl EntrySig {
 /// ホストが出会った順に数えたものである。`sig_word`の書く語は、下の16ビットが`0xFFFF`より小さいか、ちょうど`0xFFFF`で
 /// 上のビットを持たない。タグは`0xFFFF`以下なので、このimageだけの語は、`sig_word`の書く語ともタグとも等しくない。0でも
 /// `CODE_OF_TAG`でもない。
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct SigWords {
     wide: HashMap<EntrySig, u64>,
 }

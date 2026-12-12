@@ -131,7 +131,7 @@ fn unescape(symbol: &str) -> Option<Vec<u8>> {
 /// moduleの記号と名前の対応。追記をまたいで、マシンが1つ持つ。関数は記号から名前を、データの物は名前から`DataId`を
 /// 引く。データの物は記号を持たないので、名前が同じなら同じ物であることはここで保つ (docs/spec/native.mdの
 /// 「記号の名前」)。
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Symbols {
     /// moduleが定義する関数の記号ごとの名前。
     functions: HashMap<String, String>,
@@ -140,6 +140,7 @@ pub struct Symbols {
     /// データの物の`DataId`ごとの名前。
     data_names: HashMap<DataId, String>,
     /// コードが初めて名指したときに宣言する関数の宣言で見つけた、記号の重なり。下ろしの終わりに`clash`が返す。
+    /// 返す前に下ろしが失敗すれば残るが、そのときの`State`は使えなくなっているので、次の下ろしがこれを読むことはない。
     pending: Option<Failure>,
 }
 

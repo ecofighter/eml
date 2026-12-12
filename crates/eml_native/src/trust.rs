@@ -17,6 +17,7 @@ const FILES: &[(&str, &str)] = &[
     ("lower/apply.rs", include_str!("lower/apply.rs")),
     ("lower/audit.rs", include_str!("lower/audit.rs")),
     ("lower/c.rs", include_str!("lower/c.rs")),
+    ("lower/check.rs", include_str!("lower/check.rs")),
     ("lower/call.rs", include_str!("lower/call.rs")),
     ("lower/consts.rs", include_str!("lower/consts.rs")),
     ("lower/data.rs", include_str!("lower/data.rs")),

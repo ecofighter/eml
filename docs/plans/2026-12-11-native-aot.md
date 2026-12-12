@@ -232,7 +232,7 @@ Other changes of `native-process` the plan relies on, checked where the plan men
 | NA-14 | runtime.md U8 | crate `eml_rtlib`, `[profile.rtlib]`, crate-graph rows; CI job `aot` with the `abi::` steps | NA-13 | Opus | Opus + Fable |
 | — | CP-2 | checkpoint | NA-14 | | |
 | NA-15 | object.md U5 | `bridge::define` in `eml_native`; `eml_clink` loses Cranelift (A2) | NA-14 | Opus | Opus + Fable |
-| NA-16 | object.md U6, part 1 | `State`, `Lowering`, `program`; the checks of D-S1-15 (R-17, `CSymbol`) move | NA-15 | Opus | Opus + Fable |
+| NA-16 | object.md U6, part 1 | `State`, `Lowering`, `program`; the checks of D-S1-15 (the shapes, `CSymbol`, `CMismatch`) move; R-17 stays the runtime's (AM-10) | NA-15 | Opus | Opus + Fable |
 | NA-17 | object.md U6, part 2 | `image::emit`; root thunks and doors in `program`; the JIT reads `App`; `Tables` deleted; `walk.rs`; `image::one_producer` | NA-16 | Opus | Opus + Fable |
 | NA-18 | object.md U7 | `Imports`, `abi::isa(cpu, imports)` (colocation and PIC flags) | NA-17 | Opus | Opus + Fable |
 | NA-19 | object.md U8 | crate `eml_jit`; `forbid(unsafe_code)` in `eml_native`; tests move; R-18 | NA-18 | Opus | Opus + Fable |
@@ -413,11 +413,11 @@ Each block lists: the decisions it carries, the docs it writes in the same commi
   - The ci.yml asan step `-p eml_clink` keeps the linker tests.
 
 **NA-16 = object.md U6, part 1 (a cut).**
-- Carries: D-S1-15: `State`, `Lowering`, `program`, and `Failure::{Prelude, Entry, Start, Door, Parameters, CSymbol, Mismatch, Origins, SymbolClash, CMismatch}`. The JIT host still builds `Tables` from `Lowered`.
-- Cut reason: the move of the R-17 checks can be reviewed alone; the emitter is the other half. If `program` cannot be finished without the root, merge with NA-17.
-- Docs: lir.md R-17 (adds "or, for a built app, when the object is written") and lir.md 「追記」.
+- Carries: D-S1-15 as amended by AM-10 and AM-11: `State`, `Lowering`, `program`, `check`, and `Failure::{Prelude, Entry, Start, Door, CSymbol, CMismatch, Poisoned, Duplicate, Mismatch, Origins, SymbolClash}` (with `Module`, 12 variants). The JIT host still builds `Tables` from `Lowered`.
+- Cut reason: the move of the load checks can be reviewed alone; the emitter is the other half. If `program` cannot be finished without the root, merge with NA-17.
+- Docs: lir.md R-17 (the check is the runtime's, at the start of a run, in every engine; AM-10) and lir.md 「追記」.
 - Criteria:
-  - Each `Failure` variant above has a test naming it, and `cargo nextest run -p eml_native --no-tests fail -E 'test(/failure/)'` passes (or the files' own filters, which the commit message names).
+  - Each of the 11 `Failure` variants above has a test naming it, and `cargo nextest run -p eml_native --no-tests fail -E 'test(/failure/)'` passes (or the files' own filters, which the commit message names).
   - `grep -n "prelude_shape\|compare_c" crates/eml_native/src/jit.rs` shows only the address half of `compare_c`.
 
 **NA-17 = object.md U6, part 2.**
@@ -857,7 +857,7 @@ Japanese text follows CLAUDE.md's rule for Japanese text, with no space between 
 Fable reviews every unit that moves or changes:
 - symbols and exports: NA-9, NA-10, NA-12, NA-14;
 - bridges: NA-15;
-- the R-17 checks: NA-16;
+- the load checks of D-S1-15: NA-16;
 - the image layout: NA-11, NA-17;
 - colocation and PIC flags: NA-18, NA-20;
 - the start: NA-13; its first run NA-24; the cross-target fixes in NA-26;
@@ -1119,6 +1119,10 @@ All amendments listed in 0.3, plus:
   6. **Tests:** a3 `second_finalize_keeps_pointers` and a4 `one_bridge_per_signature` are not deleted. They move with the same assertions to unit tests of the JIT host's table. a4's replacement ("two `blocking` functions of one C signature define one `eml$bridge$..`") belongs to the unit that first defines bridges in an object module (NA-20's `eml_aot` CLIF tests). The nine kept tests are unchanged (built with `bridge::define` on a module the test makes).
   7. **Later units:** the table is a host file; NA-19 moves it to `eml_jit` with `jit.rs`. NA-16/NA-17's `program` and `image::emit` take the bridge as "defined here" (`Imports::Linked`) or "imported" (`Imports::Absolute`), on the existing switch.
 
+- **AM-10 (NA-16 consultation; orchestrator):** D-S1-15 drops `Failure::Parameters`. R-17 stays the runtime's check at the start of a run (`NativeExec::enter` through `Door.params`), which covers `eml run`, the REPL and a built app (through `run_app`) before any eml code runs. K-8's premise that the check was in `prepare` was wrong. NA-16's criterion lists 9 `Failure` variants (11 after AM-11).
+
+- **AM-11 (NA-16 reviews; orchestrator):** amends object.md D-S1-15. (1) `eml_native`'s lowering has a second entry, `check(program, &State) -> Result<(), Failure>`: every check that depends only on the program and the State, each failure of which leaves module and State unchanged (`Failure::changed_nothing`). `program` runs it first; the JIT host runs it before anything else that could change state (after `Loaded` and `Unusable`, before `Linked::fits`, the address half of `compare_c`, the bridges and the module). (2) Its order: `Poisoned`, `Duplicate`, `Prelude`, `Entry`, `Start`, `Door`, `CSymbol`, `CMismatch` (declarations). (3) `Failure::Duplicate(name)`: a program with two functions of one name (only through the lib API) is refused before anything is declared; `LoadError::Duplicate` says the program defines the name twice. (4) `State` carries a poison mark. `program` sets it before its work and clears it only on success, so a later failure or a panic leaves it set; the host sets it through `State::poison()` on its own failures after `program` (the write phase, thunk definition and finalize), and reads its own "spent" from the mark alone. A poisoned State is refused with `Failure::Poisoned`, which changes nothing (the JIT host reports `LoadError::Unusable`). The contract is in `program`'s doc comment.
+
 ### 7.4 Completion conditions
 
 - C-1 `eml build` links and runs apps on four targets: CI `aot` is green with layers (b) and (c).
@@ -1167,7 +1171,7 @@ All amendments listed in 0.3, plus:
 | K-5 | `MARK` stays in the archive | NA-14 `nm`; L-5 | `process::start` roots it |
 | K-6 | the Mach-O `_` prefix | K-A: settled, one leading `_`, no mismatch | fix in `eml_aot` |
 | K-7 | aarch64 veneers [I] | K-A (optional): not run | status.md limit (NA-20) |
-| K-8 | where R-17 is checked today (`prepare`) [I] | NA-16 | move it from wherever it is |
+| K-8 | where R-17 is checked today (`prepare`) [I] | NA-16: settled, it is the runtime's check at the start of a run (`NativeExec::enter`), not `prepare` | AM-10: it stays there |
 | K-9 | console-less std, `args_os`, `Start-Process` | K-C-1: settled, (a) and (b) exit 7 | 3.3 |
 | K-10 | `+crt-static` reaches aws-lc-sys | K-C: settled, the hybrid `tls` probe imports no `VCRUNTIME140*` | A8's fallback |
 | K-11 | `native-static-libs` is complete on macOS and Windows [I] | K-C, K-E recorded the lines; no `gui` app was linked, so NA-26 (Windows) and NA-27 (macOS) settle it | fixed `link` lines |

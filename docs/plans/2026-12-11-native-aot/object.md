@@ -179,6 +179,8 @@ Which checks of `NativeMachine::append` go where [V: jit.rs:561-634, 1610-1632]:
 | C declaration changed between loads (the declaration half of `compare_c`) | host | `program`, against `State`'s known C declarations, `Failure::CMismatch`; inert with `State::default()` |
 | `spent` (`Unusable`), `Loaded`, `linked.fits` (`LinkMismatch`), the address half of `compare_c` (bridge, callee, dtor addresses), `RegionFull`, `Module`, `Heap` | host | stay in `eml_jit` |
 
+Superseded by AM-10 (plan 7.3): `Failure::Parameters` and the R-17 rows of the table above, and the lir.md sentence below; R-17 stays the runtime's check at the start of a run. AM-11 (plan 7.3) adds `check` as a second entry run first, the order of the checks, `Failure::{Duplicate, Poisoned}` and the State's poison mark.
+
 The JIT host keeps one `State` per machine; the AOT host passes `State::default()` and drops it. For AOT, R-17's "before the program's code runs" is met at build time; the spec sentence in lir.md R-17 gains "or, for a built app, when the object is written".
 
 **D-S1-16 The host description is one enum, and no host gets PIC code.**

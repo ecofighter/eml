@@ -9,11 +9,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use cranelift_jit::JITModule;
 use cranelift_module::{FuncId, Module, ModuleError};
 use eml_cabi::{Bridge, CCall, Dtor, Linked};
-use eml_extern::{
-    CFunction, CHandleId, CHandleType, CParam, CRet, CSignature, Extern, ExternEffect, ExternRef,
-    RuntimeEntry,
-};
-use eml_lir::{LirFn, OpRet, Program, Repr, Rhs, StmtKind, Trusted};
+use eml_extern::{CFunction, CRet, CSignature, Extern, ExternEffect, ExternRef};
+use eml_lir::{Program, Repr, Rhs, StmtKind, Trusted};
 use eml_runtime::image::{
     CRow, CodeRow, DATUM_BIG_INT, DATUM_C, DATUM_EFFECT, DATUM_EMPTY_MUT_ARRAY, DATUM_FLOAT,
     DATUM_FN, DATUM_MASK, DATUM_SIG, DATUM_STRING, DatumRow, Door, DoorRow, Doors, Entrances,
@@ -50,14 +47,6 @@ pub struct Loaded {
     root: Option<u32>,
 }
 
-/// タスクの項が入る`Std.Async`の関数。`Entrances`の`start`、`resume`、`resume_io`の順である
-/// (docs/spec/native.mdの「`Image`」)。
-const DOORS: [RuntimeEntry; 3] = [
-    RuntimeEntry::StartTask,
-    RuntimeEntry::ResumeTask,
-    RuntimeEntry::ResumeIo,
-];
-
 /// マシンの印を配る。印は`Loaded`を返したマシンを見分けるだけなので、順序づけは要らない。
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -83,13 +72,18 @@ pub enum LoadError {
     /// セッションが、読み込み時の値を自分のヒープに作れなかった。文はその誤りである。セッションはヒープを失い、後の
     /// `extend`は`Unusable`を返す (docs/spec/native.mdの「セッション」)。
     Heap(String),
-    /// 前の読み込みが書き始めた後に失敗したマシンか、ヒープを失ったセッションには、もう読み込めない。
+    /// 前の読み込みが書き始めた後に失敗したか、thunkを定義できなかったマシン (下ろしの`State`が使えない) か、ヒープを
+    /// 失ったセッションには、もう読み込めない。
     Unusable,
     /// すでにある名前のCの関数かハンドルの型が、宣言、呼ぶ先、橋渡し、dtorのどれかで前と違う。何も書く前に断るので、
     /// マシンは元のままである。
     CMismatch(String),
-    /// すでにある名前の関数か補助の関数が、別のシグネチャか、debugビルドでは別のコードを持つ。マシンは使えなくなる。
+    /// すでにある名前の関数か補助の関数が、別のシグネチャか、debugビルドでは別のコードを持つ。書き始めた後に断るので、
+    /// マシンは使えなくなる。
     CodeMismatch(String),
+    /// プログラムが同じ名前の関数を2つ持つ。lib APIで作った`Trusted`だけに起こる。何も書く前に断るので、マシンは
+    /// 元のままである。
+    Duplicate(String),
     /// debugビルドで、出どころの表を作る読み込みのコードが表を作らない読み込みのコードと違ったか、戻りアドレスが
     /// 呼び出しの点の行になかった。名前は関数の名前である。マシンは使えなくなる (docs/spec/native.mdの「出どころの表」)。
     OriginCheck(String),
@@ -131,6 +125,7 @@ impl LoadError {
             LoadError::Unusable => "the machine cannot load after a failed load or a lost heap",
             LoadError::CMismatch(_) => "a C function or handle type changed between loads",
             LoadError::CodeMismatch(_) => "the code changed between loads",
+            LoadError::Duplicate(_) => "the program defines a function twice",
             LoadError::OriginCheck(_) => "the origin tables failed their check",
             LoadError::SymbolClash { .. } => "two names have one symbol",
             LoadError::CSymbol { .. } => "the C symbol of a declaration is reserved or malformed",
@@ -147,6 +142,7 @@ impl LoadError {
             | LoadError::Door { function }
             | LoadError::CMismatch(function)
             | LoadError::CodeMismatch(function)
+            | LoadError::Duplicate(function)
             | LoadError::OriginCheck(function) => Some(function),
             LoadError::Loaded
             | LoadError::RegionFull
@@ -168,6 +164,9 @@ impl std::fmt::Display for LoadError {
             }
             LoadError::CMismatch(name) => {
                 write!(f, "the C declaration of `{name}` changed between loads")
+            }
+            LoadError::Duplicate(name) => {
+                write!(f, "the program defines `{name}` twice")
             }
             LoadError::OriginCheck(name) => {
                 write!(f, "the origin tables of `{name}` failed their check")
@@ -379,61 +378,16 @@ impl Tables {
     }
 }
 
-/// Cの関数の宣言を、ハンドルの型を番号でなく名前で書いた形。ハンドルの型の番号はプログラムの表の位置で、プログラムごとに
-/// 違うので、追記はこの形で比べる (docs/spec/native.mdの「Cの関数の呼び出し」)。
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct CDecl {
-    /// ハンドルの型の番号をどれも0にした宣言。
-    function: CFunction,
-    /// 宣言が名指すハンドルの型の名前。引数の順で、最後が結果である。
-    handles: Vec<String>,
-}
-
-impl CDecl {
-    fn new(program: &Program, function: &CFunction) -> CDecl {
-        let mut handles = Vec::new();
-        let mut name = |id: CHandleId| {
-            handles.push(program.c_handles[id.0 as usize].name.clone());
-            CHandleId(0)
-        };
-        let params = function
-            .params
-            .iter()
-            .map(|&param| match param {
-                CParam::Handle(id) => CParam::Handle(name(id)),
-                param => param,
-            })
-            .collect();
-        let ret = match function.ret {
-            CRet::Handle(id) => CRet::Handle(name(id)),
-            ret => ret,
-        };
-        CDecl {
-            function: CFunction::new(
-                function.name.clone(),
-                function.symbol.clone(),
-                function.links.clone(),
-                function.pure,
-                function.blocking,
-                params,
-                ret,
-            ),
-            handles,
-        }
-    }
-}
-
-/// マシンが知っているCの関数1つ。宣言と、つないだ呼ぶ先と、結果のハンドルの型のdtorの番地は、後の追記が比べる。
-/// 橋渡しは比べない。署名ごとにプロセスに1つで、宣言が同じなら同じものである (docs/spec/native.mdの「橋渡しの関数」)。
+/// マシンが知っているCの関数1つ。つないだ呼ぶ先と、結果のハンドルの型のdtorの番地は、後の追記が比べる。宣言は
+/// `lower::program`が`State`で比べる。橋渡しは比べない。署名ごとにプロセスに1つで、宣言が同じなら同じものである
+/// (docs/spec/native.mdの「橋渡しの関数」)。
 struct KnownC {
-    decl: CDecl,
     callee: usize,
     dtor: Option<usize>,
 }
 
-/// マシンが知っているハンドルの型1つ。宣言と、dtorの番地である。
+/// マシンが知っているハンドルの型1つの、dtorの番地である。
 struct KnownHandle {
-    handle: CHandleType,
     dtor: Option<usize>,
 }
 
@@ -511,35 +465,20 @@ pub struct NativeMachine {
     /// `load`を呼んだか。`load`は1回だけ読み込む。
     asked: bool,
     module: Option<JITModule>,
-    /// 書き始めた後の読み込みが失敗した。moduleと表が書きかけで残りうるので、マシンはもう何も定義せず、読み込みも
-    /// runもしない。
-    spent: bool,
     /// 関数の記録。名前ごとに1つで、追記はすでにある名前の添字を変えない。`Loaded`はこの添字を持つ。
     functions: Vec<Function>,
     by_name: HashMap<String, u32>,
     /// マシンが定義した記号と、そのコードかデータの物の番地。
     addresses: HashMap<String, usize>,
-    /// 定義した記号ごとの、名前で書いたCLIFのハッシュ。debugビルドの追記するマシンだけが持つ。
-    hashes: Option<HashMap<String, u64>>,
-    /// 定義した`eml$apply$<m>`の`m`の最大。どの`m`も1からこれまで定義してある。
-    applies: usize,
-    /// 定義した`eml$pap$<r>`の`r`の最大。どの`r`も1からこれまで定義してある。
-    adapters: u32,
     /// 知っているCの関数とハンドルの型。名前で引く。
     c_functions: HashMap<String, KnownC>,
     c_handles: HashMap<String, KnownHandle>,
     /// Cの関数の呼ぶ先とdtorの記号の番地。moduleの外の記号を引く関数がこれを読み、追記が新しい名前を足す。
     c_symbols: Arc<Mutex<HashMap<String, usize>>>,
-    /// `w:`の値とエントリの行が使う署名の語。マシンに1つなので、どの読み込みの語も同じ表から取る。
-    words: SigWords,
     /// 読み込みごとの表。足すだけで、動かさず変えない。
     tables: Vec<Tables>,
     /// runが読む読み込みの列。`tables`の`Image`を持つ。
     loads: Loads,
-    /// マシンのエフェクトの番号を名前で引く表。読み込みが、まだない名前に`program.effects`の順で次の番号を振る。
-    /// `Image`がそれを実行系に運ぶので、生成したコードはプログラムのエフェクトの番号を持たない
-    /// (docs/spec/native.mdの「エフェクト」)。
-    effects: HashMap<String, u16>,
     thunks: HashMap<(Vec<Kind>, Vec<Kind>), Thunk>,
     /// タスクの項が入る所。`DOORS`の順で、その関数を持つプログラムを初めて読み込んだときに作る。
     doors: [Option<Door>; 3],
@@ -547,8 +486,8 @@ pub struct NativeMachine {
     job: Option<Door>,
     clif: HashMap<String, String>,
     symbols: Vec<Symbol>,
-    /// moduleの名前と記号の対応。moduleとともに、追記をまたいで持つ。
-    declared: names::Symbols,
+    /// 下ろしの呼び出しをまたいで残るもの。moduleとともに、追記をまたいで持つ。
+    state: lower::State,
     /// 読み込みごとの出どころの表。設定が求めたときだけ、成功した読み込みの順に足す。
     origins: Vec<Origins>,
     /// `with_driver`が渡したworker 0のdriver。次のrunが持っていく。
@@ -588,26 +527,20 @@ impl NativeMachine {
             keep_clif: false,
             asked: false,
             module: None,
-            spent: false,
             functions: Vec::new(),
             by_name: HashMap::new(),
             addresses: HashMap::new(),
-            hashes: None,
-            applies: 0,
-            adapters: 0,
             c_functions: HashMap::new(),
             c_handles: HashMap::new(),
             c_symbols: Arc::default(),
-            words: SigWords::default(),
             tables: Vec::new(),
             loads: Loads::new(),
-            effects: HashMap::new(),
             thunks: HashMap::new(),
             doors: [None; 3],
             job: None,
             clif: HashMap::new(),
             symbols: Vec::new(),
-            declared: names::Symbols::default(),
+            state: lower::State::default(),
             origins: Vec::new(),
         }
     }
@@ -616,7 +549,9 @@ impl NativeMachine {
     /// 比べる。releaseビルドはすでにある記号を下ろさない (docs/spec/lir.mdの「追記」)。
     pub(crate) fn for_session(config: &RunConfig, host: HostRef) -> NativeMachine {
         let mut machine = NativeMachine::make(config, host, None);
-        machine.hashes = cfg!(debug_assertions).then(HashMap::new);
+        if cfg!(debug_assertions) {
+            machine.state = lower::State::comparing();
+        }
         machine
     }
 
@@ -644,71 +579,65 @@ impl NativeMachine {
     }
 
     /// `program`のうち、マシンがまだ定義していない名前のものを定義し、新しく定義したものの表を読み込みの列に足す。
-    /// 表を求めた設定では、この読み込みの出どころの表も返す。何かを書く前に、形と、知っている名前のCの関数と
-    /// ハンドルの型を確かめる。そこで断れば、マシンは元のままで、後の追記もできる。書き始めた後の誤りはマシンを使えなくする (docs/spec/lir.mdの「追記」)。
+    /// 表を求めた設定では、この読み込みの出どころの表も返す。何かを書く前に、下ろしの確かめ (`lower::check`)、
+    /// `Linked`の形、知っている名前のCの関数とハンドルの型のアドレスの順に確かめ、それから橋渡しを取ってmoduleを作る。
+    /// そこまでで断れば、マシンは元のままで、後の追記もできる。書き始めた後の誤りはマシンを使えなくする
+    /// (docs/spec/lir.mdの「追記」)。
     pub(crate) fn append(
         &mut self,
         program: &Trusted,
         linked: &Linked,
     ) -> Result<(Loaded, Option<Origins>), LoadError> {
-        if self.spent {
+        if self.is_spent() {
             return Err(LoadError::Unusable);
         }
-        prelude_shape(program)?;
-        // 下ろしも何かを宣言する前に確かめるが、ここで先に断れば、マシンは元のままで後の追記もできる
-        lower::c_symbols(program).map_err(load_error)?;
+        // 下ろしの確かめを、moduleを作ることと、橋渡しをプロセスの表に足すことの前にする。断ったプログラムは何も残さず、
+        // マシンは元のままである (docs/spec/lir.mdの「追記」)
+        lower::check(program, &self.state).map_err(load_error)?;
         // Cの記号の名前空間はプログラムに1つなので、同じ記号はどの宣言でも1つのアドレスに解決している
         if !linked.fits(&program.c_functions, &program.c_handles)
             || c_addresses(program, linked).is_none()
         {
             return Err(LoadError::LinkMismatch);
         }
-        // 始めの関数もrunが`argv[0]`の語を受け取る関数である (`eml_runtime::run::run`の約束)
-        let entry = program.function(program.entry);
-        if lower::rets(entry) != [Kind::I64] {
-            return Err(LoadError::Entry {
-                function: entry.name.clone(),
-            });
-        }
-        if let Some(root) = program.root {
-            let start = program.function(root);
-            if lower::rets(start) != [Kind::I64] {
-                return Err(LoadError::Start {
-                    function: start.name.clone(),
-                });
-            }
-        }
-        let doors = DOORS.map(|entry| door_function(program, entry));
-        if let Some(function) = doors.iter().flatten().find(|(_, fits)| !fits) {
-            return Err(LoadError::Door {
-                function: program.functions[function.0].name.clone(),
-            });
-        }
         self.compare_c(program, linked)?;
         // 橋渡しは、何かを書く前に、マシンの外の表から取る。作れなければマシンは元のままである
         // (docs/spec/native.mdの「橋渡しの関数」)
         let bridges = c_bridges(program).map_err(|reason| LoadError::Module(reason.to_string()))?;
+        let checked = self.checked();
         if self.module.is_none() {
-            self.module = Some(self.module_for(self.checked())?);
+            self.module = Some(self.module_for(checked)?);
         }
-        let written = self.write(program, linked, &bridges, doors);
+        let module = self
+            .module
+            .as_mut()
+            .expect("the module is made before writing");
+        let lowering = lower::Lowering {
+            checked,
+            origins: self.config.origins,
+            keep_clif: self.keep_clif,
+        };
+        // 下ろしは上と同じ確かめをもう一度する。確かめの後の失敗では、下ろしが`State`を使えなくする
+        let lowered =
+            lower::program(module, program, &mut self.state, lowering).map_err(load_error)?;
+        let written = self.write(program, linked, &bridges, lowered);
         if written.is_err() {
-            self.spent = true;
+            self.state.poison();
         }
         written
     }
 
-    /// 知っている名前のCの関数とハンドルの型を、宣言、呼ぶ先、dtorの値ごとに比べる。どのビルドでも、何かを
-    /// 書く前に比べる。生成したコードはCの関数を記号の名前だけで名指し、記号は最初の呼ぶ先に解決したままなので、
-    /// 違えば後の読み込みのコードが別の宣言で呼ぶことになる (docs/spec/native.mdの「Cの関数の呼び出し」)。
+    /// 知っている名前のCの関数とハンドルの型を、呼ぶ先とdtorの番地ごとに比べる。宣言は、この前に`lower::check`が
+    /// 比べた。
+    /// どのビルドでも、何かを書く前に比べる。生成したコードはCの関数を記号の名前だけで名指し、記号は最初の呼ぶ先に
+    /// 解決したままなので、違えば後の読み込みのコードが別の関数を呼ぶことになる (docs/spec/native.mdの
+    /// 「Cの関数の呼び出し」)。
     fn compare_c(&self, program: &Program, linked: &Linked) -> Result<(), LoadError> {
-        // ハンドルの型を先に比べる。ハンドルを返す関数はその型のdtorも持つので、型が変われば関数も違って見えるが、
-        // 誤りは変わった型を名指す
         for (handle, dtor) in program.c_handles.iter().zip(linked.dtors()) {
             let Some(known) = self.c_handles.get(&handle.name) else {
                 continue;
             };
-            if known.handle != *handle || known.dtor != dtor.map(|dtor| dtor as usize) {
+            if known.dtor != dtor.map(|dtor| dtor as usize) {
                 return Err(LoadError::CMismatch(handle.name.clone()));
             }
         }
@@ -719,10 +648,7 @@ impl NativeMachine {
                 continue;
             };
             let dtor = c_dtor(program, linked, index).map(|dtor| dtor as usize);
-            if known.decl != CDecl::new(program, function)
-                || known.callee != callee.addr()
-                || known.dtor != dtor
-            {
+            if known.callee != callee.addr() || known.dtor != dtor {
                 return Err(LoadError::CMismatch(function.name.clone()));
             }
         }
@@ -760,29 +686,25 @@ impl NativeMachine {
         Ok(JITModule::new(builder))
     }
 
-    /// 追記の書く段。ここからの誤りはマシンを使えなくする。
+    /// 追記の書く段。下ろしが済んだ後で、ここからの誤りはマシンを使えなくする。
     fn write(
         &mut self,
         program: &Trusted,
         linked: &Linked,
         bridges: &[Option<Bridge>],
-        doors: [Option<(usize, bool)>; 3],
+        lowered: lower::Lowered,
     ) -> Result<(Loaded, Option<Origins>), LoadError> {
         let checked = self.checked();
-        for effect in &program.effects {
-            let next = self.effects.len();
-            self.effects
-                .entry(effect.name.clone())
-                .or_insert_with(|| effect_number(next));
-        }
         // `fits`が成り立ったので、`Linked`の約束により、どの呼ぶ先もそのCの関数の宣言の記号を解決した関数で、どのdtorも
-        // そのハンドルの型の宣言のdtorである。知っている名前は`compare_c`が同じ値と確かめた。生成したコードは、それらを
-        // 記号の名前でだけ名指す (docs/spec/native.md の「Cの関数の呼び出し」)
+        // そのハンドルの型の宣言のdtorである。知っている名前は`compare_c`と下ろしが同じ値と確かめた。生成したコードは、
+        // それらを記号の名前でだけ名指す (docs/spec/native.md の「Cの関数の呼び出し」)
         let fresh_c: Vec<bool> = program
             .c_functions
             .iter()
             .map(|function| !self.c_functions.contains_key(&function.name))
             .collect();
+        // 下ろしが`Door`の形を確かめた
+        let doors = lower::DOORS.map(|entry| lower::door_function(program, entry));
         // `Door`のthunkはプログラムの関数と同じ1回のfinalizeで作る。種類の並びが同じ`Door`は1つのthunkを使う
         let mut door_kinds: Vec<(Vec<Kind>, Vec<Kind>)> = Vec::new();
         for (slot, door) in self.doors.iter().zip(&doors) {
@@ -800,21 +722,7 @@ impl NativeMachine {
             .module
             .as_mut()
             .expect("the module is made before writing");
-        let addresses = &self.addresses;
-        let defined = |symbol: &str| addresses.contains_key(symbol);
-        let known = lower::Known {
-            defined: &defined,
-            hashes: self.hashes.as_ref(),
-            applies: self.applies,
-            adapters: self.adapters,
-        };
-        let lowering = lower::Lowering {
-            checked,
-            origins: self.config.origins,
-        };
-        let declared = &mut self.declared;
-        let lowered = lower::program(module, declared, program, &known, self.keep_clif, lowering)
-            .map_err(load_error)?;
+        let declared = self.state.symbols_mut();
         // Cの記号は、下ろしが`eml_extern::c_symbol`の規則で確かめた後で表に足す。表はエントリの表より先に引くので、
         // 規則が`eml_`で始まる記号を断ることで、Cの記号がエントリを隠すことはない。記号はプログラムに1つの名前空間で、
         // `c_addresses`が、どの記号も1つのアドレスに解決したことを確かめてある
@@ -873,9 +781,6 @@ impl NativeMachine {
             // SAFETY: `define_job_thunk`が定義し、moduleはfinalizeしてある
             unsafe { thunk_at(address) }
         });
-        if let Some(hashes) = &mut self.hashes {
-            hashes.extend(lowered.hashes);
-        }
         // 新しく定義した記号。名前、`clif`の鍵、CLIF、番地、大きさである
         let mut new: Vec<(String, String, Option<String>, *const u8, u32)> = Vec::new();
         if let Some(raise) = lowered.raise {
@@ -964,10 +869,6 @@ impl NativeMachine {
                 size,
             });
         }
-        self.applies = self.applies.max(lowered.largest_apply);
-        self.adapters = self
-            .adapters
-            .max(u32::from(lowered.largest_arity.saturating_sub(1)));
         // この読み込みが`c:`のslotを定義するCの関数は、この読み込みの`Image.c`の行を持ち、slotの`bits`はその添字である
         let mut c = Vec::new();
         let slots: Vec<Slot> = data
@@ -987,9 +888,9 @@ impl NativeMachine {
             })
             .collect();
         let machine_number = |effect: ExternEffect| {
-            self.effects
-                .get(effect.row().name)
-                .map_or(NO_EFFECT, |&number| u32::from(number))
+            self.state
+                .effect(effect.row().name)
+                .map_or(NO_EFFECT, u32::from)
         };
         let raise_effects = (
             machine_number(ExternEffect::Panic),
@@ -1004,7 +905,7 @@ impl NativeMachine {
             c,
             raise_effects,
         };
-        let tables = Tables::new(parts, &mut self.words);
+        let tables = Tables::new(parts, self.state.words());
         for (index, function) in program.c_functions.iter().enumerate() {
             if !fresh_c[index] {
                 continue;
@@ -1012,7 +913,6 @@ impl NativeMachine {
             self.c_functions.insert(
                 function.name.clone(),
                 KnownC {
-                    decl: CDecl::new(program, function),
                     callee: linked.callees()[index].addr(),
                     dtor: c_dtor(program, linked, index).map(|dtor| dtor as usize),
                 },
@@ -1022,7 +922,6 @@ impl NativeMachine {
             self.c_handles
                 .entry(handle.name.clone())
                 .or_insert_with(|| KnownHandle {
-                    handle: handle.clone(),
                     dtor: dtor.map(|dtor| dtor as usize),
                 });
         }
@@ -1071,7 +970,11 @@ impl NativeMachine {
         fn_rows: &[Option<usize>],
         c_rows: usize,
     ) -> Slot {
-        let number = |effect: u32| self.effects[&program.effects[effect as usize].name];
+        let number = |effect: u32| {
+            self.state
+                .effect(&program.effects[effect as usize].name)
+                .expect("the lowering numbers every effect of the program")
+        };
         let mut row = Slot {
             datum: Datum::EmptyMutArray,
             slot,
@@ -1111,7 +1014,7 @@ impl NativeMachine {
                     .collect();
                 row.items.sort_by_key(|item| item.effect);
             }
-            Datum::Sig(entry) => (row.kind, row.bits) = (DATUM_SIG, self.words.word(entry)),
+            Datum::Sig(entry) => (row.kind, row.bits) = (DATUM_SIG, self.state.words().word(entry)),
             Datum::C(_) => {
                 (row.kind, row.bits) = (DATUM_C, (c_rows - 1) as u64);
             }
@@ -1155,7 +1058,7 @@ impl NativeMachine {
     /// runの渡すものと合わなければ、runがどのコードにも入る前に断る (docs/spec/lir.mdの「エンジンの約束」のR-17)。
     /// 書く段で失敗したマシンは、どの`Loaded`も断る。
     pub(crate) fn prepare(&mut self, loaded: Loaded) -> Result<Prepared, RuntimeError> {
-        if self.spent {
+        if self.is_spent() {
             // 書きかけのmoduleと表のコードには入らない (docs/spec/lir.mdの「追記」)
             return Err(internal(
                 "<native code>",
@@ -1337,7 +1240,8 @@ impl NativeMachine {
         let Some(module) = self.module.as_ref().filter(|_| !self.tables.is_empty()) else {
             return Vec::new();
         };
-        self.declared
+        self.state
+            .symbols()
             .data_objects()
             .into_iter()
             .map(|(name, id)| {
@@ -1368,20 +1272,20 @@ impl NativeMachine {
         if let Some(&thunk) = self.thunks.get(&key) {
             return Ok(thunk);
         }
-        if self.spent {
+        if self.is_spent() {
             return Err(UNBUILT);
         }
         let module = self.module.as_mut().expect("a program is loaded");
         let name = names::thunk(params, rets);
         // 定義が失敗したらfinalizeしない。moduleが途中まで定義したthunkを持ちうるためである
         let defined = (|| {
-            let id = declare_thunk(module, &mut self.declared, &name)?;
+            let id = declare_thunk(module, self.state.symbols_mut(), &name)?;
             let size = define_thunk(module, id, params, rets)?;
             module.finalize_definitions().map_err(Box::new)?;
             Ok((id, size))
         })();
         let (id, size) = defined.map_err(|failure| {
-            self.spent = true;
+            self.state.poison();
             load_error(failure).what()
         })?;
         let module = self.module.as_ref().expect("a program is loaded");
@@ -1502,9 +1406,10 @@ impl NativeMachine {
         &self.host
     }
 
-    /// 定義かfinalizeが失敗し、マシンがもう何も定義しないか。
+    /// 書き始めた後の読み込みか、thunkの定義かfinalizeが失敗したか。moduleと表が書きかけで残りうるので、マシンはもう
+    /// 何も定義せず、読み込みもrunもしない。印は下ろしの`State`だけが持つ (`lower::program`の約束)。
     pub(crate) fn is_spent(&self) -> bool {
-        self.spent
+        self.state.is_poisoned()
     }
 
     /// 検査モードか。マシンの`RunConfig`から読むこの1つの印が、下ろし方、エントリの表、runを選ぶ。
@@ -1539,26 +1444,6 @@ struct RootDoor {
     door: Door,
     words: usize,
     counted: bool,
-}
-
-/// タスクの項が入る関数`entry`の`Program.functions`での添字と、その引数と結果のReprが決まった形かどうか。プログラムが
-/// `Std.Async`を読み込まなければ関数はなく、`None`である。thunkは`argv`の語をそのまま仮引数に渡すので、起こしは
-/// `enum`の仮引数に、操作の番号は`int`の仮引数に、生の語のまま届く。形が違えば、語は別のReprの仮引数に届き、生の
-/// タグを物体として読みうるので、どのビルドでも`load`が断る (docs/spec/native.mdの「`Image`」)。
-fn door_function(program: &Program, entry: RuntimeEntry) -> Option<(usize, bool)> {
-    let index = program
-        .functions
-        .iter()
-        .position(|function| function.name == entry.name())?;
-    let function: &LirFn = &program.functions[index];
-    let params: Vec<Repr> = function
-        .params()
-        .iter()
-        .map(|&var| function.repr(var))
-        .collect();
-    let fits = params == entry.params()
-        && matches!(&function.rets[..], [(repr, _)] if *repr == entry.ret());
-    Some((index, fits))
 }
 
 /// プログラムが`compute`の仕事を出す`Std.Async.fork_job`の文を持つか。externの呼び出しは`let`の文にだけある
@@ -1683,15 +1568,6 @@ fn entry_address<M: Engine>(name: &str) -> Option<*const u8> {
         .map(|entry| (entry.address)())
 }
 
-/// マシンの`next`番目のエフェクトの番号。evidenceのtagはエフェクトの番号に1を足したものなので、番号は65535より
-/// 小さい。超えればpanicする (docs/spec/object-model.mdの「evidenceの3つの物体」)。
-fn effect_number(next: usize) -> u16 {
-    u16::try_from(next)
-        .ok()
-        .filter(|&e| e < u16::MAX)
-        .expect("effect numbers are below 65535 (docs/spec/object-model.md)")
-}
-
 fn module_error(error: ModuleError) -> LoadError {
     match error {
         ModuleError::Allocation { .. } => LoadError::RegionFull,
@@ -1702,6 +1578,14 @@ fn module_error(error: ModuleError) -> LoadError {
 /// 下ろしかthunkの定義の失敗を、読み込みの誤りにする。
 fn load_error(failure: lower::Failure) -> LoadError {
     match failure {
+        lower::Failure::Prelude { effect } => LoadError::Prelude { effect },
+        lower::Failure::Entry { function } => LoadError::Entry { function },
+        lower::Failure::Start { function } => LoadError::Start { function },
+        lower::Failure::Door { function } => LoadError::Door { function },
+        lower::Failure::CMismatch(name) => LoadError::CMismatch(name),
+        lower::Failure::Duplicate(name) => LoadError::Duplicate(name),
+        // ホストは使えない`State`のマシンを`is_spent`で先に断るので、ここに来ない
+        lower::Failure::Poisoned => LoadError::Unusable,
         lower::Failure::Module(error) => module_error(*error),
         lower::Failure::Mismatch(name) => LoadError::CodeMismatch(name),
         lower::Failure::Origins(name) => LoadError::OriginCheck(name),
@@ -1748,32 +1632,6 @@ pub(crate) fn internal(function: &str, what: &'static str) -> RuntimeError {
         function: function.to_string(),
         at: None,
     }
-}
-
-/// プログラムの`Prelude.Panic`と`Prelude.IO`が、`eml$raise`の呼ぶ決まった形の操作をちょうど1つ持つことを、どのビルドでも
-/// 確かめる。`panicked`は`obj`を、`io_failed`は`enum`と`obj`を取り、どちらも戻らない。`eml$raise`はその節を決まった
-/// シグネチャで呼ぶので、形の違う節を呼べば未定義の動作になる (docs/spec/native.mdの「externの失敗」)。
-fn prelude_shape(program: &Program) -> Result<(), LoadError> {
-    let shapes = [
-        (ExternEffect::Panic, &[Repr::Obj][..]),
-        (ExternEffect::Io, &[Repr::Enum, Repr::Obj][..]),
-    ];
-    for (effect, params) in shapes {
-        let name = effect.row().name;
-        let Some(info) = program.effects.iter().find(|info| info.name == name) else {
-            continue;
-        };
-        let fits = matches!(
-            &info.operations[..],
-            [operation] if operation.params == params && operation.ret == OpRet::Never
-        );
-        if !fits {
-            return Err(LoadError::Prelude {
-                effect: name.to_string(),
-            });
-        }
-    }
-    Ok(())
 }
 
 /// `program`を新しいマシンで1回実行する。
@@ -1935,7 +1793,8 @@ fn entry$main() -> unit {
         let host = eml_io::stdio_host(std::path::PathBuf::new());
         let mut machine = NativeMachine::new(&RunConfig::new(Clock::virtual_time()), host);
         machine
-            .declared
+            .state
+            .symbols_mut()
             .claim(symbol("f:entry$main"), "f:other")
             .unwrap();
         assert_eq!(
@@ -1946,7 +1805,7 @@ fn entry$main() -> unit {
                 second: "f:entry$main".to_string(),
             })
         );
-        assert!(machine.spent);
+        assert!(machine.is_spent());
         assert_eq!(
             machine.append(&program, &Linked::default()).err(),
             Some(LoadError::Unusable)
@@ -2041,6 +1900,297 @@ fn entry$main() -> unit {
         // ほかの識別子の印は、このプロセスの実行系のものではない
         for name in ["eml_abi_", "eml_abi_0000000000000000", "eml_abi"] {
             assert_eq!(entry_address::<Fast>(name), None, "{name}");
+        }
+    }
+
+    /// `lower::program`の失敗。どれもJITのmoduleに下ろし、finalizeしないので、moduleを落とすと領域も返る。何も
+    /// 宣言する前の確かめの失敗は、moduleと`State`を元のままにする (docs/spec/lir.mdの「追記」)。
+    mod failure {
+        use cranelift_jit::JITModule;
+        use cranelift_module::Module;
+        use eml_lir::Trusted;
+
+        use crate::abi::jit_builder;
+        use crate::lower::names::symbol;
+        use crate::lower::{self, Failure, Lowered, Lowering, State};
+
+        fn trusted(program: eml_lir::Program) -> Trusted {
+            match eml_lir::verify(&program) {
+                // SAFETY: 手書きのLIRの約束はテストが負う。ここのプログラムは下ろすだけで、動かさない
+                Ok(()) => {
+                    unsafe { Trusted::new(program) }.unwrap_or_else(|error| panic!("{error}"))
+                }
+                // SAFETY: 上と同じ。verifierの拒む形を下ろしが断ることを確かめる
+                Err(_) => unsafe { Trusted::unverified(program) },
+            }
+        }
+
+        fn parsed(text: &str) -> eml_lir::Program {
+            eml_lir::parse(text).unwrap_or_else(|error| panic!("{error}"))
+        }
+
+        fn module() -> JITModule {
+            JITModule::new(jit_builder().expect("the machine has a JIT"))
+        }
+
+        fn lower(
+            module: &mut JITModule,
+            text: &str,
+            state: &mut State,
+        ) -> Result<Lowered, Failure> {
+            lower::program(module, &trusted(parsed(text)), state, Lowering::default())
+        }
+
+        /// 断られる前に下ろすプログラム。エフェクトとCの関数を`State`に覚えさせる。
+        const BASE: &str = "\
+effect Main.Base { never fail(obj) -> never }
+cfn \"Main.base\" symbol \"rs_base\" pure link [] (i64) -> i64
+fn base() -> unit {
+  let a.0: int = extern Main.base(1)
+  return ()
+}
+";
+
+        /// 断られるプログラムに足すエフェクトとCの関数の宣言。`State`がこれを覚えれば、確かめの前に覚えたことになる。
+        /// テキストのLIRはエフェクト、Cの宣言、`root`と関数の順に置く。
+        const EXTRA_EFFECT: &str = "effect Main.Extra { never fail(obj) -> never }\n";
+        const EXTRA_C: &str = "cfn \"Main.extra\" symbol \"rs_extra\" pure link [] (i64) -> i64\n";
+
+        /// `BASE`を下ろしたmoduleと`State`。
+        fn based() -> (JITModule, State) {
+            let mut module = module();
+            let mut state = State::default();
+            lower(&mut module, BASE, &mut state).unwrap_or_else(|error| panic!("{error:?}"));
+            (module, state)
+        }
+
+        /// `BASE`の後で`text`を下ろした失敗。確かめの失敗なら、moduleの宣言も`State`のどの欄 (記号の対応、定義した名前、
+        /// エフェクトの番号、署名の語、知っているCの宣言) も元のままで、同じ`State`で続けて下ろせることも確かめる。
+        fn refused(text: &str) -> Failure {
+            let (mut module, mut state) = based();
+            let declared = module.declarations().get_functions().count();
+            let before = format!("{state:?}");
+            // Cの宣言は`root`と関数の最初の行の前に足す
+            let first = text
+                .split_inclusive('\n')
+                .scan(0, |at, line| {
+                    let start = *at;
+                    *at += line.len();
+                    Some((start, line))
+                })
+                .find(|(_, line)| line.starts_with("fn ") || line.starts_with("root "))
+                .map(|(start, _)| start)
+                .expect("the program has a function");
+            let text = format!(
+                "{EXTRA_EFFECT}{}{EXTRA_C}{}",
+                &text[..first],
+                &text[first..]
+            );
+            let failure = lower(&mut module, &text, &mut state)
+                .err()
+                .expect("the lowering fails");
+            assert!(failure.changed_nothing(), "{failure:?}");
+            assert_eq!(module.declarations().get_functions().count(), declared);
+            assert_eq!(format!("{state:?}"), before);
+            assert_eq!(state.effect("Main.Extra"), None);
+            lower(&mut module, BASE, &mut state).unwrap_or_else(|error| panic!("{error:?}"));
+            failure
+        }
+
+        #[test]
+        fn prelude() {
+            let text = "\
+effect Prelude.Panic { never panicked(obj) -> never, never again(obj) -> never }
+fn main() -> unit {
+  return ()
+}
+";
+            assert!(
+                matches!(refused(text), Failure::Prelude { effect } if effect == "Prelude.Panic")
+            );
+        }
+
+        #[test]
+        fn entry() {
+            let text = "fn entry$main() -> float {\n  return 1.5\n}\n";
+            assert!(
+                matches!(refused(text), Failure::Entry { function } if function == "entry$main")
+            );
+        }
+
+        #[test]
+        fn start() {
+            let text = "\
+root start
+fn start() -> (int, int) {
+  return (1, 2)
+}
+fn entry$main(t.0: int) -> unit {
+  return ()
+}
+";
+            assert!(matches!(refused(text), Failure::Start { function } if function == "start"));
+        }
+
+        #[test]
+        fn door() {
+            let text = "\
+fn \"Std.Async.resume_task\"(k.0: tobj, w.1: int) -> unit {
+  decref k.0
+  return ()
+}
+fn entry$main() -> unit {
+  return ()
+}
+";
+            assert!(matches!(
+                refused(text),
+                Failure::Door { function } if function == "Std.Async.resume_task"
+            ));
+        }
+
+        #[test]
+        fn c_symbol() {
+            let text = "\
+cfn \"Main.f\" symbol \"eml_fatal\" pure link [] (i64) -> i64
+fn entry$main() -> unit {
+  let a.0: int = extern Main.f(5)
+  return ()
+}
+";
+            assert!(matches!(
+                refused(text),
+                Failure::CSymbol { name, symbol, .. } if name == "Main.f" && symbol == "eml_fatal"
+            ));
+        }
+
+        /// 知っている名前のCの関数を別の宣言で下ろせば、何も宣言する前に断る。`State::default()`には知っている名前が
+        /// ないので、組んだアプリのobjectでは起こらない。
+        #[test]
+        fn c_mismatch() {
+            let other = "\
+cfn \"Main.base\" symbol \"rs_base\" pure link [] (i32) -> i32
+fn other() -> unit {
+  let a.0: int = extern Main.base(1)
+  return ()
+}
+";
+            assert!(matches!(refused(other), Failure::CMismatch(name) if name == "Main.base"));
+        }
+
+        /// すでにある名前の関数を別のシグネチャで下ろせば、どのビルドでも断る。宣言の後の失敗である。
+        #[test]
+        fn mismatch() {
+            let first = "\
+fn entry$main() -> unit {
+  let n.0: int = call one()
+  return ()
+}
+fn one() -> int {
+  return 1
+}
+";
+            let second = "\
+fn second() -> unit {
+  let n.0: int = call one(2)
+  return ()
+}
+fn one(n.0: int) -> int {
+  return n.0
+}
+";
+            let mut module = module();
+            let mut state = State::default();
+            assert!(lower(&mut module, first, &mut state).is_ok());
+            let failure = lower(&mut module, second, &mut state)
+                .err()
+                .expect("refused");
+            assert!(matches!(&failure, Failure::Mismatch(name) if name == "one"));
+            assert!(!failure.changed_nothing());
+            // 宣言の後の失敗は`State`を使えなくする。後の呼び出しは何も変えずに断る
+            let poisoned = lower(&mut module, first, &mut state)
+                .err()
+                .expect("refused");
+            assert!(matches!(poisoned, Failure::Poisoned));
+            assert!(poisoned.changed_nothing());
+        }
+
+        /// 使えなくした`State`は、何も変えずに断る。ホストは、下ろしの後の自分の失敗で`State::poison`を呼ぶ。
+        #[test]
+        fn poisoned() {
+            let (mut module, mut state) = based();
+            state.poison();
+            let declared = module.declarations().get_functions().count();
+            let before = format!("{state:?}");
+            let failure = lower(
+                &mut module,
+                "fn f() -> unit {\n  return ()\n}\n",
+                &mut state,
+            )
+            .err()
+            .expect("refused");
+            assert!(matches!(failure, Failure::Poisoned));
+            assert!(failure.changed_nothing());
+            assert_eq!(module.declarations().get_functions().count(), declared);
+            assert_eq!(format!("{state:?}"), before);
+        }
+
+        /// 同じ名前と同じシグネチャの関数を2つ持つプログラムは、何も宣言する前に`Duplicate`で断り、moduleも`State`も
+        /// 元のままにする。テキストのLIRは同じ名前を断るので、読んだプログラムの関数を写して作る。断らなければ、2つ目の
+        /// 関数への呼び出しは1つ目の本体に結び付く。
+        #[test]
+        fn duplicate() {
+            let mut program = parsed(
+                "\
+fn entry$main() -> unit {
+  let n.0: int = call one(1)
+  return ()
+}
+fn one(n.0: int) -> int {
+  return n.0
+}
+",
+            );
+            program.functions.push(program.functions[1].clone());
+            let program = trusted(program);
+            let (mut module, mut state) = based();
+            let declared = module.declarations().get_functions().count();
+            let before = format!("{state:?}");
+            let failure = lower::program(&mut module, &program, &mut state, Lowering::default())
+                .err()
+                .expect("refused");
+            assert!(matches!(&failure, Failure::Duplicate(name) if name == "one"));
+            assert!(failure.changed_nothing());
+            assert_eq!(module.declarations().get_functions().count(), declared);
+            assert_eq!(format!("{state:?}"), before);
+            lower(&mut module, BASE, &mut state).unwrap_or_else(|error| panic!("{error:?}"));
+        }
+
+        #[test]
+        fn symbol_clash() {
+            let mut module = module();
+            let mut state = State::default();
+            state
+                .symbols_mut()
+                .claim(symbol("f:entry$main"), "f:other")
+                .unwrap();
+            let text = "fn entry$main() -> unit {\n  return ()\n}\n";
+            let failure = lower(&mut module, text, &mut state).err().expect("refused");
+            assert!(matches!(
+                &failure,
+                Failure::SymbolClash { first, second, .. } if first == "f:other" && second == "f:entry$main"
+            ));
+            assert!(!failure.changed_nothing());
+        }
+
+        /// `Origins`は、debugビルドで出どころの表がコードを変えたか、戻りアドレスが呼び出しの点の行になかったときの
+        /// 失敗である。正しい下ろしはこれを起こさず、起こす入力はないので、下ろしから作らずに分け方だけを確かめる。
+        /// 宣言の後の失敗なので、確かめの失敗と分ける。`Module`も同じである。
+        #[test]
+        fn origins_and_module_come_after_declaring() {
+            assert!(!Failure::Origins("f".to_string()).changed_nothing());
+            let error = cranelift_module::ModuleError::Undeclared("f".to_string());
+            assert!(!Failure::Module(Box::new(error)).changed_nothing());
         }
     }
 }

@@ -371,3 +371,35 @@ fn boom(p.0: unit) -> tobj {{
     agree(&text);
     assert_eq!(native(&text), ("after\n".to_string(), Ok(None)));
 }
+
+/// 下ろしの確かめは、`Linked`の確かめとmoduleを作ることより前に走る。形の誤った最初の追記は、`Linked`も合わなくても
+/// `LoadError::Prelude`で断られ、マシンは元のままなので、次の追記を受け付ける (docs/spec/lir.mdの「追記」)。
+#[test]
+fn a_first_append_refused_by_its_shape_leaves_the_session_usable() {
+    let bad = program(
+        "\
+effect Prelude.Panic { never panicked(obj) -> never, never again(obj) -> never }
+cfn \"Main.abs\" symbol \"rs_abs\" pure link [] (i64) -> i64
+fn main() -> unit {
+  let a.0: int = extern Main.abs(5)
+  return ()
+}
+",
+    );
+    let good = program("fn main() -> unit {\n  return ()\n}\n");
+    let mut session = eml_native::NativeSession::new(
+        &RunConfig::new(Clock::virtual_time()),
+        capture().into_ref(),
+    );
+    // SAFETY: P2はテストが負う。どのプログラムも根を使わず、どれも動かさない
+    let refused_load = unsafe { session.extend(&bad, &eml_cabi::Linked::default()) };
+    assert_eq!(
+        refused_load.err(),
+        Some(refused("Prelude.Panic").unwrap_err())
+    );
+    assert!(session.is_usable());
+    // SAFETY: 上と同じ
+    let loaded = unsafe { session.extend(&good, &link(&good)) };
+    assert!(loaded.is_ok(), "{loaded:?}");
+    assert_eq!(session.close(eml_runtime::image::Census::Check), Ok(()));
+}
