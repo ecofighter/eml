@@ -32,7 +32,7 @@ Qtは、`eml`でも、これから作るネイティブの出力でも、LGPL-3.
 emlの配布物は、次の4つを`share/doc/eml/`に入れる。`nix build`が置く。
 
 - `LICENSE.txt`: emlのライセンス (MIT)
-- `THIRD-PARTY-LICENSES.md`: バイナリに入る他者のクレートの一覧と全文。`about.hbs`が、クレートでないGUIのtoolkitを書く「System libraries」の節を足す。cargo-aboutが生成するので手では直さない ([アーキテクチャ](architecture.md) の「外部 crate」)
+- `THIRD-PARTY-LICENSES.md`: バイナリに入る他者のクレートとRustの標準ライブラリの一覧と全文に、クレートでないGUIのtoolkitを書く「System libraries」の節が続く。`nix/third-party-licenses.sh`が生成するので手では直さない (下の「他者のクレートのライセンス」)
 - `GPL-3.0.txt`と`LGPL-3.0.txt`: FSFの文面をそのまま置いたもの。リポジトリでは`licenses/`にある。LGPLv3はGNU GPLv3に許可を足す形で、4節のbが両方の全文を添えることを求める
 
 誰が何を配るかは、次の3つの場合で決まる。
@@ -66,8 +66,25 @@ emlはMicrosoftのファイルを何も配らない。bootstrapのDLLも、`.win
 
 - GUIを使うプログラムは`eml build --profile gui`で組む。プロファイルは`console` (既定) と`gui`で、リンクする実行系の静的ライブラリの変種の`gui`の軸を決める。`tls`の軸は、モジュールのグラフに`Std.Tls`が (直接か`Std.Http`を通して) あるかで決まる。`console`で`Std.Gui`をimportするプログラムを組むと、リンクの前に失敗する
 - リンクするGUIのライブラリとCのruntimeは、既定で動的にする。Qt 6は利用者のシステムのQtで、上の「Qtを配る規則」の2つ目の場合になる。Windows App SDKはリンクの時に名指さず、実行のときにbootstrapで探す
-- 実行系の静的ライブラリは、成果物のcrate `eml_rtlib`が4つの変種 (`base`、`tls`、`gui`、`tls+gui`) に組み、emlは変種ごとに通知のファイルを1つ並べて配る。ファイルは3つの部分からなる。その変種のcrate (`eml_rtlib`をその変種のfeatureでcargo-aboutにかけたもの)、Rustの標準ライブラリとそれが取り込むcrate、`gui`の変種ではGPL-3.0とLGPL-3.0を含むシステムのライブラリの節である。出力を配るときは、`eml build`がリンクした変種の通知を`THIRD-PARTY-LICENSES-runtime.md`として出力の隣にコピーする。出力を配り直すときは、このファイルも一緒に配る
+- 実行系の静的ライブラリは、成果物のcrate `eml_rtlib`が4つの変種 (`base`、`tls`、`gui`、`tls+gui`) に組み、emlは変種ごとに通知のファイルを1つ並べて配る。ファイルの組み立ては下の「他者のクレートのライセンス」にある。出力を配るときは、`eml build`がリンクした変種の通知を`THIRD-PARTY-LICENSES-runtime.md`として出力の隣にコピーする。出力を配り直すときは、このファイルも一緒に配る
 
 ## 他者のクレートのライセンス
 
-GUIのbackendが使うクレート (`taffy`、`slotmap`、`smallvec`、serdeの系統、`cxx`の系統、`foldhash`、`objc2`の系統、`windows-*`の0.100の系統) は、どれも`about.toml`の`accepted`にあるライセンスで使える。`accepted`は変えない。クレートを足したり上げたりしたら、`THIRD-PARTY-LICENSES.md`を`nix develop -c nix/third-party-licenses.sh`で書き直す。CIの`licenses`の手順が、コミットしたファイルと生成した結果を比べる ([アーキテクチャ](architecture.md) の「外部 crate」)。
+GUIのbackendが使うクレート (`taffy`、`slotmap`、`smallvec`、serdeの系統、`cxx`の系統、`foldhash`、`objc2`の系統、`windows-*`の0.100の系統) は、どれも`about.toml`の`accepted`にあるライセンスで使える。`accepted`は変えない。クレートを足したり上げたりしたら、通知のファイルを`nix develop -c nix/third-party-licenses.sh`で書き直す。CIの`licenses`の手順が、コミットしたファイルと生成した結果を比べる ([アーキテクチャ](architecture.md)の「外部 crate」)。
+
+通知のファイルは5つあり、どれも`nix/third-party-licenses.sh`がcargo-aboutで生成してコミットする。手では直さない。
+
+- `THIRD-PARTY-LICENSES.md`: `eml`バイナリの通知。`eml_cli`のクレート、Rustの標準ライブラリ、システムのライブラリの3つの節からなる
+- `licenses/runtime/<変種>.md`: 実行系のライブラリの変種ごとの通知。アプリと一緒に配るので、このファイルだけで足りるように書く。emlの実行系と標準ライブラリ自身のMITの文面 (`LICENSE.txt`)、その変種のfeatureで`eml_rtlib`をcargo-aboutにかけたクレート、Rustの標準ライブラリの節からなる。`gui`の変種では、システムのライブラリの節と、GPL-3.0とLGPL-3.0の全文が続く
+
+変種の名前と`eml_rtlib`のfeatureは`nix/variants.sh`の表から取る。変種の名前を書くスクリプトはこのファイルだけで、ほかのスクリプトはこれを読み込んで表を回る。クレートの一覧は、どの通知もCIの4つのtargetを合わせたものである。
+
+Rustの標準ライブラリの節は、devShellのtoolchainのrust-srcにある`library/std`を、feature `backtrace`と`panic-unwind`でcargo-aboutにかけて作る。rust-srcは`Cargo.lock`と`vendor`を持つので、ネットワークなしで解ける。設定は`about-std.toml`、雛形は`about-std.hbs`である。雛形の前書きには、toolchainの版と標準ライブラリの著作権の表示、toolchainの`COPYRIGHT-library.html`が挙げる木の中のファイルの例外を手で書く。前書きの版かrustcの版が`rust-toolchain.toml`のchannelと違えば、スクリプトは止まる。`COPYRIGHT-library.html`が木の中のファイルについて挙げる道、ライセンス、著作権の表示のどれかが前書きになくても止まる。`core`の`library/core/src/unicode`はUnicode-3.0に従い、その文面を添えることを求める。cargo-aboutは`core`を`MIT OR Apache-2.0`としか見ないので、スクリプトがtoolchainの`share/doc/rust/licenses/Unicode-3.0.txt`を節の終わりに足す。BSD-2-Clauseの例外はFuchsiaでだけ使うファイルで、4つのtargetのどれにも入らないので、文面は添えない。stdの全部のfeatureでもう一度かけ、節にないクレートが出ても止まる。sysrootのfeatureは`profiler`を除いてstdのfeatureに渡すだけなので、比べるのはstdの全部のfeatureである。sysroot自身はアプリに入らない`test`と`proc_macro`に依存するので、比べる相手にしない。システムのライブラリの節は、ツールと変種で共通の`licenses/system-libraries.md`である。
+
+`--check` (CIの`licenses`のジョブ) は次の3つを確かめる。
+
+1. 5つのファイルが、生成し直した結果と同じである
+2. 変種の通知は、featureのない軸のクレートを挙げない。`base`はTlsとGuiのクレートを、`tls`はGuiのクレートを、`gui`はTlsのクレートを挙げない。クレートの組の正規表現は`nix/crate-patterns.sh`の`$TLS`と`$GUI`で、`nix/crate-graph.sh`も同じものを使う
+3. プロファイル用の双子 (`--config .cargo/prof.toml`で組む変種) は、既定の変種と同じregistryのクレートを持つ。変種ごと、`about.toml`の4つのtargetごとに、`cargo tree -p eml_rtlib -e normal --target <target>`のクレートの組を2つの構成で比べる。`.cargo/prof.toml`が変えるのは`cfg(eml_prof)`で、それが依存に効くのはtargetを名指したときだけである。`--target all`はどの条件の依存も入れるので、比べても違いが出ない
+
+3つ目の検査により、双子の通知は既定の変種のファイルで足りる。プロファイル用の構成が第三者のクレートを足すかという問いにも、この検査が答える。今は足さない。組が違えば検査は落ち、そのときは双子に自分の通知が要る。

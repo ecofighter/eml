@@ -206,9 +206,8 @@ expect_tree_some() {
   fi
 }
 
-TOOL='^(cranelift[a-z-]*|libloading|eml_lir|eml_core_ir|eml_types|eml_hir|eml_syntax|eml_diagnostics|eml_native|eml_jit|eml_aot|eml_clink|clap|rustyline|ariadne|logos|rowan) v'
-TLS='^(eml_tls|rustls[a-z-]*|aws-lc-rs|aws-lc-sys|ring|webpki-root-certs|security-framework[a-z-]*|schannel|openssl-probe|jni[a-z-]*) v'
-GUI='^(eml_gui|taffy|slotmap|cxx[a-z-]*|link-cplusplus|objc2[a-z-]*|windows-(core|collections|reference|time|implement|interface|result|strings)|qt-build-utils) v'
+# shellcheck source=nix/crate-patterns.sh
+. nix/crate-patterns.sh
 
 expect_tree 0 '^eml_heap v' "eml_lir reaches eml_heap" -p eml_lir -e normal
 expect_tree 0 '^(eml_extern|eml_cabi|eml_tls|eml_gui|cranelift[a-z-]*|eml_lir|eml_runtime|eml_native|eml_jit) v' \
@@ -233,7 +232,7 @@ expect_tree_some '^eml_gui v' "the Gui runtime closure lacks eml_gui" -p eml_run
 expect_tree 0 "$TOOL" "the base library holds a compiler, an engine or a tool" -p eml_rtlib -e normal
 expect_tree 0 "$TOOL" "the tls library holds a compiler, an engine or a tool" -p eml_rtlib -e normal --features eml_rtlib/tls
 expect_tree 0 "$TOOL" "the gui library holds a compiler, an engine or a tool" -p eml_rtlib -e normal --features eml_rtlib/gui
-expect_tree 0 "$TOOL" "the tls+gui library holds a compiler, an engine or a tool" -p eml_rtlib -e normal --features eml_rtlib/tls,eml_rtlib/gui
+expect_tree 0 "$TOOL" "the tls and gui library holds a compiler, an engine or a tool" -p eml_rtlib -e normal --features eml_rtlib/tls,eml_rtlib/gui
 expect_tree 0 "$TLS" "the base library holds a Tls crate" -p eml_rtlib -e normal
 expect_tree 0 "$GUI" "the base library holds a Gui crate" -p eml_rtlib -e normal
 expect_tree 0 "$GUI" "the tls library holds a Gui crate" -p eml_rtlib -e normal --features eml_rtlib/tls

@@ -337,7 +337,7 @@ jobs:
       - name: ABI identity of the gui library
         if: ${{ !cancelled() && steps.base.outcome != 'skipped' }}
         run: "cargo test -p eml_runtime --profile rtlib --features gui-native abi::"
-      - name: ABI identity of the tls+gui library
+      - name: ABI identity of the tls and gui library
         if: ${{ !cancelled() && steps.base.outcome != 'skipped' }}
         run: "cargo test -p eml_runtime --profile rtlib --features tls,gui-native abi::"
 
@@ -406,9 +406,9 @@ jobs:
           mapfile -t files < <(git ls-files 'crates/eml_heap/src/*.rs' 'crates/eml_steps/src/*.rs')
           nix develop -c verusfmt --verus-only --check "${files[@]}"
 
-  # eml と一緒に配る THIRD-PARTY-LICENSES.md が、Cargo.lock と about.toml から生成した結果と同じことを確かめる。
-  # cargo-aboutのバージョンをflake.lockで固め、出力を変えないよう、ふだんのdevShellと同じcargo-aboutを持ちVerusを持たない
-  # devShell `.#base`を通す (docs/implementation/testing.md の「CI」)
+  # emlと一緒に配るTHIRD-PARTY-LICENSES.mdと実行系のライブラリの変種の通知が、Cargo.lockとrust-srcから生成した結果と
+  # 同じことと、変種と双子のcrateの組を確かめる。cargo-aboutとtoolchainのバージョンをflake.lockで固め、出力を変えないよう、
+  # ふだんのdevShellと同じcargo-aboutを持ちVerusを持たないdevShell `.#base`を通す (docs/implementation/testing.mdの「CI」)
   licenses:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -419,7 +419,7 @@ jobs:
       - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
-      - name: THIRD-PARTY-LICENSES.md is up to date
+      - name: the notices are up to date
         run: nix develop .#base -c nix/third-party-licenses.sh --check
 
   # 借用の規則ごとにジョブを1つ立てて並べる。後の段は、前の段が落ちても流す (docs/implementation/testing.mdの「CI」)
