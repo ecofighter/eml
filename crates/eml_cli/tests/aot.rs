@@ -62,7 +62,7 @@ mod library {
     use eml_cli::build::Variant;
     use object::read::archive::ArchiveFile;
     use object::read::coff::{ImportFile, ImportType};
-    use object::{BinaryFormat, FileKind, Object, ObjectSymbol, SymbolKind};
+    use object::{BinaryFormat, FileKind, Object, ObjectSection, ObjectSymbol, SymbolKind};
 
     use super::{VARIANTS, names_identifier, open, runtime_root};
 
@@ -80,6 +80,21 @@ mod library {
         /// COFFの短い形のimportのメンバーが定義する名前と、その名前を取り込むDLLの名前 (小文字で、`.dll`を落とす)。
         /// 同じ名前を別のDLLから取り込むメンバーもありうるので、DLLは集合で持つ。
         imports: BTreeMap<String, BTreeSet<String>>,
+        /// COFFのメンバーの`.drectve`にあるexportの指示。`メンバー: 指示`の形で並ぶ。
+        exports: Vec<String>,
+    }
+
+    /// リンカへの指示の節`.drectve`の中身から、exportの指示を取り出す。link.exeは指示を空白で区切り、
+    /// `/EXPORT:`と`-export:`を大文字と小文字を区別せずに読む
+    fn export_directives(data: &[u8]) -> Vec<String> {
+        String::from_utf8_lossy(data)
+            .split_whitespace()
+            .filter(|token| {
+                let token = token.to_ascii_lowercase();
+                token.starts_with("/export:") || token.starts_with("-export:")
+            })
+            .map(str::to_owned)
+            .collect()
     }
 
     fn read(dir: &Path, variant: Variant, command: &str) -> Archive {
@@ -93,6 +108,7 @@ mod library {
         let mut globals = Vec::new();
         let mut defined = Vec::new();
         let mut imports = BTreeMap::new();
+        let mut exports = Vec::new();
         for member in archive.members() {
             let member = member.unwrap_or_else(|error| panic!("{}: {error}", path.display()));
             let name = String::from_utf8_lossy(member.name()).into_owned();
@@ -122,6 +138,16 @@ mod library {
             }
             let file = object::File::parse(bytes).unwrap_or_else(|error| fail(error));
             formats.push(file.format());
+            if file.format() == BinaryFormat::Coff
+                && let Some(section) = file.section_by_name(".drectve")
+            {
+                let data = section.data().unwrap_or_else(|error| fail(error));
+                exports.extend(
+                    export_directives(data)
+                        .into_iter()
+                        .map(|directive| format!("{name}: {directive}")),
+                );
+            }
             for symbol in file.symbols() {
                 // COFFの弱い外部の記号は区画を持たないが、既定の定義を指すので、リンクでは定義として働く。
                 // objectは`is_undefined`をfalseにするので、ここで定義に数える
@@ -154,6 +180,7 @@ mod library {
             globals,
             defined,
             imports,
+            exports,
         }
     }
 
@@ -344,7 +371,9 @@ mod library {
         }
     }
 
-    /// L-1。定義した、符号化していない大域の記号が、どれもちょうど1つの組に入る。
+    /// L-1。定義した、符号化していない大域の記号が、どれもちょうど1つの組に入る。COFFでは、どのメンバーも
+    /// exportの指示を持たない。持つと、link.exeはアプリにexportの表を作り、`.lib`と`.exp`を隣に書く
+    /// (docs/spec/build.mdの「利用者のライブラリ」)
     fn classified(archive: &Archive, extra: &[&str]) {
         let classes = Classes {
             format: archive.format,
@@ -381,12 +410,29 @@ mod library {
                 wrong.push(format!("not defined: {name}"));
             }
         }
+        for directive in &archive.exports {
+            wrong.push(format!("an export directive: {directive}"));
+        }
         assert!(
             wrong.is_empty(),
             "L-1 {}:\n  {}",
             label(archive),
             wrong.join("\n  ")
         );
+    }
+
+    #[test]
+    fn export_directives_are_found_in_any_case() {
+        let data = b"   /DEFAULTLIB:\"LIBCMT\" /EXPORT:aws_lc_0_1_jent_entropy_init -export:a,DATA /Export:b";
+        assert_eq!(
+            export_directives(data),
+            [
+                "/EXPORT:aws_lc_0_1_jent_entropy_init",
+                "-export:a,DATA",
+                "/Export:b"
+            ]
+        );
+        assert!(export_directives(b"/DEFAULTLIB:uuid.lib /INCLUDE:_tls_used /exports").is_empty());
     }
 
     #[test]
@@ -1432,6 +1478,42 @@ mod link {
             App::build(&ui_program("gui/counter.em"), "gui", &[]),
         ] {
             assert_eq!(app.build_stderr, "", "eml build {}", app.program.display());
+        }
+    }
+
+    /// Windowsの実行ファイルはexportの表を持たず、link.exeは出力の隣に`{名前}.lib`も`{名前}.exp`も書かない
+    /// (docs/spec/build.mdの「利用者のライブラリ」)。
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs the runtime library and a linker: nix/runtime.sh, then --run-ignored only -E 'test(/^aot::/)'"]
+    fn no_exports() {
+        for app in [
+            App::console("hello"),
+            App::console("tls_client"),
+            App::build(&ui_program("gui/counter.em"), "gui", &[]),
+        ] {
+            let data = std::fs::read(&app.exe).unwrap();
+            let file = PeFile64::parse(&*data).unwrap();
+            let names: Vec<String> = file
+                .exports()
+                .unwrap()
+                .map(|export| match export.unwrap().name() {
+                    object::read::NameOrOrdinal::Name(name) => {
+                        String::from_utf8_lossy(name).into_owned()
+                    }
+                    object::read::NameOrOrdinal::Ordinal(ordinal) => format!("#{ordinal}"),
+                })
+                .collect();
+            assert!(
+                file.data_directory(object::pe::IMAGE_DIRECTORY_ENTRY_EXPORT)
+                    .is_none(),
+                "{}: exports {names:?}",
+                app.exe.display()
+            );
+            for extension in ["lib", "exp"] {
+                let path = app.exe.with_extension(extension);
+                assert!(!path.exists(), "{} exists", path.display());
+            }
         }
     }
 

@@ -345,6 +345,8 @@ Rustの実行時の始まりがすることのうち、アプリが持たない�
 
 どの変種も、workspaceのprofile`rtlib`で組む。releaseを継ぎ、fat LTO、`codegen-units = 1`、`opt-level = 3`、`panic = "unwind"`である。LTOがないと、どの根からも届かない検査モードのコードがライブラリに残る。LTO、codegen unitの数、opt-levelは、候補を測って選んだ ([計測の基準](../implementation/benchmarks.md)の「実行系のライブラリのprofile」)。`target-cpu`もほかのtargetの機能も立てないので、ライブラリは対象ごとのrustcの基準のCPUに合わせて組まれる。ライブラリは`#[used]`の項目を持たず、`main`とエントリから届くコードは、エントリの表 (`entries::<M>()`)、`abi::text()`、検査モード、テストのdriver、`Clock::virtual_time`を名指さない。アプリのリンカが、objectの参照しないエントリと、それだけが届くコードを落とせるようにするためである。
 
+Windowsの`tls`と`tls+gui`は、aws-lcのCPUのjitter entropyを組まずに組む。`.cargo/rtlib.toml`が、aws-lc-sysの変数`AWS_LC_SYS_NO_JITTER_ENTROPY_<対象>`をWindowsの2つの対象で立てる。aws-lcの同梱するjitterentropyは、静的なビルドでも関数を`__declspec(dllexport)`で宣言するので、そのオブジェクトの`.drectve`に`/EXPORT:`の指示が入る。この指示があると、`link.exe`はアプリにexportの表を作り、`.lib`と`.exp`を実行ファイルの隣に書く ([ビルド](build.md)の「利用者のライブラリ」)。jitterentropyのマクロ`JENT_PRIVATE_COMPILE`はこの宣言を外すが、関数を`static`にするので、aws-lcの別のファイルからの呼び出しが解けなくなり、使えない。jitter entropyがなければ、aws-lcは種をOSの乱数 (Windowsでは`ProcessPrng`) から取り、2つ目の源としてRDRANDかRNDRを使い、どちらもなければOSの乱数を使う。`eml run`の`eml.exe`はこの設定なしに組むので、jitter entropyを持つ。種の取り方は、組んだアプリと`eml run`で違う。ほかの対象では、jitter entropyを組んだままにする。ELFでは`--exclude-libs`が名前を実行ファイルの外に出さず、Mach-Oの実行ファイルはもともと定義をexportするので、外しても何も変わらないためである。
+
 アプリのリンクに入るRustのstaticlibは、このライブラリ1つだけである。Rustのstaticlibは`rust_eh_personality`を接頭辞なしで書き出し、stdの写しをまるごと持つ。そのため、`link`の項目がほかのRustのstaticlibを名指すことには対応しない。リンクが重複した記号で失敗することもあれば、成功してstdの2つの写しが黙って混ざることもある。`eml build`は利用者のアーカイブを開かないので、これを見つけない。Rustのcdylibは、Cの共有ライブラリと同じように使える。このライブラリに、`String`を確保する関数を持つ2つ目のstaticlibを足し、その関数を呼ぶ実行ファイルをリンクすると、リンカごとに次のようになった。どの結果でも、対応しないことは変わらない。
 
 | リンカ | 結果 |
@@ -377,7 +379,7 @@ ELFでは、アプリのリンクに`--exclude-libs`を実行系のライブラ�
 
 ライブラリの名前がどちらの種類にも入らなければ、上の決め方で種類に入れる。内部の名前かどうかは、宣言を断るのと同じ関数`eml_extern::c_symbol`で決める。新しい内部の名前の族は、この関数の表と、この節と、[宣言](declarations.md)の「Cの名前の規則」を一緒に変える。宣言する側の約束と、`eml run`との違いは[宣言](declarations.md)の「Cの名前の規則」にある。
 
-テスト`aot::library::*`は、4つの変種のアーカイブを読み、どの名前もちょうど1つの種類に入ることを、名前ごとに確かめる。CIは4つの対象のすべてでこのテストを流す ([テスト戦略](../implementation/testing.md)の「組んだアプリのテスト」)。
+テスト`aot::library::*`は、4つの変種のアーカイブを読み、どの名前もちょうど1つの種類に入ることを、名前ごとに確かめる。COFFでは、どのメンバーの`.drectve`もexportの指示を持たないことも確かめる。CIは4つの対象のすべてでこのテストを流す ([テスト戦略](../implementation/testing.md)の「組んだアプリのテスト」)。
 
 ## AOTのobject
 

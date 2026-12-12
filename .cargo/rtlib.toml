@@ -4,3 +4,13 @@
 # (docs/implementation/distribution.mdの「配布物の配置」)
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# Windowsでは、aws-lcのCPUのjitter entropyを組まない。jitterentropyのヘッダは、静的なビルドでも関数を
+# `__declspec(dllexport)`で宣言するので、オブジェクトの`.drectve`に`/EXPORT:`が入り、link.exeはアプリに
+# exportの表を作って`.lib`と`.exp`を隣に書く。止めるマクロ`JENT_PRIVATE_COMPILE`は関数を`static`にし、別の
+# ファイルからの呼び出しが解けなくなるので使えない (docs/spec/native.mdの「実行系のライブラリ」)。名前に対象の
+# 付いた変数なので、ほかの対象のライブラリは変わらない。aws-lc-sysはこの変数を`rerun-if-env-changed`で名指すので、
+# 値が変わればcargoはaws-lcを組み直す
+[env]
+AWS_LC_SYS_NO_JITTER_ENTROPY_x86_64_pc_windows_msvc = "1"
+AWS_LC_SYS_NO_JITTER_ENTROPY_aarch64_pc_windows_msvc = "1"
