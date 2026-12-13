@@ -54,6 +54,8 @@ pub enum Guarded {
     Index,
     /// 配列の`i`番目の要素を読む。
     Get(Elem),
+    /// ただ1つの局所の参照で持つ配列の`i`番目の要素を、その場で書き換える。
+    Set(Elem),
 }
 
 /// 配列の要素の種類。
@@ -163,6 +165,12 @@ pub const GUARDED: &[(Extern, Guarded)] = &[
     (Extern::MutUnboxedArrayReadFloat, Guarded::Get(Elem::Float)),
     (Extern::ArrayGet, Guarded::Get(Elem::Boxed)),
     (Extern::MutArrayRead, Guarded::Get(Elem::Boxed)),
+    (Extern::UnboxedArraySetInt, Guarded::Set(Elem::Int)),
+    (Extern::MutUnboxedArrayWriteInt, Guarded::Set(Elem::Int)),
+    (Extern::UnboxedArraySetFloat, Guarded::Set(Elem::Float)),
+    (Extern::MutUnboxedArrayWriteFloat, Guarded::Set(Elem::Float)),
+    (Extern::ArraySet, Guarded::Set(Elem::Boxed)),
+    (Extern::MutArrayWrite, Guarded::Set(Elem::Boxed)),
 ];
 
 /// `INLINE`の行はCLIFの演算に、`ATOMIC`の行はアトミックな命令に、`GUARDED`の行は見張りと速い道に下ろし、`Par`の行は

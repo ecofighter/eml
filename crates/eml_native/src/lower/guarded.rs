@@ -96,6 +96,24 @@ impl<M: Module> FnLower<'_, '_, M> {
                 }
                 word
             }
+            (Guarded::Set(elem), &[a, i, x]) => {
+                let body = elem.body();
+                self.in_range(i, a, body, slow);
+                // その場で書いてよいのは、配列の参照がただ1つの局所の参照のときだけである。数は32ビットで比べる。
+                // 64ビットで比べると`meta`の語まで含んでしまう。不死 (0)、共有 (負)、2以上の数はどれも外れる
+                // (docs/spec/native.mdの「行の下ろし方」)
+                let rc = mem::load_rc(&mut self.b, a);
+                let unique = mem::is_one_ref(&mut self.b, rc);
+                self.guard_holds(unique, slow);
+                // 行は`x`の参照を配列に移し、箱の要素なら上書きした要素の参照を手放す。エントリの一意な腕と同じ順である
+                let old = (elem == Elem::Boxed)
+                    .then(|| mem::load_word(&mut self.b, a, body, i, types::I64));
+                mem::store_word(&mut self.b, a, body, i, x);
+                if let Some(old) = old {
+                    self.in_role(Role::Rc, |fx| fx.decref(old, Repr::TObj));
+                }
+                a
+            }
             _ => unreachable!("`{ext:?}` has a row of another arity"),
         }
     }
@@ -121,6 +139,13 @@ impl<M: Module> FnLower<'_, '_, M> {
     fn guard(&mut self, failed: Value, slow: Block) {
         let next = self.b.create_block();
         self.b.ins().brif(failed, slow, &[], next, &[]);
+        self.b.switch_to_block(next);
+    }
+
+    /// `held`が偽なら`slow`へ分岐し、真なら新しいブロックへ進んでbuilderをそこに置く。
+    fn guard_holds(&mut self, held: Value, slow: Block) {
+        let next = self.b.create_block();
+        self.b.ins().brif(held, next, &[], slow, &[]);
         self.b.switch_to_block(next);
     }
 }

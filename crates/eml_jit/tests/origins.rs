@@ -863,6 +863,52 @@ fn get(borrowed a.0: obj, i.1: int) -> tobj {
     machine.close();
 }
 
+/// 速いモードの箱の配列の`Set`の行。見張りと要素の読み書きは`Code`、上書きした要素の`decref`とその遅い道の呼び出しは
+/// `Rc`、行自身のエントリの呼び出しは遅い道にだけあって`Call`である。検査モードでは行はエントリの呼び出し1つで、`Code`
+/// である。
+#[test]
+fn a_guarded_set_decrefs_under_rc() {
+    let program = program(
+        "\
+fn entry$main() -> unit {
+  scope s0: function \"main\" @\"a.em\":1:1..9:9
+  return () @\"a.em\":2:1
+}
+fn set(a.0: obj, i.1: int, x.2: tobj) -> obj {
+  scope s0: function \"set\" @\"a.em\":4:1..9:9
+  let b.3: obj = extern Std.Array.set(a.0, i.1, x.2) @\"a.em\":5:3
+  return b.3 @\"a.em\":6:1
+}
+",
+    );
+    let [fast, checked] = configs(true);
+    let machine = loaded(&program, &fast);
+    let row = parts_at(&machine, "f:set", 5, 3);
+    assert!(row.contains(&(Role::Code, None, Some((5, 3)))), "{row:?}");
+    assert!(row.contains(&(Role::Rc, None, Some((5, 3)))), "{row:?}");
+    let decref = Some(Callee::Entry("eml_rt_decref_slow"));
+    assert!(row.contains(&(Role::Rc, decref, Some((5, 3)))), "{row:?}");
+    let entry = Some(Callee::Entry("eml_x_ArraySet"));
+    assert!(row.contains(&(Role::Call, entry, Some((5, 3)))), "{row:?}");
+    for (role, callee, _) in &row {
+        if let Some(callee) = callee {
+            let expected = match callee {
+                Callee::Entry("eml_rt_decref_slow") => Role::Rc,
+                Callee::Entry("eml_x_ArraySet") => Role::Call,
+                Callee::Helper("eml$raise") => Role::Check,
+                _ => panic!("unexpected callee {callee:?} in {row:?}"),
+            };
+            assert_eq!(*role, expected, "{row:?}");
+        }
+    }
+    machine.close();
+    let machine = loaded(&program, &checked);
+    let row = parts_at(&machine, "f:set", 5, 3);
+    assert!(row.contains(&(Role::Code, entry, Some((5, 3)))), "{row:?}");
+    assert!(row.iter().all(|(role, _, _)| *role != Role::Rc), "{row:?}");
+    machine.close();
+}
+
 /// 失敗するインラインの行の計算は`Code`で、失敗の分岐とその`eml$raise`の呼び出しは`Check`である。
 #[test]
 fn the_failing_branch_of_an_inline_row_is_check() {

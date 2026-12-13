@@ -283,6 +283,21 @@ pub fn load_word(b: &mut FunctionBuilder, obj: Value, body: Body, i: Value, ty: 
     )
 }
 
+/// 配列の物体`obj` (種類`body`) の`i`番目の要素の語に`v`を書く。呼ぶ側は、`i`が数より小さく、`obj`の参照がただ1つの
+/// 局所の参照であることを確かめてある。
+pub fn store_word(b: &mut FunctionBuilder, obj: Value, body: Body, i: Value, v: Value) {
+    let scaled = b
+        .ins()
+        .ishl_imm_u(i, i64::from(layout::WORD_BYTES.trailing_zeros()));
+    let address = b.ins().iadd(obj, scaled);
+    b.ins().store(
+        MemFlagsData::trusted(),
+        v,
+        address,
+        slot_offset(body.first_word()),
+    );
+}
+
 /// 読み込み時の値のデータの物`slot`が持つ語を型`ty`で読む。物のアドレスはPC相対で、ロードは1つである
 /// (docs/spec/native.md の「値と定数」)。
 pub fn data_word(b: &mut FunctionBuilder, slot: GlobalValue, ty: Type) -> Value {

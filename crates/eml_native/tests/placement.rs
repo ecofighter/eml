@@ -266,7 +266,7 @@ fn every_inline_access_has_its_audit() {
     // 補助 (`guarded_helpers`) を名指すのは`lower/guarded.rs`だけで、監査を置かず、検査モードではエントリを呼ぶ腕だけを
     // 通る。両方の一覧にある補助 (`load_rc`など) は、ほかのmoduleも名指してよい。片方にだけある補助は、もう片方の
     // moduleが名指さない
-    let guarded_helpers = ["length", "load_byte", "load_word"];
+    let guarded_helpers = ["length", "load_byte", "load_word", "load_rc", "store_word"];
     let audited = [
         "load_rc",
         "store_rc",
@@ -755,12 +755,12 @@ fn fn_body<'a>(code: &'a str, name: &str) -> &'a str {
     &code[open..close]
 }
 
-/// 生成したコードがヒープの物体へ書く所は3つである。インラインの`dup`と`decref`の数のストア (`lower/rc.rs`)、
-/// 割り当てた直後の`con`とクロージャの欄のストア (`alloc_con`)、reuseした`con`の欄のストア (`lower/data.rs`) である
-/// (docs/spec/native.mdの「検査モード」)。ストアの命令の数と、それを出す補助を呼ぶ所の数を両方固定するので、
-/// 4つ目の所を足すとこのテストが落ちる。
+/// 生成したコードがヒープの物体へ書く所は4つである。インラインの`dup`と`decref`の数のストア (`lower/rc.rs`)、
+/// 割り当てた直後の`con`とクロージャの欄のストア (`alloc_con`)、reuseした`con`の欄のストア (`lower/data.rs`)、
+/// 速いコードのガードした`Set`の行の要素のストア (`lower/guarded.rs`) である (docs/spec/native.mdの「検査モード」)。
+/// ストアの命令の数と、それを出す補助を呼ぶ所の数を両方固定するので、5つ目の所を足すとこのテストが落ちる。
 #[test]
-fn heap_stores_have_three_sites() {
+fn heap_stores_have_four_sites() {
     let sources = native();
     let code = |path: &str| {
         &sources
@@ -784,7 +784,7 @@ fn heap_stores_have_three_sites() {
         .collect();
     assert_eq!(
         found,
-        [("mem.rs", 2), ("thunk.rs", 1)],
+        [("mem.rs", 3), ("thunk.rs", 1)],
         "store instructions are emitted in {found:?} ({NATIVE})"
     );
     // アトミックな命令が書くのは`Std.Atomic`の数の表の欄で、ヒープの物体ではない。出すのは`mem.rs`の3つの補助だけで、
@@ -824,7 +824,7 @@ fn heap_stores_have_three_sites() {
             "{helper} is named only by its definition and its one call ({NATIVE})"
         );
     }
-    for helper in ["store_field", "store_rc"] {
+    for helper in ["store_field", "store_rc", "store_word"] {
         assert_eq!(
             count(fn_body(code("mem.rs"), helper), "ins().store(", false),
             1,
@@ -837,29 +837,32 @@ fn heap_stores_have_three_sites() {
         1,
         "thunk.rs stores only into argv ({NATIVE})"
     );
-    let calls: Vec<(&str, usize, Vec<String>)> = ["mem::store_rc(", "mem::store_field("]
-        .into_iter()
-        .map(|call| {
-            (
-                call,
-                total(&sources, call),
-                files_with(&sources, call, false),
-            )
-        })
-        .collect();
+    let calls: Vec<(&str, usize, Vec<String>)> =
+        ["mem::store_rc(", "mem::store_field(", "mem::store_word("]
+            .into_iter()
+            .map(|call| {
+                (
+                    call,
+                    total(&sources, call),
+                    files_with(&sources, call, false),
+                )
+            })
+            .collect();
     assert_eq!(
         calls,
         [
             ("mem::store_rc(", 1, vec!["lower/rc.rs".to_string()]),
-            ("mem::store_field(", 1, vec!["lower/data.rs".to_string()])
+            ("mem::store_field(", 1, vec!["lower/data.rs".to_string()]),
+            ("mem::store_word(", 1, vec!["lower/guarded.rs".to_string()])
         ],
         "the heap store helpers are called once each ({NATIVE})"
     );
     // 名前を語として数えるので、`mem.rs`に足した補助が`mem::`なしで呼ぶ所も、ほかのファイルが`use`で取り込んで
-    // 呼ぶ所も数に入る。どちらの補助も、名前が現れるのは定義と上の呼び出しの2回だけである
+    // 呼ぶ所も数に入る。どの補助も、名前が現れるのは定義と上の呼び出しの2回だけである
     for (helper, caller) in [
         ("store_rc", "lower/rc.rs"),
         ("store_field", "lower/data.rs"),
+        ("store_word", "lower/guarded.rs"),
     ] {
         let n: usize = sources
             .iter()
