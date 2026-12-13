@@ -85,6 +85,8 @@ pub const INLINE: &[(Extern, Inline)] = &[
     (Extern::CharToInt, Inline::Move),
     (Extern::ByteToInt, Inline::Move),
     (Extern::CharOfByte, Inline::Move),
+    (Extern::ChanToCell, Inline::Move),
+    (Extern::AsyncJobCell, Inline::Move),
     (Extern::FloatAdd, Inline::FAdd),
     (Extern::FloatSub, Inline::FSub),
     (Extern::FloatMul, Inline::FMul),

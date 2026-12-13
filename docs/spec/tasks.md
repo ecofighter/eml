@@ -140,10 +140,10 @@
 - `pop_raw c`: holdの品物をlockの外で`receive`で受け取って返す。lockの下で取り出した数を1つ下ろし、`channel_ops`を数えて`settle`を呼ぶ。放したchannelの預かるIDは、lockを放してから`close`で退かせる。holdに`c`の受け取りの予約がないか、セルの取り出した数が0なら内部の誤り (`an item is popped without a reserved receive`) にする
 - `close_raw c`: 放したセル、前のrunの値、閉じたchannelには何もしない。そうでなければ閉じて、待ち手をすべて起こし、`settle`を呼ぶ。放すときの`close`はlockの外で行う (下の「channel」)
 - `push_raw` と `pop_raw` は、`reserve_*` が 0 を書いた直後に標準ライブラリが呼ぶ。処理系が確かめるのは hold に予約があることだけである
-- `chan_cell c`は タスクの行でなく、ほかの呼ぶ行と同じに下ろし、即値をそのまま写す
+- `chan_cell c`はタスクの行でなく、インラインの移しに下ろし、即値をそのまま写す
 - `fork_job g`: 閉包`g`を消費して仕事を作り、空いているworkerの受け箱か呼んだworkerの実行待ちに置き、仕事のtokenを返す ([スケジューラ](scheduler.md)の「`compute`の仕事」)
 - `take_job j`と`drop_job j`: tokenを消費して終わった仕事のセルを放す。`take_job`は結果を返し、`drop_job`は終わりを落とす (同じ節)
-- `job_cell j`も`chan_cell`と同じく、タスクの行でなく、ほかの呼ぶ行と同じに下ろし、即値をそのまま写す
+- `job_cell j`も`chan_cell`と同じく、タスクの行でなく、インラインの移しに下ろし、即値をそのまま写す
 - `Std.Atomic`の4行はプロセスの数の表を読み書きし、登録表のlockを取らない。`new n`は表に欄を作ってその欄に`n`を置き、欄の番地を`Counter`の語として返す。`add n c`は足した後の値を返す。`load c`は値を返し、`store n c`は書く。どれも`SeqCst`で、`add`は64ビットで巻き戻る ([ネイティブの実行系](native.md)の「行の下ろし方」)
 - `Std.Chan`と`Std.Atomic`の行と、`Std.Net`の`local_port`、`peer_addr`は今のタスクのセルを使わないので、タスクの外でも動く。`Std.Net`のほかの行と`Std.Tls`の`take_conn`も今のタスクのセルを使わないが、`Async`を持つ包みからしか呼ばれない。`Std.Tls`の`submit_client`と`submit_push`は今のタスクのセルが要り、タスクの外では内部の誤り (`an Async operation runs outside a task`) にするが、これも`Async`を持つ包みからしか呼ばれない。タスクの外では予算を使わない。`park_send`と`park_recv`は`Std.Async`の行で、下の残りの行と同じく今のタスクのセルが要る
 - `root_start`と`root_result`は、根の項の中、つまりタスクの外で動く (下の項)。`task_cell`、`take_result`、`detach`、`cancel_raw`、`close_scope`、`cancel_scope_raw`、`fail_scope_io`、`fail_scope_panic`、`cancel_members`も今のタスクのセルを使わないので、タスクの外でも動く。`cancel_point`はタスクの外で偽を返す。`finish_ok`、`finish_io`、`finish_panic`はタスクの外では内部の誤り (`a task finishes twice or outside a task`) にする。残りの行 (`start_raw`、`start_in_raw`、`park`、`park_time`、`park_drain`、`park_send`、`park_recv`、`park_io`、`park_io_until`、`park_signal`、`ready`、`open_scope`、`leave_scope`、`shield_enter`、`shield_leave`、`spend_budget`、`claim_scope`) は今のタスクのセルが要り、タスクの外では内部の誤り (`an Async operation runs outside a task`) にする。`root_start`と`root_result`のほかの行は`Async`を持つ包みからしか呼ばれず、`root_start`は始めの関数からしか呼ばれないので、これらの誤りは検査を通ったプログラムからは届かない
