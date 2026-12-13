@@ -1104,6 +1104,6 @@ verusfmt --verus-only --check $(git ls-files 'crates/eml_steps/src/*.rs')       
 cargo nextest run -p eml_steps --release --run-ignored only -E 'test(/^explore::exhaustive_/)'   # eml_stepsの網羅のexplorer (CIが流す`#[ignore]`のテストの行)
 bench/heap.sh                                                                                 # eml_heapの速いモードの命令の数 (Linux、valgrind、release)
 bench/heap-gate.sh [--allow 'ROW ROW...' --allow-bound PCT] [--displaced 'ROW=N ...'] BASE [PAIRS]   # eml_heapの変更のゲート (1つのきれいな作業ツリーでBASEとHEADを交互に置いてbench/heap.shを既定で5組流し、ゲートのどの行も差の中央値が+0.1%以下なら0で終わる。--displacedは挙げた行の差から配置の差を引いて判定する。Linux。計測の基準の「命令の数の測り方」)
-bench/run-gate.sh [--displaced 'ROW=N ...'] BASE [PAIRS]                 # ネイティブのコードの変更のゲート (1つのきれいな作業ツリーでBASEとHEADを交互に置いてbench/run.shを流し、どの行もプロセス全体の命令の数の差の中央値が+0.5%以下なら0で終わる。PAIRSを省くと各側を1回ずつ測り、超えた行を3組で、なお超えた行を15回の組で測り直す。PAIRSを渡すとその数の組で測り、超えた行を15回の組で測り直す。--displacedは挙げた行の差から配置の差 (BASEの1.0%まで) を引いて判定する。片方の側にしかない行は表に出して判定せず、数のない行はゲートを落とす。Linux。計測の基準の「命令の数の測り方」)
+bench/run-gate.sh [--displaced 'ROW=N ...'] [--run-share 'ROW=PCT ...'] BASE [PAIRS]   # ネイティブのコードの変更のゲート (1つのきれいな作業ツリーでBASEとHEADを交互に置いてbench/run.shを流し、どの行もプロセス全体の命令の数の差の中央値が+0.5%以下なら0で終わる。--run-shareで挙げた行は、代わりに実行の分の差の中央値が+0.5%以下で、ロードの差の中央値が0より大きく上限以下であることで判定する。PAIRSを省くと各側を1回ずつ測り、超えた行を3組で、なお超えた行を15回の組で測り直す。PAIRSを渡すとその数の組で測り、超えた行を15回の組で測り直す。--displacedは挙げた行の差から配置の差 (BASEの1.0%まで) を引いて判定する。片方の側にしかない行は表に出して判定せず、数のない行はゲートを落とす。Linux。計測の基準の「命令の数の測り方」)
 cargo clippy -p eml_cli --no-default-features --features types -- -D warnings    # 既定でないfeatureの組み合わせ (「feature の組み合わせの確認」の14個)
 ```
