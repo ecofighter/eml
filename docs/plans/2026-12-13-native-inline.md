@@ -659,6 +659,8 @@ There are none. This was checked in two ways:
 | b9 | NI-4 | `eml_heap_answer` (`rows.rs:571`) and its doc comment; `rows.rs:21` "45"; `int_or_float`'s comment if the split changes | arm `Extern::ChanToCell \| Extern::AsyncJobCell => word(int(0))`; the doc says "or the move that returns its argument, as the runtime body does" | the helper panics on any `INLINE` row it does not know [V: `:617`] |
 | b10 | NI-5 | `crates/eml_jit/tests/main.rs` | `mod guarded;` | new file |
 | b11 | NI-5 … NI-8 | `rows::inline_and_called_rows_are_supported` | per unit, one guarded row per shape: NI-5 `(StrByteLength, Guarded(Length(Text)))` and `(StrByteAt, Guarded(Byte))`; NI-6 `StrCharAt` and `CheckIndex`; NI-7 `ArrayGet`; NI-8 `ArraySet`. `FloatMod`, `IntShow` and `Println` stay `Called` | S1 Q1 |
+| b12 | NI-8 | the six NI-7 `Get` differential tests in `guarded.rs`, through `Make::mark` | `mark` writes the marked element while a second reference is held (freeze, `dup`, frozen `set`, `decref`, thaw), so the write goes through the entry and an element-offset error cannot cancel out between an inline store and an inline load; program text changes, expected values are byte-identical | NI-7 Fable review B-1 (added during execution) |
+| b13 | NI-7, NI-8 | new `origins::a_guarded_get_dups_under_rc` (NI-7) and `origins::a_guarded_set_decrefs_under_rc` (NI-8) | pin the `Rc` role of the fast path's `dup` / `decref` and the `Call` role of the slow entry call (G-8) | NI-7 Fable review A-1 (added during execution) |
 
 These are CI-only, and none is expected to change:
 - `aot::size` (`crates/eml_cli/tests/aot.rs:1653`): hello has no guarded row and only a trivial switch [I]. If its limit is exceeded, that is stop 4.
@@ -695,8 +697,8 @@ Accepted (S1 section 6): when an unmapped-index test fails, it crashes the whole
 | NI-3 | `object-model.md` 「語の位置」, 「バイト列と文字列」, 「配列」 | — | `crates/eml_heap/CLAUDE.md` rule 4 |
 | NI-4 | `native.md` 「行の下ろし方」, `:685`; `tasks.md:143`, `:146`; `stdlib.md:1117` | — | — |
 | NI-5 | `native.md` 「行の下ろし方」, 「検査モード」, 「巻き戻しの地点」, 「出どころの表」, 「ABIの識別子」 | `testing.md` 「ネイティブのコードの検証」; `architecture.md` 「`eml_native`の内部」 | — |
-| NI-6, NI-7 | `native.md` 「行の下ろし方」 (NI-7 also 「出どころの表」) | — | — |
-| NI-8 | `native.md` 「行の下ろし方」, 「検査モード」 | `architecture.md:473`, `:476` | — |
+| NI-6, NI-7 | `native.md` 「行の下ろし方」 (NI-7 also 「出どころの表」) | NI-7: `testing.md` 「ネイティブのコードの検証」, `architecture.md:476` (added during execution: NI-7 Fable review A-2, A-3) | — |
+| NI-8 | `native.md` 「行の下ろし方」, 「検査モード」, 「出どころの表」 (added during execution: NI-8 Fable review A-2) | `architecture.md:473`, `:476`; `testing.md` 「ネイティブのコードの検証」 (added during execution) | — |
 
 ### 4.2 Close (NI-9)
 
