@@ -713,8 +713,8 @@ impl<M: Mode> Heap<M> {
     }
 
     /// # Safety
-    /// `w` はこのヒープか付けた塊の生きている文字列の物体を指す。返す位置を読めるのは、物体が生きていて、`string_push`
-    /// か `string_concat` でその物体を書き換えていない間だけである。
+    /// `w`はこのヒープか付けた塊の生きている文字列の物体を指す。返す位置を読めるのは、物体が生きていて、その物体を
+    /// 書き換えていない間だけである。
     pub unsafe fn string(&self, w: Word) -> (r: Result<*const str, HeapError>)
         requires
             self.wf(),
@@ -2052,7 +2052,8 @@ impl<M: Mode> Heap<M> {
         Ok(w)
     }
 
-    /// 一意なバイト列 `h` を、前の `n` バイトに切り詰める。長さの語だけを書き、バイト列の語は書かない。
+    /// 一意な文字列かバイト列`h`を、前の`n`バイトに切り詰める。長さの語だけを書き、バイト列の語は書かない。
+    /// 文字列なら`n`は文字の境目で、前の部分も妥当なUTF-8である。
     #[inline]
     fn truncate_in_place(&mut self, h: *mut Header, n: usize)
         requires
@@ -2061,8 +2062,12 @@ impl<M: Mode> Heap<M> {
             old(self).core.dom().contains(h@.addr),
             h == old(self).core.block(h@.addr),
             old(self).core.state(h@.addr) == BlockState::Live,
-            old(self).core.kind(h@.addr) == Kind::Bytes,
+            old(self).core.kind(h@.addr).has_body(),
             n <= old(self).core.perm(h@.addr).text().len(),
+            old(self).core.kind(h@.addr) == Kind::String ==> is_char_boundary(
+                old(self).core.perm(h@.addr).text(),
+                n as int,
+            ),
         ensures
             final(self).wf(),
             final(self).same_tokens(*old(self)),
@@ -2083,6 +2088,9 @@ impl<M: Mode> Heap<M> {
         }
         let tracked mut perm = self.core.perms.borrow_mut().tracked_remove(h@.addr);
         proof {
+            if s0.core.kind(h@.addr) == Kind::String {
+                lemma_boundary_in_prefix(perm.text(), n as int, n as int);
+            }
             perm.truncate_text(n as int);
         }
         let tracked mut slot = perm.slots.tracked_remove(BODY_LENGTH_WORD as int);
@@ -2287,18 +2295,22 @@ impl<M: Mode> Heap<M> {
         }
     }
 
-    /// バイト列 left の前の `keep` バイトを持つ、一意なバイト列を返す。left の参照を1つ受け取り、結果の参照を返す。
-    /// left が一意ならその場で長さの語だけを書き、そうでなければ `keep` バイトを写した新しい物体を作ってから left を
-    /// 手放す (docs/spec/object-model.md の「バイト列の操作」)。検査はみな済んでいる。
-    fn own_unchecked(&mut self, left: Word, keep: usize, Ghost(c): Ghost<bool>) -> (w: Word)
+    /// 種類`kind` (`String`か`Bytes`) の物体leftの前の`keep`バイトを持つ、一意な同じ種類の物体を返す。leftの参照を
+    /// 1つ受け取り、結果の参照を返す。leftが一意ならその場で長さの語だけを書き、そうでなければ`keep`バイトを写した
+    /// 新しい物体を作ってからleftを手放す (docs/spec/object-model.mdの「バイト列の操作」と「文字列の操作」)。検査は
+    /// みな済んでいて、文字列なら`keep`は文字の境目である。
+    fn own_unchecked(&mut self, left: Word, keep: usize, kind: Kind, Ghost(c): Ghost<bool>) -> (w:
+        Word)
         requires
             old(self).wf(),
             old(self).core.model@.building is None,
             left.is_ptr_spec(),
             old(self).core.word_ok(left),
             old(self).core.state(left.bits_spec()) == BlockState::Live,
-            old(self).core.kind(left.bits_spec()) == Kind::Bytes,
+            kind.has_body(),
+            old(self).core.kind(left.bits_spec()) == kind,
             keep <= old(self).text_of(left).len(),
+            kind == Kind::String ==> is_char_boundary(old(self).text_of(left), keep as int),
             !M::CHECKED ==> c,
             M::CHECKED ==> old(self).decref_passes(left.bits_spec()),
             c ==> old(self).consistent() && old(self).core.holds(left) && old(self).owned(left),
@@ -2311,7 +2323,7 @@ impl<M: Mode> Heap<M> {
             final(self).region == old(self).region,
             final(self).worker == old(self).worker,
             final(self).appendable(w),
-            final(self).core.kind(w.bits_spec()) == Kind::Bytes,
+            final(self).core.kind(w.bits_spec()) == kind,
             final(self).text_of(w) == old(self).text_of(left).subrange(0, keep as int),
             w != left ==> !old(self).core.dom().contains(w.bits_spec()),
             c ==> final(self).consistent() && final(self).pushed(*old(self), left, w),
@@ -2356,11 +2368,25 @@ impl<M: Mode> Heap<M> {
                     cap >= BODY_FIRST,
             ;
         }
-        let w = self.make_text(keep, Tail::Body(h, len, 0, keep), None, 1, Kind::Bytes);
+        // 文字列にはUTF-8を約束する`Text`を写す。境目は呼ぶ側が確かめた
+        let t = if same_body_kind(kind, Kind::String) {
+            Tail::Text(h, len, 0, keep)
+        } else {
+            Tail::Body(h, len, 0, keep)
+        };
+        proof {
+            if kind == Kind::String {
+                s0.lemma_text_spec(left);
+                is_char_boundary_start_end_of_seq(s0.text_of(left));
+            }
+        }
+        let w = self.make_text(keep, t, None, 1, kind);
         let ghost mid = *self;
         proof {
-            assert(s0.core.tail_bytes(Tail::Body(h, len, 0, keep)) + Seq::<u8>::empty()
-                =~= s0.text_of(left).subrange(0, keep as int));
+            assert(s0.core.tail_bytes(t) + Seq::<u8>::empty() =~= s0.text_of(left).subrange(
+                0,
+                keep as int,
+            ));
             // 塊の left は、新しい物体のブロックと重ならない
             if !s0.core.dom().contains(h@.addr) {
                 s0.core.lemma_region_at(h@.addr);
@@ -2666,36 +2692,39 @@ impl<M: Mode> Heap<M> {
     {
     }
 
-    /// `Bytes.truncate`。バイト列 left の前の `n` バイトを返す。left の参照を受け取り、結果の参照を返す。一意なら長さの
-    /// 語だけを書き、容量は保つ (docs/spec/object-model.md の「バイト列の操作」)。どの誤りも最初の確保より前に返す。
+    /// `Bytes.truncate`と`String.truncate`。種類`kind`の物体leftの前の`n`バイトを返す。leftの参照を受け取り、
+    /// 結果の参照を返す。一意なら長さの語だけを書き、容量は保つ (docs/spec/object-model.mdの「バイト列の操作」と
+    /// 「文字列の操作」)。文字列なら`n`は文字の境目で、呼ぶ側が確かめる。どの誤りも最初の確保より前に返す。
     ///
     /// # Safety
-    /// `bytes_extend` と同じ。
-    pub(super) unsafe fn bytes_truncate(&mut self, left: Word, n: usize) -> (r: Result<
+    /// `bytes_extend`と同じで、`left`は種類`kind`の物体を指す。
+    pub(super) unsafe fn truncate(&mut self, left: Word, n: usize, kind: Kind) -> (r: Result<
         Word,
         HeapError,
     >)
         requires
             old(self).wf(),
             old(self).safe_settleable(),
+            kind.has_body(),
             left.is_ptr_spec(),
             old(self).word_in(left),
             n <= old(self).text_of(left).len(),
-            !M::CHECKED ==> old(self).push_ok(left, Kind::Bytes),
+            kind == Kind::String ==> is_char_boundary(old(self).text_of(left), n as int),
+            !M::CHECKED ==> old(self).push_ok(left, kind),
         ensures
             final(self).wf(),
             final(self).same_tokens(*old(self)),
             r is Err ==> *final(self) == old(self).settled_heap(),
             !M::CHECKED ==> r is Ok,
-            r matches Ok(w) ==> w.is_ptr_spec() && final(self).is_bytes(w) && final(self).text_of(w)
-                == old(self).text_of(left).subrange(0, n as int),
-            old(self).push_ok(left, Kind::Bytes) ==> r is Ok || chain_err(r),
-            r matches Ok(w) ==> (old(self).push_ok(left, Kind::Bytes) ==> final(self).consistent()
+            r matches Ok(w) ==> w.is_ptr_spec() && final(self).kind_of(w) == kind
+                && final(self).text_of(w) == old(self).text_of(left).subrange(0, n as int),
+            old(self).push_ok(left, kind) ==> r is Ok || chain_err(r),
+            r matches Ok(w) ==> (old(self).push_ok(left, kind) ==> final(self).consistent()
                 && final(self).pushed(*old(self), left, w)),
             final(self).settled(),
             M::CHECKED ==> final(self).words_kept(*old(self)),
     {
-        let ghost c = self.push_ok(left, Kind::Bytes);
+        let ghost c = self.push_ok(left, kind);
         self.settle();
         let h = self.header_of(left);
         proof {
@@ -2705,9 +2734,9 @@ impl<M: Mode> Heap<M> {
                 self.core.lemma_readable(left);
             }
         }
-        self.checked_body(h, Kind::Bytes)?;
+        self.checked_body(h, kind)?;
         let ghost s1 = *self;
-        let w = self.own_unchecked(left, n, Ghost(c));
+        let w = self.own_unchecked(left, n, kind, Ghost(c));
         proof {
             assert(old(self).core.settled_view() == s1.core);
         }
@@ -2759,7 +2788,7 @@ impl<M: Mode> Heap<M> {
             self.core.lemma_shape(h@.addr);
         }
         let len = self.core.slot_get(h, BODY_LENGTH_WORD).bits();
-        let w = self.own_unchecked(left, len, Ghost(c));
+        let w = self.own_unchecked(left, len, Kind::Bytes, Ghost(c));
         let ghost mid = *self;
         let hw = self.header_of(w);
         proof {

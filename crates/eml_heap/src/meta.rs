@@ -848,8 +848,8 @@ impl BlockPerm {
         self.text = Text { bytes: Seq::empty() };
     }
 
-    /// ghost のバイト列を前の `n` バイトに切り詰める。`Bytes.truncate` がその場で長さの語だけを書くときに使う。
-    /// メモリの前の `n` バイトは列のその部分に等しいままなので、T10 の約束は保たれる。
+    /// ghostのバイト列を前の`n`バイトに切り詰める。`Ctx::bytes_truncate`と`Ctx::string_truncate`がその場で長さの語
+    /// だけを書くときに使う。メモリの前の`n`バイトは列のその部分に等しいままなので、T10の約束は保たれる。
     pub(crate) proof fn truncate_text(tracked &mut self, n: int)
         requires
             0 <= n <= old(self).text().len(),

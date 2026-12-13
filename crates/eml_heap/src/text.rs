@@ -296,8 +296,8 @@ pub(crate) fn text(h: *mut Header, len: usize, Tracked(perm): Tracked<&BlockPerm
     r
 }
 
-/// `h` の中身の位置。公開の `string` が返す。指す先を読めるのは、物体が生きていて、`string_push` か `string_concat` で
-/// 書き換えていない間だけである (docs/spec/object-model.md の「バイト列と文字列」)。
+/// `h`の中身の位置。公開の`string`が返す。指す先を読めるのは、物体が生きていて、その物体を書き換えていない間だけ
+/// である (docs/spec/object-model.mdの「バイト列と文字列」)。
 #[inline]
 pub(crate) fn text_ptr(h: *mut Header, len: usize, Tracked(perm): Tracked<&BlockPerm>) -> *const str
     requires

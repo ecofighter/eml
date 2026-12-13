@@ -893,6 +893,187 @@ fn strings_show_with_their_escapes<M: Mode>() {
     assert_eq!(mortal(&mut ctx), 0);
 }
 
+/// 一意な文字列の`truncate`は同じ物体の長さの語だけを書き、共有と不死の文字列は前の部分を写す。範囲の外と文字の
+/// 境目でない位置は、受け取った参照を手放して誤りを返す。
+fn strings_are_truncated<M: Mode>() {
+    let mut ctx = ctx::<M>();
+    unsafe {
+        let a = s(&mut ctx, "a日b\r\n");
+        let w = ctx.string_truncate(6, a).unwrap();
+        assert_eq!(w, a);
+        assert_eq!(text(ctx.heap(), w), "a日b\r");
+        let w = ctx.string_truncate(4, w).unwrap();
+        assert_eq!(w, a);
+        assert_eq!(text(ctx.heap(), w), "a日");
+        ctx.heap_mut().dup(w).unwrap();
+        let c = ctx.string_truncate(1, w).unwrap();
+        assert_ne!(c, w);
+        assert_eq!(text(ctx.heap(), c), "a");
+        assert_eq!(text(ctx.heap(), w), "a日");
+        assert!(ctx.heap().is_unique(w).unwrap());
+        ctx.heap_mut().dup(w).unwrap();
+        assert_eq!(
+            ctx.string_truncate(2, w),
+            Err(Fault::Index(Box::new(IndexFault::Boundary {
+                start: 0,
+                end: 2
+            })))
+        );
+        ctx.heap_mut().dup(w).unwrap();
+        assert_eq!(
+            ctx.string_truncate(5, w),
+            Err(Fault::Index(Box::new(IndexFault::Slice {
+                start: 0,
+                end: 5,
+                len: 4
+            })))
+        );
+        ctx.heap_mut().dup(w).unwrap();
+        assert_eq!(
+            ctx.string_truncate(-1, w),
+            Err(Fault::Index(Box::new(IndexFault::Slice {
+                start: 0,
+                end: -1,
+                len: 4
+            })))
+        );
+        assert!(ctx.heap().is_unique(w).unwrap());
+        assert_eq!(
+            ctx.string_truncate(3, w),
+            Err(Fault::Index(Box::new(IndexFault::Boundary {
+                start: 0,
+                end: 3
+            })))
+        );
+        ctx.heap_mut().decref(c).unwrap();
+    }
+    assert_eq!(mortal(&mut ctx), 0);
+}
+
+/// 不死の文字列の`truncate`は前の部分を新しい文字列に写し、元の物体には書かない。
+fn an_immortal_string_is_copied_when_truncated<M: Mode>() {
+    let mut ctx = ctx::<M>();
+    unsafe {
+        let k = ctx.heap_mut().alloc_string_immortal("ab");
+        let live = mortal(&mut ctx);
+        ctx.heap_mut().acquire_immortal(k).unwrap();
+        let w = ctx.string_truncate(1, k).unwrap();
+        assert_ne!(w, k);
+        assert_eq!(text(ctx.heap(), w), "a");
+        assert_eq!(text(ctx.heap(), k), "ab");
+        ctx.heap_mut().decref(w).unwrap();
+        assert_eq!(mortal(&mut ctx), live);
+    }
+}
+
+/// 検査モードの`truncate`は、一意なら写したバイトを数えず、共有なら結果の長さを数える。
+fn a_truncated_string_counts_the_bytes_it_copies<M: Mode>() {
+    if !M::CHECKED {
+        return;
+    }
+    let mut ctx = ctx::<M>();
+    unsafe {
+        let a = s(&mut ctx, "a日b");
+        let before = ctx.stats().string_bytes_copied;
+        let a = ctx.string_truncate(4, a).unwrap();
+        assert_eq!(ctx.stats().string_bytes_copied, before);
+        ctx.heap_mut().dup(a).unwrap();
+        let w = ctx.string_truncate(1, a).unwrap();
+        assert_eq!(ctx.stats().string_bytes_copied - before, 1);
+        ctx.heap_mut().decref(w).unwrap();
+        ctx.heap_mut().decref(a).unwrap();
+    }
+    assert_eq!(mortal(&mut ctx), 0);
+}
+
+/// 検査モードの`truncate`は、文字列でない物体を`WrongKind`で断り、物体を手放さない。
+fn truncate_refuses_a_non_string<M: Mode>() {
+    if !M::CHECKED {
+        return;
+    }
+    let mut ctx = ctx::<M>();
+    unsafe {
+        let b = ctx.heap_mut().alloc_bytes(b"ab");
+        assert_eq!(
+            ctx.string_truncate(1, b),
+            Err(Fault::Heap(HeapError::WrongKind))
+        );
+        assert!(ctx.heap().is_unique(b).unwrap());
+        ctx.heap_mut().decref(b).unwrap();
+    }
+    assert_eq!(mortal(&mut ctx), 0);
+}
+
+/// 付けた塊の文字列の`truncate`は、前の部分を自分のヒープの新しい文字列に写し、塊の物体には書かない。
+fn a_region_string_is_copied_when_truncated<M: Mode>() {
+    let (b, constant, _) = super::frozen::builder::<M>();
+    let region = Arc::new(b.freeze().unwrap());
+    let mut ctx = ctx::<M>();
+    unsafe {
+        ctx.heap_mut().attach(region);
+        ctx.heap_mut().dup(constant).unwrap();
+        let w = ctx.string_truncate(3, constant).unwrap();
+        assert_ne!(w, constant);
+        assert_eq!(text(ctx.heap(), w), "con");
+        assert_eq!(text(ctx.heap(), constant), "constant");
+        ctx.heap_mut().decref(w).unwrap();
+    }
+    assert_eq!(mortal(&mut ctx), 0);
+}
+
+/// 検査モードの`truncate`は、物体を指さない語を`WrongKind`で断る。
+fn truncate_refuses_a_word_that_is_not_a_pointer<M: Mode>() {
+    if !M::CHECKED {
+        return;
+    }
+    let mut ctx = ctx::<M>();
+    unsafe {
+        assert_eq!(
+            ctx.string_truncate(0, Word::imm(0)),
+            Err(Fault::Heap(HeapError::WrongKind))
+        );
+    }
+    assert_eq!(mortal(&mut ctx), 0);
+}
+
+/// 検査モードの`truncate`は、範囲より先に種類を確かめる。範囲の外の`n`でも`WrongKind`を返し、物体を手放さない。
+fn truncate_checks_the_kind_before_the_range<M: Mode>() {
+    if !M::CHECKED {
+        return;
+    }
+    let mut ctx = ctx::<M>();
+    unsafe {
+        let b = ctx.heap_mut().alloc_bytes(b"ab");
+        for n in [-1, 3] {
+            assert_eq!(
+                ctx.string_truncate(n, b),
+                Err(Fault::Heap(HeapError::WrongKind))
+            );
+            assert!(ctx.heap().is_unique(b).unwrap());
+        }
+        ctx.heap_mut().decref(b).unwrap();
+    }
+    assert_eq!(mortal(&mut ctx), 0);
+}
+
+/// 検査モードの`truncate`は、不死の文字列を共有と同じく数え、結果の長さを足す。
+fn a_truncated_immortal_string_counts_the_bytes_it_copies<M: Mode>() {
+    if !M::CHECKED {
+        return;
+    }
+    let mut ctx = ctx::<M>();
+    unsafe {
+        let k = ctx.heap_mut().alloc_string_immortal("a日b");
+        let live = mortal(&mut ctx);
+        ctx.heap_mut().acquire_immortal(k).unwrap();
+        let before = ctx.stats().string_bytes_copied;
+        let w = ctx.string_truncate(4, k).unwrap();
+        assert_eq!(ctx.stats().string_bytes_copied - before, 4);
+        ctx.heap_mut().decref(w).unwrap();
+        assert_eq!(mortal(&mut ctx), live);
+    }
+}
+
 /// 文字列の核はバイトの位置で読み、範囲の外と文字の境界を断る。断っても引数は借りたままで、参照の数は変わらない
 /// (docs/spec/lir.md の「extern の借用」)。
 fn the_string_core_reads_by_byte_positions<M: Mode>() {
@@ -2368,6 +2549,11 @@ unsafe fn call<M: Mode>(
                 let w = ctx.string_push_char(int(0), a)?;
                 take_text(ctx, w)
             }
+            "Std.String.truncate" => {
+                let a = args.string(ctx, &inputs[1], root);
+                let w = ctx.string_truncate(int(0), a)?;
+                take_text(ctx, w)
+            }
             "Std.String.slice" => {
                 let a = args.lent_string(ctx, &inputs[2], root);
                 let w = ctx.string_slice(int(0), int(1), a)?;
@@ -2655,6 +2841,14 @@ both_modes!(
     strings_show_with_their_escapes,
     a_string_extern_refuses_a_non_string,
     the_string_core_reads_by_byte_positions,
+    strings_are_truncated,
+    an_immortal_string_is_copied_when_truncated,
+    a_truncated_string_counts_the_bytes_it_copies,
+    truncate_refuses_a_non_string,
+    a_region_string_is_copied_when_truncated,
+    truncate_refuses_a_word_that_is_not_a_pointer,
+    truncate_checks_the_kind_before_the_range,
+    a_truncated_immortal_string_counts_the_bytes_it_copies,
     a_slice_counts_the_bytes_it_copies,
     the_string_core_refuses_a_non_string,
     char_at_reads_a_char_at_a_byte_position,

@@ -1,6 +1,6 @@
-//! バイトの位置で読む文字列の核の extern (docs/spec/object-model.md の「extern」)。`String` の `byte_length`、
-//! `byte_at`、`char_at`、`slice`、`find_from` の結果を、文字列のバイト列に対して証明する。分割や検索などの便利な関数は、これらの上に
-//! 標準ライブラリが eml で書く (docs/spec/stdlib.md)。
+//! バイトの位置で読む文字列の核のextern (docs/spec/object-model.mdの「extern」)。`String`の`byte_length`、
+//! `byte_at`、`char_at`、`slice`、`truncate`、`find_from`の結果を、文字列のバイト列に対して証明する。分割や検索などの
+//! 便利な関数は、これらの上に標準ライブラリがemlで書く (docs/spec/stdlib.md)。
 
 #[cfg(verus_only)]
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -611,6 +611,145 @@ impl<M: Mode> Ctx<M> {
             }
         }
         Ok(w)
+    }
+
+    /// `String.truncate`。`w`の参照を受け取り、前の`n`バイトの文字列の参照を返す。`w`が一意ならその場で長さの語
+    /// だけを書く。`0 <= n <= len`でないか、`n`が文字の境目でなければ、`w`を手放して`Fault::Index`を返す。
+    ///
+    /// # Safety
+    /// `copy_string`と同じ (`w`の参照は受け取る)。
+    pub unsafe fn string_truncate(&mut self, n: i64, w: Word) -> (r: Result<Word, Fault>)
+        requires
+            old(self).wf(),
+            old(self).heap_spec().word_in(w),
+            !M::CHECKED ==> old(self).is_string(w) && old(self).holds(w),
+        ensures
+            final(self).wf(),
+            final(self).evv_spec() == old(self).evv_spec(),
+            final(self).yield_spec() == old(self).yield_spec(),
+            r is Ok || (r matches Err(Fault::Index(_))) || (r matches Err(Fault::Heap(_))),
+            (r matches Err(Fault::Heap(_))) ==> final(self).heap_spec().settled_heap() == old(
+                self,
+            ).heap_spec().settled_heap(),
+            !M::CHECKED ==> !(r matches Err(Fault::Heap(_))),
+            old(self).held_ok() && old(self).is_string(w) && old(self).holds(w) ==> !(r matches Err(
+                Fault::Heap(_),
+            )) || (r matches Err(Fault::Heap(e)) && chain_err(Err::<(), HeapError>(e))),
+            r matches Ok(x) ==> {
+                let text = old(self).text_of(w);
+                &&& 0 <= n <= text.len()
+                &&& is_char_boundary(text, n as int)
+                &&& final(self).is_string(x)
+                &&& final(self).text_of(x) == text.subrange(0, n as int)
+            },
+            old(self).held_ok() && old(self).is_string(w) && old(self).holds(w) ==> {
+                let text = old(self).text_of(w);
+                &&& (0 <= n <= text.len() && is_char_boundary(text, n as int)) ==> !(r matches Err(
+                    Fault::Index(_),
+                ))
+                &&& r matches Ok(x) ==> {
+                    &&& final(self).held_ok()
+                    &&& final(self).holds(x)
+                    &&& final(self).evolved_by(
+                        *old(self),
+                        |y: usize| points(x, y) - points(w, y),
+                        Set::empty().insert(w.bits_spec()),
+                    )
+                }
+                &&& r matches Err(Fault::Index(_)) ==> {
+                    &&& final(self).held_ok()
+                    &&& final(self).evolved_by(*old(self), |y: usize| -points(w, y), Set::empty())
+                }
+            },
+    {
+        let ghost s0 = *self;
+        let ghost ws = seq![w];
+        let ghost c = s0.held_ok() && s0.is_string(w) && s0.holds(w);
+        if M::CHECKED && !w.is_ptr() {
+            return Err(Fault::Heap(HeapError::WrongKind));
+        }
+        self.heap.settle();
+        let ghost h1 = self.heap;
+        let hw = self.heap.header_of(w);
+        proof {
+            lemma_settled_twice(s0.heap);
+            assert(h1.words_kept(s0.heap));
+            h1.lemma_text_spec(w);
+            s0.heap.lemma_text_spec(w);
+            if c {
+                s0.lemma_settled_body(h1, w, Kind::String);
+                s0.lemma_settled_push_ok(h1, w, Kind::String);
+            }
+        }
+        if let Err(e) = self.heap.checked_body(hw, Kind::String) {
+            proof {
+                self.lemma_words_kept(s0);
+            }
+            return Err(Fault::Heap(e));
+        }
+        let fault = {
+            // 範囲と境目を、書く前に確かめる。誤りなら`w`を手放す
+            let t = self.heap.string_text(w);
+            let bytes = t.as_bytes();
+            let len = bytes.len();
+            if !(0 <= n && (n as u64) <= (len as u64)) {
+                Some(IndexFault::Slice { start: 0, end: n, len: len as i64 })
+            } else if !t.is_char_boundary(n as usize) {
+                Some(IndexFault::Boundary { start: 0, end: n })
+            } else {
+                None
+            }
+        };
+        if let Some(fault) = fault {
+            proof {
+                if !self.heap.core.dom().contains(hw@.addr) {
+                    self.heap.core.lemma_region_at(hw@.addr);
+                }
+            }
+            self.heap.release_text(hw, Ghost(w), Ghost(c));
+            proof {
+                if M::CHECKED {
+                    assert(self.heap.words_kept(h1));
+                    lemma_words_trans(self.heap, h1, s0.heap);
+                    self.lemma_words_kept(s0);
+                }
+                if c {
+                    self.lemma_dropped_ok(s0, h1, ws, w);
+                }
+            }
+            return Err(Fault::Index(Box::new(fault)));
+        }
+        let copied = if M::CHECKED && self.heap.core.rc_get(hw) != 1 {
+            // 一意ならその場で長さの語だけを書くので数えず、そうでなければ結果の長さを数える
+            // (docs/spec/object-model.mdの「仕事の回数」)
+            n as u64
+        } else {
+            0
+        };
+        let x = match unsafe { self.heap.truncate(w, n as usize, Kind::String) } {
+            Ok(x) => x,
+            Err(e) => {
+                proof {
+                    lemma_settled_twice(s0.heap);
+                    self.lemma_words_kept(s0);
+                }
+                return Err(Fault::Heap(e));
+            },
+        };
+        if M::CHECKED {
+            self.stats.string_bytes_copied = self.stats.string_bytes_copied.wrapping_add(copied);
+        }
+        proof {
+            self.heap.lemma_text_spec(x);
+            if M::CHECKED {
+                lemma_words_trans(self.heap, h1, s0.heap);
+                self.lemma_words_kept(s0);
+            }
+            if c {
+                self.lemma_pushed_ok(s0, h1, ws, w, x, Kind::String);
+            }
+        }
+        Ok(x)
     }
 
     /// `String.find_from`。`needle` と `s` を借りて、`from` 以上で
