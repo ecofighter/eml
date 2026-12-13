@@ -541,3 +541,58 @@ fn a_function_returning_a_scalar_field_of_a_list_node_borrows_the_list() {
     }
     ");
 }
+
+/// 更新を分ける例の、箱に入るレコード (葉が7語で構造体にならない)。
+const SPLIT_STATS: &str = "data Stats = | Stats { items : List Int, max : Int, name : String, p1 : Int, p2 : Int, p3 : Int, p4 : Int }\n\n";
+
+#[test]
+fn a_split_after_a_branch_keeps_the_token_for_the_con() {
+    // 分岐する式を先に書くと、分けた`unpack`、`release`、`con`の使い回しはどれも合流の後のブロックにある
+    let text = format!(
+        "{HIDE}{SPLIT_STATS}add : Stats -> Int -> <Panic> Stats\nadd st d = {{ st | max = if d > st.max then d else st.max, items = d :: st.items }}\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box f = hide 0 add\n  drop (f (Stats {{ items = [], max = 0, name = \"x\", p1 = 0, p2 = 0, p3 = 0, p4 = 0 }}) 1)"
+    );
+    insta::assert_snapshot!(function(&lir_text(&text, eml_lir::Pass::Reuse), "add"), @r#"
+    fn add(st.0: obj, d.1: int) -> obj {
+      unpack st.0 Stats #0(f.2: tobj, f.3: int, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
+      let t.9: enum = extern "Prelude.Ord Int.>"(d.1, f.3)
+      switch t.9 Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      unpack st.0 Stats #0(f.10: tobj, f.11: int, f.12: obj, f.13: int, f.14: int, f.15: int, f.16: int)
+      jump b3(f.11)
+    b2:
+      jump b3(d.1)
+    b3(t.17: int):
+      unpack st.0 Stats #0(f.18: tobj, f.19: int, f.20: obj, f.21: int, f.22: int, f.23: int, f.24: int)
+      let d.27: tobj = box d.1
+      let r.28: token = release st.0 Stats #0(f.18, _, f.20, _, _, _, _)
+      let d.25: tobj = con Prelude.List #1(d.27, f.18)
+      let d.26: obj = con Stats #0(d.25, t.17, =f.20, =f.21, =f.22, =f.23, =f.24) reuse r.28 in place
+      return d.26
+    }
+    "#);
+}
+
+#[test]
+fn a_split_before_a_branch_loses_the_token() {
+    // 同じ式を逆の順に書くと、分けるのは分岐の前で、`release`は分岐の前に、使い回しのない`con`は合流の後に来る
+    let text = format!(
+        "{HIDE}{SPLIT_STATS}add : Stats -> Int -> <Panic> Stats\nadd st d = {{ st | items = d :: st.items, max = if d > st.max then d else st.max }}\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box f = hide 0 add\n  drop (f (Stats {{ items = [], max = 0, name = \"x\", p1 = 0, p2 = 0, p3 = 0, p4 = 0 }}) 1)"
+    );
+    insta::assert_snapshot!(function(&lir_text(&text, eml_lir::Pass::Reuse), "add"), @r#"
+    fn add(st.0: obj, d.1: int) -> obj {
+      unpack st.0 Stats #0(f.2: tobj, f.3: int, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
+      let d.13: tobj = box d.1
+      release st.0 Stats #0(f.2, _, f.4, _, _, _, _)
+      let d.9: tobj = con Prelude.List #1(d.13, f.2)
+      let t.10: enum = extern "Prelude.Ord Int.>"(d.1, f.3)
+      switch t.10 Prelude.Bool { #0 -> b1, #1 -> b2 }
+    b1:
+      jump b3(f.3)
+    b2:
+      jump b3(d.1)
+    b3(t.11: int):
+      let d.12: obj = con Stats #0(d.9, t.11, f.4, f.5, f.6, f.7, f.8)
+      return d.12
+    }
+    "#);
+}

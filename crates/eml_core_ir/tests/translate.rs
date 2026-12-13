@@ -2755,6 +2755,361 @@ fn a_generic_update_keeps_the_fields_at_their_instantiated_types() {
     "#);
 }
 
+/// 更新を分ける例に使う、箱に入るレコード (葉が7語で構造体にならない)。
+const SPLIT_S: &str = "data S = | S { items : List Int, log : List Int, name : String, n : Int, a : Int, b : Int, c : Int }\n\n";
+
+/// `f`を呼ぶ`main`。
+const SPLIT_MAIN: &str = "\n\nmain : Unit -> <IO, Panic> Unit\nmain () = drop (f (S { items = [], log = [], name = \"x\", n = 0, a = 0, b = 0, c = 0 }) 1)";
+
+#[test]
+fn an_update_splits_before_the_first_expression_reading_an_overwritten_counted_field() {
+    // `n`の式は分ける前なので自分で`unpack`する。`items`の式の前で1回だけ分け、それより後の読みは`unpack`の変数になる。
+    // `con`は宣言の順である
+    let text = format!(
+        "{SPLIT_S}f : S -> Int -> <Panic> S\nf s x = {{ s | n = s.n + 1, items = x :: s.items, log = s.n :: s.log }}{SPLIT_MAIN}"
+    );
+    insta::assert_snapshot!(function(&core_text(&text, Pass::Translate), "f"), @r#"
+    fn f(s.0: obj, x.1: int) -> obj {
+      unpack s.0 S #0(f.2: tobj, f.3: tobj, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
+      let t.9: int = extern "Prelude.Num Int.+"(f.5, 1)
+      unpack s.0 S #0(f.10: tobj, f.11: tobj, f.12: obj, f.13: int, f.14: int, f.15: int, f.16: int)
+      let d.17: tobj = con Prelude.List #1(x.1, f.10)
+      let d.18: tobj = con Prelude.List #1(f.13, f.11)
+      let d.19: obj = con S #0(d.17, d.18, f.12, t.9, f.14, f.15, f.16)
+      return d.19
+    }
+    "#);
+}
+
+#[test]
+fn a_split_update_reads_one_variable_for_each_field() {
+    // 同じフィールドを2回読んでも、ほかのフィールドの式が読んでも、分けた`unpack`は1つである
+    let text = "data P = | P { first : String, second : String, k1 : Int, k2 : Int, k3 : Int, k4 : Int, k5 : Int }\n\nswap : P -> P\nswap p = { p | first = p.second, second = p.first }\n\nf : S -> Int -> <Panic> S\nf s x = { s | log = s.items, items = s.items }\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  drop (swap (P { first = \"a\", second = \"b\", k1 = 0, k2 = 0, k3 = 0, k4 = 0, k5 = 0 }))\n  drop (f (S { items = [], log = [], name = \"x\", n = 0, a = 0, b = 0, c = 0 }) 1)";
+    let text = format!("{SPLIT_S}{text}");
+    let ir = core_text(&text, Pass::Translate);
+    insta::assert_snapshot!(function(&ir, "swap") + &function(&ir, "f"), @"
+    fn swap(p.0: obj) -> obj {
+      unpack p.0 P #0(f.1: obj, f.2: obj, f.3: int, f.4: int, f.5: int, f.6: int, f.7: int)
+      let d.8: obj = con P #0(f.2, f.1, f.3, f.4, f.5, f.6, f.7)
+      return d.8
+    }
+    fn f(s.0: obj, x.1: int) -> obj {
+      unpack s.0 S #0(f.2: tobj, f.3: tobj, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
+      let d.9: obj = con S #0(f.2, f.2, f.4, f.5, f.6, f.7, f.8)
+      return d.9
+    }
+    ");
+}
+
+#[test]
+fn a_nested_update_of_a_path_splits_both_boxes() {
+    // 内側の更新の元`st.scope`は外側の`unpack`の変数なので、`unpack`は2つで3つ目はない。タプルの射影を通る道も分ける
+    let text = "data Scope = | Scope { vars : List Int, names : List String, depth : Int, s1 : Int, s2 : Int, s3 : Int, s4 : Int }\n\ndata St = | St { scope : Scope, log : List Int, next : Int, t1 : Int, t2 : Int, t3 : Int, t4 : Int }\n\nstep : St -> Int -> <Panic> St\nstep st x = { st | scope = { st.scope | vars = x :: st.scope.vars } }\n\nfirst : (Scope, Int) -> Scope\nfirst pair = { pair.0 | vars = pair.1 :: pair.0.vars }\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let sc = Scope { vars = [], names = [], depth = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0 }\n  drop (first (sc, 1))\n  drop (step (St { scope = sc, log = [], next = 0, t1 = 0, t2 = 0, t3 = 0, t4 = 0 }) 1)";
+    let ir = core_text(text, Pass::Translate);
+    insta::assert_snapshot!(function(&ir, "step") + &function(&ir, "first"), @"
+    fn step(st.0: obj, x.1: int) -> obj {
+      unpack st.0 St #0(f.2: obj, f.3: tobj, f.4: int, f.5: int, f.6: int, f.7: int, f.8: int)
+      unpack f.2 Scope #0(f.9: tobj, f.10: tobj, f.11: int, f.12: int, f.13: int, f.14: int, f.15: int)
+      let d.16: tobj = con Prelude.List #1(x.1, f.9)
+      let d.17: obj = con Scope #0(d.16, f.10, f.11, f.12, f.13, f.14, f.15)
+      let d.18: obj = con St #0(d.17, f.3, f.4, f.5, f.6, f.7, f.8)
+      return d.18
+    }
+    fn first(pair.0: (,){obj, int}) -> obj {
+      unpack pair.0 (,) #0(f.1: obj, f.2: int)
+      unpack f.1 Scope #0(f.3: tobj, f.4: tobj, f.5: int, f.6: int, f.7: int, f.8: int, f.9: int)
+      unpack pair.0 (,) #0(f.10: obj, f.11: int)
+      let d.12: tobj = con Prelude.List #1(f.11, f.3)
+      let d.13: obj = con Scope #0(d.12, f.4, f.5, f.6, f.7, f.8, f.9)
+      return d.13
+    }
+    ");
+}
+
+#[test]
+fn an_update_without_a_read_of_an_overwritten_counted_field_of_a_path_is_not_split() {
+    // 読むのが上書きする`Int`のフィールドだけ、残す数えるフィールドだけ、元が呼び出し、元が`var`の4つは分けない
+    let text = format!(
+        "{SPLIT_S}only_int : S -> <Panic> S\nonly_int s = {{ s | n = s.n + 1, items = [] }}\n\nonly_kept : S -> S\nonly_kept s = {{ s | log = s.items }}\n\npass : S -> S\npass s = s\n\ncalled : S -> Int -> S\ncalled s x = {{ pass s | items = x :: s.items }}\n\nf : S -> Int -> <Panic> S\nf s x =\n  var v = s\n  {{ v | items = x :: v.items }}\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let s = S {{ items = [], log = [], name = \"x\", n = 0, a = 0, b = 0, c = 0 }}\n  drop (only_int s)\n  drop (only_kept s)\n  drop (called s 1)\n  drop (f s 1)"
+    );
+    let ir = core_text(&text, Pass::Translate);
+    insta::assert_snapshot!(
+        ["only_int", "only_kept", "called", "f$var0"]
+            .map(|name| function(&ir, name))
+            .concat(),
+        @r#"
+    fn only_int(s.0: obj) -> obj {
+      unpack s.0 S #0(f.1: tobj, f.2: tobj, f.3: obj, f.4: int, f.5: int, f.6: int, f.7: int)
+      let t.8: int = extern "Prelude.Num Int.+"(f.4, 1)
+      unpack s.0 S #0(f.9: tobj, f.10: tobj, f.11: obj, f.12: int, f.13: int, f.14: int, f.15: int)
+      let d.16: obj = con S #0(#0, f.10, f.11, t.8, f.13, f.14, f.15)
+      return d.16
+    }
+    fn only_kept(s.0: obj) -> obj {
+      unpack s.0 S #0(f.1: tobj, f.2: tobj, f.3: obj, f.4: int, f.5: int, f.6: int, f.7: int)
+      unpack s.0 S #0(f.8: tobj, f.9: tobj, f.10: obj, f.11: int, f.12: int, f.13: int, f.14: int)
+      let d.15: obj = con S #0(f.8, f.1, f.10, f.11, f.12, f.13, f.14)
+      return d.15
+    }
+    fn called(s.0: obj, x.1: int) -> obj {
+      let t.2: obj = call pass(s.0)
+      unpack s.0 S #0(f.3: tobj, f.4: tobj, f.5: obj, f.6: int, f.7: int, f.8: int, f.9: int)
+      let d.10: tobj = con Prelude.List #1(x.1, f.3)
+      unpack t.2 S #0(f.11: tobj, f.12: tobj, f.13: obj, f.14: int, f.15: int, f.16: int, f.17: int)
+      let d.18: obj = con S #0(d.10, f.12, f.13, f.14, f.15, f.16, f.17)
+      return d.18
+    }
+    internal yields uniform from 1 fn f$var0(x.0: int, p.1: unit) -> obj {
+      let t.2: obj = perform var$0$v.get(())
+      let t.3: obj = perform var$0$v.get(())
+      unpack t.3 S #0(f.4: tobj, f.5: tobj, f.6: obj, f.7: int, f.8: int, f.9: int, f.10: int)
+      let d.11: tobj = con Prelude.List #1(x.0, f.4)
+      unpack t.2 S #0(f.12: tobj, f.13: tobj, f.14: obj, f.15: int, f.16: int, f.17: int, f.18: int)
+      let d.19: obj = con S #0(d.11, f.13, f.14, f.15, f.16, f.17, f.18)
+      return d.19
+    }
+    "#
+    );
+}
+
+#[test]
+fn an_update_of_a_struct_value_is_not_split() {
+    // 構造体の値はフィールドを1つずつ持つので、分ける箱がない
+    let text = "data T = | T { items : List Int, a : Int, b : Int, c : Int }\n\nf : T -> Int -> T\nf t x = { t | items = x :: t.items }\n\nmain : Unit -> <IO, Panic> Unit\nmain () = drop (f (T { items = [], a = 0, b = 0, c = 0 }) 1)";
+    insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f"), @"
+    fn f(t.0: T{tobj, int, int, int}, x.1: int) -> T{tobj, int, int, int} {
+      unpack t.0 T #0(f.2: tobj, f.3: int, f.4: int, f.5: int)
+      let d.6: tobj = con Prelude.List #1(x.1, f.2)
+      unpack t.0 T #0(f.7: tobj, f.8: int, f.9: int, f.10: int)
+      let d.11: T{tobj, int, int, int} = con T #0(d.6, f.8, f.9, f.10)
+      return d.11
+    }
+    ");
+}
+
+#[test]
+fn reads_in_lifted_bodies_neither_split_nor_are_replaced() {
+    // ラムダ、ローカル関数、handleの本体と節、`var`の範囲の中の読みは数えず、置き換えない。数える読みと並んでも、
+    // 持ち上げた本体は捕まえた元から射影する。handleの`from`の値の読みは数える
+    let text = format!(
+        "{SPLIT_S}effect Ask where\n  ask : Unit -> List Int\n\nlambda : S -> Int -> S\nlambda s x = {{ s | items = (fn y -> y :: s.items) x }}\n\nlocal : S -> Int -> S\nlocal s x = {{ s | items = let go y = y :: s.items in go x }}\n\nin_var : S -> Int -> <Panic> S\nin_var s x = {{ s | items = match x with\n                              | k ->\n                                var v = k\n                                v :: s.items }}\n\nbody : S -> Int -> S\nbody s x = {{ s | items = handle x :: s.items with\n                              | ctl ask () k -> k [] }}\n\nclause : S -> Int -> S\nclause s x = {{ s | items = handle ask () with\n                                | ctl ask () k -> k (x :: s.items) }}\n\nbeside : S -> Int -> S\nbeside s x = {{ s | items = x :: s.items, log = (fn y -> y :: s.log) x }}\n\ninit : S -> Int -> S\ninit s x = {{ s | items = handle ask () from x :: s.items with\n                              | fn ask () st -> (st, st)\n                              | return v st -> v }}\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let s = S {{ items = [], log = [], name = \"x\", n = 0, a = 0, b = 0, c = 0 }}\n  drop (lambda s 1)\n  drop (local s 1)\n  drop (body s 1)\n  drop (clause s 1)\n  drop (beside s 1)\n  drop (init s 1)\n  drop (in_var s 1)"
+    );
+    let ir = core_text(&text, Pass::Translate);
+    insta::assert_snapshot!(
+        [
+            "lambda",
+            "local",
+            "body",
+            "clause",
+            "in_var",
+            "beside",
+            "beside$lambda0",
+            "init",
+        ]
+            .map(|name| function(&ir, name))
+            .concat(),
+        @"
+    fn lambda(s.0: obj, x.1: int) -> obj {
+      let c.2: tobj = closure lambda$lambda0(s.0)
+      let t.3: tobj = apply c.2(x.1)
+      unpack s.0 S #0(f.4: tobj, f.5: tobj, f.6: obj, f.7: int, f.8: int, f.9: int, f.10: int)
+      let d.11: obj = con S #0(t.3, f.5, f.6, f.7, f.8, f.9, f.10)
+      return d.11
+    }
+    fn local(s.0: obj, x.1: int) -> obj {
+      let t.2: tobj = call local$let$go(s.0, x.1)
+      unpack s.0 S #0(f.3: tobj, f.4: tobj, f.5: obj, f.6: int, f.7: int, f.8: int, f.9: int)
+      let d.10: obj = con S #0(t.2, f.4, f.5, f.6, f.7, f.8, f.9)
+      return d.10
+    }
+    fn body(s.0: obj, x.1: int) -> obj {
+      let c.2: tobj = closure body$handle0(s.0, x.1)
+      let t.3: tobj = handle Ask((), c.2) { ask: &body$handle0$ask } return &body$handle0$return
+      unpack s.0 S #0(f.4: tobj, f.5: tobj, f.6: obj, f.7: int, f.8: int, f.9: int, f.10: int)
+      let d.11: obj = con S #0(t.3, f.5, f.6, f.7, f.8, f.9, f.10)
+      return d.11
+    }
+    fn clause(s.0: obj, x.1: int) -> obj {
+      let c.2: tobj = closure clause$handle0$ask(s.0, x.1)
+      let t.3: tobj = handle Ask((), &clause$handle0) { ask: c.2 } return &clause$handle0$return
+      unpack s.0 S #0(f.4: tobj, f.5: tobj, f.6: obj, f.7: int, f.8: int, f.9: int, f.10: int)
+      let d.11: obj = con S #0(t.3, f.5, f.6, f.7, f.8, f.9, f.10)
+      return d.11
+    }
+    fn in_var(s.0: obj, x.1: int) -> obj {
+      let c.2: tobj = closure in_var$var0(s.0)
+      let t.3: tobj = handle var$0$v(x.1, c.2) { get: &in_var$var0$get, set: &in_var$var0$set } return &in_var$var0$return
+      unpack s.0 S #0(f.4: tobj, f.5: tobj, f.6: obj, f.7: int, f.8: int, f.9: int, f.10: int)
+      let d.11: obj = con S #0(t.3, f.5, f.6, f.7, f.8, f.9, f.10)
+      return d.11
+    }
+    fn beside(s.0: obj, x.1: int) -> obj {
+      unpack s.0 S #0(f.2: tobj, f.3: tobj, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
+      let d.9: tobj = con Prelude.List #1(x.1, f.2)
+      let c.10: tobj = closure beside$lambda0(s.0)
+      let t.11: tobj = apply c.10(x.1)
+      let d.12: obj = con S #0(d.9, t.11, f.4, f.5, f.6, f.7, f.8)
+      return d.12
+    }
+    internal uniform from 1 fn beside$lambda0(s.0: obj, y.1: int) -> tobj {
+      unpack s.0 S #0(f.2: tobj, f.3: tobj, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
+      let d.9: tobj = con Prelude.List #1(y.1, f.3)
+      return d.9
+    }
+    fn init(s.0: obj, x.1: int) -> obj {
+      unpack s.0 S #0(f.2: tobj, f.3: tobj, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
+      let d.9: tobj = con Prelude.List #1(x.1, f.2)
+      let t.10: tobj = handle Ask(d.9, &init$handle0) { ask: &init$handle0$ask } return &init$handle0$return
+      let d.11: obj = con S #0(t.10, f.3, f.4, f.5, f.6, f.7, f.8)
+      return d.11
+    }
+    "
+    );
+    // `return`の節の読みも1つだけなら分けない。数える読みと並ぶローカル関数、handleの本体、節、`return`の節、`var`の
+    // 範囲も、捕まえた元から射影する
+    let text = format!(
+        "{SPLIT_S}effect Ask where\n  ask : Unit -> List Int\n\nret : S -> Int -> S\nret s x = {{ s | items = handle ask () with\n                            | ctl ask () k -> k []\n                            | return v -> x :: s.items }}\n\nb_local : S -> Int -> S\nb_local s x = {{ s | items = x :: s.items, log = let go y = y :: s.log in go x }}\n\nb_body : S -> Int -> S\nb_body s x = {{ s | items = x :: s.items, log = handle x :: s.log with\n                                                 | ctl ask () k -> k [] }}\n\nb_clause : S -> Int -> S\nb_clause s x = {{ s | items = x :: s.items, log = handle ask () with\n                                                   | ctl ask () k -> k (x :: s.log) }}\n\nb_return : S -> Int -> S\nb_return s x = {{ s | items = x :: s.items, log = handle ask () with\n                                                   | ctl ask () k -> k []\n                                                   | return v -> x :: s.log }}\n\nb_var : S -> Int -> <Panic> S\nb_var s x = {{ s | items = x :: s.items, log = match x with\n                                              | k ->\n                                                var v = k\n                                                v :: s.log }}\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let s = S {{ items = [], log = [], name = \"x\", n = 0, a = 0, b = 0, c = 0 }}\n  drop (ret s 1)\n  drop (b_local s 1)\n  drop (b_body s 1)\n  drop (b_clause s 1)\n  drop (b_return s 1)\n  drop (b_var s 1)"
+    );
+    let ir = core_text(&text, Pass::Translate);
+    insta::assert_snapshot!(
+        [
+            "ret",
+            "ret$handle0$return",
+            "b_local",
+            "b_local$let$go",
+            "b_body",
+            "b_body$handle0",
+            "b_clause",
+            "b_clause$handle0$ask",
+            "b_return",
+            "b_return$handle0$return",
+            "b_var",
+            "b_var$var0",
+        ]
+        .map(|name| function(&ir, name))
+        .concat(),
+        @"
+    fn ret(s.0: obj, x.1: int) -> obj {
+      let c.2: tobj = closure ret$handle0$return(s.0, x.1)
+      let t.3: tobj = handle Ask((), &ret$handle0) { ask: &ret$handle0$ask } return c.2
+      unpack s.0 S #0(f.4: tobj, f.5: tobj, f.6: obj, f.7: int, f.8: int, f.9: int, f.10: int)
+      let d.11: obj = con S #0(t.3, f.5, f.6, f.7, f.8, f.9, f.10)
+      return d.11
+    }
+    internal uniform from 2 fn ret$handle0$return(s.0: obj, x.1: int, v.2: tobj, p.3: unit) -> tobj {
+      unpack s.0 S #0(f.4: tobj, f.5: tobj, f.6: obj, f.7: int, f.8: int, f.9: int, f.10: int)
+      let d.11: tobj = con Prelude.List #1(x.1, f.4)
+      return d.11
+    }
+    fn b_local(s.0: obj, x.1: int) -> obj {
+      unpack s.0 S #0(f.2: tobj, f.3: tobj, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
+      let d.9: tobj = con Prelude.List #1(x.1, f.2)
+      let t.10: tobj = call b_local$let$go(s.0, x.1)
+      let d.11: obj = con S #0(d.9, t.10, f.4, f.5, f.6, f.7, f.8)
+      return d.11
+    }
+    fn b_local$let$go(s.0: obj, y.1: int) -> tobj {
+      unpack s.0 S #0(f.2: tobj, f.3: tobj, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
+      let d.9: tobj = con Prelude.List #1(y.1, f.3)
+      return d.9
+    }
+    fn b_body(s.0: obj, x.1: int) -> obj {
+      unpack s.0 S #0(f.2: tobj, f.3: tobj, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
+      let d.9: tobj = con Prelude.List #1(x.1, f.2)
+      let c.10: tobj = closure b_body$handle0(s.0, x.1)
+      let t.11: tobj = handle Ask((), c.10) { ask: &b_body$handle0$ask } return &b_body$handle0$return
+      let d.12: obj = con S #0(d.9, t.11, f.4, f.5, f.6, f.7, f.8)
+      return d.12
+    }
+    internal yields uniform from 2 fn b_body$handle0(s.0: obj, x.1: int, p.2: unit) -> tobj {
+      unpack s.0 S #0(f.3: tobj, f.4: tobj, f.5: obj, f.6: int, f.7: int, f.8: int, f.9: int)
+      let d.10: tobj = con Prelude.List #1(x.1, f.4)
+      return d.10
+    }
+    fn b_clause(s.0: obj, x.1: int) -> obj {
+      unpack s.0 S #0(f.2: tobj, f.3: tobj, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
+      let d.9: tobj = con Prelude.List #1(x.1, f.2)
+      let c.10: tobj = closure b_clause$handle0$ask(s.0, x.1)
+      let t.11: tobj = handle Ask((), &b_clause$handle0) { ask: c.10 } return &b_clause$handle0$return
+      let d.12: obj = con S #0(d.9, t.11, f.4, f.5, f.6, f.7, f.8)
+      return d.12
+    }
+    internal uniform from 2 fn b_clause$handle0$ask(s.0: obj, x.1: int, p.2: unit, k.3: tobj lin, p.4: unit) -> tobj {
+      unpack s.0 S #0(f.5: tobj, f.6: tobj, f.7: obj, f.8: int, f.9: int, f.10: int, f.11: int)
+      let d.12: tobj = con Prelude.List #1(x.1, f.6)
+      let t.13: tobj = resume k.3(d.12, ())
+      return t.13
+    }
+    fn b_return(s.0: obj, x.1: int) -> obj {
+      unpack s.0 S #0(f.2: tobj, f.3: tobj, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
+      let d.9: tobj = con Prelude.List #1(x.1, f.2)
+      let c.10: tobj = closure b_return$handle0$return(s.0, x.1)
+      let t.11: tobj = handle Ask((), &b_return$handle0) { ask: &b_return$handle0$ask } return c.10
+      let d.12: obj = con S #0(d.9, t.11, f.4, f.5, f.6, f.7, f.8)
+      return d.12
+    }
+    internal uniform from 2 fn b_return$handle0$return(s.0: obj, x.1: int, v.2: tobj, p.3: unit) -> tobj {
+      unpack s.0 S #0(f.4: tobj, f.5: tobj, f.6: obj, f.7: int, f.8: int, f.9: int, f.10: int)
+      let d.11: tobj = con Prelude.List #1(x.1, f.5)
+      return d.11
+    }
+    fn b_var(s.0: obj, x.1: int) -> obj {
+      unpack s.0 S #0(f.2: tobj, f.3: tobj, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
+      let d.9: tobj = con Prelude.List #1(x.1, f.2)
+      let c.10: tobj = closure b_var$var0(s.0)
+      let t.11: tobj = handle var$0$v(x.1, c.10) { get: &b_var$var0$get, set: &b_var$var0$set } return &b_var$var0$return
+      let d.12: obj = con S #0(d.9, t.11, f.4, f.5, f.6, f.7, f.8)
+      return d.12
+    }
+    internal yields uniform from 1 fn b_var$var0(s.0: obj, p.1: unit) -> tobj {
+      let t.2: int = perform var$0$v.get(())
+      unpack s.0 S #0(f.3: tobj, f.4: tobj, f.5: obj, f.6: int, f.7: int, f.8: int, f.9: int)
+      let d.10: tobj = con Prelude.List #1(t.2, f.4)
+      return d.10
+    }
+    "
+    );
+}
+
+#[test]
+fn an_update_of_the_same_path_inside_a_split_update_is_not_split_again() {
+    // 内側の更新の読みは外側の`unpack`の変数になり、内側の`unpack`は内側のフィールドの式の後に元の値から取り出す
+    let text = format!(
+        "{SPLIT_S}f : S -> Int -> <Panic> S\nf s x = {{ s | items = x :: s.items, n = ({{ s | log = 0 :: s.log }}).n }}{SPLIT_MAIN}"
+    );
+    insta::assert_snapshot!(function(&core_text(&text, Pass::Translate), "f"), @"
+    fn f(s.0: obj, x.1: int) -> obj {
+      unpack s.0 S #0(f.2: tobj, f.3: tobj, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
+      let d.9: tobj = con Prelude.List #1(x.1, f.2)
+      let d.10: tobj = con Prelude.List #1(0, f.3)
+      unpack s.0 S #0(f.11: tobj, f.12: tobj, f.13: obj, f.14: int, f.15: int, f.16: int, f.17: int)
+      let d.18: obj = con S #0(f.11, d.10, f.13, f.14, f.15, f.16, f.17)
+      unpack d.18 S #0(f.19: tobj, f.20: tobj, f.21: obj, f.22: int, f.23: int, f.24: int, f.25: int)
+      let d.26: obj = con S #0(d.9, f.3, f.4, f.22, f.6, f.7, f.8)
+      return d.26
+    }
+    ");
+}
+
+#[test]
+fn a_field_read_in_a_split_update_has_its_instantiated_repr() {
+    // 上書きする`item`は配置では`tobj`だが、分けた後に読むので`G Int`で具体化した`int`で受ける
+    let text = "data G a = | G { item : a, rest : List a, k1 : Int, k2 : Int, k3 : Int, k4 : Int, k5 : Int }\n\nswap : G Int -> <Panic> G Int\nswap g = { g | rest = [], item = match g.rest with\n                                   | x :: _ -> x\n                                   | [] -> g.item }\n\nmain : Unit -> <IO, Panic> Unit\nmain () = drop (swap (G { item = 7, rest = [8], k1 = 0, k2 = 0, k3 = 0, k4 = 0, k5 = 0 }))";
+    insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "swap"), @"
+    fn swap(g.0: obj) -> obj {
+      unpack g.0 G #0(f.1: int, f.2: tobj, f.3: int, f.4: int, f.5: int, f.6: int, f.7: int)
+      switch f.2 Prelude.List { #0 -> b1, #1(x.8: int, x.9: tobj) -> b2 }
+    b1:
+      jump b3(f.1)
+    b2:
+      jump b3(x.8)
+    b3(t.10: int):
+      let d.11: obj = con G #0(t.10, #0, f.3, f.4, f.5, f.6, f.7)
+      return d.11
+    }
+    ");
+}
+
 #[test]
 fn a_parameter_and_a_result_of_file_type_are_lin() {
     let text = "import FileIn\nclose_it : FileIn.FileIn -> <IO> Unit\nclose_it f = FileIn.close f\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let f = FileIn.open \"a.txt\"\n  close_it f";

@@ -121,6 +121,32 @@ main () =
 }
 
 #[test]
+fn a_split_unpack_has_the_position_of_the_update() {
+    // 分けた`unpack`はフィールドの式の間に置くが、更新が自分のために作る文なので更新の式の位置を持つ
+    let text = "\
+data S = | S { items : List Int, log : List Int, name : String, n : Int, a : Int, b : Int, c : Int }
+
+f : S -> Int -> <Panic> S
+f s x =
+  { s | n = s.n + 1,
+        items = x :: s.items }
+
+main : Unit -> <IO, Panic> Unit
+main () = drop (f (S { items = [], log = [], name = \"x\", n = 0, a = 0, b = 0, c = 0 }) 1)";
+    insta::assert_snapshot!(function(&core_text_with_origins(text), "f"), @r#"
+    fn f(s.0: obj, x.1: int) -> obj {
+      scope s0: function "f" @"test.em":4:3..6:31
+      unpack s.0 S #0(f.2: tobj, f.3: tobj, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int) @"test.em":5:13
+      let t.9: int = extern "Prelude.Num Int.+"(f.5, 1) @"test.em":5:17
+      unpack s.0 S #0(f.10: tobj, f.11: tobj, f.12: obj, f.13: int, f.14: int, f.15: int, f.16: int) @"test.em":5:3
+      let d.17: tobj = con Prelude.List #1(x.1, f.10) @"test.em":6:17
+      let d.18: obj = con S #0(d.17, f.11, f.12, t.9, f.14, f.15, f.16) @"test.em":5:3
+      return d.18 @"test.em":5:3
+    }
+    "#);
+}
+
+#[test]
 fn generated_functions_are_unplaced() {
     let text = "\
 data Color =

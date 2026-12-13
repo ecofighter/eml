@@ -742,7 +742,7 @@ reuseのパスは、Perceusが手放す箱をtokenにし、同じ物理的な語
 
 #### reuse の元
 
-- 元は、Perceus の `release x L #t(..)` と、構築子がその道で分かっている x の `decref x` である。レコードの更新では、フィールドがみな借りたまま読まれるので、Perceus は `release` でなく `decref` を出す。`decref x` は、`release x L #t(_, .., _)` に書き換えてから token を定義する
+- 元は、Perceusの`release x L #t(..)`と、構築子がその道で分かっているxの`decref x`である。分けないレコードの更新では、フィールドがみな借りたまま読まれるので、Perceusは`release`でなく`decref`を出す。分ける更新 ([Core IR](core-ir.md)の「変換の規則」) で、ほかに古い値を使う所がなければ、Perceusはフィールドを所有にする必要がある最初の文の前に`release`を出し、tokenはそこで定義される。ほかに使う所があれば、分けない更新と同じく、消費するフィールドを`dup`する。`decref x`は、`release x L #t(_, .., _)`に書き換えてからtokenを定義する
 - 構築子が分かるのは、x を scrutinee とするタグの `switch` の case の行き先と、`unpack x` と構造体の `unbox` の箱 x の後である。合流するブロックへは、入るすべての道で分かっている構築子だけを渡す
 - x の Repr は `obj` か `tobj` で、構築子はフィールドを持つ。フィールドのない構築子の値は、箱でなく即値である
 - 組にする語の数は、構築子の`Shape::reuse_words` (走査する語と生の語の数の和) である ([オブジェクトモデル](object-model.md) の「ペイロード」)。走査する語が`Shape::REUSE_SCANNED_LIMIT` (255) 個以上の構築子は、元にも`con`の相手にもならない。`eml_heap`がそうした物体に数の語を付けることがあり、上限は`eml_lir`の方針である ([オブジェクトモデル](object-model.md) の「ペイロード」)

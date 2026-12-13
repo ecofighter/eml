@@ -1,0 +1,18 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/records/update_split.em
+---
+--- stdout ---
+a! [1, 0] 1 t
+aa [2, 0] 1 t
+x [3, 0] 1 t
+a!! [1, 1, 0] 3 t
+a [4, 0] 1 t
+a [5, 0] 1 t
+a [6, 0] 2 t
+a [0] 0 t
+[7, 8]
+["p", "q"]
+7
+--- stderr ---

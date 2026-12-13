@@ -85,7 +85,7 @@
 
 `crates/eml_cli/tests/bench.rs`は、プログラムごとに1つのテストで、検査モードのネイティブのコードで走らせ、出力を確かめ、`RunStats`の全項目 ([スケジューラ](../spec/scheduler.md)の「`RunStats`」) をインラインスナップショットで固定する。`every_program_in_bench_has_a_test`は、`bench/`のファイルの一覧とテストのプログラムの一覧が一致することを確かめる。回数は機械の速さに左右されないので、ふだんの実行で流す。
 
-`script_logstat`、`script_logstat_whole`、`script_grep_numbered`は、スクリプト`logstat` (`-n 3`と`--whole -n 3`) と`grep` (`-n エラー`) を、`gen.py log 1000`の出力そのものである`bench/scripts/access-1000k.log`を入力にして検査モードで走らせる。どのテストも`RunStats`の全項目を固定する。`bench/scripts.sh`は入力を`gen.py`で作り直し、チェックインしたファイルと違えば止まる。
+`script_logstat`、`script_logstat_whole`、`script_grep_numbered`は、スクリプト`logstat` (`-n 3`と`--whole -n 3`) と`grep` (`-n エラー`) を、`gen.py log 1000`の出力そのものである`bench/scripts/access-1000k.log`を入力にして検査モードで走らせる。どのテストも`RunStats`の全項目を固定する。`script_logstat`と`script_logstat_whole`は、1行あたりの確保の数と`rc_increments`の上限も確かめる。1行あたりの値を小数1桁に丸めて、確保は17.0以下、`rc_increments`は1.0以下である。`bench/scripts.sh`は入力を`gen.py`で作り直し、チェックインしたファイルと違えば止まる。
 
 `par_tree`のテストは、逐次の方針で回数を固定し、seed 1と2026の方針でもスケジュールによらない欄が同じであることを確かめる ([テスト戦略](testing.md)の「workerとseed」)。
 

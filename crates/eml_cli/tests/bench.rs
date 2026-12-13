@@ -362,13 +362,186 @@ fn records_shared() {
         yield_frames: 0,
         unwound_frames: 0,
         string_bytes_copied: 11,
-        rc_increments: 200000,
-        rc_decrements: 400006,
+        rc_increments: 199999,
+        rc_decrements: 400005,
         boxes: 100005,
         unboxes: 100000,
         allocations: 200007,
         reuses: 100001,
         peak_objects: 100008,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    ");
+}
+
+/// 一意なレコードを1000回更新する。上書きするリストのフィールドを読む更新は古い値を分けるので、フィールドは`dup`されずに
+/// 移り、箱は毎回使い回される (docs/spec/core-ir.mdの「変換の規則」)。
+#[test]
+fn update_moves_a_field() {
+    insta::assert_debug_snapshot!(ui_stats("reuse/update_moves_a_field.em", "1000 base\n"), @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 9,
+        rc_increments: 0,
+        rc_decrements: 1005,
+        boxes: 1002,
+        unboxes: 0,
+        allocations: 1006,
+        reuses: 1000,
+        peak_objects: 1003,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    ");
+}
+
+/// 同じ道の入れ子の更新で、外側と内側の箱をどちらも分ける。1000回の更新で、どちらの箱も使い回す
+/// (docs/spec/core-ir.mdの「変換の規則」)。
+#[test]
+fn update_moves_nested_fields() {
+    insta::assert_debug_snapshot!(
+        ui_stats("reuse/update_moves_nested_fields.em", "1000 1000\n"),
+        @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 13,
+        rc_increments: 0,
+        rc_decrements: 1006,
+        boxes: 1000,
+        unboxes: 0,
+        allocations: 1007,
+        reuses: 2000,
+        peak_objects: 1005,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    "
+    );
+}
+
+/// 分けた後のフィールドの式が分岐すると、tokenは合流で消え、`con`は毎回確保する。分けることの引き換えである
+/// (docs/spec/core-ir.mdの「変換の規則」)。
+#[test]
+fn update_split_before_a_branch() {
+    insta::assert_debug_snapshot!(
+        ui_stats("reuse/update_split_before_a_branch.em", "3 bb\n"),
+        @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 4,
+        rc_increments: 0,
+        rc_decrements: 1002,
+        boxes: 0,
+        unboxes: 0,
+        allocations: 1003,
+        reuses: 0,
+        peak_objects: 3,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    "
+    );
+}
+
+/// 分岐する式を読む式より前に書くと、分けるのは合流の後なので、箱は毎回使い回される。前のテストと合わせて、分ける
+/// 位置の両側を固定する (docs/spec/core-ir.mdの「変換の規則」)。
+#[test]
+fn update_branch_before_the_read() {
+    let stats = ui_stats("reuse/update_branch_before_the_read.em", "36 1 base\n");
+    insta::assert_debug_snapshot!(stats, @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 10,
+        rc_increments: 0,
+        rc_decrements: 1004,
+        boxes: 1000,
+        unboxes: 1,
+        allocations: 1005,
+        reuses: 1000,
+        peak_objects: 1004,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    ");
+    assert!(stats.reuses >= 1000, "{stats:?}");
+    assert_eq!(stats.rc_increments, 0, "{stats:?}");
+}
+
+/// 分ける位置から後のフィールドの式に、分けない同じ道の更新がある。その`unpack`が古い値を使うので、古い値はそこまで
+/// 要り、それより前で消費する`items`は一意な値でも毎回`dup`される (docs/spec/core-ir.mdの「変換の規則」)。
+#[test]
+fn update_with_a_same_path_update_after_the_split_dups() {
+    let text = "data S = | S { items : List Int, log : List Int, name : String, n : Int, a : Int, b : Int, c : Int }\n\nf : S -> Int -> <Panic> S\nf s x = { s | items = x :: s.items, n = ({ s | log = 0 :: s.log }).n }\n\ngo : Int -> S -> <Panic> S\ngo k s = if k == 0 then s else go (k - 1) (f s k)\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let s = go 1000 (S { items = [], log = [], name = \"x\", n = 0, a = 0, b = 0, c = 0 })\n  println \"\\{s.n} \\{s.name}\"";
+    let (out, result) = run_stats_on(text, capture());
+    assert_eq!(out, "0 x\n", "{result:?}");
+    let stats = result.unwrap_or_else(|error| panic!("{error}"));
+    insta::assert_debug_snapshot!(stats, @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 3,
+        rc_increments: 999,
+        rc_decrements: 2001,
+        boxes: 1000,
+        unboxes: 0,
+        allocations: 1003,
+        reuses: 1000,
+        peak_objects: 1003,
         tasks: 0,
         parks: 0,
         dropped_failures: 0,
@@ -1168,19 +1341,20 @@ duration avg 998 max 2000\n";
 
 #[test]
 fn script_logstat() {
-    insta::assert_debug_snapshot!(script_stats("logstat", &["-n", "3"], LOGSTAT), @"
+    let stats = script_stats("logstat", &["-n", "3"], LOGSTAT);
+    insta::assert_debug_snapshot!(stats, @"
     RunStats {
         evidence_steps: 0,
         yields: 0,
         yield_frames: 0,
         unwound_frames: 0,
         string_bytes_copied: 2953715,
-        rc_increments: 504582,
-        rc_decrements: 1015094,
+        rc_increments: 402,
+        rc_decrements: 337632,
         boxes: 79359,
         unboxes: 139084,
-        allocations: 510513,
-        reuses: 122351,
+        allocations: 337231,
+        reuses: 295633,
         peak_objects: 1010,
         tasks: 0,
         parks: 0,
@@ -1194,24 +1368,28 @@ fn script_logstat() {
         completions: 0,
     }
     ");
+    // 1行あたりの値を小数1桁に丸めて比べる上限 (docs/implementation/benchmarks.mdの「回数のテスト」)
+    assert!(20 * stats.allocations < 341 * LOG_LINES, "{stats:?}");
+    assert!(20 * stats.rc_increments < 21 * LOG_LINES, "{stats:?}");
 }
 
 #[test]
 fn script_logstat_whole() {
-    insta::assert_debug_snapshot!(script_stats("logstat", &["--whole", "-n", "3"], LOGSTAT), @"
+    let stats = script_stats("logstat", &["--whole", "-n", "3"], LOGSTAT);
+    insta::assert_debug_snapshot!(stats, @"
     RunStats {
         evidence_steps: 0,
         yields: 0,
         yield_frames: 0,
         unwound_frames: 0,
         string_bytes_copied: 2953722,
-        rc_increments: 504582,
-        rc_decrements: 995310,
+        rc_increments: 402,
+        rc_decrements: 317848,
         boxes: 79359,
         unboxes: 139084,
-        allocations: 490729,
-        reuses: 142137,
-        peak_objects: 39998,
+        allocations: 317447,
+        reuses: 315419,
+        peak_objects: 39995,
         tasks: 0,
         parks: 0,
         dropped_failures: 0,
@@ -1224,6 +1402,9 @@ fn script_logstat_whole() {
         completions: 0,
     }
     ");
+    // 1行あたりの値を小数1桁に丸めて比べる上限 (docs/implementation/benchmarks.mdの「回数のテスト」)
+    assert!(20 * stats.allocations < 341 * LOG_LINES, "{stats:?}");
+    assert!(20 * stats.rc_increments < 21 * LOG_LINES, "{stats:?}");
 }
 
 #[test]
@@ -2078,7 +2259,7 @@ fn unwind_points() {
     words_loop: 11
     scripts/wc: 56
     scripts/grep: 61
-    scripts/logstat: 119
+    scripts/logstat: 125
     scripts/csv2jsonl: 174
     scripts/deploy: 136
     ");
