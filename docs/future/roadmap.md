@@ -696,9 +696,9 @@ emlのコンパイラをemlで書き、そのコンパイラで自分自身を�
 - emlのバイナリキャッシュを公開すること
   - 後に回した理由: emlは、Qtを入れないリリースのアーカイブ ([配布とGUIの前提](../implementation/distribution.md)の「リリース」) と`nix build`で配る。closureを公開するキャッシュはQtを配る者になる ([配布とGUIの前提](../implementation/distribution.md)の「Qtを配る規則」)。
   - 見直す条件: キャッシュを公開するとき。
-- リリースのジョブ`publish`を試しで動かすこと: 試しは`publish`を飛ばすので、アーカイブの取得、`SHA256SUMS`の作成、来歴の証明、`gh release create`は、最初の`v*`のtagのpushで初めて動く ([配布とGUIの前提](../implementation/distribution.md)の「リリース」)
+- リリースのジョブ`publish`のreleaseにしかない段を試しで動かすこと: アーカイブの取得、`SHA256SUMS`の作成、来歴の証明、`gh release create`はnightlyで毎日動くが、tagと版の照合と`--draft --verify-tag`は、最初の`v*`のtagのpushで初めて動く ([配布とGUIの前提](../implementation/distribution.md)の「リリース」)
   - 後に回した理由: 落ちてもtagの実行が1回落ちるだけで、リリースは下書きであり、数の検査が誤った並びを止める。
-  - 見直す条件: 最初の`v*`のtagをpushするとき。そこで`publish`が落ちたら、`gh release create`と来歴の証明を除く段を、試しでも流す。
+  - 見直す条件: 最初の`v*`のtagをpushするとき。
 - Windowsの`eml.exe`への署名: リリースの`eml.exe`には署名しない
   - 後に回した理由: Windowsのコードの署名の証明書がない。署名しなくても`eml.exe`は動く。
   - 見直す条件: Windowsの配布物を広く配るとき。

@@ -77,7 +77,7 @@ emlはMicrosoftのファイルを何も配らない。bootstrapのDLLも、`.win
 - `com.apple.security.cs.allow-unsigned-executable-memory`: `cranelift-jit`は`MAP_JIT`を使わずにコードを置くので、署名のないコードを置くメモリを許す ([ネイティブの実行系](../spec/native.md)の「橋渡しの関数」)
 - `com.apple.security.cs.disable-library-validation`: `link`の項目が開くライブラリは、ほかの署名者のものでもよい
 
-署名は`release.yml`の1つの段で行い、変わるのは署名の識別だけである。コマンドは`codesign --force --options runtime --entitlements nix/eml.entitlements -s "$IDENTITY" bin/eml`である。リポジトリに証明書がないときと、pull requestで流れるときは、識別は`-` (ad hoc) になる。pull requestにはsecretsを渡さないので、pull requestの試しはsecretsを使わない。tagのpushか手動の起動で、secretの`MACOS_CERTIFICATE_P12`があれば、`MACOS_CERTIFICATE_PASSWORD`、`MACOS_SIGNING_IDENTITY`と合わせてDeveloper IDの証明書を使い、`--timestamp`を足して署名する。続けて、バイナリのzipを`xcrun notarytool submit --wait`で公証 (notarization) に出す。公証に使う鍵は`MACOS_NOTARY_KEY`、`MACOS_NOTARY_KEY_ID`、`MACOS_NOTARY_ISSUER`である。結果が`Accepted`でなければ段は落ちる。`nix/dist-check.sh`は署名の後に流す (下の「リリース」)。署名の段が落ちても、次の段が一時の鍵束を消し、鍵束の検索の一覧を元に戻す。
+署名は`release.yml`の1つの段で行い、変わるのは署名の識別だけである。コマンドは`codesign --force --options runtime --entitlements nix/eml.entitlements -s "$IDENTITY" bin/eml`である。リポジトリに証明書がないときと、pull requestで流れるときは、識別は`-` (ad hoc) になる。pull requestにはsecretsを渡さないので、pull requestの試しはsecretsを使わない。tagのpush、毎日の起動、手動の起動で、secretの`MACOS_CERTIFICATE_P12`があれば、`MACOS_CERTIFICATE_PASSWORD`、`MACOS_SIGNING_IDENTITY`と合わせてDeveloper IDの証明書を使い、`--timestamp`を足して署名する。続けて、バイナリのzipを`xcrun notarytool submit --wait`で公証 (notarization) に出す。公証に使う鍵は`MACOS_NOTARY_KEY`、`MACOS_NOTARY_KEY_ID`、`MACOS_NOTARY_ISSUER`である。結果が`Accepted`でなければ段は落ちる。`nix/dist-check.sh`は署名の後に流す (下の「リリース」)。署名の段が落ちても、次の段が一時の鍵束を消し、鍵束の検索の一覧を元に戻す。
 
 ad hocの署名では、hardened runtimeは強制されない。ad hocで`--options runtime`を付けた`eml`は、entitlementsがあってもなくてもhello worldと`tests/ui/run/ffi/libm_sqrt.em`を動かした。そのため、2つのentitlementで足りるかは、Developer IDの署名の下ではまだ確かめていない。証明書を置いた後の最初の手動の起動 (`workflow_dispatch`) で、公証の後の`dist-check.sh`が確かめる。
 
@@ -146,9 +146,13 @@ Nixで組んだ`eml`は、`PATH`にある`cc`でリンクする。NixOSでは、
 
 ## リリース
 
-`.github/workflows/release.yml`が、4つのtargetのリリースのアーカイブを組む。GitHubのリリースを作るのは`v*`のtagのpushだけで、リリースは下書きにする。公開するのは人である。手動の起動 (`workflow_dispatch`) と、ワークフロー、`nix/dist.sh`、`nix/runtime.sh`、`nix/dist-check.sh`、`nix/eml.entitlements`、`nix/variants.sh`、`.cargo/rtlib.toml`、`licenses/runtime/`の下、`rust-toolchain.toml`のどれかを変えるpull requestは試し (dry run) で、4つのアーカイブをworkflowのartifactに残すだけである。tagを選んだ手動の起動も試しになる。
+`.github/workflows/release.yml`が、4つのtargetのリリースのアーカイブを組む。起動には次の3つの種類があり、最初のジョブ`plan`がどれに当たるかを決める。
 
-版は、tagのpushではtagから`v`を外したものである。これがルートの`Cargo.toml`の`workspace.package.version`と違えば、ジョブは落ちる。ほかの起動では、`{workspace.package.version}-dev.{commitのSHAの先頭7桁}`になる。pull requestでは、マージのcommitでなくブランチの先頭を組み、そのSHAを使う。アーカイブの名前のSHAが、組んだソースを指すようにするためである。
+- release: `v*`のtagのpush。GitHubのリリースを下書きで作る。公開するのは人である
+- nightly: 毎日の起動 (UTCの18時、日本時間の3時) と、入力`nightly`を選んだmainでの手動の起動。mainの先頭で、tag `nightly`のprereleaseを作り直す。毎日の起動は、tag `nightly`がすでにmainの先頭を指していれば何も組まない。手動の起動は、指していても作り直す。main以外で`nightly`を選ぶと、`plan`が落ちる
+- 試し (dry run): ほかの手動の起動 (`workflow_dispatch`) と、ワークフロー、`nix/dist.sh`、`nix/runtime.sh`、`nix/dist-check.sh`、`nix/eml.entitlements`、`nix/variants.sh`、`.cargo/rtlib.toml`、`licenses/runtime/`の下、`rust-toolchain.toml`のどれかを変えるpull request。4つのアーカイブをworkflowのartifactに残すだけである。tagを選んだ手動の起動も試しになる
+
+版は、releaseではtagから`v`を外したものである。これがルートの`Cargo.toml`の`workspace.package.version`と違えば、ジョブは落ちる。nightlyでは`{workspace.package.version}-nightly.{UTCの日付YYYYMMDD}.{commitのSHAの先頭7桁}`、試しでは`{workspace.package.version}-dev.{commitのSHAの先頭7桁}`になる。日付は`plan`が1回だけ取るので、4つのアーカイブの名前はそろう。pull requestでは、マージのcommitでなくブランチの先頭を組み、そのSHAを使う。アーカイブの名前のSHAが、組んだソースを指すようにするためである。
 
 | target | runner | 組む場所 | `eml`のfeature |
 |---|---|---|---|
@@ -170,9 +174,9 @@ Linuxの`eml`に`gui-native`を足さない理由は、上の「動かすのに�
 4. LinuxとmacOSでは`eml-{版}-{target}.tar.xz`に、Windowsでは`eml-{版}-{target}.zip`にまとめる。どのアーカイブも、根に`eml-{版}-{target}/`のディレクトリを1つ持つ
 5. アーカイブをworkflowのartifactにアップロードする。artifactの名前は、アーカイブのファイルの名前である
 
-ジョブ`publish`は、`v*`のtagのpushでだけ流れ、チェックアウトしない。4つのアーカイブを取ってきて`SHA256SUMS`を作り、`actions/attest-build-provenance`でアーカイブのビルドの来歴を証明する。最後に`gh release create --draft --verify-tag`で、アーカイブと`SHA256SUMS`を持つ下書きのリリースを作る。書き込みの権限を持つのは、このジョブだけである。
+ジョブ`publish`は、releaseとnightlyで流れ、チェックアウトしない。4つのアーカイブを取ってきて`SHA256SUMS`を作り、`actions/attest-build-provenance`でアーカイブのビルドの来歴を証明する。releaseでは、最後に`gh release create --draft --verify-tag`で、アーカイブと`SHA256SUMS`を持つ下書きのリリースを作る。nightlyでは、前のリリース`nightly`とそのtagを消してから、`gh release create nightly --target {SHA} --prerelease --latest=false`で、mainの先頭を指すprereleaseを作る。nightlyのリリースはいつも1つだけで、latestにはならない。書き込みの権限を持つのは、このジョブだけである。
 
-試しでは`publish`は流れない。そのため、アーカイブの取得、`SHA256SUMS`の作成、来歴の証明、`gh release create`は、最初の`v*`のtagのpushで初めて動く。取ってきたファイルがアーカイブの名前で4つ並ばなければ、数の検査が落ち、リリースは作られない。リリースは下書きなので、失敗してもtagの実行が1回落ちるだけで、壊れたリリースは公開されない。
+試しでは`publish`は流れない。アーカイブの取得、`SHA256SUMS`の作成、来歴の証明、`gh release create`はnightlyで動く。releaseにしかないのは、tagと版の照合と`--draft --verify-tag`で、これらは最初の`v*`のtagのpushで初めて動く。取ってきたファイルがアーカイブの名前で4つ並ばなければ、数の検査が落ち、リリースは作られない。releaseは下書きなので、失敗してもtagの実行が1回落ちるだけで、壊れたリリースは公開されない。nightlyでは、組むか確かめるかで落ちれば`publish`は流れず、前のnightlyが残る。前のnightlyを消した後で作るのに失敗すると、nightlyのない時間ができる。次の毎日の起動はtagがないので組み直す。
 
 アーカイブには、Qt、Microsoftのファイル、リンカを入れない。利用者が用意するものは、上の「動かすのに要るもの」にある。アクションはcommitのSHAで、コンテナのimageはdigestで、runnerのimageは名前で固定する。Linuxのコンテナに入れるrustup-initは、`release.yml`の`RUSTUP_VERSION`の版のものを取り、targetごとのSHA-256で確かめる。toolchainは`rust-toolchain.toml`の版で固定し、入れた`rustc`の版がそれと合うことを確かめる。toolchainのファイルそのものはハッシュで固定しない。
 
