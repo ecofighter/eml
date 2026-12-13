@@ -447,7 +447,7 @@ fn a_function_with_constants_has_the_same_code_in_two_programs() {
 #[test]
 fn two_adjacent_keys_take_each_edge() {
     // 隣り合う2つの鍵の`switch`は2回の比較と分岐になる。負の鍵と`i64`の端の鍵でも、各caseと`default`に行く
-    // (docs/spec/native.md の「関数の形」)
+    // (docs/spec/native.mdの「関数の形」)
     let text = "\
 layout C { A, B, D }
 fn low(n.0: int) -> int {

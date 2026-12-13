@@ -514,7 +514,7 @@ impl<M: Module> FnLower<'_, '_, M> {
                     && key(c0.pattern).abs_diff(key(c1.pattern)) == 1
                 {
                     // 隣り合う2つの鍵は`Switch`だと`br_table`になる。2回の比較と分岐の方が短い
-                    // (docs/spec/native.md の「関数の形」)。定数は値の型で作り、タグの鍵は16ビットに収まる
+                    // (docs/spec/native.mdの「関数の形」)。定数は値の型で作り、タグの鍵は16ビットに収まる
                     let next = self.b.create_block();
                     let (k0, k1) = (key(c0.pattern), key(c1.pattern));
                     let h0 = self.b.ins().icmp_imm_s(IntCC::Equal, value, k0);

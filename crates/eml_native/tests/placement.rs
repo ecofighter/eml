@@ -374,7 +374,8 @@ fn every_inline_access_has_its_audit() {
 
 /// `mem.rs`と`lower/`の`MemFlagsData`は、`MemFlagsData::trusted()`か、`bitcast`の`MemFlagsData::new()`だけである。
 /// `readonly`や`can_move`の付いたロードは、Craneliftが見張りより前へ動かせるので、見張りの外れた添字で読み書きしうる
-/// (docs/implementation/architecture.mdの「`eml_native`の内部」)。
+/// (docs/implementation/architecture.mdの「`eml_native`の内部」)。綴りを数える見張りで、別名を通した印は見つけない。
+/// 振る舞いは、写されていない番地を読むテスト (`eml_jit`の`tests/guarded.rs`) が確かめる。
 #[test]
 fn mem_flags_are_trusted() {
     let sources = native();
