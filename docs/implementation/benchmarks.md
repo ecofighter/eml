@@ -85,7 +85,7 @@
 
 `crates/eml_cli/tests/bench.rs`は、プログラムごとに1つのテストで、検査モードのネイティブのコードで走らせ、出力を確かめ、`RunStats`の全項目 ([スケジューラ](../spec/scheduler.md)の「`RunStats`」) をインラインスナップショットで固定する。`every_program_in_bench_has_a_test`は、`bench/`のファイルの一覧とテストのプログラムの一覧が一致することを確かめる。回数は機械の速さに左右されないので、ふだんの実行で流す。
 
-`script_logstat`、`script_logstat_whole`、`script_grep_numbered`は、スクリプト`logstat` (`-n 3`と`--whole -n 3`) と`grep` (`-n エラー`) を、`gen.py log 1000`の出力そのものである`bench/scripts/access-1000k.log`を入力にして検査モードで走らせる。どのテストも`RunStats`の全項目を固定する。`script_logstat`と`script_logstat_whole`は1行あたりの確保の数と`rc_increments`の上限も確かめ、`script_logstat`は写したバイトの数の上限も確かめる。`script_grep_numbered`は1行あたりの確保の数と写したバイトの数の上限を確かめる。上限は、1行あたりの値か入力のバイトの数に対する比を小数1桁に丸めて比べる。`logstat`では確保が17.0以下、`rc_increments`が1.0以下、写したバイトの数が入力の2.0倍以下で、`grep`では確保が2.0以下、写したバイトの数が入力の1.1倍以下である。`bench/scripts.sh`は入力を`gen.py`で作り直し、チェックインしたファイルと違えば止まる。
+`script_logstat`、`script_logstat_whole`、`script_grep_numbered`は、スクリプト`logstat` (`-n 3`と`--whole -n 3`) と`grep` (`-n エラー`) を、`gen.py log 1000`の出力そのものである`bench/scripts/access-1000k.log`を入力にして検査モードで走らせる。どのテストも`RunStats`の全項目を固定する。`script_logstat`と`script_logstat_whole`は1行あたりの確保の数と`rc_increments`の上限も確かめ、`script_logstat`は写したバイトの数の上限も確かめる。`script_grep_numbered`は1行あたりの確保の数と写したバイトの数の上限を確かめる。上限は、1行あたりの値か入力のバイトの数に対する比を小数1桁に丸めて比べる。`logstat`では確保が17.0以下、`rc_increments`が1.0以下、写したバイトの数が入力の2.0倍以下で、`grep`では確保が2.0以下、写したバイトの数が入力の1.1倍以下である。`bench/scripts.sh`は入力を`gen.py`で作り直し、チェックインしたファイルと違えば止まる。基準はチェックインしたファイルである。
 
 `reading_a_line_copies_it_once`は、`read_line`で読んだ行を読みそのもののほかに写さないことと、`lines`で分けた行を`read_all`の読みのほかに`slice`で1回だけ写すことを固定する。
 

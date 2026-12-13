@@ -14,7 +14,7 @@ fn a_cons_list_is_freed_by_one_decref<M: Mode>() {
     assert_eq!(mortal(&mut heap), 0);
 }
 
-/// 走査する語のない物体は作業リストを通らずに空く。`String`、`Bytes`、`Raw`、`Float`、`BigInt`の箱と、走査する語のない
+/// 走査する語のない根は作業リストを通らずに空く。`String`、`Bytes`、`Raw`、`Float`、`BigInt`の箱と、走査する語のない
 /// `Data`を1つずつ確かめる。`Foreign`はMiriで走る`trusted`のテストが確かめる。
 fn scanless_roots_are_freed_at_once<M: Mode>() {
     let mut heap = Heap::<M>::new();

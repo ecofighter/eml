@@ -355,7 +355,10 @@ fn ep_float() {
 
 #[test]
 fn records_shared() {
-    insta::assert_debug_snapshot!(stats("records_shared", "10000300000\n"), @"
+    let stats = stats("records_shared", "10000300000\n");
+    // 共有された土台の更新を分けても、`rc_increments`は増えない
+    assert!(stats.rc_increments <= 200_000, "{}", stats.rc_increments);
+    insta::assert_debug_snapshot!(stats, @"
     RunStats {
         evidence_steps: 0,
         yields: 0,

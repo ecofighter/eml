@@ -18,7 +18,7 @@ fn using_a_freed_object_is_an_error() {
     }
 }
 
-/// 作業リストを通らずに空いた物体も、ほかの物体と同じく隔離されて使えなくなる。
+/// 作業リストを通らずに空いた根も、ほかの物体と同じく隔離されて使えなくなる。
 #[test]
 fn a_freed_scanless_object_is_quarantined() {
     let mut heap = H::new();

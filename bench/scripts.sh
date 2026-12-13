@@ -45,14 +45,14 @@ input() {
   echo "$path"
 }
 
-# 回数のテストの入力`bench/scripts/access-1000k.log`は`gen.py log 1000`の出力そのものでなければならない。`gen.py`を
+# 回数のテストの入力`bench/scripts/access-1000k.log`は`gen.py log 1000`の出力そのものでなければならず、基準はチェックインしたファイルである。`gen.py`を
 # 変えて出力が変わったときに、チェックインしたファイルが古いまま残らないよう、前の実行の写しを消してから作り直して比べる
 mkdir -p "$data"
 checked_in="$root/bench/scripts/access-1000k.log"
 rm -f "$data/access-1000k.log"
 regenerated="$(input log 1000)"
 if ! cmp -s "$checked_in" "$regenerated"; then
-  echo "bench/scripts.sh: $checked_in と $regenerated が違う。gen.py log 1000の出力をチェックインし直す" >&2
+  echo "bench/scripts.sh: ${checked_in}と${regenerated}が違う。基準はチェックインしたファイルである。gen.pyを直してこれを再び作れるようにするか、期待値の変更としてファイルを置き換える(LOG_LINES、LOG_BYTESと3つのスナップショットを一緒に変える)" >&2
   exit 1
 fi
 
