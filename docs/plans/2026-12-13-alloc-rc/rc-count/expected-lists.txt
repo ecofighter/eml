@@ -1,0 +1,108 @@
+#### logstat stats
+== generated dup (counted): total 2
+       1  f:main role=Check | Std.Map.to_list@Map.em:226:3 <- report@main.em:91:66 <- main@main.em:123:23
+       1  f:main role=Check | Std.Map.to_list@Map.em:226:3 <- report@main.em:93:66 <- main@main.em:123:23
+== release, shared path: total 200
+     142  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:224:41
+      32  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:223:45
+      26  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:225:46
+== release, all calls: total 200
+     142  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:224:41
+      32  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:223:45
+      26  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:225:46
+== kept-child dup in the shared path (counted): total 399
+     252  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:224:41
+      82  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:223:45
+      65  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:225:46
+#### logstat fast
+== release, shared path: total 200
+     142  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:224:41
+      32  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:223:45
+      26  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:225:46
+== release, all calls: total 200
+     142  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:224:41
+      32  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:223:45
+      26  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:225:46
+== kept-child dup in the shared path (counted): total 399
+     252  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:224:41
+      82  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:223:45
+      65  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:225:46
+#### whole stats
+== generated dup (counted): total 2
+       1  f:main role=Check | Std.Map.to_list@Map.em:226:3 <- report@main.em:93:66 <- main@main.em:123:23
+       1  f:main role=Check | Std.Map.to_list@Map.em:226:3 <- report@main.em:91:66 <- main@main.em:123:23
+== release, shared path: total 200
+     142  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:224:41
+      32  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:223:45
+      26  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:225:46
+== release, all calls: total 200
+     142  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:224:41
+      32  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:223:45
+      26  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:225:46
+== kept-child dup in the shared path (counted): total 399
+     252  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:224:41
+      82  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:223:45
+      65  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:225:46
+#### whole fast
+== release, shared path: total 200
+     142  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:224:41
+      32  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:223:45
+      26  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:225:46
+== release, all calls: total 200
+     142  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:224:41
+      32  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:223:45
+      26  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:225:46
+== kept-child dup in the shared path (counted): total 399
+     252  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:224:41
+      82  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:223:45
+      65  f:Std.Map.to_list@[String, Int]$let$go role=Rc | Std.Map.to_list@Map.em:225:46
+#### grep stats
+== generated dup (counted): total 1
+       1  f:Std.List.fold@[(Bool, Bool), String]{0=main$let$step/2} role=Check | search@main.em:64:5 <- main@main.em:92:15 <- Std.List.fold@List.em:53
+== generated dup of an immortal (not counted): total 1
+       1  f:Prelude.try_io@[Int]$handle0{0=search$lambda1/3} role=Check | stdin_lines@main.em:34:3 <- Std.Yield.fold@Yield.em:17:10 <- Std.Yield.fold@
+#### grep fast
+#### csv stats
+== generated dup (counted): total 77765
+   38882  f:Std.List.map@#697fde7d19bb1702 role=Check | json_line@main.em:129:11 <- json_line@main.em:132:42 <- Std.List.map@List.em:28:26
+   19442  f:rows$let$field@#fb526ad2d9943e53$owned role=Check | rows@main.em:48:9
+   19441  f:convert$handle0$yield@#315c772923134341$owned role=Check | Std.List.zip@List.em:93:3 <- json_line@main.em:132:56 <- convert@main.em:146:37
+== release, shared path: total 194412
+   77764  f:Std.List.nth@[String] role=Rc | Std.List.nth@List.em:84:71
+   38882  f:Std.List.zip@[String, Int]$let$go role=Rc | Std.List.zip@List.em:91:31
+   38882  f:Std.List.nth@[String] role=Rc | Std.List.nth@List.em:84:35
+   38882  f:Std.List.zip@[String, Int]$let$go role=Rc | Std.List.zip@List.em:91:35
+       2  f:Std.List.map@[String, Int]$let$go{0=column_indexes$lambda0/1} role=Rc | Std.List.index_of@List.em:101:3 <- column_indexes@main.em:121:13 <
+== release, all calls: total 194412
+   77764  f:Std.List.nth@[String] role=Rc | Std.List.nth@List.em:84:71
+   38882  f:Std.List.zip@[String, Int]$let$go role=Rc | Std.List.zip@List.em:91:35
+   38882  f:Std.List.zip@[String, Int]$let$go role=Rc | Std.List.zip@List.em:91:31
+   38882  f:Std.List.nth@[String] role=Rc | Std.List.nth@List.em:84:35
+       2  f:Std.List.map@[String, Int]$let$go{0=column_indexes$lambda0/1} role=Rc | Std.List.index_of@List.em:101:3 <- column_indexes@main.em:121:13 <
+== kept-child dup in the shared path (counted): total 194413
+   77764  f:Std.List.nth@[String] role=Rc | Std.List.nth@List.em:84:71
+   58323  f:Std.List.zip@[String, Int]$let$go role=Rc | Std.List.zip@List.em:91:35
+   38882  f:Std.List.nth@[String] role=Rc | Std.List.nth@List.em:84:35
+   19441  f:Std.List.zip@[String, Int]$let$go role=Rc | Std.List.zip@List.em:91:31
+       3  f:Std.List.map@[String, Int]$let$go{0=column_indexes$lambda0/1} role=Rc | Std.List.index_of@List.em:101:3 <- column_indexes@main.em:121:13 <
+== generated dup of an immortal (not counted): total 19441
+   19441  f:Std.String.join$let$join_onto role=Check | Std.String.join@String.em:127:38
+#### csv fast
+== release, shared path: total 194412
+   77764  f:Std.List.nth@[String] role=Rc | Std.List.nth@List.em:84:71
+   38882  f:Std.List.zip@[String, Int]$let$go role=Rc | Std.List.zip@List.em:91:35
+   38882  f:Std.List.zip@[String, Int]$let$go role=Rc | Std.List.zip@List.em:91:31
+   38882  f:Std.List.nth@[String] role=Rc | Std.List.nth@List.em:84:35
+       2  f:Std.List.map@[String, Int]$let$go{0=column_indexes$lambda0/1} role=Rc | Std.List.index_of@List.em:101:3 <- column_indexes@main.em:121:13 <
+== release, all calls: total 194412
+   77764  f:Std.List.nth@[String] role=Rc | Std.List.nth@List.em:84:71
+   38882  f:Std.List.zip@[String, Int]$let$go role=Rc | Std.List.zip@List.em:91:31
+   38882  f:Std.List.nth@[String] role=Rc | Std.List.nth@List.em:84:35
+   38882  f:Std.List.zip@[String, Int]$let$go role=Rc | Std.List.zip@List.em:91:35
+       2  f:Std.List.map@[String, Int]$let$go{0=column_indexes$lambda0/1} role=Rc | Std.List.index_of@List.em:101:3 <- column_indexes@main.em:121:13 <
+== kept-child dup in the shared path (counted): total 194413
+   77764  f:Std.List.nth@[String] role=Rc | Std.List.nth@List.em:84:71
+   58323  f:Std.List.zip@[String, Int]$let$go role=Rc | Std.List.zip@List.em:91:35
+   38882  f:Std.List.nth@[String] role=Rc | Std.List.nth@List.em:84:35
+   19441  f:Std.List.zip@[String, Int]$let$go role=Rc | Std.List.zip@List.em:91:31
+       3  f:Std.List.map@[String, Int]$let$go{0=column_indexes$lambda0/1} role=Rc | Std.List.index_of@List.em:101:3 <- column_indexes@main.em:121:13 <

@@ -1,0 +1,179 @@
+diff --git a/crates/eml_core_ir/src/translate/expr.rs b/crates/eml_core_ir/src/translate/expr.rs
+index 72a2104a..8785f031 100644
+--- a/crates/eml_core_ir/src/translate/expr.rs
++++ b/crates/eml_core_ir/src/translate/expr.rs
+@@ -194,6 +194,52 @@ impl FnLowering<'_> {
+         fields
+     }
+ 
++    fn split_path(&self, id: ExprId) -> Option<(LocalId, Vec<u32>)> {
++        let body = self.ctx.body;
++        match &body.exprs[id].kind {
++            ExprKind::Path(Res::Local(local)) if !self.ctx.lifted.contains_idx(*local) => {
++                Some((*local, Vec::new()))
++            }
++            ExprKind::Field { base, .. } => {
++                let mut path = self.split_path(*base)?;
++                path.1.push(match self.ctx.types.fields[id] {
++                    FieldTarget::Constructor { field, .. } => field,
++                    FieldTarget::Tuple { index, .. } => index,
++                });
++                Some(path)
++            }
++            _ => None,
++        }
++    }
++
++    fn split_reads(&self, id: ExprId, path: &(LocalId, Vec<u32>), found: &mut Vec<u32>) {
++        let body = self.ctx.body;
++        match &body.exprs[id].kind {
++            ExprKind::Lambda(_) => {}
++            ExprKind::Handle { init, .. } => {
++                if let Some(init) = init {
++                    self.split_reads(*init, path, found);
++                }
++            }
++            ExprKind::Field { base, .. } => {
++                if self.split_path(*base).as_ref() == Some(path)
++                    && let FieldTarget::Constructor { field, .. } = self.ctx.types.fields[id]
++                {
++                    found.push(field);
++                } else {
++                    self.split_reads(*base, path, found);
++                }
++            }
++            _ => {
++                let mut children = Vec::new();
++                body.walk_child_exprs(id, |child| children.push(child));
++                for child in children {
++                    self.split_reads(child, path, found);
++                }
++            }
++        }
++    }
++
+     /// extern の行き先の行。C の関数は、ここで初めてプログラムの C の表に入る。
+     fn extern_ref(&mut self, target: ExternTarget) -> ExternRef {
+         self.program
+@@ -874,6 +920,12 @@ impl FnLowering<'_> {
+             ExprKind::Field { base, .. } => {
+                 // `e` を評価して `unpack` で分解し、指したフィールドの変数を結果にする
+                 // (docs/spec/core-ir.md の「変換の規則」)
++                if let FieldTarget::Constructor { field, .. } = self.ctx.types.fields[id]
++                    && let Some(path) = self.split_path(*base)
++                    && let Some((_, fields)) = self.splits.iter().find(|(p, _)| *p == path)
++                {
++                    return Atom::Var(fields[field as usize]);
++                }
+                 let value = self.atom(*base);
+                 let (ctor, index) = match self.ctx.types.fields[id] {
+                     FieldTarget::Constructor { ctor, field } => {
+@@ -910,27 +962,72 @@ impl FnLowering<'_> {
+                 // 具体化した型の Repr で受ける。`con` の引数は後の決定木がパターンの変数に渡すので、作る式の
+                 // 引数と同じ Repr にそろえる (docs/spec/core-ir.md の「変換の規則」)
+                 let value = self.atom(*base);
+-                let values: Vec<Atom> = fields.iter().map(|&(_, value)| self.atom(value)).collect();
+                 let update = &self.ctx.types.updates[id];
+                 let ctor = self.program.ctor(self.ctx.hir, self.ctx.store, update.ctor);
+-                let reprs: Vec<(u32, Repr)> = (0..update.fields.len() as u32)
+-                    .filter(|index| !update.written.contains(index))
+-                    .map(|index| {
+-                        let ty = update.fields[index as usize];
+-                        (index, self.type_repr(ty))
+-                    })
+-                    .collect();
+-                let marks: Vec<Mark> = update
+-                    .fields
++                let written = update.written.clone();
++                let field_tys = update.fields.clone();
++                let marks: Vec<Mark> = field_tys
+                     .iter()
+                     .map(|&ty| mark(self.ctx.store, ty, self.ctx.hir))
+                     .collect();
+-                let written = update.written.clone();
+-                let mut args: Vec<Atom> = self
+-                    .unpack_fields(value, ctor, &reprs, &marks)
+-                    .into_iter()
+-                    .map(Atom::Var)
+-                    .collect();
++                // split
++                let local = self
++                    .split_path(*base)
++                    .filter(|path| !self.splits.iter().any(|(p, _)| p == path))
++                    .filter(|_| {
++                        std::env::var_os("EML_NOSTRUCT").is_none()
++                            || !matches!(value, Atom::Var(v) if matches!(self.builder.repr(v), Repr::Struct(_)))
++                    });
++                let mut reads: Vec<Vec<u32>> = Vec::new();
++                let mut first = None;
++                if let Some(local) = &local {
++                    for (i, &(_, e)) in fields.iter().enumerate() {
++                        let mut found = Vec::new();
++                        self.split_reads(e, local, &mut found);
++                        if first.is_none()
++                            && found.iter().any(|f| {
++                                written.contains(f) && {
++                                    let repr = self.type_repr(field_tys[*f as usize]);
++                                    self.program.rc_target(repr)
++                                }
++                            })
++                        {
++                            first = Some(i);
++                        }
++                        reads.push(found);
++                    }
++                }
++                if std::env::var_os("EML_NOSPLIT").is_some() {
++                    first = None;
++                }
++                let mut overrides: Vec<(u32, Repr)> = Vec::new();
++                for index in 0..field_tys.len() as u32 {
++                    let kept = !written.contains(&index);
++                    let read = first.is_some_and(|first| {
++                        reads[first..].iter().any(|found| found.contains(&index))
++                    });
++                    if kept || read {
++                        overrides.push((index, self.type_repr(field_tys[index as usize])));
++                    }
++                }
++                let mut values = Vec::new();
++                let mut vars = None;
++                for (i, &(_, e)) in fields.iter().enumerate() {
++                    if first == Some(i) {
++                        let fs = self.unpack_fields(value, ctor, &overrides, &marks);
++                        self.splits.push((local.clone().unwrap(), fs.clone()));
++                        vars = Some(fs);
++                    }
++                    values.push(self.atom(e));
++                }
++                let vars = match vars {
++                    Some(vars) => {
++                        self.splits.pop();
++                        vars
++                    }
++                    None => self.unpack_fields(value, ctor, &overrides, &marks),
++                };
++                let mut args: Vec<Atom> = vars.into_iter().map(Atom::Var).collect();
+                 for (&index, value) in written.iter().zip(values) {
+                     args[index as usize] = value;
+                 }
+diff --git a/crates/eml_core_ir/src/translate/mod.rs b/crates/eml_core_ir/src/translate/mod.rs
+index b30bffdb..071104b0 100644
+--- a/crates/eml_core_ir/src/translate/mod.rs
++++ b/crates/eml_core_ir/src/translate/mod.rs
+@@ -800,6 +800,7 @@ struct FnLowering<'a> {
+     contexts: Vec<Ctx>,
+     /// この関数で `con` で作った変数の中身。決定木が頭のコンストラクタを知るのに使う。
+     cons: FxHashMap<VarId, Known>,
++    splits: Vec<((LocalId, Vec<u32>), Vec<VarId>)>,
+     /// 決定木が分解した値のフィールドの変数から、分解した値への表。決定木の葉の drop が、枝の束縛した変数をどの値から
+     /// 取り出したかをたどるのに使う (docs/spec/core-ir.md の「決定木の葉の `drop`」)。
+     parents: FxHashMap<VarId, VarId>,
+@@ -824,6 +825,7 @@ impl<'a> FnLowering<'a> {
+             locals: ArenaMap::default(),
+             contexts: Vec::new(),
+             cons: FxHashMap::default(),
++            splits: Vec::new(),
+             parents: FxHashMap::default(),
+             unpacked: FxHashMap::default(),
+             shared: FxHashSet::default(),

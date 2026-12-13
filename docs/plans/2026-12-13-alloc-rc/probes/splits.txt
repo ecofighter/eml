@@ -1,0 +1,35 @@
+## tests/ui/run/async/exec_pipeline.em
+      1 SPLIT Std.Proc.to_head 2764..2803
+## tests/ui/run/async/exec_stdin_text.em
+      1 SPLIT Std.Proc.to_head 2764..2803
+## tests/ui/run/async/exec_wait_all.em
+      1 SPLIT Std.Proc.to_head 2764..2803
+## tests/ui/run-fail/async/exec_pipe_stderr_on_run.em
+      1 SPLIT Std.Proc.to_head 2764..2803
+## tests/ui/run-fail/std/proc_stage_redirect.em
+      1 SPLIT Std.Proc.to_head 2764..2803
+## tests/ui/run/io/try_io_redirect_missing.em
+      1 SPLIT Std.Proc.to_head 2764..2803
+## tests/ui/run/records/generic.em
+      1 SPLIT swap@[String] 223..263
+## tests/ui/run/scripts/deploy/main.em
+      1 SPLIT parse_line 1694..1743
+## tests/ui/run/scripts/logstat/main.em
+      1 SPLIT add 2273..2536
+## tests/ui/run/std/proc_capture_bytes.em
+      1 SPLIT Std.Proc.arg 1424..1461
+## tests/ui/run/std/proc_capture.em
+      1 SPLIT Std.Proc.arg 1424..1461
+      1 SPLIT Std.Proc.args 1514..1552
+## tests/ui/run/std/proc_env.em
+      1 SPLIT Std.Proc.env 1334..1381
+## tests/ui/run/std/proc_pipeline.em
+      1 SPLIT Std.Proc.to_head 2764..2803
+## tests/ui/run/std/proc_pipeline_show.em
+      1 SPLIT Std.Proc.to_head 2764..2803
+## tests/ui/run/std/proc_redirect.em
+      1 SPLIT Std.Proc.to_head 2764..2803
+## tests/ui/run/std/proc_spawn.em
+      1 SPLIT Std.Proc.arg 1424..1461
+## tests/ui/run/std/proc_stdin_text.em
+      1 SPLIT Std.Proc.to_head 2764..2803

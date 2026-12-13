@@ -1,0 +1,12 @@
+# s4x/ir.sh, gen.py csv 1000 (r3data/csv1000.csv), 3 runs each; binaries built in one worktree and copied
+base   name,note  run=339317950 339426865 339310560   median 339317950
+fused  name,note  run=329725028 329795638 329727055   median 329727055
+slack  name,note  run=336583273 336695331 336586664   median 336586664
+comb   name,note  run=327545807 327435697 327441157   median 327441157
+base   id,name,score run=397818666 397804746 397822439 median 397818666
+comb   id,name,score run=380131774 380205235 380163918 median 380163918
+base12 (S1+S2) name,note run=339248875 339254357 339250773 median 339250773
+comb12 (S1+S2+S4+slack) name,note run=327539546 327509931 327661990 median 327539546
+checked: base name,note copied=5881012 alloc=631957; comb 5059678 / 605159
+checked: base id,name,score copied=5935884 alloc=810360; comb 5078430 / 777693
+callgrind base id,name,score: StrConcat 508715 calls, 96810229 inclusive; 96810229/397818666 = 24.34%
