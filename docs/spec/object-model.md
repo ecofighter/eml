@@ -97,20 +97,23 @@ meta: u32         tag (16 ビット) | scan (8 ビット) | info (8 ビット)
 
 ### 語の位置
 
-- `eml_heap`は、自身のコードが読む物体の語の位置、つまりヘッダの欄、`Data`の数の語、走査する最初の語、`BigInt`と`Float`の箱の値の語を持つ。これらについて`eml_heap`と食い違うコード生成器は、メモリの安全を壊す
+- `eml_heap`は、自身のコードが読む物体の語の位置、つまりヘッダの欄、`Data`の数の語、走査する最初の語、`BigInt`と`Float`の箱の値の語、`String`と`Bytes`の長さの語とバイト列の最初の語、`Raw`の数の語と最初の要素の語を持つ。これらについて`eml_heap`と食い違うコード生成器は、メモリの安全を壊す
 - `eml_heap`は、それぞれをモジュール`eml_heap::layout`で1回だけ定める。どれも、Verusの`pub open spec fn`とその対の`pub const fn` (`ensures`がそのspecであるもの) か、`pub const`である。`eml_heap`の復号、確保器、ポインタの関数、ヒープの述語はこれらを使う
 - コード生成器と実行系は、こうした値をすべてこのモジュールから取り、物体の語の位置を表す数を自分では書かない。`eml_lir`のreuseの上限は、reuseを`eml_heap`の上に下ろすcrate (`eml_native`の`mem.rs`) のコンパイル時のassertで`INLINE_SCAN_LIMIT`に結び付ける (下の「ペイロード」)
 - 項目は次のとおりである。添字は語の単位で、バイトに直すのは`slot_byte_offset`だけである
   - ヘッダ: `WORD_BYTES`、`HEADER_WORDS`、`RC_BYTE`、`META_BYTE`と、`slot_byte_offset(i)` = `WORD_BYTES * (HEADER_WORDS + i)` (物体のポインタから、ペイロードのi語目までのバイトのずれ)
   - `Data`: `INLINE_SCAN_LIMIT`、`COUNT_WORD`、`EXTENDED_FIRST`
   - 箱: `BOX_VALUE_WORD`、`BOX_WORDS`
+  - `String`と`Bytes`: `BODY_LENGTH_WORD`、`BODY_FIRST`と、`body_room(cap)` = `WORD_BYTES * (cap - BODY_FIRST)` (ペイロードが`cap`語のブロックに書けるバイト数)
+  - `Raw`: `UNBOXED_COUNT_WORD`、`UNBOXED_FIRST`と、`unboxed_slot(i)` = `UNBOXED_FIRST + i` (i番目の要素の語)、`unboxed_words(n)` = `UNBOXED_FIRST + n` (要素がn個のときの、数の語を含めたペイロードの語の数)
   - 走査する語の数と配列かどうかからの符号化: `data_extended`、`data_scan`、`data_first`、`data_raw_first`、`data_words`、`data_meta`
   - `scan`からの復号: `scan_extended`、`scan_first`
 - これらは上の「ヘッダ」の規則を実装し、規則を言い直さない。数の語があれば、それはペイロードの`COUNT_WORD`語目にあり、走査する語は`EXTENDED_FIRST`語目から始まる。生の語は走査する語の後に続く
 - 復号が意味を持つのは`Data`だけである。物体が配列かどうかは、`meta`からは読めない
-- Verusは次を証明する。実行の項目はどれもそのspecに等しい。復号は符号化を元に戻す (`lemma_data_scan`)。`alloc_data`、`alloc_data_ext`、`alloc_data_rc`は、`scan`のバイトと生の語の範囲をこれらのspecで述べる。`alloc_array_immortal`は`scan`のバイトを`data_scan_spec(0, true)`と述べ、数は0で生の語を持たない。ヒープの不変条件は、数を`COUNT_WORD`語目から読む
+- Verusは次を証明する。実行の項目はどれもそのspecに等しい。復号は符号化を元に戻す (`lemma_data_scan`)。`alloc_data`、`alloc_data_ext`、`alloc_data_rc`は、`scan`のバイトと生の語の範囲をこれらのspecで述べる。`alloc_array_immortal`は`scan`のバイトを`data_scan_spec(0, true)`と述べ、数は0で生の語を持たない。ヒープの不変条件は、数を`COUNT_WORD`語目から、文字列とバイト列の長さを`BODY_LENGTH_WORD`語目から、`Raw`の要素の数を`UNBOXED_COUNT_WORD`語目から読み、容量を`body_room_spec`で、`Raw`の語の数を`unboxed_words_spec`で述べる
 - 単体テストはすべての値を固定する。constのassertは、ヘッダの項目を`size_of::<Header>()`、`offset_of!`、`size_of::<Word>()`に、`Meta::EXTENDED_SCAN`を`INLINE_SCAN_LIMIT`に結び付ける。`eml_heap`のほかのソースファイルに綴り`255`と`EXTENDED_SCAN`が増えないことは、単体テストが見張る
-- このモジュールに入らないもの (括弧があれば、その中がそれを定める所か読む所): `Meta`のビットの詰め方 (`Meta`の定数。上の「ヘッダ」)、`Word`のタグ (`Word::IMM_TAG`と`IMM_SHIFT`。上の「語」)、フィールドの順 (`eml_lir`)、クロージャの中身 (下の「クロージャ」)、`Ctx`の欄のずれ (`eml_heap`の`CTX_*`。下の「欄」)、検査モードの前置きとページの配置 (`eml_heap`だけが読む)、`String`、`Bytes`、`Raw`の中身の配置、`Foreign`のペイロード、空きリストの次のブロックへのポインタ (下の「種類」)、evidenceの物体の欄の役割 (下の「evidence の3つの物体」)
+- 物体の位置を数で綴らないことも、単体テストが見張る。数えるのは、位置を取る関数 (`slot_ptr`、`slot_get`、`slot_put`、`p_word`、`p_init`、`word_at`) の2つ目の引数が整数の字面であるもの、`slots[数]`、`cap - 1`である。認めるのは、中身の形を持たない所 (空きリストの次のブロックへの繋ぎ、`Foreign`のペイロード) と、証明の中で`Data`の走査する語を読む1か所だけで、テストがその数を固定する。この見張りは綴りを見つけるだけである。定数がヒープの位置に合うことは、別の単体テスト (`heap::tests::bodies`) が確かめる。公開の操作で作った`String`、`Bytes`、`Raw`、配列を両方のモードで、長さか数を`BODY_LENGTH_WORD`、`UNBOXED_COUNT_WORD`、`COUNT_WORD`の語から、中身を`BODY_FIRST`、`UNBOXED_FIRST`、`EXTENDED_FIRST`の語から読み、長さと中身が作ったものに等しいことを確かめる
+- このモジュールに入らないもの (括弧があれば、その中がそれを定める所か読む所): `Meta`のビットの詰め方 (`Meta`の定数。上の「ヘッダ」)、`Word`のタグ (`Word::IMM_TAG`と`IMM_SHIFT`。上の「語」)、フィールドの順 (`eml_lir`)、クロージャの中身 (下の「クロージャ」)、`Ctx`の欄のずれ (`eml_heap`の`CTX_*`。下の「欄」)、検査モードの前置きとページの配置 (`eml_heap`だけが読む)、`Foreign`のペイロード、空きリストの次のブロックへのポインタ (下の「種類」)、evidenceの物体の欄の役割 (下の「evidence の3つの物体」)
 
 ### 種類
 
@@ -141,8 +144,8 @@ meta: u32         tag (16 ビット) | scan (8 ビット) | info (8 ビット)
 - `Foreign` の箱を空けるときは、表を読み、箱を先に死んだことにしてから破棄処理を呼び、その後でブロックを確保器に返す。破棄処理が panic しても同じ値を2回破棄せず、返した大きい物体のページを読まないためである。panic したときは、その箱が漏れる
 - `Foreign` を token にしないのは、破棄処理を飛ばして別の物体に使い回すと、`Lin` の資源の後始末が漏れるためである。`BigInt` と `Float` は reuse のパスの対象にならないので、token にしない
 - `String`、`Bytes`、`Raw` を token にしないのは、token の箱はいつも `Data` であるという性質を崩さないためである。`con_at` が書き直さない語の扱いは、この性質に頼る。reuse のパスも文字列とバイト列と生の要素の配列を対象にしない
-- `Foreign`、`String`、`Bytes`、`Raw` のペイロードは不透明である。`Foreign` は Rust の値を持ち、`String` と `Bytes` の語は途中までしか書いていないことがある。`Raw` の語 0 は、不変条件が縛る要素の数である。`raw` で語として読むと未初期化のメモリを読み、`set_raw` で書くと不変条件が崩れる
-- `Raw` は、`Float` と `Int` の要素を箱に入れずに生の 8 バイトの語で並べる配列である。語 0 が要素の数 n で、語 1..=n が要素である。容量の終わりまでの語をすべて書いておく。`scan` を 0 にするので子を持たず、`share` は rc の符号を変えるだけで済み、解放にも種類のためのコードが要らない。要素はどのビット列でもよい。走査しない語には、語が即値か物体を指すという条件が掛からないためである。要素はいつも 8 バイトで、`length`、`set` と `thaw` の写す道、回復は幅を 8 と決めて書く。`tag` は 0 でなければならず、要素の幅を後で書けるよう空けてある
+- `Foreign`、`String`、`Bytes`、`Raw`のペイロードは不透明である。`Foreign`はRustの値を持ち、`String`と`Bytes`の語は途中までしか書いていないことがある。`Raw`の`UNBOXED_COUNT_WORD`語目は、不変条件が縛る要素の数である。`raw`で語として読むと未初期化のメモリを読み、`set_raw`で書くと不変条件が崩れる
+- `Raw`は、`Float`と`Int`の要素を箱に入れずに生の8バイトの語で並べる配列である。`UNBOXED_COUNT_WORD`語目が要素の数nで、`UNBOXED_FIRST`語目からのn語が要素である (上の「語の位置」)。容量の終わりまでの語をすべて書いておく。`scan`を0にするので子を持たず、`share`はrcの符号を変えるだけで済み、解放にも種類のためのコードが要らない。要素はどのビット列でもよい。走査しない語には、語が即値か物体を指すという条件が掛からないためである。要素はいつも8バイトで、`length`、`set`と`thaw`の写す道、回復は幅を8と決めて書く。`tag`は0でなければならず、要素の幅を後で書けるよう空けてある
 - `Raw` の物体を作るのは `alloc_unboxed` だけで、要素を書くのは `unboxed_put`、`unboxed_copy` と、回復が配列を写すときの `alloc_unboxed` の本体 (`make_unboxed`) だけである。構築中の物体にはならず、`alloc`、`alloc_immortal`、`con_at` の `meta` にもならない
 - `Free` は、確保器が空いたブロックに付ける内部の種類である (下の「確保器」)。生きている物体がこの種類を持つことはない
 - クロージャ、evidence のエントリの表、evidence、`evv` の節点は種類を分けず、`Data` にする (下の「物体の形」)
@@ -512,11 +515,11 @@ RC の遷移は、rc の値だけを受け取って次の状態を返す純粋�
 
 ## バイト列と文字列
 
-文字列は種類 `String` の物体で、バイト列は種類 `Bytes` の物体である (上の「種類」)。2つは同じ形を持つ。ペイロードは、生の1語目にバイト長を持ち、その後にバイト列を持つ。バイト列は 8 バイトに揃った `slot_ptr(h, 1)` から始まる。走査する語はなく、容量の語、NUL、コードポイントの数は持たない。違いは不変条件だけで、文字列のバイト列は妥当な UTF-8 である。
+文字列は種類`String`の物体で、バイト列は種類`Bytes`の物体である (上の「種類」)。2つは同じ形を持つ。ペイロードは、`BODY_LENGTH_WORD`語目にバイト長を持ち、`BODY_FIRST`語目からバイト列を持つ (上の「語の位置」)。バイト列は8バイトに揃った`slot_ptr(h, BODY_FIRST)`から始まる。走査する語はなく、容量の語、NUL、コードポイントの数は持たない。違いは不変条件だけで、文字列のバイト列は妥当なUTF-8である。
 
 `String` と `Bytes` は別の種類で、実行時に一方を他方として扱わない。`string` は `Bytes` を、`bytes` は `String` を受けず、検査モードは `WrongKind` を返し、速いモードは種類を前提にする。実行時の部分型にすると、ヒープの不変条件が種類で条件付きになり、どの操作も2つの種類を確かめることになるためである。
 
-Cの関数に中身を読ませるときは、`Heap::text_payload`がバイト列の先頭 (`slot_ptr(h, 1)`) の位置を返す。`text_payload`は2つの種類のどちらも受け、検査モードはほかの種類を`WrongKind`で断る。長さは`string`か`bytes`の結果から得る。終わりのNULは置かない。この位置を貸すのは、同期の呼び出しと、物体が大きい物体のページにあるときの`blocking`の呼び出しである。ほかの`blocking`の呼び出しはCに写しを渡す ([ネイティブの実行系](native.md)の「`blocking` の呼び出し」)。貸している間の約束は下の「`unsafe` の核」のT16である。
+Cの関数に中身を読ませるときは、`Heap::text_payload`がバイト列の先頭 (`slot_ptr(h, BODY_FIRST)`) の位置を返す。`text_payload`は2つの種類のどちらも受け、検査モードはほかの種類を`WrongKind`で断る。長さは`string`か`bytes`の結果から得る。終わりのNULは置かない。この位置を貸すのは、同期の呼び出しと、物体が大きい物体のページにあるときの`blocking`の呼び出しである。ほかの`blocking`の呼び出しはCに写しを渡す ([ネイティブの実行系](native.md)の「`blocking` の呼び出し」)。貸している間の約束は下の「`unsafe` の核」のT16である。
 
 ### 中身の不変条件
 
@@ -528,7 +531,7 @@ Cの関数に中身を読ませるときは、`Heap::text_payload`がバイト�
 - 2つの種類のバイト列はどちらも Verus の ghost の値としてブロックの権限に持つ。述語 (`holds_body`) と ghost のバイト列は1つで、種類が追加の不変条件を決める。メモリのバイト列はこの ghost のバイト列に等しい (下の「`unsafe` の核」の T10)。バイト長はその長さに等しく、容量以下である。文字列のバイト列が UTF-8 であることは vstd の `valid_utf8` で書き、連結で保たれることを `valid_utf8_concat` で示す。そのため、UTF-8 であることは信頼の一覧に入れず、Verus が確かめる
 - ghost のバイト列は、隠した欄を持つ型にし、`meta.rs` の外では作れない。列を変えるのは、確保のたびに列を空にする処理 (`alloc_header` が、手渡すどのブロックにも行う)、列を前の部分に縮める `truncate_text`、T10 の書き込みの関数と `bytes_commit` だけである。使い回したブロックに前の物体の列が残らないように、確保で空にする。`truncate_text` は、`Bytes.truncate` がその場で長さの語だけを書くときに使う (下の「バイト列の操作」)。メモリの前の部分は列のその部分に等しいままなので、T10 の約束は崩れない
 - この条件は、速いモードの不変条件 (`full`)、検査モードの不変条件 (`safe_wf`)、ブロックの形の条件のすべてに置く。`BigInt` の値の条件と同じ場所である。速いモードの `string` と `bytes` が範囲の中を読むことの証明にも要るためである。`set_field` が `String` と `Bytes` の物体の走査する語の数 0 を保つことも、同じ条件で示す。UTF-8 の条件は、種類が `String` のときだけ置く
-- 容量は、ブロックのペイロードの語の数から長さの1語を引いたバイト数である。大きい物体も、ページの頭のブロックの大きさから同じ式で出る。検査モードでは前置きの分だけ容量が1語小さくなることがあるので、テストは期待値を容量から求める
+- 容量は、ペイロードが`cap`語のブロックで`body_room(cap)`バイト、つまり長さの語の後ろの語のすべてである (上の「語の位置」)。大きい物体も、ページの頭のブロックの大きさから同じ式で出る。検査モードでは前置きの分だけ容量が1語小さくなることがあるので、テストは期待値を容量から求める
 
 ### 文字列の操作
 
@@ -622,7 +625,7 @@ left が一意 (is_unique)
 - 写しも書き換えも語の単位なので、信頼の一覧に行を足さない
 - `var`の配列の変数を取り出した後の状態は、`lin`ビットを立てた長さ0の配列である。実行系はそれを凍結した領域に1つだけ置く (下の「凍結した領域」)。ほかの配列と同じく数の語 (0) を持つので、`alloc_immortal`では作れず、`alloc_array_immortal(true)`で作る。凍結は参照の数が0の物体を受け付ける。長さが0なので、添字を確かめてから読み書きする`var`の節はこの物体を書き換えない ([Core IR](core-ir.md)の「`var`の変換」)
 
-`UnboxedArray a`と`MutUnboxedArray a` (生の要素の配列) は同じ形の物体で、種類は`Raw`である (上の「種類」)。ペイロードの語0に要素の数nを置き、語1からn個の要素を生の8バイトで並べる。`Float`はビット列のまま、`Int`は64ビットの整数のまま入り、箱を作らない。配列と同じく、数の語が先頭にあり、要素はその次から並ぶ。`MutUnboxedArray`の物体は`lin`ビットを持つ。メソッドは要素を64ビットの語 (`u64`) で受け渡して型を見ないので、`Float`と`Int`の行は同じメソッドを使う (`heap/ctx/unboxed.rs`)。
+`UnboxedArray a`と`MutUnboxedArray a` (生の要素の配列) は同じ形の物体で、種類は`Raw`である (上の「種類」)。ペイロードの`UNBOXED_COUNT_WORD`語目に要素の数nを置き、`UNBOXED_FIRST`語目からn個の要素を生の8バイトで並べる。i番目の要素は`unboxed_slot(i)`語目にある (上の「語の位置」)。`Float`はビット列のまま、`Int`は64ビットの整数のまま入り、箱を作らない。配列と同じく、数の語が先頭にあり、要素はその次から並ぶ。`MutUnboxedArray`の物体は`lin`ビットを持つ。メソッドは要素を64ビットの語 (`u64`) で受け渡して型を見ないので、`Float`と`Int`の行は同じメソッドを使う (`heap/ctx/unboxed.rs`)。
 
 | メソッド | 引数の所有 | 動作 |
 |---|---|---|
@@ -638,7 +641,7 @@ left が一意 (is_unique)
 - `MutUnboxedArray` は `Lin` なので、型付けにより rc はいつも 1 で、`write` (`unboxed_set`) と `fill` はいつもその場で書く。検査モードは `lin` の物体の `dup` を `LinDup` で断るので、共有の `MutUnboxedArray` は生じない。`MutUnboxedArray` の値を作るのは、`lin` を渡した `unboxed_make` と `unboxed_empty`、`unboxed_thaw`、`lin` ビットを持つ配列を写す `unboxed_set` と `unboxed_fill` (速いモードの共有の物体) だけで、どれも `lin` ビットを立てる。そのため、`lin` ビットのない `Lin` の物体は生じない
 - 共有の物体の `fill` と `freeze` は型の誤りである。検査モードは `NotUnique` で断り、速いモードは写す。理由は `MutArray` の `freeze` と同じである。`fill` の写しは要素を写さず、`x` で埋めた新しい物体である
 - ヒープの操作は要素を語のスロットの権限で読み書きするので、信頼の一覧に行を足さない
-- Cの関数には、`Heap::unboxed_ptr`が読ませる位置を、`Heap::unboxed_ptr_mut`が書かせる位置を貸す。どちらも要素0の位置を返す。要素0は数の語のすぐ後ろの`slot_ptr(h, 1)`にあり、0から数えてi番目の要素はそこからi語先にある。`Float`の要素も同じ8バイトの語である。要素のない配列も同じ位置を返し、Cはそこから何も読み書きしない。`unboxed_ptr_mut`が貸すのは、ほかのスレッドが読めない物体で、rcが正なら持ち主が今のworkerのものだけである。検査モードは`Raw`でない物体を`WrongKind`で、ほかのスレッドが読める物体を`NotWritable`で断る。ヒープは何も変えない。この位置を貸すのは、同期の呼び出しと、物体が大きい物体のページにあるときの`blocking`の呼び出しである。ほかの`blocking`の呼び出しはCに写しを渡す ([ネイティブの実行系](native.md)の「`blocking`の呼び出し」)。貸している間の約束は下の「`unsafe`の核」のT16である
+- Cの関数には、`Heap::unboxed_ptr`が読ませる位置を、`Heap::unboxed_ptr_mut`が書かせる位置を貸す。どちらも要素0の位置を返す。要素0は数の語のすぐ後ろの`slot_ptr(h, UNBOXED_FIRST)`にあり、0から数えてi番目の要素はそこからi語先にある。`Float`の要素も同じ8バイトの語である。要素のない配列も同じ位置を返し、Cはそこから何も読み書きしない。`unboxed_ptr_mut`が貸すのは、ほかのスレッドが読めない物体で、rcが正なら持ち主が今のworkerのものだけである。検査モードは`Raw`でない物体を`WrongKind`で、ほかのスレッドが読める物体を`NotWritable`で断る。ヒープは何も変えない。この位置を貸すのは、同期の呼び出しと、物体が大きい物体のページにあるときの`blocking`の呼び出しである。ほかの`blocking`の呼び出しはCに写しを渡す ([ネイティブの実行系](native.md)の「`blocking`の呼び出し」)。貸している間の約束は下の「`unsafe`の核」のT16である
 
 ## 凍結した領域
 

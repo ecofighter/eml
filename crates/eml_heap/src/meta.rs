@@ -28,8 +28,8 @@ pub enum Kind {
     /// バイト列。`String` と同じ形 (長さの語とバイト列) で、UTF-8 の不変条件だけを持たない
     /// (docs/spec/object-model.md の「バイト列と文字列」)。
     Bytes = 5,
-    /// 生の要素の配列。語 0 が要素の数 n で、語 1..=n が生の 8 バイトの要素である。どの語も走査しない (`scan` は 0)
-    /// (docs/spec/object-model.md の「種類」)。
+    /// 生の要素の配列。`UNBOXED_COUNT_WORD`語目が要素の数nで、`UNBOXED_FIRST`語目からのn語が生の8バイトの要素である。
+    /// どの語も走査しない (`scan`は0) (docs/spec/object-model.mdの「種類」)。
     Raw = 6,
     /// 確保器が空いたブロックに付ける。生きている物体はこの種類を持たない。
     Free = 15,
@@ -870,8 +870,10 @@ impl BlockPerm {
         &&& self.meta.is_init()
         &&& bits_kind(self.meta.value()).has_body()
         &&& forall|i: int|
-            0 <= i <= (n + 7) / 8 ==> #[trigger] self.slots.contains_key(i) && self.slots[i].ptr()
-                == field_ptr::<Word>(h, slot_offset(i))
+            crate::layout::BODY_LENGTH_WORD <= i < crate::layout::BODY_FIRST + (n + 7) / 8
+                ==> #[trigger] self.slots.contains_key(i) && self.slots[i].ptr() == field_ptr::<
+                Word,
+            >(h, slot_offset(i))
     }
 
     /// `h` のヘッダを持ち、ペイロードが `cap` 語のブロックの権限である。`prefixed` なら前置きも持つ。

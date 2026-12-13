@@ -110,26 +110,29 @@ pub(crate) open spec fn p_text(p: BlockPerm) -> Seq<u8> {
     p.text()
 }
 
-/// `String` か `Bytes` の物体の中身 (docs/spec/object-model.md の「バイト列と文字列」)。走査する語はなく、生の 0 語目に
-/// バイト長を持ち、バイト列は長さの語の後ろの容量に収まる。`String` のバイト列は妥当な UTF-8 である。
+/// `String`か`Bytes`の物体の中身 (docs/spec/object-model.mdの「バイト列と文字列」)。走査する語はなく、`BODY_LENGTH_WORD`
+/// 語目にバイト長を持ち、バイト列は`BODY_FIRST`語目からの容量 (`body_room_spec`) に収まる。`String`のバイト列は妥当な
+/// UTF-8である。
 pub(crate) open spec fn body_wf(p: BlockPerm, cap: nat) -> bool {
     &&& p_count(p) == 0
     &&& !p_extended(p)
-    &&& cap >= 1
-    &&& p_init(p, 0)
-    &&& p_word(p, 0).bits_spec() == p.text().len()
-    &&& p.text().len() <= 8 * (cap - 1)
+    &&& cap >= crate::layout::BODY_FIRST
+    &&& p_init(p, crate::layout::BODY_LENGTH_WORD as int)
+    &&& p_word(p, crate::layout::BODY_LENGTH_WORD as int).bits_spec() == p.text().len()
+    &&& p.text().len() <= crate::layout::body_room_spec(cap as int)
     &&& p_kind(p) == Kind::String ==> valid_utf8(p.text())
 }
 
-/// `Raw` の物体の中身 (docs/spec/object-model.md の「種類」)。走査する語はなく、語 0 が要素の数 n で、語 1..=n が
-/// 要素である。要素の後ろも容量の終わりまで書いてある。
+/// `Raw`の物体の中身 (docs/spec/object-model.mdの「種類」)。走査する語はなく、`UNBOXED_COUNT_WORD`の語が要素の数nで、
+/// `UNBOXED_FIRST`からのn語が要素である。要素の後ろも容量の終わりまで書いてある。
 pub(crate) open spec fn raw_wf(p: BlockPerm, cap: nat) -> bool {
     &&& p_count(p) == 0
     &&& !p_extended(p)
-    &&& cap >= 1
+    &&& cap >= crate::layout::UNBOXED_FIRST
     &&& p_filled(p, cap)
-    &&& p_word(p, 0).bits_spec() + 1 <= cap
+    &&& crate::layout::unboxed_words_spec(
+        p_word(p, crate::layout::UNBOXED_COUNT_WORD as int).bits_spec() as int,
+    ) <= cap
 }
 
 /// ペイロードの語は、容量の終わりまですべて書いてある。`Data` の物体は生の語の数を持たないので、回復が生の語を容量の

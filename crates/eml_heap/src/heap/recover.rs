@@ -797,7 +797,7 @@ impl<M: Mode> Heap<M> {
                 proof {
                     self.lemma_unboxed_block(a);
                 }
-                let n = self.core.slot_get(h, 0).bits();
+                let n = self.core.slot_get(h, crate::layout::UNBOXED_COUNT_WORD).bits();
                 let nw = new.make_unboxed(n, 0, false, Some((&self.core, h)));
                 proof {
                     new.lemma_target_made(n0, *self, ws0, out, d0, nw, a);

@@ -1,4 +1,5 @@
-//! `eml_heap`自身が読む物体の語の位置、つまりヘッダの形と`Kind::Data`の数の語を定める唯一の所
+//! `eml_heap`自身が読む物体の語の位置、つまりヘッダの形、`Kind::Data`の数の語、箱の値の語、`String`と`Bytes`と`Raw`の
+//! 中身の長さか数の語と最初の語を定める唯一の所
 //! (docs/spec/object-model.md の「語の位置」)。`eml_heap`の復号、アロケータ、ポインタの関数、ヒープの述語はここを通り、
 //! コード生成器はすべての値をここから取る。実行の関数はどれもspecの対を持ち、`ensures`がそのspecなので、コード生成器の
 //! 使う値がヒープ自身の頼る規則と同じであることをVerusが証明する。
@@ -39,6 +40,64 @@ pub const BOX_VALUE_WORD: usize = 0;
 
 /// `BigInt`と`Float`の箱のペイロードの語の数。
 pub const BOX_WORDS: usize = BOX_VALUE_WORD + 1;
+
+/// `String`と`Bytes`の、バイト列の長さを持つペイロードの語。
+pub const BODY_LENGTH_WORD: usize = 0;
+
+/// `String`と`Bytes`の、バイト列が始まるペイロードの語。長さの語のすぐ後の語である。
+pub const BODY_FIRST: usize = BODY_LENGTH_WORD + 1;
+
+/// `Raw`の、要素の数を持つペイロードの語。
+pub const UNBOXED_COUNT_WORD: usize = 0;
+
+/// `Raw`の0番目の要素のペイロードの語。数の語のすぐ後の語である。
+pub const UNBOXED_FIRST: usize = UNBOXED_COUNT_WORD + 1;
+
+/// ペイロードが`cap`語の`String`か`Bytes`に書けるバイト数。長さの語の後ろの語のすべてである。
+pub open spec fn body_room_spec(cap: int) -> int {
+    WORD_BYTES * (cap - BODY_FIRST)
+}
+
+/// `Raw`の`i`番目の要素のペイロードの語。
+pub open spec fn unboxed_slot_spec(i: int) -> int {
+    UNBOXED_FIRST + i
+}
+
+/// 要素が`n`個の`Raw`の、数の語を含めたペイロードの語の数。
+pub open spec fn unboxed_words_spec(n: int) -> int {
+    UNBOXED_FIRST + n
+}
+
+#[inline]
+pub const fn body_room(cap: usize) -> (r: usize)
+    requires
+        cap >= BODY_FIRST,
+        body_room_spec(cap as int) <= usize::MAX,
+    ensures
+        r == body_room_spec(cap as int),
+{
+    WORD_BYTES * (cap - BODY_FIRST)
+}
+
+#[inline]
+pub const fn unboxed_slot(i: usize) -> (r: usize)
+    requires
+        unboxed_slot_spec(i as int) <= usize::MAX,
+    ensures
+        r == unboxed_slot_spec(i as int),
+{
+    UNBOXED_FIRST + i
+}
+
+#[inline]
+pub const fn unboxed_words(n: usize) -> (r: usize)
+    requires
+        unboxed_words_spec(n as int) <= usize::MAX,
+    ensures
+        r == unboxed_words_spec(n as int),
+{
+    UNBOXED_FIRST + n
+}
 
 /// 物体のポインタから、ペイロードのi語目までのバイトのずれ。
 pub open spec fn slot_offset_spec(i: int) -> int {
@@ -218,6 +277,148 @@ mod tests {
     #[test]
     fn the_box_value_word_is_pinned() {
         assert_eq!((BOX_VALUE_WORD, BOX_WORDS), (0, 1));
+    }
+
+    #[test]
+    fn the_body_positions_are_pinned() {
+        assert_eq!((BODY_LENGTH_WORD, BODY_FIRST), (0, 1));
+        assert_eq!((UNBOXED_COUNT_WORD, UNBOXED_FIRST), (0, 1));
+        let large = 1 << 40;
+        assert_eq!(
+            [body_room(1), body_room(2), body_room(large)],
+            [0, 8, 8 * (large - 1)]
+        );
+        assert_eq!(
+            [unboxed_slot(0), unboxed_slot(1), unboxed_slot(large)],
+            [1, 2, large + 1]
+        );
+        assert_eq!(
+            [unboxed_words(0), unboxed_words(1), unboxed_words(large)],
+            [1, 2, large + 1]
+        );
+    }
+
+    /// 長さの語の分を容量から数で引く綴り。この見張り自身が`eml_heap`の中でこの綴りを書かないように、分けて書く。
+    const CAP_LESS_ONE: &str = concat!("cap", " - 1");
+
+    /// 位置を数で綴る所を数える。`(呼び出し, slots[数], CAP_LESS_ONE)`の数である。呼び出しは、位置を取る関数の2つ目の引数が
+    /// 整数の字面であるものを数える。
+    fn body_position_spellings(text: &str) -> (usize, usize, usize) {
+        const CALLS: &[&str] = &[
+            "slot_ptr", "slot_get", "slot_put", "p_word", "p_init", "word_at",
+        ];
+        let s = crate::trust::prepare(text);
+        // 外の括弧と`as 型`を剥いだ後に整数の字面なら数える。`0 as int`も`(1)`も同じ位置の綴りである
+        let is_literal = |arg: &[char]| {
+            let arg: String = arg.iter().collect();
+            let mut arg = arg.trim();
+            loop {
+                if let Some(inner) = arg.strip_prefix('(').and_then(|a| a.strip_suffix(')')) {
+                    arg = inner.trim();
+                    continue;
+                }
+                let cast = arg.rsplit_once(" as ").filter(|(_, ty)| {
+                    let ty = ty.trim();
+                    !ty.is_empty() && ty.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                });
+                match cast {
+                    Some((value, _)) => arg = value.trim(),
+                    None => break,
+                }
+            }
+            arg.starts_with(|c: char| c.is_ascii_digit())
+                && arg.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        };
+        let mut found = (0, 0, 0);
+        for i in 0..s.len() {
+            for name in CALLS {
+                let open = i + name.len();
+                if !(crate::trust::word_at(&s, i, name) && s.get(open) == Some(&'(')) {
+                    continue;
+                }
+                // 入れ子の括弧の中のカンマは区切りでない
+                let mut args = vec![open + 1];
+                let mut depth = 0usize;
+                let mut j = open + 1;
+                while j < s.len() {
+                    match s[j] {
+                        '(' | '[' | '{' => depth += 1,
+                        ')' | ']' | '}' if depth == 0 => break,
+                        ')' | ']' | '}' => depth -= 1,
+                        ',' if depth == 0 => args.push(j + 1),
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                args.push(j + 1);
+                if args.len() >= 3 && is_literal(&s[args[1]..args[2] - 1]) {
+                    found.0 += 1;
+                }
+            }
+            if crate::trust::word_at(&s, i, "slots") && s.get(i + 5) == Some(&'[') {
+                let close = (i + 6..s.len()).find(|&j| s[j] == ']').unwrap_or(s.len());
+                if is_literal(&s[i + 6..close]) {
+                    found.1 += 1;
+                }
+            }
+            let after = i + CAP_LESS_ONE.len();
+            if crate::trust::word_at(&s, i, CAP_LESS_ONE)
+                && !s
+                    .get(after)
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || *c == '_')
+            {
+                found.2 += 1;
+            }
+        }
+        found
+    }
+
+    /// `eml_heap`の中で物体の位置を数で綴るのは、ここと、中身の形を持たない物体の所だけである
+    /// (docs/spec/object-model.mdの「語の位置」)。この検査は綴りを見つけるだけで、位置が正しいことは
+    /// `heap::tests::bodies`が確かめる。
+    #[test]
+    fn only_layout_spells_body_positions() {
+        for (file, text) in crate::trust::FILES {
+            let allowed = match *file {
+                "layout.rs" => continue,
+                // 空きのリストの次のブロックへの繋ぎで、物体の位置でない
+                "alloc.rs" => (2, 9, 0),
+                // `Foreign`の物体の値と破棄の関数の語
+                "foreign.rs" => (9, 0, 0),
+                // `lemma_last_ready`の`Data`の走査する語
+                "heap/ctx/proof.rs" => (1, 0, 0),
+                _ => (0, 0, 0),
+            };
+            assert_eq!(
+                body_position_spellings(text),
+                allowed,
+                "{file} spells an object position with a number"
+            );
+        }
+    }
+
+    #[test]
+    fn body_position_spellings_are_found() {
+        let text = "\
+            slot_ptr(h, 1)\n\
+            self.core.slot_get(h, 0)\n\
+            slot_put(h, 2, v)\n\
+            p_word(self.core.perm(x), 0)\n\
+            p_init(p, 0usize)\n\
+            h.word_at(f(a, b), 1)\n\
+            slot_ptr(h, BODY_FIRST)\n\
+            p_word(p, 1 + i)\n\
+            word_at(s, i, \"255\")\n\
+            xslot_ptr(h, 0)\n\
+            // slot_ptr(h, 0)\n\
+            p.slots[0] == q.slots[ 1 ]\n\
+            p.slots[i] old_slots[0]\n\
+            p_word(p, 0 as int) slot_get(h, (1)) p_init(p, (0 as int))\n\
+            p_word(p, (0) as nat) p_word(p, BODY_FIRST as int) p_word(p, (i))\n\
+            p.slots[0 as int] p.slots[(1)] p.slots[i as int]\n\
+            8 * (CAP1) <= CAP10 + CAP1x\n"
+            .replace("CAP1", CAP_LESS_ONE);
+        assert_eq!(body_position_spellings(&text), (10, 4, 1));
     }
 
     #[test]
