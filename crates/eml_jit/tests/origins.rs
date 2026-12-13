@@ -818,6 +818,51 @@ fn audits_are_check_in_checked_mode() {
     }
 }
 
+/// 速いモードの箱の配列の`Get`の行。見張りと要素の読み込みは`Code`、読んだ要素の`dup`とその遅い道の呼び出しは`Rc`、
+/// 行自身のエントリの呼び出しは遅い道にだけあって`Call`である。検査モードでは行はエントリの呼び出し1つで、`Code`である。
+#[test]
+fn a_guarded_get_dups_under_rc() {
+    let program = program(
+        "\
+fn entry$main() -> unit {
+  scope s0: function \"main\" @\"a.em\":1:1..9:9
+  return () @\"a.em\":2:1
+}
+fn get(borrowed a.0: obj, i.1: int) -> tobj {
+  scope s0: function \"get\" @\"a.em\":4:1..9:9
+  let x.2: tobj = extern Std.Array.get(a.0, i.1) @\"a.em\":5:3
+  return x.2 @\"a.em\":6:1
+}
+",
+    );
+    let [fast, checked] = configs(true);
+    let machine = loaded(&program, &fast);
+    let row = parts_at(&machine, "f:get", 5, 3);
+    assert!(row.contains(&(Role::Code, None, Some((5, 3)))), "{row:?}");
+    assert!(row.contains(&(Role::Rc, None, Some((5, 3)))), "{row:?}");
+    let dup = Some(Callee::Entry("eml_rt_dup_slow"));
+    assert!(row.contains(&(Role::Rc, dup, Some((5, 3)))), "{row:?}");
+    let entry = Some(Callee::Entry("eml_x_ArrayGet"));
+    assert!(row.contains(&(Role::Call, entry, Some((5, 3)))), "{row:?}");
+    for (role, callee, _) in &row {
+        if let Some(callee) = callee {
+            let expected = match callee {
+                Callee::Entry("eml_rt_dup_slow") => Role::Rc,
+                Callee::Entry("eml_x_ArrayGet") => Role::Call,
+                Callee::Helper("eml$raise") => Role::Check,
+                _ => panic!("unexpected callee {callee:?} in {row:?}"),
+            };
+            assert_eq!(*role, expected, "{row:?}");
+        }
+    }
+    machine.close();
+    let machine = loaded(&program, &checked);
+    let row = parts_at(&machine, "f:get", 5, 3);
+    assert!(row.contains(&(Role::Code, entry, Some((5, 3)))), "{row:?}");
+    assert!(row.iter().all(|(role, _, _)| *role != Role::Rc), "{row:?}");
+    machine.close();
+}
+
 /// 失敗するインラインの行の計算は`Code`で、失敗の分岐とその`eml$raise`の呼び出しは`Check`である。
 #[test]
 fn the_failing_branch_of_an_inline_row_is_check() {

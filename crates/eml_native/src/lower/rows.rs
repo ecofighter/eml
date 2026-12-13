@@ -52,6 +52,19 @@ pub enum Guarded {
     Char,
     /// 添字が`0`以上で長さ未満であることを確かめる。物体を読まない。
     Index,
+    /// 配列の`i`番目の要素を読む。
+    Get(Elem),
+}
+
+/// 配列の要素の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Elem {
+    /// 生の`Int`の要素 (`UnboxedArray`、`MutUnboxedArray`)。
+    Int,
+    /// 生の`Float`の要素 (`UnboxedArray`、`MutUnboxedArray`)。
+    Float,
+    /// 箱の要素 (`Array`、`MutArray`)。
+    Boxed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,6 +157,12 @@ pub const GUARDED: &[(Extern, Guarded)] = &[
     (Extern::ShowBytesGet, Guarded::Byte),
     (Extern::StrCharAt, Guarded::Char),
     (Extern::CheckIndex, Guarded::Index),
+    (Extern::UnboxedArrayGetInt, Guarded::Get(Elem::Int)),
+    (Extern::MutUnboxedArrayReadInt, Guarded::Get(Elem::Int)),
+    (Extern::UnboxedArrayGetFloat, Guarded::Get(Elem::Float)),
+    (Extern::MutUnboxedArrayReadFloat, Guarded::Get(Elem::Float)),
+    (Extern::ArrayGet, Guarded::Get(Elem::Boxed)),
+    (Extern::MutArrayRead, Guarded::Get(Elem::Boxed)),
 ];
 
 /// `INLINE`の行はCLIFの演算に、`ATOMIC`の行はアトミックな命令に、`GUARDED`の行は見張りと速い道に下ろし、`Par`の行は

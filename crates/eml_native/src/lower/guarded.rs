@@ -3,13 +3,13 @@
 //! 十分であればよく、外れた値の扱い (失敗も含む) はどれもエントリが決める。検査モードのコードは、呼ぶ行と同じに
 //! エントリを呼ぶ (docs/spec/native.mdの「検査モード」)。
 use cranelift_codegen::ir::condcodes::IntCC;
-use cranelift_codegen::ir::{Block, InstBuilder, Value, types};
+use cranelift_codegen::ir::{Block, InstBuilder, Type, Value, types};
 use cranelift_module::Module;
 use eml_extern::{Extern, OpRet};
 use eml_lir::{Atom, BlockId, Repr, VarId};
 
 use super::function::FnLower;
-use super::rows::Guarded;
+use super::rows::{Elem, Guarded};
 use crate::mem::{self, Body};
 use crate::origins::Role;
 
@@ -86,20 +86,35 @@ impl<M: Module> FnLower<'_, '_, M> {
                 self.guard(outside, slow);
                 self.b.ins().iconst(types::I64, mem::UNIT)
             }
+            (Guarded::Get(elem), &[a, i]) => {
+                let body = elem.body();
+                self.in_range(i, a, body, slow);
+                let word = mem::load_word(&mut self.b, a, body, i, elem.ty());
+                if elem == Elem::Boxed {
+                    // 行は借りた配列の要素を`dup`して返す。配列の参照はそのまま残る
+                    self.in_role(Role::Rc, |fx| fx.dup(word, Repr::TObj));
+                }
+                word
+            }
             _ => unreachable!("`{ext:?}` has a row of another arity"),
         }
     }
 
     /// `String`か`Bytes`の`s`の`i`番目のバイト。範囲の外なら`slow`へ分岐する。
     fn byte(&mut self, i: Value, s: Value, slow: Block) -> Value {
+        self.in_range(i, s, Body::Text, slow);
+        mem::load_byte(&mut self.b, s, i)
+    }
+
+    /// `i`が種類`body`の物体`obj`の長さか数より小さくなければ`slow`へ分岐する。
+    fn in_range(&mut self, i: Value, obj: Value, body: Body, slow: Block) {
         // 負の`i`は符号なしで長さ以上になるので、比較1回で範囲の外を見分ける
-        let length = mem::length(&mut self.b, s, Body::Text);
+        let length = mem::length(&mut self.b, obj, body);
         let outside = self
             .b
             .ins()
             .icmp(IntCC::UnsignedGreaterThanOrEqual, i, length);
         self.guard(outside, slow);
-        mem::load_byte(&mut self.b, s, i)
     }
 
     /// `failed`が真なら`slow`へ分岐し、偽なら新しいブロックへ進んでbuilderをそこに置く。
@@ -107,5 +122,23 @@ impl<M: Module> FnLower<'_, '_, M> {
         let next = self.b.create_block();
         self.b.ins().brif(failed, slow, &[], next, &[]);
         self.b.switch_to_block(next);
+    }
+}
+
+impl Elem {
+    /// その要素を持つ配列の物体の種類。
+    fn body(self) -> Body {
+        match self {
+            Elem::Int | Elem::Float => Body::Unboxed,
+            Elem::Boxed => Body::Array,
+        }
+    }
+
+    /// 要素の語の型。
+    fn ty(self) -> Type {
+        match self {
+            Elem::Float => types::F64,
+            Elem::Int | Elem::Boxed => types::I64,
+        }
     }
 }

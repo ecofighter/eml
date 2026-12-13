@@ -473,7 +473,7 @@ HIR への変換では、名前解決に加えて、名前の重複と未定義�
   - 生成したコードは、`mem.rs`を通してだけメモリをロードしストアする (狭い幅の形、アトミック、スタックの枠への読み書きを含む)。ほかにロードとストアを書くのは、`thunk.rs` (`eml_enter`の引数と結果の配列) と`bridge.rs` (橋渡しのslotの列) だけである。アトミックな命令は、`Std.Atomic`の数の表の欄を読み書きする`mem.rs`の3つの補助だけが出し、どれも`lower/rows.rs`の1か所から呼ぶ
   - `call_indirect`は、呼ぶ先が実行時の値である所、つまり`lower/apply.rs` (関数の値の適用)、`thunk.rs`、`bridge.rs`だけで使う
   - `CTX_*`のずれを定めない。`mem.rs`を通して`eml_heap`から読む。`eml_heap::Ctx`、`eml_heap::Heap`、`Ctx<…>`の型を名指さない。`Checked`を名指さない
-  - `mem.rs`の物体の補助のどれかを名指す`lower/`のmoduleは、どれも`audit::` (か`FnLower::audit`と`FnLower::count`) を通して監査を出し、`lower/audit.rs`自身はインラインの読み書きをしない。例外は`lower/guarded.rs`で、監査を出さない。その代わり`guarded_row`は検査モードで呼ぶ行の下ろし方へ戻ることから始まり、物体の補助のうちガードした行の補助 (`length`、`load_byte`) だけを名指す。ほかの`lower/`のmoduleは、それらを名指さない
+  - `mem.rs`の物体の補助のどれかを名指す`lower/`のmoduleは、どれも`audit::` (か`FnLower::audit`と`FnLower::count`) を通して監査を出し、`lower/audit.rs`自身はインラインの読み書きをしない。例外は`lower/guarded.rs`で、監査を出さない。その代わり`guarded_row`は検査モードで呼ぶ行の下ろし方へ戻ることから始まり、物体の補助のうちガードした行の補助 (`length`、`load_byte`、`load_word`) だけを名指す。ほかの`lower/`のmoduleは、それらを名指さない
   - `mem.rs`と`lower/`のメモリの印は`MemFlagsData::trusted()`で、`readonly`と`can_move`は使わない。それらの付いたロードは、Craneliftが見張りより前へ動かせるからである。ほかの`MemFlagsData::new()`は、`lower/audit.rs`と`lower/c.rs`の`bitcast`の引数だけである
   - `eml_sched`への辺を持たない。実行の境界の型には`eml_runtime`の再エクスポートを通して届く。thread-localは使わない
   - JITを名指さない (`JITModule`、`JITBuilder`、`cranelift_jit`、`cranelift_native`)。ソースは生の文字列リテラルを持たない。置き場所の走査が生の文字列を扱わないためである

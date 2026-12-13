@@ -266,7 +266,7 @@ fn every_inline_access_has_its_audit() {
     // 補助 (`guarded_helpers`) を名指すのは`lower/guarded.rs`だけで、監査を置かず、検査モードではエントリを呼ぶ腕だけを
     // 通る。両方の一覧にある補助 (`load_rc`など) は、ほかのmoduleも名指してよい。片方にだけある補助は、もう片方の
     // moduleが名指さない
-    let guarded_helpers = ["length", "load_byte"];
+    let guarded_helpers = ["length", "load_byte", "load_word"];
     let audited = [
         "load_rc",
         "store_rc",

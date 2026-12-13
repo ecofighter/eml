@@ -3,7 +3,12 @@
 //! (docs/implementation/testing.mdの「ネイティブのコードの検証」)。
 #![cfg(not(miri))]
 
-use crate::common::native::{agree, called_in_checked, clif, native};
+use eml_io::Clock;
+use eml_jit::{Arg, NativeMachine};
+use eml_native::rows::Elem;
+use eml_runtime::RunConfig;
+
+use crate::common::native::{self as common, agree, called_in_checked, clif, native};
 
 /// `Length(Text)`の形。長さの語を読むだけで、見張りも遅い道もない。
 #[test]
@@ -646,6 +651,428 @@ fn f(i.0: int, n.1: int) -> unit {
     ");
 }
 
+/// `Get(Int)`の形。範囲の見張りの後に、数の語の後ろの`i`番目の語を読む。
+#[test]
+fn an_int_get() {
+    let text = "\
+fn f(borrowed a.0: obj, i.1: int) -> int {
+  let x.2: int = extern \"Std.UnboxedArray.Unboxed Int.get\"(a.0, i.1) @\"main.em\":1:1
+  return x.2
+}
+";
+    insta::assert_snapshot!(clif(text, "f"), @"
+    function %f:f(i64, i64, i64) -> i64 tail {
+        sig0 = (i64, i64, i64) -> i64 tail
+        sig1 = (i64, i64, i64) -> i64 tail
+        sig2 = (i64, i64, i64) -> i64 c
+        fn0 = colocated %f:f sig0
+        fn1 = colocated %eml$raise sig1
+        fn2 = %eml_x_UnboxedArrayGetInt sig2
+
+    block0(v0: i64, v1: i64, v2: i64):
+        v3 = load.i64 notrap aligned v0+40
+        v4 = load.i32 notrap aligned v3
+        v5 = iconst.i32 0
+        v6 = icmp ne v4, v5  ; v5 = 0
+        v7 = get_stack_pointer.i64 
+        v8 = load.i64 notrap aligned v0+48
+        v9 = icmp ult v7, v8
+        v10 = bor v6, v9
+        brif v10, block1, block3
+
+    block1 cold:
+        v11 = func_addr.i64 fn0
+        v12 = iconst.i64 -9223372036854775806
+        v13 = call fn1(v0, v11, v12)  ; v12 = -9223372036854775806
+        brif v13, block2, block3
+
+    block2 cold:
+        v14 = iconst.i64 0
+        return v14  ; v14 = 0
+
+    block3:
+        v16 = load.i64 notrap aligned v1+8
+        v17 = icmp.i64 uge v2, v16
+        brif v17, block4, block6
+
+    block6:
+        v18 = iconst.i64 3
+        v19 = ishl.i64 v2, v18  ; v18 = 3
+        v20 = iadd.i64 v1, v19
+        v21 = load.i64 notrap aligned v20+16
+        jump block5(v21)
+
+    block4 cold:
+        v22 = call fn2(v0, v1, v2)
+        v23 = load.i64 notrap aligned v0+32
+        brif v23, block7, block9
+
+    block7 cold:
+        v24 = func_addr.i64 fn0
+        v25 = iconst.i64 1
+        v26 = call fn1(v0, v24, v25)  ; v25 = 1
+        jump block8
+
+    block8 cold:
+        v27 = iconst.i64 0
+        return v27  ; v27 = 0
+
+    block9 cold:
+        jump block5(v22)
+
+    block5(v15: i64):
+        return v15
+    }
+    ");
+    insta::assert_snapshot!(called_in_checked(text, "f", "eml_x_UnboxedArrayGetInt", 1), @"
+    function %f:f(i64, i64, i64) -> i64 tail {
+        sig0 = (i64, i64, i64) -> i64 tail
+        sig1 = (i64, i64, i64) -> i64 tail
+        sig2 = (i64, i64) c
+        sig3 = (i64, i64, i64) -> i64 c
+        fn0 = colocated %f:f sig0
+        fn1 = colocated %eml$raise sig1
+        fn2 = %eml_rt_audit_count sig2
+        fn3 = %eml_x_UnboxedArrayGetInt sig3
+
+    block0(v0: i64, v1: i64, v2: i64):
+        v3 = load.i64 notrap aligned v0+40
+        v4 = load.i32 notrap aligned v3
+        v5 = iconst.i32 0
+        v6 = icmp ne v4, v5  ; v5 = 0
+        v7 = get_stack_pointer.i64 
+        v8 = load.i64 notrap aligned v0+48
+        v9 = icmp ult v7, v8
+        v10 = bor v6, v9
+        brif v10, block1, block3
+
+    block1 cold:
+        v11 = func_addr.i64 fn0
+        v12 = iconst.i64 -9223372036854775806
+        v13 = call fn1(v0, v11, v12)  ; v12 = -9223372036854775806
+        brif v13, block2, block3
+
+    block2 cold:
+        v14 = iconst.i64 2
+        call fn2(v0, v14)  ; v14 = 2
+        v15 = iconst.i64 0
+        return v15  ; v15 = 0
+
+    block3:
+        v16 = call fn3(v0, v1, v2)
+        v17 = load.i64 notrap aligned v0+32
+        brif v17, block4, block6
+
+    block4 cold:
+        v18 = func_addr.i64 fn0
+        v19 = iconst.i64 1
+        v20 = call fn1(v0, v18, v19)  ; v19 = 1
+        jump block5
+
+    block5 cold:
+        v21 = iconst.i64 2
+        call fn2(v0, v21)  ; v21 = 2
+        v22 = iconst.i64 0
+        return v22  ; v22 = 0
+
+    block6:
+        return v16
+    }
+    ");
+}
+
+/// `Get(Float)`の形。読む語の型も合流のブロックの引数の型も`F64`である。最初の関数は入口で、1語を返さなければならない
+/// ので、`main`を先に置く。
+#[test]
+fn a_float_get() {
+    let text = "\
+fn main() -> unit {
+  return ()
+}
+fn f(borrowed a.0: obj, i.1: int) -> float {
+  let x.2: float = extern \"Std.UnboxedArray.Unboxed Float.get\"(a.0, i.1) @\"main.em\":1:1
+  return x.2
+}
+";
+    insta::assert_snapshot!(clif(text, "f"), @"
+    function %f:f(i64, i64, i64) -> f64 tail {
+        sig0 = (i64, i64, i64) -> f64 tail
+        sig1 = (i64, i64, i64) -> i64 tail
+        sig2 = (i64, i64, i64) -> f64 c
+        fn0 = colocated %f:f sig0
+        fn1 = colocated %eml$raise sig1
+        fn2 = %eml_x_UnboxedArrayGetFloat sig2
+
+    block0(v0: i64, v1: i64, v2: i64):
+        v3 = load.i64 notrap aligned v0+40
+        v4 = load.i32 notrap aligned v3
+        v5 = iconst.i32 0
+        v6 = icmp ne v4, v5  ; v5 = 0
+        v7 = get_stack_pointer.i64 
+        v8 = load.i64 notrap aligned v0+48
+        v9 = icmp ult v7, v8
+        v10 = bor v6, v9
+        brif v10, block1, block3
+
+    block1 cold:
+        v11 = func_addr.i64 fn0
+        v12 = iconst.i64 -9223372036854775806
+        v13 = call fn1(v0, v11, v12)  ; v12 = -9223372036854775806
+        brif v13, block2, block3
+
+    block2 cold:
+        v14 = f64const 0.0
+        return v14  ; v14 = 0.0
+
+    block3:
+        v16 = load.i64 notrap aligned v1+8
+        v17 = icmp.i64 uge v2, v16
+        brif v17, block4, block6
+
+    block6:
+        v18 = iconst.i64 3
+        v19 = ishl.i64 v2, v18  ; v18 = 3
+        v20 = iadd.i64 v1, v19
+        v21 = load.f64 notrap aligned v20+16
+        jump block5(v21)
+
+    block4 cold:
+        v22 = call fn2(v0, v1, v2)
+        v23 = load.i64 notrap aligned v0+32
+        brif v23, block7, block9
+
+    block7 cold:
+        v24 = func_addr.i64 fn0
+        v25 = iconst.i64 1
+        v26 = call fn1(v0, v24, v25)  ; v25 = 1
+        jump block8
+
+    block8 cold:
+        v27 = f64const 0.0
+        return v27  ; v27 = 0.0
+
+    block9 cold:
+        jump block5(v22)
+
+    block5(v15: f64):
+        return v15
+    }
+    ");
+    insta::assert_snapshot!(called_in_checked(text, "f", "eml_x_UnboxedArrayGetFloat", 1), @"
+    function %f:f(i64, i64, i64) -> f64 tail {
+        sig0 = (i64, i64, i64) -> f64 tail
+        sig1 = (i64, i64, i64) -> i64 tail
+        sig2 = (i64, i64) c
+        sig3 = (i64, i64, i64) -> f64 c
+        fn0 = colocated %f:f sig0
+        fn1 = colocated %eml$raise sig1
+        fn2 = %eml_rt_audit_count sig2
+        fn3 = %eml_x_UnboxedArrayGetFloat sig3
+
+    block0(v0: i64, v1: i64, v2: i64):
+        v3 = load.i64 notrap aligned v0+40
+        v4 = load.i32 notrap aligned v3
+        v5 = iconst.i32 0
+        v6 = icmp ne v4, v5  ; v5 = 0
+        v7 = get_stack_pointer.i64 
+        v8 = load.i64 notrap aligned v0+48
+        v9 = icmp ult v7, v8
+        v10 = bor v6, v9
+        brif v10, block1, block3
+
+    block1 cold:
+        v11 = func_addr.i64 fn0
+        v12 = iconst.i64 -9223372036854775806
+        v13 = call fn1(v0, v11, v12)  ; v12 = -9223372036854775806
+        brif v13, block2, block3
+
+    block2 cold:
+        v14 = iconst.i64 2
+        call fn2(v0, v14)  ; v14 = 2
+        v15 = f64const 0.0
+        return v15  ; v15 = 0.0
+
+    block3:
+        v16 = call fn3(v0, v1, v2)
+        v17 = load.i64 notrap aligned v0+32
+        brif v17, block4, block6
+
+    block4 cold:
+        v18 = func_addr.i64 fn0
+        v19 = iconst.i64 1
+        v20 = call fn1(v0, v18, v19)  ; v19 = 1
+        jump block5
+
+    block5 cold:
+        v21 = iconst.i64 2
+        call fn2(v0, v21)  ; v21 = 2
+        v22 = f64const 0.0
+        return v22  ; v22 = 0.0
+
+    block6:
+        return v16
+    }
+    ");
+}
+
+/// `Get(Boxed)`の形。箱の配列の要素は数の語の後ろに並び、読んだ語は速い道の中でインラインの`dup`を受ける。
+#[test]
+fn a_boxed_get() {
+    let text = "\
+fn f(borrowed a.0: obj, i.1: int) -> tobj {
+  let x.2: tobj = extern Std.Array.get(a.0, i.1) @\"main.em\":1:1
+  return x.2
+}
+";
+    insta::assert_snapshot!(clif(text, "f"), @"
+    function %f:f(i64, i64, i64) -> i64 tail {
+        sig0 = (i64, i64, i64) -> i64 tail
+        sig1 = (i64, i64, i64) -> i64 tail
+        sig2 = (i64, i64) c
+        sig3 = (i64, i64, i64) -> i64 c
+        fn0 = colocated %f:f sig0
+        fn1 = colocated %eml$raise sig1
+        fn2 = %eml_rt_dup_slow sig2
+        fn3 = %eml_x_ArrayGet sig3
+
+    block0(v0: i64, v1: i64, v2: i64):
+        v3 = load.i64 notrap aligned v0+40
+        v4 = load.i32 notrap aligned v3
+        v5 = iconst.i32 0
+        v6 = icmp ne v4, v5  ; v5 = 0
+        v7 = get_stack_pointer.i64 
+        v8 = load.i64 notrap aligned v0+48
+        v9 = icmp ult v7, v8
+        v10 = bor v6, v9
+        brif v10, block1, block3
+
+    block1 cold:
+        v11 = func_addr.i64 fn0
+        v12 = iconst.i64 -9223372036854775806
+        v13 = call fn1(v0, v11, v12)  ; v12 = -9223372036854775806
+        brif v13, block2, block3
+
+    block2 cold:
+        v14 = iconst.i64 1
+        return v14  ; v14 = 1
+
+    block3:
+        v16 = load.i64 notrap aligned v1+8
+        v17 = icmp.i64 uge v2, v16
+        brif v17, block4, block6
+
+    block6:
+        v18 = iconst.i64 3
+        v19 = ishl.i64 v2, v18  ; v18 = 3
+        v20 = iadd.i64 v1, v19
+        v21 = load.i64 notrap aligned v20+16
+        v22 = iconst.i64 1
+        v23 = band v21, v22  ; v22 = 1
+        brif v23, block10, block11
+
+    block11:
+        v24 = load.i32 notrap aligned v21
+        v25 = iconst.i32 -1
+        v26 = iadd v24, v25  ; v25 = -1
+        v27 = iconst.i32 0x7fff_fffe
+        v28 = icmp ult v26, v27  ; v27 = 0x7fff_fffe
+        brif v28, block7, block8
+
+    block7:
+        v29 = iconst.i32 1
+        v30 = iadd.i32 v24, v29  ; v29 = 1
+        store notrap aligned v30, v21
+        jump block10
+
+    block8:
+        brif.i32 v24, block9, block10
+
+    block9 cold:
+        call fn2(v0, v21)
+        jump block10
+
+    block10:
+        jump block5(v21)
+
+    block4 cold:
+        v31 = call fn3(v0, v1, v2)
+        v32 = load.i64 notrap aligned v0+32
+        brif v32, block12, block14
+
+    block12 cold:
+        v33 = func_addr.i64 fn0
+        v34 = iconst.i64 1
+        v35 = call fn1(v0, v33, v34)  ; v34 = 1
+        jump block13
+
+    block13 cold:
+        v36 = iconst.i64 1
+        return v36  ; v36 = 1
+
+    block14 cold:
+        jump block5(v31)
+
+    block5(v15: i64):
+        return v15
+    }
+    ");
+    insta::assert_snapshot!(called_in_checked(text, "f", "eml_x_ArrayGet", 1), @"
+    function %f:f(i64, i64, i64) -> i64 tail {
+        sig0 = (i64, i64, i64) -> i64 tail
+        sig1 = (i64, i64, i64) -> i64 tail
+        sig2 = (i64, i64) c
+        sig3 = (i64, i64, i64) -> i64 c
+        fn0 = colocated %f:f sig0
+        fn1 = colocated %eml$raise sig1
+        fn2 = %eml_rt_audit_count sig2
+        fn3 = %eml_x_ArrayGet sig3
+
+    block0(v0: i64, v1: i64, v2: i64):
+        v3 = load.i64 notrap aligned v0+40
+        v4 = load.i32 notrap aligned v3
+        v5 = iconst.i32 0
+        v6 = icmp ne v4, v5  ; v5 = 0
+        v7 = get_stack_pointer.i64 
+        v8 = load.i64 notrap aligned v0+48
+        v9 = icmp ult v7, v8
+        v10 = bor v6, v9
+        brif v10, block1, block3
+
+    block1 cold:
+        v11 = func_addr.i64 fn0
+        v12 = iconst.i64 -9223372036854775806
+        v13 = call fn1(v0, v11, v12)  ; v12 = -9223372036854775806
+        brif v13, block2, block3
+
+    block2 cold:
+        v14 = iconst.i64 2
+        call fn2(v0, v14)  ; v14 = 2
+        v15 = iconst.i64 1
+        return v15  ; v15 = 1
+
+    block3:
+        v16 = call fn3(v0, v1, v2)
+        v17 = load.i64 notrap aligned v0+32
+        brif v17, block4, block6
+
+    block4 cold:
+        v18 = func_addr.i64 fn0
+        v19 = iconst.i64 1
+        v20 = call fn1(v0, v18, v19)  ; v19 = 1
+        jump block5
+
+    block5 cold:
+        v21 = iconst.i64 2
+        call fn2(v0, v21)  ; v21 = 2
+        v22 = iconst.i64 1
+        return v22  ; v22 = 1
+
+    block6:
+        return v16
+    }
+    ");
+}
+
 /// 番号の続く変数の名前を配る、LIRの関数の本体。
 struct Body {
     lines: Vec<String>,
@@ -697,6 +1124,10 @@ enum Make {
     Unboxed(i64),
     /// 生のIntの`n`個の`MutUnboxedArray`。手放す前に凍らせる。
     MutUnboxed(i64),
+    /// 生のFloatの`n`個の配列。
+    UnboxedFloat(i64),
+    /// 生のFloatの`n`個の`MutUnboxedArray`。手放す前に凍らせる。
+    MutUnboxedFloat(i64),
 }
 
 impl Make {
@@ -747,6 +1178,20 @@ impl Make {
                 ),
                 "obj lin",
             ),
+            Make::UnboxedFloat(n) => (
+                body.bind(
+                    "obj",
+                    format!("extern \"Std.UnboxedArray.Unboxed Float.make\"({n}, 7.5)"),
+                ),
+                "obj",
+            ),
+            Make::MutUnboxedFloat(n) => (
+                body.bind(
+                    "obj lin",
+                    format!("extern \"Std.MutUnboxedArray.MutUnboxed Float.make\"({n}, 7.5)"),
+                ),
+                "obj lin",
+            ),
         }
     }
 
@@ -760,7 +1205,7 @@ impl Make {
         }
         let var = match self {
             Make::MutArray(_) => body.bind("obj", format!("extern Std.MutArray.freeze({var})")),
-            Make::MutUnboxed(_) => {
+            Make::MutUnboxed(_) | Make::MutUnboxedFloat(_) => {
                 body.bind("obj", format!("extern Std.MutUnboxedArray.freeze({var})"))
             }
             _ => var.to_string(),
@@ -858,7 +1303,9 @@ impl Make {
             | Make::Array(n)
             | Make::MutArray(n)
             | Make::Unboxed(n)
-            | Make::MutUnboxed(n) => n,
+            | Make::MutUnboxed(n)
+            | Make::UnboxedFloat(n)
+            | Make::MutUnboxedFloat(n) => n,
         }
     }
 
@@ -1205,5 +1652,444 @@ fn an_unmapped_index_takes_the_slow_path() {
             }],
         );
         ends_with_an_index_panic(&text);
+    }
+}
+
+/// 配列の要素を読む行。`lin`なら`MutArray`か`MutUnboxedArray`の行で、配列は`obj lin`である。
+struct GetRow {
+    name: &'static str,
+    elem: Elem,
+    lin: bool,
+}
+
+impl Make {
+    /// 長さが0でない配列`var`の最後の要素を、作ったときの要素と違う値に書き換え、書き換えた配列を返す。範囲の中の添字の
+    /// 読みが、隣の語でなくその語を読むことを、出力で見分けるためである。箱の要素の値は即値に収まらず、`big`が実行時に
+    /// 箱にするので、読み込み時の不死の値でなくヒープの箱になり、読んだ要素の`dup`は物体の数を動かす。
+    fn mark(self, body: &mut Body, var: String) -> String {
+        let last = self.length() - 1;
+        if last < 0 {
+            return var;
+        }
+        let (ty, row, x) = match self {
+            Make::Unboxed(_) => ("obj", "\"Std.UnboxedArray.Unboxed Int.set\"", "-9"),
+            Make::MutUnboxed(_) => (
+                "obj lin",
+                "\"Std.MutUnboxedArray.MutUnboxed Int.write\"",
+                "-9",
+            ),
+            Make::UnboxedFloat(_) => ("obj", "\"Std.UnboxedArray.Unboxed Float.set\"", "-0.5"),
+            Make::MutUnboxedFloat(_) => (
+                "obj lin",
+                "\"Std.MutUnboxedArray.MutUnboxed Float.write\"",
+                "-0.5",
+            ),
+            Make::Array(_) | Make::MutArray(_) => {
+                let x = body.bind("tobj", format!("call big({})", i64::MAX));
+                let (ty, row) = match self {
+                    Make::Array(_) => ("obj", "Std.Array.set"),
+                    _ => ("obj lin", "Std.MutArray.write"),
+                };
+                return body.bind(ty, format!("extern {row}({var}, {last}, {x})"));
+            }
+            _ => unreachable!("only arrays have elements"),
+        };
+        body.bind(ty, format!("extern {row}({var}, {last}, {x})"))
+    }
+
+    /// `mark`の後の配列の`i`番目の要素の印字。
+    fn element(self, i: i64) -> String {
+        let last = i == self.length() - 1;
+        match self {
+            Make::Unboxed(_) | Make::MutUnboxed(_) => if last { "-9" } else { "7" }.to_string(),
+            Make::UnboxedFloat(_) | Make::MutUnboxedFloat(_) => {
+                if last { "-0.5" } else { "7.5" }.to_string()
+            }
+            Make::Array(_) | Make::MutArray(_) => if last { i64::MAX } else { 7 }.to_string(),
+            _ => unreachable!("only arrays have elements"),
+        }
+    }
+}
+
+/// 行`row`を`cases`の順に呼ぶプログラム。配列は`mark`で最後の要素を書き換えてから使う。配列と添字は`at`の引数で渡すので、
+/// 見張りの比較は実行時の値に働き、Craneliftが定数に畳まない。`lin`の配列は`at`が手放す。箱の要素は配列を手放した
+/// 後に`pt`が開く。`pt`はその前に箱を1つ確保するので、読みが要素を`dup`していなければ、配列が要素を解放し、確保が
+/// その記憶を使い直して、印字が変わる。
+fn get_program(row: &GetRow, cases: &[Case]) -> String {
+    let mut body = Body::new();
+    for case in cases {
+        let (var, _) = case.make.emit(&mut body);
+        let var = case.make.mark(&mut body, var);
+        if case.shared {
+            body.push(format!("dup {var}"));
+            let g = body.bind("tobj", format!("closure keep({var})"));
+            let t = body.bind("obj", format!("par (,) #0(&one, {g})"));
+            body.push(format!("decref {t}"));
+        }
+        let index = case.index.expect("a get has an index");
+        let (ty, show) = match row.elem {
+            Elem::Int => ("int", "p"),
+            Elem::Float => ("float", "pf"),
+            Elem::Boxed => ("tobj", "pt"),
+        };
+        let result = body.bind(ty, format!("call at({var}, {index})"));
+        if !row.lin {
+            case.make.drop(&mut body, &var);
+        }
+        body.bind("unit", format!("call {show}({result})"));
+    }
+    // `lin`の仮引数は借りられないので、`lin`の配列は`at`が受け取り、読んだ後で`drop`で手放す
+    let (array, release) = if row.lin {
+        ("a.0: obj lin", "  let u.4: unit = drop a.0\n")
+    } else {
+        ("borrowed a.0: obj", "")
+    };
+    let read = match row.elem {
+        Elem::Int => format!(
+            "  let x.2: int = extern ROW(a.0, i.1) @\"main.em\":1:1\n{release}  return x.2\n"
+        ),
+        Elem::Float => format!(
+            "  let x.2: float = extern ROW(a.0, i.1) @\"main.em\":1:1\n{release}  return x.2\n"
+        ),
+        Elem::Boxed => format!(
+            "  let x.2: tobj = extern ROW(a.0, i.1) @\"main.em\":1:1\n{release}  return x.2\n"
+        ),
+    };
+    let functions = format!(
+        "\
+fn at({array}, i.1: int) -> {ret} {{
+{read}}}
+fn pf(x.0: float) -> unit {{
+  let s.1: obj = extern \"Prelude.Show Float.show\"(x.0)
+  let u.2: unit = extern Prelude.println(s.1)
+  return u.2
+}}
+fn big(n.0: int) -> tobj {{
+  let b.1: tobj = box n.0
+  return b.1
+}}
+fn pt(x.0: tobj) -> unit {{
+  let f.1: tobj = call big({filler})
+  let n.2: int = unbox x.0
+  decref x.0
+  decref f.1
+  let u.3: unit = call p(n.2)
+  return u.3
+}}
+",
+        ret = match row.elem {
+            Elem::Int => "int",
+            Elem::Float => "float",
+            Elem::Boxed => "tobj",
+        },
+        filler = i64::MIN,
+        read = read.replace("ROW", row.name),
+    );
+    program(&body, &functions)
+}
+
+/// 行`row`の配列。長さ0、1、1000の配列と、`shared`なら共有の印の付いた配列、`immortal`なら不死の空の配列である。
+struct Arrays {
+    empty: Make,
+    one: Make,
+    long: Make,
+    shared: bool,
+    immortal: Option<Make>,
+}
+
+/// `Get`の行`row`を、範囲の中の添字で1つのプログラムで、範囲の外の添字でそれぞれ別のプログラムで呼ぶ。範囲の外の添字は
+/// runを終えるからである。どのプログラムも両方のモードで同じ出力と結果になる。
+fn elements_agree(row: &GetRow, arrays: &Arrays) {
+    let case = |make: Make, shared: bool, index: i64| Case {
+        make,
+        shared,
+        index: Some(index),
+    };
+    let last = arrays.long.length() - 1;
+    let mut inside = vec![
+        case(arrays.one, false, 0),
+        case(arrays.long, false, 0),
+        case(arrays.long, false, last),
+    ];
+    if arrays.shared {
+        inside.extend([case(arrays.long, true, 0), case(arrays.long, true, last)]);
+    }
+    let text = get_program(row, &inside);
+    agree(&text);
+    let expected: String = inside
+        .iter()
+        .map(|case| format!("{}\n", case.make.element(case.index.expect("an index"))))
+        .collect();
+    assert_eq!(native(&text), (expected, Ok(None)));
+    let mut outside = vec![
+        case(arrays.long, false, -1),
+        case(arrays.long, false, last + 1),
+        case(arrays.empty, false, 0),
+        case(arrays.one, false, i64::MIN),
+        case(arrays.long, arrays.shared, i64::MAX),
+    ];
+    if let Some(immortal) = arrays.immortal {
+        outside.extend([case(immortal, false, 0), case(immortal, false, i64::MAX)]);
+    }
+    for outside in outside {
+        let text = get_program(row, &[outside]);
+        agree(&text);
+        ends_with_an_index_panic(&text);
+    }
+}
+
+#[test]
+fn unboxed_array_get_int_agrees() {
+    elements_agree(
+        &GetRow {
+            name: "\"Std.UnboxedArray.Unboxed Int.get\"",
+            elem: Elem::Int,
+            lin: false,
+        },
+        &Arrays {
+            empty: Make::Unboxed(0),
+            one: Make::Unboxed(1),
+            long: Make::Unboxed(1000),
+            shared: true,
+            immortal: None,
+        },
+    );
+}
+
+#[test]
+fn mut_unboxed_array_read_int_agrees() {
+    elements_agree(
+        &GetRow {
+            name: "\"Std.MutUnboxedArray.MutUnboxed Int.read\"",
+            elem: Elem::Int,
+            lin: true,
+        },
+        &Arrays {
+            empty: Make::MutUnboxed(0),
+            one: Make::MutUnboxed(1),
+            long: Make::MutUnboxed(1000),
+            shared: false,
+            immortal: None,
+        },
+    );
+}
+
+#[test]
+fn unboxed_array_get_float_agrees() {
+    elements_agree(
+        &GetRow {
+            name: "\"Std.UnboxedArray.Unboxed Float.get\"",
+            elem: Elem::Float,
+            lin: false,
+        },
+        &Arrays {
+            empty: Make::UnboxedFloat(0),
+            one: Make::UnboxedFloat(1),
+            long: Make::UnboxedFloat(1000),
+            shared: true,
+            immortal: None,
+        },
+    );
+}
+
+#[test]
+fn mut_unboxed_array_read_float_agrees() {
+    elements_agree(
+        &GetRow {
+            name: "\"Std.MutUnboxedArray.MutUnboxed Float.read\"",
+            elem: Elem::Float,
+            lin: true,
+        },
+        &Arrays {
+            empty: Make::MutUnboxedFloat(0),
+            one: Make::MutUnboxedFloat(1),
+            long: Make::MutUnboxedFloat(1000),
+            shared: false,
+            immortal: None,
+        },
+    );
+}
+
+#[test]
+fn array_get_agrees() {
+    elements_agree(
+        &GetRow {
+            name: "Std.Array.get",
+            elem: Elem::Boxed,
+            lin: false,
+        },
+        &Arrays {
+            empty: Make::Array(0),
+            one: Make::Array(1),
+            long: Make::Array(1000),
+            shared: true,
+            immortal: None,
+        },
+    );
+}
+
+#[test]
+fn mut_array_read_agrees() {
+    elements_agree(
+        &GetRow {
+            name: "Std.MutArray.read",
+            elem: Elem::Boxed,
+            lin: true,
+        },
+        &Arrays {
+            empty: Make::MutArray(0),
+            one: Make::MutArray(1),
+            long: Make::MutArray(1000),
+            shared: false,
+            immortal: Some(Make::EmptyMutArray),
+        },
+    );
+}
+
+/// 関数`name`を`args`で、`checked`なら検査モードの、そうでなければ速いモードのマシンで呼ぶ。
+fn call_in(checked: bool, text: &str, name: &str, args: &[Arg]) -> Vec<Arg> {
+    let program = common::program(text);
+    let config = RunConfig::new(Clock::virtual_time()).with_debug_heap(checked);
+    let mut machine = NativeMachine::new(&config, common::host());
+    machine
+        .load(&program, &eml_test_support::link(&program))
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    // SAFETY: R-5: 呼ぶ関数は`float`と`int`を取り、自分で作った配列だけを読むので、どの引数でも前提を満たす
+    let results = unsafe { machine.call(name, args, common::options()) }
+        .unwrap_or_else(|error| panic!("{error}"));
+    machine.close();
+    results
+}
+
+/// `Float`の行はNaNの中身を変えない。値は`call`の引数で渡し、結果の`F64`のビットを両方のモードで比べる。NaNの
+/// ビットを出すexternはないからである。`get`と`read`は、`x`の2つの要素の配列を作り、`i`番目を読む。
+#[test]
+fn float_gets_keep_nan_payloads() {
+    let text = "\
+fn main() -> unit {
+  return ()
+}
+fn get(x.0: float, i.1: int) -> float {
+  let a.2: obj = extern \"Std.UnboxedArray.Unboxed Float.make\"(2, x.0)
+  let r.3: float = extern \"Std.UnboxedArray.Unboxed Float.get\"(a.2, i.1) @\"main.em\":1:1
+  decref a.2
+  return r.3
+}
+fn read(x.0: float, i.1: int) -> float {
+  let a.2: obj lin = extern \"Std.MutUnboxedArray.MutUnboxed Float.make\"(2, x.0)
+  let r.3: float = extern \"Std.MutUnboxedArray.MutUnboxed Float.read\"(a.2, i.1) @\"main.em\":1:1
+  let f.4: obj = extern Std.MutUnboxedArray.freeze(a.2)
+  decref f.4
+  return r.3
+}
+";
+    for bits in [0x7ff8_0000_dead_beef_u64, 0xfff8_0000_0000_1234] {
+        for name in ["get", "read"] {
+            for checked in [false, true] {
+                let args = [Arg::F64(f64::from_bits(bits)), Arg::I64(1)];
+                let got = call_in(checked, text, name, &args);
+                let [Arg::F64(x)] = got[..] else {
+                    panic!("`{name}` returns one float: {got:?}");
+                };
+                assert_eq!(x.to_bits(), bits, "`{name}`, checked: {checked}");
+            }
+        }
+    }
+}
+
+/// 写されていない番地の添字`1 << 47`。要素の語のずれは`8 * (1 << 47) = 1 << 50`なので、見張りより前に読み込みが
+/// 動いていれば、速いコードはそこを読んでプロセスごと落ちる (docs/implementation/testing.mdの「ネイティブのコードの検証」)。
+#[test]
+fn an_unmapped_element_index_takes_the_slow_path() {
+    for (row, make) in [
+        (
+            GetRow {
+                name: "\"Std.UnboxedArray.Unboxed Int.get\"",
+                elem: Elem::Int,
+                lin: false,
+            },
+            Make::Unboxed(6),
+        ),
+        (
+            GetRow {
+                name: "\"Std.MutUnboxedArray.MutUnboxed Int.read\"",
+                elem: Elem::Int,
+                lin: true,
+            },
+            Make::MutUnboxed(6),
+        ),
+        (
+            GetRow {
+                name: "\"Std.UnboxedArray.Unboxed Float.get\"",
+                elem: Elem::Float,
+                lin: false,
+            },
+            Make::UnboxedFloat(6),
+        ),
+        (
+            GetRow {
+                name: "\"Std.MutUnboxedArray.MutUnboxed Float.read\"",
+                elem: Elem::Float,
+                lin: true,
+            },
+            Make::MutUnboxedFloat(6),
+        ),
+        (
+            GetRow {
+                name: "Std.Array.get",
+                elem: Elem::Boxed,
+                lin: false,
+            },
+            Make::Array(6),
+        ),
+        (
+            GetRow {
+                name: "Std.MutArray.read",
+                elem: Elem::Boxed,
+                lin: true,
+            },
+            Make::MutArray(6),
+        ),
+    ] {
+        let text = get_program(
+            &row,
+            &[Case {
+                make,
+                shared: false,
+                index: Some(1 << 47),
+            }],
+        );
+        ends_with_an_index_panic(&text);
+    }
+}
+
+/// 速い道の`dup`の遅い道の呼び出しは入る先を名指すので、出どころの表を作る読み込みは、呼び出しの地点の確かめを通る
+/// (docs/spec/native.mdの「出どころの表」)。
+#[test]
+fn a_boxed_get_passes_the_origin_check() {
+    let row = GetRow {
+        name: "Std.Array.get",
+        elem: Elem::Boxed,
+        lin: false,
+    };
+    let text = get_program(
+        &row,
+        &[Case {
+            make: Make::Array(2),
+            shared: false,
+            index: Some(1),
+        }],
+    );
+    let program = common::program(&text);
+    for checked in [false, true] {
+        let config = RunConfig::new(Clock::virtual_time())
+            .with_debug_heap(checked)
+            .with_origins(true);
+        let mut machine = NativeMachine::new(&config, common::host());
+        machine
+            .load(&program, &eml_test_support::link(&program))
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(machine.origins().len(), 1);
+        machine.close();
     }
 }

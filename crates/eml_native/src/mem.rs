@@ -232,6 +232,15 @@ impl Body {
             Body::Unboxed => layout::UNBOXED_COUNT_WORD,
         }
     }
+
+    /// 中身の最初の語の、ペイロードの中の位置。箱の要素の配列はいつも数の語を持つので、その要素は数の語の後に並ぶ。
+    fn first_word(self) -> usize {
+        match self {
+            Body::Text => layout::BODY_FIRST,
+            Body::Array => layout::EXTENDED_FIRST,
+            Body::Unboxed => layout::UNBOXED_FIRST,
+        }
+    }
 }
 
 /// ペイロードの`i`番目の語の、ヘッダからのバイトのずれ。
@@ -257,6 +266,20 @@ pub fn load_byte(b: &mut FunctionBuilder, obj: Value, i: Value) -> Value {
         MemFlagsData::trusted(),
         address,
         slot_offset(layout::BODY_FIRST),
+    )
+}
+
+/// 配列の物体`obj` (種類`body`) の`i`番目の要素の語を型`ty`で読む。呼ぶ側は、`i`が数より小さいことを確かめてある。
+pub fn load_word(b: &mut FunctionBuilder, obj: Value, body: Body, i: Value, ty: Type) -> Value {
+    let scaled = b
+        .ins()
+        .ishl_imm_u(i, i64::from(layout::WORD_BYTES.trailing_zeros()));
+    let address = b.ins().iadd(obj, scaled);
+    b.ins().load(
+        ty,
+        MemFlagsData::trusted(),
+        address,
+        slot_offset(body.first_word()),
     )
 }
 
