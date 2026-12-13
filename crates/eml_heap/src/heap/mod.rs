@@ -3565,34 +3565,54 @@ impl<M: Mode> Heap<M> {
             final(self).region == old(self).region,
             final(self).worker == old(self).worker,
     {
+        proof {
+            self.core.lemma_shape(root@.addr);
+        }
+        let (first, n) = self.core.scan_get(root);
+        let ghost s0 = self.core;
+        proof {
+            if c {
+                s0.lemma_evolved_self(0);
+                s0.lemma_draining_root(root, first as int, n as int);
+            }
+        }
+        // 走査する語のない物体は子を持たないので、作業リストに触れずに箱を空ける
+        // (docs/spec/object-model.mdの「核の操作」)。種類ではなく走査する語の数で分けるのは、`String`、`Bytes`、
+        // `Raw`、`Float`、`BigInt`、`Foreign`と走査する語のない`Data`が一度の比較でこの道に入り、種類を並べると比較が
+        // 増えるからである
+        if n == 0 {
+            self.free_box(root, Ghost(c));
+            proof {
+                self.core.lemma_tokens_kept_step(s0, s0, root@.addr);
+                if c {
+                    self.core.lemma_drained_one(
+                        s0,
+                        s0,
+                        root,
+                        first as int,
+                        Set::empty(),
+                        Seq::empty(),
+                    );
+                    self.core.lemma_work_empty(Seq::empty());
+                }
+            }
+            return Ok(());
+        }
         let mut work = Vec::new();
         mem::swap(&mut work, &mut self.work);
         work.clear();
-        let w = Word::from_ptr(root);
         proof {
-            self.core.lemma_shape(root@.addr);
-            lemma_aligned_is_ptr(root@.addr);
+            assert(work@ =~= Seq::<Word>::empty());
         }
-        work.push(w);
-        proof {
-            assert(work@[0] == w);
-            if c {
-                assert forall|b: usize|
-                    #![trigger self.core.state(b)]
-                    self.core.dom().contains(b) && self.core.state(b) == BlockState::Dying
-                        && None::<usize> != Some(b) implies listed(work@, b) by {
-                    assert(work@[0].bits_spec() == b);
-                }
-            }
-        }
-        let r = self.drain(&mut work, Ghost(c));
+        // 根は作業リストに積まずに渡す。積んですぐに取り出す手間を省くためである
+        let r = self.drain_from(&mut work, root, first, n, Ghost(c));
         work.clear();
         mem::swap(&mut work, &mut self.work);
         r
     }
 
-    /// 最後の参照を失った物体を空け、それで最後の参照を失った子を作業リストに積む。子は走査の逆の順に手放す。最初の
-    /// フィールドを先に、最後のフィールド (cons セルの残りのリスト) を後に空けて、作業リストを短く保つためである。
+    /// 作業リストの最後の物体を取り出し、`drain_from`で作業リストが空になるまで空ける。
+    #[inline]
     fn drain(&mut self, work: &mut Vec<Word>, Ghost(c): Ghost<bool>) -> (r: Result<(), HeapError>)
         requires
             !M::CHECKED ==> c,
@@ -3627,13 +3647,113 @@ impl<M: Mode> Heap<M> {
             final(self).worker == old(self).worker,
     {
         let ghost s0 = self.core;
+        let ghost before = work@;
+        let w = match work.pop() {
+            Some(w) => w,
+            None => {
+                proof {
+                    s0.lemma_kept_live_refl();
+                    if c {
+                        s0.lemma_evolved_self(0);
+                        s0.lemma_work_empty(work@);
+                    }
+                }
+                return Ok(());
+            },
+        };
         proof {
+            if c {
+                s0.lemma_work_pop(before, work@, w);
+            }
+            if M::CHECKED {
+                s0.lemma_safe_work_pop(before, work@, w);
+            }
+        }
+        let h = self.header_of(w);
+        proof {
+            self.core.lemma_shape(h@.addr);
+        }
+        let (first, n) = self.core.scan_get(h);
+        proof {
+            if c {
+                s0.lemma_evolved_self(0);
+                self.core.lemma_draining_start(h, w, first as int, n as int, work@);
+            }
+        }
+        self.drain_from(work, h, first, n, Ghost(c))
+    }
+
+    /// 子を手放している途中の`h`から始め、作業リストが空になるまで物体を空ける。最後の参照を失った子は作業リストに
+    /// 積み、子は走査の逆の順に手放す。最初のフィールドを先に、最後のフィールド (consセルの残りのリスト) を後に空けて、
+    /// 作業リストを短く保つためである。`h`は作業リストに積まずに受け取るので、根も取り出した物体も同じ道を通る。
+    #[inline(never)]
+    fn drain_from(
+        &mut self,
+        work: &mut Vec<Word>,
+        h: *mut Header,
+        first: usize,
+        n: usize,
+        Ghost(c): Ghost<bool>,
+    ) -> (r: Result<(), HeapError>)
+        requires
+            !M::CHECKED ==> c,
+            old(self).region_tied(),
+            c ==> old(self).core.full(),
+            c ==> old(self).core.draining(h, first as int, n as int, Set::empty(), old(work)@),
+            M::CHECKED ==> old(self).core.safe_wf(),
+            M::CHECKED ==> old(self).core.safe_work(old(work)@, Some(h@.addr)),
+            old(self).core.checked() == M::CHECKED,
+            old(self).core.model@.building is None,
+            old(self).core.dom().contains(h@.addr),
+            h == old(self).core.block(h@.addr),
+            old(self).core.state(h@.addr) == BlockState::Dying,
+            first == p_first(old(self).core.perm(h@.addr)),
+            n == p_count(old(self).core.perm(h@.addr)),
+            first + n <= old(self).core.cap(h@.addr),
+        ensures
+            final(self).building == old(self).building,
+            M::CHECKED ==> final(self).core.dom() == old(self).core.dom(),
+            M::CHECKED ==> final(self).core.pages == old(self).core.pages,
+            final(self).core.model@.tokens == old(self).core.model@.tokens,
+            final(self).tokens == old(self).tokens,
+            !M::CHECKED ==> r is Ok,
+            c ==> r is Ok || chain_err(r),
+            c ==> final(self).core.full(),
+            M::CHECKED ==> final(self).core.safe_wf(),
+            final(self).core.env == old(self).core.env,
+            c && r is Ok ==> final(self).core.quiet() && final(self).core.evolved(
+                old(self).core,
+                0,
+                0,
+            ),
+            final(self).core.tokens_kept(old(self).core),
+            final(self).core.kept_live(old(self).core),
+            final(self).core.model@.building is None,
+            final(self).dummy == old(self).dummy,
+            final(self).region == old(self).region,
+            final(self).worker == old(self).worker,
+    {
+        let ghost s0 = self.core;
+        proof {
+            s0.lemma_kept_live_refl();
             if c {
                 s0.lemma_evolved_self(0);
             }
         }
-        // `while let` では取り出す前の作業リストを ghost の値に取れないので、`loop` と `match` で書く
+        let mut h = h;
+        let mut first = first;
+        let mut n = n;
+        // `while let`では取り出す前の作業リストをghostの値に取れないので、`loop`の終わりで`match`して取り出す
         loop
+            invariant_except_break
+                c ==> self.core.draining(h, first as int, n as int, Set::empty(), work@),
+                M::CHECKED ==> self.core.safe_work(work@, Some(h@.addr)),
+                self.core.dom().contains(h@.addr),
+                h == self.core.block(h@.addr),
+                self.core.state(h@.addr) == BlockState::Dying,
+                first == p_first(self.core.perm(h@.addr)),
+                n == p_count(self.core.perm(h@.addr)),
+                first + n <= self.core.cap(h@.addr),
             invariant
                 !M::CHECKED ==> c,
                 self.region_tied(),
@@ -3646,8 +3766,6 @@ impl<M: Mode> Heap<M> {
                 M::CHECKED ==> self.core.safe_wf(),
                 self.core.checked() == M::CHECKED,
                 self.core.env == old(self).core.env,
-                c ==> self.core.work_ok(work@),
-                M::CHECKED ==> self.core.safe_work(work@, None),
                 c ==> self.core.evolved(s0, 0, 0),
                 self.core.tokens_kept(s0),
                 self.core.kept_live(s0),
@@ -3658,32 +3776,10 @@ impl<M: Mode> Heap<M> {
                 self.worker == old(self).worker,
             ensures
                 work@.len() == 0,
+                c ==> self.core.work_ok(work@),
             decreases self.core.active().len(),
         {
             let ghost s1 = self.core;
-            let ghost before = work@;
-            let w = match work.pop() {
-                Some(w) => w,
-                None => break,
-            };
-            proof {
-                if c {
-                    self.core.lemma_work_pop(before, work@, w);
-                }
-                if M::CHECKED {
-                    self.core.lemma_safe_work_pop(before, work@, w);
-                }
-            }
-            let h = self.header_of(w);
-            proof {
-                self.core.lemma_shape(h@.addr);
-            }
-            let (first, n) = self.core.scan_get(h);
-            proof {
-                if c {
-                    self.core.lemma_draining_start(h, w, first as int, n as int, work@);
-                }
-            }
             let mut i = n;
             while i > 0
                 invariant
@@ -3796,6 +3892,31 @@ impl<M: Mode> Heap<M> {
                 assert(pre.active().contains(h@.addr));
                 vstd::set::lemma_set_remove_len(pre.active(), h@.addr);
             }
+            let ghost before = work@;
+            let w = match work.pop() {
+                Some(w) => w,
+                None => break,
+            };
+            proof {
+                if c {
+                    self.core.lemma_work_pop(before, work@, w);
+                }
+                if M::CHECKED {
+                    self.core.lemma_safe_work_pop(before, work@, w);
+                }
+            }
+            h = self.header_of(w);
+            proof {
+                self.core.lemma_shape(h@.addr);
+            }
+            let (f, m) = self.core.scan_get(h);
+            proof {
+                if c {
+                    self.core.lemma_draining_start(h, w, f as int, m as int, work@);
+                }
+            }
+            first = f;
+            n = m;
         }
         proof {
             if c {

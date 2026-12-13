@@ -14,6 +14,38 @@ fn a_cons_list_is_freed_by_one_decref<M: Mode>() {
     assert_eq!(mortal(&mut heap), 0);
 }
 
+/// 走査する語のない物体は作業リストを通らずに空く。`String`、`Bytes`、`Raw`、`Float`、`BigInt`の箱と、走査する語のない
+/// `Data`を1つずつ確かめる。`Foreign`はMiriで走る`trusted`のテストが確かめる。
+fn scanless_roots_are_freed_at_once<M: Mode>() {
+    let mut heap = Heap::<M>::new();
+    let words = [
+        heap.alloc_string("text"),
+        heap.alloc_bytes(b"ab"),
+        heap.alloc_unboxed(3, 0, false),
+        heap.alloc_float(1.5f64.to_bits()),
+        heap.alloc_int(i64::MAX),
+        heap.alloc_data(0, 0, 2, false),
+    ];
+    assert_eq!(mortal(&mut heap), 6);
+    for w in words {
+        unsafe { heap.decref(w) }.unwrap();
+    }
+    assert_eq!(mortal(&mut heap), 0);
+}
+
+/// 子を持つ根から始まる連鎖が、走査する語のない子も空ける。
+fn a_chain_frees_scanless_children<M: Mode>() {
+    let mut heap = Heap::<M>::new();
+    let s = heap.alloc_string("text");
+    let f = heap.alloc_float(1.5f64.to_bits());
+    let inner = cons(&mut heap, f, Word::imm(0));
+    let outer = cons(&mut heap, s, inner);
+    // セル2つと文字列と浮動小数点数の箱。nilは即値である
+    assert_eq!(mortal(&mut heap), 4);
+    unsafe { heap.decref(outer) }.unwrap();
+    assert_eq!(mortal(&mut heap), 0);
+}
+
 fn a_dupped_object_survives_one_decref<M: Mode>() {
     let mut heap = Heap::<M>::new();
     let x = list(&mut heap, 1);
@@ -355,6 +387,8 @@ both_modes!(
     the_raw_words_of_new_data_read_zero,
     a_wrapping_size_panics_before_allocating,
     a_cons_list_is_freed_by_one_decref,
+    scanless_roots_are_freed_at_once,
+    a_chain_frees_scanless_children,
     a_dupped_object_survives_one_decref,
     a_long_list_with_boxed_elements_frees_with_a_short_worklist,
     a_deep_chain_does_not_overflow_the_stack,

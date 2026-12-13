@@ -18,6 +18,22 @@ fn using_a_freed_object_is_an_error() {
     }
 }
 
+/// 作業リストを通らずに空いた物体も、ほかの物体と同じく隔離されて使えなくなる。
+#[test]
+fn a_freed_scanless_object_is_quarantined() {
+    let mut heap = H::new();
+    let s = heap.alloc_string("text");
+    let f = heap.alloc_float(1.5f64.to_bits());
+    for x in [s, f] {
+        unsafe {
+            heap.decref(x).unwrap();
+            assert_eq!(heap.dup(x), Err(HeapError::UseAfterFree));
+            assert_eq!(heap.decref(x), Err(HeapError::UseAfterFree));
+            assert_eq!(heap.is_unique(x), Err(HeapError::UseAfterFree));
+        }
+    }
+}
+
 #[test]
 fn a_freed_word_is_reported_by_every_operation() {
     let mut heap = H::new();
