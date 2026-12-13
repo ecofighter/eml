@@ -1,11 +1,19 @@
-# 流すものと理由はdocs/implementation/distribution.mdの「リリース」にある。`v*`のtagのpushだけが下書きのリリースを作り、
-# ほかの起動は4つのアーカイブをworkflowのartifactに残す試し (dry run) である
+# 流すものと理由はdocs/implementation/distribution.mdの「リリース」にある。`v*`のtagのpushは下書きのリリースを、
+# 毎日の起動はmainのnightlyのprereleaseを作る。ほかの起動は4つのアーカイブをworkflowのartifactに残す試し (dry run) である
 name: Release
 
 on:
   push:
     tags: ['v*']
+  # 日本時間の3時
+  schedule:
+    - cron: '0 18 * * *'
   workflow_dispatch:
+    inputs:
+      nightly:
+        description: mainの先頭でnightlyを作り直す
+        type: boolean
+        default: false
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -37,8 +45,50 @@ defaults:
     shell: bash
 
 jobs:
+  # 起動の種類 (release、nightly、dry) を決める。毎日の起動は、tag `nightly`がすでにmainの先頭を指していれば組まない。
+  # 日付はここで1回だけ取り、4つのtargetのアーカイブの名前をそろえる
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      kind: ${{ steps.plan.outputs.kind }}
+      date: ${{ steps.plan.outputs.date }}
+      skip: ${{ steps.plan.outputs.skip }}
+    steps:
+      - name: Plan
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NIGHTLY: ${{ inputs.nightly }}
+        run: |
+          kind=dry
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            kind=release
+          elif [ "$GITHUB_EVENT_NAME" = schedule ] || [ "$NIGHTLY" = true ]; then
+            if [ "$GITHUB_REF" != refs/heads/main ]; then
+              echo "::error::nightly is built only from main, not $GITHUB_REF"
+              exit 1
+            fi
+            kind=nightly
+          fi
+          skip=false
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            tagged=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/nightly" --jq .object.sha 2>/dev/null || true)
+            if [ "$tagged" = "$GITHUB_SHA" ]; then
+              echo "nightly already points to $GITHUB_SHA"
+              skip=true
+            fi
+          fi
+          {
+            echo "kind=$kind"
+            echo "date=$(date -u +%Y%m%d)"
+            echo "skip=$skip"
+          } >> "$GITHUB_OUTPUT"
+
   build:
     name: build (${{ matrix.target }})
+    needs: plan
+    if: needs.plan.outputs.skip != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -73,17 +123,21 @@ jobs:
         id: name
         env:
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          KIND: ${{ needs.plan.outputs.kind }}
+          DATE: ${{ needs.plan.outputs.date }}
         run: |
           version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
           test -n "$version"
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
-            if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
-              echo "::error::tag $GITHUB_REF_NAME does not match workspace.package.version $version"
-              exit 1
-            fi
-          else
-            version="$version-dev.${SHA:0:7}"
-          fi
+          case $KIND in
+            release)
+              if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+                echo "::error::tag $GITHUB_REF_NAME does not match workspace.package.version $version"
+                exit 1
+              fi
+              ;;
+            nightly) version="$version-nightly.$DATE.${SHA:0:7}" ;;
+            *) version="$version-dev.${SHA:0:7}" ;;
+          esac
           echo "name=eml-$version-$TARGET" >> "$GITHUB_OUTPUT"
       # Linuxは、ビルドに要るパッケージとrustupを入れた古いUbuntuのコンテナの中で組む。rustup-initは版とSHA-256で固定する
       - name: Build in the container
@@ -119,7 +173,7 @@ jobs:
         run: bash nix/dist.sh --features "$FEATURES" "$NAME"
       # 署名の識別は、証明書がなければad hocの`-`である。証明書があれば、secure timestampを付けて署名し、公証を受ける
       # (docs/implementation/distribution.mdの「macOSの署名と公証」)。pull requestには証明書を渡さず、いつもad hocで署名する。
-      # 試しがsecretsを使うのは、手で起動したときだけである
+      # secretsを使うのは、tagのpush、毎日の起動、手動の起動である
       - name: Sign
         if: runner.os == 'macOS'
         env:
@@ -212,8 +266,8 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: build
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [plan, build]
+    if: needs.plan.outputs.kind != 'dry'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -237,6 +291,24 @@ jobs:
           subject-path: eml-*
       # リリースは下書きで、人が中身を見て公開する
       - name: Draft the release
+        if: needs.plan.outputs.kind == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "eml ${GITHUB_REF_NAME#v}" eml-* SHA256SUMS
+      # nightlyは1つだけ持つ。前のリリースとtagを消し、mainの先頭に新しいprereleaseを作る。latestにはしない
+      - name: Replace the nightly release
+        if: needs.plan.outputs.kind == 'nightly'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DATE: ${{ needs.plan.outputs.date }}
+        run: |
+          if gh release view nightly --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete nightly --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+          fi
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/nightly" >/dev/null 2>&1; then
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/nightly"
+          fi
+          gh release create nightly --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "eml nightly $DATE" \
+            --notes "An unstable build of main at $GITHUB_SHA ($DATE UTC). It is replaced every day main changes." \
+            eml-* SHA256SUMS
