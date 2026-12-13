@@ -10,7 +10,7 @@ use eml_test_support::{
 };
 
 /// テストを持つ基準のプログラム。`bench/` にプログラムを足したら、ここと下のテストの関数の両方に足す。
-const PROGRAMS: [&str; 50] = [
+const PROGRAMS: [&str; 51] = [
     "apply_float",
     "apply_int",
     "atomic",
@@ -44,6 +44,7 @@ const PROGRAMS: [&str; 50] = [
     "push_fold_by_hand",
     "rbtree",
     "records",
+    "records_shared",
     "records_wide",
     "sieve_by_hand",
     "sieve_var",
@@ -338,6 +339,36 @@ fn ep_float() {
         allocations: 9,
         reuses: 0,
         peak_objects: 8,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    ");
+}
+
+#[test]
+fn records_shared() {
+    insta::assert_debug_snapshot!(stats("records_shared", "10000300000\n"), @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 11,
+        rc_increments: 200000,
+        rc_decrements: 400006,
+        boxes: 100005,
+        unboxes: 100000,
+        allocations: 200007,
+        reuses: 100001,
+        peak_objects: 100008,
         tasks: 0,
         parks: 0,
         dropped_failures: 0,
@@ -2027,6 +2058,7 @@ fn unwind_points() {
     push_fold_by_hand: 4
     rbtree: 15
     records: 9
+    records_shared: 9
     records_wide: 13
     sieve_by_hand: 14
     sieve_var: 36
@@ -2120,6 +2152,7 @@ fn owned_variants() {
     push_fold_by_hand:
     rbtree:
     records:
+    records_shared:
     records_wide:
     sieve_by_hand:
     sieve_var:
