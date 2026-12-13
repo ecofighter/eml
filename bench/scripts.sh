@@ -290,8 +290,8 @@ header
 numeric_row nbody nbody nbody 265000
 numeric_row spectral-norm spectral_norm spectral_norm 1020
 numeric_row mandelbrot mandelbrot mandelbrot 1490
-# n が1つ増えると実時間が約9倍になり、250 msに近いnがない。250 msとの比が最も小さい9にする (docs/implementation/benchmarks.mdの「大きさ」)
-numeric_row fannkuch-redux fannkuch_var fannkuch 9
+# nが1つ増えると実時間が約9倍になり、250 msに近いnがない。250 msとの比が最も小さい10にする (docs/implementation/benchmarks.mdの「大きさ」)
+numeric_row fannkuch-redux fannkuch_var fannkuch 10
 numeric_row sieve sieve_var sieve 6400000
 
 echo

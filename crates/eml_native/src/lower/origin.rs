@@ -207,7 +207,7 @@ pub(super) fn stmt_role(stmt: &Stmt) -> Role {
                 ext: ExternRef::Std(ext),
                 ..
             } => match rows::lowering(*ext) {
-                Lowering::Inline(_) | Lowering::Atomic(_) => Role::Code,
+                Lowering::Inline(_) | Lowering::Atomic(_) | Lowering::Guarded(_) => Role::Code,
                 Lowering::Called | Lowering::Par => Role::Call,
             },
             Rhs::Extern { .. } => Role::Call,

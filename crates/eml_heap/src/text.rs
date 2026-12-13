@@ -1,14 +1,17 @@
-//! 文字列とバイト列の中身 (docs/spec/object-model.md の「バイト列と文字列」)。Verus の権限は語の単位で、語の中のバイトの
-//! 位置を扱わないので、`&[u8]` で読み書きする4つの関数 (`write_bytes`、`write_byte`、`bytes`、`bytes_ptr`) と、外の
-//! 書き手 (I/O の driver とカーネル) に長さの後ろの空きを貸す2つの関数 (`bytes_lend`、`bytes_commit`) は信頼の一覧の
-//! T10 である。どれも `String` か `Bytes` のブロックの権限を受け、長さの語 (ペイロードの 0 語目) の後ろの容量の
-//! 中だけを読み書きする。メモリのバイト列は、いつも権限の ghost のバイト列 `text` に等しい。この約束は、権限が渡した
-//! ポインタの `String` か `Bytes` のブロックのものであるとき (`BlockPerm::holds_body`) に限る。ghost のバイト列を
-//! 変えるのは、ここの `write_bytes`、`write_byte`、`bytes_commit`、確保のたびに列を空にする `BlockPerm::clear_text`、
-//! 列を前の部分に縮める `BlockPerm::truncate_text` だけである。
-//! `str` で読み書きする `write_text`、`text`、`text_ptr` は、vstd の `str::as_bytes` と `str::from_utf8_unchecked` の
+//! 文字列とバイト列の中身 (docs/spec/object-model.mdの「バイト列と文字列」)。Verusの権限は語の単位で、語の中のバイトの
+//! 位置を扱わないので、`&[u8]`で読み書きする4つの関数 (`write_bytes`、`write_byte`、`bytes`、`bytes_ptr`) と、外の
+//! 書き手 (I/Oのdriverとカーネル) に長さの後ろの空きを貸す2つの関数 (`bytes_lend`、`bytes_commit`) は信頼の一覧の
+//! T10である。どれも`String`か`Bytes`のブロックの権限を受け、`BODY_FIRST`の語から始まる容量 (`body_room`) の中だけを
+//! 読み書きし、長さの語 (`BODY_LENGTH_WORD`) は書かない。メモリのバイト列は、いつも権限のghostのバイト列`text`に
+//! 等しい。この約束は、権限が渡したポインタの`String`か`Bytes`のブロックのものであるとき (`BlockPerm::holds_body`)
+//! に限る。ghostのバイト列を変えるのは、ここの`write_bytes`、`write_byte`、`bytes_commit`、確保のたびに列を空にする
+//! `BlockPerm::clear_text`、列を前の部分に縮める`BlockPerm::truncate_text`だけである。
+//! `str`で読み書きする`write_text`、`text`、`text_ptr`は、vstdの`str::as_bytes`と`str::from_utf8_unchecked`の
 //! 約束を使って、この4つの上に検証して書く。
 
+use crate::layout::{BODY_FIRST, body_room};
+#[cfg(verus_only)]
+use crate::layout::{BODY_LENGTH_WORD, body_room_spec};
 use crate::meta::{BlockPerm, Header, slot_ptr};
 use vstd::prelude::*;
 #[cfg(verus_only)]
@@ -103,27 +106,31 @@ pub(crate) fn write_bytes(
 )
     requires
         forall|i: int| #[trigger] old(perm).slots.contains_key(i) <==> 0 <= i < cap,
-        cap >= 1,
-        old(perm).holds_body(h, 8 * (cap - 1)),
+        cap >= BODY_FIRST,
+        old(perm).holds_body(h, body_room_spec(cap as int)),
         at == old(perm).text().len(),
-        at + b@.len() <= 8 * (cap - 1),
+        at + b@.len() <= body_room_spec(cap as int),
     ensures
         final(perm).text() == old(perm).text() + b@,
         final(perm).rc == old(perm).rc,
         final(perm).meta == old(perm).meta,
         final(perm).prefix == old(perm).prefix,
         final(perm).slots.dom() == old(perm).slots.dom(),
-        final(perm).slots[0] == old(perm).slots[0],
+        final(perm).slots[BODY_LENGTH_WORD as int] == old(perm).slots[BODY_LENGTH_WORD as int],
         forall|i: int|
             0 <= i < cap ==> (#[trigger] final(perm).slots[i]).ptr() == old(perm).slots[i].ptr(),
 {
-    debug_assert!(at + b.len() <= 8 * (cap - 1));
+    debug_assert!(at + b.len() <= body_room(cap));
     // 生のポインタだけで写す。`copy_nonoverlapping` は、b が写す先と重ならないことを前提にする。このヒープの文字列から
     // 写すとき (`string_concat` の右辺、`String.show` の写す元、作り直しの left) は、写す先がいつも別のブロック
     // である。呼ぶ側の `&str` は、`string_push` の Safety が left 自身の中身を指さないことを求める
     // (docs/spec/object-model.md の「バイト列と文字列」)
     unsafe {
-        std::ptr::copy_nonoverlapping(b.as_ptr(), slot_ptr(h, 1).cast::<u8>().add(at), b.len());
+        std::ptr::copy_nonoverlapping(
+            b.as_ptr(),
+            slot_ptr(h, BODY_FIRST).cast::<u8>().add(at),
+            b.len(),
+        );
     }
 }
 
@@ -140,9 +147,9 @@ pub(crate) fn write_byte(
 )
     requires
         forall|k: int| #[trigger] old(perm).slots.contains_key(k) <==> 0 <= k < cap,
-        cap >= 1,
-        old(perm).holds_body(h, 8 * (cap - 1)),
-        old(perm).text().len() <= 8 * (cap - 1),
+        cap >= BODY_FIRST,
+        old(perm).holds_body(h, body_room_spec(cap as int)),
+        old(perm).text().len() <= body_room_spec(cap as int),
         i < old(perm).text().len(),
     ensures
         final(perm).text() == old(perm).text().update(i as int, b),
@@ -150,13 +157,13 @@ pub(crate) fn write_byte(
         final(perm).meta == old(perm).meta,
         final(perm).prefix == old(perm).prefix,
         final(perm).slots.dom() == old(perm).slots.dom(),
-        final(perm).slots[0] == old(perm).slots[0],
+        final(perm).slots[BODY_LENGTH_WORD as int] == old(perm).slots[BODY_LENGTH_WORD as int],
         forall|k: int|
             0 <= k < cap ==> (#[trigger] final(perm).slots[k]).ptr() == old(perm).slots[k].ptr(),
 {
-    debug_assert!(i < 8 * (cap - 1));
+    debug_assert!(i < body_room(cap));
     unsafe {
-        slot_ptr(h, 1).cast::<u8>().add(i).write(b);
+        slot_ptr(h, BODY_FIRST).cast::<u8>().add(i).write(b);
     }
 }
 
@@ -170,7 +177,7 @@ pub(crate) fn bytes(h: *mut Header, len: usize, Tracked(perm): Tracked<&BlockPer
     ensures
         r@ == perm.text(),
 {
-    unsafe { std::slice::from_raw_parts(slot_ptr(h, 1).cast::<u8>().cast_const(), len) }
+    unsafe { std::slice::from_raw_parts(slot_ptr(h, BODY_FIRST).cast::<u8>().cast_const(), len) }
 }
 
 /// `h` の中身の位置。指す先を読めるのは、物体が生きていて、書き換えていない間だけである。
@@ -185,7 +192,7 @@ pub(crate) fn bytes_ptr(
         perm.holds_body(h, len as int),
         len == perm.text().len(),
 {
-    std::ptr::slice_from_raw_parts(slot_ptr(h, 1).cast::<u8>().cast_const(), len)
+    std::ptr::slice_from_raw_parts(slot_ptr(h, BODY_FIRST).cast::<u8>().cast_const(), len)
 }
 
 /// `h` のペイロードの `at` バイト目 (今の長さの位置) の番地。そこから容量の終わりまでを外から書かせる。何も書かず、
@@ -199,13 +206,13 @@ pub(crate) fn bytes_lend(
     Tracked(perm): Tracked<&BlockPerm>,
 ) -> *mut u8
     requires
-        cap >= 1,
-        perm.holds_body(h, 8 * (cap - 1)),
+        cap >= BODY_FIRST,
+        perm.holds_body(h, body_room_spec(cap as int)),
         at == perm.text().len(),
-        at <= 8 * (cap - 1),
+        at <= body_room_spec(cap as int),
 {
-    debug_assert!(at <= 8 * (cap - 1));
-    unsafe { slot_ptr(h, 1).cast::<u8>().add(at) }
+    debug_assert!(at <= body_room(cap));
+    unsafe { slot_ptr(h, BODY_FIRST).cast::<u8>().add(at) }
 }
 
 /// `bytes_lend` の位置から外が書いた `n` バイトを、ghost のバイト列に足す。中身はメモリにあるバイトそのもので、
@@ -226,10 +233,10 @@ pub(crate) unsafe fn bytes_commit(
 )
     requires
         forall|i: int| #[trigger] old(perm).slots.contains_key(i) <==> 0 <= i < cap,
-        cap >= 1,
-        old(perm).holds_body(h, 8 * (cap - 1)),
+        cap >= BODY_FIRST,
+        old(perm).holds_body(h, body_room_spec(cap as int)),
         at == old(perm).text().len(),
-        at + n <= 8 * (cap - 1),
+        at + n <= body_room_spec(cap as int),
     ensures
         final(perm).text().len() == at + n,
         final(perm).text().subrange(0, at as int) == old(perm).text(),
@@ -240,7 +247,7 @@ pub(crate) unsafe fn bytes_commit(
 {
     // 書くのは外で、ここは ghost のバイト列を伸ばすだけなので、位置は使わない
     let _ = h;
-    debug_assert!(at + n <= 8 * (cap - 1));
+    debug_assert!(at + n <= body_room(cap));
 }
 
 /// `h` のペイロードの `at` バイト目から `s` のバイト列を写す。約束は `write_bytes` と同じである。
@@ -254,17 +261,17 @@ pub(crate) fn write_text(
 )
     requires
         forall|i: int| #[trigger] old(perm).slots.contains_key(i) <==> 0 <= i < cap,
-        cap >= 1,
-        old(perm).holds_body(h, 8 * (cap - 1)),
+        cap >= BODY_FIRST,
+        old(perm).holds_body(h, body_room_spec(cap as int)),
         at == old(perm).text().len(),
-        at + s.spec_bytes().len() <= 8 * (cap - 1),
+        at + s.spec_bytes().len() <= body_room_spec(cap as int),
     ensures
         final(perm).text() == old(perm).text() + s.spec_bytes(),
         final(perm).rc == old(perm).rc,
         final(perm).meta == old(perm).meta,
         final(perm).prefix == old(perm).prefix,
         final(perm).slots.dom() == old(perm).slots.dom(),
-        final(perm).slots[0] == old(perm).slots[0],
+        final(perm).slots[BODY_LENGTH_WORD as int] == old(perm).slots[BODY_LENGTH_WORD as int],
         forall|i: int|
             0 <= i < cap ==> (#[trigger] final(perm).slots[i]).ptr() == old(perm).slots[i].ptr(),
 {

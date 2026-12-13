@@ -1,18 +1,22 @@
-//! 生の要素の配列の物体 (docs/spec/object-model.md の「種類」)。種類 `Raw` の物体は、ここの操作だけが作り、書く。
-//! 語 0 が要素の数 n で、語 1..=n が生の 8 バイトの要素である。要素は走査しないので、どのビット列を置いてもよい。
+//! 生の要素の配列の物体 (docs/spec/object-model.mdの「種類」)。種類`Raw`の物体は、ここの操作だけが作り、書く。
+//! `UNBOXED_COUNT_WORD`の語が要素の数nで、`UNBOXED_FIRST`からのn語が生の8バイトの要素である (docs/spec/object-model.mdの
+//! 「語の位置」)。要素は走査しないので、どのビット列を置いてもよい。
 
 use vstd::prelude::*;
 
 #[cfg(verus_only)]
 use super::inv::raw_wf;
 use super::*;
+use crate::layout::{UNBOXED_COUNT_WORD, UNBOXED_FIRST, unboxed_slot, unboxed_words};
+#[cfg(verus_only)]
+use crate::layout::{unboxed_slot_spec, unboxed_words_spec};
 #[cfg(verus_only)]
 use crate::meta::{field_ptr, slot_offset};
 
 verus! {
 
 impl Core {
-    /// `old` から、`Raw` の物体 `h` の語 0 (要素の数) より後ろの語だけが変わった。変わった語も書いてある。
+    /// `old`から、`Raw`の物体`h`の数の語 (`UNBOXED_COUNT_WORD`) より後ろの語だけが変わった。変わった語も書いてある。
     pub(crate) open spec fn elements_changed(&self, old: Core, h: usize) -> bool {
         let p = self.perm(h);
         let q = old.perm(h);
@@ -27,7 +31,7 @@ impl Core {
         &&& p.prefix == q.prefix
         &&& p.text == q.text
         &&& p.slots.dom() == q.slots.dom()
-        &&& p.slots[0] == q.slots[0]
+        &&& p.slots[UNBOXED_COUNT_WORD as int] == q.slots[UNBOXED_COUNT_WORD as int]
         &&& forall|j: int| #[trigger]
             p.slots.contains_key(j) ==> p.slots[j].ptr() == q.slots[j].ptr()
         &&& forall|j: int| p_init(q, j) ==> #[trigger] p_init(p, j)
@@ -52,8 +56,8 @@ impl Core {
         }
     }
 
-    /// 要素の語を書いた後も、不変条件は保たれる。`Raw` の物体は走査する語を持たないので、辺は変わらない。語 0 は
-    /// 変わらず、どの語も書いてあるままなので、`raw_wf` も保たれる。
+    /// 要素の語を書いた後も、不変条件は保たれる。`Raw`の物体は走査する語を持たないので、辺は変わらない。数の語
+    /// (`UNBOXED_COUNT_WORD`) は変わらず、どの語も書いてあるままなので、`raw_wf`も保たれる。
     proof fn lemma_unboxed_set(&self, s0: Core, h: usize)
         requires
             s0.full(),
@@ -157,7 +161,7 @@ impl Core {
             h == old(self).block(h@.addr),
             old(self).state(h@.addr) == BlockState::Live,
             old(self).kind(h@.addr) == Kind::Raw,
-            1 <= j < old(self).cap(h@.addr),
+            UNBOXED_FIRST <= j < old(self).cap(h@.addr),
         ensures
             final(self).elements_changed(*old(self), h@.addr),
             old(self).full() ==> final(self).full(),
@@ -189,16 +193,19 @@ impl Core {
     }
 }
 
-/// `Raw` のブロック `h` の要素 0 の位置 (語 0 が要素の数なので、ペイロードの語 1)。C に貸す位置で、ここからは何も
-/// 読み書きせず、権限も変えない (docs/spec/object-model.md の「`unsafe` の核」の T16)。
+/// `Raw`のブロック`h`の要素0の位置 (数の語のすぐ後のペイロードの`UNBOXED_FIRST`語目)。Cに貸す位置で、ここからは
+/// 何も読み書きせず、権限も変えない (docs/spec/object-model.mdの「`unsafe` の核」のT16)。
 #[verifier::external_body]
 #[inline]
 pub(crate) fn unboxed_payload(h: *mut Header, Tracked(perm): Tracked<&BlockPerm>) -> *mut u64
     requires
-        perm.slots.contains_key(0),
-        perm.slots[0].ptr() == field_ptr::<Word>(h, slot_offset(0)),
+        perm.slots.contains_key(UNBOXED_COUNT_WORD as int),
+        perm.slots[UNBOXED_COUNT_WORD as int].ptr() == field_ptr::<Word>(
+            h,
+            slot_offset(UNBOXED_COUNT_WORD as int),
+        ),
 {
-    slot_ptr(h, 1).cast::<u64>()
+    slot_ptr(h, UNBOXED_FIRST).cast::<u64>()
 }
 
 impl<M: Mode> Heap<M> {
@@ -213,12 +220,12 @@ impl<M: Mode> Heap<M> {
 
     /// `Raw` の物体 `w` の要素の数。
     pub closed spec fn unboxed_len_spec(&self, w: Word) -> int {
-        self.word_at(w, 0).bits_spec() as int
+        self.word_at(w, UNBOXED_COUNT_WORD as int).bits_spec() as int
     }
 
     /// `Raw` の物体 `w` の i 番目の要素のビット列。
     pub closed spec fn unboxed_at(&self, w: Word, i: int) -> u64 {
-        self.word_at(w, 1 + i).bits_spec() as u64
+        self.word_at(w, unboxed_slot_spec(i)).bits_spec() as u64
     }
 
     /// `unboxed_put` と `unboxed_copy` の後の状態。`w` の要素の語だけが変わり、ほかは変わらない。
@@ -235,11 +242,14 @@ impl<M: Mode> Heap<M> {
             self.is_unboxed(w) == (w.is_ptr_spec() && self.core.readable(w) && self.core.kind(
                 w.bits_spec(),
             ) == Kind::Raw && bits_tag(self.core.meta_bits(w.bits_spec())) == 0),
-            self.unboxed_len_spec(w) == p_word(self.core.perm(w.bits_spec()), 0).bits_spec() as int,
+            self.unboxed_len_spec(w) == p_word(
+                self.core.perm(w.bits_spec()),
+                UNBOXED_COUNT_WORD as int,
+            ).bits_spec() as int,
             forall|i: int| #[trigger]
                 self.unboxed_at(w, i) == p_word(
                     self.core.perm(w.bits_spec()),
-                    1 + i,
+                    unboxed_slot_spec(i),
                 ).bits_spec() as u64,
     {
     }
@@ -303,14 +313,15 @@ impl<M: Mode> Heap<M> {
             bits_kind(meta.bits_spec()) == meta.kind_spec(),
             bits_scan(meta.bits_spec()) == meta.scan_spec(),
             p_filled(perm, self.core.cap(h@.addr)),
-            p_word(perm, 0).bits_spec() + 1 <= self.core.cap(h@.addr),
+            unboxed_words_spec(p_word(perm, UNBOXED_COUNT_WORD as int).bits_spec() as int)
+                <= self.core.cap(h@.addr),
         ensures
             self.core.perm_wf(perm, h@.addr, BlockState::Live, Set::empty(), self.worker),
             raw_wf(perm, self.core.cap(h@.addr)),
     {
         check::lemma_alive_code();
         assert(p_count(perm) == 0);
-        assert(p_init(perm, 0));
+        assert(p_init(perm, UNBOXED_COUNT_WORD as int));
         assert forall|i: int| #[trigger] p_scanned(perm, i) implies self.core.slot_word(
             perm,
             h@.addr,
@@ -337,8 +348,8 @@ impl<M: Mode> Heap<M> {
         self.make_unboxed(n, x, lin, None)
     }
 
-    /// `alloc_unboxed` の本体。`src` があれば、要素をその `Raw` の物体の語 1..=n から写す。`src` はほかのヒープの
-    /// 物体でもよい (回復が使う)。
+    /// `alloc_unboxed`の本体。`src`があれば、要素をその`Raw`の物体の`UNBOXED_FIRST`語目からのn語から写す。`src`は
+    /// ほかのヒープの物体でもよい (回復が使う)。
     pub(super) fn make_unboxed(
         &mut self,
         n: usize,
@@ -354,7 +365,11 @@ impl<M: Mode> Heap<M> {
                 &&& c.sound()
                 &&& c.has(s@.addr)
                 &&& s == c.block(s@.addr)
-                &&& forall|j: int| 1 <= j <= n ==> #[trigger] p_init(c.perm(s@.addr), j)
+                &&& forall|j: int|
+                    UNBOXED_FIRST <= j < unboxed_slot_spec(n as int) ==> #[trigger] p_init(
+                        c.perm(s@.addr),
+                        j,
+                    )
             },
         ensures
             final(self).made(*old(self), w),
@@ -364,13 +379,16 @@ impl<M: Mode> Heap<M> {
             final(self).owned(w),
             forall|i: int|
                 0 <= i < n ==> #[trigger] final(self).unboxed_at(w, i) == match src {
-                    Some((c, s)) => p_word(c.perm(s@.addr), 1 + i).bits_spec() as u64,
+                    Some((c, s)) => p_word(
+                        c.perm(s@.addr),
+                        unboxed_slot_spec(i),
+                    ).bits_spec() as u64,
                     None => x,
                 },
             final(self).grew(*old(self), w),
             M::CHECKED ==> final(self).words_kept(*old(self)),
     {
-        let payload_words = match n.checked_add(1) {
+        let payload_words = match n.checked_add(UNBOXED_FIRST) {
             Some(m) => m,
             None => too_large(),
         };
@@ -380,12 +398,14 @@ impl<M: Mode> Heap<M> {
         let (h, Tracked(perm)) = self.alloc_header(payload_words, 1, meta);
         let tracked mut perm = perm;
         let ghost cap = self.core.cap(h@.addr);
-        let tracked mut slot = perm.slots.tracked_remove(0);
-        ptr_mut_write(slot_ptr(h, 0), Tracked(&mut slot), Word::from_bits(n));
+        let tracked mut slot = perm.slots.tracked_remove(UNBOXED_COUNT_WORD as int);
+        ptr_mut_write(slot_ptr(h, UNBOXED_COUNT_WORD), Tracked(&mut slot), Word::from_bits(n));
         proof {
-            perm.slots.tracked_insert(0, slot);
+            perm.slots.tracked_insert(UNBOXED_COUNT_WORD as int, slot);
         }
         let ghost start = perm;
+        // 量化子の要素の位置は`unboxed_slot_spec(j)`でなく`UNBOXED_FIRST + j`と書く。前者で書くと、ループの本体の後で
+        // 不変条件をVerusが証明できなかった
         let mut i: usize = 0;
         while i < n
             invariant
@@ -395,21 +415,31 @@ impl<M: Mode> Heap<M> {
                 perm.prefix == start.prefix,
                 perm.text == start.text,
                 h@.addr + crate::layout::slot_offset_spec(cap as int) <= usize::MAX,
-                n + 1 <= cap,
+                unboxed_words_spec(n as int) <= cap,
                 0 <= i <= n,
-                p_init(perm, 0) && p_word(perm, 0).bits_spec() == n,
+                p_init(perm, UNBOXED_COUNT_WORD as int) && p_word(
+                    perm,
+                    UNBOXED_COUNT_WORD as int,
+                ).bits_spec() == n,
                 src matches Some((c, s)) ==> {
                     &&& c.sound()
                     &&& c.has(s@.addr)
                     &&& s == c.block(s@.addr)
-                    &&& forall|j: int| 1 <= j <= n ==> #[trigger] p_init(c.perm(s@.addr), j)
+                    &&& forall|j: int|
+                        UNBOXED_FIRST <= j < unboxed_slot_spec(n as int) ==> #[trigger] p_init(
+                            c.perm(s@.addr),
+                            j,
+                        )
                 },
                 forall|j: int|
-                    0 <= j < i ==> #[trigger] p_init(perm, 1 + j) && p_word(
+                    0 <= j < i ==> #[trigger] p_init(perm, UNBOXED_FIRST + j) && p_word(
                         perm,
-                        1 + j,
+                        UNBOXED_FIRST + j,
                     ).bits_spec() as u64 == match src {
-                        Some((c, s)) => p_word(c.perm(s@.addr), 1 + j).bits_spec() as u64,
+                        Some((c, s)) => p_word(
+                            c.perm(s@.addr),
+                            UNBOXED_FIRST + j,
+                        ).bits_spec() as u64,
                         None => x,
                     },
             decreases n - i,
@@ -417,36 +447,41 @@ impl<M: Mode> Heap<M> {
             let v = match src {
                 Some((c, s)) => {
                     proof {
-                        assert(p_init(c.perm(s@.addr), i + 1));
+                        assert(p_init(c.perm(s@.addr), unboxed_slot_spec(i as int)));
                     }
-                    c.slot_get(s, i + 1).bits()
+                    c.slot_get(s, unboxed_slot(i)).bits()
                 },
                 None => x as usize,
             };
             let ghost want: u64 = match src {
-                Some((c, s)) => p_word(c.perm(s@.addr), 1 + i).bits_spec() as u64,
+                Some((c, s)) => p_word(
+                    c.perm(s@.addr),
+                    unboxed_slot_spec(i as int),
+                ).bits_spec() as u64,
                 None => x,
             };
             proof {
                 assert(v as u64 == want);
             }
             let ghost before = perm;
-            let tracked mut slot = perm.slots.tracked_remove((i + 1) as int);
-            ptr_mut_write(slot_ptr(h, i + 1), Tracked(&mut slot), Word::from_bits(v));
+            let tracked mut slot = perm.slots.tracked_remove(unboxed_slot_spec(i as int));
+            ptr_mut_write(slot_ptr(h, unboxed_slot(i)), Tracked(&mut slot), Word::from_bits(v));
             proof {
-                perm.slots.tracked_insert((i + 1) as int, slot);
-                assert(perm.slots =~= before.slots.insert((i + 1) as int, slot));
-                assert forall|j: int| 0 <= j < i + 1 implies #[trigger] p_init(perm, 1 + j)
-                    && p_word(perm, 1 + j).bits_spec() as u64 == match src {
-                    Some((c, s)) => p_word(c.perm(s@.addr), 1 + j).bits_spec() as u64,
+                perm.slots.tracked_insert(unboxed_slot_spec(i as int), slot);
+                assert(perm.slots =~= before.slots.insert(unboxed_slot_spec(i as int), slot));
+                assert forall|j: int| 0 <= j < i + 1 implies #[trigger] p_init(
+                    perm,
+                    UNBOXED_FIRST + j,
+                ) && p_word(perm, UNBOXED_FIRST + j).bits_spec() as u64 == match src {
+                    Some((c, s)) => p_word(c.perm(s@.addr), UNBOXED_FIRST + j).bits_spec() as u64,
                     None => x,
                 } by {
                     if j != i {
-                        assert(p_init(before, 1 + j));
-                        assert(perm.slots[1 + j] == before.slots[1 + j]);
+                        assert(p_init(before, UNBOXED_FIRST + j));
+                        assert(perm.slots[UNBOXED_FIRST + j] == before.slots[UNBOXED_FIRST + j]);
                     } else {
-                        assert(perm.slots[1 + i] == slot);
-                        assert(p_word(perm, 1 + i).bits_spec() == v);
+                        assert(perm.slots[unboxed_slot_spec(i as int)] == slot);
+                        assert(p_word(perm, unboxed_slot_spec(i as int)).bits_spec() == v);
                     }
                 }
             }
@@ -463,13 +498,21 @@ impl<M: Mode> Heap<M> {
             assert(cap_words == cap);
         }
         let ghost written = perm;
-        fill_zero(h, Tracked(&mut perm), n + 1, cap_words, Ghost(cap), Ghost(M::CHECKED));
+        fill_zero(
+            h,
+            Tracked(&mut perm),
+            unboxed_words(n),
+            cap_words,
+            Ghost(cap),
+            Ghost(M::CHECKED),
+        );
         proof {
-            assert(perm.slots[0] == written.slots[0]);
+            assert(perm.slots[UNBOXED_COUNT_WORD as int]
+                == written.slots[UNBOXED_COUNT_WORD as int]);
             assert forall|j: int| 0 <= j < cap implies #[trigger] p_init(perm, j) by {
-                if 1 <= j < n + 1 {
+                if UNBOXED_FIRST <= j < unboxed_words_spec(n as int) {
                     assert(perm.slots[j] == written.slots[j]);
-                    assert(p_init(written, 1 + (j - 1)));
+                    assert(p_init(written, unboxed_slot_spec(j - UNBOXED_FIRST)));
                 }
             }
             inv::lemma_filled(perm, cap);
@@ -484,12 +527,12 @@ impl<M: Mode> Heap<M> {
         proof {
             crate::word::lemma_aligned_is_ptr(h@.addr);
             assert forall|i: int| 0 <= i < n implies #[trigger] self.unboxed_at(w, i) == match src {
-                Some((c, s)) => p_word(c.perm(s@.addr), 1 + i).bits_spec() as u64,
+                Some((c, s)) => p_word(c.perm(s@.addr), unboxed_slot_spec(i)).bits_spec() as u64,
                 None => x,
             } by {
                 assert(self.core.perm(h@.addr) == filled);
-                assert(p_init(written, 1 + i));
-                assert(filled.slots[1 + i] == written.slots[1 + i]);
+                assert(p_init(written, unboxed_slot_spec(i)));
+                assert(filled.slots[unboxed_slot_spec(i)] == written.slots[unboxed_slot_spec(i)]);
             }
             if old(self).consistent() && old(self).settleable() {
                 self.lemma_dummy_kept(s1);
@@ -561,7 +604,7 @@ impl<M: Mode> Heap<M> {
         proof {
             self.lemma_unboxed_block(h@.addr);
         }
-        Ok(self.core.slot_get(h, 0).bits())
+        Ok(self.core.slot_get(h, UNBOXED_COUNT_WORD).bits())
     }
 
     /// i 番目の要素のビット列を読む。
@@ -595,11 +638,11 @@ impl<M: Mode> Heap<M> {
         proof {
             self.lemma_unboxed_block(h@.addr);
         }
-        let n = self.core.slot_get(h, 0).bits();
+        let n = self.core.slot_get(h, UNBOXED_COUNT_WORD).bits();
         if M::CHECKED && i >= n {
             return Err(HeapError::OutOfBounds);
         }
-        Ok(self.core.slot_get(h, i + 1).bits() as u64)
+        Ok(self.core.slot_get(h, unboxed_slot(i)).bits() as u64)
     }
 
     /// i 番目の要素に `v` のビット列を書く。
@@ -648,7 +691,7 @@ impl<M: Mode> Heap<M> {
             self.lemma_unboxed_block(h@.addr);
         }
         if M::CHECKED {
-            let n = self.core.slot_get(h, 0).bits();
+            let n = self.core.slot_get(h, UNBOXED_COUNT_WORD).bits();
             if i >= n {
                 return Err(HeapError::OutOfBounds);
             }
@@ -661,7 +704,7 @@ impl<M: Mode> Heap<M> {
                 s0.lemma_region_at(h@.addr);
             }
         }
-        self.core.put_element(h, i + 1, Word::from_bits(v as usize));
+        self.core.put_element(h, unboxed_slot(i), Word::from_bits(v as usize));
         proof {
             if c {
                 // ダミーは `BigInt` なので、書いた物体でない
@@ -669,11 +712,15 @@ impl<M: Mode> Heap<M> {
                 assert(self.core.perms@[self.dummy.bits_spec()]
                     == s0.perms@[self.dummy.bits_spec()]);
             }
-            assert(self.core.perm(h@.addr).slots[0] == s0.perm(h@.addr).slots[0]);
+            assert(self.core.perm(h@.addr).slots[UNBOXED_COUNT_WORD as int] == s0.perm(
+                h@.addr,
+            ).slots[UNBOXED_COUNT_WORD as int]);
             assert forall|j: int| j != i implies #[trigger] self.unboxed_at(w, j) == old(
                 self,
             ).unboxed_at(w, j) by {
-                assert(self.core.perm(h@.addr).slots[1 + j] == s0.perm(h@.addr).slots[1 + j]);
+                assert(self.core.perm(h@.addr).slots[unboxed_slot_spec(j)] == s0.perm(
+                    h@.addr,
+                ).slots[unboxed_slot_spec(j)]);
             }
             if M::CHECKED {
                 self.lemma_safe_frame(*old(self));
@@ -833,7 +880,10 @@ impl<M: Mode> Heap<M> {
             self.lemma_unboxed_block(hs@.addr);
         }
         if M::CHECKED {
-            if n > self.core.slot_get(hd, 0).bits() || n > self.core.slot_get(hs, 0).bits() {
+            if n > self.core.slot_get(hd, UNBOXED_COUNT_WORD).bits() || n > self.core.slot_get(
+                hs,
+                UNBOXED_COUNT_WORD,
+            ).bits() {
                 return Err(HeapError::OutOfBounds);
             }
             self.checked_unshared(dst, hd)?;
@@ -865,17 +915,20 @@ impl<M: Mode> Heap<M> {
                 s0.kind(hd@.addr) == Kind::Raw,
                 raw_wf(s0.perm(hd@.addr), s0.cap(hd@.addr)),
                 raw_wf(s0.perm(hs@.addr), s0.cap(hs@.addr)),
-                n <= p_word(s0.perm(hd@.addr), 0).bits_spec(),
-                n <= p_word(s0.perm(hs@.addr), 0).bits_spec(),
+                n <= p_word(s0.perm(hd@.addr), UNBOXED_COUNT_WORD as int).bits_spec(),
+                n <= p_word(s0.perm(hs@.addr), UNBOXED_COUNT_WORD as int).bits_spec(),
                 0 <= k <= n,
                 self.core.elements_changed(s0, hd@.addr),
                 s0.full() ==> self.core.full(),
                 s0.safe_wf() ==> self.core.safe_wf(),
                 forall|j: int|
-                    1 <= j <= k ==> #[trigger] p_word(self.core.perm(hd@.addr), j).bits_spec()
-                        == p_word(s0.perm(hs@.addr), j).bits_spec(),
+                    UNBOXED_FIRST <= j < unboxed_slot_spec(k as int) ==> #[trigger] p_word(
+                        self.core.perm(hd@.addr),
+                        j,
+                    ).bits_spec() == p_word(s0.perm(hs@.addr), j).bits_spec(),
                 forall|j: int|
-                    !(1 <= j <= k) ==> #[trigger] self.core.perm(hd@.addr).slots[j] == s0.perm(
+                    !(UNBOXED_FIRST <= j < unboxed_slot_spec(k as int))
+                        ==> #[trigger] self.core.perm(hd@.addr).slots[j] == s0.perm(
                         hd@.addr,
                     ).slots[j],
             decreases n - k,
@@ -884,18 +937,21 @@ impl<M: Mode> Heap<M> {
             proof {
                 // 写す元は `dst` でないので、書いても変わらない
                 assert(self.core.perm(hs@.addr) == s0.perm(hs@.addr));
-                assert(p_init(s0.perm(hs@.addr), k + 1));
+                assert(p_init(s0.perm(hs@.addr), unboxed_slot_spec(k as int)));
                 assert(self.core.perm(hd@.addr).meta == s0.perm(hd@.addr).meta);
             }
-            let x = self.core.slot_get(hs, k + 1).bits();
-            self.core.put_element(hd, k + 1, Word::from_bits(x));
+            let x = self.core.slot_get(hs, unboxed_slot(k)).bits();
+            self.core.put_element(hd, unboxed_slot(k), Word::from_bits(x));
             proof {
                 self.core.lemma_elements_trans(s1, s0, hd@.addr);
                 let p = self.core.perm(hd@.addr);
                 let q = s1.perm(hd@.addr);
-                assert forall|j: int| 1 <= j <= k + 1 implies #[trigger] p_word(p, j).bits_spec()
-                    == p_word(s0.perm(hs@.addr), j).bits_spec() by {
-                    if j != k + 1 {
+                assert forall|j: int|
+                    UNBOXED_FIRST <= j < unboxed_slot_spec(k + 1) implies #[trigger] p_word(
+                    p,
+                    j,
+                ).bits_spec() == p_word(s0.perm(hs@.addr), j).bits_spec() by {
+                    if j != unboxed_slot_spec(k as int) {
                         assert(p.slots[j] == q.slots[j]);
                         assert(p_word(q, j).bits_spec() == p_word(
                             s0.perm(hs@.addr),
@@ -906,9 +962,9 @@ impl<M: Mode> Heap<M> {
                         assert(x == p_word(s1.perm(hs@.addr), j).bits_spec());
                     }
                 }
-                assert forall|j: int| !(1 <= j <= k + 1) implies #[trigger] p.slots[j] == s0.perm(
-                    hd@.addr,
-                ).slots[j] by {
+                assert forall|j: int|
+                    !(UNBOXED_FIRST <= j < unboxed_slot_spec(k + 1)) implies #[trigger] p.slots[j]
+                    == s0.perm(hd@.addr).slots[j] by {
                     assert(p.slots[j] == q.slots[j]);
                 }
             }
@@ -924,19 +980,19 @@ impl<M: Mode> Heap<M> {
                 assert(self.core.perms@[self.dummy.bits_spec()]
                     == s0.perms@[self.dummy.bits_spec()]);
             }
-            assert(p.slots[0] == q.slots[0]);
+            assert(p.slots[UNBOXED_COUNT_WORD as int] == q.slots[UNBOXED_COUNT_WORD as int]);
             assert forall|j: int| 0 <= j < n implies #[trigger] self.unboxed_at(dst, j) == old(
                 self,
             ).unboxed_at(src, j) by {
-                assert(p_word(p, 1 + j).bits_spec() == p_word(
+                assert(p_word(p, unboxed_slot_spec(j)).bits_spec() == p_word(
                     s0.perm(hs@.addr),
-                    1 + j,
+                    unboxed_slot_spec(j),
                 ).bits_spec());
             }
             assert forall|j: int| !(0 <= j < n) implies #[trigger] self.unboxed_at(dst, j) == old(
                 self,
             ).unboxed_at(dst, j) by {
-                assert(p.slots[1 + j] == q.slots[1 + j]);
+                assert(p.slots[unboxed_slot_spec(j)] == q.slots[unboxed_slot_spec(j)]);
             }
             if M::CHECKED {
                 self.lemma_safe_frame(*old(self));

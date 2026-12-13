@@ -1,6 +1,7 @@
-//! 文字列とバイト列の物体 (docs/spec/object-model.md の「バイト列と文字列」)。種類 `String` と `Bytes` の物体は、ここの
-//! 操作だけが作り、書く。長さの語は生の 0 語目で、バイト列はその後ろにあり、ghost のバイト列 `text` に等しい。バイト列を
-//! 書くのは、作るときと後ろに足すとき (`string_push` などと、`String.show` の `append_str` と `append_part`) だけである。
+//! 文字列とバイト列の物体 (docs/spec/object-model.mdの「バイト列と文字列」)。種類`String`と`Bytes`の物体は、ここの
+//! 操作だけが作り、書く。長さの語は`BODY_LENGTH_WORD`の語で、バイト列は`BODY_FIRST`の語から始まり
+//! (docs/spec/object-model.mdの「語の位置」)、ghostのバイト列`text`に等しい。バイト列を書くのは、作るときと後ろに
+//! 足すとき (`string_push`などと、`String.show`の`append_str`と`append_part`) だけである。
 
 use vstd::prelude::*;
 #[cfg(verus_only)]
@@ -14,6 +15,9 @@ use vstd::utf8::{
 use super::*;
 #[cfg(verus_only)]
 use crate::heap::inv::body_wf;
+#[cfg(verus_only)]
+use crate::layout::body_room_spec;
+use crate::layout::{BODY_FIRST, BODY_LENGTH_WORD, body_room};
 #[cfg(verus_only)]
 use crate::meta::{field_ptr, slot_offset};
 use crate::text::{
@@ -203,10 +207,10 @@ impl Core {
     )
         requires
             forall|i: int| #[trigger] old(perm).slots.contains_key(i) <==> 0 <= i < cap,
-            cap >= 1,
-            old(perm).holds_body(h, 8 * (cap - 1)),
+            cap >= BODY_FIRST,
+            old(perm).holds_body(h, body_room_spec(cap as int)),
             at == old(perm).text().len(),
-            at + self.tail_bytes(*t).len() <= 8 * (cap - 1),
+            at + self.tail_bytes(*t).len() <= body_room_spec(cap as int),
             self.tail_ok(*t),
         ensures
             final(perm).text() == old(perm).text() + self.tail_bytes(*t),
@@ -214,7 +218,7 @@ impl Core {
             final(perm).meta == old(perm).meta,
             final(perm).prefix == old(perm).prefix,
             final(perm).slots.dom() == old(perm).slots.dom(),
-            final(perm).slots[0] == old(perm).slots[0],
+            final(perm).slots[BODY_LENGTH_WORD as int] == old(perm).slots[BODY_LENGTH_WORD as int],
             forall|i: int|
                 0 <= i < cap ==> (#[trigger] final(perm).slots[i]).ptr() == old(
                     perm,
@@ -405,7 +409,7 @@ impl<M: Mode> Heap<M> {
 
     /// 文字列かバイト列 `w` に書けるバイト数。
     pub closed spec fn capacity(&self, w: Word) -> int {
-        8 * (self.core.cap(w.bits_spec()) - 1)
+        body_room_spec(self.core.cap(w.bits_spec()) as int)
     }
 
     /// 文字列の spec の中身。`Ctx` の文字列の extern の証明が、物体の権限と結び付けるのに使う。
@@ -415,7 +419,7 @@ impl<M: Mode> Heap<M> {
             self.is_string(w) == (self.core.kind(w.bits_spec()) == Kind::String),
             self.is_bytes(w) == (self.core.kind(w.bits_spec()) == Kind::Bytes),
             self.text_of(w) == self.core.perm(w.bits_spec()).text(),
-            self.capacity(w) == 8 * (self.core.cap(w.bits_spec()) - 1),
+            self.capacity(w) == body_room_spec(self.core.cap(w.bits_spec()) as int),
     {
     }
 
@@ -631,7 +635,7 @@ impl<M: Mode> Heap<M> {
             forall|x: Word| old(self).core.word_ok(x) ==> #[trigger] final(self).core.word_ok(x),
     {
         // 長さの1語と、バイト列を語に切り上げた数。`room / 8` は usize の 1/8 以下なので、足しても桁あふれしない
-        let payload_words = 1 + room / 8 + if room.is_multiple_of(8) {
+        let payload_words = BODY_FIRST + room / 8 + if room.is_multiple_of(8) {
             0
         } else {
             1
@@ -646,10 +650,10 @@ impl<M: Mode> Heap<M> {
         }
         let cap = self.core.pages.cap_of(h);
         proof {
-            assert(8 * (cap - 1) >= room) by (nonlinear_arith)
+            assert(body_room_spec(cap as int) >= room) by (nonlinear_arith)
                 requires
                     cap >= payload_words,
-                    payload_words == 1 + room / 8 + if room % 8 == 0 {
+                    payload_words == BODY_FIRST + room / 8 + if room % 8 == 0 {
                         0int
                     } else {
                         1int
@@ -663,10 +667,10 @@ impl<M: Mode> Heap<M> {
             self.core.write_tail(h, cap, len, t, Tracked(&mut perm));
             len += self.core.tail_len(t);
         }
-        let tracked mut slot = perm.slots.tracked_remove(0);
-        ptr_mut_write(slot_ptr(h, 0), Tracked(&mut slot), Word::from_bits(len));
+        let tracked mut slot = perm.slots.tracked_remove(BODY_LENGTH_WORD as int);
+        ptr_mut_write(slot_ptr(h, BODY_LENGTH_WORD), Tracked(&mut slot), Word::from_bits(len));
         proof {
-            perm.slots.tracked_insert(0, slot);
+            perm.slots.tracked_insert(BODY_LENGTH_WORD as int, slot);
         }
         let ghost mid = self.core;
         proof {
@@ -741,14 +745,14 @@ impl<M: Mode> Heap<M> {
                 self.core.lemma_live_block(h@.addr);
             }
         }
-        let len = self.core.slot_get(h, 0).bits();
+        let len = self.core.slot_get(h, BODY_LENGTH_WORD).bits();
         proof {
             self.core.lemma_shape(h@.addr);
             let cap = self.core.cap(h@.addr);
-            assert((len + 7) / 8 <= cap - 1) by (nonlinear_arith)
+            assert((len + 7) / 8 <= cap - BODY_FIRST) by (nonlinear_arith)
                 requires
-                    len <= 8 * (cap - 1),
-                    cap >= 1,
+                    len <= body_room_spec(cap as int),
+                    cap >= BODY_FIRST,
             ;
         }
         let tracked p = self.core.tracked_perm(h@.addr);
@@ -788,14 +792,14 @@ impl<M: Mode> Heap<M> {
                 self.core.lemma_live_block(h@.addr);
             }
         }
-        let len = self.core.slot_get(h, 0).bits();
+        let len = self.core.slot_get(h, BODY_LENGTH_WORD).bits();
         proof {
             self.core.lemma_shape(h@.addr);
             let cap = self.core.cap(h@.addr);
-            assert((len + 7) / 8 <= cap - 1) by (nonlinear_arith)
+            assert((len + 7) / 8 <= cap - BODY_FIRST) by (nonlinear_arith)
                 requires
-                    len <= 8 * (cap - 1),
-                    cap >= 1,
+                    len <= body_room_spec(cap as int),
+                    cap >= BODY_FIRST,
             ;
         }
         let tracked p = self.core.tracked_perm(h@.addr);
@@ -845,14 +849,14 @@ impl<M: Mode> Heap<M> {
                 self.core.lemma_live_block(h@.addr);
             }
         }
-        let len = self.core.slot_get(h, 0).bits();
+        let len = self.core.slot_get(h, BODY_LENGTH_WORD).bits();
         proof {
             self.core.lemma_shape(h@.addr);
             let cap = self.core.cap(h@.addr);
-            assert((len + 7) / 8 <= cap - 1) by (nonlinear_arith)
+            assert((len + 7) / 8 <= cap - BODY_FIRST) by (nonlinear_arith)
                 requires
-                    len <= 8 * (cap - 1),
-                    cap >= 1,
+                    len <= body_room_spec(cap as int),
+                    cap >= BODY_FIRST,
             ;
         }
         let tracked p = self.core.tracked_perm(h@.addr);
@@ -907,17 +911,17 @@ impl<M: Mode> Heap<M> {
                 self.core.lemma_live_block(h@.addr);
             }
         }
-        let len = self.core.slot_get(h, 0).bits();
+        let len = self.core.slot_get(h, BODY_LENGTH_WORD).bits();
         let cap = self.core.cap_get(h);
         proof {
             self.core.lemma_shape(h@.addr);
-            assert((8 * (cap - 1) + 7) / 8 == cap - 1);
+            assert((body_room_spec(cap as int) + 7) / 8 == cap - BODY_FIRST);
         }
         let tracked p = self.core.tracked_perm(h@.addr);
         let ptr = bytes_lend(h, cap, len, Tracked(p));
-        // SAFETY: 返す位置から`8 * (cap - 1) - len`バイトは、このブロックという1つの確保の、長さの後ろの空きである。
+        // SAFETY: 返す位置から`body_room(cap) - len`バイトは、このブロックという1つの確保の、長さの後ろの空きである。
         // `RawBuf::new`の約束 (渡す先、期間、ほかに触れるもの) は、この関数の`# Safety`とともに呼ぶ側へ渡る
-        Ok(unsafe { RawBuf::new(ptr, 8 * (cap - 1) - len) })
+        Ok(unsafe { RawBuf::new(ptr, body_room(cap) - len) })
     }
 
     /// `bytes_lend` で貸した空きに外が書いた `n` バイトを確定する。長さの語だけを書き、バイト列の語は書かない。`Bytes`
@@ -1258,14 +1262,14 @@ impl<M: Mode> Heap<M> {
                 self.core.lemma_live_block(h@.addr);
             }
         }
-        let len = self.core.slot_get(h, 0).bits();
+        let len = self.core.slot_get(h, BODY_LENGTH_WORD).bits();
         proof {
             self.core.lemma_shape(h@.addr);
             let cap = self.core.cap(h@.addr);
-            assert((len + 7) / 8 <= cap - 1) by (nonlinear_arith)
+            assert((len + 7) / 8 <= cap - BODY_FIRST) by (nonlinear_arith)
                 requires
-                    len <= 8 * (cap - 1),
-                    cap >= 1,
+                    len <= body_room_spec(cap as int),
+                    cap >= BODY_FIRST,
             ;
         }
         let tracked p = self.core.tracked_perm(h@.addr);
@@ -1350,13 +1354,13 @@ impl<M: Mode> Heap<M> {
                 self.core.lemma_live_block(h@.addr);
             }
         }
-        let n = self.core.slot_get(h, 0).bits();
+        let n = self.core.slot_get(h, BODY_LENGTH_WORD).bits();
         proof {
             let c = self.core.cap(h@.addr);
-            assert((n + 7) / 8 <= c - 1) by (nonlinear_arith)
+            assert((n + 7) / 8 <= c - BODY_FIRST) by (nonlinear_arith)
                 requires
-                    n <= 8 * (c - 1),
-                    c >= 1,
+                    n <= body_room_spec(c as int),
+                    c >= BODY_FIRST,
             ;
         }
         self.append_tail(w, Tail::Text(h, n, from, to));
@@ -1409,13 +1413,13 @@ impl<M: Mode> Heap<M> {
                 self.core.lemma_live_block(h@.addr);
             }
         }
-        let n = self.core.slot_get(h, 0).bits();
+        let n = self.core.slot_get(h, BODY_LENGTH_WORD).bits();
         proof {
             let c = self.core.cap(h@.addr);
-            assert((n + 7) / 8 <= c - 1) by (nonlinear_arith)
+            assert((n + 7) / 8 <= c - BODY_FIRST) by (nonlinear_arith)
                 requires
-                    n <= 8 * (c - 1),
-                    c >= 1,
+                    n <= body_room_spec(c as int),
+                    c >= BODY_FIRST,
             ;
         }
         self.append_tail(w, Tail::Body(h, n, from, to));
@@ -1449,13 +1453,13 @@ impl<M: Mode> Heap<M> {
                 self.core.lemma_live_block(h@.addr);
             }
         }
-        let n = self.core.slot_get(h, 0).bits();
+        let n = self.core.slot_get(h, BODY_LENGTH_WORD).bits();
         proof {
             let c = self.core.cap(h@.addr);
-            assert((n + 7) / 8 <= c - 1) by (nonlinear_arith)
+            assert((n + 7) / 8 <= c - BODY_FIRST) by (nonlinear_arith)
                 requires
-                    n <= 8 * (c - 1),
-                    c >= 1,
+                    n <= body_room_spec(c as int),
+                    c >= BODY_FIRST,
             ;
             self.core.lemma_whole(h, n);
         }
@@ -1489,7 +1493,7 @@ impl<M: Mode> Heap<M> {
                 self.core.lemma_live_block(h@.addr);
             }
         }
-        let len = self.core.slot_get(h, 0).bits();
+        let len = self.core.slot_get(h, BODY_LENGTH_WORD).bits();
         let cap = self.core.cap_get(h);
         let ghost s0 = *self;
         self.write_in_place(h, len, cap, &t);
@@ -1635,7 +1639,7 @@ impl<M: Mode> Heap<M> {
             old(self).core.kind(h@.addr).has_body(),
             len == old(self).core.perm(h@.addr).text().len(),
             cap == old(self).core.cap(h@.addr),
-            len + old(self).core.tail_bytes(*t).len() <= 8 * (cap - 1),
+            len + old(self).core.tail_bytes(*t).len() <= body_room_spec(cap as int),
             old(self).core.tail_ok(*t),
             fits(old(self).core.kind(h@.addr), *t),
             t matches Tail::Text(r, _, _, _) ==> r@.addr != h@.addr,
@@ -1660,13 +1664,13 @@ impl<M: Mode> Heap<M> {
         let need = len + self.core.tail_len(t);
         let tracked mut perm = self.core.perms.borrow_mut().tracked_remove(h@.addr);
         proof {
-            assert((8 * (cap - 1) + 7) / 8 == cap - 1);
+            assert((body_room_spec(cap as int) + 7) / 8 == cap - BODY_FIRST);
         }
         self.core.write_tail(h, cap, len, t, Tracked(&mut perm));
-        let tracked mut slot = perm.slots.tracked_remove(0);
-        ptr_mut_write(slot_ptr(h, 0), Tracked(&mut slot), Word::from_bits(need));
+        let tracked mut slot = perm.slots.tracked_remove(BODY_LENGTH_WORD as int);
+        ptr_mut_write(slot_ptr(h, BODY_LENGTH_WORD), Tracked(&mut slot), Word::from_bits(need));
         proof {
-            perm.slots.tracked_insert(0, slot);
+            perm.slots.tracked_insert(BODY_LENGTH_WORD as int, slot);
             self.core.perms.borrow_mut().tracked_insert(h@.addr, perm);
             let a = h@.addr;
             let q = s0.core.perm(a);
@@ -1754,7 +1758,7 @@ impl<M: Mode> Heap<M> {
         proof {
             s0.core.lemma_shape(h@.addr);
         }
-        let len = self.core.slot_get(h, 0).bits();
+        let len = self.core.slot_get(h, BODY_LENGTH_WORD).bits();
         let need = match len.checked_add(self.core.tail_len(&t)) {
             Some(n) => n,
             None => too_large(),
@@ -1766,7 +1770,7 @@ impl<M: Mode> Heap<M> {
             0
         };
         let room = if unique {
-            8 * (cap - 1)
+            body_room(cap)
         } else {
             0
         };
@@ -1809,10 +1813,10 @@ impl<M: Mode> Heap<M> {
         };
         proof {
             let cap = s0.core.cap(h@.addr);
-            assert((len + 7) / 8 <= cap - 1) by (nonlinear_arith)
+            assert((len + 7) / 8 <= cap - BODY_FIRST) by (nonlinear_arith)
                 requires
-                    len <= 8 * (cap - 1),
-                    cap >= 1,
+                    len <= body_room_spec(cap as int),
+                    cap >= BODY_FIRST,
             ;
             if kind == Kind::String {
                 s0.core.lemma_whole(h, len);
@@ -2005,13 +2009,13 @@ impl<M: Mode> Heap<M> {
         proof {
             self.core.lemma_shape(hr@.addr);
         }
-        let len = self.core.slot_get(hr, 0).bits();
+        let len = self.core.slot_get(hr, BODY_LENGTH_WORD).bits();
         proof {
             let cap = self.core.cap(hr@.addr);
-            assert((len + 7) / 8 <= cap - 1) by (nonlinear_arith)
+            assert((len + 7) / 8 <= cap - BODY_FIRST) by (nonlinear_arith)
                 requires
-                    len <= 8 * (cap - 1),
-                    cap >= 1,
+                    len <= body_room_spec(cap as int),
+                    cap >= BODY_FIRST,
             ;
             if kind == Kind::String {
                 self.core.lemma_whole(hr, len);
@@ -2081,10 +2085,10 @@ impl<M: Mode> Heap<M> {
         proof {
             perm.truncate_text(n as int);
         }
-        let tracked mut slot = perm.slots.tracked_remove(0);
-        ptr_mut_write(slot_ptr(h, 0), Tracked(&mut slot), Word::from_bits(n));
+        let tracked mut slot = perm.slots.tracked_remove(BODY_LENGTH_WORD as int);
+        ptr_mut_write(slot_ptr(h, BODY_LENGTH_WORD), Tracked(&mut slot), Word::from_bits(n));
         proof {
-            perm.slots.tracked_insert(0, slot);
+            perm.slots.tracked_insert(BODY_LENGTH_WORD as int, slot);
             self.core.perms.borrow_mut().tracked_insert(h@.addr, perm);
             let a = h@.addr;
             let q = s0.core.perm(a);
@@ -2116,7 +2120,9 @@ impl<M: Mode> Heap<M> {
             h == old(self).core.block(h@.addr),
             old(self).core.state(h@.addr) == BlockState::Live,
             old(self).core.kind(h@.addr) == Kind::Bytes,
-            old(self).core.perm(h@.addr).text().len() + n <= 8 * (old(self).core.cap(h@.addr) - 1),
+            old(self).core.perm(h@.addr).text().len() + n <= body_room_spec(
+                old(self).core.cap(h@.addr) as int,
+            ),
         ensures
             final(self).wf(),
             final(self).same_tokens(*old(self)),
@@ -2137,18 +2143,18 @@ impl<M: Mode> Heap<M> {
         proof {
             s0.core.lemma_shape(h@.addr);
         }
-        let len = self.core.slot_get(h, 0).bits();
+        let len = self.core.slot_get(h, BODY_LENGTH_WORD).bits();
         let cap = self.core.cap_get(h);
         let tracked mut perm = self.core.perms.borrow_mut().tracked_remove(h@.addr);
         proof {
-            assert((8 * (cap - 1) + 7) / 8 == cap - 1);
+            assert((body_room_spec(cap as int) + 7) / 8 == cap - BODY_FIRST);
         }
         // 呼ぶ側の前提 (`n` バイトが書き終えてある) をそのまま渡す
         unsafe { bytes_commit(h, cap, len, n, Tracked(&mut perm)) };
-        let tracked mut slot = perm.slots.tracked_remove(0);
-        ptr_mut_write(slot_ptr(h, 0), Tracked(&mut slot), Word::from_bits(len + n));
+        let tracked mut slot = perm.slots.tracked_remove(BODY_LENGTH_WORD as int);
+        ptr_mut_write(slot_ptr(h, BODY_LENGTH_WORD), Tracked(&mut slot), Word::from_bits(len + n));
         proof {
-            perm.slots.tracked_insert(0, slot);
+            perm.slots.tracked_insert(BODY_LENGTH_WORD as int, slot);
             self.core.perms.borrow_mut().tracked_insert(h@.addr, perm);
             let a = h@.addr;
             let q = s0.core.perm(a);
@@ -2198,7 +2204,7 @@ impl<M: Mode> Heap<M> {
         let cap = self.core.cap_get(h);
         let tracked mut perm = self.core.perms.borrow_mut().tracked_remove(h@.addr);
         proof {
-            assert((8 * (cap - 1) + 7) / 8 == cap - 1);
+            assert((body_room_spec(cap as int) + 7) / 8 == cap - BODY_FIRST);
         }
         write_byte(h, cap, i, b, Tracked(&mut perm));
         proof {
@@ -2317,7 +2323,7 @@ impl<M: Mode> Heap<M> {
         proof {
             s0.core.lemma_shape(h@.addr);
         }
-        let len = self.core.slot_get(h, 0).bits();
+        let len = self.core.slot_get(h, BODY_LENGTH_WORD).bits();
         if self.core.rc_get(h) == 1 {
             proof {
                 // 一意な物体 (rc 1) は、塊の物体でない
@@ -2344,10 +2350,10 @@ impl<M: Mode> Heap<M> {
         }
         proof {
             let cap = s0.core.cap(h@.addr);
-            assert((len + 7) / 8 <= cap - 1) by (nonlinear_arith)
+            assert((len + 7) / 8 <= cap - BODY_FIRST) by (nonlinear_arith)
                 requires
-                    len <= 8 * (cap - 1),
-                    cap >= 1,
+                    len <= body_room_spec(cap as int),
+                    cap >= BODY_FIRST,
             ;
         }
         let w = self.make_text(keep, Tail::Body(h, len, 0, keep), None, 1, Kind::Bytes);
@@ -2584,13 +2590,13 @@ impl<M: Mode> Heap<M> {
             }
             self.core.lemma_shape(hs@.addr);
         }
-        let n = self.core.slot_get(hs, 0).bits();
+        let n = self.core.slot_get(hs, BODY_LENGTH_WORD).bits();
         proof {
             let cap = self.core.cap(hs@.addr);
-            assert((n + 7) / 8 <= cap - 1) by (nonlinear_arith)
+            assert((n + 7) / 8 <= cap - BODY_FIRST) by (nonlinear_arith)
                 requires
-                    n <= 8 * (cap - 1),
-                    cap >= 1,
+                    n <= body_room_spec(cap as int),
+                    cap >= BODY_FIRST,
             ;
         }
         let ghost s1 = *self;
@@ -2752,7 +2758,7 @@ impl<M: Mode> Heap<M> {
         proof {
             self.core.lemma_shape(h@.addr);
         }
-        let len = self.core.slot_get(h, 0).bits();
+        let len = self.core.slot_get(h, BODY_LENGTH_WORD).bits();
         let w = self.own_unchecked(left, len, Ghost(c));
         let ghost mid = *self;
         let hw = self.header_of(w);

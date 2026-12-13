@@ -6,24 +6,37 @@
 # 交互の組で測り直す。15回の組の中央値も超えたときだけ門を落とす。片方の側の表にしかない行は、表に出して判定しない。
 # 両方の側の表にあるのに数がない行は、測れなかった行なので門を落とす。`--displaced '行=命令 行=命令…'`を付けると、挙げた行の差から配置の差 (命令の数) を引いてから判定する
 # (docs/implementation/benchmarks.mdの「命令の数の測り方」)。配置の差は符号が付いてよく、その大きさは行のBASEの命令の数の
-# 1.0%までしか認めない。
-# 使い方: bench/run-gate.sh [--displaced '行=命令 行=命令…'] BASE [組の数]
+# 1.0%までしか認めない。`--run-share '行=上限 行=上限…'`を付けると、挙げた行は「命令の数 (Ir)」の差でなく、「実行の分」の差の
+# 中央値が+0.5%以下で、「ロード (Ir)」の差の中央値が0より大きく上限 (%) 以下であることで判定する。
+# 使い方: bench/run-gate.sh [--displaced '行=命令 行=命令…'] [--run-share '行=上限 行=上限…'] BASE [組の数]
 set -euo pipefail
 
 usage() {
-  echo "使い方: bench/run-gate.sh [--displaced '行=命令 行=命令…'] BASE [組の数]。BASEはコミット、組の数は1以上の整数、命令は符号の付いてよい整数" >&2
+  echo "使い方: bench/run-gate.sh [--displaced '行=命令 行=命令…'] [--run-share '行=上限 行=上限…'] BASE [組の数]。BASEはコミット、組の数は1以上の整数、命令は符号の付いてよい整数、上限は正の数 (%)" >&2
   exit 2
 }
 
 main() {
-  local displaced="" item
+  local displaced="" runshare="" item name have_displaced="" have_runshare=""
   while [[ "${1:-}" == --* ]]; do
+    if (( $# < 2 )); then
+      usage
+    fi
+    # どちらの選択肢も1回までで、順番は問わない
     case "$1" in
       --displaced)
-        if (( $# < 2 )); then
+        if [[ -n "$have_displaced" ]]; then
           usage
         fi
+        have_displaced=1
         displaced="$2"
+        ;;
+      --run-share)
+        if [[ -n "$have_runshare" ]]; then
+          usage
+        fi
+        have_runshare=1
+        runshare="$2"
         ;;
       *) usage ;;
     esac
@@ -35,7 +48,18 @@ main() {
       usage
     fi
   done
-  local root base new back out over status stage
+  # 上限は正の数で、0や0.0は正でない。行の名前はbench/の.emの名前なので、英数字と`_`だけを許し、同じ行を2回挙げることも空の並びも許さない
+  local -A named=()
+  if [[ "$have_runshare" && -z "${runshare// /}" ]]; then
+    usage
+  fi
+  for item in $runshare; do
+    if [[ ! "$item" =~ ^[A-Za-z0-9_]+=[0-9]+(\.[0-9]+)?$ || ! "${item#*=}" =~ [1-9] || -n "${named[${item%%=*}]:-}" ]]; then
+      usage
+    fi
+    named[${item%%=*}]=1
+  done
+  local root base new back out over status stage commit
   local -a rounds
   root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
   if (( $# < 1 || $# > 2 )); then
@@ -44,6 +68,21 @@ main() {
   if ! base="$(git -C "$root" rev-parse -q --verify "$1^{commit}")"; then
     usage
   fi
+  new="$(git -C "$root" rev-parse HEAD)"
+  # --run-shareの行の確かめも、測る前と作業ツリーの検査の前に済ませる。作業ツリーに変更があっても、これらは測らずに言える
+  for item in $runshare; do
+    name="${item%%=*}"
+    if [[ " $displaced " == *" $name="* ]]; then
+      echo "bench/run-gate.sh: 行\`$name\`は--displacedと--run-shareの両方にある" >&2
+      exit 2
+    fi
+    for commit in "$base" "$new"; do
+      if ! git -C "$root" cat-file -e "$commit:bench/$name.em" 2>/dev/null; then
+        echo "bench/run-gate.sh: --run-shareの行\`$name\`は${commit:0:8}にbench/$name.emがない" >&2
+        exit 2
+      fi
+    done
+  done
   if (( $# == 2 )); then
     if [[ ! "$2" =~ ^[1-9][0-9]*$ ]]; then
       usage
@@ -56,7 +95,6 @@ main() {
     echo "bench/run-gate.sh: 作業ツリーに変更がある" >&2
     exit 1
   fi
-  new="$(git -C "$root" rev-parse HEAD)"
   back="$(git -C "$root" symbolic-ref -q --short HEAD || echo "$new")"
   out="$(mktemp -d)"
   # 終わりにはmainの局所変数がもうないので、ここで値を埋めておく。set -eのもとでは、trapの中で失敗したコマンドが
@@ -79,7 +117,7 @@ main() {
     mkdir "$out/$stage"
     measure "$root" "$base" "$new" "$out/$stage" "${rounds[stage]}"
     status=0
-    compare "$out/$stage" "${rounds[stage]}" "$over" "$displaced" || status=$?
+    compare "$out/$stage" "${rounds[stage]}" "$over" "$displaced" "$runshare" || status=$?
     case "$status" in
       0) return 0 ;;
       1) ;;
@@ -104,17 +142,19 @@ measure() {
   done
 }
 
-# compare <表を置いたディレクトリ> <組の数> <判定する行 (空ならすべて)> <配置の差 (行=命令の並び)>: 表を出し、+0.5%を
-# 超えた行の名前をディレクトリのoverに書く。表にない行か上限を超えた配置の差を渡されたら3を、数のない行があれば2を、
-# どちらもなくて超えた行があれば1を返す
+# compare <表を置いたディレクトリ> <組の数> <判定する行 (空ならすべて)> <配置の差 (行=命令の並び)> <実行の分で判定する行 (行=上限の並び)>:
+# 表を出し、超えた行の名前をディレクトリのoverに書く。実行の分で判定する行は、「実行の分」の差の中央値が+0.5%を、
+# 「ロード (Ir)」の差の中央値が上限を超えたときに超えた行とし、ほかの行は+0.5%を超えたときに超えた行とする。表にない行か上限を
+# 超えた配置の差を渡されたとき、実行の分で判定する行が表になかったりロードの差の中央値が0以下だったりしたときは3を、数のない行が
+# あれば2を、どちらもなくて超えた行があれば1を返す
 compare() {
   : >"$1/over"
-  awk -v pairs="$2" -v only="$3" -v displaced="$4" -v overfile="$1/over" '
+  awk -v pairs="$2" -v only="$3" -v displaced="$4" -v runshare="$5" -v overfile="$1/over" '
     function row(line,    f) {
       if (line !~ /^\| `/) return 0
       split(line, f, "|")
-      name = f[2]; count = f[3]
-      gsub(/[` ]/, "", name); gsub(/ /, "", count)
+      name = f[2]; count = f[3]; load = f[4]; part = f[5]
+      gsub(/[` ]/, "", name); gsub(/ /, "", count); gsub(/ /, "", load); gsub(/ /, "", part)
       return 1
     }
     function median(a, n,    i, j, t) {
@@ -125,11 +165,19 @@ compare() {
       split(only, names, " "); for (k in names) wanted[names[k]] = 1
       nd = split(displaced, items, " ")
       for (k = 1; k <= nd; k++) { eq = index(items[k], "="); dname[k] = substr(items[k], 1, eq - 1); shift[dname[k]] = substr(items[k], eq + 1) + 0 }
+      nr = split(runshare, ritems, " ")
+      for (k = 1; k <= nr; k++) { eq = index(ritems[k], "="); rname[k] = substr(ritems[k], 1, eq - 1); bound[rname[k]] = substr(ritems[k], eq + 1) + 0 }
+    }
+    # 実行の分で判定する行の列を、「門」の前に足す。ほかの行は空の欄にする
+    function rscols(name, lm, rm) {
+      if (nr == 0) return ""
+      if (!(name in bound) || lm == "") return " | | |"
+      return sprintf(" %+.3f | %g | %+.3f |", lm, bound[name], rm)
     }
     FNR == 1 { split(FILENAME, parts, "/"); split(parts[length(parts)], tag, "."); side = tag[1]; pair = tag[2] }
     # 行の順はBASEの1組目の表の順で、HEADにだけある行はその後に続く
     row($0) {
-      if (!((side, pair, name) in v)) v[side, pair, name] = count
+      if (!((side, pair, name) in v)) { v[side, pair, name] = count; lv[side, pair, name] = load; pv[side, pair, name] = part }
       present[side, name] = 1
       if (!(name in seen)) { seen[name] = 1; order[++rows] = name }
     }
@@ -147,21 +195,42 @@ compare() {
             exit 3
           }
         }
+      # 実行の分で判定する行が表になければ、bench/run.shが測れなかった行なので、何も判定せずに断る。表にあってもロードの
+      # 差の中央値が0以下なら、ロードが増えた行にだけ付ける約束を破っているので断る
+      for (k = 1; k <= nr; k++) {
+        name = rname[k]
+        if (!(name in seen) || !(("base", name) in present) || !(("new", name) in present)) {
+          printf "bench/run-gate.sh: --run-shareの行`%s`は両方の側の表にない\n", name > "/dev/stderr"; exit 3
+        }
+        if (only != "" && !(name in wanted)) continue
+        n = 0
+        for (p = 1; p <= pairs; p++) {
+          b = lv["base", p, name]; h = lv["new", p, name]
+          if (b !~ /^[0-9]+$/ || h !~ /^[0-9]+$/ || b + 0 == 0) { n = 0; break }
+          n++; tmp[n] = 100 * (h - b) / b
+        }
+        if (n > 0 && median(tmp, n) <= 0) {
+          printf "bench/run-gate.sh: --run-shareの行`%s`は、ロードの差の中央値が%+.3f%%で0以下である。ロードが増えた行にだけ付ける\n", name, median(tmp, n) > "/dev/stderr"; exit 3
+        }
+      }
       bad = 0
+      rshead = (nr > 0 ? " ロードの差の中央値 (%) | ロードの上限 (%) | 実行の分の差の中央値 (%) |" : "")
+      rssep = (nr > 0 ? "---:|---:|---:|" : "")
       if (nd > 0) {
-        print "| 行 | 差の中央値 (%) | 差の中央値 (命令) | 配置の差 (命令) | 判定した差の中央値 (%) | 判定した差の中央値 (命令) | 門 |"
-        print "|---|---:|---:|---:|---:|---:|---|"
+        print "| 行 | 差の中央値 (%) | 差の中央値 (命令) | 配置の差 (命令) | 判定した差の中央値 (%) | 判定した差の中央値 (命令) |" rshead " 門 |"
+        print "|---|---:|---:|---:|---:|---:|" rssep "---|"
       } else {
-        print "| 行 | 差の中央値 (%) | 差の中央値 (命令) | 門 |"
-        print "|---|---:|---:|---|"
+        print "| 行 | 差の中央値 (%) | 差の中央値 (命令) |" rshead " 門 |"
+        print "|---|---:|---:|" rssep "---|"
       }
       for (r = 1; r <= rows; r++) {
         name = order[r]
         if (only != "" && !(name in wanted)) continue
         blank = (nd > 0 ? " | | |" : "")
+        rs = rscols(name, "", "")
         # 片方の側にしかない行は、bench/*.emを足したか消したコミットの行で、比べる相手がない
         if (!(("base", name) in present) || !(("new", name) in present)) {
-          printf "| `%s` | |%s | 見ない (%sだけにある) |\n", name, blank, (("base", name) in present ? "BASE" : "HEAD")
+          printf "| `%s` | |%s |%s 見ない (%sだけにある) |\n", name, blank, rs, (("base", name) in present ? "BASE" : "HEAD")
           continue
         }
         d = (name in shift) ? shift[name] : 0
@@ -170,6 +239,12 @@ compare() {
           b = v["base", p, name]; h = v["new", p, name]
           # 空の数や、ある組の表にない行は、bench/run.shが測れなかった行なので、判定せずに門を落とす
           if (b !~ /^[0-9]+$/ || h !~ /^[0-9]+$/) { verdict = "数がない"; break }
+          if (name in bound) {
+            lb = lv["base", p, name]; lh = lv["new", p, name]; rb = pv["base", p, name]; rh = pv["new", p, name]
+            if (lb !~ /^[0-9]+$/ || lh !~ /^[0-9]+$/ || rb !~ /^[0-9]+$/ || rh !~ /^[0-9]+$/ || lb + 0 == 0 || rb + 0 == 0) { verdict = "数がない"; break }
+            lpct[n + 1] = 100 * (lh - lb) / lb
+            rpct[n + 1] = 100 * (rh - rb) / rb
+          }
           n++
           abs[n] = h - b
           pct[n] = 100 * abs[n] / b
@@ -178,17 +253,26 @@ compare() {
         }
         if (verdict != "") {
           if (verdict == "数がない") bad = 2
-          printf "| `%s` | |%s | %s (BASE %s、HEAD %s) |\n", name, blank, verdict, (b == "" ? "-" : b), (h == "" ? "-" : h)
+          printf "| `%s` | |%s |%s %s (BASE %s、HEAD %s) |\n", name, blank, rs, verdict, (b == "" ? "-" : b), (h == "" ? "-" : h)
           continue
         }
         m = median(pct, n); ma = median(abs, n); jm = median(jpct, n); jma = median(jabs, n)
-        if (jm > 0.5) { if (bad == 0) bad = 1; print name > overfile }
+        # 実行の分で判定する行は、「命令の数 (Ir)」の列を表に出すだけで判定せず、実行の分とロードの2つの中央値で判定する
+        if (name in bound) {
+          lm = median(lpct, n); rm = median(rpct, n)
+          fail = (rm > 0.5 || lm > bound[name])
+        } else {
+          lm = ""; rm = ""
+          fail = (jm > 0.5)
+        }
+        if (fail) { if (bad == 0) bad = 1; print name > overfile }
+        rs = rscols(name, lm, rm)
         if (nd == 0)
-          printf "| `%s` | %+.3f | %+d | %s |\n", name, m, ma, (jm > 0.5 ? "超えた" : "ok")
+          printf "| `%s` | %+.3f | %+d |%s %s |\n", name, m, ma, rs, (fail ? "超えた" : "ok")
         else if (name in shift)
-          printf "| `%s` | %+.3f | %+d | %d | %+.3f | %+d | %s |\n", name, m, ma, d, jm, jma, (jm > 0.5 ? "超えた" : "ok")
+          printf "| `%s` | %+.3f | %+d | %d | %+.3f | %+d |%s %s |\n", name, m, ma, d, jm, jma, rs, (fail ? "超えた" : "ok")
         else
-          printf "| `%s` | %+.3f | %+d | | | | %s |\n", name, m, ma, (jm > 0.5 ? "超えた" : "ok")
+          printf "| `%s` | %+.3f | %+d | | | |%s %s |\n", name, m, ma, rs, (fail ? "超えた" : "ok")
         # 配置の差がその向きで測った差を越えるなら、内訳の読み誤りを疑うので書き出す
         if ((name in shift) && ((d > 0 && d > ma) || (d < 0 && d < ma))) late[++nl] = sprintf("`%s`の配置の差%+d命令は、測った差の中央値%+d命令より%s", name, d, ma, (d > 0 ? "大きい" : "小さい"))
       }

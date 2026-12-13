@@ -4,7 +4,7 @@
 use eml_extern::{Extern, OpRet};
 use eml_jit::Arg;
 use eml_lir::Repr;
-use eml_native::rows::{Atomic, INLINE, Inline, Lowering, lowering};
+use eml_native::rows::{Atomic, Body, Elem, Guarded, INLINE, Inline, Lowering, lowering};
 use eml_runtime::{Kind, RunFault};
 
 use crate::common::native::{agree, clif, machine, native, options, program};
@@ -18,13 +18,14 @@ fn kind_of(repr: Repr) -> Kind {
     }
 }
 
-/// どの行も家を1つだけ持つ。`INLINE`の45の行はインラインに展開し、`ATOMIC`の3つの行 (`Std.Atomic`の`add`、`load`、
-/// `store`) はアトミックな命令に下ろし、`Par`はexternの文にならず、ほかの287の行は呼ぶ。`Par`のほかのどの行も、記述子の
-/// 種類が行の種類と等しいエントリ`eml_x_<Variant>`をちょうど1つ持ち、生成したコードはそのエントリを通ってだけ行の本体に
-/// 届く。インラインの行とアトミックな行のエントリは、生成した速いコードは呼ばない (docs/spec/native.mdの「行の下ろし方」)。
+/// どの行も家を1つだけ持つ。`INLINE`の47の行はインラインに展開し、`ATOMIC`の3つの行 (`Std.Atomic`の`add`、`load`、
+/// `store`) はアトミックな命令に下ろし、`GUARDED`の24の行は見張りと速い道に下ろし、`Par`はexternの文にならず、ほかの
+/// 261の行は呼ぶ。`Par`のほかのどの行も、記述子の種類が行の種類と等しいエントリ`eml_x_<Variant>`をちょうど1つ持ち、
+/// 生成したコードはそのエントリを通ってだけ行の本体に届く。インラインの行とアトミックな行のエントリは、生成した速いコードは
+/// 呼ばず、ガードした行のエントリは遅い道でだけ呼ぶ (docs/spec/native.mdの「行の下ろし方」)。
 #[test]
 fn the_rows_are_partitioned() {
-    let (mut inline, mut called, mut par, mut atomic) = (0, 0, 0, 0);
+    let (mut inline, mut called, mut par, mut atomic, mut guarded) = (0, 0, 0, 0, 0);
     let entries: Vec<_> = eml_runtime::entries::<eml_runtime::mode::Fast>().collect();
     for &row in Extern::ALL {
         let symbol = format!("eml_x_{row:?}");
@@ -39,6 +40,7 @@ fn the_rows_are_partitioned() {
             Lowering::Inline(_) => inline += 1,
             Lowering::Atomic(_) => atomic += 1,
             Lowering::Called => called += 1,
+            Lowering::Guarded(_) => guarded += 1,
         }
         assert_eq!(found.len(), 1, "{symbol}");
         let desc = row.row();
@@ -53,7 +55,7 @@ fn the_rows_are_partitioned() {
             "{symbol}"
         );
     }
-    assert_eq!((inline, called, par, atomic), (45, 287, 1, 3));
+    assert_eq!((inline, called, par, atomic, guarded), (47, 261, 1, 3, 24));
     let rows = entries
         .iter()
         .filter(|e| e.symbol.starts_with("eml_x_") && !e.symbol.starts_with("eml_x_c_"))
@@ -461,7 +463,7 @@ fn entry$main() -> unit {
 }
 
 /// 行の家を、`lowering`の表から作らずに手で書いた行で確かめる。`Std.Atomic`の`add`、`load`、`store`はアトミックな命令に
-/// 下ろし、`new`は呼ぶ。算術の行はインラインに展開するが、`FloatMod`は呼ぶ。タスクの行も呼び、`Par`はexternの文にならない
+/// 下ろし、`new`は呼ぶ。算術の行と、型を変えずに語を返す移し (`Std.Chan`と`Std.Async`の`cell`の行を含む) はインラインに展開するが、`FloatMod`は呼ぶ。長さ、バイト、文字、配列の要素を読む行、配列の要素を書く行、添字を確かめる行は見張りと速い道に下ろす。タスクの行も呼び、`Par`はexternの文にならない
 /// (docs/spec/native.mdの「行の下ろし方」)。
 #[test]
 fn inline_and_called_rows_are_supported() {
@@ -469,12 +471,28 @@ fn inline_and_called_rows_are_supported() {
         (Extern::IntAdd, Lowering::Inline(Inline::Add)),
         (Extern::ByteMod, Lowering::Inline(Inline::Rem)),
         (Extern::IntNeg, Lowering::Inline(Inline::Neg)),
+        (Extern::ChanToCell, Lowering::Inline(Inline::Move)),
         (Extern::FloatAdd, Lowering::Inline(Inline::FAdd)),
         (Extern::FloatMod, Lowering::Called),
         (Extern::AtomicAdd, Lowering::Atomic(Atomic::Add)),
         (Extern::AtomicLoad, Lowering::Atomic(Atomic::Load)),
         (Extern::AtomicStore, Lowering::Atomic(Atomic::Store)),
         (Extern::AtomicNew, Lowering::Called),
+        (
+            Extern::StrByteLength,
+            Lowering::Guarded(Guarded::Length(Body::Text)),
+        ),
+        (Extern::StrByteAt, Lowering::Guarded(Guarded::Byte)),
+        (Extern::StrCharAt, Lowering::Guarded(Guarded::Char)),
+        (Extern::CheckIndex, Lowering::Guarded(Guarded::Index)),
+        (
+            Extern::ArrayGet,
+            Lowering::Guarded(Guarded::Get(Elem::Boxed)),
+        ),
+        (
+            Extern::ArraySet,
+            Lowering::Guarded(Guarded::Set(Elem::Boxed)),
+        ),
         (Extern::IntShow, Lowering::Called),
         (Extern::Println, Lowering::Called),
         (Extern::StreamSource, Lowering::Called),
@@ -487,7 +505,7 @@ fn inline_and_called_rows_are_supported() {
 }
 
 #[test]
-fn the_inline_table_is_the_arithmetic_list_without_float_mod() {
+fn the_inline_table_is_the_arithmetic_list_and_the_cell_moves() {
     let mut rows: Vec<Extern> = INLINE.iter().map(|&(row, _)| row).collect();
     let mut expected = vec![
         Extern::IntAdd,
@@ -522,6 +540,8 @@ fn the_inline_table_is_the_arithmetic_list_without_float_mod() {
         Extern::CharToInt,
         Extern::ByteToInt,
         Extern::CharOfByte,
+        Extern::ChanToCell,
+        Extern::AsyncJobCell,
         Extern::FloatAdd,
         Extern::FloatSub,
         Extern::FloatMul,
@@ -536,7 +556,7 @@ fn the_inline_table_is_the_arithmetic_list_without_float_mod() {
         Extern::BoolEq,
         Extern::BoolNe,
     ];
-    assert_eq!(expected.len(), 45);
+    assert_eq!(expected.len(), 47);
     rows.sort_by_key(|row| *row as usize);
     expected.sort_by_key(|row| *row as usize);
     assert_eq!(rows, expected);
@@ -567,7 +587,7 @@ fn the_tag_constants_agree() {
 }
 
 /// `INLINE`の行`ext`を引数`args`に当てたときの、`eml_heap::externs`の関数の答え。インラインの行はどれも、その関数の1つか、
-/// 引数をそのまま返す移しである。
+/// 引数をそのまま返す移し (実行系の本体もそう返す) である。
 fn eml_heap_answer(ext: Extern, args: &[Arg]) -> Result<Arg, RunFault> {
     use eml_heap::externs;
     let int = |i: usize| {
@@ -601,7 +621,11 @@ fn eml_heap_answer(ext: Extern, args: &[Arg]) -> Result<Arg, RunFault> {
         Extern::IntCompare | Extern::CharCompare | Extern::ByteCompare => {
             word(externs::int_compare(int(0), int(1)))
         }
-        Extern::CharToInt | Extern::ByteToInt | Extern::CharOfByte => word(int(0)),
+        Extern::CharToInt
+        | Extern::ByteToInt
+        | Extern::CharOfByte
+        | Extern::ChanToCell
+        | Extern::AsyncJobCell => word(int(0)),
         Extern::FloatAdd => real(externs::float_add(float(0), float(1))),
         Extern::FloatSub => real(externs::float_sub(float(0), float(1))),
         Extern::FloatMul => real(externs::float_mul(float(0), float(1))),

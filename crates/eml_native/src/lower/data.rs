@@ -1,7 +1,9 @@
 //! 構築子、欄、`switch`、箱、文字列の定数、`release`、token、reuse、構造体の箱 (docs/spec/native.md の「データ」、
 //! docs/spec/native.md の「値と定数」)。
 //! 欄の位置は`LayoutCtor::shape()`から取り、`mem`の関数で読み書きする。
-use cranelift_codegen::ir::{Block, BlockArg, InstBuilder, TrapCode, Type, Value, types};
+use cranelift_codegen::ir::{
+    Block, BlockArg, InstBuilder, TrapCode, Type, Value, condcodes::IntCC, types,
+};
 use cranelift_frontend::Switch;
 use cranelift_module::Module;
 use eml_lir::{
@@ -476,8 +478,9 @@ impl<M: Module> FnLower<'_, '_, M> {
         (object, done)
     }
 
-    /// `switch`。`int`の値とタグは`cranelift_frontend::Switch`で比べ、文字列は定数とcaseの順に比べる。定数の
-    /// scrutineeは、コンパイルの時点で行き先を決める。`default`のない`switch`は、合うcaseがなければtrapする。
+    /// `switch`。`int`の値とタグは、鍵がちょうど2つで隣り合えば等値の比較と分岐2回で、そうでなければ
+    /// `cranelift_frontend::Switch`で比べ、文字列は定数とcaseの順に比べる。定数のscrutineeは、コンパイルの時点で
+    /// 行き先を決める。`default`のない`switch`は、合うcaseがなければtrapする。
     pub(super) fn switch(&mut self, scrutinee: Atom, cases: &[Case], default: Option<BlockId>) {
         let key = |pattern: CasePattern| match pattern {
             CasePattern::Int(n) => n,
@@ -507,15 +510,33 @@ impl<M: Module> FnLower<'_, '_, M> {
                     CasePattern::Tag(_) => self.tag(var),
                     _ => self.var(var),
                 };
-                let mut switch = Switch::new();
-                for case in cases {
-                    // `Switch`は値のビットを比べるので、負の鍵はその2の補数である
-                    switch.set_entry(
-                        u128::from(key(case.pattern) as u64),
-                        self.blocks[case.target.0 as usize],
-                    );
+                if let [c0, c1] = cases
+                    && key(c0.pattern).abs_diff(key(c1.pattern)) == 1
+                {
+                    // 隣り合う2つの鍵は`Switch`だと`br_table`になる。2回の比較と分岐の方が短い
+                    // (docs/spec/native.mdの「関数の形」)。定数は値の型で作り、タグの鍵は16ビットに収まる
+                    let next = self.b.create_block();
+                    let (k0, k1) = (key(c0.pattern), key(c1.pattern));
+                    let h0 = self.b.ins().icmp_imm_s(IntCC::Equal, value, k0);
+                    self.b
+                        .ins()
+                        .brif(h0, self.blocks[c0.target.0 as usize], &[], next, &[]);
+                    self.b.switch_to_block(next);
+                    let h1 = self.b.ins().icmp_imm_s(IntCC::Equal, value, k1);
+                    self.b
+                        .ins()
+                        .brif(h1, self.blocks[c1.target.0 as usize], &[], otherwise, &[]);
+                } else {
+                    let mut switch = Switch::new();
+                    for case in cases {
+                        // `Switch`は値のビットを比べるので、負の鍵はその2の補数である
+                        switch.set_entry(
+                            u128::from(key(case.pattern) as u64),
+                            self.blocks[case.target.0 as usize],
+                        );
+                    }
+                    switch.emit(&mut self.b, value, otherwise);
                 }
-                switch.emit(&mut self.b, value, otherwise);
             }
         }
         if let Some(trap) = trap {

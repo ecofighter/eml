@@ -261,9 +261,13 @@ fn checked_mode_is_named_only_where_the_mode_is_chosen() {
 
 #[test]
 fn every_inline_access_has_its_audit() {
-    // `mem.rs`の9つの物体の補助。どれかを名指すmoduleはヒープの物体へのインラインの読み書きを出し、検査モードの下ろし方は
-    // `lower/audit.rs`を通してそれぞれの前に監査を置く (docs/spec/native.mdの「検査モード」)
-    let helpers = [
+    // 規則: `mem.rs`の物体の補助は2つの一覧に分かれる。監査する補助 (`audited`) を名指す`lower/`のmoduleは、
+    // `lower/audit.rs`を通してそれぞれの読み書きの前に監査を置く (docs/spec/native.mdの「検査モード」)。ガードした行の
+    // 補助 (`guarded_helpers`) を名指すのは`lower/guarded.rs`だけで、監査を置かず、検査モードではエントリを呼ぶ腕だけを
+    // 通る。両方の一覧にある補助 (`load_rc`など) は、ほかのmoduleも名指してよい。片方にだけある補助は、もう片方の
+    // moduleが名指さない
+    let guarded_helpers = ["length", "load_byte", "load_word", "load_rc", "store_word"];
+    let audited = [
         "load_rc",
         "store_rc",
         "load_field",
@@ -274,15 +278,25 @@ fn every_inline_access_has_its_audit() {
         "load_box",
         "is_big_int",
     ];
+    let mut helpers: Vec<&str> = audited.iter().chain(&guarded_helpers).copied().collect();
+    helpers.sort_unstable();
+    helpers.dedup();
+    let guarded_only: Vec<&str> = guarded_helpers
+        .iter()
+        .copied()
+        .filter(|helper| !audited.contains(helper))
+        .collect();
     let sources = native();
-    let names_helper = |source: &Source| {
-        helpers
-            .iter()
-            .any(|helper| count(&source.code, &format!("mem::{helper}"), true) > 0)
-    };
+    let named =
+        |source: &Source, helper: &str| count(&source.code, &format!("mem::{helper}"), true) > 0;
+    let names_audited = |source: &Source| audited.iter().any(|helper| named(source, helper));
     let accessing: Vec<&str> = sources
         .iter()
-        .filter(|source| source.path.starts_with("lower/") && names_helper(source))
+        .filter(|source| {
+            source.path.starts_with("lower/")
+                && source.path != "lower/guarded.rs"
+                && names_audited(source)
+        })
         .map(|source| source.path.as_str())
         .collect();
     assert_eq!(
@@ -314,8 +328,102 @@ fn every_inline_access_has_its_audit() {
         .find(|source| source.path == "lower/audit.rs")
         .expect("lower/audit.rs exists");
     assert!(
-        !names_helper(audit),
+        !helpers.iter().any(|helper| named(audit, helper)),
         "lower/audit.rs emits audits and no inline access ({NATIVE})"
+    );
+    // `lower/guarded.rs`が名指す物体の補助は、ちょうどガードした行の補助である
+    let guarded = sources
+        .iter()
+        .find(|source| source.path == "lower/guarded.rs")
+        .expect("lower/guarded.rs exists");
+    let used: Vec<&str> = helpers
+        .iter()
+        .copied()
+        .filter(|helper| named(guarded, helper))
+        .collect();
+    let mut expected = guarded_helpers.to_vec();
+    expected.sort_unstable();
+    assert_eq!(
+        used, expected,
+        "lower/guarded.rs names only its own mem.rs helpers ({NATIVE})"
+    );
+    let others: Vec<&str> = sources
+        .iter()
+        .filter(|source| source.path.starts_with("lower/") && source.path != "lower/guarded.rs")
+        .filter(|source| guarded_only.iter().any(|helper| named(source, helper)))
+        .map(|source| source.path.as_str())
+        .collect();
+    assert!(
+        others.is_empty(),
+        "{others:?} name the helpers of guarded rows ({NATIVE})"
+    );
+    // 検査モードはガードした行を呼ぶ腕で下ろし、インラインの読み書きに着かない
+    assert!(
+        fn_body(&guarded.code, "guarded_row").starts_with(
+            "{if self.imports.checked{self.called_row(block,position,var,ext,args);return;}"
+        ),
+        "guarded_row starts with the checked mode's call arm ({NATIVE})"
+    );
+    assert!(
+        ["audit::", "self.audit(", "self.count("]
+            .iter()
+            .all(|call| count(&guarded.code, call, false) == 0),
+        "lower/guarded.rs emits no audit ({NATIVE})"
+    );
+}
+
+/// `mem.rs`と`lower/`の`MemFlagsData`は、`MemFlagsData::trusted()`か、`bitcast`の`MemFlagsData::new()`だけである。
+/// `readonly`や`can_move`の付いたロードは、Craneliftが見張りより前へ動かせるので、見張りの外れた添字で読み書きしうる
+/// (docs/implementation/architecture.mdの「`eml_native`の内部」)。綴りを数える見張りで、別名を通した印は見つけない。
+/// 振る舞いは、写されていない番地を読むテスト (`eml_jit`の`tests/guarded.rs`) が確かめる。
+#[test]
+fn mem_flags_are_trusted() {
+    let sources = native();
+    let scanned: Vec<&Source> = sources
+        .iter()
+        .filter(|source| source.path == "mem.rs" || source.path.starts_with("lower/"))
+        .collect();
+    for source in &scanned {
+        for flag in ["readonly", "can_move"] {
+            assert_eq!(
+                count(&source.code, flag, true),
+                0,
+                "{} names {flag} ({NATIVE})",
+                source.path
+            );
+        }
+    }
+    let mem = scanned
+        .iter()
+        .find(|source| source.path == "mem.rs")
+        .expect("mem.rs exists");
+    assert!(count(&mem.code, "MemFlagsData::trusted()", false) > 0);
+    let mut exempt = Vec::new();
+    for source in &scanned {
+        let code = &source.code;
+        let mut n = 0;
+        for (at, _) in code.match_indices("MemFlagsData::") {
+            let rest = &code[at..];
+            if rest.starts_with("MemFlagsData::trusted()") {
+                continue;
+            }
+            assert!(
+                rest.starts_with("MemFlagsData::new()")
+                    && (code[..at].ends_with("bitcast(types::I64,")
+                        || code[..at].ends_with("bitcast(types::F64,")),
+                "{} uses MemFlagsData other than trusted() ({NATIVE})",
+                source.path
+            );
+            n += 1;
+        }
+        if n > 0 {
+            exempt.push((source.path.as_str(), n));
+        }
+    }
+    assert_eq!(
+        exempt,
+        [("lower/audit.rs", 1), ("lower/c.rs", 2)],
+        "the bitcasts that name MemFlagsData::new() ({NATIVE})"
     );
 }
 
@@ -648,12 +756,12 @@ fn fn_body<'a>(code: &'a str, name: &str) -> &'a str {
     &code[open..close]
 }
 
-/// 生成したコードがヒープの物体へ書く所は3つである。インラインの`dup`と`decref`の数のストア (`lower/rc.rs`)、
-/// 割り当てた直後の`con`とクロージャの欄のストア (`alloc_con`)、reuseした`con`の欄のストア (`lower/data.rs`) である
-/// (docs/spec/native.mdの「検査モード」)。ストアの命令の数と、それを出す補助を呼ぶ所の数を両方固定するので、
-/// 4つ目の所を足すとこのテストが落ちる。
+/// 生成したコードがヒープの物体へ書く所は4つである。インラインの`dup`と`decref`の数のストア (`lower/rc.rs`)、
+/// 割り当てた直後の`con`とクロージャの欄のストア (`alloc_con`)、reuseした`con`の欄のストア (`lower/data.rs`)、
+/// 速いコードのガードした`Set`の行の要素のストア (`lower/guarded.rs`) である (docs/spec/native.mdの「検査モード」)。
+/// ストアの命令の数と、それを出す補助を呼ぶ所の数を両方固定するので、5つ目の所を足すとこのテストが落ちる。
 #[test]
-fn heap_stores_have_three_sites() {
+fn heap_stores_have_four_sites() {
     let sources = native();
     let code = |path: &str| {
         &sources
@@ -677,7 +785,7 @@ fn heap_stores_have_three_sites() {
         .collect();
     assert_eq!(
         found,
-        [("mem.rs", 2), ("thunk.rs", 1)],
+        [("mem.rs", 3), ("thunk.rs", 1)],
         "store instructions are emitted in {found:?} ({NATIVE})"
     );
     // アトミックな命令が書くのは`Std.Atomic`の数の表の欄で、ヒープの物体ではない。出すのは`mem.rs`の3つの補助だけで、
@@ -717,7 +825,7 @@ fn heap_stores_have_three_sites() {
             "{helper} is named only by its definition and its one call ({NATIVE})"
         );
     }
-    for helper in ["store_field", "store_rc"] {
+    for helper in ["store_field", "store_rc", "store_word"] {
         assert_eq!(
             count(fn_body(code("mem.rs"), helper), "ins().store(", false),
             1,
@@ -730,29 +838,32 @@ fn heap_stores_have_three_sites() {
         1,
         "thunk.rs stores only into argv ({NATIVE})"
     );
-    let calls: Vec<(&str, usize, Vec<String>)> = ["mem::store_rc(", "mem::store_field("]
-        .into_iter()
-        .map(|call| {
-            (
-                call,
-                total(&sources, call),
-                files_with(&sources, call, false),
-            )
-        })
-        .collect();
+    let calls: Vec<(&str, usize, Vec<String>)> =
+        ["mem::store_rc(", "mem::store_field(", "mem::store_word("]
+            .into_iter()
+            .map(|call| {
+                (
+                    call,
+                    total(&sources, call),
+                    files_with(&sources, call, false),
+                )
+            })
+            .collect();
     assert_eq!(
         calls,
         [
             ("mem::store_rc(", 1, vec!["lower/rc.rs".to_string()]),
-            ("mem::store_field(", 1, vec!["lower/data.rs".to_string()])
+            ("mem::store_field(", 1, vec!["lower/data.rs".to_string()]),
+            ("mem::store_word(", 1, vec!["lower/guarded.rs".to_string()])
         ],
         "the heap store helpers are called once each ({NATIVE})"
     );
     // 名前を語として数えるので、`mem.rs`に足した補助が`mem::`なしで呼ぶ所も、ほかのファイルが`use`で取り込んで
-    // 呼ぶ所も数に入る。どちらの補助も、名前が現れるのは定義と上の呼び出しの2回だけである
+    // 呼ぶ所も数に入る。どの補助も、名前が現れるのは定義と上の呼び出しの2回だけである
     for (helper, caller) in [
         ("store_rc", "lower/rc.rs"),
         ("store_field", "lower/data.rs"),
+        ("store_word", "lower/guarded.rs"),
     ] {
         let n: usize = sources
             .iter()

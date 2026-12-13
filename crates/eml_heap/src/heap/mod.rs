@@ -4109,13 +4109,13 @@ impl<M: Mode> Heap<M> {
         if w.is_imm_spec() {
             crate::word::imm_value_spec(w.bits_spec())
         } else {
-            p_word(self.core.perm(w.bits_spec()), 0).bits_spec() as i64
+            p_word(self.core.perm(w.bits_spec()), BOX_VALUE_WORD as int).bits_spec() as i64
         }
     }
 
     /// `tobj` の `Float` のビット列。物体の値の語である。
     pub closed spec fn float_bits(&self, w: Word) -> u64 {
-        p_word(self.core.perm(w.bits_spec()), 0).bits_spec() as u64
+        p_word(self.core.perm(w.bits_spec()), BOX_VALUE_WORD as int).bits_spec() as u64
     }
 
     /// `w` の物体は、ほかのスレッドが読めない。構築中か、rc が正の生きている物体である。
