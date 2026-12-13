@@ -1,0 +1,13 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/strings/line_ends.em
+---
+--- stdout ---
+["", "a", "", "a", "a", "", "a\r", "日", "日", "x"]
+"x\r\n"
+["日", "", "b\r"]
+["a"]
+["", ""]
+[None, None, None, Some (-12), None, None]
+--- stderr ---

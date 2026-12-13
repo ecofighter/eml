@@ -1348,12 +1348,12 @@ fn script_logstat() {
         yields: 0,
         yield_frames: 0,
         unwound_frames: 0,
-        string_bytes_copied: 2953715,
+        string_bytes_copied: 1949475,
         rc_increments: 402,
-        rc_decrements: 337632,
+        rc_decrements: 317846,
         boxes: 79359,
         unboxes: 139084,
-        allocations: 337231,
+        allocations: 317445,
         reuses: 295633,
         peak_objects: 1010,
         tasks: 0,
@@ -1368,9 +1368,10 @@ fn script_logstat() {
         completions: 0,
     }
     ");
-    // 1行あたりの値を小数1桁に丸めて比べる上限 (docs/implementation/benchmarks.mdの「回数のテスト」)
+    // 上限は、1行あたりの値か入力のバイトの数に対する比を小数1桁に丸めて比べる (docs/implementation/benchmarks.mdの「回数のテスト」)
     assert!(20 * stats.allocations < 341 * LOG_LINES, "{stats:?}");
     assert!(20 * stats.rc_increments < 21 * LOG_LINES, "{stats:?}");
+    assert!(20 * stats.string_bytes_copied < 41 * LOG_BYTES, "{stats:?}");
 }
 
 #[test]
@@ -1409,20 +1410,130 @@ fn script_logstat_whole() {
 
 #[test]
 fn script_grep_numbered() {
-    insta::assert_debug_snapshot!(script_stats("grep", &["-n", "エラー"], ""), @"
+    let stats = script_stats("grep", &["-n", "エラー"], "");
+    insta::assert_debug_snapshot!(stats, @"
     RunStats {
         evidence_steps: 0,
         yields: 0,
         yield_frames: 0,
         unwound_frames: 1,
-        string_bytes_copied: 2028277,
+        string_bytes_copied: 1024037,
         rc_increments: 2,
-        rc_decrements: 59375,
+        rc_decrements: 39589,
         boxes: 1,
         unboxes: 1,
-        allocations: 59374,
+        allocations: 39588,
         reuses: 0,
         peak_objects: 8,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    ");
+    // 上限は、1行あたりの値か入力のバイトの数に対する比を小数1桁に丸めて比べる (docs/implementation/benchmarks.mdの「回数のテスト」)
+    assert!(20 * stats.allocations < 41 * LOG_LINES, "{stats:?}");
+    assert!(20 * stats.string_bytes_copied < 23 * LOG_BYTES, "{stats:?}");
+}
+
+/// 行を1行ずつ読むプログラム。行の数と、行の終わりを除いたバイトの数を出す。
+const READ_LINES: &str = r#"import Stdin
+import String
+
+count : Int -> Int -> Stdin.Stdin -> <IO, Panic> Unit
+count lines bytes h =
+  match Stdin.read_line h with
+    | (Some line, h) -> count (lines + 1) (bytes + String.byte_length line) h
+    | (None, h) ->
+      Stdin.close h
+      println "\{lines} \{bytes}"
+
+main : Unit -> <IO, Panic> Unit
+main () = count 0 0 (Stdin.open ())
+"#;
+
+/// 全体を読んでから`String.lines`で分けるプログラム。出力は`READ_LINES`と同じである。
+const SPLIT_LINES: &str = r#"import List
+import Stdin
+import String
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let (text, h) = Stdin.read_all (Stdin.open ())
+  Stdin.close h
+  let lines = String.lines text
+  println "\{List.length lines} \{List.fold (fn n l -> n + String.byte_length l) 0 lines}"
+"#;
+
+/// `\n`と`\r\n`で終わる行を交互に1000行。
+fn line_input() -> Vec<u8> {
+    let mut text = String::new();
+    for i in 0..1000 {
+        text.push_str(&format!("line {i}"));
+        text.push_str(if i % 2 == 0 { "\n" } else { "\r\n" });
+    }
+    text.into_bytes()
+}
+
+/// 読んだ行は、読みの1回のほかに写さない。`read_line`は行の終わりをその場で落とし、`lines`は行ごとに1回だけ写す。
+#[test]
+fn reading_a_line_copies_it_once() {
+    let input = line_input();
+    let n = input.len() as u64;
+    let (out, result) = run_stats_on(READ_LINES, capture().with_stdin(input.clone()));
+    assert_eq!(out, "1000 7890\n", "{result:?}");
+    let read = result.unwrap();
+    assert!(10 * read.string_bytes_copied < 11 * n, "{read:?}");
+    insta::assert_debug_snapshot!(read, @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 9403,
+        rc_increments: 0,
+        rc_decrements: 2005,
+        boxes: 0,
+        unboxes: 0,
+        allocations: 2006,
+        reuses: 0,
+        peak_objects: 4,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    ");
+    let (out, result) = run_stats_on(SPLIT_LINES, capture().with_stdin(input));
+    assert_eq!(out, "1000 7890\n", "{result:?}");
+    let split = result.unwrap();
+    assert!(10 * split.string_bytes_copied < 21 * n, "{split:?}");
+    insta::assert_debug_snapshot!(split, @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 17793,
+        rc_increments: 0,
+        rc_decrements: 2005,
+        boxes: 0,
+        unboxes: 0,
+        allocations: 2006,
+        reuses: 1000,
+        peak_objects: 2002,
         tasks: 0,
         parks: 0,
         dropped_failures: 0,

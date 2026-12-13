@@ -251,10 +251,10 @@ pub while : (Unit -> <e> Bool) -> (Unit -> <e> Unit) -> <e> Unit
 - `find needle s` は、`needle` が最初に現れる位置である。空の `needle` は `Some 0` である
 - `contains needle s`、`starts_with prefix s`、`ends_with suffix s` は、名前のとおりの判定である。バイトで比べるので、文字の境界でない位置で比べても誤りにならない
 - `split sep s` は、`sep` で区切った部分を順に返す。Rust の `str::split` と同じく、続いた区切りは空の部分を作り、`split "," ""` は `[""]` である。空の `sep` は区切らず `[s]` を返す
-- `lines s` は、Rust の `str::lines` と同じである。行の終わりは `\n` か `\r\n` で、最後の行の終わりは省ける。`lines "a\r\nb\n"` は `["a", "b"]`、`lines "a\r"` は `["a\r"]`、`lines ""` は `[]` である
+- `lines s`は、Rustの`str::lines`と同じである。行の終わりは`\n`か`\r\n`で、最後の行の終わりは省ける。`lines "a\r\nb\n"`は`["a", "b"]`、`lines "a\r"`は`["a\r"]`、`lines ""`は`[]`である。行はそれぞれ`slice`で1回だけ写す。`\r\n`の`\r`は、一意なその写しを`truncate`で縮めて除く
 - `join sep xs` は、要素の間に `sep` を挟んでつなぐ
 - `trim s` は、`byte_at` で見て、両端の ASCII の空白 (空白、`\t`、`\n`、`\x0B`、`\x0C`、`\r`) を除く。Unicode の空白は除かない
-- `trim_line_end s` は、最後の行の終わり (`\n` か `\r\n`) を1つ除く。行の終わりで終わらなければ `s` をそのまま返し、`trim_line_end ""` は `""` である。`Stdin.read_line` と `FileIn.read_line` が、読んだ行の終わりを除くのに使う
+- `trim_line_end s`は、最後の行の終わり (`\n`か`\r\n`) を1つ除く。行の終わりで終わらなければ`s`をそのまま返し、`trim_line_end ""`は`""`である。`Stdin.read_line`と`FileIn.read_line`が、読んだ行の終わりを除くのに使う。`byte_length`、`byte_at`、`truncate`の上に書いてあるので、`s`が一意なら長さだけを書き換える
 - `to_int s` は、Rust の `i64::from_str` と同じ形を読む。省略できる符号 `+` か `-` の後に、1つ以上の ASCII の数字が続く形である。空白は許さない。範囲を超えれば `None` で、`"-9223372036854775808"` は読める
 - `byte_length`、`push`、`join`、`from_utf8`、`of_char`、`of_chars`のほかの関数は、`Panic`を起こす行 (`byte_at`、`char_at`、`slice`、`truncate`、`decode`、stdの中だけの`find_from`) か算術を使うので、型の上では`Panic`を起こしうる
 - 部分文字列の照合は、`needle` の先頭のバイトを8バイトずつまとめて探し、見つけた位置ごとに残りを比べる。最悪の場合は、`needle` の長さと探す範囲の長さの積に比例する時間がかかる ([オブジェクトモデル](object-model.md) の「extern」)
@@ -659,7 +659,7 @@ pub abstract data Set a =
 
 - `open` はディレクトリを開かない。どの OS でも、権限で開けないディレクトリも含めて ``cannot open `<path>`: I/O error`` になる
 - `read_line file` は、今の位置から1行を読み、行の終わり (`\n` か `\r\n`) を `String.trim_line_end` で除いて、結果を先に、同じ `FileIn` を後に置いた組で返す。終わりなら `None` を返す。行の終わりのない最後の行も1行として返す。`Stdin.read_line` と同じである
-- `read_line` は、std の中だけの extern `read_line_raw : FileIn -> <IO> (String, FileIn)` の上に書いてある。`read_line_raw` は行の終わりを含む1行を返し、終わりなら空の文字列を返す (上の「extern の境界」の番兵)。読み方は `read_all` と同じく `FileIn` の読み手から読み、64 KiB を超える行も、割り込みと確保量の上限を見ながら読む ([オブジェクトモデル](object-model.md) の「読み手」)
+- `read_line`は、stdの中だけのextern `read_line_raw : FileIn -> <IO> (String, FileIn)`の上に書いてある。`read_line_raw`は行の終わりを含む1行を返し、終わりなら空の文字列を返す (上の「extern の境界」の番兵)。読み方は`read_all`と同じく`FileIn`の読み手から読み、64 KiBを超える行も、割り込みと確保量の上限を見ながら読む ([オブジェクトモデル](object-model.md)の「読み手」)。行はRustのbufferに読んでからヒープの文字列に1回写し、`string_bytes_copied`に数えるのはこの写しだけである。`read_line_raw`は新しい文字列を返すので、`trim_line_end`は長さを書き換えるだけで写さない
 - 読めないときと UTF-8 でない行の誤りは、文言も `try_io` での捕まえ方も `read_all` と同じである ([LIR](lir.md) の「実行時エラー」)。誤りのときも `read_all` と同じく、extern は `FileIn` を手放さない。`try_io` の下では巻き戻しが手放して閉じ、実行時エラーなら実行がそこで止まる
 - バイト列の読み (`read_all_bytes`、`read_line_bytes`、`read_chunk`) は、どのバイトも受け、UTF-8 を確かめないので、`NotUtf8` で失敗しない。ほかは文字列の読みと同じで、`FileIn` を借りて、結果を先に、同じ `FileIn` を後に置いた組で返す。読めないときの誤りと、割り込みと確保量の上限の扱いも同じである
 - `read_all_bytes file` は、今の位置から終わりまでをバイト列として読む。`read_all` と同じく Rust の buffer に読んでから1回写す

@@ -197,10 +197,10 @@ fn imports_of_inputs_follow_the_inputs_in_the_order_they_are_found() {
             "Std.String",
             "Std.Bytes",
             "Std.List",
+            "Std.Byte",
             "Std.Char",
             "Std.Iter",
-            "Std.Yield",
-            "Std.Byte"
+            "Std.Yield"
         ]
     );
 }
@@ -257,10 +257,10 @@ fn a_cached_fallback_to_the_standard_library_stays() {
             "Std.String",
             "Std.Bytes",
             "Std.List",
+            "Std.Byte",
             "Std.Char",
             "Std.Iter",
-            "Std.Yield",
-            "Std.Byte"
+            "Std.Yield"
         ]
     );
     assert_eq!(
