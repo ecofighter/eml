@@ -445,6 +445,73 @@ fn a_function_with_constants_has_the_same_code_in_two_programs() {
 }
 
 #[test]
+fn two_adjacent_keys_take_each_edge() {
+    // 隣り合う2つの鍵の`switch`は2回の比較と分岐になる。負の鍵と`i64`の端の鍵でも、各caseと`default`に行く
+    // (docs/spec/native.md の「関数の形」)
+    let text = "\
+layout C { A, B, D }
+fn low(n.0: int) -> int {
+  switch n.0 { -1 -> b1, 0 -> b2, _ -> b3 }
+b1:
+  return 10
+b2:
+  return 20
+b3:
+  return 30
+}
+fn high(n.0: int) -> int {
+  switch n.0 { 9223372036854775806 -> b1, 9223372036854775807 -> b2, _ -> b3 }
+b1:
+  return 11
+b2:
+  return 21
+b3:
+  return 31
+}
+fn tag(c.0: enum) -> int {
+  switch c.0 C { #0 -> b1, #1 -> b2, _ -> b3 }
+b1:
+  return 12
+b2:
+  return 22
+b3:
+  return 32
+}
+fn show(n.0: int) -> unit {
+  let s.1: obj = extern \"Prelude.Show Int.show\"(n.0)
+  let u.2: unit = extern Prelude.println(s.1)
+  return u.2
+}
+fn entry$main() -> unit {
+  let a.0: int = call low(-1)
+  let u.1: unit = call show(a.0)
+  let b.2: int = call low(0)
+  let u.3: unit = call show(b.2)
+  let c.4: int = call low(1)
+  let u.5: unit = call show(c.4)
+  let d.6: int = call high(9223372036854775806)
+  let u.7: unit = call show(d.6)
+  let e.8: int = call high(9223372036854775807)
+  let u.9: unit = call show(e.8)
+  let f.10: int = call high(0)
+  let u.11: unit = call show(f.10)
+  let g.12: int = call tag(#0)
+  let u.13: unit = call show(g.12)
+  let h.14: int = call tag(#1)
+  let u.15: unit = call show(h.14)
+  let i.16: int = call tag(#2)
+  let u.17: unit = call show(i.16)
+  return u.17
+}
+";
+    agree(text);
+    assert_eq!(
+        native(text),
+        ("10\n20\n30\n11\n21\n31\n12\n22\n32\n".to_string(), Ok(None))
+    );
+}
+
+#[test]
 fn a_string_switch_compares_in_order() {
     // 比べるのは中身なので、実行時に作った`"ab"`も定数の`"ab"`のcaseに合う
     let text = "\
