@@ -478,6 +478,7 @@ HIR への変換では、名前解決に加えて、名前の重複と未定義�
   - `eml_sched`への辺を持たない。実行の境界の型には`eml_runtime`の再エクスポートを通して届く。thread-localは使わない
   - JITを名指さない (`JITModule`、`JITBuilder`、`cranelift_jit`、`cranelift_native`)。ソースは生の文字列リテラルを持たない。置き場所の走査が生の文字列を扱わないためである
   - `eml_native`、`eml_runtime`、`eml_sched`、`eml_clink`のファイル (コード、コメント、マニフェスト) が引く`docs/`の文書は、`docs/spec/`と`docs/implementation/`の下だけである
+- 下ろしは、Cranelift 0.138の2つの性質に頼る。1つ目に、egraphがロードを動かせるのは、`readonly`、`notrap`、`can_move`がそろうときだけである (`cranelift-codegen`の`inst_predicates.rs`)。だから`trusted`のロードは見張りより前へ動かない。2つ目に、`cranelift_frontend::Switch`は、1つの鍵を比較と分岐に、隣り合う鍵の連なりを`br_table`にする (`switch.rs`)。鍵が隣り合う2つのcaseを比較と分岐で下ろす規則は、これを前提にする ([ネイティブの実行系](../spec/native.md)の「関数の形」)。Craneliftを上げるときは、この2つを確かめ直す。写されていない番地のテスト (`crates/eml_jit/tests/guarded.rs`) と、`br_table`を固定する`clif::a_switch_on_three_adjacent_keys`がその見張りである
 - `unsafe`を書かない。`lib.rs`の`#![forbid(unsafe_code)]`がそれを決める ([テスト戦略](testing.md)の「ネイティブのコードの検証」)
 
 ## `eml_jit`の内部
