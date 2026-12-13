@@ -1,5 +1,5 @@
--- 文字列の関数 (docs/spec/stdlib.md)。位置は UTF-8 のバイトの位置である。extern は `byte_length`、`byte_at`、
--- `char_at`、`slice`、`push`、`find_from`、`decode` だけで、ほかは eml で書く。
+-- 文字列の関数 (docs/spec/stdlib.md)。位置はUTF-8のバイトの位置である。externは`byte_length`、`byte_at`、
+-- `char_at`、`slice`、`push`、`truncate`、`find_from`、`decode`だけで、ほかはemlで書く。
 import List
 import Char
 import Iter (Iter)
@@ -12,6 +12,8 @@ pub extern char_at : Int -> String -> <Panic> Char
 pub extern slice : Int -> Int -> String -> <Panic> String
 -- `s` を消費する。一意ならその場で伸ばす
 pub extern push : Char -> String -> String
+-- 前の`n`バイトを返す。`s`を消費し、一意ならその場で長さだけを書き換える。`n`が範囲の外か文字の境界でなければ`Panic`である
+pub extern truncate : Int -> String -> <Panic> String
 -- 探す文字列、開始位置、対象。開始位置以降で最初に見つかった位置で、なければ -1 である
 extern find_from : String -> Int -> String -> <Panic> Int
 

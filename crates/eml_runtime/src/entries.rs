@@ -1503,7 +1503,7 @@ mod tests {
             );
             assert!(named.insert(row), "{row:?} has two entries");
         }
-        assert_eq!(named.len(), 335);
+        assert_eq!(named.len(), 336);
     }
 
     #[test]

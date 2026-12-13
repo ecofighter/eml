@@ -1,0 +1,10 @@
+# セッションの根の文字列を`String.truncate`で切っても、根は変わらない。根も参照を持つので、前の部分を写す。捕まえない
+# 境界の誤りは実行時エラーになり、その後も根は読めて、セッションは続く。`close`はリークを報告しない
+> import String
+> let s = "a日" ++ "b"
+> String.truncate 4 s
+> String.truncate 2 s
+> s
+> let t = String.push 'x' (String.truncate 1 s)
+> t
+> s

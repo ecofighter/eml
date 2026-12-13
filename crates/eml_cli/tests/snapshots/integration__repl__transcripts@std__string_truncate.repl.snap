@@ -1,0 +1,21 @@
+---
+source: crates/eml_cli/tests/repl.rs
+expression: checked.render()
+input_file: crates/eml_cli/tests/repl/std/string_truncate.repl
+---
+> import String
+> let s = "a日" ++ "b"
+> String.truncate 4 s
+"a日"
+> String.truncate 2 s
+runtime error: string slice 0..2 is not on a character boundary
+  at <input 4>:1:1
+> s
+"a日b"
+> let t = String.push 'x' (String.truncate 1 s)
+> t
+"ax"
+> s
+"a日b"
+--- close ---
+no leaks

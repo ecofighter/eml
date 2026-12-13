@@ -55,12 +55,12 @@ fn the_rows_are_partitioned() {
             "{symbol}"
         );
     }
-    assert_eq!((inline, called, par, atomic, guarded), (47, 261, 1, 3, 24));
+    assert_eq!((inline, called, par, atomic, guarded), (47, 262, 1, 3, 24));
     let rows = entries
         .iter()
         .filter(|e| e.symbol.starts_with("eml_x_") && !e.symbol.starts_with("eml_x_c_"))
         .count();
-    assert_eq!(rows, 335);
+    assert_eq!(rows, 336);
 }
 
 #[test]

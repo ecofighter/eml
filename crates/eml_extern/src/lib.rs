@@ -633,6 +633,7 @@ table! {
             row("Std.String.slice", &[Int, Int, Obj], Obj, Purity::Panics),
         ),
         StrPush => row("Std.String.push", &[Int, Obj], Obj, Purity::Pure),
+        StrTruncate => row("Std.String.truncate", &[Int, Obj], Obj, Purity::Panics),
         StrFindFrom => borrowing(
             &[true, false, true],
             row(

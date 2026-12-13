@@ -564,7 +564,7 @@ left が一意 (is_unique)
 - extern の比較、`++`、`println` は、文字列を借りて読むか、`string_concat` を使う。足した核の操作は、`String.show` が結果を1回で確保するための `alloc_string_room` だけである。`String.show` の区間の写しは、写す元の文字列を借りた `&str` を vstd の `str::split_at` で切って渡すので、T10 に関数を足さない (下の「extern」)
 - `String.push` (`Ctx::string_push_char`) は、`Char` の UTF-8 を4バイトの作業領域に書き、その `&str` を `string_push` に渡す。そのため、一意な文字列は容量が足りればその場で伸び、足りなければ上の動作のとおり作り直す。作業領域は left の中身を指さないので、`string_push` の前提を満たす。検査モードの写したバイトの数え方は `Bytes.push` と同じで、一意なら足したバイトだけ、共有なら left の長さも数える
 - `String.char_at` (`Ctx::string_char_at`) は、文字列を借りて位置の1文字を読むだけで、物体を書き換えない (下の「extern」)
-- `Ctx::string_truncate`は、文字列`s`の参照を受け取り、前の`n`バイトを返す。何かを書く前に、借りた`&str`の上で範囲を確かめ、次に文字の境界を確かめる (`string_slice`と同じく`str::is_char_boundary`を使う)。失敗すると`s`を手放し、範囲を`0..n`とした範囲の誤りか境界の誤りを返す。そうでなければ、`Ctx::bytes_truncate`も使う本体`Heap::truncate(left, n, kind)`を種類`String`で使う。一意な`s`は長さの語だけを書き、容量を保つ。ghostのバイト列は`truncate_text`で縮める。この枝は文字列のバイトを1つも書かない。共有か不死の`s`は、前の部分を新しい文字列に写してから`decref`する。`string_push`と同じく、数が0の物体からは長さの語と写すバイトだけを読み、容量とページの頭は読まない。前の部分が妥当なUTF-8であることは`lemma_boundary_in_prefix`で示すので、信頼の一覧には何も足さない。一意な`s`を切った後でその場で足すと、切ったバイトの上に書く。そのとき、そのバイトを読む者はいない。文字列のバイトを貸している間 (下の「`unsafe`の核」のT10とT16)、その物体をその場で書き換えることはないためである。理由は2つある。まず、その場で書き換えるには物体が一意でなければならない。そのため、貸す側の参照とは別の参照を通して切ることはできない。次に、貸す側の参照がただ1つの参照なら、その持ち主は窓の間に動かない。同期のCの呼び出しは同じスレッドで動き、呼び手は窓の間、物体を生かし、動かさない。`blocking`の呼び出しでは、参照は待つタスクの継続のもので、その継続が動き出すのは完了を取り出した後だけである (T16)
+- `Ctx::string_truncate`は、文字列`s`の参照を受け取り、前の`n`バイトを返す。`String.truncate`がこれを呼ぶ。何かを書く前に、借りた`&str`の上で範囲を確かめ、次に文字の境界を確かめる (`string_slice`と同じく`str::is_char_boundary`を使う)。失敗すると`s`を手放し、範囲を`0..n`とした範囲の誤りか境界の誤りを返す。そうでなければ、`Ctx::bytes_truncate`も使う本体`Heap::truncate(left, n, kind)`を種類`String`で使う。一意な`s`は長さの語だけを書き、容量を保つ。ghostのバイト列は`truncate_text`で縮める。この枝は文字列のバイトを1つも書かない。共有か不死の`s`は、前の部分を新しい文字列に写してから`decref`する。`string_push`と同じく、数が0の物体からは長さの語と写すバイトだけを読み、容量とページの頭は読まない。前の部分が妥当なUTF-8であることは`lemma_boundary_in_prefix`で示すので、信頼の一覧には何も足さない。一意な`s`を切った後でその場で足すと、切ったバイトの上に書く。そのとき、そのバイトを読む者はいない。文字列のバイトを貸している間 (下の「`unsafe`の核」のT10とT16)、その物体をその場で書き換えることはないためである。理由は2つある。まず、その場で書き換えるには物体が一意でなければならない。そのため、貸す側の参照とは別の参照を通して切ることはできない。次に、貸す側の参照がただ1つの参照なら、その持ち主は窓の間に動かない。同期のCの呼び出しは同じスレッドで動き、呼び手は窓の間、物体を生かし、動かさない。`blocking`の呼び出しでは、参照は待つタスクの継続のもので、その継続が動き出すのは完了を取り出した後だけである (T16)
 
 ### バイト列の操作
 
@@ -1113,7 +1113,7 @@ verifierが確かめるReprが、どの基本操作でも`ev_shape`と`evv_wf`�
 | `Std.FileIn.read_all_bytes`、`read_line_bytes_raw`、`read_chunk` | `Ctx::handle_read` (`Handle::FileIn`、`ReadAmount::All` と `Line` と `Chunk(buf)`、`Form::Bytes`。下の「読み手」) |
 | `Std.FileOut.create`、`append`、`close_raw` | `Ctx::fs_open` (`Open::Write(WriteMode::Truncate)` と `Open::Write(WriteMode::Append)`)、`handle_close` (`Handle::FileOut`) |
 | `Std.FileOut.write`、`write_bytes`、`write_line`、`flush` | `Ctx::handle_write` (`Handle::FileOut`。`Write::Text`、`Bytes`、`Line`)、`handle_flush` (`Handle::FileOut`。下の「出力のバッファ」) |
-| `Std.String.byte_length`、`byte_at`、`char_at`、`slice`、`push`、`find_from` | `Ctx::string_byte_length`、`string_byte_at`、`string_char_at`、`string_slice`、`string_push_char`、`string_find_from` (上の「文字列の操作」) |
+| `Std.String.byte_length`、`byte_at`、`char_at`、`slice`、`push`、`truncate`、`find_from` | `Ctx::string_byte_length`、`string_byte_at`、`string_char_at`、`string_slice`、`string_push_char`、`string_truncate`、`string_find_from` (上の「文字列の操作」) |
 | `Std.Bytes.empty`、`length`、`append`、`append_slice`、`slice`、`truncate`、`of_string`、`find_from`、`make`、`with_capacity`、`get`、`set`、`push`、`find_byte_from`、`Prelude.bytes_length`、`bytes_get` | `Ctx::bytes_empty`、`bytes_length`、`bytes_append`、`bytes_append_part`、`bytes_slice`、`bytes_truncate`、`bytes_of_string`、`bytes_find_from`、`bytes_make`、`bytes_with_capacity`、`bytes_get`、`bytes_set`、`bytes_push`、`bytes_find_byte` (上の「バイト列の操作」と「変換」)。`Prelude.bytes_length` と `bytes_get` は `Show Bytes` が読む行で、`Std.Bytes.length` と `get` と同じメソッドを呼ぶ |
 | `Std.String.decode` | `Ctx::string_decode` (上の「バイト列と文字列」の「変換」) |
 | `Std.Env.arg_count`、`arg`、`has`、`lookup` | `Ctx::env_arg_count`、`env_arg`、`env_has`、`env_var` |
@@ -1160,7 +1160,7 @@ verifierが確かめるReprが、どの基本操作でも`ev_shape`と`evv_wf`�
 | `Stdin(IoReason)` | 標準入力の読みの誤り | ``cannot read the standard input: {reason}`` |
 | `NotUtf8(Box<Utf8Source>)` | 読んだ中身が UTF-8 でない。`Utf8Source` はファイル (パス)、標準入力、引数 (`Env.args ()` の位置)、環境変数 (名前)、子の標準出力 (プログラムの名前) | ``` `{path}` is not valid UTF-8 ```、`the standard input is not valid UTF-8`、`argument {index} is not valid UTF-8`、``environment variable `{name}` is not valid UTF-8``、``the output of `{program}` is not valid UTF-8`` |
 | `Utf8 { at: i64 }` | `String.decode` に渡したバイト列が妥当な UTF-8 でない。`at` は最初の妥当でないバイトの位置で、T5 の `utf8_valid` が返す | ``invalid UTF-8 at byte {at}`` |
-| `Index(Box<IndexFault>)` | 範囲の外の位置。`IndexFault` は、文字列の位置 (`byte_at`、`char_at`、`find_from`)、`slice` の範囲、`slice` の境界、`char_at` の境界、`Env.arg` の位置、配列の添字 (`get`、`set`、`read`、`write`)、`make` の負の長さ、バイト列の位置 (`Bytes.get`、`set`、`find_from` と `find_byte_from` の開始位置)、バイト列の範囲 (`Bytes.slice`、`append_slice`、`truncate`。`truncate n` の範囲は `0..n`)、`Bytes.make` と `with_capacity` の負の長さ | ``string index {index} is out of range for length {len}``、``string slice {start}..{end} is out of range for length {len}``、``string slice {start}..{end} is not on a character boundary``、``string index {index} is not on a character boundary``、``argument index {index} is out of range for {count} arguments``、``array index {index} is out of range for length {len}``、``array length {len} is negative``、``bytes index {index} is out of range for length {len}``、``bytes slice {start}..{end} is out of range for length {len}``、``bytes length {len} is negative`` |
+| `Index(Box<IndexFault>)` | 範囲の外の位置。`IndexFault`は、文字列の位置 (`byte_at`、`char_at`、`find_from`)、`slice`と`String.truncate`の範囲、`slice`と`String.truncate`の境界 (`truncate n`の範囲は`0..n`)、`char_at`の境界、`Env.arg`の位置、配列の添字 (`get`、`set`、`read`、`write`)、`make`の負の長さ、バイト列の位置 (`Bytes.get`、`set`、`find_from`と`find_byte_from`の開始位置)、バイト列の範囲 (`Bytes.slice`、`append_slice`、`truncate`。`truncate n`の範囲は`0..n`)、`Bytes.make`と`with_capacity`の負の長さ | ``string index {index} is out of range for length {len}``、``string slice {start}..{end} is out of range for length {len}``、``string slice {start}..{end} is not on a character boundary``、``string index {index} is not on a character boundary``、``argument index {index} is out of range for {count} arguments``、``array index {index} is out of range for length {len}``、``array length {len} is negative``、``bytes index {index} is out of range for length {len}``、``bytes slice {start}..{end} is out of range for length {len}``、``bytes length {len} is negative`` |
 | `Stopped(Stop)` | `FileIn`、標準入力、`Child`の読みが読む途中で、`Child`への書き込みが書く途中で、`Ctx::proc_spawn`が子を起動する前に、`Ctx::proc_wait`が子を待つ間に、止める語か確保量の上限に当たった | `interrupted`、`the memory limit is exceeded`(`Stop`の表示) |
 | `InUse(StdStream)` | 標準のストリーム (`Stdin`、`Stdout`、`Stderr`) のハンドルが生きている間の、2つ目の `open` | `the standard input is already open`、`the standard output is already open`、`the standard error is already open` |
 | `Raised(Box<Raised>)` | `fail_io`が起こした`IO`の誤りと、起こし直された`IO`の誤り。`Raised { kind, message }`は`IOErrorKind`のタグ (`i64`) と元の誤りの文言 (`Box<str>`) を持つ。`Ctx`のメソッドは作らず、実行系が作る | `{message}` |
@@ -1228,13 +1228,14 @@ verifierが確かめるReprが、どの基本操作でも`ev_shape`と`evv_wf`�
   - 1回目の走査で結果の長さを数え (桁あふれは `checked_add` で確かめる)、`alloc_string_room` でその容量の空の文字列を1回だけ確保する。2回目の走査で、エスケープのない区間はまとめて写し、エスケープは短い ASCII の列を足す。どれも容量に収まるので、作り直しは起きない
   - 足すのは、`string_push` と同じ道の内部の関数 (`append_str` と `append_part`) である。公開の `string_push` は検査モードで確かめ直し、その場で足すことを約束しないので使わない
   - 区間を写すときは、写す元の文字列を `text` で借りた `&str` を、vstd の `str::split_at` で `[from, to)` に切って渡す。そのため T10 に関数を足さない。切る位置が文字の境目であることは、「正しい UTF-8 の列で、ASCII のバイトの直前と直後は文字の境目である」という補題で示す。結果が UTF-8 であることは `valid_utf8_concat` から出る
-- 文字列の核 (`String.byte_length`、`byte_at`、`char_at`、`slice`、`find_from`) は、位置を UTF-8 のバイトの位置で読む ([標準ライブラリ](stdlib.md) の「`String`」)
+- 文字列の核 (`String.byte_length`、`byte_at`、`char_at`、`slice`、`truncate`、`find_from`)は、位置をUTF-8のバイトの位置で読む ([標準ライブラリ](stdlib.md)の「`String`」)
   - `byte_length` は ghost のバイト列の長さを、`byte_at` は範囲の中ならその位置のバイトを約束する
   - `char_at` は、範囲の中で位置が vstd の `is_char_boundary` を満たすとき、結果が `decode_first_scalar(text[i..])` に等しいスカラー値であることを約束する。範囲の外は `byte_at` と同じ誤りを、境界でない位置は `IndexFault::NotBoundary` を返す
     - 境界は、その位置のバイトが続きのバイト (0x80〜0xBF) でないことで確かめる。vstd の `is_char_boundary_iff_not_is_continuation_byte` が、これを `is_char_boundary` に結ぶ
     - `text[i..]` が UTF-8 であることは `valid_utf8_split` から出す。そこから、先頭の1文字の幅だけバイトがあること、長すぎる符号化でないこと、サロゲートでないことが出る。スカラー値であることは、この3つと幅ごとの値の上限から示す
     - 値は、幅ごとの分岐を vstd の `codepoint_width_1` から `codepoint_width_4` と同じ式で組む。ASCII の分岐を先に置く
   - `slice` は、範囲の中で両端が vstd の `is_char_boundary` を満たすとき、結果の ghost のバイト列が部分の列に等しいことを約束する。結果は `String.show` と同じ道 (`alloc_string_room` と `append_part`) で作る。部分が UTF-8 であることは、ASCII の補題と同じく `valid_utf8_split` から出す (`lemma_boundary_in_prefix`)。範囲と境界は確保の前に確かめる
+  - `truncate`は、`Ok`のとき、`0 <= n <= len`であること、`n`が境界であること、結果のghostのバイト列が前の部分であることを約束する。`held_ok()`が成り立ち、文字列の参照を持つときは、範囲の中の境界で`Index`の誤りを返さない
 - `String.push` は、結果の ghost のバイト列が `text + encode_scalar(c)` に等しいことを約束する。`requires` はスカラー値であること。符号化は `Char.display` と同じ `encode_char` で、足すのは `string_push` である (上の「文字列の操作」)
   - `find_from` は、開始位置以降で探す文字列と一致する最小の位置か、なければ -1 であることを約束する (spec `found_from`)。照合は、探す文字列の先頭のバイトを T13 の `find_byte` (下の「`unsafe` の核」) で探し、見つけた位置ごとに残りのバイトを比べる。先頭のバイトがない位置では一致しないことを、`find_byte` の約束から証明する
 - 検査モードでは、引数が `String` の物体でなければ `Heap(WrongKind)` を返す。速いモードは、読めることと所有を前提にする
@@ -1452,8 +1453,7 @@ pub struct Spawned {
 - `Bytes.of_string`、`String.decode`: 一意な引数は種類だけを書き換えるので数えない。共有か不死の引数は、写したバイトの数を数える。`decode` が `Utf8` を返すときは数えない
 - `Bytes.append`、`Bytes.push`、`Bytes.append_slice`: `++` と同じく、一意な左には足した長さだけを数え、共有か不死の左には左の長さも足して数える。`push` の足す長さは 1 で、`append_slice` は範囲の長さである
 - `String.push`: `Bytes.push` と同じく数える。足す長さは、その `Char` の UTF-8 のバイト数である
-- `Bytes.set`、`Bytes.truncate`: 一意ならその場で書き換えるので数えない。共有か不死なら、写した結果の長さを数える
-- `Ctx::string_truncate`: `Bytes.truncate`と同じく、一意ならその場で書き換えるので数えない。共有か不死なら、写した結果の長さを数える
+- `Bytes.set`、`Bytes.truncate`、`String.truncate`: 一意ならその場で書き換えるので数えない。共有か不死なら、写した結果の長さを数える
 
 ## `unsafe` の核
 

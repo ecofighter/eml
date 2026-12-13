@@ -135,7 +135,7 @@ try_panic action =
 | `Arith(_)` | `+`、`-`、`*`、`/`、`%`、単項の `-`。`Float.truncate`、`Float.floor`、`Float.ceil`、`Float.round` (`Int` に収まらない値)、`Float.to_fixed` (桁数)、`Char.of_int` (スカラー値でない値)、`Byte.of_int` (0 から 255 の外の値) |
 | `Utf8(_)` | `String.decode` と、それを使う std の関数 |
 | `InUse(_)` | `Stdin.open`、`Stdout.open`、`Stderr.open` (同じストリームのハンドルが生きている間の2つ目の `open`) と、`Stdin.open` を使う `Stdin.read_text` (下の「ハンドル」) |
-| `Index(_)` | `String.byte_at`、`String.char_at`、`String.slice`、`String.find_from` と、それらを使う std の関数。`Array.get`、`Array.set`、`Array.make`、`MutArray.read`、`MutArray.write`、`MutArray.make`、`UnboxedArray.get`、`UnboxedArray.set`、`UnboxedArray.make`、`MutUnboxedArray.read`、`MutUnboxedArray.write`、`MutUnboxedArray.make` (添字の範囲と負の長さ) と、添字の式が使う `check_index`。`Env.arg` の範囲の外の位置も `Index` だが、`Env.arg` は std の中だけで使うので、利用者のプログラムでは起きない |
+| `Index(_)` | `String.byte_at`、`String.char_at`、`String.slice`、`String.truncate`、`String.find_from`と、それらを使うstdの関数。`Array.get`、`Array.set`、`Array.make`、`MutArray.read`、`MutArray.write`、`MutArray.make`、`UnboxedArray.get`、`UnboxedArray.set`、`UnboxedArray.make`、`MutUnboxedArray.read`、`MutUnboxedArray.write`、`MutUnboxedArray.make` (添字の範囲と負の長さ)と、添字の式が使う`check_index`。`Env.arg`の範囲の外の位置も`Index`だが、`Env.arg`はstdの中だけで使うので、利用者のプログラムでは起きない |
 
 ## `fail_io`
 
@@ -217,6 +217,7 @@ pub while : (Unit -> <e> Bool) -> (Unit -> <e> Unit) -> <e> Unit
 | `char_at` | `Int -> String -> <Panic> Char` | extern |
 | `slice` | `Int -> Int -> String -> <Panic> String` | extern |
 | `push` | `Char -> String -> String` | extern |
+| `truncate` | `Int -> String -> <Panic> String` | extern |
 | `decode` | `Bytes -> <Panic> String` | extern |
 | `next` | `Int -> String -> <Panic> Int` | eml |
 | `of_char` | `Char -> String` | eml |
@@ -235,13 +236,14 @@ pub while : (Unit -> <e> Bool) -> (Unit -> <e> Unit) -> <e> Unit
 | `trim_line_end` | `String -> <Panic> String` | eml |
 | `to_int` | `String -> <Panic> Option Int` | eml |
 
-- 位置はどれも UTF-8 のバイトの位置の `Int` で、位置専用の型はない。文字の境界でない位置は、`char_at` と `slice` が `Panic` で断る。位置専用の不透明な型で防げるのは `Int` との取り違えだけで、std とスクリプトは位置を `Int` の算術で組んでいる。位置の取り違えの誤りが実際のプログラムで繰り返し出たときと、共有の部分文字列 (view) を入れるときに、位置専用の型を考え直す
+- 位置はどれもUTF-8のバイトの位置の`Int`で、位置専用の型はない。文字の境界でない位置は、`char_at`、`slice`、`truncate`が`Panic`で断る。位置専用の不透明な型で防げるのは`Int`との取り違えだけで、stdとスクリプトは位置を`Int`の算術で組んでいる。位置の取り違えの誤りが実際のプログラムで繰り返し出たときと、共有の部分文字列 (view) を入れるときに、位置専用の型を考え直す
 - 文字の単位は Unicode のスカラー値 (`Char`) である。書記素クラスタと Unicode の正規化は扱わない
 - `byte_length s` は UTF-8 のバイトの数である
 - `byte_at i s` は位置 `i` のバイト (0〜255) を `Byte` で返す。`0 <= i < byte_length s` でなければ `Panic` を起こす
 - `char_at i s` は、位置 `i` から始まる文字である。`0 <= i < byte_length s` でないときと、`i` が文字の境界でないときは `Panic` を起こす。次の文字の位置は `next` で求める
 - `next i s` は、位置 `i` の文字の次の位置で、`i + Char.utf8_length (char_at i s)` である
 - `push c s` は、`s` の後ろに `c` の UTF-8 を足した文字列である。`s` は消費する。`s` が一意ならその場で伸ばし、そうでなければ写してから足す
+- `truncate n s`は、`s`の前の`n`バイトである。`0 <= n <= byte_length s`でないときと、`n`が文字の境界でないときは`Panic`を起こす。`s`は消費する。`s`が一意なら長さだけを書き換えて容量を保ち、そうでなければ前の部分を写す
 - `slice start end s` は、位置 `start` から `end` の手前までの部分の文字列である。`0 <= start <= end <= byte_length s` でないときと、`start` か `end` が文字の境界でないときは `Panic` を起こす。文字の境界は、文字列の端か、UTF-8 の続きのバイト (`0x80`〜`0xBF`) でない位置である
 - `of_char c` は `c` だけの文字列で、`of_chars cs` は `cs` の文字を順に `push` した文字列である。`to_chars s` は `s` の文字のリストである
 - `fold f init s` は、先頭から文字ごとに `char_at` で読み、`f` を呼んでたたむ。`each f s` は文字ごとに `f` を呼ぶ。`chars s` は文字を順に渡す `Iter` で、`Iter.take` などでつなげる。row の `Panic` は、`s` の読みが `Panic` を起こしうるためである
@@ -254,7 +256,7 @@ pub while : (Unit -> <e> Bool) -> (Unit -> <e> Unit) -> <e> Unit
 - `trim s` は、`byte_at` で見て、両端の ASCII の空白 (空白、`\t`、`\n`、`\x0B`、`\x0C`、`\r`) を除く。Unicode の空白は除かない
 - `trim_line_end s` は、最後の行の終わり (`\n` か `\r\n`) を1つ除く。行の終わりで終わらなければ `s` をそのまま返し、`trim_line_end ""` は `""` である。`Stdin.read_line` と `FileIn.read_line` が、読んだ行の終わりを除くのに使う
 - `to_int s` は、Rust の `i64::from_str` と同じ形を読む。省略できる符号 `+` か `-` の後に、1つ以上の ASCII の数字が続く形である。空白は許さない。範囲を超えれば `None` で、`"-9223372036854775808"` は読める
-- `byte_length`、`push`、`join`、`from_utf8`、`of_char`、`of_chars` のほかの関数は、`Panic` を起こす行 (`byte_at`、`char_at`、`slice`、`decode`、std の中だけの `find_from`) か算術を使うので、型の上では `Panic` を起こしうる
+- `byte_length`、`push`、`join`、`from_utf8`、`of_char`、`of_chars`のほかの関数は、`Panic`を起こす行 (`byte_at`、`char_at`、`slice`、`truncate`、`decode`、stdの中だけの`find_from`) か算術を使うので、型の上では`Panic`を起こしうる
 - 部分文字列の照合は、`needle` の先頭のバイトを8バイトずつまとめて探し、見つけた位置ごとに残りを比べる。最悪の場合は、`needle` の長さと探す範囲の長さの積に比例する時間がかかる ([オブジェクトモデル](object-model.md) の「extern」)
 
 ### `Bytes` との変換
@@ -1988,14 +1990,14 @@ main () =
 
 標準ライブラリのexternの誤りの文言は次のとおりである。I/Oの失敗の理由は`not found`、`permission denied`、`not available`、`I/O error`のどれかである。ただし`Std.Net`、`Std.Stream`、`Std.Exec`のdriverの誤りは、OSの誤りの表示を理由にする。位置はexternを呼んだ所で、標準ライブラリの関数の中のexternなら`<std>/…`の位置になる。`Async.await`が起こし直したタスクの失敗は、タスクの中の文言を保つ。捕まえなければ根まで届いて根の失敗になり、位置を持たない(上の「`Std.Async`」)。
 
-I/Oの失敗の一部は`try_io`で捕まえられる(上の「`try_io`」)。`Async`のタスクの中の深さの上限は、種類`ResourceLimit`のIOの失敗`the call depth limit is exceeded`である(上の「`Std.Async`」の「タスクの上限」)。捕まえなければ、根まで届いた失敗は、位置を持たず`main` (REPLでは`input$N`)の名前を付けた実行時エラーになる。`scope`が起こし直した失敗も、捕まえなければ同じく根の失敗になる。`byte_at`、`char_at`、`slice`の誤りと、`Bytes`の範囲の誤りと、`decode`の妥当でないUTF-8と、`Std.Float`の変換と`to_fixed`の誤りと、配列の添字と長さの誤りと、標準のストリームの2つ目のハンドルと、`Async.start_in`と`spawn_in`の閉じたスコープは`Panic`で、`try_panic`で捕まえられる(上の「`try_panic`」)。捕まえなかった失敗は、この表の文言の実行時エラーになる。捕まえなかった`Panic`は、起こしたもののフレームを巻き戻してから止まるが、文言と位置は起こした所のものである。
+I/Oの失敗の一部は`try_io`で捕まえられる(上の「`try_io`」)。`Async`のタスクの中の深さの上限は、種類`ResourceLimit`のIOの失敗`the call depth limit is exceeded`である(上の「`Std.Async`」の「タスクの上限」)。捕まえなければ、根まで届いた失敗は、位置を持たず`main` (REPLでは`input$N`)の名前を付けた実行時エラーになる。`scope`が起こし直した失敗も、捕まえなければ同じく根の失敗になる。`byte_at`、`char_at`、`slice`、`String.truncate`の誤りと、`Bytes`の範囲の誤りと、`decode`の妥当でないUTF-8と、`Std.Float`の変換と`to_fixed`の誤りと、配列の添字と長さの誤りと、標準のストリームの2つ目のハンドルと、`Async.start_in`と`spawn_in`の閉じたスコープは`Panic`で、`try_panic`で捕まえられる(上の「`try_panic`」)。捕まえなかった失敗は、この表の文言の実行時エラーになる。捕まえなかった`Panic`は、起こしたもののフレームを巻き戻してから止まるが、文言と位置は起こした所のものである。
 
 | 失敗 | 文言 |
 |---|---|
 | `byte_at`、`char_at` の範囲の外 | ``string index 5 is out of range for length 3`` |
 | `char_at` の境界 | ``string index 1 is not on a character boundary`` |
-| `slice` の範囲の外 | ``string slice 2..9 is out of range for length 3`` |
-| `slice` の境界 | ``string slice 1..3 is not on a character boundary`` |
+| `String.slice`、`String.truncate`の範囲の外 | ``string slice 2..9 is out of range for length 3`` (`truncate n`の範囲は`0..n`) |
+| `String.slice`、`String.truncate`の境界 | ``string slice 1..3 is not on a character boundary`` (`truncate n`の範囲は`0..n`) |
 | `Float.truncate`、`floor`、`ceil`、`round` の範囲の外 | `` float `1e+19` does not fit in `Int` `` (値は `show` の形) |
 | `Float.to_fixed` の桁数 | `` `to_fixed` takes 0 to 100 digits, not 101 `` |
 | `Char.of_int` の引数 | ``int `55296` is not a Unicode scalar value`` |

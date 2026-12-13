@@ -1905,7 +1905,7 @@ pub(super) const SCOPE: &[(&str, usize, usize, usize)] = &[
     ("runtime", 15, 15, 0),
     ("scripts", 5, 5, 1),
     ("std", 46, 46, 2),
-    ("strings", 10, 10, 0),
+    ("strings", 11, 11, 0),
     ("tls", 8, 0, 0),
     ("unboxed", 7, 7, 0),
     ("unwind", 23, 23, 0),
