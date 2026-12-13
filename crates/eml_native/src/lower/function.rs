@@ -332,6 +332,16 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
                 var,
                 rhs:
                     Rhs::Extern {
+                        ext: ExternRef::Std(ext),
+                        args,
+                    },
+            } if let Lowering::Guarded(guarded) = rows::lowering(*ext) => {
+                self.guarded_row(block, position, *var, *ext, guarded, args);
+            }
+            StmtKind::Let {
+                var,
+                rhs:
+                    Rhs::Extern {
                         ext: ExternRef::C(id),
                         args,
                     },

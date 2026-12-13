@@ -66,6 +66,7 @@ fn kinds(program: &Program) -> BTreeSet<&'static str> {
                         } => match rows::lowering(*ext) {
                             Lowering::Inline(_) => "inline row",
                             Lowering::Atomic(_) => "atomic row",
+                            Lowering::Guarded(_) => "guarded row",
                             _ => "called row",
                         },
                         Rhs::Extern {
@@ -214,6 +215,19 @@ main : Unit -> <IO, Panic> Unit
 main () = println (show (count 10 (Atomic.new 0)))
 ";
 
+/// ガードした行。どれの後にも別の文が続くので、合流と、合流の後の文も出どころを確かめる。
+const GUARDED: &str = "\
+import Std.Byte
+import Std.String
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let s = \"h\u{e9}llo\"
+  let n = String.byte_length s
+  let b = Byte.to_int (String.byte_at 1 s)
+  println (show (n + b))
+";
+
 /// 利用者のCの関数の呼び出し。
 const C_CALL: &str = "\
 extern \"C\" pure symbol \"fixture_add_i32\" add : Int as int -> Int as int -> <Panic> Int as int
@@ -297,6 +311,7 @@ fn programs() -> Vec<(&'static str, Trusted)> {
         ("state", STATE),
         ("par", PAR),
         ("atomic", ATOMIC),
+        ("guarded", GUARDED),
         ("c call", C_CALL),
     ] {
         programs.push((name, lir(source)));
@@ -318,6 +333,7 @@ fn the_programs_cover_every_kind() {
         "closure",
         "inline row",
         "atomic row",
+        "guarded row",
         "called row",
         "c call",
         "const",

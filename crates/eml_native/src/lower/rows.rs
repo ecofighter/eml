@@ -10,6 +10,7 @@ use eml_lir::{Atom, BlockId, VarId};
 use super::function::FnLower;
 use super::unwind::{After, Point, placeholder};
 use crate::mem;
+pub use crate::mem::Body;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Inline {
@@ -40,12 +41,24 @@ pub enum Atomic {
     Store,
 }
 
+/// 速いコードが見張りとインラインの速い道と遅い道のエントリの呼び出しに下ろす行の形 (docs/spec/native.mdの「行の下ろし方」)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Guarded {
+    /// 中身の長さか数の語を読む。見張りも遅い道もない。
+    Length(Body),
+    /// `String`か`Bytes`の`i`番目のバイトを読む。
+    Byte,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lowering {
     Inline(Inline),
     Called,
     /// 速いコードではアトミックな命令1つ、検査モードのコードではエントリの呼び出し1つである。
     Atomic(Atomic),
+    /// 速いコードでは見張りとインラインの速い道で、見張りが外れれば行のエントリを呼ぶ。検査モードのコードではエントリの
+    /// 呼び出し1つである。
+    Guarded(Guarded),
     /// externの文にならない`Par`の行。
     Par,
 }
@@ -110,14 +123,33 @@ pub const ATOMIC: &[(Extern, Atomic)] = &[
     (Extern::AtomicStore, Atomic::Store),
 ];
 
-/// `INLINE`の行はCLIFの演算に、`ATOMIC`の行はアトミックな命令に下ろし、`Par`の行は`Par`である。ほかのどの行も、
-/// エントリ`eml_x_<Variant>`の呼び出しに下ろす。どの行も`Par`のほかはエントリを1つだけ持つ (docs/spec/native.mdの
+/// 速いコードが見張ってインラインに読む行。どの行も、見張りが外れたときと検査モードのコードでは、エントリを呼ぶ。
+pub const GUARDED: &[(Extern, Guarded)] = &[
+    (Extern::StrByteLength, Guarded::Length(Body::Text)),
+    (Extern::BytesLength, Guarded::Length(Body::Text)),
+    (Extern::ShowBytesLength, Guarded::Length(Body::Text)),
+    (Extern::ArrayLength, Guarded::Length(Body::Array)),
+    (Extern::MutArrayLength, Guarded::Length(Body::Array)),
+    (Extern::UnboxedArrayLength, Guarded::Length(Body::Unboxed)),
+    (
+        Extern::MutUnboxedArrayLength,
+        Guarded::Length(Body::Unboxed),
+    ),
+    (Extern::StrByteAt, Guarded::Byte),
+    (Extern::BytesGet, Guarded::Byte),
+    (Extern::ShowBytesGet, Guarded::Byte),
+];
+
+/// `INLINE`の行はCLIFの演算に、`ATOMIC`の行はアトミックな命令に、`GUARDED`の行は見張りと速い道に下ろし、`Par`の行は
+/// `Par`である。ほかのどの行も、エントリ`eml_x_<Variant>`の呼び出しに下ろす。どの行も`Par`のほかはエントリを1つだけ持つ (docs/spec/native.mdの
 /// 「行の下ろし方」)。
 pub fn lowering(ext: Extern) -> Lowering {
     if let Some(&(_, inline)) = INLINE.iter().find(|(row, _)| *row == ext) {
         Lowering::Inline(inline)
     } else if let Some(&(_, atomic)) = ATOMIC.iter().find(|(row, _)| *row == ext) {
         Lowering::Atomic(atomic)
+    } else if let Some(&(_, guarded)) = GUARDED.iter().find(|(row, _)| *row == ext) {
+        Lowering::Guarded(guarded)
     } else if ext == Extern::Par {
         Lowering::Par
     } else {
@@ -142,21 +174,13 @@ impl<M: Module> FnLower<'_, '_, M> {
             .zip(row.params)
             .map(|(&arg, &repr)| self.atom(arg, repr))
             .collect();
-        let result = self.call_entry(&format!("eml_x_{ext:?}"), &values);
         match row.ret {
             OpRet::Repr(_) => {
-                self.bind(var, result.expect("a row with a result returns a word"));
-                if row.faults {
-                    let site = self.site();
-                    let point = self.point(block, position);
-                    let after = After::Faults {
-                        site,
-                        purity: row.purity,
-                    };
-                    self.after_unwind_point(&Point::from(point), after);
-                }
+                let result = self.row_entry(block, position, ext, &values);
+                self.bind(var, result);
             }
             OpRet::Never => {
+                self.call_entry(&format!("eml_x_{ext:?}"), &values);
                 // `exit`は中断を始めるだけで失敗を置かない。ほかの戻らない行は置いた失敗を上げる
                 let raise = match ext {
                     Extern::Exit => None,
@@ -168,6 +192,31 @@ impl<M: Module> FnLower<'_, '_, M> {
                 self.bind(var, value);
             }
         }
+    }
+
+    /// 結果を持つ行`ext`のエントリを`values`で呼び、結果を返す。`faults`の行は、呼び出しの後でfaultの語を確かめる。
+    /// builderは熱い続きに残る。呼ぶ行と、ガードした行の遅い道が使う (docs/spec/native.mdの「externの失敗」)。
+    pub(super) fn row_entry(
+        &mut self,
+        block: BlockId,
+        position: usize,
+        ext: Extern,
+        values: &[Value],
+    ) -> Value {
+        let row = ext.row();
+        let result = self
+            .call_entry(&format!("eml_x_{ext:?}"), values)
+            .expect("a row with a result returns a word");
+        if row.faults {
+            let site = self.site();
+            let point = self.point(block, position);
+            let after = After::Faults {
+                site,
+                purity: row.purity,
+            };
+            self.after_unwind_point(&Point::from(point), after);
+        }
+        result
     }
 }
 

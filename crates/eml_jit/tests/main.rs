@@ -16,6 +16,7 @@ mod effects;
 mod evidence;
 mod ffi;
 mod ffi_abandon;
+mod guarded;
 mod gui;
 mod image;
 mod io;

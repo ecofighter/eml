@@ -151,6 +151,73 @@ pub fn twin(text: &str, function: &str) -> String {
     checked
 }
 
+/// ガードした行の文を`statements`個持つ関数`function`の検査モードのCLIF。返す前に、それが行の呼び出しだけで行を
+/// 下ろしていることを確かめる。エントリ`symbol`を文ごとに1回呼び、`uload8`もストアもアトミックな書き込みも持たない。
+/// どの形のロードも、番地は`ctx`か、入口の安全点が`ctx`の`CTX_STOP`の欄から読んだ止める語の番地だけである
+/// (docs/implementation/testing.mdの「ネイティブのコードの検証」)。
+pub fn called_in_checked(text: &str, function: &str, symbol: &str, statements: usize) -> String {
+    let checked = clif_checked(text, function);
+    // `;`の後はCLIFの注釈で、命令ではない
+    let lines: Vec<&str> = checked
+        .lines()
+        .map(|line| line.split(';').next().unwrap_or(line).trim())
+        .collect();
+    let callee = lines
+        .iter()
+        .find_map(|line| {
+            let (name, rest) = line.split_once(" = ")?;
+            (name.starts_with("fn") && rest.split_whitespace().any(|w| w == format!("%{symbol}")))
+                .then_some(name)
+        })
+        .unwrap_or_else(|| panic!("`{function}` declares no `{symbol}`"));
+    let calls = lines
+        .iter()
+        .filter(|line| line.contains(&format!("call {callee}(")))
+        .count();
+    assert_eq!(calls, statements, "the calls of `{symbol}`");
+    let ctx = lines
+        .iter()
+        .find_map(|line| line.strip_prefix("block0("))
+        .and_then(|params| params.split(':').next())
+        .expect("the function has parameters");
+    let stop_field = format!("{ctx}+{}", eml_heap::CTX_STOP);
+    let mut stop_words: Vec<String> = Vec::new();
+    for line in &lines {
+        let (results, instruction) = line.split_once(" = ").unwrap_or(("", line));
+        let opcode = instruction.split_whitespace().next().unwrap_or("");
+        let name = opcode.split('.').next().unwrap_or(opcode);
+        let writes = name == "uload8"
+            || name.starts_with("store")
+            || name.starts_with("istore")
+            || name.starts_with("atomic_store")
+            || name.starts_with("atomic_rmw")
+            || name.starts_with("atomic_cas");
+        assert!(
+            !writes,
+            "the checked CLIF of `{function}` accesses memory inline: {line}"
+        );
+        let reads = name.starts_with("load")
+            || name.starts_with("uload")
+            || name.starts_with("sload")
+            || name.starts_with("atomic_load");
+        if reads {
+            let operand = instruction
+                .split_whitespace()
+                .last()
+                .expect("a load has an address");
+            let base = operand.split('+').next().unwrap_or(operand);
+            assert!(
+                base == ctx || stop_words.iter().any(|w| w == base),
+                "the checked CLIF of `{function}` loads from `{operand}`: {line}"
+            );
+            if operand == stop_field {
+                stop_words.push(results.to_string());
+            }
+        }
+    }
+    checked
+}
+
 /// `twin`が比べる命令の名前。直接の呼び出しには呼ぶ先の記号を付ける。監査のエントリの呼び出しと、`eml_rt_into_token`と
 /// `eml_rt_reuse_in_place`の呼び出し (速いコードでは箱の語の計算に当たる) は除く。
 fn skeleton(clif: &str) -> Vec<String> {

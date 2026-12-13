@@ -27,7 +27,7 @@ use crate::mode::Fast;
 /// `export_name`はリテラルを求めるので、値はここに書き、テスト`the_id_is_the_hash_of_the_text`が`text()`と比べる。
 macro_rules! abi_id {
     () => {
-        "eb12ec81413130ae"
+        "1f264ec116080df6"
     };
 }
 
@@ -90,7 +90,9 @@ fn heap(out: &mut String) {
         Word::UNIT.bits(), Word::EMPTY.bits(), Word::imm(1).bits(),
         Meta::TAG_MASK, Meta::SCAN_SHIFT, Meta::SCAN_MASK, Meta::KIND_SHIFT, Meta::KIND_MASK,
         layout::WORD_BYTES, layout::RC_BYTE, layout::META_BYTE, layout::BOX_VALUE_WORD,
-        layout::INLINE_SCAN_LIMIT,
+        layout::INLINE_SCAN_LIMIT, layout::BODY_LENGTH_WORD, layout::BODY_FIRST,
+        layout::UNBOXED_COUNT_WORD, layout::UNBOXED_FIRST, layout::COUNT_WORD,
+        layout::EXTENDED_FIRST,
     );
     // 並びと網羅の`match`を同じ一覧から作るので、種類が増えると一覧に足すまでコンパイルできない
     macro_rules! kinds {
