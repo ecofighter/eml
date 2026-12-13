@@ -106,6 +106,38 @@ fn ui_stats(path: &str, expected: &str) -> RunStats {
     stats_at(&ui.join(path), expected)
 }
 
+/// 行の処理のスクリプトの入力`bench/scripts/access-1000k.log`の行数とバイト数。`gen.py log 1000`の出力そのものである
+const LOG_LINES: u64 = 19_786;
+const LOG_BYTES: u64 = 1_024_026;
+
+/// `tests/ui/run/scripts/<script>/main.em`を、`bench/scripts/access-1000k.log`を標準入力にして検査モードで走らせ、
+/// 出力を確かめてから回数を返す。入力はバイト列のまま渡し、改行の変換を通さない。
+fn script_stats(script: &str, args: &[&str], expected: &str) -> RunStats {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/ui/run/scripts")
+        .join(script)
+        .join("main.em");
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    let log_path = bench_dir().join("scripts/access-1000k.log");
+    let log =
+        std::fs::read(&log_path).unwrap_or_else(|error| panic!("{}: {error}", log_path.display()));
+    assert_eq!(log.len() as u64, LOG_BYTES, "the log's size");
+    assert_eq!(
+        log.iter().filter(|&&byte| byte == b'\n').count() as u64,
+        LOG_LINES,
+        "the log's lines"
+    );
+    let (out, result) = run_stats_on(
+        &text,
+        capture()
+            .with_args(args.iter().map(std::ffi::OsString::from).collect())
+            .with_stdin(log),
+    );
+    assert_eq!(out, expected, "{result:?}");
+    result.unwrap_or_else(|error| panic!("{error}"))
+}
+
 fn stats_at(path: &Path, expected: &str) -> RunStats {
     let text =
         std::fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
@@ -1074,6 +1106,111 @@ fn records() {
         allocations: 7,
         reuses: 0,
         peak_objects: 4,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    ");
+}
+
+const LOGSTAT: &str = "lines 19786\n\
+malformed 3\n\
+status 200 11925\n\
+status 201 983\n\
+status 204 1008\n\
+status 301 986\n\
+status 304 989\n\
+status 400 993\n\
+status 404 1923\n\
+status 500 976\n\
+path /api/v1/items/106 129\n\
+path /api/v1/items/172 125\n\
+path /api/v1/items/91 125\n\
+duration avg 998 max 2000\n";
+
+#[test]
+fn script_logstat() {
+    insta::assert_debug_snapshot!(script_stats("logstat", &["-n", "3"], LOGSTAT), @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 2953715,
+        rc_increments: 504582,
+        rc_decrements: 1015094,
+        boxes: 79359,
+        unboxes: 139084,
+        allocations: 510513,
+        reuses: 122351,
+        peak_objects: 1010,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    ");
+}
+
+#[test]
+fn script_logstat_whole() {
+    insta::assert_debug_snapshot!(script_stats("logstat", &["--whole", "-n", "3"], LOGSTAT), @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 2953722,
+        rc_increments: 504582,
+        rc_decrements: 995310,
+        boxes: 79359,
+        unboxes: 139084,
+        allocations: 490729,
+        reuses: 142137,
+        peak_objects: 39998,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    ");
+}
+
+#[test]
+fn script_grep_numbered() {
+    insta::assert_debug_snapshot!(script_stats("grep", &["-n", "エラー"], ""), @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 1,
+        string_bytes_copied: 2028277,
+        rc_increments: 2,
+        rc_decrements: 59375,
+        boxes: 1,
+        unboxes: 1,
+        allocations: 59374,
+        reuses: 0,
+        peak_objects: 8,
         tasks: 0,
         parks: 0,
         dropped_failures: 0,
