@@ -290,8 +290,8 @@ header
 script_row '`wc`' log 43000 wc
 # 約 0.5% の行が一致する。末尾の空白で `/api/v1/items/70` などを除く
 script_row '`grep -n`' log 70000 grep -n "/api/v1/items/7 "
-script_row '`logstat`' log 6700 logstat
-script_row '`logstat --whole`' log 6700 logstat --whole
+script_row '`logstat`' log 26000 logstat
+script_row '`logstat --whole`' log 26000 logstat --whole
 script_row '`csv2jsonl`' csv 9400 csv2jsonl --columns id,name,score @IN @OUT
 https_row '`https-get`' 600
 echo
