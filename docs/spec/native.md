@@ -652,7 +652,7 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
 
 ## 行の下ろし方
 
-`Par`のほかのどの行も、エントリ`eml_x_<Variant>`をちょうど1つ持つ (「externの失敗」)。`rows/sync.rs`の一覧の行、手で書く`eml_x_Exit`と`eml_x_Panic`、タスクの行の一覧 (`Std.Atomic`の4つの行と、「タスク」の97の行) のエントリを合わせて、エントリは335ある。`Par`はエントリを持たない。行のエントリと、利用者のCの関数の呼び出しの補助`eml_x_c_narrow`、`eml_x_c_handle_ptr`、`eml_x_c_handle_new`、`eml_x_c_submit`、`eml_x_c_take` (「externの失敗」) のほかに、`eml_x_`で始まる記号はない。一覧は、ネイティブのコードが行をどう下ろすかの印を持たない。eml_nativeの`rows::lowering(ext) -> Lowering`が規則で決め、どの行にも答える。`rows::INLINE`の47の行は`Inline`、`rows::ATOMIC`の3つの行 (`Std.Atomic`の`add`、`load`、`store`) は`Atomic`、`rows::GUARDED`の10の行は`Guarded`、`Par`は`Par`、ほかの275の行は`Called`である。`Inline`の行もエントリを持つが、生成したコードはそれを呼ばない。`Atomic`の行のエントリを呼ぶのは検査モードのコードだけである。`Guarded`の行のエントリを、速いコードは遅い道でだけ呼ぶ。どのエントリも、記述子の種類は行の種類と等しい (`float`は`F64`、ほかは`I64`、`never`は結果なし)。`eml_runtime`は、行の本体も一覧も再エクスポートしない。eml_jitのテストは、エントリを記述子の表`eml_runtime::entries`から読む。
+`Par`のほかのどの行も、エントリ`eml_x_<Variant>`をちょうど1つ持つ (「externの失敗」)。`rows/sync.rs`の一覧の行、手で書く`eml_x_Exit`と`eml_x_Panic`、タスクの行の一覧 (`Std.Atomic`の4つの行と、「タスク」の97の行) のエントリを合わせて、エントリは335ある。`Par`はエントリを持たない。行のエントリと、利用者のCの関数の呼び出しの補助`eml_x_c_narrow`、`eml_x_c_handle_ptr`、`eml_x_c_handle_new`、`eml_x_c_submit`、`eml_x_c_take` (「externの失敗」) のほかに、`eml_x_`で始まる記号はない。一覧は、ネイティブのコードが行をどう下ろすかの印を持たない。eml_nativeの`rows::lowering(ext) -> Lowering`が規則で決め、どの行にも答える。`rows::INLINE`の47の行は`Inline`、`rows::ATOMIC`の3つの行 (`Std.Atomic`の`add`、`load`、`store`) は`Atomic`、`rows::GUARDED`の12の行は`Guarded`、`Par`は`Par`、ほかの273の行は`Called`である。`Inline`の行もエントリを持つが、生成したコードはそれを呼ばない。`Atomic`の行のエントリを呼ぶのは検査モードのコードだけである。`Guarded`の行のエントリを、速いコードは遅い道でだけ呼ぶ。どのエントリも、記述子の種類は行の種類と等しい (`float`は`F64`、ほかは`I64`、`never`は結果なし)。`eml_runtime`は、行の本体も一覧も再エクスポートしない。eml_jitのテストは、エントリを記述子の表`eml_runtime::entries`から読む。
 
 - `rows::INLINE`は、CLIFの演算としてインラインに下ろす47の行である。`Int`の`+ - * / % negate`、比較6つと`compare`、`Float`の`+ - * / negate`と比較6つ、`Bool`の`==`と`!=`、`Char`と`Byte`の比較6つと`compare`、`Byte`の`/`と`%`、語を変えない`Std.Char.to_int`、`Std.Char.of_byte`、`Std.Byte.to_int`、`Std.Chan`の`ChanToCell`と`Std.Async`の`AsyncJobCell` (どちらも`Int`を`Int`のまま返す) である。`Char`と`Byte`の語は`Int`と同じ`int`なので、比較は`Int`と同じ演算になる。`Byte`の`/`と`%`も、不変条件の下で結果が`Int`の演算と一致する (0で失敗するだけで、桁あふれが起こらない)。語を変えない5つの行は値を写すだけである。結果の範囲を確かめる`Byte`の`+`、`-`、`*`、`negate`と、`Std.Char.of_int`、`Std.Byte.of_int`、`wrap`、`Show`の行、`Bits`の12行は呼ぶ行である。Craneliftの`LibCall`には`fmod`がないので、`Float`の`%` (`FloatMod`) も呼ぶ行にする
 - `rows::ATOMIC`の行は、速いコードではアトミックな命令に、検査モードのコードではエントリの呼び出しに下ろす。`rows::GUARDED`の行は、速いコードでは見張りと速い道に、検査モードのコードではエントリの呼び出しに下ろす (下の「ガードした行」)。`rows::INLINE`にも`rows::ATOMIC`にも`rows::GUARDED`にもない、`Par`でない行は、エントリ`eml_x_<Variant>`の呼び出しとして下ろす。`Par`の行はexternの文にならず`Call::Par`になり、`Call::Par`は下ろす (「`par`」)
@@ -696,10 +696,13 @@ LIRの関数はどれも入口の安全点で始まる。Craneliftの関数の�
 | `Length(Body::Array)` | `ArrayLength`、`MutArrayLength` | なし | 数の語 (`COUNT_WORD`) の`load.i64` |
 | `Length(Body::Unboxed)` | `UnboxedArrayLength`、`MutUnboxedArrayLength` | なし | 数の語 (`UNBOXED_COUNT_WORD`) の`load.i64` |
 | `Byte` | `StrByteAt`、`BytesGet`、`ShowBytesGet` | `i >=u len` | 中身 (`BODY_FIRST`の語から) の`i`番目のバイトの`uload8.i64` |
+| `Char` | `StrCharAt` | `i >=u len`、次にそのバイト`b`について`b >=u 0x80` | `b`。ASCIIのバイトはそれだけで1つの文字で、文字の境目にある |
+| `Index` | `CheckIndex` | `i <s 0`と`i >=s len`の`bor`を1つの見張りにする | `()`。物体を読まない |
 
 - `Length`の行はロード1つで、ブロックも位置の行も巻き戻しの地点も持たない
 - ほかの形は、冷たいブロック`slow`と合流のブロック`join`を作る。`join`は結果の引数を1つ持ち、その型は結果が`float`なら`F64`、ほかは`I64`である。見張りはそれぞれ、外れれば`slow`へ、通れば次のブロックへ分岐する。最後のブロックが速い道の値を作り、それを持って`join`へ飛ぶ。`slow`はエントリを呼び、行が`faults`なら、呼ぶ行と同じく位置の行と巻き戻しの地点を作って`Faults`の確かめを置く。確かめの後の続きも冷たいブロックで、エントリの結果を持って`join`へ飛ぶ。文1つが持つ位置の行と巻き戻しの地点は、1つずつである
-- `i >=u len`は符号なしの比較なので、負の`i`も範囲の外として遅い道へ進む
+- `i >=u len`は符号なしの比較なので、負の`i`も範囲の外として遅い道へ進む。`CheckIndex`の`len`は引数で負でもありうるので、符号付きの比較を2つ使う
+- `Char`の続きのバイトと、2バイト以上の文字の先頭のバイトは、どちらも`b >=u 0x80`で遅い道へ進む。文字の境目にない添字の失敗も、エントリが置く
 - メモリの印は`trusted`で、`readonly`も`can_move`も付けない。それらの付いたロードは、Craneliftが見張りより前へ動かせるからである。命令を出すのは`mem::length`と`mem::load_byte`だけで、ずれは`eml_heap::layout`の定数から取る ([オブジェクトモデル](object-model.md)の「語の位置」)
 - 検査モードのコードは、ガードした行を呼ぶ行と同じくエントリの呼び出しに下ろす (「検査モード」)
 

@@ -383,6 +383,269 @@ fn f(i.0: int, borrowed s.1: obj) -> int {
     ");
 }
 
+/// `Char`の形。範囲の見張りの後に、読んだバイトがASCIIであることを見張る。どちらが外れても同じ冷たいブロックでエントリを
+/// 呼ぶ。
+#[test]
+fn a_char() {
+    let text = "\
+fn f(i.0: int, borrowed s.1: obj) -> int {
+  let c.2: int = extern Std.String.char_at(i.0, s.1) @\"main.em\":1:1
+  return c.2
+}
+";
+    insta::assert_snapshot!(clif(text, "f"), @"
+    function %f:f(i64, i64, i64) -> i64 tail {
+        sig0 = (i64, i64, i64) -> i64 tail
+        sig1 = (i64, i64, i64) -> i64 tail
+        sig2 = (i64, i64, i64) -> i64 c
+        fn0 = colocated %f:f sig0
+        fn1 = colocated %eml$raise sig1
+        fn2 = %eml_x_StrCharAt sig2
+
+    block0(v0: i64, v1: i64, v2: i64):
+        v3 = load.i64 notrap aligned v0+40
+        v4 = load.i32 notrap aligned v3
+        v5 = iconst.i32 0
+        v6 = icmp ne v4, v5  ; v5 = 0
+        v7 = get_stack_pointer.i64 
+        v8 = load.i64 notrap aligned v0+48
+        v9 = icmp ult v7, v8
+        v10 = bor v6, v9
+        brif v10, block1, block3
+
+    block1 cold:
+        v11 = func_addr.i64 fn0
+        v12 = iconst.i64 -9223372036854775806
+        v13 = call fn1(v0, v11, v12)  ; v12 = -9223372036854775806
+        brif v13, block2, block3
+
+    block2 cold:
+        v14 = iconst.i64 0
+        return v14  ; v14 = 0
+
+    block3:
+        v16 = load.i64 notrap aligned v2+8
+        v17 = icmp.i64 uge v1, v16
+        brif v17, block4, block6
+
+    block6:
+        v18 = iadd.i64 v2, v1
+        v19 = uload8.i64 notrap aligned v18+16
+        v20 = iconst.i64 128
+        v21 = icmp uge v19, v20  ; v20 = 128
+        brif v21, block4, block7
+
+    block7:
+        jump block5(v19)
+
+    block4 cold:
+        v22 = call fn2(v0, v1, v2)
+        v23 = load.i64 notrap aligned v0+32
+        brif v23, block8, block10
+
+    block8 cold:
+        v24 = func_addr.i64 fn0
+        v25 = iconst.i64 1
+        v26 = call fn1(v0, v24, v25)  ; v25 = 1
+        jump block9
+
+    block9 cold:
+        v27 = iconst.i64 0
+        return v27  ; v27 = 0
+
+    block10 cold:
+        jump block5(v22)
+
+    block5(v15: i64):
+        return v15
+    }
+    ");
+    insta::assert_snapshot!(called_in_checked(text, "f", "eml_x_StrCharAt", 1), @"
+    function %f:f(i64, i64, i64) -> i64 tail {
+        sig0 = (i64, i64, i64) -> i64 tail
+        sig1 = (i64, i64, i64) -> i64 tail
+        sig2 = (i64, i64) c
+        sig3 = (i64, i64, i64) -> i64 c
+        fn0 = colocated %f:f sig0
+        fn1 = colocated %eml$raise sig1
+        fn2 = %eml_rt_audit_count sig2
+        fn3 = %eml_x_StrCharAt sig3
+
+    block0(v0: i64, v1: i64, v2: i64):
+        v3 = load.i64 notrap aligned v0+40
+        v4 = load.i32 notrap aligned v3
+        v5 = iconst.i32 0
+        v6 = icmp ne v4, v5  ; v5 = 0
+        v7 = get_stack_pointer.i64 
+        v8 = load.i64 notrap aligned v0+48
+        v9 = icmp ult v7, v8
+        v10 = bor v6, v9
+        brif v10, block1, block3
+
+    block1 cold:
+        v11 = func_addr.i64 fn0
+        v12 = iconst.i64 -9223372036854775806
+        v13 = call fn1(v0, v11, v12)  ; v12 = -9223372036854775806
+        brif v13, block2, block3
+
+    block2 cold:
+        v14 = iconst.i64 2
+        call fn2(v0, v14)  ; v14 = 2
+        v15 = iconst.i64 0
+        return v15  ; v15 = 0
+
+    block3:
+        v16 = call fn3(v0, v1, v2)
+        v17 = load.i64 notrap aligned v0+32
+        brif v17, block4, block6
+
+    block4 cold:
+        v18 = func_addr.i64 fn0
+        v19 = iconst.i64 1
+        v20 = call fn1(v0, v18, v19)  ; v19 = 1
+        jump block5
+
+    block5 cold:
+        v21 = iconst.i64 2
+        call fn2(v0, v21)  ; v21 = 2
+        v22 = iconst.i64 0
+        return v22  ; v22 = 0
+
+    block6:
+        return v16
+    }
+    ");
+}
+
+/// `Index`の形。物体を読まず、符号付きの比較2つを合わせた見張り1つの後に`UNIT`が結果である。
+#[test]
+fn an_index() {
+    let text = "\
+fn f(i.0: int, n.1: int) -> unit {
+  let u.2: unit = extern Prelude.check_index(i.0, n.1) @\"main.em\":1:1
+  return u.2
+}
+";
+    insta::assert_snapshot!(clif(text, "f"), @"
+    function %f:f(i64, i64, i64) -> i64 tail {
+        sig0 = (i64, i64, i64) -> i64 tail
+        sig1 = (i64, i64, i64) -> i64 tail
+        sig2 = (i64, i64, i64) -> i64 c
+        fn0 = colocated %f:f sig0
+        fn1 = colocated %eml$raise sig1
+        fn2 = %eml_x_CheckIndex sig2
+
+    block0(v0: i64, v1: i64, v2: i64):
+        v3 = load.i64 notrap aligned v0+40
+        v4 = load.i32 notrap aligned v3
+        v5 = iconst.i32 0
+        v6 = icmp ne v4, v5  ; v5 = 0
+        v7 = get_stack_pointer.i64 
+        v8 = load.i64 notrap aligned v0+48
+        v9 = icmp ult v7, v8
+        v10 = bor v6, v9
+        brif v10, block1, block3
+
+    block1 cold:
+        v11 = func_addr.i64 fn0
+        v12 = iconst.i64 -9223372036854775806
+        v13 = call fn1(v0, v11, v12)  ; v12 = -9223372036854775806
+        brif v13, block2, block3
+
+    block2 cold:
+        v14 = iconst.i64 1
+        return v14  ; v14 = 1
+
+    block3:
+        v16 = iconst.i64 0
+        v17 = icmp.i64 slt v1, v16  ; v16 = 0
+        v18 = icmp.i64 sge v1, v2
+        v19 = bor v17, v18
+        brif v19, block4, block6
+
+    block6:
+        v20 = iconst.i64 1
+        jump block5(v20)  ; v20 = 1
+
+    block4 cold:
+        v21 = call fn2(v0, v1, v2)
+        v22 = load.i64 notrap aligned v0+32
+        brif v22, block7, block9
+
+    block7 cold:
+        v23 = func_addr.i64 fn0
+        v24 = iconst.i64 1
+        v25 = call fn1(v0, v23, v24)  ; v24 = 1
+        jump block8
+
+    block8 cold:
+        v26 = iconst.i64 1
+        return v26  ; v26 = 1
+
+    block9 cold:
+        jump block5(v21)
+
+    block5(v15: i64):
+        return v15
+    }
+    ");
+    insta::assert_snapshot!(called_in_checked(text, "f", "eml_x_CheckIndex", 1), @"
+    function %f:f(i64, i64, i64) -> i64 tail {
+        sig0 = (i64, i64, i64) -> i64 tail
+        sig1 = (i64, i64, i64) -> i64 tail
+        sig2 = (i64, i64) c
+        sig3 = (i64, i64, i64) -> i64 c
+        fn0 = colocated %f:f sig0
+        fn1 = colocated %eml$raise sig1
+        fn2 = %eml_rt_audit_count sig2
+        fn3 = %eml_x_CheckIndex sig3
+
+    block0(v0: i64, v1: i64, v2: i64):
+        v3 = load.i64 notrap aligned v0+40
+        v4 = load.i32 notrap aligned v3
+        v5 = iconst.i32 0
+        v6 = icmp ne v4, v5  ; v5 = 0
+        v7 = get_stack_pointer.i64 
+        v8 = load.i64 notrap aligned v0+48
+        v9 = icmp ult v7, v8
+        v10 = bor v6, v9
+        brif v10, block1, block3
+
+    block1 cold:
+        v11 = func_addr.i64 fn0
+        v12 = iconst.i64 -9223372036854775806
+        v13 = call fn1(v0, v11, v12)  ; v12 = -9223372036854775806
+        brif v13, block2, block3
+
+    block2 cold:
+        v14 = iconst.i64 2
+        call fn2(v0, v14)  ; v14 = 2
+        v15 = iconst.i64 1
+        return v15  ; v15 = 1
+
+    block3:
+        v16 = call fn3(v0, v1, v2)
+        v17 = load.i64 notrap aligned v0+32
+        brif v17, block4, block6
+
+    block4 cold:
+        v18 = func_addr.i64 fn0
+        v19 = iconst.i64 1
+        v20 = call fn1(v0, v18, v19)  ; v19 = 1
+        jump block5
+
+    block5 cold:
+        v21 = iconst.i64 2
+        call fn2(v0, v21)  ; v21 = 2
+        v22 = iconst.i64 1
+        return v22  ; v22 = 1
+
+    block6:
+        return v16
+    }
+    ");
+}
+
 /// 番号の続く変数の名前を配る、LIRの関数の本体。
 struct Body {
     lines: Vec<String>,
@@ -533,15 +796,34 @@ fn program_of(row: &str, cases: &[Case]) -> String {
             body.push(format!("decref {t}"));
         }
         let result = match case.index {
-            Some(i) => body.bind("int", format!("extern {row}({i}, {var}) @\"main.em\":1:1")),
+            Some(i) => body.bind("int", format!("call at({i}, {var})")),
             None => body.bind("int", format!("extern {row}({var})")),
         };
         case.make.drop(&mut body, &var);
         body.bind("unit", format!("call p({result})"));
     }
+    // 添字は`at`の引数で渡すので、見張りの比較は実行時の値に働き、Craneliftが定数に畳まない。長さの行は定数の
+    // 引数を持たないので、`entry$main`で呼ぶ
+    if cases.iter().all(|case| case.index.is_none()) {
+        return program(&body, "");
+    }
+    let at = format!(
+        "\
+fn at(i.0: int, borrowed s.1: obj) -> int {{
+  let r.2: int = extern {row}(i.0, s.1) @\"main.em\":1:1
+  return r.2
+}}
+"
+    );
+    program(&body, &at)
+}
+
+/// 本体`body`の`entry$main`と、それが使う関数と`functions`のプログラム。
+fn program(body: &Body, functions: &str) -> String {
     format!(
         "\
 layout (,) {{ (,)(tobj, tobj) }}
+{functions}
 fn entry$main() -> unit {{
 {}
   return ()
@@ -577,6 +859,18 @@ impl Make {
             | Make::MutArray(n)
             | Make::Unboxed(n)
             | Make::MutUnboxed(n) => n,
+        }
+    }
+
+    /// 作る文字列の`i`番目のバイトから始まる文字。
+    fn char(self, i: i64) -> i64 {
+        let i = i as usize;
+        match self {
+            Make::Const(text) => {
+                i64::from(u32::from(text[i..].chars().next().expect("a character")))
+            }
+            Make::Decoded(_, byte) => byte,
+            _ => unreachable!("only strings have characters"),
         }
     }
 
@@ -684,10 +978,15 @@ struct Texts {
 
 /// 範囲の外の添字で行を呼ぶと、runは`Index`のpanicで終わる。
 fn ends_with_an_index_panic(text: &str) {
+    ends_with_a_panic(text, "is out of range for length");
+}
+
+/// runは何も印字せず、`message`を含むpanicで終わる。
+fn ends_with_a_panic(text: &str, message: &str) {
     let (out, result) = native(text);
     assert_eq!(out, "");
-    let error = result.expect_err("an index outside the range panics");
-    assert!(error.contains("is out of range for length"), "{error}");
+    let error = result.expect_err("the run panics");
+    assert!(error.contains(message), "{error}");
 }
 
 /// バイトの行`row`を、範囲の中の添字で1つのプログラムで、範囲の外の添字でそれぞれ別のプログラムで呼ぶ。範囲の外の添字は
@@ -759,6 +1058,134 @@ fn show_bytes_get_agrees() {
     bytes_agree("Prelude.bytes_get", &BYTES);
 }
 
+/// 1、2、3、4バイトの文字を1つずつ持つ文字列。0、1、3、6バイト目が文字の始まりで、2、4、5、7、8、9バイト目は続きの
+/// バイトである。
+const CHARS: Make = Make::Const("a\u{e9}\u{20ac}\u{1f600}");
+
+/// `Char`の行`Std.String.char_at`。範囲の中の添字はASCIIの文字と、先頭のバイトのどの種類の文字も1つのプログラムで読み、
+/// 範囲の外の添字と続きのバイトの添字は、それぞれ別のプログラムで失敗する。どのプログラムも両方のモードで同じ出力と
+/// 結果になる。
+#[test]
+fn str_char_at_agrees() {
+    let row = "Std.String.char_at";
+    let case = |make: Make, shared: bool, index: i64| Case {
+        make,
+        shared,
+        index: Some(index),
+    };
+    let last = STRINGS.long.length() - 1;
+    let inside = [
+        case(STRINGS.one, false, 0),
+        case(CHARS, false, 0),
+        case(CHARS, false, 1),
+        case(CHARS, false, 3),
+        case(CHARS, false, 6),
+        case(STRINGS.long, true, 0),
+        case(STRINGS.long, false, 0),
+        case(STRINGS.long, false, last),
+        case(STRINGS.long, true, last),
+    ];
+    let text = program_of(row, &inside);
+    agree(&text);
+    let expected: String = inside
+        .iter()
+        .map(|case| format!("{}\n", case.make.char(case.index.expect("an index"))))
+        .collect();
+    assert_eq!(native(&text), (expected, Ok(None)));
+    for (outside, message) in [
+        (
+            case(STRINGS.long, false, -1),
+            "string index -1 is out of range",
+        ),
+        (
+            case(STRINGS.long, false, last + 1),
+            "string index 1000 is out of range",
+        ),
+        (
+            case(STRINGS.empty, false, 0),
+            "string index 0 is out of range",
+        ),
+        (
+            case(STRINGS.one, false, i64::MIN),
+            "string index -9223372036854775808 is out of range",
+        ),
+        (
+            case(STRINGS.long, true, i64::MAX),
+            "string index 9223372036854775807 is out of range",
+        ),
+        (
+            case(CHARS, false, 2),
+            "string index 2 is not on a character boundary",
+        ),
+        (
+            case(CHARS, false, 9),
+            "string index 9 is not on a character boundary",
+        ),
+    ] {
+        let text = program_of(row, &[outside]);
+        agree(&text);
+        ends_with_a_panic(&text, message);
+    }
+}
+
+/// `check_index`を`(index, len)`の組それぞれで呼び、通ったら結果の`unit`と`index`を印字するプログラム。組は`check`の
+/// 引数で渡すので、見張りの比較は実行時の値に働き、Craneliftが定数に畳まない。`unit`は命令なしで`tobj`の仮引数に
+/// 渡せるので、`show_unit`はその語を箱の`Int`として読む。`()`の語は`0`の箱と同じなので`0`を印字し、ほかの語なら出力が
+/// 変わる。
+fn index_program(pairs: &[(i64, i64)]) -> String {
+    let mut body = Body::new();
+    for &(index, len) in pairs {
+        let unit = body.bind("unit", format!("call check({index}, {len})"));
+        body.bind("unit", format!("call show_unit({unit})"));
+        body.bind("unit", format!("call p({index})"));
+    }
+    program(
+        &body,
+        "\
+fn check(i.0: int, n.1: int) -> unit {
+  let u.2: unit = extern Prelude.check_index(i.0, n.1) @\"main.em\":1:1
+  return u.2
+}
+fn show_unit(u.0: tobj) -> unit {
+  let n.1: int = unbox u.0
+  decref u.0
+  let r.2: unit = call p(n.1)
+  return r.2
+}
+",
+    )
+}
+
+/// `Index`の行`Prelude.check_index`。範囲の中の組は1つのプログラムで通り、範囲の外の組 (負の長さを含む) はそれぞれ
+/// 別のプログラムで失敗する。どのプログラムも両方のモードで同じ出力と結果になる。
+#[test]
+fn check_index_agrees() {
+    let inside = [(0, 1), (999, 1000), (0, i64::MAX), (i64::MAX - 1, i64::MAX)];
+    let text = index_program(&inside);
+    agree(&text);
+    let expected: String = inside
+        .iter()
+        .map(|(index, _)| format!("0\n{index}\n"))
+        .collect();
+    assert_eq!(native(&text), (expected, Ok(None)));
+    for (index, len) in [
+        (-1, 1000),
+        (1000, 1000),
+        (0, 0),
+        (5, -1),
+        (0, i64::MIN),
+        (i64::MIN, 1),
+        (i64::MAX, 2),
+    ] {
+        let text = index_program(&[(index, len)]);
+        agree(&text);
+        ends_with_a_panic(
+            &text,
+            &format!("array index {index} is out of range for length {len}"),
+        );
+    }
+}
+
 /// 写されていない番地の添字`1 << 50`。見張りより前に読み込みが動いていれば、速いコードはそこを読んでプロセスごと落ちる
 /// (docs/implementation/testing.mdの「ネイティブのコードの検証」)。
 #[test]
@@ -767,6 +1194,7 @@ fn an_unmapped_index_takes_the_slow_path() {
         ("Std.String.byte_at", STRINGS.mixed),
         ("Std.Bytes.get", BYTES.mixed),
         ("Prelude.bytes_get", BYTES.mixed),
+        ("Std.String.char_at", CHARS),
     ] {
         let text = program_of(
             row,

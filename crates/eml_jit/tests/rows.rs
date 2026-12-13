@@ -19,8 +19,8 @@ fn kind_of(repr: Repr) -> Kind {
 }
 
 /// どの行も家を1つだけ持つ。`INLINE`の47の行はインラインに展開し、`ATOMIC`の3つの行 (`Std.Atomic`の`add`、`load`、
-/// `store`) はアトミックな命令に下ろし、`GUARDED`の10の行は見張りと速い道に下ろし、`Par`はexternの文にならず、ほかの
-/// 275の行は呼ぶ。`Par`のほかのどの行も、記述子の種類が行の種類と等しいエントリ`eml_x_<Variant>`をちょうど1つ持ち、
+/// `store`) はアトミックな命令に下ろし、`GUARDED`の12の行は見張りと速い道に下ろし、`Par`はexternの文にならず、ほかの
+/// 273の行は呼ぶ。`Par`のほかのどの行も、記述子の種類が行の種類と等しいエントリ`eml_x_<Variant>`をちょうど1つ持ち、
 /// 生成したコードはそのエントリを通ってだけ行の本体に届く。インラインの行とアトミックな行のエントリは、生成した速いコードは
 /// 呼ばず、ガードした行のエントリは遅い道でだけ呼ぶ (docs/spec/native.mdの「行の下ろし方」)。
 #[test]
@@ -55,7 +55,7 @@ fn the_rows_are_partitioned() {
             "{symbol}"
         );
     }
-    assert_eq!((inline, called, par, atomic, guarded), (47, 275, 1, 3, 10));
+    assert_eq!((inline, called, par, atomic, guarded), (47, 273, 1, 3, 12));
     let rows = entries
         .iter()
         .filter(|e| e.symbol.starts_with("eml_x_") && !e.symbol.starts_with("eml_x_c_"))
@@ -463,7 +463,7 @@ fn entry$main() -> unit {
 }
 
 /// 行の家を、`lowering`の表から作らずに手で書いた行で確かめる。`Std.Atomic`の`add`、`load`、`store`はアトミックな命令に
-/// 下ろし、`new`は呼ぶ。算術の行と、型を変えずに語を返す移し (`Std.Chan`と`Std.Async`の`cell`の行を含む) はインラインに展開するが、`FloatMod`は呼ぶ。長さとバイトを読む行は見張りと速い道に下ろす。タスクの行も呼び、`Par`はexternの文にならない
+/// 下ろし、`new`は呼ぶ。算術の行と、型を変えずに語を返す移し (`Std.Chan`と`Std.Async`の`cell`の行を含む) はインラインに展開するが、`FloatMod`は呼ぶ。長さ、バイト、文字を読む行と添字を確かめる行は見張りと速い道に下ろす。タスクの行も呼び、`Par`はexternの文にならない
 /// (docs/spec/native.mdの「行の下ろし方」)。
 #[test]
 fn inline_and_called_rows_are_supported() {
@@ -483,6 +483,8 @@ fn inline_and_called_rows_are_supported() {
             Lowering::Guarded(Guarded::Length(Body::Text)),
         ),
         (Extern::StrByteAt, Lowering::Guarded(Guarded::Byte)),
+        (Extern::StrCharAt, Lowering::Guarded(Guarded::Char)),
+        (Extern::CheckIndex, Lowering::Guarded(Guarded::Index)),
         (Extern::IntShow, Lowering::Called),
         (Extern::Println, Lowering::Called),
         (Extern::StreamSource, Lowering::Called),

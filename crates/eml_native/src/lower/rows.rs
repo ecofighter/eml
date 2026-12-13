@@ -48,6 +48,10 @@ pub enum Guarded {
     Length(Body),
     /// `String`か`Bytes`の`i`番目のバイトを読む。
     Byte,
+    /// `String`の`i`番目のバイトがASCIIなら、それが文字である。
+    Char,
+    /// 添字が`0`以上で長さ未満であることを確かめる。物体を読まない。
+    Index,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,7 +127,7 @@ pub const ATOMIC: &[(Extern, Atomic)] = &[
     (Extern::AtomicStore, Atomic::Store),
 ];
 
-/// 速いコードが見張ってインラインに読む行。どの行も、見張りが外れたときと検査モードのコードでは、エントリを呼ぶ。
+/// 速いコードが見張りとインラインの速い道に下ろす行。どの行も、見張りが外れたときと検査モードのコードでは、エントリを呼ぶ。
 pub const GUARDED: &[(Extern, Guarded)] = &[
     (Extern::StrByteLength, Guarded::Length(Body::Text)),
     (Extern::BytesLength, Guarded::Length(Body::Text)),
@@ -138,6 +142,8 @@ pub const GUARDED: &[(Extern, Guarded)] = &[
     (Extern::StrByteAt, Guarded::Byte),
     (Extern::BytesGet, Guarded::Byte),
     (Extern::ShowBytesGet, Guarded::Byte),
+    (Extern::StrCharAt, Guarded::Char),
+    (Extern::CheckIndex, Guarded::Index),
 ];
 
 /// `INLINE`の行はCLIFの演算に、`ATOMIC`の行はアトミックな命令に、`GUARDED`の行は見張りと速い道に下ろし、`Par`の行は

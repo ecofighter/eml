@@ -37,15 +37,11 @@ impl<M: Module> FnLower<'_, '_, M> {
             .collect();
         // 行は型の合う物体を受け取るので (docs/spec/lir.mdの「実行の前提」)、長さの語を読むのに見張りは要らない。
         // ブロックも巻き戻しの地点も持たない
-        let (i, s) = match (guarded, &values[..]) {
-            (Guarded::Length(body), &[obj]) => {
-                let length = mem::length(&mut self.b, obj, body);
-                self.bind(var, length);
-                return;
-            }
-            (Guarded::Byte, &[i, s]) => (i, s),
-            _ => unreachable!("`{ext:?}` has a row of another arity"),
-        };
+        if let (Guarded::Length(body), &[obj]) = (guarded, &values[..]) {
+            let length = mem::length(&mut self.b, obj, body);
+            self.bind(var, length);
+            return;
+        }
         let slow = self.cold_block();
         let join = self.b.create_block();
         let ty = match row.ret {
@@ -53,14 +49,7 @@ impl<M: Module> FnLower<'_, '_, M> {
             _ => types::I64,
         };
         let joined = self.b.append_block_param(join, ty);
-        // 負の`i`は符号なしで長さ以上になるので、比較1回で範囲の外を見分ける
-        let length = mem::length(&mut self.b, s, Body::Text);
-        let outside = self
-            .b
-            .ins()
-            .icmp(IntCC::UnsignedGreaterThanOrEqual, i, length);
-        self.guard(outside, slow);
-        let fast = mem::load_byte(&mut self.b, s, i);
+        let fast = self.fast_path(ext, guarded, &values, slow);
         self.b.ins().jump(join, &[fast.into()]);
         self.b.switch_to_block(slow);
         let result = self.in_role(Role::Call, |fx| fx.row_entry(block, position, ext, &values));
@@ -72,6 +61,45 @@ impl<M: Module> FnLower<'_, '_, M> {
         self.b.ins().jump(join, &[result.into()]);
         self.b.switch_to_block(join);
         self.bind(var, joined);
+    }
+
+    /// 形`guarded`の見張りを順に置き、どれかが外れれば`slow`へ分岐する。見張りがすべて成り立った後の速い道の結果を返す。
+    fn fast_path(&mut self, ext: Extern, guarded: Guarded, values: &[Value], slow: Block) -> Value {
+        match (guarded, values) {
+            (Guarded::Byte, &[i, s]) => self.byte(i, s, slow),
+            (Guarded::Char, &[i, s]) => {
+                // ASCIIのバイトはそれだけで1つの文字で、文字の境目に立つので、その値が文字である。ほかのバイトの扱い
+                // (続きのバイトの失敗も含む) はエントリが決める
+                let byte = self.byte(i, s, slow);
+                let wide = self
+                    .b
+                    .ins()
+                    .icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, byte, 0x80);
+                self.guard(wide, slow);
+                byte
+            }
+            (Guarded::Index, &[i, len]) => {
+                // 長さは負でもよいので、符号なしの比較1回ではなく、符号付きの比較を2つ合わせる
+                let negative = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, i, 0);
+                let beyond = self.b.ins().icmp(IntCC::SignedGreaterThanOrEqual, i, len);
+                let outside = self.b.ins().bor(negative, beyond);
+                self.guard(outside, slow);
+                self.b.ins().iconst(types::I64, mem::UNIT)
+            }
+            _ => unreachable!("`{ext:?}` has a row of another arity"),
+        }
+    }
+
+    /// `String`か`Bytes`の`s`の`i`番目のバイト。範囲の外なら`slow`へ分岐する。
+    fn byte(&mut self, i: Value, s: Value, slow: Block) -> Value {
+        // 負の`i`は符号なしで長さ以上になるので、比較1回で範囲の外を見分ける
+        let length = mem::length(&mut self.b, s, Body::Text);
+        let outside = self
+            .b
+            .ins()
+            .icmp(IntCC::UnsignedGreaterThanOrEqual, i, length);
+        self.guard(outside, slow);
+        mem::load_byte(&mut self.b, s, i)
     }
 
     /// `failed`が真なら`slow`へ分岐し、偽なら新しいブロックへ進んでbuilderをそこに置く。
