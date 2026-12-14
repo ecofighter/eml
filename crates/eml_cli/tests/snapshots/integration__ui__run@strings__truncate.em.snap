@@ -1,0 +1,18 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/strings/truncate.em
+---
+--- stdout ---
+hello
+a日
+a日b
+0
+Err "string slice 0..2 is not on a character boundary"
+Err "string slice 0..6 is out of range for length 5"
+Err "string slice 0..-1 is out of range for length 5"
+Err "string slice 0..2 is not on a character boundary"
+a
+a日b
+abx
+--- stderr ---

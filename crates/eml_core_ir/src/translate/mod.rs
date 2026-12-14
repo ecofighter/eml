@@ -33,7 +33,7 @@ use eml_lir::origins::{At, Source as Origin, SourceId, SourceKind, Span};
 use eml_lir::{Atom, FALSE, FnIdx, Loc, Mark, Repr, TRUE, VarId, VarInfo};
 
 use crate::builder::{FnBuilder, Label};
-use expr::{ExternTarget, extern_target};
+use expr::{ExternTarget, SplitPath, extern_target};
 use instances::{InstanceKind, Part, Target, function_base, wrapper_name};
 use names::NameTable;
 use pattern::{Known, MatchCtx, Occ, Scrutinee, destructures};
@@ -800,6 +800,10 @@ struct FnLowering<'a> {
     contexts: Vec<Ctx>,
     /// この関数で `con` で作った変数の中身。決定木が頭のコンストラクタを知るのに使う。
     cons: FxHashMap<VarId, Known>,
+    /// 効いている更新の分け。分けた道と、その`unpack`のフィールドの変数を、外側の更新から順に積む。分けた道の読みは
+    /// この変数になる (docs/spec/core-ir.mdの「変換の規則」)。持ち上げた本体は新しい`FnLowering`が変換するので、
+    /// 空から始まる。
+    splits: Vec<(SplitPath, Vec<VarId>)>,
     /// 決定木が分解した値のフィールドの変数から、分解した値への表。決定木の葉の drop が、枝の束縛した変数をどの値から
     /// 取り出したかをたどるのに使う (docs/spec/core-ir.md の「決定木の葉の `drop`」)。
     parents: FxHashMap<VarId, VarId>,
@@ -824,6 +828,7 @@ impl<'a> FnLowering<'a> {
             locals: ArenaMap::default(),
             contexts: Vec::new(),
             cons: FxHashMap::default(),
+            splits: Vec::new(),
             parents: FxHashMap::default(),
             unpacked: FxHashMap::default(),
             shared: FxHashSet::default(),

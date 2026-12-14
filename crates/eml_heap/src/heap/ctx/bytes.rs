@@ -1455,7 +1455,7 @@ impl<M: Mode> Ctx<M> {
         } else {
             0
         };
-        let x = match unsafe { self.heap.bytes_truncate(w, n as usize) } {
+        let x = match unsafe { self.heap.truncate(w, n as usize, Kind::Bytes) } {
             Ok(x) => x,
             Err(e) => {
                 proof {

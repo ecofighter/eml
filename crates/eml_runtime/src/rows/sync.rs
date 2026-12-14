@@ -35,6 +35,7 @@ rows! {
     }
     // SAFETY: `Char`の語はUnicodeのスカラー値である (docs/spec/lir.mdの「値の表現」)
     [plain] fn StrPush(ctx, c: int, s: obj) -> obj { Ok(ctx.string_push_char(c, s)?) }
+    [plain] fn StrTruncate(ctx, n: int, s: obj) -> obj { Ok(ctx.string_truncate(n, s)?) }
     [plain] fn StrFindFrom(ctx, needle: obj, from: int, s: obj) -> int {
         Ok(ctx.string_find_from(needle, from, s)?)
     }

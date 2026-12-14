@@ -10,7 +10,7 @@ use eml_test_support::{
 };
 
 /// テストを持つ基準のプログラム。`bench/` にプログラムを足したら、ここと下のテストの関数の両方に足す。
-const PROGRAMS: [&str; 50] = [
+const PROGRAMS: [&str; 51] = [
     "apply_float",
     "apply_int",
     "atomic",
@@ -44,6 +44,7 @@ const PROGRAMS: [&str; 50] = [
     "push_fold_by_hand",
     "rbtree",
     "records",
+    "records_shared",
     "records_wide",
     "sieve_by_hand",
     "sieve_var",
@@ -104,6 +105,38 @@ fn stats_with_args(name: &str, args: &[&str], expected: &str) -> RunStats {
 fn ui_stats(path: &str, expected: &str) -> RunStats {
     let ui = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/ui/run");
     stats_at(&ui.join(path), expected)
+}
+
+/// 行の処理のスクリプトの入力`bench/scripts/access-1000k.log`の行数とバイト数。`gen.py log 1000`の出力そのものである
+const LOG_LINES: u64 = 19_786;
+const LOG_BYTES: u64 = 1_024_026;
+
+/// `tests/ui/run/scripts/<script>/main.em`を、`bench/scripts/access-1000k.log`を標準入力にして検査モードで走らせ、
+/// 出力を確かめてから回数を返す。入力はバイト列のまま渡し、改行の変換を通さない。
+fn script_stats(script: &str, args: &[&str], expected: &str) -> RunStats {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/ui/run/scripts")
+        .join(script)
+        .join("main.em");
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    let log_path = bench_dir().join("scripts/access-1000k.log");
+    let log =
+        std::fs::read(&log_path).unwrap_or_else(|error| panic!("{}: {error}", log_path.display()));
+    assert_eq!(log.len() as u64, LOG_BYTES, "the log's size");
+    assert_eq!(
+        log.iter().filter(|&&byte| byte == b'\n').count() as u64,
+        LOG_LINES,
+        "the log's lines"
+    );
+    let (out, result) = run_stats_on(
+        &text,
+        capture()
+            .with_args(args.iter().map(std::ffi::OsString::from).collect())
+            .with_stdin(log),
+    );
+    assert_eq!(out, expected, "{result:?}");
+    result.unwrap_or_else(|error| panic!("{error}"))
 }
 
 fn stats_at(path: &Path, expected: &str) -> RunStats {
@@ -306,6 +339,212 @@ fn ep_float() {
         allocations: 9,
         reuses: 0,
         peak_objects: 8,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    ");
+}
+
+#[test]
+fn records_shared() {
+    let stats = stats("records_shared", "10000300000\n");
+    // 共有された土台の更新を分けても、`rc_increments`は増えない
+    assert!(stats.rc_increments <= 200_000, "{}", stats.rc_increments);
+    insta::assert_debug_snapshot!(stats, @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 11,
+        rc_increments: 199999,
+        rc_decrements: 400005,
+        boxes: 100005,
+        unboxes: 100000,
+        allocations: 200007,
+        reuses: 100001,
+        peak_objects: 100008,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    ");
+}
+
+/// 一意なレコードを1000回更新する。上書きするリストのフィールドを読む更新は古い値を分けるので、フィールドは`dup`されずに
+/// 移り、箱は毎回使い回される (docs/spec/core-ir.mdの「変換の規則」)。
+#[test]
+fn update_moves_a_field() {
+    insta::assert_debug_snapshot!(ui_stats("reuse/update_moves_a_field.em", "1000 base\n"), @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 9,
+        rc_increments: 0,
+        rc_decrements: 1005,
+        boxes: 1002,
+        unboxes: 0,
+        allocations: 1006,
+        reuses: 1000,
+        peak_objects: 1003,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    ");
+}
+
+/// 同じ道の入れ子の更新で、外側と内側の箱をどちらも分ける。1000回の更新で、どちらの箱も使い回す
+/// (docs/spec/core-ir.mdの「変換の規則」)。
+#[test]
+fn update_moves_nested_fields() {
+    insta::assert_debug_snapshot!(
+        ui_stats("reuse/update_moves_nested_fields.em", "1000 1000\n"),
+        @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 13,
+        rc_increments: 0,
+        rc_decrements: 1006,
+        boxes: 1000,
+        unboxes: 0,
+        allocations: 1007,
+        reuses: 2000,
+        peak_objects: 1005,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    "
+    );
+}
+
+/// 分けた後のフィールドの式が分岐すると、tokenは合流で消え、`con`は毎回確保する。分けることの引き換えである
+/// (docs/spec/core-ir.mdの「変換の規則」)。
+#[test]
+fn update_split_before_a_branch() {
+    insta::assert_debug_snapshot!(
+        ui_stats("reuse/update_split_before_a_branch.em", "3 bb\n"),
+        @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 4,
+        rc_increments: 0,
+        rc_decrements: 1002,
+        boxes: 0,
+        unboxes: 0,
+        allocations: 1003,
+        reuses: 0,
+        peak_objects: 3,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    "
+    );
+}
+
+/// 分岐する式を読む式より前に書くと、分けるのは合流の後なので、箱は毎回使い回される。前のテストと合わせて、分ける
+/// 位置の両側を固定する (docs/spec/core-ir.mdの「変換の規則」)。
+#[test]
+fn update_branch_before_the_read() {
+    let stats = ui_stats("reuse/update_branch_before_the_read.em", "36 1 base\n");
+    insta::assert_debug_snapshot!(stats, @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 10,
+        rc_increments: 0,
+        rc_decrements: 1004,
+        boxes: 1000,
+        unboxes: 1,
+        allocations: 1005,
+        reuses: 1000,
+        peak_objects: 1004,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    ");
+    assert!(stats.reuses >= 1000, "{stats:?}");
+    assert_eq!(stats.rc_increments, 0, "{stats:?}");
+}
+
+/// 分ける位置から後のフィールドの式に、分けない同じ道の更新がある。その`unpack`が古い値を使うので、古い値はそこまで
+/// 要り、それより前で消費する`items`は一意な値でも毎回`dup`される (docs/spec/core-ir.mdの「変換の規則」)。
+#[test]
+fn update_with_a_same_path_update_after_the_split_dups() {
+    let text = "data S = | S { items : List Int, log : List Int, name : String, n : Int, a : Int, b : Int, c : Int }\n\nf : S -> Int -> <Panic> S\nf s x = { s | items = x :: s.items, n = ({ s | log = 0 :: s.log }).n }\n\ngo : Int -> S -> <Panic> S\ngo k s = if k == 0 then s else go (k - 1) (f s k)\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let s = go 1000 (S { items = [], log = [], name = \"x\", n = 0, a = 0, b = 0, c = 0 })\n  println \"\\{s.n} \\{s.name}\"";
+    let (out, result) = run_stats_on(text, capture());
+    assert_eq!(out, "0 x\n", "{result:?}");
+    let stats = result.unwrap_or_else(|error| panic!("{error}"));
+    insta::assert_debug_snapshot!(stats, @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 3,
+        rc_increments: 999,
+        rc_decrements: 2001,
+        boxes: 1000,
+        unboxes: 0,
+        allocations: 1003,
+        reuses: 1000,
+        peak_objects: 1003,
         tasks: 0,
         parks: 0,
         dropped_failures: 0,
@@ -1074,6 +1313,230 @@ fn records() {
         allocations: 7,
         reuses: 0,
         peak_objects: 4,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    ");
+}
+
+const LOGSTAT: &str = "lines 19786\n\
+malformed 3\n\
+status 200 11925\n\
+status 201 983\n\
+status 204 1008\n\
+status 301 986\n\
+status 304 989\n\
+status 400 993\n\
+status 404 1923\n\
+status 500 976\n\
+path /api/v1/items/106 129\n\
+path /api/v1/items/172 125\n\
+path /api/v1/items/91 125\n\
+duration avg 998 max 2000\n";
+
+#[test]
+fn script_logstat() {
+    let stats = script_stats("logstat", &["-n", "3"], LOGSTAT);
+    insta::assert_debug_snapshot!(stats, @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 1949475,
+        rc_increments: 402,
+        rc_decrements: 317846,
+        boxes: 79359,
+        unboxes: 139084,
+        allocations: 317445,
+        reuses: 295633,
+        peak_objects: 1010,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    ");
+    // 上限は、1行あたりの値か入力のバイトの数に対する比を小数1桁に丸めて比べる (docs/implementation/benchmarks.mdの「回数のテスト」)
+    assert!(20 * stats.allocations < 341 * LOG_LINES, "{stats:?}");
+    assert!(20 * stats.rc_increments < 21 * LOG_LINES, "{stats:?}");
+    assert!(20 * stats.string_bytes_copied < 41 * LOG_BYTES, "{stats:?}");
+}
+
+#[test]
+fn script_logstat_whole() {
+    let stats = script_stats("logstat", &["--whole", "-n", "3"], LOGSTAT);
+    insta::assert_debug_snapshot!(stats, @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 2953722,
+        rc_increments: 402,
+        rc_decrements: 317848,
+        boxes: 79359,
+        unboxes: 139084,
+        allocations: 317447,
+        reuses: 315419,
+        peak_objects: 39995,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    ");
+    // 1行あたりの値を小数1桁に丸めて比べる上限 (docs/implementation/benchmarks.mdの「回数のテスト」)
+    assert!(20 * stats.allocations < 341 * LOG_LINES, "{stats:?}");
+    assert!(20 * stats.rc_increments < 21 * LOG_LINES, "{stats:?}");
+}
+
+#[test]
+fn script_grep_numbered() {
+    let stats = script_stats("grep", &["-n", "エラー"], "");
+    insta::assert_debug_snapshot!(stats, @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 1,
+        string_bytes_copied: 1024037,
+        rc_increments: 2,
+        rc_decrements: 39589,
+        boxes: 1,
+        unboxes: 1,
+        allocations: 39588,
+        reuses: 0,
+        peak_objects: 8,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    ");
+    // 上限は、1行あたりの値か入力のバイトの数に対する比を小数1桁に丸めて比べる (docs/implementation/benchmarks.mdの「回数のテスト」)
+    assert!(20 * stats.allocations < 41 * LOG_LINES, "{stats:?}");
+    assert!(20 * stats.string_bytes_copied < 23 * LOG_BYTES, "{stats:?}");
+}
+
+/// 行を1行ずつ読むプログラム。行の数と、行の終わりを除いたバイトの数を出す。
+const READ_LINES: &str = r#"import Stdin
+import String
+
+count : Int -> Int -> Stdin.Stdin -> <IO, Panic> Unit
+count lines bytes h =
+  match Stdin.read_line h with
+    | (Some line, h) -> count (lines + 1) (bytes + String.byte_length line) h
+    | (None, h) ->
+      Stdin.close h
+      println "\{lines} \{bytes}"
+
+main : Unit -> <IO, Panic> Unit
+main () = count 0 0 (Stdin.open ())
+"#;
+
+/// 全体を読んでから`String.lines`で分けるプログラム。出力は`READ_LINES`と同じである。
+const SPLIT_LINES: &str = r#"import List
+import Stdin
+import String
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let (text, h) = Stdin.read_all (Stdin.open ())
+  Stdin.close h
+  let lines = String.lines text
+  println "\{List.length lines} \{List.fold (fn n l -> n + String.byte_length l) 0 lines}"
+"#;
+
+/// `\n`と`\r\n`で終わる行を交互に1000行。
+fn line_input() -> Vec<u8> {
+    let mut text = String::new();
+    for i in 0..1000 {
+        text.push_str(&format!("line {i}"));
+        text.push_str(if i % 2 == 0 { "\n" } else { "\r\n" });
+    }
+    text.into_bytes()
+}
+
+/// 読んだ行は、読みの1回のほかに写さない。`read_line`は行の終わりをその場で落とし、`lines`は行ごとに1回だけ写す。
+#[test]
+fn reading_a_line_copies_it_once() {
+    let input = line_input();
+    let n = input.len() as u64;
+    let (out, result) = run_stats_on(READ_LINES, capture().with_stdin(input.clone()));
+    assert_eq!(out, "1000 7890\n", "{result:?}");
+    let read = result.unwrap();
+    assert!(10 * read.string_bytes_copied < 11 * n, "{read:?}");
+    insta::assert_debug_snapshot!(read, @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 9403,
+        rc_increments: 0,
+        rc_decrements: 2005,
+        boxes: 0,
+        unboxes: 0,
+        allocations: 2006,
+        reuses: 0,
+        peak_objects: 4,
+        tasks: 0,
+        parks: 0,
+        dropped_failures: 0,
+        cancels: 0,
+        timers: 0,
+        shared_objects: 0,
+        channel_ops: 0,
+        channel_waits: 0,
+        channels_swept: 0,
+        completions: 0,
+    }
+    ");
+    let (out, result) = run_stats_on(SPLIT_LINES, capture().with_stdin(input));
+    assert_eq!(out, "1000 7890\n", "{result:?}");
+    let split = result.unwrap();
+    assert!(10 * split.string_bytes_copied < 21 * n, "{split:?}");
+    insta::assert_debug_snapshot!(split, @"
+    RunStats {
+        evidence_steps: 0,
+        yields: 0,
+        yield_frames: 0,
+        unwound_frames: 0,
+        string_bytes_copied: 17793,
+        rc_increments: 0,
+        rc_decrements: 2005,
+        boxes: 0,
+        unboxes: 0,
+        allocations: 2006,
+        reuses: 1000,
+        peak_objects: 2002,
         tasks: 0,
         parks: 0,
         dropped_failures: 0,
@@ -1890,6 +2353,7 @@ fn unwind_points() {
     push_fold_by_hand: 4
     rbtree: 15
     records: 9
+    records_shared: 9
     records_wide: 13
     sieve_by_hand: 14
     sieve_var: 36
@@ -1909,7 +2373,7 @@ fn unwind_points() {
     words_loop: 11
     scripts/wc: 56
     scripts/grep: 61
-    scripts/logstat: 119
+    scripts/logstat: 125
     scripts/csv2jsonl: 174
     scripts/deploy: 136
     ");
@@ -1983,6 +2447,7 @@ fn owned_variants() {
     push_fold_by_hand:
     rbtree:
     records:
+    records_shared:
     records_wide:
     sieve_by_hand:
     sieve_var:

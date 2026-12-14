@@ -654,8 +654,7 @@ fn std_public_functions_keep_their_lir() {
       jump b8()
     b7:
       let t.15: int = extern "Prelude.Num Int.-"(t.10, 1)
-      let t.16: obj = extern Std.String.slice(0, t.15, t.9)
-      decref t.9
+      let t.16: obj = extern Std.String.truncate(t.15, t.9)
       jump b9(t.16)
     b8:
       jump b9(t.9)
@@ -743,8 +742,8 @@ fn std_public_functions_keep_their_lir() {
       let t.6: enum = extern "Prelude.Ord Int.>="(i.3, len.1)
       switch t.6 Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let t.7: int = extern Std.String.char_at(i.3, s.0)
-      let t.8: int = extern Std.Char.to_int(t.7)
+      let t.7: int = extern Std.String.byte_at(i.3, s.0)
+      let t.8: int = extern Std.Byte.to_int(t.7)
       let t.9: int = extern "Prelude.Num Int.-"(t.8, 48)
       let t.10: enum = extern "Prelude.Ord Int.<"(t.9, 0)
       switch t.10 Prelude.Bool { #0 -> b7, #1 -> b8 }

@@ -14,7 +14,7 @@ use super::string::text;
 use super::{CONS, Probe, cons, list, mortal, probe, raw};
 use crate::alloc::MAX_SMALL_WORDS;
 use crate::cell::{rc_decref_shared, rc_dup_shared};
-use crate::externs::{Fault, Form, Handle, IoOp, IoReason, Open, ReadAmount, Write};
+use crate::externs::{Fault, Form, Handle, IndexFault, IoOp, IoReason, Open, ReadAmount, Write};
 use crate::heap::ctx::positions::find_byte;
 use crate::host::{BUFFER_BYTES, Failure, FileIn, Reader, WriteMode, consume, fill, host_open};
 use crate::{
@@ -735,6 +735,56 @@ fn a_part_of_other_bytes_is_appended_in_place<M: Mode>() {
         ctx.heap_mut().decref(w).unwrap();
     }
     assert_eq!(mortal(&mut ctx), 0);
+}
+
+/// 文字列の`truncate`は、一意なら長さの語だけを書き、共有と不死なら前の部分をT10の`write_bytes`で新しいブロックに
+/// 写す。切った後のその場の追記は、切ったバイトの上に書く。範囲の外と境目でない位置は、一意な物体をその場で手放す。
+/// 大きい物体の文字列も通す。
+fn strings_are_truncated_through_the_core<M: Mode>() {
+    let mut ctx = ctx_tests::ctx::<M>();
+    let large = format!("é{}", "a".repeat(LARGE_BODY + 1));
+    for t in ["é日b\r\n".to_string(), large] {
+        let n = t.len() - 2;
+        let before = mortal(&mut ctx);
+        unsafe {
+            let a = ctx.heap_mut().alloc_string(&t);
+            ctx.heap_mut().dup(a).unwrap();
+            let c = ctx.string_truncate(n as i64, a).unwrap();
+            assert_ne!(c, a);
+            assert_eq!(&*ctx.heap().string(c).unwrap(), &t[..n]);
+            let u = ctx.string_truncate(n as i64, a).unwrap();
+            assert_eq!(u, a);
+            assert_eq!(&*ctx.heap().string(u).unwrap(), &t[..n]);
+            // 切った2バイトに1バイトが収まるので、同じ物体にその場で足す
+            let p = ctx.string_push_char('x' as i64, u).unwrap();
+            assert_eq!(p, u);
+            assert_eq!(
+                &*ctx.heap().string(p).unwrap(),
+                format!("{}x", &t[..n]).as_str()
+            );
+            // 位置1は`é`の途中である。誤りでも受け取った参照を手放すので、一意な物体はここで空く
+            assert_eq!(
+                ctx.string_truncate(1, p),
+                Err(Fault::Index(Box::new(IndexFault::Boundary {
+                    start: 0,
+                    end: 1
+                })))
+            );
+            assert_eq!(mortal(&mut ctx), before + 1);
+            ctx.heap_mut().decref(c).unwrap();
+            assert_eq!(mortal(&mut ctx), before);
+        }
+    }
+    unsafe {
+        let k = ctx.heap_mut().alloc_string_immortal("é日b");
+        let live = mortal(&mut ctx);
+        ctx.heap_mut().acquire_immortal(k).unwrap();
+        let w = ctx.string_truncate(5, k).unwrap();
+        assert_ne!(w, k);
+        assert_eq!(&*ctx.heap().string(w).unwrap(), "é日");
+        ctx.heap_mut().decref(w).unwrap();
+        assert_eq!(mortal(&mut ctx), live);
+    }
 }
 
 /// 共有されたバイト列の `truncate` と `set` は、新しいブロックに写してから書く (T10 の `write_bytes` で前の部分を
@@ -3097,6 +3147,7 @@ both_modes!(
     bytes_are_written_through_the_core,
     a_part_of_other_bytes_is_appended_in_place,
     shared_bytes_are_copied_before_writing,
+    strings_are_truncated_through_the_core,
     lent_room_is_written_and_committed,
     lent_room_outlives_other_allocations,
     a_lent_room_is_written_by_another_thread,

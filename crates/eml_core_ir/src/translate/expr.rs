@@ -3,8 +3,8 @@
 use eml_extern::{Extern, ExternRef, ExternType};
 use eml_hir::EvalStep;
 use eml_hir::{
-    Closure, ConstructorId, ExprId, ExprKind, FunctionId, FunctionKind, IndexBase, Literal,
-    LocalId, OperationId, Program as HirProgram, Res, Segment, ValueItem, VarId as HirVar,
+    Closure, ConstructorId, ExprId, ExprKind, FieldName, FunctionId, FunctionKind, IndexBase,
+    Literal, LocalId, OperationId, Program as HirProgram, Res, Segment, ValueItem, VarId as HirVar,
 };
 use eml_types::{FieldTarget, IndexTarget, TypeId, TypeKind, VarClass};
 
@@ -21,6 +21,18 @@ use super::program::{
 };
 use super::types::{mark, split_arrows};
 use super::{ContinuationForm, Exit, FnLowering, Param};
+
+/// 更新を分ける道。局所変数と、そこから射影でたどる番号 (コンストラクタのフィールドの番号かタプルの要素の番号)
+/// の並びである (docs/spec/core-ir.mdの「変換の規則」)。
+pub(super) type SplitPath = (LocalId, Vec<u32>);
+
+/// 分ける更新。`first`は`unpack`を置くフィールドの式の、書いた順の番号である。`read`は、そこから後のフィールドの式が
+/// 読むフィールドで、その変数を具体化した型のReprで受ける。
+struct Split {
+    path: SplitPath,
+    first: usize,
+    read: Vec<u32>,
+}
 
 /// 本体を持たず、呼ぶと extern の命令になる関数の行き先。C の関数の行はプログラムの C の表に入れて初めて番号を持つ
 /// ので、ここでは関数を指すだけにする。表に入れるのは `ProgramBuilder::extern_ref` である。
@@ -192,6 +204,105 @@ impl FnLowering<'_> {
             self.bind("u", Repr::Unit, Mark::Unr, Rhs::Drop(Atom::Var(value)));
         }
         fields
+    }
+
+    /// 式`id`が道なら、その道。持ち上げたローカル関数は使う所で閉包を作るので、道の根にならない
+    /// (docs/spec/core-ir.mdの「変換の規則」)。
+    fn split_path(&self, id: ExprId) -> Option<SplitPath> {
+        match &self.ctx.body.exprs[id].kind {
+            ExprKind::Path(Res::Local(local)) if !self.ctx.lifted.contains_idx(*local) => {
+                Some((*local, Vec::new()))
+            }
+            ExprKind::Field { base, .. } => {
+                let mut path = self.split_path(*base)?;
+                path.1.push(match self.ctx.types.fields[id] {
+                    FieldTarget::Constructor { field, .. } => field,
+                    FieldTarget::Tuple { index, .. } => index,
+                });
+                Some(path)
+            }
+            _ => None,
+        }
+    }
+
+    /// 式`id`の中の、道`path`の読みのフィールドを`found`に足す。持ち上げる本体 (ラムダ、ローカル関数、handleの本体と
+    /// 節、`var`の範囲) には入らない。そこは新しい`FnLowering`が変換し、読みを置き換えないので、数えると、置き換えの
+    /// 規則と食い違うためである (docs/spec/core-ir.mdの「変換の規則」)。
+    fn split_reads(&self, id: ExprId, path: &SplitPath, found: &mut Vec<u32>) {
+        let body = self.ctx.body;
+        match &body.exprs[id].kind {
+            ExprKind::Lambda(_) => {}
+            ExprKind::Handle { init, .. } => {
+                if let Some(init) = init {
+                    self.split_reads(*init, path, found);
+                }
+            }
+            ExprKind::Var { init, .. } => self.split_reads(*init, path, found),
+            ExprKind::Field { base, .. } => {
+                if let FieldTarget::Constructor { field, .. } = self.ctx.types.fields[id]
+                    && self.split_path(*base).as_ref() == Some(path)
+                {
+                    found.push(field);
+                } else {
+                    self.split_reads(*base, path, found);
+                }
+            }
+            _ => body.walk_child_exprs(id, |child| self.split_reads(child, path, found)),
+        }
+    }
+
+    /// 更新`{ base | fields }`を分けるかを決める。`value`は評価した`base`である (docs/spec/core-ir.mdの「変換の規則」)。
+    fn update_split(
+        &mut self,
+        base: ExprId,
+        value: Atom,
+        fields: &[(FieldName, ExprId)],
+        written: &[u32],
+        field_tys: &[TypeId],
+    ) -> Option<Split> {
+        let path = self.split_path(base)?;
+        if self.splits.iter().any(|(p, _)| *p == path) {
+            return None;
+        }
+        let Atom::Var(var) = value else {
+            unreachable!("a value with fields is a variable")
+        };
+        // 構造体の値はフィールドを1つずつ持つので、分ける箱がない
+        if matches!(self.builder.repr(var), Repr::Struct(_)) {
+            return None;
+        }
+        let reads: Vec<Vec<u32>> = fields
+            .iter()
+            .map(|&(_, e)| {
+                let mut found = Vec::new();
+                self.split_reads(e, &path, &mut found);
+                found
+            })
+            .collect();
+        let first = reads.iter().position(|found| {
+            found.iter().any(|&field| {
+                written.contains(&field) && {
+                    let repr = self.type_repr(field_tys[field as usize]);
+                    self.program.counted(repr)
+                }
+            })
+        })?;
+        // 自分の更新の中で読める値は`unr`だけである (E3002)
+        debug_assert_eq!(self.builder.mark(var), Mark::Unr, "a split value is unr");
+        let mut read: Vec<u32> = reads[first..].concat();
+        read.sort_unstable();
+        read.dedup();
+        Some(Split { path, first, read })
+    }
+
+    /// 更新`id`の`unpack`で、具体化した型のReprで受けるフィールドとそのRepr。残すフィールドと、分けた更新で
+    /// 分けた後に読むフィールド`read`である (docs/spec/core-ir.mdの「変換の規則」)。
+    fn update_reprs(&mut self, id: ExprId, read: &[u32]) -> Vec<(u32, Repr)> {
+        let update = &self.ctx.types.updates[id];
+        (0..update.fields.len() as u32)
+            .filter(|index| !update.written.contains(index) || read.contains(index))
+            .map(|index| (index, self.type_repr(update.fields[index as usize])))
+            .collect()
     }
 
     /// extern の行き先の行。C の関数は、ここで初めてプログラムの C の表に入る。
@@ -872,8 +983,16 @@ impl FnLowering<'_> {
                 self.bind_typed("d", ty, Rhs::Con { ctor, args })
             }
             ExprKind::Field { base, .. } => {
-                // `e` を評価して `unpack` で分解し、指したフィールドの変数を結果にする
-                // (docs/spec/core-ir.md の「変換の規則」)
+                // `e`を評価して`unpack`で分解し、指したフィールドの変数を結果にする
+                // (docs/spec/core-ir.mdの「変換の規則」)。分けた更新の中の、分けた道の読みは`unpack`の変数で、`e`を
+                // 評価し直さない
+                if !self.splits.is_empty()
+                    && let FieldTarget::Constructor { field, .. } = self.ctx.types.fields[id]
+                    && let Some(path) = self.split_path(*base)
+                    && let Some((_, vars)) = self.splits.iter().find(|(p, _)| *p == path)
+                {
+                    return Atom::Var(vars[field as usize]);
+                }
                 let value = self.atom(*base);
                 let (ctor, index) = match self.ctx.types.fields[id] {
                     FieldTarget::Constructor { ctor, field } => {
@@ -906,31 +1025,46 @@ impl FnLowering<'_> {
             }
             ExprKind::Update { base, fields } => {
                 // `e`、フィールドの式の順に評価してから古いフィールドを取り出し、置き換える位置を新しい値にして作る。
-                // 意味は写しで、一意な値をその場で書き換えるのは Perceus の reuse に任せる。残すフィールドは
-                // 具体化した型の Repr で受ける。`con` の引数は後の決定木がパターンの変数に渡すので、作る式の
-                // 引数と同じ Repr にそろえる (docs/spec/core-ir.md の「変換の規則」)
+                // 意味は写しで、一意な値をその場で書き換えるのはPerceusのreuseに任せる。残すフィールドは
+                // 具体化した型のReprで受ける。`con`の引数は後の決定木がパターンの変数に渡すので、作る式の
+                // 引数と同じReprにそろえる。分ける更新は、上書きする、参照を数えるフィールドを初めて読む式の前で
+                // 取り出し、そこから後の読みを`unpack`の変数にする。Perceusが古い値を借りたまま残さずに解けるため
+                // である (docs/spec/core-ir.mdの「変換の規則」)
                 let value = self.atom(*base);
-                let values: Vec<Atom> = fields.iter().map(|&(_, value)| self.atom(value)).collect();
                 let update = &self.ctx.types.updates[id];
                 let ctor = self.program.ctor(self.ctx.hir, self.ctx.store, update.ctor);
-                let reprs: Vec<(u32, Repr)> = (0..update.fields.len() as u32)
-                    .filter(|index| !update.written.contains(index))
-                    .map(|index| {
-                        let ty = update.fields[index as usize];
-                        (index, self.type_repr(ty))
-                    })
-                    .collect();
+                let split =
+                    self.update_split(*base, value, fields, &update.written, &update.fields);
                 let marks: Vec<Mark> = update
                     .fields
                     .iter()
                     .map(|&ty| mark(self.ctx.store, ty, self.ctx.hir))
                     .collect();
                 let written = update.written.clone();
-                let mut args: Vec<Atom> = self
-                    .unpack_fields(value, ctor, &reprs, &marks)
-                    .into_iter()
-                    .map(Atom::Var)
-                    .collect();
+                let mut values = Vec::with_capacity(fields.len());
+                let mut vars = None;
+                for (index, &(_, field)) in fields.iter().enumerate() {
+                    if let Some(split) = &split
+                        && split.first == index
+                    {
+                        let overrides = self.update_reprs(id, &split.read);
+                        let unpacked = self.unpack_fields(value, ctor, &overrides, &marks);
+                        self.splits.push((split.path.clone(), unpacked.clone()));
+                        vars = Some(unpacked);
+                    }
+                    values.push(self.atom(field));
+                }
+                let vars = match vars {
+                    Some(vars) => {
+                        self.splits.pop();
+                        vars
+                    }
+                    None => {
+                        let overrides = self.update_reprs(id, &[]);
+                        self.unpack_fields(value, ctor, &overrides, &marks)
+                    }
+                };
+                let mut args: Vec<Atom> = vars.into_iter().map(Atom::Var).collect();
                 for (&index, value) in written.iter().zip(values) {
                     args[index as usize] = value;
                 }

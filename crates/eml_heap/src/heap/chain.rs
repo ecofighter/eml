@@ -430,6 +430,41 @@ impl Core {
         }
     }
 
+    /// 解放の連鎖の根の子を、走査する語の終わりから手放し始める。根は作業リストに積まないので、作業リストは空である。
+    pub(crate) proof fn lemma_draining_root(&self, h: *mut Header, first: int, n: int)
+        requires
+            self.full(),
+            self.dom().contains(h@.addr),
+            h == self.block(h@.addr),
+            self.state(h@.addr) == BlockState::Dying,
+            self.edges_complete(h@.addr),
+            forall|b: usize|
+                #![trigger self.state(b)]
+                self.dom().contains(b) && b != h@.addr ==> self.state(b) != BlockState::Dying,
+            first == p_first(self.perm(h@.addr)),
+            n == p_count(self.perm(h@.addr)),
+        ensures
+            self.draining(h, first, n, Set::empty(), Seq::empty()),
+    {
+        reveal(Core::edges_wf);
+        let a = h@.addr;
+        assert forall|j: int|
+            #![trigger self.model@.edges.dom().contains((a, j))]
+            self.model@.edges.dom().contains((a, j)) implies first <= j < first + n && !Set::<
+            int,
+        >::empty().contains(j) by {
+            assert(self.edge_wf((a, j)));
+        }
+        assert forall|j: int|
+            #![trigger p_word(self.perm(a), j)]
+            first <= j < first + n && !Set::<int>::empty().contains(j) && p_word(
+                self.perm(a),
+                j,
+            ).is_ptr_spec() implies self.model@.edges.dom().contains((a, j)) by {
+            assert(self.scanned(a, j));
+        }
+    }
+
     /// 取り出した物体の子を、走査する語の終わりから手放し始める。
     pub(crate) proof fn lemma_draining_start(
         &self,

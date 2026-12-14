@@ -1,6 +1,7 @@
--- 文字列の関数 (docs/spec/stdlib.md)。位置は UTF-8 のバイトの位置である。extern は `byte_length`、`byte_at`、
--- `char_at`、`slice`、`push`、`find_from`、`decode` だけで、ほかは eml で書く。
+-- 文字列の関数 (docs/spec/stdlib.md)。位置はUTF-8のバイトの位置である。externは`byte_length`、`byte_at`、
+-- `char_at`、`slice`、`push`、`truncate`、`find_from`、`decode`だけで、ほかはemlで書く。
 import List
+import Byte
 import Char
 import Iter (Iter)
 import Yield (Yield(..))
@@ -12,6 +13,8 @@ pub extern char_at : Int -> String -> <Panic> Char
 pub extern slice : Int -> Int -> String -> <Panic> String
 -- `s` を消費する。一意ならその場で伸ばす
 pub extern push : Char -> String -> String
+-- 前の`n`バイトを返す。`s`を消費し、一意ならその場で長さだけを書き換える。`n`が範囲の外か文字の境界でなければ`Panic`である
+pub extern truncate : Int -> String -> <Panic> String
 -- 探す文字列、開始位置、対象。開始位置以降で最初に見つかった位置で、なければ -1 である
 extern find_from : String -> Int -> String -> <Panic> Int
 
@@ -106,14 +109,14 @@ pub trim_line_end : String -> <Panic> String
 trim_line_end line =
   let n = byte_length line
   if n == 0 || byte_at (n - 1) line != '\n'u8 then line
-  else if n >= 2 && byte_at (n - 2) line == '\r'u8 then slice 0 (n - 2) line
-  else slice 0 (n - 1) line
+  else if n >= 2 && byte_at (n - 2) line == '\r'u8 then truncate (n - 2) line
+  else truncate (n - 1) line
 
 -- `\r\n` で終わった行の `\r` を除く
 without_cr : String -> <Panic> String
 without_cr line =
   let n = byte_length line
-  if n > 0 && byte_at (n - 1) line == '\r'u8 then slice 0 (n - 1) line else line
+  if n > 0 && byte_at (n - 1) line == '\r'u8 then truncate (n - 1) line else line
 
 pub join : String -> List String -> String
 join sep xs =
@@ -154,7 +157,7 @@ to_int s =
     if i >= len then
       if negative then Some acc else if acc == min_int then None else Some (0 - acc)
     else
-      let d = Char.to_int (char_at i s) - 48
+      let d = Byte.to_int (byte_at i s) - 48
       if d < 0 || d > 9 then None
       else if acc < (min_int + d) / 10 then None
       else accumulate (i + 1) negative (acc * 10 - d)

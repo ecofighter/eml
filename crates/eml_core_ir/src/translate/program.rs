@@ -314,6 +314,20 @@ impl ProgramBuilder {
         self.structs.rc_target(repr)
     }
 
+    /// 更新を分けるかを決めるときの、参照を数えるRepr。`obj`か`tobj`で、構造体ならそうした葉を持つものである。印は
+    /// 見ない。上書きするフィールドは`Unr`なので、`unr`でない葉を問う`rc_target`は構造体のフィールドに当たらない
+    /// ためである (docs/spec/core-ir.mdの「変換の規則」)。
+    pub(super) fn counted(&self, repr: Repr) -> bool {
+        match repr {
+            Repr::Struct(id) => self
+                .structs
+                .leaves(id)
+                .iter()
+                .any(|&(leaf, _)| leaf.is_value_ref()),
+            _ => repr.is_value_ref(),
+        }
+    }
+
     /// data の型の配置。フィールドの Repr は、コンストラクタのスキームの、宣言したフィールドの型から決める。
     pub(super) fn data_layout(
         &mut self,

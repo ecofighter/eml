@@ -159,9 +159,9 @@ pub enum Utf8Source {
 pub enum IndexFault {
     /// 文字列のバイトの位置 (`byte_at`、`char_at`、`find_from`)。
     String { index: i64, len: i64 },
-    /// `slice` の範囲が文字列の外にある。
+    /// `slice`の範囲 (`String.truncate`では`0..n`) が文字列の外にある。
     Slice { start: i64, end: i64, len: i64 },
-    /// `slice` の範囲の端が文字の境界にない。
+    /// `slice`の範囲 (`String.truncate`では`0..n`) の端が文字の境界にない。
     Boundary { start: i64, end: i64 },
     /// `char_at` の位置が文字の境界にない。
     NotBoundary { index: i64 },

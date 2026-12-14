@@ -1013,6 +1013,9 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
                 vec![Arg::Int(start), Arg::Int(end), c(s)],
             );
         }
+        for n in (-1..=len + 1).chain([i64::MIN, i64::MAX]) {
+            push("Std.String.truncate", vec![Arg::Int(n), c(s)]);
+        }
         for needle in ["", "a", "b", "ab", "日", "😀", "\u{0}", "\\", "日本語"] {
             for from in [-1, 0, 1, len, len + 1] {
                 push(
@@ -1032,6 +1035,17 @@ pub fn inputs() -> Vec<(String, Vec<Arg>)> {
     push(
         "Std.String.push",
         vec![Arg::Int(0x63), Arg::Shared("ab".into())],
+    );
+    // 一意な文字列はその場で切り詰め、共有した文字列は写す。境目でない位置でも受け取った参照を手放す
+    for n in [0, 1, 2, 4, 5, 6, 7, 8] {
+        push(
+            "Std.String.truncate",
+            vec![Arg::Int(n), Arg::Unique("a日b\r\n".into())],
+        );
+    }
+    push(
+        "Std.String.truncate",
+        vec![Arg::Int(1), Arg::Shared("ab".into())],
     );
     // 一意な文字列と共有した文字列も、ほかの引数と同じく手放す
     push(

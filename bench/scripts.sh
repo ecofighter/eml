@@ -45,6 +45,17 @@ input() {
   echo "$path"
 }
 
+# 回数のテストの入力`bench/scripts/access-1000k.log`は`gen.py log 1000`の出力そのものでなければならず、基準はチェックインしたファイルである。`gen.py`を
+# 変えて出力が変わったときに、チェックインしたファイルが古いまま残らないよう、前の実行の写しを消してから作り直して比べる
+mkdir -p "$data"
+checked_in="$root/bench/scripts/access-1000k.log"
+rm -f "$data/access-1000k.log"
+regenerated="$(input log 1000)"
+if ! cmp -s "$checked_in" "$regenerated"; then
+  echo "bench/scripts.sh: ${checked_in}と${regenerated}が違う。基準はチェックインしたファイルである。gen.pyを直してこれを再び作れるようにするか、期待値の変更としてファイルを置き換える(LOG_LINES、LOG_BYTESと3つのスナップショットを一緒に変える)" >&2
+  exit 1
+fi
+
 median() {
   printf '%s\n' "$@" | sort -n | sed -n "$(( ($# + 1) / 2 ))p"
 }
@@ -279,8 +290,8 @@ header
 script_row '`wc`' log 43000 wc
 # 約 0.5% の行が一致する。末尾の空白で `/api/v1/items/70` などを除く
 script_row '`grep -n`' log 70000 grep -n "/api/v1/items/7 "
-script_row '`logstat`' log 6700 logstat
-script_row '`logstat --whole`' log 6700 logstat --whole
+script_row '`logstat`' log 26000 logstat
+script_row '`logstat --whole`' log 26000 logstat --whole
 script_row '`csv2jsonl`' csv 9400 csv2jsonl --columns id,name,score @IN @OUT
 https_row '`https-get`' 600
 echo

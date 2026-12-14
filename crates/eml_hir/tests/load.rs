@@ -450,10 +450,10 @@ f () = Fs.greet ()",
             "Std.FileOut",
             "Std.String",
             "Std.Bytes",
+            "Std.Byte",
             "Std.Char",
             "Std.Iter",
-            "Std.Yield",
-            "Std.Byte"
+            "Std.Yield"
         ]
     );
     assert_eq!(
@@ -468,10 +468,10 @@ f () = Fs.greet ()",
             "<std>/FileOut.em",
             "<std>/String.em",
             "<std>/Bytes.em",
+            "<std>/Byte.em",
             "<std>/Char.em",
             "<std>/Iter.em",
-            "<std>/Yield.em",
-            "<std>/Byte.em"
+            "<std>/Yield.em"
         ]
     );
     assert_eq!(
@@ -585,10 +585,10 @@ fn an_import_prefers_the_user_module_of_the_same_name() {
             "Std.String",
             "Std.Bytes",
             "Std.List",
+            "Std.Byte",
             "Std.Char",
             "Std.Iter",
-            "Std.Yield",
-            "Std.Byte"
+            "Std.Yield"
         ]
     );
     assert_eq!(lowered.qualified_in("Main", "Fs", "greet"), Some("Fs"));
@@ -662,10 +662,10 @@ fn a_qualifier_means_what_each_module_imports() {
             "Std.String",
             "Std.Bytes",
             "Std.List",
+            "Std.Byte",
             "Std.Char",
             "Std.Iter",
-            "Std.Yield",
-            "Std.Byte"
+            "Std.Yield"
         ]
     );
     assert_eq!(lowered.qualified_in("Main", "Fs", "greet"), Some("Fs"));
@@ -693,10 +693,10 @@ fn an_import_falls_back_to_the_std_module_when_the_file_is_missing() {
             "Std.String",
             "Std.Bytes",
             "Std.List",
+            "Std.Byte",
             "Std.Char",
             "Std.Iter",
-            "Std.Yield",
-            "Std.Byte"
+            "Std.Yield"
         ]
     );
     assert_eq!(targets(&loaded, 1), [Some(2), Some(2)]);
@@ -860,10 +860,10 @@ fn a_std_module_reaches_another_only_through_an_import() {
             "Std.String",
             "Std.Bytes",
             "Std.List",
+            "Std.Byte",
             "Std.Char",
             "Std.Iter",
-            "Std.Yield",
-            "Std.Byte"
+            "Std.Yield"
         ]
     );
     assert_eq!(targets(&lowered.loaded, 2), [Some(3), Some(4), Some(5)]);
@@ -972,10 +972,10 @@ fn a_std_directory_in_the_user_root_is_never_read() {
             "Std.String",
             "Std.Bytes",
             "Std.List",
+            "Std.Byte",
             "Std.Char",
             "Std.Iter",
-            "Std.Yield",
-            "Std.Byte"
+            "Std.Yield"
         ]
     );
     assert_eq!(loaded.files.text(loaded.prelude), eml_hir::PRELUDE_SOURCE);
