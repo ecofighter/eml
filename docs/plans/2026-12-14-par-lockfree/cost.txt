@@ -1,0 +1,18 @@
+G-0P cost table (scratch worktree of 7fbfaf74 + proto2.rs, world2.rs, claims2.rs, after the CP-1 rulings; i7-13700K, WSL2)
+
+Command 1: cargo verus focus -p eml_steps -- --verify-module proto2 --verify-module world2 --verify-module claims2
+  verification results:: 262 verified, 0 errors (partial verification with `--verify-*`)
+  real 1m27.132s
+
+Command 2: cargo verus verify -p eml_steps -- --time-expanded --output-json > cost.json
+  exit 0; JSON verification-results: verified 771, errors 0 (whole crate: 509 of the base + 262 of the three new modules)
+  real 1m39.284s (cargo "Finished ... in 1m 39s")
+
+python3 nix/verus-cost.py cost.json  (exit 0)
+the five costliest functions (limit 15,000,000):
+    10,839,945  eml_steps::proto2::proto2::State::park_refuse_inductive
+    10,231,923  eml_steps::proto2::proto2::State::foreign_inductive
+     9,714,825  eml_steps::proto2::proto2::State::probe_inductive
+     9,583,218  eml_steps::proto2::proto2::State::scan_take_inductive
+     7,320,551  eml_steps::proto2::proto2::State::pass_on_inductive
+All five at or below 12,000,000 (T-0's top before CP-1 was 7,982,585, proto2::State::probe_inductive).

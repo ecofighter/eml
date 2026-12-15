@@ -1,0 +1,142 @@
+--- a/crates/eml_steps/src/claims.rs
++++ b/crates/eml_steps/src/claims.rs
+@@ -64,7 +64,8 @@
+ ///    ずにそうである (`calm1`)。
+ /// 2. `WakeZero`を負う者はいない (`owing1`もt1のこの事実である)。出す呼び出しの中で起こしを運ぶ者も、受け渡しを決めて
+ ///    まだ行っていない者も、`Carry`を持つ者もいない。
+-/// 3. ループを出たworkerのものも含めて、どの一覧も空である。
++/// 3. ループを出たworkerのものも含めて、どの一覧も空である。ループを出ていないworkerのdeckの語も空である (`deck1`は
++///    t1のdeckの語である)。ループを出たworkerのdeckは述べない。
+ /// 4. ループを出ていないworkerの受け箱は空である。worker 0の受け箱は、`Own`が自分の欄を読んだとき (`own_slot`) にも
+ ///    空だった (`inbox0`)。
+ /// 5. joinで待つworkerはいない。
+@@ -83,6 +84,9 @@
+         forall|k: nat|
+             k < s.n ==> !proto::owes(#[trigger] s.hands1[k]) && !proto::carrying(s.hands1[k]),
+         forall|j: nat| j < s.n ==> (#[trigger] s.slots1[j]).open == 0,
++        forall|k: nat|
++            k < s.n && !(s.hands1[k] is Left) ==> (#[trigger] s.deck1[k]).top == 0
++                && s.deck1[k].bottom == 0,
+         forall|k: nat| k < s.n && !(s.hands1[k] is Left) ==> (#[trigger] s.slots1[k]).inbox == 0,
+         !s.inbox0,
+         forall|k: nat| k < s.n ==> !(#[trigger] s.slots1[k]).joining,
+@@ -90,10 +94,11 @@
+ }
+ 
+ /// 載った仕事は取り残されない。ループを出たworkerも去るところのworkerもいない間 (worker 0はいつも取る側なので、runに
+-/// 取る側はいる)、どれかの欄の開いた一覧に仕事があれば、眠った形にない取る側のworkerがいるか、起こしを運ぶworkerが
+-/// いる (出す呼び出しの中で積んだ後でまだ`waiting`を読んでいないか、受け渡しを決めてまだ行っていないか、`Wake`の
+-/// 相手を持つ)。取る側の自分の一覧は、`Park`が仕事のある一覧で眠らせないことが守る。メインのworkerは自分の一覧を
+-/// 見ずに眠るので、その一覧を守るのは出すことの`waiting`の読みである。取る側がどれも眠った形にあるなら、運ばれる起こしは
++/// 取る側はいる)、どれかの欄の開いた一覧にセルの仕事があるか、deckにforkが載っていれば、眠った形にない取る側の
++/// workerがいるか、起こしを運ぶworkerがいる (出す呼び出しの中で積んだ後でまだ`waiting`を読んでいないか、受け渡しを
++/// 決めてまだ行っていないか、`Wake`の相手を持つ)。取る側の自分の一覧は、`Park`が仕事のある一覧で眠らせないことが
++/// 守り、deckはどのworkerもforkを持ったまま眠らないことが守る。メインのworkerは自分の一覧を見ずに眠るので、その一覧を
++/// 守るのは出すことの`waiting`の読みである。取る側がどれも眠った形にあるなら、運ばれる起こしは
+ /// その仕事のためのものである: 一覧はメインのworkerのもので、メインのworker自身が起こしを運び、`Carry`の相手は取る側で
+ /// ある。ループを出たworkerがいるときは何も述べない。
+ pub proof fn no_listed_job_is_stranded(s: State, j: nat)
+@@ -101,7 +106,7 @@
+         s.invariant(),
+         forall|k: nat| k < s.n ==> !(#[trigger] s.hands[k] is Left) && !(s.hands[k] is Leaving),
+         j < s.n,
+-        s.slots[j].open > 0,
++        s.slots[j].open > 0 || s.deck[j].top < s.deck[j].bottom,
+     ensures
+         (exists|k: nat| k < s.n && proto::taker(s.mw, k) && !(#[trigger] s.slots[k]).sleeping) || (
+         exists|k: nat| k < s.n && proto::carrying(#[trigger] s.hands[k])),
+@@ -123,6 +128,46 @@
+     }
+ }
+ 
++/// 休むworkerはforkを持たない。眠った形にあるか、`Roam`から空きの手順に入った位置にあるか、判定の位置にある
++/// workerは、まだ取り戻していないforkも負うforkもなく、そのdeckの語は空である。判定の時点t1のdeckは
++/// `the_verdict_ends_only_when_quiet`の3行目が述べる。ループを出たworkerのdeckは述べない。
++pub proof fn a_resting_worker_has_no_fork(s: State, k: nat)
++    requires
++        s.invariant(),
++        k < s.n,
++        s.slots[k].sleeping || proto::roaming(s.hands[k]) || s.hands[k] is Verdict,
++    ensures
++        s.fork[k].depth == 0 && !s.fork[k].owing && s.deck[k].top == 0 && s.deck[k].bottom == 0,
++{
++    assert(proto::deck_agrees(s.deck[k], s.fork[k]));
++}
++
++/// forkを持たず何も負わないworkerには、盗まれたforkもない。deckの語は空で、ほかのworkerが持つその仕事はなく
++/// (`lent`は空)、受け箱にその`Joined`もない。受け箱を空けること (`drain`) はこの前提を求めるので、受け箱から
++/// `Joined`は取り出されない。
++pub proof fn a_worker_without_a_fork_has_no_loan(s: State, k: nat)
++    requires
++        s.invariant(),
++        k < s.n,
++        s.fork[k].depth == 0 && !s.fork[k].owing,
++    ensures
++        s.deck[k].top == 0 && s.deck[k].bottom == 0,
++        s.slots[k].lent.len() == 0,
++        forall|i: int|
++            0 <= i < s.slots[k].joined.len() ==> !(#[trigger] s.slots[k].joined[i] is Some),
++{
++    assert(proto::deck_agrees(s.deck[k], s.fork[k]));
++    let q = s.slots[k].joined;
++    assert(proto::levels(s.slots[k].spare, s.slots[k].lent, q, s.deck[k].top));
++    assert(s.slots[k].lent.dom() =~= Set::empty());
++    assert forall|i: int| 0 <= i < q.len() implies !(#[trigger] q[i] is Some) by {
++        if q[i] is Some {
++            assert(q.contains(q[i]));
++            assert(q.contains(Some(q[i]->Some_0)));
++        }
++    }
++}
++
+ /// すべての欄が終われば (`swept == n`)、眠った形のworkerもjoinで待つworkerもなく、動けないworker (`world::blocked`)
+ /// もいない。誰が欄を終えたかにも、そのworkerの位置にもよらない。
+ pub proof fn the_end_blocks_nobody(s: State)
+@@ -155,8 +200,8 @@
+ 
+ /// worker 0が時計を持つ間 (`hold`から`free`まで)、runは仮想の時計で動き、ループを出ていないほかのworkerはみな休んで
+ /// いる。休むとは位置のことで、`Park`の最初の手順の後から時計の門を通るまで (`Park`の中、または次の効果が`WakeZero`、
+-/// `Sleep`か`Gate`) である。位置を持たない遷移 (受け箱を空けること、自分の一覧から取ること、join、`holds`) を休むworkerが
+-/// 行わないことは、機械でなくST-2に拠る。
++/// `Sleep`か`Gate`) である。位置を持たない遷移 (受け箱を空けること、自分の一覧から取ること、deckを伸ばすこと、join、
++/// `holds`) を休むworkerが行わないことは、機械でなくST-2に拠る。
+ pub proof fn the_clock_is_held_at_rest(s: State)
+     requires
+         s.invariant(),
+@@ -329,15 +374,17 @@
+         Step::wake_awake(_) => {},
+         Step::send_sleeping(_) => {},
+         Step::send_awake(_) => {},
+-        Step::send_joined_sleeping(_, _, _) => {},
+-        Step::send_joined_awake(_, _, _) => {},
++        Step::send_joined(_, _, _) => {},
+         Step::drain(_) => {},
+-        Step::join_begin(_, _) => {},
++        Step::join_begin(_) => {},
+         Step::join_stop(_) => {},
+-        Step::join_take(_, _, _) => {},
+-        Step::push(_, _) => {},
++        Step::join_take(_, _) => {},
++        Step::push(_) => {},
++        Step::offer(_) => {},
++        Step::pop(_) => {},
++        Step::grow(_, _) => {},
+         Step::probe(_) => {},
+-        Step::take(_, _) => {},
++        Step::take(_) => {},
+         Step::inc_sleepers(_) => {},
+         Step::dec_sleepers(_) => {},
+         Step::inc_searching(_) => {},
+@@ -348,10 +395,10 @@
+         Step::carry_wake_sleeping(_, _) => {},
+         Step::carry_wake_awake(_, _) => {},
+         Step::scan_take(_, _) => {},
+-        Step::scan_take_join(_, _, _) => {},
++        Step::scan_take_join(_, _) => {},
+         Step::scan_miss(_, _) => {},
+         Step::foreign(_, _) => {},
+-        Step::foreign_join(_, _, _) => {},
++        Step::foreign_join(_, _) => {},
+         Step::roam(_) => {},
+         Step::unroam(_) => {},
+         Step::scan_end(_) => {},
