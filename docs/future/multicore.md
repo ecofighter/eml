@@ -109,7 +109,7 @@ workerのループは、1回ごとに次の順に見る。
 ### `par` の子
 
 - `par`のforkとjoinは実行系が行い、印付けと移し戻しは`eml_heap`の`share`と`transfer_back`を呼ぶ。forkは右の子に印を付け、仕事として、lockを取らずに自分のworkerのdeckに載せ、左の子を親のフレームで動かす。空いたworkerは、ほかのworkerのdeckのいちばん古い段のforkを、そのworkerのslotのlockの下で1回の比較交換で取る ([スケジューラ](../spec/scheduler.md)の「`par`のforkとjoin」)
-- joinのときに仕事がまだdeckにあれば、親はlockを取らずにそれを取り戻して自分のフレームで動かす。ほかのworkerが取っていれば、joinは取ったworkerが値を送るまで自分のworkerを止めて待ち、その間ほかの仕事を動かさない。待ちが輪になることはない。取られた子は`IO`も`Async`も持たないのでタスクを待たず、子の中のforkは子の中でjoinする。joinでの手伝いは後の項目である ([ロードマップ](roadmap.md)の「マルチコア対応」)
+- joinのときに仕事がまだdeckにあれば、親はlockを取らずにそれを取り戻して自分のフレームで動かす。ほかのworkerが取っていれば、joinは、限った間回ってから、取ったworkerが値を送るまで自分のworkerを止めて待ち、その間ほかの仕事を動かさない。待ちが輪になることはない。取られた子は`IO`も`Async`も持たないのでタスクを待たず、子の中のforkは子の中でjoinする。joinでの手伝いは後の項目である ([ロードマップ](roadmap.md)の「マルチコア対応」)
 - `Async`のタスクは、`start`のときにworker 1..N-1を順に回して置き、`Place`の知らせで運ぶ (下の「`Async`のタスク」)
 - `compute`の仕事はjoinするフレームを持たないforkの子で、workerが取るまで開いた仕事の一覧にあり、終わりで仕事のセルを終える ([スケジューラ](../spec/scheduler.md)の「`compute`の仕事」)
 - メインのworkerは、ほかのworkerの仕事を取らない。自分のjoinでは、ほかのworkerと同じく自分の仕事を動かすか待つ

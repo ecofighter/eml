@@ -801,11 +801,13 @@ fn cells_is_entered_only_through_rank() {
     assert!(calls > 0);
 }
 
-/// 一覧の`listed`をlockなしで読むのは判定の`Lists`の効果だけで、それは`running`を読んだ後である。ほかの読み書きは欄の
-/// lockの下で行う (docs/spec/scheduler.mdの「判定」)。`listed`はカーネルの状態にあり、シェルはそれを名指さず、
-/// lockなしの読み (カーネルの`lists`) を呼ぶのは`Run::any_listed`だけである。
+/// 一覧の`listed`をlockなしで読むのは、判定の`Lists`の効果と、居残る探す側の`Board::shows_work`だけである。判定の読
+/// みは`running`を読んだ後で、探す側の読みは何も決めない。ほかの読み書きは欄のlockの下で行う (docs/spec/scheduler.md
+/// の「判定」、「眠りと起こし」)。`listed`はカーネルの状態にあり、シェルはそれを名指さない。lockなしの読みのうち、
+/// カーネルの`lists`を呼ぶのは`Run::any_listed`だけ、`shows_work`を呼ぶのは`Run::work_shown`だけで、`work_shown`を
+/// 呼ぶのは空きの手順の`IncSearching`の腕だけである。
 #[test]
-fn listed_is_read_only_by_the_verdict_and_under_its_lock() {
+fn listed_is_read_without_a_lock_only_by_the_verdict_and_the_peek() {
     let files = new_files();
     let named: Vec<String> = files_with(&files, ".listed", false);
     assert!(named.is_empty(), "listed is reached in {named:?}");
@@ -839,6 +841,90 @@ fn listed_is_read_only_by_the_verdict_and_under_its_lock() {
             "listed is read in {arm} ({RUNTIME})"
         );
     }
+    assert_eq!(files_with(&files, ".shows_work(", false), ["run.rs"]);
+    let peeks = count(&run, ".shows_work(", false);
+    assert!(peeks > 0);
+    assert_eq!(
+        count(body_of(&run, "work_shown"), ".shows_work(", false),
+        peeks,
+        "a deck or a list is peeked outside work_shown ({RUNTIME})"
+    );
+    let callers: Vec<String> = files_with(&files, "work_shown(", false)
+        .into_iter()
+        .filter(|path| path != "run.rs")
+        .collect();
+    assert_eq!(callers, ["idle.rs"]);
+    let arms: Vec<&str> = idle
+        .match_indices("work_shown(")
+        .map(|(at, _)| {
+            let arm = idle[..at].rfind("Effect::").expect("an arm of an effect");
+            &idle[arm..at]
+        })
+        .collect();
+    assert!(!arms.is_empty());
+    for arm in arms {
+        assert!(
+            arm.starts_with("Effect::IncSearching=>"),
+            "work is peeked in {arm} ({RUNTIME})"
+        );
+    }
+}
+
+/// 空きの手順の入口`Search`を決める`Pass.took`は、ループ自身のものである。書くのは`perform`だけで、項を動かす直前に
+/// その項が取った仕事か (通し番号を持つか) を書き、読むのは`Step::Idle`の腕だけで、読んだら下ろす
+/// (docs/spec/scheduler.mdの「眠りと起こし」)。
+#[test]
+fn the_search_entry_comes_only_from_the_item_just_run() {
+    let files = new_files();
+    assert_eq!(files_with(&files, ".took", false), ["drive.rs"]);
+    let drive = code_of(&files, "drive.rs");
+    assert_eq!(count(&drive, ".took", false), 2);
+    let perform = body_of(&drive, "perform");
+    assert_eq!(count(perform, "pass.took=serial.is_some();", false), 1);
+    assert_eq!(count(perform, "std::mem::take(&mut pass.took)", false), 1);
+    let idle = code_of(&files, "idle.rs");
+    assert_eq!(count(&idle, "IdleAt::Search", false), 1);
+}
+
+/// workerが居残るのは2か所だけで、どちらも地点`Linger`の直後である。`wait_join`は最初の区間の後、条件変数の待ちの前
+/// に自分の止める語を待ち、空きの手順は入口`Search`の`IncSearching`の後、最初の走査の前に取れる仕事を待つ
+/// (docs/spec/scheduler.mdの「`par`のforkとjoin」、「眠りと起こし」)。
+#[test]
+fn a_worker_lingers_only_after_the_point_linger() {
+    let files = new_files();
+    let mut lingers = files_with(&files, "linger", true);
+    lingers.sort();
+    assert_eq!(lingers, ["idle.rs", "run.rs"]);
+    let joins: Vec<&str> = files
+        .iter()
+        .filter(|source| count(&outside_tests(&source.code), ".linger_join(", false) > 0)
+        .map(|source| source.path.as_str())
+        .collect();
+    assert_eq!(joins, ["fork.rs"]);
+    let fork = code_of(&files, "fork.rs");
+    let wait = body_of(&fork, "wait_join");
+    let order: Vec<Option<usize>> = [
+        "run.join_try(k,serial,core.signs())",
+        "core.at(Point::Shell(ShellPoint::Linger));run.linger_join(k);run.join_wait(k,serial,core.signs())",
+    ]
+    .iter()
+    .map(|pattern| wait.find(pattern))
+    .collect();
+    assert!(
+        matches!(order[..], [Some(a), Some(b)] if a < b),
+        "wait_join lingers out of its order ({RUNTIME})"
+    );
+    let idle = code_of(&files, "idle.rs");
+    assert_eq!(count(&idle, "linger(", true), 1);
+    assert_eq!(
+        count(
+            &idle,
+            "IdleEffect::IncSearching=>{let next=kernel!(run.raise_searching(k));if std::mem::take(&mut lingers){core.at(Point::Shell(ShellPoint::Linger));linger(||run.work_shown(k));}next}",
+            false
+        ),
+        1,
+        "the search lingers out of its order ({RUNTIME})"
+    );
 }
 
 /// `code`の`.share(`の呼び出しごとに、それを含む関数の名前と、同じ本体でその前に`.reclaim_if_due(`を呼ぶか。

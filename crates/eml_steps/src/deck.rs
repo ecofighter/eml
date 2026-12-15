@@ -209,6 +209,32 @@ impl<J> Board<J> {
         w != 0
     }
 
+    /// worker `j`のdeckか開いた一覧に、ほかのworkerが取れる仕事があるか: deckに誰も取っていない段がある
+    /// (`top < bottom`) か、開いた一覧の長さ`listed`が0でない。lockもkitも使わない最大2回の読みで、遷移を行わず、
+    /// 何も決めない。
+    pub fn shows_work(&self, j: usize) -> bool {
+        proof {
+            use_type_invariant(self);
+        }
+        if j >= self.seats.len() {
+            return false;
+        }
+        let w =
+            atomic_with_ghost!(
+            &self.seats[j].deck.word => load();
+            ghost g => {}
+        );
+        if (w >> 32) < (w & 0xffff_ffff) {
+            return true;
+        }
+        let l =
+            atomic_with_ghost!(
+            &self.seats[j].listed => load();
+            ghost g => {}
+        );
+        l != 0
+    }
+
     /// forkの`fetch_add`: 段`d`のセルに仕事を書いた後、その許しを語に入れて`bottom`を1つ上げる。位置は`Work`から
     /// `Pushed`に移る (機械の`offer`)。
     #[inline(always)]

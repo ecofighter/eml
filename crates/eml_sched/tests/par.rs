@@ -10,6 +10,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread;
+use std::time::Duration;
 
 use eml_heap::layout::data_first;
 use eml_heap::{Checked, Control, Ctx, Limits, Stop, Word};
@@ -32,6 +33,9 @@ use crate::support::{
     Hook, Latch, control, finish, many, one, open_root, run, run_config, separate, spawn, spawn_on,
     spawn_placed, started,
 };
+
+/// 起こしの来ない待ちを落ちるテストにする上限。
+const WATCH: Duration = Duration::from_secs(20);
 
 /// 即値に収まらない箱の整数。そのため値は、それを作ったヒープのオブジェクトである。
 const BIG: i64 = i64::MAX;
@@ -911,15 +915,140 @@ fn a_join_wait_takes_only_its_own_serial() {
     let outcome = run(&scripts, &control(3));
     assert_eq!(outcome.stop, None);
     assert_eq!(*seen.lock().unwrap(), [(2, Got::Taken), (1, Got::Taken)]);
-    assert_eq!(outcome.counts.join_waits, 2);
+    assert_eq!(outcome.counts.join_waits, 1);
     assert_eq!(
         hook.shell(0),
         [
             ShellPoint::JoinWait,
+            ShellPoint::Linger,
             ShellPoint::JoinWait,
             ShellPoint::Leave
         ]
     );
+}
+
+/// 取った仕事を終えたworkerは探す側として入り、居残る間は`searching`に数えられるので、その間のforkは起こしを渡さない。
+/// worker 1だけが眠り、worker 2が空きの手順の最初の地点で止まる間に、worker 0が1つ目の子をforkする。その起こしで
+/// worker 1が起きて子を取る。起こしで起きたworker 1は居残らない。worker 2はその後で眠る。子を終えたworker 1は入口
+/// `Search`から入り、居残りの地点で止まる。その間にworker 0が2つ目の子をforkすると、眠ったworker 2がいても起こしを
+/// 渡さない。居残りを終えたworker 1の走査がその子を取る (docs/spec/scheduler.mdの「眠りと起こし」)。
+#[test]
+fn a_lingering_searcher_keeps_a_fork_off_the_wake_path() {
+    let (one_asleep, took_a, two_asleep) = (Latch::default(), Latch::default(), Latch::default());
+    let (lingering, pushed, took_b) = (Latch::default(), Latch::default(), Latch::default());
+    let two_held = Latch::default();
+    let (slept, two_slept, lingered) = (
+        AtomicBool::new(false),
+        AtomicBool::new(false),
+        AtomicBool::new(false),
+    );
+    let (held_two, works) = (AtomicBool::new(false), AtomicU32::new(0));
+    let hook = Hook::opening(
+        vec![
+            (1, vec![&one_asleep, &took_a, &lingering, &took_b]),
+            (2, vec![&two_held, &two_asleep]),
+            (0, vec![&pushed]),
+        ],
+        |k, point| match (k, point) {
+            (1, Point::Kernel(Label::Idle(Idle::Sleep))) if !slept.swap(true, Ordering::SeqCst) => {
+                one_asleep.open()
+            }
+            (2, Point::Kernel(Label::Idle(Idle::IncSleepers)))
+                if !held_two.swap(true, Ordering::SeqCst) =>
+            {
+                two_held.open();
+                took_a.wait()
+            }
+            (2, Point::Kernel(Label::Idle(Idle::Sleep)))
+                if !two_slept.swap(true, Ordering::SeqCst) =>
+            {
+                two_asleep.open()
+            }
+            (1, Point::Kernel(Label::Idle(Idle::Work))) => {
+                match works.fetch_add(1, Ordering::SeqCst) {
+                    0 => took_a.open(),
+                    1 => took_b.open(),
+                    _ => {}
+                }
+            }
+            (1, Point::Shell(ShellPoint::Linger)) if !lingered.swap(true, Ordering::SeqCst) => {
+                lingering.open();
+                pushed.wait();
+            }
+            _ => {}
+        },
+    );
+    let ran = Mutex::new(Vec::new());
+    let enter = |core: &mut WorkerCore<Hook>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                one_asleep.wait();
+                // worker 2のループの`Foreign`は空きの手順より前に来る。worker 2が空きの手順の最初の地点で止まるまで
+                // 待たないと、worker 2が1つ目の子を取りうる
+                two_held.wait();
+                let a = fork_at(core, ctx, 1);
+                took_a.wait();
+                let (value, got) = join_of(core, ctx, a, 1);
+                assert_eq!((number(ctx, value), got), (1, Got::Taken));
+                assert!(
+                    lingering.wait_for(WATCH),
+                    "worker 1 did not linger within {WATCH:?}"
+                );
+                let b = fork_at(core, ctx, 2);
+                pushed.open();
+                took_b.wait();
+                let (value, got) = join_of(core, ctx, b, 2);
+                assert_eq!((number(ctx, value), got), (2, Got::Taken));
+            }
+            Item::Job(job) => {
+                ran.lock().unwrap().push((job.site, core.index()));
+                if job.site == 1 {
+                    two_asleep.wait();
+                }
+                take(core, ctx, job.g.into_word(), job.id, job.site as i64);
+            }
+            Item::Entry(_) | Item::Root(Root::Result) => {}
+        }
+        Ok(())
+    };
+    let scripts = many(3, hook.clone(), &enter);
+    let outcome = run(&scripts, &control(3));
+    assert_eq!(outcome.stop, None);
+    assert_eq!(*ran.lock().unwrap(), [(1, 1), (2, 1)]);
+    // 1つ目の`Push`は眠ったworker 1に起こしを渡し、居残る探す側のいる2つ目の`Push`は渡さない
+    let owner = hook.labels(0);
+    let pushes: Vec<usize> = (0..owner.len())
+        .filter(|&at| owner[at] == Label::Idle(Idle::Push))
+        .collect();
+    assert_eq!(pushes.len(), 2);
+    assert_eq!(owner[pushes[0] + 1], Label::Idle(Idle::PassOn));
+    assert_eq!(owner[pushes[1] + 1], Label::Idle(Idle::Work));
+    // worker 1は、起こしで起きた後には居残らず、取った仕事の後の入口では`IncSearching`の直後に居残る
+    let taker = hook.points(1);
+    let at = |from: usize, point: Point| {
+        from + taker[from..]
+            .iter()
+            .position(|&p| p == point)
+            .unwrap_or_else(|| panic!("no {point:?} after {from}"))
+    };
+    let delist = at(0, Point::Kernel(Label::Idle(Idle::Delist)));
+    let first_work = at(delist, Point::Kernel(Label::Idle(Idle::Work)));
+    assert!(!taker[delist..first_work].contains(&Point::Shell(ShellPoint::Linger)));
+    let linger = at(first_work, Point::Shell(ShellPoint::Linger));
+    let idle_after: Vec<Point> = taker[first_work + 1..=linger]
+        .iter()
+        .copied()
+        .filter(|p| matches!(p, Point::Kernel(Label::Idle(_)) | Point::Shell(_)))
+        .collect();
+    assert_eq!(
+        idle_after,
+        [
+            Point::Kernel(Label::Idle(Idle::IncSearching)),
+            Point::Shell(ShellPoint::Linger)
+        ]
+    );
+    assert_eq!(taker[linger + 1], Point::Kernel(Label::Idle(Idle::Scan)));
+    assert_eq!(outcome.counts.claims, 2);
 }
 
 /// 取られた子の`Joined`が受け箱に届いた後に、それを取らずに戻る項は、内部の誤りである。`Joined`を待つ間、forkは片付い

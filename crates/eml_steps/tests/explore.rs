@@ -279,6 +279,8 @@ struct W {
     own: bool,
     item: Option<Item>,
     taken: Option<u8>,
+    /// 最後の項はほかのworkerから取った仕事だった。次の`Idle`の手順は入口`Search`から入る (シェルの`Pass.took`の写し)。
+    took: bool,
     pushing: Option<u8>,
     target: Option<u32>,
     /// `other`: 次の`Delist`が読む事実。シェルと同じく、`Park`か眠りの出口で読み、`Delist`で使い切る。メインのworkerの
@@ -403,6 +405,7 @@ impl State {
             own: false,
             item: None,
             taken: None,
+            took: false,
             pushing: None,
             target: None,
             other: false,
@@ -485,6 +488,7 @@ impl State {
                     own,
                     item,
                     taken,
+                    took,
                     pushing,
                     target,
                     other,
@@ -496,7 +500,7 @@ impl State {
                 deck.hash(&mut h);
                 (sleeping, woken, places, joined, ready, pass).hash(&mut h);
                 (detached, foreign, looked, own).hash(&mut h);
-                (item, taken, pushing, target, other, empty, ring).hash(&mut h);
+                (item, taken, took, pushing, target, other, empty, ring).hash(&mut h);
             }
             let mut i = 0;
             while let Some(k) = set.nth(i) {
@@ -997,7 +1001,7 @@ impl Explorer<'_> {
                 }
                 let mut t = s.clone();
                 match visit(&mut t, slot, seen) {
-                    Visit::Took(j) => self.start_item(&mut t, k, Body::Job(j)),
+                    Visit::Took(j) => self.start_item(&mut t, k, Body::Job(j), true),
                     Visit::Read(seen) => {
                         self.report.raced += usize::from(seen.is_none());
                         t.w[k].ctl = Ctl::Foreign { start, done, seen }
@@ -1115,7 +1119,8 @@ impl Explorer<'_> {
         Ok(())
     }
 
-    fn start_item(&self, t: &mut State, k: usize, task: Body) {
+    fn start_item(&self, t: &mut State, k: usize, task: Body, took: bool) {
+        t.w[k].took = took;
         t.w[k].item = Some(Item {
             task,
             joins: [0; LEVELS],
@@ -1173,17 +1178,20 @@ impl Explorer<'_> {
                 w.foreign = false;
                 w.looked = false;
             }
-            Step::Root(Root::Main) => self.start_item(&mut t, k, Body::Main),
-            Step::Root(Root::Result) => t.root = RootState::Done,
+            Step::Root(Root::Main) => self.start_item(&mut t, k, Body::Main, false),
+            Step::Root(Root::Result) => {
+                t.root = RootState::Done;
+                t.w[k].took = false;
+            }
             Step::Ready => {
                 t.w[k].pass -= 1;
                 t.w[k].ready -= 1;
-                self.start_item(&mut t, k, Body::Task);
+                self.start_item(&mut t, k, Body::Task, false);
             }
             Step::Detached => {
                 t.w[k].detached = true;
                 match t.w[k].open.take_detached() {
-                    Some(j) => self.start_item(&mut t, k, Body::Job(j)),
+                    Some(j) => self.start_item(&mut t, k, Body::Job(j), false),
                     None => t.w[k].own = false,
                 }
             }
@@ -1223,8 +1231,13 @@ impl Explorer<'_> {
                 }
             }
             Step::Idle => {
+                let at = if std::mem::take(&mut t.w[k].took) {
+                    idle::At::Search
+                } else {
+                    idle::At::Idle
+                };
                 let pc = idle::Pc {
-                    at: idle::At::Idle,
+                    at,
                     worker_0: k == 0,
                     virtual_clock: self.b.virtual_clock,
                 };
@@ -1455,7 +1468,7 @@ impl Explorer<'_> {
             idle::Effect::Gate => {}
             idle::Effect::Work => {
                 t.w[k].ctl = if let Some(j) = t.w[k].taken.take() {
-                    self.start_item(&mut t, k, Body::Job(j));
+                    self.start_item(&mut t, k, Body::Job(j), true);
                     Ctl::Item
                 } else if t.w[k].item.is_some() {
                     Ctl::Item
@@ -1935,7 +1948,7 @@ fn two_workers_two_publishes() {
         };
         explore(b, idle::step, verdict::step).unwrap()
     });
-    assert_eq!(reports.each_ref().map(|r| r.states), [48_168, 48_773]);
+    assert_eq!(reports.each_ref().map(|r| r.states), [51_177, 51_885]);
     // 盗む側の読みと比較と交換の間に持ち主が進み、`Raced`になる実行がある
     assert!(reports.iter().all(|r| r.raced > 0), "{reports:?}");
 }
@@ -1969,7 +1982,7 @@ fn a_stopped_worker_with_a_listed_job() {
         stop: true,
         ..bound(2, false, 2, NONE)
     };
-    assert_eq!(both_clocks(b), [56_244, 56_673]);
+    assert_eq!(both_clocks(b), [59_333, 59_865]);
 }
 
 #[test]
@@ -2000,7 +2013,7 @@ fn the_labels_are_the_kernel_alphabet() {
     let missing: Vec<&Label> = Label::ALL.iter().filter(|l| !labels.contains(l)).collect();
     assert_eq!(missing, Vec::<&Label>::new());
     assert_eq!(labels.len(), Label::ALL.len());
-    assert_eq!(counts, [5_794, 5_910, 1_000, 8_609]);
+    assert_eq!(counts, [6_164, 6_299, 1_000, 8_690]);
 }
 
 /// `Push`の読みにいつも`probe = false`と答えるシェル。publishしても起こしを渡さない。
@@ -2023,7 +2036,7 @@ fn a_dropped_probe_is_found() {
     // ほかの出す側はどれも眠る前に自分の仕事を取り戻すので、`Push`の読みに頼るのはメインのworkerのpublishだけである。
     let b = bound(1, true, 1, NONE);
     let shipped = explore(b, idle::step, verdict::step).unwrap();
-    assert_eq!(shipped.states, 7_375);
+    assert_eq!(shipped.states, 7_456);
     let found = explore(b, without_probe, verdict::step).unwrap_err();
     assert!(found.contains("(1)"), "{found}");
 }
@@ -2068,7 +2081,7 @@ fn a_verdict_that_never_waits_is_found() {
         ..bound(1, true, 1, TIMER)
     };
     let shipped = explore(b, idle::step, verdict::step).unwrap();
-    assert_eq!(shipped.states, 22_954);
+    assert_eq!(shipped.states, 23_669);
     let found = explore(b, idle::step, never_waits).unwrap_err();
     assert!(found.contains("(6)"), "{found}");
 }
@@ -2125,7 +2138,7 @@ fn stopping(b: Bound) -> Bound {
 fn exhaustive_the_end_stays_reachable() {
     assert_eq!(
         both_clocks(bound(2, false, 1, EVERY)),
-        [3_499_032, 3_516_037]
+        [3_718_884, 3_772_898]
     );
 }
 
@@ -2146,7 +2159,7 @@ fn long_the_main_worker_keeps_progress() {
 fn exhaustive_three_workers_keep_progress_past_a_stop() {
     assert_eq!(
         both_clocks(stopping(bound(3, false, 1, NONE))),
-        [651_794, 647_986]
+        [780_610, 778_592]
     );
 }
 
@@ -2156,6 +2169,6 @@ fn exhaustive_three_workers_keep_progress_past_a_stop() {
 fn long_three_workers_keep_progress_with_two_publishes() {
     assert_eq!(
         both_clocks(stopping(plain(3, false, 2, NONE))),
-        [6_364_814, 6_255_923]
+        [6_871_783, 6_755_820]
     );
 }

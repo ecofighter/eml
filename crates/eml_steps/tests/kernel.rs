@@ -371,6 +371,57 @@ fn a_publish_passes_a_wake_on_to_a_sleeper() {
     assert_eq!(r.set().pass_on(2), Some((I::Work, None)));
 }
 
+/// ほかのworkerから取った仕事を終えたworkerは、`Roam`から入口`Search`で入り、最初の効果`IncSearching`で探す側に
+/// 数えられる。探す側がいる間のforkは、眠ったworkerがいても起こしを渡さず、探す側の走査がそれを取る
+/// (docs/spec/scheduler.mdの「眠りと起こし」)。
+#[test]
+fn a_roaming_taker_enters_as_a_searcher() {
+    let r = run(3, 0, false);
+    assert_eq!(r.idle(2), Parked::Slept { next: I::Sleep });
+    assert!(r.at(1).roam());
+    assert_eq!(r.board.raise_searching(1), Some(I::Scan));
+    assert_eq!(r.fork(0, 4), (0, I::Work));
+    assert_eq!(r.scan(1), I::DecSearching);
+    assert_eq!(r.board.lower_searching(1), Some(I::PassOn));
+}
+
+/// 入口`Search`は`Roam`からだけ入る。`Work`のworkerと、入口`Idle`から入って`Enlist`を待つworkerの`IncSearching`は誤用
+/// で、何も変えない。
+#[test]
+fn a_search_entry_is_refused_out_of_turn() {
+    let r = run(2, 0, false);
+    assert_eq!(r.board.raise_searching(1), None);
+    assert!(r.at(1).roam());
+    assert_eq!(r.board.raise_sleepers(1), Some(I::Enlist));
+    assert_eq!(r.board.raise_searching(1), None);
+    assert_eq!(r.set().enlist(1), Some(I::Scan));
+}
+
+/// `shows_work`は、欄のdeckに誰も取っていない段があるか、開いた一覧が空でないかを、lockなしの読みで答える。遷移を行わ
+/// ないので、読んだ後もカーネルは同じ効果を受ける (docs/spec/scheduler.mdの「証明すること」)。
+#[test]
+fn shows_work_reads_the_deck_and_the_list() {
+    let r = run(3, 0, false);
+    assert!(!r.board.shows_work(0));
+    assert!(!r.board.shows_work(3));
+    let (serial, _) = r.fork(0, 4);
+    assert!(r.board.shows_work(0));
+    assert!(!r.board.shows_work(1));
+    assert!(matches!(r.take(0, serial), Take::Here(4)));
+    assert!(!r.board.shows_work(0));
+    assert!(matches!(r.at(1).publish(5), Published::Pushed { .. }));
+    assert!(r.board.shows_work(1));
+    assert!(r.at(2).roam());
+    assert_eq!(r.board.raise_searching(2), Some(I::Scan));
+    assert_eq!(r.scan(2), I::DecSearching);
+    assert!(!r.board.shows_work(1));
+    // 盗まれてまだ片付いていない段 (`top == bottom != 0`) は`pending`には見えるが、取れる仕事ではない。
+    let r = run(3, 0, false);
+    r.lend(0, 1, 6);
+    assert!(r.board.pending(0));
+    assert!(!r.board.shows_work(0));
+}
+
 /// worker 0が時計を持つ間、起こされたpeerは眠りを終えるが、門を通らない。`free`は`Advance`の位置に戻る。
 #[test]
 fn the_gate_holds_a_woken_peer() {

@@ -1565,7 +1565,8 @@ fn a_handle_dropped_for_the_awake_main_worker_is_closed() {
 /// workerは、空きの手順に入るとき、最初の地点の前に、自分がbinを満たしたhostを起こす。空きの手順の`Scan`が取った仕事の
 /// 後には`Look`も`Inbox`も来ないからである。メインのworkerのタスクが待ち受けを作り、その唯一の参照を閉包が持つ仕事を
 /// 一覧に出して、接続を待つ。worker 0は、メインのworkerが`Park`で眠るまで`Scan`の地点で待つ。その`Scan`が仕事を取り、
-/// 仕事は待ち受けを落とす。worker 0の次の空きの手順の最初の地点までに、`Park`のwakerはworker 0のスレッドで1回鳴る。
+/// 仕事は待ち受けを落とす。取った仕事の後の空きの手順は入口`Search`から入るので、その最初の地点`IncSearching`までに、
+/// `Park`のwakerはworker 0のスレッドで1回鳴る。
 #[test]
 #[cfg_attr(miri, ignore = "the real driver makes OS calls Miri does not support")]
 fn a_handle_dropped_in_a_scanned_job_rings_its_host() {
@@ -1607,7 +1608,7 @@ fn a_handle_dropped_in_a_scanned_job_rings_its_host() {
         (1, Point::Kernel(Label::Idle(Idle::Sleep))) if accepting.load(Ordering::SeqCst) => {
             slept.store(true, Ordering::SeqCst)
         }
-        (0, Point::Kernel(Label::Idle(Idle::IncSleepers)))
+        (0, Point::Kernel(Label::Idle(Idle::IncSearching)))
             if in_job.swap(false, Ordering::SeqCst) =>
         {
             let difference = rings.0.load(Ordering::SeqCst) - baseline.load(Ordering::SeqCst);

@@ -66,8 +66,8 @@ pub(crate) fn unjoined<P: Policy>(core: &WorkerCore<P>) -> bool {
 }
 
 /// 通し番号`serial`の取られた右の子が値を送るまで待ってそれを返すか、`NOTICE`のほかの止めるビットが立つまで待ってその止
-/// まりを返す。待ちは何も動かさず、driverを見ない。workerは`running`に数えられたままである (docs/spec/scheduler.mdの「
-/// `par`のforkとjoin」)。
+/// まりを返す。条件変数で待つ前に、短い間だけ居残る。待ちは何も動かさず、driverを見ない。workerは`running`に数えられ
+/// たままである (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
 pub fn wait_join<P: Policy>(core: &mut WorkerCore<P>, serial: u64) -> Result<Moved, Stop> {
     let k = core.index();
     // 待ちは取られた子が計算する間続くので、眠る前と同じく、項が満たしたbinのhostをその前に起こす (
@@ -75,6 +75,15 @@ pub fn wait_join<P: Policy>(core: &mut WorkerCore<P>, serial: u64) -> Result<Mov
     core.run().ring_hosts(k);
     core.at(Point::Shell(ShellPoint::JoinWait));
     let run = core.run().clone();
+    // 居残りの前に区間を1つ取る。子の`Joined`が先に届いていても、その`NOTICE`はこのworkerの安全点がもう下ろしている
+    // ことがあり、語だけを読む居残りは、受け箱に値があるのに上限まで回ってしまう
+    if let Some(found) = run.join_try(k, serial, core.signs()) {
+        return found;
+    }
+    // 取られた子が短ければ、眠りと起こしの1組より早く終わるので、眠る前に短い間だけ待つ (
+    // docs/spec/scheduler.mdの「`par`のforkとjoin」)
+    core.at(Point::Shell(ShellPoint::Linger));
+    run.linger_join(k);
     run.join_wait(k, serial, core.signs())
 }
 

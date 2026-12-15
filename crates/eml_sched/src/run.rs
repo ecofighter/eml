@@ -46,6 +46,35 @@ pub enum Cause {
 pub(crate) const STOP_BITS: u32 =
     Control::INTERRUPT | Control::TERMINATE | Control::MEMORY | Control::END;
 
+/// 1回の居残りの長さ。時計を読まずにpauseの命令の数で数え、眠りと起こしの1組の費用ほどだけ待つ。joinの居残りも探す
+/// 側の居残りも、この上限で打ち切る (docs/spec/scheduler.mdの「`par`のforkとjoin」、「眠りと起こし」)。
+pub(crate) const LINGER: u32 = 1000;
+/// 居残りが、何も見なかった読みのたびにその後に置くpauseの数。最後の読みの後にも置く (docs/spec/scheduler.mdの
+/// 「`par`のforkとjoin」、「眠りと起こし」)。
+pub(crate) const PACE: u32 = 16;
+
+/// `seen`を最大`LINGER / PACE`回読み、偽を読んだ読みの後に`PACE`回のpauseを置く。真を読んだらすぐ戻る。答えは真を読ん
+/// だかである。lockを取らず、何も書かない。
+pub(crate) fn linger(mut seen: impl FnMut() -> bool) -> bool {
+    for _ in 0..LINGER / PACE {
+        if seen() {
+            return true;
+        }
+        for _ in 0..PACE {
+            std::hint::spin_loop();
+        }
+    }
+    false
+}
+
+/// joinの1つの区間が読んだもの (`Run::join_found`)。
+enum Found {
+    Value(Moved),
+    Stop(Stop),
+    /// 受け箱の知らせが、その通し番号の仕事の`Joined`でなかった。内部の誤りである。
+    Misread,
+}
+
 /// スケジューラ自身が捕まえた巻き戻しについて記録するものと、記録を読めなかったrunの止まり。使うのはrunの手順だけで、
 /// `enter`が返した`Halt`は`Cause::Halt`として記録する。
 pub(crate) const PANICKED: Cause = Cause::Fault(RunFault::Internal("a worker thread panicked"));
@@ -112,7 +141,7 @@ pub(crate) struct Run {
     set: Ranked<Set<Job>>,
     /// workerがほかのworkerの開いた一覧から取った仕事。
     claims: AtomicU64,
-    /// `wait_join`の呼び出しの数。
+    /// 条件変数で待った`wait_join`の呼び出しの数。1回の呼び出しにつき1回数える (docs/spec/scheduler.mdの「runの手順」)。
     join_waits: AtomicU64,
     /// 方針が準備のできた列の頭でない項を選んだ数と、`FULL_BUDGET`より短い予算が切れた数 (エントリごとに1回) の和。
     reorders: AtomicU64,
@@ -573,43 +602,88 @@ impl Run {
         Ok(next)
     }
 
-    /// `wait_join`の、通し番号`serial`の値の待ち。worker `k`の欄の区間で行う。各区間は、その`Joined`の知らせが受け箱に
-    /// あれば取ってその値を返し、なければ止める語を読んで`NOTICE`のほかの止めるビットの止まりを返し、どちらでもなければ
+    /// `wait_join`の最初の区間。worker `k`の欄の1つの区間で、通し番号`serial`の`Joined`が受け箱にあれば取ってその値を、
+    /// なければ`NOTICE`のほかの止めるビットの止まりを返す。どちらもなければ`None`で、何も変えない (
+    /// docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+    pub(crate) fn join_try(
+        &self,
+        k: u32,
+        serial: u64,
+        signs: &Signs,
+    ) -> Option<Result<Moved, Stop>> {
+        let mut state = self.state(k as usize);
+        let found = self.join_found(&mut state, k, serial, signs);
+        drop(state);
+        found.map(|found| self.join_out(k, found))
+    }
+
+    /// `join_found`の答えをjoinの答えにする。知らせの読み違いは、欄のlockを放した後で記録する。
+    fn join_out(&self, k: u32, found: Found) -> Result<Moved, Stop> {
+        match found {
+            Found::Value(value) => Ok(value),
+            Found::Stop(stop) => Err(stop),
+            Found::Misread => {
+                self.record(
+                    k,
+                    Cause::Fault(RunFault::Internal(
+                        "a join takes a notice that is not the joined value of its job",
+                    )),
+                );
+                Err(Stop::Ended)
+            }
+        }
+    }
+
+    /// 区間の中で、`serial`の`Joined`か止まりを読む。見つけた出口は`joining`を下ろし、`Phase::Run`を書く。
+    fn join_found(
+        &self,
+        state: &mut Held<'_, Kernel<Notice, Job>>,
+        k: u32,
+        serial: u64,
+        signs: &Signs,
+    ) -> Option<Found> {
+        let own = state
+            .notices()
+            .iter()
+            .position(|notice| matches!(notice, Notice::Joined { serial: s, .. } if *s == serial));
+        if let Some(at) = own {
+            signs.set_phase(k, Phase::Run);
+            // カーネルは、受け箱のその知らせが、その通し番号の仕事を取ったworkerの送った`Joined`であることを
+            // 確かめる (docs/spec/scheduler.mdの「`par`のforkとjoin」)
+            let Some(Notice::Joined { value, .. }) = state.join_take(at, serial) else {
+                state.join_stop();
+                return Some(Found::Misread);
+            };
+            return Some(Found::Value(value));
+        }
+        if let Some(stop) = stop_of(self.control.worker_bits(k as usize)) {
+            state.join_stop();
+            signs.set_phase(k, Phase::Run);
+            return Some(Found::Stop(stop));
+        }
+        None
+    }
+
+    /// 居残りの後の`wait_join`の待ち。worker `k`の欄の区間で行う。各区間は`join_found`と同じく読み、どちらでもなければ
     /// workerにjoinで待つ印を付け、`Phase::Join`を書いて条件変数で待つ。lockを放すのはその待ちだけである。待ちを出る区
     /// 間は印を下ろし、`Phase::Run`を書く。欄が終わっていれば待たず、止める語を読み直してその止まりかENDを返し、何も記録
-    /// しない。ほかの知らせと`woken`はそのままで、workerは`running`に数えられたままである (
-    /// docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+    /// しない。ほかの知らせと`woken`はそのままで、workerは`running`に数えられたままである。`join_waits`は、条件変数で
+    /// 待った呼び出しを1回だけ数える (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
     pub(crate) fn join_wait(&self, k: u32, serial: u64, signs: &Signs) -> Result<Moved, Stop> {
-        self.join_waits.fetch_add(1, Ordering::Relaxed);
         let mut state = self.state(k as usize);
+        let mut blocked = false;
         loop {
-            let own = state.notices().iter().position(
-                |notice| matches!(notice, Notice::Joined { serial: s, .. } if *s == serial),
-            );
-            if let Some(at) = own {
-                signs.set_phase(k, Phase::Run);
-                // カーネルは、受け箱のその知らせが、その通し番号の仕事を取ったworkerの送った`Joined`であることを
-                // 確かめる (docs/spec/scheduler.mdの「`par`のforkとjoin」)
-                let Some(Notice::Joined { value, .. }) = state.join_take(at, serial) else {
-                    state.join_stop();
-                    drop(state);
-                    self.record(
-                        k,
-                        Cause::Fault(RunFault::Internal(
-                            "a join takes a notice that is not the joined value of its job",
-                        )),
-                    );
-                    return Err(Stop::Ended);
-                };
-                return Ok(value);
-            }
-            if let Some(stop) = stop_of(self.control.worker_bits(k as usize)) {
-                state.join_stop();
-                signs.set_phase(k, Phase::Run);
-                return Err(stop);
+            if let Some(found) = self.join_found(&mut state, k, serial, signs) {
+                drop(state);
+                return self.join_out(k, found);
             }
             match state.join_begin(serial) {
-                Join::Waiting => {}
+                Join::Waiting => {
+                    if !blocked {
+                        blocked = true;
+                        self.join_waits.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
                 Join::Ended => {
                     state.join_stop();
                     signs.set_phase(k, Phase::Run);
@@ -634,6 +708,20 @@ impl Run {
             signs.set_phase(k, Phase::Join);
             state.wait(&self.slots[k as usize].ring);
         }
+    }
+
+    /// joinの居残り。自分の止める語を、lockを取らずに最大`LINGER / PACE`回読み、0の読みの後に`PACE`回のpauseを置く。
+    /// `Joined`を送る側は、その知らせを受け箱に入れた区間の後で`NOTICE`を立てる。答えは0でない語を読んだかである (
+    /// docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+    pub(crate) fn linger_join(&self, k: u32) -> bool {
+        linger(|| self.control.worker_bits(k as usize) != 0)
+    }
+
+    /// 探す側の居残りが待つもの。自分の止める語が0でないか、ほかのworkerのdeckか開いた一覧に取れる仕事がある。どちらの
+    /// 読みもlockを取らず、何も決めない (docs/spec/scheduler.mdの「眠りと起こし」)。
+    pub(crate) fn work_shown(&self, k: u32) -> bool {
+        self.control.worker_bits(k as usize) != 0
+            || (0..self.workers()).any(|j| j != k && self.board.shows_work(j as usize))
     }
 
     pub(crate) fn join_waits(&self) -> u64 {
@@ -931,7 +1019,7 @@ impl Run {
         }
     }
 
-    /// worker `k`の`IncSleepers`。空きの手順の最初の効果である。次の効果を返す。
+    /// worker `k`の`IncSleepers`。空きの手順の入口`Idle`の最初の効果でもある。次の効果を返す。
     pub(crate) fn raise_sleepers(&self, k: u32) -> Result<IdleEffect, RunFault> {
         counted(self.board.raise_sleepers(k as usize))
     }
@@ -1562,6 +1650,84 @@ mod tests {
                 )),
             })
         );
+    }
+
+    /// 居残りは`PACE`回のpauseごとに1回読み、真を読んだその読みで戻り、読まなければ`LINGER / PACE`回で戻る (
+    /// docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+    #[test]
+    fn a_linger_reads_until_it_sees_or_its_bound_passes() {
+        use super::{LINGER, PACE, linger};
+
+        let mut reads = 0;
+        assert!(!linger(|| {
+            reads += 1;
+            false
+        }));
+        assert_eq!(reads, LINGER / PACE);
+        let mut reads = 0;
+        assert!(linger(|| {
+            reads += 1;
+            reads == 3
+        }));
+        assert_eq!(reads, 3);
+    }
+
+    /// joinの居残りは自分の止める語だけを読む。知らせは受けるworkerの語に`NOTICE`を立てるので、居残りはほかの
+    /// workerへの知らせでは終わらず、自分への知らせか止めるビットで終わる (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+    #[test]
+    fn a_join_linger_ends_on_its_own_notice_or_stop() {
+        use super::Notice;
+
+        let control = Arc::new(Control::new(Limits {
+            workers: 2,
+            ..Limits::default()
+        }));
+        let run = Run::new(control.clone(), 2, RunClock::start(Clock::real()));
+        assert!(!run.linger_join(0));
+        run.send(
+            0,
+            1,
+            Notice::Joined {
+                serial: 1,
+                value: unit_value(),
+            },
+        );
+        assert!(!run.linger_join(0));
+        assert!(run.linger_join(1));
+        let control = Arc::new(Control::new(Limits {
+            workers: 2,
+            ..Limits::default()
+        }));
+        let run = Run::new(control.clone(), 2, RunClock::start(Clock::real()));
+        control.interrupt();
+        assert!(run.linger_join(0));
+    }
+
+    /// 探す側の居残りが待つものは、ほかのworkerのdeckの取れる段か、自分の止める語である。自分のdeckは数えない (
+    /// docs/spec/scheduler.mdの「眠りと起こし」)。
+    #[test]
+    fn a_searcher_sees_another_deck_or_its_own_word() {
+        use super::Notice;
+
+        let control = Arc::new(Control::new(Limits {
+            workers: 3,
+            ..Limits::default()
+        }));
+        let run = Run::new(control, 3, RunClock::start(Clock::real()));
+        assert!(!run.work_shown(1));
+        let (_hand, _serial) = fork_on(&run, 0);
+        assert!(run.work_shown(1));
+        assert!(run.work_shown(2));
+        assert!(!run.work_shown(0));
+        run.send(
+            0,
+            0,
+            Notice::Joined {
+                serial: 1,
+                value: unit_value(),
+            },
+        );
+        assert!(run.work_shown(0));
     }
 
     /// カーネルが`leave`に`Left`と答えなかったworkerも、すべての欄を終えている。眠った形のworkerは起き、ほかの

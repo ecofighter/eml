@@ -11,9 +11,9 @@ use crate::cells::CellRef;
 use crate::core::WorkerCore;
 use crate::error::RunFault;
 use crate::job::Job;
-use crate::policy::{Point, Policy};
+use crate::policy::{Point, Policy, ShellPoint};
 use crate::rank;
-use crate::run::{Cause, Parked, Phase, Run, Visited};
+use crate::run::{Cause, Parked, Phase, Run, Visited, linger};
 
 /// 空きの終わり。
 pub(crate) enum Verdict {
@@ -50,8 +50,9 @@ pub(crate) enum Rested {
 }
 
 /// worker `core`の空きの手順を、ループに戻るまで動かす。worker 0は眠りとして、根のスコープ`scope`の上で判定を動かす。ど
-/// の効果も、行う前に方針に知らせる。効果はカーネルが前の呼び出しで答えたもので、最初の効果は入口`Idle`のものである。
-/// driverで待つworkerは、待ちが戻った後、カーネルの次の効果の前に`ctx`の上で集める。
+/// の効果も、行う前に方針に知らせる。効果はカーネルが前の呼び出しで答えたもので、最初の効果は、`took`なら入口`Search`
+/// の、そうでなければ入口`Idle`のものである。driverで待つworkerは、待ちが戻った後、カーネルの次の効果の前に`ctx`の上で
+/// 集める。
 ///
 /// # Safety
 /// `ctx`はこのworkerのスレッドの`Ctx`で、`Exec::with`が貸したものである (docs/spec/scheduler.mdの「信頼の一覧」の
@@ -60,6 +61,7 @@ pub(crate) unsafe fn idle<M: Mode, P: Policy>(
     core: &mut WorkerCore<P>,
     ctx: &mut Ctx<M>,
     scope: Option<CellRef>,
+    took: bool,
 ) -> Verdict {
     let k = core.index();
     let run = core.run().clone();
@@ -77,7 +79,11 @@ pub(crate) unsafe fn idle<M: Mode, P: Policy>(
         return Verdict::Again;
     }
     core.signs().set_phase(k, Phase::Idle);
-    let mut effect = idle::first(IdleAt::Idle, k == 0, run.virtual_clock());
+    // ほかのworkerから取った仕事を終えたworkerは、眠る側でなく探す側として入り、その最初の走査の前に1回だけ居残る (
+    // docs/spec/scheduler.mdの「眠りと起こし」)
+    let entry = if took { IdleAt::Search } else { IdleAt::Idle };
+    let mut effect = idle::first(entry, k == 0, run.virtual_clock());
+    let mut lingers = took;
     // `Delist`が読む`other`: `Park`か眠りの出口の答えと、その後の集めが見つけたものの論理和
     // (docs/spec/scheduler.mdの「眠りと起こし」)
     let mut other = false;
@@ -102,7 +108,14 @@ pub(crate) unsafe fn idle<M: Mode, P: Policy>(
         effect = match effect {
             IdleEffect::IncSleepers => kernel!(run.raise_sleepers(k)),
             IdleEffect::DecSleepers => kernel!(run.lower_sleepers(k)),
-            IdleEffect::IncSearching => kernel!(run.raise_searching(k)),
+            IdleEffect::IncSearching => {
+                let next = kernel!(run.raise_searching(k));
+                if std::mem::take(&mut lingers) {
+                    core.at(Point::Shell(ShellPoint::Linger));
+                    linger(|| run.work_shown(k));
+                }
+                next
+            }
             IdleEffect::DecSearching => kernel!(run.lower_searching(k)),
             IdleEffect::Enlist => kernel!(run.enlist(k)),
             IdleEffect::Delist => kernel!(run.delist(k, std::mem::take(&mut other))),

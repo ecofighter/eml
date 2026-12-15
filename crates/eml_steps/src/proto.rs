@@ -610,8 +610,8 @@ pub proof fn some_searcher(h: Map<nat, Pos>, i: nat) -> (k: nat)
     }
 }
 
-/// 空きの手順の入口`Idle`から入り、`PassOn`か`Work`に進むまでの位置。出すことの位置とメインのworkerの位置は
-/// 含まない。
+/// 空きの手順の入口`Idle`か`Search`から入り、`PassOn`か`Work`に進むまでの位置。出すことの位置とメインのworkerの位置
+/// は含まない。
 pub open spec fn wander_at(at: idle::At) -> bool {
     match at {
         idle::At::RaisedSleepers { .. }
@@ -638,10 +638,11 @@ pub open spec fn roaming(h: Pos) -> bool {
     ||| h is Verdict
 }
 
-/// 空きの手順で入口`Idle`のほかから`wander_at`の位置へは進まない。
+/// 空きの手順で入口`Idle`と`Search`のほかから`wander_at`の位置へは進まない。
 pub proof fn wander_step(pc: idle::Pc, s: idle::Seen)
     ensures
-        wander_at(idle::step_spec(pc, s).0.at) ==> wander_at(pc.at) || pc.at is Idle,
+        wander_at(idle::step_spec(pc, s).0.at) ==> wander_at(pc.at) || pc.at is Idle
+            || pc.at is Search,
 {
 }
 
@@ -2198,9 +2199,10 @@ tokenized_state_machine!{ proto {
     transition!{
         inc_searching(k: nat) {
             remove hands -= [k => let h];
-            require h is Idle && h->Idle_e == idle::Effect::IncSearching;
+            require h is Roam || (h is Idle && h->Idle_e == idle::Effect::IncSearching);
+            let pc = if h is Roam { entry(k, pre.virt, idle::At::Search).0 } else { h->Idle_pc };
             update waiting = Waiting { searching: pre.waiting.searching + 1, ..pre.waiting };
-            add hands += [k => norm(idle::step_spec(h->Idle_pc, unread()))];
+            add hands += [k => norm(idle::step_spec(pc, unread()))];
         }
     }
 
@@ -3188,7 +3190,9 @@ tokenized_state_machine!{ proto {
         waits_at(pre.hands, post.hands, k, pre.n);
         owing_kept(pre.hands, post.hands, k, pre.n);
         carried_kept(pre.hands, post.hands, k, pre.n);
-        ipair_step(pre.hands[k]->Idle_pc, unread());
+        let h = pre.hands[k];
+        let pc = if h is Roam { entry(k, pre.virt, idle::At::Search).0 } else { h->Idle_pc };
+        ipair_step(pc, unread());
         rescued_kept(pre.mw, pre.n, pre.hands, pre.slots, post.hands, post.slots, k, pre.n);
     }
 

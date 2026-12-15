@@ -109,7 +109,7 @@ pub struct Finished {
     /// workerがほかのworkerの開いた一覧から取った仕事の数。スケジューラが`sequence::Counts`の`claims`に数えるもの
     /// (docs/spec/scheduler.mdの「runの手順」)。
     pub claims: u64,
-    /// `fork::wait_join`の呼び出しの数。スケジューラが`sequence::Counts`の`join_waits`に数えるもの
+    /// 条件変数で待った`fork::wait_join`の呼び出しの数。スケジューラが`sequence::Counts`の`join_waits`に数えるもの
     /// (docs/spec/scheduler.mdの「runの手順」)。
     pub join_waits: u64,
     /// 準備のできた列の頭でない項の選びの数と、128より短い予算が切れた数 (エントリごとに1回) の和。スケジューラが
