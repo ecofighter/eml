@@ -1,6 +1,7 @@
 //! ループ、空き、判定のカーネルのexplorer (docs/implementation/testing.mdの「`eml_steps`の検証」)。出荷する`plan::next`
-//! 、`idle::step`、`verdict::step`、`Open`、`Sleepers`を呼ぶシェルのモデルのすべてのインターリーブを列挙し、たどり着い
-//! たすべての状態で表明 (1) から (5) を、グラフ全体で (6) と (7) を確かめる。
+//! 、`idle::step`、`verdict::step`、`Sleepers`と、cellの仕事の`Open`を呼ぶシェルのモデルのすべてのインターリーブを列挙
+//! し、たどり着いたすべての状態で表明 (1) から (5) を、グラフ全体で (6) と (7) を確かめる。forkの仕事はテストの中の
+//! モデルのdeckに置く。
 
 use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
@@ -10,6 +11,145 @@ use eml_steps::open::Open;
 use eml_steps::plan::{self, Facts, Root, RootState, Seat, Step};
 use eml_steps::sleepers::Sleepers;
 use eml_steps::{idle, verdict};
+
+/// モデルのdeckの段の数。deckの段は、作った後はrunの終わりまで残る。
+pub const LEVELS: usize = 3;
+
+/// deckの語の2つの数え手。段`top..bottom`が差し出され、段`0..top`は取られてまだ済んでいない。
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Word {
+    pub top: u8,
+    pub bottom: u8,
+}
+
+/// モデルのdeck: workerごとの語と、段ごとに1つの仕事の置き場。出荷するdeckは共有の盤の中のアトミックな語なので、
+/// explorerが写してハッシュできる状態にはならない。そのため、同じ操作をここに書く。各関数は語への1つのアトミックな
+/// 操作に当たり、`tests/kernel.rs`も呼べるように`pub`にする (docs/implementation/testing.mdの「`eml_steps`の検証」)。
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Deck<J> {
+    word: Word,
+    /// 作った段の数。出荷するdeckでは、workerが初めてその段に着いたときに作る。
+    made: u8,
+    cells: [Option<J>; LEVELS],
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Offer<J> {
+    /// 仕事を置いた段。
+    Done(u8),
+    /// 段が足りない。持ち主は自分の欄の区間で`grow`し、もう一度差し出す。
+    Grow(J),
+    /// 取られた段をまだ済ませていない。
+    Misuse(J),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Take<J> {
+    Here(J),
+    /// ほかのworkerが取った。持ち主は`Joined`を待ち、それを取る区間で`settle`する。
+    Stolen,
+    Misuse,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Read {
+    Empty,
+    /// 差し出された段がある。盗む側は、読んだ語で比較と交換を行う。
+    Offered(Word),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Swap<J> {
+    /// 取った段と、その仕事。
+    Took(u8, J),
+    /// 読みの後に語が変わった。何も変わっておらず、盗む側は同じ欄をまた訪れる。
+    Raced,
+}
+
+impl<J: Copy> Deck<J> {
+    pub fn new() -> Self {
+        Deck {
+            word: Word { top: 0, bottom: 0 },
+            made: 0,
+            cells: [None; LEVELS],
+        }
+    }
+
+    pub fn word(&self) -> Word {
+        self.word
+    }
+
+    /// 取られた段のjoinを済ませていない。そのときの語は`top == bottom + 1`である。
+    pub fn owing(&self) -> bool {
+        self.word.top > self.word.bottom
+    }
+
+    /// 段を1つ作る。段が尽きていれば偽である。
+    pub fn grow(&mut self) -> bool {
+        if usize::from(self.made) == LEVELS {
+            return false;
+        }
+        self.made += 1;
+        true
+    }
+
+    /// 持ち主のfork: 段`bottom`に仕事を書き、語に1を足す (`fetch_add`)。
+    pub fn offer(&mut self, job: J) -> Offer<J> {
+        if self.owing() {
+            return Offer::Misuse(job);
+        }
+        if self.word.bottom == self.made {
+            return Offer::Grow(job);
+        }
+        let level = self.word.bottom;
+        self.cells[usize::from(level)] = Some(job);
+        self.word.bottom += 1;
+        Offer::Done(level)
+    }
+
+    /// 持ち主のjoin: 語から1を引き (`fetch_sub`)、前の値で決める。
+    pub fn take(&mut self) -> Take<J> {
+        if self.owing() || self.word.bottom == 0 {
+            return Take::Misuse;
+        }
+        let old = self.word;
+        self.word.bottom -= 1;
+        if old.top < old.bottom {
+            Take::Here(self.cells[usize::from(self.word.bottom)].take().unwrap())
+        } else {
+            Take::Stolen
+        }
+    }
+
+    /// 盗む側の読み。訪れた欄の区間の中で、cellの仕事がないときに読む。
+    pub fn read(&self) -> Read {
+        if self.word.top < self.word.bottom {
+            Read::Offered(self.word)
+        } else {
+            Read::Empty
+        }
+    }
+
+    /// 盗む側の比較と交換: 語が読んだときのままなら`top`に1を足し、段`top`の仕事を取る。
+    pub fn swap(&mut self, seen: Word) -> Swap<J> {
+        assert!(seen.top < seen.bottom, "a swap without an offered level");
+        if self.word != seen {
+            return Swap::Raced;
+        }
+        let level = self.word.top;
+        self.word.top += 1;
+        Swap::Took(level, self.cells[usize::from(level)].take().unwrap())
+    }
+
+    /// 取られた段の`Joined`を取る区間で、`top`を1つ戻す (`fetch_sub`)。済ませる段がなければ偽である。
+    pub fn settle(&mut self) -> bool {
+        if !self.owing() {
+            return false;
+        }
+        self.word.top -= 1;
+        true
+    }
+}
 
 type IdleStep = fn(idle::Pc, idle::Seen) -> (idle::Pc, idle::Effect);
 type VerdictStep = fn(verdict::Pc, verdict::Seen) -> (verdict::Pc, verdict::Effect);
@@ -45,18 +185,18 @@ enum Body {
     Job(u8),
 }
 
-/// 流れている項目と、まだ済ませていないjoin。新しいものが後ろで、(仕事, 通し番号) の組で持つ。
+/// 流れている項目と、まだ済ませていないjoinの仕事。段の順に持つ。
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 struct Item {
     task: Body,
-    joins: [(u8, u64); 3],
+    joins: [u8; LEVELS],
     depth: usize,
 }
 
 impl Item {
     fn pop(&mut self) {
         self.depth -= 1;
-        self.joins[self.depth] = (0, 0);
+        self.joins[self.depth] = 0;
     }
 }
 
@@ -78,15 +218,18 @@ enum Ctl {
     /// 出す側は`Push`で仕事を積み、まだ`sleepers`と`searching`を読んでいない。シェルは2つを1つの呼び出しで行うが、
     /// モデルはその間のインターリーブも探す。
     Pushed(idle::Pc),
-    /// 空きのカーネルの走査。ほかの欄の`start`番目から、1回の遷移で1つの欄を訪れる。
+    /// 空きのカーネルの走査。ほかの欄の`start`番目から、1回の遷移で1つの欄を訪れる。ただし、forkを盗む訪れは読みと
+    /// 比較と交換の2つの遷移で、`seen`はその間に読んだ語である。
     Scan {
         pc: idle::Pc,
         start: usize,
         done: usize,
+        seen: Option<Word>,
     },
     Foreign {
         start: usize,
         done: usize,
+        seen: Option<Word>,
     },
     Sleep(idle::Pc),
     /// 自分で戻った待ちの後で`running`に数え直した。源は次の遷移で下げる。
@@ -121,7 +264,9 @@ enum Ctl {
 #[derive(Clone)]
 struct W {
     ctl: Ctl,
+    /// cellの仕事の一覧。
     open: Open<u8>,
+    deck: Deck<u8>,
     sleeping: bool,
     woken: bool,
     places: u8,
@@ -150,6 +295,10 @@ impl W {
     /// workerがループの外にいる。欄を終えている途中か、去った後である。
     fn out(&self) -> bool {
         matches!(self.ctl, Ctl::Leaving { .. } | Ctl::Gone)
+    }
+
+    fn listed(&self) -> bool {
+        self.open.len() > 0 || self.deck.read() != Read::Empty
     }
 }
 
@@ -225,12 +374,6 @@ fn no_reads() -> verdict::Seen {
 // 足したフィールドは、ここに手で足す。
 fn hash_open(open: &Open<u8>, h: &mut DefaultHasher) {
     let mut i = 0;
-    while let Some(entry) = open.nth_join(i) {
-        entry.hash(h);
-        i += 1;
-    }
-    i.hash(h);
-    let mut i = 0;
     while let Some(entry) = open.nth_cell(i) {
         entry.hash(h);
         i += 1;
@@ -241,9 +384,13 @@ fn hash_open(open: &Open<u8>, h: &mut DefaultHasher) {
 impl State {
     fn new(b: &Bound) -> State {
         let slots = b.workers + usize::from(b.main);
+        // 段を作ることは自分の欄の区間で、ほかの当事者はそれを読まない。そのため、モデルははじめにすべての段を作る
+        let mut deck = Deck::new();
+        while deck.grow() {}
         let w = W {
             ctl: Ctl::Loop,
             open: Open::new(),
+            deck,
             sleeping: false,
             woken: false,
             places: 0,
@@ -325,6 +472,7 @@ impl State {
                 let W {
                     ctl,
                     open,
+                    deck,
                     sleeping,
                     woken,
                     places,
@@ -345,6 +493,7 @@ impl State {
                 } = worker;
                 ctl.hash(&mut h);
                 hash_open(open, &mut h);
+                deck.hash(&mut h);
                 (sleeping, woken, places, joined, ready, pass).hash(&mut h);
                 (detached, foreign, looked, own).hash(&mut h);
                 (item, taken, pushing, target, other, empty, ring).hash(&mut h);
@@ -368,13 +517,15 @@ impl State {
         let mut out = String::new();
         for (k, w) in self.w.iter().enumerate() {
             out += &format!(
-                "  w{k} {:?} sl={} wk={} em={} ring={:?} open={} ready={} pl={} jn={} item={:?}\n",
+                "  w{k} {:?} sl={} wk={} em={} ring={:?} open={} deck={}..{} ready={} pl={} jn={} item={:?}\n",
                 w.ctl,
                 w.sleeping,
                 w.woken,
                 w.empty,
                 w.ring,
                 w.open.len(),
+                w.deck.word().top,
+                w.deck.word().bottom,
                 w.ready,
                 w.places,
                 w.joined,
@@ -488,8 +639,42 @@ impl State {
         self.stop || (k == 0 && self.deadlock)
     }
 
+    /// 載った仕事: cellの仕事か、差し出されたfork。
     fn listed(&self) -> bool {
+        self.w.iter().any(W::listed)
+    }
+
+    /// 判定の`Lists`が読む事実。出荷する判定と同じくcellの仕事だけを数え、deckは読まない。deckを見るのは表明 (1)、(2)、
+    /// (5) で、眠ったworkerのdeckが空であることを確かめる。
+    fn cells_listed(&self) -> bool {
         self.w.iter().any(|w| w.open.len() > 0)
+    }
+
+    /// 欄`j`を訪れるworkerが、読みと比較と交換の間にいる。その間は`j`のlockを持つので、ほかの訪れも、持ち主が
+    /// `Joined`を取って`settle`する区間も、持ち主がcellの仕事を積む区間も入れない。どれも訪れが読んだ語かcellの一覧を
+    /// 変える。`j`の区間のほかの手順はどちらにも触れないので除かない。持ち主の差し出しと取り戻しはlockを取らないので、
+    /// その間にも進む。
+    fn held(&self, j: usize) -> bool {
+        self.w.iter().enumerate().any(|(t, w)| match w.ctl {
+            Ctl::Scan {
+                start,
+                done,
+                seen: Some(_),
+                ..
+            }
+            | Ctl::Foreign {
+                start,
+                done,
+                seen: Some(_),
+            } => self.visited(t, start, done) == j,
+            _ => false,
+        })
+    }
+
+    /// 走査が`start`番目から`done`個を訪れ終えたworker `k`が、次に訪れる欄。
+    fn visited(&self, k: usize, start: usize, done: usize) -> usize {
+        let others = self.others(k);
+        others[(start + done) % others.len()]
     }
 
     /// 走査する欄の次の欄から始めたときの順で並べた、ほかの欄。
@@ -562,7 +747,7 @@ impl State {
                 ..no_reads()
             },
             verdict::Effect::Lists => verdict::Seen {
-                listed: self.listed(),
+                listed: self.cells_listed(),
                 ..no_reads()
             },
             verdict::Effect::Registry => verdict::Seen {
@@ -596,6 +781,8 @@ impl State {
 struct Report {
     states: usize,
     labels: Vec<Label>,
+    /// 比較と交換が`Raced`と答えた辺の数。
+    raced: usize,
 }
 
 impl Report {
@@ -756,12 +943,19 @@ impl Explorer<'_> {
                 self.kernel(&mut t, k, pc, idle::Seen { probe, ..nothing() });
                 self.push(t);
             }
-            Ctl::Scan { pc, start, done } => {
+            Ctl::Scan {
+                pc,
+                start,
+                done,
+                seen,
+            } => {
+                let slot = s.visited(k, start, done);
+                if seen.is_none() && s.held(slot) {
+                    return Ok(());
+                }
                 let mut t = s.clone();
-                let others = s.others(k);
-                let slot = others[(start + done) % others.len()];
-                match t.w[slot].open.take_oldest() {
-                    Some((_, j)) => {
+                match visit(&mut t, slot, seen) {
+                    Visit::Took(j) => {
                         t.w[k].taken = Some(j);
                         self.kernel(
                             &mut t,
@@ -773,28 +967,47 @@ impl Explorer<'_> {
                             },
                         );
                     }
-                    None if done + 1 == others.len() => self.kernel(&mut t, k, pc, nothing()),
-                    None => {
+                    Visit::Read(seen) => {
+                        self.report.raced += usize::from(seen.is_none());
+                        t.w[k].ctl = Ctl::Scan {
+                            pc,
+                            start,
+                            done,
+                            seen,
+                        }
+                    }
+                    Visit::Empty if done + 1 == s.w.len() - 1 => {
+                        self.kernel(&mut t, k, pc, nothing())
+                    }
+                    Visit::Empty => {
                         t.w[k].ctl = Ctl::Scan {
                             pc,
                             start,
                             done: done + 1,
+                            seen: None,
                         }
                     }
                 }
                 self.push(t);
             }
-            Ctl::Foreign { start, done } => {
+            Ctl::Foreign { start, done, seen } => {
+                let slot = s.visited(k, start, done);
+                if seen.is_none() && s.held(slot) {
+                    return Ok(());
+                }
                 let mut t = s.clone();
-                let others = s.others(k);
-                let slot = others[(start + done) % others.len()];
-                match t.w[slot].open.take_oldest() {
-                    Some((_, j)) => self.start_item(&mut t, k, Body::Job(j)),
-                    None if done + 1 == others.len() => t.w[k].ctl = Ctl::Loop,
-                    None => {
+                match visit(&mut t, slot, seen) {
+                    Visit::Took(j) => self.start_item(&mut t, k, Body::Job(j)),
+                    Visit::Read(seen) => {
+                        self.report.raced += usize::from(seen.is_none());
+                        t.w[k].ctl = Ctl::Foreign { start, done, seen }
+                    }
+                    Visit::Empty if done + 1 == s.w.len() - 1 => t.w[k].ctl = Ctl::Loop,
+                    Visit::Empty => {
                         t.w[k].ctl = Ctl::Foreign {
                             start,
                             done: done + 1,
+                            seen: None,
                         }
                     }
                 }
@@ -874,7 +1087,15 @@ impl Explorer<'_> {
             }
             Ctl::JoinWait(j) => {
                 if w.joined & (1 << j) != 0 {
+                    // `Joined`を取る区間は自分の欄のlockを持つので、ほかのworkerの訪れが読みと比較と交換の間にいれば待つ
+                    if s.held(k) {
+                        return Ok(());
+                    }
                     let mut t = s.clone();
+                    assert!(
+                        t.w[k].deck.settle(),
+                        "a joined notice without a stolen fork"
+                    );
                     t.w[k].joined &= !(1 << j);
                     t.w[k].item.as_mut().unwrap().pop();
                     t.w[k].ctl = Ctl::Item;
@@ -897,7 +1118,7 @@ impl Explorer<'_> {
     fn start_item(&self, t: &mut State, k: usize, task: Body) {
         t.w[k].item = Some(Item {
             task,
-            joins: [(0, 0); 3],
+            joins: [0; LEVELS],
             depth: 0,
         });
         t.w[k].ctl = Ctl::Item;
@@ -974,7 +1195,11 @@ impl Explorer<'_> {
                 }
                 for start in 0..s.w.len() - 1 {
                     let mut u = t.clone();
-                    u.w[k].ctl = Ctl::Foreign { start, done: 0 };
+                    u.w[k].ctl = Ctl::Foreign {
+                        start,
+                        done: 0,
+                        seen: None,
+                    };
                     self.push(u);
                 }
                 return;
@@ -1071,7 +1296,7 @@ impl Explorer<'_> {
             t.wake(0);
             self.push(t);
         }
-        if b.stop && !s.stopped && s.w[k].open.len() > 0 {
+        if b.stop && !s.stopped && s.w[k].listed() {
             let mut t = s.clone();
             t.stopped = true;
             t.leave(k);
@@ -1079,13 +1304,14 @@ impl Explorer<'_> {
         }
         let mut t = s.clone();
         if item.depth > 0 {
-            let (j, serial) = item.joins[item.depth - 1];
-            match t.w[k].open.take_own(serial) {
-                Some(taken) => {
+            let j = item.joins[item.depth - 1];
+            match t.w[k].deck.take() {
+                Take::Here(taken) => {
                     assert_eq!(taken, j);
                     t.w[k].item.as_mut().unwrap().pop();
                 }
-                None => t.w[k].ctl = Ctl::JoinWait(j),
+                Take::Stolen => t.w[k].ctl = Ctl::JoinWait(j),
+                Take::Misuse => panic!("a join refused"),
             }
         } else {
             match item.task {
@@ -1114,6 +1340,14 @@ impl Explorer<'_> {
         pc: idle::Pc,
         effect: idle::Effect,
     ) -> Result<(), String> {
+        // cellの仕事を積むのは自分の欄の区間なので、ほかのworkerの訪れが読みと比較と交換の間にいれば待つ
+        if effect == idle::Effect::Push
+            && let Some(j) = s.w[k].pushing
+            && s.jobs[usize::from(j)].1 == Kind::Cell
+            && s.held(k)
+        {
+            return Ok(());
+        }
         self.report.note(Label::Idle(effect));
         let mut t = s.clone();
         let mut seen = nothing();
@@ -1122,9 +1356,13 @@ impl Explorer<'_> {
                 let j = t.w[k].pushing.take().unwrap();
                 match t.jobs[usize::from(j)].1 {
                     Kind::Join => {
-                        let serial = t.w[k].open.push_join(j).unwrap();
+                        let level = match t.w[k].deck.offer(j) {
+                            Offer::Done(level) => level,
+                            other => panic!("a fork refused: {other:?}"),
+                        };
                         let item = t.w[k].item.as_mut().unwrap();
-                        item.joins[item.depth] = (j, serial);
+                        assert_eq!(usize::from(level), item.depth);
+                        item.joins[item.depth] = j;
                         item.depth += 1;
                     }
                     Kind::Cell => {
@@ -1167,7 +1405,12 @@ impl Explorer<'_> {
                 }
                 for start in 0..s.w.len() - 1 {
                     let mut u = t.clone();
-                    u.w[k].ctl = Ctl::Scan { pc, start, done: 0 };
+                    u.w[k].ctl = Ctl::Scan {
+                        pc,
+                        start,
+                        done: 0,
+                        seen: None,
+                    };
                     self.push(u);
                 }
                 return Ok(());
@@ -1271,6 +1514,36 @@ impl Explorer<'_> {
         }
         self.push(t);
         Ok(())
+    }
+}
+
+/// 1つの訪れの遷移の結果。
+enum Visit {
+    Took(u8),
+    /// 差し出された段を読んだ。次の遷移が比較と交換である。`Raced`は読む前に戻すので`None`になる。
+    Read(Option<Word>),
+    Empty,
+}
+
+/// 欄`slot`への訪れの1つの遷移。`seen`がなければ区間に入り、cellの仕事があれば最も古いものを取り、なければ語を読む。
+/// `seen`があれば比較と交換である。読みの後に持ち主が差し出すか取り戻せば`Raced`になり、盗む側は読む前の状態に戻る。
+fn visit(t: &mut State, slot: usize, seen: Option<Word>) -> Visit {
+    let w = &mut t.w[slot];
+    match seen {
+        None => match w.open.take_oldest() {
+            Some((_, j)) => Visit::Took(j),
+            None => match w.deck.read() {
+                Read::Offered(word) => Visit::Read(Some(word)),
+                Read::Empty => Visit::Empty,
+            },
+        },
+        Some(word) => match w.deck.swap(word) {
+            Swap::Took(level, j) => {
+                assert_eq!(level, word.top);
+                Visit::Took(j)
+            }
+            Swap::Raced => Visit::Read(None),
+        },
     }
 }
 
@@ -1655,7 +1928,16 @@ fn both_clocks(b: Bound) -> [usize; 2] {
 
 #[test]
 fn two_workers_two_publishes() {
-    assert_eq!(both_clocks(bound(2, false, 2, NONE)), [46_643, 47_218]);
+    let reports = [true, false].map(|virtual_clock| {
+        let b = Bound {
+            virtual_clock,
+            ..bound(2, false, 2, NONE)
+        };
+        explore(b, idle::step, verdict::step).unwrap()
+    });
+    assert_eq!(reports.each_ref().map(|r| r.states), [48_168, 48_773]);
+    // 盗む側の読みと比較と交換の間に持ち主が進み、`Raced`になる実行がある
+    assert!(reports.iter().all(|r| r.raced > 0), "{reports:?}");
 }
 
 fn breadth(b: Bound) -> usize {
@@ -1687,7 +1969,7 @@ fn a_stopped_worker_with_a_listed_job() {
         stop: true,
         ..bound(2, false, 2, NONE)
     };
-    assert_eq!(both_clocks(b), [53_443, 53_866]);
+    assert_eq!(both_clocks(b), [56_244, 56_673]);
 }
 
 #[test]
@@ -1718,7 +2000,7 @@ fn the_labels_are_the_kernel_alphabet() {
     let missing: Vec<&Label> = Label::ALL.iter().filter(|l| !labels.contains(l)).collect();
     assert_eq!(missing, Vec::<&Label>::new());
     assert_eq!(labels.len(), Label::ALL.len());
-    assert_eq!(counts, [5_702, 5_814, 1_000, 8_504]);
+    assert_eq!(counts, [5_794, 5_910, 1_000, 8_609]);
 }
 
 /// `Push`の読みにいつも`probe = false`と答えるシェル。publishしても起こしを渡さない。
@@ -1741,7 +2023,7 @@ fn a_dropped_probe_is_found() {
     // ほかの出す側はどれも眠る前に自分の仕事を取り戻すので、`Push`の読みに頼るのはメインのworkerのpublishだけである。
     let b = bound(1, true, 1, NONE);
     let shipped = explore(b, idle::step, verdict::step).unwrap();
-    assert_eq!(shipped.states, 7_292);
+    assert_eq!(shipped.states, 7_375);
     let found = explore(b, without_probe, verdict::step).unwrap_err();
     assert!(found.contains("(1)"), "{found}");
 }
@@ -1786,7 +2068,7 @@ fn a_verdict_that_never_waits_is_found() {
         ..bound(1, true, 1, TIMER)
     };
     let shipped = explore(b, idle::step, verdict::step).unwrap();
-    assert_eq!(shipped.states, 22_697);
+    assert_eq!(shipped.states, 22_954);
     let found = explore(b, idle::step, never_waits).unwrap_err();
     assert!(found.contains("(6)"), "{found}");
 }
@@ -1843,11 +2125,11 @@ fn stopping(b: Bound) -> Bound {
 fn exhaustive_the_end_stays_reachable() {
     assert_eq!(
         both_clocks(bound(2, false, 1, EVERY)),
-        [3_477_338, 3_487_569]
+        [3_499_032, 3_516_037]
     );
 }
 
-/// メインのworkerの横ですべての源を幅優先に流し、(6) と (7) も確かめる。8 GBほど要るので、手で流す。
+/// メインのworkerの横ですべての源を幅優先に流し、(6) と (7) も確かめる。7 GBほど要るので、手で流す。
 #[test]
 #[ignore = "long"]
 fn long_the_main_worker_keeps_progress() {
@@ -1864,7 +2146,7 @@ fn long_the_main_worker_keeps_progress() {
 fn exhaustive_three_workers_keep_progress_past_a_stop() {
     assert_eq!(
         both_clocks(stopping(bound(3, false, 1, NONE))),
-        [633_764, 629_860]
+        [651_794, 647_986]
     );
 }
 
@@ -1874,6 +2156,6 @@ fn exhaustive_three_workers_keep_progress_past_a_stop() {
 fn long_three_workers_keep_progress_with_two_publishes() {
     assert_eq!(
         both_clocks(stopping(plain(3, false, 2, NONE))),
-        [5_882_559, 5_785_298]
+        [6_364_814, 6_255_923]
     );
 }
