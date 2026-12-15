@@ -111,7 +111,10 @@ mod tests {
                 IdleEffect::Enlist => run.enlist(k).unwrap(),
                 IdleEffect::Scan => {
                     for i in 1..n {
-                        assert!(run.scan_visit(k, (k + i) % n).unwrap().is_none());
+                        assert!(matches!(
+                            run.scan_visit(k, (k + i) % n).unwrap(),
+                            crate::run::Visited::Empty
+                        ));
                     }
                     run.scan_end(k).unwrap()
                 }

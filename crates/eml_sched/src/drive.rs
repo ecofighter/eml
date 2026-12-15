@@ -343,8 +343,8 @@ unsafe fn run_item<E: Exec>(
         Ok(()) => {
             let close_item = |core: &mut WorkerCore<E::P>, ctx: &mut Ctx<E::M>| {
                 close(core, ctx, home);
-                // 項を閉じるときまだ自分の一覧にあるjoinの仕事は、項がjoinしなかったforkである。それでも終わりは渡す
-                // (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+                // 項を閉じるときにdeckに載ったままのforkや、取られて片付いていないforkは、
+                // 項がjoinしなかったforkである。それでも終わりは渡す (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
                 if fork::unjoined(core) {
                     core.run().record(
                         k,

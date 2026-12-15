@@ -12,8 +12,8 @@ use crate::sleepers::Sleepers;
 verus! {
 
 /// 起こしを渡す先の、眠りの集合。シェルは自分の`Mutex`に入れて持つ。
-pub struct Set {
-    board: Arc<Board>,
+pub struct Set<J> {
+    board: Arc<Board<J>>,
     set: Sleepers,
     /// 機械の眠りの集合のトークン。値は`set`の並びである。
     #[allow(dead_code, reason = "検証だけが読む")]
@@ -71,14 +71,14 @@ proof fn nats_unlist(w: Seq<u32>, k: u32)
     assert(nats(w.remove(i)) =~= nats(w).remove(j));
 }
 
-impl Set {
+impl<J> Set<J> {
     pub closed spec fn wf(&self) -> bool {
         &&& self.set.wf()
         &&& self.tok@.instance_id() == self.board.id()
         &&& self.tok@.value() == nats(self.set.workers())
     }
 
-    pub(crate) fn fresh(board: Arc<Board>, Tracked(tok): Tracked<proto::set>) -> (r: Self)
+    pub(crate) fn fresh(board: Arc<Board<J>>, Tracked(tok): Tracked<proto::set>) -> (r: Self)
         requires
             tok.instance_id() == board.id(),
             tok.value() == Seq::<nat>::empty(),

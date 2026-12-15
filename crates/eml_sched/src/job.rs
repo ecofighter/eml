@@ -47,8 +47,8 @@ pub enum Done {
     Cell(CellRef),
 }
 
-/// まだ始めていない仕事。開いた一覧の中にだけあり、workerがそこから取る。仕事を運ぶ知らせはない (docs/spec/scheduler.mdの
-/// 「仕事の一覧」)。`Clone`でないので、1回だけ動く。
+/// まだ始めていない仕事。開いた一覧か、forkしたworkerのdeckのセルの中にだけあり、workerがそこから取る。仕事を運ぶ知らせ
+/// はない (docs/spec/scheduler.mdの「仕事の一覧」)。`Clone`でないので、1回だけ動く。
 #[derive(Debug, PartialEq, Eq)]
 pub struct Job {
     /// 仕事の閉包で、`id`への印が付いている。仕事はその参照を1つ持つ。
@@ -59,6 +59,10 @@ pub struct Job {
     pub site: u64,
     pub done: Done,
 }
+
+// deckのセルは中身を落とさずにrunの終わりに解放されるので、仕事は落とすときに何もしない。runが致命的に終わったときに
+// セルに残る仕事も、何も漏らさない (docs/spec/scheduler.mdの「runの終わり」)
+const _: () = assert!(!std::mem::needs_drop::<Job>());
 
 /// `Exec::enter`が終わりか次の待ちまで動かす、1つの項。
 #[derive(Debug, PartialEq, Eq)]

@@ -994,7 +994,7 @@ main () =
 | `for_mut` | `(Int -> a -> <Panic> a) -> MutArray a -> <Panic> MutArray a` | eml |
 | `for_mut_unboxed` | `Unboxed a => (Int -> a -> <Panic> a) -> MutUnboxedArray a -> <Panic> MutUnboxedArray a` | eml |
 
-- `par f g`は、`f ()`と`g ()`を2つの子として動かし、両方が終わるのを待って結果の組を返す。右の子は自分のworkerの開いた一覧に載り、空いたworkerが取る。どのworkerも取らなければ、joinが親のフレームで動かす ([スケジューラ](scheduler.md)の「`par`のforkとjoin」、[ネイティブの実行系](native.md)の「`par`」)。`par`の意味は[マルチコア対応の設計](../future/multicore.md)の「`par`の意味」にある
+- `par f g`は、`f ()`と`g ()`を2つの子として動かし、両方が終わるのを待って結果の組を返す。右の子は自分のworkerのdeckに載り、空いたworkerが取る。どのworkerも取らなければ、joinが親のフレームで動かす ([スケジューラ](scheduler.md)の「`par`のforkとjoin」、[ネイティブの実行系](native.md)の「`par`」)。`par`の意味は[マルチコア対応の設計](../future/multicore.md)の「`par`の意味」にある
 - 子のrowは`<Panic>`である。子が起こせるのは`Panic`だけで、`IO`、`Async`、`var`のエフェクト、ユーザーのエフェクトを子が起こしうる呼び出しは、呼び出しの所で型エラー (E2001かE2002) になる。子の中のhandlerは、子の中で起こした操作を捕まえる。エフェクトは`par`をまたげず、どの操作も`never`のエフェクトも同じである
 - `par : (Unit -> <Panic> a) -> (Unit -> <Panic> b) -> <Panic> (a, b)`は、stdの公開のexternである。子が捕まえない`Panic`は、子の底が運び ([ネイティブの実行系](native.md)の「`par`」)、joinが親の`par`の位置で起こし直す。両方の子は最後まで走り、起こし直すのは左の子の`Panic`である。左の子が値を返していれば右の子のものを起こし直し、もう一方の結果は手放す。位置は、子で`Panic`が起きたもののままである。親で捕まえなければ、組み込みの誤りの`Panic` (`1 / 0`など) も`panicked: <文言>` (`panicked: division by zero`) と表示する。子を通らずに根まで届いた同じ誤りは、文言だけ (`division by zero`) を表示する。子は`Lin`の値を捕まえても返してもよい。結果は組に一度入るか、`Panic`のときに一度手放される ([宣言](declarations.md)の「`extern`」)
 - 子で起こりうる`Panic`以外の失敗は、runを終わらせる実行時エラーである。ヒープの誤りと内部の誤り、呼び出しの深さの上限、メモリの上限、停止がそれにあたる。`exit`と`fail_io`は`IO`を要し、子のrowに`IO`はない

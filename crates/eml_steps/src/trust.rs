@@ -5,6 +5,8 @@
 const FILES: &[(&str, &str)] = &[
     ("board.rs", include_str!("board.rs")),
     ("claims.rs", include_str!("claims.rs")),
+    ("deck.rs", include_str!("deck.rs")),
+    ("hand.rs", include_str!("hand.rs")),
     ("idle.rs", include_str!("idle.rs")),
     ("lib.rs", include_str!("lib.rs")),
     ("limit.rs", include_str!("limit.rs")),
@@ -294,13 +296,13 @@ fn squeezed(text: &str) -> String {
         .collect()
 }
 
-/// 機械の遷移はどれも、カーネルのコード (`board.rs`、`slot.rs`、`set.rs`) のどこかで呼ばれる
+/// 機械の遷移はどれも、カーネルのコード (`board.rs`、`deck.rs`、`slot.rs`、`set.rs`) のどこかで呼ばれる
 /// (docs/implementation/architecture.mdの「`eml_steps`の内部」)。あるかどうかだけを見る。
 #[test]
 fn every_machine_step_is_called_by_the_kernel() {
     let text = |name: &str| FILES.iter().find(|(f, _)| *f == name).unwrap().1;
     let proto = text("proto.rs");
-    let kernel: String = ["board.rs", "slot.rs", "set.rs"]
+    let kernel: String = ["board.rs", "deck.rs", "slot.rs", "set.rs"]
         .into_iter()
         .map(|f| squeezed(text(f)))
         .collect();

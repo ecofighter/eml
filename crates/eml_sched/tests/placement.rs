@@ -64,7 +64,8 @@ fn clear_end_has_one_caller() {
 #[test]
 fn each_kernel_function_has_one_caller_module() {
     // `eml_steps`の各カーネルと`Open`の各操作と、それを行ってよいmodule。カーネルの状態 (`board`、`slot`、`set`) を
-    // 名指すのは`run.rs`だけで、ほかのmoduleは`Run`の関数を通してそれに触れる
+    // 名指すのは`run.rs`だけで、ほかのmoduleは`Run`の関数を通してそれに触れる。手は核が持ち、forkとjoinの速い道だけが
+    // それを使う
     let kernels: &[(&str, &[&str])] = &[
         ("plan::", &["drive.rs"]),
         ("idle::step", &[]),
@@ -72,15 +73,21 @@ fn each_kernel_function_has_one_caller_module() {
         ("eml_steps::board", &["run.rs"]),
         ("eml_steps::slot", &["run.rs"]),
         ("eml_steps::set", &["run.rs"]),
+        (
+            "eml_steps::hand",
+            &["core.rs", "fork.rs", "idle.rs", "run.rs"],
+        ),
+        ("Board::hand(", &["run.rs"]),
+        ("board.retire(", &["run.rs"]),
+        ("hand.offer(", &["idle.rs", "run.rs"]),
+        ("hand.take(", &["fork.rs", "run.rs"]),
         ("eml_steps::open", &[]),
         ("eml_steps::sleepers", &[]),
         ("Sleepers::", &[]),
-        ("push_join(", &[]),
         ("push_cell(", &[]),
         ("take_oldest(", &[]),
         ("take_detached(", &["idle.rs", "run.rs"]),
-        ("take_own(", &["fork.rs", "run.rs"]),
-        ("newest_join(", &["run.rs"]),
+        ("take_own(", &["fork.rs"]),
         ("limit::", &[]),
     ];
     let sources = sources("eml_sched");

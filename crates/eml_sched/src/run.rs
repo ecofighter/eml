@@ -9,10 +9,12 @@ use std::time::Duration;
 
 use eml_heap::{Control, IoWaker, Stop, Word};
 use eml_steps::board::Board;
+use eml_steps::hand::Hand;
 use eml_steps::idle::Effect as IdleEffect;
 use eml_steps::set::Set;
 use eml_steps::slot::{
-    Exit, Gate, Join, Leave, Parked as Answer, Published, Rest, Ring, Rise, Slot as Kernel, Visit,
+    Exit, Gate, Grown, Join, Leave, Parked as Answer, Published, Rest, Ring, Rise, Slot as Kernel,
+    Visit,
 };
 use eml_steps::verdict::{Effect as VerdictEffect, Registered};
 
@@ -104,10 +106,10 @@ pub(crate) struct Run {
     job_deadline: OnceLock<Duration>,
     /// カーネルの状態のうちlockの外にあるもの。runの数とworkerの位置はここにあり、読み書きするのはカーネルの関数だけで
     /// ある (docs/spec/scheduler.mdの「眠りと起こし」)。
-    board: Arc<Board>,
+    board: Arc<Board<Job>>,
     slots: Box<[Slot]>,
     /// 起こしを渡す先の、眠りの集合。
-    set: Ranked<Set>,
+    set: Ranked<Set<Job>>,
     /// workerがほかのworkerの開いた一覧から取った仕事。
     claims: AtomicU64,
     /// `wait_join`の呼び出しの数。
@@ -137,6 +139,19 @@ struct Slot {
     bin: OnceLock<Arc<HostBin>>,
 }
 
+/// 走査の1回の訪れの答え。
+pub(crate) enum Visited {
+    /// 仕事を取った。`serial`は、その欄での仕事の通し番号である。
+    Took {
+        serial: u64,
+        job: Job,
+        next: IdleEffect,
+    },
+    Empty,
+    /// deckの語が読みと交換の間に変わり、何も変わっていない。同じ欄をまた訪れる。
+    Raced,
+}
+
 /// `Park`の区間の答えと、カーネルが答えた次の効果。
 pub(crate) enum Parked {
     /// 静かでなかった: `woken`を下ろし、workerは起きたままである。`other`: 受け箱に知らせがあるか、止まりがある。
@@ -156,6 +171,24 @@ pub(crate) enum Risen {
     Asleep,
     /// 眠りはもう終わっていた。カーネルは何も変えていない。
     Awake,
+}
+
+/// カーネルの`grow`の答えを、runの失敗に写す。`Full`は段の数が上限に達したという答えで、どのビルドでも内部の誤りで
+/// ある (docs/spec/scheduler.mdの「仕事の一覧」)。
+fn grown(answer: Grown) -> Result<(), RunFault> {
+    match answer {
+        Grown::Grown => Ok(()),
+        Grown::Full => Err(RunFault::Internal("a deck ran out of levels")),
+        Grown::Misuse => Err(RunFault::Internal("a worker forks out of its turn")),
+    }
+}
+
+// vstdの`PCell`は中身を落とさないので、席に休むkitとその段のセルの持ち手は、boardが取り出さなければ漏れる。ここで
+// 呼べば、どの`WorkerCore`も落ちるときに手を置き終えている (docs/spec/scheduler.mdの「仕事の一覧」)。
+impl Drop for Run {
+    fn drop(&mut self) {
+        self.board.retire();
+    }
 }
 
 impl Run {
@@ -385,9 +418,10 @@ impl Run {
         (0..self.workers()).find(|&k| self.left[k as usize].load(Ordering::Relaxed))
     }
 
-    /// 開いた一覧にまだ仕事がある最初のworker。各一覧はその欄の区間で読む。
+    /// 開いた一覧かdeckにまだ仕事がある最初のworker。各一覧はその欄の区間で読み、deckはその語を1回読む。
     pub(crate) fn open_left(&self) -> Option<u32> {
-        (0..self.workers()).find(|&k| self.state(k as usize).open_len() != 0)
+        (0..self.workers())
+            .find(|&k| self.state(k as usize).open_len() != 0 || self.board.pending(k as usize))
     }
 
     /// 受け箱に動くはずの知らせを持つ最初のworkerと、その中に`Joined`の知らせがあるか。知らせがそのworkerの最後の
@@ -423,13 +457,13 @@ impl Run {
         !self.state(k as usize).notices().is_empty()
     }
 
-    /// worker `k`の受け箱の知らせを、届いた順にすべて取る。joinで待つworkerの受け箱は取らず、カーネルが断る
+    /// worker `k`の受け箱の知らせを、届いた順にすべて取る。forkを残したworkerの受け箱は取らず、カーネルが断る
     /// (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
     pub(crate) fn take_notices(&self, k: u32) -> Result<Vec<Notice>, RunFault> {
         self.state(k as usize)
             .take_notices()
             .ok_or(RunFault::Internal(
-                "a worker takes its notices while it waits at a join",
+                "a worker takes its notices with a fork pending",
             ))
     }
 
@@ -874,15 +908,14 @@ impl Run {
         }
     }
 
-    /// worker `k`が、項と項の間でほかの一覧から取るか空きの手順に入る前に、`Roam`に移る。自分の一覧にjoinの仕事があるか、
-    /// その仕事を持つworkerがいるか、ほかのworkerの仕事を持てば、カーネルが断る (docs/spec/scheduler.mdの「`par`の
-    /// forkとjoin」)。
+    /// worker `k`が、項と項の間でほかの一覧から取るか空きの手順に入る前に、`Roam`に移る。まだjoinしていないforkがあるか、
+    /// forkを負っているか、ほかのworkerの仕事を持てば、カーネルが断る (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
     pub(crate) fn roam(&self, k: u32) -> Result<(), RunFault> {
         if self.state(k as usize).roam() {
             Ok(())
         } else {
             Err(RunFault::Internal(
-                "a worker roams with a join job listed, lent or held",
+                "a worker roams with a fork pending or a job held",
             ))
         }
     }
@@ -950,11 +983,11 @@ impl Run {
         Ok(next)
     }
 
-    /// worker `k`の`Push`。自分の欄の1つの区間で仕事を積んで`listed`を書き、眠ったworkerがいて探すworkerがいないかを
-    /// 1回の読みで読む (docs/spec/scheduler.mdの「仕事の一覧」)。仕事の通し番号と次の効果を返す。
+    /// worker `k`の`Push`。自分の欄の1つの区間でセルの仕事を積んで`listed`を書き、眠ったworkerがいて探すworkerがいない
+    /// かを1回の読みで読む (docs/spec/scheduler.mdの「仕事の一覧」)。仕事の通し番号と次の効果を返す。
     #[inline]
-    pub(crate) fn push(&self, k: u32, job: Job, join: bool) -> Result<(u64, IdleEffect), RunFault> {
-        let published = self.state(k as usize).publish(job, join);
+    pub(crate) fn push(&self, k: u32, job: Job) -> Result<(u64, IdleEffect), RunFault> {
+        let published = self.state(k as usize).publish(job);
         match published {
             Published::Pushed { serial, next } => Ok((serial, next)),
             Published::Full => Err(RunFault::Internal("an open list ran out of serials")),
@@ -962,19 +995,18 @@ impl Run {
         }
     }
 
-    /// worker `k`の走査が欄`from`を、その欄の1つの区間で訪れ、最も古い仕事を取る。取ったら、その通し番号と仕事と次の
-    /// 効果を返す。
-    pub(crate) fn scan_visit(
-        &self,
-        k: u32,
-        from: u32,
-    ) -> Result<Option<(u64, Job, IdleEffect)>, RunFault> {
+    /// worker `k`の走査が欄`from`を、その欄の1つの区間で訪れ、最も古いセルの仕事を、なければそのworkerのdeckの最も古い
+    /// forkを取る (docs/spec/scheduler.mdの「仕事の一覧」)。
+    pub(crate) fn scan_visit(&self, k: u32, from: u32) -> Result<Visited, RunFault> {
         let misuse = || RunFault::Internal("a worker scans out of its turn");
         let slot = self.slots.get(from as usize).ok_or_else(misuse)?;
         let visited = slot.state.hold().scan_visit(k as usize);
         match visited {
-            Visit::Took { serial, job, next } => Ok(Some((serial, job, next))),
-            Visit::Empty => Ok(None),
+            Visit::Took {
+                serial, job, next, ..
+            } => Ok(Visited::Took { serial, job, next }),
+            Visit::Empty => Ok(Visited::Empty),
+            Visit::Raced => Ok(Visited::Raced),
             Visit::Misuse => Err(misuse()),
         }
     }
@@ -991,25 +1023,19 @@ impl Run {
         self.state(k as usize).take_detached()
     }
 
-    /// joinが自分の仕事 (通し番号`serial`のもの) を、worker `k`の欄の1つの区間で取る。`None`は、ほかのworkerがそれを
-    /// 取ったことを表す。それより新しいjoinの仕事が後ろに載っていれば内部の誤りである。
-    #[inline]
-    pub(crate) fn take_own(&self, k: u32, serial: u64) -> Result<Option<Job>, RunFault> {
-        let mut state = self.state(k as usize);
-        match state.take_own(serial) {
-            Some(job) => Ok(Some(job)),
-            None => match state.newest_join() {
-                Some(newest) if newest > serial => {
-                    Err(RunFault::Internal("a join's own job is behind a newer one"))
-                }
-                _ => Ok(None),
-            },
-        }
+    /// worker `k`の`Grow`。自分の欄の1つの区間で、deckに段を1つ足す。
+    pub(crate) fn grow(&self, k: u32) -> Result<(), RunFault> {
+        grown(self.state(k as usize).grow())
     }
 
-    /// worker `k`の自分の一覧にまだjoinの仕事があるか。その欄の1つの区間で読む。
-    pub(crate) fn unjoined(&self, k: u32) -> bool {
-        self.state(k as usize).newest_join().is_some()
+    /// worker `k`のdeckに、載せたか取られて片付いていないforkがあるか。deckの語を1回読む。lockは取らない。
+    pub(crate) fn pending(&self, k: u32) -> bool {
+        self.board.pending(k as usize)
+    }
+
+    /// worker `k`の手。kitはまだ席にある。手はworker `k`の核が持ち、`Run`は持たない (docs/spec/scheduler.mdの「もの」)。
+    pub(crate) fn hand(&self, k: u32) -> Hand<Job> {
+        Board::hand(&self.board, k as usize)
     }
 
     /// runのworker。worker 0を含む。
@@ -1234,10 +1260,11 @@ mod tests {
     use eml_heap::{Control, IoWaker, Limits};
 
     use eml_io::Clock;
+    use eml_steps::hand::{Hand, Offer, Take};
     use eml_steps::idle::Effect as IdleEffect;
-    use eml_steps::slot::Leave;
+    use eml_steps::slot::{Grown, Leave};
 
-    use super::{Cause, Parked, Run, Stopped};
+    use super::{Cause, Parked, Run, Stopped, Visited, grown};
     use crate::cells::HostBin;
     use crate::driver::RunClock;
     use crate::error::RunFault;
@@ -1273,7 +1300,10 @@ mod tests {
                 IdleEffect::Enlist => run.enlist(k).unwrap(),
                 IdleEffect::Scan => {
                     for i in 1..n {
-                        assert!(run.scan_visit(k, (k + i) % n).unwrap().is_none());
+                        assert!(matches!(
+                            run.scan_visit(k, (k + i) % n).unwrap(),
+                            Visited::Empty
+                        ));
                     }
                     run.scan_end(k).unwrap()
                 }
@@ -1341,7 +1371,7 @@ mod tests {
         assert_eq!(
             run.roam(1),
             Err(RunFault::Internal(
-                "a worker roams with a join job listed, lent or held"
+                "a worker roams with a fork pending or a job held"
             ))
         );
         run.unroam(1).unwrap();
@@ -1351,6 +1381,25 @@ mod tests {
                 "a worker returns from a roam it is not in"
             ))
         );
+    }
+
+    /// worker `k`の手で、即値を閉包に持つjoinの仕事をそのdeckに載せる。kitを席に戻した手と、forkの通し番号を返す。
+    fn fork_on(run: &Run, k: u32) -> (Hand<crate::job::Job>, u64) {
+        let mut hand = run.hand(k);
+        let mut job = join_job();
+        loop {
+            assert!(hand.lift());
+            let offered = hand.offer(job);
+            hand.lay();
+            match offered {
+                Offer::Done { serial, .. } => return (hand, serial),
+                Offer::Grow(back) => {
+                    job = back;
+                    run.grow(k).unwrap();
+                }
+                Offer::Misuse(_) => panic!("the fork is refused"),
+            }
+        }
     }
 
     /// 即値を閉包に持つjoinの仕事。
@@ -1389,7 +1438,12 @@ mod tests {
             effect = match effect {
                 IdleEffect::Enlist => run.enlist(k).unwrap(),
                 IdleEffect::Scan => {
-                    let (s, _, next) = run.scan_visit(k, from).unwrap().unwrap();
+                    let Visited::Took {
+                        serial: s, next, ..
+                    } = run.scan_visit(k, from).unwrap()
+                    else {
+                        panic!("the visit takes nothing");
+                    };
                     serial = Some(s);
                     next
                 }
@@ -1441,7 +1495,7 @@ mod tests {
             ..Limits::default()
         }));
         let run = Run::separate(control, 1, RunClock::start(Clock::real()), None);
-        let (serial, _) = run.push(0, join_job(), true).unwrap();
+        let (_hand, serial) = fork_on(&run, 0);
         assert_eq!(take_in_turn(&run, 1, 0), serial);
         assert!(matches!(
             run.park(1),
@@ -1449,8 +1503,8 @@ mod tests {
         ));
     }
 
-    /// joinで待つworkerの受け箱を取る呼び出しをカーネルは断り、シェルはそれを内部の誤りとする
-    /// (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+    /// joinで待つworkerの受け箱を取る呼び出しをカーネルは断り、シェルはそれを内部の誤りとする。joinで待つworkerは、
+    /// 取られたforkを負っている (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
     #[test]
     fn a_refused_take_notices_is_internal() {
         use eml_steps::slot::Join;
@@ -1460,13 +1514,16 @@ mod tests {
             ..Limits::default()
         }));
         let run = Run::new(control, 2, RunClock::start(Clock::real()));
-        let (serial, _) = run.push(0, join_job(), true).unwrap();
+        let (mut hand, serial) = fork_on(&run, 0);
         assert_eq!(take_in_turn(&run, 1, 0), serial);
+        assert!(hand.lift());
+        assert!(matches!(hand.take(serial), Take::Stolen));
+        hand.lay();
         assert!(matches!(run.state(0).join_begin(serial), Join::Waiting));
         assert!(matches!(
             run.take_notices(0),
             Err(RunFault::Internal(
-                "a worker takes its notices while it waits at a join"
+                "a worker takes its notices with a fork pending"
             ))
         ));
     }
@@ -1542,7 +1599,7 @@ mod tests {
             ..Limits::default()
         }));
         let run = Run::separate(control, 2, RunClock::start(Clock::real()), None);
-        let (serial, _) = run.push(0, join_job(), true).unwrap();
+        let (mut hand, serial) = fork_on(&run, 0);
         // worker 1が走査の訪問でjoinの仕事を取る
         run.roam(1).unwrap();
         let mut effect = run.raise_sleepers(1).unwrap();
@@ -1553,7 +1610,10 @@ mod tests {
                 other => panic!("{other:?}"),
             };
         };
-        assert!(matches!(taken, Some((s, _, _)) if s == serial));
+        assert!(matches!(taken, Visited::Took { serial: s, .. } if s == serial));
+        assert!(hand.lift());
+        assert!(matches!(hand.take(serial), Take::Stolen));
+        hand.lay();
         // worker 2がすべての欄を終える。止めるビットは立てない
         assert_eq!(run.leave(2), Ok(()));
         let signs = Signs::new(3);
@@ -1574,5 +1634,21 @@ mod tests {
         assert_eq!(run.job_wait(ms(10)), ms(1000));
         assert_eq!(run.job_wait(ms(400)), ms(610));
         assert_eq!(run.job_wait(ms(2000)), Duration::ZERO);
+    }
+
+    /// 段の数が上限に達したというカーネルの答え`Full`は、どのビルドでも内部の誤りである。`grow`の誤用の答えは、別の
+    /// 内部の誤りである。2^30段のdeckは作れないので、シェルの写し方 (`grown`) をカーネルの答えの値に当てて確かめる
+    /// (docs/spec/scheduler.mdの「仕事の一覧」)。
+    #[test]
+    fn a_fork_past_the_last_level_is_an_internal_error() {
+        assert_eq!(grown(Grown::Grown), Ok(()));
+        assert_eq!(
+            grown(Grown::Full),
+            Err(RunFault::Internal("a deck ran out of levels"))
+        );
+        assert_eq!(
+            grown(Grown::Misuse),
+            Err(RunFault::Internal("a worker forks out of its turn"))
+        );
     }
 }

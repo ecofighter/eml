@@ -18,8 +18,9 @@ use eml_sched::config::RunConfig;
 use eml_sched::core::WorkerCore;
 use eml_sched::error::RunFault;
 use eml_sched::exec::{Env, Exec, Halt, Place, Workers};
-use eml_sched::job::{Item, Root};
-use eml_sched::policy::{Point, Policy, ShellPoint};
+use eml_sched::fork;
+use eml_sched::job::{End, Item, Root};
+use eml_sched::policy::{InOrder, Point, Policy, ShellPoint};
 use eml_sched::run::{Cause, Stopped};
 
 use crate::support::{
@@ -379,4 +380,33 @@ fn a_driver_that_panics_at_quiesce_and_in_its_drop_does_not_unwind_the_factory()
     assert_eq!(outcome.retired.len(), 1);
     assert!(outcome.retired[0].driver_kept);
     assert!(seen.dropped.load(Ordering::SeqCst));
+}
+
+/// forkをjoinせずにpanicしたworkerは、kitを手に持ったままである。ループはpanicを自分の止まりに記録し、`leave`は欄を
+/// 終えてworkerを抜ける。その後の最後の取り出しはカーネルが断るが、その内部の誤りは先の止まりを置き換えないので、
+/// runはpanicで終わる。ほかのworkerが子を取っていても取っていなくても、同じである。
+#[test]
+fn a_worker_that_panics_with_forks_pending_ends_the_run() {
+    let enter = |core: &mut WorkerCore<InOrder>, ctx: &mut Ctx<Checked>, item| {
+        match item {
+            Item::Root(Root::Main) => {
+                // SAFETY: 閉包は即値で、子は項が戻る前にpanicで途切れる。
+                unsafe { fork::fork(core, ctx, Word::UNIT, 0) }.unwrap();
+                // SAFETY: 同じ。
+                unsafe { fork::fork(core, ctx, Word::UNIT, 1) }.unwrap();
+                panic!("an item panics with forks pending");
+            }
+            Item::Job(job) => core.set_end(End::Value(job.g.into_word())),
+            Item::Entry(_) | Item::Root(Root::Result) => {}
+        }
+        Ok(())
+    };
+    let scripts = Watching {
+        inner: many(2, InOrder, &enter),
+        seen: Mutex::new(Vec::new()),
+    };
+    let outcome = run(&scripts, &control(2));
+    assert_eq!(outcome.stop, panicked());
+    assert!(scripts.seen.lock().unwrap().contains(&Err(Halt::Panicked)));
+    assert_eq!(outcome.retired.len(), 2);
 }

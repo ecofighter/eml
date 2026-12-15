@@ -16,7 +16,7 @@
 
 ほかの文書から借りる用語:
 
-- worker: OSのスレッド1つと、それが持つ`Ctx`、ヒープ、受け箱、準備のできた列、開いた一覧と、本物の時計ではI/Oのdriverの組 ([スケジューラ](scheduler.md))
+- worker: OSのスレッド1つと、それが持つ`Ctx`、ヒープ、受け箱、準備のできた列、開いた一覧、deckと、本物の時計ではI/Oのdriverの組 ([スケジューラ](scheduler.md))
 - タスク: `Async`のタスク。登録表のセルと、待つ間はその継続である ([スケジューラ](scheduler.md))
 - driver: trait `IoDriver`を実装し、I/Oの操作を受け付けて完了を返すもの。`Word`にも`Ctx`にもRCにも触れず、記憶には`RawBuf`を通してだけ届く ([I/O](io.md))
 

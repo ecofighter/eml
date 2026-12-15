@@ -875,8 +875,8 @@ impl<'s> Shell<'s> {
     }
 
     /// runを終わらせる出来事。理由によらず、worker `k`のループが戻った。ループのpanicを記録し、方針に`Leave`を知らせ、
-    /// ENDを立て、すべての欄を終えてすべてのworkerを起こし、`k`を`running`から抜く。ENDは記録と知らせのcatchの後で
-    /// 立てるので、そのどちらがpanicしてもENDは立つ。どれかがpanicしたら`None`を返す。
+    /// ENDを立て、手のkitを席に戻し、すべての欄を終えてすべてのworkerを起こし、`k`を`running`から抜く。ENDは記録と
+    /// 知らせのcatchの後で立てるので、そのどちらがpanicしてもENDは立つ。どれかがpanicしたら`None`を返す。
     ///
     /// # Safety
     /// `this`は`callback`が受け取ったポインタで、`callback`の`# Safety`が成り立つ。
@@ -896,12 +896,16 @@ impl<'s> Shell<'s> {
             }
         });
         self.control.end_run();
+        // `leave`はworkerの位置を選ぶので、項が持ち上げたままにしたkitを先に席に戻す (docs/spec/scheduler.mdの「runの
+        // 終わり」)
+        // SAFETY: この関数の`# Safety`による。閉包は借用を残さない (SM-5)。
+        let laid = catch(|| unsafe { E::with(this, |core, _| core.hand().lay()) });
         let woke = catch(|| {
             if let Err(fault) = self.run.leave(k) {
                 self.run.record(k, Cause::Fault(fault));
             }
         });
-        recorded.and(reported).and(noted).and(woke)
+        recorded.and(reported).and(noted).and(laid).and(woke)
     }
 
     /// worker `k`のfactoryが`run`を呼ばずに戻った。それがrunを終わらせる出来事である。どれかがpanicしたら`None`を返す。
