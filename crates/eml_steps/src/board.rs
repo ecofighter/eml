@@ -63,7 +63,7 @@ pub enum At {
     /// `pick`だけがこれを答える: そのworkerはいないか、位置がほかの呼び出しの中にある。
     Out,
     /// 起きて`running`に数えられ、ループか項を動かす。次の手順は入口の最初の手順である: 出すことは`Publish`、空きの
-    /// 手順は`Roam`から`Idle`、メインのworkerのparkは`MainPark`から入る。
+    /// 手順は`Roam`から`Idle`か`Search`、メインのworkerのparkは`MainPark`から入る。
     Work,
     /// 項と項の間で、何も出しておらず、何も持たず、ほかの一覧から取るか空きの手順に入るところ
     /// (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
@@ -100,6 +100,7 @@ pub enum Mark {
 pub open spec fn entered(v: At, entry: Option<idle::At>) -> bool {
     ||| v is Work && entry == Some(idle::At::MainPark)
     ||| v is Roam && entry == Some(idle::At::Idle)
+    ||| v is Roam && entry == Some(idle::At::Search)
 }
 
 impl At {
@@ -500,7 +501,7 @@ impl<J> Board<J> {
                 Some(at) => {
                     let from_work = matches!(v, At::Work);
                     let to_park = matches!(at, idle::At::MainPark);
-                    let to_idle = matches!(at, idle::At::Idle);
+                    let to_idle = matches!(at, idle::At::Idle | idle::At::Search);
                     if !((from_work && to_park) || (!from_work && to_idle)) {
                         return None;
                     }
@@ -690,9 +691,10 @@ impl<J> Board<J> {
         idle::Effect,
     >
         requires
-            want == idle::Effect::IncSleepers && entry == Some(idle::At::Idle) || (want
-                == idle::Effect::DecSleepers || want == idle::Effect::IncSearching || want
-                == idle::Effect::DecSearching) && entry is None,
+            want == idle::Effect::IncSleepers && entry == Some(idle::At::Idle) || want
+                == idle::Effect::IncSearching && entry == Some(idle::At::Search) || (want
+                == idle::Effect::DecSleepers || want == idle::Effect::DecSearching)
+                && entry is None,
     {
         let (_, x, Tracked(g)) = self.take_idle(k, entry, want);
         let pc = match x {
@@ -761,9 +763,10 @@ impl<J> Board<J> {
         self.wait_count(k, idle::Effect::DecSleepers, None)
     }
 
-    /// worker `k`の`IncSearching`。答えは次の効果で、`None`は誤用である。
+    /// worker `k`の`IncSearching`。空きの手順の入口`Search`の最初の効果でもある。答えは次の効果で、`None`は誤用で
+    /// ある。
     pub fn raise_searching(&self, k: usize) -> Option<idle::Effect> {
-        self.wait_count(k, idle::Effect::IncSearching, None)
+        self.wait_count(k, idle::Effect::IncSearching, Some(idle::At::Search))
     }
 
     /// worker `k`の`DecSearching`。答えは次の効果で、`None`は誤用である。

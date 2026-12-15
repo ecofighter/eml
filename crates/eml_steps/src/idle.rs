@@ -39,7 +39,8 @@ pub enum Effect {
     Work,
 }
 
-/// 手順のどこにいるか。各値はシェルが直前に行った効果を表し、始めの値`Publish`、`Idle`、`MainPark`は入口を表す。
+/// 手順のどこにいるか。各値はシェルが直前に行った効果を表し、始めの値`Publish`、`Idle`、`Search`、`MainPark`は入口を
+/// 表す。
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum At {
     Publish,
@@ -47,6 +48,8 @@ pub enum At {
     PassedOn,
     Woke,
     Idle,
+    /// ほかのworkerから取った仕事を動かし終えたworkerの入口。眠る側でなく探す側として始まる。
+    Search,
     /// `rescan`: 規則3の探索が何も取らず、workerは走査の前に自分を載せ直す。
     RaisedSleepers { rescan: bool },
     Enlisted { rescan: bool },
@@ -181,6 +184,7 @@ pub open spec fn step_spec(pc: Pc, seen: Seen) -> (Pc, Effect) {
         },
         At::Woke => to(pc, At::Done, Effect::Work),
         At::Idle => to(pc, At::RaisedSleepers { rescan: false }, Effect::IncSleepers),
+        At::Search => to(pc, At::RaisedSearching, Effect::IncSearching),
         At::RaisedSleepers { rescan } => to(pc, At::Enlisted { rescan }, Effect::Enlist),
         At::Enlisted { rescan } => if rescan {
             to(pc, At::LoweredSearching, Effect::DecSearching)
@@ -317,6 +321,7 @@ pub fn step(pc: Pc, seen: Seen) -> (r: (Pc, Effect))
         },
         At::Woke => (At::Done, Effect::Work),
         At::Idle => (At::RaisedSleepers { rescan: false }, Effect::IncSleepers),
+        At::Search => (At::RaisedSearching, Effect::IncSearching),
         At::RaisedSleepers { rescan } => (At::Enlisted { rescan }, Effect::Enlist),
         At::Enlisted { rescan } => if rescan {
             (At::LoweredSearching, Effect::DecSearching)
