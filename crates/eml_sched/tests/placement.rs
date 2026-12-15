@@ -841,6 +841,33 @@ fn listed_is_read_only_by_the_verdict_and_under_its_lock() {
     }
 }
 
+/// joinの居残りは`wait_join`の中だけにあり、地点`Linger`の直後、最初の区間の後で条件変数の待ちの前に、自分の止める語を
+/// 待つ (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+#[test]
+fn a_worker_lingers_only_after_the_point_linger() {
+    let files = new_files();
+    assert_eq!(files_with(&files, "linger", true), ["run.rs"]);
+    let joins: Vec<&str> = files
+        .iter()
+        .filter(|source| count(&outside_tests(&source.code), ".linger_join(", false) > 0)
+        .map(|source| source.path.as_str())
+        .collect();
+    assert_eq!(joins, ["fork.rs"]);
+    let fork = code_of(&files, "fork.rs");
+    let wait = body_of(&fork, "wait_join");
+    let order: Vec<Option<usize>> = [
+        "run.join_try(k,serial,core.signs())",
+        "core.at(Point::Shell(ShellPoint::Linger));run.linger_join(k);run.join_wait(k,serial,core.signs())",
+    ]
+    .iter()
+    .map(|pattern| wait.find(pattern))
+    .collect();
+    assert!(
+        matches!(order[..], [Some(a), Some(b)] if a < b),
+        "wait_join lingers out of its order ({RUNTIME})"
+    );
+}
+
 /// `code`の`.share(`の呼び出しごとに、それを含む関数の名前と、同じ本体でその前に`.reclaim_if_due(`を呼ぶか。
 fn shares(code: &str) -> Vec<(String, bool)> {
     code.match_indices(".share(")

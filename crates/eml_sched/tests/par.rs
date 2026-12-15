@@ -911,11 +911,12 @@ fn a_join_wait_takes_only_its_own_serial() {
     let outcome = run(&scripts, &control(3));
     assert_eq!(outcome.stop, None);
     assert_eq!(*seen.lock().unwrap(), [(2, Got::Taken), (1, Got::Taken)]);
-    assert_eq!(outcome.counts.join_waits, 2);
+    assert_eq!(outcome.counts.join_waits, 1);
     assert_eq!(
         hook.shell(0),
         [
             ShellPoint::JoinWait,
+            ShellPoint::Linger,
             ShellPoint::JoinWait,
             ShellPoint::Leave
         ]

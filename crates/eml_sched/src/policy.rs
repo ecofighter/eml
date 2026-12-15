@@ -17,8 +17,11 @@ pub enum Point {
 /// どのカーネルも決めない、シェルの地点。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShellPoint {
-    /// `wait_join`が待つ前。
+    /// `wait_join`が最初の区間を取る前。
     JoinWait,
+    /// workerが居残る前。`wait_join`の最初の区間が値も止まりも見なかった後である (docs/spec/scheduler.mdの
+    /// 「`par`のforkとjoin」)。
+    Linger,
     /// hostが操作を自分のdriverに出す前。
     Submit,
     /// hostが完了を持ち主に渡すために`cells`を呼ぶ前。
