@@ -1372,6 +1372,17 @@ fn a_raced_visit_changes_nothing() {
             stolen
         });
         let thief = scope.spawn(|| {
+            // 盗む側の表明が落ちても、`Joined`を待つ持ち主は起きる
+            struct Release<'a>(&'a (Mutex<u64>, Condvar));
+            impl Drop for Release<'_> {
+                fn drop(&mut self) {
+                    if thread::panicking() {
+                        *self.0.0.lock().unwrap_or_else(|e| e.into_inner()) = u64::MAX;
+                        self.0.1.notify_all();
+                    }
+                }
+            }
+            let _release = Release(&sent);
             let mut taken = BTreeSet::new();
             let mut sends = 0u64;
             while !done.load(Ordering::SeqCst) {
