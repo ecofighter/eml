@@ -19,8 +19,8 @@ pub enum Point {
 pub enum ShellPoint {
     /// `wait_join`が最初の区間を取る前。
     JoinWait,
-    /// workerが居残る前。`wait_join`の最初の区間が値も止まりも見なかった後である (docs/spec/scheduler.mdの
-    /// 「`par`のforkとjoin」)。
+    /// workerが居残る前。`wait_join`では最初の区間が値も止まりも見なかった後、空きの手順では入口`Search`の
+    /// `IncSearching`の後である (docs/spec/scheduler.mdの「眠りと起こし」、「`par`のforkとjoin」)。
     Linger,
     /// hostが操作を自分のdriverに出す前。
     Submit,

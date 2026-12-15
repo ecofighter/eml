@@ -562,10 +562,10 @@ HIR への変換では、名前解決に加えて、名前の重複と未定義�
 - `counters.rs`: `Std.Atomic.Counter`の表 (`Counter`、`new`、`find`) で、プロセスに1つである。`unsafe`を持たず、`error`だけをimportする
 - `job.rs`: 項と仕事 (`Job`、`Done`)、`cells`の外で語がworkerの間を渡る2つの形`Marked`と`Moved`。子か仕事の終わり`End`もここから公開する。`End`と位置の型`CodeAt`は、仕事のセルが持つので`cells.rs`で定義し、`End`は`job.rs`が、`CodeAt`は`error.rs`が再公開する。スケジューラに属さない`cells`は、スケジューラのファイルをimportしないためである (下の`tests/layers.rs`)
 - `policy.rs`: `Policy`、`Point`、`ShellPoint`、`InOrder`、`Seeded`、`Standard`
-- `run.rs`: 1つのrunのworkerが分け合うもの。`Stopped`と`Cause`を持つ止まりの記録などである。`Run`は落ちるときに`Board::retire`を呼ぶ。この2つを`sequence.rs`でなくここに置くのは、`Run`がそれを記録し、`sequence`をimportするものはないからである。居残りの補助関数`linger`と、joinの居残りが読むもの (`Run::linger_join`) も持つ
+- `run.rs`: 1つのrunのworkerが分け合うもの。`Stopped`と`Cause`を持つ止まりの記録などである。`Run`は落ちるときに`Board::retire`を呼ぶ。この2つを`sequence.rs`でなくここに置くのは、`Run`がそれを記録し、`sequence`をimportするものはないからである。居残りの補助関数`linger`と、2つの居残りが読むもの (`Run::linger_join`、`Run::work_shown`) も持つ
 - `core.rs`: `WorkerCore`。workerが自分で持つスケジューラの部分である。workerの手を持ち、`Run`への2つの入口を持つ。`run`は、手が持ち上げたkitを席に戻してから`Run`を返し、workerのスレッドからカーネルの欄の関数に届く呼び出しはどれもこれを通る。`run_bare`はカーネルを呼ばない読み (方針、数、記録) のためのもので、手に触れない。核を落とすときも手のkitを席に戻す
 - `exec.rs`: エンジンがrunの手順に渡すもの (`Exec`、`Workers`、`Env`、`Halt`、`Place`)
-- `idle.rs`: 空きのworkerのインタプリタ。セルの仕事を出すこと、手でforkを載せること、走査 (`Raced`の後の同じ欄の訪れ直しを含む)、判定 (`eml_steps::verdict`) を動かす
+- `idle.rs`: 空きのworkerのインタプリタ。セルの仕事を出すこと、手でforkを載せること、走査 (`Raced`の後の同じ欄の訪れ直しを含む)、判定 (`eml_steps::verdict`) を動かす。入口`Search`から入ったときは、走査の前に居残る
 - `hosting.rs`: workerのdriver。作ってwakerとbinを置くこと、出した操作の数 (`hosted`、`to_collect`)、OSの源とメインのworkerの待ちの上限 (`poll`、`poll_cap`)、静止 (`quiesce`)、退かせること (`retire`) である
 - `pool.rs`: プールの仕事 (`submit`、`take`、`Answer`)
 - `fork.rs`: `par`のforkとjoin (`fork`、手で取り戻す`take_own`、`wait_join`、`join`)、`compute`の仕事を出すこと (`fork_cell`)、受け手への語の印 (`mark`)

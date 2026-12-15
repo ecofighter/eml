@@ -325,6 +325,16 @@ impl<'a> Hook<'a> {
 }
 
 impl Hook<'_> {
+    /// worker `k`が知らせたすべての地点。知らせた順である。
+    pub fn points(&self, k: u32) -> Vec<Point> {
+        self.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|&(worker, point)| (worker == k).then_some(point))
+            .collect()
+    }
+
     /// worker `k`が知らせたシェルの地点。知らせた順である。
     pub fn shell(&self, k: u32) -> Vec<ShellPoint> {
         self.seen

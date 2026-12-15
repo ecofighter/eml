@@ -46,10 +46,11 @@ pub enum Cause {
 pub(crate) const STOP_BITS: u32 =
     Control::INTERRUPT | Control::TERMINATE | Control::MEMORY | Control::END;
 
-/// 1回の居残りの長さ。時計を読まずにpauseの命令の数で数え、眠りと起こしの1組の費用ほどだけ待つ (
-/// docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+/// 1回の居残りの長さ。時計を読まずにpauseの命令の数で数え、眠りと起こしの1組の費用ほどだけ待つ。joinの居残りも探す
+/// 側の居残りも、この上限で打ち切る (docs/spec/scheduler.mdの「`par`のforkとjoin」、「眠りと起こし」)。
 pub(crate) const LINGER: u32 = 1000;
-/// 居残りが2回の読みの間に置くpauseの数。
+/// 居残りが、何も見なかった読みのたびにその後に置くpauseの数。最後の読みの後にも置く (docs/spec/scheduler.mdの
+/// 「`par`のforkとjoin」、「眠りと起こし」)。
 pub(crate) const PACE: u32 = 16;
 
 /// `seen`を最大`LINGER / PACE`回読み、偽を読んだ読みの後に`PACE`回のpauseを置く。真を読んだらすぐ戻る。答えは真を読ん
@@ -716,6 +717,13 @@ impl Run {
         linger(|| self.control.worker_bits(k as usize) != 0)
     }
 
+    /// 探す側の居残りが待つもの。自分の止める語が0でないか、ほかのworkerのdeckか開いた一覧に取れる仕事がある。どちらの
+    /// 読みもlockを取らず、何も決めない (docs/spec/scheduler.mdの「眠りと起こし」)。
+    pub(crate) fn work_shown(&self, k: u32) -> bool {
+        self.control.worker_bits(k as usize) != 0
+            || (0..self.workers()).any(|j| j != k && self.board.shows_work(j as usize))
+    }
+
     pub(crate) fn join_waits(&self) -> u64 {
         self.join_waits.load(Ordering::Relaxed)
     }
@@ -1011,7 +1019,7 @@ impl Run {
         }
     }
 
-    /// worker `k`の`IncSleepers`。空きの手順の最初の効果である。次の効果を返す。
+    /// worker `k`の`IncSleepers`。空きの手順の入口`Idle`の最初の効果でもある。次の効果を返す。
     pub(crate) fn raise_sleepers(&self, k: u32) -> Result<IdleEffect, RunFault> {
         counted(self.board.raise_sleepers(k as usize))
     }
@@ -1693,6 +1701,33 @@ mod tests {
         let run = Run::new(control.clone(), 2, RunClock::start(Clock::real()));
         control.interrupt();
         assert!(run.linger_join(0));
+    }
+
+    /// 探す側の居残りが待つものは、ほかのworkerのdeckの取れる段か、自分の止める語である。自分のdeckは数えない (
+    /// docs/spec/scheduler.mdの「眠りと起こし」)。
+    #[test]
+    fn a_searcher_sees_another_deck_or_its_own_word() {
+        use super::Notice;
+
+        let control = Arc::new(Control::new(Limits {
+            workers: 3,
+            ..Limits::default()
+        }));
+        let run = Run::new(control, 3, RunClock::start(Clock::real()));
+        assert!(!run.work_shown(1));
+        let (_hand, _serial) = fork_on(&run, 0);
+        assert!(run.work_shown(1));
+        assert!(run.work_shown(2));
+        assert!(!run.work_shown(0));
+        run.send(
+            0,
+            0,
+            Notice::Joined {
+                serial: 1,
+                value: unit_value(),
+            },
+        );
+        assert!(run.work_shown(0));
     }
 
     /// カーネルが`leave`に`Left`と答えなかったworkerも、すべての欄を終えている。眠った形のworkerは起き、ほかの

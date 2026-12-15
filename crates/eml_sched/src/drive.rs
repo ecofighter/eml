@@ -31,6 +31,9 @@ struct Pass {
     detached: bool,
     foreign: bool,
     looked: bool,
+    /// ループが最後に動かした項は、ほかのworkerから取った仕事だった。次の空きの手順は入口`Search`から始まる (
+    /// docs/spec/scheduler.mdの「眠りと起こし」)。
+    took: bool,
 }
 
 /// 手順の後にループがすること。
@@ -97,6 +100,7 @@ impl Loop {
                 detached: false,
                 foreign: false,
                 looked: false,
+                took: false,
             },
         }
     }
@@ -266,9 +270,10 @@ unsafe fn perform<E: Exec>(
         }
         Step::Idle => {
             let scope = pass.scope;
+            let took = std::mem::take(&mut pass.took);
             // SAFETY: `drive`の`# Safety`による (SM-5)。
             // `ctx`は`with`が貸したこのworkerの`Ctx`である。
-            let verdict = unsafe { E::with(this, |core, ctx| idle::idle(core, ctx, scope)) };
+            let verdict = unsafe { E::with(this, |core, ctx| idle::idle(core, ctx, scope, took)) };
             match verdict {
                 Verdict::RootClosed => {
                     pass.root = RootState::Closed;
@@ -286,6 +291,8 @@ unsafe fn perform<E: Exec>(
             }
         }
     };
+    // 通し番号を持つのは、ほかのworkerの一覧かdeckから取った仕事だけである
+    pass.took = serial.is_some();
     // SAFETY: `drive`の`# Safety`による。
     leave_on_halt(unsafe { run_item(this, k, home, item, current, serial) })
 }
