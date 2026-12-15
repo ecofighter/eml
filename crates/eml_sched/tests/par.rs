@@ -922,9 +922,11 @@ fn a_join_wait_takes_only_its_own_serial() {
     );
 }
 
-/// joinせずに戻る項は、取られた子の`Joined`をループに残す。ループの受け箱の手順がそれに会い、内部の誤りでrunを終える。
+/// 取られた子の`Joined`が受け箱に届いた後に、それを取らずに戻る項は、内部の誤りである。`Joined`を待つ間、forkは片付い
+/// ておらずdeckの語は0でないので、項を閉じる確かめがそれを見つける。受け箱はforkを残したまま取られず、`Joined`はループに
+/// 会わない。
 #[test]
-fn a_joined_notice_that_reaches_the_loop_is_an_internal_error() {
+fn an_item_that_returns_without_taking_its_joined_notice_is_an_internal_error() {
     let (taken, sent) = (Latch::default(), Latch::default());
     let closing = AtomicBool::new(false);
     let hook = Hook::new(|k, _| {
@@ -955,7 +957,9 @@ fn a_joined_notice_that_reaches_the_loop_is_an_internal_error() {
         outcome.stop,
         Some(Stopped {
             worker: 0,
-            cause: Cause::Fault(RunFault::Internal("a joined notice reaches the loop")),
+            cause: Cause::Fault(RunFault::Internal(
+                "an item returns with a fork it did not join"
+            )),
         })
     );
 }

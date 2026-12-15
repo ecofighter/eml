@@ -300,7 +300,7 @@ Every gate's command is in DS §6. A command written with `<dev>` there is run w
   - G-aot
   - G-M: M1 falls at least 10% in every round against both copies, with the other rows as DS §6.3's table
   - G-lift: under 1,000 lifts on `pfib 30` at N = 1
-  - `git diff HEAD~1 -- docs crates | command grep '^+' | command grep -n 'par-lockfree\|docs/plans\|2026-12'` → prints nothing.
+  - `git diff HEAD~1 -- docs crates ':!docs/plans' | command grep '^+' | command grep -n 'par-lockfree\|docs/plans\|2026-12'` → prints nothing.
 
   The commit message records the cost table, every G-M number, the lift count, and the test changes by kind.
 - **Stop rules.** DS §7:
@@ -310,7 +310,7 @@ Every gate's command is in DS §6. A command written with `<dev>` there is run w
   - A test outside DS §10's lists needs a kind-1 or kind-2 change → stop; the plan is amended first.
   - G-miri reports undefined behaviour or a data race → stop; a Fable advisor rules before any fix.
 - **Pitfalls.**
-  - DS §9 lists the four sites that reach `Run` outside `core.run()`. The Leave step's `leave` in `sequence.rs` and the collect's `take_notices` in `core.rs` need an explicit lay.
+  - DS §9 lists the five sites that reach `Run` outside `core.run()` (the fifth is `Run`'s drop, which calls `Board::retire`). The Leave step's `leave` in `sequence.rs` and the collect's `take_notices` in `core.rs` need an explicit lay.
   - The `drain` requirement rests on notices being taken only between items. If a collect runs inside an item with a fork pending, the kernel answers `Misuse`; stop and report. The last pass after a cut is the expected exception and is harmless (DS §1.4, Notices).
   - Cloned `Arc<Run>` handles in `idle.rs` must not run an item, job or fork while held.
   - `Board::pending` reads the whole word, so the item close now also finds a stolen fork that was never joined. For that reason three tests of `eml_sched` change (two get a new expected stop and a new name; `a_late_joined_notice_does_not_fail_an_exit` gets a script that exits as real code does) and one is deleted (DS §10). The three `Joined` arms of the shell stay as they are (C-27). The spec keeps the sentences on what the arms do and changes `scheduler.md:151`, `:153` and `:373` as DS §8 U2 says. One more test that changes this way is outside the list: stop.
@@ -482,3 +482,4 @@ CI on `plan/par-lockfree`:
   - **The visit order (cell jobs first) is policy, not a proved statement.** The machine allows either order; tests and the explorer pin it, and U2's 「証明すること」 does not list it.
   - **Text fixes.** DS §3.2 row 3 names the guard the steal really replaces, `stolen` names `once`, and 「deckを伸ばすこと」 joins the position-free steps beside ST-2.
   - The counts became 66 transitions and 32 invariants, and the top cost rose from 7,982,585 to 10,839,945, still under 12,000,000. T-3 should expect to use testing.md's remedies when the kernel files land.
+- **CP-2** (a Fable ruling on the Opus review of T-3): `Run::grow`'s mapping is the function `grown`, so T-4 tests the `Full` arm with no hook. `kit_ok` and `Slot::wf` state that an off-deck cell holds `None`. The refused `roam` has a new text. The `Raced` repeat has no stop exit: C-12's MAY stands, and DS §2 rule 5 no longer says otherwise. The plan's history grep excludes `docs/plans`.

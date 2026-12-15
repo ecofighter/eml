@@ -11,9 +11,10 @@ use vstd::prelude::*;
 #[allow(unused_imports)]
 use vstd::tokens::InstanceId;
 
+use crate::deck::{Deck, Kit, Perms};
 use crate::idle;
 #[allow(unused_imports)]
-use crate::proto::{ISub, Pos, SlotG, VSub, proto};
+use crate::proto::{ForkG, ISub, Pos, SlotG, VSub, proto};
 use crate::set::Set;
 use crate::slot::{Own, Slot};
 use crate::verdict;
@@ -21,24 +22,35 @@ use crate::verdict;
 verus! {
 
 /// 1つのrunのカーネルの状態: lockの外にあるもの、workerごとの欄、眠りの集合。
-pub type Parts<N, J> = (Arc<Board>, Vec<Slot<N, J>>, Set);
+pub type Parts<N, J> = (Arc<Board<J>>, Vec<Slot<N, J>>, Set<J>);
 
-/// 取り出した位置の権利: 機械のworkerの位置のトークンと、その許し。
-pub(crate) type Grip = Option<(proto::hands, Perm)>;
+/// 取り出したkitの権利: 機械のworkerの位置のトークンと、その許し。
+pub(crate) type Grip<J> = Option<(proto::hands, Perm<J>)>;
 
-/// 位置とともに動く許し: 位置を書いた欄の許し、機械の`held[k]`のトークン、その写しを書いた欄の許し。
-pub(crate) type Perm = (PointsTo<At>, proto::held, PointsTo<Option<(u32, u64)>>);
+/// 持つforkの持ち主、段、通し番号の写し。
+pub(crate) type Holder = Option<(u32, u32, u64)>;
 
-/// 持つjoinの仕事の持ち主と通し番号の写しが表す機械の値。
-pub open spec fn lift(o: Option<(u32, u64)>) -> Option<(nat, u64)> {
+/// 位置とともに動く許し: 位置を書いた欄の許し、機械の`held[k]`のトークン、その写しを書いた欄の許し、機械の
+/// `fork[k]`のトークン、kitを書いた欄の許し、kitの空いた段のセルの許し。
+pub(crate) type Perm<J> = (
+    PointsTo<At>,
+    proto::held,
+    PointsTo<Holder>,
+    proto::fork,
+    PointsTo<Kit<J>>,
+    Perms<J>,
+);
+
+/// 持つforkの持ち主と段の写しが表す機械の値。
+pub open spec fn holding(o: Holder) -> Option<(nat, nat)> {
     match o {
-        Some((x, sr)) => Some((x as nat, sr)),
+        Some((x, lv, _)) => Some((x as nat, lv as nat)),
         None => None,
     }
 }
 
 /// 位置を取り出す関数の答え: 取り出した位置、次の効果が求めたものなら`P`、位置の権利。
-pub(crate) type Taken<P> = (At, Option<P>, Tracked<Grip>);
+pub(crate) type Taken<P, J> = (At, Option<P>, Tracked<Grip<J>>);
 
 /// `waiting`の中の`sleepers`の単位。下の32ビットが`searching`である。
 pub(crate) const SLEEPER: u64 = 0x1_0000_0000;
@@ -138,16 +150,19 @@ impl Mark {
     }
 }
 
-// workerごとの位置と一覧の長さ。ほかのworkerのものと同じキャッシュラインに載らないよう、128バイトにそろえる。`at`の
-// 中身は、機械のworker `k`の位置のトークンと、それに等しい位置を書いた欄の許し、`held[k]`のトークンと、その写しを
-// 書いた欄`owner`の許しである。`listed`は機械の`listed[k]`のトークンを持つ
+// workerの席: kitと一覧の長さとdeck。ほかのworkerのものと同じキャッシュラインに載らないよう、128バイトにそろえる。
+// kitは位置を書いた欄`cell`、持つforkの写しを書いた欄`owner`、kitの値を書いた欄`kit`と、`at`の中身からなる。`at`の
+// 中身は、機械のworker `k`の位置のトークンと`held[k]`と`fork[k]`のトークン、3つの欄の許し、空いた段のセルの許しで
+// ある。`listed`は機械の`listed[k]`のトークンを持つ
 struct_with_invariants!{
     #[repr(align(128))]
-    pub(crate) struct Seat {
+    pub(crate) struct Seat<J> {
         pub(crate) cell: PCell<At>,
-        pub(crate) owner: PCell<Option<(u32, u64)>>,
-        pub(crate) at: AtomicBool<_, Grip, _>,
+        pub(crate) owner: PCell<Holder>,
+        pub(crate) kit: PCell<Kit<J>>,
+        pub(crate) at: AtomicBool<_, Grip<J>, _>,
         pub(crate) listed: AtomicU64<_, proto::listed, _>,
+        pub(crate) deck: Deck<J>,
         #[allow(dead_code, reason = "検証だけが読む")]
         pub(crate) id: Ghost<InstanceId>,
         #[allow(dead_code, reason = "検証だけが読む")]
@@ -157,7 +172,7 @@ struct_with_invariants!{
     }
 
     pub(crate) open spec fn wf(&self) -> bool {
-        invariant on at with (cell, owner, id, virt, k) is (v: bool, g: Grip) {
+        invariant on at with (cell, owner, kit, id, virt, k) is (v: bool, g: Grip<J>) {
             match g {
                 None => !v,
                 Some((t, p)) => {
@@ -170,7 +185,11 @@ struct_with_invariants!{
                     &&& p.1.instance_id() == id@
                     &&& p.1.key() == k@
                     &&& p.2.id() == owner.id()
-                    &&& p.1.value() == lift(*p.2.value())
+                    &&& p.1.value() == holding(*p.2.value())
+                    &&& p.3.instance_id() == id@
+                    &&& p.3.key() == k@
+                    &&& p.4.id() == kit.id()
+                    &&& crate::deck::kit_ok(p.3.value(), *p.4.value(), p.5)
                 },
             }
         }
@@ -179,6 +198,12 @@ struct_with_invariants!{
             &&& g.instance_id() == id@
             &&& g.key() == k@
             &&& g.value() == v as nat
+        }
+
+        predicate {
+            &&& self.deck.wf()
+            &&& self.deck.id@ == self.id@
+            &&& self.deck.k@ == self.k@
         }
     }
 }
@@ -203,7 +228,7 @@ struct_with_invariants!{
     /// runのworkerが分け合うカーネルの状態。`running`は眠った形にないworkerの数、`waiting`は上の32ビットが`sleepers`で
     /// 下の32ビットが`searching`、`owed`は`running`を0にしてまだworker 0を起こしていない`Park`の数、`holds`はメイン
     /// のworkerの`Park`がrunの外の待ちを持つかである。どれも`SeqCst`で読み書きする。
-    pub struct Board {
+    pub struct Board<J> {
         pub(crate) n: usize,
         pub(crate) main: usize,
         pub(crate) virt: bool,
@@ -214,7 +239,7 @@ struct_with_invariants!{
         /// 終えた欄の数。`Board`の不変条件の原子にすると、これを読まない呼び出し (`Slot::publish`など) の証明も
         /// その不変条件を運んで費用が上がるので、構造体を分けてある。
         pub(crate) end: End,
-        pub(crate) seats: Vec<Seat>,
+        pub(crate) seats: Vec<Seat<J>>,
         #[allow(dead_code, reason = "検証だけが読む")]
         pub(crate) inst: Tracked<proto::Instance>,
     }
@@ -255,7 +280,7 @@ struct_with_invariants!{
     }
 }
 
-impl Board {
+impl<J> Board<J> {
     pub closed spec fn workers(&self) -> nat {
         self.n as nat
     }
@@ -268,8 +293,15 @@ impl Board {
         self.inst@.id()
     }
 
-    /// `g`は、worker `k`の位置のトークンと、その欄の許しと、`held[k]`のトークンとその写しの許しを持つ。
-    pub(crate) open spec fn tokened(&self, k: nat, g: Grip) -> bool {
+    /// `g`は、worker `k`の位置のトークンとその欄の許し、`held[k]`のトークンとその写しの許し、`fork[k]`のトークンと
+    /// kitの欄の許しを持ち、kitは席にある。
+    pub(crate) open spec fn tokened(&self, k: nat, g: Grip<J>) -> bool {
+        &&& g is Some
+        &&& self.tokened_kit(k, g, *g.unwrap().1.4.value())
+    }
+
+    /// `tokened`のうち、kitの値を`kit`とするもの。手が持ち上げたkitは席の欄になく、手が持つ。
+    pub(crate) open spec fn tokened_kit(&self, k: nat, g: Grip<J>, kit: Kit<J>) -> bool {
         match g {
             Some((t, p)) => {
                 &&& k < self.n
@@ -279,24 +311,75 @@ impl Board {
                 &&& p.1.instance_id() == self.id()
                 &&& p.1.key() == k
                 &&& p.2.id() == self.seats@[k as int].owner.id()
-                &&& p.1.value() == lift(*p.2.value())
+                &&& p.1.value() == holding(*p.2.value())
+                &&& p.3.instance_id() == self.id()
+                &&& p.3.key() == k
+                &&& p.4.id() == self.seats@[k as int].kit.id()
+                &&& crate::deck::kit_ok(p.3.value(), kit, p.5)
             },
             None => false,
         }
     }
 
-    /// 権利`g`のworkerが持つjoinの仕事の持ち主と通し番号 (機械の`held[k]`)。
-    pub(crate) open spec fn holder(g: Grip) -> Option<(nat, u64)> {
-        g.unwrap().1.1.value()
+    /// 権利`g`のworkerのkitの`fork[k]`の値。
+    pub(crate) open spec fn fork_of(g: Grip<J>) -> ForkG {
+        g.unwrap().1.3.value()
     }
 
-    /// 位置の権利`g`のworker `k`が持つjoinの仕事の持ち主と通し番号を、写しから読む。
+    /// 権利`g`のworker `k`は、forkを持たず何も負わない。
     #[inline(always)]
-    pub(crate) fn owner(&self, k: usize, Tracked(g): Tracked<&Grip>) -> (r: Option<(u32, u64)>)
+    pub(crate) fn rests(&self, k: usize, Tracked(g): Tracked<&Grip<J>>) -> (r: bool)
         requires
             self.tokened(k as nat, *g),
         ensures
-            lift(r) == Self::holder(*g),
+            r == (Self::fork_of(*g).depth == 0 && !Self::fork_of(*g).owing),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        let tracked p = &g.tracked_borrow().1;
+        let kit = self.seats[k].kit.borrow(Tracked(&p.4));
+        proof {
+            crate::deck::kit_facts(p.3.value(), *kit, p.5);
+        }
+        kit.depth == 0 && !kit.owing
+    }
+
+    /// 権利`g`のworker `k`が負っていれば、その段 (`depth`) と負ったforkの通し番号。
+    pub(crate) fn owes(&self, k: usize, Tracked(g): Tracked<&Grip<J>>) -> (r: Option<(u32, u64)>)
+        requires
+            self.tokened(k as nat, *g),
+        ensures
+            r is Some <==> Self::fork_of(*g).owing,
+            r matches Some((d, _)) ==> d as nat == Self::fork_of(*g).depth,
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        let tracked p = &g.tracked_borrow().1;
+        let kit = self.seats[k].kit.borrow(Tracked(&p.4));
+        proof {
+            crate::deck::kit_facts(p.3.value(), *kit, p.5);
+        }
+        if kit.owing {
+            Some((kit.depth as u32, kit.owed))
+        } else {
+            None
+        }
+    }
+
+    /// 権利`g`のworkerが持つforkの持ち主と段 (機械の`held[k]`)。
+    pub(crate) open spec fn holder(g: Grip<J>) -> Option<(nat, nat)> {
+        g.unwrap().1.1.value()
+    }
+
+    /// 権利`g`のworker `k`が持つforkの持ち主、段、通し番号を、写しから読む。
+    #[inline(always)]
+    pub(crate) fn owner(&self, k: usize, Tracked(g): Tracked<&Grip<J>>) -> (r: Holder)
+        requires
+            self.tokened(k as nat, *g),
+        ensures
+            holding(r) == Self::holder(*g),
     {
         proof {
             use_type_invariant(self);
@@ -306,12 +389,12 @@ impl Board {
     }
 
     /// 権利`g`が持つ機械の位置。
-    pub(crate) open spec fn held(g: Grip) -> Pos {
+    pub(crate) open spec fn held(g: Grip<J>) -> Pos {
         g.unwrap().0.value()
     }
 
     /// `g`は、位置`v`にあるworker `k`の権利である。
-    pub(crate) open spec fn grips(&self, k: nat, v: At, g: Grip) -> bool {
+    pub(crate) open spec fn grips(&self, k: nat, v: At, g: Grip<J>) -> bool {
         &&& !(v is Out)
         &&& self.tokened(k, g)
         &&& Self::held(g) == v.pos(k, self.virt)
@@ -341,10 +424,10 @@ impl Board {
     }
 
     /// worker `k`の位置を取り出す。`k`がworkerでないか、位置がほかの呼び出しの中にあれば`Out`で、権利はない。
-    pub(crate) fn pick(&self, k: usize) -> (r: (At, Tracked<Grip>))
+    pub(crate) fn pick(&self, k: usize) -> (r: (At, Tracked<Grip<J>>))
         ensures
             r.0 is Out <==> r.1@ is None,
-            !(r.0 is Out) ==> self.grips(k as nat, r.0, r.1@),
+            !(r.0 is Out) ==> self.grips(k as nat, r.0, r.1@) && *r.1@.unwrap().1.0.value() == r.0,
     {
         proof {
             use_type_invariant(self);
@@ -353,7 +436,7 @@ impl Board {
             return (At::Out, Tracked(None));
         }
         let seat = &self.seats[k];
-        let tracked mut out: Grip = None;
+        let tracked mut out: Grip<J> = None;
         let there =
             atomic_with_ghost!(
             &seat.at => swap(false);
@@ -370,7 +453,7 @@ impl Board {
     }
 
     /// worker `k`の位置を`v`にして戻す。
-    pub(crate) fn place(&self, k: usize, v: At, Tracked(g): Tracked<Grip>)
+    pub(crate) fn place(&self, k: usize, v: At, Tracked(g): Tracked<Grip<J>>)
         requires
             self.grips(k as nat, v, g),
     {
@@ -447,7 +530,7 @@ impl Board {
     /// 位置を戻して`None`である。
     #[inline(always)]
     pub(crate) fn take_idle(&self, k: usize, entry: Option<idle::At>, want: idle::Effect) -> (r:
-        Taken<(idle::Pc, Sub)>)
+        Taken<(idle::Pc, Sub), J>)
         ensures
             r.1 is None ==> r.2@ is None,
             r.1 matches Some((pc, sub)) ==> self.grips(k as nat, r.0, r.2@) && pc.worker_0 == (k
@@ -478,7 +561,7 @@ impl Board {
         k: usize,
         r: (idle::Pc, idle::Effect),
         sub: Sub,
-        Tracked(g): Tracked<Grip>,
+        Tracked(g): Tracked<Grip<J>>,
     )
         requires
             r.0.worker_0 == (k == 0),
@@ -527,7 +610,7 @@ impl Board {
 
     /// worker 0の位置を取り出し、判定の中なら`Some`で、次の効果、それが導く`Pc`、覚えたものを答える。そうでなければ位置を
     /// 戻して`None`である。
-    pub(crate) fn take_verdict(&self) -> (r: Taken<(verdict::Pc, verdict::Effect, Mark)>)
+    pub(crate) fn take_verdict(&self) -> (r: Taken<(verdict::Pc, verdict::Effect, Mark), J>)
         ensures
             r.1 is None ==> r.2@ is None,
             r.1 matches Some((pc, e, m)) ==> self.grips(0, r.0, r.2@) && pc.virtual_clock
@@ -557,7 +640,7 @@ impl Board {
         &self,
         r: (verdict::Pc, verdict::Effect),
         sub: Mark,
-        Tracked(g): Tracked<Grip>,
+        Tracked(g): Tracked<Grip<J>>,
     )
         requires
             r.0.virtual_clock == self.virt,
@@ -571,7 +654,7 @@ impl Board {
     /// なければ位置を戻して`None`である。
     pub(crate) fn take_effect(&self, want: verdict::Effect) -> (r: (
         Option<verdict::Pc>,
-        Tracked<Grip>,
+        Tracked<Grip<J>>,
     ))
         ensures
             r.0 is None ==> r.1@ is None,
@@ -964,7 +1047,7 @@ impl Board {
 
     /// `n`個のworkerのrunのカーネルの状態。`main`は分かれた席のメインのworkerで、なければ0、`virt`はrunが仮想の時計で
     /// 動くかである。`n`が0か、数が溢れうるほど大きければ`None`である。
-    pub fn new<N, J>(n: usize, main: usize, virt: bool) -> (r: Option<Parts<N, J>>)
+    pub fn new<N>(n: usize, main: usize, virt: bool) -> (r: Option<Parts<N, J>>)
         ensures
             r matches Some((board, slots, set)) ==> {
                 &&& slots.len() == n
@@ -986,9 +1069,13 @@ impl Board {
             Tracked(set_tok),
             Tracked(hand_toks),
             Tracked(held_toks),
+            Tracked(deck_toks),
+            Tracked(fork_toks),
             Tracked(swept),
         ) = proto::Instance::initialize(n as nat, main as nat, virt);
         let tracked mut held_toks = held_toks;
+        let tracked mut deck_toks = deck_toks;
+        let tracked mut fork_toks = fork_toks;
         let tracked mut listed_toks = listed_toks;
         let tracked mut slot_toks = slot_toks;
         let tracked mut hand_toks = hand_toks;
@@ -998,9 +1085,11 @@ impl Board {
             crate::proto::fill_is(n as nat, fresh);
             crate::proto::fill_is(n as nat, Pos::Work);
             crate::proto::fill_is(n as nat, 0nat);
-            crate::proto::fill_is(n as nat, Option::<(nat, u64)>::None);
+            crate::proto::fill_is(n as nat, Option::<(nat, nat)>::None);
+            crate::proto::fill_is(n as nat, crate::proto::fresh_deck());
+            crate::proto::fill_is(n as nat, crate::proto::fresh_fork());
         }
-        let mut seats: Vec<Seat> = Vec::new();
+        let mut seats: Vec<Seat<J>> = Vec::new();
         let mut i: usize = 0;
         while i < n
             invariant
@@ -1019,7 +1108,15 @@ impl Board {
                 held_toks.instance_id() == id,
                 forall|k: nat| i <= k < n ==> (#[trigger] held_toks.map().dom().contains(k)),
                 forall|k: nat|
-                    i <= k < n ==> (#[trigger] held_toks.map()[k]) == Option::<(nat, u64)>::None,
+                    i <= k < n ==> (#[trigger] held_toks.map()[k]) == Option::<(nat, nat)>::None,
+                deck_toks.instance_id() == id,
+                forall|k: nat| i <= k < n ==> (#[trigger] deck_toks.map().dom().contains(k)),
+                forall|k: nat|
+                    i <= k < n ==> (#[trigger] deck_toks.map()[k]) == crate::proto::fresh_deck(),
+                fork_toks.instance_id() == id,
+                forall|k: nat| i <= k < n ==> (#[trigger] fork_toks.map().dom().contains(k)),
+                forall|k: nat|
+                    i <= k < n ==> (#[trigger] fork_toks.map()[k]) == crate::proto::fresh_fork(),
             decreases n - i,
         {
             assert(hand_toks.map().dom().contains(i as nat));
@@ -1031,13 +1128,33 @@ impl Board {
             assert(held_toks.map().dom().contains(i as nat));
             let ghost held_were = held_toks.map();
             let tracked hd = held_toks.remove(i as nat);
+            assert(deck_toks.map().dom().contains(i as nat));
+            let ghost decks_were = deck_toks.map();
+            let tracked dk = deck_toks.remove(i as nat);
+            assert(fork_toks.map().dom().contains(i as nat));
+            let ghost forks_were = fork_toks.map();
+            let tracked fk = fork_toks.remove(i as nat);
             proof {
                 crate::proto::rest_after_remove(
                     held_were,
                     held_toks.map(),
                     i as nat,
                     n as nat,
-                    Option::<(nat, u64)>::None,
+                    Option::<(nat, nat)>::None,
+                );
+                crate::proto::rest_after_remove(
+                    decks_were,
+                    deck_toks.map(),
+                    i as nat,
+                    n as nat,
+                    crate::proto::fresh_deck(),
+                );
+                crate::proto::rest_after_remove(
+                    forks_were,
+                    fork_toks.map(),
+                    i as nat,
+                    n as nat,
+                    crate::proto::fresh_fork(),
                 );
                 crate::proto::rest_after_remove(
                     hands_were,
@@ -1056,17 +1173,25 @@ impl Board {
             }
             let (cell, Tracked(p)) = PCell::new(At::Work);
             let (owner, Tracked(q)) = PCell::new(None);
+            let (kit, Tracked(kp)) = PCell::new(Kit::new());
+            let tracked free: Perms<J> = Map::tracked_empty();
+            proof {
+                crate::deck::kit_made(fk.value(), *kp.value(), free);
+            }
             let at = AtomicBool::new(
-                Ghost((cell, owner, Ghost(id), Ghost(virt), Ghost(i as nat))),
+                Ghost((cell, owner, kit, Ghost(id), Ghost(virt), Ghost(i as nat))),
                 true,
-                Tracked(Some((t, (p, hd, q)))),
+                Tracked(Some((t, (p, hd, q, fk, kp, free)))),
             );
             let listed = AtomicU64::new(Ghost((Ghost(id), Ghost(i as nat))), 0, Tracked(l));
+            let deck = Deck::fresh(Tracked(dk), Ghost(id), Ghost(i as nat));
             let seat = Seat {
                 cell,
                 owner,
+                kit,
                 at,
                 listed,
+                deck,
                 id: Ghost(id),
                 virt: Ghost(virt),
                 k: Ghost(i as nat),
@@ -1132,6 +1257,33 @@ impl Board {
         }
         let set = Set::fresh(board.clone(), Tracked(set_tok));
         Some((board, slots, set))
+    }
+}
+
+impl<J> Board<J> {
+    /// runの終わりに、席に休むkitをすべて取り出して落とし、席は取り出したままにする。vstdの`PCell`は中身を落とさない
+    /// ので、こうしないとkitの段のセルの持ち手が漏れる。遷移は行わず、その後でworkerを名指す呼び出しはどれも誤用と
+    /// 答える (docs/spec/scheduler.mdの「仕事の一覧」)。
+    pub fn retire(&self) {
+        proof {
+            use_type_invariant(self);
+        }
+        let n = self.seats.len();
+        let mut k: usize = 0;
+        while k < n
+            invariant
+                n == self.seats@.len(),
+            decreases n - k,
+        {
+            let (v, Tracked(g)) = self.pick(k);
+            if !matches!(v, At::Out) {
+                let tracked (t, p) = g.tracked_unwrap();
+                let tracked (pa, ph, po, pf, pk, free) = p;
+                let tracked mut pk = pk;
+                let _kit = self.seats[k].kit.replace(Tracked(&mut pk), Kit::new());
+            }
+            k += 1;
+        }
     }
 }
 

@@ -3,14 +3,16 @@
 
 use std::sync::Arc;
 use vstd::atomic_ghost::*;
+use vstd::cell::pcell::PCell;
 #[allow(unused_imports)]
 use vstd::prelude::*;
 
 use crate::board::{At, Board, Grip, Mark, SLEEPER, Sub};
+use crate::deck::{Cell, Kit, LEVELS, Perms, TOP};
 use crate::idle;
 use crate::open::Open;
 #[allow(unused_imports)]
-use crate::proto::{SlotG, proto};
+use crate::proto::{DeckG, Pos, SlotG, proto};
 use crate::verdict;
 
 verus! {
@@ -32,7 +34,7 @@ pub enum Parked {
     Misuse,
     /// 取る側 (メインのworkerでないworker) の自分の一覧に仕事がある: ループは仕事を載せたまま眠らせようとした。
     Listed,
-    /// workerはほかのworkerのjoinの仕事を持ち、その`Joined`をまだ送っていない。
+    /// workerはほかのworkerのforkを持ち、その`Joined`をまだ送っていない。
     Holding,
     /// 何かがあった: `woken`を下ろし、workerは起きたままである。`other`: 受け箱に知らせがあるか、止まりがある。
     Awake { other: bool, next: idle::Effect },
@@ -122,10 +124,22 @@ pub enum Published {
 /// 走査の1回の訪問の答え。
 pub enum Visit<J> {
     Misuse,
-    /// この欄の一覧に仕事はなかった。
+    /// この欄の一覧にもdeckにも仕事はなかった。
     Empty,
-    /// 最も古い仕事を取った。`serial`はこの一覧での通し番号で、`next`は次の効果である。
-    Took { serial: u64, job: J, next: idle::Effect },
+    /// deckの語が読みと比較と交換の間に変わった。何も変わっておらず、同じ欄をまた訪れる。
+    Raced,
+    /// 仕事を取った。`serial`は仕事の通し番号で、`next`は次の効果である。`level`は、取ったのがforkならその段である。
+    Took { serial: u64, job: J, next: idle::Effect, level: Option<u32> },
+}
+
+/// `grow`の答え。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Grown {
+    /// kitが席にない。
+    Misuse,
+    /// deckはもう段の数の上限に達している。
+    Full,
+    Grown,
 }
 
 /// 判定の`Own`の1つ目の呼び出しが読んだもの。
@@ -140,7 +154,7 @@ pub struct Own {
 
 /// 欄の、シェルのlockの下にある部分。シェルは自分の`Mutex`に入れて持つ。`N`は知らせ、`J`は仕事である。
 pub struct Slot<N, J> {
-    board: Arc<Board>,
+    board: Arc<Board<J>>,
     k: usize,
     /// workerが眠った形にあり、`running`に数えられていない。
     sleeping: bool,
@@ -155,156 +169,44 @@ pub struct Slot<N, J> {
     /// 欄は終わった (`close`)。一度立つと下りず、終わった欄は眠った形にならず、joinでも待たない。
     ended: bool,
     inbox: Vec<N>,
-    /// 受け箱の知らせごとに、それが`Joined`ならその仕事の通し番号。`inbox`と同じ長さである。
-    joined: Vec<Option<u64>>,
+    /// 受け箱の知らせごとに、それが`Joined`ならそのforkの段と通し番号。`inbox`と同じ長さである。
+    joined: Vec<Option<(u32, u64)>>,
     open: Open<J>,
-    /// このworkerが出したjoinの仕事のうち、ほかのworkerが取って持つものの通し番号。
-    lent: Lent,
-    /// joinで待つ仕事の通し番号。`joining`の間だけ意味を持つ。
-    want: u64,
+    /// このworkerのdeckの段ごとのセル。kitも同じセルを持ち、盗む側はこちらを使う。
+    cells: Vec<Arc<Cell<J>>>,
+    /// 盗まれてまだ片付いていない段のセルの許し。持ち主が`Joined`を取る区間でkitに戻す。
+    #[allow(dead_code, reason = "検証だけが読む")]
+    stash: Tracked<Perms<J>>,
     /// 機械の欄`k`のトークン。値はこの欄の眠った形の印、`woken`、`joining`、`advancing`、`left`、受け箱の長さ、開いた
-    /// 一覧の長さ、そのjoinの仕事の数、ほかのworkerが持つ仕事の通し番号からそのworkerへの写像 (`lent`はその定義域)、
-    /// 受け箱の知らせごとの`Joined`の通し番号、待つ仕事の通し番号である。
+    /// 一覧の長さ、受け箱の知らせごとの`Joined`の段、段ごとのセル、盗まれた段 (`stash`の定義域) などである。
     #[allow(dead_code, reason = "検証だけが読む")]
     tok: Tracked<Option<proto::slots>>,
 }
 
-/// このworkerが出したjoinの仕事のうち、ほかのworkerが取って持つものの通し番号。重なりはない。
-struct Lent {
-    serials: Vec<u64>,
+/// 受け箱の知らせの`Joined`の段。
+pub open spec fn level_of(o: Option<(u32, u64)>) -> Option<nat> {
+    match o {
+        Some((lv, _)) => Some(lv as nat),
+        None => None,
+    }
 }
 
-impl Lent {
-    /// 通し番号の集合。
-    closed spec fn set(&self) -> Set<u64> {
-        self.serials@.to_set()
-    }
+pub open spec fn levels_of(q: Seq<Option<(u32, u64)>>) -> Seq<Option<nat>> {
+    q.map_values(|o: Option<(u32, u64)>| level_of(o))
+}
 
-    closed spec fn wf(&self) -> bool {
-        self.serials@.no_duplicates()
-    }
-
-    fn new() -> (r: Self)
-        ensures
-            r.wf(),
-            r.set() == Set::<u64>::empty(),
-    {
-        let r = Lent { serials: Vec::new() };
-        assert(r.serials@.to_set() =~= Set::<u64>::empty()) by {
-            broadcast use Seq::to_set_ensures;
-
-        };
-        r
-    }
-
-    fn position(&self, x: u64) -> (r: Option<usize>)
-        ensures
-            match r {
-                Some(i) => i < self.serials@.len() && self.serials@[i as int] == x,
-                None => !self.serials@.contains(x),
-            },
-    {
-        let mut i = 0;
-        while i < self.serials.len()
-            invariant
-                0 <= i <= self.serials@.len(),
-                forall|j: int| 0 <= j < i ==> self.serials@[j] != x,
-            decreases self.serials@.len() - i,
-        {
-            if self.serials[i] == x {
-                return Some(i);
-            }
-            i += 1;
-        }
-        None
-    }
-
-    fn has(&self, x: u64) -> (r: bool)
-        ensures
-            r == self.set().contains(x),
-    {
-        broadcast use Seq::to_set_ensures;
-
-        self.position(x).is_some()
-    }
-
-    fn is_empty(&self) -> (r: bool)
-        ensures
-            r == (self.set().len() == 0),
-    {
-        broadcast use Seq::to_set_ensures;
-
-        if self.serials.len() == 0 {
-            assert(self.serials@.to_set() =~= Set::<u64>::empty());
-            true
-        } else {
-            proof {
-                assert(self.set().contains(self.serials@[0]));
-                vstd::set::lemma_set_contains_len(self.set(), self.serials@[0]);
-            }
-            false
-        }
-    }
-
-    fn add(&mut self, x: u64)
-        requires
-            old(self).wf(),
-            !old(self).set().contains(x),
-        ensures
-            final(self).wf(),
-            final(self).set() == old(self).set().insert(x),
-    {
-        broadcast use Seq::to_set_ensures;
-
-        let ghost before = self.serials@;
-        self.serials.push(x);
-        assert forall|y: u64| #[trigger]
-            self.serials@.contains(y) <==> (before.contains(y) || y == x) by {
-            if before.contains(y) {
-                let j = choose|j: int| 0 <= j < before.len() && before[j] == y;
-                assert(self.serials@[j] == y);
-            }
-            if y == x {
-                assert(self.serials@[before.len() as int] == x);
-            }
-            if self.serials@.contains(y) {
-                let j = choose|j: int| 0 <= j < self.serials@.len() && self.serials@[j] == y;
-                if j < before.len() {
-                    assert(before[j] == y);
-                }
-            }
-        };
-        assert(self.set() =~= old(self).set().insert(x));
-    }
-
-    fn take(&mut self, x: u64)
-        requires
-            old(self).wf(),
-            old(self).set().contains(x),
-        ensures
-            final(self).wf(),
-            final(self).set() == old(self).set().remove(x),
-    {
-        broadcast use Seq::to_set_ensures;
-
-        if let Some(i) = self.position(x) {
-            let ghost before = self.serials@;
-            self.serials.remove(i);
-            proof {
-                crate::sleepers::lemma_remove_keeps_no_duplicates(before, i as int);
-            }
-            assert(self.set() =~= old(self).set().remove(x));
-        }
-    }
+/// 段ごとのセルの識別子。
+pub open spec fn ids<J>(c: Seq<Arc<Cell<J>>>) -> Seq<vstd::cell::CellId> {
+    c.map_values(|a: Arc<Cell<J>>| a.id())
 }
 
 impl<N, J> Slot<N, J> {
     pub closed spec fn wf(&self) -> bool {
-        self.wf_at(self.open_count(), self.open.joins().len())
+        self.wf_at(self.open_count())
     }
 
-    /// 機械の欄のトークンが、`open`を一覧の長さ、`joins`をそのjoinの仕事の数とするほかは、この欄に等しい。
-    pub(crate) closed spec fn wf_at(&self, open: nat, joins: nat) -> bool {
+    /// 機械の欄のトークンが、`open`を一覧の長さとするほかは、この欄に等しい。
+    pub(crate) closed spec fn wf_at(&self, open: nat) -> bool {
         &&& self.k < self.board.n
         &&& self.open.wf()
         &&& self.tok@ is Some
@@ -319,22 +221,25 @@ impl<N, J> Slot<N, J> {
             ended: self.ended,
             inbox: self.inbox@.len(),
             open,
-            joins,
             lent: self.tok@->0.value().lent,
-            joined: self.joined@,
-            want: self.want,
+            joined: levels_of(self.joined@),
+            want: self.tok@->0.value().want,
+            cells: ids(self.cells@),
+            spare: self.stash@.dom(),
         })
-        &&& self.lent.wf()
-        &&& self.lent.set() == self.tok@->0.value().lent.dom()
         &&& self.joined@.len() == self.inbox@.len()
+        &&& self.cells@.len() <= LEVELS
+        &&& forall|i: nat| #[trigger]
+            self.stash@.dom().contains(i) ==> i < self.cells@.len() && self.stash@[i].id()
+                == self.tok@->0.value().cells[i as int] && self.stash@[i].value() is None
     }
 
     /// 開いた一覧の仕事の数。
     pub closed spec fn open_count(&self) -> nat {
-        (self.open.joins().len() + self.open.cells().len()) as nat
+        self.open.cells().len()
     }
 
-    pub(crate) fn fresh(board: Arc<Board>, k: usize, Tracked(st): Tracked<proto::slots>) -> (r:
+    pub(crate) fn fresh(board: Arc<Board<J>>, k: usize, Tracked(st): Tracked<proto::slots>) -> (r:
         Self)
         requires
             k < board.n,
@@ -344,7 +249,7 @@ impl<N, J> Slot<N, J> {
         ensures
             r.wf(),
     {
-        Slot {
+        let r = Slot {
             board,
             k,
             sleeping: false,
@@ -356,10 +261,14 @@ impl<N, J> Slot<N, J> {
             inbox: Vec::new(),
             joined: Vec::new(),
             open: Open::new(),
-            lent: Lent::new(),
-            want: 0,
+            cells: Vec::new(),
+            stash: Tracked(Map::tracked_empty()),
             tok: Tracked(Some(st)),
-        }
+        };
+        assert(levels_of(r.joined@) =~= Seq::<Option<nat>>::empty());
+        assert(ids(r.cells@) =~= Seq::<vstd::cell::CellId>::empty());
+        assert(r.stash@.dom() =~= Set::<nat>::empty());
+        r
     }
 
     fn ring(&self) -> Ring {
@@ -387,7 +296,7 @@ impl<N, J> Slot<N, J> {
         let ghost t = self.k as nat;
         let tracked st = self.tok.borrow_mut().tracked_take();
         let tracked mut out;
-        let b: &Board = &self.board;
+        let b: &Board<J> = &self.board;
         proof {
             use_type_invariant(b);
         }
@@ -429,7 +338,7 @@ impl<N, J> Slot<N, J> {
         let ghost t = self.k as nat;
         let tracked st = self.tok.borrow_mut().tracked_take();
         let tracked mut out;
-        let b: &Board = &self.board;
+        let b: &Board<J> = &self.board;
         proof {
             use_type_invariant(b);
         }
@@ -456,19 +365,11 @@ impl<N, J> Slot<N, J> {
         ring
     }
 
-    /// 持ち主が自分の一覧から仕事を1つ取った後、同じ区間で一覧の長さを`listed`に書く。`join`は、取ったのがjoinの仕事
-    /// であることである。
+    /// 持ち主が自分の一覧から仕事を1つ取った後、同じ区間で一覧の長さを`listed`に書く。
     #[inline(always)]
-    fn took(&mut self, Ghost(join): Ghost<bool>)
+    fn took(&mut self)
         requires
-            old(self).wf_at(
-                old(self).open_count() + 1,
-                old(self).open.joins().len() + if join {
-                    1nat
-                } else {
-                    0nat
-                },
-            ),
+            old(self).wf_at(old(self).open_count() + 1),
         ensures
             final(self).wf(),
             final(self).board == old(self).board,
@@ -476,7 +377,7 @@ impl<N, J> Slot<N, J> {
     {
         let len = self.open.len();
         let k = self.k;
-        let b: &Board = &self.board;
+        let b: &Board<J> = &self.board;
         proof {
             use_type_invariant(b);
         }
@@ -485,7 +386,7 @@ impl<N, J> Slot<N, J> {
         atomic_with_ghost!(
             &b.seats[k].listed => store(len);
             ghost l => {
-                let tracked (Tracked(l2), Tracked(s2)) = b.inst.borrow().take(k as nat, join, l, st);
+                let tracked (Tracked(l2), Tracked(s2)) = b.inst.borrow().take(k as nat, l, st);
                 l = l2;
                 st2 = s2;
             }
@@ -517,9 +418,11 @@ impl<N, J> Slot<N, J> {
         let ghost t = self.k as nat;
         let tracked st = self.tok.borrow_mut().tracked_take();
         let tracked mut out;
+        let ghost j0 = self.joined@;
         self.inbox.push(notice);
         self.joined.push(None);
-        let b: &Board = &self.board;
+        assert(levels_of(self.joined@) =~= levels_of(j0).push(None));
+        let b: &Board<J> = &self.board;
         proof {
             use_type_invariant(b);
         }
@@ -544,9 +447,10 @@ impl<N, J> Slot<N, J> {
         ring
     }
 
-    /// worker `h`が持つjoinの仕事の終わり`notice` (`Joined`) を、仕事を出したこのworkerの受け箱に積む。`send`と同じく、
-    /// 眠った形なら`woken`を立て、形を終えて`running`に数える。`h`はもう何も持たない。`h`がこのworkerの仕事を持たなければ
-    /// 誤用で、`None`である (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+    /// worker `h`が持つforkの終わり`notice` (`Joined`) を、forkを出したこのworkerの受け箱に積む。このworkerは眠った形に
+    /// ない。眠った形のworkerはforkを出しておらず何も負わないので、その仕事をほかのworkerが持つことはないからである。
+    /// `h`はもう何も持たない。`h`がこのworkerの仕事を持たなければ誤用で、`None`である
+    /// (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
     pub fn send_joined(&mut self, h: usize, notice: N) -> Option<Ring>
         requires
             old(self).wf(),
@@ -558,72 +462,50 @@ impl<N, J> Slot<N, J> {
         if matches!(v, At::Out) {
             return None;
         }
-        let sr = match self.board.owner(h, Tracked(&g)) {
-            Some((o, sr)) if o as usize == t => sr,
+        let (lv, sr) = match self.board.owner(h, Tracked(&g)) {
+            Some((o, lv, sr)) if o as usize == t => (lv, sr),
             _ => {
                 self.board.place(h, v, Tracked(g));
                 return None;
             },
         };
         let ring = self.ring();
-        let b: &Board = &self.board;
+        let b: &Board<J> = &self.board;
         proof {
             use_type_invariant(b);
         }
         let tracked (th, p) = g.tracked_unwrap();
-        let tracked (pa, ph, po) = p;
+        let tracked (pa, ph, po, pf, pk, free) = p;
         let tracked mut po = po;
         let tracked st = self.tok.borrow_mut().tracked_take();
         proof {
-            b.inst.borrow().lent_has(h as nat, t as nat, sr, &st, &ph);
+            b.inst.borrow().lent_has(h as nat, t as nat, lv as nat, &st, &ph);
         }
-        self.lent.take(sr);
         b.seats[h].owner.write(Tracked(&mut po), None);
+        let ghost j0 = self.joined@;
         self.inbox.push(notice);
-        self.joined.push(Some(sr));
-        let tracked mut out;
-        let tracked mut ph2;
-        if self.sleeping {
-            self.sleeping = false;
-            self.woken = true;
-            atomic_with_ghost!(
-                &b.running => fetch_add_wrapping(1);
-                ghost rg => {
-                    b.inst.borrow().running_room(t as nat, &rg, &st);
-                    let tracked (Tracked(s2), Tracked(d2)) = b.inst.borrow().send_joined_sleeping(
-                        h as nat,
-                        t as nat,
-                        sr,
-                        &mut rg,
-                        st,
-                        ph,
-                    );
-                    out = s2;
-                    ph2 = d2;
-                }
-            );
-        } else {
-            proof {
-                let tracked (Tracked(s2), Tracked(d2)) = b.inst.borrow().send_joined_awake(
-                    h as nat,
-                    t as nat,
-                    sr,
-                    st,
-                    ph,
-                );
-                out = s2;
-                ph2 = d2;
-            }
-        }
+        self.joined.push(Some((lv, sr)));
+        let tracked out;
+        let tracked ph2;
         proof {
+            assert(levels_of(self.joined@) =~= levels_of(j0).push(Some(lv as nat)));
+            let tracked (Tracked(s2), Tracked(d2)) = b.inst.borrow().send_joined(
+                h as nat,
+                t as nat,
+                lv as nat,
+                st,
+                ph,
+            );
+            out = s2;
+            ph2 = d2;
             self.tok = Tracked(Some(out));
         }
-        b.place(h, v, Tracked(Some((th, (pa, ph2, po)))));
+        b.place(h, v, Tracked(Some((th, (pa, ph2, po, pf, pk, free)))));
         Some(ring)
     }
 
-    /// ループがほかの一覧から取るか空きの手順に入る前に、`Work`から`Roam`に移る。自分の一覧にjoinの仕事があるか、その
-    /// 仕事を持つworkerがいるか、自分がほかのworkerの仕事を持てば、項がforkをjoinせずに戻ったので誤用で、偽である
+    /// ループがほかの一覧から取るか空きの手順に入る前に、`Work`から`Roam`に移る。まだjoinしていないforkがあるか、
+    /// 負っているか、ほかのworkerの仕事を持てば、項がforkをjoinせずに戻ったので誤用で、偽である
     /// (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
     pub fn roam(&mut self) -> bool
         requires
@@ -643,10 +525,7 @@ impl<N, J> Slot<N, J> {
                 return false;
             },
         }
-        if self.open.join_count() != 0 || !self.lent.is_empty() || self.board.owner(
-            k,
-            Tracked(&g),
-        ).is_some() {
+        if !self.board.rests(k, Tracked(&g)) || self.board.owner(k, Tracked(&g)).is_some() {
             self.board.place(k, v, Tracked(g));
             return false;
         }
@@ -656,15 +535,23 @@ impl<N, J> Slot<N, J> {
         let tracked (t, p) = g.tracked_unwrap();
         let tracked t2;
         proof {
+            self.board.inst.borrow().no_loan(k as nat, self.tok.borrow().tracked_borrow(), &p.3);
             t2 =
-            self.board.inst.borrow().roam(k as nat, self.tok.borrow().tracked_borrow(), t, &p.1);
+            self.board.inst.borrow().roam(
+                k as nat,
+                self.tok.borrow().tracked_borrow(),
+                t,
+                &p.1,
+                &p.3,
+            );
         }
         self.board.place(k, At::Roam, Tracked(Some((t2, p))));
         true
     }
 
-    /// 受け箱の知らせを、届いた順にすべて取る。joinで待つworkerは受け箱を取らないので、待つ間の呼び出しは何も変えずに
-    /// 断る (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+    /// 受け箱の知らせを、届いた順にすべて取る。まだjoinしていないforkがあるか負っているworkerは受け箱を取らないので、
+    /// その呼び出しは何も変えずに断る。盗まれたforkの`Joined`を落とさないためである
+    /// (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
     pub fn take_notices(&mut self) -> Option<Vec<N>>
         requires
             old(self).wf(),
@@ -674,13 +561,26 @@ impl<N, J> Slot<N, J> {
         if self.joining {
             return None;
         }
+        let k = self.k;
+        let (v, Tracked(g)) = self.board.pick(k);
+        if matches!(v, At::Out) {
+            return None;
+        }
+        if !self.board.rests(k, Tracked(&g)) {
+            self.board.place(k, v, Tracked(g));
+            return None;
+        }
         let mut out = Vec::new();
         std::mem::swap(&mut self.inbox, &mut out);
         self.joined = Vec::new();
         proof {
+            assert(levels_of(self.joined@) =~= Seq::<Option<nat>>::empty());
             let tracked st = self.tok.borrow_mut().tracked_take();
-            self.tok = Tracked(Some(self.board.inst.borrow().drain(self.k as nat, st)));
+            self.tok = Tracked(
+                Some(self.board.inst.borrow().drain(k as nat, st, &g.tracked_borrow().1.3)),
+            );
         }
+        self.board.place(k, v, Tracked(g));
         Some(out)
     }
 
@@ -705,30 +605,81 @@ impl<N, J> Slot<N, J> {
         self.inbox.as_slice()
     }
 
-    /// `wait_join`で通し番号`serial`の仕事を待ち始める (`Waiting`)。眠った形のworkerとループを出たworkerは項を動かして
-    /// いないので、誤用である。待つのはほかのworkerが持つ仕事だけなので、その仕事をほかのworkerが持たなければ誤用で
-    /// ある。欄が終わっていれば、待たずに`Ended`と答える。終わった欄を後で起こす者はいないからである
-    /// (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+    /// 受け箱に段`d`の`Joined`があるか。
+    fn has_joined(&self, d: u32) -> (r: bool)
+        ensures
+            r == levels_of(self.joined@).contains(Some(d as nat)),
+    {
+        let mut i = 0;
+        while i < self.joined.len()
+            invariant
+                0 <= i <= self.joined@.len(),
+                forall|x: int| 0 <= x < i ==> levels_of(self.joined@)[x] != Some(d as nat),
+            decreases self.joined@.len() - i,
+        {
+            let hit = match self.joined[i] {
+                Some((lv, _)) => lv == d,
+                None => false,
+            };
+            if hit {
+                assert(levels_of(self.joined@)[i as int] == Some(d as nat));
+                return true;
+            }
+            i += 1;
+        }
+        proof {
+            if levels_of(self.joined@).contains(Some(d as nat)) {
+                let x = choose|x: int|
+                    0 <= x < levels_of(self.joined@).len() && levels_of(self.joined@)[x] == Some(
+                        d as nat,
+                    );
+                assert(levels_of(self.joined@)[x] != Some(d as nat));
+            }
+        }
+        false
+    }
+
+    /// `wait_join`で通し番号`serial`のforkの値を待ち始める (`Waiting`)。そのforkは盗まれていて、workerはそれを負って
+    /// いなければならない。眠った形のworkerとループを出たworkerは項を動かしていないので、誤用である。値がもう受け箱に
+    /// あれば待つものはないので、これも誤用である。欄が終わっていれば、待たずに`Ended`と答える。終わった欄を後で起こす
+    /// 者はいないからである (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
     pub fn join_begin(&mut self, serial: u64) -> Join
         requires
             old(self).wf(),
         ensures
             final(self).wf(),
     {
-        if self.sleeping || self.left || !self.lent.has(serial) {
+        if self.sleeping || self.left {
+            return Join::Misuse;
+        }
+        let k = self.k;
+        let (v, Tracked(g)) = self.board.pick(k);
+        if matches!(v, At::Out) {
+            return Join::Misuse;
+        }
+        let d = match self.board.owes(k, Tracked(&g)) {
+            Some((d, owed)) if owed == serial => d,
+            _ => {
+                self.board.place(k, v, Tracked(g));
+                return Join::Misuse;
+            },
+        };
+        if self.has_joined(d) {
+            self.board.place(k, v, Tracked(g));
             return Join::Misuse;
         }
         if self.ended {
+            self.board.place(k, v, Tracked(g));
             return Join::Ended;
         }
         self.joining = true;
-        self.want = serial;
         proof {
             let tracked st = self.tok.borrow_mut().tracked_take();
-            self.tok = Tracked(
-                Some(self.board.inst.borrow().join_begin(self.k as nat, serial, st)),
-            );
+            let tracked f = &g.tracked_borrow().1.3;
+            self.board.inst.borrow().owed_level(k as nat, &st, f);
+            self.tok = Tracked(Some(self.board.inst.borrow().join_begin(k as nat, st, f)));
         }
+        self.board.place(k, v, Tracked(g));
         Join::Waiting
     }
 
@@ -746,8 +697,9 @@ impl<N, J> Slot<N, J> {
         }
     }
 
-    /// `wait_join`の待ちを、受け箱の`at`番目の知らせを取って出る。`None`: そこに通し番号`serial`の仕事の`Joined`の
-    /// 知らせはない。
+    /// `wait_join`の待ちを、受け箱の`at`番目の知らせを取って出る。同じ区間で、負っていた段を片付ける: そのセルの許しを
+    /// kitに戻し、deckの語の`top`を1つ下げる。`None`: workerは通し番号`serial`のforkを負っていないか、そこにその
+    /// forkの`Joined`の知らせはない。
     pub fn join_take(&mut self, at: usize, serial: u64) -> Option<N>
         requires
             old(self).wf(),
@@ -757,22 +709,148 @@ impl<N, J> Slot<N, J> {
         if at >= self.inbox.len() {
             return None;
         }
-        match self.joined[at] {
-            Some(sr) if sr == serial => {},
+        let tag = self.joined[at];
+        let k = self.k;
+        let (v, Tracked(g)) = self.board.pick(k);
+        if matches!(v, At::Out) {
+            return None;
+        }
+        match (self.board.owes(k, Tracked(&g)), tag) {
+            (Some((d, owed)), Some((lv, sr))) if owed == serial && lv == d && sr == serial => {},
             _ => {
+                self.board.place(k, v, Tracked(g));
                 return None;
             },
         }
+        let ghost d = Board::<J>::fork_of(g).depth;
+        let b: &Board<J> = &self.board;
+        proof {
+            use_type_invariant(b);
+        }
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked (pa, ph, po, pf, pk, free) = p;
+        let tracked mut pk = pk;
+        let tracked mut free = free;
+        let tracked st = self.tok.borrow_mut().tracked_take();
+        proof {
+            b.inst.borrow().owed_level(k as nat, &st, &pf);
+            assert(levels_of(self.joined@)[at as int] == Some(d as nat));
+        }
+        let tracked q = self.stash.borrow_mut().tracked_remove(d as nat);
+        let ghost j0 = self.joined@;
         self.joining = false;
         let n = self.inbox.remove(at);
         self.joined.remove(at);
         proof {
-            let tracked st = self.tok.borrow_mut().tracked_take();
-            self.tok = Tracked(
-                Some(self.board.inst.borrow().join_take(self.k as nat, at as nat, serial, st)),
-            );
+            assert(levels_of(self.joined@) =~= levels_of(j0).remove(at as int));
         }
+        let (Tracked(st2), Tracked(pf2)) = b.deck_settle(k, Ghost(at), Tracked(st), Tracked(pf));
+        let mut kit = b.seats[k].kit.replace(Tracked(&mut pk), Kit::new());
+        let ghost f0 = free;
+        proof {
+            crate::deck::kit_facts(pf.value(), kit, f0);
+        }
+        kit.owing = false;
+        proof {
+            free.tracked_insert(d as nat, q);
+            assert forall|i: nat|
+                free.dom().contains(i) <==> crate::deck::low(pf2.value().depth, false) <= i
+                    < pf2.value().cells.len() by {
+                assert(f0.dom().contains(i) <==> d + 1 <= i < pf2.value().cells.len());
+            }
+            assert forall|i: nat| #[trigger] free.dom().contains(i) implies free[i].id()
+                == pf2.value().cells[i as int] && free[i].value() is None by {
+                if i != d as nat {
+                    assert(f0.dom().contains(i));
+                }
+            }
+            crate::deck::kit_made(pf2.value(), kit, free);
+            assert(self.stash@.dom() =~= st2.value().spare);
+            self.tok = Tracked(Some(st2));
+        }
+        b.seats[k].kit.write(Tracked(&mut pk), kit);
+        b.place(k, v, Tracked(Some((t, (pa, ph, po, pf2, pk, free)))));
         Some(n)
+    }
+
+    /// deckに段を1つ足す: セルを1つ作り、kitと欄に1つずつ持たせる。自分の欄で、kitが席にあるときに呼ぶ。kitが席に
+    /// なければ`Misuse`、段の数が上限に達していれば`Full`で、どちらも何も変えない。
+    pub fn grow(&mut self) -> Grown
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+    {
+        let k = self.k;
+        let (v, Tracked(g)) = self.board.pick(k);
+        if matches!(v, At::Out) {
+            return Grown::Misuse;
+        }
+        let b: &Board<J> = &self.board;
+        proof {
+            use_type_invariant(b);
+        }
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked (pa, ph, po, pf, pk, free) = p;
+        let tracked mut pk = pk;
+        let tracked mut free = free;
+        let mut kit = b.seats[k].kit.replace(Tracked(&mut pk), Kit::new());
+        proof {
+            crate::deck::kit_facts(pf.value(), kit, free);
+        }
+        let n = kit.cells.len();
+        if n >= LEVELS {
+            b.seats[k].kit.write(Tracked(&mut pk), kit);
+            b.place(k, v, Tracked(Some((t, (pa, ph, po, pf, pk, free)))));
+            return Grown::Full;
+        }
+        let (cell, Tracked(perm)) = PCell::new(None);
+        let ghost id = cell.id();
+        let a = Arc::new(cell);
+        let c = a.clone();
+        let tracked st = self.tok.borrow_mut().tracked_take();
+        let tracked st2;
+        let tracked pf2;
+        let ghost f0 = free;
+        let ghost c0 = self.cells@;
+        let ghost kc0 = kit.cells@;
+        proof {
+            b.inst.borrow().kit_cells(k as nat, &st, &pf);
+            let tracked (Tracked(s2), Tracked(f2)) = b.inst.borrow().grow(k as nat, id, st, pf);
+            st2 = s2;
+            pf2 = f2;
+        }
+        kit.cells.push(a);
+        self.cells.push(c);
+        proof {
+            free.tracked_insert(n as nat, perm);
+            assert(ids(self.cells@) =~= ids(c0).push(id));
+            assert forall|i: int| 0 <= i < kit.cells@.len() implies (#[trigger] kit.cells@[i]).id()
+                == pf2.value().cells[i] by {
+                if i < n {
+                    assert(kit.cells@[i] == kc0[i]);
+                }
+            }
+            assert forall|i: nat|
+                free.dom().contains(i) <==> crate::deck::low(pf2.value().depth, pf2.value().owing)
+                    <= i < pf2.value().cells.len() by {
+                assert(f0.dom().contains(i) <==> crate::deck::low(
+                    pf2.value().depth,
+                    pf2.value().owing,
+                ) <= i < n);
+            }
+            assert forall|i: nat| #[trigger] free.dom().contains(i) implies free[i].id()
+                == pf2.value().cells[i as int] && free[i].value() is None by {
+                if i != n as nat {
+                    assert(f0.dom().contains(i));
+                }
+            }
+            crate::deck::kit_made(pf2.value(), kit, free);
+            self.tok = Tracked(Some(st2));
+        }
+        b.seats[k].kit.write(Tracked(&mut pk), kit);
+        b.place(k, v, Tracked(Some((t, (pa, ph, po, pf2, pk, free)))));
+        Grown::Grown
     }
 
     /// 開いた一覧の仕事の数。
@@ -781,29 +859,6 @@ impl<N, J> Slot<N, J> {
             self.wf(),
     {
         self.open.len()
-    }
-
-    /// 自分の一覧の最も新しいjoinの仕事の通し番号。
-    pub fn newest_join(&self) -> Option<u64>
-        requires
-            self.wf(),
-    {
-        self.open.newest_join()
-    }
-
-    /// joinが自分の仕事 (通し番号`serial`) を取る。
-    #[inline]
-    pub fn take_own(&mut self, serial: u64) -> Option<J>
-        requires
-            old(self).wf(),
-        ensures
-            final(self).wf(),
-    {
-        let r = self.open.take_own(serial);
-        if r.is_some() {
-            self.took(Ghost(true));
-        }
-        r
     }
 
     /// ループの`Detached`: 自分の一覧の最も古いセルの仕事を取る。
@@ -815,15 +870,16 @@ impl<N, J> Slot<N, J> {
     {
         let r = self.open.take_detached();
         if r.is_some() {
-            self.took(Ghost(false));
+            self.took();
         }
         r
     }
 
-    /// worker `k`の走査がこの欄を訪れ、最も古い仕事を取る。空きの手順の`Scan`では、走査はほかの欄を最初に訪れた欄から
-    /// 番号の巡る順に訪れ、仕事を取った訪問が走査を終える。ループの`Foreign`は`Roam`から訪れ、取ったら`Work`に戻る。
-    /// joinの仕事を取ったworkerはそれを持つworkerになり、何かを持つworkerは取れない (docs/spec/scheduler.mdの「`par`の
-    /// forkとjoin」)。
+    /// worker `k`の走査がこの欄を訪れ、仕事を1つ取る。一覧のセルの仕事があれば最も古いものを、なければdeckの最も古い
+    /// 段のforkを取る。空きの手順の`Scan`では、走査はほかの欄を最初に訪れた欄から番号の巡る順に訪れ、仕事を取った
+    /// 訪問が走査を終える。ループの`Foreign`は`Roam`から訪れ、取ったら`Work`に戻る。forkを取ったworkerはそれを持つ
+    /// workerになり、何かを持つworkerは取れない。`Raced`: deckの語が読みと交換の間に変わり、何も変わっていない
+    /// (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
     pub fn scan_visit(&mut self, k: usize) -> Visit<J>
         requires
             old(self).wf(),
@@ -846,8 +902,8 @@ impl<N, J> Slot<N, J> {
         }
     }
 
-    /// ループの`Foreign`の訪問: `Roam`のworker `k`がこの欄の最も古い仕事を取る。
-    fn foreign_visit(&mut self, k: usize, Tracked(g): Tracked<Grip>) -> Visit<J>
+    /// ループの`Foreign`の訪問: `Roam`のworker `k`がこの欄の仕事を取る。
+    fn foreign_visit(&mut self, k: usize, Tracked(g): Tracked<Grip<J>>) -> Visit<J>
         requires
             old(self).wf(),
             k != old(self).k,
@@ -860,52 +916,16 @@ impl<N, J> Slot<N, J> {
             self.board.place(k, At::Roam, Tracked(g));
             return Visit::Misuse;
         }
-        let (serial, join) = match self.open.oldest() {
-            Some(x) => x,
-            None => {
-                self.board.place(k, At::Roam, Tracked(g));
-                return Visit::Empty;
-            },
-        };
-        // 一覧の通し番号は重ならないので、持たれた仕事の番号と同じものはない。カーネルはそれを確かめてから取る
-        if join && self.lent.has(serial) {
-            self.board.place(k, At::Roam, Tracked(g));
-            return Visit::Misuse;
-        }
-        let job = match self.open.take_oldest() {
-            Some((_, job)) => job,
-            None => {
-                self.board.place(k, At::Roam, Tracked(g));
-                return Visit::Misuse;
-            },
-        };
-        let len = self.open.len();
-        let b: &Board = &self.board;
+        let b: &Board<J> = &self.board;
         proof {
             use_type_invariant(b);
         }
-        let tracked (t, p) = g.tracked_unwrap();
-        let tracked (pa, ph, po) = p;
-        let tracked mut po = po;
-        let tracked st = self.tok.borrow_mut().tracked_take();
-        let tracked mut st2;
-        let tracked mut t2;
-        let tracked mut ph2;
-        if join {
-            self.lent.add(serial);
-            b.seats[k].owner.write(Tracked(&mut po), Some((j as u32, serial)));
-            atomic_with_ghost!(
-                &b.seats[j].listed => store(len);
-                ghost l => {
-                    let tracked (Tracked(l2), Tracked(s2), Tracked(h2), Tracked(d2)) =
-                        b.inst.borrow().foreign_join(k as nat, j as nat, serial, l, st, t, ph);
-                    l = l2;
-                    st2 = s2;
-                    t2 = h2;
-                    ph2 = d2;
-                }
-            );
-        } else {
+        if let Some((serial, job)) = self.open.take_oldest() {
+            let len = self.open.len();
+            let tracked (t, p) = g.tracked_unwrap();
+            let tracked st = self.tok.borrow_mut().tracked_take();
+            let tracked mut st2;
+            let tracked mut t2;
             atomic_with_ghost!(
                 &b.seats[j].listed => store(len);
                 ghost l => {
@@ -919,20 +939,56 @@ impl<N, J> Slot<N, J> {
                     l = l2;
                     st2 = s2;
                     t2 = h2;
-                    ph2 = ph;
                 }
             );
+            proof {
+                self.tok = Tracked(Some(st2));
+            }
+            b.place(k, At::Work, Tracked(Some((t2, p))));
+            return Visit::Took { serial, job, next: idle::Effect::Work, level: None };
         }
+        let ghost top0: nat;
+        let ghost bot0: nat;
+        let w =
+            atomic_with_ghost!(
+            &b.seats[j].deck.word => load();
+            returning ret;
+            ghost g0 => {
+                top0 = g0.0.value().top;
+                bot0 = g0.0.value().bottom;
+                assert(ret as nat == top0 * 0x1_0000_0000 + bot0 && bot0 <= 0x4000_0000 && top0 <= bot0
+                    + 1);
+            }
+        );
         proof {
-            self.tok = Tracked(Some(st2));
+            crate::deck::decode(w as nat, top0, bot0);
+            crate::deck::bounded(top0, bot0);
         }
-        b.place(k, At::Work, Tracked(Some((t2, (pa, ph2, po)))));
-        Visit::Took { serial, job, next: idle::Effect::Work }
+        if w / TOP >= w % TOP {
+            self.board.place(k, At::Roam, Tracked(g));
+            return Visit::Empty;
+        }
+        let (x, Tracked(g2)) = self.lend(k, w, Tracked(g));
+        match x {
+            None => {
+                self.board.place(k, At::Roam, Tracked(g2));
+                Visit::Raced
+            },
+            Some((lv, serial, job)) => {
+                self.board.place(k, At::Work, Tracked(g2));
+                Visit::Took { serial, job, next: idle::Effect::Work, level: Some(lv) }
+            },
+        }
     }
 
-    /// 空きの手順の`Scan`の訪問: 走査の位置`at`、`sub`のworker `k`が、巡る順で次の欄がこの欄なら、その最も古い仕事を
-    /// 取る。
-    fn scan_step(&mut self, k: usize, at: idle::At, sub: Sub, Tracked(g): Tracked<Grip>) -> Visit<J>
+    /// 空きの手順の`Scan`の訪問: 走査の位置`at`、`sub`のworker `k`が、巡る順で次の欄がこの欄なら、その仕事を取る。
+    fn scan_step(
+        &mut self,
+        k: usize,
+        at: idle::At,
+        sub: Sub,
+        Tracked(g): Tracked<Grip<J>>,
+    ) -> Visit<J>
         requires
             old(self).wf(),
             k != old(self).k,
@@ -942,7 +998,6 @@ impl<N, J> Slot<N, J> {
     {
         let j = self.k;
         let v = At::Idle { at, e: idle::Effect::Scan, sub };
-        let pc = self.board.idle_pc(k, at);
         let (start, done) = match sub {
             Sub::None => (j, 0usize),
             Sub::Scan { start, done } => (start as usize, done as usize),
@@ -962,49 +1017,106 @@ impl<N, J> Slot<N, J> {
             self.board.place(k, v, Tracked(g));
             return Visit::Misuse;
         }
-        let (serial, join) = match self.open.oldest() {
-            Some(x) => x,
-            None => {
-                let b: &Board = &self.board;
-                proof {
-                    use_type_invariant(b);
-                }
-                let tracked (t, p) = g.tracked_unwrap();
-                let tracked t2;
-                let sub = Sub::Scan { start: start as u32, done: (done + 1) as u32 };
-                proof {
-                    t2 =
-                    b.inst.borrow().scan_miss(
-                        k as nat,
-                        j as nat,
-                        self.tok.borrow().tracked_borrow(),
-                        t,
+        if let Some((serial, job)) = self.open.take_oldest() {
+            return self.scan_cell(k, at, Ghost(sub), serial, job, Tracked(g));
+        }
+        self.scan_deck(k, at, sub, start, done, Tracked(g))
+    }
+
+    /// `scan_step`の訪問が、一覧の空な欄のdeckから取る。検証の費用を抑えるため、`scan_step`から分けた。
+    fn scan_deck(
+        &mut self,
+        k: usize,
+        at: idle::At,
+        sub: Sub,
+        start: usize,
+        done: usize,
+        Tracked(g): Tracked<Grip<J>>,
+    ) -> Visit<J>
+        requires
+            old(self).wf(),
+            old(self).open_count() == 0,
+            k != old(self).k,
+            old(self).board.grips(k as nat, At::Idle { at, e: idle::Effect::Scan, sub }, g),
+            Board::<J>::holder(g) is None,
+            start <= u32::MAX,
+            done < u32::MAX,
+            match sub {
+                Sub::None => start == old(self).k && done == 0,
+                Sub::Scan { start: s, done: d } => start == s as usize && done == d as usize,
+                Sub::To(_) => false,
+            },
+            crate::proto::visits(
+                old(self).board.n as nat,
+                k as nat,
+                start as nat,
+                done as nat,
+                old(self).k as nat,
+            ),
+        ensures
+            final(self).wf(),
+    {
+        let j = self.k;
+        let v = At::Idle { at, e: idle::Effect::Scan, sub };
+        let pc = self.board.idle_pc(k, at);
+        let b: &Board<J> = &self.board;
+        proof {
+            use_type_invariant(b);
+        }
+        let tracked (t, p) = g.tracked_unwrap();
+        let tracked mut tk: Option<proto::hands> = Some(t);
+        let ghost top0: nat;
+        let ghost bot0: nat;
+        // 一覧は空である。deckの語を1回読み、載った段がなければ、その読みの中で空と読んだことを機械に記す
+        let w =
+            atomic_with_ghost!(
+            &b.seats[j].deck.word => load();
+            returning ret;
+            ghost g0 => {
+                top0 = g0.0.value().top;
+                bot0 = g0.0.value().bottom;
+                assert(ret as nat == top0 * 0x1_0000_0000 + bot0 && bot0 <= 0x4000_0000 && top0 <= bot0
+                    + 1);
+                if top0 >= bot0 {
+                    let tracked h = tk.tracked_take();
+                    tk = Some(
+                        b.inst.borrow().scan_miss(
+                            k as nat,
+                            j as nat,
+                            self.tok.borrow().tracked_borrow(),
+                            h,
+                            &g0.0,
+                        ),
                     );
                 }
-                b.place(
-                    k,
-                    At::Idle { at: pc.at, e: idle::Effect::Scan, sub },
-                    Tracked(Some((t2, p))),
-                );
-                return Visit::Empty;
-            },
-        };
-        // 一覧の通し番号は重ならないので、持たれた仕事の番号と同じものはない。カーネルはそれを確かめてから取る
-        if join && self.lent.has(serial) {
-            self.board.place(k, v, Tracked(g));
-            return Visit::Misuse;
+            }
+        );
+        proof {
+            crate::deck::decode(w as nat, top0, bot0);
+            crate::deck::bounded(top0, bot0);
         }
-        let job = match self.open.take_oldest() {
-            Some((_, job)) => job,
+        if w / TOP >= w % TOP {
+            let tracked t2 = tk.tracked_unwrap();
+            let sub = Sub::Scan { start: start as u32, done: (done + 1) as u32 };
+            b.place(k, At::Idle { at: pc.at, e: idle::Effect::Scan, sub }, Tracked(Some((t2, p))));
+            return Visit::Empty;
+        }
+        let tracked t1 = tk.tracked_unwrap();
+        let (x, Tracked(g2)) = self.lend(k, w, Tracked(Some((t1, p))));
+        match x {
             None => {
-                self.board.place(k, v, Tracked(g));
-                return Visit::Misuse;
+                self.board.place(k, v, Tracked(g2));
+                Visit::Raced
             },
-        };
-        if join {
-            self.scan_lend(k, at, Ghost(sub), serial, job, Tracked(g))
-        } else {
-            self.scan_cell(k, at, Ghost(sub), serial, job, Tracked(g))
+            Some((lv, serial, job)) => {
+                let s = idle::Seen { took: true, ..idle::none() };
+                let r = idle::step(pc, s);
+                proof {
+                    crate::proto::ipair_step(pc, s);
+                }
+                self.board.settle(k, r, Sub::None, Tracked(g2));
+                Visit::Took { serial, job, next: r.1, level: Some(lv) }
+            },
         }
     }
 
@@ -1017,18 +1129,18 @@ impl<N, J> Slot<N, J> {
         Ghost(sub): Ghost<Sub>,
         serial: u64,
         job: J,
-        Tracked(g): Tracked<Grip>,
+        Tracked(g): Tracked<Grip<J>>,
     ) -> Visit<J>
         requires
-            old(self).wf_at(old(self).open_count() + 1, old(self).open.joins().len()),
+            old(self).wf_at(old(self).open_count() + 1),
             k != old(self).k,
             old(self).board.grips(k as nat, At::Idle { at, e: idle::Effect::Scan, sub }, g),
             sub is None || sub is Scan,
             crate::proto::visits(
                 old(self).board.n as nat,
                 k as nat,
-                crate::proto::scan_start(Board::held(g), old(self).k as nat),
-                crate::proto::scan_done(Board::held(g)),
+                crate::proto::scan_start(Board::<J>::held(g), old(self).k as nat),
+                crate::proto::scan_done(Board::<J>::held(g)),
                 old(self).k as nat,
             ),
         ensures
@@ -1037,7 +1149,7 @@ impl<N, J> Slot<N, J> {
         let j = self.k;
         let len = self.open.len();
         let pc = self.board.idle_pc(k, at);
-        let b: &Board = &self.board;
+        let b: &Board<J> = &self.board;
         proof {
             use_type_invariant(b);
         }
@@ -1064,81 +1176,148 @@ impl<N, J> Slot<N, J> {
             crate::proto::ipair_step(pc, s);
         }
         b.settle(k, r, Sub::None, Tracked(Some((t2, p))));
-        Visit::Took { serial, job, next: r.1 }
+        Visit::Took { serial, job, next: r.1, level: None }
     }
 
-    /// `scan_step`の訪問がjoinの仕事を取ったあと: worker `k`はその仕事を持つworkerになる。仕事は開いた一覧から取って
-    /// ある。検証の費用を抑えるため、`scan_step`から分けた。
-    fn scan_lend(
-        &mut self,
-        k: usize,
-        at: idle::At,
-        Ghost(sub): Ghost<Sub>,
-        serial: u64,
-        job: J,
-        Tracked(g): Tracked<Grip>,
-    ) -> Visit<J>
+    /// 訪問が、この欄のdeckの最も古い段`top`のforkを取る: 読んだ語`w`との比較と交換で`top`を1つ上げる。交換が
+    /// 成り立てば、仕事をその段のセルから出し、セルの許しはこの欄が段の片付けまで持ち、worker `k`はその仕事を持つ
+    /// workerになる。成り立たなければ何も変えず、権利をそのまま返す。検証の費用を抑えるため、訪問から分けた。
+    fn lend(&mut self, k: usize, w: u64, Tracked(g): Tracked<Grip<J>>) -> (r: (
+        Option<(u32, u64, J)>,
+        Tracked<Grip<J>>,
+    ))
         requires
-            old(self).wf_at(old(self).open_count() + 1, old(self).open.joins().len() + 1),
+            old(self).wf(),
             k != old(self).k,
-            old(self).board.grips(k as nat, At::Idle { at, e: idle::Effect::Scan, sub }, g),
-            Board::holder(g) is None,
-            !old(self).lent.set().contains(serial),
-            sub is None || sub is Scan,
-            crate::proto::visits(
+            old(self).board.tokened(k as nat, g),
+            Board::<J>::holder(g) is None,
+            Board::<J>::held(g) is Roam || (Board::<J>::held(g) is Idle && Board::<J>::held(
+                g,
+            )->Idle_e == idle::Effect::Scan && (Board::<J>::held(g)->Idle_sub is None || Board::<
+                J,
+            >::held(g)->Idle_sub is Scan) && crate::proto::visits(
                 old(self).board.n as nat,
                 k as nat,
-                crate::proto::scan_start(Board::held(g), old(self).k as nat),
-                crate::proto::scan_done(Board::held(g)),
+                crate::proto::scan_start(Board::<J>::held(g), old(self).k as nat),
+                crate::proto::scan_done(Board::<J>::held(g)),
                 old(self).k as nat,
-            ),
+            )),
+            w / TOP < w % TOP,
+            w < 0x8000_0000_0000_0000,
         ensures
             final(self).wf(),
+            final(self).board == old(self).board,
+            final(self).k == old(self).k,
+            r.0 is None ==> r.1@ == g,
+            r.0 is Some ==> {
+                &&& old(self).board.tokened(k as nat, r.1@)
+                &&& Board::<J>::holder(r.1@) is Some
+                &&& Board::<J>::held(g) is Roam ==> Board::<J>::held(r.1@) == Pos::Work
+                &&& Board::<J>::held(g) is Idle ==> Board::<J>::held(r.1@) == crate::proto::norm(
+                    idle::step_spec(
+                        Board::<J>::held(g)->Idle_pc,
+                        idle::Seen { took: true, ..idle::unread() },
+                    ),
+                )
+            },
     {
         let j = self.k;
-        let len = self.open.len();
-        let pc = self.board.idle_pc(k, at);
-        let b: &Board = &self.board;
+        let b: &Board<J> = &self.board;
         proof {
             use_type_invariant(b);
         }
         let tracked (t, p) = g.tracked_unwrap();
-        let tracked (pa, ph, po) = p;
-        let tracked mut po = po;
-        let tracked st = self.tok.borrow_mut().tracked_take();
-        let tracked mut st2;
-        let tracked mut t2;
-        let tracked mut ph2;
-        self.lent.add(serial);
-        b.seats[k].owner.write(Tracked(&mut po), Some((j as u32, serial)));
-        atomic_with_ghost!(
-            &b.seats[j].listed => store(len);
-            ghost l => {
-                let tracked (Tracked(l2), Tracked(s2), Tracked(h2), Tracked(d2)) =
-                    b.inst.borrow().scan_take_join(k as nat, j as nat, serial, l, st, t, ph);
-                l = l2;
-                st2 = s2;
-                t2 = h2;
-                ph2 = d2;
+        let tracked (pa, ph, po, pf, pk, free) = p;
+        let tracked mut tk: Option<proto::hands> = Some(t);
+        let tracked mut hk: Option<proto::held> = Some(ph);
+        let tracked mut sk: Option<proto::slots> = Some(self.tok.borrow_mut().tracked_take());
+        let tracked mut got: Option<vstd::cell::pcell::PointsTo<Option<(u64, J)>>> = None;
+        let top = w / TOP;
+        let ghost roam = Board::<J>::held(g) is Roam;
+        let ghost s0 = self.tok@;
+        let r =
+            atomic_with_ghost!(
+            &b.seats[j].deck.word => compare_exchange(w, w + TOP);
+            update prev -> next;
+            returning ret;
+            ghost g0 => {
+                if ret is Ok {
+                    let tracked (e, mut m) = g0;
+                    let ghost m0 = m;
+                    let ghost e0 = e.value();
+                    crate::deck::decode(prev as nat, e0.top, e0.bottom);
+                    crate::deck::decode(w as nat, e0.top, e0.bottom);
+                    let tracked st = sk.tracked_take();
+                    b.inst.borrow().fresh_level(j as nat, &st, &e);
+                    let tracked h = tk.tracked_take();
+                    let tracked d = hk.tracked_take();
+                    let tracked (Tracked(s2), Tracked(h2), Tracked(d2), Tracked(e2)) = if roam {
+                        b.inst.borrow().foreign_join(k as nat, j as nat, st, h, d, e)
+                    } else {
+                        b.inst.borrow().scan_take_join(k as nat, j as nat, st, h, d, e)
+                    };
+                    sk = Some(s2);
+                    tk = Some(h2);
+                    hk = Some(d2);
+                    assert(m.dom().contains(top as nat));
+                    got = Some(m.tracked_remove(top as nat));
+                    assert forall|i: nat| m.dom().contains(i) <==> e2.value().top <= i < e2.value().bottom by {
+                        assert(m0.dom().contains(i) <==> e0.top <= i < e0.bottom);
+                    }
+                    assert forall|i: nat| #[trigger] m.dom().contains(i) implies m[i].id() == e2.value().ids[i]
+                        && m[i].value() is Some by {
+                        assert(m0.dom().contains(i));
+                    }
+                    assert(next as nat == e2.value().top * 0x1_0000_0000 + e2.value().bottom) by (nonlinear_arith)
+                        requires
+                            next as nat == prev as nat + 0x1_0000_0000,
+                            prev as nat == e0.top * 0x1_0000_0000 + e0.bottom,
+                            e2.value().top == e0.top + 1,
+                            e2.value().bottom == e0.bottom,
+                    ;
+                    g0 = (e2, m);
+                }
             }
         );
-        proof {
-            self.tok = Tracked(Some(st2));
+        match r {
+            Ok(_) => {
+                let tracked mut q = got.tracked_unwrap();
+                let lv = top as usize;
+                let cell: &Cell<J> = &self.cells[lv];
+                let x = cell.replace(Tracked(&mut q), None);
+                let (serial, job) = x.unwrap();
+                let tracked mut po = po;
+                b.seats[k].owner.write(Tracked(&mut po), Some((j as u32, lv as u32, serial)));
+                proof {
+                    self.stash.borrow_mut().tracked_insert(top as nat, q);
+                    assert(self.stash@.dom() =~= sk->0.value().spare);
+                    self.tok = Tracked(sk);
+                }
+                (
+                    Some((lv as u32, serial, job)),
+                    Tracked(
+                        Some((tk.tracked_unwrap(), (pa, hk.tracked_unwrap(), po, pf, pk, free))),
+                    ),
+                )
+            },
+            Err(_) => {
+                proof {
+                    self.tok = Tracked(sk);
+                }
+                (
+                    None,
+                    Tracked(
+                        Some((tk.tracked_unwrap(), (pa, hk.tracked_unwrap(), po, pf, pk, free))),
+                    ),
+                )
+            },
         }
-        let s = idle::Seen { took: true, ..idle::none() };
-        let r = idle::step(pc, s);
-        proof {
-            crate::proto::ipair_step(pc, s);
-        }
-        b.settle(k, r, Sub::None, Tracked(Some((t2, (pa, ph2, po)))));
-        Visit::Took { serial, job, next: r.1 }
     }
 
-    /// 欄の持ち主の`Push`: 項の中から`job`を出す (`join`ならjoinの仕事、そうでなければセルの仕事)。1つの区間で仕事を積んで
-    /// `listed`を書き、眠ったworkerがいて探すworkerがいないかを1回の読みで読む。出すことの入口`Publish`の最初の効果で、
-    /// `Work`からだけ行う。
+    /// 欄の持ち主の`Push`: 項の中からセルの仕事`job`を出す。1つの区間で仕事を積んで`listed`を書き、眠ったworkerがいて
+    /// 探すworkerがいないかを1回の読みで読む。出すことの入口`Publish`の最初の効果で、`Work`からだけ行う。
     #[inline]
-    pub fn publish(&mut self, job: J, join: bool) -> Published
+    pub fn publish(&mut self, job: J) -> Published
         requires
             old(self).wf(),
         ensures
@@ -1164,7 +1343,7 @@ impl<N, J> Slot<N, J> {
             self.board.place(k, v, Tracked(g));
             return Published::Misuse;
         }
-        let pushed = self.open.push(job, join);
+        let pushed = self.open.push_cell(job);
         let serial = match pushed {
             Some(serial) => serial,
             None => {
@@ -1174,7 +1353,7 @@ impl<N, J> Slot<N, J> {
             },
         };
         let len = self.open.len();
-        let b: &Board = &self.board;
+        let b: &Board<J> = &self.board;
         let tracked (t, p) = g.tracked_unwrap();
         let tracked st = self.tok.borrow_mut().tracked_take();
         let tracked mut st2;
@@ -1182,7 +1361,7 @@ impl<N, J> Slot<N, J> {
         atomic_with_ghost!(
             &b.seats[k].listed => store(len);
             ghost l => {
-                let tracked (Tracked(l2), Tracked(s2), Tracked(h2)) = b.inst.borrow().push(k as nat, join, l, st, t);
+                let tracked (Tracked(l2), Tracked(s2), Tracked(h2)) = b.inst.borrow().push(k as nat, l, st, t);
                 l = l2;
                 st2 = s2;
                 t2 = h2;
@@ -1222,7 +1401,7 @@ impl<N, J> Slot<N, J> {
     /// 0のほかのworkerは、`running`を減らす前に`owed`を上げ、減らしても0にならなかったら下げ直す。`Own`は`running`、次に
     /// `owed`を読むので、減らした後に上げると、どちらも0でworker 0がまだ起こされていない瞬間が残るからである
     /// (docs/spec/scheduler.mdの「眠りと起こし」)。メインのworkerは入口`MainPark`から`Work`で入り、ほかのworkerは空きの
-    /// 手順の中から入る。joinを待つworkerは項の中にいるので、誤用である。
+    /// 手順の中から入る。joinを待つworkerとまだjoinしていないforkがあるworkerは項の中にいるので、誤用である。
     pub fn park(&mut self, stopping: bool) -> Parked
         requires
             old(self).wf(),
@@ -1245,8 +1424,11 @@ impl<N, J> Slot<N, J> {
                 return Parked::Misuse;
             },
         };
-        // worker 0の眠った形は判定で、それは`Parked`の後にだけ来る
-        if self.joining || (k == 0 && !matches!(pc.at, idle::At::Parked)) {
+        // worker 0の眠った形は判定で、それは`Parked`の後にだけ来る。まだjoinしていないforkがあるworkerは項の中にいる
+        if self.joining || (k == 0 && !matches!(pc.at, idle::At::Parked)) || !self.board.rests(
+            k,
+            Tracked(&g),
+        ) {
             self.board.place(k, v, Tracked(g));
             return Parked::Misuse;
         }
@@ -1259,7 +1441,7 @@ impl<N, J> Slot<N, J> {
             return Parked::Holding;
         }
         let ghost gk = k as nat;
-        let b: &Board = &self.board;
+        let b: &Board<J> = &self.board;
         proof {
             use_type_invariant(b);
         }
@@ -1287,7 +1469,7 @@ impl<N, J> Slot<N, J> {
                 atomic_with_ghost!(
                 &b.running => fetch_sub_wrapping(1);
                 ghost rg => {
-                    let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().park_zero(&mut rg, st, t, &p.1);
+                    let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().park_zero(&mut rg, st, t, &p.1, &p.3);
                     st2 = s2;
                     t2 = h2;
                 }
@@ -1314,7 +1496,7 @@ impl<N, J> Slot<N, J> {
             &b.owed => fetch_add_wrapping(1);
             ghost og => {
                 b.inst.borrow().owed_room(gk, &og, &t);
-                let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().park_begin(gk, &mut og, st, t, &p.1);
+                let tracked (Tracked(s2), Tracked(h2)) = b.inst.borrow().park_begin(gk, &mut og, st, t, &p.1, &p.3);
                 st2 = s2;
                 t2 = h2;
             }
@@ -1375,7 +1557,7 @@ impl<N, J> Slot<N, J> {
             },
         };
         let ring = self.rouse();
-        let b: &Board = &self.board;
+        let b: &Board<J> = &self.board;
         proof {
             use_type_invariant(b);
         }
@@ -1477,7 +1659,7 @@ impl<N, J> Slot<N, J> {
             },
         };
         let ghost gk = k as nat;
-        let b: &Board = &self.board;
+        let b: &Board<J> = &self.board;
         proof {
             use_type_invariant(b);
             crate::proto::ipair_step(
@@ -1603,7 +1785,7 @@ impl<N, J> Slot<N, J> {
             return Rise::Asleep;
         }
         let ghost gk = k as nat;
-        let b: &Board = &self.board;
+        let b: &Board<J> = &self.board;
         proof {
             use_type_invariant(b);
         }
@@ -1691,7 +1873,7 @@ impl<N, J> Slot<N, J> {
                 return None;
             },
         };
-        let b: &Board = &self.board;
+        let b: &Board<J> = &self.board;
         proof {
             use_type_invariant(b);
         }
@@ -1800,7 +1982,7 @@ impl<N, J> Slot<N, J> {
                 return None;
             },
         };
-        let b: &Board = &self.board;
+        let b: &Board<J> = &self.board;
         proof {
             use_type_invariant(b);
         }
@@ -1899,7 +2081,7 @@ impl<N, J> Slot<N, J> {
                 return None;
             },
         }
-        let b: &Board = &self.board;
+        let b: &Board<J> = &self.board;
         proof {
             use_type_invariant(b);
         }
@@ -1950,7 +2132,7 @@ impl<N, J> Slot<N, J> {
         if self.k != 0 {
             return None;
         }
-        let b: &Board = &self.board;
+        let b: &Board<J> = &self.board;
         proof {
             use_type_invariant(b);
         }
@@ -1979,7 +2161,7 @@ impl<N, J> Slot<N, J> {
     {
         let t = self.k;
         let ring = self.finish();
-        let b: &Board = &self.board;
+        let b: &Board<J> = &self.board;
         proof {
             use_type_invariant(b);
         }
@@ -2017,7 +2199,7 @@ impl<N, J> Slot<N, J> {
             At::Work => true,
             _ => false,
         };
-        let b: &Board = &self.board;
+        let b: &Board<J> = &self.board;
         proof {
             use_type_invariant(b);
         }
@@ -2087,7 +2269,7 @@ impl<N, J> Slot<N, J> {
         let ring = self.ring();
         let ghost gk = k as nat;
         let ghost to = self.k as nat;
-        let b: &Board = &self.board;
+        let b: &Board<J> = &self.board;
         proof {
             use_type_invariant(b);
         }

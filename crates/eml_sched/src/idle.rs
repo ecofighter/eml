@@ -3,16 +3,17 @@
 
 use eml_heap::{Ctx, Mode};
 use eml_steps::Label;
+use eml_steps::hand::Offer;
 use eml_steps::idle::{self, At as IdleAt, Effect as IdleEffect};
 use eml_steps::verdict::{self, Effect, Registered, RootFact};
 
 use crate::cells::CellRef;
 use crate::core::WorkerCore;
 use crate::error::RunFault;
-use crate::job::{Done, Job};
+use crate::job::Job;
 use crate::policy::{Point, Policy};
 use crate::rank;
-use crate::run::{Cause, Parked, Phase, Run};
+use crate::run::{Cause, Parked, Phase, Run, Visited};
 
 /// 空きの終わり。
 pub(crate) enum Verdict {
@@ -277,25 +278,66 @@ pub(crate) fn main_woke<P: Policy>(core: &mut WorkerCore<P>, effect: IdleEffect)
     }
 }
 
-/// worker `core`が、項の中から`job`を出す。`Push`が自分の欄の1つの区間で仕事を積んで`listed`を上げ、同じ呼び出しで、
-/// 眠ったworkerがいて探すworkerがいないかを読む。そうならカーネルは次に起こしを渡させる。仕事の通し番号を返す
-/// (docs/spec/scheduler.mdの「仕事の一覧」)。
+/// worker `core`が、項の中からセルの仕事`job`を出す。`Push`が自分の欄の1つの区間で仕事を積んで`listed`を上げ、同じ
+/// 呼び出しで、眠ったworkerがいて探すworkerがいないかを読む。そうならカーネルは次に起こしを渡させる。仕事の通し番号を
+/// 返す (docs/spec/scheduler.mdの「仕事の一覧」)。
 pub(crate) fn publish<P: Policy>(core: &mut WorkerCore<P>, job: Job) -> Result<u64, RunFault> {
     let k = core.index();
-    // `Run`の`Arc`は複製せずに`core.run()`から呼ぶ。複製はforkごとにlockの付いた操作を2回足す
-    // (docs/spec/scheduler.mdの「`par`のforkとjoin」)
-    let first = idle::first(IdleAt::Publish, k == 0, core.run().virtual_clock());
+    announce_push(core)?;
+    core.set_own(true);
+    let (serial, effect) = core.run().push(k, job)?;
+    pass_on(core, effect)?;
+    Ok(serial)
+}
+
+/// worker `core`が、項の中から`par`の右の子の仕事`job`を、手で自分のdeckの次の段に載せる。lockを取らない。kitに次の段の
+/// セルがなければ、手を置いて自分の欄で段を1つ足し、また載せる。眠ったworkerがいて探すworkerがいなければ、`publish`と
+/// 同じく起こしを渡す。仕事の通し番号を返す (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+pub(crate) fn offer<P: Policy>(core: &mut WorkerCore<P>, job: Job) -> Result<u64, RunFault> {
+    let k = core.index();
+    announce_push(core)?;
+    let misuse = || RunFault::Internal("a worker forks out of its turn");
+    let mut job = job;
+    let (serial, effect) = loop {
+        let hand = core.hand();
+        if !hand.lift() {
+            return Err(misuse());
+        }
+        match hand.offer(job) {
+            Offer::Done { serial, next } => break (serial, next),
+            Offer::Grow(back) => {
+                job = back;
+                // 段を足すのは自分の欄の区間で、そこではkitは席にある
+                core.run().grow(k)?;
+            }
+            Offer::Misuse(_) => return Err(misuse()),
+        }
+    };
+    pass_on(core, effect)?;
+    Ok(serial)
+}
+
+/// 出す側の入口`Publish`の最初の効果`Push`を、方針に知らせる。`Run`の`Arc`は複製せずに読む。複製はforkごとにlockの
+/// 付いた操作を2回足す (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+fn announce_push<P: Policy>(core: &mut WorkerCore<P>) -> Result<(), RunFault> {
+    let first = idle::first(
+        IdleAt::Publish,
+        core.index() == 0,
+        core.run_bare().virtual_clock(),
+    );
     core.at(Point::Kernel(Label::Idle(first)));
     if first != IdleEffect::Push {
         return Err(RunFault::Internal(
             "the idle kernel asked a publisher for another effect",
         ));
     }
-    let join = matches!(job.done, Done::Join { .. });
-    if !join {
-        core.set_own(true);
-    }
-    let (serial, mut effect) = core.run().push(k, job, join)?;
+    Ok(())
+}
+
+/// 出す側の`Push`の後の効果。カーネルが求めれば、眠りの集合から1つ取り出して起こす。どの効果も先に方針に知らせる。
+fn pass_on<P: Policy>(core: &mut WorkerCore<P>, effect: IdleEffect) -> Result<(), RunFault> {
+    let k = core.index();
+    let mut effect = effect;
     let mut target = None;
     loop {
         core.at(Point::Kernel(Label::Idle(effect)));
@@ -309,7 +351,7 @@ pub(crate) fn publish<P: Policy>(core: &mut WorkerCore<P>, job: Job) -> Result<u
                 Some(t) => core.run().carry_wake(k, t)?,
                 None => return Err(RunFault::Internal("a worker wakes nobody it took out")),
             },
-            IdleEffect::Work => return Ok(serial),
+            IdleEffect::Work => return Ok(()),
             _ => {
                 return Err(RunFault::Internal(
                     "the idle kernel asked a publisher for another effect",
@@ -339,7 +381,7 @@ pub(crate) fn foreign<P: Policy>(
             run.roam(k)?;
             roamed = true;
         }
-        if let Some((serial, job, _)) = run.scan_visit(k, from)? {
+        if let Some((serial, job, _)) = visit(&run, k, from)? {
             run.claimed();
             return Ok(Some((job, from, serial)));
         }
@@ -361,12 +403,25 @@ fn scan<P: Policy>(
 ) -> Result<(Option<(Job, u32, u64)>, IdleEffect), RunFault> {
     let k = core.index();
     for from in core.victims() {
-        if let Some((serial, job, next)) = run.scan_visit(k, from)? {
+        if let Some((serial, job, next)) = visit(run, k, from)? {
             run.claimed();
             return Ok((Some((job, from, serial)), next));
         }
     }
     Ok((None, run.scan_end(k)?))
+}
+
+/// worker `k`が欄`from`を訪れる。`Raced`は、その欄のdeckの持ち主が読みと交換の間に動いたことを表し、何も変わっていない。
+/// 走査の位置は進んでいないので、同じ欄を新しい区間でまた訪れる。持ち主が動くたびに語が変わるので、この繰り返しに上限は
+/// 要らない (docs/spec/scheduler.mdの「仕事の一覧」)。
+fn visit(run: &Run, k: u32, from: u32) -> Result<Option<(u64, Job, IdleEffect)>, RunFault> {
+    loop {
+        match run.scan_visit(k, from)? {
+            Visited::Took { serial, job, next } => return Ok(Some((serial, job, next))),
+            Visited::Empty => return Ok(None),
+            Visited::Raced => {}
+        }
+    }
 }
 
 /// `woken`を下ろした区間の後の集め。ただの起こしが運ぶのは`woken`だけである。driverは次の`wait`、`completions`、
@@ -669,7 +724,7 @@ mod tests {
     use crate::driver::RunClock;
     use crate::job::{Done, Job, Marked};
     use crate::policy::InOrder;
-    use crate::run::{Parked, Risen, Run, Signs};
+    use crate::run::{Parked, Risen, Run, Signs, Visited};
 
     /// worker `k`が効果`effect`から空きの手順を順に行い、仕事に戻る。
     fn to_work(run: &Run, k: u32, mut effect: IdleEffect) {
@@ -698,7 +753,7 @@ mod tests {
             effect = match effect {
                 IdleEffect::Enlist => run.enlist(0).unwrap(),
                 IdleEffect::Scan => {
-                    assert!(run.scan_visit(0, 1).unwrap().is_none());
+                    assert!(matches!(run.scan_visit(0, 1).unwrap(), Visited::Empty));
                     run.scan_end(0).unwrap()
                 }
                 IdleEffect::Park => {
@@ -753,13 +808,13 @@ mod tests {
         to_work(&run, 0, run.end().unwrap());
         assert_eq!(count_in_turn(&run), Effect::Lists);
         assert_eq!(run.rise(1, true).unwrap(), Risen::Rose(IdleEffect::Work));
-        let (_, effect) = run.push(1, job, false).unwrap();
+        let (_, effect) = run.push(1, job).unwrap();
         to_work(&run, 1, effect);
         assert!(!matches!(run.park(1).unwrap(), Parked::Awake { .. }));
         assert!(lists());
         to_work(&run, 0, run.end().unwrap());
         run.roam(0).unwrap();
-        assert!(matches!(run.scan_visit(0, 1), Ok(Some(_))));
+        assert!(matches!(run.scan_visit(0, 1), Ok(Visited::Took { .. })));
         assert_eq!(count_in_turn(&run), Effect::Lists);
         assert!(!lists());
     }

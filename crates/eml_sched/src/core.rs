@@ -8,12 +8,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use eml_heap::{Control, Ctx, IoDriver, Mode, Stop};
+use eml_steps::hand::Hand;
 
 use crate::cells::{self, CellRef, Here, IoWork, Runnable, Shared};
 use crate::driver::{RunClock, ceil_ms, floor_ms};
 use crate::error::RunFault;
 use crate::hosting::Hosting;
-use crate::job::{End, Entry, EntryKind};
+use crate::job::{End, Entry, EntryKind, Job};
 use crate::park::PollSource;
 use crate::policy::{FULL_BUDGET, Point, Policy, ShellPoint};
 use crate::rank;
@@ -45,6 +46,9 @@ pub struct WorkerCore<P> {
     /// このworkerのdriver。このworkerのスレッドで作り、落とす。エンジンの行が`here`と一緒に借りられるように、
     /// `RefCell`に置く。
     hosting: RefCell<Hosting>,
+    /// このworkerの手。forkとjoinの速い道はこれでkitを持ち上げ、カーネルの欄の関数を呼ぶ前には`run`がkitを席に戻す
+    /// (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+    hand: Hand<Job>,
     on_its_thread: PhantomData<*const ()>,
 }
 
@@ -61,6 +65,7 @@ impl<P: Policy> WorkerCore<P> {
             policy,
             control,
             mailer: Mailer::new(run.clone(), index),
+            hand: run.hand(index),
             run,
             signs,
             ready: VecDeque::new(),
@@ -420,8 +425,21 @@ impl<P: Policy> WorkerCore<P> {
         })
     }
 
-    pub(crate) fn run(&self) -> &Arc<Run> {
+    /// カーネルの欄の関数に届く呼び出しのための`Run`。手がkitを持ち上げていれば、先に席に戻す。カーネルの関数は席に
+    /// あるkitしか選ばないので、持ち上げたまま呼べば誤用として断られる (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+    pub(crate) fn run(&mut self) -> &Arc<Run> {
+        self.hand.lay();
         &self.run
+    }
+
+    /// カーネルの関数を呼ばない読み (方針、数、記録) のための`Run`。手には触れない。
+    pub(crate) fn run_bare(&self) -> &Arc<Run> {
+        &self.run
+    }
+
+    /// forkとjoinの速い道の手。
+    pub(crate) fn hand(&mut self) -> &mut Hand<Job> {
+        &mut self.hand
     }
 
     pub(crate) fn ready_len(&self) -> usize {
@@ -507,6 +525,8 @@ impl<P: Policy> WorkerCore<P> {
     ) -> Result<(), RunFault> {
         self.control.take_notice(self.index as usize);
         self.owes_mail = false;
+        // 集めは項と項の間にあり、手は持ち上げていても段を持たない。カーネルは席のkitを選ぶので、先に戻す
+        self.hand.lay();
         let notices = self.run.take_notices(self.index)?;
         let mut hosting = self.hosting()?;
         // SAFETY: `Here`は`cells`の関数にだけ渡す (SM-7)。
@@ -743,6 +763,14 @@ impl<P: Policy> WorkerCore<P> {
     pub(crate) fn at(&self, point: Point) {
         rank::unlocked();
         self.policy.at(self.index, point);
+    }
+}
+
+// 核はworkerのスレッドで落ちる。持ち上げたままのkitを席に戻すので、ループの`Leave`の手順の後にkitが席の外に残る
+// ことはない (docs/spec/scheduler.mdの「runの終わり」)
+impl<P> Drop for WorkerCore<P> {
+    fn drop(&mut self) {
+        self.hand.lay();
     }
 }
 

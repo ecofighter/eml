@@ -184,7 +184,7 @@ extern の結果を1つの期待値の表に固定し、`eml_heap` の回帰を�
 
 `eml_steps` ([アーキテクチャ](architecture.md)の「`eml_steps`の内部」) は、Verus、単体テスト、信頼の検査で確かめる。証明は各操作の結果をすべて約束する。`Open`の操作は仕様が名指す仕事をそのまま返し、一覧をちょうどその仕事の分だけ変える。`limit::hit`はその仕様`hit_spec`に等しい。単体テストは規則の読み方を固定する例で、全域であることと仕様の節は証明が受け持つ。
 
-`src/trust.rs`は、`src/`のファイルがすべて一覧に載っていること、`verus!`の外のコードが`use`とmoduleの宣言だけであること、テストでないコードに`unsafe`がなく、Verusに確かめさせない項目を表す語も、検証の仕方を変える属性 (`spinoff_prover`、`opaque`、`truncate`) もないこと、`proto.rs`の機械の遷移がどれも`board.rs`、`slot.rs`、`set.rs`のどこかで呼ばれることを確かめる。crateが信頼するのは、Verus、vstd、VerusSyncのトークンの規則だけである。
+`src/trust.rs`は、`src/`のファイルがすべて一覧に載っていること、`verus!`の外のコードが`use`とmoduleの宣言だけであること、テストでないコードに`unsafe`がなく、Verusに確かめさせない項目を表す語も、検証の仕方を変える属性 (`spinoff_prover`、`opaque`、`truncate`) もないこと、`proto.rs`の機械の遷移がどれも`board.rs`、`slot.rs`、`set.rs`、`deck.rs`のどこかで呼ばれることを確かめる。crateが信頼するのは、Verus、vstd、VerusSyncのトークンの規則だけである。
 
 `cargo verus verify -p eml_heap`と同じく、`cargo verus verify -p eml_steps`は0 errorsのほかに警告もtriggerの注記も出さない。`verus!`の中は`verusfmt --verus-only`で、外は`cargo fmt`で整える。Verusの書き方から出るclippyの警告は、`lib.rs`の頭で理由を書いて`allow`する。
 
@@ -206,14 +206,14 @@ extern の結果を1つの期待値の表に固定し、`eml_heap` の回帰を�
 
 ふだんのテストは小さい境界を幅優先で流し、状態の数を確かめる。どれもdevプロファイルの`cargo nextest run -j 1`で1 s以内に終わる。開発機では`a_wake_passed_on_without_one_taken_is_found`が約0.6 sで、ほかはどれも0.35 s以内である。`a_dropped_probe_is_found`は、出すことがいつも眠ったworkerを読まない (`probe = false`) カーネルで、`an_ignored_owed_is_found`は`owed`を読まない判定で同じ列挙を流し、それぞれ (1) と (4) で落ちることを確かめる。explorerが落ちうることを示すためである。(1) がこの読みに頼るのは、取る側でない出す側、つまりメインのworkerのpublishだけである。ほかの出す側はどれも、眠る前に自分の仕事を取り戻す。ふだんのテストはどれも (6) と (7) も確かめる。`a_verdict_that_never_waits_is_found`は、カーネルが`WaitUntil`で待つところでループに戻る判定を流し、(6) で落ちることを確かめる。その境界は本物の時計のW1 M1 P1タイマーである。worker 0は`Look`の後の空きの走査でメインのworkerの仕事を取り、その仕事がworker 0のタイマーを上げるが、待たない判定はそれを集めない。`a_wake_passed_on_without_one_taken_is_found`は、`Delist`で`present`を偽と読むカーネルを流す。ほかの仕事を持って眠りを抜けたworkerがいつも起こしを渡すので、(7) で落ちることを確かめる。`the_main_worker_holds`は、`holds`を持つただ1つのふだんの境界である。
 
-名前が`exhaustive_`で始まるテストは`#[ignore = "exhaustive"]`を付け、CIの行 (「CI」) でreleaseで流す。名前が`long_`で始まるテストは`#[ignore = "long"]`を付け、CIの行の外にあり、releaseで手で流す。どれも時計ごとに状態の数を確かめるので、探す空間を狭める変更は落ちる。どの行も両方の時計で幅優先に流し、(1) から (7) を確かめる。`exhaustive_the_end_stays_reachable`はW2 M0 P1すべての源を、`long_the_main_worker_keeps_progress`はW2 M1 P0すべての源を流す。`exhaustive_three_workers_keep_progress_past_a_stop`は、止まるworkerのあるW3 M0 P1源なしを`looks`を立てて流し、3つの取る側で (1) から (7) を確かめる。`long_three_workers_keep_progress_with_two_publishes`は、止まるworkerのあるW3 M0 P2源なしで同じことを確かめ、約6 GBを使うので手で流す。この行は`looks`を下ろし、ほかの境界はどれも`looks`を立てる。表のWは取る側 (worker 0とpeer) の数、Mはメインのworker、Pはpublishの数で、「すべての源」はタイマー、操作、シグナルの待ち、`holds`、根を閉じることを1回ずつ上げる。時間とpeak RSSは、開発機 (i7-13700K、24スレッド、32 GB) のreleaseで1つずつ流したときの値である。
+名前が`exhaustive_`で始まるテストは`#[ignore = "exhaustive"]`を付け、CIの行 (「CI」) でreleaseで流す。名前が`long_`で始まるテストは`#[ignore = "long"]`を付け、CIの行の外にあり、releaseで手で流す。どれも時計ごとに状態の数を確かめるので、探す空間を狭める変更は落ちる。どの行も両方の時計で幅優先に流し、(1) から (7) を確かめる。`exhaustive_the_end_stays_reachable`はW2 M0 P1すべての源を、`long_the_main_worker_keeps_progress`はW2 M1 P0すべての源を流す。`exhaustive_three_workers_keep_progress_past_a_stop`は、止まるworkerのあるW3 M0 P1源なしを`looks`を立てて流し、3つの取る側で (1) から (7) を確かめる。`long_three_workers_keep_progress_with_two_publishes`は、止まるworkerのあるW3 M0 P2源なしで同じことを確かめ、約5 GBを使うので手で流す。この行は`looks`を下ろし、ほかの境界はどれも`looks`を立てる。表のWは取る側 (worker 0とpeer) の数、Mはメインのworker、Pはpublishの数で、「すべての源」はタイマー、操作、シグナルの待ち、`holds`、根を閉じることを1回ずつ上げる。時間とpeak RSSは、開発機 (i7-13700K、24スレッド、32 GB) のreleaseで1つずつ流したときの値である。
 
 | テスト | 境界 | 時間 | peak RSS |
 |---|---|---|---|
-| `exhaustive_the_end_stays_reachable` | W2 M0 P1 (すべての源)、`looks`、中継の印 | 15 s (両方) | 2.4 GB |
-| `exhaustive_three_workers_keep_progress_past_a_stop` | W3 M0 P1 (源なし)、止まるworker、`looks`、中継の印 | 3.6 s (両方) | 0.57 GB |
-| `long_the_main_worker_keeps_progress` (手で) | W2 M1 P0 (すべての源)、`looks` | 46 s (両方) | 7.3 GB |
-| `long_three_workers_keep_progress_with_two_publishes` (手で) | W3 M0 P2 (源なし)、止まるworker | 39 s (両方) | 5.5 GB |
+| `exhaustive_the_end_stays_reachable` | W2 M0 P1 (すべての源)、`looks`、中継の印 | 15 s (両方) | 2.1 GB |
+| `exhaustive_three_workers_keep_progress_past_a_stop` | W3 M0 P1 (源なし)、止まるworker、`looks`、中継の印 | 3.7 s (両方) | 0.51 GB |
+| `long_the_main_worker_keeps_progress` (手で) | W2 M1 P0 (すべての源)、`looks` | 46 s (両方) | 6.6 GB |
+| `long_three_workers_keep_progress_with_two_publishes` (手で) | W3 M0 P2 (源なし)、止まるworker | 39 s (両方) | 4.9 GB |
 
 explorerが進みを確かめるのは、ふだんの境界 (2つまでの取る側と2つまでのpublish、メインのworkerの横では1つの取る側と1つまでのpublishか、2つの取る側とpublishなし)、W2 M0 P1すべての源、止まるworkerのあるW3 M0 P1源なし、手で流すW2 M1 P0すべての源と止まるworkerのあるW3 M0 P2源なしだけである。これを超える境界、たとえば4つ以上の取る側、源を上げた3つの取る側、3つ以上のpublish、源を上げた2つ以上のpublish、止まるworkerと源の組み合わせでだけ進みを損なう欠陥は、explorerでは見つからない。
 
@@ -232,9 +232,17 @@ explorerが進みを確かめるのは、ふだんの境界 (2つまでの取る
 
 たどり着く状態が飛ばされるのは、2つの状態が128ビットのdigestを共有するときだけである。digestは異なる接頭辞の上の2つのSipHashの値で、独立な乱数の関数のように振る舞うなら、10^9個の状態でその確率は10^-20を下回る。`State::digest`は`State`とworkerの構造体を`..`なしで分解するので、どちらかに足したフィールドは、ハッシュに入れるまでエラーか、clippyが拒む使わない変数の警告になる。`Open`と`Sleepers`は読むための関数を通してハッシュする。`Open`の通し番号の数え手は、publishし積んだ仕事から決まるのでハッシュしない。どちらの型に足したフィールドも、手でハッシュに足す。
 
+出荷するdeckがモデルのdeckと同じ答えを返すことは、`tests/kernel.rs`の`kernel::the_deck_agrees_with_the_explorers_model`が確かめる。差し出す、取り戻す、訪れる、片付ける、段を作るの8つまでの操作のすべての列を、3つまでの段で、1つのスレッドで両方に行い、答えを比べる。比べるのは、差し出しと取り戻しの答えの形、取り戻した仕事、訪れで取った段と仕事、片付けたか、deckの語が0でないかである。出荷するdeckの`top`と`bottom`と差し出しの段は公開の関数から読めないので、直には比べない。1つのスレッドでは、どの訪れも`Raced`と答えない。
+
 `idle::step`、`verdict::step`、`plan::next`、`Open`、`Sleepers`を変えたら、ふだんのテスト、網羅の行、`long_`の行を流し直す。
 
-`par`のforkは毎回`Slot::publish`、`Open::push`、`Slot::take_own`、`idle::step`と、それらが呼ぶ`#[inline(always)]`の`Board`の補助 (`pick`、`place`、`settle`、`take_idle`、席の読み書き) を通り、その費用はインライン化に左右される。どれかを変えたら、1つのworkerの`pfib 30`を親のコミットと比べて測り直す。両方のコミットでreleaseの`eml_cli`をビルドし、`timeout 20 taskset -c 0-7 <eml> run --workers 1 bench/pfib.em 30`を21回ずつ、2つのバイナリで交互に3巡流す。どの巡でも、変更の側の実時間の中央値が親の中央値より2%を超えて増えてはならない。さらに、`idle::step`と`Slot::publish`が呼び手に畳まれていることを確かめる。`objdump -d -C --no-show-raw-insn target/release/eml`で、`eml_sched::idle::publish`の本体 (その記号がなければ、forkの道を含む呼び手) に、`eml_steps::idle::step`と`eml_steps::slot::Slot<..>::publish`への`call`がないことを見る。
+`par`のforkとjoinは毎回`Hand::lift`、`Hand::offer`、`Hand::take`、`idle::step`と、それらが呼ぶ`#[inline(always)]`のdeckと`Board`の補助 (deckの語の操作、`pick`、`place`、席の読み書き) を通り、その費用はインライン化に左右される。どれかを変えたら、1つのworkerの`pfib 30`を親のコミットと比べて測り直す。両方のコミットでreleaseの`eml_cli`をビルドし、`timeout 20 taskset -c 0-7 <eml> run --workers 1 bench/pfib.em 30`を21回ずつ、2つのバイナリで交互に3巡流す。どの巡でも、変更の側の実時間の中央値が親の中央値より2%を超えて増えてはならない。さらに、`Hand::offer`、`Hand::take`、`idle::step`が呼び手に畳まれていることを、releaseの`eml`で次の2つのコマンドで確かめる。1つ目は何も出さない。2つ目の`forkpath.txt`は少なくとも1つの関数を持ち、その後の`grep`は何も出さない。範囲は`fork::fork`と`eml_rt_fork`のどのインスタンスも取る。`Fast`の`fork::fork`は`eml_rt_fork::<Fast>`に畳まれて記号を持たないからである。
+
+```sh
+objdump -d -C --no-show-raw-insn target/release/eml | grep -E 'call.*eml_steps::hand::Hand<.*>::(offer|take|lift|lay)\b'
+objdump -d -C --no-show-raw-insn target/release/eml | sed -n -E '/^[0-9a-f]+ <(eml_sched::fork::fork::|eml_runtime::par::eml_rt_fork::)<.*>>:$/,/^$/p' > forkpath.txt
+grep -E 'call.*eml_steps::idle::step' forkpath.txt
+```
 
 ```sh
 cargo verus verify -p eml_steps                                            # Verusの証明
@@ -244,7 +252,7 @@ verusfmt --verus-only --check $(git ls-files 'crates/eml_steps/src/*.rs')   # ve
 cargo test -p eml_steps                                                    # 単体テストと信頼の検査
 cargo clippy -p eml_steps --all-targets -- -D warnings
 cargo nextest run -p eml_steps --release --run-ignored only -E 'test(/^explore::exhaustive_/)'   # 網羅のexplorer
-cargo test -p eml_steps --release --test integration -- --ignored --test-threads=1 explore::long_   # 手で流すlong_の行 (2つを並べると約14 GBを使うので1つずつ)
+cargo test -p eml_steps --release --test integration -- --ignored --test-threads=1 explore::long_   # 手で流すlong_の行 (2つを並べると約12 GBを使うので1つずつ)
 ```
 
 ## `eml_io` の検証
@@ -372,7 +380,7 @@ cargo test -p eml_steps --release --test integration -- --ignored --test-threads
 - `tests/placement.rs`、`tests/layers.rs`、`tests/trust.rs`は、crateのソースのファイルを読んで規則を確かめる。[スケジューラ](../spec/scheduler.md)の置き場所の規則 (呼ぶ側の規則では`eml_runtime`のソースも読む)、[アーキテクチャ](architecture.md)の「`eml_sched`の内部」のimportの辺、`unsafe`を持ってよいファイルである。[アーキテクチャ](architecture.md)の「公開の面と`unsafe`」の、`eml_sched`のどの安全な関数も置いた語を核から取り出さないという規則も確かめる。`crates/eml_cli/tests/surface.rs`はtraitのメソッドを読まないので、`Exec`と`Workers`のメソッドの`# Safety`は`trust.rs`が固定する
 - この3つの走査器`tests/scan.rs`は、わざと`crates/eml_native/tests/placement.rs`の走査器の写しにしてある (`crates/eml_jit/tests/placement.rs`も同じ写しを持つ)。共有の補助を置くと、このcrateのMiriのビルドにコンパイラを引き込むからである
 - `tests/end.rs`の、`a_foreign_end`のrunを使う4つのテストは、runの外から`Control`を使う者が起こせることを確かめる ([スケジューラ](../spec/scheduler.md)の「runの手順」)。2つのworkerのrunで、タスクがゲートを待つ間に、`Policy::at`の地点でテストのスレッドがENDを立てるか、終了コードを書くか、その両方をする。待つタスクは、worker 0のヒープから来た閉包を入れた継続を持つ。ENDだけなら、どのworkerもコードの中でそれに当たらず、worker 0の根も終わっていないので、runはworker 0の内部の誤り`a run was ended from outside`で終わり、何も片付けない。待つタスクが物体を持てば継続と閉包はヒープに残り、即値しか持たなければ何も残らない。終了コードだけでは何も終わらず、runはデッドロックで止まり、終了コードを持つ。両方なら、runは`exit`と同じく終わる。どのrunも止まったままにはならない。終わらないrunのworkerは起こされずに眠り続けうるので、見張りのスレッドが20秒でプロセスを落とす。Miriは2つ目の行 (`end::`) でこれらを流し、ThreadSanitizerは結合テストのバイナリ全体で流す
-- カーネルが断った呼び出しを、シェルは`RunFault::Internal`として記録する。断ることそのものは`eml_steps`の`tests/kernel.rs`が確かめる。シェルがそれを記録することは、`run.rs`の単体テストが確かめる。`roam`の断りは`a_refused_roam_is_internal`、断られた`send_joined`は`a_refused_send_joined_is_internal`、`Parked::Holding`は`a_park_holding_a_join_job_is_internal`、joinで待つ間の受け箱の取り出し (`Slot::take_notices`) の断りは`a_refused_take_notices_is_internal`、断られた`join_take`は`a_refused_join_take_is_internal`が確かめる。後の4つが使うjoinの仕事と右の子の値は、`unsafe`の作り方で即値から作る。`leave`の答えのうち、`Stranded`は`a_stranded_leave_still_ends_every_slot`が確かめる。`Unswept`は、シェルが`leave`の前にすべての欄を終えるので起こせず、シェルのテストはない
+- カーネルが断った呼び出しを、シェルは`RunFault::Internal`として記録する。断ることそのものは`eml_steps`の`tests/kernel.rs`が確かめる。シェルがそれを記録することは、`run.rs`の単体テストが確かめる。`roam`の断りは`a_refused_roam_is_internal`、断られた`send_joined`は`a_refused_send_joined_is_internal`、`Parked::Holding`は`a_park_holding_a_join_job_is_internal`、forkを負ってjoinで待つ間の受け箱の取り出し (`Slot::take_notices`) の断りは`a_refused_take_notices_is_internal`、断られた`join_take`は`a_refused_join_take_is_internal`が確かめる。後の4つが使うjoinの仕事と右の子の値は、`unsafe`の作り方で即値から作る。joinの仕事は、`Run::hand`で作ったそのworkerの手でdeckに載せる。`leave`の答えのうち、`Stranded`は`a_stranded_leave_still_ends_every_slot`が確かめる。`Unswept`は、シェルが`leave`の前にすべての欄を終えるので起こせず、シェルのテストはない
 - `rank::tests`のうち表明のpanicを待つテストは、`#[cfg_attr(not(debug_assertions), ignore = "debug-build assertion")]`を付ける。リリースのビルドにはその表明がないからである。CIは`eml_sched`のテストをreleaseで流さないので、このテストは「CI」が挙げる`#[ignore]`の行に入らない
 - `cells.rs`にただ1つある`cfg!(test)`の式 (`Registry::host_bin`) は、`cfg!(test)`のままにする。featureに広げると、結合テストとUIテストの下のライブラリが、releaseのビルドより甘くなるためである
 

@@ -539,11 +539,12 @@ fn an_open_list_left_at_a_successful_end_is_an_error() {
     );
 }
 
-/// workerの最後の取り出しの後にその受け箱に届いた`Joined`の知らせは、成功したrunを内部の誤りで終わらせる。分かれた席で、
-/// workerは2つである。worker 0の`main`はforkし、joinせずに戻る。worker 1は子を取り、worker 0のcallbackが戻った後にだけ
-/// それを終えるので、その`Joined`はworker 0の最後の取り出しの後にその受け箱に届き、呼ぶスレッドの確かめがそれを見つける。
+/// ほかのworkerがまだ持つforkをjoinせずに`Ok`で戻る項は、内部の誤りである。そのforkは取られて片付いていないので、
+/// deckの語は0でなく、項を閉じる確かめがそれを見つける。分かれた席で、workerは2つである。worker 0の`main`はforkし、
+/// joinせずに戻る。worker 1は子を取り、worker 0のcallbackが戻った後にだけそれを終えるので、その`Joined`はworker 0の
+/// 最後の取り出しの後に届き、止まりを変えない。
 #[test]
-fn a_joined_notice_left_at_a_successful_end_is_an_error() {
+fn an_item_that_returns_with_a_fork_still_lent_is_an_internal_error() {
     let (taken, left) = (Latch::default(), Latch::default());
     let enter = |core: &mut WorkerCore<InOrder>, ctx: &mut Ctx<Checked>, item| {
         match item {
@@ -573,7 +574,7 @@ fn a_joined_notice_left_at_a_successful_end_is_an_error() {
     let outcome = separate(&scripts, &control, None);
     assert_eq!(
         outcome.stop,
-        stopped(0, internal("a joined notice is left at the end"))
+        stopped(0, internal("an item returns with a fork it did not join"))
     );
     assert_eq!(outcome.counts.claims, 1);
 }
@@ -624,10 +625,9 @@ fn a_notice_left_after_the_last_pass_is_counted() {
     );
 }
 
-/// `main`がforkしてjoinしない右の子をworker 1が取り、`main`の後でworker 0が`Leave`の地点で待つ間に、その`Joined`を送
-/// るrun。worker 0はworker 1の次の地点の後にだけ先へ進むので、その最後の取り出しが知らせに会う。`exit`なら、`main`は
-/// 先に5でexitする。
-fn a_late_joined(exit: bool) -> (Option<Stopped>, Option<i64>) {
+/// `main`がforkしてjoinしない右の子をworker 1が取り、`main`が5でexitした後、worker 0が`Leave`の地点で待つ間に、その
+/// `Joined`を送るrun。worker 0はworker 1の次の地点の後にだけ先へ進むので、その最後の取り出しは知らせのある受け箱に会う。
+fn a_late_joined() -> (Option<Stopped>, Option<i64>) {
     let (taken, leaving, sent) = (Latch::default(), Latch::default(), Latch::default());
     let closed = AtomicBool::new(false);
     let hook = Hook::new(|k, point| match (k, point) {
@@ -644,39 +644,29 @@ fn a_late_joined(exit: bool) -> (Option<Stopped>, Option<i64>) {
                 // SAFETY: このファイルの頭の約束による。閉包は即値である。
                 unsafe { fork::fork(core, ctx, Word::UNIT, 0) }.unwrap();
                 taken.wait();
-                if exit {
-                    cells::end_with_exit(core.control(), 5);
-                }
+                // 生成したコードと同じく、exitした項は`Halt::Stopped`で戻る
+                cells::end_with_exit(core.control(), 5);
+                Err(Halt::Stopped)
             }
             Item::Job(job) => {
                 taken.open();
                 leaving.wait();
                 core.set_end(End::Value(job.g.into_word()));
                 closed.store(true, Ordering::SeqCst);
+                Ok(())
             }
             Item::Entry(_) | Item::Root(Root::Result) => unreachable!("no root scope is set"),
         }
-        Ok(())
     };
     let outcome = run(&many(2, hook, &enter), &control(2));
     (outcome.stop, outcome.exit)
 }
 
-/// 最後の取り出しは`Joined`の知らせを残ったものとして数えるので、最後の取り出しがそれに会った成功したrunは、ループの
-/// `a joined notice reaches the loop`ではなく、`a task is left at the end`で終わる。
-#[test]
-fn a_joined_notice_at_the_last_pass_is_counted() {
-    assert_eq!(
-        a_late_joined(false),
-        (stopped(0, internal("a task is left at the end")), None)
-    );
-}
-
-/// 最後の取り出しは何も記録しないので、`exit`で終わったrunに遅れて届いた`Joined`の知らせがあっても、runは終了コードを
-/// 持ち、止まりはない。
+/// 取られたforkをjoinせずに`exit`した項の止まりは、最後の取り出しより先に記録される。forkを残したworkerの最後の取り出し
+/// はカーネルが断り、遅れて届いた`Joined`の知らせを取らないので、runは項の止まりと終了コードを保つ。
 #[test]
 fn a_late_joined_notice_does_not_fail_an_exit() {
-    assert_eq!(a_late_joined(true), (None, Some(5)));
+    assert_eq!(a_late_joined(), (stopped(0, Cause::Halt), Some(5)));
 }
 
 /// 登録表を片付けるのは成功したrunだけである。タスクは`compute`の仕事を出し、その終わりを取らずに終わる。worker 0が仕事

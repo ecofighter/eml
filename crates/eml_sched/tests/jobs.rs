@@ -494,8 +494,8 @@ fn an_end_that_does_not_match_its_item_is_an_internal_error() {
     }
 }
 
-/// タスクはjoinの仕事をforkし、その後でセルの仕事を出す。それはworkerの一覧でjoinの仕事の後ろにある。一覧を走査する
-/// workerは古いjoinの仕事を先に取り、セルの仕事もjoinの後に見つかって動く。
+/// タスクはjoinの仕事をforkし、その後でセルの仕事を出す。joinの仕事はworkerのdeckに、セルの仕事は一覧にある。欄を
+/// 訪れるworkerはセルの仕事を先に取り、joinの仕事はその後に見つかって動く。セルの仕事は、古いforkの後ろに隠れない。
 #[test]
 fn a_cell_job_behind_a_join_job_is_found() {
     let asleep = AtomicBool::new(false);
@@ -558,5 +558,5 @@ fn a_cell_job_behind_a_join_job_is_found() {
     let scripts = many(2, hook, &enter);
     let outcome = run(&scripts, &control(2));
     assert_eq!(outcome.stop, None);
-    assert_eq!(*ran.lock().unwrap(), ["join", "cell"]);
+    assert_eq!(*ran.lock().unwrap(), ["cell", "join"]);
 }

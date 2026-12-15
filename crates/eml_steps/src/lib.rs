@@ -1,11 +1,13 @@
 //! スケジューラの判断を、Verusで証明した関数として持つ (docs/implementation/architecture.mdの「`eml_steps`の内部」)。
 
 // Verusは、仕様のないclosureを`Option::map`に渡すと中を見通せないので、`match`で書く。`new`と`len`はスケジューラの使う
-// 操作で、`Default`と`is_empty`を足すと使い手のない項目になる
+// 操作で、`Default`と`is_empty`を足すと使い手のない項目になる。原子の語とセルの権利の型はvstdの型の入れ子で、別名を
+// 付けても証明の中では展開して読む
 #![allow(
     clippy::manual_map,
     clippy::new_without_default,
-    clippy::len_without_is_empty
+    clippy::len_without_is_empty,
+    clippy::type_complexity
 )]
 
 // Verusはcrateの根にvstdのpreludeを求める
@@ -14,6 +16,8 @@ use vstd::prelude::*;
 
 pub mod board;
 pub mod claims;
+pub mod deck;
+pub mod hand;
 pub mod idle;
 pub mod limit;
 pub mod open;
