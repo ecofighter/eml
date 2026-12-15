@@ -1,0 +1,334 @@
+diff --git a/crates/eml_sched/src/fork.rs b/crates/eml_sched/src/fork.rs
+index 362fca0..c2bc7dc 100644
+--- a/crates/eml_sched/src/fork.rs
++++ b/crates/eml_sched/src/fork.rs
+@@ -66,8 +66,8 @@ pub(crate) fn unjoined<P: Policy>(core: &WorkerCore<P>) -> bool {
+ }
+ 
+ /// 通し番号`serial`の取られた右の子が値を送るまで待ってそれを返すか、`NOTICE`のほかの止めるビットが立つまで待ってその止
+-/// まりを返す。待ちは何も動かさず、driverを見ない。workerは`running`に数えられたままである (docs/spec/scheduler.mdの「
+-/// `par`のforkとjoin」)。
++/// まりを返す。条件変数で待つ前に、限った間だけ居残る。待ちは何も動かさず、driverを見ない。workerは`running`に数えられ
++/// たままである (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+ pub fn wait_join<P: Policy>(core: &mut WorkerCore<P>, serial: u64) -> Result<Moved, Stop> {
+     let k = core.index();
+     // 待ちは取られた子が計算する間続くので、眠る前と同じく、項が満たしたbinのhostをその前に起こす (
+@@ -75,6 +75,15 @@ pub fn wait_join<P: Policy>(core: &mut WorkerCore<P>, serial: u64) -> Result<Mov
+     core.run().ring_hosts(k);
+     core.at(Point::Shell(ShellPoint::JoinWait));
+     let run = core.run().clone();
++    // 居残りの前に区間を1つ取る。子の`Joined`が先に届いていると、その`NOTICE`はこのworkerの安全点がもう下ろしている
++    // ことがあり、語を待つだけでは受け箱の値を前に限りまで回る
++    if let Some(found) = run.join_try(k, serial, core.signs()) {
++        return found;
++    }
++    // 取られた子はたいてい眠りと起こしの1組より早く終わるので、眠る前に限った間だけ待つ (
++    // docs/spec/scheduler.mdの「`par`のforkとjoin」)
++    core.at(Point::Shell(ShellPoint::Linger));
++    run.linger_join(k);
+     run.join_wait(k, serial, core.signs())
+ }
+ 
+diff --git a/crates/eml_sched/src/policy.rs b/crates/eml_sched/src/policy.rs
+index 8842eee..cf50ceb 100644
+--- a/crates/eml_sched/src/policy.rs
++++ b/crates/eml_sched/src/policy.rs
+@@ -17,8 +17,11 @@ pub enum Point {
+ /// どのカーネルも決めない、シェルの地点。
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub enum ShellPoint {
+-    /// `wait_join`が待つ前。
++    /// `wait_join`が最初の区間を取る前。
+     JoinWait,
++    /// workerが居残る前。`wait_join`の最初の区間が値も止まりも見なかった後である (docs/spec/scheduler.mdの
++    /// 「`par`のforkとjoin」)。
++    Linger,
+     /// hostが操作を自分のdriverに出す前。
+     Submit,
+     /// hostが完了を持ち主に渡すために`cells`を呼ぶ前。
+diff --git a/crates/eml_sched/src/run.rs b/crates/eml_sched/src/run.rs
+index 3f665c8..45591ed 100644
+--- a/crates/eml_sched/src/run.rs
++++ b/crates/eml_sched/src/run.rs
+@@ -46,6 +46,34 @@ pub enum Cause {
+ pub(crate) const STOP_BITS: u32 =
+     Control::INTERRUPT | Control::TERMINATE | Control::MEMORY | Control::END;
+ 
++/// 1回の居残りの長さ。時計を読まずにpauseの命令の数で数え、眠りと起こしの1組の費用ほどだけ待つ (
++/// docs/spec/scheduler.mdの「眠りと起こし」)。
++pub(crate) const LINGER: u32 = 1000;
++/// 居残りが2回の読みの間に置くpauseの数。
++pub(crate) const PACE: u32 = 16;
++
++/// `PACE`回のpauseごとに`seen`を読み、真を読んだらすぐ、読まなければ`LINGER`回のpauseの後に戻る。答えは真を読んだか
++/// である。lockを取らず、何も書かない。
++pub(crate) fn linger(mut seen: impl FnMut() -> bool) -> bool {
++    for _ in 0..LINGER / PACE {
++        if seen() {
++            return true;
++        }
++        for _ in 0..PACE {
++            std::hint::spin_loop();
++        }
++    }
++    false
++}
++
++/// joinの1つの区間が読んだもの (`Run::join_found`)。
++enum Found {
++    Value(Moved),
++    Stop(Stop),
++    /// 受け箱の知らせが、その通し番号の仕事の`Joined`でなかった。内部の誤りである。
++    Misread,
++}
++
+ /// スケジューラ自身が捕まえた巻き戻しについて記録するものと、記録を読めなかったrunの止まり。使うのはrunの手順だけで、
+ /// `enter`が返した`Halt`は`Cause::Halt`として記録する。
+ pub(crate) const PANICKED: Cause = Cause::Fault(RunFault::Internal("a worker thread panicked"));
+@@ -573,43 +601,88 @@ impl Run {
+         Ok(next)
+     }
+ 
+-    /// `wait_join`の、通し番号`serial`の値の待ち。worker `k`の欄の区間で行う。各区間は、その`Joined`の知らせが受け箱に
+-    /// あれば取ってその値を返し、なければ止める語を読んで`NOTICE`のほかの止めるビットの止まりを返し、どちらでもなければ
++    /// `wait_join`の最初の区間。worker `k`の欄の1つの区間で、通し番号`serial`の`Joined`が受け箱にあれば取ってその値を、
++    /// なければ`NOTICE`のほかの止めるビットの止まりを返す。どちらもなければ`None`で、何も変えない (
++    /// docs/spec/scheduler.mdの「`par`のforkとjoin」)。
++    pub(crate) fn join_try(
++        &self,
++        k: u32,
++        serial: u64,
++        signs: &Signs,
++    ) -> Option<Result<Moved, Stop>> {
++        let mut state = self.state(k as usize);
++        let found = self.join_found(&mut state, k, serial, signs);
++        drop(state);
++        found.map(|found| self.join_out(k, found))
++    }
++
++    /// `join_found`の答えをjoinの答えにする。知らせの読み違いは、欄のlockを放した後で記録する。
++    fn join_out(&self, k: u32, found: Found) -> Result<Moved, Stop> {
++        match found {
++            Found::Value(value) => Ok(value),
++            Found::Stop(stop) => Err(stop),
++            Found::Misread => {
++                self.record(
++                    k,
++                    Cause::Fault(RunFault::Internal(
++                        "a join takes a notice that is not the joined value of its job",
++                    )),
++                );
++                Err(Stop::Ended)
++            }
++        }
++    }
++
++    /// 区間の中で、`serial`の`Joined`か止まりを読む。見つけた出口は`joining`を下ろし、`Phase::Run`を書く。
++    fn join_found(
++        &self,
++        state: &mut Held<'_, Kernel<Notice, Job>>,
++        k: u32,
++        serial: u64,
++        signs: &Signs,
++    ) -> Option<Found> {
++        let own = state
++            .notices()
++            .iter()
++            .position(|notice| matches!(notice, Notice::Joined { serial: s, .. } if *s == serial));
++        if let Some(at) = own {
++            signs.set_phase(k, Phase::Run);
++            // カーネルは、受け箱のその知らせが、その通し番号の仕事を取ったworkerの送った`Joined`であることを
++            // 確かめる (docs/spec/scheduler.mdの「`par`のforkとjoin」)
++            let Some(Notice::Joined { value, .. }) = state.join_take(at, serial) else {
++                state.join_stop();
++                return Some(Found::Misread);
++            };
++            return Some(Found::Value(value));
++        }
++        if let Some(stop) = stop_of(self.control.worker_bits(k as usize)) {
++            state.join_stop();
++            signs.set_phase(k, Phase::Run);
++            return Some(Found::Stop(stop));
++        }
++        None
++    }
++
++    /// 居残りの後の`wait_join`の待ち。worker `k`の欄の区間で行う。各区間は`join_found`と同じく読み、どちらでもなければ
+     /// workerにjoinで待つ印を付け、`Phase::Join`を書いて条件変数で待つ。lockを放すのはその待ちだけである。待ちを出る区
+     /// 間は印を下ろし、`Phase::Run`を書く。欄が終わっていれば待たず、止める語を読み直してその止まりかENDを返し、何も記録
+-    /// しない。ほかの知らせと`woken`はそのままで、workerは`running`に数えられたままである (
+-    /// docs/spec/scheduler.mdの「`par`のforkとjoin」)。
++    /// しない。ほかの知らせと`woken`はそのままで、workerは`running`に数えられたままである。`join_waits`は、条件変数で
++    /// 待った呼び出しを1回だけ数える (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+     pub(crate) fn join_wait(&self, k: u32, serial: u64, signs: &Signs) -> Result<Moved, Stop> {
+-        self.join_waits.fetch_add(1, Ordering::Relaxed);
+         let mut state = self.state(k as usize);
++        let mut blocked = false;
+         loop {
+-            let own = state.notices().iter().position(
+-                |notice| matches!(notice, Notice::Joined { serial: s, .. } if *s == serial),
+-            );
+-            if let Some(at) = own {
+-                signs.set_phase(k, Phase::Run);
+-                // カーネルは、受け箱のその知らせが、その通し番号の仕事を取ったworkerの送った`Joined`であることを
+-                // 確かめる (docs/spec/scheduler.mdの「`par`のforkとjoin」)
+-                let Some(Notice::Joined { value, .. }) = state.join_take(at, serial) else {
+-                    state.join_stop();
+-                    drop(state);
+-                    self.record(
+-                        k,
+-                        Cause::Fault(RunFault::Internal(
+-                            "a join takes a notice that is not the joined value of its job",
+-                        )),
+-                    );
+-                    return Err(Stop::Ended);
+-                };
+-                return Ok(value);
+-            }
+-            if let Some(stop) = stop_of(self.control.worker_bits(k as usize)) {
+-                state.join_stop();
+-                signs.set_phase(k, Phase::Run);
+-                return Err(stop);
++            if let Some(found) = self.join_found(&mut state, k, serial, signs) {
++                drop(state);
++                return self.join_out(k, found);
+             }
+             match state.join_begin(serial) {
+-                Join::Waiting => {}
++                Join::Waiting => {
++                    if !blocked {
++                        blocked = true;
++                        self.join_waits.fetch_add(1, Ordering::Relaxed);
++                    }
++                }
+                 Join::Ended => {
+                     state.join_stop();
+                     signs.set_phase(k, Phase::Run);
+@@ -636,6 +709,13 @@ impl Run {
+         }
+     }
+ 
++    /// joinの居残り。自分の止める語を、lockを取らずに`PACE`回のpauseごとに読み、0でなくなるか`LINGER`回のpauseが過ぎ
++    /// るまで待つ。`Joined`を送る区間は、その後で`NOTICE`を立てる。答えは0でない語を読んだかである (
++    /// docs/spec/scheduler.mdの「`par`のforkとjoin」)。
++    pub(crate) fn linger_join(&self, k: u32) -> bool {
++        linger(|| self.control.worker_bits(k as usize) != 0)
++    }
++
+     pub(crate) fn join_waits(&self) -> u64 {
+         self.join_waits.load(Ordering::Relaxed)
+     }
+@@ -1564,6 +1644,57 @@ mod tests {
+         );
+     }
+ 
++    /// 居残りは`PACE`回のpauseごとに1回読み、真を読んだその読みで戻り、読まなければ`LINGER / PACE`回で戻る (
++    /// docs/spec/scheduler.mdの「眠りと起こし」)。
++    #[test]
++    fn a_linger_reads_until_it_sees_or_its_bound_passes() {
++        use super::{LINGER, PACE, linger};
++
++        let mut reads = 0;
++        assert!(!linger(|| {
++            reads += 1;
++            false
++        }));
++        assert_eq!(reads, LINGER / PACE);
++        let mut reads = 0;
++        assert!(linger(|| {
++            reads += 1;
++            reads == 3
++        }));
++        assert_eq!(reads, 3);
++    }
++
++    /// joinの居残りは自分の止める語だけを読む。知らせは`NOTICE`を立てるので、ほかのworkerの語が立っても終わらないが、
++    /// 自分への知らせか止めるビットで終わる (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
++    #[test]
++    fn a_join_linger_ends_on_its_own_notice_or_stop() {
++        use super::Notice;
++
++        let control = Arc::new(Control::new(Limits {
++            workers: 2,
++            ..Limits::default()
++        }));
++        let run = Run::new(control.clone(), 2, RunClock::start(Clock::real()));
++        assert!(!run.linger_join(0));
++        run.send(
++            0,
++            1,
++            Notice::Joined {
++                serial: 1,
++                value: unit_value(),
++            },
++        );
++        assert!(!run.linger_join(0));
++        assert!(run.linger_join(1));
++        let control = Arc::new(Control::new(Limits {
++            workers: 2,
++            ..Limits::default()
++        }));
++        let run = Run::new(control.clone(), 2, RunClock::start(Clock::real()));
++        control.interrupt();
++        assert!(run.linger_join(0));
++    }
++
+     /// カーネルが`leave`に`Left`と答えなかったworkerも、すべての欄を終えている。眠った形のworkerは起き、ほかの
+     /// workerは`Work`から抜けられる (docs/spec/scheduler.mdの「眠りと起こし」)。
+     #[test]
+diff --git a/crates/eml_sched/tests/par.rs b/crates/eml_sched/tests/par.rs
+index 785a2e7..4135b97 100644
+--- a/crates/eml_sched/tests/par.rs
++++ b/crates/eml_sched/tests/par.rs
+@@ -911,11 +911,12 @@ fn a_join_wait_takes_only_its_own_serial() {
+     let outcome = run(&scripts, &control(3));
+     assert_eq!(outcome.stop, None);
+     assert_eq!(*seen.lock().unwrap(), [(2, Got::Taken), (1, Got::Taken)]);
+-    assert_eq!(outcome.counts.join_waits, 2);
++    assert_eq!(outcome.counts.join_waits, 1);
+     assert_eq!(
+         hook.shell(0),
+         [
+             ShellPoint::JoinWait,
++            ShellPoint::Linger,
+             ShellPoint::JoinWait,
+             ShellPoint::Leave
+         ]
+diff --git a/crates/eml_sched/tests/placement.rs b/crates/eml_sched/tests/placement.rs
+index 937a14d..0cb3047 100644
+--- a/crates/eml_sched/tests/placement.rs
++++ b/crates/eml_sched/tests/placement.rs
+@@ -841,6 +841,33 @@ fn listed_is_read_only_by_the_verdict_and_under_its_lock() {
+     }
+ }
+ 
++/// joinの居残りは`wait_join`の中だけにあり、地点`Linger`の直後、最初の区間の後で条件変数の待ちの前に、自分の止める語を
++/// 待つ (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
++#[test]
++fn a_worker_lingers_only_after_the_point_linger() {
++    let files = new_files();
++    assert_eq!(files_with(&files, "linger", true), ["run.rs"]);
++    let joins: Vec<&str> = files
++        .iter()
++        .filter(|source| count(&outside_tests(&source.code), ".linger_join(", false) > 0)
++        .map(|source| source.path.as_str())
++        .collect();
++    assert_eq!(joins, ["fork.rs"]);
++    let fork = code_of(&files, "fork.rs");
++    let wait = body_of(&fork, "wait_join");
++    let order: Vec<Option<usize>> = [
++        "run.join_try(k,serial,core.signs())",
++        "core.at(Point::Shell(ShellPoint::Linger));run.linger_join(k);run.join_wait(k,serial,core.signs())",
++    ]
++    .iter()
++    .map(|pattern| wait.find(pattern))
++    .collect();
++    assert!(
++        matches!(order[..], [Some(a), Some(b)] if a < b),
++        "wait_join lingers out of its order ({RUNTIME})"
++    );
++}
++
+ /// `code`の`.share(`の呼び出しごとに、それを含む関数の名前と、同じ本体でその前に`.reclaim_if_due(`を呼ぶか。
+ fn shares(code: &str) -> Vec<(String, bool)> {
+     code.match_indices(".share(")
