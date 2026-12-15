@@ -152,7 +152,7 @@
 
 ### `par`
 
-- forkは`par`の右の子を自分のworkerの開いた一覧に載せ、空いたworkerがそれを取る。置く粒度の下限はない。取られた子を待つjoinは自分のworkerを止めて待ち、その間ほかの仕事を動かさない ([スケジューラ](../spec/scheduler.md)の「`par`のforkとjoin」、[ネイティブの実行系](../spec/native.md)の「`par`」、[スケジューラ](../spec/scheduler.md)の「仕事の一覧」、[ロードマップ](../future/roadmap.md)の「マルチコア対応」)
+- forkは`par`の右の子を、lockを取らずに自分のworkerのdeckに載せ、空いたworkerがそれを取る。置く粒度の下限はない。取られた子を待つjoinは自分のworkerを止めて待ち、その間ほかの仕事を動かさない ([スケジューラ](../spec/scheduler.md)の「`par`のforkとjoin」、[ネイティブの実行系](../spec/native.md)の「`par`」、[スケジューラ](../spec/scheduler.md)の「仕事の一覧」、[ロードマップ](../future/roadmap.md)の「マルチコア対応」)
 - REPLのrunと、ライブラリの既定のrunはworker 1つで動くので、そこでは`par`で計算は速くならない ([スケジューラ](../spec/scheduler.md)の「runの手順」)
 - `Async`のrowを持つ`main` (REPLでは入力) で捕まえられなかった失敗は、ソースの位置を持たず、エントリの名前 (`main`、`input$N`) を付けた実行時エラーになる。根のタスクの結果を取る所で起こし直すためである ([標準ライブラリ](../spec/stdlib.md)の「`Std.Async`」)
 - 捕まえられなかった子の`Panic`は、子の底が運んで親の`par`の文で起こし直すので、その実行時エラーは子の中で最初に起きた位置を持つ ([スケジューラ](../spec/scheduler.md) の「子の誤り」)
@@ -175,7 +175,7 @@
 - タスクの中の `par` は、`compute` と違ってスタックを持ったまま子を待ち、その間は取り消しの地点でない ([タスク](../spec/tasks.md) の「待ちの2種類」)
 - `shield` の中で自分の属するスコープを `drain_within` で待つなど、自分を待つ形は、ほかに進むものがなくなったときにだけ実行時エラー `deadlock` で止まる。ほかのタスクが動くか眠る間は、互いを待つタスクも待ち続ける ([I/O](../spec/io.md) の「時計と driver」)
 - `race` の勝ちは、run に1つの登録表の lock の下で、1つの行が決める。同時に終わる2つの腕のどちらが勝つかは、スケジュールと腕を置いた worker で決まる ([標準ライブラリ](../spec/stdlib.md) の「時間」、[タスク](../spec/tasks.md) の「セルと登録表」)
-- タスクは置いたworkerの上で終わるまで動く。置いた後にworkerの間で仕事を動かすものはない。タスクは`Async`の操作でだけ切り替わり、CPUを使うタスクやその場の読み込みは、待つか戻るまで同じworkerのほかのタスクを待たせる。`par`の右の子と`compute`の仕事は、空いたworkerが開いた一覧から取る。タスクを置くworkerは順に回すだけで、workerの混み具合を見ない ([ロードマップ](../future/roadmap.md)の「マルチコア対応」と、その「workerの間でのタスクの移動」)
+- タスクは置いたworkerの上で終わるまで動く。置いた後にworkerの間で仕事を動かすものはない。タスクは`Async`の操作でだけ切り替わり、CPUを使うタスクやその場の読み込みは、待つか戻るまで同じworkerのほかのタスクを待たせる。`par`の右の子は空いたworkerがforkしたworkerのdeckから、`compute`の仕事は開いた一覧から取る。タスクを置くworkerは順に回すだけで、workerの混み具合を見ない ([ロードマップ](../future/roadmap.md)の「マルチコア対応」と、その「workerの間でのタスクの移動」)
 - 仮想の時計では、同じ期限のタイマーの worker をまたいだ順は決まらない。区画ごとに持ち主の worker が自分の集める地点で外すためである ([I/O](../spec/io.md) の「時計と driver」、[ロードマップ](../future/roadmap.md) の「マルチコア対応」)
 - worker をまたぐ容量 0 の channel の往復は、1つの worker の上の往復より費用が大きい。4つの worker で往復だけを繰り返すプログラムは、1つの worker より遅い ([計測の基準](benchmarks.md) の「worker の数と実時間」、[ロードマップ](../future/roadmap.md) の「マルチコア対応」)
 - スコープの失敗は、終わった順で最初のものだけを`root`と`scope`が起こし直す。2つ目からは報告せず、`RunStats.dropped_failures`に数えるだけである
