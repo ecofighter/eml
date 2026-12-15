@@ -141,7 +141,7 @@ pub(crate) struct Run {
     set: Ranked<Set<Job>>,
     /// workerがほかのworkerの開いた一覧から取った仕事。
     claims: AtomicU64,
-    /// `wait_join`の呼び出しの数。
+    /// 条件変数で待った`wait_join`の呼び出しの数。1回の呼び出しにつき1回数える (docs/spec/scheduler.mdの「runの手順」)。
     join_waits: AtomicU64,
     /// 方針が準備のできた列の頭でない項を選んだ数と、`FULL_BUDGET`より短い予算が切れた数 (エントリごとに1回) の和。
     reorders: AtomicU64,
@@ -1672,8 +1672,8 @@ mod tests {
         assert_eq!(reads, 3);
     }
 
-    /// joinの居残りは自分の止める語だけを読む。知らせは受けるworkerの語に`NOTICE`を立てる。居残りは
-    /// 自分の語だけを読むので、ほかのworkerへの知らせでは終わらず、自分への知らせか止めるビットで終わる (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+    /// joinの居残りは自分の止める語だけを読む。知らせは受けるworkerの語に`NOTICE`を立てるので、居残りはほかの
+    /// workerへの知らせでは終わらず、自分への知らせか止めるビットで終わる (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
     #[test]
     fn a_join_linger_ends_on_its_own_notice_or_stop() {
         use super::Notice;

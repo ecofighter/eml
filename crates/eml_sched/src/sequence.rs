@@ -79,7 +79,7 @@ pub struct Counts {
     pub workers: u64,
     /// workerがほかのworkerの開いた一覧から取った仕事。
     pub claims: u64,
-    /// `fork::wait_join`の呼び出し。右の子をほかのworkerが取ったjoinである。
+    /// 条件変数で待った`fork::wait_join`の呼び出しの数。1回の呼び出しにつき1回数える (docs/spec/scheduler.mdの「runの手順」)。
     pub join_waits: u64,
     /// 準備のできた列の頭でない項の選びの数と、128より短い予算が切れた数 (エントリごとに1回) の和 (docs/spec/scheduler.mdの
     /// 「操作の予算」)。

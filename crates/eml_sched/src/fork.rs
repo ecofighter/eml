@@ -80,7 +80,7 @@ pub fn wait_join<P: Policy>(core: &mut WorkerCore<P>, serial: u64) -> Result<Mov
     if let Some(found) = run.join_try(k, serial, core.signs()) {
         return found;
     }
-    // 取られた子はたいてい眠りと起こしの1組より早く終わるので、眠る前に短い間だけ待つ (
+    // 取られた子が短ければ、眠りと起こしの1組より早く終わるので、眠る前に短い間だけ待つ (
     // docs/spec/scheduler.mdの「`par`のforkとjoin」)
     core.at(Point::Shell(ShellPoint::Linger));
     run.linger_join(k);

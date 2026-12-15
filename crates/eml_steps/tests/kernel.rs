@@ -371,9 +371,9 @@ fn a_publish_passes_a_wake_on_to_a_sleeper() {
     assert_eq!(r.set().pass_on(2), Some((I::Work, None)));
 }
 
-/// ほかのworkerから取った仕事を終えたworkerは、`Roam`から入口`Search`で入り、最初の効果`IncSearching`で探す側に数えられ
-/// る。探す側がいる間のforkは、眠ったworkerがいても起こしを渡さず、探す側の走査がそれを取る (docs/spec/scheduler.mdの「眠
-/// りと起こし」)。
+/// ほかのworkerから取った仕事を終えたworkerは、`Roam`から入口`Search`で入り、最初の効果`IncSearching`で探す側に
+/// 数えられる。探す側がいる間のforkは、眠ったworkerがいても起こしを渡さず、探す側の走査がそれを取る
+/// (docs/spec/scheduler.mdの「眠りと起こし」)。
 #[test]
 fn a_roaming_taker_enters_as_a_searcher() {
     let r = run(3, 0, false);
