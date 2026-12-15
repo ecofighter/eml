@@ -59,6 +59,7 @@ Out of this stage:
 - **UR-1 (arming).** L-2 arms only after the worker ran a job it took. The carried-wake arm is the fallback if the gate fails (3.4). The spec states the rule (U3). The roadmap's stage text, which also names carried wakes, is deleted at Close; the Close commit message records the departure (6.2 step 9).
 - **UR-2 (latent-fork condition).** The latent-fork entry's re-look condition "the flat loop at N = 8 still above 3 × N = 1" is outside this stage's line. Close re-measures, writes the cause into that roadmap entry, and reports to the user before it commits (6.2 step 5).
 - **UR-3 (the N = 2 line).** The N = 2 line becomes "the run part falls by at least 60%" (was 70%). N = 4 and N = 8 stay at 95%. A new judged row: the voluntary context switches of the flat loop fall by 95% or more at N = 2, 4 and 8. This amends the roadmap's line and is approved with this plan (AM-1).
+- **UR-4 (GF and code placement, ruled during U2).** U2's GF against its parent missed +2.00% by a fraction (+1.6 to +2.2%) while its fork path was the same instructions and it passed against 35a540ad (−1.1%). The user ruled that this passes in substance, and that GF passes under the placement rule of 0.6.
 - Approving this plan also approves: AM-1..AM-3 (7.3); the test changes of section 5; pushing `plan/par-linger` and dispatching `ci.yml` on it at CP-2 and CP-3 (4.2).
 
 ### 0.4 The design on one page (short-term; may be adjusted only as the unit blocks allow)
@@ -124,6 +125,7 @@ These outlive the plan. If implementation conflicts with one, stop (4.3). The co
   python3 -I docs/plans/2026-12-15-par-linger/forkpath.py OLD NEW                                              # from the repo root
   ```
   Pass: the two greps print nothing, `forkpath.txt` is not empty, and every one of the 3 rounds prints `change` ≤ +2.00%. Measured on the final tree: −1.29, −1.25, −0.69% against 35a540ad.
+  Placement rule (UR-4): if a round against the parent prints more than +2.00% while the greps pass, every round against `$BINS/base` (35a540ad) prints `change` ≤ +2.00%, and the disassembly of the fork-path functions (`forkpath.txt`) of OLD and NEW is the same instructions once addresses, rip-relative displacements and anonymous constant names are masked, GF passes. The commit message records both comparisons and the disassembly check.
 - **GS** (stress of the hook tests; U1, U3):
   ```sh
   BIN=$(cargo test -p eml_sched --test integration --no-run 2>&1 | sed -n 's/.*(\(target\/debug\/deps\/integration-[0-9a-f]*\)).*/\1/p')
