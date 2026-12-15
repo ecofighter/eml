@@ -1123,6 +1123,296 @@ fn a_retired_board_lifts_no_kit() {
     held.lay();
 }
 
+/// kitを手に持ち上げている間、そのworkerを番号で名指す呼び出しは、欄から見ればkitが席にないので、誤用である。手が
+/// kitを置けば、同じ呼び出しは通る (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+#[test]
+fn an_index_call_with_the_kit_lifted_is_misuse() {
+    for k in 0..3 {
+        let r = run(3, 1, true);
+        let other = (k + 1) % 3;
+        let mut hand = r.hands[k].lock().unwrap();
+        assert!(hand.lift());
+        assert!(!r.at(k).roam());
+        assert_eq!(r.at(k).park(false), Parked::Misuse);
+        assert_eq!(r.at(k).take_notices(), None);
+        assert_eq!(r.at(k).join_begin(0), Join::Misuse);
+        assert_eq!(r.at(k).grow(), Grown::Misuse);
+        assert!(matches!(r.at(other).scan_visit(k), Visit::Misuse));
+        // 断られた呼び出しは何も変えない
+        hand.lay();
+        drop(hand);
+        assert_eq!(r.at(k).grow(), Grown::Grown);
+        assert_eq!(r.at(k).take_notices(), Some(vec![]));
+        assert!(r.at(k).roam());
+        assert!(matches!(r.at(other).scan_visit(k), Visit::Empty));
+    }
+}
+
+/// 1つのworkerの2つめの手は、1つめがkitを持つ間は何も持ち上げない。1つめが置けば、2つめが持ち上げる。
+#[test]
+fn a_second_hand_for_one_worker_lifts_nothing() {
+    let r = run(2, 0, true);
+    let mut first = Board::hand(&r.board, 1);
+    let mut second = Board::hand(&r.board, 1);
+    assert!(first.lift());
+    assert!(!second.lift());
+    assert!(!second.lifted());
+    // 持ち上げていない手は、forkもjoinも断る
+    assert!(matches!(second.offer(3), Offer::Misuse(3)));
+    assert!(matches!(second.take(0), Take::Misuse));
+    first.lay();
+    assert!(second.lift());
+    assert!(!first.lift());
+    second.lay();
+    assert!(first.lift());
+    first.lay();
+}
+
+/// 別のboardの手は、そのboardのkitだけを持ち上げて置く。boardの欄を番号で名指す呼び出しは、その欄のboardのkitを
+/// 動かし、別のboardの語もセルも変えない。
+#[test]
+fn a_hand_of_another_board_does_not_reach_this_board() {
+    let a = run(2, 0, true);
+    let b = run(2, 0, true);
+    b.fork(1, 5);
+    b.fork(1, 6);
+    assert!(b.board.pending(1));
+    assert!(!a.board.pending(1));
+    let mut held = b.hands[1].lock().unwrap();
+    assert!(held.lift());
+    // Bのkitは手にあり、Bの欄は同じ番号を断る。Aの欄は自分のkitで答える
+    assert_eq!(b.at(1).grow(), Grown::Misuse);
+    assert_eq!(a.at(1).grow(), Grown::Grown);
+    let (s, next) = a.fork(1, 7);
+    assert_eq!(next, I::Work);
+    assert!(a.board.pending(1));
+    assert!(matches!(a.take(1, s), Take::Here(7)));
+    assert!(!a.board.pending(1));
+    assert_eq!(a.at(1).open_len(), 0);
+    // Aの手の仕事はBの語を変えなかった
+    assert!(b.board.pending(1));
+    held.lay();
+    drop(held);
+    assert!(matches!(b.take(1, 0), Take::Misuse));
+    assert!(matches!(b.take(1, 0), Take::Here(5)));
+    assert!(!b.board.pending(1));
+}
+
+/// 持ち上げた手は、自分の番でない呼び出しを断り、kitを整ったままにする。負っていればforkもjoinもせず、deckが空なら
+/// joinもしない。ほかのforkの通し番号を渡したjoinは仕事を返さず、その下のforkはなお取り戻せる。
+#[test]
+fn a_lifted_hand_refuses_out_of_turn() {
+    // deckが空のjoinは誤用である
+    let r = run(2, 0, true);
+    let mut hand = r.hands[1].lock().unwrap();
+    assert!(hand.lift());
+    assert!(matches!(hand.take(0), Take::Misuse));
+    hand.lay();
+    drop(hand);
+    // 負っているworkerは、forkもjoinもしない
+    let a = r.lend(1, 0, 1);
+    r.owe(1, a);
+    let mut hand = r.hands[1].lock().unwrap();
+    assert!(hand.lift());
+    assert!(matches!(hand.offer(2), Offer::Misuse(2)));
+    assert!(matches!(hand.take(a), Take::Misuse));
+    hand.lay();
+    drop(hand);
+    // 断られた後も、kitは負ったままjoinを終える
+    assert_eq!(r.at(1).join_begin(a), Join::Waiting);
+    assert_eq!(r.at(1).send_joined(0, 4), Some(Ring::Joiner));
+    assert_eq!(r.at(1).join_take(0, a), Some(4));
+    assert!(!r.board.pending(1));
+    // ほかのforkの通し番号を渡したjoinは、kitを整ったまま残す
+    let (older, _) = r.fork(1, 5);
+    let _ = r.fork(1, 6);
+    let mut hand = r.hands[1].lock().unwrap();
+    assert!(hand.lift());
+    assert!(matches!(hand.take(older), Take::Misuse));
+    assert!(matches!(hand.take(older), Take::Here(5)));
+    assert!(matches!(hand.take(older), Take::Misuse));
+    hand.lay();
+    drop(hand);
+    assert!(!r.board.pending(1));
+    assert!(r.at(1).roam());
+}
+
+/// 走査は、答えのない欄を残したまま終わらず、parkもしない。訪問が`Raced`と答えるとき、欄の答えはまだない状態である。
+/// カーネルの走査の位置は、欄の答えが出るまで進まない (docs/spec/scheduler.mdの「`par`のforkとjoin」)。1つのスレッド
+/// では`Raced`は起きないので、答えのない状態を、まだ訪れていない欄で作る。
+#[test]
+fn a_scan_does_not_end_or_park_past_a_slot_without_an_answer() {
+    for forked in [false, true] {
+        let r = run(3, 0, true);
+        if forked {
+            r.fork(0, 1);
+        }
+        assert!(r.at(1).roam());
+        assert_eq!(r.board.raise_sleepers(1), Some(I::Enlist));
+        assert_eq!(r.set().enlist(1), Some(I::Scan));
+        // 欄2は空で、欄0はまだ答えていない
+        assert!(matches!(r.at(2).scan_visit(1), Visit::Empty));
+        assert_eq!(r.board.scan_end(1), None);
+        assert_eq!(r.at(1).park(false), Parked::Misuse);
+        assert!(matches!(r.at(2).scan_visit(1), Visit::Misuse));
+        assert_eq!(r.board.scan_end(1), None);
+        let visited = r.at(0).scan_visit(1);
+        if forked {
+            let Visit::Took { job: 1, next, .. } = visited else {
+                panic!("the fork is not taken");
+            };
+            // 探していたworkerは、取ったら探す手順を抜ける
+            assert_eq!(next, I::Delist);
+            // 取った後の走査は終わっていて、scan_endは断る
+            assert_eq!(r.board.scan_end(1), None);
+        } else {
+            assert!(matches!(visited, Visit::Empty));
+            assert_eq!(r.board.scan_end(1), Some(I::Park));
+        }
+    }
+}
+
+/// forkが載っているか負っているworkerは、休まない。`Roam`にも、parkにも、受け箱を取ることにも移らず、断られた呼び出し
+/// は何も変えない。断りは、worker 0にもメインのworkerにもそのほかのworkerにも同じである。
+#[test]
+fn a_worker_does_not_rest_with_a_fork_pending() {
+    // 1がメインのworkerで、0、1、2はそれぞれ違う道でparkに入る
+    for k in 0..3 {
+        // 載っているfork
+        let r = run(3, 1, true);
+        let (a, _) = r.fork(k, 1);
+        assert!(!r.at(k).roam());
+        assert_eq!(r.at(k).park(false), Parked::Misuse);
+        assert_eq!(r.at(k).take_notices(), None);
+        assert!(r.board.pending(k));
+        assert!(matches!(r.take(k, a), Take::Here(1)));
+        assert!(!r.board.pending(k));
+        assert_eq!(r.at(k).take_notices(), Some(vec![]));
+        assert!(r.at(k).roam());
+        // 取られて負っているfork
+        let r = run(3, 1, true);
+        let h = (k + 1) % 3;
+        let a = r.lend(k, h, 1);
+        r.owe(k, a);
+        assert!(!r.at(k).roam());
+        assert_eq!(r.at(k).park(false), Parked::Misuse);
+        assert_eq!(r.at(k).take_notices(), None);
+        assert!(r.board.pending(k));
+        assert_eq!(r.at(k).join_begin(a), Join::Waiting);
+        assert_eq!(r.at(k).send_joined(h, 4), Some(Ring::Joiner));
+        // 値が届いても、joinが取るまでは負っている
+        assert!(!r.at(k).roam());
+        assert_eq!(r.at(k).take_notices(), None);
+        assert_eq!(r.at(k).join_take(0, a), Some(4));
+        assert_eq!(r.at(k).take_notices(), Some(vec![]));
+        assert!(r.at(k).roam());
+    }
+}
+
+/// 本物の`Raced`: 持ち主のスレッドがforkとjoinを2,000回繰り返す間、盗む側のスレッドが`Roam`から持ち主の欄を訪れ続ける。
+/// 訪問は欄のlockの中で語を読んで比較交換するが、持ち主のforkとjoinはlockを取らないので、その間に語が動けば訪問は
+/// `Raced`と答える。何回`Raced`になるかは数えず、確かめるのは回数によらないことだけである: どの答えも誤用でなく (`Raced`の
+/// 後の訪問は、盗む側の位置と持つ仕事をそのまま見つける)、どのforkの仕事もちょうど1回、持ち主のjoinか1つの`Joined`で
+/// 戻り、最後に語は0である (docs/spec/scheduler.mdの「`par`のforkとjoin」)。
+#[test]
+fn a_raced_visit_changes_nothing() {
+    use std::collections::BTreeSet;
+    use std::sync::Condvar;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread;
+
+    const ROUNDS: u64 = 2_000;
+    let r = run(2, 0, true);
+    let done = AtomicBool::new(false);
+    // 盗む側が`Joined`を送った回数と、それを待つ持ち主の条件変数
+    let sent = (Mutex::new(0u64), Condvar::new());
+    let (stolen, taken) = thread::scope(|scope| {
+        let owner = scope.spawn(|| {
+            // 持ち主の表明が落ちても、盗む側は止まる
+            struct Finish<'a>(&'a AtomicBool);
+            impl Drop for Finish<'_> {
+                fn drop(&mut self) {
+                    self.0.store(true, Ordering::SeqCst);
+                }
+            }
+            let _finish = Finish(&done);
+            let mut stolen = BTreeSet::new();
+            for round in 0..ROUNDS {
+                let (serial, next) = r.fork(1, round as u8);
+                assert_eq!((serial, next), (round, I::Work));
+                match r.take(1, serial) {
+                    Take::Here(job) => assert_eq!(job, round as u8),
+                    Take::Stolen => {
+                        assert!(stolen.insert(serial));
+                        let nth = stolen.len() as u64;
+                        let first = r.at(1).join_take(0, serial);
+                        let n = match first {
+                            Some(n) => n,
+                            None => {
+                                let begun = r.at(1).join_begin(serial);
+                                match begun {
+                                    Join::Waiting => {
+                                        let mut count = sent.0.lock().unwrap();
+                                        while *count < nth {
+                                            count = sent.1.wait(count).unwrap();
+                                        }
+                                    }
+                                    // 値は、待ち始める前に届いた
+                                    Join::Misuse => {}
+                                    Join::Ended => panic!("the slot ended"),
+                                }
+                                r.at(1).join_take(0, serial).expect("the notice is there")
+                            }
+                        };
+                        assert_eq!(u64::from(n), serial);
+                    }
+                    Take::Misuse => panic!("the join is refused"),
+                }
+            }
+            stolen
+        });
+        let thief = scope.spawn(|| {
+            let mut taken = BTreeSet::new();
+            let mut sends = 0u64;
+            while !done.load(Ordering::SeqCst) {
+                assert!(r.at(0).roam());
+                loop {
+                    // 欄のlockは、訪れの1回の呼び出しの間だけ持つ
+                    let visited = r.at(1).scan_visit(0);
+                    match visited {
+                        Visit::Took {
+                            serial, job, level, ..
+                        } => {
+                            assert_eq!(job, serial as u8);
+                            assert!(level.is_some());
+                            assert!(taken.insert(serial));
+                            let ring = r.at(1).send_joined(0, serial as u32);
+                            assert!(ring.is_some());
+                            sends += 1;
+                            let mut count = sent.0.lock().unwrap();
+                            *count = sends;
+                            sent.1.notify_all();
+                            break;
+                        }
+                        Visit::Empty | Visit::Raced => {
+                            if done.load(Ordering::SeqCst) {
+                                return taken;
+                            }
+                            thread::yield_now();
+                        }
+                        Visit::Misuse => panic!("the visit is refused"),
+                    }
+                }
+            }
+            taken
+        });
+        (owner.join().unwrap(), thief.join().unwrap())
+    });
+    // 盗まれたforkは、盗む側が取ったものと同じで、どれも1回だけ戻った
+    assert_eq!(stolen, taken);
+    assert!(!r.board.pending(1));
+}
+
 /// deckの操作の列の1つ。
 #[derive(Clone, Copy, Debug)]
 enum Op {

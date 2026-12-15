@@ -1262,9 +1262,9 @@ mod tests {
     use eml_io::Clock;
     use eml_steps::hand::{Hand, Offer, Take};
     use eml_steps::idle::Effect as IdleEffect;
-    use eml_steps::slot::Leave;
+    use eml_steps::slot::{Grown, Leave};
 
-    use super::{Cause, Parked, Run, Stopped, Visited};
+    use super::{Cause, Parked, Run, Stopped, Visited, grown};
     use crate::cells::HostBin;
     use crate::driver::RunClock;
     use crate::error::RunFault;
@@ -1634,5 +1634,21 @@ mod tests {
         assert_eq!(run.job_wait(ms(10)), ms(1000));
         assert_eq!(run.job_wait(ms(400)), ms(610));
         assert_eq!(run.job_wait(ms(2000)), Duration::ZERO);
+    }
+
+    /// 段の数が上限に達したというカーネルの答え`Full`は、どのビルドでも内部の誤りである。`grow`の誤用の答えは、別の
+    /// 内部の誤りである。2^30段のdeckは作れないので、シェルの写しをカーネルの答えの値に当てて確かめる
+    /// (docs/spec/scheduler.mdの「仕事の一覧」)。
+    #[test]
+    fn a_fork_past_the_last_level_is_an_internal_error() {
+        assert_eq!(grown(Grown::Grown), Ok(()));
+        assert_eq!(
+            grown(Grown::Full),
+            Err(RunFault::Internal("a deck ran out of levels"))
+        );
+        assert_eq!(
+            grown(Grown::Misuse),
+            Err(RunFault::Internal("a worker forks out of its turn"))
+        );
     }
 }

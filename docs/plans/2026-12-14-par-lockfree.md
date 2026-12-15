@@ -190,7 +190,7 @@ Follow DS §13:
   - `eml_steps` `open::tests::len_counts_both_lists`, deleted;
   - `eml_sched` `tests/end.rs` `a_joined_notice_at_the_last_pass_is_counted`, deleted (what it pins cannot happen after the stage, and its run would repeat a kept test's: DS §1.4, Item close; DS §10).
 
-  The reasons and the replacements are in DS §10, and the scope of kind 2 is stated there by unit. A test outside those lists that needs a kind-1 or kind-2 change stops the unit until this plan is amended. The only UI expected value that changes is the `run` count of `ui::run_counts` (656 to 657, for T-4's new file). If any other UI output, diagnostic, stage dump or `RunStats` snapshot changes, the unit stops.
+  The reasons and the replacements are in DS §10, and the scope of kind 2 is stated there by unit. A test outside those lists that needs a kind-1 or kind-2 change stops the unit until this plan is amended. The only UI expected values that change are the `run` count of `ui::run_counts` (656 to 657, for T-4's new file) and the `par` row of `aot.rs`'s `SCOPE` (26/26 to 27/27, from the same file). If any other UI output, diagnostic, stage dump or `RunStats` snapshot changes, the unit stops.
 - Every commit message records its test changes by kind with their reasons (CLAUDE.md, Testing).
 - No doc or code comment written by the stage names the stage, a date, the plan, or what the code was before. T-3 and T-6 check it by grep.
 - T-3 (U2) is one large commit by necessity. Deleting `Open`'s join half breaks `eml_sched` otherwise. Raise a unit-commit size limit rather than split it (memory `commit-limit-may-grow`).
@@ -343,7 +343,7 @@ Every gate's command is in DS §6. A command written with `<dev>` there is run w
     - `a_cut_with_forks_pending_keeps_its_cause`
     - `a_fork_past_the_last_level_is_an_internal_error`
   - UI: `tests/ui/run/par/flat_loop.em` (2,000 flat `par`s; prints `6000`).
-- **Test changes.** Kind 2: the `run` count of `ui::run_counts`, 656 to 657. Nothing else.
+- **Test changes.** Kind 2: the `run` count of `ui::run_counts`, 656 to 657, and the `par` row of `aot.rs`'s `SCOPE`, 26/26 to 27/27, both from the new `flat_loop.em`. Nothing else.
 - **Left to the implementer.** Test-local helpers. No test-only fields or hooks in `src/` (memory `no-hacks-to-keep-tests`).
 - **Completion criteria.**
   - G-std.

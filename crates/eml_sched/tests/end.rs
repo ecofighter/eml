@@ -669,6 +669,25 @@ fn a_late_joined_notice_does_not_fail_an_exit() {
     assert_eq!(a_late_joined(), (stopped(0, Cause::Halt), Some(5)));
 }
 
+/// forkを2つ残した項が`Halt::Stopped`で戻っても、止まりは項の`Cause::Halt`のままである。そのworkerの最後の取り出しは、
+/// forkが残っているのでカーネルが断り、その内部の誤りは先に記録された止まりを置き換えない。
+#[test]
+fn a_cut_with_forks_pending_keeps_its_cause() {
+    let scripts = one(|core, ctx, item| {
+        if item == Item::Root(Root::Main) {
+            // SAFETY: このファイルの頭の約束による。閉包は即値である。
+            unsafe { fork::fork(core, ctx, Word::UNIT, 0) }.unwrap();
+            // SAFETY: 同じ。
+            unsafe { fork::fork(core, ctx, Word::UNIT, 1) }.unwrap();
+            return Err(Halt::Stopped);
+        }
+        Ok(())
+    });
+    let outcome = run(&scripts, &control(1));
+    assert_eq!(outcome.stop, stopped(0, Cause::Halt));
+    assert_eq!(outcome.exit, None);
+}
+
 /// 登録表を片付けるのは成功したrunだけである。タスクは`compute`の仕事を出し、その終わりを取らずに終わる。worker 0が仕事
 /// を動かし、その終わりは仕事のIDの下で仕事のセルに残る。成功したrunの後では、片付けが終わりを落としてIDを退かせてい
 /// る。結果の項が止まったrunの後でも、結果の項がexitしたrunの後でも、終わりはまだ数えられている。
