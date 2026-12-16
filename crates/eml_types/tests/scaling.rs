@@ -337,3 +337,38 @@ fn list_of_calls(n: usize) -> String {
 fn a_list_literal_of_calls() {
     assert_linear(list_of_calls);
 }
+
+/// n個のコンストラクタを持つ`data`と、そのすべてに腕を持つ`match`。
+fn match_over_constructors(n: usize) -> String {
+    let mut text = String::from("data C =\n");
+    for i in 0..n {
+        text.push_str(&format!("  | K{i}\n"));
+    }
+    text.push_str("\npick : C -> Int\npick c = match c with\n");
+    for i in 0..n {
+        text.push_str(&format!("  | K{i} -> {i}\n"));
+    }
+    text
+}
+
+/// n個の`Int`のリテラルの腕と`_`の腕を持つ`match`。
+fn match_over_literals(n: usize) -> String {
+    let mut text = String::from("pick : Int -> Int\npick x = match x with\n");
+    for i in 0..n {
+        text.push_str(&format!("  | {i} -> {i}\n"));
+    }
+    text.push_str("  | _ -> 0\n");
+    text
+}
+
+#[test]
+#[ignore = "release ビルドで時間を測る"]
+fn a_match_over_many_constructors() {
+    assert_linear(match_over_constructors);
+}
+
+#[test]
+#[ignore = "release ビルドで時間を測る"]
+fn a_match_over_many_literals() {
+    assert_linear(match_over_literals);
+}

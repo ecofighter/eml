@@ -1,5 +1,6 @@
-//! パターンの網羅性と到達可能性の検査 (docs/spec/exhaustiveness.md)。型推論と使用回数のパスの後に、型付き HIR の
-//! 上で別のパスとして動かす。アルゴリズムは Maranget の usefulness で、網羅されていないときは漏れている値の例を作る。
+//! パターンの網羅性と到達可能性の検査 (docs/spec/exhaustiveness.md)。型推論と使用回数のパスの後に、型付きHIRの
+//! 上で別のパスとして動かす。アルゴリズムはMarangetのusefulnessで、行列を1回たどり、届かない行と漏れている値の
+//! 例を同じたどりで求める。
 
 use std::iter;
 
@@ -8,6 +9,7 @@ use eml_hir::{
     Body, Closure, ConstructorId, ExprId, ExprKind, Function, Literal, MatchArm, MatchSource,
     PatId, PatKind, Program, Stmt, TypeDefId, TypeDefKind,
 };
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{BodyTypes, TypeStore, TypedProgram, codes};
 
@@ -48,7 +50,7 @@ enum Pat {
 /// パターンの頭。タプルは要素の数だけのフィールドを持つコンストラクタが1つの型として、`Int`、`Char`、`String` の
 /// リテラルは引数のないコンストラクタが無限にある型として扱う (docs/spec/exhaustiveness.md)。どれも同じ
 /// usefulness の手続きに乗せるため、コンストラクタの一種にする。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Ctor {
     Data(ConstructorId),
     Tuple(usize),
@@ -57,21 +59,52 @@ enum Ctor {
 
 type Row = Vec<Pat>;
 
-/// 1つの列に別の型のコンストラクタが混ざっている。型の誤りを E2001 で報告済みなので、その検査をやめる。
+/// 行列の行。`index`は腕の番号である。`relevant`が偽の行は、`_`の頭のまま完全でない列で特殊化された行で、
+/// その到達は既定の行列のほうで決まる。だから、例を求めずに`relevant`な行を持たない部分行列はたどらなくてよい。
+struct Line {
+    pats: Vec<Pat>,
+    index: usize,
+    relevant: bool,
+}
+
+/// コンストラクタを並べられない型 (`extern`の型や`CHandle`) に当たった。網羅性の検査をやめる。
 struct Mixed;
 
-/// 行列の先頭の列に現れるコンストラクタ。
-enum Column<'a> {
-    /// どの行も先頭が `_` である。
+/// 行列の先頭の列に現れるコンストラクタの種類。
+#[derive(Clone, Copy)]
+enum Kind<'a> {
+    /// どの行も先頭が`_`である。
     Wild,
     Data {
-        seen: Vec<ConstructorId>,
         all: &'a [ConstructorId],
     },
     /// タプルのコンストラクタは1つなので、現れればつねにそろっている。
-    Tuple(usize),
+    Tuple,
     /// リテラルの値は無限にあるので、どれだけ現れてもそろわない。
     Literal,
+}
+
+struct Column<'a> {
+    kind: Kind<'a>,
+    /// 現れたコンストラクタと、それを頭に持つ行の添字 (昇順)。最初に現れた順に並べる。
+    groups: Vec<(Ctor, Vec<usize>)>,
+    /// 頭が`_`の行の添字 (昇順)。
+    wild: Vec<usize>,
+}
+
+/// パターンの中の1つの位置に置かれた頭の種類。混ざりの検査が位置ごとに1つ持つ。
+#[derive(Clone, Copy, PartialEq)]
+enum Shape {
+    Data(TypeDefId),
+    Tuple(usize),
+    Literal,
+}
+
+/// 子の位置を引く鍵の親。`Data`はコンストラクタごとに子の位置を分ける。
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Parent {
+    Data(ConstructorId),
+    Tuple(usize),
 }
 
 struct Exhaustive<'a> {
@@ -115,18 +148,16 @@ impl<'a> Exhaustive<'a> {
                 None => return,
             },
         };
-        let mut unreachable = Vec::new();
-        for (index, row) in rows.iter().enumerate() {
-            match self.useful(&rows[..index], row) {
-                Ok(true) => {}
-                Ok(false) => unreachable.push(patterns[index]),
-                Err(Mixed) => return,
-            }
-        }
         let width = self.body.params.len();
-        let Ok(missing) = self.missing(&rows, width, SHOWN + 1) else {
+        let Some((reached, missing)) = self.analyze(rows, width) else {
             return;
         };
+        let unreachable: Vec<PatId> = reached
+            .iter()
+            .zip(&patterns)
+            .filter(|(reached, _)| !**reached)
+            .map(|(_, &pat)| pat)
+            .collect();
         for pat in unreachable {
             self.unreachable_equation(pat);
         }
@@ -267,17 +298,15 @@ impl<'a> Exhaustive<'a> {
         else {
             return;
         };
-        let mut unreachable = Vec::new();
-        for (index, row) in rows.iter().enumerate() {
-            match self.useful(&rows[..index], row) {
-                Ok(true) => {}
-                Ok(false) => unreachable.push(arms[index].pat),
-                Err(Mixed) => return,
-            }
-        }
-        let Ok(missing) = self.missing(&rows, 1, SHOWN + 1) else {
+        let Some((reached, missing)) = self.analyze(rows, 1) else {
             return;
         };
+        let unreachable: Vec<PatId> = reached
+            .iter()
+            .zip(arms)
+            .filter(|(reached, _)| !**reached)
+            .map(|(_, arm)| arm.pat)
+            .collect();
         for pat in unreachable {
             let range = self.body.pats[pat].range;
             self.diagnostics.push(Diagnostic::warning(
@@ -310,7 +339,7 @@ impl<'a> Exhaustive<'a> {
         let Some(row) = self.pat(pat).map(|pat| vec![pat]) else {
             return;
         };
-        let Ok(missing) = self.missing(&[row], 1, SHOWN + 1) else {
+        let Some((_, missing)) = self.analyze(vec![row], 1) else {
             return;
         };
         if missing.is_empty() {
@@ -374,146 +403,186 @@ impl<'a> Exhaustive<'a> {
         }
     }
 
-    fn column(&self, rows: &[Row]) -> Result<Column<'a>, Mixed> {
-        let mut column = Column::Wild;
+    /// 行ごとの到達と、漏れの例。混ざった位置があれば`None`である。
+    fn analyze(&self, rows: Vec<Row>, width: usize) -> Option<(Vec<bool>, Vec<Row>)> {
+        if self.mixed(&rows, width) {
+            return None;
+        }
+        let mut reached = vec![false; rows.len()];
+        let lines: Vec<Line> = rows
+            .into_iter()
+            .enumerate()
+            .map(|(index, pats)| Line {
+                pats,
+                index,
+                relevant: true,
+            })
+            .collect();
+        let missing = self.walk(&lines, width, SHOWN + 1, &mut reached);
+        Some((reached, missing))
+    }
+
+    /// 同じ位置に別の型の頭 (違う型のコンストラクタ、違う幅のタプル、リテラルとコンストラクタ) を置くパターンが
+    /// あるか。たどる前に一度に調べるので、たどりは混ざった列に出会わない。
+    fn mixed(&self, rows: &[Row], width: usize) -> bool {
+        let mut shapes: Vec<Option<Shape>> = vec![None; width];
+        let mut places: FxHashMap<(usize, Parent, usize), usize> = FxHashMap::default();
+        let mut work: Vec<(usize, &Pat)> = Vec::new();
         for row in rows {
-            let Pat::Con(ctor, _) = &row[0] else {
+            work.extend(row.iter().enumerate());
+            while let Some((place, pat)) = work.pop() {
+                let Pat::Con(ctor, args) = pat else {
+                    continue;
+                };
+                let (shape, parent) = match ctor {
+                    Ctor::Data(id) => match self.constructors_of(*id) {
+                        Ok((ty, _)) => (Shape::Data(ty), Some(Parent::Data(*id))),
+                        Err(Mixed) => return true,
+                    },
+                    Ctor::Tuple(w) => (Shape::Tuple(*w), Some(Parent::Tuple(*w))),
+                    Ctor::Literal(_) => (Shape::Literal, None),
+                };
+                match shapes[place] {
+                    None => shapes[place] = Some(shape),
+                    Some(known) if known == shape => {}
+                    Some(_) => return true,
+                }
+                let Some(parent) = parent else { continue };
+                for (field, arg) in args.iter().enumerate() {
+                    let next = shapes.len();
+                    let child = *places.entry((place, parent, field)).or_insert(next);
+                    if child == next {
+                        shapes.push(None);
+                    }
+                    work.push((child, arg));
+                }
+            }
+        }
+        false
+    }
+
+    fn column(&self, rows: &[Line]) -> Column<'a> {
+        let mut kind = Kind::Wild;
+        let mut groups: Vec<(Ctor, Vec<usize>)> = Vec::new();
+        let mut slots: FxHashMap<&Ctor, usize> = FxHashMap::default();
+        let mut wild = Vec::new();
+        for (at, row) in rows.iter().enumerate() {
+            let Pat::Con(ctor, _) = &row.pats[0] else {
+                wild.push(at);
                 continue;
             };
-            column = match (column, ctor) {
-                (Column::Wild, Ctor::Data(id)) => {
-                    let (_, all) = self.constructors_of(*id)?;
-                    Column::Data {
-                        seen: vec![*id],
-                        all,
+            if matches!(kind, Kind::Wild) {
+                kind = match ctor {
+                    Ctor::Data(id) => {
+                        let (_, all) = self.constructors_of(*id).ok().expect("checked by mixed");
+                        Kind::Data { all }
                     }
-                }
-                (Column::Data { mut seen, all }, Ctor::Data(id)) if all.contains(id) => {
-                    if !seen.contains(id) {
-                        seen.push(*id);
-                    }
-                    Column::Data { seen, all }
-                }
-                (Column::Wild, Ctor::Tuple(width)) => Column::Tuple(*width),
-                (Column::Tuple(known), Ctor::Tuple(width)) if known == *width => {
-                    Column::Tuple(known)
-                }
-                (Column::Wild | Column::Literal, Ctor::Literal(_)) => Column::Literal,
-                _ => return Err(Mixed),
-            };
-        }
-        Ok(column)
-    }
-
-    /// 列に現れたコンストラクタがその型のすべてなら、その並び。そろっていなければ `None` である。
-    fn complete(&self, column: &Column) -> Option<Vec<Ctor>> {
-        match column {
-            Column::Data { seen, all } if seen.len() == all.len() => {
-                Some(all.iter().map(|&id| Ctor::Data(id)).collect())
-            }
-            Column::Tuple(width) => Some(vec![Ctor::Tuple(*width)]),
-            _ => None,
-        }
-    }
-
-    /// 先頭の列がコンストラクタ `ctor` に合う行を、その引数を先頭に並べた行にする。
-    fn specialize(&self, rows: &[Row], ctor: &Ctor) -> Vec<Row> {
-        let arity = self.arity(ctor);
-        rows.iter()
-            .filter_map(|row| {
-                let (head, rest) = row.split_first()?;
-                let mut out = match head {
-                    Pat::Con(other, args) if other == ctor => args.clone(),
-                    Pat::Con(..) => return None,
-                    Pat::Wild => vec![Pat::Wild; arity],
+                    Ctor::Tuple(_) => Kind::Tuple,
+                    Ctor::Literal(_) => Kind::Literal,
                 };
-                out.extend_from_slice(rest);
-                Some(out)
-            })
-            .collect()
-    }
-
-    /// `vector` に合う値のうち、`rows` のどの行にも合わないものがあるか。到達しない枝を見つけるのに使う。
-    fn useful(&self, rows: &[Row], vector: &[Pat]) -> Result<bool, Mixed> {
-        let Some((head, rest)) = vector.split_first() else {
-            return Ok(rows.is_empty());
-        };
-        let column = self.column(rows)?;
-        match head {
-            Pat::Con(ctor, args) => {
-                if !fits(&column, ctor) {
-                    return Err(Mixed);
-                }
-                let mut next = args.clone();
-                next.extend_from_slice(rest);
-                self.useful(&self.specialize(rows, ctor), &next)
             }
-            Pat::Wild => match self.complete(&column) {
-                Some(ctors) => {
-                    for ctor in &ctors {
-                        let mut next = vec![Pat::Wild; self.arity(ctor)];
-                        next.extend_from_slice(rest);
-                        if self.useful(&self.specialize(rows, ctor), &next)? {
-                            return Ok(true);
-                        }
-                    }
-                    Ok(false)
-                }
-                None => self.useful(&default_rows(rows), rest),
-            },
+            let slot = *slots.entry(ctor).or_insert_with(|| {
+                groups.push((ctor.clone(), Vec::new()));
+                groups.len() - 1
+            });
+            groups[slot].1.push(at);
         }
+        Column { kind, groups, wild }
     }
 
-    /// 長さ `width` の値の並びのうち、`rows` のどの行にも合わないものを `limit` 個まで作る。`_` の並びの usefulness を、
-    /// 例を組み立てながら解く。先頭の列にその型のすべてのコンストラクタが現れていれば (タプルはつねに)、
-    /// コンストラクタごとに調べる。そうでなければ、先頭が `_` の行だけで残りの列を調べ、現れていない
-    /// コンストラクタを先頭に付ける。どれも現れていない列とリテラルの列では、先頭は `_` になる。
-    fn missing(&self, rows: &[Row], width: usize, limit: usize) -> Result<Vec<Row>, Mixed> {
-        if width == 0 {
-            return Ok(if rows.is_empty() {
-                vec![Vec::new()]
+    /// 行列を1回たどり、届く行に`reached`の印を付け、長さ`width`の漏れの例を`limit`個まで作る。完全な列は
+    /// コンストラクタごとに調べる。そうでない列は、現れたコンストラクタごとに届く行のためだけに調べ、既定の行列で
+    /// 残りの列の例を作り、欠けたコンストラクタか`_`を頭に付ける。
+    fn walk(&self, rows: &[Line], width: usize, limit: usize, reached: &mut [bool]) -> Vec<Row> {
+        let Some(first) = rows.first() else {
+            return if limit > 0 {
+                vec![vec![Pat::Wild; width]]
             } else {
                 Vec::new()
-            });
+            };
+        };
+        if first.pats.iter().all(|pat| matches!(pat, Pat::Wild)) {
+            reached[first.index] = true;
+            return Vec::new();
         }
+        if limit == 0 && !rows.iter().any(|row| row.relevant) {
+            return Vec::new();
+        }
+        let Column {
+            kind,
+            mut groups,
+            wild,
+        } = self.column(rows);
+        let complete = match kind {
+            Kind::Data { all } => groups.len() == all.len(),
+            Kind::Tuple => true,
+            Kind::Wild | Kind::Literal => false,
+        };
         let mut found = Vec::new();
-        let column = self.column(rows)?;
-        match self.complete(&column) {
-            Some(ctors) => {
-                for ctor in ctors {
-                    if found.len() >= limit {
-                        break;
-                    }
-                    let arity = self.arity(&ctor);
-                    let inner = self.missing(
-                        &self.specialize(rows, &ctor),
-                        arity + width - 1,
-                        limit - found.len(),
-                    )?;
-                    for mut values in inner {
-                        let rest = values.split_off(arity);
-                        let mut row = vec![Pat::Con(ctor.clone(), values)];
-                        row.extend(rest);
-                        found.push(row);
-                    }
+        if complete {
+            groups.sort_by_key(|(ctor, _)| match ctor {
+                Ctor::Data(id) => self.program[*id].tag,
+                _ => 0,
+            });
+            for (ctor, members) in &groups {
+                let arity = self.arity(ctor);
+                let inner = self.walk(
+                    &specialize(rows, arity, members, &wild, true),
+                    arity + width - 1,
+                    limit.saturating_sub(found.len()),
+                    reached,
+                );
+                for mut values in inner {
+                    let rest = values.split_off(arity);
+                    let mut row = vec![Pat::Con(ctor.clone(), values)];
+                    row.extend(rest);
+                    found.push(row);
                 }
             }
-            None => {
-                let rest = self.missing(&default_rows(rows), width - 1, limit)?;
-                let heads: Vec<Pat> = match column {
-                    Column::Data { seen, all } => all
-                        .iter()
-                        .filter(|ctor| !seen.contains(ctor))
-                        .map(|&id| {
+        } else {
+            for (ctor, members) in &groups {
+                let arity = self.arity(ctor);
+                self.walk(
+                    &specialize(rows, arity, members, &wild, false),
+                    arity + width - 1,
+                    0,
+                    reached,
+                );
+            }
+            let default: Vec<Line> = wild
+                .iter()
+                .map(|&at| Line {
+                    pats: rows[at].pats[1..].to_vec(),
+                    index: rows[at].index,
+                    relevant: rows[at].relevant,
+                })
+                .collect();
+            let rest = self.walk(&default, width - 1, limit, reached);
+            if !rest.is_empty() {
+                let heads: Vec<Pat> = match kind {
+                    Kind::Data { all } => {
+                        let seen: FxHashSet<&Ctor> = groups.iter().map(|(ctor, _)| ctor).collect();
+                        let mut heads = Vec::new();
+                        for &id in all {
+                            if heads.len() * rest.len() >= limit {
+                                break;
+                            }
                             let ctor = Ctor::Data(id);
+                            if seen.contains(&ctor) {
+                                continue;
+                            }
                             let arity = self.arity(&ctor);
-                            Pat::Con(ctor, vec![Pat::Wild; arity])
-                        })
-                        .collect(),
-                    Column::Wild | Column::Tuple(_) | Column::Literal => vec![Pat::Wild],
+                            heads.push(Pat::Con(ctor, vec![Pat::Wild; arity]));
+                        }
+                        heads
+                    }
+                    Kind::Wild | Kind::Tuple | Kind::Literal => vec![Pat::Wild],
                 };
-                for head in &heads {
+                'outer: for head in &heads {
                     for values in &rest {
+                        if found.len() >= limit {
+                            break 'outer;
+                        }
                         let mut row = vec![head.clone()];
                         row.extend(values.iter().cloned());
                         found.push(row);
@@ -522,7 +591,7 @@ impl<'a> Exhaustive<'a> {
             }
         }
         found.truncate(limit);
-        Ok(found)
+        found
     }
 
     fn show(&self, pat: &Pat) -> String {
@@ -640,23 +709,39 @@ impl<'a> Exhaustive<'a> {
     }
 }
 
-/// `ctor` が、ほかの行から求めた列と同じ型のコンストラクタか。違えば、型の誤りを報告済みの混ざった列である。
-fn fits(column: &Column, ctor: &Ctor) -> bool {
-    match (column, ctor) {
-        (Column::Wild, _) => true,
-        (Column::Data { all, .. }, Ctor::Data(id)) => all.contains(id),
-        (Column::Tuple(known), Ctor::Tuple(width)) => known == width,
-        (Column::Literal, Ctor::Literal(_)) => true,
-        _ => false,
+/// `members` (頭がそのコンストラクタの行) と`wild` (頭が`_`の行) を行の順に合わせて特殊化する。`keep`が偽なら
+/// 列は完全でなく、`_`の行の到達は既定の行列で決まるので、その行の`relevant`を落とす。
+fn specialize(
+    rows: &[Line],
+    arity: usize,
+    members: &[usize],
+    wild: &[usize],
+    keep: bool,
+) -> Vec<Line> {
+    let mut out = Vec::with_capacity(members.len() + wild.len());
+    let (mut m, mut w) = (0, 0);
+    while m < members.len() || w < wild.len() {
+        let at = if w == wild.len() || (m < members.len() && members[m] < wild[w]) {
+            m += 1;
+            members[m - 1]
+        } else {
+            w += 1;
+            wild[w - 1]
+        };
+        let row = &rows[at];
+        let (head, rest) = row.pats.split_first().expect("a column exists");
+        let (mut pats, relevant) = match head {
+            Pat::Con(_, args) => (args.clone(), row.relevant),
+            Pat::Wild => (vec![Pat::Wild; arity], row.relevant && keep),
+        };
+        pats.extend_from_slice(rest);
+        out.push(Line {
+            pats,
+            index: row.index,
+            relevant,
+        });
     }
-}
-
-/// 先頭の列が `_` の行の、残りの列。
-fn default_rows(rows: &[Row]) -> Vec<Row> {
-    rows.iter()
-        .filter(|row| matches!(row[0], Pat::Wild))
-        .map(|row| row[1..].to_vec())
-        .collect()
+    out
 }
 
 fn not_covered(examples: &[String]) -> String {
