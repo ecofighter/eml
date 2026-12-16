@@ -517,6 +517,38 @@ fn lowering_shared_type_arguments_is_linear() {
     assert_linear_deep(shared_types);
 }
 
+/// `ident` を `n` 個並べて 5 に適用する形 (bench/compile/gen.sh の `curry`)。`ident` の instance は型が1つずつ深くなる。
+fn curry(n: usize) -> String {
+    let mut text = String::from("ident : a -> a\nident x = x\n\nrun : Unit -> Int\nrun () =\n  ");
+    for _ in 0..n {
+        text.push_str("ident ");
+    }
+    text.push_str("5\n\nmain : Unit -> <IO> Unit\nmain () = println (show (run ()))");
+    text
+}
+
+#[test]
+#[ignore = "release ビルドで時間を測る"]
+fn a_long_curried_chain_translates_in_linear_time() {
+    let measured = std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(|| {
+            let small = lower_time(&curry(400));
+            let large = lower_time(&curry(1600));
+            let ratio = large.as_secs_f64() / small.as_secs_f64();
+            eprintln!("curry 400 {small:?}, curry 1600 {large:?}, ratio {ratio:.1}");
+            assert!(
+                ratio <= 8.0,
+                "curry 400 took {small:?} and curry 1600 took {large:?} (ratio {ratio:.1})"
+            );
+        })
+        .unwrap()
+        .join();
+    if let Err(panic) = measured {
+        std::panic::resume_unwind(panic);
+    }
+}
+
 #[test]
 fn instances_that_differ_only_in_linearity_have_different_names() {
     // `k` は `FileIn` を捕まえるので矢印が `Lin` になる。`inc` の宣言の一番外の矢印は `Unr` で、参照の row は開いて
