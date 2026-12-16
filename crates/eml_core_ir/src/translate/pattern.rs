@@ -120,33 +120,63 @@ enum Cell {
     Any,
 }
 
-/// 欄の先頭の形。変数は、その欄の出現を束縛するワイルドカードである。
+/// 欄の先頭の形。ワイルドカードが束縛する名前は `Binders` が持つ。
 enum Head<'a> {
-    Any(Option<LocalId>),
+    Any,
     Con(ConstructorId, &'a [PatId]),
     Tuple(&'a [PatId]),
     Literal(&'a Literal),
 }
 
-fn head<'a>(body: &'a Body, hir: &HirProgram, cell: Cell) -> Head<'a> {
+/// 欄の出現を受ける局所変数。ほとんどの欄は0個か1個なので、1個目は割り当てなしで持つ。
+#[derive(Default)]
+struct Binders {
+    first: Option<LocalId>,
+    rest: Vec<LocalId>,
+}
+
+impl Binders {
+    fn push(&mut self, local: LocalId) {
+        if self.first.is_none() {
+            self.first = Some(local);
+        } else {
+            self.rest.push(local);
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = LocalId> + '_ {
+        self.first.into_iter().chain(self.rest.iter().copied())
+    }
+}
+
+/// 欄の先頭の形と、その欄の出現を受ける変数を取り出す。注釈は剥がす。
+fn peel<'a>(body: &'a Body, hir: &HirProgram, cell: Cell) -> (Head<'a>, Binders) {
+    let mut binders = Binders::default();
     let Cell::Pat(mut pat) = cell else {
-        return Head::Any(None);
+        return (Head::Any, binders);
     };
     loop {
         match &body.pats[pat].kind {
             PatKind::Annot { pat: inner, .. } => pat = *inner,
-            PatKind::Bind(local) => return Head::Any(Some(*local)),
+            PatKind::Bind(local) => {
+                binders.push(*local);
+                return (Head::Any, binders);
+            }
             // フィールドのない唯一のコンストラクタは値が1つしかないので、`()` と同じくワイルドカードである
             // (docs/spec/core-ir.md)
             PatKind::Con { ctor, args } if args.is_empty() && single_constructor(hir, *ctor) => {
-                return Head::Any(None);
+                return (Head::Any, binders);
             }
-            PatKind::Con { ctor, args } => return Head::Con(*ctor, args),
-            PatKind::Tuple(elements) => return Head::Tuple(elements),
-            PatKind::Literal(literal) => return Head::Literal(literal),
-            PatKind::Wildcard | PatKind::Unit | PatKind::Missing => return Head::Any(None),
+            PatKind::Con { ctor, args } => return (Head::Con(*ctor, args), binders),
+            PatKind::Tuple(elements) => return (Head::Tuple(elements), binders),
+            PatKind::Literal(literal) => return (Head::Literal(literal), binders),
+            PatKind::Wildcard | PatKind::Unit | PatKind::Missing => return (Head::Any, binders),
         }
     }
+}
+
+fn head<'a>(body: &'a Body, hir: &HirProgram, cell: Cell) -> Head<'a> {
+    peel(body, hir, cell).0
 }
 
 fn single_constructor(hir: &HirProgram, ctor: ConstructorId) -> bool {
@@ -155,7 +185,7 @@ fn single_constructor(hir: &HirProgram, ctor: ConstructorId) -> bool {
 
 /// パターンが値を調べるか分解するか。どちらもしなければ、値をそのまま局所変数に対応させればよく、決定木は要らない。
 pub(super) fn destructures(body: &Body, hir: &HirProgram, pat: PatId) -> bool {
-    !matches!(head(body, hir, Cell::Pat(pat)), Head::Any(_))
+    !matches!(head(body, hir, Cell::Pat(pat)), Head::Any)
 }
 
 /// 欄の先頭が、タグ `tag` のコンストラクタ (タプル) なら、その引数のパターン。
@@ -504,7 +534,7 @@ impl FnLowering<'_> {
         let Some(column) = first
             .cells
             .iter()
-            .position(|&cell| !matches!(head(body, hir, cell), Head::Any(_)))
+            .position(|&cell| !matches!(head(body, hir, cell), Head::Any))
         else {
             return Some(leaf(body, hir, occs, rows.swap_remove(0)));
         };
@@ -512,7 +542,7 @@ impl FnLowering<'_> {
         let occ = self.expand(occs[column].clone(), attempt);
         // 変数のパターンはこの欄の出現を受け、以後はワイルドカードとして扱う
         for row in &mut rows {
-            if let Head::Any(Some(local)) = head(body, hir, row.cells[column]) {
+            for local in peel(body, hir, row.cells[column]).1.iter() {
                 row.bound.push((local, occ.clone()));
             }
         }
@@ -548,7 +578,7 @@ impl FnLowering<'_> {
             (Head::Literal(_), Occ::Con { .. }) => {
                 unreachable!("a literal pattern never meets a constructor")
             }
-            (Head::Any(_), _) => unreachable!("the chosen column is not a wildcard"),
+            (Head::Any, _) => unreachable!("the chosen column is not a wildcard"),
         }
     }
 
@@ -619,7 +649,7 @@ impl FnLowering<'_> {
         for (at, row) in rows.iter().enumerate() {
             match head(body, hir, row.cells[column]) {
                 Head::Con(other, _) => by_tag.entry(hir[other].tag).or_default().push(at),
-                Head::Any(_) => wild.push(at),
+                Head::Any => wild.push(at),
                 Head::Tuple(_) | Head::Literal(_) => {}
             }
         }
@@ -681,7 +711,7 @@ impl FnLowering<'_> {
                     });
                     literals[slot].1.push(at);
                 }
-                Head::Any(_) => wild.push(at),
+                Head::Any => wild.push(at),
                 Head::Con(..) | Head::Tuple(_) => {}
             }
         }
@@ -824,9 +854,9 @@ impl FnLowering<'_> {
             .map(|(index, &pat)| {
                 let name = shapes
                     .iter()
-                    .find_map(|args| match head(body, hir, Cell::Pat(args[index])) {
-                        Head::Any(Some(local)) => Some(body.locals[local].name.as_str()),
-                        _ => None,
+                    .find_map(|args| {
+                        let (_, binders) = peel(body, hir, Cell::Pat(args[index]));
+                        binders.first.map(|local| body.locals[local].name.as_str())
                     })
                     .unwrap_or("x");
                 let ty = self.pat_type(pat);
@@ -878,7 +908,7 @@ impl FnLowering<'_> {
                 || pats
                     .iter()
                     .flatten()
-                    .any(|&pat| matches!(head(body, hir, Cell::Pat(pat)), Head::Any(Some(_))));
+                    .any(|&pat| peel(body, hir, Cell::Pat(pat)).1.first.is_some());
             let (tag, fields) = match occ {
                 Occ::Con {
                     tag, fields, value, ..
@@ -1033,7 +1063,7 @@ impl FnLowering<'_> {
 fn leaf(body: &Body, hir: &HirProgram, occs: &[Occ], row: Row) -> Decision {
     let mut bound = row.bound;
     for (&cell, occ) in row.cells.iter().zip(occs) {
-        if let Head::Any(Some(local)) = head(body, hir, cell) {
+        for local in peel(body, hir, cell).1.iter() {
             bound.push((local, occ.clone()));
         }
     }
@@ -1068,7 +1098,7 @@ fn specialize_row(
     arity: usize,
 ) -> Option<Row> {
     match head(body, hir, row.cells[column]) {
-        Head::Any(_) => Some(row.replace(column, (0..arity).map(|_| Cell::Any))),
+        Head::Any => Some(row.replace(column, (0..arity).map(|_| Cell::Any))),
         other => shape_args(hir, other, tag)
             .map(|args| row.replace(column, args.iter().map(|&arg| Cell::Pat(arg)))),
     }
@@ -1101,7 +1131,7 @@ fn remove_column(
 ) -> Vec<Row> {
     rows.iter()
         .filter(|row| match head(body, hir, row.cells[column]) {
-            Head::Any(_) => true,
+            Head::Any => true,
             Head::Literal(other) => Some(other) == literal,
             Head::Con(..) | Head::Tuple(_) => false,
         })
