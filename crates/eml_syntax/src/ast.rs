@@ -756,6 +756,11 @@ impl Path {
 }
 
 impl Equation {
+    /// `=`を読む前に切れたときに真を返す。ガードの位置の`if`などで、parserが報告済みである。
+    pub fn is_cut_short(&self) -> bool {
+        support::token(&self.syntax, SyntaxKind::EQ).is_none()
+    }
+
     /// 入れ子の上限 (E0013) で一部を読み飛ばしたときに真を返す。
     pub fn is_too_deep(&self) -> bool {
         self.syntax
@@ -1384,6 +1389,11 @@ impl MatchExpr {
 }
 
 impl MatchArm {
+    /// `->`を読む前に切れたときに真を返す。ガードの位置の`if`などで、parserが報告済みである。
+    pub fn is_cut_short(&self) -> bool {
+        support::token(&self.syntax, SyntaxKind::THIN_ARROW).is_none()
+    }
+
     pub fn body(&self) -> Option<Expr> {
         child_between(&self.syntax, Some(SyntaxKind::THIN_ARROW), None)
     }

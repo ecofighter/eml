@@ -1,0 +1,23 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/syntax/guard_if_recovery.em
+---
+[E0011] Error: expected `->`
+   ╭─[ check-fail/syntax/guard_if_recovery.em:4:7 ]
+   │
+ 4 │   | _ if n > 1 -> 1
+   │       ─┬  
+   │        ╰── found `if`
+   │ 
+   │ Help: a guard is written `when c`; an `if` expression goes after `->`
+───╯
+[E0011] Error: expected `=`
+   ╭─[ check-fail/syntax/guard_if_recovery.em:9:5 ]
+   │
+ 9 │ g _ if true = 1
+   │     ─┬  
+   │      ╰── found `if`
+   │ 
+   │ Help: a guard is written `when c`; an `if` expression goes after `=`
+───╯

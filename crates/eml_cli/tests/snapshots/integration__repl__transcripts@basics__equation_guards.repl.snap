@@ -1,0 +1,22 @@
+---
+source: crates/eml_cli/tests/repl.rs
+expression: checked.render()
+input_file: crates/eml_cli/tests/repl/basics/equation_guards.repl
+---
+> sign : Int -> String
+. sign n when n > 0 = "positive"
+. sign n when n < 0 = "negative"
+. sign _ = "zero"
+.
+> sign 5
+"positive"
+> sign 0
+"zero"
+> answer : Int
+. answer when 1 < 2 = 42
+. answer = 0
+.
+> answer
+42
+--- close ---
+no leaks

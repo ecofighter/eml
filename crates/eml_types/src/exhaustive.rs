@@ -203,6 +203,7 @@ impl<'a> Exhaustive<'a> {
         let Some(signature_name) = function.signature_name_range else {
             return;
         };
+        let mut unknown_guard = false;
         let (rows, patterns, guarded) = match &self.body.exprs[self.body.root].kind {
             ExprKind::Match {
                 arms,
@@ -213,6 +214,7 @@ impl<'a> Exhaustive<'a> {
                 if arms.len() < function.equation_ranges.len() {
                     return;
                 }
+                unknown_guard = arms.iter().any(|arm| self.lost_guard(arm));
                 let mut rows = Vec::new();
                 for arm in arms {
                     let Some(row) = self.equation_row(arm.pat) else {
@@ -248,7 +250,7 @@ impl<'a> Exhaustive<'a> {
         for pat in reached.unreachable_alternatives() {
             self.unreachable_alternative(codes::UNREACHABLE_EQUATION, pat);
         }
-        if missing.is_empty() {
+        if missing.is_empty() || unknown_guard {
             return;
         }
         let name = &function.name;
@@ -297,6 +299,13 @@ impl<'a> Exhaustive<'a> {
             diagnostic = diagnostic.with_note(GUARD_NOTE);
         }
         self.diagnostics.push(diagnostic);
+    }
+
+    /// パーサが読み残したガード。ガードの位置の`if`などで腕や等式が途中で切れると、HIRはガードを誤りの跡
+    /// (`Missing`) にする。そのガードが値を覆うかは分からない。
+    fn lost_guard(&self, arm: &MatchArm) -> bool {
+        arm.guard
+            .is_some_and(|guard| matches!(self.body.exprs[guard].kind, ExprKind::Missing))
     }
 
     /// 等式の `match` の枝のパターンを、引数ごとの欄の行にする。脱糖は、引数が2つ以上ならタプル、1つならその
@@ -405,6 +414,7 @@ impl<'a> Exhaustive<'a> {
         let Some((reached, missing)) = self.analyze(rows, &guarded, 1) else {
             return;
         };
+        let unknown_guard = arms.iter().any(|arm| self.lost_guard(arm));
         let unreachable: Vec<PatId> = reached
             .arms
             .iter()
@@ -427,7 +437,8 @@ impl<'a> Exhaustive<'a> {
         for pat in reached.unreachable_alternatives() {
             self.unreachable_alternative(codes::UNREACHABLE_ARM, pat);
         }
-        if missing.is_empty() {
+        // 読み残したガードが値を覆っていたかもしれないので、漏れは報告しない
+        if missing.is_empty() || unknown_guard {
             return;
         }
         // `match` 式の範囲は `match` のキーワードから始まる

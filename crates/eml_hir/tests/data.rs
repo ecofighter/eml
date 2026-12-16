@@ -438,6 +438,26 @@ fn guard_is_lowered_in_the_arm_scope() {
 }
 
 #[test]
+fn an_equation_guard_goes_on_its_arm() {
+    // 等式のガードは腕のガードと同じで、引数のパターンの名前を見る (docs/spec/declarations.mdの「シグネチャと等式」)
+    let text = "f : Int -> Int -> Int\nf x y when x > y = x\nf _ y = y";
+    insta::assert_snapshot!(lower_text(text), @"
+    f : Int -> Int -> Int
+    f $0#0 $1#1 = (match ($0#0, $1#1) with | (x#2, y#3) when (@Prelude.> x#2 y#3) -> x#2 | (_, y#4) -> y#4)
+    ");
+}
+
+#[test]
+fn a_single_guarded_equation_is_a_match() {
+    // 1つの等式でも、ガードがあれば偽の道が要るので`match`になる
+    let text = "f : Int -> Int\nf x when x > 0 = x";
+    insta::assert_snapshot!(lower_text(text), @"
+    f : Int -> Int
+    f $0#0 = (match $0#0 with | x#1 when (@Prelude.> x#1 0) -> x#1)
+    ");
+}
+
+#[test]
 fn a_nested_or_pattern_reports_its_mistake_once() {
     // 内のorパターンが外へ渡すのは最初の選択肢の名前だけなので、外の比べ方は`y`を挙げない
     let text = "data T = | A Int | B Int Int | C Int\n\nf : T -> Int\nf t = match t with\n  | (A x | B x y) | C x -> x";

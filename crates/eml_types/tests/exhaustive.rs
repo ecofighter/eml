@@ -623,3 +623,89 @@ fn many_guarded_constructor_arms() {
       note: an arm with a guard does not count toward covering a value
     ");
 }
+
+#[test]
+fn guarded_equations_cover_nothing() {
+    // 等式もガードを持つと値を覆わない。注記は腕と同じである
+    let text = "f : Int -> Int\nf n when n > 0 = 1\nf n when n <= 0 = 0\n\ng : Int -> Int\ng n when n > 0 = 1";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4002 1:1 the equations of `f` do not cover every argument
+      1:1 `f` is not defined for some arguments
+      2:1 an equation of `f`
+      3:1 an equation of `f`
+      note: not covered: `f _`
+      note: an arm with a guard does not count toward covering a value
+    E4002 5:1 the equation of `g` does not cover every argument
+      5:1 `g` is not defined for some arguments
+      6:1 this equation does not match every argument
+      note: not covered: `g _`
+      note: an arm with a guard does not count toward covering a value
+    ");
+}
+
+#[test]
+fn a_guarded_equation_after_a_catch_all_is_e4005() {
+    let text = "f : Int -> Int\nf n = n\nf n when n > 0 = 1";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4005 3:3 unreachable equation
+      3:3 the equations above already match these arguments
+    ");
+}
+
+#[test]
+fn a_cut_short_arm_does_not_make_the_later_ones_unreachable() {
+    // `if`のガードは構文の誤りで、腕は本体を持たない。その腕が全部を覆うものとして、後の腕を届かないと言わない
+    let text = "f : Int -> Int\nf n = match n with\n  | _ if n > 1 -> 1\n  | 3 -> 4\n  | _ -> 2";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E0011 3:7 expected `->`
+      3:7 found `if`
+      help: a guard is written `when c`; an `if` expression goes after `->`
+    ");
+}
+
+#[test]
+fn a_cut_short_equation_does_not_make_the_later_ones_unreachable() {
+    let text = "f : Int -> Int\nf _ if True = 1\nf 3 = 4\nf _ = 2";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E0011 2:5 expected `=`
+      2:5 found `if`
+      help: a guard is written `when c`; an `if` expression goes after `=`
+    ");
+}
+
+#[test]
+fn a_cut_short_arm_alone_does_not_report_a_missing_case() {
+    let text = "f : Int -> Int\nf n = match n with\n  | _ if n > 1 -> 1";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E0011 3:7 expected `->`
+      3:7 found `if`
+      help: a guard is written `when c`; an `if` expression goes after `->`
+    ");
+}
+
+#[test]
+fn an_arm_with_an_unrelated_body_error_still_reports_a_missing_case() {
+    // 本体の誤り (E1006) は、腕のパターンの網羅性を隠さない。隠すのは読み残したガードだけである
+    let text = "data T = | A | B | C\n\nf : T -> Int\nf x = match x with\n  | A -> 1 == 1 == 2\n  | B -> 2";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4001 4:7 `match` does not cover every value
+      4:7 no arm matches some values
+      note: not covered: `C`
+    E1006 5:17 `==` and `==` cannot be combined without parentheses
+      5:17 use parentheses to group the operators
+    ");
+}
+
+#[test]
+fn an_equation_with_an_unrelated_body_error_still_reports_a_missing_case() {
+    let text = "data T = | A | B | C\n\nf : T -> Int\nf A = 1 == 1 == 2\nf B = 2";
+    insta::assert_snapshot!(diagnostics(text), @"
+    E4002 3:1 the equations of `f` do not cover every argument
+      3:1 `f` is not defined for some arguments
+      4:1 an equation of `f`
+      5:1 an equation of `f`
+      note: not covered: `f C`
+    E1006 4:14 `==` and `==` cannot be combined without parentheses
+      4:14 use parentheses to group the operators
+    ");
+}

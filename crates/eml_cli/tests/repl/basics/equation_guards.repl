@@ -1,0 +1,13 @@
+# 等式のガードは、偽なら次の等式へ進む。引数のない等式にも書ける
+> sign : Int -> String
+. sign n when n > 0 = "positive"
+. sign n when n < 0 = "negative"
+. sign _ = "zero"
+.
+> sign 5
+> sign 0
+> answer : Int
+. answer when 1 < 2 = 42
+. answer = 0
+.
+> answer

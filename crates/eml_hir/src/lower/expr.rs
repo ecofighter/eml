@@ -128,7 +128,8 @@ impl<'a> BodyLowering<'a> {
     pub(super) fn lower_equations(mut self, equations: &[(ast::Equation, TextRange)]) -> Body {
         let reported = self.diagnostics.len();
         let (params, root) = match equations {
-            [(equation, _)] => {
+            // ガードのある等式は、偽のときに進む先を持つ。1つでも`match`の腕にして、網羅性の検査に任せる
+            [(equation, _)] if equation.guard().is_none() => {
                 let range = equation.range();
                 let params = self.lower_param_group(equation.params(), range);
                 let root = self.lower_body(equation, range);
@@ -227,6 +228,7 @@ impl<'a> BodyLowering<'a> {
         for (equation, name_range) in equations {
             let mark = self.scope.len();
             let pats = self.lower_param_group(equation.params(), equation.range());
+            let guard = self.lower_guard(equation);
             let body = self.lower_body(equation, equation.range());
             self.scope.truncate(mark);
             if pats.len() != arity {
@@ -264,11 +266,7 @@ impl<'a> BodyLowering<'a> {
                     })
                 }
             };
-            arms.push(MatchArm {
-                pat,
-                guard: None,
-                body,
-            });
+            arms.push(MatchArm { pat, guard, body });
         }
         let root = self.alloc(
             ExprKind::Match {
@@ -281,10 +279,26 @@ impl<'a> BodyLowering<'a> {
         (params, root)
     }
 
+    /// 等式のガード。引数のパターンの後、本体の前に、等式のスコープで変換する。E0013で読み飛ばした等式は、本体と同じく
+    /// 誤りの式にする。ガードの有無を変えると、後の等式の到達性の診断が連鎖するためである。
+    fn lower_guard(&mut self, equation: &ast::Equation) -> Option<ExprId> {
+        let Some(guard) = equation.guard() else {
+            // 切れた等式は、ガードを書こうとしたものとして誤りの跡のガードを置く。ガードのない等式として読むと、
+            // 全部を覆って後の等式に届かない警告が連鎖する
+            return equation
+                .is_cut_short()
+                .then(|| self.alloc(ExprKind::Missing, equation.range()));
+        };
+        let range = guard.range();
+        if equation.is_too_deep() {
+            return Some(self.alloc(ExprKind::Missing, range));
+        }
+        Some(self.lower_expr(guard.expr(), range))
+    }
+
     /// E0013 で一部を読み飛ばした等式の本体は、変換せずに誤りの式にする。読み残した形を組み上げると、構文の誤りに
     /// 名前や型の誤りが連鎖するためである (docs/spec/grammar.md)。
     fn lower_body(&mut self, equation: &ast::Equation, range: TextRange) -> ExprId {
-        self.unsupported_equation_guard(equation.guard());
         if equation.is_too_deep() {
             return self.alloc(ExprKind::Missing, range);
         }
@@ -866,10 +880,15 @@ impl<'a> BodyLowering<'a> {
                 let arm_range = arm.range();
                 let mark = self.scope.len();
                 let pat = self.lower_pat(arm.pat(), arm_range);
-                let guard = arm.guard().map(|guard| {
-                    let range = guard.range();
-                    self.lower_expr(guard.expr(), range)
-                });
+                let guard = match arm.guard() {
+                    Some(guard) => {
+                        let range = guard.range();
+                        Some(self.lower_expr(guard.expr(), range))
+                    }
+                    // `->`を読む前に切れた腕は、ガードを書こうとしたものとして誤りの跡のガードを置く
+                    None if arm.is_cut_short() => Some(self.alloc(ExprKind::Missing, arm_range)),
+                    None => None,
+                };
                 let body = self.lower_expr(arm.body(), arm_range);
                 self.scope.truncate(mark);
                 MatchArm { pat, guard, body }
@@ -977,17 +996,6 @@ impl<'a> BodyLowering<'a> {
             }
         };
         self.pats.alloc(Pat { kind, range })
-    }
-
-    /// 等式のガードはまだ意味を持たないので、E0004にしたうえでないものとして読む。
-    fn unsupported_equation_guard(&mut self, guard: Option<ast::Guard>) {
-        if let Some(guard) = guard {
-            self.diagnostics.push(Diagnostic::not_yet_supported(
-                self.file,
-                guard.range(),
-                "guards are not supported yet",
-            ));
-        }
     }
 
     /// 変数を今の組に束縛する。組の中で同じ名前を2回束縛したらE1017にする。orパターンの2つ目以降の選択肢では、

@@ -30,8 +30,8 @@ c_signature ::= var ':' context? type                    -- type の中の qcon 
 link_decl   ::= 'link' 'on' LIDENT (string | 'framework' string)
 signature   ::= var ':' context? type
 var         ::= LIDENT | '(' OP ')'
-equation    ::= LIDENT apat* '=' body
-              | apat OP apat '=' body                    -- 演算子の定義
+equation    ::= LIDENT apat* ('when' expr)? '=' body     -- ガード
+              | apat OP apat ('when' expr)? '=' body     -- 演算子の定義
 body        ::= block(stmt) | expr
 context     ::= (btype | '(' btype (',' btype)* ')') '=>'
 
@@ -176,7 +176,7 @@ command     ::= CMD_START (CMD_TEXT | CMD_QUOTE | ESCAPE | '\{' '..'? expr INTER
   | 節点 | 子 |
   |---|---|
   | `OR_PAT` | パターンと`\|`の並び |
-- 腕のパターンの後に`when`と式を書くと、ガードになる。ガードは完全な`expr`で、腕の`->`で終わる。`fn`、`match`、`handle`、`let … in`をガードに書くときは括弧に入れる。括弧がないと、腕の`->`や`|`をその式の一部として読むためである。`when`はブロックを開かないので、長いガードは字下げを深くした次の行へ続けられる。ガードの位置に`if`を書くとE0011 (`->`が無い) になり、「a guard is written `when c`; an `if` expression goes after `->`」というヘルプを付ける。`if`をガードとしては読まない。ガードの書き間違いにも、`->`を忘れた`if`式にも、同じ1つの診断で答えるためである。CSTは`GUARD`の節点で組み、typed ASTは`ast::Guard` (`expr`) で、`ast::MatchArm::guard`から引く
+- 腕のパターンの後に`when`と式を書くと、ガードになる。ガードは完全な`expr`で、腕の`->`で終わる。`fn`、`match`、`handle`、`let … in`をガードに書くときは括弧に入れる。括弧がないと、腕の`->`や`|`をその式の一部として読むためである。`when`はブロックを開かないので、長いガードは字下げを深くした次の行へ続けられる。等式の引数の後に書く`when`と式も同じ形で、等式の`=`で終わる。ガードの位置に`if`を書くとE0011 (`->`が無い。等式では`=`が無い) になり、「a guard is written `when c`; an `if` expression goes after `->`」(等式では`=`) というヘルプを付ける。`if`をガードとしては読まない。ガードの書き間違いにも、`->`を忘れた`if`式にも、同じ1つの診断で答えるためである。CSTは`GUARD`の節点で組み、typed ASTは`ast::Guard` (`expr`) で、`ast::MatchArm::guard`から引く
 
   | 節点 | 子 |
   |---|---|
