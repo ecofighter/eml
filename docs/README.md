@@ -42,6 +42,7 @@ eml を実装するエージェントとプログラマのための文書群で�
 | [implementation/diagnostics.md](implementation/diagnostics.md) | 手引き | 番号ごとの診断が指す場所、help と fix の文言と付ける条件、型エラー・線形性・網羅性の診断の表示 |
 | **future/** | 将来の設計 | まだ実装しない方針 |
 | [future/roadmap.md](future/roadmap.md) | 将来の設計 | 最終の目標、段の進め方と閉じる手順、段の列、その後の項目 |
+| [future/selfhost.md](future/selfhost.md) | 将来の設計 | セルフホストの設計 (目的と範囲、用語、全体の形とコード生成器、IRの層と名前、継ぎ目、ブートストラップ、言語の凍結と移植の間の規則、Rustの作業、移植の構成、性能の目標、道具、パッケージとstdの層、層とFFIの規則、実行系の移植、1つの実行ファイルへ、未決の論点) |
 | [future/async.md](future/async.md) | 将来の設計 | 非同期の設計 (`Async` のタスクとスコープ、取り消し、時間、チャネル、I/O の driver、ネットワークとシグナル、TLS と HTTP) |
 | [future/native.md](future/native.md) | 将来の設計 | ネイティブ化の設計 (Craneliftのコード生成、呼び出し規約、中断と実行時エラー、安全点、生の要素の配列、AOTと配布 (プロファイルの考え方、使い回しの鍵、まだ作っていないもの)) |
 | [future/ffi.md](future/ffi.md) | 将来の設計 | FFIと拡張の設計 (`extern "C"`の設計の判断、`blocking`の呼び出し、拡張 (cfgの継ぎ目)、GUI (toolkitの設計と採らなかった案)) |
