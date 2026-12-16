@@ -40,6 +40,9 @@ pub(crate) struct FnBuilder {
     labels: Vec<LabelState>,
     /// 足す文と終端の出どころ(docs/spec/lir.mdの「出どころ」)。
     at: At,
+    /// この関数に足した、呼び出しかexternの`let`の数。リストのリテラルは、要素を訳したときにそうした文が出たかを
+    /// これで見る (docs/spec/core-ir.mdの「変換の規則」)。
+    calls: usize,
 }
 
 impl FnBuilder {
@@ -52,6 +55,7 @@ impl FnBuilder {
             labels: Vec::new(),
             // 作るのは根のスコープだけで、位置は変換が式に入るときに置く
             at: At::unplaced(ScopeId::ROOT),
+            calls: 0,
         };
         let entry = builder.new_block();
         builder.reopen(entry);
@@ -106,7 +110,19 @@ impl FnBuilder {
         var
     }
 
+    /// これまでにこの関数に足した、呼び出しかexternの`let`の数。
+    pub(crate) fn calls(&self) -> usize {
+        self.calls
+    }
+
     pub(crate) fn emit(&mut self, kind: StmtKind) {
+        if let StmtKind::Let {
+            rhs: Rhs::Call { .. } | Rhs::Extern { .. },
+            ..
+        } = kind
+        {
+            self.calls += 1;
+        }
         let block = self.current.expect("statements go into an open block");
         self.blocks[block.0 as usize]
             .stmts

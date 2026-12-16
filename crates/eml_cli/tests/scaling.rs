@@ -1184,6 +1184,56 @@ fn a_long_list_literal_runs() {
     stats(&text, "45000\n");
 }
 
+/// 要素が呼び出しのリストのリテラルでは、巻き戻しの地点ごとの持ち物の合計が要素の数に比例する。前の要素をすべて
+/// 持ったまま後の要素を呼ぶと、合計は要素の数の2乗になる (docs/spec/core-ir.mdの「変換の規則」)。
+#[test]
+fn a_list_literal_of_calls_owns_linear_values_at_unwind_points() {
+    const N: usize = 1000;
+    let elements: Vec<String> = (0..N).map(|i| format!("Some (f {i})")).collect();
+    let text = format!(
+        "import List\n\nf : Int -> <Panic> Int\nf x = if x < 0 then f (x + 1) else if x == {N} then panic \"boom\" else x\n\nbuild : Unit -> <Panic> List (Option Int)\nbuild () = [{}]\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (List.length (build ())))",
+        elements.join(", ")
+    );
+    let program = lir(&text);
+    let owned: usize = program
+        .unwinds()
+        .iter()
+        .flat_map(|unwinds| &unwinds.points)
+        .map(|point| point.owned.len())
+        .sum();
+    assert!(owned <= 2 * N + 64, "{owned}");
+}
+
+/// yieldしうる要素を`n`個並べたリストのリテラルを、2回handleするプログラム。
+fn yielding_elements(n: usize) -> String {
+    let elements: Vec<String> = (0..n).map(|i| format!("tick {i}")).collect();
+    format!(
+        "import List\n\neffect Tick where\n  tick : Int -> Int\n\ng : Unit -> <Tick, Panic> List Int\ng () =\n  [{}]\n\nrunner : List (Unit -> <Tick, Panic> List Int) -> <Panic> Int\nrunner acts = match acts with\n  | [] -> 0\n  | act :: rest ->\n    let xs = handle act () with\n      | ctl tick x k -> k (x + 1)\n    List.length xs + runner rest\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (runner [g, g]))",
+        elements.join(", ")
+    )
+}
+
+/// yieldの地点ごとに遅い道が捕まえる値の合計が、要素の数に比例する (docs/spec/core-ir.mdの「継続の関数」)。
+#[test]
+fn a_list_literal_of_yielding_elements_captures_linear_values() {
+    const N: usize = 200;
+    let program = lir(&yielding_elements(N));
+    let captured: usize = program
+        .functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.stmts)
+        .filter_map(|stmt| match &stmt.kind {
+            eml_lir::StmtKind::Let {
+                rhs: eml_lir::Rhs::MakeClosure(target, args),
+                ..
+            } if program.functions[target.0 as usize].name.starts_with("g$k") => Some(args.len()),
+            _ => None,
+        })
+        .sum();
+    assert!(captured > 0 && captured <= 4 * N, "{captured}");
+}
+
 #[test]
 fn interpolation_copies_bytes_in_proportion_to_its_length() {
     let copied = |n: usize| {

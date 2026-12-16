@@ -17,8 +17,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::{Call, CoreFn, Rhs, StmtKind, TermKind};
 use eml_lir::origins::{At, SourceId};
 use eml_lir::{
-    Atom, Ctor, ENTRY_PREFIX, EffectInfo, FnIdx, Layout, LayoutCtor, LayoutId, Loc, Mark, OpRet,
-    OperationInfo, Prim, Repr, Source, StructShape, Structs, TUPLE, VarInfo,
+    Atom, Case, CasePattern, Ctor, ENTRY_PREFIX, EffectInfo, FnIdx, Layout, LayoutCtor, LayoutId,
+    Loc, Mark, OpRet, OperationInfo, Prim, Repr, Source, StructShape, Structs, TUPLE, VarInfo,
 };
 
 use crate::builder::FnBuilder;
@@ -94,7 +94,7 @@ pub(super) struct ProgramBuilder {
     layout_ids: FxHashMap<LayoutKey, LayoutId>,
     /// コンストラクタのスキームの型。data の型の配置のフィールドの Repr を決める。
     constructor_types: FxHashMap<ConstructorId, TypeId>,
-    /// 型ごとの包む関数 (`$op$`、`$con$`、`$cont$`、`$cont$state`) を名前で引く表。名前は型引数を含むので、同じ名前なら
+    /// 型ごとの包む関数 (`$op$`、`$con$`、`$cont$`、`$cont$state`、`$list$reverse`) を名前で引く表。名前は型引数を含むので、同じ名前なら
     /// 同じコードである。
     wrappers: FxHashMap<String, FnIdx>,
     struct_types: StructTypes,
@@ -574,6 +574,78 @@ impl ProgramBuilder {
             },
             result,
         );
+        self.wrappers.insert(name, function);
+        function
+    }
+
+    /// リストのリテラルが逆の順に蓄えたセルを裏返す関数`$list$reverse@[T]`を作る。`list`はリテラルの型`List T`、
+    /// `elem`はその引数`T`で、`name`は`T`を型引数に書いた名前である。`(acc, xs)`を受け、`xs`のセルを1つずつ`acc`の
+    /// 前に移す。自分への呼び出しは縮約が末尾呼び出しにし、`xs`が一意ならPerceusのreuseがセルをその場でつなぎ直す
+    /// (docs/spec/core-ir.mdの「変換の規則」)。
+    pub(super) fn list_reverse(
+        &mut self,
+        hir: &HirProgram,
+        types: &TypeStore,
+        name: String,
+        list: TypeId,
+        elem: TypeId,
+    ) -> FnIdx {
+        if let Some(&function) = self.wrappers.get(&name) {
+            return function;
+        }
+        let function = self.reserve(2);
+        let cons = self.ctor(hir, types, hir.lang.cons);
+        let nil = hir[hir.lang.nil].tag;
+        let mut builder = FnBuilder::new();
+        let list_info = self.var_info("xs", hir, types, list);
+        let acc = builder.param(self.var_info("acc", hir, types, list));
+        let xs = builder.param(list_info.clone());
+        // フィールドの変数はセルの配置のReprを持ち、印は要素とリストの型から決める
+        let fields = &self.layouts[cons.layout.0 as usize].constructors[cons.tag as usize].fields;
+        let marks = [mark(types, elem, hir), list_info.mark];
+        let [head, rest] = [0, 1].map(|at| builder.var(VarInfo::new("f", fields[at], marks[at])));
+        let (on_nil, on_cons) = (builder.new_block(), builder.new_block());
+        builder.terminate(TermKind::Switch {
+            scrutinee: Atom::Var(xs),
+            layout: Some(cons.layout),
+            cases: vec![
+                Case {
+                    pattern: CasePattern::Tag(nil),
+                    fields: Vec::new(),
+                    target: on_nil,
+                },
+                Case {
+                    pattern: CasePattern::Tag(cons.tag),
+                    fields: vec![head, rest],
+                    target: on_cons,
+                },
+            ],
+            default: None,
+        });
+        builder.reopen(on_nil);
+        builder.terminate(TermKind::Return(Atom::Var(acc)));
+        builder.reopen(on_cons);
+        let moved = builder.bind(
+            self.var_info("d", hir, types, list),
+            Rhs::Con {
+                ctor: cons,
+                args: vec![Atom::Var(head), Atom::Var(acc)],
+            },
+        );
+        let result = self.var_info("t", hir, types, list);
+        let (ret, ret_mark) = (result.repr, result.mark);
+        let reversed = builder.bind(
+            result,
+            Rhs::call(Call::Direct(
+                function,
+                vec![Atom::Var(moved), Atom::Var(rest)],
+            )),
+        );
+        builder.terminate(TermKind::Return(Atom::Var(reversed)));
+        // `List`はPreludeの型なので、ソースは標準ライブラリのものである
+        let root = self.generated(&name, true);
+        let core = builder.finish(name.clone(), false, false, ret, ret_mark, root);
+        self.finish(function, core);
         self.wrappers.insert(name, function);
         function
     }
