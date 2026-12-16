@@ -98,6 +98,7 @@ eml の目的、言語の性格、確定した設計判断の一覧、文書全�
 | 対応するOS | Windows 10 1809以降、Linux 6.12以降、macOS 26以降。後の段はこれらの版の機能に頼ってよい。ネイティブのGUIはWindows 11を要る | [テスト戦略](implementation/testing.md)の「OSごとのテスト」 |
 | AOTと配布 | `eml build`は、`cranelift-object`で書いたobjectを、配布物に同梱した実行系の静的ライブラリの変種 (`base`、`tls`、`gui`、`tls+gui`) の1つとシステムのリンカでつなぐ。組むのはコンパイラ自身の対象のアプリだけである。ABIが合うことはリンクの時に記号で確かめる。配布物はリリースのアーカイブと`nix build`のパッケージで、どちらも実行系のライブラリと通知のファイルを持つ | [ビルド](spec/build.md)、[ネイティブの実行系](spec/native.md)の「ABIの識別子」、[配布とGUIの前提](implementation/distribution.md) |
 | プロファイラ | 時間のプロファイラは生成コードを変えない。samplerのスレッドがworkerにSIGPROFを送り、ハンドラは自分のスレッドのフレームポインタの鎖をたどる。samplerはプロファイル用のビルド (`.cargo/prof.toml`が立てる`cfg(eml_prof)`) にだけあり、既定のビルドはsamplerを持たず、そのための費用も払わない。記録を読む道具はどのビルドにもある | [プロファイラ](spec/profile.md)、[コンパイラの構成](implementation/architecture.md)の「リポジトリ」 |
+| セルフホスト | コンパイラと実行系をemlで書き、そのコンパイラで自分自身を組む。コード生成はCraneliftを使い続け、Rustは薄いshimだけになる。道の間に守る規則と基準は条件ごとに書く | [セルフホストの設計](future/selfhost.md)、[ロードマップ](future/roadmap.md)の「段の列」 |
 
 ## 用語
 

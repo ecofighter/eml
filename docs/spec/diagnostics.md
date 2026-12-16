@@ -24,7 +24,7 @@ struct Fix {
 }
 ```
 
-- CLI では `ariadne` で表示する。同じ構造体は、LSP の診断と code action に変換できる形である ([ロードマップ](../future/roadmap.md) の「処理系」)。
+- CLIでは`ariadne`で表示する。同じ構造体は、LSPの診断とcode actionに変換できる形である ([ロードマップ](../future/roadmap.md)の「段の列」の、LSPを作る段)。
 - `Diagnostic`、`FileId`、`SourceFiles` は `eml_diagnostics` に置く。`eml_diagnostics` は `rowan` に依存しない ([コンパイラの構成](../implementation/architecture.md))。
 - 番号の定数は、段階ごとの `codes` モジュールに定義する (例: `eml_syntax::codes`)。E0004 (未対応) は、どの段階が出しても同じ意味なので、番号とラベルを `eml_diagnostics` に置く (`NOT_YET_SUPPORTED`、`Diagnostic::not_yet_supported`)。
 - 補足の情報は、独立した診断ではなく `notes` と `help` に入れる。そのため `Severity` は `Error` と `Warning` の2つだけにする。

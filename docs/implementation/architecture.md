@@ -23,7 +23,7 @@ eml の処理系をどの crate に分け、各段階がどんな規律に従う
 
 - salsa を今入れること。段階をクエリの形にしてあるので、後で載せ替えられる。LSP を作るまでは手間が大きい
 - モジュールごとにCore IRを作ってリンクすること。プログラム全体を1回で機械語にするJITでは得るものがない
-- HIR の位置を今 source map に移すこと。利点が出るのはクエリ化した後である ([ロードマップ](../future/roadmap.md))
+- HIRの位置を今source mapに移すこと。利点が出るのはクエリ化した後である ([ロードマップ](../future/roadmap.md)の「段の列」の、HIRをemlに移す段)
 - プログラム全体の item を1つのアリーナに置くこと。モジュールの変換が共有のアリーナを書き換えるので、段階が純粋な関数でなくなる
 - どの item も Core IR の関数にして、書き換えのパスで命令に戻し、使わない関数を取り除くパスで消すこと。変換が満ちた呼び出しをすでに命令にしているので、飽和の場合分けを `saturate` にまとめれば足りる
 - `Bool`のタグを実行系まで運ぶこと。タグはPreludeの宣言の順で決まるので、定数`FALSE`と`TRUE`をテストで照らし合わせれば足りる
@@ -289,7 +289,7 @@ HIR への変換では、名前解決に加えて、名前の重複と未定義�
 - 呼び出しの評価の順は `eval.rs` の `call_steps` が決める ([関数適用](../spec/expressions.md))。持ち越しのパス (`eml_types`) はこの手順を逆に、Core IR の変換 (`eml_core_ir`) は順にたどる。順の組み立てを1か所に置くのは、2か所で組むとずれたときに持ち越し規則が実行と食い違うためである。直接呼ぶ範囲 (`known_arity`) も、両方の段階がここから引く
 - `Body` の走査関数 (`walk_child_exprs`、`pat_bindings`、`captures`) は、式やパターンの種類を足す段階が直す。誤った handler の節は診断を出して節に入れず、扱うエフェクトが決まらなければ `effect` を `None` にして、型検査に診断を連鎖させない。誤りのあるセクションも、被演算子の名前の誤りを報告してから全体を `Missing` にする
 - タプルは専用の形 (`ExprKind::Tuple`、`PatKind::Tuple`、`TypeRefKind::Tuple`) で持ち、要素は2つ以上である。型検査がラベルのない要素の列 (下の「`eml_types` の内部」のタプルの箇条) に写す。`Unit` は要素のないタプルである。タプルの射影 `t.0` は、名前付きのレコードの射影と同じく `ExprKind::Field` で持ち、型検査が型から引く ([型と Kind](../spec/types.md) の「フィールドの解決」)
-- HIR の関数は、シグネチャの関数名の位置 (`Function::signature_name_range`) と、等式の関数名の位置 (`Function::equation_ranges`) を持つ。どちらもソースに書かれた名前の位置で、HIR が見た目の情報 (行頭と字下げ) を持たない規律 (上の「各段階の規律」) に反しない。等式の数は、E1020 の後の網羅性の診断の連鎖を抑えるのにも使う。位置を別の表に分ける形は [ロードマップ](../future/roadmap.md) の「処理系」の source map の項目にある
+- HIRの関数は、シグネチャの関数名の位置 (`Function::signature_name_range`) と、等式の関数名の位置 (`Function::equation_ranges`) を持つ。どちらもソースに書かれた名前の位置で、HIRが見た目の情報 (行頭と字下げ) を持たない規律 (上の「各段階の規律」) に反しない。等式の数は、E1020の後の網羅性の診断の連鎖を抑えるのにも使う。位置を別の表に分ける形は、[ロードマップ](../future/roadmap.md)の「段の列」の、HIRをemlに移す段にある
 
 ## `eml_types` の内部
 
@@ -627,7 +627,7 @@ HIR への変換では、名前解決に加えて、名前の重複と未定義�
 - `FileId` と `SourceFiles` (`FileId` → パスとテキスト) は `eml_diagnostics` に置く。`SourceFiles` には読み込みの段が読んだすべてのファイルが入る。`FileId` はモジュールの番号と同じ順である
 - `TextRange` は `text-size` crate を直接使う (`rowan` が再公開しているものと同じ型)。`eml_diagnostics` は `rowan` に依存しない
 - `SourceFiles::add` は、テキストの先頭の BOM を取り除いてから保存する ([字句](../spec/lexical.md))。lexer、レイアウト段、表示は BOM を扱わない
-- インクリメンタル化 ([ロードマップ](../future/roadmap.md) の「処理系」) では、`SourceFiles` を salsa の入力に置き換え、必要なら別の crate に切り出す
+- インクリメンタル化 ([ロードマップ](../future/roadmap.md)の「段の列」の、クエリのエンジンの段) では、`SourceFiles`をsalsaの入力に置き換え、必要なら別のcrateに切り出す
 
 ## CLI と lib API
 

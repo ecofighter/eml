@@ -126,6 +126,7 @@ The crate-to-spec reading map is in `docs/README.md` (「読む順」). Topics t
 | The scheduler in `eml_sched` (the run sequence, the worker loop, sleep and wake, the verdict, `par` fork and join, I/O hosting, the clock, signals and the monitor, the pool, the locks' ranks, the hooks, what the kernel's proof covers, the trust list) | docs/spec/scheduler.md (the proof in docs/spec/scheduler.md の「証明すること」); its files in docs/implementation/architecture.md の「`eml_sched`の内部」, its tests in docs/implementation/testing.md の「`eml_sched`のテスト」 |
 | The time profiler (`eml run --prof`, `eml prof`, the profiling build) | docs/spec/profile.md, docs/implementation/profiling.md, docs/implementation/testing.md の「`eml_prof`の検証」 |
 | `eml build` (the command, its errors, the link, the linker, the runtime dir and manifest, the notice) and the app's start | docs/spec/build.md, docs/spec/native.md の「実行系のライブラリ」, docs/spec/native.md の「アプリの始まり」, docs/implementation/distribution.md の「配布物の配置」 |
+| Self-hosting (the route, the bootstrap, the language freeze, the port rules, the tiers) | docs/future/selfhost.md; the stage list in docs/future/roadmap.mdの「段の列」 |
 | The implemented language and its limits | docs/implementation/status.md; what comes next and why is in docs/future/roadmap.md |
 
 ## Testing

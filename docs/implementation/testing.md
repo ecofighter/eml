@@ -119,7 +119,7 @@
 - `src/` のテストでないファイルが、どれも調べる一覧に載っていることを確かめる
 - 探し方の規則 (コメントと文字列を除くこと、`#[cfg(test)]` の module の見分け方) は、同じファイルの小さいテストで確かめる
 
-並行の手順 (共有の側の2つの境目の並行の議論と、公開の順序) は証明しない (信頼の一覧の T0)。並行の証明の計画は [マルチコア対応の設計](../future/multicore.md) の「テスト」にある。vstd の atomic は SeqCst だけを扱うので、Relaxed と AcqRel の順序の正しさは、Verus では確かめられない。順序は、文書の議論 ([オブジェクトモデル](../spec/object-model.md) の「上限」と「共有の側」) と Miri に任せる。
+並行の手順 (共有の側の2つの境目の並行の議論と、公開の順序) は証明しない (信頼の一覧のT0)。並行の手順を証明する計画はない。実行系の核をemlに移した後に証明に代わる確かめは、[マルチコア対応の設計](../future/multicore.md)の「テスト」と[セルフホストの設計](../future/selfhost.md)の「実行系の移植」にある。vstdのatomicはSeqCstだけを扱うので、RelaxedとAcqRelの順序の正しさは、Verusでは確かめられない。順序は、文書の議論 ([オブジェクトモデル](../spec/object-model.md)の「上限」と「共有の側」) とMiriに任せる。
 
 `cargo verus verify -p eml_heap` は 0 errors のほかに警告も trigger の注記も出さない。読み手の信頼の関数 (`host.rs` の `fill`、`consume`、`read_text`) と、それを呼ぶ `heap/ctx/io.rs` の関数は、`verus!` の外の trait `Source` を型の境界に使う。そのため `host.rs` が `Source` を `#[verifier::external_trait_specification]` の `ExSource` で Verus に知らせる (信頼の一覧の T11)。量化子の trigger は、Verus が自信を持って選べないものには `#[trigger]` か `#![trigger ...]` で書く。Verus が自動で選んだ trigger は、周りの文脈が変わると Z3 の探索を変えうるので、選び方を書いて固める。
 

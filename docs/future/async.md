@@ -324,6 +324,7 @@ TLS のクライアント `Std.Tls` の面、失敗、包みの形は [標準ラ
 - 暗号の provider は aws-lc-rs である。rustls の既定で推奨の provider だからである。ring の最後のリリースは 2025-03 で、純 Rust の provider は TLS 1.3 だけか、対応する CPU が限られる。組むのに要るのは C のツールチェーンだけである ([コンパイラの構成](../implementation/architecture.md) の「crate の依存関係」)
 - テストの相手は、テストの driver の仮想のホストが Rust で TLS を終端する。handshake はクライアントの乱数が毎回変わるので録音で再生できず、相手は生きた server でなければならない。公開の server の API もテスト専用の std のモジュールも置かないので、決定的にできる場所はテストの driver だけである
 - 期限を持つ読み (`_within`) は置かない。理由と見直す条件は [ロードマップ](roadmap.md) の「非同期」にある
+- TLSのプロトコルをemlで書き、暗号の基本操作をlibcryptoから取る形は、[FFIと拡張の設計](ffi.md)の「TLSとGUIをemlで書く形」にある。それまでは、ここに書いたrustlsの形のままである
 
 `Std.Http` は `Net` と `Tls` の上に eml で書く HTTP/1.1 のクライアントで、extern を足さない。面と規則は [標準ライブラリ](../spec/stdlib.md) の「`Std.Http`」にある。
 
