@@ -39,6 +39,7 @@ cargo insta review                   # accept snapshots
 cargo clippy --all-targets -- -D warnings && cargo fmt
 bash nix/crate-graph.sh [--check]    # the crate graph: --check compares the edges, the `[features]` sections and the re-exports with the script's tables (CI's step `crate graph`); without an argument it prints the tables to paste in after a change
 cargo run -p eml_cli -- check <file.em>    # or: run [--debug-heap] [--stats] [--load-only] [--workers N] [--gui native|stub] [--link KEY=VALUE]... [--prof FILE] [--prof-hz N] <file.em> [args...] (`eml <file.em>` is the same), repl [--debug-heap] [--link KEY=VALUE]... [file.em], prof report|folded|export FILE; the flags are in docs/implementation/architecture.md の「CLI と lib API」
+bash bench/compile.sh [--only REGEX]   # the compile-time watch rows: load and check Ir per doubling; exits 1 when a load ratio exceeds 2.3 or plist's RSS 200 MB (Linux; docs/implementation/benchmarks.md の「コンパイルの規模の測り方」)
 bash nix/runtime.sh [--prof]         # build the four runtime libraries into target/lib/eml/runtime (with --prof, the profiling twins into runtime-prof); `eml build` needs them (docs/implementation/distribution.md の「配布物の配置」)
 cargo run -p eml_cli -- build [--profile console|gui] [-o PATH] [--link KEY=VALUE]... [--linker PROGRAM] [--link-arg ARG]... <file.em>   # a native executable and its notice (docs/spec/build.md); target/prof/release/eml needs EML_RUNTIME_DIR="$PWD/target/lib/eml/runtime" (a relative value is read against the cwd)
 cargo verus verify -p eml_heap       # Verus proofs of eml_heap
@@ -142,7 +143,7 @@ The rules are in docs/implementation/testing.md; where a new test goes is docs/i
 - Every test in the ordinary run is independent of machine speed and finishes within 1 s when run alone (`cargo nextest run -j 1`); the tests that run a directory of files (listed in `.config/nextest.toml`) get 1 s per file and 5 s in all; a test that cannot meet this gets `#[ignore = "<reason>"]` (docs/implementation/testing.md の「性能のテスト」).
 - Each crate's integration tests build into one binary, `integration` (`autotests = false`; `tests/main.rs` declares every file as a module). A file not declared there does not run.
 - `eml_test_support` (dev-only; stage features `hir` < `types` < `core` < `run`) wraps `eml_cli::Session` for integration tests. Use it only from `tests/`, never from `#[cfg(test)]` in `src/`: the crate under test would be linked twice.
-- When a stage that touched `eml_heap`, `eml_lir`, `eml_core_ir`, `std/` or `bench/` closes, remeasure with `bench/run.sh`, `bench/heap.sh` and `bench/scripts.sh` and replace the tables in docs/implementation/benchmarks.md の「今の数値」, as docs/future/roadmap.md の「進め方」 says.
+- When a stage that touched `eml_heap`, `eml_lir`, `eml_core_ir`, `std/` or `bench/` closes, remeasure with `bench/run.sh`, `bench/heap.sh` and `bench/scripts.sh` and replace the tables in docs/implementation/benchmarks.md の「今の数値」, as docs/future/roadmap.md の「進め方」 says. A stage that touched `eml_syntax`, `eml_hir`, `eml_types`, `eml_core_ir`, `eml_lir`, `eml_native`, `eml_jit`, `std/` or `bench/compile/` also runs `bench/compile.sh`, which must exit 0, and puts its table there; `bench/compile/` is not one of the `bench/` changes that trigger the other three.
 - A change to `eml_heap` has a gate of its own: see `crates/eml_heap/CLAUDE.md`.
 
 ## Syntax

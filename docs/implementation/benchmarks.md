@@ -7,7 +7,7 @@
 - 実行の仕事の回数 (`RunStats`): 決定的なので、テストのスナップショットで固定する。回数が変わると、スナップショットの差分として出る
 - 実行した命令の数: Linuxで、valgrindの命令の数 (`Ir`。キャッシュと分岐のシミュレーションを止めたcachegrind) を`bench/run.sh`と`bench/heap.sh`で測る。スクリプトと数値計算は、Pythonと実時間で比べ、スクリプトは大きい入力でRustの実装とも比べる (`bench/scripts.sh`)
 
-下の「今の数値」の表は、段を閉じるときに、同じ機種で測り直して入れ替える ([ロードマップ](../future/roadmap.md)の「進め方」)。測り直すのは、前の表のコミットから`crates/eml_heap`、`crates/eml_lir`、`crates/eml_core_ir`、`std/`、`bench/`のどれかが変わった段である。`bench/aot.sh`の表と組んだアプリの大きさの表は、`crates/eml_runtime`、`crates/eml_sched`、`crates/eml_io`、`crates/eml_native`、`crates/eml_aot`、`crates/eml_heap`、ルートの`Cargo.toml`の`[profile.rtlib]`、`.cargo/rtlib.toml`、`nix/runtime.sh`のどれかが変わった段で測り直す。どの表も、その表に書いたコミットで測ったものである。測るのはコードの最後のコミットの作業ツリーで、未コミットの変更がある木の値は載せない。段の途中では入れ替えない。段ごとの前後は、この文書のgitの履歴 (`git log -p docs/implementation/benchmarks.md`) と、閉じるコミットのメッセージで読む。
+下の「今の数値」の表は、段を閉じるときに、同じ機種で測り直して入れ替える ([ロードマップ](../future/roadmap.md)の「進め方」)。測り直すのは、前の表のコミットから`crates/eml_heap`、`crates/eml_lir`、`crates/eml_core_ir`、`std/`、`bench/` (`bench/compile/`を除く) のどれかが変わった段である。`bench/compile.sh`の表は、`crates/eml_syntax`、`crates/eml_hir`、`crates/eml_types`、`crates/eml_core_ir`、`crates/eml_lir`、`crates/eml_native`、`crates/eml_jit`、`std/`、`bench/compile/`のどれかが変わった段で測り直し、終了コードが0であることを求める。`bench/aot.sh`の表と組んだアプリの大きさの表は、`crates/eml_runtime`、`crates/eml_sched`、`crates/eml_io`、`crates/eml_native`、`crates/eml_aot`、`crates/eml_heap`、ルートの`Cargo.toml`の`[profile.rtlib]`、`.cargo/rtlib.toml`、`nix/runtime.sh`のどれかが変わった段で測り直す。どの表も、その表に書いたコミットで測ったものである。測るのはコードの最後のコミットの作業ツリーで、未コミットの変更がある木の値は載せない。段の途中では入れ替えない。段ごとの前後は、この文書のgitの履歴 (`git log -p docs/implementation/benchmarks.md`) と、閉じるコミットのメッセージで読む。
 
 今も判断の根拠になっている計測は、下の「所見」に題名の見出しで残し、コードと文書はその見出しを引く。各所見は、主張、支える数値と測った機種とコミット、根拠にしている所 (この所見を引く規則、コメント、項目)、受け入れた後退ならその理由を書く。残すのは、コードか `docs/` の規則が今も引くもの、[ロードマップ](../future/roadmap.md) の項目の根拠であるもの、受け入れた後退とその理由である。所見の数値は表と独立で、表の入れ替えでは更新しない。段が変えた規則を根拠にしている所見は、その段を閉じるときに測り直して更新するか、根拠でなくなったなら消す。
 
@@ -111,7 +111,7 @@
 
 ## 測り方
 
-命令の数は`bench/run.sh`と`bench/heap.sh`で、組んだアプリとJITの命令の数の比は`bench/aot.sh`で、`--prof`を付けたロードとプロファイラ入りのビルドの命令の数の比は`bench/prof-load.sh`で、PythonとRustの実装との実時間の比は`bench/scripts.sh`で測る。どれもLinuxの、valgrindとGNUのtimeを入れたflakeのdevShellの中でだけ動き、そうでなければ理由を出して1で終わる。プロファイラの採取の数と信頼の割合と、`--prof`の実時間の費用は`bench/prof.sh`で測る。これだけはvalgrindを使わず、実時間をbashの`EPOCHREALTIME`で測るので、LinuxとmacOSのflakeのdevShellで動く。命令の数、実時間、常駐メモリの測り方と環境の行は、どのスクリプトも読み込む`bench/measure.sh`に1つだけ書く。記録する機種は、開発に使うx86_64のLinuxの機械 (Intel Core i7-13700K、WSL2) で、表の環境の行にその機種を書く。
+命令の数は`bench/run.sh`と`bench/heap.sh`で、組んだアプリとJITの命令の数の比は`bench/aot.sh`で、`--prof`を付けたロードとプロファイラ入りのビルドの命令の数の比は`bench/prof-load.sh`で、PythonとRustの実装との実時間の比は`bench/scripts.sh`で測る。コンパイルの時間が大きさとともにどう伸びるかは`bench/compile.sh`で測る。どれもLinuxの、valgrindとGNUのtimeを入れたflakeのdevShellの中でだけ動き、そうでなければ理由を出して1で終わる。プロファイラの採取の数と信頼の割合と、`--prof`の実時間の費用は`bench/prof.sh`で測る。これだけはvalgrindを使わず、実時間をbashの`EPOCHREALTIME`で測るので、LinuxとmacOSのflakeのdevShellで動く。命令の数、実時間、常駐メモリの測り方と環境の行は、どのスクリプトも読み込む`bench/measure.sh`に1つだけ書く。記録する機種は、開発に使うx86_64のLinuxの機械 (Intel Core i7-13700K、WSL2) で、表の環境の行にその機種を書く。
 
 ### 命令の数の測り方
 
@@ -261,6 +261,39 @@ bench/scripts.sh
 
 比べる相手は、同じ1回の走査を書いた Rust のループである。2回の走査にした慣用の Rust は、書き方で結果が変わり、eml の側にベクトル化が要るので基準にしない。SIMD の crate や GNU と BSD の道具は、SIMD があるかを測ることになるので基準にしない。C の実装は、道具が1つ増え、std の順序つきの写像がないので作らない。
 
+### コンパイルの規模の測り方
+
+```sh
+bench/compile.sh [--only REGEX]
+```
+
+`bench/compile.sh`は、見張りの行ごとに、大きさが前の行の2倍になる生成したプログラムについて、`eml run --load-only`と`eml check`の命令の数を数える。倍にするたびにロードの命令の数が2.3倍を超えたとき、または`plist`のプログラムの最大のRSSが195312 KiB (200 MB) を超えたときに失敗する。検査の命令の数は報告し、比が2.3を超えても警告を出すだけである。`--load-only`は検査を走らせるので、ロードの門が検査をすでに含むためである。守りの行はどれも、見張る修正の前から門を通る。したがって、門を破れば、それを起こした変更の退行である。行を外すか、大きさを変えるか、参考の行にするのは、利用者が認めた計画の修正だけである。
+
+どちらの命令の数もvalgrindの下で1回ずつ数える。そのほか、`--load-only`の実時間 (3回の中央値。参考) と最大のRSS (3回の最大) を測る。`--only REGEX`のときは、`empty`と、名前がREGEXに合う行だけを流し、その行だけを門にかける。行は`rows`の配列の順に出る。表の列は`| 行 | 大きさ | ロード (Ir) | 比 | 空を引いた比 | 検査 (Ir) | 検査の比 | 最大のRSS (KiB) | 実時間 (s) |`である。比は、同じ行の前の大きさとの比である。空を引いた比は、`empty`のロードの命令の数を両辺から引いた比で、`empty`の2.27e7命令が小さい大きさの比を薄めるのを除くための、診断の列である。
+
+`bench/compile.sh`は、`bench/compile/gen.sh ROW N`が作るプログラムを`target/bench-compile/<行>-<N>.em`に書く。生成したプログラムはリポジトリに入れない。`gen.sh`は、importを`Std.`で修飾して書く。`bench/list.em`が`List`を隠すので、生成したプログラムを`bench/`に置いても名前が隠れないようにするためである (上の「基準のプログラム」)。
+
+| 行 | 形 | 大きさ |
+|---|---|---|
+| `p` | コンパイラに似たコードの単位をN個並べる。1単位は34行で、3つのコンストラクタの`data`、レコード、再帰する`match`の評価器、`++`で印刷する関数、多相の`Box`を通すレコードの更新、リストのリテラル、前の単位の呼び出しを持つ | 160、320、640 |
+| `plist` | `[Some (f 0), …]`というN個の要素のリストのリテラルである。`f : Int -> <Panic> Int`は再帰する | 500、1000、2000 |
+| `plist_int` | `[f 0, …]`というN個の要素のリストのリテラルである。`f x = x + 1`である | 500、1000、2000 |
+| `scc` | N個の関数が純粋な輪になる | 400、800 |
+| `scc_fx` | N個の関数が、エフェクトを持つ輪になる | 400、800、1600 |
+| `match_con` | N個のコンストラクタと、N個の腕を持つ`match`である | 256、512、1024、2048 |
+| `match_int` | N個の`Int`のリテラルの腕と`_`の腕を持つ`match`である | 512、1024、2048、4096 |
+| `curry` | `run () = ident ident … ident 5`というN個の`ident`の連なりである | 200、400、800、1600 |
+| `generic` | N個の違う型での`Cont`の操作と`List.reverse`である | 50、100、200、400 |
+| `type_params` | N個の型引数を持つ1つの`data`を、N個の違う型で使う | 50、100 |
+| `string` | N KiBの文字列のリテラルである | 1024、2048、4096 |
+
+門は2つある。G1は、どの行も、大きさを倍にするたびに`ロードのIr(2N) / ロードのIr(N)`が2.3以下であることである。G2は、`plist`のどの大きさも、最大のRSSが195312 KiB以下であることである。195312 KiBは、200 MBを10^6バイトの単位で読んだ、厳しいほうの値である。
+
+検査のIrは門にしない。`--load-only`は検査を含むので、検査の伸びはG1が見るロードの数にすでに入っている。検査の比が2.3を超えたときは、標準エラーに警告を出し、終了コードは変えない。警告が出た行は、段を閉じるときに[実装の現在地](status.md)に項目を持つ。
+
+数えられなかった大きさ (失敗か、1回の上限の1800秒を超えたもの) があっても、途中で止めない。その大きさは表で`失敗`と書き、失敗の一覧に入れて、次の大きさとは比べない。門を破った行と数えられなかった行が1つでもあれば、終了コードは1である。
+
+守りの行 (`p`、`scc`、`generic`、`type_params`、`string`) は、どれも門を通る。この行が門を破れば、破った変更の退行なので、その変更の中で直す。行を外すか、大きさを変えるか、参考の行にするのは、利用者が認めた計画の修正だけである。スクリプトをその場で緩めない。LinuxのflakeのdevShellの中だけで動き、CIでは流さない。
 
 ## 今の数値
 
