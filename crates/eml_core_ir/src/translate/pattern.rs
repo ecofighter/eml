@@ -977,8 +977,9 @@ impl FnLowering<'_> {
         }
     }
 
-    /// 開ける値の`step`なら道に積んで`f`を走らせ、降ろす。`unr`でない値は1つの列にしか現れないので、1本の道で
-    /// 2度分けない。
+    /// 開ける値の`step`なら道に積んで`f`を走らせ、降ろす。葉の`drop`は、枝が一部を受け取る値の欄を道からたどり、
+    /// 受け取らない欄を手放す (docs/spec/core-ir.mdの「決定木の葉の`drop`」)。`unr`でない値は1つの列にしか現れない
+    /// ので、1本の道で2度分けない。
     fn along(&mut self, step: Option<(VarId, Ctor, Vec<VarId>)>, f: impl FnOnce(&mut Self)) {
         let Some(step) = step else {
             f(self);
@@ -1272,14 +1273,15 @@ impl FnLowering<'_> {
         received
     }
 
-    /// 決定木の葉で、枝が使わない値を drop する (docs/spec/core-ir.md の「決定木の葉の `drop`」)。
-    /// 根は、検査した値の出現から、決定が開いた頭の分かる値をたどって着く変数である。
-    /// 根 `v` を drop するのは、印が `unr` でなく Repr が RC の対象 (`unr` でない RC の葉を持つ構造体を含む) で、
-    /// 枝が `v` から取り出した `unr` でない変数を束縛せず、`v` か `v` を中に持つ値も受け取らないときである。drop
-    /// しないと、Perceus が `unr` でない値を `decref` する。枝が値全体を受け取るときは呼ばない。
-    /// この道で分けた構造体は、枝が値ごと受け取らなければ、フィールドごとに同じ規則を当てる。構造体は開いた後に葉の
-    /// 変数の並びになり、`release` で解く物体がないので、パターンが調べ尽くしたフィールド (`[]` の葉など) も明示の
-    /// `drop` で手放す (docs/spec/lir.md の「構造体の形」)。
+    /// 決定木の葉で、枝が受け取らない`unr`でない値をdropする (docs/spec/core-ir.mdの「決定木の葉の`drop`」)。
+    /// 根は、検査した値の出現から、決定が開いた頭の分かる値をたどって着く変数である。根から下へ、印が`unr`でなく
+    /// ReprがRCの対象 (`unr`でないRCの葉を持つ構造体を含む) の値`v`ごとに決める。枝が`v`か`v`を中に持つ値を受け取る
+    /// なら何もしない。枝が`v`から取り出した`unr`でない変数を束縛しないなら、`v`をdropする。そうでなければ枝は`v`の
+    /// 一部を受け取るので、この道で`v`を分けた欄に同じ規則を当てる。`None`や`[]`と照合した欄は、ここでdropする。
+    /// 残すと、最適化が`v`の`con`を開いた後に欄が持ち主のない変数になり、Perceusはそれを`decref`できない
+    /// (docs/spec/core-ir.mdの「既知のコンストラクタ」)。枝が値全体を受け取るときは呼ばない。
+    /// この道で分けた構造体は、枝が何も受け取らなくても欄ごとにたどる。構造体は開いた後に葉の変数の並びになり、
+    /// `release`で解く物体がないためである (docs/spec/lir.mdの「構造体の形」)。
     fn drop_matched_away(&mut self, root: &Occ, bound: &[(LocalId, Occ)], attempt: Attempt) {
         let mut whole = FxHashSet::default();
         let mut kept = FxHashSet::default();
@@ -1319,11 +1321,12 @@ impl FnLowering<'_> {
                     Some(known) if self.opens(var, attempt) => {
                         work.extend(known.args.iter().rev().map(|&arg| Occ::Atom(arg)));
                     }
-                    // この道で分けた構造体。道に積むのは`unr`でない値だけだが、`unr`の構造体は`unr`の欄しか
-                    // 持たず、手放すものがない
+                    // この道で分けた値のうち、枝が一部を受け取るものと構造体。道に積むのは`unr`でない値だけだが、
+                    // `unr`の構造体は`unr`の欄しか持たず、手放すものがない
                     _ if !whole.contains(&var)
                         && self.path.index.contains_key(&var)
-                        && matches!(self.builder.repr(var), Repr::Struct(_)) =>
+                        && (matches!(self.builder.repr(var), Repr::Struct(_))
+                            || kept.contains(&var)) =>
                     {
                         let fields = &self.path.steps[self.path.index[&var]].2;
                         work.extend(

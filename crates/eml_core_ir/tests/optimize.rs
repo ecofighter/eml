@@ -1576,6 +1576,87 @@ main () = println (show (close_opt (maybe_file True (FileIn.open \"in.txt\"))))
     );
 }
 
+/// ガードが偽の辺で組み直した`con`は、後の`match`が分けるので、jump threadingで消える。合流のブロックは欄を
+/// 引数に受け、`None`の行き先は欄を`drop`してから進む。translateの葉の規則が、開いた`con`の欄も手放すためである
+/// (docs/spec/core-ir.mdの「既知のコンストラクタ」と「決定木の葉の`drop`」)。
+#[test]
+fn a_rebuilt_con_after_a_guard_threads_and_drops_its_field() {
+    let text = "import FileIn\n\
+data Job =
+  | Read Int FileIn.FileIn (Option FileIn.FileIn)
+  | Idle
+
+run : Job -> <IO> Int
+run job = match job with
+  | Read n f o when n > 10 ->
+      FileIn.close f
+      (match o with
+        | Some g -> FileIn.close g
+        | None -> ())
+      n
+  | other -> match other with
+      | Read n f None ->
+          FileIn.close f
+          n
+      | Read n f (Some g) ->
+          FileIn.close f
+          FileIn.close g
+          n
+      | Idle -> 0
+
+main : Unit -> <IO> Unit
+main () = println (show (run (Read 20 (FileIn.open \"input.txt\") None)))
+";
+    // `run`は小さいので`entry$main`に展開される。`con`は引数の1つだけで、組み直す`con`は残らない
+    let main = function(&core_text(text, Pass::Optimize), "entry$main");
+    assert_eq!(main.matches(" = con ").count(), 1, "{main}");
+    insta::assert_snapshot!(main, @r#"
+    fn entry$main() -> unit {
+      let s.1: obj = const "input.txt"
+      let t.2: obj lin = extern Std.FileIn.open(s.1)
+      let d.3: tobj lin = con Job #0(20, t.2, #0)
+      switch d.3 Job { #0(n.4: int, f.5: obj lin, o.6: tobj lin) -> b1, _ -> b2 }
+    b1:
+      let t.7: enum = extern "Prelude.Ord Int.>"(n.4, 10)
+      switch t.7 Prelude.Bool { #0 -> b3, #1 -> b4 }
+    b2:
+      switch d.3 Job { #0(n.8: int, f.9: obj lin, x.10: tobj lin) -> b8, #1 -> b10 }
+    b3:
+      jump b9(n.4, f.5, o.6)
+    b4:
+      let t.11: unit = extern Std.FileIn.close(f.5)
+      switch o.6 Prelude.Option { #0 -> b5, #1(g.12: obj lin) -> b6 }
+    b5:
+      let u.13: unit = drop o.6
+      jump b7(())
+    b6:
+      let t.14: unit = extern Std.FileIn.close(g.12)
+      jump b7(t.14)
+    b7(t.15: unit):
+      jump b13(n.4)
+    b8:
+      jump b9(n.8, f.9, x.10)
+    b9(n.16: int, f.17: obj lin, x.18: tobj lin):
+      switch x.18 Prelude.Option { #0 -> b11, #1(g.19: obj lin) -> b12 }
+    b10:
+      let u.20: unit = drop d.3
+      jump b13(0)
+    b11:
+      let u.21: unit = drop x.18
+      let t.22: unit = extern Std.FileIn.close(f.17)
+      jump b13(n.16)
+    b12:
+      let t.23: unit = extern Std.FileIn.close(f.17)
+      let t.24: unit = extern Std.FileIn.close(g.19)
+      jump b13(n.16)
+    b13(t.25: int):
+      let t.26: obj = extern "Prelude.Show Int.show"(t.25)
+      let t.27: unit = extern Prelude.println(t.26)
+      return t.27
+    }
+    "#);
+}
+
 /// `con` のフィールドの既知の閉包は、`con` を解いた後で既知の閉包になり、`apply` は直接の呼び出しになる。
 #[test]
 fn next_of_a_known_iter_calls_its_closure() {

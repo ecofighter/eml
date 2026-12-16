@@ -3433,6 +3433,35 @@ fn a_leaf_that_receives_a_value_containing_v_does_not_drop_v() {
 }
 
 #[test]
+fn a_leaf_that_takes_part_of_v_drops_a_field_matched_away() {
+    // `Read h None`の葉は`h`を受け取るので根を`drop`しない。`None`と照合した欄は受け取らないので、その欄を
+    // `drop`する。最適化が根の`con`を開くと、その欄は持ち主のいない変数になるためである
+    // (docs/spec/core-ir.mdの「決定木の葉の`drop`」)
+    let text = "import FileIn\n\ndata Job =\n  | Read FileIn.FileIn (Option FileIn.FileIn)\n  | Idle\n\nf : Job -> <IO> Int\nf job = match job with\n  | Read h None ->\n      FileIn.close h\n      0\n  | Read h (Some g) ->\n      FileIn.close h\n      FileIn.close g\n      1\n  | Idle -> 2\n\nmain : Unit -> <IO> Unit\nmain () = println (show (f (Read (FileIn.open \"input.txt\") None)))";
+    let f = function(&core_text(text, Pass::Translate), "f");
+    // 根を`drop`するのは`Idle`の葉だけである
+    assert_eq!(f.matches("drop job.0").count(), 1, "{f}");
+    insta::assert_snapshot!(f, @"
+    fn f(job.0: tobj lin) -> int {
+      switch job.0 Job { #0(h.1: obj lin, x.2: tobj lin) -> b1, #1 -> b2 }
+    b1:
+      switch x.2 Prelude.Option { #0 -> b3, #1(g.3: obj lin) -> b4 }
+    b2:
+      let u.5: unit = drop job.0
+      return 2
+    b3:
+      let u.4: unit = drop x.2
+      let t.6: unit = extern Std.FileIn.close(h.1)
+      return 0
+    b4:
+      let t.7: unit = extern Std.FileIn.close(h.1)
+      let t.8: unit = extern Std.FileIn.close(g.3)
+      return 1
+    }
+    ");
+}
+
+#[test]
 fn equal_non_unr_occurrences_are_built_apart() {
     // 同じ形の `lin` の出現を1つの `con` にまとめると、Perceus がそれを `dup` する。`unr` の出現は今のとおりまとめる
     let text = format!(
