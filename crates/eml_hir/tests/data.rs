@@ -411,7 +411,7 @@ fn as_in_every_alternative_shares_the_local() {
 
 #[test]
 fn guard_sees_pattern_variables() {
-    // ガードは腕のパターンが結んだ名前を見る (docs/spec/expressions.md の「ガード」)
+    // ガードは腕のパターンが結んだ名前を見る (docs/spec/expressions.mdの「ガード」)
     let text = "data Option a = | None | Some a\n\nf : Option Int -> Int\nf o = match o with\n  | Some x if x > 0 -> x\n  | _ -> 0";
     insta::assert_snapshot!(lower_text(text), @"
     data Option a

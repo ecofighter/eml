@@ -289,7 +289,7 @@ impl Carrying<'_, '_> {
             } => {
                 // 腕を後ろからたどり、`rest`に後の腕の入口で生きている値を集める。ガードが偽なら照合は後の腕へ進むので、
                 // ガードの呼び出しは、その腕の本体が使う値に加えて、後の腕が使う値と照合している値をまたぐ。ガードは
-                // その場でたどる (docs/spec/effects.md の「継続の多重度と持ち越し規則」)
+                // その場でたどる (docs/spec/effects.mdの「継続の多重度と持ち越し規則」)
                 let after = live.clone();
                 let held = self.evaluated(*scrutinee);
                 let mut rest = Live::new();
@@ -305,7 +305,7 @@ impl Carrying<'_, '_> {
                     rest.extend(arm_live);
                 }
                 live.extend(rest);
-                // 照合している値は scrutinee の評価で生まれる
+                // 照合している値はscrutineeの評価で生まれる
                 live.remove(&held);
                 self.expr(*scrutinee, live);
             }

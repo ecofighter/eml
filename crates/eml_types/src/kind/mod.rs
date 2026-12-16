@@ -215,7 +215,7 @@ pub(crate) enum KindReason {
         whole_range: TextRange,
     },
     /// 腕のガードが使う、ガードの外で結んだ値 (E3009)。由来の範囲はガードの中の最初の使いで、`guard`はガードの式
-    /// である。`array`は配列の変数の取り出しである (docs/spec/linearity.md の「ガード」)。
+    /// である。`array`は配列の変数の取り出しである (docs/spec/linearity.mdの「ガード」)。
     GuardUse {
         name: String,
         guard: TextRange,

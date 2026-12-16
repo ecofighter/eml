@@ -1356,7 +1356,7 @@ fn guarded(rest: &str) -> String {
 
 #[test]
 fn guard_using_a_linear_pattern_variable_is_e3009() {
-    // ガードが使う外の局所の値は`Unr`でなければならない (docs/spec/linearity.md の「ガード」)
+    // ガードが使う外の局所の値は`Unr`でなければならない (docs/spec/linearity.mdの「ガード」)
     let rest = "go : Unit -> <IO> Unit\ngo () =\n  match Has (FileIn.open \"a\") with\n    | Has f if open_ok f -> FileIn.close f\n    | Has f -> FileIn.close f\n    | No -> ()";
     insta::assert_snapshot!(guarded(rest), @"
     E0004 16:16 guards are not supported yet
@@ -1475,7 +1475,7 @@ fn guard_using_a_local_function_that_captures_a_lin_is_e3009() {
 #[test]
 fn a_diverging_guard_drops_no_outer_locals() {
     // ガードの中の戻らない呼び出しは、ガードの中で結んだ局所だけを手放す。外の`n`は、`$guardN`の引数で、外の
-    // フレームが持つ (docs/spec/linearity.md の「ガード」)
+    // フレームが持つ (docs/spec/linearity.mdの「ガード」)
     let text = format!(
         "import FileIn\n{FAIL}pick : Int -> <Fail, IO> Int\npick n = match n with\n  | 0 if (if n > 1 then n > 2 else fail \"x\") -> 1\n  | 1 if (let h = FileIn.open \"a\" in fail \"y\") -> 2\n  | _ -> 0"
     );
@@ -1485,7 +1485,7 @@ fn a_diverging_guard_drops_no_outer_locals() {
 #[test]
 fn an_or_pattern_under_one_as_reports_each_variable_once() {
     // `as`の中のorパターンでは、変数ごとに最初の選択肢で1度だけE3010を出す。原因は書いた`as`の1つである
-    // (docs/spec/linearity.md の「orパターン」)
+    // (docs/spec/linearity.mdの「orパターン」)
     let text = "import FileIn\ndata T = | A FileIn.FileIn T | B FileIn.FileIn | C\n\ntake : T -> <IO> Unit\ntake t = match t with\n  | A f rest ->\n      FileIn.close f\n      take rest\n  | B f -> FileIn.close f\n  | C -> ()\n\nf : T -> <IO> Unit\nf t = match t with\n  | A x y | ((B x | B x) as y) ->\n      FileIn.close x\n      take y\n  | C -> ()";
     insta::assert_snapshot!(plain(text), @"
     E3010 14:17 `x` is bound inside the `as` pattern of `y`, but it is not `Unr`
@@ -1507,5 +1507,46 @@ fn a_continuation_under_as_and_or_is_reported_once() {
       help: write `_` for `k`, or bind the parts without `as`
     E4004 12:24 unreachable alternative of an or-pattern
       12:24 this alternative is never reached
+    ");
+}
+
+/// ガードが使う外の局所の値は、ガードを囲むラムダ、handleの本体、ローカル関数、ガードが捕まえる値でもある。使用回数の
+/// パスの捕まえる値は、HIRの`closure_captures`と`scope_captures`に合う (debugビルドの`debug_assert_eq!`)。
+#[test]
+fn a_guard_in_a_lambda_reads_a_capture() {
+    let text =
+        "f : Int -> Int -> Int\nf m n = (fn x -> match x with\n  | 0 if m > 0 -> 1\n  | _ -> 2) n";
+    insta::assert_snapshot!(plain(text), @"
+    E0004 3:10 guards are not supported yet
+      3:10 this is implemented in a later stage
+    ");
+}
+
+#[test]
+fn a_guard_in_a_handle_body_reads_a_capture() {
+    let rest = "g : Int -> Int\ng m =\n  handle (match ask () with\n    | 0 if m > 0 -> 1\n    | _ -> 2) with\n    | ctl ask () k -> k m";
+    insta::assert_snapshot!(diagnostics(rest), @"
+    E0004 12:12 guards are not supported yet
+      12:12 this is implemented in a later stage
+    ");
+}
+
+#[test]
+fn a_guard_in_a_local_function_reads_a_capture() {
+    let text = "f : Int -> Int -> Int\nf m n =\n  let pick x = match x with\n    | 0 if m > 0 -> 1\n    | _ -> 2\n  pick n";
+    insta::assert_snapshot!(plain(text), @"
+    E0004 4:12 guards are not supported yet
+      4:12 this is implemented in a later stage
+    ");
+}
+
+#[test]
+fn a_guard_in_a_guard_reads_an_outer_local() {
+    let text = "f : Int -> Int -> Int\nf m n = match n with\n  | 0 if (match n with | 1 if m > 0 -> True | _ -> False) -> 1\n  | _ -> 2";
+    insta::assert_snapshot!(plain(text), @"
+    E0004 3:11 guards are not supported yet
+      3:11 this is implemented in a later stage
+    E0004 3:31 guards are not supported yet
+      3:31 this is implemented in a later stage
     ");
 }

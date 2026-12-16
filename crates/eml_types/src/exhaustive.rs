@@ -17,7 +17,7 @@ use crate::{BodyTypes, TypeStore, TypedProgram, codes};
 const SHOWN: usize = 3;
 
 const LET_LABEL: &str = "`let` needs a pattern that matches every value";
-/// ガードを持つ腕があるE4001とE4002の注記 (docs/spec/exhaustiveness.md の「検査パス」)。
+/// ガードを持つ腕があるE4001とE4002の注記 (docs/spec/exhaustiveness.mdの「検査パス」)。
 const GUARD_NOTE: &str = "an arm with a guard does not count toward covering a value";
 const PARAMETER_LABEL: &str = "a parameter needs a pattern that matches every value";
 
@@ -532,7 +532,7 @@ impl<'a> Exhaustive<'a> {
     }
 
     /// 行ごとの到達と、漏れの例。混ざった位置があれば`None`である。
-    /// `guarded`は、ガードを持つ行の添字である。
+    /// `guarded`は、行ごとの、ガードを持つかの印である。
     fn analyze(
         &self,
         rows: Vec<Row>,

@@ -985,7 +985,7 @@ fn while_passes_the_condition_and_body_effects() {
 /// ガードの例が使う`multi`と`once`の操作。
 const GUARD_OPS: &str = "import FileIn\neffect Choice where\n  multi choose : Unit -> Bool\n\neffect Ask where\n  ask : Unit -> Bool\n\n";
 
-/// ガードの呼び出しの間、照合している値はまだ腕に渡っていない (docs/spec/effects.md の「継続の多重度と持ち越し規則」)
+/// ガードの呼び出しの間、照合している値はまだ腕に渡っていない (docs/spec/effects.mdの「継続の多重度と持ち越し規則」)
 #[test]
 fn linear_scrutinee_held_across_a_multi_guard_is_e3006() {
     let text = format!(

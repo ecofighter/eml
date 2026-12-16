@@ -550,7 +550,7 @@ fn an_unreachable_alternative_is_e4004() {
 
 #[test]
 fn unreachable_alternatives_of_binding_patterns_are_e4004() {
-    // `let`、ラムダ、節の引数のパターンでも、届かない選択肢を報告する (docs/spec/exhaustiveness.md の「検査パス」)
+    // `let`、ラムダ、節の引数のパターンでも、届かない選択肢を報告する (docs/spec/exhaustiveness.mdの「検査パス」)
     let text = "data P = | P Int Int\n\neffect Ask where\n  ask : Int -> Int\n\nf : P -> <Panic> Int\nf p =\n  let (P x _ | P _ x) = p\n  let g = fn (P y _ | P _ y) -> y\n  let h = handle ask 1 with\n    | ctl ask (n | n) k -> k n\n  x + g p + h";
     insta::assert_snapshot!(diagnostics(text), @"
     E4004 8:16 unreachable alternative of an or-pattern
@@ -583,7 +583,7 @@ fn a_wildcard_alternative_makes_the_later_ones_unreachable() {
 
 #[test]
 fn guarded_arms_cover_nothing() {
-    // ガードのある腕は値を覆わない。漏れの例は、ガードのない腕だけから求める (docs/spec/exhaustiveness.md の「検査パス」)
+    // ガードのある腕は値を覆わない。漏れの例は、ガードのない腕だけから求める (docs/spec/exhaustiveness.mdの「検査パス」)
     let text = "f : Bool -> Int -> Int\nf b n = match b with\n  | True if n > 0 -> 1\n  | False -> 0\n\ng : Int -> Int\ng n = match n with\n  | m if m > 0 -> 1\n  | m if m <= 0 -> 0";
     insta::assert_snapshot!(diagnostics(text), @"
     E4001 2:9 `match` does not cover every value

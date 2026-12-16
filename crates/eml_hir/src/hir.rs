@@ -667,8 +667,8 @@ impl Body {
         self.captures(closure.body, &closure.params)
     }
 
-    /// `var` の範囲か腕のガード `scope` が捕まえる局所変数。Core IR は範囲を handle の本体と同じく関数に持ち上げる
-    /// (docs/spec/core-ir.md の「`var` の変換」)。ガードでは、腕のパターンの変数も捕まえたものに入る。
+    /// `var`の範囲か腕のガード`scope`が捕まえる局所変数。Core IRは範囲をhandleの本体と同じく関数に持ち上げる
+    /// (docs/spec/core-ir.mdの「`var`の変換」)。ガードでは、腕のパターンの変数も捕まえたものに入る。
     pub fn scope_captures(&self, scope: ExprId) -> Vec<LocalId> {
         self.captures(scope, &[])
     }
@@ -785,7 +785,7 @@ pub enum ExprKind {
         clauses: Vec<OpClause>,
         ret: ReturnClause,
     },
-    /// 枝のパターンが束縛する変数は、その枝のガードと本体だけで見える (docs/spec/expressions.md の「`match`」)。
+    /// 枝のパターンが束縛する変数は、その枝のガードと本体だけで見える (docs/spec/expressions.mdの「`match`」)。
     /// 等式が2つ以上ある関数の本体は、引数のタプル (引数が1つならその変数、0個なら `()`) に対する `Equations` の
     /// `match` である (docs/spec/declarations.md)。
     Match {
@@ -877,7 +877,7 @@ pub enum MatchSource {
     Equations,
 }
 
-/// `match`の腕。`guard`は`if`の後の式で、腕のパターンの名前を見る (docs/spec/expressions.md の「ガード」)。
+/// `match`の腕。`guard`は`if`の後の式で、腕のパターンの名前を見る (docs/spec/expressions.mdの「ガード」)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MatchArm {
     pub pat: PatId,

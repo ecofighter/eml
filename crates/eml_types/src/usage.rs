@@ -33,6 +33,9 @@ struct Uses {
     /// 後ろの呼び出しには実行が届かないので、手放すのは最初の呼び出しの前だけにする
     /// (docs/spec/linearity.md の「戻らない経路の検査」)。
     diverges: Vec<ExprId>,
+    /// 腕のガードが使った、ガードの外の局所変数。囲む関数が捕まえる値には入るが、使用回数には数えない。ガードの中の
+    /// 使いは`Unr`の制約 (E3009) で済ませてあるためである (docs/spec/linearity.mdの「ガード」)。
+    seen: FxHashSet<LocalId>,
 }
 
 impl Uses {
@@ -42,6 +45,14 @@ impl Uses {
 
     fn used(&self, local: LocalId) -> Use {
         self.locals.get(&local).copied().unwrap_or_default()
+    }
+
+    /// 囲む関数が捕まえる局所変数。数える使いと、ガードが使った変数の和で、番号の順に並ぶ。
+    fn captured(&self) -> Vec<LocalId> {
+        let mut captured: Vec<LocalId> = self.locals.keys().chain(&self.seen).copied().collect();
+        captured.sort();
+        captured.dedup();
+        captured
     }
 }
 
@@ -370,8 +381,7 @@ impl<'a> Usage<'a, '_> {
                         }
                         remove_bound(body, pat, &mut inner);
                     }
-                    let mut captured: Vec<LocalId> = inner.locals.keys().copied().collect();
-                    captured.sort();
+                    let captured = inner.captured();
                     debug_assert_eq!(captured, body.closure_captures(&clause.closure));
                     // 操作の節は、操作を起こすたびに呼ばれる。捕まえた変数は、何回使ってもよいものでなければならない
                     for &local in &captured {
@@ -379,7 +389,11 @@ impl<'a> Usage<'a, '_> {
                         self.unr_local(local, KindReason::CapturedByClause(name));
                     }
                     for local in captured {
-                        clause_captures.entry(local).or_insert(clause.range);
+                        if inner.locals.contains_key(&local) {
+                            clause_captures.entry(local).or_insert(clause.range);
+                        } else {
+                            uses.seen.insert(local);
+                        }
                     }
                 }
                 // 操作の節への捕まえ方は、節ごとでなく handle ごとに1回の使用に数える。位置は、最初に捕まえた節に置く
@@ -403,7 +417,8 @@ impl<'a> Usage<'a, '_> {
                     self.check_pat(arm.pat, &inner, arm.body);
                     remove_bound(body, arm.pat, &mut inner);
                     if let Some(guard) = arm.guard {
-                        self.guard(guard);
+                        inner.seen.extend(self.guard(guard));
+                        remove_bound(body, arm.pat, &mut inner);
                     }
                     branches.push((inner, Missing::Branch(arm.body)));
                 }
@@ -507,20 +522,20 @@ impl<'a> Usage<'a, '_> {
 
     /// 腕のガード。ガードは持ち上げた関数の本体として数える。外の局所の使いは腕の使いに数えず、`Unr`の制約
     /// (E3009) を付けて捨てる。ガードの中の戻らない呼び出しも腕を戻らないものにしない
-    /// (docs/spec/linearity.md の「ガード」)。
-    fn guard(&mut self, guard: ExprId) {
+    /// (docs/spec/linearity.mdの「ガード」)。
+    /// 返すのは、ガードが使う外の局所変数である。
+    fn guard(&mut self, guard: ExprId) -> Vec<LocalId> {
         let body = self.body;
         let range = body.exprs[guard].range;
         let outer: FxHashSet<LocalId> = body.scope_captures(guard).into_iter().collect();
         self.guards.push((range, outer));
         let uses = self.nested(guard);
         self.guards.pop();
+        let captured = uses.captured();
+        debug_assert_eq!(captured, body.scope_captures(guard));
+        // 入れ子のガードが使った変数 (`seen`) は、そのガードが制約を付けた
         let mut used: Vec<(LocalId, Use)> = uses.locals.into_iter().collect();
         used.sort_by_key(|&(local, _)| local);
-        debug_assert_eq!(
-            used.iter().map(|&(local, _)| local).collect::<Vec<_>>(),
-            body.scope_captures(guard)
-        );
         for (local, used) in used {
             let Some(&ty) = self.typing.locals.get(local) else {
                 continue;
@@ -535,6 +550,7 @@ impl<'a> Usage<'a, '_> {
                 table.kind_at_most(ty, Bound::Const(Linearity::Unr))
             });
         }
+        captured
     }
 
     fn is_array(&self, var: VarId) -> bool {
@@ -707,10 +723,10 @@ impl<'a> Usage<'a, '_> {
                 ))
             })
             .min_by_key(|&(_, at)| at.start());
+        inner.seen.retain(|local| !group.contains(local));
         // 残りは捕まえた変数である。捕まえることは外から見て1回の使用で、本体の中で1回でなければ `Unr`
         // にする。ラムダとその部分適用の線形性は、捕まえた値の Kind 以上になる (docs/spec/linearity.md)
-        let mut captured: Vec<LocalId> = inner.locals.keys().copied().collect();
-        captured.sort();
+        let captured = inner.captured();
         // 捕まえた変数の集合は、Core IR の変換が使う `closure_captures` から組の関数を除いたものと同じでなければ
         // ならない
         debug_assert_eq!(
@@ -722,7 +738,9 @@ impl<'a> Usage<'a, '_> {
         );
         let mut captured_types = Vec::new();
         for &local in &captured {
-            self.count(local, inner.used(local), *lambda_body);
+            if inner.locals.contains_key(&local) {
+                self.count(local, inner.used(local), *lambda_body);
+            }
             if let Some(&ty) = self.typing.locals.get(local) {
                 captured_types.push(ty);
             }
@@ -732,11 +750,7 @@ impl<'a> Usage<'a, '_> {
                 table.closure_kinds(ty, params.len(), &captured_types)
             });
         }
-        let uses = captured
-            .into_iter()
-            .map(|local| (local, Use::once(at)))
-            .collect();
-        (uses, reference)
+        (captures_at(&inner, captured, at), reference)
     }
 
     /// パターンが束縛した変数を数え終える。`scope` は変数が見える範囲の式で、どの経路でも使わなかったときに
@@ -967,17 +981,15 @@ impl<'a> Usage<'a, '_> {
             self.check_pat(param, &inner, root);
             remove_bound(self.body, param, &mut inner);
         }
-        let mut captured: Vec<LocalId> = inner.locals.keys().copied().collect();
-        captured.sort();
+        let captured = inner.captured();
         // 捕まえた変数の集合は、Core IR の変換が使う `captures` と同じでなければならない
         debug_assert_eq!(captured, self.body.closure_captures(closure));
         for &local in &captured {
-            self.count(local, inner.used(local), root);
+            if inner.locals.contains_key(&local) {
+                self.count(local, inner.used(local), root);
+            }
         }
-        captured
-            .into_iter()
-            .map(|local| (local, Use::once(at)))
-            .collect()
+        captures_at(&inner, captured, at)
     }
 
     /// スコープの終わりで、どの経路でも使わなかった変数を、すべての経路が戻らない呼び出しで終わるなら、それぞれの
@@ -994,7 +1006,7 @@ impl<'a> Usage<'a, '_> {
     }
 
     /// ガードの外の局所変数は、ガードの中では手放さない。`$guardN`の引数で、外のフレームが持つためである
-    /// (docs/spec/linearity.md の「ガード」)。
+    /// (docs/spec/linearity.mdの「ガード」)。
     fn record_drop(&mut self, call: ExprId, local: LocalId) {
         if self.guards.iter().any(|(_, outer)| outer.contains(&local)) {
             return;
@@ -1058,6 +1070,9 @@ impl<'a> Usage<'a, '_> {
                 var,
                 joined.expect("a variable of some branch is taken on that branch"),
             );
+        }
+        for (uses, _) in &branches {
+            out.seen.extend(uses.seen.iter().copied());
         }
         if branches.iter().all(|(uses, _)| !uses.diverges.is_empty()) {
             out.diverges = branches
@@ -1219,7 +1234,22 @@ impl<'a> Usage<'a, '_> {
 fn remove_bound(body: &Body, pat: PatId, uses: &mut Uses) {
     for local in body.pat_bindings(pat) {
         uses.locals.remove(&local);
+        uses.seen.remove(&local);
     }
+}
+
+/// 関数が捕まえた変数を、外から見た使いにする。中で数えた変数は、捕まえる位置`at`での1回の使用である。ガードだけが
+/// 使った変数は、外でも数えずに捕まえる値として渡す。
+fn captures_at(inner: &Uses, captured: Vec<LocalId>, at: TextRange) -> Uses {
+    let mut uses = Uses::new();
+    for local in captured {
+        if inner.locals.contains_key(&local) {
+            uses.locals.insert(local, Use::once(at));
+        } else {
+            uses.seen.insert(local);
+        }
+    }
+    uses
 }
 
 /// 続けて実行する2つの部分の使い方を足す。2回目の位置は、経路の上で早いものを選ぶ。前の部分がすべての経路で
@@ -1228,6 +1258,7 @@ fn sequence(uses: &mut Uses, next: Uses) {
     if uses.diverges.is_empty() {
         uses.diverges = next.diverges;
     }
+    uses.seen.extend(next.seen);
     for (local, b) in next.locals {
         then(uses.locals.entry(local).or_default(), b);
     }
