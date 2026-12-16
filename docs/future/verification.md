@@ -2,7 +2,7 @@
 
 位置づけ: 将来の設計。
 
-型検査、evidence passing (EP)、スケジューラの決めることのように数理的な性質が大事な部分を、Verusで保証するかどうかの検討をまとめる。各部分について、Verusで保証するのに値するかと、値するなら実際にできるかを判断した。`eml_heap`の検証のやり方は [テスト戦略](../implementation/testing.md) の「Verus」にある。
+型検査、evidence passing (EP)、スケジューラの決めることのように数理的な性質が大事な部分を、Verusで保証するかどうかの検討をまとめる。各部分について、Verusで保証するのに値するかと、値するなら実際にできるかを判断した。`eml_heap`の検証のやり方は[テスト戦略](../implementation/testing.md)の「Verus」にある。
 
 Verusで証明するのは、Rustで書いた`eml_heap`と`eml_steps`がある間だけである。実行系の核をemlに移すときに、証明は実行できる確かめに替わる ([セルフホストの設計](selfhost.md)の「実行系の移植」)。
 

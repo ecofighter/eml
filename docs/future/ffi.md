@@ -67,7 +67,7 @@ matmul n a b =
 - `MutUnboxedArray`とハンドルの引数は借りて、結果の組で返す。Cが書いた配列は呼び手の配列そのものである。stdの書く行のように配列を消費して返す形は、1つの結果の語で複数の配列を返せないので採らない。複数の結果を持つexternは、2つのIR、Perceus、コード生成にまたがる変更になる
 - スカラーを指すポインタ (LAPACK の `int* info` など) の専用の構文は作らない。ILP64 の Fortran の LAPACK は、入力のスカラーを長さ1の `UnboxedArray Int` で、`info` と `ipiv` を `MutUnboxedArray Int` で渡して呼ぶ。スカラーごとに小さな確保が1回要るが、O(n^3) の LAPACK の仕事に比べて小さい
 - ハンドルを返す C の関数が NULL を返すと `Panic` を上げ、物体を作らない。null のハンドルを値にする形と `Option` のハンドルを返す形は、危ないか重いので採らない
-- Cは`Bytes`を返したり埋めたりしない。Cが作ったバイト列は、Cを呼んで結果から`alloc_bytes`するRustのexternの行で入れる。Cに一意な`Bytes`の空きを埋めさせる形は、`read_into`と同じ下地で後に足す ([ロードマップ](roadmap.md) の「実行系」)
+- Cは`Bytes`を返したり埋めたりしない。Cが作ったバイト列は、Cを呼んで結果から`alloc_bytes`するRustのexternの行で入れる。Cに一意な`Bytes`の空きを埋めさせる形は、`read_into`と同じ下地で後に足す ([ロードマップ](roadmap.md)の「実行系」)
 - `String` と `Bytes` は NUL を置かないので、利用者の `extern "C"` は NUL で終わる文字列を渡さない。NUL で終わる `const char*` が要る C の API は、Rust で書いた std の extern の行の中で `CString` のように写して渡す
 
 ## 効果と中断の分類
@@ -198,7 +198,7 @@ TLS、GUI、実行系の核をemlで書くための機能である。層と`Unsa
 - WinUIだけ命令の列で遅らせる案: 1つのbackendだけ、配置と測り方が違う
 - `eml_heap`の`IoDriver`に`poll_fd`のメソッドを足す案: unixのための読み出しをVerusの検証の内側に置く。具体的なdriverは実行系が持つので、`eml_io`の`RealDriver::poll_fd`で足りる
 - ヒープの外の配列 (OCaml の Bigarray の形): 物体の2つ目の世界ができる。見直す条件は上の「C のハンドル」にある
-- 配列のview: 小さいviewが大きいbufferを生かし続け、物体の2つ目の形を作る ([ロードマップ](roadmap.md) の「実行系」の共有のO(1) の部分文字列の項目と同じ理由)
+- 配列のview: 小さいviewが大きいbufferを生かし続け、物体の2つ目の形を作る ([ロードマップ](roadmap.md)の「実行系」の共有のO(1) の部分文字列の項目と同じ理由)
 - Cの関数の呼び出しにlibffiを使う案: Cへの依存が増え、値をCの型に直す実装が2つになる
 - `fn(ctx, argv: *const Word) -> Word` の形の橋渡し: `eml_clink` を `eml_heap` と `Ctx` に縛り、ヒープの配置を CLIF に写し、プールのスレッドに `Ctx` を求める
 - linker の trait を `eml_extern` か新しい crate に置き、`RunConfig` に持たせる案: 葉の crate に lock と `unsafe` が入る。実装するのは `eml_clink` だけで、テストの linker もただの `Linked` の値で足りる
