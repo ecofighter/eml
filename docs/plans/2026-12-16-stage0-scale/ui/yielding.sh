@@ -1,0 +1,2 @@
+n=$1
+awk -v n=$n 'BEGIN{print "import List\n\neffect Tick where\n  tick : Int -> Int\n\ng : Unit -> <Tick, Panic> List Int\ng () ="; printf "  ["; for(i=0;i<n;i++){ if(i) printf ", "; printf "tick %d", i}; print "]\n\nrunner : List (Unit -> <Tick, Panic> List Int) -> <Panic> Int\nrunner acts = match acts with\n  | [] -> 0\n  | act :: rest ->\n    let xs = handle act () with\n      | ctl tick x k -> k (x + 1)\n    List.length xs + runner rest\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (runner [g, g]))"}'

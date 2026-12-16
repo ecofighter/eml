@@ -1,0 +1,139 @@
+diff --git a/crates/eml_core_ir/src/builder.rs b/crates/eml_core_ir/src/builder.rs
+index dc49e48a..2b922ea7 100644
+--- a/crates/eml_core_ir/src/builder.rs
++++ b/crates/eml_core_ir/src/builder.rs
+@@ -40,6 +40,7 @@ pub(crate) struct FnBuilder {
+     labels: Vec<LabelState>,
+     /// 足す文と終端の出どころ(docs/spec/lir.mdの「出どころ」)。
+     at: At,
++    pub(crate) calls: usize,
+ }
+ 
+ impl FnBuilder {
+@@ -52,6 +53,7 @@ impl FnBuilder {
+             labels: Vec::new(),
+             // 作るのは根のスコープだけで、位置は変換が式に入るときに置く
+             at: At::unplaced(ScopeId::ROOT),
++            calls: 0,
+         };
+         let entry = builder.new_block();
+         builder.reopen(entry);
+@@ -107,6 +109,7 @@ impl FnBuilder {
+     }
+ 
+     pub(crate) fn emit(&mut self, kind: StmtKind) {
++        if matches!(kind, StmtKind::Let { rhs: Rhs::Call { .. } | Rhs::Extern { .. }, .. }) { self.calls += 1; }
+         let block = self.current.expect("statements go into an open block");
+         self.blocks[block.0 as usize]
+             .stmts
+diff --git a/crates/eml_core_ir/src/translate/expr.rs b/crates/eml_core_ir/src/translate/expr.rs
+index 6c7531c5..891d4588 100644
+--- a/crates/eml_core_ir/src/translate/expr.rs
++++ b/crates/eml_core_ir/src/translate/expr.rs
+@@ -952,10 +952,44 @@ impl FnLowering<'_> {
+             ExprKind::List(elements) => {
+                 // 要素を左から評価してから、`Nil` から右の要素の順に `::` を積む。ループで組むので、要素が多くても
+                 // スタックは深くならない (docs/spec/core-ir.md の「変換の規則」)
+-                let items: Vec<Atom> = elements.iter().map(|&element| self.atom(element)).collect();
+                 let ty = self.ty(id);
+                 let hir = self.ctx.hir;
+-                let mut list = Atom::Tag(hir[hir.lang.nil].tag);
++                let nil = Atom::Tag(hir[hir.lang.nil].tag);
++                let mut items: Vec<Atom> = Vec::new();
++                let mut counted = 0usize;
++                let mut acc: Option<Atom> = None;
++                for &element in elements.iter() {
++                    let before = self.builder.calls;
++                    let item = self.atom(element);
++                    if self.builder.calls > before {
++                        counted += 1;
++                    }
++                    match acc {
++                        Some(a) => {
++                            let cons = self.program.ctor(hir, self.ctx.store, hir.lang.cons);
++                            acc = Some(self.bind_typed("d", ty, Rhs::Con { ctor: cons, args: vec![item, a] }));
++                        }
++                        None => {
++                            items.push(item);
++                            if counted > 8 && std::env::var("EML_NO_F1").is_err() {
++                                let cons = self.program.ctor(hir, self.ctx.store, hir.lang.cons);
++                                let mut a = nil;
++                                for held in items.drain(..) {
++                                    a = self.bind_typed("d", ty, Rhs::Con { ctor: cons, args: vec![held, a] });
++                                }
++                                acc = Some(a);
++                            }
++                        }
++                    }
++                }
++                if let Some(a) = acc {
++                    let cons = self.program.ctor(hir, self.ctx.store, hir.lang.cons);
++                    let elem = match self.ctx.store.kind(ty) { TypeKind::Con { args, .. } => args[0], _ => unreachable!("a list literal has a `List` type") };
++                    let name = wrapper_name(self.ctx.store, self.ctx.names, "$list$reverse", &[elem]);
++                    let f = self.program.list_reverse(hir, self.ctx.store, name, ty, elem, cons);
++                    return self.bind_typed("t", ty, Rhs::call(Call::Direct(f, vec![nil, a])));
++                }
++                let mut list = nil;
+                 if !items.is_empty() {
+                     let cons = self.program.ctor(hir, self.ctx.store, hir.lang.cons);
+                     for item in items.into_iter().rev() {
+diff --git a/crates/eml_core_ir/src/translate/program.rs b/crates/eml_core_ir/src/translate/program.rs
+index 1600d50e..91093c60 100644
+--- a/crates/eml_core_ir/src/translate/program.rs
++++ b/crates/eml_core_ir/src/translate/program.rs
+@@ -399,6 +399,55 @@ impl ProgramBuilder {
+         }
+     }
+ 
++    /// PROTO: `$list$reverse@[T]`.
++    pub(super) fn list_reverse(
++        &mut self,
++        hir: &HirProgram,
++        types: &TypeStore,
++        name: String,
++        list: TypeId,
++        elem: TypeId,
++        cons: Ctor,
++    ) -> FnIdx {
++        if let Some(&function) = self.wrappers.get(&name) {
++            return function;
++        }
++        let function = self.reserve(2);
++        let mut b = crate::builder::FnBuilder::new();
++        let acc = b.param(self.var_info("acc", hir, types, list));
++        let xs = b.param(self.var_info("xs", hir, types, list));
++        let fields: Vec<Repr> = self.layouts[cons.layout.0 as usize].constructors[1].fields.clone();
++        let marks = [self.var_info("x", hir, types, elem).mark, self.var_info("xs", hir, types, list).mark];
++        let fx: Vec<eml_lir::VarId> = fields
++            .iter()
++            .zip(marks)
++            .map(|(&repr, mark)| b.var(VarInfo::new("a", repr, mark)))
++            .collect();
++        let nil = b.new_block();
++        let one = b.new_block();
++        b.terminate(TermKind::Switch {
++            scrutinee: Atom::Var(xs),
++            layout: Some(cons.layout),
++            cases: vec![
++                eml_lir::Case { pattern: eml_lir::CasePattern::Tag(0), fields: vec![], target: nil },
++                eml_lir::Case { pattern: eml_lir::CasePattern::Tag(1), fields: fx.clone(), target: one },
++            ],
++            default: None,
++        });
++        b.reopen(nil);
++        b.terminate(TermKind::Return(Atom::Var(acc)));
++        b.reopen(one);
++        let d = b.bind(self.var_info("d", hir, types, list), Rhs::Con { ctor: cons, args: vec![Atom::Var(fx[0]), Atom::Var(acc)] });
++        let r = b.bind(self.var_info("r", hir, types, list), Rhs::call(Call::Direct(function, vec![Atom::Var(d), Atom::Var(fx[1])])));
++        b.terminate(TermKind::Return(Atom::Var(r)));
++        let root = self.generated(&name, true);
++        let info = self.var_info("r", hir, types, list);
++        let core = b.finish(name.clone(), false, false, info.repr, info.mark, root);
++        self.finish(function, core);
++        self.wrappers.insert(name, function);
++        function
++    }
++
+     pub(super) fn reserve(&mut self, arity: usize) -> FnIdx {
+         self.functions.push(None);
+         self.arities.push(arity);
