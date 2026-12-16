@@ -579,6 +579,61 @@ fn lowering_a_match_over_many_literals_is_linear() {
     assert_linear(match_over_literals);
 }
 
+/// n個の`K_i Int`と、腕ごとにガードを持つ`match` (bench/compile/gen.shの`match_guard`)。
+fn match_over_guarded_arms(n: usize) -> String {
+    let mut text = String::from("data C =\n");
+    for i in 0..n {
+        text.push_str(&format!("  | K{i} Int\n"));
+    }
+    text.push_str("\npick : C -> Int\npick c = match c with\n");
+    for i in 0..n {
+        text.push_str(&format!("  | K{i} x when x > {i} -> {}\n", i + 1));
+    }
+    text.push_str("  | _ -> 0\n\nmain : Unit -> <IO> Unit\nmain () = println (show (pick (K3 9)))");
+    text
+}
+
+/// 最初の構築子の腕の後に、ガードを持つワイルドカードの行が4つある`match` (`match_guard_wild`)。
+/// その4行は残りのすべての場合に写る。
+fn match_over_guarded_wildcards(n: usize) -> String {
+    let mut text = String::from("data C =\n");
+    for i in 0..n {
+        text.push_str(&format!("  | K{i}\n"));
+    }
+    text.push_str("\npick : C -> Int -> Int\npick c m = match c with\n  | K0 -> 1\n");
+    for j in 0..4 {
+        text.push_str(&format!("  | _ when m == {j} -> {}\n", -j - 1));
+    }
+    for i in 1..n {
+        text.push_str(&format!("  | K{i} -> {}\n", i + 1));
+    }
+    text.push_str("\nmain : Unit -> <IO> Unit\nmain () = println (show (pick K3 9))");
+    text
+}
+
+#[test]
+#[ignore = "release ビルドで時間を測る"]
+fn lowering_a_match_with_many_guarded_arms_is_linear() {
+    // 命令の数は倍ごとに約2倍だが、組み直す変数と節点が増えて時間はキャッシュに負けるので、6.0を少し超える。
+    // 2乗になれば16になるので、8.0で見張れる
+    assert_ratio(match_over_guarded_arms, SMALL, SMALL * 4, 8.0);
+}
+
+#[test]
+#[ignore = "release ビルドで時間を測る"]
+fn lowering_a_match_with_guarded_wildcards_is_linear() {
+    // 命令の数は倍ごとに約2倍だが、組み直す変数と節点が増えて時間はキャッシュに負けるので、6.0を少し超える。
+    // 2乗になれば16になるので、8.0で見張れる
+    assert_ratio(match_over_guarded_wildcards, SMALL, SMALL * 4, 8.0);
+}
+
+#[test]
+#[ignore = "release ビルドで時間を測る"]
+fn lowering_a_match_over_many_or_patterns_is_linear() {
+    // 1.6 msほどの短い測りなので、ゆらぎで6.0を超えうる。2乗になれば16になるので、8.0で見張れる
+    assert_ratio(match_over_or_patterns, SMALL, SMALL * 4, 8.0);
+}
+
 /// 2n個のコンストラクタを持つ`data`と、2つずつをorパターンで受ける`match`。
 fn match_over_or_patterns(n: usize) -> String {
     let mut text = String::from("data C =\n");

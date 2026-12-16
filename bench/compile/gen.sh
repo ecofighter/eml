@@ -51,6 +51,27 @@ match_int)
     print "pick : Int -> Int\npick n =\n  match n with"; for (i = 0; i < n; i++) printf "    | %d -> %d\n", i, i + 1
     print "    | _ -> 0\n\nmain : Unit -> <IO> Unit\nmain () = println (show (pick 99))"
   }' ;;
+match_guard)
+  awk -v n="$n" 'BEGIN {
+    print "data C ="; for (i = 0; i < n; i++) printf "  | K%d Int\n", i
+    print "\npick : C -> Int\npick c =\n  match c with"; for (i = 0; i < n; i++) printf "    | K%d x when x > %d -> %d\n", i, i, i + 1
+    print "    | _ -> 0\n\nmain : Unit -> <IO> Unit\nmain () = println (show (pick (K3 9)))"
+  }' ;;
+match_guard_wild)
+  # 最初の構築子の腕の後に、ガードを持つワイルドカードの行を4つ置く。その4行は残りのすべての場合に写るので、O(N*4)になる
+  awk -v n="$n" 'BEGIN {
+    print "data C ="; for (i = 0; i < n; i++) printf "  | K%d\n", i
+    print "\npick : C -> Int -> Int\npick c m =\n  match c with\n    | K0 -> 1"
+    for (j = 0; j < 4; j++) printf "    | _ when m == %d -> %d\n", j, -j - 1
+    for (i = 1; i < n; i++) printf "    | K%d -> %d\n", i, i + 1
+    print "\nmain : Unit -> <IO> Unit\nmain () = println (show (pick K3 9))"
+  }' ;;
+match_or)
+  awk -v n="$n" 'BEGIN {
+    print "data C ="; for (i = 0; i < 2 * n; i++) printf "  | K%d\n", i
+    print "\npick : C -> Int\npick c =\n  match c with"; for (i = 0; i < n; i++) printf "    | K%d | K%d -> %d\n", 2 * i, 2 * i + 1, i
+    print "\nmain : Unit -> <IO> Unit\nmain () = println (show (pick K3))"
+  }' ;;
 curry)
   awk -v n="$n" 'BEGIN {
     printf "ident : a -> a\nident x = x\n\nrun : Unit -> Int\nrun () =\n  "; for (i = 0; i < n; i++) printf "ident "; print "5"
